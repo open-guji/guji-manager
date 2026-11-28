@@ -40,6 +40,102 @@ def cache_root(opt: str | None = None) -> Path:
     return data_home() / "bench-cache"
 
 
+#: 备资源前 bench-cache 所在盘至少留这么多 GB；不够就按最近使用从旧到新淘汰别的书的缓存（#18391 执行机磁盘满）
+EVICT_FREE_GB = float(os.environ.get("GUJI_BENCH_FREE_GB") or 15)
+
+
+def _held(cache: Path, book: str) -> bool:
+    """别的进程正拿着这本书的备资源锁（在用它的缓存）。没有 fcntl 当作没人用。"""
+    try:
+        import fcntl
+    except ImportError:                                    # pragma: no cover
+        return False
+    f = cache / "locks" / f"{book}.lock"
+    if not f.exists():
+        return False
+    with open(f, "a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    return False
+
+
+def _ws_of(cache: Path, book: str) -> str | None:
+    try:
+        return str(json.loads((cache / "books" / book / ".central.json").read_text(encoding="utf-8")).get("ws") or "") or None
+    except (OSError, ValueError):
+        return None
+
+
+def touch(cache: Path, book: str) -> None:
+    """记一次使用（淘汰按目录 mtime 排先后）。"""
+    ws = _ws_of(cache, book)
+    for d in [cache / "books" / book, cache / "products" / book,
+              *([p for p in (cache / "datahome").glob(f"*/{ws}") if p.is_dir()] if ws else [])]:
+        try:
+            os.utime(d)
+        except OSError:
+            pass
+
+
+#: 每个 bench×书 在 `work/` 下留最近几次的中间文件（结果本身在结果目录，不在这里）
+KEEP_WORK = int(os.environ.get("GUJI_BENCH_KEEP_WORK") or 2)
+
+
+def prune_work(d: Path, keep: int | None = None) -> int:
+    """`work/<bench>/<书>/` 下只留最新 `keep` 个（按目录名的时间戳排），返回删掉几个。`fetch` 目录不算。"""
+    keep = KEEP_WORK if keep is None else keep
+    if not d.is_dir():
+        return 0
+    runs = sorted((p for p in d.iterdir() if p.is_dir() and p.name != "fetch"), key=lambda p: p.name)
+    old = runs[:-keep] if keep > 0 else runs
+    for p in old:
+        shutil.rmtree(p, ignore_errors=True)
+    return len(old)
+
+
+def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None) -> int:
+    """盘上剩余不到 `min_free_gb`（缺省 EVICT_FREE_GB）时，按最近使用从旧到新删别的书的缓存：
+    `books/<书>`、`products/<书>`、`datahome/<分支>/<该书工作区>`，以及 `dataset-gc`。都能重取（只多一次下载）。
+    不动 `keep` 这本、不动别的进程正拿着锁的书、不动测试集稀疏检出（`dataset/`，小且各书共用）。返回删掉的条数。"""
+    min_free = EVICT_FREE_GB if min_free_gb is None else min_free_gb
+    say = say or (lambda m: print(m, file=sys.stderr))
+    if not cache.exists():
+        return 0
+
+    def free() -> float:
+        return shutil.disk_usage(cache).free / 2**30
+    if free() >= min_free:
+        return 0
+    units: list[tuple[float, Path]] = []
+    books = {p.name for sub in ("books", "products") for p in (cache / sub).glob("*") if p.is_dir()}
+    for b in books - {keep}:
+        if _held(cache, b):
+            continue
+        ws = _ws_of(cache, b)
+        group = [p for p in (cache / "books" / b, cache / "products" / b) if p.is_dir()]
+        if not group:
+            continue
+        used = max(p.stat().st_mtime for p in group)        # 先后按书仓／产物目录的使用时间（touch 记）
+        if ws and ws != _ws_of(cache, keep):
+            group += [p for p in (cache / "datahome").glob(f"*/{ws}") if p.is_dir()]
+        units.append((used, group))
+    gc = cache / "dataset-gc"
+    if gc.is_dir():
+        units.append((gc.stat().st_mtime, [gc]))
+    n = 0
+    for _, group in sorted(units, key=lambda u: u[0]):
+        if free() >= min_free:
+            break
+        for p in group:
+            shutil.rmtree(p, ignore_errors=True)
+            n += 1
+        say(f"    bench-cache 盘剩余不到 {min_free:g} GB：淘汰 {', '.join(str(p.relative_to(cache)) for p in group)}")
+    return n
+
+
 def _git(*a, cwd=None) -> str:
     return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
