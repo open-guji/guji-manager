@@ -170,3 +170,64 @@ def test_disk_gate_escalates_to_keep_recent_only_when_short(tmp_path, monkeypatc
     monkeypatch.setattr(R, "MIN_FREE_GB", 10 ** 9)
     R._disk_gate(say=lambda *_: None)
     assert len(list((ws / "output").glob("glyph-g*.db"))) == 1
+
+
+def test_prune_data_home_only_clean_oldest_first(tmp_path, monkeypatch):
+    """盘不够时只删没有本地改动的中心库副本，从最久没动的删起，够了就停；有改动、判不清的不动（#18391）。"""
+    import os
+    from pathlib import Path
+    import guji_manager.datastore.workcopy as W
+    home = tmp_path / "home"
+    dh = tmp_path / "dh"
+    wss = {}
+    for i, name in enumerate(["old", "dirty", "new", "broken"]):
+        ws = home / name
+        (ws / "output").mkdir(parents=True)
+        (ws / ".central.json").write_text("{}", encoding="utf-8")
+        (ws / "output" / "glyph.db").write_bytes(b"x")
+        d = dh / "main" / name
+        d.mkdir(parents=True)
+        (d / "f.bin").write_bytes(b"y" * 10)
+        os.utime(d, (1000 + i, 1000 + i))
+        wss[name] = (ws, d)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(W, "data_dir", lambda ws: dh / "main" / Path(ws).name)
+    monkeypatch.setattr(W, "read_state", lambda d: None if d.name == "broken" else {"glyph_db_fp": "fp"})
+    monkeypatch.setattr(W, "local_changes", lambda ws, g: ["feedback/x"] if Path(ws).name == "dirty" else [])
+    import guji_manager.ops.central_glyph as CG
+    monkeypatch.setattr(CG, "glyph_hooks", lambda ws: type("H", (), {"fingerprint": staticmethod(lambda p: "fp")})())
+    deleted = []
+    free = {"gb": 1.0}
+    monkeypatch.setattr(R, "_free_gb", lambda: free["gb"])
+    real = R.shutil.rmtree
+
+    def rm(p, **k):
+        deleted.append(Path(p).name)
+        real(p, **k)
+        free["gb"] += 3
+    monkeypatch.setattr(R.shutil, "rmtree", rm)
+    n = R._prune_data_home(lambda m: None, target_gb=5)
+    # broken 读不出状态跳过；old 先删（+3→4 仍不够），dirty 有改动跳过，new 再删（→7 够了）
+    assert n == 2 and deleted == ["old", "new"]
+    assert wss["dirty"][1].exists() and wss["broken"][1].exists()
+    assert not (wss["old"][0] / "output" / "glyph.db").exists() and (wss["dirty"][0] / "output" / "glyph.db").exists()
+
+
+def test_prune_data_home_keeps_unexported_glyph_db(tmp_path, monkeypatch):
+    from pathlib import Path
+    import guji_manager.datastore.workcopy as W
+    import guji_manager.ops.central_glyph as CG
+    home = tmp_path / "home"
+    ws = home / "a"
+    (ws / "output").mkdir(parents=True)
+    (ws / ".central.json").write_text("{}", encoding="utf-8")
+    (ws / "output" / "glyph.db").write_bytes(b"x")
+    d = tmp_path / "dh" / "main" / "a"
+    d.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(W, "data_dir", lambda w: d)
+    monkeypatch.setattr(W, "read_state", lambda x: {"glyph_db_fp": "old"})
+    monkeypatch.setattr(W, "local_changes", lambda w, g: [])
+    monkeypatch.setattr(CG, "glyph_hooks", lambda w: type("H", (), {"fingerprint": staticmethod(lambda p: "new")})())
+    monkeypatch.setattr(R, "_free_gb", lambda: 1.0)
+    assert R._prune_data_home(lambda m: None, target_gb=5) == 0 and d.exists()
