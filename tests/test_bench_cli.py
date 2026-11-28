@@ -455,3 +455,11 @@ def test_models_fetch(monkeypatch):
     _R.returncode, _R.stderr = 1, "boom"
     with pytest.raises(R.Missing):
         R.models()
+
+
+def test_canon_vols(tmp_path):
+    (tmp_path / "books").mkdir()
+    for v in ("1", "2", "053"):
+        (tmp_path / "books" / f"{v}.yaml").write_text("{}")
+    plan, ren = R.canon_vols(tmp_path, {"01": [5, 6], "053": None, "9": [1]})
+    assert plan == {"1": [5, 6], "053": None, "9": [1]} and ren == {"01": "1"}

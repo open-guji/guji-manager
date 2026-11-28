@@ -93,6 +93,28 @@ def lock(cache: Path, book: str, timeout: float = 3600):
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+# ------------------------------------------------------------------ 册号
+def canon_vols(data: Path, plan: dict) -> tuple[dict, dict]:
+    """金标 plan 的册号换成中心库册配置（`books/<册>.yaml`）的写法：同一册按数值认（口径同 cv `core.volume_id.same_volume`，
+    1、01、001 同册；如脉经金标 `01`、中心库 11-27 起 `1`）。金标不改，bench 自己按 `ctx.vols` 造视图。
+    返回（新 plan，{金标册号: 中心库册号}）；找不到对应册配置的照旧（后面取钉子会报缺 config）。"""
+    def same_volume(a, b) -> bool:                          # 同 cv core.volume_id.same_volume（不经门面直引 cv 内部，自写一份）
+        a, b = str(a), str(b)
+        return a == b or (a.isdigit() and b.isdigit() and int(a) == int(b))
+    books = [f.stem for f in (Path(data) / "books").glob("*.yaml")] if (Path(data) / "books").is_dir() else []
+    out, ren = {}, {}
+    for v, pages in plan.items():
+        if str(v) in books:
+            out[v] = pages
+            continue
+        hit = [b for b in books if same_volume(b, v)]
+        nv = hit[0] if len(hit) == 1 else v
+        if nv != v:
+            ren[str(v)] = nv
+        out[nv] = pages
+    return out, ren
+
+
 # ------------------------------------------------------------------ 模型
 def models() -> dict:
     """按 cv 自带的模型表（config/model-registry.json）把 models/ 缺的文件从 R2 补齐，同 `guji model fetch`（不给 -w）。
