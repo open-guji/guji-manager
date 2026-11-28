@@ -1244,7 +1244,7 @@ _preflight_ok_at = 0.0
 
 
 #: 领单前至少要有这么多剩余空间（GB）：准备要克隆工作区、取原图、跑 pipeline
-MIN_FREE_GB = float(os.environ.get("GUJI_JOBS_MIN_FREE_GB") or 3)
+MIN_FREE_GB = float(os.environ.get("GUJI_JOBS_MIN_FREE_GB") or 5)   # 11-28 由 3 提到 5：执行机可写约 40G，3G 起跑的大单半路写满（#18391）
 #: 失败单只留 run.log，在 failed-logs 里留最近这么多份
 FAILED_LOGS = HOME / "failed-logs"
 FAILED_LOGS_KEEP = 20
@@ -1492,6 +1492,54 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
+def _prune_data_home(say=print, target_gb: float | None = None) -> int:
+    """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
+
+    只删**能从中心库原样拉回**的：相对上次拉取／推送的基准没有本地改动（`local_changes`），且工作区 glyph.db
+    没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
+    按数据目录最近修改从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
+    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。"""
+    from ..datastore.workcopy import data_dir, local_changes, read_state
+    target = SWEEP_FREE_GB if target_gb is None else target_gb
+    cands = []
+    for ws in _workspace_roots():
+        try:
+            data = data_dir(ws)
+        except SystemExit:
+            continue
+        if data.is_dir():
+            cands.append((data.stat().st_mtime, ws, data))
+    n = 0
+    for _, ws, data in sorted(cands, key=lambda c: c[0]):
+        if _free_gb() >= target:
+            break
+        try:
+            st = read_state(data)
+            if st is None:
+                continue
+            if local_changes(ws, None):
+                say(f"中心库副本 {data} 有没推的改动，不清")
+                continue
+            db = ws / "output" / "glyph.db"
+            if db.exists():
+                from ..ops.central_glyph import glyph_hooks
+                if glyph_hooks(ws).fingerprint(db) != st.get("glyph_db_fp"):
+                    say(f"{db} 有没导出的改动，不清 {data}")
+                    continue
+        except (Exception, SystemExit) as e:  # noqa: BLE001 —— 判不清就不删
+            say(f"判不清 {data} 能否清（{type(e).__name__}: {str(e)[:120]}），不清")
+            continue
+        size = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
+        shutil.rmtree(data, ignore_errors=True)
+        db = ws / "output" / "glyph.db"
+        if db.exists():
+            size += db.stat().st_size
+            db.unlink()
+        n += 1
+        say(f"磁盘不够：清中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
+    return n
+
+
 def _disk_gate(say=print) -> str | None:
     """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data 缓存；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
@@ -1516,6 +1564,16 @@ def _disk_gate(say=print) -> str | None:
                     f"（高于 {MIN_FREE_GB:g} GB 照常领单）")
         except Exception as e:  # noqa: BLE001
             say(f"清各册目录出错（忽略）：{e}")
+        if _free_gb() < SWEEP_FREE_GB:
+            bc = _CACHES[-1]                    # bench-cache：全是能重取的资源，比中心库副本先清
+            if bc.exists():
+                say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {SWEEP_FREE_GB:g} GB，清 {bc}")
+                shutil.rmtree(bc, ignore_errors=True)
+        if _free_gb() < SWEEP_FREE_GB:
+            try:
+                _prune_data_home(say, SWEEP_FREE_GB)
+            except Exception as e:  # noqa: BLE001
+                say(f"清中心库本机副本出错（忽略）：{e}")
     for cache in _CACHES:
         if _free_gb() >= MIN_FREE_GB:
             return None
