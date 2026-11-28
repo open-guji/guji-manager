@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-28，GM2）：执行方自更新的循环保护改成先拉新、再拿拉新后的目标（runner HEAD + manager HEAD）比本进程 exec 时的目标；原来拉新前比，自更新起来的进程磁盘没动就永远判成「已更新过」，上游再发版也不 exec（v0.7.19 发后 13 台停在 0.7.18）。L0。
+
 ## [0.7.19] - 2026-11-28
 
 - PATCH（11-28，CV2/CV0，GM2 发）：`guji bench` 兄弟分片的 gold_extra 随金标一起稀疏检出，needs 含 models 时先 `guji model fetch`（#1313）；金标册号按数值对中心库册配置（01／1 同册，#1314）。修 #18402–#18404 缺 char-clustering crops。L0。

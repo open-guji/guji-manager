@@ -985,6 +985,21 @@ def _refresh_runner() -> bool:
     return bool(head) and head == tip
 
 
+def _self_update() -> tuple[str, str | None]:
+    """判过期后拉新：返回 ("exec"|"loop"|"fail", 拉新后的目标)。
+
+    循环保护比的是**拉新之后**的目标（runner HEAD + manager HEAD）和本进程 exec 时带来的目标：一样才说明拉新没换到
+    任何东西、exec 了还是同一份代码（"loop"，不 exec）。v0.7.17 及以前拿拉新**之前**的磁盘提交号比，自更新起来的进程
+    磁盘不动就永远等于自己的目标，上游再发版也判成循环、不再 exec（11-28 v0.7.19 发后 13 台停在 0.7.18）。"""
+    (HOME / "runner_fresh").unlink(missing_ok=True)     # 让下一次 start 一定刷新，不受 10 分钟节流
+    if not _refresh_runner():
+        return "fail", None
+    new_key = _update_key()
+    if new_key and os.environ.get(REEXEC_KEY_ENV) == new_key:
+        return "loop", new_key
+    return "exec", new_key
+
+
 def _runner_commit() -> str | None:
     try:
         return subprocess.run(["git", "-C", str(RUNNER_ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,
@@ -1040,24 +1055,20 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 if not (once or only or dry) and _runner_outdated():
                     # 走到这里手上没单（上一张单已收尾，这一张还没领）：可以换代码了。
                     # 拉新代码后用原命令行自己 exec 一次，不退出等人重起；拉不动才照旧退出。
-                    key = _update_key()
-                    if key and os.environ.get(REEXEC_KEY_ENV) == key:
-                        # 循环保护：本进程就是按同一目标（runner HEAD + manager HEAD）自更新出来的，却还判过期，
-                        # 说明拉新没有真正生效。不再 exec（否则每次都回到同一份代码，无限循环），用现在载入的代码继续跑。
+                    what, new_key = _self_update()
+                    if what == "loop":
                         if not warned_loop:
-                            say(f"执行方代码仍判为过期（目标 {key}），但本进程已是按它自更新的，不再 exec，继续用现有代码跑")
+                            say(f"执行方代码仍判为过期（目标 {new_key}），但本进程已是按它自更新的，不再 exec，继续用现有代码跑")
                             warned_loop = True
+                    elif what == "exec":
+                        say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
+                        db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                        lock.close()                                    # 释放本机锁，新进程自己拿
+                        sys.stdout.flush()
+                        if new_key:
+                            os.environ[REEXEC_KEY_ENV] = new_key       # 新进程据此识别「自更新后仍过期」的循环
+                        os.execv(sys.executable, _reexec_argv())
                     else:
-                        (HOME / "runner_fresh").unlink(missing_ok=True)     # 让下一次 start 一定刷新，不受 10 分钟节流
-                        if _refresh_runner():
-                            new_key = _update_key()
-                            say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
-                            db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
-                            lock.close()                                    # 释放本机锁，新进程自己拿
-                            sys.stdout.flush()
-                            if new_key:
-                                os.environ[REEXEC_KEY_ENV] = new_key       # 新进程据此识别「自更新后仍过期」的循环
-                            os.execv(sys.executable, _reexec_argv())
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
                 bad = _preflight() or _ml_env_gate(say) or _disk_gate(say)
