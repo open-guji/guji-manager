@@ -309,7 +309,12 @@ def _manifest_text(t: str, rw: Rewriter, shamap: dict[str, str]) -> tuple[str, i
             out.append(line)
             continue
         line2, k = rw.json_text(line)
-        d = json.loads(line2)
+        try:
+            d = json.loads(line2)
+        except ValueError:          # 断行（当年写一半被打断的清单行）：只做文本换名，别的原样留（11-28 脉经冻结包）
+            out.append(line2)
+            n += k
+            continue
         if isinstance(d.get("sha256"), str) and d["sha256"] in shamap:
             d["sha256"] = shamap[d["sha256"]]
             line2 = json.dumps(d, ensure_ascii=False) + ("\n" if line.endswith("\n") else "")
