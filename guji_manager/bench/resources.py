@@ -536,6 +536,31 @@ def products(ws: Path, book: str, vol: str, cache: Path, label: str | None = Non
 
 
 # ------------------------------------------------------------------ 语料
+def _pinned_corpus(items: list, differ: list, dh: Path, vol: str, n: int) -> dict:
+    """工作区文件与册钉清单 sha 不符的本书语料（root=ws）→ {清单路径: 评测私有目录里的钉版文件}。
+    按清单 sha 经 `BlobCache.ensure` 取 R2 blob，复制到 `<dh>/bench-cache/corpus-pins/<sha>/<原文件名>`（保留后缀，
+    语料读取按后缀认格式）。R2 上取不到的不放进结果，调用方照旧报缺资源。"""
+    import shutil
+    from .._cv import BlobCache, WorkerSource
+    want = [i for i in items if i["path"] in set(differ) and i["root"] == "ws"]
+    if not want:
+        return {}
+    cache = BlobCache()
+    cache.ensure(WorkerSource(), [i["sha256"] for i in want], ext="txt")
+    out = {}
+    for i in want:
+        if not cache.has(i["sha256"]):
+            continue
+        dst = Path(dh) / "bench-cache" / "corpus-pins" / i["sha256"] / Path(i["path"]).name
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_suffix(dst.suffix + f".tmp{os.getpid()}")
+            shutil.copyfile(cache.path(i["sha256"]), tmp)
+            os.replace(tmp, dst)
+        out[i["path"]] = dst
+    return out
+
+
 def corpus(ws: Path, dh: Path, vols, pins_by_vol: dict) -> tuple[dict, dict]:
     """按各册**生效的** `corpus:` 总号（`pins_of`，同交单预检：册 yaml／基础配置里写的那个，不看钉子账最后一行——
     W1 回滚后最后一行不是现行值）展开三层清单（cv `core.corpus_pin.load_manifest`），本机缺的按清单 sha 从 R2 取回
@@ -558,17 +583,23 @@ def corpus(ws: Path, dh: Path, vols, pins_by_vol: dict) -> tuple[dict, dict]:
                 man = load_manifest(ws, n, v)
             except (FileNotFoundError, ValueError) as e:
                 raise Missing("corpus", f"册 {v} 的语料 corpus {n} 清单读不了：{e}", "先 guji db pull（缓存里应已拉过）") from e
-            if got["not_in_r2"] or got["differ_not_overwritten"]:
-                raise Missing("corpus", f"册 {v} corpus {n}：R2 缺 {len(got['not_in_r2'])} 个、本机内容与清单不符 "
-                              f"{len(got['differ_not_overwritten'])} 个（{(got['differ_not_overwritten'] or got['not_in_r2'])[:3]}）",
-                              "R2 缺的找该书负责线 guji corpus upload；不符的删缓存重取")
             items = [i for i in man["items"] if not _not_corpus(i["root"], i["path"])]
-            miss = [i["path"] for i in items if not (_base(i["root"], i["path"], ws) / i["path"]).exists()]
+            # 册钉的是 v{n}，工作区里的文件可能已是更新版（如 004 钉 v82、工作区已 v90）：评测要的是钉的那版，
+            # 所以工作区文件与清单 sha 不符的**本书语料**按清单 sha 从 R2 blob 取到评测私有目录用，不读也不改工作区文件；
+            # 引擎仓（repo 根）文件不符仍报缺资源（那是引擎自带的，不该有本机改动）。
+            pinned = _pinned_corpus(items, got["differ_not_overwritten"], dh, v, n)
+            bad = [x for x in got["differ_not_overwritten"] if x not in pinned]
+            if got["not_in_r2"] or bad:
+                raise Missing("corpus", f"册 {v} corpus {n}：R2 缺 {len(got['not_in_r2'])} 个、本机内容与清单不符 "
+                              f"{len(bad)} 个（{(bad or got['not_in_r2'])[:3]}）",
+                              "R2 缺的找该书负责线 guji corpus upload；不符的删缓存重取")
+            miss = [i["path"] for i in items if i["path"] not in pinned
+                    and not (_base(i["root"], i["path"], ws) / i["path"]).exists()]
             if miss:
                 raise Missing("corpus", f"册 {v} corpus {n} 取完仍缺 {len(miss)} 个文件：{miss[:3]}")
 
             def paths(root):
-                return [str(_base(i["root"], i["path"], ws) / i["path"]) for i in items
+                return [str(pinned.get(i["path"]) or (_base(i["root"], i["path"], ws) / i["path"])) for i in items
                         if i["group"] == "reference" and i["root"] == root]
             by_vol[v] = {"pin": n, "book_corpus": paths("ws"), "general_corpus": paths("repo")}
             import hashlib
