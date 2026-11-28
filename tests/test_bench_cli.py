@@ -463,3 +463,47 @@ def test_canon_vols(tmp_path):
         (tmp_path / "books" / f"{v}.yaml").write_text("{}")
     plan, ren = R.canon_vols(tmp_path, {"01": [5, 6], "053": None, "9": [1]})
     assert plan == {"1": [5, 6], "053": None, "9": [1]} and ren == {"01": "1"}
+
+
+def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
+    """盘剩余不够时按最近使用淘汰别的书的缓存；不动本书、不动正拿着锁的书（#18391）。"""
+    import os
+    import shutil as sh
+    import time as _t
+    c = tmp_path / "bench-cache"
+    for i, b in enumerate(["old", "mid", "keep", "busy"]):
+        for sub in ("books", "products"):
+            (c / sub / b).mkdir(parents=True)
+        if b == "old":
+            (c / "books" / "old" / ".central.json").write_text('{"ws": "ws-old"}', encoding="utf-8")
+        for sub in ("books", "products"):
+            os.utime(c / sub / b, (_t.time() - 1000 + i, _t.time() - 1000 + i))
+    (c / "datahome" / "main" / "ws-old").mkdir(parents=True)
+    state = {"free": 1.0}
+    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": state["free"] * 2**30})())
+    real_rmtree = sh.rmtree
+
+    def rm(p, **k):
+        real_rmtree(p, **k)
+        state["free"] += 5                                  # 删一批就够了
+    monkeypatch.setattr(sh, "rmtree", rm)
+    import fcntl
+    (c / "locks").mkdir()
+    fh = open(c / "locks" / "busy.lock", "w")
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    try:
+        n = R.evict(c, "keep", min_free_gb=10, say=lambda m: None)
+    finally:
+        fh.close()
+    assert n == 3 and not (c / "books" / "old").exists() and not (c / "datahome" / "main" / "ws-old").exists()
+    assert (c / "books" / "mid").exists() and (c / "books" / "keep").exists() and (c / "books" / "busy").exists()
+    state["free"] = 100
+    assert R.evict(c, "keep", min_free_gb=10) == 0
+
+
+def test_prune_work_keeps_latest(tmp_path):
+    d = tmp_path / "work" / "decide" / "bk"
+    for n in ("20261128-010000", "20261128-020000", "20261128-030000", "fetch"):
+        (d / n).mkdir(parents=True)
+    assert R.prune_work(d, keep=1) == 2
+    assert sorted(p.name for p in d.iterdir()) == ["20261128-030000", "fetch"]
