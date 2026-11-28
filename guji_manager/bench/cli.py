@@ -88,6 +88,10 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             m = central_marker(ws)
             res["data"] = str(dh / str((m or {}).get("branch") or "main") / str(m["ws"])) if m else str(ws)
         env["central"] = R.central_rev(dh, ws, Path(res["data"]))
+        if plan:
+            plan, ren = R.canon_vols(Path(res["data"]), plan)   # 金标册号写法与中心库不同（01／1）：按中心库的叫
+            if ren:
+                env["vol_alias"] = ren
         pv = R.pins(ws, dh, list(plan)) if plan else {}
         if pv:
             env["pins"] = pv                               # 整份钉子与来源层（同 guji job precheck），可原样复现
