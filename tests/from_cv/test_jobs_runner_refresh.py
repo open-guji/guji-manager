@@ -150,12 +150,13 @@ def test_refresh_refuses_when_checkout_has_diverged(monkeypatch, tmp_path):
 
 
 def test_outdated_again_after_self_update_does_not_exec_again(monkeypatch, tmp_path):
-    """自更新后的进程仍判过期（目标没真正生效）：不再 exec，继续跑，不无限循环。"""
+    """自更新后的进程仍判过期、拉新也没换到东西（拉新后目标＝exec 时的目标）：不再 exec，继续跑，不无限循环。
+    要先拉新再比（11-28：拉新前比，上游发了新版也判成循环）。"""
     fake_db, order, execs = _setup(monkeypatch, tmp_path, claims=[None, None], outdated_seq=[True, True],
                                    refresh_ok=True)
     monkeypatch.setattr(R, "_update_key", lambda: "aaa+bbb")
     monkeypatch.setenv(R.REEXEC_KEY_ENV, "aaa+bbb")
     said: list[str] = []
     _run(fake_db, idle_minutes=0, say=said.append)      # 队列空就退出，不进常驻空闲
-    assert execs == [] and "refresh" not in order
+    assert execs == [] and "refresh" in order
     assert any("不再 exec" in s for s in said)
