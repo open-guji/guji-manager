@@ -352,6 +352,34 @@ def test_corpus_resource(monkeypatch, tmp_path):
         R.corpus(tmp_path, tmp_path, ["01"], {"01": {"corpus": [7, "册 yaml"]}})
 
 
+def test_corpus_pinned_version_not_workspace(monkeypatch, tmp_path):
+    """册钉 v82、工作区已是更新版（sha 不符）：用清单 sha 对应的 R2 blob（评测私有目录），不读也不改工作区文件；repo 根文件不符仍报缺。"""
+    import hashlib
+    from guji_manager import _cv
+    from guji_manager.ops import corpus_pack as CP
+    ws, dh = tmp_path / "ws", tmp_path / "dh"
+    (ws / "corpus").mkdir(parents=True)
+    (ws / "corpus" / "bk.txt").write_text("新版")
+    old = "舊版".encode()
+    sha = hashlib.sha256(old).hexdigest()
+    cache = _cv.BlobCache(tmp_path / "blobs")
+    cache.put(sha, old)
+    monkeypatch.setattr(_cv, "BlobCache", lambda *a, **k: cache)
+    monkeypatch.setattr(_cv, "WorkerSource", lambda *a, **k: object(), raising=False)
+    man = {"items": [{"group": "reference", "root": "ws", "path": "corpus/bk.txt", "sha256": sha, "store": "r2"}]}
+    monkeypatch.setattr(CP, "fetch_blobs", lambda ws_, n, v: {"not_in_r2": [], "differ_not_overwritten": ["corpus/bk.txt"]})
+    monkeypatch.setattr(_cv, "core_corpus_pin_load_manifest", lambda ws_, n, v: man, raising=False)
+    monkeypatch.setattr(_cv, "_base", lambda root, path, w: ws, raising=False)
+    monkeypatch.setattr(_cv, "_not_corpus", lambda root, path: False, raising=False)
+    res, _ = R.corpus(ws, dh, ["004"], {"004": {"corpus": [82, "册 yaml"]}})
+    (p,) = res["book_corpus"]
+    assert p != str(ws / "corpus/bk.txt") and Path(p).name == "bk.txt" and Path(p).read_bytes() == old
+    assert (ws / "corpus" / "bk.txt").read_text() == "新版"           # 工作区文件不动
+    man["items"][0]["root"] = "repo"                                  # 引擎仓文件不符：照旧报
+    with pytest.raises(R.Missing, match="本机内容与清单不符 1"):
+        R.corpus(ws, dh, ["004"], {"004": {"corpus": [82, "册 yaml"]}})
+
+
 def test_guard_picks_dataset_guards_and_cost_per_book(fake, monkeypatch):
     """没在框架里登记护栏、只在 dataset guards/ 有的 bench 也进发版护栏；cost 按书写时只跳 heavy 的那本（CV3 提议，11-28）。"""
     spec, ds, tmp = fake
