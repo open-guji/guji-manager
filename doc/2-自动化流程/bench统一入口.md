@@ -46,6 +46,8 @@
 `./bench-results/<bench>/<书>/<时间>/`（`--out` 改）：`result.json`（schema 1：主指标、全部指标、护栏、对照、`env` 里的 cv／manager／测试集／书仓／中心库 rev／产物包标签）、`items.jsonl`（逐样本，翻转清单用）、`report.md`、`ctx.json`（资源路径）。
 status 只有 ok、regressed、skipped、no_gold，跑崩了记 failed（护栏按不过算）。
 
+**缓存上限**：备资源前 bench-cache 所在盘剩余不到 `GUJI_BENCH_FREE_GB`（缺省 15）GB，就按最近使用从旧到新删别的书的 `books/`、`products/`、`datahome/<该书工作区>`（都能重取；不动本书、不动别的进程正拿着锁的书）；`work/<bench>/<书>/` 只留最近 `GUJI_BENCH_KEEP_WORK`（缺省 2）次。执行方领单前盘不够也会整个清掉 bench-cache。
+
 ## 交执行机（`--job`）
 
 `guji bench run <bench> --book <书> [--vol …] [--arg k=v] [--params JSON] [--publish] --job [--cv <ref>] [--why …]`

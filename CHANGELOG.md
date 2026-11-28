@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-28，GM2，#18391 执行机磁盘满）：bench-cache 加淘汰——备资源前盘剩余不到 15 GB（`GUJI_BENCH_FREE_GB`）就按最近使用删别的书的书仓检出、产物包、中心库副本（不动本书、不动正拿着锁的书）；`work/<bench>/<书>/` 只留最近 2 次（`GUJI_BENCH_KEEP_WORK`）；执行方领单前盘不够时也清 bench-cache。
+
 ## [0.7.19] - 2026-11-28
 
 - PATCH（11-28，CV2/CV0，GM2 发）：`guji bench` 兄弟分片的 gold_extra 随金标一起稀疏检出，needs 含 models 时先 `guji model fetch`（#1313）；金标册号按数值对中心库册配置（01／1 同册，#1314）。修 #18402–#18404 缺 char-clustering crops。L0。
