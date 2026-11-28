@@ -6,6 +6,10 @@
 
 ## [未发版]
 
+## [0.7.19] - 2026-11-28
+
+- PATCH（11-28，CV2/CV0，GM2 发）：`guji bench` 兄弟分片的 gold_extra 随金标一起稀疏检出，needs 含 models 时先 `guji model fetch`（#1313）；金标册号按数值对中心库册配置（01／1 同册，#1314）。修 #18402–#18404 缺 char-clustering crops。L0。
+
 ## [0.7.18] - 2026-11-28
 
 - PATCH（11-28，CV0，册号位数统一）：`ops/rename_volume` 连语料钉子账 `config/corpus-pack/pins/<册>.json` 一起挪（只挪不改内容）；漏挪时 cv 找不到账、语料指纹退回 `corpus-vN`，殿本 vol01 演练 align_ref 起整串误判过期（glyph_match 202 页「上游产物变了」、seed_admit 八个 *_fingerprint）。挪过后改名前后 status 逐步逐页一致，不用 rename-seal。册层语料目录（`config/corpus-pack/vol/<册>`、`config/corpus-vol/<册>`，清单路径带册名）有就列为冲突、拒改。新测 1 条。
