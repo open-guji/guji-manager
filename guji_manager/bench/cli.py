@@ -77,7 +77,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         return ("no_gold", f"{spec.id} 在 {book} 的金标里没有册 {vols}")
     need = set(spec.needs)
     if need & {"config", "code", "raw", "products", "glyph_lib", "corpus", "models"}:   # corpus 要册配置里的钉子
+        if not a.ws:
+            R.evict(cache, book)                           # 先腾地方：执行机盘小，各书缓存不设上限会塞满（#18391）
         ws = R.book_ws(book, cache, a.ws, update=not a.offline)
+        if not a.ws:
+            R.touch(cache, book)
         dh = R.data_home_for(ws, cache, a.ws)
         res["ws"], res["data_home"] = str(ws), str(dh)
         env["book_repo"] = R.git_head(ws)
@@ -147,6 +151,7 @@ def run_one(spec, book: str, a, params: str | None = None, against: Path | None 
     stamp = time.strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     out = _results_root(a) / spec.id / book / stamp
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp
+    R.prune_work(work.parent)                              # 同 bench 同书只留最近几次的中间文件（原来不设上限，#18391）
     work.mkdir(parents=True, exist_ok=True)
     try:
         with R.lock(R.cache_root(a.cache), book):         # 同机同书备资源串行（书仓、db pull、钉版库都写同一缓存）

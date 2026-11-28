@@ -1361,7 +1361,9 @@ def _clean_book_artifacts(ws: str, book: str) -> int:
 
 
 #: 空间不够时依次清的本地缓存（可重建，总授权里的「清本地缓存」）：先 uv，还不够再 guji-data
-_CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data")
+_CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data",
+           # bench 资源缓存（书仓检出、产物包、中心库副本）都能重取；领单前才清，不在跑单时动（#18391）
+           Path(os.environ.get("GUJI_DATA_HOME") or (Path.home() / ".guji-data")) / "bench-cache")
 
 
 def _free_gb() -> float:
