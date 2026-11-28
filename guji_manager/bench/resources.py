@@ -95,13 +95,12 @@ def lock(cache: Path, book: str, timeout: float = 3600):
 
 # ------------------------------------------------------------------ 册号
 def canon_vols(data: Path, plan: dict) -> tuple[dict, dict]:
-    """金标 plan 的册号换成中心库册配置（`books/<册>.yaml`）的写法：同一册按数值认（cv `core.volume_id.same_volume`，
+    """金标 plan 的册号换成中心库册配置（`books/<册>.yaml`）的写法：同一册按数值认（口径同 cv `core.volume_id.same_volume`，
     1、01、001 同册；如脉经金标 `01`、中心库 11-27 起 `1`）。金标不改，bench 自己按 `ctx.vols` 造视图。
     返回（新 plan，{金标册号: 中心库册号}）；找不到对应册配置的照旧（后面取钉子会报缺 config）。"""
-    try:
-        from open_guji_cv.core.volume_id import same_volume
-    except ImportError:                                      # 旧 cv 没有：不换
-        return plan, {}
+    def same_volume(a, b) -> bool:                          # 同 cv core.volume_id.same_volume（不经门面直引 cv 内部，自写一份）
+        a, b = str(a), str(b)
+        return a == b or (a.isdigit() and b.isdigit() and int(a) == int(b))
     books = [f.stem for f in (Path(data) / "books").glob("*.yaml")] if (Path(data) / "books").is_dir() else []
     out, ren = {}, {}
     for v, pages in plan.items():

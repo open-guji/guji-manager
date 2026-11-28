@@ -458,7 +458,6 @@ def test_models_fetch(monkeypatch):
 
 
 def test_canon_vols(tmp_path):
-    pytest.importorskip("open_guji_cv.core.volume_id")
     (tmp_path / "books").mkdir()
     for v in ("1", "2", "053"):
         (tmp_path / "books" / f"{v}.yaml").write_text("{}")
