@@ -38,20 +38,20 @@ def test_parse_and_refs(tmp_path):
 def test_build_versions_and_forbidden(tmp_path):
     from guji_manager._cv import central_data_dir
     pytest.importorskip("open_guji_cv.core.book_config").check_group_layer
-    ws = gc.workdir("wyg")
-    src = _y(tmp_path / "wyg.yaml", {"expected_cols": 8, "params": {"align_ref": {"coord_dp": True}}})
-    f1 = gc.build("wyg", src, ws, note="首版")
-    f2 = gc.build("wyg", src, ws)
+    ws = gc.workdir("wenyuange")
+    src = _y(tmp_path / "wenyuange.yaml", {"expected_cols": 8, "params": {"align_ref": {"coord_dp": True}}})
+    f1 = gc.build("wenyuange", src, ws, note="首版")
+    f2 = gc.build("wenyuange", src, ws)
     assert (f1.name, f2.name) == ("v1.yaml", "v2.yaml")
     d = yaml.safe_load(f1.read_text(encoding="utf-8"))
     assert d["meta"]["version"] == 1 and d["expected_cols"] == 8
-    assert gc.versions(central_data_dir("group-wyg")) == [1, 2]
+    assert gc.versions(central_data_dir("group-wenyuange")) == [1, 2]
     with pytest.raises(SystemExit):
-        gc.build("wyg", _y(tmp_path / "bad.yaml", {"corpus": 3}), ws)
+        gc.build("wenyuange", _y(tmp_path / "bad.yaml", {"corpus": 3}), ws)
     with pytest.raises(SystemExit):
-        gc.build("wyg", _y(tmp_path / "bad2.yaml", {"params": {"char_decide": {"follow_ref": "a=b"}}}), ws)
+        gc.build("wenyuange", _y(tmp_path / "bad2.yaml", {"params": {"char_decide": {"follow_ref": "a=b"}}}), ws)
     with pytest.raises(SystemExit, match="meta"):
-        gc.build("wyg", _y(tmp_path / "m.yaml", {"meta": {}, "expected_cols": 8}), ws)
+        gc.build("wenyuange", _y(tmp_path / "m.yaml", {"meta": {}, "expected_cols": 8}), ws)
 
 
 def test_pull_requires_group_copy(tmp_path, monkeypatch):
@@ -75,3 +75,28 @@ def test_pull_requires_group_copy(tmp_path, monkeypatch):
         workcopy.refresh_group_configs(None, wsd)
     _y(gc.version_file(workcopy.borrowed_root("group-wyg", "main"), 1), {"expected_cols": 8})
     assert workcopy.refresh_group_configs(None, wsd) == {"group-wyg": 7}
+
+
+def test_renamed_group_warns_on_pull_and_refuses_publish(tmp_path, monkeypatch, capsys):
+    """组改名（2026-11-29）：书引旧名 wyg@1 照样拉，只警告改名；publish 旧名直接拒；新名不警告。"""
+    assert gc.rename_warning("wyg", 1) and "wenyuange@1" in gc.rename_warning("wyg", 1)
+    assert "wuyingdian" in gc.rename_warning("wyd", 2) and gc.rename_warning("wenyuange", 1) is None
+    wsd = tmp_path / "ws"
+    wsd.mkdir()
+    (wsd / ".central.json").write_text('{"ws": "988g3f0wsu", "branch": "main"}', encoding="utf-8")
+    data = workcopy.data_dir(wsd)
+    _y(data / "config" / "book_defaults.yaml", {"groups": {"config": "wyg@1", "glyph": ["wyg"]}})
+    monkeypatch.setattr(workcopy, "readonly_copy", lambda *a, **k: (7, True))
+    _y(gc.version_file(workcopy.borrowed_root("group-wyg", "main"), 1), {"expected_cols": 8})
+    assert workcopy.refresh_group_configs(None, wsd) == {"group-wyg": 7}
+    err = capsys.readouterr().err
+    assert "已改名 wenyuange" in err and "glyphlib" not in err
+    _y(data / "config" / "book_defaults.yaml", {"groups": {"config": "wenyuange@1", "glyph": ["wyg"]}})
+    _y(gc.version_file(workcopy.borrowed_root("group-wenyuange", "main"), 1), {"expected_cols": 8})
+    assert workcopy.refresh_group_configs(None, wsd) == {"group-wenyuange": 7}
+    assert "改名" not in capsys.readouterr().err       # 字形组仍写 wyg：不报警
+    src = _y(tmp_path / "g.yaml", {"expected_cols": 8})
+    with pytest.raises(SystemExit, match="已改名 wuyingdian"):
+        gc.build("wyd", src, tmp_path)
+    with pytest.raises(SystemExit, match="已改名 wenyuange"):
+        gc.publish(None, None, "wyg", src)

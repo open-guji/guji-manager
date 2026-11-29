@@ -95,7 +95,8 @@ def code_problems(n: int, ws: Path | None) -> list[str]:
 
 def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
     """返回 {rows: [{book, pins}], problems: [str], values: {键: {值: [册…]}}}。"""
-    rows, problems = [], []
+    from ..ops.group_config import parse_ref, rename_warning
+    rows, problems, warnings = [], [], []
     values: dict[str, dict] = {k: {} for k in PIN_KEYS}
     for b in books:
         try:
@@ -104,6 +105,14 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
             problems.append(f"{b}：读不了册配置（{type(e).__name__}: {e}）")
             continue
         rows.append({"book": b, "pins": p})
+        g = (p.get("_group") or (None, ""))[0]
+        if g:                                            # 组已改名：只警告、不算问题（不拦交单）
+            try:
+                w = rename_warning(*parse_ref(g))
+            except SystemExit:
+                w = None
+            if w and w not in warnings:
+                warnings.append(w)
         for k, (v, _) in p.items():
             if k in values:
                 values[k].setdefault(v, []).append(b)
@@ -119,7 +128,7 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
             problems.append(f"{k} 全批不一致：" + "，".join(parts))
     for n in sorted({v for v in values["code"] if isinstance(v, int)}):
         problems += code_problems(n, ws)
-    return {"rows": rows, "problems": problems, "values": values}
+    return {"rows": rows, "problems": problems, "values": values, "warnings": warnings}
 
 
 def _span(bs: list[str]) -> str:
@@ -133,6 +142,8 @@ def render(res: dict) -> str:
             ("—" if v is None else f"{v}" + ("*" if src == "册 yaml" else "")) for v, src in (r["pins"][k] for k in PIN_KEYS))
             + "\t" + (r["pins"].get("_group") or ("—", ""))[0])
     L.append("（* ＝ 册 yaml 自己钉的，会压过基础配置）")
+    for w in res.get("warnings") or []:
+        L.append(f"⚠ {w}")
     if res["problems"]:
         L.append(f"\n✗ {len(res['problems'])} 处问题，先修再交单：")
         L += [f"  - {p}" for p in res["problems"]]
