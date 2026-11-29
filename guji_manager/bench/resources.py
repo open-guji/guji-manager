@@ -371,7 +371,24 @@ def _pull_cache(book: str, p: Path) -> subprocess.CompletedProcess:
     head = run(["git", "rev-parse", "HEAD"], p).stdout.strip()
     if want and head != want:                              # 快进完不在远端 main 上（缓存检出了别的提交／分支）：别拿它冒充最新
         return subprocess.CompletedProcess(r.args, 1, "", f"缓存书仓 HEAD {head[:10]} 不是远端 main {want[:10]}")
+    # 再问一次 GitHub 上 main 现在在哪（ls-remote，不下载）：fetch 退出码 0 却没拿到新提交时（11-29 worker-34 两份都停在
+    # 11-24 的 k27），本地两份互相对得上也是旧的。问不到（没网）不判
+    url = run(["git", "remote", "get-url", "origin"], src or p).stdout.strip()
+    remote = _remote_main(url) if url.startswith("https://") else None
+    if remote and head != remote:
+        return subprocess.CompletedProcess(r.args, 1, "", f"缓存书仓 HEAD {head[:10]} 落后远端 main {remote[:10]}"
+                                                         f"（fetch 没拿到新提交，查执行机网络／凭据）")
     return r
+
+
+def _remote_main(url: str) -> str | None:
+    try:
+        r = subprocess.run(["git", "ls-remote", url, "refs/heads/main"], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = r.stdout.split()
+    return out[0] if r.returncode == 0 and out else None
 
 
 def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = True) -> Path:
