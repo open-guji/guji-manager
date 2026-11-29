@@ -6,6 +6,11 @@
 
 ## [未发版]
 
+## [0.7.26] - 2026-11-29
+
+- PATCH（11-29，GM2，CV4／CV0 报 史記 #18425）：bench 取资源更新缓存书仓按显式 `+refs/heads/main:refs/remotes/origin/main` 取远端 main，快进后 HEAD 不等远端 main 就报缺资源（执行机本机书仓跟踪引用停旧时，缓存曾停在 k27 当成最新）；kind=bench 没给 ws_glob 时跟 `bench.book`，不再落成殿本缺省（#1339）。
+- PATCH（11-29，GM2）：测试每次开跑前清 `_cv` 门面上残留的模块全局（#1336，原直投 main，本版合回 dev）。
+
 ## [0.7.25] - 2026-11-29
 
 - PATCH（11-29，GM2，SJ 转用户「通用护栏」）：0 页产物护栏（#1334）。pipeline 各步都是「0 页」一律判单子失败，不再只限 `--pages all`；整册存包 manifest 记 `digest`，`products pack promote` 发现与现 main 摘要相同（空跑换名、换机器取包记号没了）就拒，`--why` 放行；`guji round-check` 候选包与 main 各步产物 manifest 一字不差 → `summary.unchanged`、不能标 main，汇总表加「空跑」列（取代史記书仓 jobs/README 收轮手查「每步页数非 0」）。
