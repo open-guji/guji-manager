@@ -7,6 +7,8 @@ import sys
 import time
 from pathlib import Path
 
+from .publish import PUBLISHABLE
+
 from . import legacy
 from . import resources as R
 
@@ -195,7 +197,10 @@ def _print(r, out: Path) -> None:
 
 
 def _maybe_publish(a, r, out: Path) -> None:
-    if not getattr(a, "publish", False) or r.status in ("failed",):
+    if not getattr(a, "publish", False):
+        return
+    if r.status not in PUBLISHABLE:
+        print(f"    不写中心库：{r.status} 没有结论（只发 {'／'.join(PUBLISHABLE)}；CV0 11-29）")
         return
     from . import publish as P
     try:

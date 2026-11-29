@@ -150,11 +150,23 @@ def test_publish_run_id_suffix_utc_and_history_filter(fake, monkeypatch):
     assert row["ran_at"].endswith("Z") and "T" in row["ran_at"]
     conn = d1conn.connect()
     P.publish(out, conn=conn)
-    r2, out2 = cli.run_one(spec, "nobook", a)                # 没金标 → no_gold，也能发，但缺省 history 不列
+    r2, out2 = cli.run_one(spec, "nobook", a)                # 没金标 → no_gold：没有结论，不发（CV0 11-29）
     assert r2.status == "no_gold"
-    P.publish(out2, conn=conn)
-    assert P.history("t-fake", "nobook", conn=conn) == []
-    assert len(P.history("t-fake", "nobook", conn=conn, all_status=True)) == 1
+    with pytest.raises(ValueError, match="不发布"):
+        P.publish(out2, conn=conn)
+    assert P.history("t-fake", "nobook", conn=conn, all_status=True) == []
+
+
+def test_maybe_publish_skips_unconcluded(fake, monkeypatch, capsys):
+    """--publish 遇 skipped／no_gold 不写 bench_runs，只打一行说明（CV1 误发过 skipped 行，CV0 11-29）。"""
+    spec, ds, tmp = fake
+    from guji_manager.bench import publish as P
+    called = []
+    monkeypatch.setattr(P, "publish", lambda *x, **k: called.append(1) or "rid")
+    a = cli._fix(_args(ds, tmp, extra=["--book", "nobook", "--publish"]))
+    r, out = cli.run_one(spec, "nobook", a)
+    cli._maybe_publish(a, r, out)
+    assert not called and "不写中心库" in capsys.readouterr().out
 
 
 def test_lock_serializes(tmp_path):

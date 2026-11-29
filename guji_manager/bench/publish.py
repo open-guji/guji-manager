@@ -67,11 +67,15 @@ def row_of(out: Path, *, baseline: bool = False, note: str = "", by: str | None 
             "result": json.dumps(d, ensure_ascii=False, sort_keys=True, default=str)}
 
 
+#: 只有这两种有结论、进 bench_runs
+PUBLISHABLE = ("ok", "regressed")
+
+
 def publish(out: Path, conn=None, **kw) -> str:
     """写一行；返回 run_id。同一 run_id 已有就不动（`ON CONFLICT DO NOTHING`）。"""
     r = row_of(out, **kw)
-    if r["status"] == "failed":
-        raise ValueError("跑崩的结果不发布")
+    if r["status"] not in PUBLISHABLE:              # skipped／no_gold／failed 没有结论，进表只会混进历次和基线（CV0 11-29）
+        raise ValueError(f"{r['status']} 的结果不发布（只发 {'／'.join(PUBLISHABLE)}）")
     if conn is None:
         from ..datastore import d1conn
         conn = d1conn.connect()
