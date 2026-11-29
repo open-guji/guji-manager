@@ -21,9 +21,8 @@ from pathlib import Path
 TOKENS = (("GUJI_DATA_TOKEN", "中心库读写（db pull/sync、取包）", ("GUJI_DATA_TOKEN", "GUJI_DATA_TOKEN_PROD")),
           ("GH_TOKEN", "触发网站发布 proofing-sync、推 book-text", ("GH_TOKEN", "GITHUB_TOKEN")),
           )
-# 可选：缺了只提示（0.5.0 起网站票缺省读中心库收件箱，用 GUJI_DATA_TOKEN_READ；CELLREVIEW_TOKEN 只在应急读旧 KV、
-# `pending --kv` 直写待审单时用）
-OPTIONAL_TOKENS = (("CELLREVIEW_TOKEN", "应急读旧 KV、pending --kv 直写待审单", ("CELLREVIEW_TOKEN",)),)
+# 可选令牌：现在没有。网站票读中心库收件箱，用 GUJI_DATA_TOKEN_READ；CELLREVIEW_TOKEN（读旧 KV、`pending --kv` 直写）2026-11-29 退役
+OPTIONAL_TOKENS: tuple = ()
 # 本机 manager／cv 低于这些版本时，换单与收单的行为与文档不符（见 COMPAT.md、CHANGELOG）
 MIN_MANAGER = ((0, 5, 0), "读票缺省读 web_inbox、collect 落格修复（≥0.4.68）、--books 区间写法")
 MIN_CV = ((0, 9, 0), "cv < 0.9.0 时 `guji pipeline <命令>` 前缀不可用，要写老写法 `guji <命令>`；其余照常（COMPAT.md）")

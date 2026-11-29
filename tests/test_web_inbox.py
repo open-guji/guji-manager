@@ -1,4 +1,4 @@
-"""网站收件箱 web_inbox（A20 11-21）：--from-inbox 读到的票与 --from-kv 产出逐字节相同。"""
+"""网站收件箱 web_inbox（A20 11-21）：--from-inbox（缺省）读票；--from-kv／GUJI_VOTES_FROM=kv 2026-11-29 退役。"""
 
 from __future__ import annotations
 
@@ -70,32 +70,34 @@ def _args(tmp_path, monkeypatch, out, **kw):
     monkeypatch.setenv("GUJI_WORKSPACE", str(ws))
     monkeypatch.setenv("TOK", "t")
     base = dict(book="vol04", site_book=BOOK, rev=REV, cord=None, no_box_check=True, tol=8.0, include_none=True,
-                from_file=None, from_kv=False, from_inbox=False, token_env="TOK", source="测试", out=str(out),
+                from_file=None, from_kv=False, from_inbox=False, source="测试", out=str(out),
                 pack=None, sheet=None, items=False, allow_empty=False)
     return argparse.Namespace(**{**base, **kw})
 
 
-def test_draft_from_inbox_byte_identical_to_kv(tmp_path, monkeypatch):
+def test_draft_from_inbox(tmp_path, monkeypatch):
     kv = [vote("1:1:1", "char", "甲", ts=5), vote("1:1:2", "none", voter="v2", ts=3),
           vote("1:1:3", "char", "乙", ts=2), vote("1:1:3", "char", "丙", voter="v9", ts=4)]
     keyed = [(f"cr:{REV}:{BOOK}:{v['a']}:{v['voter']}", v) for v in kv]
     keyed.append((f"cr:004-r2:{BOOK}:1:1:1:v1", vote("1:1:1", "char", "丁", rev="004-r2")))   # 别的单，不读
-    monkeypatch.setattr(C, "_fetch_kv", lambda *a, **k: kv)
-    monkeypatch.setattr(C, "_fetch_kv_items", lambda *a, **k: [])
     monkeypatch.setattr(WI, "fetch", lambda *a, **k: (rows_of(reversed(keyed)), 9))
-    C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "kv", from_kv=True))
     C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "ib", from_inbox=True))
-    assert (tmp_path / "kv" / "drafts.jsonl").read_text(encoding="utf-8").count("\n") >= 2
+    assert (tmp_path / "ib" / "drafts.jsonl").read_text(encoding="utf-8").count("\n") >= 2
+    C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "dflt"))                 # 什么来源都不给：缺省也读收件箱，结果相同
     for f in ("drafts.jsonl", "held.tsv"):
-        a, b = (tmp_path / "kv" / f), (tmp_path / "ib" / f)
+        a, b = (tmp_path / "ib" / f), (tmp_path / "dflt" / f)
         assert a.exists() == b.exists()
         if a.exists():
             assert a.read_bytes() == b.read_bytes(), f
 
 
-def test_draft_rejects_both_sources(tmp_path, monkeypatch):
-    with pytest.raises(SystemExit, match="只能选一个"):
-        C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "x", from_kv=True, from_inbox=True))
+def test_draft_from_kv_retired(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="已退役"):
+        C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "x", from_kv=True))
+    monkeypatch.setenv("GUJI_VOTES_FROM", "kv")
+    with pytest.raises(SystemExit, match="已退役"):
+        C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "y"))
+
 
 
 def test_allow_empty_accepts_inbox(tmp_path, monkeypatch):
@@ -141,6 +143,8 @@ def test_by_prefix_reads_without_book(monkeypatch):
     monkeypatch.setattr(WI, "fetch", fake_fetch)
     assert [v["n"] for v in WI.by_prefix("thread", "th:x:")] == [1, 2]
     assert got["args"] == ("thread", "")
+
+
 def test_votes_default_is_inbox(monkeypatch):
     import argparse
     from guji_manager import cli_cellvotes as CV, collect as C
@@ -150,7 +154,8 @@ def test_votes_default_is_inbox(monkeypatch):
     assert CV._live(a) and a.from_inbox
     b = argparse.Namespace(from_kv=False, from_inbox=False, from_file="x.jsonl")
     assert not CV._live(b)
-    monkeypatch.setenv("GUJI_VOTES_FROM", "kv")
-    assert C.votes_from_flag() == "--from-kv"
-    c = argparse.Namespace(from_kv=False, from_inbox=False, from_file=None)
-    assert not CV._live(c)
+    monkeypatch.setenv("GUJI_VOTES_FROM", "kv")                       # 退役：不再悄悄改读别的来源
+    with pytest.raises(SystemExit, match="kv 已退役"):
+        C.votes_from_flag()
+    with pytest.raises(SystemExit, match="已退役"):
+        CV._live(argparse.Namespace(from_kv=False, from_inbox=False, from_file=None))
