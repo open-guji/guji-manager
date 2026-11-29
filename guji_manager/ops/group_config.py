@@ -5,6 +5,10 @@
 - **钉**：书在 ``config/book_defaults.yaml`` 写 ``groups: {config: <组>@<版>}``；``guji db pull／sync`` 顺带把引用的组拉成
   ``borrowed_root('group-<组>')`` 只读副本，拉不到报错。
 - **组版本与字形库共享库版本是两套号**：``wyg@1`` 与 ``glyphlib-wyg-v1`` 各自升，互不相关。
+- **组改名（2026-11-29 用户定，CV0 转）**：组名改拼音全拼，旧名见 ``RENAMED``。旧名 ``group-<旧>`` 冻结只读、不删、不做别名：
+  书还引旧名照样能拉能跑，pull／precheck 只警告「组已改名」；``config-group publish`` 旧名直接拒。
+  只管**配置组**；字形共享库 ``glyphlib-wyg-v1`` 已推只能写一次、名字参与字形匹配，照旧在用，不报警（下一版起叫
+  ``glyphlib-wenyuange-v2``，GM2 定）。
 """
 from __future__ import annotations
 
@@ -16,6 +20,18 @@ from pathlib import Path
 GROUP_PREFIX = "group-"
 GROUP_DIR = "config/group"
 _REF = re.compile(r"^([a-z][a-z0-9_]*)@v?(\d+)$")
+#: 配置组改名表 {旧名: 新名}（2026-11-29；新名 v1 与旧名 v1 键值逐字相同）
+RENAMED = {"wyg": "wenyuange", "wyd": "wuyingdian"}
+
+
+def rename_warning(name: str, ver: int | None = None) -> str | None:
+    """书引了已改名的旧组名 → 警告文字（按 ``RENAMED`` 填新名）；没改名返回 None。只是提示，不拦跑。"""
+    new = RENAMED.get(name)
+    if not new:
+        return None
+    old = f"{name}@{ver}" if ver else name
+    want = f"{new}@{ver}" if ver else new
+    return f"配置组 {name} 已改名 {new}，请改 groups.config（{old} → {want}）；旧名冻结只读，照样能读"
 
 
 def parse_ref(v) -> tuple[str, int]:
@@ -78,12 +94,19 @@ def check(doc: dict, where: str) -> None:
         raise SystemExit(str(e)) from e
 
 
+def _refuse_renamed(name: str) -> None:
+    if name in RENAMED:
+        raise SystemExit(f"配置组 {name} 已改名 {RENAMED[name]}，旧名冻结只读，不再出新版：改用 "
+                         f"guji config-group publish {RENAMED[name]} …")
+
+
 def build(name: str, src_yaml: Path | str, base_ws: Path | str, *, note: str = "") -> Path:
     """出新版 ``v<N>``（N＝已有最大号 + 1）写进 ``group-<组>`` 的数据目录；``meta`` 补上版本、日期、备注。"""
     import yaml
 
     from .._cv import central_data_dir, central_marker
     src_yaml, base_ws = Path(src_yaml), Path(base_ws)
+    _refuse_renamed(name)
     ws = GROUP_PREFIX + name
     m = central_marker(base_ws) or {}
     if m.get("ws") != ws:
@@ -114,6 +137,7 @@ def publish(src, conn, name: str, src_yaml: Path | str, *, note: str = "", actor
             branch: str = "main", dry_run: bool = False) -> dict:
     """``guji config-group publish``：拉 ``group-<组>``（库里还没有就新开）→ 出 ``v<N>`` → 推（升级脚本身份）。"""
     from .._cv import _db_manifest, workcopy_pull as pull, workcopy_push as push
+    _refuse_renamed(name)                            # 先拒，别为旧名开工作区、拉库
     ws = workdir(name, branch)
     if _db_manifest(src, GROUP_PREFIX + name):
         pull(src, ws, force=True)

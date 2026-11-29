@@ -91,3 +91,23 @@ def test_bindings_cache_not_synced_to_central():
     """人裁绑定缓存是本机派生物，不进中心库（推不上去，旧算法的缓存也就不会传到别的机器）。"""
     from guji_manager.datastore import scope
     assert scope.classify("feedback/bindings/03/p0094.json") is None
+
+
+def test_zero_page_run_not_only_pages_all():
+    """--pages 给页段时全步 0 页也判失败（判法不看 --pages，只看各步「N 页」）。"""
+    ranged = "== column_warp Step2 列校正：0 页\n== row_segment Step3 单列文字切分：0 页\n"
+    assert R._zero_page_run(ranged)
+
+
+def test_round_check_unchanged_vs_main(tmp_path):
+    from guji_manager import round_check as RC
+    for side in ("_m", "_c"):
+        d = tmp_path / side / "11" / "row_segment"
+        d.mkdir(parents=True)
+        (d / "_manifest.jsonl").write_text('{"key": "p0001"}\n')
+    msg = RC.unchanged_vs_main(tmp_path / "_m", tmp_path / "_c", "11", "a-main", "b-renamed")
+    assert msg and "一字不差" in msg
+    assert RC.unchanged_vs_main(tmp_path / "_m", tmp_path / "_c", "11", "same", "same") is None
+    with (tmp_path / "_c" / "11" / "row_segment" / "_manifest.jsonl").open("a") as f:
+        f.write('{"key": "p0001", "run": 2}\n')
+    assert RC.unchanged_vs_main(tmp_path / "_m", tmp_path / "_c", "11", "a-main", "b-ran") is None

@@ -519,9 +519,11 @@ class Job:
             head = f"；最先：{redact(first[0])[:300]}" if first else ""
             raise StageError("failed", f"pipeline 有 {m.group(1)} 页失败（页级失败不算成功）：{redact(m.group(0))[:300]}{head}")
         # 一页都没跑不算成功（11-26 全唐文 055 #17657：复用准备后原图没了，13 步全「0 页」却存了包，
-        # 包里是旧底包原样换名，下一张从 row_segment 起的单 #17802 全册上游缺失）
-        if sp["pages"] == "all" and _zero_page_run(out):
-            raise StageError("failed", "pipeline 每一步都是「0 页」：本册一页都没跑（多半本机原图或页表缺），不存包；换会话重跑")
+        # 包里是旧底包原样换名，下一张从 row_segment 起的单 #17802 全册上游缺失；史記 11/28/31/34 同）。
+        # 不论 --pages 给的是 all 还是页段：cv 的「== 步：N 页」数的是要跑的页（新鲜跳过的也算），全 0 只能是页没解析出来
+        if _zero_page_run(out):
+            raise StageError("failed", f"pipeline 每一步都是「0 页」（--pages {sp['pages']}）：本册一页都没跑"
+                                       "（多半本机原图或页表缺），不存包；换会话重跑")
 
     def run_commands(self) -> None:
         for i, argv in enumerate(self.spec["run"] or []):

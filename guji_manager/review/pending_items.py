@@ -22,7 +22,7 @@ sync 按追加合并（`datastore.workcopy`），不会冲突。
 格号与指纹**两个都记**（sheldon 11-10）：reconcile 先按 u 认（有账的册），再按指纹认，认不出再按格号认；按格号认上但指纹变了的，条目照旧、
 记 `fp_prev` 并标 `fp_changed`，以后怎么处理再定。人工撤下的条目，机器下一轮仍判待审也**不放回**（只更新字段）。
 
-整张 `pending.json` 仍照旧导出（`export_sheet`），网站与统计不用改就能读；每格多带 `id`、`ver`。
+整张 `pending.json` 已不再导出（11-28，land 停导）：网站读 Worker `/v1/web/pending-doc`，条目是唯一真源。`export_sheet` 只留给测试夹具与 `pending reconcile／import` 的单格式互转，线上没有读者。
 """
 
 from __future__ import annotations
