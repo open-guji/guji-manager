@@ -10,6 +10,7 @@ bbox_page 是右上角原点（x 从右往左数）：x_img = W − 1 − x。
 from __future__ import annotations
 from ..products_io import decide_dir
 from ..products_io import layer_strict
+from ..alt_cut import page_alt_cols, pick_columns as _pick_columns
 
 import json
 from collections import defaultdict
@@ -27,14 +28,79 @@ def _fmt(tpl: str, vol: str, page: int) -> str:
     return tpl.format(vol=vol, page=page, page4=f"{page:04d}")
 
 
-def load_boxes(shrink_json) -> dict[str, list]:
+def _char_index(shrink_json) -> dict:
     d = json.loads(Path(shrink_json).read_text(encoding="utf-8"))
-    cols = (d.get("char_index") or d.get("cell_shrink", {}).get("char_index") or {}).get("columns", [])
+    return d.get("char_index") or d.get("cell_shrink", {}).get("char_index") or {}
+
+
+def alt_cols_from_pack(pack_dir: str | None, vol: str, page: int) -> frozenset:
+    """收尾产物（char_decide／旧名 seed_admit）的 `alt_cols`，没有再读 align_ref 的；`pack_dir` 可带 {vol}。"""
+    return page_alt_cols(Path(_fmt(pack_dir, vol, page)), page) if pack_dir else frozenset()
+
+
+def load_boxes(shrink_json, alt_cols=(), want=()) -> dict[str, list]:
+    """格号 → bbox_page。改用备选切法的列读 `alt_columns`（见 `_pick_columns`）。"""
+    cols = _pick_columns(_char_index(shrink_json), alt_cols, want)
     return {c["id"]: c.get("bbox_page") for col in cols for c in col.get("chars", [])}
 
 
+def _otsu(h: list[int]) -> int:
+    n = sum(h)
+    tot = sum(i * v for i, v in enumerate(h))
+    wb = sb = 0
+    best, thresh = -1.0, 127
+    for t in range(256):
+        wb += h[t]
+        if wb == 0:
+            continue
+        wf = n - wb
+        if wf == 0:
+            break
+        sb += t * h[t]
+        mb, mf = sb / wb, (tot - sb) / wf
+        v = wb * wf * (mb - mf) ** 2
+        if v > best:
+            best, thresh = v, t
+    return thresh
+
+
+def white_bg(im, thresh: int | None = None, min_area: int = 12):
+    """灰度图 → 白底（灰度×墨掩膜）：3×3 高斯模糊后 Otsu 定墨掩膜，去掉面积 < `min_area` 像素的连通块（纸纹斑点），
+    掩膜内留原灰度、掩膜外置 255。口径同 MJ 脉经审页（11-29）；MJ 另把墨灰度拉伸（减 5% 分位×0.8、封顶 200），这里不拉。"""
+    from PIL import ImageFilter
+    blur = im.filter(ImageFilter.GaussianBlur(1))
+    if thresh is None:
+        thresh = _otsu(blur.histogram()[:256])
+    W, H = im.size
+    bp = blur.load()
+    ink = [[bp[x, y] <= thresh for x in range(W)] for y in range(H)]
+    if min_area > 1:
+        seen = [[False] * W for _ in range(H)]
+        for y0 in range(H):
+            for x0 in range(W):
+                if not ink[y0][x0] or seen[y0][x0]:
+                    continue
+                comp, st = [], [(x0, y0)]
+                seen[y0][x0] = True
+                while st:
+                    x, y = st.pop(); comp.append((x, y))
+                    for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                        if 0 <= nx < W and 0 <= ny < H and ink[ny][nx] and not seen[ny][nx]:
+                            seen[ny][nx] = True; st.append((nx, ny))
+                if len(comp) < min_area:
+                    for x, y in comp:
+                        ink[y][x] = False
+    out = im.copy()
+    op, ip = out.load(), im.load()
+    for y in range(H):
+        for x in range(W):
+            op[x, y] = ip[x, y] if ink[y][x] else 255
+    return out
+
+
 def crop_cells(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str = "{page}.png",
-               pad: int = 0) -> dict:
+               pad: int = 0, pack_dir: str | None = None, white: bool = False) -> dict:
+    """按字框裁图。`pack_dir`（可带 {vol}）给了就按收尾产物的 `alt_cols` 换列；`white` 出白底图。"""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
@@ -49,7 +115,7 @@ def crop_cells(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str = "
         if not sj.exists() or not pg.exists():
             missing += cs
             continue
-        boxes = load_boxes(sj)
+        boxes = load_boxes(sj, alt_cols_from_pack(pack_dir, v, p), cs)
         im = Image.open(pg).convert("L")
         for i in cs:
             b = boxes.get(i)
@@ -57,17 +123,17 @@ def crop_cells(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str = "
                 missing.append(i)
                 continue
             f = out / (i.replace(":", "_") + ".png")
-            im.crop(to_image_box(b, im.width, pad)).save(f)
+            cr = im.crop(to_image_box(b, im.width, pad))
+            (white_bg(cr) if white else cr).save(f)
             ok.append(str(f))
     return {"ok": ok, "missing": missing}
 
 
 # ---- 难认字页：整列图（本格红框）＋左右邻列图＋同列上下文（1.6 起 char_card 支持；只用于难认字页，低把握页不带） ----
 
-def _col_boxes(shrink_json) -> dict[int, list[tuple[str, list]]]:
-    """页内 {列号: [(格号, bbox_page), …]}（按格序）。"""
-    d = json.loads(Path(shrink_json).read_text(encoding="utf-8"))
-    cols = (d.get("char_index") or d.get("cell_shrink", {}).get("char_index") or {}).get("columns", [])
+def _col_boxes(shrink_json, alt_cols=(), want=()) -> dict[int, list[tuple[str, list]]]:
+    """页内 {列号: [(格号, bbox_page), …]}（按格序）；改用备选切法的列取 `alt_columns` 那份。"""
+    cols = _pick_columns(_char_index(shrink_json), alt_cols, want)
     return {c["col"]: [(x["id"], x.get("bbox_page")) for x in c.get("chars", []) if x.get("bbox_page")] for c in cols}
 
 
@@ -130,7 +196,7 @@ def column_images(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str 
         pg = Path(_fmt(pages_dir, v, p)) / _fmt(page_name, v, p)
         if not sj.exists() or not pg.exists():
             continue
-        cols = _col_boxes(sj)
+        cols = _col_boxes(sj, alt_cols_from_pack(pack_dir, v, p), cs)
         im = Image.open(pg).convert("RGB")
         chars: dict[str, str] = {}
         if pack_dir:
