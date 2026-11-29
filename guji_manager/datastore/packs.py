@@ -43,6 +43,8 @@ def _client():
 
 
 def _bucket(src) -> str:
+    if src.branch == "main":      # 不用问 cv（`guji-manager api` 读 main 时可以没装 cv）
+        return "main"
     from .._cv import is_exp_branch
     return "exp" if is_exp_branch(src.branch) else "main"
 
@@ -270,15 +272,39 @@ def _latest(book: str, src) -> str:
     return rows[-1]["name"]
 
 
-def main_label(book: str, src=None) -> str | None:
-    """这册 main 指针指着的标签；没标过 → None。指针只增不改，按时刻取最新一条。"""
+def main_pointer(book: str, src=None, ws: str | None = None) -> tuple[str, str] | None:
+    """这册最新一条 main 指针 → (UTC 时刻, 标签)；没标过 → None。指针只增不改，按时刻取最新一条。
+    `ws` 不给就按当前工作区认。"""
     src = src or _client()
-    pre = f"{_prefix(_ws_name(), book)}/{MAIN_DIR}/"
+    pre = f"{_prefix(ws or _ws_name(), book)}/{MAIN_DIR}/"
     keys = sorted(r["key"] for r in src._call("GET", "/v1/packs", query={"bucket": _bucket(src), "prefix": pre})["packs"]
                   if r["key"].endswith(".json"))
     if not keys:
         return None
-    return keys[-1][len(pre):-len(".json")].split("-", 1)[1]
+    at, label = keys[-1][len(pre):-len(".json")].split("-", 1)
+    return at, label
+
+
+def main_label(book: str, src=None, ws: str | None = None) -> str | None:
+    """这册 main 指针指着的标签；没标过 → None。"""
+    ptr = main_pointer(book, src, ws=ws)
+    return ptr[1] if ptr else None
+
+
+def pack_labels(book: str, src=None, ws: str | None = None) -> list[str]:
+    """这册存过的包标签（有 manifest 的），按名字排序。只列键，不取各包 manifest（要详情逐个 `pack_manifest`）。"""
+    src = src or _client()
+    pre = f"{_prefix(ws or _ws_name(), book)}/"
+    rows = src._call("GET", "/v1/packs", query={"bucket": _bucket(src), "prefix": pre})["packs"]
+    tail = "/manifest.json"
+    out = {r["key"][len(pre):-len(tail)] for r in rows if r["key"].startswith(pre) and r["key"].endswith(tail)}
+    return sorted(x for x in out if LABEL_RE.match(x))
+
+
+def pack_manifest(book: str, label: str, src=None, ws: str | None = None) -> dict:
+    """一个包的 manifest。"""
+    src = src or _client()
+    return json.loads(_call(src, "GET", f"{_prefix(ws or _ws_name(), book)}/{label}/manifest.json", raw=True))
 
 
 def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
