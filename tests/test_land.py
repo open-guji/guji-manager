@@ -582,3 +582,23 @@ def test_export_meta_non_dianben_from_book_config(tmp_path, monkeypatch):
     m = json.loads(f.read_text(encoding="utf-8"))["defaults"]
     assert m["book"] == {"id": "99k3i35yww", "title": "脈經", "edition": "x"}
     assert m["volume"] == {"index": 1, "cv_book": "01"}
+
+
+def test_maybe_ensure_cands_gating(tmp_path, monkeypatch, capsys):
+    """缺省自动：前置条件缺了跳过（不白等 40 分钟）、齐了才跑；--audit-cands 强制、--no-audit-cands 不跑。"""
+    import argparse
+    calls = []
+    monkeypatch.setattr(land, "ensure_cands", lambda ws, book: calls.append(book) or True)
+    ns = lambda **k: argparse.Namespace(audit_cands=False, no_audit_cands=False, **k)       # noqa: E731
+    monkeypatch.setattr(land, "cands_prereqs_missing", lambda ws, book: "缺 CNN 权重")
+    assert land.maybe_ensure_cands(tmp_path, "vol01", ns()) == "skipped" and calls == []
+    assert "缺 CNN 权重" in capsys.readouterr().err
+    assert land.maybe_ensure_cands(tmp_path, "vol01", argparse.Namespace(audit_cands=True, no_audit_cands=False)) == "forced" and calls == ["vol01"]
+    monkeypatch.setattr(land, "cands_prereqs_missing", lambda ws, book: None)
+    assert land.maybe_ensure_cands(tmp_path, "vol02", ns()) == "auto" and calls == ["vol01", "vol02"]
+    assert land.maybe_ensure_cands(tmp_path, "vol03", argparse.Namespace(audit_cands=False, no_audit_cands=True)) == "off" and len(calls) == 2
+
+
+def test_cands_prereqs_missing_cold_cache(tmp_path):
+    """字块缓存是空的：直接说缺，不去 import 重模块。"""
+    assert "字块缓存是空的" in land.cands_prereqs_missing(tmp_path, "vol01")

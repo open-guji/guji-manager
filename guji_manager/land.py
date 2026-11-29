@@ -464,6 +464,20 @@ def alt_pending(ws: Path, book: str, text_id: str, chapter: str, res: dict | Non
 CANDS_TIMEOUT = 40 * 60
 
 
+def cands_prereqs_missing(ws: Path, book: str) -> str | None:
+    """候选字线现算（`audit cands`）要的东西齐不齐；缺了返回一句原因，齐了返回 None。
+    要：①这册的字块缓存（`<ws>/cache/<册>`，空就取不到字块图）；②cv 能 import 候选字模块（装了 torch）；③CNN 权重与全字表向量索引
+    （`guji model fetch`、`guji cache pull-rare-index`）。缺了不去跑：`audit cands` 最长 40 分钟，缺环境的机器白等一次又出不来
+    （清理审计 11-29：缺省开 cands 但不拖慢缺环境的机器）。"""
+    if cache_is_cold(ws, book):
+        return f"{book} 字块缓存是空的（先 cache warm）"
+    try:
+        from ._cv import cands_prereq_missing
+        return cands_prereq_missing()          # cv：CNN 权重、全字表向量索引
+    except Exception as e:           # noqa: BLE001  没装 torch／cv 太旧没有这个名字：当缺环境，不拦 land
+        return f"候选字模块不可用（{type(e).__name__}: {str(e)[:60]}）"
+
+
 def ensure_cands(ws: Path, book: str) -> bool:
     """候选字线：给这册待审卡现算 cands/1（``guji audit cands``：3c 按图候选＋4b 上下文排序，不重跑整册），
     读 ``cards.alt.json`` 的卡、写 ``cards.cands.json``，``load_cards`` 再并进条目 doc。缺字块图、缺 r5／全字表向量包、
@@ -481,6 +495,22 @@ def ensure_cands(ws: Path, book: str) -> bool:
     if rc:
         print(f"⚠ {book} audit cands 没出（退出码 {rc}；缺字块图或向量包？guji cache pull-rare-index），这次不带 cands", file=sys.stderr)
     return not rc
+
+
+def maybe_ensure_cands(ws: Path, book: str, a) -> str:
+    """按旗决定要不要现算候选字：`--audit-cands` 强制跑；`--no-audit-cands` 不跑；都没给＝自动，前置条件齐了才跑、缺了跳过并说一句。
+    → "forced"／"off"／"auto"／"skipped"（给测试和日志看）。"""
+    if getattr(a, "audit_cands", False):
+        ensure_cands(ws, book)
+        return "forced"
+    if getattr(a, "no_audit_cands", False):
+        return "off"
+    why = cands_prereqs_missing(ws, book)
+    if why:
+        print(f"ⓘ {book} 不现算候选字 cands/1：{why}；条目里原有的 cands 保留（keep_old_alt），要强制跑加 --audit-cands", file=sys.stderr)
+        return "skipped"
+    ensure_cands(ws, book)
+    return "auto"
 
 
 def keep_old_alt(store: P.ItemStore, cells: list[dict]) -> list[dict]:
@@ -539,8 +569,7 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
             lines = Path(a.recheck).read_text(encoding="utf-8").splitlines() if a.recheck else []
             extra_f.write_text("\n".join(lines + hand) + "\n", encoding="utf-8")
         ensure_alt_cards(ws, book, [c["cell"] for c in res["cells"]], str(extra_f) if extra_f else None, need_alt=hand)
-    if getattr(a, "audit_cands", False):
-        ensure_cands(ws, book)
+    maybe_ensure_cands(ws, book, a)
     from .u_stamp import u_map
     us0 = u_map(book, [c["cell"] for c in res["cells"]])
     cells = _E.merge_cards(res["cells"], _E.load_cards(ws, book), _E.load_dian(ws, book), us0, book)    # 点校 AI 摘要按（册，u）挂
@@ -581,7 +610,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--disk-report", action="store_true", help="只列工作区／数据目录／book-text 各项占多大、哪些能删，不动任何东西")
     p.add_argument("--keep-files", action="store_true", help="每册收完不清 _packs／导出／单格图（缺省清，盘紧的执行机用）")
     p.add_argument("--no-audit-alt", action="store_true", help="卡片缺格时不自动先跑 guji audit alt")
-    p.add_argument("--audit-cands", action="store_true", help="先给待审卡现算候选字 cands/1（guji audit cands，要字块图和 r5／全字表向量包），并进条目 doc；缺省不算")
+    p.add_argument("--audit-cands", action="store_true", help="强制先给待审卡现算候选字 cands/1（guji audit cands），不管前置条件齐不齐（最长 40 分钟）；缺省是自动：字块图、CNN 权重、全字表向量索引都在才算，缺了跳过并说明")
+    p.add_argument("--no-audit-cands", action="store_true", help="不现算候选字 cands/1（条目里原有的保留）")
     p.add_argument("--no-enrich", action="store_true", help="不并卡片字段（只比结构：增减、挪格、图变）")
     p.add_argument("--apply", action="store_true", help="真写条目文件（缺省只出计划）")
     p.add_argument("--run", nargs=argparse.REMAINDER, default=None,
