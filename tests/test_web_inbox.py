@@ -58,8 +58,7 @@ def test_key_filters_and_probe_ignored():
                     ("cr:i:sitebk01:pi_a:v1", {"n": 1}), ("cr:004-r4:sitebk01:1:1:1:v1", {"n": 4}),
                     ("cr:i:other:pi_a:v1", {"n": 9}), ("probe:tmp", {"n": 0})])
     assert [v["n"] for v in WI.item_votes(rows, BOOK)] == [1, 2]
-    assert [v["n"] for v in WI.rev_votes(rows, BOOK, REV)] == [3]
-    assert {k: [v["n"] for v in vs] for k, vs in WI.rev_files(rows, BOOK).items()} == {"004-r3.jsonl": [3], "004-r4.jsonl": [4]}
+    assert not hasattr(WI, "rev_votes") and not hasattr(WI, "rev_files")        # 按单版的旧票读法 2026-11-29 删了
     assert [v["n"] for v in WI.fix_values(rows_of([("cf:b", {"n": 2}), ("probe:x", {"n": 0}), ("cf:a", {"n": 1})]))] == [1, 2]
 
 
@@ -76,19 +75,27 @@ def _args(tmp_path, monkeypatch, out, **kw):
 
 
 def test_draft_from_inbox(tmp_path, monkeypatch):
-    kv = [vote("1:1:1", "char", "甲", ts=5), vote("1:1:2", "none", voter="v2", ts=3),
-          vote("1:1:3", "char", "乙", ts=2), vote("1:1:3", "char", "丙", voter="v9", ts=4)]
-    keyed = [(f"cr:{REV}:{BOOK}:{v['a']}:{v['voter']}", v) for v in kv]
-    keyed.append((f"cr:004-r2:{BOOK}:1:1:1:v1", vote("1:1:1", "char", "丁", rev="004-r2")))   # 别的单，不读
-    monkeypatch.setattr(WI, "fetch", lambda *a, **k: (rows_of(reversed(keyed)), 9))
-    C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "ib", from_inbox=True))
-    assert (tmp_path / "ib" / "drafts.jsonl").read_text(encoding="utf-8").count("\n") >= 2
-    C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "dflt"))                 # 什么来源都不给：缺省也读收件箱，结果相同
+    """缺省读收件箱里按条目的票（cr:i:）；按单版的旧键票（cr:<rev>:）不读。"""
+    from guji_manager.review import pending_items as P
+    args0 = _args(tmp_path, monkeypatch, tmp_path / "ib", from_inbox=True)                # 先建 ws
+    st = P.ItemStore.open(tmp_path / "ws", BOOK, "004")
+    P.reconcile(st, [{"cell": "1:1:1", "why": ["R02"]}, {"cell": "1:1:2", "why": ["R02"]}], src="pipeline")
+    st.save()
+    ids = {r["cell"]: r["id"] for r in st.items.values()}
+    iv = lambda cell, ch, voter="v1", ts=1: vote(cell, "char", ch, voter=voter, ts=ts, item=ids[cell], ver=1)   # noqa: E731
+    keyed = [(f"cr:i:{BOOK}:{ids['1:1:1']}:v1", iv("1:1:1", "甲", ts=5)),
+             (f"cr:i:{BOOK}:{ids['1:1:2']}:v1", iv("1:1:2", "乙", ts=3)),
+             (f"cr:{REV}:{BOOK}:1:1:3:v9", vote("1:1:3", "char", "旧", voter="v9"))]            # 旧键票：不读
+    monkeypatch.setattr(WI, "fetch", lambda *a, **k: (rows_of(keyed), 9))
+    C.cmd_draft(args0)
+    rows = [json.loads(l) for l in (tmp_path / "ib" / "drafts.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(rows) == 2 and "旧" not in json.dumps(rows, ensure_ascii=False)
+    C.cmd_draft(_args(tmp_path, monkeypatch, tmp_path / "dflt"))                           # 什么来源都不给：缺省也读收件箱，结果相同
     for f in ("drafts.jsonl", "held.tsv"):
-        a, b = (tmp_path / "ib" / f), (tmp_path / "dflt" / f)
-        assert a.exists() == b.exists()
-        if a.exists():
-            assert a.read_bytes() == b.read_bytes(), f
+        a_, b_ = (tmp_path / "ib" / f), (tmp_path / "dflt" / f)
+        assert a_.exists() == b_.exists()
+        if a_.exists():
+            assert a_.read_bytes() == b_.read_bytes(), f
 
 
 def test_draft_from_kv_retired(tmp_path, monkeypatch):
@@ -108,18 +115,20 @@ def test_allow_empty_accepts_inbox(tmp_path, monkeypatch):
     assert meta["n_votes"] == 0 and meta["empty_confirmed"]["by_item"] == 0
 
 
-def test_opinions_read_inbox_same_as_snapshot():
+def test_opinions_read_inbox_only_fixes():
+    """改字意见照旧读；按单版的精校票不再从收件箱读（连这一类请求都不发）。"""
     fix = {"v": 1, "kind": "char", "book_id": BOOK, "volume": "4", "text_version": "0.1.0", "cell_id": "1:1:1",
            "old_char": "甲", "new_char": "乙", "voter": "abcdef12", "ts": 1}
-    cr = vote("1:1:1", "char", "甲")
+    asked = []
+
     def fetch(kind, book, token_env=None):
-        if kind == "charfix":
-            return [{"seq": 1, "kind": "charfix", "key": "cf:x", "book": BOOK, "ts": 1, "value": fix}], 1
-        return rows_of([(f"cr:{REV}:{BOOK}:1:1:1:v1", cr), (f"cr:i:{BOOK}:pi_a:v1", {"item": "pi_a"})]), 2
+        asked.append(kind)
+        assert kind == "charfix", "不该再读 cellreview"
+        return [{"seq": 1, "kind": "charfix", "key": "cf:x", "book": BOOK, "ts": 1, "value": fix}], 1
     ib = I.read_inbox(BOOK, fetch=fetch)
-    snap = I.Sources(fixes=[fix], cellreview={f"{REV}.jsonl": [cr]})
+    snap = I.Sources(fixes=[fix])
     ids = lambda s: [(i.op.id, i.source) if i.op else i.drop for i in I.incoming(s, BOOK)]  # noqa: E731
-    assert ids(ib) == ids(snap)
+    assert ids(ib) == ids(snap) and ib.cellreview == {} and asked == ["charfix"]
 
 
 def test_tombstones_skipped():
@@ -128,7 +137,6 @@ def test_tombstones_skipped():
                     (f"cr:{REV}:{BOOK}:1:1:1:v1", {"deleted": True}),
                     (f"cr:004-r4:{BOOK}:1:1:1:v1", {"deleted": True})])
     assert [v["item"] for v in WI.item_votes(rows, BOOK)] == ["pi_a"]
-    assert WI.rev_votes(rows, BOOK, REV) == [] and WI.rev_files(rows, BOOK) == {}
 
 
 def test_by_prefix_reads_without_book(monkeypatch):

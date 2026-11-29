@@ -1,6 +1,6 @@
 """`guji cellvotes`：网站精校页投票 → 人裁事件（M10 精校，2026-10-21）。逻辑在 `feedback/web_votes.py`。
 
-    guji cellvotes draft vol04 --site-book 96mid1ogzk --rev 004-r3 --cord <book-text>/…/default/004.cord.json \
+    guji cellvotes draft vol04 --site-book 96mid1ogzk --chapter 004 --items --cord <book-text>/…/default/004.cord.json \
         --out <目录> -w <工作区>                   # 只读：出 drafts.jsonl（可写的）、held.tsv（挂起的）、report.md
                                                   # 另出 recheck.tsv：挂起里回网站再看的格（推翻旧裁、意见不一致、
                                                   # 说无字又给字、格位变了），交 republish.py prep --recheck
@@ -26,9 +26,11 @@ cell_shrink 的框比，对不上的格挂起，不写——现行 cv 重切过�
 draft 给 `--pack rev-004-r6`，就取回这个包当产物根（缓存在 `<产物根>/../_packs/<标签>/`），锚和格位都按出单版算，
 不用重跑、格号也不会漂；`--cord` 可省。草稿 meta 记下产物根，write 自动用同一份。
 
-**`--items`（待审条目化，sheldon 11-10）**：网站按条目记的票（`feedback/lists/web/<site-book>/items.jsonl`，或 `--from-inbox` 读收件箱
-`?items=1`）。每票按条目 id 换成条目**现在**的格号、`rev` 记成 `--rev`（现行单），其余同上——换单不丢票，不用「换单前先落完票」。
-`--rev` 给现行单的 rev，`--pack` 给现行单的产物包。write 时这些条目标 `resolved`（记事件 id），整张单随之重导。
+**按条目读票（现行，sheldon 11-10 起；2026-11-29 起是唯一的读法）**：网站按条目记的票（收件箱 `cr:i:`，或离线快照
+`feedback/lists/web/<site-book>/items.jsonl`）。每票按条目 id 换成条目**现在**的格号，其余同上——换单不丢票。
+`--chapter` 给章号（没有整张单了，`--rev` 只是个标签串、也能用来推章号）；`--pack` 给现行单的产物包。write 时这些条目标 `resolved`（记事件 id）。
+按单版记的旧票（`cr:<rev>:…`）的读法 2026-11-29 删了：旧票 986 张已逐张核对，21 张未落地的认定作废（`u_void` 记档），票本身只读留在库里。
+`--from <文件>` 不给 `--items` 时仍读文件里按格号记的票（离线用）。
 """
 from __future__ import annotations
 from .products_io import RULING_STEP
@@ -91,7 +93,7 @@ def _live(args) -> bool:
 
 
 def _inbox_rows(args) -> list[dict]:
-    """收件箱里本书的精校票（一次读全，缓存在 args 上；按单版、按条目两种键都在里面）。"""
+    """收件箱里本书的精校票（一次读全，缓存在 args 上；现行只读其中按条目的 ``cr:i:``，旧的按单版键本模块不读）。"""
     rows = getattr(args, "_inbox_rows", None)
     if rows is None:
         from .feedback import web_inbox as WI
@@ -100,47 +102,24 @@ def _inbox_rows(args) -> list[dict]:
     return rows
 
 
-def _live_rev(args) -> list[dict]:
-    from .feedback import web_inbox as WI
-    return WI.rev_votes(_inbox_rows(args), args.site_book, args.rev)
-
-
 def _live_items(args) -> list[dict]:
     from .feedback import web_inbox as WI
     return WI.item_votes(_inbox_rows(args), args.site_book)
 
 
-def _live_where(args, items: bool = False) -> str:
-    return f"中心库网站收件箱 web_inbox（{'按条目' if items else '按单版'}，seq≤{getattr(args, '_inbox_seq', 0)}）"
+def _live_where(args, items: bool = True) -> str:
+    return f"中心库网站收件箱 web_inbox（按条目，seq≤{getattr(args, '_inbox_seq', 0)}）"
 
 
 def _votes(args) -> tuple[list[dict], str]:
-    from ._cv import feedback_root
+    """票从哪来：``--from <文件>``（离线，没给 --items 时按文件里的格号票读）；否则一律按条目读（收件箱 ``cr:i:``，缺省；
+    或 ``--items`` 配 ``--from`` 读条目票快照）。按单版的旧票（``cr:<rev>:``）的读法 2026-11-29 删了：旧票 986 张已逐张核对、
+    21 张未落地的认定作废（u_void 记档），见 ai-team 审计报告。"""
     from ._cv import load_votes
-    if getattr(args, "items", False):
-        return _item_votes(args)
-    if args.from_file:
+    if args.from_file and not getattr(args, "items", False):
         return load_votes(Path(args.from_file)), f"文件 {args.from_file}"
-    if _live(args):
-        items = _live_rev(args)
-        args._n_rev_raw = len(items)                       # 按单版读到几条（读失败会直接抛，到这里就是读全了）
-        if items:
-            # 两种记法并存（旧网站按单版、新网站按条目）：只读了其中一种，另一种的票不会落——11-13 第五册 005-r13 的 25 票就这么漏的
-            chap = _chap(args).zfill(3)
-            n_item = sum(1 for v in _live_items(args) if str(v.get("vol") or "").zfill(3) == chap)
-            if n_item:
-                _print(f"⚠ 这一册还有 {n_item} 条按条目记的票没读（本次按单版读了 {len(items)} 票）：另跑一遍 --items 落它们，别漏。")
-        if not items:
-            # 新网站按条目记票，旧口径读到 0 条：自动改读条目票（下游 meta／write 也按条目处理）
-            args.items = True
-            raw, where = _item_votes(args)
-            _print(f"按格号读到 0 票，自动改读条目票：{where}")
-            return raw, where
-        return items, f"{_live_where(args)}（{len(items)} 条）"
-    p = feedback_root() / "lists" / "web" / args.site_book / f"{args.rev}.jsonl"
-    if not p.exists():
-        raise SystemExit(f"数据目录没有 {p}（先 guji db pull；票刚投、还没同步就用 --from-inbox）")
-    return load_votes(p), f"数据目录 {p.relative_to(feedback_root().parent)}"
+    args.items = True
+    return _item_votes(args)
 
 
 def _box_checker(book: str, cord_path: Path, tol: float):
@@ -235,24 +214,21 @@ def _route(t, out: Path, rev: str) -> dict:
 
 def _confirm_empty(args, where: str) -> dict:
     """``--allow-empty``：这张单确实没人投（殿本 21–99 册旧单，ZM 11-18）。只认刚从网站读全的结果：
-    必须 ``--from-inbox``（数据目录里的票文件可能是没同步的旧副本），按单版、按条目两种记法都读成功且这一章都是 0 条，
+    必须 ``--from-inbox``（数据目录里的票文件可能是没同步的旧副本），按条目读到的这一章是 0 条，
     且没有「条目找不到」被丢掉的票。读接口失败会直接抛错，走不到这里，所以守卫防的读票断连不会被放过去。"""
     if not _live(args) or getattr(args, "from_file", None):
         raise SystemExit(f"读到 0 票（{where}）：--allow-empty 只认 --from-inbox 当场读全的结果，不认票文件")
-    n_rev = getattr(args, "_n_rev_raw", None)
     n_item = getattr(args, "_n_item_raw", None)
-    if n_item is None:                                  # 按单版读到 0 条时会自动改读条目票；没走到就补读一次
+    if n_item is None:                                  # 没走过条目读（比如给了 --from 之外的路径）就补读一次
         _item_votes(args)
         n_item = getattr(args, "_n_item_raw", None)
     lost = getattr(args, "_item_lost", 0)
-    if n_rev is None:                                   # 一开始就按条目读（--items）：按单版也核一遍
-        n_rev = len(_live_rev(args))
-    if n_rev or n_item or lost:
-        raise SystemExit(f"读到 0 条可用票，但网站上按单版 {n_rev or 0} 条、按条目 {n_item or 0} 条"
+    if n_item or lost:
+        raise SystemExit(f"读到 0 条可用票，但网站上按条目 {n_item or 0} 条"
                          f"（条目找不到 {lost} 条）：不是零票，别用 --allow-empty")
     at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _print(f"确认零票：{args.site_book} {args.rev} 按单版 0 条、按条目 0 条（{at} 从网站读全），照出空草稿")
-    return {"by_rev": 0, "by_item": 0, "read_at": at, "site": "web_inbox"}
+    _print(f"确认零票：{args.site_book} {args.rev} 按条目 0 条（{at} 从网站读全），照出空草稿")
+    return {"by_item": 0, "read_at": at, "site": "web_inbox"}
 
 
 HOLLOW = ("□", "〓")
@@ -687,8 +663,8 @@ def add_parser(sub) -> None:
     p.add_argument("book", help="cv 册 id，如 vol04")
     p.add_argument("dir", nargs="?", default=None, help="write：draft 的输出目录")
     p.add_argument("--site-book", help="draft：网站书 id，如 96mid1ogzk")
-    p.add_argument("--chapter", default=None, help="draft：章号 NNN（整张单已撤，按条目收票；缺省按旧写法 --rev 推）")
-    p.add_argument("--rev", help="draft：旧写法，待审单版本如 004-r3（整张单已撤，只用来推章号；给了 --chapter 可不给）")
+    p.add_argument("--chapter", default=None, help="draft：章号 NNN（按条目收票；缺省按 --rev 推）")
+    p.add_argument("--rev", help="draft：标签串（如 004-r3 或 004-items）；整张单已撤，它只用来标「这一趟」和推章号，给了 --chapter 可不给")
     p.add_argument("--cord", default=None, help="draft：出单那一版 book-text 的 <册>.cord.json")
     p.add_argument("--policy", default=None, help="draft：落票策略（auto 缺省＝有票就落；quorum:N＝高等级一票即定、其余要 N 人同一结论；也读 GUJI_LANDING_POLICY）")
     p.add_argument("--char-json", default=None, help="draft --items：现行 book-text 的 <册>.char.json；旧单条目票并入前核「页面显示字＝现格字」（格号改过的对不上，不落）；不给则旧单票一律不并入")
@@ -705,7 +681,7 @@ def add_parser(sub) -> None:
                    help="draft：票读中心库网站收件箱 web_inbox（GET /v1/web/inbox；读令牌 GUJI_DATA_TOKEN 等）；缺省就是它")
     p.add_argument("--inbox-token-env", default=None, help="draft --from-inbox：读令牌的环境变量（缺省依次试 GUJI_DATA_TOKEN、_PROD、_READ）")
     p.add_argument("--allow-empty", action="store_true",
-                   help="draft：确实没人投（0 票）也出空草稿，好照常换单；只认 --from-inbox 当场读全、按单版和按条目都是 0 条")
+                   help="draft：确实没人投（0 票）也出空草稿，好照常换单；只认 --from-inbox 当场读全、按条目是 0 条")
     p.add_argument("--items", action="store_true", help="draft：读按条目记的票（换成条目现在的格号；--rev 给现行单）")
     p.add_argument("--source", default=DEFAULT_SOURCE, help="draft：写进 payload.source 的来源说明")
     p.add_argument("--out", default=None, help="draft：输出目录")

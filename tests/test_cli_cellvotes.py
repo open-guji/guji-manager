@@ -132,7 +132,7 @@ def test_draft_zero_votes_needs_allow_empty_and_full_site_read(tmp_path, monkeyp
     C.cmd_draft(args)
     meta = json.loads((tmp_path / "draft" / "meta.json").read_text(encoding="utf-8"))
     assert meta["ready"] == 0 and meta["n_votes"] == 0
-    assert meta["empty_confirmed"]["by_rev"] == 0 and meta["empty_confirmed"]["by_item"] == 0
+    assert meta["empty_confirmed"]["by_item"] == 0 and "by_rev" not in meta["empty_confirmed"]
     assert (tmp_path / "draft" / "drafts.jsonl").read_text(encoding="utf-8") == ""
 
 

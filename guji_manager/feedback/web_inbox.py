@@ -10,8 +10,8 @@
 
 精校票两种键（A20 交接文档；M10 交接）：
 
-- 按单版 ``cr:<rev>:<书>:<格>:<voter>`` ＝ ``/api/cellreview?rev=&book=`` 读到的；
-- 按条目 ``cr:i:<书>:<条目>:<voter>`` ＝ ``/api/cellreview?items=1&book=`` 读到的。
+- 按条目 ``cr:i:<书>:<条目>:<voter>`` ＝ ``/api/cellreview?items=1&book=`` 读到的（现行，网站 11-27 起只写这一种）；
+- 按单版 ``cr:<rev>:<书>:<格>:<voter>``：已退役，旧票 986 张只读留在库里，本模块不再读（2026-11-29）。
 
 改字／一段／专名（``kind=charfix``）的值是 ``fixes.jsonl`` 的一行（``cf:``／``cs:``／``ce:`` 键）。
 
@@ -101,27 +101,10 @@ def _sorted_values(rows: list[dict], pred) -> list[dict]:
     return [r["value"] for r in live_rows(rows) if pred(r["key"])]
 
 
-def rev_votes(rows: list[dict], book: str, rev: str) -> list[dict]:
-    """按单版记的票（``cr:<rev>:<书>:``），同 ``/api/cellreview?rev=&book=``。"""
-    pre = f"cr:{rev}:{book}:"
-    return _sorted_values(rows, lambda k: k.startswith(pre))
-
-
 def item_votes(rows: list[dict], book: str) -> list[dict]:
     """按条目记的票（``cr:i:<书>:``），同 ``/api/cellreview?items=1&book=``。"""
     pre = f"cr:i:{book}:"
     return _sorted_values(rows, lambda k: k.startswith(pre))
-
-
-def rev_files(rows: list[dict], book: str) -> dict[str, list[dict]]:
-    """按单版的票按 rev 分组成 ``{"<rev>.jsonl": [票…]}``（同中心库快照的文件名），给 ``opinions ingest``。"""
-    out: dict[str, list[dict]] = {}
-    for r in live_rows(rows):
-        parts = r["key"].split(":")
-        if len(parts) < 4 or parts[0] != "cr" or parts[1] == "i" or parts[2] != book:
-            continue
-        out.setdefault(f"{parts[1]}.jsonl", []).append(r["value"])
-    return out
 
 
 def fix_values(rows: list[dict]) -> list[dict]:
