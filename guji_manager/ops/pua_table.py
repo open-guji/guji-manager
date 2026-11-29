@@ -10,8 +10,11 @@
   ``shared_writer``）。已发布的版本目录推送时拒绝改、拒绝删（``workcopy.VERSIONED_SHARED``）。
 - **钉**：书在 ``book_defaults.yaml``（或册 yaml）写 ``pua_table_pin: N``（或 ``v<N>``）。没钉的书仍读本书
   ``config/pua/pua_table.jsonl``（向后兼容）。``glyph_pending_codes.json`` 是殿本格级数据，不进共享层。
-- **读**：``guji db pull`` 见有书钉了 ``pua_table_pin``，把共享层拉成只读副本（``borrowed_root('pua-wyg')``）；
+- **读**：``guji db pull`` 见有书钉了 ``pua_table_pin``，把共享层拉成只读副本（``borrowed_root(pua_ws(N))``）；
   ``read_rows`` 读副本并核对清单里的 sha256。cv 侧（``core/pua_table_pin.py``）读同一份副本，两边布局约定一致。
+- **工作区按版本分（GM2 规则，2026-11-29，组名改拼音全拼）**：v1 在旧名 ``pua-wyg``（已推、冻结只读）；v2 起在
+  ``pua-wenyuange``，目录 ``config/pua-wenyuange/v<N>/``。版本号两个工作区接着排，钉子仍只写数字。``pua_ws()`` 与 cv
+  ``core/pua_table_pin.pua_ws`` 同一规则（测试核两边一致）；``publish`` 按下一个号选工作区，旧名只收 v1。
 """
 from __future__ import annotations
 
@@ -21,8 +24,10 @@ import json
 import re
 from pathlib import Path
 
-PUA_WS = "pua-wyg"
-PUA_DIR = "config/pua-wyg"
+PUA_WS = "pua-wyg"                 # v1 的工作区（旧名，冻结）
+PUA_WS_V2 = "pua-wenyuange"        # v2 起的工作区
+PUA_DIR = "config/pua-wyg"         # 兼容旧引用：v1 的目录
+ALL_WS = (PUA_WS, PUA_WS_V2)
 TABLE_FILE = "pua_table.jsonl"
 MANIFEST_FILE = "manifest.json"
 PIN_KEY = "pua_table_pin"
@@ -39,32 +44,56 @@ def parse_pin(v) -> int | None:
     return int(m.group(1))
 
 
+def pua_ws(n: int) -> str:
+    """版本 ``v<n>`` 在哪个共享层工作区：v1 → ``pua-wyg``，v2 起 → ``pua-wenyuange``。
+    与 cv ``core/pua_table_pin.pua_ws``（cv #2150）同一规则；不经门面取 cv 的，免得老 cv 上门面对不齐，
+    两边一致由 ``tests/test_pua_table_shared.py`` 核。"""
+    if int(n) < 1:
+        raise ValueError(f"{PIN_KEY} 要 ≥1，收到 {n!r}")
+    return PUA_WS if int(n) == 1 else PUA_WS_V2
+
+
+def pua_dir(n: int) -> str:
+    """工作区里的码表目录 ``config/<工作区>``。"""
+    return f"config/{pua_ws(n)}"
+
+
 def version_dir(root: Path | str, n: int) -> Path:
-    return Path(root) / PUA_DIR / f"v{n}"
+    return Path(root) / pua_dir(n) / f"v{n}"
 
 
-def versions(root: Path | str) -> list[int]:
-    d = Path(root) / PUA_DIR
+def versions(root: Path | str, ws: str = PUA_WS) -> list[int]:
+    """数据目录 ``root``（工作区 ``ws`` 的）里已出的版本号。"""
+    d = Path(root) / "config" / ws
     if not d.is_dir():
         return []
     return sorted(int(p.name[1:]) for p in d.iterdir()
                   if p.is_dir() and re.fullmatch(r"v\d+", p.name) and (p / MANIFEST_FILE).exists())
 
 
-def shared_root(branch: str = "main") -> Path:
-    """本机的共享层只读副本根（``db pull`` 拉）：``$GUJI_DATA_HOME/<分支>/.borrowed/pua-wyg/``。"""
+def shared_root(branch: str = "main", n: int = 1) -> Path:
+    """本机 ``v<n>`` 所在共享层的只读副本根（``db pull`` 拉）：``$GUJI_DATA_HOME/<分支>/.borrowed/<pua_ws(n)>/``。"""
     from .._cv import borrowed_root
-    return borrowed_root(PUA_WS, branch)
+    return borrowed_root(pua_ws(n), branch)
 
 
-def workdir(branch: str = "main") -> Path:
-    """升级脚本用的 ``pua-wyg`` 工作区目录（只有 ``workspace.yaml`` 和标记；数据在数据目录）。"""
+def workdir(branch: str = "main", ws: str = PUA_WS) -> Path:
+    """升级脚本用的 PUA 共享层工作区目录（只有 ``workspace.yaml`` 和标记；数据在数据目录）。"""
     from .._cv import data_home
-    d = data_home() / branch.replace("/", "__") / ".shared" / PUA_WS
+    if ws not in ALL_WS:
+        raise SystemExit(f"不是 PUA 码表共享层工作区：{ws}")
+    d = data_home() / branch.replace("/", "__") / ".shared" / ws
     d.mkdir(parents=True, exist_ok=True)
-    (d / "workspace.yaml").write_text(f"id: {PUA_WS}\n", encoding="utf-8")
-    (d / ".central.json").write_text(json.dumps({"ws": PUA_WS, "branch": branch}) + "\n", encoding="utf-8")
+    (d / "workspace.yaml").write_text(f"id: {ws}\n", encoding="utf-8")
+    (d / ".central.json").write_text(json.dumps({"ws": ws, "branch": branch}) + "\n", encoding="utf-8")
     return d
+
+
+def next_version(branch: str = "main") -> int:
+    """两个工作区合起来的下一个号（本机数据目录；publish 前已把库里有的都拉下来）。"""
+    from .._cv import central_data_dir
+    have = [n for ws in ALL_WS for n in versions(central_data_dir(ws, branch), ws)]
+    return max(have) + 1 if have else 1
 
 
 def _sha(b: bytes) -> str:
@@ -86,7 +115,7 @@ def parse_rows(text: str) -> dict[str, dict]:
 
 def read_rows(pin: int, root: Path | str | None = None, *, branch: str = "main") -> dict[str, dict]:
     """读共享层 ``v<pin>`` 的码表 → ``{code: 行}``。副本不在、清单缺、sha 不符都报错（钉了版本就不许悄悄读空表）。"""
-    root = Path(root) if root is not None else shared_root(branch)
+    root = Path(root) if root is not None else shared_root(branch, pin)
     d = version_dir(root, pin)
     try:
         man = json.loads((d / MANIFEST_FILE).read_text(encoding="utf-8"))
@@ -116,14 +145,18 @@ def pins_in(data: Path | str) -> set[int]:
 
 
 def build(src_jsonl: Path | str, base_ws: Path | str, *, note: str = "") -> Path:
-    """出新版码表 ``v<N>``（N＝本机已有最大号 + 1）写进 ``pua-wyg`` 工作区的数据目录。已有的版本不覆盖。
+    """出新版码表 ``v<N>``（N＝两个工作区本机已有最大号 + 1）写进 ``pua_ws(N)`` 工作区的数据目录。已有的版本不覆盖。
+    ``base_ws`` 不是 ``pua_ws(N)`` 就拒（旧名 ``pua-wyg`` 只收 v1，防 v2 推进冻结的旧工作区）。
 
     ``src_jsonl`` 必须每行一个带 ``code`` 的 JSON 对象；有坏行、重复码、空表一律拒绝（出版前要干净）。"""
     from .._cv import central_data_dir, central_marker
     src_jsonl, base_ws = Path(src_jsonl), Path(base_ws)
     m = central_marker(base_ws) or {}
-    if m.get("ws") != PUA_WS:
-        raise SystemExit(f"{base_ws} 不是 {PUA_WS} 工作区")
+    branch = str(m.get("branch") or "main")
+    n = next_version(branch)
+    ws = pua_ws(n)
+    if m.get("ws") != ws:
+        raise SystemExit(f"{base_ws} 不是 {ws} 工作区（码表 v{n} 要出在 {ws}；旧名 {PUA_WS} 冻结，只收 v1）")
     raw = src_jsonl.read_bytes()
     seen: set[str] = set()
     n_rows = 0
@@ -142,9 +175,7 @@ def build(src_jsonl: Path | str, base_ws: Path | str, *, note: str = "") -> Path
         n_rows += 1
     if not n_rows:
         raise SystemExit(f"{src_jsonl} 是空表")
-    data = central_data_dir(PUA_WS, str(m.get("branch") or "main"))
-    have = versions(data)
-    n = have[-1] + 1 if have else 1
+    data = central_data_dir(ws, branch)
     d = version_dir(data, n)
     if d.exists():
         raise FileExistsError(f"码表 v{n} 已存在（{d}）")
@@ -158,13 +189,15 @@ def build(src_jsonl: Path | str, base_ws: Path | str, *, note: str = "") -> Path
 
 def publish(src, conn, src_jsonl: Path | str, *, note: str = "", actor: str | None = None, branch: str = "main",
             dry_run: bool = False) -> dict:
-    """``guji pua-table publish``：拉 ``pua-wyg``（库里还没有就新开）→ 出 ``v<N>`` → 推（升级脚本身份）。"""
+    """``guji pua-table publish``：两个工作区库里有的都拉 → 按下一个号选工作区（v1 ``pua-wyg``，v2 起
+    ``pua-wenyuange``，库里还没有就新开）→ 出 ``v<N>`` → 推（升级脚本身份）。"""
     import shutil
 
     from .._cv import _db_manifest, workcopy_pull as pull, workcopy_push as push
-    ws = workdir(branch)
-    if _db_manifest(src, PUA_WS):
-        pull(src, ws, force=True)
+    for w in ALL_WS:                                   # 先把两边已有的版本都拉下来，号才排得对
+        if _db_manifest(src, w):
+            pull(src, workdir(branch, w), force=True)
+    ws = workdir(branch, pua_ws(next_version(branch)))
     out = build(src_jsonl, ws, note=note)
     man = json.loads((out / MANIFEST_FILE).read_text(encoding="utf-8"))
     try:
@@ -174,4 +207,4 @@ def publish(src, conn, src_jsonl: Path | str, *, note: str = "", actor: str | No
         raise
     if dry_run:
         shutil.rmtree(out, ignore_errors=True)
-    return {"version": man["version"], "rows": man["rows"], "sha256": man["sha256"], "dir": str(out), "push": rep}
+    return {"version": man["version"], "ws": pua_ws(man["version"]), "rows": man["rows"], "sha256": man["sha256"], "dir": str(out), "push": rep}
