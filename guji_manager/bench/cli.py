@@ -58,6 +58,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     vols = _vols_arg(a)
     cache = R.cache_root(a.cache)
     res, env = {}, {**_versions(), "book": book}
+    prep: dict = {}                                    # 取资源分段耗时（秒），进结果 env.prep_s：冷执行机的固定开销花在哪
+
+    def _tick(name, t0):
+        prep[name] = round(prep.get(name, 0.0) + time.time() - t0, 1)
+        env["prep_s"] = prep
     miss = R.check_env(spec.needs)
     if miss:
         raise miss[0]
@@ -65,7 +70,9 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     if isinstance(spec.gold, dict) and isinstance(spec.gold.get(book), dict) and not vols:
         rels = list(spec.gold[book].values())             # 册一级显式表、没点名册：整本书的分片都取
     rels += [r for r in getattr(spec, "gold_extra", ()) if r]   # bench 另要的兄弟分片（cv 11-28 起，旧 cv 没这个字段）
+    _t0 = time.time()
     ds = R.dataset_root(a.dataset, cache=cache, rels=rels, ref=getattr(a, "dataset_ref", None))
+    _tick("dataset", _t0)
     res["dataset"] = str(ds)
     env["dataset"] = R.git_head(ds)
     gold = R.gold_dir(spec, book, vols, ds)
@@ -81,14 +88,18 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     if need & {"config", "code", "raw", "products", "glyph_lib", "corpus", "models"}:   # corpus 要册配置里的钉子
         if not a.ws:
             R.evict(cache, book)                           # 先腾地方：执行机盘小，各书缓存不设上限会塞满（#18391）
+        _t0 = time.time()
         ws = R.book_ws(book, cache, a.ws, update=not a.offline)
+        _tick("book_ws", _t0)
         if not a.ws:
             R.touch(cache, book)
         dh = R.data_home_for(ws, cache, a.ws)
         res["ws"], res["data_home"] = str(ws), str(dh)
         env["book_repo"] = R.git_head(ws)
         if not a.offline:
+            _t0 = time.time()
             res["data"] = str(R.central(ws, dh, glyph="glyph_lib" in need))
+            _tick("central", _t0)
         else:
             from .._cv import central_marker
             m = central_marker(ws)
@@ -112,22 +123,29 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         if "corpus" in need:
             if not pv:
                 raise R.Missing("corpus", f"{spec.id} 没给册清单（plan 或 --vol），不知道取哪版语料")
+            _t0 = time.time()
             res["corpus"], env["corpus"] = R.corpus(ws, dh, list(plan), pv)
+            _tick("corpus", _t0)
         if "glyph_lib" in need:
             if not plan:
                 raise R.Missing("glyph_lib", f"{spec.id} 没给册清单（plan 或 --vol），不知道建哪版字形库")
+            _t0 = time.time()
             env["glyph_pin"] = R.glyph_pins(ws, dh, list(plan), pv)
+            _tick("glyph_pins", _t0)
         if "raw" in need:
             n = 0
             if not plan:
                 raise R.Missing("raw", f"{spec.id} 没给册清单（plan 或 --vol），不知道取哪册原图")
+            _t0 = time.time()
             for v, pages in plan.items():
                 n += R.raw(ws, dh, v, pages)              # pages 为 None＝整册
+            _tick("raw", _t0)
             env["raw_pulled"] = n
         if "products" in need:
             link = cache / "products" / book / f"_run-{work.name}"
             link.mkdir(parents=True, exist_ok=True)
             labels = {}
+            _t0 = time.time()
             for v in plan:
                 root, lab = R.products(ws, book, v, cache, label=(a.label or None))
                 (link / v).unlink(missing_ok=True) if (link / v).is_symlink() else None
@@ -135,8 +153,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
                 labels[v] = lab
             res["products"] = str(link)
             env["products"] = labels
+            _tick("products", _t0)
     if "models" in need and not a.offline:
+        _t0 = time.time()
         env["models"] = R.models()                         # cv 模型表里缺的文件从 R2 补齐（`python -m open_guji_cv` 不自取）
+        _tick("models", _t0)
     if "bench5b" in need:
         res["bench5b"] = str(R.bench5b())
         env["bench5b"] = "train_bundle " + __import__("guji_manager.eval.bench_bundle", fromlist=["x"]).BUNDLE_SHA256[:12]
