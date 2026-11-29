@@ -8,6 +8,14 @@
 
 - PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
 
+## [0.7.28] - 2026-11-29
+
+- PATCH（11-29，GM2，执行方总管／WYG 报 漢書 #18431：worker-39 缺书仓、手动克隆被拦）：跑批准备在准备脚本之前先取书仓（新模块 `jobs/book_repo.py`，bench 取资源同用）：缺仓浅克隆 main，已有按显式引用取远端 main 并 `ls-remote` 核对，落后就报错、不拿旧检出冒充最新；私有仓读不了明确报「缺凭据」、停在「取书仓」段等人定（本机旧总仓有这部书时照旧退回）。取准备脚本副本也改用显式引用取 cv dev。
+
+## [0.7.27] - 2026-11-29
+
+- PATCH（11-29，GM2，WYG 报 漢書 01 #18431）：任务单书仓表 `WS_REPOS` 补漢書文淵閣本 `988g89tszv` 与朱楓林集 `98y6h42f41`；原先缺表 ws_repo 落空、prep 退回旧总仓找不到 `988g89tszv-*`（#1344）。
+
 ## [0.7.26] - 2026-11-29
 
 - PATCH（11-29，GM2，CV4／CV0 报 史記 #18425）：bench 取资源更新缓存书仓按显式 `+refs/heads/main:refs/remotes/origin/main` 取远端 main，快进后 HEAD 不等远端 main 就报缺资源（执行机本机书仓跟踪引用停旧时，缓存曾停在 k27 当成最新）；kind=bench 没给 ws_glob 时跟 `bench.book`，不再落成殿本缺省（#1339）；快进后再 `ls-remote` 问远端 main，缓存落后就报缺资源、写明查执行机网络／凭据（#1341，worker-34 fetch 没报错却没拿到新提交）。

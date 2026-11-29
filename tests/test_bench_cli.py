@@ -571,6 +571,7 @@ def test_book_ws_update_when_home_clone_tracking_ref_stale(tmp_path, monkeypatch
 def test_book_ws_update_checks_remote_main(tmp_path, monkeypatch):
     """fetch 退出 0 却没拿到新提交（本地两份互相对得上但都旧）：问远端 main，落后就报缺资源（11-29 worker-34）。"""
     import guji_manager.jobs.spec as SP
+    import guji_manager.jobs.book_repo as BR
     up = _git_repo(tmp_path / "upstream")
     home = tmp_path / "home"
     home.mkdir()
@@ -580,11 +581,11 @@ def test_book_ws_update_checks_remote_main(tmp_path, monkeypatch):
     monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
     p = R.book_ws("zz", tmp_path / "cache", None)
     sp.run(["git", "remote", "set-url", "origin", "https://example.invalid/zz-book"], cwd=home / "zz-book", check=True)
-    monkeypatch.setattr(R, "_remote_main", lambda url: "f" * 40)
+    monkeypatch.setattr(BR, "remote_main", lambda url: "f" * 40)
     monkeypatch.setattr(R.subprocess, "run", _fake_fetch_ok(R.subprocess.run))
     with pytest.raises(R.Missing, match="落后远端 main"):
         R.book_ws("zz", tmp_path / "cache", None)
-    monkeypatch.setattr(R, "_remote_main", lambda url: None)        # 问不到远端：不判
+    monkeypatch.setattr(BR, "remote_main", lambda url: None)        # 问不到远端：不判
     assert R.book_ws("zz", tmp_path / "cache", None) == p
 
 

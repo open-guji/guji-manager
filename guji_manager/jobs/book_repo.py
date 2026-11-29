@@ -1,0 +1,115 @@
+"""书仓取法（跑批准备与 bench 取资源共用一处，2026-11-29 GM2）。
+
+起因：漢書 #18431 执行机上没有书仓、手动克隆被权限系统拦；史記 #18425 本机书仓 `git fetch origin main` 退出码 0
+却停在旧提交（k27），当成最新。两处各自取仓、各自出错，收成这里一套：
+
+- 缺书仓 → 浅克隆 GitHub 上的 main（只用执行机本来就有的凭据，`GIT_TERMINAL_PROMPT=0` 不弹输入）；
+- 已有 → 按显式引用 `+refs/heads/main:refs/remotes/origin/main` 取远端 main（不靠仓里配的 fetch 规则）；
+- 取完用 `ls-remote` 再问一次远端 main：本地跟踪引用还落后就报错，不拿旧检出冒充最新；问不到（没网）不判；
+- 读不了时分清「缺凭据」（私有仓、没权限）与「网络」，报错原样带上 git 的话。
+
+只做 git 取仓，不 reset、不动工作区里的 cache/、products/（reset 仍由准备脚本做）。
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from pathlib import Path
+
+MAIN_REFSPEC = "+refs/heads/main:refs/remotes/origin/main"
+
+#: git 报这些＝读不了这个仓（私有仓没凭据、或没这个仓），换会话重试也一样
+_AUTH_ERR = re.compile(r"could not read Username|terminal prompts disabled|Authentication failed|"
+                       r"Repository not found|returned error: 40[134]|Permission denied|"
+                       r"Invalid username or (password|token)", re.I)
+
+
+class RepoError(Exception):
+    """取书仓失败。`kind`：`auth`（缺凭据／没这个仓）、`net`（网络）、`stale`（取完仍落后远端 main）。"""
+
+    def __init__(self, kind: str, msg: str):
+        super().__init__(msg)
+        self.kind = kind
+
+
+def _env() -> dict:
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+
+
+def _run(argv: list[str], cwd: Path | None = None, timeout: int = 600) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, env=_env(), timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        return subprocess.CompletedProcess(argv, 124, "", f"超时 {timeout}s：{e}")
+
+
+def kind_of(err: str) -> str:
+    return "auth" if _AUTH_ERR.search(err or "") else "net"
+
+
+def url_of(ws_repo: str) -> str:
+    return f"https://github.com/{ws_repo}"
+
+
+def home_dir(ws_repo: str) -> Path:
+    """准备脚本用的书仓位置 `~/<仓名>`（同 cv `scripts/rerun_prep.sh` 的 GW1）。"""
+    return Path.home() / ws_repo.rsplit("/", 1)[-1]
+
+
+def remote_main(url: str) -> str | None:
+    """远端 main 现在的提交（ls-remote，不下载）。问不到返回 None。"""
+    r = _run(["git", "ls-remote", url, "refs/heads/main"], timeout=60)
+    out = r.stdout.split()
+    return out[0] if r.returncode == 0 and out else None
+
+
+def fetch_main(d: Path) -> str:
+    """按显式引用取 `d` 的远端 main，返回 `refs/remotes/origin/main` 的提交；取不到抛 RepoError。
+    浅克隆的仓照样浅取（`--depth 1`），不把整段历史拉下来。"""
+    shallow = (d / ".git" / "shallow").exists()
+    argv = ["git", "fetch", "-q"] + (["--depth", "1"] if shallow else []) + ["origin", MAIN_REFSPEC]
+    err = ""
+    for _ in range(3):                                   # 网络抖动重试（同准备脚本 ws_fetch）；缺凭据不重试
+        r = _run(argv, d)
+        if r.returncode == 0:
+            err = ""
+            break
+        err = (r.stderr or r.stdout).strip()
+        if kind_of(err) == "auth":
+            break
+    if err:
+        k = kind_of(err)
+        what = "缺凭据：执行机读不了书仓" if k == "auth" else "网络问题"
+        raise RepoError(k, f"取 {d} 的远端 main 失败，{what}：{err[-300:]}")
+    return _run(["git", "rev-parse", "refs/remotes/origin/main"], d).stdout.strip()
+
+
+def check_fresh(d: Path, want: str) -> None:
+    """本地跟踪引用 `want` 与远端 main 对一次；落后就抛 RepoError(stale)。问不到远端不判。"""
+    url = _run(["git", "remote", "get-url", "origin"], d).stdout.strip()
+    remote = remote_main(url) if url.startswith("https://") else None
+    if remote and want != remote:
+        raise RepoError("stale", f"书仓 {d} 的 origin/main {want[:10]} 落后远端 main {remote[:10]}"
+                                 f"（fetch 没拿到新提交，查执行机网络／凭据）")
+
+
+def ensure(ws_repo: str, d: Path | None = None) -> tuple[Path, str]:
+    """书仓 `ws_repo`（如 `guji-workspace/988g89tszv-han-shu-wen-yuan-ge`）在本机 `d`（缺省 `~/<仓名>`）就位、
+    origin/main 是远端最新。返回 (目录, 是 'cloned' 还是 'fetched')。失败抛 RepoError。"""
+    d = d or home_dir(ws_repo)
+    if (d / ".git").exists():
+        want = fetch_main(d)
+        check_fresh(d, want)
+        return d, "fetched"
+    if d.exists() and any(d.iterdir()):
+        raise RepoError("net", f"{d} 已存在但不是 git 仓，不覆盖；请执行方看一下这个目录")
+    r = _run(["git", "clone", "-q", "--depth", "1", "--branch", "main", url_of(ws_repo), str(d)])
+    if r.returncode:
+        err = (r.stderr or r.stdout).strip()
+        if d.exists() and not any(d.iterdir()):
+            d.rmdir()
+        k = kind_of(err)
+        what = ("缺凭据：执行机读不了书仓（私有仓没给这台机读权限，或仓名不对）" if k == "auth" else "网络问题")
+        raise RepoError(k, f"克隆书仓 {ws_repo} 失败，{what}：{err[-300:]}")
+    return d, "cloned"
