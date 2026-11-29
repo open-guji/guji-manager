@@ -147,7 +147,7 @@ def _box_checker(book: str, cord_path: Path, tol: float):
     """返回 check(a)：按页懒读现行 cell_shrink，和出单版 cord 比。缺这一页的产物就挂起（不猜）。"""
     from ._cv import page_key
     from ._cv import check_cell, cord_boxes, shrink_boxes
-    from ._cv import ProductStore
+    from ._cv import ProductStore, read_view
     cord = cord_boxes(json.loads(Path(cord_path).read_text(encoding="utf-8")))
     store = ProductStore()
     main = ProductStore(_MAIN_ROOT[0]) if _MAIN_ROOT[0] else None
@@ -157,10 +157,11 @@ def _box_checker(book: str, cord_path: Path, tol: float):
         pg = int(a.split(":")[0])
         width, old = cord.get(pg, (0, {}))
         if pg not in cache:
-            raw = store.read_raw(book, "cell_shrink", page_key(pg))
-            if raw is None and main is not None:       # 出单版包没带这页（那页没重跑过）：用主产物
-                raw = main.read_raw(book, "cell_shrink", page_key(pg))
-            cache[pg] = None if raw is None else shrink_boxes(raw.get("char_index") or {}, width)
+            # 读 alt_cut 视图：收尾改用备选切法的列取 alt_columns 那份（出单 cord 也是这么导的），免得备选格误报框变了
+            ci = read_view(store, book, "cell_shrink", page_key(pg), "char_index")
+            if ci is None and main is not None:        # 出单版包没带这页（那页没重跑过）：用主产物
+                ci = read_view(main, book, "cell_shrink", page_key(pg), "char_index")
+            cache[pg] = None if ci is None else shrink_boxes(ci.model_dump(mode="json"), width)
         if cache[pg] is None:
             return f"现行产物缺第 {pg} 页（先 guji pipeline keben_body_v2 {book} --pages {pg} --to seed_admit）"
         return check_cell(a, old, cache[pg], tol)
