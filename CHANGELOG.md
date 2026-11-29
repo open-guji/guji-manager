@@ -6,6 +6,10 @@
 
 ## [未发版]
 
+## [0.7.31] - 2026-11-29
+
+- PATCH（11-29，GM2，执行方总管报 worker-7 清 bench-cache 后仍剩 4.8G 不领单）：领单前低盘清理在 uv／guji-data／bench-cache 之后再清 `~/.cache` 其余可重下的（pip、huggingface 等，大的先，够了就停，不跟符号链接）；书仓目录与 `.guji-data` 中心库副本仍按原规则（#1356；热修，从 v0.7.30 切）。
+
 ## [0.7.30] - 2026-11-29
 
 - PATCH（11-29，GM2，CV4／执行方总管报 史記 bench #18437：worker-7 m0.7.29「缓存书仓 HEAD 002d5c326e 不是远端 main c993545def」）：不是凭据／网络（远端 main 已取到），是本机书仓 HEAD 不在 main 上、缓存快进「已是最新」仍不在 main；缓存（bench 自己的副本）取到远端 main 后改 `reset --hard` 对齐，不再快进（#1353；热修，从 v0.7.29 切）。
