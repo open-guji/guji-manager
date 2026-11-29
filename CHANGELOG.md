@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+## [0.7.24] - 2026-11-29
+
 - PATCH（11-29，GM2，CV0 报）：`guji bench … --publish` 只写有结论的结果（ok／regressed）；skipped（缺资源）、no_gold、failed 不再进 `bench_runs`（原先 skipped／no_gold 也会写，CV1 误发的已作废）。
 
 ## [0.7.23] - 2026-11-28
