@@ -15,4 +15,5 @@
 | [字格身份账.md](字格身份账.md) | 字格永久编号 u 的身份账：文件与入库、一行的格式、读法、切字后入账的对照规则（IoU→中心距→拆→并→字序列）、`guji uid` 命令 | 已写（CV0，11-24） |
 | [钉子上游底.md](钉子上游底.md) | 整列钉子 `input.column_basis`：col_sha／cw_fp／几何底 geom 的格式，pins-stale、pins-backfill-geom、cv 套钉子时怎么用 | 已写（CV1，11-26） |
 | [待审原因/](待审原因/) | 每个 `pending_reason` 的含义、成因、各步怎么处理（[各步骤处理标准](待审原因/各步骤处理标准.md)、[待审分类规范](待审原因/待审分类规范.md)） | 已写（A31） |
+| [api只读接口.md](api只读接口.md) | `guji-manager api`：给插件调用的只读 JSON 接口，请求与返回格式、操作与字段、错误码、只读凭据 | 已写（11-28） |
 | [../../COMPAT.md](../../COMPAT.md) | manager 与 pipeline 契约兼容矩阵 | 已有 |

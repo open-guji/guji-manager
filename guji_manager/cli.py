@@ -25,7 +25,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("suggest", help="诊断信号→A 档开关建议，点头后写册 yaml；见 guji_manager.suggest", add_help=False)
     sub.add_parser("pair-attr", help="形近字对归属表（刻形／文意／暂归一）的查看与校验；见 guji_manager.pair_attribution", add_help=False)
     sub.add_parser("final-review", help="大模型只读文意终审跨书一键流水线；见 guji_manager.final_review", add_help=False)
+    sub.add_parser("api", help="给插件调用的只读 JSON 接口；见 guji_manager.api", add_help=False)
     a, rest = ap.parse_known_args(argv)
+    if a.cmd == "api":
+        from .api.cli import main as api_main
+        return api_main(rest)
     if a.cmd == "review-pages":
         from .review_pages.__main__ import main as rp_main
         return rp_main(rest)

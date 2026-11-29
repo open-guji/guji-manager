@@ -7,6 +7,7 @@
 ## [未发版]
 
 - PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
+- PATCH（11-28）：新命令 `guji-manager api <操作> --input request.json --json`（新子包 `guji_manager/api/`），给插件调用的只读 JSON 接口：`describe`、`volume_status`、`pack_list`、`pack_get`、`pending_stats`、`pending_list`、`job_list`、`job_get`。只认专用只读变量 `GUJI_DATA_TOKEN_READ`／`JOBSDB_TOKEN_RO` 并向 Worker `whoami` 核角色，不回退到可写令牌。为此 `packs` 加 `main_pointer`／`pack_labels`／`pack_manifest`（读 main 分支不再问 cv），`pending_stats.load_items` 可传连接；现有命令行为不变。见 `doc/参考/api只读接口.md`。
 
 ## [0.7.33] - 2026-11-29
 
