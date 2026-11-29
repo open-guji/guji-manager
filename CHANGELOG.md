@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
+
 ## [0.7.33] - 2026-11-29
 
 - PATCH（11-29，CV4／CV0 要看全唐文 decide-groups 冷机取资源约 690 秒花在哪）：`guji bench` 取资源各段（dataset、book_ws、central、corpus、glyph_pins、raw、products、models）分段计时，写进结果 `env.prep_s`（秒）；只加计时，不改取资源行为与顺序；`--publish` 进 bench_runs 只多在 `result` 列 JSON 里，表列不变（#1365）。
