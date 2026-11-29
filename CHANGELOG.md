@@ -8,6 +8,13 @@
 
 - PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
 
+## [0.7.33] - 2026-11-29
+
+- PATCH（11-29，CV4／CV0 要看全唐文 decide-groups 冷机取资源约 690 秒花在哪）：`guji bench` 取资源各段（dataset、book_ws、central、corpus、glyph_pins、raw、products、models）分段计时，写进结果 `env.prep_s`（秒）；只加计时，不改取资源行为与顺序；`--publish` 进 bench_runs 只多在 `result` 列 JSON 里，表列不变（#1365）。
+- PATCH（11-29，GM2，执行方总管报 worker-39 剩 4.8G 不领单、df 9.0G）：口径本就相同（`~/.guji-jobs` 所在盘 statvfs f_bavail＝df 可用），只改提示：拒单信息写明路径、口径与每轮重查，「自检通过，开始领单」后带当前剩余（#1363）。
+- 文档：册配置登记 frame_declared（版式组）与 seg_impl（切分共用实现）（#1364）。
+- 热修，从 v0.7.32 切；dev 上其余未发的改动（清理审计、land 候选字缺省现算、check 提示等）不带。
+
 ## [0.7.32] - 2026-11-29
 
 - PATCH（11-29，GM2，MJ 报 脉经第2册 20 格裁不出图）：审页裁图认 row_segment `alt_cut` 备选切法——`review-pages crop`／`hard-items`／`ref_check` 取框时，收尾 `alt_cols` 里的列读 `char_index.alt_columns` 那份，主切法找不到的格号（如 `2:19:11:12a`）退到备选那份；`crop` 新增 `--pack-dir`（按包里 char_decide／align_ref 的 `alt_cols` 换列）与 `--white`（白底：3×3 模糊后 Otsu 定墨掩膜、去 <12 像素斑点，掩膜外置白、墨迹留原灰度，同 MJ 口径）。同口径修排除名单改绑 `exclusion_rebind.page_boxes` 与 cellvotes 框核对（改读 cv `read_view`，与出单 cord 同口径，免得备选格误报框变了）（#1360；热修，从 v0.7.31 切，dev 上其余未带）。新模块 `alt_cut.py`、新测 `tests/review_pages/test_crop_alt.py`。
