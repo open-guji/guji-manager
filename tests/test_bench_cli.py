@@ -566,3 +566,33 @@ def test_book_ws_update_when_home_clone_tracking_ref_stale(tmp_path, monkeypatch
     sp.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "k28"], cwd=up, check=True)
     assert R.book_ws("zz", tmp_path / "cache", None) == p
     assert (p / "k28.json").exists()
+
+
+def test_book_ws_update_checks_remote_main(tmp_path, monkeypatch):
+    """fetch 退出 0 却没拿到新提交（本地两份互相对得上但都旧）：问远端 main，落后就报缺资源（11-29 worker-34）。"""
+    import guji_manager.jobs.spec as SP
+    up = _git_repo(tmp_path / "upstream")
+    home = tmp_path / "home"
+    home.mkdir()
+    import subprocess as sp
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
+    p = R.book_ws("zz", tmp_path / "cache", None)
+    sp.run(["git", "remote", "set-url", "origin", "https://example.invalid/zz-book"], cwd=home / "zz-book", check=True)
+    monkeypatch.setattr(R, "_remote_main", lambda url: "f" * 40)
+    monkeypatch.setattr(R.subprocess, "run", _fake_fetch_ok(R.subprocess.run))
+    with pytest.raises(R.Missing, match="落后远端 main"):
+        R.book_ws("zz", tmp_path / "cache", None)
+    monkeypatch.setattr(R, "_remote_main", lambda url: None)        # 问不到远端：不判
+    assert R.book_ws("zz", tmp_path / "cache", None) == p
+
+
+def _fake_fetch_ok(real):
+    """`git fetch … origin` 一律当成功、什么也不取（模拟执行机上 fetch 退出 0 却没拿到新提交）。"""
+    def run(argv, *a, **k):
+        if argv[:2] == ["git", "fetch"] and "origin" in argv:
+            import subprocess as sp
+            return sp.CompletedProcess(argv, 0, "", "")
+        return real(argv, *a, **k)
+    return run
