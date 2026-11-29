@@ -6,6 +6,12 @@
 
 ## [未发版]
 
+## [0.7.25] - 2026-11-29
+
+- PATCH（11-29，GM2，SJ 转用户「通用护栏」）：0 页产物护栏（#1334）。pipeline 各步都是「0 页」一律判单子失败，不再只限 `--pages all`；整册存包 manifest 记 `digest`，`products pack promote` 发现与现 main 摘要相同（空跑换名、换机器取包记号没了）就拒，`--why` 放行；`guji round-check` 候选包与 main 各步产物 manifest 一字不差 → `summary.unchanged`、不能标 main，汇总表加「空跑」列（取代史記书仓 jobs/README 收轮手查「每步页数非 0」）。
+- PATCH（11-29）：配置组改名表，引旧名 wyg／wyd 警告改名、publish 拒旧名（#1333）。
+- PATCH（11-29）：land 只有 cands/1 变了也算网站看得见的变化；清理审计第 3 步删 `pending --kv` 与 missing_sprites／kv_put；基准页与收件箱页文档去掉整张单过渡说法。
+
 ## [0.7.24] - 2026-11-29
 
 - PATCH（11-29，GM2，CV0 报）：`guji bench … --publish` 只写有结论的结果（ok／regressed）；skipped（缺资源）、no_gold、failed 不再进 `bench_runs`（原先 skipped／no_gold 也会写，CV1 误发的已作废）。
