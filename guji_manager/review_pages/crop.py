@@ -44,27 +44,58 @@ def load_boxes(shrink_json, alt_cols=(), want=()) -> dict[str, list]:
     return {c["id"]: c.get("bbox_page") for col in cols for c in col.get("chars", [])}
 
 
-def white_bg(im, thresh: int | None = None):
-    """灰度图 → 白底：比阈值亮的像素（纸）置 255，墨迹保留原灰度（灰度×掩膜）。阈值缺省按本图 Otsu。"""
+def _otsu(h: list[int]) -> int:
+    n = sum(h)
+    tot = sum(i * v for i, v in enumerate(h))
+    wb = sb = 0
+    best, thresh = -1.0, 127
+    for t in range(256):
+        wb += h[t]
+        if wb == 0:
+            continue
+        wf = n - wb
+        if wf == 0:
+            break
+        sb += t * h[t]
+        mb, mf = sb / wb, (tot - sb) / wf
+        v = wb * wf * (mb - mf) ** 2
+        if v > best:
+            best, thresh = v, t
+    return thresh
+
+
+def white_bg(im, thresh: int | None = None, min_area: int = 12):
+    """灰度图 → 白底（灰度×墨掩膜）：3×3 高斯模糊后 Otsu 定墨掩膜，去掉面积 < `min_area` 像素的连通块（纸纹斑点），
+    掩膜内留原灰度、掩膜外置 255。口径同 MJ 脉经审页（11-29）；MJ 另把墨灰度拉伸（减 5% 分位×0.8、封顶 200），这里不拉。"""
+    from PIL import ImageFilter
+    blur = im.filter(ImageFilter.GaussianBlur(1))
     if thresh is None:
-        h = im.histogram()[:256]
-        n = sum(h)
-        tot = sum(i * v for i, v in enumerate(h))
-        wb = sb = 0
-        best, thresh = -1.0, 127
-        for t in range(256):
-            wb += h[t]
-            if wb == 0:
-                continue
-            wf = n - wb
-            if wf == 0:
-                break
-            sb += t * h[t]
-            mb, mf = sb / wb, (tot - sb) / wf
-            v = wb * wf * (mb - mf) ** 2
-            if v > best:
-                best, thresh = v, t
-    return im.point(lambda x: 255 if x > thresh else x)
+        thresh = _otsu(blur.histogram()[:256])
+    W, H = im.size
+    bp = blur.load()
+    ink = [[bp[x, y] <= thresh for x in range(W)] for y in range(H)]
+    if min_area > 1:
+        seen = [[False] * W for _ in range(H)]
+        for y0 in range(H):
+            for x0 in range(W):
+                if not ink[y0][x0] or seen[y0][x0]:
+                    continue
+                comp, st = [], [(x0, y0)]
+                seen[y0][x0] = True
+                while st:
+                    x, y = st.pop(); comp.append((x, y))
+                    for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                        if 0 <= nx < W and 0 <= ny < H and ink[ny][nx] and not seen[ny][nx]:
+                            seen[ny][nx] = True; st.append((nx, ny))
+                if len(comp) < min_area:
+                    for x, y in comp:
+                        ink[y][x] = False
+    out = im.copy()
+    op, ip = out.load(), im.load()
+    for y in range(H):
+        for x in range(W):
+            op[x, y] = ip[x, y] if ink[y][x] else 255
+    return out
 
 
 def crop_cells(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str = "{page}.png",

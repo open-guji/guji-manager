@@ -85,7 +85,7 @@ def main(argv=None):
     p.add_argument("--page-name", default="{page}.png", help="页图文件名模板，可用 {vol} {page} {page4}")
     p.add_argument("--out", required=True); p.add_argument("--pad", type=int, default=0)
     p.add_argument("--pack-dir", help="产物包目录（可带 {vol}）：按收尾 char_decide／align_ref 的 alt_cols 换备选切法的列；不给时主切法找不到的格号退到备选那份")
-    p.add_argument("--white", action="store_true", help="出白底图：纸色（本图 Otsu 阈值以上）置白、墨迹留灰度")
+    p.add_argument("--white", action="store_true", help="出白底图：模糊后 Otsu 定墨掩膜、去小斑点，掩膜外置白、墨迹留原灰度")
     p = sub.add_parser("ledger"); p.add_argument("action", choices=["add", "summary"])
     p.add_argument("--ledger"); p.add_argument("--from-results"); p.add_argument("--type"); p.add_argument("--book")
     p = sub.add_parser("cp-items"); p.add_argument("--groups", required=True); p.add_argument("--cache", required=True)

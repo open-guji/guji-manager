@@ -54,8 +54,9 @@ def test_white_bg(tmp_path):
     for x in range(5, 10):
         for y in range(5, 10):
             im.putpixel((x, y), 40)
+    im.putpixel((15, 15), 40)                       # 孤立斑点：去掉
     w = crop.white_bg(im)
-    assert w.getpixel((0, 0)) == 255 and w.getpixel((6, 6)) == 40
+    assert w.getpixel((0, 0)) == 255 and w.getpixel((7, 7)) == 40 and w.getpixel((15, 15)) == 255
     _page(tmp_path)
     r = crop.crop_cells(["2:19:10:1"], str(tmp_path / "sh"), str(tmp_path / "pg"), tmp_path / "o", white=True)
     assert len(r["ok"]) == 1
