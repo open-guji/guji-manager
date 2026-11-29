@@ -1106,7 +1106,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     time.sleep(poll_s)
                     continue
                 if warned:
-                    say("自检通过，开始领单")
+                    say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
                     db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
@@ -1647,7 +1647,9 @@ def _disk_gate(say=print) -> str | None:
     free = _free_gb()
     if free >= MIN_FREE_GB:
         return None
-    return f"磁盘剩余 {free:.1f} GB，低于 {MIN_FREE_GB:g} GB（已清 job 目录和缓存，仍不够），不领单；请扩盘"
+    # 口径同 `df -h ~` 的「可用」（statvfs f_bavail，GiB），不是 du 估算；空闲时每轮重查，回到门槛以上就自动领单
+    return (f"磁盘剩余 {free:.1f} GB（{HOME} 所在盘，同 df 可用），低于 {MIN_FREE_GB:g} GB"
+            f"（已清 job 目录和缓存，仍不够），不领单；每轮重查，请扩盘或清盘")
 
 
 def _preflight() -> str | None:
