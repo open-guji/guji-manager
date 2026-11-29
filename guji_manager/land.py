@@ -105,7 +105,7 @@ def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str]) -> tupl
 
 
 #: 这些键有变要写（网站看得见的候选字、AI 摘要）；doc 里别的键只是噪声，不单独触发写
-VISIBLE_KEYS = ("alt", "ai", "dnote", "dout", "refs")
+VISIBLE_KEYS = ("alt", "cands", "ai", "dnote", "dout", "refs")
 
 
 def alt_changed(old: P.ItemStore, new: P.ItemStore, cells: list[str]) -> list[str]:
@@ -117,6 +117,7 @@ def alt_changed(old: P.ItemStore, new: P.ItemStore, cells: list[str]) -> list[st
         if not (o and n):
             continue
         od, nd = o[0].get("doc") or {}, n[0].get("doc") or {}
+        # alt（旧候选）按列表比；cands（cands/1，网站优先读它）与摘要类键按值比。只有 cands 变了也要写（清理审计 3.1）
         if any((od.get(k) or []) != (nd.get(k) or []) for k in ("alt",)) \
                 or any(od.get(k) != nd.get(k) for k in VISIBLE_KEYS[1:]) \
                 or ((nd.get("ctx") or {}).get("src") == "punct_llm" and od.get("ctx") != nd.get("ctx")):
