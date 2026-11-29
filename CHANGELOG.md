@@ -8,6 +8,10 @@
 
 - PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
 
+## [0.7.30] - 2026-11-29
+
+- PATCH（11-29，GM2，CV4／执行方总管报 史記 bench #18437：worker-7 m0.7.29「缓存书仓 HEAD 002d5c326e 不是远端 main c993545def」）：不是凭据／网络（远端 main 已取到），是本机书仓 HEAD 不在 main 上、缓存快进「已是最新」仍不在 main；缓存（bench 自己的副本）取到远端 main 后改 `reset --hard` 对齐，不再快进（#1353；热修，从 v0.7.29 切）。
+
 ## [0.7.29] - 2026-11-29
 
 - PATCH（11-29，GM2，CV4／执行方总管报 史記 bench #18436：worker-34 m0.7.28 仍报书仓没有 k28）：bench 缓存被清后从本机书仓重克隆，克隆完不更新——本机书仓停旧缓存就跟着旧；克隆完照更新路径取远端 main 并核远端。核远端不再只认 https://：云会话执行方的 origin 是会话 git 代理（http://…@127.0.0.1/git/…），之前这步被跳过（#1350；热修，从 v0.7.28 切，dev 上其余未带）。
