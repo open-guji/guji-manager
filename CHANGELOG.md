@@ -6,9 +6,11 @@
 
 ## [未发版]
 
-- PATCH（11-29，GM2，CV4／执行方总管报 史記 bench #18436：worker-34 m0.7.28 仍报书仓没有 k28）：bench 缓存被清后从本机书仓重克隆，克隆完不更新——本机书仓停旧缓存就跟着旧；克隆完照更新路径取远端 main 并核远端。核远端不再只认 https://：云会话执行方的 origin 是会话 git 代理（http://…@127.0.0.1/git/…），之前这步被跳过。
-
 - PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
+
+## [0.7.29] - 2026-11-29
+
+- PATCH（11-29，GM2，CV4／执行方总管报 史記 bench #18436：worker-34 m0.7.28 仍报书仓没有 k28）：bench 缓存被清后从本机书仓重克隆，克隆完不更新——本机书仓停旧缓存就跟着旧；克隆完照更新路径取远端 main 并核远端。核远端不再只认 https://：云会话执行方的 origin 是会话 git 代理（http://…@127.0.0.1/git/…），之前这步被跳过（#1350；热修，从 v0.7.28 切，dev 上其余未带）。
 
 ## [0.7.28] - 2026-11-29
 
@@ -124,7 +126,6 @@
 PATCH：配置组层（配 cv #2064，cv 下一版带出）。**书在 book_defaults 写 `groups:` 之前，它的执行方要先升到本版**：老 manager 拉不到组配置，新 cv 会拒跑。本版对老 cv（0.7.x）照常可用，读不到组层时退回读书层。
 - PATCH（11-28，GM2，配 cv 组层 #2064，CV0 提）：`guji job precheck` 表里加一列「配置组」（取 cv 合层里的「组 wyg@1」层，没引组显示 —）；组里禁写钉子，钉子来源照旧只来自基础配置／册 yaml／运行覆盖。L0。
 
-
 - PATCH（11-28，GM4，接配置组层 cv #2064／manager #1260，L0）：`final_review` 读册 yaml 的 `params.char_decide|seed_admit.ruling_override_groups／ruling_*` 时先垫 cv `effective_defaults`（组∪书）再让册 yaml 盖过——键挪进组配置后不会读成空名单（一律不许越过参校本）；cv 没有这个读口或读不到时退回只看册 yaml。GM4 名下其余直读 yaml 处不用改：codepoints／pua_table_pin／src_w／cos_iou_min 组里禁写，仍只在书层；exp/config 读的是实验 yaml 不是书配置。
 
 - PATCH（CV0 2026-11-28，配 cv #2064 组层）：配置组共享层 `group-<组>`。`is_shared_ws` 认 `group-` 前缀（普通 push／sync 拒写），新 `versioned_prefix`：`config/group/v<N>.yaml` 已发布不可改不可删；新命令 `guji config-group publish <组> --from <yaml> [--note]`（`ops/group_config.py`，升级脚本身份出新版 v<N>，禁写检查用 cv `check_group_layer`，cv 没有组层就拒绝出版）；`guji db pull／sync` 在书的 `book_defaults.yaml` 写了 `groups.config: <组>@<版>` 时把组拉成只读副本（`refresh_group_configs`），库里没有该组或没有那一版报错、不当成没组。`config/group/` 走 `scope.classify` 现有的 `config/ → files`。新测 `tests/test_group_config_shared.py`。
@@ -170,9 +171,7 @@ PATCH：配置组层（配 cv #2064，cv 下一版带出）。**书在 book_defa
 
 - PATCH（11-28，GM2，汉书文渊阁 01 首次回库查出）：借库的书与被借的书册号相同时（汉书 01 借史記 g30 人裁刻例，史記也有 01 册），实例 id `v2:<册>:页:列:格` 不带书、两书同号：回库照常进会把借来那例的字改成汉书的字、图仍是史記那格（贴错图），汉书这例又因 id 在 `borrowed` 表里导不出去（3,415 格撞 68 格）。现在 `glyph-db backfill` 选格时跳过同号格（摘要「与借来的刻例同号 N」）、`admit` 再挡一道；`glyphdb_admit` 的人裁与回库重放遇同号不取图、不进库（`ConsumeResult.borrowed_clash`）。另：新书第一次回库本书字形库没有 `meta.book_edition` 时，原先 `admit_instance` 在事件写完后才拒写、留下半截；现在写事件前按 `workspace.yaml` 的 `id` 只补 meta 一行（不用 `set-edition`，它会把借来的别书字形行一并改归本书）。`db sync` 末尾「人裁事件还没被消费者处理」不再把回库批次的 gold_add／crop_exclude／product_invalidate 报成漏（入库时已直接进库，这几处故意不走，route 了反倒会把整册 seed_admit 判过期）。
 
-
 - PATCH（11-28，GM4，仅文档，L0）：清理 manager 文档里整张换单、rev、人裁事件、批号的旧说法。「人裁事件」统一改称「裁定事件」（总纲文件改名为 `doc/00-总览/待审条目-裁定事件-book-text格子.md`）；第四步 wiki／doc（待审条目上线〔原出单上线〕、收单、收单落票、反馈迭代-步骤、常见坑、1.0 发布／验收标准、命令速查等）按 `guji land`＋`guji collect`＋`guji pending-settle` 重写；整张换单时代的页移入 `doc/archive/`（换线上人审单、精校流程自动化方案、设计-待审单进KV、设计-待审条目化）并建索引；`doc/数据库/中心库.md`、`网站收件箱.md`、`wiki/数据库表一览.md` 按 11-28 线上 D1（32 张表＋4 视图）对齐；`doc/数据库/待审条目与裁定事件.md` 为现行基准页。
-
 
 ## [0.7.5] - 2026-11-28
 
