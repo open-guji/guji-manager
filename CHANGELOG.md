@@ -6,6 +6,10 @@
 
 ## [未发版]
 
+## [0.7.32] - 2026-11-29
+
+- PATCH（11-29，GM2，MJ 报 脉经第2册 20 格裁不出图）：审页裁图认 row_segment `alt_cut` 备选切法——`review-pages crop`／`hard-items`／`ref_check` 取框时，收尾 `alt_cols` 里的列读 `char_index.alt_columns` 那份，主切法找不到的格号（如 `2:19:11:12a`）退到备选那份；`crop` 新增 `--pack-dir`（按包里 char_decide／align_ref 的 `alt_cols` 换列）与 `--white`（白底：3×3 模糊后 Otsu 定墨掩膜、去 <12 像素斑点，掩膜外置白、墨迹留原灰度，同 MJ 口径）。同口径修排除名单改绑 `exclusion_rebind.page_boxes` 与 cellvotes 框核对（改读 cv `read_view`，与出单 cord 同口径，免得备选格误报框变了）（#1360；热修，从 v0.7.31 切，dev 上其余未带）。新模块 `alt_cut.py`、新测 `tests/review_pages/test_crop_alt.py`。
+
 ## [0.7.31] - 2026-11-29
 
 - PATCH（11-29，GM2，执行方总管报 worker-7 清 bench-cache 后仍剩 4.8G 不领单）：领单前低盘清理在 uv／guji-data／bench-cache 之后再清 `~/.cache` 其余可重下的（pip、huggingface 等，大的先，够了就停，不跟符号链接）；书仓目录与 `.guji-data` 中心库副本仍按原规则（#1356；热修，从 v0.7.30 切）。
