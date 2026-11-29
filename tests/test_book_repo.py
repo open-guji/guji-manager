@@ -107,3 +107,14 @@ def test_prep_fetches_book_repo_before_script_and_stops_on_auth(tmp_path, monkey
     with pytest.raises(R.StageError) as e:
         j.ensure_book_repo("guji-workspace/988g89tszv-han-shu-wen-yuan-ge")
     assert e.value.env is True
+
+
+def test_check_fresh_asks_session_git_proxy_too(up, tmp_path, monkeypatch):
+    """云会话执行方的 origin 是会话 git 代理（http://…@127.0.0.1/git/…），也要问远端（11-29 #18436 只认 https 时被跳过）。"""
+    d, _ = BR.ensure("guji-workspace/zz-book", tmp_path / "zz-book")
+    _git("remote", "set-url", "origin", "http://local_proxy@127.0.0.1:9/git/guji-workspace/zz-book", cwd=d)
+    asked = []
+    monkeypatch.setattr(BR, "remote_main", lambda url: asked.append(url) or "f" * 40)
+    with pytest.raises(BR.RepoError, match="落后远端 main"):
+        BR.check_fresh(d, "a" * 40)
+    assert asked and asked[0].startswith("http://local_proxy@")
