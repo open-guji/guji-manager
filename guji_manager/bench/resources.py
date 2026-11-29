@@ -343,7 +343,7 @@ def _find_repo(book: str) -> str:
 
 
 def _pull_cache(book: str, p: Path) -> subprocess.CompletedProcess:
-    """更新缓存里的书仓。本机有 `~/<书仓名>` 就同准备脚本先 fetch 它（会话挂上的仓才有凭据），再从它快进；
+    """更新缓存里的书仓。本机有 `~/<书仓名>` 就同准备脚本先 fetch 它（会话挂上的仓才有凭据），再从它取远端 main 对齐；
     没有才直接 fetch GitHub。取法（显式引用取远端 main、取完 ls-remote 核远端）与跑批准备共用 `jobs.book_repo`。"""
     from ..jobs import book_repo as BR
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
@@ -356,13 +356,13 @@ def _pull_cache(book: str, p: Path) -> subprocess.CompletedProcess:
         want = BR.fetch_main(src or p)
     except BR.RepoError as e:
         return fail(str(e))
-    if src is None:
-        r = run(["git", "merge", "-q", "--ff-only", want], p)
-    else:
+    # 缓存是 bench 自己的副本，直接对齐到远端 main（reset --hard，未跟踪的不动），不快进：本机书仓 HEAD 可能带本地提交
+    # （11-29 #18437 worker-7：~/<书仓> 在 002d5c3、远端 main c993545，从它克隆的缓存快进「已是最新」却不在 main 上）
+    if src is not None:
         r = run(["git", "fetch", "-q", str(src), "refs/remotes/origin/main"], p)
         if r.returncode:
             return r
-        r = run(["git", "merge", "-q", "--ff-only", "FETCH_HEAD"], p)
+    r = run(["git", "reset", "-q", "--hard", want], p)
     if r.returncode:
         return r
     head = run(["git", "rev-parse", "HEAD"], p).stdout.strip()
