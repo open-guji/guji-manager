@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
+
 ## [0.7.26] - 2026-11-29
 
 - PATCH（11-29，GM2，CV4／CV0 报 史記 #18425）：bench 取资源更新缓存书仓按显式 `+refs/heads/main:refs/remotes/origin/main` 取远端 main，快进后 HEAD 不等远端 main 就报缺资源（执行机本机书仓跟踪引用停旧时，缓存曾停在 k27 当成最新）；kind=bench 没给 ws_glob 时跟 `bench.book`，不再落成殿本缺省（#1339）；快进后再 `ls-remote` 问远端 main，缓存落后就报缺资源、写明查执行机网络／凭据（#1341，worker-34 fetch 没报错却没拿到新提交）。
