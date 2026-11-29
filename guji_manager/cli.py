@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 
 from . import __version__
-from .pipeline import IncompatiblePipeline, check_compatible, pipeline_version
+from .pipeline import IncompatiblePipeline, PipelineUnavailable, check_compatible, pipeline_version
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -55,16 +56,26 @@ def main(argv: list[str] | None = None) -> int:
     if rest:
         ap.error(f"不认识的参数：{' '.join(rest)}")
     if a.cmd == "check":
-        info = pipeline_version()
+        # status：ok／incompatible（退出码 1）／not_installed、cannot_run（退出码 3）。没有 cv 时 pipeline 的键不变，值为空
+        info = {"cv_version": None, "cv_commit": None, "contract_version": None, "steps": []}
         try:
+            info = pipeline_version()
             check_compatible(info)
-            ok, why = True, ""
+            status, why = "ok", ""
         except IncompatiblePipeline as e:
-            ok, why = False, str(e)
+            status, why = "incompatible", str(e)
+        except PipelineUnavailable as e:
+            status, why = e.status, str(e)
+        ok = status == "ok"
+        found = status in ("ok", "incompatible")
         if a.json:
-            print(json.dumps({"manager": __version__, "pipeline": info, "ok": ok, "why": why}, ensure_ascii=False))
+            # 只出 ASCII（中文转义）：Windows 上输出接管道时编码常不是 UTF-8，直接写中文会抛 UnicodeEncodeError
+            print(json.dumps({"manager": __version__, "pipeline": info, "ok": ok, "why": why, "status": status}))
         else:
-            print(("✓ 兼容" if ok else f"✗ {why}") + f"（pipeline {info.get('cv_version')}，契约 v{info.get('contract_version')}）")
-        return 0 if ok else 1
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(errors="backslashreplace")      # 同上：编不出的字转义，不报错
+            print(("✓ 兼容" if ok else f"✗ {why}")
+                  + (f"（pipeline {info.get('cv_version')}，契约 v{info.get('contract_version')}）" if found else ""))
+        return 0 if ok else 1 if found else 3
     print(f"guji-manager {__version__}")
     return 0
