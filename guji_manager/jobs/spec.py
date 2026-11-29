@@ -256,6 +256,8 @@ def normalize(raw: dict, *, resolve=None) -> dict:
             raise SpecError("uidsync 要给 base＝要入账的 main 包标签（同册同标签只跑一次）")
         if s["compare_to"] or s["output"]["pack"] or s["run"]:
             raise SpecError("uidsync 只入身份账：不收 compare_to、run，不存包")
+    if not s.get("ws_glob") and kind == "bench" and re.match(r"^[0-9a-z]{10}$", s["bench"]["book"]):
+        s["ws_glob"] = f"{s['bench']['book']}-*"      # bench 的书写在 bench.book；不跟它走会落成殿本缺省（11-29 史記 #18425）
     s["ws_glob"] = s.get("ws_glob") or DEFAULT_WS_GLOB
     if not re.match(r"^[A-Za-z0-9_*.-]+$", s["ws_glob"]):
         raise SpecError(f"ws_glob 不合规：{s['ws_glob']!r}")
