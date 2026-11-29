@@ -1391,6 +1391,39 @@ _CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data",
            Path(os.environ.get("GUJI_DATA_HOME") or (Path.home() / ".guji-data")) / "bench-cache")
 
 
+#: 上面清完还不够时，`~/.cache` 下其余的（pip、huggingface、torch 等，都能重下）逐个清（11-29 worker-7：清了 bench-cache 剩 4.8G，
+#: ~/.cache 占 3.0G 不领单）。书仓目录（含未跟踪的 experiments/、perf/）与 `.guji-data` 中心库副本不在这里，绝不整个删
+_DOTCACHE = Path.home() / ".cache"
+
+
+def _du(p: Path) -> int:
+    if p.is_file() or p.is_symlink():
+        return p.lstat().st_size
+    return sum(f.lstat().st_size for f in p.rglob("*") if f.is_file() and not f.is_symlink())
+
+
+def _clean_dotcache(say=print) -> None:
+    """`~/.cache` 下的子目录／文件按大小从大到小清，够了就停。跳过符号链接（不跟出去删别处）。"""
+    if not _DOTCACHE.is_dir() or _DOTCACHE.is_symlink():
+        return
+    items = []
+    for c in _DOTCACHE.iterdir():
+        if c.is_symlink():
+            continue
+        try:
+            items.append((_du(c), c))
+        except OSError:
+            continue
+    for size, c in sorted(items, key=lambda t: -t[0]):
+        if _free_gb() >= MIN_FREE_GB:
+            return
+        say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {MIN_FREE_GB:g} GB，清可重下的缓存 {c}（{size / 2**30:.1f} GB）")
+        if c.is_dir():
+            shutil.rmtree(c, ignore_errors=True)
+        else:
+            c.unlink(missing_ok=True)
+
+
 def _free_gb() -> float:
     return shutil.disk_usage(HOME).free / 2**30
 
@@ -1566,7 +1599,8 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
 
 
 def _disk_gate(say=print) -> str | None:
-    """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data 缓存；都清了还不够就返回原因（不领单）。"""
+    """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data、bench-cache 缓存，再清 ~/.cache 其余
+    可重下的（大的先）；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
     try:
         _prune_glyph_dbs(say)
@@ -1605,6 +1639,11 @@ def _disk_gate(say=print) -> str | None:
         if cache.exists():
             say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {MIN_FREE_GB:g} GB，清缓存 {cache}")
             shutil.rmtree(cache, ignore_errors=True)
+    if _free_gb() < MIN_FREE_GB:
+        try:
+            _clean_dotcache(say)
+        except Exception as e:  # noqa: BLE001 —— 清缓存失败不碍判断
+            say(f"清 ~/.cache 出错（忽略）：{e}")
     free = _free_gb()
     if free >= MIN_FREE_GB:
         return None
