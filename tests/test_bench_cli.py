@@ -208,8 +208,11 @@ def _git_repo(d):
 def test_book_ws_uses_home_clone_like_prep(tmp_path, monkeypatch):
     """跑批准备用的 ~/<书仓名>（会话挂上的）在，就从它克隆，不去 GitHub 要凭据（#18365 第 2 次）。"""
     import guji_manager.jobs.spec as SP
+    import subprocess as sp
     home = tmp_path / "home"
-    _git_repo(home / "zz-book")
+    home.mkdir()
+    up = _git_repo(tmp_path / "upstream")                                # 本机书仓的远端用本地仓冒充（克隆后会取一次远端 main）
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
     monkeypatch.setattr(R, "_find_repo", lambda b: (_ for _ in ()).throw(AssertionError("不该去 GitHub 找")))
@@ -597,3 +600,20 @@ def _fake_fetch_ok(real):
             return sp.CompletedProcess(argv, 0, "", "")
         return real(argv, *a, **k)
     return run
+
+
+def test_book_ws_fresh_clone_from_stale_home_clone_gets_remote_main(tmp_path, monkeypatch):
+    """bench-cache 被清后重克隆：从停旧的 ~/<书仓> 克隆完也要取到远端 main（11-29 #18436 worker-34 缓存重建自停在 k27 的本机书仓）。"""
+    import subprocess as sp
+    import guji_manager.jobs.spec as SP
+    up = _git_repo(tmp_path / "upstream")
+    home = tmp_path / "home"
+    home.mkdir()
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
+    (up / "k28.json").write_text("1", encoding="utf-8")                   # 本机书仓克隆之后远端出了 k28
+    sp.run(["git", "add", "."], cwd=up, check=True)
+    sp.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "k28"], cwd=up, check=True)
+    p = R.book_ws("zz", tmp_path / "cache", None)                         # 缓存不存在：从本机书仓克隆
+    assert (p / "k28.json").exists()

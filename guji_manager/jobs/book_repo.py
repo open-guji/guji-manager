@@ -88,7 +88,9 @@ def fetch_main(d: Path) -> str:
 def check_fresh(d: Path, want: str) -> None:
     """本地跟踪引用 `want` 与远端 main 对一次；落后就抛 RepoError(stale)。问不到远端不判。"""
     url = _run(["git", "remote", "get-url", "origin"], d).stdout.strip()
-    remote = remote_main(url) if url.startswith("https://") else None
+    # 不只认 https://：云会话执行方的 origin 是会话 git 代理（http://…@127.0.0.1:…/git/<owner>/<仓>），一样能 ls-remote
+    # （11-29 #18436 只认 https 时这步被跳过）。本机路径（从别的检出克隆的）不问
+    remote = remote_main(url) if "://" in url and not url.startswith("file://") else None
     if remote and want != remote:
         raise RepoError("stale", f"书仓 {d} 的 origin/main {want[:10]} 落后远端 main {remote[:10]}"
                                  f"（fetch 没拿到新提交，查执行机网络／凭据）")

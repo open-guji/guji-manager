@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-29，GM2，CV4／执行方总管报 史記 bench #18436：worker-34 m0.7.28 仍报书仓没有 k28）：bench 缓存被清后从本机书仓重克隆，克隆完不更新——本机书仓停旧缓存就跟着旧；克隆完照更新路径取远端 main 并核远端。核远端不再只认 https://：云会话执行方的 origin 是会话 git 代理（http://…@127.0.0.1/git/…），之前这步被跳过。
+
 - PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
 
 ## [0.7.28] - 2026-11-29
