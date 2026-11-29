@@ -120,22 +120,13 @@ def test_opinions_read_inbox_same_as_snapshot():
     assert ids(ib) == ids(snap)
 
 
-def test_diff_votes():
-    a = [vote("1:1:1", "char", "甲"), vote("1:1:2", "none"), {"item": "pi_a", "voter": "v1", "choice": "char"}]
-    b = [vote("1:1:1", "char", "乙"), {"item": "pi_a", "voter": "v1", "choice": "char"}, vote("1:1:3", "none")]
-    d = WI.diff_votes(a, b)
-    assert d == {"only_kv": [f"{REV}:1:1:2:v1"], "only_inbox": [f"{REV}:1:1:3:v1"], "differ": [f"{REV}:1:1:1:v1"]}
-
-
-def test_tombstones_skipped_and_reconcile_treats_them_as_absent():
+def test_tombstones_skipped():
     rows = rows_of([(f"cr:i:{BOOK}:pi_a:v1", {"item": "pi_a", "voter": "v1", "choice": "char"}),
                     (f"cr:i:{BOOK}:pi_b:v1", {"deleted": True}),
                     (f"cr:{REV}:{BOOK}:1:1:1:v1", {"deleted": True}),
                     (f"cr:004-r4:{BOOK}:1:1:1:v1", {"deleted": True})])
     assert [v["item"] for v in WI.item_votes(rows, BOOK)] == ["pi_a"]
     assert WI.rev_votes(rows, BOOK, REV) == [] and WI.rev_files(rows, BOOK) == {}
-    kv = [{"item": "pi_a", "voter": "v1", "choice": "char"}]                  # pi_b 的 KV 键已删
-    assert WI.diff_votes(kv, WI.item_votes(rows, BOOK)) == {"only_kv": [], "only_inbox": [], "differ": []}
 
 
 def test_by_prefix_reads_without_book(monkeypatch):
@@ -150,24 +141,6 @@ def test_by_prefix_reads_without_book(monkeypatch):
     monkeypatch.setattr(WI, "fetch", fake_fetch)
     assert [v["n"] for v in WI.by_prefix("thread", "th:x:")] == [1, 2]
     assert got["args"] == ("thread", "")
-
-
-def test_kv_retry_unions_partial_reads(monkeypatch):
-    monkeypatch.setattr("time.sleep", lambda s: None)
-    a, b, c = vote("1:1:1", "char", "甲"), vote("1:1:2", "none"), vote("1:1:3", "none")
-    seq = iter([RuntimeError("500"), [a, b], [a, c], [b, c]])
-
-    def fn():
-        x = next(seq)
-        if isinstance(x, Exception):
-            raise x
-        return x
-    got = C._kv_retry(fn)
-    assert sorted(WI.vote_id(v) for v in got) == sorted(WI.vote_id(v) for v in (a, b, c))
-    with pytest.raises(SystemExit, match="KV 管理读失败"):
-        C._kv_retry(lambda: (_ for _ in ()).throw(RuntimeError("x")), tries=1, reads=1)
-
-
 def test_votes_default_is_inbox(monkeypatch):
     import argparse
     from guji_manager import cli_cellvotes as CV, collect as C

@@ -1,0 +1,39 @@
+"""resolve_pending：先由条目现拼待审单，没有条目文件才退回旧整张单（清理审计第 3 步，2026-11-29）。"""
+from __future__ import annotations
+
+import json
+
+from guji_manager.ops import release_gates as RG
+from guji_manager.review import pending_items as P
+
+
+def _items(data, text_id, chap):
+    st = P.ItemStore(P.items_path(data, text_id, chap), text_id, chap)
+    P.reconcile(st, [{"cell": "3:1:2", "why": ["R02"]}], src="pipeline")
+    st.save()
+
+
+def test_resolve_pending_prefers_items_over_stale_sheet(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    lists = data / "feedback" / "lists"
+    _items(data, "bk", "004")
+    stale = lists / "proofing" / "bk" / "004.pending.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text(json.dumps({"cells": [{"cell": "9:9:9"}]}), encoding="utf-8")       # 旧的整张单：现已不更新
+    monkeypatch.setattr(RG, "book_text_id", lambda b: "bk")
+    monkeypatch.setattr(RG, "chapter_of", lambda b, c=None: c or "004")
+    path, note = RG.resolve_pending(None, "vol04", "004", root=lists)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert [c["cell"] for c in doc["cells"]] == ["3:1:2"]
+    assert "条目现拼" in note and path != stale
+
+
+def test_resolve_pending_falls_back_to_sheet_without_items(tmp_path, monkeypatch):
+    lists = tmp_path / "data" / "feedback" / "lists"
+    stale = lists / "proofing" / "bk" / "004.pending.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text(json.dumps({"cells": [{"cell": "9:9:9"}]}), encoding="utf-8")
+    monkeypatch.setattr(RG, "book_text_id", lambda b: "bk")
+    monkeypatch.setattr(RG, "chapter_of", lambda b, c=None: c or "004")
+    path, _ = RG.resolve_pending(None, "vol04", "004", root=lists)
+    assert path == stale

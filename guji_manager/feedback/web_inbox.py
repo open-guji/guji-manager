@@ -143,13 +143,3 @@ def vote_id(v: dict) -> str:
     if v.get("item"):
         return f"i:{v['item']}:{v.get('voter')}"
     return f"{v.get('rev')}:{v.get('a')}:{v.get('voter')}"
-
-
-def diff_votes(kv: list[dict], inbox: list[dict]) -> dict[str, list[str]]:
-    """两边逐票比：只在 KV、只在收件箱、两边都有但值不同。``inbox`` 要先去墓碑（``item_votes``／``rev_votes`` 已去）：
-    KV 键没了、收件箱是墓碑，两边都不出现，算一致。"""
-    a = {vote_id(v): v for v in kv}
-    b = {vote_id(v): v for v in inbox}
-    same = lambda x, y: json.dumps(x, sort_keys=True, ensure_ascii=False) == json.dumps(y, sort_keys=True, ensure_ascii=False)
-    return {"only_kv": sorted(set(a) - set(b)), "only_inbox": sorted(set(b) - set(a)),
-            "differ": sorted(k for k in set(a) & set(b) if not same(a[k], b[k]))}
