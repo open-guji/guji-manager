@@ -15,3 +15,16 @@ def _no_live_central_db(monkeypatch):
 def _admit_no_products_ok(monkeypatch):
     """多数测试没有切分产物、按原键取图；专测无产物拒绝的用例自己 delenv。"""
     monkeypatch.setenv("GUJI_ADMIT_NO_PRODUCTS_OK", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_cv_facade_leak():
+    """`_cv` 门面的名字靠模块 `__getattr__` 现取。测试写 `monkeypatch.setattr(_cv, "load_book", …, raising=False)` 时，
+    monkeypatch 记下的旧值是现取到的真函数，撤销时把它 setattr 回去，`_cv` 从此多了个模块级全局，
+    后面的测试再在 cv 源模块上打补丁就打不到（11-29 test_cli_cellvotes → test_cli_eval 全套串行／并行才红）。
+    每个测试后把门面表里的名字从 `_cv` 模块字典删掉，恢复按名现取。"""
+    yield
+    from guji_manager import _cv
+    g = vars(_cv)
+    for name in set(_cv._FALLBACK) | set(getattr(_cv, "_LOCAL", {})):
+        g.pop(name, None)
