@@ -7,7 +7,7 @@ cv `open_guji_cv.feedback.events.event_level`、中心库 `events.level` 虚拟�
 本模块不经 `_cv` 取 cv 的函数：钉 0.7.x patch 线的执行机也要按同一口径数。
 
 裁定事件的**来源三字段**（`payload.level／by／channel`）见 cv `doc/formats/裁定事件规范.md` §4.1；本模块的 `provenance()` 是
-manager 写入点统一取这三个键的入口（现在无写入点在用，2.4 改必填时逐个接）。
+manager 写入点统一取这三个键的入口（`review/event_write.fill_provenance`、`ops/lib_backfill` 已在用；各书线脚本直写的事件未盘点）。
 
 - `counts_as_pin`（human 或 ai）：**会改产物、会把格藏出待审队列的读者都用它**（字形库入库、已裁、对勘状态、
   近似字、插图、冻结计数、人裁冲突）。与 11-26 前 cv 的 `counts_as_human` 同一集合，行为不变。
