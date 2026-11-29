@@ -346,17 +346,32 @@ def _pull_cache(book: str, p: Path) -> subprocess.CompletedProcess:
     """更新缓存里的书仓。本机有 `~/<书仓名>` 就同准备脚本先 fetch 它（会话挂上的仓才有凭据），再从它快进；
     没有才直接 pull GitHub。"""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    run = lambda argv, cwd: subprocess.run(argv, cwd=cwd, capture_output=True, text=True, env=env)   # noqa: E731
     src = _local_repo(book)
+    # 远端跟踪引用显式写出：检出时浅克隆／按提交取过的仓，`git fetch origin main` 不一定更新 origin/main，
+    # 缓存就一直从旧引用「快进」到旧提交，报书仓没有新 k（11-29 史記 #18425：main 11-26 已有 k28，worker-34 缓存停在 k27）
+    spec = "+refs/heads/main:refs/remotes/origin/main"
     if src is None:
-        return subprocess.run(["git", "pull", "-q", "--ff-only"], cwd=p, capture_output=True, text=True, env=env)
-    r = subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=src, capture_output=True, text=True, env=env)
+        r = run(["git", "fetch", "-q", "origin", spec], p)
+        if r.returncode:
+            return r
+        want = run(["git", "rev-parse", "refs/remotes/origin/main"], p).stdout.strip()
+        r = run(["git", "merge", "-q", "--ff-only", want], p)
+    else:
+        r = run(["git", "fetch", "-q", "origin", spec], src)
+        if r.returncode:
+            return r
+        want = run(["git", "rev-parse", "refs/remotes/origin/main"], src).stdout.strip()
+        r = run(["git", "fetch", "-q", str(src), "refs/remotes/origin/main"], p)
+        if r.returncode:
+            return r
+        r = run(["git", "merge", "-q", "--ff-only", "FETCH_HEAD"], p)
     if r.returncode:
         return r
-    r = subprocess.run(["git", "fetch", "-q", str(src), "refs/remotes/origin/main"], cwd=p,
-                       capture_output=True, text=True, env=env)
-    if r.returncode:
-        return r
-    return subprocess.run(["git", "merge", "-q", "--ff-only", "FETCH_HEAD"], cwd=p, capture_output=True, text=True, env=env)
+    head = run(["git", "rev-parse", "HEAD"], p).stdout.strip()
+    if want and head != want:                              # 快进完不在远端 main 上（缓存检出了别的提交／分支）：别拿它冒充最新
+        return subprocess.CompletedProcess(r.args, 1, "", f"缓存书仓 HEAD {head[:10]} 不是远端 main {want[:10]}")
+    return r
 
 
 def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = True) -> Path:
