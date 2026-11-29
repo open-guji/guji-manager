@@ -61,7 +61,8 @@ def build_items(cells: list[dict], shrink_dir: str, pages_dir: str, out_dir, pag
             missing.append(full)
             continue
         d = json.loads(sj.read_text(encoding="utf-8"))
-        cols = (d.get("char_index") or d.get("cell_shrink", {}).get("char_index") or {}).get("columns", [])
+        cols = crop_mod._pick_columns(d.get("char_index") or d.get("cell_shrink", {}).get("char_index") or {},
+                                      (), [full])     # 主切法没有、备选切法有的格号（如 …:12a）取备选那列
         chars, at = _column(cols, full)
         if chars is None or not chars[at].get("bbox_page"):
             missing.append(full)
