@@ -123,15 +123,17 @@ def has_book_prompt(ws: str) -> bool:
         return cur.fetchone() is not None
 
 
-def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True) -> dict:
+def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, conn=None) -> dict:
     """待审条目表（`pending_current`，state=open）→ {册号三位: {"cells": [卡片…]}}。11-28 整张单撤后的现行取数口。
 
     卡片＝条目 `raw.doc`（网站卡片字段：pending_reason、ref、lib_top、ctx…）＋ `cell`、`u`、`id`；
-    `settled`（缺省开）按 `guji pending-settle` 同口径扣掉已有落定事件的格——＝网站 `/api/pending` 的 `cells`。关掉＝库里全部 open 条目。"""
-    from . import dbconfig
-    from .datastore.connect import connect
-    dbconfig.apply_env()
-    conn = connect()
+    `settled`（缺省开）按 `guji pending-settle` 同口径扣掉已有落定事件的格——＝网站 `/api/pending` 的 `cells`。关掉＝库里全部 open 条目。
+    `conn` 给了就用它（`guji-manager api` 传只读连接），不给就照连库配置自己连。"""
+    if conn is None:
+        from . import dbconfig
+        from .datastore.connect import connect
+        dbconfig.apply_env()
+        conn = connect()
     rows = conn.execute("SELECT item_id, ver, vol, cell, state, at, raw FROM pending_current "
                         "WHERE ws = ? AND book = ? AND state = 'open'", (ws, text)).fetchall()
     items = []
