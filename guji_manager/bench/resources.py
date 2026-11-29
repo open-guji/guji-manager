@@ -408,6 +408,13 @@ def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = Tr
     if local:                                          # 远端仍指 GitHub，以后 pull 拿正式版本
         o = _git("remote", "get-url", "origin", cwd=local)
         _git("remote", "set-url", "origin", o, cwd=p)
+        # 从本机书仓克隆＝拿到的是它当时的检出：它停旧（11-29 #18436 worker-34：领单前清了 bench-cache，重克隆自停在 k27 的
+        # ~/<书仓>）缓存就跟着旧。克隆完照更新路径取一次远端 main、核远端，不新鲜就报缺资源
+        if update:
+            r = _pull_cache(book, p)
+            if r.returncode:
+                raise Missing("code", f"从本机书仓 {local} 克隆后更新到远端 main 失败：{(r.stderr or r.stdout).strip()[-200:]}",
+                              "查网络／令牌；或 --offline 明说用本机书仓，或 --ws 指本机书仓")
     return p
 
 
