@@ -617,3 +617,22 @@ def test_book_ws_fresh_clone_from_stale_home_clone_gets_remote_main(tmp_path, mo
     sp.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "k28"], cwd=up, check=True)
     p = R.book_ws("zz", tmp_path / "cache", None)                         # 缓存不存在：从本机书仓克隆
     assert (p / "k28.json").exists()
+
+
+def test_book_ws_home_clone_with_local_commit_still_lands_on_remote_main(tmp_path, monkeypatch):
+    """本机书仓 HEAD 带本地提交（在远端 main 之上）：缓存要落在远端 main，不报「HEAD 不是远端 main」（11-29 #18437 worker-7）。"""
+    import subprocess as sp
+    import guji_manager.jobs.spec as SP
+    up = _git_repo(tmp_path / "upstream")
+    home = tmp_path / "home"
+    home.mkdir()
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
+    (home / "zz-book" / "local.txt").write_text("1", encoding="utf-8")       # 执行机本地提交
+    sp.run(["git", "add", "."], cwd=home / "zz-book", check=True)
+    sp.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "local"], cwd=home / "zz-book", check=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
+    p = R.book_ws("zz", tmp_path / "cache", None)
+    want = sp.run(["git", "rev-parse", "HEAD"], cwd=up, capture_output=True, text=True).stdout.strip()
+    assert sp.run(["git", "rev-parse", "HEAD"], cwd=p, capture_output=True, text=True).stdout.strip() == want
+    assert not (p / "local.txt").exists()
