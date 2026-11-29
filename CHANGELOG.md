@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-29，GM2，CV0 报）：`guji bench … --publish` 只写有结论的结果（ok／regressed）；skipped（缺资源）、no_gold、failed 不再进 `bench_runs`（原先 skipped／no_gold 也会写，CV1 误发的已作废）。
+
 ## [0.7.23] - 2026-11-28
 
 - PATCH（11-28，GM2，执行机连着 5 台盘满）：执行方领单前盘剩余低于 8 GB（`GUJI_JOBS_SWEEP_GB`）时，清完各册目录还不够就清 bench-cache，再清**没有本地改动**的中心库本机副本（`$GUJI_DATA_HOME/<分支>/<工作区>` 与该工作区 glyph.db；有没推改动、glyph.db 有没导出改动、判不清的都不动；按最久没动的先删，够了就停，下次 db pull 拉回）；不领单的下限 `GUJI_JOBS_MIN_FREE_GB` 缺省由 3 提到 5。
