@@ -6,6 +6,10 @@
 
 ## [未发版]
 
+## [0.7.27] - 2026-11-29
+
+- PATCH（11-29，GM2，WYG 报 漢書 01 #18431）：任务单书仓表 `WS_REPOS` 补漢書文淵閣本 `988g89tszv` 与朱楓林集 `98y6h42f41`；原先缺表 ws_repo 落空、prep 退回旧总仓找不到 `988g89tszv-*`（#1344）。
+
 ## [0.7.26] - 2026-11-29
 
 - PATCH（11-29，GM2，CV4／CV0 报 史記 #18425）：bench 取资源更新缓存书仓按显式 `+refs/heads/main:refs/remotes/origin/main` 取远端 main，快进后 HEAD 不等远端 main 就报缺资源（执行机本机书仓跟踪引用停旧时，缓存曾停在 k27 当成最新）；kind=bench 没给 ws_glob 时跟 `bench.book`，不再落成殿本缺省（#1339）；快进后再 `ls-remote` 问远端 main，缓存落后就报缺资源、写明查执行机网络／凭据（#1341，worker-34 fetch 没报错却没拿到新提交）。
