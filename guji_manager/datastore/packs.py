@@ -225,6 +225,8 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
            "pack_sha256": hashlib.sha256(data).hexdigest()}
     if purity is not None:
         man["purity"] = purity
+    if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
+        man["digest"] = products_digest(root, book)
     if unchanged:
         man["unchanged_from"] = unchanged
     _call(src, "PUT", f"{pre}/manifest.json", data=json.dumps(man, ensure_ascii=False, indent=1).encode("utf-8"),
@@ -279,6 +281,23 @@ def main_label(book: str, src=None) -> str | None:
     return keys[-1][len(pre):-len(".json")].split("-", 1)[1]
 
 
+def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
+    """候选包与现 main 包的整册产物摘要（manifest 的 `digest`，存包时记）相同 → 现 main 的标签；否则 None。
+    补 `unchanged_from` 的缺口：那条只认本机取包记号，换机器、记号丢了就认不出（史記 11/28/31/34 的空跑包就是这样标上 main 的）。
+    任一边没记摘要（旧 manager 存的包、只打了几步的包）→ 不判，收轮检查（`round-check`）另有逐份比对。"""
+    d = man.get("digest")
+    if not d:
+        return None
+    cur = main_label(book, src)
+    if not cur or cur == label:
+        return None
+    try:
+        m2 = json.loads(_call(src, "GET", f"{_prefix(_ws_name(), book)}/{cur}/manifest.json", raw=True))
+    except Exception:  # noqa: BLE001 —— 现 main 的 manifest 取不到就不判，不挡标 main
+        return None
+    return cur if m2.get("digest") == d else None
+
+
 def promote(book: str, label: str, note: str = "", src=None, why: str | None = None) -> str:
     """把已存的 `<册>/<标签>` 标成 main（追加一条指针，不动包本身）。
 
@@ -303,6 +322,10 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     if man.get("unchanged_from") and not (why or "").strip():
         raise ValueError(f"包 {label} 与铺底包 {man['unchanged_from']} 的产物一字不差（取包后本册一页都没重跑，"
                          f"多半是执行方空跑 0 页），不能标 main：重跑后再存；确要标加 --why \"<理由>\"")
+    same_as = _same_as_main(book, label, man, src) if not (why or "").strip() else None
+    if same_as:
+        raise ValueError(f"包 {label} 的产物摘要与现 main {same_as} 一字不差（存包前本册一页都没重跑，"
+                         f"多半是执行方空跑 0 页、旧包换了名），不能标 main：重跑后再存；确要标加 --why \"<理由>\"")
     pur = man.get("purity")
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     from .. import __version__ as mgr_ver

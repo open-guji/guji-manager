@@ -31,3 +31,29 @@ def test_unchanged_pack_blocked_from_main(tmp_path, monkeypatch):
     PK.push_products("055", root, label="ran", src=src, vers=vers)
     assert "unchanged_from" not in json.loads(src.objs["products/ws-x/055/ran/manifest.json"])
     PK.promote("055", "ran", src=src)
+
+
+def test_same_digest_as_main_blocked(tmp_path, monkeypatch):
+    """换了机器、本机取包记号没了：存包时记的整册摘要与现 main 相同，标 main 也拦（史記 11/28/31/34）。"""
+    from guji_manager.datastore import packs as PK
+    monkeypatch.setattr(PK, "_ws_name", lambda: "ws-x")
+    root = tmp_path / "products"
+    d = root / "11" / "row_segment"
+    d.mkdir(parents=True)
+    (d / "_manifest.jsonl").write_text('{"page": 1}\n')
+    src = FakeSrc()
+    vers = {"cv": "0.9.4", "cv_commit": "c" * 40, "corpus": None, "glyph_pin": None, "human_fp": None}
+    PK.push_products("11", root, label="old", src=src, vers=vers)
+    PK.promote("11", "old", src=src)
+    (root / "11" / ".pack.json").unlink()                               # 另一台机器：没有取包记号
+    PK.push_products("11", root, label="renamed", src=src, vers=vers)   # 一页没跑就存
+    man = json.loads(src.objs["products/ws-x/11/renamed/manifest.json"])
+    assert "unchanged_from" not in man and man["digest"]
+    with pytest.raises(ValueError, match="现 main old"):
+        PK.promote("11", "renamed", src=src)
+    PK.promote("11", "renamed", src=src, why="GM2 知情")
+    assert PK._same_as_main("11", "renamed", man, src) is None          # 已是 main 的包自己不算
+    # 只打了几步的包不记摘要、不判
+    PK.push_products("11", root, label="part", src=src, vers=vers, steps=["row_segment"])
+    assert "digest" not in json.loads(src.objs["products/ws-x/11/part/manifest.json"])
+    PK.promote("11", "part", src=src)
