@@ -25,7 +25,7 @@
 | needs | 取法 |
 |---|---|
 | gold | 测试集仓（`--dataset`，缺省 `GUJI_DATASET_DIR` 或 cv 旁边的 open-guji-dataset），记 commit。都没有（干净云会话、执行机）就自动稀疏克隆到 `bench-cache/dataset/`，只检出要的分片与 `guards/`；`--dataset-ref` 钉版本 |
-| code | 书仓 guji-workspace/<书id>-*，克隆到 `bench-cache/books/<书>/`（本机 `~/guji-workspace` 或 `GUJI_BOOKS_DIR` 有就从本机克隆）；`--ws` 用现成的。缓存里已有就 `git pull --ff-only`，拉不动报缺资源（`--offline` 才用旧检出） |
+| code | 书仓 guji-workspace/<书id>-*，克隆到 `bench-cache/books/<书>/`。取法同跑批准备（cv `rerun_prep.sh`）：本机有 `~/<书仓名>`（会话挂上的）就从它克隆、更新时先 fetch 它再快进；其次 `GUJI_BOOKS_DIR`（缺省 `~/guji-workspace`）下的书仓；都没有才直连 GitHub，克隆不了（会话没挂、没凭据）退回旧总仓 open-guji/guji-workspace 里这本书的目录。`--ws` 用现成的。更新拉不动报缺资源（`--offline` 才用旧检出） |
 | config | `guji db pull --no-glyph`，跳过事件、身份账、待审单、审阅、output（部分副本，bench 不写库）；底库、PUA 表、组配置进 `datahome/main/.borrowed/` |
 | glyph_lib | 改成整拉 `guji db pull`（连借库）并重建 `glyph.db`（没钉 glyph_pin 的册用它）；钉了版的册按 `guji glyph-db pin-build` 建 `glyph-g<N>.db` |
 | raw | 只取金标涉及的页（bench 的 `plan` 给了页时），否则整册；按册钉的页表版本 |
@@ -46,6 +46,8 @@
 `./bench-results/<bench>/<书>/<时间>/`（`--out` 改）：`result.json`（schema 1：主指标、全部指标、护栏、对照、`env` 里的 cv／manager／测试集／书仓／中心库 rev／产物包标签）、`items.jsonl`（逐样本，翻转清单用）、`report.md`、`ctx.json`（资源路径）。
 status 只有 ok、regressed、skipped、no_gold，跑崩了记 failed（护栏按不过算）。
 
+**缓存上限**：备资源前 bench-cache 所在盘剩余不到 `GUJI_BENCH_FREE_GB`（缺省 15）GB，就按最近使用从旧到新删别的书的 `books/`、`products/`、`datahome/<该书工作区>`（都能重取；不动本书、不动别的进程正拿着锁的书）；`work/<bench>/<书>/` 只留最近 `GUJI_BENCH_KEEP_WORK`（缺省 2）次。执行方领单前盘不够也会整个清掉 bench-cache。
+
 ## 交执行机（`--job`）
 
 `guji bench run <bench> --book <书> [--vol …] [--arg k=v] [--params JSON] [--publish] --job [--cv <ref>] [--why …]`
@@ -55,7 +57,10 @@ status 只有 ok、regressed、skipped、no_gold，跑崩了记 failed（护栏�
 compare_to、run，output.pack 恒 false）；带 `--publish` 才另写 `bench_runs` 一行（用写令牌）。
 结局：ok／regressed／no_gold 算成功（结论照实在结果里）；skipped（执行机缺资源）记 blocked，补齐后 `guji job retry`；跑崩记 failed。
 不收 `--against`、`--ws`、`--dataset`、`--cache`、`--out`、`--offline`。heavy 级建议这样跑，light 级本机跑更快。
+**版本下限**：单上记 `manager_min`（缺省交单机的 manager 版本，`--manager-min` 改）；低于它的执行方不领，单子留在排队等执行方自更新（新版执行方在领单 SQL 里过滤；还没自更新的旧执行方由任务库触发器 `attempt_manager_min` 挡，领单整批回滚）。`guji job submit --manager-min X.Y.Z` 对别的单型同样可用。
 
 ## 写进中心库（`--publish`）
 
-Sheldon 11-28 定：建 `bench_runs` 表，只有带 `--publish` 才写（`run`、`ab` 的 B、`guard` 都认），`--baseline` 标基线、`--note` 写一句。一次 run 一行（主键 `<bench>/<书>/<时间>-<result.json 短 sha>`，重发不重写；`ran_at` 是 UTC），存 result.json 原样与常用列（状态、主指标、cv／manager 版本、测试集、中心库 rev、参数、谁跑的），不存逐样本。跑崩的不发。`guji bench show <bench> --book <书> --central` 看库里历次（缺省只列 ok／regressed，`--all-status` 全列）。要写令牌与 `GUJI_ACTOR`。
+**只发有结论的**：`ok`、`regressed` 才写；`skipped`（缺资源）、`no_gold`、`failed` 带了 `--publish` 也不写，只打一行说明（CV0 11-29）。
+
+Sheldon 11-28 定：建 `bench_runs` 表，只有带 `--publish` 才写（`run`、`ab` 的 B、`guard` 都认），`--baseline` 标基线、`--note` 写一句。一次 run 一行（主键 `<bench>/<书>/<时间>-<result.json 短 sha>`，重发不重写；`ran_at` 是 UTC），存 result.json 原样与常用列（状态、主指标、cv／manager 版本、测试集、中心库 rev、参数、谁跑的），不存逐样本。跑崩的不发。`guji bench show <bench> --book <书> --central` 看库里历次（缺省只列 ok／regressed，`--all-status` 全列）。**作废**（CV0 11-28 定）：不删行，`guji bench void <run_id>… --note 原因` 把 status 改 `void`、去掉基线标记、note 末尾记原因与 `GUJI_ACTOR`；`show --central` 缺省不列。结果作废了要重跑的，重跑后照常 `--publish --baseline`。要写令牌与 `GUJI_ACTOR`。

@@ -67,11 +67,15 @@ def row_of(out: Path, *, baseline: bool = False, note: str = "", by: str | None 
             "result": json.dumps(d, ensure_ascii=False, sort_keys=True, default=str)}
 
 
+#: 只有这两种有结论、进 bench_runs
+PUBLISHABLE = ("ok", "regressed")
+
+
 def publish(out: Path, conn=None, **kw) -> str:
     """写一行；返回 run_id。同一 run_id 已有就不动（`ON CONFLICT DO NOTHING`）。"""
     r = row_of(out, **kw)
-    if r["status"] == "failed":
-        raise ValueError("跑崩的结果不发布")
+    if r["status"] not in PUBLISHABLE:              # skipped／no_gold／failed 没有结论，进表只会混进历次和基线（CV0 11-29）
+        raise ValueError(f"{r['status']} 的结果不发布（只发 {'／'.join(PUBLISHABLE)}）")
     if conn is None:
         from ..datastore import d1conn
         conn = d1conn.connect()
@@ -87,6 +91,28 @@ def publish(out: Path, conn=None, **kw) -> str:
                      [r["bench"], r["book"], r["run_id"]])
     conn.commit()
     return r["run_id"]
+
+
+def void(run_ids: list[str], reason: str, conn=None) -> int:
+    """作废（CV0 11-28 定）：不删行，`status` 改 `void`、去掉基线标记、note 末尾记原因与谁作废；
+    `history`／`show --central` 缺省不列（`--all-status` 才列）。返回改了几行。"""
+    if not reason:
+        raise ValueError("作废要写原因（--note）")
+    if conn is None:
+        from ..datastore import d1conn
+        conn = d1conn.connect()
+    who = os.environ.get("GUJI_ACTOR") or "?"
+    n = 0
+    for rid in run_ids:
+        cur = conn.cursor()
+        cur.execute(f"SELECT 1 FROM {TABLE} WHERE run_id = %s", (rid,))
+        if not cur.fetchall():
+            continue
+        conn.execute(f'UPDATE {TABLE} SET status = %s, baseline = 0, note = COALESCE(note, %s) || %s WHERE run_id = %s',
+                     ["void", "", f" [作废（{who}）：{reason}]", rid])
+        n += 1
+    conn.commit()
+    return n
 
 
 def history(bench: str, book: str, conn=None, limit: int = 20, all_status: bool = False) -> list[dict]:

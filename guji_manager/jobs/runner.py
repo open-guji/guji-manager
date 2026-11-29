@@ -119,6 +119,19 @@ DECIDE_NAME_PROBE = ("try:\n from open_guji_cv.core.decide_names import ADMIT_ST
                      "except ImportError:\n a = 'seed_admit'\nprint(a)")
 
 
+#: 本执行方认得的单型（新单型要同时在这里和 run() 里接上）
+RUNNABLE_KINDS = ("rerun", "ab", "eval", "command", "roundcheck", "uidsync", "bench")
+
+
+def _check_kind(kind) -> None:
+    """不认的单型记 blocked、说清楚，不当失败重试：交单方的 manager 比本执行方新（11-28 #18365 kind=bench 落到旧执行方，
+    掉进 command 分支遍历 run=None 报 TypeError）。执行方空闲时会自更新，之后 `guji job retry` 即可。"""
+    if kind not in RUNNABLE_KINDS:
+        from .. import __version__ as mv
+        raise StageError("blocked", f"本执行方（manager {mv}）不认 kind={kind!r}：交单方的 manager 更新；"
+                                    "等执行方自更新后 guji job retry")
+
+
 class Job:
     """跑一条单。`db` 是主线程的库连接（`store.DB`，断线自动重连）；心跳另开一条连接在后台线程里。"""
 
@@ -462,7 +475,13 @@ class Job:
             return
         if r.stdout.strip().splitlines()[-1:] != ["char_decide"]:
             return                       # 旧 cv：收尾仍叫 seed_admit，不用迁
-        out = self.sh([str(VENV / "bin" / "guji-cv"), "decide", "migrate-name", self.spec["book"]], write=True)
+        # 走 `python -m open_guji_cv`，不走 bin/guji-cv：执行方 venv 的 guji-cv 脚本是装种子 cv 时生成的，切 cv 不重装，
+        # 旧脚本指向 `open_guji_cv.__main__:main`，新 cv 没有这个名（#18361 ImportError，11-28）
+        # -w 必给（cv 带册命令不读 GUJI_WORKSPACE 兜底，#18364）；--pipeline 跟本单同一条，指纹按它换算
+        if not self.ws:
+            raise StageError("failed", "收尾改名要 -w <工作区>，本单准备段没报出工作区：不迁、不跑（免得 cv 报缺 -w 退出 2）")
+        out = self.sh([str(VENV / "bin" / "python"), "-m", "open_guji_cv", "decide", "migrate-name", self.spec["book"],
+                       "-w", self.ws, "--pipeline", self.spec.get("pipeline") or "keben_body_v2"], write=True)
         self.ev("收尾目录 seed_admit/→char_decide/ 原地改名（cv 改名版配老册，免整册重算）："
                 + redact(out.strip().splitlines()[-1] if out.strip() else "")[:300])
 
@@ -500,12 +519,14 @@ class Job:
             head = f"；最先：{redact(first[0])[:300]}" if first else ""
             raise StageError("failed", f"pipeline 有 {m.group(1)} 页失败（页级失败不算成功）：{redact(m.group(0))[:300]}{head}")
         # 一页都没跑不算成功（11-26 全唐文 055 #17657：复用准备后原图没了，13 步全「0 页」却存了包，
-        # 包里是旧底包原样换名，下一张从 row_segment 起的单 #17802 全册上游缺失）
-        if sp["pages"] == "all" and _zero_page_run(out):
-            raise StageError("failed", "pipeline 每一步都是「0 页」：本册一页都没跑（多半本机原图或页表缺），不存包；换会话重跑")
+        # 包里是旧底包原样换名，下一张从 row_segment 起的单 #17802 全册上游缺失；史記 11/28/31/34 同）。
+        # 不论 --pages 给的是 all 还是页段：cv 的「== 步：N 页」数的是要跑的页（新鲜跳过的也算），全 0 只能是页没解析出来
+        if _zero_page_run(out):
+            raise StageError("failed", f"pipeline 每一步都是「0 页」（--pages {sp['pages']}）：本册一页都没跑"
+                                       "（多半本机原图或页表缺），不存包；换会话重跑")
 
     def run_commands(self) -> None:
-        for i, argv in enumerate(self.spec["run"]):
+        for i, argv in enumerate(self.spec["run"] or []):
             a = [x.replace("{book}", self.spec.get("book") or "").replace("{ws}", self.ws or "") for x in argv]
             self.progress = " ".join(a)[:300]
             out = self.guji(*a)
@@ -675,7 +696,12 @@ class Job:
         hb.start()
         sp = self.spec
         outcome, err, code = "succeeded", None, None
+        from .. import __version__ as mver
+        # 本进程载入的版本（不是磁盘检出的）：准备段打的 guji-manager <提交号> 是磁盘的，两者可能不同（#18377）
+        self.log.write(f"[runner] 执行方进程 guji-manager {mver}\n")
+        self.log.flush()
         try:
+            _check_kind(sp.get("kind"))
             self.step("prep", self.prep)
             self.step("cv", self.verify_cv)
             if sp["kind"] == "uidsync":
@@ -694,7 +720,7 @@ class Job:
                 self.step("run", self.run_roundcheck)
             elif sp["kind"] == "bench":
                 self.step("run", self.run_bench)
-            else:
+            elif sp["kind"] in ("command", "eval"):
                 if sp.get("checks"):
                     self.step("check", self.checks)
                 self.step("run", self.run_commands)
@@ -827,20 +853,43 @@ def _managed() -> bool:
     return (MANAGER_ROOT / ".git").exists() and want.exists() and want.resolve() == MANAGER_ROOT
 
 
+#: 本进程起来时载入的 guji_manager 目录树号（`work()` 开头记）。比「本进程的代码」和 origin/main，不比磁盘：
+#: 准备脚本里的 ensure_manager 会先把磁盘检出切到 main，磁盘等于 origin/main 而进程还是旧代码
+#: （11-28 worker-6 进程 0.7.14、磁盘 0.7.16，不认 manager_min 照领 #18377/#18378，跑的还是缺 -w 的旧 migrate-name）。
+_LOADED_MANAGER_TREE: str | None = None
+
+
+def _tree_of(rev: str) -> str | None:
+    try:
+        r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "rev-parse", f"{rev}:guji_manager"],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def _remember_loaded_manager() -> None:
+    """记下本进程载入的代码对应的树号。只在受管检出（ensure_manager 那份）上记；读不出就留 None，退回比磁盘 HEAD。"""
+    global _LOADED_MANAGER_TREE
+    if _managed():
+        _LOADED_MANAGER_TREE = _tree_of("HEAD")
+
+
 def _manager_outdated() -> bool:
-    """本包所在检出（ensure_manager 可编辑安装的那份）落后 origin/main 没有。别的装法（开发机检出、wheel）不管。"""
+    """本进程载入的 manager 代码落后 origin/main 没有（ensure_manager 可编辑安装的那份；别的装法如开发机检出、wheel 不管）。
+
+    比的是起来时记下的树号（`_LOADED_MANAGER_TREE`），没记才比磁盘 HEAD：磁盘可能已被准备脚本切新，进程没换。"""
     if not _managed():
         return False
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "main"],
                        capture_output=True, timeout=120, env=env, check=True)
-        r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "rev-parse", "HEAD:guji_manager", "FETCH_HEAD:guji_manager"],
-                           capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return False
-    ids = r.stdout.split()
-    return r.returncode == 0 and len(ids) == 2 and ids[0] != ids[1]
+    cur = _LOADED_MANAGER_TREE or _tree_of("HEAD")
+    tip = _tree_of("FETCH_HEAD")
+    return bool(cur and tip and cur != tip)
 
 
 #: 自更新 exec 时传给新进程的目标（runner HEAD + manager HEAD），新进程发现仍过期就不再 exec（见 work）
@@ -938,6 +987,21 @@ def _refresh_runner() -> bool:
     return bool(head) and head == tip
 
 
+def _self_update() -> tuple[str, str | None]:
+    """判过期后拉新：返回 ("exec"|"loop"|"fail", 拉新后的目标)。
+
+    循环保护比的是**拉新之后**的目标（runner HEAD + manager HEAD）和本进程 exec 时带来的目标：一样才说明拉新没换到
+    任何东西、exec 了还是同一份代码（"loop"，不 exec）。v0.7.17 及以前拿拉新**之前**的磁盘提交号比，自更新起来的进程
+    磁盘不动就永远等于自己的目标，上游再发版也判成循环、不再 exec（11-28 v0.7.19 发后 13 台停在 0.7.18）。"""
+    (HOME / "runner_fresh").unlink(missing_ok=True)     # 让下一次 start 一定刷新，不受 10 分钟节流
+    if not _refresh_runner():
+        return "fail", None
+    new_key = _update_key()
+    if new_key and os.environ.get(REEXEC_KEY_ENV) == new_key:
+        return "loop", new_key
+    return "exec", new_key
+
+
 def _runner_commit() -> str | None:
     try:
         return subprocess.run(["git", "-C", str(RUNNER_ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,
@@ -975,6 +1039,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     warned_loop = False
     idle_since = time.time()
     from .. import __version__ as mver
+    _remember_loaded_manager()
     rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
@@ -992,24 +1057,20 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 if not (once or only or dry) and _runner_outdated():
                     # 走到这里手上没单（上一张单已收尾，这一张还没领）：可以换代码了。
                     # 拉新代码后用原命令行自己 exec 一次，不退出等人重起；拉不动才照旧退出。
-                    key = _update_key()
-                    if key and os.environ.get(REEXEC_KEY_ENV) == key:
-                        # 循环保护：本进程就是按同一目标（runner HEAD + manager HEAD）自更新出来的，却还判过期，
-                        # 说明拉新没有真正生效。不再 exec（否则每次都回到同一份代码，无限循环），用现在载入的代码继续跑。
+                    what, new_key = _self_update()
+                    if what == "loop":
                         if not warned_loop:
-                            say(f"执行方代码仍判为过期（目标 {key}），但本进程已是按它自更新的，不再 exec，继续用现有代码跑")
+                            say(f"执行方代码仍判为过期（目标 {new_key}），但本进程已是按它自更新的，不再 exec，继续用现有代码跑")
                             warned_loop = True
+                    elif what == "exec":
+                        say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
+                        db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                        lock.close()                                    # 释放本机锁，新进程自己拿
+                        sys.stdout.flush()
+                        if new_key:
+                            os.environ[REEXEC_KEY_ENV] = new_key       # 新进程据此识别「自更新后仍过期」的循环
+                        os.execv(sys.executable, _reexec_argv())
                     else:
-                        (HOME / "runner_fresh").unlink(missing_ok=True)     # 让下一次 start 一定刷新，不受 10 分钟节流
-                        if _refresh_runner():
-                            new_key = _update_key()
-                            say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
-                            db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
-                            lock.close()                                    # 释放本机锁，新进程自己拿
-                            sys.stdout.flush()
-                            if new_key:
-                                os.environ[REEXEC_KEY_ENV] = new_key       # 新进程据此识别「自更新后仍过期」的循环
-                            os.execv(sys.executable, _reexec_argv())
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
                 bad = _preflight() or _ml_env_gate(say) or _disk_gate(say)
@@ -1185,7 +1246,7 @@ _preflight_ok_at = 0.0
 
 
 #: 领单前至少要有这么多剩余空间（GB）：准备要克隆工作区、取原图、跑 pipeline
-MIN_FREE_GB = float(os.environ.get("GUJI_JOBS_MIN_FREE_GB") or 3)
+MIN_FREE_GB = float(os.environ.get("GUJI_JOBS_MIN_FREE_GB") or 5)   # 11-28 由 3 提到 5：执行机可写约 40G，3G 起跑的大单半路写满（#18391）
 #: 失败单只留 run.log，在 failed-logs 里留最近这么多份
 FAILED_LOGS = HOME / "failed-logs"
 FAILED_LOGS_KEEP = 20
@@ -1302,7 +1363,9 @@ def _clean_book_artifacts(ws: str, book: str) -> int:
 
 
 #: 空间不够时依次清的本地缓存（可重建，总授权里的「清本地缓存」）：先 uv，还不够再 guji-data
-_CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data")
+_CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data",
+           # bench 资源缓存（书仓检出、产物包、中心库副本）都能重取；领单前才清，不在跑单时动（#18391）
+           Path(os.environ.get("GUJI_DATA_HOME") or (Path.home() / ".guji-data")) / "bench-cache")
 
 
 def _free_gb() -> float:
@@ -1431,6 +1494,54 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
+def _prune_data_home(say=print, target_gb: float | None = None) -> int:
+    """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
+
+    只删**能从中心库原样拉回**的：相对上次拉取／推送的基准没有本地改动（`local_changes`），且工作区 glyph.db
+    没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
+    按数据目录最近修改从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
+    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。"""
+    from ..datastore.workcopy import data_dir, local_changes, read_state
+    target = SWEEP_FREE_GB if target_gb is None else target_gb
+    cands = []
+    for ws in _workspace_roots():
+        try:
+            data = data_dir(ws)
+        except SystemExit:
+            continue
+        if data.is_dir():
+            cands.append((data.stat().st_mtime, ws, data))
+    n = 0
+    for _, ws, data in sorted(cands, key=lambda c: c[0]):
+        if _free_gb() >= target:
+            break
+        try:
+            st = read_state(data)
+            if st is None:
+                continue
+            if local_changes(ws, None):
+                say(f"中心库副本 {data} 有没推的改动，不清")
+                continue
+            db = ws / "output" / "glyph.db"
+            if db.exists():
+                from ..ops.central_glyph import glyph_hooks
+                if glyph_hooks(ws).fingerprint(db) != st.get("glyph_db_fp"):
+                    say(f"{db} 有没导出的改动，不清 {data}")
+                    continue
+        except (Exception, SystemExit) as e:  # noqa: BLE001 —— 判不清就不删
+            say(f"判不清 {data} 能否清（{type(e).__name__}: {str(e)[:120]}），不清")
+            continue
+        size = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
+        shutil.rmtree(data, ignore_errors=True)
+        db = ws / "output" / "glyph.db"
+        if db.exists():
+            size += db.stat().st_size
+            db.unlink()
+        n += 1
+        say(f"磁盘不够：清中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
+    return n
+
+
 def _disk_gate(say=print) -> str | None:
     """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data 缓存；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
@@ -1455,6 +1566,16 @@ def _disk_gate(say=print) -> str | None:
                     f"（高于 {MIN_FREE_GB:g} GB 照常领单）")
         except Exception as e:  # noqa: BLE001
             say(f"清各册目录出错（忽略）：{e}")
+        if _free_gb() < SWEEP_FREE_GB:
+            bc = _CACHES[-1]                    # bench-cache：全是能重取的资源，比中心库副本先清
+            if bc.exists():
+                say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {SWEEP_FREE_GB:g} GB，清 {bc}")
+                shutil.rmtree(bc, ignore_errors=True)
+        if _free_gb() < SWEEP_FREE_GB:
+            try:
+                _prune_data_home(say, SWEEP_FREE_GB)
+            except Exception as e:  # noqa: BLE001
+                say(f"清中心库本机副本出错（忽略）：{e}")
     for cache in _CACHES:
         if _free_gb() >= MIN_FREE_GB:
             return None

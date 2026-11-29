@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -37,6 +38,102 @@ def cache_root(opt: str | None = None) -> Path:
         return Path(opt).expanduser().resolve()
     from .._cv import data_home
     return data_home() / "bench-cache"
+
+
+#: 备资源前 bench-cache 所在盘至少留这么多 GB；不够就按最近使用从旧到新淘汰别的书的缓存（#18391 执行机磁盘满）
+EVICT_FREE_GB = float(os.environ.get("GUJI_BENCH_FREE_GB") or 15)
+
+
+def _held(cache: Path, book: str) -> bool:
+    """别的进程正拿着这本书的备资源锁（在用它的缓存）。没有 fcntl 当作没人用。"""
+    try:
+        import fcntl
+    except ImportError:                                    # pragma: no cover
+        return False
+    f = cache / "locks" / f"{book}.lock"
+    if not f.exists():
+        return False
+    with open(f, "a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    return False
+
+
+def _ws_of(cache: Path, book: str) -> str | None:
+    try:
+        return str(json.loads((cache / "books" / book / ".central.json").read_text(encoding="utf-8")).get("ws") or "") or None
+    except (OSError, ValueError):
+        return None
+
+
+def touch(cache: Path, book: str) -> None:
+    """记一次使用（淘汰按目录 mtime 排先后）。"""
+    ws = _ws_of(cache, book)
+    for d in [cache / "books" / book, cache / "products" / book,
+              *([p for p in (cache / "datahome").glob(f"*/{ws}") if p.is_dir()] if ws else [])]:
+        try:
+            os.utime(d)
+        except OSError:
+            pass
+
+
+#: 每个 bench×书 在 `work/` 下留最近几次的中间文件（结果本身在结果目录，不在这里）
+KEEP_WORK = int(os.environ.get("GUJI_BENCH_KEEP_WORK") or 2)
+
+
+def prune_work(d: Path, keep: int | None = None) -> int:
+    """`work/<bench>/<书>/` 下只留最新 `keep` 个（按目录名的时间戳排），返回删掉几个。`fetch` 目录不算。"""
+    keep = KEEP_WORK if keep is None else keep
+    if not d.is_dir():
+        return 0
+    runs = sorted((p for p in d.iterdir() if p.is_dir() and p.name != "fetch"), key=lambda p: p.name)
+    old = runs[:-keep] if keep > 0 else runs
+    for p in old:
+        shutil.rmtree(p, ignore_errors=True)
+    return len(old)
+
+
+def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None) -> int:
+    """盘上剩余不到 `min_free_gb`（缺省 EVICT_FREE_GB）时，按最近使用从旧到新删别的书的缓存：
+    `books/<书>`、`products/<书>`、`datahome/<分支>/<该书工作区>`，以及 `dataset-gc`。都能重取（只多一次下载）。
+    不动 `keep` 这本、不动别的进程正拿着锁的书、不动测试集稀疏检出（`dataset/`，小且各书共用）。返回删掉的条数。"""
+    min_free = EVICT_FREE_GB if min_free_gb is None else min_free_gb
+    say = say or (lambda m: print(m, file=sys.stderr))
+    if not cache.exists():
+        return 0
+
+    def free() -> float:
+        return shutil.disk_usage(cache).free / 2**30
+    if free() >= min_free:
+        return 0
+    units: list[tuple[float, Path]] = []
+    books = {p.name for sub in ("books", "products") for p in (cache / sub).glob("*") if p.is_dir()}
+    for b in books - {keep}:
+        if _held(cache, b):
+            continue
+        ws = _ws_of(cache, b)
+        group = [p for p in (cache / "books" / b, cache / "products" / b) if p.is_dir()]
+        if not group:
+            continue
+        used = max(p.stat().st_mtime for p in group)        # 先后按书仓／产物目录的使用时间（touch 记）
+        if ws and ws != _ws_of(cache, keep):
+            group += [p for p in (cache / "datahome").glob(f"*/{ws}") if p.is_dir()]
+        units.append((used, group))
+    gc = cache / "dataset-gc"
+    if gc.is_dir():
+        units.append((gc.stat().st_mtime, [gc]))
+    n = 0
+    for _, group in sorted(units, key=lambda u: u[0]):
+        if free() >= min_free:
+            break
+        for p in group:
+            shutil.rmtree(p, ignore_errors=True)
+            n += 1
+        say(f"    bench-cache 盘剩余不到 {min_free:g} GB：淘汰 {', '.join(str(p.relative_to(cache)) for p in group)}")
+    return n
 
 
 def _git(*a, cwd=None) -> str:
@@ -92,8 +189,50 @@ def lock(cache: Path, book: str, timeout: float = 3600):
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+# ------------------------------------------------------------------ 册号
+def canon_vols(data: Path, plan: dict) -> tuple[dict, dict]:
+    """金标 plan 的册号换成中心库册配置（`books/<册>.yaml`）的写法：同一册按数值认（口径同 cv `core.volume_id.same_volume`，
+    1、01、001 同册；如脉经金标 `01`、中心库 11-27 起 `1`）。金标不改，bench 自己按 `ctx.vols` 造视图。
+    返回（新 plan，{金标册号: 中心库册号}）；找不到对应册配置的照旧（后面取钉子会报缺 config）。"""
+    def same_volume(a, b) -> bool:                          # 同 cv core.volume_id.same_volume（不经门面直引 cv 内部，自写一份）
+        a, b = str(a), str(b)
+        return a == b or (a.isdigit() and b.isdigit() and int(a) == int(b))
+    books = [f.stem for f in (Path(data) / "books").glob("*.yaml")] if (Path(data) / "books").is_dir() else []
+    out, ren = {}, {}
+    for v, pages in plan.items():
+        if str(v) in books:
+            out[v] = pages
+            continue
+        hit = [b for b in books if same_volume(b, v)]
+        nv = hit[0] if len(hit) == 1 else v
+        if nv != v:
+            ren[str(v)] = nv
+        out[nv] = pages
+    return out, ren
+
+
+# ------------------------------------------------------------------ 模型
+def models() -> dict:
+    """按 cv 自带的模型表（config/model-registry.json）把 models/ 缺的文件从 R2 补齐，同 `guji model fetch`（不给 -w）。
+
+    bench 跑 cv 走 `python -m open_guji_cv`，不载 manager 插件、不会自己取模型；干净会话里 models/ 是空的，
+    册配置开了 5a 相似度 CNN 之类（全唐文 glyph_sim_qtw_v2）的书切字一跑就缺文件。返回取回统计，进结果 env。"""
+    r = subprocess.run([guji_exe(), "model", "fetch", "--json"], capture_output=True, text=True, check=False)
+    if r.returncode:
+        raise Missing("models", f"guji model fetch 失败：{(r.stderr or r.stdout).strip()[-300:]}",
+                      "要 GUJI_DATA_TOKEN_READ：eval \"$(python3 ~/guji-dev-secret/gsecrets.py export)\"")
+    try:
+        d = json.loads(r.stdout[r.stdout.index("{"):])
+    except ValueError:
+        return {}
+    if d.get("not_in_r2"):
+        raise Missing("models", f"R2 里没有 {d['not_in_r2'][:3]}", "找模型负责线补传（guji model upload --execute）")
+    return {k: d[k] for k in ("registry", "missing", "placed") if k in d}
+
+
 # ------------------------------------------------------------------ 金标
 DATASET_REPO = "https://github.com/open-guji/open-guji-dataset"
+LEGACY_WS_REPO = "https://github.com/open-guji/guji-workspace"   # 迁仓过渡期旧总仓（同 jobs.runner.LEGACY_WORKSPACE_REPOS）
 
 
 def dataset_root(opt: str | None = None, *, cache: Path | None = None, rels: list[str] | None = None,
@@ -152,10 +291,35 @@ def gold_dir(spec, book: str, vols: list[str], ds: Path) -> Path | None:
 
 # ------------------------------------------------------------------ 书仓与中心库
 def _local_repo(book: str) -> Path | None:
-    """本机已有的书仓（`GUJI_BOOKS_DIR`，缺省 `~/guji-workspace`）：从它克隆，省一次网络。"""
-    root = Path(os.environ.get("GUJI_BOOKS_DIR") or Path.home() / "guji-workspace").expanduser()
+    """本机已有的书仓：从它克隆，省一次网络、也不用另要凭据。
+
+    找的地方与跑批准备（cv `scripts/rerun_prep.sh`）一致：`~/<书仓名>`（会话 add_repo 挂上的、或准备脚本克隆过的），
+    再找 `GUJI_BOOKS_DIR`（缺省 `~/guji-workspace`）下的 `<书id>-*` 书仓。"""
+    from ..jobs.spec import WS_REPOS
+    home = Path.home()
+    repo = WS_REPOS.get(book, "")
+    if repo and (home / repo.rsplit("/", 1)[-1] / ".git").exists():
+        return home / repo.rsplit("/", 1)[-1]
+    hit = [p for p in home.glob(f"{book}-*") if (p / ".git").exists() and (p / "workspace.yaml").exists()]
+    if len(hit) == 1:
+        return hit[0]
+    root = Path(os.environ.get("GUJI_BOOKS_DIR") or home / "guji-workspace").expanduser()
     hit = [p for p in root.glob(f"{book}-*") if (p / ".git").exists()] + \
         ([root / book] if (root / book / ".git").exists() else [])
+    return hit[0] if len(hit) == 1 else None
+
+
+def _legacy_ws(book: str) -> Path | None:
+    """迁仓过渡期的旧总仓 open-guji/guji-workspace 里这部书的目录（准备脚本读不了书仓时也退回这里，内容相同）。
+
+    本机没有旧总仓就克隆一份到 `~/guji-workspace`，与准备脚本同一路径；读不了返回 None。"""
+    gw = Path(os.environ.get("GUJI_LEGACY_WS") or Path.home() / "guji-workspace").expanduser()
+    if not (gw / ".git").exists():
+        r = subprocess.run(["git", "clone", "-q", "--depth", "1", LEGACY_WS_REPO, str(gw)],
+                           capture_output=True, text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        if r.returncode:
+            return None
+    hit = [p for p in gw.glob(f"{book}-*") if (p / "workspace.yaml").exists() and not (p / ".git").exists()]
     return hit[0] if len(hit) == 1 else None
 
 
@@ -178,6 +342,23 @@ def _find_repo(book: str) -> str:
     return hit[0]
 
 
+def _pull_cache(book: str, p: Path) -> subprocess.CompletedProcess:
+    """更新缓存里的书仓。本机有 `~/<书仓名>` 就同准备脚本先 fetch 它（会话挂上的仓才有凭据），再从它快进；
+    没有才直接 pull GitHub。"""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    src = _local_repo(book)
+    if src is None:
+        return subprocess.run(["git", "pull", "-q", "--ff-only"], cwd=p, capture_output=True, text=True, env=env)
+    r = subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=src, capture_output=True, text=True, env=env)
+    if r.returncode:
+        return r
+    r = subprocess.run(["git", "fetch", "-q", str(src), "refs/remotes/origin/main"], cwd=p,
+                       capture_output=True, text=True, env=env)
+    if r.returncode:
+        return r
+    return subprocess.run(["git", "merge", "-q", "--ff-only", "FETCH_HEAD"], cwd=p, capture_output=True, text=True, env=env)
+
+
 def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = True) -> Path:
     """书仓：给了 `--ws` 用它（不改它），否则克隆／更新到缓存。"""
     if ws_opt:
@@ -188,7 +369,7 @@ def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = Tr
     p = cache / "books" / book
     if (p / ".git").exists():
         if update:
-            r = subprocess.run(["git", "pull", "-q", "--ff-only"], cwd=p, capture_output=True, text=True)
+            r = _pull_cache(book, p)
             if r.returncode:                               # 拉不动就别拿旧检出冒充最新（GM2 审 #1269）
                 raise Missing("code", f"更新缓存里的书仓 {p} 失败：{(r.stderr or r.stdout).strip()[-200:]}",
                               "查网络／令牌；或 --offline 明说用缓存，或 --ws 指本机书仓")
@@ -196,9 +377,16 @@ def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = Tr
     local = _local_repo(book)
     url = str(local) if local else f"https://github.com/guji-workspace/{_find_repo(book)}"
     p.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(["git", "clone", "-q", url, str(p)], capture_output=True, text=True)
+    r = subprocess.run(["git", "clone", "-q", url, str(p)], capture_output=True, text=True,
+                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     if r.returncode:
-        raise Missing("code", f"克隆书仓 {url} 失败：{r.stderr.strip()[-200:]}")
+        shutil.rmtree(p, ignore_errors=True)
+        legacy = None if local else _legacy_ws(book)
+        if legacy:                                     # 同准备脚本：书仓读不了（会话没挂）退回旧总仓目录（不对它做 git 操作）
+            print(f"⚠️ 读不了 {url}（会话里 add_repo 就走新仓），退回旧总仓目录 {legacy}", file=sys.stderr)
+            return legacy
+        raise Missing("code", f"克隆书仓 {url} 失败：{r.stderr.strip()[-200:]}",
+                      "会话里 add_repo 这个书仓，或 --ws 指本机书仓")
     if local:                                          # 远端仍指 GitHub，以后 pull 拿正式版本
         o = _git("remote", "get-url", "origin", cwd=local)
         _git("remote", "set-url", "origin", o, cwd=p)
@@ -348,6 +536,31 @@ def products(ws: Path, book: str, vol: str, cache: Path, label: str | None = Non
 
 
 # ------------------------------------------------------------------ 语料
+def _pinned_corpus(items: list, differ: list, dh: Path, vol: str, n: int) -> dict:
+    """工作区文件与册钉清单 sha 不符的本书语料（root=ws）→ {清单路径: 评测私有目录里的钉版文件}。
+    按清单 sha 经 `BlobCache.ensure` 取 R2 blob，复制到 `<dh>/bench-cache/corpus-pins/<sha>/<原文件名>`（保留后缀，
+    语料读取按后缀认格式）。R2 上取不到的不放进结果，调用方照旧报缺资源。"""
+    import shutil
+    from .._cv import BlobCache, WorkerSource
+    want = [i for i in items if i["path"] in set(differ) and i["root"] == "ws"]
+    if not want:
+        return {}
+    cache = BlobCache()
+    cache.ensure(WorkerSource(), [i["sha256"] for i in want], ext="txt")
+    out = {}
+    for i in want:
+        if not cache.has(i["sha256"]):
+            continue
+        dst = Path(dh) / "bench-cache" / "corpus-pins" / i["sha256"] / Path(i["path"]).name
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_suffix(dst.suffix + f".tmp{os.getpid()}")
+            shutil.copyfile(cache.path(i["sha256"]), tmp)
+            os.replace(tmp, dst)
+        out[i["path"]] = dst
+    return out
+
+
 def corpus(ws: Path, dh: Path, vols, pins_by_vol: dict) -> tuple[dict, dict]:
     """按各册**生效的** `corpus:` 总号（`pins_of`，同交单预检：册 yaml／基础配置里写的那个，不看钉子账最后一行——
     W1 回滚后最后一行不是现行值）展开三层清单（cv `core.corpus_pin.load_manifest`），本机缺的按清单 sha 从 R2 取回
@@ -370,17 +583,23 @@ def corpus(ws: Path, dh: Path, vols, pins_by_vol: dict) -> tuple[dict, dict]:
                 man = load_manifest(ws, n, v)
             except (FileNotFoundError, ValueError) as e:
                 raise Missing("corpus", f"册 {v} 的语料 corpus {n} 清单读不了：{e}", "先 guji db pull（缓存里应已拉过）") from e
-            if got["not_in_r2"] or got["differ_not_overwritten"]:
-                raise Missing("corpus", f"册 {v} corpus {n}：R2 缺 {len(got['not_in_r2'])} 个、本机内容与清单不符 "
-                              f"{len(got['differ_not_overwritten'])} 个（{(got['differ_not_overwritten'] or got['not_in_r2'])[:3]}）",
-                              "R2 缺的找该书负责线 guji corpus upload；不符的删缓存重取")
             items = [i for i in man["items"] if not _not_corpus(i["root"], i["path"])]
-            miss = [i["path"] for i in items if not (_base(i["root"], i["path"], ws) / i["path"]).exists()]
+            # 册钉的是 v{n}，工作区里的文件可能已是更新版（如 004 钉 v82、工作区已 v90）：评测要的是钉的那版，
+            # 所以工作区文件与清单 sha 不符的**本书语料**按清单 sha 从 R2 blob 取到评测私有目录用，不读也不改工作区文件；
+            # 引擎仓（repo 根）文件不符仍报缺资源（那是引擎自带的，不该有本机改动）。
+            pinned = _pinned_corpus(items, got["differ_not_overwritten"], dh, v, n)
+            bad = [x for x in got["differ_not_overwritten"] if x not in pinned]
+            if got["not_in_r2"] or bad:
+                raise Missing("corpus", f"册 {v} corpus {n}：R2 缺 {len(got['not_in_r2'])} 个、本机内容与清单不符 "
+                              f"{len(bad)} 个（{(bad or got['not_in_r2'])[:3]}）",
+                              "R2 缺的找该书负责线 guji corpus upload；不符的删缓存重取")
+            miss = [i["path"] for i in items if i["path"] not in pinned
+                    and not (_base(i["root"], i["path"], ws) / i["path"]).exists()]
             if miss:
                 raise Missing("corpus", f"册 {v} corpus {n} 取完仍缺 {len(miss)} 个文件：{miss[:3]}")
 
             def paths(root):
-                return [str(_base(i["root"], i["path"], ws) / i["path"]) for i in items
+                return [str(pinned.get(i["path"]) or (_base(i["root"], i["path"], ws) / i["path"])) for i in items
                         if i["group"] == "reference" and i["root"] == root]
             by_vol[v] = {"pin": n, "book_corpus": paths("ws"), "general_corpus": paths("repo")}
             import hashlib

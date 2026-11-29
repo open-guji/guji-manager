@@ -498,7 +498,7 @@ def add_parser(sub) -> None:
     p.add_argument("--dry-run", action="store_true", help="只演练，不写库")
     p = sub.add_parser("config-group", help="[v2] 配置组共享层 group-<组>：publish 出新版本 v<N>（只读、不覆盖；cv 组层）")
     p.add_argument("action", choices=["publish"])
-    p.add_argument("name", help="组名，如 wyg、wyd")
+    p.add_argument("name", help="组名，如 wenyuange、wuyingdian（旧名 wyg、wyd 已改名，拒出新版）")
     p.add_argument("--from", dest="src", required=True, help="组配置 yaml（形状同 book_defaults.yaml，可带 meta:）")
     p.add_argument("--note", default="", help="写进 meta 的备注")
     p.add_argument("--dry-run", action="store_true", help="只演练，不写库")

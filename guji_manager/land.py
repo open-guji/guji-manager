@@ -6,9 +6,9 @@
 一册的收尾：
 1. 取新待审格（cv 的 ``pending-cells`` 入口，从本机现成 products 算，不取包；也可 ``--pending-json`` 直接给）；
 2. 对该册条目 ``pending_items.reconcile``（先指纹后格号，没变不动，变了 ver+1，没有的新开、开着而新单没有的 closed）；
-3. 条目一格没变：不出新单、不升 rev、不推、不发站；
-4. 有变：条目带上单格图→传 R2→存条目→导出整张单写回（**rev 不变**）→``guji db sync --only`` 只推条目文件和线上单两个文件
-   （推不成留 ``_land/needs_sync.json``，下次先补推）→只发有变的册（串行、等空闲、被取消重发）→核线上格数。
+3. 条目一格没变：不写、不推、不发站；
+4. 有变：条目带上单格图→传 R2→存条目→``guji db sync --only`` 只推条目文件（11-28 起不再导出整张单；
+   推不成留 ``_land/needs_sync.json``，下次先补推）→只发有变的册（串行、等空闲、被取消重发）→核线上格数。
 
 缺省只出计划（dry-run），``--apply`` 才真写（``guji pipeline … --land`` 只计划，``--land-apply`` 才 apply）。
 卡片字段并入次序（CV4 11-24）：pending_cells（带复审格、自检放上单的格）→卡片→复审→自检→待审原因→锚点原因→相似字字形图（见 ``prepare``）。
@@ -105,7 +105,7 @@ def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str]) -> tupl
 
 
 #: 这些键有变要写（网站看得见的候选字、AI 摘要）；doc 里别的键只是噪声，不单独触发写
-VISIBLE_KEYS = ("alt", "ai", "dnote", "dout", "refs")
+VISIBLE_KEYS = ("alt", "cands", "ai", "dnote", "dout", "refs")
 
 
 def alt_changed(old: P.ItemStore, new: P.ItemStore, cells: list[str]) -> list[str]:
@@ -117,6 +117,7 @@ def alt_changed(old: P.ItemStore, new: P.ItemStore, cells: list[str]) -> list[st
         if not (o and n):
             continue
         od, nd = o[0].get("doc") or {}, n[0].get("doc") or {}
+        # alt（旧候选）按列表比；cands（cands/1，网站优先读它）与摘要类键按值比。只有 cands 变了也要写（清理审计 3.1）
         if any((od.get(k) or []) != (nd.get(k) or []) for k in ("alt",)) \
                 or any(od.get(k) != nd.get(k) for k in VISIBLE_KEYS[1:]) \
                 or ((nd.get("ctx") or {}).get("src") == "punct_llm" and od.get("ctx") != nd.get("ctx")):

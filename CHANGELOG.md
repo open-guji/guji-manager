@@ -6,6 +6,70 @@
 
 ## [未发版]
 
+## [0.7.25] - 2026-11-29
+
+- PATCH（11-29，GM2，SJ 转用户「通用护栏」）：0 页产物护栏（#1334）。pipeline 各步都是「0 页」一律判单子失败，不再只限 `--pages all`；整册存包 manifest 记 `digest`，`products pack promote` 发现与现 main 摘要相同（空跑换名、换机器取包记号没了）就拒，`--why` 放行；`guji round-check` 候选包与 main 各步产物 manifest 一字不差 → `summary.unchanged`、不能标 main，汇总表加「空跑」列（取代史記书仓 jobs/README 收轮手查「每步页数非 0」）。
+- PATCH（11-29）：配置组改名表，引旧名 wyg／wyd 警告改名、publish 拒旧名（#1333）。
+- PATCH（11-29）：land 只有 cands/1 变了也算网站看得见的变化；清理审计第 3 步删 `pending --kv` 与 missing_sprites／kv_put；基准页与收件箱页文档去掉整张单过渡说法。
+
+## [0.7.24] - 2026-11-29
+
+- PATCH（11-29，GM2，CV0 报）：`guji bench … --publish` 只写有结论的结果（ok／regressed）；skipped（缺资源）、no_gold、failed 不再进 `bench_runs`（原先 skipped／no_gold 也会写，CV1 误发的已作废）。
+
+## [0.7.23] - 2026-11-28
+
+- PATCH（11-28，GM2，执行机连着 5 台盘满）：执行方领单前盘剩余低于 8 GB（`GUJI_JOBS_SWEEP_GB`）时，清完各册目录还不够就清 bench-cache，再清**没有本地改动**的中心库本机副本（`$GUJI_DATA_HOME/<分支>/<工作区>` 与该工作区 glyph.db；有没推改动、glyph.db 有没导出改动、判不清的都不动；按最久没动的先删，够了就停，下次 db pull 拉回）；不领单的下限 `GUJI_JOBS_MIN_FREE_GB` 缺省由 3 提到 5。
+
+## [0.7.22] - 2026-11-28
+
+- PATCH（11-28，CV4 #1323，GM2 审）：bench 语料资源——册钉旧版语料而工作区文件已是新版时，按清单 sha 从 R2 取钉版文件到 bench 私有目录用，不读不改工作区；repo 根文件不符照旧报缺资源。
+
+## [0.7.21] - 2026-11-28
+
+- PATCH（11-28，GM2）：执行方自更新的循环保护改成先拉新、再拿拉新后的目标（runner HEAD + manager HEAD）比本进程 exec 时的目标；原来拉新前比，自更新起来的进程磁盘没动就永远判成「已更新过」，上游再发版也不 exec（v0.7.19 发后 13 台停在 0.7.18）。L0。
+
+## [0.7.20] - 2026-11-28
+
+- PATCH（11-28，GM2，#18391 执行机磁盘满）：bench-cache 加淘汰——备资源前盘剩余不到 15 GB（`GUJI_BENCH_FREE_GB`）就按最近使用删别的书的书仓检出、产物包、中心库副本（不动本书、不动正拿着锁的书）；`work/<bench>/<书>/` 只留最近 2 次（`GUJI_BENCH_KEEP_WORK`）；执行方领单前盘不够时也清 bench-cache。
+
+## [0.7.19] - 2026-11-28
+
+- PATCH（11-28，CV2/CV0，GM2 发）：`guji bench` 兄弟分片的 gold_extra 随金标一起稀疏检出，needs 含 models 时先 `guji model fetch`（#1313）；金标册号按数值对中心库册配置（01／1 同册，#1314）。修 #18402–#18404 缺 char-clustering crops。L0。
+
+## [0.7.18] - 2026-11-28
+
+- PATCH（11-28，CV0，册号位数统一）：`ops/rename_volume` 连语料钉子账 `config/corpus-pack/pins/<册>.json` 一起挪（只挪不改内容）；漏挪时 cv 找不到账、语料指纹退回 `corpus-vN`，殿本 vol01 演练 align_ref 起整串误判过期（glyph_match 202 页「上游产物变了」、seed_admit 八个 *_fingerprint）。挪过后改名前后 status 逐步逐页一致，不用 rename-seal。册层语料目录（`config/corpus-pack/vol/<册>`、`config/corpus-vol/<册>`，清单路径带册名）有就列为冲突、拒改。新测 1 条。
+- PATCH（11-28，GM2）：`schema_d1.sql` 触发器 `attempt_manager_min` 改成 `guji job init` 切得开的写法（注释挪进语句、BEGIN…END 一行）；正式任务库已于 11-28 19:2xZ 经用户同意单独建好该触发器。
+
+## [0.7.17] - 2026-11-28
+
+- PATCH（11-28，GM2，CV4 报 #18377/#18378）：执行方自更新改比「本进程载入的 manager 代码」与 origin/main，不再只比磁盘检出——准备脚本里的 ensure_manager 先把磁盘切到 main，旧判法看着一样就不 exec，worker-6 进程停在 0.7.14 近 3 小时，不认 manager_min 照领带下限的单、跑缺 -w 的旧收尾改名。run.log 开头加 `[runner] 执行方进程 guji-manager <版本>`（准备段那行是磁盘的）。收尾改名没工作区时直接判失败、不再传空 -w；补各单子形状（带 --pages、带书 id、无 pipeline）的 -w 测试。L0。
+
+## [0.7.16] - 2026-11-28
+
+- PATCH（11-28，GM2，执行方报 #18364）：跑批收尾改名护栏补 `-w <工作区>`（cv 带册命令必须显式给，不读 GUJI_WORKSPACE）和 `--pipeline <本单管线>`（指纹按同一条换算）。v0.7.13–0.7.15 的护栏一触发就退出码 2。L0。
+
+## [0.7.15] - 2026-11-28
+
+- PATCH（11-28，GM2，#18365 第 4 次＋CV0 提）：任务单可带执行方 manager 版本下限 `manager_min`（`guji job submit --manager-min`；`guji bench run --job` 缺省填交单机版本）；新版执行方领单 SQL 按自己版本过滤，旧执行方由 D1 触发器 `attempt_manager_min` 挡（schema_d1.sql，`guji job init` 才建）。不给就不写进单子，旧单指纹不变。
+
+## [0.7.14] - 2026-11-28
+
+- PATCH（11-28，GM2，CV4 报 #18365 第 2 次）：`guji bench` 取书仓改成与跑批准备同一取法——先用本机 `~/<书仓名>`（会话挂上的私仓，更新也经它 fetch），直连 GitHub 克隆不了再退回旧总仓目录；不再在没凭据的执行机上直接克隆私有书仓报 could not read Username。
+
+## [0.7.13] - 2026-11-28
+
+- PATCH（11-28，GM2，执行方报 #18361）：跑批收尾改名护栏改用 `python -m open_guji_cv decide migrate-name`。执行方 venv 的 `bin/guji-cv` 是装种子 cv 时生成的、切 cv 不重装，旧脚本指向 `open_guji_cv.__main__:main`，新 cv 没这个名，迁移 ImportError、整单失败。L0。
+- PATCH（11-28，GM2，CV4 急）：`central-gc` 加第 7 条保留规则——测试集仓各 bench 分片 `bench.yaml` 点名的冻结包（`snapshot_packs` 三种写法、decide-bench 的 `books[].pack`）一律保留；读不了测试集仓时 `--apply` 拒删。本机没测试集仓就无内容克隆、只取 bench.yaml。起因：rough-bench 冻结包（冻结当时的 main 包）换两次 main 后被清。现网核过 17 份 bench 冻结包都在 R2、都判保留。
+
+- PATCH（11-28，#1290）：`guji bench void` 作废中心库结果（不删行，status=void、去基线、记原因）。
+- PATCH（11-28，GM2）：执行方遇到不认的单型记 blocked 并说明「交单方 manager 更新、等自更新后 retry」，不再掉进 command 分支报 `TypeError: 'NoneType' object is not iterable`（CV4 #18365：kind=bench 落到还没更新的执行方）。
+
+## [0.7.12] - 2026-11-28
+
+- PATCH（11-28，CV4 #1288，GM2 审改）：`products_io.active_step()` 改问 cv `decide_names.ADMIT_STEP_ACTIVE`。原先查 `STEPS`，步模块没导入时是空注册表、恒判旧名 seed_admit：`guji exp`／`guji bench` 在改名版 cv（v0.9.16 起、cv dev #2033 起）上把 `eval: use_human_verdicts: false` 挂在旧键 `seed_admit:`，引擎忽略，**评测带着人裁在跑**（殿本 vol01 decide 1114 格有 1024 格走 admit:human）。v0.7.6–v0.7.11 配改名版 cv 跑出的 exp/bench 收尾类结果要复核。L0。
+- PATCH（11-28，#1287）：`guji bench` cost 按书取（cost_of）；只在 dataset guards/ 登记护栏的 bench 也进 guard。
+
 ## [0.7.11] - 2026-11-28
 
 - PATCH（11-28，GM4，册号位数统一后收单被挡）：`swap.chapter_of(book)` 不再写死三位，按册 yaml 的生效配置取章号（`volume_width`，迁移期间没改号的书仍写着 `chapter_width` 的照旧）；找不到册 yaml 时 `volNN` 老规矩三位、纯数字册名按名字位数。史記改号后（`17.char.json`）collect 找不到字表、20 册落 0 格的根因。另加 `swap.chapter_variants`。新测 `tests/test_swap.py::test_chapter_of_follows_book_yaml_width`。

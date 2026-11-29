@@ -7,6 +7,8 @@ import sys
 import time
 from pathlib import Path
 
+from .publish import PUBLISHABLE
+
 from . import legacy
 from . import resources as R
 
@@ -62,6 +64,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     rels = [r for r in ([spec.gold_rel(book, v) for v in vols] if vols else [spec.gold_rel(book)]) if r]
     if isinstance(spec.gold, dict) and isinstance(spec.gold.get(book), dict) and not vols:
         rels = list(spec.gold[book].values())             # 册一级显式表、没点名册：整本书的分片都取
+    rels += [r for r in getattr(spec, "gold_extra", ()) if r]   # bench 另要的兄弟分片（cv 11-28 起，旧 cv 没这个字段）
     ds = R.dataset_root(a.dataset, cache=cache, rels=rels, ref=getattr(a, "dataset_ref", None))
     res["dataset"] = str(ds)
     env["dataset"] = R.git_head(ds)
@@ -76,7 +79,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         return ("no_gold", f"{spec.id} 在 {book} 的金标里没有册 {vols}")
     need = set(spec.needs)
     if need & {"config", "code", "raw", "products", "glyph_lib", "corpus", "models"}:   # corpus 要册配置里的钉子
+        if not a.ws:
+            R.evict(cache, book)                           # 先腾地方：执行机盘小，各书缓存不设上限会塞满（#18391）
         ws = R.book_ws(book, cache, a.ws, update=not a.offline)
+        if not a.ws:
+            R.touch(cache, book)
         dh = R.data_home_for(ws, cache, a.ws)
         res["ws"], res["data_home"] = str(ws), str(dh)
         env["book_repo"] = R.git_head(ws)
@@ -87,6 +94,10 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             m = central_marker(ws)
             res["data"] = str(dh / str((m or {}).get("branch") or "main") / str(m["ws"])) if m else str(ws)
         env["central"] = R.central_rev(dh, ws, Path(res["data"]))
+        if plan:
+            plan, ren = R.canon_vols(Path(res["data"]), plan)   # 金标册号写法与中心库不同（01／1）：按中心库的叫
+            if ren:
+                env["vol_alias"] = ren
         pv = R.pins(ws, dh, list(plan)) if plan else {}
         if pv:
             env["pins"] = pv                               # 整份钉子与来源层（同 guji job precheck），可原样复现
@@ -124,6 +135,8 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
                 labels[v] = lab
             res["products"] = str(link)
             env["products"] = labels
+    if "models" in need and not a.offline:
+        env["models"] = R.models()                         # cv 模型表里缺的文件从 R2 补齐（`python -m open_guji_cv` 不自取）
     if "bench5b" in need:
         res["bench5b"] = str(R.bench5b())
         env["bench5b"] = "train_bundle " + __import__("guji_manager.eval.bench_bundle", fromlist=["x"]).BUNDLE_SHA256[:12]
@@ -140,6 +153,7 @@ def run_one(spec, book: str, a, params: str | None = None, against: Path | None 
     stamp = time.strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     out = _results_root(a) / spec.id / book / stamp
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp
+    R.prune_work(work.parent)                              # 同 bench 同书只留最近几次的中间文件（原来不设上限，#18391）
     work.mkdir(parents=True, exist_ok=True)
     try:
         with R.lock(R.cache_root(a.cache), book):         # 同机同书备资源串行（书仓、db pull、钉版库都写同一缓存）
@@ -183,7 +197,10 @@ def _print(r, out: Path) -> None:
 
 
 def _maybe_publish(a, r, out: Path) -> None:
-    if not getattr(a, "publish", False) or r.status in ("failed",):
+    if not getattr(a, "publish", False):
+        return
+    if r.status not in PUBLISHABLE:
+        print(f"    不写中心库：{r.status} 没有结论（只发 {'／'.join(PUBLISHABLE)}；CV0 11-29）")
         return
     from . import publish as P
     try:
@@ -212,7 +229,7 @@ def cmd_list(a) -> None:
             miss = [m.kind for m in R.check_env(s.needs)]
             flag = ("有金标" if has else "无金标") + (f"，缺 {','.join(miss)}" if miss else "")
         dep = f" [deprecated：{s.deprecated}]" if s.deprecated else ""
-        print(f"  {s.id:14s} {s.owner:5s} {s.primary:14s} {s.cost:6s} {s.title}{dep}" + (f"  〔{flag}〕" if flag else ""))
+        print(f"  {s.id:14s} {s.owner:5s} {s.primary:14s} {_cost(s):6s} {s.title}{dep}" + (f"  〔{flag}〕" if flag else ""))
     legacy.print_list(a)
 
 
@@ -265,7 +282,9 @@ def submit_jobs(a) -> None:
     if a.against or a.ws or a.dataset or a.cache or a.out or a.offline:
         sys.exit("--job 不收 --against、--ws、--dataset、--cache、--out、--offline（执行机自己备资源；对照用 guji bench ab 或事后比结果）")
     db = None
+    from .. import __version__ as mver
     for raw in job_specs(a):
+        raw["manager_min"] = getattr(a, "manager_min", None) or mver
         try:
             spec = SP.normalize(raw)
         except SP.SpecError as e:
@@ -333,20 +352,43 @@ def _gold_books(spec, a) -> list[str] | None:
     return sorted(p.name for p in d.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))) if d.is_dir() else []
 
 
+def _cost(spec, book=None) -> str:
+    """cv ≥ 11-28 的 `cost_of(书)`（cost 可按书写）；旧 cv 只有字符串 `cost`。"""
+    f = getattr(spec, "cost_of", None)
+    return f(book) if f else spec.cost
+
+
+def _dataset_guards(B, spec, book, a) -> list:
+    """dataset guards/*.yaml 里登记给这个 bench＋书的护栏（cv 11-28 起框架统一判；旧 cv 没有这个函数就当没有）。"""
+    f = getattr(B, "dataset_guards", None)
+    if not f:
+        return []
+    try:
+        ds = R.dataset_root(a.dataset, cache=R.cache_root(a.cache), rels=[])
+    except R.Missing:
+        return []
+    return f(spec.id, book, ds)
+
+
 def cmd_guard(a) -> None:
     """发版护栏：每个有护栏的 bench × 有金标的书；heavy 的要 --heavy。有金标却没跑成（skipped／no_gold）按不过算。"""
     B = _B()
     bad = 0
     for spec in B.all_specs():
-        if not spec.guards or spec.deprecated or (spec.cost == "heavy" and not a.heavy):
+        if spec.deprecated:
             continue
         gb = _gold_books(spec, a)
         if gb is None and not a.books:
-            print(f"✗ {spec.id}：读不到测试集仓，不知道哪些书有金标——发版护栏按不过算")
-            bad = True
+            if spec.guards:
+                print(f"✗ {spec.id}：读不到测试集仓，不知道哪些书有金标——发版护栏按不过算")
+                bad = True
             continue
         books = a.books or gb or []
         for book in books:
+            if _cost(spec, book) == "heavy" and not a.heavy:
+                continue
+            if not spec.guards and not _dataset_guards(B, spec, book, a):
+                continue                                 # 没登记护栏（框架里、dataset guards/ 里都没有）
             r, out = run_one(spec, book, a, against=None)
             _print(r, out)
             _maybe_publish(a, r, out)
@@ -383,14 +425,23 @@ def cmd_show(a) -> None:
     print((runs[-1] / "report.md").read_text(encoding="utf-8"))
 
 
+def cmd_void(a) -> None:
+    """作废中心库 bench_runs 里的结果（不删行，status 改 void、去基线）。"""
+    from . import publish as P
+    n = P.void(a.bench, a.note or "")
+    print(f"作废 {n} 行（共点了 {len(a.bench)} 个 run_id）")
+    if n < len(a.bench):
+        sys.exit(1)
+
+
 def cmd_bench(a) -> None:
-    {"list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show}[a.action](a)
+    {"void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show}[a.action](a)
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show（按书自动备资源）")
-    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show"])
-    p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）")
+    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | void（按书自动备资源）")
+    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "void"])
+    p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id")
     p.add_argument("--book", dest="books", action="append", default=None, help="书 id（工作区 id），可多给")
     p.add_argument("--vol", action="append", default=None, help="只跑这几册（逗号分隔或多给）")
     p.add_argument("--params", default=None, help="运行覆盖 JSON（ab：B 组参数）")
@@ -411,18 +462,24 @@ def add_parser(sub) -> None:
     p.add_argument("--all-status", action="store_true", help="show --central：连 skipped／no_gold 一起列")
     p.add_argument("--publish", action="store_true", help="run／ab／guard：结果写进中心库 bench_runs（不带就只在本机）")
     p.add_argument("--baseline", action="store_true", help="配 --publish：标为基线")
-    p.add_argument("--note", default=None, help="配 --publish：一句说明")
+    p.add_argument("--note", default=None, help="配 --publish：一句说明；void：作废原因（必填）")
     p.add_argument("--timeout", type=int, default=900, help="老评测器超时秒数")
     p.add_argument("--job", action="store_true", help="run：不在本机跑，交任务库由执行机跑（kind=bench，结果写回任务库，"
                    "`guji job show <号>` 看）；heavy 级建议这样")
     p.add_argument("--cv", default=None, help="--job：执行机用哪版 cv（tag／分支／提交；缺省本机 cv 的提交）")
     p.add_argument("--why", default=None, help="--job：交单说明")
+    p.add_argument("--manager-min", default=None,
+                   help="--job：执行方 manager 版本下限，缺省＝本机 manager 版本（取资源层常改，旧执行方领了白跑，#18365）")
     p.add_argument("--priority", type=int, default=100, help="--job：优先级（小的先跑）")
     p.add_argument("--again", action="store_true", help="--job：同配置已跑过也再交一张")
     p.add_argument("--dry-run", action="store_true", help="--job：只打印要交的单，不交")
 
 
 def _fix(a):
+    if a.action == "void":
+        if not a.bench or not a.note:
+            sys.exit("guji bench void <run_id>… --note 原因")
+        return a
     if a.action in ("fetch", "show", "ab") and len(a.bench) != 1:
         sys.exit(f"guji bench {a.action} 要且只要一个 bench")
     if a.action in ("fetch", "show", "ab", "run") and not a.books and not (a.action == "run" and all(legacy.is_legacy(b) for b in a.bench)):

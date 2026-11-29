@@ -222,6 +222,15 @@ def test_alt_added_counts_as_change_and_digest_not_skipped(tmp_path, monkeypatch
     assert land.alt_changed(st2, plan2["_store"], plan2["改"]) == []
 
 
+def test_cands_only_change_counts_as_visible_change(tmp_path):
+    """只有 cands/1 变了（alt 没动）：网站先读 cands，要算有变、要写（清理审计 3.1）。"""
+    c1 = {"v": "cands/1", "by": "t", "top": 3, "list": [{"c": "柳"}]}
+    st = _store(tmp_path, [{**_cell("1:1:1"), "cands": c1}])
+    c2 = {**c1, "list": [{"c": "柳"}, {"c": "桺"}]}
+    plan = land.plan_book(st, [{**_cell("1:1:1"), "cands": c2}], src="land")
+    assert land.alt_changed(st, plan["_store"], plan["改"]) == ["1:1:1"]
+
+
 def _char(cells):
     return {"version": "1", "pages": [{"page": 1, "columns": [{"cells": [{"a": a, "c": c, **({"lacuna": True} if c == "□" else {})} for a, c in cells]}]}]}
 

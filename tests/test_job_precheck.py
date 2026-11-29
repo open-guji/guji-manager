@@ -82,3 +82,18 @@ def test_shows_config_group(ws, monkeypatch):
     assert "配置组" in out.splitlines()[0] and out.splitlines()[1].endswith("\twyg@1")
     monkeypatch.setattr(CV, "book_config_layers", real, raising=False)
     assert P.render(P.check(["vol01"], {})).splitlines()[1].endswith("\t—")
+
+
+def test_renamed_config_group_warns_not_blocks(ws, monkeypatch):
+    """书还引已改名的旧组 wyg@1：precheck 警告改名，不算问题（不拦交单）。"""
+    real = CV.book_config_layers
+
+    def with_group(path, **kw):
+        return [("组 wyg@1", {})] + list(real(path, **kw))
+
+    monkeypatch.setattr(CV, "book_config_layers", with_group, raising=False)
+    res = P.check(["vol01", "vol02"], {"cv_version": "0.7.58", "code": 3, "glyph_pin": None, "corpus": None})
+    assert res["problems"] == [] and len(res["warnings"]) == 1 and "wenyuange@1" in res["warnings"][0]
+    assert "⚠ 配置组 wyg 已改名 wenyuange" in P.render(res)
+    monkeypatch.setattr(CV, "book_config_layers", real, raising=False)
+    assert P.check(["vol01"], {})["warnings"] == []

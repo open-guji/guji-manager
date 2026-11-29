@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -939,7 +940,7 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
     """书的基础配置写了 ``groups.config: <组>@<版>`` 时，把 ``group-<组>`` 拉成只读副本（cv 组层，CV0 2026-11-28）。
     返回 ``{工作区: rev}``；没引用组返回空。库里没有该组、或副本里没有钉的那一版 → 报错（不能当成没组：
     入组的书删了同值键后，没组就会整批改值）。"""
-    from ..ops.group_config import config_refs, version_file
+    from ..ops.group_config import config_refs, rename_warning, version_file
     from .materialize import MaterializeError
     m = central_marker(Path(ws_dir)) or {}
     if not m or str(m.get("ws") or "").startswith(GROUP_PREFIX):
@@ -949,6 +950,9 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
     branch = str(m.get("branch") or "main")
     for name, ver in refs:
         gws = GROUP_PREFIX + name
+        w = rename_warning(name, ver)
+        if w:                                        # 旧名冻结只读照样拉，只提示改名（2026-11-29）
+            print(f"⚠ {w}", file=sys.stderr)
         try:
             rev, _ = readonly_copy(src, gws, branch, (GROUP_DIR,), cache=cache, bucket=bucket)
         except MaterializeError as e:

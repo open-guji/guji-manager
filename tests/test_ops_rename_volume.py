@@ -136,3 +136,30 @@ def test_repair_after_old_tool(tmp_path):
     assert a["anchor"]["cells_sha"] == f"{new_sha}+x"
     assert (data / "feedback" / "anchor_patches" / "1" / "ab" / "abc.png").exists()
     assert len(list(bk.glob("repair-*"))) == 1
+
+
+def test_corpus_pins_moved_and_vol_layer_refused(tmp_path):
+    """11-28 殿本 vol01 演练：语料钉子账 pins/<册>.json 没跟着挪，cv 语料指纹退回 corpus-vN，align_ref 起整串误判过期。"""
+    prod, cache, data, _ = _setup(tmp_path)
+    pins = data / "config" / "corpus-pack" / "pins"
+    pins.mkdir(parents=True)
+    body = json.dumps({"rows": [{"n": 9, "global": None, "book": 9, "vol": None}]})
+    (pins / "01.json").write_text(body, encoding="utf-8")
+    plan = build_plan({"01": "1"}, data, prod, cache)
+    assert not plan.conflicts
+    apply(plan, tmp_path / "bk")
+    assert not (pins / "01.json").exists()
+    assert (pins / "1.json").read_text(encoding="utf-8") == body          # 只挪不改
+    (data / "config" / "corpus-vol" / "1").mkdir(parents=True)
+    plan2 = build_plan({"1": "01"}, data, prod / "none", None)
+    assert any("corpus-vol/1/" in c for c in plan2.conflicts)
+
+
+def test_truncated_manifest_line_kept(tmp_path):
+    """11-28 脉经冻结包：glyph_match 清单里有一行写一半断了（不是 JSON），改名不该崩，那行只做文本换名、原样留。"""
+    prod, cache, data, _ = _setup(tmp_path)
+    m = prod / "01" / "cell_shrink" / "_manifest.jsonl"
+    m.write_text(m.read_text(encoding="utf-8") + '{"key": "p0011", "book": "01", "cv_commit": "d84b\n', encoding="utf-8")
+    apply(build_plan({"01": "1"}, data, prod, cache), tmp_path / "bk")
+    lines = (prod / "1" / "cell_shrink" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and lines[1].startswith('{"key": "p0011"')

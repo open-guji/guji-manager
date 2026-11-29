@@ -8,7 +8,7 @@ from guji_manager.jobs import runner as R
 
 def _job(tmp_path, cv_new: bool):
     j = object.__new__(R.Job)
-    j.dry, j.dir, j.spec = False, tmp_path, {"book": "03"}
+    j.dry, j.dir, j.spec, j.ws = False, tmp_path, {"book": "03", "pipeline": "keben_body_v2"}, "/ws/x"
     j._cv_roots = lambda: (str(tmp_path / "products"), str(tmp_path / "feedback"))
     j.env = lambda write=False: {}
     j.calls, j.evs = [], []
@@ -22,7 +22,9 @@ def test_migrates_old_book_on_renamed_cv(tmp_path, monkeypatch):
     j, run = _job(tmp_path, True)
     monkeypatch.setattr(subprocess, "run", run)
     j._migrate_decide_name()
-    assert j.calls and j.calls[0][1:] == ["decide", "migrate-name", "03"]
+    # 不走 bin/guji-cv（#18361）；-w 必给（#18364）
+    assert j.calls and j.calls[0][1:] == ["-m", "open_guji_cv", "decide", "migrate-name", "03", "-w", "/ws/x",
+                                          "--pipeline", "keben_body_v2"]
     assert "原地改名" in j.evs[0]
 
 
@@ -59,3 +61,36 @@ def test_probe_reads_active_name_not_empty_registry(tmp_path):
                            capture_output=True, text=True, check=False)
         assert r.returncode == 0, r.stderr
         assert r.stdout.strip() == want
+
+
+import pytest
+
+
+@pytest.mark.parametrize("extra", [
+    {},                                                             # 整册
+    {"pages": "1,5,8"},                                             # 带 --pages 的回放单
+    {"book_id": "995ejelvk0"},                                      # 册号带书 id（全唐文 004，#18377）
+    {"book_id": "995ejelvk0", "pages": "1-9", "pipeline": "solo_5b"},
+    {"pipeline": None},                                             # 单上没写 pipeline：退回缺省
+])
+def test_migrate_always_passes_workspace(tmp_path, monkeypatch, extra):
+    """各种单子形状下 migrate-name 都带 -w <工作区> 与 --pipeline（CV4 11-28：第三次在执行机上才暴露）。"""
+    (tmp_path / "products" / "03" / "seed_admit").mkdir(parents=True)
+    j, run = _job(tmp_path, True)
+    j.spec.update(extra)
+    monkeypatch.setattr(subprocess, "run", run)
+    j._migrate_decide_name()
+    argv = j.calls[0]
+    assert argv[argv.index("-w") + 1] == "/ws/x"
+    assert argv[argv.index("--pipeline") + 1] == (extra.get("pipeline", "keben_body_v2") or "keben_body_v2")
+
+
+def test_migrate_refuses_without_workspace(tmp_path, monkeypatch):
+    """没工作区不传 `-w ""`（cv 一样报缺 -w），直接判失败、说清原因。"""
+    (tmp_path / "products" / "03" / "seed_admit").mkdir(parents=True)
+    j, run = _job(tmp_path, True)
+    j.ws = None
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(R.StageError, match="工作区"):
+        j._migrate_decide_name()
+    assert not j.calls
