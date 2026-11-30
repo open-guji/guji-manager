@@ -26,8 +26,10 @@ import open_guji_cv.steps  # noqa: F401  —— 注册全部 Step
 from open_guji_cv.core.step import STEPS
 from cv_paths import KEBEN, keben  # noqa: E402,F401  刻本缺省实现（新旧 cv 两种包名）
 
-#: 框架层，进指纹的是 Step 本身对它们的用法，不单列
-_FRAMEWORK = ("open_guji_cv.core", "open_guji_cv.products", "guji_manager.formats", "open_guji_cv.errors")
+#: 框架层，进指纹的是 Step 本身对它们的用法，不单列。`open_guji_cv.cv_root` 只给仓根路径（cv #2263，GUJI_CV_ROOT），
+#: 读到的 config／models 文件内容另有参数或 sha 进指纹，不按模块列（列进 NOT_IN_FP 会在 cv 未合前因「已不 import」红）
+_FRAMEWORK = ("open_guji_cv.core", "open_guji_cv.products", "guji_manager.formats", "open_guji_cv.errors",
+              "open_guji_cv.cv_root")
 
 #: 不影响产物、不进指纹的 import：(Step 模块, 被 import 模块) → 理由
 NOT_IN_FP: dict[tuple[str, str], str] = {
