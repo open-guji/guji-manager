@@ -6,7 +6,11 @@
 
 ## [0.7.41] - 测试中
 
-- 从 dev ef1d8c57 切（dev 上 v0.7.40 之后的全部改动；#1166、#1393 已随 0.7.40 发）。
+- 从 dev e87c266b 切（dev 上 v0.7.40 之后的全部改动；#1166、#1393 已随 0.7.40 发）。
+
+- PATCH（11-30，GM2，CV4/A20 要）：执行方 ML 能力探针——领单前自检（`_ml_env_gate`）通过后把 `ml:torch<版本>,tf<版本>,enc:<L2 权重 revision 前 8 位>` 追加进 `worker.runner`，`guji job workers --all` 一眼看各机有无 torch／transformers／SIKU-BERT；低盘清 `~/.cache/huggingface`／`torch` 时作废 30 分钟免查，下次领单前重查重拉（原来这期间领的单 ctx_l2 会悄悄全部 `abstain:no_encoder`）。（#1409）
+
+- PATCH（11-30，GM4，CV4 复现脉经 1 册 p11）：`guji collect` 备选切法列（row_segment `alt_cut`，收尾 `alt_cols`）不自动落——包里这一列有主、备两套格网，同号格不是同一格，人裁按框绑到的包格号换算成 book-text 格号会错位；这类列的格走「格框对不上，等重放」（`_box_problem_fn` 包一层 `page_alt_cols`）。（#1407）
 
 - PATCH（11-30，CV2，CV0 要）：`guji seg check` 报告加「弹性 DP 无解（空栏列）」节：本册 row_segment 产物有列级「弹性 DP 无解」、而册配置没写 `row_segment.blank_column_grid: true` 时提示（cv #2253 缺省开但不让没写键的册过期，旧产物不会自动重切）。
 

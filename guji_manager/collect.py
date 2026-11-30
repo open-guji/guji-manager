@@ -532,7 +532,29 @@ def _box_problem_fn(book: str, products_root: str | None, cord_path: Path):
         except Exception:  # noqa: BLE001
             CV._MAIN_ROOT[0] = None
         os.environ["GUJI_PRODUCTS_DIR"] = products_root
-    return CV._box_checker(book, cord_path, 8.0)
+    inner = CV._box_checker(book, cord_path, 8.0)
+    if not products_root:
+        return inner
+    # 备选切法列（row_segment alt_cut，收尾 alt_cols）：包里这一列有主切法、备选两套格网，同号格不是同一格；
+    # 人裁按框绑到的包格号换算成 book-text 格号会错位（脉经 1 册 p11 第12列：第 的人裁落到包里备选列的 2 号格，
+    # book-text 的 12:2 是 虚；CV4 11-30 复现）。换算没修好前这类页的这一列一律不自动落，等重放（GM4 11-30）
+    from .alt_cut import page_alt_cols
+    _cache: dict[int, frozenset] = {}
+
+    def box(a: str):
+        try:
+            pg, col = (int(x) for x in a.split(":")[:2])
+        except ValueError:
+            return inner(a)
+        if pg not in _cache:
+            try:
+                _cache[pg] = page_alt_cols(Path(products_root) / book, pg)
+            except Exception:  # noqa: BLE001
+                _cache[pg] = frozenset()
+        if col in _cache[pg]:
+            return "备选切法列：包里这一列的格号与 book-text 不是同一套，不自动落"
+        return inner(a)
+    return box
 
 
 def current_human(book: str, products_root: str | None, pages: list[int] | None = None) -> dict[str, str]:

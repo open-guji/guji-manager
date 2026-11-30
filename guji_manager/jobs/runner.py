@@ -1066,6 +1066,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     _remember_loaded_manager()
     rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
+    shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
     db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
     say(f"执行方 {worker} 上线（runner {rc or '?'}，空闲 {idle_minutes or 0} 分钟后退出）")
@@ -1110,6 +1111,10 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
                     db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                if _ml_caps and _ml_caps != shown_caps:
+                    # 能力探针：把自检查到的 torch／transformers 版本和文意 L2 权重写进 worker.runner，`guji job workers` 一眼看全（11-30 CV4/A20 要）
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
+                    shown_caps = _ml_caps
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
                          seen={"session": session, "done": done}, reap_too=d1 and slow_tick)
                 if got is None:
@@ -1405,6 +1410,7 @@ def _du(p: Path) -> int:
 
 def _clean_dotcache(say=print) -> None:
     """`~/.cache` 下的子目录／文件按大小从大到小清，够了就停。跳过符号链接（不跟出去删别处）。"""
+    global _ml_ok_at
     if not _DOTCACHE.is_dir() or _DOTCACHE.is_symlink():
         return
     items = []
@@ -1419,6 +1425,9 @@ def _clean_dotcache(say=print) -> None:
         if _free_gb() >= MIN_FREE_GB:
             return
         say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {MIN_FREE_GB:g} GB，清可重下的缓存 {c}（{size / 2**30:.1f} GB）")
+        if c.name in ("huggingface", "torch"):
+            # 文意 L2 权重在这里：清了要作废 ML 自检的 30 分钟免查，下次领单前重拉，免得这期间的单 ctx_l2 全部 abstain:no_encoder
+            _ml_ok_at = 0.0
         if c.is_dir():
             shutil.rmtree(c, ignore_errors=True)
         else:
@@ -1683,6 +1692,7 @@ def _preflight() -> str | None:
 from .._cv import CTX_ENCODER   # (模型名, 钉住的 revision)；R2 镜像见 packs.fetch_hf_model
 _ML_PKGS = ("torch", "transformers", "anthropic")
 _ml_ok_at = 0.0
+_ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,enc:bb25260d」；没跑过／跳过为空
 _ml_fail: tuple[float, str] | None = None     # (时间, 原因)：失败后 10 分钟内不再重试，直接复用这条原因，免得每个轮询周期都重跑安装
 ML_INSTALL_TIMEOUT_S = 600
 ML_RETRY_S = 600
@@ -1715,7 +1725,7 @@ def _ml_env_gate(say=print) -> str | None:
     """领单前查管线 venv 里的 torch／transformers／anthropic 和 SIKU-BERT 权重；缺依赖就 uv pip install，权重就预拉进 HF 缓存。
     返回缺什么（None 是都齐）；通过后 30 分钟内不再查。失败不挂住：每步都有超时（超时杀整个进程组），
     失败原因返回给调用方（写进 workers 的 note），10 分钟后再试。GUJI_JOBS_SKIP_ML_CHECK=1 可跳过（测试用）。"""
-    global _ml_ok_at, _ml_fail
+    global _ml_ok_at, _ml_fail, _ml_caps
     if os.environ.get("GUJI_JOBS_SKIP_ML_CHECK") or time.time() - _ml_ok_at < 1800:
         return None
     if _ml_fail and time.time() - _ml_fail[0] < ML_RETRY_S:
@@ -1728,11 +1738,15 @@ def _ml_env_gate(say=print) -> str | None:
         return msg
 
     py = str(VENV / "bin" / "python")
-    probe = "import importlib.util as u;print(' '.join(m for m in %r if u.find_spec(m) is None))" % (_ML_PKGS,)
+    # 缺的只印名字，有的印「名=版本」（读包元数据，不 import torch）；版本进能力串
+    probe = ("import importlib.util as u,importlib.metadata as md\n"
+             "def v(m):\n try: return md.version(m)\n except Exception: return '?'\n"
+             "print(' '.join(m if u.find_spec(m) is None else m+'='+v(m) for m in %r))" % (_ML_PKGS,))
     rc, out = _run_bounded([py, "-c", probe], 60)
     if rc:
         return fail(f"管线 venv 的 python 跑不了（{VENV}）：{out}")
-    miss = out.split()
+    vers = dict(t.split("=", 1) for t in out.split() if "=" in t)
+    miss = [t for t in out.split() if "=" not in t]
     if miss:
         uv = _find_uv()
         if not uv:
@@ -1755,15 +1769,22 @@ def _ml_env_gate(say=print) -> str | None:
         r2 = "from guji_manager.datastore.packs import fetch_hf_model as f;raise SystemExit(0 if f(%r, %r) else 1)" % (name, rev)
         rc, out = _run_bounded([py, "-c", r2], ML_INSTALL_TIMEOUT_S, {"GUJI_DATA_TOKEN": tok, "PYTHONPATH": str(_cv.cv_repo())})
         if not rc:
-            _ml_ok_at, _ml_fail = time.time(), None
+            _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
             return None
         say(f"R2 上没取到 {name} 权重镜像（rc {rc}）{out}，改走 huggingface.co")
     dl = "from huggingface_hub import snapshot_download as d;print(d(%r, revision=%r))" % (name, rev)
     rc, out = _run_bounded([py, "-c", dl], ML_INSTALL_TIMEOUT_S, {"HF_HUB_DOWNLOAD_TIMEOUT": "60", "HF_HUB_ETAG_TIMEOUT": "30"})
     if rc:
         return fail(f"拉不到文意 L2 权重 {name}（rc {rc}，查网络 huggingface.co）：{out}")
-    _ml_ok_at, _ml_fail = time.time(), None
+    _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
     return None
+
+
+def _caps(vers: dict, installed: list, rev: str) -> str:
+    """能力串：torch／transformers 版本＋文意 L2 权重 revision 前 8 位。本轮刚补装的记「new」（版本下次自检再填）。"""
+    def one(m, tag):
+        return tag + (vers.get(m) or ("new" if m in installed else "?"))
+    return f"ml:{one('torch', 'torch')},{one('transformers', 'tf')},enc:{rev[:8]}"
 
 
 def _last_book() -> str | None:
