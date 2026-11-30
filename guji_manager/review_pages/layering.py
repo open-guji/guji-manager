@@ -47,6 +47,7 @@ class BookParams:
     align_min: float = 0.93            # 参校本字不在 5b 前三、5b 首位分 ≥ 此 → 对位可疑
     near_pairs: frozenset = field(default_factory=frozenset)   # 额外形近对（cv NEVER_MATCH_FAMILIES）
     skip: frozenset = field(default_factory=frozenset)   # 按文意判的字（wenyi.resolve），空＝不分 llm 层、与改前一样
+    no_human: frozenset = field(default_factory=frozenset)   # 拿不准也不出人工页的字（wenyi.no_human，己已巳），不论 skip
 
     def __post_init__(self):
         if self.ref_trust not in TRUST_LEVELS:
@@ -96,7 +97,10 @@ def _quick_ok(c: Cell, bp: BookParams) -> bool:
 def classify(c: Cell, bp: BookParams) -> tuple[str, str]:
     """返回 (层, 原因)。"""
     ref = c.ref if is_han(c.ref) else ""
-    if bp.skip and (ref or (c.top[0] if c.top else "")) in bp.skip:
+    key = ref or (c.top[0] if c.top else "")
+    if key in bp.no_human:
+        return "llm", "wenyi_no_human"
+    if bp.skip and key in bp.skip:
         return "llm", "wenyi"
     if not ref:
         return "hard", "no_ref"

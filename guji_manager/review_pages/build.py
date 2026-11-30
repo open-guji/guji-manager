@@ -37,6 +37,7 @@ from . import glyph_quality as gq_mod
 from . import seg_cut as sc_mod
 from . import col_check as cc_mod
 from . import cut_check as ct_mod
+from . import wenyi as wenyi_mod
 from .registry import PageType, get
 
 KIND_NAMES = {"ref_vs_lib": "参校≠库", "ref_missing": "参校缺", "lib_missing": "库没有",
@@ -188,6 +189,9 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
     rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。"""
     pt = get(page_type)
+    no_human_n = 0
+    if page_type in wenyi_mod.CHAR_PAGES:     # 己已巳等「拿不准也不出人工页」的组：不论调用方怎么拼 items 都撤（cv #2291）
+        items, no_human_n = wenyi_mod.drop_items(page_type, items, wenyi_mod.no_human())
     if fonts is None and page_type in ("char_card", "char_grid"):
         fonts = auto_fonts()      # 1.3/1.7：扩展 G/H 等字系统字体常缺，默认内嵌子集（Jigmo）
     n0 = len(items)
@@ -322,6 +326,8 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         raise SystemExit(f"页型 {page_type} 还没有模板")
     Path(out).write_text(render(pt, data), encoding="utf-8")
     stat["excluded"] = excluded_n if excluded_n is not None else n0 - len(items)
+    if no_human_n:
+        stat["wenyi_no_human"] = no_human_n
     stat["bytes"] = Path(out).stat().st_size
     stat["page_type"], stat["tpl_version"] = pt.key, pt.version
     return stat

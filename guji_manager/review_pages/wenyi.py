@@ -5,6 +5,10 @@
 
 `--skip-groups` 取值：`wenyi`（缺省，登记表里全部组）／`none`（关，与改前逐字节一样）／组 id 逗号列表（如 `jys,ry`，必须是登记表里的组）。
 缺省开（用户 11-30 定，随 v0.7.44 PATCH）；要回到旧行为给 `--skip-groups none`。
+
+「拿不准也不出人工页」的组（cv `manager_api.wenyi_no_human_groups()`，cv #2291；现为 jys 己已巳，Sheldon 11-30「己已巳我也不会判」）
+不论 `--skip-groups` 给什么都不上任何认字的人工页：`layer` 分到 `llm` 层（原因 `wenyi_no_human`），`build()` 本身撤掉这些项
+（`char_review`、`cold-pages` 等直接调 `build()` 的也兜住）。格仍待审，manager 不放行；多数票定字归 cv／会话。旧 cv 没有这个读口当空集。
 """
 from __future__ import annotations
 
@@ -22,6 +26,21 @@ def groups() -> dict[str, tuple[str, ...]]:
         return dict(_cv.wenyi_groups())
     except (ImportError, AttributeError, OSError, KeyError, ValueError):
         return {}
+
+
+def no_human() -> frozenset[str]:
+    """拿不准也一律不出人工页的组的字；cv 没有读口（早于 #2291）或读不到时空集。"""
+    from .. import _cv
+    try:
+        ids = frozenset(_cv.wenyi_no_human_groups())
+    except (ImportError, AttributeError, OSError, KeyError, ValueError):
+        return frozenset()
+    reg = groups()
+    return frozenset(c for g in ids for c in reg.get(g, ()))
+
+
+#: 认字的页型：按文意判字组的项从这些页里撤（切分、字块质量类页型不管字是哪个，不撤）
+CHAR_PAGES = frozenset({"char_card", "char_grid", "gold_sample", "ref_check", "near_pair", "codepoint", "lib_audit"})
 
 
 def resolve(spec: str | None) -> frozenset[str]:
@@ -49,6 +68,8 @@ def item_chars(page_type: str, item: dict) -> set[str]:
         return {item.get("a") or "", item.get("b") or ""} - {""}
     if page_type == "codepoint":
         return set(item.get("chars") or ())
+    if page_type == "lib_audit":
+        return {item.get("char") or ""} - {""}
     return {item.get(k) or "" for k in ("ref", "ref_char", "pre")} - {""}
 
 
