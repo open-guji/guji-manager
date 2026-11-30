@@ -80,6 +80,15 @@ def newest_ledger(ws: Path):
     return [dict(zip(hdr, r)) for r in lines[1:] if r and r[0] and r[0] != "合计"]
 
 
+def _extra_for(a, book_id):
+    out = a.extra.split()
+    for part in a.book_args.split(";"):
+        k, _, v = part.partition("=")
+        if k.strip() == book_id:
+            out += v.split()
+    return out
+
+
 def run_collect(ws: Path, book_id: str, book_text: str, env, extra):
     cmd = ["guji", "collect", "--books", "auto", "-w", str(ws), "--book-text", book_text,
            "--text-id", book_id, "-j", "4", "--no-publish", "--fresh"] + extra
@@ -91,7 +100,9 @@ def main():
     ap.add_argument("--ws-root", default=str(Path.home() / "ws"))
     ap.add_argument("--exclude", default=os.environ.get("COLLECT_EXCLUDE", DEFAULT_EXCLUDE), help="不收的书 ID（逗号分隔；也读环境变量 COLLECT_EXCLUDE）")
     ap.add_argument("--only", default="", help="只做这些书 ID（逗号分隔）")
-    ap.add_argument("--extra", default=os.environ.get("COLLECT_EXTRA_ARGS", ""), help="原样附给 guji collect")
+    ap.add_argument("--extra", default=os.environ.get("COLLECT_EXTRA_ARGS", ""), help="原样附给 guji collect（所有书）")
+    ap.add_argument("--book-args", default=os.environ.get("COLLECT_BOOK_ARGS", ""),
+                    help="按书附加参数：`书id=参数串;书id=参数串`，如 `98y6h42f41=--rev 1-r2 --pack rev-1-r2`")
     ap.add_argument("--dry-run", action="store_true", help="只列出要处理的书，不动任何东西")
     ap.add_argument("--no-publish", action="store_true")
     a = ap.parse_args()
@@ -122,7 +133,7 @@ def main():
             ws = ensure_workspace(ws_root, book_id, dirs[book_id], env)
             runs = ws / "reports" / "_collect" / "runs"
             before = {p.name for p in runs.glob("*.ledger.tsv")} if runs.exists() else set()
-            rc, out = run_collect(ws, book_id, book_text, env, a.extra.split())
+            rc, out = run_collect(ws, book_id, book_text, env, _extra_for(a, book_id))
             after = {p.name for p in runs.glob("*.ledger.tsv")} if runs.exists() else set()
             if rc and not (after - before):         # 没出新台账＝没跑成，别拿旧台账冒充
                 raise RuntimeError(f"collect 失败（rc={rc}）：{out[-300:]}")
@@ -133,7 +144,7 @@ def main():
                 sh(["guji", "source", "pull", vol, "-w", str(ws)], env=env)
                 sh(["guji", "products", "pack", "fetch", vol, "-w", str(ws), "--label", f"rev-{r['单版']}", "--force"], env=env)
             if blocked:
-                rc, out = run_collect(ws, book_id, book_text, env, a.extra.split())
+                rc, out = run_collect(ws, book_id, book_text, env, _extra_for(a, book_id))
                 led = newest_ledger(ws)
             def num(r, k):
                 v = (r.get(k) or "").strip()
