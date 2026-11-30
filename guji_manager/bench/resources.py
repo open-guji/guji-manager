@@ -566,6 +566,8 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
         if hc.is_dir():
             # 有现成副本就不下快照、也不替库存新快照（bench 的副本是一次性的；全唐文实测存快照一项约 2–3 分钟）
             e["GUJI_DATA_SNAPSHOT"] = "0"
+    if glyph:
+        e["GUJI_CACHE_DIR"] = str(_pull_cache_dir())       # 重建 glyph.db 的派生特征缓存放在 bench-cache 外，清 bench-cache 不连带清它
     r = subprocess.run(cmd, env=e, capture_output=True, text=True)
     if r.returncode:
         raise Missing("config", f"guji db pull 失败：{(r.stderr or r.stdout).strip()[-300:]}",
@@ -573,6 +575,22 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     if info is not None:
         info.update(_pull_stats(r.stdout))
     return dh / str(m.get("branch") or "main") / str(m["ws"])
+
+
+#: bench 拉库重建 glyph.db 时 cv 的派生特征缓存（`<此目录>/glyph-derived/<cv 代码键>.sqlite`）。全唐文实测（4 核）：
+#: 缓存命中重建 61 秒、不命中 160 秒。原先跟着 bench 的书仓检出放在 bench-cache 里，低盘清 bench-cache 就没了（11-30 worker-37）。
+#: 放 `~/.cache` 下：盘真不够时领单前清理（`_clean_dotcache`，大的先）照样能清；每换一版 cv 代码键就变，只留最近 2 份。
+PULL_CACHE_KEEP = 2
+
+
+def _pull_cache_dir() -> Path:
+    d = Path(os.environ.get("GUJI_BENCH_PULL_CACHE") or (Path.home() / ".cache" / "guji-bench-pull"))
+    keys = sorted((d / "glyph-derived").glob("*.sqlite"), key=lambda p: p.stat().st_mtime, reverse=True) \
+        if (d / "glyph-derived").is_dir() else []
+    for old in keys[PULL_CACHE_KEEP:]:
+        for f in (old, old.with_name(old.name + "-journal"), old.with_name(old.name + "-wal")):
+            f.unlink(missing_ok=True)
+    return d
 
 
 def _pull_stats(out: str) -> dict:

@@ -545,6 +545,20 @@ def test_central_passes_reuse_home(tmp_path, monkeypatch):
     R.central(ws, tmp_path / "bench" / "datahome", glyph=True, info=info)
     assert seen[2].get("GUJI_DATA_SNAPSHOT") == "0"
     assert info["home_copy"] == str(home / "main" / "w1") and info["bench_copy"] is False
+    assert seen[2]["GUJI_CACHE_DIR"].endswith("guji-bench-pull") or "GUJI_BENCH_PULL_CACHE" in seen[2]
+
+
+def test_pull_cache_keeps_recent(tmp_path, monkeypatch):
+    import os
+    import time as _t
+    monkeypatch.setenv("GUJI_BENCH_PULL_CACHE", str(tmp_path))
+    g = tmp_path / "glyph-derived"
+    g.mkdir()
+    for i, k in enumerate(["a", "b", "c"]):
+        (g / f"{k}.sqlite").write_text("x")
+        os.utime(g / f"{k}.sqlite", (_t.time() - 100 + i, _t.time() - 100 + i))
+    assert R._pull_cache_dir() == tmp_path
+    assert sorted(p.name for p in g.iterdir()) == ["b.sqlite", "c.sqlite"]
 
 
 def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
