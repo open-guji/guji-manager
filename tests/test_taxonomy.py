@@ -71,3 +71,9 @@ def test_vis_glyph_dir_goes_to_events():
     """cv 第三步看图缓存 feedback/vis_glyph/*.jsonl 进 events 表（独立目录，CV3 11-28）。"""
     from guji_manager.datastore.scope import classify
     assert classify("feedback/vis_glyph/glyph-vis-20261128.jsonl") == "events"
+
+
+def test_wenyi_dir_goes_to_events():
+    """cv 文意判字缓存 feedback/wenyi/*.jsonl 进 events 表（独立目录，GM3 11-30）。"""
+    from guji_manager.datastore.scope import classify
+    assert classify("feedback/wenyi/wenyi-20261130.jsonl") == "events"
