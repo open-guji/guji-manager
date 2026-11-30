@@ -75,7 +75,7 @@ def load_view(p, *, font_tier: bool) -> LibView:
     from .._cv import GlyphDB
     from .._cv import _keben_subset, borrowed_ids, human_confirmed_counts, live_exemplars
     full, _ = load_matcher_from_db(GlyphDB(p.db_path), edition=p.edition, knn_k=p.knn_k,
-                                   norm_stroke=p.norm_stroke, local_shape_rerank=p.shape_pair_rerank,
+                                   norm_stroke=p.norm_stroke, local_shape_rerank=getattr(p, "shape_pair_rerank", False),   # cv 11-30 删了这个开关（#2289）
                                    near_shape=NearShapeConfig.from_any(p.near_shape))
     sub = _keben_subset(full) if font_tier else None
     v = LibView(full=full, sub=sub,
@@ -152,7 +152,7 @@ def cell_reasons(r, nb_old: list[tuple], nb_new: list[tuple], old: LibView, new:
     if p.near_shape not in (None, False) and ns.get("pair"):
         if any(old.row_sig.get(c) != new.row_sig.get(c) for c in ns["pair"]):
             why.append("near_shape")
-    if p.shape_pair_rerank:
+    if getattr(p, "shape_pair_rerank", False):        # cv 11-30 起已删，新 cv 恒 False
         from .._cv import _SHAPE_PAIR_OF
         if any(c in _SHAPE_PAIR_OF and old.row_sig.get(c) != new.row_sig.get(c) for c in chars):
             why.append("shape_rerank")
