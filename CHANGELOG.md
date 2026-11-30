@@ -7,6 +7,7 @@
 ## [未发版]
 
 - PATCH（11-30，GM2）：`guji pending-stats` 连网读条目表时 `grp` 是 `{"id","m"}`、`ref` 套两层字典就崩（TypeError unhashable dict，朱楓林集报）；`taxonomy` 一律剥到字符串，字组取 id。
+- 文档（11-30，GM4，不动代码）：第 4 步 wiki／doc 对齐现状——负责人与代号（A32→GM4、A34 并入 GM4）、`CELLREVIEW_TOKEN`／`--from-kv`（KV 已退役）、`seed_admit`→`char_decide`、`guji eval`→`guji bench`；第四步页加指向 guji-agent 经验仓的一行。
 - 文档（11-30，不动代码）：踩坑、各书案例和实战经验搬到 guji-agent 的 `plugins/guji/knowledge/`；本仓对应 26 页改成指向新位置的指针页（旧链接不断），doc／wiki 入口加指引。拆页里的坑小节暂留原处，后续去重。
 
 ## [0.7.38] - 2026-11-30
