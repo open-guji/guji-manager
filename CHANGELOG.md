@@ -9,6 +9,7 @@
 ## [0.7.39] - 2026-11-30
 
 - PATCH（11-30，GM2）：`guji pending-stats` 连网读条目表时 `grp` 是 `{"id","m"}`、`ref` 套两层字典就崩（TypeError unhashable dict，朱楓林集报）；`taxonomy` 一律剥到字符串，字组取 id。
+- 文档（11-30，GM4，不动代码）：第 4 步 wiki／doc 对齐现状——负责人与代号（A32→GM4、A34 并入 GM4）、`CELLREVIEW_TOKEN`／`--from-kv`（KV 已退役）、`seed_admit`→`char_decide`、`guji eval`→`guji bench`；第四步页加指向 guji-agent 经验仓的一行。
 - 文档（11-30，不动代码）：踩坑、各书案例和实战经验搬到 guji-agent 的 `plugins/guji/knowledge/`；本仓对应 26 页改成指向新位置的指针页（旧链接不断），doc／wiki 入口加指引。拆页里的坑小节暂留原处，后续去重。
 - 文档（11-30，GM2，不动代码）：第二步拆页里的坑小节去重，只留 guji-agent `knowledge/2-自动化流程/常见坑.md` 一处：切分检查与优化、少见字入库与OCR候选、形近字处理、跑CV管线、逐轮降人审节奏、印章遮挡格-校对处理、按组看图定夺-细则、字形快速入库、放行格回库、两档轮与交单检查（留 precheck 一条）的坑小节改成指针，节号不变；切分快筛只留第九节（改写成 `guji pipeline seg check`）与第十二节不回退闸，其余经验节只在 guji-agent。
 
