@@ -1,5 +1,8 @@
 **[首页](Home)**
 
+**经验与案例**
+- [guji-agent 经验仓](https://github.com/open-guji/guji-agent/tree/main/plugins/guji/knowledge)
+
 **认识系统**
 - [系统全景](系统全景)
 - [一部书怎么走完：五步](一部书怎么走完)
