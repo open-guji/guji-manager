@@ -24,6 +24,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "pending_cells": ("feedback.pending_cells", "pending_cells"),   # 换包收尾：产物→待审格（cv #1835，GM4 11-24）
     "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "groups_of": ("groups.registry", "groups_of"),
+    "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups
     # opinions（P2 搬来）
     "data_home": ("core.workspace", "data_home"),
     "central_data_dir": ("core.workspace", "central_data_dir"),
