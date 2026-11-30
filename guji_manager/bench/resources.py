@@ -45,21 +45,41 @@ EVICT_FREE_GB = float(os.environ.get("GUJI_BENCH_FREE_GB") or 15)
 
 
 def _held(cache: Path, book: str) -> bool:
-    """别的进程正拿着这本书的备资源锁（在用它的缓存）。没有 fcntl 当作没人用。"""
+    """别的进程正拿着这本书的备资源锁，或正在用它的缓存跑（`in_use` 的共享锁）。没有 fcntl 当作没人用。"""
     try:
         import fcntl
     except ImportError:                                    # pragma: no cover
         return False
-    f = cache / "locks" / f"{book}.lock"
-    if not f.exists():
-        return False
-    with open(f, "a") as fh:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        fcntl.flock(fh, fcntl.LOCK_UN)
+    for name in (f"{book}.lock", f"{book}.use"):
+        f = cache / "locks" / name
+        if not f.exists():
+            continue
+        with open(f, "a") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(fh, fcntl.LOCK_UN)
     return False
+
+
+@contextmanager
+def in_use(cache: Path, book: str):
+    """整个 bench 跑的时候（备资源＋执行）对这本书拿共享锁：同机别的 bench 单淘汰缓存时跳过它。备资源锁 `lock` 只罩备资源
+    那一段，执行时书的产物、中心库副本仍在用；guard 拆成多张单并行后同机同时跑几本书，淘汰得更勤（GM2 11-30）。"""
+    try:
+        import fcntl
+    except ImportError:                                    # pragma: no cover
+        yield
+        return
+    d = cache / "locks"
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / f"{book}.use", "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_SH)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def _ws_of(cache: Path, book: str) -> str | None:
@@ -96,26 +116,65 @@ def prune_work(d: Path, keep: int | None = None) -> int:
     return len(old)
 
 
-def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None) -> int:
-    """盘上剩余不到 `min_free_gb`（缺省 EVICT_FREE_GB）时，按最近使用从旧到新删别的书的缓存：
-    `books/<书>`、`products/<书>`、`datahome/<分支>/<该书工作区>`，以及 `dataset-gc`。都能重取（只多一次下载）。
-    不动 `keep` 这本、不动别的进程正拿着锁的书、不动测试集稀疏检出（`dataset/`，小且各书共用）。返回删掉的条数。"""
-    min_free = EVICT_FREE_GB if min_free_gb is None else min_free_gb
+#: bench-cache 自己占的空间上限（GB）：缺省按盘大小取 35%（14G 小盘约 5G、40G 盘 14G），与「盘剩余」两条哪条不满足都淘汰
+CACHE_MAX_GB = os.environ.get("GUJI_BENCH_CACHE_MAX_GB")
+CACHE_MAX_FRAC = 0.35
+
+
+def _own_bytes(p: Path) -> int:
+    """目录里本缓存自己占的字节：硬链接（v0.7.36 起图从 ~/.guji-data 硬链，`st_nlink>1`）删了也不腾地方，不算。"""
+    n = 0
+    stack = [p]
+    while stack:
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(Path(e.path))
+                    elif e.is_file(follow_symlinks=False):
+                        st = e.stat(follow_symlinks=False)
+                        if st.st_nlink <= 1:
+                            n += st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size
+                except OSError:
+                    continue
+    return n
+
+
+def cache_cap_gb(cache: Path) -> float:
+    if CACHE_MAX_GB:
+        return float(CACHE_MAX_GB)
+    return shutil.disk_usage(cache).total / 2**30 * CACHE_MAX_FRAC
+
+
+def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None, max_gb: float | None = None) -> int:
+    """盘上剩余不到 `min_free_gb`（缺省 EVICT_FREE_GB，盘小于它的两倍时取盘的 35%），或 bench-cache 自己占的超过
+    `max_gb`（缺省 `cache_cap_gb`）时，按最近使用从旧到新删别的书的缓存：`books/<书>`、`products/<书>`、
+    `datahome/<分支>/<该书工作区>`、`work/*/<书>`，以及 `dataset-gc`、没人在跑时的 `corpus-pins`。都能重取（只多一次下载）。
+    不动 `keep` 这本、不动别的进程正拿着锁或在跑的书、不动测试集稀疏检出（`dataset/`，小且各书共用）。返回删掉的条数。"""
     say = say or (lambda m: print(m, file=sys.stderr))
     if not cache.exists():
         return 0
+    total = shutil.disk_usage(cache).total / 2**30
+    min_free = EVICT_FREE_GB if min_free_gb is None else min_free_gb
+    if min_free_gb is None and total < 2 * min_free:
+        min_free = total * CACHE_MAX_FRAC                  # 14G 小盘：留 15G 永远做不到，每次都清光；改按盘的比例
+    cap = cache_cap_gb(cache) if max_gb is None else max_gb
 
     def free() -> float:
         return shutil.disk_usage(cache).free / 2**30
-    if free() >= min_free:
-        return 0
-    units: list[tuple[float, Path]] = []
+    units: list[tuple[float, list[Path]]] = []
     books = {p.name for sub in ("books", "products") for p in (cache / sub).glob("*") if p.is_dir()}
-    for b in books - {keep}:
-        if _held(cache, b):
-            continue
+    books |= {p.name for p in (cache / "work").glob("*/*") if p.is_dir()}
+    held = {b for b in books if _held(cache, b)}
+    for b in books - {keep} - held:
         ws = _ws_of(cache, b)
         group = [p for p in (cache / "books" / b, cache / "products" / b) if p.is_dir()]
+        group += [p for p in (cache / "work").glob(f"*/{b}") if p.is_dir()]
         if not group:
             continue
         used = max(p.stat().st_mtime for p in group)        # 先后按书仓／产物目录的使用时间（touch 记）
@@ -125,14 +184,27 @@ def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None) ->
     gc = cache / "dataset-gc"
     if gc.is_dir():
         units.append((gc.stat().st_mtime, [gc]))
+    pins = cache / "datahome" / "bench-cache" / "corpus-pins"     # 各书共用（按 sha）；别的书在跑时可能正读，只在没人跑时清
+    if pins.is_dir() and not (held - {keep}):
+        units.append((pins.stat().st_mtime, [pins]))
+    if free() >= min_free and cap <= 0:
+        return 0
+    size = None
+    if free() >= min_free:
+        size = _own_bytes(cache) / 2**30
+        if size <= cap:
+            return 0
     n = 0
     for _, group in sorted(units, key=lambda u: u[0]):
-        if free() >= min_free:
+        if free() >= min_free and (size is None or size <= cap):
             break
+        why = f"盘剩余不到 {min_free:.1f} GB" if free() < min_free else f"自己占的超过上限 {cap:.1f} GB"
+        if size is not None:
+            size -= sum(_own_bytes(p) for p in group) / 2**30
         for p in group:
             shutil.rmtree(p, ignore_errors=True)
             n += 1
-        say(f"    bench-cache 盘剩余不到 {min_free:g} GB：淘汰 {', '.join(str(p.relative_to(cache)) for p in group)}")
+        say(f"    bench-cache {why}：淘汰 {', '.join(str(p.relative_to(cache)) for p in group)}")
     return n
 
 

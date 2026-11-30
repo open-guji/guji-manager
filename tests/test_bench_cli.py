@@ -552,7 +552,7 @@ def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
             os.utime(c / sub / b, (_t.time() - 1000 + i, _t.time() - 1000 + i))
     (c / "datahome" / "main" / "ws-old").mkdir(parents=True)
     state = {"free": 1.0}
-    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": state["free"] * 2**30})())
+    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": state["free"] * 2**30, "total": 200 * 2**30})())
     real_rmtree = sh.rmtree
 
     def rm(p, **k):
@@ -570,7 +570,7 @@ def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
     assert n == 3 and not (c / "books" / "old").exists() and not (c / "datahome" / "main" / "ws-old").exists()
     assert (c / "books" / "mid").exists() and (c / "books" / "keep").exists() and (c / "books" / "busy").exists()
     state["free"] = 100
-    assert R.evict(c, "keep", min_free_gb=10) == 0
+    assert R.evict(c, "keep", min_free_gb=10, max_gb=1000) == 0
 
 
 def test_prune_work_keeps_latest(tmp_path):
@@ -677,3 +677,108 @@ def test_loose_gold_runs_but_not_published(fake, monkeypatch, capsys):
     monkeypatch.setattr(P, "publish", lambda *x, **k: pytest.fail("不该发布"))
     cli._maybe_publish(a, r, out)
     assert "不写中心库" in capsys.readouterr().out
+
+
+def test_evict_small_disk_cap_and_work(tmp_path, monkeypatch):
+    """14G 小盘：盘剩余门槛按盘的比例；自己占的超上限也淘汰；别的书的 work/ 一起删，在跑（.use 共享锁）的书不动（GM2 11-30）。"""
+    import os
+    import shutil as sh
+    import time as _t
+    c = tmp_path / "bench-cache"
+    for i, b in enumerate(["old", "run", "keep"]):
+        (c / "books" / b).mkdir(parents=True)
+        (c / "work" / "cut-2d" / b / "20261130-000000").mkdir(parents=True)
+        (c / "work" / "cut-2d" / b / "20261130-000000" / "big.bin").write_bytes(b"x" * 300_000)
+        os.utime(c / "books" / b, (_t.time() - 1000 + i, _t.time() - 1000 + i))
+    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": 10 * 2**30, "total": 14 * 2**30})())
+    with R.in_use(c, "run"):
+        n = R.evict(c, "keep", say=lambda m: None, max_gb=0.0001)     # 盘剩 10G ≥ 14×0.35：只因超上限淘汰
+    assert n == 2 and not (c / "books" / "old").exists() and not (c / "work" / "cut-2d" / "old").exists()
+    assert (c / "work" / "cut-2d" / "run").exists() and (c / "work" / "cut-2d" / "keep").exists()
+    assert R.evict(c, "keep", say=lambda m: None, max_gb=100) == 0    # 没超上限、盘够：不动
+
+
+def test_own_bytes_skips_hardlinks(tmp_path):
+    (tmp_path / "a").write_bytes(b"x" * 100_000)
+    os_link = __import__("os").link
+    (tmp_path / "d").mkdir()
+    os_link(tmp_path / "a", tmp_path / "d" / "a")
+    (tmp_path / "d" / "b").write_bytes(b"y" * 100_000)
+    assert 100_000 <= R._own_bytes(tmp_path / "d") < 200_000
+
+
+def test_run_drop_work(fake):
+    spec, ds, tmp = fake
+    a = cli._fix(_args(ds, tmp, extra=["--book", "bk", "--drop-work"]))
+    r, out = cli.run_one(spec, "bk", a)
+    assert r.status == "ok" and (out / "result.json").exists()
+    assert not any((tmp / "cache" / "work" / "t-fake" / "bk").iterdir())
+
+
+class _FakeJobs:
+    def __init__(self):
+        self.jobs, self.res = {}, {}
+
+    def submit(self, conn, spec, h, **k):
+        for jid, j in self.jobs.items():
+            if j["hash"] == h:
+                return {"id": 900 + jid, "status": "duplicate", "duplicate_of": jid, "dup_status": j["status"]}
+        jid = len(self.jobs) + 1
+        self.jobs[jid] = {"id": jid, "status": "queued", "hash": h, "spec": spec}
+        return {"id": jid, "status": "queued"}
+
+    def get(self, conn, jid):
+        return self.jobs.get(jid)
+
+    def results(self, conn, jid, kind=None):
+        return self.res.get(jid, [])
+
+
+def _guard_job_env(fake, monkeypatch):
+    spec, ds, tmp = fake
+    import dataclasses
+    from guji_manager.jobs import spec as SP
+    from guji_manager.jobs import store as S
+    (ds / "fake" / "bk2").mkdir(parents=True)
+    s2 = dataclasses.replace(spec, gold={"bk": "fake/bk", "bk2": "fake/bk2"})
+    monkeypatch.setattr(B, "all_specs", lambda: [s2])
+    monkeypatch.setattr(SP, "resolve_cv", lambda ref, *a, **k: "c" * 40)
+    fj = _FakeJobs()
+    monkeypatch.setattr(S, "DB", lambda *a, **k: (lambda fn, *x, **kw: fn(None, *x, **kw)))
+    for n in ("submit", "get", "results"):
+        monkeypatch.setattr(S, n, getattr(fj, n))
+    monkeypatch.setenv("GUJI_ACTOR", "GM2")
+    return fj, ds, tmp
+
+
+def test_guard_job_splits_per_book_and_collects(fake, monkeypatch, capsys):
+    """guard --job：每个 bench×书 一张单、写清单；--collect 按护栏口径判（有金标没跑成、regressed、没结果都算不过）。"""
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+    a = cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev"]))
+    cli.cmd_guard(a)
+    assert sorted(j["spec"]["bench"]["book"] for j in fj.jobs.values()) == ["bk", "bk2"]
+    assert all(j["spec"]["kind"] == "bench" and j["spec"]["bench"]["id"] == "t-fake" for j in fj.jobs.values())
+    man = next((tmp / "out" / "guard-jobs").glob("*.json"))
+    c = cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--collect", str(man)]))
+    assert cli.collect_guard(c) == 2                                    # 都还在排队
+    ok = {"status": "ok", "guards": [{"metric": "bad", "status": "ok"}], "primary": {"name": "acc", "value": 1}}
+    for jid in fj.jobs:
+        fj.jobs[jid]["status"] = "succeeded"
+        fj.res[jid] = [{"name": f"bench t-fake · bk{jid}", "data": {"result": ok}}]
+    assert cli.collect_guard(c) == 0
+    fj.jobs[2]["status"] = "blocked"
+    fj.res[2] = [{"name": "bench t-fake · bk2", "data": {"result": {"status": "skipped", "reason": "缺 raw"}}}]
+    assert cli.collect_guard(c) == 1
+    fj.res[2] = []
+    assert cli.collect_guard(c) == 1
+    assert "没有 bench 结果" in capsys.readouterr().out
+    cli.cmd_guard(a)                                                     # 同配置再交：指向原单，不另跑
+    assert len(fj.jobs) == 2
+
+
+def test_guard_job_dry_run_and_rejects_legacy(fake, monkeypatch, capsys):
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+    cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev", "--dry-run"])))
+    assert "共 2 张" in capsys.readouterr().out and not fj.jobs
+    with pytest.raises(SystemExit, match="--legacy"):
+        cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev", "--legacy"])))

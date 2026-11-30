@@ -12,7 +12,7 @@
 | `guji bench fetch <bench> --book <书>` | 只备资源不跑，打印每样资源的路径与版本 |
 | `guji bench run <bench|@套> --book <书> [--vol …] [--arg k=v] [--params JSON] [--against <结果目录>]` | 备资源、跑、打分、对照、验护栏、写结果；regressed 时退出码 1 |
 | `guji bench ab <bench> --book <书> --params JSON` | A（现行）、B（加覆盖）各跑一次，出 B 对 A 的翻转清单；有变坏退出码 1 |
-| `guji bench guard [--heavy] [--legacy]` | 发版护栏：每个有护栏的 bench × 有金标的书（显式表读表，约定式分片看测试集仓里的书目录）；有金标却 skipped／no_gold、或读不到测试集仓，都按不过算；`--legacy` 连老框架 `guji eval guard` 一起验 |
+| `guji bench guard [--heavy] [--legacy]` | 发版护栏：每个有护栏的 bench × 有金标的书（显式表读表，约定式分片看测试集仓里的书目录）；有金标却 skipped／no_gold、或读不到测试集仓，都按不过算；`--legacy` 连老框架 `guji eval guard` 一起验；`--job` 拆成任务库多单并行（见下「发版护栏并行」） |
 | `guji bench show <bench> --book <书> [--history]` | 看最近一次 report.md；`--history` 列历次 |
 | `guji bench run <bench> --book <书> … --job [--cv <tag／分支／提交>]` | 不在本机跑，交任务库由执行机跑（见下「交执行机」） |
 
@@ -46,7 +46,7 @@
 `./bench-results/<bench>/<书>/<时间>/`（`--out` 改）：`result.json`（schema 1：主指标、全部指标、护栏、对照、`env` 里的 cv／manager／测试集／书仓／中心库 rev／产物包标签）、`items.jsonl`（逐样本，翻转清单用）、`report.md`、`ctx.json`（资源路径）。
 status 只有 ok、regressed、skipped、no_gold，跑崩了记 failed（护栏按不过算）。
 
-**缓存上限**：备资源前 bench-cache 所在盘剩余不到 `GUJI_BENCH_FREE_GB`（缺省 15）GB，就按最近使用从旧到新删别的书的 `books/`、`products/`、`datahome/<该书工作区>`（都能重取；不动本书、不动别的进程正拿着锁的书）；`work/<bench>/<书>/` 只留最近 `GUJI_BENCH_KEEP_WORK`（缺省 2）次。执行方领单前盘不够也会整个清掉 bench-cache。
+**缓存上限**（11-30 起）：备资源前两条哪条不满足都淘汰——盘剩余不到 `GUJI_BENCH_FREE_GB`（缺省 15；盘小于它两倍时按盘的 35%，14G 小盘约 4.9G），或 bench-cache 自己占的（硬链进来的图不算，删了也不腾地方）超过 `GUJI_BENCH_CACHE_MAX_GB`（缺省盘的 35%）。按最近使用从旧到新删别的书的 `books/`、`products/`、`work/*/<书>`、`datahome/<该书工作区>`，以及 `dataset-gc`、没别的书在跑时的语料钉版 `corpus-pins`（都能重取；不动本书、不动别的进程正拿着备资源锁或正在跑的书——跑的全程对书拿 `locks/<书>.use` 共享锁）。`work/<bench>/<书>/` 只留最近 `GUJI_BENCH_KEEP_WORK`（缺省 2）次；`--drop-work`（任务库单与 guard 缺省带）ok／no_gold／skipped 的这次中间文件跑完就删，regressed／failed 的留着查。书仓目录（`~/<书仓名>`）与 `~/.guji-data` 不在 bench-cache 里，不动。执行方领单前盘不够也会整个清掉 bench-cache。
 
 ## 交执行机（`--job`）
 
@@ -58,6 +58,11 @@ compare_to、run，output.pack 恒 false）；带 `--publish` 才另写 `bench_r
 结局：ok／regressed／no_gold 算成功（结论照实在结果里）；skipped（执行机缺资源）记 blocked，补齐后 `guji job retry`；跑崩记 failed。
 不收 `--against`、`--ws`、`--dataset`、`--cache`、`--out`、`--offline`。heavy 级建议这样跑，light 级本机跑更快。
 **版本下限**：单上记 `manager_min`（缺省交单机的 manager 版本，`--manager-min` 改）；低于它的执行方不领，单子留在排队等执行方自更新（新版执行方在领单 SQL 里过滤；还没自更新的旧执行方由任务库触发器 `attempt_manager_min` 挡，领单整批回滚）。`guji job submit --manager-min X.Y.Z` 对别的单型同样可用。
+
+## 发版护栏并行（`guard --job`）
+
+`guji bench guard [--heavy] [--book …] --job [--cv <ref>] [--publish] [--wait]`：护栏清单（同本机 guard 的口径）每个 bench×书 拆一张 kind=bench 单，各执行机并行跑；清单写到 `bench-results/guard-jobs/<时间>.json`。同配置（同 cv 提交、同参数）已有排队／在跑／成功的单就指向原单、不另跑（`--again` 强交）。`--dry-run` 只列要交哪些。
+`guji bench guard --collect <清单> [--wait] [--wait-timeout 秒]` 收结果判过不过，口径同本机 guard：regressed、failed、护栏指标没出数、登记了金标却 skipped／no_gold、单子结束了却没有 bench 结果，都算不过。退出码 0 过、1 不过、2 还有没跑完的（没给 `--wait`）。`guard --job --wait` 交完就等着收。`--legacy` 老框架护栏不进任务库，本机另跑。
 
 ## 写进中心库（`--publish`）
 
