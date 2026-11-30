@@ -1,16 +1,22 @@
 # Changelog
 
-版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]`
-- PATCH（11-25，CV0，W1 冻结期修复）：`seg_pin.column_basis` 改读 `colview.merged_windows`——cv 切字五小步后 band／trim 在 2b／2c，原先只读 column_warp 的 `column_windows`，换到新 cv 后全部人工指定格钉子的 col_sha 都变、`basis_status` 误报 stale（全唐文切分 11-25 问）。拼回后 sha 与拆步前整份记录相同；column_warp 指纹变仍报 maybe。
- 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
+版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]
 
 ## [未发版]
+
+- MINOR（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。
+
+## [0.7.40] - 2026-11-30
+
+- 热修线：从 v0.7.39 切，只带下列 PATCH（#1399 应 GM2 另一线请求一并带；dev 上 #1390 `guji start new` 是 MINOR，不进本版）。
 
 - PATCH（11-30，GM2，CV0 要；史記钉语料 12＋cv 0.10.3、#2241 A/B 在 char_decide 撞 CorpusDrift）：新增 `ops/corpus_repo_drift.py`——册钉了 `corpus: N` 时，取该总号清单里 `root: repo` 的条目（cv 仓内的异体表、never_group、字组规则、字表……），按 sha256 跟**所钉 cv** 的同名文件比（本机装的就是那版读工作树；不是则读本机 cv 仓 `v<版本>` 标签；都取不到退回比装着的并写明）。对不上（改了／缺了）就提示「钉的语料号早于该 cv 的仓内语料文件，读语料的步开跑会撞 CorpusDrift，请本书重出语料号」，列出文件名；cv 新增未登记的顺带报个数。`guji job precheck` 进 ⚠ 提示（同一批差异多册合一行，`--cv` 给了按它比，不改退出码）；`guji status` 多一个报告项 `corpus_repo_drift`（只提示不拦）。
 
 - PATCH（11-30，GM2，ZM 报）：`progress-sync` 看板册号→cv 册名改查中心库 `books` 表（现名、yaml `aliases`、按数值认，与交单核册名同口径），不再写死殿本 `vol{N}`——殿本 99 册改名 01–99 后包口径重算找 `vol86` 失败；新增 `--vol`（按数值认、可重复、须配 `--book`），只补这几册，给了就不收整书的迭代轮次。
 
-- MINOR（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。
+- PATCH（11-30，GM4，#1393）：`guji collect` AI 路径读 `GUJI_AI_EXCLUDE` 排除名单（殿本 hardpair 与看图批重合格先不落）。
+
+- PATCH（11-30，GM4，#1166）：新增 `scripts/collect_all.py` 定时收单脚本与部署文档 `doc/collect-all-部署.md`；按书附加参数 `COLLECT_BOOK_ARGS`（#1394）。
 
 - PATCH（11-30，GM4）：`scripts/collect_all.py`（定时收单脚本，不需 AI，部署见 `doc/collect-all-部署.md`）：发站时册号照收单台账原样（中心库现行写法：脉经、朱楓林集、北行 1，史記 01–42），不再硬拼三位（服务器上脉经发站 only=99k3i35yww/001 一章没匹配）；每轮 `--fresh`、`db pull` 被挡时强拉、没出新台账时不读旧台账也不发站。
 
