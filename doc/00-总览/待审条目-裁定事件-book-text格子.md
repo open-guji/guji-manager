@@ -46,8 +46,8 @@
   - `fig`：图片格
   - `unk`：无法识别字（图上有字、认不出、Unicode 没有；`c` 写 □，值是部件描述；网页显示「？」），见 [无法识别字](../参考/无法识别字.md)
   - `u`：字格永久编号（char v0.6），册内唯一，见 [字格永久编号u](../参考/字格身份账.md)
-- **不录**：待审原因、候选、置信度、裁定记录、`decision.json`、点校的 `assumed`（11-09 起全部不进 book-text，校验 F-OV-16、F-OV-05 会拦）。
-- **谁写、多快**：只在**换包／重导出／修订／点校入标点**时改，每次升文本线版本、写进 git 提交（`版本记录:` 行）。
+- **不录**：待审原因、候选、置信度、裁定记录、`decision.json`、第三步的 `assumed`（11-09 起全部不进 book-text，校验 F-OV-16、F-OV-05 会拦）。
+- **谁写、多快**：只在**换包／重导出／修订／第三步入标点**时改，每次升文本线版本、写进 git 提交（`版本记录:` 行）。
   **原则是少改**：一次改字就是一次 book-text 提交、一次升版、可能一次标点重投影。条目开着还是关着，不影响 book-text。
 
 ### 2. 待审条目（问题）
@@ -89,7 +89,7 @@
   存量事件不改，`level` 虚拟列按规则推；新写的一律显式写（`write_events` 兜底补）。**哪些级别算钉、算「已落定」只在一处定义**（manager `feedback/levels.py`），中心库 `events.level` 虚拟列与 Worker 是它的镜像，`tests/test_event_levels.py` 逐条比对。**AI 判、人点按钮确认的算 `human`**（Sheldon 11-27 定）；大模型判断未经人点的（`model`）与 `machine` 不算落定。
   `batch` 只是文件名／导入标识，**不带语义**，不能靠它判级别。
 - **住哪**：中心库 `events` 表；本机镜像 `feedback/events/<batch>.jsonl`。
-  另有不算「已落定」的：看图结论（stream=`vision`）、大模型裁定（stream=`rulings`，键是前后文窗口，不是格号）、点校旁路笔记（`feedback/notes`）。
+  另有不算「已落定」的：看图结论（stream=`vision`）、大模型裁定（stream=`rulings`，键是前后文窗口，不是格号）、第三步旁路笔记（`feedback/notes`）。
 - **关键信息**：`id`、`ts`、`kind`、`target.key`（`册:页:列:格`，带册号）、`target.anchor`（当时那块图的位置与指纹）、`payload.v`／`shape`（定的字）、来源三字段、`payload.pending_reason`（当时为什么待审，只作统计）。`events.book` 写入口必填（存量已按 `target.key` 第一段回填），`u` 取 `target.anchor.u`／`payload.u`；配对一律 `(书, 册, u)`。
 - **谁写、多快**：脚本只通过 `EventLog.append` 写。规范见 cv `doc/formats/裁定事件规范.md`（旧名 `人裁事件规范.md` 留跳转）。
 
@@ -175,7 +175,7 @@
 
 - **待审格在 book-text 里看不出来，读者会不会被误导？** 会显示首选字，可能是错的。这正是要人看的格；网站上「待审」的标记读的是待审条目，不是 book-text。
 - **网站票算不算裁定？** 票是读者意见；落成事件（`cellvotes` → `events`，`channel=web_vote`）之后才算。
-- **大模型裁定、点校放行算不算已落定？** 看来源：`level=ai` 与 `human` 都算落定，`model`／`machine` 不算。AI 判、人点按钮确认的批次算 `human`，不改判。`rulings`／`notes` 另存。
+- **大模型裁定、第三步放行算不算已落定？** 看来源：`level=ai` 与 `human` 都算落定，`model`／`machine` 不算。AI 判、人点按钮确认的批次算 `human`，不改判。`rulings`／`notes` 另存。
 - **重切后格号变了怎么办？** 只走一条路：[换包落book-text-增删格](../../wiki/反馈迭代/换包落book-text-增删格.md)。裁定按锚重绑，绑不上的回待审当复审；条目先按图块指纹认（同一块图挪了格号只改 `cell`），认不出再按格号认。
 - **`decision.json`、char v0.4、`pending_reason` 写在 char 里？** 都已废弃（11-09）。
 
