@@ -73,7 +73,7 @@ def test_load_events_applies_manager_levels():
             ("e_vis", 2, "2026-11-27T00:00:00Z", "confirm", "user", "H-x", "human", "46:1:1:2", "cell", "confirm", "vision", None),
             ("e_mach", 3, "2026-11-27T00:00:00Z", "confirm", "align", "H-x", "machine", "46:1:1:3", "cell", "confirm", None, "machine"),
             ("e_ai", 4, "2026-11-27T00:00:00Z", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:4", "cell", "confirm", None, None),
-            # AI 判字、人点按钮确认（actor=user、没写 level）：算人裁，不改判
+            # AI 判字、真人点按钮确认（actor=user、没写 level）：算 human
             ("e_click", 5, "2026-11-27T00:00:00Z", "confirm", "user", "SJ-settle-1127-ai2", "human", "46:1:1:5", "cell", "confirm", None, None)]
     got = {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3, 4, 5])}
     assert got == {"e_ok", "e_ai", "e_click"}
