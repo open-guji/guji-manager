@@ -4,6 +4,16 @@
 
 ## [未发版]
 
+## [0.7.44] - 2026-11-30
+
+- 从 dev c1215bf3 切（v0.7.43 之后的全部改动）。
+
+- PATCH（11-30，GM2，用户定缺省开）：`guji review-pages --skip-groups`——按文意判的字组（cv `config/near_groups/wenyi.json`，读口 `manager_api.wenyi_groups`，cv #2278 起才有）不上人工页：layer 命中的格分到 llm 层（不出页、仍待审），build 撤掉自拼 items 里这些组的项。**缺省开（wenyi）**，`--skip-groups none` 回到旧行为；cv 没有读口（如 v0.10.7 及以前）时提示不生效、照旧出页。版本号规矩：开关改缺省照常按 PATCH 发。（#1422、#1423）
+
+- PATCH（11-30，CV3，cv #2289 删 `glyph_match.shape_pair_rerank`）：`ops/glyph_diff` 改 `getattr(p, "shape_pair_rerank", False)`，新旧 cv 都能跑。**cv #2289 合进 dev 前执行方须升到本版**。（#1427）
+
+- 测试（11-30，GM2）：`test_cv_surface` 兜底表多出 cv 门面没有的名字时允许取不到（patch 线 cv 不带 dev 新模块的假红，#1425）；`test_glyph_diff` 共识跨门槛用例钉门槛 3，不跟 cv 缺省走（cv #2285，#1426）。
+
 ## [0.7.43] - 2026-11-30
 
 - PATCH（11-30，GM2，cv rc/v0.10.7 护栏 #18734、#18736 取资源没跑成）：① bench 拉中心库到自己的一次性副本（bench-cache/datahome，与本机常用副本不同）时 `guji db pull` 带 `--force`，副本里有残留改动（汉书 workspace.yaml）不再整单缺资源；`--ws` 用本机副本时不加。② bench 现跑管线（mode=run、needs 含 code）而册钉了字形库（殿本 g24）时，登记没写 glyph_lib 也整拉并建 `glyph-g<N>.db`（env.glyph_pin_auto），不再靠缓存里上次留下的库、低盘淘汰后 GlyphPinMissing。
