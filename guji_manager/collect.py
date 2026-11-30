@@ -368,6 +368,24 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
         out[bare(k)] = (ch, f"AI文意/{g}/按格")
 
 
+def ai_exclude_cells(book: str) -> set[str]:
+    """AI 路径不落的格（无册前缀）。环境变量 ``GUJI_AI_EXCLUDE`` 指向文本文件，每行 ``<册>:<页>:<列>:<格>``，``#`` 起注释。
+    用在「某批 AI 裁定要等看图结果再落」的格（殿本 hardpair 与 GM3 看图批重合格，11-30）。"""
+    p = os.environ.get("GUJI_AI_EXCLUDE")
+    out: set[str] = set()
+    if not p:
+        return out
+    try:
+        for ln in Path(p).read_text(encoding="utf-8").splitlines():
+            ln = ln.split("#", 1)[0].strip()
+            parts = ln.split(":")
+            if len(parts) == 4 and parts[0] == book:
+                out.add(":".join(parts[1:]))
+    except OSError:
+        pass
+    return out
+
+
 def write_rekeys(book: str, rk: list, batch: str | None = None) -> int:
     """``ai_ruling_chars(rekey=…)`` 收的 (ask, 原裁定)：按 ask 的现行组、提示词版本、窗口另写一条（字、把握、模型照抄，
     why 前缀 rekey）。只追加裁定事件，随本册 ``db sync`` 推库。"""
@@ -781,8 +799,12 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 except Exception as e:  # noqa: BLE001
                     ai, ai_notes = {}, [f"AI 裁定读不出来（{type(e).__name__}: {str(e)[:200]}），这次不落"]
                 notes += ai_notes
+                skip_ai = ai_exclude_cells(book)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
+                        continue
+                    if k in skip_ai:
+                        notes.append(f"AI 裁定 {k} 在排除名单（GUJI_AI_EXCLUDE），不落")
                         continue
                     want[k] = v
                     n_ai += 1
