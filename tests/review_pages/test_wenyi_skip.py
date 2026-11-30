@@ -73,3 +73,37 @@ def test_default_is_on(reg):
     from guji_manager.review_pages.__main__ import main  # noqa: F401  —— CLI 可导入
     assert wenyi.resolve(None) == wenyi.resolve("wenyi") == frozenset("己已巳日曰未末")
     assert wenyi.resolve("none") == frozenset()
+
+
+@pytest.fixture
+def nh(reg, monkeypatch):
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "wenyi_no_human_groups", lambda: frozenset({"jys"}), raising=False)
+
+
+def test_no_human_ignores_skip_groups(nh):
+    """jys（己已巳）拿不准也不出人工页：--skip-groups none 也分到 llm；日曰照 skip 走。"""
+    assert wenyi.no_human() == frozenset("己已巳")
+    bp = BookParams(ref_trust="very_high", skip=wenyi.resolve("none"), no_human=wenyi.no_human())
+    assert classify(cell("已"), bp) == ("llm", "wenyi_no_human")
+    assert classify(cell("曰"), bp)[0] != "llm"
+    bp2 = BookParams(ref_trust="very_high", skip=wenyi.resolve("wenyi"), no_human=wenyi.no_human())
+    assert classify(cell("巳"), bp2) == ("llm", "wenyi_no_human")
+    assert classify(cell("曰"), bp2) == ("llm", "wenyi")
+
+
+def test_build_drops_no_human(nh, tmp_path):
+    from guji_manager.review_pages import build as B
+    items = [{"key": "a", "a": "己", "b": "已", "ex_a": [], "ex_b": [], "cells": [{"id": "x", "img": ""}]},
+             {"key": "b", "a": "日", "b": "曰", "ex_a": [], "ex_b": [], "cells": [{"id": "y", "img": ""}]}]
+    st = B.build("near_pair", items, "測", tmp_path / "p.html")
+    assert st["wenyi_no_human"] == 1
+    assert "日" in (tmp_path / "p.html").read_text(encoding="utf-8")
+
+
+def test_no_human_old_cv(reg, monkeypatch):
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "_FALLBACK", {**_cv._FALLBACK, "wenyi_no_human_groups": ("groups.wenyi", "no_such")})
+    import sys
+    monkeypatch.setitem(sys.modules, "open_guji_cv.manager_api", None)
+    assert wenyi.no_human() == frozenset()
