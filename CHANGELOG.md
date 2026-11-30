@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM4）：中心库同步认 feedback/wenyi/*.jsonl（文意判字证据缓存，CV3；cv #2319 第八节），进 events 表；lint／levels／GATE_EXEMPT 登记由 GM3 另提。
 - PATCH（11-30，GM3，CV3 文意判字缓存，CV0 定稿 cv #2319 第八节）：`<feedback>/wenyi/*.jsonl`（kind `wenyi_glyph`，仿 vis_glyph）：scope 归类由 GM4 #1433 做；`schema_d1.sql` events.level 虚拟列把 stream=wenyi 并入 'ai'（线上 D1 的 level 列要另迁，同 vis_glyph，先问 sheldon）；`feedback/lint` 扫该目录；`levels.event_level` 给 None（不算钉）；`source_rebase.GATE_EXEMPT_KINDS` 加入。键含 u，不进 `U_EXEMPT_KINDS`。只是证据缓存：放行仍走 `char_decide`（11-27 口径），人裁>AI>pipeline 不变。kind 名以 cv doc 为准，改了再补。
 
 ## [0.7.45] - 2026-11-30
