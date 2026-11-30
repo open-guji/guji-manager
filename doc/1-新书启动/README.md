@@ -21,6 +21,7 @@
 ## 入口条件
 
 - 用户给了 book ID（或书名）和已知资源。
+- 书仓已建好空仓：云会话建不了组织仓（组织级接口 403），用 ai-team `process/repo_create.py`（relay `POST /repo`）；在克隆目录跑 `guji start new <书id> --title …` 一次出齐初始文件（`workspace.yaml`、`.gitignore`、`README.md`、`开书进度.yaml`、`layout_profile.yaml`、`经验/`、`tools/`），目录规范见 guji-agent `1-新书启动/书仓目录规范.md`。
 - 有 book-index 写权限；R2、COS 写令牌在需要时临时设（[环境与令牌](../00-总览/环境与令牌.md)）。
 
 ## 出口（会话自判，不达标回对应小步）
@@ -33,9 +34,10 @@
 | 1c | 原图在 R2，页表页数对，拆页核对图看过；窄条页 0 | `guji start source commons … --dry-run`；拆页表里 h<2000 或 w<1500 的行逐张看过 |
 | 1c | 国内书影已压缩上 COS：每册账在、对象数＝源图数、抽页 IoU 过书级阈值 | `guji start source cos-check <书id> <册>`（close-check 第 15 项同） |
 | 1d | 有逐列整理本，或记下「没有」；格位表、页钉位已进语料，页钉位不多不少 | 中心库 `corpus/`；`corpus verify` 干净 |
+| 1e | 按页行款核过：每个异形页型（序文大字、目录、表）的列数与每列字数抽页叠图看过，`expected_cols_pages`、`chars_per_line_pages` 各处都写；边列宽按页量（< 中位数 80% 报）、待审率按列统计 | 叠图；`guji pipeline pending-stats` 按列；做法与坑见 guji-agent `1-新书启动/常见坑.md` |
 | 1e | 版式档案写好；每个新页型有叠图给用户看过（只告知） | `guji start pagekinds` 无漏 |
 | 1e | 开书体检单出了，用户定了目标人审率 | 后台「迭代轮次」有目标线 |
-| 1f | 先行册无整页／整列成片切分错 | `guji pipeline seg check` |
+| 1f | 先行册无整页／整列成片切分错（`cut_gate` 无整页拒，按页碎格数无异常页） | `guji pipeline seg check` |
 | 1f | 放行 ≥90%、正文 ≥95%；常用字有 15–20 个本书刻例 | `guji pipeline pending-stats`；字形库深度 |
 
 1f 的两条就是**第一步出口**：达标就铺开进第二步；连续两轮没有改善，出决定卡请用户定方向。
