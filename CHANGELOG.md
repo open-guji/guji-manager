@@ -4,7 +4,10 @@
 
 ## [未发版]
 
+## [0.7.43] - 2026-11-30
+
 - PATCH（11-30，GM2，cv rc/v0.10.7 护栏 #18734、#18736 取资源没跑成）：① bench 拉中心库到自己的一次性副本（bench-cache/datahome，与本机常用副本不同）时 `guji db pull` 带 `--force`，副本里有残留改动（汉书 workspace.yaml）不再整单缺资源；`--ws` 用本机副本时不加。② bench 现跑管线（mode=run、needs 含 code）而册钉了字形库（殿本 g24）时，登记没写 glyph_lib 也整拉并建 `glyph-g<N>.db`（env.glyph_pin_auto），不再靠缓存里上次留下的库、低盘淘汰后 GlyphPinMissing。
+
 ## [0.7.42] - 2026-11-30
 
 - PATCH（11-30，GM2，#18598 第二关）：bench 找书仓时把短工作区 id 换成书 ID（`jobs.spec.WS_SHORT_IDS`／`repo_book_id`：siku-zongmu→96mid1ogzk、beixing-guben→988g7gsqhd），殿本 bench 不再报「guji-workspace 下书仓 siku-zongmu-* 找到 0 个」。
