@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.45] - 2026-11-30
+
+- 从 dev 2076a8c 切（v0.7.44 之后只有 #1430）。
+
 - PATCH（11-30，GM2，CV3 要；Sheldon「己已巳我也不会判」）：`guji review-pages`——cv `manager_api.wenyi_no_human_groups()`（cv #2291 起，现为 jys 己已巳）里的组**不论 `--skip-groups` 怎么给都不上任何认字人工页**：layer 分到 llm 层（原因 `wenyi_no_human`），`build()` 本身撤这些项（char_review、cold-pages 也兜住），review_triage 快审页按参校字撤；格仍待审、manager 不放行。旧 cv 当空集。（#1430）
 
 ## [0.7.44] - 2026-11-30
