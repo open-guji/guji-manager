@@ -6,6 +6,16 @@
 
 ## [未发版]
 
+- PATCH（11-29～11-30，清理审计，用户定「manager 发 patch」；理由：网站 KV 11-27 起不再写入，被删的读法读到的是死数据，同类删除 0.7.25 已按 PATCH 发（`pending --kv`）。**注意不兼容**：`--from-kv`／`GUJI_VOTES_FROM=kv` 由可用变报错，`cellvotes reconcile` 子命令与 `--token-env` 参数被删，`land` 缺省改为自动现算候选字）：
+  ①`guji land` 候选字 cands/1 缺省自动现算（`maybe_ensure_cands`）：字块缓存、cv 候选字模块、CNN 权重与全字表向量索引齐了才跑，缺了跳过并在 stderr 说明、条目里原有 cands 保留；`--audit-cands` 强制跑（不查前置条件），新增 `--no-audit-cands` 关。齐环境的机器每册最长多等 40 分钟。需 cv 提供 `manager_api.cands_prereq_missing`（cv v0.10.0 起有）；旧 cv 没有该名字时当缺环境跳过。
+  ②退役网站 KV 读法：`cellvotes draft --from-kv` 与 `GUJI_VOTES_FROM=kv`（cellvotes、opinions ingest、collect）现在报错，票一律读中心库收件箱（`--from-inbox`，缺省）；`cellvotes draft --token-env` 参数删除；`collect --books auto` 不再要 `CELLREVIEW_TOKEN`；`guji swap doctor` 不再提示 `CELLREVIEW_TOKEN`。
+  ③删按单版（`cr:<rev>:`）读旧票：`cellvotes draft` 现一律按条目（`cr:i:`）读；`opinions ingest` 读收件箱不再取按单版精校票（旧票 986 张已逐张核对，21 张未落地的认定作废并在 `u_void` 记档，票留库里只读）；离线 `--from`／`--from-dir` 文件照读。
+  ④删 `guji cellvotes reconcile`（KV 双写对账）与 `web_inbox.diff_votes`、`rev_votes`、`rev_files`。
+  ⑤`ops/release_gates.resolve_pending` 读待审单先由条目现拼（`sheet_from_items`，写系统临时目录），没有条目文件才退回旧的 `feedback/lists/proofing/<书>/<章>.pending.json`。
+  ⑥`land.human_deduct` 取**并集**（A1，用户 11-30 定「先走并集，后续要修复」）：「有人裁」按格号或（册,u）任一命中，「已有条目」按格号或 u 认——条目停在旧格号、同 u 时不再被当「没条目」误扣（扣了 reconcile 会把它关掉）。不传 u／册没有身份账时与旧口径逐位相同。**后续要修复**：事件和条目的 u 补齐后，把按格号那把键退成兜底。
+  ⑦文档：`doc/数据库/待审条目与裁定事件.md` 加列名语义提示（book／uid）。
+  契约范围不变（`COMPAT.md` 不改）。**没做的验证**：`guji bench guard` 护栏要有 glyph.db 的机器，本次没跑；全套测试 2,973 通过。
+
 ## [0.7.34] - 2026-11-29
 
 - PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
