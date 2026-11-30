@@ -45,6 +45,7 @@ def test_finished_packs_only_when_ok(monkeypatch):
 def test_status_rows_keys(monkeypatch):
     monkeypatch.setattr(H, "_closure_gaps", lambda b, p, s: ([], []))
     monkeypatch.setattr(H, "_vision_pending", lambda b, p, s: None)
+    monkeypatch.setattr(H, "_corpus_repo_drift", lambda b: None)
     rows = H.status("vol01", [1], None)
-    assert [r[0] for r in rows] == ["closure_gaps", "closure_mismatches", "vision_pending", None]
+    assert [r[0] for r in rows] == ["closure_gaps", "closure_mismatches", "vision_pending", "corpus_repo_drift", None]
     assert all(callable(r[2]) for r in rows)
