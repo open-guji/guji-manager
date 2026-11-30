@@ -6,6 +6,7 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，用户 11-29「bench 读 dataset 里冻结的那份，不读本机临时文件」）：`guji bench` 取金标时查这次用到的分片是不是 open-guji-dataset 已提交版本（`resources.dataset_loose`：没提交的改动、未跟踪文件、`--dataset` 指的不是 git 仓都算）。不冻结时照跑、`env.dataset_loose` 记前 20 处并在 stderr 提示，`--publish` 不写中心库 bench_runs。执行机自动稀疏克隆的缓存总是冻结版，不受影响。不改产物、不改指纹。
 - PATCH（11-30，清理审计 C1，用户拍板）：**来源三字段口径定案——`level` 以 `by` 为准**：真人账号点按钮（**含「AI 判字、真人点按钮确认」**，`by` 记点按钮的人）＝human，`by` 是 AI 名（`feedback/levels.is_ai_by`：含 `claude`、以 `-AI` 结尾、等于 `model`）＝ai。
   ①`levels.LEVEL_BATCH_OVERRIDES` 批次覆盖表（冻结）：`SJ-settle-1127-*`（含 `-ai2`）、`SJ-circle-1127-*`、`SJ-lac-1129-*`、`SJ-pua-1129-*` 四族共 402 条改判 ai（reviewer／by／voter 全是 AI 名）；与 cv `events.LEVEL_BATCH_OVERRIDES`、中心库 `events.level` 虚拟列（guji-workspace-data `d1/migrations/2026-11-30-events-level-batch-override.sql`，**迁移要单独执行**）三处同表，`tests/test_event_levels.py` 逐条对拍。
   ②`provenance("human", by, …)` 在 `by` 是 AI 名时拒写；`write_events` 的兜底 `fill_provenance` 缺省 level 按 `by` 定（AI 名→ai，否则 human），显式 `level=human` 而 `by` 是 AI 名拒写；`web_votes.Draft.row` 不再硬编码 human：投票人里有真人（会员／匿名读者）＝human，全是 AI 名＝ai（修 `SJ-lac／pua-1129` 的 13 条误标）。

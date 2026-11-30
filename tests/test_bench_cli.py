@@ -636,3 +636,15 @@ def test_book_ws_home_clone_with_local_commit_still_lands_on_remote_main(tmp_pat
     want = sp.run(["git", "rev-parse", "HEAD"], cwd=up, capture_output=True, text=True).stdout.strip()
     assert sp.run(["git", "rev-parse", "HEAD"], cwd=p, capture_output=True, text=True).stdout.strip() == want
     assert not (p / "local.txt").exists()
+
+
+def test_loose_gold_runs_but_not_published(fake, monkeypatch, capsys):
+    """金标不是测试集仓已提交版本（这里 ds 不是 git 仓）：照跑、env 记 dataset_loose，--publish 不写中心库（用户 11-29）。"""
+    spec, ds, tmp = fake
+    a = cli._fix(_args(ds, tmp, extra=["--book", "bk", "--publish"]))
+    r, out = cli.run_one(spec, "bk", a)
+    assert r.status == "ok" and r.env.get("dataset_loose")
+    from guji_manager.bench import publish as P
+    monkeypatch.setattr(P, "publish", lambda *x, **k: pytest.fail("不该发布"))
+    cli._maybe_publish(a, r, out)
+    assert "不写中心库" in capsys.readouterr().out
