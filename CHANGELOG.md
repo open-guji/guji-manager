@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，CV0《bench与护栏可信度》第三～五节）：bench 基线按 cv 版本留——`--baseline` 只收正式版 cv、不再清旧基线；护栏取「比 rc 低的最新正式版基线」（没有就退用最新非正式基线，标过渡）；结果 env 新记 `gold_tree`，金标分片与基线不同判「金标变化·待重标」（不拦）；新 `guji bench baseline`（看取哪条、`--promote vX.Y.Z --from <guard 清单>` 发版后把同树 rc 护栏结果升为该版基线）；guard／collect 附所比基线与主指标差、按五类标并写总表初稿；护栏清单去掉脉经 seal-box、脉经 cut-2e-denoise、siku-zongmu 与 96mid1ogzk 重复的非页面类单。
+
 ## [0.7.45] - 2026-11-30
 
 - 从 dev 2076a8c 切（v0.7.44 之后只有 #1430）。
