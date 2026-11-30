@@ -30,6 +30,7 @@
 - 原图目录（册 yaml ``raw_dir``）：照旧指向原处。
 - book-text 章号、待审单：归 ``ops/renumber``。
 
+- 模型文件（``config/groups/l2model/``、``book_knn/``、``*_shape.json`` 等，见 ``MODEL_GLOBS``）：格号是训练来源记录，只报不改。
 - ``corpus/``（钉 sha 的语料，改写会让钉子对不上；cv 读时认 ``aliases``）、``feedback/lists/pending/``（待审单归
   ``ops/renumber`` 与网站归一）：只报不改，列在清单的 ``leftovers`` 里。
 
@@ -68,6 +69,17 @@ PER_BOOK_PLAIN = ("config/corpus-pack/pins",)
 PER_BOOK_LAYERS = ("config/corpus-pack/vol", "config/corpus-vol")
 #: 只报不改：事件只追加；字形库实例 id 不透明；corpus 钉 sha；待审单归 renumber／网站。
 REPORT_ONLY = ("feedback/events/", "output/glyph_store/", "corpus/", "feedback/lists/pending/")
+#: 模型文件（同 cv ``core/model_pack.KINDS`` 里 root=data 的几类）：里面的格号是训练来源记录，改了只让 sha 变、
+#: 模型系统判成新版本，不改，只报（11-29 殿本改名把 l2model rm／ry 的 train 注释改了，CV4 查出）。
+MODEL_GLOBS = ("config/groups/l2model/*", "config/groups/rr_shape.json", "config/groups/wu_shape.json",
+               "config/groups/part_shape.json", "config/groups/pair_shape*.json", "config/groups/book_knn/*",
+               "config/groups/ids/*", "config/groups/*/unet.npz", "config/groups/*/ids_bank.json",
+               "config/groups/*/whole_bank.json")
+
+
+def _is_model(rel: str) -> bool:
+    from fnmatch import fnmatchcase
+    return any(fnmatchcase(rel, g) and rel.count("/") == g.count("/") for g in MODEL_GLOBS)
 _HEX = re.compile(r"[0-9a-f]{64}")
 
 
@@ -207,7 +219,7 @@ def build_plan(amap: dict[str, str], data_dir: Path | None, products: Path | Non
             hit = bool(old_shas) and any(h in old_shas for h in _HEX.findall(t))
             if not (n or hit):
                 continue
-            if rel.startswith(REPORT_ONLY) or p.suffix == ".yaml":
+            if rel.startswith(REPORT_ONLY) or p.suffix == ".yaml" or _is_model(rel):
                 if n:
                     plan.leftovers.append(f"{rel}（{n} 处）")
                 continue
