@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+## [0.7.38] - 2026-11-30
+
 - PATCH（11-30，GM2，CV4 对账 #18516／#18519 执行机 central 段仍 225–323 秒、#18517／#18518 记成 no_gold）：bench 结果 `env.central_pull` 记这次拉库冷热与复用命中（`bench_copy`／`home_copy` 有没有现成副本，`scan`、`reused`、`fetched`、`image_cache` 含 `seeded`），materialize 统计不再丢 `seeded`；bench 点的册号与金标写法不同（殿本 `--vol vol01`、金标 `01`）时按册序数值认，记 `env.vol_pick`，不再报 no_gold。bench 拉库重建 glyph.db 时 cv 派生特征缓存改放 `~/.cache/guji-bench-pull`（`GUJI_CACHE_DIR`，只给这一次 `guji db pull`；`GUJI_BENCH_PULL_CACHE` 可改），不再随 bench-cache 被低盘清理连带清掉，只留最近 2 份 cv 代码键（全唐文 4 核实测：命中 61 秒、不命中 160 秒）。
 
 ## [0.7.37] - 2026-11-30
