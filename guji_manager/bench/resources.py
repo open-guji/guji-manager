@@ -292,6 +292,20 @@ def _sparse_dataset(cache: Path, rels: list[str], ref: str | None = None) -> Pat
     return d.resolve()
 
 
+def dataset_loose(ds: Path, rels: list[str] | None = None) -> list[str]:
+    """这次要用的金标分片里不是测试集仓已提交版本的东西（没提交的改动、未跟踪的文件）；整个目录不是 git 仓也算。
+    空表＝读的是冻结版。金标要长期存进 open-guji-dataset，bench 读冻结的那份，不读本机临时文件（用户 11-29 定）。"""
+    try:
+        if _git("rev-parse", "--is-inside-work-tree", cwd=ds) != "true":
+            return [f"{ds}（不是 git 仓）"]
+    except Exception:                                     # noqa: BLE001
+        return [f"{ds}（不是 git 仓）"]
+    paths = sorted({r.strip("/") for r in (rels or []) if r and (ds / r.strip("/")).exists()}) or ["."]
+    out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", *paths], cwd=ds,
+                         capture_output=True, text=True, check=True).stdout   # 不 strip：首行开头的空格是状态位
+    return [ln[3:] for ln in out.splitlines() if ln.strip()]
+
+
 def gold_dir(spec, book: str, vols: list[str], ds: Path) -> Path | None:
     """这本书的金标目录；没有返回 None（→ no_gold）。册一级显式表按第一个给的册取。"""
     rel = spec.gold_rel(book, vols[0] if vols else None)

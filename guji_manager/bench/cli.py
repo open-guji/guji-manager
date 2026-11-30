@@ -75,6 +75,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     _tick("dataset", _t0)
     res["dataset"] = str(ds)
     env["dataset"] = R.git_head(ds)
+    loose = R.dataset_loose(ds, rels)
+    if loose:                                              # 金标不是测试集仓里冻结（已提交）的那份：能跑，不能发中心库
+        env["dataset_loose"] = loose[:20]
+        print(f"    ⚠ 金标有 {len(loose)} 处不是 open-guji-dataset 已提交版本（如 {loose[0]}）；"
+              "结果只留本机，不写中心库", file=sys.stderr)
     gold = R.gold_dir(spec, book, vols, ds)
     if gold is None:
         if not spec.nogold:
@@ -219,6 +224,11 @@ def _print(r, out: Path) -> None:
 
 def _maybe_publish(a, r, out: Path) -> None:
     if not getattr(a, "publish", False):
+        return
+    loose = (r.env or {}).get("dataset_loose")
+    if loose:
+        print(f"    不写中心库：金标不是 open-guji-dataset 里冻结的版本（{loose[0]} 等 {len(loose)} 处）；"
+              "先把金标提交合进测试集仓再跑（用户 11-29：bench 读 dataset 冻结版，不读本机临时文件）")
         return
     if r.status not in PUBLISHABLE:
         print(f"    不写中心库：{r.status} 没有结论（只发 {'／'.join(PUBLISHABLE)}；CV0 11-29）")

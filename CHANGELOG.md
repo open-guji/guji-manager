@@ -7,6 +7,7 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，用户 11-29「bench 读 dataset 里冻结的那份，不读本机临时文件」）：`guji bench` 取金标时查这次用到的分片是不是 open-guji-dataset 已提交版本（`resources.dataset_loose`：没提交的改动、未跟踪文件、`--dataset` 指的不是 git 仓都算）。不冻结时照跑、`env.dataset_loose` 记前 20 处并在 stderr 提示，`--publish` 不写中心库 bench_runs。执行机自动稀疏克隆的缓存总是冻结版，不受影响。不改产物、不改指纹。
 - PATCH（11-30，用户定「严格直接开」「具体 human 还是 ai 不重要，不要再改」）：cv 的来源三字段**严格模式缺省开**（cv `EventLog.append` 写定字类 confirm 缺 `level／by／channel` 或取值非法→`ValueError`；`GUJI_PROVENANCE_STRICT=0` 才关；`~u`／`~r` 抄件批次豁免；**只查字段在不在、取值合不合法，不拦 human／ai**）。manager 侧的写入路径（`write_events`／`fill_provenance`、`cellvotes write`、`u_migrate` 抄件、`lib_backfill`）经全套测试核对不受影响；**需要 cv 带这条改动的版本（cv dev `cdc341a1` 起，未发版）才生效**，旧 cv 仍是只告警。manager 测试里 3 处直接造裸事件的夹具补了来源三字段（`test_u_migrate`、`test_u_stamp`）。直写不带三字段的外部脚本（SJ／GM4 线 `GM4-human-1129-*`、`SJ-ai-release-1129`）会被拒，要改用 `provenance()`，应急可设 `GUJI_PROVENANCE_STRICT=0`。
 - PATCH（11-30，清理审计 C1，用户拍板）：**来源三字段口径定案——`level` 以 `by` 为准**：真人账号点按钮（**含「AI 判字、真人点按钮确认」**，`by` 记点按钮的人）＝human，`by` 是 AI 名（`feedback/levels.is_ai_by`：含 `claude`、以 `-AI` 结尾、等于 `model`）＝ai。
   ①`levels.LEVEL_BATCH_OVERRIDES` 批次覆盖表（冻结）：`SJ-settle-1127-*`（含 `-ai2`）、`SJ-circle-1127-*`、`SJ-lac-1129-*`、`SJ-pua-1129-*` 四族共 402 条改判 ai（reviewer／by／voter 全是 AI 名）；与 cv `events.LEVEL_BATCH_OVERRIDES`、中心库 `events.level` 虚拟列（guji-workspace-data `d1/migrations/2026-11-30-events-level-batch-override.sql`，**迁移要单独执行**）三处同表，`tests/test_event_levels.py` 逐条对拍。
