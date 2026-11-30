@@ -6,6 +6,12 @@
 
 ## [未发版]
 
+- PATCH（11-30，清理审计 C1，用户拍板）：**来源三字段口径定案——`level` 以 `by` 为准**：真人账号点按钮（**含「AI 判字、真人点按钮确认」**，`by` 记点按钮的人）＝human，`by` 是 AI 名（`feedback/levels.is_ai_by`：含 `claude`、以 `-AI` 结尾、等于 `model`）＝ai。
+  ①`levels.LEVEL_BATCH_OVERRIDES` 批次覆盖表（冻结）：`SJ-settle-1127-*`（含 `-ai2`）、`SJ-circle-1127-*`、`SJ-lac-1129-*`、`SJ-pua-1129-*` 四族共 402 条改判 ai（reviewer／by／voter 全是 AI 名）；与 cv `events.LEVEL_BATCH_OVERRIDES`、中心库 `events.level` 虚拟列（guji-workspace-data `d1/migrations/2026-11-30-events-level-batch-override.sql`，**迁移要单独执行**）三处同表，`tests/test_event_levels.py` 逐条对拍。
+  ②`provenance("human", by, …)` 在 `by` 是 AI 名时拒写；`write_events` 的兜底 `fill_provenance` 缺省 level 按 `by` 定（AI 名→ai，否则 human），显式 `level=human` 而 `by` 是 AI 名拒写；`web_votes.Draft.row` 不再硬编码 human：投票人里有真人（会员／匿名读者）＝human，全是 AI 名＝ai（修 `SJ-lac／pua-1129` 的 13 条误标）。
+  ③`HUMAN_MODEL_BATCHES` 冻结（注释），不再增项。④文档：基准页、中心库、book-text格子、settle_sync 注释统一成上述口径（原先 `book-text格子.md` 第 85 行与第 89 行互相矛盾）。
+  不改产物、不改指纹。库迁移执行前：落定对 human／ai 一视同仁，网站待审数不变；执行后库里 human 少 402、ai 多 402，统计真值（《史記人裁真值表》）随之变干净。
+
 ## [0.7.35] - 2026-11-30
 
 - PATCH（11-29～11-30，清理审计，用户定「manager 发 patch」；理由：网站 KV 11-27 起不再写入，被删的读法读到的是死数据，同类删除 0.7.25 已按 PATCH 发（`pending --kv`）。**注意不兼容**：`--from-kv`／`GUJI_VOTES_FROM=kv` 由可用变报错，`cellvotes reconcile` 子命令与 `--token-env` 参数被删，`land` 缺省改为自动现算候选字）：

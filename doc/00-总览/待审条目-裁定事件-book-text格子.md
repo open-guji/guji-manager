@@ -82,11 +82,11 @@
 
   | 字段 | 取值 | 说明 |
   |---|---|---|
-  | `payload.level` | `human`／`ai`／`machine` | 这个字**是谁判的**：人看图定的＝human；AI 判、人没逐格看＝ai；规则自动补的＝machine |
+  | `payload.level` | `human`／`ai`／`machine` | 这个字**是谁判的**，**以 `by` 为准**（用户 2026-11-30 定）：`by` 是真人账号＝human，**含「AI 判字、真人点按钮确认」**（`by` 记点按钮的人）；`by` 是 AI 名（`claude-…`、`*-AI`）＝ai（AI 自己写入、没人点）；规则自动补＝machine |
   | `payload.by` | 人的账号、模型名、脚本名 | 具体是谁 |
   | `payload.channel` | `console`／`web_vote`／`opinion`／`script`／`llm`／`vision` | 从哪条路进来 |
 
-  存量事件不改，`level` 虚拟列按规则推；新写的一律显式写（`write_events` 兜底补）。**哪些级别算钉、算「已落定」只在一处定义**（manager `feedback/levels.py`），中心库 `events.level` 虚拟列与 Worker 是它的镜像，`tests/test_event_levels.py` 逐条比对。**AI 判、人点按钮确认的算 `human`**（Sheldon 11-27 定）；大模型判断未经人点的（`model`）与 `machine` 不算落定。
+  存量事件不改，`level` 虚拟列按规则推；新写的一律显式写（`write_events` 兜底补）。**哪些级别算钉、算「已落定」只在一处定义**（manager `feedback/levels.py`），中心库 `events.level` 虚拟列与 Worker 是它的镜像，`tests/test_event_levels.py` 逐条比对。**AI 判、真人点按钮确认的算 `human`，`by` 记点按钮的人**（用户 11-30 定，今后一律如此）；AI 自己写入、没有真人点的算 `ai`；大模型判断未经人点的（`model`）与 `machine` 不算落定。
   `batch` 只是文件名／导入标识，**不带语义**，不能靠它判级别。
 - **住哪**：中心库 `events` 表；本机镜像 `feedback/events/<batch>.jsonl`。
   另有不算「已落定」的：看图结论（stream=`vision`）、大模型裁定（stream=`rulings`，键是前后文窗口，不是格号）、第三步旁路笔记（`feedback/notes`）。
@@ -175,7 +175,7 @@
 
 - **待审格在 book-text 里看不出来，读者会不会被误导？** 会显示首选字，可能是错的。这正是要人看的格；网站上「待审」的标记读的是待审条目，不是 book-text。
 - **网站票算不算裁定？** 票是读者意见；落成事件（`cellvotes` → `events`，`channel=web_vote`）之后才算。
-- **大模型裁定、第三步放行算不算已落定？** 看来源：`level=ai` 与 `human` 都算落定，`model`／`machine` 不算。AI 判、人点按钮确认的批次算 `human`，不改判。`rulings`／`notes` 另存。
+- **大模型裁定、第三步放行算不算已落定？** 看来源：`level=ai` 与 `human` 都算落定，`model`／`machine` 不算。AI 判、真人点按钮确认的算 `human`（`by` 记点按钮的人）；AI 自己写入的算 `ai`。`rulings`／`notes` 另存。
 - **重切后格号变了怎么办？** 只走一条路：[换包落book-text-增删格](../../wiki/反馈迭代/换包落book-text-增删格.md)。裁定按锚重绑，绑不上的回待审当复审；条目先按图块指纹认（同一块图挪了格号只改 `cell`），认不出再按格号认。
 - **`decision.json`、char v0.4、`pending_reason` 写在 char 里？** 都已废弃（11-09）。
 
