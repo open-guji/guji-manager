@@ -120,7 +120,7 @@ def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str],
 
 
 #: 这些键有变要写（网站看得见的候选字、AI 摘要）；doc 里别的键只是噪声，不单独触发写
-VISIBLE_KEYS = ("alt", "cands", "ai", "dnote", "dout", "refs")
+VISIBLE_KEYS = ("alt", "cands", "ai", "dnote", "dout", "refs", "ref_fill")   # ref_fill：补缺本预填字（GUJI-778）
 
 
 def alt_changed(old: P.ItemStore, new: P.ItemStore, cells: list[str]) -> list[str]:

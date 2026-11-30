@@ -11,6 +11,10 @@
 - `grp`：形近字组的组内全部字（cv #1921 起 Step7 `evidence.group.members`，如 己巳已、日曰目），
   `{id, m:[字…]}`，网页给组内每个字出选择按钮。旧产物没有 members 就不出这个键，网页照旧只用别的候选。
 - 卡上带了 `cands`（`review/cands_field`，候选字线 `cands/1`）就原样带出。
+- `ref_fill`：主参校本这一位缺字（〓／▣／私用码）时，第二份参校本（册配置 `references[].use: fill`）
+  按上下文补来的字（cv #2233 align_ref `ref_fill`，GUJI-778），出 `{c, src:"ref_fill", label, match, ctx}`。
+  **只作预填候选**：不算人裁、不进裁定库、不改放行与 `pending_reason`（仍 `ref_lacuna`），也**不并进 `cands/1`**
+  （免得被现算名次、collect 当成机器候选）；网站按它预填、注明来源。
 - `slim_fields(card)`：章 `proof.json` 瘦身形态，只带 `cls`／`why`／`conf`。
 """
 from __future__ import annotations
@@ -22,6 +26,7 @@ PROOF_FIELDS_SCHEMA = "guji-proof/0.2"
 LIB_TOP_N = 5
 CTX_WHY_MAX = 400   # 同 dian_trace.WHY_MAX（11-26 放宽）
 DIAN_SRC = "punct_llm"
+REF_FILL_SRC = "ref_fill"    # 补缺本预填字的来源（GUJI-778）：不是人裁，网站注明来源
 REFS_MAX = 5
 NO_DOUBT = ["none"]          # 无疑问码但仍待审时的占位
 
@@ -103,6 +108,10 @@ def pending_fields(card: dict) -> dict:
     ref = card.get("ref")
     if ref and ref.get("char"):
         out["ref"] = {"c": ref["char"], "op": ref.get("op")}
+    rf = card.get("ref_fill")
+    if rf and isinstance(rf.get("char"), str) and rf["char"]:
+        out["ref_fill"] = {"c": rf["char"], "src": REF_FILL_SRC, "label": str(rf.get("src") or ""),
+                           "match": int(rf.get("match") or 0), "ctx": int(rf.get("ctx") or 0)}
     ocr = [{"c": t[0], "src": "ocr"} for t in (card.get("ocr") or []) if t and t[0]]
     if ocr:
         out["ocr"] = ocr

@@ -205,8 +205,12 @@ def parse_class_filter(cls: str) -> str | None:
     return c
 
 
-def _align_ref_maps(st: ProductStore, book: str, pg: int) -> tuple[dict, dict]:
+def _align_ref_maps(st: ProductStore, book: str, pg: int,
+                    fill_out: dict | None = None) -> tuple[dict, dict]:
     """一页 `align_ref` 产物 → (`{id: (字, op, run)}` 现役对位，`{id: 字}` 坐标对位)。
+
+    `fill_out`（可选）：顺手把补缺本给的字（cv #2233 `ref_fill`，GUJI-778）写进去，
+    `{id: {char, src, match, ctx}}`；旧 cv 产物没有这个字段就什么也不写。
 
     卡片「整理本」一栏与上下文都读它——正是 seed_admit 做准入时用的那份对位
     （#247 起不再绕 `gold.v2_align.align_book`：那条路缺产物时要现建 34 万字的 8-gram
@@ -217,11 +221,36 @@ def _align_ref_maps(st: ProductStore, book: str, pg: int) -> tuple[dict, dict]:
     ar = st.read(book, "align_ref", page_key(pg), "align_ref")
     if ar is None:
         return {}, {}
+    if fill_out is not None:
+        fill_out.update(ref_fill_of(ar))
     main = ({c.id: (fold_radicals(c.align_char), c.align_op, c.ref_run) for c in ar.chars
              if c.align_char} if ar.anchored else {})
     coord = {c.id: fold_radicals(c.ref_char) for c in (getattr(ar, "coord", None) or [])
              if c.ref_char and c.ref_char not in ("〓", "▣")}   # 逐列本的 PUA 生僻字占位，不当整理本字显示
     return main, coord
+
+
+def ref_fill_of(ar) -> dict[str, dict]:
+    """`PageAlignRef.ref_fill`（cv #2233）→ `{格 id: {char, src, match, ctx}}`。
+
+    只在册配置 `references[]` 有 `use: fill` 时有值：主参校本这一位是缺字占位（〓／▣／□／私用码），
+    第二份参校本按上下文找到的字。**只作点校候选**：不改 `ref`、不改放行、不改待审原因（仍 `ref_lacuna`），
+    不写人裁事件、不进裁定库。设计见 cv `doc/design/多参校本补缺字.md`。"""
+    out: dict[str, dict] = {}
+    for cid, rec in (getattr(ar, "ref_fill", None) or {}).items():
+        g = (lambda k: rec.get(k)) if isinstance(rec, dict) else (lambda k: getattr(rec, k, None))
+        ch = g("char")
+        if not isinstance(ch, str) or not ch:
+            continue
+        out[cid] = {"char": ch, "src": str(g("src") or ""),
+                    "match": int(g("match") or 0), "ctx": int(g("ctx") or 0)}
+    return out
+
+
+def _ref_lacks(ref: dict | None) -> bool:
+    """整理本这一位没给字或给的是缺字占位（〓／▣／私用码，同 `reasons.ref_missing`）——这时才带补缺字。"""
+    from .reasons import ref_missing     # reasons 引 cards，这里只能晚引
+    return not ref or not ref.get("char") or ref_missing(ref["char"])
 
 
 def _stale_shape(sv: dict | None) -> str:
@@ -361,7 +390,8 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
         if a is None:
             continue
         # 坐标对位（align_ref `coord`，overview#195）：现役对位没给字的格用它补「整理本」一栏
-        golds, coord = _align_ref_maps(st, book, pg)
+        fills: dict[str, dict] = {}
+        golds, coord = _align_ref_maps(st, book, pg, fill_out=fills)
         # 钉子换算待核（cv v0.9.6 row_segment 列旗 manual_cells_remapped）：这一列的格捞回待审、挂 doubt
         _rs = _read_view(st, book, "row_segment", page_key(pg), "cells")
         remap_cols = {c.col for c in (_rs.columns if _rs else []) if PIN_REMAPPED in (c.flags or [])}
@@ -462,6 +492,9 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
                     "jys": (r.evidence or {}).get("ji_yi_si"),
                     # 整理本在这一位印的字（页对齐给的）；form = 本书惯刻的形（账本 preferred，≠整理本字时才有）
                     "ref": ref,
+                    # 补缺本给的字（cv #2233 align_ref `ref_fill`，GUJI-778）：主参校本这一位缺字时才有，
+                    # 只作预填候选，来源 ref_fill，不算人裁、不放行；整理本这一位有字（ref 非空）就不带
+                    **({"ref_fill": fills[r.id]} if r.id in fills and _ref_lacks(ref) else {}),
                     # 「义定形未定」的组内候选与三源证据（variant_form），卡片按它只列组内形
                     "form": (r.evidence or {}).get("form"),
                     # 形近字组的组内全部字（cv #1921 evidence.group.members）；旧产物没有就是 None，卡片照旧
@@ -826,7 +859,7 @@ def cut_pending(book: str, pgs: list[int], st: ProductStore) -> dict:
 # 命中与否只走响应头（`X-Cards-Cache`，路由层加），**不往响应体里加字段**——四庫、北行
 # 的审卡数据要与改前逐字节一致（#166 验收）。
 
-CARDS_CACHE_VERSION = "4"   # 2：整理本对位改读 align_ref 产物（#247）；3：卡片加 decided 标记（GUJI-525）；4：卡片加 pending_reason
+CARDS_CACHE_VERSION = "5"   # 2：整理本对位改读 align_ref 产物（#247）；3：卡片加 decided 标记（GUJI-525）；4：卡片加 pending_reason；5：卡片加 ref_fill（GUJI-778）
 _CARDS_MEM_MAX = 8
 _CARDS_DISK_KEEP = 16
 """每本书磁盘上留几份（按 mtime 留最新的），其余在写新份时顺手删。"""

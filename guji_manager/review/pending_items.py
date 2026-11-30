@@ -233,7 +233,7 @@ class ItemStore:
 # ---- 机器一轮：按新单逐格比 ----
 
 
-BACKFILL_KEYS = ("alt", "ai", "dnote", "dout", "refs")      # 人工条目缺这些键时可补（候选字、点校 AI 摘要）；ctx 不补（人工条目可能已有机器 ctx）
+BACKFILL_KEYS = ("alt", "ai", "dnote", "dout", "refs", "ref_fill")      # 人工条目缺这些键时可补（候选字、点校 AI 摘要、补缺本预填字）；ctx 不补（人工条目可能已有机器 ctx）
 
 
 def _backfill(old_doc: dict, c: dict, new_doc: dict) -> dict:

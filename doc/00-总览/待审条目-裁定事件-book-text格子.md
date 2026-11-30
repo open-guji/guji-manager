@@ -65,9 +65,10 @@
   - `state`：`open`／`withdrawn`／`resolved`／`closed`
   - `reason`：待审原因码（真源 `review/pending_reasons.yaml`），**单独一列**，不与变更说明混用
   - `origin`：谁开的——`pipeline`／`script:<名>`／`human:<谁>`。**不带批号、不带 rev**
-  - 候选：`stale`、`ref`／`refc`、`lib_top`、`alt`、`ctx`、`grp`、`dout`；`recheck`／`note`／`prior`；`img`／`ex`；`dian`／`sent`（只提示）
+  - 候选：`stale`、`ref`／`refc`、`ref_fill`（补缺本预填字，见下）、`lib_top`、`alt`、`ctx`、`grp`、`dout`；`recheck`／`note`／`prior`；`img`／`ex`；`dian`／`sent`（只提示）
   - 条目自己的 `ver`（每改一次 +1）和 `log[]`
   - **首选字** `first_choice` 由候选现算：`stale` → 参校本 → `lib_top[0]` → `alt[0]` → `ctx`
+  - `ref_fill`（GUJI-778，cv #2233）：主参校本这一位缺字（〓／▣／私用码，原因 `ref_lacuna`）、册配置 `references[]` 有 `use: fill` 时，第二份参校本按上下文补来的字，`{c, src:"ref_fill", label, match, ctx}`。只给网站预填、注明来源；**不算人裁**、不进裁定库、不改放行与原因，不并进 `cands/1`，也**不进 `first_choice`**（book-text 不因它改字）。
 - **待审单＝视图**：某章当前 `state=open` 的条目，**减去**同 `(书, 册, u)` 已有「算落定」裁定的格（读时现算）；复审格例外，有裁定也照样显示，直到出现**比复审开出更晚**的裁定。人审率、原因统计都按这个视图算。
 - **住哪**：中心库 `pending_items`（只追加，当前状态＝每条最后一行）；本机镜像 `feedback/lists/pending/<书>/<章>.items.jsonl`。网站读条目，不再依赖整章导出的一张单。
 - **谁写、多快**：机器每轮按条目逐格对（没变的不动、人工撤下的不放回）；人随时 `guji feedback pending withdraw/restore/note/add` 改单格；条目因已有裁定而不再要看时标 `resolved`（记触发它的 `event` id）。**改条目不动 book-text。**

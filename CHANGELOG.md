@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，GUJI-778）：待审单预填补缺本字——审阅卡读 cv #2233 align_ref 新字段 `ref_fill`（册配置 `references[].use: fill` 才有），主参校本这一位缺字时卡上挂 `ref_fill`，待审单格出 `ref_fill: {c, src:"ref_fill", label, match, ctx}`。只作预填候选：不写人裁事件、不进裁定库、不改放行与 `pending_reason`（仍 `ref_lacuna`），不并进 `cands/1`、不进 `first_choice`。旧 cv 产物没有这个字段时卡片与单子逐字节不变（卡片缓存版本 4→5）。
+
 - MINOR（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。
 
 - PATCH（11-30，GM4）：`scripts/collect_all.py`（定时收单脚本，不需 AI，部署见 `doc/collect-all-部署.md`）：发站时册号照收单台账原样（中心库现行写法：脉经、朱楓林集、北行 1，史記 01–42），不再硬拼三位（服务器上脉经发站 only=99k3i35yww/001 一章没匹配）；每轮 `--fresh`、`db pull` 被挡时强拉、没出新台账时不读旧台账也不发站。
