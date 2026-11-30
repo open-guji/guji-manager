@@ -67,14 +67,16 @@ def fetch_books(cur, ws_glob: str) -> tuple[str, list[tuple[str, list[str]]]] | 
     if ws is None:
         return None
     cur.execute("SELECT book, doc FROM books WHERE ws = ?", [ws])
-    out = []
-    for name, doc in cur.fetchall():
-        try:
-            al = (json.loads(doc) if isinstance(doc, str) else (doc or {})).get("aliases") or []
-        except (ValueError, AttributeError):
-            al = []
-        out.append((str(name), [str(a) for a in al] if isinstance(al, list) else [str(al)]))
-    return ws, out
+    return ws, [(str(name), aliases_of(doc)) for name, doc in cur.fetchall()]
+
+
+def aliases_of(doc) -> list[str]:
+    """books 表 doc（册 yaml 的 JSON）里的 aliases（旧册名）。"""
+    try:
+        al = (json.loads(doc) if isinstance(doc, str) else (doc or {})).get("aliases") or []
+    except (ValueError, AttributeError):
+        return []
+    return [str(a) for a in al] if isinstance(al, list) else [str(al)]
 
 
 def check(raw: dict, *, default_glob: str, connect=None) -> str | None:

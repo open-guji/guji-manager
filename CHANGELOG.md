@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，ZM 报）：`progress-sync` 看板册号→cv 册名改查中心库 `books` 表（现名、yaml `aliases`、按数值认，与交单核册名同口径），不再写死殿本 `vol{N}`——殿本 99 册改名 01–99 后包口径重算找 `vol86` 失败；新增 `--vol`（按数值认、可重复、须配 `--book`），只补这几册，给了就不收整书的迭代轮次。
+
 - MINOR（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。
 
 - PATCH（11-30，GM4）：`scripts/collect_all.py`（定时收单脚本，不需 AI，部署见 `doc/collect-all-部署.md`）：发站时册号照收单台账原样（中心库现行写法：脉经、朱楓林集、北行 1，史記 01–42），不再硬拼三位（服务器上脉经发站 only=99k3i35yww/001 一章没匹配）；每轮 `--fresh`、`db pull` 被挡时强拉、没出新台账时不读旧台账也不发站。
