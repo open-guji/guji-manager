@@ -96,22 +96,33 @@ def _tok(cell: dict) -> set[str]:
     return out
 
 
-def _c(v) -> str | None:
-    """ref／ctx 可能是 {"c":…} 也可能是字符串。"""
-    return v.get("c") if isinstance(v, dict) else v
+def _c(v, key: str = "c") -> str | None:
+    """ref／ctx 可能是 {"c":…} 也可能是字符串；网站 /api/pending 里还见过套两层的字典（11-30），一律剥到字符串，剥不出记 None。"""
+    for _ in range(4):
+        if not isinstance(v, dict):
+            break
+        v = v.get(key)
+    if v is None or isinstance(v, (dict, list)):
+        return None
+    return v if isinstance(v, str) else str(v)
 
 
 def _ref(cell: dict):
     r = _c(cell.get("ref"))
-    return r if r is not None else cell.get("refc")
+    return r if r is not None else _c(cell.get("refc"))
+
+
+def _grp_id(g) -> str | None:
+    """`grp` 老单是字组 id 字符串，cv #1921 起卡上是 {"id":…, "m":[组员]}（网站 /api/pending 原样透出）。"""
+    return _c(g, "id") or None
 
 
 def group_of_cell(cell: dict, group_of=None) -> str:
     """字组 id：发布时补的 `grp` 优先；没有就按整理本字／文意字／库首选查登记表。"""
-    if cell.get("grp"):
-        return cell["grp"]
+    if g := _grp_id(cell.get("grp")):
+        return g
     if group_of:
-        tops = [x.get("c") for x in cell.get("lib_top") or []][:1]
+        tops = [_c(x) for x in cell.get("lib_top") or []][:1]
         for ch in (_ref(cell), _c(cell.get("ctx")), *tops):
             if ch and (g := group_of(ch)):
                 return g
