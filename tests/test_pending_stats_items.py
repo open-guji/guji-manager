@@ -67,3 +67,25 @@ def test_load_dir_one_digit_vol(tmp_path):
     lists, _, _ = load_dir(tmp_path, {1})
     assert list(lists) == ["001"]
     assert _vol_of_name("vol01.pending.json") == "001" and _vol_of_name("x.pending.json") is None
+
+
+def test_main_dict_grp_and_ref(tmp_path):
+    """网站 /api/pending 的 grp 是 {"id","m"}、ref 可能套两层字典（11-30 朱楓林集 0.7.37 TypeError unhashable dict）。"""
+    d = tmp_path / "in"
+    d.mkdir()
+    cells = [
+        {"cell": "107:5:5", "pending_reason": "group_weak", "pending_reason_cause": "C",
+         "grp": {"id": "ry", "m": ["戊", "戌"]}, "ref": {"c": "戊"}},
+        {"cell": "107:5:6", "pending_reason": "occluded_with_ref", "pending_reason_cause": "D",
+         "ref": {"c": {"c": "曰"}}, "occ": {}},
+        {"cell": "107:5:7", "pending_reason": "hard_pair", "pending_reason_cause": "I",
+         "refc": {"c": "之"}, "lib_top": [{"c": {"c": "乏"}}]},
+    ]
+    (d / "1.pending.json").write_text(json.dumps({"cells": cells}, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+    assert pending_stats.main(["--from-dir", str(d), "--out", str(out)]) == 0
+    tsv = (out / "cells.tsv").read_text(encoding="utf-8").splitlines()
+    rows = {ln.split("\t")[1]: dict(zip(tsv[0].split("\t"), ln.split("\t"))) for ln in tsv[1:]}
+    assert rows["107:5:5"]["key"] == "ry"
+    assert rows["107:5:6"]["ref"] == "曰"
+    assert rows["107:5:7"]["ref"] == "之" and rows["107:5:7"]["top"] == "乏"
