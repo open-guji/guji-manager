@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM4）：中心库同步认 feedback/wenyi/*.jsonl（文意判字证据缓存，CV3；cv #2319 第八节），进 events 表；lint／levels／GATE_EXEMPT 登记由 GM3 另提。
+
 ## [0.7.45] - 2026-11-30
 
 - 从 dev 2076a8c 切（v0.7.44 之后只有 #1430）。
