@@ -93,7 +93,7 @@ def test_runner_bench_writes_result(tmp_path):
                         "params": {"x": 1}, "publish": True, "baseline": True, "note": "基线"}, _write("regressed"))
     j.run_bench()
     args, kw = j.calls[0]
-    assert args[:5] == ("bench", "run", "cut-2d", "--book", "988g3f0wsu")
+    assert args[:5] == ("bench", "run", "cut-2d", "--book", "988g3f0wsu") and "--drop-work" in args
     assert args[args.index("--vol") + 1] == "01" and args[args.index("--arg") + 1] == "set=small"
     assert "--publish" in args and "--baseline" in args and args[args.index("--note") + 1] == "基线"
     assert kw["ok"] == (0, 1) and kw["write"] is True                 # regressed 退出码 1 也要收结果
