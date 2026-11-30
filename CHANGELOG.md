@@ -6,6 +6,17 @@
 
 ## [未发版]
 
+## [0.7.36] - 2026-11-30
+
+- PATCH（11-30，GM2，CV0／CV4 报执行机 bench 冷拉中心库是 decide-groups 冷机耗时大头）：`guji db pull` 新认环境变量 `GUJI_PULL_REUSE_HOME`（另一个数据根）：该根下同一工作区副本里整文件 sha 与库里一致的文本直接用，图核 sha 后硬链进按 sha 的图缓存（只读原副本），不再向库与 R2 全量要；bench 拉自己的 `bench-cache/datahome` 时自动给本机 `~/.guji-data`，有现成副本时不下也不存快照（`GUJI_DATA_SNAPSHOT=0`）。全唐文实测：8.2 万张图 0 张再下、文本 1565/1613 复用，冷拉 245 秒→79 秒。同 PR 修三处：bench 金标册号按册 yaml `aliases` 认（殿本 vol0N→01，guard 殿本全 skipped）；`WS_REPOS` 登记脉经书仓 `guji-workspace/mai-jing`；`pending-stats --from-dir`／`--legacy-files` 按文件名数字取册号（朱楓林集 `1.pending.json` 报 ValueError）。
+- 热修，从 v0.7.35 切，另带 dev 上来源三字段两条（bbc9c8f、63a7bf3：cv dev 严格模式缺省开后 manager 的 CI 依赖它们）；dev 上其余不带。
+- PATCH（11-30，用户定「严格直接开」「具体 human 还是 ai 不重要，不要再改」）：cv 的来源三字段**严格模式缺省开**（cv `EventLog.append` 写定字类 confirm 缺 `level／by／channel` 或取值非法→`ValueError`；`GUJI_PROVENANCE_STRICT=0` 才关；`~u`／`~r` 抄件批次豁免；**只查字段在不在、取值合不合法，不拦 human／ai**）。manager 侧的写入路径（`write_events`／`fill_provenance`、`cellvotes write`、`u_migrate` 抄件、`lib_backfill`）经全套测试核对不受影响；**需要 cv 带这条改动的版本（cv dev `cdc341a1` 起，未发版）才生效**，旧 cv 仍是只告警。manager 测试里 3 处直接造裸事件的夹具补了来源三字段（`test_u_migrate`、`test_u_stamp`）。直写不带三字段的外部脚本（SJ／GM4 线 `GM4-human-1129-*`、`SJ-ai-release-1129`）会被拒，要改用 `provenance()`，应急可设 `GUJI_PROVENANCE_STRICT=0`。
+- PATCH（11-30，清理审计 C1，用户拍板）：**来源三字段口径定案——`level` 以 `by` 为准**：真人账号点按钮（**含「AI 判字、真人点按钮确认」**，`by` 记点按钮的人）＝human，`by` 是 AI 名（`feedback/levels.is_ai_by`：含 `claude`、以 `-AI` 结尾、等于 `model`）＝ai。
+  ①`levels.LEVEL_BATCH_OVERRIDES` 批次覆盖表（冻结）：`SJ-settle-1127-*`（含 `-ai2`）、`SJ-circle-1127-*`、`SJ-lac-1129-*`、`SJ-pua-1129-*` 四族共 402 条改判 ai（reviewer／by／voter 全是 AI 名）；与 cv `events.LEVEL_BATCH_OVERRIDES`、中心库 `events.level` 虚拟列（guji-workspace-data `d1/migrations/2026-11-30-events-level-batch-override.sql`，**迁移要单独执行**）三处同表，`tests/test_event_levels.py` 逐条对拍。
+  ②`provenance("human", by, …)` 在 `by` 是 AI 名时拒写；`write_events` 的兜底 `fill_provenance` 缺省 level 按 `by` 定（AI 名→ai，否则 human），显式 `level=human` 而 `by` 是 AI 名拒写；`web_votes.Draft.row` 不再硬编码 human：投票人里有真人（会员／匿名读者）＝human，全是 AI 名＝ai（修 `SJ-lac／pua-1129` 的 13 条误标）。
+  ③`HUMAN_MODEL_BATCHES` 冻结（注释），不再增项。④文档：基准页、中心库、book-text格子、settle_sync 注释统一成上述口径（原先 `book-text格子.md` 第 85 行与第 89 行互相矛盾）。
+  不改产物、不改指纹。库迁移执行前：落定对 human／ai 一视同仁，网站待审数不变；执行后库里 human 少 402、ai 多 402，统计真值（《史記人裁真值表》）随之变干净。
+
 ## [0.7.35] - 2026-11-30
 
 - PATCH（11-29～11-30，清理审计，用户定「manager 发 patch」；理由：网站 KV 11-27 起不再写入，被删的读法读到的是死数据，同类删除 0.7.25 已按 PATCH 发（`pending --kv`）。**注意不兼容**：`--from-kv`／`GUJI_VOTES_FROM=kv` 由可用变报错，`cellvotes reconcile` 子命令与 `--token-env` 参数被删，`land` 缺省改为自动现算候选字）：

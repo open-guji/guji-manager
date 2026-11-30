@@ -166,8 +166,8 @@ def load_db(ws: str, text: str, vols: set[int] | None, legacy_files: bool = Fals
             cur.execute("select src_path, doc, raw from files where ws=%s and src_path like %s", (ws, f"feedback/lists/proofing/{text}/%.pending.json"))
             for p, d, raw in cur.fetchall():
                 d = d if d is not None else raw   # 11-26：新写入的文件只有 raw，doc 为空
-                n = Path(p).name[:3]
-                if vols is None or int(n) in vols:
+                n = _vol_of_name(Path(p).name)
+                if n is not None and (vols is None or int(n) in vols):
                     lists[n] = d if isinstance(d, dict) else json.loads(d)
         cur.execute("select vol, cells_total from progress.volume where book_id=%s", (text,))
         total = {v: int(t) for v, t in cur.fetchall() if t}
@@ -180,11 +180,18 @@ def load_db(ws: str, text: str, vols: set[int] | None, legacy_files: bool = Fals
     return lists, total, cp
 
 
+def _vol_of_name(name: str) -> str | None:
+    """``<册号>.pending.json`` → 3 位册号键（同 ``load_items``）。册号位数各书不同（朱楓林集 ``1``、殿本 ``01``、全唐文 ``001``），
+    不能取前 3 个字符（11-30：``1.pending.json`` 报 ValueError）。"""
+    m = re.findall(r"\d+", name[:-len(".pending.json")] if name.endswith(".pending.json") else name)
+    return f"{int(m[-1]):03d}" if m else None
+
+
 def load_dir(path: Path, vols: set[int] | None):
     lists = {}
     for f in sorted(path.glob("*.pending.json")):
-        n = f.name[:3]
-        if vols is None or int(n) in vols:
+        n = _vol_of_name(f.name)
+        if n is not None and (vols is None or int(n) in vols):
             lists[n] = json.loads(f.read_text(encoding="utf-8"))
     return lists, {}, {}
 
