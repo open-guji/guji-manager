@@ -7,6 +7,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，CV4/A20 要）：执行方 ML 能力探针——领单前自检（`_ml_env_gate`）通过后把 `ml:torch<版本>,tf<版本>,enc:<L2 权重 revision 前 8 位>` 追加进 `worker.runner`，`guji job workers --all` 一眼看各机有无 torch／transformers／SIKU-BERT；低盘清 `~/.cache/huggingface`／`torch` 时作废 30 分钟免查，下次领单前重查重拉（原来这期间领的单 ctx_l2 会悄悄全部 `abstain:no_encoder`）。
+
 - MINOR（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。
 
 ## [0.7.40] - 2026-11-30
