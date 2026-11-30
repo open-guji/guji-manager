@@ -43,6 +43,7 @@ from .products_io import decide_dir
 from .products_io import decide_pages, layer
 
 import argparse
+import shutil
 import datetime as dt
 import json
 import os
@@ -472,6 +473,34 @@ def _run(cmd: list, env: dict, tries: int = 1) -> int:
     return rc
 
 
+def _pull(ws: str, env: dict, tries: int = 3) -> int:
+    """``guji db pull``。被本机未推的改动挡住、而且**只有 ``output/glyph_store/`` 下的文件**不一致时（字形库以中心库为准；
+    缺省不推字形库，本机这些改动是 sync 消费 glyph 事件的副产物，11-30 殿本服务器 v2.jsonl／vol01.jsonl 被挡），
+    先把这些文件备份到数据目录旁的 ``glyph-bak-<时间>/`` 再 ``--force`` 重拉；别的文件也不一致就不动，原样失败。"""
+    rc = _run([*GUJI, "db", "pull", "-w", ws], env, tries)
+    if rc == 0:
+        return 0
+    try:
+        from pathlib import Path as _P
+        from .datastore.workcopy import data_dir, local_changes
+        from .datastore.scope import GS
+        changed = list(local_changes(_P(ws)))
+        if not changed or any(not str(c).replace("\\", "/").startswith(GS) for c in changed):
+            return rc
+        data = data_dir(_P(ws))
+        bak = data.parent / f"glyph-bak-{data.name}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+        for c in changed:
+            src = data / str(c)
+            if src.is_file():
+                (bak / str(c)).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, bak / str(c))
+        print(f"  ⚠ db pull 被本机 glyph_store 改动挡住（{len(changed)} 个文件，只有字形库）：已备份到 {bak}，--force 重拉", flush=True)
+        return _run([*GUJI, "db", "pull", "-w", ws, "--force"], env, 1)
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⚠ glyph_store 自动处理没成（{type(e).__name__}: {str(e)[:150]}），按原失败返回", flush=True)
+        return rc
+
+
 def _why(msg: str) -> str:
     """失败原因带上命令输出里最后几行要紧的（报错行、带格号的行），没有就最后 3 行。"""
     keys = ("Error", "错误", "失败", "Exception", "BadRequest", "rev", "格", ":")
@@ -655,7 +684,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     pre_state = out / "state.json"
     if not a.no_pull and not (not a.fresh and "pull" in _load_state(pre_state).get("done", {})
                                and "sync" not in _load_state(pre_state)["done"]):
-        if _run([*GUJI, "db", "pull", "-w", ws], env, tries=3):
+        if _pull(ws, env, 3):
             return {"status": "blocked", "why": _why("guji db pull 失败")}
     R = Run(out / "state.json", a.fresh or a.dry_run, a.dry_run)
     if R.done("verify") or (R.done("sync") and R.st.get("no_publish")):
@@ -1257,7 +1286,7 @@ def cmd_collect(a) -> int:
     os.environ["GUJI_WORKSPACE"] = str(ws)
     if a.books == "auto":
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-        if not a.no_pull and _run([*GUJI, "db", "pull", "-w", ws], env, tries=3):
+        if not a.no_pull and _pull(ws, env, 3):
             raise SystemExit("guji db pull 失败")
         a.no_pull = True                       # 各册不再各拉一次
         books = auto_books(ws, a.text_id)
@@ -1266,7 +1295,7 @@ def cmd_collect(a) -> int:
         if len(books) > 1 and not a.no_pull and not getattr(a, "child", False):
             # 多册只拉一次库（GM4 11-23：原先每册各拉一次，8 册拉 8 次）
             env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-            if _run([*GUJI, "db", "pull", "-w", ws], env, tries=2):
+            if _pull(ws, env, 2):
                 # 上一趟被打断、本地有没推的改动：拉不了，交各册自己判（续跑的册跳过拉库），不在这里整趟停下
                 print("⚠ 整趟拉库没成，各册按各自进度处理（续跑的册不用再拉；不然先 guji db sync）")
             else:
@@ -1331,7 +1360,7 @@ def run_parallel(a, ws: Path, books: list[str], run_log: Path) -> dict:
     from .swap.booktext import DEV_REFSPEC, _git
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     env.setdefault("GUJI_ACTOR", "collect")
-    if not a.no_pull and _run([*GUJI, "db", "pull", "-w", ws], env, tries=3):
+    if not a.no_pull and _pull(ws, env, 3):
         raise SystemExit(_why("guji db pull 失败"))
     src = Path(a.book_text).resolve()
     _git(src, "fetch", "-q", "origin", DEV_REFSPEC)
