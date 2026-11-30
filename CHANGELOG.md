@@ -6,7 +6,10 @@
 
 ## [未发版]
 
+## [0.7.37] - 2026-11-30
+
 - PATCH（11-30，GM2，CV0 定：guard 串行慢、执行机小盘被 bench-cache 写满）：`guji bench guard --job` 把护栏清单每个 bench×书 拆成一张任务库 kind=bench 单并行跑，清单落 `bench-results/guard-jobs/`，`guard --collect <清单> [--wait]` 按本机 guard 同一口径收结果判过不过（没结果、有金标没跑成都算不过）；同配置复用原单。bench-cache 淘汰：盘小于 30G 时盘剩余门槛按盘的 35%、另设自身占用上限 `GUJI_BENCH_CACHE_MAX_GB`（缺省盘的 35%，硬链不计）、别的书的 `work/` 与 `corpus-pins` 一起淘汰、正在跑的书（`locks/<书>.use` 共享锁）不动；`bench run --drop-work`（任务库单与 guard 缺省带）有结论的这次中间文件跑完就删。书仓目录、`~/.guji-data` 不动。
+- 同版另带 dev 上：#1373（金标不是 open-guji-dataset 已提交版本时 bench 结果不写中心库）、#1377（rename_volume 模型文件只报不改）、#1371／#1372（文档与帮助文字统一小步号）。
 
 ## [0.7.36] - 2026-11-30
 
