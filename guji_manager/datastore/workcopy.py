@@ -42,10 +42,10 @@ BORROW_STATE = ".borrowed-state.json"
 #: 共享层的只读工作区（共享方案 3.2 节）：普通 push／sync 一律拒绝，只有升级脚本能写；
 #: ``glyphlib-*`` 每版一个工作区，只能写新开的版本（sheldon 10-19：升级时脚本可写）
 SHARED_PREFIX = "glyphlib-"
-SHARED_NAMES = frozenset({"corpus-base", "pua-wyg"})
+SHARED_NAMES = frozenset({"corpus-base", "pua-wyg", "pua-wenyuange"})
 #: 单个工作区里按版本目录出的共享层（``corpus-base`` 的 ``b<M>``、``pua-wyg`` 的 ``v<N>``）：升级脚本只能加新版本，
 #: 已有版本目录里的文件一概不许改、不许删（出新版不覆盖）。键＝工作区名，值＝版本目录所在前缀
-VERSIONED_SHARED = {"pua-wyg": "config/pua-wyg/"}
+VERSIONED_SHARED = {"pua-wyg": "config/pua-wyg/", "pua-wenyuange": "config/pua-wenyuange/"}
 #: 配置组（cv 组层，CV0 2026-11-28）：每组一个工作区 ``group-<组>``，版本文件 ``config/group/v<N>.yaml`` 只增不改
 GROUP_PREFIX = "group-"
 GROUP_DIR = "config/group/"
@@ -934,25 +934,33 @@ def refresh_corpus_base(src, ws_dir: Path, *, cache=None, bucket: str = "main", 
 
 
 def refresh_pua_table(src, ws_dir: Path, *, cache=None, bucket: str = "main", always: bool = False) -> int | None:
-    """有书（册 yaml／``book_defaults.yaml``）钉了 ``pua_table_pin``（或 ``always``）时，把共享层 ``pua-wyg`` 拉成只读副本。
-    返回 rev；用不到返回 None。库里还没有共享层时报错（钉了版本却拉不到，不能悄悄读空表）。"""
-    from ..ops.pua_table import PUA_DIR, PUA_WS, pins_in
+    """有书（册 yaml／``book_defaults.yaml``）钉了 ``pua_table_pin``（或 ``always``）时，把钉到的版本所在共享层
+    （v1 ``pua-wyg``，v2 起 ``pua-wenyuange``，``pua_table.pua_ws``）拉成只读副本。返回 rev（拉了几个取最大）；
+    用不到返回 None。钉了却拉不到报错（不能悄悄读空表）；``always`` 时 ``pua-wenyuange`` 库里还没有不算错。"""
+    from ..ops.pua_table import ALL_WS, PUA_WS, pins_in, pua_ws
     from .materialize import MaterializeError
     m = central_marker(Path(ws_dir)) or {}
-    if not m or m.get("ws") == PUA_WS:
+    if not m or m.get("ws") in ALL_WS:
         return None
-    if not always:
-        try:
-            if not pins_in(data_dir(Path(ws_dir))):
-                return None
-        except SystemExit:
-            return None
     try:
-        rev, _ = readonly_copy(src, PUA_WS, str(m.get("branch") or "main"), (PUA_DIR + "/",),
-                               cache=cache, bucket=bucket)
-    except MaterializeError as e:
-        raise SystemExit(f"中心库里还没有 PUA 码表共享层（{PUA_WS}）：先 guji pua-table publish（{e}）") from e
-    return rev
+        pins = pins_in(data_dir(Path(ws_dir)))
+    except SystemExit:
+        pins = set()
+    if not pins and not always:
+        return None
+    need = {pua_ws(n) for n in pins} | ({PUA_WS} if always else set())
+    optional = set(ALL_WS) - {pua_ws(n) for n in pins} - {PUA_WS} if always else set()
+    branch = str(m.get("branch") or "main")
+    revs = []
+    for ws in [w for w in ALL_WS if w in need | optional]:
+        try:
+            rev, _ = readonly_copy(src, ws, branch, (f"config/{ws}/",), cache=cache, bucket=bucket)
+        except MaterializeError as e:
+            if ws in optional:
+                continue
+            raise SystemExit(f"中心库里还没有 PUA 码表共享层（{ws}）：先 guji pua-table publish（{e}）") from e
+        revs.append(rev)
+    return max(revs) if revs else None
 
 
 def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> dict[str, int]:
