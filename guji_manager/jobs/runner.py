@@ -72,6 +72,12 @@ class StageError(Exception):
         self.outcome, self.code, self.env = outcome, code, env
 
 
+#: cv pipeline 某步这批页全失败（或 --strict-pages 下有页失败）的退出码（cv #2322 `cli_v2.EXIT_STEP_FAILED`）
+EXIT_STEP_FAILED = 4
+#: cv 逐步失败行「✗ row_segment：188/188 页失败（p1、p2…）；首条错误：…」（汇总行「✗ 有步骤整步失败…」不算）
+_STEP_ALL_FAILED = re.compile(r"^✗ (?!有步骤)\S+：\d+/\d+ 页失败")
+
+
 def _why(lines: list[str]) -> str:
     """失败输出里最能说明原因的一行：最后一条异常／✗ 行，没有就最后一行非空的。全文在日志里。"""
     keep = [ln.strip() for ln in lines if ln.strip()]
@@ -228,6 +234,7 @@ class Job:
                 self.progress = redact(line.strip())[:300]
         code = self.proc.wait()
         self.proc = None
+        self.last_code = code
         if self.cancel.is_set():
             raise Cancelled()
         out = "".join(buf)
@@ -523,7 +530,9 @@ class Job:
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
         if ov:
             args += ["--override", json.dumps(ov, ensure_ascii=False)]
-        out = self.guji(*args)
+        # cv #2322 起某步这批页全失败退 4（逐步列「✗ 步：N/N 页失败（…）；首条错误」）：照收输出、记各步第一条失败页，
+        # 再按退出码判失败，原因写失败的那几步，不只剩汇总行
+        out = self.guji(*args, ok=(0, EXIT_STEP_FAILED))
         lines = [ln for ln in out.strip().splitlines() if not re.match(r"^\s*\S+ p\d+: 完成", ln)]
         tail = "\n".join(lines[-20:])
         self.db(S.add_result, self.id, self.aid, "output", "pipeline", data={"tail": redact(tail)[-4000:]})
@@ -535,6 +544,10 @@ class Job:
                     data={"lines": [redact(x) for x in first]})
             self.log.write("[run] 各步第一条失败页：\n  " + "\n  ".join(first) + "\n")
             self.log.flush()
+        if getattr(self, "last_code", 0) == EXIT_STEP_FAILED:
+            bad = [redact(ln.strip())[:300] for ln in out.splitlines() if _STEP_ALL_FAILED.match(ln.strip())]
+            raise StageError("failed", "pipeline 有步骤这批页全失败（退出码 4）：" + ("；".join(bad[:4]) or _why(out.splitlines())),
+                             EXIT_STEP_FAILED)
         m = re.search(r"⚠ (\d+) 页失败[^\n]*", out)
         if m:
             head = f"；最先：{redact(first[0])[:300]}" if first else ""
