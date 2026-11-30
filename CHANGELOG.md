@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，#18598 bench bottom-border 被拦）：bench 自动稀疏取测试集仓时，金标登记成单个文件（如 `border-detection/bottom-offset/frozen_current.jsonl`）改取它所在目录（`_sparse_dirs`），cone 模式 `sparse-checkout set` 不再报 not a directory、整单缺资源。
 - PATCH（11-30，GM4，CV4 查实脉经 u969）：`guji collect` 落字前核「绑到本格的人裁事件 u ≟ book-text 本格 u」（`u_conflicts`）：网站旧票的 key/u 是新 char 的、框是旧切分的，按框绑进别格时 u 对不上，这格不落、列进报告、仍待审。
 ## [0.7.41] - 测试中
 

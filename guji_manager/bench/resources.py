@@ -352,9 +352,27 @@ def dataset_root(opt: str | None = None, *, cache: Path | None = None, rels: lis
     return _sparse_dataset(cache, rels or [], ref)
 
 
+# 金标登记成单个文件（显式表 `{书: 分片/xx.jsonl}`，如 bottom-border 的 frozen_current.jsonl）时，稀疏检出只认目录
+# （cone 模式 `sparse-checkout set` 给文件报 not a directory）→ 取它所在目录。
+_GOLD_FILE_EXT = {".jsonl", ".json", ".tsv", ".csv", ".yaml", ".yml", ".txt", ".parquet"}
+
+
+def _sparse_dirs(rels: list[str]) -> list[str]:
+    out = set()
+    for r in rels:
+        r = (r or "").strip("/")
+        if not r:
+            continue
+        if Path(r).suffix.lower() in _GOLD_FILE_EXT:
+            r = Path(r).parent.as_posix()
+        if r and r != ".":
+            out.add(r)
+    return sorted(out | {"guards"})
+
+
 def _sparse_dataset(cache: Path, rels: list[str], ref: str | None = None) -> Path:
     d = cache / "dataset"
-    want = sorted({r.strip("/") for r in rels if r} | {"guards"})
+    want = _sparse_dirs(rels)
     with lock(cache, "_dataset"):
         try:
             if not (d / ".git").exists():
