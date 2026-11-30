@@ -13,6 +13,8 @@
 - 热修线：从 v0.7.39 切，只带下列 PATCH（#1399 应 GM2 另一线请求一并带；dev 上 #1390 `guji start new` 是 MINOR，不进本版）。
 
 - PATCH（11-30，GM2，CV0 要；史記钉语料 12＋cv 0.10.3、#2241 A/B 在 char_decide 撞 CorpusDrift）：新增 `ops/corpus_repo_drift.py`——册钉了 `corpus: N` 时，取该总号清单里 `root: repo` 的条目（cv 仓内的异体表、never_group、字组规则、字表……），按 sha256 跟**所钉 cv** 的同名文件比（本机装的就是那版读工作树；不是则读本机 cv 仓 `v<版本>` 标签；都取不到退回比装着的并写明）。对不上（改了／缺了）就提示「钉的语料号早于该 cv 的仓内语料文件，读语料的步开跑会撞 CorpusDrift，请本书重出语料号」，列出文件名；cv 新增未登记的顺带报个数。`guji job precheck` 进 ⚠ 提示（同一批差异多册合一行，`--cv` 给了按它比，不改退出码）；`guji status` 多一个报告项 `corpus_repo_drift`（只提示不拦）。
+- PATCH（11-30，GM4，Deploy 报）：`scripts/collect_all.py` 工作区 id 不再假设等于书 ID：新 `ws_index()` 从中心库 workspaces（工作区 id 本身／目录名前缀／yaml text_id）认书 ID，殿本 `siku-zongmu`、北行 `beixing-guben` 这类短 id 也能收；collect、book-text 路径仍用书 ID。
+- PATCH（11-30，GM4）：`guji collect`：本轮票落在某格、而 `human_chars` 给出的人裁字与票不同（别格人裁按格框绑到本格，脉经 11:12:2 每轮被写回「第」）时按本轮票，并写进报告。
 
 - PATCH（11-30，GM2，ZM 报）：`progress-sync` 看板册号→cv 册名改查中心库 `books` 表（现名、yaml `aliases`、按数值认，与交单核册名同口径），不再写死殿本 `vol{N}`——殿本 99 册改名 01–99 后包口径重算找 `vol86` 失败；新增 `--vol`（按数值认、可重复、须配 `--book`），只补这几册，给了就不收整书的迭代轮次。
 
