@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -262,6 +263,15 @@ def lock(cache: Path, book: str, timeout: float = 3600):
 
 
 # ------------------------------------------------------------------ 册号
+def same_vol(a, b) -> bool:
+    """宽认同一册：字面相同，或去掉前缀后末段数字相同（`vol01`／`01`／`1`／`001` 同册）。只用在 bench 点册与金标对号。"""
+    a, b = str(a), str(b)
+    if a == b:
+        return True
+    ma, mb = re.findall(r"\d+", a), re.findall(r"\d+", b)
+    return bool(ma and mb and re.fullmatch(r"(vol)?\d+", a) and re.fullmatch(r"(vol)?\d+", b) and int(ma[-1]) == int(mb[-1]))
+
+
 def canon_vols(data: Path, plan: dict) -> tuple[dict, dict]:
     """金标 plan 的册号换成中心库册配置（`books/<册>.yaml`）的写法：同一册按数值认（口径同 cv `core.volume_id.same_volume`，
     1、01、001 同册；如脉经金标 `01`、中心库 11-27 起 `1`）。金标不改，bench 自己按 `ctx.vols` 造视图。
@@ -529,7 +539,7 @@ LIGHT_EXCLUDE = ("feedback/events/", "feedback/uid/", "feedback/consumed/", "fee
                  "feedback/lists/", "review/", "output/")
 
 
-def central(ws: Path, dh: Path, glyph: bool) -> Path:
+def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     """`guji db pull` 拉册配置、语料、组配置等共享层；glyph 时整拉（连字形库与借库）**并重建 glyph.db**，否则跳过字形库与
     `LIGHT_EXCLUDE`（部分副本，push 会被拒；bench 不写库）。返回数据目录。
 
@@ -546,16 +556,51 @@ def central(ws: Path, dh: Path, glyph: bool) -> Path:
     from .._cv import data_home
     from ..datastore.workcopy import REUSE_HOME_ENV
     home = data_home()
+    hc = Path(home) / str(m.get("branch") or "main") / str(m["ws"])
+    if info is not None:
+        info["bench_copy"] = (Path(dh) / str(m.get("branch") or "main") / str(m["ws"]) / ".central-state.json").is_file()
     if Path(home).resolve() != Path(dh).resolve():
         e[REUSE_HOME_ENV] = str(home)                      # 本机常用副本（~/.guji-data）里同 sha 的文件和图直接用，冷拉不再全量下（11-30）
-        if (Path(home) / str(m.get("branch") or "main") / str(m["ws"])).is_dir():
+        if info is not None:
+            info["home_copy"] = str(hc) if hc.is_dir() else None
+        if hc.is_dir():
             # 有现成副本就不下快照、也不替库存新快照（bench 的副本是一次性的；全唐文实测存快照一项约 2–3 分钟）
             e["GUJI_DATA_SNAPSHOT"] = "0"
+    if glyph:
+        e["GUJI_CACHE_DIR"] = str(_pull_cache_dir())       # 重建 glyph.db 的派生特征缓存放在 bench-cache 外，清 bench-cache 不连带清它
     r = subprocess.run(cmd, env=e, capture_output=True, text=True)
     if r.returncode:
         raise Missing("config", f"guji db pull 失败：{(r.stderr or r.stdout).strip()[-300:]}",
                       "要中心库读令牌（gsecrets export）")
+    if info is not None:
+        info.update(_pull_stats(r.stdout))
     return dh / str(m.get("branch") or "main") / str(m["ws"])
+
+
+#: bench 拉库重建 glyph.db 时 cv 的派生特征缓存（`<此目录>/glyph-derived/<cv 代码键>.sqlite`）。全唐文实测（4 核）：
+#: 缓存命中重建 61 秒、不命中 160 秒。原先跟着 bench 的书仓检出放在 bench-cache 里，低盘清 bench-cache 就没了（11-30 worker-37）。
+#: 放 `~/.cache` 下：盘真不够时领单前清理（`_clean_dotcache`，大的先）照样能清；每换一版 cv 代码键就变，只留最近 2 份。
+PULL_CACHE_KEEP = 2
+
+
+def _pull_cache_dir() -> Path:
+    d = Path(os.environ.get("GUJI_BENCH_PULL_CACHE") or (Path.home() / ".cache" / "guji-bench-pull"))
+    keys = sorted((d / "glyph-derived").glob("*.sqlite"), key=lambda p: p.stat().st_mtime, reverse=True) \
+        if (d / "glyph-derived").is_dir() else []
+    for old in keys[PULL_CACHE_KEEP:]:
+        for f in (old, old.with_name(old.name + "-journal"), old.with_name(old.name + "-wal")):
+            f.unlink(missing_ok=True)
+    return d
+
+
+def _pull_stats(out: str) -> dict:
+    """`guji db pull` 打的 JSON 里挑出能看出冷热、复用命中的几项（11-30 CV4：执行机 central 段仍 225–323 秒，要看本机副本命中没有）。"""
+    try:
+        d = json.loads(out[out.index("{"):])
+    except (ValueError, TypeError):
+        return {}
+    keep = ("scan", "files", "reused", "fetched", "image_cache", "snapshot_rev", "snapshot_bytes")
+    return {k: d[k] for k in keep if k in d}
 
 
 def central_rev(dh: Path, ws: Path, data: Path | None = None) -> str | None:

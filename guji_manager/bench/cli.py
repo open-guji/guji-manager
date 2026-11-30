@@ -87,6 +87,12 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     else:
         res["gold"] = str(gold)
     plan = spec.plan(gold, book, vols) if (spec.plan and gold is not None) else {v: None for v in vols}
+    if gold is not None and spec.plan and not plan and vols:
+        # 点的册号写法和金标不同（殿本 --vol vol01、金标 01；脉经 --vol 1、金标 01）：按册序数值认（11-30 #18517、#18518 记成 no_gold）
+        whole = spec.plan(gold, book, [])
+        plan = {k: p for k, p in whole.items() if any(R.same_vol(k, v) for v in vols)}
+        if plan:
+            env["vol_pick"] = {"asked": list(vols), "gold": list(plan)}
     if gold is not None and spec.plan and not plan:
         return ("no_gold", f"{spec.id} 在 {book} 的金标里没有册 {vols}")
     need = set(spec.needs)
@@ -103,7 +109,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         env["book_repo"] = R.git_head(ws)
         if not a.offline:
             _t0 = time.time()
-            res["data"] = str(R.central(ws, dh, glyph="glyph_lib" in need))
+            res["data"] = str(R.central(ws, dh, glyph="glyph_lib" in need, info=env.setdefault("central_pull", {})))
             _tick("central", _t0)
         else:
             from .._cv import central_marker
