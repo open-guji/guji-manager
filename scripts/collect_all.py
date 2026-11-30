@@ -43,10 +43,26 @@ def books_with_votes(exclude: set[str]) -> dict[str, int]:
     return {r[0]: r[1] for r in rows if r[0] and r[0] not in exclude}
 
 
-def ws_dir_names() -> dict[str, str]:
+def ws_index() -> dict[str, tuple[str, str]]:
+    """书 ID → (中心库工作区 id, 工作区目录名)。工作区 id 多数等于书 ID，但殿本（siku-zongmu）、北行（beixing-guben）是短 id：
+    书 ID 取自 ① 工作区 id 本身像书 ID ② 目录名 `<书ID>-<书名>` 的前缀 ③ workspace.yaml 的 text_id。"""
+    import re
     from guji_manager.datastore.d1conn import connect
     c = connect("main")
-    return {r[0]: r[1] for r in c.execute("select ws, dir from workspaces").fetchall()}
+    pat = re.compile(r"[0-9a-z]{10}")
+    out: dict[str, tuple[str, str]] = {}
+    for ws_id, dir_name, doc in c.execute("select ws, dir, doc from workspaces").fetchall():
+        ids = []
+        if pat.fullmatch(ws_id or ""):
+            ids.append(ws_id)
+        head = (dir_name or "").split("-", 1)[0]
+        if pat.fullmatch(head):
+            ids.append(head)
+        if isinstance(doc, dict) and isinstance(doc.get("text_id"), str):
+            ids.append(doc["text_id"])
+        for b in ids:
+            out.setdefault(b, (ws_id, dir_name))
+    return out
 
 
 def book_text_path(book_id: str) -> str:
@@ -119,7 +135,7 @@ def main():
     only = {x for x in a.only.split(",") if x}
     if only:
         voted = {k: v for k, v in voted.items() if k in only}
-    dirs = ws_dir_names()
+    dirs = ws_index()
     summary = ["# 定时收单", ""]
     print("有票的书：", voted)
     if a.dry_run:
@@ -130,7 +146,8 @@ def main():
             summary.append(f"- {book_id}：中心库 workspaces 里没有，跳过（票 {voted[book_id]} 条）")
             continue
         try:
-            ws = ensure_workspace(ws_root, book_id, dirs[book_id], env)
+            ws_id, dir_name = dirs[book_id]        # 工作区 id 不一定等于书 ID（殿本、北行是短 id）；collect、book-text 仍用书 ID
+            ws = ensure_workspace(ws_root, ws_id, dir_name, env)
             runs = ws / "reports" / "_collect" / "runs"
             before = {p.name for p in runs.glob("*.ledger.tsv")} if runs.exists() else set()
             rc, out = run_collect(ws, book_id, book_text, env, _extra_for(a, book_id))
@@ -151,7 +168,7 @@ def main():
                 return int(v) if v.isdigit() else 0
             wrote = [r for r in led if num(r, "写人裁") or num(r, "写book-text")]
             still = [r["册"] for r in led if r.get("状态") == "blocked"]
-            summary.append(f"## {book_id}（{dirs[book_id]}）：票 {voted[book_id]}，本轮有落格 {len(wrote)} 册，仍被挡 {still or '无'}")
+            summary.append(f"## {book_id}（{dirs[book_id][1]}）：票 {voted[book_id]}，本轮有落格 {len(wrote)} 册，仍被挡 {still or '无'}")
             confirm = re.findall(r"(?m)^\s+(?:落字≠人裁／手改|旧单票挡下)[^\n]*", out)
             summary += [f"- 待书线确认：{c.strip()}" for c in confirm[:30]]
             for r in wrote:

@@ -620,6 +620,42 @@ def noref_pages(book: str, pages) -> set[int]:
     return {int(p) for p in pages if prof.kind_of(int(p)) in ("text", "none")}
 
 
+#: row_segment 列级报错「弹性 DP 无解」：cv `row_segment.blank_column_grid`（cv #2252／#2253，11-30 缺省开）会把其中的空栏列改出空格网，
+#: 但缺省开不让没写键的册过期——旧产物里的这些列不会自动重切。书层写 `row_segment.blank_column_grid: true` 才过期重切。
+DP_FAIL = "弹性 DP 无解"
+
+
+def dp_fail_cols(products_dir: Path, book: str, pages: set[int] | None = None) -> list[tuple[int, int]]:
+    """本册 row_segment 产物里列级报「弹性 DP 无解」的 (页, 列)；没产物给空。"""
+    d = Path(products_dir) / book / "row_segment"
+    out = []
+    for f in sorted(d.glob("p[0-9]*.json")) if d.is_dir() else ():
+        try:
+            pg = int(f.stem[1:])
+        except ValueError:
+            continue
+        if pages and pg not in pages:
+            continue
+        cols = ((json.loads(f.read_text(encoding="utf-8")).get("cells") or {}).get("columns")) or []
+        out += [(pg, int(c["col"])) for c in cols if DP_FAIL in str(c.get("error") or "")]
+    return out
+
+
+def blank_grid_on(book: str) -> bool:
+    """册配置显式写了 `row_segment.blank_column_grid: true`（进指纹、会过期重切）。"""
+    return ((_book_of(book).params or {}).get("row_segment") or {}).get("blank_column_grid") is True
+
+
+def dp_fail_hint(book: str, cols: list[tuple[int, int]], on: bool) -> list[str]:
+    """有 DP 无解列、书层没写 blank_column_grid: true → 提示行；否则空。"""
+    if not cols or on:
+        return []
+    pgs = sorted({p for p, _ in cols})
+    return [f"- ⚠️ 册 {book}：{len(cols)} 列「{DP_FAIL}」（页 {','.join(map(str, pgs[:20]))}{' …' if len(pgs) > 20 else ''}），"
+            "书层没写 `row_segment.blank_column_grid: true`：空栏列的旧产物不会自动重切。是空栏页就写上它"
+            "（或 page_kinds 标 cover）再从 row_segment `--force` 重跑；不是空栏的看图钉。"]
+
+
 def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dict[str, set[int]] | None = None,
         head_pages: int = 0, cell_checks: bool = True, causes: bool = True, montage_limit: int = 60,
         ruler_tsv: Path | None = None, defect: bool = True, ws: Path | None = None) -> tuple[str, int]:
@@ -699,6 +735,14 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
                   f"- 漏掉的列：{' '.join(rc['missed'][:40]) or '无'}", ""]
     lines += ["## 钉子未生效／格号不符／版式不符／需钉子／已钉复核／原因码看图", ""]
     lines += [f"- {r['列']} {r['处置']}：{r['例格']}" for r in look] or ["- 无"]
+    dp_lines = []
+    for b in books:
+        try:
+            dp_lines += dp_fail_hint(b, dp_fail_cols(prod, b, pages), blank_grid_on(b))
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ {b}：查 DP 无解列没成（{type(e).__name__}: {e}）", file=sys.stderr)
+    if dp_lines:
+        lines += ["", "## 弹性 DP 无解（空栏列）", ""] + dp_lines
     lines += ["", "## ○对位（不归切分，交对位／参校）", ""]
     lines += [f"- {r['列']}：{r['例格']}" for r in allrows if r["处置"] == "对位（○）"] or ["- 无"]
     bad = sum(1 for r in look if r["处置"] in ("钉子未生效", "格号不符", "版式不符", "需钉子"))

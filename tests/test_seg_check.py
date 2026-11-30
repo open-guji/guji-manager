@@ -218,3 +218,17 @@ def test_pinned_column_with_struct_is_review_not_need_pin():
     rows = {"align_drift": [("b", 78, 1, "pair", "NnNnnn")]}
     (r,) = sc.aggregate("b", rows, {(78, 1)}, {}, skip=set())
     assert r["处置"] == "已钉·复核"
+
+
+def test_dp_fail_cols_and_hint(tmp_path):
+    d = tmp_path / "1" / "row_segment"
+    d.mkdir(parents=True)
+    cols = [{"col": 1, "error": None}, {"col": 2, "error": "弹性 DP 无解"}, {"col": 3, "error": "未过交接闸: x"}]
+    (d / "p0113.json").write_text(json.dumps({"cells": {"columns": cols}}), encoding="utf-8")
+    (d / "p0009.json").write_text(json.dumps({"cells": {"columns": [{"col": 1}]}}), encoding="utf-8")
+    got = sc.dp_fail_cols(tmp_path, "1")
+    assert got == [(113, 2)]
+    assert sc.dp_fail_cols(tmp_path, "1", {9}) == []
+    assert sc.dp_fail_cols(tmp_path, "2") == []
+    assert "blank_column_grid: true" in sc.dp_fail_hint("1", got, False)[0]
+    assert sc.dp_fail_hint("1", got, True) == [] and sc.dp_fail_hint("1", [], False) == []

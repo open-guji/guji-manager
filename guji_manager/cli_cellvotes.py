@@ -240,7 +240,26 @@ def _hollow(ch) -> bool:
     return ch in HOLLOW
 
 
-def _split_old_sheet(book: str, rev: str, raw: list[dict], human: dict, items: dict | None = None, shown_now: dict | None = None) -> tuple[list[dict], list[tuple]]:
+def _load_old_sheet_discard(site_book: str | None) -> set[tuple]:
+    """书线定了作废的旧单票：``<feedback>/lists/old_sheet_discard/<站上书 id>.tsv``，每行 现格、投票时格、投票时单、票（同 old_sheet.tsv 前四列，
+    可带表头；其余列不看）。命中的旧单票不并入、不再列进 old_sheet.tsv（GM4 11-30，朱楓林集 43 条）。"""
+    if not site_book:
+        return set()
+    try:
+        from ._cv import feedback_root
+        f = feedback_root() / "lists" / "old_sheet_discard" / f"{site_book}.tsv"
+        out = set()
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            c = ln.split("\t")
+            if len(c) >= 4 and c[0] != "现格" and c[0].strip():
+                out.add(tuple(x.strip() for x in c[:4]))
+        return out
+    except OSError:
+        return set()
+
+
+def _split_old_sheet(book: str, rev: str, raw: list[dict], human: dict, items: dict | None = None, shown_now: dict | None = None,
+                     discard: set | None = None) -> tuple[list[dict], list[tuple]]:
     """条目票里投在旧单上的（``vote_rev`` 不是现行单 ``rev``）拿出来，**图没变的**并回现行票，**图变了的**不写。
 
     ZM 11-19（v0.4.68）：vol01 r9／r15／r16 单上投的票，格号是当年的切分；拿现行包同号格的框建锚写成新事件，
@@ -283,6 +302,8 @@ def _split_old_sheet(book: str, rev: str, raw: list[dict], human: dict, items: d
             continue       # 票的字已经就是 book-text 现格的字：无事可落，也不用交人看（vol13/14 曰日、已巳 这类）
         e = human.get(f"{book}:{v.get('vote_a')}")
         tag = v.get("choice", "") + (("=" + v["char"]) if v.get("char") else "")
+        if discard and (str(v.get("a")), str(v.get("vote_a")), str(vr), tag) in discard:
+            continue       # 书线定了作废（old_sheet_discard），不挡下、不列报告
         old.append((v.get("a"), v.get("vote_a"), vr, tag, getattr(e, "id", None) if e is not None else None, why))
     return cur, old
 
@@ -379,7 +400,8 @@ def cmd_draft(args) -> None:
     if getattr(args, "char_json", None):
         from .swap.booktext import _chars
         shown_now = {a_: x.get("c") for a_, x in _chars(json.loads(Path(args.char_json).read_text(encoding="utf-8")))}
-    raw, old = _split_old_sheet(args.book, args.rev, raw, human_all, item_tab, shown_now)
+    raw, old = _split_old_sheet(args.book, args.rev, raw, human_all, item_tab, shown_now,
+                                 _load_old_sheet_discard(getattr(args, "site_book", None)))
     n_old_in = sum(1 for v in raw if v.get("_old_rev"))
     if n_old_in:
         _print(f"旧单上投的条目票 {n_old_in} 条：条目图没变，按条目现格并入（永远新结果覆盖旧的）")

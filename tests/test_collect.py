@@ -384,3 +384,34 @@ def test_verify_book_checks_site_pending_not_sheet(monkeypatch, tmp_path):
     assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "verify-fail"
     monkeypatch.setattr(C, "live_pending", lambda t, ch: None)
     assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "verify-fail"
+
+
+def test_box_problem_holds_alt_cut_columns(tmp_path, monkeypatch):
+    """备选切法列（包里同号格不是 book-text 的那一格）一律不自动落；其余列照旧交给格框检查（GM4 11-30，脉经 1 册 p11 第 12 列）。"""
+    import json
+    from guji_manager import collect as C, cli_cellvotes as CV
+    d = tmp_path / "b1" / "align_ref"
+    d.mkdir(parents=True)
+    (d / "p0011.json").write_text(json.dumps({"align_ref": {"alt_cols": [12]}}), encoding="utf-8")
+    monkeypatch.setattr(CV, "_box_checker", lambda book, cord, tol: (lambda a: None))
+    monkeypatch.setattr(CV, "_MAIN_ROOT", [None])
+    monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
+    box = C._box_problem_fn("b1", str(tmp_path), tmp_path / "x.cord.json")
+    assert "备选切法列" in box("11:12:2")
+    assert box("11:12:2b") and box("11:12:20")
+    assert box("11:11:2") is None
+    assert box("12:12:2") is None
+
+
+def test_u_conflicts_flags_event_u_not_matching_cell_u():
+    """绑到本格的人裁事件 u 与 book-text 本格 u 不同 → 冲突不落（脉经 11:12:2，CV4 11-30）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import collect as C
+    char = {"pages": [{"page": 11, "columns": [{"col": 12, "cells": [
+        {"a": "11:12:2", "c": "虚", "u": 969}, {"a": "11:12:4", "c": "第", "u": 971}]}]}]}
+    ev = {"e1": NS(target=NS(key="1:11:12:4", anchor={"u": 971})), "e2": NS(target=NS(key="1:11:12:2", anchor={"u": 969}))}
+    rows = {"e1": {"status": "rebound", "bound": "1:11:12:2"}, "e2": {"status": "valid", "bound": "1:11:12:4"}}
+    got = C.u_conflicts("1", ["11:12:2", "11:12:4"], char, rows, ev)
+    assert set(got) == {"11:12:2", "11:12:4"}
+    ok_rows = {"e2": {"status": "valid", "bound": "1:11:12:2"}}
+    assert C.u_conflicts("1", ["11:12:2"], char, ok_rows, ev) == {}

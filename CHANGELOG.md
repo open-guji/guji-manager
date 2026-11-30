@@ -1,10 +1,42 @@
 # Changelog
 
-版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]`
-- PATCH（11-25，CV0，W1 冻结期修复）：`seg_pin.column_basis` 改读 `colview.merged_windows`——cv 切字五小步后 band／trim 在 2b／2c，原先只读 column_warp 的 `column_windows`，换到新 cv 后全部人工指定格钉子的 col_sha 都变、`basis_status` 误报 stale（全唐文切分 11-25 问）。拼回后 sha 与拆步前整份记录相同；column_warp 指纹变仍报 maybe。
- 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
+版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+
+## [0.7.41] - 2026-11-30
+
+- 从 dev a7203d93 切（dev 上 v0.7.40 之后的全部改动；#1166、#1393 已随 0.7.40 发）。
+
+- PATCH（11-30，GM2，CV4／A20 要）：`_cv.cv_repo()` 先认环境变量 `GUJI_CV_ROOT`（与 cv `cv_root.py` 同口径，cv #2263），没设或为空退回 `open_guji_cv/` 上一级。Deploy 服务器 cv 非可编辑安装时配它，执行方取 models、`RUNNER_ROOT`、freeze／release_gates／snap 索引等按它找 cv 仓根；模块级常量在 import 时取值，要在进程启动前设。（#1413）
+
+- 测试（11-30，GM2，#1411）：code_deps 覆盖守卫把 `open_guji_cv.cv_root` 算框架层（cv #2263），不动代码。
+
+- PATCH（11-30，GM2，#18598 bench bottom-border 被拦）：bench 自动稀疏取测试集仓时，金标登记成单个文件（如 `border-detection/bottom-offset/frozen_current.jsonl`）改取它所在目录（`_sparse_dirs`），cone 模式 `sparse-checkout set` 不再报 not a directory、整单缺资源。（#1412）
+
+- PATCH（11-30，GM4，CV4 查实脉经 u969）：`guji collect` 落字前核「绑到本格的人裁事件 u ≟ book-text 本格 u」（`u_conflicts`）：网站旧票的 key/u 是新 char 的、框是旧切分的，按框绑进别格时 u 对不上，这格不落、列进报告、仍待审。（#1410）
+
+- PATCH（11-30，GM2，CV4/A20 要）：执行方 ML 能力探针——领单前自检（`_ml_env_gate`）通过后把 `ml:torch<版本>,tf<版本>,enc:<L2 权重 revision 前 8 位>` 追加进 `worker.runner`，`guji job workers --all` 一眼看各机有无 torch／transformers／SIKU-BERT；低盘清 `~/.cache/huggingface`／`torch` 时作废 30 分钟免查，下次领单前重查重拉（原来这期间领的单 ctx_l2 会悄悄全部 `abstain:no_encoder`）。（#1409）
+
+- PATCH（11-30，GM4，CV4 复现脉经 1 册 p11）：`guji collect` 备选切法列（row_segment `alt_cut`，收尾 `alt_cols`）不自动落——包里这一列有主、备两套格网，同号格不是同一格，人裁按框绑到的包格号换算成 book-text 格号会错位；这类列的格走「格框对不上，等重放」（`_box_problem_fn` 包一层 `page_alt_cols`）。（#1407）
+
+- PATCH（11-30，CV2，CV0 要）：`guji seg check` 报告加「弹性 DP 无解（空栏列）」节：本册 row_segment 产物有列级「弹性 DP 无解」、而册配置没写 `row_segment.blank_column_grid: true` 时提示（cv #2253 缺省开但不让没写键的册过期，旧产物不会自动重切）。
+
+- PATCH（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。（原写 MINOR；按 `doc/版本号规矩.md` 第二节「新增命令、参数或入口」属 PATCH，已有命令不变，随 0.7.41 发。）
+
+- PATCH（11-30，GM4，Deploy 报）：`scripts/collect_all.py` 工作区 id 不再假设等于书 ID：新 `ws_index()` 从中心库 workspaces（工作区 id 本身／目录名前缀／yaml text_id）认书 ID，殿本 `siku-zongmu`、北行 `beixing-guben` 这类短 id 也能收；collect、book-text 路径仍用书 ID。
+
+- PATCH（11-30，GM4）：`guji collect`：本轮票落在某格、而 `human_chars` 给出的人裁字与票不同（别格人裁按格框绑到本格，脉经 11:12:2 每轮被写回「第」）时按本轮票，并写进报告。
+
+- PATCH（11-30，GM4，殿本服务器报，#1404）：`guji collect` 前的 `db pull` 被挡、且不一致的只有 glyph_store 文件时，先备份再 `--force` 拉，不再整轮停。
+
+- PATCH（11-30，GM4，#1398）：`cellvotes draft` 读旧单票作废名单 `lists/old_sheet_discard/<站上书id>.tsv`（朱楓林集 43 条）。
+
+- PATCH（11-30，#1400）：`guji db branch create` 按工作区复制只取两边都有的列（main 上的旧列 `events.payload_old` 让开分支整批失败）。
+
+- 文档（11-30，GM4，不动代码）：第 4 步 wiki／doc 对齐现状——负责人与代号（A32→GM4、A34 并入 GM4）、`CELLREVIEW_TOKEN`／`--from-kv`（KV 已退役）、`seed_admit`→`char_decide`、`guji eval`→`guji bench`；第四步页加指向 guji-agent 经验仓的一行。
+
+- 文档（11-30，GM2，不动代码）：第二步拆页里的坑小节去重，只留 guji-agent `knowledge/2-自动化流程/常见坑.md` 一处：切分检查与优化、少见字入库与OCR候选、形近字处理、跑CV管线、逐轮降人审节奏、印章遮挡格-校对处理、按组看图定夺-细则、字形快速入库、放行格回库、两档轮与交单检查（留 precheck 一条）的坑小节改成指针，节号不变；切分快筛只留第九节（改写成 `guji pipeline seg check`）与第十二节不回退闸，其余经验节只在 guji-agent。
 
 ## [0.7.40] - 2026-11-30
 
@@ -492,6 +524,7 @@ PATCH：配置组层（配 cv #2064，cv 下一版带出）。**书在 book_defa
 
 ## [0.6.22] - 2026-11-25
 
+- PATCH（11-25，CV0，W1 冻结期修复）：`seg_pin.column_basis` 改读 `colview.merged_windows`——cv 切字五小步后 band／trim 在 2b／2c，原先只读 column_warp 的 `column_windows`，换到新 cv 后全部人工指定格钉子的 col_sha 都变、`basis_status` 误报 stale（全唐文切分 11-25 问）。拼回后 sha 与拆步前整份记录相同；column_warp 指纹变仍报 maybe。
 - 发版缘由：swap R1 闸放过身份账已作废格的刻例（#1010，W1 重切后换单带 --glyph-db 不再被拦）。
 
 - PATCH（11-25，CV0 u T1）：`guji swap book-text --glyph-db` 的 R1 闸不再把**身份账已作废格**（旧包 u 在新包 `u_retired` 里，gone／into）的刻例算 orphan，只计数（`retired`，写进 R1 说明）。重切删掉的格本来就是库 id 留原键、读时由 cv `bindings.rebind_library_shapes` 按裁决事件换现格，不该改键；原先 W1 重切后带 --glyph-db 换单会被 r1-stop 拦。没作废却不在新包的格照旧拦。
