@@ -185,7 +185,7 @@ def main(argv=None):
             [x.strip() for x in Path(a.cells).read_text(encoding="utf-8").split() if x.strip()]
         from . import wenyi
         bp = L.BookParams(ref_trust=a.ref_trust, col_len=a.col_len or None, near_pairs=L.default_near_pairs(),
-                          skip=wenyi.resolve(a.skip_groups))
+                          skip=wenyi.resolve(a.skip_groups), no_human=wenyi.no_human())
         counts = L.lib_counts_from_exemplars(a.exemplars) if a.exemplars else {}
         rows = [L.to_row(c, bp) for c in L.cells_from_pack(ids, a.pack_dir, counts)]
         _write_jsonl(a.out, rows)
