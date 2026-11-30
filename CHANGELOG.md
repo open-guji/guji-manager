@@ -6,6 +6,16 @@
 
 ## [未发版]
 
+## [0.7.40] - 2026-11-30
+
+- 热修线：从 v0.7.39 切，只带下列 PATCH（dev 上 #1390 `guji start new` 是 MINOR，不进本版）。
+
+- PATCH（11-30，GM2，ZM 报）：`progress-sync` 看板册号→cv 册名改查中心库 `books` 表（现名、yaml `aliases`、按数值认，与交单核册名同口径），不再写死殿本 `vol{N}`——殿本 99 册改名 01–99 后包口径重算找 `vol86` 失败；新增 `--vol`（按数值认、可重复、须配 `--book`），只补这几册，给了就不收整书的迭代轮次。
+
+- PATCH（11-30，GM4，#1393）：`guji collect` AI 路径读 `GUJI_AI_EXCLUDE` 排除名单（殿本 hardpair 与看图批重合格先不落）。
+
+- PATCH（11-30，GM4，#1166）：新增 `scripts/collect_all.py` 定时收单脚本与部署文档 `doc/collect-all-部署.md`；按书附加参数 `COLLECT_BOOK_ARGS`（#1394）。
+
 - PATCH（11-30，GM4）：`scripts/collect_all.py`（定时收单脚本，不需 AI，部署见 `doc/collect-all-部署.md`）：发站时册号照收单台账原样（中心库现行写法：脉经、朱楓林集、北行 1，史記 01–42），不再硬拼三位（服务器上脉经发站 only=99k3i35yww/001 一章没匹配）；每轮 `--fresh`、`db pull` 被挡时强拉、没出新台账时不读旧台账也不发站。
 
 ## [0.7.39] - 2026-11-30
