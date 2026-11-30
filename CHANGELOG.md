@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，CV4／A20 要）：`_cv.cv_repo()` 先认环境变量 `GUJI_CV_ROOT`（与 cv `cv_root.py` 同口径，cv #2263），没设或为空退回 `open_guji_cv/` 上一级。Deploy 服务器 cv 非可编辑安装时配它，执行方取 models、`RUNNER_ROOT`、freeze／release_gates／snap 索引等按它找 cv 仓根；模块级常量在 import 时取值，要在进程启动前设。
 - PATCH（11-30，GM4，CV4 查实脉经 u969）：`guji collect` 落字前核「绑到本格的人裁事件 u ≟ book-text 本格 u」（`u_conflicts`）：网站旧票的 key/u 是新 char 的、框是旧切分的，按框绑进别格时 u 对不上，这格不落、列进报告、仍待审。
 ## [0.7.41] - 测试中
 
