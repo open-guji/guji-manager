@@ -56,3 +56,14 @@ def test_from_dir_web_sheet(tmp_path, monkeypatch):
     out = tmp_path / "out"
     assert pending_stats.main(["--from-dir", str(tmp_path), "--out", str(out)]) == 0
     assert json.loads((out / "summary.json").read_text(encoding="utf-8"))["n"] == 1
+
+
+def test_load_dir_one_digit_vol(tmp_path):
+    """朱楓林集册号 1 位：1.pending.json 不能按前 3 个字符取册号（11-30 报 ValueError）。"""
+    import json as _j
+    from guji_manager.pending_stats import _vol_of_name, load_dir
+    (tmp_path / "1.pending.json").write_text(_j.dumps({"cells": []}), encoding="utf-8")
+    (tmp_path / "053.pending.json").write_text(_j.dumps({"cells": []}), encoding="utf-8")
+    lists, _, _ = load_dir(tmp_path, {1})
+    assert list(lists) == ["001"]
+    assert _vol_of_name("vol01.pending.json") == "001" and _vol_of_name("x.pending.json") is None
