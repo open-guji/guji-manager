@@ -32,3 +32,7 @@ python scripts/collect_all.py --ws-root ~/ws
 - `db pull` 被本地未推文件挡住时脚本会 `--force` 强拉（中心库为准）。
 - 没出新台账即报「collect 失败」，不会拿旧台账冒充。
 - 发站：全站超 40 分钟会被取消，脚本只发有落格的册；3 小时节流。
+
+## 按书附加参数
+
+`COLLECT_BOOK_ARGS`（或 `--book-args`）：`书id=参数串;书id=参数串`，只对该书附给 `guji collect`。例：`COLLECT_BOOK_ARGS="98y6h42f41=--rev 1-r2 --pack rev-1-r2"`（朱楓林集）。`COLLECT_EXTRA_ARGS` 仍是所有书通用。
