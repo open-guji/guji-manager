@@ -602,3 +602,39 @@ def test_maybe_ensure_cands_gating(tmp_path, monkeypatch, capsys):
 def test_cands_prereqs_missing_cold_cache(tmp_path):
     """字块缓存是空的：直接说缺，不去 import 重模块。"""
     assert "字块缓存是空的" in land.cands_prereqs_missing(tmp_path, "vol01")
+
+
+def test_human_deduct_union_old_behavior_without_u(tmp_path):
+    """不传 u 的老调用：与旧口径逐位相同。"""
+    st = _store(tmp_path, [_cell("1:1:1")])
+    cells = [_cell("1:1:1"), _cell("2:2:2"), {**_cell("3:3:3"), "recheck": True}]
+    a = land.human_deduct(st, cells, {"1:1:1", "2:2:2", "3:3:3"})
+    b = land.human_deduct(st, cells, {"1:1:1", "2:2:2", "3:3:3"}, human_us=set(), us_of={})
+    assert a == b
+
+
+def test_human_deduct_union_u_hit_when_cell_key_misses(tmp_path):
+    """人裁那边的格号没对上（human 里是别的号），但这一格的 u 在人裁格的 u 集合里：并集也扣，不新开。"""
+    st = _store(tmp_path, [_cell("1:1:1")])
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"9:9:9"}, human_us={77}, us_of={"2:2:2": 77})
+    assert [c["cell"] for c in keep] == [] and drop == ["2:2:2"]
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"9:9:9"}, human_us={88}, us_of={"2:2:2": 77})     # u 也对不上：不扣
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
+
+
+def test_human_deduct_union_item_under_old_cell_same_u_is_not_new(tmp_path):
+    """条目停在旧格号 2:2:1、同 u=5；新单里这格是 2:2:2（格号漂了）、人裁也在 2:2:2：已有条目（按 u 认），不能扣——
+    扣了 reconcile 会把旧格号上的条目当「机器不再判待审」关掉。"""
+    st = _store(tmp_path, [_cell("2:2:1")])
+    for r in st.items.values():
+        r["u"] = 5
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"2:2:2"}, human_us={5}, us_of={"2:2:2": 5})
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"2:2:2"})          # 旧口径（不带 u）：会误扣——这就是要补的洞
+    assert [c["cell"] for c in keep] == [] and drop == ["2:2:2"]
+
+
+def test_human_deduct_union_recheck_never_deducted(tmp_path):
+    st = _store(tmp_path, [_cell("1:1:1")])
+    keep, drop = land.human_deduct(st, [{**_cell("2:2:2"), "recheck": True}], {"2:2:2"}, human_us={7}, us_of={"2:2:2": 7})
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []

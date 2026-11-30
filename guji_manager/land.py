@@ -89,15 +89,30 @@ def write_detail(ws: Path, book: str, rows: list[dict]) -> Path:
     return f
 
 
-def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str]) -> tuple[list[dict], list[str]]:
-    """旧做法里 pending_route 把「已有人裁」的格从新单扣掉；对账后这件事归条目：条目里没有这一格（按格号）、而事件里已有人裁的，
+def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str],
+                 human_us: set[int] | None = None, us_of: dict[str, int] | None = None) -> tuple[list[dict], list[str]]:
+    """旧做法里 pending_route 把「已有人裁」的格从新单扣掉；对账后这件事归条目：条目里没有这一格、而事件里已有人裁的，
     不新开待审条目（否则「已定的格」被当新判开出来，QTW 11-24 的 61:1:7 就是这类嫌疑）。复审格（recheck）不扣。
-    ``human`` 是有人裁的格号集合（裸 id，不带册号）。返回 (留下的 cells, 被扣的格号)。"""
+    ``human`` 是有人裁的格号集合（裸 id，不带册号，cv ``human_chars`` 过绑定表后的现格号）。返回 (留下的 cells, 被扣的格号)。
+
+    **并集口径**（A1，用户 2026-11-30 定「先走并集，后续要修复」）：认格同时用两把键，任一命中就算——
+    - 「有人裁」：格号在 ``human`` 里，**或**这一格的 u（``us_of[格号]``）在 ``human_us``（人裁格的 u 集合）里；
+    - 「已有条目」：格号在条目里，**或**这一格的 u 在条目的 u 里（条目停在旧格号、同 u：格号漂了也算有，别当「没条目」扣掉，
+      否则 reconcile 会把那个条目当「机器不再判待审」关掉）。
+    不传 ``human_us``／``us_of`` 时与旧口径逐位相同；册没有字格身份账时 ``us_of`` 为空，也退化成旧口径。
+    **只按 u 不行**：库里落定事件 60% 没有 u（11-25 前约 80%），条目也有没 u 的，只按 u 会漏扣约 90%（见审计报告 A1）。
+    **后续要修复**：等事件和条目的 u 补齐后，把「按格号」那把键退成兜底（审计报告第九节 A1）。"""
     have = {r["cell"] for r in store.items.values()}
+    have_u = {r["u"] for r in store.items.values() if r.get("u") is not None}
+    hu = human_us or set()
+    uo = us_of or {}
     keep, drop = [], []
     for c in cells:
         cell = P.norm_cell(c.get("cell") or "")
-        if cell in human and cell not in have and not c.get("recheck"):
+        u = uo.get(cell)
+        hit = cell in human or (u is not None and u in hu)
+        had = cell in have or (u is not None and u in have_u)
+        if hit and not had and not c.get("recheck"):
             drop.append(cell)
         else:
             keep.append(c)
@@ -309,7 +324,12 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     store = P.ItemStore.open(data, text_id, chapter)
     deducted: list[str] = []
     if human is not None and res and res.get("cells"):
-        kept, deducted = human_deduct(store, res["cells"], human)
+        from .u_stamp import u_map_lenient
+        # 并集口径要的 u：人裁格的 u 集合、本次每格的 u。宽松取（账里没这格不抛、不挡 land）；册没账两边都空，退化成按格号
+        us_h, _ = u_map_lenient(book, sorted(human))
+        us_c, _ = u_map_lenient(book, [c.get("cell") or c.get("a") or "" for c in res["cells"]])
+        kept, deducted = human_deduct(store, res["cells"], human, human_us=set(us_h.values()),
+                                      us_of={P.norm_cell(k): v for k, v in us_c.items()})
         res = {**res, "cells": kept}
     from .u_stamp import u_map
     us = u_map(book, [c.get("cell") or c.get("a") or "" for c in res["cells"]])   # 册有字格身份账才有（T2），没账空
