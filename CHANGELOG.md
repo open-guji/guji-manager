@@ -1,6 +1,7 @@
 # Changelog
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]`
+- PATCH（11-30，GM2，CV0／CV4 报执行机 bench 冷拉中心库是 decide-groups 冷机耗时大头）：`guji db pull` 新认环境变量 `GUJI_PULL_REUSE_HOME`（另一个数据根）：该根下同一工作区副本里整文件 sha 与库里一致的文本直接用，图核 sha 后硬链进按 sha 的图缓存（只读原副本），不再向库与 R2 全量要；bench 拉自己的 `bench-cache/datahome` 时自动给本机 `~/.guji-data`，有现成副本时不下也不存快照（`GUJI_DATA_SNAPSHOT=0`）。全唐文实测：8.2 万张图 0 张再下、文本 1565/1613 复用，冷拉 245 秒→79 秒。同 PR 修三处：bench 金标册号按册 yaml `aliases` 认（殿本 vol0N→01，guard 殿本全 skipped）；`WS_REPOS` 登记脉经书仓 `guji-workspace/mai-jing`；`pending-stats --from-dir`／`--legacy-files` 按文件名数字取册号（朱楓林集 `1.pending.json` 报 ValueError）。
 - PATCH（11-25，CV0，W1 冻结期修复）：`seg_pin.column_basis` 改读 `colview.merged_windows`——cv 切字五小步后 band／trim 在 2b／2c，原先只读 column_warp 的 `column_windows`，换到新 cv 后全部人工指定格钉子的 col_sha 都变、`basis_status` 误报 stale（全唐文切分 11-25 问）。拼回后 sha 与拆步前整份记录相同；column_warp 指纹变仍报 maybe。
  下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 

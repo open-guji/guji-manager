@@ -508,6 +508,35 @@ def test_canon_vols(tmp_path):
     assert plan == {"1": [5, 6], "053": None, "9": [1]} and ren == {"01": "1"}
 
 
+def test_canon_vols_by_alias(tmp_path):
+    """殿本金标写 vol01，中心库 11-27 起改名 01、册 yaml 留 aliases: [vol01]：按别名认（11-30 CV0 guard 殿本全 skipped）。"""
+    (tmp_path / "books").mkdir()
+    (tmp_path / "books" / "01.yaml").write_text('aliases: ["vol01"]\n', encoding="utf-8")
+    (tmp_path / "books" / "02.yaml").write_text("{}", encoding="utf-8")
+    plan, ren = R.canon_vols(tmp_path, {"vol01": [1], "vol02": None})
+    assert plan == {"01": [1], "vol02": None} and ren == {"vol01": "01"}
+
+
+def test_central_passes_reuse_home(tmp_path, monkeypatch):
+    """bench 拉自己的 datahome 时把本机常用数据根交给 guji db pull 复用（11-30）；两者同一处时不给。"""
+    import subprocess as sp
+    from guji_manager.datastore.workcopy import REUSE_HOME_ENV
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / ".central.json").write_text('{"ws": "w1", "branch": "main"}', encoding="utf-8")
+    home = tmp_path / "home"
+    monkeypatch.setattr("guji_manager._cv.data_home", lambda: home, raising=False)
+    seen = []
+    monkeypatch.setattr(sp, "run", lambda cmd, env=None, **k: seen.append(env) or sp.CompletedProcess(cmd, 0, "", ""))
+    R.central(ws, tmp_path / "bench" / "datahome", glyph=True)
+    R.central(ws, home, glyph=True)
+    assert seen[0].get(REUSE_HOME_ENV) == str(home) and REUSE_HOME_ENV not in seen[1]
+    assert seen[0].get("GUJI_DATA_SNAPSHOT") != "0"                # 本机没有这部书的副本：快照照用
+    (home / "main" / "w1").mkdir(parents=True)
+    R.central(ws, tmp_path / "bench" / "datahome", glyph=True)
+    assert seen[2].get("GUJI_DATA_SNAPSHOT") == "0"
+
+
 def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
     """盘剩余不够时按最近使用淘汰别的书的缓存；不动本书、不动正拿着锁的书（#18391）。"""
     import os

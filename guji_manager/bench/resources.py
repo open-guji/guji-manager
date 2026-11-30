@@ -197,18 +197,30 @@ def canon_vols(data: Path, plan: dict) -> tuple[dict, dict]:
     def same_volume(a, b) -> bool:                          # 同 cv core.volume_id.same_volume（不经门面直引 cv 内部，自写一份）
         a, b = str(a), str(b)
         return a == b or (a.isdigit() and b.isdigit() and int(a) == int(b))
-    books = [f.stem for f in (Path(data) / "books").glob("*.yaml")] if (Path(data) / "books").is_dir() else []
+    files = sorted((Path(data) / "books").glob("*.yaml")) if (Path(data) / "books").is_dir() else []
+    books = [f.stem for f in files]
+    aliases = {b: _aliases(f) for b, f in zip(books, files)}   # 改过名的册 yaml 写 aliases: [旧名]（殿本 vol01→01，11-27）
     out, ren = {}, {}
     for v, pages in plan.items():
         if str(v) in books:
             out[v] = pages
             continue
-        hit = [b for b in books if same_volume(b, v)]
+        hit = [b for b in books if same_volume(b, v) or any(same_volume(x, v) for x in aliases[b])]
         nv = hit[0] if len(hit) == 1 else v
         if nv != v:
             ren[str(v)] = nv
         out[nv] = pages
     return out, ren
+
+
+def _aliases(f: Path) -> list[str]:
+    try:
+        import yaml
+        d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+    except Exception:                                      # noqa: BLE001 —— 读不了就当没别名
+        return []
+    a = d.get("aliases") if isinstance(d, dict) else None
+    return [str(x) for x in a] if isinstance(a, list) else []
 
 
 # ------------------------------------------------------------------ 模型
@@ -445,6 +457,14 @@ def central(ws: Path, dh: Path, glyph: bool) -> Path:
     if not glyph:
         cmd += ["--no-rebuild", "--no-glyph"] + [x for p in LIGHT_EXCLUDE for x in ("--exclude", p)]
     e = {**os.environ, "GUJI_DATA_HOME": str(dh), "GUJI_WORKSPACE": str(ws), "PYTHONIOENCODING": "utf-8"}
+    from .._cv import data_home
+    from ..datastore.workcopy import REUSE_HOME_ENV
+    home = data_home()
+    if Path(home).resolve() != Path(dh).resolve():
+        e[REUSE_HOME_ENV] = str(home)                      # 本机常用副本（~/.guji-data）里同 sha 的文件和图直接用，冷拉不再全量下（11-30）
+        if (Path(home) / str(m.get("branch") or "main") / str(m["ws"])).is_dir():
+            # 有现成副本就不下快照、也不替库存新快照（bench 的副本是一次性的；全唐文实测存快照一项约 2–3 分钟）
+            e["GUJI_DATA_SNAPSHOT"] = "0"
     r = subprocess.run(cmd, env=e, capture_output=True, text=True)
     if r.returncode:
         raise Missing("config", f"guji db pull 失败：{(r.stderr or r.stdout).strip()[-300:]}",
