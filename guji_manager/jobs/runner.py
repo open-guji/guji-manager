@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from . import board as BOARD
+from . import book_repo as BR
 from . import exit_trace as XT
 from . import safe_checkout as SC
 from .._cv import jobs_spec as SP
@@ -302,6 +303,7 @@ class Job:
                 "--ws-glob", sp["ws_glob"]]
         ws_repo = resolve_ws_repo(sp)
         if ws_repo:
+            self.ensure_book_repo(ws_repo)
             argv += ["--ws-repo", ws_repo]
         ov = sp.get("book_overrides") or {}
         if "corpus" in ov:
@@ -347,6 +349,25 @@ class Job:
             self.ev("准备分段：" + "，".join(f"{k} {v}s" for k, v in parts.items()), data={"prep_parts": parts})
         mark.write_text(json.dumps({"sig": sig, "ws": self.ws, "override": self.prep_override, "at": time.time()},
                                    ensure_ascii=False), encoding="utf-8")
+
+    def ensure_book_repo(self, ws_repo: str) -> None:
+        """准备脚本之前先把书仓取好（与 bench 取资源共用 `book_repo`）：缺仓浅克隆 main，已有按显式引用取远端 main
+        并 ls-remote 核对（11-29 漢書 #18431 缺仓、史記 #18425 停旧）。读不了的私有仓明确报「缺凭据」，不另找办法取。
+        克隆不了但本机旧总仓里有这部书（迁仓过渡期）照旧交给准备脚本退回旧总仓。"""
+        if self.dry:
+            return
+        try:
+            d, how = BR.ensure(ws_repo)
+        except BR.RepoError as e:
+            gw = Path.home() / "guji-workspace"
+            if e.kind != "stale" and not (BR.home_dir(ws_repo) / ".git").exists() \
+                    and any(gw.glob(self.spec.get("ws_glob") or "-")):
+                self.ev(f"⚠️ {e}；本机旧总仓有这部书，准备脚本退回旧总仓")
+                return
+            hint = ("；这台执行机没有读这个书仓的凭据，要用户决定是否给执行机加读权限（或换有权限的执行机），"
+                    "执行方不要手动绕过" if e.kind == "auth" else "；换会话重试")
+            raise StageError("failed", f"准备「取书仓」失败：{e}{hint}", env=e.kind != "auth") from None
+        self.ev(f"书仓 {ws_repo} {'已浅克隆' if how == 'cloned' else '已取到远端 main'}（{d}）")
 
     def checkout(self) -> None:
         cv = self.spec["cv"]
@@ -582,7 +603,8 @@ class Job:
         """kind=bench：拼 `guji bench run` 参数。结果落本单目录 bench-results/；资源缓存用本机共享的
         `$GUJI_DATA_HOME/bench-cache`（取资源层有同机同书锁，同机两张单不会抢）。"""
         b = self.spec["bench"]
-        a = ["bench", "run", b["id"], "--book", b["book"], "--out", str(self.dir / "bench-results")]
+        # --drop-work：有结论的这次中间文件跑完就删（执行机小盘，guard 拆单后一机连跑多本书，GM2 11-30）
+        a = ["bench", "run", b["id"], "--book", b["book"], "--out", str(self.dir / "bench-results"), "--drop-work"]
         if b["vols"]:
             a += ["--vol", ",".join(b["vols"])]
         if b["params"]:
@@ -792,7 +814,9 @@ def _prep_script() -> Path:
     （2026-11-09 #1746：准备跑的是 43af102 的脚本，工作区没 code/ 照样过了）。取不到 origin/dev 就退回执行方检出里的那份。"""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(["git", "-C", str(RUNNER_ROOT), "fetch", "-q", "origin", "dev"], capture_output=True,
+        # 显式写跟踪引用：只 `fetch origin dev` 时检出若没配跟踪规则，origin/dev 不动，拿到的是旧脚本（同 #18425 书仓停旧）
+        subprocess.run(["git", "-C", str(RUNNER_ROOT), "fetch", "-q", "origin", "+refs/heads/dev:refs/remotes/origin/dev"],
+                       capture_output=True,
                        timeout=120, env=env, check=True)
         PREP_DIR.mkdir(parents=True, exist_ok=True)
         for name in ("rerun_prep.sh", "ensure_manager.sh"):
@@ -1083,7 +1107,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     time.sleep(poll_s)
                     continue
                 if warned:
-                    say("自检通过，开始领单")
+                    say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
                     db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
@@ -1368,6 +1392,39 @@ _CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data",
            Path(os.environ.get("GUJI_DATA_HOME") or (Path.home() / ".guji-data")) / "bench-cache")
 
 
+#: 上面清完还不够时，`~/.cache` 下其余的（pip、huggingface、torch 等，都能重下）逐个清（11-29 worker-7：清了 bench-cache 剩 4.8G，
+#: ~/.cache 占 3.0G 不领单）。书仓目录（含未跟踪的 experiments/、perf/）与 `.guji-data` 中心库副本不在这里，绝不整个删
+_DOTCACHE = Path.home() / ".cache"
+
+
+def _du(p: Path) -> int:
+    if p.is_file() or p.is_symlink():
+        return p.lstat().st_size
+    return sum(f.lstat().st_size for f in p.rglob("*") if f.is_file() and not f.is_symlink())
+
+
+def _clean_dotcache(say=print) -> None:
+    """`~/.cache` 下的子目录／文件按大小从大到小清，够了就停。跳过符号链接（不跟出去删别处）。"""
+    if not _DOTCACHE.is_dir() or _DOTCACHE.is_symlink():
+        return
+    items = []
+    for c in _DOTCACHE.iterdir():
+        if c.is_symlink():
+            continue
+        try:
+            items.append((_du(c), c))
+        except OSError:
+            continue
+    for size, c in sorted(items, key=lambda t: -t[0]):
+        if _free_gb() >= MIN_FREE_GB:
+            return
+        say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {MIN_FREE_GB:g} GB，清可重下的缓存 {c}（{size / 2**30:.1f} GB）")
+        if c.is_dir():
+            shutil.rmtree(c, ignore_errors=True)
+        else:
+            c.unlink(missing_ok=True)
+
+
 def _free_gb() -> float:
     return shutil.disk_usage(HOME).free / 2**30
 
@@ -1543,7 +1600,8 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
 
 
 def _disk_gate(say=print) -> str | None:
-    """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data 缓存；都清了还不够就返回原因（不领单）。"""
+    """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data、bench-cache 缓存，再清 ~/.cache 其余
+    可重下的（大的先）；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
     try:
         _prune_glyph_dbs(say)
@@ -1582,10 +1640,17 @@ def _disk_gate(say=print) -> str | None:
         if cache.exists():
             say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {MIN_FREE_GB:g} GB，清缓存 {cache}")
             shutil.rmtree(cache, ignore_errors=True)
+    if _free_gb() < MIN_FREE_GB:
+        try:
+            _clean_dotcache(say)
+        except Exception as e:  # noqa: BLE001 —— 清缓存失败不碍判断
+            say(f"清 ~/.cache 出错（忽略）：{e}")
     free = _free_gb()
     if free >= MIN_FREE_GB:
         return None
-    return f"磁盘剩余 {free:.1f} GB，低于 {MIN_FREE_GB:g} GB（已清 job 目录和缓存，仍不够），不领单；请扩盘"
+    # 口径同 `df -h ~` 的「可用」（statvfs f_bavail，GiB），不是 du 估算；空闲时每轮重查，回到门槛以上就自动领单
+    return (f"磁盘剩余 {free:.1f} GB（{HOME} 所在盘，同 df 可用），低于 {MIN_FREE_GB:g} GB"
+            f"（已清 job 目录和缓存，仍不够），不领单；每轮重查，请扩盘或清盘")
 
 
 def _preflight() -> str | None:

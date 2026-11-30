@@ -93,7 +93,7 @@ def test_runner_bench_writes_result(tmp_path):
                         "params": {"x": 1}, "publish": True, "baseline": True, "note": "基线"}, _write("regressed"))
     j.run_bench()
     args, kw = j.calls[0]
-    assert args[:5] == ("bench", "run", "cut-2d", "--book", "988g3f0wsu")
+    assert args[:5] == ("bench", "run", "cut-2d", "--book", "988g3f0wsu") and "--drop-work" in args
     assert args[args.index("--vol") + 1] == "01" and args[args.index("--arg") + 1] == "set=small"
     assert "--publish" in args and "--baseline" in args and args[args.index("--note") + 1] == "基线"
     assert kw["ok"] == (0, 1) and kw["write"] is True                 # regressed 退出码 1 也要收结果
@@ -160,3 +160,20 @@ def test_manager_min_optional_and_not_hashed(monkeypatch):
     assert "需 manager≥0.7.15" in SP.summary(b)
     with pytest.raises(SP.SpecError):
         SP.normalize({**raw, "manager_min": "new"})
+
+
+def test_bench_spec_ws_glob_follows_bench_book():
+    """bench 单的书写在 bench.book：ws_glob／ws_repo／book_id 跟它走，不落成殿本缺省（11-29 史記 #18425）。"""
+    s = norm(kind="bench", cv="dev", bench={"id": "decide-gate", "book": "988g3f0wsu"})
+    assert s["ws_glob"] == "988g3f0wsu-*" and SP.book_id(s) == "988g3f0wsu"
+    assert s["ws_repo"] == SP.WS_REPOS["988g3f0wsu"]
+    s = norm(kind="bench", cv="dev", bench={"id": "cut-2d", "book": "bxgb"})      # 不是 10 位书 ID：照旧缺省
+    assert s["ws_glob"] == SP.DEFAULT_WS_GLOB
+
+
+def test_ws_repos_cover_book_repos_named_by_id():
+    """guji-workspace 下以书 ID 开头的书仓都要登记，没登记的单准备时会退回旧总仓找不到目录（11-29 漢書 #18431）。"""
+    for bid in ("96mid1ogzk", "988g3f0wsu", "995ejelvk0", "988g89tszv", "98y6h42f41"):
+        assert SP.WS_REPOS[bid].startswith(f"guji-workspace/{bid}-")
+    s = SP.normalize({"kind": "rerun", "cv": "dev", "book": "01", "ws_glob": "988g89tszv-*"}, resolve=lambda ref: C1)
+    assert s["ws_repo"] == "guji-workspace/988g89tszv-han-shu-wen-yuan-ge"

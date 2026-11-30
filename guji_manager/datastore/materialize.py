@@ -98,6 +98,13 @@ def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,
     img_stats = {}
     absent_shas: set[str] = set()
     img_err: list[BaseException] = []
+    if images and reuse is not None:
+        if cache is None:
+            from .._cv import BlobCache
+            cache = BlobCache()
+        linked = _seed_cache(images, reuse, cache)
+        if linked:
+            img_stats["seeded"] = linked
 
     def fetch_images() -> None:
         nonlocal img_stats
@@ -105,7 +112,7 @@ def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,
             for ext in sorted(by_ext):
                 st = cache.ensure(src, by_ext[ext], bucket=bucket, ext=ext)
                 absent_shas.update(st.get("missing", ()))
-                img_stats = {k: img_stats.get(k, 0) + v for k, v in st.items() if k != "missing"}
+                img_stats = {**img_stats, **{k: img_stats.get(k, 0) + v for k, v in st.items() if k != "missing"}}   # 留住 seeded
         except BaseException as e:               # noqa: BLE001 —— 回主线程再抛
             img_err.append(e)
 
@@ -198,6 +205,34 @@ def _whole_rows(src, tbl: str, ws: str, cols, need: list[str], files: dict):
     yield from first
     for b in batches[1:]:
         yield from src.rows(tbl, ws, cols=cols, src_path=b)
+
+
+def _seed_cache(images: dict[str, str], reuse, cache) -> int:
+    """图缓存里缺、本机现成副本里有同 sha 的图：硬链进缓存，就不用再向 R2 要（11-30，执行机 bench 冷拉全唐文
+    8.2 万张图约 3–10 分钟，而 ``~/.guji-data`` 里明明有；跑完一单存包后图缓存会被清，下一次又冷）。
+
+    只读本机文件：核过整文件 sha 才链，不改原文件；链不了（跨盘等）就跳过，照旧从 R2 取。缓存文件按 sha 只写一次，
+    之后只会被整个删掉，不会原地改写，所以和原文件共用一份数据没有串改的风险。返回链进去的张数。"""
+    n = 0
+    for p, sha in images.items():
+        if cache.has(sha):
+            continue
+        local = reuse(p)
+        if local is None:
+            continue
+        try:
+            if sha256(Path(local).read_bytes()) != sha:
+                continue
+            dst = cache.path(sha)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(f".{dst.name}.link{os.getpid()}")
+            tmp.unlink(missing_ok=True)
+            os.link(local, tmp)
+            tmp.replace(dst)
+            n += 1
+        except OSError:
+            continue
+    return n
 
 
 def _texts(src, ws: str, files: dict, reuse, repair_gaps: bool = False) -> tuple[dict[str, bytes], int, int, list[str]]:

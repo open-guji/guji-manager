@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,21 +46,41 @@ EVICT_FREE_GB = float(os.environ.get("GUJI_BENCH_FREE_GB") or 15)
 
 
 def _held(cache: Path, book: str) -> bool:
-    """别的进程正拿着这本书的备资源锁（在用它的缓存）。没有 fcntl 当作没人用。"""
+    """别的进程正拿着这本书的备资源锁，或正在用它的缓存跑（`in_use` 的共享锁）。没有 fcntl 当作没人用。"""
     try:
         import fcntl
     except ImportError:                                    # pragma: no cover
         return False
-    f = cache / "locks" / f"{book}.lock"
-    if not f.exists():
-        return False
-    with open(f, "a") as fh:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        fcntl.flock(fh, fcntl.LOCK_UN)
+    for name in (f"{book}.lock", f"{book}.use"):
+        f = cache / "locks" / name
+        if not f.exists():
+            continue
+        with open(f, "a") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(fh, fcntl.LOCK_UN)
     return False
+
+
+@contextmanager
+def in_use(cache: Path, book: str):
+    """整个 bench 跑的时候（备资源＋执行）对这本书拿共享锁：同机别的 bench 单淘汰缓存时跳过它。备资源锁 `lock` 只罩备资源
+    那一段，执行时书的产物、中心库副本仍在用；guard 拆成多张单并行后同机同时跑几本书，淘汰得更勤（GM2 11-30）。"""
+    try:
+        import fcntl
+    except ImportError:                                    # pragma: no cover
+        yield
+        return
+    d = cache / "locks"
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / f"{book}.use", "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_SH)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def _ws_of(cache: Path, book: str) -> str | None:
@@ -96,26 +117,65 @@ def prune_work(d: Path, keep: int | None = None) -> int:
     return len(old)
 
 
-def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None) -> int:
-    """盘上剩余不到 `min_free_gb`（缺省 EVICT_FREE_GB）时，按最近使用从旧到新删别的书的缓存：
-    `books/<书>`、`products/<书>`、`datahome/<分支>/<该书工作区>`，以及 `dataset-gc`。都能重取（只多一次下载）。
-    不动 `keep` 这本、不动别的进程正拿着锁的书、不动测试集稀疏检出（`dataset/`，小且各书共用）。返回删掉的条数。"""
-    min_free = EVICT_FREE_GB if min_free_gb is None else min_free_gb
+#: bench-cache 自己占的空间上限（GB）：缺省按盘大小取 35%（14G 小盘约 5G、40G 盘 14G），与「盘剩余」两条哪条不满足都淘汰
+CACHE_MAX_GB = os.environ.get("GUJI_BENCH_CACHE_MAX_GB")
+CACHE_MAX_FRAC = 0.35
+
+
+def _own_bytes(p: Path) -> int:
+    """目录里本缓存自己占的字节：硬链接（v0.7.36 起图从 ~/.guji-data 硬链，`st_nlink>1`）删了也不腾地方，不算。"""
+    n = 0
+    stack = [p]
+    while stack:
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(Path(e.path))
+                    elif e.is_file(follow_symlinks=False):
+                        st = e.stat(follow_symlinks=False)
+                        if st.st_nlink <= 1:
+                            n += st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size
+                except OSError:
+                    continue
+    return n
+
+
+def cache_cap_gb(cache: Path) -> float:
+    if CACHE_MAX_GB:
+        return float(CACHE_MAX_GB)
+    return shutil.disk_usage(cache).total / 2**30 * CACHE_MAX_FRAC
+
+
+def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None, max_gb: float | None = None) -> int:
+    """盘上剩余不到 `min_free_gb`（缺省 EVICT_FREE_GB，盘小于它的两倍时取盘的 35%），或 bench-cache 自己占的超过
+    `max_gb`（缺省 `cache_cap_gb`）时，按最近使用从旧到新删别的书的缓存：`books/<书>`、`products/<书>`、
+    `datahome/<分支>/<该书工作区>`、`work/*/<书>`，以及 `dataset-gc`、没人在跑时的 `corpus-pins`。都能重取（只多一次下载）。
+    不动 `keep` 这本、不动别的进程正拿着锁或在跑的书、不动测试集稀疏检出（`dataset/`，小且各书共用）。返回删掉的条数。"""
     say = say or (lambda m: print(m, file=sys.stderr))
     if not cache.exists():
         return 0
+    total = shutil.disk_usage(cache).total / 2**30
+    min_free = EVICT_FREE_GB if min_free_gb is None else min_free_gb
+    if min_free_gb is None and total < 2 * min_free:
+        min_free = total * CACHE_MAX_FRAC                  # 14G 小盘：留 15G 永远做不到，每次都清光；改按盘的比例
+    cap = cache_cap_gb(cache) if max_gb is None else max_gb
 
     def free() -> float:
         return shutil.disk_usage(cache).free / 2**30
-    if free() >= min_free:
-        return 0
-    units: list[tuple[float, Path]] = []
+    units: list[tuple[float, list[Path]]] = []
     books = {p.name for sub in ("books", "products") for p in (cache / sub).glob("*") if p.is_dir()}
-    for b in books - {keep}:
-        if _held(cache, b):
-            continue
+    books |= {p.name for p in (cache / "work").glob("*/*") if p.is_dir()}
+    held = {b for b in books if _held(cache, b)}
+    for b in books - {keep} - held:
         ws = _ws_of(cache, b)
         group = [p for p in (cache / "books" / b, cache / "products" / b) if p.is_dir()]
+        group += [p for p in (cache / "work").glob(f"*/{b}") if p.is_dir()]
         if not group:
             continue
         used = max(p.stat().st_mtime for p in group)        # 先后按书仓／产物目录的使用时间（touch 记）
@@ -125,14 +185,27 @@ def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None) ->
     gc = cache / "dataset-gc"
     if gc.is_dir():
         units.append((gc.stat().st_mtime, [gc]))
+    pins = cache / "datahome" / "bench-cache" / "corpus-pins"     # 各书共用（按 sha）；别的书在跑时可能正读，只在没人跑时清
+    if pins.is_dir() and not (held - {keep}):
+        units.append((pins.stat().st_mtime, [pins]))
+    if free() >= min_free and cap <= 0:
+        return 0
+    size = None
+    if free() >= min_free:
+        size = _own_bytes(cache) / 2**30
+        if size <= cap:
+            return 0
     n = 0
     for _, group in sorted(units, key=lambda u: u[0]):
-        if free() >= min_free:
+        if free() >= min_free and (size is None or size <= cap):
             break
+        why = f"盘剩余不到 {min_free:.1f} GB" if free() < min_free else f"自己占的超过上限 {cap:.1f} GB"
+        if size is not None:
+            size -= sum(_own_bytes(p) for p in group) / 2**30
         for p in group:
             shutil.rmtree(p, ignore_errors=True)
             n += 1
-        say(f"    bench-cache 盘剩余不到 {min_free:g} GB：淘汰 {', '.join(str(p.relative_to(cache)) for p in group)}")
+        say(f"    bench-cache {why}：淘汰 {', '.join(str(p.relative_to(cache)) for p in group)}")
     return n
 
 
@@ -190,6 +263,15 @@ def lock(cache: Path, book: str, timeout: float = 3600):
 
 
 # ------------------------------------------------------------------ 册号
+def same_vol(a, b) -> bool:
+    """宽认同一册：字面相同，或去掉前缀后末段数字相同（`vol01`／`01`／`1`／`001` 同册）。只用在 bench 点册与金标对号。"""
+    a, b = str(a), str(b)
+    if a == b:
+        return True
+    ma, mb = re.findall(r"\d+", a), re.findall(r"\d+", b)
+    return bool(ma and mb and re.fullmatch(r"(vol)?\d+", a) and re.fullmatch(r"(vol)?\d+", b) and int(ma[-1]) == int(mb[-1]))
+
+
 def canon_vols(data: Path, plan: dict) -> tuple[dict, dict]:
     """金标 plan 的册号换成中心库册配置（`books/<册>.yaml`）的写法：同一册按数值认（口径同 cv `core.volume_id.same_volume`，
     1、01、001 同册；如脉经金标 `01`、中心库 11-27 起 `1`）。金标不改，bench 自己按 `ctx.vols` 造视图。
@@ -197,18 +279,30 @@ def canon_vols(data: Path, plan: dict) -> tuple[dict, dict]:
     def same_volume(a, b) -> bool:                          # 同 cv core.volume_id.same_volume（不经门面直引 cv 内部，自写一份）
         a, b = str(a), str(b)
         return a == b or (a.isdigit() and b.isdigit() and int(a) == int(b))
-    books = [f.stem for f in (Path(data) / "books").glob("*.yaml")] if (Path(data) / "books").is_dir() else []
+    files = sorted((Path(data) / "books").glob("*.yaml")) if (Path(data) / "books").is_dir() else []
+    books = [f.stem for f in files]
+    aliases = {b: _aliases(f) for b, f in zip(books, files)}   # 改过名的册 yaml 写 aliases: [旧名]（殿本 vol01→01，11-27）
     out, ren = {}, {}
     for v, pages in plan.items():
         if str(v) in books:
             out[v] = pages
             continue
-        hit = [b for b in books if same_volume(b, v)]
+        hit = [b for b in books if same_volume(b, v) or any(same_volume(x, v) for x in aliases[b])]
         nv = hit[0] if len(hit) == 1 else v
         if nv != v:
             ren[str(v)] = nv
         out[nv] = pages
     return out, ren
+
+
+def _aliases(f: Path) -> list[str]:
+    try:
+        import yaml
+        d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+    except Exception:                                      # noqa: BLE001 —— 读不了就当没别名
+        return []
+    a = d.get("aliases") if isinstance(d, dict) else None
+    return [str(x) for x in a] if isinstance(a, list) else []
 
 
 # ------------------------------------------------------------------ 模型
@@ -280,6 +374,20 @@ def _sparse_dataset(cache: Path, rels: list[str], ref: str | None = None) -> Pat
     return d.resolve()
 
 
+def dataset_loose(ds: Path, rels: list[str] | None = None) -> list[str]:
+    """这次要用的金标分片里不是测试集仓已提交版本的东西（没提交的改动、未跟踪的文件）；整个目录不是 git 仓也算。
+    空表＝读的是冻结版。金标要长期存进 open-guji-dataset，bench 读冻结的那份，不读本机临时文件（用户 11-29 定）。"""
+    try:
+        if _git("rev-parse", "--is-inside-work-tree", cwd=ds) != "true":
+            return [f"{ds}（不是 git 仓）"]
+    except Exception:                                     # noqa: BLE001
+        return [f"{ds}（不是 git 仓）"]
+    paths = sorted({r.strip("/") for r in (rels or []) if r and (ds / r.strip("/")).exists()}) or ["."]
+    out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", *paths], cwd=ds,
+                         capture_output=True, text=True, check=True).stdout   # 不 strip：首行开头的空格是状态位
+    return [ln[3:] for ln in out.splitlines() if ln.strip()]
+
+
 def gold_dir(spec, book: str, vols: list[str], ds: Path) -> Path | None:
     """这本书的金标目录；没有返回 None（→ no_gold）。册一级显式表按第一个给的册取。"""
     rel = spec.gold_rel(book, vols[0] if vols else None)
@@ -343,20 +451,38 @@ def _find_repo(book: str) -> str:
 
 
 def _pull_cache(book: str, p: Path) -> subprocess.CompletedProcess:
-    """更新缓存里的书仓。本机有 `~/<书仓名>` 就同准备脚本先 fetch 它（会话挂上的仓才有凭据），再从它快进；
-    没有才直接 pull GitHub。"""
+    """更新缓存里的书仓。本机有 `~/<书仓名>` 就同准备脚本先 fetch 它（会话挂上的仓才有凭据），再从它取远端 main 对齐；
+    没有才直接 fetch GitHub。取法（显式引用取远端 main、取完 ls-remote 核远端）与跑批准备共用 `jobs.book_repo`。"""
+    from ..jobs import book_repo as BR
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    run = lambda argv, cwd: subprocess.run(argv, cwd=cwd, capture_output=True, text=True, env=env)   # noqa: E731
     src = _local_repo(book)
-    if src is None:
-        return subprocess.run(["git", "pull", "-q", "--ff-only"], cwd=p, capture_output=True, text=True, env=env)
-    r = subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=src, capture_output=True, text=True, env=env)
+    fail = lambda msg: subprocess.CompletedProcess(["git"], 1, "", msg)   # noqa: E731
+    # 远端跟踪引用显式写出：检出时浅克隆／按提交取过的仓，`git fetch origin main` 不一定更新 origin/main，
+    # 缓存就一直从旧引用「快进」到旧提交，报书仓没有新 k（11-29 史記 #18425：main 11-26 已有 k28，worker-34 缓存停在 k27）
+    try:
+        want = BR.fetch_main(src or p)
+    except BR.RepoError as e:
+        return fail(str(e))
+    # 缓存是 bench 自己的副本，直接对齐到远端 main（reset --hard，未跟踪的不动），不快进：本机书仓 HEAD 可能带本地提交
+    # （11-29 #18437 worker-7：~/<书仓> 在 002d5c3、远端 main c993545，从它克隆的缓存快进「已是最新」却不在 main 上）
+    if src is not None:
+        r = run(["git", "fetch", "-q", str(src), "refs/remotes/origin/main"], p)
+        if r.returncode:
+            return r
+    r = run(["git", "reset", "-q", "--hard", want], p)
     if r.returncode:
         return r
-    r = subprocess.run(["git", "fetch", "-q", str(src), "refs/remotes/origin/main"], cwd=p,
-                       capture_output=True, text=True, env=env)
-    if r.returncode:
-        return r
-    return subprocess.run(["git", "merge", "-q", "--ff-only", "FETCH_HEAD"], cwd=p, capture_output=True, text=True, env=env)
+    head = run(["git", "rev-parse", "HEAD"], p).stdout.strip()
+    if want and head != want:                              # 快进完不在远端 main 上（缓存检出了别的提交／分支）：别拿它冒充最新
+        return fail(f"缓存书仓 HEAD {head[:10]} 不是远端 main {want[:10]}")
+    # 再问一次 GitHub 上 main 现在在哪：fetch 退出码 0 却没拿到新提交时（11-29 worker-34 两份都停在 11-24 的 k27），
+    # 本地两份互相对得上也是旧的。问不到（没网）不判
+    try:
+        BR.check_fresh(src or p, head)
+    except BR.RepoError as e:
+        return fail(f"缓存{e}")
+    return r
 
 
 def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = True) -> Path:
@@ -390,6 +516,13 @@ def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = Tr
     if local:                                          # 远端仍指 GitHub，以后 pull 拿正式版本
         o = _git("remote", "get-url", "origin", cwd=local)
         _git("remote", "set-url", "origin", o, cwd=p)
+        # 从本机书仓克隆＝拿到的是它当时的检出：它停旧（11-29 #18436 worker-34：领单前清了 bench-cache，重克隆自停在 k27 的
+        # ~/<书仓>）缓存就跟着旧。克隆完照更新路径取一次远端 main、核远端，不新鲜就报缺资源
+        if update:
+            r = _pull_cache(book, p)
+            if r.returncode:
+                raise Missing("code", f"从本机书仓 {local} 克隆后更新到远端 main 失败：{(r.stderr or r.stdout).strip()[-200:]}",
+                              "查网络／令牌；或 --offline 明说用本机书仓，或 --ws 指本机书仓")
     return p
 
 
@@ -406,7 +539,7 @@ LIGHT_EXCLUDE = ("feedback/events/", "feedback/uid/", "feedback/consumed/", "fee
                  "feedback/lists/", "review/", "output/")
 
 
-def central(ws: Path, dh: Path, glyph: bool) -> Path:
+def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     """`guji db pull` 拉册配置、语料、组配置等共享层；glyph 时整拉（连字形库与借库）**并重建 glyph.db**，否则跳过字形库与
     `LIGHT_EXCLUDE`（部分副本，push 会被拒；bench 不写库）。返回数据目录。
 
@@ -420,11 +553,54 @@ def central(ws: Path, dh: Path, glyph: bool) -> Path:
     if not glyph:
         cmd += ["--no-rebuild", "--no-glyph"] + [x for p in LIGHT_EXCLUDE for x in ("--exclude", p)]
     e = {**os.environ, "GUJI_DATA_HOME": str(dh), "GUJI_WORKSPACE": str(ws), "PYTHONIOENCODING": "utf-8"}
+    from .._cv import data_home
+    from ..datastore.workcopy import REUSE_HOME_ENV
+    home = data_home()
+    hc = Path(home) / str(m.get("branch") or "main") / str(m["ws"])
+    if info is not None:
+        info["bench_copy"] = (Path(dh) / str(m.get("branch") or "main") / str(m["ws"]) / ".central-state.json").is_file()
+    if Path(home).resolve() != Path(dh).resolve():
+        e[REUSE_HOME_ENV] = str(home)                      # 本机常用副本（~/.guji-data）里同 sha 的文件和图直接用，冷拉不再全量下（11-30）
+        if info is not None:
+            info["home_copy"] = str(hc) if hc.is_dir() else None
+        if hc.is_dir():
+            # 有现成副本就不下快照、也不替库存新快照（bench 的副本是一次性的；全唐文实测存快照一项约 2–3 分钟）
+            e["GUJI_DATA_SNAPSHOT"] = "0"
+    if glyph:
+        e["GUJI_CACHE_DIR"] = str(_pull_cache_dir())       # 重建 glyph.db 的派生特征缓存放在 bench-cache 外，清 bench-cache 不连带清它
     r = subprocess.run(cmd, env=e, capture_output=True, text=True)
     if r.returncode:
         raise Missing("config", f"guji db pull 失败：{(r.stderr or r.stdout).strip()[-300:]}",
                       "要中心库读令牌（gsecrets export）")
+    if info is not None:
+        info.update(_pull_stats(r.stdout))
     return dh / str(m.get("branch") or "main") / str(m["ws"])
+
+
+#: bench 拉库重建 glyph.db 时 cv 的派生特征缓存（`<此目录>/glyph-derived/<cv 代码键>.sqlite`）。全唐文实测（4 核）：
+#: 缓存命中重建 61 秒、不命中 160 秒。原先跟着 bench 的书仓检出放在 bench-cache 里，低盘清 bench-cache 就没了（11-30 worker-37）。
+#: 放 `~/.cache` 下：盘真不够时领单前清理（`_clean_dotcache`，大的先）照样能清；每换一版 cv 代码键就变，只留最近 2 份。
+PULL_CACHE_KEEP = 2
+
+
+def _pull_cache_dir() -> Path:
+    d = Path(os.environ.get("GUJI_BENCH_PULL_CACHE") or (Path.home() / ".cache" / "guji-bench-pull"))
+    keys = sorted((d / "glyph-derived").glob("*.sqlite"), key=lambda p: p.stat().st_mtime, reverse=True) \
+        if (d / "glyph-derived").is_dir() else []
+    for old in keys[PULL_CACHE_KEEP:]:
+        for f in (old, old.with_name(old.name + "-journal"), old.with_name(old.name + "-wal")):
+            f.unlink(missing_ok=True)
+    return d
+
+
+def _pull_stats(out: str) -> dict:
+    """`guji db pull` 打的 JSON 里挑出能看出冷热、复用命中的几项（11-30 CV4：执行机 central 段仍 225–323 秒，要看本机副本命中没有）。"""
+    try:
+        d = json.loads(out[out.index("{"):])
+    except (ValueError, TypeError):
+        return {}
+    keep = ("scan", "files", "reused", "fetched", "image_cache", "snapshot_rev", "snapshot_bytes")
+    return {k: d[k] for k in keep if k in d}
 
 
 def central_rev(dh: Path, ws: Path, data: Path | None = None) -> str | None:

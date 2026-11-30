@@ -10,6 +10,10 @@
 
 一句话分界：**会改变识别产物字节的在 cv，其余在 manager**。所以改 manager 不用给 cv 发版，也不会让任何一册的产物过期。0.4 起拆分完成：cv 里已没有 manager 一侧的代码，`guji` 里整理流程的命令都由 manager 提供，cv 只留识别本身的（`pipeline`／`step`／`status` 等）。2026-11-22 起命令按五步加前缀，如 `guji pipeline seg check`（不带前缀的老写法照旧能用）。
 
+## 经验与案例在哪
+
+踩坑、各书案例和实战经验已搬到 [guji-agent 经验仓](https://github.com/open-guji/guji-agent/tree/main/plugins/guji/knowledge)（Claude 插件 `guji` 自带；终端装插件即可，云端会话克隆即可）。本 Wiki 只保留介绍和教程；旧页面留一行指针，链接不会断。
+
 ## 先看哪页
 
 ![五步](images/stages.png)

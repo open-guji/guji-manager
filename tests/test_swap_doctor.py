@@ -31,13 +31,13 @@ def test_tokens_missing(monkeypatch):
     D.check_tokens(r)
     t = r.text()
     assert r.failed and "GUJI_ACTOR" in t and "gsecrets" in t
-    assert "⚠ 令牌 CELLREVIEW_TOKEN" in t        # 可选：只提示不算 ✗
+    assert "CELLREVIEW_TOKEN" not in t           # 11-29 退役：不再提示（读旧 KV、pending --kv 都没了）
     monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "x")
     monkeypatch.setenv("GH_TOKEN", "x")
     monkeypatch.setenv("GUJI_ACTOR", "a")
     r = D.Report()
     D.check_tokens(r)
-    assert not r.failed          # 没有 CELLREVIEW_TOKEN 也过（0.5.0 起缺省读收件箱）
+    assert not r.failed
 
 
 def test_versions_too_old_warn_not_fail():

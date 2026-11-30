@@ -64,7 +64,10 @@ DEFAULT_WS_GLOB = "96mid1ogzk-*"
 # 册 ID → 这部书自己的工作区仓（仓根即工作区）。ws_glob 的册 ID 在表里、又没显式给 ws_repo 时用它（2026-10-30 起）。
 WS_REPOS = {"96mid1ogzk": "guji-workspace/96mid1ogzk-si-ku-zong-mu",
             "988g3f0wsu": "guji-workspace/988g3f0wsu-shi-ji-wen-yuan-ge",   # 史記文淵閣本（2026-10-31）
-            "995ejelvk0": "guji-workspace/995ejelvk0-quan-tang-wen"}       # 全唐文（2026-11-20：roundcheck 单只给 --book-id、新执行机没克隆就备不了工作区）
+            "995ejelvk0": "guji-workspace/995ejelvk0-quan-tang-wen",       # 全唐文（2026-11-20：roundcheck 单只给 --book-id、新执行机没克隆就备不了工作区）
+            "988g89tszv": "guji-workspace/988g89tszv-han-shu-wen-yuan-ge",  # 漢書文淵閣本（2026-11-29：#18431 没登记，准备退回旧总仓找不到目录）
+            "98y6h42f41": "guji-workspace/98y6h42f41-zhu-feng-lin-ji",      # 朱楓林集（2026-11-29 同补）
+            "99k3i35yww": "guji-workspace/mai-jing"}                       # 脉经（2026-11-30 CV0：书仓名不带书 id，bench 找 99k3i35yww-* 找不到）
 
 
 def book_id(spec: dict) -> str | None:
@@ -256,6 +259,8 @@ def normalize(raw: dict, *, resolve=None) -> dict:
             raise SpecError("uidsync 要给 base＝要入账的 main 包标签（同册同标签只跑一次）")
         if s["compare_to"] or s["output"]["pack"] or s["run"]:
             raise SpecError("uidsync 只入身份账：不收 compare_to、run，不存包")
+    if not s.get("ws_glob") and kind == "bench" and re.match(r"^[0-9a-z]{10}$", s["bench"]["book"]):
+        s["ws_glob"] = f"{s['bench']['book']}-*"      # bench 的书写在 bench.book；不跟它走会落成殿本缺省（11-29 史記 #18425）
     s["ws_glob"] = s.get("ws_glob") or DEFAULT_WS_GLOB
     if not re.match(r"^[A-Za-z0-9_*.-]+$", s["ws_glob"]):
         raise SpecError(f"ws_glob 不合规：{s['ws_glob']!r}")

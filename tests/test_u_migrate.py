@@ -72,7 +72,7 @@ def test_apply_appends_only(tmp_path):
     re_ = make_event("r1", 7, RULING_KIND, EventTarget(step="seed_admit", unit="cell", key=cell, book=B), rp, actor="model")
     rl.append([re_])
     he = make_event("h1", 3, "confirm", EventTarget(step="seed_admit", unit="cell", key=cell, anchor={"source_rev": "r"}),
-                    {"v": "confirm", "shape": "玄"})
+                    {"v": "confirm", "shape": "玄", "level": "human", "by": "tester@example.com", "channel": "console"})
     el.append([he])
     anc = tmp_path / "fb" / "anchors" / f"{B}.jsonl"
     anc.parent.mkdir(parents=True, exist_ok=True)
@@ -225,7 +225,7 @@ def test_bind_rescue_and_unvoid(tmp_path):
     el = EventLog(fb / "events")
     cell = f"{B}:3:2:3"
     he = make_event("h1", 3, "confirm", EventTarget(step="seed_admit", unit="cell", key=cell, anchor={"source_rev": "r"}),
-                    {"v": "confirm", "shape": "玄"})
+                    {"v": "confirm", "shape": "玄", "level": "human", "by": "tester@example.com", "channel": "console"})
     el.append([he])
     vp = M.void_path(el) / f"{B}.jsonl"
     vp.parent.mkdir(parents=True)

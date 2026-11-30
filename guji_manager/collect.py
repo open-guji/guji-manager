@@ -6,7 +6,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 
 1. ``db pull`` 一次（增量）。
 2. 读线上单：rev、出单版产物包（``rev-<rev>``，没有就退到 ★main 包）。
-3. ``cellvotes draft --from-kv --items --pack``（读票、出草稿；挂起照旧）→ ``cellvotes write``（写人裁事件、落了票的条目标已裁、
+3. ``cellvotes draft --from-inbox --items --pack``（读票、出草稿；挂起照旧）→ ``cellvotes write``（写人裁事件、落了票的条目标已裁、
    条目标已裁）。批次名 ``H-web-<册>-<日期>-<时分>``。
 4. **定字直接写 book-text**：本次写下的定字票（``v=confirm`` 带字），加上 ``--batch`` 点名的早先人裁批次（过绑定表），
    逐格对 book-text 现文（dev）：
@@ -366,6 +366,24 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
             notes.append(f"{tag}与包里窗口对不上（{why}），不落")
             continue
         out[bare(k)] = (ch, f"AI文意/{g}/按格")
+
+
+def ai_exclude_cells(book: str) -> set[str]:
+    """AI 路径不落的格（无册前缀）。环境变量 ``GUJI_AI_EXCLUDE`` 指向文本文件，每行 ``<册>:<页>:<列>:<格>``，``#`` 起注释。
+    用在「某批 AI 裁定要等看图结果再落」的格（殿本 hardpair 与 GM3 看图批重合格，11-30）。"""
+    p = os.environ.get("GUJI_AI_EXCLUDE")
+    out: set[str] = set()
+    if not p:
+        return out
+    try:
+        for ln in Path(p).read_text(encoding="utf-8").splitlines():
+            ln = ln.split("#", 1)[0].strip()
+            parts = ln.split(":")
+            if len(parts) == 4 and parts[0] == book:
+                out.add(":".join(parts[1:]))
+    except OSError:
+        pass
+    return out
 
 
 def write_rekeys(book: str, rk: list, batch: str | None = None) -> int:
@@ -781,8 +799,12 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 except Exception as e:  # noqa: BLE001
                     ai, ai_notes = {}, [f"AI 裁定读不出来（{type(e).__name__}: {str(e)[:200]}），这次不落"]
                 notes += ai_notes
+                skip_ai = ai_exclude_cells(book)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
+                        continue
+                    if k in skip_ai:
+                        notes.append(f"AI 裁定 {k} 在排除名单（GUJI_AI_EXCLUDE），不落")
                         continue
                     want[k] = v
                     n_ai += 1
@@ -1175,28 +1197,22 @@ def books_with_votes(votes: list[dict], open_of) -> list[str]:
 
 
 def votes_from_flag() -> str:
-    """收单读网站票的来源：缺省中心库 web_inbox（``--from-inbox``，A20 11-22 起 D1 为网站票真源）；
-    ``GUJI_VOTES_FROM=kv`` 应急改读网站 KV（KV 已不再写入，只是旧数据）。"""
+    """收单读网站票的来源：中心库 web_inbox（``--from-inbox``，D1 是网站票真源）。网站 KV 已不再写入，
+    ``GUJI_VOTES_FROM=kv`` 2026-11-29 退役：设了就报错，不悄悄读别的来源。"""
     v = (os.environ.get("GUJI_VOTES_FROM") or "inbox").strip().lower()
-    if v not in ("kv", "inbox"):
-        raise SystemExit(f"GUJI_VOTES_FROM 只能是 kv 或 inbox：{v}")
-    return "--from-inbox" if v == "inbox" else "--from-kv"
+    if v != "inbox":
+        raise SystemExit(f"GUJI_VOTES_FROM 只能是 inbox（kv 已退役，网站不再写 KV）：{v}")
+    return "--from-inbox"
 
 
 def auto_books(ws: Path, text_id: str) -> list[str]:
-    """``--books auto``：读一遍网站条目票（KV），挑出有票落在还开着的条目上的册（ZM 11-19：不知道哪些册有新票，
-    只能全拉自己比）。要 CELLREVIEW_TOKEN；先拉库，条目以库为准。"""
-    from .cli_cellvotes import _fetch_kv_items
+    """``--books auto``：读一遍网站条目票（中心库 web_inbox），挑出有票落在还开着的条目上的册（ZM 11-19：不知道哪些册有新票，
+    只能全拉自己比）。先拉库，条目以库为准。"""
     from .datastore.workcopy import data_dir
     from .review import pending_items as P
-    if votes_from_flag() == "--from-inbox":
-        from .feedback import web_inbox as WI
-        votes = WI.item_votes(WI.fetch("cellreview", text_id)[0], text_id)
-    else:
-        tok = os.environ.get("CELLREVIEW_TOKEN")
-        if not tok:
-            raise SystemExit("--books auto 要读网站票：设 CELLREVIEW_TOKEN")
-        votes = _fetch_kv_items(text_id, tok)
+    from .feedback import web_inbox as WI
+    votes_from_flag()                                 # GUJI_VOTES_FROM=kv 已退役：设了就报错
+    votes = WI.item_votes(WI.fetch("cellreview", text_id)[0], text_id)
     data = data_dir(ws)
 
     def open_of(ch: str) -> set[str]:

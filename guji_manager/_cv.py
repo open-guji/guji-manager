@@ -133,6 +133,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "GroupClfTableBackend": ("groups.backends", "GroupClfTableBackend"),
     "JysRuleBackend": ("groups.backends", "JysRuleBackend"),
     "RrImageBackend": ("groups.backends", "RrImageBackend"),
+    "cands_prereq_missing": ("eval.benches.read", "rare_index_missing"),   # land 现算候选字前查前置条件（cv 2026-11-29 登记；旧 cv 没有时 land 当缺环境、跳过）
     "counts_as_human": ("feedback.events", "counts_as_human"),
     "counts_as_pin": ("feedback.events", "counts_as_pin"),   # cv b161293 事件分级（GM4）
     "event_level": ("feedback.events", "event_level"),

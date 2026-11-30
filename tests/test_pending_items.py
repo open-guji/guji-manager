@@ -117,7 +117,6 @@ def test_cellvotes_item_votes_map_to_current_cell(tmp_path, monkeypatch):
     import argparse
     from guji_manager import cli_cellvotes as CV
     monkeypatch.setenv("GUJI_FEEDBACK_DIR", str(tmp_path / "feedback"))
-    monkeypatch.setenv("GUJI_VOTES_FROM", "kv")      # 离线读快照文件（缺省已改读收件箱）
     s = P.ItemStore.open(tmp_path, "bk", "004")
     P.reconcile(s, _cells(("1:1:1", "a")), src="r1", fps={"1:1:1": "f1"})
     P.reconcile(s, _cells(("1:1:5", "a")), src="r2", fps={"1:1:5": "f1"})   # 重切后挪到 1:1:5
@@ -129,7 +128,7 @@ def test_cellvotes_item_votes_map_to_current_cell(tmp_path, monkeypatch):
             "choice": "char", "char": "於", "voter": "aa", "ts": 1}
     other = {**vote, "item": "pi_ffffffffffff", "voter": "bb"}
     snap.write_text(json.dumps(vote) + "\n" + json.dumps(other) + "\n", encoding="utf-8")
-    args = argparse.Namespace(items=True, from_kv=False, from_file=None, site_book="bk", rev="004-r2", token_env="X")
+    args = argparse.Namespace(items=True, from_kv=False, from_file=str(snap), site_book="bk", rev="004-r2")      # 离线读快照文件
     votes, where = CV._votes(args)
     assert [(v["a"], v["rev"]) for v in votes] == [("1:1:5", "004-r2")]
     assert "1 条找不到条目" in where

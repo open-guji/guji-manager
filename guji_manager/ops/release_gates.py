@@ -112,8 +112,9 @@ def load_ledger(book: str, root: Path | None = None) -> tuple[dict[tuple[int, in
 
 # ── 待审单在哪（GUJI-711）────────────────────────────────
 #
-# 10-20 起公众待审单只在中心库 `feedback/lists/proofing/<书>/<章>.pending.json`（网站 proofing-sync 从这里发布），
-# 本地在数据目录 `$GUJI_DATA_HOME/<分支>/<工作区>/feedback/lists/proofing/…`（`lists_dir()` 已指过去）。
+# 11-28 起待审的真源是条目 `feedback/lists/pending/<书>/<章>.items.jsonl`，land 不再导出整张单；本模块读单时**先由条目现拼**
+# （`sheet_from_items`），拼不出（没有条目文件）才退回旧的 `feedback/lists/proofing/<书>/<章>.pending.json`（10-20 到 11-28 的存量，不再更新）。
+# 本地在数据目录 `$GUJI_DATA_HOME/<分支>/<工作区>/feedback/lists/…`（`lists_dir()` 已指过去）。
 # `<书>` 是 book-text 的书 id（四庫總目 `96mid1ogzk`），`<章>` 是章号 NNN（`volNN` 册即 `0NN`）。
 
 PROOFING = "proofing"
@@ -124,6 +125,22 @@ _CHAP = re.compile(r"\d{3}")
 
 def proofing_path(book_text_id: str, chapter: str, root: Path | None = None) -> Path:
     return (root or lists_dir()) / PROOFING / book_text_id / f"{chapter}.pending.json"
+
+
+def sheet_from_items(book_text_id: str, chapter: str, root: Path | None = None) -> Path | None:
+    """条目文件 → 整张单形状的临时 json（`P.export_sheet`：open＋resolved 的格，`cells[]`）。没有条目文件 → None。
+    写在系统临时目录，不进数据目录（数据目录里 `proofing/` 下的文件会被当清单推进中心库）。"""
+    import tempfile
+    from ..review import pending_items as P
+    lists = root or lists_dir()
+    data = lists.parent.parent
+    if not P.items_path(data, book_text_id, chapter).is_file():
+        return None
+    doc = P.export_sheet(P.ItemStore.open(data, book_text_id, chapter))
+    out = Path(tempfile.gettempdir()) / "guji-pending-sheets" / book_text_id / f"{chapter}.pending.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return out
 
 
 def chapter_of(book: str, chapter: str | None = None) -> str | None:
@@ -190,6 +207,10 @@ def resolve_pending(arg: str | Path | None, book: str, chapter: str | None = Non
         if new is not None and new.is_file():
             return new, moved + "，改读这份"
         return None, moved + "；那里也没有，只认重切清单"
+    if target is not None and target.name.endswith(".pending.json"):
+        alt = sheet_from_items(target.parent.name, target.name[:-len(".pending.json")], root)
+        if alt is not None:
+            return alt, f"待审单：由条目现拼（{target.parent.name}/{target.name[:-len('.pending.json')]}）"
     if target is None:
         return None, f"{how}推不出章号／书 id，没找中心库待审单（给 --chapter，或 --pending <书>/<章>）；只认重切清单"
     if not target.is_file():

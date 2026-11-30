@@ -231,3 +231,23 @@ def test_prune_data_home_keeps_unexported_glyph_db(tmp_path, monkeypatch):
     monkeypatch.setattr(CG, "glyph_hooks", lambda w: type("H", (), {"fingerprint": staticmethod(lambda p: "new")})())
     monkeypatch.setattr(R, "_free_gb", lambda: 1.0)
     assert R._prune_data_home(lambda m: None, target_gb=5) == 0 and d.exists()
+
+
+def test_disk_gate_clears_rest_of_dotcache_last_biggest_first(tmp_path, monkeypatch):
+    """_CACHES 清完还不够：~/.cache 其余的（pip、huggingface…）大的先清，够了就停；符号链接不跟（11-29 worker-7 剩 4.8G）。"""
+    monkeypatch.setattr(R, "HOME", tmp_path)
+    monkeypatch.setattr(R, "_CACHES", ())
+    dc = tmp_path / "dotcache"
+    (dc / "pip").mkdir(parents=True); (dc / "pip" / "a").write_bytes(b"x" * 300)
+    (dc / "huggingface").mkdir(); (dc / "huggingface" / "m").write_bytes(b"x" * 100)
+    keep = tmp_path / "book-repo"; keep.mkdir(); (keep / "experiments").mkdir()
+    (dc / "link").symlink_to(keep)
+    monkeypatch.setattr(R, "_DOTCACHE", dc)
+    monkeypatch.setattr(R, "MIN_FREE_GB", 5)
+    monkeypatch.setattr(R, "_free_gb", lambda: 10 if not (dc / "pip").exists() else 0)   # 清完最大的 pip 就够了
+    monkeypatch.setattr(R, "_clean_job_dirs", lambda: None)
+    monkeypatch.setattr(R, "_prune_glyph_dbs", lambda *a, **k: None)
+    monkeypatch.setattr(R, "SWEEP_FREE_GB", 0)
+    R._clean_dotcache(say=lambda *_: None)
+    assert not (dc / "pip").exists() and (dc / "huggingface").exists()   # 大的先清，够了就停
+    assert keep.exists() and (keep / "experiments").exists()      # 符号链接指的书仓不动

@@ -40,7 +40,8 @@ def _ruling(cell, **kw):
 
 def _human(cell, unit="cell"):
     from guji_manager._cv import EventTarget, make_event
-    return make_event("h", 1, "confirm", EventTarget(step="seed_admit", unit=unit, key=cell), {"v": "confirm", "shape": "曰"})
+    return make_event("h", 1, "confirm", EventTarget(step="seed_admit", unit=unit, key=cell),
+                      {"v": "confirm", "shape": "曰", "level": "human", "by": "tester@example.com", "channel": "console"})
 
 
 def test_full_cell():

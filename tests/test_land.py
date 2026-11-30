@@ -582,3 +582,59 @@ def test_export_meta_non_dianben_from_book_config(tmp_path, monkeypatch):
     m = json.loads(f.read_text(encoding="utf-8"))["defaults"]
     assert m["book"] == {"id": "99k3i35yww", "title": "脈經", "edition": "x"}
     assert m["volume"] == {"index": 1, "cv_book": "01"}
+
+
+def test_maybe_ensure_cands_gating(tmp_path, monkeypatch, capsys):
+    """缺省自动：前置条件缺了跳过（不白等 40 分钟）、齐了才跑；--audit-cands 强制、--no-audit-cands 不跑。"""
+    import argparse
+    calls = []
+    monkeypatch.setattr(land, "ensure_cands", lambda ws, book: calls.append(book) or True)
+    ns = lambda **k: argparse.Namespace(audit_cands=False, no_audit_cands=False, **k)       # noqa: E731
+    monkeypatch.setattr(land, "cands_prereqs_missing", lambda ws, book: "缺 CNN 权重")
+    assert land.maybe_ensure_cands(tmp_path, "vol01", ns()) == "skipped" and calls == []
+    assert "缺 CNN 权重" in capsys.readouterr().err
+    assert land.maybe_ensure_cands(tmp_path, "vol01", argparse.Namespace(audit_cands=True, no_audit_cands=False)) == "forced" and calls == ["vol01"]
+    monkeypatch.setattr(land, "cands_prereqs_missing", lambda ws, book: None)
+    assert land.maybe_ensure_cands(tmp_path, "vol02", ns()) == "auto" and calls == ["vol01", "vol02"]
+    assert land.maybe_ensure_cands(tmp_path, "vol03", argparse.Namespace(audit_cands=False, no_audit_cands=True)) == "off" and len(calls) == 2
+
+
+def test_cands_prereqs_missing_cold_cache(tmp_path):
+    """字块缓存是空的：直接说缺，不去 import 重模块。"""
+    assert "字块缓存是空的" in land.cands_prereqs_missing(tmp_path, "vol01")
+
+
+def test_human_deduct_union_old_behavior_without_u(tmp_path):
+    """不传 u 的老调用：与旧口径逐位相同。"""
+    st = _store(tmp_path, [_cell("1:1:1")])
+    cells = [_cell("1:1:1"), _cell("2:2:2"), {**_cell("3:3:3"), "recheck": True}]
+    a = land.human_deduct(st, cells, {"1:1:1", "2:2:2", "3:3:3"})
+    b = land.human_deduct(st, cells, {"1:1:1", "2:2:2", "3:3:3"}, human_us=set(), us_of={})
+    assert a == b
+
+
+def test_human_deduct_union_u_hit_when_cell_key_misses(tmp_path):
+    """人裁那边的格号没对上（human 里是别的号），但这一格的 u 在人裁格的 u 集合里：并集也扣，不新开。"""
+    st = _store(tmp_path, [_cell("1:1:1")])
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"9:9:9"}, human_us={77}, us_of={"2:2:2": 77})
+    assert [c["cell"] for c in keep] == [] and drop == ["2:2:2"]
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"9:9:9"}, human_us={88}, us_of={"2:2:2": 77})     # u 也对不上：不扣
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
+
+
+def test_human_deduct_union_item_under_old_cell_same_u_is_not_new(tmp_path):
+    """条目停在旧格号 2:2:1、同 u=5；新单里这格是 2:2:2（格号漂了）、人裁也在 2:2:2：已有条目（按 u 认），不能扣——
+    扣了 reconcile 会把旧格号上的条目当「机器不再判待审」关掉。"""
+    st = _store(tmp_path, [_cell("2:2:1")])
+    for r in st.items.values():
+        r["u"] = 5
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"2:2:2"}, human_us={5}, us_of={"2:2:2": 5})
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"2:2:2"})          # 旧口径（不带 u）：会误扣——这就是要补的洞
+    assert [c["cell"] for c in keep] == [] and drop == ["2:2:2"]
+
+
+def test_human_deduct_union_recheck_never_deducted(tmp_path):
+    st = _store(tmp_path, [_cell("1:1:1")])
+    keep, drop = land.human_deduct(st, [{**_cell("2:2:2"), "recheck": True}], {"2:2:2"}, human_us={7}, us_of={"2:2:2": 7})
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
