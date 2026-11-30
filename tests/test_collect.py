@@ -384,3 +384,20 @@ def test_verify_book_checks_site_pending_not_sheet(monkeypatch, tmp_path):
     assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "verify-fail"
     monkeypatch.setattr(C, "live_pending", lambda t, ch: None)
     assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "verify-fail"
+
+
+def test_box_problem_holds_alt_cut_columns(tmp_path, monkeypatch):
+    """备选切法列（包里同号格不是 book-text 的那一格）一律不自动落；其余列照旧交给格框检查（GM4 11-30，脉经 1 册 p11 第 12 列）。"""
+    import json
+    from guji_manager import collect as C, cli_cellvotes as CV
+    d = tmp_path / "b1" / "align_ref"
+    d.mkdir(parents=True)
+    (d / "p0011.json").write_text(json.dumps({"align_ref": {"alt_cols": [12]}}), encoding="utf-8")
+    monkeypatch.setattr(CV, "_box_checker", lambda book, cord, tol: (lambda a: None))
+    monkeypatch.setattr(CV, "_MAIN_ROOT", [None])
+    monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
+    box = C._box_problem_fn("b1", str(tmp_path), tmp_path / "x.cord.json")
+    assert "备选切法列" in box("11:12:2")
+    assert box("11:12:2b") and box("11:12:20")
+    assert box("11:11:2") is None
+    assert box("12:12:2") is None

@@ -2,6 +2,7 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]
 
+- PATCH（11-30，GM4，CV4 复现脉经 1 册 p11）：`guji collect` 备选切法列（row_segment `alt_cut`，收尾 `alt_cols`）不自动落——包里这一列有主、备两套格网，同号格不是同一格，人裁按框绑到的包格号换算成 book-text 格号会错位；这类列的格走「格框对不上，等重放」（`_box_problem_fn` 包一层 `page_alt_cols`）。
 - PATCH（11-30，CV2，CV0 要）：`guji seg check` 报告加「弹性 DP 无解（空栏列）」节：本册 row_segment 产物有列级「弹性 DP 无解」、而册配置没写 `row_segment.blank_column_grid: true` 时提示（cv #2253 缺省开但不让没写键的册过期，旧产物不会自动重切）。
 
 ## [未发版]
