@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，CV0 要；史記钉语料 12＋cv 0.10.3、#2241 A/B 在 char_decide 撞 CorpusDrift）：新增 `ops/corpus_repo_drift.py`——册钉了 `corpus: N` 时，取该总号清单里 `root: repo` 的条目（cv 仓内的异体表、never_group、字组规则、字表……），按 sha256 跟**所钉 cv** 的同名文件比（本机装的就是那版读工作树；不是则读本机 cv 仓 `v<版本>` 标签；都取不到退回比装着的并写明）。对不上（改了／缺了）就提示「钉的语料号早于该 cv 的仓内语料文件，读语料的步开跑会撞 CorpusDrift，请本书重出语料号」，列出文件名；cv 新增未登记的顺带报个数。`guji job precheck` 进 ⚠ 提示（同一批差异多册合一行，`--cv` 给了按它比，不改退出码）；`guji status` 多一个报告项 `corpus_repo_drift`（只提示不拦）。
+
 - PATCH（11-30，GM2，ZM 报）：`progress-sync` 看板册号→cv 册名改查中心库 `books` 表（现名、yaml `aliases`、按数值认，与交单核册名同口径），不再写死殿本 `vol{N}`——殿本 99 册改名 01–99 后包口径重算找 `vol86` 失败；新增 `--vol`（按数值认、可重复、须配 `--book`），只补这几册，给了就不收整书的迭代轮次。
 
 - MINOR（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。

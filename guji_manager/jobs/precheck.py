@@ -15,7 +15,9 @@
 
 1. 全批同一个值（不同就是有册漏改或多钉）；
 2. 给了期望值（`--cv`、`--code`、`--glyph-pin`、`--corpus`）就逐册比；
-3. 钉了 `code: N` 的：书仓有 `releases/k<N>.json`，工作副本与清单无差异（`book_code.drift`）。
+3. 钉了 `code: N` 的：书仓有 `releases/k<N>.json`，工作副本与清单无差异（`book_code.drift`）；
+4. 钉了 `corpus: N` 的：该号清单里的 cv 仓内语料文件（异体表、never_group、字组规则……）与所钉 cv（`--cv` 或册生效
+   `cv_version`）逐个比 sha256，对不上就提示「语料号过旧、请本书重出」（只进 ⚠ 提示，不改退出码；`ops/corpus_repo_drift.py`）。
 
 有问题退出码 1。读的是本机副本：交单前先 `guji db pull`、书仓 `git pull`，否则核的是旧配置。
 「从哪步起跑」要按产物新鲜度判，用 `guji status <册> --pages all`（本命令不跑产物）。
@@ -128,6 +130,11 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
             problems.append(f"{k} 全批不一致：" + "，".join(parts))
     for n in sorted({v for v in values["code"] if isinstance(v, int)}):
         problems += code_problems(n, ws)
+    try:                                                 # 钉的语料号早于所钉 cv 的仓内语料文件：只提示不拦（GM2 11-30，CV0 要）
+        from ..ops.corpus_repo_drift import check_books
+        warnings += check_books(rows, ws, expect.get("cv_version"))
+    except Exception as e:                               # noqa: BLE001 —— 提示项算不出来不挡交单
+        warnings.append(f"语料号与 cv 仓内语料文件没核成（{type(e).__name__}: {e}）")
     return {"rows": rows, "problems": problems, "values": values, "warnings": warnings}
 
 
