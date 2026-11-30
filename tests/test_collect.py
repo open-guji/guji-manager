@@ -401,3 +401,17 @@ def test_box_problem_holds_alt_cut_columns(tmp_path, monkeypatch):
     assert box("11:12:2b") and box("11:12:20")
     assert box("11:11:2") is None
     assert box("12:12:2") is None
+
+
+def test_u_conflicts_flags_event_u_not_matching_cell_u():
+    """绑到本格的人裁事件 u 与 book-text 本格 u 不同 → 冲突不落（脉经 11:12:2，CV4 11-30）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import collect as C
+    char = {"pages": [{"page": 11, "columns": [{"col": 12, "cells": [
+        {"a": "11:12:2", "c": "虚", "u": 969}, {"a": "11:12:4", "c": "第", "u": 971}]}]}]}
+    ev = {"e1": NS(target=NS(key="1:11:12:4", anchor={"u": 971})), "e2": NS(target=NS(key="1:11:12:2", anchor={"u": 969}))}
+    rows = {"e1": {"status": "rebound", "bound": "1:11:12:2"}, "e2": {"status": "valid", "bound": "1:11:12:4"}}
+    got = C.u_conflicts("1", ["11:12:2", "11:12:4"], char, rows, ev)
+    assert set(got) == {"11:12:2", "11:12:4"}
+    ok_rows = {"e2": {"status": "valid", "bound": "1:11:12:2"}}
+    assert C.u_conflicts("1", ["11:12:2"], char, ok_rows, ev) == {}
