@@ -6,7 +6,7 @@
 
 ## [未发版]
 
-## [0.7.35] - 测试中
+## [0.7.35] - 2026-11-30
 
 - PATCH（11-29～11-30，清理审计，用户定「manager 发 patch」；理由：网站 KV 11-27 起不再写入，被删的读法读到的是死数据，同类删除 0.7.25 已按 PATCH 发（`pending --kv`）。**注意不兼容**：`--from-kv`／`GUJI_VOTES_FROM=kv` 由可用变报错，`cellvotes reconcile` 子命令与 `--token-env` 参数被删，`land` 缺省改为自动现算候选字）：
   ①`guji land` 候选字 cands/1 缺省自动现算（`maybe_ensure_cands`）：字块缓存、cv 候选字模块、CNN 权重与全字表向量索引齐了才跑，缺了跳过并在 stderr 说明、条目里原有 cands 保留；`--audit-cands` 强制跑（不查前置条件），新增 `--no-audit-cands` 关。齐环境的机器每册最长多等 40 分钟。需 cv 提供 `manager_api.cands_prereq_missing`（cv v0.10.0 起有）；旧 cv 没有该名字时当缺环境跳过。
