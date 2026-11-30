@@ -137,6 +137,15 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             _t0 = time.time()
             res["corpus"], env["corpus"] = R.corpus(ws, dh, list(plan), pv)
             _tick("corpus", _t0)
+        if "glyph_lib" not in need and spec.mode == "run" and "code" in need and not a.offline and \
+                any(isinstance(((pv.get(v) or {}).get("glyph_pin") or [None])[0], int) for v in plan):
+            # bench 现跑管线、册又钉了字形库（殿本 g24）：row_segment 读 output/glyph-g<N>.db，登记没写 glyph_lib 也得建，
+            # 否则 GlyphPinMissing（11-30 #18734 cut-2e-frame；原来靠缓存里上次留下的库，低盘淘汰后就断）。先整拉再建。
+            _t0 = time.time()
+            res["data"] = str(R.central(ws, dh, glyph=True, info=env.setdefault("central_pull_glyph", {})))
+            env["glyph_pin"] = R.glyph_pins(ws, dh, list(plan), pv)
+            env["glyph_pin_auto"] = True
+            _tick("glyph_pins", _t0)
         if "glyph_lib" in need:
             if not plan:
                 raise R.Missing("glyph_lib", f"{spec.id} 没给册清单（plan 或 --vol），不知道建哪版字形库")
