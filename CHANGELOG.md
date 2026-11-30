@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM4）：加 .github/workflows/collect-all.yml，GitHub Action 手动触发跑 scripts/collect_all.py（定时注释待开；需 secrets GUJI_DATA_TOKEN_PROD、BOOK_TEXT_PUSH_TOKEN、GH_TOKEN_WEB、GUJI_REPO_READ_TOKEN）。服务器收单已撤，改走 Action。
+
 ## [0.7.43] - 2026-11-30
 
 - PATCH（11-30，GM2，cv rc/v0.10.7 护栏 #18734、#18736 取资源没跑成）：① bench 拉中心库到自己的一次性副本（bench-cache/datahome，与本机常用副本不同）时 `guji db pull` 带 `--force`，副本里有残留改动（汉书 workspace.yaml）不再整单缺资源；`--ws` 用本机副本时不加。② bench 现跑管线（mode=run、needs 含 code）而册钉了字形库（殿本 g24）时，登记没写 glyph_lib 也整拉并建 `glyph-g<N>.db`（env.glyph_pin_auto），不再靠缓存里上次留下的库、低盘淘汰后 GlyphPinMissing。
