@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM4）：`scripts/collect_all.py`（定时收单脚本，不需 AI，部署见 `doc/collect-all-部署.md`）：发站时册号照收单台账原样（中心库现行写法：脉经、朱楓林集、北行 1，史記 01–42），不再硬拼三位（服务器上脉经发站 only=99k3i35yww/001 一章没匹配）；每轮 `--fresh`、`db pull` 被挡时强拉、没出新台账时不读旧台账也不发站。
+
 ## [0.7.39] - 2026-11-30
 
 - PATCH（11-30，GM2）：`guji pending-stats` 连网读条目表时 `grp` 是 `{"id","m"}`、`ref` 套两层字典就崩（TypeError unhashable dict，朱楓林集报）；`taxonomy` 一律剥到字符串，字组取 id。
