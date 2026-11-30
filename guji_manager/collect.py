@@ -809,6 +809,18 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             for k, (c_, b_) in u_got.items():
                 if k not in want and c_ not in PLACEHOLDERS:
                     want[k] = (c_, b_)
+        # 绑定表把别格的人裁绑到本格（脉经 11:12:2：第 的事件按格框绑到产物包的 2 号格，book-text 的 2 号格是 虚，
+        # 11-30 每轮把虚写回第）：本轮票就落在这一格、现行人裁字却和票不同，且票的字不是占位，按本轮票（同格后到覆盖），
+        # 不信绑定结果，并列进报告（GM4 11-30）
+        from .charnorm import codepoints_of as _cp, load_norm as _ln
+        try:
+            _same = _ln(book, _cp(data_dir(ws), book)).same
+        except Exception:  # noqa: BLE001
+            _same = lambda p_, q_: p_ == q_  # noqa: E731
+        for k, (c, _s) in votes_now.items():
+            if k in want and c and c not in PLACEHOLDERS and not _same(want[k][0], c):
+                notes.append(f"{k} 绑定给出的人裁字「{want[k][0]}」与本轮票「{c}」不同（疑似别格人裁按格框绑过来），按本轮票")
+                want[k] = (c, "票（绑定与票不一致，按票）")
         if a.dry_run:                              # 演练没写票：这次新票按票上的字算（真跑时写完再从 human_chars 取）
             for k, (c, _) in votes_now.items():
                 want[k] = (c, "票（未写）")
