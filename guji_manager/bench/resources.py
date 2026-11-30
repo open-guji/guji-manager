@@ -582,6 +582,9 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     if info is not None:
         info["bench_copy"] = (Path(dh) / str(m.get("branch") or "main") / str(m["ws"]) / ".central-state.json").is_file()
     if Path(home).resolve() != Path(dh).resolve():
+        # bench 自己的一次性副本，从不 push：本地有改动（多半是上次 bench 跑出来的、或中途断了）就丢掉照中心库拉，
+        # 不报「本地有 N 个文件改了还没推」整单缺资源（11-30 #18736 汉书 workspace.yaml）。--ws 用本机常用副本时不加。
+        cmd.append("--force")
         e[REUSE_HOME_ENV] = str(home)                      # 本机常用副本（~/.guji-data）里同 sha 的文件和图直接用，冷拉不再全量下（11-30）
         if info is not None:
             info["home_copy"] = str(hc) if hc.is_dir() else None
