@@ -7,7 +7,7 @@
 - prepare：开跑前把册钉的字形库快照、模型、语料备好，跑 Step5-b 时预建生僻字模板索引（`ops/prep.py`）。
 - finished：整册跑完没有失败页就自动存包、放行格回库（`ops/lib_backfill.py`，书级开关）、库文一致核对（`ops/lib_text_check.py`）、
   启用了 u 的册切分入字格身份账（`uid.advance`）；提醒本机没存包的产物。
-- status：收尾闸、裁放不一致、看图待审、没存包的产物四个报告项。
+- status：收尾闸、裁放不一致、看图待审、语料号过旧（钉的语料清单与所钉 cv 仓内语料文件不符）、没存包的产物五个报告项。
 """
 from __future__ import annotations
 
@@ -91,7 +91,23 @@ def status(book: str, pages: list[int], store) -> list[tuple]:
     return [("closure_gaps", gaps, _print_closure_gaps),
             ("closure_mismatches", mism, _print_closure_mismatches),
             ("vision_pending", _vision_pending(book, pages, store), _print_vision_pending),
+            ("corpus_repo_drift", _corpus_repo_drift(book), _print_corpus_repo_drift),
             (None, None, lambda _v: prep.print_unpacked(book, store))]
+
+
+def _corpus_repo_drift(book: str) -> dict | None:
+    """报告项：钉的语料号早于所钉 cv 的仓内语料文件（开跑会撞 CorpusDrift）。算不出来 → None。"""
+    try:
+        from .ops.corpus_repo_drift import for_status
+        return for_status(book)
+    except Exception as e:  # noqa: BLE001
+        print(f"  （语料号与 cv 仓内文件没核成：{type(e).__name__}: {e}）", file=sys.stderr)
+        return None
+
+
+def _print_corpus_repo_drift(d: dict | None) -> None:
+    from .ops.corpus_repo_drift import print_status
+    print_status(d)
 
 
 def _vision_pending(book: str, pages: list[int], store) -> list[dict] | None:
