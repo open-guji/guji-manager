@@ -112,7 +112,7 @@ def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,
             for ext in sorted(by_ext):
                 st = cache.ensure(src, by_ext[ext], bucket=bucket, ext=ext)
                 absent_shas.update(st.get("missing", ()))
-                img_stats = {k: img_stats.get(k, 0) + v for k, v in st.items() if k != "missing"}
+                img_stats = {**img_stats, **{k: img_stats.get(k, 0) + v for k, v in st.items() if k != "missing"}}   # 留住 seeded
         except BaseException as e:               # noqa: BLE001 —— 回主线程再抛
             img_err.append(e)
 

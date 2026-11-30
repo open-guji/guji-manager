@@ -517,6 +517,14 @@ def test_canon_vols_by_alias(tmp_path):
     assert plan == {"01": [1], "vol02": None} and ren == {"vol01": "01"}
 
 
+def test_same_vol_and_pull_stats():
+    assert R.same_vol("vol01", "01") and R.same_vol("1", "01") and R.same_vol("001", "vol1")
+    assert not R.same_vol("vol01", "02") and not R.same_vol("bxgb", "1") and not R.same_vol("a1", "1")
+    out = 'noise\n{\n "scan": "full", "reused": 3, "fetched": 2, "image_cache": {"have": 5, "seeded": 5}, "x": 1}\n'
+    assert R._pull_stats(out) == {"scan": "full", "reused": 3, "fetched": 2, "image_cache": {"have": 5, "seeded": 5}}
+    assert R._pull_stats("not json") == {}
+
+
 def test_central_passes_reuse_home(tmp_path, monkeypatch):
     """bench 拉自己的 datahome 时把本机常用数据根交给 guji db pull 复用（11-30）；两者同一处时不给。"""
     import subprocess as sp
@@ -533,8 +541,24 @@ def test_central_passes_reuse_home(tmp_path, monkeypatch):
     assert seen[0].get(REUSE_HOME_ENV) == str(home) and REUSE_HOME_ENV not in seen[1]
     assert seen[0].get("GUJI_DATA_SNAPSHOT") != "0"                # 本机没有这部书的副本：快照照用
     (home / "main" / "w1").mkdir(parents=True)
-    R.central(ws, tmp_path / "bench" / "datahome", glyph=True)
+    info: dict = {}
+    R.central(ws, tmp_path / "bench" / "datahome", glyph=True, info=info)
     assert seen[2].get("GUJI_DATA_SNAPSHOT") == "0"
+    assert info["home_copy"] == str(home / "main" / "w1") and info["bench_copy"] is False
+    assert seen[2]["GUJI_CACHE_DIR"].endswith("guji-bench-pull") or "GUJI_BENCH_PULL_CACHE" in seen[2]
+
+
+def test_pull_cache_keeps_recent(tmp_path, monkeypatch):
+    import os
+    import time as _t
+    monkeypatch.setenv("GUJI_BENCH_PULL_CACHE", str(tmp_path))
+    g = tmp_path / "glyph-derived"
+    g.mkdir()
+    for i, k in enumerate(["a", "b", "c"]):
+        (g / f"{k}.sqlite").write_text("x")
+        os.utime(g / f"{k}.sqlite", (_t.time() - 100 + i, _t.time() - 100 + i))
+    assert R._pull_cache_dir() == tmp_path
+    assert sorted(p.name for p in g.iterdir()) == ["b.sqlite", "c.sqlite"]
 
 
 def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
