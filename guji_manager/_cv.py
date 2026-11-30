@@ -9,6 +9,7 @@ pipeline 公开面 `open_guji_cv.api` 可以直接用。守卫：`tests/test_cv_
 from __future__ import annotations
 
 import importlib
+import os
 from pathlib import Path
 from typing import Any
 
@@ -667,7 +668,13 @@ def cv_repo() -> Path:
     """cv 的仓根（检出目录）：原在 cv 包里按 `Path(__file__).parents[…]` 找 cv 仓（脚本、formats/、doc/）的代码搬来后改用这个。
 
     cv 不是可编辑安装时它指向 site-packages 上一层，和搬家前一样找不到那些文件。
-    不用 cv 的 `core.workspace.REPO_ROOT`：那是「仓内默认数据根」，测试会改指它。"""
+    不用 cv 的 `core.workspace.REPO_ROOT`：那是「仓内默认数据根」，测试会改指它。
+
+    环境变量 `GUJI_CV_ROOT` 优先（与 cv `open_guji_cv/cv_root.py` 同口径，cv #2263；Deploy 服务器 cv 非可编辑安装时配），
+    没设（或为空）再退回 `open_guji_cv/` 的上一级。不 import cv 的 `cv_root`：旧 cv 没有它。"""
+    env = os.environ.get("GUJI_CV_ROOT", "").strip()
+    if env:
+        return Path(env)
     import open_guji_cv
     return Path(open_guji_cv.__file__).resolve().parents[1]
 

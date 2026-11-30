@@ -6,7 +6,15 @@
 
 ## [0.7.41] - 2026-11-30
 
-- 从 dev e87c266b 切（dev 上 v0.7.40 之后的全部改动；#1166、#1393 已随 0.7.40 发）。
+- 从 dev a7203d93 切（dev 上 v0.7.40 之后的全部改动；#1166、#1393 已随 0.7.40 发）。
+
+- PATCH（11-30，GM2，CV4／A20 要）：`_cv.cv_repo()` 先认环境变量 `GUJI_CV_ROOT`（与 cv `cv_root.py` 同口径，cv #2263），没设或为空退回 `open_guji_cv/` 上一级。Deploy 服务器 cv 非可编辑安装时配它，执行方取 models、`RUNNER_ROOT`、freeze／release_gates／snap 索引等按它找 cv 仓根；模块级常量在 import 时取值，要在进程启动前设。（#1413）
+
+- 测试（11-30，GM2，#1411）：code_deps 覆盖守卫把 `open_guji_cv.cv_root` 算框架层（cv #2263），不动代码。
+
+- PATCH（11-30，GM2，#18598 bench bottom-border 被拦）：bench 自动稀疏取测试集仓时，金标登记成单个文件（如 `border-detection/bottom-offset/frozen_current.jsonl`）改取它所在目录（`_sparse_dirs`），cone 模式 `sparse-checkout set` 不再报 not a directory、整单缺资源。（#1412）
+
+- PATCH（11-30，GM4，CV4 查实脉经 u969）：`guji collect` 落字前核「绑到本格的人裁事件 u ≟ book-text 本格 u」（`u_conflicts`）：网站旧票的 key/u 是新 char 的、框是旧切分的，按框绑进别格时 u 对不上，这格不落、列进报告、仍待审。（#1410）
 
 - PATCH（11-30，GM2，CV4/A20 要）：执行方 ML 能力探针——领单前自检（`_ml_env_gate`）通过后把 `ml:torch<版本>,tf<版本>,enc:<L2 权重 revision 前 8 位>` 追加进 `worker.runner`，`guji job workers --all` 一眼看各机有无 torch／transformers／SIKU-BERT；低盘清 `~/.cache/huggingface`／`torch` 时作废 30 分钟免查，下次领单前重查重拉（原来这期间领的单 ctx_l2 会悄悄全部 `abstain:no_encoder`）。（#1409）
 

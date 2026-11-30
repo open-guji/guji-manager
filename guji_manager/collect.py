@@ -557,6 +557,29 @@ def _box_problem_fn(book: str, products_root: str | None, cord_path: Path):
     return box
 
 
+def u_conflicts(book: str, cells, char: dict, rows: dict, events: dict) -> dict[str, str]:
+    """要落的格里，绑到这一格的人裁事件带的永久格号 u 与 book-text 这一格的 u 不一致的：{格: 理由}。
+
+    网站票的 key／u 是新 char 的、框却可能来自旧切分（脉经 11-27 20:35 一批旧票，CV4 11-30 查实）：框按绑定落进别的格，
+    u 就对不上。这种格不落字，交待审（GM4 11-30）。``rows``＝``book_bindings`` 的 {事件 id: 绑定行}，``events``＝{事件 id: 事件}。"""
+    cur = _cells(char)
+    want = set(cells)
+    out: dict[str, str] = {}
+    for eid, r in rows.items():
+        if not isinstance(r, dict) or r.get("status") not in ("valid", "rebound"):
+            continue
+        k = bare(r.get("bound") or "")
+        if k not in want or k in out:
+            continue
+        e = events.get(eid)
+        anc = getattr(getattr(e, "target", None), "anchor", None) if e is not None else None
+        eu = anc.get("u") if isinstance(anc, dict) else None
+        cu = (cur.get(k) or {}).get("u")
+        if eu is not None and cu is not None and int(eu) != int(cu):
+            out[k] = f"绑到本格的人裁事件 {eid}（{bare(e.target.key)}）u{eu} ≠ book-text 本格 u{cu}：票的 u 与框所在格不一致"
+    return out
+
+
 def current_human(book: str, products_root: str | None, pages: list[int] | None = None) -> dict[str, str]:
     """现行人裁 {格（无册前缀）: 字}：cv ``feedback.lookup.human_chars``（seed_admit 人裁通道同一口径），绑定按
     ``products_root``（出单版包）算。出错就抛，不退回按格号。"""
@@ -886,6 +909,16 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         if a.batch and u_got:                      # u 直接在 book-text 里查到的格，格号就是 book-text 自己的，不用产物核格框
             _box0 = box
             box = lambda _a: None if _a in u_got else _box0(_a)  # noqa: E731
+        try:                                       # 票的 u 与框所在格的 u 不一致：不落，交待审（见 u_conflicts）
+            from ._cv import EventLog, feedback_root, book_bindings
+            _pgs = sorted({int(k.split(":")[0]) for k in want})
+            _rows = book_bindings(book, pages=_pgs) if _pgs else {}
+            _evs = {e.id: e for e in EventLog(feedback_root()).iter_all() if e.target.key.startswith(f"{book}:")} if _rows else {}
+            for k_, why_ in u_conflicts(book, want, char, _rows, _evs).items():
+                notes.append(f"{k_} {why_}，不落")
+                want.pop(k_, None)
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"u 一致性核对没做成（{type(e).__name__}: {str(e)[:120]}），这次不挡")
         plan = plan_edits(char, want, box, same)
         rep = {k: [list(x) for x in v] for k, v in plan.items()}
         (out / "落文本.json").write_text(json.dumps({"plan": rep, "notes": notes}, ensure_ascii=False, indent=1), encoding="utf-8")
