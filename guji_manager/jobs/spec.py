@@ -69,6 +69,15 @@ WS_REPOS = {"96mid1ogzk": "guji-workspace/96mid1ogzk-si-ku-zong-mu",
             "98y6h42f41": "guji-workspace/98y6h42f41-zhu-feng-lin-ji",      # 朱楓林集（2026-11-29 同补）
             "99k3i35yww": "guji-workspace/mai-jing"}                       # 脉经（2026-11-30 CV0：书仓名不带书 id，bench 找 99k3i35yww-* 找不到）
 
+#: 中心库工作区 id 是短名、不等于 10 位书 ID 的老书（同 uid/audit.WS_BOOK_ID）。bench 登记表按工作区 id 写书（殿本 siku-zongmu），
+#: 找书仓要先换成书 ID（2026-11-30 #18598：按 siku-zongmu-* 找书仓 0 个）。
+WS_SHORT_IDS = {"siku-zongmu": "96mid1ogzk", "beixing-guben": "988g7gsqhd"}
+
+
+def repo_book_id(book: str) -> str:
+    """找书仓用的书 ID：短工作区 id 换成 10 位书 ID，其余原样。"""
+    return WS_SHORT_IDS.get(book, book)
+
 
 def book_id(spec: dict) -> str | None:
     """这条任务属于哪部书（book-index 的 10 位 Book ID）：任务里的 `book` 只是册号（vol01），
