@@ -208,8 +208,11 @@ def _git_repo(d):
 def test_book_ws_uses_home_clone_like_prep(tmp_path, monkeypatch):
     """跑批准备用的 ~/<书仓名>（会话挂上的）在，就从它克隆，不去 GitHub 要凭据（#18365 第 2 次）。"""
     import guji_manager.jobs.spec as SP
+    import subprocess as sp
     home = tmp_path / "home"
-    _git_repo(home / "zz-book")
+    home.mkdir()
+    up = _git_repo(tmp_path / "upstream")                                # 本机书仓的远端用本地仓冒充（克隆后会取一次远端 main）
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
     monkeypatch.setattr(R, "_find_repo", lambda b: (_ for _ in ()).throw(AssertionError("不该去 GitHub 找")))
@@ -505,6 +508,59 @@ def test_canon_vols(tmp_path):
     assert plan == {"1": [5, 6], "053": None, "9": [1]} and ren == {"01": "1"}
 
 
+def test_canon_vols_by_alias(tmp_path):
+    """殿本金标写 vol01，中心库 11-27 起改名 01、册 yaml 留 aliases: [vol01]：按别名认（11-30 CV0 guard 殿本全 skipped）。"""
+    (tmp_path / "books").mkdir()
+    (tmp_path / "books" / "01.yaml").write_text('aliases: ["vol01"]\n', encoding="utf-8")
+    (tmp_path / "books" / "02.yaml").write_text("{}", encoding="utf-8")
+    plan, ren = R.canon_vols(tmp_path, {"vol01": [1], "vol02": None})
+    assert plan == {"01": [1], "vol02": None} and ren == {"vol01": "01"}
+
+
+def test_same_vol_and_pull_stats():
+    assert R.same_vol("vol01", "01") and R.same_vol("1", "01") and R.same_vol("001", "vol1")
+    assert not R.same_vol("vol01", "02") and not R.same_vol("bxgb", "1") and not R.same_vol("a1", "1")
+    out = 'noise\n{\n "scan": "full", "reused": 3, "fetched": 2, "image_cache": {"have": 5, "seeded": 5}, "x": 1}\n'
+    assert R._pull_stats(out) == {"scan": "full", "reused": 3, "fetched": 2, "image_cache": {"have": 5, "seeded": 5}}
+    assert R._pull_stats("not json") == {}
+
+
+def test_central_passes_reuse_home(tmp_path, monkeypatch):
+    """bench 拉自己的 datahome 时把本机常用数据根交给 guji db pull 复用（11-30）；两者同一处时不给。"""
+    import subprocess as sp
+    from guji_manager.datastore.workcopy import REUSE_HOME_ENV
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / ".central.json").write_text('{"ws": "w1", "branch": "main"}', encoding="utf-8")
+    home = tmp_path / "home"
+    monkeypatch.setattr("guji_manager._cv.data_home", lambda: home, raising=False)
+    seen = []
+    monkeypatch.setattr(sp, "run", lambda cmd, env=None, **k: seen.append(env) or sp.CompletedProcess(cmd, 0, "", ""))
+    R.central(ws, tmp_path / "bench" / "datahome", glyph=True)
+    R.central(ws, home, glyph=True)
+    assert seen[0].get(REUSE_HOME_ENV) == str(home) and REUSE_HOME_ENV not in seen[1]
+    assert seen[0].get("GUJI_DATA_SNAPSHOT") != "0"                # 本机没有这部书的副本：快照照用
+    (home / "main" / "w1").mkdir(parents=True)
+    info: dict = {}
+    R.central(ws, tmp_path / "bench" / "datahome", glyph=True, info=info)
+    assert seen[2].get("GUJI_DATA_SNAPSHOT") == "0"
+    assert info["home_copy"] == str(home / "main" / "w1") and info["bench_copy"] is False
+    assert seen[2]["GUJI_CACHE_DIR"].endswith("guji-bench-pull") or "GUJI_BENCH_PULL_CACHE" in seen[2]
+
+
+def test_pull_cache_keeps_recent(tmp_path, monkeypatch):
+    import os
+    import time as _t
+    monkeypatch.setenv("GUJI_BENCH_PULL_CACHE", str(tmp_path))
+    g = tmp_path / "glyph-derived"
+    g.mkdir()
+    for i, k in enumerate(["a", "b", "c"]):
+        (g / f"{k}.sqlite").write_text("x")
+        os.utime(g / f"{k}.sqlite", (_t.time() - 100 + i, _t.time() - 100 + i))
+    assert R._pull_cache_dir() == tmp_path
+    assert sorted(p.name for p in g.iterdir()) == ["b.sqlite", "c.sqlite"]
+
+
 def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
     """盘剩余不够时按最近使用淘汰别的书的缓存；不动本书、不动正拿着锁的书（#18391）。"""
     import os
@@ -520,7 +576,7 @@ def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
             os.utime(c / sub / b, (_t.time() - 1000 + i, _t.time() - 1000 + i))
     (c / "datahome" / "main" / "ws-old").mkdir(parents=True)
     state = {"free": 1.0}
-    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": state["free"] * 2**30})())
+    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": state["free"] * 2**30, "total": 200 * 2**30})())
     real_rmtree = sh.rmtree
 
     def rm(p, **k):
@@ -538,7 +594,7 @@ def test_evict_lru_skips_keep_and_locked(tmp_path, monkeypatch):
     assert n == 3 and not (c / "books" / "old").exists() and not (c / "datahome" / "main" / "ws-old").exists()
     assert (c / "books" / "mid").exists() and (c / "books" / "keep").exists() and (c / "books" / "busy").exists()
     state["free"] = 100
-    assert R.evict(c, "keep", min_free_gb=10) == 0
+    assert R.evict(c, "keep", min_free_gb=10, max_gb=1000) == 0
 
 
 def test_prune_work_keeps_latest(tmp_path):
@@ -547,3 +603,206 @@ def test_prune_work_keeps_latest(tmp_path):
         (d / n).mkdir(parents=True)
     assert R.prune_work(d, keep=1) == 2
     assert sorted(p.name for p in d.iterdir()) == ["20261128-030000", "fetch"]
+
+
+def test_book_ws_update_when_home_clone_tracking_ref_stale(tmp_path, monkeypatch):
+    """~/<书仓名> 的 origin/main 没跟着 `fetch origin main` 更新（浅克隆／按提交取过）时，也要取到远端最新 main（11-29 #18425）。"""
+    import subprocess as sp
+    import guji_manager.jobs.spec as SP
+    up = _git_repo(tmp_path / "upstream")
+    home = tmp_path / "home"
+    home.mkdir()
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
+    sp.run(["git", "config", "--unset-all", "remote.origin.fetch"], cwd=home / "zz-book", check=True)   # 没有跟踪规则
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
+    p = R.book_ws("zz", tmp_path / "cache", None)
+    (up / "k28.json").write_text("1", encoding="utf-8")
+    sp.run(["git", "add", "."], cwd=up, check=True)
+    sp.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "k28"], cwd=up, check=True)
+    assert R.book_ws("zz", tmp_path / "cache", None) == p
+    assert (p / "k28.json").exists()
+
+
+def test_book_ws_update_checks_remote_main(tmp_path, monkeypatch):
+    """fetch 退出 0 却没拿到新提交（本地两份互相对得上但都旧）：问远端 main，落后就报缺资源（11-29 worker-34）。"""
+    import guji_manager.jobs.spec as SP
+    import guji_manager.jobs.book_repo as BR
+    up = _git_repo(tmp_path / "upstream")
+    home = tmp_path / "home"
+    home.mkdir()
+    import subprocess as sp
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
+    p = R.book_ws("zz", tmp_path / "cache", None)
+    sp.run(["git", "remote", "set-url", "origin", "https://example.invalid/zz-book"], cwd=home / "zz-book", check=True)
+    monkeypatch.setattr(BR, "remote_main", lambda url: "f" * 40)
+    monkeypatch.setattr(R.subprocess, "run", _fake_fetch_ok(R.subprocess.run))
+    with pytest.raises(R.Missing, match="落后远端 main"):
+        R.book_ws("zz", tmp_path / "cache", None)
+    monkeypatch.setattr(BR, "remote_main", lambda url: None)        # 问不到远端：不判
+    assert R.book_ws("zz", tmp_path / "cache", None) == p
+
+
+def _fake_fetch_ok(real):
+    """`git fetch … origin` 一律当成功、什么也不取（模拟执行机上 fetch 退出 0 却没拿到新提交）。"""
+    def run(argv, *a, **k):
+        if argv[:2] == ["git", "fetch"] and "origin" in argv:
+            import subprocess as sp
+            return sp.CompletedProcess(argv, 0, "", "")
+        return real(argv, *a, **k)
+    return run
+
+
+def test_book_ws_fresh_clone_from_stale_home_clone_gets_remote_main(tmp_path, monkeypatch):
+    """bench-cache 被清后重克隆：从停旧的 ~/<书仓> 克隆完也要取到远端 main（11-29 #18436 worker-34 缓存重建自停在 k27 的本机书仓）。"""
+    import subprocess as sp
+    import guji_manager.jobs.spec as SP
+    up = _git_repo(tmp_path / "upstream")
+    home = tmp_path / "home"
+    home.mkdir()
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
+    (up / "k28.json").write_text("1", encoding="utf-8")                   # 本机书仓克隆之后远端出了 k28
+    sp.run(["git", "add", "."], cwd=up, check=True)
+    sp.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "k28"], cwd=up, check=True)
+    p = R.book_ws("zz", tmp_path / "cache", None)                         # 缓存不存在：从本机书仓克隆
+    assert (p / "k28.json").exists()
+
+
+def test_book_ws_home_clone_with_local_commit_still_lands_on_remote_main(tmp_path, monkeypatch):
+    """本机书仓 HEAD 带本地提交（在远端 main 之上）：缓存要落在远端 main，不报「HEAD 不是远端 main」（11-29 #18437 worker-7）。"""
+    import subprocess as sp
+    import guji_manager.jobs.spec as SP
+    up = _git_repo(tmp_path / "upstream")
+    home = tmp_path / "home"
+    home.mkdir()
+    sp.run(["git", "clone", "-q", str(up), str(home / "zz-book")], check=True)
+    (home / "zz-book" / "local.txt").write_text("1", encoding="utf-8")       # 执行机本地提交
+    sp.run(["git", "add", "."], cwd=home / "zz-book", check=True)
+    sp.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "local"], cwd=home / "zz-book", check=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setitem(SP.WS_REPOS, "zz", "guji-workspace/zz-book")
+    p = R.book_ws("zz", tmp_path / "cache", None)
+    want = sp.run(["git", "rev-parse", "HEAD"], cwd=up, capture_output=True, text=True).stdout.strip()
+    assert sp.run(["git", "rev-parse", "HEAD"], cwd=p, capture_output=True, text=True).stdout.strip() == want
+    assert not (p / "local.txt").exists()
+
+
+def test_loose_gold_runs_but_not_published(fake, monkeypatch, capsys):
+    """金标不是测试集仓已提交版本（这里 ds 不是 git 仓）：照跑、env 记 dataset_loose，--publish 不写中心库（用户 11-29）。"""
+    spec, ds, tmp = fake
+    a = cli._fix(_args(ds, tmp, extra=["--book", "bk", "--publish"]))
+    r, out = cli.run_one(spec, "bk", a)
+    assert r.status == "ok" and r.env.get("dataset_loose")
+    from guji_manager.bench import publish as P
+    monkeypatch.setattr(P, "publish", lambda *x, **k: pytest.fail("不该发布"))
+    cli._maybe_publish(a, r, out)
+    assert "不写中心库" in capsys.readouterr().out
+
+
+def test_evict_small_disk_cap_and_work(tmp_path, monkeypatch):
+    """14G 小盘：盘剩余门槛按盘的比例；自己占的超上限也淘汰；别的书的 work/ 一起删，在跑（.use 共享锁）的书不动（GM2 11-30）。"""
+    import os
+    import shutil as sh
+    import time as _t
+    c = tmp_path / "bench-cache"
+    for i, b in enumerate(["old", "run", "keep"]):
+        (c / "books" / b).mkdir(parents=True)
+        (c / "work" / "cut-2d" / b / "20261130-000000").mkdir(parents=True)
+        (c / "work" / "cut-2d" / b / "20261130-000000" / "big.bin").write_bytes(b"x" * 300_000)
+        os.utime(c / "books" / b, (_t.time() - 1000 + i, _t.time() - 1000 + i))
+    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": 10 * 2**30, "total": 14 * 2**30})())
+    with R.in_use(c, "run"):
+        n = R.evict(c, "keep", say=lambda m: None, max_gb=0.0001)     # 盘剩 10G ≥ 14×0.35：只因超上限淘汰
+    assert n == 2 and not (c / "books" / "old").exists() and not (c / "work" / "cut-2d" / "old").exists()
+    assert (c / "work" / "cut-2d" / "run").exists() and (c / "work" / "cut-2d" / "keep").exists()
+    assert R.evict(c, "keep", say=lambda m: None, max_gb=100) == 0    # 没超上限、盘够：不动
+
+
+def test_own_bytes_skips_hardlinks(tmp_path):
+    (tmp_path / "a").write_bytes(b"x" * 100_000)
+    os_link = __import__("os").link
+    (tmp_path / "d").mkdir()
+    os_link(tmp_path / "a", tmp_path / "d" / "a")
+    (tmp_path / "d" / "b").write_bytes(b"y" * 100_000)
+    assert 100_000 <= R._own_bytes(tmp_path / "d") < 200_000
+
+
+def test_run_drop_work(fake):
+    spec, ds, tmp = fake
+    a = cli._fix(_args(ds, tmp, extra=["--book", "bk", "--drop-work"]))
+    r, out = cli.run_one(spec, "bk", a)
+    assert r.status == "ok" and (out / "result.json").exists()
+    assert not any((tmp / "cache" / "work" / "t-fake" / "bk").iterdir())
+
+
+class _FakeJobs:
+    def __init__(self):
+        self.jobs, self.res = {}, {}
+
+    def submit(self, conn, spec, h, **k):
+        for jid, j in self.jobs.items():
+            if j["hash"] == h:
+                return {"id": 900 + jid, "status": "duplicate", "duplicate_of": jid, "dup_status": j["status"]}
+        jid = len(self.jobs) + 1
+        self.jobs[jid] = {"id": jid, "status": "queued", "hash": h, "spec": spec}
+        return {"id": jid, "status": "queued"}
+
+    def get(self, conn, jid):
+        return self.jobs.get(jid)
+
+    def results(self, conn, jid, kind=None):
+        return self.res.get(jid, [])
+
+
+def _guard_job_env(fake, monkeypatch):
+    spec, ds, tmp = fake
+    import dataclasses
+    from guji_manager.jobs import spec as SP
+    from guji_manager.jobs import store as S
+    (ds / "fake" / "bk2").mkdir(parents=True)
+    s2 = dataclasses.replace(spec, gold={"bk": "fake/bk", "bk2": "fake/bk2"})
+    monkeypatch.setattr(B, "all_specs", lambda: [s2])
+    monkeypatch.setattr(SP, "resolve_cv", lambda ref, *a, **k: "c" * 40)
+    fj = _FakeJobs()
+    monkeypatch.setattr(S, "DB", lambda *a, **k: (lambda fn, *x, **kw: fn(None, *x, **kw)))
+    for n in ("submit", "get", "results"):
+        monkeypatch.setattr(S, n, getattr(fj, n))
+    monkeypatch.setenv("GUJI_ACTOR", "GM2")
+    return fj, ds, tmp
+
+
+def test_guard_job_splits_per_book_and_collects(fake, monkeypatch, capsys):
+    """guard --job：每个 bench×书 一张单、写清单；--collect 按护栏口径判（有金标没跑成、regressed、没结果都算不过）。"""
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+    a = cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev"]))
+    cli.cmd_guard(a)
+    assert sorted(j["spec"]["bench"]["book"] for j in fj.jobs.values()) == ["bk", "bk2"]
+    assert all(j["spec"]["kind"] == "bench" and j["spec"]["bench"]["id"] == "t-fake" for j in fj.jobs.values())
+    man = next((tmp / "out" / "guard-jobs").glob("*.json"))
+    c = cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--collect", str(man)]))
+    assert cli.collect_guard(c) == 2                                    # 都还在排队
+    ok = {"status": "ok", "guards": [{"metric": "bad", "status": "ok"}], "primary": {"name": "acc", "value": 1}}
+    for jid in fj.jobs:
+        fj.jobs[jid]["status"] = "succeeded"
+        fj.res[jid] = [{"name": f"bench t-fake · bk{jid}", "data": {"result": ok}}]
+    assert cli.collect_guard(c) == 0
+    fj.jobs[2]["status"] = "blocked"
+    fj.res[2] = [{"name": "bench t-fake · bk2", "data": {"result": {"status": "skipped", "reason": "缺 raw"}}}]
+    assert cli.collect_guard(c) == 1
+    fj.res[2] = []
+    assert cli.collect_guard(c) == 1
+    assert "没有 bench 结果" in capsys.readouterr().out
+    cli.cmd_guard(a)                                                     # 同配置再交：指向原单，不另跑
+    assert len(fj.jobs) == 2
+
+
+def test_guard_job_dry_run_and_rejects_legacy(fake, monkeypatch, capsys):
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+    cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev", "--dry-run"])))
+    assert "共 2 张" in capsys.readouterr().out and not fj.jobs
+    with pytest.raises(SystemExit, match="--legacy"):
+        cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev", "--legacy"])))

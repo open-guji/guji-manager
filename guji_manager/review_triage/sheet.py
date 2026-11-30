@@ -30,8 +30,12 @@ def thumb(path: Path, size: int = 72) -> str:
 def build(cells: list[dict], routes: dict, patches: Path, book: str, out: Path,
           layout: str = "cache", per_page: int = 40, per_char: int = 3) -> dict:
     """cells: 每格 {id, ref}；routes: route 命令输出的 cells 字典。返回统计。"""
+    from ..review_pages.wenyi import no_human
+    nh = no_human()            # 己已巳等「拿不准也不出人工页」的组（cv #2291）：快审页也不放
     groups: dict[str, list[str]] = collections.defaultdict(list)
     for r in cells:
+        if r.get("ref") in nh:
+            continue
         if routes.get(r["id"], {}).get("route") == "review":
             groups[r["ref"]].append(r["id"])
     tiles, miss = [], 0

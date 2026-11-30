@@ -42,8 +42,10 @@ def _print(s: str = "") -> None:
 
 def cmd_ingest(args) -> None:
     from .opinions import ingest as I
-    if not args.from_dir and (os.environ.get("GUJI_VOTES_FROM") or "inbox").strip().lower() != "kv":
-        args.from_inbox = True      # A20 11-22：缺省读收件箱（D1 真源）；--from-dir 离线或 GUJI_VOTES_FROM=kv 不走
+    if (os.environ.get("GUJI_VOTES_FROM") or "inbox").strip().lower() != "inbox":
+        raise SystemExit("GUJI_VOTES_FROM 只能是 inbox（kv 已退役，网站不再写 KV）")
+    if not args.from_dir:
+        args.from_inbox = True      # 缺省读收件箱（D1 真源）；--from-dir 离线不走
     src = I.Sources()
     notes = []
     if args.from_dir:

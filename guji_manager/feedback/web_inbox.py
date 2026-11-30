@@ -10,8 +10,8 @@
 
 精校票两种键（A20 交接文档；M10 交接）：
 
-- 按单版 ``cr:<rev>:<书>:<格>:<voter>`` ＝ ``/api/cellreview?rev=&book=`` 读到的；
-- 按条目 ``cr:i:<书>:<条目>:<voter>`` ＝ ``/api/cellreview?items=1&book=`` 读到的。
+- 按条目 ``cr:i:<书>:<条目>:<voter>`` ＝ ``/api/cellreview?items=1&book=`` 读到的（现行，网站 11-27 起只写这一种）；
+- 按单版 ``cr:<rev>:<书>:<格>:<voter>``：已退役，旧票 986 张只读留在库里，本模块不再读（2026-11-29）。
 
 改字／一段／专名（``kind=charfix``）的值是 ``fixes.jsonl`` 的一行（``cf:``／``cs:``／``ce:`` 键）。
 
@@ -101,27 +101,10 @@ def _sorted_values(rows: list[dict], pred) -> list[dict]:
     return [r["value"] for r in live_rows(rows) if pred(r["key"])]
 
 
-def rev_votes(rows: list[dict], book: str, rev: str) -> list[dict]:
-    """按单版记的票（``cr:<rev>:<书>:``），同 ``/api/cellreview?rev=&book=``。"""
-    pre = f"cr:{rev}:{book}:"
-    return _sorted_values(rows, lambda k: k.startswith(pre))
-
-
 def item_votes(rows: list[dict], book: str) -> list[dict]:
     """按条目记的票（``cr:i:<书>:``），同 ``/api/cellreview?items=1&book=``。"""
     pre = f"cr:i:{book}:"
     return _sorted_values(rows, lambda k: k.startswith(pre))
-
-
-def rev_files(rows: list[dict], book: str) -> dict[str, list[dict]]:
-    """按单版的票按 rev 分组成 ``{"<rev>.jsonl": [票…]}``（同中心库快照的文件名），给 ``opinions ingest``。"""
-    out: dict[str, list[dict]] = {}
-    for r in live_rows(rows):
-        parts = r["key"].split(":")
-        if len(parts) < 4 or parts[0] != "cr" or parts[1] == "i" or parts[2] != book:
-            continue
-        out.setdefault(f"{parts[1]}.jsonl", []).append(r["value"])
-    return out
 
 
 def fix_values(rows: list[dict]) -> list[dict]:
@@ -143,13 +126,3 @@ def vote_id(v: dict) -> str:
     if v.get("item"):
         return f"i:{v['item']}:{v.get('voter')}"
     return f"{v.get('rev')}:{v.get('a')}:{v.get('voter')}"
-
-
-def diff_votes(kv: list[dict], inbox: list[dict]) -> dict[str, list[str]]:
-    """两边逐票比：只在 KV、只在收件箱、两边都有但值不同。``inbox`` 要先去墓碑（``item_votes``／``rev_votes`` 已去）：
-    KV 键没了、收件箱是墓碑，两边都不出现，算一致。"""
-    a = {vote_id(v): v for v in kv}
-    b = {vote_id(v): v for v in inbox}
-    same = lambda x, y: json.dumps(x, sort_keys=True, ensure_ascii=False) == json.dumps(y, sort_keys=True, ensure_ascii=False)
-    return {"only_kv": sorted(set(a) - set(b)), "only_inbox": sorted(set(b) - set(a)),
-            "differ": sorted(k for k in set(a) & set(b) if not same(a[k], b[k]))}

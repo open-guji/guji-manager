@@ -40,13 +40,16 @@ def _iou(p, q) -> float:
 
 
 def page_boxes(root: Path, book: str, page: int) -> dict[str, list[float]] | None:
-    """一页所有格（含非字格）的 `bbox_page`：{格号: 框}。没有 cell_shrink 产物 → None。"""
+    """一页所有格（含非字格）的 `bbox_page`：{格号: 框}。没有 cell_shrink 产物 → None。
+    收尾改用备选切法的列（`alt_cols`）取 `alt_columns` 那份的框。"""
+    from ..alt_cut import page_alt_cols, pick_columns
     f = Path(root) / book / "cell_shrink" / f"p{page:04d}.json"
     if not f.is_file():
         return None
     ci = json.loads(f.read_text(encoding="utf-8")).get("char_index") or {}
     return {r["id"]: [float(v) for v in r["bbox_page"]]
-            for col in ci.get("columns") or [] for r in col.get("chars") or [] if r.get("bbox_page")}
+            for col in pick_columns(ci, page_alt_cols(Path(root) / book, page))
+            for r in col.get("chars") or [] if r.get("bbox_page")}
 
 
 def _page_of(iid: str) -> int | None:

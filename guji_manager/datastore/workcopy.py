@@ -330,6 +330,25 @@ def _local(ws_dir: Path, data: Path):
     return f
 
 
+#: 另一个数据根（如执行机常用的 ``~/.guji-data``）：拉库时该根下同一工作区的副本里、整文件 sha 与库里一致的文本和图
+#: 直接用，不再向库和 R2 要。只读它、不改它（文本读字节，图核 sha 后硬链进按 sha 的图缓存）。bench 拉自己的
+#: ``bench-cache/datahome`` 时设（11-30 CV0：执行机冷拉全唐文中心库 4–10 分钟，大头是 8.2 万张字形图）。
+REUSE_HOME_ENV = "GUJI_PULL_REUSE_HOME"
+
+
+def _reuse_home_data(m: dict, data: Path) -> Path | None:
+    root = os.environ.get(REUSE_HOME_ENV)
+    if not root or not m.get("ws"):
+        return None
+    other = Path(root).expanduser() / str(m.get("branch") or "main") / str(m["ws"])
+    try:
+        if not other.is_dir() or other.resolve() == Path(data).resolve():
+            return None
+    except OSError:
+        return None
+    return other
+
+
 # ---- 工作区快照（新机器整拉殿本走中心库约 50 MB、读行多；快照包约 6–7 MB 走 R2，不计 D1 读行）----
 
 SNAPSHOT_ENV = "GUJI_DATA_SNAPSHOT"      # 设 0 关掉快照（不下也不传）
@@ -1025,6 +1044,10 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
     if tmp.exists():
         shutil.rmtree(tmp)
     reuse = _local(ws_dir, data)
+    other = _reuse_home_data(m, data)
+    if other is not None:                        # bench 自己的副本缺的，先用本机常用副本里同 sha 的（只读，见 REUSE_HOME_ENV）
+        mine, theirs = reuse, _local(ws_dir, other)
+        reuse = lambda rel: mine(rel) or theirs(rel)  # noqa: E731
     seed = data.parent / f".{data.name}.seed"
     seed_rev = _seed_from_snapshot(src, ws, seed) if st is None and _snapshots_on(src) else None
     if seed_rev is not None:                     # 新机器：先用快照里的文件，库里只要之后变了的

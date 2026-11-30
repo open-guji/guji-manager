@@ -163,3 +163,20 @@ def test_truncated_manifest_line_kept(tmp_path):
     apply(build_plan({"01": "1"}, data, prod, cache), tmp_path / "bk")
     lines = (prod / "1" / "cell_shrink" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2 and lines[1].startswith('{"key": "p0011"')
+
+
+def test_model_files_report_only(tmp_path):
+    """11-29 殿本：l2model rm／ry 的 train 注释格号被改，sha 变、模型系统判新版。模型文件只报不改；语料 l2 表照改。"""
+    prod, cache, data, _ = _setup(tmp_path)
+    g = data / "config" / "groups"
+    for rel in ("l2model/rm.json", "book_knn/rr.json", "rr_shape.json", "pair_shape_xy.json"):
+        (g / rel).parent.mkdir(parents=True, exist_ok=True)
+        (g / rel).write_text('{"train": ["01:10:1:2"]}\n', encoding="utf-8")
+    (g / "l2").mkdir()
+    (g / "l2" / "rm.json").write_text('{"cells": {"01:10:1:2": {"char": "x"}}}\n', encoding="utf-8")
+    plan = build_plan({"01": "1"}, data, prod, cache)
+    for rel in ("l2model/rm.json", "book_knn/rr.json", "rr_shape.json", "pair_shape_xy.json"):
+        assert any(x.startswith(f"config/groups/{rel}") for x in plan.leftovers), rel
+    apply(plan, tmp_path / "bk")
+    assert '"01:10:1:2"' in (g / "l2model" / "rm.json").read_text(encoding="utf-8")
+    assert '"1:10:1:2"' in (g / "l2" / "rm.json").read_text(encoding="utf-8")

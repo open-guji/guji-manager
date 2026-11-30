@@ -61,3 +61,36 @@ def test_r2_miss_falls_back_to_hf(monkeypatch):
 def test_bounded_kills_on_timeout():
     rc, out = R._run_bounded([sys.executable, "-c", "import time;time.sleep(30)"], 1)
     assert rc == -9
+
+
+def test_caps_records_versions(monkeypatch):
+    _setup(monkeypatch, [(0, "torch=2.5.1 transformers=4.46.3 anthropic=2.3.0"), (0, "/x")])
+    monkeypatch.setattr(R, "_ml_caps", "")
+    assert R._ml_env_gate(lambda *_: None) is None
+    assert R._ml_caps == "ml:torch2.5.1,tf4.46.3,enc:" + R.CTX_ENCODER[1][:8]
+
+
+def test_caps_marks_fresh_install(monkeypatch):
+    _setup(monkeypatch, [(0, "torch=2.5.1 transformers anthropic=2.3.0"), (0, ""), (0, "/x")])
+    monkeypatch.setattr(R, "_ml_caps", "")
+    assert R._ml_env_gate(lambda *_: None) is None
+    assert R._ml_caps.startswith("ml:torch2.5.1,tfnew,")
+
+
+def test_caps_kept_empty_on_fail(monkeypatch):
+    _setup(monkeypatch, [(0, ""), (1, "offline")])
+    monkeypatch.setattr(R, "_ml_caps", "")
+    R._ml_env_gate(lambda *_: None)
+    assert R._ml_caps == ""
+
+
+def test_clean_hf_cache_resets_ml_gate(monkeypatch, tmp_path):
+    (tmp_path / "huggingface").mkdir()
+    (tmp_path / "huggingface" / "w.bin").write_bytes(b"x" * 10)
+    monkeypatch.setattr(R, "_DOTCACHE", tmp_path)
+    monkeypatch.setattr(R, "_ml_ok_at", 123.0)
+    free = iter([0.0, 0.0, 99.0])
+    monkeypatch.setattr(R, "_free_gb", lambda: next(free, 99.0))
+    R._clean_dotcache(lambda *_: None)
+    assert not (tmp_path / "huggingface").exists()
+    assert R._ml_ok_at == 0.0

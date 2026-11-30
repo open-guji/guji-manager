@@ -6,7 +6,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 
 1. ``db pull`` 一次（增量）。
 2. 读线上单：rev、出单版产物包（``rev-<rev>``，没有就退到 ★main 包）。
-3. ``cellvotes draft --from-kv --items --pack``（读票、出草稿；挂起照旧）→ ``cellvotes write``（写人裁事件、落了票的条目标已裁、
+3. ``cellvotes draft --from-inbox --items --pack``（读票、出草稿；挂起照旧）→ ``cellvotes write``（写人裁事件、落了票的条目标已裁、
    条目标已裁）。批次名 ``H-web-<册>-<日期>-<时分>``。
 4. **定字直接写 book-text**：本次写下的定字票（``v=confirm`` 带字），加上 ``--batch`` 点名的早先人裁批次（过绑定表），
    逐格对 book-text 现文（dev）：
@@ -43,6 +43,7 @@ from .products_io import decide_dir
 from .products_io import decide_pages, layer
 
 import argparse
+import shutil
 import datetime as dt
 import json
 import os
@@ -368,6 +369,24 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
         out[bare(k)] = (ch, f"AI文意/{g}/按格")
 
 
+def ai_exclude_cells(book: str) -> set[str]:
+    """AI 路径不落的格（无册前缀）。环境变量 ``GUJI_AI_EXCLUDE`` 指向文本文件，每行 ``<册>:<页>:<列>:<格>``，``#`` 起注释。
+    用在「某批 AI 裁定要等看图结果再落」的格（殿本 hardpair 与 GM3 看图批重合格，11-30）。"""
+    p = os.environ.get("GUJI_AI_EXCLUDE")
+    out: set[str] = set()
+    if not p:
+        return out
+    try:
+        for ln in Path(p).read_text(encoding="utf-8").splitlines():
+            ln = ln.split("#", 1)[0].strip()
+            parts = ln.split(":")
+            if len(parts) == 4 and parts[0] == book:
+                out.add(":".join(parts[1:]))
+    except OSError:
+        pass
+    return out
+
+
 def write_rekeys(book: str, rk: list, batch: str | None = None) -> int:
     """``ai_ruling_chars(rekey=…)`` 收的 (ask, 原裁定)：按 ask 的现行组、提示词版本、窗口另写一条（字、把握、模型照抄，
     why 前缀 rekey）。只追加裁定事件，随本册 ``db sync`` 推库。"""
@@ -454,6 +473,34 @@ def _run(cmd: list, env: dict, tries: int = 1) -> int:
     return rc
 
 
+def _pull(ws: str, env: dict, tries: int = 3) -> int:
+    """``guji db pull``。被本机未推的改动挡住、而且**只有 ``output/glyph_store/`` 下的文件**不一致时（字形库以中心库为准；
+    缺省不推字形库，本机这些改动是 sync 消费 glyph 事件的副产物，11-30 殿本服务器 v2.jsonl／vol01.jsonl 被挡），
+    先把这些文件备份到数据目录旁的 ``glyph-bak-<时间>/`` 再 ``--force`` 重拉；别的文件也不一致就不动，原样失败。"""
+    rc = _run([*GUJI, "db", "pull", "-w", ws], env, tries)
+    if rc == 0:
+        return 0
+    try:
+        from pathlib import Path as _P
+        from .datastore.workcopy import data_dir, local_changes
+        from .datastore.scope import GS
+        changed = list(local_changes(_P(ws)))
+        if not changed or any(not str(c).replace("\\", "/").startswith(GS) for c in changed):
+            return rc
+        data = data_dir(_P(ws))
+        bak = data.parent / f"glyph-bak-{data.name}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+        for c in changed:
+            src = data / str(c)
+            if src.is_file():
+                (bak / str(c)).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, bak / str(c))
+        print(f"  ⚠ db pull 被本机 glyph_store 改动挡住（{len(changed)} 个文件，只有字形库）：已备份到 {bak}，--force 重拉", flush=True)
+        return _run([*GUJI, "db", "pull", "-w", ws, "--force"], env, 1)
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⚠ glyph_store 自动处理没成（{type(e).__name__}: {str(e)[:150]}），按原失败返回", flush=True)
+        return rc
+
+
 def _why(msg: str) -> str:
     """失败原因带上命令输出里最后几行要紧的（报错行、带格号的行），没有就最后 3 行。"""
     keys = ("Error", "错误", "失败", "Exception", "BadRequest", "rev", "格", ":")
@@ -485,7 +532,52 @@ def _box_problem_fn(book: str, products_root: str | None, cord_path: Path):
         except Exception:  # noqa: BLE001
             CV._MAIN_ROOT[0] = None
         os.environ["GUJI_PRODUCTS_DIR"] = products_root
-    return CV._box_checker(book, cord_path, 8.0)
+    inner = CV._box_checker(book, cord_path, 8.0)
+    if not products_root:
+        return inner
+    # 备选切法列（row_segment alt_cut，收尾 alt_cols）：包里这一列有主切法、备选两套格网，同号格不是同一格；
+    # 人裁按框绑到的包格号换算成 book-text 格号会错位（脉经 1 册 p11 第12列：第 的人裁落到包里备选列的 2 号格，
+    # book-text 的 12:2 是 虚；CV4 11-30 复现）。换算没修好前这类页的这一列一律不自动落，等重放（GM4 11-30）
+    from .alt_cut import page_alt_cols
+    _cache: dict[int, frozenset] = {}
+
+    def box(a: str):
+        try:
+            pg, col = (int(x) for x in a.split(":")[:2])
+        except ValueError:
+            return inner(a)
+        if pg not in _cache:
+            try:
+                _cache[pg] = page_alt_cols(Path(products_root) / book, pg)
+            except Exception:  # noqa: BLE001
+                _cache[pg] = frozenset()
+        if col in _cache[pg]:
+            return "备选切法列：包里这一列的格号与 book-text 不是同一套，不自动落"
+        return inner(a)
+    return box
+
+
+def u_conflicts(book: str, cells, char: dict, rows: dict, events: dict) -> dict[str, str]:
+    """要落的格里，绑到这一格的人裁事件带的永久格号 u 与 book-text 这一格的 u 不一致的：{格: 理由}。
+
+    网站票的 key／u 是新 char 的、框却可能来自旧切分（脉经 11-27 20:35 一批旧票，CV4 11-30 查实）：框按绑定落进别的格，
+    u 就对不上。这种格不落字，交待审（GM4 11-30）。``rows``＝``book_bindings`` 的 {事件 id: 绑定行}，``events``＝{事件 id: 事件}。"""
+    cur = _cells(char)
+    want = set(cells)
+    out: dict[str, str] = {}
+    for eid, r in rows.items():
+        if not isinstance(r, dict) or r.get("status") not in ("valid", "rebound"):
+            continue
+        k = bare(r.get("bound") or "")
+        if k not in want or k in out:
+            continue
+        e = events.get(eid)
+        anc = getattr(getattr(e, "target", None), "anchor", None) if e is not None else None
+        eu = anc.get("u") if isinstance(anc, dict) else None
+        cu = (cur.get(k) or {}).get("u")
+        if eu is not None and cu is not None and int(eu) != int(cu):
+            out[k] = f"绑到本格的人裁事件 {eid}（{bare(e.target.key)}）u{eu} ≠ book-text 本格 u{cu}：票的 u 与框所在格不一致"
+    return out
 
 
 def current_human(book: str, products_root: str | None, pages: list[int] | None = None) -> dict[str, str]:
@@ -637,7 +729,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     pre_state = out / "state.json"
     if not a.no_pull and not (not a.fresh and "pull" in _load_state(pre_state).get("done", {})
                                and "sync" not in _load_state(pre_state)["done"]):
-        if _run([*GUJI, "db", "pull", "-w", ws], env, tries=3):
+        if _pull(ws, env, 3):
             return {"status": "blocked", "why": _why("guji db pull 失败")}
     R = Run(out / "state.json", a.fresh or a.dry_run, a.dry_run)
     if R.done("verify") or (R.done("sync") and R.st.get("no_publish")):
@@ -762,6 +854,18 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             for k, (c_, b_) in u_got.items():
                 if k not in want and c_ not in PLACEHOLDERS:
                     want[k] = (c_, b_)
+        # 绑定表把别格的人裁绑到本格（脉经 11:12:2：第 的事件按格框绑到产物包的 2 号格，book-text 的 2 号格是 虚，
+        # 11-30 每轮把虚写回第）：本轮票就落在这一格、现行人裁字却和票不同，且票的字不是占位，按本轮票（同格后到覆盖），
+        # 不信绑定结果，并列进报告（GM4 11-30）
+        from .charnorm import codepoints_of as _cp, load_norm as _ln
+        try:
+            _same = _ln(book, _cp(data_dir(ws), book)).same
+        except Exception:  # noqa: BLE001
+            _same = lambda p_, q_: p_ == q_  # noqa: E731
+        for k, (c, _s) in votes_now.items():
+            if k in want and c and c not in PLACEHOLDERS and not _same(want[k][0], c):
+                notes.append(f"{k} 绑定给出的人裁字「{want[k][0]}」与本轮票「{c}」不同（疑似别格人裁按格框绑过来），按本轮票")
+                want[k] = (c, "票（绑定与票不一致，按票）")
         if a.dry_run:                              # 演练没写票：这次新票按票上的字算（真跑时写完再从 human_chars 取）
             for k, (c, _) in votes_now.items():
                 want[k] = (c, "票（未写）")
@@ -781,8 +885,12 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 except Exception as e:  # noqa: BLE001
                     ai, ai_notes = {}, [f"AI 裁定读不出来（{type(e).__name__}: {str(e)[:200]}），这次不落"]
                 notes += ai_notes
+                skip_ai = ai_exclude_cells(book)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
+                        continue
+                    if k in skip_ai:
+                        notes.append(f"AI 裁定 {k} 在排除名单（GUJI_AI_EXCLUDE），不落")
                         continue
                     want[k] = v
                     n_ai += 1
@@ -801,6 +909,16 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         if a.batch and u_got:                      # u 直接在 book-text 里查到的格，格号就是 book-text 自己的，不用产物核格框
             _box0 = box
             box = lambda _a: None if _a in u_got else _box0(_a)  # noqa: E731
+        try:                                       # 票的 u 与框所在格的 u 不一致：不落，交待审（见 u_conflicts）
+            from ._cv import EventLog, feedback_root, book_bindings
+            _pgs = sorted({int(k.split(":")[0]) for k in want})
+            _rows = book_bindings(book, pages=_pgs) if _pgs else {}
+            _evs = {e.id: e for e in EventLog(feedback_root()).iter_all() if e.target.key.startswith(f"{book}:")} if _rows else {}
+            for k_, why_ in u_conflicts(book, want, char, _rows, _evs).items():
+                notes.append(f"{k_} {why_}，不落")
+                want.pop(k_, None)
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"u 一致性核对没做成（{type(e).__name__}: {str(e)[:120]}），这次不挡")
         plan = plan_edits(char, want, box, same)
         rep = {k: [list(x) for x in v] for k, v in plan.items()}
         (out / "落文本.json").write_text(json.dumps({"plan": rep, "notes": notes}, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1175,28 +1293,22 @@ def books_with_votes(votes: list[dict], open_of) -> list[str]:
 
 
 def votes_from_flag() -> str:
-    """收单读网站票的来源：缺省中心库 web_inbox（``--from-inbox``，A20 11-22 起 D1 为网站票真源）；
-    ``GUJI_VOTES_FROM=kv`` 应急改读网站 KV（KV 已不再写入，只是旧数据）。"""
+    """收单读网站票的来源：中心库 web_inbox（``--from-inbox``，D1 是网站票真源）。网站 KV 已不再写入，
+    ``GUJI_VOTES_FROM=kv`` 2026-11-29 退役：设了就报错，不悄悄读别的来源。"""
     v = (os.environ.get("GUJI_VOTES_FROM") or "inbox").strip().lower()
-    if v not in ("kv", "inbox"):
-        raise SystemExit(f"GUJI_VOTES_FROM 只能是 kv 或 inbox：{v}")
-    return "--from-inbox" if v == "inbox" else "--from-kv"
+    if v != "inbox":
+        raise SystemExit(f"GUJI_VOTES_FROM 只能是 inbox（kv 已退役，网站不再写 KV）：{v}")
+    return "--from-inbox"
 
 
 def auto_books(ws: Path, text_id: str) -> list[str]:
-    """``--books auto``：读一遍网站条目票（KV），挑出有票落在还开着的条目上的册（ZM 11-19：不知道哪些册有新票，
-    只能全拉自己比）。要 CELLREVIEW_TOKEN；先拉库，条目以库为准。"""
-    from .cli_cellvotes import _fetch_kv_items
+    """``--books auto``：读一遍网站条目票（中心库 web_inbox），挑出有票落在还开着的条目上的册（ZM 11-19：不知道哪些册有新票，
+    只能全拉自己比）。先拉库，条目以库为准。"""
     from .datastore.workcopy import data_dir
     from .review import pending_items as P
-    if votes_from_flag() == "--from-inbox":
-        from .feedback import web_inbox as WI
-        votes = WI.item_votes(WI.fetch("cellreview", text_id)[0], text_id)
-    else:
-        tok = os.environ.get("CELLREVIEW_TOKEN")
-        if not tok:
-            raise SystemExit("--books auto 要读网站票：设 CELLREVIEW_TOKEN")
-        votes = _fetch_kv_items(text_id, tok)
+    from .feedback import web_inbox as WI
+    votes_from_flag()                                 # GUJI_VOTES_FROM=kv 已退役：设了就报错
+    votes = WI.item_votes(WI.fetch("cellreview", text_id)[0], text_id)
     data = data_dir(ws)
 
     def open_of(ch: str) -> set[str]:
@@ -1241,7 +1353,7 @@ def cmd_collect(a) -> int:
     os.environ["GUJI_WORKSPACE"] = str(ws)
     if a.books == "auto":
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-        if not a.no_pull and _run([*GUJI, "db", "pull", "-w", ws], env, tries=3):
+        if not a.no_pull and _pull(ws, env, 3):
             raise SystemExit("guji db pull 失败")
         a.no_pull = True                       # 各册不再各拉一次
         books = auto_books(ws, a.text_id)
@@ -1250,7 +1362,7 @@ def cmd_collect(a) -> int:
         if len(books) > 1 and not a.no_pull and not getattr(a, "child", False):
             # 多册只拉一次库（GM4 11-23：原先每册各拉一次，8 册拉 8 次）
             env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-            if _run([*GUJI, "db", "pull", "-w", ws], env, tries=2):
+            if _pull(ws, env, 2):
                 # 上一趟被打断、本地有没推的改动：拉不了，交各册自己判（续跑的册跳过拉库），不在这里整趟停下
                 print("⚠ 整趟拉库没成，各册按各自进度处理（续跑的册不用再拉；不然先 guji db sync）")
             else:
@@ -1315,7 +1427,7 @@ def run_parallel(a, ws: Path, books: list[str], run_log: Path) -> dict:
     from .swap.booktext import DEV_REFSPEC, _git
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     env.setdefault("GUJI_ACTOR", "collect")
-    if not a.no_pull and _run([*GUJI, "db", "pull", "-w", ws], env, tries=3):
+    if not a.no_pull and _pull(ws, env, 3):
         raise SystemExit(_why("guji db pull 失败"))
     src = Path(a.book_text).resolve()
     _git(src, "fetch", "-q", "origin", DEV_REFSPEC)

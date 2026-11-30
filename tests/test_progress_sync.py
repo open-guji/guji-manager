@@ -47,7 +47,33 @@ def test_find_stale_round_done_or_placeholder():
 
 
 def test_cv_name():
-    assert PS._cv_name(PS.DIANBEN, "044") == "vol44" and PS._cv_name("995ejelvk0", "005") == "005" and PS._cv_name("988g3f0wsu", "01") == "01"
+    dian = [("01", ["vol01"]), ("44", ["vol44"]), ("86", ["vol86"])]       # 殿本 11-30 改名 01–99，旧名在 aliases
+    assert PS._cv_name("044", dian) == "44" and PS._cv_name("86", dian) == "86" and PS._cv_name("vol86", dian) == "86"
+    assert PS._cv_name("1", dian) == "01"
+    assert PS._cv_name("005", [("005", [])]) == "005" and PS._cv_name("01", None) == "01"   # 查不到册表：册号本身
+
+
+def test_vol_filter():
+    vols = [{"book": "b", "vol": v, "ws": "w", "pending_review": 0, "pending_at": None, "extra": {}} for v in ("028", "28", "86", "96", "05")]
+
+    class C:
+        def execute(self, sql, *a):
+            class R:
+                def fetchall(_):
+                    if "progress.volume" in sql:
+                        return [tuple(v.values()) for v in vols]
+                    return []
+            return R()
+    got = PS.load(C(), ["b"], ["86", "096"])[0]
+    assert [v["vol"] for v in got] == ["86", "96"]
+    assert [v["vol"] for v in PS.load(C(), ["b"], ["28"])[0]] == ["028", "28"]
+    assert len(PS.load(C(), ["b"])[0]) == 5
+
+
+def test_vol_needs_book():
+    import pytest
+    with pytest.raises(SystemExit):
+        PS.main(["--vol", "86"])
 
 
 def test_pending_from_items_not_rev():

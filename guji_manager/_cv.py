@@ -9,6 +9,7 @@ pipeline 公开面 `open_guji_cv.api` 可以直接用。守卫：`tests/test_cv_
 from __future__ import annotations
 
 import importlib
+import os
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "pending_cells": ("feedback.pending_cells", "pending_cells"),   # 换包收尾：产物→待审格（cv #1835，GM4 11-24）
     "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "groups_of": ("groups.registry", "groups_of"),
+    "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups
+    "wenyi_no_human_groups": ("groups.wenyi", "no_human_groups"),   # 拿不准也不出人工页的组（cv #2291，11-30，己已巳）
     # opinions（P2 搬来）
     "data_home": ("core.workspace", "data_home"),
     "central_data_dir": ("core.workspace", "central_data_dir"),
@@ -133,6 +136,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "GroupClfTableBackend": ("groups.backends", "GroupClfTableBackend"),
     "JysRuleBackend": ("groups.backends", "JysRuleBackend"),
     "RrImageBackend": ("groups.backends", "RrImageBackend"),
+    "cands_prereq_missing": ("eval.benches.read", "rare_index_missing"),   # land 现算候选字前查前置条件（cv 2026-11-29 登记；旧 cv 没有时 land 当缺环境、跳过）
     "counts_as_human": ("feedback.events", "counts_as_human"),
     "counts_as_pin": ("feedback.events", "counts_as_pin"),   # cv b161293 事件分级（GM4）
     "event_level": ("feedback.events", "event_level"),
@@ -666,7 +670,13 @@ def cv_repo() -> Path:
     """cv 的仓根（检出目录）：原在 cv 包里按 `Path(__file__).parents[…]` 找 cv 仓（脚本、formats/、doc/）的代码搬来后改用这个。
 
     cv 不是可编辑安装时它指向 site-packages 上一层，和搬家前一样找不到那些文件。
-    不用 cv 的 `core.workspace.REPO_ROOT`：那是「仓内默认数据根」，测试会改指它。"""
+    不用 cv 的 `core.workspace.REPO_ROOT`：那是「仓内默认数据根」，测试会改指它。
+
+    环境变量 `GUJI_CV_ROOT` 优先（与 cv `open_guji_cv/cv_root.py` 同口径，cv #2263；Deploy 服务器 cv 非可编辑安装时配），
+    没设（或为空）再退回 `open_guji_cv/` 的上一级。不 import cv 的 `cv_root`：旧 cv 没有它。"""
+    env = os.environ.get("GUJI_CV_ROOT", "").strip()
+    if env:
+        return Path(env)
     import open_guji_cv
     return Path(open_guji_cv.__file__).resolve().parents[1]
 
