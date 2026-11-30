@@ -9,6 +9,9 @@ cv `open_guji_cv.feedback.events.event_level`、中心库 `events.level` 虚拟�
 裁定事件的**来源三字段**（`payload.level／by／channel`）见 cv `doc/formats/裁定事件规范.md` §4.1；本模块的 `provenance()` 是
 manager 写入点统一取这三个键的入口（`review/event_write.fill_provenance`、`ops/lib_backfill` 已在用；各书线脚本直写的事件未盘点）。
 
+**口径（用户 2026-11-30 定）**：`payload.level` 回答「这个字是谁判的」，以 `by` 为准——`by` 是真人账号＝human，**含「AI 判字、真人点按钮确认」**
+（`by` 记点按钮的人）；`by` 是 AI 名（`is_ai_by`）＝ai（AI 自己写入、没有真人点）；规则自动补＝machine。`reviewer`／`actor` 只记谁点的、经哪个入口写入。
+
 - `counts_as_pin`（human 或 ai）：**会改产物、会把格藏出待审队列的读者都用它**（字形库入库、已裁、对勘状态、
   近似字、插图、冻结计数、人裁冲突）。与 11-26 前 cv 的 `counts_as_human` 同一集合，行为不变。
 - `counts_as_human`（只认 human）：统计、评测（在线准确率真值、rough_bench 标签）用，AI 钉不混进「人裁」。
@@ -21,11 +24,35 @@ MODEL_JUDGMENT_SOURCES = frozenset({"vision", "llm", "knn_infer", "auto"})
 
 #: `actor="model"` 而没写 `payload.level` 的老事件里，人授意的重写／重绑（字是人定的）：按批次名 `~` 前的部分认。
 #: 用户 11-25 定「尽量批量处理不问我」，GM4 归类见 ai-team domain/GM/GM4/待审与裁定-数据表与工作流整理方案-2026-11-25.md §七。
+#: **冻结（2026-11-30，用户定）**：不再增项；新批次一律在事件里声明 `payload.level`。表里与同类批次口径不一致的存量
+#: （如 r80/r75/r79/r77-刻形 判 ai，而 r79-v01／r77-重绑 判 human）保持原样。
 HUMAN_MODEL_BATCHES = frozenset({
     "H-mojibake-fix-20260927", "r74-v01", "r77-重绑", "r79-v01", "SJ-ry-rebind-1120", "SJ-sheldon-1123",
     "SJ-L1取消归一-human24", "SJ-v02-rebind-1124", "SJ-歲暫歸一-1125",
 })
 EVENT_LEVELS = ("human", "ai")
+
+#: 2026-11-30（用户定，C1 来源三字段清理）：批次名（`~` 之前的部分）以这些前缀开头的事件，`event_level` 一律判 `ai`。
+#: 来由：这四族共 402 条（`SJ-settle-1127-*` 含 `-ai2` 366、`SJ-circle-1127-*` 23、`SJ-lac-1129-*` 9、`SJ-pua-1129-*` 4）的
+#: reviewer／by／voter 全是 AI 名、没有任何真人账号，却被 `cellvotes write` 标成 human，用户 11-30 定改判 ai。
+#: **冻结，只收历史**，新批次一律靠写入点声明 `payload.level`，不往这里加。位置：在「`payload.source` 属模型判断来源」之后、
+#: 读 `payload.level` 之前（lac／pua 显式写了 level=human，不先于它改不了）。与 cv `events.LEVEL_BATCH_OVERRIDES`、
+#: 中心库 `events.level` 虚拟列（guji-workspace-data `d1/migrations/2026-11-30-events-level-batch-override.sql`）三处同表。
+LEVEL_BATCH_OVERRIDES = ("SJ-settle-1127-", "SJ-circle-1127-", "SJ-lac-1129-", "SJ-pua-1129-")
+
+
+def is_ai_by(by) -> bool:
+    """`payload.by` 是不是 AI 名。**这是命名约定，不是白名单**：AI 的 `by` 一律用 `claude-…` 或 `*-AI`（`anon:…-AI` 同理），
+    人的账号（email、`member:…`、控制台登录名）不得带这些特征，否则会被当成 AI。
+
+    判据（小写后）：含 `claude`；或以 `-ai` 结尾；或恰等于 `model`。空／None 返回 False。
+    纯函数，cv `feedback/events.py` 有同名同逻辑镜像，改要两处一起改。"""
+    if not by:
+        return False
+    s = str(by).strip().lower()
+    if not s:
+        return False
+    return "claude" in s or s.endswith("-ai") or s == "model"
 
 #: 来源三字段的合法取值（同 cv `events.PROVENANCE_LEVELS／PROVENANCE_CHANNELS`、`guji_feedback_event_v1.schema.json`）。
 #: `machine`（规则自动补的）合法但**不算钉**，`event_level` 给 None。
@@ -46,6 +73,8 @@ def event_level(e) -> str | None:
     p = g("payload") or {}
     if p.get("source") in MODEL_JUDGMENT_SOURCES:
         return None
+    if str(g("batch") or "").split("~", 1)[0].startswith(LEVEL_BATCH_OVERRIDES):     # 批次覆盖表（冻结，见上）
+        return "ai"
     lv = p.get("level")
     if lv in EVENT_LEVELS:
         return lv
@@ -90,4 +119,6 @@ def provenance(level: str, by: str, channel: str) -> dict:
         raise ValueError(f"payload.channel 须是 {PROVENANCE_CHANNELS} 之一，拿到 {channel!r}")
     if not by or not str(by).strip():
         raise ValueError("payload.by 不能为空：写人的账号、模型名或脚本名")
+    if level == "human" and is_ai_by(by):
+        raise ValueError(f"level=human 时 by 必须是点按钮的人的账号，不能是 AI 名：{by!r}（AI 自己写入的用 level=ai）")
     return {"level": level, "by": str(by), "channel": channel}

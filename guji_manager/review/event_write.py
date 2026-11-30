@@ -69,15 +69,18 @@ def fill_provenance(payload: dict, *, reviewer: str | None, kind: str, unit: str
     """裁定事件（`kind=confirm`、`unit=cell`）补来源三字段 `payload.level／by／channel`（2026-11-27，清理计划 2.4）。
 
     **兜底**：调用方传了的一律不动（`web_vote`、`opinion`、`script` 等真实来源别被盖成 console）；
-    没传的按「控制台人点」补：`level=human`、`channel=console`、`by` 取 `payload.reviewer`／入参 `reviewer`。
+    没传的按「控制台人点」补：`channel=console`、`by` 取 `payload.reviewer`／入参 `reviewer`，`level` 按 `by` 的身份定（真人账号＝human，AI 名＝ai）。
     `by` 取不到就拒写（谁判的字必须落得下来），取值不在枚举里也拒（`levels.provenance` 统一校验）。
     不是裁定事件（切线、collate_* 等）原样返回。"""
     if kind != "confirm" or unit != "cell":
         return payload
-    from ..feedback.levels import provenance
+    from ..feedback.levels import is_ai_by, provenance
     by = payload.get("by") or payload.get("reviewer") or reviewer
+    # level 缺省按 by 的身份定（用户 2026-11-30：以 by 为准）：by 是 AI 名＝ai，否则＝human（点按钮的人，含 AI 判字、人点确认）。
+    # 调用方显式写了 level 的不改；显式 level=human 而 by 是 AI 名，由 provenance() 拒写。
+    default_level = "ai" if is_ai_by(by) else "human"
     try:
-        prov = provenance(payload.get("level") or "human", by or "", payload.get("channel") or "console")
+        prov = provenance(payload.get("level") or default_level, by or "", payload.get("channel") or "console")
     except ValueError as e:
         raise BadRequest(f"裁定事件缺来源：{e}（confirm 须带 payload.level／by／channel，或传 reviewer 走控制台兜底）") from e
     return {**payload, **prov}
