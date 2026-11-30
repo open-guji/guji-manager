@@ -16,6 +16,7 @@
   ②`provenance("human", by, …)` 在 `by` 是 AI 名时拒写；`write_events` 的兜底 `fill_provenance` 缺省 level 按 `by` 定（AI 名→ai，否则 human），显式 `level=human` 而 `by` 是 AI 名拒写；`web_votes.Draft.row` 不再硬编码 human：投票人里有真人（会员／匿名读者）＝human，全是 AI 名＝ai（修 `SJ-lac／pua-1129` 的 13 条误标）。
   ③`HUMAN_MODEL_BATCHES` 冻结（注释），不再增项。④文档：基准页、中心库、book-text格子、settle_sync 注释统一成上述口径（原先 `book-text格子.md` 第 85 行与第 89 行互相矛盾）。
   不改产物、不改指纹。库迁移执行前：落定对 human／ai 一视同仁，网站待审数不变；执行后库里 human 少 402、ai 多 402，统计真值（《史記人裁真值表》）随之变干净。
+- PATCH（11-30，GM3 流程梳理）：`guji <步> -h` 的一句话改用统一小步号（1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动；2a–2e；3a–3c；4a–4e；5a–5b），只改 `steps.py` 的说明文字，命令分组与行为不变。
 
 ## [0.7.35] - 2026-11-30
 
