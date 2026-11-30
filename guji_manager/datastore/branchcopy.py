@@ -49,7 +49,10 @@ def _copy(src, dst, t: str, cols: list[str], where: str, args: list) -> int:
 def copy_workspaces(src, dst, wss: list[str]) -> dict:
     """把 ``wss`` 这些工作区从 ``src``（main）复制到 ``dst``（空的实验分支库）。返回各表行数。"""
     stats: dict[str, int] = {}
-    tables = dict(_tables(src.cursor()))
+    # 只复制两边都有的列：线上 main 有改名留下的旧列（events.payload_old／target_old，全 NULL），
+    # 新分支按 schema_d1.sql 建、没有这些列，照搬 main 的列名会整批 INSERT 失败（11-30 GUJI-779）。
+    have = dict(_tables(dst.cursor()))
+    tables = {t: [c for c in cols if c in have[t]] for t, cols in _tables(src.cursor()) if t in have}
     cur = src.cursor()
     cur.execute("SELECT DISTINCT import_id FROM changes WHERE ws = ANY(%s) AND import_id IS NOT NULL", (wss,))
     imports = [r[0] for r in cur.fetchall()]
