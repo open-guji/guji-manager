@@ -5,6 +5,7 @@
 
 | 层 | 去向 | 条件（按顺序判，先中先走） |
 |---|---|---|
+| llm   | 不出人工页，留给会话按文意裁定（仍待审、不放行）；只在给了 `skip` 时有 | 参校本字（没有就 5b 首位）在按文意判字组里（cv `config/near_groups/wenyi.json`：己已巳、日曰、未末） |
 | hard  | 难认字页（整列图＋上下文） | 没有参校本字；或 5b 首位分 < `hard_below`；或参校本字是 一二三／己已巳／日曰（要看上下文） |
 | align | 上低把握页（预选 5b 首位，不预选参校本字），同时列给切分线查对位 | 参校本可信度 ≥ high，参校本字不在 5b 前三，而 5b 首位分 ≥ `align_min`（图认得清、却不是参校本字：多是参校本字对到了邻格） |
 | quick | 快审单（char_grid，只点错） | 按 `ref_trust` 定的快审条件（下表）；且不是列首／列尾／双行小注格，参校本字不在形近组 |
@@ -35,7 +36,7 @@ from ..review_triage.rules import is_han
 TRUST_LEVELS = ("none", "medium", "high", "very_high")
 CONTEXT_CHARS = set("一二三己已巳日曰")          # 用户定：只凭字形不判，一律进难认字看上下文
 NEAR_GROUPS = ("人入八", "十士土干", "木本末未", "戊戌戍", "上卜", "宫官", "目日", "未末")
-LAYERS = ("quick", "high", "low", "hard", "align")
+LAYERS = ("quick", "high", "low", "hard", "align", "llm")
 
 
 @dataclass
@@ -45,6 +46,7 @@ class BookParams:
     hard_below: float = 0.90           # 5b 首位分低于此 → 难认字
     align_min: float = 0.93            # 参校本字不在 5b 前三、5b 首位分 ≥ 此 → 对位可疑
     near_pairs: frozenset = field(default_factory=frozenset)   # 额外形近对（cv NEVER_MATCH_FAMILIES）
+    skip: frozenset = field(default_factory=frozenset)   # 按文意判的字（wenyi.resolve），空＝不分 llm 层、与改前一样
 
     def __post_init__(self):
         if self.ref_trust not in TRUST_LEVELS:
@@ -94,6 +96,8 @@ def _quick_ok(c: Cell, bp: BookParams) -> bool:
 def classify(c: Cell, bp: BookParams) -> tuple[str, str]:
     """返回 (层, 原因)。"""
     ref = c.ref if is_han(c.ref) else ""
+    if bp.skip and (ref or (c.top[0] if c.top else "")) in bp.skip:
+        return "llm", "wenyi"
     if not ref:
         return "hard", "no_ref"
     if c.best < bp.hard_below:

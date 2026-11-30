@@ -68,7 +68,8 @@ def test_relabel_and_patch_change_count_as_neighbour_change():
 
 
 def test_cell_reasons_dead_and_consensus():
-    p = _params()
+    # 门槛钉 3：用例测的是「该字例数 2→3 跨过共识门槛」，不跟 cv 缺省走（cv #2285 把缺省改成 1）
+    p = _params(consensus_min_confirmed=3)
     old = _view(BASE, confirmed={"甲": 2})
     new = _view(BASE[1:], confirmed={"甲": 3})
     same = [((("a", "甲", b"x"),),)]
