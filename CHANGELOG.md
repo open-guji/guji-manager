@@ -6,6 +6,8 @@
 
 ## [未发版]
 
+- PATCH（11-30，GM2，CV4 对账 #18516／#18519 执行机 central 段仍 225–323 秒、#18517／#18518 记成 no_gold）：bench 结果 `env.central_pull` 记这次拉库冷热与复用命中（`bench_copy`／`home_copy` 有没有现成副本，`scan`、`reused`、`fetched`、`image_cache` 含 `seeded`），materialize 统计不再丢 `seeded`；bench 点的册号与金标写法不同（殿本 `--vol vol01`、金标 `01`）时按册序数值认，记 `env.vol_pick`，不再报 no_gold。
+
 ## [0.7.37] - 2026-11-30
 
 - PATCH（11-30，GM2，CV0 定：guard 串行慢、执行机小盘被 bench-cache 写满）：`guji bench guard --job` 把护栏清单每个 bench×书 拆成一张任务库 kind=bench 单并行跑，清单落 `bench-results/guard-jobs/`，`guard --collect <清单> [--wait]` 按本机 guard 同一口径收结果判过不过（没结果、有金标没跑成都算不过）；同配置复用原单。bench-cache 淘汰：盘小于 30G 时盘剩余门槛按盘的 35%、另设自身占用上限 `GUJI_BENCH_CACHE_MAX_GB`（缺省盘的 35%，硬链不计）、别的书的 `work/` 与 `corpus-pins` 一起淘汰、正在跑的书（`locks/<书>.use` 共享锁）不动；`bench run --drop-work`（任务库单与 guard 缺省带）有结论的这次中间文件跑完就删。书仓目录、`~/.guji-data` 不动。
