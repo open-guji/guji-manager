@@ -6,14 +6,14 @@
 
 不另存「余项」。对不上的标点／专名锚点就是**待审格**：
 
-| 原因 | 码 | 判据（每次 land／换包／点校提交时按当前 book-text 现算） |
+| 原因 | 码 | 判据（每次 land／换包／第三步提交时按当前 book-text 现算） |
 |---|---|---|
 | `anchor_miss` | A01 | F-OV-02 式：锚点指向不存在的格，或校验字（`pre_char`／专名 `text`）与该格现字不符 |
 | `add_del` | A02 | 同上，但落在增删格（对照表「新增」格、紧邻「删」格的新格）所在的句子里 |
 | `anchor_drift` | A03 | `check_anchor_drift`（local_check --dev「其他标点」）仍报漂移 |
 
-三条 route=deferred、reviewer=none：不进人审字卡、不算人审率，留点校阶段统一重挂。**不写清除事件**：
-点校重挂并过检查后，下次现算自然没了（`anchors.stamp` 先 `purge` 上次写的再写这次的）。
+三条 route=deferred、reviewer=none：不进人审字卡、不算人审率，留第三步统一重挂。**不写清除事件**：
+第三步重挂并过检查后，下次现算自然没了（`anchors.stamp` 先 `purge` 上次写的再写这次的）。
 
 一格多因：`pending_reason` 放主因（字的原因优先，A 类 priority 900+），其余锚点原因按 priority 放
 `pending_reason_also`；旧新锚和说明放 `pending_reason_detail` 里以 `anchor=` 开头的一段（JSON 数组，

@@ -75,6 +75,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     _tick("dataset", _t0)
     res["dataset"] = str(ds)
     env["dataset"] = R.git_head(ds)
+    loose = R.dataset_loose(ds, rels)
+    if loose:                                              # 金标不是测试集仓里冻结（已提交）的那份：能跑，不能发中心库
+        env["dataset_loose"] = loose[:20]
+        print(f"    ⚠ 金标有 {len(loose)} 处不是 open-guji-dataset 已提交版本（如 {loose[0]}）；"
+              "结果只留本机，不写中心库", file=sys.stderr)
     gold = R.gold_dir(spec, book, vols, ds)
     if gold is None:
         if not spec.nogold:
@@ -176,6 +181,23 @@ def run_one(spec, book: str, a, params: str | None = None, against: Path | None 
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp
     R.prune_work(work.parent)                              # 同 bench 同书只留最近几次的中间文件（原来不设上限，#18391）
     work.mkdir(parents=True, exist_ok=True)
+    with R.in_use(R.cache_root(a.cache), book):           # 跑完之前同机别的单淘汰缓存时不动这本书
+        r, out = _run_one(spec, book, a, work, out, params=params, against=against)
+    if getattr(a, "drop_work", False) and r.status in ("ok", "no_gold", "skipped"):
+        _drop_work(work, R.cache_root(a.cache), book)
+    return r, out
+
+
+def _drop_work(work: Path, cache: Path, book: str) -> None:
+    """有结论（或没跑）的这次中间文件不留：guard／任务库单只要结果目录，`work/` 留着就是一书一份塞满小盘（GM2 11-30）。
+    regressed／failed 的留着（prune_work 只保最近几次）供查。"""
+    shutil.rmtree(work, ignore_errors=True)
+    link = cache / "products" / book / f"_run-{work.name}"
+    shutil.rmtree(link, ignore_errors=True)
+
+
+def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
+    B = _B()
     try:
         with R.lock(R.cache_root(a.cache), book):         # 同机同书备资源串行（书仓、db pull、钉版库都写同一缓存）
             ctx = prepare(spec, book, a, work, params=params)
@@ -219,6 +241,11 @@ def _print(r, out: Path) -> None:
 
 def _maybe_publish(a, r, out: Path) -> None:
     if not getattr(a, "publish", False):
+        return
+    loose = (r.env or {}).get("dataset_loose")
+    if loose:
+        print(f"    不写中心库：金标不是 open-guji-dataset 里冻结的版本（{loose[0]} 等 {len(loose)} 处）；"
+              "先把金标提交合进测试集仓再跑（用户 11-29：bench 读 dataset 冻结版，不读本机临时文件）")
         return
     if r.status not in PUBLISHABLE:
         print(f"    不写中心库：{r.status} 没有结论（只发 {'／'.join(PUBLISHABLE)}；CV0 11-29）")
@@ -297,31 +324,23 @@ def job_specs(a) -> list[dict]:
 
 
 def submit_jobs(a) -> None:
-    from .._cv import jobs_spec as SP
-    from .._cv import jobs_store as S
-    from ..jobs.cli import _actor
     if a.against or a.ws or a.dataset or a.cache or a.out or a.offline:
         sys.exit("--job 不收 --against、--ws、--dataset、--cache、--out、--offline（执行机自己备资源；对照用 guji bench ab 或事后比结果）")
-    db = None
-    from .. import __version__ as mver
-    for raw in job_specs(a):
-        raw["manager_min"] = getattr(a, "manager_min", None) or mver
-        try:
-            spec = SP.normalize(raw)
-        except SP.SpecError as e:
-            sys.exit(f"✗ {e}")
-        h = SP.spec_hash(spec)
-        if a.dry_run:
+    raws = job_specs(a)
+    if a.dry_run:
+        from .._cv import jobs_spec as SP
+        from .. import __version__ as mver
+        for raw in raws:
+            raw["manager_min"] = getattr(a, "manager_min", None) or mver
+            try:
+                spec = SP.normalize(raw)
+            except SP.SpecError as e:
+                sys.exit(f"✗ {e}")
             print(json.dumps(spec, ensure_ascii=False, indent=1))
-            print("指纹", h)
-            continue
-        db = db or S.DB()
-        row = db(S.submit, spec, h, by=_actor(), why=spec.get("why"), priority=a.priority, again=a.again)
-        if row["status"] == "duplicate":
-            print(f"= #{row['id']} 与 #{row['duplicate_of']}（{row['dup_status']}）同一配置，不另跑；"
-                  f"看结果：guji job show {row['duplicate_of']}（确要再跑加 --again）")
-        else:
-            print(f"已排队 #{row['id']}：{SP.summary(spec)}；看结果：guji job show {row['id']}")
+            print("指纹", SP.spec_hash(spec))
+        return
+    for i in _submit_raw(a, raws):
+        print(f"看结果：guji job show {i}")
 
 
 def cmd_run(a) -> None:
@@ -391,10 +410,10 @@ def _dataset_guards(B, spec, book, a) -> list:
     return f(spec.id, book, ds)
 
 
-def cmd_guard(a) -> None:
-    """发版护栏：每个有护栏的 bench × 有金标的书；heavy 的要 --heavy。有金标却没跑成（skipped／no_gold）按不过算。"""
+def _guard_plan(a) -> tuple[list[tuple], bool]:
+    """发版护栏要跑的（spec, 书, 登记了金标）清单；读不到测试集仓又没给 --book 的、有护栏的 bench 直接记不过。"""
     B = _B()
-    bad = 0
+    plan, bad = [], False
     for spec in B.all_specs():
         if spec.deprecated:
             continue
@@ -404,26 +423,168 @@ def cmd_guard(a) -> None:
                 print(f"✗ {spec.id}：读不到测试集仓，不知道哪些书有金标——发版护栏按不过算")
                 bad = True
             continue
-        books = a.books or gb or []
-        for book in books:
+        for book in a.books or gb or []:
             if _cost(spec, book) == "heavy" and not a.heavy:
                 continue
             if not spec.guards and not _dataset_guards(B, spec, book, a):
                 continue                                 # 没登记护栏（框架里、dataset guards/ 里都没有）
-            r, out = run_one(spec, book, a, against=None)
-            _print(r, out)
-            _maybe_publish(a, r, out)
-            bad |= r.status in ("regressed", "failed")
-            unv = [g["metric"] for g in r.guards if g["status"] == "unverified"]
-            if unv and r.status not in ("skipped", "no_gold"):
-                print(f"    ✗ 护栏没验到（指标没出数）：{'、'.join(unv)}——发版护栏按不过算")
-                bad = True
-            if r.status in ("skipped", "no_gold") and gb and book in gb:
-                print("    ✗ 登记了金标却没跑成，发版护栏按不过算")
-                bad = True
+            plan.append((spec, book, bool(gb and book in gb)))
+    return plan, bad
+
+
+def _guard_bad(d: dict, gold: bool) -> list[str]:
+    """一份结果（result.json 的 dict）按发版护栏口径不过的原因；空＝过。本机跑和任务库收单共用。"""
+    why = []
+    st = d.get("status")
+    if st in ("regressed", "failed"):
+        why.append(f"{st}" + (f"：{str(d.get('reason') or '')[:200]}" if d.get("reason") else ""))
+    unv = [g["metric"] for g in d.get("guards") or [] if g.get("status") == "unverified"]
+    if unv and st not in ("skipped", "no_gold"):
+        why.append(f"护栏没验到（指标没出数）：{'、'.join(unv)}")
+    if st in ("skipped", "no_gold") and gold:
+        why.append("登记了金标却没跑成")
+    return why
+
+
+def cmd_guard(a) -> None:
+    """发版护栏：每个有护栏的 bench × 有金标的书；heavy 的要 --heavy。有金标却没跑成（skipped／no_gold）按不过算。
+    `--job`：每个 bench×书 拆成一张任务库单，各执行机并行跑；`--collect 清单` 收结果判过不过（`--wait` 等跑完）。"""
+    if getattr(a, "collect", None):
+        sys.exit(collect_guard(a))
+    plan, bad = _guard_plan(a)
+    if getattr(a, "job", False):
+        if bad:
+            sys.exit(1)
+        return submit_guard(a, plan)
+    a.drop_work = True                                    # 一书一份中间文件不留，免得串行跑完各书塞满小盘
+    for spec, book, gold in plan:
+        r, out = run_one(spec, book, a, against=None)
+        _print(r, out)
+        _maybe_publish(a, r, out)
+        for w in _guard_bad(r.to_json() if hasattr(r, "to_json") else {"status": r.status, "guards": r.guards}, gold):
+            if not w.startswith(("regressed", "failed")):
+                print(f"    ✗ {w}——发版护栏按不过算")
+            bad = True
     if a.legacy:
         bad |= legacy.guard(a)
     sys.exit(1 if bad else 0)
+
+
+def _guard_manifest_dir(a) -> Path:
+    return _results_root(a) / "guard-jobs"
+
+
+def submit_guard(a, plan) -> None:
+    """按 bench×书 交单（同一 cv、同一 manager 下限），写清单 `bench-results/guard-jobs/<时间>.json` 给 --collect 用。"""
+    if a.legacy:
+        sys.exit("--job 不收 --legacy：老框架护栏在本机另跑 `guji bench guard --legacy`")
+    if not plan:
+        print("没有要跑的护栏（没有登记了护栏又有金标的 bench×书）")
+        return
+    a.bench = []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    a.why = a.why or f"bench guard {stamp}"
+    saved, rows = a.books, []
+    for spec, book, gold in plan:
+        a.bench, a.books = [spec.id], [book]
+        rows.append({"bench": spec.id, "book": book, "gold": gold, "raw": job_specs(a)[0]})
+    a.books = saved
+    if a.dry_run:
+        for x in rows:
+            print(f"{x['bench']} · {x['book']}{'（有金标）' if x['gold'] else ''}")
+        print(f"共 {len(rows)} 张（只看，没交）")
+        return
+    ids = _submit_raw(a, [x["raw"] for x in rows])
+    man = {"stamp": stamp, "why": a.why, "cv": rows[0]["raw"]["cv"],
+           "jobs": [{"id": i, "bench": x["bench"], "book": x["book"], "gold": x["gold"]} for i, x in zip(ids, rows)]}
+    d = _guard_manifest_dir(a)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{stamp}.json"
+    f.write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"已交 {len(ids)} 张 bench 单（{'、'.join(f'#{i}' for i in ids)}）；清单 {f}")
+    print(f"收结果：guji bench guard --collect {f} --wait")
+    if a.wait:
+        a.collect = str(f)
+        sys.exit(collect_guard(a))
+
+
+def _submit_raw(a, raws: list[dict]) -> list[int]:
+    """交单，返回各单号（同配置已有的指向原单号）。"""
+    from .._cv import jobs_spec as SP
+    from .._cv import jobs_store as S
+    from ..jobs.cli import _actor
+    from .. import __version__ as mver
+    db, ids = None, []
+    for raw in raws:
+        raw["manager_min"] = getattr(a, "manager_min", None) or mver
+        try:
+            spec = SP.normalize(raw)
+        except SP.SpecError as e:
+            sys.exit(f"✗ {e}")
+        db = db or S.DB()
+        row = db(S.submit, spec, SP.spec_hash(spec), by=_actor(), why=spec.get("why"), priority=a.priority, again=a.again)
+        if row["status"] == "duplicate":
+            print(f"= #{row['id']} 与 #{row['duplicate_of']}（{row['dup_status']}）同一配置，不另跑，用原单结果")
+            ids.append(int(row["duplicate_of"]))
+        else:
+            print(f"已排队 #{row['id']}：{SP.summary(spec)}")
+            ids.append(int(row["id"]))
+    return ids
+
+
+def _job_result(db, S, jid: int) -> tuple[str, dict | None, int]:
+    """单的（状态, result.json, 实际单号）；duplicate 顺着指向走。"""
+    for _ in range(10):
+        j = db(S.get, jid)
+        if j is None:
+            return "missing", None, jid
+        if j["status"] == "duplicate" and j.get("duplicate_of"):
+            jid = int(j["duplicate_of"])
+            continue
+        break
+    d = None
+    for r in db(S.results, jid, "output"):
+        if str(r.get("name") or "").startswith("bench "):
+            data = r.get("data") or {}
+            if isinstance(data, str):
+                data = json.loads(data)
+            d = data.get("result") or d
+    return j["status"], d, jid
+
+
+def collect_guard(a, poll: int = 60) -> int:
+    """读 --collect 清单，逐单取结果按护栏口径判；退出码 0 过、1 不过、2 还有没跑完的（没给 --wait）。"""
+    from .._cv import jobs_spec as SP
+    from .._cv import jobs_store as S
+    man = json.loads(Path(a.collect).expanduser().read_text(encoding="utf-8"))
+    db = S.DB()
+    t0 = time.time()
+    while True:
+        rows = [(x, *_job_result(db, S, int(x["id"]))) for x in man["jobs"]]
+        pending = [x for x, st, _, _ in rows if st in SP.ACTIVE]
+        if not pending or not a.wait or (a.timeout_wait and time.time() - t0 > a.timeout_wait):
+            break
+        ids = "、".join("#" + str(x["id"]) for x in pending[:10])
+        print(f"  还有 {len(pending)}/{len(rows)} 张没跑完（{ids}）；{poll}s 后再看", flush=True)
+        time.sleep(poll)
+    bad = pend = 0
+    for x, st, d, jid in rows:
+        head = f"#{jid} {x['bench']} · {x['book']}"
+        if st in SP.ACTIVE:
+            print(f"… {head}：{st}，还没跑完")
+            pend += 1
+            continue
+        if d is None:
+            print(f"✗ {head}：单 {st}，没有 bench 结果——发版护栏按不过算（guji job show {jid}）")
+            bad += 1
+            continue
+        why = _guard_bad(d, x["gold"])
+        pv = d.get("primary") or {}
+        print(f"{'✗' if why else STATUS_MARK.get(d.get('status'), '?')} {head}：{d.get('status')}  "
+              f"{pv.get('name')}={pv.get('value')}  n={d.get('n')}" + (f"——{'；'.join(why)}" if why else ""))
+        bad += bool(why)
+    print(f"共 {len(rows)} 张：不过 {bad}、没跑完 {pend}、过 {len(rows) - bad - pend}")
+    return 1 if bad else (2 if pend else 0)
 
 
 def cmd_show(a) -> None:
@@ -485,7 +646,7 @@ def add_parser(sub) -> None:
     p.add_argument("--baseline", action="store_true", help="配 --publish：标为基线")
     p.add_argument("--note", default=None, help="配 --publish：一句说明；void：作废原因（必填）")
     p.add_argument("--timeout", type=int, default=900, help="老评测器超时秒数")
-    p.add_argument("--job", action="store_true", help="run：不在本机跑，交任务库由执行机跑（kind=bench，结果写回任务库，"
+    p.add_argument("--job", action="store_true", help="run／guard：不在本机跑（guard 每个 bench×书一张单、各执行机并行），交任务库由执行机跑（kind=bench，结果写回任务库，"
                    "`guji job show <号>` 看）；heavy 级建议这样")
     p.add_argument("--cv", default=None, help="--job：执行机用哪版 cv（tag／分支／提交；缺省本机 cv 的提交）")
     p.add_argument("--why", default=None, help="--job：交单说明")
@@ -494,6 +655,12 @@ def add_parser(sub) -> None:
     p.add_argument("--priority", type=int, default=100, help="--job：优先级（小的先跑）")
     p.add_argument("--again", action="store_true", help="--job：同配置已跑过也再交一张")
     p.add_argument("--dry-run", action="store_true", help="--job：只打印要交的单，不交")
+    p.add_argument("--collect", default=None, metavar="清单",
+                   help="guard：收 `guard --job` 交的那批单（清单 bench-results/guard-jobs/<时间>.json），按护栏口径判过不过")
+    p.add_argument("--wait", action="store_true", help="guard --job／--collect：等这批单都跑完再判（每分钟看一次）")
+    p.add_argument("--wait-timeout", dest="timeout_wait", type=int, default=0, help="配 --wait：最多等几秒，0 不限")
+    p.add_argument("--drop-work", action="store_true",
+                   help="run：ok／no_gold／skipped 的这次中间文件（bench-cache/work/…）跑完就删（任务库单、guard 缺省带）")
 
 
 def _fix(a):

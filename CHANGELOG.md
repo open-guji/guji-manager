@@ -6,6 +6,11 @@
 
 ## [未发版]
 
+## [0.7.37] - 2026-11-30
+
+- PATCH（11-30，GM2，CV0 定：guard 串行慢、执行机小盘被 bench-cache 写满）：`guji bench guard --job` 把护栏清单每个 bench×书 拆成一张任务库 kind=bench 单并行跑，清单落 `bench-results/guard-jobs/`，`guard --collect <清单> [--wait]` 按本机 guard 同一口径收结果判过不过（没结果、有金标没跑成都算不过）；同配置复用原单。bench-cache 淘汰：盘小于 30G 时盘剩余门槛按盘的 35%、另设自身占用上限 `GUJI_BENCH_CACHE_MAX_GB`（缺省盘的 35%，硬链不计）、别的书的 `work/` 与 `corpus-pins` 一起淘汰、正在跑的书（`locks/<书>.use` 共享锁）不动；`bench run --drop-work`（任务库单与 guard 缺省带）有结论的这次中间文件跑完就删。书仓目录、`~/.guji-data` 不动。
+- 同版另带 dev 上：#1373（金标不是 open-guji-dataset 已提交版本时 bench 结果不写中心库）、#1377（rename_volume 模型文件只报不改）、#1371／#1372（文档与帮助文字统一小步号）。
+
 ## [0.7.36] - 2026-11-30
 
 - PATCH（11-30，GM2，CV0／CV4 报执行机 bench 冷拉中心库是 decide-groups 冷机耗时大头）：`guji db pull` 新认环境变量 `GUJI_PULL_REUSE_HOME`（另一个数据根）：该根下同一工作区副本里整文件 sha 与库里一致的文本直接用，图核 sha 后硬链进按 sha 的图缓存（只读原副本），不再向库与 R2 全量要；bench 拉自己的 `bench-cache/datahome` 时自动给本机 `~/.guji-data`，有现成副本时不下也不存快照（`GUJI_DATA_SNAPSHOT=0`）。全唐文实测：8.2 万张图 0 张再下、文本 1565/1613 复用，冷拉 245 秒→79 秒。同 PR 修三处：bench 金标册号按册 yaml `aliases` 认（殿本 vol0N→01，guard 殿本全 skipped）；`WS_REPOS` 登记脉经书仓 `guji-workspace/mai-jing`；`pending-stats --from-dir`／`--legacy-files` 按文件名数字取册号（朱楓林集 `1.pending.json` 报 ValueError）。
@@ -16,6 +21,7 @@
   ②`provenance("human", by, …)` 在 `by` 是 AI 名时拒写；`write_events` 的兜底 `fill_provenance` 缺省 level 按 `by` 定（AI 名→ai，否则 human），显式 `level=human` 而 `by` 是 AI 名拒写；`web_votes.Draft.row` 不再硬编码 human：投票人里有真人（会员／匿名读者）＝human，全是 AI 名＝ai（修 `SJ-lac／pua-1129` 的 13 条误标）。
   ③`HUMAN_MODEL_BATCHES` 冻结（注释），不再增项。④文档：基准页、中心库、book-text格子、settle_sync 注释统一成上述口径（原先 `book-text格子.md` 第 85 行与第 89 行互相矛盾）。
   不改产物、不改指纹。库迁移执行前：落定对 human／ai 一视同仁，网站待审数不变；执行后库里 human 少 402、ai 多 402，统计真值（《史記人裁真值表》）随之变干净。
+- PATCH（11-30，GM3 流程梳理）：`guji <步> -h` 的一句话改用统一小步号（1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动；2a–2e；3a–3c；4a–4e；5a–5b），只改 `steps.py` 的说明文字，命令分组与行为不变。
 
 ## [0.7.35] - 2026-11-30
 

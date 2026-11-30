@@ -603,7 +603,8 @@ class Job:
         """kind=bench：拼 `guji bench run` 参数。结果落本单目录 bench-results/；资源缓存用本机共享的
         `$GUJI_DATA_HOME/bench-cache`（取资源层有同机同书锁，同机两张单不会抢）。"""
         b = self.spec["bench"]
-        a = ["bench", "run", b["id"], "--book", b["book"], "--out", str(self.dir / "bench-results")]
+        # --drop-work：有结论的这次中间文件跑完就删（执行机小盘，guard 拆单后一机连跑多本书，GM2 11-30）
+        a = ["bench", "run", b["id"], "--book", b["book"], "--out", str(self.dir / "bench-results"), "--drop-work"]
         if b["vols"]:
             a += ["--vol", ",".join(b["vols"])]
         if b["params"]:
