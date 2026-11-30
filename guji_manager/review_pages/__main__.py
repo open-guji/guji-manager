@@ -70,7 +70,7 @@ def main(argv=None):
     p.add_argument("--no-rest-ok", action="store_true", help="char_card：不要「本页其余都对」，没点的格不算对（难认字页）")
     p.add_argument("--root", help="glyph_quality：items 里图路径的相对根（dataset 分片目录）")
     p.add_argument("--all-crops", action="store_true", help="glyph_quality：信封里已有标签的字块也上页（复核用）")
-    p.add_argument("--skip-groups", default="none", help="按文意判字组不上人工页：none（缺省）／wenyi（cv 登记表全部组）／组 id 逗号列表如 jys,ry")
+    p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
     p.add_argument("--box", type=int, help="glyph_quality：字块放大框边长（px，缺省 120）；cut_check：卡片图高（px，缺省 220，一屏放更多格就调小）")
     p = sub.add_parser("ab-items"); p.add_argument("--old", required=True); p.add_argument("--new", required=True)
     p.add_argument("--pages-dir", required=True, help="原页图目录"); p.add_argument("--page-name", default="{page}.png")
@@ -130,7 +130,7 @@ def main(argv=None):
     p.add_argument("--ref-trust", required=True, choices=["none", "medium", "high", "very_high"],
                    help="本书参校本可信度（书级，定了就不改）")
     p.add_argument("--col-len", type=int, default=21, help="每列字数，判列尾；0＝不判")
-    p.add_argument("--skip-groups", default="none", help="按文意判字组不上人工页：none（缺省）／wenyi（cv 登记表全部组）／组 id 逗号列表如 jys,ry")
+    p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
     p.add_argument("--out", required=True, help="输出 jsonl，每行带 layer/why/pre/cands")
     p = sub.add_parser("hard-items"); p.add_argument("--items", required=True)
     p.add_argument("--shrink-dir", required=True); p.add_argument("--pages-dir", required=True)

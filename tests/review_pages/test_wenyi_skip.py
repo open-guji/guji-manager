@@ -66,3 +66,10 @@ def test_real_cv_registry():
     if not g:
         pytest.skip("cv 早于 #2278，没有 wenyi_groups")
     assert set("己已巳日曰") <= {c for cs in g.values() for c in cs}
+
+
+def test_default_is_on(reg):
+    """缺省开（用户 11-30）：不给 --skip-groups 就跳登记表全部组；none 关。"""
+    from guji_manager.review_pages.__main__ import main  # noqa: F401  —— CLI 可导入
+    assert wenyi.resolve(None) == wenyi.resolve("wenyi") == frozenset("己已巳日曰未末")
+    assert wenyi.resolve("none") == frozenset()

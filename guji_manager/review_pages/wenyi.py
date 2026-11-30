@@ -3,8 +3,8 @@
 字表唯一真源是 cv `config/near_groups/wenyi.json`（读口 cv `manager_api.wenyi_groups()`，cv #2278，CV3 负责），本包不另抄。
 旧 cv 没有这个读口时当空表：`--skip-groups` 给了也什么都不跳，行为与改前一样，并打一行提示。
 
-`--skip-groups` 取值：`none`（缺省，不跳）／`wenyi`（登记表里全部组）／组 id 逗号列表（如 `jys,ry`，必须是登记表里的组）。
-缺省关：按 doc/版本号规矩.md 开关缺省策略，缺省开会改 `layer` 的缺省输出，攒进下个 MINOR，期间由各书出页时自己给 `--skip-groups wenyi`。
+`--skip-groups` 取值：`wenyi`（缺省，登记表里全部组）／`none`（关，与改前逐字节一样）／组 id 逗号列表（如 `jys,ry`，必须是登记表里的组）。
+缺省开（用户 11-30 定，随 v0.7.44 PATCH）；要回到旧行为给 `--skip-groups none`。
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import sys
 
 OFF = "none"
 ALL = "wenyi"
+DEFAULT = ALL
 
 
 def groups() -> dict[str, tuple[str, ...]]:
@@ -25,7 +26,7 @@ def groups() -> dict[str, tuple[str, ...]]:
 
 def resolve(spec: str | None) -> frozenset[str]:
     """`--skip-groups` 的值 → 要跳过的字集合。"""
-    spec = (spec or OFF).strip()
+    spec = (spec or DEFAULT).strip()
     if spec == OFF:
         return frozenset()
     reg = groups()
