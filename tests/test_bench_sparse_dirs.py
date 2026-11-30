@@ -40,3 +40,16 @@ def test_sparse_checkout_accepts_file_gold(tmp_path, monkeypatch):
     # 再取一次（已有缓存走 add 分支）不报错
     R._sparse_dataset(tmp_path / "cache", ["border-detection/bottom-offset/frozen_current.jsonl", "other/x.txt"])
     assert (d / "other/x.txt").exists()
+
+
+def test_find_repo_short_ws_id():
+    """殿本 bench 登记写工作区 id siku-zongmu，书仓按书 ID 起名（#18598 第二关）。"""
+    assert R._find_repo("siku-zongmu") == "96mid1ogzk-si-ku-zong-mu"
+    assert R._find_repo("96mid1ogzk") == "96mid1ogzk-si-ku-zong-mu"
+
+
+def test_local_repo_short_ws_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    d = tmp_path / "96mid1ogzk-si-ku-zong-mu"
+    (d / ".git").mkdir(parents=True)
+    assert R._local_repo("siku-zongmu") == d

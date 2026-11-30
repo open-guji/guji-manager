@@ -421,8 +421,9 @@ def _local_repo(book: str) -> Path | None:
 
     找的地方与跑批准备（cv `scripts/rerun_prep.sh`）一致：`~/<书仓名>`（会话 add_repo 挂上的、或准备脚本克隆过的），
     再找 `GUJI_BOOKS_DIR`（缺省 `~/guji-workspace`）下的 `<书id>-*` 书仓。"""
-    from ..jobs.spec import WS_REPOS
+    from ..jobs.spec import WS_REPOS, repo_book_id
     home = Path.home()
+    book = repo_book_id(book)
     repo = WS_REPOS.get(book, "")
     if repo and (home / repo.rsplit("/", 1)[-1] / ".git").exists():
         return home / repo.rsplit("/", 1)[-1]
@@ -439,6 +440,8 @@ def _legacy_ws(book: str) -> Path | None:
     """迁仓过渡期的旧总仓 open-guji/guji-workspace 里这部书的目录（准备脚本读不了书仓时也退回这里，内容相同）。
 
     本机没有旧总仓就克隆一份到 `~/guji-workspace`，与准备脚本同一路径；读不了返回 None。"""
+    from ..jobs.spec import repo_book_id
+    book = repo_book_id(book)
     gw = Path(os.environ.get("GUJI_LEGACY_WS") or Path.home() / "guji-workspace").expanduser()
     if not (gw / ".git").exists():
         r = subprocess.run(["git", "clone", "-q", "--depth", "1", LEGACY_WS_REPO, str(gw)],
@@ -450,7 +453,8 @@ def _legacy_ws(book: str) -> Path | None:
 
 
 def _find_repo(book: str) -> str:
-    from ..jobs.spec import WS_REPOS                       # 任务库登记的书仓先用（执行机上不一定有 gh 搜索权限）
+    from ..jobs.spec import WS_REPOS, repo_book_id         # 任务库登记的书仓先用（执行机上不一定有 gh 搜索权限）
+    book = repo_book_id(book)                              # 殿本登记表写工作区 id siku-zongmu，书仓按书 ID 96mid1ogzk 起名
     if WS_REPOS.get(book, "").startswith("guji-workspace/"):
         return WS_REPOS[book].split("/", 1)[1]
     names: list[str] = []
