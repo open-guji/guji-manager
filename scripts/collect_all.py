@@ -144,7 +144,7 @@ def main():
             confirm = re.findall(r"(?m)^\s+(?:落字≠人裁／手改|旧单票挡下)[^\n]*", out)
             summary += [f"- 待书线确认：{c.strip()}" for c in confirm[:30]]
             for r in wrote:
-                publish.setdefault(book_id, set()).add(f"{int(r['册']):03d}")
+                publish.setdefault(book_id, set()).add(r['册'].strip())   # 册号照台账原样（中心库现行写法：脉经/朱楓林集/北行 1，史記 01–42），不硬拼位数
         except Exception as e:                         # 一本书出错不挡别的书
             summary.append(f"## {book_id}：出错 {type(e).__name__}: {str(e)[:300]}")
 
