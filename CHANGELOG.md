@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.42] - 2026-11-30
+
+- PATCH（11-30，GM2，#18598 第二关）：bench 找书仓时把短工作区 id 换成书 ID（`jobs.spec.WS_SHORT_IDS`／`repo_book_id`：siku-zongmu→96mid1ogzk、beixing-guben→988g7gsqhd），殿本 bench 不再报「guji-workspace 下书仓 siku-zongmu-* 找到 0 个」。
+
 ## [0.7.41] - 2026-11-30
 
 - 从 dev a7203d93 切（dev 上 v0.7.40 之后的全部改动；#1166、#1393 已随 0.7.40 发）。
