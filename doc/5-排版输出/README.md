@@ -1,16 +1,16 @@
 # 第五步　排版输出（output）
 
 把产物（★main 包或本地 `products/`）导出成排版文本和对勘报告。全部只读产物，不改产物、不进指纹。
-cv 原 Step9 移来：2026-11-22 定归本步，11-23 代码整个搬进本包 `guji_manager/output/`（cv v0.9.0 起删掉）。
+两个小步：**5a 导出**（逐列文本、guji-format 三件套、维基文库、重排段落）、**5b 对勘报告**（与整理本对勘）。代码 2026-11-23 从 cv 整个搬进本包 `guji_manager/output/`（cv v0.9.0 起删掉）。
 怎么做见 Wiki [第五步-排版输出](../../wiki/第五步-排版输出.md)。
 
-| 命令 | 输入 | 输出 | 模块 |
-|---|---|---|---|
-| `guji output export md <册>` | 有 seed_admit 产物的页 | `reports/<册>/<册>.md` 逐列文本 | `output/markdown.py` |
-| `guji output export format <册>` | 同上；meta、拆页表 | `lines.md`、`pages.json`、`norm.json`（加 `--format char-cord` 出 char 格式） | `output/guji_format_export.py` |
-| `guji output export wikisource <书> -w <工作区>` | 产物，或 `--md` 手改稿 | `reports/<书>/wikisource/` 逐页 wikitext | `output/wikisource_export.py` |
-| `guji output export reflow <md> --out …` | 分行 md | 段落 md（可加 LLM 标点） | `output/reflow.py` |
-| `guji output collation-report --book <册>` | 产物、整理本 | `reports/book/collation_<册>.html` | `output/collation_report.py` |
+| 小步 | 命令 | 输入 | 输出 | 模块 |
+|---|---|---|---|---|
+| 5a 导出 | `guji output export md <册>` | 有 seed_admit 产物的页 | `reports/<册>/<册>.md` 逐列文本 | `output/markdown.py` |
+| 5a 导出 | `guji output export format <册>` | 同上；meta、拆页表 | `lines.md`、`pages.json`、`norm.json`（加 `--format char-cord` 出 char 格式） | `output/guji_format_export.py` |
+| 5a 导出 | `guji output export wikisource <书> -w <工作区>` | 产物，或 `--md` 手改稿 | `reports/<书>/wikisource/` 逐页 wikitext | `output/wikisource_export.py` |
+| 5a 导出 | `guji output export reflow <md> --out …` | 分行 md | 段落 md（可加 LLM 标点） | `output/reflow.py` |
+| 5b 对勘报告 | `guji output collation-report --book <册>` | 产物、整理本 | `reports/book/collation_<册>.html` | `output/collation_report.py` |
 
 缺省口径：
 
