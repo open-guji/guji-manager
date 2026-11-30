@@ -6,6 +6,7 @@
 
 ## [未发版]
 
+- MINOR（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。
 - 文档（11-30，不动代码）：踩坑、各书案例和实战经验搬到 guji-agent 的 `plugins/guji/knowledge/`；本仓对应 26 页改成指向新位置的指针页（旧链接不断），doc／wiki 入口加指引。拆页里的坑小节暂留原处，后续去重。
 
 ## [0.7.38] - 2026-11-30
