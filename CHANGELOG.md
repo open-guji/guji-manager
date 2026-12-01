@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 派、抄 CV3）：新定点入口 `python -m guji_manager.datastore.dangling_exemplars --ws <工作区> [--list 清单.json] [--apply]`，删中心库字形库里的悬空范本行（`glyph_exemplars` 有、实例与入库都没有）。只按 `only_paths` 改 `exemplars.jsonl`，写库前核差分只有这几行删除、别的表不动；册号换名（vol01↔01）能对上的单列不删；不加 `--apply` 只演练。殿本演练：清单 75 行全是真悬空。
+
 ## [0.7.59] - 2026-12-01
 
 - 从 dev 20ddb916 切（v0.7.58 之后只有 #1488）。
