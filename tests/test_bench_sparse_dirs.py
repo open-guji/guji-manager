@@ -7,15 +7,15 @@ from guji_manager.bench import resources as R
 
 def test_sparse_dirs_file_gold_uses_parent():
     assert R._sparse_dirs(["border-detection/bottom-offset/frozen_current.jsonl"]) == \
-        ["border-detection/bottom-offset", "guards"]
+        ["border-detection/bottom-offset", "guards", "testsets"]
 
 
 def test_sparse_dirs_dirs_unchanged_and_dedup():
-    assert R._sparse_dirs(["cut-bench/shiji/", "cut-bench/shiji", "", "a/b.json"]) == ["a", "cut-bench/shiji", "guards"]
+    assert R._sparse_dirs(["cut-bench/shiji/", "cut-bench/shiji", "", "a/b.json"]) == ["a", "cut-bench/shiji", "guards", "testsets"]
 
 
 def test_sparse_dirs_top_level_file_dropped():
-    assert R._sparse_dirs(["top.jsonl"]) == ["guards"]
+    assert R._sparse_dirs(["top.jsonl"]) == ["guards", "testsets"]   # testsets/ 共用测试页集总带（cv #2316）
 
 
 def test_sparse_checkout_accepts_file_gold(tmp_path, monkeypatch):
