@@ -194,9 +194,9 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             res["products"] = str(link)
             env["products"] = labels
             _tick("products", _t0)
-    if "models" in need and not a.offline:
+    if not a.offline and models_wanted(need):
         _t0 = time.time()
-        env["models"] = R.models()                         # cv 模型表里缺的文件从 R2 补齐（`python -m open_guji_cv` 不自取）
+        fetch_models(need, env)
         _tick("models", _t0)
     if "bench5b" in need:
         res["bench5b"] = str(R.bench5b())
@@ -594,6 +594,23 @@ class _Baselines:
 
 DRIFT_CLS = "书层换钉·需重冻"
 JOBLAYER_CLS = "单子层开关未入书层"
+
+
+def models_wanted(need: set) -> bool:
+    """要不要补模型：声明了 models，或要读册配置／跑步骤（cv 校验步骤参数时就会读模型文件：glyph_match 开了
+    sim_model 时算权重 sha，史記／汉书组配置 12-01 起钉 glyph_sim_wyg；执行机没这份文件整张跑崩，v0.10.12 #20468）。"""
+    return bool(need & {"models", "config", "code"})
+
+
+def fetch_models(need: set, env: dict) -> None:
+    """cv 模型表里缺的文件从 R2 补齐（`python -m open_guji_cv` 不自取）。声明了 models 的取不到就拦；
+    只是读配置／跑步骤顺带补的，取不到不拦，记 env["models_error"] 由 cv 自己报。"""
+    try:
+        env["models"] = R.models()
+    except R.Missing as e:
+        if "models" in need:
+            raise
+        env["models_error"] = str(e)[:300]
 
 
 def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = None) -> dict:
