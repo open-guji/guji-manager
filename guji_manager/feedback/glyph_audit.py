@@ -111,10 +111,29 @@ def db_id_for(db, key: str, amap: dict[str, str] | None = None) -> str:
     if not amap or not sep:
         return new
     olds = [o for o, n in amap.items() if n == head]
+    conn = getattr(db, "conn", db)          # GlyphDB 或 sqlite3 连接都行
     for cand in [new, *(f"v2:{o}:{rest}" for o in olds)]:
-        if db.conn.execute("SELECT 1 FROM instances WHERE instance_id=?", (cand,)).fetchone():
+        if conn.execute("SELECT 1 FROM instances WHERE instance_id=?", (cand,)).fetchone():
             return cand
     return new
+
+
+def book_names(book: str, amap: dict[str, str] | None = None) -> list[str]:
+    """本册现名＋册 yaml 里的旧名（现名在前）。按 `v2:<册>:%` 查库时每个名都查（殿本库里还是 `vol01`）。"""
+    amap = book_aliases() if amap is None else amap
+    return [book, *sorted(o for o, n in amap.items() if n == book and o != book)]
+
+
+def renamed_iid(instance_id: str, amap: dict[str, str] | None = None) -> str:
+    """库实例号的册段换成新名（`v2:vol01:1:2:3` → `v2:01:1:2:3`），只做「在不在库」这类比对用，不当真实 id 写回。"""
+    head, sep, rest = str(instance_id).partition(":")
+    if head != "v2" or not sep:
+        return instance_id
+    amap = book_aliases() if amap is None else amap
+    if not amap:
+        return instance_id
+    from .._cv import rename_key
+    return "v2:" + (rename_key(rest, amap) or rest)
 
 
 def _book_norm(b: str) -> str:

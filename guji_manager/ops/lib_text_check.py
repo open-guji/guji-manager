@@ -64,18 +64,24 @@ def config(ws_dir: Path | str | None) -> str | None:
 
 
 def lib_rows(db_path: Path | str, book: str) -> dict[str, dict]:
-    """库里这一册的刻例：格键（不带 `v2:`）→ {label, provenance, at, via}。"""
+    """库里这一册的刻例：格键（不带 `v2:`，册段是现名）→ {label, provenance, at, via, iid}。
+
+    册改过名（册 yaml `aliases`，殿本 `vol01`→`01`）的库里实例号还挂旧名：现名、旧名都查，格键统一成现名，
+    真实实例号记在 `iid`（12-01，同 #1485）。同一格现名、旧名都有时现名那份为准。"""
+    from ..feedback.glyph_audit import book_names
     out: dict[str, dict] = {}
     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
         q = ("SELECT i.instance_id, i.label, a.provenance, a.evidence, a.admitted_at FROM instances i "
              "LEFT JOIN admissions a ON a.instance_id = i.instance_id WHERE i.instance_id LIKE ?")
-        for iid, label, prov, ev, at in c.execute(q, (f"v2:{book}:%",)):
-            try:
-                e = json.loads(ev) if ev else {}
-            except ValueError:
-                e = {}
-            out[iid[3:]] = {"label": label or "", "provenance": prov or "", "at": at or "",
-                            "via": str(e.get("via") or e.get("channel") or e.get("batch") or "")}
+        for name in reversed(book_names(book)):          # 现名最后查，同格覆盖旧名那份
+            for iid, label, prov, ev, at in c.execute(q, (f"v2:{name}:%",)):
+                try:
+                    e = json.loads(ev) if ev else {}
+                except ValueError:
+                    e = {}
+                key = f"{book}:{iid[len(name) + 4:]}"
+                out[key] = {"label": label or "", "provenance": prov or "", "at": at or "",
+                            "via": str(e.get("via") or e.get("channel") or e.get("batch") or ""), "iid": iid}
     return out
 
 
@@ -215,8 +221,9 @@ class _Top1:
         import cv2
         from .._cv import normalize_patch
         np = self.v.np
+        from ..feedback.glyph_audit import db_id_for
         with sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True) as c:
-            r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (f"v2:{key}",)).fetchone()
+            r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (db_id_for(c, key),)).fetchone()
         if not r or not r[0]:
             return None
         img = cv2.imdecode(np.frombuffer(r[0], np.uint8), cv2.IMREAD_GRAYSCALE)
@@ -280,28 +287,32 @@ def _apply(todo: list[dict], batch: str, dbp) -> dict:
     from .._cv import GlyphDB
     from ..feedback.glyph_audit import glyph_audit
     done: collections.Counter = collections.Counter()
+    from ..feedback.glyph_audit import db_id_for
     elog = EventLog()
     base = elog.latest_seq(batch)
     evs = []
     src = "库文一致"
+    ro = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)
     for r in todo:
         a, k = r["action"], r["key"]
         bk = k.split(":")[0]
-        tgt = EventTarget(step="glyph_audit", unit="cell", key=f"v2:{k}", book=bk)
+        iid = db_id_for(ro, k) if a in ("relabel", "relabel_auto", "evict", "evict_review") else f"v2:{k}"
+        tgt = EventTarget(step="glyph_audit", unit="cell", key=iid, book=bk)
         if a == "relabel":
-            p = {"v": "relabel", "char": r["text"], "instance_id": f"v2:{k}", "char_self": r["lib"],
+            p = {"v": "relabel", "char": r["text"], "instance_id": iid, "char_self": r["lib"],
                  "source": f"{src}:文本是人裁"}
         elif a == "relabel_auto":
-            p = {"v": "relabel", "char": r["text"], "instance_id": f"v2:{k}", "char_self": r["lib"],
+            p = {"v": "relabel", "char": r["text"], "instance_id": iid, "char_self": r["lib"],
                  "provenance": "auto", "tpl_top1": r.get("tpl_top1"), "source": f"{src}:字体模板认成文本的字"}
         elif a in ("evict", "evict_review"):
-            p = {"v": "evict", "instance_id": f"v2:{k}", "char_self": r["lib"],
+            p = {"v": "evict", "instance_id": iid, "char_self": r["lib"],
                  "source": f"{src}:" + ({"shifted": "库图错位（旧切分）", "follow_human": "库图不像人裁的字（疑似旧格号）"}.get(r["cat"], "格已不在") if a == "evict" else "库标与文本都不被字体模板支持")}
             if a == "evict_review":
                 p["review"] = True
         else:
             continue
         evs.append(make_event(batch, base + len(evs) + 1, "glyph_audit", tgt, p, actor="model"))
+    ro.close()
     if evs:
         elog.append(evs)
         res = glyph_audit([(e, None) for e in evs], db_path=str(dbp))

@@ -29,3 +29,30 @@ def _no_cv_facade_leak():
     for name in set(_cv._FALLBACK) | set(getattr(_cv, "_LOCAL", {})):
         g.pop(name, None)
     yield
+
+
+# ---- cv 仓 PR 只跑「cv 核心」（2026-12-01）：`pytest tests --cv-core` 跳过 cv_independent.txt 里与 cv 无关的文件 ----
+from pathlib import Path as _Path
+
+_CV_INDEP = _Path(__file__).with_name("cv_independent.txt")
+
+
+def pytest_addoption(parser):
+    parser.addoption("--cv-core", action="store_true", default=False,
+                     help="只跑与 cv 相关的测试（跳过 tests/cv_independent.txt 列的文件；cv 仓 PR 用）")
+
+
+def _cv_indep(config) -> set:
+    s = getattr(config, "_guji_cv_indep", None)
+    if s is None:
+        root = _Path(config.rootpath)
+        s = {(root / ln.strip()).resolve() for ln in _CV_INDEP.read_text(encoding="utf-8").splitlines()
+             if ln.strip() and not ln.startswith("#")}
+        config._guji_cv_indep = s
+    return s
+
+
+def pytest_ignore_collect(collection_path, config):
+    if config.getoption("--cv-core", default=False) and _Path(collection_path).resolve() in _cv_indep(config):
+        return True
+    return None
