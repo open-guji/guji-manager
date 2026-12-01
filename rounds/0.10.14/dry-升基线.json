@@ -1,0 +1,208 @@
+{
+ "version": "0.10.14",
+ "tag_tree": "1c5807be1cd00103077229f47581e62a388e7d8f",
+ "dry_run": true,
+ "promoted": [],
+ "held": [
+  {
+   "id": 20720,
+   "bench": "cut-2b-band",
+   "book": "988g89tszv",
+   "why": "金标变化，待重标",
+   "pv": 0,
+   "pname": "erase"
+  },
+  {
+   "id": 20725,
+   "bench": "cut-2d",
+   "book": "988g89tszv",
+   "why": "金标变化，待重标",
+   "pv": 0.9826,
+   "pname": "col_exact"
+  },
+  {
+   "id": 20727,
+   "bench": "cut-2d",
+   "book": "995ejelvk0",
+   "why": "主指标 col_exact 没登记方向且变了（0.9442→0.9463）",
+   "pv": 0.9463,
+   "pname": "col_exact"
+  },
+  {
+   "id": 20736,
+   "bench": "cut-2e-frame",
+   "book": "988g89tszv",
+   "why": "金标变化，待重标",
+   "pv": 0.9756,
+   "pname": "iou90"
+  },
+  {
+   "id": 20741,
+   "bench": "cut-2e-ink",
+   "book": "988g89tszv",
+   "why": "金标变化，待重标",
+   "pv": 0.9933,
+   "pname": "iou90"
+  },
+  {
+   "id": 20752,
+   "bench": "cut-gate",
+   "book": "988g89tszv",
+   "why": "金标变化，待重标",
+   "pv": 1.0,
+   "pname": "any_recall"
+  },
+  {
+   "id": 20754,
+   "bench": "cut-gate",
+   "book": "995ejelvk0",
+   "why": "主指标 any_recall 没登记方向且变了（0.36→0.3333）",
+   "pv": 0.3333,
+   "pname": "any_recall"
+  },
+  {
+   "id": 20755,
+   "bench": "cut-gate",
+   "book": "99k3i35yww",
+   "why": "主指标 any_recall 没登记方向且变了（0.9286→0.9149）",
+   "pv": 0.9149,
+   "pname": "any_recall"
+  },
+  {
+   "id": 20770,
+   "bench": "cut-rulers",
+   "book": "988g89tszv",
+   "why": "金标变化，待重标",
+   "pv": 3.0,
+   "pname": "R2"
+  },
+  {
+   "id": 20774,
+   "bench": "decide-guards",
+   "book": "96mid1ogzk",
+   "why": "金标变化，待重标",
+   "pv": 0,
+   "pname": "cases_bad"
+  },
+  {
+   "id": 20776,
+   "bench": "decide-guards",
+   "book": "995ejelvk0",
+   "why": "金标变化，待重标",
+   "pv": 0,
+   "pname": "cases_bad"
+  },
+  {
+   "id": 20777,
+   "bench": "decide-guards",
+   "book": "99k3i35yww",
+   "why": "金标变化，待重标",
+   "pv": 0,
+   "pname": "cases_bad"
+  },
+  {
+   "id": 20812,
+   "bench": "read-3c-cands",
+   "book": "96mid1ogzk",
+   "why": "金标变化，待重标",
+   "pv": 95.5,
+   "pname": "recall_at_10"
+  },
+  {
+   "id": 20813,
+   "bench": "read-3c-cands",
+   "book": "988g3f0wsu",
+   "why": "金标变化，待重标",
+   "pv": 94.0,
+   "pname": "recall_at_10"
+  },
+  {
+   "id": 20814,
+   "bench": "read-3c-cands",
+   "book": "995ejelvk0",
+   "why": "金标变化，待重标",
+   "pv": 98.1,
+   "pname": "recall_at_10"
+  },
+  {
+   "id": 20815,
+   "bench": "read-3d-traits",
+   "book": "96mid1ogzk",
+   "why": "金标变化，待重标",
+   "pv": 1.44,
+   "pname": "卡·误报率"
+  },
+  {
+   "id": 20816,
+   "bench": "read-3d-traits",
+   "book": "988g3f0wsu",
+   "why": "金标变化，待重标",
+   "pv": 8.64,
+   "pname": "卡·误报率"
+  },
+  {
+   "id": 20817,
+   "bench": "read-3d-traits",
+   "book": "995ejelvk0",
+   "why": "金标变化，待重标",
+   "pv": 0.0,
+   "pname": "卡·误报率"
+  },
+  {
+   "id": 20821,
+   "bench": "read-final",
+   "book": "96mid1ogzk",
+   "why": "金标变化，待重标",
+   "pv": 90.17,
+   "pname": "未定格 前10"
+  },
+  {
+   "id": 20822,
+   "bench": "read-final",
+   "book": "988g3f0wsu",
+   "why": "金标变化，待重标",
+   "pv": 75.31,
+   "pname": "未定格 前10"
+  },
+  {
+   "id": 20823,
+   "bench": "read-final",
+   "book": "995ejelvk0",
+   "why": "金标变化，待重标",
+   "pv": 97.41,
+   "pname": "未定格 前10"
+  },
+  {
+   "id": 20841,
+   "bench": "decide",
+   "book": "995ejelvk0",
+   "why": "金标变化，待重标",
+   "pv": 0,
+   "pname": "wrong_admit"
+  },
+  {
+   "id": 20844,
+   "bench": "decide-gate",
+   "book": "988g3f0wsu",
+   "why": "金标变化，待重标",
+   "pv": null,
+   "pname": "detect_rate"
+  }
+ ],
+ "skipped": [
+  "#20728 cut-2d · 99k3i35yww：regressed，不升",
+  "#20758 cut-lattice · 988g89tszv：no_gold，不升",
+  "#20759 cut-lattice · 98y6h42f41：no_gold，不升",
+  "#20764 cut-lattice-cover · 988g89tszv：no_gold，不升",
+  "#20765 cut-lattice-cover · 98y6h42f41：no_gold，不升",
+  "#20775 decide-guards · 988g3f0wsu：regressed，不升",
+  "#20789 page-survey · 995ejelvk0：regressed，不升",
+  "#20802 read-3a-e2e · 96mid1ogzk：regressed，不升",
+  "#20840 decide · 988g3f0wsu：regressed，不升",
+  "#20842 decide · 96mid1ogzk：regressed，不升",
+  "#20843 decide · 99k3i35yww：no_gold，不升",
+  "#20846 decide-gate · 96mid1ogzk：regressed，不升",
+  "#20847 decide-gate · 99k3i35yww：no_gold，不升",
+  "#20851 decide-groups · 99k3i35yww：no_gold，不升"
+ ]
+}

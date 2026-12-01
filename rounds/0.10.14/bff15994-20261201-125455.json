@@ -1,0 +1,758 @@
+{
+ "stamp": "20261201-125455",
+ "why": "v0.10.14 手动整轮（重建清单）",
+ "cv": "bff1599471ff50458c2d49402ef719f8bed78744",
+ "dataset": "1ea6ea82fbf4960e4e1e025b12e388eb67e41d72",
+ "jobs": [
+  {
+   "id": 20718,
+   "bench": "bottom-border",
+   "book": "siku-zongmu",
+   "gold": true
+  },
+  {
+   "id": 20719,
+   "bench": "cut-2b-band",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20720,
+   "bench": "cut-2b-band",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20721,
+   "bench": "cut-2b-band",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20722,
+   "bench": "cut-2b-band",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20723,
+   "bench": "cut-2d",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20724,
+   "bench": "cut-2d",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20725,
+   "bench": "cut-2d",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20726,
+   "bench": "cut-2d",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20727,
+   "bench": "cut-2d",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20728,
+   "bench": "cut-2d",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20729,
+   "bench": "cut-2e-denoise",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20730,
+   "bench": "cut-2e-denoise",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20731,
+   "bench": "cut-2e-denoise",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20732,
+   "bench": "cut-2e-denoise",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20733,
+   "bench": "cut-2e-denoise",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20734,
+   "bench": "cut-2e-frame",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20735,
+   "bench": "cut-2e-frame",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20736,
+   "bench": "cut-2e-frame",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20737,
+   "bench": "cut-2e-frame",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20738,
+   "bench": "cut-2e-frame",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20739,
+   "bench": "cut-2e-frame",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20740,
+   "bench": "cut-2e-ink",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20741,
+   "bench": "cut-2e-ink",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20742,
+   "bench": "cut-2e-ink",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20743,
+   "bench": "cut-2e-ink",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20744,
+   "bench": "cut-alt-cover",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20745,
+   "bench": "cut-alt-cover",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20746,
+   "bench": "cut-alt-cover",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20747,
+   "bench": "cut-alt-cover",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20748,
+   "bench": "cut-alt-cover",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20749,
+   "bench": "cut-alt-cover",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20750,
+   "bench": "cut-gate",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20751,
+   "bench": "cut-gate",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20752,
+   "bench": "cut-gate",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20753,
+   "bench": "cut-gate",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20754,
+   "bench": "cut-gate",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20755,
+   "bench": "cut-gate",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20756,
+   "bench": "cut-lattice",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20757,
+   "bench": "cut-lattice",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20758,
+   "bench": "cut-lattice",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20759,
+   "bench": "cut-lattice",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20760,
+   "bench": "cut-lattice",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20761,
+   "bench": "cut-lattice",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20762,
+   "bench": "cut-lattice-cover",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20763,
+   "bench": "cut-lattice-cover",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20764,
+   "bench": "cut-lattice-cover",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20765,
+   "bench": "cut-lattice-cover",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20766,
+   "bench": "cut-lattice-cover",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20767,
+   "bench": "cut-lattice-cover",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20768,
+   "bench": "cut-rulers",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20769,
+   "bench": "cut-rulers",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20770,
+   "bench": "cut-rulers",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20771,
+   "bench": "cut-rulers",
+   "book": "98y6h42f41",
+   "gold": true
+  },
+  {
+   "id": 20772,
+   "bench": "cut-rulers",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20773,
+   "bench": "cut-rulers",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20774,
+   "bench": "decide-guards",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20775,
+   "bench": "decide-guards",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20776,
+   "bench": "decide-guards",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20777,
+   "bench": "decide-guards",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20778,
+   "bench": "layout",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20779,
+   "bench": "layout",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20780,
+   "bench": "layout",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20781,
+   "bench": "layout",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20782,
+   "bench": "layout",
+   "book": "siku-zongmu",
+   "gold": true
+  },
+  {
+   "id": 20783,
+   "bench": "llm-context",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20784,
+   "bench": "near-form-admit",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20785,
+   "bench": "near-form-admit",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20786,
+   "bench": "near-form-admit",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20787,
+   "bench": "page-survey",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20788,
+   "bench": "page-survey",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20789,
+   "bench": "page-survey",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20790,
+   "bench": "page-survey",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20791,
+   "bench": "page-survey",
+   "book": "siku-zongmu",
+   "gold": true
+  },
+  {
+   "id": 20792,
+   "bench": "page-type",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20793,
+   "bench": "page-type",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20794,
+   "bench": "page-type",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20795,
+   "bench": "page-type",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20796,
+   "bench": "page-type",
+   "book": "siku-zongmu",
+   "gold": true
+  },
+  {
+   "id": 20797,
+   "bench": "read-3a-advset",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20798,
+   "bench": "read-3a-advset",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20799,
+   "bench": "read-3a-advset",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20800,
+   "bench": "read-3a-damaged",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20801,
+   "bench": "read-3a-damaged",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20802,
+   "bench": "read-3a-e2e",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20803,
+   "bench": "read-3a-e2e",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20804,
+   "bench": "read-3a-e2e",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20805,
+   "bench": "read-3a-openset",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20806,
+   "bench": "read-3a-pairs",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20807,
+   "bench": "read-3a-pairs",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20808,
+   "bench": "read-3a-pairs",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20809,
+   "bench": "read-3b-near",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20810,
+   "bench": "read-3b-near",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20811,
+   "bench": "read-3b-near",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20812,
+   "bench": "read-3c-cands",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20813,
+   "bench": "read-3c-cands",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20814,
+   "bench": "read-3c-cands",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20815,
+   "bench": "read-3d-traits",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20816,
+   "bench": "read-3d-traits",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20817,
+   "bench": "read-3d-traits",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20818,
+   "bench": "read-3e-vis",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20819,
+   "bench": "read-3e-vis",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20820,
+   "bench": "read-3e-vis",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20821,
+   "bench": "read-final",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20822,
+   "bench": "read-final",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20823,
+   "bench": "read-final",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20824,
+   "bench": "read-normalize",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20825,
+   "bench": "seal-box",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20826,
+   "bench": "seal-box",
+   "book": "988g89tszv",
+   "gold": true
+  },
+  {
+   "id": 20827,
+   "bench": "seal-box",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20828,
+   "bench": "seal-box",
+   "book": "siku-zongmu",
+   "gold": true
+  },
+  {
+   "id": 20829,
+   "bench": "unsupported-layout",
+   "book": "siku-zongmu",
+   "gold": true
+  },
+  {
+   "id": 20840,
+   "bench": "decide",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20841,
+   "bench": "decide",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20842,
+   "bench": "decide",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20843,
+   "bench": "decide",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20844,
+   "bench": "decide-gate",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20845,
+   "bench": "decide-gate",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20846,
+   "bench": "decide-gate",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20847,
+   "bench": "decide-gate",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20848,
+   "bench": "decide-groups",
+   "book": "988g3f0wsu",
+   "gold": true
+  },
+  {
+   "id": 20849,
+   "bench": "decide-groups",
+   "book": "995ejelvk0",
+   "gold": true
+  },
+  {
+   "id": 20850,
+   "bench": "decide-groups",
+   "book": "96mid1ogzk",
+   "gold": true
+  },
+  {
+   "id": 20851,
+   "bench": "decide-groups",
+   "book": "99k3i35yww",
+   "gold": true
+  },
+  {
+   "id": 20853,
+   "bench": "read-3a-nearform",
+   "book": "995ejelvk0",
+   "gold": true
+  }
+ ]
+}
