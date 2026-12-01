@@ -2,6 +2,10 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
+- PATCH（12-01，GM2，CV0 要、给 CV4 用）：新定点入口 `python -m guji_manager.datastore.ruling_void --ws <工作区> (--key 格号 | --u 册:u)… [--char 字] --by <人> --reason <原因> [--apply]`，按格号或字格永久编号单条作废文意裁定（`ctx_ruling`）：从 `feedback/rulings/*.jsonl` 删掉命中行及其同源件（`<id>`／`<id>~u`），原事件整行留档进 `feedback/lists/u_void/<册>.jsonl`（`stream=rulings`、`via=ruling_void`，可恢复）。按 `only_paths` 差分写库，写前核 events 只删 n 行、list_rows 只增 n 行、别的表不动；不加 `--apply` 只演练。**红线**：缺省只作废模型裁定，命中人判裁定（`is_human_ctx_ruling`）整次拒做，用户点头后带演练给的 `--approve-voids <指纹>`（或 `GUJI_APPROVE_VOIDS`）才删。史記演练：`--u 04:25860 --u 06:479 --char 已` 命中 4 行（两条「已」裁定＋各自 ~u 件），全是模型裁定。
+
 ## [0.7.68] - 2026-12-01
 
 - 从 dev a5514fb3 切（#1529 人判文意裁定按批名认）。
