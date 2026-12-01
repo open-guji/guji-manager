@@ -2,10 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.62] - 2026-12-01
+
+- 从 dev e15a6c87 切（#1503 推库人裁作废硬闸与悬空范本闸 a；另含 #1501 只动测试）。
+
+- PATCH（12-01，GM2，CV0 要）：推库两道闸（`datastore/importer.import_scans`，`db push`／`sync`／`--only`／git 导入都过）。①人裁作废硬闸：推库让 `feedback/lists/stale_verdicts.tsv` 多出行（作废人裁）缺省拒推（`HumanVoidRefused`）；`--dry-run` 演练在结果 `voids` 里列格与指纹，用户点头后 `guji db push --approve-voids <指纹>`（或 `GUJI_APPROVE_VOIDS`）实推，清单变了指纹不认；该留人裁的走 `glyph-db keep-human`。②悬空范本闸 a：删实例、同 id 范本还在又无撤例记录拒推（`DanglingExemplarRefused`，`--allow-delete` 不放行，应急 `GUJI_ALLOW_DANGLING_EXEMPLARS=1`）；正常 `evict_instance` 照推。
+
 ## [0.7.61] - 2026-12-01
 
 - 从 dev 60ac04dc 切（#1495 字形库悬空范本定点删除入口）。
 
+- PATCH（12-01，GM2，接 cv #2402 第四步多备选挑路：收尾 `alt_cols` 可记 `{列: alt_id}`，落盘键是串）：`alt_cut.alt_cols_map`／`AltCols` 认两种形状；`page_alt_cols` 带各列 alt_id，`pick_columns` 按 alt_id 取那一份备选（审页裁图、排除名单改绑、ref_check）；`review.reasons.align_for_seed` 改用 `alt_cols_map`（原 `set(dict)` 得串键、列号对不上），挑了 a2 起的列读 align_ref `alt_more[alt_id].draft`。旧形状 `[列]` 行为不变。
 - PATCH（12-01，GM2，CV0 派、抄 CV3）：新定点入口 `python -m guji_manager.datastore.dangling_exemplars --ws <工作区> [--list 清单.json] [--apply]`，删中心库字形库里的悬空范本行（`glyph_exemplars` 有、实例与入库都没有）。只按 `only_paths` 改 `exemplars.jsonl`，写库前核差分只有这几行删除、别的表不动；册号换名（vol01↔01）能对上的单列不删；不加 `--apply` 只演练。殿本演练：清单 75 行全是真悬空。
 
 ## [0.7.60] - 2026-12-01
