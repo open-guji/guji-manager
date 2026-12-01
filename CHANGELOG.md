@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 定）：单子 params 覆盖了书层没写的键时提示（不拦）。交单（`guji job submit --params`）交单机读得到书层就打一行警告；执行方跑 rerun／ab 前按本单 cv 读书层（组、基础配置、册 yaml，不含运行覆盖）核一遍，有就记结果 `check/params_not_in_book`、事件打警告、存包说明加「单子层参数未入书层：步.键」（新模块 `jobs/params_note.py`）。起因：全唐文 031–060 补跑单 `cell_shrink.manual_ink_fit` 只写在单子 params，书层复现不出产物，status 判过期、冻结包与 bench 对不上。
+- PATCH（12-01，GM2，CV0 定）：`guji bench guard --collect` 总表另列「单子层开关未入书层」：冻结包漂移（`env.frozen_config_drift`）的步出自来源产物包那张单子的 params（包说明里的标记，老单按「（任务 #N）」查 params），归这一类、不归「书层换钉·需重冻」，不拦。bench 结果 `env.frozen` 加 `sources`（各册冻结包的来源产物包）。
+
 - PATCH（12-01，GM2，CV0 定、CV3 字段方案）：bench 结果记所用字形库。要字形库（或现跑管线且册钉了库）的 bench，备资源时在 `res["glyph_lib"]` 给 `{pin: N|None, db: 库文件绝对路径}`（按 plan 第一册；多册钉不同另给 `by_vol`），cv 读它写结果 `env.glyph_lib`；manager 另记 `env.glyph_lib_files`＝{库文件名: sha256 前 16 位}。以后护栏基线注记从结果 env 抄库号。
 - PATCH（12-01，GM2，CV0 定，配 cv #2424）：`guji bench guard --collect` 总表把结果 `env.frozen_config_drift` 非空（冻结包上游参数指纹与现行书层不符）的单单列「书层换钉·需重冻」，原因类填这一项；不算 rc 变化、regressed 也不拦，重冻后重跑再判。
 

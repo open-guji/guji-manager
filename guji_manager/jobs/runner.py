@@ -506,6 +506,26 @@ class Job:
         self.ev("收尾目录 seed_admit/→char_decide/ 原地改名（cv 改名版配老册，免整册重算）："
                 + redact(out.strip().splitlines()[-1] if out.strip() else "")[:300])
 
+    def _params_not_in_book(self) -> None:
+        """单子 params 覆盖了书层没写的键：记一笔、打警告，不拦（CV0 12-01，见 `params_note`）。读不到书层只记一笔。"""
+        from . import params_note as PN
+        sp = self.spec
+        if self.dry or not self.ws:
+            return
+        r = subprocess.run([str(VENV / "bin" / "python"), "-c", PN.LAYERS_PROBE, sp["book"]], capture_output=True,
+                           text=True, env=self.env(), cwd=str(self.dir), timeout=120)
+        ls = PN.parse_probe(r.stdout) if r.returncode == 0 else None
+        if ls is None:
+            self.ev("读不到书层配置，没核单子 params 是否已入书层：" + redact((r.stderr or r.stdout).strip()[-300:]),
+                    level="warn")
+            return
+        miss = PN.not_in_book(sp.get("params"), ls)
+        self.params_miss = miss
+        if miss:
+            self.db(S.add_result, self.id, self.aid, "check", "params_not_in_book",
+                    data={"book": sp["book"], "keys": miss})
+            self.ev(PN.message(sp["book"], miss), level="warn")
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._migrate_decide_name()
@@ -518,6 +538,7 @@ class Job:
             args.append("--force")
         if sp.get("params"):
             args += ["--params", json.dumps(sp["params"], ensure_ascii=False)]
+            self._params_not_in_book()
         # 册级覆盖在内存里叠：准备时的改值（cv_version 等）＋需求单的 book_overrides，合成一份给 --override
         # （旧版 cv 的 --override 会顶掉环境变量里的，所以这里自己合，不靠 CLI 合）
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
@@ -686,6 +707,10 @@ class Job:
         if self.att["n"] > 1:
             change += f"-a{self.att['n']}"
         note = (sp["output"].get("note") or sp.get("why") or "").strip()
+        miss = getattr(self, "params_miss", None)
+        if miss:                                          # 护栏总表认这个前缀，把冻结包漂移归「单子层开关未入书层」
+            from . import params_note as PN
+            note = f"{note}；{PN.NOTE_TAG}{PN.fmt(miss)}".lstrip("；")
         note = f"{note}（任务 #{self.id}）".strip()
         args = ["products", "pack", "push", sp["book"], "--change", change, "--note", note, "-w", self.ws or ""]
         if getattr(self, "diff_dir", None):

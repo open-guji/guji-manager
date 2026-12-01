@@ -1020,7 +1020,10 @@ def frozen(ds: Path, book: str, stage: str, cache: Path, offline: bool = False) 
                "fingerprints": fps, "packs": {m["fingerprint"]: m["pack"]["sha256"][:12] for m in indexes},
                "packed_by_cv": sorted({str(m.get("packed_by_cv")) for m in indexes}),
                "pages": sum(len(m.get("pages") or []) for m in indexes),
-               "partial_steps": {k: v for m in indexes for k, v in (m.get("partial_steps") or {}).items()}}
+               "partial_steps": {k: v for m in indexes for k, v in (m.get("partial_steps") or {}).items()},
+               # 冻结包从哪份产物包打的（册 → {book_id, pack}）：护栏总表据此查出包的单子，认「单子层开关未入书层」
+               "sources": {str(v): {"book_id": x.get("book_id"), "pack": x.get("pack")}
+                           for m in indexes for v, x in (m.get("sources") or {}).items() if isinstance(x, dict)}}
     return idx_dir, root, summary
 
 
