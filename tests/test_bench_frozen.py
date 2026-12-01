@@ -156,3 +156,14 @@ def test_skip_note_and_table(tmp_path):
     cli._write_table(f, rows, "总表")
     t = f.read_text(encoding="utf-8")
     assert "## 有跳过页（1）" in t and "| #1 | read-3a-e2e · 988g3f0wsu | ok | 跳过页 40 |" in t and "#2" not in t
+
+
+def test_old_cv_without_frozen_pack(tmp_path, monkeypatch):
+    """cv 早于 #2379：有索引也不取、不填 res（老框架不认按指纹分的索引目录，填了会把护栏误判 failed）。"""
+    ds = _ds(tmp_path)
+    d = ds / "testsets" / "shiji" / "frozen" / "after-cut"
+    d.mkdir(parents=True)
+    (d / "abc.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(R, "_frozen_mod", lambda: None)
+    assert R.frozen(ds, "988g3f0wsu", "cut", tmp_path / "cache") is None
+    assert R.frozen_skip(d) == {}

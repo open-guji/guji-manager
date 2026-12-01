@@ -887,10 +887,22 @@ def testset_dir(ds: Path, book: str) -> Path | None:
     return None
 
 
+def _frozen_mod():
+    """cv 的 `eval.frozen_pack`；cv 早于 #2379（没有这个模块，`testset.check_frozen` 也不认按指纹分的索引目录）返回 None。"""
+    from .. import _cv
+    try:
+        F = _cv.frozen_pack_mod
+    except (ImportError, AttributeError):
+        return None
+    return F if hasattr(F, "load_indexes") and hasattr(F, "fetch") else None
+
+
 def frozen_skip(idx_dir: Path) -> dict[str, dict[str, list[str]]]:
     """索引目录里 `partial_steps` 记的步、没有该步产物的页：`{册: {页: [缺的步…]}}`（cv `frozen_pack.has_step` 判）。
     bench 对这些页记 skipped——不计分、不记 0、不记通过。"""
-    from .._cv import frozen_pack_mod as F
+    F = _frozen_mod()
+    if F is None:
+        return {}
     out: dict[str, dict[str, list[str]]] = {}
     for m in F.load_indexes(idx_dir):
         for vol, steps in (m.get("partial_steps") or {}).items():
@@ -914,7 +926,10 @@ def frozen(ds: Path, book: str, stage: str, cache: Path, offline: bool = False) 
     idx_dir = td / "frozen" / f"after-{stage}" if td else None
     if idx_dir is None or not idx_dir.is_dir():
         return None
-    from .._cv import frozen_pack_mod as F
+    F = _frozen_mod()
+    if F is None:                                          # 老 cv 不认冻结包：不填 res，照旧从现行产物起跑（不然老框架核缺页会误判）
+        print(f"    ⚠ 本机 cv 早于 #2379（没有 eval.frozen_pack），不取 {book} after-{stage} 冻结包", file=sys.stderr)
+        return None
     indexes = F.load_indexes(idx_dir)
     if not indexes:
         return None
