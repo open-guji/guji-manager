@@ -1,0 +1,158 @@
+# -*- coding: utf-8 -*-
+"""人裁刻例改标／撤重复、不作废人裁的入口（`guji glyph-db keep-human`，ops/keep_human.py，2026-12-01）。"""
+
+from __future__ import annotations
+
+import json
+
+import cv2
+import numpy as np
+import pytest
+
+from open_guji_cv.clustering.glyph_db import GlyphDB
+from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
+from open_guji_cv.feedback.lookup import human_chars
+
+from guji_manager.feedback.glyph_audit import cell_key, glyph_audit, same_cell
+from guji_manager.ops import keep_human as KH
+
+
+def _png(k=0):
+    img = np.full((64, 64), 255, np.uint8)
+    cv2.rectangle(img, (10 + k, 10), (50, 50 - k), 0, 3)
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+def _confirm(seq, key, shape, ts):
+    bk, pg, col, slot = key.split(":")
+    return make_event("b", seq, "confirm",
+                      EventTarget(step="char_decide", unit="cell", key=key, book=bk,
+                                  page=int(pg), col=int(col), slot=int(slot) if slot.isdigit() else None),
+                      {"v": "confirm", "shape": shape, "level": "human", "by": "u@x", "channel": "console"}, source_format="server", ts=ts)
+
+
+def _setup(tmp_path, monkeypatch, admits, confirms):
+    db_path = tmp_path / "output" / "glyph.db"
+    db_path.parent.mkdir()
+    monkeypatch.setenv("GUJI_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("GUJI_GLYPH_DB", str(db_path))
+    monkeypatch.setenv("GUJI_FEEDBACK_DIR", str(tmp_path / "feedback"))
+    g = GlyphDB(db_path)
+    for iid, ch, prov, k in admits:
+        g.admit_instance(iid, ch, _png(k), provenance=prov, page="1", col=1, idx=1)
+    g.close()
+    log = EventLog(tmp_path / "feedback")
+    log.append([_confirm(i + 1, *c) for i, c in enumerate(confirms)])
+    return db_path, log
+
+
+def _specs(tmp_path, rows):
+    p = tmp_path / "specs.jsonl"
+    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    return p
+
+
+def _chars(db_path):
+    g = GlyphDB(db_path)
+    try:
+        return dict(g.conn.execute("SELECT instance_id, char FROM admissions").fetchall())
+    finally:
+        g.close()
+
+
+def _stale(tmp_path):
+    p = tmp_path / "feedback" / "lists" / "stale_verdicts.tsv"
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+def test_cell_key_forms():
+    assert cell_key("v2:vol01:7:6:18") == ("vol01:7:6:18", "src")
+    assert cell_key("vol01:7:6:18") == ("vol01:7:6:18", "bare")
+    assert cell_key("v2~r2~vol02~9~9~10b") == ("vol02:9:9:10b", "old_cut")
+    assert cell_key("qiefen-boundfix-evicted:v2:vol01:87:7:8b") == ("vol01:87:7:8b", "old_cut")
+    assert same_cell("v2:01:11:6:10", "v2:1:11:6:10") and same_cell("vol01:7:6:18", "v2:vol01:7:6:18")
+    assert not same_cell("v2:1:11:6:10", "v2:1:11:6:11")
+    assert not same_cell("v2~r2~vol02~9~9~10b", "v2:vol02:9:9:10b")
+
+
+def test_relabel_keeps_human_ruling(tmp_path, monkeypatch):
+    db_path, log = _setup(tmp_path, monkeypatch,
+                          [("v2:bk:1:1:1", "别", "human", 0), ("bk:1:1:1", "别", "human", 1),
+                           ("v2~r2~bk~9~9~10b", "别", "human", 2)],
+                          [("bk:1:1:1", "别", "2026-10-01T00:00:00Z"), ("bk:9:9:10b", "别", "2026-09-27T00:00:00Z")])
+    spec = _specs(tmp_path, [
+        {"kind": "glyph_audit", "key": i, "payload": {"v": "relabel", "char": "別", "instance_id": i, "source": "s"}}
+        for i in ("v2:bk:1:1:1", "bk:1:1:1", "v2~r2~bk~9~9~10b")])
+    dry = KH.run(spec, decided_by="Sheldon", basis="别改別归一 12-01", apply=False, log=lambda *_: None)
+    assert dry["ok"] == 3 and dry["confirms"] == 1 and not dry["refused"]
+    assert _chars(db_path)["bk:1:1:1"] == "别"                  # 不加 --apply 不动
+    rep = KH.run(spec, decided_by="Sheldon", basis="别改別归一 12-01", apply=True, log=lambda *_: None)
+    assert rep["applied"]["errors"] == [] and rep["applied"]["done"] == 3
+    assert set(_chars(db_path).values()) == {"別"}
+    assert _stale(tmp_path) == ""                               # 没作废
+    assert human_chars("bk", log, bind=False)["bk:1:1:1"] == "別"
+    new = [e for e in EventLog(tmp_path / "feedback").read(rep["batch"]) if e.kind == "confirm"]
+    assert len(new) == 1 and new[0].reviewer == "Sheldon" and new[0].payload["basis"] == "别改別归一 12-01"
+    assert new[0].payload["list_sha"] == rep["list_sha"]
+    g = GlyphDB(db_path)
+    ev = json.loads(g.conn.execute("SELECT evidence FROM admissions WHERE instance_id='bk:1:1:1'").fetchone()[0])
+    g.close()
+    assert ev["kept_human"] and ev["decided_by"] == "Sheldon"
+
+
+def test_whole_list_refused_if_one_line_bad(tmp_path, monkeypatch):
+    db_path, _ = _setup(tmp_path, monkeypatch,
+                        [("v2:bk:1:1:1", "别", "human", 0), ("v2:bk:1:1:2", "别", "human", 1),
+                         ("v2:bk:1:1:3", "别", "align", 2)],
+                        [("bk:1:1:1", "别", "2026-10-01T00:00:00Z"), ("bk:1:1:2", "另", "2026-10-02T00:00:00Z")])
+    spec = _specs(tmp_path, [{"v": "relabel", "instance_id": i, "char": "別"}
+                             for i in ("v2:bk:1:1:1", "v2:bk:1:1:2", "v2:bk:1:1:3")])
+    rep = KH.run(spec, decided_by="S", basis="b", apply=True, log=lambda *_: None)
+    assert "applied" not in rep and len(rep["refused"]) == 2, rep["refused"]
+    assert set(_chars(db_path).values()) == {"别"}
+
+
+def test_needs_basis_and_explicit_list(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, [("v2:bk:1:1:1", "别", "human", 0)], [])
+    spec = _specs(tmp_path, [{"v": "relabel", "instance_id": "v2:bk:1:1:1", "char": "別"}])
+    with pytest.raises(SystemExit):
+        KH.run(spec, decided_by="S", basis="", apply=True)
+    with pytest.raises(ValueError):
+        KH.load_specs(_specs(tmp_path, [{"v": "relabel", "instance_id": "v2:bk:*", "char": "別"}]))
+    with pytest.raises(ValueError):
+        KH.load_specs(_specs(tmp_path, [{"v": "relabel", "instance_id": f"v2:bk:1:1:{i}", "char": "別"}
+                                        for i in range(KH.MAX_LINES + 1)]))
+
+
+def test_consumer_refuses_keep_human_without_new_ruling(tmp_path, monkeypatch):
+    db_path, _ = _setup(tmp_path, monkeypatch, [("v2:bk:1:1:1", "别", "human", 0)],
+                        [("bk:1:1:1", "别", "2026-10-01T00:00:00Z")])
+    p = {"v": "relabel", "char": "別", "instance_id": "v2:bk:1:1:1", "keep_human": True,
+         "basis": "b", "decided_by": "S", "list_sha": "x"}
+    ev = make_event("kh", 1, "glyph_audit", EventTarget(step="glyph_audit", unit="cell", key="v2:bk:1:1:1"), p)
+    r = glyph_audit([(ev, None)], db_path=str(db_path))
+    assert r.errors and "最后一条人裁" in r.errors[0]
+    assert _chars(db_path)["v2:bk:1:1:1"] == "别" and _stale(tmp_path) == ""
+    p2 = dict(p, basis="")
+    ev2 = make_event("kh", 2, "glyph_audit", EventTarget(step="glyph_audit", unit="cell", key="v2:bk:1:1:1"), p2)
+    assert "缺 basis" in glyph_audit([(ev2, None)], db_path=str(db_path)).errors[0]
+
+
+def test_evict_pure_duplicate(tmp_path, monkeypatch):
+    db_path, log = _setup(tmp_path, monkeypatch,
+                          [("v2:01:1:1:1", "達", "human", 0), ("v2:1:1:1:1", "達", "human", 0),
+                           ("v2:01:1:1:2", "臻", "human", 0), ("v2:1:1:1:2", "臻", "human", 3)],
+                          [("01:1:1:1", "達", "2026-11-27T00:00:00Z")])
+    bad = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:01:1:1:2", "twin": "v2:1:1:1:2"}])
+    rep = KH.run(bad, decided_by="S", basis="b", apply=True, log=lambda *_: None)
+    assert rep["refused"] == [] and rep["applied"]["errors"]       # 图块不同：消费器拒
+    assert "v2:01:1:1:2" in _chars(db_path)
+    good = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:01:1:1:1", "twin": "v2:1:1:1:1"}])
+    rep = KH.run(good, decided_by="S", basis="册名统一后旧号重复", apply=True, log=lambda *_: None)
+    assert rep["applied"]["errors"] == []
+    ch = _chars(db_path)
+    assert "v2:01:1:1:1" not in ch and ch["v2:1:1:1:1"] == "達"
+    assert _stale(tmp_path) == ""
+    assert human_chars("01", log, bind=False) == {"01:1:1:1": "達"}
+    both = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:1:1:1:1", "twin": "v2:01:1:1:1"}])
+    assert KH.run(both, decided_by="S", basis="b", apply=False, log=lambda *_: None)["refused"]
