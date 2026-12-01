@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.70] - 2026-12-01
+
+- 从 dev 46546371 切（#1535 rename_volume 认负数补格号）。
+
+- PATCH（12-01，GM2，GM4 查出、CV0 定治本）：`ops/rename_volume` 的格号正则认负数列／格：seed_admit 补格 idx `-1`／`-2`… 的格号（`vol40:34:9:-1`）以前漏改前缀，dev cv `pending_cells` 读到报 ValueError（殿本 vol40 有 68 个，别的册也有）。已经改过名的产物目录（有 `_renamed.json`、旧名目录不在）照同一命令就地补改：只改还带旧名的文件，各步 `_manifest.jsonl` 的 sha 跟着换，改名标记的 `shamap` 接着续（改名前 sha、上次改名后 sha 都指到最新 sha），记一条 `refix`；`--rollback` 照常还原。
+
 ## [0.7.69] - 2026-12-01
 
 - 从 dev 4f093ada 切（#1532 按 key／u 单条作废文意裁定入口）。
