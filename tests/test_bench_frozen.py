@@ -146,6 +146,9 @@ def test_prepare_fills_res(tmp_path, monkeypatch):
 
 def test_skip_note_and_table(tmp_path):
     assert cli.skip_note({"metrics": {"skipped_pages": 3}}) == "跳过页 3"
+    assert cli.skip_note({"metrics": {"skipped_pages": 2, "skipped_pages_list": ["42:3", "42:5"]}}) == "跳过页 2（42:3、42:5）"
+    ten = [f"42:{i}" for i in range(10)]
+    assert cli.skip_note({"metrics": {"skipped_pages": 10, "skipped_pages_list": ten}}).endswith("42:7 等）")
     assert "bench 未报" in cli.skip_note({"metrics": {}, "env": {"frozen": {"partial_pages": 40}}})
     assert cli.skip_note({"metrics": {"skipped_pages": 0}, "env": {}}) == ""
     assert cli.skip_note(None) == ""
