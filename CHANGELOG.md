@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV3 cv #2415）：3a 库外反证降档格的 `evidence.guard` 由复用 never_match 改成独立值 `open_set` 后，待审原因（`review/reasons.py`，`LIB_GUARDS`）与人审拆类（`eval/review_breakdown.py`）照旧归形近护栏 N。现无书开 `glyph_match.open_set`，缺省行为不变。
+
 ## [0.7.63] - 2026-12-01
 
 - 从 dev d0c6463 切（#1504 人审页没开 db 时页顶红条）。

@@ -317,11 +317,16 @@ def _hand_pairs_from_cv() -> frozenset[tuple[str, str]]:
 _NEAR_PAIRS: frozenset[tuple[str, str]] | None = None
 
 
+#: 3a 降档格的库护栏值（evidence.guard）。open_set＝库外反证降档（cv #2415 起独立值，原先复用 never_match），
+#: 归类照旧算形近护栏，免得开了 glyph_match.open_set 的书这批格掉到别的原因去。
+LIB_GUARDS = ("conflict", "never_match", "open_set")
+
+
 def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    if c.evidence.get("guard") in ("conflict", "never_match"):
+    if c.evidence.get("guard") in LIB_GUARDS:
         return True
     if not c.has_ref:
         return False
