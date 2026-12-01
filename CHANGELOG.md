@@ -6,6 +6,10 @@
 
 - PATCH（12-01，GM2，CV2 报脉经册 2 取不到原图）：`guji source`／bench 取原图找 R2 指针时，现名和册 yaml `aliases` 都没有就按册序数值换位数找（`2`→`02`、`002`，`01`→`vol01` 等）；册配置位数在 R2 没有页表时以指针的册号为准（脉经 R2 页表在 `02` 下）。不补 R2 指针。
 
+## [0.7.55] - 2026-12-01
+
+- 从 dev 8c94aeac 切（v0.7.54 之后：#1468、#1469、#1472）。
+
 - PATCH（12-01，GM2，CV2 托）：bench 接按步冻结包（cv #2379）——按 bench 跑哪一大步自动取测试集仓 `testsets/<书>/frozen/after-<大步>/` 的索引，按 sha256 从 R2 取包体、核 sha、解到 `bench-cache/frozen/`；`ctx.res` 填 `frozen`（索引目录，cv 框架起跑前核缺页）、`frozen_root`、`frozen_skip`（partial_steps 缺步页，bench 记 skipped：不计分、不记 0、不算通过）；`--arg frozen=<大步|none>` 可改；护栏总表加「有跳过页」一节；执行方领单前自检补装 zstandard。cv 早于 #2379（没有 eval.frozen_pack）时不取包、不填 res，照旧跑。（#1469、#1472）
 
 ## [0.7.54] - 2026-12-01
