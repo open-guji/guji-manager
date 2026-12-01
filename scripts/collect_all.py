@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 DEFAULT_EXCLUDE = "96mid1ogzk,995ejelvk0"   # 殿本、全唐文：原收单线程在管
@@ -78,9 +79,13 @@ def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
     data_home = Path(env.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
     if not (data_home / "main" / ws_id / "feedback").exists():
         e = dict(env, GUJI_DATA_TOKEN=env.get("GUJI_DATA_TOKEN_READ") or env.get("GUJI_DATA_TOKEN", ""))
-        rc, out = sh(["guji", "db", "pull", "-w", str(ws)], env=e, timeout=3000)
-        if rc:                                      # 本地有未推文件会挡 pull；中心库为准，强拉
-            rc, out = sh(["guji", "db", "pull", "--force", "-w", str(ws)], env=e, timeout=3000)
+        for k in range(6):                          # 中心库偶发 5xx／超时（12-01 Worker 访问 D1 随机 500）：拉库幂等，多试几次
+            rc, out = sh(["guji", "db", "pull", "-w", str(ws)], env=e, timeout=3000)
+            if rc:                                  # 本地有未推文件会挡 pull；中心库为准，强拉
+                rc, out = sh(["guji", "db", "pull", "--force", "-w", str(ws)], env=e, timeout=3000)
+            if not rc:
+                break
+            time.sleep(10 * (k + 1))
         if rc:
             raise RuntimeError(f"db pull 失败：{out[-500:]}")
     return ws
