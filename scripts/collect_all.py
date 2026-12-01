@@ -30,8 +30,10 @@ DEFAULT_EXCLUDE = "96mid1ogzk,995ejelvk0"   # 殿本、全唐文：原收单线�
 
 
 def sh(cmd, cwd=None, env=None, check=False, timeout=3300):
+    t0 = time.time()
     r = subprocess.run(cmd, cwd=cwd, env=env, text=True, capture_output=True, timeout=timeout)
     out = (r.stdout or "") + (r.stderr or "")
+    print(f"[用时 {time.time() - t0:.0f}s rc={r.returncode}] {' '.join(str(c) for c in cmd)[:160]}", flush=True)   # 看哪一步慢（12-01 一轮 50 分钟）
     if check and r.returncode:
         raise SystemExit(f"命令失败：{' '.join(cmd)}\n{out[-2000:]}")
     return r.returncode, out
