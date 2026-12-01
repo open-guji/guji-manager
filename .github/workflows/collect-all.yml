@@ -1,0 +1,71 @@
+name: collect-all
+# 定时收单（GM4）：网站票 → 人裁事件 → book-text dev → 触发网站发布。不用 AI。
+# 缺省手动触发；确认一轮正常后，再取消下面 schedule 的注释开定时。
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "只做这些书 ID（逗号分隔，空＝所有有票的书）"
+        default: ""
+      dry_run:
+        description: "只列出要处理的书"
+        type: boolean
+        default: true
+  # schedule:
+  #   - cron: "7,37 * * * *"   # 每 30 分钟
+
+concurrency:
+  group: collect-all
+  cancel-in-progress: false
+
+env:
+  CV_TAG: v0.10.7
+  GUJI_ACTOR: GM4
+  GUJI_DATA_URL: https://data.open-guji.com
+  # 脉经（99k3i35yww）暂排除；殿本、全唐文由原线程管
+  COLLECT_EXCLUDE: "96mid1ogzk,995ejelvk0,99k3i35yww"
+  COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2"
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: 腾磁盘
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+      - uses: actions/checkout@v4
+        with:
+          path: guji-manager
+      - uses: actions/checkout@v4
+        with:
+          repository: open-guji/open-guji-cv
+          ref: ${{ env.CV_TAG }}
+          path: open-guji-cv
+          token: ${{ secrets.GUJI_REPO_READ_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          repository: open-guji/book-text
+          ref: dev
+          path: book-text
+          fetch-depth: 1
+          token: ${{ secrets.BOOK_TEXT_PUSH_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装依赖
+        run: |
+          pip install -e guji-manager -e "open-guji-cv"
+          python -c "import scipy, cv2"
+      - name: 收单
+        env:
+          GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GH_TOKEN_WEB: ${{ secrets.GH_TOKEN_WEB }}
+          GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
+          GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
+          GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
+        run: |
+          cd guji-manager
+          args=(--ws-root "$HOME/ws")
+          [ -n "${{ inputs.only }}" ] && args+=(--only "${{ inputs.only }}")
+          [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
+          python scripts/collect_all.py "${args[@]}"

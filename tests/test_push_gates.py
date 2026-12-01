@@ -192,3 +192,21 @@ def test_only_paths_instances_checks_central_exemplars(repo, conn):
     sc = scan_files([("workspace.yaml", lambda: b"id: tws\n"), (p, lambda: (_inst(IDS[0]) + "\n").encode())], "W")
     with pytest.raises(DanglingExemplarRefused):
         import_scans(conn, [sc], label="t", allow_delete=True, only_paths={p})
+
+
+def test_human_ctx_backfill_lines():
+    from guji_manager.datastore.human_ctx_backfill import fix_line, plan_files
+
+    ev = lambda m, **kw: json.dumps({"id": "e1", "actor": "model", "kind": "ctx_ruling", "reviewer": None,  # noqa: E731
+                                     "payload": {"char": "宫", "model": m, **kw}, "target": {"key": "21:1:1:1"}},
+                                    ensure_ascii=False)
+    new = json.loads(fix_line(ev("user-quick-page"), "sheldon"))
+    assert new["actor"] == "user" and new["reviewer"] == "sheldon"
+    assert new["payload"]["level"] == "human" and new["payload"]["by"] == "sheldon" and new["payload"]["char"] == "宫"
+    assert list(new) == ["id", "actor", "kind", "reviewer", "payload", "target"]       # 键序不变
+    assert fix_line(ev("claude-session"), "sheldon") is None
+    assert fix_line(ev("user-quick-page", level="human"), "sheldon") is None          # 已回填：重跑空操作
+    files = {"feedback/rulings/b.jsonl": (ev("人看图核(形近字线)") + "\n" + ev("m") + "\n").encode()}
+    p = plan_files(files, "sheldon")
+    assert len(p["rows"]) == 1 and p["changed"]["feedback/rulings/b.jsonl"].endswith(b"\n")
+    assert p["changed"]["feedback/rulings/b.jsonl"].split(b"\n")[1] == ev("m").encode()
