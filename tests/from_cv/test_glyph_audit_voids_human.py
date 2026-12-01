@@ -23,7 +23,8 @@ def _confirm(seq, key, shape, ts):
     return make_event("b", seq, "confirm",
                       EventTarget(step="seed_admit", unit="cell", key=key, book="bk",
                                   page=int(pg), col=int(col), slot=int(slot)),
-                      {"v": "confirm", "shape": shape}, source_format="server", ts=ts)
+                      {"v": "confirm", "shape": shape, "level": "human", "by": "u@x", "channel": "console"},
+                      source_format="server", ts=ts)
 
 
 def _audit(seq, payload):
