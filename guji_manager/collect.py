@@ -153,6 +153,84 @@ def consistent_cells(draft_dir: Path) -> dict[str, str]:
 
 AI_VIS_VERS = ("vis-o1", "src-1", "ctx-m1")
 
+#: 纯文意字组缺省表（同 tools/dianjiao/context_pairs/缺省.tsv；那边读不到时用这份）
+CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"))
+#: 放行闸挡下、notes 里点名缺 ai_notes 行的标记（调用方据此计数）
+NO_NOTE_TAG = "缺 ai_notes 行"
+
+
+def context_pairs() -> dict[str, set[str]]:
+    """纯文意字组 {字: 对字集合}：读本仓 ``tools/dianjiao/context_pairs.py``（缺省表＋``GUJI_CONTEXT_PAIRS``／
+    ``GUJI_PAIR_ATTRIBUTION``）；装包后没有 tools/ 就用 ``CONTEXT_PAIRS_DEFAULT``。"""
+    f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "context_pairs.py"
+    if f.exists():
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("_guji_context_pairs", f)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)            # type: ignore[union-attr]
+            return mod.load()
+        except Exception:  # noqa: BLE001
+            pass
+    m: dict[str, set[str]] = {}
+    for a, b in CONTEXT_PAIRS_DEFAULT:
+        m.setdefault(a, set()).add(b)
+        m.setdefault(b, set()).add(a)
+    return m
+
+
+def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]]) -> str | None:
+    """AI 放行闸（用户 12-01 定，GM3 更正口径；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
+
+    放行须同时满足：①两次独立判断一致且都高置信（``conf=high``；裁定带 ``ab``／``conf_ab`` 两路记录的，两路须同字且都 high）；
+    ②AI 字等于机器首选字或整理本字——双高也不例外。唯一例外：AI 字与机器首选字或整理本字构成纯文意字组
+    （己已巳、日曰，读 context_pairs，所有书），按文意判、不受②限。整理本无字且 AI 字不是机器首选（ref_gap）不放。"""
+    r = ruling or {}
+    if r.get("conf") != "high":
+        return f"把握 {r.get('conf')}"
+    ab, cab = r.get("ab"), r.get("conf_ab")
+    if ab is not None or cab is not None:
+        if not (isinstance(ab, list) and len(ab) >= 2 and all(x == ch for x in ab)):
+            return f"两路判字不一致（{ab}）"
+        if not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
+            return f"两路不都是高把握（{cab}）"
+    if ch == machine or (ref and ch == ref):
+        return None
+    if ch in pairs and ((machine and machine in pairs[ch]) or (ref and ref in pairs[ch])):
+        return None
+    if not ref:
+        return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap）"
+    return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」"
+
+
+def _notes_index(store, book: str) -> dict | None:
+    """这册的 ai_notes（``<feedback>/notes/<册>.jsonl``，册名 vol 前缀／前导 0 不计）；读不到返回 None（不核）。"""
+    try:
+        from .review.dian_trace import load_notes, norm_vol
+        d = Path(store.log.root) / "notes"
+    except Exception:  # noqa: BLE001
+        return None
+    idx: dict = {}
+    if d.is_dir():
+        for f in sorted(d.glob("*.jsonl")):
+            if norm_vol(f.stem) == norm_vol(book):
+                try:
+                    idx.update(load_notes(f))
+                except (OSError, ValueError):
+                    continue
+    return idx
+
+
+def _has_note(idx: dict, book: str, cid: str, u) -> bool:
+    from .review.dian_trace import norm_vol
+    if u is not None:
+        try:
+            if ("u", norm_vol(book), int(u)) in idx:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return ("cell", cid) in idx or ("cell", bare(cid)) in idx
+
 
 def ai_ruling_chars(products_root, book: str, store=None, members=None,
                     rekey: list | None = None) -> tuple[dict[str, tuple[str, str]], list[str]]:
@@ -163,6 +241,10 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     - 终审／看图（group=O，``vis-o1``/``src-1``/``ctx-m1``）：按格号取最新一条，``conf=high``、``admit_ok``、有字，
       且裁定时的整理本对位字与包里现在的一样；夹注半格（格号带 a／b）不落（seed_admit 缺省也不放）。
     人裁优先由调用方处理（有现行人裁的格不用这里的字）。
+
+    **放行闸（12-01，有意收紧）**：以上三路落字前都过 ``release_gate``——AI 字须等于机器首选字（包里这格的字）或整理本
+    对位字，纯文意字组（己已巳、日曰）例外；不满足的不落、留网站待审，notes 记原因，这格在 ``<feedback>/notes/<册>.jsonl``
+    没有 ai_notes 行的另记一条「缺 ai_notes 行」（留审格要把 AI 分析附在待审单上）。
 
     ``rekey`` 给了列表：文意裁定按窗口键没命中、但这格最新一条裁定**窗口与 ask 相同**、只是提示词版本（含模型后缀）或字组名变了
     （ZM 11-21 殿本未命中 395 格里约 210 格是这种），也照上面的条件落，并把 ``(ask, 原裁定)`` 记进列表，由调用方按现行
@@ -182,6 +264,8 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     out: dict[str, tuple[str, str]] = {}
     notes: list[str] = []
     pending: set[str] = set()
+    machine: dict[str, str] = {}
+    uid: dict[str, object] = {}
     asks: list[dict] = []
 
     def mine(cid: str) -> bool:
@@ -197,7 +281,42 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
             for c in col.get("chars") or []:
                 if c.get("id") and not c.get("admit") and mine(c["id"]):
                     pending.add(c["id"])
+                    machine[c["id"]] = c.get("char") or ""
+                    if c.get("u") is not None:
+                        uid[c["id"]] = c["u"]
         asks += [q for q in llm_questions_of_page(doc) if q.get("cell") and mine(q["cell"])]
+    ref: dict[str, str] = {}
+    for f in sorted((root / "align_ref").glob("p*.json")):
+        try:
+            for c in json.loads(f.read_text(encoding="utf-8")).get("align_ref", {}).get("chars") or []:
+                if c.get("id") in pending:
+                    ref[c["id"]] = c.get("align_char") or ""
+        except (OSError, ValueError):
+            continue
+    pairs = context_pairs()
+    nidx = None
+    nidx_read = False
+
+    def gated(cid: str, ch: str, v: dict, tag: str) -> bool:
+        """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
+        nonlocal nidx, nidx_read
+        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs)
+        if why is None:
+            return False
+        notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")
+        if not nidx_read:
+            nidx, nidx_read = _notes_index(store, book), True
+        u = uid.get(cid)
+        if u is None:
+            try:
+                from .u_stamp import u_of
+                u = u_of(cid)
+            except Exception:  # noqa: BLE001
+                u = None
+        if nidx is not None and not _has_note(nidx, book, cid, u):
+            notes.append(f"{bare(cid)} 不过放行闸、留待审，但{NO_NOTE_TAG}（AI 分析要写进 feedback/notes/{book}.jsonl 附在待审单上）")
+        return True
+
     by_cell: dict[str, dict] = {}
     if store.log.events_dir.exists():
         from .ruling_hits import _rulings_by_cell
@@ -224,9 +343,9 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         if members.get(q["group"]) and v["char"] not in members[q["group"]]:
             notes.append(f"{bare(q['cell'])} 文意裁定「{v['char']}」不在组 {q['group']} 内，不落")
             continue
+        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）"):
+            continue
         if cross:
-            if bare(q["cell"]) in out:
-                continue
             rekey.append((q, v))
             asked.add(q["cell"])
             out[bare(q["cell"])] = (v["char"], f"AI文意/{q['group']}/改版重键")
@@ -244,7 +363,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     rest = {k: v for k, v in by_cell.items() if k in pending and k not in asked and bare(k) not in out
             and (k not in ask_of or (v.get("group"), v.get("prompt_ver")) in ask_of[k])}
     if rest:
-        _cell_rulings(root, rest, asks, members, out, notes)
+        _cell_rulings(root, rest, asks, members, out, notes, gated)
     from ._cv import RULING_KIND, replay_key
     vis: dict[str, dict] = {}
     for e in sorted((e for e in store.log.iter_all(raw=True) if e.kind == RULING_KIND), key=replay_key):
@@ -254,14 +373,6 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     vis = {k: v for k, v in vis.items() if k in pending and bare(k) not in out}
     if not vis:
         return out, notes
-    ref: dict[str, str] = {}
-    for f in sorted((root / "align_ref").glob("p*.json")):
-        try:
-            for c in json.loads(f.read_text(encoding="utf-8")).get("align_ref", {}).get("chars") or []:
-                if c.get("id") in vis:
-                    ref[c["id"]] = c.get("align_char") or ""
-        except (OSError, ValueError):
-            continue
     for k, v in sorted(vis.items()):
         if not (v.get("char") and not v.get("other")) or v["char"] in PLACEHOLDERS:
             continue
@@ -273,6 +384,8 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
             continue
         if (v.get("ref") or "") != ref.get(k, ""):
             notes.append(f"{bare(k)} 看图裁定「{v['char']}」时整理本对位字 {v.get('ref') or '空'}，现 {ref.get(k) or '空'}，不落")
+            continue
+        if gated(k, v["char"], v, f"看图裁定（{v.get('prompt_ver')}）"):
             continue
         out[bare(k)] = (v["char"], f"AI看图/{v.get('prompt_ver')}")
     return out, notes
@@ -296,7 +409,7 @@ def _window_ok(rl: str, rr: str, pl: str, pr: str) -> tuple[bool, str]:
     return True, ""
 
 
-def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, notes: list) -> None:
+def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, notes: list, gated=None) -> None:
     """``ai_ruling_chars`` 的第三路：按格号取的文意裁定（非 group=O）。条件：``conf=high``、有字、不是「其他」；
     裁定字是这格整理本字、库候选或裁定组的组员之一；裁定窗口与包里这格的窗口大体一致（`_window_ok`；有 ask 用 ask 窗口，
     没有按 5c 口径现算）。落了也不会让下一次重放命中（seed_admit 不按格取裁定），所以照样记 AI 来源、单上条目不结案。"""
@@ -370,6 +483,8 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
             ok, why = _window_ok(c0.get("left", ""), c0.get("right", ""), *win_old[k])
         if not ok:
             notes.append(f"{tag}与包里窗口对不上（{why}），不落")
+            continue
+        if gated is not None and gated(k, ch, v, f"按格文意裁定（{g}/{v.get('prompt_ver')}）"):
             continue
         out[bare(k)] = (ch, f"AI文意/{g}/按格")
 
@@ -890,6 +1005,11 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 except Exception as e:  # noqa: BLE001
                     ai, ai_notes = {}, [f"AI 裁定读不出来（{type(e).__name__}: {str(e)[:200]}），这次不落"]
                 notes += ai_notes
+                n_gate = sum(1 for x in ai_notes if "不过放行闸" in x and NO_NOTE_TAG not in x)
+                n_nonote = sum(1 for x in ai_notes if NO_NOTE_TAG in x)
+                if n_gate:
+                    print(f"  AI 放行闸挡下 {n_gate} 格留待审（AI 字须等于机器首选或整理本字，己已巳、日曰例外）"
+                          + (f"，其中 {n_nonote} 格{NO_NOTE_TAG}" if n_nonote else ""))
                 skip_ai = ai_exclude_cells(book)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
