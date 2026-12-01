@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 规范三·附第 5 条「rc 期间冻结金标」）：`guji bench guard --job` 缺省把交单这一刻测试集仓（open-guji-dataset）HEAD 钉进每张单（`bench.dataset`）并记进清单，rc 期间合进 dataset 的金标只进下一版；`--dataset-ref` 指定别的版本；读不到 HEAD 拒交并提示用 `--dataset-ref`。
+
 - PATCH（12-01，GM4，朱楓林集反馈 `guji land --apply` 发站后「不退」）：`guji land` 发站前打印排队说明，`verify_live` 每次轮询没读到时打印剩余等待，只加 stderr 输出，不改行为。
 
 - 测试（12-01，GM2，跑 cv #2359 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_agree`（经 `agree_sha` 进参数指纹）；新 `PENDING_CV` 让 cv 未合前的条目不报「已不 import」。

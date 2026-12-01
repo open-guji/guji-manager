@@ -329,6 +329,19 @@ DATASET_REPO = "https://github.com/open-guji/open-guji-dataset"
 LEGACY_WS_REPO = "https://github.com/open-guji/guji-workspace"   # 迁仓过渡期旧总仓（同 jobs.runner.LEGACY_WORKSPACE_REPOS）
 
 
+def dataset_head(repo: str = DATASET_REPO, ref: str = "HEAD") -> str:
+    """测试集仓远端 `ref`（缺省默认分支 HEAD）现在的提交 sha（`git ls-remote`，不克隆）。取不到抛 `Missing`。"""
+    try:
+        out = subprocess.run(["git", "ls-remote", repo, ref], capture_output=True, text=True, timeout=60).stdout
+    except Exception as e:                                # noqa: BLE001
+        raise Missing("dataset", f"读不到测试集仓 {repo} 的 {ref}（{type(e).__name__}: {e}）") from e
+    for ln in out.splitlines():
+        sha, _, name = ln.partition("\t")
+        if name.strip() == ref and len(sha) == 40:
+            return sha
+    raise Missing("dataset", f"读不到测试集仓 {repo} 的 {ref}")
+
+
 def dataset_root(opt: str | None = None, *, cache: Path | None = None, rels: list[str] | None = None,
                  ref: str | None = None) -> Path:
     """测试集仓：`--dataset`、`GUJI_DATASET_DIR`、cv 旁边的 open-guji-dataset 依次找。
