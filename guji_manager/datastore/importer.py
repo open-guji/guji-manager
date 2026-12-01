@@ -424,6 +424,27 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         # 写入顺序：先 workspaces（外键），删除倒序；「文件登记」（source_files、整文件 blob 表）放最后：
         # 大批分段提交时中途断了（Stale 等），文件还没登记，下次 push 照旧认为这些文件有改动、差分补齐（11-25 全唐文账推一半的坑）
         plans.sort(key=lambda x: x[1] in FILE_TABLES)
+        # 按文件同批（12-01 CV0 定缺省）：一个文件的数据行和它的文件登记（source_files 等）尽量进同一组，组按文件顺次提交；
+        # 文件太大一组装不下时登记放在它最后一段。中途断了，最多一个文件「行改了、登记没跟上」（以前是整次导入里所有文件），
+        # 别人 db pull 那一刻也最多碰上这一个文件。殿本 12-01 回填 level 时 D1 过载断在第 1 段，留下两个文件登记没跟上。
+        per_file = _per_file_groups(plans) if not dry_run else None
+
+        def emit_per_file():
+            if per_file is None or per_file.done:
+                return
+            per_file.done = True
+            for group in per_file.groups:
+                stmts = []
+                for (fws, ftbl), part in group:
+                    if ftbl not in typed_of:
+                        typed_of[ftbl] = [c for c in _columns(cur, ftbl) if c[0] != "ingested_at"]
+                    for r in part:
+                        if body_in_r2(r):
+                            bodies[sha256(r.raw.encode("utf-8"))] = r.raw
+                    prevs = revs.take(len(part))
+                    stmts += (_upsert_stmts(typed_of[ftbl], ftbl, fws, part, prevs)
+                              + _change_stmts(rep.import_id, ftbl, fws, per_file.plan_of[(fws, ftbl)], list(zip(prevs, part)), []))
+                conn.add_group(stmts)
         for ws, tbl, plan, rows in plans:
             st = rep.per_table.setdefault(tbl, Counter())
             st["rows"] += len(rows)
@@ -434,6 +455,12 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             w = rep.per_ws.setdefault(ws, Counter())
             w["changes"] += plan.n_changes
             if dry_run or not (plan.inserts or plan.updates or plan.moves or plan.deletes):
+                continue
+            if per_file is not None and (ws, tbl) in per_file.tables:
+                if tbl in FILE_TABLES:           # 数据表（含首灌整批的）都写完了，再按文件写「数据＋登记」
+                    emit_per_file()
+                for part in _pieces(plan.moves, size=lambda r: 200 + len(str(r.key))):
+                    conn.add_group(_move_stmts(tbl, ws, part))
                 continue
             if tbl not in typed_of:
                 typed_of[tbl] = [c for c in _columns(cur, tbl) if c[0] != "ingested_at"]
@@ -458,6 +485,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                                + _change_stmts(rep.import_id, tbl, ws, plan, list(zip(prevs, part)), []))
             for part in _pieces(plan.moves, size=lambda r: 200 + len(str(r.key))):
                 conn.add_group(_move_stmts(tbl, ws, part))
+        emit_per_file()                          # 没有登记表要改的情形
         if not dry_run:
             for ws, tbl, plan, _ in sorted(reversed(plans), key=lambda x: x[1] in FILE_TABLES):   # 删也是文件登记最后
                 for i in range(0, len(plan.deletes), 5000):
@@ -477,6 +505,63 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         for h, text in bodies.items():                 # 大文件原文先进 R2（内容寻址，导入失败也无害）
             conn.put_body(h, text)
     return rep
+
+
+#: 别的表外键指向的表：按文件同批时照旧在最前面整表写
+FK_PARENT_TABLES = frozenset({"workspaces", "books"})
+
+
+@dataclass
+class _PerFile:
+    tables: set                                  # 走按文件同批的 (ws, 表)
+    plan_of: dict                                # (ws, 表) → Plan
+    groups: list                                 # 每组 [((ws, 表), [行…]), …]，按顺序 add_group
+    done: bool = False
+
+
+def _per_file_groups(plans) -> _PerFile | None:
+    """把非首灌（不整批）的 upsert 按文件拆组：同一文件的数据行在前、它的文件登记行在后，能装进一段的同组提交。
+    首灌整批（``_is_bulk``）的表照旧整表写；没有数据行改动、只有登记要改的文件，登记照旧放最后。"""
+    if any(_is_bulk(plan) for _, _, plan, _ in plans):
+        return None                              # 首灌整批：照旧整表写、登记最后（顺序要跟外键走）
+    plan_of, by_file = {}, {}
+    data_tbls, file_tbls = set(), set()
+    for ws, tbl, plan, _ in plans:
+        ups = plan.inserts + plan.updates
+        if not ups or tbl in FK_PARENT_TABLES:  # 外键父表照旧先写
+            continue
+        plan_of[(ws, tbl)] = plan
+        (file_tbls if tbl in FILE_TABLES else data_tbls).add((ws, tbl))
+        for r in ups:
+            by_file.setdefault((ws, r.src_path), {}).setdefault((ws, tbl), []).append(r)
+    if not data_tbls:
+        return None
+    groups, tables = [], set(data_tbls)
+    size = lambda r: len(r.raw.encode("utf-8")) * 2 + 300  # noqa: E731  同 _pieces
+    for (ws, path), parts in by_file.items():
+        data = [(k, rows) for k, rows in parts.items() if k in data_tbls]
+        if not data:
+            continue                             # 只有登记变的文件：留给原来的「登记放最后」
+        reg = [(k, rows) for k, rows in parts.items() if k in file_tbls]
+        tables |= {k for k, _ in reg}
+        cur, n = [], 0
+        for k, rows in data + reg:
+            for piece in _pieces(rows):
+                b = sum(size(r) for r in piece)
+                if cur and n + b > PIECE_BYTES and k not in file_tbls:
+                    groups.append(cur)
+                    cur, n = [], 0
+                cur.append((k, piece))       # 登记行不另起组：跟在这个文件最后一段数据后面
+                n += b
+        if cur:
+            groups.append(cur)
+    # 走了按文件同批的登记表：剩下那些「只登记变」的文件行也得写——补成最后一组组
+    for k in [k for k in file_tbls if k in tables]:
+        done_paths = {p for (w, p), parts in by_file.items() if any(kk in data_tbls for kk in parts) and w == k[0]}
+        rest = [r for r in plan_of[k].inserts + plan_of[k].updates if r.src_path not in done_paths]
+        for piece in _pieces(rest):
+            groups.append([(k, piece)])
+    return _PerFile(tables=tables, plan_of=plan_of, groups=groups)
 
 
 #: 记「库里有这个文件、内容是哪版」的表：``workcopy`` 按它们判断本地文件推没推过，所以导入时最后写

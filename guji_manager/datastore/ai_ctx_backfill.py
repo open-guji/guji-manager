@@ -51,7 +51,7 @@ def classify(d: dict) -> tuple[str, str] | None:
         return "machine", str(m)
     if m is None and p.get("prompt_ver") == "src-2":
         return "machine", "src-2"
-    if isinstance(m, str) and (m.startswith("claude-") or m.startswith("session") or m in AI_MODELS):
+    if isinstance(m, str) and (m.startswith(("claude-", "session")) or m in AI_MODELS):
         return "ai", m
     return None
 
@@ -111,6 +111,27 @@ def _ws_paths(cur, revert: bool) -> dict[str, list[str]]:
     return out
 
 
+def _file_bytes(src, ws: str, path: str) -> tuple[bytes, bool]:
+    """库里一个 rulings 文件的字节 → (字节, 是否按 events 现状重建)。登记 sha 对不上（上次写到一半）时按行号把 events 拼回。"""
+    import tempfile
+    from pathlib import Path
+
+    from .._cv import materialize_materialize as materialize
+    from . import materialize as M
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            materialize(src, ws, tmp, prefixes=(path,), with_images=False)
+            f = Path(tmp) / path
+            return f.read_bytes(), False
+    except M.MaterializeError:
+        rows = M._rows(src, "events", ws, ("src_path", "src_line", "raw"), src_path=[path])
+        lines = {int(r["src_line"]): r["raw"] for r in rows if r["src_path"] == path}
+        n = max(lines) + 1 if lines else 0
+        if sorted(lines) != list(range(n)):
+            raise SystemExit(f"{ws}：{path} 登记 sha 不符且行号不连续，不能按 events 重建，停下") from None
+        return ("\n".join(lines[i] for i in range(n)) + "\n").encode("utf-8"), True
+
+
 def main(argv=None) -> None:
     import argparse
     import sys
@@ -135,45 +156,54 @@ def main(argv=None) -> None:
         hits = {w: p for w, p in hits.items() if w in set(args.ws)}
     rep = {"apply": args.apply, "revert": args.revert, "basis": BASIS, "workspaces": {}}
     for ws, paths in hits.items():
-        rev = src.status()
-        with tempfile.TemporaryDirectory() as tmp:
-            materialize(src, ws, tmp, prefixes=("workspace.yaml", *paths), with_images=False)
-            root = Path(tmp)
-            files = {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
-        p = plan_files(files, BASIS, args.revert)
-        w = {"rev": rev, "rows": len(p["rows"]), "files": len(p["changed"]),
-             "by_level": dict(Counter(r["level"] for r in p["rows"])),
-             "by_model": dict(Counter(f"{r['level']}\t{r['model']}" for r in p["rows"]).most_common()),
-             "by_batch": dict(Counter(f"{r['level']}\t{r['batch']}" for r in p["rows"]).most_common())}
-        if args.list:
-            w["list"] = p["rows"]
+        w = {"rows": 0, "files": 0, "by_level": Counter(), "by_model": Counter(), "by_batch": Counter(), "imports": []}
         rep["workspaces"][ws] = w
-        if not p["changed"]:
-            continue
-        sc = scan_files([*((k, (lambda b=v: b)) for k, v in p["changed"].items()),
-                         ("workspace.yaml", (lambda b=files["workspace.yaml"]: b))], ws)
-        sc.ws = ws
-        only = set(p["changed"])
+        with tempfile.TemporaryDirectory() as tmp:
+            materialize(src, ws, tmp, prefixes=("workspace.yaml",), with_images=False)
+            wsy = (Path(tmp) / "workspace.yaml").read_bytes()
+        # 一个文件一次写库（12-01 殿本：35MB 的文件一次写到一半 D1 过载，分批不整体回滚，留下 events 改了、登记没跟上的文件）
+        for path in paths:
+            rev = src.status()
+            b, rebuilt = _file_bytes(src, ws, path)
+            p = plan_files({path: b}, BASIS, args.revert)
+            changed = dict(p["changed"])
+            if rebuilt and not changed:
+                changed[path] = b          # 上次写了一半：行都改完了，只差登记，照现状重登
+            if not changed:
+                continue
+            w["rows"] += len(p["rows"])
+            w["files"] += 1
+            for r in p["rows"]:
+                w["by_level"][r["level"]] += 1
+                w["by_model"][f"{r['level']}\t{r['model']}"] += 1
+                w["by_batch"][f"{r['level']}\t{r['batch']}"] += 1
+            if args.list:
+                w.setdefault("list", []).extend(p["rows"])
+            sc = scan_files([(path, (lambda b=changed[path]: b)), ("workspace.yaml", (lambda b=wsy: b))], ws)
+            sc.ws = ws
 
-        def guard(cur, ws=ws, rev=rev, only=only):
-            # 只看要改的这几个文件（全唐文等工作区一直在写别的文件，按整个工作区判会永远过不去）
-            cur.execute("SELECT pk FROM changes WHERE ws = %s AND rev > %s", (ws, rev))
-            for (pk,) in cur.fetchall():
-                pk = json.loads(pk) if isinstance(pk, str) else pk
-                if pk and pk[0] in only:
-                    raise SystemExit(f"{ws}：{pk[0]} 在 rev {rev} 之后有新写入；重跑")
+            def guard(cur, ws=ws, rev=rev, path=path):
+                # 只看要改的这个文件（全唐文等工作区一直在写别的文件，按整个工作区判会永远过不去）
+                cur.execute("SELECT pk FROM changes WHERE ws = %s AND rev > %s", (ws, rev))
+                for (pk,) in cur.fetchall():
+                    pk = json.loads(pk) if isinstance(pk, str) else pk
+                    if pk and pk[0] == path:
+                        raise SystemExit(f"{ws}：{path} 在 rev {rev} 之后有新写入；重跑")
 
-        label = f"ai_ctx_backfill{'-revert' if args.revert else ''}:{ws}@{rev}"
-        conn.commit()
-        dry = import_scans(conn, [sc], label=label, actor="ai_ctx_backfill", dry_run=True, source="migrate", guard=guard, only_paths=only)
-        w["import_plan"] = {k: v for k, v in dry.as_dict().items() if k in ("per_table", "rev_from")}
-        check_import(dry.as_dict(), len(p["rows"]), len(only))
-        if args.apply:
+            label = f"ai_ctx_backfill{'-revert' if args.revert else ''}:{ws}@{rev}"
             conn.commit()
-            ir = import_scans(conn, [sc], label=label, actor="ai_ctx_backfill", dry_run=False, source="migrate", guard=guard, only_paths=only)
-            w["import"] = {k: ir.as_dict()[k] for k in ("import_id", "rev_from", "rev_to", "per_table")}
-            if (w["import"].get("rev_to") or 0) <= (w["import"].get("rev_from") or 0):
-                raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
+            dry = import_scans(conn, [sc], label=label, actor="ai_ctx_backfill", dry_run=True, source="migrate", guard=guard,
+                               only_paths={path})
+            check_import(dry.as_dict(), len(p["rows"]), 1)
+            if args.apply:
+                conn.commit()
+                ir = import_scans(conn, [sc], label=label, actor="ai_ctx_backfill", dry_run=False, source="migrate", guard=guard,
+                                  only_paths={path})
+                d = ir.as_dict()
+                w["imports"].append({"path": path, "import_id": d["import_id"], "events": d["per_table"]["events"]["update"],
+                                     "rebuilt": rebuilt})
+        for k in ("by_level", "by_model", "by_batch"):
+            w[k] = dict(w[k].most_common())
     rep["total"] = sum(w["rows"] for w in rep["workspaces"].values())
     rep["total_by_level"] = dict(sum((Counter(w["by_level"]) for w in rep["workspaces"].values()), Counter()))
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)
