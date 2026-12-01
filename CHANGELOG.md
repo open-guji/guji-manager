@@ -4,7 +4,9 @@
 
 ## [未发版]
 
-## [0.7.66] - 测试中
+## [0.7.66] - 2026-12-01
+
+- 从 dev eeb59149 切（#1522 实验分支取包回落读 main 桶）。
 
 - PATCH（12-01，GM2，CV0 定）：实验分支（`GUJI_DATA_BRANCH=exp/…`）取产物包时，实验桶找不到就回落读 main 桶（只读，打一行「读自 main 桶」；写仍只写实验桶，回落读到的不回写）。`products pack fetch`、`fetch_file`、按页重放读铺底包清单都走这条。起因：GUJI-780 vis_ruling 回放在实验分支上用 decide-bench 冻结包铺底，执行方取包 404。
 
