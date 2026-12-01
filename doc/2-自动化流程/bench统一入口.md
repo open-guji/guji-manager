@@ -81,6 +81,7 @@ Sheldon 11-28 定：建 `bench_runs` 表，只有带 `--publish` 才写（`run`�
 - **护栏取哪条**：跑 rc／dev（cv 记 `X.Y.Z.devN+g…`）时取同 bench＋书、`baseline=1`、未作废、正式版且**低于 X.Y.Z** 的最高一版，同版取 `ran_at` 最新。一条正式版基线都没有时退用最新一条非正式基线，标「过渡基线（非正式版 cv）」，用正式版重标后自然退出。
 - **金标比对按分片**：结果 env 记 `gold_tree`（本次各金标分片 rel → git tree／blob sha）；与基线的分片不同 → 「金标变化·待重标」，不算 ok 也不算 regressed，不拦发版。旧行没有 `gold_tree` 的按其 `dataset` 提交在测试集仓现算。`dataset` 列是整个测试集仓 HEAD，不拿来判。
 - `guji bench baseline <bench>… --book <书>… [--for vX.Y.Z]`：列基线、指出护栏会取哪条（`→`）。
+- **分批写与完成标记**（CV0 12-01）：`--promote` 每批 40 张（`--promote-batch` 改）写，单批遇中心库 overloaded 只重试该批；表 `bench_baseline_sets` 每版一行，开写记 writing、全部写完才改 done 并记 tag 树。护栏取基线跳过 writing 的版本（退回上一完整版）；中途失败照原命令重跑即可补完。
 - **发版后升基线**：`guji bench baseline --promote vX.Y.Z --from bench-results/guard-jobs/<时间>.json [--dry-run]`——清单里 ok、金标冻结、cv 提交的树与 tag `vX.Y.Z` 的树相同的单升为该版基线（中心库已有同 bench＋书＋cv_git 的 ok 行就改那行，否则按结果新写；`cv` 列写正式版号，原 rc 版本串记进 note）。不另跑。
 - `guard`（本机与 `--collect`）每张单附所比基线（cv、run_id、主指标差）、按五类（ok／regressed／failed·不可信／failed·跑崩／no_gold／金标变化）标；`--collect` 跑齐后在清单旁写 `<清单名>-总表初稿.md`（五类计数、非 ok 明细、差 >1% 或主指标 0／None 的「数值变了但 ok」、比过渡基线的单）。regressed 仍按 cv 护栏阈值判（主指标没登记方向，manager 不按数值自判变坏）。
 - **rc 期间冻结金标**（CV0 12-01）：`guard --job` 缺省把交单时测试集仓 HEAD 钉进每张单（清单里 `dataset` 也记），rc 期间合进 dataset 的金标只进下一版；要别的版本用 `--dataset-ref <提交>`。

@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 要在 v0.10.15 自动护栏前上）：`guji bench baseline --promote` 改分批写（`--promote-batch`，缺省 `GUJI_PROMOTE_BATCH` 或 40 张一批），单批遇中心库 overloaded（5xx／429）只重试该批（退避 5→120 秒，最多 5 次），语句可重放不写重；新表 `bench_baseline_sets` 记每版 writing／done，全部写完才落 done 与 tag 树，护栏取基线跳过 writing 的版本（半批不当完整基线，没标记的旧版本按完整算）。
+
 ## [0.7.72] - 2026-12-01
 
 - 从 dev 2006ffce 切（#1547 人审页缺字体只标真生僻字；另带 #1541–#1545）。

@@ -1076,7 +1076,7 @@ def _promote(a) -> None:
     auto = bool(getattr(a, "auto", False))
     only = {int(str(i).lstrip("#")) for i in (getattr(a, "only_jobs", None) or [])}
     no_promote = _no_promote_list(getattr(a, "hold_list", None)) if auto else set()
-    db, trees, n_ok, skipped, held, done = S.DB(), {}, 0, [], [], []
+    db, trees, n_ok, skipped, held, done, todo = S.DB(), {}, 0, [], [], [], []
     bl = _Baselines(a) if auto else None
     for x in man["jobs"]:
         st, d, jid = _job_result(db, S, int(x["id"]))
@@ -1113,10 +1113,17 @@ def _promote(a) -> None:
             print(f"会升 {head}（cv {e.get('cv')}）")
             n_ok += 1
             continue
-        rid, how = P.promote(d, ver, job=jid)
-        print(f"✓ {head} → v{ver} 基线（{how} {rid}）")
-        done.append({"id": jid, "bench": x["bench"], "book": x["book"], "run_id": rid})
+        todo.append((d, jid, x))
         n_ok += 1
+    if todo and not a.dry_run:
+        # 分批写、单批失败只重试该批、全部写完才落完成标记（CV0 12-01：D1 overloaded 两次让整批回滚）
+        got = P.promote_many([(d, jid) for d, jid, _ in todo], ver, tag_tree=tag_tree,
+                             batch=getattr(a, "promote_batch", None))
+        by = {jid: x for _, jid, x in todo}
+        for jid, rid, how in got:
+            x = by[jid]
+            print(f"✓ #{jid} {x['bench']} · {x['book']} → v{ver} 基线（{how} {rid}）")
+            done.append({"id": jid, "bench": x["bench"], "book": x["book"], "run_id": rid})
     for w in skipped:
         print(f"- {w}")
     print(f"{'（只看）' if a.dry_run else ''}升 {n_ok} 张、不升 {len(skipped)} 张"
@@ -1192,6 +1199,8 @@ def add_parser(sub) -> None:
                    help="baseline --promote：只自动升持平或变好的（autoguard 条件），其余列「留卡」不升")
     p.add_argument("--only-jobs", nargs="+", default=None, metavar="单号", help="baseline --promote：只升清单里这几张单")
     p.add_argument("--hold-list", default=None, metavar="JSON", help="baseline --promote --auto：已知不升清单")
+    p.add_argument("--promote-batch", type=int, default=None, metavar="N",
+                   help="baseline --promote：每批写几张（缺省 GUJI_PROMOTE_BATCH 或 40）")
     p.add_argument("--promote-out", default=None, metavar="JSON", help="baseline --promote：升／留卡／不升写成 JSON")
     p.add_argument("--cv-repo", default=None, help="baseline --promote：核树用的 cv 检出（缺省本机装的 cv）")
     p.add_argument("--note", default=None, help="配 --publish：一句说明；void：作废原因（必填）")

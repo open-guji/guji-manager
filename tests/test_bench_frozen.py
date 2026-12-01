@@ -219,7 +219,7 @@ def test_promote_blocks_skipped_pages(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_tree", lambda repo, ref, fetch: "T")
     monkeypatch.setattr(_cv.jobs_store, "DB", lambda: None, raising=False)
     up = []
-    monkeypatch.setattr(P, "promote", lambda d, ver, job: (up.append(job), (f"r{job}", "改"))[1])
+    monkeypatch.setattr(P, "promote_many", lambda items, ver, **k: [(up.append(j), (j, f"r{j}", "改"))[1] for _, j in items])
     man = {"jobs": [{"id": 1, "bench": "cut-2d", "book": "98y6h42f41"}, {"id": 2, "bench": "cut-2d", "book": "988g3f0wsu"}]}
     cli._promote(_promote_args(tmp_path, man))
     out = capsys.readouterr().out
@@ -252,7 +252,7 @@ def test_promote_auto_holds_and_only_jobs(tmp_path, monkeypatch):
     import guji_manager.datastore.d1conn as D
     monkeypatch.setattr(D, "connect", lambda: object())
     up = []
-    monkeypatch.setattr(P, "promote", lambda d, ver, job: (up.append(job), (f"r{job}", "改"))[1])
+    monkeypatch.setattr(P, "promote_many", lambda items, ver, **k: [(up.append(j), (j, f"r{j}", "改"))[1] for _, j in items])
     hold = tmp_path / "np.json"
     hold.write_text(json.dumps([{"bench": "cut-2d", "book": "b3"}]), encoding="utf-8")
     man = {"jobs": [{"id": i, "bench": "cut-2d", "book": res[i]["book"]} for i in (1, 2, 3)]}
