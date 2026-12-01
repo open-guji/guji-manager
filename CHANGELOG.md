@@ -4,6 +4,12 @@
 
 ## [未发版]
 
+## [0.7.51] - 2026-12-01
+
+- 从 dev 0e0cf47 切（v0.7.50 之后：#1451、#1453–#1458）。
+
+- PATCH（12-01，cv #2375 配套）：vis_ruling 窗口键新口径——写端产物有 `evidence.vis_ctx_stable` 时取它并在 ctx 记 `src`，读命中新旧窗口并查；产物没有该键时行为不变。（#1458）
+
 - PATCH（12-01，GM2，CV0 规范三·附第 5 条「rc 期间冻结金标」）：`guji bench guard --job` 缺省把交单这一刻测试集仓（open-guji-dataset）HEAD 钉进每张单（`bench.dataset`）并记进清单，rc 期间合进 dataset 的金标只进下一版；`--dataset-ref` 指定别的版本；读不到 HEAD 拒交并提示用 `--dataset-ref`。
 
 - PATCH（12-01，GM4，朱楓林集反馈 `guji land --apply` 发站后「不退」）：`guji land` 发站前打印排队说明，`verify_live` 每次轮询没读到时打印剩余等待，只加 stderr 输出，不改行为。
