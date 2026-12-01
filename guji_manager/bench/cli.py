@@ -1075,7 +1075,7 @@ def _promote(a) -> None:
         sys.exit(f"cv 仓 {repo} 取不到 tag v{ver}（还没发？或用 --cv-repo 指 cv 检出）")
     auto = bool(getattr(a, "auto", False))
     only = {int(str(i).lstrip("#")) for i in (getattr(a, "only_jobs", None) or [])}
-    no_promote = _no_promote_list(getattr(a, "hold_list", None)) if auto else set()
+    no_promote = _no_promote_list(getattr(a, "hold_list", None)) if auto else {}
     db, trees, n_ok, skipped, held, done, todo = S.DB(), {}, 0, [], [], [], []
     bl = _Baselines(a) if auto else None
     for x in man["jobs"]:
@@ -1134,12 +1134,12 @@ def _promote(a) -> None:
              "skipped": skipped}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def _no_promote_list(path) -> set[tuple[str, str]]:
-    """已知不升清单（CV0 12-01）：JSON 列表，每项 {bench, book[, why]}。"""
+def _no_promote_list(path) -> dict[tuple[str, str], str]:
+    """已知不升清单（CV0 12-01）：JSON 列表，每项 {bench, book[, why]}；返回 {(bench, book): why}。"""
     if not path:
-        return set()
+        return {}
     rows = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
-    return {(r["bench"], r["book"]) for r in rows if r.get("bench") and r.get("book")}
+    return {(r["bench"], r["book"]): str(r.get("why") or "") for r in rows if r.get("bench") and r.get("book")}
 
 
 def _auto_hold(d: dict, x: dict, bl: "_Baselines", no_promote: set) -> str | None:
@@ -1147,7 +1147,8 @@ def _auto_hold(d: dict, x: dict, bl: "_Baselines", no_promote: set) -> str | Non
     from . import autoguard as AG
     from . import baseline as BL
     if (x["bench"], x["book"]) in no_promote:
-        return "在已知不升清单里"
+        w = no_promote[(x["bench"], x["book"])] if isinstance(no_promote, dict) else ""
+        return "在已知不升清单里" + (f"（{w}）" if w else "")
     try:
         if bl.conn is None:
             from ..datastore import d1conn
