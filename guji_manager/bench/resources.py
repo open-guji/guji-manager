@@ -698,6 +698,40 @@ def glyph_pins(ws: Path, dh: Path, vols, pins_by_vol: dict | None = None) -> dic
     return out
 
 
+def glyph_lib(ws: Path, pins_by_vol: dict[str, int | None], vols) -> tuple[dict, dict]:
+    """bench 实际用的字形库，给 cv 写进结果 env（CV3 12-01 字段方案；CV0 定基线注记从结果 env 抄）。
+
+    返回 (res 项, env 项)：res["glyph_lib"]＝{pin, db}，按 plan 第一册（钉 N 用 `output/glyph-g<N>.db`，没钉 None 用
+    重建过的现行 `output/glyph.db`）；多册钉不同时另给 by_vol＝{册: {pin, db}}，cv 不认也不碍。env["glyph_lib_files"]＝
+    manager 自记的 {库文件名: sha256 前 16 位}，cv 没写 env 时也能核出量的是哪份库（pin=None 时靠 sha 区分内容）。"""
+    import hashlib
+
+    def _db(n):
+        return ws / "output" / (f"glyph-g{n}.db" if isinstance(n, int) else "glyph.db")
+
+    vols = list(vols)
+    if not vols:
+        return {}, {}
+    first = pins_by_vol.get(vols[0])
+    res = {"pin": first if isinstance(first, int) else None, "db": str(_db(first))}
+    distinct = {pins_by_vol.get(v) for v in vols}
+    if len(distinct) > 1:
+        res["by_vol"] = {v: {"pin": pins_by_vol.get(v) if isinstance(pins_by_vol.get(v), int) else None,
+                             "db": str(_db(pins_by_vol.get(v)))} for v in vols}
+    files = {}
+    for n in sorted(distinct, key=lambda x: (x is None, x if isinstance(x, int) else 0)):
+        f = _db(n)
+        if f.is_file():
+            h = hashlib.sha256()
+            with open(f, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            files[f.name] = h.hexdigest()[:16]
+        else:
+            files[f.name] = None
+    return res, files
+
+
 # ------------------------------------------------------------------ 原图、产物
 def raw(ws: Path, dh: Path, vol: str, pages: list[int] | None) -> int:
     """取原图落到册 yaml 的原图目录（`raw_path`）：给了页只取这些页，None＝整册（按页表）。返回新写页数。"""
@@ -986,7 +1020,10 @@ def frozen(ds: Path, book: str, stage: str, cache: Path, offline: bool = False) 
                "fingerprints": fps, "packs": {m["fingerprint"]: m["pack"]["sha256"][:12] for m in indexes},
                "packed_by_cv": sorted({str(m.get("packed_by_cv")) for m in indexes}),
                "pages": sum(len(m.get("pages") or []) for m in indexes),
-               "partial_steps": {k: v for m in indexes for k, v in (m.get("partial_steps") or {}).items()}}
+               "partial_steps": {k: v for m in indexes for k, v in (m.get("partial_steps") or {}).items()},
+               # 冻结包从哪份产物包打的（册 → {book_id, pack}）：护栏总表据此查出包的单子，认「单子层开关未入书层」
+               "sources": {str(v): {"book_id": x.get("book_id"), "pack": x.get("pack")}
+                           for m in indexes for v, x in (m.get("sources") or {}).items() if isinstance(x, dict)}}
     return idx_dir, root, summary
 
 

@@ -422,6 +422,15 @@ def _blank_review(txt: str) -> bool:
     return bool(txt) and (nb * 2 >= len(txt) or txt[0] == BLANK or txt[-1] == BLANK)
 
 
+def _edited_cells(old_char: dict, new_char: dict, rows: list[dict]) -> set[str]:
+    """收单落字（merge=False）：对照表里「新旧格字不同」的新格号。标点 pre_char／专名 text 要在挪锚前跟着改，
+    否则 remap 报 ANCHOR_MISS（校验字变了，非单字替换，如 〓→洶），bump 被 F-OV-02 拦。"""
+    och = {a: x.get("c") for a, x in _chars(old_char)}
+    nch = {a: x.get("c") for a, x in _chars(new_char)}
+    return {r["new"] for r in rows if r.get("old") and r.get("new") and r["old"] in och and r["new"] in nch
+            and och[r["old"]] != nch[r["new"]]}
+
+
 def sync_check_chars(old_slots: list[tuple[str, str]], new_char: dict, rows: list[dict], cells: set[str],
                      punct: dict | None, entity: dict | None) -> dict:
     """格的字被换成 □（``blanked_cells``）后，**挪锚之前**把标点 ``pre_char``、专名 ``text`` 里对应那一个字改成新字，
@@ -574,7 +583,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     ra = remap_lib.load_ra(repo)
     pf, ef = vdir / f"{chapter}.punct.json", vdir / f"{chapter}.entity.json"
     punct, entity = _load(pf), _load(ef)
-    blanked = blanked_cells(chars) if merge else set()
+    blanked = blanked_cells(chars) if merge else _edited_cells(old["char"], new_char, rows)   # 收单（merge=False）：改了字的格，校验字都要跟（含 〓→字，GM4 12-01 殿本 41 册 62:2:5）
     if blanked:
         try:
             import original_version as OV  # noqa: E402  load_ra 已把 book-text scripts 放进 sys.path；读序与挪锚同一口径
@@ -583,7 +592,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             old_slots = [(a, x.get("c")) for a, x in _chars(old["char"])]
         sync = sync_check_chars(old_slots, new_char, rows, blanked, punct, entity)
         if sync["punct"] or sync["entity"]:
-            notes.append(f"格改为 □（以图代字／占位 〓／认不出的字）：标点 pre_char 跟改 {sync['punct']} 处，"
+            notes.append(f"改字的格（收单人裁／以图代字／占位 〓／认不出的字）：标点 pre_char 跟改 {sync['punct']} 处，"
                          f"专名 text 跟改 {sync['entity']} 处")
         if sync["review"]:
             notes.append(f"专名含□待复核 {len(sync['review'])} 条：" + "；".join(f"{i} {t}" for i, t in sync["review"]))

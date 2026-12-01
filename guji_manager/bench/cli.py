@@ -163,12 +163,14 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             res["data"] = str(R.central(ws, dh, glyph=True, info=env.setdefault("central_pull_glyph", {})))
             env["glyph_pin"] = R.glyph_pins(ws, dh, list(plan), pv)
             env["glyph_pin_auto"] = True
+            res["glyph_lib"], env["glyph_lib_files"] = R.glyph_lib(ws, env["glyph_pin"], plan)
             _tick("glyph_pins", _t0)
         if "glyph_lib" in need:
             if not plan:
                 raise R.Missing("glyph_lib", f"{spec.id} 没给册清单（plan 或 --vol），不知道建哪版字形库")
             _t0 = time.time()
             env["glyph_pin"] = R.glyph_pins(ws, dh, list(plan), pv)
+            res["glyph_lib"], env["glyph_lib_files"] = R.glyph_lib(ws, env["glyph_pin"], plan)
             _tick("glyph_pins", _t0)
         if "raw" in need:
             n = 0
@@ -568,6 +570,10 @@ class _Baselines:
         return BL.compare(d, base, None if old_gt else self._ds())
 
 
+DRIFT_CLS = "书层换钉·需重冻"
+JOBLAYER_CLS = "单子层开关未入书层"
+
+
 def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = None) -> dict:
     """一张护栏单的判定：{why（护栏口径不过的原因）, bad（拦发版）, cls（五类）, reason, cmp}。
     金标变化不拦（交 GM2 重标），其余照旧 `_guard_bad`。"""
@@ -581,7 +587,74 @@ def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = 
     bad = bool(why)
     if cls == BL.NOGOLD and d.get("status") in ("ok", "regressed"):
         bad = False                                       # 金标变化·待重标：不算 ok 也不算 regressed，不拦（CV0 11-30）
-    return {"why": why, "bad": bad, "cls": cls, "reason": reason, "cmp": cmp}
+    drift = frozen_drift(d)
+    if drift and d.get("status") in ("ok", "regressed"):
+        # 冻结包上游参数指纹与现行书层不符（cv #2424 env.frozen_config_drift）：量的是旧钉的上游，归「书层换钉·需重冻」，
+        # 不算 rc 变化、不拦（CV0 12-01）；分数照记，重冻后重跑再判
+        bad = False
+    return {"why": why, "bad": bad, "cls": cls, "reason": reason, "cmp": cmp, "drift": drift, "joblayer": ""}
+
+
+def joblayer_cause(d: dict | None, pack_note=None, job_params=None) -> str:
+    """冻结包漂移的步若出自「单子 params 开了、书层没写」（CV0 12-01）：→「册:步.键、…」，否则空串。
+
+    认法：结果 env.frozen.sources 给出各册冻结包的来源产物包 → 包说明（`pack_note(book_id, 册, 包名)`）。
+    新执行方存包时在说明里写了「单子层参数未入书层：步.键」就直接用；老单子没写的，按说明末尾「（任务 #N）」
+    取那张单的 params（`job_params(N)`），漂移的步在它 params 里就算（老单子当时不核书层，有可能书层其实写了，
+    这里宁可单列让人看一眼）。查不到的册不算。"""
+    from ..jobs import params_note as PN
+    env = (d or {}).get("env") or {}
+    dr = env.get("frozen_config_drift") or {}
+    src = ((env.get("frozen") or {}).get("sources") or {})
+    if not isinstance(dr, dict) or not dr or not src or pack_note is None:
+        return ""
+    out = []
+    for v, steps in sorted(dr.items()):
+        x = src.get(str(v)) or {}
+        if not steps or not x.get("pack"):
+            continue
+        try:
+            note = pack_note(x.get("book_id"), str(v), x["pack"]) or ""
+        except Exception:  # noqa: BLE001 — 查不到就不认
+            continue
+        keys = PN.note_keys(note)
+        if not keys and job_params is not None and PN.note_job(note) is not None:
+            try:
+                ps = job_params(PN.note_job(note)) or {}
+            except Exception:  # noqa: BLE001
+                ps = {}
+            keys = {s: sorted(kv) for s, kv in ps.items() if isinstance(kv, dict) and kv}
+        alias = {"seed_admit": "char_decide", "char_decide": "seed_admit"}
+        hit = [f"{s}.{k}" for s in steps for k in (keys.get(s) or keys.get(alias.get(s, "")) or [])]
+        if hit:
+            out.append(f"{v}:{'、'.join(hit)}")
+    return "；".join(out)
+
+
+def _pack_note_fn():
+    """→ pack_note(book_id, 册, 包名)：读中心 R2 上产物包 manifest 的说明；取不到客户端回 None。"""
+    try:
+        from ..datastore import packs as P
+        src = P._client()
+    except Exception:  # noqa: BLE001
+        return None
+    cache: dict = {}
+
+    def note(book_id, vol, pack):
+        k = (book_id, vol, pack)
+        if k not in cache:
+            m = json.loads(P._call(src, "GET", f"{P._prefix(book_id, vol)}/{pack}/manifest.json", raw=True))
+            cache[k] = m.get("note") or ""
+        return cache[k]
+    return note
+
+
+def frozen_drift(d: dict | None) -> str:
+    """结果 env.frozen_config_drift＝{册: [步]}（cv #2424）→「册:步、步；册:步」，没有回空串。"""
+    dr = ((d or {}).get("env") or {}).get("frozen_config_drift") or {}
+    if not isinstance(dr, dict):
+        return str(dr) if dr else ""
+    return "；".join(f"{v}:{'、'.join(map(str, s)) if isinstance(s, (list, tuple)) else s}" for v, s in sorted(dr.items()) if s)
 
 
 def _base_note(cmp: dict | None) -> str:
@@ -616,12 +689,26 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
         L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|"]
         for r in sel:
             L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} | "
-                     f"{str(r['reason']).replace('|', '／')[:200]} | {'金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else ''} |")
+                     f"{str(r['reason']).replace('|', '／')[:200]} | {JOBLAYER_CLS if r.get('joblayer') else DRIFT_CLS if r.get('drift') else ('金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else '')} |")
         L.append("")
     moved = [r for r in rows if r["cls"] == BL.OK and r["cmp"] and r["cmp"].get("value_changed")]
     if moved:
         L += [f"## 数值变了但 ok（{len(moved)}）", "", "| 单 | bench · 书 | 主指标 | 基线 |", "|---|---|---|---|"]
         L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} |" for r in moved]
+        L.append("")
+    joblay = [r for r in rows if r.get("joblayer")]
+    if joblay:
+        L += [f"## {JOBLAYER_CLS}（{len(joblay)}）", "", ("> 冻结包漂移的步出自单子 params 开了、书层没写的键（来源产物包的单子）："
+                                                       "产物按单子参数出、书层复现不出，重冻消不掉；把键写进书层后再判。不拦。"), "",
+              "| 单 | bench · 书 | 判定 | 主指标 | 单子层键（册:步.键） |", "|---|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['pv']} | {r['joblayer']} |" for r in joblay]
+        L.append("")
+    drifted = [r for r in rows if r.get("drift") and not r.get("joblayer")]
+    if drifted:
+        L += [f"## {DRIFT_CLS}（{len(drifted)}）", "", ("> 结果 env.frozen_config_drift 非空（cv #2424）：冻结包上游的参数指纹与现行书层不符，"
+                                                    "量的是旧钉的上游，不算 rc 变化、不拦；按书重冻冻结包后重跑再判。"), "",
+              "| 单 | bench · 书 | 判定 | 主指标 | 冻结包不符（册:步） |", "|---|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['pv']} | {r['drift']} |" for r in drifted]
         L.append("")
     skipped = [r for r in rows if r.get("skip")]
     if skipped:
@@ -755,6 +842,15 @@ def _job_result(db, S, jid: int) -> tuple[str, dict | None, int]:
     return j["status"], d, jid
 
 
+def _job_params(db, S, jid: int) -> dict:
+    """单子 spec 里的 params（{步: {键: 值}}）；查不到回空字典。"""
+    j = db(S.get, int(jid)) or {}
+    sp = j.get("spec") or {}
+    if isinstance(sp, str):
+        sp = json.loads(sp)
+    return sp.get("params") or {}
+
+
 def collect_guard(a, poll: int = 60) -> int:
     """读 --collect 清单，逐单取结果按护栏口径判；退出码 0 过、1 不过、2 还有没跑完的（没给 --wait）。"""
     from .._cv import jobs_spec as SP
@@ -772,6 +868,7 @@ def collect_guard(a, poll: int = 60) -> int:
         time.sleep(poll)
     bad = pend = 0
     bl, table = _Baselines(a), []
+    pnote = None
     for x, st, d, jid in rows:
         head = f"#{jid} {x['bench']} · {x['book']}"
         if st in SP.ACTIVE:
@@ -779,6 +876,10 @@ def collect_guard(a, poll: int = 60) -> int:
             pend += 1
             continue
         j = _judge(d, x["gold"], bl, job_status=st)
+        if j.get("drift"):
+            if pnote is None:
+                pnote = _pack_note_fn() or False
+            j["joblayer"] = joblayer_cause(d, pnote or None, lambda n: _job_params(db, S, n))
         if d is None:
             print(f"✗ {head}：单 {st}，没有 bench 结果——发版护栏按不过算（guji job show {jid}）")
             pvs = "—"
@@ -788,6 +889,10 @@ def collect_guard(a, poll: int = 60) -> int:
             sk = skip_note(d)
             if sk:
                 pvs += f"  {sk}"
+            if j.get("joblayer"):
+                pvs += f"  【{JOBLAYER_CLS}：{j['joblayer']}】"
+            elif j.get("drift"):
+                pvs += f"  【{DRIFT_CLS}：{j['drift']}】"
             mark = "✗" if j["bad"] else ("△" if j["why"] or j["cls"] != "ok" else STATUS_MARK.get(d.get("status"), "?"))
             print(f"{mark} {head}：{d.get('status')}【{j['cls']}】  {pvs}" + (f"——{'；'.join(j['why'])}" if j["why"] else "")
                   + _base_note(j["cmp"]))

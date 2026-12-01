@@ -337,6 +337,14 @@ def cmd_job(a) -> None:
             bad = _base_missing(spec)
             if bad:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
+        if spec.get("params") and spec.get("book"):
+            # 单子 params 覆盖了书层没写的键：交单时提示（不拦，CV0 12-01）；交单机读不到书层就不提示，执行方会再核、记进结果
+            from . import params_note as PN
+            ls = PN.local_layers(spec["book"])
+            if ls is not None:
+                miss = PN.not_in_book(spec["params"], ls)
+                if miss:
+                    print(PN.message(spec["book"], miss), file=sys.stderr)
         h = SP.spec_hash(spec)
         if a.dry_run:
             print(json.dumps(spec, ensure_ascii=False, indent=1))
