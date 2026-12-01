@@ -156,3 +156,33 @@ def test_evict_pure_duplicate(tmp_path, monkeypatch):
     assert human_chars("01", log, bind=False) == {"01:1:1:1": "達"}
     both = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:1:1:1:1", "twin": "v2:01:1:1:1"}])
     assert KH.run(both, decided_by="S", basis="b", apply=False, log=lambda *_: None)["refused"]
+
+
+def _alias_books(tmp_path):
+    (tmp_path / "books").mkdir(exist_ok=True)
+    (tmp_path / "books" / "01.yaml").write_text("aliases: [vol01]\n", encoding="utf-8")
+
+
+def test_renamed_volume_keys_match(tmp_path, monkeypatch):
+    """册改名（vol01→01，册 yaml aliases）：事件读出来是 01:…，库里仍是 v2:vol01:…（12-01 CV3 演练）。"""
+    from guji_manager.feedback import glyph_audit as GA
+    _alias_books(tmp_path)
+    db_path, log = _setup(tmp_path, monkeypatch,
+                          [("v2:vol01:1:1:1", "别", "human", 0), ("vol01:1:1:1", "别", "human", 1),
+                           ("v2:vol01:1:1:2", "别", "human", 2)],
+                          [("vol01:1:1:1", "别", "2026-10-01T00:00:00Z"), ("vol01:1:1:2", "别", "2026-10-01T00:00:00Z")])
+    GA._AMAP_MEMO[:] = [0.0, None, None]
+    assert GA.event_key("v2:vol01:1:1:1") == "01:1:1:1"
+    assert GA._latest_human_shapes(["v2:vol01:1:1:1"]) == {"01:1:1:1": "别"}
+    g = GlyphDB(db_path)
+    assert GA.db_id_for(g, "01:1:1:2") == "v2:vol01:1:1:2" and GA.db_id_for(g, "01:9:9:9") == "v2:01:9:9:9"
+    g.close()
+    spec = _specs(tmp_path, [{"v": "relabel", "instance_id": i, "char": "別"} for i in ("v2:vol01:1:1:1", "vol01:1:1:1")])
+    rep = KH.run(spec, decided_by="Sheldon", basis="b", apply=True, log=lambda *_: None)
+    assert not rep["refused"] and rep["confirms"] == 1 and rep["applied"]["errors"] == []
+    assert _stale(tmp_path) == ""
+    # 普通改标（不走入口）：最后一条人裁是旧字 → 作废，作废标记按新册名写，cv 才认得
+    ev = make_event("x", 1, "glyph_audit", EventTarget(step="glyph_audit", unit="cell", key="v2:vol01:1:1:2"),
+                    {"v": "relabel", "char": "另", "instance_id": "v2:vol01:1:1:2"})
+    assert not glyph_audit([(ev, None)], db_path=str(db_path)).errors
+    assert _stale(tmp_path).startswith("01:1:1:2\t")

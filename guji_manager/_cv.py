@@ -401,6 +401,9 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "CENTRAL_MARKER": ("core.workspace", "CENTRAL_MARKER"),
     "borrowed_root": ("core.workspace", "borrowed_root"),
     "RevGate": ("core.event_files", "RevGate"),
+    "sibling_books_dir": ("core.event_files", "sibling_books_dir"),
+    "alias_map": ("core.volume_alias", "alias_map"),          # cv ≥ 11-27 册旧名
+    "rename_key": ("core.volume_alias", "rename_key"),
     "push_problems": ("core.corpus_pin", "push_problems"),
     "default_dataset_root": ("gold.store", "default_dataset_root"),
     "rare_for": ("clustering.rare_panel", "rare_for"),

@@ -89,13 +89,15 @@ def _latest_confirms(keys: set[str]) -> dict:
 
 def plan(specs: list[dict], db) -> list[dict]:
     """逐行核，返回 [{…spec, ok, why, old_char, key, how, need_confirm, confirm_from}]。只读。"""
-    from ..feedback.glyph_audit import OLD_CUT, cell_key, same_cell
+    from ..feedback.glyph_audit import OLD_CUT, book_aliases, cell_key, event_key, same_cell
+    amap = book_aliases()
     rows = []
     for s in specs:
         r = dict(s, ok=False, why="")
         iid = s["instance_id"]
         a = db.conn.execute("SELECT char, provenance FROM admissions WHERE instance_id=?", (iid,)).fetchone()
-        r["key"], r["how"] = cell_key(iid)
+        r["how"] = cell_key(iid)[1]
+        r["key"] = event_key(iid, amap)          # 事件读出来的样子：册段已换新名（vol01→01）
         if a is None:
             r["why"] = "库里没有这个实例"
         elif str(a[1]) != "human":

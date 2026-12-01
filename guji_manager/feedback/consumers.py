@@ -16,6 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .._cv import Anchor, GoldItem
+
+
+def db_id_for(db, key: str) -> str:
+    """事件 key → 库实例号（认册旧名下已有的那份），见 `glyph_audit.db_id_for`。"""
+    from .glyph_audit import db_id_for as _f
+    return _f(db, key)
 from .._cv import GoldStore
 from .._cv import is_symbol
 from .._cv import Event, EventLog, replay_key
@@ -487,7 +493,7 @@ def _admit_backfills(res: ConsumeResult, backfills, db, cache) -> None:
     from .._cv import binarize_page
     for e, _d in backfills:
         key = e.target.key[3:] if e.target.key.startswith("v2:") else e.target.key
-        db_id, p = f"v2:{key}", e.payload
+        db_id, p = db_id_for(db, key), e.payload
         ch = p.get("shape") or ""
         if clash_blocks(db, db_id):
             res.borrowed_clash += 1
@@ -599,7 +605,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
     wd = {id(e) for e, _d in withdraws}
     for e, _dest in sorted([*admits, *withdraws], key=lambda x: replay_key(x[0])):
         if id(e) in wd:
-            db_id = e.target.key if e.target.key.startswith("v2:") else f"v2:{e.target.key}"
+            db_id = db_id_for(db, e.target.key)
             if _lib_newer(db, db_id, e, ts_of):
                 res.superseded += 1
                 continue
@@ -649,7 +655,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             continue
         from .._cv import resolve_patch_key
         path = cache.get(book, "char_patch", resolve_patch_key(book, ckey))   # alt_cut 换列
-        db_id0 = e.target.key if e.target.key.startswith("v2:") else f"v2:{e.target.key}"
+        db_id0 = db_id_for(db, e.target.key)
         if clash_blocks(db, db_id0):
             # 与借来的别书刻例同号（且 cv 不会摘掉借来那份）：库里那张图是别书的，不能拿来当本格，也不能撤／改它（见 borrowed_clash）
             res.borrowed_clash += 1
@@ -698,7 +704,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.frame_heavy_keys.append(f"{e.target.key}\t{shape}\t{fh}")
             continue
         # v2 命名空间：见上面「id 必须加前缀」那节
-        db_id = e.target.key if e.target.key.startswith("v2:") else f"v2:{e.target.key}"
+        db_id = db_id_for(db, e.target.key)     # 册改了名（vol01→01）库里仍挂旧号的，认旧号，不另进一份
         # 人裁改判要压过旧的人裁（2026-09-07）。admit_instance 的幂等闸只认主键：
         # 第一次裁 巳、后来改判 已，第二个事件被闸掉，库里永远是 巳——seed_admit 的
         # 人裁通道读库就跟着错，判据 E 报「存 巳 人裁 已」（29:4:19、80:5:7；更早
