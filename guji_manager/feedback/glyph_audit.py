@@ -65,6 +65,58 @@ def cell_key(instance_id: str) -> tuple[str, str]:
     return iid, "bare"
 
 
+_AMAP_MEMO: list = [0.0, None, None]
+
+
+def book_aliases() -> dict[str, str]:
+    """册旧名 → 新名，和事件日志读出来时用的是同一张表（`EventLog` 读事件时把 `target.key` 的册段换成新名，
+    `core.volume_alias`；册 yaml 的 `aliases`）。cv 没有这张表、或读不到册 yaml 时给空表。"""
+    now = time.monotonic()
+    try:
+        from .._cv import feedback_root
+        root = str(feedback_root())
+    except Exception:          # noqa: BLE001
+        return {}
+    if _AMAP_MEMO[1] is not None and _AMAP_MEMO[2] == root and now - _AMAP_MEMO[0] < 2.0:   # 消费器逐条调，2 秒内不重扫
+        return _AMAP_MEMO[1]
+    try:
+        from .._cv import alias_map, sibling_books_dir
+        out = alias_map(sibling_books_dir(Path(root) / "events"))
+    except Exception:          # noqa: BLE001 —— 老 cv 没有 volume_alias：不换名，口径同以前
+        out = {}
+    _AMAP_MEMO[:] = [now, out, root]
+    return out
+
+
+def event_key(instance_id: str, amap: dict[str, str] | None = None) -> str:
+    """库实例号 → 事件里这一格的 `target.key`（读出来以后的样子）：先 `cell_key` 去前缀，再把册段换成新名。
+
+    12-01 CV3 演练 keep-human 查出：殿本库里是 `v2:vol01:193:3:4`，事件读出来已是 `01:193:3:4`（册 yaml
+    `aliases: [vol01]`），只去 `v2:` 去比永远对不上——查不到人裁，普通撤库就一律作废。"""
+    key = cell_key(instance_id)[0]
+    amap = book_aliases() if amap is None else amap
+    if not amap:
+        return key
+    from .._cv import rename_key
+    return rename_key(key, amap) or key
+
+
+def db_id_for(db, key: str, amap: dict[str, str] | None = None) -> str:
+    """事件 key（册段可能已换成新名）→ 库里这一格的实例号。库里同一格挂在旧册名下（`v2:vol01:…`）就用那个，
+    都没有才用新名 `v2:<新名>:…`。以前直接拼 `v2:{key}`，换名之后会在旧号旁边再进一份（朱楓林集 9 格 `v2:01`／`v2:1` 重复）。"""
+    key = key[3:] if key.startswith("v2:") else key
+    new = f"v2:{key}"
+    amap = book_aliases() if amap is None else amap
+    head, sep, rest = key.partition(":")
+    if not amap or not sep:
+        return new
+    olds = [o for o, n in amap.items() if n == head]
+    for cand in [new, *(f"v2:{o}:{rest}" for o in olds)]:
+        if db.conn.execute("SELECT 1 FROM instances WHERE instance_id=?", (cand,)).fetchone():
+            return cand
+    return new
+
+
 def _book_norm(b: str) -> str:
     b = str(b or "")
     b = b[3:] if b.startswith("vol") else b
@@ -73,9 +125,11 @@ def _book_norm(b: str) -> str:
 
 def same_cell(a: str, b: str) -> bool:
     """两份实例是不是同一格（册名 `vol01`／`01`／`1` 视为同册；旧切分留档的不算）。"""
-    (ka, wa), (kb, wb) = cell_key(a), cell_key(b)
+    (_ka, wa), (_kb, wb) = cell_key(a), cell_key(b)
     if OLD_CUT in (wa, wb):
         return False
+    amap = book_aliases()
+    ka, kb = event_key(a, amap), event_key(b, amap)
     pa, pb = ka.split(":"), kb.split(":")
     return len(pa) == len(pb) == 4 and _book_norm(pa[0]) == _book_norm(pb[0]) and pa[1:] == pb[1:]
 
@@ -90,7 +144,7 @@ def _void_human_event(instance_id: str, reason: str) -> str | None:
     from datetime import datetime, timezone
 
     from .._cv import feedback_root
-    key = cell_key(instance_id)[0]
+    key = event_key(instance_id)          # 事件读出来的样子（册新名），cv stale_human_rules 按它比
     try:
         path = feedback_root() / "lists" / "stale_verdicts.tsv"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,7 +161,8 @@ def _latest_human_shapes(instance_ids) -> dict[str, str] | None:
 
     读不了事件日志返回 None（以前返回空 dict，和「查过、没有人裁」分不开）：普通撤库照旧一律作废，
     `keep_human` 改标见 None 就拒做。"""
-    want = {cell_key(i)[0] for i in instance_ids if i}
+    amap = book_aliases()
+    want = {event_key(i, amap) for i in instance_ids if i}
     if not want:
         return {}
     try:
@@ -131,7 +186,8 @@ def _void_or_report(res, rec: dict, e, instance_id: str, why: str, latest: dict 
     作废标记按格号记、作废此刻以前的全部人裁（2026-11-18，殿本 vol01）：库例挂着旧格号、或文本的人裁本来就对
     （库文一致按文本的人裁改库标、撤错位库例）时，这格现行的人裁定的是**另一个字**，判错的只是库里这份刻例，
     一并作废会让对的人裁失效、下一轮掉回机器字（vol01 26 条里 21 格）。那种不作废，记 `kept_human_event`。"""
-    key, how = cell_key(instance_id)
+    how = cell_key(instance_id)[1]
+    key = event_key(instance_id)
     if how == OLD_CUT:
         # 旧切分的格号写作废标记，会落到现行同号格上（或谁也不中）——不写，记下来。以前写的是原样停放号，实际谁也不中。
         rec["old_cut_no_void"] = key
@@ -163,7 +219,8 @@ def _keep_human_error(db, p: dict, v: str, iid: str, latest: dict | None) -> str
     if not _was_human(db, iid):
         return f"keep_human 只给人裁刻例用，{iid} 不是人裁来路"
     if v == "relabel":
-        key, how = cell_key(iid)
+        how = cell_key(iid)[1]
+        key = event_key(iid)
         if how == OLD_CUT:
             return None
         if latest is None:
