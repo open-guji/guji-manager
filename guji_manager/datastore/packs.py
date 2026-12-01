@@ -78,14 +78,13 @@ def _call(src, method: str, key: str, bucket: str | None = None, **kw):
     return src._call(method, "/v1/packs/" + urllib.parse.quote(key), query={"bucket": bucket or _bucket(src)}, **kw)
 
 
-def _read_manifest(src, key: str) -> tuple[dict, str]:
-    """读包清单 → (清单, 读自哪个桶)。实验分支在实验桶找不到时回落读 main 桶（只读；main 桶的包只增不改），
+def _read_manifest(src, key: str) -> tuple[dict, str | None]:
+    """读包清单 → (清单, 回落时为 "main"，否则 None＝本分支的桶)。实验分支在实验桶找不到时回落读 main 桶（只读；main 桶的包只增不改），
     打一行「读自 main 桶」。写仍只写实验桶，回落读到的不回写（GUJI-780，CV0 12-01：实验分支单用 main 包铺底）。"""
-    b = _bucket(src)
     try:
-        return json.loads(_call(src, "GET", f"{key}/manifest.json", raw=True)), b
+        return json.loads(_call(src, "GET", f"{key}/manifest.json", raw=True)), None
     except Exception as e:
-        if b != "exp" or "404" not in str(e):
+        if "404" not in str(e) or _bucket(src) != "exp":
             raise
         man = json.loads(_call(src, "GET", f"{key}/manifest.json", bucket="main", raw=True))
         print(f"ⓘ 实验桶没有 {key}，读自 main 桶（只读，不回写实验桶）", file=sys.stderr)
@@ -396,7 +395,7 @@ def fetch_products(book: str, dest_root: Path, label: str | None = None, force: 
         raise FileExistsError(f"{dest} 已有产物；要覆盖加 --force，或用 --to 解到别处（如对比用的空目录）")
     buf = io.BytesIO()
     # 段并发预取（11-21 ZM collect：每册取包逐段串行，单连接约 11 MB/s，是收单的大头）
-    for p, chunk in zip(man["parts"], _parts_in_order(src, name, man["parts"], bucket)):
+    for p, chunk in zip(man["parts"], (_parts_in_order(src, name, man["parts"], bucket) if bucket else _parts_in_order(src, name, man["parts"]))):
         if hashlib.sha256(chunk).hexdigest() != p["sha256"]:
             raise ValueError(f"{name}/{p['name']} sha256 对不上，包坏了，不解")
         buf.write(chunk)
@@ -505,7 +504,7 @@ def fetch_file(key: str, dest: Path, src=None) -> int:
     n = 0
     try:
         with open(tmp, "wb") as out:
-            for p, chunk in zip(man["parts"], _parts_in_order(src, key, man["parts"], bucket)):
+            for p, chunk in zip(man["parts"], (_parts_in_order(src, key, man["parts"], bucket) if bucket else _parts_in_order(src, key, man["parts"]))):
                 if "sha256" in p and hashlib.sha256(chunk).hexdigest() != p["sha256"]:
                     raise ValueError(f"{key}/{p['name']} sha256 对不上，不落盘")
                 blk = z.decompress(chunk) if z is not None else chunk
