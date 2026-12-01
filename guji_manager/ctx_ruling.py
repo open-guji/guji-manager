@@ -80,7 +80,8 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
             notes.append(f"{r['id']} 越过整理本（{ref}→{r['char']}）：管线只在两字同属 ruling_override_groups 白名单字组时放")
         payload = {"source": RULING_SOURCE, "group": GROUP, "char": None if other else r["char"], "other": other,
                    "conf": r["conf"], "why": (r.get("why") or "")[:60], "model": model, "prompt_ver": PROMPT_VER,
-                   "cell": r["id"], "tok": {}, "ctx": {"left": left, "right": right, "hash": ruling_ctx_hash(left, right)},
+                   "cell": r["id"], "tok": {}, "ctx": {"left": left, "right": right, "hash": ruling_ctx_hash(left, right),
+                                                         **({"src": w.src} if getattr(w, "src", None) else {})},
                    "subclass": subclass, "ref": ref or "", "admit_ok": r["conf"] == "high" and not other,
                    "gate": "by_cell"}
         payload.update((anchors or {}).get(r["id"]) or {})      # 格锚点：cells_sha（写裁定这一刻的产物戳）＋ref（裁定键长期方案③）
