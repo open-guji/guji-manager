@@ -131,9 +131,10 @@ def measure(book: str, st: ProductStore) -> dict | None:
     # 0 字节空库**再去查 `admissions`，报 `no such table: admissions`
     # （控制台重构方案 §四·3 实测，是 46 条路由里唯一跑不通的那条）。
     with sqlite3.connect(str(glyph_db_path())) as c:
-        n_human = c.execute(
+        from ..feedback.glyph_audit import book_names      # 册改过名：旧名下的实例也算（12-01，同 #1485）
+        n_human = sum(c.execute(
             "SELECT COUNT(*) FROM admissions WHERE provenance='human' AND instance_id LIKE ?",
-            (f"v2:{book}:%",)).fetchone()[0]
+            (f"v2:{name}:%",)).fetchone()[0] for name in book_names(book))
     unseen = sorted(set(per_page) - seen_pages)
     return {
         "date": time.strftime("%Y-%m-%d"), "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
