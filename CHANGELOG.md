@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- 文档（12-01，GM2，Book 问出处）：`doc/参考/待审原因/待审分类规范.md` 补成因码 F0 与细项 L0（随 v0.7.53 #1462 漏写），L1 改成现名、判定顺序与 `causes.py` 对齐。
+
 - PATCH（12-01，GM2，CV0 定）：`guji bench run` 给了 `--label`、没写 `--arg frozen=…`，而这个 bench 缺省从测试集冻结包起跑（切字、识字类）时直接报错，不再让冻结包静默顶掉 `--label` 的上游（要量包的上游加 `--arg frozen=none`，要用冻结包就别给 `--label`）。`guji bench guard --collect` 总表各类与「数值变了但 ok」加「上游」列：结果 `env.layout_from`，没记就看 `env.frozen`／`env.products`。起因：vline_track 六书 A/B 首批切字 bench（#19990–20031）给了两臂各自的包，实际都量冻结包，两臂一样，作废重交。
 
 ## [0.7.65] - 2026-12-01
