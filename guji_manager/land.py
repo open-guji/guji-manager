@@ -373,6 +373,7 @@ def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: fl
             pass
         if time.time() > end:
             return False
+        print(f"  核线上 {text_id} 册 {n}：还没读到，{int(end - time.time())} 秒内每 20 秒再试", file=sys.stderr, flush=True)
         time.sleep(20)
 
 
@@ -750,6 +751,8 @@ def cmd_land(a) -> int:
     print(json.dumps({"changed": changed, "unchanged": [r["book"] for r in results if not r["changed"]]}, ensure_ascii=False))
     if a.apply and changed and not a.no_publish:
         from .swap import publish_batch, vol_no
+        print(f"发站：{len(changed)} 册（{','.join(changed)}）排队等发站空闲、发完还要核线上，可能要几十分钟，期间没有输出是正常的；每册发完会打结论",
+              file=sys.stderr, flush=True)
         concl = publish_batch(changed, a.text_id)              # 串行、等空闲、被取消重发；只发有变的册，一次一批
         print(f"发站 {','.join(changed)}：{concl}", file=sys.stderr)
         purge_only = False
