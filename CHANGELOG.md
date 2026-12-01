@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.46] - 2026-11-30
+
+- 从 dev 2efbcc2 切（v0.7.45 之后：#1433、#1434、#1338、#1436）。
+
 - PATCH（11-30，GM2，CV0《bench与护栏可信度》第三～五节）：bench 基线按 cv 版本留——`--baseline` 只收正式版 cv、不再清旧基线；护栏取「比 rc 低的最新正式版基线」（没有就退用最新非正式基线，标过渡）；结果 env 新记 `gold_tree`，金标分片与基线不同判「金标变化·待重标」（不拦）；新 `guji bench baseline`（看取哪条、`--promote vX.Y.Z --from <guard 清单>` 发版后把同树 rc 护栏结果升为该版基线）；guard／collect 附所比基线与主指标差、按五类标并写总表初稿；护栏清单去掉脉经 seal-box、脉经 cut-2e-denoise、siku-zongmu 与 96mid1ogzk 重复的非页面类单。
 - PATCH（11-30，GM4）：中心库同步认 feedback/wenyi/*.jsonl（文意判字证据缓存，CV3；cv #2319 第八节），进 events 表；lint／levels／GATE_EXEMPT 登记由 GM3 另提。
 - PATCH（11-30，GM3，CV3 文意判字缓存，CV0 定稿 cv #2319 第八节）：`<feedback>/wenyi/*.jsonl`（kind `wenyi_glyph`，仿 vis_glyph）：scope 归类由 GM4 #1433 做；`schema_d1.sql` events.level 虚拟列把 stream=wenyi 并入 'ai'（线上 D1 的 level 列要另迁，同 vis_glyph，先问 sheldon）；`feedback/lint` 扫该目录；`levels.event_level` 给 None（不算钉）；`source_rebase.GATE_EXEMPT_KINDS` 加入。键含 u，不进 `U_EXEMPT_KINDS`。只是证据缓存：放行仍走 `char_decide`（11-27 口径），人裁>AI>pipeline 不变。kind 名以 cv doc 为准，改了再补。
