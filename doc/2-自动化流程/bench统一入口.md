@@ -69,3 +69,12 @@ compare_to、run，output.pack 恒 false）；带 `--publish` 才另写 `bench_r
 **只发有结论的**：`ok`、`regressed` 才写；`skipped`（缺资源）、`no_gold`、`failed` 带了 `--publish` 也不写，只打一行说明（CV0 11-29）。
 
 Sheldon 11-28 定：建 `bench_runs` 表，只有带 `--publish` 才写（`run`、`ab` 的 B、`guard` 都认），`--baseline` 标基线、`--note` 写一句。一次 run 一行（主键 `<bench>/<书>/<时间>-<result.json 短 sha>`，重发不重写；`ran_at` 是 UTC），存 result.json 原样与常用列（状态、主指标、cv／manager 版本、测试集、中心库 rev、参数、谁跑的），不存逐样本。跑崩的不发。`guji bench show <bench> --book <书> --central` 看库里历次（缺省只列 ok／regressed，`--all-status` 全列）。**作废**（CV0 11-28 定）：不删行，`guji bench void <run_id>… --note 原因` 把 status 改 `void`、去掉基线标记、note 末尾记原因与 `GUJI_ACTOR`；`show --central` 缺省不列。结果作废了要重跑的，重跑后照常 `--publish --baseline`。要写令牌与 `GUJI_ACTOR`。
+
+### 基线按 cv 版本留（CV0《bench与护栏可信度-2026-11-30》第三节，11-30 起）
+- `--baseline` **只收正式版 cv**（三段数字 `X.Y.Z`，rc／dev 的 `X.Y.Z.devN+g…` 拒标），**不再清同 bench＋书的旧基线**：每版一条、互不顶掉。`--job --baseline` 要 `--cv vX.Y.Z`（已发 tag）。
+- **护栏取哪条**：跑 rc／dev（cv 记 `X.Y.Z.devN+g…`）时取同 bench＋书、`baseline=1`、未作废、正式版且**低于 X.Y.Z** 的最高一版，同版取 `ran_at` 最新。一条正式版基线都没有时退用最新一条非正式基线，标「过渡基线（非正式版 cv）」，用正式版重标后自然退出。
+- **金标比对按分片**：结果 env 记 `gold_tree`（本次各金标分片 rel → git tree／blob sha）；与基线的分片不同 → 「金标变化·待重标」，不算 ok 也不算 regressed，不拦发版。旧行没有 `gold_tree` 的按其 `dataset` 提交在测试集仓现算。`dataset` 列是整个测试集仓 HEAD，不拿来判。
+- `guji bench baseline <bench>… --book <书>… [--for vX.Y.Z]`：列基线、指出护栏会取哪条（`→`）。
+- **发版后升基线**：`guji bench baseline --promote vX.Y.Z --from bench-results/guard-jobs/<时间>.json [--dry-run]`——清单里 ok、金标冻结、cv 提交的树与 tag `vX.Y.Z` 的树相同的单升为该版基线（中心库已有同 bench＋书＋cv_git 的 ok 行就改那行，否则按结果新写；`cv` 列写正式版号，原 rc 版本串记进 note）。不另跑。
+- `guard`（本机与 `--collect`）每张单附所比基线（cv、run_id、主指标差）、按五类（ok／regressed／failed·不可信／failed·跑崩／no_gold／金标变化）标；`--collect` 跑齐后在清单旁写 `<清单名>-总表初稿.md`（五类计数、非 ok 明细、差 >1% 或主指标 0／None 的「数值变了但 ok」、比过渡基线的单）。regressed 仍按 cv 护栏阈值判（主指标没登记方向，manager 不按数值自判变坏）。
+- 护栏清单（不点名 `--book` 时）：殿本非页面类 bench 只跑书 id `96mid1ogzk`，`siku-zongmu` 只跑页面类（bottom-border、page-type、seal-box、unsupported-layout、page-survey、layout）；脉经 seal-box、脉经 cut-2e-denoise 移出（规范第五节已知项，`bench/cli.py` `GUARD_SKIP`）。
