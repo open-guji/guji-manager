@@ -5,6 +5,7 @@
 ## [未发版]
 
 - PATCH（12-01，GM2，CV3 cv #2415）：3a 库外反证降档格的 `evidence.guard` 由复用 never_match 改成独立值 `open_set` 后，待审原因（`review/reasons.py`，`LIB_GUARDS`）与人审拆类（`eval/review_breakdown.py`）照旧归形近护栏 N。现无书开 `glyph_match.open_set`，缺省行为不变。
+- PATCH（12-01，GM2，CV0 要、CV3 核查）：人判的文意裁定当人裁。①`guji ctx-ruling write --human-by <人>`：记 `actor=user`、`reviewer`、`payload.level=human`、`by`（同 cv #2412 `RulingStore.put(human_by=)`，不给逐字节同）。②撤例／改标的作废判定（`glyph_audit`）与 `glyph-db keep-human` 把这格有人判文意裁定（`kind=ctx_ruling` 且 `actor=user`／`payload.level=human`／旧来路 `payload.model` ∈ {`user-quick-page`、`人看图核(形近字线)`}）算人裁来路：普通撤改会写作废标记、推库红线闸拦下；keep-human 照它的格写人裁 confirm。`levels.event_level` 对 ctx_ruling 仍给 None（不当钉，读法不变）。③回填入口 `python -m guji_manager.datastore.human_ctx_backfill --by <人> [--apply]`（只改 rulings 里这两类行的 actor／reviewer／level／by，加 `level_backfill`）；12-01 已实回填 28 行（殿本 26、史記 2 含 ~u 副本，import 5710／5711）。
 
 ## [0.7.63] - 2026-12-01
 
