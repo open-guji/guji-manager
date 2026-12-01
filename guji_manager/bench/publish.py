@@ -146,20 +146,14 @@ def history(bench: str, book: str, conn=None, limit: int = 20, all_status: bool 
     return [dict(zip(keys, row)) for row in cur.fetchall()]
 
 
-def promote(d: dict, version: str, *, job: int, conn=None, ran_at: str | None = None) -> tuple[str, str]:
-    """把一张 rc 护栏单的 ok 结果升为正式版 `version` 的基线（CV0 11-30 第三节③；调用方先核 cv_git 树＝tag 树）。
-    中心库已有同 bench＋书＋cv_git 的 ok 行（guard 带了 --publish）就改那行，否则按结果新写一行。返回（run_id, 改／新写）。
-    `cv` 列写成正式版号，原 rc 版本串记进 note。"""
+def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = None) -> tuple[str, str, list]:
+    """一张 ok 结果升为 `version` 基线要写的语句（只读库、不写）：→ (run_id, 改／新写, [(sql, params)…])。
+    语句可重放：UPDATE 的 note 已含本条说明就不再追加，INSERT 撞 run_id 不动——单批失败整批重试不会写重。"""
     from .baseline import is_formal
     if not is_formal(version):
         raise ValueError(f"--promote 要正式版号（vX.Y.Z），不是 {version!r}")
     if d.get("status") != "ok":
         raise ValueError(f"只升 ok 的结果，这张是 {d.get('status')}")
-    if conn is None:
-        from ..datastore import d1conn
-        conn = d1conn.connect()
-    for s in DDL:
-        conn.execute(s)
     e = d.get("env") or {}
     who = os.environ.get("GUJI_ACTOR") or "?"
     note = f" [由护栏单 #{job} 升为 v{version} 基线（{who}），原 cv {e.get('cv')}]"
@@ -169,13 +163,125 @@ def promote(d: dict, version: str, *, job: int, conn=None, ran_at: str | None = 
     got = cur.fetchall()
     if got:
         rid = got[0][0]
-        conn.execute(f'UPDATE {TABLE} SET baseline = 1, cv = %s, note = COALESCE(note, %s) || %s WHERE run_id = %s',
-                     [version, "", note, rid])
-        conn.commit()
-        return rid, "改"
+        return rid, "改", [(f'UPDATE {TABLE} SET baseline = 1, cv = %s, note = CASE WHEN instr(COALESCE(note, %s), %s) > 0 '
+                            f'THEN note ELSE COALESCE(note, %s) || %s END WHERE run_id = %s',
+                            [version, "", note, "", note, rid])]
     import datetime as dt
     raw = json.dumps(d, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     r = row_of_dict(d, f"job{job}", raw, ran_at or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     baseline=True, note=note.strip())
     r["cv"] = version
-    return insert(r, conn), "新写"
+    cols = ", ".join(f'"{c}"' for c in COLS)
+    ph = ", ".join(["%s"] * len(COLS))
+    return r["run_id"], "新写", [
+        (f'INSERT INTO {TABLE} ({cols}) VALUES ({ph}) ON CONFLICT ("run_id") DO NOTHING', [r[c] for c in COLS]),
+        (f'UPDATE {TABLE} SET baseline = 1 WHERE run_id = %s', [r["run_id"]])]
+
+
+def promote(d: dict, version: str, *, job: int, conn=None, ran_at: str | None = None) -> tuple[str, str]:
+    """把一张 rc 护栏单的 ok 结果升为正式版 `version` 的基线（CV0 11-30 第三节③；调用方先核 cv_git 树＝tag 树）。
+    中心库已有同 bench＋书＋cv_git 的 ok 行（guard 带了 --publish）就改那行，否则按结果新写一行。返回（run_id, 改／新写）。
+    `cv` 列写成正式版号，原 rc 版本串记进 note。整批升用 `promote_many`（分批写、带完成标记）。"""
+    if conn is None:
+        from ..datastore import d1conn
+        conn = d1conn.connect()
+    for s in DDL:
+        conn.execute(s)
+    rid, how, stmts = _promote_stmts(d, version, job, conn, ran_at)
+    for sql, ps in stmts:
+        conn.execute(sql, ps)
+    conn.commit()
+    return rid, how
+
+
+# ------------------------------------------------------------------ 整批升基线：分批写＋完成标记（CV0 12-01）
+#: 每版一行：status＝writing（写到一半）／done（全部写完）。护栏取基线时跳过 writing 的版本，半批不当完整基线。
+#: 没有标记行的版本（这张表建之前升的）按完整算。
+SETS = "bench_baseline_sets"
+SETS_DDL = (f"""CREATE TABLE IF NOT EXISTS {SETS} (
+  "version" TEXT PRIMARY KEY,
+  "status" TEXT NOT NULL,
+  "tag_tree" TEXT,
+  "n" INTEGER,
+  "by" TEXT,
+  "started_at" TEXT,
+  "done_at" TEXT
+)""",)
+BATCH = int(os.environ.get("GUJI_PROMOTE_BATCH", "40"))
+TRIES = 5
+
+
+def _now() -> str:
+    import datetime as dt
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _retry(fn, what: str, tries: int = TRIES, sleep=None):
+    """中心库一时 overloaded（Worker 5xx／429）：只重试这一步，退避 5、10、20…秒。"""
+    import time
+    from ..datastore import d1conn
+    sleep = sleep or time.sleep
+    for i in range(tries):
+        try:
+            return fn()
+        except d1conn.OperationalError as e:
+            if i + 1 >= tries:
+                raise
+            w = min(120, 5 * 2 ** i)
+            print(f"  ⚠ {what}失败（{str(e)[:120]}），{w}s 后只重试这一批", flush=True)
+            sleep(w)
+
+
+def mark_set(conn, version: str, status: str, *, tag_tree: str | None = None, n: int | None = None, sleep=None) -> None:
+    who = os.environ.get("GUJI_ACTOR") or None
+
+    def go():
+        with conn.transaction():
+            for s in SETS_DDL:
+                conn.execute(s)
+            if status == "writing":
+                conn.execute(f'INSERT INTO {SETS} ("version", "status", "tag_tree", "by", "started_at") VALUES (%s, %s, %s, %s, %s) '
+                             f'ON CONFLICT ("version") DO UPDATE SET "status" = excluded."status", "tag_tree" = excluded."tag_tree", '
+                             f'"by" = excluded."by", "started_at" = excluded."started_at", "done_at" = NULL',
+                             [version, status, tag_tree, who, _now()])
+            else:
+                conn.execute(f'UPDATE {SETS} SET "status" = %s, "n" = %s, "done_at" = %s WHERE "version" = %s',
+                             [status, n, _now(), version])
+    _retry(go, f"写 v{version} 完成标记", sleep=sleep)
+
+
+def promote_many(items: list[tuple[dict, int]], version: str, *, tag_tree: str | None = None, conn=None,
+                 batch: int | None = None, sleep=None) -> list[tuple[int, str, str]]:
+    """整批升基线（CV0 12-01：D1 overloaded 两次让整批回滚）：先记 v<version> 标记 writing，每 `batch` 张一批写、
+    单批失败只重试该批（语句可重放），全部写完才把标记改 done（护栏只认 done 的版本）。→ [(单号, run_id, 改／新写)]。"""
+    if conn is None:
+        from ..datastore import d1conn
+        conn = d1conn.connect()
+    batch = batch or BATCH
+    _retry(lambda: [conn.execute(s) for s in DDL], "建表", sleep=sleep)
+    mark_set(conn, version, "writing", tag_tree=tag_tree, sleep=sleep)
+    out = []
+    for k in range(0, len(items), batch):
+        part = items[k:k + batch]
+        plan = [(job, *_promote_stmts(d, version, job, conn)) for d, job in part]
+
+        def go():
+            with conn.transaction():
+                for _, _, _, stmts in plan:
+                    for sql, ps in stmts:
+                        conn.execute(sql, ps)
+        _retry(go, f"第 {k // batch + 1} 批（{len(part)} 张）", sleep=sleep)
+        print(f"  ✓ 第 {k // batch + 1} 批 {len(part)} 张已写", flush=True)
+        out += [(job, rid, how) for job, rid, how, _ in plan]
+    mark_set(conn, version, "done", n=len(out), sleep=sleep)
+    return out
+
+
+def incomplete_versions(conn) -> set[str]:
+    """还在写（标记 writing）的版本；表还没建或读不了按没有算。"""
+    try:
+        cur = conn.cursor()
+        cur.execute(f'SELECT "version" FROM {SETS} WHERE "status" <> %s', ("done",))
+        return {r[0] for r in cur.fetchall()}
+    except Exception:                                      # noqa: BLE001
+        return set()
