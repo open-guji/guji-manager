@@ -60,7 +60,7 @@ def test_gold_click_saves_and_restores(browser, tmp_path):
     db = page.evaluate("window.__db")
     docs = [v for k, v in db.items() if "/i_" in k]
     assert len(docs) == 1 and docs[0]["pick"] == "白" and docs[0]["how"] == "click" and docs[0]["verdict"] == "char"
-    assert docs[0]["tpl_version"] == "1.3.0" and docs[0]["page_type"] == "gold_sample"
+    assert docs[0]["tpl_version"] == "1.3.1" and docs[0]["page_type"] == "gold_sample"
     assert "【百】" in page.inner_text(".ctx")                      # 整理本字进上下文
     # 清掉本机暂存，只靠后台读回
     page2, errs2 = _open(browser, html, db=db)
@@ -247,3 +247,42 @@ def test_char_grid_page_ok_in_page_doc_and_pending(browser, tmp_path):
     db = page.evaluate("window.__db")
     assert len([k for k in db if "/i_" in k]) == 6
     assert not errs
+
+
+def _lib_png(path, size=256, box=(110, 100, 150, 180)):
+    """字形库式存图：size×size 白底、居中一块墨（宽 40、高 80）。"""
+    from PIL import Image, ImageDraw
+    im = Image.new("L", (size, size), 255)
+    ImageDraw.Draw(im).rectangle(box, fill=0)
+    im.save(path)
+
+
+def _ink_bbox(page, sel):
+    return page.evaluate("""s => { const im = document.querySelector(s); const c = document.createElement('canvas');
+      c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data; let y0 = 1e9, y1 = -1;
+      for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4] < 128) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      return [im.naturalWidth, im.naturalHeight, y1 - y0 + 1, im.dataset.ink]; }""", sel)
+
+
+def test_char_grid_ink_fit_enlarges_library_glyph(browser, tmp_path):
+    """12-01：库图 256 画布只缩不放，史記字只占 1/3–1/2；显示时按墨迹外框放大撑满、角上标原始比例，页面切图不动。"""
+    pytest.importorskip("PIL")
+    lib = tmp_path / "lib.png"; _lib_png(lib)
+    crop = tmp_path / "crop.png"; _lib_png(crop, size=200, box=(80, 60, 120, 140))
+    items = [dict(id="1:0:1:1", pre="以", cov=0.9, img=str(lib)), dict(id="1:1:1:1", pre="以", cov=0.9, img=str(crop))]
+    out = tmp_path / "c.html"
+    B.build("char_grid", items, "b1", out)
+    page, errs = _open(browser, str(out))
+    page.wait_for_timeout(500)
+    w, h, ink_h, pct = _ink_bbox(page, ".tile:nth-child(1) img")
+    assert (w, h) == (256, 256) and ink_h > 220 and pct == "32"            # 原墨高 81/256≈32%，放大到撑满
+    assert "原 32%" in page.inner_text(".tile:nth-child(1)")
+    w2, h2, ink_h2, pct2 = _ink_bbox(page, ".tile:nth-child(2) img")
+    assert (w2, h2) == (200, 200) and ink_h2 == 81 and pct2 == ""          # 不是 256 画布：原样
+    out2 = tmp_path / "c2.html"
+    B.build("char_grid", items[:1], "b1", out2, ink_fit=False)
+    page2, errs2 = _open(browser, str(out2))
+    page2.wait_for_timeout(500)
+    assert _ink_bbox(page2, ".tile img")[2] == 81 and "原 " not in page2.inner_text(".tile")
+    assert not errs and not errs2
