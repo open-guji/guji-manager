@@ -60,7 +60,7 @@ def _row(bench, book, status="regressed", cls="regressed", bad=True, rcls="", id
 def test_verdict_known_needs_same_status_and_class():
     prev = [_row("cut-2d", "mj"), _row("decide", "mj", status="no_gold", cls="no_gold／金标变化")]
     known = AG.known_keys(prev, [{"bench": "page-survey", "book": "qtw", "status": "regressed", "cls": "regressed",
-                                  "why": "false_alarm=1"}])
+                                  "rcls": "已知项·缺省变化", "why": "false_alarm=1", "owner": "CV1", "until": "修好后"}])
     rows = [_row("cut-2d", "mj"),                                   # 同前
             _row("decide", "mj", status="failed", cls="failed·跑崩"),  # 原因类变了：不放过
             _row("page-survey", "qtw"),                             # 已知清单
@@ -69,6 +69,8 @@ def test_verdict_known_needs_same_status_and_class():
     v = AG.verdict(rows, known)
     assert [(r["bench"], r["book"]) for r in v["new_bad"]] == [("decide", "mj"), ("cut-2d", "sj")]
     assert len(v["known_bad"]) == 2 and v["ok"] == 1 and v["total"] == 5
+    lab = dict((r["bench"], w) for r, w in v["known_bad"])["page-survey"]
+    assert "已知项·缺省变化" in lab and "CV1" in lab and "修好后" in lab
 
 
 def test_parse_ls_remote_peeled_tags():

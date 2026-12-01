@@ -93,14 +93,19 @@ def sig(r: dict) -> tuple:
 
 
 def known_keys(prev_rows: list[dict] | None, extra: list[dict] | None = None) -> dict[tuple, str]:
-    """已知项：上一轮判定里不过的行（按 `sig`），加已知清单里登记的（清单行写 bench、book、status、cls、rcls）。"""
+    """已知项：上一轮判定里不过的行（按 `sig`），加已知清单 known.json 里登记的
+    （各项 bench、book、status、cls、match_rcls、rcls 标签、why、owner、until；CV0 维护）。"""
     out: dict[tuple, str] = {}
     for r in prev_rows or []:
         if r.get("bad"):
             out[sig(r)] = f"同前（上一轮 #{str(r.get('id', '')).lstrip('#')}）"
     for r in extra or []:
         if r.get("bench") and r.get("book"):
-            out[sig({"rcls": "", **r})] = r.get("why") or "已知项"
+            # 清单项：rcls 是给总表的原因类标签（已知项／已知项·缺省变化…），比对用 match_rcls（本单算出的原因类，缺省空）
+            k = sig({**r, "rcls": r.get("match_rcls", "")})
+            tail = "；".join(x for x in (f"负责 {r['owner']}" if r.get("owner") else "",
+                                         f"撤销：{r['until']}" if r.get("until") else "") if x)
+            out[k] = f"【{r.get('rcls') or '已知项'}】{r.get('why') or ''}" + (f"（{tail}）" if tail else "")
     return out
 
 
