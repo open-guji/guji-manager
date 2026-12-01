@@ -66,6 +66,10 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="改钉字形库后只重算受影响的格：旧钉号（新号用 --glyph-pin）；缺省从 glyph_match 起、不 force")
     s.add_argument("--base", default=None, help="铺底包：main｜标签；从中间某步起跑缺省 main")
     s.add_argument("--human-chars", type=int, default=None, help="开跑前人裁格数必须等于它")
+    s.add_argument("--db-pin", default=None, metavar="REV|job",
+                   help="人裁层钉到中心库这个 rev（执行方 db pull 后 guji db asof）；job＝跟 compare_to 那张单实际拉到的 rev。"
+                        "ab 单、带 --compare-to 的 rerun 缺省就钉（A/B 两臂读同一份人裁，GM2 12-01）")
+    s.add_argument("--no-db-pin", action="store_true", help="不钉人裁快照（ab／带 compare_to 的单缺省钉）")
     s.add_argument("--env", action="append", default=[], help="K=V，只收 GUJI_ 开头")
     s.add_argument("--params", default=None, help="guji pipeline --params 的 JSON")
     s.add_argument("--override", default=None, help='册配置片段 JSON（写进 book_overrides，运行时叠在册 yaml 上，不改文件不推库），如 \'{"cv_version":"0.5.21","corpus":23}\'')
@@ -182,6 +186,10 @@ def _spec_from_args(a) -> dict:
         raw["params"] = json.loads(a.params)
     if a.compare_to:
         raw["compare_to"] = {"job": int(a.compare_to[4:])} if a.compare_to.startswith("job:") else a.compare_to
+    if getattr(a, "db_pin", None):
+        raw["db_pin"] = "job" if a.db_pin == "job" else int(a.db_pin)
+    if getattr(a, "no_db_pin", False):
+        raw["db_pin"] = False
     out = dict(raw.get("output") or {})
     if a.change:
         out["change"] = a.change
@@ -312,6 +320,54 @@ def _central_rev() -> int | None:
         return None
 
 
+def _branch_rev(branch: str) -> int | None:
+    try:
+        from ..datastore.connect import connect
+        from ..datastore.importer import current_rev
+        with connect(branch=branch) as conn, conn.cursor() as cur:
+            return int(current_rev(cur))
+    except BaseException as e:  # noqa: BLE001
+        print(f"⚠ 取不到中心库 {branch} 的 rev（{type(e).__name__}）", file=sys.stderr)
+        return None
+
+
+def _resolve_db_pin(raw: dict, job_spec=None, branch_rev=None) -> None:
+    """A/B 两臂钉同一份人裁快照（GM2 12-01，CV0 定）：ab 单、带 compare_to 的 rerun 缺省钉；普通 rerun 不钉。
+    compare_to 是 job:A：A 钉了就用 A 的 rev，否则 "job"（跑时取 A 实际拉到的 rev）；其余钉交单时目标分支的 rev。
+    显式 `--db-pin N`／`--no-db-pin`（文件里写 db_pin）照写的。就地改 ``raw``。"""
+    dp = raw.get("db_pin")
+    if dp is False or isinstance(dp, int) and not isinstance(dp, bool) or dp == "job":
+        return
+    kind = raw.get("kind") or "rerun"
+    if dp is not True and not (kind == "ab" or (kind == "rerun" and raw.get("compare_to"))):
+        return
+    if kind not in ("rerun", "ab"):
+        return
+    cmp_ = raw.get("compare_to")
+    if isinstance(cmp_, dict) and "job" in cmp_:
+        a_spec = (job_spec or _job_spec)(int(cmp_["job"]))
+        ap = (a_spec or {}).get("db_pin")
+        a_branch = ((a_spec or {}).get("env") or {}).get("GUJI_DATA_BRANCH") or "main"
+        my_branch = (raw.get("env") or {}).get("GUJI_DATA_BRANCH") or "main"
+        if isinstance(ap, int) and not isinstance(ap, bool) and a_branch == my_branch:
+            raw["db_pin"] = ap
+        else:
+            raw["db_pin"] = "job"
+        print(f"ⓘ 人裁快照钉 {raw['db_pin']}（对照 #{cmp_['job']}）", file=sys.stderr)
+        return
+    branch = (raw.get("env") or {}).get("GUJI_DATA_BRANCH") or "main"
+    rev = (branch_rev or _branch_rev)(branch)
+    if rev is None:
+        sys.exit("✗ 要钉人裁快照但取不到中心库 rev；连上库再交，或加 --no-db-pin")
+    raw["db_pin"] = rev
+    print(f"ⓘ 人裁快照钉中心库 {branch} rev {rev}（--no-db-pin 关）", file=sys.stderr)
+
+
+def _job_spec(job_id: int) -> dict | None:
+    j = S.DB()(S.get, job_id)
+    return (j or {}).get("spec") if j else None
+
+
 def cmd_job(a) -> None:
     act = a.job_action
     if act == "submit":
@@ -330,6 +386,7 @@ def cmd_job(a) -> None:
                 rev = _central_rev()
                 if rev is not None:
                     raw["db_rev"] = rev
+            _resolve_db_pin(raw)
             spec = SP.normalize(raw)
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")

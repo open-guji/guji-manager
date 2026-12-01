@@ -284,7 +284,7 @@ class Job:
         ws_repo = resolve_ws_repo(sp) if sp.get("book") else None
         ws_head = _ws_remote_head(ws_repo) if ws_repo else None
         sig = json.dumps({**{k: sp.get(k) for k in ("book", "cv", "book_overrides", "pin_args", "ws_glob", "ws_repo")},
-                          "central_rev": rev, "ws_head": ws_head}, sort_keys=True)
+                          "central_rev": rev, "ws_head": ws_head, "db_pin": self.pin_rev()}, sort_keys=True)
         mark = HOME / "prepped.json"
         try:
             last = json.loads(mark.read_text(encoding="utf-8"))
@@ -411,6 +411,65 @@ class Job:
         n = _clear_local_derived(prod, fb, self.spec["book"])
         if n:
             self.ev(f"清本机派生物 {n} 处（人裁绑定缓存、切分旧备份），按刚铺的底重算")
+
+    def pin_rev(self) -> int | None:
+        """本单人裁快照要钉的中心库 rev（spec ``db_pin``，GM2 12-01）：整数原样；"job"＝compare_to 那张单记下的拉到的 rev
+        （它自己也钉了就是它钉的 rev）。没钉 → None。对照单没记（老执行方跑的、还没跑完准备）→ blocked。"""
+        pin = self.spec.get("db_pin")
+        if pin is None or pin is False:
+            return None
+        if pin != "job":
+            return int(pin)
+        if getattr(self, "_pin_cache", None) is not None:
+            return self._pin_cache
+        c = self.spec.get("compare_to") or {}
+        rows = [r for r in (self.db(S.results, c["job"], "env") or []) if r.get("name") == "db_snapshot"]
+        d = rows[-1].get("data") if rows else None
+        if isinstance(d, str):
+            try:
+                d = json.loads(d)
+            except ValueError:
+                d = None
+        rev = (d or {}).get("as_of") or (d or {}).get("rev")
+        if rev is None:
+            raise StageError("blocked", f"db_pin=job：对照 #{c.get('job')} 没记拉到的中心库 rev（老执行方跑的或还没跑完准备），"
+                                        "钉不了；等它跑完再 retry，或改交 --db-pin <rev>")
+        self._pin_cache = int(rev)
+        return self._pin_cache
+
+    def db_snapshot(self) -> None:
+        """钉人裁快照（spec ``db_pin``：`guji db asof <rev>`，剔掉 rev 之后入库的事件行），并记下本机数据目录拉到的中心库 rev
+        （结果 env/db_snapshot：rev＝拉到的、as_of＝钉的；对照单 db_pin=job 读它）。A/B 两臂读同一份人裁（GM2 12-01，
+        起因史記 03 #20145/#20146：两臂间网站进了 4 条人裁，human_chars 4620→4621）。"""
+        pin = self.pin_rev()
+        res: dict = {}
+        if pin is not None and not self.dry:
+            out = self.guji("db", "asof", str(pin), "-w", self.ws or "", outcome="failed")
+            try:
+                res = json.loads(out[out.index("{"):])
+            except ValueError:
+                res = {}
+            self.ev(f"人裁快照钉中心库 rev {pin}：剔掉之后入库的事件 {res.get('dropped_rows', '?')} 行"
+                    f"（{res.get('files_touched', 0)} 个文件改、{res.get('files_removed', 0)} 个删），"
+                    f"之后改过留现内容 {res.get('updated_kept', 0)} 行、之后删的补不回 {res.get('deleted_after', 0)} 行；"
+                    f"其它表之后的变更（不钉）{res.get('other_changes') or {}}")
+        st = self._data_state()
+        data = {"rev": st.get("rev"), "as_of": pin, "pulled_at": st.get("at"), **({"asof": res} if res else {})}
+        self.db(S.add_result, self.id, self.aid, "env", "db_snapshot", data=data)
+        if pin is None:
+            self.ev(f"本机数据目录拉到中心库 rev {st.get('rev')}（没钉人裁快照）")
+
+    def _data_state(self) -> dict:
+        if self.dry:
+            return {}
+        code = ("import json,sys;from pathlib import Path;from guji_manager.datastore.workcopy import data_dir,read_state;"
+                "st=read_state(data_dir(Path(sys.argv[1]))) or {};print(json.dumps({k:st.get(k) for k in ('rev','at')}))")
+        try:
+            r = subprocess.run([str(VENV / "bin" / "python"), "-c", code, self.ws or "."], capture_output=True, text=True,
+                               env=self.env(), cwd=str(self.dir), timeout=120)
+            return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else {}
+        except Exception:  # noqa: BLE001
+            return {}
 
     def _cv_roots(self) -> tuple[str, str]:
         """按本单环境问 cv 这台机器的产物根、人裁根（11-27：迁到中心库的工作区有 ``.central.json``，
@@ -755,6 +814,7 @@ class Job:
                 self.step("base", self.base)
                 self.step("uid", lambda: self.uid_sync(strict=True))
             elif sp["kind"] in ("rerun", "ab"):
+                self.step("snapshot", self.db_snapshot)
                 if sp["base"]:
                     self.step("base", self.base)
                     if sp["base"] == "main":

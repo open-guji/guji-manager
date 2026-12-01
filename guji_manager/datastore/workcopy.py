@@ -1016,6 +1016,10 @@ def pull_exclude(extra=()) -> tuple[str, ...]:
 
 
 def _partial_guard(st: dict | None, what: str) -> None:
+    ao = (st or {}).get("as_of")
+    if ao:
+        raise SystemExit(f"本机数据目录的人裁层钉在中心库 rev {ao.get('rev')}（guji db asof，剔掉了之后入库的 "
+                         f"{ao.get('dropped_rows', '?')} 行），不能 {what}：先 guji db pull（自动整拉还原）再{what}")
     ex = (st or {}).get("exclude") or []
     if ex:
         raise SystemExit(f"本机数据目录是按需拉的部分副本（没拉 {ex}），不能 {what}："
@@ -1034,6 +1038,10 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
     ws = str(m["ws"])
     data.mkdir(parents=True, exist_ok=True)
     st = read_state(data)
+    if st is not None and st.get("as_of") and not force:
+        # 钉过 rev 的副本（guji db asof）：剔过的行就是「本地改动」，整拉还原（GM2 12-01）
+        print(f"ⓘ 本机副本钉在 rev {st['as_of'].get('rev')}，整拉还原", file=sys.stderr)
+        force = True
     if st is not None and not force:
         dirty = local_changes(ws_dir, glyph)
         if dirty:

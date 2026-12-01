@@ -204,6 +204,8 @@ def _save(data: Path, st: dict, only, remote_in: dict[str, str], rev: int, *, ad
 def _partial_only_guard(st: dict, only, what: str) -> None:
     """部分副本（``pull --exclude``）也能 ``--only`` 推／同步，只要范围和没拉的前缀不相交：范围内本机就是全的，
     guard 也只按范围比（2026-11-25：执行机按 ``run`` 排除拉的副本上补身份账推不上去）。相交才拒。"""
+    if st.get("as_of"):                  # 钉过 rev 的副本（guji db asof）一律不推，剔过的行会被当成删除推上去
+        _partial_guard(st, f"{what} --only {list(only)[:1]}")
     ex = [str(x) for x in (st.get("exclude") or [])]
     hit = [x for x in only for e in ex if x.startswith(e) or e.startswith(x)]
     if hit:
@@ -224,6 +226,9 @@ def pull_only(src, ws_dir: Path, only, *, cache=None, bucket: str = "main", forc
     ws_dir = Path(ws_dir)
     only = norm_only(only)
     data, st = _state(ws_dir)
+    if st.get("as_of"):
+        raise SystemExit(f"本机副本的人裁层钉在 rev {st['as_of'].get('rev')}（guji db asof）：--only 拉一部分会把钉的状态弄乱，"
+                         "先不带 --only 整拉（guji db pull 自动还原）")
     ws = str(st["ws"])
     base_in = {k: v for k, v in (st.get("base") or {}).items() if in_only(k, only)}
     local = _local_under(data, only)

@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 定）：A/B 单两臂钉同一份人裁快照。新命令 `guji db asof <rev> -w <工作区>`：db pull 后把 events 表（人裁 events/、裁定 rulings/、看图、文意、字格身份账）里 rev 之后才入库的行从本机副本剔掉；之后改过的留现内容、之后删的补不回，只计数；其它表之后的变更只计数提示。钉过的副本记 `as_of`，push／sync／pull --only 拒绝，再 pull 自动整拉还原。任务单加 `db_pin`（`--db-pin <rev>|job`、`--no-db-pin`）：ab 单、带 compare_to 的 rerun 交单时缺省钉——对照单钉了就跟它，没钉就跑时取它实际拉到的 rev（`job`）；其余钉交单时目标分支的 rev。执行方 rerun／ab 新增 snapshot 段：钉的话先 asof，并把拉到的 rev、钉的 rev 记进结果 env/db_snapshot。起因：史記 03 #20145/#20146 两臂间网站进了 H-web-03 批 4 条人裁（human_chars 4620→4621，另 3 格原本就有人裁），3:227:1:11 一臂走人裁一臂不走，被当成开关效应。kind=bench（guard --job）暂不钉，另和护栏线程商量。
+
 - PATCH（12-01，GM2）：`guji bench run` 要读册配置／跑步骤的 bench（needs 含 config 或 code）也先补模型表里缺的文件（以前只有声明了 models 的才补）；顺带补的取不到不拦，记 `env.models_error`。起因：v0.10.12 护栏 #20468 seal-box·史記在执行机 w2-13 跑崩——cv 校验 glyph_match 参数时要算 sim_model 权重 sha，史記／汉书组配置 12-01 起钉 glyph_sim_wyg，那台机器没这份文件。
 
 ## [0.7.66] - 2026-12-01

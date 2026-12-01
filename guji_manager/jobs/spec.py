@@ -42,6 +42,9 @@
                     output.pack 强制 false。状态 ok／regressed／no_gold 算成功（结论照实写在结果里），skipped（执行机缺资源）
                     记 blocked，跑崩记 failed
 
+    db_pin          rerun／ab：本机人裁层钉到中心库这个 rev（整数；执行方 db pull 后跑 `guji db asof`，A/B 两臂读同一份人裁快照，
+                    GM2 12-01，起因史記 03 #20145/#20146 两臂间进了网站人裁）。"job"＝跑时取 compare_to 那张单实际拉到的 rev。
+                    ab 单、带 compare_to 的 rerun 交单时缺省开（`--no-db-pin` 关），普通 rerun 缺省不钉。进指纹；不给就不出这个键
     db_rev          提交时中心库的 rev（整数）；`guji job submit` 自动填（连不上库就不填）。进指纹：册 yaml 等改了、spec 没变的单
                     不再被判成重复（11-05 史記 #831/#833）。不给就不出这个键：老任务的指纹不变
 
@@ -111,7 +114,7 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "bench", "manager_min", "manager_min_n"}
+         "glyph_diff", "db_rev", "db_pin", "roundcheck", "bench", "manager_min", "manager_min_n"}
 _NOT_HASHED = ("why", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
@@ -161,6 +164,15 @@ def normalize(raw: dict, *, resolve=None) -> dict:
         s["glyph_diff"] = gd
     else:
         s.pop("glyph_diff", None)      # 不给就不出这个键：老任务的指纹不变
+    dp = s.get("db_pin")
+    if dp is None or dp is False:
+        s.pop("db_pin", None)
+    elif dp != "job" and (isinstance(dp, bool) or not isinstance(dp, int) or dp < 0):
+        raise SpecError('db_pin 是中心库 rev（非负整数），或 "job"（跟 compare_to 那张单拉到的 rev）')
+    elif kind not in ("rerun", "ab"):
+        raise SpecError("db_pin 只用于 rerun／ab")
+    elif dp == "job" and not isinstance(s.get("compare_to"), dict):
+        raise SpecError('db_pin "job" 要配 compare_to {"job": 任务号}')
     dr = s.get("db_rev")
     if dr is not None:
         if isinstance(dr, bool) or not isinstance(dr, int) or dr < 0:

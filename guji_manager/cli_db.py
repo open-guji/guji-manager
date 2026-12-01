@@ -358,6 +358,16 @@ def cmd_db(args) -> None:
     if args.only:
         raise SystemExit("--only 只用于 pull／push／sync")
 
+    if args.action == "asof":
+        # 人裁层钉到中心库某 rev（A/B 单两臂读同一份人裁快照，GM2 12-01）：先 db pull，再 db asof <rev>
+        if ws_dir is None or len(args.args) != 1 or not str(args.args[0]).isdigit():
+            raise SystemExit("用法：guji db asof <rev> -w <工作区> [--dry-run]（先 db pull；之后 push／sync 拒绝，再 pull 自动整拉还原）")
+        from .datastore.asof import pin
+        from .datastore.connect import connect
+        with connect(branch=os.environ.get("GUJI_DATA_BRANCH") or "main") as con:
+            _print(pin(con, ws_dir, int(args.args[0]), dry_run=args.dry_run))
+        return
+
     if args.action == "push":
         _print(push_workspace(ws_dir, dry_run=args.dry_run, allow_delete=args.allow_delete,
                                    no_glyph=args.no_glyph, with_glyph=args.with_glyph))
@@ -470,8 +480,8 @@ def cmd_db(args) -> None:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("db", help="中心库：init / migrate / pull / push / status / branch / import（GUJI-606/608）；where 看各库连到哪")
-    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where"])
-    p.add_argument("args", nargs="*", help="branch 的子命令与分支名")
+    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "asof"])
+    p.add_argument("args", nargs="*", help="branch 的子命令与分支名；asof 的 rev")
     p.add_argument("-w", "--workspace", default=None, help="工作区仓根（含 workspace.yaml）；不给读 GUJI_WORKSPACE")
     p.add_argument("--branch", default=None,
                    help="读写哪个分支（缺省 GUJI_DATA_BRANCH 或 main）；exp/* 时数据目录、glyph.db、products 换到该分支自己的")
