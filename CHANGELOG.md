@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，cv #2352 `row_segment.alt_k` 一列可出多份备选）：`alt_cut.pick_columns`（审页裁图、排除名单改绑、hard-items 等离线读者）一列多份备选时只认 a1（旧产物没有 `alt_id` 读作 a1），与 cv `PageCells.with_alt`、cell_shrink 只给 a1 出字块一致；原来按 dict 覆盖会取到最后一份。现产物（没书开 alt_k）行为不变。
+
 - PATCH（12-01，GM2，CV3 答一致度口径：CNN 嵌入对整个刻本库取前 `agree.k`，与 `knn_k` 无关）：`guji recheck --glyph-diff` 的 `agree` 理由改为刻本库（不含 `font:`）任一刻例变了就点名有一致度的格（原按 `agree.cands` 字头比，别的字新刻例挤进前 k 时会漏）。
 
 - PATCH（12-01，GM2，CV0/CV4 报全唐文 char_grid 按「本页没问题」后 75 格只写成 50 份）：人审页翻页快照——`s_` 文档一次带 `page_ok` 列表和本页各项完整文档（`page_items`），保存失败重试；翻页按钮旁显示「还有 N 格未存后台，请稍等」、有未存时关页提示；`results.expand` 用快照补齐丢尾（flatten、col/cut_check 等 labels_from_docs、char pull、ledger 都先过它）；新命令 `review-pages tail-gaps` 列旧页疑似丢尾。用 `_store.js` 的页型模板升 minor（char_grid 1.4.0、col_check 1.3.0、cut_check 1.5.0 等）。（#1447）
