@@ -12,8 +12,9 @@ for p in PAIRS:
         _M.setdefault(a, set()).update(b for b in p if b != a)
 
 
-# 书级开关：纯文意字组（己已巳、日曰；殿本 11-20、全唐文 11-28 Sheldon 定）关掉，来源 context_pairs/<书>.tsv；史记全开。
-# 加新的纯文意字组去 context_pairs/<书>.tsv，不要再改这里。
+# 纯文意字组（己已巳、日曰）不在这里拦：所有书都按 context_pairs/缺省.tsv 放过（Sheldon 12-01 经 SJ 定：所有书的己已巳都是混刻、
+# 按文意判，日曰一样；之前殿本 11-20、全唐文 11-28 只开了这两书），书表 context_pairs/<书>.tsv 只能再加。
+# 加新的纯文意字组去 context_pairs/（缺省.tsv 或 <书>.tsv），不要再改这里。
 def _off(book: str) -> set:
     try:
         from context_pairs import load
@@ -30,6 +31,6 @@ def blocked(ai_char: str, cands, book: str = "default") -> bool:
 
 if __name__ == "__main__":
     assert blocked("十", ["千", "十"]) and not blocked("十", ["十", "廿"])
-    assert blocked("日", ["曰", "日"]) and not blocked("日", ["曰", "日"], "殿本") and blocked("十", ["千"], "殿本")
+    assert not blocked("日", ["曰", "日"]) and not blocked("日", ["曰", "日"], "史記") and blocked("十", ["千"], "殿本")
     assert not blocked("已", ["巳", "已"], "全唐文") and blocked("十", ["千"], "全唐文")
     print("ok")
