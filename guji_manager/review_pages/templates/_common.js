@@ -14,6 +14,14 @@ function noDbBanner(why){
   b.style.cssText="position:sticky;top:0;z-index:9999;background:#b3372c;color:#fff;padding:10px 14px;font-weight:700;font-size:15px;line-height:1.5";
   b.textContent="本页没连上后台存档（db），点了只存在本浏览器、收不回。请先别标，告诉出页方重发（发布要带 db 能力）。"+(why?"（"+why+"）":"");
   (document.body||document.documentElement).prepend(b);setSync("没开后台存档：只存在本浏览器")}
+// 出页机缺字体时页上大批字显码位（ZM 12-01）：build 给了 D.font_warn 就页顶挂红条
+(function fontWarnBanner(){
+  if(typeof D==="undefined"||!D||!D.font_warn)return;
+  const put=()=>{if(document.getElementById("fontwarn"))return;
+    const b=document.createElement("div");b.id="fontwarn";b.setAttribute("role","alert");
+    b.style.cssText="background:#b3372c;color:#fff;padding:10px 14px;font-weight:700;font-size:15px;line-height:1.5";
+    b.textContent=D.font_warn;(document.body||document.documentElement).prepend(b)};
+  if(document.body)put();else addEventListener("DOMContentLoaded",put)})();
 async function initDB(onReady){
   try{DB=await claude.use("db")}catch(e){DB=null;noDbBanner(e&&(e.code||e.message)||"");return}
   if(!DB){noDbBanner("");return}
