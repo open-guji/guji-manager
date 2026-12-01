@@ -49,6 +49,7 @@ def from_result_docs(docs: list[dict], page_type: str, tpl_version: str, book: s
     未确认的项（没有文档）不入账。"""
     from . import results
     rows = []
+    docs = results.expand(docs)        # s_ 文档 page_items 补齐丢尾
     item_docs = [d for d in docs if d.get("how") in ("click", "page_ok") and "items" not in d and "id" in d]
     if item_docs:
         secs = results.secs_by_page(docs)

@@ -9,6 +9,7 @@
 - 从 dev 6227a52d 切（v0.7.48 之后只有 #1446）。
 
 - PATCH（12-01，GM2，CV0 知会 cv 3a `MatchRec.via` 新前缀 `agree:<一致度>` 与可选键 `MatchRec.agree`，cv #2341 登记）：`guji recheck --glyph-diff`（换库点名）按 via 前缀认通道（新 `ops.glyph_diff.via_kind`），有一致度升档或一致度记录的格，`agree.cands` 里任一字刻例变了就点名重算（理由 `agree`）；不改任何 Step 指纹。
+- PATCH（12-01，GM2，CV0/CV4 报全唐文 char_grid 按「本页没问题」后 75 格只写成 50 份）：人审页翻页快照——`s_` 文档一次带 `page_ok` 列表和本页各项完整文档（`page_items`），保存失败重试；翻页按钮旁显示「还有 N 格未存后台，请稍等」、有未存时关页提示；`results.expand` 用快照补齐丢尾（flatten、col/cut_check 等 labels_from_docs、char pull、ledger 都先过它）；新命令 `review-pages tail-gaps` 列旧页疑似丢尾。用 `_store.js` 的页型模板升 minor（char_grid 1.4.0、col_check 1.3.0、cut_check 1.5.0 等）。（#1447）
 
 ## [0.7.48] - 2026-11-30
 

@@ -104,7 +104,7 @@ def cmd_pull(a) -> None:
         for cid, ch in r["ok"]:
             ok[cid] = ch
         bad |= set(r["bad"])
-    for cid, d in results.flatten([r for r in rows if "how" in r]).items():                   # 逐项文档
+    for cid, d in results.flatten(rows).items():        # 逐项文档（含 s_ 文档 page_items 补齐的）
         pages.add(d.get("page"))
         if d.get("bad"):
             bad.add(cid)
