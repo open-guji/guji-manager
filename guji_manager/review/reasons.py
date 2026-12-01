@@ -564,15 +564,23 @@ def align_for_seed(seed: dict, align: dict | None) -> dict | None:
     没有备选列就原样返回（殿本等不受影响）。"""
     if not align:
         return align
-    cols = set(seed.get("alt_cols") or align.get("alt_cols") or [])
-    draft = align.get("alt_draft") or {}
-    if not cols or not draft:
+    from ..alt_cut import DEFAULT_ALT_ID, alt_cols_map
+    # alt_cols 两种形状：[列]（都用 a1）、{列: alt_id}（cv #2402 第四步挑了 a2／a3，落盘键是串）
+    ids = alt_cols_map(seed.get("alt_cols") or align.get("alt_cols"))
+    if not ids:
         return align
+    more = align.get("alt_more") or {}
+    drafts = {aid: ((align.get("alt_draft") or {}) if aid == DEFAULT_ALT_ID else ((more.get(aid) or {}).get("draft") or {}))
+              for aid in set(ids.values())}
+    if not any(drafts.values()):
+        return align
+    cols = set(ids)
     col_of = lambda cid: int(cid.split(":")[2])
     out = dict(align)
     out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols]
     out["coord"] = [c for c in align.get("coord") or [] if col_of(c["id"]) not in cols] + \
-                   [c for c in draft.get("coord") or [] if col_of(c["id"]) in cols]
+                   [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
+                    if ids.get(col_of(c["id"])) == aid]
     return out
 
 
