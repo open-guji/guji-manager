@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 报全唐文 001 code_equiv 后本机字格身份账多 195 行）：pipeline 收尾钩子认试跑——产物目录不是工作区缺省 products（`GUJI_PRODUCTS_DIR` 指别处，如 cv `scripts/code_equiv.py` 每臂的临时目录）时不存包、不回库、不做库文核对、不入字格身份账，只印一行；`GUJI_SCRATCH_RUN=1/0` 明说试跑／正式产物。（#1443）
 - PATCH（12-01，GM2，cv rc/v0.10.10 护栏 cut 类整批 failed「测试页集不存在：testsets/<书>/pages.yaml」）：bench 自动稀疏克隆测试集仓时总检出 `testsets/`（cv #2316 起金标 `pages_ref` 指共用测试页集），旧缓存缺它也自动 add。
 
 ## [0.7.46] - 2026-11-30
