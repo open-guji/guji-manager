@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV2 报）：bench 冻结包解包缓存键带上各包体 sha256（原来只按指纹，页表加页后指纹不变、包体变了仍用旧目录，新页全当缺页；朱楓林集跳过 7 页）；旧 `.done` 没记包体 sha 的自动重解。有跳过页（`metrics.skipped_pages`>0）的结果缺省不升基线／不标基线，`--allow-skipped` 放行。
 - PATCH（12-01，GM2，CV3 演练 v0.7.57 查出）：库实例号与事件 key 比对前，册段过一遍册旧名→新名（`core.volume_alias`，册 yaml `aliases`；事件读出来已是新名）。殿本库里 `v2:vol01:193:3:4`、事件读出来 `01:193:3:4`，以前只去 `v2:` 比永远对不上：keep-human 报「没有人裁 confirm」，普通 glyph_audit 撤／改人裁刻例一律作废（且作废标记按旧名写、cv 也认不上）。`glyph_audit.event_key`／`db_id_for`：`_latest_human_shapes`、作废标记、keep_human 闸与 `ops/keep_human` 一起改；人裁进库／撤回／回库重放的消费器（`feedback/consumers.py` 四处 `v2:{key}`）改用 `db_id_for`——库里这格挂在旧册名下就认旧号，不再在旁边另进一份（朱楓林集 9 格 `v2:01`／`v2:1` 重复即此）。
 
 ## [0.7.57] - 2026-12-01
