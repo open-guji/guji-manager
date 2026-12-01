@@ -287,9 +287,10 @@ def rekey_vis(rows: list[dict], batch: str, root=None) -> int:
         v["why"] = ("rekey:" + (v.get("why") or ""))[:60]
         seq += 1
         cell = v["cell"]
+        human = v.get("level") == "human"       # 照抄来源级别：人判的换键后仍记人判（actor=user），level 缺失／unknown 照旧不补
         evs.append(make_event(batch, seq, RULING_KIND, EventTarget(step=RULING_STEP, unit="cell", key=cell,
                                                                     book=cell.split(":")[0] if cell.count(":") == 3 else None),
-                              v, actor="model"))
+                              v, **({"actor": "user", "reviewer": str(v.get("by") or "")} if human else {"actor": "model"})))
     from .ctx_ruling import append_or_exit
     append_or_exit(log, evs)
     return len(evs)
@@ -333,6 +334,37 @@ def old_ver_ok(r: dict, q: dict, cands: set[str]) -> str | None:
     return None
 
 
+def _put_keep_level(store, src: dict, *args, **kw) -> dict:
+    """换键另写一条裁定，**来源级别照抄原裁定**（cv #2461 评测口径：只读 level=ai／machine，人判与来源不明一律跳）。
+    - 原条 level=human：`put(human_by=原 by)`，仍记 actor=user；
+    - 原条 level=ai／machine：照常 `put`（cv 新版写 level=ai）；
+    - 原条没 level／unknown：不许借换键洗成 ai——内存里照常放，落盘事件去掉 put 补的 level／by（来源不明照旧）。"""
+    lv = src.get("level")
+    if lv == "human":
+        return store.put(*args, human_by=str(src.get("by") or "unknown"), **kw)
+    if lv in ("ai", "machine"):
+        return store.put(*args, **kw)
+    persist, store.persist = store.persist, False
+    try:
+        p = store.put(*args, **kw)
+    finally:
+        store.persist = persist
+    if p.get("by") == kw.get("model") and p.get("level") == "ai":   # cv ≥#2461 才补这两个键；老 cv 没写，不动
+        p.pop("level", None)
+        p.pop("by", None)
+    if lv:
+        p["level"] = lv                    # 明写了 unknown 的照抄
+    if persist:
+        from ._cv import RULING_KIND, EventTarget, make_event
+        cell = kw.get("cell")
+        seq = max((e.seq for e in store.log.read(store._batch, raw=True)), default=0) + 1
+        book = cell.split(":", 1)[0] if cell and ":" in cell else None         # 同 cv put（step 也照它写 seed_admit）
+        store.log.append([make_event(store._batch, seq, RULING_KIND,
+                                     EventTarget(step="seed_admit", unit="cell", key=cell or f"ctx:{p['ctx']['hash']}", book=book),
+                                     p, actor="model")], validate=False)
+    return p
+
+
 def rekey(rows: list[dict], store, accept_old_ver: bool = False) -> int:
     n = 0
     for x in rows:
@@ -346,9 +378,9 @@ def rekey(rows: list[dict], store, accept_old_ver: bool = False) -> int:
         if not char:
             continue
         why = ("rekey:" if r.get("prompt_ver") == q["ver"] else f"rekey-ver {r.get('prompt_ver')}→{q['ver']}:") + (r.get("why") or "")
-        store.put(q["group"], q["ver"], q["l"], q["r"], char=char, conf=r.get("conf"),
-                  why=why[:60], model=r.get("model") or "session", cell=q["cell"],
-                  pending_reason=r.get("pending_reason"))
+        _put_keep_level(store, r, q["group"], q["ver"], q["l"], q["r"], char=char, conf=r.get("conf"),
+                        why=why[:60], model=r.get("model") or "session", cell=q["cell"],
+                        pending_reason=r.get("pending_reason"))
         n += 1
     return n
 

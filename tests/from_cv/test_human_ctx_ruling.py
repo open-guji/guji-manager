@@ -106,7 +106,7 @@ def test_build_events_human_by():
     assert e.actor == "user" and e.reviewer == "Sheldon"
     assert e.payload["level"] == "human" and e.payload["by"] == "Sheldon" and e.payload["model"] == "user-quick-page"
     evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m")
-    assert evs[0].actor == "model" and "level" not in evs[0].payload
+    assert evs[0].actor == "model" and evs[0].payload["level"] == "ai" and evs[0].payload["by"] == "m"   # 12-01 起模型判明写 ai（cv #2461）
     with pytest.raises(SystemExit):
         CR.build_events(rows, win, batch="b", subclass="P", model="m", human_by="claude-session")
 

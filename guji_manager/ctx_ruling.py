@@ -70,7 +70,7 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
 
     ``human_by``（2026-12-01，CV0／GM2 定，同 cv #2412 `RulingStore.put(human_by=)`）：这批字其实是**人**判的
     （快审页点选、人看图核）时给判的人名——事件记 `actor="user"`、`reviewer=<人名>`，payload 记 `level="human"`、
-    `by=<人名>`；`model` 照旧填来路。不给＝模型判的，事件与改前逐字节同。"""
+    `by=<人名>`；`model` 照旧填来路。不给＝模型判的：payload 记 `level="ai"`、`by=<model>`（12-01 起，同 cv #2461）。"""
     if human_by:
         from .feedback.levels import is_ai_by
         if is_ai_by(human_by):
@@ -96,6 +96,8 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
         payload.update((anchors or {}).get(r["id"]) or {})      # 格锚点：cells_sha（写裁定这一刻的产物戳）＋ref（裁定键长期方案③）
         if human_by:
             payload["level"], payload["by"] = "human", str(human_by)
+        else:       # 模型判的明写 ai（同 cv #2461 `RulingStore.put`：评测口径只读 level=ai／machine，不写就被当来源不明跳过）
+            payload["level"], payload["by"] = "ai", str(model)
         seq0 += 1
         evs.append(make_event(batch, seq0, RULING_KIND, EventTarget(step=RULING_STEP, unit="cell", key=r["id"], book=r["id"].split(":")[0]),
                               payload, ts=ts,
