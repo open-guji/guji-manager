@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，用户要 cv PR 自动跑 manager 测试）：测试加 `--cv-core` 开关，跳过 `tests/cv_independent.txt` 列的与 cv 无关的测试文件（coverage 实测不执行 open_guji_cv、也不直接引用 `_cv`），供 cv 仓 PR 上的 manager-suite 作业用；名单由 `scripts/cv_core_split.py` 重算，新测试文件缺省算核心。只动测试，不影响发版产物。
+
 ## [0.7.59] - 2026-12-01
 
 - 从 dev 20ddb916 切（v0.7.58 之后只有 #1488）。
