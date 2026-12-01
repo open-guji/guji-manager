@@ -141,6 +141,7 @@ def main():
     if a.dry_run:
         return
     publish: dict[str, set[str]] = {}
+    failed: list[str] = []                           # 有书出错或发站触发失败：整个 workflow 标红
     for book_id in sorted(voted):
         if book_id not in dirs:
             summary.append(f"- {book_id}：中心库 workspaces 里没有，跳过（票 {voted[book_id]} 条）")
@@ -175,6 +176,7 @@ def main():
                 publish.setdefault(book_id, set()).add(r['册'].strip())   # 册号照台账原样（中心库现行写法：脉经/朱楓林集/北行 1，史記 01–42），不硬拼位数
         except Exception as e:                         # 一本书出错不挡别的书
             summary.append(f"## {book_id}：出错 {type(e).__name__}: {str(e)[:300]}")
+            failed.append(book_id)
 
     if not a.no_publish:
         genv = dict(env)
@@ -185,11 +187,16 @@ def main():
             rc, out = sh(["gh", "workflow", "run", "proofing-sync.yml", "-R", "open-guji/kaiyuanguji-web",
                           "--ref", "main", "-f", "target=production", "-f", "parts=publish", "-f", f"only={only_arg}"], env=genv)
             summary.append(f"- 发站 {only_arg}：{'已触发' if rc == 0 else '触发失败 ' + out[-200:]}")
+            if rc:
+                failed.append(f"发站 {only_arg}")
     text = "\n".join(summary)
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
         Path(path).write_text(text, encoding="utf-8")
     print(text)
+    if failed:
+        print(f"失败：{'、'.join(failed)}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
