@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，用户 12-01 定、GM3 更正口径，GM4 查出缺口）：**有意收紧行为**——`guji collect` 的 AI 裁定直接落文本（`collect.ai_ruling_chars`，GM4 定时 `feedback collect` 同走这里）加放行闸 `release_gate`：文意（按窗口、改版重键、按格三路）和看图（group=O）裁定落字前，AI 字须等于机器首选字（出单版包里这格的字）或整理本对位字，双高也不例外；唯一例外是纯文意字组（己已巳、日曰，读 `tools/dianjiao/context_pairs`，所有书）；整理本无字且 AI 字非机器首选（ref_gap）不放。裁定带两路记录（`ab`／`conf_ab`）的另须两路同字且都 high。挡下的格不落、留网站待审，`落文本.json` 的 notes 记原因；这格在 `feedback/notes/<册>.jsonl` 没有 ai_notes 行的另记「缺 ai_notes 行」，命令行打计数。比字先按书码位表归一（`charnorm`，宫／宮 算同字，GM3 验收时提）；命令行分开打文意路、看图路挡下数（看图路过几天看数再定是否放宽）。已落的不回撤。依据：殿本 21–99 册抽样 42 格看图 5/8 判错。
 - PATCH（12-01，GM2，CV0 要在 v0.10.15 自动护栏前上）：`guji bench baseline --promote` 改分批写（`--promote-batch`，缺省 `GUJI_PROMOTE_BATCH` 或 40 张一批），单批遇中心库 overloaded（5xx／429）只重试该批（退避 5→120 秒，最多 5 次），语句可重放不写重；新表 `bench_baseline_sets` 记每版 writing／done，全部写完才落 done 与 tag 树，护栏取基线跳过 writing 的版本（半批不当完整基线，没标记的旧版本按完整算）。
 
 ## [0.7.72] - 2026-12-01
