@@ -2,6 +2,18 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
+## [0.7.72] - 2026-12-01
+
+- 从 dev 2006ffce 切（#1547 人审页缺字体只标真生僻字；另带 #1541–#1545）。
+
+- PATCH（12-01，GM2，ZM 报）：人审页（char_grid 1.4.2、char_card 1.6.7）出页机没装 CJK 字体时不再把几乎全页的字标成 nofont、显成码位（U+5BAE 等）。原因：找不到 cv `fonts/` 时只剩自带 Jigmo3（只有扩展 G–J），常用字全不在内嵌字体里；没装 fonttools 时更是全页都标。现在 `nofont` 只收内嵌字体都没有的**真生僻字**（扩展 A、第二三平面，`build.is_rare`），常用字交给看页机器的系统字体；显码位的字占本页 ≥20% 且 ≥5 个时页顶挂红条（`font_warn`）叫出页方装字体重出。另把 `review_pages/fonts/*`（自带 Jigmo3）补进 package-data，wheel 安装也带上。
+- PATCH（12-01，GM2，用户 12-01 在 GM2 卡片上选「降为 AI（按 T1 做法）」）：`levels.LEVEL_BATCH_OVERRIDES` 加 `ZM-cmpqc-`（殿本 01／02 册 ZM 会话对校质检写的 88 条＝45 条裁定＋43 条 ~u，actor=user 没写 level 被推成 human，5 格盖掉了用户更早人裁）改判 ai；cv `events.LEVEL_BATCH_OVERRIDES`、中心库 `events.level`（guji-workspace-data `d1/migrations/2026-12-01-events-level-zm-cmpqc.sql`）同表，`tests/test_event_levels.py` 对拍改读新迁移。
+- PATCH（12-01，GM2，CV0 要，接 cv #2461）：新入口 `python -m guji_manager.datastore.ai_ctx_backfill [--apply] [--revert]`，把 12-01 前没写 level 的老文意裁定按 T1 对账口径回填 `payload.level=ai／machine`（加 `by`、`level_backfill`，actor 不动），评测口径（只读 ai／machine）才能重新读到老 AI 裁定。`claude-*`／`session*`／`ZM-wenyi-AI`＝ai，`src-text-text_layer／text_blank／text_ref`、`src-2` 私用码记录＝machine；人判来路、码表类（code_table／code_conflict）、依据分不清会话看图还是人看图的批（jian-ref-gap、seg-defect）与认不出的 model 留 unknown。写库同 human_ctx_backfill 按 only_paths 差分并核 events 只 update 恰好这些行；`--revert` 按 level_backfill 撤回、逐字节还原。
+- PATCH（12-01，GM2，CV4 来信、CV0 定口径）：文意裁定写端对齐 cv #2461 评测口径（只读 level=ai／machine，人判与 level 缺失／unknown 一律跳）。`guji ctx-ruling write` 模型判的 payload 明写 `level=ai`、`by=<model>`（同 cv `RulingStore.put`；以前不写，新写的 AI 裁定会被评测当来源不明跳掉）；`ruling-hits --rekey` 换键另写与裁定锚点回填照抄原条来源级别：人判的仍记 actor=user／level=human，来源不明的不借换键洗成 ai。manager 无自己的评测判据（强制开 `vis_ruling_skip_human` 在 cv `eval/decide_bench/eval_block.py`）。
+- PATCH（12-01，GM2，用户同意、CV0 定口径）：cv 发版护栏自动化。`scripts/cv_guard_auto.py` 配 `.github/workflows/cv-guard-auto.yml`（先只手动触发）：盯 cv rc 头→跑 manager 真全套＋`guard --job --heavy` 交整轮→收单出总表、按「同 bench＋书＋状态＋五类＋原因类」认同前已知、结论发 CV0→打 tag 后自动升基线、其余发 GM2 出卡；状态与总表存本仓 `guard-auto` 分支。`guard --collect` 另写 `<清单>-判定.json`；`baseline --promote` 加 `--auto`（只升 trust ok、金标未变、无冻结包漂移、score_rev 未变、带方向的护栏指标持平或变好、不在 `--hold-list` 的）、`--only-jobs`、`--promote-out`。判定逻辑在 `bench/autoguard.py`。
+
 ## [0.7.71] - 2026-12-01
 
 - 从 dev 88b033d5 切（#1538 bench guard 测试集仓缺 guards/ 时报错）。
@@ -203,7 +215,7 @@
 - PATCH（11-30，CV3，cv #2289 删 `glyph_match.shape_pair_rerank`）：`ops/glyph_diff` 改 `getattr(p, "shape_pair_rerank", False)`，新旧 cv 都能跑。**cv #2289 合进 dev 前执行方须升到本版**。（#1427）
 
 - 测试（11-30，GM2）：`test_cv_surface` 兜底表多出 cv 门面没有的名字时允许取不到（patch 线 cv 不带 dev 新模块的假红，#1425）；`test_glyph_diff` 共识跨门槛用例钉门槛 3，不跟 cv 缺省走（cv #2285，#1426）。
-- PATCH（11-30，GM4）：加 .github/workflows/collect-all.yml，GitHub Action 手动触发跑 scripts/collect_all.py（定时注释待开；需 secrets GUJI_DATA_TOKEN_PROD、BOOK_TEXT_PUSH_TOKEN、GH_TOKEN_WEB、GUJI_REPO_READ_TOKEN）。服务器收单已撤，改走 Action。
+- PATCH（11-30，GM4）：加 .github/workflows/collect-all.yml，GitHub Action 手动触发跑 scripts/collect_all.py（定时注释待开；需 secrets GUJI_DATA_TOKEN_PROD、GH_FULL_ACCESS_TOKEN）。服务器收单已撤，改走 Action。
 
 ## [0.7.43] - 2026-11-30
 

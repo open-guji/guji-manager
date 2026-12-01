@@ -225,3 +225,41 @@ def test_check_uses_get_equiv_when_available(tmp_path):
     assert len(RH.check(tmp_path / "p", "001", store)) == 1                       # 精确键没中 → 未命中
     store.get_equiv = lambda g, v, l, r: store.get(g, "v1", l, r)                 # 模拟登记了 v1→v2
     assert RH.check(tmp_path / "p", "001", store) == []
+
+
+def _rekey_with_level(tmp_path, level, by=None):
+    """原裁定（来源级别 level）窗口变了 → rekey 另写的那条照抄来源级别（cv #2461 评测口径）。"""
+    from guji_manager._cv import RULING_KIND, EventTarget, make_event
+    from open_guji_cv.feedback.rulings import ctx_hash
+    p = {"source": "llm-ctx", "group": "ry", "char": "曰", "other": False, "conf": "high", "why": "", "model": "session",
+         "prompt_ver": "v1", "cell": "001:1:1:3", "tok": {},
+         "ctx": {"left": "甲乙丙", "right": "丁戊", "hash": ctx_hash("甲乙丙", "丁戊")}}
+    if level:
+        p["level"] = level
+    if by:
+        p["by"] = by
+    store = RulingStore(tmp_path / "fb")
+    store.log.append([make_event("old", 1, RULING_KIND, EventTarget(step="seed_admit", unit="cell", key="001:1:1:3", book="001"), p,
+                                 **({"actor": "user", "reviewer": by} if level == "human" else {"actor": "model"}))], validate=False)
+    ask = lambda l, r: {"evidence": {"group": {"id": "ry", "solvers": [{"why": PENDING, "ask": {"ver": "v1", "l": l, "r": r}}]}}}
+    _page(tmp_path / "p", [{"id": "001:1:1:3", "char": "日", **ask("甲乙□", "丁戊")}])
+    rows = RH.check(tmp_path / "p", "001", RulingStore(tmp_path / "fb"))
+    store2 = RulingStore(tmp_path / "fb")
+    store2._batch = "llm-rekey"
+    assert RH.rekey(rows, store2) == 1
+    evs = [e for e in store2.log.read("llm-rekey", raw=True)]
+    assert len(evs) == 1
+    return evs[0]
+
+
+def test_rekey_keeps_unknown_level(tmp_path):
+    e = _rekey_with_level(tmp_path, None)
+    assert e.actor == "model" and "level" not in e.payload and "by" not in e.payload      # 来源不明不借换键洗成 ai
+    assert RH.check(tmp_path / "p", "001", RulingStore(tmp_path / "fb")) == []            # 生产照样命中
+
+
+def test_rekey_keeps_human_and_ai_level(tmp_path):
+    e = _rekey_with_level(tmp_path / "h", "human", by="sheldon")
+    assert e.actor == "user" and e.payload["level"] == "human" and e.payload["by"] == "sheldon"
+    e = _rekey_with_level(tmp_path / "a", "ai", by="session")
+    assert e.actor == "model" and e.payload["level"] == "ai"

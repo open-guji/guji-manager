@@ -101,7 +101,8 @@ def backfill(products: Path, book: str, store, batch: str, *, write: bool = Fals
         for c, pl, row in evs:
             seq += 1
             built.append((make_event(batch, seq, RULING_KIND, EventTarget(step=RULING_STEP, unit="cell", key=c, book=book),
-                                     pl, actor="model"), row))
+                                     pl, **({"actor": "user", "reviewer": str(pl.get("by") or "")} if pl.get("level") == "human"
+                                            else {"actor": "model"})), row))   # 照抄来源级别（cv #2461）：人判的仍记人
         ok, bad = screen([e for e, _ in built])
         why = {id(e): m for e, m in bad}
         for e, row in built:
@@ -113,7 +114,8 @@ def backfill(products: Path, book: str, store, batch: str, *, write: bool = Fals
             out = []
             for e in ok:
                 seq += 1
-                out.append(make_event(batch, seq, RULING_KIND, e.target, e.payload, actor="model"))
+                out.append(make_event(batch, seq, RULING_KIND, e.target, e.payload,
+                                      **({"actor": e.actor, "reviewer": e.reviewer} if e.actor == "user" else {"actor": "model"})))
             append_rulings(log, out)
     return rows
 

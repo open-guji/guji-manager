@@ -90,3 +90,14 @@ def test_build_events_with_anchor():
     assert evs[0].payload["cells_sha"] == "S+P" and evs[0].payload["ref"] == "曰"
     evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m")
     assert "cells_sha" not in evs[0].payload
+
+
+def test_build_events_model_writes_level_ai():
+    """模型判的明写 level=ai、by=model（同 cv #2461 put；评测口径只读 level=ai／machine）。"""
+    from guji_manager import ctx_ruling as CR
+    rows = [{"id": "vol21:1:2:3", "char": "曰", "conf": "high", "why": ""}]
+    win = {"vol21:1:2:3": ("甲", "乙", "曰")}
+    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m")
+    assert evs[0].actor == "model" and evs[0].payload["level"] == "ai" and evs[0].payload["by"] == "m"
+    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m", human_by="sheldon")
+    assert evs[0].actor == "user" and evs[0].payload["level"] == "human" and evs[0].payload["by"] == "sheldon"

@@ -38,7 +38,9 @@ EVENT_LEVELS = ("human", "ai")
 #: **冻结，只收历史**，新批次一律靠写入点声明 `payload.level`，不往这里加。位置：在「`payload.source` 属模型判断来源」之后、
 #: 读 `payload.level` 之前（lac／pua 显式写了 level=human，不先于它改不了）。与 cv `events.LEVEL_BATCH_OVERRIDES`、
 #: 中心库 `events.level` 虚拟列（guji-workspace-data `d1/migrations/2026-11-30-events-level-batch-override.sql`）三处同表。
-LEVEL_BATCH_OVERRIDES = ("SJ-settle-1127-", "SJ-circle-1127-", "SJ-lac-1129-", "SJ-pua-1129-")
+#: **12-01 例外加一族（用户 12-01 在 GM2 卡片上选「降为 AI（按 T1 做法）」）**：`ZM-cmpqc-*` 88 条（殿本 01／02 册 ZM 会话对校质检写的，
+#: actor=user、没写 level，被推成 human，5 格盖掉了用户更早人裁）。中心库迁移 `d1/migrations/2026-12-01-events-level-zm-cmpqc.sql`。
+LEVEL_BATCH_OVERRIDES = ("SJ-settle-1127-", "SJ-circle-1127-", "SJ-lac-1129-", "SJ-pua-1129-", "ZM-cmpqc-")
 
 
 def is_ai_by(by) -> bool:
