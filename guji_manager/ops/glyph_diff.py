@@ -19,9 +19,13 @@
    一变就算（产物里 `via` 记着例数）；
 4. `near_shape`：开了近形决胜、记录里那一对字的刻例（含是否人裁）变了；
 5. `shape_rerank`：开了形区分四对、候选里有那 8 个字且刻例变了；
-6. `borrow`：借来的条目集合变了（整格点名）；`timeout` 格一律点名。
+6. `borrow`：借来的条目集合变了（整格点名）；`timeout` 格一律点名；
+7. `agree`：记录里有一致度升档（`via="agree:<一致度>"`）或一致度记录 `MatchRec.agree`（cv 3a Q1 第三期，
+   `glyph_match.agree`，影子期也写），`agree.cands` 里任一字（含本格字）的刻例变了就点名——一致度按近邻、
+   例数算，邻居签名只比前 `knn_k` 个，不一定盖得住它看的范围，所以按字头刻例再兜一道。前缀登记见 cv
+   `doc/参考/跨板块接口.md` 第十一节。
 
-五条都没变的格，5a 拿到的输入（同一张图、同一组邻居、同样的升档条件）与上次相同，旧记录可以照搬。
+这几条都没变的格，5a 拿到的输入（同一张图、同一组邻居、同样的升档条件）与上次相同，旧记录可以照搬。
 护栏 1 的「对家在不在库里」缺省不看库（`guard_needs_partner_in_db`），所以不用比；`GUJI_GUARD_IN_DB=1`
 时把字集变化也算进 `knn` 那条之外的点名（`partner`）。
 
@@ -128,6 +132,12 @@ def page_neighbours(view: LibView, norms: list[np.ndarray], cell_ids: list[str],
     return out
 
 
+def via_kind(via) -> str:
+    """`MatchRec.via` 的通道名（冒号前的前缀）：`consensus:15`→`consensus`、`agree:0.991`→`agree`；
+    没有 via（匹配器直接判）→ 空串。按通道分组统计、展示一律用它，别按整串精确比。"""
+    return str(via or "").split(":", 1)[0]
+
+
 def _rec_chars(r) -> set[str]:
     from .._cv import _rec_chars as rc
     return rc(r)
@@ -145,7 +155,7 @@ def cell_reasons(r, nb_old: list[tuple], nb_new: list[tuple], old: LibView, new:
     chars = _rec_chars(r)
     k = p.consensus_min_confirmed
     # 升过档的格产物里记着当时的人裁例数（`via="consensus:<n>"`），例数一变记录就不逐字节相同
-    upgraded = (r.via or "").startswith("consensus:") and old.confirmed.get(r.char, 0) != new.confirmed.get(r.char, 0)
+    upgraded = via_kind(r.via) == "consensus" and old.confirmed.get(r.char, 0) != new.confirmed.get(r.char, 0)
     if upgraded or (k > 0 and any((old.confirmed.get(c, 0) >= k) != (new.confirmed.get(c, 0) >= k) for c in chars)):
         why.append("consensus")
     ns = r.near_shape or {}
@@ -156,6 +166,11 @@ def cell_reasons(r, nb_old: list[tuple], nb_new: list[tuple], old: LibView, new:
         from .._cv import _SHAPE_PAIR_OF
         if any(c in _SHAPE_PAIR_OF and old.row_sig.get(c) != new.row_sig.get(c) for c in chars):
             why.append("shape_rerank")
+    agree = getattr(r, "agree", None) or {}
+    if agree or via_kind(r.via) == "agree":
+        ac = set((agree.get("cands") or {}) if isinstance(agree, dict) else ()) | ({r.char} if r.char else set())
+        if any(old.row_sig.get(c) != new.row_sig.get(c) for c in ac):
+            why.append("agree")
     if old.borrowed != new.borrowed:
         why.append("borrow")
     if os.environ.get("GUJI_GUARD_IN_DB") == "1":
