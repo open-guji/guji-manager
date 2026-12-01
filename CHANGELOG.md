@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，用户反映异体组页、歲系页字太小）：人审页显示字形库存图（256 画布、只缩不放）时按墨迹外框裁出放大撑满，角上标「原 NN%」原始墨迹高比例；码位、字对、快审、形近、库审等页型缺省开，切线／整列／字块质量／切分归因不开；`build --ink-fit/--no-ink-fit`。存图不动。相关页型模板升 patch。（#PR）
+
 - PATCH（12-01，GM4，朱楓林集反馈 `guji land --apply` 发站后「不退」）：`guji land` 发站前打印排队说明，`verify_live` 每次轮询没读到时打印剩余等待，只加 stderr 输出，不改行为。
 
 - 测试（12-01，GM2，跑 cv #2359 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_agree`（经 `agree_sha` 进参数指纹）；新 `PENDING_CV` 让 cv 未合前的条目不报「已不 import」。

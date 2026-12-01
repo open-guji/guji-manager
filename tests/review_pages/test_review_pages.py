@@ -304,7 +304,7 @@ def test_char_card_cands(tmp_path):
     items = [dict(id="005:142:7:3", pre="邯", ctx="西歸【□】鄘風", cands=[["邯", "字体"], ["邸", "Paddle"], ["⿰甘阝", "IDS"]])]
     st = build("char_card", items, "995ejelvk0", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert st["tpl_version"] == "1.6.5" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
+    assert st["tpl_version"] == "1.6.6" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
 
 
 def test_char_card_ref_img(tmp_path):
@@ -327,7 +327,7 @@ def test_char_card_font_subset(tmp_path):
     items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
     st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, fonts=[])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert "GujiSub" not in html and st["tpl_version"] == "1.6.5"
+    assert "GujiSub" not in html and st["tpl_version"] == "1.6.6"
     css, left = font_subset_css({"c": "卿"}, [])
     assert css == "" and left == ["卿"]
 
@@ -630,7 +630,7 @@ def test_pair_page_with_ctx_and_cli(tmp_path, capsys):
     main(["pair-items", "--cells", str(cells), "--out", str(tmp_path / "i.jsonl"), "-n", "30"])
     main(["build", "pair_whitelist", "--items", str(tmp_path / "i.jsonl"), "--book", "b1", "--out", str(tmp_path / "p.html")])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert '"left": "左"' in html and "1.3.0" in html and "data:image/png;base64," in html
+    assert '"left": "左"' in html and "1.3.1" in html and "data:image/png;base64," in html
 
 
 def test_codepoint_glyph_images_embedded(tmp_path):
@@ -639,7 +639,7 @@ def test_codepoint_glyph_images_embedded(tmp_path):
                 rows={"": {"adm": 1}, "突": {"img": str(img)}})]
     B.build("codepoint", its, "b1", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert html.count("data:image/png;base64,") >= 2 and "2.3.0" in html and str(img) not in html
+    assert html.count("data:image/png;base64,") >= 2 and "2.3.1" in html and str(img) not in html
 
 
 def test_char_card_hard_solo_and_unknown(tmp_path):
