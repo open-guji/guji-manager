@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 要）：库文一致（`ops/lib_text_check`）、回库（`ops/lib_backfill`）、人裁计数（`eval/rate_history`）认册旧名，与 #1485 同一张 alias_map／rename_key：`lib_rows` 现名旧名都查、格键统一成现名、真实实例号记 `iid`，撤／改事件用 `db_id_for` 拿库里真实号；`lib_state` 在库／撤过集合两种写法都放，免得旧名下已有的格按现名再进一份；`rate_history` 人裁数各名合计。新 `glyph_audit.book_names`／`renamed_iid`。
+
 ## [0.7.59] - 2026-12-01
 
 - 从 dev 20ddb916 切（v0.7.58 之后只有 #1488）。
