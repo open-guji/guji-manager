@@ -2,6 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
+- PATCH（12-01，GM2，CV0 定、CV3 字段方案）：bench 结果记所用字形库。要字形库（或现跑管线且册钉了库）的 bench，备资源时在 `res["glyph_lib"]` 给 `{pin: N|None, db: 库文件绝对路径}`（按 plan 第一册；多册钉不同另给 `by_vol`），cv 读它写结果 `env.glyph_lib`；manager 另记 `env.glyph_lib_files`＝{库文件名: sha256 前 16 位}。以后护栏基线注记从结果 env 抄库号。
+- PATCH（12-01，GM2，CV0 定，配 cv #2424）：`guji bench guard --collect` 总表把结果 `env.frozen_config_drift` 非空（冻结包上游参数指纹与现行书层不符）的单单列「书层换钉·需重冻」，原因类填这一项；不算 rc 变化、regressed 也不拦，重冻后重跑再判。
+
 ## [0.7.64] - 2026-12-01
 
 - 从 dev 93b4c018 切（#1511 人判的文意裁定当人裁；另带 #1424 GM4 collect-all Action 工作流，CHANGELOG 行误落在旧节）。

@@ -163,12 +163,14 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             res["data"] = str(R.central(ws, dh, glyph=True, info=env.setdefault("central_pull_glyph", {})))
             env["glyph_pin"] = R.glyph_pins(ws, dh, list(plan), pv)
             env["glyph_pin_auto"] = True
+            res["glyph_lib"], env["glyph_lib_files"] = R.glyph_lib(ws, env["glyph_pin"], plan)
             _tick("glyph_pins", _t0)
         if "glyph_lib" in need:
             if not plan:
                 raise R.Missing("glyph_lib", f"{spec.id} 没给册清单（plan 或 --vol），不知道建哪版字形库")
             _t0 = time.time()
             env["glyph_pin"] = R.glyph_pins(ws, dh, list(plan), pv)
+            res["glyph_lib"], env["glyph_lib_files"] = R.glyph_lib(ws, env["glyph_pin"], plan)
             _tick("glyph_pins", _t0)
         if "raw" in need:
             n = 0
@@ -568,6 +570,9 @@ class _Baselines:
         return BL.compare(d, base, None if old_gt else self._ds())
 
 
+DRIFT_CLS = "书层换钉·需重冻"
+
+
 def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = None) -> dict:
     """一张护栏单的判定：{why（护栏口径不过的原因）, bad（拦发版）, cls（五类）, reason, cmp}。
     金标变化不拦（交 GM2 重标），其余照旧 `_guard_bad`。"""
@@ -581,7 +586,20 @@ def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = 
     bad = bool(why)
     if cls == BL.NOGOLD and d.get("status") in ("ok", "regressed"):
         bad = False                                       # 金标变化·待重标：不算 ok 也不算 regressed，不拦（CV0 11-30）
-    return {"why": why, "bad": bad, "cls": cls, "reason": reason, "cmp": cmp}
+    drift = frozen_drift(d)
+    if drift and d.get("status") in ("ok", "regressed"):
+        # 冻结包上游参数指纹与现行书层不符（cv #2424 env.frozen_config_drift）：量的是旧钉的上游，归「书层换钉·需重冻」，
+        # 不算 rc 变化、不拦（CV0 12-01）；分数照记，重冻后重跑再判
+        bad = False
+    return {"why": why, "bad": bad, "cls": cls, "reason": reason, "cmp": cmp, "drift": drift}
+
+
+def frozen_drift(d: dict | None) -> str:
+    """结果 env.frozen_config_drift＝{册: [步]}（cv #2424）→「册:步、步；册:步」，没有回空串。"""
+    dr = ((d or {}).get("env") or {}).get("frozen_config_drift") or {}
+    if not isinstance(dr, dict):
+        return str(dr) if dr else ""
+    return "；".join(f"{v}:{'、'.join(map(str, s)) if isinstance(s, (list, tuple)) else s}" for v, s in sorted(dr.items()) if s)
 
 
 def _base_note(cmp: dict | None) -> str:
@@ -616,12 +634,19 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
         L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|"]
         for r in sel:
             L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} | "
-                     f"{str(r['reason']).replace('|', '／')[:200]} | {'金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else ''} |")
+                     f"{str(r['reason']).replace('|', '／')[:200]} | {DRIFT_CLS if r.get('drift') else ('金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else '')} |")
         L.append("")
     moved = [r for r in rows if r["cls"] == BL.OK and r["cmp"] and r["cmp"].get("value_changed")]
     if moved:
         L += [f"## 数值变了但 ok（{len(moved)}）", "", "| 单 | bench · 书 | 主指标 | 基线 |", "|---|---|---|---|"]
         L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} |" for r in moved]
+        L.append("")
+    drifted = [r for r in rows if r.get("drift")]
+    if drifted:
+        L += [f"## {DRIFT_CLS}（{len(drifted)}）", "", ("> 结果 env.frozen_config_drift 非空（cv #2424）：冻结包上游的参数指纹与现行书层不符，"
+                                                    "量的是旧钉的上游，不算 rc 变化、不拦；按书重冻冻结包后重跑再判。"), "",
+              "| 单 | bench · 书 | 判定 | 主指标 | 冻结包不符（册:步） |", "|---|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['pv']} | {r['drift']} |" for r in drifted]
         L.append("")
     skipped = [r for r in rows if r.get("skip")]
     if skipped:
@@ -788,6 +813,8 @@ def collect_guard(a, poll: int = 60) -> int:
             sk = skip_note(d)
             if sk:
                 pvs += f"  {sk}"
+            if j.get("drift"):
+                pvs += f"  【{DRIFT_CLS}：{j['drift']}】"
             mark = "✗" if j["bad"] else ("△" if j["why"] or j["cls"] != "ok" else STATUS_MARK.get(d.get("status"), "?"))
             print(f"{mark} {head}：{d.get('status')}【{j['cls']}】  {pvs}" + (f"——{'；'.join(j['why'])}" if j["why"] else "")
                   + _base_note(j["cmp"]))
