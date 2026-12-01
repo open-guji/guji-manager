@@ -4,6 +4,22 @@
 
 ## [未发版]
 
+## [0.7.51] - 2026-12-01
+
+- 从 dev 0e0cf47 切（v0.7.50 之后：#1451、#1453–#1458）。
+
+- PATCH（12-01，cv #2375 配套）：vis_ruling 窗口键新口径——写端产物有 `evidence.vis_ctx_stable` 时取它并在 ctx 记 `src`，读命中新旧窗口并查；产物没有该键时行为不变。（#1458）
+
+- PATCH（12-01，GM2，CV0 规范三·附第 5 条「rc 期间冻结金标」）：`guji bench guard --job` 缺省把交单这一刻测试集仓（open-guji-dataset）HEAD 钉进每张单（`bench.dataset`）并记进清单，rc 期间合进 dataset 的金标只进下一版；`--dataset-ref` 指定别的版本；读不到 HEAD 拒交并提示用 `--dataset-ref`。
+
+- PATCH（12-01，GM4，朱楓林集反馈 `guji land --apply` 发站后「不退」）：`guji land` 发站前打印排队说明，`verify_live` 每次轮询没读到时打印剩余等待，只加 stderr 输出，不改行为。
+
+- 测试（12-01，GM2，跑 cv #2359 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_agree`（经 `agree_sha` 进参数指纹）；新 `PENDING_CV` 让 cv 未合前的条目不报「已不 import」。
+
+- PATCH（12-01，GM2，cv #2352 `row_segment.alt_k` 一列可出多份备选）：`alt_cut.pick_columns`（审页裁图、排除名单改绑、hard-items 等离线读者）一列多份备选时只认 a1（旧产物没有 `alt_id` 读作 a1），与 cv `PageCells.with_alt`、cell_shrink 只给 a1 出字块一致；原来按 dict 覆盖会取到最后一份。现产物（没书开 alt_k）行为不变。
+
+- PATCH（12-01，GM2，CV3 答一致度口径：CNN 嵌入对整个刻本库取前 `agree.k`，与 `knn_k` 无关）：`guji recheck --glyph-diff` 的 `agree` 理由改为刻本库（不含 `font:`）任一刻例变了就点名有一致度的格（原按 `agree.cands` 字头比，别的字新刻例挤进前 k 时会漏）。
+
 ## [0.7.50] - 2026-11-30
 
 - 从 dev 8f0d3af 切（v0.7.49 之后只有 #1447）。

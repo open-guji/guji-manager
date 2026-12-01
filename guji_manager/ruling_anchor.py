@@ -81,7 +81,8 @@ def backfill(products: Path, book: str, store, batch: str, *, write: bool = Fals
             r = by_cell[c]
             w = win.get(c)
             if c not in proof and r.get("group") == "O" and w is not None \
-                    and (r.get("ctx") or {}).get("hash") == ruling_ctx_hash(w[1], w[2]) \
+                    and ((r.get("ctx") or {}).get("hash") == ruling_ctx_hash(w[1], w[2])
+                         or (getattr(w, "old", None) and (r.get("ctx") or {}).get("hash") == ruling_ctx_hash(*w.old))) \
                     and (r.get("ref") or "") == (amap.get(c) or ""):
                 proof[c] = "终审窗口哈希与对位字一致"
         for c in todo:

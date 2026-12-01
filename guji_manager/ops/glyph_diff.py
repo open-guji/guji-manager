@@ -21,8 +21,10 @@
 5. `shape_rerank`：开了形区分四对、候选里有那 8 个字且刻例变了；
 6. `borrow`：借来的条目集合变了（整格点名）；`timeout` 格一律点名；
 7. `agree`：记录里有一致度升档（`via="agree:<一致度>"`）或一致度记录 `MatchRec.agree`（cv 3a Q1 第三期，
-   `glyph_match.agree`，影子期也写），`agree.cands` 里任一字（含本格字）的刻例变了就点名——一致度按近邻、
-   例数算，邻居签名只比前 `knn_k` 个，不一定盖得住它看的范围，所以按字头刻例再兜一道。前缀登记见 cv
+   `glyph_match.agree`，影子期也写），刻本库（不含 `font:`）任一刻例变了就点名——一致度是 CNN 嵌入对**整个**
+   刻本库取前 `agree.k` 个近邻（与 `knn_k` 无关），`n`、`a`、`nn` 也按整库算（CV3 12-01，cv `glyph_agree.py`
+   头注），任何别的字的新刻例都可能挤进前 k，按字头比兜不住；HOG 邻居签名也代替不了 CNN 近邻。
+   形近字组登记表变了由 cv 硬参数 `agree_sha` 让整步过期，这里不管。前缀登记见 cv
    `doc/参考/跨板块接口.md` 第十一节。
 
 这几条都没变的格，5a 拿到的输入（同一张图、同一组邻居、同样的升档条件）与上次相同，旧记录可以照搬。
@@ -62,6 +64,14 @@ class LibView:
     row_sig: dict[str, tuple] = field(default_factory=dict)   # 字 → 这个字全部刻例的 (id, 摘要, 是否人裁) 排序元组
     live: dict[str, set[str]] = field(default_factory=dict)
     _dig: dict[int, bytes] = field(default_factory=dict)
+    _keben: tuple | None = None
+
+    def keben_sig(self) -> tuple:
+        """刻本库（不含 `font:` 字体条目）全部刻例的签名，给 `agree` 那条整库比。"""
+        if self._keben is None:
+            self._keben = tuple(sorted((c, x) for c, rows in self.row_sig.items() for x in rows
+                                       if not str(x[0]).startswith("font:")))
+        return self._keben
 
     def digest_of(self, m, j: int) -> bytes:
         key = (id(m), j)
@@ -166,11 +176,8 @@ def cell_reasons(r, nb_old: list[tuple], nb_new: list[tuple], old: LibView, new:
         from .._cv import _SHAPE_PAIR_OF
         if any(c in _SHAPE_PAIR_OF and old.row_sig.get(c) != new.row_sig.get(c) for c in chars):
             why.append("shape_rerank")
-    agree = getattr(r, "agree", None) or {}
-    if agree or via_kind(r.via) == "agree":
-        ac = set((agree.get("cands") or {}) if isinstance(agree, dict) else ()) | ({r.char} if r.char else set())
-        if any(old.row_sig.get(c) != new.row_sig.get(c) for c in ac):
-            why.append("agree")
+    if (getattr(r, "agree", None) or via_kind(r.via) == "agree") and old.keben_sig() != new.keben_sig():
+        why.append("agree")
     if old.borrowed != new.borrowed:
         why.append("borrow")
     if os.environ.get("GUJI_GUARD_IN_DB") == "1":

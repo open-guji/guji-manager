@@ -626,6 +626,14 @@ def submit_guard(a, plan) -> None:
     a.bench = []
     stamp = time.strftime("%Y%m%d-%H%M%S")
     a.why = a.why or f"bench guard {stamp}"
+    if not getattr(a, "dataset_ref", None):
+        # rc 期间冻结金标（CV0 12-01，规范三·附第 5 条）：每张单钉交单这一刻的测试集仓提交，
+        # rc 期间合进 dataset 的金标只进下一版；要别的版本用 --dataset-ref
+        try:
+            a.dataset_ref = R.dataset_head()
+        except R.Missing as e:
+            sys.exit(f"✗ guard --job 要把测试集仓版本钉进单：{e}；网络不通时用 --dataset-ref <提交> 指定")
+        print(f"金标钉测试集仓 {a.dataset_ref[:12]}（交单时 HEAD；--dataset-ref 可改）")
     saved, rows = a.books, []
     for spec, book, gold in plan:
         a.bench, a.books = [spec.id], [book]
@@ -637,7 +645,7 @@ def submit_guard(a, plan) -> None:
         print(f"共 {len(rows)} 张（只看，没交）")
         return
     ids = _submit_raw(a, [x["raw"] for x in rows])
-    man = {"stamp": stamp, "why": a.why, "cv": rows[0]["raw"]["cv"],
+    man = {"stamp": stamp, "why": a.why, "cv": rows[0]["raw"]["cv"], "dataset": a.dataset_ref,
            "jobs": [{"id": i, "bench": x["bench"], "book": x["book"], "gold": x["gold"]} for i, x in zip(ids, rows)]}
     d = _guard_manifest_dir(a)
     d.mkdir(parents=True, exist_ok=True)

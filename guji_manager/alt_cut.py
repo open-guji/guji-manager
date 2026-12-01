@@ -19,7 +19,12 @@ def pick_columns(ci: dict, alt_cols=(), want=()) -> list[dict]:
     其余列取主切法，但主切法里找不到 `want` 里本列的格号、备选那份有时也取备选（不知道 alt_cols 时兜底，
     如 char_decide 选了备选切法的 `2:19:11:12a`）。格号 slot/sub 两份同号，所以不能两份混在一个表里查。"""
     main = ci.get("columns") or []
-    alt = {c.get("col"): c for c in ci.get("alt_columns") or []}
+    alt: dict = {}
+    for c in ci.get("alt_columns") or []:
+        # 一列多份备选（cv row_segment `alt_k`，12-01）：只认每列第一份（a1；旧产物没有 alt_id 读作 a1），
+        # 与 cv `PageCells.with_alt`、cell_shrink 只给 a1 出字块一致；a2 起等下游按 alt_id 分键后再认
+        if (c.get("alt_id") or "a1") == "a1":
+            alt.setdefault(c.get("col"), c)
     if not alt:
         return main
     alt_cols = set(alt_cols or ())

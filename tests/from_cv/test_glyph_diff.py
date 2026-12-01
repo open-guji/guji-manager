@@ -106,28 +106,34 @@ def _with_agree(r: MatchRec, agree: dict) -> MatchRec:
     return r
 
 
+def _sig(v: LibView) -> LibView:
+    """同 load_view：字 → 刻例签名。"""
+    rows: dict = {}
+    for j, (iid, ch) in enumerate(zip(v.full._ids, v.full._chars)):
+        rows.setdefault(ch, []).append((iid, v.digest_of(v.full, j), True))
+    v.row_sig = {c: tuple(sorted(x)) for c, x in rows.items()}
+    return v
+
+
 def test_agree_prefix_and_record():
-    """`via="agree:<一致度>"` 与 `MatchRec.agree`：一致度看的字头刻例变了就点名；没变不点；只认前缀不认整串。"""
+    """`via="agree:<一致度>"` 与 `MatchRec.agree`：一致度按整个刻本库取 CNN 近邻，刻本库任一刻例变了就点名
+    （别的字新刻例也可能挤进前 k）；只动 `font:` 条目不点；没有一致度的格不受影响；只认前缀不认整串。"""
     from guji_manager.ops.glyph_diff import via_kind
     assert via_kind("agree:0.991") == "agree" and via_kind("consensus:15") == "consensus"
     assert via_kind(None) == "" and via_kind("borrowed:v2:x") == "borrowed"
     p = _params()
-    old = _view(BASE)
-    new = _view(BASE[:2] + [(BASE[2][0], "丙", _blob(200))] + BASE[3:])     # 只有「丙」的刻例变了
-    for v in (old, new):                                                    # 同 load_view：字 → 刻例签名
-        rows: dict = {}
-        for j, (iid, ch) in enumerate(zip(v.full._ids, v.full._chars)):
-            rows.setdefault(ch, []).append((iid, v.digest_of(v.full, j), True))
-        v.row_sig = {c: tuple(sorted(x)) for c, x in rows.items()}
+    font = [("font:kai:丙", "丙", _blob(300))]
+    old = _sig(_view(BASE + font))
+    new = _sig(_view(BASE[:2] + [(BASE[2][0], "丙", _blob(200))] + BASE[3:] + font))   # 只有「丙」的刻例变了
+    font_only = _sig(_view(BASE + [("font:kai:丙", "丙", _blob(301))]))
     nb = [((),)]
     r = MatchRec(id="vol02:1:1:6", slot=6, verdict="same", char="甲", via="agree:0.991",
                  candidates=[("甲", 0.995)])
-    assert cell_reasons(r, nb, nb, old, new, p) == []                       # 甲没变
-    r_bing = MatchRec(id="vol02:1:1:7", slot=7, verdict="same", char="丙", via="agree:0.990",
-                      candidates=[("丙", 0.995)])
-    assert cell_reasons(r_bing, nb, nb, old, new, p) == ["agree"]
+    assert cell_reasons(r, nb, nb, old, new, p) == ["agree"]                # 甲没变，丙变了也可能挤进前 k
+    assert cell_reasons(r, nb, nb, old, font_only, p) == []                # 字体条目不进一致度
+    assert cell_reasons(r, nb, nb, old, _sig(_view(BASE + font)), p) == []
     shadow = _with_agree(MatchRec(id="vol02:1:1:8", slot=8, verdict="unsure", candidates=[("甲", 0.99)]),
-                         {"k": 10, "model": "hog", "cands": {"甲": {"a": 0.9}, "丙": {"a": 0.1}}})
+                         {"k": 10, "model": "cnn", "cands": {"甲": {"a": 0.9}}})
     assert cell_reasons(shadow, nb, nb, old, new, p) == ["agree"]          # 影子期：没升档也按记录点名
     plain = MatchRec(id="vol02:1:1:9", slot=9, verdict="unsure", candidates=[("丙", 0.95)])
     assert cell_reasons(plain, nb, nb, old, new, p) == []

@@ -146,6 +146,18 @@ def vis_time_char(c, amap: dict) -> str:
     return (_g(c, "char") if adm else None) or amap.get(_g(c, "id")) or "□"
 
 
+class Win(tuple):
+    """(left, right, ref)；``src`` 非空＝窗口取自上游稳定字（``evidence.vis_ctx_stable``，cv #2375，写裁定时 ctx 记 src）；
+    ``old`` 是同格旧口径窗口 (left, right)（产物里有 ``evidence.vis_ctx`` 时），读命中时新旧并查用。"""
+    src = None
+    old = None
+
+    def __new__(cls, left, right, ref, src=None, old=None):
+        o = super().__new__(cls, (left, right, ref))
+        o.src, o.old = src, old
+        return o
+
+
 def vis_windows(seq: list, amap: dict, width: int, want=None) -> dict:
     """读序格列（已去 excluded）→ {id: (left, right, ref)}，按 5c 时的状态。
     格自己的产物带 `evidence.vis_ctx`（cv 在 5c 当场记下的窗口）时直接用它。"""
@@ -155,7 +167,14 @@ def vis_windows(seq: list, amap: dict, width: int, want=None) -> dict:
         cid = _g(c, "id")
         if want is not None and cid not in want:
             continue
-        vc = (_g(c, "evidence") or {}).get("vis_ctx")
+        evd = _g(c, "evidence") or {}
+        vs = evd.get("vis_ctx_stable")
+        vc = evd.get("vis_ctx")
+        if isinstance(vs, dict) and "left" in vs and "right" in vs:
+            old = (vc["left"], vc["right"]) if isinstance(vc, dict) and "left" in vc and "right" in vc else None
+            ref = vc.get("ref") if isinstance(vc, dict) and vc.get("ref") is not None else (amap.get(cid) or "")
+            out[cid] = Win(vs["left"], vs["right"], ref, src=vs.get("src") or "ref_or_3a", old=old)
+            continue
         if isinstance(vc, dict) and "left" in vc and "right" in vc:
             out[cid] = (vc["left"], vc["right"], vc.get("ref") if vc.get("ref") is not None else (amap.get(cid) or ""))
             continue
