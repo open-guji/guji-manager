@@ -2,7 +2,7 @@
 
 快审页点选（`payload.model="user-quick-page"`）、形近字线人看图核（`"人看图核(形近字线)"`）两类裁定写入时 `actor`
 写死了 model。新写的由 `guji ctx-ruling write --human-by`、cv `RulingStore.put(human_by=)` 记对；旧记录用本入口回填：
-`kind=ctx_ruling`、`payload.model` 在 ``glyph_audit.HUMAN_CTX_MODELS`` 里、还没 `payload.level` 的行改成
+`kind=ctx_ruling`、`payload.model` 在 ``glyph_audit.HUMAN_CTX_MODELS`` 里或批名在 ``HUMAN_CTX_BATCHES`` 里、还没 `payload.level` 的行改成
 `actor="user"`、`reviewer=<人>`、`payload.level="human"`、`payload.by=<人>`、`payload.level_backfill="<依据>"`；
 别的字段（id、ts、字、窗口、u）一字不动，文件行序不变。
 
@@ -26,13 +26,25 @@ def _models():
     return HUMAN_CTX_MODELS
 
 
+def _batches():
+    from ..feedback.glyph_audit import HUMAN_CTX_BATCHES
+    return HUMAN_CTX_BATCHES
+
+
+def _is_target(d: dict) -> bool:
+    p = d.get("payload") or {}
+    return (d.get("kind") == "ctx_ruling" and not p.get("level")
+            and (str(p.get("model") or "") in _models()
+                 or str(d.get("batch") or "").split("~", 1)[0] in _batches()))
+
+
 def fix_line(line: str, by: str, basis: str = BASIS) -> str | None:
     """一行事件 json → 改后的行（不用改返回 None）。键序保持，只改 actor／reviewer、payload 里加三项。"""
     if not line.strip():
         return None
     d = json.loads(line)
     p = d.get("payload") or {}
-    if d.get("kind") != "ctx_ruling" or str(p.get("model") or "") not in _models() or p.get("level"):
+    if not _is_target(d):
         return None
     d["actor"], d["reviewer"] = "user", by
     p["level"], p["by"], p["level_backfill"] = "human", by, basis
@@ -55,7 +67,8 @@ def plan_files(files: dict[str, bytes], by: str, basis: str = BASIS) -> dict:
                 continue
             d = json.loads(new)
             rows.append({"path": path, "id": d["id"], "cell": (d.get("target") or {}).get("key"),
-                         "char": d["payload"].get("char"), "model": d["payload"].get("model")})
+                         "char": d["payload"].get("char"), "model": d["payload"].get("model"),
+                         "batch": str(d.get("batch") or "").split("~", 1)[0]})
             lines[i] = new
             hit = True
         if hit:
@@ -80,10 +93,11 @@ def check_import(ir: dict, n_rows: int, n_files: int) -> None:
 
 
 def _ws_with_hits(cur) -> dict[str, list[str]]:
-    ms = sorted(_models())
-    cur.execute("SELECT ws, src_path FROM events WHERE kind = 'ctx_ruling' AND json_extract(raw, '$.payload.model') IN ("
-                + ", ".join(["%s"] * len(ms)) + ") AND json_extract(raw, '$.payload.level') IS NULL "
-                "GROUP BY ws, src_path ORDER BY ws, src_path", ms)
+    ms, bs = sorted(_models()), sorted(_batches())
+    cur.execute("SELECT ws, src_path FROM events WHERE kind = 'ctx_ruling' AND json_extract(raw, '$.payload.level') IS NULL AND ("
+                "json_extract(raw, '$.payload.model') IN (" + ", ".join(["%s"] * len(ms)) + ") OR "
+                "(CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) IN ("
+                + ", ".join(["%s"] * len(bs)) + ")) GROUP BY ws, src_path ORDER BY ws, src_path", ms + bs)
     out: dict[str, list[str]] = {}
     for ws, p in cur.fetchall():
         out.setdefault(ws, []).append(p)
@@ -125,7 +139,8 @@ def main(argv=None) -> None:
             files = {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
         p = plan_files(files, args.by, args.basis)
         w = {"rev": rev, "rows": len(p["rows"]), "files": sorted(p["changed"]),
-             "by_model": dict(Counter(r["model"] for r in p["rows"])), "list": p["rows"]}
+             "by_model": dict(Counter(r["model"] for r in p["rows"])),
+             "by_batch": dict(Counter(r["batch"] for r in p["rows"])), "list": p["rows"]}
         rep["workspaces"][ws] = w
         if not p["changed"]:
             continue

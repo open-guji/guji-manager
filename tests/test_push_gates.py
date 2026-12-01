@@ -210,3 +210,14 @@ def test_human_ctx_backfill_lines():
     p = plan_files(files, "sheldon")
     assert len(p["rows"]) == 1 and p["changed"]["feedback/rulings/b.jsonl"].endswith(b"\n")
     assert p["changed"]["feedback/rulings/b.jsonl"].split(b"\n")[1] == ev("m").encode()
+
+
+def test_human_ctx_backfill_by_batch():
+    from guji_manager.datastore.human_ctx_backfill import fix_line
+
+    ev = lambda b: json.dumps({"id": "e1", "actor": "model", "batch": b, "kind": "ctx_ruling",  # noqa: E731
+                               "payload": {"char": "望", "model": "claude-session"}}, ensure_ascii=False)
+    for b in ("wang-sheldon-20261127", "wang-sheldon-20261127~u"):
+        new = json.loads(fix_line(ev(b), "sheldon"))
+        assert new["actor"] == "user" and new["payload"]["level"] == "human"
+    assert fix_line(ev("llm-session-qtw-20261121-l3t"), "sheldon") is None

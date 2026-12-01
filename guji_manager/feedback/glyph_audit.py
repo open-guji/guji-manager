@@ -39,10 +39,12 @@ from .consumers import ConsumeResult
 #: 写入时 `actor` 写死 model。新写的由 `guji ctx-ruling write --human-by`、cv `RulingStore.put(human_by=)` 记成
 #: `actor="user"`、`payload.level="human"`；旧记录 GM2 回填。回填前后都把这两个来路当人裁（撤例、改标作废判定、keep-human）。
 HUMAN_CTX_MODELS = frozenset({"人看图核(形近字线)", "user-quick-page"})
+#: 同上，按批名（`~` 前的部分）认的人判裁定：model 写的是会话名，依据里写明是人看图定的（T1 对账查出，CV0 12-01 同意按人判回填）。
+HUMAN_CTX_BATCHES = frozenset({"wang-sheldon-20261127"})   # 全唐文 54 条「Sheldon 11-27 看图定：朢都是望」
 
 
 def is_human_ctx_ruling(e) -> bool:
-    """这条文意裁定（`kind=ctx_ruling`）是不是人判的：`actor=user`、`payload.level=human`，或旧来路 `HUMAN_CTX_MODELS`。
+    """这条文意裁定（`kind=ctx_ruling`）是不是人判的：`actor=user`、`payload.level=human`，或旧来路 `HUMAN_CTX_MODELS`／`HUMAN_CTX_BATCHES`。
 
     只给「会不会作废人裁」的保护判定用（本模块、`ops/keep_human`、推库红线闸经 `stale_verdicts.tsv` 生效）；
     `levels.event_level` 对 ctx_ruling 照旧给 None（文意裁定走裁定库，不当钉），见 CHANGELOG 0.7.64。"""
@@ -50,7 +52,8 @@ def is_human_ctx_ruling(e) -> bool:
         return False
     p = getattr(e, "payload", None) or {}
     return (getattr(e, "actor", None) == "user" or p.get("level") == "human"
-            or str(p.get("model") or "") in HUMAN_CTX_MODELS)
+            or str(p.get("model") or "") in HUMAN_CTX_MODELS
+            or str(getattr(e, "batch", "") or "").split("~", 1)[0] in HUMAN_CTX_BATCHES)
 
 
 def _human_ctx_best(keys, amap: dict[str, str] | None = None) -> dict[str, tuple]:
