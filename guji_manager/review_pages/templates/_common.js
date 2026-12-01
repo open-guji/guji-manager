@@ -54,3 +54,35 @@ function glyphPair(items,o){
   for(const it of items){const c=glyphBox(it.src,Object.assign({},o,{label:it.label,alt:it.alt,onload:()=>{if(shared&&--left===0)fit()}}));cells.push(c);row.appendChild(c)}
   row.cells=cells;return row;
 }
+// 字形库存图按墨迹放大显示（2026-12-01）：库图是 256×256 白底画布、墨迹居中、只缩不放，史記一个字只占画布 1/3–1/2，
+// 页上看着又小又大小不一。D.ink_fit 开时，256×256 的图在显示时按墨迹外框裁出、等比放大撑满（仍出 256×256，版式不变），
+// 角上小字「原 NN%」＝原墨迹高占画布的比例，好比字号。只改显示，存图与结果不动。别的尺寸（页面切图）不动；img 带 data-noink 的跳过。
+function inkFit(img){
+  if(!img||img.dataset.ink!==undefined||img.dataset.noink!==undefined)return;
+  const W=img.naturalWidth,H=img.naturalHeight;
+  if(W!==256||H!==256){img.dataset.ink="";return}
+  let px;try{const c=document.createElement("canvas");c.width=W;c.height=H;const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,W,H);g.drawImage(img,0,0);px=g.getImageData(0,0,W,H).data}catch(e){img.dataset.ink="";return}
+  const rows=new Uint16Array(H),cols=new Uint16Array(W);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4;if(px[i]*.299+px[i+1]*.587+px[i+2]*.114<160){rows[y]++;cols[x]++}}
+  const span=a=>{let lo=-1,hi=-1;for(let i=0;i<a.length;i++)if(a[i]>=2){if(lo<0)lo=i;hi=i}return [lo,hi]};   // 少于 2 点的行列当噪点
+  const [y0,y1]=span(rows),[x0,x1]=span(cols);
+  if(y0<0||x0<0){img.dataset.ink="";return}
+  const bw=x1-x0+1,bh=y1-y0+1,m=Math.max(bw,bh),pct=Math.round(bh/H*100);
+  img.dataset.ink=String(pct);
+  if(m<H*0.85){
+    const c=document.createElement("canvas");c.width=W;c.height=H;const g=c.getContext("2d");
+    g.fillStyle="#fff";g.fillRect(0,0,W,H);g.imageSmoothingEnabled=true;g.imageSmoothingQuality="high";
+    const s=(W*0.92)/m;g.drawImage(img,x0,y0,bw,bh,(W-bw*s)/2,(H-bh*s)/2,bw*s,bh*s);
+    img.src=c.toDataURL("image/png");
+  }
+  const p=img.parentNode;if(!p||p.querySelector(":scope>.inkr"))return;
+  if(getComputedStyle(p).position==="static")p.style.position="relative";
+  const t=document.createElement("span");t.className="inkr";t.textContent="原 "+pct+"%";
+  t.title="库存图里墨迹高占 256 画布的 "+pct+"%（显示已放大撑满，比字号看这个数）";
+  t.style.cssText="position:absolute;right:2px;bottom:1px;font:10px/1 system-ui,sans-serif;color:#6d716a;background:rgba(255,255,255,.8);padding:1px 2px;border-radius:2px;pointer-events:none";
+  p.appendChild(t);
+}
+if(D.ink_fit){
+  document.addEventListener("load",e=>{if(e.target&&e.target.tagName==="IMG")inkFit(e.target)},true);
+  addEventListener("DOMContentLoaded",()=>{for(const im of document.images)if(im.complete&&im.naturalWidth)inkFit(im)});
+}
