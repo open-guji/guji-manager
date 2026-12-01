@@ -306,8 +306,11 @@ def promote(state: State, ver: str, r: dict, tag_sha: str, a) -> None:
     out = man.with_name(man.stem + "-升基线.json")
     cmd = ["guji", "bench", "baseline", "--promote", f"v{ver}", "--from", str(man), "--auto", "--cv-repo", str(cv),
            "--promote-out", str(out)]
-    if (state.root / "no_promote.json").exists():
-        cmd += ["--hold-list", str(state.root / "no_promote.json")]
+    hold = promote_hold_list(state)
+    if hold:
+        hp = state.rdir(ver) / "不升清单.json"
+        hp.write_text(json.dumps(hold, ensure_ascii=False, indent=1), encoding="utf-8")
+        cmd += ["--hold-list", str(hp)]
     if a.dry_run:
         cmd.append("--dry-run")
     res = run(cmd, timeout=3600)
@@ -331,6 +334,38 @@ def promote(state: State, ver: str, r: dict, tag_sha: str, a) -> None:
         msg += "；没有要用户点卡的。"
     msg += f"\n明细：{web(state, out)}"
     notify("GM2", msg, a.dry_run)
+    # 没升的单列进总表、随结论发 CV0（CV0 12-01）
+    if r.get("table"):
+        append_unpromoted(state.root / r["table"], p)
+    if p["held"] or p.get("skipped"):
+        notify("CV0", f"【GM2 自动护栏→CV0】cv v{ver} 升基线：自动升 {len(p['promoted'])} 张；没升 "
+                      f"{len(p['held'])} 张留卡、{len(p.get('skipped') or [])} 张不升（单号与原因见总表「没升基线的单」）："
+                      f"{web(state, state.root / r['table']) if r.get('table') else web(state, out)}", a.dry_run)
+
+
+HOLD_RCLS = ("金标变化", "bench 缺陷", "bench缺陷")
+
+
+def promote_hold_list(state: State) -> list[dict]:
+    """自动升基线一律不升的（CV0 12-01）：no_promote.json 全部，加 known.json 里 status=regressed 的、
+    原因类（rcls／match_rcls）为金标变化或 bench 缺陷的。"""
+    out = [dict(e, why=e.get("why") or "已知不升清单") for e in state.list_json("no_promote.json")]
+    for e in state.list_json("known.json"):
+        rc = f"{e.get('rcls') or ''} {e.get('match_rcls') or ''}"
+        why = ("已知 regressed" if e.get("status") == "regressed"
+               else next((f"已知·{k}" for k in HOLD_RCLS if k in rc), None))
+        if why:
+            out.append({"bench": e.get("bench"), "book": e.get("book"), "why": why + (f"：{e['why']}" if e.get("why") else "")})
+    return [e for e in out if e.get("bench") and e.get("book")]
+
+
+def append_unpromoted(table: Path, p: dict) -> None:
+    held, skipped = p.get("held") or [], p.get("skipped") or []
+    L = ["", f"## 没升基线的单（留卡 {len(held)}、不升 {len(skipped)}；自动升 {len(p.get('promoted') or [])}）", ""]
+    L += [f"- 留卡 #{h['id']} {h['bench']}·{h['book']}：{h['why']}" for h in held]
+    L += [f"- 不升 {w}" for w in skipped]
+    with table.open("a", encoding="utf-8") as f:
+        f.write("\n".join(L) + "\n")
 
 
 # ------------------------------------------------------------------ 主流程

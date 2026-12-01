@@ -132,3 +132,23 @@ def test_tick_guard_only_on_minor(tmp_path, monkeypatch):
     assert CGA.tick(a) == 0
     assert subs == ["0.11.0"] and suites == ["0.11.2"]
     assert "0.11.1" not in CGA.State(tmp_path).d["rounds"]
+
+
+def test_promote_hold_list_and_unpromoted_table(tmp_path):
+    """CV0 12-01：no_promote 全部、known 里 regressed／金标变化／bench 缺陷的不自动升；没升的列进总表。"""
+    st = CGA.State(tmp_path)
+    (tmp_path / "no_promote.json").write_text(json.dumps([{"bench": "seal-box", "book": "z", "why": "人核框"}]), encoding="utf-8")
+    (tmp_path / "known.json").write_text(json.dumps([
+        {"bench": "a", "book": "x", "status": "regressed", "cls": "regressed"},
+        {"bench": "b", "book": "y", "status": "no_gold", "cls": "no_gold／金标变化", "rcls": "金标变化"},
+        {"bench": "c", "book": "y", "status": "failed", "cls": "failed·不可信", "rcls": "bench 缺陷"},
+        {"bench": "d", "book": "y", "status": "failed", "cls": "failed·跑崩", "rcls": "书层换钉·需重冻"}]), encoding="utf-8")
+    h = CGA.promote_hold_list(st)
+    assert [(e["bench"], e["book"]) for e in h] == [("seal-box", "z"), ("a", "x"), ("b", "y"), ("c", "y")]
+    assert "人核框" in h[0]["why"] and "bench 缺陷" in h[3]["why"]
+    t = tmp_path / "t.md"
+    t.write_text("# t\n", encoding="utf-8")
+    CGA.append_unpromoted(t, {"promoted": [1], "held": [{"id": 7, "bench": "a", "book": "x", "why": "已知 regressed"}],
+                              "skipped": ["#8 b · y：no_gold，不升"]})
+    s = t.read_text(encoding="utf-8")
+    assert "没升基线的单" in s and "#7 a·x" in s and "#8 b · y" in s
