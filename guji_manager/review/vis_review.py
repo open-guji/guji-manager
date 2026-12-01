@@ -70,7 +70,8 @@ def answers_to_events(rows: list[dict], *, batch: str, subclass: str, model: str
         left, right = a.get("left") or "", a.get("right") or ""
         payload = {"source": SOURCE, "group": GROUP, "char": None if other else ch, "other": other, "conf": conf,
                    "why": (a.get("why") or "")[:60], "model": model, "prompt_ver": PROMPT_VER, "cell": a["id"], "tok": {},
-                   "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right)},
+                   "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right),
+                           **({"src": a["ctx_src"]} if a.get("ctx_src") else {})},
                    "subclass": subclass, "ref": a.get("ref_align") or "", "coord_ref": a.get("ref") or "",
                    "machine": a.get("lib_top") or "", "admit_ok": conf == "high" and not other and ch == a.get("ref"),
                    "pending_reason": a.get("reason") or "unknown", "detail": a.get("detail") or ""}
@@ -174,8 +175,11 @@ def main(argv=None) -> int:
         sort_fn, _, _, width = pack.default_cv()
         win = pack.key_windows(a.pkg, [t["id"] for t in todo], sort_fn, width)
         for t in todo:
-            left, right, ref_align = win.get(t["id"], ("", "", ""))
+            w = win.get(t["id"], ("", "", ""))
+            left, right, ref_align = w
             t.update({"left": left, "right": right, "ref_align": ref_align, "reason": a.reason, "window_ok": t["id"] in win})
+            if getattr(w, "src", None):
+                t["ctx_src"] = w.src
         a.out.mkdir(parents=True, exist_ok=True)
         sheets = _sheets(todo, a.ws, a.text, a.out / "sheets") if a.ws and a.text else []
         (a.out / "todo.jsonl").write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in todo), encoding="utf-8")

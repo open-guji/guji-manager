@@ -101,6 +101,17 @@ VIS_VERS = ("vis-o1", "src-1", "ctx-m1")      # seed_admit 终审／看图裁定
 VIS_SUBS = frozenset({"Z", "N"})               # seed_admit _VIS_RULING_SPECS 里 ctx-m1 缺省收的子类
 
 
+class _VW(tuple):
+    """(记录, 左窗, 右窗)；``old`` 是旧口径窗口 (left, right)，``src``＝新口径来源（vis_ctx_stable）。"""
+    old = None
+    src = None
+
+    def __new__(cls, rec, left, right, old=None, src=None):
+        o = super().__new__(cls, (rec, left, right))
+        o.old, o.src = old, src
+        return o
+
+
 def _vis_window(doc: dict, amap: dict[str, str]) -> dict[str, tuple]:
     """一页 seed_admit 产物 → {格: (记录, 左窗, 右窗)}，取法同 seed_admit 5c `_vis_ruling_pass`（读序、跳 excluded、
     邻格 5c 时已放行用放行字否则用整理本对位字）。产物是整遍跑完的状态：5c 之后才放行／降审的邻格按当时状态退回
@@ -111,7 +122,7 @@ def _vis_window(doc: dict, amap: dict[str, str]) -> dict[str, tuple]:
     seq = [r for c in sorted(page.columns, key=lambda c: c.col) for r in sort_by_reading(c.chars)
            if not (r.doubts and "excluded" in r.doubts)]
     w = vis_windows(seq, amap, CTX_WIDTH)
-    return {r.id: (r, *w[r.id][:2]) for r in seq}
+    return {r.id: _VW(r, *w[r.id][:2], old=getattr(w[r.id], "old", None), src=getattr(w[r.id], "src", None)) for r in seq}
 
 
 def _diff(ctx: dict | None, left: str, right: str) -> str:
@@ -124,7 +135,7 @@ def _diff(ctx: dict | None, left: str, right: str) -> str:
 
 def vis_reason(v: dict, rec, left: str, right: str, ref_now: str, subs: frozenset,
                override: tuple | None = None, store=None, anchored: bool = True, ts: str | None = None,
-               cp_targets: frozenset = frozenset()) -> tuple[str, bool]:
+               cp_targets: frozenset = frozenset(), old_win: tuple | None = None) -> tuple[str, bool]:
     """终审看图裁定没放行的原因（按 seed_admit 判的次序）→ (原因, 能不能按产物窗口补键)。
     `store` 给了就核裁定库按这个窗口键实际取到的是不是这一条；`anchored`＝这页 align_ref 锚定了（没锚定管线不认整理本字）。"""
     from ._cv import ruling_ctx_hash
@@ -149,7 +160,8 @@ def vis_reason(v: dict, rec, left: str, right: str, ref_now: str, subs: frozense
         return f"整理本对位字变了（裁定时 {v.get('ref') or '空'}，现 {ref_now or '空'}）", False
     if not (v.get("ctx") or {}).get("hash"):
         return "裁定没写 ctx.hash：裁定库按窗口键永远取不到它，要按产物窗口补键", not half_cell(rec)
-    if v["ctx"]["hash"] != ruling_ctx_hash(left, right):
+    if v["ctx"]["hash"] != ruling_ctx_hash(left, right) and not (
+            old_win and v["ctx"]["hash"] == ruling_ctx_hash(old_win[0], old_win[1])):     # 新旧口径并查（cv #2375）
         return "窗口变了（邻格放行字或对位字变了）" + (f"；另{half}" if half else ""), not half
     if half:
         return half, False
@@ -247,7 +259,7 @@ def check_vis(products: Path, book: str, store, subs: frozenset = VIS_SUBS, over
             w = win.get(c["id"])
             rec, l, r = w if w is not None else (None, "", "")
             why, ok = vis_reason(v, rec, l, r, amap.get(c["id"], ""), subs, override, store=store, anchored=anchored,
-                                 ts=ts.get(c["id"]),
+                                 ts=ts.get(c["id"]), old_win=getattr(w, "old", None),
                                  cp_targets=cp_targets if not ((rec.evidence or {}).get("vis_ctx") if rec is not None else None) else frozenset())
             rows.append({"cell": c["id"], "组": f"O/{v.get('prompt_ver')}/{v.get('subclass') or ''}", "裁定字": v["char"],
                          "把握": "high", "原因": why,

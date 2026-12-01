@@ -890,6 +890,7 @@ def _guard_job_env(fake, monkeypatch):
     for n in ("submit", "get", "results"):
         monkeypatch.setattr(S, n, getattr(fj, n))
     monkeypatch.setenv("GUJI_ACTOR", "GM2")
+    monkeypatch.setattr(R, "dataset_head", lambda *a, **k: "d" * 40)
     return fj, ds, tmp
 
 
@@ -954,3 +955,36 @@ def test_guard_collect_compares_baseline_and_writes_table(fake, monkeypatch, cap
     assert BL.NOGOLD in out and "cv=0.10.8" in out and "差=50.0%" in out
     t = man.with_name(man.stem + "-总表初稿.md").read_text(encoding="utf-8")
     assert "## no_gold／金标变化（1）" in t and "## 数值变了但 ok（1）" in t
+
+
+def test_guard_job_pins_dataset_head(fake, monkeypatch):
+    """guard --job 缺省把交单时测试集仓 HEAD 钉进每张单，--dataset-ref 优先（CV0 12-01，规范三·附第 5 条）。"""
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+    cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev"])))
+    assert {j["spec"]["bench"]["dataset"] for j in fj.jobs.values()} == {"d" * 40}
+    man = json.loads(next((tmp / "out" / "guard-jobs").glob("*.json")).read_text(encoding="utf-8"))
+    assert man["dataset"] == "d" * 40
+    fj.jobs.clear()
+    cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[],
+                                 extra=["--job", "--cv", "dev", "--dataset-ref", "e" * 40, "--again"])))
+    assert {j["spec"]["bench"]["dataset"] for j in fj.jobs.values()} == {"e" * 40}
+
+
+def test_guard_job_no_dataset_head_exits(fake, monkeypatch):
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+
+    def boom(*a, **k):
+        raise R.Missing("dataset", "网络不通")
+    monkeypatch.setattr(R, "dataset_head", boom)
+    with pytest.raises(SystemExit, match="--dataset-ref"):
+        cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev"])))
+    assert not fj.jobs
+
+
+def test_dataset_head_parses_ls_remote(monkeypatch):
+    import subprocess as sp
+    monkeypatch.setattr(R.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "a" * 40 + "\tHEAD\n", ""))
+    assert R.dataset_head() == "a" * 40
+    monkeypatch.setattr(R.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "", ""))
+    with pytest.raises(R.Missing):
+        R.dataset_head()
