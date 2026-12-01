@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.71] - 2026-12-01
+
+- 从 dev 88b033d5 切（#1538 bench guard 测试集仓缺 guards/ 时报错）。
+
+- PATCH（12-01，GM2，CV0 要在 v0.10.15 护栏前发）：`guji bench guard` 排清单时测试集仓没有 `guards/`（如 `--no-checkout` 克隆）就报错停下，不再静默当成「没登记护栏」、漏排只在 dataset `guards/*.yaml` 登记的 bench（v0.10.14 护栏漏排 read-3a-nearform·全唐文，事后补交）。
+
 ## [0.7.70] - 2026-12-01
 
 - 从 dev 46546371 切（#1535 rename_volume 认负数补格号）。
