@@ -411,10 +411,10 @@ def test_versions_use_cv_own_describe(monkeypatch):
 
 
 def test_dataset_auto_sparse_clone(tmp_path, monkeypatch):
-    """没有测试集仓又给了缓存：自动稀疏克隆，只检出要的分片与 guards/；钉了提交就检出那一版。"""
+    """没有测试集仓又给了缓存：自动稀疏克隆，只检出要的分片与 guards/、testsets/；钉了提交就检出那一版。"""
     import subprocess as sp
     src = tmp_path / "src"
-    for rel in ("a/bk/x.json", "b/y.json", "guards/g.yaml"):
+    for rel in ("a/bk/x.json", "b/y.json", "guards/g.yaml", "testsets/bk/pages.yaml"):
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
         (src / rel).write_text("1")
     g = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", str(src)]
@@ -430,6 +430,7 @@ def test_dataset_auto_sparse_clone(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_DATASET_DIR", str(tmp_path / "nope"))
     d = R.dataset_root(None, cache=tmp_path / "cache", rels=["a/bk"])
     assert (d / "a" / "bk" / "x.json").read_text() == "2" and (d / "guards" / "g.yaml").exists()
+    assert (d / "testsets" / "bk" / "pages.yaml").exists()      # 共用测试页集总要检出（cv #2316）
     assert not (d / "b").exists()
     d = R.dataset_root(None, cache=tmp_path / "cache", rels=["b"], ref=c1)
     assert (d / "a" / "bk" / "x.json").read_text() == "1" and (d / "b" / "y.json").exists()
