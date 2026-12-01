@@ -49,6 +49,9 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
         "只在 stages 开时跑库匹配之后的分段判定（cv#1589，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "开着时 glyph_stages、near_route、shape_stage、groups.methods、ids_online、registry 的代码哈希＋形近字组表＋终判组模板库"
         "经 stages_sha 进参数指纹，改这些模块照样判过期",
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_agree"):
+        "只在 agree 开时算近邻一致度、按条件升档（cv#2359，CV3 Q1 第三期，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，"
+        "已登 code_equiv）；开着时 glyph_agree 的代码哈希（＋skip_groups 时形近字组登记表哈希）经 agree_sha 进参数指纹，改它照样判过期",
     ("open_guji_cv.steps.seed_admit_shapes", "open_guji_cv.groups.stroke_veto"):   # cv #1911 起判官各遍搬进 seed_admit_shapes
         "只在 stroke_veto 开时跑笔画反向护栏（cv#1487，缺省空串＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "册开 stroke_veto 之前要把本模块并入该册指纹（随启用的 PR 补）",
@@ -182,7 +185,15 @@ def test_existing_gaps_only_shrink():
     assert not stale, f"EXISTING_GAPS 里这些已经不缺了，删掉：{stale}"
 
 
+#: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
+PENDING_CV: dict[tuple[str, str], str] = {
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_agree"): "cv #2359",
+}
+
+
 def test_not_in_fp_entries_are_live():
     for (m, i), why in NOT_IN_FP.items():
         assert why.strip()
+        if (m, i) in PENDING_CV and i not in _imports(m):
+            continue
         assert i in _imports(m), f"{m} 已不 import {i}，删掉这条 NOT_IN_FP"
