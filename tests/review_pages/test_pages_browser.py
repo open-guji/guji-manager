@@ -286,3 +286,19 @@ def test_char_grid_ink_fit_enlarges_library_glyph(browser, tmp_path):
     page2.wait_for_timeout(500)
     assert _ink_bbox(page2, ".tile img")[2] == 81 and "原 " not in page2.inner_text(".tile")
     assert not errs and not errs2
+
+
+@pytest.mark.parametrize("mode", ["none", "throw"])
+def test_no_db_shows_banner(browser, tmp_path, mode):
+    """发布没带 db 能力：页顶红条叫人先别标（史記印框页 12-01 点完读回为空）；有 db 时没有红条"""
+    html = _gold(tmp_path)
+    page = browser.new_page()
+    page.add_init_script("window.claude={use:async()=>{throw new Error('capability db not declared')}};" if mode == "throw" else "")
+    page.goto(f"file://{html}")
+    page.wait_for_timeout(300)
+    txt = page.locator("#nodb").inner_text()
+    assert "没连上后台存档" in txt and "先别标" in txt
+    page.close()
+    page, errs = _open(browser, html)
+    assert page.locator("#nodb").count() == 0 and not errs
+    page.close()

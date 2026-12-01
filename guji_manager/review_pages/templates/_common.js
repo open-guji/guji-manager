@@ -7,7 +7,17 @@ addEventListener("pointerdown",tick);addEventListener("keydown",tick);
 function takeSecs(){tick();const s=Math.round(T.secs*10)/10;T.secs=0;return s}
 let DB=null;
 function setSync(t){const e=$("sync");if(e)e.textContent=t}
-async function initDB(onReady){try{DB=await claude.use("db");if(DB&&onReady)await onReady()}catch(e){}}
+// 页没开 db（发布时没带 capabilities {"db":{}}）时点了只存本机、收不回（史記印框页 12-01 读回为空）：页顶挂红条叫人先别标
+function noDbBanner(why){
+  if(document.getElementById("nodb"))return;
+  const b=document.createElement("div");b.id="nodb";b.setAttribute("role","alert");
+  b.style.cssText="position:sticky;top:0;z-index:9999;background:#b3372c;color:#fff;padding:10px 14px;font-weight:700;font-size:15px;line-height:1.5";
+  b.textContent="本页没连上后台存档（db），点了只存在本浏览器、收不回。请先别标，告诉出页方重发（发布要带 db 能力）。"+(why?"（"+why+"）":"");
+  (document.body||document.documentElement).prepend(b);setSync("没开后台存档：只存在本浏览器")}
+async function initDB(onReady){
+  try{DB=await claude.use("db")}catch(e){DB=null;noDbBanner(e&&(e.code||e.message)||"");return}
+  if(!DB){noDbBanner("");return}
+  try{if(onReady)await onReady()}catch(e){}}
 // 后台 db 的文档 id 只认 ASCII：字母、数字、下划线原样，其余（中文书名、- 等）按 UTF-8 字节写成 -xx，一一对应不撞号
 function safeId(s){return Array.from(new TextEncoder().encode(String(s)),b=>/[A-Za-z0-9_]/.test(String.fromCharCode(b))?String.fromCharCode(b):"-"+b.toString(16).padStart(2,"0")).join("")}
 // 整份文档写一次；失败按 2、5、10、20 秒重试，重试期间算「未存后台」（showPend 显示在翻页按钮旁）。
