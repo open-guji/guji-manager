@@ -4,79 +4,98 @@
   "book": "988g89tszv",
   "status": "no_gold",
   "cls": "no_gold／金标变化",
-  "rcls": "",
-  "why": "规范五：金标登记与分片不符（CV2 修登记或移出）"
+  "why": "规范五：金标登记与分片不符（CV2 修登记或移出）",
+  "match_rcls": "",
+  "rcls": "已知项",
+  "owner": "CV2",
+  "until": "CV2 修金标登记或移出清单后"
  },
  {
   "bench": "cut-lattice",
   "book": "98y6h42f41",
   "status": "no_gold",
   "cls": "no_gold／金标变化",
-  "rcls": "",
-  "why": "规范五：金标登记与分片不符（CV2 修登记或移出）"
+  "why": "规范五：金标登记与分片不符（CV2 修登记或移出）",
+  "match_rcls": "",
+  "rcls": "已知项",
+  "owner": "CV2",
+  "until": "CV2 修金标登记或移出清单后"
  },
  {
   "bench": "cut-lattice-cover",
   "book": "988g89tszv",
   "status": "no_gold",
   "cls": "no_gold／金标变化",
-  "rcls": "",
-  "why": "同 cut-lattice（v0.10.14 总表已知项）"
+  "why": "同 cut-lattice（v0.10.14 总表已知项）",
+  "match_rcls": "",
+  "rcls": "已知项",
+  "owner": "CV2",
+  "until": "CV2 修金标登记或移出清单后"
  },
  {
   "bench": "cut-lattice-cover",
   "book": "98y6h42f41",
   "status": "no_gold",
   "cls": "no_gold／金标变化",
-  "rcls": "",
-  "why": "同 cut-lattice（v0.10.14 总表已知项）"
+  "why": "同 cut-lattice（v0.10.14 总表已知项）",
+  "match_rcls": "",
+  "rcls": "已知项",
+  "owner": "CV2",
+  "until": "CV2 修金标登记或移出清单后"
  },
  {
   "bench": "page-survey",
   "book": "995ejelvk0",
   "status": "regressed",
   "cls": "regressed",
-  "rcls": "",
-  "why": "false_alarm=1（v0.10.11 起同前）"
+  "why": "false_alarm=1（v0.10.11 起同前）",
+  "match_rcls": "",
+  "rcls": "已知项·缺省变化",
+  "owner": "CV1",
+  "until": "page-survey 误报修好或按缺省变化重标基线后"
  },
  {
   "bench": "decide",
   "book": "99k3i35yww",
   "status": "no_gold",
   "cls": "no_gold／金标变化",
-  "rcls": "",
-  "why": "金标没点名脉经的册（CV4 登记缺口）"
+  "why": "金标没点名脉经的册（CV4 登记缺口）",
+  "match_rcls": "",
+  "rcls": "已知项",
+  "owner": "CV4",
+  "until": "CV4 金标点名脉经册后"
  },
  {
   "bench": "decide-gate",
   "book": "99k3i35yww",
   "status": "no_gold",
   "cls": "no_gold／金标变化",
-  "rcls": "",
-  "why": "金标没点名脉经的册（CV4 登记缺口）"
+  "why": "金标没点名脉经的册（CV4 登记缺口）",
+  "match_rcls": "",
+  "rcls": "已知项",
+  "owner": "CV4",
+  "until": "CV4 金标点名脉经册后"
  },
  {
   "bench": "decide-groups",
   "book": "99k3i35yww",
   "status": "no_gold",
   "cls": "no_gold／金标变化",
-  "rcls": "",
-  "why": "金标没点名脉经的册（CV4 登记缺口）"
+  "why": "金标没点名脉经的册（CV4 登记缺口）",
+  "match_rcls": "",
+  "rcls": "已知项",
+  "owner": "CV4",
+  "until": "CV4 金标点名脉经册后"
  },
  {
   "bench": "read-3a-e2e",
   "book": "96mid1ogzk",
   "status": "regressed",
   "cls": "regressed",
-  "rcls": "",
-  "why": "规范五：novel 误放超门，殿本未升钉（ZM 定）"
- },
- {
-  "bench": "decide-guards",
-  "book": "988g3f0wsu",
-  "status": "regressed",
-  "cls": "regressed",
-  "rcls": "",
-  "why": "规范五：史記 34 u17914、u9008 cases_bad（CV4 修后移出）"
+  "why": "规范五：novel 误放超门，殿本未升钉（ZM 定）",
+  "match_rcls": "",
+  "rcls": "已知项·缺省变化",
+  "owner": "ZM",
+  "until": "殿本升钉 ≥v0.10.13 后重量"
  }
 ]

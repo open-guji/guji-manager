@@ -2,11 +2,15 @@
  {
   "bench": "read-3a-e2e",
   "book": "96mid1ogzk",
-  "why": "规范五：殿本 e2e 不 promote，等殿本升钉（ZM）"
+  "why": "规范五：殿本 e2e 不 promote，等殿本升钉（ZM）",
+  "owner": "ZM",
+  "until": "殿本升钉 ≥v0.10.13 后重量"
  },
  {
   "bench": "seal-box",
   "book": "995ejelvk0",
-  "why": "规范五：检出器认不出卷末淡印、门形同虚设（#2364），修好再标"
+  "why": "规范五：检出器认不出卷末淡印、门形同虚设（#2364），修好再标",
+  "owner": "CV1",
+  "until": "#2364 卷末淡印检测修好后重标"
  }
 ]
