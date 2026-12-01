@@ -498,6 +498,11 @@ def _dataset_guards(B, spec, book, a) -> list:
         ds = R.dataset_root(a.dataset, cache=R.cache_root(a.cache), rels=[])
     except R.Missing:
         return []
+    if not (Path(ds) / "guards").is_dir():
+        # 本机测试集仓是没检出的克隆（或缺 guards/）时读不到登记，静默跳过会让只在 dataset 登记护栏的 bench
+        # 从护栏清单里消失（v0.10.14 漏了 read-3a-nearform·全唐文）。读不到就停，不出半截清单
+        raise SystemExit(f"✗ 测试集仓 {ds} 没有 guards/（没检出？）：读不到 dataset 登记的护栏，护栏清单会漏单。"
+                         f"先 git -C {ds} checkout <提交>，或用 --dataset 指一个完整检出的测试集仓")
     return f(spec.id, book, ds)
 
 

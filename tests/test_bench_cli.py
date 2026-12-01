@@ -517,6 +517,7 @@ def test_guard_picks_dataset_guards_and_cost_per_book(fake, monkeypatch):
     spec, ds, tmp = fake
     import dataclasses
     (ds / "fake" / "bk2").mkdir(parents=True)
+    (ds / "guards").mkdir(exist_ok=True)                   # 完整检出的测试集仓有 guards/
     s2 = dataclasses.replace(spec, guards=(), gold={"bk": "fake/bk", "bk2": "fake/bk2"})
     object.__setattr__(s2, "cost", {"bk2": "heavy", "default": "light"})
     monkeypatch.setattr(type(s2), "cost_of", lambda self, b=None: self.cost.get(b, "light"), raising=False)
@@ -1007,3 +1008,18 @@ def test_models_fetched_for_config_benches(monkeypatch):
     env = {}
     cli.fetch_models({"config"}, env)
     assert env["models"] == {"placed": 1}
+
+
+def test_dataset_guards_refuses_without_guards_dir(tmp_path, monkeypatch):
+    """测试集仓没有 guards/（没检出的克隆）时不静默当没登记（v0.10.14 漏了 read-3a-nearform）。"""
+    class _B:
+        @staticmethod
+        def dataset_guards(bench, book, ds):
+            return [{"metric": "x"}]
+    spec = type("S", (), {"id": "t"})()
+    a = argparse.Namespace(dataset=str(tmp_path), cache=str(tmp_path / "c"))
+    monkeypatch.setattr(R, "dataset_root", lambda *x, **k: tmp_path)
+    with pytest.raises(SystemExit):
+        cli._dataset_guards(_B, spec, "bk", a)
+    (tmp_path / "guards").mkdir()
+    assert cli._dataset_guards(_B, spec, "bk", a) == [{"metric": "x"}]
