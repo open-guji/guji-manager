@@ -304,7 +304,7 @@ def test_char_card_cands(tmp_path):
     items = [dict(id="005:142:7:3", pre="邯", ctx="西歸【□】鄘風", cands=[["邯", "字体"], ["邸", "Paddle"], ["⿰甘阝", "IDS"]])]
     st = build("char_card", items, "995ejelvk0", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert st["tpl_version"] == "1.6.6" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
+    assert st["tpl_version"] == "1.6.7" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
 
 
 def test_char_card_ref_img(tmp_path):
@@ -327,9 +327,43 @@ def test_char_card_font_subset(tmp_path):
     items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
     st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, fonts=[])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert "GujiSub" not in html and st["tpl_version"] == "1.6.6"
+    assert "GujiSub" not in html and st["tpl_version"] == "1.6.7"
     css, left = font_subset_css({"c": "卿"}, [])
-    assert css == "" and left == ["卿"]
+    assert css == "" and left == []          # 常用字内嵌没有也不标码位（交给看页机器的系统字体）
+    css, left = font_subset_css({"c": "卿\U00020001\u3401"}, [])
+    assert left == ["\u3401", "\U00020001"]   # 只标真生僻字（扩展 A、第二三平面）
+
+
+def test_nofont_no_cjk_fonts_only_rare(tmp_path, monkeypatch):
+    """ZM 12-01：出页机没 cv 字体目录、只有自带 Jigmo3（扩展 G–J）时，常用字不能进 nofont、页上显码位。"""
+    import pytest
+    pytest.importorskip("fontTools")
+    from guji_manager.review_pages import build as b
+    fs = b._bundled_fonts()
+    if not fs:
+        pytest.skip("no bundled font")
+    monkeypatch.setattr(b, "auto_fonts", lambda: fs)
+    items = [{"id": f"001:1:1:{i}", "pre": ch, "cov": .9, "img": None, "n": 1} for i, ch in enumerate("宮商角徵羽之乎者也\U00020001")]
+    out = tmp_path / "g.html"
+    b.build("char_grid", items, "b", out)
+    html = out.read_text(encoding="utf-8")
+    data = json.loads(html.split("const D=", 1)[1].split(";const NOF", 1)[0])
+    assert data["nofont"] == ["\U00020001"] and data["font_warn"] is None
+
+
+def test_font_warn_banner(tmp_path, monkeypatch):
+    """页上显码位的字占比高（≥20% 且 ≥5 个）时页顶挂红条。"""
+    from guji_manager.review_pages import build as b
+    assert b.font_warn(100, ["x"] * 4, []) is None
+    assert b.font_warn(100, ["x"] * 19, []) is None
+    assert "20/100" in b.font_warn(100, ["x"] * 20, ["/a/Jigmo3-20250912.ttf"])
+    rare = [chr(0x20000 + i) for i in range(6)]
+    monkeypatch.setattr(b, "font_subset_css", lambda data, fonts: ("", rare))
+    items = [{"id": f"001:1:1:{i}", "pre": ch, "cov": .9, "img": None, "n": 1} for i, ch in enumerate(rare + ["之"])]
+    out = tmp_path / "g.html"
+    b.build("char_grid", items, "b", out, fonts=["/x/Jigmo3-20250912.ttf"])
+    html = out.read_text(encoding="utf-8")
+    assert '"font_warn": "本页 6/7' in html and "fontWarnBanner" in html
 
 
 def test_cli_build_no_rest_ok(tmp_path, capsys):
