@@ -4,6 +4,12 @@
 
 ## [未发版]
 
+## [0.7.67] - 2026-12-01
+
+- 从 dev 22fcc114 切（#1525 读册配置的 bench 也补模型）。
+
+- PATCH（12-01，GM2）：`guji bench run` 要读册配置／跑步骤的 bench（needs 含 config 或 code）也先补模型表里缺的文件（以前只有声明了 models 的才补）；顺带补的取不到不拦，记 `env.models_error`。起因：v0.10.12 护栏 #20468 seal-box·史記在执行机 w2-13 跑崩——cv 校验 glyph_match 参数时要算 sim_model 权重 sha，史記／汉书组配置 12-01 起钉 glyph_sim_wyg，那台机器没这份文件。
+
 ## [0.7.66] - 2026-12-01
 
 - 从 dev eeb59149 切（#1522 实验分支取包回落读 main 桶）。

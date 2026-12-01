@@ -988,3 +988,22 @@ def test_dataset_head_parses_ls_remote(monkeypatch):
     monkeypatch.setattr(R.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "", ""))
     with pytest.raises(R.Missing):
         R.dataset_head()
+
+
+def test_models_fetched_for_config_benches(monkeypatch):
+    """要读册配置／跑步骤的 bench 也补模型（cv 校验参数就读模型文件，v0.10.12 #20468）；顺带补的取不到不拦。"""
+    assert cli.models_wanted({"gold", "config"}) and cli.models_wanted({"models"})
+    assert not cli.models_wanted({"gold"})
+
+    def boom():
+        raise R.Missing("models", "取不到")
+    monkeypatch.setattr(R, "models", boom)
+    env = {}
+    cli.fetch_models({"gold", "config", "code"}, env)
+    assert "取不到" in env["models_error"]
+    with pytest.raises(R.Missing):
+        cli.fetch_models({"models"}, {})
+    monkeypatch.setattr(R, "models", lambda: {"placed": 1})
+    env = {}
+    cli.fetch_models({"config"}, env)
+    assert env["models"] == {"placed": 1}
