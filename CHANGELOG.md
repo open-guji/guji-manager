@@ -2,12 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
+- PATCH（12-01，GM2，CV0 标注页新规矩「裁决一律存 db」）：人审页模板 `_common.js` 的 `initDB` 连不上 db（发布没带 `capabilities {"db":{}}`、`claude.use("db")` 抛错或为空）时，页顶挂红条「本页没连上后台存档，点了只存在本浏览器、收不回，请先别标」，不再只在角落小字写「只存在本浏览器」。全部页型共用，存法不变（各页型本来就逐条写 db），不升模板版本号。起因：史記印框页没开 db，用户点完读回为空。
+
 ## [0.7.62] - 2026-12-01
 
 - 从 dev e15a6c87 切（#1503 推库人裁作废硬闸与悬空范本闸 a；另含 #1501 只动测试）。
 
 - PATCH（12-01，GM2，CV0 要）：推库两道闸（`datastore/importer.import_scans`，`db push`／`sync`／`--only`／git 导入都过）。①人裁作废硬闸：推库让 `feedback/lists/stale_verdicts.tsv` 多出行（作废人裁）缺省拒推（`HumanVoidRefused`）；`--dry-run` 演练在结果 `voids` 里列格与指纹，用户点头后 `guji db push --approve-voids <指纹>`（或 `GUJI_APPROVE_VOIDS`）实推，清单变了指纹不认；该留人裁的走 `glyph-db keep-human`。②悬空范本闸 a：删实例、同 id 范本还在又无撤例记录拒推（`DanglingExemplarRefused`，`--allow-delete` 不放行，应急 `GUJI_ALLOW_DANGLING_EXEMPLARS=1`）；正常 `evict_instance` 照推。
-- PATCH（12-01，GM2，CV0 标注页新规矩「裁决一律存 db」）：人审页模板 `_common.js` 的 `initDB` 连不上 db（发布没带 `capabilities {"db":{}}`、`claude.use("db")` 抛错或为空）时，页顶挂红条「本页没连上后台存档，点了只存在本浏览器、收不回，请先别标」，不再只在角落小字写「只存在本浏览器」。全部页型共用，存法不变（各页型本来就逐条写 db），不升模板版本号。起因：史記印框页没开 db，用户点完读回为空。
 
 ## [0.7.61] - 2026-12-01
 
