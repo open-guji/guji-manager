@@ -112,7 +112,7 @@ REVIEW_CLASSES: tuple[tuple[str, str, str], ...] = (
     ("form_open", "义定形未定", "整理本定得了是哪个字、定不了本书刻哪个形：只在组内形里挑"),
     ("ref_conflict", "与整理本冲突", "上下文或铁证与整理本对位字不同（context_vs_ref / iron_vs_ref / iron_vs_coord / signal_conflict）"),
     ("near_form", "形近字", "形近家族成员（near_form / solo_confusable），对着上下文细看"),
-    ("lib_miss", "库里没有", "字形库里没有这个字：多半是生僻字，看「查候选」"),
+    ("lib_miss", "图不像库", "图不像库里任何刻例：多半淡印、切坏、带框线；整理本字库里也没有时才是生僻字，看「查候选」"),
     ("variant", "异体／通道", "异体间接边、换字取形、本书关掉的通道（variant_indirect / replace_form / channel_off / ref_lib_variant）"),
     ("replace_align", "对齐改字层", "整理本对位来自 replace 段（位置可能错开一两格）"),
     ("other", "其余", "只是分数不够：库 unsure、上下文 margin 不足等"),

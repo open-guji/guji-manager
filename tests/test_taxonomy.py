@@ -14,6 +14,7 @@ def test_cause_to_sub():
     assert k(cause="A6") == "S1" and k(cause="A3") == "S2" and k(cause="A5") == "S3"
     assert k(cause="A2") == "P1" and k(cause=None, recheck=True) == "P2" and k(cause=None) == "U0"
     assert k(cause="F", cause_detail="浙") == "L1"
+    assert k(cause="F0", cause_detail="塔") == "L0"
     assert k(cause="E", cause_detail="一/二") == "R1" and k(cause="G", cause_detail="冠/冦") == "R2"
     assert k(cause="Q") == "U0"
 
