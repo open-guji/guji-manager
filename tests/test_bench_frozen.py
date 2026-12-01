@@ -227,3 +227,43 @@ def test_promote_blocks_skipped_pages(tmp_path, monkeypatch, capsys):
     up.clear()
     cli._promote(_promote_args(tmp_path, man, allow=True))
     assert up == [1, 2]
+
+
+def test_promote_auto_holds_and_only_jobs(tmp_path, monkeypatch):
+    """--auto：持平或变好的自动升，变差／已知不升清单里的留卡写进 --promote-out；--only-jobs 只升点名的。"""
+    from guji_manager import _cv
+    from guji_manager.bench import autoguard as AG
+    from guji_manager.bench import baseline as BL
+    from guji_manager.bench import publish as P
+
+    def mk(v):
+        return {"status": "ok", "bench": "cut-2d", "book": "bk", "primary": {"name": "col_exact", "value": v},
+                "guards": [{"metric": "col_exact", "dir": "min", "limit": 0.5, "value": v, "status": "ok"}],
+                "metrics": {"col_exact": v}, "env": {"cv_git": "abc", "cv": "0.10.11.dev1+gabc"}}
+    res = {1: mk(0.9), 2: mk(0.8), 3: {**mk(0.9), "book": "b3"}}
+    monkeypatch.setattr(cli, "_job_result", lambda db, S, jid: ("succeeded", res[jid], jid))
+    monkeypatch.setattr(cli, "_cv_repo", lambda a: tmp_path)
+    monkeypatch.setattr(cli, "_tree", lambda repo, ref, fetch: "T")
+    monkeypatch.setattr(_cv.jobs_store, "DB", lambda: None, raising=False)
+    base = {"run_id": "b", "cv": "0.10.10", "primary_value": 0.85, "metrics": {"col_exact": 0.85}, "gold_tree": {"g": "1"}}
+    monkeypatch.setattr(BL, "find", lambda *a, **k: base)
+    monkeypatch.setattr(BL, "compare", lambda d, b, ds=None: {"gold_changed": False})
+    monkeypatch.setattr(cli._Baselines, "compare", lambda self, d: None)
+    import guji_manager.datastore.d1conn as D
+    monkeypatch.setattr(D, "connect", lambda: object())
+    up = []
+    monkeypatch.setattr(P, "promote", lambda d, ver, job: (up.append(job), (f"r{job}", "改"))[1])
+    hold = tmp_path / "np.json"
+    hold.write_text(json.dumps([{"bench": "cut-2d", "book": "b3"}]), encoding="utf-8")
+    man = {"jobs": [{"id": i, "bench": "cut-2d", "book": res[i]["book"]} for i in (1, 2, 3)]}
+    a = _promote_args(tmp_path, man)
+    a.auto, a.hold_list, a.promote_out, a.only_jobs, a.dataset, a.cache = True, str(hold), str(tmp_path / "o.json"), None, None, None
+    cli._promote(a)
+    o = json.loads((tmp_path / "o.json").read_text(encoding="utf-8"))
+    assert up == [1] and [h["id"] for h in o["held"]] == [2, 3]
+    assert "变差" in o["held"][0]["why"] and "不升清单" in o["held"][1]["why"]
+    up.clear()
+    a.auto, a.only_jobs = False, ["#2"]
+    cli._promote(a)
+    assert up == [2]
+    assert AG.hold_reason(res[1], base, {"gold_changed": False}) is None
