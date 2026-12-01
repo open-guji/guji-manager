@@ -306,6 +306,7 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
         parts = k.split(":")
         if len(parts) == 4:
             by_page.setdefault(f"p{int(parts[1]):04d}.json", []).append(k)
+    win_old: dict[str, tuple] = {}
     win = {q["cell"]: (q["l"], q["r"]) for q in asks
            if q["cell"] in rest and (q["group"], q["ver"]) == (rest[q["cell"]].get("group"), rest[q["cell"]].get("prompt_ver"))}
     refs: dict[str, str] = {}
@@ -344,6 +345,8 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
                 for k in need:
                     if k in w:
                         win[k] = (w[k][1], w[k][2])
+                        if getattr(w[k], "old", None):
+                            win_old[k] = w[k].old        # 新旧口径并查（cv #2375 vis_ctx_stable）
             except Exception:  # noqa: BLE001
                 pass
     for k, v in sorted(rest.items()):
@@ -363,6 +366,8 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
             continue
         c0 = v.get("ctx") or {}
         ok, why = _window_ok(c0.get("left", ""), c0.get("right", ""), *win[k])
+        if not ok and k in win_old:
+            ok, why = _window_ok(c0.get("left", ""), c0.get("right", ""), *win_old[k])
         if not ok:
             notes.append(f"{tag}与包里窗口对不上（{why}），不落")
             continue

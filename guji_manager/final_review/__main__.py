@@ -214,7 +214,8 @@ def cmd_write(a) -> int:
         char = None if (other or not same) else A["char"]
         payload = {"source": SOURCE, "group": "O", "char": char, "other": other, "conf": conf if same else "low",
                    "why": (A.get("why") or "")[:60], "model": a.model, "prompt_ver": a.prompt_ver, "cell": r["id"], "tok": {},
-                   "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right)},
+                   "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right),
+                           **({"src": r["win"].src} if getattr(r["win"], "src", None) else {})},
                    "subclass": r["cls"], "zgroup": r["group"], "ref": ref, "machine": r["machine"],
                    "admit_ok": bool(r["admit_ok"]), "gate": r["why"], "ab": [A["char"], B["char"]], "conf_ab": [A["conf"], B["conf"]],
                    "why_b": (B.get("why") or "")[:60], "pending_reason": r["reason"] or "unknown"}
