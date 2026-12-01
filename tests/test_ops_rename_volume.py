@@ -180,3 +180,39 @@ def test_model_files_report_only(tmp_path):
     apply(plan, tmp_path / "bk")
     assert '"01:10:1:2"' in (g / "l2model" / "rm.json").read_text(encoding="utf-8")
     assert '"1:10:1:2"' in (g / "l2" / "rm.json").read_text(encoding="utf-8")
+
+
+def test_negative_cell_ids_renamed():
+    """seed_admit 补格 idx -1／-2 的格号（`vol40:34:9:-1`）也换名（12-01 GM4 查出殿本改名包漏改）。"""
+    rw = Rewriter({"vol40": "40"})
+    assert rw.json_text('["vol40:34:9:-1", "vol40:34:-1:-2", "vol40:30"]') == ('["40:34:9:-1", "40:34:-1:-2", "vol40:30"]', 2)
+    assert rw.yaml_text("c: vol40:34:9:-1") == ("c: 40:34:9:-1", 1)
+
+
+def test_refix_already_renamed_products(tmp_path):
+    """旧版工具改过名、漏了负数格号的产物：就地补改，manifest sha 跟着换，改名标记的对照表接着续；没漏的册不动。"""
+    prod = tmp_path / "products"
+    d = prod / "40" / "seed_admit"
+    d.mkdir(parents=True)
+    pg = d / "p0034.json"
+    pg.write_text('{"cells": ["40:34:9:1", "vol40:34:9:-1"]}', encoding="utf-8")
+    post = hashlib.sha256(pg.read_bytes()).hexdigest()
+    (d / "_manifest.jsonl").write_text(json.dumps({"page": 34, "sha256": post, "upstream": {"x": "a" * 64}}) + "\n",
+                                       encoding="utf-8")
+    (prod / "40" / "_renamed.json").write_text(json.dumps({"from": "vol40", "to": "40", "shamap": {"b" * 64: post}}),
+                                               encoding="utf-8")
+    ok = prod / "41" / "seed_admit"
+    ok.mkdir(parents=True)
+    (ok / "p0001.json").write_text('{"cells": ["41:1:1:-1"]}', encoding="utf-8")
+    (prod / "41" / "_renamed.json").write_text(json.dumps({"from": "vol41", "to": "41", "shamap": {}}), encoding="utf-8")
+    plan = build_plan({"vol40": "40", "vol41": "41"}, None, prod, None)
+    assert plan.refix == {"40": "vol40"} and plan.moves == [] and plan.products_json == [str(pg)]
+    apply(plan, tmp_path / "bk")
+    assert '"40:34:9:-1"' in pg.read_text(encoding="utf-8")
+    new = hashlib.sha256(pg.read_bytes()).hexdigest()
+    assert json.loads((d / "_manifest.jsonl").read_text(encoding="utf-8"))["sha256"] == new
+    mk = json.loads((prod / "40" / "_renamed.json").read_text(encoding="utf-8"))
+    assert mk["shamap"] == {"b" * 64: new, post: new} and mk["refix"][0]["files"] == 1
+    rollback(tmp_path / "bk")
+    assert '"vol40:34:9:-1"' in pg.read_text(encoding="utf-8")
+    assert json.loads((prod / "40" / "_renamed.json").read_text(encoding="utf-8"))["shamap"] == {"b" * 64: post}
