@@ -186,3 +186,21 @@ def test_renamed_volume_keys_match(tmp_path, monkeypatch):
                     {"v": "relabel", "char": "另", "instance_id": "v2:vol01:1:1:2"})
     assert not glyph_audit([(ev, None)], db_path=str(db_path)).errors
     assert _stale(tmp_path).startswith("01:1:1:2\t")
+
+
+def test_lib_ops_see_old_volume_names(tmp_path, monkeypatch):
+    """库文一致、回库、人裁计数：册改名后旧名下的实例也认（12-01，同 #1485）。"""
+    from guji_manager.feedback import glyph_audit as GA
+    from guji_manager.ops import lib_backfill as LB
+    from guji_manager.ops import lib_text_check as LT
+    _alias_books(tmp_path)
+    db_path, _ = _setup(tmp_path, monkeypatch,
+                        [("v2:vol01:1:1:1", "别", "human", 0), ("v2:01:1:1:2", "王", "align", 1),
+                         ("v2:vol010:1:1:3", "玉", "align", 2)], [])
+    GA._AMAP_MEMO[:] = [0.0, None, None]
+    assert GA.book_names("01") == ["01", "vol01"]
+    assert GA.renamed_iid("v2:vol01:1:1:1") == "v2:01:1:1:1" and GA.renamed_iid("vol01:1:1:1") == "vol01:1:1:1"
+    rows = LT.lib_rows(db_path, "01")
+    assert set(rows) == {"01:1:1:1", "01:1:1:2"} and rows["01:1:1:1"]["iid"] == "v2:vol01:1:1:1"
+    st = LB.lib_state(db_path)
+    assert "v2:01:1:1:1" in st["in_lib"] and "v2:vol01:1:1:1" in st["in_lib"]

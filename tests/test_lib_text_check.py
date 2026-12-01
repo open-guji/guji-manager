@@ -95,7 +95,7 @@ def test_lib_rows_reads_one_book(tmp_path):
     rows = LT.lib_rows(p, "001")
     assert set(rows) == {"001:1:1:1", "001:1:1:2a"}
     assert rows["001:1:1:1"] == {"label": "之", "provenance": "human", "at": "2026-11-18T00:00:00+00:00",
-                                 "via": "glyph_audit"}
+                                 "via": "glyph_audit", "iid": "v2:001:1:1:1"}
     assert rows["001:1:1:2a"]["via"] == "rare_ref"
 
 
