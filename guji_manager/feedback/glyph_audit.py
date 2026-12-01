@@ -14,6 +14,10 @@
 
 `relabel` 也可以顺带 `fidelity`/`ids`（「改成 X，但只是最近似」）。
 
+`relabel`／`evict` 带 `keep_human: true` 时不作废人裁（改标前人裁已改成新字、或撤的是纯重复的一份），
+闸见 `_keep_human_error`；只有 `guji glyph-db keep-human`（`ops/keep_human.py`，显式清单＋依据＋定的人）写这种事件。
+实例号先过 `cell_key` 归一（`v2:`／`<来源>:` 前缀、停放号、撤下号）；旧切分留档的号不写作废标记。
+
 所有裁决都写 `<库目录>/glyph_selfcheck/decisions.jsonl`（后到覆盖）。撤库与改字
 改的是工作区的 glyph.db（索引）；字形真源在中心库，本机副本在数据目录
 `$GUJI_DATA_HOME/<分支>/<工作区 id>/output/glyph_store/`。裁完 `guji db sync -w <工作区>`：
@@ -36,6 +40,46 @@ def _was_human(db, instance_id: str) -> bool:
     return bool(row and str(row[0]) == "human")
 
 
+#: 旧切分留档的实例号（停放号 `v2~r2~vol02~9~9~10b`、撤下号 `qiefen-boundfix-evicted:v2:…`）：坐标是**旧切分**的，
+#: 和现行格号同形不代表同一格，不能按它作废现行格的人裁（2026-12-01 GM2，殿本「别」改标）。
+OLD_CUT = "old_cut"
+
+
+def cell_key(instance_id: str) -> tuple[str, str]:
+    """库实例号 → (事件里的字位 id, 写法)。写法：`src`（`v2:vol01:7:6:18`、`<来源>:册:页:列:格`）、
+    `bare`（`vol01:7:6:18`）、`old_cut`（停放号 `x~rN~册~页~列~格`、`*-evicted:` 撤下号）。
+
+    以前只去 `v2:`，停放号原样拿去查 confirm、写作废标记，两头都对不上（殿本 562 份停放号），这里统一归一。"""
+    iid = str(instance_id or "")
+    head = iid.split(":", 1)[0]
+    if head.endswith("-evicted"):
+        return cell_key(iid.split(":", 1)[1])[0], OLD_CUT
+    if "~" in iid and ":" not in iid:
+        parts = iid.split("~")
+        if len(parts) >= 6 and parts[1].startswith("r"):
+            return ":".join(parts[2:6]), OLD_CUT
+        return iid, OLD_CUT
+    parts = iid.split(":")
+    if len(parts) == 5:
+        return ":".join(parts[1:]), "src"
+    return iid, "bare"
+
+
+def _book_norm(b: str) -> str:
+    b = str(b or "")
+    b = b[3:] if b.startswith("vol") else b
+    return b.lstrip("0") or b
+
+
+def same_cell(a: str, b: str) -> bool:
+    """两份实例是不是同一格（册名 `vol01`／`01`／`1` 视为同册；旧切分留档的不算）。"""
+    (ka, wa), (kb, wb) = cell_key(a), cell_key(b)
+    if OLD_CUT in (wa, wb):
+        return False
+    pa, pb = ka.split(":"), kb.split(":")
+    return len(pa) == len(pb) == 4 and _book_norm(pa[0]) == _book_norm(pb[0]) and pa[1:] == pb[1:]
+
+
 def _void_human_event(instance_id: str, reason: str) -> str | None:
     """体检判某个人裁刻例标错（evict／relabel）时，把该格此刻以前的人裁事件一并作废（GUJI-719 第 4 项，2026-10-24 用户定）。
 
@@ -46,7 +90,7 @@ def _void_human_event(instance_id: str, reason: str) -> str | None:
     from datetime import datetime, timezone
 
     from .._cv import feedback_root
-    key = instance_id[3:] if instance_id.startswith("v2:") else instance_id
+    key = cell_key(instance_id)[0]
     try:
         path = feedback_root() / "lists" / "stale_verdicts.tsv"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,9 +102,12 @@ def _void_human_event(instance_id: str, reason: str) -> str | None:
     return key
 
 
-def _latest_human_shapes(instance_ids) -> dict[str, str]:
-    """这些格各自**最后一条**人裁定字（confirm 事件的 `shape`）：`{字位 id: 字}`。读不了事件日志返回空。"""
-    want = {i[3:] if i.startswith("v2:") else i for i in instance_ids if i}
+def _latest_human_shapes(instance_ids) -> dict[str, str] | None:
+    """这些格各自**最后一条**人裁定字（confirm 事件的 `shape`）：`{字位 id: 字}`。
+
+    读不了事件日志返回 None（以前返回空 dict，和「查过、没有人裁」分不开）：普通撤库照旧一律作废，
+    `keep_human` 改标见 None 就拒做。"""
+    want = {cell_key(i)[0] for i in instance_ids if i}
     if not want:
         return {}
     try:
@@ -73,8 +120,8 @@ def _latest_human_shapes(instance_ids) -> dict[str, str]:
             shape = (ev.payload or {}).get("shape")
             if shape and (k not in best or replay_key(ev) > best[k][0]):
                 best[k] = (replay_key(ev), shape)
-    except Exception:          # noqa: BLE001 —— 读不了就照旧（一律作废），不挡撤库
-        return {}
+    except Exception:          # noqa: BLE001 —— 读不了：普通撤库照旧（一律作废），keep_human 拒做
+        return None
     return {k: v[1] for k, v in best.items()}
 
 
@@ -84,7 +131,11 @@ def _void_or_report(res, rec: dict, e, instance_id: str, why: str, latest: dict 
     作废标记按格号记、作废此刻以前的全部人裁（2026-11-18，殿本 vol01）：库例挂着旧格号、或文本的人裁本来就对
     （库文一致按文本的人裁改库标、撤错位库例）时，这格现行的人裁定的是**另一个字**，判错的只是库里这份刻例，
     一并作废会让对的人裁失效、下一轮掉回机器字（vol01 26 条里 21 格）。那种不作废，记 `kept_human_event`。"""
-    key = instance_id[3:] if instance_id.startswith("v2:") else instance_id
+    key, how = cell_key(instance_id)
+    if how == OLD_CUT:
+        # 旧切分的格号写作废标记，会落到现行同号格上（或谁也不中）——不写，记下来。以前写的是原样停放号，实际谁也不中。
+        rec["old_cut_no_void"] = key
+        return
     cur = (latest or {}).get(key)
     if cur and rec.get("old_char") and cur != rec["old_char"]:
         rec["kept_human_event"] = cur
@@ -94,6 +145,49 @@ def _void_or_report(res, rec: dict, e, instance_id: str, why: str, latest: dict 
         rec["voided_human_event"] = key
     else:
         res.errors.append(f"{e.id}: 撤库已做，但人裁事件作废标记没写进 stale_verdicts.tsv（{instance_id}）")
+
+
+def _keep_human_error(db, p: dict, v: str, iid: str, latest: dict | None) -> str | None:
+    """`payload.keep_human: true`（人裁刻例改标／撤重复、不作废人裁；2026-12-01 CV0 要、GM2 做）的闸。
+
+    只给 `guji glyph-db keep-human` 写的事件用：它只吃显式格号清单，每条带依据、定的人、清单 sha。
+    不是通用绕过——下面任一条不满足就整条不做（不改库、不作废），报错：
+    - `basis`、`decided_by`、`list_sha` 都要有；
+    - 实例此刻是人裁来路（机器来路的本来就不作废，用不着这个口子）；
+    - relabel：这格最后一条人裁已经是新字（工具先写同格的人裁 confirm，依据和定的人记在上面）；
+      旧切分留档的号（停放号、撤下号）不查这条，也不作废；
+    - evict：`twin` 是库里同一格（册名 01／1 视同）、同字、同图块、也是人裁来路的另一份实例，撤的只是重复的那份。"""
+    for k in ("basis", "decided_by", "list_sha"):
+        if not str(p.get(k) or "").strip():
+            return f"keep_human 缺 {k}"
+    if not _was_human(db, iid):
+        return f"keep_human 只给人裁刻例用，{iid} 不是人裁来路"
+    if v == "relabel":
+        key, how = cell_key(iid)
+        if how == OLD_CUT:
+            return None
+        if latest is None:
+            return "keep_human：读不了事件日志，核不了这格的人裁，不做"
+        if latest.get(key) != p.get("char"):
+            return (f"keep_human：{key} 最后一条人裁是 {latest.get(key)!r}，不是新字 {p.get('char')!r}"
+                    "（先由 guji glyph-db keep-human 写同格人裁）")
+        return None
+    if v == "evict":
+        twin = str(p.get("twin") or "")
+        if not twin or twin == iid or not same_cell(iid, twin):
+            return f"keep_human 撤重复：twin {twin!r} 不是 {iid} 同一格的另一份实例"
+        a = db.conn.execute("SELECT i.patch_png, a.char FROM instances i JOIN admissions a USING(instance_id) "
+                            "WHERE i.instance_id=?", (iid,)).fetchone()
+        b = db.conn.execute("SELECT i.patch_png, a.char FROM instances i JOIN admissions a USING(instance_id) "
+                            "WHERE i.instance_id=?", (twin,)).fetchone()
+        if not a or not b:
+            return f"keep_human 撤重复：库里找不到 {iid} 或 {twin}"
+        if a[1] != b[1] or bytes(a[0] or b"") != bytes(b[0] or b""):
+            return f"keep_human 撤重复：{iid} 与 {twin} 字或图块不同，不是纯重复"
+        if not _was_human(db, twin):
+            return f"keep_human 撤重复：留下的 {twin} 不是人裁来路，撤了会丢人裁"
+        return None
+    return f"keep_human 只用于 relabel／evict，不认 {v!r}"
 
 
 def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw) -> ConsumeResult:
@@ -140,10 +234,20 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
                     res.skipped += 1
                     continue
                 rec["target"] = target
-                was_human = _was_human(db, target)
-                rec["old_char"] = evict_instance(db, target)
-                if was_human:
-                    _void_or_report(res, rec, e, target, "glyph_audit evict", latest)
+                if p.get("keep_human"):
+                    err = _keep_human_error(db, p, v, target, latest)
+                    if err:
+                        res.errors.append(f"{e.id}: {err}")
+                        res.skipped += 1
+                        continue
+                    rec.update(kept_human=True, twin=p["twin"], basis=p["basis"], decided_by=p["decided_by"],
+                               list_sha=p["list_sha"])
+                    rec["old_char"] = evict_instance(db, target)
+                else:
+                    was_human = _was_human(db, target)
+                    rec["old_char"] = evict_instance(db, target)
+                    if was_human:
+                        _void_or_report(res, rec, e, target, "glyph_audit evict", latest)
             elif v == "relabel":
                 ch = p.get("char") or ""
                 if len(ch) != 1 or ord(ch) < 0x2E80:
@@ -158,18 +262,30 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
                     res.skipped += 1
                     continue
                 png, page, col, idx, bbox = row
+                keep = bool(p.get("keep_human"))
+                if keep:
+                    err = _keep_human_error(db, p, v, iid, latest)
+                    if err:
+                        res.errors.append(f"{e.id}: {err}")
+                        res.skipped += 1
+                        continue
+                    rec.update(kept_human=True, basis=p["basis"], decided_by=p["decided_by"],
+                               list_sha=p["list_sha"])
                 was_human = _was_human(db, iid)
                 # `payload.provenance: "auto"`（库文一致 2026-11-18）：机器重新识别后改标，不是人看过，
                 # 改完仍是机器来路；只许用在本来就是机器来路的刻例上，人裁刻例照旧只能按人裁改。
                 prov = "auto" if (p.get("provenance") == "auto" and not was_human) else "human"
                 rec["old_char"] = evict_instance(db, iid)
-                if was_human:
+                if was_human and not keep:
                     _void_or_report(res, rec, e, iid, "glyph_audit relabel", latest)
                 rec["char"] = ch
                 rec["provenance"] = prov
                 db.admit_instance(iid, ch, bytes(png), provenance=prov, shape=ch,
                                   evidence={"event": e.id, "batch": e.batch, "via": "glyph_audit",
-                                            "old_char": rec["old_char"]},
+                                            "old_char": rec["old_char"],
+                                            **({"kept_human": True, "basis": p["basis"],
+                                                "decided_by": p["decided_by"], "list_sha": p["list_sha"]}
+                                               if keep else {})},
                                   page=page, col=col, idx=idx,
                                   bbox=json.loads(bbox) if bbox else None)
                 if p.get("fidelity"):

@@ -2,10 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.57] - 2026-12-01
+
+- 从 dev 5227fb5b 切（#1480 keep-human 入口；#1479 测试）。
+
+- PATCH（12-01，GM2，CV0 要）：人裁刻例改标／撤重复、不作废人裁的入口 `guji glyph-db keep-human --specs <jsonl> --decided-by <人> --basis <依据> [--apply]`（`ops/keep_human.py`）：只吃显式清单（≤200 行、不收通配），任一行不合格整张不做；改标先写同格人裁 confirm（照抄最后一条人裁的 target、换新字，reviewer＝定的人，来源三字段 human/script），再写 `keep_human` 改标事件；撤重复要给 `twin`（同格、同字、同图块、人裁来路）。消费器 `glyph_audit` 对 `keep_human` 再核一遍，不满足就不做；依据、定的人、清单 sha 记进事件与入库 evidence。另：实例号统一归一（`cell_key`：`v2:`／`<来源>:` 前缀、停放号 `v2~r2~…`、`*-evicted:`），停放号以前查不到 confirm；旧切分留档的号不写作废标记（以前写的是原样停放号，实际谁也不中）；读不了事件日志不再当「没人裁」。测试 `test_glyph_audit_voids_human` 的 confirm 补来源三字段（与别的测试同跑时会撞严格模式）。
+
 ## [0.7.56] - 2026-12-01
 
 - 从 dev 3937c02a 切（#1475 脉经册 2 取原图回落）。
 
+- 测试（12-01，GM2，跑 cv #2387 全套）：code_deps 覆盖测试登记 `row_segment → seg.lattice`（cv #2387 逐线候选影子键，缺省关；开着时经 `lattice_rev` 判过期），先挂 `PENDING_CV`，cv 合进 dev 后删。
 - PATCH（12-01，GM2，CV2 报脉经册 2 取不到原图）：`guji source`／bench 取原图找 R2 指针时，现名和册 yaml `aliases` 都没有就按册序数值换位数找（`2`→`02`、`002`，`01`→`vol01` 等）；册配置位数在 R2 没有页表时以指针的册号为准（脉经 R2 页表在 `02` 下）。不补 R2 指针。
 
 ## [0.7.55] - 2026-12-01
