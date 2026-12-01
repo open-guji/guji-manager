@@ -12,7 +12,10 @@ from ..products_io import decide_pages
 
 import re
 
-#: 码 → (中文名, 交给谁)。判定优先级见 `cause_of`（D → C → A2 → 整理本这位没字的 A6/A1/A5/A3/A4/F/A9 → B → F → E → G → H → I）。
+#: 码 → (中文名, 交给谁)。判定优先级见 `cause_of`（D → C → A2 → 整理本这位没字的 A6/A1/A5/A3/A4/F/A9 → B → F0/F → E → G → H → I）。
+#: F 的触发条件是 glyph_match 判 diff（seed_admit 疑点「库里没有这个字」），意思是「这张图不像库里任何刻例」，**不是**库里没有
+#: 整理本这个字（殿本 F 类 201 格只有 2 格库内 0 例，CV3 12-01 评估）；给了字形库（`lib_split`）时，整理本字在本书库、借来库
+#: 都 0 例（不算字体）的单拆成 F0。码值 F 不变，旧单不用迁移。
 CAUSES: dict[str, tuple[str, str]] = {
     "D": ("印章／污损遮挡", "不修，交 M10"),
     "C": ("形近字组（己已巳、日曰等）", "M7"),
@@ -24,7 +27,8 @@ CAUSES: dict[str, tuple[str, str]] = {
     "A5": ("整页锚不上整理本", "对位（成片时查切分）"),
     "A6": ("字形像框线／墨点（乱码护栏拦下）", "对位（成片时查切分）"),
     "A9": ("整理本这一位没字（别的原因）", "对位（成片时查切分）"),
-    "F": ("字形库里没有这个字", "字形库"),
+    "F0": ("整理本字库内 0 例（真缺字）", "人审时首例入库"),
+    "F": ("图不像库里任何字（整理本字库里有）", "看图：淡印、切坏、框线（不补库）"),
     "E": ("与整理本冲突", "语料／整理本"),
     "G": ("对齐改字层（整理本是 replace 段）", "语料／整理本"),
     "H": ("库首选＝整理本，仍被拦", "字形库"),
@@ -63,12 +67,13 @@ def _fallback_code(reason: str) -> str:
 
 
 def cause_of(char: dict, aligned: dict | None, coord: dict | None, col_fallback: str | None,
-             anchored: bool = True) -> tuple[str, str]:
+             anchored: bool = True, lib_split=None) -> tuple[str, str]:
     """一格的 (主成因码, 细节)。
 
     `char` = seed_admit 的一格（doubts、char、evidence）；`aligned` = align_ref.chars 里这一格（没有＝整理本这位没字）；
     `coord` = align_ref.coord 里这一格（坐标对位给的字，`ref_char` 为空＝说这是空位）；
-    `col_fallback` = 本列坐标对位放弃的理由（align_ref.coord_fallback）；`anchored` = 本页锚上了整理本没有。
+    `col_fallback` = 本列坐标对位放弃的理由（align_ref.coord_fallback）；`anchored` = 本页锚上了整理本没有；
+    `lib_split(字)` = (本书刻例数, 借来刻例数)（`reasons.lib_split_counts`），给了才分 F0／F，不给＝老行为（全记 F）。
     """
     from .._cv import FAMILY
     codes = doubt_codes(char.get("doubts"))
@@ -96,7 +101,7 @@ def cause_of(char: dict, aligned: dict | None, coord: dict | None, col_fallback:
     if codes & _VARIANT_CODES or (mine and mine != ref and _variants(mine, ref)):
         return "B", f"{mine}/{ref}"
     if "lib_miss" in codes:
-        return "F", ref
+        return ("F0" if lib_split is not None and not sum(lib_split(ref)) else "F"), ref
     if codes & _CONFLICT_CODES:
         return "E", f"{mine}/{ref}"
     if (aligned or {}).get("align_op") == "replace" or "replace_align" in codes:
@@ -114,7 +119,7 @@ def _variants(a: str, b: str) -> bool:
         return False
 
 
-def page_causes(seed: dict, align: dict | None) -> dict[str, tuple[str, str]]:
+def page_causes(seed: dict, align: dict | None, lib_split=None) -> dict[str, tuple[str, str]]:
     """一页：没放行、不在排除名单的格 → (码, 细节)。`seed`/`align` 是产物里 `seed_admit`／`align_ref` 那一层。"""
     align = align or {}
     by_id = {c["id"]: c for c in align.get("chars", [])}
@@ -128,7 +133,7 @@ def page_causes(seed: dict, align: dict | None) -> dict[str, tuple[str, str]]:
                 continue
             cid = ch["id"]
             colno = int(cid.split(":")[2])
-            out[cid] = cause_of(ch, by_id.get(cid), by_coord.get(cid), fb.get(colno), anchored)
+            out[cid] = cause_of(ch, by_id.get(cid), by_coord.get(cid), fb.get(colno), anchored, lib_split)
     return out
 
 
@@ -152,12 +157,17 @@ def page_facts(seed: dict, align: dict | None) -> dict[str, dict]:
     return out
 
 
-def book_causes(products_dir, book: str) -> dict[str, dict]:
-    """全册：`{格号（不带册前缀）: {cause, detail}}`。读 `<产物根>/<册>/seed_admit|align_ref/p*.json`。"""
+def book_causes(products_dir, book: str, glyph_db=None) -> dict[str, dict]:
+    """全册：`{格号（不带册前缀）: {cause, detail}}`。读 `<产物根>/<册>/seed_admit|align_ref/p*.json`。
+    给了字形库（`glyph_db`，库在）才把整理本字库内 0 例的拆成 F0。"""
     import json
     from pathlib import Path
     root = Path(products_dir) / book
     out: dict[str, dict] = {}
+    lib_split = None
+    if glyph_db:
+        from .reasons import lib_split_counts
+        lib_split = lib_split_counts(glyph_db)
     for f in sorted(decide_pages(root)):
         seed = layer_strict(json.loads(f.read_text(encoding="utf-8")))
         af = root / "align_ref" / f.name
@@ -165,7 +175,7 @@ def book_causes(products_dir, book: str) -> dict[str, dict]:
         from .reasons import align_for_seed
         align = align_for_seed(seed, align)
         facts = page_facts(seed, align)
-        for cid, (code, detail) in page_causes(seed, align).items():
+        for cid, (code, detail) in page_causes(seed, align, lib_split).items():
             out[cid.split(":", 1)[1]] = {"cause": code, "detail": detail, **facts.get(cid, {})}
     return out
 
