@@ -412,10 +412,32 @@ def submit_jobs(a) -> None:
         print(f"看结果：guji job show {i}")
 
 
+def label_frozen_clash(spec, a) -> str | None:
+    """给了 --label（要量这份产物包的上游）、又没写 `--arg frozen=…`，而这个 bench 缺省从冻结包起跑：冻结包会静默顶掉
+    --label 的上游，两臂输入一样（12-01 vline_track 六书 A/B #19990–20031 汉书 02 两臂 0 列变）。返回报错文字，不冲突返回 None。"""
+    if not getattr(a, "label", None):
+        return None
+    args = dict(x.split("=", 1) for x in (a.arg or []))
+    if "frozen" in args:
+        return None
+    st = R.frozen_stage(spec, args)
+    if not st:
+        return None
+    return (f"{spec.id}：给了 --label {a.label}，但这个 bench 缺省从测试集冻结包 after-{st} 起跑，冻结包会顶掉 --label 的上游产物。"
+            f"要量这份包的上游加 --arg frozen=none；要用冻结包就别给 --label（CV0 12-01）")
+
+
 def cmd_run(a) -> None:
     B = _B()
     if any(x.split("=", 1)[0] == "update" for x in (a.arg or [])):
         sys.exit("guji bench 不写正式数据：不收 --arg update（要改金标走各 bench 原来的建数据集工具）")
+    for name in a.bench:
+        if legacy.is_legacy(name):
+            continue
+        for spec in B.expand([name]):
+            why = label_frozen_clash(spec, a)
+            if why:
+                sys.exit("✗ " + why)
     if getattr(a, "job", False):
         return submit_jobs(a)
     bad = 0
@@ -649,6 +671,22 @@ def _pack_note_fn():
     return note
 
 
+def upstream_src(d: dict | None) -> str:
+    """上游从哪来（总表一列，CV0 12-01）：cv 记的 env.layout_from（frozen＝测试集冻结包）；没记就看取资源层的
+    env.frozen（冻结包）／env.products（产物包标签）。"""
+    env = (d or {}).get("env") or {}
+    lf = env.get("layout_from")
+    if lf:
+        return f"layout_from={lf}"
+    if env.get("frozen"):
+        fr = env["frozen"]
+        return f"冻结包 {fr.get('stage', '')}".strip() if isinstance(fr, dict) else "冻结包"
+    pk = env.get("products")
+    if isinstance(pk, dict) and pk:
+        return "包 " + "、".join(f"{v}:{l}" for v, l in sorted(pk.items()))[:120]
+    return "—"
+
+
 def frozen_drift(d: dict | None) -> str:
     """结果 env.frozen_config_drift＝{册: [步]}（cv #2424）→「册:步、步；册:步」，没有回空串。"""
     dr = ((d or {}).get("env") or {}).get("frozen_config_drift") or {}
@@ -686,15 +724,15 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
         sel = [r for r in rows if r["cls"] == c]
         if not sel:
             continue
-        L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|"]
+        L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 上游 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|---|"]
         for r in sel:
-            L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} | "
+            L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {r.get('src') or '—'} | {_base_note(r['cmp']).strip()} | "
                      f"{str(r['reason']).replace('|', '／')[:200]} | {JOBLAYER_CLS if r.get('joblayer') else DRIFT_CLS if r.get('drift') else ('金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else '')} |")
         L.append("")
     moved = [r for r in rows if r["cls"] == BL.OK and r["cmp"] and r["cmp"].get("value_changed")]
     if moved:
-        L += [f"## 数值变了但 ok（{len(moved)}）", "", "| 单 | bench · 书 | 主指标 | 基线 |", "|---|---|---|---|"]
-        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} |" for r in moved]
+        L += [f"## 数值变了但 ok（{len(moved)}）", "", "| 单 | bench · 书 | 主指标 | 上游 | 基线 |", "|---|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {r.get('src') or '—'} | {_base_note(r['cmp']).strip()} |" for r in moved]
         L.append("")
     joblay = [r for r in rows if r.get("joblayer")]
     if joblay:
@@ -897,7 +935,8 @@ def collect_guard(a, poll: int = 60) -> int:
             print(f"{mark} {head}：{d.get('status')}【{j['cls']}】  {pvs}" + (f"——{'；'.join(j['why'])}" if j["why"] else "")
                   + _base_note(j["cmp"]))
         bad += j["bad"]
-        table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d), **j})
+        table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d),
+                      "src": upstream_src(d), **j})
     print(f"共 {len(rows)} 张：不过 {bad}、没跑完 {pend}、过 {len(rows) - bad - pend}")
     if not pend and table:
         f = Path(a.collect).expanduser()

@@ -60,7 +60,7 @@ def base_manifest(book: str, base: str | None) -> dict | None:
     label = PK.main_label(book, src) if not base or base == "main" else base
     if not label:
         return None
-    return json.loads(PK._call(src, "GET", f"{PK._prefix(PK._ws_name(), book)}/{label}/manifest.json", raw=True))
+    return PK._read_manifest(src, f"{PK._prefix(PK._ws_name(), book)}/{label}")[0]   # 实验分支找不到回落读 main 桶
 
 
 def _page_of(key: str, book: str) -> int | None:
