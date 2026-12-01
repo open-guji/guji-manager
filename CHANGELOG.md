@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV2 托）：bench 接按步冻结包（cv #2379）——按 bench 跑哪一大步自动取测试集仓 `testsets/<书>/frozen/after-<大步>/` 的索引，按 sha256 从 R2 取包体、核 sha、解到 `bench-cache/frozen/`；`ctx.res` 填 `frozen`（索引目录，cv 框架起跑前核缺页）、`frozen_root`、`frozen_skip`（partial_steps 缺步页，bench 记 skipped：不计分、不记 0、不算通过）；`--arg frozen=<大步|none>` 可改；护栏总表加「有跳过页」一节；执行方领单前自检补装 zstandard。
 - PATCH（12-01，GM2，Sheldon 12-01 经 SJ 定「所有书的己已巳都是混刻、按文意判，日曰一样」）：`tools/dianjiao/context_pairs` 新缺省表 `缺省.tsv`（己已、已巳、己巳、日曰），`load(book=…)` 所有书都并缺省表、书表只加；`confuse_guard` 因此对史記等所有书都放过这四对（原来只有殿本、全唐文）；归属表 `attr: context` 可由 `GUJI_PAIR_ATTRIBUTION` 缺省并入；改掉「史记全开」旧注释。
 
 ## [0.7.53] - 2026-11-30

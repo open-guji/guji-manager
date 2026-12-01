@@ -97,6 +97,22 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             env["vol_pick"] = {"asked": list(vols), "gold": list(plan)}
     if gold is not None and spec.plan and not plan:
         return ("no_gold", f"{spec.id} 在 {book} 的金标里没有册 {vols}")
+    args = dict(x.split("=", 1) for x in (a.arg or []))
+    st = R.frozen_stage(spec, args)
+    if st:
+        # 按步冻结包（cv #2379）：测试集仓有这本书 after-<st> 的索引就取包、解开；ctx.res["frozen"]＝索引目录
+        # （cv 框架 preflight 核缺页、页图 sha），res["frozen_root"]＝解开的根（products/<册>/<step>/），
+        # res["frozen_skip"]＝partial_steps 里缺产物的页（bench 记 skipped：不计分、不记 0、不记通过）
+        _t0 = time.time()
+        got = R.frozen(ds, book, st, cache, offline=a.offline)
+        if got:
+            res["frozen"], res["frozen_root"] = str(got[0]), str(got[1])
+            env["frozen"] = got[2]
+            skip = R.frozen_skip(got[0])
+            if skip:
+                res["frozen_skip"] = skip
+                env["frozen"]["partial_pages"] = sum(len(v) for v in skip.values())
+        _tick("frozen", _t0)
     need = set(spec.needs)
     if need & {"config", "code", "raw", "products", "glyph_lib", "corpus", "models"}:   # corpus 要册配置里的钉子
         if not a.ws:
@@ -183,7 +199,6 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     if "bench5b" in need:
         res["bench5b"] = str(R.bench5b())
         env["bench5b"] = "train_bundle " + __import__("guji_manager.eval.bench_bundle", fromlist=["x"]).BUNDLE_SHA256[:12]
-    args = dict(x.split("=", 1) for x in (a.arg or []))
     if params:
         env["params"] = params
     return B.BenchCtx(book, list(plan) if plan else vols, work, res, pages=None,
@@ -243,6 +258,19 @@ def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
     return r, out
 
 
+def skip_note(d: dict | None) -> str:
+    """一份结果里「冻结包缺步、记 skipped 的页」。以 bench 报的 `metrics.skipped_pages` 为准（这些页不计分、不记 0、
+    不记通过）；bench 没报、而取资源层看到冻结包有缺步页（`env.frozen.partial_pages`）时也点出来，让人知道可能少测了。
+    都没有返回空串。"""
+    if not d:
+        return ""
+    n = (d.get("metrics") or {}).get("skipped_pages")
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        return f"跳过页 {n}"
+    p = ((d.get("env") or {}).get("frozen") or {}).get("partial_pages")
+    return f"冻结包缺步页 {p}（bench 未报 skipped_pages）" if p else ""
+
+
 def _print(r, out: Path) -> None:
     mark = STATUS_MARK.get(r.status, "?")
     pv = r.metrics.get(r.primary)
@@ -253,6 +281,9 @@ def _print(r, out: Path) -> None:
             print(f"    护栏 {g['metric']} {g['dir']} {g['limit']}：{g['value']} → {g['status']}")
     if r.against:
         print(f"    对照：好转 {r.against['better']}、变坏 {r.against['worse']}、其他 {r.against['other']}")
+    sk = skip_note({"metrics": r.metrics, "env": r.env})
+    if sk:
+        print(f"    {sk}（skipped 页不计分、不记 0、不算通过）")
     print(f"    结果 {out}")
 
 
@@ -578,6 +609,14 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
         L += [f"## 数值变了但 ok（{len(moved)}）", "", "| 单 | bench · 书 | 主指标 | 基线 |", "|---|---|---|---|"]
         L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} |" for r in moved]
         L.append("")
+    skipped = [r for r in rows if r.get("skip")]
+    if skipped:
+        # 冻结包 partial_steps 缺步的页（cv #2379）：不计分、不记 0、也不算通过；单子照五类判，这里单列让人看见少测了哪些
+        L += [f"## 有跳过页（{len(skipped)}）", "", ("> 冻结包里该步没有产物的页记 skipped：不计分、不记 0、不算通过"
+                                                  "（bench 报 `skipped_pages`；没报而冻结包有缺步页的也列出）。"), "",
+              "| 单 | bench · 书 | 判定 | 跳过页 |", "|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['skip']} |" for r in skipped]
+        L.append("")
     trans = [r for r in rows if r["cmp"] and (r["cmp"].get("baseline") or {}).get("kind") == "transition"]
     if trans:
         L += [f"比的是{BL.TRANSITION}的 {len(trans)} 张：" + "、".join(f"{r['bench']}·{r['book']}" for r in trans), ""]
@@ -732,11 +771,14 @@ def collect_guard(a, poll: int = 60) -> int:
         else:
             pv = d.get("primary") or {}
             pvs = f"{pv.get('name')}={pv.get('value')}  n={d.get('n')}"
+            sk = skip_note(d)
+            if sk:
+                pvs += f"  {sk}"
             mark = "✗" if j["bad"] else ("△" if j["why"] or j["cls"] != "ok" else STATUS_MARK.get(d.get("status"), "?"))
             print(f"{mark} {head}：{d.get('status')}【{j['cls']}】  {pvs}" + (f"——{'；'.join(j['why'])}" if j["why"] else "")
                   + _base_note(j["cmp"]))
         bad += j["bad"]
-        table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, **j})
+        table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d), **j})
     print(f"共 {len(rows)} 张：不过 {bad}、没跑完 {pend}、过 {len(rows) - bad - pend}")
     if not pend and table:
         f = Path(a.collect).expanduser()
