@@ -244,21 +244,26 @@ def collect(state: State, ver: str, r: dict, a) -> None:
 def finish_verdict(state: State, ver: str, r: dict, rows: list[dict], table: Path, judged: Path, a) -> None:
     from guji_manager.bench import autoguard as AG
     pv, prev = state.prev_judged(ver)
-    known = AG.known_keys(prev, state.list_json("known.json"))
+    extra = state.list_json("known.json")
+    known = AG.known_keys(prev, extra)
     v = AG.verdict(rows, known)
-    append_verdict(table, v, pv)
+    stale = AG.stale_known(rows, extra)
+    append_verdict(table, v, pv, stale)
     suite = r.get("suite") or {}
     suite_red = bool(suite.get("failed") or suite.get("errors"))
     r.update(judged=str(judged.relative_to(state.root)), table=str(table.relative_to(state.root)), verdict={
         "at": now(), "total": v["total"], "ok": v["ok"], "known_bad": len(v["known_bad"]),
         "new_bad": [f"{x['id']} {x['bench']}·{x['book']} {x['status']}【{x['cls']}】" for x in v["new_bad"]],
-        "suite_red": suite_red})
+        "suite_red": suite_red, "stale_known": [f"{e['bench']}·{e['book']}" for e, _ in stale]})
     head = f"【GM2 自动护栏→CV0】cv rc/v{ver} 头 {r['head'][:8]}："
     st = (f"manager 真全套 {suite.get('passed')} 过／{suite.get('failed', 0) + suite.get('errors', 0)} 红"
           if suite else "manager 真全套没跑")
     if not v["new_bad"] and not suite_red:
         msg = (f"{head}无新回归，可打 tag。护栏 {v['total']} 张：过 {v['ok']}、已知不过 {len(v['known_bad'])}"
                f"（同前，按同 bench＋书＋状态＋原因类认）；{st}。总表：{web(state, table)}")
+        if stale:
+            msg += f"\n可撤已知 {len(stale)} 条（本轮没对上，请确认后从 known.json 撤）：" + "、".join(
+                f"{e['bench']}·{e['book']}" for e, _ in stale)
     else:
         lines = [f"{x['id']} {x['bench']}·{x['book']}：{x['status']}【{x['cls']}】{(x.get('rcls') or '')} "
                  f"{'；'.join(x.get('why') or [])[:160]}" for x in v["new_bad"][:20]]
@@ -269,7 +274,7 @@ def finish_verdict(state: State, ver: str, r: dict, rows: list[dict], table: Pat
     r["notified_at"] = now()
 
 
-def append_verdict(table: Path, v: dict, prev_ver: str | None) -> None:
+def append_verdict(table: Path, v: dict, prev_ver: str | None, stale: list | None = None) -> None:
     L = ["", "## 自动判定（cv_guard_auto）", "",
          f"比对上一轮：{('v' + prev_ver) if prev_ver else '无（首轮，只认 known.json）'}；「同前已知」＝同 bench＋书＋状态＋五类＋原因类（CV0 12-01）。", "",
          f"- 新不过 {len(v['new_bad'])} 张" + ("：" + "、".join(f"{x['id']} {x['bench']}·{x['book']}" for x in v["new_bad"]) if v["new_bad"] else "")]
@@ -277,6 +282,11 @@ def append_verdict(table: Path, v: dict, prev_ver: str | None) -> None:
         L += [f"- 已知不过 {len(v['known_bad'])} 张：", ""]
         L += [f"  - {x['id']} {x['bench']}·{x['book']} {x['status']}【{x['cls']}】{x.get('rcls') or ''}：{why}"
               for x, why in v["known_bad"]]
+    if stale:
+        L += ["", f"## 可撤已知（{len(stale)}）", "",
+              "> known.json 里本轮没对上任何不过单的条目（CV0 12-01）：CV0 确认后从清单撤。", ""]
+        L += [f"- {e['bench']}·{e['book']}（{e.get('status')}【{e.get('cls')}】，负责 {e.get('owner') or '?'}）：{now}"
+              for e, now in stale]
     with table.open("a", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
 

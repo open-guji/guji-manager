@@ -111,3 +111,11 @@ def test_finish_verdict_uses_prev_round(tmp_path, monkeypatch):
     r2 = {"head": "abcdef0123", "suite": {"passed": 10, "failed": 1, "errors": 0, "failed_names": ["t::x"]}}
     CGA.finish_verdict(st, "0.10.15", r2, [_row("cut-2d", "sj")], table, judged, a)
     assert "先别打 tag" in sent[-1][1] and "t::x" in sent[-1][1]
+
+
+def test_stale_known_listed():
+    extra = [{"bench": "a", "book": "x", "status": "regressed", "cls": "regressed", "owner": "CV1"},
+             {"bench": "b", "book": "y", "status": "no_gold", "cls": "no_gold／金标变化"}]
+    rows = [_row("a", "x", id_="#5"), _row("b", "y", status="ok", cls="ok", bad=False, id_="#6")]
+    st = AG.stale_known(rows, extra)
+    assert [e["bench"] for e, _ in st] == ["b"] and "#6 ok" in st[0][1]

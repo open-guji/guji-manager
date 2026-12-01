@@ -122,3 +122,21 @@ def verdict(rows: list[dict], known: dict[tuple, str]) -> dict:
             new_bad.append(r)
     return {"new_bad": new_bad, "known_bad": known_bad, "total": len(rows),
             "ok": sum(1 for r in rows if not r.get("bad"))}
+
+
+def stale_known(rows: list[dict], extra: list[dict] | None) -> list[tuple[dict, str]]:
+    """已知清单里本轮没对上任何不过单的条目（CV0 12-01：连续一轮没对上就列进总表「可撤已知」，CV0 确认后再撤）。
+    → [(清单项, 本轮该 bench×书 的情况)]。"""
+    hit = {sig(r) for r in rows if r.get("bad")}
+    by = {(r.get("bench"), r.get("book")): r for r in rows}
+    out = []
+    for e in extra or []:
+        if not (e.get("bench") and e.get("book")):
+            continue
+        if sig({**e, "rcls": e.get("match_rcls", "")}) in hit:
+            continue
+        r = by.get((e["bench"], e["book"]))
+        now = (f"本轮 {r.get('id')} {r.get('status')}【{r.get('cls')}】{r.get('rcls') or ''}"
+               f"{'' if r.get('bad') else '，不算不过'}") if r else "本轮没跑这张"
+        out.append((e, now))
+    return out

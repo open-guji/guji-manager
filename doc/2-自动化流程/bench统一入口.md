@@ -92,5 +92,6 @@ Sheldon 11-28 定：建 `bench_runs` 表，只有带 `--publish` 才写（`run`�
 1. **交单**：cv 有还没打 tag 的 `rc/vX.Y.Z`（≥ `GUARD_AUTO_SINCE`），头稳定 20 分钟后：在 rc 头配 manager dev 跑真全套，再 `guard --job --heavy --cv <头>`（`--manager-min` 取 manager 最新 tag；金标钉交单时测试集仓 HEAD）。rc 换头＝整轮重交。
 2. **收单**：`guard --collect` 跑齐后出总表初稿和 `<清单>-判定.json`，「同前已知」＝上一轮（较低版本）或 `known.json` 里**同 bench＋书＋状态＋五类＋原因类**的不过（原因类变了不放过，CV0 12-01）。没有新不过且全套不红＝发 CV0「可打 tag」；否则列新不过的单号。
 3. **升基线**：`vX.Y.Z` tag 出来、tag 树＝护栏所跑 rc 头树后 `baseline --promote vX.Y.Z --auto`：status ok、trust ok、金标冻结且与基线同、`frozen_config_drift` 空、`score_rev` 与基线同（cv `BenchSpec.score_rev`，改计分口径 +1）、带方向的护栏指标对基线持平或变好（主指标没登记方向时不许变）、不在 `no_promote.json`，全满足才自动升；首个基线直接升。其余写进 `<清单>-升基线.json` 的 held，发 GM2 出卡给用户点，点了执行 `guji bench baseline --promote vX.Y.Z --from <清单> --only-jobs <单号…>`。
-4. 本地看要做什么：`python scripts/cv_guard_auto.py tick --state <guard-auto 检出> --cv <cv 检出> --dry-run`；接入手动交的一轮：`… adopt --state … --ver 0.10.14 --manifest <清单> --head <rc 头>`。
+4. known.json 里本轮没对上任何不过单的条目，总表末尾列「可撤已知」并随结论告诉 CV0，CV0 确认后再撤（CV0 12-01）。
+4b. 本地看要做什么：`python scripts/cv_guard_auto.py tick --state <guard-auto 检出> --cv <cv 检出> --dry-run`；接入手动交的一轮：`… adopt --state … --ver 0.10.14 --manifest <清单> --head <rc 头>`。
 仓库密钥：`JOBSDB_TOKEN`、`GUJI_DATA_TOKEN_PROD`、`CLAUDE_RELAY_TOKEN`。
