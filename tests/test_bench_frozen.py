@@ -170,3 +170,60 @@ def test_old_cv_without_frozen_pack(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "_frozen_mod", lambda: None)
     assert R.frozen(ds, "988g3f0wsu", "cut", tmp_path / "cache") is None
     assert R.frozen_skip(d) == {}
+
+
+def test_cache_key_follows_pack_sha(tmp_path, monkeypatch):
+    """页表加页后指纹不变、包体换了：要用新包，不能沿用按指纹解过的旧目录（12-01 CV2 报朱楓林集跳过 7 页）。"""
+    pytest.importorskip("zstandard")
+    monkeypatch.setenv("GUJI_DATA_CACHE", str(tmp_path / "blobs"))
+    ds = _ds(tmp_path)
+    _pack(ds, tmp_path)
+    cache = tmp_path / "cache"
+    old = R.frozen(ds, "988g3f0wsu", "cut", cache, offline=True)[1]
+    # 同指纹、加了一页的新包
+    members = [("products/42/row_segment/p0001.json", b'{"a":1}'), ("products/42/row_segment/p0003.json", b'{"a":3}')]
+    blob = F._tar_zst(members)
+    sha = hashlib.sha256(blob).hexdigest()
+    f = ds / "testsets/shiji/frozen/after-cut/abc123def456.json"
+    man = json.loads(f.read_text(encoding="utf-8"))
+    man["pack"] = {**man["pack"], "sha256": sha, "bytes": len(blob)}
+    f.write_text(json.dumps(man), encoding="utf-8")
+    from open_guji_cv.datastore.client import BlobCache
+    p = Path(BlobCache().path(sha))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(blob)
+    new = R.frozen(ds, "988g3f0wsu", "cut", cache, offline=True)[1]
+    assert new != old and (new / "products/42/row_segment/p0003.json").is_file()
+    # 旧版留下的 .done（没记包体 sha）：同目录名也重解
+    (new / ".done").write_text('{"fingerprints": ["abc123def456"]}', encoding="utf-8")
+    (new / "products/42/row_segment/p0003.json").unlink()
+    again = R.frozen(ds, "988g3f0wsu", "cut", cache, offline=True)[1]
+    assert (again / "products/42/row_segment/p0003.json").is_file()
+
+
+def _promote_args(tmp, man, allow=False):
+    f = tmp / "guard.json"
+    f.write_text(json.dumps(man), encoding="utf-8")
+    return argparse.Namespace(promote="v0.10.11", from_manifest=str(f), dry_run=False, allow_skipped=allow, cv_repo=None)
+
+
+def test_promote_blocks_skipped_pages(tmp_path, monkeypatch, capsys):
+    """有跳过页（冻结包缺页）的结果缺省不升基线；--allow-skipped 才升。"""
+    from guji_manager import _cv
+    from guji_manager.bench import publish as P
+    res = {1: {"status": "ok", "bench": "cut-2d", "book": "98y6h42f41", "metrics": {"skipped_pages": 7,
+               "skipped_pages_list": ["03:5"]}, "env": {"cv_git": "abc"}},
+           2: {"status": "ok", "bench": "cut-2d", "book": "988g3f0wsu", "metrics": {}, "env": {"cv_git": "abc"}}}
+    monkeypatch.setattr(cli, "_job_result", lambda db, S, jid: ("succeeded", res[jid], jid))
+    monkeypatch.setattr(cli, "_cv_repo", lambda a: tmp_path)
+    monkeypatch.setattr(cli, "_tree", lambda repo, ref, fetch: "T")
+    monkeypatch.setattr(_cv.jobs_store, "DB", lambda: None, raising=False)
+    up = []
+    monkeypatch.setattr(P, "promote", lambda d, ver, job: (up.append(job), (f"r{job}", "改"))[1])
+    man = {"jobs": [{"id": 1, "bench": "cut-2d", "book": "98y6h42f41"}, {"id": 2, "bench": "cut-2d", "book": "988g3f0wsu"}]}
+    cli._promote(_promote_args(tmp_path, man))
+    out = capsys.readouterr().out
+    assert up == [2] and "跳过页 7" in out and "不升" in out
+    up.clear()
+    cli._promote(_promote_args(tmp_path, man, allow=True))
+    assert up == [1, 2]

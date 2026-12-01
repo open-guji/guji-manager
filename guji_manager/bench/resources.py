@@ -935,9 +935,19 @@ def frozen(ds: Path, book: str, stage: str, cache: Path, offline: bool = False) 
         return None
     import hashlib
     fps = sorted(str(m["fingerprint"]) for m in indexes)
-    tag = hashlib.sha256(",".join(fps).encode()).hexdigest()[:12]
+    # 缓存键带上各包体 sha256：页表加页后指纹（只看各步 self_hash）不变、包体却换了，只按指纹认会一直用旧目录，
+    # 新加的页全被当缺页（12-01 CV2 报朱楓林集跳过 7 页）
+    packs = sorted(f"{m['fingerprint']}:{m['pack']['sha256']}" for m in indexes)
+    tag = hashlib.sha256(",".join(packs).encode()).hexdigest()[:12]
     root = cache / "frozen" / book / f"after-{stage}-{tag}"
     done = root / ".done"
+    if done.is_file():
+        try:
+            had = json.loads(done.read_text(encoding="utf-8")).get("packs")
+        except (ValueError, OSError):
+            had = None
+        if had != packs:                                   # 旧版留下的（没记包体 sha）或对不上：重解
+            shutil.rmtree(root, ignore_errors=True)
     if not done.is_file():
         try:
             import zstandard  # noqa: F401
@@ -971,7 +981,7 @@ def frozen(ds: Path, book: str, stage: str, cache: Path, offline: bool = False) 
         shutil.rmtree(root, ignore_errors=True)
         root.parent.mkdir(parents=True, exist_ok=True)
         tmp.rename(root)
-        done.write_text(json.dumps({"fingerprints": fps}, ensure_ascii=False) + "\n", encoding="utf-8")
+        done.write_text(json.dumps({"fingerprints": fps, "packs": packs}, ensure_ascii=False) + "\n", encoding="utf-8")
     summary = {"stage": stage, "dir": str(idx_dir.relative_to(ds)) if idx_dir.is_relative_to(ds) else str(idx_dir),
                "fingerprints": fps, "packs": {m["fingerprint"]: m["pack"]["sha256"][:12] for m in indexes},
                "packed_by_cv": sorted({str(m.get("packed_by_cv")) for m in indexes}),
