@@ -6,6 +6,12 @@
 
 - PATCH（12-01，GM2，用户同意、CV0 定口径）：cv 发版护栏自动化。`scripts/cv_guard_auto.py` 配 `.github/workflows/cv-guard-auto.yml`（先只手动触发）：盯 cv rc 头→跑 manager 真全套＋`guard --job --heavy` 交整轮→收单出总表、按「同 bench＋书＋状态＋五类＋原因类」认同前已知、结论发 CV0→打 tag 后自动升基线、其余发 GM2 出卡；状态与总表存本仓 `guard-auto` 分支。`guard --collect` 另写 `<清单>-判定.json`；`baseline --promote` 加 `--auto`（只升 trust ok、金标未变、无冻结包漂移、score_rev 未变、带方向的护栏指标持平或变好、不在 `--hold-list` 的）、`--only-jobs`、`--promote-out`。判定逻辑在 `bench/autoguard.py`。
 
+## [0.7.71] - 2026-12-01
+
+- 从 dev 88b033d5 切（#1538 bench guard 测试集仓缺 guards/ 时报错）。
+
+- PATCH（12-01，GM2，CV0 要在 v0.10.15 护栏前发）：`guji bench guard` 排清单时测试集仓没有 `guards/`（如 `--no-checkout` 克隆）就报错停下，不再静默当成「没登记护栏」、漏排只在 dataset `guards/*.yaml` 登记的 bench（v0.10.14 护栏漏排 read-3a-nearform·全唐文，事后补交）。
+
 ## [0.7.70] - 2026-12-01
 
 - 从 dev 46546371 切（#1535 rename_volume 认负数补格号）。
