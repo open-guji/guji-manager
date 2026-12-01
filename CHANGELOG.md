@@ -2,7 +2,9 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-## [未发版]
+## [0.7.64] - 2026-12-01
+
+- 从 dev 93b4c018 切（#1511 人判的文意裁定当人裁；另带 #1424 GM4 collect-all Action 工作流，CHANGELOG 行误落在旧节）。
 
 - PATCH（12-01，GM2，CV0 要、CV3 核查）：人判的文意裁定当人裁。①`guji ctx-ruling write --human-by <人>`：记 `actor=user`、`reviewer`、`payload.level=human`、`by`（同 cv #2412 `RulingStore.put(human_by=)`，不给逐字节同）。②撤例／改标的作废判定（`glyph_audit`）与 `glyph-db keep-human` 把这格有人判文意裁定（`kind=ctx_ruling` 且 `actor=user`／`payload.level=human`／旧来路 `payload.model` ∈ {`user-quick-page`、`人看图核(形近字线)`}）算人裁来路：普通撤改会写作废标记、推库红线闸拦下；keep-human 照它的格写人裁 confirm。`levels.event_level` 对 ctx_ruling 仍给 None（不当钉，读法不变）。③回填入口 `python -m guji_manager.datastore.human_ctx_backfill --by <人> [--apply]`（只改 rulings 里这两类行的 actor／reviewer／level／by，加 `level_backfill`）；12-01 已实回填 28 行（殿本 26、史記 2 含 ~u 副本，import 5710／5711）。
 
