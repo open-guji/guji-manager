@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 定）：`guji bench run` 给了 `--label`、没写 `--arg frozen=…`，而这个 bench 缺省从测试集冻结包起跑（切字、识字类）时直接报错，不再让冻结包静默顶掉 `--label` 的上游（要量包的上游加 `--arg frozen=none`，要用冻结包就别给 `--label`）。`guji bench guard --collect` 总表各类与「数值变了但 ok」加「上游」列：结果 `env.layout_from`，没记就看 `env.frozen`／`env.products`。起因：vline_track 六书 A/B 首批切字 bench（#19990–20031）给了两臂各自的包，实际都量冻结包，两臂一样，作废重交。
 - PATCH（12-01，GM2，CV0 定）：单子 params 覆盖了书层没写的键时提示（不拦）。交单（`guji job submit --params`）交单机读得到书层就打一行警告；执行方跑 rerun／ab 前按本单 cv 读书层（组、基础配置、册 yaml，不含运行覆盖）核一遍，有就记结果 `check/params_not_in_book`、事件打警告、存包说明加「单子层参数未入书层：步.键」（新模块 `jobs/params_note.py`）。起因：全唐文 031–060 补跑单 `cell_shrink.manual_ink_fit` 只写在单子 params，书层复现不出产物，status 判过期、冻结包与 bench 对不上。
 - PATCH（12-01，GM2，CV0 定）：`guji bench guard --collect` 总表另列「单子层开关未入书层」：冻结包漂移（`env.frozen_config_drift`）的步出自来源产物包那张单子的 params（包说明里的标记，老单按「（任务 #N）」查 params），归这一类、不归「书层换钉·需重冻」，不拦。bench 结果 `env.frozen` 加 `sources`（各册冻结包的来源产物包）。
 
