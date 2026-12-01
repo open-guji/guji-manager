@@ -53,7 +53,7 @@
 
 放行标准（两次独立判断一致且都高置信即放行）、按刻形记字对与纯文意字组的例外、AI 字≠参校字的处理、人要看的字一律走线上待审单、`released` 状态怎么记，都是「怎么用」的经验，已迁到 guji-agent：[AI放行口径与留痕](https://github.com/open-guji/guji-agent/blob/main/plugins/guji/knowledge/3-%E6%96%87%E6%84%8F%E4%B8%8E%E7%9F%A5%E8%AF%86/AI%E6%94%BE%E8%A1%8C%E5%8F%A3%E5%BE%84%E4%B8%8E%E7%95%99%E7%97%95.md)。本页只留命令与字段规格。
 
-涉及的工具仍在本仓：`tools/dianjiao/carve_pairs.py`（`blocked(判出字, 候选, 字对表, 书文现字)`，表路径可用环境变量 `GUJI_CARVE_PAIRS`）、`tools/dianjiao/context_pairs.py`（`load`／`gate_blocked`，名单 `tools/dianjiao/context_pairs/<书>.tsv`，数据目录 `config/groups/pair_attribution.yaml` 写 `attr: context`）。
+涉及的工具仍在本仓：`tools/dianjiao/carve_pairs.py`（`blocked(判出字, 候选, 字对表, 书文现字)`，表路径可用环境变量 `GUJI_CARVE_PAIRS`）、`tools/dianjiao/context_pairs.py`（`load`／`gate_blocked`，名单 `tools/dianjiao/context_pairs/缺省.tsv`（所有书）＋`<书>.tsv`（只加），数据目录 `config/groups/pair_attribution.yaml` 写 `attr: context`）。
 
 ## 四、和「v0.1 之后不重跑、直接改待审单」接上
 
