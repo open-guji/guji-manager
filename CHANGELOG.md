@@ -2,7 +2,9 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-## [未发版]
+## [0.7.58] - 2026-12-01
+
+- 从 dev 02d0f07a 切（#1485 实例号册段换新名再比事件 key）。
 
 - PATCH（12-01，GM2，CV3 演练 v0.7.57 查出）：库实例号与事件 key 比对前，册段过一遍册旧名→新名（`core.volume_alias`，册 yaml `aliases`；事件读出来已是新名）。殿本库里 `v2:vol01:193:3:4`、事件读出来 `01:193:3:4`，以前只去 `v2:` 比永远对不上：keep-human 报「没有人裁 confirm」，普通 glyph_audit 撤／改人裁刻例一律作废（且作废标记按旧名写、cv 也认不上）。`glyph_audit.event_key`／`db_id_for`：`_latest_human_shapes`、作废标记、keep_human 闸与 `ops/keep_human` 一起改；人裁进库／撤回／回库重放的消费器（`feedback/consumers.py` 四处 `v2:{key}`）改用 `db_id_for`——库里这格挂在旧册名下就认旧号，不再在旁边另进一份（朱楓林集 9 格 `v2:01`／`v2:1` 重复即此）。
 
