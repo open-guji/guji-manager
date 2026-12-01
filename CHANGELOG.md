@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- 测试（12-01，GM2，跑 cv #2387 全套）：code_deps 覆盖测试登记 `row_segment → seg.lattice`（cv #2387 逐线候选影子键，缺省关；开着时经 `lattice_rev` 判过期），先挂 `PENDING_CV`，cv 合进 dev 后删。
 - PATCH（12-01，GM2，CV2 托）：bench 接按步冻结包（cv #2379）——按 bench 跑哪一大步自动取测试集仓 `testsets/<书>/frozen/after-<大步>/` 的索引，按 sha256 从 R2 取包体、核 sha、解到 `bench-cache/frozen/`；`ctx.res` 填 `frozen`（索引目录，cv 框架起跑前核缺页）、`frozen_root`、`frozen_skip`（partial_steps 缺步页，bench 记 skipped：不计分、不记 0、不算通过）；`--arg frozen=<大步|none>` 可改；护栏总表加「有跳过页」一节；执行方领单前自检补装 zstandard。cv 早于 #2379（没有 eval.frozen_pack）时不取包、不填 res，照旧跑。（#1469、#1472）
 
 ## [0.7.54] - 2026-12-01
