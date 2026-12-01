@@ -60,7 +60,7 @@ def test_gold_click_saves_and_restores(browser, tmp_path):
     db = page.evaluate("window.__db")
     docs = [v for k, v in db.items() if "/i_" in k]
     assert len(docs) == 1 and docs[0]["pick"] == "白" and docs[0]["how"] == "click" and docs[0]["verdict"] == "char"
-    assert docs[0]["tpl_version"] == "1.2.0" and docs[0]["page_type"] == "gold_sample"
+    assert docs[0]["tpl_version"] == "1.3.0" and docs[0]["page_type"] == "gold_sample"
     assert "【百】" in page.inner_text(".ctx")                      # 整理本字进上下文
     # 清掉本机暂存，只靠后台读回
     page2, errs2 = _open(browser, html, db=db)
@@ -197,3 +197,53 @@ def test_codepoint_glyph_img_shown(browser, tmp_path):
     assert page.locator(".pt img.gi").count() == 1 and page.locator(".lab .g img.gi").count() == 1
     assert page.locator(".opt .s img.gi").count() == 1
     assert not errs, errs
+
+
+SLOW_MOCK = """
+window.__db = window.__db || {};
+window.__slow = true;
+window.claude = {use: async () => ({
+  doc: p => ({set: async d => { if (window.__slow && p.includes('/i_')) await new Promise(r => setTimeout(r, 400));
+                                window.__db[p] = JSON.parse(JSON.stringify(d)); },
+              delete: async () => { delete window.__db[p]; }}),
+  collection: c => ({get: async () => ({docs: Object.entries(window.__db).filter(([k]) => k.startsWith(c + '/')).map(([k, v]) => ({id: k.slice(c.length + 1), data: () => v}))})}),
+})};
+"""
+
+
+def test_char_grid_page_ok_in_page_doc_and_pending(browser, tmp_path):
+    """全唐文 11-30：按「本页没问题」后逐项文档 1 秒去抖顺序写，关页快就丢尾巴。
+    s_ 文档要一次带上 page_ok 列表和各格完整文档；没写完时按钮旁提示「还有 N 格未存后台」。"""
+    from guji_manager.review_pages import results
+    from tests.review_pages.test_review_pages import PNG
+    img = tmp_path / "a.png"; img.write_bytes(PNG)
+    out = tmp_path / "c.html"
+    B.build("char_grid", [dict(id=f"1:{i}:1:1", pre="以", cov=0.9, img=str(img)) for i in range(6)], "b1", out, per_page=6)
+    page = browser.new_page()
+    errs = []
+    page.on("pageerror", lambda e: errs.append(str(e)))
+    page.add_init_script(SLOW_MOCK)
+    page.goto(f"file://{out}")
+    page.wait_for_timeout(300)
+    page.locator(".tile").nth(2).click()
+    page.click("#next")
+    page.wait_for_timeout(300)
+    assert "未存后台" in page.inner_text("header")              # 逐项文档还在慢慢写
+    db = page.evaluate("window.__db")
+    s = [v for k, v in db.items() if "/s_" in k]
+    assert len(s) == 1
+    s = s[0]
+    assert s["kind"] == "secs" and len(s["ids"]) == 6
+    assert sorted(s["page_ok"]) == sorted(f"1:{i}:1:1" for i in range(6) if i != 2)
+    assert len(s["page_items"]) == 6 and {d["id"]: d["bad"] for d in s["page_items"]}["1:2:1:1"] is True
+    # 页面此刻被关：逐项文档没写全，expand 用 s_ 文档补齐
+    docs = list(db.values())
+    assert len([d for d in docs if d.get("how")]) < 6
+    flat = results.flatten(docs)
+    assert len(flat) == 6 and flat["1:2:1:1"]["bad"] is True and flat["1:0:1:1"]["how"] == "page_ok"
+    assert results.tail_gaps(docs) == []
+    page.wait_for_timeout(4000)
+    assert "未存后台" not in page.inner_text("header")
+    db = page.evaluate("window.__db")
+    assert len([k for k in db if "/i_" in k]) == 6
+    assert not errs

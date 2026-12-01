@@ -72,8 +72,9 @@ def labels_from_docs(docs: list[dict]) -> dict[tuple[str, str], dict]:
 
     认两种：逐项文档（_store.js：项 id＝`格号|sha`，字段 cell、vol、sha、key、keys、label、how、t）
     和页面「导出」的 JSON（{page_type, labels:[…]}）。没有 how 的不算确认（how=page_ok 是翻页时记的干净）。"""
+    from .results import expand
     rows = []
-    for d in docs:
+    for d in expand(docs):          # s_ 文档补齐丢尾的逐项文档
         if isinstance(d.get("labels"), list):
             rows += [dict(x, page_type=d.get("page_type")) for x in d["labels"]]
         else:
