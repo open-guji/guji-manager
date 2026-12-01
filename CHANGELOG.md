@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM4，朱楓林集反馈 `guji land --apply` 发站后「不退」）：`guji land` 发站前打印排队说明，`verify_live` 每次轮询没读到时打印剩余等待，只加 stderr 输出，不改行为。
+
 - 测试（12-01，GM2，跑 cv #2359 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_agree`（经 `agree_sha` 进参数指纹）；新 `PENDING_CV` 让 cv 未合前的条目不报「已不 import」。
 
 - PATCH（12-01，GM2，cv #2352 `row_segment.alt_k` 一列可出多份备选）：`alt_cut.pick_columns`（审页裁图、排除名单改绑、hard-items 等离线读者）一列多份备选时只认 a1（旧产物没有 `alt_id` 读作 a1），与 cv `PageCells.with_alt`、cell_shrink 只给 a1 出字块一致；原来按 dict 覆盖会取到最后一份。现产物（没书开 alt_k）行为不变。
