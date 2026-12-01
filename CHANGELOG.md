@@ -2,7 +2,9 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-## [未发版]
+## [0.7.68] - 2026-12-01
+
+- 从 dev a5514fb3 切（#1529 人判文意裁定按批名认）。
 
 - PATCH（12-01，GM2，CV0 同意 T1 对账结果）：人判文意裁定再认一批：`glyph_audit.HUMAN_CTX_BATCHES`（按批名 `~` 前部分认，现只有全唐文 `wang-sheldon-20261127`，model=claude-session、依据「Sheldon 11-27 看图定」），作废判定、keep-human 与回填入口 `human_ctx_backfill` 都认；12-01 已实回填 54 行（import 5782），重跑 0，这 54 格在作废表、撤例账 0 命中。
 
