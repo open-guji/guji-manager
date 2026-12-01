@@ -119,7 +119,7 @@ function exportAll(){
 function next(){
   const its=list().slice(st.page*P,(st.page+1)*P);
   for(const it of its)for(const c of it.crops)if(!labOf(it,c))setLab(it,c,"clean","page_ok");
-  saveDoc("s_b"+D.book+"_p"+st.page,{kind:"secs",page:st.page,secs:takeSecs(),ids:its.flatMap(it=>it.crops.map(c=>K(it,c)))});
+  S.savePage("s_b"+D.book+"_p"+st.page,st.page,its.flatMap(it=>it.crops.map(c=>K(it,c))));
   st.seen=Math.max(st.seen,st.page+1);
   if(st.page<NP()-1)st.page++;else{S.flush();showOut(exportAll())}
   render();scrollTo(0,0);

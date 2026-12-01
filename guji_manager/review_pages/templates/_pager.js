@@ -5,7 +5,7 @@ function makePager(o){
   const KEY=o.key+"-"+D.book+"-"+D.tpl_version;
   const idOf=x=>x.id??x.key;
   const idx={};o.all.forEach((x,i)=>idx[idOf(x)]=i);
-  const S=makeStore({key:KEY,legacy:o.legacy,pageOf:id=>Math.floor((idx[id]??0)/o.per),
+  const S=makeStore({key:KEY,legacy:o.legacy,carry:o.key+"-"+D.book+"-",has:id=>id in idx,pageOf:id=>Math.floor((idx[id]??0)/o.per),
     docOf:(id,raw)=>{const it=o.all[idx[id]];return it?o.doc(it,raw||{}):{}}});
   const st=S.st;
   const list=()=>o.filterKey&&st.f?o.all.filter(x=>x[o.filterKey]===st.f):o.all;
@@ -44,7 +44,7 @@ function makePager(o){
   function next(){
     const its=pageItems();
     for(const it of its){const id=idOf(it);if(!S.how(id))S.set(id,{},"page_ok")}
-    saveDoc("s_b"+D.book+"_p"+st.page,{kind:"secs",page:st.page,secs:takeSecs(),ids:its.map(idOf)});
+    S.savePage("s_b"+D.book+"_p"+st.page,st.page,its.map(idOf));
     st.seen=Math.max(st.seen,st.page+1);
     if(st.page<NP()-1)st.page++;else showOut(exportAll());
     render();scrollTo(0,0)}

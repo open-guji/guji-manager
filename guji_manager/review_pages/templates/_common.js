@@ -10,12 +10,22 @@ function setSync(t){const e=$("sync");if(e)e.textContent=t}
 async function initDB(onReady){try{DB=await claude.use("db");if(DB&&onReady)await onReady()}catch(e){}}
 // 后台 db 的文档 id 只认 ASCII：字母、数字、下划线原样，其余（中文书名、- 等）按 UTF-8 字节写成 -xx，一一对应不撞号
 function safeId(s){return Array.from(new TextEncoder().encode(String(s)),b=>/[A-Za-z0-9_]/.test(String.fromCharCode(b))?String.fromCharCode(b):"-"+b.toString(16).padStart(2,"0")).join("")}
+// 整份文档写一次；失败按 2、5、10、20 秒重试，重试期间算「未存后台」（showPend 显示在翻页按钮旁）。
+let PEND_DOCS=0;
+function pendChanged(){if(typeof showPend==="function")showPend()}
 async function saveDoc(id,doc){
   id=safeId(id);
   doc=Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book},doc);
-  if(!DB){setSync("未联网存档（只存在本浏览器）");return}
-  try{await DB.doc((D.coll||"review")+"/"+id).set(doc);setSync("已存后台 · "+id)}
-  catch(e){setSync("后台存档失败："+(e.code||e.message))}
+  if(!DB){setSync("未联网存档（只存在本浏览器）");return false}
+  PEND_DOCS++;pendChanged();
+  try{
+    for(const w of [0,2000,5000,10000,20000]){
+      if(w)await new Promise(r=>setTimeout(r,w));
+      try{await DB.doc((D.coll||"review")+"/"+id).set(doc);setSync("已存后台 · "+id);return true}
+      catch(e){setSync("后台存档失败，重试中："+(e.code||e.message))}
+    }
+    setSync("后台存档失败（"+id+"），请别关页，点「导出」复制备份");return false;
+  }finally{PEND_DOCS--;pendChanged()}
 }
 function lsGet(k,d){try{const s=localStorage.getItem(k);return s?Object.assign(d,JSON.parse(s)):d}catch(e){return d}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}

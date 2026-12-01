@@ -110,6 +110,8 @@ def main(argv=None):
     p = sub.add_parser("cp-apply"); p.add_argument("--results", required=True); p.add_argument("--who", default="用户")
     p.add_argument("--items", help="出页时的 items.jsonl；给了就列出还没确认的组")
     p = sub.add_parser("unconfirmed"); p.add_argument("--items", required=True); p.add_argument("--results", required=True)
+    p = sub.add_parser("tail-gaps", help="疑似丢尾：人已按「本页没问题」（有 s_ 文档），却有格没有逐项文档")
+    p.add_argument("--results", required=True, help="后台结果文档目录（*.json，一份一个文档）")
     p = sub.add_parser("ctx2-export"); p.add_argument("--packs", required=True, help="<目录>/<册>/char_decide（或旧名 seed_admit）/p*.json")
     p.add_argument("--groups", default="日曰,己已巳"); p.add_argument("--out", required=True)
     p.add_argument("--half", action="store_true", help="只取半格（小注）"); p.add_argument("--include-admitted", action="store_true")
@@ -341,6 +343,12 @@ def main(argv=None):
             rounds.append((ctx2._load(a.a2), ctx2._load(a.b2)))
         rows = ctx2.decide_rounds(cells, rounds)
         print(json.dumps(ctx2.write(rows, a.out, a.round), ensure_ascii=False))
+    elif a.cmd == "tail-gaps":
+        from . import results
+        gaps = results.tail_gaps(_docs(a.results))
+        print(f"{len(gaps)} 页疑似丢尾，共缺 {sum(len(g['missing']) for g in gaps)} 项")
+        for g in gaps:
+            print(f"{g['page_type']}\t{g['book']}\t第{g['page']}页\t缺 {len(g['missing'])}/{g['n_ids']}\t" + "、".join(map(str, g["missing"][:20])))
     elif a.cmd == "unconfirmed":
         from . import results
         its = build_mod.read_items(a.items)
