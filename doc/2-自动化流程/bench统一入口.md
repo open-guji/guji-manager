@@ -36,7 +36,7 @@
 | torch、gpu、ocr | 只核环境 |
 
 **按步冻结包**（cv #2379，12-01 起；不是 needs 里的一项，按 bench 跑哪一大步自动取）：bench 从上一大步之后的冻结包起跑——`steps` 里最靠前的是切字步（含 `cut_gate` 等出口闸）的用 after-layout，识字步用 after-cut，定字步用 after-read；第一大步的、`mode: read` 的不用。`--arg frozen=<layout|cut|read|none>` 或登记表 `BenchSpec.frozen` 可改。
-索引在测试集仓 `testsets/<书>/frozen/after-<大步>/<指纹12>.json`（书按目录名或 pages.yaml 的 `book_id` 认，殿本短工作区 id 先换书 ID），这本书没有就照旧、不报缺。有就按索引的 sha256 经 guji-data Worker 从 R2 取包体（读令牌即可，同模型文件；本机缓存 `GUJI_DATA_CACHE` 有就不下），核 sha 后解到 `bench-cache/frozen/<书>/after-<大步>-<合指纹>/`，同一组指纹复用。取不到、sha 不符、管线环境没装 `zstandard`（执行方领单前自检补装）都报缺资源，不回退到现行产物。
+索引在测试集仓 `testsets/<书>/frozen/after-<大步>/<指纹12>.json`（书按目录名或 pages.yaml 的 `book_id` 认，殿本短工作区 id 先换书 ID），这本书没有就照旧、不报缺。有就按索引的 sha256 经 guji-data Worker 从 R2 取包体（读令牌即可，同模型文件；本机缓存 `GUJI_DATA_CACHE` 有就不下），核 sha 后解到 `bench-cache/frozen/<书>/after-<大步>-<合键>/`（合键＝各包「指纹:包体 sha256」，页表加页后指纹不变、包体变了也换目录），同一组包体复用。取不到、sha 不符、管线环境没装 `zstandard`（执行方领单前自检补装）都报缺资源，不回退到现行产物。
 填进 `ctx.res`：`frozen`＝索引目录（cv 框架起跑前据此核缺页、页图 sha，对不上判 failed）、`frozen_root`＝解开的根（下有 `products/<册>/<step>/`）、`frozen_skip`＝索引 `partial_steps` 里的步、没有该步产物的页 `{册: {页: [缺的步…]}}`。**这些页 bench 记 skipped：不计分、不记 0、不算通过**，跳过页数报在 `metrics.skipped_pages`。`env.frozen` 记大步、各指纹与包 sha、出包的 cv、页数、`partial_pages`（冻结包缺步页数）。
 
 **钉子**：各册生效的 cv_version、code、glyph_pin、corpus、model 及来自哪一层（含配置组），与 `guji job precheck` 同一读法（`jobs.precheck.pins_of`），整份记进 `env.pins`。`mode: run` 的 bench 开跑前再核：书仓 `code/` 与钉的 `k<N>` 不一致报缺资源；册钉的 cv_version 与本机 cv 不同只提醒（记 `env.pin_warnings`），因为 bench 本来常拿新 cv 量老书。
@@ -68,6 +68,7 @@ compare_to、run，output.pack 恒 false）；带 `--publish` 才另写 `bench_r
 `guji bench guard [--heavy] [--book …] --job [--cv <ref>] [--publish] [--wait]`：护栏清单（同本机 guard 的口径）每个 bench×书 拆一张 kind=bench 单，各执行机并行跑；清单写到 `bench-results/guard-jobs/<时间>.json`。同配置（同 cv 提交、同参数）已有排队／在跑／成功的单就指向原单、不另跑（`--again` 强交）。`--dry-run` 只列要交哪些。
 `guji bench guard --collect <清单> [--wait] [--wait-timeout 秒]` 收结果判过不过，口径同本机 guard：regressed、failed、护栏指标没出数、登记了金标却 skipped／no_gold、单子结束了却没有 bench 结果，都算不过。退出码 0 过、1 不过、2 还有没跑完的（没给 `--wait`）。`guard --job --wait` 交完就等着收。`--legacy` 老框架护栏不进任务库，本机另跑。
 总表初稿另有「有跳过页」一节：bench 报了 `skipped_pages` 的单、以及 bench 没报而冻结包有缺步页（`env.frozen.partial_pages`）的单都列出来，单子本身照五类判。
+有跳过页（`metrics.skipped_pages`>0）的结果缺省不当基线：`baseline --promote` 不升、`--publish --baseline` 只写普通结果；确认少测这些页也可当基线再加 `--allow-skipped`。
 
 ## 写进中心库（`--publish`）
 

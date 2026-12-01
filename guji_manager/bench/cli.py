@@ -258,6 +258,12 @@ def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
     return r, out
 
 
+def skipped_pages(d: dict | None) -> int:
+    """bench 报的跳过页数（`metrics.skipped_pages`，冻结包缺上游产物的页）；没报为 0。"""
+    n = ((d or {}).get("metrics") or {}).get("skipped_pages")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+
+
 def skip_note(d: dict | None) -> str:
     """一份结果里「冻结包缺步、记 skipped 的页」。以 bench 报的 `metrics.skipped_pages` 为准（这些页不计分、不记 0、
     不记通过）；bench 没报、而取资源层看到冻结包有缺步页（`env.frozen.partial_pages`）时也点出来，让人知道可能少测了。
@@ -303,8 +309,12 @@ def _maybe_publish(a, r, out: Path) -> None:
         print(f"    不写中心库：{r.status} 没有结论（只发 {'／'.join(PUBLISHABLE)}；CV0 11-29）")
         return
     from . import publish as P
+    base = a.baseline
+    if base and skipped_pages({"metrics": r.metrics}) and not getattr(a, "allow_skipped", False):
+        print(f"    ⚠ {skip_note({'metrics': r.metrics})}：不标基线，只当普通结果写（确认可当基线加 --allow-skipped）")
+        base = False
     try:
-        rid = P.publish(out, baseline=a.baseline, note=a.note or "")
+        rid = P.publish(out, baseline=base, note=a.note or "")
         print(f"    已写中心库 bench_runs：{rid}")
     except Exception as e:                                 # noqa: BLE001  结果已在本机，发布失败不算跑失败
         print(f"    ✗ 写中心库失败（{type(e).__name__}: {e}）；结果仍在本机，可再 guji bench show … 后重发")
@@ -891,6 +901,12 @@ def _promote(a) -> None:
         if e.get("dataset_loose"):
             skipped.append(f"{head}：金标不是测试集仓冻结版，不升")
             continue
+        if skipped_pages(d):
+            # 冻结包缺页的结果少测了页，升成基线会把缺页当常态（CV2 12-01：朱楓林集缓存旧包跳过 7 页）
+            if not getattr(a, "allow_skipped", False):
+                skipped.append(f"{head}：⚠ {skip_note(d)}，不升（确认少测这些页也可当基线再加 --allow-skipped）")
+                continue
+            print(f"⚠ {head}：{skip_note(d)}，按 --allow-skipped 照升")
         g = str(e.get("cv_git") or "").replace("+dirty", "")
         if g not in trees:
             trees[g] = _tree(repo, g, [g]) if g and "dirty" not in str(e.get("cv_git")) else None
@@ -943,6 +959,8 @@ def add_parser(sub) -> None:
     p.add_argument("--promote", default=None, metavar="vX.Y.Z",
                    help="baseline：发版后把 --from 清单里与 tag 同树的 rc 护栏单 ok 结果升为该版基线")
     p.add_argument("--from", dest="from_manifest", default=None, metavar="清单", help="baseline --promote：guard 清单")
+    p.add_argument("--allow-skipped", action="store_true",
+                   help="--baseline／baseline --promote：结果有跳过页（metrics.skipped_pages>0）也照标基线（缺省不标）")
     p.add_argument("--cv-repo", default=None, help="baseline --promote：核树用的 cv 检出（缺省本机装的 cv）")
     p.add_argument("--note", default=None, help="配 --publish：一句说明；void：作废原因（必填）")
     p.add_argument("--timeout", type=int, default=900, help="老评测器超时秒数")
