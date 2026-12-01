@@ -59,9 +59,14 @@ def rows(bench: str, book: str, conn=None) -> list[dict]:
     keys = ("run_id", "status", "primary_name", "primary_value", "n", "cv", "cv_git", "dataset", "by", "ran_at", "result")
     cur.execute(f'SELECT {", ".join(chr(34) + k + chr(34) for k in keys)} FROM {TABLE} '
                 f"WHERE bench = %s AND book = %s AND baseline = 1 AND status <> 'void' ORDER BY ran_at DESC", (bench, book))
+    got = cur.fetchall()
+    from .publish import incomplete_versions
+    partial = incomplete_versions(conn)                  # 整批升基线写到一半的版本：半批不当基线（CV0 12-01）
     out = []
-    for t in cur.fetchall():
+    for t in got:
         d = dict(zip(keys, t))
+        if d.get("cv") in partial:
+            continue
         d["gold_tree"] = _env_of(d).get("gold_tree")
         res = _result_of(d)
         d["metrics"] = res.get("metrics") or {}           # 自动升基线比各护栏指标方向用（autoguard）
