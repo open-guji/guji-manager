@@ -264,8 +264,12 @@ def skip_note(d: dict | None) -> str:
     都没有返回空串。"""
     if not d:
         return ""
-    n = (d.get("metrics") or {}).get("skipped_pages")
+    m = d.get("metrics") or {}
+    n = m.get("skipped_pages")
     if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        ls = m.get("skipped_pages_list")                  # cv #2395：「册:页」列表（最多 50 个）
+        if isinstance(ls, list) and ls:
+            return f"跳过页 {n}（{'、'.join(str(x) for x in ls[:8])}{' 等' if n > 8 else ''}）"
         return f"跳过页 {n}"
     p = ((d.get("env") or {}).get("frozen") or {}).get("partial_pages")
     return f"冻结包缺步页 {p}（bench 未报 skipped_pages）" if p else ""

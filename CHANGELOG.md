@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，配 cv #2395）：bench 结果与护栏总表「有跳过页」一节带出 `metrics.skipped_pages_list` 的前 8 个「册:页」。
 - 测试（12-01，GM2）：cv #2387 已合 dev（33085ae），删 `PENDING_CV` 里 seg.lattice 那行。
 - PATCH（12-01，GM2，CV0 要）：人裁刻例改标／撤重复、不作废人裁的入口 `guji glyph-db keep-human --specs <jsonl> --decided-by <人> --basis <依据> [--apply]`（`ops/keep_human.py`）：只吃显式清单（≤200 行、不收通配），任一行不合格整张不做；改标先写同格人裁 confirm（照抄最后一条人裁的 target、换新字，reviewer＝定的人，来源三字段 human/script），再写 `keep_human` 改标事件；撤重复要给 `twin`（同格、同字、同图块、人裁来路）。消费器 `glyph_audit` 对 `keep_human` 再核一遍，不满足就不做；依据、定的人、清单 sha 记进事件与入库 evidence。另：实例号统一归一（`cell_key`：`v2:`／`<来源>:` 前缀、停放号 `v2~r2~…`、`*-evicted:`），停放号以前查不到 confirm；旧切分留档的号不写作废标记（以前写的是原样停放号，实际谁也不中）；读不了事件日志不再当「没人裁」。测试 `test_glyph_audit_voids_human` 的 confirm 补来源三字段（与别的测试同跑时会撞严格模式）。
 
