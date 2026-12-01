@@ -74,7 +74,7 @@ function render(){
 const exportNow=()=>showOut({book:D.book,tiles:Object.fromEntries(Object.entries(st.v).map(([k,x])=>[k,x.raw]))});
 function next(){
   const ids=D.groups.slice(st.page*P,(st.page+1)*P).flatMap(g=>g.tiles.map(t=>t.id));
-  saveDoc("s_b"+D.book+"_p"+st.page,{kind:"secs",page:st.page,secs:takeSecs(),ids});
+  S.savePage("s_b"+D.book+"_p"+st.page,st.page,ids);
   st.seen=Math.max(st.seen,st.page+1);if(st.page<NP-1)st.page++;else exportNow();render();scrollTo(0,0)}
 for(const id of ["next","next2"])$(id).onclick=next;
 for(const id of ["prev","prev2"])$(id).onclick=()=>{st.page--;render();scrollTo(0,0)};

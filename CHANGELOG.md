@@ -4,6 +4,12 @@
 
 ## [未发版]
 
+## [0.7.50] - 2026-11-30
+
+- 从 dev 8f0d3af 切（v0.7.49 之后只有 #1447）。
+
+- PATCH（12-01，GM2，CV0/CV4 报全唐文 char_grid 按「本页没问题」后 75 格只写成 50 份）：人审页翻页快照——`s_` 文档一次带 `page_ok` 列表和本页各项完整文档（`page_items`），保存失败重试；翻页按钮旁显示「还有 N 格未存后台，请稍等」、有未存时关页提示；`results.expand` 用快照补齐丢尾（flatten、col/cut_check 等 labels_from_docs、char pull、ledger 都先过它）；新命令 `review-pages tail-gaps` 列旧页疑似丢尾。用 `_store.js` 的页型模板升 minor（char_grid 1.4.0、col_check 1.3.0、cut_check 1.5.0 等）。（#1447）
+
 ## [0.7.49] - 2026-11-30
 
 - 从 dev 6227a52d 切（v0.7.48 之后只有 #1446）。
