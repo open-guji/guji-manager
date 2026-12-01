@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 要，接 cv #2461）：新入口 `python -m guji_manager.datastore.ai_ctx_backfill [--apply] [--revert]`，把 12-01 前没写 level 的老文意裁定按 T1 对账口径回填 `payload.level=ai／machine`（加 `by`、`level_backfill`，actor 不动），评测口径（只读 ai／machine）才能重新读到老 AI 裁定。`claude-*`／`session*`／`ZM-wenyi-AI`＝ai，`src-text-text_layer／text_blank／text_ref`、`src-2` 私用码记录＝machine；人判来路、码表类（code_table／code_conflict）、依据分不清会话看图还是人看图的批（jian-ref-gap、seg-defect）与认不出的 model 留 unknown。写库同 human_ctx_backfill 按 only_paths 差分并核 events 只 update 恰好这些行；`--revert` 按 level_backfill 撤回、逐字节还原。
 - PATCH（12-01，GM2，CV4 来信、CV0 定口径）：文意裁定写端对齐 cv #2461 评测口径（只读 level=ai／machine，人判与 level 缺失／unknown 一律跳）。`guji ctx-ruling write` 模型判的 payload 明写 `level=ai`、`by=<model>`（同 cv `RulingStore.put`；以前不写，新写的 AI 裁定会被评测当来源不明跳掉）；`ruling-hits --rekey` 换键另写与裁定锚点回填照抄原条来源级别：人判的仍记 actor=user／level=human，来源不明的不借换键洗成 ai。manager 无自己的评测判据（强制开 `vis_ruling_skip_human` 在 cv `eval/decide_bench/eval_block.py`）。
 - PATCH（12-01，GM2，用户同意、CV0 定口径）：cv 发版护栏自动化。`scripts/cv_guard_auto.py` 配 `.github/workflows/cv-guard-auto.yml`（先只手动触发）：盯 cv rc 头→跑 manager 真全套＋`guard --job --heavy` 交整轮→收单出总表、按「同 bench＋书＋状态＋五类＋原因类」认同前已知、结论发 CV0→打 tag 后自动升基线、其余发 GM2 出卡；状态与总表存本仓 `guard-auto` 分支。`guard --collect` 另写 `<清单>-判定.json`；`baseline --promote` 加 `--auto`（只升 trust ok、金标未变、无冻结包漂移、score_rev 未变、带方向的护栏指标持平或变好、不在 `--hold-list` 的）、`--only-jobs`、`--promote-out`。判定逻辑在 `bench/autoguard.py`。
 
