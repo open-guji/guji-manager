@@ -4,7 +4,12 @@
 
 ## [未发版]
 
-- PATCH（12-01，GM2，cv rc/v0.10.10 护栏 cut 类整批 failed「测试页集不存在：testsets/<书>/pages.yaml」）：bench 自动稀疏克隆测试集仓时总检出 `testsets/`（cv #2316 起金标 `pages_ref` 指共用测试页集），旧缓存缺它也自动 add。
+## [0.7.47] - 2026-11-30
+
+- 从 dev 49d0617 切（v0.7.46 之后：#1440、#1439）。
+
+- PATCH（12-01，GM2，cv rc/v0.10.10 护栏 cut 类整批 failed「测试页集不存在：testsets/<书>/pages.yaml」）：bench 自动稀疏克隆测试集仓时总检出 `testsets/`（cv #2316 起金标 `pages_ref` 指共用测试页集），旧缓存缺它也自动 add。（#1439）
+- 测试（12-01）：papercuts 两条跑真页的用例关掉 cut_gate 字框质量模型（cv #2332 起缺省开，CI 无 torch／权重）。（#1440）
 
 ## [0.7.46] - 2026-11-30
 
