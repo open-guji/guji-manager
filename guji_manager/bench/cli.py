@@ -784,6 +784,22 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
     path.write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
+def _write_judged(path: Path, rows: list[dict]) -> None:
+    """逐单判定写成 JSON（自动化编排读：判新回归、下一轮认「同前已知」）。"""
+    from . import autoguard as AG
+    keep = ("id", "bench", "book", "status", "cls", "bad", "why", "reason", "pv", "skip", "drift", "joblayer", "src")
+    out = []
+    for r in rows:
+        x = {k: r.get(k) for k in keep}
+        x["rcls"] = AG.reason_class(r)
+        c = r.get("cmp") or {}
+        x["base"] = {"run_id": (c.get("baseline") or {}).get("run_id"), "cv": (c.get("baseline") or {}).get("cv"),
+                     "kind": (c.get("baseline") or {}).get("kind"), "delta": c.get("delta"),
+                     "gold_changed": c.get("gold_changed")} if c else None
+        out.append(x)
+    path.write_text(json.dumps(out, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+
+
 def cmd_guard(a) -> None:
     """发版护栏：每个有护栏的 bench × 有金标的书；heavy 的要 --heavy。有金标却没跑成（skipped／no_gold）按不过算。
     `--job`：每个 bench×书 拆成一张任务库单，各执行机并行跑；`--collect 清单` 收结果判过不过（`--wait` 等跑完）。"""
@@ -958,13 +974,14 @@ def collect_guard(a, poll: int = 60) -> int:
                   + _base_note(j["cmp"]))
         bad += j["bad"]
         table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d),
-                      "src": upstream_src(d), **j})
+                      "src": upstream_src(d), "status": (d or {}).get("status") or st, **j})
     print(f"共 {len(rows)} 张：不过 {bad}、没跑完 {pend}、过 {len(rows) - bad - pend}")
     if not pend and table:
         f = Path(a.collect).expanduser()
         out = f.with_name(f.stem + "-总表初稿.md")
         _write_table(out, table, f"cv {man.get('cv')} 发版护栏总表（初稿，{man.get('stamp')}）")
         print(f"总表初稿：{out}")
+        _write_judged(f.with_name(f.stem + "-判定.json"), table)
     return 1 if bad else (2 if pend else 0)
 
 
@@ -1056,9 +1073,15 @@ def _promote(a) -> None:
     tag_tree = _tree(repo, f"v{ver}", ["tag", f"v{ver}"])
     if not tag_tree:
         sys.exit(f"cv 仓 {repo} 取不到 tag v{ver}（还没发？或用 --cv-repo 指 cv 检出）")
-    db, trees, n_ok, skipped = S.DB(), {}, 0, []
+    auto = bool(getattr(a, "auto", False))
+    only = {int(str(i).lstrip("#")) for i in (getattr(a, "only_jobs", None) or [])}
+    no_promote = _no_promote_list(getattr(a, "hold_list", None)) if auto else set()
+    db, trees, n_ok, skipped, held, done = S.DB(), {}, 0, [], [], []
+    bl = _Baselines(a) if auto else None
     for x in man["jobs"]:
         st, d, jid = _job_result(db, S, int(x["id"]))
+        if only and jid not in only and int(x["id"]) not in only:
+            continue
         head = f"#{jid} {x['bench']} · {x['book']}"
         if d is None or d.get("status") != "ok":
             skipped.append(f"{head}：{(d or {}).get('status') or st}，不升")
@@ -1079,16 +1102,54 @@ def _promote(a) -> None:
         if trees[g] != tag_tree:
             skipped.append(f"{head}：cv {g[:12] or '?'} 的树{'取不到' if trees[g] is None else '与 tag 不同'}，不升")
             continue
+        if auto:
+            why = _auto_hold(d, x, bl, no_promote)
+            if why:
+                held.append({"id": jid, "bench": x["bench"], "book": x["book"], "why": why,
+                             "pv": (d.get("primary") or {}).get("value"), "pname": (d.get("primary") or {}).get("name")})
+                print(f"△ {head}：{why}——留给用户点卡")
+                continue
         if a.dry_run:
             print(f"会升 {head}（cv {e.get('cv')}）")
             n_ok += 1
             continue
         rid, how = P.promote(d, ver, job=jid)
         print(f"✓ {head} → v{ver} 基线（{how} {rid}）")
+        done.append({"id": jid, "bench": x["bench"], "book": x["book"], "run_id": rid})
         n_ok += 1
     for w in skipped:
         print(f"- {w}")
-    print(f"{'（只看）' if a.dry_run else ''}升 {n_ok} 张、不升 {len(skipped)} 张；tag v{ver} 树 {tag_tree[:12]}")
+    print(f"{'（只看）' if a.dry_run else ''}升 {n_ok} 张、不升 {len(skipped)} 张"
+          + (f"、留卡 {len(held)} 张" if auto else "") + f"；tag v{ver} 树 {tag_tree[:12]}")
+    if getattr(a, "promote_out", None):
+        Path(a.promote_out).expanduser().write_text(json.dumps(
+            {"version": ver, "tag_tree": tag_tree, "dry_run": bool(a.dry_run), "promoted": done, "held": held,
+             "skipped": skipped}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _no_promote_list(path) -> set[tuple[str, str]]:
+    """已知不升清单（CV0 12-01）：JSON 列表，每项 {bench, book[, why]}。"""
+    if not path:
+        return set()
+    rows = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    return {(r["bench"], r["book"]) for r in rows if r.get("bench") and r.get("book")}
+
+
+def _auto_hold(d: dict, x: dict, bl: "_Baselines", no_promote: set) -> str | None:
+    """`--auto`：这张 ok 结果为什么要留给用户点卡（见 autoguard.hold_reason）；None＝自动升。"""
+    from . import autoguard as AG
+    from . import baseline as BL
+    if (x["bench"], x["book"]) in no_promote:
+        return "在已知不升清单里"
+    try:
+        if bl.conn is None:
+            from ..datastore import d1conn
+            bl.conn = d1conn.connect()
+        base = BL.find(d.get("bench"), d.get("book"), (d.get("env") or {}).get("cv"), conn=bl.conn)
+    except (Exception, SystemExit) as e:                  # noqa: BLE001
+        return f"取不到基线（{type(e).__name__}）"
+    cmp = BL.compare(d, base, None if (base or {}).get("gold_tree") else bl._ds()) if base else None
+    return AG.hold_reason(d, base, cmp, frozen_drift(d))
 
 
 def cmd_bench(a) -> None:
@@ -1127,6 +1188,11 @@ def add_parser(sub) -> None:
     p.add_argument("--from", dest="from_manifest", default=None, metavar="清单", help="baseline --promote：guard 清单")
     p.add_argument("--allow-skipped", action="store_true",
                    help="--baseline／baseline --promote：结果有跳过页（metrics.skipped_pages>0）也照标基线（缺省不标）")
+    p.add_argument("--auto", action="store_true",
+                   help="baseline --promote：只自动升持平或变好的（autoguard 条件），其余列「留卡」不升")
+    p.add_argument("--only-jobs", nargs="+", default=None, metavar="单号", help="baseline --promote：只升清单里这几张单")
+    p.add_argument("--hold-list", default=None, metavar="JSON", help="baseline --promote --auto：已知不升清单")
+    p.add_argument("--promote-out", default=None, metavar="JSON", help="baseline --promote：升／留卡／不升写成 JSON")
     p.add_argument("--cv-repo", default=None, help="baseline --promote：核树用的 cv 检出（缺省本机装的 cv）")
     p.add_argument("--note", default=None, help="配 --publish：一句说明；void：作废原因（必填）")
     p.add_argument("--timeout", type=int, default=900, help="老评测器超时秒数")

@@ -1,0 +1,86 @@
+name: cv-guard-auto
+# cv 发版护栏自动化（用户 12-01 同意、CV0 定口径；GM2 维护）。不用 AI。
+# 每 30 分钟：看 cv rc/v* 头 → 头稳定后跑 manager 真全套＋交护栏整轮 → 收单出总表、判新回归、send.py 告诉 CV0
+# → 打了 tag 后持平或变好的自动升基线，其余发 GM2 出卡。状态与总表存本仓 guard-auto 分支。说明见 scripts/cv_guard_auto.py。
+# 要的仓库密钥：JOBSDB_TOKEN（任务库读写）、GUJI_DATA_TOKEN_PROD（中心库写，升基线）、CLAUDE_RELAY_TOKEN（发消息）。
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只打印要做什么（不交单、不升基线、不发消息、不提交状态）"
+        type: boolean
+        default: true
+      no_suite:
+        description: "不跑 manager 全套"
+        type: boolean
+        default: false
+  # schedule:                         # 手动试一轮 v0.10.14 后再打开（CV0 12-01）
+  #   - cron: "11,41 * * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cv-guard-auto
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 腾磁盘
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          path: manager
+      - name: 取状态分支
+        run: |
+          if git ls-remote --exit-code --heads "https://github.com/${{ github.repository }}" guard-auto >/dev/null; then
+            git clone -q --depth 1 -b guard-auto "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" state
+          else
+            mkdir state && cd state && git init -q -b guard-auto
+            git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+            printf '# cv 发版护栏自动化状态（scripts/cv_guard_auto.py 写，别手改 state.json）\n\nknown.json：已知不过清单；no_promote.json：已知不升清单（CV0 维护）。\n' > README.md
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: open-guji/open-guji-cv
+          ref: dev
+          path: cv
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装依赖
+        run: |
+          python -m pip install -q --upgrade pip
+          pip install -q -e "./cv[dev]" -e "./manager[dev]" pytest-xdist
+      - name: 看一轮
+        env:
+          JOBSDB_TOKEN: ${{ secrets.JOBSDB_TOKEN }}
+          GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          CLAUDE_RELAY_TOKEN: ${{ secrets.CLAUDE_RELAY_TOKEN }}
+          GUJI_ACTOR: GM2-auto
+          GUJI_JOBS_WHO: GM2
+          GUJI_DATA_URL: https://data.open-guji.com
+        run: |
+          for v in JOBSDB_TOKEN GUJI_DATA_TOKEN_PROD CLAUDE_RELAY_TOKEN; do
+            [ -n "${!v}" ] || echo "::warning::仓库密钥 $v 没设"
+          done
+          args=(tick --state state --cv cv --manager manager --work "$RUNNER_TEMP/work")
+          [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
+          [ "${{ inputs.no_suite }}" = "true" ] && args+=(--no-suite)
+          python manager/scripts/cv_guard_auto.py "${args[@]}"
+      - name: 提交状态
+        if: ${{ always() && inputs.dry_run != true }}
+        working-directory: state
+        run: |
+          git config user.name "guard-auto"
+          git config user.email "guard-auto@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -q -m "guard-auto $(date -u +%FT%TZ)"
+          for i in 1 2 3; do git push -q origin HEAD:guard-auto && exit 0; sleep $((i*10)); done
+          exit 1
