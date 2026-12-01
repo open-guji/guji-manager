@@ -41,14 +41,14 @@ jobs:
           repository: open-guji/open-guji-cv
           ref: ${{ env.CV_TAG }}
           path: open-guji-cv
-          token: ${{ secrets.GUJI_REPO_READ_TOKEN }}
+          token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
       - uses: actions/checkout@v4
         with:
           repository: open-guji/book-text
           ref: dev
           path: book-text
           fetch-depth: 1
-          token: ${{ secrets.BOOK_TEXT_PUSH_TOKEN }}
+          token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -59,7 +59,7 @@ jobs:
       - name: 收单
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
-          GH_TOKEN_WEB: ${{ secrets.GH_TOKEN_WEB }}
+          GH_TOKEN_WEB: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
           GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
           GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
