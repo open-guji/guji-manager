@@ -45,7 +45,7 @@ def is_human_ctx_ruling(e) -> bool:
     """这条文意裁定（`kind=ctx_ruling`）是不是人判的：`actor=user`、`payload.level=human`，或旧来路 `HUMAN_CTX_MODELS`。
 
     只给「会不会作废人裁」的保护判定用（本模块、`ops/keep_human`、推库红线闸经 `stale_verdicts.tsv` 生效）；
-    `levels.event_level` 对 ctx_ruling 照旧给 None（文意裁定走裁定库，不当钉），见 CHANGELOG 0.7.63。"""
+    `levels.event_level` 对 ctx_ruling 照旧给 None（文意裁定走裁定库，不当钉），见 CHANGELOG 0.7.64。"""
     if getattr(e, "kind", None) != "ctx_ruling":
         return False
     p = getattr(e, "payload", None) or {}

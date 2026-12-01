@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """人判的文意裁定当人裁（2026-12-01 CV0／CV3）：快审页点选、形近字线人看图核两类裁定记成了 model。
 
 - `guji ctx-ruling write --human-by`：actor=user、payload.level=human、by（同 cv #2412）；
@@ -12,7 +11,6 @@ import json
 import cv2
 import numpy as np
 import pytest
-
 from open_guji_cv.clustering.glyph_db import GlyphDB
 from open_guji_cv.feedback.events import EventTarget, make_event
 from open_guji_cv.feedback.rulings import RulingLog
