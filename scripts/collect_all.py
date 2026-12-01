@@ -175,7 +175,8 @@ def main():
             for r in wrote:
                 publish.setdefault(book_id, set()).add(r['册'].strip())   # 册号照台账原样（中心库现行写法：脉经/朱楓林集/北行 1，史記 01–42），不硬拼位数
         except Exception as e:                         # 一本书出错不挡别的书
-            summary.append(f"## {book_id}：出错 {type(e).__name__}: {str(e)[:300]}")
+            m = str(e)
+            summary.append(f"## {book_id}：出错 {type(e).__name__}: {m if len(m) <= 700 else m[:200] + ' …… ' + m[-480:]}")   # 保留末尾，异常原因在最后一行
             failed.append(book_id)
 
     if not a.no_publish:
