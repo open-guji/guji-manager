@@ -53,6 +53,45 @@ def test_fetch_pages_and_falls_back_on_401(monkeypatch):
     assert seen == [("bad", 0), ("good", 0), ("bad", 2), ("good", 2)]
 
 
+def test_fetch_retries_5xx_and_timeouts(monkeypatch):
+    monkeypatch.setenv("GUJI_DATA_TOKEN", "t")
+    monkeypatch.delenv("GUJI_DATA_TOKEN_READ", raising=False)
+    monkeypatch.delenv("GUJI_DATA_TOKEN_PROD", raising=False)
+    n = {"c": 0}
+    waits = []
+
+    def opener(req, timeout=0):
+        n["c"] += 1
+        if n["c"] == 1:
+            raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, None)
+        if n["c"] == 2:
+            raise TimeoutError("read timed out")
+        return _Resp(json.dumps({"items": rows_of([("cr:i:x:1:a", {})]), "next": None, "hasMore": False}).encode())
+    rows, seq = WI.fetch("cellreview", BOOK, opener=opener, base="https://x", sleep=waits.append)
+    assert len(rows) == 1 and n["c"] == 3 and len(waits) == 2
+
+
+def test_fetch_gives_up_after_retries_and_does_not_retry_4xx(monkeypatch):
+    monkeypatch.setenv("GUJI_DATA_TOKEN", "t")
+    monkeypatch.delenv("GUJI_DATA_TOKEN_READ", raising=False)
+    monkeypatch.delenv("GUJI_DATA_TOKEN_PROD", raising=False)
+    calls = []
+
+    def mk(code):
+        def opener(req, timeout=0):
+            calls.append(code)
+            raise urllib.error.HTTPError(req.full_url, code, "x", {}, None)
+        return opener
+    import pytest
+    with pytest.raises(SystemExit):
+        WI.fetch("cellreview", BOOK, opener=mk(500), base="https://x", sleep=lambda s: None)
+    assert len(calls) == WI.RETRIES
+    calls.clear()
+    with pytest.raises(SystemExit):
+        WI.fetch("cellreview", BOOK, opener=mk(404), base="https://x", sleep=lambda s: None)
+    assert calls == [404]
+
+
 def test_key_filters_and_probe_ignored():
     rows = rows_of([("cr:i:sitebk01:pi_b:v1", {"n": 2}), ("cr:004-r3:sitebk01:1:1:1:v1", {"n": 3}),
                     ("cr:i:sitebk01:pi_a:v1", {"n": 1}), ("cr:004-r4:sitebk01:1:1:1:v1", {"n": 4}),
