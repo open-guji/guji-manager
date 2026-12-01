@@ -112,24 +112,21 @@ def _ws_paths(cur, revert: bool) -> dict[str, list[str]]:
 
 
 def _file_bytes(src, ws: str, path: str) -> tuple[bytes, bool]:
-    """库里一个 rulings 文件的字节 → (字节, 是否按 events 现状重建)。登记 sha 对不上（上次写到一半）时按行号把 events 拼回。"""
-    import tempfile
-    from pathlib import Path
+    """库里一个 rulings 文件的字节 → (字节, 是否和登记 sha 对不上)。只按这个文件取 events 行（不整表读），
+    按行号拼回；对不上登记（上次写到一半）时照 events 现状续写，行号不连续就停。"""
+    from hashlib import sha256
 
-    from .._cv import materialize_materialize as materialize
     from . import materialize as M
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            materialize(src, ws, tmp, prefixes=(path,), with_images=False)
-            f = Path(tmp) / path
-            return f.read_bytes(), False
-    except M.MaterializeError:
-        rows = M._rows(src, "events", ws, ("src_path", "src_line", "raw"), src_path=[path])
-        lines = {int(r["src_line"]): r["raw"] for r in rows if r["src_path"] == path}
-        n = max(lines) + 1 if lines else 0
-        if sorted(lines) != list(range(n)):
-            raise SystemExit(f"{ws}：{path} 登记 sha 不符且行号不连续，不能按 events 重建，停下") from None
-        return ("\n".join(lines[i] for i in range(n)) + "\n").encode("utf-8"), True
+    reg = list(M._rows(src, "source_files", ws, ("src_path", "sha256", "n_lines", "final_newline"), src_path=[path]))
+    rows = M._rows(src, "events", ws, ("src_path", "src_line", "raw"), src_path=[path])
+    lines = {int(r["src_line"]): r["raw"] for r in rows if r["src_path"] == path}
+    n = max(lines) + 1 if lines else 0
+    if sorted(lines) != list(range(n)):
+        raise SystemExit(f"{ws}：{path} 行号不连续，不能按 events 拼回，停下")
+    fin = bool(reg[0]["final_newline"]) if reg else True
+    b = ("\n".join(lines[i] for i in range(n)) + ("\n" if fin and n else "")).encode("utf-8")
+    ok = bool(reg) and sha256(b).hexdigest() == reg[0]["sha256"]
+    return b, not ok
 
 
 def main(argv=None) -> None:

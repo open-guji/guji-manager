@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2）：`ai_ctx_backfill` 逐文件取字节改成只按这个文件读 events／source_files 行，不再每个文件整表读一遍工作区 events（v0.7.74 起逐文件写时全唐文一个文件要读几分钟，压 D1）。
+
 ## [0.7.74] - 2026-12-01
 
 - 从 dev 9b76a18 切（#1555 import_scans 按文件同批写库、ai_ctx_backfill 逐文件写）。
