@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.49] - 2026-11-30
+
+- 从 dev 6227a52d 切（v0.7.48 之后只有 #1446）。
+
 - PATCH（12-01，GM2，CV0 知会 cv 3a `MatchRec.via` 新前缀 `agree:<一致度>` 与可选键 `MatchRec.agree`，cv #2341 登记）：`guji recheck --glyph-diff`（换库点名）按 via 前缀认通道（新 `ops.glyph_diff.via_kind`），有一致度升档或一致度记录的格，`agree.cands` 里任一字刻例变了就点名重算（理由 `agree`）；不改任何 Step 指纹。
 
 ## [0.7.48] - 2026-11-30
