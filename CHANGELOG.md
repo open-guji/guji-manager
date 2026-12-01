@@ -209,7 +209,7 @@
 - PATCH（11-30，CV3，cv #2289 删 `glyph_match.shape_pair_rerank`）：`ops/glyph_diff` 改 `getattr(p, "shape_pair_rerank", False)`，新旧 cv 都能跑。**cv #2289 合进 dev 前执行方须升到本版**。（#1427）
 
 - 测试（11-30，GM2）：`test_cv_surface` 兜底表多出 cv 门面没有的名字时允许取不到（patch 线 cv 不带 dev 新模块的假红，#1425）；`test_glyph_diff` 共识跨门槛用例钉门槛 3，不跟 cv 缺省走（cv #2285，#1426）。
-- PATCH（11-30，GM4）：加 .github/workflows/collect-all.yml，GitHub Action 手动触发跑 scripts/collect_all.py（定时注释待开；需 secrets GUJI_DATA_TOKEN_PROD、BOOK_TEXT_PUSH_TOKEN、GH_TOKEN_WEB、GUJI_REPO_READ_TOKEN）。服务器收单已撤，改走 Action。
+- PATCH（11-30，GM4）：加 .github/workflows/collect-all.yml，GitHub Action 手动触发跑 scripts/collect_all.py（定时注释待开；需 secrets GUJI_DATA_TOKEN_PROD、GH_FULL_ACCESS_TOKEN）。服务器收单已撤，改走 Action。
 
 ## [0.7.43] - 2026-11-30
 
