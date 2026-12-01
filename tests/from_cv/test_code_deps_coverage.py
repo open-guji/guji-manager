@@ -37,6 +37,9 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
         "只取 row_split_extra 读 cells 列旗 jiazhu_row_split+N（cv 45d548e5，GUJI-774 书级钩子 jiazhu_step.row_split，缺省 None 不出旗）；"
         "旗由 row_segment 写进 cells，row_boundaries 已在 row_segment 指纹里，逻辑一变 cells 跟变、本闸按输入过期。"
         "补进本闸 code_deps 会让各册 row_segment_gate 整体过期（A31 11-19）",
+    ("open_guji_cv.steps.border_detect", "open_guji_cv.impl.keben.crop_fix"):
+        "只在 crop_fix 开时修页图裁偏的列线（cv#2384，CV1 Q12，缺省 False＝关，参数缺省不进 dump，故关时产物逐字节不变，已登 code_equiv）；"
+        "补进 code_deps 会让各书 border_detect 整体过期。开着的书改 crop_fix 须自行重跑（书线知悉）",
     ("open_guji_cv.steps.seal_detect", "open_guji_cv.utils.image_io"): "只读图",
     ("open_guji_cv.gates.border_detect_gate", "open_guji_cv.utils.image_io"):
         "只读图：no_frame_skip 开且册配 ink（墨层书 raw 是二值图）时另读原图灰度判纯色页（cv#1821，缺省关，参数缺省不进 dump）；"
@@ -199,6 +202,7 @@ def test_existing_gaps_only_shrink():
 
 #: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
 PENDING_CV: dict[tuple[str, str], str] = {
+    ("open_guji_cv.steps.border_detect", "open_guji_cv.impl.keben.crop_fix"): "cv#2384 未合",
     ("open_guji_cv.steps.glyph_candidate", "open_guji_cv.hanzi.slices"): "cv#2392 未合",
     ("open_guji_cv.steps.context_rank", "open_guji_cv.hanzi.slices"): "cv#2392 未合",
     ("open_guji_cv.steps.glyph_analyzer", "open_guji_cv.hanzi.slices"): "cv#2392 未合",
