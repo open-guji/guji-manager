@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.74] - 2026-12-01
+
+- 从 dev 9b76a18 切（#1555 import_scans 按文件同批写库、ai_ctx_backfill 逐文件写）。
+
 - PATCH（12-01，GM2，CV0 定缺省）：`import_scans` 改按文件同批写库：一个文件的数据行和它的文件登记（source_files 等）同组提交、组按文件顺次（文件太大分段时登记跟在最后一段），中途断了最多一个文件「行改了、登记没跟上」，别人 db pull 也最多碰上这一个文件；首灌整批（first import）与外键父表 workspaces／books 照旧。起因：12-01 殿本回填 level 写到一半 D1 过载，events 已改、两个文件登记没跟上约 13 分钟，db pull 报 sha 不符。`ai_ctx_backfill` 同时改成一个文件一次写，遇登记 sha 不符（上次写了一半）按 events 现状重建续写。
 
 ## [0.7.73] - 2026-12-01
