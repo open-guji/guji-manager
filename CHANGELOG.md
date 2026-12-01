@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 同意 T1 对账结果）：人判文意裁定再认一批：`glyph_audit.HUMAN_CTX_BATCHES`（按批名 `~` 前部分认，现只有全唐文 `wang-sheldon-20261127`，model=claude-session、依据「Sheldon 11-27 看图定」），作废判定、keep-human 与回填入口 `human_ctx_backfill` 都认；12-01 已实回填 54 行（import 5782），重跑 0，这 54 格在作废表、撤例账 0 命中。
+
 ## [0.7.67] - 2026-12-01
 
 - 从 dev 22fcc114 切（#1525 读册配置的 bench 也补模型）。

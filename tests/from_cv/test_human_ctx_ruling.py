@@ -125,3 +125,12 @@ def test_keep_human_relabel_ctx_human_cell_no_void(tmp_path, monkeypatch):
         assert g.conn.execute("SELECT char FROM admissions WHERE instance_id='v2:5:88:7:12'").fetchone()[0] == "釜"
     finally:
         g.close()
+
+
+def test_is_human_ctx_ruling_by_batch():
+    e = _ruling(1, "1:1:1:1", "望", model="claude-session")
+    assert not is_human_ctx_ruling(e)
+    e2 = make_event("wang-sheldon-20261127~u", 1, "ctx_ruling",
+                    EventTarget(step="seed_admit", unit="cell", key="1:1:1:1", book="1"),
+                    {"char": "望", "model": "claude-session"}, actor="model")
+    assert is_human_ctx_ruling(e2)
