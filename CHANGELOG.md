@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，用户定）：`scripts/cv_guard_auto.py` 护栏改为**不挡发版、只在升 MINOR 时跑**：rc 上只跑 manager 真全套（绿＝可打 tag，发 CV0）；护栏整轮只在 `vX.Y.0` tag 提交上交单、收单出结论、自动升基线，PATCH tag 不跑；结论措辞改为「无新回归／有 N 张新不过，要不要下一个 PATCH 修」。
 - PATCH（12-01，GM2）：`ai_ctx_backfill` 逐文件取字节改成只按这个文件读 events／source_files 行，不再每个文件整表读一遍工作区 events（v0.7.74 起逐文件写时全唐文一个文件要读几分钟，压 D1）。
 
 ## [0.7.74] - 2026-12-01

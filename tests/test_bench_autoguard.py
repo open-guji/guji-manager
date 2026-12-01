@@ -106,11 +106,11 @@ def test_finish_verdict_uses_prev_round(tmp_path, monkeypatch):
     a = type("A", (), {"dry_run": False})()
     CGA.finish_verdict(st, "0.10.15", r, [_row("cut-2d", "mj"), _row("ok", "bk", "ok", "ok", False)], table, judged, a)
     assert r["verdict"]["new_bad"] == [] and r["verdict"]["known_bad"] == 1
-    assert sent and sent[0][0] == "CV0" and "可打 tag" in sent[0][1]
+    assert sent and sent[0][0] == "CV0" and "无新回归" in sent[0][1]
     assert "自动判定" in table.read_text(encoding="utf-8")
     r2 = {"head": "abcdef0123", "suite": {"passed": 10, "failed": 1, "errors": 0, "failed_names": ["t::x"]}}
     CGA.finish_verdict(st, "0.10.15", r2, [_row("cut-2d", "sj")], table, judged, a)
-    assert "先别打 tag" in sent[-1][1] and "t::x" in sent[-1][1]
+    assert "下一个 PATCH" in sent[-1][1] and "t::x" in sent[-1][1]
 
 
 def test_stale_known_listed():
@@ -119,3 +119,16 @@ def test_stale_known_listed():
     rows = [_row("a", "x", id_="#5"), _row("b", "y", status="ok", cls="ok", bad=False, id_="#6")]
     st = AG.stale_known(rows, extra)
     assert [e["bench"] for e, _ in st] == ["b"] and "#6 ok" in st[0][1]
+
+
+def test_tick_guard_only_on_minor(tmp_path, monkeypatch):
+    """用户 12-01 定：只有 X.Y.0 发版后跑护栏；PATCH tag 不交单，rc 全套照跑。"""
+    subs, suites = [], []
+    monkeypatch.setattr(CGA, "remote", lambda: ({"0.11.2": "r2"}, {"0.11.0": "t0", "0.11.1": "t1"}))
+    monkeypatch.setattr(CGA, "cv_checkout", lambda *a: None)
+    monkeypatch.setattr(CGA, "submit", lambda st, ver, r, a: subs.append(ver))
+    monkeypatch.setattr(CGA, "suite_on_rc", lambda st, ver, head, a: suites.append(ver))
+    a = type("A", (), {"state": str(tmp_path), "since": "0.11.0", "dry_run": False, "cv": str(tmp_path)})()
+    assert CGA.tick(a) == 0
+    assert subs == ["0.11.0"] and suites == ["0.11.2"]
+    assert "0.11.1" not in CGA.State(tmp_path).d["rounds"]

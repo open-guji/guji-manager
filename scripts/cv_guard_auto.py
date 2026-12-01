@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """cv 发版护栏自动化（用户 12-01 同意、CV0 定口径；GM2 维护）。由 .github/workflows/cv-guard-auto.yml 定时跑，不用 AI。
 
-每轮（tick）做的事，状态存在 `--state` 目录（workflow 里是本仓 guard-auto 分支的检出，跑完提交回去）：
+每轮（tick）做的事，状态存在 `--state` 目录（workflow 里是本仓 guard-auto 分支的检出，跑完提交回去）。
+**护栏不挡发版**（用户 12-01 定）：rc 上只跑 manager 全套，绿了就可打 tag；护栏整轮在 tag 之后跑，有回归走下一个 PATCH。
+**只有升 MINOR 的版（X.Y.0）跑护栏、分析、升基线；PATCH 版（X.Y.Z，Z>0）不跑护栏**（用户 12-01 定），rc 全套照跑。
 1. `git ls-remote` 看 cv 的 rc/vX.Y.Z 头和 vX.Y.Z tag（只看 ≥ `--since` 的版本）。
-2. 还没打 tag 的 rc：头稳定 `--stable-min` 分钟后，①在 rc 头配本仓 manager 跑真全套 ②`guji bench guard --job --heavy`
-   交整轮（金标钉交单时测试集仓 HEAD）。rc 换头＝旧轮作废、整轮重交（同配置去重照旧）。
-3. 交了的轮：`guard --collect`；跑齐后出总表初稿＋逐单判定，按 CV0 口径认「同前已知」（同 bench＋书＋状态＋五类＋原因类，
-   上一轮或 known.json），结论 send.py 发 CV0：没有新不过＝可打 tag；有就列单号。
-4. 打了 tag 的版：rc 头树＝tag 树时 `guji bench baseline --promote vX.Y.Z --auto`：持平或变好的自动升基线，
+2. 还没打 tag 的 rc：头稳定 `--stable-min` 分钟后在 rc 头配本仓 manager 跑真全套，结果 send.py 发 CV0（绿＝可打 tag）。
+   rc 换头就在新头上重跑。
+3. 新 MINOR tag（X.Y.0）：在 tag 提交上 `guji bench guard --job --heavy` 交整轮（金标钉交单时测试集仓 HEAD）。
+4. 交了的轮：`guard --collect`；跑齐后出总表初稿＋逐单判定，按 CV0 口径认「同前已知」（同 bench＋书＋状态＋五类＋原因类，
+   上一轮或 known.json），报告 send.py 发 CV0：有新不过就列单号，请看是不是 cv 引起、要不要下一个 PATCH 修。
+5. 出了报告的轮：`guji bench baseline --promote vX.Y.Z --auto`：持平或变好的自动升基线，
    其余（变差没越线、金标变化、口径变了、已知不升清单 no_promote.json 里的…）发 GM2 出卡给用户点。
 
 本地试：`python scripts/cv_guard_auto.py tick --state /tmp/st --cv ~/open-guji-cv --dry-run`（只打印要做什么，不交单、不发消息）。
@@ -255,11 +258,11 @@ def finish_verdict(state: State, ver: str, r: dict, rows: list[dict], table: Pat
         "at": now(), "total": v["total"], "ok": v["ok"], "known_bad": len(v["known_bad"]),
         "new_bad": [f"{x['id']} {x['bench']}·{x['book']} {x['status']}【{x['cls']}】" for x in v["new_bad"]],
         "suite_red": suite_red, "stale_known": [f"{e['bench']}·{e['book']}" for e, _ in stale]})
-    head = f"【GM2 自动护栏→CV0】cv rc/v{ver} 头 {r['head'][:8]}："
+    head = f"【GM2 自动护栏→CV0】cv v{ver}（{r['head'][:8]}，发版后护栏，不挡发版）："
     st = (f"manager 真全套 {suite.get('passed')} 过／{suite.get('failed', 0) + suite.get('errors', 0)} 红"
           if suite else "manager 真全套没跑")
     if not v["new_bad"] and not suite_red:
-        msg = (f"{head}无新回归，可打 tag。护栏 {v['total']} 张：过 {v['ok']}、已知不过 {len(v['known_bad'])}"
+        msg = (f"{head}无新回归。护栏 {v['total']} 张：过 {v['ok']}、已知不过 {len(v['known_bad'])}"
                f"（同前，按同 bench＋书＋状态＋原因类认）；{st}。总表：{web(state, table)}")
         if stale:
             msg += f"\n可撤已知 {len(stale)} 条（本轮没对上，请确认后从 known.json 撤）：" + "、".join(
@@ -267,7 +270,7 @@ def finish_verdict(state: State, ver: str, r: dict, rows: list[dict], table: Pat
     else:
         lines = [f"{x['id']} {x['bench']}·{x['book']}：{x['status']}【{x['cls']}】{(x.get('rcls') or '')} "
                  f"{'；'.join(x.get('why') or [])[:160]}" for x in v["new_bad"][:20]]
-        msg = (f"{head}有 {len(v['new_bad'])} 张新不过，先别打 tag，请看是不是 rc 引起的：\n" + "\n".join(lines)
+        msg = (f"{head}有 {len(v['new_bad'])} 张新不过，请看是不是 cv 引起的、要不要下一个 PATCH 修：\n" + "\n".join(lines)
                + (f"\n另 manager 真全套红：{'、'.join(suite.get('failed_names') or [])[:400]}" if suite_red else "")
                + f"\n已知不过 {len(v['known_bad'])} 张。{st}。总表：{web(state, table)}")
     notify("CV0", msg, a.dry_run)
@@ -331,6 +334,37 @@ def promote(state: State, ver: str, r: dict, tag_sha: str, a) -> None:
 
 
 # ------------------------------------------------------------------ 主流程
+def suite_on_rc(state: State, ver: str, head: str, a) -> None:
+    """rc 头稳定后跑 manager 真全套，结果发 CV0（绿＝可打 tag；护栏不挡发版，用户 12-01 定）。"""
+    r = state.round(ver)
+    if r is None or r.get("rc_head") != head:
+        if r and r.get("rc_head"):
+            print(f"v{ver}：rc 换头 {r['rc_head'][:8]} → {head[:8]}，全套重跑")
+        r = state.d["rounds"].setdefault(ver, {"history": []})
+        r.update(rc_head=head, seen_at=now())
+        r.pop("suite", None)
+        return
+    if r.get("suite") or a.no_suite:
+        return
+    if age_min(r["seen_at"]) < a.stable_min:
+        print(f"v{ver}：rc 头 {head[:8]} 才 {age_min(r['seen_at']):.0f} 分钟，等稳定")
+        return
+    if a.dry_run:
+        print(f"[只看] v{ver}：会在 rc 头 {head[:8]} 跑 manager 全套")
+        return
+    cv_checkout(Path(a.cv), head)
+    su = {"at": now(), "head": head, **run_suite(Path(a.manager), Path(a.cv), Path(a.work) / f"suite-{ver}")}
+    r["suite"] = su
+    red = su.get("failed", 0) + su.get("errors", 0)
+    if red:
+        msg = (f"【GM2 自动护栏→CV0】cv rc/v{ver} 头 {head[:8]}：manager 真全套 {su['passed']} 过／{red} 红，先别打 tag：\n"
+               + "\n".join(su.get("failed_names") or [])[:1500])
+    else:
+        msg = (f"【GM2 自动护栏→CV0】cv rc/v{ver} 头 {head[:8]}：manager 真全套 {su['passed']} 过／0 红，可打 tag。"
+               "护栏整轮在 tag 后自动跑（不挡发版，有回归走下一个 PATCH）。")
+    notify("CV0", msg, a.dry_run)
+
+
 def tick(a) -> int:
     state = State(Path(a.state))
     rc, tags = remote()
@@ -338,38 +372,24 @@ def tick(a) -> int:
     for ver in sorted(set(rc) | set(tags), key=vkey):
         if vkey(ver) < since:
             continue
-        r = state.round(ver)
-        if ver in tags:
-            if r and r.get("manifest") and not r.get("verdict"):
-                collect(state, ver, r, a)                 # 打 tag 时还没收齐：先收
-            if r and r.get("verdict") and r.get("manifest") and not r.get("promote"):
-                promote(state, ver, r, tags[ver], a)
+        if ver not in tags:
+            suite_on_rc(state, ver, rc[ver], a)
             state.save()
             continue
-        head = rc[ver]
-        if r is None or r.get("head") != head:
-            old = r
-            r = {"head": head, "seen_at": now(), "history": (old or {}).get("history", [])}
-            if old:
-                r["history"].append({k: old.get(k) for k in ("head", "manifest", "verdict", "submitted_at")})
-                print(f"v{ver}：rc 换头 {old.get('head', '')[:8]} → {head[:8]}，整轮重交")
-            state.d["rounds"][ver] = r
-            continue
+        if vkey(ver)[2] != 0 and not (state.round(ver) or {}).get("manifest"):
+            continue                                      # PATCH 版不跑护栏（用户 12-01 定：只在升 MINOR 时跑）
+        r = state.d["rounds"].setdefault(ver, {"history": []})
         if not r.get("manifest"):
-            if age_min(r["seen_at"]) < a.stable_min:
-                print(f"v{ver}：rc 头 {head[:8]} 才 {age_min(r['seen_at']):.0f} 分钟，等稳定")
-                continue
+            r["head"] = tags[ver]                         # 护栏钉 tag 提交（升基线时树＝tag 树）
             if a.dry_run:
-                print(f"[只看] v{ver}：会在 {head[:8]} 跑 manager 全套并交护栏整轮")
+                print(f"[只看] v{ver}：会在 tag {tags[ver][:8]} 交护栏整轮")
                 continue
-            cv_checkout(Path(a.cv), head)
-            if not r.get("suite") and not a.no_suite:
-                r["suite"] = {"at": now(), **run_suite(Path(a.manager), Path(a.cv), Path(a.work) / f"suite-{ver}")}
-                state.save()
+            cv_checkout(Path(a.cv), tags[ver])
             submit(state, ver, r, a)
-            state.save()
         elif not r.get("verdict"):
             collect(state, ver, r, a)
+        if r.get("verdict") and r.get("manifest") and not r.get("promote"):
+            promote(state, ver, r, tags[ver], a)
         state.save()
     state.save()
     return 0
