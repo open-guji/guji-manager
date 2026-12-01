@@ -155,7 +155,7 @@ def cache_cap_gb(cache: Path) -> float:
 def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None, max_gb: float | None = None) -> int:
     """盘上剩余不到 `min_free_gb`（缺省 EVICT_FREE_GB，盘小于它的两倍时取盘的 35%），或 bench-cache 自己占的超过
     `max_gb`（缺省 `cache_cap_gb`）时，按最近使用从旧到新删别的书的缓存：`books/<书>`、`products/<书>`、
-    `datahome/<分支>/<该书工作区>`、`work/*/<书>`，以及 `dataset-gc`、没人在跑时的 `corpus-pins`。都能重取（只多一次下载）。
+    `frozen/<书>`、`datahome/<分支>/<该书工作区>`、`work/*/<书>`，以及 `dataset-gc`、没人在跑时的 `corpus-pins`。都能重取（只多一次下载）。
     不动 `keep` 这本、不动别的进程正拿着锁或在跑的书、不动测试集稀疏检出（`dataset/`，小且各书共用）。返回删掉的条数。"""
     say = say or (lambda m: print(m, file=sys.stderr))
     if not cache.exists():
@@ -169,12 +169,12 @@ def evict(cache: Path, keep: str, min_free_gb: float | None = None, say=None, ma
     def free() -> float:
         return shutil.disk_usage(cache).free / 2**30
     units: list[tuple[float, list[Path]]] = []
-    books = {p.name for sub in ("books", "products") for p in (cache / sub).glob("*") if p.is_dir()}
+    books = {p.name for sub in ("books", "products", "frozen") for p in (cache / sub).glob("*") if p.is_dir()}
     books |= {p.name for p in (cache / "work").glob("*/*") if p.is_dir()}
     held = {b for b in books if _held(cache, b)}
     for b in books - {keep} - held:
         ws = _ws_of(cache, b)
-        group = [p for p in (cache / "books" / b, cache / "products" / b) if p.is_dir()]
+        group = [p for p in (cache / "books" / b, cache / "products" / b, cache / "frozen" / b) if p.is_dir()]
         group += [p for p in (cache / "work").glob(f"*/{b}") if p.is_dir()]
         if not group:
             continue
@@ -826,6 +826,158 @@ def corpus(ws: Path, dh: Path, vols, pins_by_vol: dict) -> tuple[dict, dict]:
            "book_corpus": uniq(p for x in by_vol.values() for p in x["book_corpus"]),
            "general_corpus": uniq(p for x in by_vol.values() for p in x["general_corpus"])}
     return res, envv
+
+
+# ------------------------------------------------------------------ 按步冻结包（cv #2379，CV2 12-01 托 GM2 接）
+#: 索引在测试集仓 `testsets/<书>/frozen/after-<大步>/<指纹12>.json`，包体在 R2 按 sha256 内容寻址（同模型文件）。
+#: bench 跑哪一大步，就从上一大步之后的冻结包起跑：切字类从 after-layout、识字类从 after-cut、定字类从 after-read。
+FROZEN_STAGES = ("layout", "cut", "read", "decide")
+#: 出口闸不在 pipeline.stages 里（同 cv frozen_pack.GATES），按大步点名
+_GATE_STAGE = {"border_detect_gate": "layout", "cut_gate": "cut", "column_gate": "cut", "row_segment_gate": "cut",
+               "decide_gate": "decide", "near_form_guard": "decide"}
+
+
+def _step_stage() -> dict[str, str]:
+    from .._cv import load_pipeline
+    try:
+        st = load_pipeline("keben_body_v2").stages
+    except Exception:                                     # noqa: BLE001  旧 cv 没有四大步分组：不认冻结包
+        return dict(_GATE_STAGE)
+    out = {s: k for k, v in st.items() for s in v}
+    return {**_GATE_STAGE, **out}
+
+
+def frozen_stage(spec, args: dict | None = None) -> str | None:
+    """这个 bench 该从哪一大步之后的冻结包起跑（`layout`／`cut`／`read`），不用冻结包返回 None。
+
+    依次认：`--arg frozen=<大步|none>`；登记表 `BenchSpec.frozen`（cv 以后加，旧 cv 没有）；按 `steps` 推——
+    取其中最靠前的大步，用它上一大步的包（第一大步的 bench 从原图跑，不用）。只读现成产物的 bench（mode=read）不用。"""
+    v = (args or {}).get("frozen")
+    if v is None:
+        v = getattr(spec, "frozen", None)
+    if v is not None:
+        v = str(v).strip().removeprefix("after-")
+        if v in ("", "none", "off", "0", "false"):
+            return None
+        if v not in FROZEN_STAGES[:-1]:
+            raise Missing("frozen", f"冻结包大步写错：{v!r}（只认 layout／cut／read／none）")
+        return v
+    if getattr(spec, "mode", "run") != "run":
+        return None
+    m = _step_stage()
+    idx = [FROZEN_STAGES.index(m[s]) for s in (spec.steps or ()) if m.get(s) in FROZEN_STAGES]
+    return FROZEN_STAGES[min(idx) - 1] if idx and min(idx) > 0 else None
+
+
+def testset_dir(ds: Path, book: str) -> Path | None:
+    """测试集仓里这本书的 `testsets/<短名>/`：目录名就是书 id，或 pages.yaml 的 `book_id` 是它（殿本短工作区 id 先换成书 ID）。"""
+    root = Path(ds) / "testsets"
+    if (root / book / "pages.yaml").is_file():
+        return root / book
+    from ..jobs.spec import repo_book_id
+    want = {book, repo_book_id(book)}
+    import yaml
+    for f in sorted(root.glob("*/pages.yaml")):
+        try:
+            bid = str((yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("book_id") or "")
+        except Exception:                                 # noqa: BLE001
+            continue
+        if bid in want:
+            return f.parent
+    return None
+
+
+def _frozen_mod():
+    """cv 的 `eval.frozen_pack`；cv 早于 #2379（没有这个模块，`testset.check_frozen` 也不认按指纹分的索引目录）返回 None。"""
+    from .. import _cv
+    try:
+        F = _cv.frozen_pack_mod
+    except (ImportError, AttributeError):
+        return None
+    return F if hasattr(F, "load_indexes") and hasattr(F, "fetch") else None
+
+
+def frozen_skip(idx_dir: Path) -> dict[str, dict[str, list[str]]]:
+    """索引目录里 `partial_steps` 记的步、没有该步产物的页：`{册: {页: [缺的步…]}}`（cv `frozen_pack.has_step` 判）。
+    bench 对这些页记 skipped——不计分、不记 0、不记通过。"""
+    F = _frozen_mod()
+    if F is None:
+        return {}
+    out: dict[str, dict[str, list[str]]] = {}
+    for m in F.load_indexes(idx_dir):
+        for vol, steps in (m.get("partial_steps") or {}).items():
+            for p in m.get("pages") or []:
+                if str(p["vol"]) != str(vol):
+                    continue
+                miss = sorted(s for s in steps if not F.has_step(m, vol, p["page"], s))
+                if miss:
+                    out.setdefault(str(vol), {})[str(int(p["page"]))] = miss
+    return out
+
+
+def frozen(ds: Path, book: str, stage: str, cache: Path, offline: bool = False) -> tuple[Path, Path, dict] | None:
+    """取这本书 after-<stage> 的冻结包：→（索引目录, 解开的根（下有 `products/<册>/<step>/`）, 进 env 的摘要）。
+    测试集仓里这本书没有这一大步的包返回 None（bench 照旧从现行产物起跑）。
+
+    包体按索引里的 sha256 经 guji-data Worker 从 R2 取（读令牌即可：`GUJI_DATA_TOKEN`，没有就用 `GUJI_DATA_TOKEN_READ`），
+    本机缓存（`GUJI_DATA_CACHE`，缺省 ~/.cache/guji-data）有就不再下；核 sha 后解到 `<cache>/frozen/<书>/after-<大步>-<合指纹>/`，
+    同一组指纹解过就复用。取不到、sha 不符都抛 Missing（不回退到现行产物）。"""
+    td = testset_dir(ds, book)
+    idx_dir = td / "frozen" / f"after-{stage}" if td else None
+    if idx_dir is None or not idx_dir.is_dir():
+        return None
+    F = _frozen_mod()
+    if F is None:                                          # 老 cv 不认冻结包：不填 res，照旧从现行产物起跑（不然老框架核缺页会误判）
+        print(f"    ⚠ 本机 cv 早于 #2379（没有 eval.frozen_pack），不取 {book} after-{stage} 冻结包", file=sys.stderr)
+        return None
+    indexes = F.load_indexes(idx_dir)
+    if not indexes:
+        return None
+    import hashlib
+    fps = sorted(str(m["fingerprint"]) for m in indexes)
+    tag = hashlib.sha256(",".join(fps).encode()).hexdigest()[:12]
+    root = cache / "frozen" / book / f"after-{stage}-{tag}"
+    done = root / ".done"
+    if not done.is_file():
+        try:
+            import zstandard  # noqa: F401
+        except ModuleNotFoundError as e:
+            raise Missing("frozen", "解冻结包要 zstandard，管线环境没装",
+                          "uv pip install zstandard（执行方领单前自检会补装）") from e
+        if not offline and not os.environ.get("GUJI_DATA_TOKEN") and os.environ.get("GUJI_DATA_TOKEN_READ"):
+            os.environ["GUJI_DATA_TOKEN"] = os.environ["GUJI_DATA_TOKEN_READ"]   # 只读令牌就够取 R2 包体
+        tmp = root.with_name(root.name + ".tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            for m in indexes:
+                if offline:
+                    from .._cv import BlobCache
+                    B, sha = BlobCache(), m["pack"]["sha256"]
+                    if not B.has(sha):
+                        raise Missing("frozen", f"离线、本机缓存没有冻结包 {m['fingerprint']}（{sha[:12]}…）")
+                    F.unpack(m, Path(B.path(sha)).read_bytes(), tmp)
+                else:
+                    F.fetch(m, tmp)
+        except Missing:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        except (FileNotFoundError, ValueError, SystemExit, OSError) as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise Missing("frozen", f"{book} after-{stage} 冻结包取不到：{e}",
+                          "要能经 guji-data Worker 读 R2（GUJI_DATA_TOKEN／GUJI_DATA_TOKEN_READ）；包体缺了找出包的线（第一二步 CV2）补传") from e
+        except Exception as e:                            # noqa: BLE001  CentralError 等
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise Missing("frozen", f"{book} after-{stage} 冻结包取不到：{type(e).__name__}: {e}") from e
+        shutil.rmtree(root, ignore_errors=True)
+        root.parent.mkdir(parents=True, exist_ok=True)
+        tmp.rename(root)
+        done.write_text(json.dumps({"fingerprints": fps}, ensure_ascii=False) + "\n", encoding="utf-8")
+    summary = {"stage": stage, "dir": str(idx_dir.relative_to(ds)) if idx_dir.is_relative_to(ds) else str(idx_dir),
+               "fingerprints": fps, "packs": {m["fingerprint"]: m["pack"]["sha256"][:12] for m in indexes},
+               "packed_by_cv": sorted({str(m.get("packed_by_cv")) for m in indexes}),
+               "pages": sum(len(m.get("pages") or []) for m in indexes),
+               "partial_steps": {k: v for m in indexes for k, v in (m.get("partial_steps") or {}).items()}}
+    return idx_dir, root, summary
 
 
 # ------------------------------------------------------------------ 5b 评测集（原 eval/bench_bundle，GM4 交来）

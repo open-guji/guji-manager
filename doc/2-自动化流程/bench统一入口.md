@@ -35,6 +35,10 @@
 | bench5b | 5b 评测集 `cache/glyph_bench`、`oov_bench`：缺了按钉死的 sha 核对冻结包 `train_bundle.zip` 再解（`eval/bench_bundle.py`，GM4 交来），包不在或 sha 不符报缺资源 |
 | torch、gpu、ocr | 只核环境 |
 
+**按步冻结包**（cv #2379，12-01 起；不是 needs 里的一项，按 bench 跑哪一大步自动取）：bench 从上一大步之后的冻结包起跑——`steps` 里最靠前的是切字步（含 `cut_gate` 等出口闸）的用 after-layout，识字步用 after-cut，定字步用 after-read；第一大步的、`mode: read` 的不用。`--arg frozen=<layout|cut|read|none>` 或登记表 `BenchSpec.frozen` 可改。
+索引在测试集仓 `testsets/<书>/frozen/after-<大步>/<指纹12>.json`（书按目录名或 pages.yaml 的 `book_id` 认，殿本短工作区 id 先换书 ID），这本书没有就照旧、不报缺。有就按索引的 sha256 经 guji-data Worker 从 R2 取包体（读令牌即可，同模型文件；本机缓存 `GUJI_DATA_CACHE` 有就不下），核 sha 后解到 `bench-cache/frozen/<书>/after-<大步>-<合指纹>/`，同一组指纹复用。取不到、sha 不符、管线环境没装 `zstandard`（执行方领单前自检补装）都报缺资源，不回退到现行产物。
+填进 `ctx.res`：`frozen`＝索引目录（cv 框架起跑前据此核缺页、页图 sha，对不上判 failed）、`frozen_root`＝解开的根（下有 `products/<册>/<step>/`）、`frozen_skip`＝索引 `partial_steps` 里的步、没有该步产物的页 `{册: {页: [缺的步…]}}`。**这些页 bench 记 skipped：不计分、不记 0、不算通过**，跳过页数报在 `metrics.skipped_pages`。`env.frozen` 记大步、各指纹与包 sha、出包的 cv、页数、`partial_pages`（冻结包缺步页数）。
+
 **钉子**：各册生效的 cv_version、code、glyph_pin、corpus、model 及来自哪一层（含配置组），与 `guji job precheck` 同一读法（`jobs.precheck.pins_of`），整份记进 `env.pins`。`mode: run` 的 bench 开跑前再核：书仓 `code/` 与钉的 `k<N>` 不一致报缺资源；册钉的 cv_version 与本机 cv 不同只提醒（记 `env.pin_warnings`），因为 bench 本来常拿新 cv 量老书。
 
 同机同书备资源串行（`bench-cache/locks/<书>.lock`），执行机同时领到两张 bench 单不会抢同一缓存。
@@ -46,7 +50,7 @@
 `./bench-results/<bench>/<书>/<时间>/`（`--out` 改）：`result.json`（schema 1：主指标、全部指标、护栏、对照、`env` 里的 cv／manager／测试集／书仓／中心库 rev／产物包标签）、`items.jsonl`（逐样本，翻转清单用）、`report.md`、`ctx.json`（资源路径）。
 status 只有 ok、regressed、skipped、no_gold，跑崩了记 failed（护栏按不过算）。
 
-**缓存上限**（11-30 起）：备资源前两条哪条不满足都淘汰——盘剩余不到 `GUJI_BENCH_FREE_GB`（缺省 15；盘小于它两倍时按盘的 35%，14G 小盘约 4.9G），或 bench-cache 自己占的（硬链进来的图不算，删了也不腾地方）超过 `GUJI_BENCH_CACHE_MAX_GB`（缺省盘的 35%）。按最近使用从旧到新删别的书的 `books/`、`products/`、`work/*/<书>`、`datahome/<该书工作区>`，以及 `dataset-gc`、没别的书在跑时的语料钉版 `corpus-pins`（都能重取；不动本书、不动别的进程正拿着备资源锁或正在跑的书——跑的全程对书拿 `locks/<书>.use` 共享锁）。`work/<bench>/<书>/` 只留最近 `GUJI_BENCH_KEEP_WORK`（缺省 2）次；`--drop-work`（任务库单与 guard 缺省带）ok／no_gold／skipped 的这次中间文件跑完就删，regressed／failed 的留着查。书仓目录（`~/<书仓名>`）与 `~/.guji-data` 不在 bench-cache 里，不动。执行方领单前盘不够也会整个清掉 bench-cache。
+**缓存上限**（11-30 起）：备资源前两条哪条不满足都淘汰——盘剩余不到 `GUJI_BENCH_FREE_GB`（缺省 15；盘小于它两倍时按盘的 35%，14G 小盘约 4.9G），或 bench-cache 自己占的（硬链进来的图不算，删了也不腾地方）超过 `GUJI_BENCH_CACHE_MAX_GB`（缺省盘的 35%）。按最近使用从旧到新删别的书的 `books/`、`products/`、`frozen/`、`work/*/<书>`、`datahome/<该书工作区>`，以及 `dataset-gc`、没别的书在跑时的语料钉版 `corpus-pins`（都能重取；不动本书、不动别的进程正拿着备资源锁或正在跑的书——跑的全程对书拿 `locks/<书>.use` 共享锁）。`work/<bench>/<书>/` 只留最近 `GUJI_BENCH_KEEP_WORK`（缺省 2）次；`--drop-work`（任务库单与 guard 缺省带）ok／no_gold／skipped 的这次中间文件跑完就删，regressed／failed 的留着查。书仓目录（`~/<书仓名>`）与 `~/.guji-data` 不在 bench-cache 里，不动。执行方领单前盘不够也会整个清掉 bench-cache。
 
 ## 交执行机（`--job`）
 
@@ -63,6 +67,7 @@ compare_to、run，output.pack 恒 false）；带 `--publish` 才另写 `bench_r
 
 `guji bench guard [--heavy] [--book …] --job [--cv <ref>] [--publish] [--wait]`：护栏清单（同本机 guard 的口径）每个 bench×书 拆一张 kind=bench 单，各执行机并行跑；清单写到 `bench-results/guard-jobs/<时间>.json`。同配置（同 cv 提交、同参数）已有排队／在跑／成功的单就指向原单、不另跑（`--again` 强交）。`--dry-run` 只列要交哪些。
 `guji bench guard --collect <清单> [--wait] [--wait-timeout 秒]` 收结果判过不过，口径同本机 guard：regressed、failed、护栏指标没出数、登记了金标却 skipped／no_gold、单子结束了却没有 bench 结果，都算不过。退出码 0 过、1 不过、2 还有没跑完的（没给 `--wait`）。`guard --job --wait` 交完就等着收。`--legacy` 老框架护栏不进任务库，本机另跑。
+总表初稿另有「有跳过页」一节：bench 报了 `skipped_pages` 的单、以及 bench 没报而冻结包有缺步页（`env.frozen.partial_pages`）的单都列出来，单子本身照五类判。
 
 ## 写进中心库（`--publish`）
 
