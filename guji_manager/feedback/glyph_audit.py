@@ -35,9 +35,61 @@ from pathlib import Path
 from .consumers import ConsumeResult
 
 
+#: 记成模型、其实是人判的文意裁定（`payload.model`）。2026-12-01 CV0／CV3 查出：快审页点选、形近字线人看图核两类
+#: 写入时 `actor` 写死 model。新写的由 `guji ctx-ruling write --human-by`、cv `RulingStore.put(human_by=)` 记成
+#: `actor="user"`、`payload.level="human"`；旧记录 GM2 回填。回填前后都把这两个来路当人裁（撤例、改标作废判定、keep-human）。
+HUMAN_CTX_MODELS = frozenset({"人看图核(形近字线)", "user-quick-page"})
+
+
+def is_human_ctx_ruling(e) -> bool:
+    """这条文意裁定（`kind=ctx_ruling`）是不是人判的：`actor=user`、`payload.level=human`，或旧来路 `HUMAN_CTX_MODELS`。
+
+    只给「会不会作废人裁」的保护判定用（本模块、`ops/keep_human`、推库红线闸经 `stale_verdicts.tsv` 生效）；
+    `levels.event_level` 对 ctx_ruling 照旧给 None（文意裁定走裁定库，不当钉），见 CHANGELOG 0.7.63。"""
+    if getattr(e, "kind", None) != "ctx_ruling":
+        return False
+    p = getattr(e, "payload", None) or {}
+    return (getattr(e, "actor", None) == "user" or p.get("level") == "human"
+            or str(p.get("model") or "") in HUMAN_CTX_MODELS)
+
+
+def _human_ctx_best(keys, amap: dict[str, str] | None = None) -> dict[str, tuple]:
+    """这些格（事件 key）**最后一条**人判文意裁定定的字：`{字位 id: 字}`（`char` 空的「其他」裁定不算定字，跳过）。
+    裁定库读不了打一行警告、返回空（不当没人裁的证据用，只是这一层保护缺席）。"""
+    want = set(keys)
+    if not want:
+        return {}
+    try:
+        from .._cv import RulingLog, feedback_root, replay_key
+        best: dict[str, tuple] = {}
+        for ev in RulingLog(feedback_root()).iter_all_cached():
+            if not is_human_ctx_ruling(ev):
+                continue
+            ch = (ev.payload or {}).get("char")
+            k = event_key(ev.target.key, amap)
+            if ch and k in want and (k not in best or replay_key(ev) > best[k][0]):
+                best[k] = (replay_key(ev), ch)
+    except Exception as ex:      # noqa: BLE001
+        import sys
+        print(f"⚠️ 读不了文意裁定库（{type(ex).__name__}: {str(ex)[:80]}），人判文意裁定这层保护本次缺席", file=sys.stderr)
+        return {}
+    return best
+
+
+def _human_ctx_chars(keys, amap: dict[str, str] | None = None) -> dict[str, str]:
+    return {k: v[1] for k, v in _human_ctx_best(keys, amap).items()}
+
+
+#: 本次 glyph_audit 里有人判文意裁定的格（事件 key），`_was_human` 认它们为人裁来路
+_HUMAN_CTX: set[str] = set()
+
+
 def _was_human(db, instance_id: str) -> bool:
+    """实例算不算人裁来路：入库来路 human，或这格有人判的文意裁定（`is_human_ctx_ruling`，2026-12-01 CV0 要）。"""
     row = db.conn.execute("SELECT provenance FROM admissions WHERE instance_id=?", (instance_id,)).fetchone()
-    return bool(row and str(row[0]) == "human")
+    if row and str(row[0]) == "human":
+        return True
+    return bool(_HUMAN_CTX) and cell_key(instance_id)[1] != OLD_CUT and event_key(instance_id) in _HUMAN_CTX
 
 
 #: 旧切分留档的实例号（停放号 `v2~r2~vol02~9~9~10b`、撤下号 `qiefen-boundfix-evicted:v2:…`）：坐标是**旧切分**的，
@@ -196,6 +248,10 @@ def _latest_human_shapes(instance_ids) -> dict[str, str] | None:
                 best[k] = (replay_key(ev), shape)
     except Exception:          # noqa: BLE001 —— 读不了：普通撤库照旧（一律作废），keep_human 拒做
         return None
+    # 人判的文意裁定也是人裁（2026-12-01）：同格 confirm 与它按同一个时序键谁后到算谁
+    for k, v in _human_ctx_best(want, amap).items():
+        if k not in best or v[0] > best[k][0]:
+            best[k] = v
     return {k: v[1] for k, v in best.items()}
 
 
@@ -279,9 +335,11 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
     out = dbp.parent / "glyph_selfcheck"
     out.mkdir(parents=True, exist_ok=True)
     db = GlyphDB(str(dbp))
-    latest = _latest_human_shapes(
-        [(e.payload or {}).get("target") or (e.payload or {}).get("instance_id") or e.target.key
-         for e, _d in events if (e.payload or {}).get("v") in ("evict", "relabel")])
+    touched = [(e.payload or {}).get("target") or (e.payload or {}).get("instance_id") or e.target.key
+               for e, _d in events if (e.payload or {}).get("v") in ("evict", "relabel")]
+    latest = _latest_human_shapes(touched)
+    _HUMAN_CTX.clear()
+    _HUMAN_CTX.update(_human_ctx_chars({event_key(i) for i in touched if i}))
     try:
         for e, _d in events:
             p = e.payload
@@ -386,6 +444,7 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
             res.added += 1
     finally:
         db.close()
+        _HUMAN_CTX.clear()
     return res
 
 

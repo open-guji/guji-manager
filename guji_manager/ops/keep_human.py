@@ -74,13 +74,30 @@ def load_specs(path: str | Path) -> tuple[list[dict], str]:
     return out, sha
 
 
+def _shape(ev) -> str | None:
+    """人裁定的字：confirm 的 `shape`；人判文意裁定（ctx_ruling）的 `char`。"""
+    p = ev.payload or {}
+    return p.get("char") if ev.kind == "ctx_ruling" else p.get("shape")
+
+
 def _latest_confirms(keys: set[str]) -> dict:
-    """{字位 id: 最后一条人裁 confirm 事件}（只看带 shape 的 confirm）。"""
-    from .._cv import EventLog, replay_key
+    """{字位 id: 最后一条人裁事件}：带 shape 的 confirm，加人判的文意裁定（`is_human_ctx_ruling`，2026-12-01）。"""
+    from .._cv import EventLog, RulingLog, feedback_root, replay_key
+    from ..feedback.glyph_audit import event_key, is_human_ctx_ruling
     best: dict = {}
     for ev in EventLog().iter_all_cached():
         k = ev.target.key
         if ev.kind != "confirm" or k not in keys or not (ev.payload or {}).get("shape"):
+            continue
+        if k not in best or replay_key(ev) > replay_key(best[k]):
+            best[k] = ev
+    try:
+        rulings = list(RulingLog(feedback_root()).iter_all_cached())
+    except Exception:      # noqa: BLE001 —— 没有裁定库：只看 confirm
+        rulings = []
+    for ev in rulings:
+        k = event_key(ev.target.key)
+        if k not in keys or not is_human_ctx_ruling(ev) or not _shape(ev):
             continue
         if k not in best or replay_key(ev) > replay_key(best[k]):
             best[k] = ev
@@ -89,8 +106,14 @@ def _latest_confirms(keys: set[str]) -> dict:
 
 def plan(specs: list[dict], db) -> list[dict]:
     """逐行核，返回 [{…spec, ok, why, old_char, key, how, need_confirm, confirm_from}]。只读。"""
-    from ..feedback.glyph_audit import OLD_CUT, book_aliases, cell_key, event_key, same_cell
+    from ..feedback.glyph_audit import OLD_CUT, _human_ctx_chars, book_aliases, cell_key, event_key, same_cell
     amap = book_aliases()
+    # 人判的文意裁定也算人裁（2026-12-01 CV0）：普通 glyph_audit 会把这些格当人裁作废，所以这里也要放它们走 keep-human
+    ctx_h = _human_ctx_chars({event_key(s["instance_id"], amap) for s in specs if s.get("instance_id")}, amap)
+
+    def human(prov, iid) -> bool:
+        return str(prov) == "human" or (cell_key(iid)[1] != OLD_CUT and event_key(iid, amap) in ctx_h)
+
     rows = []
     for s in specs:
         r = dict(s, ok=False, why="")
@@ -100,8 +123,8 @@ def plan(specs: list[dict], db) -> list[dict]:
         r["key"] = event_key(iid, amap)          # 事件读出来的样子：册段已换新名（vol01→01）
         if a is None:
             r["why"] = "库里没有这个实例"
-        elif str(a[1]) != "human":
-            r["why"] = f"不是人裁来路（{a[1]}），用普通 glyph_audit 就不会作废人裁"
+        elif not human(a[1], iid):
+            r["why"] = f"不是人裁来路（{a[1]}，也没有人判文意裁定），用普通 glyph_audit 就不会作废人裁"
         else:
             r["old_char"] = a[0]
             if s["v"] == "relabel":
@@ -118,7 +141,7 @@ def plan(specs: list[dict], db) -> list[dict]:
                     r["why"] = f"twin {t!r} 不是同一格的另一份实例"
                 elif b is None:
                     r["why"] = f"库里没有 twin {t}"
-                elif b[0] != a[0] or str(b[1]) != "human":
+                elif b[0] != a[0] or not human(b[1], t):
                     r["why"] = f"twin {t} 是 {b[0]}／{b[1]}，不是同字的人裁实例"
                 else:
                     r["ok"] = True
@@ -138,7 +161,7 @@ def plan(specs: list[dict], db) -> list[dict]:
         if r["how"] == OLD_CUT:
             continue
         ev = last.get(r["key"])
-        shape = (ev.payload or {}).get("shape") if ev else None
+        shape = _shape(ev) if ev else None
         if ev is None:
             r["ok"], r["why"] = False, f"{r['key']} 没有人裁 confirm，这个入口不管（先查它的人裁从哪来）"
         elif shape == r["char"]:
@@ -201,7 +224,11 @@ def _apply(rows: list[dict], batch: str, sha: str, by: str, basis: str, dbp) -> 
             src = r["confirm_from"]
             seq += 1
             same = [x["instance_id"] for x in rows if x["v"] == "relabel" and x["key"] == r["key"]]
-            ev = make_event(batch, seq, "confirm", src.target.model_copy(deep=True),
+            tgt = src.target.model_copy(deep=True)
+            if src.kind == "ctx_ruling":          # 人判文意裁定的格：照它的格写一条人裁 confirm（步骤记 char_decide）
+                tgt = EventTarget(step="char_decide", unit="cell", key=r["key"], book=src.target.book,
+                                  anchor=src.target.anchor)
+            ev = make_event(batch, seq, "confirm", tgt,
                             {"v": "confirm", "shape": r["char"], "source": "keep_human 改标（人裁不作废）",
                              "from_char": r["old_char"], "supersedes": src.id, "instance_ids": same, **common, **prov},
                             actor="user", reviewer=by)
