@@ -179,22 +179,25 @@ def context_pairs() -> dict[str, set[str]]:
     return m
 
 
-def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]]) -> str | None:
+def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
+                 same=None) -> str | None:
     """AI 放行闸（用户 12-01 定，GM3 更正口径；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     放行须同时满足：①两次独立判断一致且都高置信（``conf=high``；裁定带 ``ab``／``conf_ab`` 两路记录的，两路须同字且都 high）；
     ②AI 字等于机器首选字或整理本字——双高也不例外。唯一例外：AI 字与机器首选字或整理本字构成纯文意字组
-    （己已巳、日曰，读 context_pairs，所有书），按文意判、不受②限。整理本无字且 AI 字不是机器首选（ref_gap）不放。"""
+    （己已巳、日曰，读 context_pairs，所有书），按文意判、不受②限。整理本无字且 AI 字不是机器首选（ref_gap）不放。
+    ``same``：比字用的同字判法（``charnorm.CharNorm.same``，按书码位表归一，宫／宮 算同字）；不给按字面比。"""
+    same = same or (lambda a, b: a == b)
     r = ruling or {}
     if r.get("conf") != "high":
         return f"把握 {r.get('conf')}"
     ab, cab = r.get("ab"), r.get("conf_ab")
     if ab is not None or cab is not None:
-        if not (isinstance(ab, list) and len(ab) >= 2 and all(x == ch for x in ab)):
+        if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
             return f"两路判字不一致（{ab}）"
         if not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
             return f"两路不都是高把握（{cab}）"
-    if ch == machine or (ref and ch == ref):
+    if (machine and same(ch, machine)) or (ref and same(ch, ref)):
         return None
     if ch in pairs and ((machine and machine in pairs[ch]) or (ref and ref in pairs[ch])):
         return None
@@ -233,7 +236,7 @@ def _has_note(idx: dict, book: str, cid: str, u) -> bool:
 
 
 def ai_ruling_chars(products_root, book: str, store=None, members=None,
-                    rekey: list | None = None) -> tuple[dict[str, tuple[str, str]], list[str]]:
+                    rekey: list | None = None, same=None) -> tuple[dict[str, tuple[str, str]], list[str]]:
     """AI 裁定可直接落文本的格 {格（无册前缀）: (字, 来源)}（用户 2026-11-20 定：AI 裁定像人裁一样直接写 book-text，不等重放）。
 
     只认出单版包里**仍待审**的格，且裁定确定对得上这一格：
@@ -294,13 +297,16 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         except (OSError, ValueError):
             continue
     pairs = context_pairs()
+    if same is None:
+        from .charnorm import load_norm
+        same = load_norm(book).same
     nidx = None
     nidx_read = False
 
     def gated(cid: str, ch: str, v: dict, tag: str) -> bool:
         """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
         nonlocal nidx, nidx_read
-        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs)
+        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same)
         if why is None:
             return False
         notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")
@@ -1001,15 +1007,22 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 notes.append("没有出单版产物根，AI 裁定这次不落")
             else:
                 try:
-                    ai, ai_notes = ai_ruling_chars(pr, book, rekey=rk)
+                    from .charnorm import codepoints_of as _cpo, load_norm as _lno
+                    try:
+                        _same_ai = _lno(book, _cpo(data_dir(ws), book)).same
+                    except BaseException:  # noqa: BLE001  （codepoints_of 读不到工作区会 SystemExit）
+                        _same_ai = None
+                    ai, ai_notes = ai_ruling_chars(pr, book, rekey=rk, same=_same_ai)
                 except Exception as e:  # noqa: BLE001
                     ai, ai_notes = {}, [f"AI 裁定读不出来（{type(e).__name__}: {str(e)[:200]}），这次不落"]
                 notes += ai_notes
                 n_gate = sum(1 for x in ai_notes if "不过放行闸" in x and NO_NOTE_TAG not in x)
                 n_nonote = sum(1 for x in ai_notes if NO_NOTE_TAG in x)
+                n_vis = sum(1 for x in ai_notes if "不过放行闸" in x and " 看图裁定（" in x)
                 if n_gate:
                     print(f"  AI 放行闸挡下 {n_gate} 格留待审（AI 字须等于机器首选或整理本字，己已巳、日曰例外）"
-                          + (f"，其中 {n_nonote} 格{NO_NOTE_TAG}" if n_nonote else ""))
+                          + f"：文意路 {n_gate - n_vis}、看图路 {n_vis}"
+                          + (f"；其中 {n_nonote} 格{NO_NOTE_TAG}" if n_nonote else ""))
                 skip_ai = ai_exclude_cells(book)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:

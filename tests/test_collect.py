@@ -473,6 +473,10 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     assert C.release_gate("末", "未", "末", {"conf": "mid"}, pairs)
     assert C.release_gate("巳", "已", "", {"conf": "high"}, pairs) is None          # 纯文意组按机器首选也认
     assert C.release_gate("十", "千", "", {"conf": "high"}, pairs)                   # 易混对不是纯文意组
+    from guji_manager.charnorm import CharNorm
+    norm = CharNorm({"宮": "宫"}).same                                               # 码位表归一（殿本 50:228:3:5 宫／宮，GM3 12-01）
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs)                 # 不给归一：字面不等，挡
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, norm) is None    # 归一后＝整理本字，放
     from guji_manager._cv import RulingLog, RulingStore
     from open_guji_cv.feedback.events import EventTarget, make_event
     log = RulingLog(tmp_path / "fb")
@@ -491,3 +495,4 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={})
     assert got == {"1:1:2": ("末", "AI看图/vis-o1")}
     assert any(x.startswith("1:1:1 看图裁定（vis-o1）「末」不过放行闸") for x in notes)
+    assert sum(1 for x in notes if "不过放行闸" in x and " 看图裁定（" in x) == 1      # collect 据此单独打看图路挡下数
