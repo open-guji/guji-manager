@@ -16,6 +16,7 @@
 
 - 从 dev 356be35a 切（v0.7.52 之后只有 #1462）。
 
+- 测试（12-01，GM2，跑 cv #2381 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_openset`（cv #2381 open_set 库外反证，缺省关；开着时经 `openset_sha` 进参数指纹），先挂 `PENDING_CV`，cv 合进 dev 后删。
 - PATCH（12-01，GM2，CV0 据 CV3《殿本F类评估》）：待审成因码 F 改显示名「图不像库里任何字（整理本字库里有）」（触发条件是 glyph_match 判 diff，不是库里没有这个字；码值不变、旧单不迁移）；新码 **F0**「整理本字库内 0 例（真缺字）」——给了字形库时，lib_miss 格的整理本字在本书库、借来库都 0 例（不算字体）才记 F0。分类细项加 L0（F0），L1 改名并改派看图；卡片类别 lib_miss 显示「图不像库」；`guji land` 出单按工作区 `output/glyph.db` 分 F0／F（只用于成因，不改待审原因口径）；`pending_reasons.yaml` lib_missing 的旧码映射加 F0／L0。
 
 ## [0.7.52] - 2026-11-30
