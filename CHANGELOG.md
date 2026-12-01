@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM4）：`scripts/collect_all.py` 每条外部命令打印用时，看一轮 50 分钟慢在哪一步。
 - PATCH（12-01，GM4）：`collect-all` workflow 开定时，每 2 小时一次（concurrency 防重叠）；一轮约 50 分钟，提速后再缩到 30 分钟。
 ## [0.7.75] - 2026-12-01
 
