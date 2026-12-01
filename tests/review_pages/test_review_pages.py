@@ -304,7 +304,7 @@ def test_char_card_cands(tmp_path):
     items = [dict(id="005:142:7:3", pre="邯", ctx="西歸【□】鄘風", cands=[["邯", "字体"], ["邸", "Paddle"], ["⿰甘阝", "IDS"]])]
     st = build("char_card", items, "995ejelvk0", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert st["tpl_version"] == "1.6.4" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
+    assert st["tpl_version"] == "1.6.6" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
 
 
 def test_char_card_ref_img(tmp_path):
@@ -327,7 +327,7 @@ def test_char_card_font_subset(tmp_path):
     items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
     st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, fonts=[])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert "GujiSub" not in html and st["tpl_version"] == "1.6.4"
+    assert "GujiSub" not in html and st["tpl_version"] == "1.6.6"
     css, left = font_subset_css({"c": "卿"}, [])
     assert css == "" and left == ["卿"]
 
@@ -630,7 +630,7 @@ def test_pair_page_with_ctx_and_cli(tmp_path, capsys):
     main(["pair-items", "--cells", str(cells), "--out", str(tmp_path / "i.jsonl"), "-n", "30"])
     main(["build", "pair_whitelist", "--items", str(tmp_path / "i.jsonl"), "--book", "b1", "--out", str(tmp_path / "p.html")])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert '"left": "左"' in html and "1.2.0" in html and "data:image/png;base64," in html
+    assert '"left": "左"' in html and "1.3.1" in html and "data:image/png;base64," in html
 
 
 def test_codepoint_glyph_images_embedded(tmp_path):
@@ -639,7 +639,7 @@ def test_codepoint_glyph_images_embedded(tmp_path):
                 rows={"": {"adm": 1}, "突": {"img": str(img)}})]
     B.build("codepoint", its, "b1", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert html.count("data:image/png;base64,") >= 2 and "2.2.0" in html and str(img) not in html
+    assert html.count("data:image/png;base64,") >= 2 and "2.3.1" in html and str(img) not in html
 
 
 def test_char_card_hard_solo_and_unknown(tmp_path):
@@ -767,3 +767,20 @@ def test_col_check_custom_screen(tmp_path):
     assert [r["screen"] for r in out] == [0, 0, 1] and all(r["mixed"] for r in out)
     plain = cc.normalize([{k: v for k, v in r.items() if k != "screen"} for r in items])
     assert [r["id"] for r in plain] == ["y", "z", "x"] and [r["screen"] for r in plain] == [0, 0, 1]
+
+
+def test_expand_fills_lost_tail_and_tail_gaps():
+    """s_ 文档 page_items 补齐没写成的逐项文档；逐项文档更新的不被旧快照盖；旧 s_ 文档（只有 ids）列为疑似丢尾。"""
+    from guji_manager.review_pages import col_check, results
+    base = dict(page_type="col_check", tpl_version="1.3.0", book="b")
+    s_new = dict(base, kind="secs", page=0, secs=5, ids=["a", "b", "c"], page_ok=["b", "c"],
+                 page_items=[dict(base, id="a", how="click", t=5, label="bad", bad=["k1"]),
+                             dict(base, id="b", how="page_ok", t=6, label="ok"),
+                             dict(base, id="c", how="page_ok", t=6, label="ok")])
+    a_later = dict(base, id="a", how="click", t=9, label="unsure")
+    labs = col_check.labels_from_docs([s_new, a_later])
+    assert set(labs) == {"a", "b", "c"} and labs["a"]["label"] == "unsure" and labs["b"]["how"] == "page_ok"
+    s_old = dict(base, kind="secs", page=1, secs=5, ids=["d", "e"])
+    gaps = results.tail_gaps([s_new, s_old, dict(base, id="d", how="click", t=1, label="ok")])
+    assert gaps == [dict(book="b", page_type="col_check", page=1, n_ids=2, missing=["e"])]
+    assert results.unconfirmed(["a", "b", "c", "e"], [s_new]) == ["e"]

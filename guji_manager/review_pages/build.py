@@ -37,6 +37,7 @@ from . import glyph_quality as gq_mod
 from . import seg_cut as sc_mod
 from . import col_check as cc_mod
 from . import cut_check as ct_mod
+from . import wenyi as wenyi_mod
 from .registry import PageType, get
 
 KIND_NAMES = {"ref_vs_lib": "参校≠库", "ref_missing": "参校缺", "lib_missing": "库没有",
@@ -75,6 +76,10 @@ def render(pt: PageType, data: dict) -> str:
     html = html.replace("/*COMMON_CSS*/", _read("_common.css")).replace("/*COMMON_JS*/", _read("_common.js"))
     return html.replace("/*DATA*/null", json.dumps(data, ensure_ascii=False))
 
+
+# 显示字形库存图（256 白底画布、只缩不放）的页型：缺省按墨迹放大显示。切线／整列／字块质量／切分归因看的是页面切图与边框，不开。
+INK_FIT_PAGES = frozenset({"char_card", "char_grid", "codepoint", "pair_whitelist", "variant_compare", "gold_sample",
+                           "ref_check", "near_pair", "lib_audit", "closeout"})
 
 FONT_NAMES = ["I.Ming-8.10.ttf", "Jigmo.ttf", "Jigmo2.ttf", "Jigmo3.ttf"]   # cv fonts/ 下：I.Ming(IPA)、Jigmo(CC0)，按此顺序补字
 
@@ -184,10 +189,14 @@ def read_ids(paths) -> set[str]:
 def build(page_type: str, items: list[dict], book: str, out, per_page: int | None = None, k: int = 5,
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
           include_labeled: bool = False, box: int | None = None, rest_ok: bool = True,
-          fonts: list[str] | None = None) -> dict:
+          fonts: list[str] | None = None, ink_fit: bool | None = None) -> dict:
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
-    rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。"""
+    rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。
+    ink_fit：256×256 的字形库存图显示时按墨迹外框放大撑满并标原始比例（_common.js inkFit）；None 按页型缺省（INK_FIT_PAGES）。"""
     pt = get(page_type)
+    no_human_n = 0
+    if page_type in wenyi_mod.CHAR_PAGES:     # 己已巳等「拿不准也不出人工页」的组：不论调用方怎么拼 items 都撤（cv #2291）
+        items, no_human_n = wenyi_mod.drop_items(page_type, items, wenyi_mod.no_human())
     if fonts is None and page_type in ("char_card", "char_grid"):
         fonts = auto_fonts()      # 1.3/1.7：扩展 G/H 等字系统字体常缺，默认内嵌子集（Jigmo）
     n0 = len(items)
@@ -320,8 +329,11 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         stat = {"items": len(items), "pages": -(-len(items) // pp)}
     else:
         raise SystemExit(f"页型 {page_type} 还没有模板")
+    data["ink_fit"] = (page_type in INK_FIT_PAGES) if ink_fit is None else bool(ink_fit)
     Path(out).write_text(render(pt, data), encoding="utf-8")
     stat["excluded"] = excluded_n if excluded_n is not None else n0 - len(items)
+    if no_human_n:
+        stat["wenyi_no_human"] = no_human_n
     stat["bytes"] = Path(out).stat().st_size
     stat["page_type"], stat["tpl_version"] = pt.key, pt.version
     return stat

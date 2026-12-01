@@ -7,7 +7,7 @@
     guji db init    -w <工作区> [--dry-run]                   # 新开一部书：库里还没有的工作区，数据挪进数据目录，再 db push
     guji db migrate -w <工作区> [--keep-local] [--dry-run]   # 一次性：工作区里的数据挪进数据目录
     guji db pull    -w <工作区> [--force]                     # 中心库 → 数据目录（有新字形库才重建 glyph.db）
-    guji db push    -w <工作区> [--dry-run] [--allow-delete]  # 数据目录 → 中心库，先比版本号
+    guji db push    -w <工作区> [--dry-run] [--allow-delete] [--approve-voids 指纹]  # 数据目录 → 中心库，先比版本号；会作废人裁的缺省拒推
     guji db sync    -w <工作区> [--dry-run] [--watch 秒] [--no-admit]  # 拉＋合并＋顺带落库＋推；--watch 定时反复做
     guji db status  [-w <工作区>]                             # rev、令牌角色、本地落后几条、没推的文件
     guji db branch  list | create <exp/GUJI-号-说明> [--from-rev N] | delete <名>
@@ -345,6 +345,8 @@ def cmd_db(args) -> None:
     need_ws = {"pull", "push", "sync", "migrate", "import", "init"}
     if args.action in need_ws | {"diff"} and ws_dir is None:
         raise SystemExit(f"db {args.action} 要 -w <工作区>（或 GUJI_WORKSPACE）")
+    if getattr(args, "approve_voids", None):
+        os.environ["GUJI_APPROVE_VOIDS"] = args.approve_voids.strip()
     if args.branch and args.action not in ("branch", "import"):
         # --branch 等于设 GUJI_DATA_BRANCH：数据目录、glyph.db、products、连库都跟着换（core.workspace.central_marker）
         os.environ["GUJI_DATA_BRANCH"] = args.branch
@@ -492,6 +494,9 @@ def add_parser(sub) -> None:
                    help="migrate：工作区里与库不一致的文件以本地为准，迁完成为待推改动")
     p.add_argument("--allow-delete", action="store_true",
                    help="push：允许删库里的文件、只追加台账里的行（确认是真删）")
+    p.add_argument("--approve-voids", default=None, metavar="指纹",
+                   help="push／sync：这次推库会作废人裁（stale_verdicts.tsv 新增行）时缺省拒推；先 --dry-run 演练看 "
+                        "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
     p.add_argument("--from-rev", type=int, default=None, help="branch create：从哪个 rev 开（D1 起停用）")
     p.add_argument("--ws", action="append", default=None, metavar="工作区 id",
                    help="branch create：从 main 复制哪些工作区到新分支（可多次；-w 的工作区自动带上）")

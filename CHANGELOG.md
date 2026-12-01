@@ -4,6 +4,145 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 标注页新规矩「裁决一律存 db」）：人审页模板 `_common.js` 的 `initDB` 连不上 db（发布没带 `capabilities {"db":{}}`、`claude.use("db")` 抛错或为空）时，页顶挂红条「本页没连上后台存档，点了只存在本浏览器、收不回，请先别标」，不再只在角落小字写「只存在本浏览器」。全部页型共用，存法不变（各页型本来就逐条写 db），不升模板版本号。起因：史記印框页没开 db，用户点完读回为空。
+
+## [0.7.62] - 2026-12-01
+
+- 从 dev e15a6c87 切（#1503 推库人裁作废硬闸与悬空范本闸 a；另含 #1501 只动测试）。
+
+- PATCH（12-01，GM2，CV0 要）：推库两道闸（`datastore/importer.import_scans`，`db push`／`sync`／`--only`／git 导入都过）。①人裁作废硬闸：推库让 `feedback/lists/stale_verdicts.tsv` 多出行（作废人裁）缺省拒推（`HumanVoidRefused`）；`--dry-run` 演练在结果 `voids` 里列格与指纹，用户点头后 `guji db push --approve-voids <指纹>`（或 `GUJI_APPROVE_VOIDS`）实推，清单变了指纹不认；该留人裁的走 `glyph-db keep-human`。②悬空范本闸 a：删实例、同 id 范本还在又无撤例记录拒推（`DanglingExemplarRefused`，`--allow-delete` 不放行，应急 `GUJI_ALLOW_DANGLING_EXEMPLARS=1`）；正常 `evict_instance` 照推。
+
+## [0.7.61] - 2026-12-01
+
+- 从 dev 60ac04dc 切（#1495 字形库悬空范本定点删除入口）。
+
+- PATCH（12-01，GM2，接 cv #2402 第四步多备选挑路：收尾 `alt_cols` 可记 `{列: alt_id}`，落盘键是串）：`alt_cut.alt_cols_map`／`AltCols` 认两种形状；`page_alt_cols` 带各列 alt_id，`pick_columns` 按 alt_id 取那一份备选（审页裁图、排除名单改绑、ref_check）；`review.reasons.align_for_seed` 改用 `alt_cols_map`（原 `set(dict)` 得串键、列号对不上），挑了 a2 起的列读 align_ref `alt_more[alt_id].draft`。旧形状 `[列]` 行为不变。
+- PATCH（12-01，GM2，CV0 派、抄 CV3）：新定点入口 `python -m guji_manager.datastore.dangling_exemplars --ws <工作区> [--list 清单.json] [--apply]`，删中心库字形库里的悬空范本行（`glyph_exemplars` 有、实例与入库都没有）。只按 `only_paths` 改 `exemplars.jsonl`，写库前核差分只有这几行删除、别的表不动；册号换名（vol01↔01）能对上的单列不删；不加 `--apply` 只演练。殿本演练：清单 75 行全是真悬空。
+
+## [0.7.60] - 2026-12-01
+
+- 从 dev 3755374a 切（#1492 库文一致／回库／人裁计数认册旧名；#1491 测试）。
+
+- PATCH（12-01，GM2，用户要 cv PR 自动跑 manager 测试）：测试加 `--cv-core` 开关，跳过 `tests/cv_independent.txt` 列的与 cv 无关的测试文件（coverage 实测不执行 open_guji_cv、也不直接引用 `_cv`），供 cv 仓 PR 上的 manager-suite 作业用；名单由 `scripts/cv_core_split.py` 重算，新测试文件缺省算核心。只动测试，不影响发版产物。
+- PATCH（12-01，GM2，CV0 要）：库文一致（`ops/lib_text_check`）、回库（`ops/lib_backfill`）、人裁计数（`eval/rate_history`）认册旧名，与 #1485 同一张 alias_map／rename_key：`lib_rows` 现名旧名都查、格键统一成现名、真实实例号记 `iid`，撤／改事件用 `db_id_for` 拿库里真实号；`lib_state` 在库／撤过集合两种写法都放，免得旧名下已有的格按现名再进一份；`rate_history` 人裁数各名合计。新 `glyph_audit.book_names`／`renamed_iid`。
+
+## [0.7.59] - 2026-12-01
+
+- 从 dev 20ddb916 切（v0.7.58 之后只有 #1488）。
+
+- PATCH（12-01，GM2，CV2 报）：bench 冻结包解包缓存键带上各包体 sha256（原来只按指纹，页表加页后指纹不变、包体变了仍用旧目录，新页全当缺页；朱楓林集跳过 7 页）；旧 `.done` 没记包体 sha 的自动重解。有跳过页（`metrics.skipped_pages`>0）的结果缺省不升基线／不标基线，`--allow-skipped` 放行。
+
+## [0.7.58] - 2026-12-01
+
+- 从 dev 02d0f07a 切（#1485 实例号册段换新名再比事件 key；另含 #1484 bench 跳过页列表，未写 CHANGELOG 行）。
+
+- PATCH（12-01，GM2，CV3 演练 v0.7.57 查出）：库实例号与事件 key 比对前，册段过一遍册旧名→新名（`core.volume_alias`，册 yaml `aliases`；事件读出来已是新名）。殿本库里 `v2:vol01:193:3:4`、事件读出来 `01:193:3:4`，以前只去 `v2:` 比永远对不上：keep-human 报「没有人裁 confirm」，普通 glyph_audit 撤／改人裁刻例一律作废（且作废标记按旧名写、cv 也认不上）。`glyph_audit.event_key`／`db_id_for`：`_latest_human_shapes`、作废标记、keep_human 闸与 `ops/keep_human` 一起改；人裁进库／撤回／回库重放的消费器（`feedback/consumers.py` 四处 `v2:{key}`）改用 `db_id_for`——库里这格挂在旧册名下就认旧号，不再在旁边另进一份（朱楓林集 9 格 `v2:01`／`v2:1` 重复即此）。
+
+## [0.7.57] - 2026-12-01
+
+- 从 dev 5227fb5b 切（#1480 keep-human 入口；#1479 测试）。
+
+- PATCH（12-01，GM2，配 cv #2395）：bench 结果与护栏总表「有跳过页」一节带出 `metrics.skipped_pages_list` 的前 8 个「册:页」。
+- 测试（12-01，GM2）：cv #2387 已合 dev（33085ae），删 `PENDING_CV` 里 seg.lattice 那行。
+- PATCH（12-01，GM2，CV0 要）：人裁刻例改标／撤重复、不作废人裁的入口 `guji glyph-db keep-human --specs <jsonl> --decided-by <人> --basis <依据> [--apply]`（`ops/keep_human.py`）：只吃显式清单（≤200 行、不收通配），任一行不合格整张不做；改标先写同格人裁 confirm（照抄最后一条人裁的 target、换新字，reviewer＝定的人，来源三字段 human/script），再写 `keep_human` 改标事件；撤重复要给 `twin`（同格、同字、同图块、人裁来路）。消费器 `glyph_audit` 对 `keep_human` 再核一遍，不满足就不做；依据、定的人、清单 sha 记进事件与入库 evidence。另：实例号统一归一（`cell_key`：`v2:`／`<来源>:` 前缀、停放号 `v2~r2~…`、`*-evicted:`），停放号以前查不到 confirm；旧切分留档的号不写作废标记（以前写的是原样停放号，实际谁也不中）；读不了事件日志不再当「没人裁」。测试 `test_glyph_audit_voids_human` 的 confirm 补来源三字段（与别的测试同跑时会撞严格模式）。
+
+## [0.7.56] - 2026-12-01
+
+- 从 dev 3937c02a 切（#1475 脉经册 2 取原图回落）。
+
+- 测试（12-01，GM2，跑 cv #2387 全套）：code_deps 覆盖测试登记 `row_segment → seg.lattice`（cv #2387 逐线候选影子键，缺省关；开着时经 `lattice_rev` 判过期），先挂 `PENDING_CV`，cv 合进 dev 后删。
+- PATCH（12-01，GM2，CV2 报脉经册 2 取不到原图）：`guji source`／bench 取原图找 R2 指针时，现名和册 yaml `aliases` 都没有就按册序数值换位数找（`2`→`02`、`002`，`01`→`vol01` 等）；册配置位数在 R2 没有页表时以指针的册号为准（脉经 R2 页表在 `02` 下）。不补 R2 指针。
+
+## [0.7.55] - 2026-12-01
+
+- 从 dev 8c94aeac 切（v0.7.54 之后：#1468、#1469、#1472）。
+
+- PATCH（12-01，GM2，CV2 托）：bench 接按步冻结包（cv #2379）——按 bench 跑哪一大步自动取测试集仓 `testsets/<书>/frozen/after-<大步>/` 的索引，按 sha256 从 R2 取包体、核 sha、解到 `bench-cache/frozen/`；`ctx.res` 填 `frozen`（索引目录，cv 框架起跑前核缺页）、`frozen_root`、`frozen_skip`（partial_steps 缺步页，bench 记 skipped：不计分、不记 0、不算通过）；`--arg frozen=<大步|none>` 可改；护栏总表加「有跳过页」一节；执行方领单前自检补装 zstandard。cv 早于 #2379（没有 eval.frozen_pack）时不取包、不填 res，照旧跑。（#1469、#1472）
+
+## [0.7.54] - 2026-12-01
+
+- 从 dev ca9b537 切（v0.7.53 之后只有 #1465）。
+
+- PATCH（12-01，GM2，Sheldon 12-01 经 SJ 定「所有书的己已巳都是混刻、按文意判，日曰一样」）：`tools/dianjiao/context_pairs` 新缺省表 `缺省.tsv`（己已、已巳、己巳、日曰），`load(book=…)` 所有书都并缺省表、书表只加；`confuse_guard` 因此对史記等所有书都放过这四对（原来只有殿本、全唐文）；归属表 `attr: context` 可由 `GUJI_PAIR_ATTRIBUTION` 缺省并入；改掉「史记全开」旧注释。
+
+## [0.7.53] - 2026-11-30
+
+- 从 dev 356be35a 切（v0.7.52 之后只有 #1462）。
+
+- 测试（12-01，GM2，跑 cv #2381 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_openset`（cv #2381 open_set 库外反证，缺省关；开着时经 `openset_sha` 进参数指纹），先挂 `PENDING_CV`，cv 合进 dev 后删。
+- PATCH（12-01，GM2，CV0 据 CV3《殿本F类评估》）：待审成因码 F 改显示名「图不像库里任何字（整理本字库里有）」（触发条件是 glyph_match 判 diff，不是库里没有这个字；码值不变、旧单不迁移）；新码 **F0**「整理本字库内 0 例（真缺字）」——给了字形库时，lib_miss 格的整理本字在本书库、借来库都 0 例（不算字体）才记 F0。分类细项加 L0（F0），L1 改名并改派看图；卡片类别 lib_miss 显示「图不像库」；`guji land` 出单按工作区 `output/glyph.db` 分 F0／F（只用于成因，不改待审原因口径）；`pending_reasons.yaml` lib_missing 的旧码映射加 F0／L0。
+
+## [0.7.52] - 2026-11-30
+
+- 从 dev 1be25cc9 切（v0.7.51 之后只有 #1460）。
+
+- PATCH（12-01，GM2，用户反映异体组页、歲系页字太小）：人审页显示字形库存图（256 画布、只缩不放）时按墨迹外框裁出放大撑满，角上标「原 NN%」原始墨迹高比例；码位、字对、快审、形近、库审等页型缺省开，切线／整列／字块质量／切分归因不开；`build --ink-fit/--no-ink-fit`。存图不动。相关页型模板升 patch。（#1460）
+
+## [0.7.51] - 2026-12-01
+
+- 从 dev 0e0cf47 切（v0.7.50 之后：#1451、#1453–#1458）。
+
+- PATCH（12-01，cv #2375 配套）：vis_ruling 窗口键新口径——写端产物有 `evidence.vis_ctx_stable` 时取它并在 ctx 记 `src`，读命中新旧窗口并查；产物没有该键时行为不变。（#1458）
+
+- PATCH（12-01，GM2，CV0 规范三·附第 5 条「rc 期间冻结金标」）：`guji bench guard --job` 缺省把交单这一刻测试集仓（open-guji-dataset）HEAD 钉进每张单（`bench.dataset`）并记进清单，rc 期间合进 dataset 的金标只进下一版；`--dataset-ref` 指定别的版本；读不到 HEAD 拒交并提示用 `--dataset-ref`。
+
+- PATCH（12-01，GM4，朱楓林集反馈 `guji land --apply` 发站后「不退」）：`guji land` 发站前打印排队说明，`verify_live` 每次轮询没读到时打印剩余等待，只加 stderr 输出，不改行为。
+
+- 测试（12-01，GM2，跑 cv #2359 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_agree`（经 `agree_sha` 进参数指纹）；新 `PENDING_CV` 让 cv 未合前的条目不报「已不 import」。
+
+- PATCH（12-01，GM2，cv #2352 `row_segment.alt_k` 一列可出多份备选）：`alt_cut.pick_columns`（审页裁图、排除名单改绑、hard-items 等离线读者）一列多份备选时只认 a1（旧产物没有 `alt_id` 读作 a1），与 cv `PageCells.with_alt`、cell_shrink 只给 a1 出字块一致；原来按 dict 覆盖会取到最后一份。现产物（没书开 alt_k）行为不变。
+
+- PATCH（12-01，GM2，CV3 答一致度口径：CNN 嵌入对整个刻本库取前 `agree.k`，与 `knn_k` 无关）：`guji recheck --glyph-diff` 的 `agree` 理由改为刻本库（不含 `font:`）任一刻例变了就点名有一致度的格（原按 `agree.cands` 字头比，别的字新刻例挤进前 k 时会漏）。
+
+## [0.7.50] - 2026-11-30
+
+- 从 dev 8f0d3af 切（v0.7.49 之后只有 #1447）。
+
+- PATCH（12-01，GM2，CV0/CV4 报全唐文 char_grid 按「本页没问题」后 75 格只写成 50 份）：人审页翻页快照——`s_` 文档一次带 `page_ok` 列表和本页各项完整文档（`page_items`），保存失败重试；翻页按钮旁显示「还有 N 格未存后台，请稍等」、有未存时关页提示；`results.expand` 用快照补齐丢尾（flatten、col/cut_check 等 labels_from_docs、char pull、ledger 都先过它）；新命令 `review-pages tail-gaps` 列旧页疑似丢尾。用 `_store.js` 的页型模板升 minor（char_grid 1.4.0、col_check 1.3.0、cut_check 1.5.0 等）。（#1447）
+
+## [0.7.49] - 2026-11-30
+
+- 从 dev 6227a52d 切（v0.7.48 之后只有 #1446）。
+
+- PATCH（12-01，GM2，CV0 知会 cv 3a `MatchRec.via` 新前缀 `agree:<一致度>` 与可选键 `MatchRec.agree`，cv #2341 登记）：`guji recheck --glyph-diff`（换库点名）按 via 前缀认通道（新 `ops.glyph_diff.via_kind`），有一致度升档或一致度记录的格，`agree.cands` 里任一字刻例变了就点名重算（理由 `agree`）；不改任何 Step 指纹。
+
+## [0.7.48] - 2026-11-30
+
+- 从 dev db3b0208 切（v0.7.47 之后只有 #1443）。
+
+- PATCH（12-01，GM2，CV0 报全唐文 001 code_equiv 后本机字格身份账多 195 行）：pipeline 收尾钩子认试跑——产物目录不是工作区缺省 products（`GUJI_PRODUCTS_DIR` 指别处，如 cv `scripts/code_equiv.py` 每臂的临时目录）时不存包、不回库、不做库文核对、不入字格身份账，只印一行；`GUJI_SCRATCH_RUN=1/0` 明说试跑／正式产物。（#1443）
+
+## [0.7.47] - 2026-11-30
+
+- 从 dev 49d0617 切（v0.7.46 之后：#1440、#1439）。
+
+- PATCH（12-01，GM2，cv rc/v0.10.10 护栏 cut 类整批 failed「测试页集不存在：testsets/<书>/pages.yaml」）：bench 自动稀疏克隆测试集仓时总检出 `testsets/`（cv #2316 起金标 `pages_ref` 指共用测试页集），旧缓存缺它也自动 add。（#1439）
+- 测试（12-01）：papercuts 两条跑真页的用例关掉 cut_gate 字框质量模型（cv #2332 起缺省开，CI 无 torch／权重）。（#1440）
+
+## [0.7.46] - 2026-11-30
+
+- 从 dev 2efbcc2 切（v0.7.45 之后：#1433、#1434、#1338、#1436）。
+
+- PATCH（11-30，配 cv #2150，ZM 出 PUA 码表 v2 前执行方须到本版）：PUA 码表共享层按版本选工作区——v1 用 pua-wyg，v2 起用 pua-wenyuange（`ops/pua_table`、`datastore/workcopy`、`guji glyph`）。（#1338）
+- PATCH（11-30，GM2，CV0《bench与护栏可信度》第三～五节）：bench 基线按 cv 版本留——`--baseline` 只收正式版 cv、不再清旧基线；护栏取「比 rc 低的最新正式版基线」（没有就退用最新非正式基线，标过渡）；结果 env 新记 `gold_tree`，金标分片与基线不同判「金标变化·待重标」（不拦）；新 `guji bench baseline`（看取哪条、`--promote vX.Y.Z --from <guard 清单>` 发版后把同树 rc 护栏结果升为该版基线）；guard／collect 附所比基线与主指标差、按五类标并写总表初稿；护栏清单去掉脉经 seal-box、脉经 cut-2e-denoise、siku-zongmu 与 96mid1ogzk 重复的非页面类单。
+- PATCH（11-30，GM4）：中心库同步认 feedback/wenyi/*.jsonl（文意判字证据缓存，CV3；cv #2319 第八节），进 events 表；lint／levels／GATE_EXEMPT 登记由 GM3 另提。
+- PATCH（11-30，GM3，CV3 文意判字缓存，CV0 定稿 cv #2319 第八节）：`<feedback>/wenyi/*.jsonl`（kind `wenyi_glyph`，仿 vis_glyph）：scope 归类由 GM4 #1433 做；`schema_d1.sql` events.level 虚拟列把 stream=wenyi 并入 'ai'（线上 D1 的 level 列要另迁，同 vis_glyph，先问 sheldon）；`feedback/lint` 扫该目录；`levels.event_level` 给 None（不算钉）；`source_rebase.GATE_EXEMPT_KINDS` 加入。键含 u，不进 `U_EXEMPT_KINDS`。只是证据缓存：放行仍走 `char_decide`（11-27 口径），人裁>AI>pipeline 不变。kind 名以 cv doc 为准，改了再补。
+
+## [0.7.45] - 2026-11-30
+
+- 从 dev 2076a8c 切（v0.7.44 之后只有 #1430）。
+
+- PATCH（11-30，GM2，CV3 要；Sheldon「己已巳我也不会判」）：`guji review-pages`——cv `manager_api.wenyi_no_human_groups()`（cv #2291 起，现为 jys 己已巳）里的组**不论 `--skip-groups` 怎么给都不上任何认字人工页**：layer 分到 llm 层（原因 `wenyi_no_human`），`build()` 本身撤这些项（char_review、cold-pages 也兜住），review_triage 快审页按参校字撤；格仍待审、manager 不放行。旧 cv 当空集。（#1430）
+
+## [0.7.44] - 2026-11-30
+
+- 从 dev c1215bf3 切（v0.7.43 之后的全部改动）。
+
+- PATCH（11-30，GM2，用户定缺省开）：`guji review-pages --skip-groups`——按文意判的字组（cv `config/near_groups/wenyi.json`，读口 `manager_api.wenyi_groups`，cv #2278 起才有）不上人工页：layer 命中的格分到 llm 层（不出页、仍待审），build 撤掉自拼 items 里这些组的项。**缺省开（wenyi）**，`--skip-groups none` 回到旧行为；cv 没有读口（如 v0.10.7 及以前）时提示不生效、照旧出页。版本号规矩：开关改缺省照常按 PATCH 发。（#1422、#1423）
+
+- PATCH（11-30，CV3，cv #2289 删 `glyph_match.shape_pair_rerank`）：`ops/glyph_diff` 改 `getattr(p, "shape_pair_rerank", False)`，新旧 cv 都能跑。**cv #2289 合进 dev 前执行方须升到本版**。（#1427）
+
+- 测试（11-30，GM2）：`test_cv_surface` 兜底表多出 cv 门面没有的名字时允许取不到（patch 线 cv 不带 dev 新模块的假红，#1425）；`test_glyph_diff` 共识跨门槛用例钉门槛 3，不跟 cv 缺省走（cv #2285，#1426）。
 - PATCH（11-30，GM4）：加 .github/workflows/collect-all.yml，GitHub Action 手动触发跑 scripts/collect_all.py（定时注释待开；需 secrets GUJI_DATA_TOKEN_PROD、BOOK_TEXT_PUSH_TOKEN、GH_TOKEN_WEB、GUJI_REPO_READ_TOKEN）。服务器收单已撤，改走 Action。
 
 ## [0.7.43] - 2026-11-30

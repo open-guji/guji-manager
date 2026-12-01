@@ -19,7 +19,9 @@ anchors）发现要删行就中止，除非显式 ``allow_delete``——防止�
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -38,6 +40,72 @@ PIECE_BYTES = 1_200_000
 
 class DeleteRefused(RuntimeError):
     pass
+
+
+class HumanVoidRefused(RuntimeError):
+    """这次推库会把新的「人裁作废标记」推上中心库（红线硬闸，2026-12-01 CV0 要、GM2 做）。"""
+
+
+class DanglingExemplarRefused(DeleteRefused):
+    """这次推库删实例、却留下同 id 的范本又没有撤例记录（悬空范本闸 a，2026-12-01 CV0 要、GM2 做）。"""
+
+
+#: 人裁作废标记文件（`feedback.glyph_audit._void_human_event` 追加；cv `lookup.stale_human_marks` 读）
+STALE_VERDICTS = "feedback/lists/stale_verdicts.tsv"
+#: 实推放行凭据：演练（``--dry-run``）报出的 ``voids.fingerprint``（``guji db push --approve-voids``）
+APPROVE_VOIDS_ENV = "GUJI_APPROVE_VOIDS"
+#: 悬空范本闸 a 的应急放行（只给知道自己在干什么的人：之后要用 ``datastore.dangling_exemplars`` 清掉）
+ALLOW_DANGLING_ENV = "GUJI_ALLOW_DANGLING_EXEMPLARS"
+GS_EXEMPLARS = "output/glyph_store/exemplars.jsonl"
+GS_EVICTIONS = "output/glyph_store/evictions.jsonl"
+
+
+def voids_fingerprint(cells: list[dict]) -> str:
+    """演练清单指纹：各工作区新增作废标记整行（排序）的 sha256 前 16 位。清单变一行，指纹就变，旧凭据不认。"""
+    h = hashlib.sha256()
+    for line in sorted(f"{c['ws']}\t{c['line']}" for c in cells):
+        h.update(line.encode("utf-8") + b"\n")
+    return h.hexdigest()[:16]
+
+
+def _new_void_lines(cur, ws: str, rows: list[Row], plan: Plan) -> list[dict]:
+    """这次推库让 ``stale_verdicts.tsv`` 多出来的行（库里没有、本地有）：每行一格人裁被作废。
+    只在这个文件真有改动时才读库里的原文比。"""
+    if not any(r.src_path == STALE_VERDICTS for r in plan.inserts + plan.updates):
+        return []
+    local = "".join(r.raw for r in sorted((r for r in rows if r.src_path == STALE_VERDICTS),
+                                          key=lambda r: r.src_line))
+    cur.execute("SELECT raw FROM file_chunks WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, STALE_VERDICTS))
+    central = "".join(str(r[0]) for r in cur.fetchall())
+    have = set(central.splitlines())
+    out = []
+    for ln in local.splitlines():
+        if ln.strip() and not ln.startswith("#") and ln not in have:
+            f = ln.split("\t")
+            out.append({"ws": ws, "cell": f[0], "cut": f[1] if len(f) > 1 else "",
+                        "reason": f[2] if len(f) > 2 else "", "line": ln})
+            have.add(ln)
+    return out
+
+
+def _dangling_after(cur, ws: str, by_tbl: dict[str, list[Row]], inst_plan: Plan,
+                    only_paths: set[str] | None) -> list[str]:
+    """推完以后会悬空的范本：这次删了的实例 id，范本还在（推完的样子），又没有撤例记录。
+    正常 ``evict_instance`` 同时删范本、记撤例，不会出现在这里。"""
+    gone = {k[0] for k in inst_plan.deletes}
+    if not gone:
+        return []
+    if only_paths is None or GS_EXEMPLARS in only_paths:
+        ex = {r.key[2] for r in by_tbl["glyph_exemplars"]}
+    else:
+        ex = {k[2] for k in load_existing(cur, "glyph_exemplars", ws)}
+    cand = gone & ex
+    if not cand:
+        return []
+    ev = {k[0] for k in load_existing(cur, "glyph_evictions", ws)}
+    if only_paths is None or GS_EVICTIONS in only_paths:
+        ev |= {r.key[0] for r in by_tbl["glyph_evictions"]}
+    return sorted(cand - ev)
 
 
 #: 字形库账本表：本地一整张表突然是空的、库里却有一大批，多半是本机 glyph.db／glyph_store 被删后重建成了空壳
@@ -270,6 +338,8 @@ class ImportReport:
     problems: dict = field(default_factory=dict)
     skipped: dict = field(default_factory=dict)
     dry_run: bool = False
+    #: 这次推库新增的人裁作废标记（演练时看这里：n、fingerprint、cells、approved）；没有为 None
+    voids: dict | None = None
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
@@ -306,6 +376,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         conn.add_group([("INSERT INTO imports (import_id, source, git_commit, actor, rev_from) VALUES (?, ?, ?, ?, ?)",
                          [rep.import_id, source, commit, actor, rep.rev_from])])
         refused = []
+        voids: list[dict] = []
+        dangling: list[str] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
             by_tbl: dict[str, list[Row]] = {t: [] for t in TABLES}
@@ -325,6 +397,25 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     refused.append(f"{sc.ws}/{tbl}: 要删 {len(plan.deletes)} 行"
                                    f"（如 {plan.deletes[0]}）")
                 plans.append((sc.ws, tbl, plan, by_tbl[tbl]))
+                if tbl == "file_chunks":
+                    voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
+                elif tbl == "glyph_instances":
+                    dangling += [f"{sc.ws}/{i}" for i in _dangling_after(cur, sc.ws, by_tbl, plan, only_paths)]
+        if dangling and os.environ.get(ALLOW_DANGLING_ENV) != "1":
+            raise DanglingExemplarRefused(
+                f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："
+                f"{dangling[:10]}。撤例请走 evict_instance（同时删范本、记撤例）；确属要删，先修本地账本再推。")
+        if voids:
+            fp = voids_fingerprint(voids)
+            rep.voids = {"n": len(voids), "fingerprint": fp, "cells": voids,
+                         "approved": os.environ.get(APPROVE_VOIDS_ENV, "").strip() == fp}
+            if not dry_run and not rep.voids["approved"]:
+                shown = "；".join(f"{c['ws']}/{c['cell']}（{c['reason']}）" for c in voids[:20])
+                raise HumanVoidRefused(
+                    f"这次推库会作废 {len(voids)} 格人裁（{STALE_VERDICTS} 新增行），缺省拒推：{shown}"
+                    f"{' …' if len(voids) > 20 else ''}。\n"
+                    f"该保留人裁的格改用 guji glyph-db keep-human；确要作废，先 --dry-run 演练、把清单给用户看，"
+                    f"用户点头后带 --approve-voids {fp}（或 {APPROVE_VOIDS_ENV}={fp}）实推。清单变了指纹就变，要重新演练。")
         if refused:
             raise DeleteRefused("只追加的台账在这个提交里少了行，拒绝导入（确认无误再加 "
                                 "--allow-delete）：\n" + "\n".join(refused))

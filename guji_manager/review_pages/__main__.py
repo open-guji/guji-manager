@@ -68,8 +68,11 @@ def main(argv=None):
     p.add_argument("--mode", choices=["check"], help="gold_sample：check＝核对模式（显示机器答案，只点对/错填字/看不清）")
     p.add_argument("--exclude", nargs="*", default=[], help="已录入格号文件（json 列表/jsonl/每行一个）")
     p.add_argument("--no-rest-ok", action="store_true", help="char_card：不要「本页其余都对」，没点的格不算对（难认字页）")
+    p.add_argument("--ink-fit", dest="ink_fit", action="store_true", default=None, help="字形库存图（256 画布）按墨迹外框放大显示（码位、字对、形近等页型缺省开）")
+    p.add_argument("--no-ink-fit", dest="ink_fit", action="store_false", help="不放大，按存图原样显示")
     p.add_argument("--root", help="glyph_quality：items 里图路径的相对根（dataset 分片目录）")
     p.add_argument("--all-crops", action="store_true", help="glyph_quality：信封里已有标签的字块也上页（复核用）")
+    p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
     p.add_argument("--box", type=int, help="glyph_quality：字块放大框边长（px，缺省 120）；cut_check：卡片图高（px，缺省 220，一屏放更多格就调小）")
     p = sub.add_parser("ab-items"); p.add_argument("--old", required=True); p.add_argument("--new", required=True)
     p.add_argument("--pages-dir", required=True, help="原页图目录"); p.add_argument("--page-name", default="{page}.png")
@@ -109,6 +112,8 @@ def main(argv=None):
     p = sub.add_parser("cp-apply"); p.add_argument("--results", required=True); p.add_argument("--who", default="用户")
     p.add_argument("--items", help="出页时的 items.jsonl；给了就列出还没确认的组")
     p = sub.add_parser("unconfirmed"); p.add_argument("--items", required=True); p.add_argument("--results", required=True)
+    p = sub.add_parser("tail-gaps", help="疑似丢尾：人已按「本页没问题」（有 s_ 文档），却有格没有逐项文档")
+    p.add_argument("--results", required=True, help="后台结果文档目录（*.json，一份一个文档）")
     p = sub.add_parser("ctx2-export"); p.add_argument("--packs", required=True, help="<目录>/<册>/char_decide（或旧名 seed_admit）/p*.json")
     p.add_argument("--groups", default="日曰,己已巳"); p.add_argument("--out", required=True)
     p.add_argument("--half", action="store_true", help="只取半格（小注）"); p.add_argument("--include-admitted", action="store_true")
@@ -129,6 +134,7 @@ def main(argv=None):
     p.add_argument("--ref-trust", required=True, choices=["none", "medium", "high", "very_high"],
                    help="本书参校本可信度（书级，定了就不改）")
     p.add_argument("--col-len", type=int, default=21, help="每列字数，判列尾；0＝不判")
+    p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
     p.add_argument("--out", required=True, help="输出 jsonl，每行带 layer/why/pre/cands")
     p = sub.add_parser("hard-items"); p.add_argument("--items", required=True)
     p.add_argument("--shrink-dir", required=True); p.add_argument("--pages-dir", required=True)
@@ -157,10 +163,15 @@ def main(argv=None):
         (out / "stats.json").write_text(json.dumps(res["stats"], ensure_ascii=False, indent=1), encoding="utf-8")
         print(json.dumps(res["stats"], ensure_ascii=False))
     elif a.cmd == "build":
-        print(json.dumps(build_mod.build(a.type, build_mod.read_items(a.items), a.book, a.out,
+        from . import wenyi
+        items, n_wenyi = wenyi.drop_items(a.type, build_mod.read_items(a.items), wenyi.resolve(a.skip_groups))
+        if n_wenyi:
+            print(f"按文意判字组撤掉 {n_wenyi} 项（--skip-groups {a.skip_groups}）", file=sys.stderr)
+        print(json.dumps(build_mod.build(a.type, items, a.book, a.out,
                                          a.per_page, a.per_card, a.hint,
                                          build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok,
-                                         fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None)),
+                                         fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None),
+                                         ink_fit=a.ink_fit),
                          ensure_ascii=False))
     elif a.cmd == "cold-items":
         from . import cold_start
@@ -177,7 +188,9 @@ def main(argv=None):
         from . import layering as L
         ids = [r["id"] for r in build_mod.read_items(a.cells)] if a.cells.endswith(".jsonl") else \
             [x.strip() for x in Path(a.cells).read_text(encoding="utf-8").split() if x.strip()]
-        bp = L.BookParams(ref_trust=a.ref_trust, col_len=a.col_len or None, near_pairs=L.default_near_pairs())
+        from . import wenyi
+        bp = L.BookParams(ref_trust=a.ref_trust, col_len=a.col_len or None, near_pairs=L.default_near_pairs(),
+                          skip=wenyi.resolve(a.skip_groups), no_human=wenyi.no_human())
         counts = L.lib_counts_from_exemplars(a.exemplars) if a.exemplars else {}
         rows = [L.to_row(c, bp) for c in L.cells_from_pack(ids, a.pack_dir, counts)]
         _write_jsonl(a.out, rows)
@@ -333,6 +346,12 @@ def main(argv=None):
             rounds.append((ctx2._load(a.a2), ctx2._load(a.b2)))
         rows = ctx2.decide_rounds(cells, rounds)
         print(json.dumps(ctx2.write(rows, a.out, a.round), ensure_ascii=False))
+    elif a.cmd == "tail-gaps":
+        from . import results
+        gaps = results.tail_gaps(_docs(a.results))
+        print(f"{len(gaps)} 页疑似丢尾，共缺 {sum(len(g['missing']) for g in gaps)} 项")
+        for g in gaps:
+            print(f"{g['page_type']}\t{g['book']}\t第{g['page']}页\t缺 {len(g['missing'])}/{g['n_ids']}\t" + "、".join(map(str, g["missing"][:20])))
     elif a.cmd == "unconfirmed":
         from . import results
         its = build_mod.read_items(a.items)

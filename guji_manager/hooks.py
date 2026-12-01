@@ -6,7 +6,8 @@
 - startup：注册去 R2 取派生缓存的取件器；跑批耗时推任务库；`step`／`pipeline` 装步内分段计时。
 - prepare：开跑前把册钉的字形库快照、模型、语料备好，跑 Step5-b 时预建生僻字模板索引（`ops/prep.py`）。
 - finished：整册跑完没有失败页就自动存包、放行格回库（`ops/lib_backfill.py`，书级开关）、库文一致核对（`ops/lib_text_check.py`）、
-  启用了 u 的册切分入字格身份账（`uid.advance`）；提醒本机没存包的产物。
+  启用了 u 的册切分入字格身份账（`uid.advance`）；提醒本机没存包的产物。产物目录不是工作区 products 的试跑（code_equiv 等，
+  `_scratch_run`）只做提醒，存包、回库、入账都跳过。
 - status：收尾闸、裁放不一致、看图待审、语料号过旧（钉的语料清单与所钉 cv 仓内语料文件不符）、没存包的产物五个报告项。
 """
 from __future__ import annotations
@@ -58,6 +59,12 @@ def prepare(book, steps: list[str], jobs: int = 1) -> None:
 
 
 def finished(args, eng, steps: list[str], ok: bool) -> None:
+    scratch = _scratch_run(eng)
+    if scratch:                # 临时产物目录（code_equiv、A/B 比对、试跑）：不存包、不回库、不入字格身份账，免得把试跑结果写进本机账／字形库
+        print(f"  ⓘ {scratch}：不自动存包、不回库、不入字格身份账（要入账手跑 guji uid advance；确是正式产物设 GUJI_SCRATCH_RUN=0）",
+              file=sys.stderr)
+        prep.print_unpacked(eng.book.id, eng.store)
+        return
     if ok:
         from ._cv import cli_steps
         from .cli_products import book_versions
@@ -68,6 +75,37 @@ def finished(args, eng, steps: list[str], ok: bool) -> None:
         lib_text_check.auto_check(args, eng, steps)      # 回库之后：库里每个刻例的字对这一册文本，缺省只报告
     _uid_advance(eng)          # 启用了 u 的册：切分变了的页入字格身份账（有失败页也入：切出来的格下游照样要用）
     prep.print_unpacked(eng.book.id, eng.store)
+
+
+def _scratch_run(eng) -> str | None:
+    """这次是不是往临时产物目录跑（返回一句原因；正式跑返回 None）。
+
+    ``GUJI_SCRATCH_RUN=1`` 明说是试跑；``=0`` 明说是正式产物（产物目录常年指别处的机器用）。没设时看产物目录：
+    本次引擎写的目录不是工作区缺省的 products（``GUJI_PRODUCTS_DIR`` 指到了别处，如 cv ``scripts/code_equiv.py``
+    给每臂设的临时目录）就算试跑。12-01 CV0 在全唐文 001 上跑 code_equiv，临时产物被入进本机字格身份账 195 行。"""
+    flag = os.environ.get("GUJI_SCRATCH_RUN", "").strip()
+    if flag in ("1", "true", "yes"):
+        return "GUJI_SCRATCH_RUN=1（试跑）"
+    if flag in ("0", "false", "no"):
+        return None
+    if not os.environ.get("GUJI_PRODUCTS_DIR"):
+        return None
+    root = getattr(getattr(eng, "store", None), "root", None)
+    if root is None:
+        return None
+    try:
+        from ._cv import products_root
+        saved = os.environ.pop("GUJI_PRODUCTS_DIR")
+        try:
+            canon = products_root()
+        finally:
+            os.environ["GUJI_PRODUCTS_DIR"] = saved
+        from pathlib import Path
+        if Path(root).resolve() == Path(canon).resolve():
+            return None
+    except Exception:  # noqa: BLE001 —— 算不出缺省目录（没工作区等）：按旧行为当正式跑
+        return None
+    return f"产物目录 {root} 不是工作区的 products（{canon}），按试跑处理"
 
 
 def _uid_advance(eng) -> None:

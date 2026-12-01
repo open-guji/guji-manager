@@ -49,6 +49,21 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
         "只在 stages 开时跑库匹配之后的分段判定（cv#1589，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "开着时 glyph_stages、near_route、shape_stage、groups.methods、ids_online、registry 的代码哈希＋形近字组表＋终判组模板库"
         "经 stages_sha 进参数指纹，改这些模块照样判过期",
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_agree"):
+        "只在 agree 开时算近邻一致度、按条件升档（cv#2359，CV3 Q1 第三期，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，"
+        "已登 code_equiv）；开着时 glyph_agree 的代码哈希（＋skip_groups 时形近字组登记表哈希）经 agree_sha 进参数指纹，改它照样判过期",
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_openset"):
+        "只在 open_set 开时跑 3a 库外反证（cv#2381，CV3 Q2，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，"
+        "已登 code_equiv）；开着时 glyph_openset 的代码哈希＋r5 与向量包版本经 openset_sha 进参数指纹，改它照样判过期",
+    ("open_guji_cv.steps.glyph_candidate", "open_guji_cv.hanzi.slices"):
+        "只取库切片摘要（cv#2392，hanzi 拆仓线 V1a；缺省关的步，开着才填）：摘要的值经参数 `hanzi` 进指纹——读的那一片库内容一变摘要跟着变、这一步判过期；与接入版基线相同时不进参数 dump，故产物逐字节不变，已登 code_equiv（GM2 在脉经 1 的 12 页核过）。摘要算法定死、基线由 cv 测试 `test_hanzi_slices` 守着；补进 code_deps 会让组合代码指纹变（要走 SPLITS），不如不列",
+    ("open_guji_cv.steps.context_rank", "open_guji_cv.hanzi.slices"):
+        "只取库切片摘要（cv#2392，hanzi 拆仓线 V1a；缺省关的步，开着才填）：摘要的值经参数 `hanzi` 进指纹——读的那一片库内容一变摘要跟着变、这一步判过期；与接入版基线相同时不进参数 dump，故产物逐字节不变，已登 code_equiv（GM2 在脉经 1 的 12 页核过）。摘要算法定死、基线由 cv 测试 `test_hanzi_slices` 守着；补进 code_deps 会让组合代码指纹变（要走 SPLITS），不如不列",
+    ("open_guji_cv.steps.glyph_analyzer", "open_guji_cv.hanzi.slices"):
+        "只取库切片摘要（cv#2392，hanzi 拆仓线 V1a；缺省关的步，开着才填）：摘要的值经参数 `fuse_hanzi` 进指纹——读的那一片库内容一变摘要跟着变、这一步判过期；与接入版基线相同时不进参数 dump，故产物逐字节不变，已登 code_equiv（GM2 在脉经 1 的 12 页核过）。摘要算法定死、基线由 cv 测试 `test_hanzi_slices` 守着；补进 code_deps 会让组合代码指纹变（要走 SPLITS），不如不列（写了 fuse 才填；各书都没写 fuse，那条路径只靠构造与单测）",
+    ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.lattice"):
+        "只在 lattice 开时出逐线候选影子键 ColumnCells.lattice／lattice_n_hint（cv#2387，CV2 Q5 续，缺省 False＝关，参数不进 dump、键不落盘，"
+        "故关时产物逐字节不变，已登 code_equiv）；开着时参数 dump 带 lattice_rev（seg.lattice.LATTICE_REV），改候选出法须升这个号才让开了的书判过期",
     ("open_guji_cv.steps.seed_admit_shapes", "open_guji_cv.groups.stroke_veto"):   # cv #1911 起判官各遍搬进 seed_admit_shapes
         "只在 stroke_veto 开时跑笔画反向护栏（cv#1487，缺省空串＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "册开 stroke_veto 之前要把本模块并入该册指纹（随启用的 PR 补）",
@@ -182,7 +197,14 @@ def test_existing_gaps_only_shrink():
     assert not stale, f"EXISTING_GAPS 里这些已经不缺了，删掉：{stale}"
 
 
+#: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
+PENDING_CV: dict[tuple[str, str], str] = {
+}
+
+
 def test_not_in_fp_entries_are_live():
     for (m, i), why in NOT_IN_FP.items():
         assert why.strip()
+        if (m, i) in PENDING_CV and i not in _imports(m):
+            continue
         assert i in _imports(m), f"{m} 已不 import {i}，删掉这条 NOT_IN_FP"

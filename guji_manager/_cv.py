@@ -19,11 +19,14 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     # 候选字线（CV3 2026-11-28）：`guji audit cands`
     "glyph_candidate_mod": ("steps.glyph_candidate", None),
     "bench_mod": ("eval.bench", None),   # benchmark 统一接口（cv #2083，`guji bench`）
+    "frozen_pack_mod": ("eval.frozen_pack", None),   # 按步冻结包（cv #2379，12-01）：bench 起跑前取包、has_step
     "context_rank_mod": ("steps.context_rank", None),
     "ctx_fill_mod": ("clustering.ctx_fill", None),
     "pending_cells": ("feedback.pending_cells", "pending_cells"),   # 换包收尾：产物→待审格（cv #1835，GM4 11-24）
     "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "groups_of": ("groups.registry", "groups_of"),
+    "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups
+    "wenyi_no_human_groups": ("groups.wenyi", "no_human_groups"),   # 拿不准也不出人工页的组（cv #2291，11-30，己已巳）
     # opinions（P2 搬来）
     "data_home": ("core.workspace", "data_home"),
     "central_data_dir": ("core.workspace", "central_data_dir"),
@@ -398,6 +401,9 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "CENTRAL_MARKER": ("core.workspace", "CENTRAL_MARKER"),
     "borrowed_root": ("core.workspace", "borrowed_root"),
     "RevGate": ("core.event_files", "RevGate"),
+    "sibling_books_dir": ("core.event_files", "sibling_books_dir"),
+    "alias_map": ("core.volume_alias", "alias_map"),          # cv ≥ 11-27 册旧名
+    "rename_key": ("core.volume_alias", "rename_key"),
     "push_problems": ("core.corpus_pin", "push_problems"),
     "default_dataset_root": ("gold.store", "default_dataset_root"),
     "rare_for": ("clustering.rare_panel", "rare_for"),

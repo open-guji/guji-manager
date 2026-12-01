@@ -54,3 +54,43 @@ def test_page_and_book_causes(tmp_path):
                    "1:2:1": {"cause": "A3", "detail": "格数少于整理本字数（1 < 10）"}}
     md = causes_md("v", res)
     assert "| A3 |" in md and CAUSES["A3"][1] in md and "50%" in md
+
+
+def test_lib_miss_splits_f0_only_when_ref_char_has_zero_exemplars():
+    """F＝glyph_match 判 diff（图不像库里任何刻例）；给了字形库，整理本字本书、借来库都 0 例的才拆成 F0（CV3 12-01 殿本评估）。"""
+    al = {"align_char": "塔", "align_op": "equal"}
+    miss = ch(doubts=["库里没有这个字"])
+    assert cause_of(miss, al, None, None) == ("F", "塔")                                  # 不给库：老行为
+    assert cause_of(miss, al, None, None, lib_split=lambda c: (0, 0)) == ("F0", "塔")
+    assert cause_of(miss, al, None, None, lib_split=lambda c: (0, 3)) == ("F", "塔")      # 只借来库有：仍是 F
+    assert cause_of(miss, al, None, None, lib_split=lambda c: (20, 0)) == ("F", "塔")
+    assert cause_of(miss, None, None, None, lib_split=lambda c: (0, 0))[0] == "F"          # 整理本这位没字：不拆
+    assert cause_of(ch(), al, None, None, lib_split=lambda c: (0, 0))[0] == "I"            # 没有 lib_miss：不受影响
+    assert "图不像" in CAUSES["F"][0] and "0 例" in CAUSES["F0"][0]
+
+
+def test_book_causes_reads_glyph_db_for_f0(tmp_path):
+    import sqlite3
+    seed = {"columns": [{"chars": [ch("v:1:1:1", doubts=["库里没有这个字"]), ch("v:1:1:2", doubts=["库里没有这个字"])]}]}
+    align = {"anchored": True, "coord": [], "chars": [{"id": "v:1:1:1", "align_char": "塔", "align_op": "equal"},
+                                                    {"id": "v:1:1:2", "align_char": "之", "align_op": "equal"}]}
+    for step, doc in (("seed_admit", seed), ("align_ref", align)):
+        d = tmp_path / "v" / step
+        d.mkdir(parents=True)
+        (d / "p0001.json").write_text(json.dumps({step: doc}, ensure_ascii=False), encoding="utf-8")
+    db = tmp_path / "glyph.db"
+    con = sqlite3.connect(db)
+    con.executescript("""
+        CREATE TABLE glyphs(glyph_id INTEGER, char TEXT, n_confirmed INTEGER);
+        CREATE TABLE exemplars(glyph_id INTEGER, instance_id TEXT);
+        CREATE TABLE instances(instance_id TEXT, source_id INTEGER);
+        CREATE TABLE sources(source_id INTEGER, kind TEXT);
+        INSERT INTO glyphs VALUES (1, '之', 1), (2, '塔', 0);
+        INSERT INTO exemplars VALUES (1, 'i1'), (2, 'f1');
+        INSERT INTO instances VALUES ('i1', 1), ('f1', 2);
+        INSERT INTO sources VALUES (1, 'scan'), (2, 'font');
+    """)
+    con.commit()
+    con.close()
+    assert {k: v["cause"] for k, v in book_causes(tmp_path, "v").items()} == {"1:1:1": "F", "1:1:2": "F"}
+    assert {k: v["cause"] for k, v in book_causes(tmp_path, "v", glyph_db=db).items()} == {"1:1:1": "F0", "1:1:2": "F"}

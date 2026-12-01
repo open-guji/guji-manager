@@ -97,7 +97,7 @@ function exportAll(){
 function next(){
   const its=screens[st.page]||[];
   for(const it of its)if(!lab(it))S.set(it.id,{v:"ok"},"page_ok");
-  saveDoc("s_b"+D.book+"_p"+st.page,{kind:"secs",page:st.page,secs:takeSecs(),ids:its.map(it=>it.id)});
+  S.savePage("s_b"+D.book+"_p"+st.page,st.page,its.map(it=>it.id));
   st.seen=Math.max(st.seen,st.page+1);
   if(st.page<NP()-1)st.page++;else{S.flush();showOut(exportAll())}
   render();scrollTo(0,0);

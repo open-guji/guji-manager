@@ -340,7 +340,7 @@ def cmd_glyphlib(args) -> None:
 
 
 def cmd_pua_table(args) -> None:
-    """PUA 码表共享层 `pua-wyg`：publish 把码表 jsonl 出成新版本 v<N> 推进中心库（升级脚本身份，旧版本不覆盖）。"""
+    """PUA 码表共享层（v1 `pua-wyg`，v2 起 `pua-wenyuange`）：publish 把码表 jsonl 出成新版本 v<N> 推进中心库（升级脚本身份，旧版本不覆盖）。"""
     import os
 
     from .cli_db import _pg_conn
@@ -491,7 +491,7 @@ def add_parser(sub) -> None:
     p.add_argument("--push", action="store_true", help="出完推进中心库（升级脚本身份，要写库权限）")
     p.add_argument("--gate-waive", default=None, metavar="理由",
                    help="出版护栏（多字头实例、人裁×人裁冲突）没过也照出，理由记进结果 gate.waived")
-    p = sub.add_parser("pua-table", help="[v2] PUA 码表共享层 pua-wyg：publish 出新版本 v<N>（只读、不覆盖）")
+    p = sub.add_parser("pua-table", help="[v2] PUA 码表共享层（v1 pua-wyg，v2 起 pua-wenyuange）：publish 出新版本 v<N>（只读、不覆盖）")
     p.add_argument("action", choices=["publish"])
     p.add_argument("--from", dest="src", required=True, help="码表 jsonl（一行一码，键 code）")
     p.add_argument("--note", default="", help="写进版本清单的备注")

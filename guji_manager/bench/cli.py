@@ -75,6 +75,8 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     _tick("dataset", _t0)
     res["dataset"] = str(ds)
     env["dataset"] = R.git_head(ds)
+    from . import baseline as BL
+    env["gold_tree"] = BL.gold_tree(ds, rels)                # 金标按分片比基线（dataset 是整仓 HEAD，CV0 11-30）
     loose = R.dataset_loose(ds, rels)
     if loose:                                              # 金标不是测试集仓里冻结（已提交）的那份：能跑，不能发中心库
         env["dataset_loose"] = loose[:20]
@@ -95,6 +97,22 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             env["vol_pick"] = {"asked": list(vols), "gold": list(plan)}
     if gold is not None and spec.plan and not plan:
         return ("no_gold", f"{spec.id} 在 {book} 的金标里没有册 {vols}")
+    args = dict(x.split("=", 1) for x in (a.arg or []))
+    st = R.frozen_stage(spec, args)
+    if st:
+        # 按步冻结包（cv #2379）：测试集仓有这本书 after-<st> 的索引就取包、解开；ctx.res["frozen"]＝索引目录
+        # （cv 框架 preflight 核缺页、页图 sha），res["frozen_root"]＝解开的根（products/<册>/<step>/），
+        # res["frozen_skip"]＝partial_steps 里缺产物的页（bench 记 skipped：不计分、不记 0、不记通过）
+        _t0 = time.time()
+        got = R.frozen(ds, book, st, cache, offline=a.offline)
+        if got:
+            res["frozen"], res["frozen_root"] = str(got[0]), str(got[1])
+            env["frozen"] = got[2]
+            skip = R.frozen_skip(got[0])
+            if skip:
+                res["frozen_skip"] = skip
+                env["frozen"]["partial_pages"] = sum(len(v) for v in skip.values())
+        _tick("frozen", _t0)
     need = set(spec.needs)
     if need & {"config", "code", "raw", "products", "glyph_lib", "corpus", "models"}:   # corpus 要册配置里的钉子
         if not a.ws:
@@ -181,7 +199,6 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     if "bench5b" in need:
         res["bench5b"] = str(R.bench5b())
         env["bench5b"] = "train_bundle " + __import__("guji_manager.eval.bench_bundle", fromlist=["x"]).BUNDLE_SHA256[:12]
-    args = dict(x.split("=", 1) for x in (a.arg or []))
     if params:
         env["params"] = params
     return B.BenchCtx(book, list(plan) if plan else vols, work, res, pages=None,
@@ -241,6 +258,29 @@ def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
     return r, out
 
 
+def skipped_pages(d: dict | None) -> int:
+    """bench 报的跳过页数（`metrics.skipped_pages`，冻结包缺上游产物的页）；没报为 0。"""
+    n = ((d or {}).get("metrics") or {}).get("skipped_pages")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+
+
+def skip_note(d: dict | None) -> str:
+    """一份结果里「冻结包缺步、记 skipped 的页」。以 bench 报的 `metrics.skipped_pages` 为准（这些页不计分、不记 0、
+    不记通过）；bench 没报、而取资源层看到冻结包有缺步页（`env.frozen.partial_pages`）时也点出来，让人知道可能少测了。
+    都没有返回空串。"""
+    if not d:
+        return ""
+    m = d.get("metrics") or {}
+    n = m.get("skipped_pages")
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        ls = m.get("skipped_pages_list")                  # cv #2395：「册:页」列表（最多 50 个）
+        if isinstance(ls, list) and ls:
+            return f"跳过页 {n}（{'、'.join(str(x) for x in ls[:8])}{' 等' if n > 8 else ''}）"
+        return f"跳过页 {n}"
+    p = ((d.get("env") or {}).get("frozen") or {}).get("partial_pages")
+    return f"冻结包缺步页 {p}（bench 未报 skipped_pages）" if p else ""
+
+
 def _print(r, out: Path) -> None:
     mark = STATUS_MARK.get(r.status, "?")
     pv = r.metrics.get(r.primary)
@@ -251,6 +291,9 @@ def _print(r, out: Path) -> None:
             print(f"    护栏 {g['metric']} {g['dir']} {g['limit']}：{g['value']} → {g['status']}")
     if r.against:
         print(f"    对照：好转 {r.against['better']}、变坏 {r.against['worse']}、其他 {r.against['other']}")
+    sk = skip_note({"metrics": r.metrics, "env": r.env})
+    if sk:
+        print(f"    {sk}（skipped 页不计分、不记 0、不算通过）")
     print(f"    结果 {out}")
 
 
@@ -266,8 +309,12 @@ def _maybe_publish(a, r, out: Path) -> None:
         print(f"    不写中心库：{r.status} 没有结论（只发 {'／'.join(PUBLISHABLE)}；CV0 11-29）")
         return
     from . import publish as P
+    base = a.baseline
+    if base and skipped_pages({"metrics": r.metrics}) and not getattr(a, "allow_skipped", False):
+        print(f"    ⚠ {skip_note({'metrics': r.metrics})}：不标基线，只当普通结果写（确认可当基线加 --allow-skipped）")
+        base = False
     try:
-        rid = P.publish(out, baseline=a.baseline, note=a.note or "")
+        rid = P.publish(out, baseline=base, note=a.note or "")
         print(f"    已写中心库 bench_runs：{rid}")
     except Exception as e:                                 # noqa: BLE001  结果已在本机，发布失败不算跑失败
         print(f"    ✗ 写中心库失败（{type(e).__name__}: {e}）；结果仍在本机，可再 guji bench show … 后重发")
@@ -321,6 +368,11 @@ def job_specs(a) -> list[dict]:
     """`--job`：每个 bench × 书一张 kind=bench 的单（字段见 jobs/spec.py 模块头）。cv 缺省＝本机 cv 的提交（有没提交的改动就拒，
     执行机拿不到）。"""
     cv = a.cv
+    if getattr(a, "baseline", False):
+        from . import baseline as BL
+        if not (cv and str(cv).startswith("v") and BL.is_formal(str(cv)[1:])):
+            sys.exit("--baseline 只能配 --cv vX.Y.Z（已发正式版 tag）：重标基线不用 rc／dev（CV0 11-30）；"
+                     "rc 护栏结果发版后用 guji bench baseline --promote 升")
     if not cv:
         g = _versions().get("cv_git") or ""
         if not g or g.endswith("+dirty"):
@@ -425,6 +477,24 @@ def _dataset_guards(B, spec, book, a) -> list:
     return f(spec.id, book, ds)
 
 
+#: 页面类 bench：殿本用工作区 id `siku-zongmu` 跑；其余（识字类等）殿本只跑书 id `96mid1ogzk`，两份数字相同（CV0 11-30 第四节）
+PAGE_BENCHES = frozenset({"bottom-border", "page-type", "seal-box", "unsupported-layout", "page-survey", "layout"})
+#: 已知项、移出护栏清单（CV0《bench与护栏可信度》第五节；改了要同步规范）
+GUARD_SKIP = {
+    ("seal-box", "99k3i35yww"): "脉经 seal-box 召回 0/26，用户 11-29 定不追",
+    ("cut-2e-denoise", "99k3i35yww"): "脉经未收 denoise 金标（n=0），有金标前不进护栏",
+}
+
+
+def guard_skip(bench: str, book: str) -> str | None:
+    """护栏清单里不跑这张的原因；None＝要跑。"""
+    if (bench, book) in GUARD_SKIP:
+        return GUARD_SKIP[(bench, book)]
+    if book == "siku-zongmu" and bench not in PAGE_BENCHES:
+        return "与 96mid1ogzk 重复（殿本非页面类 bench 只跑书 id）"
+    return None
+
+
 def _guard_plan(a) -> tuple[list[tuple], bool]:
     """发版护栏要跑的（spec, 书, 登记了金标）清单；读不到测试集仓又没给 --book 的、有护栏的 bench 直接记不过。"""
     B = _B()
@@ -443,6 +513,10 @@ def _guard_plan(a) -> tuple[list[tuple], bool]:
                 continue
             if not spec.guards and not _dataset_guards(B, spec, book, a):
                 continue                                 # 没登记护栏（框架里、dataset guards/ 里都没有）
+            why = None if a.books else guard_skip(spec.id, book)   # 点名 --book 的照跑
+            if why:
+                print(f"- 不跑 {spec.id} · {book}：{why}")
+                continue
             plan.append((spec, book, bool(gb and book in gb)))
     return plan, bad
 
@@ -461,6 +535,108 @@ def _guard_bad(d: dict, gold: bool) -> list[str]:
     return why
 
 
+class _Baselines:
+    """护栏判单时取基线、比金标（连不上中心库就只提示一次，照旧按护栏判）。"""
+
+    def __init__(self, a):
+        self.a, self.conn, self.ds, self.err = a, None, None, None
+
+    def _ds(self):
+        if self.ds is None:
+            try:
+                self.ds = R.dataset_root(self.a.dataset, cache=R.cache_root(self.a.cache), rels=[])
+            except Exception:                              # noqa: BLE001
+                self.ds = False
+        return self.ds or None
+
+    def compare(self, d: dict) -> dict | None:
+        from . import baseline as BL
+        if self.err:
+            return None
+        try:
+            if self.conn is None:
+                from ..datastore import d1conn
+                self.conn = d1conn.connect()
+            base = BL.find(d.get("bench"), d.get("book"), (d.get("env") or {}).get("cv"), conn=self.conn)
+        except (Exception, SystemExit) as e:               # noqa: BLE001  没令牌 d1conn 走 sys.exit
+            self.err = f"{type(e).__name__}: {e}"
+            print(f"  ⚠ 取不到中心库基线（{self.err[:200]}）：只按护栏阈值判，不比基线", file=sys.stderr)
+            return None
+        if base is None:
+            return BL.compare(d, None)
+        old_gt = base.get("gold_tree")
+        return BL.compare(d, base, None if old_gt else self._ds())
+
+
+def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = None) -> dict:
+    """一张护栏单的判定：{why（护栏口径不过的原因）, bad（拦发版）, cls（五类）, reason, cmp}。
+    金标变化不拦（交 GM2 重标），其余照旧 `_guard_bad`。"""
+    from . import baseline as BL
+    if d is None:
+        return {"why": [f"单 {job_status}，没有 bench 结果"], "bad": True, "cls": BL.CRASHED,
+                "reason": f"单 {job_status}，没有 bench 结果", "cmp": None}
+    cmp = bl.compare(d) if d.get("status") in ("ok", "regressed") else None
+    cls, reason = BL.classify(d, cmp)
+    why = _guard_bad(d, gold)
+    bad = bool(why)
+    if cls == BL.NOGOLD and d.get("status") in ("ok", "regressed"):
+        bad = False                                       # 金标变化·待重标：不算 ok 也不算 regressed，不拦（CV0 11-30）
+    return {"why": why, "bad": bad, "cls": cls, "reason": reason, "cmp": cmp}
+
+
+def _base_note(cmp: dict | None) -> str:
+    from . import baseline as BL
+    if not cmp:
+        return ""
+    b = cmp.get("baseline")
+    if not b:
+        return "  基线：无"
+    tag = "" if b.get("kind") == "formal" else f"（{BL.TRANSITION}）"
+    dl = cmp.get("delta")
+    s = f"  基线 cv={b.get('cv')}{tag} {b.get('run_id')} 值={b.get('primary_value')}"
+    if dl is not None:
+        s += f" 差={dl:.1%}"
+    if cmp.get("gold_changed") is None:
+        s += " 金标核不了"
+    return s
+
+
+def _write_table(path: Path, rows: list[dict], head: str) -> None:
+    """按 CV0 规范第四节五类＋原因类出护栏总表初稿（原因类留给 GM2 填；「数值变了但 ok」只列差 >1% 或主指标 0／None）。"""
+    from . import baseline as BL
+    L = [f"# {head}", "", "> guji bench guard 自动出的初稿：五类分开计数；非 ok 的每张归一个原因类"
+         "（rc 变化｜书层换钉｜金标变化｜bench 缺陷｜已知项），只有 rc 变化要 PR 作者解释。", ""]
+    cnt = {c: sum(1 for r in rows if r["cls"] == c) for c in BL.CLASSES}
+    L.append("**计数**：" + "、".join(f"{c} {n}" for c, n in cnt.items()))
+    L.append("")
+    for c in BL.CLASSES[1:]:
+        sel = [r for r in rows if r["cls"] == c]
+        if not sel:
+            continue
+        L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|"]
+        for r in sel:
+            L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} | "
+                     f"{str(r['reason']).replace('|', '／')[:200]} | {'金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else ''} |")
+        L.append("")
+    moved = [r for r in rows if r["cls"] == BL.OK and r["cmp"] and r["cmp"].get("value_changed")]
+    if moved:
+        L += [f"## 数值变了但 ok（{len(moved)}）", "", "| 单 | bench · 书 | 主指标 | 基线 |", "|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} |" for r in moved]
+        L.append("")
+    skipped = [r for r in rows if r.get("skip")]
+    if skipped:
+        # 冻结包 partial_steps 缺步的页（cv #2379）：不计分、不记 0、也不算通过；单子照五类判，这里单列让人看见少测了哪些
+        L += [f"## 有跳过页（{len(skipped)}）", "", ("> 冻结包里该步没有产物的页记 skipped：不计分、不记 0、不算通过"
+                                                  "（bench 报 `skipped_pages`；没报而冻结包有缺步页的也列出）。"), "",
+              "| 单 | bench · 书 | 判定 | 跳过页 |", "|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['skip']} |" for r in skipped]
+        L.append("")
+    trans = [r for r in rows if r["cmp"] and (r["cmp"].get("baseline") or {}).get("kind") == "transition"]
+    if trans:
+        L += [f"比的是{BL.TRANSITION}的 {len(trans)} 张：" + "、".join(f"{r['bench']}·{r['book']}" for r in trans), ""]
+    path.write_text("\n".join(L) + "\n", encoding="utf-8")
+
+
 def cmd_guard(a) -> None:
     """发版护栏：每个有护栏的 bench × 有金标的书；heavy 的要 --heavy。有金标却没跑成（skipped／no_gold）按不过算。
     `--job`：每个 bench×书 拆成一张任务库单，各执行机并行跑；`--collect 清单` 收结果判过不过（`--wait` 等跑完）。"""
@@ -472,14 +648,18 @@ def cmd_guard(a) -> None:
             sys.exit(1)
         return submit_guard(a, plan)
     a.drop_work = True                                    # 一书一份中间文件不留，免得串行跑完各书塞满小盘
+    bl = _Baselines(a)
     for spec, book, gold in plan:
         r, out = run_one(spec, book, a, against=None)
         _print(r, out)
         _maybe_publish(a, r, out)
-        for w in _guard_bad(r.to_json() if hasattr(r, "to_json") else {"status": r.status, "guards": r.guards}, gold):
+        d = r.to_json() if hasattr(r, "to_json") else {"status": r.status, "guards": r.guards}
+        j = _judge(d, gold, bl)
+        print(f"    【{j['cls']}】{_base_note(j['cmp'])}")
+        for w in j["why"]:
             if not w.startswith(("regressed", "failed")):
                 print(f"    ✗ {w}——发版护栏按不过算")
-            bad = True
+        bad |= j["bad"]
     if a.legacy:
         bad |= legacy.guard(a)
     sys.exit(1 if bad else 0)
@@ -499,6 +679,14 @@ def submit_guard(a, plan) -> None:
     a.bench = []
     stamp = time.strftime("%Y%m%d-%H%M%S")
     a.why = a.why or f"bench guard {stamp}"
+    if not getattr(a, "dataset_ref", None):
+        # rc 期间冻结金标（CV0 12-01，规范三·附第 5 条）：每张单钉交单这一刻的测试集仓提交，
+        # rc 期间合进 dataset 的金标只进下一版；要别的版本用 --dataset-ref
+        try:
+            a.dataset_ref = R.dataset_head()
+        except R.Missing as e:
+            sys.exit(f"✗ guard --job 要把测试集仓版本钉进单：{e}；网络不通时用 --dataset-ref <提交> 指定")
+        print(f"金标钉测试集仓 {a.dataset_ref[:12]}（交单时 HEAD；--dataset-ref 可改）")
     saved, rows = a.books, []
     for spec, book, gold in plan:
         a.bench, a.books = [spec.id], [book]
@@ -510,7 +698,7 @@ def submit_guard(a, plan) -> None:
         print(f"共 {len(rows)} 张（只看，没交）")
         return
     ids = _submit_raw(a, [x["raw"] for x in rows])
-    man = {"stamp": stamp, "why": a.why, "cv": rows[0]["raw"]["cv"],
+    man = {"stamp": stamp, "why": a.why, "cv": rows[0]["raw"]["cv"], "dataset": a.dataset_ref,
            "jobs": [{"id": i, "bench": x["bench"], "book": x["book"], "gold": x["gold"]} for i, x in zip(ids, rows)]}
     d = _guard_manifest_dir(a)
     d.mkdir(parents=True, exist_ok=True)
@@ -583,22 +771,34 @@ def collect_guard(a, poll: int = 60) -> int:
         print(f"  还有 {len(pending)}/{len(rows)} 张没跑完（{ids}）；{poll}s 后再看", flush=True)
         time.sleep(poll)
     bad = pend = 0
+    bl, table = _Baselines(a), []
     for x, st, d, jid in rows:
         head = f"#{jid} {x['bench']} · {x['book']}"
         if st in SP.ACTIVE:
             print(f"… {head}：{st}，还没跑完")
             pend += 1
             continue
+        j = _judge(d, x["gold"], bl, job_status=st)
         if d is None:
             print(f"✗ {head}：单 {st}，没有 bench 结果——发版护栏按不过算（guji job show {jid}）")
-            bad += 1
-            continue
-        why = _guard_bad(d, x["gold"])
-        pv = d.get("primary") or {}
-        print(f"{'✗' if why else STATUS_MARK.get(d.get('status'), '?')} {head}：{d.get('status')}  "
-              f"{pv.get('name')}={pv.get('value')}  n={d.get('n')}" + (f"——{'；'.join(why)}" if why else ""))
-        bad += bool(why)
+            pvs = "—"
+        else:
+            pv = d.get("primary") or {}
+            pvs = f"{pv.get('name')}={pv.get('value')}  n={d.get('n')}"
+            sk = skip_note(d)
+            if sk:
+                pvs += f"  {sk}"
+            mark = "✗" if j["bad"] else ("△" if j["why"] or j["cls"] != "ok" else STATUS_MARK.get(d.get("status"), "?"))
+            print(f"{mark} {head}：{d.get('status')}【{j['cls']}】  {pvs}" + (f"——{'；'.join(j['why'])}" if j["why"] else "")
+                  + _base_note(j["cmp"]))
+        bad += j["bad"]
+        table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d), **j})
     print(f"共 {len(rows)} 张：不过 {bad}、没跑完 {pend}、过 {len(rows) - bad - pend}")
+    if not pend and table:
+        f = Path(a.collect).expanduser()
+        out = f.with_name(f.stem + "-总表初稿.md")
+        _write_table(out, table, f"cv {man.get('cv')} 发版护栏总表（初稿，{man.get('stamp')}）")
+        print(f"总表初稿：{out}")
     return 1 if bad else (2 if pend else 0)
 
 
@@ -631,13 +831,107 @@ def cmd_void(a) -> None:
         sys.exit(1)
 
 
+def _cv_repo(a) -> Path:
+    if getattr(a, "cv_repo", None):
+        return Path(a.cv_repo).expanduser()
+    import importlib.util
+    return Path(importlib.util.find_spec("open_guji_cv").origin).resolve().parents[1]
+
+
+def _tree(repo: Path, ref: str, fetch: list[str]) -> str | None:
+    """`ref` 的 tree sha；本地没有先浅取 `fetch`（tag 或提交）。"""
+    import subprocess as sp
+
+    def rp():
+        o = sp.run(["git", "rev-parse", f"{ref}^{{tree}}"], cwd=repo, capture_output=True, text=True)
+        return o.stdout.strip() if o.returncode == 0 else None
+    t = rp()
+    if t is None:
+        sp.run(["git", "fetch", "-q", "--depth", "1", "origin", *fetch], cwd=repo, capture_output=True, text=True, timeout=300)
+        t = rp()
+    return t
+
+
+def cmd_baseline(a) -> None:
+    """`guji bench baseline <bench> --book <书> [--for vX.Y.Z]`：列基线、指出护栏会取哪条；
+    `guji bench baseline --promote vX.Y.Z --from <guard 清单>`：发版后把同树 rc 护栏单的 ok 结果升为该版基线。"""
+    from . import baseline as BL
+    if a.promote:
+        return _promote(a)
+    if not a.bench or not a.books:
+        sys.exit("guji bench baseline <bench> --book <书> [--for vX.Y.Z]；或 --promote vX.Y.Z --from <guard 清单>")
+    bad = 0
+    for name in a.bench:
+        for book in a.books:
+            rows = BL.rows(name, book)
+            got = BL.pick(rows, a.for_ver)
+            print(f"{name} · {book}（护栏{'跑 ' + a.for_ver + ' 时' if a.for_ver else ''}取："
+                  f"{(got['run_id'] + ('' if got['kind'] == 'formal' else '，' + BL.TRANSITION)) if got else '无基线'}）")
+            for r in rows:
+                mark = "→" if got and r["run_id"] == got["run_id"] else " "
+                gt = "gold_tree" if r.get("gold_tree") else "无 gold_tree"
+                print(f"  {mark} cv={r['cv']}  {r['primary_name']}={r['primary_value']}  n={r['n']}  {r['ran_at']}  "
+                      f"{r['run_id']}  dataset={str(r['dataset'] or '')[:12]}（{gt}）")
+            bad |= got is None
+    sys.exit(1 if bad else 0)
+
+
+def _promote(a) -> None:
+    from . import baseline as BL
+    from . import publish as P
+    from .._cv import jobs_store as S
+    ver = a.promote.lstrip("v")
+    if not BL.is_formal(ver):
+        sys.exit(f"--promote 要正式版号 vX.Y.Z，不是 {a.promote}")
+    if not a.from_manifest:
+        sys.exit("--promote 要 --from <guard 清单>（bench-results/guard-jobs/<时间>.json）")
+    man = json.loads(Path(a.from_manifest).expanduser().read_text(encoding="utf-8"))
+    repo = _cv_repo(a)
+    tag_tree = _tree(repo, f"v{ver}", ["tag", f"v{ver}"])
+    if not tag_tree:
+        sys.exit(f"cv 仓 {repo} 取不到 tag v{ver}（还没发？或用 --cv-repo 指 cv 检出）")
+    db, trees, n_ok, skipped = S.DB(), {}, 0, []
+    for x in man["jobs"]:
+        st, d, jid = _job_result(db, S, int(x["id"]))
+        head = f"#{jid} {x['bench']} · {x['book']}"
+        if d is None or d.get("status") != "ok":
+            skipped.append(f"{head}：{(d or {}).get('status') or st}，不升")
+            continue
+        e = d.get("env") or {}
+        if e.get("dataset_loose"):
+            skipped.append(f"{head}：金标不是测试集仓冻结版，不升")
+            continue
+        if skipped_pages(d):
+            # 冻结包缺页的结果少测了页，升成基线会把缺页当常态（CV2 12-01：朱楓林集缓存旧包跳过 7 页）
+            if not getattr(a, "allow_skipped", False):
+                skipped.append(f"{head}：⚠ {skip_note(d)}，不升（确认少测这些页也可当基线再加 --allow-skipped）")
+                continue
+            print(f"⚠ {head}：{skip_note(d)}，按 --allow-skipped 照升")
+        g = str(e.get("cv_git") or "").replace("+dirty", "")
+        if g not in trees:
+            trees[g] = _tree(repo, g, [g]) if g and "dirty" not in str(e.get("cv_git")) else None
+        if trees[g] != tag_tree:
+            skipped.append(f"{head}：cv {g[:12] or '?'} 的树{'取不到' if trees[g] is None else '与 tag 不同'}，不升")
+            continue
+        if a.dry_run:
+            print(f"会升 {head}（cv {e.get('cv')}）")
+            n_ok += 1
+            continue
+        rid, how = P.promote(d, ver, job=jid)
+        print(f"✓ {head} → v{ver} 基线（{how} {rid}）")
+        n_ok += 1
+    for w in skipped:
+        print(f"- {w}")
+    print(f"{'（只看）' if a.dry_run else ''}升 {n_ok} 张、不升 {len(skipped)} 张；tag v{ver} 树 {tag_tree[:12]}")
+
+
 def cmd_bench(a) -> None:
-    {"void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show}[a.action](a)
+    {"baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show}[a.action](a)
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | void（按书自动备资源）")
-    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "void"])
+    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void（按书自动备资源）")
+    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void"])
     p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id")
     p.add_argument("--book", dest="books", action="append", default=None, help="书 id（工作区 id），可多给")
     p.add_argument("--vol", action="append", default=None, help="只跑这几册（逗号分隔或多给）")
@@ -658,7 +952,16 @@ def add_parser(sub) -> None:
     p.add_argument("--central", action="store_true", help="show：列中心库 bench_runs 里的历次（缺省只列 ok／regressed）")
     p.add_argument("--all-status", action="store_true", help="show --central：连 skipped／no_gold 一起列")
     p.add_argument("--publish", action="store_true", help="run／ab／guard：结果写进中心库 bench_runs（不带就只在本机）")
-    p.add_argument("--baseline", action="store_true", help="配 --publish：标为基线")
+    p.add_argument("--baseline", action="store_true",
+                   help="配 --publish：标为基线（只收正式版 cv，同 bench＋书的旧基线不清；护栏取比 rc 低的最新正式版）")
+    p.add_argument("--for", dest="for_ver", default=None, metavar="vX.Y.Z",
+                   help="baseline：护栏跑这一版（rc）时会取哪条基线（缺省＝最新正式版）")
+    p.add_argument("--promote", default=None, metavar="vX.Y.Z",
+                   help="baseline：发版后把 --from 清单里与 tag 同树的 rc 护栏单 ok 结果升为该版基线")
+    p.add_argument("--from", dest="from_manifest", default=None, metavar="清单", help="baseline --promote：guard 清单")
+    p.add_argument("--allow-skipped", action="store_true",
+                   help="--baseline／baseline --promote：结果有跳过页（metrics.skipped_pages>0）也照标基线（缺省不标）")
+    p.add_argument("--cv-repo", default=None, help="baseline --promote：核树用的 cv 检出（缺省本机装的 cv）")
     p.add_argument("--note", default=None, help="配 --publish：一句说明；void：作废原因（必填）")
     p.add_argument("--timeout", type=int, default=900, help="老评测器超时秒数")
     p.add_argument("--job", action="store_true", help="run／guard：不在本机跑（guard 每个 bench×书一张单、各执行机并行），交任务库由执行机跑（kind=bench，结果写回任务库，"
@@ -679,6 +982,8 @@ def add_parser(sub) -> None:
 
 
 def _fix(a):
+    if a.action == "baseline":
+        return a
     if a.action == "void":
         if not a.bench or not a.note:
             sys.exit("guji bench void <run_id>… --note 原因")

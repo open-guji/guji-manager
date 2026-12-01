@@ -104,6 +104,7 @@ def test_publish_to_sqlite(fake, monkeypatch):
     from guji_manager.datastore import d1conn
     a = cli._fix(_args(ds, tmp, extra=["--book", "bk"]))
     r, out = cli.run_one(spec, "bk", a)
+    _set_cv(out, "0.10.8")
     conn = d1conn.connect()
     rid = P.publish(out, conn=conn, baseline=True, note="基线")
     assert P.publish(out, conn=conn) == rid                  # 同一次再发不重写
@@ -122,19 +123,134 @@ def test_guard_fails_on_unverified(fake, monkeypatch):
     assert e.value.code == 1
 
 
-def test_baseline_keeps_only_latest(fake, monkeypatch):
+def _set_cv(out, cv, cv_git=None):
+    f = out / "result.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["env"]["cv"] = cv
+    if cv_git:
+        d["env"]["cv_git"] = cv_git
+    f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+
+def test_baseline_kept_per_version_and_formal_only(fake, monkeypatch):
+    """基线按 cv 版本留、不互相顶掉；只收正式版 cv（CV0 11-30 第三节）。"""
     spec, ds, tmp = fake
     monkeypatch.setenv("GUJI_DATA_SQLITE", str(tmp / "c2.db"))
+    from guji_manager.bench import baseline as BL
     from guji_manager.bench import publish as P
     from guji_manager.datastore import d1conn
     a = cli._fix(_args(ds, tmp, extra=["--book", "bk"]))
     conn = d1conn.connect()
     _, o1 = cli.run_one(spec, "bk", a, tag="x")
     _, o2 = cli.run_one(spec, "bk", a, tag="y")
+    _, o3 = cli.run_one(spec, "bk", a, tag="z")
+    _set_cv(o1, "0.10.7")
+    _set_cv(o2, "0.10.8")
+    _set_cv(o3, "0.10.9.dev3+gabc")
     P.publish(o1, conn=conn, baseline=True)
     P.publish(o2, conn=conn, baseline=True)
+    with pytest.raises(ValueError, match="正式版"):
+        P.publish(o3, conn=conn, baseline=True)
     h = {x["run_id"].rsplit("-", 2)[1]: x["baseline"] for x in P.history("t-fake", "bk", conn=conn)}
-    assert h == {"x": 0, "y": 1}
+    assert h == {"x": 1, "y": 1}
+    assert BL.find("t-fake", "bk", "0.10.9.dev3+gabc", conn=conn)["cv"] == "0.10.8"
+    assert BL.find("t-fake", "bk", "0.10.8.dev1+gabc", conn=conn)["cv"] == "0.10.7"
+    assert BL.find("t-fake", "bk", "v0.10.8", conn=conn)["cv"] == "0.10.7"
+    assert BL.find("t-fake", "bk", None, conn=conn)["cv"] == "0.10.8"
+    assert BL.find("t-fake", "bk", "0.10.7", conn=conn) is None      # 比 0.10.7 低的没有、正式版有 → 不退过渡
+    P.void([BL.find("t-fake", "bk", None, conn=conn)["run_id"]], "测", conn=conn)
+    assert BL.find("t-fake", "bk", "0.10.9", conn=conn)["cv"] == "0.10.7"
+
+
+def test_pick_transition_and_versions():
+    from guji_manager.bench import baseline as BL
+    rows = [{"run_id": "a", "cv": "dev+g1", "ran_at": "2026-11-29"}, {"run_id": "b", "cv": "0.9.17.dev1+g2", "ran_at": "2026-11-30"}]
+    got = BL.pick(rows, "0.10.9.dev2+g3")
+    assert got["run_id"] == "b" and got["kind"] == "transition"
+    assert BL.pick([], "0.10.9") is None
+    assert BL.ver_key("0.10.10") > BL.ver_key("0.10.9")              # 按数比，不按字符串
+    assert BL.is_formal("0.10.9") and not BL.is_formal("0.10.9+dirty") and not BL.is_formal("v0.10.9")
+
+
+def test_gold_changed_by_shard(tmp_path):
+    """金标按分片的 tree 比：别的分片提交不算变；旧行没 gold_tree 按其 dataset 提交现算。"""
+    import subprocess as sp
+    from guji_manager.bench import baseline as BL
+    ds = tmp_path / "ds"
+    (ds / "g" / "bk").mkdir(parents=True)
+    (ds / "other").mkdir()
+    (ds / "g" / "bk" / "a.json").write_text("1")
+    (ds / "other" / "x").write_text("1")
+
+    def git(*a):
+        return sp.run(["git", *a], cwd=ds, capture_output=True, text=True, check=True).stdout.strip()
+    git("init", "-q")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "1")
+    c1 = git("rev-parse", "HEAD")
+    t1 = BL.gold_tree(ds, ["g/bk/"])
+    (ds / "other" / "x").write_text("2")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "2")
+    t2 = BL.gold_tree(ds, ["g/bk"])
+    assert t1 == t2 and set(t1) == {"g/bk"}
+    assert BL.gold_changed({"gold_tree": t2}, {"gold_tree": t1}) is False
+    assert BL.gold_changed({"gold_tree": t2}, {"dataset": c1}, ds) is False
+    (ds / "g" / "bk" / "a.json").write_text("2")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "3")
+    t3 = BL.gold_tree(ds, ["g/bk"])
+    assert BL.gold_changed({"gold_tree": t3}, {"gold_tree": t1}) is True
+    assert BL.gold_changed({"gold_tree": t3}, {"dataset": c1}, ds) is True
+    assert BL.gold_changed({}, {"dataset": "x"}) is None
+
+
+def test_classify_five_kinds():
+    from guji_manager.bench import baseline as BL
+    assert BL.classify({"status": "ok"}, {"gold_changed": True})[0] == BL.NOGOLD
+    assert BL.classify({"status": "regressed"}, {"gold_changed": False})[0] == BL.REGRESSED
+    assert BL.classify({"status": "failed", "reason": "FileNotFoundError: x"})[0] == BL.CRASHED
+    assert BL.classify({"status": "failed", "reason": "缺样本率 30% > 5%"})[0] == BL.UNTRUSTED
+    assert BL.classify({"status": "no_gold"})[0] == BL.NOGOLD
+    assert BL.classify(None)[0] == BL.CRASHED
+
+
+def test_guard_skip_list():
+    assert cli.guard_skip("seal-box", "99k3i35yww")
+    assert cli.guard_skip("cut-2e-denoise", "99k3i35yww")
+    assert cli.guard_skip("read-final", "siku-zongmu")
+    assert cli.guard_skip("seal-box", "siku-zongmu") is None
+    assert cli.guard_skip("read-final", "96mid1ogzk") is None
+
+
+def test_promote_rc_result(fake, monkeypatch):
+    spec, ds, tmp = fake
+    monkeypatch.setenv("GUJI_DATA_SQLITE", str(tmp / "c3.db"))
+    from guji_manager.bench import baseline as BL
+    from guji_manager.bench import publish as P
+    from guji_manager.datastore import d1conn
+    conn = d1conn.connect()
+    a = cli._fix(_args(ds, tmp, extra=["--book", "bk"]))
+    _, o = cli.run_one(spec, "bk", a)
+    _set_cv(o, "0.10.10.dev5+gabc", "abc123")
+    P.publish(o, conn=conn)                                      # rc 护栏带 --publish 写过一行
+    d = json.loads((o / "result.json").read_text(encoding="utf-8"))
+    rid, how = P.promote(d, "0.10.10", job=7, conn=conn)
+    assert how == "改"
+    got = BL.find("t-fake", "bk", "0.10.11.dev1+g1", conn=conn)
+    assert got["run_id"] == rid and got["cv"] == "0.10.10" and got["kind"] == "formal"
+    d2 = {**d, "env": {**d["env"], "cv_git": "def456"}}
+    rid2, how2 = P.promote(d2, "0.10.10", job=8, conn=conn)       # 没发布过：新写一行
+    assert how2 == "新写" and rid2.startswith("t-fake/bk/job8-")
+    with pytest.raises(ValueError):
+        P.promote({**d, "status": "regressed"}, "0.10.10", job=9, conn=conn)
+
+
+def test_job_baseline_needs_tag(fake):
+    _, ds, tmp = fake
+    a = cli._fix(_args(ds, tmp, extra=["--book", "bk", "--job", "--publish", "--baseline", "--cv", "abc123"]))
+    with pytest.raises(SystemExit, match="vX.Y.Z"):
+        cli.job_specs(a)
+    a = cli._fix(_args(ds, tmp, extra=["--book", "bk", "--job", "--publish", "--baseline", "--cv", "v0.10.9"]))
+    assert cli.job_specs(a)[0]["cv"] == "v0.10.9"
 
 
 # ── 取资源层（GM2 审 #1269 后改） ──────────────────────────────────────
@@ -295,10 +411,10 @@ def test_versions_use_cv_own_describe(monkeypatch):
 
 
 def test_dataset_auto_sparse_clone(tmp_path, monkeypatch):
-    """没有测试集仓又给了缓存：自动稀疏克隆，只检出要的分片与 guards/；钉了提交就检出那一版。"""
+    """没有测试集仓又给了缓存：自动稀疏克隆，只检出要的分片与 guards/、testsets/；钉了提交就检出那一版。"""
     import subprocess as sp
     src = tmp_path / "src"
-    for rel in ("a/bk/x.json", "b/y.json", "guards/g.yaml"):
+    for rel in ("a/bk/x.json", "b/y.json", "guards/g.yaml", "testsets/bk/pages.yaml"):
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
         (src / rel).write_text("1")
     g = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", str(src)]
@@ -314,6 +430,7 @@ def test_dataset_auto_sparse_clone(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_DATASET_DIR", str(tmp_path / "nope"))
     d = R.dataset_root(None, cache=tmp_path / "cache", rels=["a/bk"])
     assert (d / "a" / "bk" / "x.json").read_text() == "2" and (d / "guards" / "g.yaml").exists()
+    assert (d / "testsets" / "bk" / "pages.yaml").exists()      # 共用测试页集总要检出（cv #2316）
     assert not (d / "b").exists()
     d = R.dataset_root(None, cache=tmp_path / "cache", rels=["b"], ref=c1)
     assert (d / "a" / "bk" / "x.json").read_text() == "1" and (d / "b" / "y.json").exists()
@@ -433,6 +550,7 @@ def test_void_keeps_row_hides_from_history(fake, monkeypatch):
     from guji_manager.datastore import d1conn
     a = cli._fix(_args(ds, tmp, extra=["--book", "bk"]))
     _, out = cli.run_one(spec, "bk", a)
+    _set_cv(out, "0.10.8")
     conn = d1conn.connect()
     rid = P.publish(out, conn=conn, baseline=True)
     assert P.void([rid, "nope"], "带人裁跑了", conn=conn) == 1
@@ -772,6 +890,7 @@ def _guard_job_env(fake, monkeypatch):
     for n in ("submit", "get", "results"):
         monkeypatch.setattr(S, n, getattr(fj, n))
     monkeypatch.setenv("GUJI_ACTOR", "GM2")
+    monkeypatch.setattr(R, "dataset_head", lambda *a, **k: "d" * 40)
     return fj, ds, tmp
 
 
@@ -806,3 +925,66 @@ def test_guard_job_dry_run_and_rejects_legacy(fake, monkeypatch, capsys):
     assert "共 2 张" in capsys.readouterr().out and not fj.jobs
     with pytest.raises(SystemExit, match="--legacy"):
         cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev", "--legacy"])))
+
+
+def test_guard_collect_compares_baseline_and_writes_table(fake, monkeypatch, capsys):
+    """--collect 取比 rc 低的最新正式版基线、金标分片变了判「金标变化·待重标」不拦，写五类总表初稿（CV0 11-30）。"""
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+    monkeypatch.setenv("GUJI_DATA_SQLITE", str(tmp / "g.db"))
+    from guji_manager.bench import baseline as BL
+    from guji_manager.bench import publish as P
+    from guji_manager.datastore import d1conn
+    conn = d1conn.connect()
+    for book, gt in (("bk", {"fake/bk": "a" * 40}), ("bk2", {"fake/bk2": "b" * 40})):
+        d = {"bench": "t-fake", "book": book, "status": "ok", "primary": {"name": "acc", "value": 1.0},
+             "env": {"cv": "0.10.8", "cv_git": "x", "gold_tree": gt}}
+        P.insert(P.row_of_dict(d, "base", json.dumps(d).encode(), "2026-11-30T00:00:00Z", baseline=True), conn)
+    cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev"])))
+    man = next((tmp / "out" / "guard-jobs").glob("*.json"))
+    for jid, job in fj.jobs.items():
+        book = job["spec"]["bench"]["book"]
+        gt = {"fake/bk": "a" * 40} if book == "bk" else {"fake/bk2": "c" * 40}
+        fj.jobs[jid]["status"] = "succeeded"
+        fj.res[jid] = [{"name": f"bench t-fake · {book}", "data": {"result": {
+            "bench": "t-fake", "book": book, "status": "regressed" if book == "bk2" else "ok",
+            "guards": [{"metric": "bad", "status": "ok"}], "primary": {"name": "acc", "value": 0.5},
+            "env": {"cv": "0.10.9.dev2+gabc", "gold_tree": gt}}}}]
+    c = cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--collect", str(man)]))
+    assert cli.collect_guard(c) == 0                         # bk2 regressed 但金标变了：不拦
+    out = capsys.readouterr().out
+    assert BL.NOGOLD in out and "cv=0.10.8" in out and "差=50.0%" in out
+    t = man.with_name(man.stem + "-总表初稿.md").read_text(encoding="utf-8")
+    assert "## no_gold／金标变化（1）" in t and "## 数值变了但 ok（1）" in t
+
+
+def test_guard_job_pins_dataset_head(fake, monkeypatch):
+    """guard --job 缺省把交单时测试集仓 HEAD 钉进每张单，--dataset-ref 优先（CV0 12-01，规范三·附第 5 条）。"""
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+    cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev"])))
+    assert {j["spec"]["bench"]["dataset"] for j in fj.jobs.values()} == {"d" * 40}
+    man = json.loads(next((tmp / "out" / "guard-jobs").glob("*.json")).read_text(encoding="utf-8"))
+    assert man["dataset"] == "d" * 40
+    fj.jobs.clear()
+    cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[],
+                                 extra=["--job", "--cv", "dev", "--dataset-ref", "e" * 40, "--again"])))
+    assert {j["spec"]["bench"]["dataset"] for j in fj.jobs.values()} == {"e" * 40}
+
+
+def test_guard_job_no_dataset_head_exits(fake, monkeypatch):
+    fj, ds, tmp = _guard_job_env(fake, monkeypatch)
+
+    def boom(*a, **k):
+        raise R.Missing("dataset", "网络不通")
+    monkeypatch.setattr(R, "dataset_head", boom)
+    with pytest.raises(SystemExit, match="--dataset-ref"):
+        cli.cmd_guard(cli._fix(_args(ds, tmp, action="guard", bench=[], extra=["--job", "--cv", "dev"])))
+    assert not fj.jobs
+
+
+def test_dataset_head_parses_ls_remote(monkeypatch):
+    import subprocess as sp
+    monkeypatch.setattr(R.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "a" * 40 + "\tHEAD\n", ""))
+    assert R.dataset_head() == "a" * 40
+    monkeypatch.setattr(R.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "", ""))
+    with pytest.raises(R.Missing):
+        R.dataset_head()

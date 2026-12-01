@@ -14,6 +14,7 @@ def test_cause_to_sub():
     assert k(cause="A6") == "S1" and k(cause="A3") == "S2" and k(cause="A5") == "S3"
     assert k(cause="A2") == "P1" and k(cause=None, recheck=True) == "P2" and k(cause=None) == "U0"
     assert k(cause="F", cause_detail="浙") == "L1"
+    assert k(cause="F0", cause_detail="塔") == "L0"
     assert k(cause="E", cause_detail="一/二") == "R1" and k(cause="G", cause_detail="冠/冦") == "R2"
     assert k(cause="Q") == "U0"
 
@@ -71,3 +72,9 @@ def test_vis_glyph_dir_goes_to_events():
     """cv 第三步看图缓存 feedback/vis_glyph/*.jsonl 进 events 表（独立目录，CV3 11-28）。"""
     from guji_manager.datastore.scope import classify
     assert classify("feedback/vis_glyph/glyph-vis-20261128.jsonl") == "events"
+
+
+def test_wenyi_dir_goes_to_events():
+    """文意判字证据缓存 feedback/wenyi/*.jsonl 进 events 表（独立目录，CV3 11-30，cv #2319）。"""
+    from guji_manager.datastore.scope import classify
+    assert classify("feedback/wenyi/01.jsonl") == "events"

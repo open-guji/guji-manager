@@ -41,9 +41,15 @@ def test_fallback_matches_cv_facade():
     missing = set(api.__all__) - set(_cv._FALLBACK) - set(_cv._LOCAL)   # _LOCAL：已搬进本包，cv 门面旧名还在也不管
     assert not missing, f"cv manager_api 有、本包 _FALLBACK 没登记：{sorted(missing)}"
     for name in set(_cv._FALLBACK) - set(_cv._LOCAL):   # _LOCAL 盖过兜底（如 EventLog／RulingLog 换成盖 u 的子类）
-        got = getattr(_cv, name)
-        if name in api.__all__:
-            assert got is getattr(api, name), name
+        if name not in api.__all__:
+            # 装的 cv 门面还没有这个名字（如 patch 线 cv 不带 dev 新加的模块，11-30 rc/v0.10.8 缺 groups.wenyi）：
+            # 兜底直取允许取不到，调用处自己降级；跟 cv dev 跑时照常能取到
+            try:
+                getattr(_cv, name)
+            except (ImportError, AttributeError):
+                pass
+            continue
+        assert getattr(_cv, name) is getattr(api, name), name
 
 
 def test_local_names_point_to_local_modules():

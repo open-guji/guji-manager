@@ -1,0 +1,194 @@
+"""推库两道闸（2026-12-01 CV0 要、GM2 做）：
+
+①人裁作废硬闸：推库让 `feedback/lists/stale_verdicts.tsv` 多出行（= 作废人裁）时缺省拒推；演练报清单与指纹，
+  带对的指纹（`GUJI_APPROVE_VOIDS`）才实推，指纹不对、清单变了都不认。
+②悬空范本闸 a：删了实例、同 id 范本还在、又没有撤例记录 → 拒推；正常撤例（删范本＋记撤例）照推。
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+
+def _line(**kw) -> str:
+    return json.dumps(kw, ensure_ascii=False, sort_keys=True)
+
+
+def _git(repo, *args) -> str:
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+
+def _commit(repo, files: dict[str, bytes | None], msg: str) -> str:
+    for rel, data in files.items():
+        p = repo / rel
+        if data is None:
+            if p.exists():
+                p.unlink()
+            continue
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    r = tmp_path / "ws-repo"
+    r.mkdir()
+    _git(r, "init", "-q")
+    return r
+
+
+@pytest.fixture
+def conn():
+    from guji_manager.datastore.d1conn import Conn, SqliteBackend
+    c = Conn(SqliteBackend())
+    try:
+        yield c
+    finally:
+        c.close()
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv("GUJI_APPROVE_VOIDS", raising=False)
+    monkeypatch.delenv("GUJI_ALLOW_DANGLING_EXEMPLARS", raising=False)
+
+
+IDS = ("v2:vol03:1:1:1", "v2:vol03:1:1:2")
+
+
+def _seed(conn, repo, files, monkeypatch):
+    """首推（库里还没有作废标记文件、本地有一行旧标记）也算新增作废：演练拿指纹、带上推。"""
+    from guji_manager.datastore.importer import import_commit
+    c = _commit(repo, files, "c1")
+    fp = import_commit(conn, repo, c, dry_run=True).voids["fingerprint"]
+    monkeypatch.setenv("GUJI_APPROVE_VOIDS", fp)
+    import_commit(conn, repo, c)
+    monkeypatch.delenv("GUJI_APPROVE_VOIDS")
+
+
+def _inst(iid):
+    p = iid.split(":")
+    return _line(instance_id=iid, source_id="v2", page=p[2], col=int(p[3]), idx=int(p[4]),
+                 label="曰", semantic="曰", updated_at="t")
+
+
+def _base(ids=IDS, ex=IDS, ev=(), stale: bytes = b"vol03:9:9:9\t20261101T0000\told\n") -> dict[str, bytes | None]:
+    return {
+        "W/workspace.yaml": b"id: tws\n",
+        "W/books/vol03.yaml": "id: vol03\ntitle: 卷三\n".encode(),
+        "W/feedback/lists/stale_verdicts.tsv": stale,
+        "W/output/glyph_store/instances/v2.jsonl": "".join(_inst(i) + "\n" for i in ids).encode(),
+        "W/output/glyph_store/exemplars.jsonl": "".join(
+            _line(edition_tag="e", char="曰", instance_id=i, role="seed", added_at="t") + "\n" for i in ex).encode(),
+        "W/output/glyph_store/evictions.jsonl": "".join(
+            _line(instance_id=i, char="曰", reason="glyph_audit", at="u") + "\n" for i in ev).encode(),
+    }
+
+
+def test_new_void_lines_refused_until_fingerprint_approved(repo, conn, monkeypatch):
+    from guji_manager.datastore.importer import HumanVoidRefused, import_commit
+
+    _seed(conn, repo, _base(), monkeypatch)
+    stale = b"vol03:9:9:9\t20261101T0000\told\n" + b"03:1:1:1\t20261201T0600\tglyph_audit relabel evt_x\n"
+    c2 = _commit(repo, _base(stale=stale), "c2")
+    # 演练：不拦，报清单和指纹
+    dry = import_commit(conn, repo, c2, dry_run=True)
+    assert dry.voids["n"] == 1 and dry.voids["cells"][0]["cell"] == "03:1:1:1"
+    assert dry.voids["approved"] is False
+    fp = dry.voids["fingerprint"]
+    # 实推没凭据：拒，库不动
+    with pytest.raises(HumanVoidRefused) as ei:
+        import_commit(conn, repo, c2)
+    assert fp in str(ei.value) and "keep-human" in str(ei.value)
+    raw = "".join(r[0] for r in conn.execute("SELECT raw FROM file_chunks ORDER BY src_line"))
+    assert "03:1:1:1" not in raw
+    # 指纹不对：仍拒
+    monkeypatch.setenv("GUJI_APPROVE_VOIDS", "0" * 16)
+    with pytest.raises(HumanVoidRefused):
+        import_commit(conn, repo, c2)
+    # 清单变了（又多一格）：旧指纹不认
+    c3 = _commit(repo, _base(stale=stale + b"03:1:1:2\t20261201T0601\tglyph_audit evict evt_y\n"), "c3")
+    monkeypatch.setenv("GUJI_APPROVE_VOIDS", fp)
+    with pytest.raises(HumanVoidRefused):
+        import_commit(conn, repo, c3)
+    # 回到 c2、带对的指纹：推
+    rep = import_commit(conn, repo, c2)
+    assert rep.voids["approved"] is True
+    raw = "".join(r[0] for r in conn.execute("SELECT raw FROM file_chunks ORDER BY src_line"))
+    assert "03:1:1:1" in raw
+    # 再推同一提交：没有新增作废行，不再要凭据
+    monkeypatch.delenv("GUJI_APPROVE_VOIDS")
+    assert import_commit(conn, repo, c2).voids is None
+
+
+def test_removing_void_lines_or_other_lists_not_gated(repo, conn, monkeypatch):
+    from guji_manager.datastore.importer import import_commit
+
+    _seed(conn, repo, _base(), monkeypatch)
+    rep = import_commit(conn, repo, _commit(repo, _base(stale=b""), "c2"), allow_delete=True)
+    assert rep.voids is None
+
+
+def test_first_push_of_existing_void_file_is_gated(repo, conn):
+    """库里还没有这个文件、本地已有作废行：同样算新增作废（v0.7.58 起新名作废标记直接生效）。"""
+    from guji_manager.datastore.importer import HumanVoidRefused, import_commit
+
+    with pytest.raises(HumanVoidRefused):
+        import_commit(conn, repo, _commit(repo, _base(), "c1"))
+
+
+def test_dangling_exemplar_refused(repo, conn, monkeypatch):
+    from guji_manager.datastore.importer import DanglingExemplarRefused, import_commit
+
+    import_commit(conn, repo, _commit(repo, _base(stale=b""), "c1"))
+    # 删了实例 1:1:2，范本还在、没撤例 → 拒，dry-run 也拒
+    c2 = _commit(repo, _base(ids=IDS[:1], stale=b""), "c2")
+    with pytest.raises(DanglingExemplarRefused) as ei:
+        import_commit(conn, repo, c2, dry_run=True)
+    assert IDS[1] in str(ei.value)
+    with pytest.raises(DanglingExemplarRefused):
+        import_commit(conn, repo, c2, allow_delete=True)      # --allow-delete 不放行
+    assert conn.execute("SELECT count(*) FROM glyph_instances").fetchone()[0] == 2
+    # 应急放行
+    monkeypatch.setenv("GUJI_ALLOW_DANGLING_EXEMPLARS", "1")
+    import_commit(conn, repo, c2, dry_run=True)
+
+
+def test_normal_evict_passes(repo, conn):
+    """正常撤例：实例、范本一起删，记撤例 → 照推。"""
+    from guji_manager.datastore.importer import import_commit
+
+    import_commit(conn, repo, _commit(repo, _base(stale=b""), "c1"))
+    rep = import_commit(conn, repo, _commit(repo, _base(ids=IDS[:1], ex=IDS[:1], ev=IDS[1:], stale=b""), "c2"))
+    assert rep.per_table["glyph_instances"]["delete"] == 1
+    assert rep.per_table["glyph_exemplars"]["delete"] == 1
+
+
+def test_evicted_but_exemplar_left_with_record_passes(repo, conn):
+    """范本还在、但有撤例记录（库里已有的也算）：不归闸 a 管。"""
+    from guji_manager.datastore.importer import import_commit
+
+    import_commit(conn, repo, _commit(repo, _base(ev=IDS[1:], stale=b""), "c1"))
+    rep = import_commit(conn, repo, _commit(repo, _base(ids=IDS[:1], ev=IDS[1:], stale=b""), "c2"))
+    assert rep.per_table["glyph_instances"]["delete"] == 1
+
+
+def test_only_paths_instances_checks_central_exemplars(repo, conn):
+    """只推实例文件（only_paths 不含范本）：拿库里的范本比。"""
+    from guji_manager.datastore.importer import (
+        DanglingExemplarRefused,
+        import_commit,
+        import_scans,
+    )
+    from guji_manager.datastore.scope import scan_files
+
+    import_commit(conn, repo, _commit(repo, _base(stale=b""), "c1"))
+    p = "output/glyph_store/instances/v2.jsonl"
+    sc = scan_files([("workspace.yaml", lambda: b"id: tws\n"), (p, lambda: (_inst(IDS[0]) + "\n").encode())], "W")
+    with pytest.raises(DanglingExemplarRefused):
+        import_scans(conn, [sc], label="t", allow_delete=True, only_paths={p})
