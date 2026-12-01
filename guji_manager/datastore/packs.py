@@ -28,6 +28,7 @@ import hashlib
 import re
 import io
 import json
+import sys
 import shutil
 import tarfile
 import time
@@ -72,9 +73,23 @@ def _prefix(ws: str, book: str) -> str:
     return f"products/{ws}/{book}"
 
 
-def _call(src, method: str, key: str, **kw):
+def _call(src, method: str, key: str, bucket: str | None = None, **kw):
     import urllib.parse
-    return src._call(method, "/v1/packs/" + urllib.parse.quote(key), query={"bucket": _bucket(src)}, **kw)
+    return src._call(method, "/v1/packs/" + urllib.parse.quote(key), query={"bucket": bucket or _bucket(src)}, **kw)
+
+
+def _read_manifest(src, key: str) -> tuple[dict, str]:
+    """读包清单 → (清单, 读自哪个桶)。实验分支在实验桶找不到时回落读 main 桶（只读；main 桶的包只增不改），
+    打一行「读自 main 桶」。写仍只写实验桶，回落读到的不回写（GUJI-780，CV0 12-01：实验分支单用 main 包铺底）。"""
+    b = _bucket(src)
+    try:
+        return json.loads(_call(src, "GET", f"{key}/manifest.json", raw=True)), b
+    except Exception as e:
+        if b != "exp" or "404" not in str(e):
+            raise
+        man = json.loads(_call(src, "GET", f"{key}/manifest.json", bucket="main", raw=True))
+        print(f"ⓘ 实验桶没有 {key}，读自 main 桶（只读，不回写实验桶）", file=sys.stderr)
+        return man, "main"
 
 
 def _tar_book(root: Path, book: str, steps: list[str] | None) -> tuple[bytes, int, dict[str, int]]:
@@ -375,13 +390,13 @@ def fetch_products(book: str, dest_root: Path, label: str | None = None, force: 
     if not label:
         label = main_label(book, src)
     name = f"{_prefix(_ws_name(), book)}/{label}" if label else _latest(book, src)
-    man = json.loads(_call(src, "GET", f"{name}/manifest.json", raw=True))
+    man, bucket = _read_manifest(src, name)
     dest = Path(dest_root) / book
     if dest.exists() and any(dest.iterdir()) and not force:
         raise FileExistsError(f"{dest} 已有产物；要覆盖加 --force，或用 --to 解到别处（如对比用的空目录）")
     buf = io.BytesIO()
     # 段并发预取（11-21 ZM collect：每册取包逐段串行，单连接约 11 MB/s，是收单的大头）
-    for p, chunk in zip(man["parts"], _parts_in_order(src, name, man["parts"])):
+    for p, chunk in zip(man["parts"], _parts_in_order(src, name, man["parts"], bucket)):
         if hashlib.sha256(chunk).hexdigest() != p["sha256"]:
             raise ValueError(f"{name}/{p['name']} sha256 对不上，包坏了，不解")
         buf.write(chunk)
@@ -463,13 +478,13 @@ def push_file(key: str, path: Path, src=None, gzip_level: int | None = None) -> 
 FETCH_THREADS = 8
 
 
-def _parts_in_order(src, key: str, parts: list[dict]):
+def _parts_in_order(src, key: str, parts: list[dict], bucket: str | None = None):
     """按顺序逐段产出内容，后面几段并发预取（一段 64 MB 串行取，字体域 1.8 GB 要好几分钟）。"""
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=FETCH_THREADS) as ex:
         futs = []
         for i, p in enumerate(parts):
-            futs.append(ex.submit(_call, src, "GET", f"{key}/{p['name']}", raw=True))
+            futs.append(ex.submit(_call, src, "GET", f"{key}/{p['name']}", bucket=bucket, raw=True))
             if i + 1 >= FETCH_THREADS:
                 yield futs.pop(0).result()
         for f in futs:
@@ -481,7 +496,7 @@ def fetch_file(key: str, dest: Path, src=None) -> int:
     整份 sha256 对上才换到 `dest`。返回原文件字节数。"""
     import zlib
     src = src or _client()
-    man = json.loads(_call(src, "GET", f"{key}/manifest.json", raw=True))
+    man, bucket = _read_manifest(src, key)
     z = zlib.decompressobj(31) if man.get("encoding") == "gzip" else None
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -490,7 +505,7 @@ def fetch_file(key: str, dest: Path, src=None) -> int:
     n = 0
     try:
         with open(tmp, "wb") as out:
-            for p, chunk in zip(man["parts"], _parts_in_order(src, key, man["parts"])):
+            for p, chunk in zip(man["parts"], _parts_in_order(src, key, man["parts"], bucket)):
                 if "sha256" in p and hashlib.sha256(chunk).hexdigest() != p["sha256"]:
                     raise ValueError(f"{key}/{p['name']} sha256 对不上，不落盘")
                 blk = z.decompress(chunk) if z is not None else chunk
