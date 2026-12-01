@@ -94,3 +94,40 @@ def test_consensus_count_recorded_in_via():
     assert cell_reasons(r, nb, nb, old, new, p) == ["consensus"]
     plain = MatchRec(id="vol02:1:1:5", slot=5, verdict="unsure", candidates=[("乙", 0.95)])
     assert cell_reasons(plain, nb, nb, old, new, p) == []
+
+
+def _with_agree(r: MatchRec, agree: dict) -> MatchRec:
+    """cv 3a 一致度记录 `MatchRec.agree`（CV3 Q1 第三期）进 cv 之前，测试里先挂成属性。"""
+    try:
+        object.__setattr__(r, "agree", agree)
+    except AttributeError:      # 有 __slots__ 时退回 replace
+        import dataclasses
+        r = dataclasses.replace(r, agree=agree)
+    return r
+
+
+def test_agree_prefix_and_record():
+    """`via="agree:<一致度>"` 与 `MatchRec.agree`：一致度看的字头刻例变了就点名；没变不点；只认前缀不认整串。"""
+    from guji_manager.ops.glyph_diff import via_kind
+    assert via_kind("agree:0.991") == "agree" and via_kind("consensus:15") == "consensus"
+    assert via_kind(None) == "" and via_kind("borrowed:v2:x") == "borrowed"
+    p = _params()
+    old = _view(BASE)
+    new = _view(BASE[:2] + [(BASE[2][0], "丙", _blob(200))] + BASE[3:])     # 只有「丙」的刻例变了
+    for v in (old, new):                                                    # 同 load_view：字 → 刻例签名
+        rows: dict = {}
+        for j, (iid, ch) in enumerate(zip(v.full._ids, v.full._chars)):
+            rows.setdefault(ch, []).append((iid, v.digest_of(v.full, j), True))
+        v.row_sig = {c: tuple(sorted(x)) for c, x in rows.items()}
+    nb = [((),)]
+    r = MatchRec(id="vol02:1:1:6", slot=6, verdict="same", char="甲", via="agree:0.991",
+                 candidates=[("甲", 0.995)])
+    assert cell_reasons(r, nb, nb, old, new, p) == []                       # 甲没变
+    r_bing = MatchRec(id="vol02:1:1:7", slot=7, verdict="same", char="丙", via="agree:0.990",
+                      candidates=[("丙", 0.995)])
+    assert cell_reasons(r_bing, nb, nb, old, new, p) == ["agree"]
+    shadow = _with_agree(MatchRec(id="vol02:1:1:8", slot=8, verdict="unsure", candidates=[("甲", 0.99)]),
+                         {"k": 10, "model": "hog", "cands": {"甲": {"a": 0.9}, "丙": {"a": 0.1}}})
+    assert cell_reasons(shadow, nb, nb, old, new, p) == ["agree"]          # 影子期：没升档也按记录点名
+    plain = MatchRec(id="vol02:1:1:9", slot=9, verdict="unsure", candidates=[("丙", 0.95)])
+    assert cell_reasons(plain, nb, nb, old, new, p) == []
