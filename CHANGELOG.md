@@ -5,6 +5,14 @@
 ## [未发版]
 
 - PATCH（12-01，GM2，接 cv #2402 第四步多备选挑路：收尾 `alt_cols` 可记 `{列: alt_id}`，落盘键是串）：`alt_cut.alt_cols_map`／`AltCols` 认两种形状；`page_alt_cols` 带各列 alt_id，`pick_columns` 按 alt_id 取那一份备选（审页裁图、排除名单改绑、ref_check）；`review.reasons.align_for_seed` 改用 `alt_cols_map`（原 `set(dict)` 得串键、列号对不上），挑了 a2 起的列读 align_ref `alt_more[alt_id].draft`。旧形状 `[列]` 行为不变。
+- PATCH（12-01，GM2，CV0 派、抄 CV3）：新定点入口 `python -m guji_manager.datastore.dangling_exemplars --ws <工作区> [--list 清单.json] [--apply]`，删中心库字形库里的悬空范本行（`glyph_exemplars` 有、实例与入库都没有）。只按 `only_paths` 改 `exemplars.jsonl`，写库前核差分只有这几行删除、别的表不动；册号换名（vol01↔01）能对上的单列不删；不加 `--apply` 只演练。殿本演练：清单 75 行全是真悬空。
+
+## [0.7.60] - 2026-12-01
+
+- 从 dev 3755374a 切（#1492 库文一致／回库／人裁计数认册旧名；#1491 测试）。
+
+- PATCH（12-01，GM2，用户要 cv PR 自动跑 manager 测试）：测试加 `--cv-core` 开关，跳过 `tests/cv_independent.txt` 列的与 cv 无关的测试文件（coverage 实测不执行 open_guji_cv、也不直接引用 `_cv`），供 cv 仓 PR 上的 manager-suite 作业用；名单由 `scripts/cv_core_split.py` 重算，新测试文件缺省算核心。只动测试，不影响发版产物。
+- PATCH（12-01，GM2，CV0 要）：库文一致（`ops/lib_text_check`）、回库（`ops/lib_backfill`）、人裁计数（`eval/rate_history`）认册旧名，与 #1485 同一张 alias_map／rename_key：`lib_rows` 现名旧名都查、格键统一成现名、真实实例号记 `iid`，撤／改事件用 `db_id_for` 拿库里真实号；`lib_state` 在库／撤过集合两种写法都放，免得旧名下已有的格按现名再进一份；`rate_history` 人裁数各名合计。新 `glyph_audit.book_names`／`renamed_iid`。
 
 ## [0.7.59] - 2026-12-01
 
