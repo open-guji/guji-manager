@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM4）：dryguard 补闸：snap 推分支、snap watch、部署记录 git push、uid promote → db push 在演练下直接报错。
 - PATCH（12-02，GM2）：`guji cellvotes rebase`（`feedback/source_rebase`）认册 yaml 的 `source_rev_compat` 与 `source_rev_compat_exclude_pages`（cv #2515，经 `_cv` 取；旧 cv 没有就当空）：锚里 rev 在兼容表里、且页不在排除页的事件读口已采信，不再抄 `~r`、单列「兼容 rev 已采信」；排除页上照常迁。缺省没有兼容 rev，行为不变。
 
 ## [0.7.84] - 2026-12-02

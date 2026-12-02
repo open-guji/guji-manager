@@ -108,3 +108,12 @@ def test_jobs_db_write_refused(monkeypatch):
     be = d1._HttpBackend.__new__(d1._HttpBackend)
     with pytest.raises(dryguard.DryRunWriteError):
         be.batch([("INSERT INTO t VALUES (1)", [])])
+
+
+def test_git_push_helpers_refused(monkeypatch, tmp_path):
+    from guji_manager.snap import gitio
+    monkeypatch.setenv(dryguard.ENV, "1")
+    ran = []
+    with pytest.raises(dryguard.DryRunWriteError):
+        gitio.push_commit(tmp_path, "abc", "b", git=lambda *a, **k: ran.append(a))
+    assert not ran
