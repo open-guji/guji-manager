@@ -239,3 +239,17 @@ def test_char_tall_counts_as_structure():
     rows = {"char_tall": [("b", 5, 1, "tall", "格4 高249＝1.71×中位 146"), ("b", 5, 2, "tall", "格3 高300＝1.7×中位 176")]}
     out = {r["列"]: (r["处置"], r["结构分"]) for r in sc.aggregate("b", rows, {(5, 2)}, {}, skip=set())}
     assert out == {"b:5:1": ("需钉子", 3), "b:5:2": ("已钉·复核", 3)}
+
+
+def test_clip_end_low_only_demotes_when_switched_on():
+    """末格 CLIP 且边线压墨 0：缺省仍按结构报；clip_end_low 开了降成提示。边线有墨的、列首的不动。"""
+    rows = {
+        "seg_defect": [("b", 5, 1, "clipped", "21 同字墨高 0.78 宽 0.98（参照 16 个） 边线压墨 0.00 端末"),
+                       ("b", 5, 2, "clipped", "21 同字墨高 0.70 宽 0.98（参照 16 个） 边线压墨 0.35 端末"),
+                       ("b", 5, 3, "clipped", "1 同字墨高 0.78 宽 0.98（参照 16 个） 边线压墨 0.00 端首")],
+        "edge_ink": [], "edge_frame_only": [],
+    }
+    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert off == {"b:5:1": "需钉子", "b:5:2": "需钉子", "b:5:3": "需钉子"}
+    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_end_low=True)}
+    assert on == {"b:5:1": "末格切笔·边线无墨", "b:5:2": "需钉子", "b:5:3": "需钉子"}

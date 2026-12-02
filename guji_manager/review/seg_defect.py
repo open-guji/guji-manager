@@ -496,7 +496,7 @@ def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.
                                     refs.get((a.char, bool(r.sub))), ph)
                 ei = _edge_of(cc.col, r, end) if sc else 0.0
                 if sc and ei >= min_edge_ink:
-                    hits.append(("clipped", f"{sc} 边线压墨 {ei:.2f}"))
+                    hits.append(("clipped", f"{sc} 边线压墨 {ei:.2f} 端{'末' if end == 'bottom' else '首'}"))
             if frame and refs and a is not None and a.char and c_cells is not None and ph \
                     and (end := _at_frame_end(r, lo, hi, c_cells, ph)):
                 sf = same_char_frame(_patch(cache, book, resolve_patch_key(book, r.patch_key, store)),
