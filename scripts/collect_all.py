@@ -120,7 +120,8 @@ def run_collect(ws: Path, book_id: str, book_text: str, env, extra):
     cmd = ["guji", "collect", "--books", "auto", "-w", str(ws), "--book-text", book_text,
            "--text-id", book_id, "-j", "4", "--no-publish"] + (["--fresh"] if (full or dry) else ["--new-votes-only"]) \
         + (["--dry-run"] if dry else []) + extra
-    return sh(cmd, env=env)
+    # 演练是全量（--fresh），史記要超过 55 分钟；job 上限 120 分钟，留出装环境和 db pull 的时间
+    return sh(cmd, env=env, timeout=6000 if dry else 3300)
 
 
 def main():
