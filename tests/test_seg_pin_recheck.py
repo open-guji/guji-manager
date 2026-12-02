@@ -27,6 +27,10 @@ def test_effective():
     moved = [dict(PIN[0], y1=95.0), PIN[1]]
     assert not rc.effective(PIN, _col(cells=moved))[0]                       # 框不同
     assert rc.effective(PIN, _col(flags=("manual_cells", "manual_cells_remapped"), cells=moved))[0]
+    near = [dict(PIN[0], y0=12.5, y1=92.5), PIN[1]]                          # 位移 ≤3px：cv 不打 remapped 旗，不算没生效
+    assert rc.effective(PIN, _col(cells=near))[0]
+    far = [dict(PIN[0], y0=14.0, y1=94.0), PIN[1]]
+    assert not rc.effective(PIN, _col(cells=far))[0]
 
 
 class _Store:
