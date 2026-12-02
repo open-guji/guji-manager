@@ -130,3 +130,11 @@ def test_rebase_skips_compat_rev():
     assert [e["id"] for e in res.events] == ["e2~r"]
     assert res.skipped["兼容 rev 已采信（册 yaml source_rev_compat），不迁"] == 1
     assert len(R.rebase_events(evs, "vol05", 4, get_table).events) == 2      # 缺省不变
+
+
+def test_rebase_compat_exclude_pages_still_migrate():
+    """兼容 rev 的排除页（cv #2515 source_rev_compat_exclude_pages）：读口不认兼容，照常迁。"""
+    evs = [ev("e1", rev=3, page=1), ev("e2", rev=3, page=2, key="vol05:2:2:3", seq=2)]
+    res = R.rebase_events(evs, "vol05", 4, get_table, compat=[3], compat_exclude_pages=[2])
+    assert [e["id"] for e in res.events] == ["e2~r"]
+    assert res.skipped["兼容 rev 已采信（册 yaml source_rev_compat），不迁"] == 1

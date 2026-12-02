@@ -336,10 +336,25 @@ def ledger_check(new_char: dict, prot_new: dict[str, str], same=None) -> list[st
 
 # ───────────────────────── book-text 里落地 ─────────────────────────
 
+_SECRET_RE = re.compile(r"(?<=://)[^/@\s]+@|\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
+                        r"|((?:TOKEN|SECRET|PASS)[A-Z_]*=)\S+|(Bearer )\S+", re.I)
+
+
+def scrub(s: str) -> str:
+    """git 报错进异常（再进任务库、日志）前脱敏：远端 URL 里的 `user:令牌@`、GitHub 令牌、`*TOKEN=`、Bearer。"""
+    def sub(m):
+        if m.group(0).endswith("@"):
+            return "***@"
+        if m.group(2) or m.group(3):
+            return (m.group(2) or m.group(3)) + "***"
+        return "***"
+    return _SECRET_RE.sub(sub, s or "")
+
+
 def _git(repo: Path, *args: str, check: bool = True) -> str:
     r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
     if check and r.returncode:
-        raise RuntimeError(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}")
+        raise RuntimeError(scrub(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}"))
     return r.stdout
 
 
@@ -1025,7 +1040,9 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         body[0] = title
     msg = (title or f"{book}：换包增删格，标点专名按对照表平移（patch）") + "\n\n" + "\n".join(body) + "\n\n" + "\n".join(records) + "\n"
     _git(wt, "add", "-A", "--", str(vdir.relative_to(wt)))
-    subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, check=True)
+    cp = subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, capture_output=True)
+    if cp.returncode:            # 原先 check=True 只报「exit 128」，原因（锁／身份／磁盘／空提交…）在 stderr 里被吞（殿本册04，GM4 12-02）
+        raise RuntimeError(scrub(f"git commit 失败（exit {cp.returncode}）：{(cp.stderr or cp.stdout).strip()[-600:]}"))
     if push:
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")
