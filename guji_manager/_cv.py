@@ -91,6 +91,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ops_model_blobs": ("ops.model_blobs", None),
     "append_pin": ("core.corpus_pin", "append_pin"),
     "load_pins": ("core.corpus_pin", "load_pins"),
+    "corpus_pins_path": ("core.corpus_pin", "pins_path"),
     "release_pin": ("core.corpus_pin", "release_pin"),
     "core_corpus_files": ("core.corpus_files", None),
     "GlyphDB": ("clustering.glyph_db", "GlyphDB"),

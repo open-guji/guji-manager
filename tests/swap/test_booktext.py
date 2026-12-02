@@ -387,3 +387,11 @@ def test_u_handoff_retires_unexported_old_u():
     assert new["u_max"] == 9
     rows = bt.cell_table_by_u(old, new)
     assert [r["kind"] for r in rows] == ["同格", "删", "改号"]
+
+
+def test_fill_pending_blanks_never_writes_placeholders():
+    new_c = _char({1: "□□"})
+    pending = {"1:1:1": {"lib_top": [{"c": "〓"}], "alt": [{"c": "▣"}]},
+               "1:1:2": {"lib_top": [{"c": "▣"}], "alt": [{"c": "纏"}]}}
+    out = bt.fill_pending_blanks(new_c, pending)
+    assert [o[0] for o in out] == ["1:1:2"] and out[0][3] == "纏"

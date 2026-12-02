@@ -712,10 +712,15 @@ def current_human(book: str, products_root: str | None, pages: list[int] | None 
     if products_root:
         os.environ["GUJI_PRODUCTS_DIR"] = products_root
     from ._cv import human_chars
-    try:                    # 只重绑票涉及的页（全书重绑 QTW 004 要 30 多分钟）；旧版 cv 没有 pages 参数就退回全书
-        raw = human_chars(book, pages=pages) if pages else human_chars(book)
+    # 按 u 绑格（by_u="prefer"，CV4 12-02、CV0 定）：与 `batch_cells` 的绑定同口径，否则批次里按 u 绑上的格这里取不到字
+    # （殿本 210 格「图指纹对不上」人裁：batch_cells 绑上了、current_human 仍按框＋指纹判 review，落不上）。
+    try:                    # 只重绑票涉及的页（全书重绑 QTW 004 要 30 多分钟）；旧版 cv 没有 pages／by_u 参数就退回
+        raw = human_chars(book, pages=pages, by_u="prefer") if pages else human_chars(book, by_u="prefer")
     except TypeError:
-        raw = human_chars(book)
+        try:
+            raw = human_chars(book, pages=pages) if pages else human_chars(book)
+        except TypeError:
+            raw = human_chars(book)
     return {bare(k): c for k, c in raw.items() if c and k.startswith(f"{book}:")}
 
 
@@ -730,7 +735,10 @@ def batch_cells(book: str, batches: list[str], products_root: str | None) -> tup
         return {}, [f"批次 {','.join(batches)} 里没有 {book} 的格级人裁"]
     pages = sorted({int(bare(e.target.key).split(":")[0]) for e in evs})
     try:
-        rows = book_bindings(book, pages=pages)
+        try:
+            rows = book_bindings(book, pages=pages, by_u="prefer")
+        except TypeError:                          # cv < 0.10.5 没有 by_u：退回老调法
+            rows = book_bindings(book, pages=pages)
     except Exception as e:  # noqa: BLE001
         return {}, [f"绑定表算不出来（{type(e).__name__}: {e}），这些批次不落"]
     out, miss = {}, []
@@ -1052,7 +1060,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         try:                                       # 票的 u 与框所在格的 u 不一致：不落，交待审（见 u_conflicts）
             from ._cv import EventLog, feedback_root, book_bindings
             _pgs = sorted({int(k.split(":")[0]) for k in want})
-            _rows = book_bindings(book, pages=_pgs) if _pgs else {}
+            try:
+                _rows = book_bindings(book, pages=_pgs, by_u="prefer") if _pgs else {}
+            except TypeError:                      # cv < 0.10.5 没有 by_u：退回老调法
+                _rows = book_bindings(book, pages=_pgs) if _pgs else {}
             _evs = {e.id: e for e in EventLog(feedback_root()).iter_all() if e.target.key.startswith(f"{book}:")} if _rows else {}
             for k_, why_ in u_conflicts(book, want, char, _rows, _evs).items():
                 notes.append(f"{k_} {why_}，不落")

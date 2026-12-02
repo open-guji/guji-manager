@@ -20,3 +20,24 @@ def test_base_missing(monkeypatch):
         raise SystemExit("没配工作区")
     monkeypatch.setattr(P, "list_packs", boom)
     assert cli._base_missing({"base": "c35", "book": "vol49"}) is None
+
+
+def test_base_cv_mismatch(monkeypatch):
+    """按页补跑铺底包 cv 版本与本单不同 → 拒（汉书 symb3 #20838：main 是 0.10.7、本单 0.10.12）。"""
+    from guji_manager.jobs import cli
+    import guji_manager.datastore.packs as P
+    mans = {"pins1130b": "0.10.7", "symb2": "0.10.12"}
+    monkeypatch.setattr(P, "main_label", lambda book: "pins1130b")
+    monkeypatch.setattr(P, "pack_manifest", lambda book, label: {"cv_version": mans[label]})
+    sp = {"kind": "rerun", "book": "01", "cv_ref": "v0.10.12", "pages": "61", "steps": {"from": "row_segment"}}
+    msg = cli._base_cv_mismatch({**sp, "base": "main"})
+    assert msg and "0.10.7" in msg and "pins1130b" in msg
+    assert cli._base_cv_mismatch({**sp, "base": None})
+    assert cli._base_cv_mismatch({**sp, "base": "symb2"}) is None
+    assert cli._base_cv_mismatch({**sp, "base": "main", "pages": "all"}) is None          # 整册不管
+    assert cli._base_cv_mismatch({**sp, "base": "main", "steps": {"from": None}}) is None  # 从头跑不管
+    assert cli._base_cv_mismatch({**sp, "base": "main", "cv_ref": "dev"}) is None          # 非正式版号不管
+    def boom(book):
+        raise SystemExit("没配工作区")
+    monkeypatch.setattr(P, "main_label", boom)
+    assert cli._base_cv_mismatch({**sp, "base": "main"}) is None
