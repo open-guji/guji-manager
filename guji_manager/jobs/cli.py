@@ -330,14 +330,22 @@ def _base_cv_mismatch(spec: dict) -> str | None:
         label = P.main_label(book) if base == "main" else base
         if not label:
             return None
-        have = str(P.pack_manifest(book, label).get("cv_version") or "")
+        man = P.pack_manifest(book, label)
+        have = str(man.get("cv_version") or "")
     except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
         print(f"提示：没核铺底包 {book}/{base} 的 cv 版本（{str(e)[:120]}）", file=sys.stderr)
         return None
+    shown = f"{base}（{label}）" if base == "main" else label
     if have and have != want:
-        shown = f"{base}（{label}）" if base == "main" else label
         return (f"按页补跑的铺底包 {book}/{shown} 是 cv {have} 出的，本单 cv {want}："
                 f"没重跑的页会原样留着 {have} 的产物、包名却写 {want}；请用 --base 指定同版本的整册包")
+    # 包标签版本对得上，但包本身是并页存的混版本包（存包时纯净性记了 code_mixed）：标签管不住没重跑的页（CV0 12-02，
+    # 殿本 91／99 铺 0.7.116 main 只从头重跑几页、存成 cv0.10.21 包）。出路是 --fresh（这几页整页从头跑、不铺底）或整册重跑。
+    mixed = (man.get("purity") or {}).get("code_mixed") or {}
+    if mixed:
+        bits = "、".join(f"{s} {n} 页" for s, n in list(mixed.items())[:6])
+        return (f"按页补跑的铺底包 {book}/{shown} 标签是 cv {have or '?'}，但存包时记了混版本（{bits} 的产物不是这版代码出的）："
+                f"从 {spec['steps']['from']} 起只补几页，其余页仍是别的版本；请改用 --fresh（这几页整页从头跑、不铺底）或整册重跑")
     return None
 
 
