@@ -133,3 +133,26 @@ def test_lenient_off_without_env(monkeypatch):
     monkeypatch.setattr(LE, "_INSTALLED", False)
     monkeypatch.delenv(LE.SKIP_ENV, raising=False)
     assert LE.install() is False
+
+
+def test_model_claiming_human_refused_new_rows_only(repo, conn):  # noqa: F811
+    """12-02（CV4 要）：actor=model 配 payload.level=human 拒推（史記 SJ-歸一-1127 2,138 条就是这样进库的）；
+    人判照抄写 actor=user 照收；库里已有、这次没动的旧行不查，读取侧（lenient_events）也不拦。"""
+    from guji_manager.datastore.event_check import InvalidEventRefused, check_event
+    from guji_manager.datastore.importer import import_commit
+    why = check_event(_ev(1, actor="model", level="human"))
+    assert why and "actor=model" in why and "human" in why
+    assert check_event(_ev(1, actor="user", level="human")) is None
+    assert check_event(_ev(1, actor="model")) is None                 # 不写 level 的老写法照收（按规则读）
+    with pytest.raises(InvalidEventRefused, match="actor=model"):
+        import_commit(conn, repo, _commit(repo, _files([_ev(1, actor="model", level="human")]), "m1"))
+
+
+def test_lenient_read_keeps_model_human_rows(tmp_path, monkeypatch):
+    """读取侧不按组合规则拒：库里旧的 actor=model＋level=human 行照常读出来（是否算人裁由 level 规则管）。"""
+    from guji_manager._cv import EventLog
+    fb = tmp_path / "feedback"
+    (fb / "events").mkdir(parents=True)
+    (fb / "events" / "SJ-歸一-1127.jsonl").write_text(_ev(1, actor="model", level="human", batch="SJ-歸一-1127") + "\n",
+                                                     encoding="utf-8")
+    assert [e.id for e in EventLog(fb).iter_all(raw=True)] == ["evt_SJ-歸一-1127_000001"]
