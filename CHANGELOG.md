@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，GM4 要，定时收单提速：史記一轮约 55 分钟）：`guji collect --books auto` 加 `--new-votes-only`：读票游标（`reports/_collect/inbox_cursor/<书ID>.json`；`seq` 只在一整趟全收完后前移，读票／拉库失败、中途退出都不动，有册没收完时 seq 不动、另记欠收的册和已挑册到的 `held`，CV0 12-02 要）之后有新票的册才收（同键改票换新 seq 也算），加上上趟欠收的册；没有新票也没有欠收的，不拉库、秒结束。有新票的册从头做（旧进度可能停在新票之前），欠收的册接着上趟进度；游标没有、读坏或字段不对（缓存半截）回全量并重记；演练不动游标。写人裁仍靠草稿幂等键（同草稿重跑不重写）和「与已有人裁一致」跳过，重复处理安全。`scripts/collect_all.py` 缺省改用 `--new-votes-only`、不再 `--fresh`（`COLLECT_FULL=1` 回全量）；`collect-all` workflow 加跨轮缓存（`~/ws`、`~/.guji-data`、book-text 检出；有缓存时 db pull 只增量、book-text 只取 dev，令牌不写进 .git/config）。只有 AI 裁定变了、没有新票的册不会被增量挑中：`collect-all` 加全量档，每天 UTC 11:00 定时跑一次 `COLLECT_FULL=1`（手动触发可勾 `full`），专落这类册；与增量档同一 concurrency 组排队。增量档 cron 仍每 2 小时（中心库稳定后由 GM4 改 30 分钟，改前告 CV0）。
 - PATCH（12-02，GM2，CV0／GM4 定）：`guji db pull`／`sync`（含 bench 拉库）整读期间有新写入不再整读重来：以开读 rev r0 为准，读时没对上的文件记下不写，读完只把 r0 之后改过的和这些文件按增量补读（几秒），补到某轮读的过程中没有新写入为止（最多 8 轮），装的是一致的 rev rN（bench env.central 照记 rN）；8 轮还不一致明确报错、列出一直在变的文件，不装不一致的库。补读后库里清单按本机 sha 记，免得下次拉把 rN 之后的写入当成本机没推的改动。起因：殿本整读约 9 分钟，GM4 定时写一来 bench 拉库就连败（v0.10.15 decide #21069）。
 
 ## [0.7.76] - 2026-12-01

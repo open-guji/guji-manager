@@ -5,8 +5,10 @@
 
 做什么（每本书）：
 1. 查 web_inbox，找出有 cellreview 票的书（``--exclude`` 里的不管，如殿本、全唐文由原线程管）。
-2. 建工作区目录（``<WS_ROOT>/<ws 目录名>/.central.json``），没拉过库就 ``guji db pull``。
-3. ``guji collect --books auto``（写人裁事件、推库、定字落 book-text dev）。
+2. 建工作区目录（``<WS_ROOT>/<ws 目录名>/.central.json``），没拉过库就 ``guji db pull``（整拉）；本地有（actions/cache 带回来的）
+   就不在这里拉——``guji collect`` 有新票时自己先增量拉（``db pull`` 按基准 rev 只取之后改了的文件），没新票连库都不碰。
+3. ``guji collect --books auto --new-votes-only``（GM4 12-02 提速）：只收读票游标（工作区 ``reports/_collect/inbox_cursor/``）
+   之后有新票的册和上趟欠收的册，没新票秒结束；游标没有或读坏回全量。``COLLECT_FULL=1`` 回旧做法（全量＋``--fresh``）。
 4. 被「现格字块图拿不到」挡住的册：``guji source pull`` + ``guji products pack fetch --label rev-<单版>``，重试一次。
 5. 本轮有写人裁／写 book-text 的册：触发 kaiyuanguji-web 的 proofing-sync（只发这些册）。
 6. 把每本书的票账、被挡的册、要书线确认的格写进 ``$GITHUB_STEP_SUMMARY``（没有就打印）。
@@ -113,8 +115,9 @@ def _extra_for(a, book_id):
 
 
 def run_collect(ws: Path, book_id: str, book_text: str, env, extra):
+    full = env.get("COLLECT_FULL", "").strip().lower() in ("1", "true", "yes")
     cmd = ["guji", "collect", "--books", "auto", "-w", str(ws), "--book-text", book_text,
-           "--text-id", book_id, "-j", "4", "--no-publish", "--fresh"] + extra
+           "--text-id", book_id, "-j", "4", "--no-publish"] + (["--fresh"] if full else ["--new-votes-only"]) + extra
     return sh(cmd, env=env)
 
 
