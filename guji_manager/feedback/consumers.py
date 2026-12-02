@@ -884,6 +884,60 @@ def glyphdb_recrop(events, **kw) -> ConsumeResult:
     return res
 
 
+#: 有字裁定能撤掉的排除理由（人眼实锤的「不是字」「原刻残」「图形」；gate／pipeline-suspect 等别的来源不在此列）。
+_LIFTABLE_REASONS = ("figure", "damaged", "not_a_char", "not_text")
+
+
+def _lift_exclusions(lifts, path, res: ConsumeResult, dry_run: bool, events) -> None:
+    """后来的**有字裁定**撤掉同一格的排除行（CV0 12-02：排除行不能手删，要由 consume 撤）。
+
+    触发（两种，且必须晚于该排除行的来源事件）：
+    - 人裁有字（`confirm`，`payload.v=confirm` 有 `shape`，`event_level`=human）；
+    - AI 有字裁定且带 `payload.override_human=true`（AI 不压人裁的规则对它放行，同 cv `ai_may_override_human`）。
+    被撤的行不删，挪进同目录 `crop_exclusions_retired.jsonl`（`retired_by=consume:char_confirm`，记事件 id），
+    那格回到正常流程。计入 `res.withdrawn`。"""
+    import json
+    import time
+
+    from open_guji_cv.feedback.events import ai_may_override_human, event_level
+
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    idx = {r.get("instance_id"): i for i, r in enumerate(rows)}
+    ts_of = _EventTs(events)
+    gone: dict[int, dict] = {}
+    for e in lifts:                       # events 已按时间序（replay_key）
+        i = idx.get(e.target.key)
+        if i is None or i in gone:
+            continue
+        r = rows[i]
+        if r.get("origin") != "human" or r.get("reason") not in _LIFTABLE_REASONS:
+            continue
+        lv = event_level(e)
+        if not (lv == "human" or (lv == "ai" and ai_may_override_human(e))):
+            continue
+        src_ts = ts_of(r.get("source_event"))
+        if src_ts:
+            if (e.ts or "") <= src_ts:
+                continue
+        elif (e.ts or "")[:10] < str(r.get("date") or ""):
+            continue
+        gone[i] = {**r, "retired": time.strftime("%Y-%m-%d"), "retired_by": "consume:char_confirm",
+                   "retired_event": e.id,
+                   "retired_note": f"后来的有字裁定「{(e.payload or {}).get('shape')}」（{e.id}，{lv}）撤排除"}
+    res.withdrawn += len(gone)
+    if dry_run or not gone:
+        return
+    keep = [r for i, r in enumerate(rows) if i not in gone]
+    tmp = path.with_suffix(".jsonl.tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in keep), encoding="utf-8")
+    tmp.replace(path)
+    with open(path.with_name("crop_exclusions_retired.jsonl"), "a", encoding="utf-8") as f:
+        for r in gone.values():
+            f.write(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n")
+    from .._cv import load_exclusions
+    load_exclusions.cache_clear()
+
+
 def crop_exclude(events, list_path: str = "", dry_run: bool = False,
                  **kw) -> ConsumeResult:
     """`not_a_char` / `damaged` / `figure` 事件 → 追加进 `config/crop_exclusions.jsonl`。
@@ -904,8 +958,12 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
 
     res = ConsumeResult("crop_exclude", n_events=len(events))
     hits = []
+    lifts = []          # 后来的有字裁定：撤掉同格的排除行（只对 figure／damaged／not_a_char 那几档人裁排除）
     for e, _d in events:
         p = e.payload or {}
+        if e.kind == "confirm" and p.get("v") == "confirm" and p.get("shape"):
+            lifts.append(e)
+            continue
         if e.kind == "not_a_char" or (e.kind == "confirm" and p.get("v") == "not_a_char"):
             hits.append((e, "not_text", "not_a_char"))
         elif e.kind == "confirm" and p.get("v") == "damaged":
@@ -930,10 +988,15 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
             # （此前这里还挡 quality=="clean"——Step4 随机层把 clean 也当一档裁决，
             # 2026-09-11/12 曾把 clean 写进名单；现在整档不写，那条护栏一并失效。）
             continue
-    res.skipped = len(events) - len(hits)
+    res.skipped = len(events) - len(hits) - len(lifts)
+    path = Path(list_path) if list_path else default_path()
+    if lifts and path.exists():
+        res.skipped += len(lifts)
+        _lift_exclusions(lifts, path, res, dry_run, events)
+    elif lifts:
+        res.skipped += len(lifts)
     if not hits:
         return res
-    path = Path(list_path) if list_path else default_path()
     known = set(load_exclusions(path))
     rows = []
     for e, quality, reason in hits:
