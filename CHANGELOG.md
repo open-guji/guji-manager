@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-- PATCH（12-02，GM2，**待用户点卡后合**）：`levels.LEVEL_BATCH_OVERRIDES` 加 `SJ-cmp-1201-`、`SJ-歸一-1127`、`SJ-tail-1201-`（史記 SJ 自判／模型写却记成 human 的批）改判 ai，新增 `LEVEL_OVERRIDE_EXCEPT_IDS`（16 条歸一事件仍按 human 读）；cv、中心库同表（guji-workspace-data `2026-12-02-events-level-sj-cmp-1201.sql`）。
+- PATCH（12-02，GM2，**待用户点卡后合**）：`levels.LEVEL_BATCH_OVERRIDES` 加 `SJ-cmp-1201-`、`SJ-歸一-1127`、`SJ-tail-1201-`（史記 SJ 自判／模型写却记成 human 的批）改判 ai；cv、中心库同表（guji-workspace-data `2026-12-02-events-level-sj-cmp-1201.sql`）。
 ## [0.7.77] - 2026-12-01
 
 - 从 dev b280d898 切（#1572 拉库整读期间有写入改增量补读到一致 rev；#1571 collect --new-votes-only 读票游标、collect-all 跨轮缓存与每日全量档）。
