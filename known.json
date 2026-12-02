@@ -74,12 +74,12 @@
   "book": "96mid1ogzk",
   "rcls": "已知项·计分口径",
   "cells": [
-   "vol01:2:5:11 䇿/策",
-   "vol01:88:6:9b 總/管"
+   "vol01:2:5:11 䇿/策（#2491 口径，不动）",
+   "vol01:88:6:9b 總/管（金标疑挂错格，ZM 核图）"
   ],
-  "why": "wrong_admit 2，都是 match_ref/solo；与过渡基线比是金标分片变了（同 v0.10.18）；v0.10.19 护栏升基线时带进（用户 12-02 点卡「12 张全升，错格登 known」）",
-  "owner": "CV4",
-  "until": "这两格修好或金标改判后"
+  "why": "wrong_admit 2，都是 match_ref/solo；与过渡基线比是金标分片变了（同 v0.10.18）；v0.10.19 护栏升基线时带进（用户 12-02 点卡「12 张全升，错格登 known」）；CV4 12-02 定性：䇿/策 评测口径不动、88:6:9b 金标存疑书线在核",
+  "owner": "CV4（88:6:9b 待 ZM）",
+  "until": "88:6:9b 核图后改金标或撤；䇿/策 按 #2491 口径长期保留"
  },
  {
   "status": "regressed",
@@ -90,11 +90,11 @@
   "book": "96mid1ogzk",
   "rcls": "已知项·计分口径",
   "cells": [
-   "vol01:2:5:11 䇿/策"
+   "vol01:2:5:11 䇿/策（#2491 口径，不动）"
   ],
   "why": "wrong_admit 1；v0.10.19 护栏升基线时带进（用户 12-02 点卡「12 张全升，错格登 known」）",
   "owner": "CV4",
-  "until": "该格修好或金标改判后"
+  "until": "按 #2491 口径长期保留"
  },
  {
   "status": "regressed",
@@ -110,7 +110,7 @@
   ],
   "why": "cv #2491 异体按码位严判后宽异体算放错（score_rev decide 4）；v0.10.19 护栏升基线时带进（用户 12-02 点卡「12 张全升，错格登 known」）",
   "owner": "CV4",
-  "until": "𬽠/變 异体口径定了或算法改后"
+  "until": "按 #2491 口径长期保留（CV4 定性不动）"
  },
  {
   "status": "regressed",
@@ -121,12 +121,13 @@
   "book": "99k3i35yww",
   "rcls": "算法错",
   "cells": [
-   "1:24:11:13 干/千 admit:match_ref",
-   "1:54:4:11 胃/冐 admit:context"
+   "1:24:11:13 千→干 match_ref",
+   "1:54:4:11 冐→胃 context",
+   "1:60:7:20 大→太 ref_ctx"
   ],
-  "why": "形近字放错，算法问题；v0.10.19 护栏升基线时带进（用户 12-02 点卡「12 张全升，错格登 known」）",
+  "why": "库首位与文意/整理本冲突仍放行；v0.10.19 随基线升进（用户 12-02 点卡）；定性见 ai-team domain/CV/A24/guard-known-定性-1202/",
   "owner": "CV4",
-  "until": "修复 PR 合入后"
+  "until": "CV4 修复 PR（缺省关护栏＋A/B）合入后通知撤"
  },
  {
   "status": "regressed",
@@ -135,16 +136,29 @@
   "in_baseline": true,
   "bench": "decide",
   "book": "99k3i35yww",
-  "rcls": "bench 缺陷",
+  "rcls": "整理本错字·书层 ref_error_table",
   "cells": [
-   "1:19:4:3 榖/穀",
-   "1:21:11:7 榖/穀",
-   "1:25:3:12 胃/胄",
-   "1:60:7:20 太/大 admit:ref_ctx"
+   "1:19:4:3 穀→榖",
+   "1:21:11:7 穀→榖"
   ],
-  "why": "脉经首标含泄漏（参照库没按册留出）；v0.10.19 护栏升基线时带进（用户 12-02 点卡「12 张全升，错格登 known」）",
-  "owner": "CV3",
-  "until": "参照库按册留出重建、测试集重冻后"
+  "why": "整理本错字＋库标错，走书层 ref_error_table {榖: 穀}，库里榖刻例 CV3 清；v0.10.19 随基线升进（用户 12-02 点卡）；定性见 ai-team domain/CV/A24/guard-known-定性-1202/",
+  "owner": "MJ（书层表）／CV3（库）",
+  "until": "书层 ref_error_table 写入且库清后"
+ },
+ {
+  "status": "regressed",
+  "cls": "regressed",
+  "match_rcls": "",
+  "in_baseline": true,
+  "bench": "decide",
+  "book": "99k3i35yww",
+  "rcls": "金标待确认",
+  "cells": [
+   "1:25:3:12 胄→胃（整理本胃，上下文 腸胃之）"
+  ],
+  "why": "用户人裁，等 Sheldon 回话；先不计错格；v0.10.19 随基线升进（用户 12-02 点卡）；定性见 ai-team domain/CV/A24/guard-known-定性-1202/",
+  "owner": "CV4",
+  "until": "用户回话后定改金标还是撤条"
  },
  {
   "status": "regressed",
@@ -153,13 +167,13 @@
   "in_baseline": true,
   "bench": "decide-groups",
   "book": "99k3i35yww",
-  "rcls": "bench 缺陷",
+  "rcls": "算法错",
   "cells": [
-   "1:54:4:11 胃/冐",
-   "1:60:7:20 太/大"
+   "1:54:4:11 冐→胃",
+   "1:60:7:20 大→太"
   ],
-  "why": "同 decide（含泄漏；1:54:4:11 另属算法错，CV4）；v0.10.19 护栏升基线时带进（用户 12-02 点卡「12 张全升，错格登 known」）",
-  "owner": "CV3",
-  "until": "参照库按册留出重建、测试集重冻后"
+  "why": "同 decide 算法错；v0.10.19 随基线升进（用户 12-02 点卡）；定性见 ai-team domain/CV/A24/guard-known-定性-1202/",
+  "owner": "CV4",
+  "until": "CV4 修复 PR 合入后通知撤"
  }
 ]
