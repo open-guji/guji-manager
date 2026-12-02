@@ -22,6 +22,10 @@ def test_match_rules():
     assert w({"batch": "H-rerun-diff-vol01-1019~q~r", "target": {"key": "vol01:88:2:1"}})         # 中间件（rev 4）也排除
     assert w({"batch": "H-rerun-diff-vol01-1019~q", "target": {"key": "vol01:88:2:1"}})
     assert not w({"batch": "H-rerun-diff-vol01-1019", "target": {"key": "vol01:88:2:1"}})          # 原件（rev 1）不管
+    assert w({"batch": "H-web-vol01-001-r9-2026-11-09", "target": {"key": "vol01:88:2:1"}})        # rev 4 原件
+    assert w({"batch": "H-web-vol01-001-r9-2026-11-09~r", "target": {"key": "01:90:2:1"}})
+    assert not w({"batch": "H-web-vol01-001-r9-2026-11-09", "target": {"key": "vol01:80:2:1"}})    # 页段外
+    assert not w({"batch": "hanshu-wyg-auto-backfill-1128", "target": {"key": "vol01:88:2:1"}})    # 漢書同名册
     assert not w({"batch": "ZM-remig-330-01~q", "target": {"key": "01:88:3:4"}})                   # ZM 12-02 重迁件不在根批次里
     assert not w({"batch": "H-rerun-diff-vol01-1019~q~r~r", "target": {"key": "vol02:88:2:1"}})   # 别的册
     assert not w({"batch": "ZM-remig-330-01~q", "target": {"key": "01:88:3:4"}})

@@ -12,7 +12,9 @@
 
 匹配（`why_excluded`）：事件的**根批次**（批次名去掉 `~q`／`~r`／`~u` 等迁移后缀；没批次时从事件 id `evt_<批次>_<序号>~…` 里取）
 - 前缀是 `batch_prefix` → 排除（含它所有派生件：`~u`、`~q`、`~q~r~r`……）；
-- 或：迁移后缀里含 `suffix`（`~q`：含 `~q`、`~q~r`、`~q~r~r`、`~q~r~r~u`）、根批次在 `roots` 里、格在 `books` 里、页号在 `pages` 段内 → 排除。
+- 或：迁移后缀里含 `suffix`（给了才比；`~q`：含 `~q`、`~q~r`、`~q~r~r`、`~q~r~r~u`）、根批次在 `roots` 里（给了才比）、格在 `books` 里、页号在 `pages` 段内 → 排除。
+
+注意中心库的 `book` 列跨工作区重名（漢書也有 vol01）：规则靠殿本特有的根批次名区分，查数时要带 `ws='siku-zongmu'`。
 
 解除：等 CV0 通知，删掉对应条目、发 manager PATCH。
 """
@@ -32,6 +34,10 @@ RULES: tuple[dict, ...] = (
                "vol01-review8-1016-decide", "H-A34-vol01-legacy-handedits-1023c-anchored", "H-web-vol01-2026-10-18b",
                "vol01-81-90-decide", "H-A24-719-libfix-1025"),
      "why": "殿本 01 册 87–129 页 ~q~r~r 迁移件及其 ~q／~q~r 中间件，部分错位、补 u 会让错字生效（CV0 12-02）"},
+    # 锚 rev 4 的原件（殿本 87–129 页只有这两批网站票，共 48 条）连同派生件：殿本写 source_rev_compat [3,4] 后会重新过闸（协调者 12-02 定）。
+    {"name": "zm01-p87-129-rev34", "books": ("vol01", "01"), "pages": (87, 129),
+     "roots": ("H-web-vol01-001-r6-2026-11-08", "H-web-vol01-001-r9-2026-11-09"),
+     "why": "殿本 01 册 87–129 页锚 rev 3／4 的人裁原件（写 source_rev_compat 后重新过闸），补 u 前要先核（协调者 12-02）"},
 )
 
 _ID = re.compile(r"^evt_(.+)_\d+((?:~[a-z]+)*)$")
@@ -72,8 +78,8 @@ def why_excluded(e) -> str | None:
     for r in RULES:
         if r.get("batch_prefix") and root.startswith(r["batch_prefix"]):
             return f"{r['name']}：{r['why']}"
-        if r.get("suffix") and r["suffix"] in suf and len(parts) >= 2 and parts[0] in r["books"] \
-                and (not r.get("roots") or root in r["roots"]):
+        if (r.get("suffix") or r.get("roots")) and (not r.get("suffix") or r["suffix"] in suf) \
+                and (not r.get("roots") or root in r["roots"]) and len(parts) >= 2 and parts[0] in r["books"]:
             try:
                 pg = int(parts[1])
             except ValueError:
