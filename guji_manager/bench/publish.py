@@ -146,20 +146,23 @@ def history(bench: str, book: str, conn=None, limit: int = 20, all_status: bool 
     return [dict(zip(keys, row)) for row in cur.fetchall()]
 
 
-def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = None) -> tuple[str, str, list]:
+def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = None,
+                   accept_regressed: bool = False) -> tuple[str, str, list]:
     """一张 ok 结果升为 `version` 基线要写的语句（只读库、不写）：→ (run_id, 改／新写, [(sql, params)…])。
     语句可重放：UPDATE 的 note 已含本条说明就不再追加，INSERT 撞 run_id 不动——单批失败整批重试不会写重。"""
     from .baseline import is_formal
     if not is_formal(version):
         raise ValueError(f"--promote 要正式版号（vX.Y.Z），不是 {version!r}")
-    if d.get("status") != "ok":
-        raise ValueError(f"只升 ok 的结果，这张是 {d.get('status')}")
+    st = d.get("status")
+    if st != "ok" and not (accept_regressed and st == "regressed"):
+        raise ValueError(f"只升 ok 的结果，这张是 {st}")
     e = d.get("env") or {}
     who = os.environ.get("GUJI_ACTOR") or "?"
-    note = f" [由护栏单 #{job} 升为 v{version} 基线（{who}），原 cv {e.get('cv')}]"
+    note = (f" [由护栏单 #{job} 升为 v{version} 基线（{who}），原 cv {e.get('cv')}"
+            + ("；变差经用户点卡认可" if st == "regressed" else "") + "]")
     cur = conn.cursor()
-    cur.execute(f"SELECT run_id FROM {TABLE} WHERE bench = %s AND book = %s AND cv_git = %s AND status = 'ok' "
-                f"ORDER BY ran_at DESC LIMIT 1", (d["bench"], d["book"], e.get("cv_git")))
+    cur.execute(f"SELECT run_id FROM {TABLE} WHERE bench = %s AND book = %s AND cv_git = %s AND status = %s "
+                f"ORDER BY ran_at DESC LIMIT 1", (d["bench"], d["book"], e.get("cv_git"), st))
     got = cur.fetchall()
     if got:
         rid = got[0][0]
@@ -178,7 +181,8 @@ def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = N
         (f'UPDATE {TABLE} SET baseline = 1 WHERE run_id = %s', [r["run_id"]])]
 
 
-def promote(d: dict, version: str, *, job: int, conn=None, ran_at: str | None = None) -> tuple[str, str]:
+def promote(d: dict, version: str, *, job: int, conn=None, ran_at: str | None = None,
+            accept_regressed: bool = False) -> tuple[str, str]:
     """把一张 rc 护栏单的 ok 结果升为正式版 `version` 的基线（CV0 11-30 第三节③；调用方先核 cv_git 树＝tag 树）。
     中心库已有同 bench＋书＋cv_git 的 ok 行（guard 带了 --publish）就改那行，否则按结果新写一行。返回（run_id, 改／新写）。
     `cv` 列写成正式版号，原 rc 版本串记进 note。整批升用 `promote_many`（分批写、带完成标记）。"""
@@ -187,7 +191,7 @@ def promote(d: dict, version: str, *, job: int, conn=None, ran_at: str | None = 
         conn = d1conn.connect()
     for s in DDL:
         conn.execute(s)
-    rid, how, stmts = _promote_stmts(d, version, job, conn, ran_at)
+    rid, how, stmts = _promote_stmts(d, version, job, conn, ran_at, accept_regressed)
     for sql, ps in stmts:
         conn.execute(sql, ps)
     conn.commit()
@@ -251,7 +255,7 @@ def mark_set(conn, version: str, status: str, *, tag_tree: str | None = None, n:
 
 
 def promote_many(items: list[tuple[dict, int]], version: str, *, tag_tree: str | None = None, conn=None,
-                 batch: int | None = None, sleep=None) -> list[tuple[int, str, str]]:
+                 batch: int | None = None, sleep=None, accept_regressed: bool = False) -> list[tuple[int, str, str]]:
     """整批升基线（CV0 12-01：D1 overloaded 两次让整批回滚）：先记 v<version> 标记 writing，每 `batch` 张一批写、
     单批失败只重试该批（语句可重放），全部写完才把标记改 done（护栏只认 done 的版本）。→ [(单号, run_id, 改／新写)]。"""
     if conn is None:
@@ -263,7 +267,7 @@ def promote_many(items: list[tuple[dict, int]], version: str, *, tag_tree: str |
     out = []
     for k in range(0, len(items), batch):
         part = items[k:k + batch]
-        plan = [(job, *_promote_stmts(d, version, job, conn)) for d, job in part]
+        plan = [(job, *_promote_stmts(d, version, job, conn, accept_regressed=accept_regressed)) for d, job in part]
 
         def go():
             with conn.transaction():

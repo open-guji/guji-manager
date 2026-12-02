@@ -267,3 +267,51 @@ def test_promote_auto_holds_and_only_jobs(tmp_path, monkeypatch):
     cli._promote(a)
     assert up == [2]
     assert AG.hold_reason(res[1], base, {"gold_changed": False}) is None
+
+
+def test_promote_accept_regressed_only_named(tmp_path, monkeypatch):
+    """--accept-regressed：只配 --only-jobs，点名的 regressed 单照升；不带时 regressed 不升；配 --auto 拒跑。"""
+    import pytest
+    from guji_manager import _cv
+    from guji_manager.bench import publish as P
+    res = {1: {"status": "regressed", "bench": "decide", "book": "bk", "metrics": {}, "env": {"cv_git": "abc"}},
+           2: {"status": "ok", "bench": "decide", "book": "bk2", "metrics": {}, "env": {"cv_git": "abc"}}}
+    monkeypatch.setattr(cli, "_job_result", lambda db, S, jid: ("succeeded", res[jid], jid))
+    monkeypatch.setattr(cli, "_cv_repo", lambda a: tmp_path)
+    monkeypatch.setattr(cli, "_tree", lambda repo, ref, fetch: "T")
+    monkeypatch.setattr(_cv.jobs_store, "DB", lambda: None, raising=False)
+    up, flags = [], []
+    monkeypatch.setattr(P, "promote_many", lambda items, ver, **k: (flags.append(k.get("accept_regressed")),
+                        [(up.append(j), (j, f"r{j}", "改"))[1] for _, j in items])[1])
+    man = {"jobs": [{"id": 1, "bench": "decide", "book": "bk"}, {"id": 2, "bench": "decide", "book": "bk2"}]}
+    a = _promote_args(tmp_path, man)
+    cli._promote(a)
+    assert up == [2]
+    up.clear()
+    a.only_jobs, a.accept_regressed = ["1"], True
+    cli._promote(a)
+    assert up == [1] and flags[-1] is True
+    a.only_jobs = None
+    with pytest.raises(SystemExit):
+        cli._promote(a)
+
+
+def test_promote_stmts_regressed_needs_accept():
+    from guji_manager.bench import publish as P
+
+    class C:
+        def cursor(self):
+            return self
+
+        def execute(self, *a):
+            self.q = a
+
+        def fetchall(self):
+            return [("rid1",)]
+    d = {"status": "regressed", "bench": "decide", "book": "bk", "env": {"cv_git": "abc", "cv": "0.10.19rc1"}}
+    import pytest
+    with pytest.raises(ValueError):
+        P._promote_stmts(d, "0.10.19", 5, C())
+    c = C()
+    rid, how, stmts = P._promote_stmts(d, "0.10.19", 5, c, accept_regressed=True)
+    assert rid == "rid1" and how == "改" and c.q[1][-1] == "regressed" and "用户点卡认可" in stmts[0][1][2]
