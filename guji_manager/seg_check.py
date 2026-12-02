@@ -508,6 +508,8 @@ def defect_rows(books: list[str], pages: set[int] | None, skip: dict[str, set[in
         opts = {"frame": True}
         print(f"⚠️ 同字对照切坏检测：认不出书（工作区 {ws or '未给'}，id {bid or '-'}）不在 SELFCHECK_BOOKS 里，按殿本口径跑"
               "（clip_edge_ink 0、查带框）；写本书这样会把长笔伸出格报成 CLIP，跑前给 -w <书仓>", file=sys.stderr)
+    if ws and book_config(ws).get("clip_end_low"):
+        opts = {**opts, "clip_end_tag": True}  # 只在开关开时给末端特征加「端末／端首」，关着 seg_defect 文字逐字不变
     out = []
     for b in books:
         pgs = [p for p in sd._pages_of(store, b) if (not pages or p in pages) and p not in _skip_for(b, skip)]

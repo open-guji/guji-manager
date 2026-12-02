@@ -411,7 +411,7 @@ def _at_frame_end(r, lo: int, hi: int, c_cells, cell_h: float) -> str | None:
 
 
 def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.35,
-              refs: dict | None = None, min_edge_ink: float = 0.0, frame: bool = False) -> list[dict]:
+              refs: dict | None = None, min_edge_ink: float = 0.0, frame: bool = False, end_tag: bool = False) -> list[dict]:
     """一页的疑似切坏格。`refs` 是 `same_char_refs` 的同字参照；不给就不做同字对照。
     `min_edge_ink`：同字对照命中后还要列端边线压墨（`edge_line_ink`）≥ 它才标，书级参数，缺省 0＝不要求。
     史記 02/03/08（SJ 11-05）：写本字大小差异大，同字对照 117 格只约 14 格真切坏，真的边线压墨都 ≥ 0.2；
@@ -496,7 +496,8 @@ def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.
                                     refs.get((a.char, bool(r.sub))), ph)
                 ei = _edge_of(cc.col, r, end) if sc else 0.0
                 if sc and ei >= min_edge_ink:
-                    hits.append(("clipped", f"{sc} 边线压墨 {ei:.2f} 端{'末' if end == 'bottom' else '首'}"))
+                    tag = f" 端{'末' if end == 'bottom' else '首'}" if end_tag else ""
+                    hits.append(("clipped", f"{sc} 边线压墨 {ei:.2f}{tag}"))
             if frame and refs and a is not None and a.char and c_cells is not None and ph \
                     and (end := _at_frame_end(r, lo, hi, c_cells, ph)):
                 sf = same_char_frame(_patch(cache, book, resolve_patch_key(book, r.patch_key, store)),
@@ -568,7 +569,8 @@ def book_flags(book: str, store, cache, opts: dict | None = None, *, pages=None,
     pages = all_pages if pages is None else list(pages)
     refs = None if opts.get("no_same_char") else same_char_refs(book, all_pages, store, cache)
     rows = [r for p in pages for r in scan_page(book, p, store, cache, frame_line_max_off, refs,
-                                                    float(opts.get("clip_edge_ink") or 0.0), bool(opts.get("frame")))]
+                                                    float(opts.get("clip_edge_ink") or 0.0), bool(opts.get("frame")),
+                                                    bool(opts.get("clip_end_tag")))]
     if gate:
         rows = [r for r in rows if is_gate_row(r)]
     from .._cv import page_key

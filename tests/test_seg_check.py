@@ -253,3 +253,22 @@ def test_clip_end_low_only_demotes_when_switched_on():
     assert off == {"b:5:1": "需钉子", "b:5:2": "需钉子", "b:5:3": "需钉子"}
     on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_end_low=True)}
     assert on == {"b:5:1": "末格切笔·边线无墨", "b:5:2": "需钉子", "b:5:3": "需钉子"}
+
+
+def test_defect_rows_end_tag_only_when_clip_end_low_on(monkeypatch, tmp_path):
+    """clip_end_low 关着：传给 seg_defect 的选项不带 clip_end_tag（特征文字逐字不变）；开着才带。"""
+    from guji_manager import seg_check as sc
+    from guji_manager.review import seg_defect as sd
+    import guji_manager._cv as cv
+    seen = []
+    monkeypatch.setattr(sd, "book_flags", lambda b, store, cache, opts, pages=None: (seen.append(dict(opts)) or ([], {})))
+    monkeypatch.setattr(sd, "_pages_of", lambda store, b: [1])
+    monkeypatch.setattr(sd, "book_id_of", lambda ws: "")
+    monkeypatch.setattr(cv, "ProductStore", lambda p: None)
+    monkeypatch.setattr(cv, "ImageCache", lambda p: None)
+    monkeypatch.setattr(cv, "products_root", lambda: tmp_path)
+    monkeypatch.setattr(cv, "cache_root", lambda: tmp_path)
+    for on in (False, True):
+        monkeypatch.setattr(sc, "book_config", lambda ws, on=on: {"clip_end_low": True} if on else {})
+        sc.defect_rows(["b"], None, {}, tmp_path)
+    assert "clip_end_tag" not in seen[0] and seen[1].get("clip_end_tag") is True
