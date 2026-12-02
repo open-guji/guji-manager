@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.83] - 测试中
+## [0.7.83] - 2026-12-02
 
 - 从 dev 切（#1616 seg check clip_end_low；#1615 job submit --fresh；#1617 修 dev 红；#1613 crop_exclude 撤排除；#1606–#1612 collect-all）。
 - PATCH（12-02，CV2，ZM 要）：`seg check` 加书层开关 `seg_check.clip_end_low`（缺省关）：末格 CLIP 且边线压墨 0 的记 CLIP_LOW、降成「提示／末格切笔·边线无墨」；开时 seg_defect 文字带「端末／端首」后缀，关着输出逐字节不变。起因：殿本 85 册 12 处末格 CLIP 看图全误报。要用的书升到 manager ≥0.7.83 后在书层 yaml 打开。
