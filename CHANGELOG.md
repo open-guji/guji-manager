@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，CV0／GM4 定）：`guji db pull`／`sync`（含 bench 拉库）整读期间有新写入不再整读重来：以开读 rev r0 为准，读时没对上的文件记下不写，读完只把 r0 之后改过的和这些文件按增量补读（几秒），补到某轮读的过程中没有新写入为止（最多 8 轮），装的是一致的 rev rN（bench env.central 照记 rN）；8 轮还不一致明确报错、列出一直在变的文件，不装不一致的库。补读后库里清单按本机 sha 记，免得下次拉把 rN 之后的写入当成本机没推的改动。起因：殿本整读约 9 分钟，GM4 定时写一来 bench 拉库就连败（v0.10.15 decide #21069）。
 - PATCH（12-01，GM2，用户定）：`scripts/cv_guard_auto.py` 护栏改为**不挡发版、只在升 MINOR 时跑**：rc 上只跑 manager 真全套（绿＝可打 tag，发 CV0）；护栏整轮只在 `vX.Y.0` tag 提交上交单、收单出结论、自动升基线，PATCH tag 不跑；结论措辞改为「无新回归／有 N 张新不过，要不要下一个 PATCH 修」。自动升基线另按 CV0 12-01：不升清单＝`no_promote.json` 加 `known.json` 里 regressed／金标变化／bench 缺陷的项（`--hold-list` 现带原因）；没升的单列进总表并发 CV0。
 - PATCH（12-01，GM2）：`ai_ctx_backfill` 逐文件取字节改成只按这个文件读 events／source_files 行，不再每个文件整表读一遍工作区 events（v0.7.74 起逐文件写时全唐文一个文件要读几分钟，压 D1）。
 
