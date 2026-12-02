@@ -60,7 +60,8 @@ LEVEL_SQL = """CASE
        WHEN (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-settle-1127-%' OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-circle-1127-%'
          OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-lac-1129-%' OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-pua-1129-%'
          OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'ZM-cmpqc-%'
-         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-cmp-1201-%' THEN 'ai'
+         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-cmp-1201-%'
+         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-歸一-1127%' THEN 'ai'
        WHEN json_extract(raw, '$.payload.level') IN ('human', 'ai', 'machine') THEN json_extract(raw, '$.payload.level')
        WHEN kind IN ('needs_review', 'cell_review', 'admit_candidate') THEN 'note'
        WHEN COALESCE(actor, 'user') <> 'model' THEN 'human'
@@ -199,7 +200,7 @@ def test_batch_override_table_makes_four_families_ai():
     for b in ("SJ-settle-1128-01", "SJ-settle-1127", "SJ-lac-1130-01", "x", "ZM-cmpqcx", "ZM-cmp"):
         assert event_level({**base, "batch": b}) == "human", b
     # 12-01：ZM-cmpqc-*（ZM 会话对校质检，用户定改判 ai）
-    for b in ("ZM-cmpqc-vol01-2026-11-12", "ZM-cmpqc-vol01-73-2026-11-12~u", "ZM-cmpqc-vol02-2026-11-12", "SJ-cmp-1201-01", "SJ-cmp-1201-42~u"):
+    for b in ("ZM-cmpqc-vol01-2026-11-12", "ZM-cmpqc-vol01-73-2026-11-12~u", "ZM-cmpqc-vol02-2026-11-12", "SJ-cmp-1201-01", "SJ-cmp-1201-42~u", "SJ-歸一-1127", "SJ-歸一-1127b", "SJ-歸一-1127c~u"):
         assert event_level({**base, "batch": b}) == "ai", b
     # 模型判断来源仍先于覆盖表
     assert event_level({**base, "batch": "SJ-lac-1129-02", "payload": {"v": "confirm", "level": "human", "source": "llm"}}) is None
