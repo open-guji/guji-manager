@@ -446,3 +446,9 @@ def test_uids_norm_v03(legacy):
     by_a = {c["a"]: c["u"] for c in _cells(files["002.char.json"])}
     assert all(n["u"] == by_a[n["a"]] for n in norm["items"])
     assert cc.validate(norm, "norm") == []
+
+
+def test_first_choice_skips_placeholders():
+    assert cc.first_choice({"lib_top": [{"c": "〓"}], "alt": [{"c": "▣"}, {"c": "纏"}]}) == ("纏", "alt")
+    assert cc.first_choice({"ref": {"c": "〓"}, "lib_top": [{"c": "▣"}], "ctx": {"c": "却"}}) == ("却", "ctx")
+    assert cc.first_choice({"stale": {"c": "〓"}, "refc": "▣", "lib_top": [{"c": "□"}], "alt": [{"c": "〓"}]}) == (None, "none")
