@@ -19,8 +19,11 @@ def test_match_rules():
     assert w({"batch": "H-rerun-diff-vol01-1019~q~r~r~u", "target": {"key": "01:129:2:1"}})
     assert w({"id": "evt_vol01-1-195,197-204,206-decide_000038~q~r~r", "cell": "vol01:89:3:17"})
     assert not w({"batch": "H-rerun-diff-vol01-1019~q~r~r", "target": {"key": "vol01:86:2:1"}})   # 页段外
-    assert not w({"batch": "H-rerun-diff-vol01-1019~q~r", "target": {"key": "vol01:88:2:1"}})     # 只迁两次
-    assert not w({"batch": "H-x~q~r~r", "target": {"key": "vol02:88:2:1"}})                      # 别的册
+    assert w({"batch": "H-rerun-diff-vol01-1019~q~r", "target": {"key": "vol01:88:2:1"}})         # 中间件（rev 4）也排除
+    assert w({"batch": "H-rerun-diff-vol01-1019~q", "target": {"key": "vol01:88:2:1"}})
+    assert not w({"batch": "H-rerun-diff-vol01-1019", "target": {"key": "vol01:88:2:1"}})          # 原件（rev 1）不管
+    assert not w({"batch": "ZM-remig-330-01~q", "target": {"key": "01:88:3:4"}})                   # ZM 12-02 重迁件不在根批次里
+    assert not w({"batch": "H-rerun-diff-vol01-1019~q~r~r", "target": {"key": "vol02:88:2:1"}})   # 别的册
     assert not w({"batch": "ZM-remig-330-01~q", "target": {"key": "01:88:3:4"}})
     assert X.split_batch(None, "evt_a-b_c_000012~q~r~r~u") == ("a-b_c", "~q~r~r~u")
 
@@ -29,7 +32,7 @@ def test_stamp_human_skips_and_require_u_names_list(monkeypatch):
     import pytest
     from guji_manager import u_stamp as S
     ok = _ev("evt_new_000001", "new", "01:88:3:4")
-    bad = _ev("evt_x_000001~q~r~r", "x~q~r~r", "01:88:3:5")
+    bad = _ev("evt_H-rerun-diff-vol01-1019_000001~q~r~r", "H-rerun-diff-vol01-1019~q~r~r", "01:88:3:5")
     assert S.stamp_human([ok, bad], ref=lambda c: 7) == 1
     assert ok.target.anchor == {"u": 7} and bad.target.anchor == {}
     monkeypatch.setattr(S, "_has_ledger", lambda book, cache: True)
@@ -40,7 +43,7 @@ def test_stamp_human_skips_and_require_u_names_list(monkeypatch):
 def test_stamp_lines_skips(monkeypatch):
     import json
     from guji_manager.uid.cli import stamp_lines
-    line = json.dumps({"id": "evt_x_000001~q~r~r", "batch": "x~q~r~r", "kind": "confirm",
+    line = json.dumps({"id": "evt_vol01-81-90-decide_000001~q~r~r", "batch": "vol01-81-90-decide~q~r~r", "kind": "confirm",
                        "target": {"unit": "cell", "key": "01:90:1:1", "anchor": {"cells_sha": {"row_segment": "aa"}}},
                        "payload": {"v": "confirm", "shape": "大"}})
     led = NS(exists=True)

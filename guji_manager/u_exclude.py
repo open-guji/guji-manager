@@ -12,7 +12,7 @@
 
 匹配（`why_excluded`）：事件的**根批次**（批次名去掉 `~q`／`~r`／`~u` 等迁移后缀；没批次时从事件 id `evt_<批次>_<序号>~…` 里取）
 - 前缀是 `batch_prefix` → 排除（含它所有派生件：`~u`、`~q`、`~q~r~r`……）；
-- 或：迁移后缀里含 `suffix`（如 `~q~r~r`，含它再抄的 `~q~r~r~u`）、格在 `books` 里、页号在 `pages` 段内 → 排除。
+- 或：迁移后缀里含 `suffix`（`~q`：含 `~q`、`~q~r`、`~q~r~r`、`~q~r~r~u`）、根批次在 `roots` 里、格在 `books` 里、页号在 `pages` 段内 → 排除。
 
 解除：等 CV0 通知，删掉对应条目、发 manager PATCH。
 """
@@ -23,8 +23,15 @@ import re
 RULES: tuple[dict, ...] = (
     {"name": "zm01-roster-renum-rehuman", "batch_prefix": "ZM-vol01-roster-renum-rehuman",
      "why": "殿本 01 册职名页重编号重做人裁，部分重绑错位（CV0 12-02）"},
-    {"name": "zm01-p87-129-qrr", "suffix": "~q~r~r", "books": ("vol01", "01"), "pages": (87, 129),
-     "why": "殿本 01 册 87–129 页 ~q~r~r 迁移件，部分错位、补 u 会让错字生效（CV0 12-02）"},
+    # 87–129 页 ~q~r~r 迁移件（315 条，297 条没 u）出自下面 14 个根批次；同一批人裁的 ~q（锚 rev 3）、~q~r（rev 4）中间件
+    # 也排除：册 yaml 一旦写 source_rev_compat [3,4]（cv feat/source-rev-compat），它们会重新过闸，补了 u 一样让错字生效。
+    {"name": "zm01-p87-129-q", "suffix": "~q", "books": ("vol01", "01"), "pages": (87, 129),
+     "roots": ("vol01-list:vol01-v1-rest-decide", "H-rerun-diff-vol01-1019", "vol01-list:vol01-v1-pending173-decide",
+               "vol01-1-195,197-204,206-decide", "H-A34-vol01-legacy-handedits-1023b-anchored", "H-boxfix-vol01-2026-10-18",
+               "H-A34-vol01-legacy-handedits-1023-anchored", "vol01-91-95-decide", "H-M7-variant-batch2-1020",
+               "vol01-review8-1016-decide", "H-A34-vol01-legacy-handedits-1023c-anchored", "H-web-vol01-2026-10-18b",
+               "vol01-81-90-decide", "H-A24-719-libfix-1025"),
+     "why": "殿本 01 册 87–129 页 ~q~r~r 迁移件及其 ~q／~q~r 中间件，部分错位、补 u 会让错字生效（CV0 12-02）"},
 )
 
 _ID = re.compile(r"^evt_(.+)_\d+((?:~[a-z]+)*)$")
@@ -65,7 +72,8 @@ def why_excluded(e) -> str | None:
     for r in RULES:
         if r.get("batch_prefix") and root.startswith(r["batch_prefix"]):
             return f"{r['name']}：{r['why']}"
-        if r.get("suffix") and r["suffix"] in suf and len(parts) >= 2 and parts[0] in r["books"]:
+        if r.get("suffix") and r["suffix"] in suf and len(parts) >= 2 and parts[0] in r["books"] \
+                and (not r.get("roots") or root in r["roots"]):
             try:
                 pg = int(parts[1])
             except ValueError:
