@@ -853,11 +853,13 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     rev = RUN_KEY
     out = ws / "reports" / book / "_collect" / rev
     pre_state = out / "state.json"
-    if not a.no_pull and not (not a.fresh and "pull" in _load_state(pre_state).get("done", {})
+    if not a.no_pull and not (not a.fresh and book not in (getattr(a, "_fresh_books", None) or ())
+                               and "pull" in _load_state(pre_state).get("done", {})
                                and "sync" not in _load_state(pre_state)["done"]):
         if _pull(ws, env, 3):
             return {"status": "blocked", "why": _why("guji db pull 失败")}
-    R = Run(out / "state.json", a.fresh or a.dry_run, a.dry_run)
+    fresh = a.fresh or book in (getattr(a, "_fresh_books", None) or ())
+    R = Run(out / "state.json", fresh or a.dry_run, a.dry_run)
     if R.done("verify") or (R.done("sync") and R.st.get("no_publish")):
         # 上一趟收完之后用户又投了票，这是新的一趟。旧进度留底，从头做
         if not a.dry_run:
@@ -1439,14 +1441,51 @@ def votes_from_flag() -> str:
     return "--from-inbox"
 
 
-def auto_books(ws: Path, text_id: str) -> list[str]:
+#: 读票游标（``--new-votes-only``，GM4 12-02 提速）：``reports/_collect/inbox_cursor/<书ID>.json``
+#: ``{"seq": 上趟起跑时收件箱最大 seq, "pending": [上趟没收完的册], "at": 时间}``
+CURSOR_DIR = ("reports", "_collect", "inbox_cursor")
+
+
+def cursor_path(ws: Path, text_id: str) -> Path:
+    return Path(ws).joinpath(*CURSOR_DIR) / f"{text_id}.json"
+
+
+def load_cursor(ws: Path, text_id: str) -> dict | None:
+    """读游标；没有、读坏、字段不对（缓存半截）都返回 None＝回全量。"""
+    try:
+        c = json.loads(cursor_path(ws, text_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(c, dict) or not isinstance(c.get("seq"), int) or c["seq"] < 0 \
+            or not isinstance(c.get("pending", []), list):
+        return None
+    return c
+
+
+def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str]) -> None:
+    p = cursor_path(ws, text_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"seq": int(seq), "pending": sorted(set(pending)),
+                               "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | None = None) -> list[str]:
     """``--books auto``：读一遍网站条目票（中心库 web_inbox），挑出有票落在还开着的条目上的册（ZM 11-19：不知道哪些册有新票，
-    只能全拉自己比）。先拉库，条目以库为准。"""
+    只能全拉自己比）。先拉库，条目以库为准。
+
+    ``cursor``（``--new-votes-only``）给了：只读游标 seq 之后的票（同键改票换新 seq，也算新），挑这些票落在开着的条目上的册，
+    再并上游标里上趟没收完的册（``pending``）；没有新票也没有欠的册就是空列表。``info`` 收本次读到的最大 seq（``seq``）。"""
     from .datastore.workcopy import data_dir
     from .review import pending_items as P
     from .feedback import web_inbox as WI
     votes_from_flag()                                 # GUJI_VOTES_FROM=kv 已退役：设了就报错
-    votes = WI.item_votes(WI.fetch("cellreview", text_id)[0], text_id)
+    after = int(cursor["seq"]) if cursor else 0
+    rows, top = WI.fetch("cellreview", text_id, after=after)
+    if info is not None:
+        info["seq"] = max(int(top), after)
+    votes = WI.item_votes(rows, text_id)
     data = data_dir(ws)
 
     def open_of(ch: str) -> set[str]:
@@ -1464,6 +1503,13 @@ def auto_books(ws: Path, text_id: str) -> list[str]:
                 return c
         return b
     books = [stem_of(b) for b in books]
+    if info is not None:
+        info["new"] = list(books)
+    if cursor:
+        owed = [b for b in (cursor.get("pending") or []) if b not in books]
+        print(f"游标 seq {after} 之后的新票 {len(votes)} 条，落在开着的条目上的册：{'、'.join(books) or '没有'}"
+              + (f"；上趟没收完的册 {'、'.join(owed)}" if owed else ""))
+        return books + owed
     print(f"网站条目票 {len(votes)} 条；有票落在开着的条目上的册：{'、'.join(books) or '没有'}")
     return books
 
@@ -1496,12 +1542,37 @@ def cmd_collect(a) -> int:
         os.environ.setdefault(LE.SKIP_ENV, "1")
         os.environ.setdefault(LE.REPORT_ENV, str(run_log.with_suffix(".skipped_events.jsonl")))
     LE.install()
+    a._inbox = None                            # 读票游标：auto 模式且不是演练／子进程时，趟末记下
     if a.books == "auto":
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        cursor = None
+        if getattr(a, "new_votes_only", False):
+            cursor = load_cursor(ws, a.text_id)
+            if cursor is None:
+                print("（读票游标没有或读坏了：这趟按全量挑册，收完记下游标）")
+            elif not cursor.get("pending"):
+                # 先只看游标之后有没有新票：没有就不拉库、秒结束（GM4 12-02：每 30 分钟一轮，多数轮没新票）
+                from .feedback import web_inbox as WI
+                votes_from_flag()
+                rows, top = WI.fetch("cellreview", a.text_id, after=int(cursor["seq"]))
+                if not rows:
+                    print(f"游标 seq {cursor['seq']} 之后没有新票、没有欠收的册：这趟不用收")
+                    return 0
         if not a.no_pull and _pull(ws, env, 3):
             raise SystemExit("guji db pull 失败")
         a.no_pull = True                       # 各册不再各拉一次
-        books = auto_books(ws, a.text_id)
+        info: dict = {}
+        books = auto_books(ws, a.text_id, cursor, info)
+        if not a.dry_run and not getattr(a, "child", False):
+            a._inbox = {"seq": info.get("seq", 0), "cursor": cursor}
+        if cursor is not None:
+            # 有新票的册从头做（旧进度可能停在新票之前，草稿里没有新票）；只是上趟欠收的册接着上趟的进度
+            a._fresh_books = set(info.get("new") or ())
+        if not books:
+            if a._inbox is not None:
+                save_cursor(ws, a.text_id, a._inbox["seq"], [])
+            print("没有要收的册")
+            return 0
     else:
         books = parse_books(a.books)
         if len(books) > 1 and not a.no_pull and not getattr(a, "child", False):
@@ -1545,6 +1616,10 @@ def cmd_collect(a) -> int:
     print_ledger(ws, res, run_log)
     print_needs_review(ws, res, unc)
     print_skipped_events(os.environ.get(LE.REPORT_ENV))
+    if a._inbox is not None:                   # 游标推到这趟起跑时的最大 seq；没收完的册记下，下趟接着收
+        unfinished = [b for b, v in res.items() if v.get("status") not in ("done", "synced", "dry-run")]
+        save_cursor(ws, a.text_id, a._inbox["seq"], unfinished)
+        print(f"读票游标 → seq {a._inbox['seq']}" + (f"，欠收 {'、'.join(unfinished)}" if unfinished else ""))
     bad = {b: v for b, v in res.items() if v["status"] not in ("done", "synced", "dry-run")}
     if bad:
         print(f"\n没收完 {len(bad)} 册（原命令再跑，做过的步跳过）：")
@@ -1611,7 +1686,7 @@ def run_parallel(a, ws: Path, books: list[str], run_log: Path) -> dict:
             cmd += ["--batch", x]
         if getattr(a, "policy", None):
             cmd += ["--policy", a.policy]
-        cmd += [f for f, on in (("--no-push", a.no_push), ("--no-ai", getattr(a, "no_ai", False)), ("--fresh", a.fresh),
+        cmd += [f for f, on in (("--no-push", a.no_push), ("--no-ai", getattr(a, "no_ai", False)), ("--fresh", a.fresh or b in (getattr(a, "_fresh_books", None) or ())),
                                 ("--keep-pack", getattr(a, "keep_pack", False))) if on]
         rp = logs / f"{b}.result.json"
         rp.unlink(missing_ok=True)
@@ -1666,6 +1741,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--no-push", action="store_true", help="book-text 只提交在 worktree，不推")
     p.add_argument("--no-publish", action="store_true", help="推库后不触发网站发布、不核线上")
     p.add_argument("--fresh", action="store_true", help="不认上次的进度，从头做")
+    p.add_argument("--new-votes-only", action="store_true",
+                   help="（--books auto）只收读票游标之后有新票的册，加上上趟没收完的册；没有新票不拉库、秒结束。游标存 "
+                        "reports/_collect/inbox_cursor/<书ID>.json，没有或读坏回全量；定时收单用（GM4 12-02）")
     p.add_argument("--no-ai", action="store_true",
                    help="不落 AI 裁定（缺省会把出单版包里仍待审、裁定库按窗口命中的高把握文意裁定和可放行的终审看图裁定一起直接写 book-text；人裁优先）")
     p.add_argument("-j", "--jobs", type=int, default=1,

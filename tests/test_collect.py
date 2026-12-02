@@ -496,3 +496,98 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     assert got == {"1:1:2": ("末", "AI看图/vis-o1")}
     assert any(x.startswith("1:1:1 看图裁定（vis-o1）「末」不过放行闸") for x in notes)
     assert sum(1 for x in notes if "不过放行闸" in x and " 看图裁定（" in x) == 1      # collect 据此单独打看图路挡下数
+
+
+# ── 读票游标（--new-votes-only，GM4 12-02 提速） ──
+
+def test_cursor_roundtrip_and_corrupt(tmp_path):
+    assert C.load_cursor(tmp_path, "b1") is None                       # 没有 → 回全量
+    C.save_cursor(tmp_path, "b1", 42, ["vol03", "vol03"])
+    assert C.load_cursor(tmp_path, "b1")["seq"] == 42 and C.load_cursor(tmp_path, "b1")["pending"] == ["vol03"]
+    p = C.cursor_path(tmp_path, "b1")
+    for bad in ("{半截", '{"seq": "x"}', '{"seq": -1}', '{"seq": 3, "pending": "vol01"}', "[]"):
+        p.write_text(bad, encoding="utf-8")
+        assert C.load_cursor(tmp_path, "b1") is None                    # 缓存半截／读坏 → 回全量
+
+
+def _args(tmp_path, **kw):
+    import argparse
+    d = dict(workspace=str(tmp_path / "ws"), text_id="b1", books="auto", no_pull=False, dry_run=False, child=False,
+             jobs=1, new_votes_only=True, fresh=False, no_publish=True)
+    d.update(kw)
+    return argparse.Namespace(**d)
+
+
+def _stub_collect(monkeypatch, tmp_path, rows_by_after, statuses):
+    """收件箱按 after 给行；item_votes 把行原样当票；条目全开着；各册按 statuses 给结果。"""
+    from guji_manager.feedback import web_inbox as WI
+    from guji_manager.review import pending_items as P
+    import guji_manager.datastore.workcopy as WC
+    calls = {"fetch": [], "pull": 0, "books": [], "fresh": None}
+    data = tmp_path / "data"
+    (data / "books").mkdir(parents=True, exist_ok=True)
+    for b in ("vol01", "vol02", "vol03"):
+        (data / "books" / f"{b}.yaml").write_text("id: x\n", encoding="utf-8")
+
+    def fetch(kind, book="", after=0, **k):
+        calls["fetch"].append(after)
+        rows = [r for r in rows_by_after if r["seq"] > after]
+        return rows, max([after] + [r["seq"] for r in rows])
+    monkeypatch.setattr(WI, "fetch", fetch)
+    monkeypatch.setattr(WI, "item_votes", lambda rows, book: [{"vol": r["vol"], "item": "i"} for r in rows])
+    monkeypatch.setattr(WC, "data_dir", lambda ws: data)
+
+    class St:
+        def by_state(self, *s):
+            return [{"id": "i"}]
+    monkeypatch.setattr(P.ItemStore, "open", classmethod(lambda cls, *a, **k: St()))
+    monkeypatch.setattr(C, "_pull", lambda ws, env, tries=1: calls.__setitem__("pull", calls["pull"] + 1) or 0)
+
+    def book(a, ws, b):
+        calls["books"].append(b)
+        calls["fresh"] = set(getattr(a, "_fresh_books", set()) or set())
+        return {"status": statuses.get(b, "synced")}
+    monkeypatch.setattr(C, "collect_book", book)
+    monkeypatch.setattr(C, "sweep_unconsumed", lambda ws, a: {})
+    monkeypatch.setattr(C, "print_ledger", lambda *a: None)
+    monkeypatch.setattr(C, "print_needs_review", lambda *a: None)
+    return calls
+
+
+def test_new_votes_only_flow(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rows = [{"seq": 5, "vol": "01"}, {"seq": 7, "vol": "02"}]
+    st = {"vol02": "blocked"}
+    calls = _stub_collect(monkeypatch, tmp_path, rows, st)
+    # 第一趟：没有游标 → 全量挑册（after=0），收完记游标 seq 7、欠收 vol02
+    assert C.cmd_collect(_args(tmp_path)) == 2
+    assert calls["fetch"] == [0] and sorted(calls["books"]) == ["vol01", "vol02"] and calls["pull"] == 1
+    cur = C.load_cursor(ws, "b1")
+    assert cur["seq"] == 7 and cur["pending"] == ["vol02"]
+    # 第二趟：没新票、但有欠收 → 照样拉库，只收 vol02，接着上趟进度（不 fresh）
+    st["vol02"] = "synced"
+    calls["books"].clear()
+    calls["fetch"].clear()
+    assert C.cmd_collect(_args(tmp_path)) == 0
+    assert calls["books"] == ["vol02"] and calls["fetch"] == [7] and calls["fresh"] == set()
+    assert C.load_cursor(ws, "b1")["pending"] == []
+    # 第三趟：没新票、没欠收 → 不拉库、秒结束
+    calls["books"].clear()
+    pulls = calls["pull"]
+    assert C.cmd_collect(_args(tmp_path)) == 0
+    assert calls["books"] == [] and calls["pull"] == pulls
+    # 第四趟：vol03 来了新票（seq 9）→ 只收 vol03，且从头做；游标推到 9
+    rows.append({"seq": 9, "vol": "03"})
+    assert C.cmd_collect(_args(tmp_path)) == 0
+    assert calls["books"] == ["vol03"] and calls["fresh"] == {"vol03"}
+    assert C.load_cursor(ws, "b1")["seq"] == 9
+
+
+def test_new_votes_only_dry_run_keeps_cursor(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _stub_collect(monkeypatch, tmp_path, [{"seq": 5, "vol": "01"}], {"vol01": "dry-run"})
+    C.save_cursor(ws, "b1", 1, [])
+    C.cmd_collect(_args(tmp_path, dry_run=True))
+    assert C.load_cursor(ws, "b1")["seq"] == 1                           # 演练不动游标
