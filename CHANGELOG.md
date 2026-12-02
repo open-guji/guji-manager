@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，CV4，CV0 定）：`guji collect` 落批次人裁（`--batch`）与票的 u 核对按 u 绑格：`batch_cells`、`current_human`（cv `human_chars`）、u 冲突核对三处调 cv 时传 `by_u="prefer"`（旧 cv 不认该参数就退回老调法）。原因：殿本 210 格人裁因「图指纹对不上」被绑定表判 review、collect 全不落（含 19:158:7:12a 額、15:130:2:8 注、20:170:9:20 聱、15:44:6:2 國、01:1:5:2 策）；cv v0.10.16 缺省开的 `human_by_u` 只管 seed_admit，collect 这条路读不到。dry-run（殿本 01／15／19／20 册）5 格全落到原格；史記 140、全唐文 13 格 B 臂全绑上；朱楓林集 1 册 87 格 unanchored/review→valid（同格，无换格）、脉经 1 册 5 格按 u 换到票上格号（与 11-30 rebound_u_mismatch 清单一致）、脉经 2 册 10 格 unanchored→valid、其余册 0 差异。
 - PATCH（12-02，GM4，SJ 要）：`collect-all` 排除名单暂加史記 988g3f0wsu（中心库有重复 glyph_audit 批，SJ 先作废旧批）；SJ 通知做完后移出。
 - PATCH（12-02，GM4）：`collect-all` workflow 撤掉 GitHub schedule 两条 cron（本仓 schedule 实测延迟 7–14 小时），改由云端定时任务调 workflow_dispatch（增量档每 2 小时、全量档每天 UTC 11:00）。
 ## [0.7.78] - 2026-12-01
