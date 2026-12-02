@@ -351,6 +351,32 @@ class Job:
         mark.write_text(json.dumps({"sig": sig, "ws": self.ws, "override": self.prep_override, "at": time.time()},
                                    ensure_ascii=False), encoding="utf-8")
 
+    def pin_book_code(self) -> None:
+        """spec `book_code`：把书仓 code/ 换成钉的提交、核与 k<N> 清单一致（`book_code_pin.swap`）；收尾 `unpin_book_code` 还原。"""
+        bc = self.spec["book_code"]
+        if self.dry:
+            self.ev(f"（演练）书级代码 code/ 换成书仓提交 {bc['rev'][:10]}（k{bc['k']}）")
+            return
+        from . import book_code_pin as BCP
+        self.code_pinned = True                  # 先记：换到一半失败也要还原
+        try:
+            msg = BCP.swap(Path(self.ws or "."), bc["rev"], bc["k"])
+        except (BCP.PinError, OSError, subprocess.SubprocessError) as e:
+            raise StageError("failed", f"钉书级代码失败：{redact(str(e))[-500:]}") from None
+        self.db(S.add_result, self.id, self.aid, "check", "book_code", data={"k": bc["k"], "rev": bc["rev"]})
+        self.ev(msg, data={"book_code": bc})
+
+    def unpin_book_code(self) -> None:
+        if not getattr(self, "code_pinned", False):
+            return
+        from . import book_code_pin as BCP
+        try:
+            BCP.restore(Path(self.ws or "."))
+            self.code_pinned = False
+            self._w("[runner] 书级代码 code/ 已还原回书仓 HEAD")
+        except Exception as e:  # noqa: BLE001 —— 还原失败只记；下一张单的准备段会 reset 书仓
+            self._w(f"[runner] ⚠ 书级代码 code/ 还原失败（下一张单准备时会 reset）：{e}")
+
     def ensure_book_repo(self, ws_repo: str) -> None:
         """准备脚本之前先把书仓取好（与 bench 取资源共用 `book_repo`）：缺仓浅克隆 main，已有按显式引用取远端 main
         并 ls-remote 核对（11-29 漢書 #18431 缺仓、史記 #18425 停旧）。读不了的私有仓明确报「缺凭据」，不另找办法取。
@@ -755,6 +781,8 @@ class Job:
                 self.step("base", self.base)
                 self.step("uid", lambda: self.uid_sync(strict=True))
             elif sp["kind"] in ("rerun", "ab"):
+                if sp.get("book_code"):
+                    self.step("code", self.pin_book_code)
                 if sp["base"]:
                     self.step("base", self.base)
                     if sp["base"] == "main":
@@ -793,6 +821,7 @@ class Job:
             self._stop.set()
             if self.proc and self.proc.poll() is None:
                 os.killpg(self.proc.pid, signal.SIGTERM)
+            self.unpin_book_code()
         self.log.close()
         tail = redact((self.dir / "run.log").read_text(encoding="utf-8", errors="replace")[-8000:])
         self.env_failed = bool(err and err.startswith("环境："))
