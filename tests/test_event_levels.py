@@ -57,11 +57,14 @@ LEVEL_SQL = """CASE
        WHEN stream IN ('rulings', 'vision') THEN 'ai'
        WHEN json_extract(raw, '$.payload.source') IN ('auto', 'knn_infer') THEN 'machine'
        WHEN json_extract(raw, '$.payload.source') IN ('llm', 'vision') THEN 'model'
+       WHEN id IN (
+            'evt_SJ-歸一-1127_000003', 'evt_SJ-歸一-1127_000007', 'evt_SJ-歸一-1127_000008', 'evt_SJ-歸一-1127_000012', 'evt_SJ-歸一-1127_000015', 'evt_SJ-歸一-1127_000020', 'evt_SJ-歸一-1127_000076', 'evt_SJ-歸一-1127_000085', 'evt_SJ-歸一-1127_000146', 'evt_SJ-歸一-1127_000156', 'evt_SJ-歸一-1127_000157', 'evt_SJ-歸一-1127_000169', 'evt_SJ-歸一-1127_000294', 'evt_SJ-歸一-1127_000361', 'evt_SJ-歸一-1127_000965', 'evt_SJ-歸一-1127c_000001') THEN 'human'
        WHEN (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-settle-1127-%' OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-circle-1127-%'
          OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-lac-1129-%' OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-pua-1129-%'
          OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'ZM-cmpqc-%'
          OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-cmp-1201-%'
-         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-歸一-1127%' THEN 'ai'
+         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-歸一-1127%'
+         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-tail-1201-%' THEN 'ai'
        WHEN json_extract(raw, '$.payload.level') IN ('human', 'ai', 'machine') THEN json_extract(raw, '$.payload.level')
        WHEN kind IN ('needs_review', 'cell_review', 'admit_candidate') THEN 'note'
        WHEN COALESCE(actor, 'user') <> 'model' THEN 'human'
@@ -200,8 +203,18 @@ def test_batch_override_table_makes_four_families_ai():
     for b in ("SJ-settle-1128-01", "SJ-settle-1127", "SJ-lac-1130-01", "x", "ZM-cmpqcx", "ZM-cmp"):
         assert event_level({**base, "batch": b}) == "human", b
     # 12-01：ZM-cmpqc-*（ZM 会话对校质检，用户定改判 ai）
-    for b in ("ZM-cmpqc-vol01-2026-11-12", "ZM-cmpqc-vol01-73-2026-11-12~u", "ZM-cmpqc-vol02-2026-11-12", "SJ-cmp-1201-01", "SJ-cmp-1201-42~u", "SJ-歸一-1127", "SJ-歸一-1127b", "SJ-歸一-1127c~u"):
+    for b in ("ZM-cmpqc-vol01-2026-11-12", "ZM-cmpqc-vol01-73-2026-11-12~u", "ZM-cmpqc-vol02-2026-11-12", "SJ-cmp-1201-01", "SJ-cmp-1201-42~u", "SJ-歸一-1127", "SJ-歸一-1127b", "SJ-歸一-1127c~u",
+              "SJ-tail-1201-41"):
         assert event_level({**base, "batch": b}) == "ai", b
+    # 12-02 例外名单：16 条歸一事件仍按原写法（human）；同批别的 id 照改 ai；SJ-unrec-1130、SJ-3a-1130 不在表里
+    from guji_manager.feedback.levels import LEVEL_OVERRIDE_EXCEPT_IDS
+    assert len(LEVEL_OVERRIDE_EXCEPT_IDS) == 16
+    m = {**base, "actor": "model", "batch": "SJ-歸一-1127"}
+    assert event_level({**m, "id": "evt_SJ-歸一-1127_000003"}) == "human"
+    assert event_level({**m, "id": "evt_SJ-歸一-1127c_000001", "batch": "SJ-歸一-1127c"}) == "human"
+    assert event_level({**m, "id": "evt_SJ-歸一-1127_000001"}) == "ai"
+    for b in ("SJ-unrec-1130-21", "SJ-3a-1130-01", "SJ-wiki-1130-21", "SJ-ref2-1130-04", "SJ-ref2b-1130-02"):
+        assert event_level({**base, "batch": b}) == "human", b
     # 模型判断来源仍先于覆盖表
     assert event_level({**base, "batch": "SJ-lac-1129-02", "payload": {"v": "confirm", "level": "human", "source": "llm"}}) is None
 

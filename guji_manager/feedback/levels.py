@@ -42,7 +42,29 @@ EVENT_LEVELS = ("human", "ai")
 #: actor=user、没写 level，被推成 human，5 格盖掉了用户更早人裁）。中心库迁移 `d1/migrations/2026-12-01-events-level-zm-cmpqc.sql`。
 #: 12-02（待用户点头）：`SJ-cmp-1201-*` 史記 26 条（agent 走 cellvotes 投票路径、投票人名不带 -AI，被记成 human）。迁移 `2026-12-02-events-level-sj-cmp-1201.sql`。
 #: 同迁移再加 `SJ-歸一-1127*`（含 b／c）2,138 条：史記按用户「异体暂归一」码位改字，actor=model 却写了 level=human（CV0 12-02 定改 ai，待用户点头）。
-LEVEL_BATCH_OVERRIDES = ("SJ-settle-1127-", "SJ-circle-1127-", "SJ-lac-1129-", "SJ-pua-1129-", "ZM-cmpqc-", "SJ-cmp-1201-", "SJ-歸一-1127")
+LEVEL_BATCH_OVERRIDES = ("SJ-settle-1127-", "SJ-circle-1127-", "SJ-lac-1129-", "SJ-pua-1129-", "ZM-cmpqc-", "SJ-cmp-1201-", "SJ-歸一-1127",
+                         "SJ-tail-1201-")
+
+#: 覆盖表例外（12-02 CV0／协调者定，待用户点头）：下面 16 条歸一事件仍按原写法读（payload.level=human），不改 ai——
+#: 它们落实用户 11-26「關、陰异体先归一」规矩，且这些格更早有用户刻形人裁（闗／隂／関），改 ai 会被翻回。三处同表（中心库 events.level 先判 id）。
+LEVEL_OVERRIDE_EXCEPT_IDS = frozenset({
+    "evt_SJ-歸一-1127_000003",
+    "evt_SJ-歸一-1127_000007",
+    "evt_SJ-歸一-1127_000008",
+    "evt_SJ-歸一-1127_000012",
+    "evt_SJ-歸一-1127_000015",
+    "evt_SJ-歸一-1127_000020",
+    "evt_SJ-歸一-1127_000076",
+    "evt_SJ-歸一-1127_000085",
+    "evt_SJ-歸一-1127_000146",
+    "evt_SJ-歸一-1127_000156",
+    "evt_SJ-歸一-1127_000157",
+    "evt_SJ-歸一-1127_000169",
+    "evt_SJ-歸一-1127_000294",
+    "evt_SJ-歸一-1127_000361",
+    "evt_SJ-歸一-1127_000965",
+    "evt_SJ-歸一-1127c_000001",
+})
 
 
 def is_ai_by(by) -> bool:
@@ -77,7 +99,8 @@ def event_level(e) -> str | None:
     p = g("payload") or {}
     if p.get("source") in MODEL_JUDGMENT_SOURCES:
         return None
-    if str(g("batch") or "").split("~", 1)[0].startswith(LEVEL_BATCH_OVERRIDES):     # 批次覆盖表（冻结，见上）
+    if (str(g("batch") or "").split("~", 1)[0].startswith(LEVEL_BATCH_OVERRIDES)
+            and g("id") not in LEVEL_OVERRIDE_EXCEPT_IDS):     # 批次覆盖表（冻结，见上）
         return "ai"
     lv = p.get("level")
     if lv in EVENT_LEVELS:
