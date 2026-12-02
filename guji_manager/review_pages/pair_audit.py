@@ -14,7 +14,6 @@
 from __future__ import annotations
 from ..products_io import RULING_STEP
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -58,10 +57,16 @@ def near_pair_decisions(items: list[dict], docs: list[dict]) -> list[dict]:
     return sorted(out, key=lambda r: r["id"])
 
 
-def lib_audit_decisions(items: list[dict], docs: list[dict]) -> list[dict]:
+def lib_audit_decisions(items: list[dict], docs: list[dict], *, with_ok: bool = False) -> list[dict]:
+    """→ 逐例决定 `{id, cur, status, char?/peer?}`，status ∈ relabel | evict | evict_keep | near_form | ok | relabel_bad。
+
+    `with_ok`（`pair-events lib_audit` 缺省开，2026-12-02 SJ／Sheldon 要）：人翻过的页上没点的刻例＝没问题，出 `ok`
+    （进 glyph_audit 台账，下轮自检不再标）。「翻过」只认 s_ 文档（翻页时写，列本页 ids）或 how=page_ok 的逐项文档；
+    没翻到的页上的刻例不出任何决定（没看过不等于认可）。点了「改成…」却没填一个不同的字：`relabel_bad`，不出事件、单列计数。"""
     known = {t["id"]: g["char"] for g in items for t in g.get("tiles", [])}
     from . import results
-    last = {i: d for i, d in results.flatten(docs).items() if i in known and d.get("v")}
+    flat = results.flatten(docs)
+    last = {i: d for i, d in flat.items() if i in known and d.get("v")}
     out = []
     for i, d in sorted(last.items()):
         cur, v = known[i], d["v"]
@@ -69,8 +74,18 @@ def lib_audit_decisions(items: list[dict], docs: list[dict]) -> list[dict]:
             to = (d.get("to") or "").strip()
             if len(to) == 1 and to != cur:
                 out.append({"id": i, "cur": cur, "status": "relabel", "char": to})
+            else:
+                out.append({"id": i, "cur": cur, "status": "relabel_bad", "to": to})
         elif v in ("evict", "evict_keep", "near_form"):
             out.append({"id": i, "cur": cur, "status": v, "peer": (d.get("to") or "").strip() or None})
+    if with_ok:
+        seen = {i for d in results.expand(docs) if results.is_secs(d)
+                for i in list(d.get("ids") or []) + list(d.get("page_ok") or [])}
+        seen |= {i for i, d in flat.items() if d.get("how") == "page_ok"}
+        for i in sorted(seen - set(last)):
+            if i in known:
+                out.append({"id": i, "cur": known[i], "status": "ok"})
+        out.sort(key=lambda r: r["id"])
     return out
 
 
@@ -99,33 +114,27 @@ def to_specs(decisions: list[dict], book: str, source: str) -> list[dict]:
                           "payload": {"v": "evict", "instance_id": r["id"], "source": source,
                                       "review": True, "char_self": r.get("cur")}})
         elif st == "evict_keep":
-            # 撤库保留字（Sheldon 2026-11-28）：图有污点或切分问题，不当刻例，但 book-text 这一格的字不动、不回待审。
-            # 字不动＝人裁也不作废（2026-12-02 史記自检批 1：以前只写普通 evict，撤人裁刻例时会把这格人裁作废）：
-            # 带 keep_human＋keep_text，消费器走 `glyph_audit._keep_text_error` 的窄口子；decided_by 在 --apply 时按审查人补。
+            # 撤库保留字（Sheldon 2026-11-28）：图有污点或切分问题，不当刻例，但 book-text 这一格的字不动、不回待审、
+            # 人裁不作废。不在这里出事件，单列进 keep-human 清单（`keep_specs`，走 `guji glyph-db keep-human`，
+            # keep_text:true），2026-12-02 史記自检批 1 起：写成普通 evict 会作废该格人裁。
+            continue
+        elif st == "ok":
             specs.append({"kind": "glyph_audit", "step": "glyph_audit", "key": r["id"], "book": book,
-                          "payload": {"v": "evict", "instance_id": r["id"], "source": source, "char_self": r.get("cur"),
-                                      "keep_human": True, "keep_text": True,
-                                      "basis": f"审阅页「撤库保留字」（{source}）"}})
+                          "payload": {"v": "ok", "instance_id": r["id"], "char_self": r.get("cur"), "source": source}})
         elif st == "near_form":
             p = {"v": "near_form", "instance_id": r["id"], "char_self": r.get("cur"), "source": source}
             if r.get("peer"):
                 p["peer_char"] = r["peer"]
             specs.append({"kind": "glyph_audit", "step": "glyph_audit", "key": r["id"], "book": book, "payload": p})
-    keep = [x for x in specs if x["payload"].get("keep_text")]
-    if keep:                                       # 清单 sha：这批「撤库保留字」的实例号与旧字，消费器要求 keep_human 事件带
-        sha = hashlib.sha256(json.dumps(sorted((x["key"], x["payload"].get("char_self") or "") for x in keep),
-                                        ensure_ascii=False).encode()).hexdigest()
-        for x in keep:
-            x["payload"]["list_sha"] = sha
     return specs
 
 
-def with_decider(specs: list[dict], reviewer: str) -> list[dict]:
-    """`--apply` 时给 keep_human 事件补 `decided_by`（审查人）。"""
-    for x in specs:
-        if x["payload"].get("keep_human") and not x["payload"].get("decided_by"):
-            x["payload"]["decided_by"] = reviewer
-    return specs
+def keep_specs(decisions: list[dict], source: str) -> list[dict]:
+    """evict_keep（撤库保留字）→ `guji glyph-db keep-human` 清单行（`ops/keep_human.load_specs` 认的简写）：
+    `{v: evict, instance_id, keep_text: true, old_char, note}`。消费前 keep-human 再核「这格最后一条人裁正是旧字」。"""
+    return [{"v": "evict", "instance_id": r["id"], "keep_text": True, "old_char": r.get("cur"),
+             "note": f"{source} 撤库保留字（审阅页点选 evict_keep；只撤刻例，字与人裁保留）"}
+            for r in decisions if r["status"] == "evict_keep"]
 
 
 def read_docs(d) -> list[dict]:

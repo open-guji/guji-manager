@@ -40,7 +40,11 @@ EVENT_LEVELS = ("human", "ai")
 #: 中心库 `events.level` 虚拟列（guji-workspace-data `d1/migrations/2026-11-30-events-level-batch-override.sql`）三处同表。
 #: **12-01 例外加一族（用户 12-01 在 GM2 卡片上选「降为 AI（按 T1 做法）」）**：`ZM-cmpqc-*` 88 条（殿本 01／02 册 ZM 会话对校质检写的，
 #: actor=user、没写 level，被推成 human，5 格盖掉了用户更早人裁）。中心库迁移 `d1/migrations/2026-12-01-events-level-zm-cmpqc.sql`。
-LEVEL_BATCH_OVERRIDES = ("SJ-settle-1127-", "SJ-circle-1127-", "SJ-lac-1129-", "SJ-pua-1129-", "ZM-cmpqc-")
+#: 12-02（待用户点头）：`SJ-cmp-1201-*` 史記 26 条（agent 走 cellvotes 投票路径、投票人名不带 -AI，被记成 human）。迁移 `2026-12-02-events-level-sj-cmp-1201.sql`。
+#: 同迁移再加 `SJ-歸一-1127*`（含 b／c）2,138 条：史記按用户「异体暂归一」码位改字，actor=model 却写了 level=human（CV0 12-02 定改 ai，待用户点头）。
+LEVEL_BATCH_OVERRIDES = ("SJ-settle-1127-", "SJ-circle-1127-", "SJ-lac-1129-", "SJ-pua-1129-", "ZM-cmpqc-", "SJ-cmp-1201-", "SJ-歸一-1127",
+                         "SJ-tail-1201-")
+
 
 
 def is_ai_by(by) -> bool:

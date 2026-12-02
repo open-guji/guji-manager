@@ -50,7 +50,7 @@ import pytest
 
 from guji_manager.feedback.levels import SETTLED_VS, provenance, settles_cell
 
-#: 中心库 `events.level` 虚拟列表达式（拷自 guji-workspace-data `d1/migrations/2026-12-01-events-level-zm-cmpqc.sql`（11-27 收窄、11-30 加批次覆盖表、12-01 加 ZM-cmpqc）；
+#: 中心库 `events.level` 虚拟列表达式（拷自 guji-workspace-data `d1/migrations/2026-12-02-events-level-sj-cmp-1201.sql`（11-27 收窄、11-30 加批次覆盖表、12-01 加 ZM-cmpqc、12-02 加 SJ-cmp-1201）；
 #: 同级目录有那个仓时 `test_sql_copy_matches_workspace_data` 核对这份拷贝没过期）。
 LEVEL_SQL = """CASE
        WHEN stream = 'uid' THEN 'ledger'
@@ -59,7 +59,10 @@ LEVEL_SQL = """CASE
        WHEN json_extract(raw, '$.payload.source') IN ('llm', 'vision') THEN 'model'
        WHEN (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-settle-1127-%' OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-circle-1127-%'
          OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-lac-1129-%' OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-pua-1129-%'
-         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'ZM-cmpqc-%' THEN 'ai'
+         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'ZM-cmpqc-%'
+         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-cmp-1201-%'
+         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-歸一-1127%'
+         OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-tail-1201-%' THEN 'ai'
        WHEN json_extract(raw, '$.payload.level') IN ('human', 'ai', 'machine') THEN json_extract(raw, '$.payload.level')
        WHEN kind IN ('needs_review', 'cell_review', 'admit_candidate') THEN 'note'
        WHEN COALESCE(actor, 'user') <> 'model' THEN 'human'
@@ -182,7 +185,7 @@ def test_sql_copy_matches_workspace_data():
     d = _workspace_data_dir()
     if d is None:
         pytest.skip("找不到 guji-workspace-data（可设 GUJI_WORKSPACE_DATA_DIR）")
-    mig = (d / "d1/migrations/2026-12-01-events-level-zm-cmpqc.sql").read_text(encoding="utf-8")
+    mig = (d / "d1/migrations/2026-12-02-events-level-sj-cmp-1201.sql").read_text(encoding="utf-8")
     m = re.search(r"ADD COLUMN level TEXT GENERATED ALWAYS AS \((.*?)\) VIRTUAL", mig, re.S)
     assert m and m.group(1).strip() == LEVEL_SQL.strip(), "中心库 events.level 表达式变了：同步本文件 LEVEL_SQL，并重看 KNOWN_DIVERGENCES"
     ts = (d / "worker/src/pendinglive.ts").read_text(encoding="utf-8")
@@ -198,8 +201,12 @@ def test_batch_override_table_makes_four_families_ai():
     for b in ("SJ-settle-1128-01", "SJ-settle-1127", "SJ-lac-1130-01", "x", "ZM-cmpqcx", "ZM-cmp"):
         assert event_level({**base, "batch": b}) == "human", b
     # 12-01：ZM-cmpqc-*（ZM 会话对校质检，用户定改判 ai）
-    for b in ("ZM-cmpqc-vol01-2026-11-12", "ZM-cmpqc-vol01-73-2026-11-12~u", "ZM-cmpqc-vol02-2026-11-12"):
+    for b in ("ZM-cmpqc-vol01-2026-11-12", "ZM-cmpqc-vol01-73-2026-11-12~u", "ZM-cmpqc-vol02-2026-11-12", "SJ-cmp-1201-01", "SJ-cmp-1201-42~u", "SJ-歸一-1127", "SJ-歸一-1127b", "SJ-歸一-1127c~u",
+              "SJ-tail-1201-41"):
         assert event_level({**base, "batch": b}) == "ai", b
+    # 12-02：SJ-unrec-1130、SJ-3a-1130 不在表里；wiki／ref2／ref2b 第二步再定
+    for b in ("SJ-unrec-1130-21", "SJ-3a-1130-01", "SJ-wiki-1130-21", "SJ-ref2-1130-04", "SJ-ref2b-1130-02"):
+        assert event_level({**base, "batch": b}) == "human", b
     # 模型判断来源仍先于覆盖表
     assert event_level({**base, "batch": "SJ-lac-1129-02", "payload": {"v": "confirm", "level": "human", "source": "llm"}}) is None
 

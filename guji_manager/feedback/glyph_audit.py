@@ -374,7 +374,8 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
             iid = p.get("instance_id") or e.target.key
             rec = {"key": p.get("key") or iid, "instance_id": iid, "v": v, "event": e.id,
                    "ts": e.ts, "flags": p.get("flags"), "peer": p.get("peer"),
-                   "peer_char": p.get("peer_char")}
+                   "peer_char": p.get("peer_char"),
+                   "char_self": p.get("char_self")}      # 裁决当时库里这份的字（CV3 cv #2504 lib_selfcheck 判「标签变了就重新标出」）
             if v in ("ok", "near_form"):
                 pass
             elif v == "fidelity":
