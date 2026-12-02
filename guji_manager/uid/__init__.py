@@ -34,22 +34,94 @@ def _prev_cells(line: dict) -> tuple[list[Cell], dict[str, int]]:
     return cells, {k: int(v) for k, v in line["map"].items()}
 
 
+def _cut_part(sha: str | None) -> str | None:
+    """cells_sha 的切分部分（「+」前，含 ``@alt``）：同一份 Step3 切分、只是字块重跑时这部分不变。"""
+    return sha.split("+", 1)[0] if sha else None
+
+
+def _base_line(led: Ledger, page: int, cut_sha: str | None) -> tuple[dict | None, list[dict]]:
+    """对照底：该页最后一个切分部分与本次不同的行，以及它之后、切分部分与本次相同的那几行（同一份切分先前入过的）。
+
+    同一份 Step3 切分可能连着入账几次（12-02 脉经第 2 册 p17：pipeline 末尾钩子、9 秒后推包又一次，只是字块戳不同）。
+    后一次要和上一份**不同的**切分对照，不拿前一次自己写的行当底：前一次若入错（字块没重跑、框张冠李戴），以它为底会把错固化，
+    还会给没动的格再发新号。"""
+    rows = [d for d in led.lines if int(d["page"]) == int(page)]
+    part = _cut_part(cut_sha)
+    same: list[dict] = []
+    while rows and part and _cut_part(rows[-1].get("cells_sha")) == part:
+        same.insert(0, rows.pop())
+    return (rows[-1] if rows else None), same
+
+
 def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False) -> dict | None:
-    """把一页的一份切分入账（不写盘，返回要追加的行）；同一 cells_sha 已是该页现行行 → None。"""
+    """把一页的一份切分入账（不写盘，返回要追加的行）；同一 cells_sha 已是该页现行行 → None。
+
+    同一份切分（cells_sha 的切分部分相同）已入过账、只是字块戳变了：对照底取上一份不同的切分（``_base_line``），
+    前几次入账发出、这次仍要发新号的格优先沿用前次给同一格号的号；前次记了 gone、这次又配回来的 u 记 ``revived``，
+    前次在用、这次没了的记 gone——相对现行最后一行，谱系仍然自洽（``verify``）。"""
     last = led.page(cut.page)
     if last is not None and not force and cut.cells_sha and last.get("cells_sha") == cut.cells_sha:
         return None
     if last is None:
         m = fresh(cut.cells, nxt)
     else:
-        prev, pu = _prev_cells(last)
-        m = match_page(prev, pu, cut.cells, nxt)
+        base, same = _base_line(led, cut.page, cut.cells_sha)
+        if same and base is not None:
+            m = _rematch(led, base, last, cut, nxt)
+        else:
+            prev, pu = _prev_cells(last)
+            m = match_page(prev, pu, cut.cells, nxt)
         if (last.get("cells_sha") is None and cut.cells_sha is None and not force
                 and m.map == {k: int(v) for k, v in last["map"].items()}):
             return None
     chars = {c.id: c.c for c in cut.cells if c.c}
     return make_line(led.book, cut.page, cut.cells_sha, m.map, boxes=cut.boxes, chars=chars or None,
                      lineage=m.lineage, via=m.via, src=src)
+
+
+def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt) -> PageMatch:
+    """对照底换成 ``base``（上一份不同的切分），再把结果接回现行最后一行 ``last``（见 ``enter_page``）。"""
+    tmp = iter(range(-1, -10**9, -1))                 # 先发占位号，能沿用前次号的格不再耗新号
+    prev, pu = _prev_cells(base)
+    m = match_page(prev, pu, cut.cells, lambda: next(tmp))
+    base_u = set(pu.values())
+    last_map = {k: int(v) for k, v in last["map"].items()}
+    used = {u for u in m.map.values() if u > 0}
+    swap: dict[int, int] = {}
+    for k, u in m.map.items():                        # 占位号：前次给同一格号发的号（底里没有、这次没在用）就沿用
+        if u < 0:
+            v = last_map.get(k)
+            if v is not None and v not in base_u and v not in used:
+                swap[u] = v
+                used.add(v)
+    for k, u in m.map.items():
+        if u < 0 and u not in swap:
+            swap[u] = nxt()
+    umap = {k: swap.get(u, u) for k, u in m.map.items()}
+    retired = led.retired()
+    lineage: list[dict] = []
+    via = Counter({k: v for k, v in m.via.items() if k not in ("new", "gone")})
+    reused = {swap[u] for u in swap if swap[u] in last_map.values()}
+    for x in m.lineage:                               # 新号、拆出：占位号换成真号；沿用前次号的不再记 new
+        if "new" in x or "split_from" in x:
+            u = swap.get(x["u"], x["u"])
+            if u in reused:
+                via["kept"] += 1
+                continue
+            lineage.append({**x, "u": u})
+            via["new"] += 1
+        elif "into" in x and x["u"] in last_map.values():
+            lineage.append(dict(x))                   # 并：相对 last 仍在用的才记（已作废的不重记）
+    now = set(umap.values())
+    for u in sorted(now):
+        if u in retired:
+            lineage.append({"u": u, "revived": True})
+            via["revived"] += 1
+    noted = {x["u"] for x in lineage}
+    for u in sorted(set(last_map.values()) - now - noted):
+        lineage.append({"u": u, "gone": True})
+        via["gone"] += 1
+    return PageMatch(map=umap, lineage=lineage, via=via)
 
 
 def _known_u(led: Ledger) -> set[int]:
@@ -82,6 +154,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     new: list[dict] = []
     via: Counter = Counter()
     skipped = missing = 0
+    stale: list[int] = []
     for pg in todo:
         if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
             sha = source.cells_sha(store, book, pg)
@@ -92,6 +165,9 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         cut = source.from_products(store, book, pg)
         if cut is None or not cut.cells_sha:
             missing += 1
+            continue
+        if cut.stale:
+            stale.append(pg)
             continue
         d = enter_page(led, cut, nxt, force=force, src=src)
         if d is None:
@@ -112,7 +188,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
     return {"book": book, "pages": len(todo), "entered": len(new), "unchanged": skipped,
-            "no_product": missing, "u_max": nxt.n, "via": dict(via), "path": str(led.path),
+            "no_product": missing, "stale_shrink": stale, "u_max": nxt.n, "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run}
 
 
