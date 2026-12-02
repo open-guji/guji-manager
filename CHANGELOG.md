@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM4）：`do_book` 的 `git commit` 失败时把 git 的 stderr 带进异常（原来只剩「exit 128」，殿本册04 查不出原因）。
 - PATCH（12-02，GM2，CV0 定）：`guji job submit --book-code k<N>[@<书仓提交>]`（spec `book_code: {k, rev}`，进指纹）：执行方准备段后只把书仓 `code/` 换成该提交里的样子（`git restore --source`，浅克隆按提交号浅取），按 `releases/k<N>.json` 逐文件核一致（*.md 不算）再跑，不一致不跑；结果记用的书仓提交；单子收尾（成功失败都）还原回 HEAD，不把旧 code 留在执行机。只写 k<N> 时交单机在本机书仓历史里找与清单一致的最新提交（`--book-repo`，缺省 $GUJI_WORKSPACE、~/<书仓名>；浅克隆拒）。起因：全唐文 001–009 main 包是 cv 0.7.104＋k11，书仓已升 k13，按页补跑报代码漂移。
 - PATCH（12-02，GM4）：`collect_all.py` 演练的 collect 输出末尾留 400 行、每行 500 字（原 60 行×120 字截掉了 blocked／不采信的原因）。
 - PATCH（12-02，GM4）：`collect-all` 脉经 99k3i35yww 移出排除名单（MJ 同意；v0.10.7 整书 dry-run：册1 收件箱票 56、有效 6、写人裁 6、定字 5 格，无推翻人裁；按书传 --text-id）。
