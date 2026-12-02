@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM4）：`collect-all` 手动触发加 `exclude` 输入（只在 collect_dry 时生效，覆盖排除名单，给被排除的书做演练）。
 - PATCH（12-02，GM4）：`collect-all` 殿本 96mid1ogzk 暂仍排除（避免 v0.10.7 与手动 v0.10.19 两版交替收），等 v0.10.19 各书演练出结果、CV_TAG 由用户定后一起纳回。
 - PATCH（12-02，GM4）：`collect-all` 手动触发加 `cv_tag`（覆盖 cv 版本）和 `collect_dry`（collect --dry-run＋全量，不写库、不动游标）两个输入，用来在换 CV_TAG 前比较各书会变多少格。
 - PATCH（12-02，GM4）：`collect-all` 史記 988g3f0wsu 移出排除名单，恢复定时收单（CV_TAG 保持 v0.10.7，升 v0.10.19 要先各书 dry-run 再等用户点卡）。

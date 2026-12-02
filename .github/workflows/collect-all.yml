@@ -17,6 +17,9 @@ on:
       cv_tag:
         description: "试跑用：覆盖 open-guji-cv 的版本（空＝用下面 env 的 CV_TAG）。只配合 collect_dry 用"
         default: ""
+      exclude:
+        description: "试跑用：覆盖排除名单 COLLECT_EXCLUDE（空＝用 env 里的；要纳入某本被排除的书做演练就填一个占位如 none）。只配合 collect_dry 用"
+        default: ""
       collect_dry:
         description: "collect 演练：--dry-run＋全量，不写库、不动游标、不推 book-text（用来比较换 cv 版本后各书会变多少格）"
         type: boolean
@@ -111,6 +114,7 @@ jobs:
           GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
+          COLLECT_EXCLUDE: ${{ (inputs.collect_dry && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
         run: |
           # book-text 推 dev／取 dev 用的令牌：只放环境变量（GIT_CONFIG_*），不写进要缓存的 .git/config
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_FULL" | base64 -w0)"
