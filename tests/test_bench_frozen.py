@@ -324,3 +324,26 @@ def test_known_in_baseline_not_matched():
     assert AG.known_keys(None, [e]) == {}
     assert AG.verdict([row], AG.known_keys(None, [e]))["new_bad"] == [row]
     assert AG.stale_known([], [e]) == []
+
+
+def test_promote_refuses_human_leak(tmp_path, monkeypatch):
+    """human_leak>0 或 trust.ok=false 的单，带 --accept-regressed 也不升（CV0 12-02）。"""
+    from guji_manager import _cv
+    from guji_manager.bench import publish as P
+    res = {1: {"status": "regressed", "bench": "decide", "book": "bk", "metrics": {"human_leak": 3}, "env": {"cv_git": "abc"}},
+           2: {"status": "ok", "bench": "decide", "book": "bk2", "metrics": {}, "trust": {"ok": False, "why": ["x"]},
+               "env": {"cv_git": "abc"}}}
+    monkeypatch.setattr(cli, "_job_result", lambda db, S, jid: ("succeeded", res[jid], jid))
+    monkeypatch.setattr(cli, "_cv_repo", lambda a: tmp_path)
+    monkeypatch.setattr(cli, "_tree", lambda repo, ref, fetch: "T")
+    monkeypatch.setattr(_cv.jobs_store, "DB", lambda: None, raising=False)
+    up = []
+    monkeypatch.setattr(P, "promote_many", lambda items, ver, **k: [(up.append(j), (j, f"r{j}", "改"))[1] for _, j in items])
+    man = {"jobs": [{"id": 1, "bench": "decide", "book": "bk"}, {"id": 2, "bench": "decide", "book": "bk2"}]}
+    a = _promote_args(tmp_path, man)
+    a.only_jobs, a.accept_regressed = ["1", "2"], True
+    cli._promote(a)
+    assert up == []
+    import pytest
+    with pytest.raises(ValueError):
+        P._promote_stmts(res[1], "0.10.19", 1, None, accept_regressed=True)

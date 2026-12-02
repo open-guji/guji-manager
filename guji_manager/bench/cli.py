@@ -1114,6 +1114,11 @@ def _promote(a) -> None:
         elif d is None or d.get("status") != "ok":
             skipped.append(f"{head}：{(d or {}).get('status') or st}，不升")
             continue
+        hl = (d.get("metrics") or {}).get("human_leak")
+        if (d.get("trust") or {}).get("ok") is False or (isinstance(hl, (int, float)) and hl > 0):
+            # 可信门兜底（CV0 12-02）：cv trust_check 已把不可信判 failed；老单／别处改过状态的也不放过，--accept-regressed 不豁免
+            skipped.append(f"{head}：不可信（human_leak={hl}；{'；'.join((d.get('trust') or {}).get('why') or [])}），不升")
+            continue
         e = d.get("env") or {}
         if e.get("dataset_loose"):
             skipped.append(f"{head}：金标不是测试集仓冻结版，不升")

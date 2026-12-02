@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，CV0 要）：`bench baseline --promote` 加可信门兜底：结果 `trust.ok` 为 false 或 `metrics.human_leak` > 0 一律不升（`--accept-regressed` 也不豁免；cv trust_check 本已把这类判 failed，这里防老单／状态被改过的）。
 - PATCH（12-02，GM2，Book 全员规矩）：推库读回：`importer.import_scans` 实推后读回这次 `imports` 行（import_id＋label 在、已收尾、`rev_to` 一致），有改动再核 `max(changes.rev) ≥ rev_to`；对不上抛 `PushNotLanded`（`guji db push`／`sync`／`--only` 都非零退出），按 StaleBase 流程 sync 后重推。起因：全唐文批 8 撞 Stale 却没报错。
 - PATCH（12-02，GM4）：`collect-all` job 超时放到 330 分钟、全量/演练的 collect 超时 18000 秒（全唐文全量约 95 分钟，原 3300/6000 秒会超时）；手动指定 only 的真收单独并发组，不挡 30 分钟档。
 - PATCH（12-02，GM2，CV0 要）：身份账入账两处修（脉经第 2 册 p17：拆格后 pipeline 末尾钩子与推包 9 秒内各入账一次，旧 7a/7b/8a/8b 记 gone、没动的新 9a–10b 另发新号）。① `uid.source.from_products`：cell_shrink 不是在现行切分上跑的（manifest 上游 `cells` sha ≠ 现行 Step3）这页先不入账（字框按格号取会张冠李戴），`advance` 结果列 `stale_shrink`，标 main 钩子遇到不记「已对过」；② `uid.enter_page`：同一份切分（`cells_sha` 「+」前相同）再入账时以上一份不同的切分为底，前次发的号按格号沿用、错记 gone 的配回记 `revived`，不再以错行为底另发新号。测试用真账第 1 列做例。
