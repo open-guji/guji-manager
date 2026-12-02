@@ -4,8 +4,11 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，CV4 要）：推库事件校验（`datastore.event_check`）加来源组合：`actor=model` 配 `payload.level=human` 拒推（史記 SJ-歸一-1127 2,138 条就是这样进库的）；只查这次新写／改写的行，库里旧行与读取侧（`lenient_events`）不拦。`swap.rulings_migrate` 迁人判裁定时照抄来源写 `actor=user`＋`reviewer`（同 ruling_anchor），免得被新规则拒。
+
 - PATCH（12-02，GM4，SJ 要）：`collect-all` 排除名单暂加史記 988g3f0wsu（中心库有重复 glyph_audit 批，SJ 先作废旧批）；SJ 通知做完后移出。
 - PATCH（12-02，GM4）：`collect-all` workflow 撤掉 GitHub schedule 两条 cron（本仓 schedule 实测延迟 7–14 小时），改由云端定时任务调 workflow_dispatch（增量档每 2 小时、全量档每天 UTC 11:00）。
+
 ## [0.7.78] - 2026-12-01
 
 - 从 dev feb9fba0 切（#1580 bench 单逐条结果存全量）。
