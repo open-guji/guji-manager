@@ -14,6 +14,13 @@ on:
         description: "只列出要处理的书"
         type: boolean
         default: true
+      cv_tag:
+        description: "试跑用：覆盖 open-guji-cv 的版本（空＝用下面 env 的 CV_TAG）。只配合 collect_dry 用"
+        default: ""
+      collect_dry:
+        description: "collect 演练：--dry-run＋全量，不写库、不动游标、不推 book-text（用来比较换 cv 版本后各书会变多少格）"
+        type: boolean
+        default: false
       full:
         description: "全量档：所有有票的册都收（落只改了 AI 裁定、没新票的册）"
         type: boolean
@@ -44,7 +51,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: open-guji/open-guji-cv
-          ref: ${{ env.CV_TAG }}
+          ref: ${{ inputs.cv_tag || env.CV_TAG }}
           path: open-guji-cv
           token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
       # 跨轮缓存（GM4 12-02 提速）：工作区（含 collect 进度 state.json、读票游标 reports/_collect/inbox_cursor）、
@@ -103,6 +110,7 @@ jobs:
           GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
           GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
+          COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
         run: |
           # book-text 推 dev／取 dev 用的令牌：只放环境变量（GIT_CONFIG_*），不写进要缓存的 .git/config
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_FULL" | base64 -w0)"
