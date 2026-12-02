@@ -6,6 +6,7 @@
 
 - PATCH（12-02，GM2，CV0／协调者定）：`guji cellvotes write` 加写票硬闸：AI 会话（`CLAUDECODE`／`CLAUDE_CODE_SESSION_ID`）从离线票文件（`--from`）写票时，投票人名不带 `-AI` 的（会被记成人裁）整次拒写；票来自中心库网站收件箱的不查。应急 `GUJI_CELLVOTES_ALLOW_HUMAN_FILE=1`（用户亲手给的票文件）。起因：史記 SJ-cmp-1201 26 条、SJ-wiki-1130 18 条 SJ 自判被记成人裁。
 
+- PATCH（12-02，GM4，SJ 要）：`collect-all` 排除名单暂加史記 988g3f0wsu（中心库有重复 glyph_audit 批，SJ 先作废旧批）；SJ 通知做完后移出。
 - PATCH（12-02，GM4）：`collect-all` workflow 撤掉 GitHub schedule 两条 cron（本仓 schedule 实测延迟 7–14 小时），改由云端定时任务调 workflow_dispatch（增量档每 2 小时、全量档每天 UTC 11:00）。
 
 ## [0.7.78] - 2026-12-01
