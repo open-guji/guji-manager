@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 要／GM4 要，**有意收紧行为**）：①推库前按事件模型校验（`datastore/event_check.py`，`import_scans` 里，`db push`／`db sync`／`--only`／git 导入都过）：`feedback/{events,vision,rulings,vis_glyph,wenyi}/*.jsonl` 里这次新写或改写的行按 cv `Event` 模型校验（`actor` 只收 user／model／align，`kind` 按枚举，`target`、`ts` 必填），`payload.level`／`channel` 写了须在枚举里；不合规整次拒推（`InvalidEventRefused`，演练也报），列出文件:行、事件 id、批次、原因。**别的线不合枚举的写法（如 actor 写线名）会开始被拒**：人还是 AI 写在 `payload.level／by`。库里已有、这次没动的行不查；应急放行 `GUJI_ALLOW_INVALID_EVENTS=1`。起因：MJ 6 条 actor=MJ 事件进库。②`guji collect` 读事件遇坏行跳过（`feedback/lenient_events.py`，collect 自动设 `GUJI_EVENTS_SKIP_INVALID=1`，cellvotes 子步、并行子册继承）：不合 Event 模型的行当不存在（不落 book-text、不算落定），整册照收；趟末醒目汇总，清单存 `reports/_collect/runs/<本趟>.skipped_events.tsv`（批名、格号、u、事件 id、文件:行、原因），退出码规则不变。
 - PATCH（12-01，GM2，GM4 报 D1 随机 5xx 约 57%）：中心库读（`d1conn.HttpBackend.read`）遇 5xx／429／断连重试改为 6 次、退避 3/6/12/24/48 秒；带守卫的写（`import_scans`／`db push`／`db sync` 每段）遇 5xx／断连先读库版本，没动就带同一守卫重发（最多 6 次），动了照旧报错、重跑差分补齐；没守卫的写仍不重试。
 - PATCH（12-01，GM4）：`scripts/collect_all.py` 每条外部命令打印用时，看一轮 50 分钟慢在哪一步。
 - PATCH（12-01，GM4）：`collect-all` workflow 开定时，每 2 小时一次（concurrency 防重叠）；一轮约 50 分钟，提速后再缩到 30 分钟。

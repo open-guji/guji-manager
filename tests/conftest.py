@@ -56,3 +56,11 @@ def pytest_ignore_collect(collection_path, config):
     if config.getoption("--cv-core", default=False) and _Path(collection_path).resolve() in _cv_indep(config):
         return True
     return None
+
+
+@pytest.fixture(autouse=True)
+def _event_stub_files(request, monkeypatch):
+    """推库事件模型校验（datastore.event_check，12-01）之前写的存储层测试：事件行是缺 ts／target 的桩，只测推拉、
+    差分、合并机制，不测事件本身。模块里写 ``EVENT_STUBS = True`` 的放行这道校验；校验本身见 tests/test_event_check.py。"""
+    if getattr(request.module, "EVENT_STUBS", False):
+        monkeypatch.setenv("GUJI_ALLOW_INVALID_EVENTS", "1")
