@@ -1442,7 +1442,10 @@ def votes_from_flag() -> str:
 
 
 #: 读票游标（``--new-votes-only``，GM4 12-02 提速）：``reports/_collect/inbox_cursor/<书ID>.json``
-#: ``{"seq": 上趟起跑时收件箱最大 seq, "pending": [上趟没收完的册], "at": 时间}``
+#: ``{"seq": 已全收完的最大 seq, "pending": [没收完的册], "held": 已挑过册的最大 seq（有欠收时才有）, "at": 时间}``
+#: CV0 12-02：``seq`` 只在一整趟全收完（没有欠收的册）后才前移；读票／拉库失败、整趟中途退出都不动游标。
+#: 有册没收完时 ``seq`` 不动，另记 ``held``＝这趟挑册读到的最大 seq：下趟只挑 ``held`` 之后有新票的册（从头做）
+#: 再并上欠收的册（接着做），收完的册不重做。
 CURSOR_DIR = ("reports", "_collect", "inbox_cursor")
 
 
@@ -1459,14 +1462,18 @@ def load_cursor(ws: Path, text_id: str) -> dict | None:
     if not isinstance(c, dict) or not isinstance(c.get("seq"), int) or c["seq"] < 0 \
             or not isinstance(c.get("pending", []), list):
         return None
+    h = c.get("held")
+    if h is not None and (not isinstance(h, int) or h < c["seq"]):
+        return None
     return c
 
 
-def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str]) -> None:
+def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int | None = None) -> None:
     p = cursor_path(ws, text_id)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps({"seq": int(seq), "pending": sorted(set(pending)),
+                               **({"held": int(held)} if held is not None and pending else {}),
                                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, p)
 
@@ -1481,7 +1488,7 @@ def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | 
     from .review import pending_items as P
     from .feedback import web_inbox as WI
     votes_from_flag()                                 # GUJI_VOTES_FROM=kv 已退役：设了就报错
-    after = int(cursor["seq"]) if cursor else 0
+    after = int(cursor.get("held", cursor["seq"])) if cursor else 0
     rows, top = WI.fetch("cellreview", text_id, after=after)
     if info is not None:
         info["seq"] = max(int(top), after)
@@ -1554,7 +1561,7 @@ def cmd_collect(a) -> int:
                 # 先只看游标之后有没有新票：没有就不拉库、秒结束（GM4 12-02：每 30 分钟一轮，多数轮没新票）
                 from .feedback import web_inbox as WI
                 votes_from_flag()
-                rows, top = WI.fetch("cellreview", a.text_id, after=int(cursor["seq"]))
+                rows, top = WI.fetch("cellreview", a.text_id, after=int(cursor.get("held", cursor["seq"])))
                 if not rows:
                     print(f"游标 seq {cursor['seq']} 之后没有新票、没有欠收的册：这趟不用收")
                     return 0
@@ -1616,10 +1623,15 @@ def cmd_collect(a) -> int:
     print_ledger(ws, res, run_log)
     print_needs_review(ws, res, unc)
     print_skipped_events(os.environ.get(LE.REPORT_ENV))
-    if a._inbox is not None:                   # 游标推到这趟起跑时的最大 seq；没收完的册记下，下趟接着收
+    if a._inbox is not None:                   # 全收完才把游标推到这趟读到的最大 seq；有册没收完 seq 不动，记欠收与 held
         unfinished = [b for b, v in res.items() if v.get("status") not in ("done", "synced", "dry-run")]
-        save_cursor(ws, a.text_id, a._inbox["seq"], unfinished)
-        print(f"读票游标 → seq {a._inbox['seq']}" + (f"，欠收 {'、'.join(unfinished)}" if unfinished else ""))
+        if unfinished:
+            old = int((a._inbox["cursor"] or {}).get("seq", 0))
+            save_cursor(ws, a.text_id, old, unfinished, held=a._inbox["seq"])
+            print(f"读票游标不前移（停在 seq {old}）：欠收 {'、'.join(unfinished)}；已挑册到 seq {a._inbox['seq']}")
+        else:
+            save_cursor(ws, a.text_id, a._inbox["seq"], [])
+            print(f"读票游标 → seq {a._inbox['seq']}")
     bad = {b: v for b, v in res.items() if v["status"] not in ("done", "synced", "dry-run")}
     if bad:
         print(f"\n没收完 {len(bad)} 册（原命令再跑，做过的步跳过）：")

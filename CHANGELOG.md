@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-- PATCH（12-02，GM2，GM4 要，定时收单提速：史記一轮约 55 分钟）：`guji collect --books auto` 加 `--new-votes-only`：读票游标（`reports/_collect/inbox_cursor/<书ID>.json`，记上趟起跑时收件箱最大 seq 和没收完的册）之后有新票的册才收（同键改票换新 seq 也算），加上上趟欠收的册；没有新票也没有欠收的，不拉库、秒结束。有新票的册从头做（旧进度可能停在新票之前），欠收的册接着上趟进度；游标没有、读坏或字段不对（缓存半截）回全量并重记；演练不动游标。写人裁仍靠草稿幂等键（同草稿重跑不重写）和「与已有人裁一致」跳过，重复处理安全。`scripts/collect_all.py` 缺省改用 `--new-votes-only`、不再 `--fresh`（`COLLECT_FULL=1` 回全量）；`collect-all` workflow 加跨轮缓存（`~/ws`、`~/.guji-data`、book-text 检出；有缓存时 db pull 只增量、book-text 只取 dev，令牌不写进 .git/config）。注意：只有 AI 裁定变了、没有新票的册不会被挑中，要落这类就跑一次 `COLLECT_FULL=1`。
+- PATCH（12-02，GM2，GM4 要，定时收单提速：史記一轮约 55 分钟）：`guji collect --books auto` 加 `--new-votes-only`：读票游标（`reports/_collect/inbox_cursor/<书ID>.json`；`seq` 只在一整趟全收完后前移，读票／拉库失败、中途退出都不动，有册没收完时 seq 不动、另记欠收的册和已挑册到的 `held`，CV0 12-02 要）之后有新票的册才收（同键改票换新 seq 也算），加上上趟欠收的册；没有新票也没有欠收的，不拉库、秒结束。有新票的册从头做（旧进度可能停在新票之前），欠收的册接着上趟进度；游标没有、读坏或字段不对（缓存半截）回全量并重记；演练不动游标。写人裁仍靠草稿幂等键（同草稿重跑不重写）和「与已有人裁一致」跳过，重复处理安全。`scripts/collect_all.py` 缺省改用 `--new-votes-only`、不再 `--fresh`（`COLLECT_FULL=1` 回全量）；`collect-all` workflow 加跨轮缓存（`~/ws`、`~/.guji-data`、book-text 检出；有缓存时 db pull 只增量、book-text 只取 dev，令牌不写进 .git/config）。注意：只有 AI 裁定变了、没有新票的册不会被挑中，要落这类就跑一次 `COLLECT_FULL=1`。
 ## [0.7.76] - 2026-12-01
 
 - 从 dev 8e7381e6 切（#1568 推库事件模型校验＋collect 坏事件跳过，有意收紧；#1567 中心库 5xx 读重试与带守卫写重发；另带 GM4 collect_all 两条）。

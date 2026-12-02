@@ -560,18 +560,19 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     rows = [{"seq": 5, "vol": "01"}, {"seq": 7, "vol": "02"}]
     st = {"vol02": "blocked"}
     calls = _stub_collect(monkeypatch, tmp_path, rows, st)
-    # 第一趟：没有游标 → 全量挑册（after=0），收完记游标 seq 7、欠收 vol02
+    # 第一趟：没有游标 → 全量挑册（after=0）；vol02 没收完 → seq 不前移（CV0 12-02），记欠收 vol02、已挑到 held 7
     assert C.cmd_collect(_args(tmp_path)) == 2
     assert calls["fetch"] == [0] and sorted(calls["books"]) == ["vol01", "vol02"] and calls["pull"] == 1
     cur = C.load_cursor(ws, "b1")
-    assert cur["seq"] == 7 and cur["pending"] == ["vol02"]
+    assert cur["seq"] == 0 and cur["held"] == 7 and cur["pending"] == ["vol02"]
     # 第二趟：没新票、但有欠收 → 照样拉库，只收 vol02，接着上趟进度（不 fresh）
     st["vol02"] = "synced"
     calls["books"].clear()
     calls["fetch"].clear()
     assert C.cmd_collect(_args(tmp_path)) == 0
     assert calls["books"] == ["vol02"] and calls["fetch"] == [7] and calls["fresh"] == set()
-    assert C.load_cursor(ws, "b1")["pending"] == []
+    cur = C.load_cursor(ws, "b1")
+    assert cur["pending"] == [] and cur["seq"] == 7 and "held" not in cur   # 全收完才前移
     # 第三趟：没新票、没欠收 → 不拉库、秒结束
     calls["books"].clear()
     pulls = calls["pull"]
@@ -582,6 +583,25 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     assert C.cmd_collect(_args(tmp_path)) == 0
     assert calls["books"] == ["vol03"] and calls["fresh"] == {"vol03"}
     assert C.load_cursor(ws, "b1")["seq"] == 9
+
+
+@pytest.mark.parametrize("pending", [[], ["vol02"]])
+def test_new_votes_only_fetch_fail_keeps_cursor(tmp_path, monkeypatch, pending):
+    """读收件箱失败（中心库 500 重试用完 → SystemExit）：游标 seq、pending 都不动（GM4／CV0 12-02）。"""
+    from guji_manager.feedback import web_inbox as WI
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _stub_collect(monkeypatch, tmp_path, [{"seq": 9, "vol": "03"}], {})
+    C.save_cursor(ws, "b1", 7, pending, held=8 if pending else None)
+    before = C.load_cursor(ws, "b1")
+
+    def boom(*a, **k):
+        raise SystemExit("读网站收件箱失败：HTTP 500（/v1/web/inbox）")
+    monkeypatch.setattr(WI, "fetch", boom)
+    with pytest.raises(SystemExit):
+        C.cmd_collect(_args(tmp_path))
+    after = C.load_cursor(ws, "b1")
+    assert after["seq"] == 7 and after["pending"] == pending and after.get("held") == before.get("held")
 
 
 def test_new_votes_only_dry_run_keeps_cursor(tmp_path, monkeypatch):
