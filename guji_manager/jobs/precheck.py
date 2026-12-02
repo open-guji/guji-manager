@@ -15,7 +15,9 @@
 
 1. 全批同一个值（不同就是有册漏改或多钉）；
 2. 给了期望值（`--cv`、`--code`、`--glyph-pin`、`--corpus`）就逐册比；
-3. 钉了 `code: N` 的：书仓有 `releases/k<N>.json`，工作副本与清单无差异（`book_code.drift`）。
+3. 钉了 `code: N` 的：书仓有 `releases/k<N>.json`，工作副本与清单无差异（`book_code.drift`）；
+4. 钉了 `corpus: N` 的：该号清单里的 cv 仓内语料文件（异体表、never_group、字组规则……）与所钉 cv（`--cv` 或册生效
+   `cv_version`）逐个比 sha256，对不上就提示「语料号过旧、请本书重出」（只进 ⚠ 提示，不改退出码；`ops/corpus_repo_drift.py`）。
 
 有问题退出码 1。读的是本机副本：交单前先 `guji db pull`、书仓 `git pull`，否则核的是旧配置。
 「从哪步起跑」要按产物新鲜度判，用 `guji status <册> --pages all`（本命令不跑产物）。
@@ -57,7 +59,8 @@ def _norm(key: str, v):
 
 
 def pins_of(book: str) -> dict:
-    """一册的生效钉子与来源层：{键: (值, 层名)}。层名：基础配置／册 yaml／运行覆盖；没钉 → (None, "")."""
+    """一册的生效钉子与来源层：{键: (值, 层名)}。层名：基础配置／册 yaml／运行覆盖；没钉 → (None, "")。
+    书引了配置组（cv #2064，`groups: {config: wyg@1}`）时另有 `"_group": ("wyg@1", "组 wyg@1")`；组里禁写钉子，钉子不会来自组。"""
     from .._cv import book_yaml_path
     from .._cv import book_config_layers as layers
     try:
@@ -70,6 +73,9 @@ def pins_of(book: str) -> dict:
         raise FileNotFoundError(f"没有册配置 {path}")
     out = {k: (None, "") for k in PIN_KEYS}
     for name, ly in layers(path):
+        if name.startswith("组 "):            # 配置组层（cv #2064，「组 wyg@1」）：组里禁写钉子，只记下是哪组
+            out["_group"] = (name[2:], name)
+            continue
         ly = expand_layer(ly or {}, f"{name}：")
         for k in PIN_KEYS:
             if isinstance(ly, dict) and k in ly:
@@ -91,7 +97,8 @@ def code_problems(n: int, ws: Path | None) -> list[str]:
 
 def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
     """返回 {rows: [{book, pins}], problems: [str], values: {键: {值: [册…]}}}。"""
-    rows, problems = [], []
+    from ..ops.group_config import parse_ref, rename_warning
+    rows, problems, warnings = [], [], []
     values: dict[str, dict] = {k: {} for k in PIN_KEYS}
     for b in books:
         try:
@@ -100,8 +107,17 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
             problems.append(f"{b}：读不了册配置（{type(e).__name__}: {e}）")
             continue
         rows.append({"book": b, "pins": p})
+        g = (p.get("_group") or (None, ""))[0]
+        if g:                                            # 组已改名：只警告、不算问题（不拦交单）
+            try:
+                w = rename_warning(*parse_ref(g))
+            except SystemExit:
+                w = None
+            if w and w not in warnings:
+                warnings.append(w)
         for k, (v, _) in p.items():
-            values[k].setdefault(v, []).append(b)
+            if k in values:
+                values[k].setdefault(v, []).append(b)
         for k, want in expect.items():
             if want is None:
                 continue
@@ -114,7 +130,12 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
             problems.append(f"{k} 全批不一致：" + "，".join(parts))
     for n in sorted({v for v in values["code"] if isinstance(v, int)}):
         problems += code_problems(n, ws)
-    return {"rows": rows, "problems": problems, "values": values}
+    try:                                                 # 钉的语料号早于所钉 cv 的仓内语料文件：只提示不拦（GM2 11-30，CV0 要）
+        from ..ops.corpus_repo_drift import check_books
+        warnings += check_books(rows, ws, expect.get("cv_version"))
+    except Exception as e:                               # noqa: BLE001 —— 提示项算不出来不挡交单
+        warnings.append(f"语料号与 cv 仓内语料文件没核成（{type(e).__name__}: {e}）")
+    return {"rows": rows, "problems": problems, "values": values, "warnings": warnings}
 
 
 def _span(bs: list[str]) -> str:
@@ -122,11 +143,14 @@ def _span(bs: list[str]) -> str:
 
 
 def render(res: dict) -> str:
-    L = ["册\t" + "\t".join(PIN_KEYS)]
+    L = ["册\t" + "\t".join(PIN_KEYS) + "\t配置组"]
     for r in res["rows"]:
         L.append(r["book"] + "\t" + "\t".join(
-            ("—" if v is None else f"{v}" + ("*" if src == "册 yaml" else "")) for v, src in (r["pins"][k] for k in PIN_KEYS)))
+            ("—" if v is None else f"{v}" + ("*" if src == "册 yaml" else "")) for v, src in (r["pins"][k] for k in PIN_KEYS))
+            + "\t" + (r["pins"].get("_group") or ("—", ""))[0])
     L.append("（* ＝ 册 yaml 自己钉的，会压过基础配置）")
+    for w in res.get("warnings") or []:
+        L.append(f"⚠ {w}")
     if res["problems"]:
         L.append(f"\n✗ {len(res['problems'])} 处问题，先修再交单：")
         L += [f"  - {p}" for p in res["problems"]]

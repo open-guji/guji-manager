@@ -10,8 +10,8 @@
 
 精校票两种键（A20 交接文档；M10 交接）：
 
-- 按单版 ``cr:<rev>:<书>:<格>:<voter>`` ＝ ``/api/cellreview?rev=&book=`` 读到的；
-- 按条目 ``cr:i:<书>:<条目>:<voter>`` ＝ ``/api/cellreview?items=1&book=`` 读到的。
+- 按条目 ``cr:i:<书>:<条目>:<voter>`` ＝ ``/api/cellreview?items=1&book=`` 读到的（现行，网站 11-27 起只写这一种）；
+- 按单版 ``cr:<rev>:<书>:<格>:<voter>``：已退役，旧票 986 张只读留在库里，本模块不再读（2026-11-29）。
 
 改字／一段／专名（``kind=charfix``）的值是 ``fixes.jsonl`` 的一行（``cf:``／``cs:``／``ce:`` 键）。
 
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,6 +31,8 @@ import urllib.request
 KINDS = ("cellreview", "charfix", "thread", "feedback")
 TOKEN_ENVS = ("GUJI_DATA_TOKEN", "GUJI_DATA_TOKEN_PROD", "GUJI_DATA_TOKEN_READ")   # 缺省；实际以 databases.toml [webinbox] 为准
 PAGE = 500
+RETRIES = 6          # 5xx／超时重试次数（含首次），间隔 RETRY_WAIT×第几次 秒
+RETRY_WAIT = 3
 _UA = {"User-Agent": "open-guji-manager/web-inbox"}
 
 
@@ -52,7 +55,7 @@ def _tokens(token_env: str | None = None) -> list[str]:
 
 
 def fetch(kind: str, book: str = "", after: int = 0, token_env: str | None = None, base: str | None = None,
-          opener=urllib.request.urlopen, limit: int = PAGE) -> tuple[list[dict], int]:
+          opener=urllib.request.urlopen, limit: int = PAGE, sleep=time.sleep) -> tuple[list[dict], int]:
     """按 seq 增量读全（翻页到 hasMore=false）。返回 (行, 读到的最大 seq；一行没有就是 after)。读失败直接抛。"""
     if kind not in KINDS:
         raise ValueError(f"kind 须是 {'、'.join(KINDS)}：{kind}")
@@ -66,14 +69,23 @@ def fetch(kind: str, book: str = "", after: int = 0, token_env: str | None = Non
         d = None
         for i, t in enumerate(toks):
             req = urllib.request.Request(url, headers={**_UA, "Authorization": f"Bearer {t}"})
-            try:
-                with opener(req, timeout=60) as r:
-                    d = json.load(r)
+            for k in range(RETRIES):               # 读是幂等的：5xx／429／超时／断连重试（12-01 Worker 访问 D1 随机 500，约一半请求失败）
+                try:
+                    with opener(req, timeout=60) as r:
+                        d = json.load(r)
+                    break
+                except urllib.error.HTTPError as e:
+                    if (e.code >= 500 or e.code == 429) and k + 1 < RETRIES:
+                        sleep(RETRY_WAIT * (k + 1)); continue
+                    if e.code == 401 and i + 1 < len(toks):
+                        break
+                    raise SystemExit(f"读网站收件箱失败：HTTP {e.code}（{url.split('?')[0]}）") from e
+                except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+                    if k + 1 < RETRIES:
+                        sleep(RETRY_WAIT * (k + 1)); continue
+                    raise SystemExit(f"读网站收件箱失败：{type(e).__name__}: {e}（{url.split('?')[0]}）") from e
+            if d is not None:
                 break
-            except urllib.error.HTTPError as e:
-                if e.code == 401 and i + 1 < len(toks):
-                    continue
-                raise SystemExit(f"读网站收件箱失败：HTTP {e.code}（{url.split('?')[0]}）") from e
         items = (d or {}).get("items") or []
         rows += items
         if items:
@@ -101,27 +113,10 @@ def _sorted_values(rows: list[dict], pred) -> list[dict]:
     return [r["value"] for r in live_rows(rows) if pred(r["key"])]
 
 
-def rev_votes(rows: list[dict], book: str, rev: str) -> list[dict]:
-    """按单版记的票（``cr:<rev>:<书>:``），同 ``/api/cellreview?rev=&book=``。"""
-    pre = f"cr:{rev}:{book}:"
-    return _sorted_values(rows, lambda k: k.startswith(pre))
-
-
 def item_votes(rows: list[dict], book: str) -> list[dict]:
     """按条目记的票（``cr:i:<书>:``），同 ``/api/cellreview?items=1&book=``。"""
     pre = f"cr:i:{book}:"
     return _sorted_values(rows, lambda k: k.startswith(pre))
-
-
-def rev_files(rows: list[dict], book: str) -> dict[str, list[dict]]:
-    """按单版的票按 rev 分组成 ``{"<rev>.jsonl": [票…]}``（同中心库快照的文件名），给 ``opinions ingest``。"""
-    out: dict[str, list[dict]] = {}
-    for r in live_rows(rows):
-        parts = r["key"].split(":")
-        if len(parts) < 4 or parts[0] != "cr" or parts[1] == "i" or parts[2] != book:
-            continue
-        out.setdefault(f"{parts[1]}.jsonl", []).append(r["value"])
-    return out
 
 
 def fix_values(rows: list[dict]) -> list[dict]:
@@ -143,13 +138,3 @@ def vote_id(v: dict) -> str:
     if v.get("item"):
         return f"i:{v['item']}:{v.get('voter')}"
     return f"{v.get('rev')}:{v.get('a')}:{v.get('voter')}"
-
-
-def diff_votes(kv: list[dict], inbox: list[dict]) -> dict[str, list[str]]:
-    """两边逐票比：只在 KV、只在收件箱、两边都有但值不同。``inbox`` 要先去墓碑（``item_votes``／``rev_votes`` 已去）：
-    KV 键没了、收件箱是墓碑，两边都不出现，算一致。"""
-    a = {vote_id(v): v for v in kv}
-    b = {vote_id(v): v for v in inbox}
-    same = lambda x, y: json.dumps(x, sort_keys=True, ensure_ascii=False) == json.dumps(y, sort_keys=True, ensure_ascii=False)
-    return {"only_kv": sorted(set(a) - set(b)), "only_inbox": sorted(set(b) - set(a)),
-            "differ": sorted(k for k in set(a) & set(b) if not same(a[k], b[k]))}

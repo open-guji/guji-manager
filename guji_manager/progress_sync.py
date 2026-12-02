@@ -9,7 +9,7 @@
 
   1. 待审数：中心库 `pending_current`（每条目最新版本）里该册 open 条目数 ≠ progress.volume.pending_review，
      或最后一次条目变更时间 ≠ pending_at → 直接写这两个数（11-27 起，待审清理计划 2.7：没有 rev／批次，
-     看板不再比线上单 rev，也不再调 cv `progress_report.py`；`pending_rev` 写空）。
+     看板不再比线上单 rev，也不再调 cv `progress_report.py`）。
   2. `a31.main` 的标签 ≠ `cv.pack` 的标签（标 main 后包口径没跟上）
      → 取 ★main 包重算并写看板（ai-team `按包统计人审率/run.py --pick main --push-progress`；没有 ai-team 检出就浅克隆一份）。
   3. 某一轮的所有标 main 的册包口径都到了，但「迭代轮次」里这一轮还是占位（没有人审率）
@@ -21,6 +21,10 @@
   guji-manager progress-sync --fix              # 报告并补
   guji-manager progress-sync --fix --book 96mid1ogzk --no-packs
   guji-manager progress-sync --fix --pending-only   # 只刷待审数（执行方在待审条目对账后定时跑）
+  guji-manager progress-sync --fix --book 96mid1ogzk --vol 86 --vol 96   # 只补这几册（不收迭代轮次，那是整书的）
+
+看板册号 → cv 册名：查中心库 `books` 表（这册的现名与 yaml `aliases`，按数值认），不再写死殿本 `volNN`
+（11-30 殿本 99 册改名 01–99，旧名留在 aliases）。
 
 连库：中心库（D1）经 Worker，要 GUJI_DATA_TOKEN（2026-11-18 起）。--fix 的写库需要有写看板的权限。
 """
@@ -38,7 +42,6 @@ from pathlib import Path
 from .iterate.progress_rounds import SECTION, round_key, round_of
 from .pack_stats import pack_of
 
-DIANBEN = "96mid1ogzk"          # 殿本；cv 册名是 volNN，progress_report 只认这一种
 AITEAM_URL = "https://github.com/open-guji-core/ai-team"
 RUN_PY = ("domain", "CV", "质检", "按包统计人审率", "run.py")
 
@@ -52,7 +55,7 @@ def vol_key(vol: str) -> str:
 
 
 def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
-    """vols：progress.volume 行 {book, vol, ws, pending_review, pending_at, pending_rev, extra}；
+    """vols：progress.volume 行 {book, vol, ws, pending_review, pending_at, extra}；
     lists：{(book, vol_key): {"open": open 条目数, "at": 最后变更时间}}（`pending_current` 现算）；
     rounds：{(book, key): {"rate": 人审率或 None, "verdict": 结论或 None}}。
     返回 {"lists": [...], "packs": [...], "rounds": [...]}，每项是能直接交给补的函数的一条记录。"""
@@ -61,7 +64,7 @@ def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
     for v in vols:
         book, vol, ex = v["book"], v["vol"], v.get("extra") or {}
         live = lists.get((book, vol_key(vol)))
-        if live and (live["open"] != v.get("pending_review") or live["at"] != v.get("pending_at") or v.get("pending_rev")):
+        if live and (live["open"] != v.get("pending_review") or live["at"] != v.get("pending_at")):
             out["lists"].append({"book": book, "vol": vol, "open": live["open"], "at": live["at"],
                                  "board": v.get("pending_review"), "board_at": v.get("pending_at")})
         main = (ex.get("a31.main") or {}).get("label")
@@ -85,10 +88,15 @@ def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
     return out
 
 
-def load(conn, books: list[str] | None = None) -> tuple[list[dict], dict, dict]:
-    """从中心库取三份事实。"""
-    vols = [dict(zip(("book", "vol", "ws", "pending_review", "pending_at", "pending_rev", "extra"), r)) for r in conn.execute(
-        "SELECT book_id, vol, ws, pending_review, pending_at, pending_rev, extra FROM progress.volume").fetchall()]
+def vol_match(vol: str, want: list[str] | None) -> bool:
+    """--vol 过滤：按数值认（`--vol 86` 对看板 `86`／`086`），非数字册号原样比。"""
+    return not want or vol_key(vol) in {vol_key(w) for w in want}
+
+
+def load(conn, books: list[str] | None = None, vols_want: list[str] | None = None) -> tuple[list[dict], dict, dict]:
+    """从中心库取三份事实。vols_want 只留这几册的看板行（其余行不报不补）。"""
+    vols = [dict(zip(("book", "vol", "ws", "pending_review", "pending_at", "extra"), r)) for r in conn.execute(
+        "SELECT book_id, vol, ws, pending_review, pending_at, extra FROM progress.volume").fetchall()]
     lists: dict = {}
     for book, vol, n_open, at in conn.execute(
             "SELECT book, vol, sum(CASE WHEN state = 'open' THEN 1 ELSE 0 END), max(at) FROM pending_current "
@@ -105,6 +113,8 @@ def load(conn, books: list[str] | None = None) -> tuple[list[dict], dict, dict]:
         rounds[(book, key)] = {"rate": rate, "verdict": verdict}
     if books:
         vols = [v for v in vols if v["book"] in books]
+    if vols_want:
+        vols = [v for v in vols if vol_match(v["vol"], vols_want)]
     return vols, lists, rounds
 
 
@@ -129,14 +139,14 @@ def ensure_ai_team() -> Path | None:
 
 
 def fix_lists(stale: list[dict]) -> dict[str, str]:
-    """待审数落后的册：直接写 open 条目数与最后变更时间，`pending_rev` 写空（不再有 rev）。返回 {book/vol: 结果}。"""
+    """待审数落后的册：直接写 open 条目数与最后变更时间。返回 {book/vol: 结果}。"""
     from ._cv import connect
     res: dict[str, str] = {}
     with connect() as conn:
         for s in stale:
             k = f"{s['book']}/{s['vol']}"
             try:
-                payload = json.dumps({"pending_review": s["open"], "pending_at": s["at"], "pending_rev": None}, ensure_ascii=False)
+                payload = json.dumps({"pending_review": s["open"], "pending_at": s["at"]}, ensure_ascii=False)
                 conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)", (s["book"], s["vol"], payload, "progress-sync"))
                 res[k] = "ok"
             except Exception as e:  # noqa: BLE001
@@ -144,9 +154,29 @@ def fix_lists(stale: list[dict]) -> dict[str, str]:
     return res
 
 
-def _cv_name(book: str, vol: str) -> str:
-    """看板册号 → cv 册 id：殿本是 volNN，别的书（全唐文 005、史記 01、北行 001）就是册号本身。"""
-    return f"vol{int(vol)}" if book == DIANBEN and vol.isdigit() else vol
+def _cv_name(vol: str, books: list[tuple[str, list[str]]] | None) -> str:
+    """看板册号 → cv 册名。books 是这部书工作区 `books` 表的 [(现名, aliases)]：现名、旧名（aliases）、按数值相等
+    （看板 `086`／`86` 对册名 `86`）都认（与交单核册名 `jobs/book_check.resolve_name` 同一口径）。
+    查不到（连不上库、册表里没有）就用册号本身——各书册名都已是纯数字（殿本 11-30 起 01–99）。"""
+    if books:
+        from .jobs.book_check import resolve_name
+        name, _ = resolve_name(str(vol), books)
+        if name:
+            return name
+    return vol
+
+
+def _ws_books(ws_id: str) -> list[tuple[str, list[str]]] | None:
+    """中心库 `books` 表里这个工作区的 [(册名, aliases)]；连不上库返回 None。"""
+    try:
+        from .datastore.connect import connect
+        from .jobs.book_check import aliases_of
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT book, doc FROM books WHERE ws = ?", [ws_id])
+            return [(str(n), aliases_of(d)) for n, d in cur.fetchall()]
+    except BaseException as e:  # noqa: BLE001 —— 没配连库（SystemExit）也接住，按册号本身走
+        print(f"提示：没读到工作区 {ws_id} 的册表（{type(e).__name__}），按看板册号当册名", file=sys.stderr)
+        return None
 
 
 def _skeleton(ws_id: str, root: Path) -> Path:
@@ -200,7 +230,8 @@ def fix_packs(stale: list[dict]) -> dict[str, str]:
         env["GUJI_DATA_TOKEN"] = os.environ["GUJI_DATA_TOKEN_READ"]
     with tempfile.TemporaryDirectory(prefix="progress_sync_") as tmp:
         for (book, ws_id), vols in groups.items():
-            names = [_cv_name(book, v) for v in vols]
+            books_tab = _ws_books(ws_id)
+            names = [_cv_name(v, books_tab) for v in vols]
             ws = _skeleton(ws_id, Path(tmp))
             out = Path(tmp) / f"out_{book}"
             r = subprocess.run([sys.executable, "-u", str(team.joinpath(*RUN_PY)), "--ws", str(ws), "--vol-names", ",".join(names),
@@ -226,12 +257,17 @@ def fix_rounds(stale: list[dict]) -> dict[str, str]:
     return res
 
 
-def run(books: list[str] | None, fix: bool, packs: bool = True, pending_only: bool = False) -> int:
+def run(books: list[str] | None, fix: bool, packs: bool = True, pending_only: bool = False,
+        vols: list[str] | None = None) -> int:
     from ._cv import connect
     with connect() as conn:
-        stale = find_stale(*load(conn, books))
+        stale = find_stale(*load(conn, books, vols))
     if pending_only:
         stale = {"lists": stale["lists"], "packs": [], "rounds": []}
+    if vols and stale["rounds"]:
+        # 迭代轮次是整书汇总，只看几册会误判「本轮到齐」；按册补时不收，等不带 --vol 的定时对账
+        print(f"（给了 --vol：迭代轮次 {len(stale['rounds'])} 轮是整书汇总，这次不收）")
+        stale = {**stale, "rounds": []}
     n = sum(len(v) for v in stale.values())
     print(f"落后：线上单 {len(stale['lists'])} 册、包口径 {len(stale['packs'])} 册、迭代轮次 {len(stale['rounds'])} 轮")
     for kind in ("lists", "packs", "rounds"):
@@ -247,7 +283,7 @@ def run(books: list[str] | None, fix: bool, packs: bool = True, pending_only: bo
     if stale["rounds"]:
         # 包口径刚补完就重新对一次，这样同一次运行里轮次也能收
         with connect() as conn:
-            again = find_stale(*load(conn, books))
+            again = find_stale(*load(conn, books, vols))
         results["rounds"] = fix_rounds(again["rounds"])
     bad = 0
     for kind, rs in results.items():
@@ -260,11 +296,15 @@ def run(books: list[str] | None, fix: bool, packs: bool = True, pending_only: bo
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--book", action="append", help="只对这本书（书 id，可重复）；缺省全部")
+    ap.add_argument("--vol", action="append", help="只对这一册（看板册号，按数值认，可重复；要配 --book，否则各书同号册都算）；"
+                                                   "给了就不收迭代轮次")
     ap.add_argument("--fix", action="store_true", help="补落后的；不给只报告")
     ap.add_argument("--no-packs", action="store_true", help="不重算包口径（慢，要下包）")
     ap.add_argument("--pending-only", action="store_true", help="只对待审数（open 条目数＋最后变更时间），执行方定时对账后顺手跑")
     a = ap.parse_args(argv)
-    return run(a.book, a.fix, not a.no_packs, a.pending_only)
+    if a.vol and not a.book:
+        ap.error("--vol 要和 --book 一起给（不同书的册号会撞）")
+    return run(a.book, a.fix, not a.no_packs, a.pending_only, a.vol)
 
 
 if __name__ == "__main__":

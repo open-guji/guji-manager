@@ -60,7 +60,7 @@ def test_gold_click_saves_and_restores(browser, tmp_path):
     db = page.evaluate("window.__db")
     docs = [v for k, v in db.items() if "/i_" in k]
     assert len(docs) == 1 and docs[0]["pick"] == "白" and docs[0]["how"] == "click" and docs[0]["verdict"] == "char"
-    assert docs[0]["tpl_version"] == "1.2.0" and docs[0]["page_type"] == "gold_sample"
+    assert docs[0]["tpl_version"] == "1.3.1" and docs[0]["page_type"] == "gold_sample"
     assert "【百】" in page.inner_text(".ctx")                      # 整理本字进上下文
     # 清掉本机暂存，只靠后台读回
     page2, errs2 = _open(browser, html, db=db)
@@ -197,3 +197,108 @@ def test_codepoint_glyph_img_shown(browser, tmp_path):
     assert page.locator(".pt img.gi").count() == 1 and page.locator(".lab .g img.gi").count() == 1
     assert page.locator(".opt .s img.gi").count() == 1
     assert not errs, errs
+
+
+SLOW_MOCK = """
+window.__db = window.__db || {};
+window.__slow = true;
+window.claude = {use: async () => ({
+  doc: p => ({set: async d => { if (window.__slow && p.includes('/i_')) await new Promise(r => setTimeout(r, 400));
+                                window.__db[p] = JSON.parse(JSON.stringify(d)); },
+              delete: async () => { delete window.__db[p]; }}),
+  collection: c => ({get: async () => ({docs: Object.entries(window.__db).filter(([k]) => k.startsWith(c + '/')).map(([k, v]) => ({id: k.slice(c.length + 1), data: () => v}))})}),
+})};
+"""
+
+
+def test_char_grid_page_ok_in_page_doc_and_pending(browser, tmp_path):
+    """全唐文 11-30：按「本页没问题」后逐项文档 1 秒去抖顺序写，关页快就丢尾巴。
+    s_ 文档要一次带上 page_ok 列表和各格完整文档；没写完时按钮旁提示「还有 N 格未存后台」。"""
+    from guji_manager.review_pages import results
+    from tests.review_pages.test_review_pages import PNG
+    img = tmp_path / "a.png"; img.write_bytes(PNG)
+    out = tmp_path / "c.html"
+    B.build("char_grid", [dict(id=f"1:{i}:1:1", pre="以", cov=0.9, img=str(img)) for i in range(6)], "b1", out, per_page=6)
+    page = browser.new_page()
+    errs = []
+    page.on("pageerror", lambda e: errs.append(str(e)))
+    page.add_init_script(SLOW_MOCK)
+    page.goto(f"file://{out}")
+    page.wait_for_timeout(300)
+    page.locator(".tile").nth(2).click()
+    page.click("#next")
+    page.wait_for_timeout(300)
+    assert "未存后台" in page.inner_text("header")              # 逐项文档还在慢慢写
+    db = page.evaluate("window.__db")
+    s = [v for k, v in db.items() if "/s_" in k]
+    assert len(s) == 1
+    s = s[0]
+    assert s["kind"] == "secs" and len(s["ids"]) == 6
+    assert sorted(s["page_ok"]) == sorted(f"1:{i}:1:1" for i in range(6) if i != 2)
+    assert len(s["page_items"]) == 6 and {d["id"]: d["bad"] for d in s["page_items"]}["1:2:1:1"] is True
+    # 页面此刻被关：逐项文档没写全，expand 用 s_ 文档补齐
+    docs = list(db.values())
+    assert len([d for d in docs if d.get("how")]) < 6
+    flat = results.flatten(docs)
+    assert len(flat) == 6 and flat["1:2:1:1"]["bad"] is True and flat["1:0:1:1"]["how"] == "page_ok"
+    assert results.tail_gaps(docs) == []
+    page.wait_for_timeout(4000)
+    assert "未存后台" not in page.inner_text("header")
+    db = page.evaluate("window.__db")
+    assert len([k for k in db if "/i_" in k]) == 6
+    assert not errs
+
+
+def _lib_png(path, size=256, box=(110, 100, 150, 180)):
+    """字形库式存图：size×size 白底、居中一块墨（宽 40、高 80）。"""
+    from PIL import Image, ImageDraw
+    im = Image.new("L", (size, size), 255)
+    ImageDraw.Draw(im).rectangle(box, fill=0)
+    im.save(path)
+
+
+def _ink_bbox(page, sel):
+    return page.evaluate("""s => { const im = document.querySelector(s); const c = document.createElement('canvas');
+      c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data; let y0 = 1e9, y1 = -1;
+      for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4] < 128) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      return [im.naturalWidth, im.naturalHeight, y1 - y0 + 1, im.dataset.ink]; }""", sel)
+
+
+def test_char_grid_ink_fit_enlarges_library_glyph(browser, tmp_path):
+    """12-01：库图 256 画布只缩不放，史記字只占 1/3–1/2；显示时按墨迹外框放大撑满、角上标原始比例，页面切图不动。"""
+    pytest.importorskip("PIL")
+    lib = tmp_path / "lib.png"; _lib_png(lib)
+    crop = tmp_path / "crop.png"; _lib_png(crop, size=200, box=(80, 60, 120, 140))
+    items = [dict(id="1:0:1:1", pre="以", cov=0.9, img=str(lib)), dict(id="1:1:1:1", pre="以", cov=0.9, img=str(crop))]
+    out = tmp_path / "c.html"
+    B.build("char_grid", items, "b1", out)
+    page, errs = _open(browser, str(out))
+    page.wait_for_timeout(500)
+    w, h, ink_h, pct = _ink_bbox(page, ".tile:nth-child(1) img")
+    assert (w, h) == (256, 256) and ink_h > 220 and pct == "32"            # 原墨高 81/256≈32%，放大到撑满
+    assert "原 32%" in page.inner_text(".tile:nth-child(1)")
+    w2, h2, ink_h2, pct2 = _ink_bbox(page, ".tile:nth-child(2) img")
+    assert (w2, h2) == (200, 200) and ink_h2 == 81 and pct2 == ""          # 不是 256 画布：原样
+    out2 = tmp_path / "c2.html"
+    B.build("char_grid", items[:1], "b1", out2, ink_fit=False)
+    page2, errs2 = _open(browser, str(out2))
+    page2.wait_for_timeout(500)
+    assert _ink_bbox(page2, ".tile img")[2] == 81 and "原 " not in page2.inner_text(".tile")
+    assert not errs and not errs2
+
+
+@pytest.mark.parametrize("mode", ["none", "throw"])
+def test_no_db_shows_banner(browser, tmp_path, mode):
+    """发布没带 db 能力：页顶红条叫人先别标（史記印框页 12-01 点完读回为空）；有 db 时没有红条"""
+    html = _gold(tmp_path)
+    page = browser.new_page()
+    page.add_init_script("window.claude={use:async()=>{throw new Error('capability db not declared')}};" if mode == "throw" else "")
+    page.goto(f"file://{html}")
+    page.wait_for_timeout(300)
+    txt = page.locator("#nodb").inner_text()
+    assert "没连上后台存档" in txt and "先别标" in txt
+    page.close()
+    page, errs = _open(browser, html)
+    assert page.locator("#nodb").count() == 0 and not errs
+    page.close()

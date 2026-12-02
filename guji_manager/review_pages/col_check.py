@@ -63,7 +63,8 @@ def _num(x) -> float:
 
 def labels_from_docs(docs: list[dict]) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    for d in docs:
+    from .results import expand
+    for d in expand(docs):          # s_ 文档补齐丢尾的逐项文档
         if d.get("page_type") != "col_check" or d.get("how") not in ("click", "page_ok") or d.get("label") not in LABELS:
             continue
         cell = d.get("cell") or d.get("id")

@@ -22,7 +22,7 @@ sync 按追加合并（`datastore.workcopy`），不会冲突。
 格号与指纹**两个都记**（sheldon 11-10）：reconcile 先按 u 认（有账的册），再按指纹认，认不出再按格号认；按格号认上但指纹变了的，条目照旧、
 记 `fp_prev` 并标 `fp_changed`，以后怎么处理再定。人工撤下的条目，机器下一轮仍判待审也**不放回**（只更新字段）。
 
-整张 `pending.json` 仍照旧导出（`export_sheet`），网站与统计不用改就能读；每格多带 `id`、`ver`。
+整张 `pending.json` 已不再导出（11-28，land 停导）：网站读 Worker `/v1/web/pending-doc`，条目是唯一真源。`export_sheet` 还在用：`ops/release_gates.sheet_from_items`（放行闸、close_check 读待审单时由条目现拼）与测试夹具；线上网站没有读者。
 """
 
 from __future__ import annotations
@@ -429,7 +429,7 @@ def rev_cell_map(store: ItemStore, rev: str) -> dict[str, str]:
 
 
 def export_sheet(store: ItemStore, head: dict | None = None) -> dict:
-    """条目 → 整张 `pending.json`（网站、统计照旧读）。单头（rev、cv_version、sprites、sent…）取 `head`，
+    """条目 → 整张单形状的 dict（放行闸 `release_gates.sheet_from_items` 与测试用；网站已不读整张单）。单头（rev、cv_version、sprites、sent…）取 `head`，
     `cells[]` 由条目现算（open 与 resolved），撤下的进 `withdrawn[]`。每格带 `id`、`ver`。"""
     doc = {k: v for k, v in (head or {}).items() if k not in _ITEM_KEYS}
     cells = []

@@ -28,6 +28,7 @@ import hashlib
 import re
 import io
 import json
+import sys
 import shutil
 import tarfile
 import time
@@ -43,6 +44,8 @@ def _client():
 
 
 def _bucket(src) -> str:
+    if src.branch == "main":      # 不用问 cv（`guji-manager api` 读 main 时可以没装 cv）
+        return "main"
     from .._cv import is_exp_branch
     return "exp" if is_exp_branch(src.branch) else "main"
 
@@ -70,9 +73,25 @@ def _prefix(ws: str, book: str) -> str:
     return f"products/{ws}/{book}"
 
 
-def _call(src, method: str, key: str, **kw):
+def _call(src, method: str, key: str, bucket: str | None = None, **kw):
     import urllib.parse
-    return src._call(method, "/v1/packs/" + urllib.parse.quote(key), query={"bucket": _bucket(src)}, **kw)
+    if method not in ("GET", "HEAD"):
+        from .. import dryguard
+        dryguard.guard(f"包 {method} {key[:60]}")
+    return src._call(method, "/v1/packs/" + urllib.parse.quote(key), query={"bucket": bucket or _bucket(src)}, **kw)
+
+
+def _read_manifest(src, key: str) -> tuple[dict, str | None]:
+    """读包清单 → (清单, 回落时为 "main"，否则 None＝本分支的桶)。实验分支在实验桶找不到时回落读 main 桶（只读；main 桶的包只增不改），
+    打一行「读自 main 桶」。写仍只写实验桶，回落读到的不回写（GUJI-780，CV0 12-01：实验分支单用 main 包铺底）。"""
+    try:
+        return json.loads(_call(src, "GET", f"{key}/manifest.json", raw=True)), None
+    except Exception as e:
+        if "404" not in str(e) or _bucket(src) != "exp":
+            raise
+        man = json.loads(_call(src, "GET", f"{key}/manifest.json", bucket="main", raw=True))
+        print(f"ⓘ 实验桶没有 {key}，读自 main 桶（只读，不回写实验桶）", file=sys.stderr)
+        return man, "main"
 
 
 def _tar_book(root: Path, book: str, steps: list[str] | None) -> tuple[bytes, int, dict[str, int]]:
@@ -225,6 +244,8 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
            "pack_sha256": hashlib.sha256(data).hexdigest()}
     if purity is not None:
         man["purity"] = purity
+    if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
+        man["digest"] = products_digest(root, book)
     if unchanged:
         man["unchanged_from"] = unchanged
     _call(src, "PUT", f"{pre}/manifest.json", data=json.dumps(man, ensure_ascii=False, indent=1).encode("utf-8"),
@@ -268,15 +289,56 @@ def _latest(book: str, src) -> str:
     return rows[-1]["name"]
 
 
-def main_label(book: str, src=None) -> str | None:
-    """这册 main 指针指着的标签；没标过 → None。指针只增不改，按时刻取最新一条。"""
+def main_pointer(book: str, src=None, ws: str | None = None) -> tuple[str, str] | None:
+    """这册最新一条 main 指针 → (UTC 时刻, 标签)；没标过 → None。指针只增不改，按时刻取最新一条。
+    `ws` 不给就按当前工作区认。"""
     src = src or _client()
-    pre = f"{_prefix(_ws_name(), book)}/{MAIN_DIR}/"
+    pre = f"{_prefix(ws or _ws_name(), book)}/{MAIN_DIR}/"
     keys = sorted(r["key"] for r in src._call("GET", "/v1/packs", query={"bucket": _bucket(src), "prefix": pre})["packs"]
                   if r["key"].endswith(".json"))
     if not keys:
         return None
-    return keys[-1][len(pre):-len(".json")].split("-", 1)[1]
+    at, label = keys[-1][len(pre):-len(".json")].split("-", 1)
+    return at, label
+
+
+def main_label(book: str, src=None, ws: str | None = None) -> str | None:
+    """这册 main 指针指着的标签；没标过 → None。"""
+    ptr = main_pointer(book, src, ws=ws)
+    return ptr[1] if ptr else None
+
+
+def pack_labels(book: str, src=None, ws: str | None = None) -> list[str]:
+    """这册存过的包标签（有 manifest 的），按名字排序。只列键，不取各包 manifest（要详情逐个 `pack_manifest`）。"""
+    src = src or _client()
+    pre = f"{_prefix(ws or _ws_name(), book)}/"
+    rows = src._call("GET", "/v1/packs", query={"bucket": _bucket(src), "prefix": pre})["packs"]
+    tail = "/manifest.json"
+    out = {r["key"][len(pre):-len(tail)] for r in rows if r["key"].startswith(pre) and r["key"].endswith(tail)}
+    return sorted(x for x in out if LABEL_RE.match(x))
+
+
+def pack_manifest(book: str, label: str, src=None, ws: str | None = None) -> dict:
+    """一个包的 manifest。"""
+    src = src or _client()
+    return json.loads(_call(src, "GET", f"{_prefix(ws or _ws_name(), book)}/{label}/manifest.json", raw=True))
+
+
+def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
+    """候选包与现 main 包的整册产物摘要（manifest 的 `digest`，存包时记）相同 → 现 main 的标签；否则 None。
+    补 `unchanged_from` 的缺口：那条只认本机取包记号，换机器、记号丢了就认不出（史記 11/28/31/34 的空跑包就是这样标上 main 的）。
+    任一边没记摘要（旧 manager 存的包、只打了几步的包）→ 不判，收轮检查（`round-check`）另有逐份比对。"""
+    d = man.get("digest")
+    if not d:
+        return None
+    cur = main_label(book, src)
+    if not cur or cur == label:
+        return None
+    try:
+        m2 = json.loads(_call(src, "GET", f"{_prefix(_ws_name(), book)}/{cur}/manifest.json", raw=True))
+    except Exception:  # noqa: BLE001 —— 现 main 的 manifest 取不到就不判，不挡标 main
+        return None
+    return cur if m2.get("digest") == d else None
 
 
 def promote(book: str, label: str, note: str = "", src=None, why: str | None = None) -> str:
@@ -303,6 +365,10 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     if man.get("unchanged_from") and not (why or "").strip():
         raise ValueError(f"包 {label} 与铺底包 {man['unchanged_from']} 的产物一字不差（取包后本册一页都没重跑，"
                          f"多半是执行方空跑 0 页），不能标 main：重跑后再存；确要标加 --why \"<理由>\"")
+    same_as = _same_as_main(book, label, man, src) if not (why or "").strip() else None
+    if same_as:
+        raise ValueError(f"包 {label} 的产物摘要与现 main {same_as} 一字不差（存包前本册一页都没重跑，"
+                         f"多半是执行方空跑 0 页、旧包换了名），不能标 main：重跑后再存；确要标加 --why \"<理由>\"")
     pur = man.get("purity")
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     from .. import __version__ as mgr_ver
@@ -326,13 +392,13 @@ def fetch_products(book: str, dest_root: Path, label: str | None = None, force: 
     if not label:
         label = main_label(book, src)
     name = f"{_prefix(_ws_name(), book)}/{label}" if label else _latest(book, src)
-    man = json.loads(_call(src, "GET", f"{name}/manifest.json", raw=True))
+    man, bucket = _read_manifest(src, name)
     dest = Path(dest_root) / book
     if dest.exists() and any(dest.iterdir()) and not force:
         raise FileExistsError(f"{dest} 已有产物；要覆盖加 --force，或用 --to 解到别处（如对比用的空目录）")
     buf = io.BytesIO()
     # 段并发预取（11-21 ZM collect：每册取包逐段串行，单连接约 11 MB/s，是收单的大头）
-    for p, chunk in zip(man["parts"], _parts_in_order(src, name, man["parts"])):
+    for p, chunk in zip(man["parts"], (_parts_in_order(src, name, man["parts"], bucket) if bucket else _parts_in_order(src, name, man["parts"]))):
         if hashlib.sha256(chunk).hexdigest() != p["sha256"]:
             raise ValueError(f"{name}/{p['name']} sha256 对不上，包坏了，不解")
         buf.write(chunk)
@@ -346,7 +412,10 @@ def fetch_products(book: str, dest_root: Path, label: str | None = None, force: 
                 raise ValueError(f"包里有不合规的路径：{m.name}")
         mem = None
         if steps:
+            from ..products_io import DECIDE_STEPS, is_decide_step
             want = set(steps)
+            if any(is_decide_step(s) for s in want):   # 旧包目录永远是 seed_admit/，新包是 char_decide/（cv P3）
+                want |= set(DECIDE_STEPS)
             mem = [m for m in tf.getmembers() if len(Path(m.name).parts) == 2 or Path(m.name).parts[1] in want]
         if hasattr(tarfile, "data_filter"):
             tf.extractall(dest_root, members=mem, filter="data")
@@ -411,13 +480,13 @@ def push_file(key: str, path: Path, src=None, gzip_level: int | None = None) -> 
 FETCH_THREADS = 8
 
 
-def _parts_in_order(src, key: str, parts: list[dict]):
+def _parts_in_order(src, key: str, parts: list[dict], bucket: str | None = None):
     """按顺序逐段产出内容，后面几段并发预取（一段 64 MB 串行取，字体域 1.8 GB 要好几分钟）。"""
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=FETCH_THREADS) as ex:
         futs = []
         for i, p in enumerate(parts):
-            futs.append(ex.submit(_call, src, "GET", f"{key}/{p['name']}", raw=True))
+            futs.append(ex.submit(_call, src, "GET", f"{key}/{p['name']}", bucket=bucket, raw=True))
             if i + 1 >= FETCH_THREADS:
                 yield futs.pop(0).result()
         for f in futs:
@@ -429,7 +498,7 @@ def fetch_file(key: str, dest: Path, src=None) -> int:
     整份 sha256 对上才换到 `dest`。返回原文件字节数。"""
     import zlib
     src = src or _client()
-    man = json.loads(_call(src, "GET", f"{key}/manifest.json", raw=True))
+    man, bucket = _read_manifest(src, key)
     z = zlib.decompressobj(31) if man.get("encoding") == "gzip" else None
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -438,7 +507,7 @@ def fetch_file(key: str, dest: Path, src=None) -> int:
     n = 0
     try:
         with open(tmp, "wb") as out:
-            for p, chunk in zip(man["parts"], _parts_in_order(src, key, man["parts"])):
+            for p, chunk in zip(man["parts"], (_parts_in_order(src, key, man["parts"], bucket) if bucket else _parts_in_order(src, key, man["parts"]))):
                 if "sha256" in p and hashlib.sha256(chunk).hexdigest() != p["sha256"]:
                     raise ValueError(f"{key}/{p['name']} sha256 对不上，不落盘")
                 blk = z.decompress(chunk) if z is not None else chunk

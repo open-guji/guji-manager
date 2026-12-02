@@ -10,6 +10,7 @@
 下一次重放即可命中。提示词版本不同的不改键（换版本本来就是要作废）。只读产物；--rekey 只追加裁定事件，推库照常 `guji db sync`。
 """
 from __future__ import annotations
+from .products_io import RULING_STEP, decide_pages, layer
 
 import argparse
 import json
@@ -55,12 +56,12 @@ def check(products: Path, book: str, store) -> list[dict]:
     from ._cv import llm_questions_of_page, ruling_ctx_hash
     by_cell = _rulings_by_cell(store)
     rows = []
-    for f in sorted((Path(products) / book / "seed_admit").glob("p*.json")):
+    for f in sorted(decide_pages(Path(products) / book)):
         try:
             doc = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        machine = {c.get("id"): c.get("char") for col in doc.get("seed_admit", doc).get("columns") or []
+        machine = {c.get("id"): c.get("char") for col in layer(doc).get("columns") or []
                    for c in col.get("chars") or []}
         ref: dict[str, str] = {}
         try:
@@ -70,7 +71,7 @@ def check(products: Path, book: str, store) -> list[dict]:
         except (OSError, ValueError):
             pass
         cands: dict[str, set[str]] = {}
-        for col in doc.get("seed_admit", doc).get("columns") or []:
+        for col in layer(doc).get("columns") or []:
             for c in col.get("chars") or []:
                 ks: set[str] = set()
                 for sv in (((c.get("evidence") or {}).get("group") or {}).get("solvers") or []):
@@ -100,17 +101,28 @@ VIS_VERS = ("vis-o1", "src-1", "ctx-m1")      # seed_admit 终审／看图裁定
 VIS_SUBS = frozenset({"Z", "N"})               # seed_admit _VIS_RULING_SPECS 里 ctx-m1 缺省收的子类
 
 
+class _VW(tuple):
+    """(记录, 左窗, 右窗)；``old`` 是旧口径窗口 (left, right)，``src``＝新口径来源（vis_ctx_stable）。"""
+    old = None
+    src = None
+
+    def __new__(cls, rec, left, right, old=None, src=None):
+        o = super().__new__(cls, (rec, left, right))
+        o.old, o.src = old, src
+        return o
+
+
 def _vis_window(doc: dict, amap: dict[str, str]) -> dict[str, tuple]:
     """一页 seed_admit 产物 → {格: (记录, 左窗, 右窗)}，取法同 seed_admit 5c `_vis_ruling_pass`（读序、跳 excluded、
     邻格 5c 时已放行用放行字否则用整理本对位字）。产物是整遍跑完的状态：5c 之后才放行／降审的邻格按当时状态退回
     （`final_review.pack.vis_windows`）；格带 `evidence.vis_ctx`（cv 当场记的窗口）时直接用它。"""
     from ._cv import CTX_WIDTH, PageAdmit, sort_by_reading
     from .final_review.pack import vis_windows
-    page = PageAdmit.model_validate(doc.get("seed_admit", doc))
+    page = PageAdmit.model_validate(layer(doc))
     seq = [r for c in sorted(page.columns, key=lambda c: c.col) for r in sort_by_reading(c.chars)
            if not (r.doubts and "excluded" in r.doubts)]
     w = vis_windows(seq, amap, CTX_WIDTH)
-    return {r.id: (r, *w[r.id][:2]) for r in seq}
+    return {r.id: _VW(r, *w[r.id][:2], old=getattr(w[r.id], "old", None), src=getattr(w[r.id], "src", None)) for r in seq}
 
 
 def _diff(ctx: dict | None, left: str, right: str) -> str:
@@ -123,7 +135,7 @@ def _diff(ctx: dict | None, left: str, right: str) -> str:
 
 def vis_reason(v: dict, rec, left: str, right: str, ref_now: str, subs: frozenset,
                override: tuple | None = None, store=None, anchored: bool = True, ts: str | None = None,
-               cp_targets: frozenset = frozenset()) -> tuple[str, bool]:
+               cp_targets: frozenset = frozenset(), old_win: tuple | None = None) -> tuple[str, bool]:
     """终审看图裁定没放行的原因（按 seed_admit 判的次序）→ (原因, 能不能按产物窗口补键)。
     `store` 给了就核裁定库按这个窗口键实际取到的是不是这一条；`anchored`＝这页 align_ref 锚定了（没锚定管线不认整理本字）。"""
     from ._cv import ruling_ctx_hash
@@ -148,7 +160,8 @@ def vis_reason(v: dict, rec, left: str, right: str, ref_now: str, subs: frozense
         return f"整理本对位字变了（裁定时 {v.get('ref') or '空'}，现 {ref_now or '空'}）", False
     if not (v.get("ctx") or {}).get("hash"):
         return "裁定没写 ctx.hash：裁定库按窗口键永远取不到它，要按产物窗口补键", not half_cell(rec)
-    if v["ctx"]["hash"] != ruling_ctx_hash(left, right):
+    if v["ctx"]["hash"] != ruling_ctx_hash(left, right) and not (
+            old_win and v["ctx"]["hash"] == ruling_ctx_hash(old_win[0], old_win[1])):     # 新旧口径并查（cv #2375）
         return "窗口变了（邻格放行字或对位字变了）" + (f"；另{half}" if half else ""), not half
     if half:
         return half, False
@@ -217,12 +230,12 @@ def check_vis(products: Path, book: str, store, subs: frozenset = VIS_SUBS, over
         return []
     root = Path(products) / book
     rows = []
-    for f in sorted((root / "seed_admit").glob("p*.json")):
+    for f in sorted(decide_pages(root)):
         try:
             doc = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        cols = doc.get("seed_admit", doc).get("columns") or []
+        cols = layer(doc).get("columns") or []
         hit = [c for col in cols for c in col.get("chars") or [] if c.get("id") in by_cell and not c.get("admit")]
         if not hit:
             continue
@@ -246,7 +259,7 @@ def check_vis(products: Path, book: str, store, subs: frozenset = VIS_SUBS, over
             w = win.get(c["id"])
             rec, l, r = w if w is not None else (None, "", "")
             why, ok = vis_reason(v, rec, l, r, amap.get(c["id"], ""), subs, override, store=store, anchored=anchored,
-                                 ts=ts.get(c["id"]),
+                                 ts=ts.get(c["id"]), old_win=getattr(w, "old", None),
                                  cp_targets=cp_targets if not ((rec.evidence or {}).get("vis_ctx") if rec is not None else None) else frozenset())
             rows.append({"cell": c["id"], "组": f"O/{v.get('prompt_ver')}/{v.get('subclass') or ''}", "裁定字": v["char"],
                          "把握": "high", "原因": why,
@@ -274,9 +287,10 @@ def rekey_vis(rows: list[dict], batch: str, root=None) -> int:
         v["why"] = ("rekey:" + (v.get("why") or ""))[:60]
         seq += 1
         cell = v["cell"]
-        evs.append(make_event(batch, seq, RULING_KIND, EventTarget(step="seed_admit", unit="cell", key=cell,
+        human = v.get("level") == "human"       # 照抄来源级别：人判的换键后仍记人判（actor=user），level 缺失／unknown 照旧不补
+        evs.append(make_event(batch, seq, RULING_KIND, EventTarget(step=RULING_STEP, unit="cell", key=cell,
                                                                     book=cell.split(":")[0] if cell.count(":") == 3 else None),
-                              v, actor="model"))
+                              v, **({"actor": "user", "reviewer": str(v.get("by") or "")} if human else {"actor": "model"})))
     from .ctx_ruling import append_or_exit
     append_or_exit(log, evs)
     return len(evs)
@@ -320,6 +334,37 @@ def old_ver_ok(r: dict, q: dict, cands: set[str]) -> str | None:
     return None
 
 
+def _put_keep_level(store, src: dict, *args, **kw) -> dict:
+    """换键另写一条裁定，**来源级别照抄原裁定**（cv #2461 评测口径：只读 level=ai／machine，人判与来源不明一律跳）。
+    - 原条 level=human：`put(human_by=原 by)`，仍记 actor=user；
+    - 原条 level=ai／machine：照常 `put`（cv 新版写 level=ai）；
+    - 原条没 level／unknown：不许借换键洗成 ai——内存里照常放，落盘事件去掉 put 补的 level／by（来源不明照旧）。"""
+    lv = src.get("level")
+    if lv == "human":
+        return store.put(*args, human_by=str(src.get("by") or "unknown"), **kw)
+    if lv in ("ai", "machine"):
+        return store.put(*args, **kw)
+    persist, store.persist = store.persist, False
+    try:
+        p = store.put(*args, **kw)
+    finally:
+        store.persist = persist
+    if p.get("by") == kw.get("model") and p.get("level") == "ai":   # cv ≥#2461 才补这两个键；老 cv 没写，不动
+        p.pop("level", None)
+        p.pop("by", None)
+    if lv:
+        p["level"] = lv                    # 明写了 unknown 的照抄
+    if persist:
+        from ._cv import RULING_KIND, EventTarget, make_event
+        cell = kw.get("cell")
+        seq = max((e.seq for e in store.log.read(store._batch, raw=True)), default=0) + 1
+        book = cell.split(":", 1)[0] if cell and ":" in cell else None         # 同 cv put（step 也照它写 seed_admit）
+        store.log.append([make_event(store._batch, seq, RULING_KIND,
+                                     EventTarget(step="seed_admit", unit="cell", key=cell or f"ctx:{p['ctx']['hash']}", book=book),
+                                     p, actor="model")], validate=False)
+    return p
+
+
 def rekey(rows: list[dict], store, accept_old_ver: bool = False) -> int:
     n = 0
     for x in rows:
@@ -333,9 +378,9 @@ def rekey(rows: list[dict], store, accept_old_ver: bool = False) -> int:
         if not char:
             continue
         why = ("rekey:" if r.get("prompt_ver") == q["ver"] else f"rekey-ver {r.get('prompt_ver')}→{q['ver']}:") + (r.get("why") or "")
-        store.put(q["group"], q["ver"], q["l"], q["r"], char=char, conf=r.get("conf"),
-                  why=why[:60], model=r.get("model") or "session", cell=q["cell"],
-                  pending_reason=r.get("pending_reason"))
+        _put_keep_level(store, r, q["group"], q["ver"], q["l"], q["r"], char=char, conf=r.get("conf"),
+                        why=why[:60], model=r.get("model") or "session", cell=q["cell"],
+                        pending_reason=r.get("pending_reason"))
         n += 1
     return n
 
@@ -373,7 +418,7 @@ def cmd(a) -> None:
         print(f"按产物窗口补写文意裁定 {n} 条、终审裁定 {nv} 条（批次 {a.batch}）；guji db sync 推库后重放 seed_admit 即命中", file=sys.stderr)
 
 
-FETCH_STEPS = ("seed_admit", "align_ref")
+FETCH_STEPS = ("char_decide", "seed_admit", "align_ref")   # 定字两名并认（cv P3）
 ANCHOR_FETCH_STEPS = FETCH_STEPS + ("row_segment", "row_segment_runs", "cell_shrink")   # page_cells_sha 要读的两份产物
 
 
@@ -407,12 +452,12 @@ def _ctx_ruling(rec: dict):
 
 def _cells_of(root: Path, book: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    for f in sorted((Path(root) / book / "seed_admit").glob("p*.json")):
+    for f in sorted(decide_pages(Path(root) / book)):
         try:
             doc = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        for col in doc.get("seed_admit", doc).get("columns") or []:
+        for col in layer(doc).get("columns") or []:
             for c in col.get("chars") or []:
                 if c.get("id"):
                     out[c["id"]] = c

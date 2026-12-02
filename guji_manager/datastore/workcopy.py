@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,14 +42,24 @@ BORROW_STATE = ".borrowed-state.json"
 #: 共享层的只读工作区（共享方案 3.2 节）：普通 push／sync 一律拒绝，只有升级脚本能写；
 #: ``glyphlib-*`` 每版一个工作区，只能写新开的版本（sheldon 10-19：升级时脚本可写）
 SHARED_PREFIX = "glyphlib-"
-SHARED_NAMES = frozenset({"corpus-base", "pua-wyg"})
+SHARED_NAMES = frozenset({"corpus-base", "pua-wyg", "pua-wenyuange"})
 #: 单个工作区里按版本目录出的共享层（``corpus-base`` 的 ``b<M>``、``pua-wyg`` 的 ``v<N>``）：升级脚本只能加新版本，
 #: 已有版本目录里的文件一概不许改、不许删（出新版不覆盖）。键＝工作区名，值＝版本目录所在前缀
-VERSIONED_SHARED = {"pua-wyg": "config/pua-wyg/"}
+VERSIONED_SHARED = {"pua-wyg": "config/pua-wyg/", "pua-wenyuange": "config/pua-wenyuange/"}
+#: 配置组（cv 组层，CV0 2026-11-28）：每组一个工作区 ``group-<组>``，版本文件 ``config/group/v<N>.yaml`` 只增不改
+GROUP_PREFIX = "group-"
+GROUP_DIR = "config/group/"
 
 
 def is_shared_ws(ws: str) -> bool:
-    return ws.startswith(SHARED_PREFIX) or ws in SHARED_NAMES
+    return ws.startswith(SHARED_PREFIX) or ws.startswith(GROUP_PREFIX) or ws in SHARED_NAMES
+
+
+def versioned_prefix(ws: str) -> str | None:
+    """按版本出的共享层里「已发布不可改」的前缀；不是这种共享层返回 None。"""
+    if ws.startswith(GROUP_PREFIX):
+        return GROUP_DIR
+    return VERSIONED_SHARED.get(ws)
 
 
 class StaleBase(RuntimeError):
@@ -319,6 +330,25 @@ def _local(ws_dir: Path, data: Path):
     return f
 
 
+#: 另一个数据根（如执行机常用的 ``~/.guji-data``）：拉库时该根下同一工作区的副本里、整文件 sha 与库里一致的文本和图
+#: 直接用，不再向库和 R2 要。只读它、不改它（文本读字节，图核 sha 后硬链进按 sha 的图缓存）。bench 拉自己的
+#: ``bench-cache/datahome`` 时设（11-30 CV0：执行机冷拉全唐文中心库 4–10 分钟，大头是 8.2 万张字形图）。
+REUSE_HOME_ENV = "GUJI_PULL_REUSE_HOME"
+
+
+def _reuse_home_data(m: dict, data: Path) -> Path | None:
+    root = os.environ.get(REUSE_HOME_ENV)
+    if not root or not m.get("ws"):
+        return None
+    other = Path(root).expanduser() / str(m.get("branch") or "main") / str(m["ws"])
+    try:
+        if not other.is_dir() or other.resolve() == Path(data).resolve():
+            return None
+    except OSError:
+        return None
+    return other
+
+
 # ---- 工作区快照（新机器整拉殿本走中心库约 50 MB、读行多；快照包约 6–7 MB 走 R2，不计 D1 读行）----
 
 SNAPSHOT_ENV = "GUJI_DATA_SNAPSHOT"      # 设 0 关掉快照（不下也不传）
@@ -407,18 +437,78 @@ def _materialize(src, ws: str, tmp: Path, cache, bucket: str, retries: int = 3,
     from .materialize import MaterializeError, materialize
     for _ in range(retries):
         r0 = src.status()
+        defer: list[str] = []
         try:
             stats = materialize(src, ws, tmp, prefixes, cache=cache, bucket=bucket, reuse=reuse, exclude=exclude,
-                           repair_gaps=repair_gaps)
+                                repair_gaps=repair_gaps, defer=defer)
         except MaterializeError:
-            # 先读 source_files、后读行：中间有人推了新行（如 admissions.jsonl 追加），行数对不上会报
-            # 「超出 n_lines」或 sha 不符。读的过程中工作区有新写入就重读，否则是真不一致，照抛（10-23 A30 sync 撞上）
             if src.status() == r0 or not src.changes_since(ws, r0, limit=1):
                 raise
             continue
-        if src.status() == r0 or not src.changes_since(ws, r0, limit=1):
+        moved = not (src.status() == r0 or not src.changes_since(ws, r0, limit=1))
+        if not defer and not moved:
             return r0, stats
+        if defer and not moved:
+            # 先读 source_files、后读行：读的过程中没人写还对不上，是真不一致，照抛（10-23 A30 sync 撞上）
+            raise MaterializeError(f"还原后对不上 {len(set(defer))} 个（如 {sorted(set(defer))[:3]}）")
+        # 读的过程中工作区有新写入（如 GM4 定时 collect／sync）：整读以 r0 为准不作废，只把 r0 之后改过的文件
+        # 和没对上的文件增量补读（几秒），补到某一轮读的过程中没有新写入为止（CV0／GM4 12-01，原先整读重来，
+        # 殿本整读约 9 分钟，期间一有写入就白读，bench 拉库连败）
+        rev, n = _catch_up(src, ws, tmp, cache, bucket, r0, set(defer), reuse, prefixes, exclude)
+        return rev, {**stats, "caught_up": n, "deferred": len(set(defer))}
     raise SystemExit("读的过程中工作区一直有新写入，稍后再拉")
+
+
+def _pin_base(base: dict[str, str], local) -> dict[str, str]:
+    """补读后装上的是 rev rN 时的版本，之后读的库里清单可能已含 rN 之后的写入：清单里文本文件 sha 与本机不同的，
+    按本机记（rN 之后的改动下次增量拉会补上；不这样做下次拉会把它当成本机没推的改动）。"""
+    out = dict(base)
+    for rel, sha in base.items():
+        if rel.endswith(SNAPSHOT_SKIP_EXT):
+            continue
+        p = local(rel)
+        if p is not None:
+            got = sha256(p.read_bytes())
+            if got != sha:
+                out[rel] = got
+    return out
+
+
+#: 整读后增量补读最多几轮（每轮自己要求读的过程中没有新写入）
+CATCH_UP_ROUNDS = 8
+
+
+def _catch_up(src, ws: str, tmp: Path, cache, bucket: str, rev: int, extra: set[str], reuse,
+              prefixes: tuple[str, ...] = (WS_YAML,) + SCOPE, exclude: tuple[str, ...] = ()) -> tuple[int, int]:
+    """整读（以 ``rev`` 为准）之后，把 ``rev`` 之后库里改了的文件和 ``extra`` 按库里现在的版本补进 ``tmp``。
+    返回 (一致的 rev, 补的文件数)；补 ``CATCH_UP_ROUNDS`` 轮还不一致（一直在写，或改动太多不能增量）就报错。"""
+    side = tmp.with_name(tmp.name + ".catchup")
+    try:
+        for _ in range(CATCH_UP_ROUNDS):
+            d = _materialize_delta(src, ws, side, cache, bucket, {}, rev, reuse=reuse, extra=frozenset(extra))
+            if d is None:
+                continue
+            rev2, _, st = d
+            keep = lambda rel: rel.startswith(prefixes) and not rel.startswith(tuple(exclude) or ("\0",))  # noqa: E731
+            paths = {x for x in set(st.get("paths") or ()) | set(extra) if keep(x)}
+            got = ({q.relative_to(side).as_posix() for q in side.rglob("*") if q.is_file()} if side.exists() else set())
+            got = {x for x in got if keep(x)}
+            for rel in paths - got:                  # 库里已经没有这个文件：删掉整读时写下的旧版
+                old = tmp / rel
+                if old.is_file():
+                    old.unlink()
+            for rel in got:
+                dst = tmp / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(side / rel, dst)
+            return rev2, len(paths)
+        # 补不齐：明确报错、说清哪些文件一直在变，不装不一致的库（CV0 12-01）
+        d = _remote_delta(src, ws, rev, extra)
+        busy = sorted((d[0] | d[2]) if d else extra)
+        raise SystemExit(f"读的过程中工作区一直有新写入，补读 {CATCH_UP_ROUNDS} 轮仍没读到一致的版本"
+                         f"（rev {rev} 之后在变的文件 {len(busy)} 个，如 {busy[:5]}）；请写入方暂停后再拉")
+    finally:
+        shutil.rmtree(side, ignore_errors=True)
 
 
 #: 增量拉（只取基准 rev 之后库里改了的文件，11-18）：设 1 退回整拉（每次都读整个工作区的清单和文件）
@@ -609,6 +699,7 @@ def _materialize_delta(src, ws: str, tmp: Path, cache, bucket: str, base: dict[s
                 shutil.copyfile(cache.path(sha), tmp / p)
         if src.status() == r0 or not src.changes_since(ws, r0, limit=1):
             return r0, remote, {"scan": "incremental", "changed_files": len(changed), "files": len(texts),
+                                "paths": want,
                                 "patched": len(patched),
                                 "reused": reused, "fetched": fetched, "images": len(images) - len(absent)}
     return None
@@ -904,25 +995,60 @@ def refresh_corpus_base(src, ws_dir: Path, *, cache=None, bucket: str = "main", 
 
 
 def refresh_pua_table(src, ws_dir: Path, *, cache=None, bucket: str = "main", always: bool = False) -> int | None:
-    """有书（册 yaml／``book_defaults.yaml``）钉了 ``pua_table_pin``（或 ``always``）时，把共享层 ``pua-wyg`` 拉成只读副本。
-    返回 rev；用不到返回 None。库里还没有共享层时报错（钉了版本却拉不到，不能悄悄读空表）。"""
-    from ..ops.pua_table import PUA_DIR, PUA_WS, pins_in
+    """有书（册 yaml／``book_defaults.yaml``）钉了 ``pua_table_pin``（或 ``always``）时，把钉到的版本所在共享层
+    （v1 ``pua-wyg``，v2 起 ``pua-wenyuange``，``pua_table.pua_ws``）拉成只读副本。返回 rev（拉了几个取最大）；
+    用不到返回 None。钉了却拉不到报错（不能悄悄读空表）；``always`` 时 ``pua-wenyuange`` 库里还没有不算错。"""
+    from ..ops.pua_table import ALL_WS, PUA_WS, pins_in, pua_ws
     from .materialize import MaterializeError
     m = central_marker(Path(ws_dir)) or {}
-    if not m or m.get("ws") == PUA_WS:
+    if not m or m.get("ws") in ALL_WS:
         return None
-    if not always:
-        try:
-            if not pins_in(data_dir(Path(ws_dir))):
-                return None
-        except SystemExit:
-            return None
     try:
-        rev, _ = readonly_copy(src, PUA_WS, str(m.get("branch") or "main"), (PUA_DIR + "/",),
-                               cache=cache, bucket=bucket)
-    except MaterializeError as e:
-        raise SystemExit(f"中心库里还没有 PUA 码表共享层（{PUA_WS}）：先 guji pua-table publish（{e}）") from e
-    return rev
+        pins = pins_in(data_dir(Path(ws_dir)))
+    except SystemExit:
+        pins = set()
+    if not pins and not always:
+        return None
+    need = {pua_ws(n) for n in pins} | ({PUA_WS} if always else set())
+    optional = set(ALL_WS) - {pua_ws(n) for n in pins} - {PUA_WS} if always else set()
+    branch = str(m.get("branch") or "main")
+    revs = []
+    for ws in [w for w in ALL_WS if w in need | optional]:
+        try:
+            rev, _ = readonly_copy(src, ws, branch, (f"config/{ws}/",), cache=cache, bucket=bucket)
+        except MaterializeError as e:
+            if ws in optional:
+                continue
+            raise SystemExit(f"中心库里还没有 PUA 码表共享层（{ws}）：先 guji pua-table publish（{e}）") from e
+        revs.append(rev)
+    return max(revs) if revs else None
+
+
+def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> dict[str, int]:
+    """书的基础配置写了 ``groups.config: <组>@<版>`` 时，把 ``group-<组>`` 拉成只读副本（cv 组层，CV0 2026-11-28）。
+    返回 ``{工作区: rev}``；没引用组返回空。库里没有该组、或副本里没有钉的那一版 → 报错（不能当成没组：
+    入组的书删了同值键后，没组就会整批改值）。"""
+    from ..ops.group_config import config_refs, rename_warning, version_file
+    from .materialize import MaterializeError
+    m = central_marker(Path(ws_dir)) or {}
+    if not m or str(m.get("ws") or "").startswith(GROUP_PREFIX):
+        return {}
+    refs = config_refs(data_dir(Path(ws_dir)))
+    out: dict[str, int] = {}
+    branch = str(m.get("branch") or "main")
+    for name, ver in refs:
+        gws = GROUP_PREFIX + name
+        w = rename_warning(name, ver)
+        if w:                                        # 旧名冻结只读照样拉，只提示改名（2026-11-29）
+            print(f"⚠ {w}", file=sys.stderr)
+        try:
+            rev, _ = readonly_copy(src, gws, branch, (GROUP_DIR,), cache=cache, bucket=bucket)
+        except MaterializeError as e:
+            raise SystemExit(f"书配置钉了配置组 {name}@{ver}，但中心库里没有 {gws}（{e}）：先 guji config-group publish") from e
+        if not version_file(borrowed_root(gws, branch), ver).is_file():
+            raise SystemExit(f"书配置钉了配置组 {name}@{ver}，但 {gws} 里没有 v{ver}：确认版本号，或先 guji config-group publish")
+        out[gws] = rev
+    return out
 
 
 #: 按需拉取（2026-11-02）：``GUJI_PULL_EXCLUDE``（逗号分隔的路径前缀）或 ``guji db pull --exclude`` 给的前缀不拉。
@@ -979,6 +1105,10 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
     if tmp.exists():
         shutil.rmtree(tmp)
     reuse = _local(ws_dir, data)
+    other = _reuse_home_data(m, data)
+    if other is not None:                        # bench 自己的副本缺的，先用本机常用副本里同 sha 的（只读，见 REUSE_HOME_ENV）
+        mine, theirs = reuse, _local(ws_dir, other)
+        reuse = lambda rel: mine(rel) or theirs(rel)  # noqa: E731
     seed = data.parent / f".{data.name}.seed"
     seed_rev = _seed_from_snapshot(src, ws, seed) if st is None and _snapshots_on(src) else None
     if seed_rev is not None:                     # 新机器：先用快照里的文件，库里只要之后变了的
@@ -999,6 +1129,8 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
             shutil.rmtree(seed, ignore_errors=True)
         written, removed = _install(tmp, ws_dir, data)
         base = _db_manifest(src, ws)
+        if stats.get("caught_up"):
+            base = _pin_base(base, _local(ws_dir, data))
         stats = {"scan": "full", **stats}
     if exclude:
         base = {k: v for k, v in base.items() if not any(k.startswith(x) for x in exclude)}
@@ -1011,6 +1143,9 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
     pt = refresh_pua_table(src, ws_dir, cache=cache, bucket=bucket)
     if pt is not None:
         out["pua_table"] = pt
+    gc = refresh_group_configs(src, ws_dir, cache=cache, bucket=bucket)
+    if gc:
+        out["group_configs"] = gc
     fp = (st or {}).get("glyph_db_fp")
     bsig = (st or {}).get("borrow", [])
     # 没重建就记下「库比账本旧」，重建了再清。新机器第一次拉（还没有状态）不记：那时本机多半还没有 glyph.db
@@ -1130,7 +1265,7 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
     if is_shared_ws(sc.ws) and not shared_writer:
         raise SystemExit(f"{sc.ws} 是共享层的只读工作区（共享方案 3.2 节），普通 push／sync 不能写；"
                          f"由升级脚本出新版本")
-    vpre = VERSIONED_SHARED.get(sc.ws)
+    vpre = versioned_prefix(sc.ws)
     if shared_writer and vpre:                         # 按版本目录出的共享层：旧版本只读，只许加新版本
         frozen = sorted(c for c in changed if c.startswith(vpre) and c in st.get("base", {}))
         if frozen:
@@ -1611,6 +1746,9 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
         pt = refresh_pua_table(src, ws_dir, cache=cache, bucket=bucket)
         if pt is not None:
             out["pua_table"] = pt
+        gc = refresh_group_configs(src, ws_dir, cache=cache, bucket=bucket)
+        if gc:
+            out["group_configs"] = gc
     if not src.changes_since(ws, int(st["rev"]), limit=1):
         if not mine:
             return {**out, "action": "nothing"}

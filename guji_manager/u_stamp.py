@@ -145,11 +145,14 @@ def stamp_rulings(evs: list, ref: Callable[[str], object] | None = None) -> int:
 
 def stamp_human(evs: list, ref: Callable[[str], object] | None = None) -> int:
     """`unit=cell` 的人裁事件盖 `target.anchor["u"]`。→ 盖了几条。已有的不动。"""
+    from .u_exclude import why_excluded
     ref = ref or _cell_ref()
     n = 0
     for e in evs:
         t = getattr(e, "target", None)
         if t is None or t.unit != "cell" or "u" in (t.anchor or {}):
+            continue
+        if why_excluded(e):                    # u 回填排除名单（u_exclude）：不盖，require_u 会点名拒写
             continue
         u = u_of(t.key, ref)
         if u is not None:
@@ -181,6 +184,8 @@ def require_u(evs: list) -> None:
     for e in evs:
         t = getattr(e, "target", None)
         p = getattr(e, "payload", None) or {}
+        if getattr(e, "kind", None) in U_EXEMPT_KINDS:
+            continue
         if getattr(e, "kind", None) == "ctx_ruling":
             cell = p.get("cell")
             if isinstance(cell, str) and cell and _has_ledger(cell.split(":", 1)[0], cache) and not isinstance(p.get("u"), int):
@@ -188,9 +193,18 @@ def require_u(evs: list) -> None:
         elif t is not None and t.unit == "cell" and t.key and _has_ledger(str(t.key).split(":", 1)[0], cache) \
                 and not isinstance((t.anchor or {}).get("u"), int):
             bad.append(f"{e.id}（人裁 {t.key}）")
+    from .u_exclude import why_excluded
+    ex = [f"{e.id}（{why_excluded(e)}）" for e in evs if why_excluded(e) and any(b.startswith(f"{e.id}（") for b in bad)]
+    if ex:
+        raise UidRequired(f"{len(ex)} 条人裁在 u 回填排除名单里（guji_manager/u_exclude.py），不补 u、整批不写："
+                          f"{'、'.join(ex[:3])}{' …' if len(ex) > 3 else ''}")
     if bad:
         raise UidRequired(f"{len(bad)} 条写不出字格永久编号 u（册有身份账，格号不全或账上没这一格），整批不写："
                           f"{'、'.join(bad[:5])}{' …' if len(bad) > 5 else ''}。先 guji uid advance <册>")
+
+
+#: 不是「格级人裁／按格裁定」、不盖 u 也不要求 u 的事件种类：`vis_glyph` 是按图指纹（img_sha）存的看图缓存，`payload.cell` 只给人看。
+U_EXEMPT_KINDS = frozenset({"vis_glyph"})
 
 
 def lacks_u(kind, target: dict | None, payload: dict | None, has_ledger) -> str | None:
@@ -200,6 +214,8 @@ def lacks_u(kind, target: dict | None, payload: dict | None, has_ledger) -> str 
     绕过了 append 前盖 u，推库时在这里拦下（史記「歲暫歸一」批 11-25）。``has_ledger(册) -> bool``。"""
     t = target or {}
     p = payload or {}
+    if kind in U_EXEMPT_KINDS:
+        return None
     if kind == "ctx_ruling":
         cell = p.get("cell")
         if isinstance(cell, str) and ":" in cell and has_ledger(cell.split(":", 1)[0]) and not isinstance(p.get("u"), int):
@@ -252,7 +268,7 @@ def _stamp_all(evs: list) -> list:
     evs = list(evs)
     ref = _cell_ref()
     stamp_rulings([e for e in evs if getattr(e, "kind", None) == "ctx_ruling"], ref)
-    stamp_human([e for e in evs if getattr(e, "kind", None) != "ctx_ruling"], ref)
+    stamp_human([e for e in evs if getattr(e, "kind", None) not in ("ctx_ruling", *U_EXEMPT_KINDS)], ref)
     require_u(evs)
     return evs
 

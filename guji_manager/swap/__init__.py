@@ -31,7 +31,8 @@ import urllib.request
 from pathlib import Path
 
 WEB_REPO = "open-guji/kaiyuanguji-web"
-LIVE = "https://data.openguji.com/proof/{text_id}/{n:03d}.pending.json"
+LIVE = "https://data.openguji.com/proof/{text_id}/{n:03d}.pending.json"      # 仅 collect 的旧核线上还在用（整张单 11-27 起已不再发 COS，待 collect 改按条目后删）
+SITE_PENDING = "https://www.openguji.com/api/pending?book={text_id}&vol={n:03d}"      # 读者侧：网站由条目现拼待审格
 DIANBEN_ID = "96mid1ogzk"
 LEDGER_FILES = ("glyphs.jsonl", "exemplars.jsonl", "admissions.jsonl")
 MIN_FREE_GB = 3.0
@@ -78,8 +79,32 @@ def vol_no(book: str) -> int:
 
 
 def chapter_of(book: str) -> str:
-    """book-text 章号（三位，殿本、全唐文、史記都是一册一章、三位）。"""
-    return f"{vol_no(book):03d}"
+    """book-text 章号。册号位数按全书册数统一（用户 11-27 定）：读册 yaml 的生效配置（``volume_width``，
+    迁移期间没改号的书还写着 ``chapter_width``，照旧生效）；找不到册 yaml 时，册名是 ``volNN`` 的按老规矩三位，
+    册名纯数字的按册名位数。史記 ``vol17`` → ``17``、脉经 ``1`` → ``1``、殿本改号前 ``vol01`` → ``001``。"""
+    n = vol_no(book)
+    names = list(dict.fromkeys([book, f"{n:02d}", f"{n:03d}", str(n), f"vol{n:02d}"]))
+    try:
+        from importlib import import_module
+        cb = import_module("open_guji_cv.core.book")
+        from .._cv import volume_of
+        for nm in names:
+            try:
+                if cb._book_yaml_path(nm).exists():
+                    ch = volume_of(nm).chapter
+                    if ch:
+                        return ch
+            except Exception:  # noqa: BLE001 —— 没设工作区、yaml 坏了：试下一个名字
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    return f"{n:03d}" if not re.fullmatch(r"\d+", book) else str(n).zfill(len(book))
+
+
+def chapter_variants(ch: str) -> list[str]:
+    """同一章的各种补零写法（1、01、001），去重，原样在前。"""
+    d = ch.lstrip("0") or "0"
+    return list(dict.fromkeys([ch, d, d.zfill(2), d.zfill(3)])) if ch.isdigit() else [ch]
 
 
 def chunks(items: list, n: int):
@@ -227,14 +252,6 @@ def save_state(path: Path, state: dict) -> None:
     os.replace(tmp, path)
 
 
-def live_rev(text_id: str, n: int) -> str | None:
-    try:
-        with urllib.request.urlopen(LIVE.format(text_id=text_id, n=n) + f"?x={int(time.time())}", timeout=30) as r:
-            return json.load(r).get("rev")
-    except Exception:
-        return None
-
-
 def last_publish_age_hours() -> float | None:
     """最近一次 proofing-sync（任何触发方）离现在多少小时；查不到返回 None。
     定时收单每半小时一趟，每趟都发站会耗尽腾讯云每日 CDN purge 配额（11-23 LimitExceeded.DailyQuota），
@@ -275,6 +292,8 @@ def publish_batch(books: list[str], text_id: str, retries: int = 2) -> str:
     """对这批册触发**一次** proofing-sync（only=），等跑完，返回 conclusion（只有 ``success`` 才算发成）。
 
     触发前先等别的 run 跑完（串行，不并发）；被取消（cancelled，多半被别的触发顶掉）就等空闲后重发，最多 ``retries`` 次。"""
+    from .. import dryguard
+    dryguard.guard("触发网站发布 proofing-sync")
     only = ",".join(f"{text_id}/{chapter_of(b)}" for b in books)
     concl = "unknown"
     for attempt in range(retries + 1):

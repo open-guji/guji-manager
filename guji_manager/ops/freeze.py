@@ -68,6 +68,17 @@ def load_baseline(book, ws: Path) -> dict:
     raise FreezeError(f"工作区 git 里找不到快照分支 {ref}（先 `git fetch origin {ref}`）")
 
 
+def _decide_alias(root: Path, sub: str) -> Path | None:
+    """`<册>/seed_admit/<文件>` 与 `<册>/char_decide/<文件>` 互为别名（cv P3 改名；冻结快照是旧名，
+    `guji-cv decide migrate-name` 原地改名后文件在新名目录，内容不变）。不是定字步返回 None。"""
+    from ..products_io import DECIDE_NEW, DECIDE_OLD
+    parts = sub.split("/")
+    if len(parts) < 3 or parts[1] not in (DECIDE_NEW, DECIDE_OLD):
+        return None
+    parts[1] = DECIDE_OLD if parts[1] == DECIDE_NEW else DECIDE_NEW
+    return root.joinpath(*parts)
+
+
 def compare_products(baseline: dict, products_root: Path) -> dict:
     """快照里每个产物文件与现有产物逐个比 sha256。返回 {same, changed[], missing[]}。"""
     same, changed, missing = 0, [], []
@@ -80,6 +91,8 @@ def compare_products(baseline: dict, products_root: Path) -> dict:
         # 快照里的路径是 `products/<册>/<步>/<文件>`，落到产物根下去掉 `products/`
         sub = rel[len("products/"):] if rel.startswith("products/") else rel
         f = Path(products_root) / sub
+        if not f.is_file():
+            f = _decide_alias(Path(products_root), sub) or f
         if not f.is_file():
             missing.append(rel)
         elif sha256_file(f) != meta.get("sha256"):
@@ -120,7 +133,7 @@ def fresh_frozen(eng, pages, ws: Path, feedback_root: Path | None = None) -> dic
     # 规矩表：册配置／参数变 → 报警；代码、字形库、人裁变 → 不报警。
     # 旧条目没记册配置原值时 engine 只能说「代码或册配置变了」，分不清，单列请人核，不判失败。
     # 只因共享输入（语料、证人、格位表、字组……，`close_check.SHARED_PARAMS`）被别处更新：单列一句，不报警（复盘 I）。
-    cfg_changed, unclear, shared, not_counted = {}, {}, {}, 0
+    cfg_changed, unclear, shared, not_counted, pins_unapplied = {}, {}, {}, 0, 0
     for sid, d in st["steps"].items():
         for reason, n in (d.get("stale_reasons") or {}).items():
             fields = _shared_only(reason)
@@ -131,6 +144,8 @@ def fresh_frozen(eng, pages, ws: Path, feedback_root: Path | None = None) -> dic
                 cfg_changed[sid] = cfg_changed.get(sid, 0) + n
             elif reason.startswith("代码或册配置变了"):
                 unclear[sid] = unclear.get(sid, 0) + n
+            elif reason.startswith("钉子没用上"):      # cv #2477：钉子不进指纹，单列，不混进「代码／字形库变」
+                pins_unapplied += n
             else:
                 not_counted += n
     n_new = human_events_since(book.id, str(base.get("created") or ""), feedback_root)
@@ -148,10 +163,11 @@ def fresh_frozen(eng, pages, ws: Path, feedback_root: Path | None = None) -> dic
              *([f"共享输入被别处更新（不算失败，冻结记录里记一笔）：{'、'.join(f'{k}×{v}' for k, v in sorted(shared.items()))}"]
                if shared else []),
              f"基线后新人裁 {n_new} 条待落地",
+             *([f"钉子还没重跑生效 {pins_unapplied} 页（钉子晚于产物，重跑该页即生效）"] if pins_unapplied else []),
              f"代码／字形库变带来的过期 {not_counted} 页不计"]
     data = {"frozen": True, "changed": cmp["changed"][:50], "missing": cmp["missing"][:50],
             "config_changed": cfg_changed or None, "unclear_code_or_config": unclear or None,
             "shared_inputs": shared or None,
             "new_human_events": n_new,
-            "stale_not_counted": not_counted}
+            "stale_not_counted": not_counted, "pins_unapplied": pins_unapplied}
     return _item("1a", "产物新鲜（冻结基线）", FAIL if bad else PASS, "；".join(parts), data)

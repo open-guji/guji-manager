@@ -6,14 +6,17 @@
   seg-cards  --per-page 逐页.tsv --per-cell 逐格.tsv --out items.json   review/seg_causes.py 的输出 → 切分归因卡片
   build ... --exclude landed.json            撤掉已录入的格（点过即录入、不再上页；可给多个文件）
   expand     --cards page.cards.json --results DIR  把卡片页结果展开成逐格决定（ok/pick/seg/unclear/bad/follow/audit）
-  crop       --cells ids.txt --shrink-dir D --pages-dir D --out DIR   按 cell_shrink 字框裁审页图
+  crop       --cells ids.txt --shrink-dir D --pages-dir D --out DIR [--pack-dir '<包>/{vol}'] [--white]   按 cell_shrink 字框裁审页图（认备选切法列）
   char sheet|pull|ingest ...                冷启动快审页的生成与落库（char_grid；原 ai-team 冷启动快审流程模板）
   ledger     add|summary                    用时与改判台账（--from-results DIR 从结果文档入账）
   cp-items   --groups groups.json --cache DIR --out items.jsonl   按组看图的 groups.json → 码位定夺页 items
   unconfirmed --items items.jsonl --results DIR   列出还没确认的项（逐项文档里没有、也没翻过去的）
   closeout-sum --results DIR                  收口单：各去向的格数合计
   pair-events TYPE --items X.items.json --results DIR --book B --out events.jsonl [--apply --batch 批名 --reviewer 名]
-                                            形近字对比卡（near_pair）/库内刻例审阅卡（lib_audit）结果 → relabel/evict/near_form/confirm 事件；
+                                            形近字对比卡（near_pair）/库内刻例审阅卡（lib_audit）结果 → relabel/evict/near_form/ok/confirm 事件；
+                                            lib_audit 翻过的页上没点的刻例出 ok（--no-ok 关）；撤库保留字（evict_keep）单列
+                                            <out>.keep_human.jsonl，--apply 时自动跑 keep-human（人裁不作废；--no-keep-human 关）；
+                                            每条事件带人裁来源（level=human, by=审查人, channel=console）；
                                             缺省只写说明文件复核，--apply 才追加本机事件日志（推库、出 g 另要用户点头）
   ref-check-items --cells c.jsonl --shrink-dir D --pages-dir D --out items.jsonl   整理本真错复核页 items（疑整理本错排最前，带邻格条）
   ref-check-apply --results DIR --out 改字.tsv   复核页结果 → 改字的格（格号、旧字、新字、备注）
@@ -68,8 +71,11 @@ def main(argv=None):
     p.add_argument("--mode", choices=["check"], help="gold_sample：check＝核对模式（显示机器答案，只点对/错填字/看不清）")
     p.add_argument("--exclude", nargs="*", default=[], help="已录入格号文件（json 列表/jsonl/每行一个）")
     p.add_argument("--no-rest-ok", action="store_true", help="char_card：不要「本页其余都对」，没点的格不算对（难认字页）")
+    p.add_argument("--ink-fit", dest="ink_fit", action="store_true", default=None, help="字形库存图（256 画布）按墨迹外框放大显示（码位、字对、形近等页型缺省开）")
+    p.add_argument("--no-ink-fit", dest="ink_fit", action="store_false", help="不放大，按存图原样显示")
     p.add_argument("--root", help="glyph_quality：items 里图路径的相对根（dataset 分片目录）")
     p.add_argument("--all-crops", action="store_true", help="glyph_quality：信封里已有标签的字块也上页（复核用）")
+    p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
     p.add_argument("--box", type=int, help="glyph_quality：字块放大框边长（px，缺省 120）；cut_check：卡片图高（px，缺省 220，一屏放更多格就调小）")
     p = sub.add_parser("ab-items"); p.add_argument("--old", required=True); p.add_argument("--new", required=True)
     p.add_argument("--pages-dir", required=True, help="原页图目录"); p.add_argument("--page-name", default="{page}.png")
@@ -84,6 +90,8 @@ def main(argv=None):
     p.add_argument("--pages-dir", required=True, help="原页图目录；文件名用 --page-name 定")
     p.add_argument("--page-name", default="{page}.png", help="页图文件名模板，可用 {vol} {page} {page4}")
     p.add_argument("--out", required=True); p.add_argument("--pad", type=int, default=0)
+    p.add_argument("--pack-dir", help="产物包目录（可带 {vol}）：按收尾 char_decide／align_ref 的 alt_cols 换备选切法的列；不给时主切法找不到的格号退到备选那份")
+    p.add_argument("--white", action="store_true", help="出白底图：模糊后 Otsu 定墨掩膜、去小斑点，掩膜外置白、墨迹留原灰度")
     p = sub.add_parser("ledger"); p.add_argument("action", choices=["add", "summary"])
     p.add_argument("--ledger"); p.add_argument("--from-results"); p.add_argument("--type"); p.add_argument("--book")
     p = sub.add_parser("cp-items"); p.add_argument("--groups", required=True); p.add_argument("--cache", required=True)
@@ -107,7 +115,9 @@ def main(argv=None):
     p = sub.add_parser("cp-apply"); p.add_argument("--results", required=True); p.add_argument("--who", default="用户")
     p.add_argument("--items", help="出页时的 items.jsonl；给了就列出还没确认的组")
     p = sub.add_parser("unconfirmed"); p.add_argument("--items", required=True); p.add_argument("--results", required=True)
-    p = sub.add_parser("ctx2-export"); p.add_argument("--packs", required=True, help="<目录>/<册>/seed_admit/p*.json")
+    p = sub.add_parser("tail-gaps", help="疑似丢尾：人已按「本页没问题」（有 s_ 文档），却有格没有逐项文档")
+    p.add_argument("--results", required=True, help="后台结果文档目录（*.json，一份一个文档）")
+    p = sub.add_parser("ctx2-export"); p.add_argument("--packs", required=True, help="<目录>/<册>/char_decide（或旧名 seed_admit）/p*.json")
     p.add_argument("--groups", default="日曰,己已巳"); p.add_argument("--out", required=True)
     p.add_argument("--half", action="store_true", help="只取半格（小注）"); p.add_argument("--include-admitted", action="store_true")
     p = sub.add_parser("ctx2-import"); p.add_argument("--cells", required=True); p.add_argument("--a", required=True)
@@ -127,6 +137,7 @@ def main(argv=None):
     p.add_argument("--ref-trust", required=True, choices=["none", "medium", "high", "very_high"],
                    help="本书参校本可信度（书级，定了就不改）")
     p.add_argument("--col-len", type=int, default=21, help="每列字数，判列尾；0＝不判")
+    p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
     p.add_argument("--out", required=True, help="输出 jsonl，每行带 layer/why/pre/cands")
     p = sub.add_parser("hard-items"); p.add_argument("--items", required=True)
     p.add_argument("--shrink-dir", required=True); p.add_argument("--pages-dir", required=True)
@@ -139,6 +150,8 @@ def main(argv=None):
     p.add_argument("--book", required=True); p.add_argument("--out", required=True)
     p.add_argument("--source", default="review_pages"); p.add_argument("--apply", action="store_true")
     p.add_argument("--batch"); p.add_argument("--reviewer")
+    p.add_argument("--no-ok", action="store_true", help="lib_audit：翻过的页上没点的刻例不出 ok 事件")
+    p.add_argument("--no-keep-human", action="store_true", help="--apply 时不自动跑撤库保留字清单（keep-human）")
     a = ap.parse_args(argv)
 
     from . import build as build_mod, cards, ledger, preselect
@@ -155,10 +168,15 @@ def main(argv=None):
         (out / "stats.json").write_text(json.dumps(res["stats"], ensure_ascii=False, indent=1), encoding="utf-8")
         print(json.dumps(res["stats"], ensure_ascii=False))
     elif a.cmd == "build":
-        print(json.dumps(build_mod.build(a.type, build_mod.read_items(a.items), a.book, a.out,
+        from . import wenyi
+        items, n_wenyi = wenyi.drop_items(a.type, build_mod.read_items(a.items), wenyi.resolve(a.skip_groups))
+        if n_wenyi:
+            print(f"按文意判字组撤掉 {n_wenyi} 项（--skip-groups {a.skip_groups}）", file=sys.stderr)
+        print(json.dumps(build_mod.build(a.type, items, a.book, a.out,
                                          a.per_page, a.per_card, a.hint,
                                          build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok,
-                                         fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None)),
+                                         fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None),
+                                         ink_fit=a.ink_fit),
                          ensure_ascii=False))
     elif a.cmd == "cold-items":
         from . import cold_start
@@ -175,7 +193,9 @@ def main(argv=None):
         from . import layering as L
         ids = [r["id"] for r in build_mod.read_items(a.cells)] if a.cells.endswith(".jsonl") else \
             [x.strip() for x in Path(a.cells).read_text(encoding="utf-8").split() if x.strip()]
-        bp = L.BookParams(ref_trust=a.ref_trust, col_len=a.col_len or None, near_pairs=L.default_near_pairs())
+        from . import wenyi
+        bp = L.BookParams(ref_trust=a.ref_trust, col_len=a.col_len or None, near_pairs=L.default_near_pairs(),
+                          skip=wenyi.resolve(a.skip_groups), no_human=wenyi.no_human())
         counts = L.lib_counts_from_exemplars(a.exemplars) if a.exemplars else {}
         rows = [L.to_row(c, bp) for c in L.cells_from_pack(ids, a.pack_dir, counts)]
         _write_jsonl(a.out, rows)
@@ -210,7 +230,7 @@ def main(argv=None):
     elif a.cmd == "crop":
         from . import crop
         ids = sorted(build_mod.read_ids([a.cells]))
-        res = crop.crop_cells(ids, a.shrink_dir, a.pages_dir, a.out, a.page_name, a.pad)
+        res = crop.crop_cells(ids, a.shrink_dir, a.pages_dir, a.out, a.page_name, a.pad, a.pack_dir, a.white)
         print(json.dumps({"cropped": len(res["ok"]), "missing": len(res["missing"]),
                           "missing_head": res["missing"][:10]}, ensure_ascii=False))
     elif a.cmd == "expand":
@@ -331,6 +351,12 @@ def main(argv=None):
             rounds.append((ctx2._load(a.a2), ctx2._load(a.b2)))
         rows = ctx2.decide_rounds(cells, rounds)
         print(json.dumps(ctx2.write(rows, a.out, a.round), ensure_ascii=False))
+    elif a.cmd == "tail-gaps":
+        from . import results
+        gaps = results.tail_gaps(_docs(a.results))
+        print(f"{len(gaps)} 页疑似丢尾，共缺 {sum(len(g['missing']) for g in gaps)} 项")
+        for g in gaps:
+            print(f"{g['page_type']}\t{g['book']}\t第{g['page']}页\t缺 {len(g['missing'])}/{g['n_ids']}\t" + "、".join(map(str, g["missing"][:20])))
     elif a.cmd == "unconfirmed":
         from . import results
         its = build_mod.read_items(a.items)
@@ -345,16 +371,27 @@ def main(argv=None):
             tot[d.get("pick")] = tot.get(d.get("pick"), 0) + (d.get("n") or 0)
         print(json.dumps(tot, ensure_ascii=False))
     elif a.cmd == "pair-events":
+        from collections import Counter
         from . import pair_audit
         items = json.loads(Path(a.items).read_text(encoding="utf-8"))
         docs = pair_audit.read_docs(a.results)
-        fn = pair_audit.near_pair_decisions if a.type == "near_pair" else pair_audit.lib_audit_decisions
-        decs = fn(items, docs)
-        specs = pair_audit.to_specs(decs, a.book, f"{a.source}:{a.type}")
+        if a.type == "near_pair":
+            decs = pair_audit.near_pair_decisions(items, docs)
+        else:                                  # 翻过的页上没点的刻例＝ok（--no-ok 关）
+            decs = pair_audit.lib_audit_decisions(items, docs, with_ok=not a.no_ok)
+        source = f"{a.source}:{a.type}"
+        specs = pair_audit.to_specs(decs, a.book, source)
+        keep = pair_audit.keep_specs(decs, source)
         _write_jsonl(a.out, specs)
-        from collections import Counter
+        keep_path = Path(a.out).with_suffix(".keep_human.jsonl")
+        if keep:
+            _write_jsonl(keep_path, keep)
         print({"decisions": dict(Counter(r["status"] for r in decs)),
-               "events": {f"{k[0]}/{k[1]}": n for k, n in Counter((s_["kind"], s_["payload"].get("v")) for s_ in specs).items()}})
+               "events": {f"{k[0]}/{k[1]}": n for k, n in Counter((s_["kind"], s_["payload"].get("v")) for s_ in specs).items()},
+               "keep_human": len(keep)})
+        bad = [r["id"] for r in decs if r["status"] == "relabel_bad"]
+        if bad:
+            print(f"⚠ {len(bad)} 例点了「改成…」却没填不同的字，不出事件：{bad[:10]}")
         if a.apply:
             if not a.batch:
                 sys.exit("--apply 需要 --batch 批名")
@@ -364,13 +401,22 @@ def main(argv=None):
             from ..feedback.levels import provenance
             log = EventLog()
             base = log.latest_seq(a.batch) + 1
-            prov = provenance("human", a.reviewer, "console")      # 审查页上人点的；只给 confirm 加（glyph_audit 等不要求）
+            prov = provenance("human", a.reviewer, "console")      # 审查页上人点的：每条事件都带人裁来源（2026-12-02）
             evs = [make_event(a.batch, base + k, s_["kind"], EventTarget(step=s_["step"], unit="cell", key=s_["key"], book=s_["book"]),
-                              {**s_["payload"], **prov} if s_["kind"] == "confirm" else s_["payload"],
-                              actor="user", reviewer=a.reviewer) for k, s_ in enumerate(specs)]
+                              {**s_["payload"], **prov}, actor="user", reviewer=a.reviewer) for k, s_ in enumerate(specs)]
             print(f"追加 {log.append(evs)} 条到批 {a.batch}（还没消费；消费 route_and_consume，推库要用户点头）")
+            if keep and not a.no_keep_human:
+                from ..ops import keep_human as KH
+                rep = KH.run(keep_path, decided_by=a.reviewer, basis=f"审阅页「撤库保留字」点选（{source}；批 {a.batch}）",
+                             apply=True, batch=f"{a.batch}-keep", log=print)
+                print(KH.summary(rep))
+                if rep["refused"] or (rep.get("applied") or {}).get("errors"):
+                    sys.exit(f"撤库保留字清单没落完（见上），清单 {keep_path}；改好后 guji glyph-db keep-human --specs 重跑")
+            elif keep:
+                print(f"撤库保留字 {len(keep)} 例没落：guji glyph-db keep-human --specs {keep_path} --decided-by {a.reviewer} --basis … --apply")
         else:
-            print(f"dry-run：说明文件 → {a.out}；--apply --batch 批名 才追加事件日志")
+            print(f"dry-run：说明文件 → {a.out}" + (f"，撤库保留字清单 → {keep_path}" if keep else "")
+                  + "；--apply --batch 批名 --reviewer 名 才追加事件日志并跑 keep-human")
     elif a.cmd == "ledger":
         path = Path(a.ledger) if a.ledger else ledger.default_path()
         if a.action == "add":

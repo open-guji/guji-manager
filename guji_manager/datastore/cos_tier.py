@@ -347,6 +347,9 @@ class Cos:
         self.host = f"{self.bucket}.cos.{env.get('COS_REGION', 'ap-shanghai')}.myqcloud.com"
 
     def _req(self, method: str, key: str, data: bytes | None = None, headers: dict | None = None, tries: int = 5):
+        if method not in ("GET", "HEAD"):
+            from .. import dryguard
+            dryguard.guard(f"COS {method} {key[:60]}")
         path, last = "/" + key, None
         for i in range(tries):
             hd = {"Host": self.host, **(headers or {}),

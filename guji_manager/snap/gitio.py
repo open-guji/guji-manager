@@ -146,4 +146,6 @@ def commit_tree_from_dir(repo: Path, tree_dir: Path, message: str, git: GitRunne
 def push_commit(repo: Path, commit: str, branch: str, remote: str = "origin",
                 git: GitRunner = default_git) -> None:
     """推到一条**新**分支；分支已存在就失败（不覆盖别人的包）。"""
+    from .. import dryguard
+    dryguard.guard(f"git push {branch}")
     _ok(git(repo, ["push", "-q", remote, f"{commit}:refs/heads/{branch}"]), f"push {branch}")

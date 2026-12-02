@@ -2,11 +2,11 @@
 
 五步（第五步「排版输出」由 cv 原 Step9 移来：2026-11-22 定，11-23 代码整个搬进本包 `output/`）：
 
-    start     第一步 新书启动    元数据与资源、页面分析与参数、选页试运行
-    pipeline  第二步 自动化流程  跑 CV 管线、切分检查、少见字入库与 OCR 候选、形近字处理
-    text      第三步 文意与知识  AI 文意判字、标点、专名
-    feedback  第四步 反馈迭代    网站人审、更新 book-text、版本迭代
-    output    第五步 排版输出    导出排版文本、对勘报告
+    start     第一步 新书启动    1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动
+    pipeline  第二步 自动化流程  2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字、2e 出 v0.1
+    text      第三步 文意与知识  3a 文意判字、3b 标点、3c 专名
+    feedback  第四步 反馈迭代    4a 待审条目上线、4b 收单落票、4c 更新 book-text、4d 升 1.0 与冻结、4e 1.0 之后的反馈
+    output    第五步 排版输出    5a 导出、5b 对勘报告
 
 `guji start source pull …` 与 `guji source pull …` 完全等价：cv 解析参数之前经 `route` 钩子（`route()`）
 核对「这条命令属于这一步」，去掉前缀再解析（`-w` 校验、`--override`、钩子都照常走）。
@@ -26,26 +26,26 @@ import sys
 
 #: 步 → (中文名, 一句话, 成员命令)。成员命令名就是 `guji` 的子命令名（cv 的或本包的）。
 STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "start": ("第一步 新书启动", "元数据与资源、页面分析与参数、选页试运行", (
-        "source", "corpus", "code", "pagekinds", "suggest", "glyphlib",
+    "start": ("第一步 新书启动", "1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动", (
+        "new", "source", "corpus", "code", "pagekinds", "suggest", "glyphlib", "config-group",
     )),
-    "pipeline": ("第二步 自动化流程", "跑 CV 管线、切分检查与优化、少见字入库与 OCR 候选、形近字处理", (
+    "pipeline": ("第二步 自动化流程", "2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字、2e 出 v0.1", (
         "pipeline", "step", "status", "book", "binarize", "preclean", "split", "locate-gutter", "survey",
         "calibrate", "calibrate-font", "witness-align", "witness-align-stream", "seed-witness",
         "job", "rerun", "cache", "products", "product", "snapshot",
         "seg", "uid", "round-check", "close-check", "progress", "iterate", "exp", "perf", "pending-stats",
-        "eval", "check", "gold", "events", "collate",
+        "eval", "bench", "check", "gold", "events", "collate",
         "glyph-db", "recheck", "triage", "review-pages", "rare", "variants", "pua-table",
         "groups", "promote", "pair-attr", "model", "font",
     )),
-    "text": ("第三步 文意与知识", "AI 文意判字、标点、专名", (
+    "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
         "final-review", "rulings-hits", "ctx-ruling",
     )),
-    "feedback": ("第四步 反馈迭代", "出单上线、收单落票、更新 book-text、升 1.0、1.0 之后的反馈", (
-        "pending", "pending-settle", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "closeout", "rekey-cells",
+    "feedback": ("第四步 反馈迭代", "4a 待审条目上线、4b 收单落票、4c 更新 book-text、4d 升 1.0 与冻结、4e 1.0 之后的反馈", (
+        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "closeout", "launch", "rekey-cells",
         "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts",
     )),
-    "output": ("第五步 排版输出", "导出排版文本（md、lines.md／pages.json、维基文库、重排段落）与对勘报告", (
+    "output": ("第五步 排版输出", "5a 导出（md、lines.md／pages.json、维基文库、重排段落）、5b 对勘报告", (
         "export", "collation-report",
     )),
 }

@@ -150,6 +150,9 @@ def upload_via_worker(repo, objs: dict[str, Obj], bucket: str = "exp", workers: 
     sign_timeout = default_small_timeout()     # 签名是小 JSON：超时短、快速重试（GUJI-707）；PUT 图维持 60 秒
 
     def call(url, data, method, headers, timeout: float = 60):
+        if method not in ("GET", "HEAD") and not url.endswith("/v1/assets/sign"):
+            from .. import dryguard
+            dryguard.guard(f"R2 {method} {url[:60]}")
         # Cloudflare 拦默认的 Python-urllib UA（error 1010），带自己的 UA
         headers = {"user-agent": "open-guji-cv-datastore", **headers}
         req = urllib.request.Request(url, data=data, method=method, headers=headers)

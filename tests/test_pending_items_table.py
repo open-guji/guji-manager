@@ -7,6 +7,9 @@ import subprocess
 
 import pytest
 
+#: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
+EVENT_STUBS = True
+
 
 def _line(**kw) -> str:
     return json.dumps(kw, ensure_ascii=False, sort_keys=True)
@@ -159,7 +162,7 @@ def test_classify_list_rows():
     assert classify("feedback/lists/proofing/vol03/001.pending.json") == "list_rows"    # 整张待审单（11-26 起）
 
 
-def test_list_rows_import_verify_and_materialize(repo, conn, tmp_path):
+def test_list_rows_import_verify_and_materialize(repo, conn, tmp_path, monkeypatch):
     from guji_manager.datastore.importer import import_commit
     from guji_manager.datastore.materialize import materialize
     from guji_manager.datastore.sqlsource import SqlSource
@@ -167,6 +170,8 @@ def test_list_rows_import_verify_and_materialize(repo, conn, tmp_path):
 
     f = _lists()
     c1 = _commit(repo, f, "c1")
+    # stale_verdicts.tsv 首推算新增人裁作废（推库硬闸，12-01）：照演练指纹放行
+    monkeypatch.setenv("GUJI_APPROVE_VOIDS", import_commit(conn, repo, c1, dry_run=True).voids["fingerprint"])
     rep = import_commit(conn, repo, c1)
     assert rep.per_table["list_rows"]["insert"] == 3          # 空行不入库；坏 json 的文件整份进 files
     rows = conn.execute("SELECT dataset, book, name, id, u FROM list_rows ORDER BY src_path, src_line").fetchall()
@@ -306,7 +311,7 @@ def test_misc_jsonl_rows(repo, conn, tmp_path):
         assert (out / rel[2:]).read_bytes() == f[rel]
 
 
-def test_tsv_json_lists_go_to_file_chunks(repo, conn, tmp_path):
+def test_tsv_json_lists_go_to_file_chunks(repo, conn, tmp_path, monkeypatch):
     """feedback/lists 下的 .tsv／.json 小清单按块进 file_chunks，往返逐字节同（11-27，清退 files）。"""
     from guji_manager.datastore.importer import import_commit
     from guji_manager.datastore.materialize import materialize
@@ -318,6 +323,7 @@ def test_tsv_json_lists_go_to_file_chunks(repo, conn, tmp_path):
     f["W/feedback/lists/known-errors.tsv"] = "cell\tshown\nvol01:9:7:17\t曰\n".encode()
     f["W/feedback/lists/opinions/96mid1ogzk/text_versions.json"] = b'{\n "v1": 1\n}\n'
     c1 = _commit(repo, f, "c1")
+    monkeypatch.setenv("GUJI_APPROVE_VOIDS", import_commit(conn, repo, c1, dry_run=True).voids["fingerprint"])
     import_commit(conn, repo, c1)
     tbls = dict(conn.execute("SELECT src_path, tbl FROM source_files WHERE src_path LIKE 'feedback/lists/%'").fetchall())
     assert {k: v for k, v in tbls.items() if k != "feedback/lists/x.txt"} == {

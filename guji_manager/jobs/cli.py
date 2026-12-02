@@ -65,6 +65,14 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--glyph-diff", type=int, default=None,
                    help="改钉字形库后只重算受影响的格：旧钉号（新号用 --glyph-pin）；缺省从 glyph_match 起、不 force")
     s.add_argument("--base", default=None, help="铺底包：main｜标签；从中间某步起跑缺省 main")
+    s.add_argument("--fresh", action="store_true",
+                   help="整页从头跑、不用旧包铺底（base=null，从流水线第一步起）：配 --pages 只跑这几页，存的包只含这几页；"
+                        "不能和 --from／--base 同给。用于铺底包 cv 版本与本单不同、按页补跑被拒时（史記 12-02，CV0 要）")
+    s.add_argument("--book-code", default=None,
+                   help="钉书仓书级代码旧版：k<N> 或 k<N>@<书仓提交>。执行方准备后把书仓 code/ 换成那个提交里的样子、核与 k<N> 清单一致再跑，"
+                        "收尾还原（老 main 包按原 k 号补跑，全唐文 12-02）。只写 k<N> 时在本机书仓里找与清单一致的最新提交（要完整历史）")
+    s.add_argument("--book-repo", default=None,
+                   help="配 --book-code：本机书仓（工作区）目录；缺省 $GUJI_WORKSPACE，再缺省 ~/<书仓名>")
     s.add_argument("--human-chars", type=int, default=None, help="开跑前人裁格数必须等于它")
     s.add_argument("--env", action="append", default=[], help="K=V，只收 GUJI_ 开头")
     s.add_argument("--params", default=None, help="guji pipeline --params 的 JSON")
@@ -75,6 +83,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--no-pack", action="store_true", help="跑完不存包")
     s.add_argument("--run", action="append", default=[], help="command／eval：一条 guji 命令（引号括起，可多次）")
     s.add_argument("--why", default=None, help="为什么跑（谁要、要回答什么问题）")
+    s.add_argument("--manager-min", default=None,
+                   help="执行方 manager 版本下限 X.Y.Z：低于它的执行方不领（等它自更新）；单子要新版 manager 才认的东西时用")
     s.add_argument("--rc-pack", default=None, help="收轮检查（--kind roundcheck）：候选包标签")
     s.add_argument("--rc-main", default=None, help="收轮检查：对照包，main（缺省）或包标签")
     s.add_argument("--rc-ledger-book", default=None, help="收轮检查：根因台账里的书名（殿本／史記／全唐文）；给了就带台账")
@@ -87,6 +97,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--after", type=int, action="append", default=[], help="等这条任务成功后再跑（可多次）")
     s.add_argument("--again", action="store_true", help="同配置已跑过也再跑一次")
     s.add_argument("--no-base-check", action="store_true", help="不核 base 包在不在（缺省交单前查 R2，查到没有就拒）")
+    s.add_argument("--no-book-check", action="store_true",
+                   help="不核册名（缺省交单前查中心库：没有这册就拒；是改名前的旧名或按数值相等就换成现名）")
     s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交")
 
     s = js.add_parser("ls", help="列任务")
@@ -102,6 +114,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("id", type=int)
     s.add_argument("--json", action="store_true")
     s.add_argument("--log", action="store_true", help="带最后一次的日志尾巴")
+    s.add_argument("--items", metavar="文件", default=None,
+                   help="bench 单：把逐条结果（items.jsonl 全量）写到这个文件（- 为标准输出）；多份结果按顺序接在一起")
 
     s = js.add_parser("wait", help="等一条任务结束")
     s.add_argument("id", type=int)
@@ -159,8 +173,14 @@ def _spec_from_args(a) -> dict:
     put("pipeline", a.pipeline)
     put("pages", a.pages)
     put("base", a.base)
+    if getattr(a, "fresh", False):
+        if a.base or a.from_step or (raw.get("steps") or {}).get("from"):
+            sys.exit("✗ --fresh 是整页从头跑、不铺底：不能再给 --base 或 --from")
+        raw["base"] = None                       # 显式 null：normalize 不再补 main；不给 --from＝从第一步起
     put("why", a.why)
     put("glyph_diff", getattr(a, "glyph_diff", None))
+    if getattr(a, "book_code", None):
+        raw["book_code"] = _book_code_from_args(a, raw)
     if a.from_step or a.to_step:
         raw["steps"] = {**raw.get("steps", {}), **{k: v for k, v in (("from", a.from_step), ("to", a.to_step)) if v}}
     if a.no_force:
@@ -196,6 +216,29 @@ def _spec_from_args(a) -> dict:
         raw.setdefault("kind", "roundcheck")
         raw["roundcheck"] = _roundcheck_from_args(a, dict(raw.get("roundcheck") or {}))
     return raw
+
+
+def _book_code_from_args(a, raw: dict) -> dict:
+    """`--book-code k11[@提交]` → {"k": 11, "rev": 40 位}。没给提交（或给了短号）要本机书仓：--book-repo ＞ $GUJI_WORKSPACE ＞ ~/<书仓名>。"""
+    import os
+    from . import book_code_pin as BCP
+    try:
+        n, rev = BCP.parse(a.book_code)
+        if rev and len(rev) == 40:
+            return {"k": n, "rev": rev}
+        d = getattr(a, "book_repo", None) or os.environ.get("GUJI_WORKSPACE")
+        if not d:
+            from .runner import resolve_ws_repo
+            from . import book_repo as BR
+            repo = resolve_ws_repo({"ws_repo": raw.get("ws_repo"), "ws_glob": raw.get("ws_glob") or SP.DEFAULT_WS_GLOB})
+            d = str(BR.home_dir(repo)) if repo else None
+        if not d or not (Path(d) / BCP.CODE_DIR).is_dir():
+            sys.exit(f"✗ --book-code 要在本机书仓里找提交，没找到书仓（{d or '没给'}）：加 --book-repo <书仓目录>，或写 k{n}@<40 位提交>")
+        rev = BCP.full_rev(Path(d), rev) if rev else BCP.resolve_rev(Path(d), n)
+        print(f"书级代码钉 k{n}：书仓提交 {rev}", file=sys.stderr)
+        return {"k": n, "rev": rev}
+    except BCP.PinError as e:
+        sys.exit(f"✗ {e}")
 
 
 def _roundcheck_from_args(a, rc: dict) -> dict:
@@ -296,6 +339,46 @@ def _base_missing(spec: dict) -> str | None:
     return None
 
 
+def _base_cv_mismatch(spec: dict) -> str | None:
+    """按页补跑（--from 某步、--pages 是部分页）时，铺底包的 cv 版本必须与本单 cv 一致，否则拒。
+    不按页的整册单、cv 不是正式版号（提交／分支）、查不了包都放过。
+    汉书 symb3（#20838，12-01）：本单 cv v0.10.12，base 缺省取 main（cv 0.10.7），出来的包 192 页是 0.10.7 原样、
+    只有补跑的 9 页是 0.10.12，标签却写 cv0.10.12；没重跑的 01:61 钉按新列号迁过，套在旧产物上就「钉没生效」。"""
+    if spec.get("kind") != "rerun" or not (spec.get("steps") or {}).get("from"):
+        return None
+    pages = str(spec.get("pages") or "all")
+    if pages == "all" or pages.startswith("auto"):
+        return None
+    want = str(spec.get("cv_ref") or "").lstrip("v")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", want):
+        return None
+    book, base = spec.get("book"), spec.get("base") or "main"
+    if not book:
+        return None
+    try:
+        from ..datastore import packs as P
+        label = P.main_label(book) if base == "main" else base
+        if not label:
+            return None
+        man = P.pack_manifest(book, label)
+        have = str(man.get("cv_version") or "")
+    except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+        print(f"提示：没核铺底包 {book}/{base} 的 cv 版本（{str(e)[:120]}）", file=sys.stderr)
+        return None
+    shown = f"{base}（{label}）" if base == "main" else label
+    if have and have != want:
+        return (f"按页补跑的铺底包 {book}/{shown} 是 cv {have} 出的，本单 cv {want}："
+                f"没重跑的页会原样留着 {have} 的产物、包名却写 {want}；请用 --base 指定同版本的整册包")
+    # 包标签版本对得上，但包本身是并页存的混版本包（存包时纯净性记了 code_mixed）：标签管不住没重跑的页（CV0 12-02，
+    # 殿本 91／99 铺 0.7.116 main 只从头重跑几页、存成 cv0.10.21 包）。出路是 --fresh（这几页整页从头跑、不铺底）或整册重跑。
+    mixed = (man.get("purity") or {}).get("code_mixed") or {}
+    if mixed:
+        bits = "、".join(f"{s} {n} 页" for s, n in list(mixed.items())[:6])
+        return (f"按页补跑的铺底包 {book}/{shown} 标签是 cv {have or '?'}，但存包时记了混版本（{bits} 的产物不是这版代码出的）："
+                f"从 {spec['steps']['from']} 起只补几页，其余页仍是别的版本；请改用 --fresh（这几页整页从头跑、不铺底）或整册重跑")
+    return None
+
+
 def _central_rev() -> int | None:
     """中心库当前 rev（进指纹，册配置改了的单不被判重复）；连不上返回 None 并提示（退回旧指纹，要重跑就加 --again）。"""
     try:
@@ -313,6 +396,13 @@ def cmd_job(a) -> None:
     if act == "submit":
         try:
             raw = _spec_from_args(a)
+            if getattr(a, "manager_min", None):
+                raw["manager_min"] = a.manager_min
+            if not getattr(a, "no_book_check", False):
+                from .book_check import check as _book_check
+                bad = _book_check(raw, default_glob=SP.DEFAULT_WS_GLOB)
+                if bad:
+                    sys.exit(f"✗ {bad}（确定要交加 --no-book-check）")
             from .auto_pages import resolve as _auto_pages
             _auto_pages(raw)            # 缺省只重放受影响的页（用户 11-20 定）；--pages all 整册
             if raw.get("db_rev") is None:
@@ -323,9 +413,17 @@ def cmd_job(a) -> None:
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")
         if not getattr(a, "no_base_check", False):
-            bad = _base_missing(spec)
+            bad = _base_missing(spec) or _base_cv_mismatch(spec)
             if bad:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
+        if spec.get("params") and spec.get("book"):
+            # 单子 params 覆盖了书层没写的键：交单时提示（不拦，CV0 12-01）；交单机读不到书层就不提示，执行方会再核、记进结果
+            from . import params_note as PN
+            ls = PN.local_layers(spec["book"])
+            if ls is not None:
+                miss = PN.not_in_book(spec["params"], ls)
+                if miss:
+                    print(PN.message(spec["book"], miss), file=sys.stderr)
         h = SP.spec_hash(spec)
         if a.dry_run:
             print(json.dumps(spec, ensure_ascii=False, indent=1))
@@ -376,6 +474,25 @@ def cmd_job(a) -> None:
         j = db(S.detail, a.id)
         if j is None:
             sys.exit(f"✗ 没有 #{a.id}")
+        if a.items:
+            from . import items as bench_items
+            parts, partial = [], []
+            for r in j["results"]:
+                d = r.get("data") or {}
+                if "items_head" not in d:
+                    continue
+                txt, full = bench_items.unpack(d)
+                parts.append(txt)
+                if not full:
+                    partial.append(f"{r['name']}（{d.get('items_total')} 行只存了前 {txt.count(chr(10))} 行）")
+            out = "".join(parts)
+            if a.items == "-":
+                sys.stdout.write(out)
+            else:
+                Path(a.items).write_text(out, encoding="utf-8")
+            if partial:
+                print("⚠ 不全：" + "；".join(partial) + "（v0.7.78 前的单超 200 KB 只存了开头）", file=sys.stderr)
+            return
         if a.json:
             print(json.dumps(j, ensure_ascii=False, default=str, indent=1))
             return
@@ -402,7 +519,9 @@ def cmd_job(a) -> None:
             print(f"  {_fmt_time(e['at'])} {e['level']:<5} {e['stage'] or '':<8} {e['msg']}{secs}")
         for r in j["results"]:
             d = r.get("data") or {}
-            extra = d.get("report_head", "")[:600] or d.get("tail", "")[-600:] or json.dumps(d, ensure_ascii=False)
+            brief = {k: v for k, v in d.items() if k not in ("items_head", "items_gz", "report")}
+            extra = (d.get("report_head", "")[:600] or d.get("tail", "")[-600:]
+                     or json.dumps(brief, ensure_ascii=False)[:4000])
             print(f"  结果 {r['kind']} {r['name']} {r.get('location') or ''}\n    " + extra.replace("\n", "\n    "))
         if a.log and j["attempts_rows"]:
             print("── 日志尾巴 ──\n" + (j["attempts_rows"][-1].get("log_tail") or ""))

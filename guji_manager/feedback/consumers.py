@@ -7,6 +7,7 @@ P1 只实现 `gold_add`（事件 → 金标条目），另外两个（glyphdb_ad
 """
 
 from __future__ import annotations
+from ..products_io import DECIDE_NEW, DECIDE_OLD, invalidate_decide, is_decide_step
 
 import json
 import os
@@ -15,6 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .._cv import Anchor, GoldItem
+
+
+def db_id_for(db, key: str) -> str:
+    """事件 key → 库实例号（认册旧名下已有的那份），见 `glyph_audit.db_id_for`。"""
+    from .glyph_audit import db_id_for as _f
+    return _f(db, key)
 from .._cv import GoldStore
 from .._cv import is_symbol
 from .._cv import Event, EventLog, replay_key
@@ -39,6 +46,7 @@ class ConsumeResult:
     no_products: int = 0       # glyphdb_admit：本机没有这页现行切分产物、绑定算不出，不取图（换到有产物的机器再消费）
     superseded: int = 0        # glyphdb_admit：库里这一格已是更晚的人裁，旧票不再覆盖（非错误）
     withdrawn: int = 0         # glyphdb_admit：更晚的人裁判切坏／非字／破损，撤掉库里旧的人裁刻例
+    borrowed_clash: int = 0    # glyphdb_admit／回库重放：格号与借来的别书刻例同号（如两书都有 01 册），不取图、不进库（GM2 11-28）
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
@@ -53,7 +61,7 @@ class ConsumeResult:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
                 "updated": self.updated, "skipped": self.skipped, "no_lib": self.no_lib,
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
-                "superseded": self.superseded, "withdrawn": self.withdrawn,
+                "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors}
 
@@ -322,7 +330,7 @@ def _occluded_lookup(book: str, page: int):
             from .._cv import ImageCache
             from .._cv import ProductStore
             ctx = RunContext(load_book(book), ProductStore(), ImageCache(), log=lambda *_: None)
-            got = (ctx, ctx.params_for(STEPS["seed_admit"]))
+            got = (ctx, ctx.params_for(STEPS.get(DECIDE_NEW) or STEPS[DECIDE_OLD]))
             if books is not None:
                 books[book] = got
         ctx, p = got
@@ -434,6 +442,34 @@ def glyphdb_admit(events, db_path: str | None = None,
         _OCC_BOOKS.reset(occ_tok)
 
 
+def borrowed_clash(db, db_id: str) -> bool:
+    """``db_id`` 已是库里借来的别书刻例（``borrowed`` 表）。实例 id 是 ``v2:<册>:页:列:格``、不带书，
+    借库的书与被借的书册号相同（汉书 01 借史記，史記也有 01）时同一个 id 指两本书的两格：照常进库会把
+    借来那例的字改成本书的字、图仍是别书那格（贴错图），本机库里本书刻例又因 id 在 ``borrowed`` 表里导不出去
+    （汉书 01 回库 3,415 格撞 68 格，GM2 11-28）。撞号的一律不进，等实例 id 带书再说。"""
+    try:
+        return db.conn.execute("SELECT 1 FROM borrowed WHERE instance_id=?", (db_id,)).fetchone() is not None
+    except Exception:      # noqa: BLE001 —— 没有 borrowed 表＝没借库
+        return False
+
+
+def cv_handles_borrow_clash() -> bool:
+    """装的 cv 自己会处理借库同号（cv #1989，v0.9.13 起）：``admit_instance`` 遇 ``borrowed`` 表里的同号先摘掉
+    借来那份、本书例照本格图进库，``set_book_edition`` 不并借来的字头与来源。是这样时本书回库／改判的同号格照常进，
+    不再「同号一律不进」；旧 cv 上照旧跳过（进了会贴错图）。按 cv 里有没有摘借来那份的函数判，不按版本号（dev 安装的
+    版本号不准）。"""
+    try:
+        from .._cv import clustering_glyph_db
+        return hasattr(clustering_glyph_db, "_drop_borrowed_instance")
+    except Exception:      # noqa: BLE001
+        return False
+
+
+def clash_blocks(db, db_id: str) -> bool:
+    """这一格因与借来的别书刻例同号而不能进库：同号且装的 cv 不会自己摘掉借来那份。"""
+    return borrowed_clash(db, db_id) and not cv_handles_borrow_clash()
+
+
 def _is_backfill(e: Event) -> bool:
     p = e.payload or {}
     return e.kind == "confirm" and p.get("source") == "auto" and bool(p.get("backfill")) \
@@ -457,8 +493,12 @@ def _admit_backfills(res: ConsumeResult, backfills, db, cache) -> None:
     from .._cv import binarize_page
     for e, _d in backfills:
         key = e.target.key[3:] if e.target.key.startswith("v2:") else e.target.key
-        db_id, p = f"v2:{key}", e.payload
+        db_id, p = db_id_for(db, key), e.payload
         ch = p.get("shape") or ""
+        if clash_blocks(db, db_id):
+            res.borrowed_clash += 1
+            res.skipped += 1
+            continue
         if (db.conn.execute("SELECT 1 FROM admissions WHERE instance_id=?", (db_id,)).fetchone()
                 or db.conn.execute("SELECT 1 FROM evictions WHERE instance_id=?", (db_id,)).fetchone()):
             res.skipped += 1
@@ -565,7 +605,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
     wd = {id(e) for e, _d in withdraws}
     for e, _dest in sorted([*admits, *withdraws], key=lambda x: replay_key(x[0])):
         if id(e) in wd:
-            db_id = e.target.key if e.target.key.startswith("v2:") else f"v2:{e.target.key}"
+            db_id = db_id_for(db, e.target.key)
             if _lib_newer(db, db_id, e, ts_of):
                 res.superseded += 1
                 continue
@@ -615,13 +655,19 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             continue
         from .._cv import resolve_patch_key
         path = cache.get(book, "char_patch", resolve_patch_key(book, ckey))   # alt_cut 换列
-        db_id0 = e.target.key if e.target.key.startswith("v2:") else f"v2:{e.target.key}"
+        db_id0 = db_id_for(db, e.target.key)
+        if clash_blocks(db, db_id0):
+            # 与借来的别书刻例同号（且 cv 不会摘掉借来那份）：库里那张图是别书的，不能拿来当本格，也不能撤／改它（见 borrowed_clash）
+            res.borrowed_clash += 1
+            res.no_lib += 1
+            continue
         lib_png = None
         if path is None:
             # 字块缓存会被清（LRU）。这一格**已在库里**（改判）时，图块就用库里那张——
             # 字形库 08（2026-09-26）实测：缓存没了改判就一直消费失败，库里留着旧字。
-            row = db.conn.execute("SELECT patch_png FROM instances WHERE instance_id=?",
-                                   (db_id0,)).fetchone()
+            # 同号的借来刻例（别书那格，见 borrowed_clash）不能当本格旧图用：只认本书自己的实例（CV3 11-28）
+            row = None if borrowed_clash(db, db_id0) else db.conn.execute(
+                "SELECT patch_png FROM instances WHERE instance_id=?", (db_id0,)).fetchone()
             if row is None:
                 res.errors.append(f"{e.target.key}: 缓存里没有字块 {ckey}")
                 res.skipped += 1
@@ -658,7 +704,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.frame_heavy_keys.append(f"{e.target.key}\t{shape}\t{fh}")
             continue
         # v2 命名空间：见上面「id 必须加前缀」那节
-        db_id = e.target.key if e.target.key.startswith("v2:") else f"v2:{e.target.key}"
+        db_id = db_id_for(db, e.target.key)     # 册改了名（vol01→01）库里仍挂旧号的，认旧号，不另进一份
         # 人裁改判要压过旧的人裁（2026-09-07）。admit_instance 的幂等闸只认主键：
         # 第一次裁 巳、后来改判 已，第二个事件被闸掉，库里永远是 巳——seed_admit 的
         # 人裁通道读库就跟着错，判据 E 报「存 巳 人裁 已」（29:4:19、80:5:7；更早
@@ -838,6 +884,60 @@ def glyphdb_recrop(events, **kw) -> ConsumeResult:
     return res
 
 
+#: 有字裁定能撤掉的排除理由（人眼实锤的「不是字」「原刻残」「图形」；gate／pipeline-suspect 等别的来源不在此列）。
+_LIFTABLE_REASONS = ("figure", "damaged", "not_a_char", "not_text")
+
+
+def _lift_exclusions(lifts, path, res: ConsumeResult, dry_run: bool, events) -> None:
+    """后来的**有字裁定**撤掉同一格的排除行（CV0 12-02：排除行不能手删，要由 consume 撤）。
+
+    触发（两种，且必须晚于该排除行的来源事件）：
+    - 人裁有字（`confirm`，`payload.v=confirm` 有 `shape`，`event_level`=human）；
+    - AI 有字裁定且带 `payload.override_human=true`（AI 不压人裁的规则对它放行，同 cv `ai_may_override_human`）。
+    被撤的行不删，挪进同目录 `crop_exclusions_retired.jsonl`（`retired_by=consume:char_confirm`，记事件 id），
+    那格回到正常流程。计入 `res.withdrawn`。"""
+    import json
+    import time
+
+    from .._cv import ai_may_override_human, event_level
+
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    idx = {r.get("instance_id"): i for i, r in enumerate(rows)}
+    ts_of = _EventTs(events)
+    gone: dict[int, dict] = {}
+    for e in lifts:                       # events 已按时间序（replay_key）
+        i = idx.get(e.target.key)
+        if i is None or i in gone:
+            continue
+        r = rows[i]
+        if r.get("origin") != "human" or r.get("reason") not in _LIFTABLE_REASONS:
+            continue
+        lv = event_level(e)
+        if not (lv == "human" or (lv == "ai" and ai_may_override_human(e))):
+            continue
+        src_ts = ts_of(r.get("source_event"))
+        if src_ts:
+            if (e.ts or "") <= src_ts:
+                continue
+        elif (e.ts or "")[:10] < str(r.get("date") or ""):
+            continue
+        gone[i] = {**r, "retired": time.strftime("%Y-%m-%d"), "retired_by": "consume:char_confirm",
+                   "retired_event": e.id,
+                   "retired_note": f"后来的有字裁定「{(e.payload or {}).get('shape')}」（{e.id}，{lv}）撤排除"}
+    res.withdrawn += len(gone)
+    if dry_run or not gone:
+        return
+    keep = [r for i, r in enumerate(rows) if i not in gone]
+    tmp = path.with_suffix(".jsonl.tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in keep), encoding="utf-8")
+    tmp.replace(path)
+    with open(path.with_name("crop_exclusions_retired.jsonl"), "a", encoding="utf-8") as f:
+        for r in gone.values():
+            f.write(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n")
+    from .._cv import load_exclusions
+    load_exclusions.cache_clear()
+
+
 def crop_exclude(events, list_path: str = "", dry_run: bool = False,
                  **kw) -> ConsumeResult:
     """`not_a_char` / `damaged` / `figure` 事件 → 追加进 `config/crop_exclusions.jsonl`。
@@ -858,8 +958,12 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
 
     res = ConsumeResult("crop_exclude", n_events=len(events))
     hits = []
+    lifts = []          # 后来的有字裁定：撤掉同格的排除行（只对 figure／damaged／not_a_char 那几档人裁排除）
     for e, _d in events:
         p = e.payload or {}
+        if e.kind == "confirm" and p.get("v") == "confirm" and p.get("shape"):
+            lifts.append(e)
+            continue
         if e.kind == "not_a_char" or (e.kind == "confirm" and p.get("v") == "not_a_char"):
             hits.append((e, "not_text", "not_a_char"))
         elif e.kind == "confirm" and p.get("v") == "damaged":
@@ -884,10 +988,15 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
             # （此前这里还挡 quality=="clean"——Step4 随机层把 clean 也当一档裁决，
             # 2026-09-11/12 曾把 clean 写进名单；现在整档不写，那条护栏一并失效。）
             continue
-    res.skipped = len(events) - len(hits)
+    res.skipped = len(events) - len(hits) - len(lifts)
+    path = Path(list_path) if list_path else default_path()
+    if lifts and path.exists():
+        res.skipped += len(lifts)
+        _lift_exclusions(lifts, path, res, dry_run, events)
+    elif lifts:
+        res.skipped += len(lifts)
     if not hits:
         return res
-    path = Path(list_path) if list_path else default_path()
     known = set(load_exclusions(path))
     rows = []
     for e, quality, reason in hits:
@@ -979,14 +1088,20 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
             res.skipped += 1
             res.errors.append(f"{e.id}: 路由没给 extra.step，或事件没 book/page 且 key {t.key!r} 反解不出")
             continue
-        key = (book, step, page_key(page))
+        # 定字步 seed_admit／char_decide 两名并认：同时失效两名（没跑过的名不算错），一页只计一次
+        key = (book, DECIDE_NEW if is_decide_step(step) else step, page_key(page))
         if key in done:
             continue
         done.add(key)
         if dry_run:
             res.added += 1
             continue
-        if st.manifest(book, step).invalidate(key[2], f"人裁 {e.kind} {e.id}"):
+        reason = f"人裁 {e.kind} {e.id}"
+        if is_decide_step(step):
+            hit = invalidate_decide(st, book, key[2], reason)
+        else:
+            hit = bool(st.manifest(book, step).invalidate(key[2], reason))
+        if hit:
             res.added += 1
         else:
             res.skipped += 1

@@ -1,12 +1,649 @@
 # Changelog
 
-版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]`
-- PATCH（11-25，CV0，W1 冻结期修复）：`seg_pin.column_basis` 改读 `colview.merged_windows`——cv 切字五小步后 band／trim 在 2b／2c，原先只读 column_warp 的 `column_windows`，换到新 cv 后全部人工指定格钉子的 col_sha 都变、`basis_status` 误报 stale（全唐文切分 11-25 问）。拼回后 sha 与拆步前整份记录相同；column_warp 指纹变仍报 maybe。
- 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
+版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+- PATCH：scripts/collect_all.py 真收摘要加票账（逐册＋合计，七项：收件箱票｜旧单挡下｜有效票｜让位｜写人裁｜已一致｜写book-text），只加输出不改逻辑（GM4）。
 
 - PATCH（11-27，GM2，GM4 报史記护栏补跑 17 条只过 2）：`guji eval guard` 的「未验证」按原因分开报（缺脚本／超时／缺库／缺权重或索引／前提不齐／报错），总表下给各类补法；cv 仓没有评测脚本时直接说「请用 cv ≥0.9.2（建议 v0.9.10）检出」（下限与建议版本可用 `GUJI_EVAL_CV_MIN`／`GUJI_EVAL_CV_SUGGEST` 盖）；输出像缺模型权重或稀见字向量包时提示先 `guji pipeline model fetch`／`guji cache pull-rare-index`；超时可配置：评测器自带默认（rare_* 2700s，其余 900s），`--timeout` 统一盖，`--timeout-for rare_=3600`（id 或前缀，可重复）与环境变量 `GUJI_EVAL_TIMEOUT_FOR`／`GUJI_EVAL_TIMEOUT` 按评测器盖。`EvalReport.fail_kind`、护栏结论 `why` 新字段。
+- PATCH（12-02，GM2，CV0 修法 A）：身份账给有备选切法列的页登记别名行：主切法（无 `@alt`）、候选列全换（`@alt<alt_cand>`）两种状态各一行（`view`、`for_sha`），格按框配回定字后主行的 u、配不上的不给 u、不发新号；`latest`／`page_pair`／`verify` 链跳过别名行，`verify` 核别名行的 u 都在主行。修脉经第 2 册定字步内查账 sha 不带 `@alt`、人裁退回按框绑（37:1:3 等 13 格）。`_cv` 登记 `alt_override`。
+- PATCH（12-02，GM2，CV0 要）：`bench baseline --promote` 加可信门兜底：结果 `trust.ok` 为 false 或 `metrics.human_leak` > 0 一律不升（`--accept-regressed` 也不豁免；cv trust_check 本已把这类判 failed，这里防老单／状态被改过的）。
+- PATCH（12-02，GM2，Book 全员规矩）：推库读回：`importer.import_scans` 实推后读回这次 `imports` 行（import_id＋label 在、已收尾、`rev_to` 一致），有改动再核 `max(changes.rev) ≥ rev_to`；对不上抛 `PushNotLanded`（`guji db push`／`sync`／`--only` 都非零退出），按 StaleBase 流程 sync 后重推。起因：全唐文批 8 撞 Stale 却没报错。
+- PATCH（12-02，GM4）：`collect-all` job 超时放到 330 分钟、全量/演练的 collect 超时 18000 秒（全唐文全量约 95 分钟，原 3300/6000 秒会超时）；手动指定 only 的真收单独并发组，不挡 30 分钟档。
+- PATCH（12-02，GM2，CV0 要）：身份账入账两处修（脉经第 2 册 p17：拆格后 pipeline 末尾钩子与推包 9 秒内各入账一次，旧 7a/7b/8a/8b 记 gone、没动的新 9a–10b 另发新号）。① `uid.source.from_products`：cell_shrink 不是在现行切分上跑的（manifest 上游 `cells` sha ≠ 现行 Step3）这页先不入账（字框按格号取会张冠李戴），`advance` 结果列 `stale_shrink`，标 main 钩子遇到不记「已对过」；② `uid.enter_page`：同一份切分（`cells_sha` 「+」前相同）再入账时以上一份不同的切分为底，前次发的号按格号沿用、错记 gone 的配回记 `revived`，不再以错行为底另发新号。测试用真账第 1 列做例。
+- PATCH（12-02，GM4）：`collect_all.py` 给 git 补缺省身份（GIT_AUTHOR/COMMITTER_NAME/EMAIL）：Actions runner 上 book-text worktree 里 commit 报 exit 128「Author identity unknown」，殿本册04 演练 blocked 即此；之前真收没撞到只因没有要提交的 book-text 改动。
+- PATCH（12-02，GM2，CV0 群发）：人审页按格号取图统一走 cv 取图入口 `feedback.cell_image.to_tl_box`：`review_pages/crop.py` 新 `tl_box`（`to_image_box`、`crop-cells`、ref_check 都经它；取整由 int 截断改 floor／ceil，同 cv），`col_ab` 列图由 `W−x` 改 `W−1−x`（原来偏 1 像素）。cv 还没 `cell_image` 时本地同口径兜底。其余取图（overlay、products_diff）已走 cv `x_tr_to_tl`／`bbox_tr_to_tl`；char_grid／lib_audit 用字形库图与 char_patch，不涉页坐标。
+## [0.7.85] - 2026-12-02
+
+- 从 dev f7267b59 切（#1630 source_rebase 认 source_rev_compat／exclude_pages；#1634 dryguard 补闸；#1636 _FALLBACK 补登；#1638 dryguard scope 可还原；#1627 bench --accept-regressed；#1635 collect-all --no-publish）。配 cv ≥v0.10.22 才有 compat 两项，旧 cv 退回空。
+- PATCH（12-02，GM4）：dryguard 改成可还原（`scope` 上下文管理器）：`--dry-run` 命令和 `cmd_collect` 出块还原 `GUJI_DRY_RUN`，同一进程先演练后真写不再被闸误拦（#1622 漏给后续测试）。
+- PATCH（12-02，GM2，发版线要）：`_cv._FALLBACK` 补登 cv #2515 新增的 `book_source_rev_compat`、`book_source_rev_compat_exclude_pages`（`core.event_files`），免得 cv 合 #2515 后 `test_cv_surface::test_fallback_matches_cv_facade` 红。
+- PATCH（12-02，GM4）：`collect-all` 收单加 `--no-publish`：只推 book-text dev 就结束，不再触发 kaiyuanguji-web 的发站（发站有单独的 action；用户 12-02 定。也免得 GH_TOKEN_WEB 寿命策略拒绝让收单标红）。
+- PATCH（12-02，GM4）：dryguard 补闸：snap 推分支、snap watch、部署记录 git push、uid promote → db push 在演练下直接报错。
+- PATCH（12-02，GM2）：`guji cellvotes rebase`（`feedback/source_rebase`）认册 yaml 的 `source_rev_compat` 与 `source_rev_compat_exclude_pages`（cv #2515，经 `_cv` 取；旧 cv 没有就当空）：锚里 rev 在兼容表里、且页不在排除页的事件读口已采信，不再抄 `~r`、单列「兼容 rev 已采信」；排除页上照常迁。缺省没有兼容 rev，行为不变。
+
+## [0.7.84] - 2026-12-02
+
+- 从 dev df90c957 切（#1626 job submit --book-code；#1628 u 回填排除名单；#1623 铺底包混版本也拦按页补跑；#1629 do_book git 报错带 stderr 并脱敏；#1622 dryguard 演练总闸；#1631 等 collect-all）。
+- PATCH（12-02，GM2，CV0 定，抄 CV4）：u 回填排除名单 `guji_manager/u_exclude.py`：殿本 01 册（vol01）批次 `ZM-vol01-roster-renum-rehuman*`（及其一切派生件）、87–129 页 ~q~r~r 迁移件所出 14 个根批次的 `~q`／`~q~r`／`~q~r~r` 迁移件（中间件锚 rev 3／4，册写 source_rev_compat 后会重新过闸）一律不补 u——manager 写入前盖 u（`stamp_human`，名单内的整批拒写并点名）、`guji uid stamp`、`guji uid migrate-plan`（不迁不救、收尾不作废不转待审）、`guji uid anchor-fill` 都跳过。按根批次（去掉 `~q／~r／~u` 后缀，没批次从 id 取）＋迁移后缀＋册／页匹配；另含 87–129 页锚 rev 4 的两批网站票原件（`H-web-vol01-001-r6-2026-11-08`、`-r9-2026-11-09`，48 条）及其派生件（协调者 12-02 定）；ZM 12-02 的 `ZM-remig-330-01~q` 不在内。起因：部分重绑错位，补 u 会让约 28 格错字进 book-text。解除等 CV0 通知。
+- PATCH（12-02，GM4）：`collect-all` 演练并发组按「书＋cv 版本」分，不同书／版本的演练可并行（原来同组只留一个排队、互相顶掉）。
+- PATCH（12-02，GM4）：`do_book` 的 `git commit` 失败时把 git 的 stderr 带进异常（原来只剩「exit 128」，殿本册04 查不出原因）。
+- PATCH（12-02，GM2，CV0 定）：`guji job submit --book-code k<N>[@<书仓提交>]`（spec `book_code: {k, rev}`，进指纹）：执行方准备段后只把书仓 `code/` 换成该提交里的样子（`git restore --source`，浅克隆按提交号浅取），按 `releases/k<N>.json` 逐文件核一致（*.md 不算）再跑，不一致不跑；结果记用的书仓提交；单子收尾（成功失败都）还原回 HEAD，不把旧 code 留在执行机。只写 k<N> 时交单机在本机书仓历史里找与清单一致的最新提交（`--book-repo`，缺省 $GUJI_WORKSPACE、~/<书仓名>；浅克隆拒）。起因：全唐文 001–009 main 包是 cv 0.7.104＋k11，书仓已升 k13，按页补跑报代码漂移。
+- PATCH（12-02，GM4）：`collect_all.py` 演练的 collect 输出末尾留 400 行、每行 500 字（原 60 行×120 字截掉了 blocked／不采信的原因）。
+- PATCH（12-02，GM4）：`collect-all` 脉经 99k3i35yww 移出排除名单（MJ 同意；v0.10.7 整书 dry-run：册1 收件箱票 56、有效 6、写人裁 6、定字 5 格，无推翻人裁；按书传 --text-id）。
+- PATCH（12-02，GM2，CV0 要）：按页补跑（`--from` 中间步＋部分页）的铺底版本闸（#1578）加一项：铺底包标签 cv 版本对得上、但存包时纯净性记了混版本（`purity.code_mixed` 非空，如铺旧 main 只重跑几页存的并页包）也拒，提示改用 `--fresh` 或整册重跑；只图源不纯、老包没记纯净性的不拦，`--no-base-check` 照旧可放行。
+- PATCH（12-02，GM4）：新增 `dryguard` 演练总闸：`--dry-run`（collect 及各命令）一进来设 `GUJI_DRY_RUN=1`，此后中心库写、jobs 库写、包／R2／COS 上传、book-text 推送、网站发布、收单游标、交项目确认 git push、写类子命令一律直接抛错而不是悄悄跳过；带测试。
+- PATCH（12-02，GM4）：`collect_all.py` 演练（COLLECT_DRY）不再触发 proofing-sync 发站（史記演练台账里的计划数被当成已落格，差点发站）。
+- PATCH（12-02，GM2）：`bench baseline --promote` 加 `--accept-regressed`：只配 `--only-jobs`，点名的 regressed 单也升基线（用户点卡认可变差后用，note 记「变差经用户点卡认可」；错格另登 known）；不配 `--auto`，不带时行为不变。known.json 项标 `in_baseline: true`（已随基线升进去的错格记录，带 cells）不参与同前已知比对、不进不升清单、不列可撤已知。
+## [0.7.83] - 2026-12-02
+
+- 从 dev 切（#1616 seg check clip_end_low；#1615 job submit --fresh；#1617 修 dev 红；#1613 crop_exclude 撤排除；#1606–#1612 collect-all）。
+- PATCH（12-02，CV2，ZM 要）：`seg check` 加书层开关 `seg_check.clip_end_low`（缺省关）：末格 CLIP 且边线压墨 0 的记 CLIP_LOW、降成「提示／末格切笔·边线无墨」；开时 seg_defect 文字带「端末／端首」后缀，关着输出逐字节不变。起因：殿本 85 册 12 处末格 CLIP 看图全误报。要用的书升到 manager ≥0.7.83 后在书层 yaml 打开。
+- PATCH（12-02，GM2）：修 dev 红（#1613 后）：`crop_exclude` 撤排除改走 `_cv` 门面取 `ai_may_override_human`（兜底表登记；cv #2510 门面同步登记）。
+- PATCH（12-02，GM2，CV0 要）：`guji job submit --fresh`：整页从头跑、不用旧包铺底（spec `base: null`、不从中间步起），配 `--pages` 只跑这几页、包只含这几页；不能和 `--from`／`--base` 同给。起因：史記五页 main 包是旧 cv，按页补跑被 #1578 的铺底版本闸拒。
+- PATCH（12-02，GM4）：`crop_exclude` 消费者新增「后来的有字裁定撤排除行」：同格 `confirm`（`payload.v=confirm` 有 `shape`）若晚于排除行的来源事件，且是人裁、或 AI 带 `override_human=true`，就把 `config/crop_exclusions.jsonl` 里那条人裁排除（figure／damaged／not_a_char）撤进同目录 `crop_exclusions_retired.jsonl`（`retired_by=consume:char_confirm`），那格回到正常流程；计入 `withdrawn`。无 override 的 AI 字不撤。（CV0 12-02：史記 25:114:8:20。）
+- PATCH（12-02，GM4）：`collect-all` 演练（collect_dry）单独一个并发组，且 collect 超时放到 100 分钟（史記全量演练 55 分钟不够）；不再把每 30 分钟的正式收单挤掉。
+- PATCH（12-02，GM4）：`collect-all` 手动触发加 `exclude` 输入（只在 collect_dry 时生效，覆盖排除名单，给被排除的书做演练）。
+- PATCH（12-02，GM4）：`collect-all` 殿本 96mid1ogzk 暂仍排除（避免 v0.10.7 与手动 v0.10.19 两版交替收），等 v0.10.19 各书演练出结果、CV_TAG 由用户定后一起纳回。
+- PATCH（12-02，GM4）：`collect-all` 手动触发加 `cv_tag`（覆盖 cv 版本）和 `collect_dry`（collect --dry-run＋全量，不写库、不动游标）两个输入，用来在换 CV_TAG 前比较各书会变多少格。
+- PATCH（12-02，GM4）：`collect-all` 史記 988g3f0wsu 移出排除名单，恢复定时收单（CV_TAG 保持 v0.10.7，升 v0.10.19 要先各书 dry-run 再等用户点卡）。
+## [0.7.82] - 2026-12-02
+
+- PATCH（12-02，GM2，用户 11:21Z 点卡定）：`levels.LEVEL_BATCH_OVERRIDES` 加 `SJ-cmp-1201-`、`SJ-歸一-1127`、`SJ-tail-1201-`（史記 SJ 自判／模型写却记成 human 的批）改判 ai；cv、中心库同表（guji-workspace-data `2026-12-02-events-level-sj-cmp-1201.sql`）。
+
+- PATCH（12-02，GM2，SJ／Sheldon 要「标注页选择落地自动化」，取 guji-agent `lib_audit_collect.py` 的做法）：`review-pages pair-events lib_audit` ①`--apply` 每条事件都带人裁来源（level=human、by=审查人、channel=console；原来只 confirm 带）；②翻过的页（s_ 文档列了 ids）上没点的刻例出 `glyph_audit ok`（`--no-ok` 关；没翻到的页不出）；③「撤库保留字」（evict_keep）不再进事件，单列 `<out>.keep_human.jsonl`（keep_text 清单），`--apply` 时自动跑 keep-human（批 `<批名>-keep`，人裁不作废；`--no-keep-human` 关）；「改成…」没填不同的字单列 relabel_bad 计数、不出事件。
+- PATCH（12-02，GM2，CV3／SJ 要，配 cv #2504 lib_selfcheck）：glyph_audit 消费器写 `glyph_selfcheck/decisions.jsonl` 的记录加 `char_self`（裁决当时库里这份的字），自检据此「标签变了就重新标出」。
+
+## [0.7.81] - 2026-12-02
+
+- PATCH（12-02，GM2，CV0 定）：bench 副本改钉 `--arg corpus_global=N`：老册钉的语料里引擎文件与新 cv 不符（全唐文 corpus 82、脉经 corpus 1 遇 #2473 variants.json）时，在 bench 缓存副本里给这几册追加一行钉子账（底库 bN，书层册层沿用）、册 yaml 改新总号，跑完（含失败、崩后下张单）原样放回；中心库不动、不推回；该参数不传给 cv、不进结果 args，结果 env 记 `corpus_copy_pin`。
+
+## [0.7.80] - 2026-12-02
+
+- PATCH（12-02，GM4，CV4／QTW／GM3 要）：`first_choice` 不取〓▣（同 □）：待审候选 stale／ref／lib_top／alt／ctx 里遇占位字就跳到下一个来源，全是占位字返回 (None,"none")；`fill_pending_blanks` 与 `apply_pending` 共用此函数，候选只剩占位字时格保持 □、仍留待审。起因：全唐文 18 册 30 个裸〓格。
+
+- PATCH（12-02，GM4）：`scripts/collect_all.py` 摘要里每本书多打 collect 输出末 12 行（查「票 280 落格 0」是没新票还是被挡）。
+## [0.7.79] - 2026-12-02
+
+- 从 dev 7ecb6de9 切（#1590 collect 批次人裁按 u 绑格；#1589 撤库保留字不作废人裁；#1586 cellvotes AI 写票人名闸；#1584 推库 actor=model 配 level=human 拒推；#1587、#1585 collect-all；#1588 测试）。
+
+- PATCH（12-02，CV4，CV0 定）：`guji collect` 落批次人裁（`--batch`）与票的 u 核对按 u 绑格：`batch_cells`、`current_human`（cv `human_chars`）、u 冲突核对三处调 cv 时传 `by_u="prefer"`（旧 cv 不认该参数就退回老调法）。原因：殿本 210 格人裁因「图指纹对不上」被绑定表判 review、collect 全不落（含 19:158:7:12a 額、15:130:2:8 注、20:170:9:20 聱、15:44:6:2 國、01:1:5:2 策）；cv v0.10.16 缺省开的 `human_by_u` 只管 seed_admit，collect 这条路读不到。dry-run（殿本 01／15／19／20 册）5 格全落到原格；史記 140、全唐文 13 格 B 臂全绑上；朱楓林集 1 册 87 格 unanchored/review→valid（同格，无换格）、脉经 1 册 5 格按 u 换到票上格号（与 11-30 rebound_u_mismatch 清单一致）、脉经 2 册 10 格 unanchored→valid、其余册 0 差异。
+- PATCH（12-02，GM2，SJ／CV3／协调者要）：「撤库保留字」不再作废人裁。审阅页 `evict_keep`（撤刻例、格里的字不动）以前经 `pair_audit.to_specs` 只出普通 evict，撤的是人裁刻例时会把这格人裁作废；现在带 `keep_human`＋`keep_text`（`--apply` 时按审查人补 `decided_by`）。`guji glyph-db keep-human` 清单认 `{"v":"evict","instance_id":…,"keep_text":true,"old_char":…}`（不带 twin）。口子只开给不带 twin 的 keep_text 撤库：人裁刻例要这格最后一条人裁正是这份刻例的字，对不上或读不了事件日志就拒；机器来路的照撤（本来就不作废）。起因：史記自检批 1 的 10 条 evict_keep 被写成普通 evict（SJ-selfcheck-b1-1202b）。
+
+- PATCH（12-02，GM2，CV0／协调者定）：`guji cellvotes write` 加写票硬闸：AI 会话（`CLAUDECODE`／`CLAUDE_CODE_SESSION_ID`）从离线票文件（`--from`）写票时，投票人名不带 `-AI` 的（会被记成人裁）整次拒写；票来自中心库网站收件箱的不查。应急 `GUJI_CELLVOTES_ALLOW_HUMAN_FILE=1`（用户亲手给的票文件）。起因：史記 SJ-cmp-1201 26 条、SJ-wiki-1130 18 条 SJ 自判被记成人裁。
+
+- PATCH（12-02，GM2，CV4 要）：推库事件校验（`datastore.event_check`）加来源组合：`actor=model` 配 `payload.level=human` 拒推（史記 SJ-歸一-1127 2,138 条就是这样进库的）；只查这次新写／改写的行，库里旧行与读取侧（`lenient_events`）不拦。`swap.rulings_migrate` 迁人判裁定时照抄来源写 `actor=user`＋`reviewer`（同 ruling_anchor），免得被新规则拒。
+
+- PATCH（12-02，GM4，SJ 要）：`collect-all` 排除名单暂加史記 988g3f0wsu（中心库有重复 glyph_audit 批，SJ 先作废旧批）；SJ 通知做完后移出。
+- PATCH（12-02，GM4）：`collect-all` workflow 撤掉 GitHub schedule 两条 cron（本仓 schedule 实测延迟 7–14 小时），改由云端定时任务调 workflow_dispatch（增量档每 2 小时、全量档每天 UTC 11:00）。
+
+## [0.7.78] - 2026-12-01
+
+- 从 dev feb9fba0 切（#1580 bench 单逐条结果存全量）。
+- PATCH（12-02，GM2，CV0 要）：bench 单逐条结果超 200 KB 时整份 gzip＋base64 存进任务结果 `items_gz`（压缩后 ≤1.2 MB），`items_truncated` 改为只在整份也放不下时为真；新增 `guji job show <号> --items <文件|->` 取全量逐条结果；`job show` 文字版不再把整段 items 打出来。原来只存前 200 KB（史記 decide 2951 行只回 1527 行），metrics 一直按全量在执行方算，不受影响。
+
+## [0.7.77] - 2026-12-01
+
+- 从 dev b280d898 切（#1572 拉库整读期间有写入改增量补读到一致 rev；#1571 collect --new-votes-only 读票游标、collect-all 跨轮缓存与每日全量档）。
+- PATCH（12-02，GM2，GM4 要，定时收单提速：史記一轮约 55 分钟）：`guji collect --books auto` 加 `--new-votes-only`：读票游标（`reports/_collect/inbox_cursor/<书ID>.json`；`seq` 只在一整趟全收完后前移，读票／拉库失败、中途退出都不动，有册没收完时 seq 不动、另记欠收的册和已挑册到的 `held`，CV0 12-02 要）之后有新票的册才收（同键改票换新 seq 也算），加上上趟欠收的册；没有新票也没有欠收的，不拉库、秒结束。有新票的册从头做（旧进度可能停在新票之前），欠收的册接着上趟进度；游标没有、读坏或字段不对（缓存半截）回全量并重记；演练不动游标。写人裁仍靠草稿幂等键（同草稿重跑不重写）和「与已有人裁一致」跳过，重复处理安全。`scripts/collect_all.py` 缺省改用 `--new-votes-only`、不再 `--fresh`（`COLLECT_FULL=1` 回全量）；`collect-all` workflow 加跨轮缓存（`~/ws`、`~/.guji-data`、book-text 检出；有缓存时 db pull 只增量、book-text 只取 dev，令牌不写进 .git/config）。只有 AI 裁定变了、没有新票的册不会被增量挑中：`collect-all` 加全量档，每天 UTC 11:00 定时跑一次 `COLLECT_FULL=1`（手动触发可勾 `full`），专落这类册；与增量档同一 concurrency 组排队。增量档 cron 仍每 2 小时（中心库稳定后由 GM4 改 30 分钟，改前告 CV0）。
+- PATCH（12-02，GM2，CV0／GM4 定）：`guji db pull`／`sync`（含 bench 拉库）整读期间有新写入不再整读重来：以开读 rev r0 为准，读时没对上的文件记下不写，读完只把 r0 之后改过的和这些文件按增量补读（几秒），补到某轮读的过程中没有新写入为止（最多 8 轮），装的是一致的 rev rN（bench env.central 照记 rN）；8 轮还不一致明确报错、列出一直在变的文件，不装不一致的库。补读后库里清单按本机 sha 记，免得下次拉把 rN 之后的写入当成本机没推的改动。起因：殿本整读约 9 分钟，GM4 定时写一来 bench 拉库就连败（v0.10.15 decide #21069）。
+
+## [0.7.76] - 2026-12-01
+
+- 从 dev 8e7381e6 切（#1568 推库事件模型校验＋collect 坏事件跳过，有意收紧；#1567 中心库 5xx 读重试与带守卫写重发；另带 GM4 collect_all 两条）。
+
+- PATCH（12-01，GM2，CV0 要／GM4 要，**有意收紧行为**）：①推库前按事件模型校验（`datastore/event_check.py`，`import_scans` 里，`db push`／`db sync`／`--only`／git 导入都过）：`feedback/{events,vision,rulings,vis_glyph,wenyi}/*.jsonl` 里这次新写或改写的行按 cv `Event` 模型校验（`actor` 只收 user／model／align，`kind` 按枚举，`target`、`ts` 必填），`payload.level`／`channel` 写了须在枚举里；不合规整次拒推（`InvalidEventRefused`，演练也报），列出文件:行、事件 id、批次、原因。**别的线不合枚举的写法（如 actor 写线名）会开始被拒**：人还是 AI 写在 `payload.level／by`。库里已有、这次没动的行不查；应急放行 `GUJI_ALLOW_INVALID_EVENTS=1`。起因：MJ 6 条 actor=MJ 事件进库。②`guji collect` 读事件遇坏行跳过（`feedback/lenient_events.py`，collect 自动设 `GUJI_EVENTS_SKIP_INVALID=1`，cellvotes 子步、并行子册继承）：不合 Event 模型的行当不存在（不落 book-text、不算落定），整册照收；趟末醒目汇总，清单存 `reports/_collect/runs/<本趟>.skipped_events.tsv`（批名、格号、u、事件 id、文件:行、原因），退出码规则不变。
+- PATCH（12-01，GM2，GM4 报 D1 随机 5xx 约 57%）：中心库读（`d1conn.HttpBackend.read`）遇 5xx／429／断连重试改为 6 次、退避 3/6/12/24/48 秒；带守卫的写（`import_scans`／`db push`／`db sync` 每段）遇 5xx／断连先读库版本，没动就带同一守卫重发（最多 6 次），动了照旧报错、重跑差分补齐；没守卫的写仍不重试。
+- PATCH（12-01，GM4）：`scripts/collect_all.py` 每条外部命令打印用时，看一轮 50 分钟慢在哪一步。
+- PATCH（12-01，GM4）：`collect-all` workflow 开定时，每 2 小时一次（concurrency 防重叠）；一轮约 50 分钟，提速后再缩到 30 分钟。
+
+## [0.7.75] - 2026-12-01
+
+- 从 dev（#1561）切。
+- PATCH（12-01，GM4）：网站收件箱读取（`feedback/web_inbox.fetch`）遇 5xx／429／超时／断连重试 6 次（间隔 3 秒×次数）；`scripts/collect_all.py` 的 db pull 最多试 6 次、出错摘要保留末尾、单本失败或发站失败时退出码非 0（workflow 标红）。12-01 Worker 访问 D1 随机 500，约一半请求失败。
+- PATCH（12-01，GM2，用户定）：`scripts/cv_guard_auto.py` 护栏改为**不挡发版、只在升 MINOR 时跑**：rc 上只跑 manager 真全套（绿＝可打 tag，发 CV0）；护栏整轮只在 `vX.Y.0` tag 提交上交单、收单出结论、自动升基线，PATCH tag 不跑；结论措辞改为「无新回归／有 N 张新不过，要不要下一个 PATCH 修」。自动升基线另按 CV0 12-01：不升清单＝`no_promote.json` 加 `known.json` 里 regressed／金标变化／bench 缺陷的项（`--hold-list` 现带原因）；没升的单列进总表并发 CV0。
+- PATCH（12-01，GM2）：`ai_ctx_backfill` 逐文件取字节改成只按这个文件读 events／source_files 行，不再每个文件整表读一遍工作区 events（v0.7.74 起逐文件写时全唐文一个文件要读几分钟，压 D1）。
+
+## [0.7.74] - 2026-12-01
+
+- 从 dev 9b76a18 切（#1555 import_scans 按文件同批写库、ai_ctx_backfill 逐文件写）。
+
+- PATCH（12-01，GM2，CV0 定缺省）：`import_scans` 改按文件同批写库：一个文件的数据行和它的文件登记（source_files 等）同组提交、组按文件顺次（文件太大分段时登记跟在最后一段），中途断了最多一个文件「行改了、登记没跟上」，别人 db pull 也最多碰上这一个文件；首灌整批（first import）与外键父表 workspaces／books 照旧。起因：12-01 殿本回填 level 写到一半 D1 过载，events 已改、两个文件登记没跟上约 13 分钟，db pull 报 sha 不符。`ai_ctx_backfill` 同时改成一个文件一次写，遇登记 sha 不符（上次写了一半）按 events 现状重建续写。
+
+## [0.7.73] - 2026-12-01
+
+- 从 dev f8e10565 切（#1551 collect AI 裁定放行闸；另带 #1548）。
+
+- PATCH（12-01，GM2，用户 12-01 定、GM3 更正口径，GM4 查出缺口）：**有意收紧行为**——`guji collect` 的 AI 裁定直接落文本（`collect.ai_ruling_chars`，GM4 定时 `feedback collect` 同走这里）加放行闸 `release_gate`：文意（按窗口、改版重键、按格三路）和看图（group=O）裁定落字前，AI 字须等于机器首选字（出单版包里这格的字）或整理本对位字，双高也不例外；唯一例外是纯文意字组（己已巳、日曰，读 `tools/dianjiao/context_pairs`，所有书）；整理本无字且 AI 字非机器首选（ref_gap）不放。裁定带两路记录（`ab`／`conf_ab`）的另须两路同字且都 high。挡下的格不落、留网站待审，`落文本.json` 的 notes 记原因；这格在 `feedback/notes/<册>.jsonl` 没有 ai_notes 行的另记「缺 ai_notes 行」，命令行打计数。比字先按书码位表归一（`charnorm`，宫／宮 算同字，GM3 验收时提）；命令行分开打文意路、看图路挡下数（看图路过几天看数再定是否放宽）。已落的不回撤。依据：殿本 21–99 册抽样 42 格看图 5/8 判错。
+- PATCH（12-01，GM2，CV0 要在 v0.10.15 自动护栏前上）：`guji bench baseline --promote` 改分批写（`--promote-batch`，缺省 `GUJI_PROMOTE_BATCH` 或 40 张一批），单批遇中心库 overloaded（5xx／429）只重试该批（退避 5→120 秒，最多 5 次），语句可重放不写重；新表 `bench_baseline_sets` 记每版 writing／done，全部写完才落 done 与 tag 树，护栏取基线跳过 writing 的版本（半批不当完整基线，没标记的旧版本按完整算）。
+
+## [0.7.72] - 2026-12-01
+
+- 从 dev 2006ffce 切（#1547 人审页缺字体只标真生僻字；另带 #1541–#1545）。
+
+- PATCH（12-01，GM2，ZM 报）：人审页（char_grid 1.4.2、char_card 1.6.7）出页机没装 CJK 字体时不再把几乎全页的字标成 nofont、显成码位（U+5BAE 等）。原因：找不到 cv `fonts/` 时只剩自带 Jigmo3（只有扩展 G–J），常用字全不在内嵌字体里；没装 fonttools 时更是全页都标。现在 `nofont` 只收内嵌字体都没有的**真生僻字**（扩展 A、第二三平面，`build.is_rare`），常用字交给看页机器的系统字体；显码位的字占本页 ≥20% 且 ≥5 个时页顶挂红条（`font_warn`）叫出页方装字体重出。另把 `review_pages/fonts/*`（自带 Jigmo3）补进 package-data，wheel 安装也带上。
+- PATCH（12-01，GM2，用户 12-01 在 GM2 卡片上选「降为 AI（按 T1 做法）」）：`levels.LEVEL_BATCH_OVERRIDES` 加 `ZM-cmpqc-`（殿本 01／02 册 ZM 会话对校质检写的 88 条＝45 条裁定＋43 条 ~u，actor=user 没写 level 被推成 human，5 格盖掉了用户更早人裁）改判 ai；cv `events.LEVEL_BATCH_OVERRIDES`、中心库 `events.level`（guji-workspace-data `d1/migrations/2026-12-01-events-level-zm-cmpqc.sql`）同表，`tests/test_event_levels.py` 对拍改读新迁移。
+- PATCH（12-01，GM2，CV0 要，接 cv #2461）：新入口 `python -m guji_manager.datastore.ai_ctx_backfill [--apply] [--revert]`，把 12-01 前没写 level 的老文意裁定按 T1 对账口径回填 `payload.level=ai／machine`（加 `by`、`level_backfill`，actor 不动），评测口径（只读 ai／machine）才能重新读到老 AI 裁定。`claude-*`／`session*`／`ZM-wenyi-AI`＝ai，`src-text-text_layer／text_blank／text_ref`、`src-2` 私用码记录＝machine；人判来路、码表类（code_table／code_conflict）、依据分不清会话看图还是人看图的批（jian-ref-gap、seg-defect）与认不出的 model 留 unknown。写库同 human_ctx_backfill 按 only_paths 差分并核 events 只 update 恰好这些行；`--revert` 按 level_backfill 撤回、逐字节还原。
+- PATCH（12-01，GM2，CV4 来信、CV0 定口径）：文意裁定写端对齐 cv #2461 评测口径（只读 level=ai／machine，人判与 level 缺失／unknown 一律跳）。`guji ctx-ruling write` 模型判的 payload 明写 `level=ai`、`by=<model>`（同 cv `RulingStore.put`；以前不写，新写的 AI 裁定会被评测当来源不明跳掉）；`ruling-hits --rekey` 换键另写与裁定锚点回填照抄原条来源级别：人判的仍记 actor=user／level=human，来源不明的不借换键洗成 ai。manager 无自己的评测判据（强制开 `vis_ruling_skip_human` 在 cv `eval/decide_bench/eval_block.py`）。
+- PATCH（12-01，GM2，用户同意、CV0 定口径）：cv 发版护栏自动化。`scripts/cv_guard_auto.py` 配 `.github/workflows/cv-guard-auto.yml`（先只手动触发）：盯 cv rc 头→跑 manager 真全套＋`guard --job --heavy` 交整轮→收单出总表、按「同 bench＋书＋状态＋五类＋原因类」认同前已知、结论发 CV0→打 tag 后自动升基线、其余发 GM2 出卡；状态与总表存本仓 `guard-auto` 分支。`guard --collect` 另写 `<清单>-判定.json`；`baseline --promote` 加 `--auto`（只升 trust ok、金标未变、无冻结包漂移、score_rev 未变、带方向的护栏指标持平或变好、不在 `--hold-list` 的）、`--only-jobs`、`--promote-out`。判定逻辑在 `bench/autoguard.py`。
+
+## [0.7.71] - 2026-12-01
+
+- 从 dev 88b033d5 切（#1538 bench guard 测试集仓缺 guards/ 时报错）。
+
+- PATCH（12-01，GM2，CV0 要在 v0.10.15 护栏前发）：`guji bench guard` 排清单时测试集仓没有 `guards/`（如 `--no-checkout` 克隆）就报错停下，不再静默当成「没登记护栏」、漏排只在 dataset `guards/*.yaml` 登记的 bench（v0.10.14 护栏漏排 read-3a-nearform·全唐文，事后补交）。
+
+## [0.7.70] - 2026-12-01
+
+- 从 dev 46546371 切（#1535 rename_volume 认负数补格号）。
+
+- PATCH（12-01，GM2，GM4 查出、CV0 定治本）：`ops/rename_volume` 的格号正则认负数列／格：seed_admit 补格 idx `-1`／`-2`… 的格号（`vol40:34:9:-1`）以前漏改前缀，dev cv `pending_cells` 读到报 ValueError（殿本 vol40 有 68 个，别的册也有）。已经改过名的产物目录（有 `_renamed.json`、旧名目录不在）照同一命令就地补改：只改还带旧名的文件，各步 `_manifest.jsonl` 的 sha 跟着换，改名标记的 `shamap` 接着续（改名前 sha、上次改名后 sha 都指到最新 sha），记一条 `refix`；`--rollback` 照常还原。
+
+## [0.7.69] - 2026-12-01
+
+- 从 dev 4f093ada 切（#1532 按 key／u 单条作废文意裁定入口）。
+
+- PATCH（12-01，GM2，CV0 要、给 CV4 用）：新定点入口 `python -m guji_manager.datastore.ruling_void --ws <工作区> (--key 格号 | --u 册:u)… [--char 字] --by <人> --reason <原因> [--apply]`，按格号或字格永久编号单条作废文意裁定（`ctx_ruling`）：从 `feedback/rulings/*.jsonl` 删掉命中行及其同源件（`<id>`／`<id>~u`），原事件整行留档进 `feedback/lists/u_void/<册>.jsonl`（`stream=rulings`、`via=ruling_void`，可恢复）。按 `only_paths` 差分写库，写前核 events 只删 n 行、list_rows 只增 n 行、别的表不动；不加 `--apply` 只演练。**红线**：缺省只作废模型裁定，命中人判裁定（`is_human_ctx_ruling`）整次拒做，用户点头后带演练给的 `--approve-voids <指纹>`（或 `GUJI_APPROVE_VOIDS`）才删。史記演练：`--u 04:25860 --u 06:479 --char 已` 命中 4 行（两条「已」裁定＋各自 ~u 件），全是模型裁定。
+
+## [0.7.68] - 2026-12-01
+
+- 从 dev a5514fb3 切（#1529 人判文意裁定按批名认）。
+
+- PATCH（12-01，GM2，CV0 同意 T1 对账结果）：人判文意裁定再认一批：`glyph_audit.HUMAN_CTX_BATCHES`（按批名 `~` 前部分认，现只有全唐文 `wang-sheldon-20261127`，model=claude-session、依据「Sheldon 11-27 看图定」），作废判定、keep-human 与回填入口 `human_ctx_backfill` 都认；12-01 已实回填 54 行（import 5782），重跑 0，这 54 格在作废表、撤例账 0 命中。
+
+## [0.7.67] - 2026-12-01
+
+- 从 dev 22fcc114 切（#1525 读册配置的 bench 也补模型）。
+
+- PATCH（12-01，GM2）：`guji bench run` 要读册配置／跑步骤的 bench（needs 含 config 或 code）也先补模型表里缺的文件（以前只有声明了 models 的才补）；顺带补的取不到不拦，记 `env.models_error`。起因：v0.10.12 护栏 #20468 seal-box·史記在执行机 w2-13 跑崩——cv 校验 glyph_match 参数时要算 sim_model 权重 sha，史記／汉书组配置 12-01 起钉 glyph_sim_wyg，那台机器没这份文件。
+
+## [0.7.66] - 2026-12-01
+
+- 从 dev eeb59149 切（#1522 实验分支取包回落读 main 桶）。
+
+- PATCH（12-01，GM2，CV0 定）：实验分支（`GUJI_DATA_BRANCH=exp/…`）取产物包时，实验桶找不到就回落读 main 桶（只读，打一行「读自 main 桶」；写仍只写实验桶，回落读到的不回写）。`products pack fetch`、`fetch_file`、按页重放读铺底包清单都走这条。起因：GUJI-780 vis_ruling 回放在实验分支上用 decide-bench 冻结包铺底，执行方取包 404。
+
+- 文档（12-01，GM2，Book 问出处）：`doc/参考/待审原因/待审分类规范.md` 补成因码 F0 与细项 L0（随 v0.7.53 #1462 漏写），L1 改成现名、判定顺序与 `causes.py` 对齐；注明小类 L0 与重跑分级 L0 同名不同义。
+
+- PATCH（12-01，GM2，CV0 定）：`guji bench run` 给了 `--label`、没写 `--arg frozen=…`，而这个 bench 缺省从测试集冻结包起跑（切字、识字类）时直接报错，不再让冻结包静默顶掉 `--label` 的上游（要量包的上游加 `--arg frozen=none`，要用冻结包就别给 `--label`）。`guji bench guard --collect` 总表各类与「数值变了但 ok」加「上游」列：结果 `env.layout_from`，没记就看 `env.frozen`／`env.products`。起因：vline_track 六书 A/B 首批切字 bench（#19990–20031）给了两臂各自的包，实际都量冻结包，两臂一样，作废重交。
+
+## [0.7.65] - 2026-12-01
+
+- 从 dev 29b10971 切（#1514 bench 记字形库、总表单列书层换钉；#1516 单子层参数未入书层提示；#1515 收单落字标点／专名随改）。
+
+- PATCH（12-01，#1515）：收单落字改字的格（含 〓→字）标点 pre_char／专名 text 随改，免 ANCHOR_MISS 卡 F-OV-02。
+- PATCH（12-01，GM2，CV0 定）：单子 params 覆盖了书层没写的键时提示（不拦）。交单（`guji job submit --params`）交单机读得到书层就打一行警告；执行方跑 rerun／ab 前按本单 cv 读书层（组、基础配置、册 yaml，不含运行覆盖）核一遍，有就记结果 `check/params_not_in_book`、事件打警告、存包说明加「单子层参数未入书层：步.键」（新模块 `jobs/params_note.py`）。起因：全唐文 031–060 补跑单 `cell_shrink.manual_ink_fit` 只写在单子 params，书层复现不出产物，status 判过期、冻结包与 bench 对不上。
+- PATCH（12-01，GM2，CV0 定）：`guji bench guard --collect` 总表另列「单子层开关未入书层」：冻结包漂移（`env.frozen_config_drift`）的步出自来源产物包那张单子的 params（包说明里的标记，老单按「（任务 #N）」查 params），归这一类、不归「书层换钉·需重冻」，不拦。bench 结果 `env.frozen` 加 `sources`（各册冻结包的来源产物包）。
+
+- PATCH（12-01，GM2，CV0 定、CV3 字段方案）：bench 结果记所用字形库。要字形库（或现跑管线且册钉了库）的 bench，备资源时在 `res["glyph_lib"]` 给 `{pin: N|None, db: 库文件绝对路径}`（按 plan 第一册；多册钉不同另给 `by_vol`），cv 读它写结果 `env.glyph_lib`；manager 另记 `env.glyph_lib_files`＝{库文件名: sha256 前 16 位}。以后护栏基线注记从结果 env 抄库号。
+- PATCH（12-01，GM2，CV0 定，配 cv #2424）：`guji bench guard --collect` 总表把结果 `env.frozen_config_drift` 非空（冻结包上游参数指纹与现行书层不符）的单单列「书层换钉·需重冻」，原因类填这一项；不算 rc 变化、regressed 也不拦，重冻后重跑再判。
+
+## [0.7.64] - 2026-12-01
+
+- 从 dev 93b4c018 切（#1511 人判的文意裁定当人裁；另带 #1424 GM4 collect-all Action 工作流，CHANGELOG 行误落在旧节）。
+
+- PATCH（12-01，GM2，CV3 cv #2415）：3a 库外反证降档格的 `evidence.guard` 由复用 never_match 改成独立值 `open_set` 后，待审原因（`review/reasons.py`，`LIB_GUARDS`）与人审拆类（`eval/review_breakdown.py`）照旧归形近护栏 N。现无书开 `glyph_match.open_set`，缺省行为不变。
+- PATCH（12-01，GM2，CV0 要、CV3 核查）：人判的文意裁定当人裁。①`guji ctx-ruling write --human-by <人>`：记 `actor=user`、`reviewer`、`payload.level=human`、`by`（同 cv #2412 `RulingStore.put(human_by=)`，不给逐字节同）。②撤例／改标的作废判定（`glyph_audit`）与 `glyph-db keep-human` 把这格有人判文意裁定（`kind=ctx_ruling` 且 `actor=user`／`payload.level=human`／旧来路 `payload.model` ∈ {`user-quick-page`、`人看图核(形近字线)`}）算人裁来路：普通撤改会写作废标记、推库红线闸拦下；keep-human 照它的格写人裁 confirm。`levels.event_level` 对 ctx_ruling 仍给 None（不当钉，读法不变）。③回填入口 `python -m guji_manager.datastore.human_ctx_backfill --by <人> [--apply]`（只改 rulings 里这两类行的 actor／reviewer／level／by，加 `level_backfill`）；12-01 已实回填 28 行（殿本 26、史記 2 含 ~u 副本，import 5710／5711）。
+
+## [0.7.63] - 2026-12-01
+
+- 从 dev d0c6463 切（#1504 人审页没开 db 时页顶红条）。
+
+- PATCH（12-01，GM2，CV0 标注页新规矩「裁决一律存 db」）：人审页模板 `_common.js` 的 `initDB` 连不上 db（发布没带 `capabilities {"db":{}}`、`claude.use("db")` 抛错或为空）时，页顶挂红条「本页没连上后台存档，点了只存在本浏览器、收不回，请先别标」，不再只在角落小字写「只存在本浏览器」。全部页型共用，存法不变（各页型本来就逐条写 db），不升模板版本号。起因：史記印框页没开 db，用户点完读回为空。
+
+## [0.7.62] - 2026-12-01
+
+- 从 dev e15a6c87 切（#1503 推库人裁作废硬闸与悬空范本闸 a；另含 #1501 只动测试）。
+
+- PATCH（12-01，GM2，CV0 要）：推库两道闸（`datastore/importer.import_scans`，`db push`／`sync`／`--only`／git 导入都过）。①人裁作废硬闸：推库让 `feedback/lists/stale_verdicts.tsv` 多出行（作废人裁）缺省拒推（`HumanVoidRefused`）；`--dry-run` 演练在结果 `voids` 里列格与指纹，用户点头后 `guji db push --approve-voids <指纹>`（或 `GUJI_APPROVE_VOIDS`）实推，清单变了指纹不认；该留人裁的走 `glyph-db keep-human`。②悬空范本闸 a：删实例、同 id 范本还在又无撤例记录拒推（`DanglingExemplarRefused`，`--allow-delete` 不放行，应急 `GUJI_ALLOW_DANGLING_EXEMPLARS=1`）；正常 `evict_instance` 照推。
+
+## [0.7.61] - 2026-12-01
+
+- 从 dev 60ac04dc 切（#1495 字形库悬空范本定点删除入口）。
+
+- PATCH（12-01，GM2，接 cv #2402 第四步多备选挑路：收尾 `alt_cols` 可记 `{列: alt_id}`，落盘键是串）：`alt_cut.alt_cols_map`／`AltCols` 认两种形状；`page_alt_cols` 带各列 alt_id，`pick_columns` 按 alt_id 取那一份备选（审页裁图、排除名单改绑、ref_check）；`review.reasons.align_for_seed` 改用 `alt_cols_map`（原 `set(dict)` 得串键、列号对不上），挑了 a2 起的列读 align_ref `alt_more[alt_id].draft`。旧形状 `[列]` 行为不变。
+- PATCH（12-01，GM2，CV0 派、抄 CV3）：新定点入口 `python -m guji_manager.datastore.dangling_exemplars --ws <工作区> [--list 清单.json] [--apply]`，删中心库字形库里的悬空范本行（`glyph_exemplars` 有、实例与入库都没有）。只按 `only_paths` 改 `exemplars.jsonl`，写库前核差分只有这几行删除、别的表不动；册号换名（vol01↔01）能对上的单列不删；不加 `--apply` 只演练。殿本演练：清单 75 行全是真悬空。
+
+## [0.7.60] - 2026-12-01
+
+- 从 dev 3755374a 切（#1492 库文一致／回库／人裁计数认册旧名；#1491 测试）。
+
+- PATCH（12-01，GM2，用户要 cv PR 自动跑 manager 测试）：测试加 `--cv-core` 开关，跳过 `tests/cv_independent.txt` 列的与 cv 无关的测试文件（coverage 实测不执行 open_guji_cv、也不直接引用 `_cv`），供 cv 仓 PR 上的 manager-suite 作业用；名单由 `scripts/cv_core_split.py` 重算，新测试文件缺省算核心。只动测试，不影响发版产物。
+- PATCH（12-01，GM2，CV0 要）：库文一致（`ops/lib_text_check`）、回库（`ops/lib_backfill`）、人裁计数（`eval/rate_history`）认册旧名，与 #1485 同一张 alias_map／rename_key：`lib_rows` 现名旧名都查、格键统一成现名、真实实例号记 `iid`，撤／改事件用 `db_id_for` 拿库里真实号；`lib_state` 在库／撤过集合两种写法都放，免得旧名下已有的格按现名再进一份；`rate_history` 人裁数各名合计。新 `glyph_audit.book_names`／`renamed_iid`。
+
+## [0.7.59] - 2026-12-01
+
+- 从 dev 20ddb916 切（v0.7.58 之后只有 #1488）。
+
+- PATCH（12-01，GM2，CV2 报）：bench 冻结包解包缓存键带上各包体 sha256（原来只按指纹，页表加页后指纹不变、包体变了仍用旧目录，新页全当缺页；朱楓林集跳过 7 页）；旧 `.done` 没记包体 sha 的自动重解。有跳过页（`metrics.skipped_pages`>0）的结果缺省不升基线／不标基线，`--allow-skipped` 放行。
+
+## [0.7.58] - 2026-12-01
+
+- 从 dev 02d0f07a 切（#1485 实例号册段换新名再比事件 key；另含 #1484 bench 跳过页列表，未写 CHANGELOG 行）。
+
+- PATCH（12-01，GM2，CV3 演练 v0.7.57 查出）：库实例号与事件 key 比对前，册段过一遍册旧名→新名（`core.volume_alias`，册 yaml `aliases`；事件读出来已是新名）。殿本库里 `v2:vol01:193:3:4`、事件读出来 `01:193:3:4`，以前只去 `v2:` 比永远对不上：keep-human 报「没有人裁 confirm」，普通 glyph_audit 撤／改人裁刻例一律作废（且作废标记按旧名写、cv 也认不上）。`glyph_audit.event_key`／`db_id_for`：`_latest_human_shapes`、作废标记、keep_human 闸与 `ops/keep_human` 一起改；人裁进库／撤回／回库重放的消费器（`feedback/consumers.py` 四处 `v2:{key}`）改用 `db_id_for`——库里这格挂在旧册名下就认旧号，不再在旁边另进一份（朱楓林集 9 格 `v2:01`／`v2:1` 重复即此）。
+
+## [0.7.57] - 2026-12-01
+
+- 从 dev 5227fb5b 切（#1480 keep-human 入口；#1479 测试）。
+
+- PATCH（12-01，GM2，配 cv #2395）：bench 结果与护栏总表「有跳过页」一节带出 `metrics.skipped_pages_list` 的前 8 个「册:页」。
+- 测试（12-01，GM2）：cv #2387 已合 dev（33085ae），删 `PENDING_CV` 里 seg.lattice 那行。
+- PATCH（12-01，GM2，CV0 要）：人裁刻例改标／撤重复、不作废人裁的入口 `guji glyph-db keep-human --specs <jsonl> --decided-by <人> --basis <依据> [--apply]`（`ops/keep_human.py`）：只吃显式清单（≤200 行、不收通配），任一行不合格整张不做；改标先写同格人裁 confirm（照抄最后一条人裁的 target、换新字，reviewer＝定的人，来源三字段 human/script），再写 `keep_human` 改标事件；撤重复要给 `twin`（同格、同字、同图块、人裁来路）。消费器 `glyph_audit` 对 `keep_human` 再核一遍，不满足就不做；依据、定的人、清单 sha 记进事件与入库 evidence。另：实例号统一归一（`cell_key`：`v2:`／`<来源>:` 前缀、停放号 `v2~r2~…`、`*-evicted:`），停放号以前查不到 confirm；旧切分留档的号不写作废标记（以前写的是原样停放号，实际谁也不中）；读不了事件日志不再当「没人裁」。测试 `test_glyph_audit_voids_human` 的 confirm 补来源三字段（与别的测试同跑时会撞严格模式）。
+
+## [0.7.56] - 2026-12-01
+
+- 从 dev 3937c02a 切（#1475 脉经册 2 取原图回落）。
+
+- 测试（12-01，GM2，跑 cv #2387 全套）：code_deps 覆盖测试登记 `row_segment → seg.lattice`（cv #2387 逐线候选影子键，缺省关；开着时经 `lattice_rev` 判过期），先挂 `PENDING_CV`，cv 合进 dev 后删。
+- PATCH（12-01，GM2，CV2 报脉经册 2 取不到原图）：`guji source`／bench 取原图找 R2 指针时，现名和册 yaml `aliases` 都没有就按册序数值换位数找（`2`→`02`、`002`，`01`→`vol01` 等）；册配置位数在 R2 没有页表时以指针的册号为准（脉经 R2 页表在 `02` 下）。不补 R2 指针。
+
+## [0.7.55] - 2026-12-01
+
+- 从 dev 8c94aeac 切（v0.7.54 之后：#1468、#1469、#1472）。
+
+- PATCH（12-01，GM2，CV2 托）：bench 接按步冻结包（cv #2379）——按 bench 跑哪一大步自动取测试集仓 `testsets/<书>/frozen/after-<大步>/` 的索引，按 sha256 从 R2 取包体、核 sha、解到 `bench-cache/frozen/`；`ctx.res` 填 `frozen`（索引目录，cv 框架起跑前核缺页）、`frozen_root`、`frozen_skip`（partial_steps 缺步页，bench 记 skipped：不计分、不记 0、不算通过）；`--arg frozen=<大步|none>` 可改；护栏总表加「有跳过页」一节；执行方领单前自检补装 zstandard。cv 早于 #2379（没有 eval.frozen_pack）时不取包、不填 res，照旧跑。（#1469、#1472）
+
+## [0.7.54] - 2026-12-01
+
+- 从 dev ca9b537 切（v0.7.53 之后只有 #1465）。
+
+- PATCH（12-01，GM2，Sheldon 12-01 经 SJ 定「所有书的己已巳都是混刻、按文意判，日曰一样」）：`tools/dianjiao/context_pairs` 新缺省表 `缺省.tsv`（己已、已巳、己巳、日曰），`load(book=…)` 所有书都并缺省表、书表只加；`confuse_guard` 因此对史記等所有书都放过这四对（原来只有殿本、全唐文）；归属表 `attr: context` 可由 `GUJI_PAIR_ATTRIBUTION` 缺省并入；改掉「史记全开」旧注释。
+
+## [0.7.53] - 2026-11-30
+
+- 从 dev 356be35a 切（v0.7.52 之后只有 #1462）。
+
+- 测试（12-01，GM2，跑 cv #2381 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_openset`（cv #2381 open_set 库外反证，缺省关；开着时经 `openset_sha` 进参数指纹），先挂 `PENDING_CV`，cv 合进 dev 后删。
+- PATCH（12-01，GM2，CV0 据 CV3《殿本F类评估》）：待审成因码 F 改显示名「图不像库里任何字（整理本字库里有）」（触发条件是 glyph_match 判 diff，不是库里没有这个字；码值不变、旧单不迁移）；新码 **F0**「整理本字库内 0 例（真缺字）」——给了字形库时，lib_miss 格的整理本字在本书库、借来库都 0 例（不算字体）才记 F0。分类细项加 L0（F0），L1 改名并改派看图；卡片类别 lib_miss 显示「图不像库」；`guji land` 出单按工作区 `output/glyph.db` 分 F0／F（只用于成因，不改待审原因口径）；`pending_reasons.yaml` lib_missing 的旧码映射加 F0／L0。
+
+## [0.7.52] - 2026-11-30
+
+- 从 dev 1be25cc9 切（v0.7.51 之后只有 #1460）。
+
+- PATCH（12-01，GM2，用户反映异体组页、歲系页字太小）：人审页显示字形库存图（256 画布、只缩不放）时按墨迹外框裁出放大撑满，角上标「原 NN%」原始墨迹高比例；码位、字对、快审、形近、库审等页型缺省开，切线／整列／字块质量／切分归因不开；`build --ink-fit/--no-ink-fit`。存图不动。相关页型模板升 patch。（#1460）
+
+## [0.7.51] - 2026-12-01
+
+- 从 dev 0e0cf47 切（v0.7.50 之后：#1451、#1453–#1458）。
+
+- PATCH（12-01，cv #2375 配套）：vis_ruling 窗口键新口径——写端产物有 `evidence.vis_ctx_stable` 时取它并在 ctx 记 `src`，读命中新旧窗口并查；产物没有该键时行为不变。（#1458）
+
+- PATCH（12-01，GM2，CV0 规范三·附第 5 条「rc 期间冻结金标」）：`guji bench guard --job` 缺省把交单这一刻测试集仓（open-guji-dataset）HEAD 钉进每张单（`bench.dataset`）并记进清单，rc 期间合进 dataset 的金标只进下一版；`--dataset-ref` 指定别的版本；读不到 HEAD 拒交并提示用 `--dataset-ref`。
+
+- PATCH（12-01，GM4，朱楓林集反馈 `guji land --apply` 发站后「不退」）：`guji land` 发站前打印排队说明，`verify_live` 每次轮询没读到时打印剩余等待，只加 stderr 输出，不改行为。
+
+- 测试（12-01，GM2，跑 cv #2359 全套）：code_deps 覆盖测试登记 `glyph_match → glyph_agree`（经 `agree_sha` 进参数指纹）；新 `PENDING_CV` 让 cv 未合前的条目不报「已不 import」。
+
+- PATCH（12-01，GM2，cv #2352 `row_segment.alt_k` 一列可出多份备选）：`alt_cut.pick_columns`（审页裁图、排除名单改绑、hard-items 等离线读者）一列多份备选时只认 a1（旧产物没有 `alt_id` 读作 a1），与 cv `PageCells.with_alt`、cell_shrink 只给 a1 出字块一致；原来按 dict 覆盖会取到最后一份。现产物（没书开 alt_k）行为不变。
+
+- PATCH（12-01，GM2，CV3 答一致度口径：CNN 嵌入对整个刻本库取前 `agree.k`，与 `knn_k` 无关）：`guji recheck --glyph-diff` 的 `agree` 理由改为刻本库（不含 `font:`）任一刻例变了就点名有一致度的格（原按 `agree.cands` 字头比，别的字新刻例挤进前 k 时会漏）。
+
+## [0.7.50] - 2026-11-30
+
+- 从 dev 8f0d3af 切（v0.7.49 之后只有 #1447）。
+
+- PATCH（12-01，GM2，CV0/CV4 报全唐文 char_grid 按「本页没问题」后 75 格只写成 50 份）：人审页翻页快照——`s_` 文档一次带 `page_ok` 列表和本页各项完整文档（`page_items`），保存失败重试；翻页按钮旁显示「还有 N 格未存后台，请稍等」、有未存时关页提示；`results.expand` 用快照补齐丢尾（flatten、col/cut_check 等 labels_from_docs、char pull、ledger 都先过它）；新命令 `review-pages tail-gaps` 列旧页疑似丢尾。用 `_store.js` 的页型模板升 minor（char_grid 1.4.0、col_check 1.3.0、cut_check 1.5.0 等）。（#1447）
+
+## [0.7.49] - 2026-11-30
+
+- 从 dev 6227a52d 切（v0.7.48 之后只有 #1446）。
+
+- PATCH（12-01，GM2，CV0 知会 cv 3a `MatchRec.via` 新前缀 `agree:<一致度>` 与可选键 `MatchRec.agree`，cv #2341 登记）：`guji recheck --glyph-diff`（换库点名）按 via 前缀认通道（新 `ops.glyph_diff.via_kind`），有一致度升档或一致度记录的格，`agree.cands` 里任一字刻例变了就点名重算（理由 `agree`）；不改任何 Step 指纹。
+
+## [0.7.48] - 2026-11-30
+
+- 从 dev db3b0208 切（v0.7.47 之后只有 #1443）。
+
+- PATCH（12-01，GM2，CV0 报全唐文 001 code_equiv 后本机字格身份账多 195 行）：pipeline 收尾钩子认试跑——产物目录不是工作区缺省 products（`GUJI_PRODUCTS_DIR` 指别处，如 cv `scripts/code_equiv.py` 每臂的临时目录）时不存包、不回库、不做库文核对、不入字格身份账，只印一行；`GUJI_SCRATCH_RUN=1/0` 明说试跑／正式产物。（#1443）
+
+## [0.7.47] - 2026-11-30
+
+- 从 dev 49d0617 切（v0.7.46 之后：#1440、#1439）。
+
+- PATCH（12-01，GM2，cv rc/v0.10.10 护栏 cut 类整批 failed「测试页集不存在：testsets/<书>/pages.yaml」）：bench 自动稀疏克隆测试集仓时总检出 `testsets/`（cv #2316 起金标 `pages_ref` 指共用测试页集），旧缓存缺它也自动 add。（#1439）
+- 测试（12-01）：papercuts 两条跑真页的用例关掉 cut_gate 字框质量模型（cv #2332 起缺省开，CI 无 torch／权重）。（#1440）
+
+## [0.7.46] - 2026-11-30
+
+- 从 dev 2efbcc2 切（v0.7.45 之后：#1433、#1434、#1338、#1436）。
+
+- PATCH（11-30，配 cv #2150，ZM 出 PUA 码表 v2 前执行方须到本版）：PUA 码表共享层按版本选工作区——v1 用 pua-wyg，v2 起用 pua-wenyuange（`ops/pua_table`、`datastore/workcopy`、`guji glyph`）。（#1338）
+- PATCH（11-30，GM2，CV0《bench与护栏可信度》第三～五节）：bench 基线按 cv 版本留——`--baseline` 只收正式版 cv、不再清旧基线；护栏取「比 rc 低的最新正式版基线」（没有就退用最新非正式基线，标过渡）；结果 env 新记 `gold_tree`，金标分片与基线不同判「金标变化·待重标」（不拦）；新 `guji bench baseline`（看取哪条、`--promote vX.Y.Z --from <guard 清单>` 发版后把同树 rc 护栏结果升为该版基线）；guard／collect 附所比基线与主指标差、按五类标并写总表初稿；护栏清单去掉脉经 seal-box、脉经 cut-2e-denoise、siku-zongmu 与 96mid1ogzk 重复的非页面类单。
+- PATCH（11-30，GM4）：中心库同步认 feedback/wenyi/*.jsonl（文意判字证据缓存，CV3；cv #2319 第八节），进 events 表；lint／levels／GATE_EXEMPT 登记由 GM3 另提。
+- PATCH（11-30，GM3，CV3 文意判字缓存，CV0 定稿 cv #2319 第八节）：`<feedback>/wenyi/*.jsonl`（kind `wenyi_glyph`，仿 vis_glyph）：scope 归类由 GM4 #1433 做；`schema_d1.sql` events.level 虚拟列把 stream=wenyi 并入 'ai'（线上 D1 的 level 列要另迁，同 vis_glyph，先问 sheldon）；`feedback/lint` 扫该目录；`levels.event_level` 给 None（不算钉）；`source_rebase.GATE_EXEMPT_KINDS` 加入。键含 u，不进 `U_EXEMPT_KINDS`。只是证据缓存：放行仍走 `char_decide`（11-27 口径），人裁>AI>pipeline 不变。kind 名以 cv doc 为准，改了再补。
+
+## [0.7.45] - 2026-11-30
+
+- 从 dev 2076a8c 切（v0.7.44 之后只有 #1430）。
+
+- PATCH（11-30，GM2，CV3 要；Sheldon「己已巳我也不会判」）：`guji review-pages`——cv `manager_api.wenyi_no_human_groups()`（cv #2291 起，现为 jys 己已巳）里的组**不论 `--skip-groups` 怎么给都不上任何认字人工页**：layer 分到 llm 层（原因 `wenyi_no_human`），`build()` 本身撤这些项（char_review、cold-pages 也兜住），review_triage 快审页按参校字撤；格仍待审、manager 不放行。旧 cv 当空集。（#1430）
+
+## [0.7.44] - 2026-11-30
+
+- 从 dev c1215bf3 切（v0.7.43 之后的全部改动）。
+
+- PATCH（11-30，GM2，用户定缺省开）：`guji review-pages --skip-groups`——按文意判的字组（cv `config/near_groups/wenyi.json`，读口 `manager_api.wenyi_groups`，cv #2278 起才有）不上人工页：layer 命中的格分到 llm 层（不出页、仍待审），build 撤掉自拼 items 里这些组的项。**缺省开（wenyi）**，`--skip-groups none` 回到旧行为；cv 没有读口（如 v0.10.7 及以前）时提示不生效、照旧出页。版本号规矩：开关改缺省照常按 PATCH 发。（#1422、#1423）
+
+- PATCH（11-30，CV3，cv #2289 删 `glyph_match.shape_pair_rerank`）：`ops/glyph_diff` 改 `getattr(p, "shape_pair_rerank", False)`，新旧 cv 都能跑。**cv #2289 合进 dev 前执行方须升到本版**。（#1427）
+
+- 测试（11-30，GM2）：`test_cv_surface` 兜底表多出 cv 门面没有的名字时允许取不到（patch 线 cv 不带 dev 新模块的假红，#1425）；`test_glyph_diff` 共识跨门槛用例钉门槛 3，不跟 cv 缺省走（cv #2285，#1426）。
+- PATCH（11-30，GM4）：加 .github/workflows/collect-all.yml，GitHub Action 手动触发跑 scripts/collect_all.py（定时注释待开；需 secrets GUJI_DATA_TOKEN_PROD、GH_FULL_ACCESS_TOKEN）。服务器收单已撤，改走 Action。
+
+## [0.7.43] - 2026-11-30
+
+- PATCH（11-30，GM2，cv rc/v0.10.7 护栏 #18734、#18736 取资源没跑成）：① bench 拉中心库到自己的一次性副本（bench-cache/datahome，与本机常用副本不同）时 `guji db pull` 带 `--force`，副本里有残留改动（汉书 workspace.yaml）不再整单缺资源；`--ws` 用本机副本时不加。② bench 现跑管线（mode=run、needs 含 code）而册钉了字形库（殿本 g24）时，登记没写 glyph_lib 也整拉并建 `glyph-g<N>.db`（env.glyph_pin_auto），不再靠缓存里上次留下的库、低盘淘汰后 GlyphPinMissing。
+
+## [0.7.42] - 2026-11-30
+
+- PATCH（11-30，GM2，#18598 第二关）：bench 找书仓时把短工作区 id 换成书 ID（`jobs.spec.WS_SHORT_IDS`／`repo_book_id`：siku-zongmu→96mid1ogzk、beixing-guben→988g7gsqhd），殿本 bench 不再报「guji-workspace 下书仓 siku-zongmu-* 找到 0 个」。
+
+## [0.7.41] - 2026-11-30
+
+- 从 dev a7203d93 切（dev 上 v0.7.40 之后的全部改动；#1166、#1393 已随 0.7.40 发）。
+
+- PATCH（11-30，GM2，CV4／A20 要）：`_cv.cv_repo()` 先认环境变量 `GUJI_CV_ROOT`（与 cv `cv_root.py` 同口径，cv #2263），没设或为空退回 `open_guji_cv/` 上一级。Deploy 服务器 cv 非可编辑安装时配它，执行方取 models、`RUNNER_ROOT`、freeze／release_gates／snap 索引等按它找 cv 仓根；模块级常量在 import 时取值，要在进程启动前设。（#1413）
+
+- 测试（11-30，GM2，#1411）：code_deps 覆盖守卫把 `open_guji_cv.cv_root` 算框架层（cv #2263），不动代码。
+
+- PATCH（11-30，GM2，#18598 bench bottom-border 被拦）：bench 自动稀疏取测试集仓时，金标登记成单个文件（如 `border-detection/bottom-offset/frozen_current.jsonl`）改取它所在目录（`_sparse_dirs`），cone 模式 `sparse-checkout set` 不再报 not a directory、整单缺资源。（#1412）
+
+- PATCH（11-30，GM4，CV4 查实脉经 u969）：`guji collect` 落字前核「绑到本格的人裁事件 u ≟ book-text 本格 u」（`u_conflicts`）：网站旧票的 key/u 是新 char 的、框是旧切分的，按框绑进别格时 u 对不上，这格不落、列进报告、仍待审。（#1410）
+
+- PATCH（11-30，GM2，CV4/A20 要）：执行方 ML 能力探针——领单前自检（`_ml_env_gate`）通过后把 `ml:torch<版本>,tf<版本>,enc:<L2 权重 revision 前 8 位>` 追加进 `worker.runner`，`guji job workers --all` 一眼看各机有无 torch／transformers／SIKU-BERT；低盘清 `~/.cache/huggingface`／`torch` 时作废 30 分钟免查，下次领单前重查重拉（原来这期间领的单 ctx_l2 会悄悄全部 `abstain:no_encoder`）。（#1409）
+
+- PATCH（11-30，GM4，CV4 复现脉经 1 册 p11）：`guji collect` 备选切法列（row_segment `alt_cut`，收尾 `alt_cols`）不自动落——包里这一列有主、备两套格网，同号格不是同一格，人裁按框绑到的包格号换算成 book-text 格号会错位；这类列的格走「格框对不上，等重放」（`_box_problem_fn` 包一层 `page_alt_cols`）。（#1407）
+
+- PATCH（11-30，CV2，CV0 要）：`guji seg check` 报告加「弹性 DP 无解（空栏列）」节：本册 row_segment 产物有列级「弹性 DP 无解」、而册配置没写 `row_segment.blank_column_grid: true` 时提示（cv #2253 缺省开但不让没写键的册过期，旧产物不会自动重切）。
+
+- PATCH（11-30，GM1，MBJ 朱楓林集／WYG 汉书开书复盘）：新增 `guji start new <书id> --title …`（`cli_new.py`，归 start 步 1b）——新书仓一次出齐 workspace.yaml、.gitignore（含 `_packs/ reports/ perf/`）、README（含「新会话怎么起」）、开书进度.yaml（1a–1f）、layout_profile.yaml、`经验/`（README、开书经验、决定记录、实验记录/）、tools/；已有文件不覆盖（`--force` 覆盖，`--dry-run` 只列）。文档：doc/1-新书启动 入口条件（repo_create、`start new`）、出口（按页行款、cut_gate）、命令速查。踩坑写在 guji-agent `1-新书启动/常见坑.md`。未做：`source fetch`（Actions 取件）、`source split-vols`、db init 自动写 book_edition（在 cv）、book-text 条目骨架命令。（原写 MINOR；按 `doc/版本号规矩.md` 第二节「新增命令、参数或入口」属 PATCH，已有命令不变，随 0.7.41 发。）
+
+- PATCH（11-30，GM4，Deploy 报）：`scripts/collect_all.py` 工作区 id 不再假设等于书 ID：新 `ws_index()` 从中心库 workspaces（工作区 id 本身／目录名前缀／yaml text_id）认书 ID，殿本 `siku-zongmu`、北行 `beixing-guben` 这类短 id 也能收；collect、book-text 路径仍用书 ID。
+
+- PATCH（11-30，GM4）：`guji collect`：本轮票落在某格、而 `human_chars` 给出的人裁字与票不同（别格人裁按格框绑到本格，脉经 11:12:2 每轮被写回「第」）时按本轮票，并写进报告。
+
+- PATCH（11-30，GM4，殿本服务器报，#1404）：`guji collect` 前的 `db pull` 被挡、且不一致的只有 glyph_store 文件时，先备份再 `--force` 拉，不再整轮停。
+
+- PATCH（11-30，GM4，#1398）：`cellvotes draft` 读旧单票作废名单 `lists/old_sheet_discard/<站上书id>.tsv`（朱楓林集 43 条）。
+
+- PATCH（11-30，#1400）：`guji db branch create` 按工作区复制只取两边都有的列（main 上的旧列 `events.payload_old` 让开分支整批失败）。
+
+- 文档（11-30，GM4，不动代码）：第 4 步 wiki／doc 对齐现状——负责人与代号（A32→GM4、A34 并入 GM4）、`CELLREVIEW_TOKEN`／`--from-kv`（KV 已退役）、`seed_admit`→`char_decide`、`guji eval`→`guji bench`；第四步页加指向 guji-agent 经验仓的一行。
+
+- 文档（11-30，GM2，不动代码）：第二步拆页里的坑小节去重，只留 guji-agent `knowledge/2-自动化流程/常见坑.md` 一处：切分检查与优化、少见字入库与OCR候选、形近字处理、跑CV管线、逐轮降人审节奏、印章遮挡格-校对处理、按组看图定夺-细则、字形快速入库、放行格回库、两档轮与交单检查（留 precheck 一条）的坑小节改成指针，节号不变；切分快筛只留第九节（改写成 `guji pipeline seg check`）与第十二节不回退闸，其余经验节只在 guji-agent。
+
+## [0.7.40] - 2026-11-30
+
+- 热修线：从 v0.7.39 切，只带下列 PATCH（#1399 应 GM2 另一线请求一并带；dev 上 #1390 `guji start new` 是 MINOR，不进本版）。
+
+- PATCH（11-30，GM2，CV0 要；史記钉语料 12＋cv 0.10.3、#2241 A/B 在 char_decide 撞 CorpusDrift）：新增 `ops/corpus_repo_drift.py`——册钉了 `corpus: N` 时，取该总号清单里 `root: repo` 的条目（cv 仓内的异体表、never_group、字组规则、字表……），按 sha256 跟**所钉 cv** 的同名文件比（本机装的就是那版读工作树；不是则读本机 cv 仓 `v<版本>` 标签；都取不到退回比装着的并写明）。对不上（改了／缺了）就提示「钉的语料号早于该 cv 的仓内语料文件，读语料的步开跑会撞 CorpusDrift，请本书重出语料号」，列出文件名；cv 新增未登记的顺带报个数。`guji job precheck` 进 ⚠ 提示（同一批差异多册合一行，`--cv` 给了按它比，不改退出码）；`guji status` 多一个报告项 `corpus_repo_drift`（只提示不拦）。
+
+- PATCH（11-30，GM2，ZM 报）：`progress-sync` 看板册号→cv 册名改查中心库 `books` 表（现名、yaml `aliases`、按数值认，与交单核册名同口径），不再写死殿本 `vol{N}`——殿本 99 册改名 01–99 后包口径重算找 `vol86` 失败；新增 `--vol`（按数值认、可重复、须配 `--book`），只补这几册，给了就不收整书的迭代轮次。
+
+- PATCH（11-30，GM4，#1393）：`guji collect` AI 路径读 `GUJI_AI_EXCLUDE` 排除名单（殿本 hardpair 与看图批重合格先不落）。
+
+- PATCH（11-30，GM4，#1166）：新增 `scripts/collect_all.py` 定时收单脚本与部署文档 `doc/collect-all-部署.md`；按书附加参数 `COLLECT_BOOK_ARGS`（#1394）。
+
+- PATCH（11-30，GM4）：`scripts/collect_all.py`（定时收单脚本，不需 AI，部署见 `doc/collect-all-部署.md`）：发站时册号照收单台账原样（中心库现行写法：脉经、朱楓林集、北行 1，史記 01–42），不再硬拼三位（服务器上脉经发站 only=99k3i35yww/001 一章没匹配）；每轮 `--fresh`、`db pull` 被挡时强拉、没出新台账时不读旧台账也不发站。
+
+## [0.7.39] - 2026-11-30
+
+- PATCH（11-30，GM2）：`guji pending-stats` 连网读条目表时 `grp` 是 `{"id","m"}`、`ref` 套两层字典就崩（TypeError unhashable dict，朱楓林集报）；`taxonomy` 一律剥到字符串，字组取 id。
+- 文档（11-30，不动代码）：踩坑、各书案例和实战经验搬到 guji-agent 的 `plugins/guji/knowledge/`；本仓对应 26 页改成指向新位置的指针页（旧链接不断），doc／wiki 入口加指引。拆页里的坑小节暂留原处，后续去重。
+
+## [0.7.38] - 2026-11-30
+
+- PATCH（11-30，GM2，CV4 对账 #18516／#18519 执行机 central 段仍 225–323 秒、#18517／#18518 记成 no_gold）：bench 结果 `env.central_pull` 记这次拉库冷热与复用命中（`bench_copy`／`home_copy` 有没有现成副本，`scan`、`reused`、`fetched`、`image_cache` 含 `seeded`），materialize 统计不再丢 `seeded`；bench 点的册号与金标写法不同（殿本 `--vol vol01`、金标 `01`）时按册序数值认，记 `env.vol_pick`，不再报 no_gold。bench 拉库重建 glyph.db 时 cv 派生特征缓存改放 `~/.cache/guji-bench-pull`（`GUJI_CACHE_DIR`，只给这一次 `guji db pull`；`GUJI_BENCH_PULL_CACHE` 可改），不再随 bench-cache 被低盘清理连带清掉，只留最近 2 份 cv 代码键（全唐文 4 核实测：命中 61 秒、不命中 160 秒）。
+
+## [0.7.37] - 2026-11-30
+
+- PATCH（11-30，GM2，CV0 定：guard 串行慢、执行机小盘被 bench-cache 写满）：`guji bench guard --job` 把护栏清单每个 bench×书 拆成一张任务库 kind=bench 单并行跑，清单落 `bench-results/guard-jobs/`，`guard --collect <清单> [--wait]` 按本机 guard 同一口径收结果判过不过（没结果、有金标没跑成都算不过）；同配置复用原单。bench-cache 淘汰：盘小于 30G 时盘剩余门槛按盘的 35%、另设自身占用上限 `GUJI_BENCH_CACHE_MAX_GB`（缺省盘的 35%，硬链不计）、别的书的 `work/` 与 `corpus-pins` 一起淘汰、正在跑的书（`locks/<书>.use` 共享锁）不动；`bench run --drop-work`（任务库单与 guard 缺省带）有结论的这次中间文件跑完就删。书仓目录、`~/.guji-data` 不动。
+- 同版另带 dev 上：#1373（金标不是 open-guji-dataset 已提交版本时 bench 结果不写中心库）、#1377（rename_volume 模型文件只报不改）、#1371／#1372（文档与帮助文字统一小步号）。
+
+## [0.7.36] - 2026-11-30
+
+- PATCH（11-30，GM2，CV0／CV4 报执行机 bench 冷拉中心库是 decide-groups 冷机耗时大头）：`guji db pull` 新认环境变量 `GUJI_PULL_REUSE_HOME`（另一个数据根）：该根下同一工作区副本里整文件 sha 与库里一致的文本直接用，图核 sha 后硬链进按 sha 的图缓存（只读原副本），不再向库与 R2 全量要；bench 拉自己的 `bench-cache/datahome` 时自动给本机 `~/.guji-data`，有现成副本时不下也不存快照（`GUJI_DATA_SNAPSHOT=0`）。全唐文实测：8.2 万张图 0 张再下、文本 1565/1613 复用，冷拉 245 秒→79 秒。同 PR 修三处：bench 金标册号按册 yaml `aliases` 认（殿本 vol0N→01，guard 殿本全 skipped）；`WS_REPOS` 登记脉经书仓 `guji-workspace/mai-jing`；`pending-stats --from-dir`／`--legacy-files` 按文件名数字取册号（朱楓林集 `1.pending.json` 报 ValueError）。
+- 热修，从 v0.7.35 切，另带 dev 上来源三字段两条（bbc9c8f、63a7bf3：cv dev 严格模式缺省开后 manager 的 CI 依赖它们）；dev 上其余不带。
+- PATCH（11-30，用户定「严格直接开」「具体 human 还是 ai 不重要，不要再改」）：cv 的来源三字段**严格模式缺省开**（cv `EventLog.append` 写定字类 confirm 缺 `level／by／channel` 或取值非法→`ValueError`；`GUJI_PROVENANCE_STRICT=0` 才关；`~u`／`~r` 抄件批次豁免；**只查字段在不在、取值合不合法，不拦 human／ai**）。manager 侧的写入路径（`write_events`／`fill_provenance`、`cellvotes write`、`u_migrate` 抄件、`lib_backfill`）经全套测试核对不受影响；**需要 cv 带这条改动的版本（cv dev `cdc341a1` 起，未发版）才生效**，旧 cv 仍是只告警。manager 测试里 3 处直接造裸事件的夹具补了来源三字段（`test_u_migrate`、`test_u_stamp`）。直写不带三字段的外部脚本（SJ／GM4 线 `GM4-human-1129-*`、`SJ-ai-release-1129`）会被拒，要改用 `provenance()`，应急可设 `GUJI_PROVENANCE_STRICT=0`。
+- PATCH（11-30，清理审计 C1，用户拍板）：**来源三字段口径定案——`level` 以 `by` 为准**：真人账号点按钮（**含「AI 判字、真人点按钮确认」**，`by` 记点按钮的人）＝human，`by` 是 AI 名（`feedback/levels.is_ai_by`：含 `claude`、以 `-AI` 结尾、等于 `model`）＝ai。
+  ①`levels.LEVEL_BATCH_OVERRIDES` 批次覆盖表（冻结）：`SJ-settle-1127-*`（含 `-ai2`）、`SJ-circle-1127-*`、`SJ-lac-1129-*`、`SJ-pua-1129-*` 四族共 402 条改判 ai（reviewer／by／voter 全是 AI 名）；与 cv `events.LEVEL_BATCH_OVERRIDES`、中心库 `events.level` 虚拟列（guji-workspace-data `d1/migrations/2026-11-30-events-level-batch-override.sql`，**迁移要单独执行**）三处同表，`tests/test_event_levels.py` 逐条对拍。
+  ②`provenance("human", by, …)` 在 `by` 是 AI 名时拒写；`write_events` 的兜底 `fill_provenance` 缺省 level 按 `by` 定（AI 名→ai，否则 human），显式 `level=human` 而 `by` 是 AI 名拒写；`web_votes.Draft.row` 不再硬编码 human：投票人里有真人（会员／匿名读者）＝human，全是 AI 名＝ai（修 `SJ-lac／pua-1129` 的 13 条误标）。
+  ③`HUMAN_MODEL_BATCHES` 冻结（注释），不再增项。④文档：基准页、中心库、book-text格子、settle_sync 注释统一成上述口径（原先 `book-text格子.md` 第 85 行与第 89 行互相矛盾）。
+  不改产物、不改指纹。库迁移执行前：落定对 human／ai 一视同仁，网站待审数不变；执行后库里 human 少 402、ai 多 402，统计真值（《史記人裁真值表》）随之变干净。
+- PATCH（11-30，GM3 流程梳理）：`guji <步> -h` 的一句话改用统一小步号（1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动；2a–2e；3a–3c；4a–4e；5a–5b），只改 `steps.py` 的说明文字，命令分组与行为不变。
+
+## [0.7.35] - 2026-11-30
+
+- PATCH（11-29～11-30，清理审计，用户定「manager 发 patch」；理由：网站 KV 11-27 起不再写入，被删的读法读到的是死数据，同类删除 0.7.25 已按 PATCH 发（`pending --kv`）。**注意不兼容**：`--from-kv`／`GUJI_VOTES_FROM=kv` 由可用变报错，`cellvotes reconcile` 子命令与 `--token-env` 参数被删，`land` 缺省改为自动现算候选字）：
+  ①`guji land` 候选字 cands/1 缺省自动现算（`maybe_ensure_cands`）：字块缓存、cv 候选字模块、CNN 权重与全字表向量索引齐了才跑，缺了跳过并在 stderr 说明、条目里原有 cands 保留；`--audit-cands` 强制跑（不查前置条件），新增 `--no-audit-cands` 关。齐环境的机器每册最长多等 40 分钟。需 cv 提供 `manager_api.cands_prereq_missing`（cv v0.10.0 起有）；旧 cv 没有该名字时当缺环境跳过。
+  ②退役网站 KV 读法：`cellvotes draft --from-kv` 与 `GUJI_VOTES_FROM=kv`（cellvotes、opinions ingest、collect）现在报错，票一律读中心库收件箱（`--from-inbox`，缺省）；`cellvotes draft --token-env` 参数删除；`collect --books auto` 不再要 `CELLREVIEW_TOKEN`；`guji swap doctor` 不再提示 `CELLREVIEW_TOKEN`。
+  ③删按单版（`cr:<rev>:`）读旧票：`cellvotes draft` 现一律按条目（`cr:i:`）读；`opinions ingest` 读收件箱不再取按单版精校票（旧票 986 张已逐张核对，21 张未落地的认定作废并在 `u_void` 记档，票留库里只读）；离线 `--from`／`--from-dir` 文件照读。
+  ④删 `guji cellvotes reconcile`（KV 双写对账）与 `web_inbox.diff_votes`、`rev_votes`、`rev_files`。
+  ⑤`ops/release_gates.resolve_pending` 读待审单先由条目现拼（`sheet_from_items`，写系统临时目录），没有条目文件才退回旧的 `feedback/lists/proofing/<书>/<章>.pending.json`。
+  ⑥`land.human_deduct` 取**并集**（A1，用户 11-30 定「先走并集，后续要修复」）：「有人裁」按格号或（册,u）任一命中，「已有条目」按格号或 u 认——条目停在旧格号、同 u 时不再被当「没条目」误扣（扣了 reconcile 会把它关掉）。不传 u／册没有身份账时与旧口径逐位相同。**后续要修复**：事件和条目的 u 补齐后，把按格号那把键退成兜底。
+  ⑦文档：`doc/数据库/待审条目与裁定事件.md` 加列名语义提示（book／uid）。
+  契约范围不变（`COMPAT.md` 不改）。**没做的验证**：`guji bench guard` 护栏要有 glyph.db 的机器，本次没跑；全套测试 2,973 通过。
+
+## [0.7.34] - 2026-11-29
+
+- PATCH（11-28）：`guji-manager check` 找不到 cv 或 cv 跑不起来（如只装了 wheel、没解资源包）时不再抛异常，给出提示、退出码 3（不兼容仍是 1）；`--json` 保留 `manager`／`pipeline`／`ok`／`why`，新增 `status`（`ok`／`incompatible`／`not_installed`／`cannot_run`），只输出 ASCII，Windows 上接管道不再抛 UnicodeEncodeError；`GUJI_CV_BIN` 为空串当作没设。cv 仍不声明为依赖（用户 11-28 定：没上包索引，且会换掉册钉的 cv），README 与 Wiki 写明分开装的步骤。契约范围不变。新测 `tests/test_cli_check.py`。
+- PATCH（11-28）：新命令 `guji-manager api <操作> --input request.json --json`（新子包 `guji_manager/api/`），给插件调用的只读 JSON 接口：`describe`、`volume_status`、`pack_list`、`pack_get`、`pending_stats`、`pending_list`、`job_list`、`job_get`。只认专用只读变量 `GUJI_DATA_TOKEN_READ`／`JOBSDB_TOKEN_RO` 并向 Worker `whoami` 核角色，不回退到可写令牌。为此 `packs` 加 `main_pointer`／`pack_labels`／`pack_manifest`（读 main 分支不再问 cv），`pending_stats.load_items` 可传连接；现有命令行为不变。见 `doc/参考/api只读接口.md`。
+- 热修，从 v0.7.33 切，只带 #1343、#1359；dev 上其余未发的改动（清理审计、land 候选字缺省现算等）不带。护栏（`guji bench guard`）不涉及，未跑（不算通过）。
+
+## [0.7.33] - 2026-11-29
+
+- PATCH（11-29，CV4／CV0 要看全唐文 decide-groups 冷机取资源约 690 秒花在哪）：`guji bench` 取资源各段（dataset、book_ws、central、corpus、glyph_pins、raw、products、models）分段计时，写进结果 `env.prep_s`（秒）；只加计时，不改取资源行为与顺序；`--publish` 进 bench_runs 只多在 `result` 列 JSON 里，表列不变（#1365）。
+- PATCH（11-29，GM2，执行方总管报 worker-39 剩 4.8G 不领单、df 9.0G）：口径本就相同（`~/.guji-jobs` 所在盘 statvfs f_bavail＝df 可用），只改提示：拒单信息写明路径、口径与每轮重查，「自检通过，开始领单」后带当前剩余（#1363）。
+- 文档：册配置登记 frame_declared（版式组）与 seg_impl（切分共用实现）（#1364）。
+- 热修，从 v0.7.32 切；dev 上其余未发的改动（清理审计、land 候选字缺省现算、check 提示等）不带。
+
+## [0.7.32] - 2026-11-29
+
+- PATCH（11-29，GM2，MJ 报 脉经第2册 20 格裁不出图）：审页裁图认 row_segment `alt_cut` 备选切法——`review-pages crop`／`hard-items`／`ref_check` 取框时，收尾 `alt_cols` 里的列读 `char_index.alt_columns` 那份，主切法找不到的格号（如 `2:19:11:12a`）退到备选那份；`crop` 新增 `--pack-dir`（按包里 char_decide／align_ref 的 `alt_cols` 换列）与 `--white`（白底：3×3 模糊后 Otsu 定墨掩膜、去 <12 像素斑点，掩膜外置白、墨迹留原灰度，同 MJ 口径）。同口径修排除名单改绑 `exclusion_rebind.page_boxes` 与 cellvotes 框核对（改读 cv `read_view`，与出单 cord 同口径，免得备选格误报框变了）（#1360；热修，从 v0.7.31 切，dev 上其余未带）。新模块 `alt_cut.py`、新测 `tests/review_pages/test_crop_alt.py`。
+
+## [0.7.31] - 2026-11-29
+
+- PATCH（11-29，GM2，执行方总管报 worker-7 清 bench-cache 后仍剩 4.8G 不领单）：领单前低盘清理在 uv／guji-data／bench-cache 之后再清 `~/.cache` 其余可重下的（pip、huggingface 等，大的先，够了就停，不跟符号链接）；书仓目录与 `.guji-data` 中心库副本仍按原规则（#1356；热修，从 v0.7.30 切）。
+
+## [0.7.30] - 2026-11-29
+
+- PATCH（11-29，GM2，CV4／执行方总管报 史記 bench #18437：worker-7 m0.7.29「缓存书仓 HEAD 002d5c326e 不是远端 main c993545def」）：不是凭据／网络（远端 main 已取到），是本机书仓 HEAD 不在 main 上、缓存快进「已是最新」仍不在 main；缓存（bench 自己的副本）取到远端 main 后改 `reset --hard` 对齐，不再快进（#1353；热修，从 v0.7.29 切）。
+
+## [0.7.29] - 2026-11-29
+
+- PATCH（11-29，GM2，CV4／执行方总管报 史記 bench #18436：worker-34 m0.7.28 仍报书仓没有 k28）：bench 缓存被清后从本机书仓重克隆，克隆完不更新——本机书仓停旧缓存就跟着旧；克隆完照更新路径取远端 main 并核远端。核远端不再只认 https://：云会话执行方的 origin 是会话 git 代理（http://…@127.0.0.1/git/…），之前这步被跳过（#1350；热修，从 v0.7.28 切，dev 上其余未带）。
+
+## [0.7.28] - 2026-11-29
+
+- PATCH（11-29，GM2，执行方总管／WYG 报 漢書 #18431：worker-39 缺书仓、手动克隆被拦）：跑批准备在准备脚本之前先取书仓（新模块 `jobs/book_repo.py`，bench 取资源同用）：缺仓浅克隆 main，已有按显式引用取远端 main 并 `ls-remote` 核对，落后就报错、不拿旧检出冒充最新；私有仓读不了明确报「缺凭据」、停在「取书仓」段等人定（本机旧总仓有这部书时照旧退回）。取准备脚本副本也改用显式引用取 cv dev。
+
+## [0.7.27] - 2026-11-29
+
+- PATCH（11-29，GM2，WYG 报 漢書 01 #18431）：任务单书仓表 `WS_REPOS` 补漢書文淵閣本 `988g89tszv` 与朱楓林集 `98y6h42f41`；原先缺表 ws_repo 落空、prep 退回旧总仓找不到 `988g89tszv-*`（#1344）。
+
+## [0.7.26] - 2026-11-29
+
+- PATCH（11-29，GM2，CV4／CV0 报 史記 #18425）：bench 取资源更新缓存书仓按显式 `+refs/heads/main:refs/remotes/origin/main` 取远端 main，快进后 HEAD 不等远端 main 就报缺资源（执行机本机书仓跟踪引用停旧时，缓存曾停在 k27 当成最新）；kind=bench 没给 ws_glob 时跟 `bench.book`，不再落成殿本缺省（#1339）；快进后再 `ls-remote` 问远端 main，缓存落后就报缺资源、写明查执行机网络／凭据（#1341，worker-34 fetch 没报错却没拿到新提交）。
+- PATCH（11-29，GM2）：测试每次开跑前清 `_cv` 门面上残留的模块全局（#1336，原直投 main，本版合回 dev）。
+
+## [0.7.25] - 2026-11-29
+
+- PATCH（11-29，GM2，SJ 转用户「通用护栏」）：0 页产物护栏（#1334）。pipeline 各步都是「0 页」一律判单子失败，不再只限 `--pages all`；整册存包 manifest 记 `digest`，`products pack promote` 发现与现 main 摘要相同（空跑换名、换机器取包记号没了）就拒，`--why` 放行；`guji round-check` 候选包与 main 各步产物 manifest 一字不差 → `summary.unchanged`、不能标 main，汇总表加「空跑」列（取代史記书仓 jobs/README 收轮手查「每步页数非 0」）。
+- PATCH（11-29）：配置组改名表，引旧名 wyg／wyd 警告改名、publish 拒旧名（#1333）。
+- PATCH（11-29）：land 只有 cands/1 变了也算网站看得见的变化；清理审计第 3 步删 `pending --kv` 与 missing_sprites／kv_put；基准页与收件箱页文档去掉整张单过渡说法。
+
+## [0.7.24] - 2026-11-29
+
+- PATCH（11-29，GM2，CV0 报）：`guji bench … --publish` 只写有结论的结果（ok／regressed）；skipped（缺资源）、no_gold、failed 不再进 `bench_runs`（原先 skipped／no_gold 也会写，CV1 误发的已作废）。
+
+## [0.7.23] - 2026-11-28
+
+- PATCH（11-28，GM2，执行机连着 5 台盘满）：执行方领单前盘剩余低于 8 GB（`GUJI_JOBS_SWEEP_GB`）时，清完各册目录还不够就清 bench-cache，再清**没有本地改动**的中心库本机副本（`$GUJI_DATA_HOME/<分支>/<工作区>` 与该工作区 glyph.db；有没推改动、glyph.db 有没导出改动、判不清的都不动；按最久没动的先删，够了就停，下次 db pull 拉回）；不领单的下限 `GUJI_JOBS_MIN_FREE_GB` 缺省由 3 提到 5。
+
+## [0.7.22] - 2026-11-28
+
+- PATCH（11-28，CV4 #1323，GM2 审）：bench 语料资源——册钉旧版语料而工作区文件已是新版时，按清单 sha 从 R2 取钉版文件到 bench 私有目录用，不读不改工作区；repo 根文件不符照旧报缺资源。
+
+## [0.7.21] - 2026-11-28
+
+- PATCH（11-28，GM2）：执行方自更新的循环保护改成先拉新、再拿拉新后的目标（runner HEAD + manager HEAD）比本进程 exec 时的目标；原来拉新前比，自更新起来的进程磁盘没动就永远判成「已更新过」，上游再发版也不 exec（v0.7.19 发后 13 台停在 0.7.18）。L0。
+
+## [0.7.20] - 2026-11-28
+
+- PATCH（11-28，GM2，#18391 执行机磁盘满）：bench-cache 加淘汰——备资源前盘剩余不到 15 GB（`GUJI_BENCH_FREE_GB`）就按最近使用删别的书的书仓检出、产物包、中心库副本（不动本书、不动正拿着锁的书）；`work/<bench>/<书>/` 只留最近 2 次（`GUJI_BENCH_KEEP_WORK`）；执行方领单前盘不够时也清 bench-cache。
+
+## [0.7.19] - 2026-11-28
+
+- PATCH（11-28，CV2/CV0，GM2 发）：`guji bench` 兄弟分片的 gold_extra 随金标一起稀疏检出，needs 含 models 时先 `guji model fetch`（#1313）；金标册号按数值对中心库册配置（01／1 同册，#1314）。修 #18402–#18404 缺 char-clustering crops。L0。
+
+## [0.7.18] - 2026-11-28
+
+- PATCH（11-28，CV0，册号位数统一）：`ops/rename_volume` 连语料钉子账 `config/corpus-pack/pins/<册>.json` 一起挪（只挪不改内容）；漏挪时 cv 找不到账、语料指纹退回 `corpus-vN`，殿本 vol01 演练 align_ref 起整串误判过期（glyph_match 202 页「上游产物变了」、seed_admit 八个 *_fingerprint）。挪过后改名前后 status 逐步逐页一致，不用 rename-seal。册层语料目录（`config/corpus-pack/vol/<册>`、`config/corpus-vol/<册>`，清单路径带册名）有就列为冲突、拒改。新测 1 条。
+- PATCH（11-28，GM2）：`schema_d1.sql` 触发器 `attempt_manager_min` 改成 `guji job init` 切得开的写法（注释挪进语句、BEGIN…END 一行）；正式任务库已于 11-28 19:2xZ 经用户同意单独建好该触发器。
+
+## [0.7.17] - 2026-11-28
+
+- PATCH（11-28，GM2，CV4 报 #18377/#18378）：执行方自更新改比「本进程载入的 manager 代码」与 origin/main，不再只比磁盘检出——准备脚本里的 ensure_manager 先把磁盘切到 main，旧判法看着一样就不 exec，worker-6 进程停在 0.7.14 近 3 小时，不认 manager_min 照领带下限的单、跑缺 -w 的旧收尾改名。run.log 开头加 `[runner] 执行方进程 guji-manager <版本>`（准备段那行是磁盘的）。收尾改名没工作区时直接判失败、不再传空 -w；补各单子形状（带 --pages、带书 id、无 pipeline）的 -w 测试。L0。
+
+## [0.7.16] - 2026-11-28
+
+- PATCH（11-28，GM2，执行方报 #18364）：跑批收尾改名护栏补 `-w <工作区>`（cv 带册命令必须显式给，不读 GUJI_WORKSPACE）和 `--pipeline <本单管线>`（指纹按同一条换算）。v0.7.13–0.7.15 的护栏一触发就退出码 2。L0。
+
+## [0.7.15] - 2026-11-28
+
+- PATCH（11-28，GM2，#18365 第 4 次＋CV0 提）：任务单可带执行方 manager 版本下限 `manager_min`（`guji job submit --manager-min`；`guji bench run --job` 缺省填交单机版本）；新版执行方领单 SQL 按自己版本过滤，旧执行方由 D1 触发器 `attempt_manager_min` 挡（schema_d1.sql，`guji job init` 才建）。不给就不写进单子，旧单指纹不变。
+
+## [0.7.14] - 2026-11-28
+
+- PATCH（11-28，GM2，CV4 报 #18365 第 2 次）：`guji bench` 取书仓改成与跑批准备同一取法——先用本机 `~/<书仓名>`（会话挂上的私仓，更新也经它 fetch），直连 GitHub 克隆不了再退回旧总仓目录；不再在没凭据的执行机上直接克隆私有书仓报 could not read Username。
+
+## [0.7.13] - 2026-11-28
+
+- PATCH（11-28，GM2，执行方报 #18361）：跑批收尾改名护栏改用 `python -m open_guji_cv decide migrate-name`。执行方 venv 的 `bin/guji-cv` 是装种子 cv 时生成的、切 cv 不重装，旧脚本指向 `open_guji_cv.__main__:main`，新 cv 没这个名，迁移 ImportError、整单失败。L0。
+- PATCH（11-28，GM2，CV4 急）：`central-gc` 加第 7 条保留规则——测试集仓各 bench 分片 `bench.yaml` 点名的冻结包（`snapshot_packs` 三种写法、decide-bench 的 `books[].pack`）一律保留；读不了测试集仓时 `--apply` 拒删。本机没测试集仓就无内容克隆、只取 bench.yaml。起因：rough-bench 冻结包（冻结当时的 main 包）换两次 main 后被清。现网核过 17 份 bench 冻结包都在 R2、都判保留。
+
+- PATCH（11-28，#1290）：`guji bench void` 作废中心库结果（不删行，status=void、去基线、记原因）。
+- PATCH（11-28，GM2）：执行方遇到不认的单型记 blocked 并说明「交单方 manager 更新、等自更新后 retry」，不再掉进 command 分支报 `TypeError: 'NoneType' object is not iterable`（CV4 #18365：kind=bench 落到还没更新的执行方）。
+
+## [0.7.12] - 2026-11-28
+
+- PATCH（11-28，CV4 #1288，GM2 审改）：`products_io.active_step()` 改问 cv `decide_names.ADMIT_STEP_ACTIVE`。原先查 `STEPS`，步模块没导入时是空注册表、恒判旧名 seed_admit：`guji exp`／`guji bench` 在改名版 cv（v0.9.16 起、cv dev #2033 起）上把 `eval: use_human_verdicts: false` 挂在旧键 `seed_admit:`，引擎忽略，**评测带着人裁在跑**（殿本 vol01 decide 1114 格有 1024 格走 admit:human）。v0.7.6–v0.7.11 配改名版 cv 跑出的 exp/bench 收尾类结果要复核。L0。
+- PATCH（11-28，#1287）：`guji bench` cost 按书取（cost_of）；只在 dataset guards/ 登记护栏的 bench 也进 guard。
+
+## [0.7.11] - 2026-11-28
+
+- PATCH（11-28，GM4，册号位数统一后收单被挡）：`swap.chapter_of(book)` 不再写死三位，按册 yaml 的生效配置取章号（`volume_width`，迁移期间没改号的书仍写着 `chapter_width` 的照旧）；找不到册 yaml 时 `volNN` 老规矩三位、纯数字册名按名字位数。史記改号后（`17.char.json`）collect 找不到字表、20 册落 0 格的根因。另加 `swap.chapter_variants`。新测 `tests/test_swap.py::test_chapter_of_follows_book_yaml_width`。
+
+- PATCH（CV0 11-28，CV2／CV4 审 bench 后）：`guji bench guard` 护栏没验到（指标没出数）或登记了金标却 skipped／no_gold 时按不过算、退出码 1；翻转类护栏不带对照时记 n/a，不再打印。`--publish --baseline` 同一 bench＋书只留最新一条基线（旧的自动取消）。
+
+- 新命令 `guji bench list|fetch|run|ab|guard|show`（CV0 2026-11-28，Sheldon 定「每个 benchmark 统一接口、命令接进 guji-manager」；要求 cv 含 `eval/bench.py`）：任何书上测任何 bench 一条命令，按 bench 登记的 needs 自动备资源（测试集仓、书仓克隆、中心库还原册配置／组配置、只取金标涉及页的原图、main 产物包、整拉字形库），缺什么报 skipped 并说怎么补；结果统一落 `bench-results/<bench>/<书>/<时间>/`（result.json schema 1、items.jsonl、report.md）；`ab` 出 B 对 A 翻转清单；老评测器经 `guji bench run <id>` 照旧跑（`bench/legacy.py`）。`--publish` 把结果写进中心库新表 `bench_runs`（Sheldon 11-28 定建表、只有 --publish 才写；`bench/publish.py`，首次发布自建表，schema_d1.sql 同步加），`show --central` 看库里历次。文档 `doc/2-自动化流程/bench统一入口.md`，新测 `tests/test_bench_cli.py`。
+- PATCH（11-28，GM2，执行方总管报北行 #18319）：`guji job submit` 交单前核册名（新模块 `jobs/book_check.py`）：按 ws_glob 在中心库 `workspaces`／`books` 表找到这部书，册名是现名放过；是册 yaml `aliases` 里的旧名、或按数值相等（`1`／`01`／`001`）就换成现名并提示；都不是就拒，列出同数字的册名（殿本交 `01` 提示 `vol01`）。连不上库只提示不挡；`--no-book-check` 跳过。执行方：准备脚本拉完库还 `ls books/<册>.yaml` 找不到，判配置错、不再当环境问题连领三次，失败原因带「册名写错或已改名」提示。起因：北行 bxgb 11-28 按册号位数统一改名为 1，CV2 仍按 bxgb 交（#18319）；CV4 交殿本 `01` 而殿本仍是 vol01（#18292）。
+- PATCH（11-28，GM2，执行方报 #18346）：改册名漏了 R2 原图登记（`source/by-ws/<ws>/<册>.json` 只有旧名），取原图 404。`ops.rename_volume --apply` 末尾给新名补指针（指向旧名同一书同一册，旧的不删；`--no-r2` 不补）；新 `--r2-only --ws <工作区> --map 旧=新 … [--apply]` 给已改名的书补。`guji source pull` 找不到新名指针时按册 yaml `aliases` 用旧名指针取并提示。已给北行 1、幼學 1、脉经 1、朱楓林集 1–5 补登记。
+
+- PATCH（11-28，CV3，bench 统一接口 P1）：评测套 `@read-3b` 改名 `@read-rare`（量的是旧生僻字候选 rare_*；「3b」11-26 起指形近字组分析 glyph_near，套名 `@near`），`@read-3b` 留作别名到 P2 收口。原生 bench 在 cv `eval/benches/read.py`（read-3a-advset、read-3a-damaged、read-3b-near、read-rare、read-rare-firstseen）。L0。
+
+- DOC（11-28，GM4，bench 统一接口，CV0）：`doc/版本号规矩.md` 第三节 rc 测试一条的发版护栏命令写成 `guji bench guard`（取代 `guji eval guard`，旧命令留别名；`skipped`／`no_gold` 不算过）。L0。
+
+- PATCH（11-28，GM3，CV3 vis_glyph）：`schema_d1.sql` events.level 虚拟列把 stream=vis_glyph 并入 'ai' 一档（原先 actor=user 的离线看图导入会落 human）。**线上 D1 的 level 列要另迁**（SQLite 不能改生成列表达式，需 drop 再 add，先问 sheldon）。下游取人裁都按 stream='events'、kind='confirm'、unit='cell' 过滤，不受 vis_glyph 影响。
+
+## [0.7.10] - 2026-11-28
+
+基于 v0.7.9，只带 #1272（dev 上的 bench MINOR 不在本版）。
+
+- PATCH（11-28，GM2，修 #1255）：执行方跑批前的收尾改名护栏从没触发过——探针查 `core.step.STEPS`，可那是步模块导入前的空注册表，恒判「旧 cv」。改问 `decide_names.ADMIT_STEP_ACTIVE`（cv ≥0.9.14 有，更老的当 seed_admit）；探针本身报错时记一条 warn 不再静默。实测：殿本 vol01 配 v0.9.16 跑 #18302，铺底包有 seed_admit 205 页却没迁。L0。
+
+## [0.7.9] - 2026-11-28
+
+基于 v0.7.8，只带 #1271（dev 上的 MINOR 与 #1268–#1270 不在本版）。
+
+- PATCH（11-28，GM2，执行方总管报北行 #18319）：`guji job submit` 交单前核册名（新模块 `jobs/book_check.py`）：按 ws_glob 在中心库 `workspaces`／`books` 表找到这部书，册名是现名放过；是册 yaml `aliases` 里的旧名、或按数值相等（`1`／`01`／`001`）就换成现名并提示；都不是就拒，列出同数字的册名（殿本交 `01` 提示 `vol01`）。连不上库只提示不挡；`--no-book-check` 跳过。执行方：准备脚本拉完库还 `ls books/<册>.yaml` 找不到，判配置错、不再当环境问题连领三次，失败原因带「册名写错或已改名」提示。起因：北行 bxgb 11-28 按册号位数统一改名为 1，CV2 仍按 bxgb 交（#18319）；CV4 交殿本 `01` 而殿本仍是 vol01（#18292）。
+- PATCH（11-28，GM2，执行方报 #18346）：改册名漏了 R2 原图登记（`source/by-ws/<ws>/<册>.json` 只有旧名），取原图 404。`ops.rename_volume --apply` 末尾给新名补指针（指向旧名同一书同一册，旧的不删；`--no-r2` 不补）；新 `--r2-only --ws <工作区> --map 旧=新 … [--apply]` 给已改名的书补。`guji source pull` 找不到新名指针时按册 yaml `aliases` 用旧名指针取并提示。已给北行 1、幼學 1、脉经 1、朱楓林集 1–5 补登记。
+
+## [0.7.8] - 2026-11-28
+- PATCH（11-28，GM3 #1251，接 cv #2033／v0.9.16）：人裁／AI 裁定事件写端 `products_io.RULING_STEP` 切到 `char_decide`；读端两名永久并认，旧事件不改写。配 cv ≥ v0.9.16（改名版）；manager 自身读口 v0.7.6 起已两名并认。L0。
+
+## [0.7.7] - 2026-11-28
+
+PATCH：配置组层（配 cv #2064，cv 下一版带出）。**书在 book_defaults 写 `groups:` 之前，它的执行方要先升到本版**：老 manager 拉不到组配置，新 cv 会拒跑。本版对老 cv（0.7.x）照常可用，读不到组层时退回读书层。
+- PATCH（11-28，GM2，配 cv 组层 #2064，CV0 提）：`guji job precheck` 表里加一列「配置组」（取 cv 合层里的「组 wyg@1」层，没引组显示 —）；组里禁写钉子，钉子来源照旧只来自基础配置／册 yaml／运行覆盖。L0。
+
+- PATCH（11-28，GM4，接配置组层 cv #2064／manager #1260，L0）：`final_review` 读册 yaml 的 `params.char_decide|seed_admit.ruling_override_groups／ruling_*` 时先垫 cv `effective_defaults`（组∪书）再让册 yaml 盖过——键挪进组配置后不会读成空名单（一律不许越过参校本）；cv 没有这个读口或读不到时退回只看册 yaml。GM4 名下其余直读 yaml 处不用改：codepoints／pua_table_pin／src_w／cos_iou_min 组里禁写，仍只在书层；exp/config 读的是实验 yaml 不是书配置。
+
+- PATCH（CV0 2026-11-28，配 cv #2064 组层）：配置组共享层 `group-<组>`。`is_shared_ws` 认 `group-` 前缀（普通 push／sync 拒写），新 `versioned_prefix`：`config/group/v<N>.yaml` 已发布不可改不可删；新命令 `guji config-group publish <组> --from <yaml> [--note]`（`ops/group_config.py`，升级脚本身份出新版 v<N>，禁写检查用 cv `check_group_layer`，cv 没有组层就拒绝出版）；`guji db pull／sync` 在书的 `book_defaults.yaml` 写了 `groups.config: <组>@<版>` 时把组拉成只读副本（`refresh_group_configs`），库里没有该组或没有那一版报错、不当成没组。`config/group/` 走 `scope.classify` 现有的 `config/ → files`。新测 `tests/test_group_config_shared.py`。
+- PATCH（CV0 2026-11-28，GM2 审 #1258 的两条建议）：`pipeline_for` 改按 `inspect.signature` 判老 cv，不再吞 TypeError；`exp` 跑裸 `guji_default` 时各册版式不一致报错（要分开跑或写死 `guji_default@版式`）。
+
+- PATCH（CV0 2026-11-28，配 cv #2055 三链合一）：新模块 `pipeline_ref`——`pipeline_for(book, pid)` 按册展开管线（裸 `guji_default` 要带册才知道版式；老 cv 不收 `book=` 时退回 `load_pipeline(pid)`），`norm_pipeline` 把旧链 id 归一成 `guji_default@<版式>`。`cache warm`／`cache push-patches`／`ops.cache_warm`／`exp` 改用 `pipeline_for`（GM2 审 #2055 时点出）；耗时统计入库与 `guji perf` 显示的 pipeline 归一。任务库缺省仍是 `keben_body_v2`（GM2：旧 cv 不认新 id，各书升新 cv 后再换）。
+- PATCH（11-28，GM2，cv P3 跑批护栏，CV4 提）：执行方 `run_pipeline` 跑前查本机产物：cv 已是改名版（STEPS 有 char_decide）而本册只有 `seed_admit/`，先 `guji-cv decide migrate-name <册>` 原地改名换指纹再跑，免得收尾判缺失整册重算（出过 v0.1 的册等于违规重跑）；旧 cv 或已迁移不动。L0。
+
+- PATCH（11-28，GM2）：借库同号放开——装的 cv 已含 #1989（`admit_instance` 遇借来同号先摘借来那份、本书例照本格图进；v0.9.13 起）时，回库选格／admit、consumers 回库重放与 glyphdb_admit 不再「同号一律不进」（#1209），按 cv 有没有 `_drop_borrowed_instance` 判；旧 cv 照旧跳过。#1212（取库旧图不认借来的同号）保留。
+
+## [0.7.6] - 2026-11-28
+- PATCH（11-28，GM2，cv P3 改名版读空复查收尾）：全仓复查拿 cv `ADMIT_STEP` 或字面 `seed_admit/` 拼定字产物路径的地方（改名版 cv 下老册会静默读空）：快审页 `review_pages/char_review.load` 写死 `seed_admit/` 改走 `decide_pages`；看板 `report/progress` 不再从 cv 取 ADMIT_STEP（缺页提示用 `products_io.active_step()`）；删 `render/reading_layout` 未用的 ADMIT_STEP／ADMIT_KIND 死常量；`tools/seg_check` 两个脚本两名并认；几处帮助文字改写两名。加护栏测试 `tests/test_decide_name_guard.py`：包里再出现这两种拼法就红。GM3 点的 vision／verdict_view／approx／reading_layout 读口 #1224、#1246 已修。L0。
+
+- PATCH（11-28，GM2）：跟上 cv dev 两处改动，dev CI 复绿（只动测试；报告读 accuracy 见 #1242）——cv #2030 `Witness.quality` 改名 `accuracy`：三个搬来的测试改传 accuracy；cv #2032 借组库缺省跳过本书自己的例：glyphlib 借法测试显式传空 `self_ids`，另加一条缺省跳过的断言。
+
+- PATCH（11-28，GM2，文渊阁组库 glyphlib-wyg，WYG 提）：`guji glyphlib build` 扩成多来源——`-w` 可多次，实例 id 各带来源前缀；`--with-auto`／`--auto-from <工作区>` 另收放行格回库例（证据带 backfill 与 verify），出库前再过一遍字体模板核验，`label_status` 保留 auto；`--per-char` 为多来源合计、人裁在前；`--diverse` 按 5a 底座向量挑互相不像的；`--suspect-ids 工作区:清单`（认 CV3 带 ws、instance 列的 tsv）、`--suspect-chars`、`--suspect-since` 标记疑点，`--drop-suspect` 剔除，库里留着疑点的拒推。来源书真源缺来源行（借库书首次回库后的汉书）时补一条最小来源行，并核对「选了多少、装进多少」，不一致拒出。单来源用法与输出不变。
+
+- PATCH（11-28，GM2，cv P3 seed_admit→char_decide 两名并认，GM2 名下；读口用 `products_io`）：冻结比对 `ops/freeze.compare_products` 把快照里的 `seed_admit/` 路径映射到 `char_decide/`（`guji-cv decide migrate-name` 后不误报缺文件）；包导入降级检查 `snap/importer.downgraded_steps` 跨两名取新鲜数；`jobs/auto_pages.REPLAY_FROM`、`ruling_hits.FETCH_STEPS`、取包 `datastore/packs.fetch_products` 的 steps 过滤两名都认；`lib_text_check` 失效两名都打、整册钩子认两名；`cli_perf` 历史 perf 行 seed_admit 归「4 定字」，本机 cv 有 `steps.char_decide*` 时同样挂分段钩子；close-check 1a 在 char_decide 缺页而 seed_admit/ 还在时提示先跑 migrate-name。写端（事件 target.step、suggest 补丁键）仍写旧名，等 CV4 切换通知。L0。
+
+- PATCH（11-28，GM4，cv P3 第一版：seed_admit／char_decide 两名并认读口，L0 不改行为）：新增 `products_io`（`decide_dir／decide_pages／layer／read_decide／exists_decide／RULING_STEP`…）；产物目录、页顶层键、manifest、`product_invalidate`（同时失效两名）、`STEPS` 取参、`reasons._load_layer` 等读口先新后旧，新旧目录并存以 `char_decide/` 为准；事件 `target.step` 读端两名并认（永久），写端经 `RULING_STEP`，现仍写旧名，cv 读口上线且各读端全认新名后再切。pending_reason 读产物与回退差异表留下一个 PR。GM2 的 close-check／perf／freeze 等另 PR。
+
+- PATCH（11-28，GM4，接 CV3 第三步 `glyph_vis`，L0）：新事件种类 `vis_glyph`（`<feedback>/vis_glyph/*.jsonl`，单开目录，按图指纹缓存的看图结果；`target.unit=glyph_img`、`key=img_sha`）manager 侧不当人裁：`levels.event_level` 给 None（不算钉）、`u_stamp`（盖 u／`require_u`／推库闸 `lacks_u`）跳过、`source_rebase.GATE_EXEMPT_KINDS` 加入（换图源闸不管）。`datastore/scope.classify` 把 `feedback/vis_glyph/*.jsonl` 归进 events 表（随中心库同步）。
+
+- PATCH（11-28，GM3，CV3 vis_glyph 缓存）：`datastore/scope.classify` 认 `feedback/vis_glyph/*.jsonl`（进 events 表，随中心库同步）；`feedback/lint` 体检加扫该目录。kind／levels／u／rev 闸豁免见 GM4 #1239。
+
+- PATCH（11-28，GM4）：修 #1238 让 dev CI 红的两条：`launch/v01.py` 的 `chapter_of` 改走 `_cv` 门面；`launch` 归进步骤表第四步（feedback）。L0。
+
+- MINOR（11-28，GM4）：新增 `guji launch prepare <册> --label <main 包> -w <工作区> …`＝原 `tools/开书/出v01.py` 搬进包（`guji_manager/launch/v01.py`，tools 里留薄壳）：判停→交接单→第五步产物→导出→book-text 本地加章→local_check，不推任何东西；册已有 `_land/landed.json` 拒绝（非首发）。能进任务库 command 单并行。后续加 ship 段。L0。
+
+- PATCH（CV0 11-28，GM2 问）：`datastore/schema_d1.sql` 对齐线上 guji-data-main——events 的 payload／target 改为由 raw 现算的虚拟列，加 u／level 虚拟列（与线上同式），pending_items 加 reason 虚拟列，补线上早已手加的 7 条索引与 voids 视图。线上不变（导入按 pragma_table_info 取列，本来就不写虚拟列）；只影响本机 SQLite（测试、备份还原），`settle_sync` 按 `e.u` 查在本机也能跑了。
+- PATCH（11-28，待审清理）：去掉 `progress_volume.pending_rev`：`progress-sync` 不再读写它，`datastore/progress.py` 的 `VOLUME_FIELDS` 与 `schema_d1.sql` 删列；D1 上的 `DROP COLUMN` 在本版发布后执行。`cellvotes draft` 不再读整张单（`--sheet`）。
+
+- PATCH（11-28，CV0）：待审原因：cv align_ref 产物的 `none_cols`（reference_profile 列级无参照，CV0 11-28，脉经第 2 册缺文小注）里的格算「参照缺是设计」（`ref_by_design`），不再判 seg_page_unaligned／seg_col_unaligned／ref_gap。
+- PATCH（11-28，GM4，MJ 脉经 2 册提）：`online_lists.on_promote` 标 main 时，册从没上过站（无 `_land/landed.json`）就不自动起 `guji land --apply`，只打一行提示；首发由 `guji launch` 或人显式 land。要老行为设 `GUJI_AUTO_LAND_FIRST=1`。已上过站的册不变。L0。
+
+- PATCH（11-28，GM2）：`_cv._FALLBACK` 登记 cv #2008（收尾改名兼容读口）在 `manager_api` 新导出的 12 个名字（ADMIT_STEPS、read_final、final_dir、invalidate_final 等），修 `tests/test_cv_surface.py` 对 cv dev 变红。只登记，不改行为。L0。
+
+- PATCH（11-28，GM2，接 cv #2005，CV4 通报）：接 cv 第四步出口检查 `decide_gate`（挂 seed_admit 出口，只检测不判断）。新增 `ops/decide_gate_check`（按 fail 汇总 step_error／ref_shift／char_not_in_evidence／admit_blank_cell，flag 只计数）；`close-check` 加 **2e 第四步出口检查**：终校档有 fail 判未过，粗校档只报数（不挡 v0.1），gate 自己的页级指纹过期（上游重跑过）的页旧结果不计、单列页数，没有可用产物记 skip。只检测的步「没跑」（cv 升级后老册未补跑，status 多一行全 missing）不再算进 close-check 1a、看板过期数（`report/progress`）、部署检查过期表。补跑：先看 status 确认 seed_admit 新鲜，再 `guji pipeline <管线> <册> --from seed_admit`（只补跑 gate）；seed_admit 过期时这条会连它重算，出过 v0.1 的册别这样补。L0。
+
+- PATCH（11-28，CV3 W1 第二期，L0：N01 判法逐对不变）：`review/reasons._near_pairs`（N01 形近护栏的手工形近对）改读 cv 形近字组登记表 `src=hand` 的对（cv `manager_api.near_registry_pairs`，open-guji-cv#2001）；cv 没有这个读口（旧版）就退回 `NEVER_MATCH_FAMILIES`。两者逐对相等（cv `tests/test_near_registry_readers.py`；本仓 `tests/from_cv/test_review_reasons.py` 新测两条）。`_cv._FALLBACK` 登记 `near_registry_pairs`。
+
+- PATCH（11-28，GM2，接 #1209，CV3 提）：`glyphdb_admit` 人裁落库字块缓存缺图、改用库里同 id 旧图时，排除 `borrowed` 表里的 id（那是借来的别书刻例、图是别书那格）。与 #1209 的「同号不进」分开挡：cv #1989（本书优先、先摘借来那份再写）发版后放开同号时，这一处仍不会取到别书的图。
+
+- PATCH（11-28，GM2，汉书文渊阁 01 首次回库查出）：借库的书与被借的书册号相同时（汉书 01 借史記 g30 人裁刻例，史記也有 01 册），实例 id `v2:<册>:页:列:格` 不带书、两书同号：回库照常进会把借来那例的字改成汉书的字、图仍是史記那格（贴错图），汉书这例又因 id 在 `borrowed` 表里导不出去（3,415 格撞 68 格）。现在 `glyph-db backfill` 选格时跳过同号格（摘要「与借来的刻例同号 N」）、`admit` 再挡一道；`glyphdb_admit` 的人裁与回库重放遇同号不取图、不进库（`ConsumeResult.borrowed_clash`）。另：新书第一次回库本书字形库没有 `meta.book_edition` 时，原先 `admit_instance` 在事件写完后才拒写、留下半截；现在写事件前按 `workspace.yaml` 的 `id` 只补 meta 一行（不用 `set-edition`，它会把借来的别书字形行一并改归本书）。`db sync` 末尾「人裁事件还没被消费者处理」不再把回库批次的 gold_add／crop_exclude／product_invalidate 报成漏（入库时已直接进库，这几处故意不走，route 了反倒会把整册 seed_admit 判过期）。
+
+- PATCH（11-28，GM4，仅文档，L0）：清理 manager 文档里整张换单、rev、人裁事件、批号的旧说法。「人裁事件」统一改称「裁定事件」（总纲文件改名为 `doc/00-总览/待审条目-裁定事件-book-text格子.md`）；第四步 wiki／doc（待审条目上线〔原出单上线〕、收单、收单落票、反馈迭代-步骤、常见坑、1.0 发布／验收标准、命令速查等）按 `guji land`＋`guji collect`＋`guji pending-settle` 重写；整张换单时代的页移入 `doc/archive/`（换线上人审单、精校流程自动化方案、设计-待审单进KV、设计-待审条目化）并建索引；`doc/数据库/中心库.md`、`网站收件箱.md`、`wiki/数据库表一览.md` 按 11-28 线上 D1（32 张表＋4 视图）对齐；`doc/数据库/待审条目与裁定事件.md` 为现行基准页。
+
+## [0.7.5] - 2026-11-28
+
+- PATCH（11-28，网站会员身份提交，挑拣自 dev #1198／#1201／#1204，只带这三个 PR）：①网站票落裁定的 `payload.by` 区分会员与匿名：会员＝`member:<会员号>`（`voter.is_member_code` 按网站同算法验校验位，`is_member` 同时认会员号与旧 uid），匿名＝`anon:<voter 前 16 位>`；事件另带 `payload.voters={member,anon}`；level 仍 human、channel 仍 web_vote。②`feedback/landing_policy` 加 `rules` 策略（缺省仍 auto，行为不变）：身份（`Standing`＝等级＋负责的 ID，名册 `GUJI_MEMBER_ROSTER` JSON）、规则（`Rules`，可由 `GUJI_LANDING_RULES`／`rules:<文件>` 盖）、策略三步分开，`decide(cell, votes, book)`；editor 以上与负责人一票即落，匿名永远不直接落地。③负责范围写 ID（版本／作品／丛编，不加前缀），归属读 book-index（`BookIndexLineage`，`GUJI_BOOK_INDEX`）。
+
+## [0.7.4] - 2026-11-28
+
+基于 v0.7.3，只带 #1206、#1219（候选字线，CV3；dev 上另有 MINOR 待发，不在本版），外加跟 cv dev 的守卫修复（manager CI 检出 cv dev，cv #1998、#2001 让 4 条测试报红）。
+
+- PATCH（11-28，CV3，候选字线，L0：缺省不变）：`guji land` 把 `guji audit cands` 的输出并进条目 doc——`land_enrich.load_cards` 读 `reports/<册>/<册>.cards.cands.json`，按裸格号把 `cands`（cands/1）并进 alt 卡里已有的格，`pending_fields` 原样带出，网站（kaiyuanguji-web #965）先读它；`keep_old_alt` 这次没现算 cands 就保留条目里原有的；新参数 `land --audit-cands`（缺省关）先跑 `guji audit cands`，失败只告警。没有 `cards.cands.json`、不带参数时行为不变（此前 audit cands 的输出没人读，cands 到不了 Worker／网站）。
+- PATCH（11-28，CV3，候选字线，L0）：`review/cands_field.pick_fields` 返回键 `pick_src` 改名 `pick_from`，避开网站票里同名但意思不同的 `pick_src`（候选／相似字／机器字…）；没有别处调用。
+- PATCH（11-28，CV3，仅测试与计时钩子名，L0）：`cli_perf.PERF_HOOKS` 里 `_symbol_ref_blank_pass` 改挂 `seed_admit_cell_state`；`tests/from_cv/test_code_deps_coverage.py` 删掉 seed_admit 已不缺的 9 条存量缺口和已不 import 的 `keben_counts` 登记；`_cv._FALLBACK` 补 `near_registry_pairs`（与 dev 上 #1220 的同名改动逐行一致）。
+
+## [0.7.3] - 2026-11-28
+
+基于 v0.7.2，只带 #1177（执行机热修；dev 上另有 MINOR 待发，不在本版）。
+
+- PATCH（11-27，GM2，执行方总管报）：runner 自更新也走 `safe_checkout`——执行方 cv 检出的 `merge --ff-only origin/dev` 和退一步的 `checkout --detach origin/dev` 遇未跟踪文件冲突（worker-24、worker-7 被未跟踪 `config/groups/wu/rules.yaml` 挡住、反复退出），同 `Job.checkout`：只备份、移走报出的那几个到工作区外再试，日志记 `[safe_checkout]` 行。`safe_checkout` 新增通用 `run()`，认 merge 的报错说法；`checkout()` 行为不变。manager 自更新到 main 在先、不受影响，发版后卡住的机器重起即生效。L0。
+
+## [0.7.2] - 2026-11-28
+
+基于 v0.7.1，只带 #1211（dev 上另有 MINOR 待发，不在本版）。
+
+- PATCH（11-28，CV0，册号位数统一，L0：只改迁移工具）：`ops/rename_volume` 补全数据目录：按册目录 `feedback/anchor_patches/<册>/` 跟着改名；`feedback/rulings/`、`config/groups/`、`review/batches/` 等其余 json／jsonl 里的格号换新名、内容里的产物 sha（`cells_sha`）按改写前后对照表换；`corpus/`（钉 sha）与 `feedback/lists/pending/`（归 renumber）仍只报不改。新增 `--repair <备份目录> --data-dir … [--apply]`：已用 ≤0.7.1 改过名的书按当时的 rename-log 与 shamap 补做（脉经第 1 册演练数据：只需搬 anchor_patches/01）。新测 2 条。
+
+## [0.7.1] - 2026-11-27
+
+- PATCH（11-27，GM2，跟 cv #1974 退役整张换单脚本）：`tools/开书/出v01.py` 不再子进程跑 cv `scripts/zhengli/republish.py from-pack`（含 cv #1974 的 cv 版本上这个文件已删，出 v0.1 会在导出那步失败）。导出改用 `land_text.export_meta`＋`export_cmd`（与 `guji land` 收尾同参数：char-cord、`--keys cv`、四庫拆页表），出到 `reports/<册>/_land/export/`；首发时 book-text dev 上还没有这一章，文本版本仍取本机检出、不带 `--prev-char`。末尾打印的推单命令由 `republish.py push` 改成 `guji land <册> … --export-char … --text-vdir …`（先计划、再 `--apply`）。只出 v0.1 的工具与 wiki/doc 第二步那几处文案改，不动 land／online_lists／swap 逻辑。
+- PATCH（11-27，GM4，仅文档，L0）：第四步文档里的 cv `republish.py`／`proof_cycle.py`／`auto_cycle.py` 命令全部改为 `guji land`／`guji swap run`（cv #1974 已删这些脚本）。涉及 wiki/反馈迭代（步骤、换线上人审单、收单、换包落 book-text、1.x 册精校票处理、标 main 后收尾、全流程与覆盖优先级、精校流程自动化方案加历史标注）、wiki/新书启动、wiki/自动化流程、doc/4-反馈迭代、doc/参考/待审原因、doc/案例、doc/00-总览（环境与令牌、总纲）。notes 摘要接入已核：`land.py` 经 `land_enrich.load_dian`／`merge_cards` 按（册，u）挂（GM3 #1115），republish 路径作废。
+- PATCH（11-28，CV3，候选字线，L0：新增命令与模块，不改已有路径）：①新命令 `guji audit cands <册>`：给已发册的待审卡现算候选列表 `cands/1`（不重跑整册）——卡上 3a 候选＋r5 向量对全字表的 3c 候选（异体族展开）当池，前后文取本页 `glyph_match`／`context_decision` 产物，填空模型重排（与 cv 产线新步骤 `glyph_candidate`／`context_rank` 同一份算法），挂成卡上 `cands`，`--cards` 可接 `audit alt` 的输出。新增 `review/cands_attach.py`，`_cv` 登记 `glyph_candidate_mod`／`context_rank_mod`／`ctx_fill_mod`（要 cv 含这三个名字的版本）。②`cands_field`：带校准 `p`（第三步收尾 `p_src` 非空，现在只有殿本宫官）的字排在整理本字之后、按 p，`p` 原样抄；收尾 `p_map` 有就原样抄进 `cands.p_map`（不当 `p_other`，`p_other` 仍 null）。口径与第三步重构线对过（见 ai-team domain/CV/经验.md）。新增 `tests/test_cands_attach.py`。
+- PATCH（11-27，CV3，候选字线，L0：只新增模块、卡上没有 `cands` 时行为不变）：新增 `review/cands_field`——待审格候选列表 `cands/1`：每格一份，字带各来源原始分（`a` 库相似度、`c` 图像余弦、`b` 形近组方法分、`ctx` 填空 logp、`ref` 参校字）、异体族键，卡片按钮就是前几个；`build_cands(final, rank, ref)` 由 cv 收尾 `glyph_analyzer` 与 `context_rank` 的格记录出表，`pick_fields()` 出人点选时要记的 `pick_src`／`pick_rank`／`pick_shown`。`proof_fields.pending_fields` 卡上有 `cands` 就原样带进待审单（旧字段 ref／lib_top／alt 照出，网站先读 `cands`）。规格 Claude Doc「候选字线：待审格格式、3c／4b 接口与 benchmark」。新增 `tests/test_cands_field.py`。
 - PATCH（11-27，CV0，册号位数统一）：`review/pending_items.items_path`／`sheet_path` 按数值认册号——字面路径不在时找同目录数值相同的那份（改号后旧单 rev `001-r3` 仍指向 `1.items.jsonl`）；字面在的照旧，行为不变。
 
 ## [0.7.0] - 2026-11-27
@@ -221,6 +858,7 @@
 
 ## [0.6.22] - 2026-11-25
 
+- PATCH（11-25，CV0，W1 冻结期修复）：`seg_pin.column_basis` 改读 `colview.merged_windows`——cv 切字五小步后 band／trim 在 2b／2c，原先只读 column_warp 的 `column_windows`，换到新 cv 后全部人工指定格钉子的 col_sha 都变、`basis_status` 误报 stale（全唐文切分 11-25 问）。拼回后 sha 与拆步前整份记录相同；column_warp 指纹变仍报 maybe。
 - 发版缘由：swap R1 闸放过身份账已作废格的刻例（#1010，W1 重切后换单带 --glyph-db 不再被拦）。
 
 - PATCH（11-25，CV0 u T1）：`guji swap book-text --glyph-db` 的 R1 闸不再把**身份账已作废格**（旧包 u 在新包 `u_retired` 里，gone／into）的刻例算 orphan，只计数（`retired`，写进 R1 说明）。重切删掉的格本来就是库 id 留原键、读时由 cv `bindings.rebind_library_shapes` 按裁决事件换现格，不该改键；原先 W1 重切后带 --glyph-db 换单会被 r1-stop 拦。没作废却不在新包的格照旧拦。

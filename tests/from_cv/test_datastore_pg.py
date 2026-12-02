@@ -13,6 +13,9 @@ import uuid
 
 import pytest
 
+#: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
+EVENT_STUBS = True
+
 DSN = "sqlite"      # 2026-11-18 中心库迁 D1：库换成本机 SQLite（建表同 D1）
 
 
@@ -197,3 +200,37 @@ def test_branch_copy_keeps_revs(repo, conn):  # noqa: F811
     assert st["events"] == 2 and st["changes"] > 0 and st["imports"] == 1
     assert exp.heads() == conn.heads()
     assert verify_commit(exp, repo, c1)["ok"]
+
+
+def test_branch_copy_skips_cols_only_on_main(repo, conn):  # noqa: F811
+    """main 上多出的旧列（线上 events.payload_old）新分支没有：只复制两边都有的列，不整批失败。"""
+    from guji_manager.datastore.branchcopy import copy_workspaces
+    from guji_manager.datastore.d1conn import Conn, SqliteBackend
+    from guji_manager.datastore.importer import import_commit
+    c1 = _commit(repo, _base(), "c1")
+    import_commit(conn, repo, c1)
+    with conn.transaction():
+        conn.cursor().execute("ALTER TABLE events ADD COLUMN payload_old TEXT")
+        conn.cursor().execute("CREATE TABLE only_on_main (ws TEXT, x TEXT)")
+    exp = Conn(SqliteBackend())
+    st = copy_workspaces(conn, exp, ["tws"])
+    assert st["events"] == 2 and exp.heads() == conn.heads()
+
+
+def test_push_readback_catches_silent_drop(repo, conn, monkeypatch):
+    """推完读回（Book 12-02）：后端把写静默吞掉（撞 Stale 却没报错）时，导入要抛 PushNotLanded，不能当推成。"""
+    from guji_manager.datastore import importer
+    c1 = _commit(repo, _base(), "c1")
+    rep = importer.import_commit(conn, repo, c1)                 # 正常推：读回通过
+    assert rep.rev_to > rep.rev_from
+    files = _base()
+    files["W/feedback/lists/x.txt"] = b"vol03:1:1:2\n"
+    c2 = _commit(repo, files, "c2")
+    real = conn.backend.batch
+
+    def drop(stmts, guard=None):                                 # 只吞写、照回库版本
+        return [([], [], 0) for _ in stmts], conn.backend.heads()
+    monkeypatch.setattr(conn.backend, "batch", drop)
+    with pytest.raises(importer.PushNotLanded):
+        importer.import_commit(conn, repo, c2)
+    monkeypatch.setattr(conn.backend, "batch", real)

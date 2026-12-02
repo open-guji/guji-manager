@@ -23,6 +23,8 @@
 未审段 3.46% → 2.68%，后者才是干净的因果。
 """
 from __future__ import annotations
+from ..products_io import decide_dir
+from ..products_io import exists_decide, read_decide
 
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
 import json
@@ -82,8 +84,8 @@ def body_pages(book: str, st: ProductStore) -> list[int]:
             if str(anc.get("book")) == book and (r.get("expected") or {}).get("page_type") == "body":
                 body.add(int(anc["page"]))
     if body:
-        return sorted(p for p in body if st.exists(book, "seed_admit", page_key(p)))
-    d = st.root / book / "seed_admit"
+        return sorted(p for p in body if exists_decide(st, book, page_key(p)))
+    d = decide_dir(st.root, book)
     return sorted(int(p.stem[1:]) for p in d.glob("p*.json")) if d.exists() else []
 
 
@@ -96,7 +98,7 @@ def measure(book: str, st: ProductStore) -> dict | None:
     seen_pages, un_tot, un_auto = set(), 0, 0
     per_page: dict[int, tuple[int, int]] = {}
     for pg in pages:
-        a = st.read(book, "seed_admit", page_key(pg), "seed_admit")
+        a = read_decide(st, book, page_key(pg))
         if a is None:
             continue
         t0 = r0 = 0
@@ -129,9 +131,10 @@ def measure(book: str, st: ProductStore) -> dict | None:
     # 0 字节空库**再去查 `admissions`，报 `no such table: admissions`
     # （控制台重构方案 §四·3 实测，是 46 条路由里唯一跑不通的那条）。
     with sqlite3.connect(str(glyph_db_path())) as c:
-        n_human = c.execute(
+        from ..feedback.glyph_audit import book_names      # 册改过名：旧名下的实例也算（12-01，同 #1485）
+        n_human = sum(c.execute(
             "SELECT COUNT(*) FROM admissions WHERE provenance='human' AND instance_id LIKE ?",
-            (f"v2:{book}:%",)).fetchone()[0]
+            (f"v2:{name}:%",)).fetchone()[0] for name in book_names(book))
     unseen = sorted(set(per_page) - seen_pages)
     return {
         "date": time.strftime("%Y-%m-%d"), "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),

@@ -185,6 +185,8 @@ class _HttpBackend:
         return j.get("columns") or [], [tuple(r) for r in j.get("rows") or []]
 
     def batch(self, stmts):
+        from .. import dryguard
+        dryguard.guard("任务库（jobs）写")
         # 写不自动重试：断在提交之后会重复写（store_d1 的写都按 mark／条件幂等，调用方 DB 包装层会整体重试）
         j = self.post({"batch": [{"sql": s, "params": p} for s, p in stmts]}, retry=False)
         return [(r.get("columns") or [], [tuple(x) for x in r.get("rows") or []]) for r in j["results"]]

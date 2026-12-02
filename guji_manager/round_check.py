@@ -11,7 +11,8 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
   6. 候选包待审格（seed_admit `admit` 假且 `channel` 不是 excluded，同 QTW tot.py）：
        - 按四层分层（同 QTW cls36.py，判序与阈值书级可配，见 `LayerConfig`）→ layers.tsv（逐格）
        - 按 `pending_reason` 计数（同出单判法 `review/reasons`）→ pending_by_reason.tsv
-  7. summary.json：以上各项的结论与数，外加可复现用的中心库 rev、字形库刻例数指纹
+  7. 空跑检查：候选包与 main 各步产物 manifest 一字不差（存包前一页都没重跑、旧包换名）→ 不能标 main
+  8. summary.json：以上各项的结论与数，外加可复现用的中心库 rev、字形库刻例数指纹
 
 只读：不推库、不标 main、不存包。
 
@@ -22,6 +23,7 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
 `--collect <任务号段>`：把任务库里一批 roundcheck 单的结果收成一份汇总 tsv。
 """
 from __future__ import annotations
+from .products_io import decide_pages, is_decide_step, layer_strict
 
 import csv
 import hashlib
@@ -164,9 +166,11 @@ def classify(f: dict, cfg: LayerConfig, group_chars: frozenset, near_form: froze
 
 
 def _layer(root: Path, step: str):
-    for f in sorted((root / step).glob("p*.json")):
+    files = decide_pages(root) if is_decide_step(step) else sorted((root / step).glob("p*.json"))
+    for f in files:
         try:
-            yield json.loads(f.read_text(encoding="utf-8"))[step]
+            doc = json.loads(f.read_text(encoding="utf-8"))
+            yield layer_strict(doc) if is_decide_step(step) else doc[step]
         except (OSError, ValueError, KeyError):
             continue
 
@@ -429,6 +433,7 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
         shutil.rmtree(d, ignore_errors=True)
     s["main"] = _fetch(book, main, ws, pm_dir)
     s["pack_got"] = _fetch(book, pack, ws, pc_dir)
+    s["unchanged"] = unchanged_vs_main(pm_dir, pc_dir, book, s["main"], s["pack_got"])
     _seg_check(book, ws, pm_dir, out / "seg-main", pages, cfg.seg_defect)
     _seg_check(book, ws, pc_dir, out / "seg-new", pages, cfg.seg_defect)
 
@@ -441,7 +446,7 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     s["gate"] = {k: g.get(k) for k in ("blocked", "n_regress", "n_geo_same", "n_bad_pages", "n_known", "n_fixed",
                                        "n_unregistered", "geometry")}
 
-    n_pages = len(list((pc_dir / book / "seed_admit").glob("p*.json")))
+    n_pages = len(list(decide_pages(pc_dir / book)))
     diff = [*_guji(), "products", "diff", book, "--a", str(pm_dir), "--b", str(pc_dir), "-w", ws,
             "--pages", pages or (f"1-{n_pages}" if n_pages else "all"), "--out", str(out / "diff")]
     _sh(diff)
@@ -490,13 +495,30 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
         s["pending_reason_error"] = f"{type(e).__name__}: {e}"[:300]
     s["pending"] = {"cells": n_cells, "total": len(rows), "by_layer": {k: by_layer.get(k, 0) for k in LAYERS},
                     "by_reason": by_reason}
-    s["pass"] = not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
+    s["pass"] = (not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
+                 and not s.get("unchanged"))   # 候选与 main 一字不差＝空跑换名，不许标 main
     s["secs"] = round(time.time() - t0, 1)
     if not keep_packs:
         for d in (pm_dir, pc_dir):
             shutil.rmtree(d, ignore_errors=True)
     (out / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
     return s
+
+
+def unchanged_vs_main(pm: Path, pc: Path, book: str, main: str, got: str) -> str | None:
+    """候选包与对照包（main）各步产物 manifest 一字不差 → 一句说明；否则 None。
+
+    manifest 只追加，跑过任何一页就多一行；一字不差说明候选包存包前本册一页都没重跑，是旧包换了个名字
+    （史記 11/28/31/34 v0.2 整书轮 #16777/#16794/#16800/#16857：执行机复用准备后原图缺，每步 0 页仍记成功、存包、
+    标了 main；原来靠书仓 jobs/README 收轮手查「每步页数非 0」，11-29 起程序查）。对照包就是候选包本身的不算。"""
+    if not main or main == got:
+        return None
+    from .datastore.packs import products_digest
+    if not any((Path(pc) / book).glob("*/_manifest.jsonl")):
+        return None
+    if products_digest(pm, book) != products_digest(pc, book):
+        return None
+    return f"候选包 {got} 与 {main} 各步产物一字不差（存包前一页都没重跑，多半是执行方空跑 0 页）"
 
 
 def verdict_line(s: dict) -> str:
@@ -511,13 +533,14 @@ def verdict_line(s: dict) -> str:
             + (f"｜放行字变 {fl.get('放行字变', 0)}、admit→review {fl.get('admit→review', 0)}、review→admit {fl.get('review→admit', 0)}"
                if df else "")
             + (f"｜人裁掉格 {s['human_lost']}" if s.get("human_lost") else "")
+            + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜改字可疑 {s['admit_changed']['suspect']}" if (s.get("admit_changed") or {}).get("suspect") else ""))
 
 
 # ── 收一批：把任务库里多条 roundcheck 单的结果合成一份 ──
 SUMMARY_COLS = ["册", "任务", "状态", "候选包", "main", "结论", "gate", "回退列", "新页级错", "已知未清", "未挂台账",
                 "premain命中", "premain列", "全册格", "待审", *LAYERS, "main待审", "放行字变", "admit→review", "review→admit",
-                "人裁翻转", "人裁掉格", "改字可疑", "中心库rev", "字形库指纹"]
+                "人裁翻转", "人裁掉格", "空跑", "改字可疑", "中心库rev", "字形库指纹"]
 
 
 def summary_row(job: dict, s: dict | None) -> dict:
@@ -533,7 +556,7 @@ def summary_row(job: dict, s: dict | None) -> dict:
                 "全册格": ps.get("cells"), "待审": ps["total"], **{k: ps["by_layer"].get(k, 0) for k in LAYERS},
                 "main待审": df.get("review_main"), "放行字变": fl.get("放行字变", 0), "admit→review": fl.get("admit→review", 0),
                 "review→admit": fl.get("review→admit", 0), "人裁翻转": fl.get("admit→human", 0) + fl.get("review→human", 0),
-                "人裁掉格": s.get("human_lost"), "改字可疑": (s.get("admit_changed") or {}).get("suspect"),
+                "人裁掉格": s.get("human_lost"), "空跑": "是" if s.get("unchanged") else "", "改字可疑": (s.get("admit_changed") or {}).get("suspect"),
                 "中心库rev": s.get("central_rev"), "字形库指纹": (s.get("glyph_lib") or {}).get("sha")})
     return row
 

@@ -15,6 +15,19 @@ import pytest
 import open_guji_cv.steps  # noqa: F401  注册 v2 步骤与产物种类
 
 
+def _cellq_off(eng) -> None:
+    """cut_gate 字框质量模型（cv #2332 起缺省开）要 torch＋cellq 权重；manager CI 不装 torch、不带令牌取不到权重，
+    这几条只测 CLI，关掉它（同 cv tests/test_cut_gate.py 的做法）。"""
+    from open_guji_cv.gates.cut_gate import CutGateParams
+    eng.ctx.params["cut_gate"] = CutGateParams(cell_quality="")
+    # glyph_match.sim_model（cv #2492 起缺省开通用底座）同样要 torch＋权重：关掉；旧 cv 不收 False 就照旧（本来缺省关）
+    from open_guji_cv.steps.glyph_match import GlyphMatchParams
+    try:
+        eng.ctx.params["glyph_match"] = GlyphMatchParams(sim_model=False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # ── K7：`guji cards groups` 曾经 `KeyError: 未注册的产物种类: seed_admit` ──
 
 
@@ -49,6 +62,7 @@ def test_cmd_product_patch_materializes_on_cache_miss(tmp_path, monkeypatch, ws,
     book = load_book("keben")
     store, cache = ProductStore(tmp_path / "products"), ImageCache(tmp_path / "cache")
     eng = Engine(book, pl, store=store, cache=cache, log=lambda s: None)
+    _cellq_off(eng)
     rep = eng.run(steps=["border_detect", "column_warp", "column_band", "column_end", "column_geometry",
                         "row_segment", "cell_shrink"],
                   pages=[1])
@@ -113,6 +127,7 @@ def test_cmd_product_manifest_autocorrects_kind_id_and_warns(tmp_path, monkeypat
     book = load_book("keben")
     store, cache = ProductStore(tmp_path / "products"), ImageCache(tmp_path / "cache")
     eng = Engine(book, pl, store=store, cache=cache, log=lambda s: None)
+    _cellq_off(eng)
     corpus = ws / "corpus" / "reference.txt"
     eng.ctx.params["align_ref"] = AlignRefParams(corpus=str(corpus))
     eng.ctx.params["context_decide"] = ContextDecideParams(

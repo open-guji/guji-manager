@@ -132,25 +132,6 @@ def test_attach_sprites_and_sheet_rev_unchanged(tmp_path):
     assert sheet["rev"] == "001-r3" and sheet["sprites"][0]["name"] == "c1.webp" and len(sheet["cells"]) == 1
 
 
-def test_move_guard_blocks_when_rev_votes_exist(tmp_path):
-    import pytest
-    pytest.importorskip("cv2")
-    st = _store(tmp_path, [_cell("1:1:1")])
-    plan = land.plan_book(st, [_cell("1:1:2")], src="land", fps={})
-    plan["挪格"] = ["1:1:1→1:1:2"]
-    assert land.move_guard({**plan, "挪格": []}, "t", "001-r3", fetch=lambda: []) is None
-    assert land.move_guard(plan, "t", None) is not None
-    rows = [{"key": "cr:001-r3:t:1:1:1", "value": {"v": 1}, "deleted": False}]
-    import guji_manager.feedback.web_inbox as WI
-    WI_live = WI.live_rows
-    try:
-        WI.live_rows = lambda r: r
-        g = land.move_guard(plan, "t", "001-r3", fetch=lambda: rows)
-    finally:
-        WI.live_rows = WI_live
-    assert g and g["rev_votes"] == 1
-
-
 def test_hand_added_cells_not_closed_and_detail(tmp_path):
     s = P.ItemStore(tmp_path / "pending" / "t" / "001.items.jsonl", "t", "001")
     P.reconcile(s, [_cell("1:1:1")], src="pack:x")
@@ -199,33 +180,33 @@ def test_resolved_reopen_on_image_change_marks_recheck(tmp_path):
     assert d["recheck"] is True
 
 
-def test_sheet_conflict_rederives_from_merged_items(tmp_path, monkeypatch):
-    """现行单两边都改（SyncConflict）：以库为准重派生——拉库里的单、推条目（追加合并）、用合并后的条目重导单再推。"""
+def test_apply_changes_only_syncs_items_and_writes_no_sheet(tmp_path, monkeypatch):
+    """落地只存条目、只推条目文件：不再导整张单、不碰 pending.json。"""
     data = tmp_path / "data"
     items_p = P.items_path(data, "t", "001")
-    sheet_p = P.sheet_path(data, "t", "001")
-    sheet_p.parent.mkdir(parents=True)
-    sheet_p.write_text(json.dumps({"rev": "001-r1", "cells": []}), encoding="utf-8")
+    items_p.parent.mkdir(parents=True)
+    st = P.ItemStore(items_p, "t", "001")
+    P.reconcile(st, [_cell("1:1:1"), _cell("2:2:2")], src="seed")
+    calls = []
+    monkeypatch.setattr(land, "db_only", lambda ws, verb, paths, force=False: calls.append((verb, tuple(p.rsplit("/", 1)[-1] for p in paths))) or 0)
+    out = land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st, sprites=[], files_dir=None)
+    assert out["synced"] and out["cells"] == 2
+    assert calls == [("sync", (items_p.name,))]
+    assert not P.sheet_path(data, "t", "001").exists()
+    assert not (tmp_path / "reports" / "vol01" / "_land" / "needs_sync.json").exists()      # 推成就删标记
+
+
+def test_apply_changes_sync_failure_keeps_marker(tmp_path, monkeypatch):
+    import pytest
+    data = tmp_path / "data"
+    items_p = P.items_path(data, "t", "001")
     items_p.parent.mkdir(parents=True)
     st = P.ItemStore(items_p, "t", "001")
     P.reconcile(st, [_cell("1:1:1")], src="seed")
-    calls = []
-
-    def fake(ws, verb, paths, force=False):
-        calls.append((verb, tuple(p.rsplit("/", 1)[-1] for p in paths), force))
-        if verb == "sync" and len(paths) == 2 and calls.count(calls[-1]) == 1:
-            return 1                                    # 第一次整体推：现行单冲突
-        if verb == "sync" and len(paths) == 1:          # 条目文件合并推上去：库里同时多了一条新条目
-            extra = P.ItemStore(items_p, "t", "001")
-            P.reconcile(extra, [_cell("1:1:1"), _cell("7:7:7")], src="inbox", close_missing=False)
-            extra.save()
-        return 0
-    monkeypatch.setattr(land, "db_only", fake)
-    out = land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st, sprites=[], files_dir=None)
-    assert out["synced"] and out["rederived"]
-    assert [c[0] for c in calls] == ["sync", "pull", "sync", "sync"] and calls[1][2] is True
-    cells = {c["cell"] for c in json.loads(sheet_p.read_text(encoding="utf-8"))["cells"]}
-    assert cells == {"1:1:1", "7:7:7"}
+    monkeypatch.setattr(land, "db_only", lambda *a, **k: 1)
+    with pytest.raises(SystemExit):
+        land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st, sprites=[], files_dir=None)
+    assert (tmp_path / "reports" / "vol01" / "_land" / "needs_sync.json").exists()
 
 
 def test_alt_added_counts_as_change_and_digest_not_skipped(tmp_path, monkeypatch):
@@ -239,6 +220,15 @@ def test_alt_added_counts_as_change_and_digest_not_skipped(tmp_path, monkeypatch
     st2 = _store(tmp_path / "b", [{**_cell("1:1:1"), "alt": alt}])
     plan2 = land.plan_book(st2, [{**_cell("1:1:1"), "alt": alt, "why": "R02"}], src="land")
     assert land.alt_changed(st2, plan2["_store"], plan2["改"]) == []
+
+
+def test_cands_only_change_counts_as_visible_change(tmp_path):
+    """只有 cands/1 变了（alt 没动）：网站先读 cands，要算有变、要写（清理审计 3.1）。"""
+    c1 = {"v": "cands/1", "by": "t", "top": 3, "list": [{"c": "柳"}]}
+    st = _store(tmp_path, [{**_cell("1:1:1"), "cands": c1}])
+    c2 = {**c1, "list": [{"c": "柳"}, {"c": "桺"}]}
+    plan = land.plan_book(st, [{**_cell("1:1:1"), "cands": c2}], src="land")
+    assert land.alt_changed(st, plan["_store"], plan["改"]) == ["1:1:1"]
 
 
 def _char(cells):
@@ -293,6 +283,30 @@ def test_load_cards_keys_by_bare_cell_and_old_alt_kept(tmp_path):
     assert kept[0]["alt"] == alt
     plan = land.plan_book(st, kept, src="land")
     assert not plan["改"]                                  # alt 没被冲掉：没变
+
+
+def test_cands_overlay_reaches_item_doc_and_is_kept(tmp_path):
+    """候选字线：`guji audit cands` 的 cards.cands.json 按裸格号并进卡 → merge_cards 带出 cands → 条目 doc；
+    这次没现算 cands 时保留条目里原有的，不冲掉；坏文件当没有。"""
+    from guji_manager import land_enrich as E
+    d = tmp_path / "reports" / "vol19"
+    d.mkdir(parents=True)
+    (d / "vol19.cards.alt.json").write_text(json.dumps([{"id": "vol19:1:1:1", "cell": "1:1:1", "alt": [{"c": "柳"}]}, {"id": "vol19:2:2:2", "cell": "2:2:2"}]), encoding="utf-8")
+    cands = {"v": "cands/1", "by": "t", "top": 2, "list": [{"c": "柳", "p": 0.5, "src": {"a": 1}}, {"c": "桺", "src": {"c": 1}}], "p_other": None}
+    (d / "vol19.cards.cands.json").write_text(json.dumps([{"id": "vol19:1:1:1", "cell": "1:1:1", "cands": cands}, {"id": "vol19:9:9:9", "cands": cands}]), encoding="utf-8")
+    cards = E.load_cards(tmp_path, "vol19")
+    assert cards["1:1:1"]["cands"] == cands and "cands" not in cards["2:2:2"] and "9:9:9" not in cards   # 不在 alt 卡里的格不凭空多出
+    cells = E.merge_cards([_cell("1:1:1"), _cell("2:2:2")], cards)
+    assert cells[0]["cands"] == cands and "cands" not in cells[1]
+    st = _store(tmp_path, [{**_cell("1:1:1"), "cands": cands}])
+    kept = land.keep_old_alt(st, [_cell("1:1:1")])
+    assert kept[0]["cands"] == cands
+    plan = land.plan_book(st, kept, src="land")
+    assert not plan["改"] and plan["_store"].find("1:1:1")[0]["doc"]["cands"] == cands
+    fresh = land.plan_book(_store(tmp_path / "x", []), cells, src="land")
+    assert fresh["_store"].find("1:1:1")[0]["doc"]["cands"] == cands          # 新开的条目 doc 带 cands
+    (d / "vol19.cards.cands.json").write_text("{半截", encoding="utf-8")
+    assert "cands" not in E.load_cards(tmp_path, "vol19")["1:1:1"]
 
 
 def test_clean_book_cache_and_products(tmp_path):
@@ -361,16 +375,6 @@ def test_hand_resolved_recheck_not_reopened_and_restored(tmp_path):
                       fps={"1:2:3": "f"}, keep_src=land.HAND_SRC, fp_reopen=False)
     assert out["重开"] == [] and s.find("1:2:3")[0]["state"] == "resolved"
     assert land.repair_reopened(s) == ["1:2:4"] and s.find("1:2:4")[0]["state"] == "resolved"
-
-
-def test_sheet_stale_detects_missing_alt(tmp_path):
-    s = _store(tmp_path, [_cell("1:2:3")])
-    it = s.find("1:2:3")[0]
-    s.put(it, op="machine:doc", doc={**it["doc"], "alt": [{"c": "柳"}]})
-    sh = P.sheet_path(tmp_path, "t", "001")
-    sh.parent.mkdir(parents=True)
-    sh.write_text(json.dumps({"cells": [{"id": it["id"], "cell": "1:2:3"}]}), encoding="utf-8")
-    assert land.sheet_stale(tmp_path, "t", "001", s) == ["1:2:3"]
 
 
 def test_zero_byte_state_files_are_ignored(tmp_path):
@@ -488,17 +492,6 @@ def test_attach_dian_finds_note_from_card_id(monkeypatch):
     assert n == 1 and cards[0]["dian"]["char"] == "甲"
 
 
-def test_with_released_adds_header_from_notes(tmp_path, monkeypatch):
-    import guji_manager.land_enrich as E
-    row = {"book": "b", "u": 9, "cell": "b:5:5:5", "cands": ["甲"],
-           "trace": [{"level": "L2", "char": "甲", "conf": "high", "why": "文意", "status": "released"}]}
-    monkeypatch.setattr(E, "load_dian", lambda ws, book: {("u", "b", 9): row})
-    sheet = land.with_released(tmp_path, "b", {"cells": [{"cell": "1:2:3"}]})
-    assert [r["u"] for r in sheet["released"]] == [9]
-    sheet2 = land.with_released(tmp_path, "b", {"cells": [{"cell": "5:5:5"}]})        # 已在待审格里的不重复
-    assert "released" not in sheet2
-
-
 def test_ai_summary_change_counts_as_changed_and_applies(tmp_path, monkeypatch):
     import guji_manager.datastore.workcopy as W
     monkeypatch.setattr(W, "data_dir", lambda ws: tmp_path / "data")
@@ -589,3 +582,59 @@ def test_export_meta_non_dianben_from_book_config(tmp_path, monkeypatch):
     m = json.loads(f.read_text(encoding="utf-8"))["defaults"]
     assert m["book"] == {"id": "99k3i35yww", "title": "脈經", "edition": "x"}
     assert m["volume"] == {"index": 1, "cv_book": "01"}
+
+
+def test_maybe_ensure_cands_gating(tmp_path, monkeypatch, capsys):
+    """缺省自动：前置条件缺了跳过（不白等 40 分钟）、齐了才跑；--audit-cands 强制、--no-audit-cands 不跑。"""
+    import argparse
+    calls = []
+    monkeypatch.setattr(land, "ensure_cands", lambda ws, book: calls.append(book) or True)
+    ns = lambda **k: argparse.Namespace(audit_cands=False, no_audit_cands=False, **k)       # noqa: E731
+    monkeypatch.setattr(land, "cands_prereqs_missing", lambda ws, book: "缺 CNN 权重")
+    assert land.maybe_ensure_cands(tmp_path, "vol01", ns()) == "skipped" and calls == []
+    assert "缺 CNN 权重" in capsys.readouterr().err
+    assert land.maybe_ensure_cands(tmp_path, "vol01", argparse.Namespace(audit_cands=True, no_audit_cands=False)) == "forced" and calls == ["vol01"]
+    monkeypatch.setattr(land, "cands_prereqs_missing", lambda ws, book: None)
+    assert land.maybe_ensure_cands(tmp_path, "vol02", ns()) == "auto" and calls == ["vol01", "vol02"]
+    assert land.maybe_ensure_cands(tmp_path, "vol03", argparse.Namespace(audit_cands=False, no_audit_cands=True)) == "off" and len(calls) == 2
+
+
+def test_cands_prereqs_missing_cold_cache(tmp_path):
+    """字块缓存是空的：直接说缺，不去 import 重模块。"""
+    assert "字块缓存是空的" in land.cands_prereqs_missing(tmp_path, "vol01")
+
+
+def test_human_deduct_union_old_behavior_without_u(tmp_path):
+    """不传 u 的老调用：与旧口径逐位相同。"""
+    st = _store(tmp_path, [_cell("1:1:1")])
+    cells = [_cell("1:1:1"), _cell("2:2:2"), {**_cell("3:3:3"), "recheck": True}]
+    a = land.human_deduct(st, cells, {"1:1:1", "2:2:2", "3:3:3"})
+    b = land.human_deduct(st, cells, {"1:1:1", "2:2:2", "3:3:3"}, human_us=set(), us_of={})
+    assert a == b
+
+
+def test_human_deduct_union_u_hit_when_cell_key_misses(tmp_path):
+    """人裁那边的格号没对上（human 里是别的号），但这一格的 u 在人裁格的 u 集合里：并集也扣，不新开。"""
+    st = _store(tmp_path, [_cell("1:1:1")])
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"9:9:9"}, human_us={77}, us_of={"2:2:2": 77})
+    assert [c["cell"] for c in keep] == [] and drop == ["2:2:2"]
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"9:9:9"}, human_us={88}, us_of={"2:2:2": 77})     # u 也对不上：不扣
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
+
+
+def test_human_deduct_union_item_under_old_cell_same_u_is_not_new(tmp_path):
+    """条目停在旧格号 2:2:1、同 u=5；新单里这格是 2:2:2（格号漂了）、人裁也在 2:2:2：已有条目（按 u 认），不能扣——
+    扣了 reconcile 会把旧格号上的条目当「机器不再判待审」关掉。"""
+    st = _store(tmp_path, [_cell("2:2:1")])
+    for r in st.items.values():
+        r["u"] = 5
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"2:2:2"}, human_us={5}, us_of={"2:2:2": 5})
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
+    keep, drop = land.human_deduct(st, [_cell("2:2:2")], {"2:2:2"})          # 旧口径（不带 u）：会误扣——这就是要补的洞
+    assert [c["cell"] for c in keep] == [] and drop == ["2:2:2"]
+
+
+def test_human_deduct_union_recheck_never_deducted(tmp_path):
+    st = _store(tmp_path, [_cell("1:1:1")])
+    keep, drop = land.human_deduct(st, [{**_cell("2:2:2"), "recheck": True}], {"2:2:2"}, human_us={7}, us_of={"2:2:2": 7})
+    assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []

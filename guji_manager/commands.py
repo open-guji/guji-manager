@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import argparse
 
-from . import cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
-from . import pin_state, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, human_conflicts, land, round_check, ruling_hits, swap
+from . import cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
+from . import pin_state, cli_launch, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, human_conflicts, land, round_check, ruling_hits, swap
 from .cli_cellvotes import add_parser as _add_cellvotes
 from .jobs import cli as _jobs_cli
+from .bench import cli as _bench_cli
 from .uid import cli as _uid_cli
 from .cli_cellvotes import cmd_cellvotes
 from .cli_freeze import add_parser as _add_freeze
@@ -31,22 +32,26 @@ COMMANDS: dict = {
     **cli_ops.COMMANDS,        # snap、archive
     **cli_feedback.COMMANDS,   # events、gold
     **cli_eval.COMMANDS,       # eval、check、groups、progress、collate
+    **_bench_cli.COMMANDS,     # bench（benchmark 统一入口，CV0 11-28）
     # P2 第四批（2026-11-04），原 cv 同名模块
     **cli_close.COMMANDS,      # close-check、exit-check、audit、char-diff
     **cli_db.COMMANDS,         # db
     **cli_glyph.COMMANDS,      # recheck、glyphlib、pua-table、rekey-cells、promote、corpus
     **cli_glyph_db.COMMANDS,   # glyph-db
     **cli_model.COMMANDS,      # model、font
+    **cli_new.COMMANDS,        # new（1b 新书仓初始文件）
     **cli_code.COMMANDS,       # code（书级代码，2026-11-09，cv v0.7.0）
     # P3 jobs（2026-11-04），原 cv jobs/cli.py
     **_jobs_cli.COMMANDS,      # job
     **cli_products.COMMANDS,   # products（拆分 P4）
     **cli_perf.COMMANDS,       # perf（拆分 P4）
     **cli_runs.COMMANDS,       # rerun、pagekinds、cache、product（拆分 P4）
+    **cli_launch.COMMANDS,     # launch（新书首发 prepare，GM4 11-28）
     **cli_closeout.COMMANDS,   # closeout（标 main 后收尾，A32 11-09）
     **swap.COMMANDS,           # swap（换单 driver，A32 11-05）
     **pin_state.COMMANDS,      # pinstate（钉状态流：删钉／过期／重新生效，GM4 11-26）
     **cli_pending.COMMANDS,    # pending（待审条目，一格一条，A31 11-10）
+    **cli_parity.COMMANDS,     # pending-parity（网站待审数＝中心库 open 数对账，11-28）
     **cli_settle.COMMANDS,     # pending-settle（格已落定的开着条目标 resolved，清理计划 2.2，11-27）
     **cli_seg.COMMANDS,        # seg pin（整列写定 manual-cells，A22 11-12）
     **_uid_cli.COMMANDS,       # uid（字格身份账：字格永久编号 u，CV0 11-24）
@@ -73,3 +78,17 @@ def run(argv: list[str]) -> None:
             seen.add(add_parser)
     args = ap.parse_args(argv)
     COMMANDS[args.command][1](args)
+
+
+def _dry_aware(fn):
+    """子命令带 ``--dry-run`` 时先进演练只读模式（见 ``dryguard``）：之后任何外写出口直接报错；命令结束还原。"""
+    def run_(args, *a, **kw):
+        from . import dryguard
+        with dryguard.scope(getattr(args, "dry_run", False) is True):
+            return fn(args, *a, **kw)
+    run_.__name__ = getattr(fn, "__name__", "run_")
+    run_.__wrapped__ = fn
+    return run_
+
+
+COMMANDS = {k: (add, _dry_aware(fn)) for k, (add, fn) in COMMANDS.items()}

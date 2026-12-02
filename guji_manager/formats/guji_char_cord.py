@@ -72,6 +72,7 @@ FIG_DEFAULT_ALT = "图形符号"           # 人定是图时没写说明（spec 
 UNK_DEFAULT = "无法识别"               # 人定无法识别字时没写描述
 NORM_SCHEMA = "guji-norm/0.2"          # guji-format 还没有 norm 的 schema；0.1 是 F3 带字偏移 `o` 的那版
 LACUNA_CHAR = "□"
+PLACEHOLDER_CHARS = frozenset("□〓▣")   # 首选字不取的占位字
 ZI_NO_NEAR = "〓"
 _FORMATS = _cv.cv_repo() / "formats"
 SCHEMA_PATHS = {"char": _FORMATS / "guji_char_v0.1.schema.json",
@@ -785,9 +786,9 @@ def first_choice(cell: dict) -> tuple[str | None, str]:
     """待审单上一格的首选字（sheldon 2026-11-09 定：book-text 只录首选字）。返回 (字, 来源)，没有任何候选给 (None, "none")。
 
     次序：旧人裁失效前的字 `stale.c`（网站预选它）→ 参校本 `ref.c`／`refc`（网站候选排第一，用户 09-06 定）
-    → 字形库 `lib_top[0]` → 相似字 `alt[0]` → 上下文 `ctx.c`。只认单字，□ 不算。"""
+    → 字形库 `lib_top[0]` → 相似字 `alt[0]` → 上下文 `ctx.c`。只认单字，□〓▣ 占位字都不算（12-02 QTW 全唐文 30 格裸〓）：遇到就往下取，都没有就 (None, "none")，保持 □。"""
     def one(x):
-        return x if isinstance(x, str) and len(x) == 1 and x != LACUNA_CHAR else None
+        return x if isinstance(x, str) and len(x) == 1 and x not in PLACEHOLDER_CHARS else None
     for src, v in (("stale", (cell.get("stale") or {}).get("c")), ("ref", (cell.get("ref") or {}).get("c")),
                    ("ref", cell.get("refc"))):
         if one(v):

@@ -304,7 +304,7 @@ def test_char_card_cands(tmp_path):
     items = [dict(id="005:142:7:3", pre="邯", ctx="西歸【□】鄘風", cands=[["邯", "字体"], ["邸", "Paddle"], ["⿰甘阝", "IDS"]])]
     st = build("char_card", items, "995ejelvk0", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert st["tpl_version"] == "1.6.4" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
+    assert st["tpl_version"] == "1.6.7" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
 
 
 def test_char_card_ref_img(tmp_path):
@@ -327,9 +327,43 @@ def test_char_card_font_subset(tmp_path):
     items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
     st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, fonts=[])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert "GujiSub" not in html and st["tpl_version"] == "1.6.4"
+    assert "GujiSub" not in html and st["tpl_version"] == "1.6.7"
     css, left = font_subset_css({"c": "卿"}, [])
-    assert css == "" and left == ["卿"]
+    assert css == "" and left == []          # 常用字内嵌没有也不标码位（交给看页机器的系统字体）
+    css, left = font_subset_css({"c": "卿\U00020001\u3401"}, [])
+    assert left == ["\u3401", "\U00020001"]   # 只标真生僻字（扩展 A、第二三平面）
+
+
+def test_nofont_no_cjk_fonts_only_rare(tmp_path, monkeypatch):
+    """ZM 12-01：出页机没 cv 字体目录、只有自带 Jigmo3（扩展 G–J）时，常用字不能进 nofont、页上显码位。"""
+    import pytest
+    pytest.importorskip("fontTools")
+    from guji_manager.review_pages import build as b
+    fs = b._bundled_fonts()
+    if not fs:
+        pytest.skip("no bundled font")
+    monkeypatch.setattr(b, "auto_fonts", lambda: fs)
+    items = [{"id": f"001:1:1:{i}", "pre": ch, "cov": .9, "img": None, "n": 1} for i, ch in enumerate("宮商角徵羽之乎者也\U00020001")]
+    out = tmp_path / "g.html"
+    b.build("char_grid", items, "b", out)
+    html = out.read_text(encoding="utf-8")
+    data = json.loads(html.split("const D=", 1)[1].split(";const NOF", 1)[0])
+    assert data["nofont"] == ["\U00020001"] and data["font_warn"] is None
+
+
+def test_font_warn_banner(tmp_path, monkeypatch):
+    """页上显码位的字占比高（≥20% 且 ≥5 个）时页顶挂红条。"""
+    from guji_manager.review_pages import build as b
+    assert b.font_warn(100, ["x"] * 4, []) is None
+    assert b.font_warn(100, ["x"] * 19, []) is None
+    assert "20/100" in b.font_warn(100, ["x"] * 20, ["/a/Jigmo3-20250912.ttf"])
+    rare = [chr(0x20000 + i) for i in range(6)]
+    monkeypatch.setattr(b, "font_subset_css", lambda data, fonts: ("", rare))
+    items = [{"id": f"001:1:1:{i}", "pre": ch, "cov": .9, "img": None, "n": 1} for i, ch in enumerate(rare + ["之"])]
+    out = tmp_path / "g.html"
+    b.build("char_grid", items, "b", out, fonts=["/x/Jigmo3-20250912.ttf"])
+    html = out.read_text(encoding="utf-8")
+    assert '"font_warn": "本页 6/7' in html and "fontWarnBanner" in html
 
 
 def test_cli_build_no_rest_ok(tmp_path, capsys):
@@ -475,13 +509,36 @@ def test_lib_audit_build_and_events(tmp_path):
             dict(id="v2:vol01:1:1:4", char="官", how="click", v="near_form", to="宮", t=1),
             dict(id="nope", char="官", how="click", v="evict", t=1)]
     decs = PA.lib_audit_decisions(side, docs)
-    assert [d["status"] for d in decs] == ["relabel", "evict", "near_form"]
+    assert [d["status"] for d in decs] == ["relabel", "relabel_bad", "evict", "near_form"]
     sp = PA.to_specs(decs, "b1", "t")
     assert [s["payload"]["v"] for s in sp] == ["relabel", "evict", "near_form"]
     ev = sp[1]["payload"]
     assert ev["review"] is True and ev["char_self"] == "官"     # 审阅页撤库 → cv evict_review 闸：文本撤下、重新人审
     assert sp[0]["payload"]["char"] == "宫" and sp[2]["payload"]["peer_char"] == "宮"
     assert all(s["kind"] == "glyph_audit" and s["payload"]["instance_id"] == s["key"] for s in sp)
+    # 撤库保留字（11-28）：不出普通事件（会作废人裁），单列 keep-human 清单（keep_text，2026-12-02）
+    d2 = PA.lib_audit_decisions(side, [dict(id="v2:vol01:1:1:3", char="官", how="click", v="evict_keep", t=2)])
+    assert PA.to_specs(d2, "b1", "t") == []
+    keep = PA.keep_specs(d2, "t")
+    assert keep == [{"v": "evict", "instance_id": "v2:vol01:1:1:3", "keep_text": True, "old_char": "官",
+                     "note": keep[0]["note"]}]
+    from guji_manager.ops.keep_human import load_specs
+    kp = tmp_path / "k.jsonl"; kp.write_text(json.dumps(keep[0], ensure_ascii=False) + "\n", encoding="utf-8")
+    assert load_specs(kp)[0][0]["keep_text"] is True
+
+
+def test_lib_audit_ok_only_on_turned_pages():
+    """翻过的页上没点的刻例＝ok；没翻到的页不出决定（没看过不等于认可）。"""
+    from guji_manager.review_pages import pair_audit as PA
+    side = [dict(char="官", tiles=[dict(id="a1"), dict(id="a2")]), dict(char="宮", tiles=[dict(id="b1")])]
+    docs = [dict(id="a1", char="官", how="click", v="evict", t=1),
+            dict(kind="secs", page=0, secs=12, ids=["a1", "a2"])]
+    decs = PA.lib_audit_decisions(side, docs, with_ok=True)
+    assert {d["id"]: d["status"] for d in decs} == {"a1": "evict", "a2": "ok"}
+    assert PA.lib_audit_decisions(side, docs) == [d for d in decs if d["status"] != "ok"]
+    sp = PA.to_specs(decs, "bk", "t")
+    ok = [s for s in sp if s["payload"]["v"] == "ok"][0]
+    assert ok["kind"] == "glyph_audit" and ok["payload"] == {"v": "ok", "instance_id": "a2", "char_self": "官", "source": "t"}
 
 
 def test_cli_pair_events(tmp_path, capsys):
@@ -627,7 +684,7 @@ def test_pair_page_with_ctx_and_cli(tmp_path, capsys):
     main(["pair-items", "--cells", str(cells), "--out", str(tmp_path / "i.jsonl"), "-n", "30"])
     main(["build", "pair_whitelist", "--items", str(tmp_path / "i.jsonl"), "--book", "b1", "--out", str(tmp_path / "p.html")])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert '"left": "左"' in html and "1.2.0" in html and "data:image/png;base64," in html
+    assert '"left": "左"' in html and "1.3.1" in html and "data:image/png;base64," in html
 
 
 def test_codepoint_glyph_images_embedded(tmp_path):
@@ -636,7 +693,7 @@ def test_codepoint_glyph_images_embedded(tmp_path):
                 rows={"": {"adm": 1}, "突": {"img": str(img)}})]
     B.build("codepoint", its, "b1", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert html.count("data:image/png;base64,") >= 2 and "2.2.0" in html and str(img) not in html
+    assert html.count("data:image/png;base64,") >= 2 and "2.3.1" in html and str(img) not in html
 
 
 def test_char_card_hard_solo_and_unknown(tmp_path):
@@ -764,3 +821,20 @@ def test_col_check_custom_screen(tmp_path):
     assert [r["screen"] for r in out] == [0, 0, 1] and all(r["mixed"] for r in out)
     plain = cc.normalize([{k: v for k, v in r.items() if k != "screen"} for r in items])
     assert [r["id"] for r in plain] == ["y", "z", "x"] and [r["screen"] for r in plain] == [0, 0, 1]
+
+
+def test_expand_fills_lost_tail_and_tail_gaps():
+    """s_ 文档 page_items 补齐没写成的逐项文档；逐项文档更新的不被旧快照盖；旧 s_ 文档（只有 ids）列为疑似丢尾。"""
+    from guji_manager.review_pages import col_check, results
+    base = dict(page_type="col_check", tpl_version="1.3.0", book="b")
+    s_new = dict(base, kind="secs", page=0, secs=5, ids=["a", "b", "c"], page_ok=["b", "c"],
+                 page_items=[dict(base, id="a", how="click", t=5, label="bad", bad=["k1"]),
+                             dict(base, id="b", how="page_ok", t=6, label="ok"),
+                             dict(base, id="c", how="page_ok", t=6, label="ok")])
+    a_later = dict(base, id="a", how="click", t=9, label="unsure")
+    labs = col_check.labels_from_docs([s_new, a_later])
+    assert set(labs) == {"a", "b", "c"} and labs["a"]["label"] == "unsure" and labs["b"]["how"] == "page_ok"
+    s_old = dict(base, kind="secs", page=1, secs=5, ids=["d", "e"])
+    gaps = results.tail_gaps([s_new, s_old, dict(base, id="d", how="click", t=1, label="ok")])
+    assert gaps == [dict(book="b", page_type="col_check", page=1, n_ids=2, missing=["e"])]
+    assert results.unconfirmed(["a", "b", "c", "e"], [s_new]) == ["e"]

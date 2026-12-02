@@ -336,10 +336,25 @@ def ledger_check(new_char: dict, prot_new: dict[str, str], same=None) -> list[st
 
 # ───────────────────────── book-text 里落地 ─────────────────────────
 
+_SECRET_RE = re.compile(r"(?<=://)[^/@\s]+@|\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
+                        r"|((?:TOKEN|SECRET|PASS)[A-Z_]*=)\S+|(Bearer )\S+", re.I)
+
+
+def scrub(s: str) -> str:
+    """git 报错进异常（再进任务库、日志）前脱敏：远端 URL 里的 `user:令牌@`、GitHub 令牌、`*TOKEN=`、Bearer。"""
+    def sub(m):
+        if m.group(0).endswith("@"):
+            return "***@"
+        if m.group(2) or m.group(3):
+            return (m.group(2) or m.group(3)) + "***"
+        return "***"
+    return _SECRET_RE.sub(sub, s or "")
+
+
 def _git(repo: Path, *args: str, check: bool = True) -> str:
     r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
     if check and r.returncode:
-        raise RuntimeError(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}")
+        raise RuntimeError(scrub(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}"))
     return r.stdout
 
 
@@ -420,6 +435,15 @@ def _blank_review(txt: str) -> bool:
     """专名文字里 □ 占一半及以上、或首尾字是 □：列进「专名含□待复核」（A33 11-19 约定）。"""
     nb = txt.count(BLANK)
     return bool(txt) and (nb * 2 >= len(txt) or txt[0] == BLANK or txt[-1] == BLANK)
+
+
+def _edited_cells(old_char: dict, new_char: dict, rows: list[dict]) -> set[str]:
+    """收单落字（merge=False）：对照表里「新旧格字不同」的新格号。标点 pre_char／专名 text 要在挪锚前跟着改，
+    否则 remap 报 ANCHOR_MISS（校验字变了，非单字替换，如 〓→洶），bump 被 F-OV-02 拦。"""
+    och = {a: x.get("c") for a, x in _chars(old_char)}
+    nch = {a: x.get("c") for a, x in _chars(new_char)}
+    return {r["new"] for r in rows if r.get("old") and r.get("new") and r["old"] in och and r["new"] in nch
+            and och[r["old"]] != nch[r["new"]]}
 
 
 def sync_check_chars(old_slots: list[tuple[str, str]], new_char: dict, rows: list[dict], cells: set[str],
@@ -574,7 +598,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     ra = remap_lib.load_ra(repo)
     pf, ef = vdir / f"{chapter}.punct.json", vdir / f"{chapter}.entity.json"
     punct, entity = _load(pf), _load(ef)
-    blanked = blanked_cells(chars) if merge else set()
+    blanked = blanked_cells(chars) if merge else _edited_cells(old["char"], new_char, rows)   # 收单（merge=False）：改了字的格，校验字都要跟（含 〓→字，GM4 12-01 殿本 41 册 62:2:5）
     if blanked:
         try:
             import original_version as OV  # noqa: E402  load_ra 已把 book-text scripts 放进 sys.path；读序与挪锚同一口径
@@ -583,7 +607,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             old_slots = [(a, x.get("c")) for a, x in _chars(old["char"])]
         sync = sync_check_chars(old_slots, new_char, rows, blanked, punct, entity)
         if sync["punct"] or sync["entity"]:
-            notes.append(f"格改为 □（以图代字／占位 〓／认不出的字）：标点 pre_char 跟改 {sync['punct']} 处，"
+            notes.append(f"改字的格（收单人裁／以图代字／占位 〓／认不出的字）：标点 pre_char 跟改 {sync['punct']} 处，"
                          f"专名 text 跟改 {sync['entity']} 处")
         if sync["review"]:
             notes.append(f"专名含□待复核 {len(sync['review'])} 条：" + "；".join(f"{i} {t}" for i, t in sync["review"]))
@@ -1016,8 +1040,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         body[0] = title
     msg = (title or f"{book}：换包增删格，标点专名按对照表平移（patch）") + "\n\n" + "\n".join(body) + "\n\n" + "\n".join(records) + "\n"
     _git(wt, "add", "-A", "--", str(vdir.relative_to(wt)))
-    subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, check=True)
+    cp = subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, capture_output=True)
+    if cp.returncode:            # 原先 check=True 只报「exit 128」，原因（锁／身份／磁盘／空提交…）在 stderr 里被吞（殿本册04，GM4 12-02）
+        raise RuntimeError(scrub(f"git commit 失败（exit {cp.returncode}）：{(cp.stderr or cp.stdout).strip()[-600:]}"))
     if push:
+        from .. import dryguard
+        dryguard.guard(f"book-text 推送（{book}）")
         dest = f"swap/{book}-1x" if one_x else "dev"
         for i in range(6):                     # collect 多册并行时几册同时推 dev：被抢先就 rebase 再推
             if i:

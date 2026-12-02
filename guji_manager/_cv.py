@@ -9,15 +9,24 @@ pipeline 公开面 `open_guji_cv.api` 可以直接用。守卫：`tests/test_cv_
 from __future__ import annotations
 
 import importlib
+import os
 from pathlib import Path
 from typing import Any
 
 #: 名字 → (cv 内模块, 属性名；None 表示模块本身)；与 cv `manager_api._EXPORTS` 同步，只给旧 cv 兜底用。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
     "WorkerSource": ("datastore.client", "WorkerSource"),
+    # 候选字线（CV3 2026-11-28）：`guji audit cands`
+    "glyph_candidate_mod": ("steps.glyph_candidate", None),
+    "bench_mod": ("eval.bench", None),   # benchmark 统一接口（cv #2083，`guji bench`）
+    "frozen_pack_mod": ("eval.frozen_pack", None),   # 按步冻结包（cv #2379，12-01）：bench 起跑前取包、has_step
+    "context_rank_mod": ("steps.context_rank", None),
+    "ctx_fill_mod": ("clustering.ctx_fill", None),
     "pending_cells": ("feedback.pending_cells", "pending_cells"),   # 换包收尾：产物→待审格（cv #1835，GM4 11-24）
     "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "groups_of": ("groups.registry", "groups_of"),
+    "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups
+    "wenyi_no_human_groups": ("groups.wenyi", "no_human_groups"),   # 拿不准也不出人工页的组（cv #2291，11-30，己已巳）
     # opinions（P2 搬来）
     "data_home": ("core.workspace", "data_home"),
     "central_data_dir": ("core.workspace", "central_data_dir"),
@@ -53,6 +62,11 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "corpus_dir": ("core.workspace", "corpus_dir"),   # eval 注册表现查语料前提（2026-11-04）
     "books_dir": ("core.workspace", "books_dir"),
     "imread": ("utils.image_io", "imread"),
+    # 按格号取格图（cv #2514，12-02 取图口径）：右上原点 x→W−1−x 的唯一入口
+    "crop_cell": ("feedback.cell_image", "crop_cell"),
+    "crop_cell_by_key": ("feedback.cell_image", "crop_cell_by_key"),
+    "to_tl_box": ("feedback.cell_image", "to_tl_box"),
+    "key_of_u": ("feedback.cell_image", "key_of_u"),
     "steps": ("steps", None),
     "ProductMissing": ("errors", "ProductMissing"),
     "out": ("cli_v2", "_out"),
@@ -82,9 +96,11 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ops_model_blobs": ("ops.model_blobs", None),
     "append_pin": ("core.corpus_pin", "append_pin"),
     "load_pins": ("core.corpus_pin", "load_pins"),
+    "corpus_pins_path": ("core.corpus_pin", "pins_path"),
     "release_pin": ("core.corpus_pin", "release_pin"),
     "core_corpus_files": ("core.corpus_files", None),
     "GlyphDB": ("clustering.glyph_db", "GlyphDB"),
+    "clustering_glyph_db": ("clustering.glyph_db", None),
     "assert_workspace_declared": ("core.workspace", "assert_workspace_declared"),
     "glyph_store_path": ("core.workspace", "glyph_store_path"),
     "clustering_font_pack": ("clustering.font_pack", None),
@@ -108,6 +124,10 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "core_book_code": ("core.book_code", None),     # 书级代码 guji code（2026-11-09）
     "book_config_layers": ("core.book_config", "layers"),   # guji job precheck：钉子来自哪一层（2026-11-17）
     "book_config_effective": ("core.book_config", "effective_book_dict"),   # corpus 缺省号认运行覆盖（2026-11-26）
+    # 配置组层（CV0 2026-11-28，cv #2064）：书级生效配置、解析 groups:、组配置禁写检查
+    "effective_defaults": ("core.book_config", "effective_defaults"),
+    "book_groups": ("core.book_config", "book_groups"),
+    "check_group_layer": ("core.book_config", "check_group_layer"),
     "lib_pins_expand": ("core.lib_pins", "expand_layer"),
     "core_lib_pins": ("core.lib_pins", None),
     "core_font_files": ("core.font_files", None),
@@ -123,9 +143,13 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "GroupClfTableBackend": ("groups.backends", "GroupClfTableBackend"),
     "JysRuleBackend": ("groups.backends", "JysRuleBackend"),
     "RrImageBackend": ("groups.backends", "RrImageBackend"),
+    "cands_prereq_missing": ("eval.benches.read", "rare_index_missing"),   # land 现算候选字前查前置条件（cv 2026-11-29 登记；旧 cv 没有时 land 当缺环境、跳过）
     "counts_as_human": ("feedback.events", "counts_as_human"),
     "counts_as_pin": ("feedback.events", "counts_as_pin"),   # cv b161293 事件分级（GM4）
     "event_level": ("feedback.events", "event_level"),
+    "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # crop_exclude 撤排除（#1613，12-02）：AI 有字裁定带 override_human
+    "book_source_rev_compat": ("core.event_files", "book_source_rev_compat"),   # cv #2515；旧 cv 没有，调用处退回空
+    "book_source_rev_compat_exclude_pages": ("core.event_files", "book_source_rev_compat_exclude_pages"),   # cv #2515
     "BookLedger": ("variant_ledger", "BookLedger"),
     "has_products": ("utils.bootstrap", "has_products"),
     "ImageCache": ("products.cache", "ImageCache"),
@@ -172,6 +196,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "PgSource": ("datastore.client", "PgSource"),   # 旧；中心库迁 D1 后 manager 用 datastore.sqlsource.SqlSource
     "INVERTED_BAND_SHARD": ("utils.preclean", "INVERTED_BAND_SHARD"),
     "read_view": ("products.alt_view", "read_view"),
+    "alt_override": ("products.alt_view", "alt_override"),
     "page_slots": ("report.slots", "page_slots"),
     "Borders": ("products.kinds.borders", "Borders"),
     "GoldItem": ("gold.item", "GoldItem"),
@@ -312,6 +337,21 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "pack_root": ("core.corpus_pin", "pack_root"),
     "versions": ("core.corpus_pin", "versions"),
     "NEVER_MATCH_FAMILIES": ("clustering.match", "NEVER_MATCH_FAMILIES"),
+    "near_registry_pairs": ("clustering.confusable", "registry_pairs"),
+    # 收尾步 seed_admit→char_decide 兼容读口（cv #2008，P3a-1，11-28）
+    "ADMIT_STEPS": ("core.decide_names", "ADMIT_STEPS"),
+    "LEGACY_ADMIT_STEP": ("core.decide_names", "LEGACY_ADMIT_STEP"),
+    "NEW_ADMIT_STEP": ("core.decide_names", "NEW_ADMIT_STEP"),
+    "ADMIT_STEP_ACTIVE": ("core.decide_names", "ADMIT_STEP_ACTIVE"),   # 本 cv 收尾步现名（v0.9.16 起 char_decide）
+    "is_admit_step": ("core.decide_names", "is_admit_step"),
+    "same_admit_step": ("core.decide_names", "same_admit_step"),
+    "fold_admit_params": ("core.decide_names", "fold_admit_params"),
+    "read_final": ("steps.decide_final", "read_final"),
+    "read_final_store": ("products.final_read", "read_final_store"),
+    "final_page_dict": ("core.decide_names", "final_page_dict"),
+    "final_dir": ("core.decide_names", "final_dir"),
+    "ruling_by_u": ("feedback.decide_events", "ruling_by_u"),
+    "invalidate_final": ("feedback.decide_events", "invalidate_final"),
     "collect_vol": ("core.corpus_pin", "collect_vol"),
     "vol_manifest_path": ("core.corpus_pin", "vol_manifest_path"),
     "vol_versions": ("core.corpus_pin", "vol_versions"),
@@ -371,6 +411,9 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "CENTRAL_MARKER": ("core.workspace", "CENTRAL_MARKER"),
     "borrowed_root": ("core.workspace", "borrowed_root"),
     "RevGate": ("core.event_files", "RevGate"),
+    "sibling_books_dir": ("core.event_files", "sibling_books_dir"),
+    "alias_map": ("core.volume_alias", "alias_map"),          # cv ≥ 11-27 册旧名
+    "rename_key": ("core.volume_alias", "rename_key"),
     "push_problems": ("core.corpus_pin", "push_problems"),
     "default_dataset_root": ("gold.store", "default_dataset_root"),
     "rare_for": ("clustering.rare_panel", "rare_for"),
@@ -447,6 +490,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
 #: 已搬进本包的名字 → (guji_manager 内模块, 属性名)。先查这张表：模块已不在 cv，不再问 cv 门面。
 #: 老代码 `from ._cv import X` 照样能用；新代码直接 import 本包模块。
 _LOCAL: dict[str, tuple[str, str | None]] = {
+    # cv 三链合一（#2055，11-28）：按册展开管线，老 cv 退回 load_pipeline(pid)
+    "pipeline_for": ("pipeline_ref", "pipeline_for"),
     # 写入以字格永久编号 u 为准（11-25）：append 前盖 u，册有账写不出 u 整批报错
     "EventLog": ("u_stamp", "EventLog"),
     "RulingLog": ("u_stamp", "RulingLog"),
@@ -639,7 +684,13 @@ def cv_repo() -> Path:
     """cv 的仓根（检出目录）：原在 cv 包里按 `Path(__file__).parents[…]` 找 cv 仓（脚本、formats/、doc/）的代码搬来后改用这个。
 
     cv 不是可编辑安装时它指向 site-packages 上一层，和搬家前一样找不到那些文件。
-    不用 cv 的 `core.workspace.REPO_ROOT`：那是「仓内默认数据根」，测试会改指它。"""
+    不用 cv 的 `core.workspace.REPO_ROOT`：那是「仓内默认数据根」，测试会改指它。
+
+    环境变量 `GUJI_CV_ROOT` 优先（与 cv `open_guji_cv/cv_root.py` 同口径，cv #2263；Deploy 服务器 cv 非可编辑安装时配），
+    没设（或为空）再退回 `open_guji_cv/` 的上一级。不 import cv 的 `cv_root`：旧 cv 没有它。"""
+    env = os.environ.get("GUJI_CV_ROOT", "").strip()
+    if env:
+        return Path(env)
     import open_guji_cv
     return Path(open_guji_cv.__file__).resolve().parents[1]
 

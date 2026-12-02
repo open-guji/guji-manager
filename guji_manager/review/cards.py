@@ -12,6 +12,7 @@
 CLI 只看 `id`/`char`/`doubts` 那几列就行；换成别的形状会动到前端，不在本轮。
 """
 from __future__ import annotations
+from ..products_io import read_decide
 from .._cv import read_view as _read_view   # alt_cut：读挑中的那套切法
 
 import json
@@ -111,7 +112,7 @@ REVIEW_CLASSES: tuple[tuple[str, str, str], ...] = (
     ("form_open", "义定形未定", "整理本定得了是哪个字、定不了本书刻哪个形：只在组内形里挑"),
     ("ref_conflict", "与整理本冲突", "上下文或铁证与整理本对位字不同（context_vs_ref / iron_vs_ref / iron_vs_coord / signal_conflict）"),
     ("near_form", "形近字", "形近家族成员（near_form / solo_confusable），对着上下文细看"),
-    ("lib_miss", "库里没有", "字形库里没有这个字：多半是生僻字，看「查候选」"),
+    ("lib_miss", "图不像库", "图不像库里任何刻例：多半淡印、切坏、带框线；整理本字库里也没有时才是生僻字，看「查候选」"),
     ("variant", "异体／通道", "异体间接边、换字取形、本书关掉的通道（variant_indirect / replace_form / channel_off / ref_lib_variant）"),
     ("replace_align", "对齐改字层", "整理本对位来自 replace 段（位置可能错开一两格）"),
     ("other", "其余", "只是分数不够：库 unsure、上下文 margin 不足等"),
@@ -354,7 +355,7 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
     # 字段（判的字、模型名）。只送审、不改字；人裁过（`decided`）的照旧不出——人裁压过模型。
     vflags = vision_flags(book)
     for pg in pgs:
-        a = st.read(book, "seed_admit", page_key(pg), "seed_admit")
+        a = read_decide(st, book, page_key(pg))
         m = _read_view(st, book, "glyph_match", page_key(pg), "glyph_match")
         d = _read_view(st, book, "context_decide", page_key(pg), "context_decision")
         if a is None:
@@ -670,7 +671,7 @@ def blocking_cutline_cases(book: str, pgs: list[int], st: ProductStore,
 _CASES_MEM: dict = {}
 _CASES_MEM_MAX = 8
 _CASES_IRRELEVANT = frozenset({"glyph_match", "ocr_candidates", "rare_candidates", "align_ref",
-                               "context_decide", "seed_admit", "page_survey"})
+                               "context_decide", "seed_admit", "char_decide", "page_survey"})
 """识别段的步：切线用例只看切分产物（row_segment 的 cells）与列图，不读它们。键里剔掉——
 人裁一条 confirm 就会把那一页的 seed_admit 标失效（manifest 追加一行），不剔的话每提交一批
 记忆就作废。只剔**确知无关**的；新加的步默认进键（宁可多算一次，不会读到旧的）。

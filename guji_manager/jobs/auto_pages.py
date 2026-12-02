@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import sys
 
-REPLAY_FROM = ("context_decide", "seed_admit")
+REPLAY_FROM = ("context_decide", "char_decide", "seed_admit")   # 定字收尾两名并认（cv P3 改名，历史任务单仍写旧名）
 
 
 def compress(pages) -> str:
@@ -60,7 +60,7 @@ def base_manifest(book: str, base: str | None) -> dict | None:
     label = PK.main_label(book, src) if not base or base == "main" else base
     if not label:
         return None
-    return json.loads(PK._call(src, "GET", f"{PK._prefix(PK._ws_name(), book)}/{label}/manifest.json", raw=True))
+    return PK._read_manifest(src, f"{PK._prefix(PK._ws_name(), book)}/{label}")[0]   # 实验分支找不到回落读 main 桶
 
 
 def _page_of(key: str, book: str) -> int | None:

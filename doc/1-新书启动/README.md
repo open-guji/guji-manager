@@ -5,43 +5,52 @@
 
 ## 小步
 
+顺序固定：先有书目，再开仓；原图要登记到工作区下，所以开仓在原图之前；页钉位要页表，所以整理本在原图之后。
+
 | 小步 | 输入 | 输出 | 命令 | 教程 |
 |---|---|---|---|---|
-| 1a 元数据与资源 | book ID、已知资源 | book-index 条目；原图进 R2 与页表；国内书影（压缩版）进 COS `srcbw` 并记账；整理本进中心库 `corpus/`；工作区仓、书仓 `code/`；册进中心库 | `guji start source`（含 `cos-tier`）、`guji start corpus init`、`guji start code release`、`guji db init／push` | [元数据与资源](../../wiki/新书启动/元数据与资源.md) |
-| 1b 页面分析与参数 | 原图、整理本 | 版式档案（工作区 README）；页型声明；套书 `seg_set`；册 yaml 与书级开关；开书体检单、目标人审率 | `guji start pagekinds`、`guji start suggest`、`guji pipeline binarize／calibrate／survey`、`guji pipeline pending-stats` | [页面分析与参数](../../wiki/新书启动/页面分析与参数.md) |
-| 1c 选页试运行 | 册配置、页型、套书 | dev_set 试跑叠图；整理本页钉位；借库首跑；首批字形入库并钉 `glyph_pin` | `guji start source pull`、`guji pipeline <管线> <册> --pages dev_set --no-pack`、`guji pipeline product overlay`、`guji pipeline seg check`、`guji pipeline triage`、`guji pipeline review-pages` | [选页试运行](../../wiki/新书启动/选页试运行.md) |
+| 1a 元数据 | book ID 或书名、已知资源 | 开书单（书、版本、资源、先行册、`src_w`）；book-index 有 Work／Book，Book 只挂一个原图资源；版本、参校本有歧义时一张决定卡 | book-index 仓 `check_schema.py`、`check_v2.py` | [元数据](../../wiki/新书启动/元数据.md) |
+| 1b 开仓 | 1a 的 book ID；开书授权 | `guji-workspace` 组织下一书一仓（仓根即工作区，`workspace.yaml` 的 `id` 用书 ID）；`README.md`、`开书进度.yaml`（含授权 `approvals:`）；书仓 `code/` 出 `k1`；任务库书仓表登记；工作区进中心库 | `process/repo_create.py`（ai-team，云会话建仓）、`guji start code release`、`guji db init／push／status` | [开仓](../../wiki/新书启动/开仓.md) |
+| 1c 原图与书影 | 原图来源（Commons 为根） | 拆页表与核对图（窄条页已修）；R2 页表 `r001`；页面范围旁车；国内书影进 COS `srcbw` 并记账 | `guji start source spreads／commons／ia／register／replace`、`guji start source cos-tier／cos-check` | [原图与书影](../../wiki/新书启动/原图与书影.md) |
+| 1d 整理本与页钉位 | 参校本来源；1c 的页表 | 逐列整理本进中心库 `corpus/`；逐列格位表 `layout_slots`；页钉位 `page_pins` 一一对应；语料与 cv 版本对齐后钉 `corpus` | `guji start corpus init／build／verify／pin`、`scripts/make_page_pins.py` | [整理本与页钉位](../../wiki/新书启动/整理本与页钉位.md) |
+| 1e 版式与参数 | 原图、整理本 | 版式档案（工作区 README）；页型声明；套书 `seg_set` 或配置组；cv 版本；书级代码；册 yaml 与书级开关；开书体检单、目标人审率 | `guji start pagekinds`、`guji pipeline binarize／calibrate／survey`、`guji pipeline pending-stats`、`guji start suggest` | [版式与参数](../../wiki/新书启动/版式与参数.md) |
+| 1f 先行册试跑与冷启动 | 1e 的册配置；1d 的语料 | dev_set 试跑叠图；借库首跑；首批字形快审入库、钉 `glyph_pin`；重跑；改过切分的人裁已按 u 重绑 | `guji start source pull`、`guji pipeline <管线> <册> --pages dev_set --no-pack`、`guji pipeline product overlay`、`guji pipeline seg check`、`guji pipeline triage`、`guji pipeline review-pages`、`guji pipeline glyph-db snapshot／pin-verify` | [先行册试跑与冷启动](../../wiki/新书启动/先行册试跑与冷启动.md) |
 
 册配置字段见 [册配置](../参考/册配置.md)；钉子与产物包见 [产物包与版本钉](../参考/产物包与版本钉.md)。
 
 ## 入口条件
 
-- 用户定了书和版本（多个扫描本选善本，理由写进[案例](../案例/)）。
-- 有 book-index 写权限、R2 写令牌（[环境与令牌](../00-总览/环境与令牌.md)）。
-- 工作区仓已在 `guji-workspace` 组织下建好，组织装了 Claude 的 GitHub App。
+- 用户给了 book ID（或书名）和已知资源。
+- 书仓已建好空仓：云会话建不了组织仓（组织级接口 403），用 ai-team `process/repo_create.py`（relay `POST /repo`）；在克隆目录跑 `guji start new <书id> --title …` 一次出齐初始文件（`workspace.yaml`、`.gitignore`、`README.md`、`开书进度.yaml`、`layout_profile.yaml`、`经验/`、`tools/`），目录规范见 guji-agent `1-新书启动/书仓目录规范.md`。
+- 有 book-index 写权限；R2、COS 写令牌在需要时临时设（[环境与令牌](../00-总览/环境与令牌.md)）。
 
-## 出口（关口 A，会话自判）
+## 出口（会话自判，不达标回对应小步）
 
 | 小步 | 标志 | 怎么核 |
 |---|---|---|
 | 1a | book-index 有 Work／Book，Book 只挂一个最新原图资源 | `check_schema.py`、`check_v2.py` 过 |
-| 1a | 原图在 R2，页表页数对，对开拆页核对图看过 | `guji start source commons … --dry-run` |
-| 1a | 国内书影已压缩上 COS：每册账在、对象数＝源图数、抽页 IoU ≥0.9 | `guji start source cos-check <书id> <册>`（close-check 第 15 项同） |
-| 1a | 有逐列整理本，或记下「没有」 | 中心库 `corpus/` |
-| 1a | 册在中心库 | `guji db status`：behind 0、unpushed [] |
-| 1b | 版式档案写好；每个新页型有叠图给用户看过（只告知） | `guji start pagekinds` 无漏 |
-| 1b | 开书体检单出了，用户定了目标人审率 | 后台「迭代轮次」有目标线 |
-| 1c | 先行册无整页／整列成片切分错 | `guji pipeline seg check` |
-| 1c | 放行 ≥90%、正文 ≥95%；常用字有 15–20 个本书刻例 | `guji pipeline pending-stats`；字形库深度 |
+| 1b | 工作区仓在、Claude 的 GitHub App 装好；册在中心库 | `guji db status`：behind 0、unpushed [] |
+| 1b | 任务库能找到书仓 | `guji pipeline job submit --dry-run` 里仓地址正确 |
+| 1c | 原图在 R2，页表页数对，拆页核对图看过；窄条页 0 | `guji start source commons … --dry-run`；拆页表里 h<2000 或 w<1500 的行逐张看过 |
+| 1c | 国内书影已压缩上 COS：每册账在、对象数＝源图数、抽页 IoU 过书级阈值 | `guji start source cos-check <书id> <册>`（close-check 第 15 项同） |
+| 1d | 有逐列整理本，或记下「没有」；格位表、页钉位已进语料，页钉位不多不少 | 中心库 `corpus/`；`corpus verify` 干净 |
+| 1e | 按页行款核过：每个异形页型（序文大字、目录、表）的列数与每列字数抽页叠图看过，`expected_cols_pages`、`chars_per_line_pages` 各处都写；边列宽按页量（< 中位数 80% 报）、待审率按列统计 | 叠图；`guji pipeline pending-stats` 按列；做法与坑见 guji-agent `1-新书启动/常见坑.md` |
+| 1e | 版式档案写好；每个新页型有叠图给用户看过（只告知） | `guji start pagekinds` 无漏 |
+| 1e | 开书体检单出了，用户定了目标人审率 | 后台「迭代轮次」有目标线 |
+| 1f | 先行册无整页／整列成片切分错（`cut_gate` 无整页拒，按页碎格数无异常页） | `guji pipeline seg check` |
+| 1f | 放行 ≥90%、正文 ≥95%；常用字有 15–20 个本书刻例 | `guji pipeline pending-stats`；字形库深度 |
+
+1f 的两条就是**第一步出口**：达标就铺开进第二步；连续两轮没有改善，出决定卡请用户定方向。
 
 ## 用户参与
 
 | 时机 | 做什么 | 规模 |
 |---|---|---|
-| 1a 开头 | 给 book ID 和已知资源，开书授权 | 一次，5 分钟 |
-| 1a | 建工作区仓、装 GitHub App；有歧义时选版本、参校本 | 一张决定卡 |
-| 1b | 看新页型叠图（不阻塞）；定目标人审率 | 每型 1 分钟；约 10 分钟 |
-| 1c | 先行册首批字形快审（第一次进库的字必须人裁） | 每册 1–2 小时 |
+| 1a | 给 book ID 和已知资源；有歧义时选版本、参校本 | 5 分钟；一张决定卡 |
+| 1b | 给开书授权；云会话建不了仓时建仓、给组织装 GitHub App | 一次 |
+| 1e | 看新页型叠图（不阻塞）；定目标人审率 | 每型 1 分钟；约 10 分钟 |
+| 1f | 先行册首批字形快审（第一次进库的字必须人裁） | 每册 1–2 小时 |
 
 ## 谁做
 
-各书线（史記 SJ、全唐文 QTW、殿本 ZM）；切分不适配交 CV2，字形库 CV3，形近字 CV4；跨书框架 GM2。
+各书线；切分不适配交 CV2，字形库 CV3，形近字 CV4；跨书框架 GM2。

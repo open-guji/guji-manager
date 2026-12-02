@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 
 from . import board as BOARD
+from . import items as bench_items
+from . import book_repo as BR
 from . import exit_trace as XT
 from . import safe_checkout as SC
 from .._cv import jobs_spec as SP
@@ -39,7 +41,9 @@ IDLE_BOARD_S = 300           # 空闲执行方刷新看板的节流（秒）
 #: rerun_prep.sh 里失败多半是网络／库的段（失败了换个会话重试）；其余段（钉子账、建字形库、语料校验…）是配置问题
 _PREP_ENV_PARTS = {"cv", "克隆工作区", "db-pull", "取原图", "模板索引", "基线包"}
 #: 准备脚本输出里这些错是配置问题（不是网络／库），换会话重试也一样
-_CONFIG_ERR = re.compile(r"\bBookConfigError\b")
+_CONFIG_ERR = re.compile(r"\bBookConfigError\b|/books/[^/'\s]+\.yaml'?: No such file")
+#: 拉完库还找不到册 yaml＝册名不对（改过名、交错书），不是网络（11-28 北行 #18319 bxgb→1、殿本 #18292 01≠vol01 各白领三次）
+_NO_BOOK_YAML = re.compile(r"/books/([^/'\s]+)\.yaml'?: No such file")
 _TOKEN_RE = re.compile(r"(TOKEN|SECRET|KEY|PASS|DSN)[A-Z_]*=\S+|postgres(ql)?://\S+|Bearer \S+", re.I)
 
 
@@ -109,6 +113,25 @@ def _token(name: str) -> str | None:
     if v and v.startswith("$"):                 # 面板里写成 $GUJI_DATA_TOKEN_PROD 的字面量
         v = os.environ.get(v.strip("${}"))
     return v or None
+
+
+# 问本单 cv 收尾步现在叫什么（11-28 GM2：原先查 `core.step.STEPS`，可那是空注册表、步模块没导入前恒为空，
+# 护栏在执行方从没触发过）。cv ≥0.9.14 有 decide_names.ADMIT_STEP_ACTIVE；更老的 cv 没有，就是 seed_admit。
+DECIDE_NAME_PROBE = ("try:\n from open_guji_cv.core.decide_names import ADMIT_STEP_ACTIVE as a\n"
+                     "except ImportError:\n a = 'seed_admit'\nprint(a)")
+
+
+#: 本执行方认得的单型（新单型要同时在这里和 run() 里接上）
+RUNNABLE_KINDS = ("rerun", "ab", "eval", "command", "roundcheck", "uidsync", "bench")
+
+
+def _check_kind(kind) -> None:
+    """不认的单型记 blocked、说清楚，不当失败重试：交单方的 manager 比本执行方新（11-28 #18365 kind=bench 落到旧执行方，
+    掉进 command 分支遍历 run=None 报 TypeError）。执行方空闲时会自更新，之后 `guji job retry` 即可。"""
+    if kind not in RUNNABLE_KINDS:
+        from .. import __version__ as mv
+        raise StageError("blocked", f"本执行方（manager {mv}）不认 kind={kind!r}：交单方的 manager 更新；"
+                                    "等执行方自更新后 guji job retry")
 
 
 class Job:
@@ -281,6 +304,7 @@ class Job:
                 "--ws-glob", sp["ws_glob"]]
         ws_repo = resolve_ws_repo(sp)
         if ws_repo:
+            self.ensure_book_repo(ws_repo)
             argv += ["--ws-repo", ws_repo]
         ov = sp.get("book_overrides") or {}
         if "corpus" in ov:
@@ -302,7 +326,12 @@ class Job:
             part = heads[-1] if heads else "?"
             # 网络／库段里报的配置错（册 yaml 写了这版 cv 不认的东西）换会话重试也必败，不算环境类（11-25 全唐文 052／054）
             env = part in _PREP_ENV_PARTS and not _CONFIG_ERR.search(str(e))
-            raise StageError("failed", f"准备「{part}」段失败：{e}", e.code, env=env) from None
+            hint = ""
+            m = _NO_BOOK_YAML.search(str(e))
+            if m:
+                hint = (f"；中心库这部书没有册 {m.group(1)}：多半是册名写错或已改名（看 books/*.yaml 的 aliases），"
+                        f"改 --book 重交（新版 guji job submit 交单时会核册名）")
+            raise StageError("failed", f"准备「{part}」段失败：{e}{hint}", e.code, env=env) from None
         m = re.search(r"^WS=(\S+)", out, re.M)
         self.ws = m.group(1) if m else self.ws
         m = re.search(r"^OVERRIDE=(.*)$", out, re.M)
@@ -321,6 +350,51 @@ class Job:
             self.ev("准备分段：" + "，".join(f"{k} {v}s" for k, v in parts.items()), data={"prep_parts": parts})
         mark.write_text(json.dumps({"sig": sig, "ws": self.ws, "override": self.prep_override, "at": time.time()},
                                    ensure_ascii=False), encoding="utf-8")
+
+    def pin_book_code(self) -> None:
+        """spec `book_code`：把书仓 code/ 换成钉的提交、核与 k<N> 清单一致（`book_code_pin.swap`）；收尾 `unpin_book_code` 还原。"""
+        bc = self.spec["book_code"]
+        if self.dry:
+            self.ev(f"（演练）书级代码 code/ 换成书仓提交 {bc['rev'][:10]}（k{bc['k']}）")
+            return
+        from . import book_code_pin as BCP
+        self.code_pinned = True                  # 先记：换到一半失败也要还原
+        try:
+            msg = BCP.swap(Path(self.ws or "."), bc["rev"], bc["k"])
+        except (BCP.PinError, OSError, subprocess.SubprocessError) as e:
+            raise StageError("failed", f"钉书级代码失败：{redact(str(e))[-500:]}") from None
+        self.db(S.add_result, self.id, self.aid, "check", "book_code", data={"k": bc["k"], "rev": bc["rev"]})
+        self.ev(msg, data={"book_code": bc})
+
+    def unpin_book_code(self) -> None:
+        if not getattr(self, "code_pinned", False):
+            return
+        from . import book_code_pin as BCP
+        try:
+            BCP.restore(Path(self.ws or "."))
+            self.code_pinned = False
+            self._w("[runner] 书级代码 code/ 已还原回书仓 HEAD")
+        except Exception as e:  # noqa: BLE001 —— 还原失败只记；下一张单的准备段会 reset 书仓
+            self._w(f"[runner] ⚠ 书级代码 code/ 还原失败（下一张单准备时会 reset）：{e}")
+
+    def ensure_book_repo(self, ws_repo: str) -> None:
+        """准备脚本之前先把书仓取好（与 bench 取资源共用 `book_repo`）：缺仓浅克隆 main，已有按显式引用取远端 main
+        并 ls-remote 核对（11-29 漢書 #18431 缺仓、史記 #18425 停旧）。读不了的私有仓明确报「缺凭据」，不另找办法取。
+        克隆不了但本机旧总仓里有这部书（迁仓过渡期）照旧交给准备脚本退回旧总仓。"""
+        if self.dry:
+            return
+        try:
+            d, how = BR.ensure(ws_repo)
+        except BR.RepoError as e:
+            gw = Path.home() / "guji-workspace"
+            if e.kind != "stale" and not (BR.home_dir(ws_repo) / ".git").exists() \
+                    and any(gw.glob(self.spec.get("ws_glob") or "-")):
+                self.ev(f"⚠️ {e}；本机旧总仓有这部书，准备脚本退回旧总仓")
+                return
+            hint = ("；这台执行机没有读这个书仓的凭据，要用户决定是否给执行机加读权限（或换有权限的执行机），"
+                    "执行方不要手动绕过" if e.kind == "auth" else "；换会话重试")
+            raise StageError("failed", f"准备「取书仓」失败：{e}{hint}", env=e.kind != "auth") from None
+        self.ev(f"书仓 {ws_repo} {'已浅克隆' if how == 'cloned' else '已取到远端 main'}（{d}）")
 
     def checkout(self) -> None:
         cv = self.spec["cv"]
@@ -431,8 +505,57 @@ class Job:
         self.db(S.add_result, self.id, self.aid, "output", "recheck", data={"tail": redact(tail)[-2000:]})
         self.ev(f"按 g{sp['glyph_diff']}→g{sp['book_overrides'].get('glyph_pin')} 点名受影响的格")
 
+    def _migrate_decide_name(self) -> None:
+        """cv 改名版（收尾 Step 叫 char_decide，cv #2033）配上还是 `seed_admit/` 的老册：先原地改名换指纹，再跑 pipeline。
+
+        不迁就跑，cv 会把收尾判缺失、整册重算（出过 v0.1 的册等于违规重跑，CV4 11-28）。只在本机产物
+        有 `seed_admit/`、没有 `char_decide/`、且本单 cv 的 STEPS 里有 char_decide 时迁；迁移只改名、结果不变。"""
+        if self.dry:
+            return
+        prod, _fb = self._cv_roots()
+        base = Path(prod) / self.spec["book"]
+        if not (base / "seed_admit").is_dir() or (base / "char_decide").is_dir():
+            return
+        r = subprocess.run([str(VENV / "bin" / "python"), "-c", DECIDE_NAME_PROBE], capture_output=True, text=True,
+                           env=self.env(), cwd=str(self.dir), timeout=120)
+        if r.returncode != 0:
+            self.ev("问不到本单 cv 收尾步现名，没迁 seed_admit/：" + redact(r.stderr.strip()[-300:]), level="warn")
+            return
+        if r.stdout.strip().splitlines()[-1:] != ["char_decide"]:
+            return                       # 旧 cv：收尾仍叫 seed_admit，不用迁
+        # 走 `python -m open_guji_cv`，不走 bin/guji-cv：执行方 venv 的 guji-cv 脚本是装种子 cv 时生成的，切 cv 不重装，
+        # 旧脚本指向 `open_guji_cv.__main__:main`，新 cv 没有这个名（#18361 ImportError，11-28）
+        # -w 必给（cv 带册命令不读 GUJI_WORKSPACE 兜底，#18364）；--pipeline 跟本单同一条，指纹按它换算
+        if not self.ws:
+            raise StageError("failed", "收尾改名要 -w <工作区>，本单准备段没报出工作区：不迁、不跑（免得 cv 报缺 -w 退出 2）")
+        out = self.sh([str(VENV / "bin" / "python"), "-m", "open_guji_cv", "decide", "migrate-name", self.spec["book"],
+                       "-w", self.ws, "--pipeline", self.spec.get("pipeline") or "keben_body_v2"], write=True)
+        self.ev("收尾目录 seed_admit/→char_decide/ 原地改名（cv 改名版配老册，免整册重算）："
+                + redact(out.strip().splitlines()[-1] if out.strip() else "")[:300])
+
+    def _params_not_in_book(self) -> None:
+        """单子 params 覆盖了书层没写的键：记一笔、打警告，不拦（CV0 12-01，见 `params_note`）。读不到书层只记一笔。"""
+        from . import params_note as PN
+        sp = self.spec
+        if self.dry or not self.ws:
+            return
+        r = subprocess.run([str(VENV / "bin" / "python"), "-c", PN.LAYERS_PROBE, sp["book"]], capture_output=True,
+                           text=True, env=self.env(), cwd=str(self.dir), timeout=120)
+        ls = PN.parse_probe(r.stdout) if r.returncode == 0 else None
+        if ls is None:
+            self.ev("读不到书层配置，没核单子 params 是否已入书层：" + redact((r.stderr or r.stdout).strip()[-300:]),
+                    level="warn")
+            return
+        miss = PN.not_in_book(sp.get("params"), ls)
+        self.params_miss = miss
+        if miss:
+            self.db(S.add_result, self.id, self.aid, "check", "params_not_in_book",
+                    data={"book": sp["book"], "keys": miss})
+            self.ev(PN.message(sp["book"], miss), level="warn")
+
     def run_pipeline(self) -> None:
         sp = self.spec
+        self._migrate_decide_name()
         args = ["pipeline", sp["pipeline"], sp["book"], "-w", self.ws or "", "--pages", sp["pages"], "--no-pack"]
         if sp["steps"]["from"]:
             args += ["--from", sp["steps"]["from"]]
@@ -442,6 +565,7 @@ class Job:
             args.append("--force")
         if sp.get("params"):
             args += ["--params", json.dumps(sp["params"], ensure_ascii=False)]
+            self._params_not_in_book()
         # 册级覆盖在内存里叠：准备时的改值（cv_version 等）＋需求单的 book_overrides，合成一份给 --override
         # （旧版 cv 的 --override 会顶掉环境变量里的，所以这里自己合，不靠 CLI 合）
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
@@ -464,12 +588,14 @@ class Job:
             head = f"；最先：{redact(first[0])[:300]}" if first else ""
             raise StageError("failed", f"pipeline 有 {m.group(1)} 页失败（页级失败不算成功）：{redact(m.group(0))[:300]}{head}")
         # 一页都没跑不算成功（11-26 全唐文 055 #17657：复用准备后原图没了，13 步全「0 页」却存了包，
-        # 包里是旧底包原样换名，下一张从 row_segment 起的单 #17802 全册上游缺失）
-        if sp["pages"] == "all" and _zero_page_run(out):
-            raise StageError("failed", "pipeline 每一步都是「0 页」：本册一页都没跑（多半本机原图或页表缺），不存包；换会话重跑")
+        # 包里是旧底包原样换名，下一张从 row_segment 起的单 #17802 全册上游缺失；史記 11/28/31/34 同）。
+        # 不论 --pages 给的是 all 还是页段：cv 的「== 步：N 页」数的是要跑的页（新鲜跳过的也算），全 0 只能是页没解析出来
+        if _zero_page_run(out):
+            raise StageError("failed", f"pipeline 每一步都是「0 页」（--pages {sp['pages']}）：本册一页都没跑"
+                                       "（多半本机原图或页表缺），不存包；换会话重跑")
 
     def run_commands(self) -> None:
-        for i, argv in enumerate(self.spec["run"]):
+        for i, argv in enumerate(self.spec["run"] or []):
             a = [x.replace("{book}", self.spec.get("book") or "").replace("{ws}", self.ws or "") for x in argv]
             self.progress = " ".join(a)[:300]
             out = self.guji(*a)
@@ -521,6 +647,60 @@ class Job:
         self.db(S.add_result, self.id, self.aid, "output", "roundcheck", data={"summary": s, "line": line})
         self.ev(line)
 
+    def bench_argv(self) -> list[str]:
+        """kind=bench：拼 `guji bench run` 参数。结果落本单目录 bench-results/；资源缓存用本机共享的
+        `$GUJI_DATA_HOME/bench-cache`（取资源层有同机同书锁，同机两张单不会抢）。"""
+        b = self.spec["bench"]
+        # --drop-work：有结论的这次中间文件跑完就删（执行机小盘，guard 拆单后一机连跑多本书，GM2 11-30）
+        a = ["bench", "run", b["id"], "--book", b["book"], "--out", str(self.dir / "bench-results"), "--drop-work"]
+        if b["vols"]:
+            a += ["--vol", ",".join(b["vols"])]
+        if b["params"]:
+            a += ["--params", json.dumps(b["params"], ensure_ascii=False, sort_keys=True)]
+        for k, v in b["args"].items():
+            a += ["--arg", f"{k}={v}"]
+        if b["label"]:
+            a += ["--label", b["label"]]
+        if b["dataset"]:
+            a += ["--dataset-ref", b["dataset"]]
+        if b["publish"]:
+            a += ["--publish"] + (["--baseline"] if b["baseline"] else []) + (["--note", b["note"]] if b["note"] else [])
+        return a
+
+    def run_bench(self) -> None:
+        """跑一个 benchmark（`guji bench run`），结果写回任务结果；不存包、不推库（`--publish` 只写 bench_runs 一张表）。
+
+        退出码 0＝ok／no_gold／skipped，1＝regressed 或跑崩：两者都先把结果写回，再按 result.json 的 status 定单的结局——
+        ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。"""
+        b = self.spec["bench"]
+        self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+        if self.dry:
+            return
+        root = self.dir / "bench-results"
+        outs = sorted(root.glob("*/*/*/result.json"), key=lambda p: p.stat().st_mtime)
+        if not outs:
+            raise StageError("failed", f"guji bench run 没写出 result.json（{root}）")
+        worst = None
+        rank = {"ok": 0, "no_gold": 1, "regressed": 2, "skipped": 3, "failed": 4}
+        for rj in outs:                                     # @套名会出好几份
+            d = json.loads(rj.read_text(encoding="utf-8"))
+            out = rj.parent
+            rep = out / "report.md"
+            items = out / "items.jsonl"
+            txt = items.read_text(encoding="utf-8") if items.is_file() else ""
+            self.db(S.add_result, self.id, self.aid, "output", f"bench {d['bench']} · {d['book']}",
+                    data={"result": d, "report": rep.read_text(encoding="utf-8")[:20_000] if rep.is_file() else None,
+                          **bench_items.pack(txt)})
+            pv = (d.get("primary") or {})
+            self.ev(f"{d['bench']} · {d['book']}：{d['status']}  {pv.get('name')}={pv.get('value')}  n={d.get('n')}"
+                    + (f"（{d['reason'][:200]}）" if d.get("reason") else ""))
+            if worst is None or rank.get(d["status"], 4) > rank.get(worst["status"], 4):
+                worst = d
+        if worst["status"] == "skipped":
+            raise StageError("blocked", f"缺资源，没跑：{worst.get('reason', '')[:500]}（结果已写回；补齐后 guji job retry）")
+        if worst["status"] == "failed":
+            raise StageError("failed", f"bench 跑崩：{worst.get('reason', '')[:500]}")
+
     def _compare_label(self) -> str:
         c = self.spec["compare_to"]
         if isinstance(c, dict):
@@ -553,6 +733,10 @@ class Job:
         if self.att["n"] > 1:
             change += f"-a{self.att['n']}"
         note = (sp["output"].get("note") or sp.get("why") or "").strip()
+        miss = getattr(self, "params_miss", None)
+        if miss:                                          # 护栏总表认这个前缀，把冻结包漂移归「单子层开关未入书层」
+            from . import params_note as PN
+            note = f"{note}；{PN.NOTE_TAG}{PN.fmt(miss)}".lstrip("；")
         note = f"{note}（任务 #{self.id}）".strip()
         args = ["products", "pack", "push", sp["book"], "--change", change, "--note", note, "-w", self.ws or ""]
         if getattr(self, "diff_dir", None):
@@ -585,13 +769,20 @@ class Job:
         hb.start()
         sp = self.spec
         outcome, err, code = "succeeded", None, None
+        from .. import __version__ as mver
+        # 本进程载入的版本（不是磁盘检出的）：准备段打的 guji-manager <提交号> 是磁盘的，两者可能不同（#18377）
+        self.log.write(f"[runner] 执行方进程 guji-manager {mver}\n")
+        self.log.flush()
         try:
+            _check_kind(sp.get("kind"))
             self.step("prep", self.prep)
             self.step("cv", self.verify_cv)
             if sp["kind"] == "uidsync":
                 self.step("base", self.base)
                 self.step("uid", lambda: self.uid_sync(strict=True))
             elif sp["kind"] in ("rerun", "ab"):
+                if sp.get("book_code"):
+                    self.step("code", self.pin_book_code)
                 if sp["base"]:
                     self.step("base", self.base)
                     if sp["base"] == "main":
@@ -602,7 +793,9 @@ class Job:
                 self.step("run", self.run_pipeline)
             elif sp["kind"] == "roundcheck":
                 self.step("run", self.run_roundcheck)
-            else:
+            elif sp["kind"] == "bench":
+                self.step("run", self.run_bench)
+            elif sp["kind"] in ("command", "eval"):
                 if sp.get("checks"):
                     self.step("check", self.checks)
                 self.step("run", self.run_commands)
@@ -628,6 +821,7 @@ class Job:
             self._stop.set()
             if self.proc and self.proc.poll() is None:
                 os.killpg(self.proc.pid, signal.SIGTERM)
+            self.unpin_book_code()
         self.log.close()
         tail = redact((self.dir / "run.log").read_text(encoding="utf-8", errors="replace")[-8000:])
         self.env_failed = bool(err and err.startswith("环境："))
@@ -674,7 +868,9 @@ def _prep_script() -> Path:
     （2026-11-09 #1746：准备跑的是 43af102 的脚本，工作区没 code/ 照样过了）。取不到 origin/dev 就退回执行方检出里的那份。"""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(["git", "-C", str(RUNNER_ROOT), "fetch", "-q", "origin", "dev"], capture_output=True,
+        # 显式写跟踪引用：只 `fetch origin dev` 时检出若没配跟踪规则，origin/dev 不动，拿到的是旧脚本（同 #18425 书仓停旧）
+        subprocess.run(["git", "-C", str(RUNNER_ROOT), "fetch", "-q", "origin", "+refs/heads/dev:refs/remotes/origin/dev"],
+                       capture_output=True,
                        timeout=120, env=env, check=True)
         PREP_DIR.mkdir(parents=True, exist_ok=True)
         for name in ("rerun_prep.sh", "ensure_manager.sh"):
@@ -735,20 +931,43 @@ def _managed() -> bool:
     return (MANAGER_ROOT / ".git").exists() and want.exists() and want.resolve() == MANAGER_ROOT
 
 
+#: 本进程起来时载入的 guji_manager 目录树号（`work()` 开头记）。比「本进程的代码」和 origin/main，不比磁盘：
+#: 准备脚本里的 ensure_manager 会先把磁盘检出切到 main，磁盘等于 origin/main 而进程还是旧代码
+#: （11-28 worker-6 进程 0.7.14、磁盘 0.7.16，不认 manager_min 照领 #18377/#18378，跑的还是缺 -w 的旧 migrate-name）。
+_LOADED_MANAGER_TREE: str | None = None
+
+
+def _tree_of(rev: str) -> str | None:
+    try:
+        r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "rev-parse", f"{rev}:guji_manager"],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def _remember_loaded_manager() -> None:
+    """记下本进程载入的代码对应的树号。只在受管检出（ensure_manager 那份）上记；读不出就留 None，退回比磁盘 HEAD。"""
+    global _LOADED_MANAGER_TREE
+    if _managed():
+        _LOADED_MANAGER_TREE = _tree_of("HEAD")
+
+
 def _manager_outdated() -> bool:
-    """本包所在检出（ensure_manager 可编辑安装的那份）落后 origin/main 没有。别的装法（开发机检出、wheel）不管。"""
+    """本进程载入的 manager 代码落后 origin/main 没有（ensure_manager 可编辑安装的那份；别的装法如开发机检出、wheel 不管）。
+
+    比的是起来时记下的树号（`_LOADED_MANAGER_TREE`），没记才比磁盘 HEAD：磁盘可能已被准备脚本切新，进程没换。"""
     if not _managed():
         return False
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "main"],
                        capture_output=True, timeout=120, env=env, check=True)
-        r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "rev-parse", "HEAD:guji_manager", "FETCH_HEAD:guji_manager"],
-                           capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return False
-    ids = r.stdout.split()
-    return r.returncode == 0 and len(ids) == 2 and ids[0] != ids[1]
+    cur = _LOADED_MANAGER_TREE or _tree_of("HEAD")
+    tip = _tree_of("FETCH_HEAD")
+    return bool(cur and tip and cur != tip)
 
 
 #: 自更新 exec 时传给新进程的目标（runner HEAD + manager HEAD），新进程发现仍过期就不再 exec（见 work）
@@ -805,15 +1024,19 @@ def _refresh_runner() -> bool:
 
     失败原因（merge 的 stderr、超时）写进日志，不再静默：11-18 多台 runner 同时「拉不动」自退，检出其实是干净的 detached HEAD，
     当时看不出是超时还是 merge 报错。"""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if not _refresh_manager():
         return False
     try:
-        r = subprocess.run(["git", "-C", str(RUNNER_ROOT), "merge", "--ff-only", "-q", "origin/dev"], capture_output=True,
-                           text=True, timeout=REFRESH_TIMEOUT_S, env=env)
-        if r.returncode != 0:
-            print(f"[runner 自更新] git merge --ff-only origin/dev 失败（退出码 {r.returncode}）："
-                  f"{(r.stderr or r.stdout).strip()[-400:]}", flush=True)
+        # 未跟踪文件挡路（如 config/groups/wu/rules.yaml 新进 dev 跟踪）：同 Job.checkout，只备份、移走报出的那几个再试
+        say = lambda m: print(m[:800], flush=True)      # noqa: E731
+        try:
+            SC.run(RUNNER_ROOT, ["merge", "--ff-only", "-q", "origin/dev"], label="自更新 merge --ff-only origin/dev",
+                   say=say, timeout=REFRESH_TIMEOUT_S)
+            merged = True
+        except SC.CheckoutError as e:
+            merged = False
+            print(f"[runner 自更新] git merge --ff-only origin/dev 失败：{str(e)[-400:]}", flush=True)
+        if not merged:
             # 准备脚本会把这个检出切到单上钉的 cv（tag、rc 头、功能分支提交），HEAD 于是不在 origin/dev 的祖先线上，
             # ff 必败。检出是执行方自用的、工作区干净时（没有未提交改动）直接切到 origin/dev 的 detached HEAD，不丢任何东西。
             # 只对 detached HEAD 这么做：在分支上有本地提交（人手改过 runner 检出）一律不动，免得丢提交
@@ -824,11 +1047,10 @@ def _refresh_runner() -> bool:
             if br.returncode == 0 or st.returncode != 0 or st.stdout.strip():
                 print("[runner 自更新] 检出在分支上、有未提交改动或状态读不了，不切换", flush=True)
                 return False
-            r = subprocess.run(["git", "-C", str(RUNNER_ROOT), "checkout", "-q", "--detach", "origin/dev"],
-                               capture_output=True, text=True, timeout=REFRESH_TIMEOUT_S, env=env)
-            if r.returncode != 0:
-                print(f"[runner 自更新] git checkout --detach origin/dev 失败：{(r.stderr or r.stdout).strip()[-400:]}",
-                      flush=True)
+            try:
+                SC.checkout(RUNNER_ROOT, "origin/dev", extra=("-q", "--detach"), say=say, timeout=REFRESH_TIMEOUT_S)
+            except SC.CheckoutError as e:
+                print(f"[runner 自更新] git checkout --detach origin/dev 失败：{str(e)[-400:]}", flush=True)
                 return False
             print("[runner 自更新] HEAD 不在 origin/dev 线上（多半是上一单钉的 cv），已切到 origin/dev", flush=True)
         head = subprocess.run(["git", "-C", str(RUNNER_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
@@ -841,6 +1063,21 @@ def _refresh_runner() -> bool:
     if not (head and head == tip):
         print(f"[runner 自更新] merge 后 HEAD {head[:8]} 不等于 origin/dev {tip[:8]}", flush=True)
     return bool(head) and head == tip
+
+
+def _self_update() -> tuple[str, str | None]:
+    """判过期后拉新：返回 ("exec"|"loop"|"fail", 拉新后的目标)。
+
+    循环保护比的是**拉新之后**的目标（runner HEAD + manager HEAD）和本进程 exec 时带来的目标：一样才说明拉新没换到
+    任何东西、exec 了还是同一份代码（"loop"，不 exec）。v0.7.17 及以前拿拉新**之前**的磁盘提交号比，自更新起来的进程
+    磁盘不动就永远等于自己的目标，上游再发版也判成循环、不再 exec（11-28 v0.7.19 发后 13 台停在 0.7.18）。"""
+    (HOME / "runner_fresh").unlink(missing_ok=True)     # 让下一次 start 一定刷新，不受 10 分钟节流
+    if not _refresh_runner():
+        return "fail", None
+    new_key = _update_key()
+    if new_key and os.environ.get(REEXEC_KEY_ENV) == new_key:
+        return "loop", new_key
+    return "exec", new_key
 
 
 def _runner_commit() -> str | None:
@@ -880,8 +1117,10 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     warned_loop = False
     idle_since = time.time()
     from .. import __version__ as mver
+    _remember_loaded_manager()
     rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
+    shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
     db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
     say(f"执行方 {worker} 上线（runner {rc or '?'}，空闲 {idle_minutes or 0} 分钟后退出）")
@@ -897,24 +1136,20 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 if not (once or only or dry) and _runner_outdated():
                     # 走到这里手上没单（上一张单已收尾，这一张还没领）：可以换代码了。
                     # 拉新代码后用原命令行自己 exec 一次，不退出等人重起；拉不动才照旧退出。
-                    key = _update_key()
-                    if key and os.environ.get(REEXEC_KEY_ENV) == key:
-                        # 循环保护：本进程就是按同一目标（runner HEAD + manager HEAD）自更新出来的，却还判过期，
-                        # 说明拉新没有真正生效。不再 exec（否则每次都回到同一份代码，无限循环），用现在载入的代码继续跑。
+                    what, new_key = _self_update()
+                    if what == "loop":
                         if not warned_loop:
-                            say(f"执行方代码仍判为过期（目标 {key}），但本进程已是按它自更新的，不再 exec，继续用现有代码跑")
+                            say(f"执行方代码仍判为过期（目标 {new_key}），但本进程已是按它自更新的，不再 exec，继续用现有代码跑")
                             warned_loop = True
+                    elif what == "exec":
+                        say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
+                        db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                        lock.close()                                    # 释放本机锁，新进程自己拿
+                        sys.stdout.flush()
+                        if new_key:
+                            os.environ[REEXEC_KEY_ENV] = new_key       # 新进程据此识别「自更新后仍过期」的循环
+                        os.execv(sys.executable, _reexec_argv())
                     else:
-                        (HOME / "runner_fresh").unlink(missing_ok=True)     # 让下一次 start 一定刷新，不受 10 分钟节流
-                        if _refresh_runner():
-                            new_key = _update_key()
-                            say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
-                            db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
-                            lock.close()                                    # 释放本机锁，新进程自己拿
-                            sys.stdout.flush()
-                            if new_key:
-                                os.environ[REEXEC_KEY_ENV] = new_key       # 新进程据此识别「自更新后仍过期」的循环
-                            os.execv(sys.executable, _reexec_argv())
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
                 bad = _preflight() or _ml_env_gate(say) or _disk_gate(say)
@@ -927,9 +1162,13 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     time.sleep(poll_s)
                     continue
                 if warned:
-                    say("自检通过，开始领单")
+                    say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
                     db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                if _ml_caps and _ml_caps != shown_caps:
+                    # 能力探针：把自检查到的 torch／transformers 版本和文意 L2 权重写进 worker.runner，`guji job workers` 一眼看全（11-30 CV4/A20 要）
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
+                    shown_caps = _ml_caps
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
                          seen={"session": session, "done": done}, reap_too=d1 and slow_tick)
                 if got is None:
@@ -1090,7 +1329,7 @@ _preflight_ok_at = 0.0
 
 
 #: 领单前至少要有这么多剩余空间（GB）：准备要克隆工作区、取原图、跑 pipeline
-MIN_FREE_GB = float(os.environ.get("GUJI_JOBS_MIN_FREE_GB") or 3)
+MIN_FREE_GB = float(os.environ.get("GUJI_JOBS_MIN_FREE_GB") or 5)   # 11-28 由 3 提到 5：执行机可写约 40G，3G 起跑的大单半路写满（#18391）
 #: 失败单只留 run.log，在 failed-logs 里留最近这么多份
 FAILED_LOGS = HOME / "failed-logs"
 FAILED_LOGS_KEEP = 20
@@ -1207,7 +1446,46 @@ def _clean_book_artifacts(ws: str, book: str) -> int:
 
 
 #: 空间不够时依次清的本地缓存（可重建，总授权里的「清本地缓存」）：先 uv，还不够再 guji-data
-_CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data")
+_CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data",
+           # bench 资源缓存（书仓检出、产物包、中心库副本）都能重取；领单前才清，不在跑单时动（#18391）
+           Path(os.environ.get("GUJI_DATA_HOME") or (Path.home() / ".guji-data")) / "bench-cache")
+
+
+#: 上面清完还不够时，`~/.cache` 下其余的（pip、huggingface、torch 等，都能重下）逐个清（11-29 worker-7：清了 bench-cache 剩 4.8G，
+#: ~/.cache 占 3.0G 不领单）。书仓目录（含未跟踪的 experiments/、perf/）与 `.guji-data` 中心库副本不在这里，绝不整个删
+_DOTCACHE = Path.home() / ".cache"
+
+
+def _du(p: Path) -> int:
+    if p.is_file() or p.is_symlink():
+        return p.lstat().st_size
+    return sum(f.lstat().st_size for f in p.rglob("*") if f.is_file() and not f.is_symlink())
+
+
+def _clean_dotcache(say=print) -> None:
+    """`~/.cache` 下的子目录／文件按大小从大到小清，够了就停。跳过符号链接（不跟出去删别处）。"""
+    global _ml_ok_at
+    if not _DOTCACHE.is_dir() or _DOTCACHE.is_symlink():
+        return
+    items = []
+    for c in _DOTCACHE.iterdir():
+        if c.is_symlink():
+            continue
+        try:
+            items.append((_du(c), c))
+        except OSError:
+            continue
+    for size, c in sorted(items, key=lambda t: -t[0]):
+        if _free_gb() >= MIN_FREE_GB:
+            return
+        say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {MIN_FREE_GB:g} GB，清可重下的缓存 {c}（{size / 2**30:.1f} GB）")
+        if c.name in ("huggingface", "torch"):
+            # 文意 L2 权重在这里：清了要作废 ML 自检的 30 分钟免查，下次领单前重拉，免得这期间的单 ctx_l2 全部 abstain:no_encoder
+            _ml_ok_at = 0.0
+        if c.is_dir():
+            shutil.rmtree(c, ignore_errors=True)
+        else:
+            c.unlink(missing_ok=True)
 
 
 def _free_gb() -> float:
@@ -1336,8 +1614,57 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
+def _prune_data_home(say=print, target_gb: float | None = None) -> int:
+    """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
+
+    只删**能从中心库原样拉回**的：相对上次拉取／推送的基准没有本地改动（`local_changes`），且工作区 glyph.db
+    没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
+    按数据目录最近修改从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
+    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。"""
+    from ..datastore.workcopy import data_dir, local_changes, read_state
+    target = SWEEP_FREE_GB if target_gb is None else target_gb
+    cands = []
+    for ws in _workspace_roots():
+        try:
+            data = data_dir(ws)
+        except SystemExit:
+            continue
+        if data.is_dir():
+            cands.append((data.stat().st_mtime, ws, data))
+    n = 0
+    for _, ws, data in sorted(cands, key=lambda c: c[0]):
+        if _free_gb() >= target:
+            break
+        try:
+            st = read_state(data)
+            if st is None:
+                continue
+            if local_changes(ws, None):
+                say(f"中心库副本 {data} 有没推的改动，不清")
+                continue
+            db = ws / "output" / "glyph.db"
+            if db.exists():
+                from ..ops.central_glyph import glyph_hooks
+                if glyph_hooks(ws).fingerprint(db) != st.get("glyph_db_fp"):
+                    say(f"{db} 有没导出的改动，不清 {data}")
+                    continue
+        except (Exception, SystemExit) as e:  # noqa: BLE001 —— 判不清就不删
+            say(f"判不清 {data} 能否清（{type(e).__name__}: {str(e)[:120]}），不清")
+            continue
+        size = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
+        shutil.rmtree(data, ignore_errors=True)
+        db = ws / "output" / "glyph.db"
+        if db.exists():
+            size += db.stat().st_size
+            db.unlink()
+        n += 1
+        say(f"磁盘不够：清中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
+    return n
+
+
 def _disk_gate(say=print) -> str | None:
-    """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data 缓存；都清了还不够就返回原因（不领单）。"""
+    """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data、bench-cache 缓存，再清 ~/.cache 其余
+    可重下的（大的先）；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
     try:
         _prune_glyph_dbs(say)
@@ -1360,16 +1687,33 @@ def _disk_gate(say=print) -> str | None:
                     f"（高于 {MIN_FREE_GB:g} GB 照常领单）")
         except Exception as e:  # noqa: BLE001
             say(f"清各册目录出错（忽略）：{e}")
+        if _free_gb() < SWEEP_FREE_GB:
+            bc = _CACHES[-1]                    # bench-cache：全是能重取的资源，比中心库副本先清
+            if bc.exists():
+                say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {SWEEP_FREE_GB:g} GB，清 {bc}")
+                shutil.rmtree(bc, ignore_errors=True)
+        if _free_gb() < SWEEP_FREE_GB:
+            try:
+                _prune_data_home(say, SWEEP_FREE_GB)
+            except Exception as e:  # noqa: BLE001
+                say(f"清中心库本机副本出错（忽略）：{e}")
     for cache in _CACHES:
         if _free_gb() >= MIN_FREE_GB:
             return None
         if cache.exists():
             say(f"磁盘剩余 {_free_gb():.1f} GB，低于 {MIN_FREE_GB:g} GB，清缓存 {cache}")
             shutil.rmtree(cache, ignore_errors=True)
+    if _free_gb() < MIN_FREE_GB:
+        try:
+            _clean_dotcache(say)
+        except Exception as e:  # noqa: BLE001 —— 清缓存失败不碍判断
+            say(f"清 ~/.cache 出错（忽略）：{e}")
     free = _free_gb()
     if free >= MIN_FREE_GB:
         return None
-    return f"磁盘剩余 {free:.1f} GB，低于 {MIN_FREE_GB:g} GB（已清 job 目录和缓存，仍不够），不领单；请扩盘"
+    # 口径同 `df -h ~` 的「可用」（statvfs f_bavail，GiB），不是 du 估算；空闲时每轮重查，回到门槛以上就自动领单
+    return (f"磁盘剩余 {free:.1f} GB（{HOME} 所在盘，同 df 可用），低于 {MIN_FREE_GB:g} GB"
+            f"（已清 job 目录和缓存，仍不够），不领单；每轮重查，请扩盘或清盘")
 
 
 def _preflight() -> str | None:
@@ -1400,8 +1744,9 @@ def _preflight() -> str | None:
 # 文意 L2/L3 要的重依赖和 SIKU-BERT 权重（pyproject 的 torch／llm extra）。缺了管线不报错、只会让 ctx_l2／ctx_llm 全部弃权
 # （abstain:no_encoder／no_api_key），待审单就偏多（2026-11-01 史記 02 册：835 条变 1181 条）。所以执行方领单前就查，缺了先补，补不上就不领单。
 from .._cv import CTX_ENCODER   # (模型名, 钉住的 revision)；R2 镜像见 packs.fetch_hf_model
-_ML_PKGS = ("torch", "transformers", "anthropic")
+_ML_PKGS = ("torch", "transformers", "anthropic", "zstandard")   # zstandard：bench 解按步冻结包（cv #2379）
 _ml_ok_at = 0.0
+_ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,enc:bb25260d」；没跑过／跳过为空
 _ml_fail: tuple[float, str] | None = None     # (时间, 原因)：失败后 10 分钟内不再重试，直接复用这条原因，免得每个轮询周期都重跑安装
 ML_INSTALL_TIMEOUT_S = 600
 ML_RETRY_S = 600
@@ -1434,7 +1779,7 @@ def _ml_env_gate(say=print) -> str | None:
     """领单前查管线 venv 里的 torch／transformers／anthropic 和 SIKU-BERT 权重；缺依赖就 uv pip install，权重就预拉进 HF 缓存。
     返回缺什么（None 是都齐）；通过后 30 分钟内不再查。失败不挂住：每步都有超时（超时杀整个进程组），
     失败原因返回给调用方（写进 workers 的 note），10 分钟后再试。GUJI_JOBS_SKIP_ML_CHECK=1 可跳过（测试用）。"""
-    global _ml_ok_at, _ml_fail
+    global _ml_ok_at, _ml_fail, _ml_caps
     if os.environ.get("GUJI_JOBS_SKIP_ML_CHECK") or time.time() - _ml_ok_at < 1800:
         return None
     if _ml_fail and time.time() - _ml_fail[0] < ML_RETRY_S:
@@ -1447,11 +1792,15 @@ def _ml_env_gate(say=print) -> str | None:
         return msg
 
     py = str(VENV / "bin" / "python")
-    probe = "import importlib.util as u;print(' '.join(m for m in %r if u.find_spec(m) is None))" % (_ML_PKGS,)
+    # 缺的只印名字，有的印「名=版本」（读包元数据，不 import torch）；版本进能力串
+    probe = ("import importlib.util as u,importlib.metadata as md\n"
+             "def v(m):\n try: return md.version(m)\n except Exception: return '?'\n"
+             "print(' '.join(m if u.find_spec(m) is None else m+'='+v(m) for m in %r))" % (_ML_PKGS,))
     rc, out = _run_bounded([py, "-c", probe], 60)
     if rc:
         return fail(f"管线 venv 的 python 跑不了（{VENV}）：{out}")
-    miss = out.split()
+    vers = dict(t.split("=", 1) for t in out.split() if "=" in t)
+    miss = [t for t in out.split() if "=" not in t]
     if miss:
         uv = _find_uv()
         if not uv:
@@ -1461,7 +1810,8 @@ def _ml_env_gate(say=print) -> str | None:
                 return fail(f"管线环境缺 {' '.join(miss)}，且找不到 uv、装 uv 也失败：{out}")
         say(f"管线环境缺 {' '.join(miss)}，补装中（最长 {ML_INSTALL_TIMEOUT_S} 秒）…")
         idx = ["--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"] if "torch" in miss else []
-        spec = {"transformers": "transformers>=4.40", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0"}
+        spec = {"transformers": "transformers>=4.40", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0",
+                "zstandard": "zstandard>=0.22"}
         rc, out = _run_bounded([uv, "pip", "install", "-q", "--no-progress", "--python", py, *idx, *[spec[m] for m in miss]],
                                ML_INSTALL_TIMEOUT_S, {"UV_HTTP_TIMEOUT": "60"})
         if rc:
@@ -1474,15 +1824,22 @@ def _ml_env_gate(say=print) -> str | None:
         r2 = "from guji_manager.datastore.packs import fetch_hf_model as f;raise SystemExit(0 if f(%r, %r) else 1)" % (name, rev)
         rc, out = _run_bounded([py, "-c", r2], ML_INSTALL_TIMEOUT_S, {"GUJI_DATA_TOKEN": tok, "PYTHONPATH": str(_cv.cv_repo())})
         if not rc:
-            _ml_ok_at, _ml_fail = time.time(), None
+            _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
             return None
         say(f"R2 上没取到 {name} 权重镜像（rc {rc}）{out}，改走 huggingface.co")
     dl = "from huggingface_hub import snapshot_download as d;print(d(%r, revision=%r))" % (name, rev)
     rc, out = _run_bounded([py, "-c", dl], ML_INSTALL_TIMEOUT_S, {"HF_HUB_DOWNLOAD_TIMEOUT": "60", "HF_HUB_ETAG_TIMEOUT": "30"})
     if rc:
         return fail(f"拉不到文意 L2 权重 {name}（rc {rc}，查网络 huggingface.co）：{out}")
-    _ml_ok_at, _ml_fail = time.time(), None
+    _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
     return None
+
+
+def _caps(vers: dict, installed: list, rev: str) -> str:
+    """能力串：torch／transformers 版本＋文意 L2 权重 revision 前 8 位。本轮刚补装的记「new」（版本下次自检再填）。"""
+    def one(m, tag):
+        return tag + (vers.get(m) or ("new" if m in installed else "?"))
+    return f"ml:{one('torch', 'torch')},{one('transformers', 'tf')},enc:{rev[:8]}"
 
 
 def _last_book() -> str | None:

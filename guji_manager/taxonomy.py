@@ -47,7 +47,8 @@ SUBS: dict[str, tuple[str, str, str, str, str]] = {
     "Z4": ("Z", "只有形近护栏（无字组流程结论）", "CV4", "auto", "成因 C，只有 near_form／solo_confusable／ji_yi_si_review"),
     "M1": ("M", "码位已定，单子未跟上", "A30", "auto", "成因 B，字对已在 codepoints.yaml：重落即按码位放行"),
     "M2": ("M", "码位未定", "CV4", "decide", "成因 B，字对不在 codepoints.yaml：sheldon 定码位或做刻形判法"),
-    "L1": ("L", "库里没有这个字", "CV3", "auto", "成因 F：补刻例"),
+    "L0": ("L", "整理本字库内 0 例（真缺字）", "书线", "human", "成因 F0：人审时首例入库"),
+    "L1": ("L", "图不像库里任何字（整理本字库里有）", "CV2", "human", "成因 F（glyph_match 判 diff）：多半淡印、切坏、带框线，不补库；成片的先查切分"),
     "L2": ("L", "库首选＝整理本，仍被拦", "CV3", "auto", "成因 H：看 why，ctx_guard_ref＝文意与整理本不一"),
     "L3": ("L", "证据不足（库 unsure、文意不够）", "CV3", "human", "成因 I：兜底，目标 <10%"),
     "L4": ("L", "库样本过少（整理本字在字形库样本数≤2）", "CV3", "human", "成因 I，且整理本字在字形库样本≤2（需给 lib_n；补库 sheldon 11-1 暂搁置，只统计，不动 Step）"),
@@ -96,22 +97,33 @@ def _tok(cell: dict) -> set[str]:
     return out
 
 
-def _c(v) -> str | None:
-    """ref／ctx 可能是 {"c":…} 也可能是字符串。"""
-    return v.get("c") if isinstance(v, dict) else v
+def _c(v, key: str = "c") -> str | None:
+    """ref／ctx 可能是 {"c":…} 也可能是字符串；网站 /api/pending 里还见过套两层的字典（11-30），一律剥到字符串，剥不出记 None。"""
+    for _ in range(4):
+        if not isinstance(v, dict):
+            break
+        v = v.get(key)
+    if v is None or isinstance(v, (dict, list)):
+        return None
+    return v if isinstance(v, str) else str(v)
 
 
 def _ref(cell: dict):
     r = _c(cell.get("ref"))
-    return r if r is not None else cell.get("refc")
+    return r if r is not None else _c(cell.get("refc"))
+
+
+def _grp_id(g) -> str | None:
+    """`grp` 老单是字组 id 字符串，cv #1921 起卡上是 {"id":…, "m":[组员]}（网站 /api/pending 原样透出）。"""
+    return _c(g, "id") or None
 
 
 def group_of_cell(cell: dict, group_of=None) -> str:
     """字组 id：发布时补的 `grp` 优先；没有就按整理本字／文意字／库首选查登记表。"""
-    if cell.get("grp"):
-        return cell["grp"]
+    if g := _grp_id(cell.get("grp")):
+        return g
     if group_of:
-        tops = [x.get("c") for x in cell.get("lib_top") or []][:1]
+        tops = [_c(x) for x in cell.get("lib_top") or []][:1]
         for ch in (_ref(cell), _c(cell.get("ctx")), *tops):
             if ch and (g := group_of(ch)):
                 return g
@@ -158,6 +170,8 @@ def classify(cell: dict, *, occ_page_n: int = 0, decided=None, group_of=None, li
         p = pair_key(cell)
         k = "/".join(sorted(p)) if p else ""
         return v("M1" if p and decided and decided(*p) else "M2", k)
+    if cause == "F0":
+        return v("L0", str(cause_detail(cell) or _ref(cell) or ""))
     if cause == "F":
         return v("L1", str(cause_detail(cell) or _ref(cell) or ""))
     if cause == "H":

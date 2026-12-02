@@ -2,37 +2,117 @@
 
 quad 是行切分给的列内格，左右常带进栏线、上下带进邻字，人看了会当成切分有问题；
 cell_shrink 收紧后的 `char_index.columns[].chars[].bbox_page` 才是字本身。
-bbox_page 是右上角原点（x 从右往左数）：x_img = W − 1 − x。
+bbox_page 是右上角原点（x 从右往左数）：x_img = W − 1 − x，取整走 cv `cell_image.to_tl_box`（`tl_box`）。
 
 格号 `<册>:<页>:<列>:<序>`；页图、cell_shrink 文件按册号与页号找，路径模板可用 {vol} {page} {page4}。
 需要 Pillow（只在裁图时导入）。
 """
 from __future__ import annotations
+from ..products_io import decide_dir
+from ..products_io import layer_strict
+from ..alt_cut import page_alt_cols, pick_columns as _pick_columns
 
 import json
 from collections import defaultdict
 from pathlib import Path
 
 
+def tl_box(bbox_tr, width: int) -> tuple[int, int, int, int]:
+    """右上原点框 → 左上原点整数框 `[x0,y0,x1,y1)`。统一走 cv 取图入口 `feedback.cell_image.to_tl_box`
+    （CV0 12-02 群发，口径见 cv `doc/参考/取图口径.md`）；W 是所裁那张图自己的宽。
+    cv 还没有 `cell_image`（< #2514 那版）时按同口径本地算，cv 发版普及后可删这段兜底。"""
+    try:
+        from .._cv import to_tl_box
+    except (ImportError, AttributeError):
+        import math
+        x0, y0, x1, y1 = (float(v) for v in bbox_tr)
+        return (math.floor(width - 1 - x1), math.floor(y0), math.ceil(width - 1 - x0) + 1, math.ceil(y1) + 1)
+    return tuple(to_tl_box(bbox_tr, width))
+
+
 def to_image_box(bbox_page, width: int, pad: int = 0) -> tuple[int, int, int, int]:
-    """右上角原点的 [x0, y0, x1, y1] → PIL crop 用的 (left, top, right, bottom)。"""
-    x0, y0, x1, y1 = bbox_page
-    left, right = int(width - 1 - x1), int(width - 1 - x0) + 1
-    return max(0, left - pad), max(0, int(y0) - pad), min(width, right + pad), int(y1) + 1 + pad
+    """右上角原点的 [x0, y0, x1, y1] → PIL crop 用的 (left, top, right, bottom)，四周外扩 `pad`、左右夹在图内。"""
+    left, top, right, bottom = tl_box(bbox_page, width)
+    return max(0, left - pad), max(0, top - pad), min(width, right + pad), bottom + pad
 
 
 def _fmt(tpl: str, vol: str, page: int) -> str:
     return tpl.format(vol=vol, page=page, page4=f"{page:04d}")
 
 
-def load_boxes(shrink_json) -> dict[str, list]:
+def _char_index(shrink_json) -> dict:
     d = json.loads(Path(shrink_json).read_text(encoding="utf-8"))
-    cols = (d.get("char_index") or d.get("cell_shrink", {}).get("char_index") or {}).get("columns", [])
+    return d.get("char_index") or d.get("cell_shrink", {}).get("char_index") or {}
+
+
+def alt_cols_from_pack(pack_dir: str | None, vol: str, page: int) -> frozenset:
+    """收尾产物（char_decide／旧名 seed_admit）的 `alt_cols`，没有再读 align_ref 的；`pack_dir` 可带 {vol}。"""
+    return page_alt_cols(Path(_fmt(pack_dir, vol, page)), page) if pack_dir else frozenset()
+
+
+def load_boxes(shrink_json, alt_cols=(), want=()) -> dict[str, list]:
+    """格号 → bbox_page。改用备选切法的列读 `alt_columns`（见 `_pick_columns`）。"""
+    cols = _pick_columns(_char_index(shrink_json), alt_cols, want)
     return {c["id"]: c.get("bbox_page") for col in cols for c in col.get("chars", [])}
 
 
+def _otsu(h: list[int]) -> int:
+    n = sum(h)
+    tot = sum(i * v for i, v in enumerate(h))
+    wb = sb = 0
+    best, thresh = -1.0, 127
+    for t in range(256):
+        wb += h[t]
+        if wb == 0:
+            continue
+        wf = n - wb
+        if wf == 0:
+            break
+        sb += t * h[t]
+        mb, mf = sb / wb, (tot - sb) / wf
+        v = wb * wf * (mb - mf) ** 2
+        if v > best:
+            best, thresh = v, t
+    return thresh
+
+
+def white_bg(im, thresh: int | None = None, min_area: int = 12):
+    """灰度图 → 白底（灰度×墨掩膜）：3×3 高斯模糊后 Otsu 定墨掩膜，去掉面积 < `min_area` 像素的连通块（纸纹斑点），
+    掩膜内留原灰度、掩膜外置 255。口径同 MJ 脉经审页（11-29）；MJ 另把墨灰度拉伸（减 5% 分位×0.8、封顶 200），这里不拉。"""
+    from PIL import ImageFilter
+    blur = im.filter(ImageFilter.GaussianBlur(1))
+    if thresh is None:
+        thresh = _otsu(blur.histogram()[:256])
+    W, H = im.size
+    bp = blur.load()
+    ink = [[bp[x, y] <= thresh for x in range(W)] for y in range(H)]
+    if min_area > 1:
+        seen = [[False] * W for _ in range(H)]
+        for y0 in range(H):
+            for x0 in range(W):
+                if not ink[y0][x0] or seen[y0][x0]:
+                    continue
+                comp, st = [], [(x0, y0)]
+                seen[y0][x0] = True
+                while st:
+                    x, y = st.pop(); comp.append((x, y))
+                    for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                        if 0 <= nx < W and 0 <= ny < H and ink[ny][nx] and not seen[ny][nx]:
+                            seen[ny][nx] = True; st.append((nx, ny))
+                if len(comp) < min_area:
+                    for x, y in comp:
+                        ink[y][x] = False
+    out = im.copy()
+    op, ip = out.load(), im.load()
+    for y in range(H):
+        for x in range(W):
+            op[x, y] = ip[x, y] if ink[y][x] else 255
+    return out
+
+
 def crop_cells(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str = "{page}.png",
-               pad: int = 0) -> dict:
+               pad: int = 0, pack_dir: str | None = None, white: bool = False) -> dict:
+    """按字框裁图。`pack_dir`（可带 {vol}）给了就按收尾产物的 `alt_cols` 换列；`white` 出白底图。"""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
@@ -47,7 +127,7 @@ def crop_cells(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str = "
         if not sj.exists() or not pg.exists():
             missing += cs
             continue
-        boxes = load_boxes(sj)
+        boxes = load_boxes(sj, alt_cols_from_pack(pack_dir, v, p), cs)
         im = Image.open(pg).convert("L")
         for i in cs:
             b = boxes.get(i)
@@ -55,17 +135,17 @@ def crop_cells(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str = "
                 missing.append(i)
                 continue
             f = out / (i.replace(":", "_") + ".png")
-            im.crop(to_image_box(b, im.width, pad)).save(f)
+            cr = im.crop(to_image_box(b, im.width, pad))
+            (white_bg(cr) if white else cr).save(f)
             ok.append(str(f))
     return {"ok": ok, "missing": missing}
 
 
 # ---- 难认字页：整列图（本格红框）＋左右邻列图＋同列上下文（1.6 起 char_card 支持；只用于难认字页，低把握页不带） ----
 
-def _col_boxes(shrink_json) -> dict[int, list[tuple[str, list]]]:
-    """页内 {列号: [(格号, bbox_page), …]}（按格序）。"""
-    d = json.loads(Path(shrink_json).read_text(encoding="utf-8"))
-    cols = (d.get("char_index") or d.get("cell_shrink", {}).get("char_index") or {}).get("columns", [])
+def _col_boxes(shrink_json, alt_cols=(), want=()) -> dict[int, list[tuple[str, list]]]:
+    """页内 {列号: [(格号, bbox_page), …]}（按格序）；改用备选切法的列取 `alt_columns` 那份。"""
+    cols = _pick_columns(_char_index(shrink_json), alt_cols, want)
     return {c["col"]: [(x["id"], x.get("bbox_page")) for x in c.get("chars", []) if x.get("bbox_page")] for c in cols}
 
 
@@ -128,13 +208,13 @@ def column_images(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str 
         pg = Path(_fmt(pages_dir, v, p)) / _fmt(page_name, v, p)
         if not sj.exists() or not pg.exists():
             continue
-        cols = _col_boxes(sj)
+        cols = _col_boxes(sj, alt_cols_from_pack(pack_dir, v, p), cs)
         im = Image.open(pg).convert("RGB")
         chars: dict[str, str] = {}
         if pack_dir:
-            sa = Path(_fmt(pack_dir, v, p)) / "seed_admit" / f"p{p:04d}.json"
+            sa = decide_dir(Path(_fmt(pack_dir, v, p))) / f"p{p:04d}.json"
             if sa.exists():
-                for col in json.loads(sa.read_text(encoding="utf-8"))["seed_admit"]["columns"]:
+                for col in layer_strict(json.loads(sa.read_text(encoding="utf-8")))["columns"]:
                     for c in col["chars"]:
                         chars[c["id"]] = c.get("char") or ""
 

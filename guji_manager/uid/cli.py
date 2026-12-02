@@ -638,6 +638,7 @@ def stamp_lines(lines: list[str], ledger_of) -> tuple[list[str], list[dict], lis
     裁定 `payload.cells_sha` 命中账行（`plan_rulings` 的「直接」）。别的（锚是旧切分、没锚）不猜，列出来交
     `guji uid migrate-plan`。没带 u 的判定同推库闸（`u_stamp.lacks_u`）。`ledger_of(册)` → `Ledger`（没账 → None）。"""
     from .. import u_migrate as M
+    from ..u_exclude import why_excluded
     from ..u_stamp import lacks_u
     cache: dict = {}
 
@@ -654,6 +655,11 @@ def stamp_lines(lines: list[str], ledger_of) -> tuple[list[str], list[dict], lis
         e = json.loads(line)
         cell = lacks_u(e.get("kind"), e.get("target"), e.get("payload"), lambda b: led(b) is not None)
         if not cell:
+            out.append(line)
+            continue
+        ex = why_excluded(e)
+        if ex:
+            left.append({"id": e.get("id"), "cell": cell, "why": f"u 回填排除名单 {ex}"})
             out.append(line)
             continue
         lg = led(cell.split(":", 1)[0])

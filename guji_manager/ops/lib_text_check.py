@@ -64,18 +64,24 @@ def config(ws_dir: Path | str | None) -> str | None:
 
 
 def lib_rows(db_path: Path | str, book: str) -> dict[str, dict]:
-    """库里这一册的刻例：格键（不带 `v2:`）→ {label, provenance, at, via}。"""
+    """库里这一册的刻例：格键（不带 `v2:`，册段是现名）→ {label, provenance, at, via, iid}。
+
+    册改过名（册 yaml `aliases`，殿本 `vol01`→`01`）的库里实例号还挂旧名：现名、旧名都查，格键统一成现名，
+    真实实例号记在 `iid`（12-01，同 #1485）。同一格现名、旧名都有时现名那份为准。"""
+    from ..feedback.glyph_audit import book_names
     out: dict[str, dict] = {}
     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
         q = ("SELECT i.instance_id, i.label, a.provenance, a.evidence, a.admitted_at FROM instances i "
              "LEFT JOIN admissions a ON a.instance_id = i.instance_id WHERE i.instance_id LIKE ?")
-        for iid, label, prov, ev, at in c.execute(q, (f"v2:{book}:%",)):
-            try:
-                e = json.loads(ev) if ev else {}
-            except ValueError:
-                e = {}
-            out[iid[3:]] = {"label": label or "", "provenance": prov or "", "at": at or "",
-                            "via": str(e.get("via") or e.get("channel") or e.get("batch") or "")}
+        for name in reversed(book_names(book)):          # 现名最后查，同格覆盖旧名那份
+            for iid, label, prov, ev, at in c.execute(q, (f"v2:{name}:%",)):
+                try:
+                    e = json.loads(ev) if ev else {}
+                except ValueError:
+                    e = {}
+                key = f"{book}:{iid[len(name) + 4:]}"
+                out[key] = {"label": label or "", "provenance": prov or "", "at": at or "",
+                            "via": str(e.get("via") or e.get("channel") or e.get("batch") or ""), "iid": iid}
     return out
 
 
@@ -160,8 +166,10 @@ def _single_han(ch: str | None) -> bool:
 def _seed(root: Path, book: str) -> tuple[dict[str, dict], dict[int, str]]:
     cells: dict[str, dict] = {}
     page_at: dict[int, str] = {}
-    made = _manifest_ts(root / book / "seed_admit" / "_manifest.jsonl")
-    for f in sorted((root / book / "seed_admit").glob("p*.json")):
+    from ..products_io import decide_dir
+    d = decide_dir(root, book)                         # 收尾新旧名并认（cv #2033 改名 char_decide）
+    made = _manifest_ts(d / "_manifest.jsonl")
+    for f in sorted(d.glob("p*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
         pm = d[next(iter(d))]
         try:
@@ -213,8 +221,9 @@ class _Top1:
         import cv2
         from .._cv import normalize_patch
         np = self.v.np
+        from ..feedback.glyph_audit import db_id_for
         with sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True) as c:
-            r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (f"v2:{key}",)).fetchone()
+            r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (db_id_for(c, key),)).fetchone()
         if not r or not r[0]:
             return None
         img = cv2.imdecode(np.frombuffer(r[0], np.uint8), cv2.IMREAD_GRAYSCALE)
@@ -278,28 +287,32 @@ def _apply(todo: list[dict], batch: str, dbp) -> dict:
     from .._cv import GlyphDB
     from ..feedback.glyph_audit import glyph_audit
     done: collections.Counter = collections.Counter()
+    from ..feedback.glyph_audit import db_id_for
     elog = EventLog()
     base = elog.latest_seq(batch)
     evs = []
     src = "库文一致"
+    ro = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)
     for r in todo:
         a, k = r["action"], r["key"]
         bk = k.split(":")[0]
-        tgt = EventTarget(step="glyph_audit", unit="cell", key=f"v2:{k}", book=bk)
+        iid = db_id_for(ro, k) if a in ("relabel", "relabel_auto", "evict", "evict_review") else f"v2:{k}"
+        tgt = EventTarget(step="glyph_audit", unit="cell", key=iid, book=bk)
         if a == "relabel":
-            p = {"v": "relabel", "char": r["text"], "instance_id": f"v2:{k}", "char_self": r["lib"],
+            p = {"v": "relabel", "char": r["text"], "instance_id": iid, "char_self": r["lib"],
                  "source": f"{src}:文本是人裁"}
         elif a == "relabel_auto":
-            p = {"v": "relabel", "char": r["text"], "instance_id": f"v2:{k}", "char_self": r["lib"],
+            p = {"v": "relabel", "char": r["text"], "instance_id": iid, "char_self": r["lib"],
                  "provenance": "auto", "tpl_top1": r.get("tpl_top1"), "source": f"{src}:字体模板认成文本的字"}
         elif a in ("evict", "evict_review"):
-            p = {"v": "evict", "instance_id": f"v2:{k}", "char_self": r["lib"],
+            p = {"v": "evict", "instance_id": iid, "char_self": r["lib"],
                  "source": f"{src}:" + ({"shifted": "库图错位（旧切分）", "follow_human": "库图不像人裁的字（疑似旧格号）"}.get(r["cat"], "格已不在") if a == "evict" else "库标与文本都不被字体模板支持")}
             if a == "evict_review":
                 p["review"] = True
         else:
             continue
         evs.append(make_event(batch, base + len(evs) + 1, "glyph_audit", tgt, p, actor="model"))
+    ro.close()
     if evs:
         elog.append(evs)
         res = glyph_audit([(e, None) for e in evs], db_path=str(dbp))
@@ -314,7 +327,9 @@ def _apply(todo: list[dict], batch: str, dbp) -> dict:
     st = ProductStore()
     pages = {(r["key"].split(":")[0], int(r["key"].split(":")[1])) for r in todo if r["action"] == "invalidate"}
     for bk, pg in sorted(pages):
-        done["invalidated_pages"] += bool(st.manifest(bk, "seed_admit").invalidate(page_key(pg), "库文一致：库例晚于产物"))
+        from ..products_io import DECIDE_STEPS
+        hit = [st.manifest(bk, s).invalidate(page_key(pg), "库文一致：库例晚于产物") for s in DECIDE_STEPS]   # 两名都失效
+        done["invalidated_pages"] += bool(any(hit))
     done["review_added"] = _to_review([r for r in todo if r["action"] == "review"])
     return dict(done)
 
@@ -349,9 +364,6 @@ def _to_review(rows: list[dict]) -> int:
             except (KeyError, ValueError):
                 continue
         store.save()
-        if P.sheet_path(data, text_id, chapter).exists():      # 整张单跟着重导（还没出过单的章不凭空造一张）
-            from ..cli_pending import export
-            export(store, data)
     return n
 
 
@@ -371,7 +383,8 @@ def auto_check(args, eng, steps: list[str]) -> None:
     import os
     if os.environ.get("GUJI_LIB_TEXT_CHECK", "1") == "0":
         return
-    if str(getattr(args, "pages", "")) != "all" or "seed_admit" not in steps:
+    from ..products_io import is_decide_step
+    if str(getattr(args, "pages", "")) != "all" or not any(is_decide_step(s) for s in steps):
         return
     book = eng.book.id
     try:

@@ -10,7 +10,7 @@ def v(vol, rev, main=None, pack=None, book="bk", ws=None, n=None, at=None):
     if pack:
         ex["cv.pack"] = {"label": pack}
     return {"book": book, "vol": vol, "ws": ws, "pending_review": 0 if n is None else n, "pending_at": at or T0,
-            "pending_rev": None, "extra": ex}
+            "extra": ex}
 
 
 T0 = "2026-11-27T08:00:00Z"
@@ -47,18 +47,43 @@ def test_find_stale_round_done_or_placeholder():
 
 
 def test_cv_name():
-    assert PS._cv_name(PS.DIANBEN, "044") == "vol44" and PS._cv_name("995ejelvk0", "005") == "005" and PS._cv_name("988g3f0wsu", "01") == "01"
+    dian = [("01", ["vol01"]), ("44", ["vol44"]), ("86", ["vol86"])]       # 殿本 11-30 改名 01–99，旧名在 aliases
+    assert PS._cv_name("044", dian) == "44" and PS._cv_name("86", dian) == "86" and PS._cv_name("vol86", dian) == "86"
+    assert PS._cv_name("1", dian) == "01"
+    assert PS._cv_name("005", [("005", [])]) == "005" and PS._cv_name("01", None) == "01"   # 查不到册表：册号本身
+
+
+def test_vol_filter():
+    vols = [{"book": "b", "vol": v, "ws": "w", "pending_review": 0, "pending_at": None, "extra": {}} for v in ("028", "28", "86", "96", "05")]
+
+    class C:
+        def execute(self, sql, *a):
+            class R:
+                def fetchall(_):
+                    if "progress.volume" in sql:
+                        return [tuple(v.values()) for v in vols]
+                    return []
+            return R()
+    got = PS.load(C(), ["b"], ["86", "096"])[0]
+    assert [v["vol"] for v in got] == ["86", "96"]
+    assert [v["vol"] for v in PS.load(C(), ["b"], ["28"])[0]] == ["028", "28"]
+    assert len(PS.load(C(), ["b"])[0]) == 5
+
+
+def test_vol_needs_book():
+    import pytest
+    with pytest.raises(SystemExit):
+        PS.main(["--vol", "86"])
 
 
 def test_pending_from_items_not_rev():
-    """2.7：看板待审数＝条目现算 open 数＋最后变更时间；册号 01／001 同一册；残留 pending_rev 也要清。"""
+    """2.7：看板待审数＝条目现算 open 数＋最后变更时间；册号 01／001 同一册。"""
     assert PS.vol_key("001") == PS.vol_key("01") == "1" and PS.vol_key("vol3") == "vol3"
     vols = [v("01", None, n=5), v("02", None, n=2), v("03", None, n=0, at="2026-11-26T00:00:00Z"), v("04", None)]
-    vols[3]["pending_rev"] = "004-r3"
     lists = {("bk", "1"): live(5), ("bk", "2"): live(0), ("bk", "3"): live(0)}       # 04 没有条目：不动
     lists[("bk", "4")] = live(0)
     st = PS.find_stale(vols, lists, {})["lists"]
-    assert [(x["vol"], x["open"]) for x in st] == [("02", 0), ("03", 0), ("04", 0)]
+    assert [(x["vol"], x["open"]) for x in st] == [("02", 0), ("03", 0)]
     assert PS.find_stale([v("09", None)], {}, {})["lists"] == []
 
 
@@ -76,7 +101,7 @@ def test_fix_lists_writes_open_count(monkeypatch):
     assert res == {"bk/02": "ok"}
     import json
     sql, args = calls[0]
-    assert "progress.put_volume" in sql and json.loads(args[2]) == {"pending_review": 0, "pending_at": T0, "pending_rev": None}
+    assert "progress.put_volume" in sql and json.loads(args[2]) == {"pending_review": 0, "pending_at": T0}
 
 
 def test_fix_rounds_waits_for_packs(monkeypatch):

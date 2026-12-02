@@ -6,9 +6,9 @@
 一册的收尾：
 1. 取新待审格（cv 的 ``pending-cells`` 入口，从本机现成 products 算，不取包；也可 ``--pending-json`` 直接给）；
 2. 对该册条目 ``pending_items.reconcile``（先指纹后格号，没变不动，变了 ver+1，没有的新开、开着而新单没有的 closed）；
-3. 条目一格没变：不出新单、不升 rev、不推、不发站；
-4. 有变：条目带上单格图→传 R2→存条目→导出整张单写回（**rev 不变**）→``guji db sync --only`` 只推条目文件和线上单两个文件
-   （推不成留 ``_land/needs_sync.json``，下次先补推）→只发有变的册（串行、等空闲、被取消重发）→核线上格数。
+3. 条目一格没变：不写、不推、不发站；
+4. 有变：条目带上单格图→传 R2→存条目→``guji db sync --only`` 只推条目文件（11-28 起不再导出整张单；
+   推不成留 ``_land/needs_sync.json``，下次先补推）→只发有变的册（串行、等空闲、被取消重发）→核线上格数。
 
 缺省只出计划（dry-run），``--apply`` 才真写（``guji pipeline … --land`` 只计划，``--land-apply`` 才 apply）。
 卡片字段并入次序（CV4 11-24）：pending_cells（带复审格、自检放上单的格）→卡片→复审→自检→待审原因→锚点原因→相似字字形图（见 ``prepare``）。
@@ -89,15 +89,30 @@ def write_detail(ws: Path, book: str, rows: list[dict]) -> Path:
     return f
 
 
-def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str]) -> tuple[list[dict], list[str]]:
-    """旧做法里 pending_route 把「已有人裁」的格从新单扣掉；对账后这件事归条目：条目里没有这一格（按格号）、而事件里已有人裁的，
+def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str],
+                 human_us: set[int] | None = None, us_of: dict[str, int] | None = None) -> tuple[list[dict], list[str]]:
+    """旧做法里 pending_route 把「已有人裁」的格从新单扣掉；对账后这件事归条目：条目里没有这一格、而事件里已有人裁的，
     不新开待审条目（否则「已定的格」被当新判开出来，QTW 11-24 的 61:1:7 就是这类嫌疑）。复审格（recheck）不扣。
-    ``human`` 是有人裁的格号集合（裸 id，不带册号）。返回 (留下的 cells, 被扣的格号)。"""
+    ``human`` 是有人裁的格号集合（裸 id，不带册号，cv ``human_chars`` 过绑定表后的现格号）。返回 (留下的 cells, 被扣的格号)。
+
+    **并集口径**（A1，用户 2026-11-30 定「先走并集，后续要修复」）：认格同时用两把键，任一命中就算——
+    - 「有人裁」：格号在 ``human`` 里，**或**这一格的 u（``us_of[格号]``）在 ``human_us``（人裁格的 u 集合）里；
+    - 「已有条目」：格号在条目里，**或**这一格的 u 在条目的 u 里（条目停在旧格号、同 u：格号漂了也算有，别当「没条目」扣掉，
+      否则 reconcile 会把那个条目当「机器不再判待审」关掉）。
+    不传 ``human_us``／``us_of`` 时与旧口径逐位相同；册没有字格身份账时 ``us_of`` 为空，也退化成旧口径。
+    **只按 u 不行**：库里落定事件 60% 没有 u（11-25 前约 80%），条目也有没 u 的，只按 u 会漏扣约 90%（见审计报告 A1）。
+    **后续要修复**：等事件和条目的 u 补齐后，把「按格号」那把键退成兜底（审计报告第九节 A1）。"""
     have = {r["cell"] for r in store.items.values()}
+    have_u = {r["u"] for r in store.items.values() if r.get("u") is not None}
+    hu = human_us or set()
+    uo = us_of or {}
     keep, drop = [], []
     for c in cells:
         cell = P.norm_cell(c.get("cell") or "")
-        if cell in human and cell not in have and not c.get("recheck"):
+        u = uo.get(cell)
+        hit = cell in human or (u is not None and u in hu)
+        had = cell in have or (u is not None and u in have_u)
+        if hit and not had and not c.get("recheck"):
             drop.append(cell)
         else:
             keep.append(c)
@@ -105,7 +120,7 @@ def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str]) -> tupl
 
 
 #: 这些键有变要写（网站看得见的候选字、AI 摘要）；doc 里别的键只是噪声，不单独触发写
-VISIBLE_KEYS = ("alt", "ai", "dnote", "dout", "refs")
+VISIBLE_KEYS = ("alt", "cands", "ai", "dnote", "dout", "refs")
 
 
 def alt_changed(old: P.ItemStore, new: P.ItemStore, cells: list[str]) -> list[str]:
@@ -117,6 +132,7 @@ def alt_changed(old: P.ItemStore, new: P.ItemStore, cells: list[str]) -> list[st
         if not (o and n):
             continue
         od, nd = o[0].get("doc") or {}, n[0].get("doc") or {}
+        # alt（旧候选）按列表比；cands（cands/1，网站优先读它）与摘要类键按值比。只有 cands 变了也要写（清理审计 3.1）
         if any((od.get(k) or []) != (nd.get(k) or []) for k in ("alt",)) \
                 or any(od.get(k) != nd.get(k) for k in VISIBLE_KEYS[1:]) \
                 or ((nd.get("ctx") or {}).get("src") == "punct_llm" and od.get("ctx") != nd.get("ctx")):
@@ -134,24 +150,6 @@ def repair_reopened(store: P.ItemStore, by: str = "") -> list[str]:
             store.put(r, op="machine:restore-resolved", by=by, why="land: 误重开还原（人裁格补 alt 不改状态）", state="resolved")
             out.append(r["cell"])
     return out
-
-
-def sheet_stale(data: Path, text_id: str, chapter: str, store: P.ItemStore) -> list[str]:
-    """条目（派生源）与线上单（pending.json）不一致的格：条目有 alt、单上没有或不同（QTW 11-25 002:204:6:3）。"""
-    f = P.sheet_path(data, text_id, chapter)
-    if not f.exists():
-        return []
-    try:
-        sheet = json.loads(f.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    on = {c.get("id"): c for c in sheet.get("cells") or []}
-    out = []
-    for r in store.by_state(*P.SHOWN):
-        want = (r.get("doc") or {}).get("alt") or []
-        if want and r["id"] in on and (on[r["id"]].get("alt") or []) != want:
-            out.append(r["cell"])
-    return sorted(out)
 
 
 def cache_is_cold(ws: Path, book: str, enough: int = 20) -> bool:
@@ -267,57 +265,24 @@ def upload_sprites(sprites: list[dict], files_dir: Path) -> dict:
     return stats
 
 
-def with_released(ws: Path, book: str, sheet: dict) -> dict:
-    """单头 ``released``＝放行格的 AI 摘要 ``[{u, ai}]``（GM3 11-27）：从本机中心库副本的 notes 现算，单上已有的格不重复；
-    没有 notes 就保持单头原有的 released。"""
-    from .review.dian_trace import released_list
-    idx = _E.load_dian(ws, book)
-    if not idx:
-        return sheet
-    ids = set()
-    for c in sheet.get("cells") or []:
-        ids |= {c.get("cell"), f"{book}:{c.get('cell')}"}
-    rel = released_list(idx, ids)
-    if rel:
-        sheet["released"] = rel
-    return sheet
-
-
 def apply_changes(ws: Path, book: str, *, data: Path, text_id: str, chapter: str, work: P.ItemStore, sprites: list[dict],
                   files_dir: Path | None, sync: bool = True) -> dict:
-    """有变的册落地：条目带上单图 → 传 R2 → 存条目 → 导出整张单写回（**rev 不变**）→ 只推这两个文件（``db sync --only``）。"""
-    sheet_p = P.sheet_path(data, text_id, chapter)
-    if not sheet_p.exists():
-        raise SystemExit(f"✗ {book} 没有线上单 {sheet_p}（先 db pull --only 或整体 pull 一次）：land 只在原 rev 上就地改条目，不出新单")
-    head = json.loads(sheet_p.read_text(encoding="utf-8"))
+    """有变的册落地：条目带上单图 → 传 R2 → 存条目 → 只推条目文件（``db sync --only``）。
+
+    不再导出整张单：网站由 Worker 直接读库里的条目现拼（``/v1/web/pending-doc``），单格图由 proofing-sync 按条目登记发 COS。"""
     out: dict = {"sprites_attached": attach_sprites(work, sprites, os.environ.get("GUJI_ACTOR", ""))}
     if files_dir and sprites:
         out["uploaded"] = upload_sprites(sprites, files_dir)
     out["written"] = work.save()
-    sheet = with_released(ws, book, P.export_sheet(work, head))
-    atomic_write(sheet_p, json.dumps(sheet, ensure_ascii=False))
-    out["cells"] = len(sheet["cells"])
+    out["cells"] = len(work.by_state(*P.SHOWN))
     if sync:
-        rels = [str(P.items_path(data, text_id, chapter).relative_to(data)), str(sheet_p.relative_to(data))]
+        rels = [str(P.items_path(data, text_id, chapter).relative_to(data))]
         marker = ws / "reports" / book / "_land" / "needs_sync.json"
         atomic_write(marker, json.dumps({"rels": rels}))      # 推成才删；没推成下次先补推（对账本身已落本机，重算会是「没变」）
         out["synced"] = db_only(ws, "sync", rels) == 0
         if not out["synced"]:
-            # 现行单（pending.json）是条目派生的文件：收单线等刚推过它，两边都改会 SyncConflict。以库为准重派生——
-            # 先拿库里的单（--force），条目文件按追加合并推上去，再用合并后的条目重新导出单、推回。
-            print(f"⚠ {book} 现行单与库里冲突，以库为准重派生（条目按追加合并）", file=sys.stderr)
-            if db_only(ws, "pull", [rels[1]], force=True) == 0 and db_only(ws, "sync", [rels[0]]) == 0:
-                merged = P.ItemStore.open(data, text_id, chapter)
-                head2 = json.loads(sheet_p.read_text(encoding="utf-8"))
-                sheet = with_released(ws, book, P.export_sheet(merged, head2))
-                sheet_p.write_text(json.dumps(sheet, ensure_ascii=False), encoding="utf-8")
-                out["cells"] = len(sheet["cells"])
-                out["synced"] = db_only(ws, "sync", rels) == 0
-                out["rederived"] = True
-        if out["synced"]:
-            marker.unlink(missing_ok=True)
-        else:
-            raise SystemExit(f"✗ {book} db sync --only 没成：条目与单已写本机，修好后重跑同一条命令（对账是幂等的）")
+            raise SystemExit(f"✗ {book} db sync --only 没成：条目已写本机，修好后重跑同一条命令（对账是幂等的）")
+        marker.unlink(missing_ok=True)
     return out
 
 
@@ -338,35 +303,6 @@ from . import land_enrich as _E
 APPLY_READY = not _E.PENDING_STEPS   # 卡片字段还有没并进 doc 的步（见 land_enrich.PENDING_STEPS）前，doc 级的「改」不可信，不开 --apply
 
 
-def rev_votes_on(text_id: str, rev: str, fetch=None) -> int:
-    """中心库网站收件箱里，仍按「单版 rev＋格号」记的、投在这个 rev 上的票数（不含按条目记的）。
-    挪格而 rev 不升时，这些票的格号会落到新格号上的别的字（CV4 11-24）。读失败就抛，不当作 0。"""
-    from .feedback import web_inbox as WI
-    rows = (fetch or (lambda: WI.fetch("cellreview", text_id)[0]))()
-    files = WI.rev_files(rows, text_id)
-    return len(files.get(f"{rev}.jsonl", []))
-
-
-def move_guard(plan: dict, text_id: str, rev: str | None, fetch=None) -> dict | None:
-    """一册有格号挪动且该章仍有按当前 rev 记的票 → 拒绝 apply（要先把票落成人裁再对账，或升 rev）。返回拒绝说明，没事返回 None。"""
-    if not plan["挪格"]:
-        return None
-    if not rev:
-        return {"why": "有格号挪动，但线上单没有 rev，核不了按 rev 记的票", "moved": plan["挪格"][:10]}
-    n = rev_votes_on(text_id, rev, fetch)
-    if n:
-        return {"why": f"有格号挪动 {len(plan['挪格'])} 格，且线上单 {rev} 上还有 {n} 条按「单版＋格号」记的票：不升 rev 就地改会让这些票落到别的字上。"
-                       f"先 guji collect 把票落成人裁，或这册改走升 rev 的老换单路径", "moved": plan["挪格"][:10], "rev_votes": n}
-    return None
-
-
-def _sheet_stale_now(data: Path, text_id: str, chapter: str) -> bool:
-    try:
-        return bool(sheet_stale(data, text_id, chapter, P.ItemStore.open(data, text_id, chapter)))
-    except (OSError, SystemExit):
-        return False
-
-
 def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, apply: bool, by: str,
          digest: str | None = None, pull: bool = False, files_dir: Path | None = None, sync: bool = True,
          human: set[str] | None = None) -> dict:
@@ -375,22 +311,25 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     from .datastore.workcopy import data_dir
     data = data_dir(ws)
     items_rel = str(P.items_path(data, text_id, chapter).relative_to(data))
-    if digest and digest == last_digest(ws, book) and not alt_pending(ws, book, text_id, chapter, res) and not _sheet_stale_now(data, text_id, chapter):
+    if digest and digest == last_digest(ws, book) and not alt_pending(ws, book, text_id, chapter, res):
         return {"book": book, "changed": False, "skipped": "digest", "summary": "digest 同上次，整册跳过", "items_path": items_rel}
     marker = ws / "reports" / book / "_land" / "needs_sync.json"
-    sheet_rel0 = str(P.sheet_path(data, text_id, chapter).relative_to(data))
     if apply and sync and marker.exists():                       # 上次本机写好了但没推成：先补推
-        rels = (read_json(marker, {}) or {}).get("rels") or [items_rel, sheet_rel0]      # 标记坏了：重推本章两个文件
+        rels = (read_json(marker, {}) or {}).get("rels") or [items_rel]      # 标记坏了：重推本章条目文件
         if db_only(ws, "sync", rels):
             raise SystemExit(f"✗ {book} 上次没推成的条目文件这次还是推不上（--only {rels}）")
         marker.unlink(missing_ok=True)
-    sheet_rel = str(P.sheet_path(data, text_id, chapter).relative_to(data))
-    if pull and db_only(ws, "pull", [items_rel, sheet_rel, "feedback/events/"] if human is not None else [items_rel, sheet_rel]):
-        print(f"⚠ {book} 条目文件／线上单没拉成（--only {items_rel} {sheet_rel}）：按本机现有的对账", file=sys.stderr)
+    if pull and db_only(ws, "pull", [items_rel, "feedback/events/"] if human is not None else [items_rel]):
+        print(f"⚠ {book} 条目文件没拉成（--only {items_rel}）：按本机现有的对账", file=sys.stderr)
     store = P.ItemStore.open(data, text_id, chapter)
     deducted: list[str] = []
     if human is not None and res and res.get("cells"):
-        kept, deducted = human_deduct(store, res["cells"], human)
+        from .u_stamp import u_map_lenient
+        # 并集口径要的 u：人裁格的 u 集合、本次每格的 u。宽松取（账里没这格不抛、不挡 land）；册没账两边都空，退化成按格号
+        us_h, _ = u_map_lenient(book, sorted(human))
+        us_c, _ = u_map_lenient(book, [c.get("cell") or c.get("a") or "" for c in res["cells"]])
+        kept, deducted = human_deduct(store, res["cells"], human, human_us=set(us_h.values()),
+                                      us_of={P.norm_cell(k): v for k, v in us_c.items()})
         res = {**res, "cells": kept}
     from .u_stamp import u_map
     us = u_map(book, [c.get("cell") or c.get("a") or "" for c in res["cells"]])   # 册有字格身份账才有（T2），没账空
@@ -402,32 +341,15 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     alt_chg = alt_changed(store, plan["_store"], plan["改"])      # 相似字（alt）空→有、或变了：要写，别当「只是 doc 噪声」
     if alt_chg:
         structural.append("alt")
-    stale = sheet_stale(data, text_id, chapter, plan["_store"])          # 条目有 alt、线上单没有：单要重派生
-    if stale:
-        structural.append("sheet")
     if restored:
         structural.append("restore")
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
-    out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "sheet_stale": stale, "restored": restored,
+    out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
-           "doc_only": [] if structural else plan["改"],
-           # 挪格：条目没升 rev 时，按「rev＋格号」记的旧票会落到新格号上的别的字（CV4 答复）——要升 rev，或确认该章按单版票为 0
-           "needs_rev_bump_check": bool(plan["挪格"])}
-    if out["changed"] and plan["挪格"]:                 # 计划模式也先报：挪格＋按旧 rev 记的票，apply 会拒绝这册
-        head = P.sheet_path(data, text_id, chapter)
-        rev = json.loads(head.read_text(encoding="utf-8")).get("rev") if head.exists() else None
-        try:
-            blocked = move_guard(plan, text_id, rev)
-        except Exception as e:  # noqa: BLE001 —— 读不到收件箱就按有风险处理，不当 0
-            blocked = {"why": f"有格号挪动，但读不了网站收件箱核按 rev 记的票（{type(e).__name__}）", "moved": plan["挪格"][:10]}
-        if blocked:
-            out["blocked"] = blocked
+           "doc_only": [] if structural else plan["改"]}
     if apply:
         if not APPLY_READY:
             raise SystemExit("✗ --apply 暂不开放：卡片字段还有没并进条目 doc 的步（见 land_enrich.PENDING_STEPS）")
-        if out.get("blocked"):
-            out["written"] = 0
-            return out                           # 拒绝：不写条目、不落定；cmd_land 汇总列出
         if out["changed"]:
             out.update(apply_changes(ws, book, data=data, text_id=text_id, chapter=chapter, work=plan["_store"],
                                      sprites=list((res or {}).get("sprites") or []), files_dir=files_dir, sync=sync))
@@ -436,21 +358,22 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     return out
 
 
-def verify_live(text_id: str, n: int, want_cells: int | None, minutes: float = 6.0) -> bool:
-    """线上单的格数＝本地导出的格数（rev 没升，只能这样核）；CDN 缓存最多等几分钟。"""
+def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: float = 6.0) -> bool:
+    """发站后从读者侧看：网站 ``/api/pending`` 取得到这一章（由条目现拼，只含开着、没落定的格，数目不必等于本地条目数，所以不比格数）。"""
     import time
     import urllib.request
-    from .swap import LIVE
+    from .swap import SITE_PENDING
     end = time.time() + minutes * 60
     while True:
         try:
-            with urllib.request.urlopen(LIVE.format(text_id=text_id, n=n) + f"?x={int(time.time())}", timeout=30) as r:
-                if want_cells is None or len(json.load(r).get("cells") or []) == want_cells:
+            with urllib.request.urlopen(SITE_PENDING.format(text_id=text_id, n=n) + f"&x={int(time.time())}", timeout=30) as r:
+                if isinstance(json.load(r).get("cells"), list):
                     return True
         except Exception:  # noqa: BLE001
             pass
         if time.time() > end:
             return False
+        print(f"  核线上 {text_id} 册 {n}：还没读到，{int(end - time.time())} 秒内每 20 秒再试", file=sys.stderr, flush=True)
         time.sleep(20)
 
 
@@ -559,15 +482,70 @@ def alt_pending(ws: Path, book: str, text_id: str, chapter: str, res: dict | Non
     return any(cell in have for cell in hand_without_alt(ws, book, text_id, chapter))
 
 
+CANDS_TIMEOUT = 40 * 60
+
+
+def cands_prereqs_missing(ws: Path, book: str) -> str | None:
+    """候选字线现算（`audit cands`）要的东西齐不齐；缺了返回一句原因，齐了返回 None。
+    要：①这册的字块缓存（`<ws>/cache/<册>`，空就取不到字块图）；②cv 能 import 候选字模块（装了 torch）；③CNN 权重与全字表向量索引
+    （`guji model fetch`、`guji cache pull-rare-index`）。缺了不去跑：`audit cands` 最长 40 分钟，缺环境的机器白等一次又出不来
+    （清理审计 11-29：缺省开 cands 但不拖慢缺环境的机器）。"""
+    if cache_is_cold(ws, book):
+        return f"{book} 字块缓存是空的（先 cache warm）"
+    try:
+        from ._cv import cands_prereq_missing
+        return cands_prereq_missing()          # cv：CNN 权重、全字表向量索引
+    except Exception as e:           # noqa: BLE001  没装 torch／cv 太旧没有这个名字：当缺环境，不拦 land
+        return f"候选字模块不可用（{type(e).__name__}: {str(e)[:60]}）"
+
+
+def ensure_cands(ws: Path, book: str) -> bool:
+    """候选字线：给这册待审卡现算 cands/1（``guji audit cands``：3c 按图候选＋4b 上下文排序，不重跑整册），
+    读 ``cards.alt.json`` 的卡、写 ``cards.cands.json``，``load_cards`` 再并进条目 doc。缺字块图、缺 r5／全字表向量包、
+    超时都只告警、不拦 land（卡上没有 cands，网站退回旧候选；条目里原有的 cands 由 keep_old_alt 保留）。"""
+    rep = ws / "reports" / book
+    alt_f = rep / f"{book}.cards.alt.json"
+    cmd = [sys.executable, "-m", "open_guji_cv.cli_v2", "audit", "cands", book, "-w", str(ws), "--cards-out", str(rep / f"{book}.cards.cands.json")]
+    if alt_f.exists():
+        cmd += ["--cards", str(alt_f)]
+    try:
+        rc = subprocess.run(cmd, env={**os.environ, "GUJI_WORKSPACE": str(ws)}, timeout=CANDS_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        print(f"⚠ {book} audit cands 超时（{CANDS_TIMEOUT // 60} 分钟），这次不带 cands", file=sys.stderr)
+        return False
+    if rc:
+        print(f"⚠ {book} audit cands 没出（退出码 {rc}；缺字块图或向量包？guji cache pull-rare-index），这次不带 cands", file=sys.stderr)
+    return not rc
+
+
+def maybe_ensure_cands(ws: Path, book: str, a) -> str:
+    """按旗决定要不要现算候选字：`--audit-cands` 强制跑；`--no-audit-cands` 不跑；都没给＝自动，前置条件齐了才跑、缺了跳过并说一句。
+    → "forced"／"off"／"auto"／"skipped"（给测试和日志看）。"""
+    if getattr(a, "audit_cands", False):
+        ensure_cands(ws, book)
+        return "forced"
+    if getattr(a, "no_audit_cands", False):
+        return "off"
+    why = cands_prereqs_missing(ws, book)
+    if why:
+        print(f"ⓘ {book} 不现算候选字 cands/1：{why}；条目里原有的 cands 保留（keep_old_alt），要强制跑加 --audit-cands", file=sys.stderr)
+        return "skipped"
+    ensure_cands(ws, book)
+    return "auto"
+
+
 def keep_old_alt(store: P.ItemStore, cells: list[dict]) -> list[dict]:
     """新判里这格没算出 alt（卡片对不上、audit alt 没出）：宁可保留条目里原有的 alt，也不要冲掉（QTW 11-25：019/027 册 22 格候选字没了）。"""
     out = []
     for c in cells:
-        if not c.get("alt"):
+        if not c.get("alt") or not c.get("cands"):
             live = store.find(c.get("cell") or "")
-            old = (live[0].get("doc") or {}).get("alt") if live else None
-            if old:
-                c = {**c, "alt": old}
+            odoc = (live[0].get("doc") or {}) if live else {}
+            if not c.get("alt") and odoc.get("alt"):
+                c = {**c, "alt": odoc["alt"]}
+            # 候选字线 cands/1 同理：这次没现算（cards.cands.json 缺、换了台机器 land）就留条目里原有的，别让卡上的候选当天消失
+            if not c.get("cands") and odoc.get("cands"):
+                c = {**c, "cands": odoc["cands"]}
         out.append(c)
     return out
 
@@ -599,6 +577,7 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
     added = _E.seg_added_cells(rows, kinds, {c["cell"] for c in res["cells"]})
     if added:
         res = cv_pending_cells(ws, book, out_dir, extra=list(rc) + hand + added)
+    cv_reasons = _E.cv_reason_snapshot(res["cells"])      # cv 收尾直写的送审原因（merge_cards 之前取）
     gone = [h for h in hand if h not in {c["cell"] for c in res["cells"]}]
     if gone:           # cv 没给这些格（取不到格图／不在册）：条目不会对账，也补不上 alt
         print(f"⚠ {book} 有 {len(gone)} 个开着没相似字的条目，cv 没给出它们的格（取不到格图？先 source pull＋cache warm）：{gone[:8]}", file=sys.stderr)
@@ -611,6 +590,7 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
             lines = Path(a.recheck).read_text(encoding="utf-8").splitlines() if a.recheck else []
             extra_f.write_text("\n".join(lines + hand) + "\n", encoding="utf-8")
         ensure_alt_cards(ws, book, [c["cell"] for c in res["cells"]], str(extra_f) if extra_f else None, need_alt=hand)
+    maybe_ensure_cands(ws, book, a)
     from .u_stamp import u_map
     us0 = u_map(book, [c["cell"] for c in res["cells"]])
     cells = _E.merge_cards(res["cells"], _E.load_cards(ws, book), _E.load_dian(ws, book), us0, book)    # 点校 AI 摘要按（册，u）挂
@@ -618,7 +598,10 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
         cells = _E.merge_recheck(cells, rc)
     if rows:
         cells, _ = _E.apply_seg(cells, rows, kinds, set(added))
-    cells = _E.add_causes(cells, products, book)
+    cells = _E.add_causes(cells, products, book, cv_reasons=cv_reasons, cause_db=ws / "output" / "glyph.db")
+    if cv_reasons:                      # 过渡期对账：cv 直写的原因与 manager 反推的差异表（一两轮后切读产物）
+        stat = _E.write_reason_diff(out_dir / "pending-reason-diff.tsv", book, cells, cv_reasons)
+        print(f"  {book} 送审原因对账：cv 直写 {stat['cv_written']} 格，与 manager 反推不同 {stat['differ']} 格（{out_dir / 'pending-reason-diff.tsv'}）", file=sys.stderr)
     if a.export_char and a.text_vdir:
         cells, _ = _E.anchor_reasons(cells, Path(a.export_char), Path(a.text_vdir), chapter_of(book))
     cells, alt_sprites = _E.alt_glyph_images(cells, out_dir)
@@ -648,6 +631,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--disk-report", action="store_true", help="只列工作区／数据目录／book-text 各项占多大、哪些能删，不动任何东西")
     p.add_argument("--keep-files", action="store_true", help="每册收完不清 _packs／导出／单格图（缺省清，盘紧的执行机用）")
     p.add_argument("--no-audit-alt", action="store_true", help="卡片缺格时不自动先跑 guji audit alt")
+    p.add_argument("--audit-cands", action="store_true", help="强制先给待审卡现算候选字 cands/1（guji audit cands），不管前置条件齐不齐（最长 40 分钟）；缺省是自动：字块图、CNN 权重、全字表向量索引都在才算，缺了跳过并说明")
+    p.add_argument("--no-audit-cands", action="store_true", help="不现算候选字 cands/1（条目里原有的保留）")
     p.add_argument("--no-enrich", action="store_true", help="不并卡片字段（只比结构：增减、挪格、图变）")
     p.add_argument("--apply", action="store_true", help="真写条目文件（缺省只出计划）")
     p.add_argument("--run", nargs=argparse.REMAINDER, default=None,
@@ -752,7 +737,7 @@ def cmd_land(a) -> int:
                  pull=not a.no_pull and not a.pending_json, files_dir=files_dir if not a.pending_json else None,
                  human=None if (a.pending_json or a.no_human_deduct) else human_cells(ws, b))
         results.append(r)
-        if not a.keep_files and (a.apply or not r["changed"]) and not r.get("blocked") and not (a.text or a.text_apply):
+        if not a.keep_files and (a.apply or not r["changed"]) and not (a.text or a.text_apply):
             freed = clean_book(ws, b, a.clean_products)         # 写文本那步还要用导出，开了 --text 的整趟结束后再清
             if freed > 0.01:
                 print(f"  {b} 清理释放 {freed:.2f} GB", file=sys.stderr)
@@ -762,13 +747,12 @@ def cmd_land(a) -> int:
         if not a.keep_files and a.apply:
             for b in books:
                 clean_book(ws, b, a.clean_products)
-    blocked = {r["book"]: r["blocked"] for r in results if r.get("blocked")}
-    for b, v in blocked.items():
-        print(f"✗ {b} 拒绝 apply：{v['why']}（挪格 {v['moved']}）", file=sys.stderr)
-    changed = [r["book"] for r in results if r["changed"] and r["book"] not in blocked]
-    print(json.dumps({"changed": changed, "unchanged": [r["book"] for r in results if not r["changed"]], "blocked": blocked}, ensure_ascii=False))
+    changed = [r["book"] for r in results if r["changed"]]
+    print(json.dumps({"changed": changed, "unchanged": [r["book"] for r in results if not r["changed"]]}, ensure_ascii=False))
     if a.apply and changed and not a.no_publish:
         from .swap import publish_batch, vol_no
+        print(f"发站：{len(changed)} 册（{','.join(changed)}）排队等发站空闲、发完还要核线上，可能要几十分钟，期间没有输出是正常的；每册发完会打结论",
+              file=sys.stderr, flush=True)
         concl = publish_batch(changed, a.text_id)              # 串行、等空闲、被取消重发；只发有变的册，一次一批
         print(f"发站 {','.join(changed)}：{concl}", file=sys.stderr)
         purge_only = False
@@ -788,7 +772,7 @@ def cmd_land(a) -> int:
             if bad:
                 print(f"⚠ 线上格数与本地不符：{' '.join(bad)}（CDN 缓存？几分钟后再核）", file=sys.stderr)
                 return 3
-    return 4 if blocked else 0
+    return 0
 
 
 COMMANDS = {"land": (add_parser, cmd_land)}

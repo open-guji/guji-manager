@@ -83,19 +83,80 @@ def _expect(table_pages: list[dict], path: str | None, skip: str | None = None) 
     print(f"  ✓ {len(table_pages) - len(skipped)} 页与 {Path(path).name} 逐字节相同{note}")
 
 
+def _aliases(book: str) -> list[str]:
+    """册 yaml 的 ``aliases``（册号位数统一改名留下的旧名）；读不到就空。"""
+    try:
+        from ._cv import book_yaml_path
+        import yaml
+        d = yaml.safe_load(book_yaml_path(book).read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001
+        return []
+    al = d.get("aliases") or []
+    return [str(a) for a in (al if isinstance(al, list) else [al])]
+
+
+def digit_variants(book: str) -> list[str]:
+    """册名的同册序不同位数写法（R2 指针只增不改，册号改过位数后指针还在旧名下）：
+    `2` → `02`、`002`；`02` → `2`、`002`；殿本 `01` → 另加 `vol01`、`vol1`；`vol01` → `01`、`1`…。不含自己。"""
+    import re
+    m = re.fullmatch(r"(vol)?0*(\d+)", str(book))
+    if not m:
+        return []
+    n = int(m.group(2))
+    out = []
+    for x in (str(n), f"{n:02d}", f"{n:03d}", f"vol{n:02d}", f"vol{n}"):
+        if x != book and x not in out:
+            out.append(x)
+    return out
+
+
+def _resolve_alias(src, S, ws: str, book: str) -> tuple[str, str]:
+    """R2 指针按现名找；没有就按册 yaml 的 aliases 找旧名的指针（11-28 北行 bxgb→1 改名后 #18346 取原图 404），
+    再没有按册序数值换位数找（12-01 脉经 `2` 只有 `02` 的指针，CV2 cut-2d 取不到原图）。"""
+    try:
+        return S.resolve(src, ws, book)
+    except FileNotFoundError as e:
+        for old in [*_aliases(book), *(x for x in digit_variants(book) if x not in _aliases(book))]:
+            try:
+                got = S.resolve(src, ws, old)
+            except FileNotFoundError:
+                continue
+            print(f"⚠ R2 没有 {ws}/{book} 的原图登记，按旧名 {old} 的登记取（补登记：rename_volume --apply 会写新名指针）",
+                  file=sys.stderr)
+            return got
+        raise e
+
+
 def _locate(src, S, book: str) -> tuple[str, str]:
     """册 → (书 id, R2 册号)。R2 指针（`by-ws/<ws>/<册>.json`）只增不改，所以册号改了位数（全唐文 01→001，
     2026-11-03）指针还指旧号：册配置有 `book_id` 与册序、且与指针是同一书同一册序时，按配置的位数取
     （`core/volume_id`）；对不上（换图源等特例）以指针为准。"""
     from ._cv import volume_of
-    book_id, vol = S.resolve(src, _ws_id(), book)
+    book_id, vol = _resolve_alias(src, S, _ws_id(), book)
     try:
         v = volume_of(book)
     except Exception:  # noqa: BLE001 —— 读不到配置就照指针
         return book_id, vol
-    if v.book_id == book_id and v.volume is not None and v.volume == int(vol) and v.label != vol:
+    if v.book_id == book_id and v.volume is not None and v.volume == int(vol) and v.label != vol \
+            and _has_tables(src, S, book_id, v.label) is not False:
         return book_id, v.label
     return book_id, vol
+
+
+def _has_tables(src, S, book_id: str, vol: str) -> bool | None:
+    """R2 里有没有这册号的页表（`pages/<书id>/<册>/`）。读不到（旧桩、没权限）返回 None＝不知道，照旧按配置位数。
+    脉经册名 11-27 改成 `2`，R2 页表仍在 `02` 下：按配置位数取会扑空（12-01 CV2），这时以指针的册号为准。"""
+    try:
+        pre = S.table_prefix(book_id, vol)
+    except ValueError:                                    # R2 不收这种册号（如一位数 `2`），必然没有
+        return False
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        rows = src._call("GET", "/v1/packs", query={"bucket": "main", "prefix": pre})["packs"]
+    except Exception:  # noqa: BLE001
+        return None
+    return bool(rows)
 
 
 def cmd_pull(args) -> None:
