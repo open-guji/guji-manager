@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM4）：`collect-all` 的 CV_TAG v0.10.7→v0.10.19（史記 dry-run 验的版本）；史記 988g3f0wsu 移出排除名单，恢复定时收单。
 ## [0.7.82] - 2026-12-02
 
 - PATCH（12-02，GM2，用户 11:21Z 点卡定）：`levels.LEVEL_BATCH_OVERRIDES` 加 `SJ-cmp-1201-`、`SJ-歸一-1127`、`SJ-tail-1201-`（史記 SJ 自判／模型写却记成 human 的批）改判 ai；cv、中心库同表（guji-workspace-data `2026-12-02-events-level-sj-cmp-1201.sql`）。
