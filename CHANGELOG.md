@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM4）：dryguard 补闸：snap 推分支、snap watch、部署记录 git push、uid promote → db push 在演练下直接报错。
 ## [0.7.84] - 2026-12-02
 
 - 从 dev df90c957 切（#1626 job submit --book-code；#1628 u 回填排除名单；#1623 铺底包混版本也拦按页补跑；#1629 do_book git 报错带 stderr 并脱敏；#1622 dryguard 演练总闸；#1631 等 collect-all）。

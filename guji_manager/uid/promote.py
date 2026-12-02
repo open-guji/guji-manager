@@ -80,6 +80,8 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     if renamed:
         out["renamed_ids"] = len(renamed)
     if push and (status != "unchanged" or renamed):
+        from .. import dryguard
+        dryguard.guard("uid promote → db push")
         ok, msg = _db("push", book, ws, env)
         if not ok:
             out.update(status="push_failed", msg=msg)
