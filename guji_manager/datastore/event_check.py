@@ -6,7 +6,8 @@
 
 - 事件形状的流（``feedback/{events,vision,rulings,vis_glyph,wenyi}/*.jsonl``，与 ``feedback.lint`` 同一批目录）里
   **这次要新写或改写的行**按 cv ``Event`` 模型校验（``actor``、``kind`` 按枚举，``target`` 必填等）；
-- ``payload.level``／``payload.channel`` 写了就必须在枚举里（``feedback.levels.PROVENANCE_LEVELS／CHANNELS``）。
+- ``payload.level``／``payload.channel`` 写了就必须在枚举里（``feedback.levels.PROVENANCE_LEVELS／CHANNELS``）；
+- 组合（12-02，CV4 要）：``actor=model`` 不许配 ``payload.level=human``。
 
 不合规整次拒推（``InvalidEventRefused``），报清每条的文件:行、事件 id、批次和原因。库里已有、这次没动的行不查
 （存量坏行另行处理，不在推库时顺手改）。应急放行 ``GUJI_ALLOW_INVALID_EVENTS=1``（只给知道自己在干什么的人）。
@@ -68,6 +69,10 @@ def check_event(rec) -> str | None:
         return f"payload.level={p['level']!r} 不在 {levels} 里"
     if p.get("channel") not in (None, "") and p["channel"] not in channels:
         return f"payload.channel={p['channel']!r} 不在 {channels} 里"
+    if rec.get("actor") == "model" and p.get("level") == "human":
+        # 来源三字段组合（12-02，CV4 要）：模型写的不能自称人裁。史記 SJ-歸一-1127 2,138 条就是这样进的库。
+        # 人授意的重写／重绑照抄人裁时 actor 写 user、reviewer 写原 by（ruling_anchor／ruling_hits 的做法）。
+        return "actor=model 却写 payload.level=human（模型写的不能记成人裁；照抄人裁请写 actor=user＋reviewer）"
     return None
 
 
