@@ -48,6 +48,24 @@ def books_with_votes(exclude: set[str]) -> dict[str, int]:
     return {r[0]: r[1] for r in rows if r[0] and r[0] not in exclude}
 
 
+LEDGER_REPORT = ("收件箱票", "旧单挡下", "有效票", "票早于人裁", "写人裁", "已一致", "写book-text")
+
+
+def ledger_lines(led, num) -> list[str]:
+    """真收摘要里的票账：逐册＋合计，七项口径（12-02 定）。单位见 collect.LEDGER_COLS：票按人×格；让位、写人裁、已一致、写book-text 按格。
+    只在有票的册出一行（全 0 的册不列，免得 60 册刷屏）；没有册进 collect 就写一句。"""
+    def fmt(rows):
+        return "｜".join(f"{k.replace('票早于人裁', '让位')} {sum(num(r, k) for r in rows)}" for k in LEDGER_REPORT)
+    if not led:
+        return ["  票账：本趟没有册进 collect"]
+    out = ["  票账（七项：收件箱票｜旧单挡下｜有效票｜让位｜写人裁｜已一致｜写book-text）："]
+    for r in led:
+        if any(num(r, k) for k in LEDGER_REPORT):
+            out.append(f"  - 册 {r['册']}：{fmt([r])}")
+    out.append(f"  - 合计：{fmt(led)}")
+    return out
+
+
 def ws_index() -> dict[str, tuple[str, str]]:
     """书 ID → (中心库工作区 id, 工作区目录名)。工作区 id 多数等于书 ID，但殿本（siku-zongmu）、北行（beixing-guben）是短 id：
     书 ID 取自 ① 工作区 id 本身像书 ID ② 目录名 `<书ID>-<书名>` 的前缀 ③ workspace.yaml 的 text_id。"""
@@ -189,6 +207,7 @@ def main():
             wrote = [r for r in led if num(r, "写人裁") or num(r, "写book-text")]
             still = [r["册"] for r in led if r.get("状态") == "blocked"]
             summary.append(f"## {book_id}（{dirs[book_id][1]}）：票 {voted[book_id]}，本轮有落格 {len(wrote)} 册，仍被挡 {still or '无'}")
+            summary += ledger_lines(led, num)
             dry_ = bool(os.environ.get("COLLECT_DRY"))
             tail = [l for l in out.splitlines() if l.strip()][-(400 if dry_ else 12):]          # collect 输出末 12 行：看没落格是没新票、还是被挡；演练多留（要看「不采信」「blocked」原因）
             summary.append("  collect 末尾：" + " ｜ ".join(l.strip()[:(500 if dry_ else 120)] for l in tail))
