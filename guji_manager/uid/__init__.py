@@ -45,7 +45,8 @@ def _base_line(led: Ledger, page: int, cut_sha: str | None) -> tuple[dict | None
     同一份 Step3 切分可能连着入账几次（12-02 脉经第 2 册 p17：pipeline 末尾钩子、9 秒后推包又一次，只是字块戳不同）。
     后一次要和上一份**不同的**切分对照，不拿前一次自己写的行当底：前一次若入错（字块没重跑、框张冠李戴），以它为底会把错固化，
     还会给没动的格再发新号。"""
-    rows = [d for d in led.lines if int(d["page"]) == int(page)]
+    from .ledger import is_view
+    rows = [d for d in led.lines if int(d["page"]) == int(page) and not is_view(d)]
     part = _cut_part(cut_sha)
     same: list[dict] = []
     while rows and part and _cut_part(rows[-1].get("cells_sha")) == part:
@@ -124,6 +125,56 @@ def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt) -> PageMatc
     return PageMatch(map=umap, lineage=lineage, via=via)
 
 
+def _alt_states(store, book: str, page: int, main_sha: str) -> list[tuple[str, frozenset]]:
+    """有备选切法列的页（``main_sha`` 带 ``@alt``），cv 定字步内会以哪些状态查账：主切法（空列）、候选列全换（align_ref ``alt_cand``）。
+    与主行同一状态的不算。"""
+    if "@alt" not in (main_sha or "").split("+", 1)[0]:
+        return []
+    out: list[tuple[str, frozenset]] = [("alt_base", frozenset())]
+    try:
+        from .._cv import page_key, read_view
+        ref = read_view(store, book, "align_ref", page_key(page), "align_ref")
+        cand = frozenset(int(c) for c in (getattr(ref, "alt_cand", None) or ()))
+    except Exception:  # noqa: BLE001 —— 读不到 align_ref：只登记主切法状态
+        cand = frozenset()
+    if cand:
+        out.append(("alt_cand", cand))
+    return out
+
+
+def alt_view_lines(led: Ledger, store, book: str, page: int, main: dict) -> list[dict]:
+    """主行 ``main``（定字后 @altN 那份）的别名行：每个查账状态读一遍那个状态下的切分与 cells_sha，格按框配回主行的 u
+    （``match_page``，配不上的格不给 u、**不发新号**）。账里已有同 (页, cells_sha) 的行就不再登记。"""
+    from .ledger import make_line
+    from . import source
+    try:
+        from .._cv import alt_override
+    except (ImportError, AttributeError):
+        return []
+    prev, pu = _prev_cells(main)
+    out: list[dict] = []
+    seen = {main.get("cells_sha")}
+    for view, cols in _alt_states(store, book, page, main.get("cells_sha")):
+        with alt_override(book, page, cols):
+            cut = source.from_products(store, book, page, with_chars=False)
+        if cut is None or cut.stale or not cut.cells_sha or cut.cells_sha in seen:
+            continue
+        seen.add(cut.cells_sha)
+        hit = led.by_sha(page, cut.cells_sha)     # 已有同 sha 的别名行且指向同一主行就不再登记；旧的非别名行（早先按主切法入的账）
+        if hit is not None and hit.get("view") and hit.get("for_sha") == main.get("cells_sha"):   # u 可能已作废，照样登记新别名行盖过它
+            continue
+        tmp = iter(range(-1, -10**9, -1))
+        m = match_page(prev, pu, cut.cells, lambda: next(tmp))
+        umap = {k: u for k, u in m.map.items() if u > 0}
+        d = make_line(book, page, cut.cells_sha, umap, boxes={k: cut.boxes[k] for k in umap if k in cut.boxes},
+                      via={"view": len(umap), "no_u": len(m.map) - len(umap)}, src="alt-view")
+        d["view"] = view
+        d["for_sha"] = main.get("cells_sha")
+        d["id"] = d["id"] + "-" + view
+        out.append(d)
+    return out
+
+
 def _known_u(led: Ledger) -> set[int]:
     out: set[int] = set()
     for d in led.lines:
@@ -155,12 +206,18 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     via: Counter = Counter()
     skipped = missing = 0
     stale: list[int] = []
+    views = 0
     for pg in todo:
         if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
             sha = source.cells_sha(store, book, pg)
             last = led.page(pg)
             if sha and last is not None and last.get("cells_sha") == sha:
                 skipped += 1
+                vs = alt_view_lines(led, store, book, pg, last) if "@alt" in sha.split("+", 1)[0] else []
+                for v in vs:                 # 已入账的有备选列页：补登别名行（12-02 修法 A 之前入的账没有）
+                    new.append(v)
+                    led.lines.append(v)
+                views += len(vs)
                 continue
         cut = source.from_products(store, book, pg)
         if cut is None or not cut.cells_sha:
@@ -184,11 +241,15 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         new.append(d)
         led.lines.append(d)          # 同一页多次出现时后面的按新行对照（内存里）
         via.update(d.get("via") or {})
+        for v in alt_view_lines(led, store, book, pg, d):
+            new.append(v)
+            led.lines.append(v)
+            views += 1
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
-    return {"book": book, "pages": len(todo), "entered": len(new), "unchanged": skipped,
-            "no_product": missing, "stale_shrink": stale, "u_max": nxt.n, "via": dict(via), "path": str(led.path),
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "unchanged": skipped,
+            "no_product": missing, "stale_shrink": stale, "alt_views": views, "u_max": nxt.n, "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run}
 
 

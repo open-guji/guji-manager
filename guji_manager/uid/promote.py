@@ -73,7 +73,7 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
             r = advance(book, ProductStore(Path(tmp)), src=src, label=label)
     # reconfirm（标 main 钩子、自检交的 uidsync 单）：同一个包重标 main 也记一笔，自检才不会一直报缺
     # 有页字块没在现行切分上重跑（stale_shrink）：那几页没入账，不记「已对过」，自检下回还会交单
-    status = "entered" if r["entered"] else ("stale_shrink" if r.get("stale_shrink") else
+    status = "entered" if r["entered"] or r.get("alt_views") else ("stale_shrink" if r.get("stale_shrink") else
                                              "synced" if mark_synced(book, label, src=src, reconfirm=reconfirm)
                                              else "unchanged")
     from .ledger import fix_dup_ids

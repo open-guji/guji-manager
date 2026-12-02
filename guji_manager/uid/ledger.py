@@ -159,10 +159,11 @@ class Ledger:
         return bool(self.lines)
 
     def latest(self) -> dict[int, dict]:
-        """页 → 该页最后一行。"""
+        """页 → 该页最后一行（不算 ``view`` 别名行，见 ``is_view``）。"""
         out: dict[int, dict] = {}
         for d in self.lines:
-            out[int(d["page"])] = d
+            if not is_view(d):
+                out[int(d["page"])] = d
         return out
 
     def page(self, page: int) -> dict | None:
@@ -217,7 +218,7 @@ class Ledger:
     def page_pair(self, page: int) -> tuple[dict | None, dict | None]:
         """这一页的（上一份, 当前一份）账行；只入过一次账 → (None, 当前)；没账 → (None, None)。
         换图源／swap 出「旧切分→新切分」对照：两份的 map 按 u 对上即可（拆并见当前行的 lineage）。"""
-        ds = [d for d in self.lines if int(d["page"]) == int(page)]
+        ds = [d for d in self.lines if int(d["page"]) == int(page) and not is_view(d)]
         if not ds:
             return None, None
         return (ds[-2] if len(ds) > 1 else None), ds[-1]
@@ -259,6 +260,13 @@ class Ledger:
         return len(new)
 
 
+def is_view(d: dict) -> bool:
+    """别名行（``view``）：有备选切法列的页，同一份切分在「主切法（无 @alt）」「候选列全换（@alt<候选>）」状态下的
+    cells_sha → u。cv 定字步内按这些状态查账（CV0 12-02 修法 A）。u 全取自 ``for_sha`` 那一行（主行），不发号、
+    不进前后链与谱系，``latest``／``page``／``page_pair``／``verify`` 的链都跳过它；cv 只按 (页, cells_sha) 读，照常查得到。"""
+    return bool(d.get("view"))
+
+
 def verify(led: Ledger) -> list[str]:
     """账自洽：每行 map 的 u 不重；全册现行 u 不重、都 ≤ u_max、不在作废号里；每页旧行里的 u 要么还在该页现行 map、
     要么进了作废号、要么拆并谱系里有去处（不静默丢）；into 指向的 u 现行存在。返回问题清单（空＝过）。"""
@@ -290,6 +298,16 @@ def verify(led: Ledger) -> list[str]:
             errs.append(f"u={u} 并进的 u={r['into']} 现行不存在")
     by_page: dict[int, list[dict]] = {}
     for d in led.lines:
+        if is_view(d):                   # 别名行不进前后链；它的 u 必须都是同页主行在用的
+            main = next((x for x in reversed(led.lines) if not is_view(x) and int(x["page"]) == int(d["page"])
+                         and x.get("cells_sha") == d.get("for_sha")), None)
+            if main is None:
+                errs.append(f"{d['id']}：别名行找不到主行（for_sha 不在账里）")
+            else:
+                extra = sorted({int(v) for v in d["map"].values()} - {int(v) for v in main["map"].values()})
+                if extra:
+                    errs.append(f"{d['id']}：别名行有主行没有的 u {extra[:5]}")
+            continue
         by_page.setdefault(int(d["page"]), []).append(d)
     for pg, ds in by_page.items():
         for a, b in zip(ds, ds[1:]):

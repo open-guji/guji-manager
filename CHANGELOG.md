@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，CV0 修法 A）：身份账给有备选切法列的页登记别名行：主切法（无 `@alt`）、候选列全换（`@alt<alt_cand>`）两种状态各一行（`view`、`for_sha`），格按框配回定字后主行的 u、配不上的不给 u、不发新号；`latest`／`page_pair`／`verify` 链跳过别名行，`verify` 核别名行的 u 都在主行。修脉经第 2 册定字步内查账 sha 不带 `@alt`、人裁退回按框绑（37:1:3 等 13 格）。`_cv` 登记 `alt_override`。
 - PATCH（12-02，GM2，CV0 要）：`bench baseline --promote` 加可信门兜底：结果 `trust.ok` 为 false 或 `metrics.human_leak` > 0 一律不升（`--accept-regressed` 也不豁免；cv trust_check 本已把这类判 failed，这里防老单／状态被改过的）。
 - PATCH（12-02，GM2，Book 全员规矩）：推库读回：`importer.import_scans` 实推后读回这次 `imports` 行（import_id＋label 在、已收尾、`rev_to` 一致），有改动再核 `max(changes.rev) ≥ rev_to`；对不上抛 `PushNotLanded`（`guji db push`／`sync`／`--only` 都非零退出），按 StaleBase 流程 sync 后重推。起因：全唐文批 8 撞 Stale 却没报错。
 - PATCH（12-02，GM4）：`collect-all` job 超时放到 330 分钟、全量/演练的 collect 超时 18000 秒（全唐文全量约 95 分钟，原 3300/6000 秒会超时）；手动指定 only 的真收单独并发组，不挡 30 分钟档。
