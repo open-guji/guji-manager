@@ -98,6 +98,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     if gold is not None and spec.plan and not plan:
         return ("no_gold", f"{spec.id} 在 {book} 的金标里没有册 {vols}")
     args = dict(x.split("=", 1) for x in (a.arg or []))
+    cpin = args.pop("corpus_global", None)                 # 副本改钉（manager 自己的参数，不传给 cv bench、不进结果 args）
+    if cpin is not None:
+        if not str(cpin).isdigit():
+            raise R.Missing("corpus", f"--arg corpus_global 要是底库号（整数）：{cpin!r}")
+        cpin = int(cpin)
     st = R.frozen_stage(spec, args)
     if st:
         # 按步冻结包（cv #2379）：测试集仓有这本书 after-<st> 的索引就取包、解开；ctx.res["frozen"]＝索引目录
@@ -116,6 +121,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     need = set(spec.needs)
     if need & {"config", "code", "raw", "products", "glyph_lib", "corpus", "models"}:   # corpus 要册配置里的钉子
         if not a.ws:
+            R.copy_pin_restore(cache, book)                # 上张单副本改钉后崩了没放回的先放回，否则 db pull 当本地改动拒拉
             R.evict(cache, book)                           # 先腾地方：执行机盘小，各书缓存不设上限会塞满（#18391）
         _t0 = time.time()
         ws = R.book_ws(book, cache, a.ws, update=not a.offline)
@@ -139,6 +145,14 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             if ren:
                 env["vol_alias"] = ren
         pv = R.pins(ws, dh, list(plan)) if plan else {}
+        if pv and cpin is not None:
+            if a.ws:
+                raise R.Missing("corpus", "副本改钉只在 bench 缓存副本上做；给了 --ws（本机工作区）不改它的钉")
+            # 老册钉的语料与新 cv 的引擎文件对不上时，在缓存副本里改钉底库（CV0 12-02；中心库不动、跑完放回）
+            env["corpus_copy_pin"] = R.copy_pin(ws, dh, cache, book, list(plan), cpin, pv)
+            res["copy_pin"] = book
+            env["pins_before_copy_pin"] = pv
+            pv = R.pins(ws, dh, list(plan))
         if pv:
             env["pins"] = pv                               # 整份钉子与来源层（同 guji job precheck），可原样复现
         if pv and spec.mode == "run":
@@ -235,7 +249,10 @@ def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
     try:
         with R.lock(R.cache_root(a.cache), book):         # 同机同书备资源串行（书仓、db pull、钉版库都写同一缓存）
             ctx = prepare(spec, book, a, work, params=params)
-    except R.Missing as e:
+    except BaseException as e:
+        R.copy_pin_restore(R.cache_root(a.cache), book)    # 备资源半路断了：副本改钉不留
+        if not isinstance(e, R.Missing):
+            raise
         ctx0 = B.BenchCtx(book, _vols_arg(a), work, {}, env=_versions())
         r = B.skipped(spec, ctx0, str(e))
         return r, B.write_result(out, r)
@@ -245,7 +262,11 @@ def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
     with R.env(GUJI_DATA_HOME=ctx.res.get("data_home", ""), GUJI_WORKSPACE=ctx.res.get("ws", "")) \
             if ctx.res.get("ws") else R.env():
         try:
-            r = B.execute(spec, ctx, against=against)
+            try:
+                r = B.execute(spec, ctx, against=against)
+            finally:
+                if ctx.res.get("copy_pin"):                # 副本改钉跑完原样放回，不留给下一张单、不挡 db pull
+                    R.copy_pin_restore(R.cache_root(a.cache), ctx.res["copy_pin"])
         except LookupError as e:
             if str(e) != "no_gold":
                 raise
@@ -359,6 +380,8 @@ def cmd_fetch(a) -> None:
     if isinstance(ctx, tuple):
         print(f"∅ {ctx[1]}")
         sys.exit(2)
+    if ctx.res.get("copy_pin"):
+        R.copy_pin_restore(R.cache_root(a.cache), ctx.res["copy_pin"])   # fetch 只看资源，副本改钉看完就放回
     print(f"✓ {spec.id} · {a.book}：册 {'、'.join(ctx.vols) or '—'}")
     for k, v in ctx.res.items():
         print(f"    {k:10s} {v}")
