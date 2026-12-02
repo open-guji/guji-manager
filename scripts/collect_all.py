@@ -125,6 +125,12 @@ def run_collect(ws: Path, book_id: str, book_text: str, env, extra):
 
 
 def main():
+    # Actions runner 上 git 没有身份，book-text worktree 里 commit 会 exit 128「Author identity unknown／empty ident name」
+    # （殿本册04 演练查出，GM4 12-02）。只补缺省，不覆盖调用方自己设的。
+    for k, v in (("GIT_AUTHOR_NAME", "guji-collect-all"), ("GIT_COMMITTER_NAME", "guji-collect-all"),
+                 ("GIT_AUTHOR_EMAIL", "collect-all@users.noreply.github.com"),
+                 ("GIT_COMMITTER_EMAIL", "collect-all@users.noreply.github.com")):
+        os.environ.setdefault(k, v)
     ap = argparse.ArgumentParser()
     ap.add_argument("--ws-root", default=str(Path.home() / "ws"))
     ap.add_argument("--exclude", default=os.environ.get("COLLECT_EXCLUDE", DEFAULT_EXCLUDE), help="不收的书 ID（逗号分隔；也读环境变量 COLLECT_EXCLUDE）")
