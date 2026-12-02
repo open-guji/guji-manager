@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+## [0.7.84] - 2026-12-02
+
+- 从 dev df90c957 切（#1626 job submit --book-code；#1628 u 回填排除名单；#1623 铺底包混版本也拦按页补跑；#1629 do_book git 报错带 stderr 并脱敏；#1622 dryguard 演练总闸；#1631 等 collect-all）。
 - PATCH（12-02，GM2，CV0 定，抄 CV4）：u 回填排除名单 `guji_manager/u_exclude.py`：殿本 01 册（vol01）批次 `ZM-vol01-roster-renum-rehuman*`（及其一切派生件）、87–129 页 ~q~r~r 迁移件所出 14 个根批次的 `~q`／`~q~r`／`~q~r~r` 迁移件（中间件锚 rev 3／4，册写 source_rev_compat 后会重新过闸）一律不补 u——manager 写入前盖 u（`stamp_human`，名单内的整批拒写并点名）、`guji uid stamp`、`guji uid migrate-plan`（不迁不救、收尾不作废不转待审）、`guji uid anchor-fill` 都跳过。按根批次（去掉 `~q／~r／~u` 后缀，没批次从 id 取）＋迁移后缀＋册／页匹配；另含 87–129 页锚 rev 4 的两批网站票原件（`H-web-vol01-001-r6-2026-11-08`、`-r9-2026-11-09`，48 条）及其派生件（协调者 12-02 定）；ZM 12-02 的 `ZM-remig-330-01~q` 不在内。起因：部分重绑错位，补 u 会让约 28 格错字进 book-text。解除等 CV0 通知。
 - PATCH（12-02，GM4）：`collect-all` 演练并发组按「书＋cv 版本」分，不同书／版本的演练可并行（原来同组只留一个排队、互相顶掉）。
 - PATCH（12-02，GM4）：`do_book` 的 `git commit` 失败时把 git 的 stderr 带进异常（原来只剩「exit 128」，殿本册04 查不出原因）。
