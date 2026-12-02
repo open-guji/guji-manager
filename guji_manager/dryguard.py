@@ -9,6 +9,7 @@ R2／COS 上传、git push（book-text／ai-team）、触发网站发布、收�
 """
 from __future__ import annotations
 
+import contextlib
 import os
 
 ENV = "GUJI_DRY_RUN"
@@ -23,7 +24,25 @@ def active() -> bool:
 
 
 def enter() -> None:
+    """进演练且不还原（只给「整个进程就是一次演练」的入口用；有还原需要的用 ``scope``）。"""
     os.environ[ENV] = "1"
+
+
+@contextlib.contextmanager
+def scope(on: bool = True):
+    """``on`` 为真时在块内进演练，出块还原成进来时的值——同一进程里先演练后真写（测试、批脚本）不会被闸误拦。
+    闸靠环境变量让子进程继承，子进程的生命期在块内。"""
+    prev = os.environ.get(ENV)
+    if on:
+        os.environ[ENV] = "1"
+    try:
+        yield
+    finally:
+        if on:
+            if prev is None:
+                os.environ.pop(ENV, None)
+            else:
+                os.environ[ENV] = prev
 
 
 def guard(what: str) -> None:
