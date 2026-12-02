@@ -121,3 +121,12 @@ def test_write_report(tmp_path):
     assert "新页表没有这一页的换算" in (out / "pending.tsv").read_text(encoding="utf-8")
     rep = (out / "report.md").read_text(encoding="utf-8")
     assert "输入 2 = 迁出 1 + 不迁 0 + 待办 1（核对通过）" in rep and "事件来源：测试" in rep
+
+
+def test_rebase_skips_compat_rev():
+    """册 yaml source_rev_compat 里的 rev：读口闸已采信，不迁、单列（cv feat/source-rev-compat，12-02）。"""
+    evs = [ev("e1", rev=3), ev("e2", rev=2, seq=2)]
+    res = R.rebase_events(evs, "vol05", 4, get_table, compat=[3])
+    assert [e["id"] for e in res.events] == ["e2~r"]
+    assert res.skipped["兼容 rev 已采信（册 yaml source_rev_compat），不迁"] == 1
+    assert len(R.rebase_events(evs, "vol05", 4, get_table).events) == 2      # 缺省不变

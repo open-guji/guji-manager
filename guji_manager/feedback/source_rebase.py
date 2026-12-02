@@ -100,9 +100,12 @@ def _rebase_anchor(anchor: dict, xf) -> dict:
 
 
 def rebase_events(events: Iterable[dict], book: str, new_rev: int,
-                  get_table: Callable[[int], dict | None]) -> Result:
+                  get_table: Callable[[int], dict | None], compat: Iterable[int] = ()) -> Result:
     """`events`：这一册的事件 dict（要**没过页表 rev 闸**的，即读旧页号时用的 raw 读法）；
-    `get_table(rev)`：取这一册某一版页表（dict），没有这一版返回 None。"""
+    `get_table(rev)`：取这一册某一版页表（dict），没有这一版返回 None。
+    `compat`：册 yaml 的 `source_rev_compat`（cv `core.event_files.book_source_rev_compat`）：锚里 rev 在这里的，
+    读口闸已经采信（页号、列、格恒等的换源），不迁、单列「兼容 rev 已采信」，免得再抄一份 `~r` 重复生效。"""
+    compat = {int(x) for x in compat or ()}
     from ..datastore import source_xform as X
     res = Result(book, int(new_rev))
     new_table = get_table(int(new_rev))
@@ -144,6 +147,9 @@ def rebase_events(events: Iterable[dict], book: str, new_rev: int,
             continue
         if sr == int(new_rev):
             res.skipped["source_rev 已是新页表 rev"] += 1
+            continue
+        if sr in compat:
+            res.skipped["兼容 rev 已采信（册 yaml source_rev_compat），不迁"] += 1
             continue
         xf, row = xf_by_page.get(page), new_rows.get(page)
         if xf is None or row is None or not row.get("from_rev"):
