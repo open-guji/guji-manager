@@ -4,6 +4,18 @@
 
 ## [未发版]
 
+## [0.7.83] - 2026-12-02
+
+- 从 dev 切（#1616 seg check clip_end_low；#1615 job submit --fresh；#1617 修 dev 红；#1613 crop_exclude 撤排除；#1606–#1612 collect-all）。
+- PATCH（12-02，CV2，ZM 要）：`seg check` 加书层开关 `seg_check.clip_end_low`（缺省关）：末格 CLIP 且边线压墨 0 的记 CLIP_LOW、降成「提示／末格切笔·边线无墨」；开时 seg_defect 文字带「端末／端首」后缀，关着输出逐字节不变。起因：殿本 85 册 12 处末格 CLIP 看图全误报。要用的书升到 manager ≥0.7.83 后在书层 yaml 打开。
+- PATCH（12-02，GM2）：修 dev 红（#1613 后）：`crop_exclude` 撤排除改走 `_cv` 门面取 `ai_may_override_human`（兜底表登记；cv #2510 门面同步登记）。
+- PATCH（12-02，GM2，CV0 要）：`guji job submit --fresh`：整页从头跑、不用旧包铺底（spec `base: null`、不从中间步起），配 `--pages` 只跑这几页、包只含这几页；不能和 `--from`／`--base` 同给。起因：史記五页 main 包是旧 cv，按页补跑被 #1578 的铺底版本闸拒。
+- PATCH（12-02，GM4）：`crop_exclude` 消费者新增「后来的有字裁定撤排除行」：同格 `confirm`（`payload.v=confirm` 有 `shape`）若晚于排除行的来源事件，且是人裁、或 AI 带 `override_human=true`，就把 `config/crop_exclusions.jsonl` 里那条人裁排除（figure／damaged／not_a_char）撤进同目录 `crop_exclusions_retired.jsonl`（`retired_by=consume:char_confirm`），那格回到正常流程；计入 `withdrawn`。无 override 的 AI 字不撤。（CV0 12-02：史記 25:114:8:20。）
+- PATCH（12-02，GM4）：`collect-all` 演练（collect_dry）单独一个并发组，且 collect 超时放到 100 分钟（史記全量演练 55 分钟不够）；不再把每 30 分钟的正式收单挤掉。
+- PATCH（12-02，GM4）：`collect-all` 手动触发加 `exclude` 输入（只在 collect_dry 时生效，覆盖排除名单，给被排除的书做演练）。
+- PATCH（12-02，GM4）：`collect-all` 殿本 96mid1ogzk 暂仍排除（避免 v0.10.7 与手动 v0.10.19 两版交替收），等 v0.10.19 各书演练出结果、CV_TAG 由用户定后一起纳回。
+- PATCH（12-02，GM4）：`collect-all` 手动触发加 `cv_tag`（覆盖 cv 版本）和 `collect_dry`（collect --dry-run＋全量，不写库、不动游标）两个输入，用来在换 CV_TAG 前比较各书会变多少格。
+- PATCH（12-02，GM4）：`collect-all` 史記 988g3f0wsu 移出排除名单，恢复定时收单（CV_TAG 保持 v0.10.7，升 v0.10.19 要先各书 dry-run 再等用户点卡）。
 ## [0.7.82] - 2026-12-02
 
 - PATCH（12-02，GM2，用户 11:21Z 点卡定）：`levels.LEVEL_BATCH_OVERRIDES` 加 `SJ-cmp-1201-`、`SJ-歸一-1127`、`SJ-tail-1201-`（史記 SJ 自判／模型写却记成 human 的批）改判 ai；cv、中心库同表（guji-workspace-data `2026-12-02-events-level-sj-cmp-1201.sql`）。

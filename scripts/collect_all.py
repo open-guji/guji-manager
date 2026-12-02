@@ -116,9 +116,12 @@ def _extra_for(a, book_id):
 
 def run_collect(ws: Path, book_id: str, book_text: str, env, extra):
     full = env.get("COLLECT_FULL", "").strip().lower() in ("1", "true", "yes")
+    dry = env.get("COLLECT_DRY", "").strip().lower() in ("1", "true", "yes")      # 演练：全量＋--dry-run，不写库、不动游标
     cmd = ["guji", "collect", "--books", "auto", "-w", str(ws), "--book-text", book_text,
-           "--text-id", book_id, "-j", "4", "--no-publish"] + (["--fresh"] if full else ["--new-votes-only"]) + extra
-    return sh(cmd, env=env)
+           "--text-id", book_id, "-j", "4", "--no-publish"] + (["--fresh"] if (full or dry) else ["--new-votes-only"]) \
+        + (["--dry-run"] if dry else []) + extra
+    # 演练是全量（--fresh），史記要超过 55 分钟；job 上限 120 分钟，留出装环境和 db pull 的时间
+    return sh(cmd, env=env, timeout=6000 if dry else 3300)
 
 
 def main():
@@ -180,7 +183,7 @@ def main():
             wrote = [r for r in led if num(r, "写人裁") or num(r, "写book-text")]
             still = [r["册"] for r in led if r.get("状态") == "blocked"]
             summary.append(f"## {book_id}（{dirs[book_id][1]}）：票 {voted[book_id]}，本轮有落格 {len(wrote)} 册，仍被挡 {still or '无'}")
-            tail = [l for l in out.splitlines() if l.strip()][-12:]          # collect 输出末 12 行：看没落格是没新票、还是被挡
+            tail = [l for l in out.splitlines() if l.strip()][-(60 if os.environ.get("COLLECT_DRY") else 12):]          # collect 输出末 12 行：看没落格是没新票、还是被挡
             summary.append("  collect 末尾：" + " ｜ ".join(l.strip()[:120] for l in tail))
             confirm = re.findall(r"(?m)^\s+(?:落字≠人裁／手改|旧单票挡下)[^\n]*", out)
             summary += [f"- 待书线确认：{c.strip()}" for c in confirm[:30]]

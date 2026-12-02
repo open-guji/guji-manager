@@ -65,6 +65,9 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--glyph-diff", type=int, default=None,
                    help="改钉字形库后只重算受影响的格：旧钉号（新号用 --glyph-pin）；缺省从 glyph_match 起、不 force")
     s.add_argument("--base", default=None, help="铺底包：main｜标签；从中间某步起跑缺省 main")
+    s.add_argument("--fresh", action="store_true",
+                   help="整页从头跑、不用旧包铺底（base=null，从流水线第一步起）：配 --pages 只跑这几页，存的包只含这几页；"
+                        "不能和 --from／--base 同给。用于铺底包 cv 版本与本单不同、按页补跑被拒时（史記 12-02，CV0 要）")
     s.add_argument("--human-chars", type=int, default=None, help="开跑前人裁格数必须等于它")
     s.add_argument("--env", action="append", default=[], help="K=V，只收 GUJI_ 开头")
     s.add_argument("--params", default=None, help="guji pipeline --params 的 JSON")
@@ -165,6 +168,10 @@ def _spec_from_args(a) -> dict:
     put("pipeline", a.pipeline)
     put("pages", a.pages)
     put("base", a.base)
+    if getattr(a, "fresh", False):
+        if a.base or a.from_step or (raw.get("steps") or {}).get("from"):
+            sys.exit("✗ --fresh 是整页从头跑、不铺底：不能再给 --base 或 --from")
+        raw["base"] = None                       # 显式 null：normalize 不再补 main；不给 --from＝从第一步起
     put("why", a.why)
     put("glyph_diff", getattr(a, "glyph_diff", None))
     if a.from_step or a.to_step:

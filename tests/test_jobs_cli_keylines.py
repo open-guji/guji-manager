@@ -41,3 +41,25 @@ def test_base_cv_mismatch(monkeypatch):
         raise SystemExit("没配工作区")
     monkeypatch.setattr(P, "main_label", boom)
     assert cli._base_cv_mismatch({**sp, "base": "main"}) is None
+
+
+def test_submit_fresh_no_base():
+    """--fresh：整页从头跑、不铺底（史記 12-02，CV0 要）：base 显式 null、不从中间步起，按页补跑的铺底版本闸不拦。"""
+    import argparse
+    import pytest
+    from guji_manager.jobs import cli, spec as SP
+    p = argparse.ArgumentParser()
+    cli.fill(p)
+    a = p.parse_args(["submit", "--book", "25", "--cv", "v0.10.17", "--pages", "114,120", "--fresh"])
+    raw = cli._spec_from_args(a)
+    assert "base" in raw and raw["base"] is None and not (raw.get("steps") or {}).get("from")
+    s = SP.normalize(raw, resolve=lambda r: "0" * 40)
+    assert s["base"] is None and s["steps"]["from"] is None and s["pages"] == "114,120"
+    assert cli._base_cv_mismatch(s) is None and cli._base_missing(s) is None
+    for bad in (["--from", "row_segment"], ["--base", "main"]):
+        a = p.parse_args(["submit", "--book", "25", "--cv", "v0.10.17", "--pages", "114", "--fresh", *bad])
+        with pytest.raises(SystemExit):
+            cli._spec_from_args(a)
+    # 不给 --fresh 时照旧：从中间步起缺省铺 main
+    a = p.parse_args(["submit", "--book", "25", "--cv", "v0.10.17", "--pages", "114", "--from", "row_segment"])
+    assert SP.normalize(cli._spec_from_args(a), resolve=lambda r: "0" * 40)["base"] == "main"
