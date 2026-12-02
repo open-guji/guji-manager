@@ -1,10 +1,9 @@
 # Changelog
-
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
-
 ## [未发版]
-
 - PATCH（12-02，GM2，用户 11:21Z 点卡定）：`levels.LEVEL_BATCH_OVERRIDES` 加 `SJ-cmp-1201-`、`SJ-歸一-1127`、`SJ-tail-1201-`（史記 SJ 自判／模型写却记成 human 的批）改判 ai；cv、中心库同表（guji-workspace-data `2026-12-02-events-level-sj-cmp-1201.sql`）。
+- PATCH（12-02，GM2，SJ／Sheldon 要「标注页选择落地自动化」，取 guji-agent `lib_audit_collect.py` 的做法）：`review-pages pair-events lib_audit` ①`--apply` 每条事件都带人裁来源（level=human、by=审查人、channel=console；原来只 confirm 带）；②翻过的页（s_ 文档列了 ids）上没点的刻例出 `glyph_audit ok`（`--no-ok` 关；没翻到的页不出）；③「撤库保留字」（evict_keep）不再进事件，单列 `<out>.keep_human.jsonl`（keep_text 清单），`--apply` 时自动跑 keep-human（批 `<批名>-keep`，人裁不作废；`--no-keep-human` 关）；「改成…」没填不同的字单列 relabel_bad 计数、不出事件。
+- PATCH（12-02，GM2，CV3／SJ 要，配 cv #2504 lib_selfcheck）：glyph_audit 消费器写 `glyph_selfcheck/decisions.jsonl` 的记录加 `char_self`（裁决当时库里这份的字），自检据此「标签变了就重新标出」。
 
 ## [0.7.81] - 2026-12-02
 

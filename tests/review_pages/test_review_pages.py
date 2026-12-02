@@ -509,16 +509,36 @@ def test_lib_audit_build_and_events(tmp_path):
             dict(id="v2:vol01:1:1:4", char="官", how="click", v="near_form", to="宮", t=1),
             dict(id="nope", char="官", how="click", v="evict", t=1)]
     decs = PA.lib_audit_decisions(side, docs)
-    assert [d["status"] for d in decs] == ["relabel", "evict", "near_form"]
+    assert [d["status"] for d in decs] == ["relabel", "relabel_bad", "evict", "near_form"]
     sp = PA.to_specs(decs, "b1", "t")
     assert [s["payload"]["v"] for s in sp] == ["relabel", "evict", "near_form"]
     ev = sp[1]["payload"]
     assert ev["review"] is True and ev["char_self"] == "官"     # 审阅页撤库 → cv evict_review 闸：文本撤下、重新人审
     assert sp[0]["payload"]["char"] == "宫" and sp[2]["payload"]["peer_char"] == "宮"
     assert all(s["kind"] == "glyph_audit" and s["payload"]["instance_id"] == s["key"] for s in sp)
-    # 撤库保留字（11-28）：只出库，不带 review，格里的字不动
-    keep = PA.to_specs(PA.lib_audit_decisions(side, [dict(id="v2:vol01:1:1:3", char="官", how="click", v="evict_keep", t=2)]), "b1", "t")
-    assert len(keep) == 1 and keep[0]["payload"]["v"] == "evict" and "review" not in keep[0]["payload"]
+    # 撤库保留字（11-28）：不出普通事件（会作废人裁），单列 keep-human 清单（keep_text，2026-12-02）
+    d2 = PA.lib_audit_decisions(side, [dict(id="v2:vol01:1:1:3", char="官", how="click", v="evict_keep", t=2)])
+    assert PA.to_specs(d2, "b1", "t") == []
+    keep = PA.keep_specs(d2, "t")
+    assert keep == [{"v": "evict", "instance_id": "v2:vol01:1:1:3", "keep_text": True, "old_char": "官",
+                     "note": keep[0]["note"]}]
+    from guji_manager.ops.keep_human import load_specs
+    kp = tmp_path / "k.jsonl"; kp.write_text(json.dumps(keep[0], ensure_ascii=False) + "\n", encoding="utf-8")
+    assert load_specs(kp)[0][0]["keep_text"] is True
+
+
+def test_lib_audit_ok_only_on_turned_pages():
+    """翻过的页上没点的刻例＝ok；没翻到的页不出决定（没看过不等于认可）。"""
+    from guji_manager.review_pages import pair_audit as PA
+    side = [dict(char="官", tiles=[dict(id="a1"), dict(id="a2")]), dict(char="宮", tiles=[dict(id="b1")])]
+    docs = [dict(id="a1", char="官", how="click", v="evict", t=1),
+            dict(kind="secs", page=0, secs=12, ids=["a1", "a2"])]
+    decs = PA.lib_audit_decisions(side, docs, with_ok=True)
+    assert {d["id"]: d["status"] for d in decs} == {"a1": "evict", "a2": "ok"}
+    assert PA.lib_audit_decisions(side, docs) == [d for d in decs if d["status"] != "ok"]
+    sp = PA.to_specs(decs, "bk", "t")
+    ok = [s for s in sp if s["payload"]["v"] == "ok"][0]
+    assert ok["kind"] == "glyph_audit" and ok["payload"] == {"v": "ok", "instance_id": "a2", "char_self": "官", "source": "t"}
 
 
 def test_cli_pair_events(tmp_path, capsys):
