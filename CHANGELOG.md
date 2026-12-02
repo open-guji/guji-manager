@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，CV0 要）：bench 单逐条结果超 200 KB 时整份 gzip＋base64 存进任务结果 `items_gz`（压缩后 ≤1.2 MB），`items_truncated` 改为只在整份也放不下时为真；新增 `guji job show <号> --items <文件|->` 取全量逐条结果；`job show` 文字版不再把整段 items 打出来。原来只存前 200 KB（史記 decide 2951 行只回 1527 行），metrics 一直按全量在执行方算，不受影响。
+
 ## [0.7.77] - 2026-12-01
 
 - 从 dev b280d898 切（#1572 拉库整读期间有写入改增量补读到一致 rev；#1571 collect --new-votes-only 读票游标、collect-all 跨轮缓存与每日全量档）。

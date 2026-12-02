@@ -106,6 +106,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("id", type=int)
     s.add_argument("--json", action="store_true")
     s.add_argument("--log", action="store_true", help="带最后一次的日志尾巴")
+    s.add_argument("--items", metavar="文件", default=None,
+                   help="bench 单：把逐条结果（items.jsonl 全量）写到这个文件（- 为标准输出）；多份结果按顺序接在一起")
 
     s = js.add_parser("wait", help="等一条任务结束")
     s.add_argument("id", type=int)
@@ -427,6 +429,25 @@ def cmd_job(a) -> None:
         j = db(S.detail, a.id)
         if j is None:
             sys.exit(f"✗ 没有 #{a.id}")
+        if a.items:
+            from . import items as bench_items
+            parts, partial = [], []
+            for r in j["results"]:
+                d = r.get("data") or {}
+                if "items_head" not in d:
+                    continue
+                txt, full = bench_items.unpack(d)
+                parts.append(txt)
+                if not full:
+                    partial.append(f"{r['name']}（{d.get('items_total')} 行只存了前 {txt.count(chr(10))} 行）")
+            out = "".join(parts)
+            if a.items == "-":
+                sys.stdout.write(out)
+            else:
+                Path(a.items).write_text(out, encoding="utf-8")
+            if partial:
+                print("⚠ 不全：" + "；".join(partial) + "（v0.7.78 前的单超 200 KB 只存了开头）", file=sys.stderr)
+            return
         if a.json:
             print(json.dumps(j, ensure_ascii=False, default=str, indent=1))
             return
@@ -453,7 +474,9 @@ def cmd_job(a) -> None:
             print(f"  {_fmt_time(e['at'])} {e['level']:<5} {e['stage'] or '':<8} {e['msg']}{secs}")
         for r in j["results"]:
             d = r.get("data") or {}
-            extra = d.get("report_head", "")[:600] or d.get("tail", "")[-600:] or json.dumps(d, ensure_ascii=False)
+            brief = {k: v for k, v in d.items() if k not in ("items_head", "items_gz", "report")}
+            extra = (d.get("report_head", "")[:600] or d.get("tail", "")[-600:]
+                     or json.dumps(brief, ensure_ascii=False)[:4000])
             print(f"  结果 {r['kind']} {r['name']} {r.get('location') or ''}\n    " + extra.replace("\n", "\n    "))
         if a.log and j["attempts_rows"]:
             print("── 日志尾巴 ──\n" + (j["attempts_rows"][-1].get("log_tail") or ""))

@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from . import board as BOARD
+from . import items as bench_items
 from . import book_repo as BR
 from . import exit_trace as XT
 from . import safe_checkout as SC
@@ -663,8 +664,7 @@ class Job:
             txt = items.read_text(encoding="utf-8") if items.is_file() else ""
             self.db(S.add_result, self.id, self.aid, "output", f"bench {d['bench']} · {d['book']}",
                     data={"result": d, "report": rep.read_text(encoding="utf-8")[:20_000] if rep.is_file() else None,
-                          "items_head": txt[:200_000], "items_total": txt.count("\n"),
-                          "items_truncated": len(txt) > 200_000})
+                          **bench_items.pack(txt)})
             pv = (d.get("primary") or {})
             self.ev(f"{d['bench']} · {d['book']}：{d['status']}  {pv.get('name')}={pv.get('value')}  n={d.get('n')}"
                     + (f"（{d['reason'][:200]}）" if d.get("reason") else ""))
