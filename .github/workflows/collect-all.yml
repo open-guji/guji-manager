@@ -35,7 +35,7 @@ env:
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）暂排除；殿本、全唐文由原线程管
-  COLLECT_EXCLUDE: "995ejelvk0,99k3i35yww"
+  COLLECT_EXCLUDE: "96mid1ogzk,995ejelvk0,99k3i35yww"
   COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2"
 
 jobs:
