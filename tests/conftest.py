@@ -64,3 +64,18 @@ def _event_stub_files(request, monkeypatch):
     差分、合并机制，不测事件本身。模块里写 ``EVENT_STUBS = True`` 的放行这道校验；校验本身见 tests/test_event_check.py。"""
     if getattr(request.module, "EVENT_STUBS", False):
         monkeypatch.setenv("GUJI_ALLOW_INVALID_EVENTS", "1")
+
+
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _dryguard_env_clean():
+    """演练闸靠环境变量，进了演练的测试不能漏给后面的测试（GM4 12-02）。"""
+    import os
+    before = os.environ.get("GUJI_DRY_RUN")
+    yield
+    if before is None:
+        os.environ.pop("GUJI_DRY_RUN", None)
+    else:
+        os.environ["GUJI_DRY_RUN"] = before

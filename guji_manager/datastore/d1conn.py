@@ -243,6 +243,8 @@ class HttpBackend:
         return int(rows[0][0]), int(rows[0][1])
 
     def batch(self, stmts, guard=None):
+        from .. import dryguard
+        dryguard.guard(f"中心库写（{len(stmts)} 条语句）")
         body = {"batch": [{"sql": s, "params": p or []} for s, p in stmts]}
         if guard is not None:
             body["guard"] = {"rev": guard[0], "import_id": guard[1]}
@@ -265,6 +267,8 @@ class HttpBackend:
         return res, (int(j["rev"]), int(j["import_id"]))
 
     def put_body(self, sha: str, text: str) -> None:
+        from .. import dryguard
+        dryguard.guard("中心库整文件原文")
         import urllib.error
         import urllib.request
         url = f"{self.base}/v1/file-bodies/{sha}?branch={self.branch}"

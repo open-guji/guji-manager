@@ -75,6 +75,9 @@ def _prefix(ws: str, book: str) -> str:
 
 def _call(src, method: str, key: str, bucket: str | None = None, **kw):
     import urllib.parse
+    if method not in ("GET", "HEAD"):
+        from .. import dryguard
+        dryguard.guard(f"包 {method} {key[:60]}")
     return src._call(method, "/v1/packs/" + urllib.parse.quote(key), query={"bucket": bucket or _bucket(src)}, **kw)
 
 
