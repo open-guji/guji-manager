@@ -133,11 +133,16 @@ def plan_human(led: Ledger, humans: list[dict], same=None) -> tuple[list[dict], 
     次序：① 锚里的 cells_sha 主段＝账上该页某一行的主段，且格在那一行 → 取那一行的 u（还没作废）；
     ② 人裁字（字形或读作，按归一表）＝账上字 → 迁；不等 → 清单；③ 没字可比时，账上该页各行这格都是同一个 u → 迁；④ 其余清单。"""
     same = same or (lambda a, b: a == b)
+    from .u_exclude import why_excluded
     out, left = [], []
     for h in humans:
         if h.get("u") is not None:
             continue
         cell = h["cell"]
+        ex = why_excluded(h)
+        if ex:                                 # u 回填排除名单：不迁、不救（没有 _h），收尾也不作废、不转待审
+            left.append({"类别": "人裁", "键": cell, "理由": f"u 回填排除名单 {ex}", "_why": "u_exclude"})
+            continue
         pg = _page_of(cell)
         cur = led.page(pg) if pg is not None else None
         if cur is None or cell not in cur["map"]:
@@ -283,10 +288,15 @@ def u_anchor_fill(book: str, copies, led, store) -> tuple[list[dict], list[dict]
     → (补锚档行, 补不了的 [{event, key, u, why}])。不写文件。"""
     from ._cv import _cell_index, _cells_versions
     from .uid.source import page_cells_sha
+    from .u_exclude import why_excluded
     memo: dict[int, tuple] = {}
     out, bad = [], []
     for e in copies:
         a = e.target.anchor or {}
+        ex = why_excluded(e)
+        if ex:
+            bad.append({"event": e.id, "key": str(e.target.key), "u": a.get("u"), "why": f"u 回填排除名单 {ex}"})
+            continue
         u = a.get("u")
         key = str(e.target.key)
         parts = key.split(":")
@@ -459,6 +469,8 @@ def close_out(led: Ledger, left: list[dict], *, human_u: set | None = None) -> d
             void.append({"stream": "rulings", "id": None, "key": x["键"], "reason": x["理由"]})
         elif cat == "待审条目":
             withdraw.append({"id": x["_id"], "file": x.get("_file"), "reason": x["理由"]})
+        elif x.get("_why") == "u_exclude":
+            continue                           # 排除名单（u_exclude）：留着不动，等 CV0 解除
         else:
             h, why = x["_h"], x.get("_why")
             cell = h["cell"]
