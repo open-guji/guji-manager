@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，CV0 群发）：人审页按格号取图统一走 cv 取图入口 `feedback.cell_image.to_tl_box`：`review_pages/crop.py` 新 `tl_box`（`to_image_box`、`crop-cells`、ref_check 都经它；取整由 int 截断改 floor／ceil，同 cv），`col_ab` 列图由 `W−x` 改 `W−1−x`（原来偏 1 像素）。cv 还没 `cell_image` 时本地同口径兜底。其余取图（overlay、products_diff）已走 cv `x_tr_to_tl`／`bbox_tr_to_tl`；char_grid／lib_audit 用字形库图与 char_patch，不涉页坐标。
 ## [0.7.85] - 2026-12-02
 
 - 从 dev f7267b59 切（#1630 source_rebase 认 source_rev_compat／exclude_pages；#1634 dryguard 补闸；#1636 _FALLBACK 补登；#1638 dryguard scope 可还原；#1627 bench --accept-regressed；#1635 collect-all --no-publish）。配 cv ≥v0.10.22 才有 compat 两项，旧 cv 退回空。

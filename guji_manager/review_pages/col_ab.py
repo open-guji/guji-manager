@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .crop import tl_box
+
 MAX_H = 1100     # 列图最高（像素，超了等比缩小）
 PAD = 14         # 列图左右留白
 Y_PAD = 40       # 上下留白
@@ -72,9 +74,9 @@ def build_items(old_dir, new_dir, pages_dir, out_dir, flag: str | None = None, v
         k = min(1.0, MAX_H / (y1 - y0))
         for col in moved:
             nb, ob = _body(nc[col]), _body(oc.get(col))
-            # quad_page 是右上原点：x 翻成左上原点
-            bs = [(W - _box(c["quad_page"])[2], _box(c["quad_page"])[1], W - _box(c["quad_page"])[0], _box(c["quad_page"])[3])
-                  for c in nb]
+            # quad_page 是右上原点：x→W−1−x 翻成左上原点（走 cv 取图入口同口径，原来按 W−x 偏 1 像素）
+            # 只取 x；y 不翻转，仍用原值（红线比对按浮点 y）
+            bs = [(tl[0], b[1], tl[2], b[3]) for b in (_box(c["quad_page"]) for c in nb) for tl in (tl_box(b, W),)]
             x0 = max(0, int(min(b[0] for b in bs)) - PAD); x1 = min(W, int(max(b[2] for b in bs)) + PAD)
             crop = im.crop((x0, y0, x1, y1)).convert("RGB")
             dr = ImageDraw.Draw(crop)

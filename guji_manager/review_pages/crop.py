@@ -2,7 +2,7 @@
 
 quad 是行切分给的列内格，左右常带进栏线、上下带进邻字，人看了会当成切分有问题；
 cell_shrink 收紧后的 `char_index.columns[].chars[].bbox_page` 才是字本身。
-bbox_page 是右上角原点（x 从右往左数）：x_img = W − 1 − x。
+bbox_page 是右上角原点（x 从右往左数）：x_img = W − 1 − x，取整走 cv `cell_image.to_tl_box`（`tl_box`）。
 
 格号 `<册>:<页>:<列>:<序>`；页图、cell_shrink 文件按册号与页号找，路径模板可用 {vol} {page} {page4}。
 需要 Pillow（只在裁图时导入）。
@@ -17,11 +17,23 @@ from collections import defaultdict
 from pathlib import Path
 
 
+def tl_box(bbox_tr, width: int) -> tuple[int, int, int, int]:
+    """右上原点框 → 左上原点整数框 `[x0,y0,x1,y1)`。统一走 cv 取图入口 `feedback.cell_image.to_tl_box`
+    （CV0 12-02 群发，口径见 cv `doc/参考/取图口径.md`）；W 是所裁那张图自己的宽。
+    cv 还没有 `cell_image`（< #2514 那版）时按同口径本地算，cv 发版普及后可删这段兜底。"""
+    try:
+        from .._cv import to_tl_box
+    except (ImportError, AttributeError):
+        import math
+        x0, y0, x1, y1 = (float(v) for v in bbox_tr)
+        return (math.floor(width - 1 - x1), math.floor(y0), math.ceil(width - 1 - x0) + 1, math.ceil(y1) + 1)
+    return tuple(to_tl_box(bbox_tr, width))
+
+
 def to_image_box(bbox_page, width: int, pad: int = 0) -> tuple[int, int, int, int]:
-    """右上角原点的 [x0, y0, x1, y1] → PIL crop 用的 (left, top, right, bottom)。"""
-    x0, y0, x1, y1 = bbox_page
-    left, right = int(width - 1 - x1), int(width - 1 - x0) + 1
-    return max(0, left - pad), max(0, int(y0) - pad), min(width, right + pad), int(y1) + 1 + pad
+    """右上角原点的 [x0, y0, x1, y1] → PIL crop 用的 (left, top, right, bottom)，四周外扩 `pad`、左右夹在图内。"""
+    left, top, right, bottom = tl_box(bbox_page, width)
+    return max(0, left - pad), max(0, top - pad), min(width, right + pad), bottom + pad
 
 
 def _fmt(tpl: str, vol: str, page: int) -> str:
