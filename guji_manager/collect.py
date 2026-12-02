@@ -735,7 +735,10 @@ def batch_cells(book: str, batches: list[str], products_root: str | None) -> tup
         return {}, [f"批次 {','.join(batches)} 里没有 {book} 的格级人裁"]
     pages = sorted({int(bare(e.target.key).split(":")[0]) for e in evs})
     try:
-        rows = book_bindings(book, pages=pages, by_u="prefer")
+        try:
+            rows = book_bindings(book, pages=pages, by_u="prefer")
+        except TypeError:                          # cv < 0.10.5 没有 by_u：退回老调法
+            rows = book_bindings(book, pages=pages)
     except Exception as e:  # noqa: BLE001
         return {}, [f"绑定表算不出来（{type(e).__name__}: {e}），这些批次不落"]
     out, miss = {}, []
@@ -1057,7 +1060,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         try:                                       # 票的 u 与框所在格的 u 不一致：不落，交待审（见 u_conflicts）
             from ._cv import EventLog, feedback_root, book_bindings
             _pgs = sorted({int(k.split(":")[0]) for k in want})
-            _rows = book_bindings(book, pages=_pgs, by_u="prefer") if _pgs else {}
+            try:
+                _rows = book_bindings(book, pages=_pgs, by_u="prefer") if _pgs else {}
+            except TypeError:                      # cv < 0.10.5 没有 by_u：退回老调法
+                _rows = book_bindings(book, pages=_pgs) if _pgs else {}
             _evs = {e.id: e for e in EventLog(feedback_root()).iter_all() if e.target.key.startswith(f"{book}:")} if _rows else {}
             for k_, why_ in u_conflicts(book, want, char, _rows, _evs).items():
                 notes.append(f"{k_} {why_}，不落")

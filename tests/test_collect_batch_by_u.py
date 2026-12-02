@@ -57,3 +57,18 @@ def test_without_by_u_the_cells_would_be_review(monkeypatch):
     from guji_manager._cv import book_bindings, bindings_usable  # noqa: F401
     rows = _cv.book_bindings("vol15", pages=[1])
     assert all(r["status"] == "review" for r in rows.values())
+
+
+def test_old_cv_without_by_u_falls_back(monkeypatch):
+    """cv < 0.10.5 的 book_bindings 不认 by_u：batch_cells 退回老调法，不整批判「绑定表算不出来」（GM2 审 #1590 补）。"""
+    _install(monkeypatch, lambda by_u: "valid")
+    evs_bind = _cv.book_bindings
+
+    def old_bindings(book, pages=None, **k):
+        if "by_u" in k:
+            raise TypeError("book_bindings() got an unexpected keyword argument 'by_u'")
+        return evs_bind(book, pages=pages)
+
+    monkeypatch.setattr(_cv, "book_bindings", old_bindings, raising=False)
+    out, miss = C.batch_cells("vol15", ["B1"], None)
+    assert not miss and set(out) == {"130:2:8", "44:6:2"}
