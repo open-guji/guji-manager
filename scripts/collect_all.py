@@ -23,14 +23,17 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 DEFAULT_EXCLUDE = "96mid1ogzk,995ejelvk0"   # 殿本、全唐文：原收单线程在管
 
 
 def sh(cmd, cwd=None, env=None, check=False, timeout=3300):
+    t0 = time.time()
     r = subprocess.run(cmd, cwd=cwd, env=env, text=True, capture_output=True, timeout=timeout)
     out = (r.stdout or "") + (r.stderr or "")
+    print(f"[用时 {time.time() - t0:.0f}s rc={r.returncode}] {' '.join(str(c) for c in cmd)[:160]}", flush=True)   # 看哪一步慢（12-01 一轮 50 分钟）
     if check and r.returncode:
         raise SystemExit(f"命令失败：{' '.join(cmd)}\n{out[-2000:]}")
     return r.returncode, out
@@ -78,9 +81,13 @@ def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
     data_home = Path(env.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
     if not (data_home / "main" / ws_id / "feedback").exists():
         e = dict(env, GUJI_DATA_TOKEN=env.get("GUJI_DATA_TOKEN_READ") or env.get("GUJI_DATA_TOKEN", ""))
-        rc, out = sh(["guji", "db", "pull", "-w", str(ws)], env=e, timeout=3000)
-        if rc:                                      # 本地有未推文件会挡 pull；中心库为准，强拉
-            rc, out = sh(["guji", "db", "pull", "--force", "-w", str(ws)], env=e, timeout=3000)
+        for k in range(6):                          # 中心库偶发 5xx／超时（12-01 Worker 访问 D1 随机 500）：拉库幂等，多试几次
+            rc, out = sh(["guji", "db", "pull", "-w", str(ws)], env=e, timeout=3000)
+            if rc:                                  # 本地有未推文件会挡 pull；中心库为准，强拉
+                rc, out = sh(["guji", "db", "pull", "--force", "-w", str(ws)], env=e, timeout=3000)
+            if not rc:
+                break
+            time.sleep(10 * (k + 1))
         if rc:
             raise RuntimeError(f"db pull 失败：{out[-500:]}")
     return ws
@@ -175,7 +182,8 @@ def main():
             for r in wrote:
                 publish.setdefault(book_id, set()).add(r['册'].strip())   # 册号照台账原样（中心库现行写法：脉经/朱楓林集/北行 1，史記 01–42），不硬拼位数
         except Exception as e:                         # 一本书出错不挡别的书
-            summary.append(f"## {book_id}：出错 {type(e).__name__}: {str(e)[:300]}")
+            m = str(e)
+            summary.append(f"## {book_id}：出错 {type(e).__name__}: {m if len(m) <= 700 else m[:200] + ' …… ' + m[-480:]}")   # 保留末尾，异常原因在最后一行
             failed.append(book_id)
 
     if not a.no_publish:

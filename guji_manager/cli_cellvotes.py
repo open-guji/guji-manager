@@ -723,6 +723,8 @@ def add_parser(sub) -> None:
 
 
 def cmd_cellvotes(args) -> None:
+    from .feedback.lenient_events import install as _skip_bad_events
+    _skip_bad_events()                       # guji collect 设了 GUJI_EVENTS_SKIP_INVALID 才生效（读事件跳过坏行、记报告）
     if args.action == "draft":
         if getattr(args, "chapter", None) and not args.rev:
             args.rev = f"{args.chapter}-items"        # 整张单已撤：内部仍要一个标记串，用它认「这一趟按条目收」

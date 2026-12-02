@@ -7,6 +7,9 @@ import subprocess
 
 import pytest
 
+#: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
+EVENT_STUBS = True
+
 
 def _line(**kw) -> str:
     return json.dumps(kw, ensure_ascii=False, sort_keys=True)

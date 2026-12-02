@@ -1489,6 +1489,13 @@ def cmd_collect(a) -> int:
         a.text_id = default_text_id(ws)
         print(f"（未给 --text-id，按工作区取书 ID：{a.text_id}）")
     os.environ["GUJI_WORKSPACE"] = str(ws)
+    run_log = ws / "reports" / "_collect" / "runs" / f"{time.strftime('%Y%m%dT%H%M%S')}.json"
+    # 坏事件跳过（GM4 12-01）：读事件遇不合 Event 模型的行跳过、记报告，不让整册停；子进程（cellvotes、并行子册）继承
+    from .feedback import lenient_events as LE
+    if not getattr(a, "child", False) or not os.environ.get(LE.REPORT_ENV):
+        os.environ.setdefault(LE.SKIP_ENV, "1")
+        os.environ.setdefault(LE.REPORT_ENV, str(run_log.with_suffix(".skipped_events.jsonl")))
+    LE.install()
     if a.books == "auto":
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         if not a.no_pull and _pull(ws, env, 3):
@@ -1506,7 +1513,6 @@ def cmd_collect(a) -> int:
             else:
                 a.no_pull = True
     a._defer_publish = len(books) > 1 and not a.dry_run
-    run_log = ws / "reports" / "_collect" / "runs" / f"{time.strftime('%Y%m%dT%H%M%S')}.json"
     if getattr(a, "child", False):
         res = {b: collect_book(a, ws, b) for b in books}
         rp = os.environ.get("GUJI_COLLECT_RESULT")
@@ -1538,6 +1544,7 @@ def cmd_collect(a) -> int:
     unc = sweep_unconsumed(ws, a)
     print_ledger(ws, res, run_log)
     print_needs_review(ws, res, unc)
+    print_skipped_events(os.environ.get(LE.REPORT_ENV))
     bad = {b: v for b, v in res.items() if v["status"] not in ("done", "synced", "dry-run")}
     if bad:
         print(f"\n没收完 {len(bad)} 册（原命令再跑，做过的步跳过）：")
@@ -1545,6 +1552,31 @@ def cmd_collect(a) -> int:
             print(f"  {b} {v['status']}：{str(v.get('why') or '')[:300]}")
     print(f"本趟结果：{run_log}")
     return 0 if not bad else 2
+
+
+def print_skipped_events(report) -> int:
+    """趟末汇总读事件时跳过的坏行（``feedback.lenient_events``）：醒目打出、另存同名 .tsv。返回条数（不改退出码）。"""
+    from .feedback import lenient_events as LE
+    if not report:
+        return 0
+    rows = LE.load_report(report)
+    if not rows:
+        return 0
+    tsv = Path(report).with_suffix(".tsv")
+    try:
+        tsv.write_text(LE.render(rows) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    print("\n" + "!" * 60)
+    print(f"!! 读事件时跳过 {len(rows)} 条不合 Event 模型的坏事件（下游当它不存在：不落 book-text、不算落定）")
+    for r in rows[:30]:
+        print(f"!!   {r.get('batch')}  {r.get('key') or ''}{'' if r.get('u') is None else ' u=' + str(r['u'])}  "
+              f"{r.get('id') or ''}  {Path(str(r.get('file'))).name}:{r.get('line')}  {r.get('why')}")
+    if len(rows) > 30:
+        print(f"!!   …（共 {len(rows)} 条）")
+    print(f"!! 清单：{tsv}（原始 {report}）；坏事件请写的那条线改正，别在库里顺手改")
+    print("!" * 60)
+    return len(rows)
 
 
 def _save_run(p: Path, res: dict) -> None:

@@ -337,6 +337,7 @@ class ImportReport:
     per_ws: dict = field(default_factory=dict)
     problems: dict = field(default_factory=dict)
     skipped: dict = field(default_factory=dict)
+    invalid_events: list = field(default_factory=list)   # 应急放行时记下的不合规事件（event_check）
     dry_run: bool = False
     #: 这次推库新增的人裁作废标记（演练时看这里：n、fingerprint、cells、approved）；没有为 None
     voids: dict | None = None
@@ -401,6 +402,12 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
                 elif tbl == "glyph_instances":
                     dangling += [f"{sc.ws}/{i}" for i in _dangling_after(cur, sc.ws, by_tbl, plan, only_paths)]
+        from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
+        bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl == "events" for r in plan.inserts + plan.updates)
+        if bad_ev:
+            rep.invalid_events = [b.show() for b in bad_ev]
+            if os.environ.get(ALLOW_INVALID_ENV) != "1":
+                raise InvalidEventRefused(refuse_message(bad_ev))
         if dangling and os.environ.get(ALLOW_DANGLING_ENV) != "1":
             raise DanglingExemplarRefused(
                 f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："

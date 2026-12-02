@@ -105,3 +105,70 @@ def test_http_token_fallback_on_401(monkeypatch):
     assert seen == ["placeholder", "prod"]
     b.batch([("DELETE FROM db_meta WHERE key = ?", ["x"])])
     assert seen[-1] == "prod" and len(seen) == 3                 # 之后直接用好的那把
+
+
+def _fake_http(monkeypatch, script):
+    """script(body) → (状态码, json)；记下每次请求体。"""
+    import io
+    import urllib.error
+    import urllib.request
+    monkeypatch.setenv("GUJI_DATA_TOKEN", "prod")
+    monkeypatch.setattr(d1conn.time, "sleep", lambda s: None)
+    seen = []
+
+    def fake(req, context=None, timeout=None):
+        body = json.loads(req.data)
+        seen.append(body)
+        code, j = script(body)
+        if code != 200:
+            raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(json.dumps(j).encode()))
+        return io.BytesIO(json.dumps(j).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    return d1conn.HttpBackend("main"), seen
+
+
+def _heads(rev, imp):
+    return 200, {"columns": ["a", "b"], "rows": [[rev, imp]]}
+
+
+def test_http_guarded_batch_retries_when_heads_unchanged(monkeypatch):
+    """带守卫的写遇 5xx：库版本没动就带同一守卫重发（12-01 D1 随机 5xx）。"""
+    fails = [2]
+
+    def script(body):
+        if "query" in body:
+            return _heads(10, 3)
+        if fails[0]:
+            fails[0] -= 1
+            return 500, {"error": "internal"}
+        return 200, {"results": [], "rev": 11, "import_id": 4}
+    b, seen = _fake_http(monkeypatch, script)
+    assert b.batch([("DELETE FROM db_meta WHERE key = ?", ["x"])], (10, 3)) == ([], (11, 4))
+    writes = [s for s in seen if "batch" in s]
+    assert len(writes) == 3 and all(w["guard"] == {"rev": 10, "import_id": 3} for w in writes)
+
+
+def test_http_guarded_batch_no_retry_when_heads_moved(monkeypatch):
+    """5xx 后库版本动了（可能是自己这段已提交）：不重发，照旧报错交调用方重跑差分。"""
+    def script(body):
+        if "query" in body:
+            return _heads(11, 4)
+        return 500, {"error": "internal"}
+    b, seen = _fake_http(monkeypatch, script)
+    with pytest.raises(d1conn.OperationalError):
+        b.batch([("DELETE FROM db_meta WHERE key = ?", ["x"])], (10, 3))
+    assert sum("batch" in s for s in seen) == 1
+
+
+def test_http_unguarded_batch_not_retried(monkeypatch):
+    b, seen = _fake_http(monkeypatch, lambda body: (500, {"error": "internal"}))
+    with pytest.raises(d1conn.OperationalError):
+        b.batch([("DELETE FROM db_meta WHERE key = ?", ["x"])])
+    assert len(seen) == 1
+
+
+def test_http_read_retries_six_times(monkeypatch):
+    b, seen = _fake_http(monkeypatch, lambda body: (503, {"error": "overloaded"}))
+    with pytest.raises(d1conn.OperationalError):
+        b.read("SELECT 1", [])
+    assert len(seen) == d1conn.RETRY_TRIES == 6
