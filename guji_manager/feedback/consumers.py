@@ -899,7 +899,7 @@ def _lift_exclusions(lifts, path, res: ConsumeResult, dry_run: bool, events) -> 
     import json
     import time
 
-    from open_guji_cv.feedback.events import ai_may_override_human, event_level
+    from .._cv import ai_may_override_human, event_level
 
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
     idx = {r.get("instance_id"): i for i, r in enumerate(rows)}
