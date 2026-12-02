@@ -43,6 +43,23 @@ def test_base_cv_mismatch(monkeypatch):
     assert cli._base_cv_mismatch({**sp, "base": "main"}) is None
 
 
+def test_base_cv_mismatch_mixed_pack(monkeypatch):
+    """铺底包标签版本对得上、但存包时纯净性记了混版本（并页存的包）→ 按页 --from 补跑也拒，指向 --fresh（CV0 12-02）。"""
+    from guji_manager.jobs import cli
+    import guji_manager.datastore.packs as P
+    mans = {"mix": {"cv_version": "0.10.21", "purity": {"pure": False, "code_mixed": {"row_segment": 90, "char_decide": 90}}},
+            "clean": {"cv_version": "0.10.21", "purity": {"pure": True, "code_mixed": {}}},
+            "src": {"cv_version": "0.10.21", "purity": {"pure": False, "code_mixed": {}, "source": {"status": "mismatch"}}},
+            "old": {"cv_version": "0.10.21"}}
+    monkeypatch.setattr(P, "main_label", lambda book: "mix")
+    monkeypatch.setattr(P, "pack_manifest", lambda book, label: mans[label])
+    sp = {"kind": "rerun", "book": "91", "cv_ref": "v0.10.21", "pages": "68", "steps": {"from": "row_segment"}}
+    msg = cli._base_cv_mismatch({**sp, "base": "main"})
+    assert msg and "混版本" in msg and "--fresh" in msg and "row_segment 90 页" in msg
+    for ok in ("clean", "src", "old"):                         # 纯净、只图源不纯、老包没记纯净性：不拦
+        assert cli._base_cv_mismatch({**sp, "base": ok}) is None, ok
+    assert cli._base_cv_mismatch({**sp, "base": "main", "steps": {"from": None}}) is None   # 从头跑不管
+
 def test_submit_fresh_no_base():
     """--fresh：整页从头跑、不铺底（史記 12-02，CV0 要）：base 显式 null、不从中间步起，按页补跑的铺底版本闸不拦。"""
     import argparse

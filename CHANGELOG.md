@@ -4,6 +4,18 @@
 
 ## [未发版]
 
+## [0.7.84] - 2026-12-02
+
+- 从 dev df90c957 切（#1626 job submit --book-code；#1628 u 回填排除名单；#1623 铺底包混版本也拦按页补跑；#1629 do_book git 报错带 stderr 并脱敏；#1622 dryguard 演练总闸；#1631 等 collect-all）。
+- PATCH（12-02，GM2，CV0 定，抄 CV4）：u 回填排除名单 `guji_manager/u_exclude.py`：殿本 01 册（vol01）批次 `ZM-vol01-roster-renum-rehuman*`（及其一切派生件）、87–129 页 ~q~r~r 迁移件所出 14 个根批次的 `~q`／`~q~r`／`~q~r~r` 迁移件（中间件锚 rev 3／4，册写 source_rev_compat 后会重新过闸）一律不补 u——manager 写入前盖 u（`stamp_human`，名单内的整批拒写并点名）、`guji uid stamp`、`guji uid migrate-plan`（不迁不救、收尾不作废不转待审）、`guji uid anchor-fill` 都跳过。按根批次（去掉 `~q／~r／~u` 后缀，没批次从 id 取）＋迁移后缀＋册／页匹配；另含 87–129 页锚 rev 4 的两批网站票原件（`H-web-vol01-001-r6-2026-11-08`、`-r9-2026-11-09`，48 条）及其派生件（协调者 12-02 定）；ZM 12-02 的 `ZM-remig-330-01~q` 不在内。起因：部分重绑错位，补 u 会让约 28 格错字进 book-text。解除等 CV0 通知。
+- PATCH（12-02，GM4）：`collect-all` 演练并发组按「书＋cv 版本」分，不同书／版本的演练可并行（原来同组只留一个排队、互相顶掉）。
+- PATCH（12-02，GM4）：`do_book` 的 `git commit` 失败时把 git 的 stderr 带进异常（原来只剩「exit 128」，殿本册04 查不出原因）。
+- PATCH（12-02，GM2，CV0 定）：`guji job submit --book-code k<N>[@<书仓提交>]`（spec `book_code: {k, rev}`，进指纹）：执行方准备段后只把书仓 `code/` 换成该提交里的样子（`git restore --source`，浅克隆按提交号浅取），按 `releases/k<N>.json` 逐文件核一致（*.md 不算）再跑，不一致不跑；结果记用的书仓提交；单子收尾（成功失败都）还原回 HEAD，不把旧 code 留在执行机。只写 k<N> 时交单机在本机书仓历史里找与清单一致的最新提交（`--book-repo`，缺省 $GUJI_WORKSPACE、~/<书仓名>；浅克隆拒）。起因：全唐文 001–009 main 包是 cv 0.7.104＋k11，书仓已升 k13，按页补跑报代码漂移。
+- PATCH（12-02，GM4）：`collect_all.py` 演练的 collect 输出末尾留 400 行、每行 500 字（原 60 行×120 字截掉了 blocked／不采信的原因）。
+- PATCH（12-02，GM4）：`collect-all` 脉经 99k3i35yww 移出排除名单（MJ 同意；v0.10.7 整书 dry-run：册1 收件箱票 56、有效 6、写人裁 6、定字 5 格，无推翻人裁；按书传 --text-id）。
+- PATCH（12-02，GM2，CV0 要）：按页补跑（`--from` 中间步＋部分页）的铺底版本闸（#1578）加一项：铺底包标签 cv 版本对得上、但存包时纯净性记了混版本（`purity.code_mixed` 非空，如铺旧 main 只重跑几页存的并页包）也拒，提示改用 `--fresh` 或整册重跑；只图源不纯、老包没记纯净性的不拦，`--no-base-check` 照旧可放行。
+- PATCH（12-02，GM4）：新增 `dryguard` 演练总闸：`--dry-run`（collect 及各命令）一进来设 `GUJI_DRY_RUN=1`，此后中心库写、jobs 库写、包／R2／COS 上传、book-text 推送、网站发布、收单游标、交项目确认 git push、写类子命令一律直接抛错而不是悄悄跳过；带测试。
+- PATCH（12-02，GM4）：`collect_all.py` 演练（COLLECT_DRY）不再触发 proofing-sync 发站（史記演练台账里的计划数被当成已落格，差点发站）。
 ## [0.7.83] - 2026-12-02
 
 - 从 dev 切（#1616 seg check clip_end_low；#1615 job submit --fresh；#1617 修 dev 红；#1613 crop_exclude 撤排除；#1606–#1612 collect-all）。

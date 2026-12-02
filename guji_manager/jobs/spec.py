@@ -42,6 +42,9 @@
                     output.pack 强制 false。状态 ok／regressed／no_gold 算成功（结论照实写在结果里），skipped（执行机缺资源）
                     记 blocked，跑崩记 failed
 
+    book_code       rerun／ab：{"k": N, "rev": 书仓提交 40 位}：执行方准备后把书仓 code/ 换成该提交里的样子、核与 k<N> 清单一致再跑，
+                    收尾还原（老 main 包按原 k 号补跑；见 jobs/book_code_pin.py）。不给就不出这个键
+
     db_rev          提交时中心库的 rev（整数）；`guji job submit` 自动填（连不上库就不填）。进指纹：册 yaml 等改了、spec 没变的单
                     不再被判成重复（11-05 史記 #831/#833）。不给就不出这个键：老任务的指纹不变
 
@@ -111,7 +114,7 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "bench", "manager_min", "manager_min_n"}
+         "glyph_diff", "db_rev", "roundcheck", "bench", "manager_min", "manager_min_n", "book_code"}
 _NOT_HASHED = ("why", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
@@ -161,6 +164,16 @@ def normalize(raw: dict, *, resolve=None) -> dict:
         s["glyph_diff"] = gd
     else:
         s.pop("glyph_diff", None)      # 不给就不出这个键：老任务的指纹不变
+    bc = s.get("book_code")
+    if bc is not None:
+        if kind not in ("rerun", "ab"):
+            raise SpecError("book_code 只给 rerun／ab 用")
+        if not isinstance(bc, dict) or set(bc) != {"k", "rev"} or isinstance(bc["k"], bool) \
+                or not isinstance(bc["k"], int) or bc["k"] < 1 or not _HEX40.match(str(bc["rev"] or "")):
+            raise SpecError('book_code 写成 {"k": N, "rev": 书仓提交 40 位}')
+        s["book_code"] = {"k": bc["k"], "rev": bc["rev"]}
+    else:
+        s.pop("book_code", None)       # 不给就不出这个键：老任务的指纹不变
     dr = s.get("db_rev")
     if dr is not None:
         if isinstance(dr, bool) or not isinstance(dr, int) or dr < 0:
@@ -445,6 +458,8 @@ def summary(spec: dict) -> str:
             body += " " + ",".join(f"{k}={v}" for k, v in spec["book_overrides"].items())
         if spec["env"]:
             body += " " + ",".join(f"{k}={v}" for k, v in spec["env"].items())
+        if spec.get("book_code"):
+            body += f" code=k{spec['book_code']['k']}@{spec['book_code']['rev'][:7]}"
         if spec["compare_to"]:
             c = spec["compare_to"]
             body += f" 比 {'#' + str(c['job']) if isinstance(c, dict) else c}"
