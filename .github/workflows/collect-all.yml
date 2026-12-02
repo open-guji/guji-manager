@@ -122,7 +122,8 @@ jobs:
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth"
           cd guji-manager
-          args=(--ws-root "$HOME/ws")
+          # 2026-12-02 用户定：收单只推 book-text dev 就结束，不触发发站（发站有单独的 action）
+          args=(--ws-root "$HOME/ws" --no-publish)
           [ -n "${{ inputs.only }}" ] && args+=(--only "${{ inputs.only }}")
           [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
           python scripts/collect_all.py "${args[@]}"
