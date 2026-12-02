@@ -3,6 +3,7 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+- PATCH（12-02，GM3）：AI 放行口径重定（A 纯文意组同组即放／B 须等于机器首选或整理本字／C 不放）：`collect.release_tier` 新增，`release_gate` 加 `carve` 参数（按刻形记字对，缺省读 `GUJI_CARVE_PAIRS`，纯文意组不受限）；wiki 合并判定 5a 重写；不改 12-01 以来的放行结果。
 - PATCH：collect-all 手动派发（指定 only）时可用 exclude 输入越过 COLLECT_EXCLUDE、book_args 输入覆盖 COLLECT_BOOK_ARGS（如殿本分批 `96mid1ogzk=--books 01,02,03`）；定时增量不受影响（GM4）。
 - PATCH：collect-all 的 CV_TAG v0.10.7→v0.10.22，殿本（96mid1ogzk）移出 COLLECT_EXCLUDE（用户 12-02 22:36Z 批，GM4）。
 - PATCH：scripts/collect_all.py 真收摘要加票账（逐册＋合计，七项：收件箱票｜旧单挡下｜有效票｜让位｜写人裁｜已一致｜写book-text），只加输出不改逻辑（GM4）。

@@ -179,15 +179,49 @@ def context_pairs() -> dict[str, set[str]]:
     return m
 
 
+def carve_pairs_env() -> dict[str, set[str]]:
+    """按刻形记的字对表（环境变量 ``GUJI_CARVE_PAIRS``，冒号分隔多张 TSV；没设返回空）。读失败按空表。"""
+    import os
+    if not os.environ.get("GUJI_CARVE_PAIRS"):
+        return {}
+    f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "carve_pairs.py"
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_guji_carve_pairs", f)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)            # type: ignore[union-attr]
+        return mod.load()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], same=None) -> str:
+    """放行档位（GM3 12-02 重定口径，合并 GM4 草案）：``A`` 纯文意组（AI 字与机器首选或整理本字同组，或相等）；
+    ``B`` AI 字等于机器首选或整理本字（刻形可分的形近字也在这档，最常见）；``C`` 与二者都不同（含形近字组内），
+    放行闸不放。A 档在 ``release_gate`` 里不要求相等，B 档要求相等，C 档不放。"""
+    same = same or (lambda a, b: a == b)
+    if (machine and same(ch, machine)) or (ref and same(ch, ref)):
+        return "B"
+    if ch in pairs and ((machine and machine in pairs[ch]) or (ref and ref in pairs[ch])):
+        return "A"
+    return "C"
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
-                 same=None) -> str | None:
+                 same=None, carve: dict[str, set[str]] | None = None) -> str | None:
     """AI 放行闸（用户 12-01 定，GM3 更正口径；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     放行须同时满足：①两次独立判断一致且都高置信（``conf=high``；裁定带 ``ab``／``conf_ab`` 两路记录的，两路须同字且都 high）；
     ②AI 字等于机器首选字或整理本字——双高也不例外。唯一例外：AI 字与机器首选字或整理本字构成纯文意字组
     （己已巳、日曰，读 context_pairs，所有书），按文意判、不受②限。整理本无字且 AI 字不是机器首选（ref_gap）不放。
-    ``same``：比字用的同字判法（``charnorm.CharNorm.same``，按书码位表归一，宫／宮 算同字）；不给按字面比。"""
+    ``same``：比字用的同字判法（``charnorm.CharNorm.same``，按书码位表归一，宫／宮 算同字）；不给按字面比。
+    ``carve``：按刻形记的字对表（全唐文 32 对等，``carve_pairs.load``）：AI 字与机器首选字或整理本字构成一对（且不是纯文意组）
+    一律不放，双高也不例外；不给就读环境变量 ``GUJI_CARVE_PAIRS``。
+    **12-02 重定**：风险不在「组内还是组外」，在「这组能不能只靠文意判」。纯文意组（A 档，``context_pairs``）双高同组即放；
+    其余形近字（兩雨、八入、子干于、白百、戌戊戍、宫官、論諭 等刻形可分）属 B 档，AI 字须等于机器首选或整理本字，
+    与二者都不同的（C 档，含形近字组内）留网站人审；某组想升 A 档，须有 AI 双高对人裁/看图 ≥30 格且 0 错，再加进 context_pairs。"""
     same = same or (lambda a, b: a == b)
+    carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
     if r.get("conf") != "high":
         return f"把握 {r.get('conf')}"
@@ -197,9 +231,10 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             return f"两路判字不一致（{ab}）"
         if not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
             return f"两路不都是高把握（{cab}）"
-    if (machine and same(ch, machine)) or (ref and same(ch, ref)):
-        return None
-    if ch in pairs and ((machine and machine in pairs[ch]) or (ref and ref in pairs[ch])):
+    tier = release_tier(ch, machine, ref, pairs, same)
+    if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
+        return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
+    if tier in ("A", "B"):
         return None
     if not ref:
         return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap）"

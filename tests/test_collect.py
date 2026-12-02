@@ -616,3 +616,15 @@ def test_new_votes_only_dry_run_keeps_cursor(tmp_path, monkeypatch):
     C.save_cursor(ws, "b1", 1, [])
     C.cmd_collect(_args(tmp_path, dry_run=True))
     assert C.load_cursor(ws, "b1")["seq"] == 1                           # 演练不动游标
+
+
+def test_release_tier_and_carve():
+    pairs = C.context_pairs()
+    ok = {"conf": "high", "ab": ["曰", "曰"], "conf_ab": ["high", "high"]}
+    assert C.release_tier("曰", "日", "", pairs) == "A"
+    assert C.release_tier("兩", "雨", "雨", pairs) == "C"          # 刻形可分的形近字，不因同组放行
+    assert C.release_tier("兩", "兩", "雨", pairs) == "B"
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}) 
+    assert C.release_gate("刺", "剌", "剌", {"conf": "high"}, pairs, carve={"刺": {"剌"}, "剌": {"刺"}})
+    assert C.release_gate("刺", "刺", "", {"conf": "high"}, pairs, carve={"刺": {"剌"}, "剌": {"刺"}}) is None
+    assert C.release_gate("曰", "日", "", {"conf": "high"}, pairs, carve={"曰": {"日"}}) is None   # 纯文意组不受刻形表约束
