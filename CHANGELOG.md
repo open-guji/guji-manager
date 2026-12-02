@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+## [0.7.85] - 2026-12-02
+
+- 从 dev f7267b59 切（#1630 source_rebase 认 source_rev_compat／exclude_pages；#1634 dryguard 补闸；#1636 _FALLBACK 补登；#1638 dryguard scope 可还原；#1627 bench --accept-regressed；#1635 collect-all --no-publish）。配 cv ≥v0.10.22 才有 compat 两项，旧 cv 退回空。
 - PATCH（12-02，GM4）：dryguard 改成可还原（`scope` 上下文管理器）：`--dry-run` 命令和 `cmd_collect` 出块还原 `GUJI_DRY_RUN`，同一进程先演练后真写不再被闸误拦（#1622 漏给后续测试）。
 - PATCH（12-02，GM2，发版线要）：`_cv._FALLBACK` 补登 cv #2515 新增的 `book_source_rev_compat`、`book_source_rev_compat_exclude_pages`（`core.event_files`），免得 cv 合 #2515 后 `test_cv_surface::test_fallback_matches_cv_facade` 红。
 - PATCH（12-02，GM4）：`collect-all` 收单加 `--no-publish`：只推 book-text dev 就结束，不再触发 kaiyuanguji-web 的发站（发站有单独的 action；用户 12-02 定。也免得 GH_TOKEN_WEB 寿命策略拒绝让收单标红）。
