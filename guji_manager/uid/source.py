@@ -20,6 +20,7 @@ class PageCut:
     cells_sha: str | None
     cells: list[Cell]            # 读序
     boxes: dict[str, list]       # 格号 → [x, y, w, h]（cord 空间）
+    stale: str | None = None     # 不能入账的原因（如字块没在现行切分上重跑），advance 跳过这页
 
 
 # ───────────────────────── cv 产物 ─────────────────────────
@@ -60,6 +61,20 @@ def chars_fresh(store, book: str, key: str) -> bool:
         return False
 
 
+def shrink_fresh(store, book: str, key: str, cells_from: str) -> bool:
+    """字块（cell_shrink）是不是在现行切分上跑的：manifest 里记的上游 ``cells`` sha＝现行 Step3 文件 sha。
+    没有 manifest 记录（老产物、没跑这步）当新鲜，照旧。
+
+    12-02 脉经第 2 册 p17：拆格后 pipeline 末尾的钩子先入账，那时 cell_shrink 还是旧切分的，``bbox_page`` 按格号取——
+    新 9a 拿到旧 9a 的字框，与旧 9a IoU＝1 配上，真正的旧 7a／7b／8a／8b（新 9a…10b）找不到对象记 gone、发新号。"""
+    try:
+        e = store.manifest(book, "cell_shrink").get(key)
+    except Exception:  # noqa: BLE001 —— 拿不到 manifest：照旧
+        return True
+    up = (getattr(e, "upstream", None) or {}).get("cells") if e else None
+    return up is None or up == store.sha(book, cells_from, key)
+
+
 def from_products(store, book: str, page: int, *, with_chars: bool = True) -> PageCut | None:
     """读现行产物里这一页的切分；没有 Step3 产物 → None。"""
     from .._cv import Borders, cells_step, page_key, read_view
@@ -69,6 +84,9 @@ def from_products(store, book: str, page: int, *, with_chars: bool = True) -> Pa
     if cells is None:
         return None
     sha = cells_sha(store, book, page)
+    if not shrink_fresh(store, book, key, cells_step(book)):
+        # 字框按格号取会张冠李戴，只用格框又可能按格号错配（中心距档没字时要同号）：这页先不入账，字块重跑后再入
+        return PageCut(page, sha, [], {}, stale="cell_shrink 不是在现行切分上跑的（字块没重跑），先不入账")
     bd = store.read_raw(book, "border_detect", key)
     W = Borders.model_validate(bd["borders"]).width if bd else None
     chars: dict[str, str | None] = {}

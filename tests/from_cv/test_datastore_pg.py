@@ -215,3 +215,22 @@ def test_branch_copy_skips_cols_only_on_main(repo, conn):  # noqa: F811
     exp = Conn(SqliteBackend())
     st = copy_workspaces(conn, exp, ["tws"])
     assert st["events"] == 2 and exp.heads() == conn.heads()
+
+
+def test_push_readback_catches_silent_drop(repo, conn, monkeypatch):
+    """推完读回（Book 12-02）：后端把写静默吞掉（撞 Stale 却没报错）时，导入要抛 PushNotLanded，不能当推成。"""
+    from guji_manager.datastore import importer
+    c1 = _commit(repo, _base(), "c1")
+    rep = importer.import_commit(conn, repo, c1)                 # 正常推：读回通过
+    assert rep.rev_to > rep.rev_from
+    files = _base()
+    files["W/feedback/lists/x.txt"] = b"vol03:1:1:2\n"
+    c2 = _commit(repo, files, "c2")
+    real = conn.backend.batch
+
+    def drop(stmts, guard=None):                                 # 只吞写、照回库版本
+        return [([], [], 0) for _ in stmts], conn.backend.heads()
+    monkeypatch.setattr(conn.backend, "batch", drop)
+    with pytest.raises(importer.PushNotLanded):
+        importer.import_commit(conn, repo, c2)
+    monkeypatch.setattr(conn.backend, "batch", real)
