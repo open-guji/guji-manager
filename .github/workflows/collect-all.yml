@@ -1,8 +1,9 @@
 name: collect-all
 # 定时收单（GM4）：网站票 → 人裁事件 → book-text dev → 触发网站发布。不用 AI。
-# 12-01 起每 2 小时跑一次（一轮约 50 分钟：检出 book-text 约 5 分钟、拉库＋收单约 44 分钟；提速后再缩到 30 分钟）。
+# 12-02 起由云端定时任务触发（增量档每 2 小时 :16Z，全量档每天 11:00Z，都是 workflow_dispatch；任务在 GM4 项目里）。
+# 不用 GitHub schedule：本仓 schedule 实测延迟 7–14 小时（test.yml 的 13:17Z cron 近 5 次都晚了半天），不可靠。
 # 12-02 提速（GM2）：跨轮缓存＋collect --new-votes-only（只收新票的册，没新票秒结束）；COLLECT_FULL=1 回全量
-# （每天 UTC 11:00 定时全量一次，或手动 full=true）。
+# （全量档由云端定时每天 UTC 11:00 触发，或手动 full=true）。
 on:
   workflow_dispatch:
     inputs:
@@ -17,9 +18,6 @@ on:
         description: "全量档：所有有票的册都收（落只改了 AI 裁定、没新票的册）"
         type: boolean
         default: false
-  schedule:
-    - cron: "7 */2 * * *"   # 每 2 小时（UTC）；中心库稳定后再改 30 分钟（GM4 管，改前告 CV0）
-    - cron: "0 11 * * *"    # 每天 UTC 11:00 全量档（COLLECT_FULL=1）：落只改了 AI 裁定、没有新票的册
 
 concurrency:
   group: collect-all
@@ -104,7 +102,7 @@ jobs:
           GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
           GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
           GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
-          COLLECT_FULL: ${{ (github.event.schedule == '0 11 * * *' || inputs.full) && '1' || '' }}
+          COLLECT_FULL: ${{ inputs.full && '1' || '' }}
         run: |
           # book-text 推 dev／取 dev 用的令牌：只放环境变量（GIT_CONFIG_*），不写进要缓存的 .git/config
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_FULL" | base64 -w0)"
