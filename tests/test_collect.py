@@ -523,7 +523,12 @@ def _stub_collect(monkeypatch, tmp_path, rows_by_after, statuses):
     from guji_manager.feedback import web_inbox as WI
     from guji_manager.review import pending_items as P
     import guji_manager.datastore.workcopy as WC
+    from guji_manager.feedback import lenient_events as LE
     calls = {"fetch": [], "pull": 0, "books": [], "fresh": None}
+    # cmd_collect 会全局换 cv EventLog.read 并 setdefault 环境变量：这里挡住，别漏给同一进程里后面的测试
+    monkeypatch.setattr(LE, "install", lambda: False)
+    monkeypatch.setenv(LE.SKIP_ENV, "1")
+    monkeypatch.setenv(LE.REPORT_ENV, str(tmp_path / "skipped.jsonl"))
     data = tmp_path / "data"
     (data / "books").mkdir(parents=True, exist_ok=True)
     for b in ("vol01", "vol02", "vol03"):
