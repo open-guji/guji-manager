@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，SJ／CV3／协调者要）：「撤库保留字」不再作废人裁。审阅页 `evict_keep`（撤刻例、格里的字不动）以前经 `pair_audit.to_specs` 只出普通 evict，撤的是人裁刻例时会把这格人裁作废；现在带 `keep_human`＋`keep_text`（`--apply` 时按审查人补 `decided_by`）。`guji glyph-db keep-human` 清单认 `{"v":"evict","instance_id":…,"keep_text":true,"old_char":…}`（不带 twin）。口子只开给不带 twin 的 keep_text 撤库：人裁刻例要这格最后一条人裁正是这份刻例的字，对不上或读不了事件日志就拒；机器来路的照撤（本来就不作废）。起因：史記自检批 1 的 10 条 evict_keep 被写成普通 evict（SJ-selfcheck-b1-1202b）。
+
 - PATCH（12-02，GM2，CV0／协调者定）：`guji cellvotes write` 加写票硬闸：AI 会话（`CLAUDECODE`／`CLAUDE_CODE_SESSION_ID`）从离线票文件（`--from`）写票时，投票人名不带 `-AI` 的（会被记成人裁）整次拒写；票来自中心库网站收件箱的不查。应急 `GUJI_CELLVOTES_ALLOW_HUMAN_FILE=1`（用户亲手给的票文件）。起因：史記 SJ-cmp-1201 26 条、SJ-wiki-1130 18 条 SJ 自判被记成人裁。
 
 - PATCH（12-02，GM2，CV4 要）：推库事件校验（`datastore.event_check`）加来源组合：`actor=model` 配 `payload.level=human` 拒推（史記 SJ-歸一-1127 2,138 条就是这样进库的）；只查这次新写／改写的行，库里旧行与读取侧（`lenient_events`）不拦。`swap.rulings_migrate` 迁人判裁定时照抄来源写 `actor=user`＋`reviewer`（同 ruling_anchor），免得被新规则拒。
