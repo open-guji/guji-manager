@@ -5,6 +5,8 @@
 ## [未发版]
 
 - PATCH（12-01，GM2，GM4 报 D1 随机 5xx 约 57%）：中心库读（`d1conn.HttpBackend.read`）遇 5xx／429／断连重试改为 6 次、退避 3/6/12/24/48 秒；带守卫的写（`import_scans`／`db push`／`db sync` 每段）遇 5xx／断连先读库版本，没动就带同一守卫重发（最多 6 次），动了照旧报错、重跑差分补齐；没守卫的写仍不重试。
+- PATCH（12-01，GM4）：`scripts/collect_all.py` 每条外部命令打印用时，看一轮 50 分钟慢在哪一步。
+- PATCH（12-01，GM4）：`collect-all` workflow 开定时，每 2 小时一次（concurrency 防重叠）；一轮约 50 分钟，提速后再缩到 30 分钟。
 
 ## [0.7.75] - 2026-12-01
 
