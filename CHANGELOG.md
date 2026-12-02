@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM4）：`scripts/collect_all.py` 摘要里每本书多打 collect 输出末 12 行（查「票 280 落格 0」是没新票还是被挡）。
 ## [0.7.79] - 2026-12-02
 
 - 从 dev 7ecb6de9 切（#1590 collect 批次人裁按 u 绑格；#1589 撤库保留字不作废人裁；#1586 cellvotes AI 写票人名闸；#1584 推库 actor=model 配 level=human 拒推；#1587、#1585 collect-all；#1588 测试）。
