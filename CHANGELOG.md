@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.81] - 测试中
+## [0.7.81] - 2026-12-02
 
 - PATCH（12-02，GM2，CV0 定）：bench 副本改钉 `--arg corpus_global=N`：老册钉的语料里引擎文件与新 cv 不符（全唐文 corpus 82、脉经 corpus 1 遇 #2473 variants.json）时，在 bench 缓存副本里给这几册追加一行钉子账（底库 bN，书层册层沿用）、册 yaml 改新总号，跑完（含失败、崩后下张单）原样放回；中心库不动、不推回；该参数不传给 cv、不进结果 args，结果 env 记 `corpus_copy_pin`。
 
