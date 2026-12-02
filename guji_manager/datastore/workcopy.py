@@ -437,18 +437,78 @@ def _materialize(src, ws: str, tmp: Path, cache, bucket: str, retries: int = 3,
     from .materialize import MaterializeError, materialize
     for _ in range(retries):
         r0 = src.status()
+        defer: list[str] = []
         try:
             stats = materialize(src, ws, tmp, prefixes, cache=cache, bucket=bucket, reuse=reuse, exclude=exclude,
-                           repair_gaps=repair_gaps)
+                                repair_gaps=repair_gaps, defer=defer)
         except MaterializeError:
-            # 先读 source_files、后读行：中间有人推了新行（如 admissions.jsonl 追加），行数对不上会报
-            # 「超出 n_lines」或 sha 不符。读的过程中工作区有新写入就重读，否则是真不一致，照抛（10-23 A30 sync 撞上）
             if src.status() == r0 or not src.changes_since(ws, r0, limit=1):
                 raise
             continue
-        if src.status() == r0 or not src.changes_since(ws, r0, limit=1):
+        moved = not (src.status() == r0 or not src.changes_since(ws, r0, limit=1))
+        if not defer and not moved:
             return r0, stats
+        if defer and not moved:
+            # 先读 source_files、后读行：读的过程中没人写还对不上，是真不一致，照抛（10-23 A30 sync 撞上）
+            raise MaterializeError(f"还原后对不上 {len(set(defer))} 个（如 {sorted(set(defer))[:3]}）")
+        # 读的过程中工作区有新写入（如 GM4 定时 collect／sync）：整读以 r0 为准不作废，只把 r0 之后改过的文件
+        # 和没对上的文件增量补读（几秒），补到某一轮读的过程中没有新写入为止（CV0／GM4 12-01，原先整读重来，
+        # 殿本整读约 9 分钟，期间一有写入就白读，bench 拉库连败）
+        rev, n = _catch_up(src, ws, tmp, cache, bucket, r0, set(defer), reuse, prefixes, exclude)
+        return rev, {**stats, "caught_up": n, "deferred": len(set(defer))}
     raise SystemExit("读的过程中工作区一直有新写入，稍后再拉")
+
+
+def _pin_base(base: dict[str, str], local) -> dict[str, str]:
+    """补读后装上的是 rev rN 时的版本，之后读的库里清单可能已含 rN 之后的写入：清单里文本文件 sha 与本机不同的，
+    按本机记（rN 之后的改动下次增量拉会补上；不这样做下次拉会把它当成本机没推的改动）。"""
+    out = dict(base)
+    for rel, sha in base.items():
+        if rel.endswith(SNAPSHOT_SKIP_EXT):
+            continue
+        p = local(rel)
+        if p is not None:
+            got = sha256(p.read_bytes())
+            if got != sha:
+                out[rel] = got
+    return out
+
+
+#: 整读后增量补读最多几轮（每轮自己要求读的过程中没有新写入）
+CATCH_UP_ROUNDS = 8
+
+
+def _catch_up(src, ws: str, tmp: Path, cache, bucket: str, rev: int, extra: set[str], reuse,
+              prefixes: tuple[str, ...] = (WS_YAML,) + SCOPE, exclude: tuple[str, ...] = ()) -> tuple[int, int]:
+    """整读（以 ``rev`` 为准）之后，把 ``rev`` 之后库里改了的文件和 ``extra`` 按库里现在的版本补进 ``tmp``。
+    返回 (一致的 rev, 补的文件数)；补 ``CATCH_UP_ROUNDS`` 轮还不一致（一直在写，或改动太多不能增量）就报错。"""
+    side = tmp.with_name(tmp.name + ".catchup")
+    try:
+        for _ in range(CATCH_UP_ROUNDS):
+            d = _materialize_delta(src, ws, side, cache, bucket, {}, rev, reuse=reuse, extra=frozenset(extra))
+            if d is None:
+                continue
+            rev2, _, st = d
+            keep = lambda rel: rel.startswith(prefixes) and not rel.startswith(tuple(exclude) or ("\0",))  # noqa: E731
+            paths = {x for x in set(st.get("paths") or ()) | set(extra) if keep(x)}
+            got = ({q.relative_to(side).as_posix() for q in side.rglob("*") if q.is_file()} if side.exists() else set())
+            got = {x for x in got if keep(x)}
+            for rel in paths - got:                  # 库里已经没有这个文件：删掉整读时写下的旧版
+                old = tmp / rel
+                if old.is_file():
+                    old.unlink()
+            for rel in got:
+                dst = tmp / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(side / rel, dst)
+            return rev2, len(paths)
+        # 补不齐：明确报错、说清哪些文件一直在变，不装不一致的库（CV0 12-01）
+        d = _remote_delta(src, ws, rev, extra)
+        busy = sorted((d[0] | d[2]) if d else extra)
+        raise SystemExit(f"读的过程中工作区一直有新写入，补读 {CATCH_UP_ROUNDS} 轮仍没读到一致的版本"
+                         f"（rev {rev} 之后在变的文件 {len(busy)} 个，如 {busy[:5]}）；请写入方暂停后再拉")
+    finally:
+        shutil.rmtree(side, ignore_errors=True)
 
 
 #: 增量拉（只取基准 rev 之后库里改了的文件，11-18）：设 1 退回整拉（每次都读整个工作区的清单和文件）
@@ -639,6 +699,7 @@ def _materialize_delta(src, ws: str, tmp: Path, cache, bucket: str, base: dict[s
                 shutil.copyfile(cache.path(sha), tmp / p)
         if src.status() == r0 or not src.changes_since(ws, r0, limit=1):
             return r0, remote, {"scan": "incremental", "changed_files": len(changed), "files": len(texts),
+                                "paths": want,
                                 "patched": len(patched),
                                 "reused": reused, "fetched": fetched, "images": len(images) - len(absent)}
     return None
@@ -1068,6 +1129,8 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
             shutil.rmtree(seed, ignore_errors=True)
         written, removed = _install(tmp, ws_dir, data)
         base = _db_manifest(src, ws)
+        if stats.get("caught_up"):
+            base = _pin_base(base, _local(ws_dir, data))
         stats = {"scan": "full", **stats}
     if exclude:
         base = {k: v for k, v in base.items() if not any(k.startswith(x) for x in exclude)}
