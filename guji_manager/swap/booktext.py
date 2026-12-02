@@ -1027,6 +1027,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     _git(wt, "add", "-A", "--", str(vdir.relative_to(wt)))
     subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, check=True)
     if push:
+        from .. import dryguard
+        dryguard.guard(f"book-text 推送（{book}）")
         dest = f"swap/{book}-1x" if one_x else "dev"
         for i in range(6):                     # collect 多册并行时几册同时推 dev：被抢先就 rebase 再推
             if i:

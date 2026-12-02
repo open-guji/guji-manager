@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM4）：新增 `dryguard` 演练总闸：`--dry-run`（collect 及各命令）一进来设 `GUJI_DRY_RUN=1`，此后中心库写、jobs 库写、包／R2／COS 上传、book-text 推送、网站发布、收单游标、交项目确认 git push、写类子命令一律直接抛错而不是悄悄跳过；带测试。
 - PATCH（12-02，GM4）：`collect_all.py` 演练（COLLECT_DRY）不再触发 proofing-sync 发站（史記演练台账里的计划数被当成已落格，差点发站）。
 ## [0.7.83] - 2026-12-02
 

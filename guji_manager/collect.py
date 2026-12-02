@@ -580,6 +580,8 @@ def _run(cmd: list, env: dict, tries: int = 1) -> int:
     """跑一条 guji 命令。``tries``>1 只给幂等的步（拉库、读票、落票带幂等键、推库）：网络读超时（R2／中心库 SSL timeout、
     StaleBase、断连）在这一步里重试，不让整册重来（ZM 11-19 B 轮 vol14／18）。输出照常打出，另留末 40 行在 ``_TAIL``。"""
     import collections
+    from . import dryguard
+    dryguard.guard_cmd(cmd)
     rc = 1
     for i in range(tries):
         print("  $ " + " ".join(str(c) for c in cmd) + (f"   （第 {i + 1} 次）" if i else ""), flush=True)
@@ -1288,6 +1290,8 @@ def write_handoff(ws: Path, res: dict, outdir: Path) -> list[Path]:
 
 def push_handoff(outdir: Path, files: list[Path]) -> str:
     """outdir 在一个 git 检出（ai-team）里：提交、rebase、推 main。失败只报不拦。"""
+    from . import dryguard
+    dryguard.guard("交项目确认清单 git push")
     def g(*args):
         return subprocess.run(["git", "-C", str(outdir), *args], capture_output=True, text=True)
     g("add", "-A", ".")
@@ -1480,6 +1484,8 @@ def load_cursor(ws: Path, text_id: str) -> dict | None:
 
 
 def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int | None = None) -> None:
+    from . import dryguard
+    dryguard.guard("收单游标")
     p = cursor_path(ws, text_id)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
@@ -1553,6 +1559,9 @@ def cmd_collect(a) -> int:
         a.text_id = default_text_id(ws)
         print(f"（未给 --text-id，按工作区取书 ID：{a.text_id}）")
     os.environ["GUJI_WORKSPACE"] = str(ws)
+    if a.dry_run:
+        from . import dryguard
+        dryguard.enter()                           # 演练严格只读：此后任何外写出口直接报错（子进程继承环境变量）
     run_log = ws / "reports" / "_collect" / "runs" / f"{time.strftime('%Y%m%dT%H%M%S')}.json"
     # 坏事件跳过（GM4 12-01）：读事件遇不合 Event 模型的行跳过、记报告，不让整册停；子进程（cellvotes、并行子册）继承
     from .feedback import lenient_events as LE
