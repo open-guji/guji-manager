@@ -21,6 +21,9 @@
   「恪」丢忄），或字所在那几行有成块墨落在所有字框外（DROP，cv bbox_drop：单字成列「制」丢刂）。覆盖行修不了 ERASE，要查 cv（书级开关
   `column_warp.inner_bar_span`、`cell_shrink.long_rule_outer_only`）；DROP 也可能是整字被判成半格（「使」的亻在半格框外），
   那种看图补覆盖行；排在需钉子之前，切分不回退闸照结构类算；
+- 字块格高离群 CTALL（2026-12-02，并入 `seg premain` 的 TALL）：cell_shrink 字块高 ≥ 本列正文字块中位 × 1.6，权重同 TALL，算结构。
+  cv `cell_size` 只比 row_segment 格高（≥1.7×），格框没并、字块并了两字时漏（脉经 2 册 69:5「發熱」「小堅」格高仅 1.5×）。
+  量过：脉经 2 册多标 2 列（1 真错 1 误报）、脉经 1 册 0、史記 42 册 1 列；`--no-cell` 时不算。
 - 原因码·看图：只有切分／对位类待审原因码（A1/A3/A4/A5/A6/A9）；
 - 已钉·复核：钉子列上有结构类 flag。钉子＝中心库人裁 manual-cells，加上册配置 `row_segment.page_map_overrides`
   （corpus 下 jsonl）里带 `cuts` 或 `slots` 的覆盖行（人核过的格线／格位，`drop` 行不算；全唐文 11-17）；
@@ -209,6 +212,11 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             for kind in str(r[3]).split(","):
                 col[k]["TALL" if kind == "tall" else "SHORT"] += 1
             ex[k].insert(0, f"格高离群 {r[4]}")
+    for r in rows.get("char_tall", []):         # seg_premain TALL：cell_shrink 字块高 ≥ 本列正文字块中位 × 1.6（并格的字块比格高离群更早露头）
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            col[k]["CTALL"] += 1
+            ex[k].insert(0, f"字块格高离群 {r[4]}")
     for r in rows.get("block_tall", []):
         if mine(r):
             k = (int(r[1]), int(r[2]))
@@ -289,7 +297,7 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
                 cn[f + "_HINT"] = cn.pop(f)
         hinted = [f for f in hint_flags if cn.get(f + "_HINT")]
         cause_n = sum(cn[a] for a in SEG_CAUSES)
-        struct = (cn["ORPH_mid"] * 5 + cn["JZW"] * 3 + cn["TALL"] * 3 + cn["BLOCK"] * 3 + cn["SHORT"] * 2 + cn["ORPH_head"]
+        struct = (cn["ORPH_mid"] * 5 + cn["JZW"] * 3 + cn["TALL"] * 3 + cn["CTALL"] * 3 + cn["BLOCK"] * 3 + cn["SHORT"] * 2 + cn["ORPH_head"]
                   + cn["MERGED"] * 3 + cn["CLIP"] * 2 + cn["PITCH"] * 2 + cn["HALF"] * 2 + cn["CUT"] * 2
                   + cn["ORPH_tail"] + cn["EDGE"]
                   + cn["PIN"] * 10 + cause_n * 2
@@ -656,6 +664,19 @@ def dp_fail_hint(book: str, cols: list[tuple[int, int]], on: bool) -> list[str]:
             "（或 page_kinds 标 cover）再从 row_segment `--force` 重跑；不是空栏的看图钉。"]
 
 
+def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tuple]:
+    """premain 的 TALL（字块高 ≥ 本列字块中位 × `seg_premain.TALL_RATIO`）并进 seg check：行 (册, 页, 列, 'tall', 说明)。
+    cv 的 `cell_size` 只看 row_segment 的格高（≥ 1.7×），格框本身没并、字块并了两字（脉经 2 册 69:5「發熱」「小堅」，格高只有 1.5×）就漏；
+    premain 看 cell_shrink 字块高，所以能抓到。读不到 cell_shrink 的册（没跑到第三步的包）跳过。"""
+    from . import seg_premain
+    rows = []
+    for b in books:
+        for r in seg_premain.run([b], prod, set(), pages):
+            if r[3] == "TALL":
+                rows.append((r[0], r[1], r[2], "tall", r[4]))
+    return rows
+
+
 def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dict[str, set[int]] | None = None,
         head_pages: int = 0, cell_checks: bool = True, causes: bool = True, montage_limit: int = 60,
         ruler_tsv: Path | None = None, defect: bool = True, ws: Path | None = None) -> tuple[str, int]:
@@ -687,6 +708,8 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
             noref_all[b] = noref_pages(b, {int(r[1]) for r in rows.get("align_drift", []) if r[0] == b})
         except Exception:  # noqa: BLE001
             noref_all[b] = set()
+    if cell_checks:
+        rows["char_tall"] = char_tall_rows(books, pages, prod)
     if defect:
         rows["seg_defect"] = defect_rows(books, pages, skip, ws)
     write_seg_screen_report(rows, counts, out / "筛查")

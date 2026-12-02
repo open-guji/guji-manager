@@ -106,6 +106,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("id", type=int)
     s.add_argument("--json", action="store_true")
     s.add_argument("--log", action="store_true", help="带最后一次的日志尾巴")
+    s.add_argument("--items", metavar="文件", default=None,
+                   help="bench 单：把逐条结果（items.jsonl 全量）写到这个文件（- 为标准输出）；多份结果按顺序接在一起")
 
     s = js.add_parser("wait", help="等一条任务结束")
     s.add_argument("id", type=int)
@@ -300,6 +302,38 @@ def _base_missing(spec: dict) -> str | None:
     return None
 
 
+def _base_cv_mismatch(spec: dict) -> str | None:
+    """按页补跑（--from 某步、--pages 是部分页）时，铺底包的 cv 版本必须与本单 cv 一致，否则拒。
+    不按页的整册单、cv 不是正式版号（提交／分支）、查不了包都放过。
+    汉书 symb3（#20838，12-01）：本单 cv v0.10.12，base 缺省取 main（cv 0.10.7），出来的包 192 页是 0.10.7 原样、
+    只有补跑的 9 页是 0.10.12，标签却写 cv0.10.12；没重跑的 01:61 钉按新列号迁过，套在旧产物上就「钉没生效」。"""
+    if spec.get("kind") != "rerun" or not (spec.get("steps") or {}).get("from"):
+        return None
+    pages = str(spec.get("pages") or "all")
+    if pages == "all" or pages.startswith("auto"):
+        return None
+    want = str(spec.get("cv_ref") or "").lstrip("v")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", want):
+        return None
+    book, base = spec.get("book"), spec.get("base") or "main"
+    if not book:
+        return None
+    try:
+        from ..datastore import packs as P
+        label = P.main_label(book) if base == "main" else base
+        if not label:
+            return None
+        have = str(P.pack_manifest(book, label).get("cv_version") or "")
+    except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+        print(f"提示：没核铺底包 {book}/{base} 的 cv 版本（{str(e)[:120]}）", file=sys.stderr)
+        return None
+    if have and have != want:
+        shown = f"{base}（{label}）" if base == "main" else label
+        return (f"按页补跑的铺底包 {book}/{shown} 是 cv {have} 出的，本单 cv {want}："
+                f"没重跑的页会原样留着 {have} 的产物、包名却写 {want}；请用 --base 指定同版本的整册包")
+    return None
+
+
 def _central_rev() -> int | None:
     """中心库当前 rev（进指纹，册配置改了的单不被判重复）；连不上返回 None 并提示（退回旧指纹，要重跑就加 --again）。"""
     try:
@@ -334,7 +368,7 @@ def cmd_job(a) -> None:
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")
         if not getattr(a, "no_base_check", False):
-            bad = _base_missing(spec)
+            bad = _base_missing(spec) or _base_cv_mismatch(spec)
             if bad:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
         if spec.get("params") and spec.get("book"):
@@ -395,6 +429,25 @@ def cmd_job(a) -> None:
         j = db(S.detail, a.id)
         if j is None:
             sys.exit(f"✗ 没有 #{a.id}")
+        if a.items:
+            from . import items as bench_items
+            parts, partial = [], []
+            for r in j["results"]:
+                d = r.get("data") or {}
+                if "items_head" not in d:
+                    continue
+                txt, full = bench_items.unpack(d)
+                parts.append(txt)
+                if not full:
+                    partial.append(f"{r['name']}（{d.get('items_total')} 行只存了前 {txt.count(chr(10))} 行）")
+            out = "".join(parts)
+            if a.items == "-":
+                sys.stdout.write(out)
+            else:
+                Path(a.items).write_text(out, encoding="utf-8")
+            if partial:
+                print("⚠ 不全：" + "；".join(partial) + "（v0.7.78 前的单超 200 KB 只存了开头）", file=sys.stderr)
+            return
         if a.json:
             print(json.dumps(j, ensure_ascii=False, default=str, indent=1))
             return
@@ -421,7 +474,9 @@ def cmd_job(a) -> None:
             print(f"  {_fmt_time(e['at'])} {e['level']:<5} {e['stage'] or '':<8} {e['msg']}{secs}")
         for r in j["results"]:
             d = r.get("data") or {}
-            extra = d.get("report_head", "")[:600] or d.get("tail", "")[-600:] or json.dumps(d, ensure_ascii=False)
+            brief = {k: v for k, v in d.items() if k not in ("items_head", "items_gz", "report")}
+            extra = (d.get("report_head", "")[:600] or d.get("tail", "")[-600:]
+                     or json.dumps(brief, ensure_ascii=False)[:4000])
             print(f"  结果 {r['kind']} {r['name']} {r.get('location') or ''}\n    " + extra.replace("\n", "\n    "))
         if a.log and j["attempts_rows"]:
             print("── 日志尾巴 ──\n" + (j["attempts_rows"][-1].get("log_tail") or ""))

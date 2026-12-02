@@ -23,6 +23,9 @@ from . import seg_pin as sp
 
 #: 钉子格框与产物格框比对的容差（px）：产物里的框就是钉子原样抄进去的，只差浮点取整。
 SAME_TOL = 0.6
+#: 钉子带几何底、列图几何变得很小时，cv 把钉子换算到现行列图（取整、映射），角点位移 ≤ `MANUAL_REMAP_FLAG_PX`(3px) 不打 `manual_cells_remapped` 旗；
+#: 这种位移不算「钉子没生效」（汉书 01 p46/74/83：位移 2–3px，逐格比 SAME_TOL=0.6 误报「框与钉不同」）。
+REMAP_TOL = 3.0
 #: 钉子框出列图边界多少 px 算「不在图内」。
 EDGE_TOL = 2.0
 
@@ -58,7 +61,7 @@ def effective(pin: list[dict], col_cells) -> tuple[bool, str]:
         return True, ""
     for k, c in want.items():
         o = got[k]
-        if any(abs(float(c[a]) - float(getattr(o, a))) > SAME_TOL for a in ("y0", "y1", "x0", "x1")):
+        if any(abs(float(c[a]) - float(getattr(o, a))) > REMAP_TOL for a in ("y0", "y1", "x0", "x1")):
             return False, f"现行 row_segment 第 {k[0]}{k[1]} 格的框与钉子不同（钉子改过，该页还没重跑）"
     return True, ""
 
