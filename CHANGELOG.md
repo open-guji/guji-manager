@@ -9,7 +9,7 @@
 - PATCH（12-02，GM2，CV0 要）：按页补跑（`--from` 中间步＋部分页）的铺底版本闸（#1578）加一项：铺底包标签 cv 版本对得上、但存包时纯净性记了混版本（`purity.code_mixed` 非空，如铺旧 main 只重跑几页存的并页包）也拒，提示改用 `--fresh` 或整册重跑；只图源不纯、老包没记纯净性的不拦，`--no-base-check` 照旧可放行。
 - PATCH（12-02，GM4）：新增 `dryguard` 演练总闸：`--dry-run`（collect 及各命令）一进来设 `GUJI_DRY_RUN=1`，此后中心库写、jobs 库写、包／R2／COS 上传、book-text 推送、网站发布、收单游标、交项目确认 git push、写类子命令一律直接抛错而不是悄悄跳过；带测试。
 - PATCH（12-02，GM4）：`collect_all.py` 演练（COLLECT_DRY）不再触发 proofing-sync 发站（史記演练台账里的计划数被当成已落格，差点发站）。
-- PATCH（12-02，GM2）：`bench baseline --promote` 加 `--accept-regressed`：只配 `--only-jobs`，点名的 regressed 单也升基线（用户点卡认可变差后用，note 记「变差经用户点卡认可」；错格另登 known）；不配 `--auto`，不带时行为不变。
+- PATCH（12-02，GM2）：`bench baseline --promote` 加 `--accept-regressed`：只配 `--only-jobs`，点名的 regressed 单也升基线（用户点卡认可变差后用，note 记「变差经用户点卡认可」；错格另登 known）；不配 `--auto`，不带时行为不变。known.json 项标 `in_baseline: true`（已随基线升进去的错格记录，带 cells）不参与同前已知比对、不进不升清单、不列可撤已知。
 ## [0.7.83] - 2026-12-02
 
 - 从 dev 切（#1616 seg check clip_end_low；#1615 job submit --fresh；#1617 修 dev 红；#1613 crop_exclude 撤排除；#1606–#1612 collect-all）。

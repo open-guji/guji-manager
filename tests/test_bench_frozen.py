@@ -315,3 +315,12 @@ def test_promote_stmts_regressed_needs_accept():
     c = C()
     rid, how, stmts = P._promote_stmts(d, "0.10.19", 5, c, accept_regressed=True)
     assert rid == "rid1" and how == "改" and c.q[1][-1] == "regressed" and "用户点卡认可" in stmts[0][1][2]
+
+
+def test_known_in_baseline_not_matched():
+    from guji_manager.bench import autoguard as AG
+    e = {"bench": "decide", "book": "bk", "status": "regressed", "cls": "regressed", "in_baseline": True, "cells": ["1:2:3:4"]}
+    row = {"bench": "decide", "book": "bk", "status": "regressed", "cls": "regressed", "bad": True}
+    assert AG.known_keys(None, [e]) == {}
+    assert AG.verdict([row], AG.known_keys(None, [e]))["new_bad"] == [row]
+    assert AG.stale_known([], [e]) == []
