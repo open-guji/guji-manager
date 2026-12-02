@@ -300,6 +300,38 @@ def _base_missing(spec: dict) -> str | None:
     return None
 
 
+def _base_cv_mismatch(spec: dict) -> str | None:
+    """按页补跑（--from 某步、--pages 是部分页）时，铺底包的 cv 版本必须与本单 cv 一致，否则拒。
+    不按页的整册单、cv 不是正式版号（提交／分支）、查不了包都放过。
+    汉书 symb3（#20838，12-01）：本单 cv v0.10.12，base 缺省取 main（cv 0.10.7），出来的包 192 页是 0.10.7 原样、
+    只有补跑的 9 页是 0.10.12，标签却写 cv0.10.12；没重跑的 01:61 钉按新列号迁过，套在旧产物上就「钉没生效」。"""
+    if spec.get("kind") != "rerun" or not (spec.get("steps") or {}).get("from"):
+        return None
+    pages = str(spec.get("pages") or "all")
+    if pages == "all" or pages.startswith("auto"):
+        return None
+    want = str(spec.get("cv_ref") or "").lstrip("v")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", want):
+        return None
+    book, base = spec.get("book"), spec.get("base") or "main"
+    if not book:
+        return None
+    try:
+        from ..datastore import packs as P
+        label = P.main_label(book) if base == "main" else base
+        if not label:
+            return None
+        have = str(P.pack_manifest(book, label).get("cv_version") or "")
+    except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+        print(f"提示：没核铺底包 {book}/{base} 的 cv 版本（{str(e)[:120]}）", file=sys.stderr)
+        return None
+    if have and have != want:
+        shown = f"{base}（{label}）" if base == "main" else label
+        return (f"按页补跑的铺底包 {book}/{shown} 是 cv {have} 出的，本单 cv {want}："
+                f"没重跑的页会原样留着 {have} 的产物、包名却写 {want}；请用 --base 指定同版本的整册包")
+    return None
+
+
 def _central_rev() -> int | None:
     """中心库当前 rev（进指纹，册配置改了的单不被判重复）；连不上返回 None 并提示（退回旧指纹，要重跑就加 --again）。"""
     try:
@@ -334,7 +366,7 @@ def cmd_job(a) -> None:
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")
         if not getattr(a, "no_base_check", False):
-            bad = _base_missing(spec)
+            bad = _base_missing(spec) or _base_cv_mismatch(spec)
             if bad:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
         if spec.get("params") and spec.get("book"):
