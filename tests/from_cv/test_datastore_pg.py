@@ -13,6 +13,9 @@ import uuid
 
 import pytest
 
+#: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
+EVENT_STUBS = True
+
 DSN = "sqlite"      # 2026-11-18 中心库迁 D1：库换成本机 SQLite（建表同 D1）
 
 
