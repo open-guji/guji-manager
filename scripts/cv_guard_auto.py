@@ -349,8 +349,9 @@ HOLD_RCLS = ("金标变化", "bench 缺陷", "bench缺陷")
 def promote_hold_list(state: State) -> list[dict]:
     """自动升基线一律不升的（CV0 12-01）：no_promote.json 全部，加 known.json 里 status=regressed 的、
     原因类（rcls／match_rcls）为金标变化或 bench 缺陷的。"""
+    from guji_manager.bench import autoguard as AG
     out = [dict(e, why=e.get("why") or "已知不升清单") for e in state.list_json("no_promote.json")]
-    for e in state.list_json("known.json"):
+    for e in AG.live_known(state.list_json("known.json")):
         rc = f"{e.get('rcls') or ''} {e.get('match_rcls') or ''}"
         why = ("已知 regressed" if e.get("status") == "regressed"
                else next((f"已知·{k}" for k in HOLD_RCLS if k in rc), None))

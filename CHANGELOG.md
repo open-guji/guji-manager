@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，发版线要）：`_cv._FALLBACK` 补登 cv #2515 新增的 `book_source_rev_compat`、`book_source_rev_compat_exclude_pages`（`core.event_files`），免得 cv 合 #2515 后 `test_cv_surface::test_fallback_matches_cv_facade` 红。
+- PATCH（12-02，GM4）：`collect-all` 收单加 `--no-publish`：只推 book-text dev 就结束，不再触发 kaiyuanguji-web 的发站（发站有单独的 action；用户 12-02 定。也免得 GH_TOKEN_WEB 寿命策略拒绝让收单标红）。
 - PATCH（12-02，GM4）：dryguard 补闸：snap 推分支、snap watch、部署记录 git push、uid promote → db push 在演练下直接报错。
 - PATCH（12-02，GM2）：`guji cellvotes rebase`（`feedback/source_rebase`）认册 yaml 的 `source_rev_compat` 与 `source_rev_compat_exclude_pages`（cv #2515，经 `_cv` 取；旧 cv 没有就当空）：锚里 rev 在兼容表里、且页不在排除页的事件读口已采信，不再抄 `~r`、单列「兼容 rev 已采信」；排除页上照常迁。缺省没有兼容 rev，行为不变。
 
@@ -19,6 +21,7 @@
 - PATCH（12-02，GM2，CV0 要）：按页补跑（`--from` 中间步＋部分页）的铺底版本闸（#1578）加一项：铺底包标签 cv 版本对得上、但存包时纯净性记了混版本（`purity.code_mixed` 非空，如铺旧 main 只重跑几页存的并页包）也拒，提示改用 `--fresh` 或整册重跑；只图源不纯、老包没记纯净性的不拦，`--no-base-check` 照旧可放行。
 - PATCH（12-02，GM4）：新增 `dryguard` 演练总闸：`--dry-run`（collect 及各命令）一进来设 `GUJI_DRY_RUN=1`，此后中心库写、jobs 库写、包／R2／COS 上传、book-text 推送、网站发布、收单游标、交项目确认 git push、写类子命令一律直接抛错而不是悄悄跳过；带测试。
 - PATCH（12-02，GM4）：`collect_all.py` 演练（COLLECT_DRY）不再触发 proofing-sync 发站（史記演练台账里的计划数被当成已落格，差点发站）。
+- PATCH（12-02，GM2）：`bench baseline --promote` 加 `--accept-regressed`：只配 `--only-jobs`，点名的 regressed 单也升基线（用户点卡认可变差后用，note 记「变差经用户点卡认可」；错格另登 known）；不配 `--auto`，不带时行为不变。known.json 项标 `in_baseline: true`（已随基线升进去的错格记录，带 cells）不参与同前已知比对、不进不升清单、不列可撤已知。
 ## [0.7.83] - 2026-12-02
 
 - 从 dev 切（#1616 seg check clip_end_low；#1615 job submit --fresh；#1617 修 dev 红；#1613 crop_exclude 撤排除；#1606–#1612 collect-all）。

@@ -1101,12 +1101,17 @@ def _promote(a) -> None:
     no_promote = _no_promote_list(getattr(a, "hold_list", None)) if auto else {}
     db, trees, n_ok, skipped, held, done, todo = S.DB(), {}, 0, [], [], [], []
     bl = _Baselines(a) if auto else None
+    acc = bool(getattr(a, "accept_regressed", False))
+    if acc and (auto or not only):
+        sys.exit("--accept-regressed 只配 --only-jobs 点名的单（用户点卡认可变差的那几张），不配 --auto")
     for x in man["jobs"]:
         st, d, jid = _job_result(db, S, int(x["id"]))
         if only and jid not in only and int(x["id"]) not in only:
             continue
         head = f"#{jid} {x['bench']} · {x['book']}"
-        if d is None or d.get("status") != "ok":
+        if d is not None and d.get("status") == "regressed" and acc:
+            print(f"⚠ {head}：regressed，按 --accept-regressed 照升（用户认可变差）")
+        elif d is None or d.get("status") != "ok":
             skipped.append(f"{head}：{(d or {}).get('status') or st}，不升")
             continue
         e = d.get("env") or {}
@@ -1141,7 +1146,7 @@ def _promote(a) -> None:
     if todo and not a.dry_run:
         # 分批写、单批失败只重试该批、全部写完才落完成标记（CV0 12-01：D1 overloaded 两次让整批回滚）
         got = P.promote_many([(d, jid) for d, jid, _ in todo], ver, tag_tree=tag_tree,
-                             batch=getattr(a, "promote_batch", None))
+                             batch=getattr(a, "promote_batch", None), accept_regressed=acc)
         by = {jid: x for _, jid, x in todo}
         for jid, rid, how in got:
             x = by[jid]
@@ -1221,6 +1226,8 @@ def add_parser(sub) -> None:
                    help="--baseline／baseline --promote：结果有跳过页（metrics.skipped_pages>0）也照标基线（缺省不标）")
     p.add_argument("--auto", action="store_true",
                    help="baseline --promote：只自动升持平或变好的（autoguard 条件），其余列「留卡」不升")
+    p.add_argument("--accept-regressed", action="store_true",
+                   help="baseline --promote --only-jobs：点名的 regressed 单也升（用户点卡认可变差后用；错格另登 known）")
     p.add_argument("--only-jobs", nargs="+", default=None, metavar="单号", help="baseline --promote：只升清单里这几张单")
     p.add_argument("--hold-list", default=None, metavar="JSON", help="baseline --promote --auto：已知不升清单")
     p.add_argument("--promote-batch", type=int, default=None, metavar="N",
