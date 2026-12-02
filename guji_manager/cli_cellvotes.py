@@ -703,7 +703,19 @@ def cmd_rebase(args) -> None:
         except FileNotFoundError:
             return None
 
-    res = R.rebase_events(events, args.book, int(args.source_rev), get_table)
+    try:
+        from ._cv import book_source_rev_compat
+        compat = tuple(book_source_rev_compat(args.book))
+    except (ImportError, AttributeError):      # cv 还没有 source_rev_compat（#2515 前）：没有兼容 rev
+        compat = ()
+    excl: tuple = ()
+    if compat:
+        try:
+            from ._cv import book_source_rev_compat_exclude_pages
+            excl = tuple(book_source_rev_compat_exclude_pages(args.book))
+        except (ImportError, AttributeError):  # 有兼容 rev 却读不到排除页：宁可不认兼容（照常迁），不把排除页当已采信
+            compat = ()
+    res = R.rebase_events(events, args.book, int(args.source_rev), get_table, compat=compat, compat_exclude_pages=excl)
     R.write_report(res, Path(args.out), extra={"事件来源": where})
     _print(f"事件 {res.n_in} → 迁出 {len(res.events)}、不迁 {sum(res.skipped.values())}、待办 {len(res.pending)}  → {args.out}/report.md")
 
