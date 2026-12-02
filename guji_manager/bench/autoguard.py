@@ -92,6 +92,12 @@ def sig(r: dict) -> tuple:
     return (r.get("bench"), r.get("book"), r.get("status"), r.get("cls"), r.get("rcls", reason_class(r)))
 
 
+def live_known(extra: list[dict] | None) -> list[dict]:
+    """known.json 里参与比对的项：去掉 `in_baseline` 的（已随用户点卡升进基线的错格，只作记录、带 cells 格号；
+    不拿来放过新回归，也不列「可撤已知」）。"""
+    return [e for e in extra or [] if not e.get("in_baseline")]
+
+
 def known_keys(prev_rows: list[dict] | None, extra: list[dict] | None = None) -> dict[tuple, str]:
     """已知项：上一轮判定里不过的行（按 `sig`），加已知清单 known.json 里登记的
     （各项 bench、book、status、cls、match_rcls、rcls 标签、why、owner、until；CV0 维护）。"""
@@ -99,7 +105,7 @@ def known_keys(prev_rows: list[dict] | None, extra: list[dict] | None = None) ->
     for r in prev_rows or []:
         if r.get("bad"):
             out[sig(r)] = f"同前（上一轮 #{str(r.get('id', '')).lstrip('#')}）"
-    for r in extra or []:
+    for r in live_known(extra):
         if r.get("bench") and r.get("book"):
             # 清单项：rcls 是给总表的原因类标签（已知项／已知项·缺省变化…），比对用 match_rcls（本单算出的原因类，缺省空）
             k = sig({**r, "rcls": r.get("match_rcls", "")})
@@ -130,7 +136,7 @@ def stale_known(rows: list[dict], extra: list[dict] | None) -> list[tuple[dict, 
     hit = {sig(r) for r in rows if r.get("bad")}
     by = {(r.get("bench"), r.get("book")): r for r in rows}
     out = []
-    for e in extra or []:
+    for e in live_known(extra):
         if not (e.get("bench") and e.get("book")):
             continue
         if sig({**e, "rcls": e.get("match_rcls", "")}) in hit:

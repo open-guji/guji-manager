@@ -228,6 +228,8 @@ def write_import_record(overview: Path, results: list[ImportResult], *, push: bo
     git(overview, ["add", "--", rel])
     commit = git(overview, ["commit", "-q", "-m", f"快照导入记录 {ts}", "--", rel])
     if push and commit.returncode == 0:
+        from .. import dryguard
+        dryguard.guard("snap watch git push")
         for _ in range(2):
             git(overview, ["pull", "-q", "--rebase", "--autostash"])
             if git(overview, ["push", "-q"]).returncode == 0:

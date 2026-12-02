@@ -87,6 +87,9 @@ def test_pack_and_cos_and_r2_writes_refused(monkeypatch):
 
 
 def test_dry_flag_enters_guard(monkeypatch):
+    # enter() 直接写 os.environ；先 setenv 让 monkeypatch 记下「原来没有」，收尾才会删掉，
+    # 不然下面 delenv 记的是 "1"，收尾又写回 "1"，漏给同一 worker 后面的测试（test_uid 的 push 被演练闸拦）
+    monkeypatch.setenv(dryguard.ENV, "0")
     seen = {}
     wrapped = commands._dry_aware(lambda a: seen.setdefault("on", dryguard.active()))
     wrapped(argparse.Namespace(dry_run=True))
@@ -108,3 +111,12 @@ def test_jobs_db_write_refused(monkeypatch):
     be = d1._HttpBackend.__new__(d1._HttpBackend)
     with pytest.raises(dryguard.DryRunWriteError):
         be.batch([("INSERT INTO t VALUES (1)", [])])
+
+
+def test_git_push_helpers_refused(monkeypatch, tmp_path):
+    from guji_manager.snap import gitio
+    monkeypatch.setenv(dryguard.ENV, "1")
+    ran = []
+    with pytest.raises(dryguard.DryRunWriteError):
+        gitio.push_commit(tmp_path, "abc", "b", git=lambda *a, **k: ran.append(a))
+    assert not ran

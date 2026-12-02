@@ -1554,14 +1554,17 @@ def default_text_id(ws: Path) -> str:
 
 
 def cmd_collect(a) -> int:
+    from . import dryguard
+    with dryguard.scope(bool(getattr(a, "dry_run", False))):      # 演练严格只读：块内任何外写出口直接报错（子进程继承环境变量），出块还原
+        return _cmd_collect(a)
+
+
+def _cmd_collect(a) -> int:
     ws = Path(a.workspace).resolve()
     if not a.text_id:
         a.text_id = default_text_id(ws)
         print(f"（未给 --text-id，按工作区取书 ID：{a.text_id}）")
     os.environ["GUJI_WORKSPACE"] = str(ws)
-    if a.dry_run:
-        from . import dryguard
-        dryguard.enter()                           # 演练严格只读：此后任何外写出口直接报错（子进程继承环境变量）
     run_log = ws / "reports" / "_collect" / "runs" / f"{time.strftime('%Y%m%dT%H%M%S')}.json"
     # 坏事件跳过（GM4 12-01）：读事件遇不合 Event 模型的行跳过、记报告，不让整册停；子进程（cellvotes、并行子册）继承
     from .feedback import lenient_events as LE
