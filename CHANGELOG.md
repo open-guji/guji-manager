@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-01，GM2，CV0 要／GM4 要，**有意收紧行为**）：①推库前按事件模型校验（`datastore/event_check.py`，`import_scans` 里，`db push`／`db sync`／`--only`／git 导入都过）：`feedback/{events,vision,rulings,vis_glyph,wenyi}/*.jsonl` 里这次新写或改写的行按 cv `Event` 模型校验（`actor` 只收 user／model／align，`kind` 按枚举，`target`、`ts` 必填），`payload.level`／`channel` 写了须在枚举里；不合规整次拒推（`InvalidEventRefused`，演练也报），列出文件:行、事件 id、批次、原因。**别的线不合枚举的写法（如 actor 写线名）会开始被拒**：人还是 AI 写在 `payload.level／by`。库里已有、这次没动的行不查；应急放行 `GUJI_ALLOW_INVALID_EVENTS=1`。起因：MJ 6 条 actor=MJ 事件进库。②`guji collect` 读事件遇坏行跳过（`feedback/lenient_events.py`，collect 自动设 `GUJI_EVENTS_SKIP_INVALID=1`，cellvotes 子步、并行子册继承）：不合 Event 模型的行当不存在（不落 book-text、不算落定），整册照收；趟末醒目汇总，清单存 `reports/_collect/runs/<本趟>.skipped_events.tsv`（批名、格号、u、事件 id、文件:行、原因），退出码规则不变。
 ## [0.7.75] - 2026-12-01
 
 - 从 dev（#1561）切。
