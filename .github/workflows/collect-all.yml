@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CV_TAG: v0.10.19
+  CV_TAG: v0.10.7
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）暂排除；殿本、全唐文由原线程管
