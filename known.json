@@ -97,5 +97,16 @@
   "rcls": "已知项·缺省变化",
   "owner": "ZM",
   "until": "殿本升钉 ≥v0.10.13 后重量"
+ },
+ {
+  "bench": "decide",
+  "book": "988g3f0wsu",
+  "status": "regressed",
+  "cls": "",
+  "match_rcls": "",
+  "rcls": "bench 缺陷",
+  "why": "任务结果只存 items.jsonl 前 200 KB（#21420 2951 行只回 1527 行），逐格对比比不全；metrics 在执行方按全量算、不受影响。wrong_admit=1 回填前后同（#20861）",
+  "owner": "GM2",
+  "until": "manager #1580 随版发、执行方升级后重跑史記 decide 能取全量 items，再撤此条"
  }
 ]
