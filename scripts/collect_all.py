@@ -183,8 +183,9 @@ def main():
             wrote = [r for r in led if num(r, "写人裁") or num(r, "写book-text")]
             still = [r["册"] for r in led if r.get("状态") == "blocked"]
             summary.append(f"## {book_id}（{dirs[book_id][1]}）：票 {voted[book_id]}，本轮有落格 {len(wrote)} 册，仍被挡 {still or '无'}")
-            tail = [l for l in out.splitlines() if l.strip()][-(60 if os.environ.get("COLLECT_DRY") else 12):]          # collect 输出末 12 行：看没落格是没新票、还是被挡
-            summary.append("  collect 末尾：" + " ｜ ".join(l.strip()[:120] for l in tail))
+            dry_ = bool(os.environ.get("COLLECT_DRY"))
+            tail = [l for l in out.splitlines() if l.strip()][-(400 if dry_ else 12):]          # collect 输出末 12 行：看没落格是没新票、还是被挡；演练多留（要看「不采信」「blocked」原因）
+            summary.append("  collect 末尾：" + " ｜ ".join(l.strip()[:(500 if dry_ else 120)] for l in tail))
             confirm = re.findall(r"(?m)^\s+(?:落字≠人裁／手改|旧单票挡下)[^\n]*", out)
             summary += [f"- 待书线确认：{c.strip()}" for c in confirm[:30]]
             for r in wrote:
