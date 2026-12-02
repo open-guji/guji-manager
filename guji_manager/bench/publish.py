@@ -156,6 +156,9 @@ def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = N
     st = d.get("status")
     if st != "ok" and not (accept_regressed and st == "regressed"):
         raise ValueError(f"只升 ok 的结果，这张是 {st}")
+    hl = (d.get("metrics") or {}).get("human_leak")
+    if (d.get("trust") or {}).get("ok") is False or (isinstance(hl, (int, float)) and hl > 0):
+        raise ValueError(f"不可信的结果不升基线（human_leak={hl}）")
     e = d.get("env") or {}
     who = os.environ.get("GUJI_ACTOR") or "?"
     note = (f" [由护栏单 #{job} 升为 v{version} 基线（{who}），原 cv {e.get('cv')}"
