@@ -175,5 +175,23 @@
   "why": "同 decide 算法错；v0.10.19 随基线升进（用户 12-02 点卡）；定性见 ai-team domain/CV/A24/guard-known-定性-1202/",
   "owner": "CV4",
   "until": "CV4 修复 PR 合入后通知撤"
+ },
+ {
+  "bench": "cut-2d",
+  "book": "99k3i35yww",
+  "status": "regressed",
+  "cls": "regressed",
+  "match_rcls": "",
+  "rcls": "已知项·整列跟丢（guard_overrides 豁免）",
+  "in_baseline": true,
+  "cells": [
+   "1:18:6 全列（双行小注当大字；回收 Q3 小注双行识别）",
+   "1:37:2 第 20–25 格（密列漏 6 格；回收 Q2 col_slots）",
+   "1:52:10 第 4–6 格（合三焦处线下偏并格；回收 扁字/粘字字间切分）",
+   "1:56:3 第 6–7 格起（苦被劈后错位；回收 同上）"
+  ],
+  "why": "cv v0.10.25 #21853 lost_cols=4，CV2 12-02 看图确认真跟丢；cv #2539 guard_overrides lost_cols 4（≤现值）",
+  "owner": "CV2",
+  "until": "各列按回收条件修好后逐列撤、guard_overrides 降到对应值"
  }
 ]
