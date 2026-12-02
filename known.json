@@ -108,8 +108,8 @@
   "cells": [
    "988g3f0wsu:03:177:5:4b"
   ],
-  "why": "wrong_admit=1 钉格 988g3f0wsu:03:177:5:4b：放错字，机器 𨼆／金标 隠，rule admit:iron，无裁定覆盖；#20861（回填前）与 #21444（回填后、全量 items）同一格同样放错",
+  "why": "wrong_admit=1 钉格 988g3f0wsu:03:177:5:4b：放错字，机器 𨼆／金标 隠，rule admit:iron，无裁定覆盖；#20861（回填前）与 #21444（回填后、全量 items）同一格同样放错；CV4 12-02 定性：真放错、不改金标（隠/𨼆 同刻形，iron 平局硬选）",
   "owner": "CV4",
-  "until": "CV4 定性后修复或改金标"
+  "until": "CV4 iron 平局护栏修复 PR 合入（合后撤；修复 PR 出来时 GM2 配合跑 decide-bench 对比）"
  }
 ]
