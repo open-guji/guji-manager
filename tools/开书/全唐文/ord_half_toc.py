@@ -7,9 +7,12 @@ O='[一二三四五六七八九]'
 A=re.compile(r'^　?([^\s<>　#]{1,8})<('+O+')>$')
 S={m.group(1)+m.group(2) for l in open(body,encoding='utf-8').read().split('\n') if (m:=A.match(l))}
 T=re.compile(r'^([^\s<>　#]{1,8})('+O+')$')
-res=[];n=0;intoc=False
+res=[];n=0;m2=0;intoc=False
 for l in open(old,encoding='utf-8').read().split('\n'):
     if l.startswith('#@ '): intoc=l.startswith('#@ QTW_TOC_')
+    elif intoc and l.startswith('欽定全唐文卷') and l.endswith('目錄'):
+        l2=re.sub(r'百[〇零]','百',l).replace('百一十','百十')   # 目录页卷名栏数字照书影写法（一百五、一百十），旧 toc_build 写成一百〇五、一百一十
+        if l2!=l: m2+=1; l=l2
     elif intoc and (m:=T.match(l)) and m.group(1)+m.group(2) in S:
         l=m.group(1)+'<'+m.group(2)+'>'; n+=1
     res.append(l)
@@ -17,4 +20,4 @@ for l in open(old,encoding='utf-8').read().split('\n'):
 i=next(i for i,l in enumerate(res) if l.startswith('#@ QTW_TOC_'))
 nb=open(body,encoding='utf-8').read().rstrip('\n').split('\n')
 open(out,'w',encoding='utf-8').write('\n'.join(nb+res[i:]))
-print('目录尾改',n,'行；正文',len(nb),'行')
+print('目录页卷名栏改',m2,'行；目录尾卷次改',n,'行；正文',len(nb),'行')
