@@ -3,6 +3,7 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+- PATCH：collect-all 的 CV_TAG v0.10.7→v0.10.22，殿本（96mid1ogzk）移出 COLLECT_EXCLUDE（用户 12-02 22:36Z 批，GM4）。
 - PATCH：scripts/collect_all.py 真收摘要加票账（逐册＋合计，七项：收件箱票｜旧单挡下｜有效票｜让位｜写人裁｜已一致｜写book-text），只加输出不改逻辑（GM4）。
 
 - PATCH（12-02，GM2，CV0 修法 A）：身份账给有备选切法列的页登记别名行：主切法（无 `@alt`）、候选列全换（`@alt<alt_cand>`）两种状态各一行（`view`、`for_sha`），格按框配回定字后主行的 u、配不上的不给 u、不发新号；`latest`／`page_pair`／`verify` 链跳过别名行，`verify` 核别名行的 u 都在主行。修脉经第 2 册定字步内查账 sha 不带 `@alt`、人裁退回按框绑（37:1:3 等 13 格）。`_cv` 登记 `alt_override`。
