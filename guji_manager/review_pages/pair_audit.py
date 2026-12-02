@@ -14,6 +14,7 @@
 from __future__ import annotations
 from ..products_io import RULING_STEP
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -98,14 +99,32 @@ def to_specs(decisions: list[dict], book: str, source: str) -> list[dict]:
                           "payload": {"v": "evict", "instance_id": r["id"], "source": source,
                                       "review": True, "char_self": r.get("cur")}})
         elif st == "evict_keep":
-            # 撤库保留字（Sheldon 2026-11-28）：图有污点或切分问题，不当刻例，但 book-text 这一格的字不动、不回待审
+            # 撤库保留字（Sheldon 2026-11-28）：图有污点或切分问题，不当刻例，但 book-text 这一格的字不动、不回待审。
+            # 字不动＝人裁也不作废（2026-12-02 史記自检批 1：以前只写普通 evict，撤人裁刻例时会把这格人裁作废）：
+            # 带 keep_human＋keep_text，消费器走 `glyph_audit._keep_text_error` 的窄口子；decided_by 在 --apply 时按审查人补。
             specs.append({"kind": "glyph_audit", "step": "glyph_audit", "key": r["id"], "book": book,
-                          "payload": {"v": "evict", "instance_id": r["id"], "source": source, "char_self": r.get("cur")}})
+                          "payload": {"v": "evict", "instance_id": r["id"], "source": source, "char_self": r.get("cur"),
+                                      "keep_human": True, "keep_text": True,
+                                      "basis": f"审阅页「撤库保留字」（{source}）"}})
         elif st == "near_form":
             p = {"v": "near_form", "instance_id": r["id"], "char_self": r.get("cur"), "source": source}
             if r.get("peer"):
                 p["peer_char"] = r["peer"]
             specs.append({"kind": "glyph_audit", "step": "glyph_audit", "key": r["id"], "book": book, "payload": p})
+    keep = [x for x in specs if x["payload"].get("keep_text")]
+    if keep:                                       # 清单 sha：这批「撤库保留字」的实例号与旧字，消费器要求 keep_human 事件带
+        sha = hashlib.sha256(json.dumps(sorted((x["key"], x["payload"].get("char_self") or "") for x in keep),
+                                        ensure_ascii=False).encode()).hexdigest()
+        for x in keep:
+            x["payload"]["list_sha"] = sha
+    return specs
+
+
+def with_decider(specs: list[dict], reviewer: str) -> list[dict]:
+    """`--apply` 时给 keep_human 事件补 `decided_by`（审查人）。"""
+    for x in specs:
+        if x["payload"].get("keep_human") and not x["payload"].get("decided_by"):
+            x["payload"]["decided_by"] = reviewer
     return specs
 
 

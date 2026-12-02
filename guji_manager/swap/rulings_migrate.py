@@ -72,7 +72,9 @@ def migrate(rows: list[dict], book: str, store, batch: str, products: Path, *, w
         for x in todo:
             seq += 1
             evs.append(make_event(batch, seq, RULING_KIND, EventTarget(step=RULING_STEP, unit="cell", key=x["payload"]["cell"], book=book),
-                                  x["payload"], actor="model"))
+                                  x["payload"],
+                                  **({"actor": "user", "reviewer": str(x["payload"].get("by") or "")}   # 人判的照抄来源（同 ruling_anchor）
+                                     if x["payload"].get("level") == "human" else {"actor": "model"})))
         ok, bad = screen(evs)
         bad_ids = {id(e): m for e, m in bad}
         for x, e in zip(todo, evs):
