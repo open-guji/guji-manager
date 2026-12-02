@@ -68,6 +68,11 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--fresh", action="store_true",
                    help="整页从头跑、不用旧包铺底（base=null，从流水线第一步起）：配 --pages 只跑这几页，存的包只含这几页；"
                         "不能和 --from／--base 同给。用于铺底包 cv 版本与本单不同、按页补跑被拒时（史記 12-02，CV0 要）")
+    s.add_argument("--book-code", default=None,
+                   help="钉书仓书级代码旧版：k<N> 或 k<N>@<书仓提交>。执行方准备后把书仓 code/ 换成那个提交里的样子、核与 k<N> 清单一致再跑，"
+                        "收尾还原（老 main 包按原 k 号补跑，全唐文 12-02）。只写 k<N> 时在本机书仓里找与清单一致的最新提交（要完整历史）")
+    s.add_argument("--book-repo", default=None,
+                   help="配 --book-code：本机书仓（工作区）目录；缺省 $GUJI_WORKSPACE，再缺省 ~/<书仓名>")
     s.add_argument("--human-chars", type=int, default=None, help="开跑前人裁格数必须等于它")
     s.add_argument("--env", action="append", default=[], help="K=V，只收 GUJI_ 开头")
     s.add_argument("--params", default=None, help="guji pipeline --params 的 JSON")
@@ -174,6 +179,8 @@ def _spec_from_args(a) -> dict:
         raw["base"] = None                       # 显式 null：normalize 不再补 main；不给 --from＝从第一步起
     put("why", a.why)
     put("glyph_diff", getattr(a, "glyph_diff", None))
+    if getattr(a, "book_code", None):
+        raw["book_code"] = _book_code_from_args(a, raw)
     if a.from_step or a.to_step:
         raw["steps"] = {**raw.get("steps", {}), **{k: v for k, v in (("from", a.from_step), ("to", a.to_step)) if v}}
     if a.no_force:
@@ -209,6 +216,29 @@ def _spec_from_args(a) -> dict:
         raw.setdefault("kind", "roundcheck")
         raw["roundcheck"] = _roundcheck_from_args(a, dict(raw.get("roundcheck") or {}))
     return raw
+
+
+def _book_code_from_args(a, raw: dict) -> dict:
+    """`--book-code k11[@提交]` → {"k": 11, "rev": 40 位}。没给提交（或给了短号）要本机书仓：--book-repo ＞ $GUJI_WORKSPACE ＞ ~/<书仓名>。"""
+    import os
+    from . import book_code_pin as BCP
+    try:
+        n, rev = BCP.parse(a.book_code)
+        if rev and len(rev) == 40:
+            return {"k": n, "rev": rev}
+        d = getattr(a, "book_repo", None) or os.environ.get("GUJI_WORKSPACE")
+        if not d:
+            from .runner import resolve_ws_repo
+            from . import book_repo as BR
+            repo = resolve_ws_repo({"ws_repo": raw.get("ws_repo"), "ws_glob": raw.get("ws_glob") or SP.DEFAULT_WS_GLOB})
+            d = str(BR.home_dir(repo)) if repo else None
+        if not d or not (Path(d) / BCP.CODE_DIR).is_dir():
+            sys.exit(f"✗ --book-code 要在本机书仓里找提交，没找到书仓（{d or '没给'}）：加 --book-repo <书仓目录>，或写 k{n}@<40 位提交>")
+        rev = BCP.full_rev(Path(d), rev) if rev else BCP.resolve_rev(Path(d), n)
+        print(f"书级代码钉 k{n}：书仓提交 {rev}", file=sys.stderr)
+        return {"k": n, "rev": rev}
+    except BCP.PinError as e:
+        sys.exit(f"✗ {e}")
 
 
 def _roundcheck_from_args(a, rc: dict) -> dict:
