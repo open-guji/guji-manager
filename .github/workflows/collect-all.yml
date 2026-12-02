@@ -30,7 +30,8 @@ on:
         default: false
 
 concurrency:
-  group: collect-all
+  # 演练（collect_dry）不写库、不动游标，单独一组，别把每 30 分钟的正式收单挤掉
+  group: collect-all${{ inputs.collect_dry && '-dry' || '' }}
   cancel-in-progress: false
 
 env:
