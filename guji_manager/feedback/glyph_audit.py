@@ -14,7 +14,8 @@
 
 `relabel` 也可以顺带 `fidelity`/`ids`（「改成 X，但只是最近似」）。
 
-`relabel`／`evict` 带 `keep_human: true` 时不作废人裁（改标前人裁已改成新字、或撤的是纯重复的一份），
+`relabel`／`evict` 带 `keep_human: true` 时不作废人裁（改标前人裁已改成新字、撤的是纯重复的一份，或
+`keep_text: true` 的「撤库保留字」：只撤刻例、格里的字不动，见 `_keep_text_error`），
 闸见 `_keep_human_error`；只有 `guji glyph-db keep-human`（`ops/keep_human.py`，显式清单＋依据＋定的人）写这种事件。
 实例号先过 `cell_key` 归一（`v2:`／`<来源>:` 前缀、停放号、撤下号）；旧切分留档的号不写作废标记。
 
@@ -294,6 +295,8 @@ def _keep_human_error(db, p: dict, v: str, iid: str, latest: dict | None) -> str
     for k in ("basis", "decided_by", "list_sha"):
         if not str(p.get(k) or "").strip():
             return f"keep_human 缺 {k}"
+    if v == "evict" and p.get("keep_text") is True and not p.get("twin"):
+        return _keep_text_error(db, iid, latest)
     if not _was_human(db, iid):
         return f"keep_human 只给人裁刻例用，{iid} 不是人裁来路"
     if v == "relabel":
@@ -323,6 +326,27 @@ def _keep_human_error(db, p: dict, v: str, iid: str, latest: dict | None) -> str
             return f"keep_human 撤重复：留下的 {twin} 不是人裁来路，撤了会丢人裁"
         return None
     return f"keep_human 只用于 relabel／evict，不认 {v!r}"
+
+
+def _keep_text_error(db, iid: str, latest: dict | None) -> str | None:
+    """「撤库保留字」（审阅页 evict_keep，2026-12-02 史記自检批 1）：只撤这份刻例，格里的字不动、人裁不作废。
+
+    口子只开给 `keep_text: true` 且不带 twin 的 evict，另要 basis／decided_by／list_sha（上面已核）：
+    - 机器来路的刻例：普通撤库本来就不作废，照撤；
+    - 人裁来路：这格最后一条人裁定的要正是这份刻例的字（字不动才谈得上「保留」）；是别的字、或读不了事件日志，不做。
+      旧切分留档的号不查（也不作废）。"""
+    row = db.conn.execute("SELECT char FROM admissions WHERE instance_id=?", (iid,)).fetchone()
+    if row is None:
+        return f"keep_text 撤库：库里没有 {iid}"
+    if not _was_human(db, iid) or cell_key(iid)[1] == OLD_CUT:
+        return None
+    if latest is None:
+        return "keep_text 撤库：读不了事件日志，核不了这格的人裁，不做"
+    cur = latest.get(event_key(iid))
+    if cur != row[0]:
+        return (f"keep_text 撤库：{event_key(iid)} 最后一条人裁是 {cur!r}，不是库里这份的字 {row[0]!r}，"
+                "「保留字」对不上，要人看")
+    return None
 
 
 def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw) -> ConsumeResult:
@@ -377,8 +401,8 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
                         res.errors.append(f"{e.id}: {err}")
                         res.skipped += 1
                         continue
-                    rec.update(kept_human=True, twin=p["twin"], basis=p["basis"], decided_by=p["decided_by"],
-                               list_sha=p["list_sha"])
+                    rec.update(kept_human=True, twin=p.get("twin"), keep_text=bool(p.get("keep_text")),
+                               basis=p["basis"], decided_by=p["decided_by"], list_sha=p["list_sha"])
                     rec["old_char"] = evict_instance(db, target)
                 else:
                     was_human = _was_human(db, target)
