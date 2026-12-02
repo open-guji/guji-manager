@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，CV0 修法 A）：身份账给有备选切法列的页登记别名行：主切法（无 `@alt`）、候选列全换（`@alt<alt_cand>`）两种状态各一行（`view`、`for_sha`），格按框配回定字后主行的 u、配不上的不给 u、不发新号；`latest`／`page_pair`／`verify` 链跳过别名行，`verify` 核别名行的 u 都在主行。修脉经第 2 册定字步内查账 sha 不带 `@alt`、人裁退回按框绑（37:1:3 等 13 格）。`_cv` 登记 `alt_override`。
 - PATCH（12-02，GM4）：`collect-all` job 超时放到 330 分钟、全量/演练的 collect 超时 18000 秒（全唐文全量约 95 分钟，原 3300/6000 秒会超时）；手动指定 only 的真收单独并发组，不挡 30 分钟档。
 - PATCH（12-02，GM2，CV0 要）：身份账入账两处修（脉经第 2 册 p17：拆格后 pipeline 末尾钩子与推包 9 秒内各入账一次，旧 7a/7b/8a/8b 记 gone、没动的新 9a–10b 另发新号）。① `uid.source.from_products`：cell_shrink 不是在现行切分上跑的（manifest 上游 `cells` sha ≠ 现行 Step3）这页先不入账（字框按格号取会张冠李戴），`advance` 结果列 `stale_shrink`，标 main 钩子遇到不记「已对过」；② `uid.enter_page`：同一份切分（`cells_sha` 「+」前相同）再入账时以上一份不同的切分为底，前次发的号按格号沿用、错记 gone 的配回记 `revived`，不再以错行为底另发新号。测试用真账第 1 列做例。
 - PATCH（12-02，GM4）：`collect_all.py` 给 git 补缺省身份（GIT_AUTHOR/COMMITTER_NAME/EMAIL）：Actions runner 上 book-text worktree 里 commit 报 exit 128「Author identity unknown」，殿本册04 演练 blocked 即此；之前真收没撞到只因没有要提交的 book-text 改动。

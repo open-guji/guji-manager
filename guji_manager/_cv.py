@@ -196,6 +196,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "PgSource": ("datastore.client", "PgSource"),   # 旧；中心库迁 D1 后 manager 用 datastore.sqlsource.SqlSource
     "INVERTED_BAND_SHARD": ("utils.preclean", "INVERTED_BAND_SHARD"),
     "read_view": ("products.alt_view", "read_view"),
+    "alt_override": ("products.alt_view", "alt_override"),
     "page_slots": ("report.slots", "page_slots"),
     "Borders": ("products.kinds.borders", "Borders"),
     "GoldItem": ("gold.item", "GoldItem"),
