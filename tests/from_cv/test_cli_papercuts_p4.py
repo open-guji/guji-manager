@@ -20,6 +20,12 @@ def _cellq_off(eng) -> None:
     这几条只测 CLI，关掉它（同 cv tests/test_cut_gate.py 的做法）。"""
     from open_guji_cv.gates.cut_gate import CutGateParams
     eng.ctx.params["cut_gate"] = CutGateParams(cell_quality="")
+    # glyph_match.sim_model（cv #2492 起缺省开通用底座）同样要 torch＋权重：关掉；旧 cv 不收 False 就照旧（本来缺省关）
+    from open_guji_cv.steps.glyph_match import GlyphMatchParams
+    try:
+        eng.ctx.params["glyph_match"] = GlyphMatchParams(sim_model=False)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ── K7：`guji cards groups` 曾经 `KeyError: 未注册的产物种类: seed_admit` ──
