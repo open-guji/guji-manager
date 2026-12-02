@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+## [0.7.80] - 2026-12-02
+
 - PATCH（12-02，GM4，CV4／QTW／GM3 要）：`first_choice` 不取〓▣（同 □）：待审候选 stale／ref／lib_top／alt／ctx 里遇占位字就跳到下一个来源，全是占位字返回 (None,"none")；`fill_pending_blanks` 与 `apply_pending` 共用此函数，候选只剩占位字时格保持 □、仍留待审。起因：全唐文 18 册 30 个裸〓格。
 
 - PATCH（12-02，GM4）：`scripts/collect_all.py` 摘要里每本书多打 collect 输出末 12 行（查「票 280 落格 0」是没新票还是被挡）。
