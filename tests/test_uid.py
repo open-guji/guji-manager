@@ -574,3 +574,58 @@ def test_back_to_earlier_cut_gets_unique_id(tmp_path):
     led = Ledger.load(B, tmp_path)
     assert len({d["id"] for d in led.lines}) == 4 and p.read_text().rstrip().endswith('{"kind":"other","id":"x"}')
     assert fix_dup_ids(B, tmp_path) == []
+
+
+# ── 12-02 脉经第 2 册 p17：拆格后同一份切分入账两次（pipeline 末尾钩子、9 秒后推包），旧 7a/7b/8a/8b 被记 gone ──
+
+def _mj_p17():
+    from pathlib import Path
+    return json.loads((Path(__file__).parent / "data" / "uid_mj2_p17_col1.json").read_text(encoding="utf-8"))
+
+
+def _mj_line(d, src="advance"):
+    us = set(d["map"].values())
+    lin = [x for x in d["lineage"] if x["u"] in us or x.get("gone") or "into" in x]
+    return make_line("2", 17, d["cells_sha"], d["map"], boxes=d["boxes"], chars=d["chars"] or None, lineage=lin, src=src)
+
+
+def test_mj_p17_stale_shrink_page_not_entered(tmp_path, monkeypatch):
+    """第一次入账时 cell_shrink 还是旧切分的（字框按格号取，新 9a 拿到旧 9a 的框）：这页先不入账，不发号、不记 gone。"""
+    from types import SimpleNamespace as NS
+    D = _mj_p17()
+    led = Ledger.load("2", tmp_path)
+    led.append([_mj_line(D["base"])])
+
+    class Store:
+        def manifest(self, book, step):
+            return NS(get=lambda k: NS(upstream={"cells": "OLD"}))
+
+        def sha(self, book, step, key):
+            return "NEW"
+    assert not source.shrink_fresh(Store(), "2", "p0017", "row_segment")
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: D["bad"]["cells_sha"])
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: source.PageCut(pg, D["bad"]["cells_sha"], [], {}, stale="x"))
+    r = uid.advance("2", Store(), [17], root=tmp_path, booktext=None)
+    assert r["entered"] == 0 and r["stale_shrink"] == [17] and len(Ledger.load("2", tmp_path).lines) == 1
+
+
+def test_mj_p17_same_cut_reentry_matches_previous_distinct_cut(tmp_path):
+    """账上已有入错的一行（同一份切分、旧字块）：推包再入时以上一份**不同的**切分为底，旧 7a/7b/8a/8b 的 u 配回新 9a/9b/10a/10b
+    （记 revived），前次发的号能沿用就沿用，不再发新号；谱系相对现行行自洽。"""
+    from guji_manager.uid import _Counter, enter_page
+    D = _mj_p17()
+    led = Ledger.load("2", tmp_path)
+    led.append([_mj_line(D["base"]), _mj_line(D["bad"])])
+    cells = [Cell(k, (b[0], b[1], b[0] + b[2], b[1] + b[3])) for k, b in D["fresh"]["boxes"].items()]
+    nxt = _Counter(led.u_max())
+    top = nxt.n
+    d = enter_page(led, source.PageCut(17, D["fresh"]["cells_sha"], cells, D["fresh"]["boxes"]), nxt)
+    m = d["map"]
+    assert [m[f"2:17:1:{k}"] for k in ("9a", "9b", "10a", "10b")] == [3386, 3400, 3387, 3401]
+    assert m["2:17:1:11a"] == 3388 and m["2:17:1:11b"] == 3402
+    assert m["2:17:1:7"] == 18845 and m["2:17:1:8"] == 18846          # 前次拆出发的号沿用
+    assert {x["u"] for x in d["lineage"] if x.get("revived")} == {3386, 3387, 3400, 3401}
+    assert nxt.n == top                                                # 不发新号
+    led.append([d])
+    assert verify(Ledger.load("2", tmp_path)) == []
