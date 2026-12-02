@@ -232,3 +232,10 @@ def test_dp_fail_cols_and_hint(tmp_path):
     assert sc.dp_fail_cols(tmp_path, "2") == []
     assert "blank_column_grid: true" in sc.dp_fail_hint("1", got, False)[0]
     assert sc.dp_fail_hint("1", got, True) == [] and sc.dp_fail_hint("1", [], False) == []
+
+
+def test_char_tall_counts_as_structure():
+    """premain TALL 并进 seg check：字块格高离群记 CTALL，算结构（权重同 TALL），已钉列记「已钉·复核」。"""
+    rows = {"char_tall": [("b", 5, 1, "tall", "格4 高249＝1.71×中位 146"), ("b", 5, 2, "tall", "格3 高300＝1.7×中位 176")]}
+    out = {r["列"]: (r["处置"], r["结构分"]) for r in sc.aggregate("b", rows, {(5, 2)}, {}, skip=set())}
+    assert out == {"b:5:1": ("需钉子", 3), "b:5:2": ("已钉·复核", 3)}
