@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-02，GM2，CV0 要）：`guji job submit --fresh`：整页从头跑、不用旧包铺底（spec `base: null`、不从中间步起），配 `--pages` 只跑这几页、包只含这几页；不能和 `--from`／`--base` 同给。起因：史記五页 main 包是旧 cv，按页补跑被 #1578 的铺底版本闸拒。
 - PATCH（12-02，GM4）：`crop_exclude` 消费者新增「后来的有字裁定撤排除行」：同格 `confirm`（`payload.v=confirm` 有 `shape`）若晚于排除行的来源事件，且是人裁、或 AI 带 `override_human=true`，就把 `config/crop_exclusions.jsonl` 里那条人裁排除（figure／damaged／not_a_char）撤进同目录 `crop_exclusions_retired.jsonl`（`retired_by=consume:char_confirm`），那格回到正常流程；计入 `withdrawn`。无 override 的 AI 字不撤。（CV0 12-02：史記 25:114:8:20。）
 - PATCH（12-02，GM4）：`collect-all` 演练（collect_dry）单独一个并发组，且 collect 超时放到 100 分钟（史記全量演练 55 分钟不够）；不再把每 30 分钟的正式收单挤掉。
 - PATCH（12-02，GM4）：`collect-all` 手动触发加 `exclude` 输入（只在 collect_dry 时生效，覆盖排除名单，给被排除的书做演练）。
