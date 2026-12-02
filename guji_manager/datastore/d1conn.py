@@ -154,6 +154,14 @@ class SqliteBackend:
         self.db.close()
 
 
+RETRY_TRIES = 6          # 读、带守卫的写：最多 6 次
+
+
+def _backoff(i: int) -> float:
+    """第 i 次失败后等多久：3、6、12、24、48 秒（D1 过载／限速时给足间隔）。"""
+    return min(60.0, 3.0 * 2 ** i)
+
+
 class HttpBackend:
     """经 guji-data Worker ``POST /v1/sql?branch=``。"""
 
@@ -182,7 +190,7 @@ class HttpBackend:
         url = f"{self.base}/v1/sql?branch={urllib.parse.quote(self.branch, safe='')}"
         hdr = {"authorization": f"Bearer {self.token}", "content-type": "application/json",
                "user-agent": "guji-manager-d1"}
-        tries = 5 if retry else 1          # 写不重试（401 换令牌除外：401 时什么都没写）
+        tries = RETRY_TRIES if retry else 1   # 写不在这里重试（401 换令牌除外：401 时什么都没写）；带守卫的写由 batch 核版本后重试
         i = 0
         while i < tries:
             req = urllib.request.Request(url, data=data, method="POST", headers=hdr)
@@ -201,7 +209,7 @@ class HttpBackend:
                     d = j.get("detail") or {}
                     raise Stale(j.get("message") or "stale", d.get("rev"), d.get("import_id")) from None
                 if (e.code == 429 or e.code >= 500) and i + 1 < tries:
-                    time.sleep(min(30, 2 * 2 ** i))
+                    time.sleep(_backoff(i))
                     i += 1
                     continue
                 msg = f"中心库 {e.code} {j.get('error', '')}：{j.get('message', '')}"
@@ -212,7 +220,7 @@ class HttpBackend:
                 raise ProgrammingError(msg) from None
             except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
                 if i + 1 < tries:
-                    time.sleep(min(30, 2 * 2 ** i))
+                    time.sleep(_backoff(i))
                     i += 1
                     continue
                 raise OperationalError(f"连不上中心库 Worker：{e}") from e
@@ -238,8 +246,21 @@ class HttpBackend:
         body = {"batch": [{"sql": s, "params": p or []} for s, p in stmts]}
         if guard is not None:
             body["guard"] = {"rev": guard[0], "import_id": guard[1]}
-        # 写不自动重试：网络断在提交之后会重复写；有守卫的重试也只会回 stale
-        j = self._post(body, retry=False)
+        # 没守卫的写不重试：断在提交之后会重复写。
+        # 带守卫的写（import_scans 每段）遇 5xx／断线：先读库版本，没动＝这段没提交，原样带同一守卫重发；
+        # 动了（自己这段其实提交了，或别人写了）就照旧报错，由调用方重跑差分补齐（12-01 D1 随机 5xx 约五成，GM4 测）。
+        i = 0
+        while True:
+            try:
+                j = self._post(body, retry=False)
+                break
+            except OperationalError:
+                if guard is None or i + 1 >= RETRY_TRIES:
+                    raise
+                time.sleep(_backoff(i))
+                i += 1
+                if tuple(self.heads()) != (int(guard[0]), int(guard[1])):
+                    raise
         res = [(r["columns"], [tuple(x) for x in r["rows"]], -1) for r in j["results"]]
         return res, (int(j["rev"]), int(j["import_id"]))
 
