@@ -194,7 +194,8 @@ def main():
             summary.append(f"## {book_id}：出错 {type(e).__name__}: {m if len(m) <= 700 else m[:200] + ' …… ' + m[-480:]}")   # 保留末尾，异常原因在最后一行
             failed.append(book_id)
 
-    if not a.no_publish:
+    # 演练（COLLECT_DRY）台账里的「写人裁/写book-text」是计划数，没真写；绝不能触发发站
+    if not a.no_publish and os.environ.get("COLLECT_DRY", "").strip().lower() not in ("1", "true", "yes"):
         genv = dict(env)
         if env.get("GH_TOKEN_WEB"):
             genv["GH_TOKEN"] = env["GH_TOKEN_WEB"]
