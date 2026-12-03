@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM4，GM2 同意）：`guji collect --auto-h-batches`：每册自动把 H- 前缀的手写人裁批并进 `--batch`（只认 level=human 的格级 confirm，不含网站票 H-web-；`H-orphan-` 和环境变量 `GUJI_AUTO_H_EXCLUDE` 黑名单只列不落，orphan 批里有误裁）；落法同 `--batch`（绑定表 by_u=prefer、每格取最新、更晚人裁让位、绑不上只列不落、本轮网站票优先、票账照写）。`scripts/collect_all.py` 定时收单默认带它；`--batch` 的 `batch_cells` 同时改成只认 level=human。增量收单（--new-votes-only）只到有新票的册，没新票的册由每日 full 兜。不改版本号。
+
 - PATCH（12-03，GM2，CV4／CV0 要）：换包（`swap book-text` 的 `do_book`）认「人工钉空位上导出的字格」：本机 row_segment 里 `kind=blank`、`flags` 含 `manual` 的格（`manual_blank_cells`），新包若在这些位上仍有字格（cv #2565 前 cell_shrink roster 路径把版框认成字），从新包 char／cord 去掉（`drop_manual_blank`），旧文本该格按对照表删、u 记 gone；有人裁照旧停。只限人工钉空位（#1673）。起因：全唐文 040:86:9:1 版框认成「卜」。
 - PATCH（12-03，GM4）：换包删格后，挂在被删格上的断段若前一真格已有断段，去掉重复的（#1675，040:86:9:1）。
 - PATCH（12-03，GM2，GM4 报）：换包不再静默降级：没设 `GUJI_WORKSPACE` 时按 `-w` 工作区补上（原先人裁事件、产物都读不到，人工钉空位不核、0.x 册人裁账也不核）；换包（merge）一律要读到人裁事件，读不到就停（原先只 1.x 册停）；读不到本机产物（产物库取不到或给的页一页都读不到）就停。查过 11-19 以来 book-text 换包提交都核过人裁账（「人裁／手改受保护 N 格，账平」），没有漏的。
