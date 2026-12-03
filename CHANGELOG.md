@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM2，GM4 要）：`land --text/--text-apply` 加 `--only-pages`（如 `176`、`47,80`；一次一册）：另出一份导出，范围外整页（char＋cord）换回 book-text dev 现行，计划和落文本只含这几页的差异；范围外页旧 u 从 `u_retired` 拿掉，同一 u 跨页就停。缺省不开，行为不变。起因：全唐文 10 册 107 格对齐 main 切分，整包落会带上范围外异体来回（升/𦫵、真/眞 等）。
 - PATCH（12-03，GM2，GM4 报）：swap/land 不再把「条目已是新包、book-text 没跟上」记成 fresh：`land_text.text_plan` 多报 `structure`（book-text 与包格号不同的格数），`land --text-apply` 计划 0 格但格号不同也走 `do_book`（格级对照表）落；land 末行 JSON 加 `text_left`（有字要改或格号不同却没落成的册），`swap run` 遇到记 `text-pending`（下次 run 重做），不再记 fresh。起因：全唐文 030 b14 第一次 swap 推完条目后撞 StaleBase，重跑条目已一致判 fresh，文本停在旧包。
 - PATCH（12-03，GM2，GM4 报）：换包删格后挂在被删格上的 after 断段，前一真格后还没有断段时挂到前一真格之后（两者间旧格须全被删、同页，读序位置不变）；已有断段的仍按 #1675 去掉。起因：全唐文 030 b14 包 92:2:1–3 人工钉空位删格，断段 #2760（原在 92:1:9 后、12-03 换包挪到 92:2:3）锚落空；153:1:10 #4443 同类。
 

@@ -147,6 +147,67 @@ def _show_dev(src: Path, rel: str) -> dict | None:
     return _show(src, "refs/remotes/origin/dev", rel)
 
 
+def parse_pages(spec: str) -> set[int]:
+    """``176``、``47,80``、``10-12`` → 页号集合。"""
+    out: set[int] = set()
+    for t in (spec or "").replace("，", ",").split(","):
+        t = t.strip()
+        if not t:
+            continue
+        if "-" in t[1:]:
+            i = t.index("-", 1)
+            lo, hi = int(t[:i]), int(t[i + 1:])
+            out.update(range(lo, hi + 1))
+        else:
+            out.add(int(t))
+    if not out:
+        raise SystemExit(f"✗ --only-pages 没给页号：{spec!r}")
+    return out
+
+
+def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str, pages: set[int]) -> Path:
+    """只落这几页（GM2 12-03，全唐文 book-text 对齐 main 切分）：另出一份导出，范围外的页整页（char＋cord）换回 book-text dev 现行，
+    这样计划和落文本（do_book）只看得到这几页的差异；范围外包与文本的一般差异（异体来回等）不跟着落。
+    范围外页上旧 u 照留：从新包 ``u_retired`` 里拿掉；两边同一个 u 出现在不同格就停（包把格挪了页，不能只落一半）。"""
+    import shutil
+    from .swap import booktext as B
+    from .formats.guji_char_cord import dumps
+    src = Path(book_text).resolve()
+    rel = B._bt_dir(src, text_id).relative_to(src).as_posix() + "/default"
+    out = export.parent / "export-only"
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(export, out)
+    docs = {}
+    for kind in ("char", "cord"):
+        old = _show_dev(src, f"{rel}/{chapter}.{kind}.json")
+        new = B._load(export / f"{chapter}.{kind}.json")
+        if not old or not new:
+            raise SystemExit(f"✗ --only-pages：book-text dev 或导出里没有 {chapter}.{kind}.json")
+        have_new = {int(p["page"]): p for p in new["pages"]}
+        have_old = {int(p["page"]): p for p in old["pages"]}
+        miss = sorted(pages - set(have_new) - set(have_old))
+        if miss:
+            raise SystemExit(f"✗ --only-pages：包和 book-text 都没有这些页：{miss}")
+        keep = [(n, have_new[n]) for n in have_new if n in pages] + [(n, have_old[n]) for n in have_old if n not in pages]
+        new["pages"] = [p for _, p in sorted(keep, key=lambda x: x[0])]
+        docs[kind] = new
+    ch = docs["char"]
+    seen: dict[int, str] = {}
+    for a, x in B._chars(ch):
+        if "u" in x:
+            u = int(x["u"])
+            if u in seen:
+                raise SystemExit(f"✗ --only-pages：u{u} 同时在 {seen[u]} 和 {a}（包把格挪了页），范围要把两页都带上")
+            seen[u] = a
+    if ch.get("u_retired"):
+        ch["u_retired"] = [r for r in ch["u_retired"] if not (isinstance(r, dict) and "u" in r and int(r["u"]) in seen)]
+    if "u_max" in ch:
+        ch["u_max"] = max(int(ch["u_max"]), max(seen, default=0))
+    for kind, d in docs.items():
+        (out / f"{chapter}.{kind}.json").write_text(dumps(d), encoding="utf-8", newline="\n")
+    return out
+
+
 def open_pending(store: P.ItemStore) -> dict[str, dict]:
     """条目 → ``fill_pending_blanks`` 要的 {格号: 带首选字信息的 doc}。"""
     return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
