@@ -141,10 +141,47 @@ def _box_checker(book: str, cord_path: Path, tol: float):
             if ci is None and main is not None:        # 出单版包没带这页（那页没重跑过）：用主产物
                 ci = read_view(main, book, "cell_shrink", page_key(pg), "char_index")
             cache[pg] = None if ci is None else shrink_boxes(ci.model_dump(mode="json"), width)
+            if cache[pg]:
+                # 定字判空白墨点（blank_ink）的格导出时不进 cord：现行这边也不算，不然有这种格的列一律报「本列格位变了」
+                # （殿本 19:157:9：包 20 格含 16、18 两个 blank_ink，cord 18 格，9:14 框差 1px 却被挡，GM2 12-03）。
+                # 只去掉 cord 里本就没有的；cord 里有的照比。
+                for k in _blank_ink_ids(store, main, book, pg) - set(old):
+                    cache[pg].pop(k, None)
         if cache[pg] is None:
             return f"现行产物缺第 {pg} 页（先 guji pipeline keben_body_v2 {book} --pages {pg} --to seed_admit）"
         return check_cell(a, old, cache[pg], tol)
     return check
+
+
+def _blank_ink_ids(store, main, book: str, pg: int) -> set[str]:
+    """本页定字产物里判空白墨点（channel=blank_ink）的格位（无册前缀）；读不到给空集（照旧口径）。"""
+    from ._cv import page_key
+    from .products_io import read_decide
+    doc = None
+    for st in (store, main):
+        if st is None:
+            continue
+        try:
+            doc = read_decide(st, book, page_key(pg))
+        except Exception:  # noqa: BLE001
+            doc = None
+        if doc is not None:
+            break
+    if hasattr(doc, "model_dump"):
+        doc = doc.model_dump(mode="json")
+    out: set[str] = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("channel") == "blank_ink" and ":" in str(o.get("id") or ""):
+                out.add(str(o["id"]).split(":", 1)[1])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(doc)
+    return out
 
 
 #: 用了 --pack 时记下主产物根（``_box_checker`` 对包里缺的页退回它）
