@@ -14,6 +14,7 @@
     guji db import  --from exp/<名> -w <工作区> [--events ids.txt] [--to main] [--dry-run]
     guji db diff    -w <工作区> --branch exp/<名> [--against main]   # 实验分支与正式库逐文件比
     guji db where                                            # 各库（中心库、网站收件箱、任务库、目录库）解析出的连法
+    guji db history (-w <工作区> | --ws <id>) <文件>… [--tables files,source_files] [--limit N]  # 谁、哪一次改过这个文件（只读，走索引）
 
 连接：databases.toml 的 `[central]`（见 doc/数据库/README.md）；老环境变量 `GUJI_DATA_URL`、`GUJI_DATA_TOKEN`、
 `GUJI_DATA_BRANCH`（缺省 main）照旧能盖。
@@ -337,6 +338,9 @@ def cmd_db(args) -> None:
         from . import dbconfig
         _print(dbconfig.describe())
         return
+    if args.action == "history":
+        _print(history_cmd(args))
+        return
     if args.args and args.action in ("pull", "push", "sync", "status", "diff", "migrate", "init"):
         # 多出的位置参数原先被静默吞掉：`--only A B C`（老写法只认 A）时 B、C 没推也不报（11-26 全唐文救回人裁漏推）
         raise SystemExit(f"db {args.action} 不收这些参数：{args.args[:3]}（路径请放在 --only 后）")
@@ -468,10 +472,26 @@ def cmd_db(args) -> None:
         return
 
 
+def history_cmd(args) -> dict:
+    """``guji db history``：文件改动记录（只读；见 datastore/history.py）。"""
+    from .datastore.history import DEFAULT_TABLES, file_history
+    wss = list(args.ws or [])
+    ws_dir = _ws_dir(args)
+    if ws_dir is not None:
+        from ._cv import workspace_id
+        wss.append(workspace_id(ws_dir))
+    wss = sorted(set(wss))
+    if len(wss) != 1:
+        raise SystemExit("db history 要且只要一个工作区：-w <工作区> 或 --ws <工作区 id>（如 siku-zongmu）")
+    tables = tuple(t.strip() for t in args.tables.split(",") if t.strip()) if args.tables else DEFAULT_TABLES
+    with _pg_conn(args.branch) as conn:
+        return file_history(conn, wss[0], list(args.args), tables=tables, limit=args.limit)
+
+
 def add_parser(sub) -> None:
     p = sub.add_parser("db", help="中心库：init / migrate / pull / push / status / branch / import（GUJI-606/608）；where 看各库连到哪")
-    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where"])
-    p.add_argument("args", nargs="*", help="branch 的子命令与分支名")
+    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history"])
+    p.add_argument("args", nargs="*", help="branch 的子命令与分支名；history 的文件路径")
     p.add_argument("-w", "--workspace", default=None, help="工作区仓根（含 workspace.yaml）；不给读 GUJI_WORKSPACE")
     p.add_argument("--branch", default=None,
                    help="读写哪个分支（缺省 GUJI_DATA_BRANCH 或 main）；exp/* 时数据目录、glyph.db、products 换到该分支自己的")
@@ -499,7 +519,10 @@ def add_parser(sub) -> None:
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
     p.add_argument("--from-rev", type=int, default=None, help="branch create：从哪个 rev 开（D1 起停用）")
     p.add_argument("--ws", action="append", default=None, metavar="工作区 id",
-                   help="branch create：从 main 复制哪些工作区到新分支（可多次；-w 的工作区自动带上）")
+                   help="branch create：从 main 复制哪些工作区到新分支（可多次；-w 的工作区自动带上）；history：查哪个工作区")
+    p.add_argument("--tables", default=None,
+                   help="history：查哪几张表的改动，逗号分隔（缺省 files,source_files；逐行表如 events 也可）")
+    p.add_argument("--limit", type=int, default=200, help="history：每个文件最多列几条（新的在前）")
     p.add_argument("--from", dest="from_branch", default=None, help="import：实验分支名")
     p.add_argument("--to", default="main", help="import：导入到哪个分支（缺省 main）")
     p.add_argument("--events", default=None, help="import：事件 id 清单文件（一行一个）；不给就导入目标没有的全部")

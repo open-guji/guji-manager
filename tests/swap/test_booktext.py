@@ -447,3 +447,50 @@ def test_fill_pending_blanks_skips_context_blank_and_blank_seats():
     out = bt.fill_pending_blanks(new_c, pending, blank_seats={"1:1:3"})
     assert out == [("1:1:4", None, "□", "申")]
     assert [x["c"] for x in cells] == ["□", "□", "□", "申"]
+
+
+def test_drop_manual_blank_then_table_deletes_old_char():
+    """人工钉空位上导出了字格（cv #2565 前 roster 路径，全唐文 040:86:9:1 版框认成「卜」）：去掉后旧文本该格按对照表删。"""
+    old_c, new_c = _char({1: "大唐", 9: "卜"}), _char({1: "大唐", 9: "□"})
+    new_c["pages"][0]["columns"][1]["lead_blank"] = 1
+    new_d = _cord({1: "大唐", 9: "□"})
+    out = bt.drop_manual_blank(new_c, new_d, {"1:9:1"})
+    assert out == [("1:9:1", "□")]
+    col9 = new_c["pages"][0]["columns"][1]
+    assert col9 == {"col": 9, "cells": [], "kind": "blank"}
+    assert [c["a"] for c in new_d["pages"][0]["cells"]] == ["1:1:1", "1:1:2"]
+    rows = bt.cell_table(old_c, _cord({1: "大唐", 9: "卜"}), new_c, new_d)
+    assert ("1:9:1", "") in {(r["old"], r["new"]) for r in rows if r["kind"] == "删"}
+    assert bt.drop_manual_blank(new_c, new_d, set()) == []
+    fig = _char({9: "□"})
+    fig["pages"][0]["columns"][0]["cells"][0]["fig"] = "f1"
+    assert bt.drop_manual_blank(fig, None, {"1:9:1"}) == []           # 以图代字格不动
+
+
+def test_manual_blank_cells_reads_row_segment(tmp_path, monkeypatch):
+    import json
+    from guji_manager import _cv
+    rs = {"cells": {"columns": [
+        {"col": 9, "cells": [{"kind": "blank", "flags": ["manual"], "slot": 1, "sub": None}]},
+        {"col": 8, "cells": [{"kind": "blank", "flags": [], "slot": 1, "sub": None},
+                              {"kind": "char", "flags": ["manual"], "slot": 2, "sub": None}]}]}}
+    f = tmp_path / "p0086.json"
+    f.write_text(json.dumps(rs), encoding="utf-8")
+
+    class _S:
+        def path(self, book, step, key):
+            assert step == "row_segment"
+            return f if key.endswith("86") else tmp_path / "nope.json"
+    monkeypatch.setattr(_cv, "ProductStore", _S)
+    assert bt.manual_blank_cells("040", [86, 87]) == {"86:9:1"}
+
+
+def test_manual_blank_cells_none_when_no_products(tmp_path, monkeypatch):
+    from guji_manager import _cv
+
+    class _S:
+        def path(self, book, step, key):
+            return tmp_path / "nope.json"
+    monkeypatch.setattr(_cv, "ProductStore", _S)
+    assert bt.manual_blank_cells("040", [86]) is None          # 一页都读不到：停，不当没有
+    assert bt.manual_blank_cells("040", []) == set()

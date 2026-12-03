@@ -117,8 +117,44 @@ def _token(name: str) -> str | None:
 
 # 问本单 cv 收尾步现在叫什么（11-28 GM2：原先查 `core.step.STEPS`，可那是空注册表、步模块没导入前恒为空，
 # 护栏在执行方从没触发过）。cv ≥0.9.14 有 decide_names.ADMIT_STEP_ACTIVE；更老的 cv 没有，就是 seed_admit。
+DECIDE_STEP = "char_decide"
 DECIDE_NAME_PROBE = ("try:\n from open_guji_cv.core.decide_names import ADMIT_STEP_ACTIVE as a\n"
                      "except ImportError:\n a = 'seed_admit'\nprint(a)")
+
+
+#: 本单 cv 的管线步骤顺序与这册有没有字格身份账（A/B、rerun 两臂在 char_decide 前补入账用；GM2 12-03）
+UID_SPLIT_PROBE = (
+    "import sys, json\n"
+    "from guji_manager._cv import load_book\n"
+    "from guji_manager.pipeline_ref import pipeline_for\n"
+    "from guji_manager.uid import enabled\n"
+    "from guji_manager.uid.ledger import ledger_path\n"
+    "b, pid = sys.argv[1], sys.argv[2]\n"
+    "pl = pipeline_for(load_book(b), pid)\n"
+    "print(json.dumps({'enabled': bool(enabled(b)), 'ledger': str(ledger_path(b)), 'steps': list(pl.steps),"
+    " 'stages': {k: list(v) for k, v in (getattr(pl, 'stages', None) or {}).items()}}))\n")
+
+
+def uid_split_plan(steps: list[str], stages: dict, frm: str | None, to: str | None,
+                   decide: str = "char_decide") -> tuple[str | None, bool] | None:
+    """这次跑的步骤段含不含收尾 `decide`：不含 → None；含 → (`decide` 前一步或 None, 要不要拆两段)。
+    `frm`／`to` 可写步骤名或大步名（大步取首／末步）。认不出的名字 → None（照旧一次跑完）。"""
+    if decide not in steps:
+        return None
+
+    def idx(name, last):
+        if name in steps:
+            return steps.index(name)
+        grp = [x for x in (stages or {}).get(name) or [] if x in steps]
+        return steps.index(grp[-1] if last else grp[0]) if grp else None
+    i = idx(frm, False) if frm else 0
+    j = idx(to, True) if to else len(steps) - 1
+    if i is None or j is None:
+        return None
+    k = steps.index(decide)
+    if not (i <= k <= j):
+        return None
+    return (steps[k - 1], True) if i < k else (None, False)
 
 
 #: 本执行方认得的单型（新单型要同时在这里和 run() 里接上）
@@ -556,11 +592,76 @@ class Job:
     def run_pipeline(self) -> None:
         sp = self.spec
         self._migrate_decide_name()
+        frm, to = sp["steps"]["from"], sp["steps"]["to"]
+        plan = self._uid_split(frm, to)
+        if plan is None:
+            out = self._pipeline_once(frm, to)
+        else:
+            # 两臂副本在收尾前先入字格身份账（CV0／CV4 12-03）：执行机不自动 advance（hooks._uid_advance 见 GUJI_JOB_ID 就跳过），
+            # 切分变了的页 cells_sha 不在账上，带 u 的无框人裁在 char_decide 里悄悄丢、看着像「少放行」。
+            # 只写本机账、跑完原样放回：本单不推中心库，下一张单 db pull 也不见本地改动。
+            prev, split, ledger = plan
+            backup = ledger.read_bytes() if ledger.is_file() else None
+            try:
+                out = self._pipeline_once(frm, prev) if split else ""
+                if not split or not re.search(r"⚠ (\d+) 页失败", out):
+                    self._uid_advance_local()
+                    out += "\n" + self._pipeline_once(DECIDE_STEP if split else frm, to)
+            finally:
+                if not self.dry:
+                    if backup is None:
+                        ledger.unlink(missing_ok=True)
+                    else:
+                        ledger.write_bytes(backup)
+        self._check_pipeline_out(out)
+
+    def _uid_split(self, frm, to):
+        """→ None（照旧一次跑完）或 (收尾前一步, 要不要拆两段, 账文件)。册没启用 u、这段不含收尾、问不到 cv 都是 None。"""
+        if self.dry:
+            return None
+        sp = self.spec
+        try:
+            r = subprocess.run([str(VENV / "bin" / "python"), "-c", UID_SPLIT_PROBE, sp["book"], sp["pipeline"]],
+                               capture_output=True, text=True, env=self.env(), cwd=str(self.dir), timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.ev(f"问不到本单管线步骤／字格身份账（{type(e).__name__}），收尾前不补入账", level="warn")
+            return None
+        if r.returncode != 0:
+            self.ev("问不到本单管线步骤／字格身份账，收尾前不补入账：" + redact(r.stderr.strip()[-300:]), level="warn")
+            return None
+        try:
+            d = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return None
+        if not d.get("enabled"):
+            return None
+        p = uid_split_plan(d.get("steps") or [], d.get("stages") or {}, frm, to, DECIDE_STEP)
+        if p is None:
+            return None
+        return p[0], p[1], Path(d["ledger"])
+
+    def _uid_advance_local(self) -> None:
+        sp = self.spec
+        args = ["uid", "advance", sp["book"], "-w", self.ws or ""]
+        if sp.get("pages") and sp["pages"] != "all":
+            args += ["--pages", sp["pages"]]
+        try:
+            out = self.guji(*args)
+        except StageError as e:
+            self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "error": redact(str(e))[-1000:]})
+            self.ev(f"收尾前补入字格身份账失败（不挡本单，带 u 的人裁可能丢）：{redact(str(e))[-300:]}", level="warn")
+            return
+        line = (out.strip().splitlines() or [""])[-1]
+        self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": True, "tail": redact(out)[-1000:]})
+        self.ev(f"收尾前补入字格身份账（只写本机、跑完还原）：{redact(line)[:300]}")
+
+    def _pipeline_once(self, frm, to) -> str:
+        sp = self.spec
         args = ["pipeline", sp["pipeline"], sp["book"], "-w", self.ws or "", "--pages", sp["pages"], "--no-pack"]
-        if sp["steps"]["from"]:
-            args += ["--from", sp["steps"]["from"]]
-        if sp["steps"]["to"]:
-            args += ["--to", sp["steps"]["to"]]
+        if frm:
+            args += ["--from", frm]
+        if to:
+            args += ["--to", to]
         if sp["force"]:
             args.append("--force")
         if sp.get("params"):
@@ -571,7 +672,10 @@ class Job:
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
         if ov:
             args += ["--override", json.dumps(ov, ensure_ascii=False)]
-        out = self.guji(*args)
+        return self.guji(*args)
+
+    def _check_pipeline_out(self, out: str) -> None:
+        sp = self.spec
         lines = [ln for ln in out.strip().splitlines() if not re.match(r"^\s*\S+ p\d+: 完成", ln)]
         tail = "\n".join(lines[-20:])
         self.db(S.add_result, self.id, self.aid, "output", "pipeline", data={"tail": redact(tail)[-4000:]})

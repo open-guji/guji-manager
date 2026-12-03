@@ -853,13 +853,54 @@ def current_figures(book: str, products_root: str | None, pages: list[int] | Non
     return out
 
 
+H_PREFIX = "H-"
+H_SKIP_PREFIX = "H-web-"      # 网站票的批次（本命令自己写的 H-web-<册>-<时间>），走收件箱，不当手写人裁批
+#: 自动收单永不带的批次前缀（只列不落）：orphan 批里有误裁（殿本 vol05:139:5:21「士」，ZM 看图 12-03，book-text 的「十」才对）。
+#: 另可用环境变量 ``GUJI_AUTO_H_EXCLUDE``（逗号分隔，批次名前缀；也可写完整批次名）加人工黑名单；要落这些批次就显式 ``--batch``。
+H_AUTO_EXCLUDE = ("H-orphan-",)
+
+
+def _h_excluded(b: str) -> bool:
+    extra = tuple(x.strip() for x in os.environ.get("GUJI_AUTO_H_EXCLUDE", "").split(",") if x.strip())
+    return b.startswith(H_AUTO_EXCLUDE + extra)
+
+
+def auto_h_batches(book: str, events=None, skipped: list | None = None) -> list[str]:
+    """本册里「H- 前缀的手写人裁批」：有格级 ``confirm``、`levels.event_level` 为 human 的事件所在的批次名（含 ``~u`` 等派生件原名）。
+    不含网站票批 ``H-web-``（GM4 12-03，GM2 同意：定时收单自动带手写人裁批；落点仍走 ``--batch`` 同一条路：过绑定表 by_u=prefer、
+    每格取最新、更晚的其他人裁让位、绑不上的只列不落、本轮网站票优先）。命中 ``H_AUTO_EXCLUDE``／``GUJI_AUTO_H_EXCLUDE`` 的批次不带，
+    给了 ``skipped`` 就把它们的批次名追加进去（调用方只列不落）。``events`` 给了就不读库（测试用）。"""
+    from .feedback.levels import event_level
+    if events is None:
+        from ._cv import EventLog, feedback_root
+        events = EventLog(feedback_root()).iter_all()
+    pre = f"{book}:"
+    out = set()
+    for e in events:
+        b = str(getattr(e, "batch", None) or "")
+        if not b.startswith(H_PREFIX) or b.startswith(H_SKIP_PREFIX):
+            continue
+        t = getattr(e, "target", None)
+        if getattr(e, "kind", None) != "confirm" or getattr(t, "unit", None) != "cell" or not str(getattr(t, "key", "") or "").startswith(pre):
+            continue
+        if event_level(e) == "human":
+            if _h_excluded(b):
+                if skipped is not None and b not in skipped:
+                    skipped.append(b)
+                continue
+            out.add(b)
+    return sorted(out)
+
+
 def batch_cells(book: str, batches: list[str], products_root: str | None) -> tuple[dict[str, str], list[str]]:
     """``--batch`` 点名的人裁批次 → {现行格（绑定后）: 批次}；字由调用方从 ``current_human`` 取（每格最新、生效的那条）。"""
     if products_root:
         os.environ["GUJI_PRODUCTS_DIR"] = products_root
     from ._cv import EventLog, feedback_root, book_bindings, bindings_usable
+    from .feedback.levels import event_level
     evs = [e for e in EventLog(feedback_root()).iter_all() if getattr(e, "batch", None) in batches
-           and e.kind == "confirm" and e.target.unit == "cell" and e.target.key.startswith(f"{book}:")]
+           and e.kind == "confirm" and e.target.unit == "cell" and e.target.key.startswith(f"{book}:")
+           and event_level(e) == "human"]                     # 只认人裁（level=human）；AI 钉不经 --batch 落
     if not evs:
         return {}, [f"批次 {','.join(batches)} 里没有 {book} 的格级人裁"]
     pages = sorted({int(bare(e.target.key).split(":")[0]) for e in evs})
@@ -984,6 +1025,22 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     env.setdefault("GUJI_ACTOR", "collect")
     print(f"\n== {book}（{text_id}/{ch}）")
+    if getattr(a, "auto_h_batches", False):
+        try:
+            _skip_h: list[str] = []
+            _auto = [b_ for b_ in auto_h_batches(book, skipped=_skip_h) if b_ not in (a.batch or [])]
+            if _skip_h:
+                print(f"  自动收单不带（黑名单，只列不落）：{'、'.join(sorted(_skip_h))}；要落请显式 --batch")
+        except Exception as e:  # noqa: BLE001  读不到事件就当没有，不拖垮本册
+            _auto = []
+            print(f"  ⚠ 自动找 H- 手写人裁批失败（{type(e).__name__}: {str(e)[:200]}），这趟只落票")
+        if _auto:
+            import copy
+            if not hasattr(a, "_pack_roots"):     # 副本与原对象共用同一个字典，收尾清包的 _collect_book_guarded 才看得到
+                a._pack_roots = {}
+            a = copy.copy(a)
+            a.batch = [*(a.batch or []), *_auto]
+            print(f"  自动带 H- 手写人裁批 {len(_auto)} 个：{'、'.join(_auto[:6])}{'…' if len(_auto) > 6 else ''}")
 
     # 1. 拉库（只一次）：条目、事件以库为准。没有整张单了：状态目录用固定键 RUN_KEY（一趟收完 verify 后旧进度留底、下趟从头）
     t = time.time()
@@ -1866,6 +1923,8 @@ def run_parallel(a, ws: Path, books: list[str], run_log: Path) -> dict:
                "--text-id", a.text_id, "--reviewer", a.reviewer, "--no-pull", "--child"]
         for x in a.batch or []:
             cmd += ["--batch", x]
+        if getattr(a, "auto_h_batches", False):
+            cmd += ["--auto-h-batches"]
         if getattr(a, "policy", None):
             cmd += ["--policy", a.policy]
         cmd += [f for f, on in (("--no-push", a.no_push), ("--no-ai", getattr(a, "no_ai", False)), ("--fresh", a.fresh or b in (getattr(a, "_fresh_books", None) or ())),
@@ -1915,6 +1974,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--reviewer", default=os.environ.get("GUJI_REVIEWER", "sheldon"), help="裁决人（网站投票的人；缺省 sheldon）")
     p.add_argument("--batch", action="append", default=None,
                    help="另把早先写进库、还没进 book-text 的人裁批次也落了（可重复；只认人裁，过绑定表、每格取最新）")
+    p.add_argument("--auto-h-batches", action="store_true",
+                   help="每册自动把 H- 前缀的手写人裁批（只认 level=human，不含网站票 H-web-）并进 --batch；落法同 --batch（GM4 12-03，定时收单用）")
     p.add_argument("--pack", default=None, help="出单版产物包标签（缺省 rev-<rev>，没有就 ★main）")
     p.add_argument("--policy", default=None,
                    help="落票策略：auto（缺省，有票就落；用户 11-23 定，现只有本人在审）｜quorum:N（高等级审阅人一票即定，其余要 N 人同一结论；"

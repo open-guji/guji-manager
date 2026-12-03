@@ -163,6 +163,30 @@ def vol_regressed(d: dict | None) -> list[str] | None:
             for v, m in sorted(bv.items()) for g in (m.get("guards") or []) if g.get("status") == "regressed"]
 
 
+UID_GAP_FIX = "先 guji uid advance，再 guji db sync，再重跑 decide"
+
+
+def untrusted_reason(d: dict | None) -> str | None:
+    """不能升基线的可信问题（promote 兜底，CV0 12-02／12-03）；None＝可信。
+    - cv 可信门判过不可信（trust.ok false）；
+    - 人裁泄漏 human_leak > 0；
+    - 身份账缺口 uid_gap_pages > 0：**不论本次带没带 strict_uid 一律拒升**（cv 可信门不带 strict 只记不判，
+      promote 拒升与 strict 无关；CV0 12-03）。"""
+    if not d:
+        return None
+    m = d.get("metrics") or {}
+    why = []
+    if (d.get("trust") or {}).get("ok") is False:
+        why += list((d.get("trust") or {}).get("why") or []) or ["cv 可信门判不可信"]
+    hl = m.get("human_leak")
+    if isinstance(hl, (int, float)) and hl > 0 and not any("人裁泄漏" in w for w in why):
+        why.append(f"human_leak={hl}")
+    ug = m.get("uid_gap_pages")
+    if isinstance(ug, (int, float)) and ug > 0:
+        why.append(f"身份账没覆盖现行切分 {ug} 页（uid_gap_pages；补法：{UID_GAP_FIX}）")
+    return "；".join(why) or None
+
+
 def effective_status(d: dict | None) -> str | None:
     """护栏与升基线认的状态：有按册护栏时 ok／regressed 按册定（任一册 regressed 即 regressed），其余照结果 status。"""
     st = (d or {}).get("status")
