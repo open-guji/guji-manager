@@ -102,7 +102,7 @@ def check_file(path: Path, uid_root: Path) -> list[dict]:
     if view is None:
         return []
     rows = []
-    for i, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    for i, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines()):
         if raw.strip():
             try:
                 rows.append((i, json.loads(raw)))
@@ -117,7 +117,7 @@ def is_pending_rel(rel: str) -> bool:
 
 
 def check_changed(data: Path, rels: Iterable[str]) -> list[dict]:
-    """推库闸：这次要推的路径里的待审条目文件，逐个核；每条违规带 ``path``、``line``（行号＝库表主键 src_line）。"""
+    """推库闸：这次要推的路径里的待审条目文件，逐个核；每条违规带 ``path``、``line``（0 起的行号＝库表主键 src_line，同 scope 的 enumerate）。"""
     data = Path(data)
     out = []
     for rel in sorted(rels):

@@ -76,7 +76,7 @@ def test_check_changed_reports_path_and_line(data):
     _reasons(data, [_item("4:1:1", 10), _item("4:1:2", 40963)])
     rel = "feedback/lists/pending/t/38.items.jsonl"
     got = G.check_changed(data, [rel, "feedback/lists/web/x.jsonl", "books/38.yaml"])
-    assert [(v["path"], v["line"], v["why"]) for v in got] == [(rel, 2, G.OVER_MAX)]
+    assert [(v["path"], v["line"], v["why"]) for v in got] == [(rel, 1, G.OVER_MAX)]       # 行号 0 起，同库表 src_line
     assert "40963" in G.message(got) and "--allow-unledgered" in G.message(got)
 
 
