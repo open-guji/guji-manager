@@ -480,7 +480,7 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     from guji_manager._cv import RulingLog, RulingStore
     from open_guji_cv.feedback.events import EventTarget, make_event
     log = RulingLog(tmp_path / "fb")
-    for i, (cell, ch, ref) in enumerate([("001:1:1:1", "末", "朱"), ("001:1:1:2", "末", "末")]):
+    for i, (cell, ch, ref) in enumerate([("001:1:1:1", "末", "鳥"), ("001:1:1:2", "末", "末")]):
         pay = {"source": "llm", "group": "O", "prompt_ver": "vis-o1", "char": ch, "conf": "high", "admit_ok": True,
                "cell": cell, "ref": ref, "ctx": {"left": "", "right": "", "hash": f"h{i}"}}
         log.append([make_event("vis-g", i + 1, "ctx_ruling", EventTarget(step="seed_admit", unit="cell", key=cell, book="001"),
