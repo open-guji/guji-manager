@@ -224,6 +224,12 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     new = B._load(export / f"{ch}.char.json")
     if not old or not new:
         return {"status": "blocked", "why": f"book-text dev 或导出里没有 {ch}.char.json"}
+    from .formats.guji_char_cord import half_jz_lacuna_runs
+    half = [(d, [k for k in ks if k not in pending]) for d, ks in half_jz_lacuna_runs(new)]
+    half_out = [d for d, ks in half if ks]
+    if half_out:     # 导出器只提示（GM4 12-03）；这里把关：整段阙文的单边夹注格必须在待审条目里、让人看图，否则是切坏格静默落
+        return {"status": "blocked", "why": f"单边夹注整段阙文 {len(half_out)} 段不在待审条目里（多半是切分把整格切成半格，"
+                                            f"请切分线改钉；确是有字没认出的先开待审条目）：{half_out[:5]}"}
     rows = [{"old": a, "new": a} for a, _ in B._chars(new)]
     new_c = copy.deepcopy(new)
     hum = human if human is not None else (B.load_human(book) or {})
@@ -259,7 +265,7 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     # 以前计划 0 格就不落，swap 撞 StaleBase 重跑时条目已是新包、land 判「没变」，文本就停在旧包（GM4 12-03 全唐文 030 b14）
     ok_, nk_ = {a for a, _ in B._chars(old)}, {a for a, _ in B._chars(new)}
     structure = len(ok_ ^ nk_)
-    return {"status": "planned", "changes": changes, "counts": counts, "table": str(f), "n": len(changes), "structure": structure,
+    return {"status": "planned", "half_jz_pending": [d for d, _ in half], "changes": changes, "counts": counts, "table": str(f), "n": len(changes), "structure": structure,
             "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
 
 

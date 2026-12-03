@@ -661,6 +661,26 @@ def test_text_plan_reports_structure_change(tmp_path, monkeypatch):
     assert land.text_left_status({"n": 0, "structure": 0}) is None
 
 
+def test_text_plan_half_jz_lacuna_needs_pending(tmp_path, monkeypatch):
+    """单边夹注整段阙文（导出器只提示，GM4 12-03 全唐文 039:66:6:1a）：格在待审条目里照常计划，不在的拦下。"""
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old = _char([("1:1:1", "甲"), ("1:1:2a", "□"), ("1:1:3", "乙")])
+    new = _char([("1:1:1", "甲"), ("1:1:2a", "□"), ("1:1:3", "乙")])
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(new), encoding="utf-8")
+    monkeypatch.setattr(B, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    assert plan["status"] == "blocked" and "1:1:2a" in plan["why"]
+    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={"1:1:2a": {"cell": "1:1:2a"}}, export=exp)
+    assert plan["status"] == "planned" and len(plan["half_jz_pending"]) == 1
+
+
 def _pages_doc(pages):
     """{页: [(格, 字, u)]} → char；cord 同页同格给框。"""
     ch = {"version": "1", "u_max": 0, "pages": [{"page": p, "columns": [{"col": 1, "cells": [{"a": a, "c": c, "u": u} for a, c, u in cs]}]}
