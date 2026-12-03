@@ -285,6 +285,8 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
                 if r.tbl == "events" and not rgate.admits(r.cols.get("kind"), r.cols.get("target") or {})}
     from ..u_stamp import NO_U_ENV, no_u_message, no_u_rows
     no_u = {} if os.environ.get(NO_U_ENV) == "1" else no_u_rows(sc.rows, data)   # 册有账却没带 u 的新事件拒收
+    from .. import pending_u_gate as PG
+    bad_pu = [] if os.environ.get(PG.ALLOW_ENV) == "1" else PG.check_changed(data, changed)   # 待审条目 u 须在账
     if any(c.startswith(("books/", "corpus/", "config/")) for c in changed):
         from .._cv import push_problems
         problems = push_problems(ws_dir)
@@ -310,6 +312,13 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
             raise StaleBase(f"范围内这些文件库里有人改过（如 {sorted(set(stale))[:3]}）；先 guji db sync --only")
         cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (ws, g))
         others["any"] = cur.fetchone() is not None
+        if bad_pu:                                             # 待审条目 u 不在账／格号对不上：库里已有的行照留，只拦新行
+            cur.execute("SELECT src_path, src_line FROM pending_items WHERE ws = %s AND src_path = ANY(%s)",
+                        (ws, sorted({v['path'] for v in bad_pu})))
+            have = {(r[0], int(r[1])) for r in cur.fetchall()}
+            new_pu = [v for v in bad_pu if (v["path"], v["line"]) not in have]
+            if new_pu:
+                raise SystemExit(PG.message(new_pu))
         if no_u:                                               # 库里已有的照留（存量走 uid migrate-plan），只拦这次新推的
             cur.execute("SELECT id FROM events WHERE ws = %s AND id = ANY(%s)", (ws, list(no_u)))
             new_nu = sorted(set(no_u) - {r[0] for r in cur.fetchall()})

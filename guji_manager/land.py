@@ -305,7 +305,7 @@ APPLY_READY = not _E.PENDING_STEPS   # 卡片字段还有没并进 doc 的步（
 
 def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, apply: bool, by: str,
          digest: str | None = None, pull: bool = False, files_dir: Path | None = None, sync: bool = True,
-         human: set[str] | None = None) -> dict:
+         human: set[str] | None = None, allow_unledgered: bool = False) -> dict:
     """一册收尾。``res`` 是 cv ``pending_cells`` 的返回（或 ``{"cells": [...], "fps": {...}}``）。
     ``digest`` 与上次落定相同 → 整册跳过（不用对账）。"""
     from .datastore.workcopy import data_dir
@@ -347,7 +347,13 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
            "doc_only": [] if structural else plan["改"]}
+    from . import pending_u_gate as G
+    bad_u = G.check_store(plan["_store"], data / "feedback" / "uid", only_changed_vs=store)   # 新开／改过的条目，u 须在账且格号对得上
+    if bad_u:
+        out["u_violations"] = bad_u
     if apply:
+        if bad_u and not allow_unledgered and os.environ.get(G.ALLOW_ENV) != "1":
+            raise SystemExit(f"✗ {book} {G.message(bad_u)}")
         if not APPLY_READY:
             raise SystemExit("✗ --apply 暂不开放：卡片字段还有没并进条目 doc 的步（见 land_enrich.PENDING_STEPS）")
         if out["changed"]:
@@ -635,6 +641,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--audit-cands", action="store_true", help="强制先给待审卡现算候选字 cands/1（guji audit cands），不管前置条件齐不齐（最长 40 分钟）；缺省是自动：字块图、CNN 权重、全字表向量索引都在才算，缺了跳过并说明")
     p.add_argument("--no-audit-cands", action="store_true", help="不现算候选字 cands/1（条目里原有的保留）")
     p.add_argument("--no-enrich", action="store_true", help="不并卡片字段（只比结构：增减、挪格、图变）")
+    p.add_argument("--allow-unledgered", action="store_true", help="紧急逃生：待审条目的 u 不在账／格号对不上也照落（用了须报协调者）")
     p.add_argument("--apply", action="store_true", help="真写条目文件（缺省只出计划）")
     p.add_argument("--run", nargs=argparse.REMAINDER, default=None,
                    help="先跑 cv：其后的参数原样交 `guji-cv pipeline …`，跑完再收尾")
@@ -741,6 +748,10 @@ def cmd_land(a) -> int:
     if a.pending_json and len(books) != 1:
         raise SystemExit("--pending-json 只能配一册")
     by = os.environ.get("GUJI_ACTOR", "")
+    if a.allow_unledgered:
+        from .pending_u_gate import ALLOW_ENV
+        os.environ[ALLOW_ENV] = "1"                    # 后面 db sync --only 的子进程也放行
+        print("⚠ --allow-unledgered：待审条目 u 在账校验已关，须报协调者", file=sys.stderr)
     results = []
     for b in books:
         files_dir = None
@@ -753,7 +764,8 @@ def cmd_land(a) -> int:
             warm_if_cold(ws, b)                   # 算人裁（human_cells）要字块图：缓存空先并行预热
         r = land(ws, b, text_id=a.text_id, chapter=chapter_of(b), res=res, apply=a.apply, by=by, digest=res.get("digest"),
                  pull=not a.no_pull and not a.pending_json, files_dir=files_dir if not a.pending_json else None,
-                 human=None if (a.pending_json or a.no_human_deduct) else human_cells(ws, b))
+                 human=None if (a.pending_json or a.no_human_deduct) else human_cells(ws, b),
+                 allow_unledgered=a.allow_unledgered)
         results.append(r)
         if not a.keep_files and (a.apply or not r["changed"]) and not (a.text or a.text_apply):
             freed = clean_book(ws, b, a.clean_products)         # 写文本那步还要用导出，开了 --text 的整趟结束后再清

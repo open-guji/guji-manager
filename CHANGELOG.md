@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM4，ZM 报）：待审条目 u 在账闸（新模块 `pending_u_gate.py`）。开着的待审条目带 u 时，该 u 须在该册字格身份账里（≤u_max、非 gone／into）且格号现指这个 u，否则拒推并列出：① `land --apply` 前核新开／改过的条目（没 `--apply` 只在结果里报 `u_violations`）；② `db push`／`db sync --only` 推含 `feedback/lists/pending/*/*.items.jsonl` 的文件前核，库里已有的行照留，只拦新行。没账的册、条目没带 u 的不拦。紧急逃生：`land --allow-unledgered` 或环境变量 `GUJI_DB_ALLOW_UNLEDGERED=1`，用了须报协调者。起因：殿本 38:66 待审错位，12-02 一次 land 带着没入账的切分，把 u40963/40966（超 u_max）等 4 条落上网站。单测 8 例。
+
 - PATCH（12-03，GM4）：collect-all 手动档加 `reset_ws`（须配 only）：先清该书缓存里的工作区与数据目录再重拉，解决推 book-text 失败留下的脏缓存挡 db pull（殿本 07/15/20）。中心库为准，未推的本地 consumed 丢弃，对应票在中心库仍未消费，会重收。
 
 - PATCH（12-03，GM2，GM4 报）：AI 分析摘要（ai_notes）挂待审条目补洞：新增 `guji pending notes <册>`，按（册，u）把这册最新一行 notes 的 `ai`／`dnote`／`dout`／`refs`（及点校倾向 ctx）重挂到开着的条目，不重跑不换包，幂等；land 的人工／脚本条目原只补缺的 AI 键，现在新一批 notes 有不同值也换新；`land_enrich.load_dian` 读 notes 改按册名归一（`012`／`12`／`vol12` 同册），不再只认 `<册>.jsonl`。起因：GM3 批 gm3-wenyi-20261203 的 83 条 notes 推库后没再 land，条目上一条也没挂上（挂着的 22 条都是 11-27 supp 旧批）。
