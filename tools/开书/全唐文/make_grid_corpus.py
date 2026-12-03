@@ -1,10 +1,11 @@
 # Kanripo 转带半叶头的逐列本语料。输入：book-text 里 Work d59f2nqla48x 的 default/ 目录（含 pages.tsv）。输出：qtw_kanripo_grid.txt（#@ <pb> 半叶头＋一行一列，:zi[..]→〓）。
-# 用法：python3 make_grid_corpus.py <book-text>/Work/4/8/x/d59f2nqla48x/default <out.txt> [补卷名栏的最小卷号，缺省 7，0 不补] [短小注按双行拆注的字数上限，缺省 8，0 不改]
+# 用法：python3 make_grid_corpus.py <book-text>/Work/4/8/x/d59f2nqla48x/default <out.txt> [补卷名栏的最小卷号，缺省 7，0 不补] [短小注按双行拆注的字数上限，缺省 8，0 不改] [卷首作者行单字卷次写 <一> 半格，缺省 0]
 #
 # Kanripo KR4h0168 (book-text Work d59f2nqla48x) → 逐列本语料（`#@ <pb>` 半叶头 ＋ 一行一列），供 align_ref 页钉位
 import re,sys,csv
 base,out=sys.argv[1:3]
 MIN_JUAN=int(sys.argv[3]) if len(sys.argv)>3 else 7
+ORD_HALF=int(sys.argv[5]) if len(sys.argv)>5 else 0   # 1＝卷首作者行末尾单字卷次（一…九）写成 <一> 半格小注（右半格）；0＝照旧并成正文一字。2026-12-01 候选，书影见 057p91「崔融 一」
 NOTE_MAX=int(sys.argv[4]) if len(sys.argv)>4 else 8   # 小注（无 | 的 <…>）字数 ≤ 此值的，拆开并注（split_note）；0＝不改   # 册04（卷3–6）已定稿，不补卷名栏；0＝不补
 pb={}   # (file,line_no)->pb id
 for r in list(csv.reader(open(base+"/pages.tsv",encoding="utf-8"),delimiter="\t"))[1:]:
@@ -68,6 +69,11 @@ with open(out,"w",encoding="utf-8") as f:
             # Kanripo 把「⿺辶X」这类走之底组字编坏成「楃□X」（3 个记号，书上只 1 字；07p23 遳、09p147 薖 看图，2026-11-04），全书 12 处，按 1 个造字计
             line=ZOU_BROKEN.sub("〓",line)
             # 卷首作者行「　元宗<十二>」：书上序号是单行小字、一字一格（11p7、13p105 看图，2026-11-03），照正文写，不当双行小注
+            mo=AUTHOR_ORD.match(line)
+            if ORD_HALF and mo and len(mo.group(2))==1:
+                # 单字卷次（一…九）在书影上是该行右半、与作者名同列的一个小字（057p91「崔融 一」、046p87「張鷟 二」），写成 <一> 半格；
+                # 两位以上（十二）书影上是右半逐行各占一格（11p7「元宗 十二」），仍并成正文，不动
+                f.write(mo.group(1)+"<"+mo.group(2)+">\n"); n+=1; continue
             line=AUTHOR_ORD.sub(r"\1\2",line)
             if NOTE_MAX: line=short_notes(line)
             f.write(line+"\n"); n+=1
