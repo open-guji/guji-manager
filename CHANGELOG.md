@@ -3,6 +3,7 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+- PATCH（12-03，GM3，用户定「放行要有第二个独立证据」）：`collect.second_evidence` 新增；`release_gate` 的 G 档（与机器首选、整理本都不同但同形近字组）须有看图路或检索出处才放；新增 doc `3-文意与知识/AI放行规则.md` 与 `tools/dianjiao/release_bench.py`（放行规则 benchmark，种子殿本 22 格看图页）。
 
 - PATCH（12-03，GM4）：collect-all 手动档加 `reset_ws`（须配 only）：先清该书缓存里的工作区与数据目录再重拉，解决推 book-text 失败留下的脏缓存挡 db pull（殿本 07/15/20）。中心库为准，未推的本地 consumed 丢弃，对应票在中心库仍未消费，会重收。
 
