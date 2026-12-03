@@ -132,3 +132,25 @@ jobs:
           [ -n "${{ inputs.only }}" ] && args+=(--only "${{ inputs.only }}")
           [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
           python scripts/collect_all.py "${args[@]}"
+      # 收单留证（CV0／Book 12-03 批准）：runner 销毁后 runs json／ledger.tsv／旧单挡下等小表就没了。只收小文件，保留 ≥7 天。
+      - name: 收集收单记录
+        if: always()
+        run: |
+          out=collect-out; mkdir -p "$out"
+          for d in "$HOME"/ws/*/; do
+            n=$(basename "$d")
+            [ -d "$d/reports/_collect/runs" ] && mkdir -p "$out/$n" && cp -r "$d/reports/_collect/runs" "$out/$n/runs"
+            for f in "$d"reports/*/_collect/*/draft/*.tsv "$d"reports/*/_collect/*/draft/*.md "$d"reports/*/_collect/*/ledger.json; do
+              [ -f "$f" ] || continue
+              rel="${f#"$d"reports/}"; mkdir -p "$out/$n/$(dirname "$rel")"; cp "$f" "$out/$n/$rel"
+            done
+          done
+          du -sh "$out" || true
+      - name: 上传收单记录
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: collect-records-${{ github.run_id }}
+          path: collect-out
+          retention-days: 14
+          if-no-files-found: ignore
