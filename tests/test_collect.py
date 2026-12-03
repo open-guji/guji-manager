@@ -625,7 +625,10 @@ def test_release_tier_and_carve():
     assert C.release_tier("兩", "雨", "雨", pairs, groups=grp) == "G"       # 12-03：同一形近字组按文意放
     assert C.release_tier("兩", "兩", "雨", pairs, groups=grp) == "B"
     assert C.release_tier("由", "山", "岀", pairs, groups=grp) == "C"       # 组外不放
-    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}, groups=grp) is None
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}, groups=grp)      # 12-03：G 档无第二证据不放
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high", "ev": ["vision"]}, pairs, carve={}, groups=grp) is None
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high", "sources": ["佩文韻府卷三"]}, pairs, carve={}, groups=grp) is None
+    assert C.second_evidence({"prompt_ver": "vis-o1"}) == "vision" and C.second_evidence({"conf": "high"}) == ""
     assert C.release_gate("由", "山", "岀", {"conf": "high"}, pairs, carve={}, groups=grp)
     cv = {"刺": {"剌"}, "剌": {"刺"}}
     assert C.release_gate("刺", "剌", "剌", {"conf": "high"}, pairs, carve=cv, groups={"刺": {"剌"}})   # 刻形字对不放
@@ -689,3 +692,21 @@ def test_reconcile_char_edits_back_to_old_drops_entry_and_ai_yields():
     out, keep, notes, changed = reconcile_char_edits(doc, [("1:1:1", "乙", "丙", "AI/ctx")], "t")
     assert not changed and keep == [] and out is doc and "手改高于 AI" in notes[0]
     assert reconcile_char_edits(None, [("1:1:1", "乙", "丙", "人裁")], "t")[1] == [("1:1:1", "乙", "丙", "人裁")]
+
+
+def test_release_bench_seed():
+    """benchmark 种子：12-03 现行规则（v1203b）在殿本 15 个有金标的格上放错 0；12-02 早先版（一律放）放错 4。"""
+    import importlib.util
+    from pathlib import Path
+    f = Path(C.__file__).resolve().parents[1] / "tools" / "dianjiao" / "release_bench.py"
+    spec = importlib.util.spec_from_file_location("release_bench", f)
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    cases = rb.load_cases([f.parent / "release_bench" / "殿本-seed.tsv"])
+    same = rb.mk_same(rb.load_equiv())
+    grp = {"大": {"太"}, "太": {"大"}, "子": {"于"}, "于": {"子"}, "兩": {"雨"}, "雨": {"兩"}, "戌": {"戊", "戍"}, "戊": {"戌", "戍"}, "戍": {"戌", "戊"}}
+    scored = [c for c in cases if c["truth"]]
+    assert len(scored) == 15
+    wrong = {r: sum(1 for c in scored if rb.decide(r, c, same, grp) and not same(c["ai"], c["truth"]))
+             for r in ("v1201", "v1202", "v1203a", "v1203b")}
+    assert wrong["v1203b"] == 0 and wrong["v1201"] == 0 and wrong["v1202"] == 4
