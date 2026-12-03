@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM2，ZM／CV0 要）：标 main 后自动 land 补漏：①「没上过站不自动 land」不再只看本机 `landed.json`（只记在上次 land 的机器上），数据目录里已有这册待审条目文件就算上过站、照常后台 land；②后台 `online_lists.follow_main` 在 land 前先按新 main `uid sync`（入账并推库，幂等），次序同 ZM 教训「入账→推库→land」；③没能自动 land（缺令牌／工作区、起不来）时打 ⚠ 并给手跑次序（`guji uid sync`→`guji land … --apply`）和核对命令 `python -m guji_manager.online_lists --audit <册>`。起因：殿本 43 册 p1 单页重切标 main 后没重新 land，网站 14 条待审仍是 11-28 旧框旧图。
 - PATCH（12-03，GM4，仅文档，P1 清理）：命令速查第四步补 `pending notes／pending-parity／pinstate／human-conflicts／launch`、`collect --new-votes-only／--auto-h-batches`、`land --only-pages`、`db history`；一次性审计两篇移入 `doc/archive/`；`全流程与覆盖优先级`、`1.0发布标准` 加现状注；步骤页旧代号改 GM3／GM2。
 - PATCH（12-03，GM2，ZM 要）：待审条目格号闸：`db push／sync`（含 `--only`、git 导入）新推的开着的待审条目带 u 的，u 要在该册字格身份账里（同推的账文件，否则中心库的账）且格号现指这个 u，否则拒推（`PendingUidRefused`，`--dry-run` 报 `pending_u`）；`guji land --apply` 存条目前按中心账先核（连不上退本机账），不过整册不写不推。不带 u 的条目（殿本无 u 四格挂 bbox）、非 open、没账的册、库里旧行不拦；应急 `GUJI_ALLOW_PENDING_U_GAP=1`。起因：12-02 land 带没入账的 p66 试跑切分给殿本 38:66 开了 4 条错位待审。
 - PATCH（12-03，GM4）：collect-all 手动档加 `reset_ws`（须配 only）：先清该书缓存里的工作区与数据目录再重拉，解决推 book-text 失败留下的脏缓存挡 db pull（殿本 07/15/20）。中心库为准，未推的本地 consumed 丢弃，对应票在中心库仍未消费，会重收。

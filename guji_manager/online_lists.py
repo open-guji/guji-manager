@@ -189,7 +189,10 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
             return
         # 首发册（从没 land 过：无 landed.json）不自动上站：首发要等站点侧就绪（D1、页面登记），由 `guji launch` 或人显式 land；
         # 要恢复旧行为设 GUJI_AUTO_LAND_FIRST=1（MJ 脉经 11-28：标 main 自动起 land 被杀）
-        if ws and landed_pack(book, ws) is None and os.environ.get("GUJI_AUTO_LAND_FIRST") != "1":
+        # 「没上过站」不能只看本机 landed.json（只记在上次 land 的那台机器上）：数据目录里已有这册待审条目文件＝上过站
+        # （ZM 12-03 殿本 43 册：p1 单页重切标 main 后没重新 land，网站 14 条仍是旧框旧图）
+        if ws and landed_pack(book, ws) is None and not items_on_site(bid, ch, ws) \
+                and os.environ.get("GUJI_AUTO_LAND_FIRST") != "1":
             print(f"（{book} 还没上过站，标 main 不自动 land；首发走 `guji launch {book}`，或设 GUJI_AUTO_LAND_FIRST=1 开自动）")
             return
         c = _cfg()
@@ -198,7 +201,8 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
                                    ("工作区", bool(ws)),
                                    ("book-text", os.environ.get("GUJI_AUTO_LAND_TEXT") != "1" or os.path.isdir(c["book_text"]))) if not ok]
         if missing:
-            print(f"（线上单没自动对账：缺 {'、'.join(missing)}；换到有这些的机器上跑 `python -m guji_manager.online_lists --vol {book} -w <工作区>`）")
+            print(f"⚠ 线上待审条目没自动对到新 main（缺 {'、'.join(missing)}），网站还是旧框旧图。"
+                  f"{relanding_hint(book, bid, ws)}；或换到有这些的机器上跑 `python -m guji_manager.online_lists --vol {book} -w <工作区>`")
             return
         log_dir = os.path.join(ws, "reports", book, "_publish")
         os.makedirs(log_dir, exist_ok=True)
@@ -208,7 +212,27 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
                              stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
         print(f"线上单自动对账（guji land）已在后台起（5–10 分钟），日志 {log}")
     except Exception as e:  # noqa: BLE001
-        print(f"（线上单自动对账没起来：{e}）")
+        print(f"⚠ 线上待审条目自动对账没起来（{e}）。{relanding_hint(book, None, ws)}")
+
+
+def relanding_hint(book: str, bid: str | None, ws: str | None) -> str:
+    """标 main 后没能自动 land 时的手跑次序（ZM 12-03：单页重切升 main 后须 uid 入账→推库→land）。"""
+    w = ws or "<工作区>"
+    return (f"手跑：guji uid sync {book} -w {w}（入账并推库）→ guji land {book} -w {w} --text-id {bid or '<书id>'} --apply；"
+            f"核对：python -m guji_manager.online_lists --audit {book} -w {w}")
+
+
+def items_on_site(bid: str, ch: str, ws: str) -> bool:
+    """数据目录里这册的待审条目文件在且非空（随 db pull 从中心库来，不分机器）＝这册上过站。取不到数据目录当 False。"""
+    try:
+        from pathlib import Path
+
+        from .datastore.workcopy import data_dir
+        from .review.pending_items import items_path
+        p = items_path(data_dir(Path(ws)), bid, ch)
+        return p.exists() and p.stat().st_size > 0
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _pypath(cv: str) -> str:
@@ -261,6 +285,14 @@ def follow_main(vol: str, ws: str) -> int:
     if done == star["label"]:
         print(f"{vol}: 条目已对到 main 包 {star['label']}"); return 0
     print(f"{vol}: 条目上次对到 {done or '（没对过）'}，main 是 {star['label']}，走 guji land 对账")
+    # 先按新 main 入账（幂等；同进程的标 main 入账钩子可能还没跑完）：land 给条目盖 u、格号闸都按账（ZM 12-03 次序：入账→推库→land）
+    try:
+        from .uid.promote import sync as uid_sync
+        r = uid_sync(vol, star["label"], ws, src="promote")
+        if r.get("status") in ("pull_failed", "push_failed"):
+            print(f"{vol}: ⚠ 身份账入账／推库没成（{r['status']}：{r.get('msg', '')}），land 可能被格号闸拦")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        print(f"{vol}: ⚠ 身份账入账没成（{e}），照旧 land")
     subprocess.run([*GUJI, "source", "pull", vol, "-w", ws], env=read_env, capture_output=True)
     rc = subprocess.run([*GUJI, "products", "pack", "fetch", vol, "--label", star["label"], "-w", ws, "--force"], env=read_env).returncode
     if rc:
