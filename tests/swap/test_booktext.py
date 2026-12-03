@@ -483,3 +483,14 @@ def test_manual_blank_cells_reads_row_segment(tmp_path, monkeypatch):
             return f if key.endswith("86") else tmp_path / "nope.json"
     monkeypatch.setattr(_cv, "ProductStore", _S)
     assert bt.manual_blank_cells("040", [86, 87]) == {"86:9:1"}
+
+
+def test_manual_blank_cells_none_when_no_products(tmp_path, monkeypatch):
+    from guji_manager import _cv
+
+    class _S:
+        def path(self, book, step, key):
+            return tmp_path / "nope.json"
+    monkeypatch.setattr(_cv, "ProductStore", _S)
+    assert bt.manual_blank_cells("040", [86]) is None          # 一页都读不到：停，不当没有
+    assert bt.manual_blank_cells("040", []) == set()
