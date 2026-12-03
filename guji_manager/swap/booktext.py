@@ -211,10 +211,112 @@ def table_counts(rows: list[dict]) -> dict[str, int]:
 
 # ───────────────────────── 字的取舍 ─────────────────────────
 
+#: 待审疑问码：CV 看格里是空白（参照字只是上下文推的，不是图上的字）
+BLANK_SEAT_WHY = "context_blank_cell"
+
+
+def _why_codes(e: dict) -> set[str]:
+    """待审条目 doc 的疑问码（``why`` 列表或逗号串）与 ``pending_reason``。"""
+    w = e.get("why")
+    codes = set(w) if isinstance(w, (list, tuple)) else {t.strip() for t in str(w or "").replace("，", ",").split(",")}
+    if e.get("pending_reason"):
+        codes.add(str(e["pending_reason"]))
+    return {c for c in codes if isinstance(c, str) and c}
+
+
+def _iou(a: list, b: list) -> float:
+    """两框 [x, y, w, h] 的交并比。"""
+    ix = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    iy = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    if ix <= 0 or iy <= 0:
+        return 0.0
+    i = ix * iy
+    return i / max(1, a[2] * a[3] + b[2] * b[3] - i)
+
+
+def blank_seat_cells(cord: dict | None, thresh: float = 0.6) -> set[str]:
+    """新包 cord 里**落在空位记号（marks kind=blank）上的格**：包把这块位置钉成空位（列首缩进、行尾空格），
+    同时又切出了格（全唐文 030 p92 第 2 列 92:2:1–3，12-03）。这种格图上无字，不是阙文 ``[[]]``。
+    同列、格框与空位框交并比 ≥ ``thresh`` 才算：只蹭到一角的不算（书里小字格常挨着空位框，交并比多在 0.2–0.5）。
+    只是候选，落不落还要新包该格是 □、无人裁、无开着的待审（``merge_chars``）。"""
+    out: set[str] = set()
+    for p in (cord or {}).get("pages") or []:
+        marks = [m for m in p.get("marks") or [] if m.get("kind") == "blank" and m.get("box")]
+        if not marks:
+            continue
+        for c in p.get("cells") or []:
+            a, box = c.get("a"), c.get("box")
+            if not a or not box:
+                continue
+            try:
+                col = int(str(a).split(":")[1])
+            except (IndexError, ValueError):
+                continue
+            if any(m.get("col") in (None, col) and _iou(box, m["box"]) >= thresh for m in marks):
+                out.add(a)
+    return out
+
+
+def manual_blank_cells(book: str, pages) -> set[str] | None:
+    """切分人工钉成空位的格 {页:列:格}：row_segment 里 ``kind == "blank"`` 且 ``flags`` 含 ``manual``（钉子 manual_cells）。
+    cv cell_shrink 的 roster 路径（cv #2565 前）不看 kind，把这些格照字裁图认字，导出成字格（全唐文 040:86:9:1 版框认成「卜」）。
+    读本机产物（``ProductStore``）；读不到返回 None。"""
+    try:
+        from .._cv import ProductStore, page_key
+        store = ProductStore()
+    except Exception:  # noqa: BLE001
+        return None
+    out: set[str] = set()
+    for p in sorted({int(x) for x in pages}):
+        try:
+            d = json.loads(store.path(book, "row_segment", page_key(p)).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        for col in ((d.get("cells") or {}).get("columns") or []):
+            for c in col.get("cells") or []:
+                if c.get("kind") == "blank" and "manual" in (c.get("flags") or []) and c.get("slot") is not None:
+                    out.add(f"{p}:{col.get('col')}:{c['slot']}{c.get('sub') or ''}")
+    return out
+
+
+def drop_manual_blank(new_char: dict, new_cord: dict | None, manual: set[str]) -> list[tuple[str, str | None]]:
+    """新包里落在人工钉空位上的字格从 char／cord 里去掉（**就地改**），返回 [(格, 包里的字)]。
+    以图代字格、无法识别字格不动。列去空了记 ``kind: blank``、去掉 ``lead_blank``。旧文本该格在对照表里成「删」：
+    无人裁就删字、u 记 gone；有人裁／手改的，人裁账在新包里找不到对应格，swap 照旧停下交人看。"""
+    if not manual:
+        return []
+    out = []
+    for pg in new_char.get("pages") or []:
+        for col in pg.get("columns") or []:
+            keep = []
+            for x in col.get("cells") or []:
+                if x.get("a") in manual and x.get("fig") is None and x.get("unk") is None:
+                    out.append((x["a"], x.get("c")))
+                else:
+                    keep.append(x)
+            if len(keep) != len(col.get("cells") or []):
+                col["cells"] = keep
+                if not keep:
+                    col["kind"] = "blank"
+                    col.pop("lead_blank", None)
+    if out and new_cord:
+        drop_cord_cells(new_cord, {a for a, _ in out})
+    return out
+
+
+def drop_cord_cells(cord: dict, gone: set[str]) -> None:
+    """cord 里去掉这些格的框（就地改）。"""
+    for pg in cord.get("pages") or []:
+        if pg.get("cells"):
+            pg["cells"] = [c for c in pg["cells"] if c.get("a") not in gone]
+
+
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
-                protected: dict[str, str] | None = None, same=None) -> dict:
+                protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
     protected：{新格号: 字}，有效人裁与 char-edits 手改经对照表换到新格后的字（人裁最高，`resolve` 的 human）。
+    blank_seats：新包钉成空位的格（``blank_seat_cells``）：新包 □、无人裁／手改、没有开着的待审 → 文本回 □
+    （报告 ``blank_seat``；不走 return_to_blank 留现字。真阙文格不在空位上，不受影响）。
 
     返回报告 {kind: [(新格, 现行字, 新包字, 落字)]}，另有 ``dup_new``：新增格与邻格同字（疑似重复切，只报不改）。"""
     old_by_new = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
@@ -239,6 +341,12 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             # 无法识别字（char v0.5）：新包里是人裁出来的终态（新人裁最高），不过 resolve；现行文本里的字不回填
             rep["unk_keep"].append((a, cur, new, x.get("c")))
             continue
+        if (a in blank_seats and new == BLANK and a not in (protected or {}) and a not in pending
+                and x.get("fig") is None and x.get("unk") is None):
+            # 包把这格钉成空位（图上无字），现行文本里的字是先前按参照首选字填的（全唐文 030 92:2:1–3）：回 □
+            if cur != BLANK:
+                rep["blank_seat"].append((a, cur, new, BLANK))
+            continue
         if new == BLANK and cur == PLACEHOLDER and a not in (protected or {}):
             # 新包落 □（定阙／待审），旧文本只是占位 〓：照新包，不走 RETURN_TO_BLANK 留 〓
             rep["placeholder_to_blank"].append((a, cur, new, BLANK))
@@ -255,10 +363,13 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     return dict(rep)
 
 
-def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None) -> list:
+def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None,
+                        blank_seats: set[str] | frozenset[str] = frozenset()) -> list:
     """新单上的待审格落完还是 □（现行和新包都没字）：写首选字、去 lacuna（sheldon 11-09／11-18 定：book-text 只录首选字，
     待审格不显示阙文；只有审过定阙的格才是阙文）。``pending`` 是 {格号: 待审条目}（``pending_cells_of``）才做；
-    只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。返回 [(格, None, □, 首选字)]。"""
+    只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。
+    疑问码含 ``context_blank_cell``（CV 看格里空白，候选只是参照／上下文推的）或包钉成空位的格（``blank_seats``）不写：
+    格里本来没字，写参照字就是凭空造字（全唐文 030 92:2:1–3「隧前小」，12-03）。返回 [(格, None, □, 首选字)]。"""
     if not isinstance(pending, dict) or not pending:
         return []
     from ..formats.guji_char_cord import LACUNA_CHAR, first_choice
@@ -269,6 +380,8 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         if not isinstance(e, dict) or x.get("c") != LACUNA_CHAR or a in (protected or {}):
             continue
         if x.get("fig") is not None or x.get("unk") is not None or e.get("src") == "closeout_anchor":
+            continue
+        if a in blank_seats or BLANK_SEAT_WHY in _why_codes(e):
             continue
         ch, _src = first_choice(e)
         if ch is None:
@@ -426,7 +539,7 @@ def guard(old_punct: dict | None, new_punct: dict | None, old_entity: dict | Non
 
 def blanked_cells(rep: dict) -> set[str]:
     """merge_chars 报告里「改成 □」的新格号（以图代字格、占位 〓→□）：标点 pre_char、专名 text 要跟着改。"""
-    cells = {a for k in ("fig_blank", "placeholder_to_blank") for a, *_ in rep.get(k) or ()}
+    cells = {a for k in ("fig_blank", "placeholder_to_blank", "blank_seat") for a, *_ in rep.get(k) or ()}
     # 认不出的字格（unk）照新包落 □，旧文本是字／〓的，校验字同样要跟
     return cells | {a for a, cur, _n, c in rep.get("unk_keep") or () if c == BLANK and cur != BLANK}
 
@@ -569,9 +682,10 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
     prot_old, human_pre = protected_cells(old["char"], human, edits, same)
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same) if merge else {}
+    seats = blank_seat_cells(new_cord)
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats) if merge else {}
     if merge:
-        filled = fill_pending_blanks(new_char, pending, prot_new)
+        filled = fill_pending_blanks(new_char, pending, prot_new, seats)
         if filled:
             chars["pending_first_choice"] = filled
     figs = {a for a, x in _chars(new_char) if x.get("fig") is not None}
@@ -668,7 +782,7 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
     slots = _slots_any(new_char)
     a2u = a_to_u(new_char)
     ps = punct.get("punctuations") or []
-    rest, done = [], []
+    rest, done, drop_idx = [], [], set()
     for row in left:
         layer, ent, old, new, _content, why = (list(row) + [""] * 6)[:6]
         i = int(ent.lstrip("#")) if layer == "punct" and ent.lstrip("#").isdigit() else None
@@ -700,8 +814,25 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, slots[a]
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, slots[a], "列末删格后前移")); continue
+        if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and _prev_has_break(ps, old, slots):
+            drop_idx.add(i)            # ⑤ 被删的格（如版框认成字）后的断段，前一个真格后已有断段：重复，去掉（12-03 全唐文 040:86:9:1）
+            done.append((layer, ent, old, "", "", "删格后断段重复去掉")); continue
         rest.append(row)
+    if drop_idx:
+        punct["punctuations"] = [x for j, x in enumerate(ps) if j not in drop_idx]
     return rest, done
+
+
+def _prev_has_break(ps: list, old: str, slots: dict) -> bool:
+    """⑤ 的判定：按（页,列,格）序，新文本里 old 之前最近的格上已有 after 断段。"""
+    def key(a):
+        m = re.match(r"^(-?\d+):(-?\d+):(-?\d+)", a)
+        return tuple(int(x) for x in m.groups()) if m else None
+    ko = key(old)
+    if not ko:
+        return False
+    prev = max((a for a in slots if (k := key(a)) and k < ko), key=key, default=None)
+    return bool(prev) and any(x.get("kind") == "break" and x.get("pos") == "after" and x.get("anchor") == prev for x in ps)
 
 
 def _tail_after_delete(rows: list, old: str, slots: dict, pre_char) -> str | None:
@@ -958,6 +1089,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     new_char = _load(export / f"{ch}.char.json")
     if not new_char:
         return {"status": "blocked", "why": f"导出里没有 {ch}.char.json：{export}"}
+    dropped: list[tuple[str, str | None]] = []
+    if merge:       # 人工钉空位上导出了字格（cv #2565 前 roster 路径的毛病）：去掉，旧文本该格按对照表删（CV4／GM2 12-03）
+        manual = manual_blank_cells(book, {int(a.split(":")[0]) for a, _ in _chars(new_char) if a.split(":")[0].lstrip("-").isdigit()})
+        dropped = drop_manual_blank(new_char, None, manual or set())
+        if dropped:
+            print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
     u_block, u_gone = u_handoff(old_char, new_char)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
@@ -969,6 +1106,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if why:
         _git(wt, "checkout", "-q", "--", ".")
         return {"status": "blocked", "why": why}
+    if dropped:
+        cf_ = vdir / f"{ch}.cord.json"
+        cord_ = _load(cf_)
+        if cord_:
+            drop_cord_cells(cord_, {a for a, _ in dropped})
+            cf_.write_text(dumps(cord_), encoding="utf-8", newline="\n")
     gate_note = "R1 未核（没给 --glyph-db）"
     if glyph_db:
         new_cord = _load(vdir / f"{ch}.cord.json")

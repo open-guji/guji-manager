@@ -395,3 +395,91 @@ def test_fill_pending_blanks_never_writes_placeholders():
                "1:1:2": {"lib_top": [{"c": "▣"}], "alt": [{"c": "纏"}]}}
     out = bt.fill_pending_blanks(new_c, pending)
     assert [o[0] for o in out] == ["1:1:2"] and out[0][3] == "纏"
+
+
+def _seat_cord(cols, seats):
+    """_cord 再加空位记号：seats={列: [格序号(1 起)…]}，记号框与该格框重合（包把这块位置钉成空位又切出了格）。"""
+    d = _cord(cols)
+    d["pages"][0]["marks"] = [{"kind": "blank", "col": k, "slot": i, "box": [100 - 10 * k, 10 * (i - 1), 10, 10]}
+                              for k, v in seats.items() for i in v]
+    return d
+
+
+def test_blank_seat_cells_only_cells_on_blank_marks():
+    d = _seat_cord({1: "□□□申", 2: "甲乙"}, {1: [1, 2, 3]})
+    d["pages"][0]["marks"].append({"kind": "seal", "col": 2, "box": [80, 0, 10, 10]})
+    assert bt.blank_seat_cells(d) == {"1:1:1", "1:1:2", "1:1:3"}
+    assert bt.blank_seat_cells(_cord({1: "甲"})) == set() and bt.blank_seat_cells(None) == set()
+
+
+def test_merge_blank_seat_returns_to_blank_but_not_lacuna_or_human():
+    """全唐文 030 92:2:1–3（12-03）：包钉成空位的格，现行文本是先前按参照首选字填的「隧前小」；待审撤了、无人裁 → 回 □。
+    真阙文（不在空位上）、人裁保护、还开着待审的照旧。"""
+    old_c = _char({1: "隧前小申嚴"})
+    new_c = _char({1: "□□□申□"})
+    new_c["pages"][0]["columns"][0]["cells"][4]["lacuna"] = True
+    cord = _cord({1: "隧前小申嚴"})
+    seats = bt.blank_seat_cells(_seat_cord({1: "□□□申□"}, {1: [1, 2, 3]}))
+    rows = bt.cell_table(old_c, cord, new_c, _cord({1: "□□□申□"}))
+    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "前"}, blank_seats=seats)
+    got = "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"])
+    assert got == "□前□申嚴"
+    assert [r[0] for r in rep["blank_seat"]] == ["1:1:1", "1:1:3"]
+    assert [r[0] for r in rep["return_to_blank"]] == ["1:1:5"]          # 真阙文仍保留现字、进复审
+    assert {"1:1:1", "1:1:3"} <= bt.blanked_cells(rep)                  # 标点 pre_char／专名 text 要跟改
+    new2 = _char({1: "□□□申□"})
+    rep2 = bt.merge_chars(old_c, new2, rows, pending={"1:1:1"}, blank_seats=seats)
+    assert new2["pages"][0]["columns"][0]["cells"][0]["c"] == "隧"     # 待审还开着：不动
+    assert [r[0] for r in rep2["blank_seat"]] == ["1:1:2", "1:1:3"]
+    new3 = _char({1: "□□□申□"})
+    rep3 = bt.merge_chars(old_c, new3, rows)                            # 不给空位：旧行为，逐格 return_to_blank
+    assert "".join(x["c"] for x in new3["pages"][0]["columns"][0]["cells"]) == "隧前小申嚴" and "blank_seat" not in rep3
+
+
+def test_fill_pending_blanks_skips_context_blank_and_blank_seats():
+    """疑问码含 context_blank_cell（CV 看格里空白）或包钉成空位的格：参照首选字不写进文本（12-03 隧前小）。"""
+    new_c = _char({1: "□□□□"})
+    cells = new_c["pages"][0]["columns"][0]["cells"]
+    pending = {"1:1:1": {"cell": "1:1:1", "why": ["ref_lacuna", "context_blank_cell"], "refc": "隧"},
+               "1:1:2": {"cell": "1:1:2", "why": "库里没有这个字,context_blank_cell", "refc": "前"},
+               "1:1:3": {"cell": "1:1:3", "refc": "小"},
+               "1:1:4": {"cell": "1:1:4", "refc": "申"}}
+    out = bt.fill_pending_blanks(new_c, pending, blank_seats={"1:1:3"})
+    assert out == [("1:1:4", None, "□", "申")]
+    assert [x["c"] for x in cells] == ["□", "□", "□", "申"]
+
+
+def test_drop_manual_blank_then_table_deletes_old_char():
+    """人工钉空位上导出了字格（cv #2565 前 roster 路径，全唐文 040:86:9:1 版框认成「卜」）：去掉后旧文本该格按对照表删。"""
+    old_c, new_c = _char({1: "大唐", 9: "卜"}), _char({1: "大唐", 9: "□"})
+    new_c["pages"][0]["columns"][1]["lead_blank"] = 1
+    new_d = _cord({1: "大唐", 9: "□"})
+    out = bt.drop_manual_blank(new_c, new_d, {"1:9:1"})
+    assert out == [("1:9:1", "□")]
+    col9 = new_c["pages"][0]["columns"][1]
+    assert col9 == {"col": 9, "cells": [], "kind": "blank"}
+    assert [c["a"] for c in new_d["pages"][0]["cells"]] == ["1:1:1", "1:1:2"]
+    rows = bt.cell_table(old_c, _cord({1: "大唐", 9: "卜"}), new_c, new_d)
+    assert ("1:9:1", "") in {(r["old"], r["new"]) for r in rows if r["kind"] == "删"}
+    assert bt.drop_manual_blank(new_c, new_d, set()) == []
+    fig = _char({9: "□"})
+    fig["pages"][0]["columns"][0]["cells"][0]["fig"] = "f1"
+    assert bt.drop_manual_blank(fig, None, {"1:9:1"}) == []           # 以图代字格不动
+
+
+def test_manual_blank_cells_reads_row_segment(tmp_path, monkeypatch):
+    import json
+    from guji_manager import _cv
+    rs = {"cells": {"columns": [
+        {"col": 9, "cells": [{"kind": "blank", "flags": ["manual"], "slot": 1, "sub": None}]},
+        {"col": 8, "cells": [{"kind": "blank", "flags": [], "slot": 1, "sub": None},
+                              {"kind": "char", "flags": ["manual"], "slot": 2, "sub": None}]}]}}
+    f = tmp_path / "p0086.json"
+    f.write_text(json.dumps(rs), encoding="utf-8")
+
+    class _S:
+        def path(self, book, step, key):
+            assert step == "row_segment"
+            return f if key.endswith("86") else tmp_path / "nope.json"
+    monkeypatch.setattr(_cv, "ProductStore", _S)
+    assert bt.manual_blank_cells("040", [86, 87]) == {"86:9:1"}
