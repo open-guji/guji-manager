@@ -175,8 +175,9 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     same = load_norm(book, extra).same
     edits = (_show_dev(src, f"{rel}/{ch}.char-edits.json") or {}).get("edits") or []
     prot_old, _pre = B.protected_cells(old, hum, edits, same)
-    chars = B.merge_chars(old, new_c, rows, set(pending), prot_old, same)
-    filled = B.fill_pending_blanks(new_c, pending, prot_old)
+    seats = B.blank_seat_cells(B._load(export / f"{ch}.cord.json"))
+    chars = B.merge_chars(old, new_c, rows, set(pending), prot_old, same, seats)
+    filled = B.fill_pending_blanks(new_c, pending, prot_old, seats)
     if filled:
         chars["pending_first_choice"] = filled
     changes = []
