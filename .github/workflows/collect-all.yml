@@ -27,6 +27,10 @@ on:
         description: "collect 演练：--dry-run＋全量，不写库、不动游标、不推 book-text（用来比较换 cv 版本后各书会变多少格）"
         type: boolean
         default: false
+      reset_ws:
+        description: "只配合 only：先清掉该书缓存里的工作区和数据目录再重拉（脏缓存挡 db pull 时用）"
+        type: boolean
+        default: false
       full:
         description: "全量档：所有有票的册都收（落只改了 AI 裁定、没新票的册）"
         type: boolean
@@ -120,6 +124,7 @@ jobs:
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
           COLLECT_EXCLUDE: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
+          COLLECT_RESET_WS: ${{ (inputs.reset_ws && inputs.only != '') && inputs.only || '' }}
           COLLECT_BOOK_ARGS: ${{ (inputs.only != '' && inputs.book_args != '') && inputs.book_args || env.COLLECT_BOOK_ARGS }}
         run: |
           # book-text 推 dev／取 dev 用的令牌：只放环境变量（GIT_CONFIG_*），不写进要缓存的 .git/config

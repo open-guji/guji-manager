@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM4）：collect-all 手动档加 `reset_ws`（须配 only）：先清该书缓存里的工作区与数据目录再重拉，解决推 book-text 失败留下的脏缓存挡 db pull（殿本 07/15/20）。中心库为准，未推的本地 consumed 丢弃，对应票在中心库仍未消费，会重收。
+
 - PATCH（12-03，GM2，GM4 报）：AI 分析摘要（ai_notes）挂待审条目补洞：新增 `guji pending notes <册>`，按（册，u）把这册最新一行 notes 的 `ai`／`dnote`／`dout`／`refs`（及点校倾向 ctx）重挂到开着的条目，不重跑不换包，幂等；land 的人工／脚本条目原只补缺的 AI 键，现在新一批 notes 有不同值也换新；`land_enrich.load_dian` 读 notes 改按册名归一（`012`／`12`／`vol12` 同册），不再只认 `<册>.jsonl`。起因：GM3 批 gm3-wenyi-20261203 的 83 条 notes 推库后没再 land，条目上一条也没挂上（挂着的 22 条都是 11-27 supp 旧批）。
 - PATCH（12-03，GM4）：collect-all 缓存键退回 `collect-all-v1-`（#1668 升 v2 后冷启动一轮收不完，06:47Z 起定时收单事实上停摆；v1 里 05:16Z 前成功轮存的暖缓存仍在）。殿本仍在 COLLECT_EXCLUDE，v1 里殿本工作区是脏的，纳回前须先清。
 
