@@ -1,6 +1,22 @@
-# 文意先于网站人审：段输入、校验、回填、转线脚本（全唐文册04试跑，2026-11-08）
+# 第三步 text 脚本（tools/dianjiao）
 
-流程见 `wiki/文意与知识/文意先于网站人审.md`；试跑数据与结论见 ai-team 或 A31 项目文件 `点校先于精校/全唐文册04试跑/`。
+流程见 wiki [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md)、[AI分析两层做法](../../wiki/文意与知识/AI分析两层做法与待审格摘要.md)；放行规则见 doc [AI放行规则](../../doc/3-文意与知识/AI放行规则.md)。（本页原是 11-08 全唐文册04试跑的脚本说明，12-03 GM3 重整为文件一览。）
+
+## 文件一览（12-03 核对）
+| 文件 | 状态 | 作用 |
+|---|---|---|
+| `build_segments_v2.py`、`check_out.py`、`repair.py`、`to_answers.py`、`to_punct.py` | 现行 | 出段、校验、修复、转答案、转 punct／entity（下表） |
+| `prompt_A.md`、`prompt_B.md` | 现行（试跑版） | 同遍 A／B 路提示词 |
+| `prompt_wenyi.md`、`prompt_ai_analysis.md` | 现行 | 浅层判法；摘要写法模板 |
+| `write_notes.py` | 现行 | 摘要 TSV → ai_notes |
+| `write_go.py`、`write_ctx_ruling_by_cell`（已并入 `guji text ctx-ruling`） | 示例／已替代 | 新写裁定用 `guji text ctx-ruling write` |
+| `settle_check.py` | 现行 | 落定清单只读校验（有测试） |
+| `confuse_guard.py`、`carve_pairs.py`＋`carve_pairs/`、`context_pairs.py`＋`context_pairs/`、`vpairs.json` | 现行（守卫表） | 易混字、按刻形记、纯文意组、异体对 |
+| `entity_match/` | 现行 | 专名匹配 |
+| `release_bench.py`、`release_bench/` | 见 #1699 | 放行规则 benchmark |
+| `migrate_v03.py` | 留作参考 | v0.3 迁移已完成 |
+| `archive/run_all_pending.py`、`archive/run_groups.py` | 已归档 | 早期直接调 API 的试验脚本（硬编码路径与 key 名），不属现行流程 |
+
 
 | 脚本 | 作用 |
 |---|---|

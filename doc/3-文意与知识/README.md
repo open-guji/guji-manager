@@ -18,10 +18,16 @@ v0.1 之后，AI 读整段文意，一遍判三件事：**3a 文意判字**（�
 
 | 小步 | 做什么 | 文档 | 命令 |
 |---|---|---|---|
-| 3a 文意判字 | 按待审原因的默认去向判字；文意判当人裁质检；提示词与窗口版本 | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第四、八节 | `guji text final-review build／batches／status／finalize／write`、`guji text rulings-hits`、`guji pipeline review-pages ctx2-export／ctx2-import` |
+| 3a 文意判字 | 按待审原因的默认去向判字；文意判当人裁质检；提示词与窗口版本 | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第四、八节 | `guji text final-review build／batches／status／finalize／write`、`guji text ctx-ruling write`、`guji text rulings-hits`、`guji pipeline review-pages ctx2-export／ctx2-import` |
 | 3b 标点 | 每个点号记 `(anchor, mark, pos)`，书名号、引号成对 | [步骤](../../wiki/文意与知识/标点与专名-步骤.md)、[验收标准](验收标准.md) | book-text `local_check.py` |
 | 3c 专名 | 人名、书名、官名、地名、朝代年号等，匹配中心库实体 | [步骤](../../wiki/文意与知识/标点与专名-步骤.md) | book-index 实体库 |
 | 3a 与 3b、3c 的先后 | 同遍（默认），或 3a 先行再标（史記、全唐文 11-20 起试行） | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第九节 | — |
+
+## ai_notes：归属与字段（Book 12-03 定）
+
+- **产物与字段 schema 归 3a，GM3 负责写入和定义字段**；挂卡展示和上线归 4a，GM4 只读、不改字段。字段要变，先通知 GM4。
+- 一格一轮一行，键（册，u）；存中心库 `ai_notes` 表，本地镜像 `feedback/notes/<册>.jsonl`。字段：`s` 一句话（≤40 字）、`d` 详情（≤300 字）、`log` 检索记录（每条「来源｜结果｜说明」，没查到的也写）、AI 判字、置信、状态（`released`／`pending`／`unsure`，`released` 只在放行事件已进库时写）、出处（≤5 条）、候选外标记 `out_of_cands`。TSV 列与写法见 wiki [AI分析两层做法与待审格摘要](../../wiki/文意与知识/AI分析两层做法与待审格摘要.md)、`tools/dianjiao/write_notes.py`。
+- 放行与不放行的格都必须写（用户 11-26）。
 
 ## 入口条件
 
@@ -29,7 +35,7 @@ v0.1 之后，AI 读整段文意，一遍判三件事：**3a 文意判字**（�
 - 页序正确。页序乱的册先出读序表，按读序拼正文，缺页接缝处硬断句。
 - 字符线之后若有改字：单字替换只修锚点；增删字、整句改须重标，见 [步骤](../../wiki/文意与知识/标点与专名-步骤.md)。
 
-为什么排在网站人审之前：AI 读文意能顺带判掉大量形近字，人只审剩下的；待审单上带着标点专名句子（`sent`）和文意倾向字与查证备注（`dian`），见 [文意先于网站人审](../../wiki/文意与知识/文意先于网站人审.md)。
+为什么排在网站人审之前：AI 读文意能顺带判掉大量形近字，人只审剩下的；待审单上带着标点专名句子（`sent`）和文意倾向字与查证备注（`dian`），`sent` 格式见 [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第十三节（11-08 的旧页已[归档](../archive/文意先于网站人审-2026-11-08.md)）。
 
 ## 不做什么
 
