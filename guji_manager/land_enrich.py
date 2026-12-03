@@ -42,9 +42,9 @@ def read_recheck(path: Path, book: str) -> dict[str, dict]:
 def load_dian(ws: Path, book: str) -> dict:
     """中心库本机副本里这册的点校 AI 摘要（``feedback/notes/<册>.jsonl``，按（册，u）对位）。没有就空。"""
     from .datastore.workcopy import data_dir
-    from .review.dian_trace import load_notes
+    from .review.dian_trace import load_book_notes
     try:
-        return load_notes(data_dir(ws) / "feedback" / "notes" / f"{book}.jsonl")
+        return load_book_notes(data_dir(ws) / "feedback" / "notes", book)
     except (OSError, ValueError, SystemExit):
         return {}
 
