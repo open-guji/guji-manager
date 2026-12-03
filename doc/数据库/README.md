@@ -64,4 +64,6 @@ env_url = "GUJI_JOBS_URL"     # 同一节的键是逐项合并的：不改这项
 ```
 
 `guji db where` 打印每个库最后解析出的连法、来源文件、哪些令牌变量已设（不打印令牌值）。
+
+查「谁、哪一次改了某个文件」用 `guji db history --ws <工作区 id> <文件>…`（只读，走 `changes (tbl, ws, rev)` 索引，带 imports 的 actor）。别手写 `changes … pk LIKE '%…%'`，也别只按 `pk`、`import_id` 过滤：changes 这两列没有索引，会扫整个工作区或整表（约 200 万行），高峰时撞 D1 限流回 503。
 cv 的 datastore 客户端只认 `GUJI_DATA_URL`：manager 装载时若它没设，就按 `[central].url` 设上（`dbconfig.apply_env`）。

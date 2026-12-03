@@ -5,6 +5,7 @@
 ## [未发版]
 
 - PATCH（12-03，GM2，CV0 要）：`guji db branch create` 从 main 复制工作区时不再先 `SELECT DISTINCT import_id FROM changes WHERE ws IN (…)` 单独扫一遍（changes.import_id 无索引，12-02 起 24 次读约 1300 万行）；改成复制 changes 时逐页带出本页用到的 imports，changes 只读一遍。
+- PATCH（12-03，GM2，CV0／CV3 报）：新增只读 `guji db history (-w <工作区> | --ws <id>) <文件>…`：查中心库里某文件谁、哪一次改过（changes 按 `tbl, ws` 走 `changes_tbl_ws` 索引、在范围内比 pk 第一列，回 imports 取 actor）。起因：手写 `pk LIKE` 或只按 pk／import_id 查 changes 会扫整个工作区或整表（约 200 万行），高峰撞 D1 资源窗口回 500（12-02 起 503）。缺省查 files、source_files，`--tables` 可加 events 等逐行表。
 - PATCH（12-03，GM4，GM2 同意）：`guji collect --auto-h-batches`：每册自动把 H- 前缀的手写人裁批并进 `--batch`（只认 level=human 的格级 confirm，不含网站票 H-web-；`H-orphan-` 和环境变量 `GUJI_AUTO_H_EXCLUDE` 黑名单只列不落，orphan 批里有误裁）；落法同 `--batch`（绑定表 by_u=prefer、每格取最新、更晚人裁让位、绑不上只列不落、本轮网站票优先、票账照写）。`scripts/collect_all.py` 定时收单默认带它；`--batch` 的 `batch_cells` 同时改成只认 level=human。增量收单（--new-votes-only）只到有新票的册，没新票的册由每日 full 兜。不改版本号。
 
 - PATCH（12-03，GM2，CV4／CV0 要）：换包（`swap book-text` 的 `do_book`）认「人工钉空位上导出的字格」：本机 row_segment 里 `kind=blank`、`flags` 含 `manual` 的格（`manual_blank_cells`），新包若在这些位上仍有字格（cv #2565 前 cell_shrink roster 路径把版框认成字），从新包 char／cord 去掉（`drop_manual_blank`），旧文本该格按对照表删、u 记 gone；有人裁照旧停。只限人工钉空位（#1673）。起因：全唐文 040:86:9:1 版框认成「卜」。
