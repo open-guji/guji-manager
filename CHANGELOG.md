@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM2，CV0／CV4 定）：身份账覆盖接入 bench 与任务库：① decide／decide-gate／decide-groups 缺省带 `strict_uid`（装着的 cv 认才带，cv #2558 起；`--arg strict_uid=0` 关）；② `bench baseline --promote` 与 `_promote_stmts` 认 `metrics.uid_gap_pages`：>0 不论带没带 strict 一律拒升（promote 拒升与 strict 无关，同 human_leak），报错写补法「先 guji uid advance，再 db sync，再重跑 decide」；护栏总表列身份账缺口；可信判定抽成 `baseline.untrusted_reason`；③ rerun／ab 单步骤段含 char_decide 且册启用了 u：拆两段跑，中间 `guji uid advance` 只写本机账、跑完原样还原（执行机原本不入账，切分变了的页带 u 人裁会在收尾悄悄丢）。
 - PATCH（12-03，GM2，CV0 定）：`collect` 补图片格人裁落地路径：本轮 `v=figure` 票与 `--batch` 点名批次里的图形人裁，经 cv `human_chars(nochar=…)` 按 u 绑到现格（无更晚定字人裁）后，book-text 该格直接写 □（去 lacuna／guess／guess_c／zi），不等重放；无法识别字（unk）、非字只列说明不落；cv 无 `nochar` 参数时照旧不落。起因：殿本 19:157:9:14、19:158:4:4/10/12/15/17 用户判图片格，★main 包 Step7 仍当字，19 册出过 v0.1 不重跑。
 - PATCH（12-03，GM4，协调者要）：`cellvotes draft` 旧单条目票的「页面显示字≠book-text 现格字」与「票字已是现格字」两处比字改用 `charnorm.same`（按书码位表归一，读数据目录码位表兜底），只差码位的不再当格号对不上挡下。起因：殿本 19:114:3:3 票面「妃」与现格「𡚱」（cp_fei1，码位表 妃→𡚱）被旧单挡下。单测覆盖 妃/𡚱、胄/冑、巿/市；缺省无码位表时仍按字面比，行为不变。
 
