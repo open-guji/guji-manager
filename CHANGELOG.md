@@ -2,7 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-## [未发版]
+## [0.7.87] - 2026-12-03
+
+- 从 dev ec77ad0a 切（#1656 AI 放行 G 档、release_tier、release_gate carve 参数；#1665 collect 图片格人裁写 □；#1666 导出器拦单边整段阙文夹注；#1670 layout 闸不算空白墨点格；#1671 空位格回 □；#1663 cellvotes 旧单比字按码位表归一；#1668 collect-all 推 book-text 失败整轮标红、缓存键 v2；#1662 collect-all 上传收单记录 artifact；#1660 swap 列末删格后标点迁新末格）。配 cv v0.10.29 用。
+- PATCH（12-03，GM2）：导出器遇到切分把整格切成半格、单边整段阙文的夹注（`<[[]]>`）报错，不再静默包（#1666）。
+- PATCH（12-03，GM4）：swap book-text 列末删格后，挂在被删格上的标点前移迁到新末格（#1660）。
+- PATCH（12-03，GM4）：collect-all 上传收单记录 artifact（runs json／ledger.tsv／草稿小表，保留 14 天）（#1662）。
 - PATCH（12-02，GM3）：AI 放行口径重定（12-03 用户定：A 纯文意组、B 等于机器首选或整理本字、G 与二者之一同属形近字组均放，C 组外不放）：`collect.release_tier` 新增，`release_gate` 加 `carve` 参数（按刻形记字对，缺省读 `GUJI_CARVE_PAIRS`，纯文意组不受限）；wiki 合并判定 5a 重写；不改 12-01 以来的放行结果。
 
 - PATCH（12-03，GM4，CV0 定）：collect-all 某册推 book-text 失败（输出含 `book-text-push-fail`，非演练）时整轮标红，工作区不进跨轮缓存；缓存键 `collect-all-v1-` → `v2-`，丢掉带本地未推 consumed 的脏缓存（殿本 07/15/20 db pull 被挡）。令牌 403 本身待用户核。
