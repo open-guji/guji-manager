@@ -204,6 +204,29 @@ def test_report_roundtrip_with_guess_c():
     assert report(files, LINES_MD.replace("□{guess=春}", "□{guess=夏}")) == 1
 
 
+def test_half_jz_lacuna_is_refused():
+    """单边夹注整段阙文（全唐文 030 p92 列 2：整格空白被切成只有 2a）→ 导出器报错；有字的单边夹注（手造页的「注」
+    只有左、book-text 里常见的奇数字小注末行只有右）、成对的夹注里有阙文，都不拦。"""
+    from guji_manager.output.char_cord_report import report
+    files, _ = cc.from_pages_json(_pj(), version="1.0.0")
+    assert cc.half_jz_lacuna(files["003.char.json"]) == []
+    assert report(files, LINES_MD) == 0
+
+    def col(*cells):
+        return {"pages": [{"page": 92, "columns": [{"col": 2, "cells": list(cells)}]}]}
+    lac = {"c": "□", "lacuna": True}
+    assert cc.half_jz_lacuna(col({"a": "92:2:1", "c": "甲"}, {"a": "92:2:2a", **lac}, {"a": "92:2:4", "c": "乙"})) == [
+        "p92 列 2 92:2:2a：只有右（sub=a）半边、整段阙文"]
+    assert cc.half_jz_lacuna(col({"a": "92:2:2b", **lac}))[0].endswith("只有左（sub=b）半边、整段阙文")
+    assert cc.half_jz_lacuna(col({"a": "92:2:2a", "c": "二"})) == []                       # 有字的单边：正当版式
+    assert cc.half_jz_lacuna(col({"a": "92:2:2a", **lac}, {"a": "92:2:3a", "c": "二"})) == []   # 段里有字
+    assert cc.half_jz_lacuna(col({"a": "92:2:2a", **lac}, {"a": "92:2:2b", **lac})) == []       # 成对
+    bad = copy.deepcopy(files)
+    c = next(c for c in _cells(bad["003.char.json"]) if c["c"] == "注")
+    c.update(c="□", lacuna=True)
+    assert report(bad) == 1
+
+
 def test_lines_keys_refuse_multi_char():
     with pytest.raises(ValueError, match="一格多字"):
         cc.from_pages_json(_pj(), keys="lines")
