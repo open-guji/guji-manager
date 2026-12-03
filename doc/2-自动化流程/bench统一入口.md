@@ -97,5 +97,6 @@ Sheldon 11-28 定：建 `bench_runs` 表，只有带 `--publish` 才写（`run`�
 3b. **升基线**：出了结论就 `baseline --promote vX.Y.0 --auto`：status ok、trust ok、金标冻结且与基线同、`frozen_config_drift` 空、`score_rev` 与基线同（cv `BenchSpec.score_rev`，改计分口径 +1）、带方向的护栏指标对基线持平或变好（主指标没登记方向时不许变）、不在不升清单（`no_promote.json` 全部，加 `known.json` 里 status=regressed 的、原因类为金标变化或 bench 缺陷的，CV0 12-01），全满足才自动升；首个基线直接升；照 #1548 分批写。没升的（留卡＋不升）列进总表「没升基线的单」并发 CV0。其余写进 `<清单>-升基线.json` 的 held，发 GM2 出卡给用户点，点了执行 `guji bench baseline --promote vX.Y.0 --from <清单> --only-jobs <单号…>`。
 4. known.json 里本轮没对上任何不过单的条目，总表末尾列「可撤已知」并随结论告诉 CV0，CV0 确认后再撤（CV0 12-01）。
 5. 用户点卡认可变差、带 regressed 升基线的（`baseline --promote --only-jobs … --accept-regressed`），错格按格号登进 known.json，标 `"in_baseline": true`、`cells: [格号…]`：只作记录（谁负责、何时撤），不参与比对、不进不升清单、不列「可撤已知」（GM2 12-02）。
+6. **按册分报（CV0 12-03）**：结果 `metrics.by_vol` 为 {册: {指标…, guards: [护栏…]}} 时（一张单跑全书，不拆单），各册按自己的护栏判 regressed（任一册 regressed 即 regressed，总的 status 不再单独作数；不可信／跑崩照旧），升基线也认这个；对基线按册比同册（基线没分册的册不比），任一册主指标差 >1% 进「数值变了」，自动升基线时任一册带方向的指标变差就留卡。总表主指标列加「按册 1:…，2:…」。没有 by_vol 行为不变。bench_runs 不改表，by_vol 在 result JSON 里。
 4b. 本地看要做什么：`python scripts/cv_guard_auto.py tick --state <guard-auto 检出> --cv <cv 检出> --dry-run`；接入手动交的一轮：`… adopt --state … --ver 0.10.14 --manifest <清单> --head <rc 头>`。
 仓库密钥：`JOBSDB_TOKEN`、`GUJI_DATA_TOKEN_PROD`、`CLAUDE_RELAY_TOKEN`。

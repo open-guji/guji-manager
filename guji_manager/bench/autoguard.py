@@ -38,8 +38,9 @@ def hold_reason(d: dict, base: dict | None, cmp: dict | None, drift: str = "") -
 
     `d`：result.json 的 dict；`base`：护栏所比的基线行（`baseline.rows` 的一行，带 metrics、score_rev）；
     `cmp`：`baseline.compare(d, base)`；`drift`：冻结包漂移说明（`cli.frozen_drift`）。"""
-    if d.get("status") != "ok":
-        return f"状态 {d.get('status')}"
+    from .baseline import effective_status
+    if effective_status(d) != "ok":
+        return f"状态 {effective_status(d)}"
     trust = d.get("trust") or {}
     if trust and not trust.get("ok", True):
         return f"可信门没过（{trust.get('reason') or ''}）"
@@ -64,6 +65,7 @@ def hold_reason(d: dict, base: dict | None, cmp: dict | None, drift: str = "") -
         b = bm.get(m)
         if _num(v) and _num(b) and _worse(dr, v, b):
             worse.append(f"{m} {b}→{v}")
+    worse += [f"册 {v} " + "、".join(x["worse"]) for v, x in ((cmp or {}).get("by_vol") or {}).items() if x.get("worse")]
     if worse:
         return "变差但没越线：" + "、".join(worse)
     pv = d.get("primary") or {}

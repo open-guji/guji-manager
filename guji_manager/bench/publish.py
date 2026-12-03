@@ -153,7 +153,8 @@ def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = N
     from .baseline import is_formal
     if not is_formal(version):
         raise ValueError(f"--promote 要正式版号（vX.Y.Z），不是 {version!r}")
-    st = d.get("status")
+    from .baseline import effective_status
+    st = effective_status(d)                # 有按册护栏时按册定（CV0 12-03）
     if st != "ok" and not (accept_regressed and st == "regressed"):
         raise ValueError(f"只升 ok 的结果，这张是 {st}")
     hl = (d.get("metrics") or {}).get("human_leak")
@@ -165,7 +166,7 @@ def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = N
             + ("；变差经用户点卡认可" if st == "regressed" else "") + "]")
     cur = conn.cursor()
     cur.execute(f"SELECT run_id FROM {TABLE} WHERE bench = %s AND book = %s AND cv_git = %s AND status = %s "
-                f"ORDER BY ran_at DESC LIMIT 1", (d["bench"], d["book"], e.get("cv_git"), st))
+                f"ORDER BY ran_at DESC LIMIT 1", (d["bench"], d["book"], e.get("cv_git"), d.get("status")))
     got = cur.fetchall()
     if got:
         rid = got[0][0]
