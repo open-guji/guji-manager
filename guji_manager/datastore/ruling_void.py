@@ -24,6 +24,10 @@ import json
 from types import SimpleNamespace
 
 RULINGS = "feedback/rulings/"
+EVENTS = "feedback/events/"
+#: 可作废的事件类：ctx_ruling（读 feedback/rulings/）；confirm（读 feedback/events/，2026-12-03 加，只限 level=ai 的落定钉，
+#: 全唐文千/干 5 个 AI confirm 按 GM3 新口径要撤，没有「撤销标记」读口，只能删行；人裁照例走 --approve-voids）。
+KINDS = {"ctx_ruling": (RULINGS, "rulings"), "confirm": (EVENTS, "events")}
 U_VOID = "feedback/lists/u_void/"
 SIB = "~u"
 
@@ -48,6 +52,9 @@ def parse_u(s: str) -> tuple[str, int]:
 
 
 def is_human(d: dict) -> bool:
+    if d.get("kind") == "confirm":                       # 落定钉：以 event_level 为准，human 才要用户点头；level=ai 的可直接撤
+        from ..feedback.levels import event_level
+        return event_level(d) != "ai"                    # 非 ai（human／不算钉）一律按红线处理，宁严勿松
     from ..feedback.glyph_audit import is_human_ctx_ruling
     return is_human_ctx_ruling(SimpleNamespace(kind=d.get("kind"), actor=d.get("actor"), payload=d.get("payload"),
                                                batch=d.get("batch")))
@@ -69,17 +76,19 @@ def fingerprint(ws: str, rows: list[dict]) -> str:
     return h.hexdigest()[:16]
 
 
-def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None) -> dict:
+def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind: str = "ctx_ruling",
+         batch: str | None = None) -> dict:
     """``files``：{工作区相对路径: 字节}（rulings/*.jsonl，可带 u_void/*.jsonl）。
     → {drop: [{path, id, key, u, char, model, human, event}], changed: {路径: 新字节}, unmatched: [...], wrong_char: [...]}。"""
     keys, us = set(keys), set(us)
+    prefix = KINDS[kind][0]
     parsed = []                                            # (path, 行号, dict)
     for path, b in sorted(files.items()):
-        if path.startswith(RULINGS) and path.endswith(".jsonl"):
+        if path.startswith(prefix) and path.endswith(".jsonl"):
             for i, ln in enumerate(b.decode("utf-8").split("\n")):
                 if ln.strip():
                     d = json.loads(ln)
-                    if d.get("kind") == "ctx_ruling":
+                    if d.get("kind") == kind and (batch is None or str(d.get("batch") or "").split("~", 1)[0] == batch):
                         parsed.append((path, i, d))
     hit = [x for x in parsed if _hit(x[2], keys, us)]
     wrong = [x for x in hit if char is not None and (x[2].get("payload") or {}).get("char") != char]
@@ -105,7 +114,8 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None) -> di
             "wrong_char": [{"id": d["id"], "key": _cell(d), "char": (d.get("payload") or {}).get("char")} for _, _, d in wrong]}
 
 
-def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: str, at: str) -> dict[str, bytes]:
+def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: str, at: str,
+                stream: str = "rulings") -> dict[str, bytes]:
     """留档：按册追加到 `feedback/lists/u_void/<册>.jsonl`（文件原有内容不动）。"""
     add: dict[str, list[str]] = {}
     for r in rows:
@@ -113,7 +123,7 @@ def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: s
         if not vol:
             raise SystemExit(f"{r['id']}：认不出册号，不知道留档记到哪个文件")
         add.setdefault(f"{U_VOID}{vol}.jsonl", []).append(json.dumps(
-            {"kind": "u_void", "book": vol, "stream": "rulings", "id": r["id"], "key": r["key"], "u": r["u"],
+            {"kind": "u_void", "book": vol, "stream": stream, "id": r["id"], "key": r["key"], "u": r["u"],
              "reason": reason, "at": at, "by": by, "via": "ruling_void", "event": r["event"]}, ensure_ascii=False))
     out = {}
     for path, lines in add.items():
@@ -148,7 +158,8 @@ def check_import(ir: dict, n_drop: int, n_files: int) -> None:
         raise SystemExit("差分超出预期，不写：" + "；".join(bad))
 
 
-def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]]) -> list[str]:
+def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]], kind: str = "ctx_ruling",
+                     batch: str | None = None) -> list[str]:
     conds, args = [], [ws]
     if keys:
         ph = ", ".join(["%s"] * len(keys))
@@ -157,8 +168,14 @@ def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]]) -
     if us:
         conds.append("json_extract(raw, '$.payload.u') IN (" + ", ".join(["%s"] * len(us)) + ")")
         args += [n for _, n in us]
-    cur.execute("SELECT DISTINCT src_path FROM events WHERE ws = %s AND kind = 'ctx_ruling' AND (" + " OR ".join(conds)
-                + ") ORDER BY src_path", args)
+    bsql = ""
+    if batch is not None:
+        bsql = " AND (batch = %s OR batch LIKE %s)"
+        args = [ws, kind] + args[1:] + [batch, batch + "~%"]
+    else:
+        args = [ws, kind] + args[1:]
+    cur.execute("SELECT DISTINCT src_path FROM events WHERE ws = %s AND kind = %s AND (" + " OR ".join(conds) + ")"
+                + bsql + " ORDER BY src_path", args)
     paths = [r[0] for r in cur.fetchall()]
     # 同源件（<批>.jsonl 与 <批>~u.jsonl）一起取，删的时候成对删
     more = set()
@@ -185,6 +202,9 @@ def main(argv=None) -> None:
     ap.add_argument("--ws", required=True, help="工作区 id（史記 988g3f0wsu）")
     ap.add_argument("--key", action="append", default=[], help="格号（target.key／payload.cell），可多给")
     ap.add_argument("--u", action="append", default=[], help="册:u（如 04:25860），可多给")
+    ap.add_argument("--kind", choices=sorted(KINDS), default="ctx_ruling",
+                    help="作废哪类事件：ctx_ruling（缺省，文意裁定）｜confirm（落定钉，只限 level=ai；人裁走 --approve-voids）")
+    ap.add_argument("--batch", default=None, help="只作废这个批次（`~` 前的根批次名；confirm 类建议必给，防误伤）")
     ap.add_argument("--char", default=None, help="只删裁定字是它的（防选错格）")
     ap.add_argument("--by", required=True, help="谁作废（记进留档）")
     ap.add_argument("--reason", required=True, help="作废原因（记进留档）")
@@ -198,7 +218,7 @@ def main(argv=None) -> None:
     ws = args.ws
     conn = connect()
     src = SqlSource(conn)
-    paths = _paths_with_hits(conn.cursor(), ws, args.key, us)
+    paths = _paths_with_hits(conn.cursor(), ws, args.key, us, args.kind, args.batch)
     conn.commit()
     rev = src.status()
     vols = {k.split(":", 1)[0] for k in args.key if ":" in k} | {v for v, _ in us}
@@ -208,7 +228,7 @@ def main(argv=None) -> None:
                         with_images=False)
         root = Path(tmp)
         files = {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
-    p = plan(files, args.key, us, args.char)
+    p = plan(files, args.key, us, args.char, args.kind, args.batch)
     human = [r for r in p["drop"] if r["human"]]
     fp = fingerprint(ws, human) if human else None
     approved = bool(human) and (args.approve_voids or os.environ.get(APPROVE_VOIDS_ENV, "")).strip() == fp
@@ -219,7 +239,7 @@ def main(argv=None) -> None:
         rep["refused"] = (f"命中 {len(human)} 条人判裁定：缺省只作废模型裁定。清单给用户看、点头后带 --approve-voids {fp} 再跑")
     if p["drop"] and not rep.get("refused"):
         aud = audit_files(files, p["drop"], by=args.by, reason=args.reason,
-                          at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+                          at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stream=KINDS[args.kind][1])
         changed = {**p["changed"], **aud}
         mine = set(changed)
         sc = scan_files([*((k, (lambda b=v: b)) for k, v in changed.items()),
