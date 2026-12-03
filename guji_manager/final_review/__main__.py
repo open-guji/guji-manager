@@ -212,12 +212,19 @@ def cmd_write(a) -> int:
         conf = min((A["conf"], B["conf"]), key=rank.get)
         other = same and A["char"] == OTHER
         char = None if (other or not same) else A["char"]
+        adm, why_g = bool(r["admit_ok"]), r["why"]
+        if adm and char:
+            from ..collect import admit_gate
+            wg = admit_gate(char, r["machine"] or "", ref, {"conf": conf, "ab": [A["char"], B["char"]], "conf_ab": [A["conf"], B["conf"]],
+                                                        "prompt_ver": a.prompt_ver})
+            if wg:
+                adm, why_g = False, f"release_gate: {wg}"
         payload = {"source": SOURCE, "group": "O", "char": char, "other": other, "conf": conf if same else "low",
                    "why": (A.get("why") or "")[:60], "model": a.model, "prompt_ver": a.prompt_ver, "cell": r["id"], "tok": {},
                    "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right),
                            **({"src": r["win"].src} if getattr(r["win"], "src", None) else {})},
                    "subclass": r["cls"], "zgroup": r["group"], "ref": ref, "machine": r["machine"],
-                   "admit_ok": bool(r["admit_ok"]), "gate": r["why"], "ab": [A["char"], B["char"]], "conf_ab": [A["conf"], B["conf"]],
+                   "admit_ok": adm, "gate": why_g, "ab": [A["char"], B["char"]], "conf_ab": [A["conf"], B["conf"]],
                    "why_b": (B.get("why") or "")[:60], "pending_reason": r["reason"] or "unknown"}
         if r.get("via"):
             payload["via"] = r["via"]

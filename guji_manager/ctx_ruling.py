@@ -87,12 +87,16 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
         other = r["char"] == RULING_OTHER
         if ref and r["char"] != ref and not other:
             notes.append(f"{r['id']} 越过整理本（{ref}→{r['char']}）：管线只在两字同属 ruling_override_groups 白名单字组时放")
+        why_gate = None
+        if r["conf"] == "high" and not other:
+            from .collect import admit_gate
+            why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER})
         payload = {"source": RULING_SOURCE, "group": GROUP, "char": None if other else r["char"], "other": other,
                    "conf": r["conf"], "why": (r.get("why") or "")[:60], "model": model, "prompt_ver": PROMPT_VER,
                    "cell": r["id"], "tok": {}, "ctx": {"left": left, "right": right, "hash": ruling_ctx_hash(left, right),
                                                          **({"src": w.src} if getattr(w, "src", None) else {})},
-                   "subclass": subclass, "ref": ref or "", "admit_ok": r["conf"] == "high" and not other,
-                   "gate": "by_cell"}
+                   "subclass": subclass, "ref": ref or "", "admit_ok": r["conf"] == "high" and not other and why_gate is None,
+                   "gate": why_gate or "by_cell", **({"machine": r["machine"]} if r.get("machine") else {})}
         payload.update((anchors or {}).get(r["id"]) or {})      # 格锚点：cells_sha（写裁定这一刻的产物戳）＋ref（裁定键长期方案③）
         if human_by:
             payload["level"], payload["by"] = "human", str(human_by)

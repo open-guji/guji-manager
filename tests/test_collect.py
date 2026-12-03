@@ -710,3 +710,11 @@ def test_release_bench_seed():
     wrong = {r: sum(1 for c in scored if rb.decide(r, c, same, grp) and not same(c["ai"], c["truth"]))
              for r in ("v1201", "v1202", "v1203a", "v1203b")}
     assert wrong["v1203b"] == 0 and wrong["v1201"] == 0 and wrong["v1202"] == 4
+
+
+def test_admit_gate_writer():
+    """写裁定的路径用同一个闸：G 档无第二证据 admit_ok 不该为真（用户 12-03）。"""
+    assert C.admit_gate("曰", "日", "", {"conf": "high"}) is None            # A 档
+    assert C.admit_gate("龍", "龍", "魚", {"conf": "high"}) is None          # B 档
+    assert C.admit_gate("龍", "魚", "鳥", {"conf": "high"})                   # 组外 C 档不放
+    assert C.admit_gate("龍", "龍", "", {"conf": "mid"})
