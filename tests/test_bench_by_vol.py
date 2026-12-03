@@ -55,3 +55,15 @@ def test_compare_and_hold_by_vol():
     # 基线没分册：各册 base None、不算变差
     c2 = BL.compare(d, {"primary_value": 0.93, "metrics": {"col_exact": 0.93}})
     assert c2["by_vol"]["1"]["base"] is None and c2["by_vol"]["1"]["worse"] == []
+
+
+def test_other_total_guard_still_regressed():
+    """按册门只管 lost_cols：各册都过、但总的 flip_worse 越线，照旧 regressed；有的册没 guards 也容。"""
+    vols = {"1": {"col_exact": 0.93, "lost_cols": 4, "guards": G(4, 4, "ok")}, "2": {"col_exact": 0.95, "lost_cols": 0}}
+    d = _d("regressed", vols)
+    d["guards"] = [{"metric": "lost_cols", "dir": "max", "limit": 4, "value": 4, "status": "ok"},
+                   {"metric": "flip_worse", "dir": "max", "limit": 0, "value": 2, "status": "regressed"}]
+    assert BL.vol_regressed(d) == [] and BL.effective_status(d) == "regressed"
+    d["guards"][1]["status"] = "ok"
+    d["guards"][0]["status"] = "regressed"
+    assert BL.effective_status(d) == "ok"

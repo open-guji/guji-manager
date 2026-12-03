@@ -171,7 +171,12 @@ def effective_status(d: dict | None) -> str | None:
     bad = vol_regressed(d)
     if bad is None:
         return st
-    return "regressed" if bad else "ok"
+    if bad:
+        return "regressed"
+    # 各册都过：总的护栏里只有按册管着的指标越线才改判 ok；别的指标（如 flip_worse）总的越线照旧 regressed
+    per_vol = {g.get("metric") for m in by_vol(d).values() for g in (m.get("guards") or [])}
+    other = [g for g in d.get("guards") or [] if g.get("status") == "regressed" and g.get("metric") not in per_vol]
+    return "regressed" if other else "ok"
 
 
 def _vol_cmp(d: dict, base: dict) -> dict[str, dict]:
