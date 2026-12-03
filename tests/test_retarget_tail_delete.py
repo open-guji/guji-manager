@@ -68,3 +68,21 @@ def test_break_after_deleted_kept_when_live_cell_between():
     left = [["punct", "#0", "92:2:1", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
     rest, done = _retarget_left_punct(punct, char, left, rows)
     assert rest == left and not done
+
+
+def test_split_half_anchor_merged_back_by_u_moves_to_whole_cell():
+    """12-03 全唐文 039:21:3:14a 申＋才 → 神：对照表按 u 给出新锚 21:3:14，只是校验字变了（申→神），标点挂到 NN 并刷新校验字。"""
+    char = {"pages": [{"cells": [{"a": "21:3:13a", "c": "闕"}, {"a": "21:3:14", "c": "神"}, {"a": "21:3:15", "c": "采"}]}]}
+    punct = {"punctuations": [{"mark": "，", "kind": "point", "pos": "after", "pre_char": "申", "anchor": "21:3:14a", "u": 4036}]}
+    left = [["punct", "#0", "21:3:14a", "21:3:14", "，", "ANCHOR_MISS｜校验字变了：申→神"]]
+    rest, done = _retarget_left_punct(punct, char, left, [])
+    assert rest == [] and punct["punctuations"][0]["anchor"] == "21:3:14" and punct["punctuations"][0]["pre_char"] == "神"
+    assert done[0][-1] == "劈开的格按u合回一格"
+
+
+def test_anchor_miss_other_char_change_not_retargeted():
+    char = {"pages": [{"cells": [{"a": "21:3:14", "c": "神"}]}]}
+    punct = {"punctuations": [{"mark": "，", "kind": "point", "pos": "after", "pre_char": "申", "anchor": "21:3:14"}]}
+    left = [["punct", "#0", "21:3:14", "21:3:14", "，", "ANCHOR_MISS｜校验字变了：申→神"]]
+    rest, done = _retarget_left_punct(punct, char, left, [])
+    assert rest == left and not done                      # 同格改字（不是劈格合回）仍留人工清单

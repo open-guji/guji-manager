@@ -778,6 +778,7 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
     ③ 旧锚是 NNb（劈开的后半）、新包把 NNa／NNb 合回了一格 NN：挂到 NN（11-17 全唐文 010 的 92:2:14b）。
     ④ 旧格是整列末尾多出来、被删掉的格（列框钉后少一格，如殿本 82:147:3:9）：标点的校验字 ＝ 同列前一旧格在新版对应的末格的字
        （字序按图改过、整体前移了一格）→ 挂到那个新末格（12-03 82 册 147:3）。
+    ⑧ 旧锚是劈开的 NNa／NNb、对照表（按 u）已把它指到合回的新格 NN，只是校验字变了：挂到 NN、刷新校验字。
     ⑤ 被删格后的 after 断段、前一真格后已有断段：重复，去掉；⑦ 前一真格后还没有：挂到前一真格之后（两者间旧格全被删，读序位置不变）。
     迁之前核新文本里真有这个锚点、且字对得上；核不过的仍留在 left（人工清单）。
     返回 (剩下的 left, 已迁清单[(层, 条目, 旧锚, 新锚, 新校验字, 情形)])。就地改 punct。"""
@@ -801,6 +802,12 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, m.group(1)
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, m.group(1), "□识出字")); continue
+        if "ANCHOR_MISS" in why and new and new in slots and old not in slots and old[-1:] in ("a", "b") and old[:-1] == new:
+            # ⑧ 旧格是劈开的 NNa／NNb、新包合回一格 NN，对照表（按 u）已给出新锚 NN，只是校验字变了（申→神）：
+            #    标点挂到 NN，校验字刷成新格的字（读序不变；12-03 全唐文 039 #704 21:3:14a 申＋才→神）
+            p["anchor"], p["pre_char"] = new, slots[new]
+            restamp_punct(p, a2u)
+            done.append((layer, ent, old, new, slots[new], "劈开的格按u合回一格")); continue
         if "ADD_DEL" in why and not new and old not in slots:
             cands = sorted((a for a in slots if a.startswith(old) and len(a) == len(old) + 1 and a[-1].isalpha()), key=lambda a: a[-1])
             if cands:
