@@ -95,7 +95,7 @@ def book_text_path(book_id: str) -> str:
 def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
     ws = ws_root / dir_name
     reset = {x.strip() for x in os.environ.get("COLLECT_RESET_WS", "").split(",") if x.strip()}
-    if reset & {ws_id, dir_name}:                   # 手动清掉跨轮缓存里的脏工作区＋数据目录（上轮推 book-text 失败留下未推 consumed，挡 db pull）；中心库为准，重拉
+    if reset & {ws_id, dir_name, dir_name.split('-')[0]}:                   # 手动清掉跨轮缓存里的脏工作区＋数据目录（上轮推 book-text 失败留下未推 consumed，挡 db pull）；中心库为准，重拉
         import shutil
         dh = Path(env.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
         for d in (ws, dh / "main" / ws_id):
