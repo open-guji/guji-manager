@@ -93,6 +93,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--rc-set", action="append", default=None, metavar="KEY=VAL",
                    help="收轮检查：盖过执行机 workspace.yaml 的 round_check 段（可多次）：seg_defect=true、order=seg,group,lib、cov_min=0.9、lib_min=5")
     s.add_argument("--rc-allow", default=None, help="收轮检查：seg premain 放行清单 TSV（本地文件，随单带上）")
+    s.add_argument("--rc-body", action="store_true", default=None,
+                   help="收轮检查：另出正文口径（按执行机 cv 册 YAML 的 page_kinds 扣非正文页，summary 多 pending_body）；缺省口径不变")
     s.add_argument("--priority", type=int, default=100, help="越小越先，缺省 100；插队给 10")
     s.add_argument("--after", type=int, action="append", default=[], help="等这条任务成功后再跑（可多次）")
     s.add_argument("--again", action="store_true", help="同配置已跑过也再跑一次")
@@ -211,7 +213,7 @@ def _spec_from_args(a) -> dict:
         import shlex
         raw["run"] = [shlex.split(r) for r in a.run]
         raw.setdefault("kind", "command")
-    rc_args = (a.rc_pack, a.rc_main, a.rc_ledger_book, a.rc_ledger, a.rc_allow, a.rc_set)
+    rc_args = (a.rc_pack, a.rc_main, a.rc_ledger_book, a.rc_ledger, a.rc_allow, a.rc_set, a.rc_body)
     if any(v is not None for v in rc_args) or raw.get("kind") == "roundcheck":
         raw.setdefault("kind", "roundcheck")
         raw["roundcheck"] = _roundcheck_from_args(a, dict(raw.get("roundcheck") or {}))
@@ -262,6 +264,8 @@ def _roundcheck_from_args(a, rc: dict) -> dict:
         else:
             text, rc["ledger_src"] = Path(src).read_text(encoding="utf-8"), f"file:{Path(src).name}"
         rc["ledger"] = filter_ledger(text, rc["ledger_book"])
+    if a.rc_body:
+        rc["body"] = True
     if a.rc_allow:
         rc["allow"] = Path(a.rc_allow).read_text(encoding="utf-8")
     if a.rc_set:
