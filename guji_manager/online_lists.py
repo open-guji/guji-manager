@@ -231,7 +231,7 @@ def items_on_site(bid: str, ch: str, ws: str) -> bool:
         from .review.pending_items import items_path
         p = items_path(data_dir(Path(ws)), bid, ch)
         return p.exists() and p.stat().st_size > 0
-    except Exception:  # noqa: BLE001
+    except (Exception, SystemExit):  # noqa: BLE001  data_dir 认不出工作区时 SystemExit
         return False
 
 

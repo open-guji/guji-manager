@@ -83,6 +83,8 @@ def test_items_on_site_reads_data_dir(tmp_path, monkeypatch):
     assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is False          # 空文件不算
     p.write_text('{"id": "pi_1"}\n', encoding="utf-8")
     assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is True
+    fake.data_dir = lambda ws: (_ for _ in ()).throw(SystemExit("没有 .central.json"))
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is False           # 认不出工作区：当没上过站，不抛
 
 
 def test_relanding_hint_order():
