@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM4，SJ 转）：新增 `guji refvotes`：参校本复核页点选（读回目录＋page_items.json）→ 人裁事件 jsonl，由 guji-agent `templates/ref-compare/votes_to_events.py` 命令化。定字写 confirm（level=human、by、channel=console，payload 不写 source），看不清／别字写 skip+retract 放回待审；同格取最晚；册 yaml 有 source_rev 的册 anchor 带 source_rev，取不到册 yaml 就停；`--dry-run` 只报数；只写文件不推库。Wiki 参校本对比查漏加「第二遍」一节。单测 4 例。
 - PATCH（12-03，GM4）：collect-all 手动档加 `reset_ws`（须配 only）：先清该书缓存里的工作区与数据目录再重拉，解决推 book-text 失败留下的脏缓存挡 db pull（殿本 07/15/20）。中心库为准，未推的本地 consumed 丢弃，对应票在中心库仍未消费，会重收。
 
 - PATCH（12-03，GM2，GM4 报）：AI 分析摘要（ai_notes）挂待审条目补洞：新增 `guji pending notes <册>`，按（册，u）把这册最新一行 notes 的 `ai`／`dnote`／`dout`／`refs`（及点校倾向 ctx）重挂到开着的条目，不重跑不换包，幂等；land 的人工／脚本条目原只补缺的 AI 键，现在新一批 notes 有不同值也换新；`land_enrich.load_dian` 读 notes 改按册名归一（`012`／`12`／`vol12` 同册），不再只认 `<册>.jsonl`。起因：GM3 批 gm3-wenyi-20261203 的 83 条 notes 推库后没再 land，条目上一条也没挂上（挂着的 22 条都是 11-27 supp 旧批）。
