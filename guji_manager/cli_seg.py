@@ -20,20 +20,25 @@ def add_parser(sub) -> None:
         def __call__(self, parser, ns, values, option_string=None):
             ns.edits = (ns.edits or []) + [(option_string.lstrip("-"), values)]
 
-    p = sub.add_parser("seg", help="切分的人定与检查：pin（整列写定 manual-cells）、check（切分核查）、ruler（召回尺子）、gate（标 main 前不回退闸）")
+    p = sub.add_parser("seg", help="切分的人定与检查：pin（整列写定 manual-cells）、pins-lint（查钉子格表）、check（切分核查）、ruler（召回尺子）、gate（标 main 前不回退闸）")
     ss = p.add_subparsers(dest="seg_cmd", required=True)
     pin = ss.add_parser("pin", help="整列写定：从现行产物（或已有钉子）起稿、按编辑改、出草稿／叠框图／格号对照，--write 才写数据目录")
     pin.add_argument("target", help="册:页:列，如 vol01:88:4")
     pin.add_argument("-w", "--workspace", default=None, help="书的工作区（同 guji 其他命令）")
     for op in _EDITS:
         pin.add_argument(f"--{op}", action=Collect, dest="edits", metavar="ARG",
-                         help={"split": "格@y：在 y 处拆", "merge": "a-b：并", "move": "格.y0|y1|x0|x1=值",
+                         help={"split": "格@y：在 y 处拆", "merge": "a-b：并", "move": "格.y0|y1|x0|x1=值；格可写 7a、7-11、7-11a（只动夹注 a 或 b 半）",
                                "insert-after": "格@y0:y1：在该格后插一格（0 插最前）", "delete": "格：删",
                                "ys": "y0,y1,…：整列按格线重排"}[op])
     pin.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")
     pin.add_argument("--out", default="", help="草稿、叠框图、对照表的输出目录（缺省 ./seg-pin/<册>-<页>-<列>）")
     pin.add_argument("--write", action="store_true", help="写进本机数据目录的 manual-cells 分片（同 id 原地替换）")
     pin.set_defaults(edits=[])
+
+    ln = ss.add_parser("pins-lint", help="查钉子（manual-cells）格表：格式（cv check_manual_cells）＋夹注 a 在 b 右、格号自上而下、格框叠上（提示）；手改 items.jsonl 后、db sync 前跑；有错退出 3")
+    ln.add_argument("targets", nargs="*", help="只查这些册或列（册、册:页:列；缺省全部 active）")
+    ln.add_argument("-w", "--workspace", default=None)
+    ln.add_argument("--items", default="", help="钉子文件（缺省本机数据目录的 manual-cells/items.jsonl）")
 
     ck = ss.add_parser("check", help="切分核查：按列出 类／处置（格号不符、版式不符、需钉子…）、需看图缩略图、报告；退出码 3＝有要看图的列")
     ck.add_argument("books", nargs="+", help="册 id")
@@ -109,6 +114,71 @@ def cmd_seg(args) -> None:
         _cmd_pins_backfill(args)
     elif args.seg_cmd == "pins-recheck":
         _cmd_pins_recheck(args)
+    elif args.seg_cmd == "pins-lint":
+        _cmd_pins_lint(args)
+
+
+def _cmd_pins_lint(args) -> None:
+    """手改 items.jsonl 的校验入口（ZM 12-03）：手改绕过了 seg pin 的检查，推库前跑这个。"""
+    from . import seg_pin as sp
+    _use_ws(args)
+    path = Path(args.items) if args.items else sp.items_path()
+    if not path.exists():
+        print(f"❌ 没有 {path}", file=sys.stderr)
+        raise SystemExit(2)
+    fmt: list[str] = []
+    try:
+        from ._cv import check_manual_cells
+        fmt = check_manual_cells(path)
+    except Exception as e:  # noqa: BLE001 —— cv 太旧或取不到：只跑本仓的结构检查
+        print(f"⚠️ 没跑 cv 的格式检查（{e}）", file=sys.stderr)
+    want = [t for t in args.targets if t]
+
+    def picked(r: dict) -> bool:
+        if not want:
+            return True
+        a = r.get("anchor") or {}
+        rid = str(r.get("id") or "")
+        return any(t in (rid, str(a.get("book")), rid.split(":")[0]) for t in want)
+
+    rows = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue   # cv 那边已报「不是 JSON」
+        if r.get("status") == "active" and picked(r):
+            rows.append((n, r))
+    if want and not rows:
+        print(f"❌ {path} 里没有对上 {'、'.join(want)} 的 active 钉子（册名照 id 写，如 35、vol01、035）", file=sys.stderr)
+        raise SystemExit(2)
+    # cv 的格式检查查整个文件：只留选中的行；人工钉空位（kind=blank，manager #1671）cv row_segment 认、
+    # check_manual_cells 还不认，单列成提示不算错（等 cv 补上）
+    import re
+    picked_lines = {n for n, _ in rows}
+    blank_kind = [x for x in fmt if "kind='blank'" in x]
+    fmt = [x for x in fmt if x not in blank_kind]
+    if want:
+        fmt = [x for x in fmt if not (m := re.match(r"第 (\d+) 行", x)) or int(m.group(1)) in picked_lines]
+        blank_kind = [x for x in blank_kind if (m := re.match(r"第 (\d+) 行", x)) and int(m.group(1)) in picked_lines]
+    for x in blank_kind:
+        print(f"   提示 格式：{x}（空位钉 cv 切分认，cv 格式检查还不认，不算错）")
+    n_err = 0
+    for line_no, r in rows:
+        errs, hints = sp.lint_item(r)
+        n_err += bool(errs)
+        for e in errs:
+            print(f"❌ 第 {line_no} 行（{r.get('id')}）：{e}")
+        for h in hints:
+            print(f"   提示 第 {line_no} 行（{r.get('id')}）：{h}")
+    for p in fmt:
+        print(f"❌ 格式：{p}")
+    bad = n_err + len(fmt)
+    print(f"seg pins-lint {path}：查 {len(rows)} 条 active 钉子，结构有错 {n_err} 条、格式问题 {len(fmt)} 处"
+          + ("，改好再 db sync" if bad else "，通过"), file=sys.stderr)
+    raise SystemExit(3 if bad else 0)
 
 
 def _cmd_pins_backfill(args) -> None:
@@ -138,9 +208,9 @@ def _cmd_pins_backfill(args) -> None:
 
 def _cmd_pins_stale(args) -> None:
     from . import seg_pin as sp
-    from .seg_pin_recheck import effective
     from ._cv import ProductStore, page_key
     from ._cv import steps as _s  # noqa: F401 —— 注册产物种类
+    from .seg_pin_recheck import effective
     _use_ws(args)
     store = ProductStore(Path(args.products)) if args.products else ProductStore()
     items = [r for r in sp.read_items(sp.items_path()) if r.get("status") == "active"
@@ -324,18 +394,22 @@ def _cmd_pin(args) -> None:
     problems = check_manual_cells(tmp)
     tmp.unlink()
 
+    lint_errs, _ = sp.lint_item(item)
     changed = [r for r in rows if r[2] != "同"]
     print(f"{d.item_id}：起稿自 {d.source}（{len(before)} 格）→ {len(d.cells)} 格；格号有变 {len(changed)} 处")
     print(f"  草稿 {out / 'item.json'}；对照 {out / '格号对照.tsv'}" + (f"；叠框图 {png}" if png else "（没有列图缓存，未出叠框图）"))
     if problems:
         print("❌ 格式不对：\n  " + "\n  ".join(problems), file=sys.stderr)
         raise SystemExit(2)
+    for e in lint_errs:
+        print(f"  ⚠️ {e}（看叠框图确认是有意的再写）", file=sys.stderr)
     if not args.write:
         print("  只出草稿；看过叠框图没问题加 --write --why \"…\" 写进数据目录。")
         return
     path = sp.items_path()
     sp.write_item(path, item)
     print(f"✓ 已写 {path}（{'替换' if prev else '新增'} {d.item_id}）。下一步：")
+    print(f"  0. 之后若手改 {path}，先 guji seg pins-lint {d.item_id} 再推库")
     print(f"  1. python <cv>/scripts/seg_pins_check.py --book {book} --items {path}   # 沙箱核：静默丢字、人裁失锚、补锚草稿")
     print("  2. guji db pull --force 后 GUJI_ACTOR=<你> guji db sync -w <工作区>          # 推中心库（别人也在写，先拉）")
     print(f"  3. 交单 steps.from=row_segment、pages=\"{page}\"；出包后格号有变按 {out / '格号对照.tsv'} 走 guji swap")

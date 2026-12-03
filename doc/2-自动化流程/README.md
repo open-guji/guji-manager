@@ -10,7 +10,7 @@
 | 小步 | 输入 | 输出 | 命令 | 教程 |
 |---|---|---|---|---|
 | 2a 跑一轮 | 上一轮 2b–2d 的修复（cv PR、书仓 `k`、字形库 `g`、册 yaml／钉子／裁定） | 新 ★main 产物包；本轮人审率进后台；待审按 `pending_reason` 归层的派活表；时间账 | `guji pipeline <管线> <册>`、`job precheck／submit／show`、`status`、`rerun`、`products pack／diff`、`round-check`（含 0 页空跑闸）、`close-check`、`iterate` | [跑CV管线](../../wiki/自动化流程/跑CV管线.md) |
-| 2b 切分 | `seg check／gate` 的结构列清单；下游报回的切分错 | 修好的切分（cv PR、书仓 `k`、册配置、`manual-cells`）；根因台账、本书尺子 | `guji pipeline seg check／gate／premain／pin／pins-stale／ruler` | [切分检查与优化](../../wiki/自动化流程/切分检查与优化.md) |
+| 2b 切分 | `seg check／gate` 的结构列清单；下游报回的切分错 | 修好的切分（cv PR、书仓 `k`、册配置、`manual-cells`）；根因台账、本书尺子 | `guji pipeline seg check／gate／premain／pin／pins-stale／pins-lint／ruler` | [切分检查与优化](../../wiki/自动化流程/切分检查与优化.md) |
 | 2c 少见字入库 | L 类待审（`lib_missing`、`lib_sparse_*`、`lib_unrecognized`…）；回库候选 | 字形库快照 `g<N>` 并钉住；回库与库文一致报告 | `guji pipeline review-pages build char_grid`、`triage`、`events route`、`glyph-db snapshot／pin-verify`、`recheck` | [少见字入库与OCR候选](../../wiki/自动化流程/少见字入库与OCR候选.md) |
 | 2d 形近字 | Z（字组）、N（形近护栏）、V（异体）类待审；反复出现的字对 | 每组判法（刻形模板／CNN、码位归一、书级形近表，或交 3a）；金标；码位口径 | `guji pipeline groups`、`promote mine`、`pair-attr`、`model` | [形近字处理](../../wiki/自动化流程/形近字处理.md) |
 | 2e 出 v0.1 | 本批 2b–2d 判停 | 收口单、R1–R6 验收、book-text 文本线 0.1.0；首发待审条目每格有候选字 | `guji pipeline close-check --tier rough`、`guji feedback launch prepare --gate-only`、`guji feedback land`；脚本 `tools/开书/出v01.py` | [出v0.1](../../wiki/自动化流程/出v0.1.md)；规格 [出v0.1与导入book-text](出v0.1与导入book-text.md) |
