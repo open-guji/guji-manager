@@ -665,6 +665,74 @@ def pins(ws: Path, dh: Path, vols) -> dict[str, dict[str, list]]:
     return out
 
 
+#: bench 副本改钉的备份（在 bench 缓存里，不在数据目录里：数据目录多出文件会被 `guji db pull` 当本地改动拒拉）
+COPY_PIN_DIR = "copy-pin"
+
+
+def copy_pin_restore(cache: Path, book: str) -> list[str]:
+    """把上次 `copy_pin` 改过的文件按备份原样放回（跑完调；上次崩了没放回的，下次备资源前先调）。返回放回的路径。"""
+    bk = Path(cache) / COPY_PIN_DIR / f"{book}.json"
+    if not bk.exists():
+        return []
+    saved = json.loads(bk.read_text(encoding="utf-8"))
+    back = []
+    for path, text in saved.items():
+        p = Path(path)
+        if text is None:
+            p.unlink(missing_ok=True)
+        else:
+            p.write_text(text, encoding="utf-8")
+        back.append(path)
+    bk.unlink()
+    return back
+
+
+def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int, pins_by_vol: dict) -> dict:
+    """bench 副本改钉（CV0 12-02）：老册钉的语料（如全唐文 corpus 82、脉经 corpus 1）里引擎仓文件是旧版，cv 新版改了它们
+    （#2473 variants.json）就起跑即拦。bench 在**本机缓存副本**里给这几册追加一行钉子账（全局层＝底库 `global_ver`，
+    书层、册层沿用），册 yaml 的 `corpus:` 改成新总号；跑完 `copy_pin_restore` 原样放回。中心库的钉不动、不推回
+    （bench 不推库；数据目录本就是部分副本，push 会被拒）。返回 {册: {from, to, global}}，记进结果 env。"""
+    import re
+    from .._cv import append_pin, book_yaml_path, corpus_pins_path, load_pins
+    copy_pin_restore(cache, book)                          # 上次崩了没放回的先放回
+    saved: dict[str, str | None] = {}
+    out = {}
+    bk = Path(cache) / COPY_PIN_DIR / f"{book}.json"
+    bk.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with env(GUJI_WORKSPACE=ws, GUJI_DATA_HOME=dh):
+            for v in vols:
+                n = (pins_by_vol.get(v) or {}).get("corpus", [None])[0]
+                if not isinstance(n, int):
+                    raise Missing("corpus", f"册 {v} 没钉 corpus（生效值 {n!r}），副本改钉无从改起")
+                pp, yp = corpus_pins_path(ws, v), book_yaml_path(v)
+                for p in (pp, yp):
+                    if str(p) not in saved:
+                        saved[str(p)] = p.read_text(encoding="utf-8") if p.exists() else None
+                bk.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")   # 先存备份再改
+                rows = load_pins(ws, v)
+                if rows and rows[-1].get("global") == global_ver and rows[-1]["n"] == n:
+                    out[v] = {"from": n, "to": n, "global": global_ver, "same": True}
+                    continue
+                try:
+                    row = append_pin(ws, v, from_n=None if rows else n, global_ver=global_ver,
+                                     note=f"bench 副本 pin b{global_ver}（不推回）")
+                except (ValueError, FileNotFoundError) as e:
+                    raise Missing("corpus", f"册 {v} 副本改钉 b{global_ver} 失败：{e}") from e
+                y = yp.read_text(encoding="utf-8") if yp.exists() else ""
+                line = f"corpus: {row['n']}"
+                y2, k = re.subn(r"(?m)^corpus:[ \t]*\S+[ \t]*$", line, y)
+                if not k:
+                    y2 = y + ("" if not y or y.endswith("\n") else "\n") + line + "\n"
+                yp.parent.mkdir(parents=True, exist_ok=True)
+                yp.write_text(y2, encoding="utf-8")
+                out[v] = {"from": n, "to": row["n"], "global": global_ver}
+    except BaseException:
+        copy_pin_restore(cache, book)
+        raise
+    return out
+
+
 def drift(ws: Path, dh: Path, pins_by_vol: dict, cv_version: str | None) -> tuple[list[str], list[str]]:
     """run 模式开跑前核钉子：返回（拦住的问题，只提醒的）。
 
@@ -696,6 +764,40 @@ def glyph_pins(ws: Path, dh: Path, vols, pins_by_vol: dict | None = None) -> dic
         if r.returncode:
             raise Missing("glyph_lib", f"建钉版字形库 g{n} 失败：{(r.stderr or r.stdout).strip()[-300:]}")
     return out
+
+
+def glyph_lib(ws: Path, pins_by_vol: dict[str, int | None], vols) -> tuple[dict, dict]:
+    """bench 实际用的字形库，给 cv 写进结果 env（CV3 12-01 字段方案；CV0 定基线注记从结果 env 抄）。
+
+    返回 (res 项, env 项)：res["glyph_lib"]＝{pin, db}，按 plan 第一册（钉 N 用 `output/glyph-g<N>.db`，没钉 None 用
+    重建过的现行 `output/glyph.db`）；多册钉不同时另给 by_vol＝{册: {pin, db}}，cv 不认也不碍。env["glyph_lib_files"]＝
+    manager 自记的 {库文件名: sha256 前 16 位}，cv 没写 env 时也能核出量的是哪份库（pin=None 时靠 sha 区分内容）。"""
+    import hashlib
+
+    def _db(n):
+        return ws / "output" / (f"glyph-g{n}.db" if isinstance(n, int) else "glyph.db")
+
+    vols = list(vols)
+    if not vols:
+        return {}, {}
+    first = pins_by_vol.get(vols[0])
+    res = {"pin": first if isinstance(first, int) else None, "db": str(_db(first))}
+    distinct = {pins_by_vol.get(v) for v in vols}
+    if len(distinct) > 1:
+        res["by_vol"] = {v: {"pin": pins_by_vol.get(v) if isinstance(pins_by_vol.get(v), int) else None,
+                             "db": str(_db(pins_by_vol.get(v)))} for v in vols}
+    files = {}
+    for n in sorted(distinct, key=lambda x: (x is None, x if isinstance(x, int) else 0)):
+        f = _db(n)
+        if f.is_file():
+            h = hashlib.sha256()
+            with open(f, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            files[f.name] = h.hexdigest()[:16]
+        else:
+            files[f.name] = None
+    return res, files
 
 
 # ------------------------------------------------------------------ 原图、产物
@@ -986,7 +1088,10 @@ def frozen(ds: Path, book: str, stage: str, cache: Path, offline: bool = False) 
                "fingerprints": fps, "packs": {m["fingerprint"]: m["pack"]["sha256"][:12] for m in indexes},
                "packed_by_cv": sorted({str(m.get("packed_by_cv")) for m in indexes}),
                "pages": sum(len(m.get("pages") or []) for m in indexes),
-               "partial_steps": {k: v for m in indexes for k, v in (m.get("partial_steps") or {}).items()}}
+               "partial_steps": {k: v for m in indexes for k, v in (m.get("partial_steps") or {}).items()},
+               # 冻结包从哪份产物包打的（册 → {book_id, pack}）：护栏总表据此查出包的单子，认「单子层开关未入书层」
+               "sources": {str(v): {"book_id": x.get("book_id"), "pack": x.get("pack")}
+                           for m in indexes for v, x in (m.get("sources") or {}).items() if isinstance(x, dict)}}
     return idx_dir, root, summary
 
 

@@ -292,6 +292,8 @@ def publish_batch(books: list[str], text_id: str, retries: int = 2) -> str:
     """对这批册触发**一次** proofing-sync（only=），等跑完，返回 conclusion（只有 ``success`` 才算发成）。
 
     触发前先等别的 run 跑完（串行，不并发）；被取消（cancelled，多半被别的触发顶掉）就等空闲后重发，最多 ``retries`` 次。"""
+    from .. import dryguard
+    dryguard.guard("触发网站发布 proofing-sync")
     only = ",".join(f"{text_id}/{chapter_of(b)}" for b in books)
     concl = "unknown"
     for attempt in range(retries + 1):

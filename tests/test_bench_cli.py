@@ -517,6 +517,7 @@ def test_guard_picks_dataset_guards_and_cost_per_book(fake, monkeypatch):
     spec, ds, tmp = fake
     import dataclasses
     (ds / "fake" / "bk2").mkdir(parents=True)
+    (ds / "guards").mkdir(exist_ok=True)                   # 完整检出的测试集仓有 guards/
     s2 = dataclasses.replace(spec, guards=(), gold={"bk": "fake/bk", "bk2": "fake/bk2"})
     object.__setattr__(s2, "cost", {"bk2": "heavy", "default": "light"})
     monkeypatch.setattr(type(s2), "cost_of", lambda self, b=None: self.cost.get(b, "light"), raising=False)
@@ -988,3 +989,37 @@ def test_dataset_head_parses_ls_remote(monkeypatch):
     monkeypatch.setattr(R.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "", ""))
     with pytest.raises(R.Missing):
         R.dataset_head()
+
+
+def test_models_fetched_for_config_benches(monkeypatch):
+    """要读册配置／跑步骤的 bench 也补模型（cv 校验参数就读模型文件，v0.10.12 #20468）；顺带补的取不到不拦。"""
+    assert cli.models_wanted({"gold", "config"}) and cli.models_wanted({"models"})
+    assert not cli.models_wanted({"gold"})
+
+    def boom():
+        raise R.Missing("models", "取不到")
+    monkeypatch.setattr(R, "models", boom)
+    env = {}
+    cli.fetch_models({"gold", "config", "code"}, env)
+    assert "取不到" in env["models_error"]
+    with pytest.raises(R.Missing):
+        cli.fetch_models({"models"}, {})
+    monkeypatch.setattr(R, "models", lambda: {"placed": 1})
+    env = {}
+    cli.fetch_models({"config"}, env)
+    assert env["models"] == {"placed": 1}
+
+
+def test_dataset_guards_refuses_without_guards_dir(tmp_path, monkeypatch):
+    """测试集仓没有 guards/（没检出的克隆）时不静默当没登记（v0.10.14 漏了 read-3a-nearform）。"""
+    class _B:
+        @staticmethod
+        def dataset_guards(bench, book, ds):
+            return [{"metric": "x"}]
+    spec = type("S", (), {"id": "t"})()
+    a = argparse.Namespace(dataset=str(tmp_path), cache=str(tmp_path / "c"))
+    monkeypatch.setattr(R, "dataset_root", lambda *x, **k: tmp_path)
+    with pytest.raises(SystemExit):
+        cli._dataset_guards(_B, spec, "bk", a)
+    (tmp_path / "guards").mkdir()
+    assert cli._dataset_guards(_B, spec, "bk", a) == [{"metric": "x"}]

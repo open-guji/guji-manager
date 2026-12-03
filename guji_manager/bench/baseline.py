@@ -35,14 +35,18 @@ def ver_key(v: str | None) -> tuple[int, int, int] | None:
     return tuple(int(x) for x in m.groups()) if m else None   # type: ignore[return-value]
 
 
-def _env_of(row: dict) -> dict:
+def _result_of(row: dict) -> dict:
     r = row.get("result")
     if isinstance(r, str):
         try:
             r = json.loads(r)
         except ValueError:
             r = None
-    return (r or {}).get("env") or {}
+    return r if isinstance(r, dict) else {}
+
+
+def _env_of(row: dict) -> dict:
+    return _result_of(row).get("env") or {}
 
 
 def rows(bench: str, book: str, conn=None) -> list[dict]:
@@ -55,10 +59,18 @@ def rows(bench: str, book: str, conn=None) -> list[dict]:
     keys = ("run_id", "status", "primary_name", "primary_value", "n", "cv", "cv_git", "dataset", "by", "ran_at", "result")
     cur.execute(f'SELECT {", ".join(chr(34) + k + chr(34) for k in keys)} FROM {TABLE} '
                 f"WHERE bench = %s AND book = %s AND baseline = 1 AND status <> 'void' ORDER BY ran_at DESC", (bench, book))
+    got = cur.fetchall()
+    from .publish import incomplete_versions
+    partial = incomplete_versions(conn)                  # 整批升基线写到一半的版本：半批不当基线（CV0 12-01）
     out = []
-    for t in cur.fetchall():
+    for t in got:
         d = dict(zip(keys, t))
+        if d.get("cv") in partial:
+            continue
         d["gold_tree"] = _env_of(d).get("gold_tree")
+        res = _result_of(d)
+        d["metrics"] = res.get("metrics") or {}           # 自动升基线比各护栏指标方向用（autoguard）
+        d["score_rev"] = res.get("score_rev", (res.get("env") or {}).get("score_rev"))
         d.pop("result", None)
         out.append(d)
     return out

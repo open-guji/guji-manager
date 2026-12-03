@@ -199,9 +199,6 @@ def test_existing_gaps_only_shrink():
 
 #: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
 PENDING_CV: dict[tuple[str, str], str] = {
-    ("open_guji_cv.steps.glyph_candidate", "open_guji_cv.hanzi.slices"): "cv#2392 未合",
-    ("open_guji_cv.steps.context_rank", "open_guji_cv.hanzi.slices"): "cv#2392 未合",
-    ("open_guji_cv.steps.glyph_analyzer", "open_guji_cv.hanzi.slices"): "cv#2392 未合",
 }
 
 

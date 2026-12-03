@@ -329,6 +329,8 @@ def write_deploy_record(overview_repo: Path, result: DeployResult, *,
         git_runner(overview_repo, ["add", "--", rel])
         commit = git_runner(overview_repo, ["commit", "-q", "-m", f"部署记录 {ts}", "--", rel])
         if commit.returncode == 0:
+            from .. import dryguard
+            dryguard.guard("部署记录 git push")
             for _ in range(2):
                 git_runner(overview_repo, ["pull", "-q", "--rebase", "--autostash"])
                 pushed = git_runner(overview_repo, ["push", "-q"])

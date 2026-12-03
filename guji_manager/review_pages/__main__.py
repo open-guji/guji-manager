@@ -13,7 +13,10 @@
   unconfirmed --items items.jsonl --results DIR   列出还没确认的项（逐项文档里没有、也没翻过去的）
   closeout-sum --results DIR                  收口单：各去向的格数合计
   pair-events TYPE --items X.items.json --results DIR --book B --out events.jsonl [--apply --batch 批名 --reviewer 名]
-                                            形近字对比卡（near_pair）/库内刻例审阅卡（lib_audit）结果 → relabel/evict/near_form/confirm 事件；
+                                            形近字对比卡（near_pair）/库内刻例审阅卡（lib_audit）结果 → relabel/evict/near_form/ok/confirm 事件；
+                                            lib_audit 翻过的页上没点的刻例出 ok（--no-ok 关）；撤库保留字（evict_keep）单列
+                                            <out>.keep_human.jsonl，--apply 时自动跑 keep-human（人裁不作废；--no-keep-human 关）；
+                                            每条事件带人裁来源（level=human, by=审查人, channel=console）；
                                             缺省只写说明文件复核，--apply 才追加本机事件日志（推库、出 g 另要用户点头）
   ref-check-items --cells c.jsonl --shrink-dir D --pages-dir D --out items.jsonl   整理本真错复核页 items（疑整理本错排最前，带邻格条）
   ref-check-apply --results DIR --out 改字.tsv   复核页结果 → 改字的格（格号、旧字、新字、备注）
@@ -147,6 +150,8 @@ def main(argv=None):
     p.add_argument("--book", required=True); p.add_argument("--out", required=True)
     p.add_argument("--source", default="review_pages"); p.add_argument("--apply", action="store_true")
     p.add_argument("--batch"); p.add_argument("--reviewer")
+    p.add_argument("--no-ok", action="store_true", help="lib_audit：翻过的页上没点的刻例不出 ok 事件")
+    p.add_argument("--no-keep-human", action="store_true", help="--apply 时不自动跑撤库保留字清单（keep-human）")
     a = ap.parse_args(argv)
 
     from . import build as build_mod, cards, ledger, preselect
@@ -366,16 +371,27 @@ def main(argv=None):
             tot[d.get("pick")] = tot.get(d.get("pick"), 0) + (d.get("n") or 0)
         print(json.dumps(tot, ensure_ascii=False))
     elif a.cmd == "pair-events":
+        from collections import Counter
         from . import pair_audit
         items = json.loads(Path(a.items).read_text(encoding="utf-8"))
         docs = pair_audit.read_docs(a.results)
-        fn = pair_audit.near_pair_decisions if a.type == "near_pair" else pair_audit.lib_audit_decisions
-        decs = fn(items, docs)
-        specs = pair_audit.to_specs(decs, a.book, f"{a.source}:{a.type}")
+        if a.type == "near_pair":
+            decs = pair_audit.near_pair_decisions(items, docs)
+        else:                                  # 翻过的页上没点的刻例＝ok（--no-ok 关）
+            decs = pair_audit.lib_audit_decisions(items, docs, with_ok=not a.no_ok)
+        source = f"{a.source}:{a.type}"
+        specs = pair_audit.to_specs(decs, a.book, source)
+        keep = pair_audit.keep_specs(decs, source)
         _write_jsonl(a.out, specs)
-        from collections import Counter
+        keep_path = Path(a.out).with_suffix(".keep_human.jsonl")
+        if keep:
+            _write_jsonl(keep_path, keep)
         print({"decisions": dict(Counter(r["status"] for r in decs)),
-               "events": {f"{k[0]}/{k[1]}": n for k, n in Counter((s_["kind"], s_["payload"].get("v")) for s_ in specs).items()}})
+               "events": {f"{k[0]}/{k[1]}": n for k, n in Counter((s_["kind"], s_["payload"].get("v")) for s_ in specs).items()},
+               "keep_human": len(keep)})
+        bad = [r["id"] for r in decs if r["status"] == "relabel_bad"]
+        if bad:
+            print(f"⚠ {len(bad)} 例点了「改成…」却没填不同的字，不出事件：{bad[:10]}")
         if a.apply:
             if not a.batch:
                 sys.exit("--apply 需要 --batch 批名")
@@ -385,13 +401,22 @@ def main(argv=None):
             from ..feedback.levels import provenance
             log = EventLog()
             base = log.latest_seq(a.batch) + 1
-            prov = provenance("human", a.reviewer, "console")      # 审查页上人点的；只给 confirm 加（glyph_audit 等不要求）
+            prov = provenance("human", a.reviewer, "console")      # 审查页上人点的：每条事件都带人裁来源（2026-12-02）
             evs = [make_event(a.batch, base + k, s_["kind"], EventTarget(step=s_["step"], unit="cell", key=s_["key"], book=s_["book"]),
-                              {**s_["payload"], **prov} if s_["kind"] == "confirm" else s_["payload"],
-                              actor="user", reviewer=a.reviewer) for k, s_ in enumerate(specs)]
+                              {**s_["payload"], **prov}, actor="user", reviewer=a.reviewer) for k, s_ in enumerate(specs)]
             print(f"追加 {log.append(evs)} 条到批 {a.batch}（还没消费；消费 route_and_consume，推库要用户点头）")
+            if keep and not a.no_keep_human:
+                from ..ops import keep_human as KH
+                rep = KH.run(keep_path, decided_by=a.reviewer, basis=f"审阅页「撤库保留字」点选（{source}；批 {a.batch}）",
+                             apply=True, batch=f"{a.batch}-keep", log=print)
+                print(KH.summary(rep))
+                if rep["refused"] or (rep.get("applied") or {}).get("errors"):
+                    sys.exit(f"撤库保留字清单没落完（见上），清单 {keep_path}；改好后 guji glyph-db keep-human --specs 重跑")
+            elif keep:
+                print(f"撤库保留字 {len(keep)} 例没落：guji glyph-db keep-human --specs {keep_path} --decided-by {a.reviewer} --basis … --apply")
         else:
-            print(f"dry-run：说明文件 → {a.out}；--apply --batch 批名 才追加事件日志")
+            print(f"dry-run：说明文件 → {a.out}" + (f"，撤库保留字清单 → {keep_path}" if keep else "")
+                  + "；--apply --batch 批名 --reviewer 名 才追加事件日志并跑 keep-human")
     elif a.cmd == "ledger":
         path = Path(a.ledger) if a.ledger else ledger.default_path()
         if a.action == "add":

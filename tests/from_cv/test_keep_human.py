@@ -204,3 +204,92 @@ def test_lib_ops_see_old_volume_names(tmp_path, monkeypatch):
     assert set(rows) == {"01:1:1:1", "01:1:1:2"} and rows["01:1:1:1"]["iid"] == "v2:vol01:1:1:1"
     st = LB.lib_state(db_path)
     assert "v2:01:1:1:1" in st["in_lib"] and "v2:vol01:1:1:1" in st["in_lib"]
+
+
+def test_evict_keep_text_keeps_human_ruling(tmp_path, monkeypatch):
+    """撤库保留字（审阅页 evict_keep，2026-12-02 史記自检批 1）：只撤刻例，人裁不作废；机器来路的照撤。"""
+    db_path, log = _setup(tmp_path, monkeypatch,
+                          [("v2:bk:1:1:1", "田", "human", 0), ("v2:bk:1:1:2", "城", "align", 1)],
+                          [("bk:1:1:1", "田", "2026-10-01T00:00:00Z")])
+    spec = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:bk:1:1:1", "keep_text": True, "old_char": "田"},
+                             {"v": "evict", "instance_id": "v2:bk:1:1:2", "keep_text": True, "old_char": "城"}])
+    rep = KH.run(spec, decided_by="Sheldon", basis="批1页撤库保留字", apply=True, log=lambda *_: None)
+    assert not rep["refused"] and rep["confirms"] == 0 and rep["applied"]["errors"] == [], rep
+    assert _chars(db_path) == {}
+    assert _stale(tmp_path) == ""                               # 没作废
+    assert human_chars("bk", log, bind=False) == {"bk:1:1:1": "田"}
+    evs = [e for e in EventLog(tmp_path / "feedback").read(rep["batch"])]
+    assert all(e.payload["keep_text"] and e.payload["keep_human"] and "twin" not in e.payload for e in evs)
+
+
+def test_evict_keep_text_refused_when_ruling_differs(tmp_path, monkeypatch):
+    db_path, _ = _setup(tmp_path, monkeypatch, [("v2:bk:1:1:1", "田", "human", 0)],
+                        [("bk:1:1:1", "由", "2026-10-01T00:00:00Z")])
+    spec = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:bk:1:1:1", "keep_text": True}])
+    rep = KH.run(spec, decided_by="S", basis="b", apply=True, log=lambda *_: None)
+    assert "applied" not in rep and "保留字" in rep["refused"][0]["why"]
+    bad = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:bk:1:1:1", "keep_text": True, "old_char": "由"}])
+    assert "旧字" in KH.run(bad, decided_by="S", basis="b", log=lambda *_: None)["refused"][0]["why"]
+    # 消费器同样把关（事件不经入口直写）
+    p = {"v": "evict", "instance_id": "v2:bk:1:1:1", "keep_human": True, "keep_text": True,
+         "basis": "b", "decided_by": "S", "list_sha": "x"}
+    ev = make_event("kh", 1, "glyph_audit", EventTarget(step="glyph_audit", unit="cell", key="v2:bk:1:1:1"), p)
+    r = glyph_audit([(ev, None)], db_path=str(db_path))
+    assert r.errors and "保留字" in r.errors[0]
+    assert _chars(db_path) == {"v2:bk:1:1:1": "田"} and _stale(tmp_path) == ""
+    # 没有 keep_text 又没 twin：仍按撤重复的闸拒
+    ev2 = make_event("kh", 2, "glyph_audit", EventTarget(step="glyph_audit", unit="cell", key="v2:bk:1:1:1"),
+                     {k: v for k, v in p.items() if k != "keep_text"})
+    assert "twin" in glyph_audit([(ev2, None)], db_path=str(db_path)).errors[0]
+
+
+def test_keep_text_spec_only_for_twinless_evict(tmp_path):
+    with pytest.raises(ValueError):
+        KH.load_specs(_specs(tmp_path, [{"v": "relabel", "instance_id": "v2:bk:1:1:1", "char": "別", "keep_text": True}]))
+    with pytest.raises(ValueError):
+        KH.load_specs(_specs(tmp_path, [{"v": "evict", "instance_id": "v2:bk:1:1:1", "twin": "bk:1:1:1", "keep_text": True}]))
+
+
+def test_pair_audit_evict_keep_goes_to_keep_list(tmp_path, monkeypatch):
+    """审阅页 evict_keep 不出普通事件（2026-12-02 起单列 keep-human 清单）；清单经 keep-human 落：人裁不作废。"""
+    from guji_manager.review_pages import pair_audit as PA
+    db_path, log = _setup(tmp_path, monkeypatch, [("v2:bk:1:1:1", "田", "human", 0)],
+                          [("bk:1:1:1", "田", "2026-10-01T00:00:00Z")])
+    decs = [{"id": "v2:bk:1:1:1", "cur": "田", "status": "evict_keep"},
+            {"id": "v2:bk:1:1:2", "cur": "城", "status": "evict"}]
+    specs = PA.to_specs(decs, "bk", "s:lib_audit")
+    assert [s["key"] for s in specs] == ["v2:bk:1:1:2"] and specs[0]["payload"]["review"]
+    keep = PA.keep_specs(decs, "s:lib_audit")
+    rep = KH.run(_specs(tmp_path, keep), decided_by="Sheldon", basis="b", apply=True, log=lambda *_: None)
+    assert not rep["refused"] and rep["applied"]["errors"] == []
+    assert _chars(db_path) == {} and _stale(tmp_path) == ""
+
+
+def test_pair_events_apply_provenance_ok_keep(tmp_path, monkeypatch):
+    """review-pages pair-events lib_audit --apply（2026-12-02 SJ／Sheldon 要）：每条事件带人裁来源；
+    翻过页没点的出 ok；evict_keep 单列清单、自动走 keep-human（人裁不作废）。"""
+    from guji_manager.review_pages.__main__ import main
+    db_path, _ = _setup(tmp_path, monkeypatch,
+                        [("v2:bk:1:1:1", "田", "human", 0), ("v2:bk:1:1:2", "田", "align", 1), ("v2:bk:1:1:3", "田", "align", 2)],
+                        [("bk:1:1:1", "田", "2026-10-01T00:00:00Z")])
+    items = tmp_path / "la.items.json"
+    items.write_text(json.dumps([dict(char="田", tiles=[dict(id=f"v2:bk:1:1:{k}") for k in (1, 2, 3)])]), encoding="utf-8")
+    res = tmp_path / "res"; res.mkdir()
+    (res / "i1.json").write_text(json.dumps(dict(id="v2:bk:1:1:1", char="田", how="click", v="evict_keep", t=1)), encoding="utf-8")
+    (res / "i3.json").write_text(json.dumps(dict(id="v2:bk:1:1:3", char="田", how="click", v="relabel", to="由", t=1)), encoding="utf-8")
+    (res / "s0.json").write_text(json.dumps(dict(kind="secs", page=0, secs=5, ids=[f"v2:bk:1:1:{k}" for k in (1, 2, 3)])), encoding="utf-8")
+    out = tmp_path / "ev.jsonl"
+    main(["pair-events", "lib_audit", "--items", str(items), "--results", str(res), "--book", "bk", "--out", str(out),
+          "--apply", "--batch", "la-b1", "--reviewer", "Sheldon"])
+    assert out.with_suffix(".keep_human.jsonl").exists()
+    log = EventLog(tmp_path / "feedback")
+    evs = log.read("la-b1")
+    assert sorted(e.payload["v"] for e in evs) == ["ok", "relabel"]
+    assert all(e.payload["level"] == "human" and e.payload["by"] == "Sheldon" and e.payload["channel"] == "console"
+               and e.actor == "user" for e in evs)
+    kh = log.read("la-b1-keep")
+    assert len(kh) == 1 and kh[0].payload["keep_text"] and kh[0].payload["decided_by"] == "Sheldon"
+    left = _chars(db_path)
+    assert "v2:bk:1:1:1" not in left and left["v2:bk:1:1:2"] == "田"     # 撤库保留字已撤；ok 的不动
+    assert _stale(tmp_path) == ""                                       # 人裁没作废
+    assert human_chars("bk", log, bind=False) == {"bk:1:1:1": "田"}

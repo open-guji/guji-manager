@@ -454,6 +454,12 @@ def test_near_form_narrowed(monkeypatch):
     assert _cls([cells[0]], lib=lambda ch: 1) == [R.LIB_SPARSE_DISSENT]
 
 
+def test_open_set_guard_is_near_form():
+    """cv #2415：glyph_match.open_set 降档格 guard 由复用 never_match 改成独立值 open_set，归类照旧算形近护栏。"""
+    cells = [Cell(id="v:1:1:1", char="丁", ref="甲", evidence={"guard": g}) for g in ("never_match", "open_set")]
+    assert _cls(cells, lib=lambda ch: 50) == [R.NEAR_FORM_GUARD, R.NEAR_FORM_GUARD]
+
+
 def test_ref_suspect_unit():
     """ref_suspect（A32 D01 11-06）：只比库首位与整理本字在整理本上下文里的相邻二字次数，整理本这一格自己不算。"""
     from collections import Counter

@@ -34,6 +34,8 @@
 - ``corpus/``（钉 sha 的语料，改写会让钉子对不上；cv 读时认 ``aliases``）、``feedback/lists/pending/``（待审单归
   ``ops/renumber`` 与网站归一）：只报不改，列在清单的 ``leftovers`` 里。
 
+已经改过名、产物目录漏改了负数补格号（`vol40:34:9:-1`，manager ≤0.7.69）的：照原命令带 ``--products`` 再跑一遍，有改名标记的新名目录就地补改（12-01）。
+
 已经改过名、用旧版工具（manager ≤0.7.1）做的书，用 ``--repair <当时的备份目录> --data-dir … --apply`` 补做上面新加的几类：
 按备份里的 ``rename-log.json`` 取改名表、``shamap.json`` 取产物 sha 对照表，只动数据目录，另存一份备份到 ``<备份>/repair-<时间>/``。
 
@@ -98,12 +100,13 @@ class Rewriter:
         self.amap = dict(amap)
         alt = "|".join(re.escape(k) for k in sorted(amap, key=len, reverse=True))
         ns = "|".join(INSTANCE_NS)
-        # 带前缀（`cols:01:171`）后面一段就够；不带前缀要像格号（册:页:列:格 或 册/页:…），免得误伤 "01:30" 这类时刻
+        # 带前缀（`cols:01:171`）后面一段就够；不带前缀要像格号（册:页:列:格 或 册/页:…），免得误伤 "01:30" 这类时刻。
+        # 列、格可以是负数：seed_admit 的补格 idx -1／-2…（`vol40:34:9:-1`，12-01 GM4 查出殿本改名包漏改）
         self._cell = re.compile(r'"(?:((?!(?:' + ns + r'):)[a-z][a-z0-9_]*:)(' + alt + r')([:/]\d)'
-                                r'|()(' + alt + r')((?::\d+){2}:\d|/\d))')
+                                r'|()(' + alt + r')(:\d+:-?\d+:-?\d|/\d))')
         self._field = re.compile(r'("(?:' + "|".join(BOOK_FIELDS) + r')"\s*:\s*)"(' + alt + r')"')
         # yaml：不带引号也认，要求后面至少还有三段（册:页:列:格），免得误伤时刻之类
-        self._yaml = re.compile(r'(?<![\w:~])(' + alt + r')(?=:\d+:\d+:\d)')
+        self._yaml = re.compile(r'(?<![\w:~])(' + alt + r')(?=:\d+:-?\d+:-?\d)')
 
     def json_text(self, t: str) -> tuple[str, int]:
         def cell(m):
@@ -137,6 +140,7 @@ class Plan:
     products_json: list[str] = field(default_factory=list)   # 产物页（改名后的路径）
     manifests: list[str] = field(default_factory=list)       # 各步 _manifest.jsonl
     renamed: dict[str, str] = field(default_factory=dict)    # 产物目录 新名 → 旧名
+    refix: dict[str, str] = field(default_factory=dict)      # 已改过名、补改漏网格号的产物目录 新名 → 旧名（带改名标记）
     products_root: Path | None = None
     rewrite_json: list[str] = field(default_factory=list)    # 数据目录里改内容的 jsonl（改名后的路径）
     rewrite_yaml: list[str] = field(default_factory=list)
@@ -177,6 +181,14 @@ def build_plan(amap: dict[str, str], data_dir: Path | None, products: Path | Non
             plan.manifests += [str(products / new / p.relative_to(products / old))
                                for p in sorted((products / old).rglob("_manifest.jsonl"))]
             plan.renamed[new] = old
+        elif products is not None and (products / new / MARKER).exists() and not (products / old).exists():
+            # 已改过名（旧版工具漏改了 `vol40:34:9:-1` 这类负数补格号，12-01）：就地补改，改名标记的 sha 对照表接着续
+            fix = [p for p in sorted((products / new).rglob("*.json"))
+                   if p.name != MARKER and rw.json_text(p.read_text(encoding="utf-8"))[1]]
+            if fix:
+                plan.products_json += [str(p) for p in fix]
+                plan.manifests += [str(p) for p in sorted((products / new).rglob("_manifest.jsonl"))]
+                plan.refix[new] = old
         if cache is not None and _move(plan, cache / old, cache / new):
             plan.stamps += [str(cache / new / p.relative_to(cache / old))
                             for p in sorted((cache / old).rglob("_stamps.json"))]
@@ -296,6 +308,19 @@ def apply(plan: Plan, backup: Path, shamap: dict[str, str] | None = None) -> dic
                                   "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "shamap": sub},
                                  ensure_ascii=False, indent=0), encoding="utf-8")
         log["files_created"] = log.get("files_created", []) + [str(mk)]
+    for new, old in plan.refix.items():
+        base = plan.products_root / new
+        mk = base / MARKER
+        _backup(mk, backup)
+        d = json.loads(mk.read_text(encoding="utf-8"))
+        sub = {o: cur[o] for path, o in orig.items() if path in pj and Path(path).is_relative_to(base)}
+        old_map = d.get("shamap") or {}
+        # 改名前 sha → 最新 sha；上次改名后的 sha → 最新 sha（改名后重跑过、manifest 记的是改名后 sha 的下游也认）
+        d["shamap"] = {**{k: sub.get(v, v) for k, v in old_map.items()}, **sub}
+        d.setdefault("refix", []).append({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "files": len(sub)})
+        mk.write_text(json.dumps(d, ensure_ascii=False, indent=0), encoding="utf-8")
+        if str(mk) not in log["files"]:
+            log["files"].append(str(mk))
     save_log()
     (backup / "shamap.json").write_text(json.dumps(prod_map, indent=0), encoding="utf-8")
     return log

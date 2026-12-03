@@ -98,6 +98,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     if gold is not None and spec.plan and not plan:
         return ("no_gold", f"{spec.id} 在 {book} 的金标里没有册 {vols}")
     args = dict(x.split("=", 1) for x in (a.arg or []))
+    cpin = args.pop("corpus_global", None)                 # 副本改钉（manager 自己的参数，不传给 cv bench、不进结果 args）
+    if cpin is not None:
+        if not str(cpin).isdigit():
+            raise R.Missing("corpus", f"--arg corpus_global 要是底库号（整数）：{cpin!r}")
+        cpin = int(cpin)
     st = R.frozen_stage(spec, args)
     if st:
         # 按步冻结包（cv #2379）：测试集仓有这本书 after-<st> 的索引就取包、解开；ctx.res["frozen"]＝索引目录
@@ -116,6 +121,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
     need = set(spec.needs)
     if need & {"config", "code", "raw", "products", "glyph_lib", "corpus", "models"}:   # corpus 要册配置里的钉子
         if not a.ws:
+            R.copy_pin_restore(cache, book)                # 上张单副本改钉后崩了没放回的先放回，否则 db pull 当本地改动拒拉
             R.evict(cache, book)                           # 先腾地方：执行机盘小，各书缓存不设上限会塞满（#18391）
         _t0 = time.time()
         ws = R.book_ws(book, cache, a.ws, update=not a.offline)
@@ -139,6 +145,14 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             if ren:
                 env["vol_alias"] = ren
         pv = R.pins(ws, dh, list(plan)) if plan else {}
+        if pv and cpin is not None:
+            if a.ws:
+                raise R.Missing("corpus", "副本改钉只在 bench 缓存副本上做；给了 --ws（本机工作区）不改它的钉")
+            # 老册钉的语料与新 cv 的引擎文件对不上时，在缓存副本里改钉底库（CV0 12-02；中心库不动、跑完放回）
+            env["corpus_copy_pin"] = R.copy_pin(ws, dh, cache, book, list(plan), cpin, pv)
+            res["copy_pin"] = book
+            env["pins_before_copy_pin"] = pv
+            pv = R.pins(ws, dh, list(plan))
         if pv:
             env["pins"] = pv                               # 整份钉子与来源层（同 guji job precheck），可原样复现
         if pv and spec.mode == "run":
@@ -163,12 +177,14 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             res["data"] = str(R.central(ws, dh, glyph=True, info=env.setdefault("central_pull_glyph", {})))
             env["glyph_pin"] = R.glyph_pins(ws, dh, list(plan), pv)
             env["glyph_pin_auto"] = True
+            res["glyph_lib"], env["glyph_lib_files"] = R.glyph_lib(ws, env["glyph_pin"], plan)
             _tick("glyph_pins", _t0)
         if "glyph_lib" in need:
             if not plan:
                 raise R.Missing("glyph_lib", f"{spec.id} 没给册清单（plan 或 --vol），不知道建哪版字形库")
             _t0 = time.time()
             env["glyph_pin"] = R.glyph_pins(ws, dh, list(plan), pv)
+            res["glyph_lib"], env["glyph_lib_files"] = R.glyph_lib(ws, env["glyph_pin"], plan)
             _tick("glyph_pins", _t0)
         if "raw" in need:
             n = 0
@@ -192,9 +208,9 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             res["products"] = str(link)
             env["products"] = labels
             _tick("products", _t0)
-    if "models" in need and not a.offline:
+    if not a.offline and models_wanted(need):
         _t0 = time.time()
-        env["models"] = R.models()                         # cv 模型表里缺的文件从 R2 补齐（`python -m open_guji_cv` 不自取）
+        fetch_models(need, env)
         _tick("models", _t0)
     if "bench5b" in need:
         res["bench5b"] = str(R.bench5b())
@@ -233,7 +249,10 @@ def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
     try:
         with R.lock(R.cache_root(a.cache), book):         # 同机同书备资源串行（书仓、db pull、钉版库都写同一缓存）
             ctx = prepare(spec, book, a, work, params=params)
-    except R.Missing as e:
+    except BaseException as e:
+        R.copy_pin_restore(R.cache_root(a.cache), book)    # 备资源半路断了：副本改钉不留
+        if not isinstance(e, R.Missing):
+            raise
         ctx0 = B.BenchCtx(book, _vols_arg(a), work, {}, env=_versions())
         r = B.skipped(spec, ctx0, str(e))
         return r, B.write_result(out, r)
@@ -243,7 +262,11 @@ def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
     with R.env(GUJI_DATA_HOME=ctx.res.get("data_home", ""), GUJI_WORKSPACE=ctx.res.get("ws", "")) \
             if ctx.res.get("ws") else R.env():
         try:
-            r = B.execute(spec, ctx, against=against)
+            try:
+                r = B.execute(spec, ctx, against=against)
+            finally:
+                if ctx.res.get("copy_pin"):                # 副本改钉跑完原样放回，不留给下一张单、不挡 db pull
+                    R.copy_pin_restore(R.cache_root(a.cache), ctx.res["copy_pin"])
         except LookupError as e:
             if str(e) != "no_gold":
                 raise
@@ -357,6 +380,8 @@ def cmd_fetch(a) -> None:
     if isinstance(ctx, tuple):
         print(f"∅ {ctx[1]}")
         sys.exit(2)
+    if ctx.res.get("copy_pin"):
+        R.copy_pin_restore(R.cache_root(a.cache), ctx.res["copy_pin"])   # fetch 只看资源，副本改钉看完就放回
     print(f"✓ {spec.id} · {a.book}：册 {'、'.join(ctx.vols) or '—'}")
     for k, v in ctx.res.items():
         print(f"    {k:10s} {v}")
@@ -410,10 +435,32 @@ def submit_jobs(a) -> None:
         print(f"看结果：guji job show {i}")
 
 
+def label_frozen_clash(spec, a) -> str | None:
+    """给了 --label（要量这份产物包的上游）、又没写 `--arg frozen=…`，而这个 bench 缺省从冻结包起跑：冻结包会静默顶掉
+    --label 的上游，两臂输入一样（12-01 vline_track 六书 A/B #19990–20031 汉书 02 两臂 0 列变）。返回报错文字，不冲突返回 None。"""
+    if not getattr(a, "label", None):
+        return None
+    args = dict(x.split("=", 1) for x in (a.arg or []))
+    if "frozen" in args:
+        return None
+    st = R.frozen_stage(spec, args)
+    if not st:
+        return None
+    return (f"{spec.id}：给了 --label {a.label}，但这个 bench 缺省从测试集冻结包 after-{st} 起跑，冻结包会顶掉 --label 的上游产物。"
+            f"要量这份包的上游加 --arg frozen=none；要用冻结包就别给 --label（CV0 12-01）")
+
+
 def cmd_run(a) -> None:
     B = _B()
     if any(x.split("=", 1)[0] == "update" for x in (a.arg or [])):
         sys.exit("guji bench 不写正式数据：不收 --arg update（要改金标走各 bench 原来的建数据集工具）")
+    for name in a.bench:
+        if legacy.is_legacy(name):
+            continue
+        for spec in B.expand([name]):
+            why = label_frozen_clash(spec, a)
+            if why:
+                sys.exit("✗ " + why)
     if getattr(a, "job", False):
         return submit_jobs(a)
     bad = 0
@@ -474,6 +521,11 @@ def _dataset_guards(B, spec, book, a) -> list:
         ds = R.dataset_root(a.dataset, cache=R.cache_root(a.cache), rels=[])
     except R.Missing:
         return []
+    if not (Path(ds) / "guards").is_dir():
+        # 本机测试集仓是没检出的克隆（或缺 guards/）时读不到登记，静默跳过会让只在 dataset 登记护栏的 bench
+        # 从护栏清单里消失（v0.10.14 漏了 read-3a-nearform·全唐文）。读不到就停，不出半截清单
+        raise SystemExit(f"✗ 测试集仓 {ds} 没有 guards/（没检出？）：读不到 dataset 登记的护栏，护栏清单会漏单。"
+                         f"先 git -C {ds} checkout <提交>，或用 --dataset 指一个完整检出的测试集仓")
     return f(spec.id, book, ds)
 
 
@@ -568,6 +620,27 @@ class _Baselines:
         return BL.compare(d, base, None if old_gt else self._ds())
 
 
+DRIFT_CLS = "书层换钉·需重冻"
+JOBLAYER_CLS = "单子层开关未入书层"
+
+
+def models_wanted(need: set) -> bool:
+    """要不要补模型：声明了 models，或要读册配置／跑步骤（cv 校验步骤参数时就会读模型文件：glyph_match 开了
+    sim_model 时算权重 sha，史記／汉书组配置 12-01 起钉 glyph_sim_wyg；执行机没这份文件整张跑崩，v0.10.12 #20468）。"""
+    return bool(need & {"models", "config", "code"})
+
+
+def fetch_models(need: set, env: dict) -> None:
+    """cv 模型表里缺的文件从 R2 补齐（`python -m open_guji_cv` 不自取）。声明了 models 的取不到就拦；
+    只是读配置／跑步骤顺带补的，取不到不拦，记 env["models_error"] 由 cv 自己报。"""
+    try:
+        env["models"] = R.models()
+    except R.Missing as e:
+        if "models" in need:
+            raise
+        env["models_error"] = str(e)[:300]
+
+
 def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = None) -> dict:
     """一张护栏单的判定：{why（护栏口径不过的原因）, bad（拦发版）, cls（五类）, reason, cmp}。
     金标变化不拦（交 GM2 重标），其余照旧 `_guard_bad`。"""
@@ -581,7 +654,90 @@ def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = 
     bad = bool(why)
     if cls == BL.NOGOLD and d.get("status") in ("ok", "regressed"):
         bad = False                                       # 金标变化·待重标：不算 ok 也不算 regressed，不拦（CV0 11-30）
-    return {"why": why, "bad": bad, "cls": cls, "reason": reason, "cmp": cmp}
+    drift = frozen_drift(d)
+    if drift and d.get("status") in ("ok", "regressed"):
+        # 冻结包上游参数指纹与现行书层不符（cv #2424 env.frozen_config_drift）：量的是旧钉的上游，归「书层换钉·需重冻」，
+        # 不算 rc 变化、不拦（CV0 12-01）；分数照记，重冻后重跑再判
+        bad = False
+    return {"why": why, "bad": bad, "cls": cls, "reason": reason, "cmp": cmp, "drift": drift, "joblayer": ""}
+
+
+def joblayer_cause(d: dict | None, pack_note=None, job_params=None) -> str:
+    """冻结包漂移的步若出自「单子 params 开了、书层没写」（CV0 12-01）：→「册:步.键、…」，否则空串。
+
+    认法：结果 env.frozen.sources 给出各册冻结包的来源产物包 → 包说明（`pack_note(book_id, 册, 包名)`）。
+    新执行方存包时在说明里写了「单子层参数未入书层：步.键」就直接用；老单子没写的，按说明末尾「（任务 #N）」
+    取那张单的 params（`job_params(N)`），漂移的步在它 params 里就算（老单子当时不核书层，有可能书层其实写了，
+    这里宁可单列让人看一眼）。查不到的册不算。"""
+    from ..jobs import params_note as PN
+    env = (d or {}).get("env") or {}
+    dr = env.get("frozen_config_drift") or {}
+    src = ((env.get("frozen") or {}).get("sources") or {})
+    if not isinstance(dr, dict) or not dr or not src or pack_note is None:
+        return ""
+    out = []
+    for v, steps in sorted(dr.items()):
+        x = src.get(str(v)) or {}
+        if not steps or not x.get("pack"):
+            continue
+        try:
+            note = pack_note(x.get("book_id"), str(v), x["pack"]) or ""
+        except Exception:  # noqa: BLE001 — 查不到就不认
+            continue
+        keys = PN.note_keys(note)
+        if not keys and job_params is not None and PN.note_job(note) is not None:
+            try:
+                ps = job_params(PN.note_job(note)) or {}
+            except Exception:  # noqa: BLE001
+                ps = {}
+            keys = {s: sorted(kv) for s, kv in ps.items() if isinstance(kv, dict) and kv}
+        alias = {"seed_admit": "char_decide", "char_decide": "seed_admit"}
+        hit = [f"{s}.{k}" for s in steps for k in (keys.get(s) or keys.get(alias.get(s, "")) or [])]
+        if hit:
+            out.append(f"{v}:{'、'.join(hit)}")
+    return "；".join(out)
+
+
+def _pack_note_fn():
+    """→ pack_note(book_id, 册, 包名)：读中心 R2 上产物包 manifest 的说明；取不到客户端回 None。"""
+    try:
+        from ..datastore import packs as P
+        src = P._client()
+    except Exception:  # noqa: BLE001
+        return None
+    cache: dict = {}
+
+    def note(book_id, vol, pack):
+        k = (book_id, vol, pack)
+        if k not in cache:
+            m = json.loads(P._call(src, "GET", f"{P._prefix(book_id, vol)}/{pack}/manifest.json", raw=True))
+            cache[k] = m.get("note") or ""
+        return cache[k]
+    return note
+
+
+def upstream_src(d: dict | None) -> str:
+    """上游从哪来（总表一列，CV0 12-01）：cv 记的 env.layout_from（frozen＝测试集冻结包）；没记就看取资源层的
+    env.frozen（冻结包）／env.products（产物包标签）。"""
+    env = (d or {}).get("env") or {}
+    lf = env.get("layout_from")
+    if lf:
+        return f"layout_from={lf}"
+    if env.get("frozen"):
+        fr = env["frozen"]
+        return f"冻结包 {fr.get('stage', '')}".strip() if isinstance(fr, dict) else "冻结包"
+    pk = env.get("products")
+    if isinstance(pk, dict) and pk:
+        return "包 " + "、".join(f"{v}:{l}" for v, l in sorted(pk.items()))[:120]
+    return "—"
+
+
+def frozen_drift(d: dict | None) -> str:
+    """结果 env.frozen_config_drift＝{册: [步]}（cv #2424）→「册:步、步；册:步」，没有回空串。"""
+    dr = ((d or {}).get("env") or {}).get("frozen_config_drift") or {}
+    if not isinstance(dr, dict):
+        return str(dr) if dr else ""
+    return "；".join(f"{v}:{'、'.join(map(str, s)) if isinstance(s, (list, tuple)) else s}" for v, s in sorted(dr.items()) if s)
 
 
 def _base_note(cmp: dict | None) -> str:
@@ -613,15 +769,29 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
         sel = [r for r in rows if r["cls"] == c]
         if not sel:
             continue
-        L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|"]
+        L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 上游 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|---|"]
         for r in sel:
-            L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} | "
-                     f"{str(r['reason']).replace('|', '／')[:200]} | {'金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else ''} |")
+            L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {r.get('src') or '—'} | {_base_note(r['cmp']).strip()} | "
+                     f"{str(r['reason']).replace('|', '／')[:200]} | {JOBLAYER_CLS if r.get('joblayer') else DRIFT_CLS if r.get('drift') else ('金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else '')} |")
         L.append("")
     moved = [r for r in rows if r["cls"] == BL.OK and r["cmp"] and r["cmp"].get("value_changed")]
     if moved:
-        L += [f"## 数值变了但 ok（{len(moved)}）", "", "| 单 | bench · 书 | 主指标 | 基线 |", "|---|---|---|---|"]
-        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {_base_note(r['cmp']).strip()} |" for r in moved]
+        L += [f"## 数值变了但 ok（{len(moved)}）", "", "| 单 | bench · 书 | 主指标 | 上游 | 基线 |", "|---|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {r.get('src') or '—'} | {_base_note(r['cmp']).strip()} |" for r in moved]
+        L.append("")
+    joblay = [r for r in rows if r.get("joblayer")]
+    if joblay:
+        L += [f"## {JOBLAYER_CLS}（{len(joblay)}）", "", ("> 冻结包漂移的步出自单子 params 开了、书层没写的键（来源产物包的单子）："
+                                                       "产物按单子参数出、书层复现不出，重冻消不掉；把键写进书层后再判。不拦。"), "",
+              "| 单 | bench · 书 | 判定 | 主指标 | 单子层键（册:步.键） |", "|---|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['pv']} | {r['joblayer']} |" for r in joblay]
+        L.append("")
+    drifted = [r for r in rows if r.get("drift") and not r.get("joblayer")]
+    if drifted:
+        L += [f"## {DRIFT_CLS}（{len(drifted)}）", "", ("> 结果 env.frozen_config_drift 非空（cv #2424）：冻结包上游的参数指纹与现行书层不符，"
+                                                    "量的是旧钉的上游，不算 rc 变化、不拦；按书重冻冻结包后重跑再判。"), "",
+              "| 单 | bench · 书 | 判定 | 主指标 | 冻结包不符（册:步） |", "|---|---|---|---|---|"]
+        L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['pv']} | {r['drift']} |" for r in drifted]
         L.append("")
     skipped = [r for r in rows if r.get("skip")]
     if skipped:
@@ -635,6 +805,22 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
     if trans:
         L += [f"比的是{BL.TRANSITION}的 {len(trans)} 张：" + "、".join(f"{r['bench']}·{r['book']}" for r in trans), ""]
     path.write_text("\n".join(L) + "\n", encoding="utf-8")
+
+
+def _write_judged(path: Path, rows: list[dict]) -> None:
+    """逐单判定写成 JSON（自动化编排读：判新回归、下一轮认「同前已知」）。"""
+    from . import autoguard as AG
+    keep = ("id", "bench", "book", "status", "cls", "bad", "why", "reason", "pv", "skip", "drift", "joblayer", "src")
+    out = []
+    for r in rows:
+        x = {k: r.get(k) for k in keep}
+        x["rcls"] = AG.reason_class(r)
+        c = r.get("cmp") or {}
+        x["base"] = {"run_id": (c.get("baseline") or {}).get("run_id"), "cv": (c.get("baseline") or {}).get("cv"),
+                     "kind": (c.get("baseline") or {}).get("kind"), "delta": c.get("delta"),
+                     "gold_changed": c.get("gold_changed")} if c else None
+        out.append(x)
+    path.write_text(json.dumps(out, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
 
 
 def cmd_guard(a) -> None:
@@ -755,6 +941,15 @@ def _job_result(db, S, jid: int) -> tuple[str, dict | None, int]:
     return j["status"], d, jid
 
 
+def _job_params(db, S, jid: int) -> dict:
+    """单子 spec 里的 params（{步: {键: 值}}）；查不到回空字典。"""
+    j = db(S.get, int(jid)) or {}
+    sp = j.get("spec") or {}
+    if isinstance(sp, str):
+        sp = json.loads(sp)
+    return sp.get("params") or {}
+
+
 def collect_guard(a, poll: int = 60) -> int:
     """读 --collect 清单，逐单取结果按护栏口径判；退出码 0 过、1 不过、2 还有没跑完的（没给 --wait）。"""
     from .._cv import jobs_spec as SP
@@ -772,6 +967,7 @@ def collect_guard(a, poll: int = 60) -> int:
         time.sleep(poll)
     bad = pend = 0
     bl, table = _Baselines(a), []
+    pnote = None
     for x, st, d, jid in rows:
         head = f"#{jid} {x['bench']} · {x['book']}"
         if st in SP.ACTIVE:
@@ -779,6 +975,10 @@ def collect_guard(a, poll: int = 60) -> int:
             pend += 1
             continue
         j = _judge(d, x["gold"], bl, job_status=st)
+        if j.get("drift"):
+            if pnote is None:
+                pnote = _pack_note_fn() or False
+            j["joblayer"] = joblayer_cause(d, pnote or None, lambda n: _job_params(db, S, n))
         if d is None:
             print(f"✗ {head}：单 {st}，没有 bench 结果——发版护栏按不过算（guji job show {jid}）")
             pvs = "—"
@@ -788,17 +988,23 @@ def collect_guard(a, poll: int = 60) -> int:
             sk = skip_note(d)
             if sk:
                 pvs += f"  {sk}"
+            if j.get("joblayer"):
+                pvs += f"  【{JOBLAYER_CLS}：{j['joblayer']}】"
+            elif j.get("drift"):
+                pvs += f"  【{DRIFT_CLS}：{j['drift']}】"
             mark = "✗" if j["bad"] else ("△" if j["why"] or j["cls"] != "ok" else STATUS_MARK.get(d.get("status"), "?"))
             print(f"{mark} {head}：{d.get('status')}【{j['cls']}】  {pvs}" + (f"——{'；'.join(j['why'])}" if j["why"] else "")
                   + _base_note(j["cmp"]))
         bad += j["bad"]
-        table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d), **j})
+        table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d),
+                      "src": upstream_src(d), "status": (d or {}).get("status") or st, **j})
     print(f"共 {len(rows)} 张：不过 {bad}、没跑完 {pend}、过 {len(rows) - bad - pend}")
     if not pend and table:
         f = Path(a.collect).expanduser()
         out = f.with_name(f.stem + "-总表初稿.md")
         _write_table(out, table, f"cv {man.get('cv')} 发版护栏总表（初稿，{man.get('stamp')}）")
         print(f"总表初稿：{out}")
+        _write_judged(f.with_name(f.stem + "-判定.json"), table)
     return 1 if bad else (2 if pend else 0)
 
 
@@ -890,11 +1096,22 @@ def _promote(a) -> None:
     tag_tree = _tree(repo, f"v{ver}", ["tag", f"v{ver}"])
     if not tag_tree:
         sys.exit(f"cv 仓 {repo} 取不到 tag v{ver}（还没发？或用 --cv-repo 指 cv 检出）")
-    db, trees, n_ok, skipped = S.DB(), {}, 0, []
+    auto = bool(getattr(a, "auto", False))
+    only = {int(str(i).lstrip("#")) for i in (getattr(a, "only_jobs", None) or [])}
+    no_promote = _no_promote_list(getattr(a, "hold_list", None)) if auto else {}
+    db, trees, n_ok, skipped, held, done, todo = S.DB(), {}, 0, [], [], [], []
+    bl = _Baselines(a) if auto else None
+    acc = bool(getattr(a, "accept_regressed", False))
+    if acc and (auto or not only):
+        sys.exit("--accept-regressed 只配 --only-jobs 点名的单（用户点卡认可变差的那几张），不配 --auto")
     for x in man["jobs"]:
         st, d, jid = _job_result(db, S, int(x["id"]))
+        if only and jid not in only and int(x["id"]) not in only:
+            continue
         head = f"#{jid} {x['bench']} · {x['book']}"
-        if d is None or d.get("status") != "ok":
+        if d is not None and d.get("status") == "regressed" and acc:
+            print(f"⚠ {head}：regressed，按 --accept-regressed 照升（用户认可变差）")
+        elif d is None or d.get("status") != "ok":
             skipped.append(f"{head}：{(d or {}).get('status') or st}，不升")
             continue
         e = d.get("env") or {}
@@ -913,16 +1130,62 @@ def _promote(a) -> None:
         if trees[g] != tag_tree:
             skipped.append(f"{head}：cv {g[:12] or '?'} 的树{'取不到' if trees[g] is None else '与 tag 不同'}，不升")
             continue
+        if auto:
+            why = _auto_hold(d, x, bl, no_promote)
+            if why:
+                held.append({"id": jid, "bench": x["bench"], "book": x["book"], "why": why,
+                             "pv": (d.get("primary") or {}).get("value"), "pname": (d.get("primary") or {}).get("name")})
+                print(f"△ {head}：{why}——留给用户点卡")
+                continue
         if a.dry_run:
             print(f"会升 {head}（cv {e.get('cv')}）")
             n_ok += 1
             continue
-        rid, how = P.promote(d, ver, job=jid)
-        print(f"✓ {head} → v{ver} 基线（{how} {rid}）")
+        todo.append((d, jid, x))
         n_ok += 1
+    if todo and not a.dry_run:
+        # 分批写、单批失败只重试该批、全部写完才落完成标记（CV0 12-01：D1 overloaded 两次让整批回滚）
+        got = P.promote_many([(d, jid) for d, jid, _ in todo], ver, tag_tree=tag_tree,
+                             batch=getattr(a, "promote_batch", None), accept_regressed=acc)
+        by = {jid: x for _, jid, x in todo}
+        for jid, rid, how in got:
+            x = by[jid]
+            print(f"✓ #{jid} {x['bench']} · {x['book']} → v{ver} 基线（{how} {rid}）")
+            done.append({"id": jid, "bench": x["bench"], "book": x["book"], "run_id": rid})
     for w in skipped:
         print(f"- {w}")
-    print(f"{'（只看）' if a.dry_run else ''}升 {n_ok} 张、不升 {len(skipped)} 张；tag v{ver} 树 {tag_tree[:12]}")
+    print(f"{'（只看）' if a.dry_run else ''}升 {n_ok} 张、不升 {len(skipped)} 张"
+          + (f"、留卡 {len(held)} 张" if auto else "") + f"；tag v{ver} 树 {tag_tree[:12]}")
+    if getattr(a, "promote_out", None):
+        Path(a.promote_out).expanduser().write_text(json.dumps(
+            {"version": ver, "tag_tree": tag_tree, "dry_run": bool(a.dry_run), "promoted": done, "held": held,
+             "skipped": skipped}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _no_promote_list(path) -> dict[tuple[str, str], str]:
+    """已知不升清单（CV0 12-01）：JSON 列表，每项 {bench, book[, why]}；返回 {(bench, book): why}。"""
+    if not path:
+        return {}
+    rows = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    return {(r["bench"], r["book"]): str(r.get("why") or "") for r in rows if r.get("bench") and r.get("book")}
+
+
+def _auto_hold(d: dict, x: dict, bl: "_Baselines", no_promote: set) -> str | None:
+    """`--auto`：这张 ok 结果为什么要留给用户点卡（见 autoguard.hold_reason）；None＝自动升。"""
+    from . import autoguard as AG
+    from . import baseline as BL
+    if (x["bench"], x["book"]) in no_promote:
+        w = no_promote[(x["bench"], x["book"])] if isinstance(no_promote, dict) else ""
+        return "在已知不升清单里" + (f"（{w}）" if w else "")
+    try:
+        if bl.conn is None:
+            from ..datastore import d1conn
+            bl.conn = d1conn.connect()
+        base = BL.find(d.get("bench"), d.get("book"), (d.get("env") or {}).get("cv"), conn=bl.conn)
+    except (Exception, SystemExit) as e:                  # noqa: BLE001
+        return f"取不到基线（{type(e).__name__}）"
+    cmp = BL.compare(d, base, None if (base or {}).get("gold_tree") else bl._ds()) if base else None
+    return AG.hold_reason(d, base, cmp, frozen_drift(d))
 
 
 def cmd_bench(a) -> None:
@@ -961,6 +1224,15 @@ def add_parser(sub) -> None:
     p.add_argument("--from", dest="from_manifest", default=None, metavar="清单", help="baseline --promote：guard 清单")
     p.add_argument("--allow-skipped", action="store_true",
                    help="--baseline／baseline --promote：结果有跳过页（metrics.skipped_pages>0）也照标基线（缺省不标）")
+    p.add_argument("--auto", action="store_true",
+                   help="baseline --promote：只自动升持平或变好的（autoguard 条件），其余列「留卡」不升")
+    p.add_argument("--accept-regressed", action="store_true",
+                   help="baseline --promote --only-jobs：点名的 regressed 单也升（用户点卡认可变差后用；错格另登 known）")
+    p.add_argument("--only-jobs", nargs="+", default=None, metavar="单号", help="baseline --promote：只升清单里这几张单")
+    p.add_argument("--hold-list", default=None, metavar="JSON", help="baseline --promote --auto：已知不升清单")
+    p.add_argument("--promote-batch", type=int, default=None, metavar="N",
+                   help="baseline --promote：每批写几张（缺省 GUJI_PROMOTE_BATCH 或 40）")
+    p.add_argument("--promote-out", default=None, metavar="JSON", help="baseline --promote：升／留卡／不升写成 JSON")
     p.add_argument("--cv-repo", default=None, help="baseline --promote：核树用的 cv 检出（缺省本机装的 cv）")
     p.add_argument("--note", default=None, help="配 --publish：一句说明；void：作废原因（必填）")
     p.add_argument("--timeout", type=int, default=900, help="老评测器超时秒数")

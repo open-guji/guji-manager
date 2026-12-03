@@ -21,6 +21,9 @@
   「恪」丢忄），或字所在那几行有成块墨落在所有字框外（DROP，cv bbox_drop：单字成列「制」丢刂）。覆盖行修不了 ERASE，要查 cv（书级开关
   `column_warp.inner_bar_span`、`cell_shrink.long_rule_outer_only`）；DROP 也可能是整字被判成半格（「使」的亻在半格框外），
   那种看图补覆盖行；排在需钉子之前，切分不回退闸照结构类算；
+- 字块格高离群 CTALL（2026-12-02，并入 `seg premain` 的 TALL）：cell_shrink 字块高 ≥ 本列正文字块中位 × 1.6，权重同 TALL，算结构。
+  cv `cell_size` 只比 row_segment 格高（≥1.7×），格框没并、字块并了两字时漏（脉经 2 册 69:5「發熱」「小堅」格高仅 1.5×）。
+  量过：脉经 2 册多标 2 列（1 真错 1 误报）、脉经 1 册 0、史記 42 册 1 列；`--no-cell` 时不算。
 - 原因码·看图：只有切分／对位类待审原因码（A1/A3/A4/A5/A6/A9）；
 - 已钉·复核：钉子列上有结构类 flag。钉子＝中心库人裁 manual-cells，加上册配置 `row_segment.page_map_overrides`
   （corpus 下 jsonl）里带 `cuts` 或 `slots` 的覆盖行（人核过的格线／格位，`drop` 行不算；全唐文 11-17）；
@@ -37,6 +40,7 @@
 seg_check:
   head_pages: 3                       # 每册前几页当卷首页单列（缺省 0）
   skip: {"01": "39-52,54,121,127,138-139", "04": "124"}   # 点名跳过的页：年表、卷首题署、整页御题印…
+  clip_end_low: true                  # 末格 CLIP 且边线压墨 0 只当提示（缺省关；殿本）
   hint_flags: [BLOCK]                 # 这本书只当提示的旗（缺省按 BOOK_HINT_FLAGS：史記 BLOCK；[] 全按结构）
 ```
 
@@ -164,9 +168,12 @@ def seg_causes(products_dir: Path, book: str) -> dict[tuple[int, int], list[tupl
 # ── 按列汇总 ────────────────────────────────────────────────────────────────
 
 def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], causes: dict, skip: set[int],
-              head_pages: int = 0, hint_flags: tuple[str, ...] = (), noref_pages: set[int] | frozenset = frozenset()) -> list[dict]:
+              head_pages: int = 0, hint_flags: tuple[str, ...] = (), noref_pages: set[int] | frozenset = frozenset(),
+              clip_end_low: bool = False) -> list[dict]:
     """cv 筛查的各张表＋原因码 → 按列一行（列、类、处置、结构分、装饰分、各项、例格）。
     `hint_flags`：这本书只当提示的旗（书级口径，`book_hint_flags`），计数改记 `<旗>_HINT`、不算结构分。
+    `clip_end_low`（`seg_check.clip_end_low`，缺省关）：末格 CLIP 且边线压墨为 0 的记 CLIP_LOW、只当提示（殿本 85 册 12 处末格 CLIP 看图全误报；
+    真切笔在殿本多不穿墨、边线压墨门槛量过会掉召回，所以不删旗，只降档，CV0 12-02 定）。
     `noref_pages`：册配置声明没有逐列参校的页（`noref_pages`），这些页上只有 pair 的对位串错记 ALIGN_NOREF、只当提示。"""
     col: dict = collections.defaultdict(collections.Counter)
     ex: dict = collections.defaultdict(list)
@@ -209,6 +216,11 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             for kind in str(r[3]).split(","):
                 col[k]["TALL" if kind == "tall" else "SHORT"] += 1
             ex[k].insert(0, f"格高离群 {r[4]}")
+    for r in rows.get("char_tall", []):         # seg_premain TALL：cell_shrink 字块高 ≥ 本列正文字块中位 × 1.6（并格的字块比格高离群更早露头）
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            col[k]["CTALL"] += 1
+            ex[k].insert(0, f"字块格高离群 {r[4]}")
     for r in rows.get("block_tall", []):
         if mine(r):
             k = (int(r[1]), int(r[2]))
@@ -236,6 +248,8 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             fl = DEFECT_FLAG.get(str(r[3]), str(r[3]))
             if fl == "FRAME" and "重" in str(r[4]):
                 fl = "FRAME_HEAVY"
+            if clip_end_low and fl == "CLIP" and "边线压墨 0.00" in str(r[4]) and "端末" in str(r[4]):
+                fl = "CLIP_LOW"
             col[k][fl] += 1
             ex[k].insert(0 if fl in ("MERGED", "CLIP") else len(ex[k]), f"{str(r[4]).split()[0]}{fl}")
     for r in rows.get("align_drift", []):       # cv eval/seg_screen.align_drift：对位串错·疑整列错位（R017）
@@ -289,7 +303,7 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
                 cn[f + "_HINT"] = cn.pop(f)
         hinted = [f for f in hint_flags if cn.get(f + "_HINT")]
         cause_n = sum(cn[a] for a in SEG_CAUSES)
-        struct = (cn["ORPH_mid"] * 5 + cn["JZW"] * 3 + cn["TALL"] * 3 + cn["BLOCK"] * 3 + cn["SHORT"] * 2 + cn["ORPH_head"]
+        struct = (cn["ORPH_mid"] * 5 + cn["JZW"] * 3 + cn["TALL"] * 3 + cn["CTALL"] * 3 + cn["BLOCK"] * 3 + cn["SHORT"] * 2 + cn["ORPH_head"]
                   + cn["MERGED"] * 3 + cn["CLIP"] * 2 + cn["PITCH"] * 2 + cn["HALF"] * 2 + cn["CUT"] * 2
                   + cn["ORPH_tail"] + cn["EDGE"]
                   + cn["PIN"] * 10 + cause_n * 2
@@ -304,7 +318,7 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "结构", "版式不符"
         elif pg:
             cls, act = ("结构" if struct else "装饰" if cosm else "提示" if cn["GEO_OK"] or cn["ALIGN_PAGE"] or cn["ALIGN_NOREF"]
-                         or cn["CUT_WEAK"] or hinted else "对位"), pg
+                         or cn["CUT_WEAK"] or cn["CLIP_LOW"] or hinted else "对位"), pg
         elif cn["ERASE"] or cn["DROP"]:
             cls, act = "结构", "cv丢笔"
         elif struct and k in pinned:
@@ -325,6 +339,8 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "提示", "对位串错·无逐列参校"
         elif cn["CUT_WEAK"]:
             cls, act = "提示", "劈字弱·笔画相触"
+        elif cn["CLIP_LOW"]:
+            cls, act = "提示", "末格切笔·边线无墨"
         elif hinted:
             cls, act = "提示", "书级提示"
         elif k in pinned:
@@ -492,6 +508,8 @@ def defect_rows(books: list[str], pages: set[int] | None, skip: dict[str, set[in
         opts = {"frame": True}
         print(f"⚠️ 同字对照切坏检测：认不出书（工作区 {ws or '未给'}，id {bid or '-'}）不在 SELFCHECK_BOOKS 里，按殿本口径跑"
               "（clip_edge_ink 0、查带框）；写本书这样会把长笔伸出格报成 CLIP，跑前给 -w <书仓>", file=sys.stderr)
+    if ws and book_config(ws).get("clip_end_low"):
+        opts = {**opts, "clip_end_tag": True}  # 只在开关开时给末端特征加「端末／端首」，关着 seg_defect 文字逐字不变
     out = []
     for b in books:
         pgs = [p for p in sd._pages_of(store, b) if (not pages or p in pages) and p not in _skip_for(b, skip)]
@@ -656,6 +674,19 @@ def dp_fail_hint(book: str, cols: list[tuple[int, int]], on: bool) -> list[str]:
             "（或 page_kinds 标 cover）再从 row_segment `--force` 重跑；不是空栏的看图钉。"]
 
 
+def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tuple]:
+    """premain 的 TALL（字块高 ≥ 本列字块中位 × `seg_premain.TALL_RATIO`）并进 seg check：行 (册, 页, 列, 'tall', 说明)。
+    cv 的 `cell_size` 只看 row_segment 的格高（≥ 1.7×），格框本身没并、字块并了两字（脉经 2 册 69:5「發熱」「小堅」，格高只有 1.5×）就漏；
+    premain 看 cell_shrink 字块高，所以能抓到。读不到 cell_shrink 的册（没跑到第三步的包）跳过。"""
+    from . import seg_premain
+    rows = []
+    for b in books:
+        for r in seg_premain.run([b], prod, set(), pages):
+            if r[3] == "TALL":
+                rows.append((r[0], r[1], r[2], "tall", r[4]))
+    return rows
+
+
 def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dict[str, set[int]] | None = None,
         head_pages: int = 0, cell_checks: bool = True, causes: bool = True, montage_limit: int = 60,
         ruler_tsv: Path | None = None, defect: bool = True, ws: Path | None = None) -> tuple[str, int]:
@@ -687,6 +718,8 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
             noref_all[b] = noref_pages(b, {int(r[1]) for r in rows.get("align_drift", []) if r[0] == b})
         except Exception:  # noqa: BLE001
             noref_all[b] = set()
+    if cell_checks:
+        rows["char_tall"] = char_tall_rows(books, pages, prod)
     if defect:
         rows["seg_defect"] = defect_rows(books, pages, skip, ws)
     write_seg_screen_report(rows, counts, out / "筛查")
@@ -700,7 +733,8 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
             cz = {k: v for k, v in cz.items() if k[0] in pages}
         stale = {(int(r[1]), int(r[2])) for r in rows.get("pin_stale", []) if r[0] == b}
         pinned = {k for k in pinned_all[b] if (not pages or k[0] in pages) and k not in stale}
-        allrows += aggregate(b, rows, pinned, cz, _skip_for(b, skip), head_pages, hint, noref_all.get(b, set()))
+        allrows += aggregate(b, rows, pinned, cz, _skip_for(b, skip), head_pages, hint, noref_all.get(b, set()),
+                             clip_end_low=bool(book_config(ws).get("clip_end_low")))
     allrows.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
     fields = ["列", "类", "处置", "结构分", "装饰分", "各项", "例格"]
     with open(out / "列清单.tsv", "w", encoding="utf-8", newline="") as f:

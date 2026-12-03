@@ -16,7 +16,9 @@
   target，含锚，换成新字；`reviewer`＝定的人），再写 `keep_human` 改标事件。消费器
   （`feedback/glyph_audit.py::_keep_human_error`）会再核一遍「最后一条人裁已是新字」，对不上就不做；
   旧切分留档的号（停放号、撤下号）坐标不是现行格，不写 confirm，也不作废；
-- 撤重复（evict）：要给 `twin`（留下的那份），消费器核同格、同字、同图块、留下的也是人裁来路。
+- 撤重复（evict）：要给 `twin`（留下的那份），消费器核同格、同字、同图块、留下的也是人裁来路；
+- 撤库保留字（evict＋`keep_text: true`，不带 twin；审阅页 evict_keep，2026-12-02 史記自检批 1）：只撤这份刻例，
+  格里的字不动。要这格最后一条人裁正是这份刻例的字；清单行可带 `old_char` 再核一遍库里的字。
 
 不加 `--apply` 只报告。做完要 `guji db sync -w <工作区>` 推库。事件都进 `<feedback>/events/` 的
 一个批次（缺省 `keep-human-<年月日>-<清单 sha 前 8 位>`），整批可查可撤。
@@ -55,14 +57,19 @@ def load_specs(path: str | Path) -> tuple[list[dict], str]:
                 raise ValueError(f"第 {n} 行 kind={d.get('kind')!r}，只认 glyph_audit")
             p = d["payload"]
             d = {"v": p.get("v"), "instance_id": p.get("instance_id") or d.get("key"),
-                 "char": p.get("char"), "twin": p.get("twin"), "note": p.get("source")}
+                 "char": p.get("char"), "twin": p.get("twin"), "note": p.get("source"),
+                 "keep_text": p.get("keep_text"), "old_char": p.get("char_self")}
         if d.get("v") not in ("relabel", "evict"):
             raise ValueError(f"第 {n} 行 v={d.get('v')!r}，只认 relabel／evict")
         if not d.get("instance_id"):
             raise ValueError(f"第 {n} 行没有 instance_id")
         if any(ch in str(d["instance_id"]) for ch in "*%?"):
             raise ValueError(f"第 {n} 行 instance_id 带通配符，只收显式格号")
-        out.append({k: d.get(k) for k in ("v", "instance_id", "char", "twin", "note")})
+        if d.get("keep_text") not in (None, True):
+            raise ValueError(f"第 {n} 行 keep_text 只能写 true")
+        if d.get("keep_text") and (d["v"] != "evict" or d.get("twin")):
+            raise ValueError(f"第 {n} 行 keep_text（撤库保留字）只给不带 twin 的 evict 用")
+        out.append({k: d.get(k) for k in ("v", "instance_id", "char", "twin", "note", "keep_text", "old_char")})
     if not out:
         raise ValueError("清单是空的")
     if len(out) > MAX_LINES:
@@ -74,13 +81,30 @@ def load_specs(path: str | Path) -> tuple[list[dict], str]:
     return out, sha
 
 
+def _shape(ev) -> str | None:
+    """人裁定的字：confirm 的 `shape`；人判文意裁定（ctx_ruling）的 `char`。"""
+    p = ev.payload or {}
+    return p.get("char") if ev.kind == "ctx_ruling" else p.get("shape")
+
+
 def _latest_confirms(keys: set[str]) -> dict:
-    """{字位 id: 最后一条人裁 confirm 事件}（只看带 shape 的 confirm）。"""
-    from .._cv import EventLog, replay_key
+    """{字位 id: 最后一条人裁事件}：带 shape 的 confirm，加人判的文意裁定（`is_human_ctx_ruling`，2026-12-01）。"""
+    from .._cv import EventLog, RulingLog, feedback_root, replay_key
+    from ..feedback.glyph_audit import event_key, is_human_ctx_ruling
     best: dict = {}
     for ev in EventLog().iter_all_cached():
         k = ev.target.key
         if ev.kind != "confirm" or k not in keys or not (ev.payload or {}).get("shape"):
+            continue
+        if k not in best or replay_key(ev) > replay_key(best[k]):
+            best[k] = ev
+    try:
+        rulings = list(RulingLog(feedback_root()).iter_all_cached())
+    except Exception:      # noqa: BLE001 —— 没有裁定库：只看 confirm
+        rulings = []
+    for ev in rulings:
+        k = event_key(ev.target.key)
+        if k not in keys or not is_human_ctx_ruling(ev) or not _shape(ev):
             continue
         if k not in best or replay_key(ev) > replay_key(best[k]):
             best[k] = ev
@@ -89,8 +113,14 @@ def _latest_confirms(keys: set[str]) -> dict:
 
 def plan(specs: list[dict], db) -> list[dict]:
     """逐行核，返回 [{…spec, ok, why, old_char, key, how, need_confirm, confirm_from}]。只读。"""
-    from ..feedback.glyph_audit import OLD_CUT, book_aliases, cell_key, event_key, same_cell
+    from ..feedback.glyph_audit import OLD_CUT, _human_ctx_chars, book_aliases, cell_key, event_key, same_cell
     amap = book_aliases()
+    # 人判的文意裁定也算人裁（2026-12-01 CV0）：普通 glyph_audit 会把这些格当人裁作废，所以这里也要放它们走 keep-human
+    ctx_h = _human_ctx_chars({event_key(s["instance_id"], amap) for s in specs if s.get("instance_id")}, amap)
+
+    def human(prov, iid) -> bool:
+        return str(prov) == "human" or (cell_key(iid)[1] != OLD_CUT and event_key(iid, amap) in ctx_h)
+
     rows = []
     for s in specs:
         r = dict(s, ok=False, why="")
@@ -100,8 +130,12 @@ def plan(specs: list[dict], db) -> list[dict]:
         r["key"] = event_key(iid, amap)          # 事件读出来的样子：册段已换新名（vol01→01）
         if a is None:
             r["why"] = "库里没有这个实例"
-        elif str(a[1]) != "human":
-            r["why"] = f"不是人裁来路（{a[1]}），用普通 glyph_audit 就不会作废人裁"
+        elif s.get("old_char") and s["old_char"] != a[0]:
+            r["why"] = f"清单写的旧字 {s['old_char']!r} 和库里的 {a[0]!r} 不一样"
+        elif s.get("keep_text") and not human(a[1], iid):
+            r["old_char"], r["ok"], r["machine"] = a[0], True, True   # 机器来路：撤了本来就不作废，照撤
+        elif not human(a[1], iid):
+            r["why"] = f"不是人裁来路（{a[1]}，也没有人判文意裁定），用普通 glyph_audit 就不会作废人裁"
         else:
             r["old_char"] = a[0]
             if s["v"] == "relabel":
@@ -111,6 +145,8 @@ def plan(specs: list[dict], db) -> list[dict]:
                     r["why"] = "新字与库里的字相同，不用改"
                 else:
                     r["ok"] = True
+            elif s.get("keep_text"):
+                r["ok"] = True                     # 「这格最后一条人裁是这个字」在下面核
             else:
                 t = s.get("twin") or ""
                 b = db.conn.execute("SELECT char, provenance FROM admissions WHERE instance_id=?", (t,)).fetchone()
@@ -118,7 +154,7 @@ def plan(specs: list[dict], db) -> list[dict]:
                     r["why"] = f"twin {t!r} 不是同一格的另一份实例"
                 elif b is None:
                     r["why"] = f"库里没有 twin {t}"
-                elif b[0] != a[0] or str(b[1]) != "human":
+                elif b[0] != a[0] or not human(b[1], t):
                     r["why"] = f"twin {t} 是 {b[0]}／{b[1]}，不是同字的人裁实例"
                 else:
                     r["ok"] = True
@@ -126,11 +162,19 @@ def plan(specs: list[dict], db) -> list[dict]:
     # 撤重复时，同一格的两份不能都撤
     gone = {r["instance_id"] for r in rows if r["ok"] and r["v"] == "evict"}
     for r in rows:
-        if r["ok"] and r["v"] == "evict" and r["twin"] in gone:
+        if r["ok"] and r["v"] == "evict" and r.get("twin") and r["twin"] in gone:
             r["ok"], r["why"] = False, "twin 也在撤的清单里，两份都撤会丢人裁"
-    # 改标：查这格最后一条人裁
-    keys = {r["key"] for r in rows if r["ok"] and r["v"] == "relabel" and r["how"] != OLD_CUT}
+    # 改标、撤库保留字：查这格最后一条人裁
+    keys = {r["key"] for r in rows if r["ok"] and (r["v"] == "relabel" or r.get("keep_text")) and r["how"] != OLD_CUT}
     last = _latest_confirms(keys) if keys else {}
+    for r in rows:
+        if not (r["ok"] and r.get("keep_text")) or r["how"] == OLD_CUT or r.get("machine"):
+            continue
+        ev = last.get(r["key"])
+        shape = _shape(ev) if ev else None
+        if shape != r["old_char"]:
+            r["ok"], r["why"] = False, (f"{r['key']} 最后一条人裁是 {shape!r}，不是库里这份的字 {r['old_char']!r}，"
+                                        "「保留字」对不上，要人看")
     for r in rows:
         if not (r["ok"] and r["v"] == "relabel"):
             continue
@@ -138,7 +182,7 @@ def plan(specs: list[dict], db) -> list[dict]:
         if r["how"] == OLD_CUT:
             continue
         ev = last.get(r["key"])
-        shape = (ev.payload or {}).get("shape") if ev else None
+        shape = _shape(ev) if ev else None
         if ev is None:
             r["ok"], r["why"] = False, f"{r['key']} 没有人裁 confirm，这个入口不管（先查它的人裁从哪来）"
         elif shape == r["char"]:
@@ -201,7 +245,11 @@ def _apply(rows: list[dict], batch: str, sha: str, by: str, basis: str, dbp) -> 
             src = r["confirm_from"]
             seq += 1
             same = [x["instance_id"] for x in rows if x["v"] == "relabel" and x["key"] == r["key"]]
-            ev = make_event(batch, seq, "confirm", src.target.model_copy(deep=True),
+            tgt = src.target.model_copy(deep=True)
+            if src.kind == "ctx_ruling":          # 人判文意裁定的格：照它的格写一条人裁 confirm（步骤记 char_decide）
+                tgt = EventTarget(step="char_decide", unit="cell", key=r["key"], book=src.target.book,
+                                  anchor=src.target.anchor)
+            ev = make_event(batch, seq, "confirm", tgt,
                             {"v": "confirm", "shape": r["char"], "source": "keep_human 改标（人裁不作废）",
                              "from_char": r["old_char"], "supersedes": src.id, "instance_ids": same, **common, **prov},
                             actor="user", reviewer=by)
@@ -219,7 +267,10 @@ def _apply(rows: list[dict], batch: str, sha: str, by: str, basis: str, dbp) -> 
                 p["confirm_event"] = conf_id[(r["key"], r["char"])]
         else:
             p["target"] = r["instance_id"]
-            p["twin"] = r["twin"]
+            if r.get("keep_text"):
+                p["keep_text"] = True
+            else:
+                p["twin"] = r["twin"]
         audits.append(make_event(batch, seq, "glyph_audit", tgt, p, actor="user", reviewer=by))
     elog.append(confirms + audits)
     res = glyph_audit([(e, None) for e in audits], db_path=str(dbp))

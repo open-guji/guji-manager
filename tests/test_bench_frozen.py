@@ -219,7 +219,7 @@ def test_promote_blocks_skipped_pages(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_tree", lambda repo, ref, fetch: "T")
     monkeypatch.setattr(_cv.jobs_store, "DB", lambda: None, raising=False)
     up = []
-    monkeypatch.setattr(P, "promote", lambda d, ver, job: (up.append(job), (f"r{job}", "改"))[1])
+    monkeypatch.setattr(P, "promote_many", lambda items, ver, **k: [(up.append(j), (j, f"r{j}", "改"))[1] for _, j in items])
     man = {"jobs": [{"id": 1, "bench": "cut-2d", "book": "98y6h42f41"}, {"id": 2, "bench": "cut-2d", "book": "988g3f0wsu"}]}
     cli._promote(_promote_args(tmp_path, man))
     out = capsys.readouterr().out
@@ -227,3 +227,100 @@ def test_promote_blocks_skipped_pages(tmp_path, monkeypatch, capsys):
     up.clear()
     cli._promote(_promote_args(tmp_path, man, allow=True))
     assert up == [1, 2]
+
+
+def test_promote_auto_holds_and_only_jobs(tmp_path, monkeypatch):
+    """--auto：持平或变好的自动升，变差／已知不升清单里的留卡写进 --promote-out；--only-jobs 只升点名的。"""
+    from guji_manager import _cv
+    from guji_manager.bench import autoguard as AG
+    from guji_manager.bench import baseline as BL
+    from guji_manager.bench import publish as P
+
+    def mk(v):
+        return {"status": "ok", "bench": "cut-2d", "book": "bk", "primary": {"name": "col_exact", "value": v},
+                "guards": [{"metric": "col_exact", "dir": "min", "limit": 0.5, "value": v, "status": "ok"}],
+                "metrics": {"col_exact": v}, "env": {"cv_git": "abc", "cv": "0.10.11.dev1+gabc"}}
+    res = {1: mk(0.9), 2: mk(0.8), 3: {**mk(0.9), "book": "b3"}}
+    monkeypatch.setattr(cli, "_job_result", lambda db, S, jid: ("succeeded", res[jid], jid))
+    monkeypatch.setattr(cli, "_cv_repo", lambda a: tmp_path)
+    monkeypatch.setattr(cli, "_tree", lambda repo, ref, fetch: "T")
+    monkeypatch.setattr(_cv.jobs_store, "DB", lambda: None, raising=False)
+    base = {"run_id": "b", "cv": "0.10.10", "primary_value": 0.85, "metrics": {"col_exact": 0.85}, "gold_tree": {"g": "1"}}
+    monkeypatch.setattr(BL, "find", lambda *a, **k: base)
+    monkeypatch.setattr(BL, "compare", lambda d, b, ds=None: {"gold_changed": False})
+    monkeypatch.setattr(cli._Baselines, "compare", lambda self, d: None)
+    import guji_manager.datastore.d1conn as D
+    monkeypatch.setattr(D, "connect", lambda: object())
+    up = []
+    monkeypatch.setattr(P, "promote_many", lambda items, ver, **k: [(up.append(j), (j, f"r{j}", "改"))[1] for _, j in items])
+    hold = tmp_path / "np.json"
+    hold.write_text(json.dumps([{"bench": "cut-2d", "book": "b3"}]), encoding="utf-8")
+    man = {"jobs": [{"id": i, "bench": "cut-2d", "book": res[i]["book"]} for i in (1, 2, 3)]}
+    a = _promote_args(tmp_path, man)
+    a.auto, a.hold_list, a.promote_out, a.only_jobs, a.dataset, a.cache = True, str(hold), str(tmp_path / "o.json"), None, None, None
+    cli._promote(a)
+    o = json.loads((tmp_path / "o.json").read_text(encoding="utf-8"))
+    assert up == [1] and [h["id"] for h in o["held"]] == [2, 3]
+    assert "变差" in o["held"][0]["why"] and "不升清单" in o["held"][1]["why"]
+    up.clear()
+    a.auto, a.only_jobs = False, ["#2"]
+    cli._promote(a)
+    assert up == [2]
+    assert AG.hold_reason(res[1], base, {"gold_changed": False}) is None
+
+
+def test_promote_accept_regressed_only_named(tmp_path, monkeypatch):
+    """--accept-regressed：只配 --only-jobs，点名的 regressed 单照升；不带时 regressed 不升；配 --auto 拒跑。"""
+    import pytest
+    from guji_manager import _cv
+    from guji_manager.bench import publish as P
+    res = {1: {"status": "regressed", "bench": "decide", "book": "bk", "metrics": {}, "env": {"cv_git": "abc"}},
+           2: {"status": "ok", "bench": "decide", "book": "bk2", "metrics": {}, "env": {"cv_git": "abc"}}}
+    monkeypatch.setattr(cli, "_job_result", lambda db, S, jid: ("succeeded", res[jid], jid))
+    monkeypatch.setattr(cli, "_cv_repo", lambda a: tmp_path)
+    monkeypatch.setattr(cli, "_tree", lambda repo, ref, fetch: "T")
+    monkeypatch.setattr(_cv.jobs_store, "DB", lambda: None, raising=False)
+    up, flags = [], []
+    monkeypatch.setattr(P, "promote_many", lambda items, ver, **k: (flags.append(k.get("accept_regressed")),
+                        [(up.append(j), (j, f"r{j}", "改"))[1] for _, j in items])[1])
+    man = {"jobs": [{"id": 1, "bench": "decide", "book": "bk"}, {"id": 2, "bench": "decide", "book": "bk2"}]}
+    a = _promote_args(tmp_path, man)
+    cli._promote(a)
+    assert up == [2]
+    up.clear()
+    a.only_jobs, a.accept_regressed = ["1"], True
+    cli._promote(a)
+    assert up == [1] and flags[-1] is True
+    a.only_jobs = None
+    with pytest.raises(SystemExit):
+        cli._promote(a)
+
+
+def test_promote_stmts_regressed_needs_accept():
+    from guji_manager.bench import publish as P
+
+    class C:
+        def cursor(self):
+            return self
+
+        def execute(self, *a):
+            self.q = a
+
+        def fetchall(self):
+            return [("rid1",)]
+    d = {"status": "regressed", "bench": "decide", "book": "bk", "env": {"cv_git": "abc", "cv": "0.10.19rc1"}}
+    import pytest
+    with pytest.raises(ValueError):
+        P._promote_stmts(d, "0.10.19", 5, C())
+    c = C()
+    rid, how, stmts = P._promote_stmts(d, "0.10.19", 5, c, accept_regressed=True)
+    assert rid == "rid1" and how == "改" and c.q[1][-1] == "regressed" and "用户点卡认可" in stmts[0][1][2]
+
+
+def test_known_in_baseline_not_matched():
+    from guji_manager.bench import autoguard as AG
+    e = {"bench": "decide", "book": "bk", "status": "regressed", "cls": "regressed", "in_baseline": True, "cells": ["1:2:3:4"]}
+    row = {"bench": "decide", "book": "bk", "status": "regressed", "cls": "regressed", "bad": True}
+    assert AG.known_keys(None, [e]) == {}
+    assert AG.verdict([row], AG.known_keys(None, [e]))["new_bad"] == [row]
+    assert AG.stale_known([], [e]) == []

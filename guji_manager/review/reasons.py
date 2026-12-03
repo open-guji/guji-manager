@@ -317,11 +317,16 @@ def _hand_pairs_from_cv() -> frozenset[tuple[str, str]]:
 _NEAR_PAIRS: frozenset[tuple[str, str]] | None = None
 
 
+#: 3a 降档格的库护栏值（evidence.guard）。open_set＝库外反证降档（cv #2415 起独立值，原先复用 never_match），
+#: 归类照旧算形近护栏，免得开了 glyph_match.open_set 的书这批格掉到别的原因去。
+LIB_GUARDS = ("conflict", "never_match", "open_set")
+
+
 def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    if c.evidence.get("guard") in ("conflict", "never_match"):
+    if c.evidence.get("guard") in LIB_GUARDS:
         return True
     if not c.has_ref:
         return False
@@ -564,15 +569,23 @@ def align_for_seed(seed: dict, align: dict | None) -> dict | None:
     没有备选列就原样返回（殿本等不受影响）。"""
     if not align:
         return align
-    cols = set(seed.get("alt_cols") or align.get("alt_cols") or [])
-    draft = align.get("alt_draft") or {}
-    if not cols or not draft:
+    from ..alt_cut import DEFAULT_ALT_ID, alt_cols_map
+    # alt_cols 两种形状：[列]（都用 a1）、{列: alt_id}（cv #2402 第四步挑了 a2／a3，落盘键是串）
+    ids = alt_cols_map(seed.get("alt_cols") or align.get("alt_cols"))
+    if not ids:
         return align
+    more = align.get("alt_more") or {}
+    drafts = {aid: ((align.get("alt_draft") or {}) if aid == DEFAULT_ALT_ID else ((more.get(aid) or {}).get("draft") or {}))
+              for aid in set(ids.values())}
+    if not any(drafts.values()):
+        return align
+    cols = set(ids)
     col_of = lambda cid: int(cid.split(":")[2])
     out = dict(align)
     out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols]
     out["coord"] = [c for c in align.get("coord") or [] if col_of(c["id"]) not in cols] + \
-                   [c for c in draft.get("coord") or [] if col_of(c["id"]) in cols]
+                   [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
+                    if ids.get(col_of(c["id"])) == aid]
     return out
 
 

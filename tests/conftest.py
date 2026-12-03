@@ -56,3 +56,26 @@ def pytest_ignore_collect(collection_path, config):
     if config.getoption("--cv-core", default=False) and _Path(collection_path).resolve() in _cv_indep(config):
         return True
     return None
+
+
+@pytest.fixture(autouse=True)
+def _event_stub_files(request, monkeypatch):
+    """推库事件模型校验（datastore.event_check，12-01）之前写的存储层测试：事件行是缺 ts／target 的桩，只测推拉、
+    差分、合并机制，不测事件本身。模块里写 ``EVENT_STUBS = True`` 的放行这道校验；校验本身见 tests/test_event_check.py。"""
+    if getattr(request.module, "EVENT_STUBS", False):
+        monkeypatch.setenv("GUJI_ALLOW_INVALID_EVENTS", "1")
+
+
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _dryguard_env_clean():
+    """演练闸靠环境变量，进了演练的测试不能漏给后面的测试（GM4 12-02）。"""
+    import os
+    before = os.environ.get("GUJI_DRY_RUN")
+    yield
+    if before is None:
+        os.environ.pop("GUJI_DRY_RUN", None)
+    else:
+        os.environ["GUJI_DRY_RUN"] = before

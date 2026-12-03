@@ -5,8 +5,10 @@
 
 做什么（每本书）：
 1. 查 web_inbox，找出有 cellreview 票的书（``--exclude`` 里的不管，如殿本、全唐文由原线程管）。
-2. 建工作区目录（``<WS_ROOT>/<ws 目录名>/.central.json``），没拉过库就 ``guji db pull``。
-3. ``guji collect --books auto``（写人裁事件、推库、定字落 book-text dev）。
+2. 建工作区目录（``<WS_ROOT>/<ws 目录名>/.central.json``），没拉过库就 ``guji db pull``（整拉）；本地有（actions/cache 带回来的）
+   就不在这里拉——``guji collect`` 有新票时自己先增量拉（``db pull`` 按基准 rev 只取之后改了的文件），没新票连库都不碰。
+3. ``guji collect --books auto --new-votes-only``（GM4 12-02 提速）：只收读票游标（工作区 ``reports/_collect/inbox_cursor/``）
+   之后有新票的册和上趟欠收的册，没新票秒结束；游标没有或读坏回全量。``COLLECT_FULL=1`` 回旧做法（全量＋``--fresh``）。
 4. 被「现格字块图拿不到」挡住的册：``guji source pull`` + ``guji products pack fetch --label rev-<单版>``，重试一次。
 5. 本轮有写人裁／写 book-text 的册：触发 kaiyuanguji-web 的 proofing-sync（只发这些册）。
 6. 把每本书的票账、被挡的册、要书线确认的格写进 ``$GITHUB_STEP_SUMMARY``（没有就打印）。
@@ -23,14 +25,17 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 DEFAULT_EXCLUDE = "96mid1ogzk,995ejelvk0"   # 殿本、全唐文：原收单线程在管
 
 
 def sh(cmd, cwd=None, env=None, check=False, timeout=3300):
+    t0 = time.time()
     r = subprocess.run(cmd, cwd=cwd, env=env, text=True, capture_output=True, timeout=timeout)
     out = (r.stdout or "") + (r.stderr or "")
+    print(f"[用时 {time.time() - t0:.0f}s rc={r.returncode}] {' '.join(str(c) for c in cmd)[:160]}", flush=True)   # 看哪一步慢（12-01 一轮 50 分钟）
     if check and r.returncode:
         raise SystemExit(f"命令失败：{' '.join(cmd)}\n{out[-2000:]}")
     return r.returncode, out
@@ -78,9 +83,13 @@ def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
     data_home = Path(env.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
     if not (data_home / "main" / ws_id / "feedback").exists():
         e = dict(env, GUJI_DATA_TOKEN=env.get("GUJI_DATA_TOKEN_READ") or env.get("GUJI_DATA_TOKEN", ""))
-        rc, out = sh(["guji", "db", "pull", "-w", str(ws)], env=e, timeout=3000)
-        if rc:                                      # 本地有未推文件会挡 pull；中心库为准，强拉
-            rc, out = sh(["guji", "db", "pull", "--force", "-w", str(ws)], env=e, timeout=3000)
+        for k in range(6):                          # 中心库偶发 5xx／超时（12-01 Worker 访问 D1 随机 500）：拉库幂等，多试几次
+            rc, out = sh(["guji", "db", "pull", "-w", str(ws)], env=e, timeout=3000)
+            if rc:                                  # 本地有未推文件会挡 pull；中心库为准，强拉
+                rc, out = sh(["guji", "db", "pull", "--force", "-w", str(ws)], env=e, timeout=3000)
+            if not rc:
+                break
+            time.sleep(10 * (k + 1))
         if rc:
             raise RuntimeError(f"db pull 失败：{out[-500:]}")
     return ws
@@ -106,9 +115,13 @@ def _extra_for(a, book_id):
 
 
 def run_collect(ws: Path, book_id: str, book_text: str, env, extra):
+    full = env.get("COLLECT_FULL", "").strip().lower() in ("1", "true", "yes")
+    dry = env.get("COLLECT_DRY", "").strip().lower() in ("1", "true", "yes")      # 演练：全量＋--dry-run，不写库、不动游标
     cmd = ["guji", "collect", "--books", "auto", "-w", str(ws), "--book-text", book_text,
-           "--text-id", book_id, "-j", "4", "--no-publish", "--fresh"] + extra
-    return sh(cmd, env=env)
+           "--text-id", book_id, "-j", "4", "--no-publish"] + (["--fresh"] if (full or dry) else ["--new-votes-only"]) \
+        + (["--dry-run"] if dry else []) + extra
+    # 演练是全量（--fresh），史記要超过 55 分钟；job 上限 120 分钟，留出装环境和 db pull 的时间
+    return sh(cmd, env=env, timeout=6000 if dry else 3300)
 
 
 def main():
@@ -141,6 +154,7 @@ def main():
     if a.dry_run:
         return
     publish: dict[str, set[str]] = {}
+    failed: list[str] = []                           # 有书出错或发站触发失败：整个 workflow 标红
     for book_id in sorted(voted):
         if book_id not in dirs:
             summary.append(f"- {book_id}：中心库 workspaces 里没有，跳过（票 {voted[book_id]} 条）")
@@ -169,14 +183,20 @@ def main():
             wrote = [r for r in led if num(r, "写人裁") or num(r, "写book-text")]
             still = [r["册"] for r in led if r.get("状态") == "blocked"]
             summary.append(f"## {book_id}（{dirs[book_id][1]}）：票 {voted[book_id]}，本轮有落格 {len(wrote)} 册，仍被挡 {still or '无'}")
+            dry_ = bool(os.environ.get("COLLECT_DRY"))
+            tail = [l for l in out.splitlines() if l.strip()][-(400 if dry_ else 12):]          # collect 输出末 12 行：看没落格是没新票、还是被挡；演练多留（要看「不采信」「blocked」原因）
+            summary.append("  collect 末尾：" + " ｜ ".join(l.strip()[:(500 if dry_ else 120)] for l in tail))
             confirm = re.findall(r"(?m)^\s+(?:落字≠人裁／手改|旧单票挡下)[^\n]*", out)
             summary += [f"- 待书线确认：{c.strip()}" for c in confirm[:30]]
             for r in wrote:
                 publish.setdefault(book_id, set()).add(r['册'].strip())   # 册号照台账原样（中心库现行写法：脉经/朱楓林集/北行 1，史記 01–42），不硬拼位数
         except Exception as e:                         # 一本书出错不挡别的书
-            summary.append(f"## {book_id}：出错 {type(e).__name__}: {str(e)[:300]}")
+            m = str(e)
+            summary.append(f"## {book_id}：出错 {type(e).__name__}: {m if len(m) <= 700 else m[:200] + ' …… ' + m[-480:]}")   # 保留末尾，异常原因在最后一行
+            failed.append(book_id)
 
-    if not a.no_publish:
+    # 演练（COLLECT_DRY）台账里的「写人裁/写book-text」是计划数，没真写；绝不能触发发站
+    if not a.no_publish and os.environ.get("COLLECT_DRY", "").strip().lower() not in ("1", "true", "yes"):
         genv = dict(env)
         if env.get("GH_TOKEN_WEB"):
             genv["GH_TOKEN"] = env["GH_TOKEN_WEB"]
@@ -185,11 +205,16 @@ def main():
             rc, out = sh(["gh", "workflow", "run", "proofing-sync.yml", "-R", "open-guji/kaiyuanguji-web",
                           "--ref", "main", "-f", "target=production", "-f", "parts=publish", "-f", f"only={only_arg}"], env=genv)
             summary.append(f"- 发站 {only_arg}：{'已触发' if rc == 0 else '触发失败 ' + out[-200:]}")
+            if rc:
+                failed.append(f"发站 {only_arg}")
     text = "\n".join(summary)
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
         Path(path).write_text(text, encoding="utf-8")
     print(text)
+    if failed:
+        print(f"失败：{'、'.join(failed)}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

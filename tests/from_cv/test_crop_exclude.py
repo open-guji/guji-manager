@@ -107,3 +107,62 @@ def test_confirm_and_not_a_char_invalidate_seed_admit():
               _ev("vol01:5:1:21", "not_a_char", {})):
         inv = [d for d in t.destinations(e) if d.consumer == "product_invalidate"]
         assert inv and inv[0].extra.get("step") == "seed_admit"
+
+
+# ── 后来的有字裁定撤排除行（CV0 12-02）────────────────────────────────
+
+def _later(key, payload, ts, seq=9, **extra):
+    e = _ev(key, "confirm", payload, seq=seq)
+    e.ts = ts
+    for k, v in extra.items():
+        setattr(e, k, v)
+    return e
+
+
+def _excluded(lst, key="vol01:114:8:20"):
+    e = _ev(key, "confirm", {"v": "figure", "level": "human", "by": "u", "channel": "console"})
+    e.ts = "2026-12-01T00:00:00Z"
+    crop_exclude(_pairs(e), list_path=str(lst))
+    rows = [json.loads(x) for x in lst.read_text(encoding="utf-8").splitlines()]
+    rows[0]["source_event"] = e.id
+    lst.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    return e
+
+
+def test_later_human_char_lifts_exclusion(lst):
+    _excluded(lst)
+    ev = _later("vol01:114:8:20", {"v": "confirm", "shape": "曰", "level": "human", "by": "u", "channel": "console"},
+                "2026-12-02T00:00:00Z")
+    res = crop_exclude(_pairs(ev), list_path=str(lst))
+    assert res.withdrawn == 1
+    assert lst.read_text(encoding="utf-8").strip() == ""
+    ret = [json.loads(x) for x in (lst.parent / "crop_exclusions_retired.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert ret[0]["instance_id"] == "vol01:114:8:20" and ret[0]["retired_event"] == ev.id
+    assert ret[0]["retired_by"] == "consume:char_confirm"
+
+
+def test_ai_char_needs_override_human(lst):
+    _excluded(lst)
+    plain = _later("vol01:114:8:20", {"v": "confirm", "shape": "曰", "level": "ai", "by": "m", "channel": "llm"},
+                   "2026-12-02T00:00:00Z", seq=10)
+    assert crop_exclude(_pairs(plain), list_path=str(lst)).withdrawn == 0
+    assert lst.read_text(encoding="utf-8").strip() != ""
+    ov = _later("vol01:114:8:20", {"v": "confirm", "shape": "曰", "level": "ai", "by": "m", "channel": "llm",
+                                   "override_human": True}, "2026-12-02T00:00:00Z", seq=11)
+    assert crop_exclude(_pairs(ov), list_path=str(lst)).withdrawn == 1
+
+
+def test_older_char_does_not_lift(lst):
+    _excluded(lst)
+    old = _later("vol01:114:8:20", {"v": "confirm", "shape": "曰", "level": "human", "by": "u", "channel": "console"},
+                 "2026-11-01T00:00:00Z", seq=12)
+    assert crop_exclude(_pairs(old), list_path=str(lst)).withdrawn == 0
+    assert lst.read_text(encoding="utf-8").strip() != ""
+
+
+def test_dry_run_does_not_touch_list(lst):
+    _excluded(lst)
+    ev = _later("vol01:114:8:20", {"v": "confirm", "shape": "曰", "level": "human", "by": "u", "channel": "console"},
+                "2026-12-02T00:00:00Z", seq=13)
+    res = crop_exclude(_pairs(ev), list_path=str(lst), dry_run=True)
+    assert res.withdrawn == 1 and lst.read_text(encoding="utf-8").strip() != ""

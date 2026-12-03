@@ -498,6 +498,30 @@ def cmd_draft(args) -> None:
     _print(f"→ {out}/drafts.jsonl、held.tsv、report.md、route.md、structure.tsv")
 
 
+#: 应急放行：AI 会话里确实要把**用户亲手给的**离线票文件写成人裁时设 1（写进说明，谁让写的）
+ALLOW_HUMAN_FILE_ENV = "GUJI_CELLVOTES_ALLOW_HUMAN_FILE"
+
+
+def _in_ai_session() -> bool:
+    """当前进程是不是 AI 会话（Claude Code 会话会设 ``CLAUDECODE``／``CLAUDE_CODE_SESSION_ID``）。"""
+    return bool(os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_SESSION_ID"))
+
+
+def ai_voter_gate(meta: dict, rows: list[dict]) -> list[str]:
+    """写票硬闸（2026-12-02，CV0／协调者定）：AI 会话从**离线票文件**（``--from``）写票时，投票人名必须带 ``-AI``，
+    否则按命名约定会被记成人裁（史記 SJ-cmp-1201 26 条、SJ-wiki-1130 18 条就是这样进库的）。
+    返回不合规行的格号；票来自中心库网站收件箱（真人在网站上投的）不查。"""
+    if not _in_ai_session() or str(meta.get("votes_from") or "").startswith("中心库网站收件箱"):
+        return []
+    from .feedback.levels import is_ai_by
+    bad = []
+    for r in rows:
+        bys = [b for b in str(r.get("by") or "").split("、") if b]
+        if r.get("level") == "human" or not bys or not all(is_ai_by(b) for b in bys):
+            bad.append(str(r.get("id") or "?"))
+    return bad
+
+
 def cmd_write(args) -> None:
     from ._cv import batches_root, feedback_root, verdicts_root
     from ._cv import EventLog
@@ -516,6 +540,11 @@ def cmd_write(args) -> None:
     if not rows:
         _print("没有可写的格")
         return
+    bad = ai_voter_gate(meta, rows)
+    if bad and not os.environ.get(ALLOW_HUMAN_FILE_ENV):
+        raise SystemExit(f"AI 会话从票文件写票，{len(bad)} 格的投票人名不带 -AI（会被记成人裁）：{'、'.join(bad[:10])}"
+                         f"{' …' if len(bad) > 10 else ''}。AI 自判请把投票人写成 <名字>-AI（记 level=ai）；"
+                         f"确是用户亲手给的票文件，设 {ALLOW_HUMAN_FILE_ENV}=1 并在批次说明里写明出处。")
     if not getattr(args, "no_cache_check", False):
         _check_patch_cache(args.book, rows)
     # 幂等键：同一份草稿重跑 write 不重复写（控制台写入路径按 payload.request_id 判重）
@@ -674,7 +703,19 @@ def cmd_rebase(args) -> None:
         except FileNotFoundError:
             return None
 
-    res = R.rebase_events(events, args.book, int(args.source_rev), get_table)
+    try:
+        from ._cv import book_source_rev_compat
+        compat = tuple(book_source_rev_compat(args.book))
+    except (ImportError, AttributeError):      # cv 还没有 source_rev_compat（#2515 前）：没有兼容 rev
+        compat = ()
+    excl: tuple = ()
+    if compat:
+        try:
+            from ._cv import book_source_rev_compat_exclude_pages
+            excl = tuple(book_source_rev_compat_exclude_pages(args.book))
+        except (ImportError, AttributeError):  # 有兼容 rev 却读不到排除页：宁可不认兼容（照常迁），不把排除页当已采信
+            compat = ()
+    res = R.rebase_events(events, args.book, int(args.source_rev), get_table, compat=compat, compat_exclude_pages=excl)
     R.write_report(res, Path(args.out), extra={"事件来源": where})
     _print(f"事件 {res.n_in} → 迁出 {len(res.events)}、不迁 {sum(res.skipped.values())}、待办 {len(res.pending)}  → {args.out}/report.md")
 
@@ -723,6 +764,8 @@ def add_parser(sub) -> None:
 
 
 def cmd_cellvotes(args) -> None:
+    from .feedback.lenient_events import install as _skip_bad_events
+    _skip_bad_events()                       # guji collect 设了 GUJI_EVENTS_SKIP_INVALID 才生效（读事件跳过坏行、记报告）
     if args.action == "draft":
         if getattr(args, "chapter", None) and not args.rev:
             args.rev = f"{args.chapter}-items"        # 整张单已撤：内部仍要一个标记串，用它认「这一趟按条目收」

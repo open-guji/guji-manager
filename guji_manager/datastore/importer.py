@@ -19,7 +19,9 @@ anchors）发现要删行就中止，除非显式 ``allow_delete``——防止�
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -38,6 +40,72 @@ PIECE_BYTES = 1_200_000
 
 class DeleteRefused(RuntimeError):
     pass
+
+
+class HumanVoidRefused(RuntimeError):
+    """这次推库会把新的「人裁作废标记」推上中心库（红线硬闸，2026-12-01 CV0 要、GM2 做）。"""
+
+
+class DanglingExemplarRefused(DeleteRefused):
+    """这次推库删实例、却留下同 id 的范本又没有撤例记录（悬空范本闸 a，2026-12-01 CV0 要、GM2 做）。"""
+
+
+#: 人裁作废标记文件（`feedback.glyph_audit._void_human_event` 追加；cv `lookup.stale_human_marks` 读）
+STALE_VERDICTS = "feedback/lists/stale_verdicts.tsv"
+#: 实推放行凭据：演练（``--dry-run``）报出的 ``voids.fingerprint``（``guji db push --approve-voids``）
+APPROVE_VOIDS_ENV = "GUJI_APPROVE_VOIDS"
+#: 悬空范本闸 a 的应急放行（只给知道自己在干什么的人：之后要用 ``datastore.dangling_exemplars`` 清掉）
+ALLOW_DANGLING_ENV = "GUJI_ALLOW_DANGLING_EXEMPLARS"
+GS_EXEMPLARS = "output/glyph_store/exemplars.jsonl"
+GS_EVICTIONS = "output/glyph_store/evictions.jsonl"
+
+
+def voids_fingerprint(cells: list[dict]) -> str:
+    """演练清单指纹：各工作区新增作废标记整行（排序）的 sha256 前 16 位。清单变一行，指纹就变，旧凭据不认。"""
+    h = hashlib.sha256()
+    for line in sorted(f"{c['ws']}\t{c['line']}" for c in cells):
+        h.update(line.encode("utf-8") + b"\n")
+    return h.hexdigest()[:16]
+
+
+def _new_void_lines(cur, ws: str, rows: list[Row], plan: Plan) -> list[dict]:
+    """这次推库让 ``stale_verdicts.tsv`` 多出来的行（库里没有、本地有）：每行一格人裁被作废。
+    只在这个文件真有改动时才读库里的原文比。"""
+    if not any(r.src_path == STALE_VERDICTS for r in plan.inserts + plan.updates):
+        return []
+    local = "".join(r.raw for r in sorted((r for r in rows if r.src_path == STALE_VERDICTS),
+                                          key=lambda r: r.src_line))
+    cur.execute("SELECT raw FROM file_chunks WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, STALE_VERDICTS))
+    central = "".join(str(r[0]) for r in cur.fetchall())
+    have = set(central.splitlines())
+    out = []
+    for ln in local.splitlines():
+        if ln.strip() and not ln.startswith("#") and ln not in have:
+            f = ln.split("\t")
+            out.append({"ws": ws, "cell": f[0], "cut": f[1] if len(f) > 1 else "",
+                        "reason": f[2] if len(f) > 2 else "", "line": ln})
+            have.add(ln)
+    return out
+
+
+def _dangling_after(cur, ws: str, by_tbl: dict[str, list[Row]], inst_plan: Plan,
+                    only_paths: set[str] | None) -> list[str]:
+    """推完以后会悬空的范本：这次删了的实例 id，范本还在（推完的样子），又没有撤例记录。
+    正常 ``evict_instance`` 同时删范本、记撤例，不会出现在这里。"""
+    gone = {k[0] for k in inst_plan.deletes}
+    if not gone:
+        return []
+    if only_paths is None or GS_EXEMPLARS in only_paths:
+        ex = {r.key[2] for r in by_tbl["glyph_exemplars"]}
+    else:
+        ex = {k[2] for k in load_existing(cur, "glyph_exemplars", ws)}
+    cand = gone & ex
+    if not cand:
+        return []
+    ev = {k[0] for k in load_existing(cur, "glyph_evictions", ws)}
+    if only_paths is None or GS_EVICTIONS in only_paths:
+        ev |= {r.key[0] for r in by_tbl["glyph_evictions"]}
+    return sorted(cand - ev)
 
 
 #: 字形库账本表：本地一整张表突然是空的、库里却有一大批，多半是本机 glyph.db／glyph_store 被删后重建成了空壳
@@ -269,7 +337,10 @@ class ImportReport:
     per_ws: dict = field(default_factory=dict)
     problems: dict = field(default_factory=dict)
     skipped: dict = field(default_factory=dict)
+    invalid_events: list = field(default_factory=list)   # 应急放行时记下的不合规事件（event_check）
     dry_run: bool = False
+    #: 这次推库新增的人裁作废标记（演练时看这里：n、fingerprint、cells、approved）；没有为 None
+    voids: dict | None = None
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
@@ -306,6 +377,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         conn.add_group([("INSERT INTO imports (import_id, source, git_commit, actor, rev_from) VALUES (?, ?, ?, ?, ?)",
                          [rep.import_id, source, commit, actor, rep.rev_from])])
         refused = []
+        voids: list[dict] = []
+        dangling: list[str] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
             by_tbl: dict[str, list[Row]] = {t: [] for t in TABLES}
@@ -325,6 +398,31 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     refused.append(f"{sc.ws}/{tbl}: 要删 {len(plan.deletes)} 行"
                                    f"（如 {plan.deletes[0]}）")
                 plans.append((sc.ws, tbl, plan, by_tbl[tbl]))
+                if tbl == "file_chunks":
+                    voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
+                elif tbl == "glyph_instances":
+                    dangling += [f"{sc.ws}/{i}" for i in _dangling_after(cur, sc.ws, by_tbl, plan, only_paths)]
+        from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
+        bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl == "events" for r in plan.inserts + plan.updates)
+        if bad_ev:
+            rep.invalid_events = [b.show() for b in bad_ev]
+            if os.environ.get(ALLOW_INVALID_ENV) != "1":
+                raise InvalidEventRefused(refuse_message(bad_ev))
+        if dangling and os.environ.get(ALLOW_DANGLING_ENV) != "1":
+            raise DanglingExemplarRefused(
+                f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："
+                f"{dangling[:10]}。撤例请走 evict_instance（同时删范本、记撤例）；确属要删，先修本地账本再推。")
+        if voids:
+            fp = voids_fingerprint(voids)
+            rep.voids = {"n": len(voids), "fingerprint": fp, "cells": voids,
+                         "approved": os.environ.get(APPROVE_VOIDS_ENV, "").strip() == fp}
+            if not dry_run and not rep.voids["approved"]:
+                shown = "；".join(f"{c['ws']}/{c['cell']}（{c['reason']}）" for c in voids[:20])
+                raise HumanVoidRefused(
+                    f"这次推库会作废 {len(voids)} 格人裁（{STALE_VERDICTS} 新增行），缺省拒推：{shown}"
+                    f"{' …' if len(voids) > 20 else ''}。\n"
+                    f"该保留人裁的格改用 guji glyph-db keep-human；确要作废，先 --dry-run 演练、把清单给用户看，"
+                    f"用户点头后带 --approve-voids {fp}（或 {APPROVE_VOIDS_ENV}={fp}）实推。清单变了指纹就变，要重新演练。")
         if refused:
             raise DeleteRefused("只追加的台账在这个提交里少了行，拒绝导入（确认无误再加 "
                                 "--allow-delete）：\n" + "\n".join(refused))
@@ -333,6 +431,27 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         # 写入顺序：先 workspaces（外键），删除倒序；「文件登记」（source_files、整文件 blob 表）放最后：
         # 大批分段提交时中途断了（Stale 等），文件还没登记，下次 push 照旧认为这些文件有改动、差分补齐（11-25 全唐文账推一半的坑）
         plans.sort(key=lambda x: x[1] in FILE_TABLES)
+        # 按文件同批（12-01 CV0 定缺省）：一个文件的数据行和它的文件登记（source_files 等）尽量进同一组，组按文件顺次提交；
+        # 文件太大一组装不下时登记放在它最后一段。中途断了，最多一个文件「行改了、登记没跟上」（以前是整次导入里所有文件），
+        # 别人 db pull 那一刻也最多碰上这一个文件。殿本 12-01 回填 level 时 D1 过载断在第 1 段，留下两个文件登记没跟上。
+        per_file = _per_file_groups(plans) if not dry_run else None
+
+        def emit_per_file():
+            if per_file is None or per_file.done:
+                return
+            per_file.done = True
+            for group in per_file.groups:
+                stmts = []
+                for (fws, ftbl), part in group:
+                    if ftbl not in typed_of:
+                        typed_of[ftbl] = [c for c in _columns(cur, ftbl) if c[0] != "ingested_at"]
+                    for r in part:
+                        if body_in_r2(r):
+                            bodies[sha256(r.raw.encode("utf-8"))] = r.raw
+                    prevs = revs.take(len(part))
+                    stmts += (_upsert_stmts(typed_of[ftbl], ftbl, fws, part, prevs)
+                              + _change_stmts(rep.import_id, ftbl, fws, per_file.plan_of[(fws, ftbl)], list(zip(prevs, part)), []))
+                conn.add_group(stmts)
         for ws, tbl, plan, rows in plans:
             st = rep.per_table.setdefault(tbl, Counter())
             st["rows"] += len(rows)
@@ -343,6 +462,12 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             w = rep.per_ws.setdefault(ws, Counter())
             w["changes"] += plan.n_changes
             if dry_run or not (plan.inserts or plan.updates or plan.moves or plan.deletes):
+                continue
+            if per_file is not None and (ws, tbl) in per_file.tables:
+                if tbl in FILE_TABLES:           # 数据表（含首灌整批的）都写完了，再按文件写「数据＋登记」
+                    emit_per_file()
+                for part in _pieces(plan.moves, size=lambda r: 200 + len(str(r.key))):
+                    conn.add_group(_move_stmts(tbl, ws, part))
                 continue
             if tbl not in typed_of:
                 typed_of[tbl] = [c for c in _columns(cur, tbl) if c[0] != "ingested_at"]
@@ -367,6 +492,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                                + _change_stmts(rep.import_id, tbl, ws, plan, list(zip(prevs, part)), []))
             for part in _pieces(plan.moves, size=lambda r: 200 + len(str(r.key))):
                 conn.add_group(_move_stmts(tbl, ws, part))
+        emit_per_file()                          # 没有登记表要改的情形
         if not dry_run:
             for ws, tbl, plan, _ in sorted(reversed(plans), key=lambda x: x[1] in FILE_TABLES):   # 删也是文件登记最后
                 for i in range(0, len(plan.deletes), 5000):
@@ -386,6 +512,63 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         for h, text in bodies.items():                 # 大文件原文先进 R2（内容寻址，导入失败也无害）
             conn.put_body(h, text)
     return rep
+
+
+#: 别的表外键指向的表：按文件同批时照旧在最前面整表写
+FK_PARENT_TABLES = frozenset({"workspaces", "books"})
+
+
+@dataclass
+class _PerFile:
+    tables: set                                  # 走按文件同批的 (ws, 表)
+    plan_of: dict                                # (ws, 表) → Plan
+    groups: list                                 # 每组 [((ws, 表), [行…]), …]，按顺序 add_group
+    done: bool = False
+
+
+def _per_file_groups(plans) -> _PerFile | None:
+    """把非首灌（不整批）的 upsert 按文件拆组：同一文件的数据行在前、它的文件登记行在后，能装进一段的同组提交。
+    首灌整批（``_is_bulk``）的表照旧整表写；没有数据行改动、只有登记要改的文件，登记照旧放最后。"""
+    if any(_is_bulk(plan) for _, _, plan, _ in plans):
+        return None                              # 首灌整批：照旧整表写、登记最后（顺序要跟外键走）
+    plan_of, by_file = {}, {}
+    data_tbls, file_tbls = set(), set()
+    for ws, tbl, plan, _ in plans:
+        ups = plan.inserts + plan.updates
+        if not ups or tbl in FK_PARENT_TABLES:  # 外键父表照旧先写
+            continue
+        plan_of[(ws, tbl)] = plan
+        (file_tbls if tbl in FILE_TABLES else data_tbls).add((ws, tbl))
+        for r in ups:
+            by_file.setdefault((ws, r.src_path), {}).setdefault((ws, tbl), []).append(r)
+    if not data_tbls:
+        return None
+    groups, tables = [], set(data_tbls)
+    size = lambda r: len(r.raw.encode("utf-8")) * 2 + 300  # noqa: E731  同 _pieces
+    for (ws, path), parts in by_file.items():
+        data = [(k, rows) for k, rows in parts.items() if k in data_tbls]
+        if not data:
+            continue                             # 只有登记变的文件：留给原来的「登记放最后」
+        reg = [(k, rows) for k, rows in parts.items() if k in file_tbls]
+        tables |= {k for k, _ in reg}
+        cur, n = [], 0
+        for k, rows in data + reg:
+            for piece in _pieces(rows):
+                b = sum(size(r) for r in piece)
+                if cur and n + b > PIECE_BYTES and k not in file_tbls:
+                    groups.append(cur)
+                    cur, n = [], 0
+                cur.append((k, piece))       # 登记行不另起组：跟在这个文件最后一段数据后面
+                n += b
+        if cur:
+            groups.append(cur)
+    # 走了按文件同批的登记表：剩下那些「只登记变」的文件行也得写——补成最后一组组
+    for k in [k for k in file_tbls if k in tables]:
+        done_paths = {p for (w, p), parts in by_file.items() if any(kk in data_tbls for kk in parts) and w == k[0]}
+        rest = [r for r in plan_of[k].inserts + plan_of[k].updates if r.src_path not in done_paths]
+        for piece in _pieces(rest):
+            groups.append([(k, piece)])
+    return _PerFile(tables=tables, plan_of=plan_of, groups=groups)
 
 
 #: 记「库里有这个文件、内容是哪版」的表：``workcopy`` 按它们判断本地文件推没推过，所以导入时最后写

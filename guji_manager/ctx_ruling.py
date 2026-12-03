@@ -64,8 +64,17 @@ def read_cells(path: Path) -> list[dict]:
 
 
 def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, model: str, seq0: int = 0,
-                 ts: str | None = None, anchors: dict[str, dict] | None = None) -> tuple[list, list[str]]:
-    """→ (事件, 提示)。取不到窗口的格不写。"""
+                 ts: str | None = None, anchors: dict[str, dict] | None = None,
+                 human_by: str | None = None) -> tuple[list, list[str]]:
+    """→ (事件, 提示)。取不到窗口的格不写。
+
+    ``human_by``（2026-12-01，CV0／GM2 定，同 cv #2412 `RulingStore.put(human_by=)`）：这批字其实是**人**判的
+    （快审页点选、人看图核）时给判的人名——事件记 `actor="user"`、`reviewer=<人名>`，payload 记 `level="human"`、
+    `by=<人名>`；`model` 照旧填来路。不给＝模型判的：payload 记 `level="ai"`、`by=<model>`（12-01 起，同 cv #2461）。"""
+    if human_by:
+        from .feedback.levels import is_ai_by
+        if is_ai_by(human_by):
+            raise SystemExit(f"--human-by 要写点按钮的人的账号，不能是 AI 名：{human_by!r}")
     from ._cv import RULING_KIND, RULING_OTHER, RULING_SOURCE, EventTarget, make_event, ruling_ctx_hash
     evs, notes = [], []
     ts = ts or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -85,9 +94,14 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
                    "subclass": subclass, "ref": ref or "", "admit_ok": r["conf"] == "high" and not other,
                    "gate": "by_cell"}
         payload.update((anchors or {}).get(r["id"]) or {})      # 格锚点：cells_sha（写裁定这一刻的产物戳）＋ref（裁定键长期方案③）
+        if human_by:
+            payload["level"], payload["by"] = "human", str(human_by)
+        else:       # 模型判的明写 ai（同 cv #2461 `RulingStore.put`：评测口径只读 level=ai／machine，不写就被当来源不明跳过）
+            payload["level"], payload["by"] = "ai", str(model)
         seq0 += 1
         evs.append(make_event(batch, seq0, RULING_KIND, EventTarget(step=RULING_STEP, unit="cell", key=r["id"], book=r["id"].split(":")[0]),
-                              payload, actor="model", ts=ts))
+                              payload, ts=ts,
+                              **({"actor": "user", "reviewer": str(human_by)} if human_by else {"actor": "model"})))
     return evs, notes
 
 
@@ -121,7 +135,8 @@ def cmd(a) -> int:
     except BaseException as e:  # noqa: BLE001 —— 老 cv／取不到切分戳：照旧写，只是没有锚点
         print(f"（没带格锚点：{type(e).__name__}: {str(e)[:100]}）", file=sys.stderr)
         anchors = {}
-    evs, notes = build_events(rows, win, batch=a.batch, subclass=a.subclass, model=a.model, seq0=seq0, anchors=anchors)
+    evs, notes = build_events(rows, win, batch=a.batch, subclass=a.subclass, model=a.model, seq0=seq0, anchors=anchors,
+                             human_by=getattr(a, "human_by", None))
     for n in notes:
         print("  " + n, file=sys.stderr)
     bad = check_events(evs, log)
@@ -147,7 +162,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--products", required=True, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")
-    p.add_argument("--model", default="claude-session", help="写进裁定的模型名")
+    p.add_argument("--model", default="claude-session", help="写进裁定的模型名（人判的也照填来路，如 user-quick-page）")
+    p.add_argument("--human-by", default=None, metavar="人名",
+                   help="这批字是人判的（快审页点选、人看图核）：记 actor=user、reviewer＝此人、payload.level=human、by＝此人。"
+                        "人判的一律带它，别只靠 --model 认人")
     p.add_argument("-w", "--workspace", default=None, help="工作区（定裁定库位置；缺省 GUJI_WORKSPACE）")
     p.add_argument("--ruling-dir", default=None, help="feedback 目录（下有 rulings/；给到 rulings 也行），缺省按工作区")
     p.add_argument("--fetch", action="store_true", help="先取各册产物包，只解 seed_admit、align_ref 到 --products（覆盖）")

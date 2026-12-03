@@ -91,6 +91,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ops_model_blobs": ("ops.model_blobs", None),
     "append_pin": ("core.corpus_pin", "append_pin"),
     "load_pins": ("core.corpus_pin", "load_pins"),
+    "corpus_pins_path": ("core.corpus_pin", "pins_path"),
     "release_pin": ("core.corpus_pin", "release_pin"),
     "core_corpus_files": ("core.corpus_files", None),
     "GlyphDB": ("clustering.glyph_db", "GlyphDB"),
@@ -141,6 +142,9 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "counts_as_human": ("feedback.events", "counts_as_human"),
     "counts_as_pin": ("feedback.events", "counts_as_pin"),   # cv b161293 事件分级（GM4）
     "event_level": ("feedback.events", "event_level"),
+    "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # crop_exclude 撤排除（#1613，12-02）：AI 有字裁定带 override_human
+    "book_source_rev_compat": ("core.event_files", "book_source_rev_compat"),   # cv #2515；旧 cv 没有，调用处退回空
+    "book_source_rev_compat_exclude_pages": ("core.event_files", "book_source_rev_compat_exclude_pages"),   # cv #2515
     "BookLedger": ("variant_ledger", "BookLedger"),
     "has_products": ("utils.bootstrap", "has_products"),
     "ImageCache": ("products.cache", "ImageCache"),

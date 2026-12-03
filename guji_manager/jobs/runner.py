@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from . import board as BOARD
+from . import items as bench_items
 from . import book_repo as BR
 from . import exit_trace as XT
 from . import safe_checkout as SC
@@ -350,6 +351,32 @@ class Job:
         mark.write_text(json.dumps({"sig": sig, "ws": self.ws, "override": self.prep_override, "at": time.time()},
                                    ensure_ascii=False), encoding="utf-8")
 
+    def pin_book_code(self) -> None:
+        """spec `book_code`：把书仓 code/ 换成钉的提交、核与 k<N> 清单一致（`book_code_pin.swap`）；收尾 `unpin_book_code` 还原。"""
+        bc = self.spec["book_code"]
+        if self.dry:
+            self.ev(f"（演练）书级代码 code/ 换成书仓提交 {bc['rev'][:10]}（k{bc['k']}）")
+            return
+        from . import book_code_pin as BCP
+        self.code_pinned = True                  # 先记：换到一半失败也要还原
+        try:
+            msg = BCP.swap(Path(self.ws or "."), bc["rev"], bc["k"])
+        except (BCP.PinError, OSError, subprocess.SubprocessError) as e:
+            raise StageError("failed", f"钉书级代码失败：{redact(str(e))[-500:]}") from None
+        self.db(S.add_result, self.id, self.aid, "check", "book_code", data={"k": bc["k"], "rev": bc["rev"]})
+        self.ev(msg, data={"book_code": bc})
+
+    def unpin_book_code(self) -> None:
+        if not getattr(self, "code_pinned", False):
+            return
+        from . import book_code_pin as BCP
+        try:
+            BCP.restore(Path(self.ws or "."))
+            self.code_pinned = False
+            self._w("[runner] 书级代码 code/ 已还原回书仓 HEAD")
+        except Exception as e:  # noqa: BLE001 —— 还原失败只记；下一张单的准备段会 reset 书仓
+            self._w(f"[runner] ⚠ 书级代码 code/ 还原失败（下一张单准备时会 reset）：{e}")
+
     def ensure_book_repo(self, ws_repo: str) -> None:
         """准备脚本之前先把书仓取好（与 bench 取资源共用 `book_repo`）：缺仓浅克隆 main，已有按显式引用取远端 main
         并 ls-remote 核对（11-29 漢書 #18431 缺仓、史記 #18425 停旧）。读不了的私有仓明确报「缺凭据」，不另找办法取。
@@ -506,6 +533,26 @@ class Job:
         self.ev("收尾目录 seed_admit/→char_decide/ 原地改名（cv 改名版配老册，免整册重算）："
                 + redact(out.strip().splitlines()[-1] if out.strip() else "")[:300])
 
+    def _params_not_in_book(self) -> None:
+        """单子 params 覆盖了书层没写的键：记一笔、打警告，不拦（CV0 12-01，见 `params_note`）。读不到书层只记一笔。"""
+        from . import params_note as PN
+        sp = self.spec
+        if self.dry or not self.ws:
+            return
+        r = subprocess.run([str(VENV / "bin" / "python"), "-c", PN.LAYERS_PROBE, sp["book"]], capture_output=True,
+                           text=True, env=self.env(), cwd=str(self.dir), timeout=120)
+        ls = PN.parse_probe(r.stdout) if r.returncode == 0 else None
+        if ls is None:
+            self.ev("读不到书层配置，没核单子 params 是否已入书层：" + redact((r.stderr or r.stdout).strip()[-300:]),
+                    level="warn")
+            return
+        miss = PN.not_in_book(sp.get("params"), ls)
+        self.params_miss = miss
+        if miss:
+            self.db(S.add_result, self.id, self.aid, "check", "params_not_in_book",
+                    data={"book": sp["book"], "keys": miss})
+            self.ev(PN.message(sp["book"], miss), level="warn")
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._migrate_decide_name()
@@ -518,6 +565,7 @@ class Job:
             args.append("--force")
         if sp.get("params"):
             args += ["--params", json.dumps(sp["params"], ensure_ascii=False)]
+            self._params_not_in_book()
         # 册级覆盖在内存里叠：准备时的改值（cv_version 等）＋需求单的 book_overrides，合成一份给 --override
         # （旧版 cv 的 --override 会顶掉环境变量里的，所以这里自己合，不靠 CLI 合）
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
@@ -642,8 +690,7 @@ class Job:
             txt = items.read_text(encoding="utf-8") if items.is_file() else ""
             self.db(S.add_result, self.id, self.aid, "output", f"bench {d['bench']} · {d['book']}",
                     data={"result": d, "report": rep.read_text(encoding="utf-8")[:20_000] if rep.is_file() else None,
-                          "items_head": txt[:200_000], "items_total": txt.count("\n"),
-                          "items_truncated": len(txt) > 200_000})
+                          **bench_items.pack(txt)})
             pv = (d.get("primary") or {})
             self.ev(f"{d['bench']} · {d['book']}：{d['status']}  {pv.get('name')}={pv.get('value')}  n={d.get('n')}"
                     + (f"（{d['reason'][:200]}）" if d.get("reason") else ""))
@@ -686,6 +733,10 @@ class Job:
         if self.att["n"] > 1:
             change += f"-a{self.att['n']}"
         note = (sp["output"].get("note") or sp.get("why") or "").strip()
+        miss = getattr(self, "params_miss", None)
+        if miss:                                          # 护栏总表认这个前缀，把冻结包漂移归「单子层开关未入书层」
+            from . import params_note as PN
+            note = f"{note}；{PN.NOTE_TAG}{PN.fmt(miss)}".lstrip("；")
         note = f"{note}（任务 #{self.id}）".strip()
         args = ["products", "pack", "push", sp["book"], "--change", change, "--note", note, "-w", self.ws or ""]
         if getattr(self, "diff_dir", None):
@@ -730,6 +781,8 @@ class Job:
                 self.step("base", self.base)
                 self.step("uid", lambda: self.uid_sync(strict=True))
             elif sp["kind"] in ("rerun", "ab"):
+                if sp.get("book_code"):
+                    self.step("code", self.pin_book_code)
                 if sp["base"]:
                     self.step("base", self.base)
                     if sp["base"] == "main":
@@ -768,6 +821,7 @@ class Job:
             self._stop.set()
             if self.proc and self.proc.poll() is None:
                 os.killpg(self.proc.pid, signal.SIGTERM)
+            self.unpin_book_code()
         self.log.close()
         tail = redact((self.dir / "run.log").read_text(encoding="utf-8", errors="replace")[-8000:])
         self.env_failed = bool(err and err.startswith("环境："))

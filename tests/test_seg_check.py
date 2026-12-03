@@ -232,3 +232,43 @@ def test_dp_fail_cols_and_hint(tmp_path):
     assert sc.dp_fail_cols(tmp_path, "2") == []
     assert "blank_column_grid: true" in sc.dp_fail_hint("1", got, False)[0]
     assert sc.dp_fail_hint("1", got, True) == [] and sc.dp_fail_hint("1", [], False) == []
+
+
+def test_char_tall_counts_as_structure():
+    """premain TALL 并进 seg check：字块格高离群记 CTALL，算结构（权重同 TALL），已钉列记「已钉·复核」。"""
+    rows = {"char_tall": [("b", 5, 1, "tall", "格4 高249＝1.71×中位 146"), ("b", 5, 2, "tall", "格3 高300＝1.7×中位 176")]}
+    out = {r["列"]: (r["处置"], r["结构分"]) for r in sc.aggregate("b", rows, {(5, 2)}, {}, skip=set())}
+    assert out == {"b:5:1": ("需钉子", 3), "b:5:2": ("已钉·复核", 3)}
+
+
+def test_clip_end_low_only_demotes_when_switched_on():
+    """末格 CLIP 且边线压墨 0：缺省仍按结构报；clip_end_low 开了降成提示。边线有墨的、列首的不动。"""
+    rows = {
+        "seg_defect": [("b", 5, 1, "clipped", "21 同字墨高 0.78 宽 0.98（参照 16 个） 边线压墨 0.00 端末"),
+                       ("b", 5, 2, "clipped", "21 同字墨高 0.70 宽 0.98（参照 16 个） 边线压墨 0.35 端末"),
+                       ("b", 5, 3, "clipped", "1 同字墨高 0.78 宽 0.98（参照 16 个） 边线压墨 0.00 端首")],
+        "edge_ink": [], "edge_frame_only": [],
+    }
+    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert off == {"b:5:1": "需钉子", "b:5:2": "需钉子", "b:5:3": "需钉子"}
+    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_end_low=True)}
+    assert on == {"b:5:1": "末格切笔·边线无墨", "b:5:2": "需钉子", "b:5:3": "需钉子"}
+
+
+def test_defect_rows_end_tag_only_when_clip_end_low_on(monkeypatch, tmp_path):
+    """clip_end_low 关着：传给 seg_defect 的选项不带 clip_end_tag（特征文字逐字不变）；开着才带。"""
+    from guji_manager import seg_check as sc
+    from guji_manager.review import seg_defect as sd
+    import guji_manager._cv as cv
+    seen = []
+    monkeypatch.setattr(sd, "book_flags", lambda b, store, cache, opts, pages=None: (seen.append(dict(opts)) or ([], {})))
+    monkeypatch.setattr(sd, "_pages_of", lambda store, b: [1])
+    monkeypatch.setattr(sd, "book_id_of", lambda ws: "")
+    monkeypatch.setattr(cv, "ProductStore", lambda p: None)
+    monkeypatch.setattr(cv, "ImageCache", lambda p: None)
+    monkeypatch.setattr(cv, "products_root", lambda: tmp_path)
+    monkeypatch.setattr(cv, "cache_root", lambda: tmp_path)
+    for on in (False, True):
+        monkeypatch.setattr(sc, "book_config", lambda ws, on=on: {"clip_end_low": True} if on else {})
+        sc.defect_rows(["b"], None, {}, tmp_path)
+    assert "clip_end_tag" not in seen[0] and seen[1].get("clip_end_tag") is True

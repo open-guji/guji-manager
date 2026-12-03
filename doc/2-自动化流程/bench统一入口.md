@@ -81,7 +81,21 @@ Sheldon 11-28 定：建 `bench_runs` 表，只有带 `--publish` 才写（`run`�
 - **护栏取哪条**：跑 rc／dev（cv 记 `X.Y.Z.devN+g…`）时取同 bench＋书、`baseline=1`、未作废、正式版且**低于 X.Y.Z** 的最高一版，同版取 `ran_at` 最新。一条正式版基线都没有时退用最新一条非正式基线，标「过渡基线（非正式版 cv）」，用正式版重标后自然退出。
 - **金标比对按分片**：结果 env 记 `gold_tree`（本次各金标分片 rel → git tree／blob sha）；与基线的分片不同 → 「金标变化·待重标」，不算 ok 也不算 regressed，不拦发版。旧行没有 `gold_tree` 的按其 `dataset` 提交在测试集仓现算。`dataset` 列是整个测试集仓 HEAD，不拿来判。
 - `guji bench baseline <bench>… --book <书>… [--for vX.Y.Z]`：列基线、指出护栏会取哪条（`→`）。
+- **分批写与完成标记**（CV0 12-01）：`--promote` 每批 40 张（`--promote-batch` 改）写，单批遇中心库 overloaded 只重试该批；表 `bench_baseline_sets` 每版一行，开写记 writing、全部写完才改 done 并记 tag 树。护栏取基线跳过 writing 的版本（退回上一完整版）；中途失败照原命令重跑即可补完。
 - **发版后升基线**：`guji bench baseline --promote vX.Y.Z --from bench-results/guard-jobs/<时间>.json [--dry-run]`——清单里 ok、金标冻结、cv 提交的树与 tag `vX.Y.Z` 的树相同的单升为该版基线（中心库已有同 bench＋书＋cv_git 的 ok 行就改那行，否则按结果新写；`cv` 列写正式版号，原 rc 版本串记进 note）。不另跑。
 - `guard`（本机与 `--collect`）每张单附所比基线（cv、run_id、主指标差）、按五类（ok／regressed／failed·不可信／failed·跑崩／no_gold／金标变化）标；`--collect` 跑齐后在清单旁写 `<清单名>-总表初稿.md`（五类计数、非 ok 明细、差 >1% 或主指标 0／None 的「数值变了但 ok」、比过渡基线的单）。regressed 仍按 cv 护栏阈值判（主指标没登记方向，manager 不按数值自判变坏）。
 - **rc 期间冻结金标**（CV0 12-01）：`guard --job` 缺省把交单时测试集仓 HEAD 钉进每张单（清单里 `dataset` 也记），rc 期间合进 dataset 的金标只进下一版；要别的版本用 `--dataset-ref <提交>`。
 - 护栏清单（不点名 `--book` 时）：殿本非页面类 bench 只跑书 id `96mid1ogzk`，`siku-zongmu` 只跑页面类（bottom-border、page-type、seal-box、unsupported-layout、page-survey、layout）；脉经 seal-box、脉经 cut-2e-denoise 移出（规范第五节已知项，`bench/cli.py` `GUARD_SKIP`）。
+
+## 发版护栏自动化（12-01 起，用户同意、CV0 定口径）
+
+`scripts/cv_guard_auto.py`，由本仓 Actions `cv-guard-auto.yml` 每 30 分钟跑一次（不用 AI）；状态、清单、总表存本仓 `guard-auto` 分支（`state.json`、`rounds/<版本>/`；`known.json` 已知不过清单（各项 bench、book、status、cls、match_rcls（比对用的原因类，缺省空）、rcls 标签、why、owner、until）、`no_promote.json` 已知不升清单（bench、book、why、owner、until），都由 CV0 维护）。
+**护栏不挡发版，只在升 MINOR 时跑**（用户 12-01 定）：rc 上只跑 manager 真全套，绿了就可打 tag；护栏整轮只在 `vX.Y.0` tag 之后跑、分析、升基线，PATCH 版（`vX.Y.Z`，Z>0）不跑护栏；有回归走下一个 PATCH 修。
+1. **rc 全套**：cv 有还没打 tag 的 `rc/vX.Y.Z`（≥ `GUARD_AUTO_SINCE`，PATCH 也跑），头稳定 20 分钟后在 rc 头配 manager dev 跑真全套，结果发 CV0（绿＝可打 tag）；rc 换头就在新头上重跑。
+2. **交单**：`vX.Y.0` tag 出来后，在 tag 提交上 `guard --job --heavy --cv <tag 头>`（`--manager-min` 取 manager 最新 tag；金标钉交单时测试集仓 HEAD）。
+3. **收单**：`guard --collect` 跑齐后出总表初稿和 `<清单>-判定.json`，「同前已知」＝上一轮（较低版本）或 `known.json` 里**同 bench＋书＋状态＋五类＋原因类**的不过（原因类变了不放过，CV0 12-01）。结论发 CV0：没有新不过＝「无新回归」；否则列新不过的单号，请看是不是 cv 引起、要不要下一个 PATCH 修。
+3b. **升基线**：出了结论就 `baseline --promote vX.Y.0 --auto`：status ok、trust ok、金标冻结且与基线同、`frozen_config_drift` 空、`score_rev` 与基线同（cv `BenchSpec.score_rev`，改计分口径 +1）、带方向的护栏指标对基线持平或变好（主指标没登记方向时不许变）、不在不升清单（`no_promote.json` 全部，加 `known.json` 里 status=regressed 的、原因类为金标变化或 bench 缺陷的，CV0 12-01），全满足才自动升；首个基线直接升；照 #1548 分批写。没升的（留卡＋不升）列进总表「没升基线的单」并发 CV0。其余写进 `<清单>-升基线.json` 的 held，发 GM2 出卡给用户点，点了执行 `guji bench baseline --promote vX.Y.0 --from <清单> --only-jobs <单号…>`。
+4. known.json 里本轮没对上任何不过单的条目，总表末尾列「可撤已知」并随结论告诉 CV0，CV0 确认后再撤（CV0 12-01）。
+5. 用户点卡认可变差、带 regressed 升基线的（`baseline --promote --only-jobs … --accept-regressed`），错格按格号登进 known.json，标 `"in_baseline": true`、`cells: [格号…]`：只作记录（谁负责、何时撤），不参与比对、不进不升清单、不列「可撤已知」（GM2 12-02）。
+4b. 本地看要做什么：`python scripts/cv_guard_auto.py tick --state <guard-auto 检出> --cv <cv 检出> --dry-run`；接入手动交的一轮：`… adopt --state … --ver 0.10.14 --manifest <清单> --head <rc 头>`。
+仓库密钥：`JOBSDB_TOKEN`、`GUJI_DATA_TOKEN_PROD`、`CLAUDE_RELAY_TOKEN`。

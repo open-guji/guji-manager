@@ -78,3 +78,17 @@ def run(argv: list[str]) -> None:
             seen.add(add_parser)
     args = ap.parse_args(argv)
     COMMANDS[args.command][1](args)
+
+
+def _dry_aware(fn):
+    """子命令带 ``--dry-run`` 时先进演练只读模式（见 ``dryguard``）：之后任何外写出口直接报错；命令结束还原。"""
+    def run_(args, *a, **kw):
+        from . import dryguard
+        with dryguard.scope(getattr(args, "dry_run", False) is True):
+            return fn(args, *a, **kw)
+    run_.__name__ = getattr(fn, "__name__", "run_")
+    run_.__wrapped__ = fn
+    return run_
+
+
+COMMANDS = {k: (add, _dry_aware(fn)) for k, (add, fn) in COMMANDS.items()}
