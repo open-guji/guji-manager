@@ -195,31 +195,47 @@ def carve_pairs_env() -> dict[str, set[str]]:
         return {}
 
 
-def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], same=None) -> str:
-    """放行档位（GM3 12-02 重定口径，合并 GM4 草案）：``A`` 纯文意组（AI 字与机器首选或整理本字同组，或相等）；
-    ``B`` AI 字等于机器首选或整理本字（刻形可分的形近字也在这档，最常见）；``C`` 与二者都不同（含形近字组内），
-    放行闸不放。A 档在 ``release_gate`` 里不要求相等，B 档要求相等，C 档不放。"""
+def near_group_mates() -> dict[str, set[str]]:
+    """形近字组登记表里的「组友」{字: 同组其他字}（cv ``FLOW_GROUPS`` 的 members；读不到返回空，这时 G 档不生效）。"""
+    try:
+        from ._cv import FLOW_GROUPS
+        m: dict[str, set[str]] = {}
+        for g in FLOW_GROUPS.values():
+            mem = set(g.members)
+            for c in mem:
+                m.setdefault(c, set()).update(mem - {c})
+        return m
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], same=None,
+                 groups: dict[str, set[str]] | None = None) -> str:
+    """放行档位（GM3 12-03 按用户定重定）：``A`` 纯文意组（己已巳、日曰；千干、未末 这类天然分不开的字按用户 12-03 同理加进
+    context_pairs 即可）同组；``B`` AI 字等于机器首选字或整理本字；``G`` AI 字与机器首选字或整理本字同属一个形近字组
+    （``groups``，缺省读 cv 登记表），按文意判；``C`` 其余（组外、与二者都无关），不放。
+    用户原则（12-03）：文意与刻形本该一致，不一致多半是切分问题或字磨损；落在同一形近字组里就按文意判，实在对不上的才让人看。"""
     same = same or (lambda a, b: a == b)
     if (machine and same(ch, machine)) or (ref and same(ch, ref)):
         return "B"
     if ch in pairs and ((machine and machine in pairs[ch]) or (ref and ref in pairs[ch])):
         return "A"
+    gm = (near_group_mates() if groups is None else groups).get(ch, set())
+    if gm and ((machine and machine in gm) or (ref and ref in gm)):
+        return "G"
     return "C"
 
 
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
-                 same=None, carve: dict[str, set[str]] | None = None) -> str | None:
-    """AI 放行闸（用户 12-01 定，GM3 更正口径；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
+                 same=None, carve: dict[str, set[str]] | None = None,
+                 groups: dict[str, set[str]] | None = None) -> str | None:
+    """AI 放行闸（GM3 12-03 重定，取代 12-01 的 5a 第②条与 12-02 早先版；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
-    放行须同时满足：①两次独立判断一致且都高置信（``conf=high``；裁定带 ``ab``／``conf_ab`` 两路记录的，两路须同字且都 high）；
-    ②AI 字等于机器首选字或整理本字——双高也不例外。唯一例外：AI 字与机器首选字或整理本字构成纯文意字组
-    （己已巳、日曰，读 context_pairs，所有书），按文意判、不受②限。整理本无字且 AI 字不是机器首选（ref_gap）不放。
-    ``same``：比字用的同字判法（``charnorm.CharNorm.same``，按书码位表归一，宫／宮 算同字）；不给按字面比。
-    ``carve``：按刻形记的字对表（全唐文 32 对等，``carve_pairs.load``）：AI 字与机器首选字或整理本字构成一对（且不是纯文意组）
-    一律不放，双高也不例外；不给就读环境变量 ``GUJI_CARVE_PAIRS``。
-    **12-02 重定**：风险不在「组内还是组外」，在「这组能不能只靠文意判」。纯文意组（A 档，``context_pairs``）双高同组即放；
-    其余形近字（兩雨、八入、子干于、白百、戌戊戍、宫官、論諭 等刻形可分）属 B 档，AI 字须等于机器首选或整理本字，
-    与二者都不同的（C 档，含形近字组内）留网站人审；某组想升 A 档，须有 AI 双高对人裁/看图 ≥30 格且 0 错，再加进 context_pairs。"""
+    前提：①两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。
+    再看档位（``release_tier``）：A 纯文意组、B 等于机器首选或整理本字、G 与二者之一同属一个形近字组 → 放；C（与二者都无组关系）
+    → 不放，留网站人审（含 ref_gap：整理本无字且 AI 字不是机器首选、也不在机器首选同组）。
+    例外（任何档都不放，A 档除外）：按刻形记的字对（全唐文 32 对，``carve``，缺省读环境变量 ``GUJI_CARVE_PAIRS``）。
+    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字）；不给按字面比。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
@@ -231,14 +247,14 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             return f"两路判字不一致（{ab}）"
         if not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
             return f"两路不都是高把握（{cab}）"
-    tier = release_tier(ch, machine, ref, pairs, same)
+    tier = release_tier(ch, machine, ref, pairs, same, groups)
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
-    if tier in ("A", "B"):
+    if tier in ("A", "B", "G"):
         return None
     if not ref:
         return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap）"
-    return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」"
+    return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
 
 
 def _notes_index(store, book: str) -> dict | None:
