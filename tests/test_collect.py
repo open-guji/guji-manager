@@ -442,23 +442,23 @@ def _gate_fixture(tmp_path, rulings, cells, refs, notes_rows=()):
 
 
 def test_release_gate_four_cases(tmp_path):
-    """GM3 12-01 四条：①双高但 AI 字≠机器首选且≠整理本→不放；②AI 字＝整理本→放；③己已巳／日曰→放；
+    """GM3 12-01 四条（12-03 起 ①④ 改用与组外无关的字，同形近字组的现在放）：①双高但 AI 字≠机器首选且≠整理本→不放；②AI 字＝整理本→放；③己已巳／日曰→放；
     ④整理本无字且 AI 字非机器首选（ref_gap）→不放。"""
-    rulings = [("g1", "甲", "乙", "末", "001:1:1:1"),      # ① 机器 未、整理本 朱，AI 末
+    rulings = [("g1", "甲", "乙", "龍", "001:1:1:1"),      # ① 机器 未、整理本 朱，AI 末
                ("g1", "丙", "丁", "末", "001:1:1:2"),      # ② 机器 未、整理本 末
                ("ry", "戊", "庚", "已", "001:1:1:3"),      # ③ 机器 巳、整理本 己：纯文意组
                ("ry", "辛", "壬", "曰", "001:1:1:4"),      # ③ 机器 日、无整理本字：纯文意组
-               ("g1", "癸", "子", "末", "001:1:1:5")]      # ④ 机器 未、无整理本字
-    cells = [("001:1:1:1", "未", 11, ("g1", "甲", "乙")), ("001:1:1:2", "未", 12, ("g1", "丙", "丁")),
+               ("g1", "癸", "子", "龍", "001:1:1:5")]      # ④ 机器 未、无整理本字
+    cells = [("001:1:1:1", "魚", 11, ("g1", "甲", "乙")), ("001:1:1:2", "未", 12, ("g1", "丙", "丁")),
              ("001:1:1:3", "巳", 13, ("ry", "戊", "庚")), ("001:1:1:4", "日", 14, ("ry", "辛", "壬")),
-             ("001:1:1:5", "未", 15, ("g1", "癸", "子"))]
-    root, store = _gate_fixture(tmp_path, rulings, cells, {"001:1:1:1": "朱", "001:1:1:2": "末", "001:1:1:3": "己"},
+             ("001:1:1:5", "魚", 15, ("g1", "癸", "子"))]
+    root, store = _gate_fixture(tmp_path, rulings, cells, {"001:1:1:1": "鳥", "001:1:1:2": "末", "001:1:1:3": "己"},
                                 notes_rows=[{"book": "001", "u": 11, "trace": [{"s": "判末", "status": "pending"}]}])
-    got, notes = C.ai_ruling_chars(root, "001", store, members={"g1": {"末", "未", "朱"}, "ry": {"日", "曰", "己", "已", "巳"}})
+    got, notes = C.ai_ruling_chars(root, "001", store, members={"g1": {"末", "未", "朱", "龍", "魚", "鳥"}, "ry": {"日", "曰", "己", "已", "巳"}})
     assert got == {"1:1:2": ("末", "AI文意/g1"), "1:1:3": ("已", "AI文意/ry"), "1:1:4": ("曰", "AI文意/ry")}
     joined = "\n".join(notes)
-    assert "1:1:1 文意裁定（g1）「末」不过放行闸" in joined and "既不是机器首选「未」也不是整理本字「朱」" in joined
-    assert "1:1:5 文意裁定（g1）「末」不过放行闸" in joined and "ref_gap" in joined
+    assert "1:1:1 文意裁定（g1）「龍」不过放行闸" in joined and "既不是机器首选「魚」也不是整理本字「鳥」" in joined
+    assert "1:1:5 文意裁定（g1）「龍」不过放行闸" in joined and "ref_gap" in joined
     # ai_notes：1:1:1 按（册，u=11）有行，1:1:5 没有 → 只点名 1:1:5
     nonote = [x for x in notes if C.NO_NOTE_TAG in x]
     assert len(nonote) == 1 and nonote[0].startswith("1:1:5 ")
@@ -489,9 +489,9 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     for d in ("seed_admit", "align_ref"):
         (root / "001" / d).mkdir(parents=True)
     (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": [
-        {"id": "001:1:1:1", "char": "未"}, {"id": "001:1:1:2", "char": "未"}]}]}}), encoding="utf-8")
+        {"id": "001:1:1:1", "char": "魚"}, {"id": "001:1:1:2", "char": "未"}]}]}}), encoding="utf-8")
     (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
-        {"id": "001:1:1:1", "align_char": "朱"}, {"id": "001:1:1:2", "align_char": "末"}]}}), encoding="utf-8")
+        {"id": "001:1:1:1", "align_char": "鳥"}, {"id": "001:1:1:2", "align_char": "末"}]}}), encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={})
     assert got == {"1:1:2": ("末", "AI看图/vis-o1")}
     assert any(x.startswith("1:1:1 看图裁定（vis-o1）「末」不过放行闸") for x in notes)
