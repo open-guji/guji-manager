@@ -47,3 +47,24 @@ def test_heading_on_lone_deleted_cell_dropped():
     left = [["punct", "#0", "90:9:1", "", "##", "ADD_DEL｜旧格无对应（删除格）"]]
     rest, done = _retarget_left_punct(punct, char, left, rows)
     assert rest == [] and punct["punctuations"] == []
+
+
+def test_break_after_deleted_cells_moves_to_prev_real_cell():
+    """030:92:2:1–3 人工钉空位删格，挂在 92:2:3 后的断段（原在 92:1:9 后）回到 92:1:9 之后。"""
+    char = {"pages": [{"cells": [{"a": "92:1:9", "c": "勅"}, {"a": "92:2:4", "c": "申"}]}]}
+    rows = [dict(old="92:1:9", new="92:1:9", kind="同格"), dict(old="92:2:1", new="", kind="删"),
+            dict(old="92:2:2", new="", kind="删"), dict(old="92:2:3", new="", kind="删"), dict(old="92:2:4", new="92:2:4", kind="同格")]
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "小", "anchor": "92:2:3"}]}
+    left = [["punct", "#0", "92:2:3", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == [] and punct["punctuations"][0]["anchor"] == "92:1:9" and punct["punctuations"][0]["pre_char"] == "勅"
+
+
+def test_break_after_deleted_kept_when_live_cell_between():
+    char = {"pages": [{"cells": [{"a": "92:1:8", "c": "死"}]}]}
+    rows = [dict(old="92:1:8", new="92:1:8", kind="同格"), dict(old="92:1:9", new="92:1:7", kind="改号"),
+            dict(old="92:2:1", new="", kind="删")]
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "隧", "anchor": "92:2:1"}]}
+    left = [["punct", "#0", "92:2:1", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == left and not done
