@@ -257,6 +257,60 @@ def blank_seat_cells(cord: dict | None, thresh: float = 0.6) -> set[str]:
     return out
 
 
+def manual_blank_cells(book: str, pages) -> set[str] | None:
+    """切分人工钉成空位的格 {页:列:格}：row_segment 里 ``kind == "blank"`` 且 ``flags`` 含 ``manual``（钉子 manual_cells）。
+    cv cell_shrink 的 roster 路径（cv #2565 前）不看 kind，把这些格照字裁图认字，导出成字格（全唐文 040:86:9:1 版框认成「卜」）。
+    读本机产物（``ProductStore``）；读不到返回 None。"""
+    try:
+        from .._cv import ProductStore, page_key
+        store = ProductStore()
+    except Exception:  # noqa: BLE001
+        return None
+    out: set[str] = set()
+    for p in sorted({int(x) for x in pages}):
+        try:
+            d = json.loads(store.path(book, "row_segment", page_key(p)).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        for col in ((d.get("cells") or {}).get("columns") or []):
+            for c in col.get("cells") or []:
+                if c.get("kind") == "blank" and "manual" in (c.get("flags") or []) and c.get("slot") is not None:
+                    out.add(f"{p}:{col.get('col')}:{c['slot']}{c.get('sub') or ''}")
+    return out
+
+
+def drop_manual_blank(new_char: dict, new_cord: dict | None, manual: set[str]) -> list[tuple[str, str | None]]:
+    """新包里落在人工钉空位上的字格从 char／cord 里去掉（**就地改**），返回 [(格, 包里的字)]。
+    以图代字格、无法识别字格不动。列去空了记 ``kind: blank``、去掉 ``lead_blank``。旧文本该格在对照表里成「删」：
+    无人裁就删字、u 记 gone；有人裁／手改的，人裁账在新包里找不到对应格，swap 照旧停下交人看。"""
+    if not manual:
+        return []
+    out = []
+    for pg in new_char.get("pages") or []:
+        for col in pg.get("columns") or []:
+            keep = []
+            for x in col.get("cells") or []:
+                if x.get("a") in manual and x.get("fig") is None and x.get("unk") is None:
+                    out.append((x["a"], x.get("c")))
+                else:
+                    keep.append(x)
+            if len(keep) != len(col.get("cells") or []):
+                col["cells"] = keep
+                if not keep:
+                    col["kind"] = "blank"
+                    col.pop("lead_blank", None)
+    if out and new_cord:
+        drop_cord_cells(new_cord, {a for a, _ in out})
+    return out
+
+
+def drop_cord_cells(cord: dict, gone: set[str]) -> None:
+    """cord 里去掉这些格的框（就地改）。"""
+    for pg in cord.get("pages") or []:
+        if pg.get("cells"):
+            pg["cells"] = [c for c in pg["cells"] if c.get("a") not in gone]
+
+
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
@@ -1018,6 +1072,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     new_char = _load(export / f"{ch}.char.json")
     if not new_char:
         return {"status": "blocked", "why": f"导出里没有 {ch}.char.json：{export}"}
+    dropped: list[tuple[str, str | None]] = []
+    if merge:       # 人工钉空位上导出了字格（cv #2565 前 roster 路径的毛病）：去掉，旧文本该格按对照表删（CV4／GM2 12-03）
+        manual = manual_blank_cells(book, {int(a.split(":")[0]) for a, _ in _chars(new_char) if a.split(":")[0].lstrip("-").isdigit()})
+        dropped = drop_manual_blank(new_char, None, manual or set())
+        if dropped:
+            print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
     u_block, u_gone = u_handoff(old_char, new_char)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
@@ -1029,6 +1089,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if why:
         _git(wt, "checkout", "-q", "--", ".")
         return {"status": "blocked", "why": why}
+    if dropped:
+        cf_ = vdir / f"{ch}.cord.json"
+        cord_ = _load(cf_)
+        if cord_:
+            drop_cord_cells(cord_, {a for a, _ in dropped})
+            cf_.write_text(dumps(cord_), encoding="utf-8", newline="\n")
     gate_note = "R1 未核（没给 --glyph-db）"
     if glyph_db:
         new_cord = _load(vdir / f"{ch}.cord.json")
