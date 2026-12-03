@@ -3,6 +3,10 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+
+## [0.7.86] - 2026-12-03
+
+- 从 dev 93eb370b 切（#1644 身份账入账两处修；#1649 @alt 别名行（修法 A）；#1648 推库读回 PushNotLanded；#1643 bench --promote 可信门兜底；#1657 bench 按册分报 by_vol；#1641 人审页取图走 cv to_tl_box（旧 cv 本地同口径兜底 x→W−1−x）；#1195 eval guard 未验证分因；collect-all 若干）。配 cv v0.10.27（D）用。
 - PATCH（12-03，GM2，CV0 定）：bench 按册分报：结果有 `metrics.by_vol`（cv 出，各册带 guards）时护栏按册判 regressed、按册比基线同册（`compare` 多 `by_vol`、任一册差 >1% 算数值变了）、自动升基线任一册变差留卡、promote 认按册状态、总表列各册主指标；没有 by_vol 照旧。
 - PATCH：collect-all 手动派发（指定 only）时可用 exclude 输入越过 COLLECT_EXCLUDE、book_args 输入覆盖 COLLECT_BOOK_ARGS（如殿本分批 `96mid1ogzk=--books 01,02,03`）；定时增量不受影响（GM4）。
 - PATCH：collect-all 的 CV_TAG v0.10.7→v0.10.22，殿本（96mid1ogzk）移出 COLLECT_EXCLUDE（用户 12-02 22:36Z 批，GM4）。
