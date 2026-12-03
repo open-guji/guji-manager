@@ -1,0 +1,20 @@
+from guji_manager.swap.booktext import _retarget_left_punct
+
+
+def test_tail_after_delete_moves_to_new_last_cell():
+    char = {"pages": [{"cells": [{"a": f"147:3:{i}", "c": c} for i, c in enumerate("別集類二十六", 1)]}]}
+    rows = [dict(old="147:3:8", new="147:3:6", kind="改号"), dict(old="147:3:9", new="", kind="删")]
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "六", "anchor": "147:3:9", "u": 23680}]}
+    left = [["punct", "#0", "147:3:9", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == [] and punct["punctuations"][0]["anchor"] == "147:3:6"
+    assert done[0][-1] == "列末删格后前移"
+
+
+def test_tail_after_delete_keeps_when_char_differs():
+    char = {"pages": [{"cells": [{"a": f"147:3:{i}", "c": c} for i, c in enumerate("別集類二十", 1)]}]}
+    rows = [dict(old="147:3:8", new="147:3:6", kind="改号")]
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "六", "anchor": "147:3:9"}]}
+    left = [["punct", "#0", "147:3:9", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == left and not done
