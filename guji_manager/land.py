@@ -362,11 +362,11 @@ def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: fl
     """发站后从读者侧看：网站 ``/api/pending`` 取得到这一章（由条目现拼，只含开着、没落定的格，数目不必等于本地条目数，所以不比格数）。"""
     import time
     import urllib.request
-    from .swap import SITE_PENDING
+    from .swap import site_pending_url
     end = time.time() + minutes * 60
     while True:
         try:
-            with urllib.request.urlopen(SITE_PENDING.format(text_id=text_id, n=n) + f"&x={int(time.time())}", timeout=30) as r:
+            with urllib.request.urlopen(site_pending_url(text_id, n) + f"&x={int(time.time())}", timeout=30) as r:
                 if isinstance(json.load(r).get("cells"), list):
                     return True
         except Exception:  # noqa: BLE001

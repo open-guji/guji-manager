@@ -34,6 +34,11 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 LIVE = "https://data.openguji.com/proof/{text_id}/{n:03d}.pending.json"      # 仅 collect 的旧核线上还在用（整张单 11-27 起已不再发 COS，待 collect 改按条目后删）
 SITE_PENDING = "https://www.openguji.com/api/pending?book={text_id}&vol={n:03d}"      # 读者侧：网站由条目现拼待审格
 DIANBEN_ID = "96mid1ogzk"
+
+
+def site_pending_url(text_id: str, n: int) -> str:
+    """网站待审接口地址。殿本册号 11-30 起迁成两位（01–99，超 99 自然是三位），其余书三位。"""
+    return SITE_PENDING.replace("{n:03d}", "{n:02d}" if text_id == DIANBEN_ID else "{n:03d}").format(text_id=text_id, n=int(n))
 LEDGER_FILES = ("glyphs.jsonl", "exemplars.jsonl", "admissions.jsonl")
 MIN_FREE_GB = 3.0
 LEDGER_FLOOR = 0.9          # 账本行数低于开跑时的这个比例就拒绝往下做
