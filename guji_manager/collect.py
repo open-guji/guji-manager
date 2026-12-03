@@ -1684,6 +1684,11 @@ def _cmd_collect(a) -> int:
         a.no_pull = True                       # 各册不再各拉一次
         info: dict = {}
         books = auto_books(ws, a.text_id, cursor, info)
+        skip = {v.strip() for it in os.environ.get("GUJI_COLLECT_SKIP_VOLS", "").split(";") if ":" in it
+                for t, vs in [it.split(":", 1)] if t.strip() == a.text_id for v in vs.split(",") if v.strip()}
+        if skip and any(b_ in skip for b_ in books):   # 册级临时排除（环境变量 书ID:册,册;书ID:册）；只在 auto 模式生效
+            print(f"（临时排除册 {sorted(b_ for b_ in books if b_ in skip)}：GUJI_COLLECT_SKIP_VOLS）")
+            books = [b_ for b_ in books if b_ not in skip]
         if not a.dry_run and not getattr(a, "child", False):
             a._inbox = {"seq": info.get("seq", 0), "cursor": cursor}
         if cursor is not None:

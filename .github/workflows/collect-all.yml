@@ -44,6 +44,8 @@ env:
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
   COLLECT_EXCLUDE: "96mid1ogzk"
+  # 册级临时排除（12-03 协调者／Book 定）：史記 01 册，原因：01:90 五条人裁升 0.10.27 后未绑 uid，等 CV4 结论；期限：CV4 出结论即移出。
+  GUJI_COLLECT_SKIP_VOLS: "988g3f0wsu:01"
   COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2"
 
 jobs:
