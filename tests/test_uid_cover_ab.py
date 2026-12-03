@@ -101,6 +101,13 @@ def test_strict_uid_default(monkeypatch):
     from guji_manager.bench import cli as C
     monkeypatch.setattr(C, "cv_has_strict_uid", lambda: True)
     a = {}
+    C.strict_uid_default(SimpleNamespace(id="decide"), a)
+    assert a == {}                              # 这版缺省关（CV0 12-03），显式开才带
+    a = {"strict_uid": "1"}
+    C.strict_uid_default(SimpleNamespace(id="decide"), a)
+    assert a == {"strict_uid": "1"}
+    monkeypatch.setattr(C, "STRICT_UID_DEFAULT", True)
+    a = {}
     C.strict_uid_default(SimpleNamespace(id="decide-gate"), a)
     assert a == {"strict_uid": "1"}
     a = {}

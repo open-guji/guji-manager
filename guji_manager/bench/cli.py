@@ -53,6 +53,9 @@ def _results_root(a) -> Path:
 
 # ------------------------------------------------------------------ 备资源
 STRICT_UID_BENCHES = ("decide", "decide-gate", "decide-groups")
+#: 缺省带不带 strict_uid：CV0 12-03 定这版先关、显式开（`--arg strict_uid=1`）；bench 副本 advance 与 cv #2575（strict 不中断打分）
+#: 落地后改回 True。冻结快照的切分不在中心账，不先在副本里 advance 就带 strict，殿本／脉经 decide 三项缺口满屏。
+STRICT_UID_DEFAULT = False
 _OFF = ("0", "false", "no", "off", "")
 
 
@@ -72,14 +75,14 @@ def cv_has_strict_uid() -> bool:
 
 
 def strict_uid_default(spec, args: dict) -> None:
-    """decide 三项缺省带 strict_uid（CV0／CV4 12-03）：身份账没覆盖现行切分的页 cv 判 failed，不让带 u 的人裁悄悄丢。
+    """decide 三项缺省带 strict_uid（CV0／CV4 12-03；`STRICT_UID_DEFAULT` 关着时只处理显式值）：身份账没覆盖现行切分的页 cv 判 failed，不让带 u 的人裁悄悄丢。
     cv 不认（#2558 之前）就不带；`--arg strict_uid=0` 显式关（cv 只看真假，"0" 也算真，所以这里摘掉）。原地改 args。"""
     v = args.get("strict_uid")
     if v is not None:
         if str(v).strip().lower() in _OFF:
             args.pop("strict_uid")
         return
-    if spec.id in STRICT_UID_BENCHES and cv_has_strict_uid():
+    if STRICT_UID_DEFAULT and spec.id in STRICT_UID_BENCHES and cv_has_strict_uid():
         args["strict_uid"] = "1"
 
 
