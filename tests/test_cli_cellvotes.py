@@ -261,3 +261,36 @@ def test_split_old_sheet_same_codepoint_not_blocked(shown, now):
     raw2 = [{**raw[0], "char": shown}]                                                               # 票字已是现字（只差码位）：无事可落，不列
     _, old2 = CVT._split_old_sheet("vol19", "019-r2", raw2, {}, items, cell, same=CharNorm({shown: now}).same)
     assert old2 == []
+
+
+def test_box_checker_ignores_blank_ink_cells_missing_from_cord(tmp_path, monkeypatch):
+    """定字判 blank_ink 的格导出时不进 cord：核格位时现行这边也不算（殿本 19:157:9，包 20 格含两个 blank_ink、cord 18 格，GM2 12-03）。"""
+    import json
+    import types
+    from guji_manager import cli_cellvotes as CV
+    import guji_manager._cv as cv
+    W = 100
+    cells = {"1:1:1": [10, 0, 20, 10], "1:1:2": [10, 20, 20, 10], "1:1:3": [10, 40, 20, 10]}
+    cord = {"pages": [{"page": 1, "image": {"width": W},
+                       "cells": [{"a": a, "box": b} for a, b in cells.items() if a != "1:1:2"]}]}
+    cf = tmp_path / "c.cord.json"
+    cf.write_text(json.dumps(cord), encoding="utf-8")
+    chars = [{"id": f"b:{a}", "bbox_page": [W - b[0] - b[2], b[1], W - b[0], b[1] + b[3]]} for a, b in cells.items()]
+    ci = types.SimpleNamespace(model_dump=lambda mode=None: {"columns": [{"chars": chars}]})
+    decide = {"seed_admit": {"records": [{"id": "b:1:1:2", "channel": "blank_ink"}, {"id": "b:1:1:1", "channel": "lib"}]}}
+
+    class Store:
+        def __init__(self, root=None):
+            pass
+
+        def read(self, book, step, pk, kind):
+            return decide["seed_admit"] if step == "seed_admit" else None
+
+    monkeypatch.setattr(cv, "ProductStore", Store, raising=False)
+    monkeypatch.setattr(cv, "read_view", lambda *a, **k: ci, raising=False)
+    monkeypatch.setattr(CV, "_MAIN_ROOT", [None])
+    check = CV._box_checker("b", cf, 8.0)
+    assert check("1:1:1") is None and check("1:1:3") is None
+    decide["seed_admit"]["records"][0]["channel"] = "lib"        # 不是 blank_ink：照旧报本列格位变了
+    check = CV._box_checker("b", cf, 8.0)
+    assert "本列格位变了" in check("1:1:1")
