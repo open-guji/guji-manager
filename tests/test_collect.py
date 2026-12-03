@@ -664,3 +664,28 @@ def test_plan_edits_figure_blank_already_and_apply():
     char = _char("亦□", {})
     plan = C.plan_edits(char, {"1:1:1": ("□", f"B·{C.FIG_SRC}"), "1:1:2": ("□", f"B·{C.FIG_SRC}")})
     assert [x[0] for x in plan["apply"]] == ["1:1:1"] and [x[0] for x in plan["already"]] == ["1:1:2"]
+
+
+def test_reconcile_char_edits_human_overrides_hand_edit():
+    """12-03 全唐文 040:162:9:14：人裁「龯」撞 QTW 手改清单 new「鉞」→ 清单 new 跟改，同一提交（F-OV-15 不再报过期）。"""
+    from guji_manager.collect import reconcile_char_edits
+    doc = {"schema": "guji-char-edits/0.1", "edits": [
+        {"anchor": "162:9:14", "old": "〓", "new": "鉞", "base_commit": "x", "u": 32175, "ref": "ctx-ruling", "by": "QTW"},
+        {"anchor": "1:1:1", "old": "甲", "new": "乙", "base_commit": "x"}]}
+    apply = [("162:9:14", "鉞", "龯", "人裁/ceng2p3"), ("2:2:2", "丙", "丁", "人裁/x")]
+    out, keep, notes, changed = reconcile_char_edits(doc, apply, "collect r1")
+    assert changed and keep == apply
+    e = out["edits"][0]
+    assert (e["old"], e["new"], e["u"], e["by"]) == ("〓", "龯", 32175, "QTW") and "人裁「龯」覆盖" in e["ref"]
+    assert out["edits"][1]["new"] == "乙" and doc["edits"][0]["new"] == "龯"
+
+
+def test_reconcile_char_edits_back_to_old_drops_entry_and_ai_yields():
+    from guji_manager.collect import reconcile_char_edits
+    doc = {"edits": [{"anchor": "1:1:1", "old": "甲", "new": "乙"}]}
+    out, keep, notes, changed = reconcile_char_edits(doc, [("1:1:1", "乙", "甲", "人裁/x")], "t")
+    assert changed and out is None and len(keep) == 1               # 清空了＝删文件
+    doc = {"edits": [{"anchor": "1:1:1", "old": "甲", "new": "乙"}]}
+    out, keep, notes, changed = reconcile_char_edits(doc, [("1:1:1", "乙", "丙", "AI/ctx")], "t")
+    assert not changed and keep == [] and out is doc and "手改高于 AI" in notes[0]
+    assert reconcile_char_edits(None, [("1:1:1", "乙", "丙", "人裁")], "t")[1] == [("1:1:1", "乙", "丙", "人裁")]

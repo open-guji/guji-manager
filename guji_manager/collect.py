@@ -103,6 +103,42 @@ def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, s
     return out
 
 
+def reconcile_char_edits(doc: dict | None, apply: list[tuple], tag: str) -> tuple[dict | None, list[tuple], list[str], bool]:
+    """人裁落字撞上 ``NNN.char-edits.json`` 已登记的手改格（GM4 12-03 全唐文 040／047「龯」撞 QTW 手改「鉞」，local_check F-OV-15 拦「清单过期」）：
+    - 人裁（来源不是 AI）：人裁高于手改，同一提交把清单那条的 new 改成人裁字（同格多次改字合并成一条：old 取最早、new 取最新，F-OV-15 的规矩）；
+      改完 new＝old 的去掉这条；
+    - AI 裁定：手改高于 AI，这格不落（留在清单的手改字）。
+    返回 (改后的清单（None＝清空了，删文件）, 剩下要落的 apply, 说明, 清单改没改)。``doc`` 为 None（没有清单）原样返回。"""
+    if not doc or not doc.get("edits"):
+        return doc, apply, [], False
+    by = {e.get("anchor"): e for e in doc["edits"] if isinstance(e, dict)}
+    keep, notes, changed = [], [], False
+    drop: set[str] = set()
+    for x in apply:
+        a, _old, c, src = x[0], x[1], x[2], x[3]
+        e = by.get(a)
+        if e is None or e.get("new") == c:
+            keep.append(x)
+            continue
+        if str(src).startswith("AI"):
+            notes.append(f"AI 裁定 {a}「{c}」撞改字清单手改「{e.get('new')}」：手改高于 AI，不落")
+            continue
+        keep.append(x)
+        changed = True
+        if e.get("old") == c:
+            drop.add(a)
+            notes.append(f"人裁 {a}「{c}」＝改字清单原字：清单这条去掉")
+        else:
+            notes.append(f"人裁 {a}「{c}」覆盖改字清单手改「{e.get('new')}」：清单 new 跟改")
+            e["new"] = c
+            e["ref"] = (str(e.get("ref") or "") + f"；人裁「{c}」覆盖（{tag}）").lstrip("；")
+    if not changed:
+        return doc, keep, notes, False
+    out = dict(doc)
+    out["edits"] = [e for e in doc["edits"] if not (isinstance(e, dict) and e.get("anchor") in drop)]
+    return (out if out["edits"] else None), keep, notes, True
+
+
 def apply_edits(char: dict, edits: list[tuple]) -> dict:
     """返回改好的 char 副本（只改 edits 里的格；格序不变，核对位）。
     来源带 ``FIG_SRC`` 的是图片格人裁：写 □，去掉 lacuna／guess／guess_c／zi（不是阙文，也不是猜的字）。"""
@@ -1286,7 +1322,18 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             print(f"    {m}")
         info = {"landed": {}, "plan": {k: len(v) for k, v in plan.items()}}
         write_ledger(out, book, rev, meta, plan={k: len(v) for k, v in plan.items()}, want=len(want), n_ai=n_ai)
+        cef = vdir / f"{ch}.char-edits.json"
+        ce_doc = json.loads(cef.read_text(encoding="utf-8")) if cef.exists() else None
+        ce_new, plan["apply"], ce_notes, ce_changed = reconcile_char_edits(ce_doc, plan["apply"], f"collect {rev}")
+        for m in ce_notes:
+            print(f"    {m}")
+        notes += ce_notes
         if plan["apply"]:
+            if ce_changed:                         # 与落字同一提交（do_book 出错会 checkout 回去）
+                if ce_new is None:
+                    cef.unlink()
+                else:
+                    cef.write_text(json.dumps(ce_new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
             new_char = apply_edits(char, plan["apply"])
             exp = out / "export"
             exp.mkdir(parents=True, exist_ok=True)
