@@ -244,3 +244,29 @@ def test_split_old_sheet_drops_mismatch_when_vote_char_already_current():
     raw = [{"item": "a", "a": "1:1:1", "vote_a": "1:1:1", "vote_rev": "r1", "choice": "char", "char": "日", "shown": "曰"}]
     cur, old = CVT._split_old_sheet("vol13", "r2", raw, {}, items, {"1:1:1": "日"})
     assert cur == [] and old == []
+
+
+def test_split_old_sheet_shown_compares_by_book_codepoints():
+    """GM4 12-03：殿本 19:114:3:3 页面显示「妃」、现字「𡚱」，码位表 妃→𡚱 是同一个字，不算格号对不上；
+    只认书级码位表，没登记的书（全唐文 妃𡚱 照刻形）照旧挡；真不同的字照旧挡。"""
+    from guji_manager import cli_cellvotes as CVT
+    from guji_manager.charnorm import CharNorm, IDENT
+    items = {"a": {"state": "open", "cell": "114:3:3"}, "b": {"state": "open", "cell": "114:3:4"}}
+    raw = [{"item": "a", "a": "114:3:3", "vote_a": "114:3:3", "vote_rev": "r8", "choice": "char", "char": "后", "shown": "妃"},
+           {"item": "b", "a": "114:3:4", "vote_a": "114:3:4", "vote_rev": "r8", "choice": "char", "char": "之", "shown": "如"}]
+    now = {"114:3:3": "𡚱", "114:3:4": "之"}
+    cur, old = CVT._split_old_sheet("vol19", "r9", raw, {}, items, now, norm=CharNorm({"妃": "𡚱"}))
+    assert [(v["a"], v.get("_old_rev")) for v in cur] == [("114:3:3", "r8")]
+    assert old == []                    # 114:3:4 显示字≠现字但票的字就是现字：无事可落
+    cur0, old0 = CVT._split_old_sheet("vol19", "r9", raw, {}, items, now, norm=IDENT)
+    assert cur0 == [] and [o[0] for o in old0] == ["114:3:3"] and "格号对不上" in old0[0][5]
+
+
+def test_split_old_sheet_vote_char_already_current_by_codepoints():
+    """票的字与现格字只差登记码位（票 妃、现字 𡚱）：无事可落，不交人看。"""
+    from guji_manager import cli_cellvotes as CVT
+    from guji_manager.charnorm import CharNorm
+    items = {"a": {"state": "open", "cell": "1:1:1"}}
+    raw = [{"item": "a", "a": "1:1:1", "vote_a": "1:1:1", "vote_rev": "r1", "choice": "char", "char": "妃", "shown": "如"}]
+    cur, old = CVT._split_old_sheet("vol19", "r2", raw, {}, items, {"1:1:1": "𡚱"}, norm=CharNorm({"妃": "𡚱"}))
+    assert cur == [] and old == []
