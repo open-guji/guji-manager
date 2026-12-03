@@ -778,6 +778,7 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
     ③ 旧锚是 NNb（劈开的后半）、新包把 NNa／NNb 合回了一格 NN：挂到 NN（11-17 全唐文 010 的 92:2:14b）。
     ④ 旧格是整列末尾多出来、被删掉的格（列框钉后少一格，如殿本 82:147:3:9）：标点的校验字 ＝ 同列前一旧格在新版对应的末格的字
        （字序按图改过、整体前移了一格）→ 挂到那个新末格（12-03 82 册 147:3）。
+    ⑤ 被删格后的 after 断段、前一真格后已有断段：重复，去掉；⑦ 前一真格后还没有：挂到前一真格之后（两者间旧格全被删，读序位置不变）。
     迁之前核新文本里真有这个锚点、且字对得上；核不过的仍留在 left（人工清单）。
     返回 (剩下的 left, 已迁清单[(层, 条目, 旧锚, 新锚, 新校验字, 情形)])。就地改 punct。"""
     if not punct or not left:
@@ -830,6 +831,12 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
         if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and _prev_has_break(ps, old, slots):
             drop_idx.add(i)            # ⑤ 被删的格（如版框认成字）后的断段，前一个真格后已有断段：重复，去掉（12-03 全唐文 040:86:9:1）
             done.append((layer, ent, old, "", "", "删格后断段重复去掉")); continue
+        if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and rows:
+            a = _prev_over_deleted(rows, old, slots)
+            if a:                      # ⑦ 被删格后的断段、前一个真格后还没有断段：挂到前一个真格之后（读序上同一位置；12-03 全唐文 030:92:2:3、153:1:10）
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "删格后断段挂前一真格")); continue
         rest.append(row)
     if drop_idx:
         punct["punctuations"] = [x for j, x in enumerate(ps) if j not in drop_idx]
@@ -871,6 +878,27 @@ def _prev_has_break(ps: list, old: str, slots: dict) -> bool:
         return False
     prev = max((a for a in slots if (k := key(a)) and k < ko), key=key, default=None)
     return bool(prev) and any(x.get("kind") == "break" and x.get("pos") == "after" and x.get("anchor") == prev for x in ps)
+
+
+def _cell_key(a: str):
+    m = re.match(r"^(-?\d+):(-?\d+):(-?\d+)", str(a))
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _prev_over_deleted(rows: list, old: str, slots: dict) -> str | None:
+    """⑦ 的判定：新文本里读序在 old 之前最近的格（同页），且两者之间的旧格在新版全都被删（中间没有活下来的字），返回它。"""
+    ko = _cell_key(old)
+    if not ko:
+        return None
+    prev = max((a for a in slots if (k := _cell_key(a)) and k < ko and k[0] == ko[0]), key=_cell_key, default=None)
+    if not prev:
+        return None
+    kp = _cell_key(prev)
+    for r in rows:
+        k = _cell_key(r.get("old") or "")
+        if k and kp < k < ko and r.get("new"):
+            return None
+    return prev
 
 
 def _tail_after_delete(rows: list, old: str, slots: dict, pre_char) -> str | None:
