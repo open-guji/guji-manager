@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM2，CV4／CV0 要）：换包（`swap book-text` 的 `do_book`）认「人工钉空位上导出的字格」：本机 row_segment 里 `kind=blank`、`flags` 含 `manual` 的格（`manual_blank_cells`），新包若在这些位上仍有字格（cv #2565 前 cell_shrink roster 路径把版框认成字），从新包 char／cord 去掉（`drop_manual_blank`），旧文本该格按对照表删、u 记 gone；有人裁照旧停。只限人工钉空位（#1673）。起因：全唐文 040:86:9:1 版框认成「卜」。
+- PATCH（12-03，GM4）：换包删格后，挂在被删格上的断段若前一真格已有断段，去掉重复的（#1675，040:86:9:1）。
+- PATCH（12-03，GM2，GM4 报）：换包不再静默降级：没设 `GUJI_WORKSPACE` 时按 `-w` 工作区补上（原先人裁事件、产物都读不到，人工钉空位不核、0.x 册人裁账也不核）；换包（merge）一律要读到人裁事件，读不到就停（原先只 1.x 册停）；读不到本机产物（产物库取不到或给的页一页都读不到）就停。查过 11-19 以来 book-text 换包提交都核过人裁账（「人裁／手改受保护 N 格，账平」），没有漏的。
 ## [0.7.87] - 2026-12-03
 
 - 从 dev ec77ad0a 切（#1656 AI 放行 G 档、release_tier、release_gate carve 参数；#1665 collect 图片格人裁写 □；#1666 导出器拦单边整段阙文夹注；#1670 layout 闸不算空白墨点格；#1671 空位格回 □；#1663 cellvotes 旧单比字按码位表归一；#1668 collect-all 推 book-text 失败整轮标红、缓存键 v2；#1662 collect-all 上传收单记录 artifact；#1660 swap 列末删格后标点迁新末格）。配 cv v0.10.29 用。
