@@ -191,7 +191,9 @@ def carve_pairs_env() -> dict[str, set[str]]:
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)            # type: ignore[union-attr]
         return mod.load()
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 —— 设了却读不到会悄悄关掉刻形守卫，所以必须出声
+        import sys
+        print(f"⚠️ GUJI_CARVE_PAIRS 已设置但读不了刻形字对表（{type(e).__name__}: {e}），刻形守卫未生效", file=sys.stderr)
         return {}
 
 
@@ -350,6 +352,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         except (OSError, ValueError):
             continue
     pairs = context_pairs()
+    carve, groups = carve_pairs_env(), near_group_mates()      # 每次调用只算一次，不在每格里重读
     if same is None:
         from .charnorm import load_norm
         same = load_norm(book).same
@@ -359,7 +362,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     def gated(cid: str, ch: str, v: dict, tag: str) -> bool:
         """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
         nonlocal nidx, nidx_read
-        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same)
+        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups)
         if why is None:
             return False
         notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")

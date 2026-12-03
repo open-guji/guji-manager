@@ -633,7 +633,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     review += grown
     done = {(g[1], g[2]) for g in grown}
     left = [r for r in res["report"] if r[0] in ("punct", "entity") and (r[1], r[2]) not in done]
-    left, retargeted = _retarget_left_punct(res["punct"], new_char, left)
+    left, retargeted = _retarget_left_punct(res["punct"], new_char, left, rows)
     if not problems:
         sys.path.insert(0, str(repo / "scripts"))
         import original_version as OV  # noqa: E402  book-text 自己的读写，保持排版
@@ -653,11 +653,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
 _LACUNA_RE = re.compile(r"□→(.)")
 
 
-def _retarget_left_punct(punct: dict | None, new_char: dict, left: list) -> tuple[list, list]:
+def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: list | None = None) -> tuple[list, list]:
     """remap 挪不了的标点里，两种情形可以确定地迁到新锚，不必整册卡住（bump punct 要锚点全对得上才升版）：
     ① 旧校验字是 □、新包识出了字（原因码 ANCHOR_MISS｜校验字变了…□→X）：锚点不变（表里有新锚就用新锚），校验字改成 X；
     ② 旧格被劈成 <旧锚>a、<旧锚>b…（原因码 ADD_DEL｜旧格无对应）：挂到最后一个新格；
     ③ 旧锚是 NNb（劈开的后半）、新包把 NNa／NNb 合回了一格 NN：挂到 NN（11-17 全唐文 010 的 92:2:14b）。
+    ④ 旧格是整列末尾多出来、被删掉的格（列框钉后少一格，如殿本 82:147:3:9）：标点的校验字 ＝ 同列前一旧格在新版对应的末格的字
+       （字序按图改过、整体前移了一格）→ 挂到那个新末格（12-03 82 册 147:3）。
     迁之前核新文本里真有这个锚点、且字对得上；核不过的仍留在 left（人工清单）。
     返回 (剩下的 left, 已迁清单[(层, 条目, 旧锚, 新锚, 新校验字, 情形)])。就地改 punct。"""
     if not punct or not left:
@@ -692,8 +694,32 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list) -> tupl
             p["anchor"], p["pre_char"] = a, slots[a]
             restamp_punct(p, a2u)
             done.append((layer, ent, old, a, slots[a], "劈开的格合回一格")); continue
+        if "ADD_DEL" in why and not new and old not in slots and rows:
+            a = _tail_after_delete(rows, old, slots, p.get("pre_char"))
+            if a:
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "列末删格后前移")); continue
         rest.append(row)
     return rest, done
+
+
+def _tail_after_delete(rows: list, old: str, slots: dict, pre_char) -> str | None:
+    """④ 的判定：old（如 147:3:9）是被删的格；同列前一旧格（147:3:8）在新版对应的格若是新版该列末格、且字＝pre_char，返回其新锚。"""
+    m = re.match(r"^(\d+:\d+):(-?\d+)$", old)
+    if not m or not pre_char:
+        return None
+    col, n = m.group(1), int(m.group(2))
+    prev = f"{col}:{n - 1}"
+    for r in rows:
+        o, nw = r.get("old") or "", r.get("new") or ""
+        if o == prev and nw:
+            ncol = nw.rsplit(":", 1)[0]
+            tail = max((k for k in slots if k.rsplit(":", 1)[0] == ncol and k.rsplit(":", 1)[-1].lstrip("-").isdigit()),
+                       key=lambda k: int(k.rsplit(":", 1)[-1]), default=None)
+            if tail == nw and slots.get(nw) == pre_char:
+                return nw
+    return None
 
 
 def _slots_any(new_char: dict) -> dict:
