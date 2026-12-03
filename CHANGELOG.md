@@ -2,7 +2,9 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-## [未发版]
+## [0.7.88] - 2026-12-03
+
+- 从 dev 14c91dcf 切（#1667 strict_uid 显式开、promote 遇 uid_gap_pages>0 一律拒升、A/B 与 rerun 两臂收尾前本机入账；#1673 换包去掉人工钉空位上导出的字格；#1675 删格后重复断段去掉；#1676 换包缺工作区不再静默降级；#1677／#1678 换包标题锚挪新首格、孤立被删格标题去掉；#1679 collect --auto-h-batches；#1680 db history；#1681 branchcopy 逐页带 imports）。配 cv v0.10.29 用。
 
 - PATCH（12-03，GM2，CV0／CV4 定）：身份账覆盖接入 bench 与任务库：① decide／decide-gate／decide-groups 的 `strict_uid`：这版缺省不带、`--arg strict_uid=1` 显式开（CV0 12-03；bench 副本 advance 与 cv #2575 落地后改回缺省开，开关 `STRICT_UID_DEFAULT`，开了也只在 cv 认时带；`--arg strict_uid=0` 关）；② `bench baseline --promote` 与 `_promote_stmts` 认 `metrics.uid_gap_pages`：>0 不论带没带 strict 一律拒升（promote 拒升与 strict 无关，同 human_leak），报错写补法「先 guji uid advance，再 db sync，再重跑 decide」；护栏总表列身份账缺口；可信判定抽成 `baseline.untrusted_reason`；③ rerun／ab 单步骤段含 char_decide 且册启用了 u：拆两段跑，中间 `guji uid advance` 只写本机账、跑完原样还原（执行机原本不入账，切分变了的页带 u 人裁会在收尾悄悄丢）。
 - PATCH（12-03，GM2，CV0 要）：`guji db branch create` 从 main 复制工作区时不再先 `SELECT DISTINCT import_id FROM changes WHERE ws IN (…)` 单独扫一遍（changes.import_id 无索引，12-02 起 24 次读约 1300 万行）；改成复制 changes 时逐页带出本页用到的 imports，changes 只读一遍。
