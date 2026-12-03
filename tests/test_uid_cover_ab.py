@@ -155,3 +155,9 @@ def test_bench_uid_advance_env():
     assert C.bench_uid_advance_env(SimpleNamespace(id="decide-groups"), a) == {"GUJI_BENCH_UID_ADVANCE": "1"}
     assert C.bench_uid_advance_env(SimpleNamespace(id="cut-2d"), a) == {}
     assert C.bench_uid_advance_env(SimpleNamespace(id="decide"), SimpleNamespace(ws="/my/ws")) == {}   # 本机常用副本是真账：不补
+
+
+def test_untrusted_reason_uid_gone_ruled():
+    from guji_manager.bench import baseline as BL
+    assert BL.untrusted_reason({"metrics": {"uid_gone_ruled": 0, "uid_gone_cells": 80}}) is None
+    assert "uid_gone_ruled" in BL.untrusted_reason({"metrics": {"uid_gone_ruled": 2}})
