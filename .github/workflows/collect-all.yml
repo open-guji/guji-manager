@@ -73,8 +73,8 @@ jobs:
             ~/ws
             ~/.guji-data
             book-text
-          key: collect-all-v2-${{ github.run_id }}
-          restore-keys: collect-all-v2-
+          key: collect-all-v1-${{ github.run_id }}
+          restore-keys: collect-all-v1-
       - name: book-text 有缓存就只取 dev
         id: bt
         env:
