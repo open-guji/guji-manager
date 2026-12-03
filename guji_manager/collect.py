@@ -14,6 +14,9 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
    - 格框对不上（出单版包的 cell_shrink 与 book-text cord 差 >8px、或本列格数不同＝book-text 不是这一版切分）：不写，
      记「等下一轮重放」；
    - 以图代字格（带 ``fig``）：不写（格里只能是 □）；
+   - **图片格人裁**（``confirm v=figure``，不带 ``unk``；GM2 12-03，CV0 定）：过绑定表到现格后直接写 □（去 lacuna／guess／guess_c／zi），
+     不等重放（出过 v0.1 的册不重跑，包里 Step7 还当字的格靠这条落）；图片格的说明与 fig.json 等下次重放导出补。无法识别字
+     （带 ``unk``）、非字（``not_a_char``）不走这条，只列进说明。来源是本轮 ``v=figure`` 票与 ``--batch`` 点名批次里的图形人裁；
    - 其余：写人裁的字（去掉 lacuna／guess_c），校验字（标点 pre_char、专名 text）跟改，升 patch，``local_check --dev``，推 dev
      （1.x 册推 ``swap/<册>-1x`` 开草稿 PR，同 ``guji swap book-text``）。char-edits 手改与人裁冲突就停（守卫）。
    **AI 裁定也一起落**（用户 2026-11-20 定，``--no-ai`` 关）：出单版包里仍待审的格，文意裁定按窗口命中（同重放的键）且
@@ -56,6 +59,7 @@ from pathlib import Path
 from .swap import DIANBEN_ID, SITE_PENDING, chapter_of, parse_books
 
 PLACEHOLDERS = ("□", "〓", "▣")
+FIG_SRC = "图片格"          # want 来源里带这个＝图片格人裁落 □（apply_edits 按它去掉阙文／猜字标记）
 GUJI = [sys.executable, "-m", "open_guji_cv.cli_v2"]
 STEPS = ("pull", "draft", "write", "book-text", "resolve", "sync", "publish", "verify")
 
@@ -100,13 +104,17 @@ def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, s
 
 
 def apply_edits(char: dict, edits: list[tuple]) -> dict:
-    """返回改好的 char 副本（只改 edits 里的格；格序不变，核对位）。"""
+    """返回改好的 char 副本（只改 edits 里的格；格序不变，核对位）。
+    来源带 ``FIG_SRC`` 的是图片格人裁：写 □，去掉 lacuna／guess／guess_c／zi（不是阙文，也不是猜的字）。"""
     from .swap.overlay_edits import _set_char, verify
     import copy
     out = copy.deepcopy(char)
     by = _cells(out)
-    for a, _old, c, *_ in edits:
+    for a, _old, c, *rest in edits:
         _set_char(by[a], c)
+        if c == "□" and rest and FIG_SRC in str(rest[0]):
+            for k in ("lacuna", "guess", "guess_c", "zi"):
+                by[a].pop(k, None)
     verify(char, out, {e[0] for e in edits})
     return out
 
@@ -134,6 +142,42 @@ def vote_chars(draft_dir: Path) -> dict[str, tuple[str, str]]:
         if c and a and c not in PLACEHOLDERS:
             out[bare(a)] = (c, "票")
     return out
+
+
+def vote_figures(draft_dir: Path) -> set[str]:
+    """草稿里的图片格票 {格}：``v=figure`` 且不带 ``unk``（无法识别字另走 unk，不在这里落 □）。"""
+    out = set()
+    f = Path(draft_dir) / "drafts.jsonl"
+    if not f.exists():
+        return out
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        pl = r.get("payload") or r
+        if (pl.get("v") or r.get("v")) != "figure" or pl.get("unk") or r.get("unk"):
+            continue
+        a = r.get("a") or bare(r.get("id") or "")
+        if a:
+            out.add(bare(a))
+    return out
+
+
+def figure_want(cells: dict[str, str], figs: dict[str, dict], hc: dict[str, str]) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """本轮涉及的格（票、``--batch``）里，现行生效的最新无字人裁是图片格（``v=figure``、不带 unk）且没有更晚的定字人裁的：
+    ``{格: ("□", "<来源>·图片格")}``。``figs`` 是 ``current_figures`` 的结果。其余无字人裁只出说明。"""
+    want, notes = {}, []
+    for k, src in cells.items():
+        r = figs.get(k)
+        if r is None or k in hc:
+            continue
+        if r.get("v") != "figure":
+            notes.append(f"{k} 现行人裁是 {r.get('v')}（非字），collect 不落，等重放")
+        elif r.get("unk"):
+            notes.append(f"{k} 现行人裁是无法识别字（unk={r['unk']}），collect 不落，等重放")
+        else:
+            want[k] = ("□", f"{src}·{FIG_SRC}")
+    return want, notes
 
 
 def consistent_cells(draft_dir: Path) -> dict[str, str]:
@@ -782,6 +826,33 @@ def current_human(book: str, products_root: str | None, pages: list[int] | None 
     return {bare(k): c for k, c in raw.items() if c and k.startswith(f"{book}:")}
 
 
+def current_figures(book: str, products_root: str | None, pages: list[int] | None = None) -> dict[str, dict]:
+    """现行无字人裁 {格（无册前缀）: {"v", "event", "unk"?}}：cv ``human_chars(nochar=…)``（按 u 绑到现格，同 seed_admit 口径；
+    cv 早于 12-02 没有 ``nochar`` 就给空，collect 照旧不落图片格）。``unk`` 从事件 payload 取（无法识别字也是 v=figure）。"""
+    if products_root:
+        os.environ["GUJI_PRODUCTS_DIR"] = products_root
+    from ._cv import human_chars
+    nc: dict[str, dict] = {}
+    try:
+        human_chars(book, pages=pages, by_u="prefer", nochar=nc) if pages else human_chars(book, by_u="prefer", nochar=nc)
+    except TypeError:
+        return {}
+    if not nc:
+        return {}
+    from ._cv import EventLog, feedback_root
+    ids = {r.get("event") for r in nc.values()}
+    unk = {e.id: (e.payload or {}).get("unk") for e in EventLog(feedback_root()).iter_all() if e.id in ids}
+    out = {}
+    for k, r in nc.items():
+        if not str(k).startswith(f"{book}:"):
+            continue
+        row = {"v": r.get("v"), "event": r.get("event")}
+        if unk.get(r.get("event")):
+            row["unk"] = str(unk[r.get("event")])
+        out[bare(k)] = row
+    return out
+
+
 def batch_cells(book: str, batches: list[str], products_root: str | None) -> tuple[dict[str, str], list[str]]:
     """``--batch`` 点名的人裁批次 → {现行格（绑定后）: 批次}；字由调用方从 ``current_human`` 取（每格最新、生效的那条）。"""
     if products_root:
@@ -1004,7 +1075,8 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         # ZM vol01 88:1:12a（rebound 到 13a）、18a（迁移锚，旧格网）会落错格。
         same_ids = consistent_cells(draft)
         votes_now = vote_chars(draft)
-        _ks = [str(c) for c in [*votes_now, *same_ids]]
+        fig_votes = vote_figures(draft)
+        _ks = [str(c) for c in [*votes_now, *same_ids, *fig_votes]]
         # 格键是「页:列:格」才能取页；册启用 u 后键可能是 u（无冒号），取不出页就整册绑（慢但对）
         _pg = sorted({int(k.split(":")[0]) for k in _ks}) if all(k.split(":")[0].isdigit() and ":" in k for k in _ks) else None
         if a.batch:
@@ -1014,7 +1086,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             got, miss = batch_cells(book, a.batch, meta.get("products_root"))
             u_got, u_notes = batch_u_cells(book, a.batch, char)
         # 只落「只给 u 锚」的批次、没票、不落 AI：全书绑定表（QTW 004 要 30 多分钟）一格也用不上，不算
-        _skip_hc = bool(a.batch and getattr(a, "no_ai", False) and not votes_now and not same_ids and not got)
+        _skip_hc = bool(a.batch and getattr(a, "no_ai", False) and not votes_now and not same_ids and not got and not fig_votes)
         try:
             try:
                 if _skip_hc:
@@ -1044,6 +1116,24 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             for k, (_c, b_) in u_got.items():
                 cells.setdefault(k, b_)
         want = {k: (hc[k], src) for k, src in cells.items() if k in hc and hc[k] not in PLACEHOLDERS}
+        # 图片格人裁（v=figure）：human_chars 不给字，按 nochar 绑到现格写 □（GM2 12-03，殿本 19 册 6 格）
+        figs: dict[str, dict] = {}
+        fcells = {k: "票" for k in fig_votes if k not in cells} | {k: v for k, v in cells.items() if k not in votes_now}
+        if fcells:
+            try:
+                figs = current_figures(book, meta.get("products_root"), _pg)
+            except Exception as e:  # noqa: BLE001
+                figs = {}
+                notes.append(f"图片格人裁算不出来（{type(e).__name__}: {str(e)[:200]}），这次不落")
+            if a.dry_run:                          # 演练没写票：本轮图片格票按票算
+                for k in fig_votes:
+                    if k not in hc:
+                        figs.setdefault(k, {"v": "figure"})
+            fw, fnotes = figure_want(fcells, figs, hc)
+            want.update(fw)
+            notes += fnotes
+            if fw:
+                print(f"  图片格人裁落 □ {len(fw)} 格：{sorted(fw, key=_key)[:8]}")
         if a.batch:                                # 只给 u 锚的批次事件：按 u 直接查格（见 batch_u_cells）；绑定表认得的格以 human_chars 为准
             for k, (c_, b_) in u_got.items():
                 if k not in want and c_ not in PLACEHOLDERS:
@@ -1064,7 +1154,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             for k, (c, _) in votes_now.items():
                 want[k] = (c, "票（未写）")
         for k in cells:
-            if k not in want:
+            if k not in want and k not in figs:
                 notes.append(f"{k} 现行没有生效的定字人裁（绑定不是 valid／rebound 到本格、rev 不符或撤库），不落")
         # AI 裁定（文意、终审看图）直接落，不等重放（用户 11-20 定）；真人票／现行人裁优先，AI 只补没人裁的格
         n_ai = 0
@@ -1179,7 +1269,8 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         elif rk:
             print(f"  --dry-run：提示词改版、窗口没变的文意裁定 {len(rk)} 条，真跑时补键")
         # AI 落的格不在单上结案：用户之后投票仍以票为准（下一轮重放后这格自然不再待审）
-        info["batch_cells"] = {x[0]: x[3] for x in plan["apply"] + plan["already"] if x[3] != "票" and not x[3].startswith("AI")}
+        info["batch_cells"] = {x[0]: x[3] for x in plan["apply"] + plan["already"]
+                               if not x[3].startswith("票") and not x[3].startswith("AI")}
         info["batch_cells"].update({a_: "票与已有人裁一致" for a_ in same_ids if a_ in want})   # 现行生效的才结案
         if a.dry_run:
             print(f"  --dry-run 到此为止：book-text 改动提交在 {wt}（没推），计划见 {out / '落文本.json'}")

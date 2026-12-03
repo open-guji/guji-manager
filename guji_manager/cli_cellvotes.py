@@ -141,10 +141,47 @@ def _box_checker(book: str, cord_path: Path, tol: float):
             if ci is None and main is not None:        # 出单版包没带这页（那页没重跑过）：用主产物
                 ci = read_view(main, book, "cell_shrink", page_key(pg), "char_index")
             cache[pg] = None if ci is None else shrink_boxes(ci.model_dump(mode="json"), width)
+            if cache[pg]:
+                # 定字判空白墨点（blank_ink）的格导出时不进 cord：现行这边也不算，不然有这种格的列一律报「本列格位变了」
+                # （殿本 19:157:9：包 20 格含 16、18 两个 blank_ink，cord 18 格，9:14 框差 1px 却被挡，GM2 12-03）。
+                # 只去掉 cord 里本就没有的；cord 里有的照比。
+                for k in _blank_ink_ids(store, main, book, pg) - set(old):
+                    cache[pg].pop(k, None)
         if cache[pg] is None:
             return f"现行产物缺第 {pg} 页（先 guji pipeline keben_body_v2 {book} --pages {pg} --to seed_admit）"
         return check_cell(a, old, cache[pg], tol)
     return check
+
+
+def _blank_ink_ids(store, main, book: str, pg: int) -> set[str]:
+    """本页定字产物里判空白墨点（channel=blank_ink）的格位（无册前缀）；读不到给空集（照旧口径）。"""
+    from ._cv import page_key
+    from .products_io import read_decide
+    doc = None
+    for st in (store, main):
+        if st is None:
+            continue
+        try:
+            doc = read_decide(st, book, page_key(pg))
+        except Exception:  # noqa: BLE001
+            doc = None
+        if doc is not None:
+            break
+    if hasattr(doc, "model_dump"):
+        doc = doc.model_dump(mode="json")
+    out: set[str] = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("channel") == "blank_ink" and ":" in str(o.get("id") or ""):
+                out.add(str(o["id"]).split(":", 1)[1])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(doc)
+    return out
 
 
 #: 用了 --pack 时记下主产物根（``_box_checker`` 对包里缺的页退回它）
@@ -259,7 +296,7 @@ def _load_old_sheet_discard(site_book: str | None) -> set[tuple]:
 
 
 def _split_old_sheet(book: str, rev: str, raw: list[dict], human: dict, items: dict | None = None, shown_now: dict | None = None,
-                     discard: set | None = None) -> tuple[list[dict], list[tuple]]:
+                     discard: set | None = None, same=None) -> tuple[list[dict], list[tuple]]:
     """条目票里投在旧单上的（``vote_rev`` 不是现行单 ``rev``）拿出来，**图没变的**并回现行票，**图变了的**不写。
 
     ZM 11-19（v0.4.68）：vol01 r9／r15／r16 单上投的票，格号是当年的切分；拿现行包同号格的框建锚写成新事件，
@@ -267,7 +304,10 @@ def _split_old_sheet(book: str, rev: str, raw: list[dict], human: dict, items: d
     指纹认，条目还在、没有 ``fp_changed``（图没换）、没被人工撤下，它就还是读者当年看的那块图，票的含义没变，按条目**现格**落
     （``items`` 给了才判；票上记 ``_old_rev``，报告里分开数）。仍挡下、交人看的（特殊需要分析）：条目 ``fp_changed``、
     人工撤下、条目找不到。旧单票遇到更新的人裁不再跳过，同格同人后到的覆盖先到的（``latest_votes``）。
+    ``same``：比字用的同字判法（``charnorm.CharNorm.same``，按书码位表归一；殿本 19:114:3:3 妃／𡚱 12-03：页面显示字「妃」与现格「𡚱」
+    只差码位，不能当「格号对不上」挡下）；不给按字面比。
     返回 (现行单的票＋并回的旧单票, [(现格, 投票时格, 投票时单, 票, 当年人裁事件或 None, 挡下原因)])。"""
+    same = same or (lambda a, b: a == b)
     cur, old = [], []
     for v in raw:
         vr = v.get("vote_rev")
@@ -291,14 +331,14 @@ def _split_old_sheet(book: str, rev: str, raw: list[dict], human: dict, items: d
         elif shown_now is None:
             why = "没给现行 book-text 的字表（--char-json），格号核不了，旧单票不自动并入"
         elif not _hollow(shown_now.get(it.get("cell"))) and (
-                not v.get("shown") or (shown_now.get(it.get("cell")) != v["shown"] and not _hollow(v["shown"]))):
+                not v.get("shown") or (not same(shown_now.get(it.get("cell")), v["shown"]) and not _hollow(v["shown"]))):
             # 页面显示字（读者当时看到的）必须等于 book-text 现格的字：格号改过（ZM 11-23 vol01 职名页）时对不上，不落
             why = f"页面显示字「{v.get('shown') or '无'}」≠book-text 现格字「{shown_now.get(it.get('cell')) or '无'}」，格号对不上"
         if not why:
             cur.append({**v, "_old_rev": vr})
             continue
         if why.startswith("页面显示字") and v.get("choice") == "char" and v.get("char") \
-                and shown_now and shown_now.get(it.get("cell")) == v["char"]:
+                and shown_now and same(shown_now.get(it.get("cell")), v["char"]):
             continue       # 票的字已经就是 book-text 现格的字：无事可落，也不用交人看（vol13/14 曰日、已巳 这类）
         e = human.get(f"{book}:{v.get('vote_a')}")
         tag = v.get("choice", "") + (("=" + v["char"]) if v.get("char") else "")
@@ -400,8 +440,14 @@ def cmd_draft(args) -> None:
     if getattr(args, "char_json", None):
         from .swap.booktext import _chars
         shown_now = {a_: x.get("c") for a_, x in _chars(json.loads(Path(args.char_json).read_text(encoding="utf-8")))}
+    from .charnorm import codepoints_of, load_norm
+    try:                                   # 同 collect：直接读数据目录的码位表，cv 找不到册时别退成字面比
+        _extra = codepoints_of(feedback_root().parent, args.book)
+    except BaseException:  # noqa: BLE001  （读不到工作区会 SystemExit）
+        _extra = {}
     raw, old = _split_old_sheet(args.book, args.rev, raw, human_all, item_tab, shown_now,
-                                 _load_old_sheet_discard(getattr(args, "site_book", None)))
+                                 _load_old_sheet_discard(getattr(args, "site_book", None)),
+                                 same=load_norm(args.book, _extra).same)
     n_old_in = sum(1 for v in raw if v.get("_old_rev"))
     if n_old_in:
         _print(f"旧单上投的条目票 {n_old_in} 条：条目图没变，按条目现格并入（永远新结果覆盖旧的）")

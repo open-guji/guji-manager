@@ -631,3 +631,36 @@ def test_release_tier_and_carve():
     assert C.release_gate("刺", "剌", "剌", {"conf": "high"}, pairs, carve=cv, groups={"刺": {"剌"}})   # 刻形字对不放
     assert C.release_gate("刺", "刺", "", {"conf": "high"}, pairs, carve=cv) is None
     assert C.release_gate("曰", "日", "", {"conf": "high"}, pairs, carve={"曰": {"日"}}) is None
+
+def test_vote_figures_reads_only_figure_without_unk(tmp_path):
+    rows = [{"id": "19:158:4:4", "v": "figure"},
+            {"id": "19:158:4:5", "v": "figure", "unk": "左王右旦"},
+            {"id": "19:158:4:6", "v": "confirm", "shape": "王"},
+            {"id": "19:158:4:7", "v": "not_a_char"}]
+    (tmp_path / "drafts.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    assert C.vote_figures(tmp_path) == {"158:4:4"}
+
+
+def test_figure_want_blank_for_figure_only():
+    """殿本 19 册 6 格（GM2 12-03）：现行无字人裁是图片格、没有更晚定字的写 □；unk／非字／已有定字的不落。"""
+    cells = {"158:4:4": "B1", "158:4:10": "B1", "158:4:12": "B1", "158:4:15": "票", "158:4:17": "B1"}
+    figs = {"158:4:4": {"v": "figure"}, "158:4:10": {"v": "figure", "unk": "左王右旦"},
+            "158:4:12": {"v": "not_a_char"}, "158:4:15": {"v": "figure"}, "1:1:1": {"v": "figure"}}
+    hc = {"158:4:15": "王"}                              # 更晚又定了字：human_chars 给字、nochar 不会同时有，防御
+    want, notes = C.figure_want(cells, figs, hc)
+    assert want == {"158:4:4": ("□", f"B1·{C.FIG_SRC}")}
+    assert len(notes) == 2 and any("unk" in n for n in notes) and any("not_a_char" in n for n in notes)
+
+
+def test_apply_edits_figure_blank_drops_marks():
+    char = _char("亦天", {"1:1:1": {"lacuna": True, "guess_c": "亦", "zi": "x"}, "1:1:2": {"lacuna": True}})
+    out = C.apply_edits(char, [("1:1:1", "亦", "□", f"票·{C.FIG_SRC}"), ("1:1:2", "天", "□", "票")])
+    cells = out["pages"][0]["columns"][0]["cells"]
+    assert cells[0]["c"] == "□" and not ({"lacuna", "guess_c", "zi"} & set(cells[0]))
+    assert cells[1].get("lacuna") is True              # 非图片格来源的 □ 照旧（阙文标记不动）
+
+
+def test_plan_edits_figure_blank_already_and_apply():
+    char = _char("亦□", {})
+    plan = C.plan_edits(char, {"1:1:1": ("□", f"B·{C.FIG_SRC}"), "1:1:2": ("□", f"B·{C.FIG_SRC}")})
+    assert [x[0] for x in plan["apply"]] == ["1:1:1"] and [x[0] for x in plan["already"]] == ["1:1:2"]
