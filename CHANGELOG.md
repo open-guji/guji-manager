@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM4，CV0 定）：collect-all 某册推 book-text 失败（输出含 `book-text-push-fail`，非演练）时整轮标红，工作区不进跨轮缓存；缓存键 `collect-all-v1-` → `v2-`，丢掉带本地未推 consumed 的脏缓存（殿本 07/15/20 db pull 被挡）。令牌 403 本身待用户核。
+
 - PATCH（12-03，GM2，CV0 定）：`collect` 补图片格人裁落地路径：本轮 `v=figure` 票与 `--batch` 点名批次里的图形人裁，经 cv `human_chars(nochar=…)` 按 u 绑到现格（无更晚定字人裁）后，book-text 该格直接写 □（去 lacuna／guess／guess_c／zi），不等重放；无法识别字（unk）、非字只列说明不落；cv 无 `nochar` 参数时照旧不落。起因：殿本 19:157:9:14、19:158:4:4/10/12/15/17 用户判图片格，★main 包 Step7 仍当字，19 册出过 v0.1 不重跑。
 - PATCH（12-03，GM4，协调者要）：`cellvotes draft` 旧单条目票的「页面显示字≠book-text 现格字」与「票字已是现格字」两处比字改用 `charnorm.same`（按书码位表归一，读数据目录码位表兜底），只差码位的不再当格号对不上挡下。起因：殿本 19:114:3:3 票面「妃」与现格「𡚱」（cp_fei1，码位表 妃→𡚱）被旧单挡下。单测覆盖 妃/𡚱、胄/冑、巿/市；缺省无码位表时仍按字面比，行为不变。
 
