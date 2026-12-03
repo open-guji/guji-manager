@@ -723,6 +723,8 @@ class Job:
             args += ["--allow", str(p)]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", sp["pages"]]
+        if rc.get("body"):
+            args += ["--body"]
         for k, v in (rc.get("config") or {}).items():
             v = ",".join(v) if isinstance(v, list) else (str(v).lower() if isinstance(v, bool) else v)
             args += ["--set", f"{k}={v}"]
