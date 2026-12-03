@@ -29,3 +29,12 @@ def test_dup_break_after_deleted_cell_dropped():
     rest, done = _retarget_left_punct(punct, char, left, [])
     assert rest == [] and [p["anchor"] for p in punct["punctuations"]] == ["86:1:19"]
     assert done[0][-1] == "删格后断段重复去掉"
+
+
+def test_heading_anchor_moves_to_next_after_head_delete():
+    char = {"pages": [{"cells": [{"a": "91:2:2", "c": "崔"}, {"a": "91:2:3", "c": "融"}]}]}
+    rows = [dict(old="91:2:1", new="", kind="删"), dict(old="91:2:2", new="91:2:2", kind="同格")]
+    punct = {"punctuations": [{"mark": "##", "kind": "heading", "pos": "before", "anchor": "91:2:1", "u": 17753}]}
+    left = [["punct", "#0", "91:2:1", "", "##", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == [] and punct["punctuations"][0]["anchor"] == "91:2:2"

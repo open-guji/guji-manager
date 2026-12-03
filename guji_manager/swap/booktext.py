@@ -818,6 +818,12 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, slots[a]
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, slots[a], "列末删格后前移")); continue
+        if not new and old not in slots and p.get("kind") == "heading" and p.get("pos") == "before" and rows:
+            a = _next_after_delete(rows, old, slots)
+            if a:
+                p["anchor"] = a
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "列首删格后标题锚后移")); continue
         if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and _prev_has_break(ps, old, slots):
             drop_idx.add(i)            # ⑤ 被删的格（如版框认成字）后的断段，前一个真格后已有断段：重复，去掉（12-03 全唐文 040:86:9:1）
             done.append((layer, ent, old, "", "", "删格后断段重复去掉")); continue
@@ -825,6 +831,22 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
     if drop_idx:
         punct["punctuations"] = [x for j, x in enumerate(ps) if j not in drop_idx]
     return rest, done
+
+
+def _next_after_delete(rows: list, old: str, slots: dict) -> str | None:
+    """⑥：old（如 91:2:1）是被删的列首格，同列下一旧格（91:2:2）在新版对应的格若是新版该列首格，返回其新锚（标题 before 锚挪过去）。"""
+    m = re.match(r"^(\d+:\d+):(-?\d+)$", old)
+    if not m:
+        return None
+    nxt = f"{m.group(1)}:{int(m.group(2)) + 1}"
+    for r in rows:
+        if r.get("old") == nxt and r.get("new") and r["new"] in slots:
+            ncol = r["new"].rsplit(":", 1)[0]
+            first = min((k for k in slots if k.rsplit(":", 1)[0] == ncol and k.rsplit(":", 1)[-1].lstrip("-").isdigit()),
+                        key=lambda k: int(k.rsplit(":", 1)[-1]), default=None)
+            if first == r["new"]:
+                return r["new"]
+    return None
 
 
 def _prev_has_break(ps: list, old: str, slots: dict) -> bool:
