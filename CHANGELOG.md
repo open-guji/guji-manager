@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM2，CV0／CV4 定）：身份账覆盖接入 bench 与任务库：① decide／decide-gate／decide-groups 的 `strict_uid`：这版缺省不带、`--arg strict_uid=1` 显式开（CV0 12-03；bench 副本 advance 与 cv #2575 落地后改回缺省开，开关 `STRICT_UID_DEFAULT`，开了也只在 cv 认时带；`--arg strict_uid=0` 关）；② `bench baseline --promote` 与 `_promote_stmts` 认 `metrics.uid_gap_pages`：>0 不论带没带 strict 一律拒升（promote 拒升与 strict 无关，同 human_leak），报错写补法「先 guji uid advance，再 db sync，再重跑 decide」；护栏总表列身份账缺口；可信判定抽成 `baseline.untrusted_reason`；③ rerun／ab 单步骤段含 char_decide 且册启用了 u：拆两段跑，中间 `guji uid advance` 只写本机账、跑完原样还原（执行机原本不入账，切分变了的页带 u 人裁会在收尾悄悄丢）。
 - PATCH（12-03，GM2，CV0 要）：`guji db branch create` 从 main 复制工作区时不再先 `SELECT DISTINCT import_id FROM changes WHERE ws IN (…)` 单独扫一遍（changes.import_id 无索引，12-02 起 24 次读约 1300 万行）；改成复制 changes 时逐页带出本页用到的 imports，changes 只读一遍。
 - PATCH（12-03，GM2，CV0／CV3 报）：新增只读 `guji db history (-w <工作区> | --ws <id>) <文件>…`：查中心库里某文件谁、哪一次改过（changes 按 `tbl, ws` 走 `changes_tbl_ws` 索引、在范围内比 pk 第一列，回 imports 取 actor）。起因：手写 `pk LIKE` 或只按 pk／import_id 查 changes 会扫整个工作区或整表（约 200 万行），高峰撞 D1 资源窗口回 500（12-02 起 503）。缺省查 files、source_files，`--tables` 可加 events 等逐行表。
 - PATCH（12-03，GM4，GM2 同意）：`guji collect --auto-h-batches`：每册自动把 H- 前缀的手写人裁批并进 `--batch`（只认 level=human 的格级 confirm，不含网站票 H-web-；`H-orphan-` 和环境变量 `GUJI_AUTO_H_EXCLUDE` 黑名单只列不落，orphan 批里有误裁）；落法同 `--batch`（绑定表 by_u=prefer、每格取最新、更晚人裁让位、绑不上只列不落、本轮网站票优先、票账照写）。`scripts/collect_all.py` 定时收单默认带它；`--batch` 的 `batch_cells` 同时改成只认 level=human。增量收单（--new-votes-only）只到有新票的册，没新票的册由每日 full 兜。不改版本号。
@@ -11,6 +12,7 @@
 - PATCH（12-03，GM2，CV4／CV0 要）：换包（`swap book-text` 的 `do_book`）认「人工钉空位上导出的字格」：本机 row_segment 里 `kind=blank`、`flags` 含 `manual` 的格（`manual_blank_cells`），新包若在这些位上仍有字格（cv #2565 前 cell_shrink roster 路径把版框认成字），从新包 char／cord 去掉（`drop_manual_blank`），旧文本该格按对照表删、u 记 gone；有人裁照旧停。只限人工钉空位（#1673）。起因：全唐文 040:86:9:1 版框认成「卜」。
 - PATCH（12-03，GM4）：换包删格后，挂在被删格上的断段若前一真格已有断段，去掉重复的（#1675，040:86:9:1）。
 - PATCH（12-03，GM2，GM4 报）：换包不再静默降级：没设 `GUJI_WORKSPACE` 时按 `-w` 工作区补上（原先人裁事件、产物都读不到，人工钉空位不核、0.x 册人裁账也不核）；换包（merge）一律要读到人裁事件，读不到就停（原先只 1.x 册停）；读不到本机产物（产物库取不到或给的页一页都读不到）就停。查过 11-19 以来 book-text 换包提交都核过人裁账（「人裁／手改受保护 N 格，账平」），没有漏的。
+
 ## [0.7.87] - 2026-12-03
 
 - 从 dev ec77ad0a 切（#1656 AI 放行 G 档、release_tier、release_gate carve 参数；#1665 collect 图片格人裁写 □；#1666 导出器拦单边整段阙文夹注；#1670 layout 闸不算空白墨点格；#1671 空位格回 □；#1663 cellvotes 旧单比字按码位表归一；#1668 collect-all 推 book-text 失败整轮标红、缓存键 v2；#1662 collect-all 上传收单记录 artifact；#1660 swap 列末删格后标点迁新末格）。配 cv v0.10.29 用。

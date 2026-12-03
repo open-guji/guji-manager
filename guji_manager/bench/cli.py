@@ -52,6 +52,40 @@ def _results_root(a) -> Path:
 
 
 # ------------------------------------------------------------------ 备资源
+STRICT_UID_BENCHES = ("decide", "decide-gate", "decide-groups")
+#: 缺省带不带 strict_uid：CV0 12-03 定这版先关、显式开（`--arg strict_uid=1`）；bench 副本 advance 与 cv #2575（strict 不中断打分）
+#: 落地后改回 True。冻结快照的切分不在中心账，不先在副本里 advance 就带 strict，殿本／脉经 decide 三项缺口满屏。
+STRICT_UID_DEFAULT = False
+_OFF = ("0", "false", "no", "off", "")
+
+
+def cv_has_strict_uid() -> bool:
+    """装着的 cv 的 decide bench 认不认 `strict_uid`（cv #2558 起）：看 spec.args 有没有登记，没登记再看 run 的源码。"""
+    try:
+        spec = _B().get("decide")
+    except Exception:                                      # noqa: BLE001
+        return False
+    if "strict_uid" in (getattr(spec, "args", None) or {}):
+        return True
+    try:
+        import inspect
+        return "strict_uid" in inspect.getsource(spec.run)
+    except (OSError, TypeError):
+        return False
+
+
+def strict_uid_default(spec, args: dict) -> None:
+    """decide 三项缺省带 strict_uid（CV0／CV4 12-03；`STRICT_UID_DEFAULT` 关着时只处理显式值）：身份账没覆盖现行切分的页 cv 判 failed，不让带 u 的人裁悄悄丢。
+    cv 不认（#2558 之前）就不带；`--arg strict_uid=0` 显式关（cv 只看真假，"0" 也算真，所以这里摘掉）。原地改 args。"""
+    v = args.get("strict_uid")
+    if v is not None:
+        if str(v).strip().lower() in _OFF:
+            args.pop("strict_uid")
+        return
+    if STRICT_UID_DEFAULT and spec.id in STRICT_UID_BENCHES and cv_has_strict_uid():
+        args["strict_uid"] = "1"
+
+
 def prepare(spec, book: str, a, work: Path, params: str | None = None):
     """按 spec.needs 备齐资源。返回 BenchCtx；没金标返回 ("no_gold", 理由)；缺资源抛 R.Missing。"""
     B = _B()
@@ -103,6 +137,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         if not str(cpin).isdigit():
             raise R.Missing("corpus", f"--arg corpus_global 要是底库号（整数）：{cpin!r}")
         cpin = int(cpin)
+    strict_uid_default(spec, args)
     st = R.frozen_stage(spec, args)
     if st:
         # 按步冻结包（cv #2379）：测试集仓有这本书 after-<st> 的索引就取包、解开；ctx.res["frozen"]＝索引目录
@@ -586,6 +621,9 @@ def _guard_bad(d: dict, gold: bool) -> list[str]:
         why.append(f"护栏没验到（指标没出数）：{'、'.join(unv)}")
     if st in ("skipped", "no_gold") and gold:
         why.append("登记了金标却没跑成")
+    ug = (d.get("metrics") or {}).get("uid_gap_pages")
+    if isinstance(ug, (int, float)) and ug > 0 and st != "failed":     # strict 时 cv 已判 failed，原因在 reason 里
+        why.append(f"身份账缺口 {ug} 页（不带 strict_uid 只记不判，但不能升基线；{BL.UID_GAP_FIX}）")
     return why
 
 
@@ -1121,10 +1159,11 @@ def _promote(a) -> None:
         elif d is None or est != "ok":
             skipped.append(f"{head}：{est or st}，不升")
             continue
-        hl = (d.get("metrics") or {}).get("human_leak")
-        if (d.get("trust") or {}).get("ok") is False or (isinstance(hl, (int, float)) and hl > 0):
-            # 可信门兜底（CV0 12-02）：cv trust_check 已把不可信判 failed；老单／别处改过状态的也不放过，--accept-regressed 不豁免
-            skipped.append(f"{head}：不可信（human_leak={hl}；{'；'.join((d.get('trust') or {}).get('why') or [])}），不升")
+        bad = BL.untrusted_reason(d)
+        if bad:
+            # 可信门兜底（CV0 12-02）：cv trust_check 已把不可信判 failed；老单／别处改过状态的也不放过，--accept-regressed 不豁免；
+            # uid_gap_pages>0 不论带没带 strict_uid 都拒升（CV0 12-03）
+            skipped.append(f"{head}：不可信（{bad}），不升")
             continue
         e = d.get("env") or {}
         if e.get("dataset_loose"):
