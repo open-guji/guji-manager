@@ -56,7 +56,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .swap import DIANBEN_ID, SITE_PENDING, chapter_of, parse_books
+from .swap import DIANBEN_ID, SITE_PENDING, chapter_of, parse_books, site_pending_url
 
 PLACEHOLDERS = ("□", "〓", "▣")
 FIG_SRC = "图片格"          # want 来源里带这个＝图片格人裁落 □（apply_edits 按它去掉阙文／猜字标记）
@@ -1010,7 +1010,7 @@ def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], b
 def live_pending(text_id: str, chapter: str) -> dict | None:
     """读者侧网站 ``/api/pending``：由条目现拼，只含开着、没落定的格。"""
     try:
-        with urllib.request.urlopen(SITE_PENDING.format(text_id=text_id, n=int(chapter)) + f"&x={int(time.time())}", timeout=30) as r:
+        with urllib.request.urlopen(site_pending_url(text_id, int(chapter)) + f"&x={int(time.time())}", timeout=30) as r:
             return json.load(r)
     except Exception:  # noqa: BLE001
         return None
