@@ -147,15 +147,75 @@ def delta(cur: float | None, base: float | None) -> float | None:
     return abs(cur - base) / max(abs(base), 1e-9)
 
 
+def by_vol(d: dict | None) -> dict[str, dict]:
+    """结果里按册分报的指标（cv 写在 `metrics.by_vol`：{册: {指标…, guards?: [护栏…]}}，CV0 12-03）；没有＝{}。"""
+    bv = ((d or {}).get("metrics") or {}).get("by_vol")
+    return {str(k): v for k, v in bv.items() if isinstance(v, dict)} if isinstance(bv, dict) else {}
+
+
+def vol_regressed(d: dict | None) -> list[str] | None:
+    """按册判护栏（CV0 12-03：一张单跑全书、各册各按自己的护栏判）：各册 `guards` 里 status=regressed 的
+    「册 指标 值」；None＝结果没有按册护栏（照总的 status 判）。"""
+    bv = by_vol(d)
+    if not bv or not any(isinstance(v.get("guards"), list) for v in bv.values()):
+        return None
+    return [f"册 {v} {g.get('metric')}={g.get('value')}（上限 {g.get('limit')}）"
+            for v, m in sorted(bv.items()) for g in (m.get("guards") or []) if g.get("status") == "regressed"]
+
+
+def effective_status(d: dict | None) -> str | None:
+    """护栏与升基线认的状态：有按册护栏时 ok／regressed 按册定（任一册 regressed 即 regressed），其余照结果 status。"""
+    st = (d or {}).get("status")
+    if st not in ("ok", "regressed"):
+        return st
+    bad = vol_regressed(d)
+    if bad is None:
+        return st
+    if bad:
+        return "regressed"
+    # 各册都过：总的护栏里只有按册管着的指标越线才改判 ok；别的指标（如 flip_worse）总的越线照旧 regressed
+    per_vol = {g.get("metric") for m in by_vol(d).values() for g in (m.get("guards") or [])}
+    other = [g for g in d.get("guards") or [] if g.get("status") == "regressed" and g.get("metric") not in per_vol]
+    return "regressed" if other else "ok"
+
+
+def _vol_cmp(d: dict, base: dict) -> dict[str, dict]:
+    """按册对基线：{册: {cur, base, delta, worse: [指标 旧→新…]}}；基线没分册的册 base 为 None。"""
+    bv = by_vol(d)
+    if not bv:
+        return {}
+    bm = by_vol({"metrics": base.get("metrics") or {}})
+    pname = (d.get("primary") or {}).get("name")
+    dirs = {g.get("metric"): g.get("dir") for g in d.get("guards") or [] if g.get("dir") in ("max", "min")}
+    if pname and pname not in dirs:
+        dirs.setdefault(pname, "min")                      # 主指标没登记方向：按越大越好看「变差」
+    out = {}
+    for v, m in sorted(bv.items()):
+        old = bm.get(v) or {}
+        worse = []
+        for k, dr in dirs.items():
+            c, b = m.get(k), old.get(k)
+            if isinstance(c, (int, float)) and isinstance(b, (int, float)) and \
+                    ((c > b + 1e-9) if dr == "max" else (c < b - 1e-9)):
+                worse.append(f"{k} {b}→{c}")
+        out[v] = {"cur": m.get(pname), "base": old.get(pname) if old else None,
+                  "delta": delta(m.get(pname), old.get(pname)) if old else None, "worse": worse}
+    return out
+
+
 def compare(d: dict, base: dict | None, ds: Path | None = None) -> dict:
-    """一份结果（result.json 的 dict）对基线：{baseline: 简要, gold_changed, delta, value_changed}。"""
+    """一份结果（result.json 的 dict）对基线：{baseline: 简要, gold_changed, delta, value_changed, by_vol}。
+    结果按册分报（`metrics.by_vol`）时 `by_vol` 给各册对基线同册的差（基线没分册的册记 base None），任一册差 >1% 也算数值变了。"""
     if base is None:
-        return {"baseline": None, "gold_changed": None, "delta": None, "value_changed": False}
+        return {"baseline": None, "gold_changed": None, "delta": None, "value_changed": False, "by_vol": {}}
     pv = (d.get("primary") or {}).get("value")
     dl = delta(pv, base.get("primary_value"))
+    vc = _vol_cmp(d, base)
     return {"baseline": {k: base.get(k) for k in ("run_id", "cv", "kind", "dataset", "primary_value", "n", "ran_at")},
             "gold_changed": gold_changed(d.get("env") or {}, base, ds), "delta": dl,
-            "value_changed": (dl is not None and dl > 0.01) or pv in (None, 0)}
+            "value_changed": (dl is not None and dl > 0.01) or pv in (None, 0)
+            or any((x.get("delta") or 0) > 0.01 for x in vc.values()),
+            "by_vol": vc}
 
 
 # ------------------------------------------------------------------ 护栏五类（CV0 规范第四节）
@@ -168,11 +228,16 @@ def classify(d: dict | None, cmp: dict | None = None) -> tuple[str, str]:
     """(五类之一, 一句原因)。`d` 为 None＝单没交回 bench 结果（跑崩）。"""
     if d is None:
         return CRASHED, "单没有 bench 结果"
-    st, why = d.get("status"), str(d.get("reason") or "")
+    st, why = effective_status(d), str(d.get("reason") or "")
+    vb = vol_regressed(d)
+    if vb is not None and st != d.get("status"):
+        why = ("按册判：" + "；".join(vb)) if vb else f"按册判各册都过（总的 {d.get('status')}）"
+    elif vb:
+        why = "按册判：" + "；".join(vb)
     if st in ("ok", "regressed") and cmp and cmp.get("gold_changed"):
         return NOGOLD, "金标变化，待重标（与基线金标分片不同）"
     if st == "ok":
-        return OK, ""
+        return OK, (why if vb is not None and d.get("status") != "ok" else "")
     if st == "regressed":
         return REGRESSED, why
     if st == "failed":

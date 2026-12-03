@@ -576,9 +576,11 @@ def _guard_plan(a) -> tuple[list[tuple], bool]:
 def _guard_bad(d: dict, gold: bool) -> list[str]:
     """一份结果（result.json 的 dict）按发版护栏口径不过的原因；空＝过。本机跑和任务库收单共用。"""
     why = []
-    st = d.get("status")
+    from . import baseline as BL
+    st = BL.effective_status(d)
+    vb = BL.vol_regressed(d)
     if st in ("regressed", "failed"):
-        why.append(f"{st}" + (f"：{str(d.get('reason') or '')[:200]}" if d.get("reason") else ""))
+        why.append(f"{st}" + (f"：按册 {'；'.join(vb)}" if vb else f"：{str(d.get('reason') or '')[:200]}" if d.get("reason") else ""))
     unv = [g["metric"] for g in d.get("guards") or [] if g.get("status") == "unverified"]
     if unv and st not in ("skipped", "no_gold"):
         why.append(f"护栏没验到（指标没出数）：{'、'.join(unv)}")
@@ -952,6 +954,7 @@ def _job_params(db, S, jid: int) -> dict:
 
 def collect_guard(a, poll: int = 60) -> int:
     """读 --collect 清单，逐单取结果按护栏口径判；退出码 0 过、1 不过、2 还有没跑完的（没给 --wait）。"""
+    from . import baseline as BL
     from .._cv import jobs_spec as SP
     from .._cv import jobs_store as S
     man = json.loads(Path(a.collect).expanduser().read_text(encoding="utf-8"))
@@ -985,6 +988,9 @@ def collect_guard(a, poll: int = 60) -> int:
         else:
             pv = d.get("primary") or {}
             pvs = f"{pv.get('name')}={pv.get('value')}  n={d.get('n')}"
+            vols = BL.by_vol(d)
+            if vols:
+                pvs += "  按册 " + "，".join(f"{v}:{m.get(pv.get('name'))}" for v, m in sorted(vols.items()))
             sk = skip_note(d)
             if sk:
                 pvs += f"  {sk}"
@@ -1109,10 +1115,16 @@ def _promote(a) -> None:
         if only and jid not in only and int(x["id"]) not in only:
             continue
         head = f"#{jid} {x['bench']} · {x['book']}"
-        if d is not None and d.get("status") == "regressed" and acc:
+        est = BL.effective_status(d)
+        if d is not None and est == "regressed" and acc:
             print(f"⚠ {head}：regressed，按 --accept-regressed 照升（用户认可变差）")
-        elif d is None or d.get("status") != "ok":
-            skipped.append(f"{head}：{(d or {}).get('status') or st}，不升")
+        elif d is None or est != "ok":
+            skipped.append(f"{head}：{est or st}，不升")
+            continue
+        hl = (d.get("metrics") or {}).get("human_leak")
+        if (d.get("trust") or {}).get("ok") is False or (isinstance(hl, (int, float)) and hl > 0):
+            # 可信门兜底（CV0 12-02）：cv trust_check 已把不可信判 failed；老单／别处改过状态的也不放过，--accept-regressed 不豁免
+            skipped.append(f"{head}：不可信（human_leak={hl}；{'；'.join((d.get('trust') or {}).get('why') or [])}），不升")
             continue
         e = d.get("env") or {}
         if e.get("dataset_loose"):

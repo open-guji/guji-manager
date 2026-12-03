@@ -62,6 +62,11 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "corpus_dir": ("core.workspace", "corpus_dir"),   # eval 注册表现查语料前提（2026-11-04）
     "books_dir": ("core.workspace", "books_dir"),
     "imread": ("utils.image_io", "imread"),
+    # 按格号取格图（cv #2514，12-02 取图口径）：右上原点 x→W−1−x 的唯一入口
+    "crop_cell": ("feedback.cell_image", "crop_cell"),
+    "crop_cell_by_key": ("feedback.cell_image", "crop_cell_by_key"),
+    "to_tl_box": ("feedback.cell_image", "to_tl_box"),
+    "key_of_u": ("feedback.cell_image", "key_of_u"),
     "steps": ("steps", None),
     "ProductMissing": ("errors", "ProductMissing"),
     "out": ("cli_v2", "_out"),
@@ -191,6 +196,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "PgSource": ("datastore.client", "PgSource"),   # 旧；中心库迁 D1 后 manager 用 datastore.sqlsource.SqlSource
     "INVERTED_BAND_SHARD": ("utils.preclean", "INVERTED_BAND_SHARD"),
     "read_view": ("products.alt_view", "read_view"),
+    "alt_override": ("products.alt_view", "alt_override"),
     "page_slots": ("report.slots", "page_slots"),
     "Borders": ("products.kinds.borders", "Borders"),
     "GoldItem": ("gold.item", "GoldItem"),

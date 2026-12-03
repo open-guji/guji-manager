@@ -18,7 +18,10 @@ on:
         description: "试跑用：覆盖 open-guji-cv 的版本（空＝用下面 env 的 CV_TAG）。只配合 collect_dry 用"
         default: ""
       exclude:
-        description: "试跑用：覆盖排除名单 COLLECT_EXCLUDE（空＝用 env 里的；要纳入某本被排除的书做演练就填一个占位如 none）。只配合 collect_dry 用"
+        description: "覆盖排除名单 COLLECT_EXCLUDE（空＝用 env 里的；要纳入某本被排除的书就填一个占位如 none）。只在 collect_dry 或手动指定 only 时生效，定时增量不受影响"
+        default: ""
+      book_args:
+        description: "手动指定 only 时覆盖 COLLECT_BOOK_ARGS（格式：书ID=额外参数；多本用分号），如殿本分批：96mid1ogzk=--books 01,02,03。空＝用 env 里的"
         default: ""
       collect_dry:
         description: "collect 演练：--dry-run＋全量，不写库、不动游标、不推 book-text（用来比较换 cv 版本后各书会变多少格）"
@@ -31,21 +34,22 @@ on:
 
 concurrency:
   # 演练（collect_dry）不写库、不动游标，单独一组，别把每 30 分钟的正式收单挤掉
-  group: collect-all${{ inputs.collect_dry && format('-dry-{0}-{1}', inputs.only, inputs.cv_tag) || '' }}
+  # 演练按（书，cv 版本）分组；手动指定了 only 的真收（如全唐文首轮全量，约 2 小时）也按书单独一组，不挡每 30 分钟的全量增量档
+  group: collect-all${{ inputs.collect_dry && format('-dry-{0}-{1}', inputs.only, inputs.cv_tag) || (inputs.only != '' && format('-only-{0}', inputs.only)) || '' }}
   cancel-in-progress: false
 
 env:
-  CV_TAG: v0.10.7
+  CV_TAG: v0.10.22
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
-  COLLECT_EXCLUDE: "96mid1ogzk,995ejelvk0"
+  COLLECT_EXCLUDE: "96mid1ogzk"
   COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2"
 
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330
     steps:
       - name: 腾磁盘
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
@@ -115,7 +119,8 @@ jobs:
           GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
-          COLLECT_EXCLUDE: ${{ (inputs.collect_dry && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
+          COLLECT_EXCLUDE: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
+          COLLECT_BOOK_ARGS: ${{ (inputs.only != '' && inputs.book_args != '') && inputs.book_args || env.COLLECT_BOOK_ARGS }}
         run: |
           # book-text 推 dev／取 dev 用的令牌：只放环境变量（GIT_CONFIG_*），不写进要缓存的 .git/config
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_FULL" | base64 -w0)"

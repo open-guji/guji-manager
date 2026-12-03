@@ -511,7 +511,35 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             raise Rollback()
         for h, text in bodies.items():                 # 大文件原文先进 R2（内容寻址，导入失败也无害）
             conn.put_body(h, text)
+    if not dry_run:
+        verify_landed(conn, rep)
     return rep
+
+
+class PushNotLanded(RuntimeError):
+    """提交后读回中心库，这次导入没落库（imports 行缺／没收尾／rev 对不上）。"""
+
+
+def verify_landed(conn, rep: ImportReport) -> None:
+    """推完读回（Book 12-02 全员规矩：推钉子账或事件后必须读回确认中心库 rev 已变才算推成；全唐文批 8 撞 Stale 没报错）。
+
+    核这次的 ``imports`` 行（import_id＋label）在、已收尾、``rev_to`` 与本次一致；有改动的再核库里 ``max(changes.rev)``
+    不小于 ``rev_to``。对不上抛 ``PushNotLanded``（命令非零退出），按 StaleBase 流程 ``guji db sync`` 后重推。"""
+    cur = conn.cursor()
+    cur.execute("SELECT rev_to, finished_at FROM imports WHERE import_id = %s AND git_commit = %s",
+                [rep.import_id, rep.commit])
+    row = cur.fetchone()
+    if row is None or row[1] is None or int(row[0] or 0) != int(rep.rev_to):
+        raise PushNotLanded(
+            f"推库读回不符：中心库没有这次的导入 #{rep.import_id}（{rep.commit}）或没收尾／rev_to 对不上"
+            f"（库里 {None if row is None else tuple(row)}，本次 rev {rep.rev_from}→{rep.rev_to}）。"
+            f"多半撞了库版本守卫（Stale）却没报出来：先 guji db sync 再重推，推完再读回。")
+    if rep.rev_to > rep.rev_from:
+        cur.execute("SELECT COALESCE(max(rev), 0) FROM changes")
+        got = int((cur.fetchone() or [0])[0] or 0)
+        if got < rep.rev_to:
+            raise PushNotLanded(f"推库读回不符：库里 max(changes.rev)={got} < 本次 rev_to={rep.rev_to}（导入 #{rep.import_id}）；"
+                                f"先 guji db sync 再重推。")
 
 
 #: 别的表外键指向的表：按文件同批时照旧在最前面整表写

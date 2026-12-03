@@ -4,6 +4,22 @@
 
 ## [未发版]
 
+## [0.7.86] - 2026-12-03
+
+- 从 dev 93eb370b 切（#1644 身份账入账两处修；#1649 @alt 别名行（修法 A）；#1648 推库读回 PushNotLanded；#1643 bench --promote 可信门兜底；#1657 bench 按册分报 by_vol；#1641 人审页取图走 cv to_tl_box（旧 cv 本地同口径兜底 x→W−1−x）；#1195 eval guard 未验证分因；collect-all 若干）。配 cv v0.10.27（D）用。
+- PATCH（12-03，GM2，CV0 定）：bench 按册分报：结果有 `metrics.by_vol`（cv 出，各册带 guards）时护栏按册判 regressed、按册比基线同册（`compare` 多 `by_vol`、任一册差 >1% 算数值变了）、自动升基线任一册变差留卡、promote 认按册状态、总表列各册主指标；没有 by_vol 照旧。
+- PATCH：collect-all 手动派发（指定 only）时可用 exclude 输入越过 COLLECT_EXCLUDE、book_args 输入覆盖 COLLECT_BOOK_ARGS（如殿本分批 `96mid1ogzk=--books 01,02,03`）；定时增量不受影响（GM4）。
+- PATCH：collect-all 的 CV_TAG v0.10.7→v0.10.22，殿本（96mid1ogzk）移出 COLLECT_EXCLUDE（用户 12-02 22:36Z 批，GM4）。
+- PATCH：scripts/collect_all.py 真收摘要加票账（逐册＋合计，七项：收件箱票｜旧单挡下｜有效票｜让位｜写人裁｜已一致｜写book-text），只加输出不改逻辑（GM4）。
+
+- PATCH（11-27，GM2，GM4 报史記护栏补跑 17 条只过 2）：`guji eval guard` 的「未验证」按原因分开报（缺脚本／超时／缺库／缺权重或索引／前提不齐／报错），总表下给各类补法；cv 仓没有评测脚本时直接说「请用 cv ≥0.9.2（建议 v0.9.10）检出」（下限与建议版本可用 `GUJI_EVAL_CV_MIN`／`GUJI_EVAL_CV_SUGGEST` 盖）；输出像缺模型权重或稀见字向量包时提示先 `guji pipeline model fetch`／`guji cache pull-rare-index`；超时可配置：评测器自带默认（rare_* 2700s，其余 900s），`--timeout` 统一盖，`--timeout-for rare_=3600`（id 或前缀，可重复）与环境变量 `GUJI_EVAL_TIMEOUT_FOR`／`GUJI_EVAL_TIMEOUT` 按评测器盖。`EvalReport.fail_kind`、护栏结论 `why` 新字段。
+- PATCH（12-02，GM2，CV0 修法 A）：身份账给有备选切法列的页登记别名行：主切法（无 `@alt`）、候选列全换（`@alt<alt_cand>`）两种状态各一行（`view`、`for_sha`），格按框配回定字后主行的 u、配不上的不给 u、不发新号；`latest`／`page_pair`／`verify` 链跳过别名行，`verify` 核别名行的 u 都在主行。修脉经第 2 册定字步内查账 sha 不带 `@alt`、人裁退回按框绑（37:1:3 等 13 格）。`_cv` 登记 `alt_override`。
+- PATCH（12-02，GM2，CV0 要）：`bench baseline --promote` 加可信门兜底：结果 `trust.ok` 为 false 或 `metrics.human_leak` > 0 一律不升（`--accept-regressed` 也不豁免；cv trust_check 本已把这类判 failed，这里防老单／状态被改过的）。
+- PATCH（12-02，GM2，Book 全员规矩）：推库读回：`importer.import_scans` 实推后读回这次 `imports` 行（import_id＋label 在、已收尾、`rev_to` 一致），有改动再核 `max(changes.rev) ≥ rev_to`；对不上抛 `PushNotLanded`（`guji db push`／`sync`／`--only` 都非零退出），按 StaleBase 流程 sync 后重推。起因：全唐文批 8 撞 Stale 却没报错。
+- PATCH（12-02，GM4）：`collect-all` job 超时放到 330 分钟、全量/演练的 collect 超时 18000 秒（全唐文全量约 95 分钟，原 3300/6000 秒会超时）；手动指定 only 的真收单独并发组，不挡 30 分钟档。
+- PATCH（12-02，GM2，CV0 要）：身份账入账两处修（脉经第 2 册 p17：拆格后 pipeline 末尾钩子与推包 9 秒内各入账一次，旧 7a/7b/8a/8b 记 gone、没动的新 9a–10b 另发新号）。① `uid.source.from_products`：cell_shrink 不是在现行切分上跑的（manifest 上游 `cells` sha ≠ 现行 Step3）这页先不入账（字框按格号取会张冠李戴），`advance` 结果列 `stale_shrink`，标 main 钩子遇到不记「已对过」；② `uid.enter_page`：同一份切分（`cells_sha` 「+」前相同）再入账时以上一份不同的切分为底，前次发的号按格号沿用、错记 gone 的配回记 `revived`，不再以错行为底另发新号。测试用真账第 1 列做例。
+- PATCH（12-02，GM4）：`collect_all.py` 给 git 补缺省身份（GIT_AUTHOR/COMMITTER_NAME/EMAIL）：Actions runner 上 book-text worktree 里 commit 报 exit 128「Author identity unknown」，殿本册04 演练 blocked 即此；之前真收没撞到只因没有要提交的 book-text 改动。
+- PATCH（12-02，GM2，CV0 群发）：人审页按格号取图统一走 cv 取图入口 `feedback.cell_image.to_tl_box`：`review_pages/crop.py` 新 `tl_box`（`to_image_box`、`crop-cells`、ref_check 都经它；取整由 int 截断改 floor／ceil，同 cv），`col_ab` 列图由 `W−x` 改 `W−1−x`（原来偏 1 像素）。cv 还没 `cell_image` 时本地同口径兜底。其余取图（overlay、products_diff）已走 cv `x_tr_to_tl`／`bbox_tr_to_tl`；char_grid／lib_audit 用字形库图与 char_patch，不涉页坐标。
 ## [0.7.85] - 2026-12-02
 
 - 从 dev f7267b59 切（#1630 source_rebase 认 source_rev_compat／exclude_pages；#1634 dryguard 补闸；#1636 _FALLBACK 补登；#1638 dryguard scope 可还原；#1627 bench --accept-regressed；#1635 collect-all --no-publish）。配 cv ≥v0.10.22 才有 compat 两项，旧 cv 退回空。
