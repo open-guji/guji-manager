@@ -672,14 +672,25 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
         plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp)
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}
-        print(f"{b}\ttext\t{plan.get('status')}\t改 {plan.get('n', '-')} 格 {plan.get('counts', '')}\t{plan.get('table', plan.get('why', ''))}")
+        print(f"{b}\ttext\t{plan.get('status')}\t改 {plan.get('n', '-')} 格 {plan.get('counts', '')}"
+              + (f"\t格号与 book-text 不同 {plan['structure']} 格（按格级对照表换包）" if plan.get("structure") else "")
+              + f"\t{plan.get('table', plan.get('why', ''))}")
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)
-        if a.text_apply and plan.get("n"):
+        if a.text_apply and (plan.get("n") or plan.get("structure")):
             res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp,
                                note=f"{b} land：包放行字写回文本（{plan['counts']}）")
             r["text"]["apply"] = res
             print(f"  {b} book-text 落文本：{res.get('status')} {res.get('why', '')} {res.get('commit', '')}")
+
+
+def text_left_status(text: dict | None) -> str | None:
+    """land 的文本一步：包和 book-text 不一致（有字要改或格号不同）却没落成，返回原因；一致或已落返回 None。"""
+    t = text or {}
+    if not (t.get("n") or t.get("structure")):
+        return None
+    st = (t.get("apply") or {}).get("status")
+    return None if st in ("pushed", "committed", "pr-needed", "pr-opened") else (st or "未落")
 
 
 def disk_report(ws: Path, book_text: str | None) -> None:
@@ -748,7 +759,10 @@ def cmd_land(a) -> int:
             for b in books:
                 clean_book(ws, b, a.clean_products)
     changed = [r["book"] for r in results if r["changed"]]
-    print(json.dumps({"changed": changed, "unchanged": [r["book"] for r in results if not r["changed"]]}, ensure_ascii=False))
+    # 文本没跟上包的册（格号不同或有字要改，却没落成／没开 --text-apply）：swap 不能把它记成 fresh
+    text_left = {r["book"]: text_left_status(r.get("text")) for r in results if text_left_status(r.get("text"))}
+    print(json.dumps({"changed": changed, "unchanged": [r["book"] for r in results if not r["changed"]],
+                      **({"text_left": text_left} if text_left else {})}, ensure_ascii=False))
     if a.apply and changed and not a.no_publish:
         from .swap import publish_batch, vol_no
         print(f"发站：{len(changed)} 册（{','.join(changed)}）排队等发站空闲、发完还要核线上，可能要几十分钟，期间没有输出是正常的；每册发完会打结论",

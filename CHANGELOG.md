@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM2，GM4 报）：swap/land 不再把「条目已是新包、book-text 没跟上」记成 fresh：`land_text.text_plan` 多报 `structure`（book-text 与包格号不同的格数），`land --text-apply` 计划 0 格但格号不同也走 `do_book`（格级对照表）落；land 末行 JSON 加 `text_left`（有字要改或格号不同却没落成的册），`swap run` 遇到记 `text-pending`（下次 run 重做），不再记 fresh。起因：全唐文 030 b14 第一次 swap 推完条目后撞 StaleBase，重跑条目已一致判 fresh，文本停在旧包。
 ## [0.7.88] - 2026-12-03
 
 - 从 dev 14c91dcf 切（#1667 strict_uid 显式开、promote 遇 uid_gap_pages>0 一律拒升、A/B 与 rerun 两臂收尾前本机入账；#1673 换包去掉人工钉空位上导出的字格；#1675 删格后重复断段去掉；#1676 换包缺工作区不再静默降级；#1677／#1678 换包标题锚挪新首格、孤立被删格标题去掉；#1679 collect --auto-h-batches；#1680 db history；#1681 branchcopy 逐页带 imports）。配 cv v0.10.29 用。
