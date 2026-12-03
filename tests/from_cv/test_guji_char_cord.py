@@ -205,7 +205,7 @@ def test_report_roundtrip_with_guess_c():
 
 
 def test_half_jz_lacuna_is_refused():
-    """单边夹注整段阙文（全唐文 030 p92 列 2：整格空白被切成只有 2a）→ 导出器报错；有字的单边夹注（手造页的「注」
+    """单边夹注整段阙文（全唐文 030 p92 列 2：整格空白被切成只有 2a）→ 导出器报出来（只提示）；有字的单边夹注（手造页的「注」
     只有左、book-text 里常见的奇数字小注末行只有右）、成对的夹注里有阙文，都不拦。"""
     from guji_manager.output.char_cord_report import report
     files, _ = cc.from_pages_json(_pj(), version="1.0.0")
@@ -224,7 +224,8 @@ def test_half_jz_lacuna_is_refused():
     bad = copy.deepcopy(files)
     c = next(c for c in _cells(bad["003.char.json"]) if c["c"] == "注")
     c.update(c="□", lacuna=True)
-    assert report(bad) == 1
+    assert cc.half_jz_lacuna_runs(bad["003.char.json"])[0][1] == [c["a"]]
+    assert report(bad) == 0          # 只提示、不算不过（GM4 12-03：039:66:6:1a 是半格有字没认出）；land 时要求在待审条目里
 
 
 def test_lines_keys_refuse_multi_char():
