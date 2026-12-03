@@ -12,6 +12,9 @@ from __future__ import annotations
 from typing import Mapping
 
 
+_BLANK = frozenset({"unrec", "unk"})
+
+
 class CharNorm:
     """{另一码位: 本书码位} 的只读包装；``canon`` 先归一，``same`` 归一后相等才算同字。"""
 
@@ -30,6 +33,8 @@ class CharNorm:
         return bool(self.map)
 
     def canon(self, c: str | None) -> str | None:
+        if c in _BLANK:                      # unrec／unk 都是「认不出」，与 □ 同义（QTW 12-03：票 unrec 对现行 □ 是假冲突）
+            return "□"
         return self.map.get(c, c) if c else c
 
     def same(self, a: str | None, b: str | None) -> bool:
@@ -76,6 +81,12 @@ def load_norm(book: str | None = None, extra: Mapping[str, str] | None = None) -
             if isinstance(cps, Mapping):
                 m.update(cps)
         except Exception:  # noqa: BLE001
+            pass
+    if not m and not extra and book:       # cv 找不到册时直接读数据目录的码位表（戶→戸 这类不再退成字面比）
+        try:
+            from ._cv import feedback_root
+            m.update(codepoints_of(feedback_root().parent, book))
+        except BaseException:  # noqa: BLE001
             pass
     m.update(extra or {})
     return CharNorm(m)
