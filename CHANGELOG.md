@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-03，GM4，仅文档，P1 清理）：命令速查第四步补 `pending notes／pending-parity／pinstate／human-conflicts／launch`、`collect --new-votes-only／--auto-h-batches`、`land --only-pages`、`db history`；一次性审计两篇移入 `doc/archive/`；`全流程与覆盖优先级`、`1.0发布标准` 加现状注；步骤页旧代号改 GM3／GM2。
 - PATCH（12-03，GM2，ZM 要）：待审条目格号闸：`db push／sync`（含 `--only`、git 导入）新推的开着的待审条目带 u 的，u 要在该册字格身份账里（同推的账文件，否则中心库的账）且格号现指这个 u，否则拒推（`PendingUidRefused`，`--dry-run` 报 `pending_u`）；`guji land --apply` 存条目前按中心账先核（连不上退本机账），不过整册不写不推。不带 u 的条目（殿本无 u 四格挂 bbox）、非 open、没账的册、库里旧行不拦；应急 `GUJI_ALLOW_PENDING_U_GAP=1`。起因：12-02 land 带没入账的 p66 试跑切分给殿本 38:66 开了 4 条错位待审。
 - PATCH（12-03，GM4）：collect-all 手动档加 `reset_ws`（须配 only）：先清该书缓存里的工作区与数据目录再重拉，解决推 book-text 失败留下的脏缓存挡 db pull（殿本 07/15/20）。中心库为准，未推的本地 consumed 丢弃，对应票在中心库仍未消费，会重收。
 
