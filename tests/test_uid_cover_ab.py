@@ -147,3 +147,11 @@ def test_guard_bad_reports_uid_gap():
     from guji_manager.bench import cli as C
     d = {"status": "ok", "metrics": {"uid_gap_pages": 2, "uid_gap_strict": False}, "guards": []}
     assert any("身份账缺口 2 页" in w for w in C._guard_bad(d, True))
+
+
+def test_bench_uid_advance_env():
+    from guji_manager.bench import cli as C
+    a = SimpleNamespace(ws=None)
+    assert C.bench_uid_advance_env(SimpleNamespace(id="decide-groups"), a) == {"GUJI_BENCH_UID_ADVANCE": "1"}
+    assert C.bench_uid_advance_env(SimpleNamespace(id="cut-2d"), a) == {}
+    assert C.bench_uid_advance_env(SimpleNamespace(id="decide"), SimpleNamespace(ws="/my/ws")) == {}   # 本机常用副本是真账：不补
