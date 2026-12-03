@@ -95,17 +95,16 @@ def book_text_path(book_id: str) -> str:
 def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
     ws = ws_root / dir_name
     reset = {x.strip() for x in os.environ.get("COLLECT_RESET_WS", "").split(",") if x.strip()}
-    if reset & {ws_id, dir_name, dir_name.split('-')[0]}:                   # 手动清掉跨轮缓存里的脏工作区＋数据目录（上轮推 book-text 失败留下未推 consumed，挡 db pull）；中心库为准，重拉
-        import shutil
-        dh = Path(env.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
-        for d in (ws, dh / "main" / ws_id):
-            shutil.rmtree(d, ignore_errors=True)
-        print(f"（COLLECT_RESET_WS：已清 {ws_id} 的工作区与数据目录，重拉）", flush=True)
+    do_reset = bool(reset & {ws_id, dir_name, dir_name.split('-')[0]})
     ws.mkdir(parents=True, exist_ok=True)
     marker = ws / ".central.json"
     if not marker.exists():
         marker.write_text(json.dumps({"ws": ws_id, "branch": "main"}), encoding="utf-8")
     data_home = Path(env.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
+    if do_reset and (data_home / "main" / ws_id / "feedback").exists() and marker.exists():
+        # 手动 reset_ws：缓存里的本地副本带未推改动／字形库缩水时，强拉一次（中心库为准、丢本地未推；只增量拉，不重下整库；字形库会重建约 2 分钟）
+        rc_, out_ = sh(["guji", "db", "pull", "--force", "-w", str(ws)], env=dict(env, GUJI_DATA_TOKEN=env.get("GUJI_DATA_TOKEN_READ") or env.get("GUJI_DATA_TOKEN", "")), timeout=3000)
+        print(f"（COLLECT_RESET_WS：{ws_id} 强拉 rc={rc_}）", flush=True)
     if not (data_home / "main" / ws_id / "feedback").exists():
         e = dict(env, GUJI_DATA_TOKEN=env.get("GUJI_DATA_TOKEN_READ") or env.get("GUJI_DATA_TOKEN", ""))
         for k in range(6):                          # 中心库偶发 5xx／超时（12-01 Worker 访问 D1 随机 500）：拉库幂等，多试几次
