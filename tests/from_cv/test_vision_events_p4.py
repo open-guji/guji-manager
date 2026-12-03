@@ -101,8 +101,11 @@ def test_human_chars_ignores_model_events(tmp_path):
                 _ev("keben:1:1:4", {"v": "confirm", "shape": "八", "source": "vision"}, 3,
                     actor="model"),                                             # 不压过人裁
                 _ev("keben:1:1:5", {"v": "confirm", "shape": "别"}, 4),
-                _ev("keben:1:1:5", {"v": "confirm", "shape": "別"}, 5, actor="model")])  # 码位统一：照旧生效
-    assert human_chars("keben", log, stale={}, bind=False) == {"keben:1:1:4": "人", "keben:1:1:5": "別"}
+                _ev("keben:1:1:5", {"v": "confirm", "shape": "別"}, 5, actor="model",
+                    batch="vol02-codepoint-unify-20260927"),                    # 码位统一：放行批次，照旧生效（2026-11-29 起人裁>AI 缺省开，见 cv AI_OVERRIDE_BATCH_PREFIXES）
+                _ev("keben:1:1:6", {"v": "confirm", "shape": "关"}, 6),
+                _ev("keben:1:1:6", {"v": "confirm", "shape": "關"}, 7, actor="model", batch="SJ-ai-release-1127")])   # 普通 AI 批次：不压人裁
+    assert human_chars("keben", log, stale={}, bind=False) == {"keben:1:1:4": "人", "keben:1:1:5": "別", "keben:1:1:6": "关"}
 
 
 def test_decided_view_and_bindings_ignore_model_events(tmp_path):
@@ -193,3 +196,12 @@ def test_vision_events_do_not_touch_human_paths(env):
     assert human_chars("keben", stale={}, bind=False) == {"keben:1:1:6": "日"}
     assert decided_cells("keben") == {"keben:1:1:6"}
 
+
+
+def test_opinion_events_not_in_glyph_store():
+    """意见采纳写的裁定（只看文字没看字图，GM4 11-26）带 `no_glyph_lib`：算已裁，不进字形库。"""
+    from guji_manager.feedback.consumers import glyphdb_admit
+    op = _ev("keben:1:1:4", {"v": "confirm", "shape": "曰", "source": "opinion", "level": "human",
+                             "no_glyph_lib": True}, 2)
+    res = glyphdb_admit([(op, None)], dry_run=False)
+    assert res.added == 0 and res.no_lib == 1

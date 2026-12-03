@@ -1,5 +1,6 @@
 """待审原因判定（review/reasons.py）：造格子，核每条规则与先后、判不出给 unknown、写回待审单。"""
 import json
+import pytest
 
 from guji_manager.review.pending_reason import PendingReason as R
 from guji_manager.review.reasons import Cell, build_context, classify, reasons_for_pending, stamp, detail_of
@@ -453,6 +454,12 @@ def test_near_form_narrowed(monkeypatch):
     assert _cls([cells[0]], lib=lambda ch: 1) == [R.LIB_SPARSE_DISSENT]
 
 
+def test_open_set_guard_is_near_form():
+    """cv #2415：glyph_match.open_set 降档格 guard 由复用 never_match 改成独立值 open_set，归类照旧算形近护栏。"""
+    cells = [Cell(id="v:1:1:1", char="丁", ref="甲", evidence={"guard": g}) for g in ("never_match", "open_set")]
+    assert _cls(cells, lib=lambda ch: 50) == [R.NEAR_FORM_GUARD, R.NEAR_FORM_GUARD]
+
+
 def test_ref_suspect_unit():
     """ref_suspect（A32 D01 11-06）：只比库首位与整理本字在整理本上下文里的相邻二字次数，整理本这一格自己不算。"""
     from collections import Counter
@@ -690,3 +697,71 @@ def test_noref_notes_include_unreadable(tmp_path):
     for name, note, want in (("p1.json", "整理本读不到", True), ("p2.json", "8-gram 锚定失败", False)):
         (d / name).write_text(json.dumps({"align_ref": {"note": note}}), encoding="utf-8")
         assert _ref_by_design(tmp_path, name) is want
+
+
+def test_ref_profile_none_page_by_design(tmp_path):
+    """册配置 reference_profile 声明 none 的页（cv align_ref note「本页无参照（配置）」＋ref_kind none）算本就没参照；
+    声明 text 的页不算（参D块，CV0 11-26）。"""
+    import json
+    from guji_manager.review.reasons import _ref_by_design
+    d = tmp_path / "align_ref"
+    d.mkdir()
+    for name, layer, want in (("p1.json", {"note": "本页无参照（配置）", "ref_kind": "none"}, True),
+                              ("p2.json", {"ref_kind": "none"}, True),
+                              ("p3.json", {"note": "本页无参照（配置）"}, True),
+                              ("p4.json", {"ref_kind": "text", "note": ""}, False)):
+        (d / name).write_text(json.dumps({"align_ref": layer}), encoding="utf-8")
+        assert _ref_by_design(tmp_path, name) is want
+
+
+def test_variant_pair_not_variant_pairs():
+    """兩/雨、玉/王 这类字典里有异体边、实为形近的对（ZM 11-21）：不算 V01，落回后面的规则。"""
+    var = lambda a, b: {a, b} in ({"兩", "雨"}, {"衞", "衛"})
+    cells = [Cell(id="v:1:1:1", char="雨", ref="兩", cands=[["雨", .9]]),
+             Cell(id="v:1:1:2", char="衞", ref="衛", cands=[["衞", .9]])]
+    ctx = build_context(cells, lib_n=lambda ch: 50, are_variants=var)
+    got = [classify(c, ctx) for c in cells]
+    assert got[0] is not R.VARIANT_PAIR and got[1] is R.VARIANT_PAIR
+
+
+def test_near_pairs_from_registry_equals_never_match():
+    """N01 的表改读 cv 形近字组登记表 src=hand 的对（W1 第二期 2026-11-28）：与 cv NEVER_MATCH_FAMILIES 逐对相等。"""
+    from guji_manager import _cv
+    from guji_manager.review import reasons as rs
+    try:
+        reg = _cv.near_registry_pairs("hand")
+    except AttributeError:
+        pytest.skip("装的 cv 早于登记表第二期，只走 NEVER_MATCH_FAMILIES 兜底")
+    old = frozenset(tuple(sorted(p)) for p in _cv.NEVER_MATCH_FAMILIES)
+    assert rs._hand_pairs_from_cv() == frozenset(map(tuple, reg)) == old
+    assert len(old) == 20
+
+
+def test_near_pairs_falls_back_on_old_cv(monkeypatch):
+    """cv 没有 near_registry_pairs（旧版）时退回 NEVER_MATCH_FAMILIES，方向不论。"""
+    from guji_manager import _cv
+    from guji_manager.review import reasons as rs
+
+    def gone(name):
+        if name == "near_registry_pairs":
+            raise AttributeError(name)
+        return {"NEVER_MATCH_FAMILIES": [("論", "諭"), ("日", "曰")]}[name]
+    monkeypatch.setattr(_cv, "__getattr__", gone)
+    monkeypatch.delattr(_cv, "near_registry_pairs", raising=False)
+    assert rs._hand_pairs_from_cv() == {("論", "諭"), ("日", "曰")}
+
+
+def test_none_cols_cells_by_design(tmp_path):
+    """reference_profile 列级无参照（cv align_ref 产物 none_cols，CV0 11-28 脉经第 2 册缺文小注）：声明列的格算本就没参照，
+    同页别的列照旧。"""
+    import json
+    from guji_manager.review.reasons import book_cells
+    root = tmp_path / "02"
+    for step, layer in (("seed_admit", {"page": 18, "columns": [
+                            {"col": 7, "chars": [{"id": "02:18:7:1", "char": "甲"}]},
+                            {"col": 8, "chars": [{"id": "02:18:8:1", "char": "乙"}]}]}),
+                        ("align_ref", {"page": 18, "anchored": True, "ref_kind": "text", "none_cols": [8]})):
+        (root / step).mkdir(parents=True)
+        (root / step / "p0018.json").write_text(json.dumps({step: layer}), encoding="utf-8")
+    cells = book_cells(tmp_path, "02")
+    assert cells["18:8:1"].ref_by_design and not cells["18:7:1"].ref_by_design

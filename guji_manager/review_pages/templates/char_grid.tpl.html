@@ -54,17 +54,18 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
     <button id="export">导出</button>
   </div>
 </header>
-<p class="hint">每格是一张字块图配它的字（殿本字形库认的字 ＝ 整理本的字）。默认全对，只点不对的格（变红）。点「下一页」就算这一页审完，导出时只带已审完的页。</p>
+<p class="hint">每格是一张字块图配机器预选的字（与参校本一致，本书字形库例少，仅供参考）。默认全对，只点不对的格（变红）。点「下一页」就算这一页审完，导出时只带已审完的页。</p>
 <main><div class="grid" id="grid"></div>
 <div class="foot"><button id="prev2">上一页</button><button id="next2" class="primary">本页没问题，下一页</button></div></main>
 <dialog id="dlg"><p>结果已自动存到后台，不用发给我。下面的 JSON 只是备份：</p><textarea id="out" readonly></textarea><p><button id="copy" class="primary">复制</button> <button id="close">关闭</button></p></dialog>
 <script>
 const D=/*DATA*/null;const NOF=new Set(D.nofont||[]);
 /*COMMON_JS*//*STORE_JS*/
+// 1.4：翻页把本页 page_ok 列表和各格完整文档一次写进 s_ 文档；还没存后台的格数显示在翻页按钮旁。
 // 1.2：点一下就存（点「不对」写该格、点回去也存）；重开从后台读回；「本页没问题」＝本页没点的格按预选字认下（how=page_ok）。
 const P=D.per_page, NP=Math.max(1,Math.ceil(D.tiles.length/P));
 const byId={};D.tiles.forEach((t,i)=>byId[t[0]]={t,i});
-const S=makeStore({key:"char-grid-"+D.book+"-"+D.tpl_version,pageOf:id=>Math.floor(((byId[id]||{i:0}).i)/P),
+const S=makeStore({key:"char-grid-"+D.book+"-"+D.tpl_version,carry:"char-grid-"+D.book+"-",has:id=>id in byId,pageOf:id=>Math.floor(((byId[id]||{i:0}).i)/P),
   legacy:[["char-grid-"+D.book+"-"+D.per_page,o=>({v:Object.fromEntries(Object.keys(o.bad||{}).map(id=>[id,{raw:{bad:1},how:"click",t:Date.now()}])),seen:o.seen||0,page:o.page||0})]],
   docOf:(id,raw)=>{const t=(byId[id]||{t:[id,""]}).t;const bad=!!(raw&&raw.bad);return {pre:t[1],pick:bad?"":t[1],bad,ok:!bad}}});
 const st=S.st;
@@ -98,7 +99,7 @@ function stat(){
 function next(){
   const ts=D.tiles.slice(st.page*P,(st.page+1)*P);
   for(const t of ts)if(!S.how(t[0]))S.set(t[0],{},"page_ok");
-  saveDoc("s_b"+D.book+"_p"+st.page,{kind:"secs",page:st.page,secs:takeSecs(),ids:ts.map(t=>t[0])});
+  S.savePage("s_b"+D.book+"_p"+st.page,st.page,ts.map(t=>t[0]));
   st.seen=Math.max(st.seen,st.page+1);if(st.page<NP-1)st.page++;else exportNow();render();scrollTo(0,0)}
 function prev(){st.page--;render();scrollTo(0,0)}
 function exportNow(){

@@ -1,7 +1,7 @@
 """换包落 book-text：格号变了（增删格、改号）也一条命令走完，不再报 need-A33。
 
 总纲：guji-manager `doc/00-总览/待审单-人裁事件-book-text格子.md`；格号变动的整体整理见
-`doc/02-精校/换包落book-text-增删格.md`。要点：
+`wiki/反馈迭代/换包落book-text-增删格.md`。要点：
 
 * **格的身份认图块，不认格号**：新旧两版 cord 在同一张图上，按框 IoU≥0.5 一对一配（配不上的同页按中心距再配一次），
   出「旧格→新格」对照表（与 A31 回放脚本 `bt_celltable.py`、book-text `remap_anchors.py` 同格式）。
@@ -18,18 +18,33 @@
 """
 from __future__ import annotations
 
+
+def _vol(book: str) -> int:
+    from . import vol_no
+    return vol_no(book)
+
+
+def _chapter(book: str) -> str:
+    from . import chapter_of
+    return chapter_of(book)
+
 import collections
-import copy
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
+from ..formats.guji_format import effective_source
 from .resolve import BLANK, detect_flaws, resolve
+
+#: 文本里的占位符（不是字、也不是阙文）：新包落了 □（定阙或图片格）就照新包，不当「现行有字」留着（ZM 11-19 vol20）
+PLACEHOLDER = "〓"
 
 IOU_MIN = 0.5
 
@@ -56,8 +71,76 @@ def _iou(a, b) -> float:
     return i / u if u > 0 else 0.0
 
 
+def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
+    """新旧两版 char 每格都带字格永久编号 u（char v0.6）→ 按 u 对上出表（T2，不再跑框 IoU）；任一版有格没 u → None。
+    同一个 u＝同一格；旧 u 不在新版：删（新版 `u_retired` 里有就写并进哪个 u／删掉）；新 u 不在旧版：新增。"""
+    oc, nc = _chars(old_char), _chars(new_char)
+    if not oc or not nc or any("u" not in x for _, x in oc) or any("u" not in x for _, x in nc):
+        return None
+    new_by_u = {x["u"]: (a, x) for a, x in nc}
+    old_us = {x["u"] for _, x in oc}
+    ret = {r["u"]: r for r in new_char.get("u_retired") or []}
+    rows: list[dict] = []
+    taken: set = set()
+    for a, x in oc:
+        hit = new_by_u.get(x["u"])
+        r = ret.get(x["u"]) or {}
+        if hit is None and "into" in r and r["into"] in new_by_u and r["into"] not in old_us:
+            # 并账（guji uid retire-into）：旧 u 并进新包里的一格＝同一格换了号（标点、专名、人裁跟过去）
+            b, y = new_by_u[r["into"]]
+            taken.add(r["into"])
+            rows.append(dict(old=a, new=b, oc=x.get("c", ""), nc=y.get("c", ""), kind="同格" if a == b else "改号", iou=1.0,
+                             note=f"u{x['u']} 并入 u{r['into']}" + ("；改字" if x.get("c") != y.get("c") else "")))
+            continue
+        if hit is None:
+            note = f"u{x['u']} " + (f"并入 u{r['into']}" if "into" in r else "删掉" if r.get("gone") else "新版没有")
+            rows.append(dict(old=a, new="", oc=x.get("c", ""), nc="", kind="删", iou=0.0, note=note))
+            continue
+        b, y = hit
+        rows.append(dict(old=a, new=b, oc=x.get("c", ""), nc=y.get("c", ""), kind="同格" if a == b else "改号",
+                         iou=1.0, note="按u" + ("；改字" if x.get("c") != y.get("c") else "")))
+    rows += [dict(old="", new=b, oc="", nc=y.get("c", ""), kind="新增", iou=0.0, note=f"u{y['u']}")
+             for b, y in nc if y["u"] not in old_us and y["u"] not in taken]
+    return rows
+
+
+def u_handoff(old_char: dict, new_char: dict) -> tuple[str | None, list[int]]:
+    """换包前核 u 交接（11-26 殿本 vol03／vol05 换包撞车）：
+    - 旧版（book-text 现行）带 u、新包有格没 u → 返回拦截原因：新包导出时没找到字格身份账（或用了 --no-uid），
+      这时 ``cell_table`` 会退回框配对、标点专名的 u 全对不上 char，bump 才报「u=1 在 char 里没有」；
+    - 旧版有、新包没有、新包 ``u_retired`` 也没登记的 u → 记 ``{u, gone: true}`` 补进新包 ``u_retired``（就地改 new_char），
+      与导出时给了 ``prev_char`` 的做法相同（不复用、continuity 不报）。返回 (拦截原因或 None, 补登的 u)。"""
+    oc, nc = _chars(old_char or {"pages": []}), _chars(new_char)
+    if not any("u" in x for _, x in oc):
+        return None, []
+    miss = sum(1 for _, x in nc if "u" not in x)
+    if miss:
+        return (f"新包 char 有 {miss}/{len(nc)} 格没带字格永久编号 u，而 book-text 现行已带 u：导出时没找到字格身份账"
+                f"（feedback/uid/vol*.jsonl，先 guji db pull 取账、切分变了先 guji uid advance）或用了 --no-uid。"
+                f"带账重导（导出会打印「字格永久编号：账上 N 格」）再换包，别按格号对照表落"), []
+    live = {int(x["u"]) for _, x in nc}
+    ret = list(new_char.get("u_retired") or [])
+    have = {int(r["u"]) for r in ret if isinstance(r, dict) and "u" in r}
+    for r in old_char.get("u_retired") or []:          # book-text 已作废的照留
+        if isinstance(r, dict) and "u" in r and int(r["u"]) not in have and int(r["u"]) not in live:
+            ret.append(dict(r))
+            have.add(int(r["u"]))
+    gone = sorted({int(x["u"]) for _, x in oc} - live - have)
+    ret += [{"u": u, "gone": True} for u in gone]
+    if ret:
+        ret.sort(key=lambda r: int(r["u"]))
+        new_char["u_retired"] = ret
+    if "u_max" in new_char:
+        new_char["u_max"] = max(int(new_char["u_max"]), int(old_char.get("u_max") or 0), max(live | have, default=0))
+    return None, gone
+
+
 def cell_table(old_char: dict, old_cord: dict, new_char: dict, new_cord: dict, thr: float = IOU_MIN) -> list[dict]:
-    """旧格→新格。每行 {old, new, oc, nc, kind, iou, note}；kind ∈ 同格／改号／删／新增；格号不带册前缀。"""
+    """旧格→新格。每行 {old, new, oc, nc, kind, iou, note}；kind ∈ 同格／改号／删／新增；格号不带册前缀。
+    新旧两版都带 u（char v0.6）时直接按 u 对（`cell_table_by_u`），不跑框配对。"""
+    by_u = cell_table_by_u(old_char, new_char)
+    if by_u is not None:
+        return by_u
     och = {a: x.get("c") for a, x in _chars(old_char)}
     nch = {a: x.get("c") for a, x in _chars(new_char)}
     OB, NB = _boxes(old_cord), _boxes(new_cord)
@@ -128,10 +211,116 @@ def table_counts(rows: list[dict]) -> dict[str, int]:
 
 # ───────────────────────── 字的取舍 ─────────────────────────
 
+#: 待审疑问码：CV 看格里是空白（参照字只是上下文推的，不是图上的字）
+BLANK_SEAT_WHY = "context_blank_cell"
+
+
+def _why_codes(e: dict) -> set[str]:
+    """待审条目 doc 的疑问码（``why`` 列表或逗号串）与 ``pending_reason``。"""
+    w = e.get("why")
+    codes = set(w) if isinstance(w, (list, tuple)) else {t.strip() for t in str(w or "").replace("，", ",").split(",")}
+    if e.get("pending_reason"):
+        codes.add(str(e["pending_reason"]))
+    return {c for c in codes if isinstance(c, str) and c}
+
+
+def _iou(a: list, b: list) -> float:
+    """两框 [x, y, w, h] 的交并比。"""
+    ix = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    iy = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    if ix <= 0 or iy <= 0:
+        return 0.0
+    i = ix * iy
+    return i / max(1, a[2] * a[3] + b[2] * b[3] - i)
+
+
+def blank_seat_cells(cord: dict | None, thresh: float = 0.6) -> set[str]:
+    """新包 cord 里**落在空位记号（marks kind=blank）上的格**：包把这块位置钉成空位（列首缩进、行尾空格），
+    同时又切出了格（全唐文 030 p92 第 2 列 92:2:1–3，12-03）。这种格图上无字，不是阙文 ``[[]]``。
+    同列、格框与空位框交并比 ≥ ``thresh`` 才算：只蹭到一角的不算（书里小字格常挨着空位框，交并比多在 0.2–0.5）。
+    只是候选，落不落还要新包该格是 □、无人裁、无开着的待审（``merge_chars``）。"""
+    out: set[str] = set()
+    for p in (cord or {}).get("pages") or []:
+        marks = [m for m in p.get("marks") or [] if m.get("kind") == "blank" and m.get("box")]
+        if not marks:
+            continue
+        for c in p.get("cells") or []:
+            a, box = c.get("a"), c.get("box")
+            if not a or not box:
+                continue
+            try:
+                col = int(str(a).split(":")[1])
+            except (IndexError, ValueError):
+                continue
+            if any(m.get("col") in (None, col) and _iou(box, m["box"]) >= thresh for m in marks):
+                out.add(a)
+    return out
+
+
+def manual_blank_cells(book: str, pages) -> set[str] | None:
+    """切分人工钉成空位的格 {页:列:格}：row_segment 里 ``kind == "blank"`` 且 ``flags`` 含 ``manual``（钉子 manual_cells）。
+    cv cell_shrink 的 roster 路径（cv #2565 前）不看 kind，把这些格照字裁图认字，导出成字格（全唐文 040:86:9:1 版框认成「卜」）。
+    读本机产物（``ProductStore``）；取不到产物库或给的页一页都读不到返回 None（调用方停）。"""
+    try:
+        from .._cv import ProductStore, page_key
+        store = ProductStore()
+    except Exception:  # noqa: BLE001
+        return None
+    out: set[str] = set()
+    pgs, seen = sorted({int(x) for x in pages}), 0
+    for p in pgs:
+        try:
+            d = json.loads(store.path(book, "row_segment", page_key(p)).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        seen += 1
+        for col in ((d.get("cells") or {}).get("columns") or []):
+            for c in col.get("cells") or []:
+                if c.get("kind") == "blank" and "manual" in (c.get("flags") or []) and c.get("slot") is not None:
+                    out.add(f"{p}:{col.get('col')}:{c['slot']}{c.get('sub') or ''}")
+    if pgs and not seen:            # 一页都读不到：多半没指对工作区／产物根，别当「没有钉空位」静默放过
+        return None
+    return out
+
+
+def drop_manual_blank(new_char: dict, new_cord: dict | None, manual: set[str]) -> list[tuple[str, str | None]]:
+    """新包里落在人工钉空位上的字格从 char／cord 里去掉（**就地改**），返回 [(格, 包里的字)]。
+    以图代字格、无法识别字格不动。列去空了记 ``kind: blank``、去掉 ``lead_blank``。旧文本该格在对照表里成「删」：
+    无人裁就删字、u 记 gone；有人裁／手改的，人裁账在新包里找不到对应格，swap 照旧停下交人看。"""
+    if not manual:
+        return []
+    out = []
+    for pg in new_char.get("pages") or []:
+        for col in pg.get("columns") or []:
+            keep = []
+            for x in col.get("cells") or []:
+                if x.get("a") in manual and x.get("fig") is None and x.get("unk") is None:
+                    out.append((x["a"], x.get("c")))
+                else:
+                    keep.append(x)
+            if len(keep) != len(col.get("cells") or []):
+                col["cells"] = keep
+                if not keep:
+                    col["kind"] = "blank"
+                    col.pop("lead_blank", None)
+    if out and new_cord:
+        drop_cord_cells(new_cord, {a for a, _ in out})
+    return out
+
+
+def drop_cord_cells(cord: dict, gone: set[str]) -> None:
+    """cord 里去掉这些格的框（就地改）。"""
+    for pg in cord.get("pages") or []:
+        if pg.get("cells"):
+            pg["cells"] = [c for c in pg["cells"] if c.get("a") not in gone]
+
+
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
-                protected: dict[str, str] | None = None, same=None) -> dict:
+                protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
     protected：{新格号: 字}，有效人裁与 char-edits 手改经对照表换到新格后的字（人裁最高，`resolve` 的 human）。
+    blank_seats：新包钉成空位的格（``blank_seat_cells``）：新包 □、无人裁／手改、没有开着的待审 → 文本回 □
+    （报告 ``blank_seat``；不走 return_to_blank 留现字。真阙文格不在空位上，不受影响）。
 
     返回报告 {kind: [(新格, 现行字, 新包字, 落字)]}，另有 ``dup_new``：新增格与邻格同字（疑似重复切，只报不改）。"""
     old_by_new = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
@@ -147,6 +336,25 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 rep["dup_new"].append((a, None, x.get("c"), x.get("c")))
             continue
         cur, new = cur_seq[i], new_seq[i]
+        if x.get("fig") is not None and x.get("c") == BLANK:
+            # 以图代字格（char 带 fig）：c 必须是 □（校验器 V2 HARD），旧文本的 〓／字（含人裁字）不回填；字的说明在 fig 里
+            if cur != BLANK:
+                rep["fig_blank"].append((a, cur, new, BLANK))
+            continue
+        if x.get("unk") is not None:
+            # 无法识别字（char v0.5）：新包里是人裁出来的终态（新人裁最高），不过 resolve；现行文本里的字不回填
+            rep["unk_keep"].append((a, cur, new, x.get("c")))
+            continue
+        if (a in blank_seats and new == BLANK and a not in (protected or {}) and a not in pending
+                and x.get("fig") is None and x.get("unk") is None):
+            # 包把这格钉成空位（图上无字），现行文本里的字是先前按参照首选字填的（全唐文 030 92:2:1–3）：回 □
+            if cur != BLANK:
+                rep["blank_seat"].append((a, cur, new, BLANK))
+            continue
+        if new == BLANK and cur == PLACEHOLDER and a not in (protected or {}):
+            # 新包落 □（定阙／待审），旧文本只是占位 〓：照新包，不走 RETURN_TO_BLANK 留 〓
+            rep["placeholder_to_blank"].append((a, cur, new, BLANK))
+            continue
         d = resolve(cur, new, (protected or {}).get(a), flaw=i in flaws, new_pending=a in pending,
                     new_lacuna=bool(x.get("lacuna")), same=same)
         if d.result != new and d.result is not None:
@@ -157,6 +365,36 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
         if d.kind != "same":
             rep[d.kind].append((a, cur, new, x.get("c")))
     return dict(rep)
+
+
+def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None,
+                        blank_seats: set[str] | frozenset[str] = frozenset()) -> list:
+    """新单上的待审格落完还是 □（现行和新包都没字）：写首选字、去 lacuna（sheldon 11-09／11-18 定：book-text 只录首选字，
+    待审格不显示阙文；只有审过定阙的格才是阙文）。``pending`` 是 {格号: 待审条目}（``pending_cells_of``）才做；
+    只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。
+    疑问码含 ``context_blank_cell``（CV 看格里空白，候选只是参照／上下文推的）或包钉成空位的格（``blank_seats``）不写：
+    格里本来没字，写参照字就是凭空造字（全唐文 030 92:2:1–3「隧前小」，12-03）。返回 [(格, None, □, 首选字)]。"""
+    if not isinstance(pending, dict) or not pending:
+        return []
+    from ..formats.guji_char_cord import LACUNA_CHAR, first_choice
+    out = []
+    for _, x in _chars(new_char):
+        a = x.get("a")
+        e = pending.get(a)
+        if not isinstance(e, dict) or x.get("c") != LACUNA_CHAR or a in (protected or {}):
+            continue
+        if x.get("fig") is not None or x.get("unk") is not None or e.get("src") == "closeout_anchor":
+            continue
+        if a in blank_seats or BLANK_SEAT_WHY in _why_codes(e):
+            continue
+        ch, _src = first_choice(e)
+        if ch is None:
+            continue
+        x["c"] = ch
+        x.pop("lacuna", None)
+        x.pop("guess_c", None)
+        out.append((a, None, LACUNA_CHAR, ch))
+    return out
 
 
 # ───────────────────────── 人裁与手改（受保护的格） ─────────────────────────
@@ -215,10 +453,25 @@ def ledger_check(new_char: dict, prot_new: dict[str, str], same=None) -> list[st
 
 # ───────────────────────── book-text 里落地 ─────────────────────────
 
+_SECRET_RE = re.compile(r"(?<=://)[^/@\s]+@|\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
+                        r"|((?:TOKEN|SECRET|PASS)[A-Z_]*=)\S+|(Bearer )\S+", re.I)
+
+
+def scrub(s: str) -> str:
+    """git 报错进异常（再进任务库、日志）前脱敏：远端 URL 里的 `user:令牌@`、GitHub 令牌、`*TOKEN=`、Bearer。"""
+    def sub(m):
+        if m.group(0).endswith("@"):
+            return "***@"
+        if m.group(2) or m.group(3):
+            return (m.group(2) or m.group(3)) + "***"
+        return "***"
+    return _SECRET_RE.sub(sub, s or "")
+
+
 def _git(repo: Path, *args: str, check: bool = True) -> str:
     r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
     if check and r.returncode:
-        raise RuntimeError(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}")
+        raise RuntimeError(scrub(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}"))
     return r.stdout
 
 
@@ -280,22 +533,125 @@ def guard(old_punct: dict | None, new_punct: dict | None, old_entity: dict | Non
         if short:
             bad.append(f"专名被切短 {len(short)} 条：{'；'.join(short[:8])}")
     if old_punct is not None and new_punct is not None:
-        k = lambda x: (x.get("mark"), x.get("kind"), x.get("source"), x.get("pos"))
-        if collections.Counter(map(k, old_punct.get("punctuations", []))) != collections.Counter(map(k, new_punct.get("punctuations", []))):
+        def k(doc):                                     # source 按有效值比：v0.3 条目可省，取文件头 default_source
+            return collections.Counter((x.get("mark"), x.get("kind"), effective_source(x, doc), x.get("pos"))
+                                       for x in doc.get("punctuations", []))
+        if k(old_punct) != k(new_punct):
             bad.append("标点条目（按 mark／kind／source／pos 计）变了")
     return bad
 
 
+def blanked_cells(rep: dict) -> set[str]:
+    """merge_chars 报告里「改成 □」的新格号（以图代字格、占位 〓→□）：标点 pre_char、专名 text 要跟着改。"""
+    cells = {a for k in ("fig_blank", "placeholder_to_blank", "blank_seat") for a, *_ in rep.get(k) or ()}
+    # 认不出的字格（unk）照新包落 □，旧文本是字／〓的，校验字同样要跟
+    return cells | {a for a, cur, _n, c in rep.get("unk_keep") or () if c == BLANK and cur != BLANK}
+
+
+def _blank_review(txt: str) -> bool:
+    """专名文字里 □ 占一半及以上、或首尾字是 □：列进「专名含□待复核」（A33 11-19 约定）。"""
+    nb = txt.count(BLANK)
+    return bool(txt) and (nb * 2 >= len(txt) or txt[0] == BLANK or txt[-1] == BLANK)
+
+
+def _edited_cells(old_char: dict, new_char: dict, rows: list[dict]) -> set[str]:
+    """收单落字（merge=False）：对照表里「新旧格字不同」的新格号。标点 pre_char／专名 text 要在挪锚前跟着改，
+    否则 remap 报 ANCHOR_MISS（校验字变了，非单字替换，如 〓→洶），bump 被 F-OV-02 拦。"""
+    och = {a: x.get("c") for a, x in _chars(old_char)}
+    nch = {a: x.get("c") for a, x in _chars(new_char)}
+    return {r["new"] for r in rows if r.get("old") and r.get("new") and r["old"] in och and r["new"] in nch
+            and och[r["old"]] != nch[r["new"]]}
+
+
+def sync_check_chars(old_slots: list[tuple[str, str]], new_char: dict, rows: list[dict], cells: set[str],
+                     punct: dict | None, entity: dict | None) -> dict:
+    """格的字被换成 □（``blanked_cells``）后，**挪锚之前**把标点 ``pre_char``、专名 ``text`` 里对应那一个字改成新字，
+    挪锚时校验字就对得上（否则 bump_original 拦「校验字应为 〓，文本现为 □」，ZM 11-19 vol20 16 处）。
+    口径（A33 11-19）：只改「原来正是旧格旧字」的那一位，别的不动；锚点、span、target 的 entity_id／status／
+    canonical_name 一律不动，不因 □ 降级或删实体；标题符等没有 ``pre_char`` 的不补；matched_multi 的
+    ``targets[].part`` 全写且按序拼起来等于旧文字时，按各段长度从新文字切回去，保持拼起来等于 span 文字（F-OV-14）。
+    就地改，返回 ``{"punct": 标点处数, "entity": 专名处数, "review": [(id, 新文字)]}``；
+    review 是改后 □ 占一半及以上、或首尾成 □ 的专名（改前已是这样的不列）。"""
+    out = {"punct": 0, "entity": 0, "review": []}
+    if not cells:
+        return out
+    o2n = {r["old"]: r["new"] for r in rows if r["old"] and r["new"]}
+    nch = {a: x.get("c") for a, x in _chars(new_char)}
+    och = dict(old_slots)
+    hit = {o: nch[n] for o, n in o2n.items() if n in cells and n in nch}
+    for p in (punct or {}).get("punctuations") or []:
+        a = p.get("anchor")
+        if a in hit and "pre_char" in p and p["pre_char"] == och.get(a) and p["pre_char"] != hit[a]:
+            p["pre_char"] = hit[a]
+            out["punct"] += 1
+    pos = {a: i for i, (a, _c) in enumerate(old_slots)}
+    for e in (entity or {}).get("entities") or []:
+        anc = e.get("anchor") or {}
+        s_, t_ = anc.get("start"), anc.get("end")
+        if s_ not in pos or t_ not in pos or "text" not in e:
+            continue
+        seg = old_slots[pos[s_]:pos[t_] + 1]
+        txt = e["text"]
+        if len(seg) != len(txt) or not any(a in hit for a, _ in seg):
+            continue
+        nt = "".join(hit[a] if a in hit and w == c else w for (a, c), w in zip(seg, txt))
+        if nt == txt:
+            continue
+        e["text"] = nt
+        out["entity"] += 1
+        ts = (e.get("target") or {}).get("targets")
+        if isinstance(ts, list) and ts and all(isinstance(x, dict) and isinstance(x.get("part"), str) for x in ts) \
+                and "".join(x["part"] for x in ts) == txt:
+            k = 0
+            for x in ts:
+                x["part"], k = nt[k:k + len(x["part"])], k + len(x["part"])
+        if _blank_review(nt) and not _blank_review(txt):
+            out["review"].append((e.get("id") or f"{s_}–{t_}", nt))
+    return out
+
+
+def sync_fig_file(vdir: Path, ch: str) -> int:
+    """本章 fig.json 的框对齐 cord（见 guji_char_cord.sync_fig_boxes）；返回改了几张图。"""
+    from ..formats.guji_char_cord import dumps, sync_fig_boxes
+    fp = Path(vdir) / f"{ch}.fig.json"
+    char, cord = _load(Path(vdir) / f"{ch}.char.json"), _load(Path(vdir) / f"{ch}.cord.json")
+    if not (fp.exists() and char and cord):
+        return 0
+    fig = _load(fp)
+    n = sync_fig_boxes(char, cord, fig)
+    if n:
+        fp.write_text(dumps(fig), encoding="utf-8", newline="\n")
+    return n
+
+
+def declare_fig_file(vdir: Path, ch: str) -> bool:
+    """本章有 NNN.fig.json 就在 index.json 本章条目补 ``fig_file``（校验器 F-OV-13；与 cv republish.copy_figs 同法）。
+    返回是否改了 index。找不到本章条目不改（local_check 会报）。"""
+    if not (Path(vdir) / f"{ch}.fig.json").exists():
+        return False
+    idx = Path(vdir) / "index.json"
+    t = idx.read_text(encoding="utf-8")
+    decl = f'"fig_file": "{ch}.fig.json"'
+    if decl in t:
+        return False
+    for anc in (f'"norm_file": "{ch}.norm.json"', f'"cord_file": "{ch}.cord.json"'):
+        if t.count(anc) == 1:
+            idx.write_text(t.replace(anc, f"{anc}, {decl}"), encoding="utf-8", newline="\n")
+            return True
+    return False
+
+
 def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", pending: set[str] | frozenset[str] = frozenset(),
                   out_dir: Path | None = None, merge: bool = True, human: dict[str, str] | None = None,
-                  book: str | None = None, require_human: bool = False) -> dict:
+                  book: str | None = None, require_human: bool = False, ws: Path | None = None,
+                  soft_ledger: bool = False, migrate_rulings: dict | None = None) -> dict:
     """book-text 工作树里，NNN.char/cord 已换成新包的（未提交）；对照 ``base`` 提交里的旧版：
     出对照表 → 逐块图判字（写回 char）→ 按表挪标点专名 → 守卫。通过才写 punct／entity。不升版、不提交。
 
     受保护的格（有效人裁、char-edits 手改）先经对照表换到新格、按人裁最高判字；**账不平就停**：
     受保护的旧格在新包里没了（删），或落字≠人裁／手改字（新包与人裁冲突，按总纲保留人裁，但要人看）。
     human 缺省从事件读（``load_human(book)``，book 缺省 ``vol<章>``）；读不到就只核手改并在 notes 里说明，
-    ``require_human``（1.x 册）时读不到就停。
+    ``require_human``（1.x 册；换包 merge 一律）时读不到就停。
 
     返回 {ok, problems, counts, chars, remap, table, left, review, notes, human_pre}。"""
     repo, vdir = Path(repo), Path(vdir)
@@ -315,27 +671,78 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             human_missing = True
             notes.append("人裁账没核：取不到事件（没装 cv 或没有事件目录），只核 char-edits 手改")
     edits = (_show(repo, base, f"{rel}/{chapter}.char-edits.json") or {}).get("edits") or []
-    from ..charnorm import load_norm
-    same = load_norm(book or f"vol{int(chapter):02d}").same     # 同字判定（别／別 不算冲突）
+    from ..charnorm import codepoints_of, load_norm
+    bk = book or f"vol{int(chapter):02d}"
+    extra = {}
+    if ws is not None:                                          # 直接读数据目录的码位表，不靠 cv 找册（找不到会静默退成字面比）
+        from ..datastore.workcopy import data_dir
+        try:
+            extra = codepoints_of(data_dir(Path(ws)), bk)
+        except SystemExit:
+            extra = codepoints_of(Path(ws), bk)
+    norm = load_norm(bk, extra)
+    same = norm.same     # 同字判定（别／別 不算冲突）；只差码位的格文本留现行字
+    if not norm:
+        notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
     prot_old, human_pre = protected_cells(old["char"], human, edits, same)
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same) if merge else {}
-    ledger_probs += ledger_check(new_char, prot_new, same)
+    seats = blank_seat_cells(new_cord)
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats) if merge else {}
+    if merge:
+        filled = fill_pending_blanks(new_char, pending, prot_new, seats)
+        if filled:
+            chars["pending_first_choice"] = filled
+    figs = {a for a, x in _chars(new_char) if x.get("fig") is not None}
+    fig_over = {a: c for a, c in prot_new.items() if a in figs}
+    if fig_over:      # 人裁过字、新包定为以图代字格（图形票）：格里只能是 □，字的说明在 fig；只报不停
+        notes.append(f"以图代字格上原有人裁／手改字 {len(fig_over)} 格改为 □：" + "、".join(f"{a}「{c}」" for a, c in list(fig_over.items())[:8]))
+    ledger_probs += ledger_check(new_char, {a: c for a, c in prot_new.items() if a not in figs}, same)
     conflicts = (chars.get("protected_conflict") or []) if merge else []
     ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts]
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
     out_dir = Path(out_dir or tempfile.mkdtemp(prefix="swap-bt-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     vol = int(chapter)
+    rulings_migrated = None
+    if migrate_rulings:       # {"store": RulingStore, "products": 新产物根, "batch": 批次, "write": bool}：按对照表给裁定追加迁移事件
+        from .rulings_migrate import migrate
+        rulings_migrated = migrate(rows, book or f"vol{int(chapter):02d}", migrate_rulings["store"], migrate_rulings["batch"],
+                                   migrate_rulings["products"], write=bool(migrate_rulings.get("write")))
+        n_mig = sum(1 for x in rulings_migrated if x["结果"] == "迁")
+        if n_mig:
+            notes.append(f"裁定迁移 {n_mig} 条（{'已写' if migrate_rulings.get('write') else '干跑'}）；改完要显式 force 重放 seed_admit")
     tsv = out_dir / f"old_new_cells_vol{vol:02d}.tsv"
     tsv.write_text(table_tsv(rows, vol, old["punct"], old["entity"]), encoding="utf-8")
     ra = remap_lib.load_ra(repo)
     pf, ef = vdir / f"{chapter}.punct.json", vdir / f"{chapter}.entity.json"
     punct, entity = _load(pf), _load(ef)
+    blanked = blanked_cells(chars) if merge else _edited_cells(old["char"], new_char, rows)   # 收单（merge=False）：改了字的格，校验字都要跟（含 〓→字，GM4 12-01 殿本 41 册 62:2:5）
+    if blanked:
+        try:
+            import original_version as OV  # noqa: E402  load_ra 已把 book-text scripts 放进 sys.path；读序与挪锚同一口径
+            old_slots = OV.char_slots(old["char"])
+        except (ImportError, AttributeError):
+            old_slots = [(a, x.get("c")) for a, x in _chars(old["char"])]
+        sync = sync_check_chars(old_slots, new_char, rows, blanked, punct, entity)
+        if sync["punct"] or sync["entity"]:
+            notes.append(f"改字的格（收单人裁／以图代字／占位 〓／认不出的字）：标点 pre_char 跟改 {sync['punct']} 处，"
+                         f"专名 text 跟改 {sync['entity']} 处")
+        if sync["review"]:
+            notes.append(f"专名含□待复核 {len(sync['review'])} 条：" + "；".join(f"{i} {t}" for i, t in sync["review"]))
     res = remap_lib.run(ra, chapter, new_char, punct, entity, ra.load_cells(str(tsv)))
+    from ..formats.layer_u import a_to_u, restamp_moved
+    a2u = a_to_u(new_char)       # 新 char 上了 u：挪了锚点的条目把 u 跟到新格（punct／entity v0.4 以 u 为准，免得 key 与 u 打架）
+    restamp_moved(punct, res["punct"], "punct", a2u)
+    restamp_moved(entity, res["entity"], "entity", a2u)
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
     if human_missing and require_human:
         problems.append("1.x 册要核人裁账，但取不到人裁事件（没装 cv 或没有事件目录）")
+    needs_review: list[str] = []
+    if ledger_probs and soft_ledger:
+        # 收单（merge=False）只改这次人裁定的格；别的格上本来就有的「落字≠人裁／手改」不拦整册，
+        # 列出来交项目看图／看前后文确认（用户 11-23：要看图或前后文的不由总管定，反馈给项目；按规则写程序）
+        needs_review, ledger_probs = ledger_probs, []
+        notes.append(f"人裁账不平 {len(needs_review)} 格，不拦本次收单，交项目确认")
     if ledger_probs:
         problems.append(f"人裁账不平 {len(ledger_probs)} 格：" + "；".join(ledger_probs[:8]))
     review = [r for r in res["report"] if r[0] == "entity-复核"]
@@ -344,6 +751,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     review += grown
     done = {(g[1], g[2]) for g in grown}
     left = [r for r in res["report"] if r[0] in ("punct", "entity") and (r[1], r[2]) not in done]
+    left, retargeted = _retarget_left_punct(res["punct"], new_char, left, rows)
     if not problems:
         sys.path.insert(0, str(repo / "scripts"))
         import original_version as OV  # noqa: E402  book-text 自己的读写，保持排版
@@ -353,11 +761,204 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             OV.dump_json(str(ef), res["entity"])
     (out_dir / f"left_vol{vol:02d}.tsv").write_text(
         "层\t条目\t旧锚\t新锚\t内容\t原因码｜说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in left), encoding="utf-8")
-    return {"ok": not problems, "problems": problems, "counts": table_counts(rows), "breaks_moved": moved_breaks,
+    return {"ok": not problems, "problems": problems, "needs_review": needs_review, "counts": table_counts(rows), "breaks_moved": moved_breaks,
             "notes": notes, "human_pre": human_pre, "protected": len(prot_new),
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
-            "left": left, "review": review}
+            "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated}
+
+
+_LACUNA_RE = re.compile(r"□→(.)")
+
+
+def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: list | None = None) -> tuple[list, list]:
+    """remap 挪不了的标点里，两种情形可以确定地迁到新锚，不必整册卡住（bump punct 要锚点全对得上才升版）：
+    ① 旧校验字是 □、新包识出了字（原因码 ANCHOR_MISS｜校验字变了…□→X）：锚点不变（表里有新锚就用新锚），校验字改成 X；
+    ② 旧格被劈成 <旧锚>a、<旧锚>b…（原因码 ADD_DEL｜旧格无对应）：挂到最后一个新格；
+    ③ 旧锚是 NNb（劈开的后半）、新包把 NNa／NNb 合回了一格 NN：挂到 NN（11-17 全唐文 010 的 92:2:14b）。
+    ④ 旧格是整列末尾多出来、被删掉的格（列框钉后少一格，如殿本 82:147:3:9）：标点的校验字 ＝ 同列前一旧格在新版对应的末格的字
+       （字序按图改过、整体前移了一格）→ 挂到那个新末格（12-03 82 册 147:3）。
+    ⑧ 旧锚是劈开的 NNa／NNb、对照表（按 u）已把它指到合回的新格 NN，只是校验字变了：挂到 NN、刷新校验字。
+    ⑤ 被删格后的 after 断段、前一真格后已有断段：重复，去掉；⑦ 前一真格后还没有：挂到前一真格之后（两者间旧格全被删，读序位置不变）。
+    ⑨ 被删格上的 after 句读、这格的 u 已并进前一真格（残片并入）且两者间旧格全被删：挂到那格之后。
+    迁之前核新文本里真有这个锚点、且字对得上；核不过的仍留在 left（人工清单）。
+    返回 (剩下的 left, 已迁清单[(层, 条目, 旧锚, 新锚, 新校验字, 情形)])。就地改 punct。"""
+    if not punct or not left:
+        return left, []
+    from ..formats.layer_u import a_to_u, restamp_punct
+    slots = _slots_any(new_char)
+    a2u = a_to_u(new_char)
+    ps = punct.get("punctuations") or []
+    rest, done, drop_idx = [], [], set()
+    for row in left:
+        layer, ent, old, new, _content, why = (list(row) + [""] * 6)[:6]
+        i = int(ent.lstrip("#")) if layer == "punct" and ent.lstrip("#").isdigit() else None
+        p = ps[i] if i is not None and i < len(ps) else None
+        if p is None or p.get("anchor") != old:
+            rest.append(row); continue
+        m = _LACUNA_RE.search(why)
+        if m and "ANCHOR_MISS" in why and p.get("pre_char") == "□":
+            a = new or old
+            if slots.get(a) == m.group(1):
+                p["anchor"], p["pre_char"] = a, m.group(1)
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, m.group(1), "□识出字")); continue
+        if "ANCHOR_MISS" in why and new and new in slots and old not in slots and old[-1:] in ("a", "b") and old[:-1] == new:
+            # ⑧ 旧格是劈开的 NNa／NNb、新包合回一格 NN，对照表（按 u）已给出新锚 NN，只是校验字变了（申→神）：
+            #    标点挂到 NN，校验字刷成新格的字（读序不变；12-03 全唐文 039 #704 21:3:14a 申＋才→神）
+            p["anchor"], p["pre_char"] = new, slots[new]
+            restamp_punct(p, a2u)
+            done.append((layer, ent, old, new, slots[new], "劈开的格按u合回一格")); continue
+        if "ADD_DEL" in why and not new and old not in slots:
+            cands = sorted((a for a in slots if a.startswith(old) and len(a) == len(old) + 1 and a[-1].isalpha()), key=lambda a: a[-1])
+            if cands:
+                a = cands[-1]
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "旧格劈开")); continue
+        if "ADD_DEL" in why and not new and old not in slots and old[-1:] == "b" and old[:-1] in slots:
+            a = old[:-1]               # ③ 旧格是劈开的 NNa／NNb、新包又合回一个 NN：挂在 NN 上（标点在后半格之后＝合并格之后）
+            p["anchor"], p["pre_char"] = a, slots[a]
+            restamp_punct(p, a2u)
+            done.append((layer, ent, old, a, slots[a], "劈开的格合回一格")); continue
+        if "ADD_DEL" in why and not new and old not in slots and rows:
+            a = _tail_after_delete(rows, old, slots, p.get("pre_char"))
+            if a:
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "列末删格后前移")); continue
+        if not new and old not in slots and p.get("kind") == "heading" and p.get("pos") == "before" and rows:
+            a = _next_after_delete(rows, old, slots)
+            if a:
+                p["anchor"] = a
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "列首删格后标题锚后移")); continue
+            if _col_lone_deleted(rows, old):
+                drop_idx.add(i)        # 标题锚在孤立的被删格（版框认成字）上：同列没有紧随其后的旧格可挂，去掉（12-03 全唐文 057:90:9:1）
+                done.append((layer, ent, old, "", "", "孤立删格上的标题去掉")); continue
+        if not new and old not in slots and p.get("kind") == "point" and p.get("pos") == "after" and rows:
+            a = _prev_over_deleted(rows, old, slots)
+            into = _into_u(rows, old)
+            if a and into is not None and a2u.get(a) == into \
+                    and not any(x.get("kind") == "point" and x.get("pos") == "after" and x.get("anchor") == a for x in ps):
+                # ⑨ 被删格的 u 并进了前一真格（残片并入，guji uid retire-into），两者之间没有活格：句读挂到并入的那格之后
+                #    （读序位置不变；前一真格后已有句读的留人工；12-03 全唐文 047 #5029 140:8:11b → 140:8:10 麄）
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "残片并入前一格，句读跟过去")); continue
+        if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and _prev_has_break(ps, old, slots):
+            drop_idx.add(i)            # ⑤ 被删的格（如版框认成字）后的断段，前一个真格后已有断段：重复，去掉（12-03 全唐文 040:86:9:1）
+            done.append((layer, ent, old, "", "", "删格后断段重复去掉")); continue
+        if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and rows:
+            a = _prev_over_deleted(rows, old, slots)
+            if a:                      # ⑦ 被删格后的断段、前一个真格后还没有断段：挂到前一个真格之后（读序上同一位置；12-03 全唐文 030:92:2:3、153:1:10）
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "删格后断段挂前一真格")); continue
+        rest.append(row)
+    if drop_idx:
+        punct["punctuations"] = [x for j, x in enumerate(ps) if j not in drop_idx]
+    return rest, done
+
+
+def _col_lone_deleted(rows: list, old: str) -> bool:
+    """old 同列的下一格号（n+1）在旧表里根本没有这个格：被删格后面没东西可挂。"""
+    m = re.match(r"^(\d+:\d+):(-?\d+)$", old)
+    if not m:
+        return False
+    nxt = f"{m.group(1)}:{int(m.group(2)) + 1}"
+    return not any(r.get("old") == nxt for r in rows)
+
+
+def _next_after_delete(rows: list, old: str, slots: dict) -> str | None:
+    """⑥：old（如 91:2:1）是被删的列首格，同列下一旧格（91:2:2）在新版对应的格若是新版该列首格，返回其新锚（标题 before 锚挪过去）。"""
+    m = re.match(r"^(\d+:\d+):(-?\d+)$", old)
+    if not m:
+        return None
+    nxt = f"{m.group(1)}:{int(m.group(2)) + 1}"
+    for r in rows:
+        if r.get("old") == nxt and r.get("new") and r["new"] in slots:
+            ncol = r["new"].rsplit(":", 1)[0]
+            first = min((k for k in slots if k.rsplit(":", 1)[0] == ncol and k.rsplit(":", 1)[-1].lstrip("-").isdigit()),
+                        key=lambda k: int(k.rsplit(":", 1)[-1]), default=None)
+            if first == r["new"]:
+                return r["new"]
+    return None
+
+
+def _prev_has_break(ps: list, old: str, slots: dict) -> bool:
+    """⑤ 的判定：按（页,列,格,劈格后缀）序，新文本里 old 之前最近的格上已有 after 断段。"""
+    ko = _cell_key(old)
+    if not ko:
+        return False
+    prev = max((a for a in slots if (k := _cell_key(a)) and k < ko), key=_cell_key, default=None)
+    return bool(prev) and any(x.get("kind") == "break" and x.get("pos") == "after" and x.get("anchor") == prev for x in ps)
+
+
+def _cell_key(a: str):
+    """读序键（页, 列, 格, 劈格后缀）：NN < NNa < NNb < NN+1。原先不带后缀，NNa 与 NNb 同键，⑦ 会越过还活着的 NNa（12-03 047:140:8:11a/11b）。"""
+    m = re.match(r"^(-?\d+):(-?\d+):(-?\d+)([a-z]*)$", str(a))
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)) if m else None
+
+
+def _into_u(rows: list, old: str) -> int | None:
+    """⑨ 的判定：对照表里 old 这行写着「并入 uN」（身份账 retire-into）就返回 N。"""
+    for r in rows:
+        if r.get("old") == old:
+            m = re.search(r"并入 u(\d+)", r.get("note") or "")
+            return int(m.group(1)) if m else None
+    return None
+
+
+def _prev_over_deleted(rows: list, old: str, slots: dict) -> str | None:
+    """⑦ 的判定：新文本里读序在 old 之前最近的格（同页），且两者之间的旧格在新版全都被删（中间没有活下来的字），返回它。"""
+    ko = _cell_key(old)
+    if not ko:
+        return None
+    prev = max((a for a in slots if (k := _cell_key(a)) and k < ko and k[0] == ko[0]), key=_cell_key, default=None)
+    if not prev:
+        return None
+    kp = _cell_key(prev)
+    for r in rows:
+        k = _cell_key(r.get("old") or "")
+        if k and kp < k < ko and r.get("new"):
+            return None
+    return prev
+
+
+def _tail_after_delete(rows: list, old: str, slots: dict, pre_char) -> str | None:
+    """④ 的判定：old（如 147:3:9）是被删的格；同列前一旧格（147:3:8）在新版对应的格若是新版该列末格、且字＝pre_char，返回其新锚。"""
+    m = re.match(r"^(\d+:\d+):(-?\d+)$", old)
+    if not m or not pre_char:
+        return None
+    col, n = m.group(1), int(m.group(2))
+    prev = f"{col}:{n - 1}"
+    for r in rows:
+        o, nw = r.get("old") or "", r.get("new") or ""
+        if o == prev and nw:
+            ncol = nw.rsplit(":", 1)[0]
+            tail = max((k for k in slots if k.rsplit(":", 1)[0] == ncol and k.rsplit(":", 1)[-1].lstrip("-").isdigit()),
+                       key=lambda k: int(k.rsplit(":", 1)[-1]), default=None)
+            if tail == nw and slots.get(nw) == pre_char:
+                return nw
+    return None
+
+
+def _slots_any(new_char: dict) -> dict:
+    """递归找 {"a": 锚, "c": 字}：char.json 的格子结构变了也不至于全不迁。"""
+    out: dict = {}
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("a"), str) and "c" in o:
+                out[o["a"]] = o["c"]
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(new_char)
+    return out
 
 
 def _grow_spans(entity: dict | None, new_char: dict, rows: list[dict], report: list) -> list[tuple]:
@@ -365,6 +966,8 @@ def _grow_spans(entity: dict | None, new_char: dict, rows: list[dict], report: l
     两端按表换新格，text 取新格上的字，进复核单。返回放进复核单的条目。就地改 entity。"""
     if not entity:
         return []
+    from ..formats.layer_u import a_to_u, restamp_entity
+    a2u = a_to_u(new_char)
     o2n = {r["old"]: r["new"] for r in rows if r["old"] and r["new"]}
     seq = [(a, x.get("c") or "") for a, x in _chars(new_char)]
     pos = {a: i for i, (a, _) in enumerate(seq)}
@@ -386,6 +989,7 @@ def _grow_spans(entity: dict | None, new_char: dict, rows: list[dict], report: l
         txt = "".join(c for _, c in seq[i:j + 1])
         old_txt = x.get("text")
         x["anchor"] = {"start": ns, "end": nt}
+        restamp_entity(x, a2u)
         x["text"] = txt
         if "span" in x:
             x["span"] = {"start_offset": i, "end_offset": j + 1}
@@ -399,6 +1003,8 @@ def _breaks_follow_headings(punct: dict | None, new_char: dict, rows: list[dict]
     （F-OV-12）。只挪中间全是新增格的；就地改 punct，返回 [(旧锚, 新锚)]。"""
     if not punct:
         return []
+    from ..formats.layer_u import a_to_u, restamp_punct
+    a2u = a_to_u(new_char)
     seq = [(a, x.get("c") or "") for a, x in _chars(new_char)]
     pos = {a: i for i, (a, _) in enumerate(seq)}
     added = {r["new"] for r in rows if r["kind"] == "新增"}
@@ -418,11 +1024,19 @@ def _breaks_follow_headings(punct: dict | None, new_char: dict, rows: list[dict]
         a_new, c_new = seq[i - 1]
         out.append((m["anchor"], a_new))
         m["anchor"], m["pre_char"] = a_new, c_new
+        restamp_punct(m, a2u)
         if "char_offset" in m:
             m["char_offset"] = i - 1
         brk[a_new] = m
     if out:
-        pm.sort(key=lambda m: (m.get("char_offset", 0) + (0.4 if m.get("pos") == "after" else -0.4)))
+        # 按新 char 读序重排（v0.3 起不写 char_offset 下标缓存，不能再按它排：全是 0 会把所有 before 排到 after 前面）；
+        # 锚点不在新文本里的条目沿用前一条的位置，保持原相对次序
+        keys, last = [], -1
+        for m in pm:
+            last = pos.get(m.get("anchor"), last)
+            keys.append(last + (0.4 if m.get("pos") == "after" else -0.4))
+        order = sorted(range(len(pm)), key=lambda i: keys[i])
+        pm[:] = [pm[i] for i in order]
     return out
 
 
@@ -433,14 +1047,24 @@ def structure_changed(old_char: dict, new_char: dict) -> bool:
 
 # ───────────────────────── R1 前置闸：字形库已 rekey ─────────────────────────
 
-def rekey_gate(glyph_db: Path | str, rows: list[dict], vol: int) -> dict:
+def retired_keys(old_char: dict, new_char: dict) -> set[str]:
+    """旧包里 u 在新包 ``u_retired``（gone／into）里的格号（不带册前缀）：重切后这格在身份账上已作废。"""
+    gone = {int(x["u"]) for x in new_char.get("u_retired") or [] if "u" in x}
+    return {a for a, x in _chars(old_char) if x.get("u") is not None and int(x["u"]) in gone} if gone else set()
+
+
+def rekey_gate(glyph_db: Path | str, rows: list[dict], vol: int | str, retired: set[str] | None = None) -> dict:
     """字形库刻例的键（`册:页:列:格`）是格号坐标，格号变了必须先 rekey（`ops/cell_rekey`），否则人裁刻例会投到别的块图（殿本 99:2:8 出两个「雯」）。
     只读核对：本册字形库实例的格键，不在**新包格集合**里的就是没跟上的（停）；在新包里、但对照表说它改了号的（旧号被别的块图占用）
     无法只靠键判断，只计数报出（``ambiguous``），要用 g 快照对比图字对（字形快速入库.md）。
-    返回 {ok, orphan: [键…], ambiguous: n, n_inst}。"""
+    ``retired``（旧格号集合，见 ``retired_keys``）：身份账已把这格的 u 作废（gone／into）的，是重切删掉的格，
+    库 id 留原键、读时由 cv ``bindings.rebind_library_shapes`` 按裁决事件换到现格，不是「没 rekey」——
+    不算 orphan，只计数（``retired``）。W1 重切后换单带了 --glyph-db 也不会被它拦。
+    返回 {ok, orphan: [键…], ambiguous: n, n_inst, retired: n}。"""
     import sqlite3
     from ..ops.cell_rekey import _split_instance
-    pre = f"vol{vol:02d}:"
+    bk = vol if isinstance(vol, str) else f"vol{vol:02d}"     # 册名（全唐文、史記是纯数字册名）；旧调用给整数＝殿本 volNN
+    pre = f"{bk}:"
     new_cells = {pre + r["new"] for r in rows if r["new"]}
     renamed_old = {pre + r["old"] for r in rows if r["kind"] == "改号" and r["old"]}
     c = sqlite3.connect(f"file:{glyph_db}?mode=ro", uri=True)
@@ -448,18 +1072,22 @@ def rekey_gate(glyph_db: Path | str, rows: list[dict], vol: int) -> dict:
         ids = [r[0] for r in c.execute("SELECT instance_id FROM instances")]
     finally:
         c.close()
-    orphan, amb, n = [], 0, 0
+    retired_full = {pre + k for k in retired or ()}
+    orphan, amb, n, n_ret = [], 0, 0, 0
     for iid in ids:
-        sp = _split_instance(iid, f"vol{vol:02d}")
+        sp = _split_instance(iid, bk)
         if sp is None:
             continue
         n += 1
         key = sp[1]
         if key not in new_cells:
-            orphan.append(iid)
+            if key in retired_full:
+                n_ret += 1
+            else:
+                orphan.append(iid)
         elif key in renamed_old:
             amb += 1
-    return {"ok": not orphan, "orphan": orphan, "ambiguous": amb, "n_inst": n}
+    return {"ok": not orphan, "orphan": orphan, "ambiguous": amb, "n_inst": n, "retired": n_ret}
 
 
 def open_pr(wt: Path, branch: str, title: str, body: str, base: str = "dev") -> str:
@@ -492,53 +1120,57 @@ def _run(cmd: list, cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=True, text=True)
 
 
-def _worktree(src: Path, wt: Path, branch: str = "swap-booktext", sparse: tuple[str, ...] = ()) -> Path:
-    """独立 worktree（swap run 会在共享 book-text 目录里 checkout -- .，手工活不能放那里）。每次重置到最新 origin/dev。"""
-    _git(src, "fetch", "-q", "origin", "dev")
+#: 显式更新 origin/dev 远端引用：单分支检出、改过 refspec 的仓 ``git fetch origin dev`` 只写 FETCH_HEAD，
+#: origin/dev 停在旧处，``local_check.py --dev`` 按它找改动条目，会把别人的提交算进来整册不过（ZM 11-21）
+DEV_REFSPEC = "+refs/heads/dev:refs/remotes/origin/dev"
+
+
+def _worktree(src: Path, wt: Path, branch: str = "swap-booktext", sparse: tuple[str, ...] = (), fetch: bool = True) -> Path:
+    """独立 worktree（swap run 会在共享 book-text 目录里 checkout -- .，手工活不能放那里）。每次重置到最新 origin/dev。
+    ``fetch=False``：调用方刚取过（collect 并行时父进程取一次，子进程不再同时 fetch 抢引用锁）。"""
+    if fetch:
+        _git(src, "fetch", "-q", "origin", DEV_REFSPEC)
     if not (wt / ".git").exists():
         # 稀疏检出：全仓几个 G，只要 scripts 和本书目录（text_id 未知时退回整仓）
-        _git(src, "worktree", "add", "-f", "--no-checkout", "-B", branch, str(wt), "FETCH_HEAD")
+        _git(src, "worktree", "add", "-f", "--no-checkout", "-B", branch, str(wt), "refs/remotes/origin/dev")
         if sparse:
             _git(wt, "sparse-checkout", "set", "--cone", "scripts", *sparse)
         _git(wt, "checkout", "-q", branch)
     else:
-        _git(wt, "fetch", "-q", "origin", "dev")
-        _git(wt, "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD")
-        _git(wt, "reset", "-q", "--hard", "FETCH_HEAD")          # 上一册失败留下的改动不能带进来
+        if sparse:              # 复用的 worktree 也要把稀疏范围换成这一本书（殿本、全唐文共用一个 worktree，GM4 11-24）
+            _git(wt, "sparse-checkout", "set", "--cone", "scripts", *sparse)
+        _git(wt, "checkout", "-q", "-f", "-B", branch, "refs/remotes/origin/dev")
+        _git(wt, "reset", "-q", "--hard", "refs/remotes/origin/dev")          # 上一册失败留下的改动不能带进来
         _git(wt, "clean", "-fdq", "--", "Book")
     return wt
 
 
 def _copy_cord(src: Path, dst: Path, cv: Path | None) -> str | None:
-    """导出的 cord 写进 book-text。给了 cv 就用 cv ``republish.copy_cord_for_site`` 换到网站页图坐标（换过图源的书，
-    与 swap run 的自动路径同一口径）；没给 cv 原样拷（殿本页表未换，坐标相同）。返回 None＝成功，否则是停下的原因。"""
+    """导出的 cord 写进 book-text。``cv`` 非空（只当开关用）就用 ``cord_site.copy_cord_for_site`` 换到网站页图坐标
+    （换过图源的书，与 swap run 的自动路径同一口径）；为空原样拷（殿本页表未换，坐标相同）。返回 None＝成功，否则是停下的原因。"""
     if not src.exists():
         return None
     if cv is None:
         shutil.copyfile(src, dst)
         return None
-    import importlib.util
-    f = Path(cv) / "scripts" / "zhengli" / "republish.py"
+    from .cord_site import copy_cord_for_site
     try:
-        for d in (str(Path(cv)), str(f.parent)):
-            if d not in sys.path:
-                sys.path.insert(0, d)
-        spec = importlib.util.spec_from_file_location("_cv_republish", f)
-        rp = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(rp)
-        rp.copy_cord_for_site(src, dst)
+        copy_cord_for_site(src, dst)
     except SystemExit as e:
         return f"cord 换不到网站页图坐标：{e}"
-    except Exception as e:  # noqa: BLE001 —— cv 不在或读不了页表：不拿错坐标落库
-        return f"cord 换坐标失败（cv {cv}）：{e}"
+    except Exception as e:  # noqa: BLE001 —— 读不了页表：不拿错坐标落库
+        return f"cord 换坐标失败：{e}"
     return None
 
 
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
-            pending: set[str], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
-            cv: Path | None = None) -> dict:
+            pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
+            cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
+            detail: list[str] | None = None) -> dict:
+    """``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
+    不逐块图判字（导出的 char 就是要落的字），不往 lineage 存恒等对照表，提交标题另给。"""
     vdir = _bt_dir(wt, text_id) / "default"
-    ch = f"{int(book[3:]):03d}"
+    ch = _chapter(book)
     from ..formats.guji_char_cord import dumps
     base = _git(wt, "rev-parse", "HEAD").strip()
     idx = _load(vdir / "index.json") or {}
@@ -548,25 +1180,53 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     new_char = _load(export / f"{ch}.char.json")
     if not new_char:
         return {"status": "blocked", "why": f"导出里没有 {ch}.char.json：{export}"}
+    if ws and not os.environ.get("GUJI_WORKSPACE"):
+        # 没设 GUJI_WORKSPACE 时人裁事件（load_human）、产物（ProductStore）都读不到，原先静默跳过（GM4 12-03 040 p86 发现）
+        os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
+    dropped: list[tuple[str, str | None]] = []
+    if merge:       # 人工钉空位上导出了字格（cv #2565 前 roster 路径的毛病）：去掉，旧文本该格按对照表删（CV4／GM2 12-03）
+        manual = manual_blank_cells(book, {int(a.split(":")[0]) for a, _ in _chars(new_char) if a.split(":")[0].lstrip("-").isdigit()})
+        if manual is None:
+            return {"status": "blocked", "why": f"{book}：读不到本机产物（ProductStore），核不了人工钉空位；"
+                                                f"给 -w 工作区或设 GUJI_WORKSPACE／GUJI_PRODUCTS_DIR 再换包"}
+        dropped = drop_manual_blank(new_char, None, manual)
+        if dropped:
+            print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
+    u_block, u_gone = u_handoff(old_char, new_char)
+    if u_block:
+        return {"status": "blocked", "why": f"{book}：{u_block}"}
+    if u_gone:
+        print(f"   字格永久编号：新包没出、也没登记作废的旧 u {len(u_gone)} 个补记 gone（挂在上面的标点专名挪邻格进复核）："
+              f"{u_gone[:10]}", file=sys.stderr)
     old_cord = _load(vdir / f"{ch}.cord.json")
     why = _copy_cord(export / f"{ch}.cord.json", vdir / f"{ch}.cord.json", cv)     # 换过图源的书换到网站页图坐标
     if why:
         _git(wt, "checkout", "-q", "--", ".")
         return {"status": "blocked", "why": why}
+    if dropped:
+        cf_ = vdir / f"{ch}.cord.json"
+        cord_ = _load(cf_)
+        if cord_:
+            drop_cord_cells(cord_, {a for a, _ in dropped})
+            cf_.write_text(dumps(cord_), encoding="utf-8", newline="\n")
     gate_note = "R1 未核（没给 --glyph-db）"
     if glyph_db:
         new_cord = _load(vdir / f"{ch}.cord.json")
         if old_cord and new_cord:
-            g = rekey_gate(glyph_db, cell_table(old_char, old_cord, new_char, new_cord), int(book[3:]))
+            g = rekey_gate(glyph_db, cell_table(old_char, old_cord, new_char, new_cord), book,
+                           retired=retired_keys(old_char, new_char))
             if not g["ok"]:
                 return {"status": "r1-stop", "why": f"字形库有 {len(g['orphan'])} 个刻例的格键不在新包里（没 rekey）：{g['orphan'][:5]}；先 rekey 再落"}
-            gate_note = f"R1 已核（实例 {g['n_inst']}，改号待核 {g['ambiguous']}）"
+            gate_note = (f"R1 已核（实例 {g['n_inst']}，改号待核 {g['ambiguous']}"
+                         + (f"，身份账已作废格的刻例 {g['retired']}（读时按事件换现格，不拦）" if g["retired"] else "") + "）")
     new_char["version"] = old_char.get("version", new_char.get("version"))
     (vdir / f"{ch}.char.json").write_text(dumps(new_char), encoding="utf-8", newline="\n")
     for t in ("norm", "fig"):
         p = export / f"{ch}.{t}.json"
         if p.exists():
             shutil.copyfile(p, vdir / f"{ch}.{t}.json")
+    sync_fig_file(vdir, ch)                     # 换过图源的书 cord 已换坐标：fig.json 的框跟着 cord（F-OV-13）
+    declare_fig_file(vdir, ch)                  # F-OV-13：char 有图须声明 fig_file
     fd = export / "fig" / ch
     if fd.is_dir():
         (vdir / "fig" / ch).mkdir(parents=True, exist_ok=True)
@@ -575,14 +1235,17 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             if not t.exists() or t.read_bytes() != f.read_bytes():
                 shutil.copyfile(f, t)
     one_x = str(tv).split(".")[0] not in ("0", "")
-    r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x)
+    r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws,
+                      merge=merge, soft_ledger=not merge)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
         return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
     records = []
-    lines = [("text", note)] + [(ln, f"{book} 换包格号变动：按格级对照表挪锚（挪 {r['remap']['moved']}，留待重标 {len(r['left'])}，复核 {len(r['review'])}）")
-                                for ln in ("punct", "entity") if (vdir / f"{ch}.{ln}.json").exists()]
+    lines = [("text", note)] + [(ln, f"{book} 换包格号变动：按格级对照表挪锚（挪 {r['remap']['moved']}，留待重标 {len(r['left'])}，复核 {len(r['review'])}）"
+                                 if merge else f"{book} 人裁改字，校验字跟改（复核 {len(r['review'])}）")
+                                for ln in ("punct", "entity") if (vdir / f"{ch}.{ln}.json").exists()
+                                and (merge or _git(wt, "status", "--porcelain", "--", str((vdir / f"{ch}.{ln}.json").relative_to(wt))).strip())]
     for ln, nt in lines:
         p = _run([sys.executable, "scripts/book-text/bump_original.py", vdir, "--line", ln, "--level", "patch",
                   "--chapter", ch, "--note", nt], wt)
@@ -603,7 +1266,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     stored = None
     try:
         from .finish import store_table
-        stored = store_table(vdir, r["table"], book, _git(wt, "rev-parse", "--short", "HEAD").strip())
+        if store_lineage:
+            stored = store_table(vdir, r["table"], book, _git(wt, "rev-parse", "--short", "HEAD").strip())
     except OSError as e:  # noqa: BLE001
         print(f"  对照表入库跳过：{e}", file=sys.stderr)
     lc = _run([sys.executable, "scripts/local_check.py", "--dev"], wt)
@@ -627,7 +1291,9 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if dup:
         body.append("疑似重复切（新增格与邻格同字，未改）：" + "、".join(f"{a}{c}" for a, _, c, _ in dup[:10]))
     body.append(f"人裁／手改受保护 {r.get('protected', 0)} 格，账平" + ("；" + "；".join(r["notes"]) if r.get("notes") else ""))
-    if r.get("human_pre"):
+    if not merge:                               # collect：字由调用方定好了，「字：无变化」「原先就不同」两行不适用
+        body = body[:1] + list(detail or [])
+    if r.get("human_pre") and merge:
         body.append(f"人裁／手改与旧文本原先就不同 {len(r['human_pre'])} 格（多为异体／归一，未动）：" + "、".join(f"{a}{c}≠{o}" for a, _, c, o in r["human_pre"][:8]))
     if r.get("breaks_moved"):
         body.append("标题前分段符随标题挪（中间插进新增格）：" + "、".join(f"{o}→{n}" for o, n in r["breaks_moved"][:6]))
@@ -636,12 +1302,20 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if r["left"]:
         body.append(f"留待重标 {len(r['left'])} 条（closeout 现算为 A01–A03）：" + "；".join(f"{x[1]} {x[2]}" for x in r["left"][:6]))
     body.append(gate_note)
-    msg = f"殿本 {book}：换包增删格，标点专名按对照表平移（patch）\n\n" + "\n".join(body) + "\n\n" + "\n".join(records) + "\n"
+    if title:
+        body[0] = title
+    msg = (title or f"{book}：换包增删格，标点专名按对照表平移（patch）") + "\n\n" + "\n".join(body) + "\n\n" + "\n".join(records) + "\n"
     _git(wt, "add", "-A", "--", str(vdir.relative_to(wt)))
-    subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, check=True)
+    cp = subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, capture_output=True)
+    if cp.returncode:            # 原先 check=True 只报「exit 128」，原因（锁／身份／磁盘／空提交…）在 stderr 里被吞（殿本册04，GM4 12-02）
+        raise RuntimeError(scrub(f"git commit 失败（exit {cp.returncode}）：{(cp.stderr or cp.stdout).strip()[-600:]}"))
     if push:
+        from .. import dryguard
+        dryguard.guard(f"book-text 推送（{book}）")
         dest = f"swap/{book}-1x" if one_x else "dev"
-        for i in range(3):
+        for i in range(6):                     # collect 多册并行时几册同时推 dev：被抢先就 rebase 再推
+            if i:
+                time.sleep(2 + 3 * i * random.random())
             if dest == "dev":
                 _git(wt, "pull", "-q", "--rebase", "origin", "dev", check=False)
             p = _run(["git", "push", "-q", "origin", f"HEAD:{'refs/heads/' + dest}"], wt)
@@ -706,44 +1380,16 @@ def drop_stored_table(stored: Path) -> None:
             break
 
 
-def pending_cells_of(ws: Path, text_id: str, ch: str) -> set[str]:
-    """本册新单（`republish prep` 出在 reports/<册>/_publish/<rev>/ 的新单）格号；读不到就当没有（只影响「待审保持现字」一条）。"""
-    for p in sorted((ws / "reports").glob(f"vol{int(ch):02d}/_publish/*/{ch}.pending.json"), key=lambda p: p.stat().st_mtime)[::-1]:
-        try:
-            return {c["cell"] for c in json.loads(p.read_text(encoding="utf-8")).get("cells", []) if c.get("cell")}
-        except (OSError, ValueError, KeyError):
-            continue
-    return set()
-
-
-def push_sheet(ws: Path, book: str, cv: Path) -> str:
-    """book-text 这步没过（guard-stop，旧称 need-A33）时 auto_cycle 停在推库之前：新单已出（reports/<册>/_publish/<rev>）但没换上线。book-text 落好后补推这张单
-    （cv `republish.py push --yes --no-pack`，不带 --book-text：文本已由本命令落好）。只写本机数据目录，最后统一 db sync。"""
-    ch = f"{int(book[3:]):03d}"
-    pubs = sorted((ws / "reports" / book / "_publish").glob(f"{ch}-r*"), key=lambda p: int(p.name.rsplit("-r", 1)[1]))
-    if not pubs or not (pubs[-1] / f"{ch}.pending.json").exists():
-        return "no-sheet（没有已出的新单）"
-    rev = pubs[-1].name
-    env = {**os.environ, "GUJI_WORKSPACE": str(ws), "GUJI_DB_NO_GLYPH": "1"}
-    for _ in range(3):
-        p = subprocess.run([sys.executable, str(cv / "scripts" / "zhengli" / "republish.py"), "push", "--book", book, "-w", str(ws),
-                            "--rev", rev, "--yes", "--no-pack"], cwd=cv, env={**env, "PYTHONPATH": str(cv)}, capture_output=True, text=True)
-        if p.returncode == 0:
-            return f"pushed {rev}"
-        if not re.search(r"Connection reset|timed out|HTTP Error 5", p.stdout + p.stderr):
-            break
-    return f"sheet-fail {rev}：{(p.stdout + p.stderr).strip()[-200:]}"
-
-
-def db_sync(ws: Path, cv: Path, tries: int = 4) -> bool:
-    env = {**os.environ, "GUJI_WORKSPACE": str(ws), "GUJI_DB_NO_GLYPH": "1"}
-    env.setdefault("GUJI_ACTOR", "swap-book-text")        # 推中心库要有操作人
-    for _ in range(tries):
-        p = subprocess.run([sys.executable, "-m", "open_guji_cv.cli_v2", "db", "sync", "-w", str(ws), "--no-glyph"],
-                           cwd=cv, env=env, capture_output=True, text=True)
-        if p.returncode == 0:
-            return True
-    return False
+def pending_cells_of(ws: Path, text_id: str, ch: str) -> dict[str, dict]:
+    """本册现在开着的待审条目 {格号: 条目 doc}（中心库条目文件本机副本；读不到就当没有，影响「待审保持现字」与「待审 □ 格写首选字」两条）。
+    2026-11-27 起不再读 republish 出的整张新单（reports/<册>/_publish/）。"""
+    from ..review import pending_items as P
+    from ..datastore.workcopy import data_dir
+    try:
+        store = P.ItemStore.open(data_dir(ws), text_id, ch)
+    except (OSError, ValueError):
+        return {}
+    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
 
 
 def cmd_book_text(a, books: list[str]) -> int:
@@ -759,18 +1405,13 @@ def cmd_book_text(a, books: list[str]) -> int:
             res[b] = {"status": "blocked", "why": "找不到导出目录（reports/<册>/_cycle/*/export），先 swap run 或给 --export"}
             continue
         _worktree(src, wt)
-        ch = f"{int(b[3:]):03d}"
+        ch = _chapter(b)
         r = do_book(wt, ws, b, a.text_id, export, note=a.note or f"{b} 换包（{export.parent.name}），增删格按格级对照表落 book-text",
                     push=a.push, pending=pending_cells_of(ws, a.text_id, ch), out_dir=out_root / b,
                     glyph_db=Path(a.glyph_db) if getattr(a, "glyph_db", None) else None, open_pr_=not getattr(a, "no_pr", False),
-                    cv=Path(a.cv) if getattr(a, "cv", None) and (Path(a.cv) / "scripts" / "zhengli" / "republish.py").exists() else None)
+                    cv=Path(a.cv) if getattr(a, "cv", None) else None)
         res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}
-        if getattr(a, "sheet", False) and r["status"] == "pushed":
-            res[b]["sheet"] = push_sheet(ws, b, Path(a.cv))
-        print(f"{b}\t{r['status']}\t{r.get('why', '')}\t{res[b].get('sheet', '')}", file=sys.stderr)
-    if any(str(v.get("sheet", "")).startswith("pushed") for v in res.values()):
-        ok = db_sync(ws, Path(a.cv))
-        print(f"中心库同步：{'好' if ok else '失败，手动 guji db sync -w ' + str(ws)}；网站随 swap run 的发布或每日 proofing-sync 上线", file=sys.stderr)
+        print(f"{b}\t{r['status']}\t{r.get('why', '')}", file=sys.stderr)
     print(json.dumps(res, ensure_ascii=False, indent=1))
     return 0 if all(v["status"] in ("pushed", "committed", "pr-needed", "pr-opened") for v in res.values()) else 2
 
@@ -785,7 +1426,7 @@ def cmd_finish_merged(a, books: list[str]) -> int:
         tabs = sorted((vdir / F.REV_DIR).glob(f"{b}-*.tsv"), key=lambda p: p.stat().st_mtime)
         tp = Path(a.table) if getattr(a, "table", None) else (tabs[-1] if tabs else None)
         if tp is None:      # book-text 校验器还不认 lineage/ 时表没入库：退到本机 reports 里的那张
-            loc = ws / "reports" / "_swap" / "book-text" / b / f"old_new_cells_vol{int(b[3:]):02d}.tsv"
+            loc = ws / "reports" / "_swap" / "book-text" / b / f"old_new_cells_vol{_vol(b):02d}.tsv"
             tp = loc if loc.exists() else None
         if not tp or not tp.exists():
             res[b] = {"status": "blocked", "why": f"book-text 里没有 {F.REV_DIR}/{b}-*.tsv（先 guji swap book-text 落文本并合并）"}

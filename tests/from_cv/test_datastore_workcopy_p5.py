@@ -6,14 +6,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 from pathlib import Path
 
 import pytest
+
+#: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
+EVENT_STUBS = True
 from pg_fixtures import DSN, _commit, _git, _line, conn, repo  # noqa: F401  (fixtures)
 from test_datastore_pull import _Cache, _tables, _workspace
 
-psycopg = pytest.importorskip("psycopg")
 pytestmark = pytest.mark.skipif(not DSN, reason="没有 GUJI_TEST_PG_DSN（测试用 Postgres）")
 
 
@@ -25,7 +28,7 @@ def _home(tmp_path, monkeypatch):
 
 
 def _setup(repo, conn, tmp_path):  # noqa: F811
-    from open_guji_cv.datastore.client import PgSource
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
     files = _workspace(tmp_path)
     c1 = _commit(repo, files, "c1")
@@ -55,7 +58,7 @@ def _fresh(files, d: Path, src, cache, hooks=None) -> Path:
 
 def _data_files(data: Path) -> dict[str, bytes]:
     return {p.relative_to(data).as_posix(): p.read_bytes() for p in data.rglob("*")
-            if p.is_file() and p.name != ".central-state.json"}
+            if p.is_file() and p.name not in (".central-state.json", ".central-shacache.json")}
 
 
 def test_glyph_db_changes_are_exported_before_push(repo, conn, tmp_path):  # noqa: F811
@@ -106,6 +109,27 @@ def test_push_skip_prefixes_leaves_glyph_store_alone(repo, conn, tmp_path):  # n
     assert GS + "meta.jsonl" in local_changes(ws, None)
     assert {k: v for k, v in read_state(data)["base"].items() if k.startswith(GS)} == \
         {k: v for k, v in base_before.items() if k.startswith(GS)}
+
+
+@pytest.mark.parametrize("full_scan", ["0", "1"])
+def test_push_skip_prefixes_still_deletes_removed_files(repo, conn, tmp_path, monkeypatch, full_scan):  # noqa: F811
+    """缺省推（不推字形库，skip_prefixes=(GS,)）时本地整个删掉的文件：不带 --allow-delete 拒推，带了库里跟着删
+    （11-26 删 45 个一次性清单：原先只比扫到的路径，--allow-delete 推完库里仍在）。"""
+    from guji_manager.datastore.workcopy import FULL_SCAN_ENV, FileDeleteRefused, data_dir, push
+    from guji_manager.datastore.scope import GS
+    monkeypatch.setenv(FULL_SCAN_ENV, full_scan)       # 全量扫描（GUJI_DB_FULL_SCAN=1）原先删不掉
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    ws = _fresh(files, tmp_path / "ws", src, cache)
+    gone = data_dir(ws) / "books" / "vol03.yaml"
+    assert gone.exists()
+    gone.unlink()
+    with pytest.raises(FileDeleteRefused):
+        push(conn, ws, actor="t", skip_prefixes=(GS,))
+    out = push(conn, ws, actor="t", skip_prefixes=(GS,), allow_delete=True)
+    assert out["per_table"]["files"]["delete"] + out["per_table"].get("books", {}).get("delete", 0) >= 1
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM source_files WHERE src_path = %s", ("books/vol03.yaml",))
+        assert cur.fetchone() is None
 
 
 def test_not_migrated_workspace_is_refused(tmp_path):
@@ -324,7 +348,7 @@ def test_sync_glyph_store_clash_without_new_events_still_stops(repo, conn, tmp_p
 
 def test_anchor_patches_round_trip(repo, conn, tmp_path):  # noqa: F811
     """锚图只记在 anchor_patches_meta（不进 source_files）：迁移不该把它们当差异，新机器 pull 要还原出来。"""
-    from open_guji_cv.datastore.client import PgSource
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
     from guji_manager.datastore.workcopy import data_dir, local_changes, migrate
     files = _workspace(tmp_path)
@@ -346,7 +370,7 @@ def test_anchor_patches_round_trip(repo, conn, tmp_path):  # noqa: F811
 
 def test_push_refuses_dropping_anchor_patches(repo, conn, tmp_path):  # noqa: F811
     """数据目录里缺了锚图（v0.4.0 及更早的 pull 不还原锚图）时，push 不能把库里的锚图删掉。"""
-    from open_guji_cv.datastore.client import PgSource
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
     from guji_manager.datastore.workcopy import (
         FileDeleteRefused,
@@ -367,11 +391,15 @@ def test_push_refuses_dropping_anchor_patches(repo, conn, tmp_path):  # noqa: F8
     assert [r["src_path"] for r in src.rows("anchor_patches_meta", "tws")] == ["feedback/anchor_patches/vol03/ab/ab12.png"]
 
 
-def test_push_uploads_only_images_new_to_db(repo, conn, tmp_path):  # noqa: F811
-    """库里已有的图不再交给 uploader（每次推都核两万张会拖到连接被断）；只传新图。"""
-    from open_guji_cv.datastore.client import PgSource
+@pytest.mark.parametrize("by_id_max", [2000, 0])
+def test_push_uploads_only_images_new_to_db(repo, conn, tmp_path, monkeypatch, by_id_max):  # noqa: F811
+    """库里已有的图不再交给 uploader（每次推都核两万张会拖到连接被断）；只传新图。
+    图少按 sha 问（= ANY）、图多整表读（KNOWN_BY_ID_MAX=0 强制走整表），两条路结果一样（GM2 11-23）。"""
+    from guji_manager.datastore import workcopy as WC
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
     from guji_manager.datastore.workcopy import data_dir, migrate, push
+    monkeypatch.setattr(WC, "KNOWN_BY_ID_MAX", by_id_max)
     files = _workspace(tmp_path)
     files["W/feedback/anchor_patches/vol03/ab/ab12.png"] = b"\\x89PNG anchor"
     import_commit(conn, repo, _commit(repo, files, "c1"))
@@ -390,7 +418,7 @@ def test_push_uploads_only_images_new_to_db(repo, conn, tmp_path):  # noqa: F811
 # ---- 整理本进中心库（共享方案 2.2 节，S1）----
 
 def _migrated(repo, conn, tmp_path):  # noqa: F811
-    from open_guji_cv.datastore.client import PgSource
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
     from guji_manager.datastore.workcopy import migrate
     files = _workspace(tmp_path)
@@ -414,7 +442,11 @@ def test_corpus_adopt_push_and_pull(repo, conn, tmp_path):  # noqa: F811
     )
     src, cache, files, ws = _migrated(repo, conn, tmp_path)
     text = "欽定四庫全書總目\n卷一\n".encode("utf-8")
-    man = b'{"corpus_version": 1}\n'
+    # 清单要登记这两份整理本（push 前 cv 的 push_problems 拿最新一版清单核对工作区里的语料文件）
+    man = (json.dumps({"corpus_version": 1, "items": [
+        {"group": "corpus", "root": "ws", "path": p, "sha256": hashlib.sha256(b).hexdigest()}
+        for p, b in (("corpus/sub/0001.jsonl", b'{"a": 1}\n'), ("corpus/zongmu.txt", text))]},
+        ensure_ascii=False) + "\n").encode("utf-8")
     (ws / "corpus" / "sub").mkdir(parents=True)
     (ws / "corpus" / "zongmu.txt").write_bytes(text)
     (ws / "corpus" / "sub" / "0001.jsonl").write_bytes(b'{"a": 1}\n')
@@ -452,7 +484,8 @@ def test_corpus_adopt_push_and_pull(repo, conn, tmp_path):  # noqa: F811
     assert local_changes(fresh) == []
 
     (data / "corpus/zongmu.txt").unlink()
-    with pytest.raises(FileDeleteRefused, match="zongmu.txt"):
+    # 清单登记过的整理本没了：cv 的语料版本闸（push_problems）先拦；没清单时由删文件闸 FileDeleteRefused 拦
+    with pytest.raises((FileDeleteRefused, SystemExit), match="zongmu.txt"):
         push(conn, ws, actor="t")
 
 
@@ -527,7 +560,7 @@ def _lib_store(tmp_path) -> dict[str, bytes]:
 
 def _borrowing(repo, conn, tmp_path):  # noqa: F811
     """库里两个工作区：tws 借 lib 的字形库（workspace.yaml 写工作区名）。"""
-    from open_guji_cv.datastore.client import PgSource
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
     files = _workspace(tmp_path)
     files["W/workspace.yaml"] = b"id: tws\nglyph_lib:\n  borrow: [lib]\n"
@@ -581,7 +614,7 @@ def test_pull_materializes_borrowed_store_and_follows_its_updates(repo, conn, tm
 
 
 def test_borrow_of_missing_or_self_workspace_is_refused(repo, conn, tmp_path):  # noqa: F811
-    from open_guji_cv.datastore.client import PgSource
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
     files = _workspace(tmp_path)
     files["W/workspace.yaml"] = b"id: tws\nglyph_lib:\n  borrow: [tws]\n"
@@ -596,7 +629,7 @@ def test_borrow_of_missing_or_self_workspace_is_refused(repo, conn, tmp_path):  
 def test_shared_workspaces_are_read_only(repo, conn, tmp_path):  # noqa: F811
     """corpus-base、glyphlib-*：普通 push 拒绝；升级脚本（shared_writer）能写 corpus-base，
     glyphlib-* 发布过就不能再写。"""
-    from open_guji_cv.datastore.client import PgSource
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
     from guji_manager.datastore.workcopy import data_dir, pull, push
     files = {"C/workspace.yaml": b"id: corpus-base\n", "C/books/a.yaml": b"id: a\n",
@@ -795,3 +828,60 @@ def test_init_refuses_workspace_without_books(tmp_path, monkeypatch):
     (ws / "workspace.yaml").write_text("id: e\n")
     with pytest.raises(SystemExit, match="没有册 yaml"):
         WC.init(_Empty(), ws)
+
+
+def test_incremental_pull_and_sync_match_full_pull(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """库里有改动时只取改了的文件（11-18）：增量 pull／sync 的结果与整拉逐字节同，库里删的文件本机也删。"""
+    from guji_manager.datastore.workcopy import data_dir, local_changes, pull, push, read_state, sync
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    da = data_dir(a)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-b"))
+    b = _fresh(files, tmp_path / "b", src, cache)
+    db_ = data_dir(b)
+
+    rel = "feedback/events/b.jsonl"
+    (db_ / rel).write_bytes((db_ / rel).read_bytes() + (_line(id="evt_b_7", batch="b", seq=7) + "\n").encode())
+    (db_ / "books" / "vol09.yaml").write_bytes(b"id: vol09\n")
+    gone = next(p for p in sorted(_data_files(db_)) if p.startswith("books/") and p != "books/vol09.yaml")
+    (db_ / gone).unlink()
+    push(conn, b, actor="b", allow_delete=True)
+
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    out = pull(src, a, cache=cache)
+    assert out["scan"] == "incremental" and out["changed_files"] == 3 and out["patched"] == 1   # 事件文件只补新行
+    assert not (da / gone).exists() and (da / "books" / "vol09.yaml").exists()
+    assert local_changes(a) == []
+
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-c"))
+    monkeypatch.setenv("GUJI_DB_FULL_PULL", "1")
+    c = _fresh(files, tmp_path / "c", src, cache)
+    assert _data_files(da) == _data_files(data_dir(c))
+    assert read_state(da)["base"] == read_state(data_dir(c))["base"]
+    monkeypatch.delenv("GUJI_DB_FULL_PULL")
+
+    # sync：b 再追加一行推上去，a 本地也追加一行 → 增量取库里那份合并
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-b"))
+    (db_ / rel).write_bytes((db_ / rel).read_bytes() + (_line(id="evt_b_8", batch="b", seq=8) + "\n").encode())
+    assert sync(src, conn, b, actor="b", cache=cache)["action"] == "push"
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    (da / rel).write_bytes((da / rel).read_bytes() + (_line(id="evt_b_a9", batch="b", seq=9) + "\n").encode())
+    out = sync(src, conn, a, actor="a", cache=cache)
+    assert out["pull"]["scan"] == "incremental" and out["merged"] == [rel]
+    ids = {r["id"] for r in src.rows("events", "tws")}
+    assert {"evt_b_7", "evt_b_8", "evt_b_a9"} <= ids
+    assert local_changes(a) == []
+
+
+def test_incremental_pull_falls_back_on_bulk_changes(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    from guji_manager.datastore import workcopy
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    a = _fresh(files, tmp_path / "a", src, cache)
+    st = workcopy.read_state(workcopy.data_dir(a))
+    assert workcopy._remote_delta(src, "tws", int(st["rev"])) == (set(), set(), set(), {})
+    monkeypatch.setattr(workcopy, "_change_rows", lambda *a, **k: [{"tbl": "glyphs", "op": "insert",
+                                                                     "pk": {"bulk_rows": 5000}}])
+    assert workcopy._remote_delta(src, "tws", int(st["rev"])) is None
+    monkeypatch.setattr(workcopy, "_change_rows", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("old worker")))
+    assert workcopy._remote_delta(src, "tws", int(st["rev"])) is None

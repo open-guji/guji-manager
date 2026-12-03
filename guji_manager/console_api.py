@@ -190,10 +190,10 @@ _EXPORTS: dict[str, tuple[str, str | None]] = {
     "reflow_page_structured": ("guji_manager.render.reading_layout", 'reflow_page_structured'),
     # report.progress
     "page_progress": ("guji_manager.report.progress", 'page_progress'),
-    # report.tiers
-    "JIAJIE_REL": ("report.tiers", 'JIAJIE_REL'),
-    "tier_of": ("report.tiers", 'tier_of'),
-    "tier_pairs": ("report.tiers", 'load_pairs'),
+    # output.tiers（cv 原 report.tiers，11-23 搬来）
+    "JIAJIE_REL": ("guji_manager.output.tiers", 'JIAJIE_REL'),
+    "tier_of": ("guji_manager.output.tiers", 'tier_of'),
+    "tier_pairs": ("guji_manager.output.tiers", 'load_pairs'),
     # review.alt_cands
     "alt_for_image": ("guji_manager.review.alt_cands", 'alt_for_image'),
     "pivots_of": ("guji_manager.review.alt_cands", 'pivots_of'),
@@ -221,6 +221,8 @@ _EXPORTS: dict[str, tuple[str, str | None]] = {
     "cutline_default_mode": ("guji_manager.review.cutline_default", 'cutline_default_mode'),
     # review.event_write
     "write_events": ("guji_manager.review.event_write", 'write_events'),
+    # feedback.levels：裁定事件来源三字段的统一取法（控制台写 confirm 时用，清理计划 2.4）
+    "provenance": ("guji_manager.feedback.levels", 'provenance'),
     # review.group_view
     "group_view": ("guji_manager.review.group_view", 'group_view'),
     # review.invert_cards
@@ -248,6 +250,9 @@ _EXPORTS: dict[str, tuple[str, str | None]] = {
     # utils.binarized
     "binarize_page": ("utils.binarized", 'binarize_page'),
     "binarized_or_none": ("utils.binarized", 'binarized_or_none'),
+    # utils.binqc（二值体检，cv 11-18）
+    "read_qc": ("utils.binqc", 'read_qc'),
+    "canon_box_suspect": ("utils.binqc", 'canon_box_suspect'),
     # seg.profile、impl.keben.column（原 utils.column_projection）
     "column_profile": ("seg.profile", 'column_profile'),
     "column_row_profile": ("seg.profile", 'column_row_profile'),

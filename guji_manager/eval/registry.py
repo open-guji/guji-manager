@@ -42,6 +42,7 @@ class EvalSpec:
     extra: tuple[str, ...] = ()  # 固定要带的选项
     needs: tuple[str, ...] = ()
     pythonpath: bool = False     # 要不要 PYTHONPATH=.
+    timeout: int | None = None   # 这个评测器的默认超时（秒）；None＝用全局默认 900。命令行 --timeout／--timeout-for 可盖
     title: str = ""
     note: str = ""
 
@@ -76,6 +77,11 @@ class EvalSpec:
         if self.arg_kind == "shard_parent":
             return p.parent
         return p
+
+
+# 5b 候选（rare_*）emb 检索 unicode-cjk-ab 全表，史記补跑 900s 超时（GM4 11-27 报），默认放宽到 45 分钟；
+# 再不够用 `--timeout-for rare_=秒` 或环境变量 GUJI_EVAL_TIMEOUT_FOR=rare_=秒 盖（见 runner.eval_timeout）。
+RARE_TIMEOUT = 2700
 
 
 def _e(id, shard, **kw) -> EvalSpec:
@@ -215,42 +221,64 @@ EVALS: dict[str, EvalSpec] = {s.id: s for s in [
       for i, sh, t in (("match_bench", "004-siku-v2-human", "殿本"),
                        ("match_bench_shiji", "005-shiji-human", "史記"),
                        ("match_bench_qtw", "006-qtw-human", "全唐文"))],
+    # 3a 子基准 A2 库外拒识（A23，2026-11-23）：库外形近字对抗集（ai-team 11-15 建，冻结成自带归一图的分片），
+    # 用生产的逐对判官量「库里没有的字被判 same」。各书按生产配置：全唐文 CNN+fuse（glyph_sim_qtw），殿本／史記覆盖分。
+    *[EvalSpec(id=i, script="eval_advset.py", shard=f"glyph-match/advset-{d}", pythonpath=True, extra=x,
+               title=f"3a 库外拒识·{t}", needs=n,
+               note="头条＝形近层误认题数（护栏：不增）；异体层（同形异码）另报；不碰字形库")
+      for i, d, t, x, n in (("advset", "siku-v2", "殿本", (), ()),
+                            ("advset_shiji", "shiji", "史記", (), ()),
+                            ("advset_qtw", "qtw", "全唐文", ("--sim-model", "models/glyph_sim_qtw/model.pt"),
+                             ("heavy",)))],
+    # 3a 子基准 A6 形近字组（CV3，2026-11-23）：OCR 研究 11-18 的形近字组基准（全唐文 118 对、三轮人裁最终标签），
+    # 冻结成自带归一图的分片；生产嵌入（glyph_sim_qtw）对全库近邻，量「首位是对家字」。要全唐文库。
+    EvalSpec(id="nearform", script="eval_nearform.py", shard="glyph-match/nearform-qtw", pythonpath=True,
+             extra=("--sim-model", "models/glyph_sim_qtw/model.pt"),
+             title="3a 形近字组·全唐文", needs=("heavy",),
+             note="头条＝对家误认格数（护栏：不增）；千干／日曰／天夭 标签由文意定，单列不进头条；"
+                  "按 GUJI_GLYPH_DB 取全唐文库，同一物理格的库刻例去掉"),
+    # 3a 子基准 A5 退化（A23，2026-11-23）：ai-team 残笔细笔真实残损集（字是人裁），冻结成带固定候选池的分片；
+    # 判官按生产配置（殿本、史記覆盖分）。头条＝误放（护栏，不增）＋各类别首位命中、放行。
+    *[EvalSpec(id=i, script="eval_match_pool.py", shard=f"glyph-match/damaged-{d}", pythonpath=True,
+               title=f"3a 退化·{t}真实残损", note="类别 残笔／细笔／对照 分报；不碰字形库")
+      for i, d, t in (("match_pool", "siku-v2", "殿本"), ("match_pool_shiji", "shiji", "史記"))],
     # 5a 逐对相似度基准（A23，2026-11-09）：固定候选池、只换相似度函数（同字更像、异字拉开），报全局可分与每对耗时。
     EvalSpec(id="sim_bench", script="eval_sim_bench.py", shard="char-clustering", arg_kind="none",
              pythonpath=True, extra=("run", "--work", "/tmp/sim_bench_qtw",
-                                     "--shard", "../open-guji-dataset/char-clustering/samples/006-qtw-human"),
+                                     "--shard", "../open-guji-dataset/char-clustering/samples/006-qtw-human",
+                                     "--model", "models/glyph_sim_qtw/model.pt", "--name", "cnn_qtw"),
              title="5a 相似度基准·全唐文", needs=("heavy",),
-             note="按 GUJI_GLYPH_DB 取全唐文库；严格码位与同形异码折叠两口径都报"),
+             note="按 GUJI_GLYPH_DB 取全唐文库；严格码位与同形异码折叠两口径都报；cnn_qtw＝全唐文生产在用的 CNN（要 scikit-learn）"),
     *[EvalSpec(id=f"rare_{k}", script="eval_oov.py", shard=f"char-clustering/samples/{sh}",
                arg_kind="none", out_flag="--json", pythonpath=True,
                extra=("--bench", f"../open-guji-dataset/char-clustering/samples/{sh}",
                       "--items", "rare.jsonl"),
-               title=f"5b 候选·{t}人裁", needs=("heavy",),
+               title=f"5b 候选·{t}人裁", needs=("heavy",), timeout=RARE_TIMEOUT,
                note="emb 检索 unicode-cjk-ab 全表；分 unseen／oov 两层报；--no-flagged 手跑可剔体检标过的")
       for k, sh, t in (("siku_v2", "004-siku-v2-human", "殿本"), ("shiji", "005-shiji-human", "史記"),
                        ("qtw", "006-qtw-human", "全唐文"))],
+    # 3b 子基准 B2 首次字头格（A23，2026-11-23）：全唐文 016–045 库例 0–2 的格，Sheldon 按刻形逐格选字（81 格）。
+    EvalSpec(id="rare_qtw_firstseen", script="eval_oov.py", shard="char-clustering/samples/007-qtw-firstseen",
+             arg_kind="none", out_flag="--json", pythonpath=True,
+             extra=("--bench", "../open-guji-dataset/char-clustering/samples/007-qtw-firstseen", "--items", "rare.jsonl"),
+             title="5b 候选·全唐文首次字头格", needs=("heavy",), timeout=RARE_TIMEOUT,
+             note="头条 emb top1／top10；分 firstseen／oov／extB+ 报；81 格约 60 字，按字去重另看"),
+    # 识字候选（CV3，2026-11-27）：3c 按图给候选、4b 按上下文排序与补字、待审卡按钮三个量法；
+    # 甲层＝三书人裁难格（引用 char-clustering 的冻结图），乙层＝发过并有人裁的待审卡。
+    _e("cands", "char-candidates", pythonpath=True,
+       title="识字候选（3c／4b／卡片）", needs=("heavy",),
+       note="3c 报 r5 全字表召回@1/10/30/50；4b 报固定池重排与串联、伤害率；卡片报按钮命中，分「金标≠参校字」另看；要 SikuRoBERTa（HF 缓存）"),
+    # 3b 形近字组整体（CV3，2026-11-28；形近字组整体方案第八、十一节 D）：三书各一冻结册（test）＋一册 fit（临时校准按册留出），
+    # 冻结 3a 记录、放行字／人裁标签、被触发格的字块图；模型文件读本书中心库数据目录（$GUJI_DATA_HOME/main/<工作区>/config/groups/…，
+    # 先 `guji db pull -w <工作区>`），缺模型的组报 missing_model。
+    _e("near", "glyph-near/bench3b", pythonpath=True,
+       title="3b 形近字组整体（触发／覆盖／一致率／ECE／耗时）", needs=("heavy", "model"),
+       note="报每书每组每方法的触发量、覆盖率（放行字／人裁落在组内的格被罩住的比例）、准确率与弃权率、方法间一致率、"
+            "有校准表时的 ECE、每格耗时、methods_sha 与模型钉版；--fit-calib DIR 另出临时校准表（只排序展示）"),
     _e("char_ocr", "char-ocr", pythonpath=True,
        title="单字识别", needs=("products", "engine", "heavy"),
        note="⚠ 同上，--out 默认写进数据集仓；且需 rapidocr"),
-    _e("context_correction", "context-correction", pythonpath=True,
-       title="上下文裁决", needs=("corpus", "heavy"),
-       note="⚠ 不传 --out 会把 report.json 写进数据集仓，必须显式给报告路径"),
-    _e("confusable_lm", "confusable-context", pythonpath=True,
-       title="形近字上下文", needs=("corpus", "heavy"),
-       note="位置参数是 cases.json 文件"),
-    # 外部大模型上下文裁决（Step6，2026-09-10 立项，未接生产）：位置参数不是
-    # 数据集分片，是本仓自产的评测集文件 output/llm_context_evalset/evalset.json
-    # （build_llm_context_evalset.py 从 context-correction 金标里挖出「现有
-    # gated_ngram 判错」的槽位建出来的），所以 arg_kind=none、把路径放进 extra。
-    # 注册表只挂安全默认 --provider mock（不发网络请求、不用花钱）；真跑 GLM/
-    # 千问要设 GLM_API_KEY / DASHSCOPE_API_KEY，另外手动带 --provider 跑，
-    # 见 open-guji/overview Step6-上下文裁决/方案-外部LLM.md。
-    _e("llm_context", "llm_context_evalset", arg_kind="none", pythonpath=True,
-       title="外部 LLM 上下文裁决（mock 默认）",
-       extra=("output/llm_context_evalset/evalset.json", "--provider", "mock",
-             "--prompt-version", "candidates"),
-       note="注册表默认跑 mock（验证链路，不代表真实准确率）；"
-           "真调用需要 API key，见方案文档"),
+    # context_correction／confusable_lm／llm_context 已搬进 cv bench（`guji bench run context-correction｜confusable-lm｜llm-context`，CV4 cv#2094，11-28）
     _e("font_fallback", "char-ocr", arg_kind="book_out", pythonpath=True,
        title="字体回退", needs=("products", "engine")),
     _e("guard_ceiling", "glyph-match/triplets", arg_kind="none", pythonpath=True,
@@ -268,12 +296,7 @@ EVALS: dict[str, EvalSpec] = {s.id: s for s in [
        needs=("products",),
        note="金标路径写死在脚本里（page-type/expected.json）；--book/--products 可选，"
            "不走注册表的位置参数机制；只读现成 cells 产物，不重跑管线"),
-    # 粗校基准（M9 D6-5，GUJI-669）：冻结的页＋标签，在快照上重跑 seed_admit（或从 --from 起），
-    # 报正文送审率与有标签格的错放；只跑现行代码时和分片 report.json 记的建库基线比。
-    _e("rough_bench", "rough-bench", pythonpath=True,
-       title="粗校基准（人审率／错放）", needs=("products", "heavy", "corpus"),
-       note="要工作区（GUJI_WORKSPACE：册配置、原图、glyph.db）和读令牌（快照包从 R2 取）；"
-            "专家改动用 --var B.yaml 跑，新增错放必须为 0。口径见 exp/rough_bench.py"),
+    # rough_bench 已并进 cv bench decide（`guji bench run decide --arg set=rough`，CV4 cv#2091，11-28）；评分口径仍在 exp/rough_bench.py
     # 结构感知识别（2026-09-21 合并进来的那条线；补进注册表，`test_registry_covers_every_eval_script`
     # 钉的就是「scripts/eval_*.py 一个都不许漏登记」）
     _e("struct_rerank", "rare-char", arg_kind="none", out_flag="--json", pythonpath=True,
@@ -285,6 +308,37 @@ EVALS: dict[str, EvalSpec] = {s.id: s for s in [
        note="要 --ckpt 指到带结构头的 checkpoint；量结构头准确率（独体字单列）、槽位头 top-3、"
            "三种重排的 top-1/top-10。通过线见脚本头"),
 ]}
+
+
+# 评测套（`guji eval run @<套>`）：第三步识字的子基准一次跑齐（A23，2026-11-23，方案 v2 第七节）。
+# 库相关的（match_bench*、match_pairs*、sim_bench、db_match_books）要按书换 GUJI_GLYPH_DB，不进缺省套；
+# 套里只放自带图块或不碰库的，一台干净机器 `--allow heavy` 就能跑。
+SUITES: dict[str, tuple[str, ...]] = {
+    "read-3a": ("advset", "advset_shiji", "advset_qtw", "match_pool", "match_pool_shiji"),
+    "read-rare": ("rare_siku_v2", "rare_shiji", "rare_qtw", "rare_qtw_firstseen"),
+}
+# 旧套名：11-28 起「3b」指形近字组分析 glyph_near（`@near`），旧生僻字候选改叫 `@read-rare`；`@read-3b` 留作别名（P2 收口时删）
+SUITES["read-3b"] = SUITES["read-rare"]
+SUITES["read"] = SUITES["read-3a"] + SUITES["read-rare"]
+# 要全唐文字形库的（先 export GUJI_GLYPH_DB=<全唐文 glyph.db>）：5a 相似度、A6 形近字组、A3 归一图端到端
+# 识字候选线（3c／4b／卡片），见 open-guji-dataset/char-candidates/README.md
+SUITES["cands"] = ("cands",)
+SUITES["read-qtw-lib"] = ("sim_bench", "nearform", "match_bench_qtw")
+# 3b 形近字组整体（要三书中心库数据目录里的书级模型文件）
+SUITES["near"] = ("near",)
+
+
+def expand_suites(keys: list[str]) -> list[str]:
+    """`@套名` 展开成评测器 id，其余原样；去重保序。"""
+    out: list[str] = []
+    for k in keys:
+        if k.startswith("@"):
+            if k[1:] not in SUITES:
+                raise SystemExit(f"没有评测套 {k}；有：{', '.join('@' + x for x in SUITES)}")
+            out += SUITES[k[1:]]
+        else:
+            out.append(k)
+    return list(dict.fromkeys(out))
 
 
 def find_eval(key: str) -> EvalSpec | None:

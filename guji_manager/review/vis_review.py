@@ -19,6 +19,9 @@ prompt_ver `vis-o1`，子类按原因码），seed_admit 的 `vis_rulings`（`_v
 seed_admit 只收 `_VIS_RULING_SUBCLASSES` 里的子类（cv #1184 起含 L04）；别的原因要用这条路，先请 cv 加子类。
 """
 from __future__ import annotations
+from ..products_io import RULING_STEP
+
+from ..ruling_write import append_rulings
 
 import argparse
 import csv
@@ -67,11 +70,12 @@ def answers_to_events(rows: list[dict], *, batch: str, subclass: str, model: str
         left, right = a.get("left") or "", a.get("right") or ""
         payload = {"source": SOURCE, "group": GROUP, "char": None if other else ch, "other": other, "conf": conf,
                    "why": (a.get("why") or "")[:60], "model": model, "prompt_ver": PROMPT_VER, "cell": a["id"], "tok": {},
-                   "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right)},
+                   "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right),
+                           **({"src": a["ctx_src"]} if a.get("ctx_src") else {})},
                    "subclass": subclass, "ref": a.get("ref_align") or "", "coord_ref": a.get("ref") or "",
                    "machine": a.get("lib_top") or "", "admit_ok": conf == "high" and not other and ch == a.get("ref"),
                    "pending_reason": a.get("reason") or "unknown", "detail": a.get("detail") or ""}
-        evs.append(make_event(batch, n, KIND, EventTarget(step="seed_admit", unit="cell", key=a["id"], book=a["id"].split(":")[0]),
+        evs.append(make_event(batch, n, KIND, EventTarget(step=RULING_STEP, unit="cell", key=a["id"], book=a["id"].split(":")[0]),
                               payload, actor="model", ts=ts or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     return evs
 
@@ -88,7 +92,7 @@ def _sheets(todo: list[dict], ws: str, text: str, out: Path, per: int = 10) -> l
     lists, _, _ = load_db(ws, text, None)
     need: dict[str, dict] = {}
     for t in todo:
-        doc = lists.get(f"{int(re.sub(r'[^0-9]', '', t['vol']) or 0):03d}") or lists.get(t["vol"]) or {}
+        doc = lists.get(t["vol"]) or _by_number(lists, t["vol"]) or {}
         c = next((x for x in doc.get("cells") or [] if x.get("cell") == t["cell"]), None)
         if not c or not c.get("img"):
             continue
@@ -171,8 +175,11 @@ def main(argv=None) -> int:
         sort_fn, _, _, width = pack.default_cv()
         win = pack.key_windows(a.pkg, [t["id"] for t in todo], sort_fn, width)
         for t in todo:
-            left, right, ref_align = win.get(t["id"], ("", "", ""))
+            w = win.get(t["id"], ("", "", ""))
+            left, right, ref_align = w
             t.update({"left": left, "right": right, "ref_align": ref_align, "reason": a.reason, "window_ok": t["id"] in win})
+            if getattr(w, "src", None):
+                t["ctx_src"] = w.src
         a.out.mkdir(parents=True, exist_ok=True)
         sheets = _sheets(todo, a.ws, a.text, a.out / "sheets") if a.ws and a.text else []
         (a.out / "todo.jsonl").write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in todo), encoding="utf-8")
@@ -184,7 +191,7 @@ def main(argv=None) -> int:
         rows = [json.loads(x) for x in a.answers.read_text(encoding="utf-8").splitlines() if x.strip()]
         evs = answers_to_events(rows, batch=a.batch, subclass=a.subclass, model=a.model)
         log = _cv.RulingLog(str(a.ruling_dir.parent if a.ruling_dir.name == "rulings" else a.ruling_dir))
-        log.append(evs)
+        append_rulings(log, evs)
         ok = sum(1 for e in evs if e.payload["admit_ok"])
         print(f"写 {len(evs)} 条（可放 {ok}）→ {log.batch_path(a.batch)}；推库前 guji db pull，设 GUJI_ACTOR")
     return 0
@@ -192,3 +199,12 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _by_number(lists: dict, vol: str) -> dict | None:
+    """按册号数值找单（1、01、001、vol01 同一册；用户 11-27 册号位数统一）。"""
+    digits = re.sub(r"[^0-9]", "", str(vol))
+    if not digits:
+        return None
+    n = int(digits)
+    return next((d for k, d in lists.items() if re.fullmatch(r"\d+", str(k)) and int(k) == n), None)

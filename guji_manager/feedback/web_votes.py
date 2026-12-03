@@ -16,6 +16,7 @@
     main   → confirm v=seg_defect reason=main_as_jiazhu（给了字就带 shape）
     none   → confirm v=not_a_char —— **缺省就写**（2026-11-10 起；原先缺省挂起，因排除名单只增不删、不带锚，M10 调研 B 的 P6）；不想写传 include_none=False／`--no-none`
     figure → confirm v=figure alt=<说明>（「符号、篆字等」，GUJI-740；票上 `alt` 是卡片说明框里填的，可空）
+    unrec  → confirm v=figure unk=<描述>（「认不出的字」，char v0.5 `unk`，2026-11-13：图上有字、认不出、Unicode 没有；票上 `unk` 是描述，可空，空时导出写「无法识别」；对 cv 同图片格）
     damaged → confirm v=damaged guess=<字>（「破损、阙字」，2026-10-25：录成阙字方框 □；票上带的字是「最像的字」，只进金标与括注，不进库）
     unsure → 不写（页面上的「其他」）
 
@@ -58,10 +59,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-CHOICES = ("char", "none", "unsure", "cut", "jiazhu", "main", "figure", "damaged")
+from ..formats.guji_char_cord import UNK_DEFAULT
+from ..voter import is_member, voter_by, voter_ident, voter_tag
+from .levels import SETTLED_VS, is_ai_by, settles_cell
+
+CHOICES = ("char", "none", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged")
 A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]?)$")
 #: 人裁里算「定了这一格」的 payload.v
-HUMAN_VS = ("confirm", "seg_defect", "not_a_char", "damaged", "figure")
+HUMAN_VS = SETTLED_VS  # 口径只在 feedback/levels.py 定义一处（清理计划 1.8）
 BOX_TOL = 8.0
 
 
@@ -89,12 +94,21 @@ def cell_order(a: str) -> tuple:
     return (int(m[1]), int(m[2]), int(m[3]), m[4]) if m else (10**9, 0, 0, a)
 
 
-def latest_votes(votes: list[dict], site_book: str, rev: str) -> tuple[list[dict], dict[str, int]]:
-    """只留本书本 rev 的合法票，去测试票，同格同来源留最新一条。返回 (票, 丢弃计数)。"""
+def vote_u(v: dict) -> int | None:
+    """票上的字格永久编号（网站 D1 可空列 `u`，T5）；没有或不是正整数 → None。"""
+    u = v.get("u")
+    if isinstance(u, str) and u.isdigit():
+        u = int(u)
+    return u if isinstance(u, int) and not isinstance(u, bool) and u > 0 else None
+
+
+def latest_votes(votes: list[dict], site_book: str, rev: str, *, u_any_rev: bool = False) -> tuple[list[dict], dict[str, int]]:
+    """只留本书本 rev 的合法票，去测试票，同格同来源留最新一条。返回 (票, 丢弃计数)。
+    带 u 的票（T2）：同格按 u 认（不按格号）；``u_any_rev`` 时别的 rev 的带 u 票也收（u 不随 rev 变）。"""
     dropped: dict[str, int] = defaultdict(int)
     best: dict[tuple, dict] = {}
     for v in votes:
-        if v.get("book") != site_book or v.get("rev") != rev:
+        if v.get("book") != site_book or (v.get("rev") != rev and not (u_any_rev and vote_u(v) is not None)):
             dropped["别的书或别的 rev"] += 1
             continue
         if is_test(v):
@@ -106,13 +120,13 @@ def latest_votes(votes: list[dict], site_book: str, rev: str) -> tuple[list[dict
         if v["choice"] == "char" and len(v.get("char") or "") != 1:
             dropped["选字档没给单字"] += 1
             continue
-        k = (v["a"], v["voter"])
+        k = (("u", vote_u(v)) if vote_u(v) is not None else v["a"], voter_ident(v))
         if k not in best or (v.get("ts") or 0) >= (best[k].get("ts") or 0):
             best[k] = v
     return sorted(best.values(), key=lambda v: (cell_order(v["a"]), v.get("ts") or 0)), dict(dropped)
 
 
-def payload_of(choice: str, char: str = "", alt: str = "") -> dict | None:
+def payload_of(choice: str, char: str = "", alt: str = "", unk: str = "") -> dict | None:
     if choice == "char":
         return {"v": "confirm", "shape": char} if char else None
     if choice == "cut":
@@ -125,30 +139,58 @@ def payload_of(choice: str, char: str = "", alt: str = "") -> dict | None:
         return {"v": "not_a_char"}
     if choice == "figure":
         return {"v": "figure", **({"alt": alt} if alt else {})}
+    if choice == "unrec":
+        return {"v": "figure", "unk": unk or UNK_DEFAULT}
     if choice == "damaged":
         return {"v": "damaged", **({"guess": char} if char else {})}
     return None
 
 
 def latest_human(events) -> dict[str, object]:
-    """每格最后一条算人裁的 confirm（`counts_as_human`），key → Event。``events`` 是 Event 的可迭代。"""
-    from .._cv import counts_as_human
+    """每格最后一条算钉的 confirm（`feedback.levels.counts_as_pin`：人裁＋AI 钉），key → Event。``events`` 是 Event 的可迭代。
+    带 `target.anchor.u` 且册有字格身份账的（T2）：key 用这个 u **现在**的格号（重切、补删字后格号变了也跟着走）；
+    u 已作废的不算任何一格的人裁。"""
+    from ..u_stamp import current_cell
     last: dict[str, object] = {}
     for e in events:
         t = e.target
-        if e.kind != "confirm" or t.unit != "cell" or (e.payload or {}).get("v") not in HUMAN_VS:
+        if not settles_cell(e):   # confirm＋格＋v∈HUMAN_VS＋算钉，口径在 levels 一处
             continue
-        if not counts_as_human(e):
+        key = current_cell({"cell": t.key, "u": (t.anchor or {}).get("u")})
+        if key is None:
             continue
-        if t.key not in last or e.ts >= last[t.key].ts:
-            last[t.key] = e
+        if key not in last or e.ts >= last[key].ts:
+            last[key] = e
     return last
+
+
+def resolve_u(votes: list[dict], cv_book: str) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """带 u 的票换成 u **现在**的格号（`a`，记 `_by_u`；原格号记 `a_at_vote`）→ (票, [(作废的票, 理由)])。
+    册没账或票没 u 的原样。"""
+    from ..u_stamp import _ledger, current_cell
+    if _ledger(cv_book) is None:
+        return list(votes), []
+    out, gone = [], []
+    for v in votes:
+        u = vote_u(v)
+        if u is None:
+            out.append(v)
+            continue
+        cur = current_cell({"cell": f"{cv_book}:{v['a']}", "u": u})
+        if cur is None:
+            gone.append((v, f"u{u} 已并掉或删掉"))
+            continue
+        a = cur.split(":", 1)[1]
+        out.append({**v, "a": a, "_by_u": True, **({"a_at_vote": v["a"]} if a != v["a"] else {})})
+    return out, gone
 
 
 def same_verdict(p: dict, q: dict, same=None) -> bool:
     """``same``：同字判定（charnorm）；``shape`` 归一后相同算一致（别／別），其余字段照旧字面比。"""
     eq = same or (lambda a, b: a == b)
     keys = ("v", "quality", "reason")
+    if bool(p.get("unk")) != bool(q.get("unk")):      # 图片格 vs 无法识别字（同是 v=figure）：不算一致；描述改了不算推翻
+        return False
     return all((p.get(k) or "") == (q.get(k) or "") for k in keys) and eq(p.get("shape") or "", q.get("shape") or "")
 
 
@@ -208,9 +250,18 @@ class Draft:
 
     def row(self, source: str) -> dict:
         """控制台 ``/api/events`` 一行。"""
-        ids = "、".join(f"{v['voter'][:16]}" for v in self.votes)
+        ids = "、".join(f"{voter_tag(voter_ident(v))[:16]}" for v in self.votes)
         note = "；".join(v["note"] for v in self.votes if v.get("note"))
-        return {"id": self.key, **self.payload, "note": note, "source": f"{source}；意见来源 {ids}"}
+        # 来源三字段：网站投票落成的裁定，读者（会员／匿名真人）点的＝human，channel＝web_vote（2026-11-27，2.4）。
+        # by＝投票人，会员写 ``member:<会员号>``、匿名写 ``anon:<短标识>``（多人用「、」连），另记会员／匿名各几票。
+        by = "、".join(dict.fromkeys(voter_by(v) for v in self.votes))
+        n_mem = sum(1 for v in self.votes if is_member(str(v.get("voter") or "")))
+        # level 按 by 定（用户 2026-11-30）：至少一位投票人是真人账号（会员／匿名读者）＝human；全是 AI 名（如 anon:SJ-lac-1129-AI）＝ai。
+        # 11-30 前这里硬编码 human，SJ-lac／pua-1129 的 13 条 AI 道写入因此被标 human。
+        level = "human" if any(not is_ai_by(voter_by(v)) for v in self.votes) else "ai"
+        prov = {"level": level, "channel": "web_vote", **({"by": by} if by else {}),
+                "voters": {"member": n_mem, "anon": len(self.votes) - n_mem}}
+        return {"id": self.key, **self.payload, "note": note, "source": f"{source}；意见来源 {ids}", **prov}
 
 
 @dataclass
@@ -235,14 +286,18 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
     ``sheet_prior`` {格位: 单上 prior.id}：投票人看过的旧人裁，票就是有意推翻它（见模块说明）。"""
     sheet_prior = sheet_prior or {}
     out = Triage()
+    votes, gone = resolve_u(votes, cv_book)                 # 带 u 的票按字格身份账挂到现在的格（T2）
+    for v, why in gone:
+        out.drafts.append(Draft(f"{cv_book}:{v['a']}", v["a"], {}, [v], held=f"格位对不上：{why}", kind="moved"))
     groups: dict[str, list[dict]] = defaultdict(list)
     for v in votes:
         groups[v["a"]].append(v)
     for a in sorted(groups, key=cell_order):
         vs = groups[a]
-        guess = [v for v in vs if v["choice"] in ("none", "unsure", "figure") and v.get("char")]
+        guess = [v for v in vs if v["choice"] in ("none", "unsure", "figure", "unrec") and v.get("char")]
         if guess:
-            what = "说是图形又给了字：" if any(v["choice"] == "figure" for v in guess) else "说无字／看不清又给了字："
+            what = ("说是图形又给了字：" if any(v["choice"] == "figure" for v in guess) else
+                    "说认不出的字又给了字：" if any(v["choice"] == "unrec" for v in guess) else "说无字／看不清又给了字：")
             out.drafts.append(Draft(f"{cv_book}:{a}", a, {}, vs, held=what + "、".join(
                 sorted({f"{v['choice']}={v['char']}" for v in guess})), kind="guess"))
             continue
@@ -259,7 +314,9 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
         choice, char = next(iter(kinds))
         alt = next((str(v["alt"]).strip() for v in sorted(real, key=lambda v: v.get("ts") or 0, reverse=True)
                     if (v.get("alt") or "").strip()), "") if choice == "figure" else ""
-        p = payload_of(choice, char, alt)
+        unk = next((str(v["unk"]).strip() for v in sorted(real, key=lambda v: v.get("ts") or 0, reverse=True)
+                    if (v.get("unk") or "").strip()), "") if choice == "unrec" else ""
+        p = payload_of(choice, char, alt, unk)
         if p is None:
             out.skipped.append((a, f"{choice} 档不写"))
             continue
@@ -277,7 +334,7 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
         d = Draft(key, a, p, real)
         if p["v"] == "not_a_char" and not include_none:
             d.held, d.kind = "无字：调用方显式不写（include_none=False）", "none"
-        elif check is not None:
+        elif check is not None and not all(v.get("_by_u") for v in real):   # 全是按 u 认的票：u 就是身份，不再对框
             why = check(a)
             if why:
                 d.held, d.kind = f"格位对不上：{why}", "moved"
@@ -295,7 +352,7 @@ def vote_label(v: dict) -> str:
     ch = f"「{v['char']}」" if v.get("char") else ""
     return {"char": ch, "none": "没有字" + ch, "unsure": "看不清" + ch, "cut": "切分错了" + ch,
             "jiazhu": "小注当正文" + ch, "main": "正文当小注" + ch,
-            "figure": "符号、篆字", "damaged": "破损、阙字" + ch}.get(v["choice"], v["choice"] + ch)
+            "figure": "符号、篆字", "unrec": "认不出的字", "damaged": "破损、阙字" + ch}.get(v["choice"], v["choice"] + ch)
 
 
 def recheck_rows(t: Triage) -> list[tuple[str, str, str, str, str]]:

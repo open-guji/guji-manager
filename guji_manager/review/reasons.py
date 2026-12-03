@@ -10,6 +10,8 @@
 缺事实时不猜：比如没给字形库样本数（`lib_n`），「刻例太少」这两条就判不了，落到后面的规则或 `unknown`。
 """
 from __future__ import annotations
+from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS
+from ..products_io import decide_pages
 
 import json
 from collections import Counter
@@ -42,9 +44,9 @@ _VARIANT = {"ref_lib_variant", "variant_indirect", "replace_form", "channel_off"
 
 
 def ref_missing(ch: str | None) -> bool:
-    """整理本这位是〓、缅甸文占位或私用码（没码位的生僻字）。私用码（U+E000–F8FF、15／16 平面）11-07 起也算（A24 R01 核实，
+    """整理本这位是〓（私用码未定字）、▣（以图代字，2026-11-16 起与〓分开，见 cv `utils/gap.py`）、缅甸文占位或私用码（没码位的生僻字）。私用码（U+E000–F8FF、15／16 平面）11-07 起也算（A24 R01 核实，
     sheldon 同意）：史記整理本直接带私用码，不是殿本那套缅文占位；原先它们落 P02／L01。"""
-    return bool(ch) and (ch == "〓" or any(0x1000 <= ord(c) <= 0x109F or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000
+    return bool(ch) and (ch in ("〓", "▣") or any(0x1000 <= ord(c) <= 0x109F or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000
                                            for c in ch))
 
 
@@ -135,9 +137,26 @@ def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=No
 VARIANT_TIERS = frozenset({"T1", "T2"})
 
 
+#: 字典里有异体边、实为形近或通用的不同字（ZM 11-21 殿本 variant_pair 里挑出；兩/雨 是 twedu 的边，玉/王 hydzd＋twedu，
+#: 住/往 twedu 且 cv 自动语义表也并成一个字）。这些对不算 V 类异体，落回形近等后面的规则（AI 文意判可以管）。
+#: cv `config/variants/never_group.json` 同时登记（dev，随下一底库生效）；这里另写一份，装旧 cv 的机器也照此分类。
+NOT_VARIANT_PAIRS = frozenset(frozenset(p) for p in ("兩雨", "味未", "玉王", "傅傳", "箸著", "住往", "奕弈", "寥𡚶"))
+
+
+def _denied(c: Cell) -> bool:
+    """整理本字与库首位／机器字是人定「不是异体」的对。"""
+    if not c.ref:
+        return False
+    deny = NOT_VARIANT_PAIRS
+    return any(x and x != c.ref and frozenset((c.ref, x)) in deny for x in (c.top, c.char))
+
+
 def _variant_with_ref(c: Cell, ctx: Context) -> bool:
     """异体：带异体疑问码；或整理本字与**库首位或机器字**在异体表里有边（A24 V01 深挖 11-06 收窄：不再看前五里其它候选，
-    那些多是陪衬字碰巧与整理本有边；给了 `ctx.edge_tier` 时只认 T1／T2，通假、简繁的 T3 不算）。只改分类，不放行。"""
+    那些多是陪衬字碰巧与整理本有边；给了 `ctx.edge_tier` 时只认 T1／T2，通假、简繁的 T3 不算）。只改分类，不放行。
+    整理本字与库首位／机器字是「不是异体」的对（`NOT_VARIANT_PAIRS`）不算异体（ZM 11-21 兩/雨）。"""
+    if _denied(c):
+        return False
     if c.codes & _VARIANT:
         return True
     if not (ctx.are_variants and c.has_ref and c.top and c.top != c.ref):
@@ -274,25 +293,40 @@ def _hard_pair(c: Cell, x: Context) -> bool:
 
 
 def _near_pairs() -> frozenset[tuple[str, str]]:
-    """cv 手工形近表 NEVER_MATCH_FAMILIES（无序对）。取不到 cv 就当空表（N01 只剩护栏一条）。"""
+    """cv 手工形近表（无序对，两端按码位排好）。读 cv 的形近字组登记表 `config/near_groups/v2.json` 里 `src` 含 hand 的对
+    （cv `manager_api.near_registry_pairs`，W1 第二期 2026-11-28）；cv 还没有这个读口（旧版）就退回 `NEVER_MATCH_FAMILIES`，
+    两者逐对相等（cv `tests/test_near_registry_readers.py`）。取不到 cv 就当空表（N01 只剩护栏一条）。"""
     global _NEAR_PAIRS
     if _NEAR_PAIRS is None:
         try:
-            from .._cv import NEVER_MATCH_FAMILIES
-            _NEAR_PAIRS = frozenset(tuple(sorted(p)) for p in NEVER_MATCH_FAMILIES if len(p) == 2)
+            _NEAR_PAIRS = _hand_pairs_from_cv()
         except Exception:  # noqa: BLE001 —— 没装 cv 时不挡分类
             _NEAR_PAIRS = frozenset()
     return _NEAR_PAIRS
 
 
+def _hand_pairs_from_cv() -> frozenset[tuple[str, str]]:
+    from .. import _cv
+    try:
+        pairs = _cv.near_registry_pairs("hand")
+    except AttributeError:                 # cv 早于登记表第二期：没有 near_registry_pairs／registry_pairs
+        pairs = _cv.NEVER_MATCH_FAMILIES
+    return frozenset(tuple(sorted(p)) for p in pairs if len(p) == 2)
+
+
 _NEAR_PAIRS: frozenset[tuple[str, str]] | None = None
+
+
+#: 3a 降档格的库护栏值（evidence.guard）。open_set＝库外反证降档（cv #2415 起独立值，原先复用 never_match），
+#: 归类照旧算形近护栏，免得开了 glyph_match.open_set 的书这批格掉到别的原因去。
+LIB_GUARDS = ("conflict", "never_match", "open_set")
 
 
 def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    if c.evidence.get("guard") in ("conflict", "never_match"):
+    if c.evidence.get("guard") in LIB_GUARDS:
         return True
     if not c.has_ref:
         return False
@@ -302,11 +336,16 @@ def _near_form(c: Cell, x: Context) -> bool:
 
 
 #: 每条原因的判法；按 yaml 的 priority 依次试。没有判法的原因（如 col_width_out_of_band 还没接）永远不中。
+#: 钉子换算待核（cv row_segment 列旗，cards 出卡时挂到这一列每格的 doubts）
+PIN_REMAPPED_DOUBT = "manual_cells_remapped"
+
+
 RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.RULING_CONFLICT: lambda c, x: "src_code_conflict" in c.codes,
     R.VISION_FLAGGED: lambda c, x: "vision_flag" in c.codes,
     R.MACHINE_CHANGED: lambda c, x: c.recheck and c.note.startswith(MACHINE_CHANGED_NOTE) and MACHINE_OVERRULE_MARK in c.note,
     R.RECHECK: lambda c, x: c.recheck,
+    R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
         or bool(c.codes & {"seg_defect", JIAZHU_UNEVEN, EVICT_REVIEW}) or (c.frag and not c.ref),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
@@ -376,7 +415,7 @@ def seg_kind_of(c: Cell) -> str:
 #: 「少见的字」细分（A23，sheldon 11-04 定本书字样标注归书 Project）：作 lib_missing 的 pending_reason_detail，
 #: 写成 ``<细分>:<整理本字>``，不新增取值。lib_missing 的意思是「库里没有像这一格的刻例」（glyph_match verdict=diff），
 #: 不等于库里没有这个字；按整理本字在本书库、借来库里各有几例分开派单：
-#:   ref_blank           整理本这一位没字（语料漏字／对位问题，不是字形库的事，转 A24／书 Project）
+#:   ref_blank           整理本这一位没字（语料漏字／对位问题，不是字形库的事，转 CV4／书 Project）
 #:   all_zero            本书、借来库都没有这个字（真缺字：首例人裁入库）
 #:   own_zero_borrow_has 本书没有、借来库有（借来的字样不像这本：本书字样标注，归书 Project）
 #:   own_has             本书已有这个字的刻例，这一格仍不像（多半淡印、切坏或形近：看图）
@@ -516,9 +555,12 @@ def classify(c: Cell, ctx: Context) -> R:
 
 def _load_layer(path: Path, key: str) -> dict | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))[key]
-    except (OSError, KeyError, ValueError):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
+    if key in DECIDE_STEPS:            # 定字层：char_decide／seed_admit 两名并认
+        return doc.get(DECIDE_NEW) or doc.get(DECIDE_OLD)
+    return doc.get(key)
 
 
 def align_for_seed(seed: dict, align: dict | None) -> dict | None:
@@ -527,15 +569,23 @@ def align_for_seed(seed: dict, align: dict | None) -> dict | None:
     没有备选列就原样返回（殿本等不受影响）。"""
     if not align:
         return align
-    cols = set(seed.get("alt_cols") or align.get("alt_cols") or [])
-    draft = align.get("alt_draft") or {}
-    if not cols or not draft:
+    from ..alt_cut import DEFAULT_ALT_ID, alt_cols_map
+    # alt_cols 两种形状：[列]（都用 a1）、{列: alt_id}（cv #2402 第四步挑了 a2／a3，落盘键是串）
+    ids = alt_cols_map(seed.get("alt_cols") or align.get("alt_cols"))
+    if not ids:
         return align
+    more = align.get("alt_more") or {}
+    drafts = {aid: ((align.get("alt_draft") or {}) if aid == DEFAULT_ALT_ID else ((more.get(aid) or {}).get("draft") or {}))
+              for aid in set(ids.values())}
+    if not any(drafts.values()):
+        return align
+    cols = set(ids)
     col_of = lambda cid: int(cid.split(":")[2])
     out = dict(align)
     out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols]
     out["coord"] = [c for c in align.get("coord") or [] if col_of(c["id"]) not in cols] + \
-                   [c for c in draft.get("coord") or [] if col_of(c["id"]) in cols]
+                   [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
+                    if ids.get(col_of(c["id"])) == aid]
     return out
 
 
@@ -551,13 +601,24 @@ def _page_kind(root: Path, name: str) -> str | None:
 
 
 #: align_ref 的 note：本册没配整理本／证人，或册里没写 references 读不到（cv align_ref `未配置整理本`／`未配置证人`／`整理本读不到`；QTW 11-08：全唐文 002 的 208 页都是「整理本读不到」）。
-NOREF_NOTES = ("未配置整理本", "未配置证人", "整理本读不到")
+#: 另加册配置 `reference_profile` 声明 none 的页：cv align_ref 写 note「本页无参照（配置）」＋`ref_kind: "none"`（参校本属性 D 块，CV0 11-26）。
+NOREF_NOTES = ("未配置整理本", "未配置证人", "整理本读不到", "本页无参照（配置）")
 
 
 def _ref_by_design(root: Path, name: str) -> bool:
-    """本页的对位层说「没配参校本」（不是锚不上、不是钉页无此页）→ 无对位是设计。"""
-    ar = _layer_note(root, name)
-    return any(n in ar for n in NOREF_NOTES)
+    """本页的对位层说「没配参校本」或「本页声明无参照」（不是锚不上、不是钉页无此页）→ 无对位是设计。
+    机器认 `ref_kind == "none"`，备注只兜底老产物。"""
+    ar = _load_layer(root / "align_ref" / name, "align_ref") or {}
+    if ar.get("ref_kind") == "none":
+        return True
+    note = str(ar.get("note") or "")
+    return any(n in note for n in NOREF_NOTES)
+
+
+def _none_cols(root: Path, name: str) -> frozenset[int]:
+    """册配置 `reference_profile` 列级 none 段在本页声明的无参照列（cv align_ref 产物 `none_cols`，CV0 11-28）。"""
+    ar = _load_layer(root / "align_ref" / name, "align_ref") or {}
+    return frozenset(int(c) for c in ar.get("none_cols") or [])
 
 
 def _layer_note(root: Path, name: str) -> str:
@@ -596,12 +657,12 @@ def _frag_ids(root: Path, name: str) -> set[str]:
 
 
 def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[str, Cell]:
-    """全册没放行的格（排除名单除外）→ `Cell`。格号不带册前缀（同 `causes.book_causes`）。
+    """全册没放行的格（排除名单除外；钉子换算待核列 `manual_cells_remapped` 的格放行了也算）→ `Cell`。格号不带册前缀（同 `causes.book_causes`）。
 
     给了 `bigrams` 就顺手把全册整理本字（按页、按列序连起来）的相邻二字计数加进去，给 `ref_suspect` 用。"""
     root = Path(products_dir) / book
     out: dict[str, Cell] = {}
-    for f in sorted((root / "seed_admit").glob("p*.json")):
+    for f in sorted(decide_pages(root)):
         seed = _load_layer(f, "seed_admit")
         if not seed:
             continue
@@ -614,8 +675,11 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
         cands = {c["id"]: c.get("candidates") or [] for col in gm.get("columns", []) for c in col.get("chars", [])}
         kind = _page_kind(root, f.name)
         by_design = _ref_by_design(root, f.name)
+        none_cols = _none_cols(root, f.name)
         frags = _frag_ids(root, f.name)
         bleeds = _bleed_ids(root, f.name)
+        rs = _load_layer(root / "row_segment" / f.name, "cells") or {}
+        remap_cols = {int(c["col"]) for c in rs.get("columns") or [] if PIN_REMAPPED_DOUBT in (c.get("flags") or [])}
         seq = [(ch["id"], (ref.get(ch["id"], (None, None))[0] or "□")) for col in seed.get("columns", [])
                for ch in col.get("chars", []) if "excluded" not in (ch.get("doubts") or [])]
         at = {cid: i for i, (cid, _) in enumerate(seq)}
@@ -627,15 +691,17 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                    if "excluded" not in (ch.get("doubts") or []) and ref.get(ch["id"], (None,))[0]
                    and not ref_missing(ref[ch["id"]][0])]
             agree = sum(hit) / len(hit) if hit else None
+            remap = int(col.get("col", -1)) in remap_cols
             for ch in col.get("chars", []):
-                if ch.get("admit") or "excluded" in (ch.get("doubts") or []):
+                if (ch.get("admit") and not remap) or "excluded" in (ch.get("doubts") or []):
                     continue
                 cid = ch["id"]
                 r, op = ref.get(cid, (None, None))
                 out[cid.split(":", 1)[1]] = Cell(id=cid, char=ch.get("char"), ref=r, ref_op=op, cands=cands.get(cid, []),
-                                                 doubts=list(ch.get("doubts") or []), evidence=dict(ch.get("evidence") or {}),
+                                                 doubts=list(ch.get("doubts") or []) + ([PIN_REMAPPED_DOUBT] if remap else []), evidence=dict(ch.get("evidence") or {}),
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
-                                                 col_agree=agree, page_kind=kind, ref_by_design=by_design, frag=cid in frags, bleed=cid in bleeds)
+                                                 col_agree=agree, page_kind=kind,
+                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds)
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
                     i = at[cid]
                     out[cid.split(":", 1)[1]].ref_left = "".join(c for _, c in seq[max(0, i - 20):i])
@@ -771,13 +837,30 @@ def load_glyph_pending(data_root: Path | str | None = None) -> frozenset[str]:
 PUA_TABLE_REL = ("config", "pua", "pua_table.jsonl")
 
 
-def load_pua_table(data_root: Path | str | None = None) -> dict[str, dict]:
-    """读私用码码表 → `{code: 行}`；数据目录取不到、文件不在返回空表，坏行跳过（不猜）。"""
+def load_pua_table(data_root: Path | str | None = None, pin: int | None = None) -> dict[str, dict]:
+    """读私用码码表 → `{code: 行}`；数据目录取不到、文件不在返回空表，坏行跳过（不猜）。
+
+    `pin`（缺省取数据目录 `config/book_defaults.yaml` 的 `pua_table_pin`）：钉了共享层版本就读共享层 `pua-wyg` 的
+    `v<pin>`（只读副本，`guji db pull` 拉；读不到报错、不悄悄退回空表）；没钉读本书 `config/pua/pua_table.jsonl`。"""
     try:
         if data_root is None:
             from .._cv import data_root as _data_root
             data_root = _data_root()
+        if pin is None:
+            from ..ops.pua_table import PIN_KEY, parse_pin
+            import yaml
+            try:
+                d = yaml.safe_load((Path(data_root) / "config" / "book_defaults.yaml").read_text(encoding="utf-8")) or {}
+                pin = parse_pin(d.get(PIN_KEY)) if isinstance(d, dict) else None
+            except (OSError, ValueError, yaml.YAMLError):
+                pin = None
+        if pin:
+            import os
+            from ..ops.pua_table import read_rows
+            return read_rows(int(pin), branch=os.environ.get("GUJI_DATA_BRANCH") or "main")
         text = Path(data_root).joinpath(*PUA_TABLE_REL).read_text(encoding="utf-8")
+    except SystemExit:
+        raise
     except Exception:  # noqa: BLE001
         return {}
     out: dict[str, dict] = {}

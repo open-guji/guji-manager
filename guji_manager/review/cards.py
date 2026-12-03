@@ -12,6 +12,7 @@
 CLI 只看 `id`/`char`/`doubts` 那几列就行；换成别的形状会动到前端，不在本轮。
 """
 from __future__ import annotations
+from ..products_io import read_decide
 from .._cv import read_view as _read_view   # alt_cut：读挑中的那套切法
 
 import json
@@ -24,9 +25,13 @@ from .._cv import VISION_DOUBT, flag_active, vision_flags
 from .._cv import ProductStore
 from .._cv import BookLedger
 from .borrow_first import annotate, first_pick_mode, sort_disagree_first
+from .group_members import group_of
 from .shadow import SHADOW_THR, load_shadow, shadow_view
 from .._cv import parse_cells_spec  # noqa: F401  搬到 core（拆分 M3）
 from .._cv import decided_view, defect_only_cells, flagged_cells
+
+#: cv row_segment 列旗：钉子按列图几何换算、位移 >3px（同 reasons.PIN_REMAPPED_DOUBT；reasons 引 cards，这里不能反引）
+PIN_REMAPPED = "manual_cells_remapped"
 
 
 def _ai_view(dr) -> tuple[list[dict] | None, dict | None]:
@@ -107,7 +112,7 @@ REVIEW_CLASSES: tuple[tuple[str, str, str], ...] = (
     ("form_open", "义定形未定", "整理本定得了是哪个字、定不了本书刻哪个形：只在组内形里挑"),
     ("ref_conflict", "与整理本冲突", "上下文或铁证与整理本对位字不同（context_vs_ref / iron_vs_ref / iron_vs_coord / signal_conflict）"),
     ("near_form", "形近字", "形近家族成员（near_form / solo_confusable），对着上下文细看"),
-    ("lib_miss", "库里没有", "字形库里没有这个字：多半是生僻字，看「查候选」"),
+    ("lib_miss", "图不像库", "图不像库里任何刻例：多半淡印、切坏、带框线；整理本字库里也没有时才是生僻字，看「查候选」"),
     ("variant", "异体／通道", "异体间接边、换字取形、本书关掉的通道（variant_indirect / replace_form / channel_off / ref_lib_variant）"),
     ("replace_align", "对齐改字层", "整理本对位来自 replace 段（位置可能错开一两格）"),
     ("other", "其余", "只是分数不够：库 unsure、上下文 margin 不足等"),
@@ -215,7 +220,7 @@ def _align_ref_maps(st: ProductStore, book: str, pg: int) -> tuple[dict, dict]:
     main = ({c.id: (fold_radicals(c.align_char), c.align_op, c.ref_run) for c in ar.chars
              if c.align_char} if ar.anchored else {})
     coord = {c.id: fold_radicals(c.ref_char) for c in (getattr(ar, "coord", None) or [])
-             if c.ref_char and c.ref_char != "〓"}   # 逐列本的 PUA 生僻字占位，不当整理本字显示
+             if c.ref_char and c.ref_char not in ("〓", "▣")}   # 逐列本的 PUA 生僻字占位，不当整理本字显示
     return main, coord
 
 
@@ -350,13 +355,16 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
     # 字段（判的字、模型名）。只送审、不改字；人裁过（`decided`）的照旧不出——人裁压过模型。
     vflags = vision_flags(book)
     for pg in pgs:
-        a = st.read(book, "seed_admit", page_key(pg), "seed_admit")
+        a = read_decide(st, book, page_key(pg))
         m = _read_view(st, book, "glyph_match", page_key(pg), "glyph_match")
         d = _read_view(st, book, "context_decide", page_key(pg), "context_decision")
         if a is None:
             continue
         # 坐标对位（align_ref `coord`，overview#195）：现役对位没给字的格用它补「整理本」一栏
         golds, coord = _align_ref_maps(st, book, pg)
+        # 钉子换算待核（cv v0.9.6 row_segment 列旗 manual_cells_remapped）：这一列的格捞回待审、挂 doubt
+        _rs = _read_view(st, book, "row_segment", page_key(pg), "cells")
+        remap_cols = {c.col for c in (_rs.columns if _rs else []) if PIN_REMAPPED in (c.flags or [])}
         mm = {r.id: r for cc in (m.columns if m else []) for r in cc.chars}
         dd = {r.id: r for cc in (d.columns if d else []) for r in cc.chars}
         for cc in a.columns:
@@ -365,6 +373,9 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
             for r in cc.chars:
                 _vf = vflags.get(r.id) if flag_active(vflags.get(r.id), r.char) else None
                 _doubts = (list(r.doubts or []) + [VISION_DOUBT]) if _vf else r.doubts
+                _remap = cc.col in remap_cols
+                if _remap:
+                    _doubts = list(_doubts or []) + [PIN_REMAPPED]
                 # 点名清单：只认 id，**不受 only / 顺序闸约束**——点名要看的就得出得来，
                 # 否则「这个字自动进库了」或「旁边切线没裁」会把它静默吞掉，人对着空面板
                 # 不知道是没问题还是没出卡。
@@ -385,7 +396,7 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
                     if ("excluded" in (r.doubts or []) and not _stale_shape(stale.get(r.id))
                             and not _unseen_excluded(r)):
                         continue
-                    if only == "review" and r.admit and not _vf:
+                    if only == "review" and r.admit and not (_vf or _remap):
                         continue
                     if only == "auto" and not r.admit:
                         continue
@@ -453,6 +464,8 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
                     "ref": ref,
                     # 「义定形未定」的组内候选与三源证据（variant_form），卡片按它只列组内形
                     "form": (r.evidence or {}).get("form"),
+                    # 形近字组的组内全部字（cv #1921 evidence.group.members）；旧产物没有就是 None，卡片照旧
+                    "grp": group_of(r.evidence),
                     "doubts": _doubts,
                     "occluded": occluded,
                     # 靠近似例定的字（Step7 evidence.approx，overview#276）：卡片显示「近似」
@@ -658,7 +671,7 @@ def blocking_cutline_cases(book: str, pgs: list[int], st: ProductStore,
 _CASES_MEM: dict = {}
 _CASES_MEM_MAX = 8
 _CASES_IRRELEVANT = frozenset({"glyph_match", "ocr_candidates", "rare_candidates", "align_ref",
-                               "context_decide", "seed_admit", "page_survey"})
+                               "context_decide", "seed_admit", "char_decide", "page_survey"})
 """识别段的步：切线用例只看切分产物（row_segment 的 cells）与列图，不读它们。键里剔掉——
 人裁一条 confirm 就会把那一页的 seed_admit 标失效（manifest 追加一行），不剔的话每提交一批
 记忆就作废。只剔**确知无关**的；新加的步默认进键（宁可多算一次，不会读到旧的）。

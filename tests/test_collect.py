@@ -1,0 +1,691 @@
+"""收单快路 ``guji collect``：定字票对 book-text 现文分流、落字、核对位；cellvotes 落票结条目。"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from guji_manager import collect as C
+
+
+def _char(s, extra=None):
+    cells = [{"a": f"1:1:{i + 1}", "c": ch} for i, ch in enumerate(s)]
+    for a, kv in (extra or {}).items():
+        next(x for x in cells if x["a"] == a).update(kv)
+    return {"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}
+
+
+def test_plan_edits_sorts_cells():
+    char = _char("曰天□別圖", {"1:1:3": {"lacuna": True}, "1:1:5": {"fig": {"alt": "圖"}, "c": "□"}})
+    want = {"1:1:1": ("日", "票"), "1:1:2": ("天", "票"), "1:1:3": ("地", "票"), "1:1:4": ("别", "票"),
+            "1:1:5": ("圖", "票"), "1:1:9": ("人", "票"), "1:1:10": ("之", "票")}
+    same = lambda p, q: {"别": "別"}.get(p, p) == {"别": "別"}.get(q, q)  # noqa: E731
+    plan = C.plan_edits(char, want, box_problem=lambda a: "本列格位变了" if a == "1:1:1" else None, same=same)
+    got = {k: [x[0] for x in v] for k, v in plan.items()}
+    assert got["layout"] == ["1:1:1"]                 # 格框对不上：等重放
+    assert got["already"] == ["1:1:2", "1:1:4"]       # 同字、只差码位都不动
+    assert got["apply"] == ["1:1:3"]                  # □（阙）→ 人裁字
+    assert got["fig"] == ["1:1:5"]
+    assert got["missing"] == ["1:1:9", "1:1:10"]       # 按格序，不按字符串序
+
+
+def test_apply_edits_sets_char_and_drops_lacuna():
+    char = _char("曰天□", {"1:1:3": {"lacuna": True, "guess_c": "地"}})
+    out = C.apply_edits(char, [("1:1:3", "□", "地", "票"), ("1:1:1", "曰", "日", "票")])
+    cells = out["pages"][0]["columns"][0]["cells"]
+    assert [x["c"] for x in cells] == ["日", "天", "地"]
+    assert "lacuna" not in cells[2] and "guess_c" not in cells[2]
+    assert char["pages"][0]["columns"][0]["cells"][2]["c"] == "□"     # 入参不动
+
+
+def test_vote_chars_reads_only_char_confirms(tmp_path):
+    rows = [{"id": "vol20:84:3:10", "v": "confirm", "shape": "𦱪"},
+            {"id": "vol20:84:3:11", "v": "seg_defect", "quality": "truncated", "shape": "之"},
+            {"id": "vol20:84:3:12", "v": "figure", "unk": "艹+冊"},
+            {"id": "vol20:84:3:13", "v": "not_a_char"},
+            {"id": "vol20:84:3:14", "v": "confirm", "shape": "□"}]
+    (tmp_path / "drafts.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    assert C.vote_chars(tmp_path) == {"84:3:10": ("𦱪", "票")}
+
+
+def test_live_open_cells():
+    doc = {"cells": [{"cell": "1:1:1"}, {"cell": "1:1:2", "review": "human"}, {"cell": "vol01:1:1:3", "review": "pending"}]}
+    assert C.live_open_cells(doc) == {"1:1:1", "1:1:3"}
+
+
+def test_run_state_resume_and_dry(tmp_path):
+    sp = tmp_path / "s" / "state.json"
+    r = C.Run(sp, fresh=False)
+    r.mark("pull", {"rev": "020-r13"})
+    assert C.Run(sp, fresh=False).done("pull")
+    assert not C.Run(sp, fresh=True).done("pull")
+    d = C.Run(tmp_path / "d" / "state.json", fresh=True, dry=True)
+    d.mark("draft")
+    assert not (tmp_path / "d" / "state.json").exists()
+
+
+def test_cellvotes_write_resolves_items_by_draft_id(tmp_path, monkeypatch):
+    """草稿行只有 id（vol04:15:8:20）没有 a：落票后条目照样结案。"""
+    from guji_manager import cli_cellvotes as CVT
+    from guji_manager.review import pending_items as P
+
+    store = P.ItemStore.open(tmp_path, "96mid1ogzk", "004")
+    try:
+        store.add("15:8:20", {"pending_reason": "R01"}, by="t", src="test")
+    except TypeError:
+        pytest.skip("ItemStore.add 签名变了")
+    store.save()
+    monkeypatch.setattr("guji_manager._cv.feedback_root", lambda: tmp_path / "feedback", raising=False)
+    import guji_manager._cv as cvmod
+    monkeypatch.setattr(cvmod, "feedback_root", lambda: tmp_path / "feedback", raising=False)
+    rows = [{"id": "vol04:15:8:20", "v": "confirm", "shape": "之"}]
+    CVT._resolve_items({"site_book": "96mid1ogzk", "rev": "004-r3"}, rows, {"ids": ["ev1"]}, "sheldon")
+    st = P.ItemStore.open(tmp_path, "96mid1ogzk", "004")
+    assert [x["state"] for x in st.items.values()] == ["resolved"]
+
+
+def test_consistent_cells_from_draft_meta(tmp_path):
+    meta = {"skipped": [["84:3:10", "与已有人裁 evt_H-web-vol20-020-r12-2026-11-19_000011 一致"],
+                        ["84:3:11", "只有「看不出」×1"], ["84:3:12", "char 档不写"]]}
+    (tmp_path / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    assert C.consistent_cells(tmp_path) == {"84:3:10": "evt_H-web-vol20-020-r12-2026-11-19_000011"}
+
+
+def test_books_with_votes_picks_open_items_only():
+    votes = [{"vol": "13", "item": "i1"}, {"vol": "013", "item": "i2"}, {"vol": "14", "item": "j1"}, {"vol": "20"}]
+    open_ = {"013": {"i2"}, "014": set()}
+    assert C.books_with_votes(votes, lambda ch: open_.get(ch, set())) == ["vol13"]
+
+
+def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
+    """AI 裁定直接落（11-20）：文意按窗口命中且 high、字在组内；看图 O 要 admit_ok、对位字没变、非半格；已放行格不落。"""
+    from guji_manager._cv import RulingLog, RulingStore
+    from open_guji_cv.feedback.events import EventTarget, make_event
+    from open_guji_cv.feedback.llm_queue import PENDING
+    store = RulingStore(tmp_path / "fb")
+    store._batch = "llm-x"
+    store.put("ry", "v1", "甲乙", "丙丁", char="曰", conf="high", why="", model="m", cell="001:1:1:1")
+    store.put("ry", "v1", "子丑", "寅卯", char="日", conf="mid", why="", model="m", cell="001:1:1:2")
+    store.put("ry", "v1", "辰", "巳", char="月", conf="high", why="", model="m", cell="001:1:1:3")     # 不在组内
+    store.put("ry", "v1", "午", "未", char="曰", conf="high", why="", model="m", cell="001:1:1:8")     # 已放行
+    log = RulingLog(tmp_path / "fb")
+    for i, (cell, ref) in enumerate([("001:1:1:4", "日"), ("001:1:1:5", "日"), ("001:1:1:6a", "日")]):
+        pay = {"source": "llm", "group": "O", "prompt_ver": "vis-o1", "char": "曰", "conf": "high", "admit_ok": True,
+               "cell": cell, "ref": ref, "ctx": {"left": "", "right": "", "hash": f"h{i}"}}
+        log.append([make_event("vis-b", i + 1, "ctx_ruling", EventTarget(step="seed_admit", unit="cell", key=cell, book="001"),
+                               pay, actor="model")])
+    ask = lambda l, r: {"evidence": {"group": {"id": "ry", "solvers": [{"why": PENDING, "ask": {"ver": "v1", "l": l, "r": r}}]}}}  # noqa: E731
+    root = tmp_path / "p"
+    (root / "001" / "seed_admit").mkdir(parents=True)
+    cells = [{"id": "001:1:1:1", "char": "日", **ask("甲乙", "丙丁")}, {"id": "001:1:1:2", "char": "日", **ask("子丑", "寅卯")},
+             {"id": "001:1:1:3", "char": "日", **ask("辰", "巳")}, {"id": "001:1:1:4", "char": "日"},
+             {"id": "001:1:1:5", "char": "日"}, {"id": "001:1:1:6a", "char": "日"},
+             {"id": "001:1:1:8", "char": "曰", "admit": True, **ask("午", "未")}]
+    (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": cells}]}}), encoding="utf-8")
+    (root / "001" / "align_ref").mkdir(parents=True)
+    (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
+        {"id": "001:1:1:4", "align_char": "日"}, {"id": "001:1:1:5", "align_char": "曰"}, {"id": "001:1:1:6a", "align_char": "日"}]}}),
+        encoding="utf-8")
+    got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
+    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1")}
+    joined = "\n".join(notes)
+    assert "把握 mid" in joined and "不在组" in joined and "对位字" in joined and "半格" in joined
+
+
+def test_ai_ruling_chars_cross_version_same_window(tmp_path):
+    """提示词版本／字组改名、窗口没变的文意裁定（ZM 11-21 约 210 格）：rekey 列表给了才落，并记下待补键；窗口变了的不认。"""
+    from guji_manager._cv import RulingStore
+    from open_guji_cv.feedback.llm_queue import PENDING
+    store = RulingStore(tmp_path / "fb")
+    store._batch = "llm-x"
+    store.put("ry", "v1#m:high", "甲乙", "丙丁", char="曰", conf="high", why="w", model="m", cell="001:1:1:1")
+    store.put("ry_old", "v1", "子丑", "寅卯", char="日", conf="high", why="", model="m", cell="001:1:1:2")   # 组改名
+    store.put("ry", "v1", "辰", "巳", char="曰", conf="high", why="", model="m", cell="001:1:1:3")          # 窗口变了
+    ask = lambda l, r: {"evidence": {"group": {"id": "ry", "solvers": [{"why": PENDING, "ask": {"ver": "v2", "l": l, "r": r}}]}}}  # noqa: E731
+    root = tmp_path / "p"
+    (root / "001" / "seed_admit").mkdir(parents=True)
+    cells = [{"id": "001:1:1:1", "char": "日", **ask("甲乙", "丙丁")}, {"id": "001:1:1:2", "char": "曰", **ask("子丑", "寅卯")},
+             {"id": "001:1:1:3", "char": "日", **ask("辰辰", "巳")}]
+    (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": cells}]}}), encoding="utf-8")
+    got, _ = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
+    assert got == {}                                   # 不给 rekey：照旧只认窗口键
+    rk: list = []
+    got, _ = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}}, rekey=rk)
+    assert got == {"1:1:1": ("曰", "AI文意/ry/改版重键"), "1:1:2": ("日", "AI文意/ry/改版重键")}
+    assert sorted(q["cell"] for q, _ in rk) == ["001:1:1:1", "001:1:1:2"]
+    import os
+    os.environ["GUJI_FEEDBACK_DIR"] = str(tmp_path / "fb")
+    try:
+        from unittest import mock
+        with mock.patch("guji_manager._cv.RulingStore", lambda: RulingStore(tmp_path / "fb")):
+            assert C.write_rekeys("001", rk, batch="llm-rekey-t") == 2
+    finally:
+        os.environ.pop("GUJI_FEEDBACK_DIR", None)
+    s2 = RulingStore(tmp_path / "fb")
+    assert s2.get("ry", "v2", "甲乙", "丙丁")["char"] == "曰"
+    assert s2.get("ry", "v2", "子丑", "寅卯")["why"].startswith("rekey:")
+
+
+def test_why_tail_picks_error_lines():
+    C._TAIL[:] = ["读票 12 条", "Traceback (most recent call last):", "BadRequest: 事件锚点 vol78:3:2:5 页表 rev r004≠r005", ""]
+    w = C._why("cellvotes write 失败")
+    assert w.startswith("cellvotes write 失败｜") and "vol78:3:2:5" in w
+
+
+def test_run_keeps_tail(tmp_path):
+    import sys
+    rc = C._run([sys.executable, "-c", "print('a'); print('格 1:2:3 坏了'); raise SystemExit(3)"], {**__import__('os').environ})
+    assert rc == 3 and C._TAIL[-1] == "格 1:2:3 坏了"
+
+
+def test_run_parallel_one_sync(tmp_path, monkeypatch):
+    """--jobs：每册一个子进程（--child，各自 worktree），回来后父进程只推库一次、给各册记推库。"""
+    import argparse
+    import subprocess as sp
+    from pathlib import Path
+    from guji_manager.swap import booktext as BT
+    calls, marked = [], []
+    monkeypatch.setattr(BT, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(C, "_run", lambda cmd, env, tries=1: calls.append([str(c) for c in cmd]) or 0)
+
+    def fake_child(cmd, env=None, stdout=None, stderr=None):
+        b = cmd[cmd.index("--books") + 1]
+        assert "--child" in cmd and cmd[cmd.index("--worktree") + 1].endswith(f"-collect-{b}")
+        st = "blocked" if b == "vol03" else "to-sync"
+        Path(env["GUJI_COLLECT_RESULT"]).write_text(json.dumps({b: {"status": st, "why": "x" if st == "blocked" else None}}))
+        return sp.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(C.subprocess, "run", fake_child)
+
+    class R:
+        def __init__(self, b):
+            self.b = b
+
+        def mark(self, step, info=None, t=None):
+            marked.append((self.b, step))
+    monkeypatch.setattr(C, "_state_of", lambda ws, tid, b: (None, R(b), None))
+    a = argparse.Namespace(no_pull=False, book_text=str(tmp_path / "bt"), text_id="t", reviewer="r", batch=None, no_push=False,
+                           no_ai=False, fresh=False, keep_pack=False, jobs=3, no_publish=False)
+    res = C.run_parallel(a, tmp_path, ["vol01", "vol02", "vol03"], tmp_path / "runs" / "x.json")
+    assert {b: v["status"] for b, v in res.items()} == {"vol01": "to-publish", "vol02": "to-publish", "vol03": "blocked"}
+    assert sum(1 for c in calls if "sync" in c) == 1 and sum(1 for c in calls if "pull" in c) == 1
+    assert sorted(marked) == [("vol01", "sync"), ("vol02", "sync")]
+
+
+def test_ai_ruling_chars_by_cell(tmp_path):
+    """按格写的文意裁定（ZM 11-21 兩雨 3 格、閔 1 格 landed 0）：seed_admit 没 ask，或 ask 同组同版本但窗口小变，
+    按格号取、窗口大体一致（紧邻字一样、相似度够）且字是整理本字／库前五／组员才落；对不上的写进 notes。"""
+    from guji_manager._cv import RulingStore
+    from open_guji_cv.feedback.llm_queue import PENDING
+    L, R = "江南江北之地凡十有二", "淮之鹽皆屬焉其後又分"
+    store = RulingStore(tmp_path / "fb")
+    store._batch = "llm-wenyi-b5"
+    store.put("liang", "liang-l2-1", L, R, char="兩", conf="high", why="", model="m", cell="001:1:1:2")      # 无 ask，窗口一致
+    store.put("men", "men-l2-1", "統冠□□□冠燕居冠顔", R, char="閔", conf="high", why="", model="m", cell="001:1:1:5")  # ask 窗口远处一字不同
+    store.put("liang", "liang-l2-1", "完全不同的上文內容", R, char="兩", conf="high", why="", model="m", cell="001:1:1:7")  # 窗口对不上
+    store.put("liang", "liang-l2-1", "其他上文", "其他下文", char="木", conf="high", why="", model="m", cell="001:1:1:9")       # 字不沾边
+    ask = lambda g, v, l, r: {"evidence": {"group": {"id": g, "solvers": [{"why": PENDING, "ask": {"ver": v, "l": l, "r": r}}]}}}  # noqa: E731
+    root = tmp_path / "p"
+    for d in ("seed_admit", "align_ref", "glyph_match"):
+        (root / "001" / d).mkdir(parents=True)
+    seq = list(L) + ["X"] + list(R)
+    cells = [{"id": f"001:1:1:{100 + i}", "char": c, "admit": True, "slot": i + 1} for i, c in enumerate(seq)]
+    cells[len(L)]["id"] = "001:1:1:2"
+    cells[len(L)]["admit"] = False
+    cells[len(L)]["char"] = "雨"
+    cells += [{"id": "001:1:1:5", "char": "閑", "slot": 90, **ask("men", "men-l2-1", "載冠□□□冠燕居冠顔", R)},
+              {"id": "001:1:1:7", "char": "雨", "slot": 91, **ask("liang", "liang-l2-1", "另一段文字甲乙丙", R)},
+              {"id": "001:1:1:9", "char": "雨", "slot": 92, **ask("liang", "liang-l2-1", "其他上文", "其他下文又")}]
+    (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"page": 1, "columns": [{"col": 1, "chars": cells}]}}),
+                                                           encoding="utf-8")
+    (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
+        {"id": "001:1:1:2", "align_char": "兩"}, {"id": "001:1:1:5", "align_char": "閔"}]}}), encoding="utf-8")   # 閔 是整理本字才过放行闸（12-01）
+    (root / "001" / "glyph_match" / "p0001.json").write_text(json.dumps({"glyph_match": {"columns": [{"chars": [
+        {"id": "001:1:1:2", "candidates": [["雨", 0.98], ["兩", 0.97], ["而", 0.96]]}]}]}}), encoding="utf-8")
+    got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"),
+                                   members={"liang": {"兩", "雨"}, "men": {"閔", "閑"}}, rekey=[])
+    assert got.get("1:1:5") == ("閔", "AI文意/men/按格")
+    joined = "\n".join(notes)
+    assert "1:1:7" not in got and "1:1:7 按格文意裁定" in joined and "对不上" in joined
+    assert "1:1:9" not in got and "不是整理本字" in joined
+    # 无 ask 的格：窗口按 5c 口径从 seed_admit 现算
+    assert got.get("1:1:2") == ("兩", "AI文意/liang/按格"), notes
+
+
+def test_window_ok():
+    assert C._window_ok("甲乙丙丁戊己庚辛", "壬癸子丑", "甲乙丙丁戊己庚辛", "壬癸子丑")[0]
+    assert C._window_ok("某乙丙丁戊己庚辛", "壬癸子丑", "甲乙丙丁戊己庚辛", "壬癸子丑")[0]      # 远处一字变
+    assert not C._window_ok("甲乙丙丁戊己庚某", "壬癸子丑", "甲乙丙丁戊己庚辛", "壬癸子丑")[0]  # 紧邻字变
+
+
+def test_ledger_of_and_render():
+    from guji_manager import collect as C
+    meta = {"n_raw": 5, "n_votes": 4, "old_landed": 2, "old_sheet": 1, "waiting": 0, "ready": 3, "held": 1, "skipped": [("a", "x")]}
+    r = C.ledger_of("vol06", "006-r13", meta, plan={"apply": 2, "already": 1, "layout": 0}, want=3, n_ai=0)
+    assert (r["votes"], r["old_landed"], r["skipped"], r["apply"], r["already"]) == (5, 2, 1, 2, 1)
+    txt = C.render_ledger([r], {"vol06": "done"})
+    lines = txt.splitlines()
+    assert lines[0].startswith("册\t单版\t收件箱票") and lines[1].startswith("vol06\t006-r13\t5") and lines[-1].startswith("合计")
+
+
+def test_needs_review_of_collects_three_sources(tmp_path):
+    from guji_manager import collect as C
+    d = tmp_path / "reports" / "vol21" / "_collect" / "021-r12"
+    (d / "draft").mkdir(parents=True)
+    (d / "needs_review.tsv").write_text("说明\n143:9:4 新包「𣴭」≠人裁／手改「茫」\n", encoding="utf-8")
+    (d / "draft" / "stale_votes.tsv").write_text("格位\t票\n1:1:1\tchar=甲\n", encoding="utf-8")
+    got = C.needs_review_of(tmp_path, {"vol21": {"rev": "021-r12"}, "vol22": {"rev": "022-r1"}})
+    assert list(got) == ["vol21"] and len(got["vol21"]) == 2
+
+
+def test_collect_book_allow_lost_human_only_for_listed_books(monkeypatch):
+    import os
+    from pathlib import Path
+    from guji_manager import collect
+    seen = {}
+
+    def fake(a, ws, book):
+        seen[book] = os.environ.get("GUJI_ALLOW_LOST_HUMAN")
+        return {"status": "done"}
+
+    monkeypatch.setattr(collect, "_collect_book", fake)
+    monkeypatch.delenv("GUJI_ALLOW_LOST_HUMAN", raising=False)
+    monkeypatch.setenv("GUJI_ALLOW_LOST_HUMAN_BOOKS", "vol01, vol20")
+    for b in ("vol01", "vol13", "vol20"):
+        collect.collect_book(type("A", (), {})(), Path("."), b)
+    assert seen == {"vol01": "1", "vol13": None, "vol20": "1"}
+    assert "GUJI_ALLOW_LOST_HUMAN" not in os.environ
+
+
+def test_publish_throttled_when_last_sync_recent(monkeypatch, tmp_path):
+    import types
+    from guji_manager import collect, swap
+    monkeypatch.setattr(swap, "last_publish_age_hours", lambda: 0.5)
+    monkeypatch.setattr(swap, "publish_batch", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该发")))
+    R = types.SimpleNamespace(done=lambda k: False)
+    monkeypatch.setattr(collect, "_state_of", lambda ws, t, b: (tmp_path / "p.json", R, tmp_path))
+    a = types.SimpleNamespace(text_id="x")
+    out = collect.publish_and_verify(a, tmp_path, ["vol01"])
+    assert out["vol01"]["status"] == "synced" and "throttled" in out["vol01"]["publish"]
+    assert out["vol01"]["rev"] == tmp_path.name          # 带 rev，票账和交项目确认清单才找得到各册的账
+
+
+def test_write_handoff_tsv(tmp_path):
+    ws = tmp_path
+    d = ws / "reports" / "vol20" / "_collect" / "020-r15"
+    (d / "draft").mkdir(parents=True)
+    (d / "draft" / "old_sheet.tsv").write_text(
+        "现格\t投票时格\t投票时单\t票\t当年人裁\t挡下原因\n"
+        "64:9:8\t64:9:8\t020-r12\tchar=逵\tevt_H-web-vol20-020-r12-2026-11-19_000008\t页面显示字「陸」≠book-text 现格字「□」，格号对不上\n",
+        encoding="utf-8")
+    (d / "draft" / "stale_votes.tsv").write_text(
+        "格位\t票\t票时间\t现行人裁\t人裁时间\n43:5:17\tfigure\t1794807512408\tevt_x\t2026-11-19T00:26:13Z\n", encoding="utf-8")
+    out = tmp_path / "out"
+    fs = C.write_handoff(ws, {"vol20": {"rev": "020-r15"}, "vol21": {}}, out)
+    assert [p.name for p in fs] == ["vol20-交项目确认.tsv"]
+    rows = [r.split("\t") for r in fs[0].read_text(encoding="utf-8").splitlines()]
+    assert rows[0] == C.HANDOFF_HEAD
+    assert rows[1][:6] == ["旧单票挡下", "64:9:8", "char=逵", "陸", "□", "2026-11-19"]
+    assert rows[2][1] == "43:5:17" and rows[2][5].startswith("2026-")
+
+
+def test_write_unconsumed_tsv(tmp_path):
+    rem = {("H-web-vol20-020-r13-2026-11-19b", "gold_add"): 52, ("ZM-vol01-roster-renum-rehuman-20261120", "crop_exclude"): 335}
+    p = C.write_unconsumed(tmp_path, rem)
+    rows = [r.split("\t") for r in p.read_text(encoding="utf-8").splitlines()]
+    assert rows[0][:3] == ["批次", "消费者", "条数"] and len(rows) == 3
+    assert rows[1][3] == "vol20" and "events route" in rows[1][4]
+    assert C.write_unconsumed(tmp_path, {}) is None and not p.exists()
+
+
+def test_sweep_unconsumed_routes_only_web_batches(monkeypatch, tmp_path):
+    import types
+    from guji_manager import cli_db
+    calls = []
+    reps = [{("H-web-vol20-r1", "gold_add"): 3, ("ZM-x", "gold_add"): 5, ("H-web-vol13-r1", "glyphdb_admit"): 2},
+            {("ZM-x", "gold_add"): 5, ("H-web-vol13-r1", "glyphdb_admit"): 2}]
+    monkeypatch.setattr(cli_db, "unconsumed_report", lambda ws: reps.pop(0))
+    monkeypatch.setattr(C, "_run", lambda cmd, env, tries=1: calls.append([str(c) for c in cmd]) and 0)
+    a = types.SimpleNamespace(dry_run=False, no_push=False)
+    out = C.sweep_unconsumed(tmp_path, a)
+    assert out["routed"] == ["H-web-vol20-r1"] and out["remaining"] == {("ZM-x", "gold_add"): 5, ("H-web-vol13-r1", "glyphdb_admit"): 2}
+    assert any("route" in c and "H-web-vol20-r1" in c for c in calls) and any("sync" in c for c in calls)
+    assert not any("ZM-x" in c or "H-web-vol13-r1" in c for c in calls)
+
+
+def test_batch_u_cells_looks_up_u_in_char_and_takes_latest(monkeypatch):
+    """只给 u 锚（page/col/slot 空）的人裁批次事件：按 u 在 char.json 查格，同 u 取最新；查不到不落。"""
+    import types
+
+    def ev(i, ts, u, shape, batch="B1", key="040:1:1:2"):
+        tgt = types.SimpleNamespace(unit="cell", key=key, anchor={"u": u}, page=None, col=None, slot=None)
+        return types.SimpleNamespace(id=i, ts=ts, batch=batch, seq=1, kind="confirm", target=tgt,
+                                     payload={"level": "human", "shape": shape})
+
+    evs = [ev("e1", "2026-11-27T12:00:00Z", 11, "市"), ev("e2", "2026-11-27T12:30:00Z", 11, "畝", batch="B2"),
+           ev("e3", "2026-11-27T12:00:00Z", 99, "寇", key="040:1:1:3")]
+    import guji_manager._cv as cv
+    monkeypatch.setattr(cv, "EventLog", lambda root: types.SimpleNamespace(iter_all=lambda: iter(evs)), raising=False)
+    monkeypatch.setattr(cv, "feedback_root", lambda: ".", raising=False)
+    monkeypatch.setattr(cv, "replay_key", lambda e: (e.ts, e.batch, e.seq), raising=False)
+    char = _char("甲乙丙", {"1:1:2": {"u": 11}})
+    out, notes = C.batch_u_cells("040", ["B1", "B2"], char)
+    assert out == {"1:1:2": ("畝", "B2")}
+    assert any("u=99" in n for n in notes)
+
+
+def test_verify_book_checks_site_pending_not_sheet(monkeypatch, tmp_path):
+    """整张单已撤：核对网站 /api/pending（只含开着的格），本趟已落定的格不该还在。"""
+    from types import SimpleNamespace
+    a = SimpleNamespace(text_id="bk")
+    R = SimpleNamespace(st={"done": {"book-text": {"info": {"landed": {"1:1:1": "师"}}}}}, mark=lambda *x, **k: None)
+    monkeypatch.setattr(C, "live_pending", lambda t, ch: {"cells": [{"cell": "1:1:2"}]})
+    assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "done"
+    monkeypatch.setattr(C, "live_pending", lambda t, ch: {"cells": [{"cell": "1:1:1"}, {"cell": "1:1:2"}]})
+    assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "verify-fail"
+    monkeypatch.setattr(C, "live_pending", lambda t, ch: None)
+    assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "verify-fail"
+
+
+def test_box_problem_holds_alt_cut_columns(tmp_path, monkeypatch):
+    """备选切法列（包里同号格不是 book-text 的那一格）一律不自动落；其余列照旧交给格框检查（GM4 11-30，脉经 1 册 p11 第 12 列）。"""
+    import json
+    from guji_manager import collect as C, cli_cellvotes as CV
+    d = tmp_path / "b1" / "align_ref"
+    d.mkdir(parents=True)
+    (d / "p0011.json").write_text(json.dumps({"align_ref": {"alt_cols": [12]}}), encoding="utf-8")
+    monkeypatch.setattr(CV, "_box_checker", lambda book, cord, tol: (lambda a: None))
+    monkeypatch.setattr(CV, "_MAIN_ROOT", [None])
+    monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
+    box = C._box_problem_fn("b1", str(tmp_path), tmp_path / "x.cord.json")
+    assert "备选切法列" in box("11:12:2")
+    assert box("11:12:2b") and box("11:12:20")
+    assert box("11:11:2") is None
+    assert box("12:12:2") is None
+
+
+def test_u_conflicts_flags_event_u_not_matching_cell_u():
+    """绑到本格的人裁事件 u 与 book-text 本格 u 不同 → 冲突不落（脉经 11:12:2，CV4 11-30）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import collect as C
+    char = {"pages": [{"page": 11, "columns": [{"col": 12, "cells": [
+        {"a": "11:12:2", "c": "虚", "u": 969}, {"a": "11:12:4", "c": "第", "u": 971}]}]}]}
+    ev = {"e1": NS(target=NS(key="1:11:12:4", anchor={"u": 971})), "e2": NS(target=NS(key="1:11:12:2", anchor={"u": 969}))}
+    rows = {"e1": {"status": "rebound", "bound": "1:11:12:2"}, "e2": {"status": "valid", "bound": "1:11:12:4"}}
+    got = C.u_conflicts("1", ["11:12:2", "11:12:4"], char, rows, ev)
+    assert set(got) == {"11:12:2", "11:12:4"}
+    ok_rows = {"e2": {"status": "valid", "bound": "1:11:12:2"}}
+    assert C.u_conflicts("1", ["11:12:2"], char, ok_rows, ev) == {}
+
+
+# ── AI 放行闸（用户 12-01 定，GM3 更正口径）：AI 字须等于机器首选或整理本字，双高不例外；己已巳、日曰例外 ──
+
+def _gate_fixture(tmp_path, rulings, cells, refs, notes_rows=()):
+    from guji_manager._cv import RulingStore
+    from open_guji_cv.feedback.llm_queue import PENDING
+    store = RulingStore(tmp_path / "fb")
+    store._batch = "llm-gate"
+    for grp, l, r, ch, cell in rulings:
+        store.put(grp, "v1", l, r, char=ch, conf="high", why="", model="m", cell=cell)
+    ask = lambda g, l, r: {"evidence": {"group": {"id": g, "solvers": [{"why": PENDING, "ask": {"ver": "v1", "l": l, "r": r}}]}}}  # noqa: E731
+    root = tmp_path / "p"
+    for d in ("seed_admit", "align_ref"):
+        (root / "001" / d).mkdir(parents=True)
+    docs = [{"id": cid, "char": m, **({"u": u} if u else {}), **ask(g, l, r)} for cid, m, u, (g, l, r) in cells]
+    (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": docs}]}}), encoding="utf-8")
+    (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
+        {"id": k, "align_char": v} for k, v in refs.items()]}}), encoding="utf-8")
+    if notes_rows:
+        (tmp_path / "fb" / "notes").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "fb" / "notes" / "001.jsonl").write_text(
+            "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in notes_rows), encoding="utf-8")
+    return root, RulingStore(tmp_path / "fb")
+
+
+def test_release_gate_four_cases(tmp_path):
+    """GM3 12-01 四条（12-03 起 ①④ 改用与组外无关的字，同形近字组的现在放）：①双高但 AI 字≠机器首选且≠整理本→不放；②AI 字＝整理本→放；③己已巳／日曰→放；
+    ④整理本无字且 AI 字非机器首选（ref_gap）→不放。"""
+    rulings = [("g1", "甲", "乙", "龍", "001:1:1:1"),      # ① 机器 未、整理本 朱，AI 末
+               ("g1", "丙", "丁", "末", "001:1:1:2"),      # ② 机器 未、整理本 末
+               ("ry", "戊", "庚", "已", "001:1:1:3"),      # ③ 机器 巳、整理本 己：纯文意组
+               ("ry", "辛", "壬", "曰", "001:1:1:4"),      # ③ 机器 日、无整理本字：纯文意组
+               ("g1", "癸", "子", "龍", "001:1:1:5")]      # ④ 机器 未、无整理本字
+    cells = [("001:1:1:1", "魚", 11, ("g1", "甲", "乙")), ("001:1:1:2", "未", 12, ("g1", "丙", "丁")),
+             ("001:1:1:3", "巳", 13, ("ry", "戊", "庚")), ("001:1:1:4", "日", 14, ("ry", "辛", "壬")),
+             ("001:1:1:5", "魚", 15, ("g1", "癸", "子"))]
+    root, store = _gate_fixture(tmp_path, rulings, cells, {"001:1:1:1": "鳥", "001:1:1:2": "末", "001:1:1:3": "己"},
+                                notes_rows=[{"book": "001", "u": 11, "trace": [{"s": "判末", "status": "pending"}]}])
+    got, notes = C.ai_ruling_chars(root, "001", store, members={"g1": {"末", "未", "朱", "龍", "魚", "鳥"}, "ry": {"日", "曰", "己", "已", "巳"}})
+    assert got == {"1:1:2": ("末", "AI文意/g1"), "1:1:3": ("已", "AI文意/ry"), "1:1:4": ("曰", "AI文意/ry")}
+    joined = "\n".join(notes)
+    assert "1:1:1 文意裁定（g1）「龍」不过放行闸" in joined and "既不是机器首选「魚」也不是整理本字「鳥」" in joined
+    assert "1:1:5 文意裁定（g1）「龍」不过放行闸" in joined and "ref_gap" in joined
+    # ai_notes：1:1:1 按（册，u=11）有行，1:1:5 没有 → 只点名 1:1:5
+    nonote = [x for x in notes if C.NO_NOTE_TAG in x]
+    assert len(nonote) == 1 and nonote[0].startswith("1:1:5 ")
+
+
+def test_release_gate_two_routes_and_vis(tmp_path):
+    """带两路记录（ab／conf_ab）的裁定须两路同字且都 high；看图裁定（group=O）同样过闸。"""
+    pairs = C.context_pairs()
+    assert C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "high"]}, pairs) is None
+    assert "不一致" in C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "未"], "conf_ab": ["high", "high"]}, pairs)
+    assert "高把握" in C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "mid"]}, pairs)
+    assert C.release_gate("末", "未", "末", {"conf": "mid"}, pairs)
+    assert C.release_gate("巳", "已", "", {"conf": "high"}, pairs) is None          # 纯文意组按机器首选也认
+    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs, groups={})        # 易混对不是纯文意组，也不在形近字组（12-03 起同组才放）
+    from guji_manager.charnorm import CharNorm
+    norm = CharNorm({"宮": "宫"}).same                                               # 码位表归一（殿本 50:228:3:5 宫／宮，GM3 12-01）
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, groups={})       # 不给归一、也不给形近组：字面不等，挡
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, norm, groups={}) is None    # 归一后＝整理本字，放
+    from guji_manager._cv import RulingLog, RulingStore
+    from open_guji_cv.feedback.events import EventTarget, make_event
+    log = RulingLog(tmp_path / "fb")
+    for i, (cell, ch, ref) in enumerate([("001:1:1:1", "末", "鳥"), ("001:1:1:2", "末", "末")]):
+        pay = {"source": "llm", "group": "O", "prompt_ver": "vis-o1", "char": ch, "conf": "high", "admit_ok": True,
+               "cell": cell, "ref": ref, "ctx": {"left": "", "right": "", "hash": f"h{i}"}}
+        log.append([make_event("vis-g", i + 1, "ctx_ruling", EventTarget(step="seed_admit", unit="cell", key=cell, book="001"),
+                               pay, actor="model")])
+    root = tmp_path / "p"
+    for d in ("seed_admit", "align_ref"):
+        (root / "001" / d).mkdir(parents=True)
+    (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": [
+        {"id": "001:1:1:1", "char": "魚"}, {"id": "001:1:1:2", "char": "未"}]}]}}), encoding="utf-8")
+    (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
+        {"id": "001:1:1:1", "align_char": "鳥"}, {"id": "001:1:1:2", "align_char": "末"}]}}), encoding="utf-8")
+    got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={})
+    assert got == {"1:1:2": ("末", "AI看图/vis-o1")}
+    assert any(x.startswith("1:1:1 看图裁定（vis-o1）「末」不过放行闸") for x in notes)
+    assert sum(1 for x in notes if "不过放行闸" in x and " 看图裁定（" in x) == 1      # collect 据此单独打看图路挡下数
+
+
+# ── 读票游标（--new-votes-only，GM4 12-02 提速） ──
+
+def test_cursor_roundtrip_and_corrupt(tmp_path):
+    assert C.load_cursor(tmp_path, "b1") is None                       # 没有 → 回全量
+    C.save_cursor(tmp_path, "b1", 42, ["vol03", "vol03"])
+    assert C.load_cursor(tmp_path, "b1")["seq"] == 42 and C.load_cursor(tmp_path, "b1")["pending"] == ["vol03"]
+    p = C.cursor_path(tmp_path, "b1")
+    for bad in ("{半截", '{"seq": "x"}', '{"seq": -1}', '{"seq": 3, "pending": "vol01"}', "[]"):
+        p.write_text(bad, encoding="utf-8")
+        assert C.load_cursor(tmp_path, "b1") is None                    # 缓存半截／读坏 → 回全量
+
+
+def _args(tmp_path, **kw):
+    import argparse
+    d = dict(workspace=str(tmp_path / "ws"), text_id="b1", books="auto", no_pull=False, dry_run=False, child=False,
+             jobs=1, new_votes_only=True, fresh=False, no_publish=True)
+    d.update(kw)
+    return argparse.Namespace(**d)
+
+
+def _stub_collect(monkeypatch, tmp_path, rows_by_after, statuses):
+    """收件箱按 after 给行；item_votes 把行原样当票；条目全开着；各册按 statuses 给结果。"""
+    from guji_manager.feedback import web_inbox as WI
+    from guji_manager.review import pending_items as P
+    import guji_manager.datastore.workcopy as WC
+    from guji_manager.feedback import lenient_events as LE
+    calls = {"fetch": [], "pull": 0, "books": [], "fresh": None}
+    # cmd_collect 会全局换 cv EventLog.read 并 setdefault 环境变量：这里挡住，别漏给同一进程里后面的测试
+    monkeypatch.setattr(LE, "install", lambda: False)
+    monkeypatch.setenv(LE.SKIP_ENV, "1")
+    monkeypatch.setenv(LE.REPORT_ENV, str(tmp_path / "skipped.jsonl"))
+    data = tmp_path / "data"
+    (data / "books").mkdir(parents=True, exist_ok=True)
+    for b in ("vol01", "vol02", "vol03"):
+        (data / "books" / f"{b}.yaml").write_text("id: x\n", encoding="utf-8")
+
+    def fetch(kind, book="", after=0, **k):
+        calls["fetch"].append(after)
+        rows = [r for r in rows_by_after if r["seq"] > after]
+        return rows, max([after] + [r["seq"] for r in rows])
+    monkeypatch.setattr(WI, "fetch", fetch)
+    monkeypatch.setattr(WI, "item_votes", lambda rows, book: [{"vol": r["vol"], "item": "i"} for r in rows])
+    monkeypatch.setattr(WC, "data_dir", lambda ws: data)
+
+    class St:
+        def by_state(self, *s):
+            return [{"id": "i"}]
+    monkeypatch.setattr(P.ItemStore, "open", classmethod(lambda cls, *a, **k: St()))
+    monkeypatch.setattr(C, "_pull", lambda ws, env, tries=1: calls.__setitem__("pull", calls["pull"] + 1) or 0)
+
+    def book(a, ws, b):
+        calls["books"].append(b)
+        calls["fresh"] = set(getattr(a, "_fresh_books", set()) or set())
+        return {"status": statuses.get(b, "synced")}
+    monkeypatch.setattr(C, "collect_book", book)
+    monkeypatch.setattr(C, "sweep_unconsumed", lambda ws, a: {})
+    monkeypatch.setattr(C, "print_ledger", lambda *a: None)
+    monkeypatch.setattr(C, "print_needs_review", lambda *a: None)
+    return calls
+
+
+def test_new_votes_only_flow(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rows = [{"seq": 5, "vol": "01"}, {"seq": 7, "vol": "02"}]
+    st = {"vol02": "blocked"}
+    calls = _stub_collect(monkeypatch, tmp_path, rows, st)
+    # 第一趟：没有游标 → 全量挑册（after=0）；vol02 没收完 → seq 不前移（CV0 12-02），记欠收 vol02、已挑到 held 7
+    assert C.cmd_collect(_args(tmp_path)) == 2
+    assert calls["fetch"] == [0] and sorted(calls["books"]) == ["vol01", "vol02"] and calls["pull"] == 1
+    cur = C.load_cursor(ws, "b1")
+    assert cur["seq"] == 0 and cur["held"] == 7 and cur["pending"] == ["vol02"]
+    # 第二趟：没新票、但有欠收 → 照样拉库，只收 vol02，接着上趟进度（不 fresh）
+    st["vol02"] = "synced"
+    calls["books"].clear()
+    calls["fetch"].clear()
+    assert C.cmd_collect(_args(tmp_path)) == 0
+    assert calls["books"] == ["vol02"] and calls["fetch"] == [7] and calls["fresh"] == set()
+    cur = C.load_cursor(ws, "b1")
+    assert cur["pending"] == [] and cur["seq"] == 7 and "held" not in cur   # 全收完才前移
+    # 第三趟：没新票、没欠收 → 不拉库、秒结束
+    calls["books"].clear()
+    pulls = calls["pull"]
+    assert C.cmd_collect(_args(tmp_path)) == 0
+    assert calls["books"] == [] and calls["pull"] == pulls
+    # 第四趟：vol03 来了新票（seq 9）→ 只收 vol03，且从头做；游标推到 9
+    rows.append({"seq": 9, "vol": "03"})
+    assert C.cmd_collect(_args(tmp_path)) == 0
+    assert calls["books"] == ["vol03"] and calls["fresh"] == {"vol03"}
+    assert C.load_cursor(ws, "b1")["seq"] == 9
+
+
+@pytest.mark.parametrize("pending", [[], ["vol02"]])
+def test_new_votes_only_fetch_fail_keeps_cursor(tmp_path, monkeypatch, pending):
+    """读收件箱失败（中心库 500 重试用完 → SystemExit）：游标 seq、pending 都不动（GM4／CV0 12-02）。"""
+    from guji_manager.feedback import web_inbox as WI
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _stub_collect(monkeypatch, tmp_path, [{"seq": 9, "vol": "03"}], {})
+    C.save_cursor(ws, "b1", 7, pending, held=8 if pending else None)
+    before = C.load_cursor(ws, "b1")
+
+    def boom(*a, **k):
+        raise SystemExit("读网站收件箱失败：HTTP 500（/v1/web/inbox）")
+    monkeypatch.setattr(WI, "fetch", boom)
+    with pytest.raises(SystemExit):
+        C.cmd_collect(_args(tmp_path))
+    after = C.load_cursor(ws, "b1")
+    assert after["seq"] == 7 and after["pending"] == pending and after.get("held") == before.get("held")
+
+
+def test_new_votes_only_dry_run_keeps_cursor(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _stub_collect(monkeypatch, tmp_path, [{"seq": 5, "vol": "01"}], {"vol01": "dry-run"})
+    C.save_cursor(ws, "b1", 1, [])
+    C.cmd_collect(_args(tmp_path, dry_run=True))
+    assert C.load_cursor(ws, "b1")["seq"] == 1                           # 演练不动游标
+
+
+def test_release_tier_and_carve():
+    pairs = C.context_pairs()
+    grp = {"兩": {"雨"}, "雨": {"兩"}}
+    assert C.release_tier("曰", "日", "", pairs, groups=grp) == "A"
+    assert C.release_tier("兩", "雨", "雨", pairs, groups=grp) == "G"       # 12-03：同一形近字组按文意放
+    assert C.release_tier("兩", "兩", "雨", pairs, groups=grp) == "B"
+    assert C.release_tier("由", "山", "岀", pairs, groups=grp) == "C"       # 组外不放
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}, groups=grp) is None
+    assert C.release_gate("由", "山", "岀", {"conf": "high"}, pairs, carve={}, groups=grp)
+    cv = {"刺": {"剌"}, "剌": {"刺"}}
+    assert C.release_gate("刺", "剌", "剌", {"conf": "high"}, pairs, carve=cv, groups={"刺": {"剌"}})   # 刻形字对不放
+    assert C.release_gate("刺", "刺", "", {"conf": "high"}, pairs, carve=cv) is None
+    assert C.release_gate("曰", "日", "", {"conf": "high"}, pairs, carve={"曰": {"日"}}) is None
+
+def test_vote_figures_reads_only_figure_without_unk(tmp_path):
+    rows = [{"id": "19:158:4:4", "v": "figure"},
+            {"id": "19:158:4:5", "v": "figure", "unk": "左王右旦"},
+            {"id": "19:158:4:6", "v": "confirm", "shape": "王"},
+            {"id": "19:158:4:7", "v": "not_a_char"}]
+    (tmp_path / "drafts.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    assert C.vote_figures(tmp_path) == {"158:4:4"}
+
+
+def test_figure_want_blank_for_figure_only():
+    """殿本 19 册 6 格（GM2 12-03）：现行无字人裁是图片格、没有更晚定字的写 □；unk／非字／已有定字的不落。"""
+    cells = {"158:4:4": "B1", "158:4:10": "B1", "158:4:12": "B1", "158:4:15": "票", "158:4:17": "B1"}
+    figs = {"158:4:4": {"v": "figure"}, "158:4:10": {"v": "figure", "unk": "左王右旦"},
+            "158:4:12": {"v": "not_a_char"}, "158:4:15": {"v": "figure"}, "1:1:1": {"v": "figure"}}
+    hc = {"158:4:15": "王"}                              # 更晚又定了字：human_chars 给字、nochar 不会同时有，防御
+    want, notes = C.figure_want(cells, figs, hc)
+    assert want == {"158:4:4": ("□", f"B1·{C.FIG_SRC}")}
+    assert len(notes) == 2 and any("unk" in n for n in notes) and any("not_a_char" in n for n in notes)
+
+
+def test_apply_edits_figure_blank_drops_marks():
+    char = _char("亦天", {"1:1:1": {"lacuna": True, "guess_c": "亦", "zi": "x"}, "1:1:2": {"lacuna": True}})
+    out = C.apply_edits(char, [("1:1:1", "亦", "□", f"票·{C.FIG_SRC}"), ("1:1:2", "天", "□", "票")])
+    cells = out["pages"][0]["columns"][0]["cells"]
+    assert cells[0]["c"] == "□" and not ({"lacuna", "guess_c", "zi"} & set(cells[0]))
+    assert cells[1].get("lacuna") is True              # 非图片格来源的 □ 照旧（阙文标记不动）
+
+
+def test_plan_edits_figure_blank_already_and_apply():
+    char = _char("亦□", {})
+    plan = C.plan_edits(char, {"1:1:1": ("□", f"B·{C.FIG_SRC}"), "1:1:2": ("□", f"B·{C.FIG_SRC}")})
+    assert [x[0] for x in plan["apply"]] == ["1:1:1"] and [x[0] for x in plan["already"]] == ["1:1:2"]
+
+
+def test_reconcile_char_edits_human_overrides_hand_edit():
+    """12-03 全唐文 040:162:9:14：人裁「龯」撞 QTW 手改清单 new「鉞」→ 清单 new 跟改，同一提交（F-OV-15 不再报过期）。"""
+    from guji_manager.collect import reconcile_char_edits
+    doc = {"schema": "guji-char-edits/0.1", "edits": [
+        {"anchor": "162:9:14", "old": "〓", "new": "鉞", "base_commit": "x", "u": 32175, "ref": "ctx-ruling", "by": "QTW"},
+        {"anchor": "1:1:1", "old": "甲", "new": "乙", "base_commit": "x"}]}
+    apply = [("162:9:14", "鉞", "龯", "人裁/ceng2p3"), ("2:2:2", "丙", "丁", "人裁/x")]
+    out, keep, notes, changed = reconcile_char_edits(doc, apply, "collect r1")
+    assert changed and keep == apply
+    e = out["edits"][0]
+    assert (e["old"], e["new"], e["u"], e["by"]) == ("〓", "龯", 32175, "QTW") and "人裁「龯」覆盖" in e["ref"]
+    assert out["edits"][1]["new"] == "乙" and doc["edits"][0]["new"] == "龯"
+
+
+def test_reconcile_char_edits_back_to_old_drops_entry_and_ai_yields():
+    from guji_manager.collect import reconcile_char_edits
+    doc = {"edits": [{"anchor": "1:1:1", "old": "甲", "new": "乙"}]}
+    out, keep, notes, changed = reconcile_char_edits(doc, [("1:1:1", "乙", "甲", "人裁/x")], "t")
+    assert changed and out is None and len(keep) == 1               # 清空了＝删文件
+    doc = {"edits": [{"anchor": "1:1:1", "old": "甲", "new": "乙"}]}
+    out, keep, notes, changed = reconcile_char_edits(doc, [("1:1:1", "乙", "丙", "AI/ctx")], "t")
+    assert not changed and keep == [] and out is doc and "手改高于 AI" in notes[0]
+    assert reconcile_char_edits(None, [("1:1:1", "乙", "丙", "人裁")], "t")[1] == [("1:1:1", "乙", "丙", "人裁")]

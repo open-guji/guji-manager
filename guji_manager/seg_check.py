@@ -9,12 +9,30 @@
 - 格号不符：钉子列 cell_shrink 出的格号集合 ≠ 钉子（钉子列只比格号、不跑墨账，SJ 第 5 条）；
 - 版式不符：非钉子列格位表格数 ≠ 实出（格数同只编号不同判过、只计数，SJ 第 4 条）；
 - 需钉子：结构类 flag（漏切块、夹注并格 JZW、格高离群＝并格／拆格、列首列尾漏墨 edge_ink、格高对整页 PITCH、
-  夹注半格宽 HALF、同字对照并格 MERGED／切笔 CLIP）；
+  夹注半格宽 HALF、同字对照并格 MERGED／切笔 CLIP、格线劈字 CUT＝cv cut_through，过了 U-Net 归属裁判（弱档 CUT_WEAK 只当提示「劈字弱·笔画相触」）；
+  对位串错 ALIGN＝cv align_drift，一列里连续对不上参校字、劈或并后整列错一格（史記 R017，11-14）；同页报出 ≥3 列的
+  （cv 标 page）记 ALIGN_PAGE，只当提示「对位串错·整页」（透印、版式、整页没对上，SJ 抽看）；册配置
+  `reference_profile` 声明为 text／none（没有逐列参校）的页上只报 pair（和 page）的记 ALIGN_NOREF，只当提示
+  「对位串错·无逐列参校」（全唐文碑誌页放行少、凑够 pair 门槛，切分对，11-17 b1 闸 039:78:1）；split／run 照算结构。
+  字内落缝 GAP＝cv inner_gap：格线挨着对不上参校字且没放行的格、落在字内窄白缝（宮的两口之间、主／言的点与身之间），
+  旁边另有宽得多的字缝，上下两格各带半个字（史記 R002，11-14）；钉子列也查，报出记「已钉·复核」；
+  不按 A6／A9 原因码排除：劈出来的那格整理本本来就没字，r59 切分线钉的 23 列报出里 17 列带 A6／A9；R016 参校本缺字的 10 列只报 1 列）；
+- cv丢笔（2026-11-18，全唐文 R033／R038）：格位对、墨被清理步骤丢了——清界行把字笔抹了（ERASE，cv erased：「十」剩「亠」、
+  「恪」丢忄），或字所在那几行有成块墨落在所有字框外（DROP，cv bbox_drop：单字成列「制」丢刂）。覆盖行修不了 ERASE，要查 cv（书级开关
+  `column_warp.inner_bar_span`、`cell_shrink.long_rule_outer_only`）；DROP 也可能是整字被判成半格（「使」的亻在半格框外），
+  那种看图补覆盖行；排在需钉子之前，切分不回退闸照结构类算；
+- 字块格高离群 CTALL（2026-12-02，并入 `seg premain` 的 TALL）：cell_shrink 字块高 ≥ 本列正文字块中位 × 1.6，权重同 TALL，算结构。
+  cv `cell_size` 只比 row_segment 格高（≥1.7×），格框没并、字块并了两字时漏（脉经 2 册 69:5「發熱」「小堅」格高仅 1.5×）。
+  量过：脉经 2 册多标 2 列（1 真错 1 误报）、脉经 1 册 0、史記 42 册 1 列；`--no-cell` 时不算。
 - 原因码·看图：只有切分／对位类待审原因码（A1/A3/A4/A5/A6/A9）；
-- 已钉·复核：钉子列上有结构类 flag；
+- 已钉·复核：钉子列上有结构类 flag。钉子＝中心库人裁 manual-cells，加上册配置 `row_segment.page_map_overrides`
+  （corpus 下 jsonl）里带 `cuts` 或 `slots` 的覆盖行（人核过的格线／格位，`drop` 行不算；全唐文 11-17）；
 - 对位（○）：列里有○、原因码来自整理本不录○（只列不报，SJ 第 6 条）；
+- 格高·参校证实：只有格高／半格宽离群、但参校字落在字形匹配前 3 名且邻格无反证的格（cv `geo_ref_ok`，2026-11-13 史記 R011／R013），
+  只列不算结构、不挡闸；写本册抽看用（SJ 11-14：R011 那批里混有真错）；
 - 公用清格：只有装饰类 flag（FOR／Fend／Fpatch／Lh／Lv／端格只有框线／同字对照带框 FRAME、FRAME_HEAVY＝重档／邻格笔画溢入 BLEED，未量过）；
-- 点名跳过、卷首页：书配置点名的页、卷首几页单列（SJ 第 3 条）。
+- 点名跳过、卷首页：书配置点名的页、卷首几页单列（SJ 第 3 条）；
+- 书级提示：书级口径里只当提示的旗（`BOOK_HINT_FLAGS`／`seg_check.hint_flags`，史記写本的 BLOCK），只有这类旗的列。
 
 书配置（工作区 `workspace.yaml`）：
 
@@ -22,6 +40,8 @@
 seg_check:
   head_pages: 3                       # 每册前几页当卷首页单列（缺省 0）
   skip: {"01": "39-52,54,121,127,138-139", "04": "124"}   # 点名跳过的页：年表、卷首题署、整页御题印…
+  clip_end_low: true                  # 末格 CLIP 且边线压墨 0 只当提示（缺省关；殿本）
+  hint_flags: [BLOCK]                 # 这本书只当提示的旗（缺省按 BOOK_HINT_FLAGS：史記 BLOCK；[] 全按结构）
 ```
 
 同字对照切坏检测（2026-11-12 并进来，`--no-defect` 关）：`review/seg_defect.book_flags`，殿本尺子
@@ -31,6 +51,9 @@ seg_check:
 `guji seg check --recall <尺子.tsv>` 只拿「修在本页产物之后」的列（产物里错还在）量各检查的查全。
 """
 from __future__ import annotations
+from .products_io import decide_dir
+from .products_io import layer_strict
+from .products_io import decide_pages
 
 import collections
 import csv
@@ -49,9 +72,9 @@ RULER_SHARDS = {
     "touching-cuts": "char-segmentation/touching-cuts",
     "solo-notes": "char-segmentation/solo-notes",
 }
-LOOK = ("钉子未生效", "格号不符", "版式不符", "需钉子", "已钉·复核", "原因码·看图")
-ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "需钉子": 1, "原因码·看图": 1.7, "已钉·复核": 2, "对位（○）": 3,
-         "公用清格": 4, "已钉": 5}
+LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图")
+ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "已钉·复核": 2, "对位（○）": 3,
+         "公用清格": 4, "格高·参校证实": 4.5, "对位串错·整页": 4.6, "对位串错·无逐列参校": 4.65, "劈字弱·笔画相触": 4.7, "书级提示": 4.8, "已钉": 5}
 
 
 # ── 书配置 ──────────────────────────────────────────────────────────────────
@@ -84,6 +107,27 @@ def book_config(ws: Path | None) -> dict:
     return d.get("seg_check") or {}
 
 
+#: 各书只当提示的 seg check 旗（书级口径，按 book-text 条目 id；工作区 workspace.yaml `seg_check.hint_flags` 写了就以它为准，
+#: 写 [] 即全按结构算）。写本字距、笔画长短不匀，按刻本定的几何检查在写本上多是字形本来如此：
+#: - 史記（文淵閣寫本）BLOCK 字块过高：SJ 11-14 r59 20/37/41/42 册新增约 170 列，抽 25 列看图全是长笔／笔画相触、0 真错；
+#:   r59 之后人钉的 77 列里带 BLOCK 的 14 列都另有结构旗，只当提示不掉召回（A22 11-14）。殿本照旧算结构
+#:   （ZM 11-13 vol06 147:3、vol07 133:7 靠它抓到、已钉）。
+BOOK_HINT_FLAGS: dict[str, tuple[str, ...]] = {
+    "988g3f0wsu": ("BLOCK",),
+}
+
+
+def book_hint_flags(ws: Path | None) -> tuple[str, ...]:
+    """这本书只当提示的旗：workspace.yaml `seg_check.hint_flags` 优先，没写按 `BOOK_HINT_FLAGS`（认书用 workspace.yaml 的 id）。"""
+    cfg = book_config(ws)
+    if "hint_flags" in cfg:
+        return tuple(str(f) for f in (cfg.get("hint_flags") or ()))
+    if ws is None:
+        return ()
+    from .review import seg_defect as sd
+    return BOOK_HINT_FLAGS.get(sd.book_id_of(ws), ())
+
+
 def _skip_for(book: str, skip: dict[str, set[int]]) -> set[int]:
     """册号写法宽松：`01`、`1`、`vol01` 都认。"""
     keys = {book, book.lstrip("vol"), book.lstrip("vol").lstrip("0") or "0"}
@@ -101,14 +145,14 @@ def seg_causes(products_dir: Path, book: str) -> dict[tuple[int, int], list[tupl
     """{(页, 列): [(格号, 原因码, 本列有○)]}，只要切分／对位类原因码。产物没有 seed_admit 就空。"""
     from .review.causes import book_causes
     root = Path(products_dir) / book
-    if not (root / "seed_admit").exists():
+    if not decide_dir(root).exists():
         return {}
     hits = {k: r for k, r in book_causes(products_dir, book).items() if r["cause"] in SEG_CAUSES}
     if not hits:
         return {}
     circ = set()   # 列里有○（evidence.symbol）的列：整理本不录○，整列对位会错开，A 码多由此来
-    for f in sorted((root / "seed_admit").glob("p*.json")):
-        for col in json.loads(f.read_text(encoding="utf-8"))["seed_admit"]["columns"]:
+    for f in sorted(decide_pages(root)):
+        for col in layer_strict(json.loads(f.read_text(encoding="utf-8")))["columns"]:
             for c in col["chars"]:
                 ev = c.get("evidence") or {}
                 if ev.get("symbol") == "○" or c.get("char") == "○":
@@ -124,8 +168,13 @@ def seg_causes(products_dir: Path, book: str) -> dict[tuple[int, int], list[tupl
 # ── 按列汇总 ────────────────────────────────────────────────────────────────
 
 def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], causes: dict, skip: set[int],
-              head_pages: int = 0) -> list[dict]:
-    """cv 筛查的各张表＋原因码 → 按列一行（列、类、处置、结构分、装饰分、各项、例格）。"""
+              head_pages: int = 0, hint_flags: tuple[str, ...] = (), noref_pages: set[int] | frozenset = frozenset(),
+              clip_end_low: bool = False) -> list[dict]:
+    """cv 筛查的各张表＋原因码 → 按列一行（列、类、处置、结构分、装饰分、各项、例格）。
+    `hint_flags`：这本书只当提示的旗（书级口径，`book_hint_flags`），计数改记 `<旗>_HINT`、不算结构分。
+    `clip_end_low`（`seg_check.clip_end_low`，缺省关）：末格 CLIP 且边线压墨为 0 的记 CLIP_LOW、只当提示（殿本 85 册 12 处末格 CLIP 看图全误报；
+    真切笔在殿本多不穿墨、边线压墨门槛量过会掉召回，所以不删旗，只降档，CV0 12-02 定）。
+    `noref_pages`：册配置声明没有逐列参校的页（`noref_pages`），这些页上只有 pair 的对位串错记 ALIGN_NOREF、只当提示。"""
     col: dict = collections.defaultdict(collections.Counter)
     ex: dict = collections.defaultdict(list)
 
@@ -146,6 +195,16 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             where = str(r[4]).split()[0]
             col[k]["ORPH_" + where] += 1
             ex[k].insert(0, f"漏切{where}{str(r[4]).split('bbox', 1)[-1].strip()}")
+    for r in rows.get("erased", []):            # cv eval/seg_screen.erased_strokes：清界行把字笔当界行抹了（全唐文 R033）
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            col[k]["ERASE"] += 1
+            ex[k].insert(0, f"清界行抹笔 {r[4]}")
+    for r in rows.get("bbox_drop", []):         # cv eval/seg_screen.bbox_drop：字框收墨丢了偏旁、或整字判成半格（R038）
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            col[k]["DROP"] += 1
+            ex[k].insert(0, f"{r[3]}字框外丢墨 {r[4]}")
     for r in rows.get("edge_ink", []):
         if mine(r):
             k = (int(r[1]), int(r[2]))
@@ -157,6 +216,16 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             for kind in str(r[3]).split(","):
                 col[k]["TALL" if kind == "tall" else "SHORT"] += 1
             ex[k].insert(0, f"格高离群 {r[4]}")
+    for r in rows.get("char_tall", []):         # seg_premain TALL：cell_shrink 字块高 ≥ 本列正文字块中位 × 1.6（并格的字块比格高离群更早露头）
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            col[k]["CTALL"] += 1
+            ex[k].insert(0, f"字块格高离群 {r[4]}")
+    for r in rows.get("block_tall", []):
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            col[k]["BLOCK"] += 1
+            ex[k].insert(0, f"字块过高×{r[3]} {r[4]}")
     for r in rows.get("page_pitch", []):
         if mine(r):
             k = (int(r[1]), int(r[2]))
@@ -167,14 +236,41 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             k = (int(r[1]), int(r[2]))
             col[k]["HALF"] += 1
             ex[k].insert(0, f"夹注半格宽 {r[4]}")
+    for r in rows.get("cut_through", []):
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            weak = str(r[3]) == "弱"            # cv CUT_WEAK_MOVE：挪不到 1/3 格高，多是上下字笔画相触（SJ 11-14），只当提示
+            col[k]["CUT_WEAK" if weak else "CUT"] += 1
+            ex[k].insert(len(ex[k]) if weak else 0, f"劈字{r[3]!s} {str(r[4]).split('，')[0]}")
     for r in rows.get("seg_defect", []):
         if mine(r):
             k = (int(r[1]), int(r[2]))
             fl = DEFECT_FLAG.get(str(r[3]), str(r[3]))
             if fl == "FRAME" and "重" in str(r[4]):
                 fl = "FRAME_HEAVY"
+            if clip_end_low and fl == "CLIP" and "边线压墨 0.00" in str(r[4]) and "端末" in str(r[4]):
+                fl = "CLIP_LOW"
             col[k][fl] += 1
             ex[k].insert(0 if fl in ("MERGED", "CLIP") else len(ex[k]), f"{str(r[4]).split()[0]}{fl}")
+    for r in rows.get("align_drift", []):       # cv eval/seg_screen.align_drift：对位串错·疑整列错位（R017）
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            kinds = set(str(r[3]).split(","))
+            whole_page = "page" in kinds     # 一页报出 ≥3 列：透印、版式、整页没对上，降成提示（SJ 11-14 抽看）
+            noref = k[0] in noref_pages and "pair" in kinds and not kinds & {"split", "run"}   # 没有逐列参校，放行少就凑够 pair（全唐文 11-17）
+            fl = "ALIGN_NOREF" if noref else "ALIGN_PAGE" if whole_page else "ALIGN"
+            col[k][fl] += 1
+            ex[k].insert(0 if fl == "ALIGN" else len(ex[k]), f"对位串错({r[3]}) {r[4]}")
+    for r in rows.get("inner_gap", []):         # cv eval/seg_screen.inner_gap：字内落缝（史記 R002，11-14）
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            col[k]["GAP"] += 1
+            ex[k].insert(0, f"字内落缝 {r[3]} {str(r[4]).split('，格态')[0]}")
+    for r in rows.get("geo_ref_ok", []):        # cv eval/seg_screen：格高／半格宽离群、但参校字证实，降成提示（不算结构）
+        if mine(r):
+            k = (int(r[1]), int(r[2]))
+            col[k]["GEO_OK"] += 1
+            ex[k].append(f"{r[4]}证实")
     for r in rows.get("edge_frame_only", []):
         if mine(r):
             k = (int(r[1]), int(r[2]))
@@ -202,11 +298,16 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
     out = []
     for k in set(col) | set(pinned):
         cn = col[k]
+        for f in hint_flags:
+            if cn.get(f):
+                cn[f + "_HINT"] = cn.pop(f)
+        hinted = [f for f in hint_flags if cn.get(f + "_HINT")]
         cause_n = sum(cn[a] for a in SEG_CAUSES)
-        struct = (cn["ORPH_mid"] * 5 + cn["JZW"] * 3 + cn["TALL"] * 3 + cn["SHORT"] * 2 + cn["ORPH_head"]
-                  + cn["MERGED"] * 3 + cn["CLIP"] * 2 + cn["PITCH"] * 2 + cn["HALF"] * 2
+        struct = (cn["ORPH_mid"] * 5 + cn["JZW"] * 3 + cn["TALL"] * 3 + cn["CTALL"] * 3 + cn["BLOCK"] * 3 + cn["SHORT"] * 2 + cn["ORPH_head"]
+                  + cn["MERGED"] * 3 + cn["CLIP"] * 2 + cn["PITCH"] * 2 + cn["HALF"] * 2 + cn["CUT"] * 2
                   + cn["ORPH_tail"] + cn["EDGE"]
-                  + cn["PIN"] * 10 + cause_n * 2)
+                  + cn["PIN"] * 10 + cause_n * 2
+                  + cn["ALIGN"] * 3 + cn["GAP"] * 3 + cn["ERASE"] * 3 + cn["DROP"] * 3)
         cosm = sum(cn[f] for f in COSM_FLAGS)
         pg = "点名跳过" if k[0] in skip else "卷首页" if k[0] <= head_pages else ""
         if cn["PIN_STALE"]:
@@ -216,7 +317,10 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
         elif cn["LAYOUT"] and not pg:
             cls, act = "结构", "版式不符"
         elif pg:
-            cls, act = ("结构" if struct else "装饰" if cosm else "对位"), pg
+            cls, act = ("结构" if struct else "装饰" if cosm else "提示" if cn["GEO_OK"] or cn["ALIGN_PAGE"] or cn["ALIGN_NOREF"]
+                         or cn["CUT_WEAK"] or cn["CLIP_LOW"] or hinted else "对位"), pg
+        elif cn["ERASE"] or cn["DROP"]:
+            cls, act = "结构", "cv丢笔"
         elif struct and k in pinned:
             cls, act = "结构", "已钉·复核"
         elif struct - cause_n * 2 > 0:
@@ -227,6 +331,18 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "对位", "对位（○）"
         elif cosm:
             cls, act = "装饰", "公用清格"
+        elif cn["GEO_OK"]:
+            cls, act = "提示", "格高·参校证实"
+        elif cn["ALIGN_PAGE"]:
+            cls, act = "提示", "对位串错·整页"
+        elif cn["ALIGN_NOREF"]:
+            cls, act = "提示", "对位串错·无逐列参校"
+        elif cn["CUT_WEAK"]:
+            cls, act = "提示", "劈字弱·笔画相触"
+        elif cn["CLIP_LOW"]:
+            cls, act = "提示", "末格切笔·边线无墨"
+        elif hinted:
+            cls, act = "提示", "书级提示"
         elif k in pinned:
             cls, act = "", "已钉"
         else:
@@ -347,12 +463,12 @@ def recall(ruler: list[dict], rows: dict[str, list], products_dir: Path, books: 
     是否晚于本页 row_segment 产物的时间（manifest ts）。`pin_stale` 本身不算检查（它是拿钉子对的）。"""
     flagged: dict[str, set] = collections.defaultdict(set)
     for name, rs in rows.items():
-        if name in ("pin_slots", "pin_stale"):
+        if name in ("pin_slots", "pin_stale", "geo_ref_ok"):     # geo_ref_ok 是按参校字豁免掉的，不算报出
             continue
         for r in rs:
             if str(r[2]).lstrip("-").isdigit():
                 flagged[name].add((r[0], int(r[1]), int(r[2])))
-            elif name in ("colnet_page", "layout_col_shift", "frame_margin"):
+            elif name in ("colnet_page", "layout_col_shift", "frame_margin", "gutter_ink"):
                 flagged[name].add((r[0], int(r[1]), None))
     stale_pins = {(r[0], int(r[1]), int(r[2])) for r in rows.get("pin_stale", [])}
     run_ts = {b: page_run_ts(products_dir, b) for b in books}
@@ -386,7 +502,14 @@ def defect_rows(books: list[str], pages: set[int] | None, skip: dict[str, set[in
     from ._cv import ImageCache, ProductStore, cache_root, products_root
     from .review import seg_defect as sd
     store, cache = ProductStore(Path(products_root())), ImageCache(Path(cache_root()))
-    opts = (sd.book_opts(sd.book_id_of(ws)) if ws else None) or {"frame": True}
+    bid = sd.book_id_of(ws) if ws else ""
+    opts = sd.book_opts(bid) if bid else None
+    if opts is None:
+        opts = {"frame": True}
+        print(f"⚠️ 同字对照切坏检测：认不出书（工作区 {ws or '未给'}，id {bid or '-'}）不在 SELFCHECK_BOOKS 里，按殿本口径跑"
+              "（clip_edge_ink 0、查带框）；写本书这样会把长笔伸出格报成 CLIP，跑前给 -w <书仓>", file=sys.stderr)
+    if ws and book_config(ws).get("clip_end_low"):
+        opts = {**opts, "clip_end_tag": True}  # 只在开关开时给末端特征加「端末／端首」，关着 seg_defect 文字逐字不变
     out = []
     for b in books:
         pgs = [p for p in sd._pages_of(store, b) if (not pages or p in pages) and p not in _skip_for(b, skip)]
@@ -425,7 +548,144 @@ def job_text(report: str) -> str:
     return "\n".join(body + [f"- ○对位（不归切分）{n_dui} 列，明细见 report.md"] + head + tail)
 
 
+# ── 格几何（seg gate 用）────────────────────────────────────────────────────
+
+def col_geometry(row_segment: dict, char_index=None) -> dict[int, str]:
+    """一页 row_segment 产物（JSON）＋ cell_shrink char_index → {列: 格几何串}。
+
+    串＝`格框#字框`：格框是按格号排的 `格号[a|b]:x0,y0,x1,y1`（row_segment 切出的格，夹注左右分界也在里头），字框同写法
+    （cell_shrink 收墨后的框，cell_shrink 改了归墨也算切分变了）。都用整页坐标——列图原点会随 border_detect 挪，列图坐标不可比。
+    seg gate 拿两个包同一列的串比（`seg_gate.geometry_same`）：格号集合一样、线和框都挪不到 `GEO_SAME_TOL` 格高，就算切分没变，
+    seg check 报的差异只能来自对位、放行、参校本等下游（全唐文 R020，A22 11-14）。"""
+    rows: dict[int, list] = collections.defaultdict(list)
+    for cc in (row_segment.get("cells") or {}).get("columns") or []:
+        for x in cc.get("cells") or []:
+            qs = x.get("quad_page") or []
+            if qs:
+                xs, ys = [q[0] for q in qs], [q[1] for q in qs]
+                rows[int(cc["col"])].append((int(x["slot"]), str(x.get("sub") or ""),
+                                             round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys))))
+    boxes: dict[int, list] = collections.defaultdict(list)
+    for cc in getattr(char_index, "columns", None) or []:
+        for x in cc.chars:
+            if x.bbox_page:
+                boxes[int(cc.col)].append((int(x.slot), str(x.sub or ""), *(round(v) for v in x.bbox_page)))
+    out = {}
+    for c in rows:
+        g = ";".join(f"{s}{sub}:{a},{b},{e},{f}" for s, sub, a, b, e, f in sorted(rows[c]))
+        bx = ";".join(f"{s}{sub}:{a},{b},{e},{f}" for s, sub, a, b, e, f in sorted(boxes.get(c, [])))
+        out[c] = f"{g}#{bx}"
+    return out
+
+
+def write_col_geometry(books: list[str], pages: set[int] | None, path: Path) -> int:
+    """查过的页每列一行 (列, 格几何)，给 `guji seg gate` 判「格几何没变」。读不到 row_segment 的页跳过。"""
+    from ._cv import ProductStore, page_key
+    store = ProductStore()
+    n = 0
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, delimiter="\t")
+        w.writerow(["列", "格几何"])
+        for b in books:
+            pgs = sorted(int(q.stem[1:]) for q in store.step_dir(b, "row_segment").glob("p*.json") if q.stem[1:].isdigit())
+            for p in pgs:
+                if pages and p not in pages:
+                    continue
+                try:
+                    d = json.loads(store.path(b, "row_segment", page_key(p)).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                try:
+                    ci = store.read(b, "cell_shrink", page_key(p), "char_index")
+                except Exception:  # noqa: BLE001
+                    ci = None
+                for c, g in sorted(col_geometry(d, ci).items()):
+                    w.writerow([f"{b}:{p}:{c}", g])
+                    n += 1
+    return n
+
+
 # ── 一条命令 ────────────────────────────────────────────────────────────────
+
+def _book_of(book: str):
+    from ._cv import load_book
+    return load_book(book)
+
+
+def override_pins(book: str) -> set[tuple[int, int]]:
+    """册配置 `row_segment.page_map_overrides`（corpus 下 jsonl，一行 `{"vol","page","col",字段…}`）里本册带 `cuts`
+    或 `slots` 的行 → {(页, 列)}：人核过格线／格位的列，算钉子（`drop` 删列的不算）。没配、文件不在给空。"""
+    from ._cv import corpus_path
+    rel = ((_book_of(book).params or {}).get("row_segment") or {}).get("page_map_overrides") or ""
+    p = Path(corpus_path(rel)) if rel else None
+    if p is None or not p.exists():
+        return set()
+    out = set()
+    for ln in p.read_text(encoding="utf-8").splitlines():
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        if str(r.get("vol")) == book and not r.get("drop") and (r.get("cuts") or r.get("slots")):
+            out.add((int(r["page"]), int(r["col"])))
+    return out
+
+
+def noref_pages(book: str, pages) -> set[int]:
+    """`pages` 里册配置 `reference_profile` 声明为 text／none（没有逐列参校）的页；没声明的册给空。"""
+    prof = getattr(_book_of(book), "reference_profile", None)
+    if prof is None or not getattr(prof, "declared", False):
+        return set()
+    return {int(p) for p in pages if prof.kind_of(int(p)) in ("text", "none")}
+
+
+#: row_segment 列级报错「弹性 DP 无解」：cv `row_segment.blank_column_grid`（cv #2252／#2253，11-30 缺省开）会把其中的空栏列改出空格网，
+#: 但缺省开不让没写键的册过期——旧产物里的这些列不会自动重切。书层写 `row_segment.blank_column_grid: true` 才过期重切。
+DP_FAIL = "弹性 DP 无解"
+
+
+def dp_fail_cols(products_dir: Path, book: str, pages: set[int] | None = None) -> list[tuple[int, int]]:
+    """本册 row_segment 产物里列级报「弹性 DP 无解」的 (页, 列)；没产物给空。"""
+    d = Path(products_dir) / book / "row_segment"
+    out = []
+    for f in sorted(d.glob("p[0-9]*.json")) if d.is_dir() else ():
+        try:
+            pg = int(f.stem[1:])
+        except ValueError:
+            continue
+        if pages and pg not in pages:
+            continue
+        cols = ((json.loads(f.read_text(encoding="utf-8")).get("cells") or {}).get("columns")) or []
+        out += [(pg, int(c["col"])) for c in cols if DP_FAIL in str(c.get("error") or "")]
+    return out
+
+
+def blank_grid_on(book: str) -> bool:
+    """册配置显式写了 `row_segment.blank_column_grid: true`（进指纹、会过期重切）。"""
+    return ((_book_of(book).params or {}).get("row_segment") or {}).get("blank_column_grid") is True
+
+
+def dp_fail_hint(book: str, cols: list[tuple[int, int]], on: bool) -> list[str]:
+    """有 DP 无解列、书层没写 blank_column_grid: true → 提示行；否则空。"""
+    if not cols or on:
+        return []
+    pgs = sorted({p for p, _ in cols})
+    return [f"- ⚠️ 册 {book}：{len(cols)} 列「{DP_FAIL}」（页 {','.join(map(str, pgs[:20]))}{' …' if len(pgs) > 20 else ''}），"
+            "书层没写 `row_segment.blank_column_grid: true`：空栏列的旧产物不会自动重切。是空栏页就写上它"
+            "（或 page_kinds 标 cover）再从 row_segment `--force` 重跑；不是空栏的看图钉。"]
+
+
+def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tuple]:
+    """premain 的 TALL（字块高 ≥ 本列字块中位 × `seg_premain.TALL_RATIO`）并进 seg check：行 (册, 页, 列, 'tall', 说明)。
+    cv 的 `cell_size` 只看 row_segment 的格高（≥ 1.7×），格框本身没并、字块并了两字（脉经 2 册 69:5「發熱」「小堅」，格高只有 1.5×）就漏；
+    premain 看 cell_shrink 字块高，所以能抓到。读不到 cell_shrink 的册（没跑到第三步的包）跳过。"""
+    from . import seg_premain
+    rows = []
+    for b in books:
+        for r in seg_premain.run([b], prod, set(), pages):
+            if r[3] == "TALL":
+                rows.append((r[0], r[1], r[2], "tall", r[4]))
+    return rows
+
 
 def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dict[str, set[int]] | None = None,
         head_pages: int = 0, cell_checks: bool = True, causes: bool = True, montage_limit: int = 60,
@@ -441,6 +701,7 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
     rows: dict[str, list] = {}
     counts: dict = {}
     pinned_all: dict[str, set] = {}
+    noref_all: dict[str, set] = {}
     prod = Path(products_root())
     for b in books:
         screen_seg_book(b, pages, False, rows, counts, cell_checks=cell_checks)
@@ -449,23 +710,38 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
             pinned_all[b] = {(int(p), int(c)) for p, c in resolved_manual_cells(b)}
         except Exception:  # noqa: BLE001
             pinned_all[b] = set()
+        try:
+            pinned_all[b] |= override_pins(b)
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ {b}：读覆盖行钉子没成（{type(e).__name__}: {e}），只认 manual-cells", file=sys.stderr)
+        try:
+            noref_all[b] = noref_pages(b, {int(r[1]) for r in rows.get("align_drift", []) if r[0] == b})
+        except Exception:  # noqa: BLE001
+            noref_all[b] = set()
+    if cell_checks:
+        rows["char_tall"] = char_tall_rows(books, pages, prod)
     if defect:
         rows["seg_defect"] = defect_rows(books, pages, skip, ws)
     write_seg_screen_report(rows, counts, out / "筛查")
     allrows = []
+    hint = book_hint_flags(ws)
+    if hint:
+        print(f"ℹ️ 本书只当提示的旗（书级口径）：{', '.join(hint)}", file=sys.stderr)
     for b in books:
         cz = seg_causes(prod, b) if causes else {}
         if pages:
             cz = {k: v for k, v in cz.items() if k[0] in pages}
         stale = {(int(r[1]), int(r[2])) for r in rows.get("pin_stale", []) if r[0] == b}
         pinned = {k for k in pinned_all[b] if (not pages or k[0] in pages) and k not in stale}
-        allrows += aggregate(b, rows, pinned, cz, _skip_for(b, skip), head_pages)
+        allrows += aggregate(b, rows, pinned, cz, _skip_for(b, skip), head_pages, hint, noref_all.get(b, set()),
+                             clip_end_low=bool(book_config(ws).get("clip_end_low")))
     allrows.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
     fields = ["列", "类", "处置", "结构分", "装饰分", "各项", "例格"]
     with open(out / "列清单.tsv", "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, delimiter="\t")
         w.writeheader()
         w.writerows(allrows)
+    write_col_geometry(books, pages, out / "格几何.tsv")
     look = [r for r in allrows if r["处置"] in LOOK]
     n_img = montage(look, out, montage_limit) if look else 0
     cnt = collections.Counter(r["处置"] for r in allrows)
@@ -493,6 +769,14 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
                   f"- 漏掉的列：{' '.join(rc['missed'][:40]) or '无'}", ""]
     lines += ["## 钉子未生效／格号不符／版式不符／需钉子／已钉复核／原因码看图", ""]
     lines += [f"- {r['列']} {r['处置']}：{r['例格']}" for r in look] or ["- 无"]
+    dp_lines = []
+    for b in books:
+        try:
+            dp_lines += dp_fail_hint(b, dp_fail_cols(prod, b, pages), blank_grid_on(b))
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ {b}：查 DP 无解列没成（{type(e).__name__}: {e}）", file=sys.stderr)
+    if dp_lines:
+        lines += ["", "## 弹性 DP 无解（空栏列）", ""] + dp_lines
     lines += ["", "## ○对位（不归切分，交对位／参校）", ""]
     lines += [f"- {r['列']}：{r['例格']}" for r in allrows if r["处置"] == "对位（○）"] or ["- 无"]
     bad = sum(1 for r in look if r["处置"] in ("钉子未生效", "格号不符", "版式不符", "需钉子"))

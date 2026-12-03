@@ -8,15 +8,19 @@
 - `pending_fields(card)`：册级 pending 用的全部字段（`img`／`ex` 由雪碧图脚本另加，这里不出）。
   卡上带了 `alt`（`review.alt_cands` 出待审单时算好的相似字，`guji audit alt`）就原样带出：
   `[{c, s, p, src}]`，按字块图相似度排好，`p`＝从哪个近似字查来，`src`＝哪几家（v/rt/zi/near/piv）。
+- `grp`：形近字组的组内全部字（cv #1921 起 Step7 `evidence.group.members`，如 己巳已、日曰目），
+  `{id, m:[字…]}`，网页给组内每个字出选择按钮。旧产物没有 members 就不出这个键，网页照旧只用别的候选。
+- 卡上带了 `cands`（`review/cands_field`，候选字线 `cands/1`）就原样带出。
 - `slim_fields(card)`：章 `proof.json` 瘦身形态，只带 `cls`／`why`／`conf`。
 """
 from __future__ import annotations
 
 from .cards import doubt_codes
+from .group_members import group_of  # noqa: F401  出单脚本也从这里取
 
 PROOF_FIELDS_SCHEMA = "guji-proof/0.2"
 LIB_TOP_N = 5
-CTX_WHY_MAX = 200
+CTX_WHY_MAX = 400   # 同 dian_trace.WHY_MAX（11-26 放宽）
 DIAN_SRC = "punct_llm"
 REFS_MAX = 5
 NO_DOUBT = ["none"]          # 无疑问码但仍待审时的占位
@@ -58,7 +62,14 @@ def _refs(raw) -> list[dict]:
 
 def pending_fields(card: dict) -> dict:
     """卡 → 0.2 新增字段（键序固定；值为空的键不出）。不含 `img`／`ex`。"""
-    out: dict = {"why": why_codes(card)}
+    out: dict = {}
+    # 待审原因（`review/reasons.stamp_cards`，`cards()` 出卡时已判好）：卡上有就带上，离线拿卡出单（SJ 跑批
+    # mkpending）也有原因码，pending-stats 不再全记 unknown（SJ v0.1 预检 11-16）。republish 出单随后照旧重判覆盖。
+    if card.get("pending_reason"):
+        out["pending_reason"] = str(card["pending_reason"])
+        if card.get("pending_reason_detail"):
+            out["pending_reason_detail"] = str(card["pending_reason_detail"])
+    out["why"] = why_codes(card)
     # 卡片类别 `cls`／`cls_sub` 不再写进待审单（用户 11-04 定，单上的原因只看 `pending_reason`）；
     # 控制台按类别审仍用卡上的 `cls`，那是控制台自己的筛选，不出单。
     db = card.get("db")
@@ -81,9 +92,14 @@ def pending_fields(card: dict) -> dict:
             out["ctx"] = {"c": dian["char"], "src": DIAN_SRC, **({"why": why} if why else {})}
         elif why:
             out["dnote"] = why         # 没有倾向字（弃权、字不在候选）时只带查证备注
+        if dian.get("out"):
+            # 点校判出的候选外字（高／中把握）：网页当可选按钮显示，不预选（GM3 11-26：候选外的字人审可直接选）
+            out["dout"] = [c for c in dian["out"] if isinstance(c, str) and len(c) == 1]
         refs = _refs(dian.get("refs"))
         if refs:
             out["refs"] = refs
+        if isinstance(dian.get("ai"), dict):
+            out["ai"] = dian["ai"]         # AI 分析摘要（一句话常显、详情与检索记录折叠），网站优先用它
     ref = card.get("ref")
     if ref and ref.get("char"):
         out["ref"] = {"c": ref["char"], "op": ref.get("op")}
@@ -98,6 +114,12 @@ def pending_fields(card: dict) -> dict:
     occ = card.get("occluded")
     if occ:
         out["occ"] = {"c": occ.get("char") or "", "ref_blank": bool(occ.get("ref_blank"))}
+    grp = card.get("grp")
+    if grp and grp.get("m"):
+        out["grp"] = {"id": grp.get("id") or "", "m": list(grp["m"])}
+    cands = card.get("cands")
+    if isinstance(cands, dict) and cands.get("list"):
+        out["cands"] = cands          # `review/cands_field.build_cands` 出的 cands/1，原样带出；网站先读它，没有才退回 ref／lib_top／alt
     alt = card.get("alt")
     if alt:
         out["alt"] = [{"c": a["c"], "s": _num(a.get("s"), 4), "p": a.get("p") or "", "src": a.get("src") or ""}

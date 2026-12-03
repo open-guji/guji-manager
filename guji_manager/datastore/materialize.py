@@ -6,7 +6,7 @@
 ``patches/<实例 id，':' 换成 '_'>.png``；锚图（``anchor_patches_meta``）、整理本（``corpus_files``）
 按表里的 ``src_path`` 落回原路径（``scope.BLOB_TABLES``）。
 
-**省流量**（Neon 免费档按公网流量计，每月 5 GiB；10-19 一次 siku-zongmu 整拉约 120 MB）：
+**省流量**（当初为 Neon 免费档公网流量而设，10-19 一次 siku-zongmu 整拉约 120 MB；2026-11-18 迁 D1 后按读行数计费，少读行同样省钱）：
 给了 ``reuse``（本机已有的同路径文件）时，整文件 sha 与库里一致的直接用本机字节，只向库要变了的文件；
 向库要行时只取还原要用的列（``src_path``、``src_line``、``raw``），不取导入时拆出来的列。
 """
@@ -20,7 +20,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
-from .scope import BLOB_TABLES, GS, sha256
+from .scope import BLOB_TABLES, GS, TABLES, sha256
 
 WHOLE_TABLES = ("workspaces", "books", "files")
 LINE_COLS = ("src_path", "src_line", "raw")
@@ -63,7 +63,7 @@ def _rows(src, tbl: str, ws: str, cols, **filters):
 def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,),
                 cache=None, bucket: str = "main", with_images: bool = True,
                 reuse: Callable[[str], Path | None] | None = None, exclude: tuple[str, ...] = (),
-                repair_gaps: bool = False) -> dict:
+                repair_gaps: bool = False, defer: list[str] | None = None) -> dict:
     """把工作区 ``ws`` 里路径以 ``prefixes`` 之一开头的文件还原到 ``dest``（目录结构同工作区）。
 
     ``exclude``：这些前缀下的文件不取（按需拉取，见 ``workcopy.pull`` 的 ``exclude``）。
@@ -71,6 +71,9 @@ def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,
     ``repair_gaps``：库里某个逐行文件缺了几行（旧版 push 把同主键重复行「后者覆盖」后丢了前面的行，登记的 n_lines／sha
     却还是整个文件的，2026-11-10 史記 anchors/04.jsonl），不报 sha 不符，按库里现有的行顺序还原（缺的行丢掉），登记进返回的
     ``repaired``；本机文件和库里登记的 sha 不同，下一次 push 会把它推回去修好库里的登记。
+
+    ``defer``：给了列表就不因个别文件还原后对不上（读的过程中有人在写）而整次作废：这些文件不写、路径记进 ``defer``，
+    由调用方增量补读（``workcopy._materialize``，CV0 12-01）。
 
     ``dest`` 下原有的同前缀目录先清空，保证不残留库里已经没有的文件。返回统计（``reused``＝用本机字节的文件数，
     ``fetched``＝向库要的文件数）。``reuse(相对路径)`` 给出本机现有的同路径文件（没有给 None）；
@@ -98,6 +101,13 @@ def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,
     img_stats = {}
     absent_shas: set[str] = set()
     img_err: list[BaseException] = []
+    if images and reuse is not None:
+        if cache is None:
+            from .._cv import BlobCache
+            cache = BlobCache()
+        linked = _seed_cache(images, reuse, cache)
+        if linked:
+            img_stats["seeded"] = linked
 
     def fetch_images() -> None:
         nonlocal img_stats
@@ -105,7 +115,7 @@ def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,
             for ext in sorted(by_ext):
                 st = cache.ensure(src, by_ext[ext], bucket=bucket, ext=ext)
                 absent_shas.update(st.get("missing", ()))
-                img_stats = {k: img_stats.get(k, 0) + v for k, v in st.items() if k != "missing"}
+                img_stats = {**img_stats, **{k: img_stats.get(k, 0) + v for k, v in st.items() if k != "missing"}}   # 留住 seeded
         except BaseException as e:               # noqa: BLE001 —— 回主线程再抛
             img_err.append(e)
 
@@ -119,7 +129,7 @@ def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,
         img_thread = threading.Thread(target=fetch_images, name="materialize-images", daemon=True)
         img_thread.start()
     try:
-        texts, reused, fetched, repaired = _texts(src, ws, files, reuse, repair_gaps)
+        texts, reused, fetched, repaired = _texts(src, ws, files, reuse, repair_gaps, defer)
     finally:
         if img_thread is not None:
             img_thread.join()
@@ -165,7 +175,7 @@ def materialize(src, ws: str, dest: str | Path, prefixes: tuple[str, ...] = (GS,
 
 #: 整文件表（files 等）按路径分批取，每批原文合计不超过这么多字节、不超过这么多个文件（2026-11-02）。
 #: files 表一行就是一整个文件：殿本线上单每份约 1.1 MB、字形库清单每份 3.4 MB，整表 512 行 180 MB。原先要的文件
-#: 超过 BY_PATH_MAX 就整表按 2000 行一页取，Worker 读挂（500）再减半重试——每试一次 Neon 都要把整页送一遍，
+#: 超过 BY_PATH_MAX 就整表按 2000 行一页取，Worker 读挂（500）再减半重试——每试一次库都要把整页送一遍，
 #: 10-31 起一天出流量 48 GB 的大头就在这里。按路径、按字节分批，只取要的，也不会读挂。
 WHOLE_BATCH_BYTES = 8 * 1024 * 1024
 WHOLE_BATCH_FILES = 100
@@ -200,7 +210,36 @@ def _whole_rows(src, tbl: str, ws: str, cols, need: list[str], files: dict):
         yield from src.rows(tbl, ws, cols=cols, src_path=b)
 
 
-def _texts(src, ws: str, files: dict, reuse, repair_gaps: bool = False) -> tuple[dict[str, bytes], int, int, list[str]]:
+def _seed_cache(images: dict[str, str], reuse, cache) -> int:
+    """图缓存里缺、本机现成副本里有同 sha 的图：硬链进缓存，就不用再向 R2 要（11-30，执行机 bench 冷拉全唐文
+    8.2 万张图约 3–10 分钟，而 ``~/.guji-data`` 里明明有；跑完一单存包后图缓存会被清，下一次又冷）。
+
+    只读本机文件：核过整文件 sha 才链，不改原文件；链不了（跨盘等）就跳过，照旧从 R2 取。缓存文件按 sha 只写一次，
+    之后只会被整个删掉，不会原地改写，所以和原文件共用一份数据没有串改的风险。返回链进去的张数。"""
+    n = 0
+    for p, sha in images.items():
+        if cache.has(sha):
+            continue
+        local = reuse(p)
+        if local is None:
+            continue
+        try:
+            if sha256(Path(local).read_bytes()) != sha:
+                continue
+            dst = cache.path(sha)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(f".{dst.name}.link{os.getpid()}")
+            tmp.unlink(missing_ok=True)
+            os.link(local, tmp)
+            tmp.replace(dst)
+            n += 1
+        except OSError:
+            continue
+    return n
+
+
+def _texts(src, ws: str, files: dict, reuse, repair_gaps: bool = False,
+           defer: list[str] | None = None) -> tuple[dict[str, bytes], int, int, list[str]]:
     """``source_files`` 登记的文本文件逐个还原（本机同 sha 的直接用），整文件核 sha。返回 (文本, 复用数, 向库要的数)。"""
     by_tbl: dict[str, list[str]] = defaultdict(list)
     for p, f in files.items():
@@ -229,7 +268,9 @@ def _texts(src, ws: str, files: dict, reuse, repair_gaps: bool = False) -> tuple
             continue
         fetched += len(need)
         want = set(need)
-        cols = WHOLE_COLS if tbl in WHOLE_TABLES else LINE_COLS
+        spec = TABLES.get(tbl)
+        kcols = spec.key if spec is not None and spec.key_ordered else ()
+        cols = WHOLE_COLS if tbl in WHOLE_TABLES else LINE_COLS + tuple(c for c in kcols if c not in LINE_COLS)
         if tbl in WHOLE_TABLES:
             rows = _whole_rows(src, tbl, ws, cols, need, files)
         else:
@@ -241,16 +282,40 @@ def _texts(src, ws: str, files: dict, reuse, repair_gaps: bool = False) -> tuple
                     texts[r["src_path"]] = r["raw"].encode("utf-8")
             continue
         lines: dict[str, dict[int, str]] = defaultdict(dict)
+        by_key: dict[str, list[tuple[tuple, str]]] = defaultdict(list)
         for r in rows:
             if r["src_path"] in want:
                 lines[r["src_path"]][int(r["src_line"])] = r["raw"]
+                if kcols:
+                    by_key[r["src_path"]].append((tuple(str(r[c]) for c in kcols), r["raw"]))
         for p in need:
             f = files[p]
             have = lines.get(p, {})
             n = int(f["n_lines"])
+            if kcols:
+                # 按主键排的文件：导入不推「只是行号变了」，库里行号可能过时，先按主键排回，sha 对上就用
+                keyed = [raw for _, raw in sorted(by_key.get(p, []))]
+                b = ("\n".join(keyed) + ("\n" if f["final_newline"] and keyed else "")).encode("utf-8")
+                if len(b) == int(f["bytes"]) and sha256(b) == f["sha256"]:
+                    texts[p] = b
+                    continue
             extra = [i for i in have if i >= n]
+            if extra and len(have) == n:
+                # 中间删过行、导入只删不重排行号（行号空洞＋末尾超出 n_lines）：按行号紧排，sha 对上就是原文
+                # （殿本 instances/vol01.jsonl 11-26：空洞 8789/12708/12709，超出 14658–14660，紧排后逐字节相同）
+                keep = [have[i] for i in sorted(have)]
+                b = ("\n".join(keep) + ("\n" if f["final_newline"] and keep else "")).encode("utf-8")
+                if len(b) == int(f["bytes"]) and sha256(b) == f["sha256"]:
+                    texts[p] = b
+                    continue
+            if extra and defer is not None:
+                defer.append(p)
+                continue
             if extra:
                 raise MaterializeError(f"{p}: 库里有超出 n_lines 的行 {sorted(extra)[:5]}")
+            if tbl == "file_chunks":                    # 块直接拼回，不加换行（GM4 11-27）
+                texts[p] = "".join(have.get(i, "") for i in range(n)).encode("utf-8")
+                continue
             text = "\n".join(have.get(i, "") for i in range(n)) + ("\n" if f["final_newline"] else "")
             texts[p] = text.encode("utf-8")
             if repair_gaps and len(have) < n and sha256(texts[p]) != f["sha256"]:
@@ -262,6 +327,10 @@ def _texts(src, ws: str, files: dict, reuse, repair_gaps: bool = False) -> tuple
     bad = [p for p, b in texts.items() if p not in skip_check
            and (sha256(b) != files[p]["sha256"] or len(b) != int(files[p]["bytes"]))]
     missing = [p for p, f in files.items() if f["tbl"] not in BLOB_TABLES and p not in texts]
-    if bad or missing:
+    if (bad or missing) and defer is not None:
+        for p in bad:
+            texts.pop(p, None)
+        defer.extend(sorted(set(bad) | set(missing)))
+    elif bad or missing:
         raise MaterializeError(f"还原后 sha 不符 {len(bad)} 个（如 {bad[:3]}），缺 {len(missing)} 个（如 {missing[:3]}）")
     return texts, reused, fetched, repaired

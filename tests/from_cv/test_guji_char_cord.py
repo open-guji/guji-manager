@@ -12,20 +12,17 @@ lines.md 逐字相同**（cv、lines 两种格位口径都是）；lines 口径�
 """
 from __future__ import annotations
 
-from cv_paths import CV_REPO  # cv 仓根（本测试从 cv tests/ 搬来）
 import copy
 import json
-import sys
 from pathlib import Path
 
 import pytest
 from test_guji_format import _second_page, page  # noqa: F401 — page 是 fixture
-from test_guji_page_format import BOOK, META, PAGE, _write
+from test_guji_page_format import BOOK, META, PAGE, _book_ws, _write
 
 from guji_manager.formats import guji_char_cord as cc
 from guji_manager.formats import guji_format as gf
 
-sys.path.insert(0, str(CV_REPO / "scripts"))   # 两个入口脚本
 
 
 def _cells(char):
@@ -201,10 +198,34 @@ def test_guess_c_needs_char_v02():
 
 def test_report_roundtrip_with_guess_c():
     """导出器的往返核对：9.1 的 lines.md 写 □{guess=X}，char 里是 guess_c——要认作一致。"""
-    from convert_pages_to_char_cord import report
+    from guji_manager.output.char_cord_report import report
     files, _ = cc.from_pages_json(_pj(), version="1.0.0")
     assert report(files, LINES_MD) == 0
     assert report(files, LINES_MD.replace("□{guess=春}", "□{guess=夏}")) == 1
+
+
+def test_half_jz_lacuna_is_refused():
+    """单边夹注整段阙文（全唐文 030 p92 列 2：整格空白被切成只有 2a）→ 导出器报出来（只提示）；有字的单边夹注（手造页的「注」
+    只有左、book-text 里常见的奇数字小注末行只有右）、成对的夹注里有阙文，都不拦。"""
+    from guji_manager.output.char_cord_report import report
+    files, _ = cc.from_pages_json(_pj(), version="1.0.0")
+    assert cc.half_jz_lacuna(files["003.char.json"]) == []
+    assert report(files, LINES_MD) == 0
+
+    def col(*cells):
+        return {"pages": [{"page": 92, "columns": [{"col": 2, "cells": list(cells)}]}]}
+    lac = {"c": "□", "lacuna": True}
+    assert cc.half_jz_lacuna(col({"a": "92:2:1", "c": "甲"}, {"a": "92:2:2a", **lac}, {"a": "92:2:4", "c": "乙"})) == [
+        "p92 列 2 92:2:2a：只有右（sub=a）半边、整段阙文"]
+    assert cc.half_jz_lacuna(col({"a": "92:2:2b", **lac}))[0].endswith("只有左（sub=b）半边、整段阙文")
+    assert cc.half_jz_lacuna(col({"a": "92:2:2a", "c": "二"})) == []                       # 有字的单边：正当版式
+    assert cc.half_jz_lacuna(col({"a": "92:2:2a", **lac}, {"a": "92:2:3a", "c": "二"})) == []   # 段里有字
+    assert cc.half_jz_lacuna(col({"a": "92:2:2a", **lac}, {"a": "92:2:2b", **lac})) == []       # 成对
+    bad = copy.deepcopy(files)
+    c = next(c for c in _cells(bad["003.char.json"]) if c["c"] == "注")
+    c.update(c="□", lacuna=True)
+    assert cc.half_jz_lacuna_runs(bad["003.char.json"])[0][1] == [c["a"]]
+    assert report(bad) == 0          # 只提示、不算不过（GM4 12-03：039:66:6:1a 是半格有字没认出）；land 时要求在待审条目里
 
 
 def test_lines_keys_refuse_multi_char():
@@ -262,7 +283,7 @@ def test_dumps_one_cell_per_line(tmp_path):
 # ───────────────────────── 两个入口 ─────────────────────────
 
 def test_convert_script(tmp_path, legacy):
-    from convert_pages_to_char_cord import main
+    from guji_manager.output.char_cord_report import main
     paths = gf.write_files(legacy, tmp_path / "old")
     d = {p.name: p for p in paths}
     args = ["--pages-json", str(d["002.pages.json"]), "--zi", str(d["002.zi.json"]), "--norm", str(d["002.norm.json"]),
@@ -274,8 +295,10 @@ def test_convert_script(tmp_path, legacy):
     assert main(args) == 1                                                 # 往返对不上要报
 
 
-def test_exporter_char_cord(tmp_path):
-    from export_guji_format import main
+def test_exporter_char_cord(tmp_path, monkeypatch):
+    from guji_manager.output.guji_format_export import main
+    gap = {"after_page": PAGE, "what": "卷一叶三", "kind": "原书缺"}
+    _book_ws(tmp_path, monkeypatch, gaps=[gap])
 
     from open_guji_cv.products.store import ProductStore
     st = ProductStore(tmp_path / "products")
@@ -288,11 +311,14 @@ def test_exporter_char_cord(tmp_path):
     with pytest.raises(SystemExit):                                          # char-cord 不给版本号就拒（GUJI-679）
         main(base + ["--out", str(tmp_path / "nover"), "--format", "char-cord"])
     assert main(base + ["--out", str(tmp_path / "new"), "--format", "char-cord", "--text-version", "0.1.3"]) == 0
-    assert sorted(p.name for p in (tmp_path / "new").iterdir()) == ["002.char.json", "002.cord.json", "002.norm.json"]
+    assert sorted(p.name for p in (tmp_path / "new").iterdir()) == [
+        "002.char.json", "002.cord.json", "002.gaps.json", "002.norm.json"]
+    gaps = json.loads((tmp_path / "new" / "002.gaps.json").read_text(encoding="utf-8"))  # 册 yaml 的缺页旁挂出来
+    assert [(g["after_page"], g["what"]) for g in gaps["gaps"]] == [(PAGE, "卷一叶三")]
     char = json.loads((tmp_path / "new" / "002.char.json").read_text(encoding="utf-8"))
     assert char["version"] == "0.1.3"
     old = sorted(p.name for p in (tmp_path / "old").iterdir())               # 旧形态照出、不受影响
-    assert old == [f"002.{k}" for k in ("lines.md", "norm.json", "pages.json", "proof.json", "zi.json")]
+    assert old == [f"002.{k}" for k in ("gaps.json", "lines.md", "norm.json", "pages.json", "proof.json", "zi.json")]
     assert cc.char_to_lines_md(char) == (tmp_path / "old" / "002.lines.md").read_text(encoding="utf-8")
 
 
@@ -353,3 +379,100 @@ def test_first_choice_order():
     assert cc.first_choice({"alt": [{"c": "丁"}]}) == ("丁", "alt")
     assert cc.first_choice({"ctx": {"c": "戊"}}) == ("戊", "ctx")
     assert cc.first_choice({}) == (None, "none")
+
+
+# ── 字格永久编号 u（char v0.6、norm v0.3；T2 2026-11-24）──
+
+def test_uids_write_u_and_v06():
+    """给了身份账的 u：每格写 u（紧跟 a、c）、顶层 u_max／u_retired、$schema v0.6；过 v0.6 schema；分行稿不变。"""
+    pj = _pj(True)
+    base, _ = cc.from_pages_json(pj, version="1.0.0")
+    cv_as = [c["a"] for p in pj["pages"] for c in p["cells"]]
+    umap = {a: 10 + i for i, a in enumerate(cv_as)}
+    files, rep = cc.from_pages_json(pj, version="1.0.0", uids={"map": umap, "u_max": 99, "u_retired": [{"u": 5, "gone": True}]})
+    char = files["003.char.json"]
+    assert char["$schema"] == cc.CHAR_SCHEMA_URL_V06 and char["u_max"] == 99 and char["u_retired"] == [{"u": 5, "gone": True}]
+    assert cc.validate(char, "char") == []
+    cells = _cells(char)
+    assert [c["u"] for c in cells] == [umap[a] for a in cv_as]
+    assert all(list(c)[:3] == ["a", "c", "u"] for c in cells)
+    assert cc.char_to_lines_md(char) == cc.char_to_lines_md(base["003.char.json"])
+    import copy
+    want = copy.deepcopy(base["003.cord.json"])
+    for p in want["pages"]:
+        for c in p.get("cells") or []:
+            c.pop("id", None)                    # 有身份账时 cord 不存 u、也不再存 CV 格 id（book-text fa159dfb）
+    assert files["003.cord.json"] == want
+    assert rep.get("u_dropped") == []
+
+
+def test_uids_retired_into_missing_target_becomes_gone():
+    """作废号 into 的目标 u 不在本次 char 里（身份账有、产物没出这格）→ 降成 {u, gone}，记进报告；目标在的照旧（史記 01，11-25）。"""
+    pj = _pj(True)
+    cv_as = [c["a"] for p in pj["pages"] for c in p["cells"]]
+    umap = {a: 10 + i for i, a in enumerate(cv_as)}
+    ret = [{"u": 3, "into": 10}, {"u": 4, "into": 999}, {"u": 5, "gone": True}]
+    files, rep = cc.from_pages_json(pj, version="1.0.0", uids={"map": umap, "u_max": 999, "u_retired": ret})
+    char = files["003.char.json"]
+    assert char["u_retired"] == [{"u": 3, "into": 10}, {"u": 4, "gone": True}, {"u": 5, "gone": True}]
+    assert rep["u_retired_dangling"] == [{"u": 4, "into": 999}]
+    assert ret[1] == {"u": 4, "into": 999}          # 不改入参
+    assert cc.validate(char, "char") == []
+
+
+def test_uids_prev_char_keeps_u_continuity():
+    """旧版 char 有、本次没导出、作废表里也没有的 u → 补 {u, gone}；旧版作废的照抄；没导出的页不算（史記 18，11-26）。"""
+    pj = _pj(True)
+    cv_as = [c["a"] for p in pj["pages"] for c in p["cells"]]
+    umap = {a: 10 + i for i, a in enumerate(cv_as)}
+    pg = pj["pages"][0]["page"]
+    pg = pg["index"] if isinstance(pg, dict) else pg
+    prev = {"u_retired": [{"u": 2, "gone": True}, {"u": 4, "into": 10}, {"u": 5, "gone": True}],
+            "pages": [{"page": pg, "columns": [{"col": 1, "cells": [{"a": "x", "c": "唐", "u": 7}, {"a": "y", "c": "國", "u": 10}]}]},
+                      {"page": 9999, "columns": [{"col": 1, "cells": [{"a": "z", "c": "史", "u": 8}]}]}]}
+    files, rep = cc.from_pages_json(pj, version="1.0.0", prev_char=prev,
+                                    uids={"map": umap, "u_max": 99, "u_retired": [{"u": 3, "into": 10}, {"u": 5, "gone": True}]})
+    char = files["003.char.json"]
+    assert char["u_retired"] == [{"u": 2, "gone": True}, {"u": 3, "into": 10}, {"u": 4, "into": 10},
+                                 {"u": 5, "gone": True}, {"u": 7, "gone": True}]
+    assert rep["u_unexported"] == [7] and rep["u_revived"] == []          # u8 在没导出的页上，不动
+    assert cc.validate(char, "char") == []
+    _, rep2 = cc.from_pages_json(pj, version="1.0.0", prev_char={"u_retired": [{"u": 10, "gone": True}], "pages": []},
+                                 uids={"map": umap, "u_max": 99, "u_retired": []})
+    assert rep2["u_revived"] == [10]
+    files3, _ = cc.from_pages_json(pj, version="1.0.0", uids={"map": umap, "u_max": 99, "u_retired": []})
+    assert "u_retired" not in files3["003.char.json"]                      # 不给 prev_char、账上无作废：照旧不写
+
+
+def test_uids_absent_is_byte_identical():
+    a, _ = cc.from_pages_json(_pj(True), version="1.0.0")
+    b, _ = cc.from_pages_json(_pj(True), version="1.0.0", uids=None)
+    assert cc.dumps(a["003.char.json"]) == cc.dumps(b["003.char.json"]) and "u_max" not in a["003.char.json"]
+    assert a["003.norm.json"] == b["003.norm.json"]
+
+
+def test_uids_missing_cell_refuses():
+    pj = _pj(True)
+    umap = {c["a"]: 1 + i for i, c in enumerate(pj["pages"][0]["cells"][1:])}
+    with pytest.raises(ValueError, match="没有 u"):
+        cc.from_pages_json(pj, version="1.0.0", uids={"map": umap, "u_max": 50})
+
+
+def test_uids_norm_v03(legacy):
+    pj = legacy["002.pages.json"]
+    cv_as = [c["a"] for p in pj["pages"] for c in p["cells"]]
+    umap = {a: 1 + i for i, a in enumerate(cv_as)}
+    files, _ = cc.from_pages_json(pj, zi=legacy["002.zi.json"], norm=legacy["002.norm.json"], keys="cv",
+                                  uids={"map": umap, "u_max": len(cv_as)})
+    norm = files["002.norm.json"]
+    assert norm["items"], "夹具要有规范层条目"
+    assert norm["$schema"] == cc.NORM_SCHEMA_URL_V03 and "schema" not in norm
+    by_a = {c["a"]: c["u"] for c in _cells(files["002.char.json"])}
+    assert all(n["u"] == by_a[n["a"]] for n in norm["items"])
+    assert cc.validate(norm, "norm") == []
+
+
+def test_first_choice_skips_placeholders():
+    assert cc.first_choice({"lib_top": [{"c": "〓"}], "alt": [{"c": "▣"}, {"c": "纏"}]}) == ("纏", "alt")
+    assert cc.first_choice({"ref": {"c": "〓"}, "lib_top": [{"c": "▣"}], "ctx": {"c": "却"}}) == ("却", "ctx")
+    assert cc.first_choice({"stale": {"c": "〓"}, "refc": "▣", "lib_top": [{"c": "□"}], "alt": [{"c": "〓"}]}) == (None, "none")

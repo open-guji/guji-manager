@@ -1,4 +1,4 @@
-"""`guji pending`：待审条目（一格一条，设计 doc/00-总览/设计-待审条目化.md）。
+"""`guji pending`：待审条目（一格一条，设计 doc/4-反馈迭代/设计-待审条目化.md）。
 
     guji pending ls vol04 -w <工作区> [--state open|withdrawn|resolved|closed|all] [--json]
     guji pending show vol04 <条目 id 或格号> -w <工作区>          # 当前版本与全部改动记录
@@ -10,11 +10,14 @@
     guji pending import vol04 -w <工作区>                         # 从现行整张单导入（可重复执行，只动有变化的）
     guji pending reconcile vol04 --sheet <新出的 pending.json> [--fps <格号→指纹.json>] --src rev:<rev> -w <工作区>
                                                                   # 机器一轮：按新单逐格比，只动有变化的条目
-    guji pending export vol04 -w <工作区> [--out <文件>]          # 条目 → 整张 pending.json（缺省写回中心库的那份）
+    guji pending cands vol04 --cards <vol04.cards.cands.json> -w <工作区>   # 把 `guji audit cands` 的候选列表 cands/1 并进开着的条目（只追加新 ver）
+    guji pending notes vol04 -w <工作区> [--dry-run]              # 按（册，u）把中心库 ai_notes 的 AI 摘要重挂到开着的条目（notes 后写、没再 land 的册）
+    guji pending audit vol04 -w <工作区> [--sheet <候选单.json>] [--norm <码位归一.json>]
+                                                                  # 单子体检：不该进判字单的格（机器无字当推翻人裁、失效旧人裁当被推翻、
+                                                                  # 锚点格混在判字单…）；有「拦」的类退出码 1。republish push 上线前也跑它
 
-改条目、导出之后跑 `guji db sync -w <工作区>`；加 `--sync` 顺带同步并触发网站 proofing-sync（只发这一章）；
-加 `--kv` 同步后直接把整张单写进网站 KV（/api/pending，需 CELLREVIEW_TOKEN；单里的图都已在 COS 才走这条，否则退回 --sync）。
-人改条目缺省同时导出整张单（网站照旧按整张单读），`--no-export` 不导。
+改条目之后跑 `guji db sync -w <工作区>`；加 `--sync` 顺带同步并触发网站 proofing-sync（只发这一章）；
+整张单已撤（11-28）：条目是唯一真源，不再导出整张 pending.json，网站由条目现拼。
 条目文件在数据目录 `feedback/lists/pending/<书>/<章>.items.jsonl`（只追加），随 `guji db sync` 进中心库。
 """
 from __future__ import annotations
@@ -25,7 +28,6 @@ import os
 import shutil
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 from .review import pending_items as P
@@ -34,9 +36,9 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile、导出")
-    p.add_argument("action", choices=["ls", "show", "withdraw", "restore", "note", "set", "add", "resolve",
-                                      "import", "reconcile", "export"])
+    p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
+    p.add_argument("action", choices=["ls", "show", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
+                                      "notes", "import", "reconcile", "audit"])
     p.add_argument("book", help="册号（如 vol04）")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
     p.add_argument("--text-id", default=None, help="book-text 书 id（缺省取工作区目录名 <id>-<书名> 的 id）")
@@ -51,16 +53,13 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--field", action="append", default=[], help="set：键=JSON 值")
     p.add_argument("--src", default=None, help="add／reconcile：来源（rev:<rev>、pack:<标签>、script:<名>…）")
     p.add_argument("--event", default="", help="resolve：落成的人裁事件 id")
+    p.add_argument("--pipeline", default=None, help="cands：管线（缺省同 `guji audit`）")
+    p.add_argument("--cards", default=None, help="cands：并入现成的 `guji audit cands` 输出；不给就对本章开着的条目现算")
     p.add_argument("--sheet", default=None, help="reconcile：新出的整张 pending.json")
     p.add_argument("--fps", default=None, help="reconcile：{格号: 图块指纹} 的 json")
+    p.add_argument("--norm", default=None, help="audit：码位归一表 json {另一码位: 本书码位}")
     p.add_argument("--keep-missing", action="store_true", help="reconcile：新单上没有的开着条目不关")
-    p.add_argument("--out", default=None, help="export：写到这里（缺省写回数据目录的整张单）")
-    p.add_argument("--no-export", action="store_true", help="人改条目后不重导整张单")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
-    p.add_argument("--kv", action="store_true",
-                   help="改完 guji db sync，再把整张单直接写进网站 KV（/api/pending，15 秒内读者可见，不跑 workflow、不等 CDN）；"
-                        "单里有图还不在 COS 上，或没令牌／写失败，就退回 --sync 的做法")
-    p.add_argument("--token-env", default="CELLREVIEW_TOKEN", help="--kv：网站管理令牌所在环境变量（缺省 CELLREVIEW_TOKEN）")
     p.add_argument("--dry-run", action="store_true", help="只看结果，不写")
 
 
@@ -93,67 +92,9 @@ def _brief(r: dict) -> str:
     return f"{r['id']}\t{r['cell']}\t{r['state']}\tv{r['ver']}\t{why}{extra}"
 
 
-SITE = "https://www.openguji.com"
-DATA = "https://data.openguji.com"
-_UA = {"User-Agent": "open-guji-cv/pending"}   # 站点拒收 urllib 缺省 UA
-
-
-def missing_sprites(doc: dict, text_id: str, chapter: str, data: str = DATA, opener=urllib.request.urlopen) -> list[str]:
-    """单头 sprites[] 里还不在 COS（读者取不到）的图名。数据域名对没进缓存的图 HEAD 回 403，所以用 GET 首字节。"""
-    out = []
-    for e in doc.get("sprites") or []:
-        name = e.get("name") if isinstance(e, dict) else None
-        if not name:
-            continue
-        req = urllib.request.Request(f"{data}/proof/{text_id}/{chapter}/{name}", headers={**_UA, "Range": "bytes=0-0"})
-        try:
-            with opener(req, timeout=30) as r:
-                r.read(1)
-        except Exception:
-            out.append(name)
-    return out
-
-
-def kv_put(doc: dict, text_id: str, chapter: str, token: str, site: str = SITE, opener=urllib.request.urlopen) -> dict:
-    """POST /api/pending op=put；失败抛异常。"""
-    body = json.dumps({"op": "put", "book": text_id, "vol": chapter, "doc": doc}, ensure_ascii=False).encode()
-    req = urllib.request.Request(f"{site}/api/pending", data=body, method="POST",
-                                 headers={**_UA, "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    with opener(req, timeout=60) as r:
-        d = json.load(r)
-    if not d.get("success"):
-        raise RuntimeError(d.get("error") or str(d))
-    return d
-
-
-def _publish_kv(a, ws: Path | None, chapter: str, data: Path) -> bool:
-    """--kv：整张单直接写网站 KV。返回是否已写成；没写成由调用方退回 proofing-sync。"""
-    tok = os.environ.get(a.token_env)
-    if not tok:
-        print(f"⚠ 没有环境变量 {a.token_env}（网站管理令牌），退回 proofing-sync 发布")
-        return False
-    text_id = a.text_id_resolved
-    sheet = P.sheet_path(data, text_id, chapter)
-    if not sheet.exists():
-        print(f"⚠ 没有整张单 {sheet}，退回 proofing-sync 发布")
-        return False
-    doc = json.loads(sheet.read_text(encoding="utf-8"))
-    miss = missing_sprites(doc, text_id, chapter)
-    if miss:
-        print(f"ⓘ 单里 {len(miss)} 张图还不在 COS（{miss[0]} 等），先走 proofing-sync 把图传上去")
-        return False
-    try:
-        r = kv_put(doc, text_id, chapter, tok)
-    except Exception as e:
-        print(f"⚠ 写网站 KV 失败（{e}），退回 proofing-sync 发布")
-        return False
-    print(f"✓ 已写网站 KV：{text_id}/{chapter} rev {r.get('rev')}，{r.get('cells')} 格（约 15 秒内读者可见）")
-    return True
 
 
 def _publish(a, ws: Path | None, chapter: str, data: Path | None = None) -> None:
-    if getattr(a, "kv", False):
-        a.sync = True   # --kv 先 db sync（中心库是真源），KV 写成了就不再触发网站 workflow
     if not a.sync:
         print(f"还要：guji db sync -w {ws or '<工作区>'}（加 --sync 会顺带触发网站发布这一章）")
         return
@@ -165,8 +106,6 @@ def _publish(a, ws: Path | None, chapter: str, data: Path | None = None) -> None
     if p.returncode:
         print("✗ guji db sync 失败，没触发网站发布")
         return
-    if getattr(a, "kv", False) and data is not None and _publish_kv(a, ws, chapter, data):
-        return
     if not shutil.which("gh"):
         print("⚠ 没有 gh：网站等每日定时发布，或手动跑 proofing-sync.yml")
         return
@@ -176,20 +115,40 @@ def _publish(a, ws: Path | None, chapter: str, data: Path | None = None) -> None
         subprocess.run(base)
 
 
-def export(store: P.ItemStore, data: Path, out: Path | None = None) -> Path:
-    """条目 → 整张单，写回（单头取现行那份）。"""
-    sheet = P.sheet_path(data, store.text_id, store.chapter)
-    head = json.loads(sheet.read_text(encoding="utf-8")) if sheet.exists() else {}
-    doc = P.export_sheet(store, head)
-    dst = Path(out) if out else sheet
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    return dst
+def _audit(a, data: Path, text_id: str, chapter: str) -> int:
+    from .review import sheet_audit as SA
+    src = Path(a.sheet) if a.sheet else P.sheet_path(data, text_id, chapter)
+    if not src.exists():
+        sys.exit(f"✗ 没有单子：{src}")
+    norm = json.loads(Path(a.norm).read_text(encoding="utf-8")) if a.norm else None
+    doc = json.loads(src.read_text(encoding="utf-8"))
+    fs = SA.audit_sheet(doc, norm)
+    for f in fs:
+        print(f.line())
+    n = SA.summary(fs)
+    print(f"# {a.book} {doc.get('rev', '?')}：判字单 {len(doc.get('cells') or [])} 格，另有锚点格 {len(doc.get('anchor_cells') or [])}；"
+          + ("、".join(f"{k} {v}" for k, v in n.items()) if n else "体检通过"))
+    return 1 if any(f.block for f in fs) else 0
+
+
+def _item_us(a, doc: dict) -> dict[str, int] | None:
+    """册有字格身份账：单上各格 → u（开／对条目时盖 u；11-26 史記 r2 换单开的 304 条没 u）。没账或读不到 → None（照旧认单上自带的 u）。"""
+    book = getattr(a, "book", None)
+    if not book:
+        return None
+    from .u_stamp import u_map_lenient
+    us, miss = u_map_lenient(book, [c.get("cell") or "" for c in doc.get("cells") or []])
+    if miss:
+        print(f"⚠ {book} 现行身份账里没有 {len(miss)} 格（如 {miss[:3]}），这几条不盖 u；切字后没入账就先 guji uid advance {book}",
+              file=sys.stderr)
+    return us or None
 
 
 def cmd_pending(a) -> int:
     data, text_id, chapter, ws = _loc(a)
     a.text_id_resolved = text_id
+    if a.action == "audit":
+        return _audit(a, data, text_id, chapter)
     store = P.ItemStore.open(data, text_id, chapter)
     by = a.by or os.environ.get("GUJI_ACTOR", "")
     act = a.action
@@ -220,13 +179,16 @@ def cmd_pending(a) -> int:
             sheet = P.sheet_path(data, text_id, chapter)
             if not sheet.exists():
                 sys.exit(f"✗ 没有现行单：{sheet}")
-            res = P.import_sheet(store, json.loads(sheet.read_text(encoding="utf-8")), by=by, fps=fps)
+            doc = json.loads(sheet.read_text(encoding="utf-8"))
+            us = _item_us(a, doc)
+            res = P.import_sheet(store, doc, by=by, fps=fps, us=us)
         else:
             if not a.sheet:
                 sys.exit("✗ reconcile 要 --sheet <新出的 pending.json>")
             doc = json.loads(Path(a.sheet).read_text(encoding="utf-8"))
-            res = P.reconcile(store, doc.get("cells") or [], src=a.src or f"rev:{doc.get('rev') or '?'}", fps=fps,
-                              by=by, close_missing=not a.keep_missing)
+            us = _item_us(a, doc)
+            res = P.reconcile(store, doc.get("cells") or [], src=a.src or "pipeline", fps=fps,
+                              by=by, close_missing=not a.keep_missing, us=us)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
         if res.get("撤下仍判待审"):
             print(f"ⓘ 人工撤下、机器仍判待审 {len(res['撤下仍判待审'])} 格（保持撤下）：{' '.join(res['撤下仍判待审'][:20])}")
@@ -236,22 +198,40 @@ def cmd_pending(a) -> int:
             print("（--dry-run，没写）")
             return 0
         print(f"条目追加 {store.save()} 行 → {store.path}")
-        if act == "reconcile" or not a.no_export:
-            head_src = Path(a.sheet) if act == "reconcile" else None
-            sheet = P.sheet_path(data, text_id, chapter)
-            if head_src is not None:
-                head = json.loads(head_src.read_text(encoding="utf-8"))
-                doc = P.export_sheet(store, head)
-                dst = Path(a.out) if a.out else sheet
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-            else:
-                dst = export(store, data, a.out)
-            print(f"整张单 → {dst}")
         _publish(a, ws, chapter, data)
         return 0
-    if act == "export":
-        print(f"整张单 → {export(store, data, a.out)}")
+    if act == "notes":
+        from .review.dian_trace import load_book_notes
+        from .review.notes_merge import merge_notes
+        idx = load_book_notes(data / "feedback" / "notes", a.book)
+        res = merge_notes(store, idx, a.book, by=by or "script:notes-merge", why=a.why or "重挂 ai_notes AI 分析摘要")
+        print(f"{a.book} {text_id}/{chapter}：notes {len({id(v) for v in idx.values()})} 行；"
+              + "、".join(f"{k} {v}" for k, v in res.items()))
+        if a.dry_run:
+            print("（--dry-run，没写）")
+            return 0
+        print(f"条目追加 {store.save()} 行 → {store.path}")
+        _publish(a, ws, chapter, data)
+        return 0
+    if act == "cands":
+        from .review.cands_merge import merge_cands
+        if a.cards:
+            doc = json.loads(Path(a.cards).read_text(encoding="utf-8"))
+            cards = doc["cards"] if isinstance(doc, dict) else doc
+        else:
+            # 缺省：对本章开着的条目现算（要工作区、该册 main 包、r5 全字表向量包：guji cache pull-rare-index）
+            from .review.cands_attach import attach, cands_for_cards, cards_of_items
+            from ._cv import cli_v2
+            eng = cli_v2._engine(a.book, a.pipeline or cli_v2.DEFAULT_PIPELINE, quiet=True)
+            cards = cards_of_items(a.book, store.by_state("open"))
+            attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
+        res = merge_cands(store, cards, by=by or "script:cands-merge",
+                          why=a.why or "补候选字 cands/1（CV3）")
+        print(f"{a.book} {text_id}/{chapter}：" + "、".join(f"{k} {v}" for k, v in res.items()))
+        if a.dry_run:
+            print("（--dry-run，没写）")
+            return 0
+        print(f"条目追加 {store.save()} 行 → {store.path}")
         _publish(a, ws, chapter, data)
         return 0
     # 人工操作
@@ -285,8 +265,6 @@ def cmd_pending(a) -> int:
         print("（--dry-run，没写）")
         return 0
     store.save()
-    if not a.no_export:
-        print(f"整张单 → {export(store, data)}")
     _publish(a, ws, chapter, data)
     return 0
 

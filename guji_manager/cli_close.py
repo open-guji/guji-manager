@@ -14,7 +14,7 @@ from ._cv import ops_prep as prep
 
 
 def cmd_close_check(args) -> None:
-    """一册书交付前逐项体检（只读）。标准见 doc/runbook/整理一册书.md 第五节。"""
+    """一册书交付前逐项体检（只读）。标准见 cv doc/archive/runbook/整理一册书.md 第五节。"""
     from ._cv import workspace_root, reports_root
     from .ops import close_check as CC
     eng = cli_v2._engine(args.book, args.pipeline, quiet=True)
@@ -148,20 +148,64 @@ def cmd_audit(args) -> None:
                     if ln.strip() and not ln.lstrip().startswith("#")}
             want = {w if w.startswith(f"{book}:") else f"{book}:{w}" for w in want}
             todo += [c for c in cs if c.get("admit") and c.get("id") in want]
+            # 没有卡片的格（手工加格、切分之外的点名格）：按格图直接算——合成一张只带格位的卡，alt 只看字块图
+            import re
+            have = {c.get("id") for c in cs}
+            for w in sorted(want - have):
+                m = re.fullmatch(rf"{re.escape(book)}:(\d+):(\d+):(\d+)([a-z]*)", w)
+                if not m:
+                    continue
+                card = {"id": w, "cell": w.split(":", 1)[1], "page": int(m[1]), "col": int(m[2]), "slot": int(m[3]),
+                        "sub": m[4], "admit": True, "synthetic": True}
+                cs.append(card)
+                todo.append(card)
         if args.reviewed:
             # 人裁过的格也算（它们多已放行、不在待审里）：给 alt-eval 拿历史人裁量真实命中，不进待审单
             from ._cv import human_chars
             done = human_chars(book)
             todo += [c for c in cs if c.get("admit") and c.get("id") in done]
+        from .review.alt_cands import TemplateBank
+        if todo and not TemplateBank().available:
+            print(f"✗ {book} 相似字模型不可用（缺 torch 或 glyph_sim_qtw_v2 checkpoint）：不出卡片，别当成没有相似字", file=sys.stderr)
+            sys.exit(1)
         zi = ZiCache(Path(args.zi_cache) if args.zi_cache else None, fetch=args.fetch_zi)
         alt = alt_for_cards(book, todo, k=args.k or ALT_K, zi=zi, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr))
         n = attach(cs, alt)
+        lacking = [c["id"] for c in todo if not c.get("alt")]
+        if todo and lacking and len(lacking) == len(todo):
+            print(f"✗ {book} 待审 {len(todo)} 格一格相似字都没出：缺书影源（先 source pull 取原图）或字块图取不到，不写卡片文件", file=sys.stderr)
+            sys.exit(1)
+        if lacking:
+            print(f"⚠ {book} 有 {len(lacking)} 格没出相似字（取不到字块图？）：{lacking[:8]}", file=sys.stderr)
         dst = Path(args.cards_out) if args.cards_out else out_dir / f"{book}.cards.alt.json"
         dst.write_text(json.dumps(cs, ensure_ascii=False), encoding="utf-8")
         print(f"{book} 相似字：待审 {len(todo)} 格，出 alt {n} 格（字统网新取 {zi.n_fetched} 字）→ {dst}")
         if todo and not n:
             # 一格都没出多半是环境问题（缺 torch／checkpoint、取不到字块图），不能让下游照出一张没有相似字的单子
             print(f"✗ {book} 待审 {len(todo)} 格一格相似字都没出，见上面的原因", file=sys.stderr); sys.exit(1)
+    elif args.action == "cands":
+        # 给待审卡现算 cands/1（review/cands_attach.py）：3c 按图候选＋4b 上下文排序，与产线新步骤同一份算法，
+        # 不重跑整册；--cards 可接 `audit alt` 的输出（同卡并存 alt 与 cands），再交 pending_list.py --cards 并进 pending.json。
+        from .review.cands_attach import attach, cands_for_cards
+        if args.cards:
+            doc = json.loads(Path(args.cards).read_text(encoding="utf-8"))
+            cs = doc["cards"] if isinstance(doc, dict) else doc
+        else:
+            from .review.cards import cards
+            cs = cards(book, "all", limit=10 ** 7, only="all", store=eng.store, gate_cut=False,
+                       skip_decided=False, cls="*")["cards"]
+        todo = [c for c in cs if not c.get("admit")]
+        if not todo:
+            print(f"{book} 没有待审卡，不出 cands")
+            return
+        res = cands_for_cards(book, todo, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr))
+        n = attach(cs, res)
+        dst = Path(args.cards_out) if args.cards_out else out_dir / f"{book}.cards.cands.json"
+        dst.write_text(json.dumps(cs, ensure_ascii=False), encoding="utf-8")
+        print(f"{book} 候选列表：待审 {len(todo)} 格，出 cands {n} 格 → {dst}")
+        if not n:
+            print(f"✗ {book} 待审 {len(todo)} 格一格 cands 都没出：缺字块图或 r5／全字表向量包（guji cache pull-rare-index）", file=sys.stderr)
+            sys.exit(1)
     elif args.action == "alt-eval":
         # 相似字效果：人裁过之后，拿人定的字回头看 alt 里排第几（doc/research/人审找字-…md §6）
         from ._cv import human_chars
@@ -203,11 +247,11 @@ def cmd_audit(args) -> None:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("close-check",
-                       help="[v2] 一册书交付前逐项体检（只读）：新鲜、缓存、待审、收尾闸、真源已提交、lines/pages 自洽、Step9")
+                       help="[v2] 一册书交付前逐项体检（只读）：新鲜、缓存、待审、收尾闸、真源已提交、lines/pages 自洽、第五步产物（原 Step9）")
     p.add_argument("book")
     p.add_argument("--pipeline", default=cli_v2.DEFAULT_PIPELINE)
     p.add_argument("--pages", default="all")
-    p.add_argument("--export-dir", default=None, help="export_guji_format 的输出目录（查 lines.md 与 pages.json）")
+    p.add_argument("--export-dir", default=None, help="guji output export format 的输出目录（查 lines.md 与 pages.json）")
     p.add_argument("--chapter", default=None, help="章号 NNN；目录里有多章时用")
     p.add_argument("--notes", default=None, help="overview 里本册的记录目录（查避諱表、收尾记录）")
     p.add_argument("--tier", choices=["final", "rough"], default="final",
@@ -237,8 +281,9 @@ def add_parser(sub) -> None:
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("audit", help="[v2] 定版检查清单：admitted = 放行错穷举；jys = 己/已/巳 全族；"
                                      "count = 用户审完当场核数；sheet = 生成请审单（只读）；"
-                                     "alt = 给待审卡算好相似字（并进待审单）；alt-eval = 人裁后量相似字命中")
-    p.add_argument("action", choices=["admitted", "jys", "count", "sheet", "reasons", "changes", "alt", "alt-eval"])
+                                     "alt = 给待审卡算好相似字（并进待审单）；alt-eval = 人裁后量相似字命中；"
+                                     "cands = 给待审卡现算候选列表 cands/1（候选字线，不重跑整册）")
+    p.add_argument("action", choices=["admitted", "jys", "count", "sheet", "reasons", "changes", "alt", "alt-eval", "cands"])
     p.add_argument("--base", default=None, help="changes：上一基线的产物根（与它比放行变化）")
     p.add_argument("--since", default=None, help="count：只数这个时间之后的事件（ISO，如 2026-10-06T08:00）")
     p.add_argument("--expect", default=None, help="count：请审单字位清单文件，一行一个，报漏审与单外多审")

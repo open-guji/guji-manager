@@ -138,7 +138,8 @@ def upload_via_worker(repo, objs: dict[str, Obj], bucket: str = "exp", workers: 
     token = os.environ.get("GUJI_DATA_TOKEN")
     if not token:
         raise SystemExit("缺环境变量 GUJI_DATA_TOKEN，不能上传（dry-run 不需要）")
-    base = os.environ.get("GUJI_DATA_URL", "https://data.open-guji.com").rstrip("/")
+    from .. import dbconfig
+    base = dbconfig.url("central") or "https://data.open-guji.com"
     ca = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
     ctx = ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context()
     stats = Counter()
@@ -149,6 +150,9 @@ def upload_via_worker(repo, objs: dict[str, Obj], bucket: str = "exp", workers: 
     sign_timeout = default_small_timeout()     # 签名是小 JSON：超时短、快速重试（GUJI-707）；PUT 图维持 60 秒
 
     def call(url, data, method, headers, timeout: float = 60):
+        if method not in ("GET", "HEAD") and not url.endswith("/v1/assets/sign"):
+            from .. import dryguard
+            dryguard.guard(f"R2 {method} {url[:60]}")
         # Cloudflare 拦默认的 Python-urllib UA（error 1010），带自己的 UA
         headers = {"user-agent": "open-guji-cv-datastore", **headers}
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
@@ -172,6 +176,8 @@ def upload_via_worker(repo, objs: dict[str, Obj], bucket: str = "exp", workers: 
             return "key_mismatch"
         if read is not None:
             data = read(o)
+            if data is None:
+                return "missing_local"
         else:
             if not hasattr(local, "reader"):
                 local.reader = gitsource.BlobReader(repo)
@@ -226,9 +232,16 @@ def upload_via_worker(repo, objs: dict[str, Obj], bucket: str = "exp", workers: 
 def upload_files(images: dict, bucket: str = "main", workers: int = 8, ext: str = "png") -> dict:
     """``{sha: 本地路径}`` 经 Worker 传进 R2（已有跳过）。``db push`` 用；``ext`` 见 ``upload_via_worker``。"""
     from pathlib import Path
-    objs = {sha: Obj(sha, Path(p).stat().st_size, str(p)) for sha, p in images.items()}
-    return upload_via_worker(None, objs, bucket=bucket, workers=workers,
-                             read=lambda o: Path(o.oid).read_bytes(), ext=ext)
+    # 本机没有的图（如出单时从条目带过来的旧单字块图，11-20 ZM vol28 028-r13）不先 stat：R2 已有就记 exists 跳过，
+    # 真要传才读，读不到记 missing_local（调用方据此报错），不在这里抛 FileNotFoundError
+    objs = {sha: Obj(sha, Path(p).stat().st_size if Path(p).exists() else 0, str(p)) for sha, p in images.items()}
+
+    def read(o):
+        try:
+            return Path(o.oid).read_bytes()
+        except FileNotFoundError:
+            return None
+    return upload_via_worker(None, objs, bucket=bucket, workers=workers, read=read, ext=ext)
 
 
 def upload(repo, objs: dict[str, Obj], workers: int = 8) -> dict:

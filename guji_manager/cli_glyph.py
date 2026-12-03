@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
-"""字形库与语料命令：store（推中心库）、recheck、glyphlib、rekey-cells、promote、corpus。
+"""字形库与语料命令：recheck、glyphlib、rekey-cells、promote、corpus。
 
 拆分 P1（`doc/design/拆分-pipeline与manager.md`）从 `cli_v2` 原样搬出；经 `cli_v2.MANAGER_CLI_MODULES` 登记。
 """
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
@@ -13,32 +12,27 @@ from pathlib import Path
 from ._cv import cli_v2   # 共用辅助现取（测试 monkeypatch cli_v2 照样生效）
 
 
-def cmd_store(args) -> None:
-    """`guji store check|commit -w <工作区>`：glyph.db 导出成字形库账本、推进中心库（GUJI-608/611）。
 
-    等同 `guji db push`（check = `--dry-run`）。字形库与人裁不再提交进工作区 git；没迁的工作区先
-    `guji db migrate`。"""
-    import os
-    from ._cv import central_marker, workspace_root
-    if not args.workspace:
-        print("✗ 要 -w <工作区>", file=sys.stderr); sys.exit(2)
-    os.environ["GUJI_WORKSPACE"] = str(Path(args.workspace).expanduser().resolve())
-    ws = workspace_root()
-    if not central_marker(ws):
-        print(f"✗ 工作区 {ws} 还没迁进中心库：字形库与人裁不再提交进工作区 git，"
-              f"先 `guji db migrate -w {ws}`", file=sys.stderr)
-        sys.exit(2)
-    from .cli_db import push_workspace
-    res = push_workspace(ws, dry_run=args.action != "commit", allow_delete=args.allow_deletions,
-                         with_glyph=True)    # store commit 就是「导出 glyph.db 并推」
-    if args.json:
-        print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
-    n = sum(v.get("changes", 0) for v in (res.get("per_ws") or {}).values())
-    if args.action == "commit":
-        print(f"已推进中心库：{n} 处变更，rev {res.get('rev_from')} → {res.get('rev_to')}" if n else "没有改动")
-    else:
-        print(f"检查通过：推送会写 {n} 处变更（check 不写；要推用 `guji store commit` 或 `guji db push`）")
-
+def _vol_current_pin(ws, vol, load_pins):
+    """册现行的语料总号：以册 yaml 的 ``corpus:`` 为准（钉子账只追加，末行可能是撤掉没用的号，
+    如 W1 试跑后殿本、史記各册账末行 b35 而 yaml 已指回原号，GM2 11-26）；yaml 没写才退回账末行。"""
+    from ._cv import books_dir
+    p = Path(books_dir(ws)) / f"{vol}.yaml"
+    if p.exists():
+        n = None
+        try:   # 生效配置：合基础配置与运行覆盖 GUJI_BOOK_OVERRIDE（rerun_prep 换语料号走覆盖不改 yaml，11-26 #17727）
+            from ._cv import book_config_effective
+            n = book_config_effective(p).get("corpus")
+        except Exception:  # noqa: BLE001 —— 合不出生效配置就读裸 yaml
+            try:
+                import yaml
+                n = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("corpus")
+            except Exception:  # noqa: BLE001 —— 读不出 yaml 就按老办法
+                n = None
+        if n is not None:
+            return int(n)
+    rows = load_pins(ws, vol)
+    return rows[-1]["n"] if rows else None
 
 def cmd_recheck(args) -> None:
     """Step5-a 点名重算：按字 / 判档 / 命中条目已撤，把格写进 manifest 的格级失效。
@@ -212,9 +206,14 @@ def cmd_corpus(args) -> None:
             print("✗ pin 要给 --vol <册 id>", file=sys.stderr)
             sys.exit(2)
         kw = {k: v for k, v in (("global_ver", args.global_ver), ("book_ver", args.book_ver),
-                                ("vol_ver", args.vol_ver)) if v is not None}
+                                ("vol_ver", args.vol_ver), ("same_output_as", args.same_output_as)) if v is not None}
         try:
             row = append_pin(ws, args.vol, from_n=args.from_n, note=args.note, dev=args.dev, **kw)
+        except TypeError as e:
+            if "same_output_as" not in str(e):
+                raise
+            print("✗ 装的 cv 还不认 --same-output-as（语料等价登记），先升 cv", file=sys.stderr)
+            sys.exit(1)
         except (ValueError, FileNotFoundError) as e:
             print(f"✗ {e}", file=sys.stderr)
             sys.exit(1)
@@ -226,8 +225,7 @@ def cmd_corpus(args) -> None:
         from ._cv import load_pins
         v = args.version
         if not v and args.vol:
-            rows = load_pins(ws, args.vol)
-            v = rows[-1]["n"] if rows else None
+            v = _vol_current_pin(ws, args.vol, load_pins)
         v = v or (cp.versions(ws) or [0])[-1]
         try:
             res = (cp.upload_blobs(ws, v, args.vol, execute=args.execute, all_items=args.all)
@@ -280,10 +278,9 @@ def cmd_corpus(args) -> None:
     elif args.action == "verify":
         vs = cp.versions(ws)
         v = args.version
-        if not v and args.vol:                        # 册：总号缺省取钉子账最新一行
+        if not v and args.vol:                        # 册：总号缺省取册 yaml 现钉的，没写再退回钉子账最新一行
             from ._cv import load_pins
-            rows = load_pins(ws, args.vol)
-            v = rows[-1]["n"] if rows else None
+            v = _vol_current_pin(ws, args.vol, load_pins)
         v = v or (vs[-1] if vs else 0)
         try:
             r = cp.verify(ws, v, args.vol)
@@ -305,8 +302,34 @@ def cmd_glyphlib(args) -> None:
     if not args.workspace:
         print("✗ 要给 -w 来源书的工作区", file=sys.stderr)
         sys.exit(2)
-    res = gl.build(Path(args.workspace).expanduser().resolve(), args.name, min_batches=args.min_confirm,
-                   per_char=args.per_char, actor=actor, note=args.note, gate_waive=args.gate_waive or "")
+    wss = args.workspace if isinstance(args.workspace, list) else [args.workspace]
+    suspect: dict[str, dict] = {}
+    for spec in args.suspect_since or []:
+        w, _, day = spec.partition(":")
+        suspect.setdefault(w, {})["since"] = day
+    for spec in args.suspect_ids or []:
+        w, _, f = spec.partition(":")
+        rows = [x.split("\t") for x in Path(f).read_text(encoding="utf-8").splitlines() if x.strip()]
+        head = rows[0] if rows else []
+        if "instance" in head:          # 带表头的清单（如 CV3 疑错标-留一法-422.tsv：ws、instance 两列）：只取这本书的
+            iw, ii = (head.index("ws") if "ws" in head else None), head.index("instance")
+            ids = {r[ii] for r in rows[1:] if len(r) > ii and (iw is None or r[iw] == w)}
+        else:
+            ids = {r[0].strip() for r in rows}
+        suspect.setdefault(w, {}).setdefault("ids", set()).update(ids)
+    for spec in args.suspect_chars or []:
+        w, _, chs = spec.partition(":")
+        suspect.setdefault(w, {})["chars"] = suspect.get(w, {}).get("chars", "") + chs
+    res = gl.build([Path(w).expanduser().resolve() for w in wss] if len(wss) > 1
+                   else Path(wss[0]).expanduser().resolve(), args.name, min_batches=args.min_confirm,
+                   per_char=args.per_char, actor=actor, note=args.note, gate_waive=args.gate_waive or "",
+                   with_auto=set(args.auto_from) if args.auto_from else args.with_auto, diverse=args.diverse, suspect=suspect or None,
+                   drop_suspect=args.drop_suspect)
+    if args.push and res.get("suspect_in_lib"):
+        print(f"✗ 库里有 {res['suspect_in_lib']} 张标了疑点的刻例，不推（共享库只能写一次）；"
+              f"先查清，或加 --drop-suspect 重出", file=sys.stderr)
+        cli_v2._out(res)
+        sys.exit(1)
     if args.push:
         from .cli_db import _pg_conn
         from ._cv import upload_files
@@ -314,6 +337,31 @@ def cmd_glyphlib(args) -> None:
             res["push"] = gl.publish(conn, args.name, actor=actor,
                                      uploader=lambda imgs, ext="png": upload_files(imgs, bucket="main", ext=ext))
     cli_v2._out(res)
+
+
+def cmd_pua_table(args) -> None:
+    """PUA 码表共享层（v1 `pua-wyg`，v2 起 `pua-wenyuange`）：publish 把码表 jsonl 出成新版本 v<N> 推进中心库（升级脚本身份，旧版本不覆盖）。"""
+    import os
+
+    from .cli_db import _pg_conn
+    from .ops import pua_table as pt
+    actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or None
+    from ._cv import WorkerSource
+    with _pg_conn() as conn:
+        cli_v2._out(pt.publish(WorkerSource(), conn, args.src, note=args.note, actor=actor, dry_run=args.dry_run))
+
+
+def cmd_group(args) -> None:
+    """配置组共享层 `group-<组>`：publish 把一份组配置 yaml 出成新版本 v<N> 推进中心库（升级脚本身份，旧版本不覆盖）。"""
+    import os
+
+    from .cli_db import _pg_conn
+    from .ops import group_config as gc
+    actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or None
+    from ._cv import WorkerSource
+    with _pg_conn() as conn:
+        cli_v2._out(gc.publish(WorkerSource(), conn, args.name, args.src, note=args.note, actor=actor,
+                               dry_run=args.dry_run))
 
 
 def cmd_rekey_cells(args) -> None:
@@ -381,12 +429,6 @@ def cmd_promote(args) -> None:
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("store", help="[v2] glyph.db 导出并推进中心库（= guji db push；check = 只看不写）")
-    p.add_argument("action", choices=["check", "commit"])
-    p.add_argument("-w", "--workspace", default=None, help="书的工作区目录")
-    p.add_argument("--push", action="store_true", help=argparse.SUPPRESS)        # 旧参数，已无作用（总是推进中心库）
-    p.add_argument("--allow-deletions", action="store_true", help="确认过删整个文件是对的，放行")
-    p.add_argument("--json", action="store_true")
     p = sub.add_parser("recheck",
                        help="[v2] Step5-a 点名重算：库变了不自动重跑，要吃新库就在这里点名格")
     p.add_argument("book")
@@ -423,17 +465,43 @@ def add_parser(sub) -> None:
     p.add_argument("--global-ver", type=int, default=None, help="pin：全局层（底库）版本；不给沿用最新一行")
     p.add_argument("--book-ver", type=int, default=None, help="pin：整套书层（书库）版本")
     p.add_argument("--vol-ver", type=int, default=None, help="pin：册层版本")
+    p.add_argument("--same-output-as", type=int, default=None,
+                   help="pin：语料等价登记——新总号指纹沿用总号 N 的，这册读语料的步不过期（只登记产物逐字节不变的改动，--note 写证据；要 cv ≥ 本功能）")
     p.add_argument("-w", "--workspace", default=None, help="工作区目录（清单落在 <工作区>/corpus-pack/vN/）")
     p = sub.add_parser("glyphlib", help="[v2] 共享刻例库：build 从一本书精选刻例出新版本（--push 推进中心库）")
     p.add_argument("action", choices=["build"])
     p.add_argument("--name", required=True, help="新版本的工作区名，如 glyphlib-qkp-v1（每版只能写一次）")
-    p.add_argument("-w", "--workspace", default=None, help="来源书的工作区（已迁到中心库、已 db pull）")
+    p.add_argument("-w", "--workspace", action="append", default=None,
+                   help="来源书的工作区（已迁到中心库、已 db pull）；可多次，多本书合一个库，实例 id 各带来源前缀")
     p.add_argument("--min-confirm", type=int, default=2, help="人裁至少在几个不同批次确认过（缺省 2）")
-    p.add_argument("--per-char", type=int, default=3, help="每字最多几张（缺省 3）")
+    p.add_argument("--per-char", type=int, default=3, help="每字最多几张（缺省 3；多来源合计）")
+    p.add_argument("--with-auto", action="store_true",
+                   help="另收放行格回库例（证据带 backfill 与 verify），出库前再过一遍字体模板核验；标签保留 auto")
+    p.add_argument("--auto-from", action="append", default=None, metavar="工作区 id",
+                   help="只从这几本来源书收回库例（可多次；给了就不必再写 --with-auto）")
+    p.add_argument("--diverse", action="store_true", help="每字按 5a 底座向量挑互相不像的（人裁先、回库后）")
+    p.add_argument("--suspect-since", action="append", default=None, metavar="工作区:YYYY-MM-DD",
+                   help="这本来源书在这天及以后入库的例标记疑点（可多次）")
+    p.add_argument("--suspect-ids", action="append", default=None, metavar="工作区:文件",
+                   help="这本来源书点名标记疑点的实例 id 清单（一行一个，tsv 取第一列；可多次）")
+    p.add_argument("--suspect-chars", action="append", default=None, metavar="工作区:字串",
+                   help="这本来源书这些字头的例标记疑点（如码位分歧待定的字；可多次）")
+    p.add_argument("--drop-suspect", action="store_true", help="标了疑点的不收（不给只标记；标了疑点的库拒推）")
     p.add_argument("--note", default="", help="写进升格记录的备注")
     p.add_argument("--push", action="store_true", help="出完推进中心库（升级脚本身份，要写库权限）")
     p.add_argument("--gate-waive", default=None, metavar="理由",
                    help="出版护栏（多字头实例、人裁×人裁冲突）没过也照出，理由记进结果 gate.waived")
+    p = sub.add_parser("pua-table", help="[v2] PUA 码表共享层（v1 pua-wyg，v2 起 pua-wenyuange）：publish 出新版本 v<N>（只读、不覆盖）")
+    p.add_argument("action", choices=["publish"])
+    p.add_argument("--from", dest="src", required=True, help="码表 jsonl（一行一码，键 code）")
+    p.add_argument("--note", default="", help="写进版本清单的备注")
+    p.add_argument("--dry-run", action="store_true", help="只演练，不写库")
+    p = sub.add_parser("config-group", help="[v2] 配置组共享层 group-<组>：publish 出新版本 v<N>（只读、不覆盖；cv 组层）")
+    p.add_argument("action", choices=["publish"])
+    p.add_argument("name", help="组名，如 wenyuange、wuyingdian（旧名 wyg、wyd 已改名，拒出新版）")
+    p.add_argument("--from", dest="src", required=True, help="组配置 yaml（形状同 book_defaults.yaml，可带 meta:）")
+    p.add_argument("--note", default="", help="写进 meta 的备注")
+    p.add_argument("--dry-run", action="store_true", help="只演练，不写库")
     p = sub.add_parser("rekey-cells", help="[v2] 换图源后按格级对照表改键：字形库、L2 表、金标/回放集、模板库出处（GUJI-748）")
     p.add_argument("action", choices=["glyph-db", "verify", "json", "jsonl", "ids-bank"],
                    help="glyph-db 改 glyph.db 实例 id；verify 核对改键后的库；json L2 表等按格当键的 JSON；"
@@ -458,9 +526,10 @@ def add_parser(sub) -> None:
 
 #: 并进 `guji` 的子命令（同插件接口 `guji.commands`）
 COMMANDS = {
-    "store": (add_parser, cmd_store),
     "recheck": (add_parser, cmd_recheck),
     "glyphlib": (add_parser, cmd_glyphlib),
+    "pua-table": (add_parser, cmd_pua_table),
+    "config-group": (add_parser, cmd_group),
     "rekey-cells": (add_parser, cmd_rekey_cells),
     "promote": (add_parser, cmd_promote),
     "corpus": (add_parser, cmd_corpus),

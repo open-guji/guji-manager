@@ -1,5 +1,5 @@
 """待审原因 `PendingReason`：一格**为什么还在待审**（sheldon 2026-11-03 定）。完整规范（各处怎么写、各仓副本、迁移记录）
-见 `doc/design/待审原因PendingReason.md`。
+见 guji-manager `doc/参考/待审原因/规范-PendingReason.md`。
 
 全项目唯一真源：本模块的 enum ＋ 同目录 `pending_reasons.yaml` 的配置。待审单、人裁事件、文意裁定、看图结论、
 网站票、book-text 里一律写字段 `pending_reason`，值是本 enum 的英文名（如 `"group_abstain"`），不写中文、不写码。
@@ -33,6 +33,7 @@ class PendingReason(str, Enum):
     SEG_COL_UNALIGNED = "seg_col_unaligned"
     COL_WIDTH_OUT_OF_BAND = "col_width_out_of_band"
     SEG_DEFECT = "seg_defect"
+    MANUAL_CELLS_REMAPPED = "manual_cells_remapped"   # S05 2026-11-26：钉子按列图几何换算位移 >3px（cv v0.9.6）
     OCCLUDED_WITH_REF = "occluded_with_ref"
     OCCLUDED_NO_REF = "occluded_no_ref"
     HARD_PAIR = "hard_pair"

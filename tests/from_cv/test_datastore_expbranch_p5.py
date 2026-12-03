@@ -9,6 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+
+#: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
+EVENT_STUBS = True
 from pg_fixtures import DSN, conn, repo  # noqa: F401  (fixtures)
 
 # 用到 Postgres 的用例跟 test_datastore_pg 同口径：没给测试库就跳过（装了 psycopg 也一样）
@@ -133,7 +136,7 @@ def test_pull_push_on_exp_branch_keeps_main_copy_apart(repo, conn, tmp_path, mon
     from test_datastore_workcopy import _data_files, _fresh, _setup
 
     from open_guji_cv.core import workspace as W
-    from open_guji_cv.datastore.client import PgSource
+    from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.workcopy import (
         data_dir,
         local_changes,

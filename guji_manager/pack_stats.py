@@ -21,6 +21,8 @@
 """
 
 from __future__ import annotations
+from .products_io import layer_strict
+from .products_io import decide_pages
 
 import json
 import os
@@ -50,11 +52,12 @@ _RULED = ("confirm", "seg_defect", "damaged", "not_a_char", "figure")
 def human_ruled_keys(book: str) -> set[str] | None:
     """这册格上有人裁事件的格键（`vol01:87:7:4a`）；读不到事件日志返回 None（不扣）。"""
     try:
-        from ._cv import EventLog, counts_as_human, iter_events_readonly
+        from ._cv import EventLog, iter_events_readonly
+        from .feedback.levels import counts_as_pin
         pre, out = f"{book}:", set()
         for e in iter_events_readonly(EventLog()):
             t = e.target
-            if e.kind != "confirm" or t.unit != "cell" or not t.key.startswith(pre) or not counts_as_human(e):
+            if e.kind != "confirm" or t.unit != "cell" or not t.key.startswith(pre) or not counts_as_pin(e):
                 continue
             if (e.payload or {}).get("v") in _RULED:
                 out.add(t.key)
@@ -65,13 +68,13 @@ def human_ruled_keys(book: str) -> set[str] | None:
 
 def count(root: Path | str, book: str, ruled: set[str] | None = None) -> dict | None:
     """本机产物目录里这册 seed_admit 的 {cells, review}；没有 seed_admit 返回 None。`ruled`：人裁过的格键，不算待审。"""
-    files = sorted((Path(root) / book / "seed_admit").glob("p*.json"))
+    files = sorted(decide_pages(Path(root) / book))
     if not files:
         return None
     cells = review = 0
     for f in files:
         try:
-            sa = json.loads(f.read_text(encoding="utf-8"))["seed_admit"]
+            sa = layer_strict(json.loads(f.read_text(encoding="utf-8")))
         except (OSError, ValueError, KeyError):
             return None            # 有一页读不了，数就不准，宁可不写
         for col in sa.get("columns") or []:
@@ -98,7 +101,7 @@ def record(book: str, label: str, root: Path | str, steps: list[str] | None = No
     try:
         if steps:                   # 只打了几步的包不算整册，不记人审率
             return False
-        if not (os.environ.get("NEON_DATABASE_URL") or os.environ.get("GUJI_DATA_PG_DSN")):
+        if not (os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_SQLITE")):
             return False
         stat = count(root, book, human_ruled_keys(book))
         if not stat or not stat["cells"]:

@@ -1,0 +1,81 @@
+"""测试一律不连正式中心库（2026-11-18 迁 D1 后发现：本机有 GUJI_DATA_TOKEN_PROD 时个别测试会真写看板）。"""
+import pytest
+
+_LIVE = ("GUJI_DATA_TOKEN", "GUJI_DATA_TOKEN_PROD", "GUJI_DATA_TOKEN_READ", "GUJI_DATA_TOKEN_EXP",
+         "GUJI_DATA_URL", "NEON_DATABASE_URL", "GUJI_DATA_PG_DSN")
+
+
+@pytest.fixture(autouse=True)
+def _no_live_central_db(monkeypatch):
+    for k in _LIVE:
+        monkeypatch.delenv(k, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _admit_no_products_ok(monkeypatch):
+    """多数测试没有切分产物、按原键取图；专测无产物拒绝的用例自己 delenv。"""
+    monkeypatch.setenv("GUJI_ADMIT_NO_PRODUCTS_OK", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_cv_facade_leak():
+    """`_cv` 门面的名字靠模块 `__getattr__` 现取。测试写 `monkeypatch.setattr(_cv, "load_book", …, raising=False)` 时，
+    monkeypatch 记下的旧值是现取到的真函数，撤销时把它 setattr 回去，`_cv` 从此多了个模块级全局，
+    后面的测试再在 cv 源模块上打补丁就打不到（11-29 test_cli_cellvotes → test_cli_eval 全套串行／并行才红）。
+    每个测试开跑前把门面表里的名字从 `_cv` 模块字典删掉，恢复按名现取。放在开跑前而不是收尾：
+    收尾先于 monkeypatch 撤销跑，删了会让撤销的 delattr 报错。"""
+    from guji_manager import _cv
+    g = vars(_cv)
+    for name in set(_cv._FALLBACK) | set(getattr(_cv, "_LOCAL", {})):
+        g.pop(name, None)
+    yield
+
+
+# ---- cv 仓 PR 只跑「cv 核心」（2026-12-01）：`pytest tests --cv-core` 跳过 cv_independent.txt 里与 cv 无关的文件 ----
+from pathlib import Path as _Path
+
+_CV_INDEP = _Path(__file__).with_name("cv_independent.txt")
+
+
+def pytest_addoption(parser):
+    parser.addoption("--cv-core", action="store_true", default=False,
+                     help="只跑与 cv 相关的测试（跳过 tests/cv_independent.txt 列的文件；cv 仓 PR 用）")
+
+
+def _cv_indep(config) -> set:
+    s = getattr(config, "_guji_cv_indep", None)
+    if s is None:
+        root = _Path(config.rootpath)
+        s = {(root / ln.strip()).resolve() for ln in _CV_INDEP.read_text(encoding="utf-8").splitlines()
+             if ln.strip() and not ln.startswith("#")}
+        config._guji_cv_indep = s
+    return s
+
+
+def pytest_ignore_collect(collection_path, config):
+    if config.getoption("--cv-core", default=False) and _Path(collection_path).resolve() in _cv_indep(config):
+        return True
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _event_stub_files(request, monkeypatch):
+    """推库事件模型校验（datastore.event_check，12-01）之前写的存储层测试：事件行是缺 ts／target 的桩，只测推拉、
+    差分、合并机制，不测事件本身。模块里写 ``EVENT_STUBS = True`` 的放行这道校验；校验本身见 tests/test_event_check.py。"""
+    if getattr(request.module, "EVENT_STUBS", False):
+        monkeypatch.setenv("GUJI_ALLOW_INVALID_EVENTS", "1")
+
+
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _dryguard_env_clean():
+    """演练闸靠环境变量，进了演练的测试不能漏给后面的测试（GM4 12-02）。"""
+    import os
+    before = os.environ.get("GUJI_DRY_RUN")
+    yield
+    if before is None:
+        os.environ.pop("GUJI_DRY_RUN", None)
+    else:
+        os.environ["GUJI_DRY_RUN"] = before

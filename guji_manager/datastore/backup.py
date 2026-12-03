@@ -1,54 +1,87 @@
-"""中心库备份与恢复演练（GUJI-611，设计第八节）。
+"""中心库备份与恢复演练（GUJI-611，设计第八节；2026-11-18 改为 D1 口径）。
 
-    python -m guji_manager.datastore backup  [--keep-days 30]           # 每日：导全部表 → R2 backup/<日期>/
-    python -m guji_manager.datastore restore-check --endpoint <ci 端点> [--date YYYY-MM-DD]
-                                                                         # 每周：最新备份恢复到 ci 分支并逐表核对
+    python -m guji_manager.datastore backup  [--keep-days 30]           # 每周：导全部表 → R2 backup/<日期>/
+    python -m guji_manager.datastore restore-check --endpoint <实验分支名> [--date YYYY-MM-DD]
+                                                                         # 恢复到一个实验分支（独立 D1 库）并逐表核对
 
-**导出**：一个 REPEATABLE READ 只读事务里（同一快照）对当前 schema（Neon 上是 public）下每张表 ``COPY … TO STDOUT``（文本格式，
-恢复时 ``COPY … FROM STDIN`` 原样回去），gzip 后各存一个文件；``manifest.json`` 记每张表的列、行数、
-哈希（COPY 输出逐行排序后的 sha256，与行的物理顺序无关）、各序列的当前值、库版本 rev。
+D1 自带 Time Travel（30 天内任意时刻可回滚，第一道保险）；这里是第二道：库外的整库导出。
 
-**恢复**：只许恢复到 main 以外的端点（``--endpoint`` 必给，等于 main 的端点就拒绝）。删掉清单里的表，
-按本仓 ``schema.sql`` 重建，逐表 COPY 回去、设序列，再按同样口径重算行数与哈希，与清单逐表对。
+**导出**：对每张表按 rowid 分页 ``SELECT``（经 Worker ``/v1/sql``），每行一个 JSON 数组（按列序）写成 JSONL，
+gzip 后各存一个文件；``manifest.json`` 记每张表的列、行数、哈希（各行 JSON 排序后的 sha256，与行的物理顺序无关）、
+库版本 rev。D1 读没有快照：导出前后各读一次库版本，变了就只重导 changes 记到被改的表（changes、imports 只补新行），最多 8 轮。
+大文件原文（files.body_r2=1）不在表里，在正式桶 ``files/<sha256>``（内容寻址，只增不删），不另备份。
 
-存取经 guji-data Worker 的 ``/v1/backups``（正式令牌 ``GUJI_DATA_TOKEN``）；连库同 ``guji db push``
-（``GUJI_DATA_PG_DSN``，没有就从 ``NEON_DATABASE_URL`` 自动起 443 桥）。
+**恢复**：只许恢复到 main 以外的分支（``--endpoint`` 必给，是 main 就拒绝）。清掉目标库清单上的表，逐表分批插回，
+再按同样口径重算行数与哈希，与清单逐表对。
 """
 
 from __future__ import annotations
 
 import gzip
 import hashlib
-import io
 import json
+import sys
 import time
 from datetime import date, datetime, timedelta, timezone
 
 MANIFEST = "manifest.json"
-FORMAT = "guji-data-backup/1"
+FORMAT = "guji-data-backup/2"
+#: 一页起步行数；一页回包超过 PAGE_BYTES 就减半
+PAGE_ROWS = 2000
+PAGE_BYTES = 16_000_000
 
 
 def _tables(cur) -> list[str]:
-    cur.execute("SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name")
+    cur.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%%' "
+                "AND name NOT LIKE '_cf_%%' AND name <> '_guard' ORDER BY name")
     return [r[0] for r in cur.fetchall()]
 
 
 def _columns(cur, t: str) -> list[str]:
-    cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() "
-                "AND table_name = %s ORDER BY ordinal_position", (t,))
+    cur.execute("SELECT name FROM pragma_table_info(%s) ORDER BY cid", (t,))
     return [r[0] for r in cur.fetchall()]
 
 
-def _copy_out(cur, t: str, cols: list[str]) -> bytes:
-    from psycopg import sql
-    q = sql.SQL("COPY (SELECT {} FROM {}) TO STDOUT").format(
-        sql.SQL(", ").join(map(sql.Identifier, cols)), sql.Identifier(t))
-    buf = io.BytesIO()
-    with cur.copy(q) as cp:
-        for chunk in cp:
-            buf.write(chunk)
-    return buf.getvalue()
+def _line(row) -> bytes:
+    from .d1sql import bindable
+    return json.dumps([bindable(v) for v in row], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _dump_rows(cur, t: str, cols: list[str], after: int = -1) -> list[tuple[int, bytes]]:
+    """``rowid > after`` 的行：[(rowid, JSON 行)]。"""
+    sel = ", ".join(f'"{c}"' for c in cols)
+    from .d1conn import OperationalError
+    out, last, n = [], after, (20 if t in ("files", "imports") else PAGE_ROWS)    # 这两张表单行可上 MB
+    while True:
+        try:
+            cur.execute(f'SELECT rowid, {sel} FROM "{t}" WHERE rowid > %s ORDER BY rowid LIMIT %s', (last, n))
+        except OperationalError:            # 回包太大 Worker 回 500：页减半再来
+            if n == 1:
+                raise
+            n = max(1, n // 2)
+            continue
+        rows = cur.fetchall()
+        if not rows:
+            break
+        size = 0
+        for r in rows:
+            b = _line(r[1:])
+            size += len(b)
+            out.append((r[0], b))
+        last = rows[-1][0]
+        if size > PAGE_BYTES and n > 1:
+            n = max(1, n // 2)
+        if len(rows) < n:
+            break
+    return out
+
+
+def _join(rows: list[tuple[int, bytes]]) -> bytes:
+    return b"\n".join(b for _, b in rows) + (b"\n" if rows else b"")
+
+
+def _dump_table(cur, t: str, cols: list[str]) -> bytes:
+    return _join(_dump_rows(cur, t, cols))
 
 
 def _digest(data: bytes) -> tuple[int, str]:
@@ -59,74 +92,90 @@ def _digest(data: bytes) -> tuple[int, str]:
     return len(lines), hashlib.sha256(b"\n".join(lines)).hexdigest()
 
 
-def _sequences(cur) -> dict[str, int | None]:
-    cur.execute("SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = current_schema() ORDER BY 1")
-    return {n: (int(v) if v is not None else None) for n, v in cur.fetchall()}
+#: 只追加的表（主键即 rowid）：重导时只补新行。imports 里还没收尾的那条会被 UPDATE，从上一轮库版本的 import_id 起重读
+APPEND_ONLY = {"changes", "imports"}
+
+
+def _first_open(cur, rows) -> int:
+    """imports 里第一条还没收尾（finished_at 空）的 import_id；都收尾了给个大数。"""
+    cur.execute("SELECT MIN(import_id) FROM imports WHERE finished_at IS NULL")
+    r = cur.fetchone()
+    return r[0] if r and r[0] is not None else 1 << 62
 
 
 def dump(conn) -> tuple[dict[str, bytes], dict]:
     """{文件名: gz 字节}, 清单。"""
+    cur = conn.cursor()
+    todo = _tables(cur)
+    rev = conn.heads()
+    got: dict[str, list[tuple[int, bytes]]] = {}
+    cols: dict[str, list[str]] = {}
+    for _ in range(8):
+        for t in todo:
+            cols[t] = _columns(cur, t)
+            if t in got and t in APPEND_ONLY:
+                keep = rev[0] if t == "changes" else min(rev[1], _first_open(cur, got[t])) - 1
+                old = [x for x in got[t] if x[0] <= keep]
+                got[t] = old + _dump_rows(cur, t, cols[t], old[-1][0] if old else -1)
+            else:
+                got[t] = _dump_rows(cur, t, cols[t])
+            print(f"  {t}: {len(got[t])} 行", file=sys.stderr, flush=True)
+        now = conn.heads()
+        if now == rev:
+            break
+        # 导的过程中有人写了（D1 没有快照读）：只重导这段时间 changes 记到的表；changes、imports 只补新行
+        cur.execute("SELECT DISTINCT tbl FROM changes WHERE rev > %s", (rev[0],))
+        touched = {r[0] for r in cur.fetchall()} | APPEND_ONLY
+        todo = [t for t in _tables(cur) if t in touched]
+        rev = now
+    else:
+        raise SystemExit("导出期间库一直在被写，导不出一致的备份；稍后再试")
     files: dict[str, bytes] = {}
     tables = {}
-    with conn.transaction():
-        cur = conn.cursor()
-        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        for t in _tables(cur):
-            cols = _columns(cur, t)
-            data = _copy_out(cur, t, cols)
-            n, h = _digest(data)
-            name = f"{t}.copy.gz"
-            files[name] = gzip.compress(data, compresslevel=6, mtime=0)
-            tables[t] = {"file": name, "columns": cols, "rows": n, "sha256": h, "bytes": len(data)}
-        seqs = _sequences(cur)
-        cur.execute("SELECT to_regclass('changes')::text")
-        rev = 0
-        if cur.fetchone()[0]:
-            cur.execute("SELECT coalesce(max(rev), 0) FROM changes")
-            rev = int(cur.fetchone()[0])
+    for t, rows in got.items():
+        data = _join(rows)
+        n, h = _digest(data)
+        name = f"{t}.jsonl.gz"
+        files[name] = gzip.compress(data, compresslevel=6, mtime=0)
+        tables[t] = {"file": name, "columns": cols[t], "rows": n, "sha256": h, "bytes": len(data)}
     man = {"format": FORMAT, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "rev": rev, "tables": tables, "sequences": seqs}
+           "rev": rev[0], "import_id": rev[1], "tables": tables}
     return files, man
 
 
 def restore(conn, files: dict[str, bytes], man: dict) -> None:
-    """清掉目标库里清单上的表，按 schema.sql 重建，逐表灌回、设序列（一个事务）。清单外的表不碰。"""
-    from psycopg import sql
-
-    from .._cv import apply_schema
+    """清掉目标库里清单上的表，逐表分批灌回。清单外的表不碰。目标库须已建表（实验分支开出来就有）。"""
+    from .d1conn import insert_rows
     if man.get("format") != FORMAT:
-        raise SystemExit(f"不认识的备份格式 {man.get('format')}")
-    with conn.transaction():
-        cur = conn.cursor()
-        for t in man["tables"]:
-            cur.execute(sql.SQL("DROP TABLE IF EXISTS {} CASCADE").format(sql.Identifier(t)))
-        apply_schema(conn)
-        for t in _tables(cur):                         # schema.sql 会种几行（如 db_meta），清掉再灌
-            if t in man["tables"]:
-                cur.execute(sql.SQL("TRUNCATE {} CASCADE").format(sql.Identifier(t)))
-        # 先关外键检查不可移植；按「被引用的先灌」排：workspaces、imports 在前，其余按名字
-        order = sorted(man["tables"], key=lambda t: (t not in ("db_meta", "workspaces", "imports"), t))
-        for t in order:
-            spec = man["tables"][t]
-            q = sql.SQL("COPY {} ({}) FROM STDIN").format(
-                sql.Identifier(t), sql.SQL(", ").join(map(sql.Identifier, spec["columns"])))
-            with cur.copy(q) as cp:
-                cp.write(gzip.decompress(files[spec["file"]]))
-        for name, v in (man.get("sequences") or {}).items():
-            if v is not None:
-                cur.execute("SELECT setval(format('%%I.%%I', current_schema(), %s::text), %s, true)", (name, v))
+        raise SystemExit(f"不认识的备份格式 {man.get('format')}（D1 起是 {FORMAT}）")
+    cur = conn.cursor()
+    have = set(_tables(cur))
+    missing = sorted(set(man["tables"]) - have)
+    if missing:
+        raise SystemExit(f"目标库缺表 {missing[:5]}：先用同版本 schema_d1.sql 建表")
+    # 外键：被引用的后删、先灌
+    first = ("db_meta", "workspaces", "imports")
+    order = sorted(man["tables"], key=lambda t: (t not in first, first.index(t) if t in first else 0, t))
+    with conn.transaction(guard=False):
+        for t in reversed(order):
+            conn.execute(f'DELETE FROM "{t}"')
+    for t in order:
+        spec = man["tables"][t]
+        rows = [json.loads(x) for x in gzip.decompress(files[spec["file"]]).split(b"\n") if x]
+        for i in range(0, len(rows), 2000):
+            with conn.transaction(guard=False):
+                insert_rows(conn, f'"{t}"', [f'"{c}"' for c in spec["columns"]], rows[i:i + 2000])
 
 
 def check(conn, man: dict) -> dict:
     """按清单口径重算目标库各表的行数与哈希，逐表对。"""
     out = {"ok": True, "tables": {}}
-    with conn.transaction():
-        cur = conn.cursor()
-        for t, spec in sorted(man["tables"].items()):
-            n, h = _digest(_copy_out(cur, t, spec["columns"]))
-            same = n == spec["rows"] and h == spec["sha256"]
-            out["tables"][t] = {"rows": n, "ok": same}
-            out["ok"] &= same
+    cur = conn.cursor()
+    for t, spec in sorted(man["tables"].items()):
+        n, h = _digest(_dump_table(cur, t, spec["columns"]))
+        same = n == spec["rows"] and h == spec["sha256"]
+        out["tables"][t] = {"rows": n, "ok": same}
+        out["ok"] &= same
     return out
 
 

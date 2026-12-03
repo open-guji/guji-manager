@@ -38,7 +38,7 @@ from typing import Callable, Iterable
 SUFFIX = "~r"
 SPACE = "raw_page_px@top-right"
 #: 不按页号锚、不受页表 rev 闸管的事件种类；与 cv `core/event_files.GATE_EXEMPT_KINDS` 保持一致。
-GATE_EXEMPT_KINDS = frozenset({"glyph_audit", "ctx_ruling"})
+GATE_EXEMPT_KINDS = frozenset({"glyph_audit", "ctx_ruling", "vis_glyph", "wenyi_glyph"})
 
 _KEY = re.compile(r"^(?:v2:)?(?P<book>[^:]+):(?P<page>\d+)")
 
@@ -100,9 +100,15 @@ def _rebase_anchor(anchor: dict, xf) -> dict:
 
 
 def rebase_events(events: Iterable[dict], book: str, new_rev: int,
-                  get_table: Callable[[int], dict | None]) -> Result:
+                  get_table: Callable[[int], dict | None], compat: Iterable[int] = (),
+                  compat_exclude_pages: Iterable[int] = ()) -> Result:
     """`events`：这一册的事件 dict（要**没过页表 rev 闸**的，即读旧页号时用的 raw 读法）；
-    `get_table(rev)`：取这一册某一版页表（dict），没有这一版返回 None。"""
+    `get_table(rev)`：取这一册某一版页表（dict），没有这一版返回 None。
+    `compat`：册 yaml 的 `source_rev_compat`（cv `core.event_files.book_source_rev_compat`）：锚里 rev 在这里的，
+    读口闸已经采信（页号、列、格恒等的换源），不迁、单列「兼容 rev 已采信」，免得再抄一份 `~r` 重复生效。
+    `compat_exclude_pages`：册 yaml 的 `source_rev_compat_exclude_pages`（cv #2515）：这些页读口不认兼容 rev，照常迁。"""
+    compat = {int(x) for x in compat or ()}
+    no_compat = {int(x) for x in compat_exclude_pages or ()}
     from ..datastore import source_xform as X
     res = Result(book, int(new_rev))
     new_table = get_table(int(new_rev))
@@ -144,6 +150,9 @@ def rebase_events(events: Iterable[dict], book: str, new_rev: int,
             continue
         if sr == int(new_rev):
             res.skipped["source_rev 已是新页表 rev"] += 1
+            continue
+        if sr in compat and page not in no_compat:
+            res.skipped["兼容 rev 已采信（册 yaml source_rev_compat），不迁"] += 1
             continue
         xf, row = xf_by_page.get(page), new_rows.get(page)
         if xf is None or row is None or not row.get("from_rev"):

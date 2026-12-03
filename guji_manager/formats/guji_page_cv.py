@@ -21,6 +21,7 @@ v0.2「记录先行」（用户 10-02 裁定 #361·10）：每个字框补 `cand
 | `ref` | Step5-d `align_ref` | 过闸对齐的 `align_char`，没有则坐标对位的 `ref_char`（非空） |
 """
 from __future__ import annotations
+from ..products_io import read_decide
 from .._cv import read_view as _read_view   # alt_cut：读挑中的那套切法
 
 import json
@@ -34,6 +35,13 @@ from .guji_page import LACUNA_CHAR, SCHEMA_ID, canvas_frame, ia_image_id, make_c
 
 LANE_OF_KIND = {"char": "main", "jiazhu_a": "jz_r", "jiazhu_b": "jz_l", "jiazhu_solo": "solo"}
 STEPS = ("border_detect", "row_segment", "cell_shrink", "seed_admit")
+
+
+
+class UnkDesc(str):
+    """无法识别字的描述（char v0.5 `unk`）。是 ``str``，所以能原样放进 ``figure_cells`` 的 ``{字位: alt}``，
+    导出（本模块）靠 ``isinstance(v, UnkDesc)`` 区分「图片格」和「无法识别字」——
+    cv 的导出脚本只认 ``figure_alts`` 这一个参数，用子类就不用改它。"""
 
 
 def _candidates(store: ProductStore, book: str, key: str) -> dict[str, dict[str, str]]:
@@ -65,7 +73,8 @@ def _candidates(store: ProductStore, book: str, key: str) -> dict[str, dict[str,
 
 def _manifest_row(store: ProductStore, book: str, step: str, key: str) -> dict | None:
     """该步该页 `_manifest.jsonl` 里最后一条记录（指纹、上游 sha、code_rev）。"""
-    p = store.step_dir(book, step) / "_manifest.jsonl"
+    from ..products_io import decide_dir, is_decide_step
+    p = (decide_dir(store.root, book) if is_decide_step(step) else store.step_dir(book, step)) / "_manifest.jsonl"   # 收尾新旧名并认
     if not p.exists():
         return None
     row = None
@@ -128,7 +137,7 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
         raise ProductMissing(f"{book} 第 {page} 页没有 {cstep} 产物")
     stale: list[str] = []
     slots = page_slots(store, book, page, stale)
-    admit_raw = store.read(book, "seed_admit", key, "seed_admit")
+    admit_raw = read_decide(store, book, key)
     admit_by_id = {r.id: r for c in admit_raw.columns for r in c.chars} if admit_raw else {}
     cands = _candidates(store, book, key)
 
@@ -260,7 +269,11 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             if s.guess:
                 g["guess"] = s.guess
             if s.figure:
-                g["fig"] = {"alt": figure_alts.get(s.id, "")}
+                alt = figure_alts.get(s.id, "")
+                if isinstance(alt, UnkDesc):      # 无法识别字（char v0.5 `unk`）：借图片格的通道，导出写 unk
+                    g["unk"] = str(alt)
+                else:
+                    g["fig"] = {"alt": alt}
             flags = []
             if occ:
                 flags.append("occluded")

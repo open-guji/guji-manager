@@ -2,10 +2,10 @@
 """全部待审格分类统计（A31，2026-10-28，sheldon「把统计待审并分类规范化、脚本化、直接查库」）。
 
 只查中心库，不下产物包、不拉原图，全套 99 册约 5 秒：
-  - 线上待审单：`files` 表 `feedback/lists/proofing/<文本号>/<册号>.pending.json`（每格自带成因码 cause，republish 发布时写入）
+  - 待审条目（11-28 起）：`pending_current` 表 open 条目，卡片字段在 `raw.doc`（成因码、ref、lib_top…），扣掉已有落定事件的格；`--legacy-files` 才读已撤的整张单 `files` 表 `feedback/lists/proofing/<文本号>/<册号>.pending.json`；`--from-dir` 离线读 `<册号>.pending.json`（可存网站 /api/pending 返回）
   - 全册格数：`progress.volume.cells_total`（算人审率）
   - 码位表：`files` 表 `config/codepoints.yaml`（判「码位已定」）
-分类规则见 `guji_manager/taxonomy.py`，跟进方与口径见 ai-team `domain/CV/质检/待审分类规范.md`。
+分类规则见 `guji_manager/taxonomy.py`，跟进方与口径见 `doc/参考/待审原因/待审分类规范.md`。
 
   guji-manager pending-stats --out /tmp/ps                 # 全套，写 report.md／cells.tsv／summary.json
   guji-manager pending-stats --vols 20-50 --out /tmp/ps
@@ -17,7 +17,7 @@
 全册格数分母仍是 `progress.volume.cells_total`（含非正文页，库里没有分页格数），所以正文人审率略偏低。
 
 统计的是「线上单」，不是 ★main 包：单子落后于 main 包时数字也落后（报告里列了每册单子的版本和时间，落后的先重出单）。
-连库：GUJI_DATA_PG_DSN，或 NEON_DATABASE_URL（自动起 443 桥）。
+连库：中心库（D1）经 Worker，要 GUJI_DATA_TOKEN（2026-11-18 起）。
 过渡期直接 import open_guji_cv 的 datastore.connect、groups.registry（用户 10-27 允许），装了 cv 才能跑；离线 `--from-dir` 且待审单自带 `grp` 时不需要。
 """
 from __future__ import annotations
@@ -65,6 +65,22 @@ def _expand_pages(spec) -> set[str]:
     return out
 
 
+def vol_key(s: str | int) -> str:
+    """册号按数值作键（1、01、001 同一册；用户 11-27 册号位数统一，迁移前后新旧位数并存）。"""
+    return str(int(s))
+
+
+def _nonbody_for(nonbody: dict | None, vol: str, digits: str | None) -> dict:
+    """册的非正文页表：先认字面，再按数值（键可能是 001、01、1）。"""
+    nonbody = nonbody or {}
+    if vol in nonbody:
+        return nonbody[vol] or {}
+    if digits is None:
+        return {}
+    n = int(digits)
+    return next((v for k, v in nonbody.items() if str(k).isdigit() and int(k) == n), None) or {}
+
+
 def nonbody_of_yaml(raw: str) -> dict[str, str]:
     """册 yaml 原文 → {页号: 页型}（只收非正文页型 roster／table／cover；新写法 page_kinds 与老写法都认）。"""
     import yaml
@@ -91,7 +107,7 @@ def load_nonbody(ws: str) -> dict[str, dict[str, str]]:
         if m and raw:
             nb = nonbody_of_yaml(raw)
             if nb:
-                out[f"{int(m[-1]):03d}"] = nb
+                out[vol_key(m[-1])] = nb
     return out
 
 
@@ -107,17 +123,52 @@ def has_book_prompt(ws: str) -> bool:
         return cur.fetchone() is not None
 
 
-def load_db(ws: str, text: str, vols: set[int] | None):
-    """→ (lists {册号: doc}, cells_total {册号: n}, codepoints {另一码位: 本书码位})。"""
+def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, conn=None) -> dict:
+    """待审条目表（`pending_current`，state=open）→ {册号三位: {"cells": [卡片…]}}。11-28 整张单撤后的现行取数口。
+
+    卡片＝条目 `raw.doc`（网站卡片字段：pending_reason、ref、lib_top、ctx…）＋ `cell`、`u`、`id`；
+    `settled`（缺省开）按 `guji pending-settle` 同口径扣掉已有落定事件的格——＝网站 `/api/pending` 的 `cells`。关掉＝库里全部 open 条目。
+    `conn` 给了就用它（`guji-manager api` 传只读连接），不给就照连库配置自己连。"""
+    if conn is None:
+        from . import dbconfig
+        from .datastore.connect import connect
+        dbconfig.apply_env()
+        conn = connect()
+    rows = conn.execute("SELECT item_id, ver, vol, cell, state, at, raw FROM pending_current "
+                        "WHERE ws = ? AND book = ? AND state = 'open'", (ws, text)).fetchall()
+    items = []
+    for iid, ver, vol, cell, state, at, raw in rows:
+        m = re.findall(r"\d+", str(vol))
+        if not m or not cell or (vols is not None and int(m[-1]) not in vols):
+            continue
+        r = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        items.append({"id": iid, "ver": ver, "_vol": f"{int(m[-1]):03d}", "vol": vol, "cell": cell, "state": state, "at": at,
+                      "u": r.get("u"), "doc": r.get("doc") or {}})
+    if settled and items:
+        from .review import settle_sync as S
+        evs = S.load_events(conn, ws, [it["u"] for it in items if it["u"] is not None])
+        gone = {x["item"]["id"] for x in S.plan(items, evs)}
+        items = [it for it in items if it["id"] not in gone]
+    lists: dict = {}
+    for it in items:
+        lists.setdefault(it["_vol"], {"cells": []})["cells"].append({**it["doc"], "cell": it["cell"], "u": it["u"], "id": it["id"], "ver": it["ver"]})
+    return lists
+
+
+def load_db(ws: str, text: str, vols: set[int] | None, legacy_files: bool = False, settled: bool = True):
+    """→ (lists {册号: doc}, cells_total {册号: n}, codepoints {另一码位: 本书码位})。
+    待审单默认读条目表（`load_items`）；`legacy_files` 读已撤的整张单 files 表（11-28 起新出的单没有，只剩历史快照）。"""
     from ._cv import connect
+    lists = {} if legacy_files else load_items(ws, text, vols, settled)
     with connect() as con:
         cur = con.cursor()
-        cur.execute("select src_path, doc from files where ws=%s and src_path like %s", (ws, f"feedback/lists/proofing/{text}/%.pending.json"))
-        lists = {}
-        for p, d in cur.fetchall():
-            n = Path(p).name[:3]
-            if vols is None or int(n) in vols:
-                lists[n] = d if isinstance(d, dict) else json.loads(d)
+        if legacy_files:
+            cur.execute("select src_path, doc, raw from files where ws=%s and src_path like %s", (ws, f"feedback/lists/proofing/{text}/%.pending.json"))
+            for p, d, raw in cur.fetchall():
+                d = d if d is not None else raw   # 11-26：新写入的文件只有 raw，doc 为空
+                n = _vol_of_name(Path(p).name)
+                if n is not None and (vols is None or int(n) in vols):
+                    lists[n] = d if isinstance(d, dict) else json.loads(d)
         cur.execute("select vol, cells_total from progress.volume where book_id=%s", (text,))
         total = {v: int(t) for v, t in cur.fetchall() if t}
         cur.execute("select raw from files where ws=%s and src_path='config/codepoints.yaml'", (ws,))
@@ -129,18 +180,28 @@ def load_db(ws: str, text: str, vols: set[int] | None):
     return lists, total, cp
 
 
+def _vol_of_name(name: str) -> str | None:
+    """``<册号>.pending.json`` → 3 位册号键（同 ``load_items``）。册号位数各书不同（朱楓林集 ``1``、殿本 ``01``、全唐文 ``001``），
+    不能取前 3 个字符（11-30：``1.pending.json`` 报 ValueError）。"""
+    m = re.findall(r"\d+", name[:-len(".pending.json")] if name.endswith(".pending.json") else name)
+    return f"{int(m[-1]):03d}" if m else None
+
+
 def load_dir(path: Path, vols: set[int] | None):
     lists = {}
     for f in sorted(path.glob("*.pending.json")):
-        n = f.name[:3]
-        if vols is None or int(n) in vols:
+        n = _vol_of_name(f.name)
+        if n is not None and (vols is None or int(n) in vols):
             lists[n] = json.loads(f.read_text(encoding="utf-8"))
     return lists, {}, {}
 
 
 @lru_cache(maxsize=None)
 def _group_of(ch: str) -> str | None:
-    from ._cv import groups_of
+    try:
+        from ._cv import groups_of
+    except (ImportError, AttributeError):    # 没装 cv（如只在轻量环境离线统计）：按字查字组不可用，字组类退化成粗类，单上自带 grp 的照用
+        return None
     gs = groups_of(ch)
     return gs[0].id if gs else None
 
@@ -186,7 +247,7 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
                 if cause_of(c) == "D":
                     occ_page[pos[0]] += 1
         m = re.findall(r"\d+", str(vol))
-        nb = (nonbody or {}).get(f"{int(m[0]):03d}" if m else vol) or {}
+        nb = _nonbody_for(nonbody, vol, m[0] if m else None)
         for c in cells:
             pos = cell_pos(c["cell"]) or ("?", "?")
             v = classify(c, occ_page_n=occ_page[pos[0]], decided=decided, group_of=_group_of, lib_n=lib_n)
@@ -234,7 +295,7 @@ def _d(now: int, prev) -> str:
 
 
 def reason_specs() -> dict:
-    """{pending_reason: (码, 名, 去向)}；真源 cv `review/pending_reason.py`，没装 cv 就只列英文名。"""
+    """{pending_reason: (码, 名, 去向)}；真源本仓 `review/pending_reason.py`，取不到就只列英文名。"""
     try:
         from ._cv import pending_reason_specs as specs
     except (ImportError, AttributeError):
@@ -248,7 +309,7 @@ def render_reasons(s: dict, prev: dict | None) -> list[str]:
     pr = (prev or {}).get("by_reason", {})
     sp = reason_specs()
     out = ["## 零、按待审原因（pending_reason）", "",
-           "原因码表真源 `open_guji_cv/review/pending_reasons.yaml`；单上没有这个字段的格记 `unknown`。", "",
+           "原因码表真源 guji-manager `guji_manager/review/pending_reasons.yaml`；单上没有这个字段的格记 `unknown`。", "",
            "| 原因 | 码 | 名 | 去向 | 格数 | 占比 |", "|---|---|---|---|---|---|"]
     route_n = Counter()
     for r, k in sorted(s.get("by_reason", {}).items(), key=lambda kv: -kv[1]):
@@ -270,10 +331,10 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
     tot_cells = sum(v["cells"] or 0 for v in s["vols"].values())
     out = ["# 待审格分类统计", "",
            *([f"> **注意：{L3_MISSING}**", ""] if s.get("l3_missing") else []),
-           f"口径：线上待审单（中心库 `files` 表），{len(s['vols'])} 册，待审 **{n}** 格"
+           f"口径：待审条目（中心库 `pending_items`，已扣落定事件）或离线单，{len(s['vols'])} 册，待审 **{n}** 格"
            + (f"，占全册 {tot_cells} 格的 {n / tot_cells:.2%}" if tot_cells else "")
            + (f"；另有非正文页（职名、表格）待审 {s['n_nonbody']} 格，单列、不计入" if s.get("n_nonbody") else "")
-           + "。分类规则 `open_guji_cv/review/taxonomy.py`；跟进方见 ai-team `domain/CV/质检/待审分类规范.md`。"
+           + "。分类规则 `guji_manager/taxonomy.py`；跟进方见 guji-manager `doc/参考/待审原因/待审分类规范.md`。"
            + ("括号里是比上一份的增减。" if prev else ""), "",
            *render_reasons(s, prev),
            *([f"单独计数（已含在上面的原因里）：" + "；".join(f"{SRC_NAMES.get(k, k)} {v}{_d(v, ((prev or {}).get('by_src') or {}).get(k, 0) if prev else None)}"
@@ -331,7 +392,9 @@ def main(argv=None) -> int:
     ap.add_argument("--ws", default=DEFAULT_WS)
     ap.add_argument("--text", default=DEFAULT_TEXT, help="文本号（线上单目录名）")
     ap.add_argument("--vols", help="册号范围，如 20-50,56；缺省全部")
-    ap.add_argument("--from-dir", type=Path, help="离线：读目录里的 <册号>.pending.json，不连库")
+    ap.add_argument("--from-dir", type=Path, help="离线：读目录里的 <册号>.pending.json（`{\"cells\":[…]}`，可直接存网站 /api/pending?book=&vol= 的返回），不连库")
+    ap.add_argument("--legacy-files", action="store_true", help="读已撤的整张单（files 表 pending.json，历史快照）；缺省读待审条目表")
+    ap.add_argument("--all-open", action="store_true", help="条目表口径下不扣已落定的格（缺省扣，＝网站 cells）")
     ap.add_argument("--extra-codepoints", type=Path, help="再叠一份 {另一码位: 本书码位} 的 yaml（还没推库的码位）")
     ap.add_argument("--prev", type=Path, help="上一份 summary.json，报告里写增减")
     ap.add_argument("--glyph-db", type=Path, help="字形库 db（<工作区>/output/glyph-gN.db）：给了就把「整理本字库样本≤2」的成因 I 单列成 L4 库样本过少")
@@ -340,7 +403,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     vols = parse_vols(a.vols)
-    lists, total, cp = load_dir(a.from_dir, vols) if a.from_dir else load_db(a.ws, a.text, vols)
+    lists, total, cp = load_dir(a.from_dir, vols) if a.from_dir else load_db(a.ws, a.text, vols, a.legacy_files, not a.all_open)
     extra = {}
     if a.extra_codepoints:
         import yaml
@@ -361,7 +424,7 @@ def main(argv=None) -> int:
             m = re.findall(r"\d+", f.stem)
             nb = nonbody_of_yaml(f.read_text(encoding="utf-8")) if m else {}
             if nb:
-                nonbody[f"{int(m[-1]):03d}"] = nb
+                nonbody[vol_key(m[-1])] = nb
     elif not a.from_dir:
         nonbody = load_nonbody(a.ws)
     rows = analyse(lists, cp, extra, lib_n, nonbody)

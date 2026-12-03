@@ -69,6 +69,14 @@ def test_guard_flags_lost_link_and_punct_change():
     assert any("挂法" in x for x in probs) and any("标点" in x for x in probs)
 
 
+def test_guard_punct_source_by_effective_value():
+    """v0.2→v0.3（source 提到文件头）不算标点变了；缺省产出方真变了才报。"""
+    p2 = {"punctuations": [{"mark": "，", "kind": "point", "source": "glm:x", "pos": "after"}]}
+    p3 = {"default_source": "glm:x", "punctuations": [{"mark": "，", "kind": "point", "pos": "after"}]}
+    assert bt.guard(p2, p3, None, None) == []
+    assert any("标点" in x for x in bt.guard(p2, {**p3, "default_source": "human:y"}, None, None))
+
+
 def test_structure_changed():
     assert bt.structure_changed(_char({1: "ab"}), _char({1: "abc"}))
     assert not bt.structure_changed(_char({1: "ab"}), _char({1: "xy"}))
@@ -173,6 +181,27 @@ def test_rekey_gate_orphan_and_ok(tmp_path):
     assert rekey_gate(db, rows, 4)["ok"]
 
 
+def test_rekey_gate_retired_u_not_orphan(tmp_path):
+    """身份账已作废（u_retired gone／into）的旧格：重切删格，库键留原样读时换现格——只计数不拦（W1）。"""
+    import sqlite3
+    from guji_manager.swap.booktext import rekey_gate, retired_keys
+    db = tmp_path / "g.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE instances(instance_id TEXT, source_id TEXT, label TEXT)")
+    c.executemany("INSERT INTO instances VALUES(?,?,?)", [("v2:vol04:1:1:2", "s", "乙"), ("v2:vol04:1:1:3", "s", "丙")])
+    c.commit(); c.close()
+    cell = lambda a, u: {"a": a, "c": "x", "u": u}
+    old = {"pages": [{"columns": [{"cells": [cell("1:1:1", 1), cell("1:1:2", 2), cell("1:1:3", 3)]}]}]}
+    new = {"pages": [{"columns": [{"cells": [cell("1:1:1", 1)]}]}], "u_retired": [{"u": 2, "gone": True}, {"u": 3, "into": 1}]}
+    assert retired_keys(old, new) == {"1:1:2", "1:1:3"}
+    rows = [dict(old="1:1:1", new="1:1:1", kind="同格"), dict(old="1:1:2", new="", kind="删"), dict(old="1:1:3", new="", kind="删")]
+    g = rekey_gate(db, rows, 4, retired=retired_keys(old, new))
+    assert g["ok"] and g["retired"] == 2 and g["orphan"] == []
+    new["u_retired"] = [{"u": 2, "gone": True}]                      # 3 没作废却不在新包：照旧拦
+    g = rekey_gate(db, rows, 4, retired=retired_keys(old, new))
+    assert not g["ok"] and g["orphan"] == ["v2:vol04:1:1:3"] and g["retired"] == 1
+
+
 def test_finish_redirect_and_unanchored(tmp_path):
     from guji_manager.swap import finish as F
     t1 = [{"旧格": "vol01:1:1:1", "新格": "vol01:1:1:2", "类别": "改号"}, {"旧格": "vol01:1:1:2", "新格": "", "类别": "删"},
@@ -187,14 +216,15 @@ def test_finish_redirect_and_unanchored(tmp_path):
     rep = F.finish(tmp_path, "vol01", rows, {"1:1:1": "甲"}, run="abc")
     assert rep["recheck"]["n"] == 1 and (tmp_path / "reports/_swap/metrics.jsonl").exists()
 
-def test_copy_cord_plain_and_via_cv(tmp_path):
+def test_copy_cord_plain_and_via_cv(tmp_path, monkeypatch):
     src = tmp_path / "001.cord.json"
     src.write_text('{"pages": []}', encoding="utf-8")
     assert bt._copy_cord(src, tmp_path / "a.json", None) is None and (tmp_path / "a.json").read_text(encoding="utf-8") == '{"pages": []}'
-    cv = tmp_path / "cv"
-    (cv / "scripts" / "zhengli").mkdir(parents=True)
-    (cv / "scripts" / "zhengli" / "republish.py").write_text(
-        "import sys\ndef copy_cord_for_site(s, d):\n    sys.exit('页表对不上')\n", encoding="utf-8")
+    from guji_manager.swap import cord_site
+    def boom(s, d):
+        raise SystemExit("页表对不上")
+    monkeypatch.setattr(cord_site, "copy_cord_for_site", boom)
+    cv = tmp_path / "cv"        # 只当「要换坐标」的开关用
     why = bt._copy_cord(src, tmp_path / "b.json", cv)
     assert why and "页表对不上" in why and not (tmp_path / "b.json").exists()
 
@@ -233,3 +263,234 @@ def test_sync_headings_keeps_unreadable_chapters(tmp_path):
     ch = json.loads((v / "index.json").read_text(encoding="utf-8"))["chapters"]
     assert ch[0]["headings"] == old                       # 001 文件不在：原样保留
     assert ch[1]["headings"] == [{"label": "new"}]        # 003 在盘上：照常重算
+
+
+def test_merge_keeps_current_codepoint_when_only_norm_differs():
+    """只差码位归一的格文本留现行字（同 0.x 出单）；人裁写的是另一码位也留现行（ZM 11-18 vol01 1.x 26 格改反）。"""
+    from guji_manager.charnorm import CharNorm
+    same = CharNorm({"宮": "宫", "步": "歩"}).same
+    old_c, new_c = _char({1: "宫歩東"}), _char({1: "宮步東"})
+    rows = bt.cell_table(old_c, _cord({1: "宫歩東"}), new_c, _cord({1: "宮步東"}))
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "步"}, same=same)
+    assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "宫歩東"
+
+
+def test_codepoints_of_reads_data_dir(tmp_path):
+    from guji_manager.charnorm import codepoints_of
+    (tmp_path / "config").mkdir()
+    (tmp_path / "books").mkdir()
+    (tmp_path / "config" / "codepoints.yaml").write_text("codepoints:\n  宮: 宫\n  别: 別\n", encoding="utf-8")
+    (tmp_path / "books" / "vol01.yaml").write_text("codepoints:\n  别: 另\n", encoding="utf-8")
+    assert codepoints_of(tmp_path, "vol01") == {"宮": "宫", "别": "另"}
+    assert codepoints_of(tmp_path / "nope") == {}
+
+
+def test_fill_pending_blanks_writes_first_choice_not_lacuna():
+    """待审格换完还是 □（现行、新包都没字）：写首选字、去 lacuna；人裁保护格、图片格、没候选的不动（sheldon 11-18）。"""
+    new_c = _char({1: "□□□□"})
+    cells = new_c["pages"][0]["columns"][0]["cells"]
+    cells[0]["lacuna"] = True
+    cells[2]["fig"] = ""
+    pending = {"1:1:1": {"cell": "1:1:1", "lib_top": [{"c": "日", "s": 0.98}, {"c": "曰", "s": 0.94}]},
+               "1:1:2": {"cell": "1:1:2", "lib_top": [{"c": "注"}]},
+               "1:1:3": {"cell": "1:1:3", "lib_top": [{"c": "圖"}]},
+               "1:1:4": {"cell": "1:1:4"}}
+    out = bt.fill_pending_blanks(new_c, pending, protected={"1:1:2": "□"})
+    assert out == [("1:1:1", None, "□", "日")]
+    assert cells[0] == {"a": "1:1:1", "c": "日"}
+    assert cells[1]["c"] == "□" and cells[2]["c"] == "□" and cells[3]["c"] == "□"
+    assert bt.fill_pending_blanks(_char({1: "□"}), {"1:1:1"}) == []       # 只给格号集合：取不到首选字，不动
+
+
+def test_merge_fig_cell_and_placeholder_take_new_blank():
+    """以图代字格（带 fig）照新包 □，人裁字也不回填；旧文本是占位 〓、新包落 □ 的照新包（ZM 11-19 vol20）。"""
+    old_c, new_c = _char({1: "甲〓乙〓丙"}), _char({1: "甲□乙□丙"})
+    new_c["pages"][0]["columns"][0]["cells"][1]["fig"] = {"alt": "篆字"}
+    rows = bt.cell_table(old_c, _cord({1: "甲〓乙〓丙"}), new_c, _cord({1: "甲□乙□丙"}))
+    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "𦱪"})
+    assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "甲□乙□丙"
+    assert [r[0] for r in rep["fig_blank"]] == ["1:1:2"] and [r[0] for r in rep["placeholder_to_blank"]] == ["1:1:4"]
+    assert bt.blanked_cells(rep) == {"1:1:2", "1:1:4"}
+    # 旧字是真字、新包 □（不是图片格）：照旧留现字（RETURN_TO_BLANK）
+    old2, new2 = _char({1: "甲乙"}), _char({1: "甲□"})
+    bt.merge_chars(old2, new2, bt.cell_table(old2, _cord({1: "甲乙"}), new2, _cord({1: "甲□"})))
+    assert new2["pages"][0]["columns"][0]["cells"][1]["c"] == "乙"
+
+
+def test_sync_check_chars_punct_and_entity():
+    old_c, new_c = _char({1: "甲〓乙丙"}), _char({1: "甲□乙丙"})
+    rows = bt.cell_table(old_c, _cord({1: "甲〓乙丙"}), new_c, _cord({1: "甲□乙丙"}))
+    slots = [(x["a"], x["c"]) for x in old_c["pages"][0]["columns"][0]["cells"]]
+    punct = {"punctuations": [{"anchor": "1:1:2", "pre_char": "〓", "mark": "，"},
+                              {"anchor": "1:1:3", "pre_char": "乙", "mark": "。"}]}
+    entity = {"entities": [{"id": "e1", "anchor": {"start": "1:1:1", "end": "1:1:3"}, "text": "甲〓乙"},
+                           {"id": "e2", "anchor": {"start": "1:1:3", "end": "1:1:4"}, "text": "乙丙"}]}
+    n = bt.sync_check_chars(slots, new_c, rows, {"1:1:2"}, punct, entity)
+    assert (n["punct"], n["entity"]) == (1, 1) and n["review"] == []
+    assert punct["punctuations"][0]["pre_char"] == "□" and punct["punctuations"][1]["pre_char"] == "乙"
+    assert entity["entities"][0]["text"] == "甲□乙" and entity["entities"][1]["text"] == "乙丙"
+
+
+def test_sync_check_chars_heading_multi_and_review():
+    old_c, new_c = _char({1: "甲〓乙丙"}), _char({1: "甲□乙丙"})
+    rows = bt.cell_table(old_c, _cord({1: "甲〓乙丙"}), new_c, _cord({1: "甲□乙丙"}))
+    slots = [(x["a"], x["c"]) for x in old_c["pages"][0]["columns"][0]["cells"]]
+    punct = {"punctuations": [{"anchor": "1:1:2", "mark": "###"}]}            # 标题符没有 pre_char，不补
+    tgt = {"status": "matched_multi", "targets": [{"entity_id": "x", "canonical_name": "X", "part": "甲"},
+                                                  {"entity_id": "y", "canonical_name": "Y", "part": "〓"}]}
+    entity = {"entities": [{"id": "e1", "anchor": {"start": "1:1:1", "end": "1:1:2"}, "text": "甲〓", "target": tgt}]}
+    n = bt.sync_check_chars(slots, new_c, rows, {"1:1:2"}, punct, entity)
+    assert punct["punctuations"][0] == {"anchor": "1:1:2", "mark": "###"}
+    e = entity["entities"][0]
+    assert e["text"] == "甲□" and [x["part"] for x in e["target"]["targets"]] == ["甲", "□"]
+    assert e["target"]["status"] == "matched_multi" and e["anchor"] == {"start": "1:1:1", "end": "1:1:2"}
+    assert n["review"] == [("e1", "甲□")]                                   # 尾字成 □、□ 占一半：待复核
+
+
+def test_unk_blank_cell_counts_as_blanked():
+    old_c, new_c = _char({1: "甲〓"}), _char({1: "甲□"})
+    new_c["pages"][0]["columns"][0]["cells"][1]["unk"] = "木"
+    rep = bt.merge_chars(old_c, new_c, bt.cell_table(old_c, _cord({1: "甲〓"}), new_c, _cord({1: "甲□"})))
+    assert "placeholder_to_blank" not in rep and bt.blanked_cells(rep) == {"1:1:2"}
+
+
+def test_declare_fig_file(tmp_path):
+    (tmp_path / "index.json").write_text('{"chapters": [{"n": 20, "file": "020.md", "norm_file": "020.norm.json"}]}', encoding="utf-8")
+    assert not bt.declare_fig_file(tmp_path, "020")                  # 没有 fig.json 不动
+    (tmp_path / "020.fig.json").write_text("{}", encoding="utf-8")
+    assert bt.declare_fig_file(tmp_path, "020")
+    assert '"fig_file": "020.fig.json"' in (tmp_path / "index.json").read_text(encoding="utf-8")
+    assert not bt.declare_fig_file(tmp_path, "020")                  # 已有不重复加
+
+
+def _uchar(cells, **top):
+    return {"u_max": max((c.get("u", 0) for c in cells), default=0), **top,
+            "pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}
+
+
+def test_u_handoff_blocks_new_package_without_u():
+    old = _uchar([{"a": "1:1:1", "u": 1, "c": "欽"}, {"a": "1:1:2", "u": 2, "c": "定"}])
+    new = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "欽"}, {"a": "1:1:2", "c": "定"}]}]}]}
+    why, gone = bt.u_handoff(old, new)
+    assert why and "没带字格永久编号 u" in why and gone == []
+    # 旧版也没 u（未迁册）：不拦
+    assert bt.u_handoff({"pages": new["pages"]}, new) == (None, [])
+
+
+def test_u_handoff_retires_unexported_old_u():
+    old = _uchar([{"a": "1:1:1", "u": 1, "c": "欽"}, {"a": "1:1:2", "u": 2, "c": "定"}, {"a": "1:1:3", "u": 3, "c": "四"}],
+                 u_retired=[{"u": 9, "gone": True}], u_max=9)
+    new = _uchar([{"a": "1:1:1", "u": 1, "c": "欽"}, {"a": "1:1:2", "u": 3, "c": "四"}])
+    why, gone = bt.u_handoff(old, new)
+    assert why is None and gone == [2]
+    assert new["u_retired"] == [{"u": 2, "gone": True}, {"u": 9, "gone": True}]
+    assert new["u_max"] == 9
+    rows = bt.cell_table_by_u(old, new)
+    assert [r["kind"] for r in rows] == ["同格", "删", "改号"]
+
+
+def test_fill_pending_blanks_never_writes_placeholders():
+    new_c = _char({1: "□□"})
+    pending = {"1:1:1": {"lib_top": [{"c": "〓"}], "alt": [{"c": "▣"}]},
+               "1:1:2": {"lib_top": [{"c": "▣"}], "alt": [{"c": "纏"}]}}
+    out = bt.fill_pending_blanks(new_c, pending)
+    assert [o[0] for o in out] == ["1:1:2"] and out[0][3] == "纏"
+
+
+def _seat_cord(cols, seats):
+    """_cord 再加空位记号：seats={列: [格序号(1 起)…]}，记号框与该格框重合（包把这块位置钉成空位又切出了格）。"""
+    d = _cord(cols)
+    d["pages"][0]["marks"] = [{"kind": "blank", "col": k, "slot": i, "box": [100 - 10 * k, 10 * (i - 1), 10, 10]}
+                              for k, v in seats.items() for i in v]
+    return d
+
+
+def test_blank_seat_cells_only_cells_on_blank_marks():
+    d = _seat_cord({1: "□□□申", 2: "甲乙"}, {1: [1, 2, 3]})
+    d["pages"][0]["marks"].append({"kind": "seal", "col": 2, "box": [80, 0, 10, 10]})
+    assert bt.blank_seat_cells(d) == {"1:1:1", "1:1:2", "1:1:3"}
+    assert bt.blank_seat_cells(_cord({1: "甲"})) == set() and bt.blank_seat_cells(None) == set()
+
+
+def test_merge_blank_seat_returns_to_blank_but_not_lacuna_or_human():
+    """全唐文 030 92:2:1–3（12-03）：包钉成空位的格，现行文本是先前按参照首选字填的「隧前小」；待审撤了、无人裁 → 回 □。
+    真阙文（不在空位上）、人裁保护、还开着待审的照旧。"""
+    old_c = _char({1: "隧前小申嚴"})
+    new_c = _char({1: "□□□申□"})
+    new_c["pages"][0]["columns"][0]["cells"][4]["lacuna"] = True
+    cord = _cord({1: "隧前小申嚴"})
+    seats = bt.blank_seat_cells(_seat_cord({1: "□□□申□"}, {1: [1, 2, 3]}))
+    rows = bt.cell_table(old_c, cord, new_c, _cord({1: "□□□申□"}))
+    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "前"}, blank_seats=seats)
+    got = "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"])
+    assert got == "□前□申嚴"
+    assert [r[0] for r in rep["blank_seat"]] == ["1:1:1", "1:1:3"]
+    assert [r[0] for r in rep["return_to_blank"]] == ["1:1:5"]          # 真阙文仍保留现字、进复审
+    assert {"1:1:1", "1:1:3"} <= bt.blanked_cells(rep)                  # 标点 pre_char／专名 text 要跟改
+    new2 = _char({1: "□□□申□"})
+    rep2 = bt.merge_chars(old_c, new2, rows, pending={"1:1:1"}, blank_seats=seats)
+    assert new2["pages"][0]["columns"][0]["cells"][0]["c"] == "隧"     # 待审还开着：不动
+    assert [r[0] for r in rep2["blank_seat"]] == ["1:1:2", "1:1:3"]
+    new3 = _char({1: "□□□申□"})
+    rep3 = bt.merge_chars(old_c, new3, rows)                            # 不给空位：旧行为，逐格 return_to_blank
+    assert "".join(x["c"] for x in new3["pages"][0]["columns"][0]["cells"]) == "隧前小申嚴" and "blank_seat" not in rep3
+
+
+def test_fill_pending_blanks_skips_context_blank_and_blank_seats():
+    """疑问码含 context_blank_cell（CV 看格里空白）或包钉成空位的格：参照首选字不写进文本（12-03 隧前小）。"""
+    new_c = _char({1: "□□□□"})
+    cells = new_c["pages"][0]["columns"][0]["cells"]
+    pending = {"1:1:1": {"cell": "1:1:1", "why": ["ref_lacuna", "context_blank_cell"], "refc": "隧"},
+               "1:1:2": {"cell": "1:1:2", "why": "库里没有这个字,context_blank_cell", "refc": "前"},
+               "1:1:3": {"cell": "1:1:3", "refc": "小"},
+               "1:1:4": {"cell": "1:1:4", "refc": "申"}}
+    out = bt.fill_pending_blanks(new_c, pending, blank_seats={"1:1:3"})
+    assert out == [("1:1:4", None, "□", "申")]
+    assert [x["c"] for x in cells] == ["□", "□", "□", "申"]
+
+
+def test_drop_manual_blank_then_table_deletes_old_char():
+    """人工钉空位上导出了字格（cv #2565 前 roster 路径，全唐文 040:86:9:1 版框认成「卜」）：去掉后旧文本该格按对照表删。"""
+    old_c, new_c = _char({1: "大唐", 9: "卜"}), _char({1: "大唐", 9: "□"})
+    new_c["pages"][0]["columns"][1]["lead_blank"] = 1
+    new_d = _cord({1: "大唐", 9: "□"})
+    out = bt.drop_manual_blank(new_c, new_d, {"1:9:1"})
+    assert out == [("1:9:1", "□")]
+    col9 = new_c["pages"][0]["columns"][1]
+    assert col9 == {"col": 9, "cells": [], "kind": "blank"}
+    assert [c["a"] for c in new_d["pages"][0]["cells"]] == ["1:1:1", "1:1:2"]
+    rows = bt.cell_table(old_c, _cord({1: "大唐", 9: "卜"}), new_c, new_d)
+    assert ("1:9:1", "") in {(r["old"], r["new"]) for r in rows if r["kind"] == "删"}
+    assert bt.drop_manual_blank(new_c, new_d, set()) == []
+    fig = _char({9: "□"})
+    fig["pages"][0]["columns"][0]["cells"][0]["fig"] = "f1"
+    assert bt.drop_manual_blank(fig, None, {"1:9:1"}) == []           # 以图代字格不动
+
+
+def test_manual_blank_cells_reads_row_segment(tmp_path, monkeypatch):
+    import json
+    from guji_manager import _cv
+    rs = {"cells": {"columns": [
+        {"col": 9, "cells": [{"kind": "blank", "flags": ["manual"], "slot": 1, "sub": None}]},
+        {"col": 8, "cells": [{"kind": "blank", "flags": [], "slot": 1, "sub": None},
+                              {"kind": "char", "flags": ["manual"], "slot": 2, "sub": None}]}]}}
+    f = tmp_path / "p0086.json"
+    f.write_text(json.dumps(rs), encoding="utf-8")
+
+    class _S:
+        def path(self, book, step, key):
+            assert step == "row_segment"
+            return f if key.endswith("86") else tmp_path / "nope.json"
+    monkeypatch.setattr(_cv, "ProductStore", _S)
+    assert bt.manual_blank_cells("040", [86, 87]) == {"86:9:1"}
+
+
+def test_manual_blank_cells_none_when_no_products(tmp_path, monkeypatch):
+    from guji_manager import _cv
+
+    class _S:
+        def path(self, book, step, key):
+            return tmp_path / "nope.json"
+    monkeypatch.setattr(_cv, "ProductStore", _S)
+    assert bt.manual_blank_cells("040", [86]) is None          # 一页都读不到：停，不当没有
+    assert bt.manual_blank_cells("040", []) == set()

@@ -10,7 +10,11 @@
 3. 线上单（``feedback/lists/proofing/<书>/<章>.pending.json``）的 ``cv_commit`` 对得上的最新一份包；
 4. ``--keep-days`` 天内存的包（缺省 14，留给对比和返工）；
 5. 任务库里排队／在跑的任务点名的包（``base``／``compare_to``），以及这些任务依赖的任务存的包；
-6. 标签以 ``freeze-`` 开头的包。
+6. 标签以 ``freeze-`` 开头的包；
+7. 测试集仓（open-guji-dataset）各 bench 分片 ``bench.yaml`` 点名的冻结包：``snapshot_packs``（``{册: 标签}``、
+   ``{册: {ws, pack}}`` 或 ``[{ws, vol, pack}]``；以后冻结包都写这里），以及 ``books: [{ws, vol, pack}]``（decide-bench 的写法）。
+   bench 的冻结快照多是冻结当时的 main 包，换两次 main 就过了第 1 条（11-28 rough-bench 冻结包被清，CV4）。
+   读不了测试集仓时 ``--apply`` 拒删。
 
 其余列为可删。缺省只列清单（``--out`` 写 TSV），``--apply`` 才删，要正式令牌（``GUJI_DATA_TOKEN_PROD``）。
 main 指针（``main-ptr/``）、非 products 前缀（原图、字体库、模板索引）、实验桶一律不动。
@@ -98,27 +102,34 @@ def read_manifests(src, packs: dict[tuple, Pack], workers: int = 16) -> None:
         list(ex.map(one, packs.values()))
 
 
-def db_refs(conn) -> dict:
-    """中心库里点名产物包的地方：冻结记录、线上单的 cv_commit、排队／在跑的任务。"""
-    freeze: set[str] = set()
-    for (raw,) in conn.execute("SELECT raw FROM files WHERE src_path LIKE 'feedback/lists/freeze/%%'"):
-        for line in (raw or "").splitlines():
-            try:
-                p = json.loads(line).get("pack")
-            except ValueError:
-                continue
-            if p:
-                freeze.add(p.strip("/"))
-    online: dict[tuple, str] = {}      # (ws, 册号三位) → cv_commit
-    for ws, path, commit in conn.execute(
-            "SELECT ws, src_path, doc->>'cv_commit' FROM files WHERE src_path LIKE 'feedback/lists/proofing/%%.pending.json'"):
-        m = re.search(r"/(\w+)\.pending\.json$", path)
-        if m and commit:
-            online[(ws, m.group(1))] = commit
-    jobs: set[tuple[str, str]] = set()   # (册, 标签)
+def _file_rows(conn, like: str):
+    """files 表按路径前缀取行；大文件（``body_r2=1``）的 raw 不在表里，去 R2 取原文。doc 一律从 raw 解析（files.doc 11-24 起停写）。"""
+    for ws, path, raw, body_r2, sha in conn.execute(
+            "SELECT ws, src_path, raw, body_r2, sha256 FROM files WHERE src_path LIKE %s", (like,)):
+        if body_r2 and not raw:
+            backend = getattr(conn, "backend", None)
+            if backend is None or not hasattr(backend, "get_body"):
+                raise RuntimeError(f"{ws}:{path} 原文在 R2（body_r2），本连接取不到")
+            raw = backend.get_body(sha)
+        try:
+            doc = json.loads(raw) if raw else None
+        except ValueError:
+            doc = None
+        yield ws, path, raw, doc
+
+
+def job_refs(conn=None) -> set[tuple[str, str]] | None:
+    """任务库里排队／在跑的单点名的产物包 → {(册, 标签)}；读不了返回 None。
+
+    任务库是单独的库（美国机 Postgres 或 D1 guji-jobs），不在中心库里：按 ``databases.toml`` 的 ``[jobs]`` 连。
+    """
+    jobs: set[tuple[str, str]] = set()
     try:
+        if conn is None:
+            from .jobs import store as S
+            conn = S.connect()
         q = ("SELECT j.book, j.spec FROM jobs.job j WHERE j.status IN ('queued', 'running')")
-        live = [(b, s) for b, s in conn.execute(q)]
+        live = [(b, s) for b, s in conn.execute(q).fetchall()]
         dep_ids = set()
         for b, s in live:
             s = s if isinstance(s, dict) else json.loads(s or "{}")
@@ -130,11 +141,113 @@ def db_refs(conn) -> dict:
                     dep_ids.add(int(v["job"]))
         if dep_ids:
             for (name,) in conn.execute("SELECT name FROM jobs.result WHERE kind='pack' AND job_id = ANY(%s)",
-                                        (sorted(dep_ids),)):
+                                        (sorted(dep_ids),)).fetchall():
                 jobs.add(("*", name))
-    except Exception as e:                               # noqa: BLE001 —— 没有 jobs schema 的库
-        print(f"⚠️ 读不了任务库（{type(e).__name__}）：不按任务保留", file=sys.stderr)
-    return {"freeze": freeze, "online": online, "jobs": jobs}
+    except (Exception, SystemExit) as e:                  # noqa: BLE001 —— 没令牌、连不上
+        print(f"⚠️ 读不了任务库（{type(e).__name__}: {str(e)[:120]}）：不按任务保留", file=sys.stderr)
+        return None
+    return jobs
+
+
+def db_refs(conn, jobs_conn=None) -> dict:
+    """点名产物包的地方：冻结记录、线上单的 cv_commit（中心库），排队／在跑的任务（任务库）。
+
+    ``jobs`` 为 None 表示任务库读不了（``--apply`` 据此拒删）。
+    """
+    freeze: set[str] = set()
+    lines = [raw for _ws, _path, raw, _doc in _file_rows(conn, "feedback/lists/freeze/%")]       # 迁移前的整文件行
+    lines += [r[0] for r in conn.execute(                                                          # 逐行表（GM4 11-26 起）
+        "SELECT raw FROM list_rows WHERE src_path LIKE %s", ("feedback/lists/freeze/%",))]
+    for raw in lines:
+        for line in (raw or "").splitlines():
+            try:
+                p = json.loads(line).get("pack")
+            except ValueError:
+                continue
+            if p:
+                freeze.add(p.strip("/"))
+    online: dict[tuple, str] = {}      # (ws, 册号三位) → cv_commit
+    for ws, path, _raw, doc in _file_rows(conn, "feedback/lists/proofing/%.pending.json"):
+        m = re.search(r"/(\w+)\.pending\.json$", path)
+        commit = (doc or {}).get("cv_commit") if isinstance(doc, dict) else None
+        if m and commit:
+            online[(ws, m.group(1))] = commit
+    return {"freeze": freeze, "online": online, "jobs": job_refs(jobs_conn)}
+
+
+DATASET_REPO = "https://github.com/open-guji/open-guji-dataset"
+
+
+def _snap_entries(doc) -> list[tuple[str | None, str, str]]:
+    """一份 bench.yaml → [(ws 或 None, 册, 包标签)]。"""
+    out: list[tuple[str | None, str, str]] = []
+    if not isinstance(doc, dict):
+        return out
+
+    def add(ws, vol, pack):
+        if vol is not None and isinstance(pack, str) and pack:
+            out.append((str(ws) if ws else None, str(vol), pack.strip("/").rsplit("/", 1)[-1]))
+    sp = doc.get("snapshot_packs")
+    if isinstance(sp, dict):
+        for vol, v in sp.items():
+            if isinstance(v, str):
+                add(None, vol, v)
+            elif isinstance(v, dict):
+                add(v.get("ws"), v.get("vol", vol), v.get("pack") or v.get("label"))
+    elif isinstance(sp, list):
+        for v in sp:
+            if isinstance(v, dict):
+                add(v.get("ws"), v.get("vol"), v.get("pack") or v.get("label"))
+    for v in doc.get("books") or []:
+        if isinstance(v, dict) and v.get("pack"):
+            add(v.get("ws"), v.get("vol"), v["pack"])
+    return out
+
+
+def bench_snapshot_refs(root=None, cache=None) -> set[tuple[str | None, str, str]] | None:
+    """测试集仓里所有 ``bench.yaml`` 点名的冻结包 → {(ws 或 None, 册, 标签)}；读不了返回 None。
+
+    本机有测试集仓（``GUJI_DATASET_DIR`` 或 cv 旁边的 open-guji-dataset）就读工作副本；没有就无内容克隆
+    （``--filter=blob:none --no-checkout``）到 ``cache``（缺省 ``$GUJI_DATA_HOME/bench-cache/dataset-gc``），
+    只按需取 bench.yaml 这几个文件，取默认分支最新。"""
+    import subprocess
+    from pathlib import Path
+
+    import yaml
+    try:
+        if root is None:
+            from ._cv import default_dataset_root
+            root = default_dataset_root()
+        root = Path(root)
+        docs: list[str] = []
+        if root.exists():
+            docs = [q.read_text(encoding="utf-8") for q in sorted(root.glob("**/bench.yaml")) if ".git" not in q.parts]
+        else:
+            if cache is None:
+                from ._cv import data_home
+                cache = data_home() / "bench-cache" / "dataset-gc"
+            cache = Path(cache)
+
+            def git(*a):
+                return subprocess.run(["git", *a], cwd=cache if (cache / ".git").exists() else None,
+                                      capture_output=True, text=True, check=True).stdout
+            if not (cache / ".git").exists():
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                git("clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", DATASET_REPO, str(cache))
+            else:
+                git("fetch", "-q", "--depth", "1", "origin", "HEAD")
+                git("update-ref", "HEAD", "FETCH_HEAD")
+            names = [n for n in git("ls-tree", "-r", "--name-only", "HEAD").splitlines()
+                     if n == "bench.yaml" or n.endswith("/bench.yaml")]
+            docs = [git("show", f"HEAD:{n}") for n in names]
+        refs: set[tuple[str | None, str, str]] = set()
+        for t in docs:
+            refs.update(_snap_entries(yaml.safe_load(t)))
+        return refs
+    except Exception as e:                                # noqa: BLE001 —— 没网、没权限、yaml 坏了
+        print(f"⚠️ 读不了测试集仓的 bench.yaml（{type(e).__name__}: {str(e)[:160]}）：不按 bench 冻结包保留",
+              file=sys.stderr)
+        return None
 
 
 def _vol_key(book: str) -> str:
@@ -170,8 +283,12 @@ def plan(packs: dict[tuple, Pack], mains: dict[tuple, list[str]], refs: dict, *,
                 pk.keep.append("线上单所用版本")
             if pk.created is None or pk.created >= cut:
                 pk.keep.append(f"{keep_days} 天内" if pk.created else "不知存于何时")
-            if (bk, pk.label) in refs["jobs"] or ("*", pk.label) in refs["jobs"]:
+            jobs = refs.get("jobs") or set()
+            if (bk, pk.label) in jobs or ("*", pk.label) in jobs:
                 pk.keep.append("排队任务要用")
+            snaps = refs.get("bench") or set()
+            if (ws, bk, pk.label) in snaps or (None, bk, pk.label) in snaps:
+                pk.keep.append("bench 冻结包")
     return sorted((p for p in packs.values() if not p.keep), key=lambda p: (p.ws, p.book, p.created or ""))
 
 
@@ -226,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     from ._cv import connect
     with connect() as conn:
         refs = db_refs(conn)
+    refs["bench"] = bench_snapshot_refs()
     drop = plan(packs, mains, refs, keep_days=a.keep_days, keep_mains=a.keep_mains)
     if a.from_list:
         with open(a.from_list, encoding="utf-8") as f:
@@ -237,6 +355,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.apply:
         if not a.from_list:
             raise SystemExit("--apply 要配 --from-list（先出清单、给用户看过再删）")
+        if refs["jobs"] is None:
+            raise SystemExit("--apply 要能读任务库（排队／在跑的单点名的包不能删）：先配好 [jobs] 的令牌")
+        if refs["bench"] is None:
+            raise SystemExit("--apply 要能读测试集仓 bench.yaml（bench 冻结包不能删）：克隆 open-guji-dataset 或设 GUJI_DATASET_DIR")
         n, b = apply(src, drop)
         s["deleted_objects"], s["deleted_bytes"] = n, b
     if a.json:

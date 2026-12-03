@@ -12,8 +12,8 @@
   逐字相同（只差阙文带推测字一处写法，见下）；
 - `check(char, cord)` 核两边格位、页号、列号；`validate(obj, "char"|"cord")` 过 schema。
 
-导出器（`scripts/export_guji_format.py --format char-cord`）先照旧出 pages.json，再走这里；纯转换入口是
-`scripts/convert_pages_to_char_cord.py`，旧 pages.json 直接转。
+导出器（`output/guji_format_export.py --format char-cord`）先照旧出 pages.json，再走这里；纯转换入口是
+`output/char_cord_report.py`，旧 pages.json 直接转。
 
 **格位口径**（`keys=`）：
 - `"cv"`（缺省，照 spec 02 §二）：= pages.json 的锚点 = CV 格 id 去册前缀。列是 Step3 物理列号，**空列也占号**；
@@ -61,13 +61,18 @@ from typing import Any
 CHAR_SCHEMA_URL = "https://open-guji.org/schema/char/v0.1.json"
 CHAR_SCHEMA_URL_V02 = "https://open-guji.org/schema/char/v0.2.json"     # 有 guess_c（阙文带推测字）才写这一版
 CHAR_SCHEMA_URL_V03 = "https://open-guji.org/schema/char/v0.3.json"     # 有图片格或图列才写这一版
-CHAR_SCHEMA_URL_V04 = "https://open-guji.org/schema/char/v0.4.json"     # 有待审格（pending_reason）才写这一版
+CHAR_SCHEMA_URL_V04 = "https://open-guji.org/schema/char/v0.4.json"     # 有待审格（pending_reason）才写这一版（已停用）
+CHAR_SCHEMA_URL_V05 = "https://open-guji.org/schema/char/v0.5.json"     # 有无法识别字（unk）才写这一版
+CHAR_SCHEMA_URL_V06 = "https://open-guji.org/schema/char/v0.6.json"     # 带字格永久编号 u（u_max、u_retired）才写这一版
+NORM_SCHEMA_URL_V03 = "https://open-guji.org/schema/norm/v0.3.json"     # 带 u 的 norm（顶层改 $schema）
 CORD_SCHEMA_URL = "https://open-guji.org/schema/cord/v0.1.json"
 CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"     # 有插图块（marks.figure）才写这一版
 FIG_SCHEMA_URL = "https://open-guji.org/schema/fig/v0.1.json"
 FIG_DEFAULT_ALT = "图形符号"           # 人定是图时没写说明（spec 09 §3.2）
+UNK_DEFAULT = "无法识别"               # 人定无法识别字时没写描述
 NORM_SCHEMA = "guji-norm/0.2"          # guji-format 还没有 norm 的 schema；0.1 是 F3 带字偏移 `o` 的那版
 LACUNA_CHAR = "□"
+PLACEHOLDER_CHARS = frozenset("□〓▣")   # 首选字不取的占位字
 ZI_NO_NEAR = "〓"
 _FORMATS = _cv.cv_repo() / "formats"
 SCHEMA_PATHS = {"char": _FORMATS / "guji_char_v0.1.schema.json",
@@ -75,7 +80,12 @@ SCHEMA_PATHS = {"char": _FORMATS / "guji_char_v0.1.schema.json",
                 "fig": _FORMATS / "guji_fig_v0.1.schema.json"}
 CHAR_SCHEMA_FILES = {CHAR_SCHEMA_URL: SCHEMA_PATHS["char"], CHAR_SCHEMA_URL_V02: _FORMATS / "guji_char_v0.2.schema.json",
                      CHAR_SCHEMA_URL_V03: _FORMATS / "guji_char_v0.3.schema.json",
-                     CHAR_SCHEMA_URL_V04: _FORMATS / "guji_char_v0.4.schema.json"}
+                     CHAR_SCHEMA_URL_V04: _FORMATS / "guji_char_v0.4.schema.json",
+                     # v0.5 随 manager 带一份（guji-format#31 的副本），cv 的 formats/ 还没有它
+                     CHAR_SCHEMA_URL_V05: Path(__file__).with_name("guji_char_v0.5.schema.json"),
+                     # v0.6 与 norm v0.3 也随 manager 带（guji-format#34 的副本，字格永久编号 u）
+                     CHAR_SCHEMA_URL_V06: Path(__file__).with_name("guji_char_v0.6.schema.json")}
+NORM_SCHEMA_FILES = {NORM_SCHEMA_URL_V03: Path(__file__).with_name("guji_norm_v0.3.schema.json")}
 CORD_SCHEMA_FILES = {CORD_SCHEMA_URL: SCHEMA_PATHS["cord"], CORD_SCHEMA_URL_V02: _FORMATS / "guji_cord_v0.2.schema.json"}
 KEYS = ("cv", "lines")
 
@@ -125,6 +135,7 @@ def _tok(cell: dict, *, in_solo: bool = False, guess_c_as_qz: bool = False, alts
         return LACUNA_CHAR if in_solo else "[[]]"   # Step9 在 :jz[…] 里把阙文写成「□」（guji_page_v0.2 §10.1 已知例外）
     if cell.get("zi") is not None:
         return f":zi[{cell['zi']}]"
+    # 无法识别字（char v0.5 `unk`）落到最后一行：写 `c`＝□（与 Step9 9.1 的 lines.md 逐字节一致，描述不进分行稿，spec 02 §4.9）
     if cell.get("guess"):
         return f"□{{guess={cell['c']}}}"
     return cell["c"]
@@ -285,6 +296,12 @@ def _char_cell(c: dict, lane: str, *, lac_extra: set[int], zi_by_o: dict[int, di
         _set_lane(out, lane)
         out["fig"] = ""
         return out
+    if c.get("unk") is not None:
+        # 无法识别字（char v0.5 `unk`，spec 02 §4.9）：图上有字、人认不出且 Unicode 没有；`c` 写 □，不带 lacuna／guess／zi／fig
+        out["c"] = LACUNA_CHAR
+        _set_lane(out, lane)
+        out["unk"] = str(c["unk"]).strip() or UNK_DEFAULT
+        return out
     z = zi_by_o.get(o)
     if z is not None:
         out["c"] = z.get("near") or ZI_NO_NEAR
@@ -311,13 +328,20 @@ def _box_ok(b) -> bool:
 
 def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = None, version: str = "0.1.0",
                     keys: str = "cv", chapter: str | None = None, figure_regions: dict[int, list[dict]] | None = None,
-                    prev_fig: dict | None = None) -> tuple[dict[str, dict], dict]:
+                    prev_fig: dict | None = None, uids: dict | None = None,
+                    prev_char: dict | None = None) -> tuple[dict[str, dict], dict]:
     """`guji-pages/0.1` → (`{NNN.char.json, NNN.cord.json, NNN.norm.json[, NNN.fig.json]}`, 报告)。
 
     `zi`/`norm` 是 F3 同章的 `zi.json`（`guji-zi/0.1`）/`norm.json`（`guji-norm/0.1`），没有就当空。
     `figure_regions`：插图块 `{页: [{box, col, span, alt, fig?}]}`（`feedback/figures.resolved_figure_regions`）；
     `prev_fig`：book-text 现行的同章 fig.json（沿用图 id、保留重绘图），见模块头「图」。用到图才出 `NNN.fig.json`，
     其中文件字段待 `crop_figures` 填。
+    `uids`：字格永久编号（T2，册有字格身份账才给）`{"map": {CV 格号(页:列:格[ab]): u}, "u_max": int, "u_retired": [...]}`。
+    给了就每格写 `u`、顶层写 `u_max`（`u_retired` 非空才写）、`$schema` 升 char v0.6，norm 条目带 `u`、升 norm v0.3；
+    有格查不到 u 就报错（不写半截）。插图块占掉的格连 u 一起去掉，记进报告 `u_dropped`。不给＝与以前逐字节相同。
+    `prev_char`：book-text 现行的同章 char.json（有 `uids` 才看）。保 u 连续：旧版格里有、本次没导出、作废表里也没有的 u
+    一律补 `{u, gone}`（报告 `u_unexported`；不复用）；旧版 `u_retired` 有、本次没有的照抄（into 目标不在本次的降 gone）；
+    本次格里出现了旧版已作废的 u 记报告 `u_revived`（史記 18，11-26：空格占了旧 u，字格另发新号）。
     报告 `{pages, cells, boxed, dropped: {regions, columns, cells, marks}, rekeyed, figures: {inline, block, kept, dropped_cells}}`。
     pages.json 的格没盖满 `n_chars`（有字没框，字只在 lines.md 里）就报错——纯转换补不出那些字。
     """
@@ -328,6 +352,7 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
     vol = pj.get("volume")
     volume = vol.get("index") if isinstance(vol, dict) else vol
     zi_by_o = {z["o"]: z for z in (zi or {}).get("items", []) if z.get("o") is not None}
+    umap = {_strip_book(k): v for k, v in ((uids or {}).get("map") or {}).items()}
     n_cov = sum(1 if isinstance(c["o"], int) else c["o"][1] - c["o"][0] for p in pj["pages"] for c in p["cells"])
     if "n_chars" in pj and n_cov != pj["n_chars"]:
         raise ValueError(f"pages.json 的格只盖住 {n_cov} 字元，n_chars 是 {pj['n_chars']}——有字没框，要用 lines.md 补，纯转换做不了")
@@ -391,6 +416,16 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
             cpage["columns"] = ccols = kept
         char_pages.append(cpage)
         out_cells = [c for col in ccols for c in col["cells"]]
+        if uids is not None:
+            for cv, c in zip(cv_cells, out_cells):
+                u = umap.get(_strip_book(cv.get("a") or ""))
+                if u is None:
+                    raise ValueError(f"p{pn} 格 {cv.get('a')}「{c.get('c')}」在字格身份账里没有 u——先 guji uid advance")
+                kv = list(c.items())
+                c.clear()
+                c.update(kv[:2])
+                c["u"] = int(u)
+                c.update(kv[2:])
         keymap = {cv.get("a"): c["a"] for cv, c in zip(cv_cells, out_cells)}
         idmap = {cv["id"]: c["a"] for cv, c in zip(cv_cells, out_cells) if cv.get("id")}
         allmap.update(keymap)
@@ -428,7 +463,9 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
             if not _box_ok(c.get("box")):
                 rep["dropped"]["cells"] += 1
                 continue
-            cells.append({"a": keymap[c.get("a")], "box": c["box"], **({"id": c["id"]} if c.get("id") else {})})
+            # 有字格身份账（char 带 u）时 cord 不再写 CV 格 id：格的身份是 char 的 u（book-text fa159dfb 起 cord 已删 cells[].id）
+            cells.append({"a": keymap[c.get("a")], "box": c["box"],
+                          **({"id": c["id"]} if c.get("id") and uids is None else {})})
             rep["boxed"] += 1
         marks = []
         for m in pjp.get("marks", []):
@@ -464,18 +501,61 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
 
     head = {"book_id": book_id, "volume": volume}
     norm_items = [_norm_item(n, allmap) for n in (norm or {}).get("items", [])]
+    if uids is not None:
+        for raw, n in zip((norm or {}).get("items", []), norm_items):
+            u = umap.get(_strip_book(raw.get("a") or ""))
+            if u is None:
+                raise ValueError(f"norm {raw.get('a')} 在字格身份账里没有 u")
+            n["u"] = int(u)
+    pre_fig = [[c for col in p["columns"] for c in col["cells"] if "u" in c] for p in char_pages] if uids is not None else []
     figures, frep = _apply_figures(char_pages, cord_pages, fig_alt, figure_regions or {}, prev_fig, chapter)
     rep["figures"] = frep
+    if uids is not None:
+        rep["u_dropped"] = sorted(c["u"] for p in pre_fig for c in p if c["a"] in set(frep["dropped_cells"]))
     if frep["dropped_cells"]:
         gone = set(frep["dropped_cells"])
         norm_items = [n for n in norm_items if n["a"] not in gone]  # 插图块占掉的格上的规范层一并去掉
     has_fig = bool(figures)
     has_guess_c = any("guess_c" in c for p in char_pages for col in p["columns"] for c in col["cells"])
-    char = {"$schema": CHAR_SCHEMA_URL_V03 if has_fig else CHAR_SCHEMA_URL_V02 if has_guess_c else CHAR_SCHEMA_URL,
-            "version": version, **head, "pages": char_pages}
+    has_unk = any("unk" in c for p in char_pages for col in p["columns"] for c in col["cells"])
+    char = {"$schema": (CHAR_SCHEMA_URL_V06 if uids is not None else CHAR_SCHEMA_URL_V05 if has_unk
+                        else CHAR_SCHEMA_URL_V03 if has_fig else CHAR_SCHEMA_URL_V02 if has_guess_c else CHAR_SCHEMA_URL),
+            "version": version, **head}
+    if uids is not None:
+        char["u_max"] = int(uids.get("u_max") or max(umap.values(), default=0))
+        # into 的目标 u 不在本次 char 里（身份账有、产物没出这格：空列、插图块占掉、目标又作废…）→ 降成 {u, gone}，
+        # char 对外不留悬空引用；u 照样退役、不复用。降了几条记进报告 `u_retired_dangling`（史記 01，11-25）。
+        live = {c["u"] for p in char_pages for col in p["columns"] for c in col["cells"] if "u" in c}
+        src = [dict(x) for x in uids.get("u_retired") or []]
+        unexported, revived = [], []
+        if prev_char is not None:
+            have = {int(x["u"]) for x in src}
+            old_ret = [dict(x) for x in prev_char.get("u_retired") or [] if isinstance(x, dict) and "u" in x]
+            revived = sorted({int(x["u"]) for x in old_ret} & live)
+            src += [x for x in old_ret if int(x["u"]) not in have and int(x["u"]) not in live]
+            have |= {int(x["u"]) for x in src}
+            pages_out = {int(p["page"]) for p in char_pages}      # 只导了几页时，别的页的旧 u 不算没导出
+            old_live = {int(c["u"]) for p in prev_char.get("pages") or [] if int(p.get("page") or 0) in pages_out
+                        for col in p.get("columns") or [] for c in col.get("cells") or [] if isinstance(c.get("u"), int)}
+            unexported = sorted(old_live - live - have)
+            src += [{"u": u, "gone": True} for u in unexported]
+            src.sort(key=lambda x: int(x["u"]))
+        ret, dangling = [], []
+        for x in src:
+            if "into" in x and x["into"] not in live:
+                dangling.append(dict(x))
+                x = {"u": x["u"], "gone": True}
+            ret.append(x)
+        if ret:
+            char["u_retired"] = ret
+        rep["u_retired_dangling"] = dangling
+        rep["u_unexported"] = unexported
+        rep["u_revived"] = revived
+    char["pages"] = char_pages
     has_block = any(m["kind"] == "figure" for p in cord_pages for m in p.get("marks", []))
     cord = {"$schema": CORD_SCHEMA_URL_V02 if has_block else CORD_SCHEMA_URL, **head, "pages": cord_pages}
-    norm_out = {"schema": NORM_SCHEMA, **head, "table": (norm or {}).get("table"), "items": norm_items}
+    norm_out = ({"$schema": NORM_SCHEMA_URL_V03} if uids is not None else {"schema": NORM_SCHEMA}) | {
+        **head, "table": (norm or {}).get("table"), "items": norm_items}
     out = {f"{chapter}.char.json": char, f"{chapter}.cord.json": cord, f"{chapter}.norm.json": norm_out}
     if figures:
         out[f"{chapter}.fig.json"] = {"$schema": FIG_SCHEMA_URL, **head, "figures": figures}
@@ -635,6 +715,33 @@ def check_fig(char: dict, cord: dict, fig: dict | None) -> list[str]:
     return errs
 
 
+def sync_fig_boxes(char: dict, cord: dict, fig: dict) -> int:
+    """fig.json 里每张图的 `page`／`box` 对齐 cord 现在的坐标（原地改，返回改了几张）。
+    换过图源的书，cord 拷进 book-text 前已换到网站页图坐标（republish.rebase_cord），fig.json 若是从导出原样拷的，
+    框还在旧页图坐标上，F-OV-13 报「图的页／框与 cord 不一致」（ZM 11-26 殿本 vol19：f158-4-19、f158-6-9）。
+    图的裁图文件（sha256／width／height）是旧页图上裁的，不动。"""
+    box_of = {(p["page"], c["a"]): c["box"] for p in cord["pages"] for c in p["cells"]}
+    mark_of = {m["fig"]: (p["page"], m["box"]) for p in cord["pages"] for m in p.get("marks", []) if m["kind"] == "figure"}
+    cell_of: dict[str, tuple[int, str]] = {}
+    for p in char["pages"]:
+        for col in p["columns"]:
+            for c in col["cells"]:
+                if c.get("fig") is not None:
+                    cell_of[c["fig"]] = (p["page"], c["a"])
+    n = 0
+    for f in fig.get("figures") or []:
+        if f["id"] in mark_of:
+            pg, box = mark_of[f["id"]]
+        elif f["id"] in cell_of and cell_of[f["id"]] in box_of:
+            pg, box = cell_of[f["id"]][0], box_of[cell_of[f["id"]]]
+        else:
+            continue
+        if f.get("page") != pg or list(f.get("box") or []) != list(box):
+            f["page"], f["box"] = pg, list(box)
+            n += 1
+    return n
+
+
 def _strip_book(x: str) -> str:
     parts = str(x).split(":")
     return ":".join(parts[1:]) if len(parts) == 4 else str(x)
@@ -679,9 +786,9 @@ def first_choice(cell: dict) -> tuple[str | None, str]:
     """待审单上一格的首选字（sheldon 2026-11-09 定：book-text 只录首选字）。返回 (字, 来源)，没有任何候选给 (None, "none")。
 
     次序：旧人裁失效前的字 `stale.c`（网站预选它）→ 参校本 `ref.c`／`refc`（网站候选排第一，用户 09-06 定）
-    → 字形库 `lib_top[0]` → 相似字 `alt[0]` → 上下文 `ctx.c`。只认单字，□ 不算。"""
+    → 字形库 `lib_top[0]` → 相似字 `alt[0]` → 上下文 `ctx.c`。只认单字，□〓▣ 占位字都不算（12-02 QTW 全唐文 30 格裸〓）：遇到就往下取，都没有就 (None, "none")，保持 □。"""
     def one(x):
-        return x if isinstance(x, str) and len(x) == 1 and x != LACUNA_CHAR else None
+        return x if isinstance(x, str) and len(x) == 1 and x not in PLACEHOLDER_CHARS else None
     for src, v in (("stale", (cell.get("stale") or {}).get("c")), ("ref", (cell.get("ref") or {}).get("c")),
                    ("ref", cell.get("refc"))):
         if one(v):
@@ -696,8 +803,12 @@ def first_choice(cell: dict) -> tuple[str | None, str]:
 
 
 def char_schema_for(char: dict) -> str:
-    """按 char 里实际用到的写法取最低的 `$schema`：图片格／图列 v0.3，阙文推测字 v0.2，否则 v0.1（不再写 v0.4）。"""
+    """按 char 里实际用到的写法取最低的 `$schema`：带 u v0.6，无法识别字 v0.5，图片格／图列 v0.3，阙文推测字 v0.2，否则 v0.1（不再写 v0.4）。"""
     cells = [c for p in char.get("pages") or [] for col in p.get("columns") or [] for c in col.get("cells") or []]
+    if "u_max" in char or any("u" in c for c in cells):     # 带 u 的 char 只能是 v0.6（以前降成 v0.1，book-text 升版拦）
+        return CHAR_SCHEMA_URL_V06
+    if any(c.get("unk") is not None for c in cells):
+        return CHAR_SCHEMA_URL_V05
     has_fig = any(c.get("fig") is not None for c in cells) or any(
         col.get("kind") == "figure" for p in char.get("pages") or [] for col in p.get("columns") or [])
     if has_fig:
@@ -718,8 +829,10 @@ def apply_pending(char: dict, pending: dict, current: dict[str, str] | None = No
     - `current`（可选，{格位: book-text 现行字}）：单上的格（review≠human）现行已是字、而导出里的字不同（含 □）时，**文本不动**，
       写回现行字（计 `held_current`），等人裁定了确是另一字再改（sheldon 11-10 定，少改 book-text 提交）；现行是 □／缺格才写首选字。
     分行稿随字变（待审格不再写 `[[]]`）。计数里 `stamped` 等于 `filled`，留给旧调用方打印。"""
-    want = {x["cell"]: x for x in pending.get("cells", [])}
-    n = {"filled": 0, "no_choice": 0, "kept": 0, "lacuna_dropped": 0, "fig_skipped": 0, "missing": 0,
+    # 只因标点／专名要重挂而挂着的格（字没问题，11-13 ZM）不是待审字：不钉现字、不填首选字（新单它们在 anchor_cells[]，老单混在 cells[] 里）
+    want = {x["cell"]: x for x in pending.get("cells", [])
+            if x.get("src") != "closeout_anchor"}
+    n = {"filled": 0, "no_choice": 0, "kept": 0, "lacuna_dropped": 0, "fig_skipped": 0, "unk_skipped": 0, "missing": 0,
          "reason_dropped": 0, "held_current": 0, "by_src": {}}
     seen = set()
     for p in char["pages"]:
@@ -733,6 +846,9 @@ def apply_pending(char: dict, pending: dict, current: dict[str, str] | None = No
                 seen.add(c["a"])
                 if c.get("fig") is not None:
                     n["fig_skipped"] += 1
+                    continue
+                if c.get("unk") is not None:         # 人已审定的无法识别字：不填首选字
+                    n["unk_skipped"] += 1
                     continue
                 cur = (current or {}).get(c["a"])
                 if cur and cur != LACUNA_CHAR and x.get("review") != "human":
@@ -840,11 +956,44 @@ def validate(obj: dict, kind: str) -> list[str]:
     """按 guji-format 的 JSON Schema 校验（`kind` = char / cord / fig）。char、cord 按它自己的 `$schema` 取版本
     （char v0.1–v0.4，cord v0.1／v0.2），认不出的按 v0.1。"""
     import jsonschema
-    files = {"char": CHAR_SCHEMA_FILES, "cord": CORD_SCHEMA_FILES}.get(kind, {})
-    path = files.get(obj.get("$schema"), SCHEMA_PATHS[kind])
+    files = {"char": CHAR_SCHEMA_FILES, "cord": CORD_SCHEMA_FILES, "norm": NORM_SCHEMA_FILES}.get(kind, {})
+    path = files.get(obj.get("$schema"), SCHEMA_PATHS.get(kind) or NORM_SCHEMA_FILES[NORM_SCHEMA_URL_V03])
     schema = json.loads(path.read_text(encoding="utf-8"))
     v = jsonschema.Draft202012Validator(schema)
     return [f"{'/'.join(map(str, e.path))}: {e.message}" for e in v.iter_errors(obj)]
+
+
+def half_jz_lacuna_runs(char: dict) -> list[tuple[str, list[str]]]:
+    """只有一边、而且整段都是阙文（□）的夹注段 → [(说明, [格位…])]；没有返回空表。分行稿里写成 `<[[]]>`。
+
+    单边夹注本身是常见的正当版式（奇数字小注末一行只有右边、跨列接续），book-text 12-03 现有 205 章里单边段约 2,160
+    段、全是有字的，所以有字的单边段一律不管。整段阙文的单边段有两种来路，char 里分不出来：
+    - 切分把整格留白／阙文切成了半格（全唐文 030 p92 列 2：b9 包把整格空白切成 `2a`、丢了 3 号格，原稿是 `[[]][[]]`）；
+    - 切分没错、半格里有字但没认出（全唐文 039:66:6:1a，上一列小注延到列首的孤字，seed_admit 没出字）。
+    所以导出器只报出来、不判失败（GM4 12-03：降级成待审，别让整册导出失败）；`guji land` 落文本时要求这些格都在
+    待审条目里（人会在网站上看图），不在的拦下（`land_text.text_plan`）。"""
+    out: list[tuple[str, list[str]]] = []
+    for p in char["pages"]:
+        for col in p["columns"]:
+            runs = _runs(col.get("cells") or [])
+            k = 0
+            while k < len(runs):
+                ln, cs = runs[k]
+                if ln == "jz_r" and k + 1 < len(runs) and runs[k + 1][0] == "jz_l":
+                    k += 2
+                    continue
+                if ln in ("jz_r", "jz_l") and all(
+                        c.get("fig") is None and (c.get("lacuna") or c.get("c") == LACUNA_CHAR) for c in cs):
+                    side = "右（sub=a）" if ln == "jz_r" else "左（sub=b）"
+                    keys = [c["a"] for c in cs]
+                    out.append((f"p{p['page']} 列 {col.get('col')} {'、'.join(keys)}：只有{side}半边、整段阙文", keys))
+                k += 1
+    return out
+
+
+def half_jz_lacuna(char: dict) -> list[str]:
+    """`half_jz_lacuna_runs` 的说明部分。"""
+    return [d for d, _ in half_jz_lacuna_runs(char)]
 
 
 def stats(char: dict, cord: dict) -> dict:

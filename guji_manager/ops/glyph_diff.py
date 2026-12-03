@@ -19,9 +19,15 @@
    一变就算（产物里 `via` 记着例数）；
 4. `near_shape`：开了近形决胜、记录里那一对字的刻例（含是否人裁）变了；
 5. `shape_rerank`：开了形区分四对、候选里有那 8 个字且刻例变了；
-6. `borrow`：借来的条目集合变了（整格点名）；`timeout` 格一律点名。
+6. `borrow`：借来的条目集合变了（整格点名）；`timeout` 格一律点名；
+7. `agree`：记录里有一致度升档（`via="agree:<一致度>"`）或一致度记录 `MatchRec.agree`（cv 3a Q1 第三期，
+   `glyph_match.agree`，影子期也写），刻本库（不含 `font:`）任一刻例变了就点名——一致度是 CNN 嵌入对**整个**
+   刻本库取前 `agree.k` 个近邻（与 `knn_k` 无关），`n`、`a`、`nn` 也按整库算（CV3 12-01，cv `glyph_agree.py`
+   头注），任何别的字的新刻例都可能挤进前 k，按字头比兜不住；HOG 邻居签名也代替不了 CNN 近邻。
+   形近字组登记表变了由 cv 硬参数 `agree_sha` 让整步过期，这里不管。前缀登记见 cv
+   `doc/参考/跨板块接口.md` 第十一节。
 
-五条都没变的格，5a 拿到的输入（同一张图、同一组邻居、同样的升档条件）与上次相同，旧记录可以照搬。
+这几条都没变的格，5a 拿到的输入（同一张图、同一组邻居、同样的升档条件）与上次相同，旧记录可以照搬。
 护栏 1 的「对家在不在库里」缺省不看库（`guard_needs_partner_in_db`），所以不用比；`GUJI_GUARD_IN_DB=1`
 时把字集变化也算进 `knn` 那条之外的点名（`partner`）。
 
@@ -58,6 +64,14 @@ class LibView:
     row_sig: dict[str, tuple] = field(default_factory=dict)   # 字 → 这个字全部刻例的 (id, 摘要, 是否人裁) 排序元组
     live: dict[str, set[str]] = field(default_factory=dict)
     _dig: dict[int, bytes] = field(default_factory=dict)
+    _keben: tuple | None = None
+
+    def keben_sig(self) -> tuple:
+        """刻本库（不含 `font:` 字体条目）全部刻例的签名，给 `agree` 那条整库比。"""
+        if self._keben is None:
+            self._keben = tuple(sorted((c, x) for c, rows in self.row_sig.items() for x in rows
+                                       if not str(x[0]).startswith("font:")))
+        return self._keben
 
     def digest_of(self, m, j: int) -> bytes:
         key = (id(m), j)
@@ -75,7 +89,7 @@ def load_view(p, *, font_tier: bool) -> LibView:
     from .._cv import GlyphDB
     from .._cv import _keben_subset, borrowed_ids, human_confirmed_counts, live_exemplars
     full, _ = load_matcher_from_db(GlyphDB(p.db_path), edition=p.edition, knn_k=p.knn_k,
-                                   norm_stroke=p.norm_stroke, local_shape_rerank=p.shape_pair_rerank,
+                                   norm_stroke=p.norm_stroke, local_shape_rerank=getattr(p, "shape_pair_rerank", False),   # cv 11-30 删了这个开关（#2289）
                                    near_shape=NearShapeConfig.from_any(p.near_shape))
     sub = _keben_subset(full) if font_tier else None
     v = LibView(full=full, sub=sub,
@@ -128,6 +142,12 @@ def page_neighbours(view: LibView, norms: list[np.ndarray], cell_ids: list[str],
     return out
 
 
+def via_kind(via) -> str:
+    """`MatchRec.via` 的通道名（冒号前的前缀）：`consensus:15`→`consensus`、`agree:0.991`→`agree`；
+    没有 via（匹配器直接判）→ 空串。按通道分组统计、展示一律用它，别按整串精确比。"""
+    return str(via or "").split(":", 1)[0]
+
+
 def _rec_chars(r) -> set[str]:
     from .._cv import _rec_chars as rc
     return rc(r)
@@ -145,17 +165,19 @@ def cell_reasons(r, nb_old: list[tuple], nb_new: list[tuple], old: LibView, new:
     chars = _rec_chars(r)
     k = p.consensus_min_confirmed
     # 升过档的格产物里记着当时的人裁例数（`via="consensus:<n>"`），例数一变记录就不逐字节相同
-    upgraded = (r.via or "").startswith("consensus:") and old.confirmed.get(r.char, 0) != new.confirmed.get(r.char, 0)
+    upgraded = via_kind(r.via) == "consensus" and old.confirmed.get(r.char, 0) != new.confirmed.get(r.char, 0)
     if upgraded or (k > 0 and any((old.confirmed.get(c, 0) >= k) != (new.confirmed.get(c, 0) >= k) for c in chars)):
         why.append("consensus")
     ns = r.near_shape or {}
     if p.near_shape not in (None, False) and ns.get("pair"):
         if any(old.row_sig.get(c) != new.row_sig.get(c) for c in ns["pair"]):
             why.append("near_shape")
-    if p.shape_pair_rerank:
+    if getattr(p, "shape_pair_rerank", False):        # cv 11-30 起已删，新 cv 恒 False
         from .._cv import _SHAPE_PAIR_OF
         if any(c in _SHAPE_PAIR_OF and old.row_sig.get(c) != new.row_sig.get(c) for c in chars):
             why.append("shape_rerank")
+    if (getattr(r, "agree", None) or via_kind(r.via) == "agree") and old.keben_sig() != new.keben_sig():
+        why.append("agree")
     if old.borrowed != new.borrowed:
         why.append("borrow")
     if os.environ.get("GUJI_GUARD_IN_DB") == "1":

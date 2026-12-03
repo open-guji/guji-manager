@@ -52,14 +52,15 @@ table.c td{padding:4px 8px;font-size:15px;white-space:nowrap}
  </div>
 </div></div>
 
-<div class="d" id="stages"><h3>一部书的四个阶段</h3>
-<div class="row">
- <div class="box mg" style="width:190px"><div class="big">01 粗校</div>开书（书目 · 原图 · 工作区 · 试跑 · 冷启动）→ 整册跑 · 逐轮降人审 · 收口<br><span class="small">出口：文本 0.1.0 进 book-text</span></div><div class="arr">→</div>
- <div class="box mg" style="width:170px"><div class="big">02 点校</div>AI 读文意：判字 · 标点 · 专名／实体<br><span class="small">保守放行；推 book-text</span></div><div class="arr">→</div>
- <div class="box mg" style="width:170px"><div class="big">03 精校</div>线上待审单 · 网站投票 · 重跑循环<br><span class="small">出口：1.0 发布标准、冻结</span></div><div class="arr">→</div>
- <div class="box gy" style="width:170px"><div class="big">04 反馈迭代</div>1.0 之后：用户报错、算法变好后的机器反馈</div>
+<div class="d" id="stages"><h3>文本化一套书（一个 book ID）的五步　命令：guji &lt;步&gt; &lt;命令&gt;</h3>
+<div class="row" style="align-items:stretch">
+ <div class="box mg" style="width:170px"><div class="big">1 新书启动</div><code>start</code><br>a 元数据与资源<br>b 页面分析与参数<br>c 选页试运行<br><span class="small">出口：关口 A，先行册 2–3 册达标</span></div><div class="arr" style="align-self:center">→</div>
+ <div class="box mg" style="width:200px"><div class="big">2 自动化流程</div><code>pipeline</code><br>多册分批（约 10 册一批）<br>a 跑 CV 管线<br>b 切分检查与优化<br>c 少见字入库、OCR 候选<br>d 形近字处理<br><span class="small">初期 b–d 人参与多，逐步减少<br>出口：本批标 v0.1，导入 book-text</span></div><div class="arr" style="align-self:center">→</div>
+ <div class="box cv" style="width:160px"><div class="big">3 文意与知识</div><code>text</code><br>AI 文意判字<br>标点<br>专名<br><span class="small">两路独立判、机器校验；判不了的留人审</span></div><div class="arr" style="align-self:center">→</div>
+ <div class="box hm" style="width:190px"><div class="big">4 反馈迭代</div><code>feedback</code><br>出单上线 → 收单落票<br>→ 更新 book-text → 0.x 升版<br>→ 1.0 冻结 → 1.x 反馈<br><span class="small">读者对照原图认字，一人裁即算</span></div><div class="arr" style="align-self:center">→</div>
+ <div class="box st" style="width:140px"><div class="big">5 排版输出</div><code>output</code><br>按 book-text<br>导出排版文本</div>
 </div>
-<div class="small" style="margin-top:12px">第 1–3 步做的过程中就会发布到 book-text，发布不单列一步。</div></div>
+<div class="small" style="margin-top:12px">后层发现前层的问题就回到那一层；各步做的过程中就发布到 book-text。</div></div>
 
 <div class="d" id="loop"><h3>精校循环：人投票 → 机器重跑 → 新单子</h3>
 <div class="row">
@@ -97,4 +98,24 @@ table.c td{padding:4px 8px;font-size:15px;white-space:nowrap}
 const rows=[["X","机器改了字、复审（X01–X04）→ 人审",14034,"#9a2f5c"],["Z","形近字组没把握、打架、被推翻（Z01–Z06）→ 大模型",1176,"#a0682a"],["L","字形库：少见、刻例太少、认不出（L01–L05）",969,"#2f6b9a"],["R","参校本缺字、没字、改过、不一致（R01–P02）",612,"#6a4fa0"],["S","切分：整页／整列对不上（S01–S02）→ 算法",522,"#2e7d4f"],["N","形近字护栏、异体字（N01、V01）",468,"#3a8c8c"],["H","极难形近：日曰、己已巳（H01）→ 留后",463,"#555"],["D","印章等遮挡（D01–D02）",319,"#777"]];
 const t=document.getElementById('pt');for(const [k,n,v,c] of rows){t.insertAdjacentHTML('beforeend',`<tr><td><b>${k}</b></td><td>${n}</td><td><span class="bar" style="width:${v/20}px;background:${c}"></span></td><td>${v.toLocaleString()}（${(v/185.63).toFixed(1)}%）</td></tr>`)}
 </script>
+
+<div class="d" id="uid"><h3>字格永久编号 u：重切后格号会变，u 跟着字走（殿本总目 vol28 第 4 页第 1 列，真数据）</h3>
+<div class="row" style="align-items:flex-start">
+ <div class="col">
+  <div class="box gy" style="width:250px"><div class="big">上一份切分</div>
+  <code>4:1:1</code> 經 <span class="tag">u327</span><br><code>4:1:2</code> 綸 <span class="tag">u328</span><br><code>4:1:3</code> 創 <span class="tag">u329</span><br><code>4:1:4</code> 造 <span class="tag">u330</span><br>…</div>
+ </div>
+ <div class="col" style="align-items:center;width:210px"><div class="arr">→</div>
+  <div class="small" style="text-align:center">重切：列首多切出一格，<br>后面格号全挪了一位<br><b>guji uid advance</b> 按框 IoU<br>→中心距→拆→并→字序列<br>把旧 u 接到新格上</div></div>
+ <div class="col">
+  <div class="box mg" style="width:250px"><div class="big">当前切分</div>
+  <code>4:1:-1</code> 經 <span class="tag">u327</span><br><code>4:1:1</code> 綸 <span class="tag">u328</span><br><code>4:1:2</code> 創 <span class="tag">u329</span><br><code>4:1:3</code> 造 <span class="tag">u330</span><br>…</div>
+ </div>
+ <div class="arr">⇒</div>
+ <div class="col">
+  <div class="box st" style="width:390px"><div class="big">挂在 u 上的东西都不用迁</div>
+  文意裁定 <code>payload.u</code><br>人裁事件 <code>target.anchor.u</code><br>待审条目 <code>u</code>（单上每格也带）<br>网站票 <code>u</code> 列 · book-text char v0.6 每格 <code>u</code><br>
+  <span class="small">格号照写，方便人读；身份以 u 为准。<br>拆出来的格发新 u（记 split_from），并掉的记 into，删掉的记 gone，u 永不复用。</span></div>
+ </div>
+</div></div>
 </body></html>

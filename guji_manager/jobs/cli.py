@@ -2,6 +2,8 @@
 
     guji job submit <spec.json|->            # 交一条任务（JSON，字段见 jobs/spec.py 模块头）
     guji job submit --book vol10 --cv v0.5.16 --from seed_admit --corpus 16 --change seed-c16 --why "…"
+    guji job submit --kind roundcheck --book 046 --book-id 995ejelvk0 --cv v0.7.80 --rc-pack <候选包> --rc-ledger-book 全唐文
+                                             # 收轮检查（只读）；结果收成一份：guji round-check --collect <号段> --out 目录
     guji job ls [--book vol10] [--status queued,running] [--all]   # 谁在跑什么、排了什么
     guji job show <号> [--json] [--log]      # 定义、每次领单、进展流水、结果（包在哪）
     guji job wait <号>                       # 等到它结束（成功退出码 0）
@@ -9,12 +11,14 @@
     guji job work [--once] [--idle 分钟]     # 执行方：领单跑单（只在云端执行会话里用）
     guji job init                            # 建表（幂等）
 
-连库：缺省正式库（NEON_DATABASE_URL）；GUJI_JOBS_BRANCH=ci 连测试分支。提交人名字取 GUJI_JOBS_WHO（如 A24）。
+连库：美国机任务库（JOBSDB_TOKEN＋JOBSDB_PASSWORD，guji_jobs 会自动载入）。提交人名字取 GUJI_JOBS_WHO（如 A24）。
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -26,8 +30,16 @@ _ICON = {"queued": "…", "running": "▶", "succeeded": "✓", "failed": "✗",
          "duplicate": "="}
 
 
+def _actor() -> str:
+    """写操作（交单、取消、插队、重排）的署名；没设 GUJI_JOBS_WHO 时记成主机名（云会话都是「vm」，事后查不出是谁），提醒一句。"""
+    if not os.environ.get("GUJI_JOBS_WHO"):
+        print("⚠ 没设 GUJI_JOBS_WHO：这次操作在任务库里记成主机名「%s」，事后看不出是谁；"
+              "请先 export GUJI_JOBS_WHO=<你的名字>（如 QTW）" % S.who(), file=sys.stderr)
+    return S.who()
+
+
 def add_parser(sub) -> argparse.ArgumentParser:
-    p = sub.add_parser("job", help="任务库：交重跑／评测任务、看谁在跑什么、结果在哪（Neon jobs schema）")
+    p = sub.add_parser("job", help="任务库：交重跑／评测任务、看谁在跑什么、结果在哪（美国机 Postgres 或 D1 guji-jobs，看 databases.toml 的 [jobs]）")
     fill(p)
     return p
 
@@ -40,16 +52,27 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--book", default=None, help="册号（vol10），不同书的册号会重名，配 --book-id")
     s.add_argument("--book-id", default=None, help="书 ID（book-index 的 10 位 Book ID）；缺省 96mid1ogzk（殿本四库总目）")
     s.add_argument("--cv", default=None, help="tag／分支／提交（必填）")
+    s.add_argument("--ws-repo", default=None, help="书仓 owner/repo（仓根即工作区）；缺省按 --book-id 查 jobs/spec.py 的 WS_REPOS")
     s.add_argument("--pipeline", default=None)
     s.add_argument("--from", dest="from_step", default=None)
     s.add_argument("--to", dest="to_step", default=None)
-    s.add_argument("--pages", default=None)
+    s.add_argument("--pages", default=None,
+                   help="页集（3-6,9／all／auto／auto:<rev>）。不写时：从 context_decide／seed_admit 起的纯重放、cv 同铺底包、没改配置，"
+                        "就自动只跑铺底包所记中心库 rev 之后入库了人裁／AI 裁定的页（auto）；其余整册")
     s.add_argument("--no-force", action="store_true", help="不加 --force（按指纹能跳就跳）")
     s.add_argument("--corpus", type=int, default=None)
     s.add_argument("--glyph-pin", type=int, default=None)
     s.add_argument("--glyph-diff", type=int, default=None,
                    help="改钉字形库后只重算受影响的格：旧钉号（新号用 --glyph-pin）；缺省从 glyph_match 起、不 force")
     s.add_argument("--base", default=None, help="铺底包：main｜标签；从中间某步起跑缺省 main")
+    s.add_argument("--fresh", action="store_true",
+                   help="整页从头跑、不用旧包铺底（base=null，从流水线第一步起）：配 --pages 只跑这几页，存的包只含这几页；"
+                        "不能和 --from／--base 同给。用于铺底包 cv 版本与本单不同、按页补跑被拒时（史記 12-02，CV0 要）")
+    s.add_argument("--book-code", default=None,
+                   help="钉书仓书级代码旧版：k<N> 或 k<N>@<书仓提交>。执行方准备后把书仓 code/ 换成那个提交里的样子、核与 k<N> 清单一致再跑，"
+                        "收尾还原（老 main 包按原 k 号补跑，全唐文 12-02）。只写 k<N> 时在本机书仓里找与清单一致的最新提交（要完整历史）")
+    s.add_argument("--book-repo", default=None,
+                   help="配 --book-code：本机书仓（工作区）目录；缺省 $GUJI_WORKSPACE，再缺省 ~/<书仓名>")
     s.add_argument("--human-chars", type=int, default=None, help="开跑前人裁格数必须等于它")
     s.add_argument("--env", action="append", default=[], help="K=V，只收 GUJI_ 开头")
     s.add_argument("--params", default=None, help="guji pipeline --params 的 JSON")
@@ -60,9 +83,22 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--no-pack", action="store_true", help="跑完不存包")
     s.add_argument("--run", action="append", default=[], help="command／eval：一条 guji 命令（引号括起，可多次）")
     s.add_argument("--why", default=None, help="为什么跑（谁要、要回答什么问题）")
+    s.add_argument("--manager-min", default=None,
+                   help="执行方 manager 版本下限 X.Y.Z：低于它的执行方不领（等它自更新）；单子要新版 manager 才认的东西时用")
+    s.add_argument("--rc-pack", default=None, help="收轮检查（--kind roundcheck）：候选包标签")
+    s.add_argument("--rc-main", default=None, help="收轮检查：对照包，main（缺省）或包标签")
+    s.add_argument("--rc-ledger-book", default=None, help="收轮检查：根因台账里的书名（殿本／史記／全唐文）；给了就带台账")
+    s.add_argument("--rc-ledger", default=None,
+                   help="收轮检查：台账来源，缺省 auto＝交单时从 ai-team main 取最新（本机要有 ai-team 克隆或 gh）；也可给本地 TSV；none 不带")
+    s.add_argument("--rc-set", action="append", default=None, metavar="KEY=VAL",
+                   help="收轮检查：盖过执行机 workspace.yaml 的 round_check 段（可多次）：seg_defect=true、order=seg,group,lib、cov_min=0.9、lib_min=5")
+    s.add_argument("--rc-allow", default=None, help="收轮检查：seg premain 放行清单 TSV（本地文件，随单带上）")
     s.add_argument("--priority", type=int, default=100, help="越小越先，缺省 100；插队给 10")
     s.add_argument("--after", type=int, action="append", default=[], help="等这条任务成功后再跑（可多次）")
     s.add_argument("--again", action="store_true", help="同配置已跑过也再跑一次")
+    s.add_argument("--no-base-check", action="store_true", help="不核 base 包在不在（缺省交单前查 R2，查到没有就拒）")
+    s.add_argument("--no-book-check", action="store_true",
+                   help="不核册名（缺省交单前查中心库：没有这册就拒；是改名前的旧名或按数值相等就换成现名）")
     s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交")
 
     s = js.add_parser("ls", help="列任务")
@@ -78,6 +114,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("id", type=int)
     s.add_argument("--json", action="store_true")
     s.add_argument("--log", action="store_true", help="带最后一次的日志尾巴")
+    s.add_argument("--items", metavar="文件", default=None,
+                   help="bench 单：把逐条结果（items.jsonl 全量）写到这个文件（- 为标准输出）；多份结果按顺序接在一起")
 
     s = js.add_parser("wait", help="等一条任务结束")
     s.add_argument("id", type=int)
@@ -104,6 +142,21 @@ def fill(p: argparse.ArgumentParser) -> None:
 
     js.add_parser("init", help="建表（幂等）")
 
+    s = js.add_parser("precheck", help="交单前逐册核生效的 cv_version／code／glyph_pin／corpus／model（与来源层）；不连任务库")
+    s.add_argument("--books", required=True, help="vol01-vol20｜001-045｜vol03,vol07｜all")
+    s.add_argument("--cv", default=None, help="本轮要钉的 cv 版本（如 0.7.58）")
+    s.add_argument("--code", default=None, help="本轮要钉的书级代码号（3 或 k3）")
+    s.add_argument("--glyph-pin", default=None, help="本轮要钉的字形库号（24 或 g24）")
+    s.add_argument("--corpus", default=None, help="本轮要钉的语料号（27 或 b27 写数字）")
+
+    s = js.add_parser("stats", help="按轮统计一本书的时间账：排队（首领−交单）、真运行、失联次数与耗时、失败三分类")
+    s.add_argument("--book-id", default=None, help="书 ID；不给统计全部")
+    s.add_argument("--by", choices=["why", "change"], default="why", help="轮次取 why 里的轮号（史記、全唐文）或存包改动名（殿本）")
+    s.add_argument("--last", type=int, default=0, help="只列最近几轮")
+    s.add_argument("--limit", type=int, default=2000, help="最多取多少单")
+    s.add_argument("--from-json", default=None, help="读 `guji_jobs ls --all --json` 的导出（不连库；没有逐次领单，退回任务级时间）")
+    s.add_argument("--json", action="store_true")
+
 
 def _spec_from_args(a) -> dict:
     if a.file:
@@ -116,11 +169,18 @@ def _spec_from_args(a) -> dict:
     if getattr(a, "book_id", None):
         put("ws_glob", f"{a.book_id}-*")
     put("cv", a.cv)
+    put("ws_repo", getattr(a, "ws_repo", None))
     put("pipeline", a.pipeline)
     put("pages", a.pages)
     put("base", a.base)
+    if getattr(a, "fresh", False):
+        if a.base or a.from_step or (raw.get("steps") or {}).get("from"):
+            sys.exit("✗ --fresh 是整页从头跑、不铺底：不能再给 --base 或 --from")
+        raw["base"] = None                       # 显式 null：normalize 不再补 main；不给 --from＝从第一步起
     put("why", a.why)
     put("glyph_diff", getattr(a, "glyph_diff", None))
+    if getattr(a, "book_code", None):
+        raw["book_code"] = _book_code_from_args(a, raw)
     if a.from_step or a.to_step:
         raw["steps"] = {**raw.get("steps", {}), **{k: v for k, v in (("from", a.from_step), ("to", a.to_step)) if v}}
     if a.no_force:
@@ -151,7 +211,66 @@ def _spec_from_args(a) -> dict:
         import shlex
         raw["run"] = [shlex.split(r) for r in a.run]
         raw.setdefault("kind", "command")
+    rc_args = (a.rc_pack, a.rc_main, a.rc_ledger_book, a.rc_ledger, a.rc_allow, a.rc_set)
+    if any(v is not None for v in rc_args) or raw.get("kind") == "roundcheck":
+        raw.setdefault("kind", "roundcheck")
+        raw["roundcheck"] = _roundcheck_from_args(a, dict(raw.get("roundcheck") or {}))
     return raw
+
+
+def _book_code_from_args(a, raw: dict) -> dict:
+    """`--book-code k11[@提交]` → {"k": 11, "rev": 40 位}。没给提交（或给了短号）要本机书仓：--book-repo ＞ $GUJI_WORKSPACE ＞ ~/<书仓名>。"""
+    import os
+    from . import book_code_pin as BCP
+    try:
+        n, rev = BCP.parse(a.book_code)
+        if rev and len(rev) == 40:
+            return {"k": n, "rev": rev}
+        d = getattr(a, "book_repo", None) or os.environ.get("GUJI_WORKSPACE")
+        if not d:
+            from .runner import resolve_ws_repo
+            from . import book_repo as BR
+            repo = resolve_ws_repo({"ws_repo": raw.get("ws_repo"), "ws_glob": raw.get("ws_glob") or SP.DEFAULT_WS_GLOB})
+            d = str(BR.home_dir(repo)) if repo else None
+        if not d or not (Path(d) / BCP.CODE_DIR).is_dir():
+            sys.exit(f"✗ --book-code 要在本机书仓里找提交，没找到书仓（{d or '没给'}）：加 --book-repo <书仓目录>，或写 k{n}@<40 位提交>")
+        rev = BCP.full_rev(Path(d), rev) if rev else BCP.resolve_rev(Path(d), n)
+        print(f"书级代码钉 k{n}：书仓提交 {rev}", file=sys.stderr)
+        return {"k": n, "rev": rev}
+    except BCP.PinError as e:
+        sys.exit(f"✗ {e}")
+
+
+def _roundcheck_from_args(a, rc: dict) -> dict:
+    """收轮检查单：台账、放行清单在交单这台机器上读好，全文随单带给执行方（执行机不连 ai-team）。"""
+    from ..round_check import fetch_ledger, filter_ledger
+    for k, v in (("pack", a.rc_pack), ("main", a.rc_main), ("ledger_book", a.rc_ledger_book)):
+        if v is not None:
+            rc[k] = v
+    src = a.rc_ledger or ("auto" if rc.get("ledger_book") and not rc.get("ledger") else None)
+    if src == "none":
+        rc.pop("ledger", None)
+        rc.pop("ledger_src", None)
+    elif src:
+        if not rc.get("ledger_book"):
+            raise SP.SpecError("带台账要给 --rc-ledger-book（台账里的书名）")
+        if src == "auto":
+            try:
+                text, rc["ledger_src"] = fetch_ledger()
+            except RuntimeError as e:
+                raise SP.SpecError(str(e)) from None
+        else:
+            text, rc["ledger_src"] = Path(src).read_text(encoding="utf-8"), f"file:{Path(src).name}"
+        rc["ledger"] = filter_ledger(text, rc["ledger_book"])
+    if a.rc_allow:
+        rc["allow"] = Path(a.rc_allow).read_text(encoding="utf-8")
+    if a.rc_set:
+        from ..round_check import parse_sets
+        try:
+            rc["config"] = {**(rc.get("config") or {}), **parse_sets(a.rc_set)}
+        except ValueError as e:
+            raise SP.SpecError(str(e)) from None
+    return rc
 
 
 def _fmt_time(t) -> str:
@@ -173,6 +292,21 @@ def _reason(j: dict) -> str | None:
     return err if len(err) <= _REASON_MAX else err[:_REASON_MAX - 1] + "…"
 
 
+_KEY = re.compile(r"✗|⚠|^[\w.]*(Error|Exception|Drift)[:：]|退出码|\b404\b|not found")
+
+
+def _log_key_lines(tail: str, n: int = 8) -> list[str]:
+    """失败单日志尾巴里的要点行（✗、⚠、报错、Drift…），去重保序取最后 n 行。
+    殿本 #5834–5836 只显示「glyph_match 返回码 1」，真原因（语料 variants.tsv 漂移）埋在 --log 里（11-20 痛点 D14）。"""
+    seen, out = set(), []
+    for ln in tail.splitlines():
+        t = ln.strip()
+        if t and _KEY.search(t) and t not in seen:
+            seen.add(t)
+            out.append(t[:300])
+    return out[-n:]
+
+
 def _line(j: dict) -> str:
     sp = j["spec"]
     st = j["status"] + (f"→#{j['duplicate_of']}" if j.get("duplicate_of") else "")
@@ -185,6 +319,64 @@ def _line(j: dict) -> str:
             f"{SP.summary(sp)}{pri}{stage}{where}  {j['submitted_by']} {_fmt_time(j['created_at'])}")
     why = _reason(j)
     return head if why is None else f"{head}\n      ↳ {_TAG[j['status']]}：{why}"
+
+
+def _base_missing(spec: dict) -> str | None:
+    """base 写了具体包标签的，交单前查 R2 有没有这个包；没有就拒（殿本 #5278 base 写成 c35、实为 c36，
+    到执行机才 404 一直冷却重试，11-20 痛点 D13）。main／没给 base、查不了（本机没工作区、连不上）都放过，只提示。"""
+    base, book = spec.get("base"), spec.get("book")
+    if not base or base == "main" or not book:
+        return None
+    try:
+        from ..datastore.packs import list_packs
+        names = {r["name"].rsplit("/", 1)[-1] for r in list_packs(book)}
+    except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）也接住
+        print(f"提示：没核 base 包 {book}/{base} 在不在（{str(e)[:120]}）", file=sys.stderr)
+        return None
+    if names and base not in names:
+        near = sorted(n for n in names if n[:1] == base[:1])[-5:]
+        return f"base 包 {book}/{base} 在 R2 里没有；这册最近的同类包：{' '.join(near) or '无'}"
+    return None
+
+
+def _base_cv_mismatch(spec: dict) -> str | None:
+    """按页补跑（--from 某步、--pages 是部分页）时，铺底包的 cv 版本必须与本单 cv 一致，否则拒。
+    不按页的整册单、cv 不是正式版号（提交／分支）、查不了包都放过。
+    汉书 symb3（#20838，12-01）：本单 cv v0.10.12，base 缺省取 main（cv 0.10.7），出来的包 192 页是 0.10.7 原样、
+    只有补跑的 9 页是 0.10.12，标签却写 cv0.10.12；没重跑的 01:61 钉按新列号迁过，套在旧产物上就「钉没生效」。"""
+    if spec.get("kind") != "rerun" or not (spec.get("steps") or {}).get("from"):
+        return None
+    pages = str(spec.get("pages") or "all")
+    if pages == "all" or pages.startswith("auto"):
+        return None
+    want = str(spec.get("cv_ref") or "").lstrip("v")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", want):
+        return None
+    book, base = spec.get("book"), spec.get("base") or "main"
+    if not book:
+        return None
+    try:
+        from ..datastore import packs as P
+        label = P.main_label(book) if base == "main" else base
+        if not label:
+            return None
+        man = P.pack_manifest(book, label)
+        have = str(man.get("cv_version") or "")
+    except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+        print(f"提示：没核铺底包 {book}/{base} 的 cv 版本（{str(e)[:120]}）", file=sys.stderr)
+        return None
+    shown = f"{base}（{label}）" if base == "main" else label
+    if have and have != want:
+        return (f"按页补跑的铺底包 {book}/{shown} 是 cv {have} 出的，本单 cv {want}："
+                f"没重跑的页会原样留着 {have} 的产物、包名却写 {want}；请用 --base 指定同版本的整册包")
+    # 包标签版本对得上，但包本身是并页存的混版本包（存包时纯净性记了 code_mixed）：标签管不住没重跑的页（CV0 12-02，
+    # 殿本 91／99 铺 0.7.116 main 只从头重跑几页、存成 cv0.10.21 包）。出路是 --fresh（这几页整页从头跑、不铺底）或整册重跑。
+    mixed = (man.get("purity") or {}).get("code_mixed") or {}
+    if mixed:
+        bits = "、".join(f"{s} {n} 页" for s, n in list(mixed.items())[:6])
+        return (f"按页补跑的铺底包 {book}/{shown} 标签是 cv {have or '?'}，但存包时记了混版本（{bits} 的产物不是这版代码出的）："
+                f"从 {spec['steps']['from']} 起只补几页，其余页仍是别的版本；请改用 --fresh（这几页整页从头跑、不铺底）或整册重跑")
+    return None
 
 
 def _central_rev() -> int | None:
@@ -204,6 +396,15 @@ def cmd_job(a) -> None:
     if act == "submit":
         try:
             raw = _spec_from_args(a)
+            if getattr(a, "manager_min", None):
+                raw["manager_min"] = a.manager_min
+            if not getattr(a, "no_book_check", False):
+                from .book_check import check as _book_check
+                bad = _book_check(raw, default_glob=SP.DEFAULT_WS_GLOB)
+                if bad:
+                    sys.exit(f"✗ {bad}（确定要交加 --no-book-check）")
+            from .auto_pages import resolve as _auto_pages
+            _auto_pages(raw)            # 缺省只重放受影响的页（用户 11-20 定）；--pages all 整册
             if raw.get("db_rev") is None:
                 rev = _central_rev()
                 if rev is not None:
@@ -211,13 +412,25 @@ def cmd_job(a) -> None:
             spec = SP.normalize(raw)
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")
+        if not getattr(a, "no_base_check", False):
+            bad = _base_missing(spec) or _base_cv_mismatch(spec)
+            if bad:
+                sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
+        if spec.get("params") and spec.get("book"):
+            # 单子 params 覆盖了书层没写的键：交单时提示（不拦，CV0 12-01）；交单机读不到书层就不提示，执行方会再核、记进结果
+            from . import params_note as PN
+            ls = PN.local_layers(spec["book"])
+            if ls is not None:
+                miss = PN.not_in_book(spec["params"], ls)
+                if miss:
+                    print(PN.message(spec["book"], miss), file=sys.stderr)
         h = SP.spec_hash(spec)
         if a.dry_run:
             print(json.dumps(spec, ensure_ascii=False, indent=1))
             print("指纹", h)
             return
         db = S.DB()
-        row = db(S.submit, spec, h, by=S.who(), why=spec.get("why"), priority=a.priority,
+        row = db(S.submit, spec, h, by=_actor(), why=spec.get("why"), priority=a.priority,
                  depends_on=a.after, again=a.again)
         if row["status"] == "duplicate":
             print(f"= #{row['id']} 与 #{row['duplicate_of']}（{row['dup_status']}）同一配置，不另跑；"
@@ -230,6 +443,12 @@ def cmd_job(a) -> None:
             except Exception:       # noqa: BLE001 —— 看板写不上不影响交单
                 pass
         return
+    if act == "precheck":
+        from .precheck import main as _precheck
+        sys.exit(_precheck(a))
+    if act == "stats":
+        from .stats import main as _stats
+        sys.exit(_stats(a))
     db = S.DB()
     if act == "init":
         db(S.init)
@@ -255,6 +474,25 @@ def cmd_job(a) -> None:
         j = db(S.detail, a.id)
         if j is None:
             sys.exit(f"✗ 没有 #{a.id}")
+        if a.items:
+            from . import items as bench_items
+            parts, partial = [], []
+            for r in j["results"]:
+                d = r.get("data") or {}
+                if "items_head" not in d:
+                    continue
+                txt, full = bench_items.unpack(d)
+                parts.append(txt)
+                if not full:
+                    partial.append(f"{r['name']}（{d.get('items_total')} 行只存了前 {txt.count(chr(10))} 行）")
+            out = "".join(parts)
+            if a.items == "-":
+                sys.stdout.write(out)
+            else:
+                Path(a.items).write_text(out, encoding="utf-8")
+            if partial:
+                print("⚠ 不全：" + "；".join(partial) + "（v0.7.78 前的单超 200 KB 只存了开头）", file=sys.stderr)
+            return
         if a.json:
             print(json.dumps(j, ensure_ascii=False, default=str, indent=1))
             return
@@ -267,6 +505,9 @@ def cmd_job(a) -> None:
             print("错误：", j["error"])
         if j["status"] in _FAILED and j["attempts_rows"]:
             last = j["attempts_rows"][-1]
+            keys = _log_key_lines(last.get("log_tail") or "")
+            if keys:
+                print("日志要点：\n  " + "\n  ".join(keys))
             print(f"看日志：guji_jobs show {j['id']} --log（第 {last['n']} 次领单的尾巴，执行方 {last['worker']}；"
                   f"完整日志只在执行方机器上）")
         print("定义：", json.dumps(j["spec"], ensure_ascii=False))
@@ -278,7 +519,9 @@ def cmd_job(a) -> None:
             print(f"  {_fmt_time(e['at'])} {e['level']:<5} {e['stage'] or '':<8} {e['msg']}{secs}")
         for r in j["results"]:
             d = r.get("data") or {}
-            extra = d.get("report_head", "")[:600] or d.get("tail", "")[-600:] or json.dumps(d, ensure_ascii=False)
+            brief = {k: v for k, v in d.items() if k not in ("items_head", "items_gz", "report")}
+            extra = (d.get("report_head", "")[:600] or d.get("tail", "")[-600:]
+                     or json.dumps(brief, ensure_ascii=False)[:4000])
             print(f"  结果 {r['kind']} {r['name']} {r.get('location') or ''}\n    " + extra.replace("\n", "\n    "))
         if a.log and j["attempts_rows"]:
             print("── 日志尾巴 ──\n" + (j["attempts_rows"][-1].get("log_tail") or ""))
@@ -320,11 +563,11 @@ def cmd_job(a) -> None:
         if not any(w["online"] for w in rows):
             print("（没有在线的执行方）")
     elif act == "cancel":
-        print(db(S.cancel, a.id, S.who()))
+        print(db(S.cancel, a.id, _actor()))
     elif act == "bump":
-        print("已改" if db(S.bump, a.id, a.priority, S.who()) else "✗ 只有排队中的能改优先级")
+        print("已改" if db(S.bump, a.id, a.priority, _actor()) else "✗ 只有排队中的能改优先级")
     elif act == "retry":
-        print("已重新排队" if db(S.retry, a.id, S.who()) else "✗ 只有失败、拦下、取消的能重排")
+        print("已重新排队" if db(S.retry, a.id, _actor()) else "✗ 只有失败、拦下、取消的能重排")
     elif act == "work":
         from .runner import work
         work(once=a.once, only=a.id, idle_minutes=a.idle, kinds=a.kinds.split(",") if a.kinds else None,

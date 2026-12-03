@@ -1,9 +1,4 @@
 # 经验
 
-跨步骤的踩坑集。只属于某一步的坑写进该步骤的「常见坑.md」。
-迁自 ai-team `domain/CV/经验.md`、`domain/文本/经验.md` 时按步骤拆开。
-
-## 目前已有的跨步骤经验（索引）
-- 书级开关怎么写、跑批分支为什么不能用 dev：[01-粗校/书级开关与跑批分支](../01-粗校/书级开关与跑批分支.md)
-- 形近字方案迁移到新书：[01-粗校/开书/形近字迁移框架](../01-粗校/开书/形近字迁移框架.md)
-- 各书开书经验（按步骤编号）：[01-粗校/开书/开书经验/](../01-粗校/开书/开书经验/)
+> **本页已迁到 guji-agent 经验仓**：[README.md](https://github.com/open-guji/guji-agent/blob/main/plugins/guji/knowledge/README.md)。
+> 经验、踩坑和案例统一在 [guji-agent](https://github.com/open-guji/guji-agent) 的 `plugins/guji/knowledge/` 里积累，这里只留指针，旧链接不断。新经验请写到那边（`/guji:note` 或收件箱）。

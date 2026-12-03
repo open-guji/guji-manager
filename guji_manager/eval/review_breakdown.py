@@ -7,10 +7,12 @@
 - **G 字组**：证据里有 `group`（字组流程判过但没定），键＝组 id。
 - **O 与异体形近无关**：印章遮挡、库里没有这个字、整理本缺字（〓／缅甸字母占位）或无整理本对位。
 - **V 组外异体对**：整理本字与库首位（或库前五里某个候选）在异体边表 `config/hanzi/core/edges.tsv` 里相连，键＝字对。
-- **N 形近护栏**：conflict／never_match／near_form 拦下的，键＝整理本字＋库里紧咬的几个字。
+- **N 形近护栏**：conflict／never_match／open_set（库外反证，cv #2415）／near_form 拦下的，键＝整理本字＋库里紧咬的几个字。
 - 其余归 **O**（乱码闸、影子闸、对位替换、库没把握＋上下文不足）。
 """
 from __future__ import annotations
+from ..products_io import decide_pages
+from ..products_io import layer_strict
 
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
 import glob
@@ -36,7 +38,7 @@ def load_edges(path: Path | None = None) -> dict[str, set]:
 
 
 def _missing(ch) -> bool:
-    return ch is None or ch == "〓" or any(0x1000 <= ord(c) <= 0x109F for c in ch)
+    return ch is None or ch in ("〓", "▣") or any(0x1000 <= ord(c) <= 0x109F for c in ch)
 
 
 def classify(r: dict, ref: str | None, cands: list, cand_variants, edges: dict) -> tuple[str, str]:
@@ -62,7 +64,7 @@ def classify(r: dict, ref: str | None, cands: list, cand_variants, edges: dict) 
     if any(x in ds for x in ("context_variant_form", "ref_lib_variant")) or cand_variants:
         return "V", "/".join(sorted({x for x in (ref, top) if x}))
     guard = ev.get("guard")
-    if guard in ("conflict", "never_match") or any(x in ds for x in ("near_form", "iron_confusable_ref", "护栏:conflict", "护栏:never_match")):
+    if guard in ("conflict", "never_match", "open_set") or any(x in ds for x in ("near_form", "iron_confusable_ref", "护栏:conflict", "护栏:never_match", "护栏:open_set")):
         near = [c for c, s in cands if s >= cands[0][1] - 0.03] if cands else []
         return "N", "/".join(sorted({x for x in [ref] + near[:3] if x}))
     return "O", ("乱码闸" if "ctx_garble_shape" in ds else "影子闸" if "shadow_veto" in ds
@@ -87,9 +89,9 @@ def collect(prods: list[Path], edges: dict | None = None) -> dict:
     kb: dict = {c: defaultdict(Counter) for c in CATS}
     for root in prods:
         root = Path(root)
-        for f in sorted(glob.glob(str(root / "*" / "seed_admit" / "p*.json"))):
+        for f in sorted([str(x) for d in sorted(root.glob("*")) for x in decide_pages(d)]):
             book, page = Path(f).parts[-3], Path(f).stem
-            cols = json.loads(Path(f).read_text(encoding="utf-8"))["seed_admit"]["columns"]
+            cols = layer_strict(json.loads(Path(f).read_text(encoding="utf-8")))["columns"]
             gm, ar = {}, {}
             if (g := _side(root, book, "glyph_match", page)):
                 gm = {c["id"]: c for col in g.get("columns", []) for c in col.get("chars", [])}

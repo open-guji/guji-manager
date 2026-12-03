@@ -24,7 +24,7 @@ import json
 import re
 from pathlib import Path
 
-LACUNA = ("□", "〓")
+LACUNA = ("□", "〓", "▣")
 HOT_PAGE_COLS = 3
 """2d 里一页没交代的列 ≥ 这么多，就点名「整页处理」：重切清单写一个页号即覆盖全页。
 殿本 10 册离线量（2026-10-19，`doc/research/切分现状梳理与新方向-2026-10-19.md` §六·5）：Step3 结构与
@@ -112,8 +112,9 @@ def load_ledger(book: str, root: Path | None = None) -> tuple[dict[tuple[int, in
 
 # ── 待审单在哪（GUJI-711）────────────────────────────────
 #
-# 10-20 起公众待审单只在中心库 `feedback/lists/proofing/<书>/<章>.pending.json`（网站 proofing-sync 从这里发布），
-# 本地在数据目录 `$GUJI_DATA_HOME/<分支>/<工作区>/feedback/lists/proofing/…`（`lists_dir()` 已指过去）。
+# 11-28 起待审的真源是条目 `feedback/lists/pending/<书>/<章>.items.jsonl`，land 不再导出整张单；本模块读单时**先由条目现拼**
+# （`sheet_from_items`），拼不出（没有条目文件）才退回旧的 `feedback/lists/proofing/<书>/<章>.pending.json`（10-20 到 11-28 的存量，不再更新）。
+# 本地在数据目录 `$GUJI_DATA_HOME/<分支>/<工作区>/feedback/lists/…`（`lists_dir()` 已指过去）。
 # `<书>` 是 book-text 的书 id（四庫總目 `96mid1ogzk`），`<章>` 是章号 NNN（`volNN` 册即 `0NN`）。
 
 PROOFING = "proofing"
@@ -124,6 +125,22 @@ _CHAP = re.compile(r"\d{3}")
 
 def proofing_path(book_text_id: str, chapter: str, root: Path | None = None) -> Path:
     return (root or lists_dir()) / PROOFING / book_text_id / f"{chapter}.pending.json"
+
+
+def sheet_from_items(book_text_id: str, chapter: str, root: Path | None = None) -> Path | None:
+    """条目文件 → 整张单形状的临时 json（`P.export_sheet`：open＋resolved 的格，`cells[]`）。没有条目文件 → None。
+    写在系统临时目录，不进数据目录（数据目录里 `proofing/` 下的文件会被当清单推进中心库）。"""
+    import tempfile
+    from ..review import pending_items as P
+    lists = root or lists_dir()
+    data = lists.parent.parent
+    if not P.items_path(data, book_text_id, chapter).is_file():
+        return None
+    doc = P.export_sheet(P.ItemStore.open(data, book_text_id, chapter))
+    out = Path(tempfile.gettempdir()) / "guji-pending-sheets" / book_text_id / f"{chapter}.pending.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return out
 
 
 def chapter_of(book: str, chapter: str | None = None) -> str | None:
@@ -190,11 +207,26 @@ def resolve_pending(arg: str | Path | None, book: str, chapter: str | None = Non
         if new is not None and new.is_file():
             return new, moved + "，改读这份"
         return None, moved + "；那里也没有，只认重切清单"
+    if target is not None and target.name.endswith(".pending.json"):
+        alt = sheet_from_items(target.parent.name, target.name[:-len(".pending.json")], root)
+        if alt is not None:
+            return alt, f"待审单：由条目现拼（{target.parent.name}/{target.name[:-len('.pending.json')]}）"
     if target is None:
         return None, f"{how}推不出章号／书 id，没找中心库待审单（给 --chapter，或 --pending <书>/<章>）；只认重切清单"
     if not target.is_file():
         return None, f"中心库待审单 {target} 不在（先 guji db sync？）；只认重切清单"
     return target, f"待审单：{target}"
+
+
+def load_pending_blank_cells(path: Path) -> set[str]:
+    """待审单上「有首选字却还是 □」的格候选：review≠human、有首选字（`first_choice`）、不是锚点旁表格／图片格。
+    book-text 只录首选字，待审格不许写成阙文 □（总纲「待审≠阙文」）；这些格若导出里仍是 □，说明填首选字这步没做（2026-11-23：
+    史記 v0.1 首发单无候选，1,332 个待审格在网站显示成阙字）。"""
+    from ..formats.guji_char_cord import first_choice
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {c["cell"] for c in d.get("cells", [])
+            if c.get("cell") and c.get("review") != "human" and c.get("src") != "closeout_anchor"
+            and first_choice(c)[0] is not None}
 
 
 def load_pending_cells(path: Path) -> set[str]:
@@ -231,17 +263,21 @@ def check_lacuna(book: str, export_dir: Path, chapter: str | None, pending: Path
     """第 2c 项的数：每个 □ 在待审单或重切清单上。"""
     lac = lacuna_cells(export_dir, chapter)
     on_page = load_pending_cells(pending) if pending else set()
+    fillable = load_pending_blank_cells(pending) if pending else set()
     recut = RecutList.load(book, lists_root)
-    in_pending, in_recut, loose = [], [], []
+    in_pending, in_recut, loose, pending_blank = [], [], [], []
     for x in lac:
         a = x["a"]
-        if a and a in on_page:
+        if a and a in fillable:
+            pending_blank.append(a)
+            in_pending.append(a)
+        elif a and a in on_page:
             in_pending.append(a)
         elif a and recut.covers_cell(a):
             in_recut.append(a)
         else:
             loose.append(a or f"偏移{x['o']}")
-    return {"lacuna": len(lac), "pending": in_pending, "recut": in_recut, "loose": loose,
+    return {"lacuna": len(lac), "pending": in_pending, "recut": in_recut, "loose": loose, "pending_blank": pending_blank,
             "recut_bad": recut.bad, "pending_file": str(pending) if pending else None}
 
 

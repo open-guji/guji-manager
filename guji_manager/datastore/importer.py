@@ -1,8 +1,16 @@
-"""guji-workspace（某个 git 提交）→ 中心库 Postgres，幂等（GUJI-603）。
+"""guji-workspace（某个 git 提交）→ 中心库（2026-11-18 起 Cloudflare D1，经 ``d1conn``），幂等（GUJI-603）。
 
 做法：扫出该提交里每个工作区「应有的行」（scope.py），和库里现有的行按主键比
 raw 的 sha256，只写有差别的；每写一行在 ``changes`` 记一条、分配全局递增的 rev。
-同一提交重跑：0 写入，rev 不动。全部在一个事务里，失败就整体回滚。
+同一提交重跑：0 写入，rev 不动。
+
+D1 没有交互式事务和锁：先读（库版本、现有行的 row_sha）、在本机算好全部写入，退出事务时一批提交，
+带「守卫」核对库版本没被别人动过（动过就整次不写、抛 ``d1conn.Stale``）。一次写得多会分几段提交，
+每段自己原子、带守卫；数据行和它的 changes 记录总在同一段里，中途失败重跑即补齐（差分写）。
+rev、import_id 不再由库里的序列发：按读到的库版本往上顺延（守卫保证没人插队）。
+
+库里不算 sha256：每行存 ``row_sha``（= scope.fingerprint），差分直接比它。
+整文件表 files 一行 raw＋doc 到 1.5 MB 时原文先传 R2（Worker ``/v1/file-bodies``），表里 raw 存空串、``body_r2=1``。
 
 删除：某行在提交里没了 → 库里也删（镜像）。但 ``append_only`` 的台账（events、consumed、
 anchors）发现要删行就中止，除非显式 ``allow_delete``——防止拿旧提交把新人裁冲掉。
@@ -11,18 +19,97 @@ anchors）发现要删行就中止，除非显式 ``allow_delete``——防止�
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass, field
 
 from . import gitsource
-from .scope import TABLES, Row, ScanResult, fingerprint, scan_files, sha256
+from .d1conn import JSON_COLS, Rollback, insert_stmts
+from .d1sql import NOW
+from .scope import BLOB_TABLES, TABLES, Row, ScanResult, fingerprint, scan_files, sha256
 
-SCHEMA_FILE = "schema.sql"
+SCHEMA_FILE = "schema_d1.sql"
+#: files 一行 raw＋doc 到这么大就把原文放 R2（D1 一行上限 2 MB；与 Worker files.ts ROW_BUDGET 同口径）
+ROW_BUDGET = 1_500_000
+R2_BODY_MIN = 1_000_000
+#: 一段（一条 INSERT 的 JSON 参数）里行的大致字节上限
+PIECE_BYTES = 1_200_000
+
+
+from . import pending_u_gate as _pending_u
+from .pending_u_gate import PendingUidRefused  # noqa: F401  （调用方从 importer 取）
 
 
 class DeleteRefused(RuntimeError):
     pass
+
+
+class HumanVoidRefused(RuntimeError):
+    """这次推库会把新的「人裁作废标记」推上中心库（红线硬闸，2026-12-01 CV0 要、GM2 做）。"""
+
+
+class DanglingExemplarRefused(DeleteRefused):
+    """这次推库删实例、却留下同 id 的范本又没有撤例记录（悬空范本闸 a，2026-12-01 CV0 要、GM2 做）。"""
+
+
+#: 人裁作废标记文件（`feedback.glyph_audit._void_human_event` 追加；cv `lookup.stale_human_marks` 读）
+STALE_VERDICTS = "feedback/lists/stale_verdicts.tsv"
+#: 实推放行凭据：演练（``--dry-run``）报出的 ``voids.fingerprint``（``guji db push --approve-voids``）
+APPROVE_VOIDS_ENV = "GUJI_APPROVE_VOIDS"
+#: 悬空范本闸 a 的应急放行（只给知道自己在干什么的人：之后要用 ``datastore.dangling_exemplars`` 清掉）
+ALLOW_DANGLING_ENV = "GUJI_ALLOW_DANGLING_EXEMPLARS"
+GS_EXEMPLARS = "output/glyph_store/exemplars.jsonl"
+GS_EVICTIONS = "output/glyph_store/evictions.jsonl"
+
+
+def voids_fingerprint(cells: list[dict]) -> str:
+    """演练清单指纹：各工作区新增作废标记整行（排序）的 sha256 前 16 位。清单变一行，指纹就变，旧凭据不认。"""
+    h = hashlib.sha256()
+    for line in sorted(f"{c['ws']}\t{c['line']}" for c in cells):
+        h.update(line.encode("utf-8") + b"\n")
+    return h.hexdigest()[:16]
+
+
+def _new_void_lines(cur, ws: str, rows: list[Row], plan: Plan) -> list[dict]:
+    """这次推库让 ``stale_verdicts.tsv`` 多出来的行（库里没有、本地有）：每行一格人裁被作废。
+    只在这个文件真有改动时才读库里的原文比。"""
+    if not any(r.src_path == STALE_VERDICTS for r in plan.inserts + plan.updates):
+        return []
+    local = "".join(r.raw for r in sorted((r for r in rows if r.src_path == STALE_VERDICTS),
+                                          key=lambda r: r.src_line))
+    cur.execute("SELECT raw FROM file_chunks WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, STALE_VERDICTS))
+    central = "".join(str(r[0]) for r in cur.fetchall())
+    have = set(central.splitlines())
+    out = []
+    for ln in local.splitlines():
+        if ln.strip() and not ln.startswith("#") and ln not in have:
+            f = ln.split("\t")
+            out.append({"ws": ws, "cell": f[0], "cut": f[1] if len(f) > 1 else "",
+                        "reason": f[2] if len(f) > 2 else "", "line": ln})
+            have.add(ln)
+    return out
+
+
+def _dangling_after(cur, ws: str, by_tbl: dict[str, list[Row]], inst_plan: Plan,
+                    only_paths: set[str] | None) -> list[str]:
+    """推完以后会悬空的范本：这次删了的实例 id，范本还在（推完的样子），又没有撤例记录。
+    正常 ``evict_instance`` 同时删范本、记撤例，不会出现在这里。"""
+    gone = {k[0] for k in inst_plan.deletes}
+    if not gone:
+        return []
+    if only_paths is None or GS_EXEMPLARS in only_paths:
+        ex = {r.key[2] for r in by_tbl["glyph_exemplars"]}
+    else:
+        ex = {k[2] for k in load_existing(cur, "glyph_exemplars", ws)}
+    cand = gone & ex
+    if not cand:
+        return []
+    ev = {k[0] for k in load_existing(cur, "glyph_evictions", ws)}
+    if only_paths is None or GS_EVICTIONS in only_paths:
+        ev |= {r.key[0] for r in by_tbl["glyph_evictions"]}
+    return sorted(cand - ev)
 
 
 #: 字形库账本表：本地一整张表突然是空的、库里却有一大批，多半是本机 glyph.db／glyph_store 被删后重建成了空壳
@@ -40,10 +127,8 @@ def emptied_ledger(tbl: str, n_existing: int, n_local: int, n_deletes: int) -> b
 
 
 def apply_schema(conn) -> None:
-    from importlib.resources import files
-    sql = files(__package__).joinpath(SCHEMA_FILE).read_text(encoding="utf-8")
-    with conn.cursor() as cur:
-        cur.execute(sql)
+    """D1 的表结构由迁移／部署时建（``schema_d1.sql``，由 guji-workspace-data ``d1/gen_schema.py`` 生成），导入时不再建表。"""
+    return None
 
 
 def scan_commit(repo, commit: str, only_ws: set[str] | None = None) -> list[ScanResult]:
@@ -77,12 +162,28 @@ class Plan:
         return len(self.inserts) + len(self.updates) + len(self.deletes)
 
 
-def diff(rows: list[Row], existing: dict[tuple, tuple[str, int]]) -> Plan:
-    """``existing``：{主键: (fingerprint, src_line)}。"""
+def key_sorted_paths(rows: list[Row]) -> set[str]:
+    """哪些文件里的行严格按主键升序（没有重复键）。这些文件还原时按主键排就能逐字节还原，行号不用记准。"""
+    last: dict[str, tuple] = {}
+    bad: set[str] = set()
+    for r in rows:
+        p = r.src_path
+        if p in last and not (last[p] < r.key):
+            bad.add(p)
+        last[p] = r.key
+    return set(last) - bad
+
+
+def diff(rows: list[Row], existing: dict[tuple, tuple[str, int]], key_ordered: bool = False) -> Plan:
+    """``existing``：{主键: (fingerprint, src_line)}。
+
+    ``key_ordered``（表定义 ``key_ordered``）：文件里行严格按主键升序时，只是行号变了的行不推（``moves`` 为空）；
+    库里这些行的 ``src_line`` 可能过时，还原按主键排（``materialize``）。"""
     plan = Plan()
     want: dict[tuple, Row] = {}
     for r in rows:
         want[r.key] = r                   # 主键重复：后者覆盖（scope 已记入问题）
+    sorted_paths = key_sorted_paths(rows) if key_ordered else set()
     for k, r in want.items():
         old = existing.get(k)
         if old is None:
@@ -90,7 +191,7 @@ def diff(rows: list[Row], existing: dict[tuple, tuple[str, int]]) -> Plan:
         elif old[0] != fingerprint(r):
             plan.updates.append(r)
             plan.old_sha[k] = old[0]
-        elif old[1] != r.src_line:
+        elif old[1] != r.src_line and r.src_path not in sorted_paths:
             plan.moves.append(r)
     for k, (sha, _) in existing.items():
         if k not in want:
@@ -103,10 +204,8 @@ def diff(rows: list[Row], existing: dict[tuple, tuple[str, int]]) -> Plan:
 
 def _columns(cur, tbl: str) -> list[tuple[str, str]]:
     """[(列名, 类型)]，按建表顺序。"""
-    cur.execute("SELECT column_name, data_type FROM information_schema.columns "
-                "WHERE table_schema = current_schema() AND table_name = %s "
-                "ORDER BY ordinal_position", (tbl,))
-    return [(r[0], r[1]) for r in cur.fetchall()]
+    cur.execute("SELECT name, type FROM pragma_table_info(%s) ORDER BY cid", (tbl,))
+    return [(r[0], "jsonb" if r[0] in JSON_COLS else str(r[1]).lower()) for r in cur.fetchall()]
 
 
 def _pk_cols(tbl: str) -> list[str]:
@@ -117,22 +216,44 @@ def load_existing(cur, tbl: str, ws: str, paths: set[str] | None = None) -> dict
     """``paths`` 给了就只取这些文件的行（``import_scans(only_paths=)``）。"""
     keys = TABLES[tbl].key
     sel = ", ".join(keys) + ", " if keys else ""
-    text = "raw || E'\\n' || COALESCE(patch_sha, '')" if tbl == "glyph_instances" else "raw"
     where, args = "ws = %s", [ws]
     if paths is not None:
         where += " AND src_path = ANY(%s)"
         args.append(sorted(paths))
-    cur.execute(f"SELECT {sel}encode(sha256(convert_to({text}, 'UTF8')), 'hex'), src_line "
-                f"FROM {tbl} WHERE {where}", args)
+    cur.execute(f"SELECT {sel}row_sha, src_line FROM {tbl} WHERE {where}", args)
     n = len(keys)
     return {tuple(r[:n]): (r[n], r[n + 1]) for r in cur.fetchall()}
 
 
+def _doc_json(doc) -> str | None:
+    return None if doc is None else json.dumps(doc, ensure_ascii=False)
+
+
+def body_in_r2(row: Row) -> bool:
+    """files 这一行的原文要不要放 R2（与 Worker files.ts 同口径）。"""
+    if row.tbl != "files":
+        return False
+    n = len(row.raw.encode("utf-8"))
+    if n >= R2_BODY_MIN:
+        return True
+    d = _doc_json(row.doc)
+    return n + (len(d.encode("utf-8")) if d and len(d.encode("utf-8")) < ROW_BUDGET else 0) >= ROW_BUDGET
+
+
 def _record(row: Row, ws: str, rev: int, cols: list[tuple[str, str]]) -> tuple:
     base = {"ws": ws, "src_path": row.src_path, "src_line": row.src_line,
-            "raw": row.raw, "rev": rev}
+            "raw": row.raw, "rev": rev, "row_sha": fingerprint(row), "body_r2": 0}
     if TABLES[row.tbl].has_doc:
         base["doc"] = row.doc
+        if row.tbl == "files" and row.doc is not None and len(_doc_json(row.doc).encode("utf-8")) >= ROW_BUDGET:
+            base["doc"] = None
+        # 11-24 GM4：files.doc、anchors.doc 与 raw 同内容（共约 35 MB），不再写（读者改读 raw）。anchors.doc 是 NOT NULL 且 D1 删不掉列，写空串
+        if row.tbl == "files":
+            base["doc"] = None
+        elif row.tbl == "anchors":
+            base["doc"] = ""
+    if body_in_r2(row):
+        base["raw"], base["body_r2"] = "", 1
     for k, v in zip(TABLES[row.tbl].key, row.key):
         base[k] = v
     base.update(row.cols)
@@ -147,47 +268,62 @@ def _record(row: Row, ws: str, rev: int, cols: list[tuple[str, str]]) -> tuple:
     return tuple(out)
 
 
-def _write_rows(cur, tbl: str, ws: str, rows: list[Row], revs: list[int] | None,
-                keep_rev: bool = False) -> None:
-    """upsert ``rows``；``keep_rev`` 时只改 src_line（行号变动）。"""
-    if not rows:
-        return
-    typed = [c for c in _columns(cur, tbl) if c[0] != "ingested_at"]
+def _pieces(rows: list, size=lambda r: len(r.raw.encode("utf-8")) * 2 + 300) -> list[list]:
+    """按大致字节切段（一段的行和它们的 changes 一起提交）。"""
+    out, part, n = [], [], 0
+    for r in rows:
+        k = size(r)
+        if part and n + k > PIECE_BYTES:
+            out.append(part)
+            part, n = [], 0
+        part.append(r)
+        n += k
+    if part:
+        out.append(part)
+    return out
+
+
+def _upsert_stmts(typed, tbl: str, ws: str, rows: list[Row], revs: list[int]) -> list:
     cols = [c for c, _ in typed]
     pk = _pk_cols(tbl)
-    cur.execute(f"CREATE TEMP TABLE IF NOT EXISTS _stage_{tbl} "
-                f"(LIKE {tbl} INCLUDING DEFAULTS) ON COMMIT DROP")
-    cur.execute(f"TRUNCATE _stage_{tbl}")
-    with cur.copy(f"COPY _stage_{tbl} ({', '.join(cols)}) FROM STDIN") as cp:
-        for i, r in enumerate(rows):
-            cp.write_row(_record(r, ws, revs[i] if revs else 0, typed))
-    if keep_rev:
-        cur.execute(f"UPDATE {tbl} t SET src_line = s.src_line FROM _stage_{tbl} s WHERE "
-                    + " AND ".join(f"t.{c} = s.{c}" for c in pk))
-        return
-    upd = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c not in pk)
-    cur.execute(f"INSERT INTO {tbl} ({', '.join(cols)}) "
-                f"SELECT {', '.join(cols)} FROM _stage_{tbl} "
-                f"ON CONFLICT ({', '.join(pk)}) DO UPDATE SET {upd}, ingested_at = now()")
+    upd = ", ".join(f"{c} = excluded.{c}" for c in cols if c not in pk)
+    return insert_stmts(tbl, cols, [_record(r, ws, revs[i], typed) for i, r in enumerate(rows)],
+                        conflict=f"ON CONFLICT ({', '.join(pk)}) DO UPDATE SET {upd}, ingested_at = {NOW}")
 
 
-def _delete_rows(cur, tbl: str, ws: str, keys: list[tuple]) -> None:
+def _move_stmts(tbl: str, ws: str, rows: list[Row]) -> list:
+    """只改行号（内容没变）。"""
+    pk = _pk_cols(tbl)
+    data = json.dumps([[ws, *r.key, r.src_line] for r in rows], ensure_ascii=False)
+    cond = " AND ".join(f"{tbl}.{c} = j.value->>{i}" for i, c in enumerate(pk))
+    return [(f"UPDATE {tbl} SET src_line = j.value->>{len(pk)} FROM json_each(?) AS j WHERE {cond}", [data])]
+
+
+def _delete_stmts(tbl: str, ws: str, keys: list[tuple]) -> list:
     if not keys:
-        return
+        return []
     pk = TABLES[tbl].key
     if not pk:
-        cur.execute(f"DELETE FROM {tbl} WHERE ws = %s", (ws,))
-        return
-    cond = " AND ".join(f"{c} = %s" for c in pk)
-    cur.executemany(f"DELETE FROM {tbl} WHERE ws = %s AND {cond}",
-                    [(ws, *k) for k in keys])
+        return [(f"DELETE FROM {tbl} WHERE ws = ?", [ws])]
+    sel = ", ".join(f"value->>{i}" for i in range(len(pk)))
+    out = []
+    for i in range(0, len(keys), 5000):
+        data = json.dumps([list(k) for k in keys[i:i + 5000]], ensure_ascii=False)
+        out.append((f"DELETE FROM {tbl} WHERE ws = ? AND ({', '.join(pk)}) IN (SELECT {sel} FROM json_each(?))",
+                    [ws, data]))
+    return out
 
 
-def _alloc_revs(cur, n: int) -> list[int]:
-    if n == 0:
-        return []
-    cur.execute("SELECT nextval('changes_rev_seq') FROM generate_series(1, %s)", (n,))
-    return [r[0] for r in cur.fetchall()]
+class _Revs:
+    """在守卫下顺延的 rev 号（代替 Postgres 序列）。"""
+
+    def __init__(self, last: int):
+        self.last = last
+
+    def take(self, n: int) -> list[int]:
+        out = list(range(self.last + 1, self.last + 1 + n))
+        self.last += n
+        return out
 
 
 def current_rev(cur) -> int:
@@ -205,7 +341,12 @@ class ImportReport:
     per_ws: dict = field(default_factory=dict)
     problems: dict = field(default_factory=dict)
     skipped: dict = field(default_factory=dict)
+    invalid_events: list = field(default_factory=list)   # 应急放行时记下的不合规事件（event_check）
     dry_run: bool = False
+    #: 这次推库新增的人裁作废标记（演练时看这里：n、fingerprint、cells、approved）；没有为 None
+    voids: dict | None = None
+    #: 这次新推的开着的待审条目里 u 不在身份账／格号与 u 错位的（``pending_u_gate``）；演练只报不拦
+    pending_u: list | None = None
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
@@ -224,25 +365,27 @@ def import_commit(conn, repo, commit: str = "HEAD", *, only_ws: set[str] | None 
 def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bool = False,
                  actor: str | None = None, dry_run: bool = False, source: str = "",
                  guard=None, only_paths: set[str] | None = None) -> ImportReport:
-    """把扫描结果写进库（幂等差分）。``guard(cur)`` 在拿到锁之后、写库之前调用，抛错即整次回滚
-    （``db push`` 用它比版本号）。``label`` 记进 ``imports.git_commit``。
+    """把扫描结果写进库（幂等差分）。``guard(cur)`` 在读库版本之后、算写入之前调用，抛错即整次不写
+    （``db push`` 用它比版本号）；之后库被别人写过，提交时守卫失败抛 ``d1conn.Stale``。
+    ``label`` 记进 ``imports.git_commit``。
 
     ``only_paths``：只差分这些文件（扫描里别的行不看，库里别的文件不动）。给一次性改几个文件的脚本用
     （如 ``feedback.migrate_v1``），省得为了改几行台账把整个工作区连图带库拉下来再整推。"""
     commit = label
     rep = ImportReport(commit=commit, dry_run=dry_run)
-    with conn.transaction():
+    with conn.transaction(guard=True):
         cur = conn.cursor()
-        apply_schema(conn)
-        cur.execute("LOCK TABLE changes IN EXCLUSIVE MODE")   # 同时只许一个导入
         if guard is not None:
             guard(cur)
-        rep.rev_from = current_rev(cur)
-        cur.execute("INSERT INTO imports (source, git_commit, actor, rev_from) "
-                    "VALUES (%s, %s, %s, %s) RETURNING import_id",
-                    (source, commit, actor, rep.rev_from))
-        rep.import_id = cur.fetchone()[0]
+        rep.rev_from, last_import = conn.heads()
+        rep.import_id = last_import + 1
+        revs = _Revs(rep.rev_from)
+        conn.add_group([("INSERT INTO imports (import_id, source, git_commit, actor, rev_from) VALUES (?, ?, ?, ?, ?)",
+                         [rep.import_id, source, commit, actor, rep.rev_from])])
         refused = []
+        voids: list[dict] = []
+        dangling: list[str] = []
+        pending_u: list[dict] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
             by_tbl: dict[str, list[Row]] = {t: [] for t in TABLES}
@@ -253,7 +396,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             rep.skipped[sc.ws] = dict(Counter(_top(p) for p in sc.skipped))
             for tbl in TABLES:
                 existing = load_existing(cur, tbl, sc.ws, only_paths)
-                plan = diff(by_tbl[tbl], existing)
+                plan = diff(by_tbl[tbl], existing, key_ordered=TABLES[tbl].key_ordered)
                 if (plan.deletes and not allow_delete
                         and emptied_ledger(tbl, len(existing), len(by_tbl[tbl]), len(plan.deletes))):
                     refused.append(f"{sc.ws}/{tbl}: 本地只有 {len(by_tbl[tbl])} 行、库里有 {len(existing)} 行，"
@@ -262,10 +405,67 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     refused.append(f"{sc.ws}/{tbl}: 要删 {len(plan.deletes)} 行"
                                    f"（如 {plan.deletes[0]}）")
                 plans.append((sc.ws, tbl, plan, by_tbl[tbl]))
+                if tbl == "file_chunks":
+                    voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
+                elif tbl == "glyph_instances":
+                    dangling += [f"{sc.ws}/{i}" for i in _dangling_after(cur, sc.ws, by_tbl, plan, only_paths)]
+                elif tbl == "pending_items" and (plan.inserts or plan.updates):
+                    pending_u += _pending_u.check_push(cur, sc.ws, by_tbl[tbl],
+                                                       {r.key for r in plan.inserts + plan.updates}, by_tbl["events"])
+        from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
+        bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl == "events" for r in plan.inserts + plan.updates)
+        if bad_ev:
+            rep.invalid_events = [b.show() for b in bad_ev]
+            if os.environ.get(ALLOW_INVALID_ENV) != "1":
+                raise InvalidEventRefused(refuse_message(bad_ev))
+        if dangling and os.environ.get(ALLOW_DANGLING_ENV) != "1":
+            raise DanglingExemplarRefused(
+                f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："
+                f"{dangling[:10]}。撤例请走 evict_instance（同时删范本、记撤例）；确属要删，先修本地账本再推。")
+        if pending_u:
+            rep.pending_u = pending_u
+            if not dry_run and not _pending_u.allowed():
+                raise _pending_u.PendingUidRefused(_pending_u.message(pending_u))
+        if voids:
+            fp = voids_fingerprint(voids)
+            rep.voids = {"n": len(voids), "fingerprint": fp, "cells": voids,
+                         "approved": os.environ.get(APPROVE_VOIDS_ENV, "").strip() == fp}
+            if not dry_run and not rep.voids["approved"]:
+                shown = "；".join(f"{c['ws']}/{c['cell']}（{c['reason']}）" for c in voids[:20])
+                raise HumanVoidRefused(
+                    f"这次推库会作废 {len(voids)} 格人裁（{STALE_VERDICTS} 新增行），缺省拒推：{shown}"
+                    f"{' …' if len(voids) > 20 else ''}。\n"
+                    f"该保留人裁的格改用 guji glyph-db keep-human；确要作废，先 --dry-run 演练、把清单给用户看，"
+                    f"用户点头后带 --approve-voids {fp}（或 {APPROVE_VOIDS_ENV}={fp}）实推。清单变了指纹就变，要重新演练。")
         if refused:
             raise DeleteRefused("只追加的台账在这个提交里少了行，拒绝导入（确认无误再加 "
                                 "--allow-delete）：\n" + "\n".join(refused))
-        # 写入顺序：先 workspaces（外键），删除倒序
+        typed_of: dict[str, list] = {}
+        bodies: dict[str, str] = {}
+        # 写入顺序：先 workspaces（外键），删除倒序；「文件登记」（source_files、整文件 blob 表）放最后：
+        # 大批分段提交时中途断了（Stale 等），文件还没登记，下次 push 照旧认为这些文件有改动、差分补齐（11-25 全唐文账推一半的坑）
+        plans.sort(key=lambda x: x[1] in FILE_TABLES)
+        # 按文件同批（12-01 CV0 定缺省）：一个文件的数据行和它的文件登记（source_files 等）尽量进同一组，组按文件顺次提交；
+        # 文件太大一组装不下时登记放在它最后一段。中途断了，最多一个文件「行改了、登记没跟上」（以前是整次导入里所有文件），
+        # 别人 db pull 那一刻也最多碰上这一个文件。殿本 12-01 回填 level 时 D1 过载断在第 1 段，留下两个文件登记没跟上。
+        per_file = _per_file_groups(plans) if not dry_run else None
+
+        def emit_per_file():
+            if per_file is None or per_file.done:
+                return
+            per_file.done = True
+            for group in per_file.groups:
+                stmts = []
+                for (fws, ftbl), part in group:
+                    if ftbl not in typed_of:
+                        typed_of[ftbl] = [c for c in _columns(cur, ftbl) if c[0] != "ingested_at"]
+                    for r in part:
+                        if body_in_r2(r):
+                            bodies[sha256(r.raw.encode("utf-8"))] = r.raw
+                    prevs = revs.take(len(part))
+                    stmts += (_upsert_stmts(typed_of[ftbl], ftbl, fws, part, prevs)
+                              + _change_stmts(rep.import_id, ftbl, fws, per_file.plan_of[(fws, ftbl)], list(zip(prevs, part)), []))
+                conn.add_group(stmts)
         for ws, tbl, plan, rows in plans:
             st = rep.per_table.setdefault(tbl, Counter())
             st["rows"] += len(rows)
@@ -275,36 +475,146 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             st["moved"] += len(plan.moves)
             w = rep.per_ws.setdefault(ws, Counter())
             w["changes"] += plan.n_changes
-            if dry_run:
+            if dry_run or not (plan.inserts or plan.updates or plan.moves or plan.deletes):
                 continue
+            if per_file is not None and (ws, tbl) in per_file.tables:
+                if tbl in FILE_TABLES:           # 数据表（含首灌整批的）都写完了，再按文件写「数据＋登记」
+                    emit_per_file()
+                for part in _pieces(plan.moves, size=lambda r: 200 + len(str(r.key))):
+                    conn.add_group(_move_stmts(tbl, ws, part))
+                continue
+            if tbl not in typed_of:
+                typed_of[tbl] = [c for c in _columns(cur, tbl) if c[0] != "ingested_at"]
+            typed = typed_of[tbl]
             ups = plan.inserts + plan.updates
+            for r in ups:
+                if body_in_r2(r):
+                    bodies[sha256(r.raw.encode("utf-8"))] = r.raw
             if _is_bulk(plan):
                 # 首次灌这张表：整批记一条变更、共用一个 rev（逐行记会让 changes 白占约 60 MB）
-                rev = _alloc_revs(cur, 1)[0]
-                _write_rows(cur, tbl, ws, ups, [rev] * len(ups))
-                _log_bulk(cur, rep.import_id, tbl, ws, ups, rev)
+                rev = revs.take(1)[0]
+                pieces = _pieces(ups)
+                for i, part in enumerate(pieces):
+                    g = _upsert_stmts(typed, tbl, ws, part, [rev] * len(part))
+                    if i == len(pieces) - 1:          # 最后一段带上那条整批变更：中途断了没有这条，重跑补齐
+                        g.append(_bulk_change(rep.import_id, tbl, ws, ups, rev))
+                    conn.add_group(g)
                 continue
-            revs = _alloc_revs(cur, len(ups))
-            _write_rows(cur, tbl, ws, ups, revs)
-            _write_rows(cur, tbl, ws, plan.moves, None, keep_rev=True)
-            drevs = _alloc_revs(cur, len(plan.deletes))
-            _log_changes(cur, rep.import_id, tbl, ws, plan, revs, drevs)
+            for part in _pieces(ups):
+                prevs = revs.take(len(part))
+                conn.add_group(_upsert_stmts(typed, tbl, ws, part, prevs)
+                               + _change_stmts(rep.import_id, tbl, ws, plan, list(zip(prevs, part)), []))
+            for part in _pieces(plan.moves, size=lambda r: 200 + len(str(r.key))):
+                conn.add_group(_move_stmts(tbl, ws, part))
+        emit_per_file()                          # 没有登记表要改的情形
         if not dry_run:
-            for ws, tbl, plan, _ in reversed(plans):
-                _delete_rows(cur, tbl, ws, plan.deletes)
-        rep.rev_to = current_rev(cur) if not dry_run else rep.rev_from
+            for ws, tbl, plan, _ in sorted(reversed(plans), key=lambda x: x[1] in FILE_TABLES):   # 删也是文件登记最后
+                for i in range(0, len(plan.deletes), 5000):
+                    part = plan.deletes[i:i + 5000]
+                    drevs = revs.take(len(part))
+                    conn.add_group(_delete_stmts(tbl, ws, part)
+                                   + _change_stmts(rep.import_id, tbl, ws, plan, [], list(zip(drevs, part))))
+        rep.rev_to = revs.last if not dry_run else rep.rev_from
         rep.per_table = {k: dict(v) for k, v in rep.per_table.items()}
         rep.per_ws = {k: dict(v) for k, v in rep.per_ws.items()}
-        cur.execute("UPDATE imports SET finished_at = now(), rev_to = %s, stats = %s "
-                    "WHERE import_id = %s",
-                    (rep.rev_to, json.dumps({"per_table": rep.per_table, "per_ws": rep.per_ws,
-                                             "problems": rep.problems}, ensure_ascii=False),
-                     rep.import_id))
+        conn.add_group([(f"UPDATE imports SET finished_at = {NOW}, rev_to = ?, stats = ? WHERE import_id = ?",
+                         [rep.rev_to, json.dumps({"per_table": rep.per_table, "per_ws": rep.per_ws,
+                                                  "problems": rep.problems}, ensure_ascii=False),
+                          rep.import_id])])
         if dry_run:
-            import psycopg          # 只在连库时用；纯逻辑（diff 等）不装 psycopg 也能导入
-            raise psycopg.Rollback()
+            raise Rollback()
+        for h, text in bodies.items():                 # 大文件原文先进 R2（内容寻址，导入失败也无害）
+            conn.put_body(h, text)
+    if not dry_run:
+        verify_landed(conn, rep)
     return rep
 
+
+class PushNotLanded(RuntimeError):
+    """提交后读回中心库，这次导入没落库（imports 行缺／没收尾／rev 对不上）。"""
+
+
+def verify_landed(conn, rep: ImportReport) -> None:
+    """推完读回（Book 12-02 全员规矩：推钉子账或事件后必须读回确认中心库 rev 已变才算推成；全唐文批 8 撞 Stale 没报错）。
+
+    核这次的 ``imports`` 行（import_id＋label）在、已收尾、``rev_to`` 与本次一致；有改动的再核库里 ``max(changes.rev)``
+    不小于 ``rev_to``。对不上抛 ``PushNotLanded``（命令非零退出），按 StaleBase 流程 ``guji db sync`` 后重推。"""
+    cur = conn.cursor()
+    cur.execute("SELECT rev_to, finished_at FROM imports WHERE import_id = %s AND git_commit = %s",
+                [rep.import_id, rep.commit])
+    row = cur.fetchone()
+    if row is None or row[1] is None or int(row[0] or 0) != int(rep.rev_to):
+        raise PushNotLanded(
+            f"推库读回不符：中心库没有这次的导入 #{rep.import_id}（{rep.commit}）或没收尾／rev_to 对不上"
+            f"（库里 {None if row is None else tuple(row)}，本次 rev {rep.rev_from}→{rep.rev_to}）。"
+            f"多半撞了库版本守卫（Stale）却没报出来：先 guji db sync 再重推，推完再读回。")
+    if rep.rev_to > rep.rev_from:
+        cur.execute("SELECT COALESCE(max(rev), 0) FROM changes")
+        got = int((cur.fetchone() or [0])[0] or 0)
+        if got < rep.rev_to:
+            raise PushNotLanded(f"推库读回不符：库里 max(changes.rev)={got} < 本次 rev_to={rep.rev_to}（导入 #{rep.import_id}）；"
+                                f"先 guji db sync 再重推。")
+
+
+#: 别的表外键指向的表：按文件同批时照旧在最前面整表写
+FK_PARENT_TABLES = frozenset({"workspaces", "books"})
+
+
+@dataclass
+class _PerFile:
+    tables: set                                  # 走按文件同批的 (ws, 表)
+    plan_of: dict                                # (ws, 表) → Plan
+    groups: list                                 # 每组 [((ws, 表), [行…]), …]，按顺序 add_group
+    done: bool = False
+
+
+def _per_file_groups(plans) -> _PerFile | None:
+    """把非首灌（不整批）的 upsert 按文件拆组：同一文件的数据行在前、它的文件登记行在后，能装进一段的同组提交。
+    首灌整批（``_is_bulk``）的表照旧整表写；没有数据行改动、只有登记要改的文件，登记照旧放最后。"""
+    if any(_is_bulk(plan) for _, _, plan, _ in plans):
+        return None                              # 首灌整批：照旧整表写、登记最后（顺序要跟外键走）
+    plan_of, by_file = {}, {}
+    data_tbls, file_tbls = set(), set()
+    for ws, tbl, plan, _ in plans:
+        ups = plan.inserts + plan.updates
+        if not ups or tbl in FK_PARENT_TABLES:  # 外键父表照旧先写
+            continue
+        plan_of[(ws, tbl)] = plan
+        (file_tbls if tbl in FILE_TABLES else data_tbls).add((ws, tbl))
+        for r in ups:
+            by_file.setdefault((ws, r.src_path), {}).setdefault((ws, tbl), []).append(r)
+    if not data_tbls:
+        return None
+    groups, tables = [], set(data_tbls)
+    size = lambda r: len(r.raw.encode("utf-8")) * 2 + 300  # noqa: E731  同 _pieces
+    for (ws, path), parts in by_file.items():
+        data = [(k, rows) for k, rows in parts.items() if k in data_tbls]
+        if not data:
+            continue                             # 只有登记变的文件：留给原来的「登记放最后」
+        reg = [(k, rows) for k, rows in parts.items() if k in file_tbls]
+        tables |= {k for k, _ in reg}
+        cur, n = [], 0
+        for k, rows in data + reg:
+            for piece in _pieces(rows):
+                b = sum(size(r) for r in piece)
+                if cur and n + b > PIECE_BYTES and k not in file_tbls:
+                    groups.append(cur)
+                    cur, n = [], 0
+                cur.append((k, piece))       # 登记行不另起组：跟在这个文件最后一段数据后面
+                n += b
+        if cur:
+            groups.append(cur)
+    # 走了按文件同批的登记表：剩下那些「只登记变」的文件行也得写——补成最后一组组
+    for k in [k for k in file_tbls if k in tables]:
+        done_paths = {p for (w, p), parts in by_file.items() if any(kk in data_tbls for kk in parts) and w == k[0]}
+        rest = [r for r in plan_of[k].inserts + plan_of[k].updates if r.src_path not in done_paths]
+        for piece in _pieces(rest):
+            groups.append([(k, piece)])
+    return _PerFile(tables=tables, plan_of=plan_of, groups=groups)
+
+
+#: 记「库里有这个文件、内容是哪版」的表：``workcopy`` 按它们判断本地文件推没推过，所以导入时最后写
+FILE_TABLES = frozenset({"source_files", *BLOB_TABLES})
 
 #: 一张表（某工作区）首次导入超过这么多行就整批记一条变更
 BULK_MIN_ROWS = 1000
@@ -315,30 +625,25 @@ def _is_bulk(plan: Plan) -> bool:
             and not plan.moves and not plan.old_sha)
 
 
-def _log_bulk(cur, import_id, tbl, ws, rows: list[Row], rev: int) -> None:
+def _bulk_change(import_id, tbl, ws, rows: list[Row], rev: int):
     """整批一条：pk 记行数，new_sha 是全部行 fingerprint 按主键排序后再取 sha256。"""
     fps = "\n".join(fingerprint(r) for r in sorted(rows, key=lambda r: [str(k) for k in r.key]))
-    cur.execute("INSERT INTO changes (rev, import_id, tbl, op, ws, pk, old_sha, new_sha) "
-                "VALUES (%s, %s, %s, 'insert', %s, %s, NULL, %s)",
-                (rev, import_id, tbl, ws, json.dumps({"bulk_rows": len(rows)}),
-                 sha256(fps.encode())))
+    return ("INSERT INTO changes (rev, import_id, tbl, op, ws, pk, old_sha, new_sha) "
+            "VALUES (?, ?, ?, 'insert', ?, ?, NULL, ?)",
+            [rev, import_id, tbl, ws, json.dumps({"bulk_rows": len(rows)}), sha256(fps.encode())])
 
 
-def _log_changes(cur, import_id, tbl, ws, plan: Plan, revs, drevs) -> None:
+def _change_stmts(import_id, tbl, ws, plan: Plan, ups: list[tuple[int, Row]], dels: list[tuple[int, tuple]]) -> list:
     rows = []
-    for rev, r in zip(revs, plan.inserts + plan.updates):
-        new = fingerprint(r)
+    for rev, r in ups:
         rows.append((rev, import_id, tbl, "update" if r.key in plan.old_sha else "insert", ws,
-                     json.dumps(list(r.key), ensure_ascii=False), plan.old_sha.get(r.key), new))
-    for rev, k in zip(drevs, plan.deletes):
+                     json.dumps(list(r.key), ensure_ascii=False), plan.old_sha.get(r.key), fingerprint(r)))
+    for rev, k in dels:
         rows.append((rev, import_id, tbl, "delete", ws, json.dumps(list(k), ensure_ascii=False),
                      plan.old_sha.get(k), None))
     if not rows:
-        return
-    with cur.copy("COPY changes (rev, import_id, tbl, op, ws, pk, old_sha, new_sha) "
-                  "FROM STDIN") as cp:
-        for r in rows:
-            cp.write_row(r)
+        return []
+    return insert_stmts("changes", ["rev", "import_id", "tbl", "op", "ws", "pk", "old_sha", "new_sha"], rows)
 
 
 def _top(rel: str) -> str:

@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+from guji_manager.products_io import active_step  # 收尾步名随本机 cv（cv #2033 改名 char_decide）
+
 import sqlite3
 from pathlib import Path
 
@@ -183,7 +185,6 @@ def test_seed_admit_params_hash_unchanged_without_approx(tmp_path):
     d = SeedAdmitParams(db_path=str(p)).model_dump()
     assert "approx_gate" not in d, "闸缺省关、不进 dump"
     assert d["approx_fingerprint"].startswith("1:"), "有近似例：要标注，产物跟着过期"
-    assert SeedAdmitParams(db_path=str(p), approx_gate=True).model_dump()["approx_gate"] is True
 
 
 def _run_seed(tmp_path, monkeypatch, db_path, recs, **params):
@@ -196,7 +197,7 @@ def _run_seed(tmp_path, monkeypatch, db_path, recs, **params):
     img = np.full((600, 600), 255, np.uint8)
     ctx = make_ctx(tmp_path, make_book("tbook"), raw={1: img}, monkeypatch=monkeypatch)
     ctx = RunContext(ctx.book, ctx.store, ctx.cache,
-                     params={"seed_admit": SeedAdmitParams(db_path=str(db_path), **params)},
+                     params={active_step(): SeedAdmitParams(db_path=str(db_path), **params)},
                      log=lambda s: None)
     ctx._raw[1] = img
     cells = [CellRec(slot=s, pos=s, y0=0, y1=10, x0=0, x1=10, kind="char", order=s) for s in (1, 2, 3)]
@@ -208,7 +209,7 @@ def _run_seed(tmp_path, monkeypatch, db_path, recs, **params):
                                   columns=[ColumnCells(col=3, ok=True, n_body_slots=3, period=10.0,
                                                        border_top=0.0, cells=cells)]))
     write_product(ctx, "align_ref", 1, align_ref=PageAlignRef(page=1, anchored=False, coord=[]))
-    sa = STEPS["seed_admit"].run_page(ctx, 1)["seed_admit"]
+    sa = STEPS[active_step()].run_page(ctx, 1)[active_step()]
     return {r.slot: r for cc in sa.columns for r in cc.chars}
 
 
@@ -236,10 +237,7 @@ def test_seed_admit_marks_or_blocks_approx_exemplar(tmp_path, monkeypatch):
                                          "exemplar": "v2:lib:1:1:1", "ids": None, "note": None}
     assert "approx" not in got[2].evidence, "命中的是普通刻例：不标"
     assert got[3].evidence["approx"]["via"] == "char_only", "这个字在库里只有近似例"
-    gate = _run_seed(tmp_path / "gate", monkeypatch, p, recs, approx_gate=True)
-    assert not gate[1].admit and "approx_exemplar" in gate[1].doubts and gate[1].char == "衡", \
-        "开闸：命中近似例落人审，字不改"
-    assert gate[2].admit and not gate[3].admit
+    # 开闸（approx_gate）cv#1804 已退役（无书使用）：近似例只标注、不拦
 
 
 # ── 6. 文本 ──────────────────────────────────────────────────────────────

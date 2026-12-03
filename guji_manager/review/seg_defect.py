@@ -6,9 +6,10 @@ seed_admit／align_ref 产物与字块缓存，把疑似切坏的格列成表，
 
 四种 `seg_kind`（设计稿 ai-team domain/CV/质检/史記-r8-交A22/切坏检测判法设计稿-SJ.md）：
 
-- `merged`  两字并一格：墨高 ≥ `MERGED_H` 倍基准（整字格按格高 `period`，夹注半格按本列夹注半格墨高中位），
+- `merged`  两字并一格（另有「超高无低谷」一路：墨高 ≥ `MERGED_TALL_H`＝1.8 倍格高、整字格，不要求低谷，两字笔画相碰连成一片时低谷判不出）：墨高 ≥ `MERGED_H` 倍基准（整字格按格高 `period`，夹注半格按本列夹注半格墨高中位），
   且竖向投影中段有低谷（墨 < `MERGED_VALLEY` 峰值、长 ≥ `MERGED_GAP` 格高），低谷上下两团各高 ≥ `MERGED_PART` 格高
-  （防「三」「二」这种字中间本来就有空行）。
+  （防「三」「二」这种字中间本来就有空行），且两团墨量小比大 ≥ `MERGED_INK`（史記写本列尾字脚下的句读圈、残笔、污点
+  只是一小团，A22 11-13 R011）。
 - `clipped` 字被切掉一截：Step3 选中的切线穿墨（`cut_candidates` 里选中那条的 `seam_ink` ≥ `CLIP_SEAM_INK`），
   线两侧的格都标，有大印（`seals` 里的 stain）的页和打了 `seal_region` 旗的格不判（印泥满纸噪点）；
   或 cell_shrink 打了 `boundary_ink` 旗、且不是列尾格、本格没放行（列尾字脚贴版框就打旗；列首格留着）（A22：05:15:8:1a 字头被切到格外）。
@@ -46,6 +47,8 @@ seed_admit／cell_shrink 产物指纹），cv `scripts/zhengli/pending_list.py -
 `SELFCHECK_BOOKS`（按 book-text 条目 id），不写册配置。不在任何 Step 的 code_deps 里，不动产物指纹。
 """
 from __future__ import annotations
+from ..products_io import DECIDE_NEW, DECIDE_OLD
+from ..products_io import read_decide
 
 import argparse
 import csv
@@ -62,6 +65,8 @@ MERGED_H = 1.6
 MERGED_VALLEY = 0.10
 MERGED_GAP = 0.08
 MERGED_PART = 0.30
+MERGED_TALL_H = 1.8  # 超高无低谷：墨高 ≥ 它×基准、竖向投影找不到低谷（两字笔画相碰连成一片，殿本 vol14 32:7:14「書」＋「曰」叠成 1.94 格高），单字不会这么高，照样标 merged（11-15，用户点名）
+MERGED_INK = 0.20    # 低谷上下两团墨量的小比大 ≥ 它才算两个字：写本字脚下的句读圈、邻格残笔、污点只是一小团（史記 R011，A22 11-13）
 CLIP_SEAM_INK = 30   # 殿本 vol12：12–20 全误报（A22 11-04）
 SAME_H = 0.80        # 同字对照：墨高比低于它就算缺一截
 SAME_H_WIDE = 0.85   # 墨高比在 SAME_H～它之间时，还要宽不跟着缩
@@ -116,7 +121,9 @@ def _valley_split(patch: np.ndarray, cell_h: float) -> str | None:
                 y += 1
             if y0 > top and y <= bot and (y - y0) >= MERGED_GAP * cell_h \
                     and (y0 - top) >= MERGED_PART * cell_h and (bot - y + 1) >= MERGED_PART * cell_h:
-                best = (y0, y)
+                up, down = ink[top:y0].sum(), ink[y:bot + 1].sum()
+                if min(up, down) >= MERGED_INK * max(up, down):
+                    best = (y0, y)
         y += 1
     return None if best is None else f"valley={best[0]}-{best[1]}"
 
@@ -316,7 +323,7 @@ def same_char_refs(book: str, pages, store, cache) -> dict:
     for page in pages:
         pk = page_key(page)
         chars = read_view(store, book, "cell_shrink", pk, "char_index")
-        adm = store.read(book, "seed_admit", pk, "seed_admit")
+        adm = read_decide(store, book, pk)
         if chars is None or adm is None:
             continue
         arec = {r.id: r for c in adm.columns for r in c.chars}
@@ -404,7 +411,7 @@ def _at_frame_end(r, lo: int, hi: int, c_cells, cell_h: float) -> str | None:
 
 
 def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.35,
-              refs: dict | None = None, min_edge_ink: float = 0.0, frame: bool = False) -> list[dict]:
+              refs: dict | None = None, min_edge_ink: float = 0.0, frame: bool = False, end_tag: bool = False) -> list[dict]:
     """一页的疑似切坏格。`refs` 是 `same_char_refs` 的同字参照；不给就不做同字对照。
     `min_edge_ink`：同字对照命中后还要列端边线压墨（`edge_line_ink`）≥ 它才标，书级参数，缺省 0＝不要求。
     史記 02/03/08（SJ 11-05）：写本字大小差异大，同字对照 117 格只约 14 格真切坏，真的边线压墨都 ≥ 0.2；
@@ -415,7 +422,7 @@ def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.
     pk = page_key(page)
     cells = read_view(store, book, "row_segment", pk, "cells")
     chars = read_view(store, book, "cell_shrink", pk, "char_index")
-    adm = store.read(book, "seed_admit", pk, "seed_admit")
+    adm = read_decide(store, book, pk)
     ref = store.read(book, "align_ref", pk, "align_ref")
     try:
         seals = store.read(book, "seal_detect", pk, "seals")
@@ -474,6 +481,8 @@ def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.
                 v = _valley_split(_patch(cache, book, resolve_patch_key(book, r.patch_key, store)), base)
                 if v:
                     hits.append(("merged", f"h={r.height:.0f}/{base:.0f} {v}"))
+                elif not r.sub and r.height >= MERGED_TALL_H * base:
+                    hits.append(("merged", f"h={r.height:.0f}/{base:.0f} 超高无低谷"))
             a = arec.get(r.id)
             si = None if stain_page or "seal_region" in r.flags else seam.get((cc.col, r.slot))
             if si:
@@ -487,7 +496,8 @@ def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.
                                     refs.get((a.char, bool(r.sub))), ph)
                 ei = _edge_of(cc.col, r, end) if sc else 0.0
                 if sc and ei >= min_edge_ink:
-                    hits.append(("clipped", f"{sc} 边线压墨 {ei:.2f}"))
+                    tag = f" 端{'末' if end == 'bottom' else '首'}" if end_tag else ""
+                    hits.append(("clipped", f"{sc} 边线压墨 {ei:.2f}{tag}"))
             if frame and refs and a is not None and a.char and c_cells is not None and ph \
                     and (end := _at_frame_end(r, lo, hi, c_cells, ph)):
                 sf = same_char_frame(_patch(cache, book, resolve_patch_key(book, r.patch_key, store)),
@@ -522,8 +532,21 @@ def is_gate_row(row: dict) -> bool:
 
 
 def book_id_of(workspace) -> str:
-    """工作区目录名 `<book-text 条目 id>-<书名>` 的 id 段（与 cv republish.text_id_of 同口径）。"""
-    return Path(workspace).resolve().name.split("-", 1)[0]
+    """书的条目 id：先认工作区 `workspace.yaml` 的 `id:`（2026-10-28 起＝book ID），没有再取目录名 `<id>-<书名>` 的 id 段
+    （与 cv republish.text_id_of 同口径）。
+
+    史記 r58/r59（A22 11-13，台账 R012）：任务机上的工作区目录名认不出 id 时，`SELFCHECK_BOOKS` 查不到史記，
+    seg check 退回殿本口径（clip_edge_ink 0），写本长笔伸出格全报成 CLIP——15 册殿本口径 clipped 54 列、史記口径 2 列。"""
+    ws = Path(workspace).resolve()
+    try:
+        import yaml
+        d = yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}
+        bid = str(d.get("id") or "").strip()
+        if bid in SELFCHECK_BOOKS:
+            return bid
+    except Exception:  # noqa: BLE001 —— 没有或读不了 workspace.yaml，照旧按目录名
+        pass
+    return ws.name.split("-", 1)[0]
 
 
 def book_opts(book_id: str) -> dict | None:
@@ -546,13 +569,13 @@ def book_flags(book: str, store, cache, opts: dict | None = None, *, pages=None,
     pages = all_pages if pages is None else list(pages)
     refs = None if opts.get("no_same_char") else same_char_refs(book, all_pages, store, cache)
     rows = [r for p in pages for r in scan_page(book, p, store, cache, frame_line_max_off, refs,
-                                                    float(opts.get("clip_edge_ink") or 0.0), bool(opts.get("frame")))]
+                                                    float(opts.get("clip_edge_ink") or 0.0), bool(opts.get("frame")),
+                                                    bool(opts.get("clip_end_tag")))]
     if gate:
         rows = [r for r in rows if is_gate_row(r)]
     from .._cv import page_key
     try:
-        from importlib.metadata import version
-        mv = version("guji-manager")
+        from .. import __version__ as mv       # 不用 importlib.metadata：可编辑安装下是旧号
     except Exception:                          # noqa: BLE001
         mv = None
     meta = {"tool": "guji_manager.review.seg_defect", "manager_version": mv, "book": book, "gate": gate,
@@ -564,7 +587,7 @@ def book_flags(book: str, store, cache, opts: dict | None = None, *, pages=None,
                            "SAME_FRAME_H", "END_BAND", "FRAME_GAP", "FRAME_OVER", "FRAME_MIN_H", "FRAME_DEBRIS",
                            "FRAME_DEBRIS_H", "FRAME_HEAVY_W", "INK_THR")}},
             "products": {step: {page_key(p): store.sha(book, step, page_key(p)) for p in all_pages}
-                         for step in ("seed_admit", "cell_shrink")},
+                         for step in (DECIDE_OLD, DECIDE_NEW, "cell_shrink")},
             "n": len(rows), "by_kind": {k: sum(1 for r in rows if r["seg_kind"] == k) for k in SEG_KINDS},
             "frame_heavy": sum(1 for r in rows if r.get("程度") == "重")}
     return rows, meta
@@ -574,7 +597,7 @@ def meta_fresh(meta: dict, store, book: str) -> bool:
     """旗表的 meta 和现行产物指纹对得上吗（对不上＝过期，要重算）。"""
     from .._cv import page_key
     want = meta.get("products") or {}
-    for step in ("seed_admit", "cell_shrink"):
+    for step in (DECIDE_OLD, DECIDE_NEW, "cell_shrink"):
         have = {page_key(p): store.sha(book, step, page_key(p)) for p in _pages_of(store, book)}
         if have != want.get(step):
             return False

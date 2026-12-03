@@ -26,6 +26,8 @@ from guji_manager.eval.runner import _gate_verdict
 # 跑不了需要**每次手选**外部产物路径的脚本。控制台没有「调用时再问一个参数」
 # 的机制，硬塞一份写死的 --answers 会把注册表锁死在一次性快照上，比不注册更误导。
 NOT_REGISTRY_SHAPED = {
+    "stroke_evidence",  # cv #1687：--samples 之外还要 --patches 手指某本书数据目录里的原灰度字块
+                        # （字形库 glyph_store/patches），不是数据集仓里的分片
     "oracle_llm",  # --answers 是 required 的外部答案表路径（run_llm_context_eval.py
                    # 的产物，同一次可传多份对比 provider），不是数据集分片
     "beixing_real_proto",  # 靶子是某本书私有工作区的 GUJI_WORKSPACE + 该书专属
@@ -51,13 +53,21 @@ NOT_REGISTRY_SHAPED = {
     "context_guard",  # G1（overview#333）Step7 context 护栏对比：--base/--variant 指沙箱里
                       # 各开关各跑一份的 seed_admit 产物目录，--labels 由工作区人裁事件现做，
                       # 不是数据集分片；用法见 research/context_guard/README.md
+    "context_correction",  # 已搬进 cv bench（CV4 cv#2094，11-28）：`guji bench run context-correction`，旧 `guji eval` 不再登记
+    "confusable_lm",  # 同上：`guji bench run confusable-lm`
+    "llm_context",  # 同上：`guji bench run llm-context`（读 dataset context-correction/llm-cache 快照，不在线问）
+    "rough_bench",  # 已并进 `guji bench run decide --arg set=rough`（CV4，11-28），旧 `guji eval` 不再登记
     "fold",  # 己已巳、日曰评测折叠表（A23，cv #1079）：被别的 eval_ 脚本 import 的辅助模块，没有命令行
     "font_family",  # 字体族实测（A23，cv #1093）：三书人裁分片互为查询与库，--shard/--lib 可重复，库是剥过的本机 glyph.db 副本，
                     # 不是单一分片位置参数；结果见 ai-team 字形领域「字体族实测」
     "ref_verify",  # 5b 验证整理本字评测（A23，cv #1088）：--shard 可重复、--dataset 指 char-clustering，
                    # 靶子是三书人裁 5b 冻结集（rare.jsonl），不是单一分片位置参数；结果见 ai-team 字形领域
+    "frame_rules",  # 框型规则前后对比（CV1，cv #1813）：靶子是 layout-gold（FRAME_GOLD）＋标注包原图（FRAME_IMG_GLOB），
+                    # 环境变量指路径、没有分片位置参数，实验脚本
     "seg_health",  # 切分体检（回退监控）：靶子是 --root 指的某批产物（--books 必填）＋中心库
                    # daizhige 格位表与整理本，不是数据集分片；新一批和上一批比数
+    "frame_rules",  # 框型规则前后对比（CV1，cv #1813）：靶子是 layout-gold 里点名页的原图
+                    # （FRAME_GOLD／FRAME_IMG_GLOB 环境变量手指标注包 png），不是数据集分片位置参数
 }
 
 

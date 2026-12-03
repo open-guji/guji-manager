@@ -1,4 +1,4 @@
-"""`guji close-check <册>`：一册书交付前的逐项体检（overview#413 C2；标准见 doc/runbook/整理一册书.md 第五节）。
+"""`guji close-check <册>`：一册书交付前的逐项体检（overview#413 C2；标准见 cv doc/archive/runbook/整理一册书.md 第五节）。
 
 只读：不改产物、不清缓存、不写事件。每项给出 pass / fail / manual / skip 与依据数字，
 全部 pass（manual 由人另行确认）才算机器这一侧过关。
@@ -18,6 +18,11 @@
   10/11 lines.md 与 pages.json 自洽（给了 --export-dir 才查）
   12 Step9 产物在（reports/<册>/<册>.md 与对勘 html）
   7/13 避諱表、收尾记录在（给了 --notes 才查）
+  2e 第四步出口检查 decide_gate（cv #2005）：按 fail 汇总（step_error／ref_shift／char_not_in_evidence／admit_blank_cell），
+     flag 只计数不告警；终校档有 fail 判未过，粗校档只报数；gate 自己过期的页不计；没有可用的 decide_gate 产物记 skip。
+     只检测的步「没跑」不进 1a 坏账（`decide_gate_check.DETECT_ONLY_STEPS`）。11-28 GM2 加
+  15 国内书影（COS srcbw）：账在、对象数＝旁车源图数、抽查线上对象与墨迹 IoU（`datastore/cos_tier.check`；
+     册没有页表指针记 skip）。11-27 GM2 加（用户 11-26：上 COS 的必须是压缩版、压缩是流程一步）
 其余（3 4 5 6 9 14）只列为 manual，由人或会话按 runbook 逐项确认。
 """
 from __future__ import annotations
@@ -85,8 +90,9 @@ def _fresh(eng, pages, strict_cv: bool = False) -> dict:
 
     只因共享输入被别处更新而过期（`SHARED_PARAMS`，见 `_split_shared`）也不算失败，另起一句点名字段，
     冻结时记一笔（1.0 发布标准 I）；本册自己的变动照旧判失败，原因里两类都列。"""
+    from .decide_gate_check import DETECT_ONLY_STEPS
     st = eng.status(pages=pages, code_ok=not strict_cv)
-    bad, shared = _split_shared(st["steps"])
+    bad, shared = _split_shared({k: v for k, v in st["steps"].items() if k not in DETECT_ONLY_STEPS})
     n_code = sum(d.get("code_only", 0) for d in st["steps"].values())
     vers: dict[str, int] = {}
     for d in st["steps"].values():
@@ -103,8 +109,18 @@ def _fresh(eng, pages, strict_cv: bool = False) -> dict:
         data = {sid: {**c, "reasons": st["steps"][sid].get("stale_reasons") or {}} for sid, c in bad.items()}
     elif shared:
         data = {"shared_inputs": shared}
+    if (bad.get("char_decide") or {}).get("missing") and _old_decide_dir(eng):
+        note += "（char_decide 缺页而旧目录 seed_admit/ 还在：cv 改名版下这册还没迁移，用改名版 cv 的 `guji-cv decide migrate-name` 原地改名，不用重跑；cv 0.9.14 的这条命令只能 --dry-run）"
     return _item("1a", "产物新鲜", PASS if not bad else FAIL,
                  ("全部新鲜" if not bad else f"{len(bad)} 步有过期/缺失/失败") + note, data)
+
+
+def _old_decide_dir(eng) -> bool:
+    try:
+        from ..products_io import DECIDE_OLD
+        return (Path(eng.store.root) / eng.book.id / DECIDE_OLD).is_dir()
+    except Exception:  # noqa: BLE001 —— 只是提示
+        return False
 
 
 def _fresh_or_frozen(eng, pages, ws: Path, strict_cv: bool = False) -> dict:
@@ -243,12 +259,14 @@ def _lacuna(book: str, export_dir: Path, chapter: str | None, pending: Path | st
     from .release_gates import check_lacuna, resolve_pending
     path, note = resolve_pending(pending, book, chapter or _export_chapter(export_dir))
     r = check_lacuna(book, export_dir, chapter, path)
-    bad = r["loose"] or r["recut_bad"]
+    bad = r["loose"] or r["recut_bad"] or r["pending_blank"]
     detail = (f"□ {r['lacuna']} 个：上人审页 {len(r['pending'])}，在重切清单 {len(r['recut'])}，"
               f"没去向 {len(r['loose'])}" + (f"（{note}）" if note else "")
+              + (f"；待审格有首选字却仍是 □ {len(r['pending_blank'])} 个（待审≠阙文，要填首选字）" if r["pending_blank"] else "")
               + (f"；重切清单有 {len(r['recut_bad'])} 行位置写坏" if r["recut_bad"] else ""))
     return _item("2c", "□ 有去向", FAIL if bad else PASS, detail,
-                 {"loose": r["loose"][:200], "recut_bad": r["recut_bad"][:50]} if bad else None)
+                 {"loose": r["loose"][:200], "recut_bad": r["recut_bad"][:50],
+                  "pending_blank": r["pending_blank"][:200]} if bad else None)
 
 
 def _fallback(book: str, pages, store) -> dict:
@@ -266,6 +284,26 @@ def _fallback(book: str, pages, store) -> dict:
     return _item("2d", "整理本对不上的列有交代", FAIL if bad else PASS, detail,
                  {"loose": r["loose"][:500], "ledger_bad": r["ledger_bad"][:50],
                   "recut_bad": r["recut_bad"][:50], "hot_pages": r["hot_pages"][:200]} if bad else None)
+
+
+def _decide_gate(book: str, pages, store, tier: str = "final", eng=None) -> dict:
+    """2e 第四步出口检查（cv `decide_gate`）：fail 汇总。flag 只计数。给了 `eng` 就按 gate 自己的页级新鲜度
+    剔掉过期产物（上游重跑后旧 gate 结果不作数，CV4 11-28）。"""
+    from .decide_gate_check import describe, gate_page_status, summarize
+    name = "第四步出口检查"
+    s = summarize(book, pages, store, page_status=gate_page_status(eng, pages) if eng is not None else None)
+    if not s["checked"]:
+        why = (f"{len(s['stale'])} 页产物已过期、{len(s['missing'])} 页没有" if s["stale"]
+               else f"{s['pages']} 页都没有 decide_gate 产物（cv 早于 #2005，或没补跑）")
+        return _item("2e", name, SKIP, why + "；先看 status，seed_admit 新鲜才用 `guji pipeline … --from seed_admit` 补跑",
+                     {"stale": s["stale"][:200]} if s["stale"] else None)
+    nf = sum(s["fails"].values())
+    data = {"fails": s["fails"], "flags": s["flags"], "fail_pages": s["fail_pages"][:200],
+            "missing": s["missing"][:200], "stale": s["stale"][:200], "rows": s["rows"]} \
+        if (nf or s["missing"] or s["stale"] or s["flags"]) else None
+    if tier == "rough":
+        return _item("2e", name, PASS, describe(s) + ("（粗校档只报数，终校档才计）" if nf else ""), data)
+    return _item("2e", name, FAIL if nf else PASS, describe(s), data)
 
 
 def _store_committed(ws: Path) -> dict:
@@ -312,7 +350,7 @@ def _export(export_dir: Path, chapter: str | None) -> list[dict]:
     pj = export_dir / f"{stem}.pages.json"
     chars = _plain_chars(lines.read_text(encoding="utf-8"))
     items = [_item("10", "lines.md", PASS, f"{lines.name}：{len(chars)} 字元（导出器口径，含阙文占位）",
-                   {"chars": len(chars), "lacuna": sum(1 for c in chars if c in ("〓", "□"))})]
+                   {"chars": len(chars), "lacuna": sum(1 for c in chars if c in ("〓", "▣", "□"))})]
     if not pj.exists():
         items.append(_item("11", "pages.json", FAIL, f"缺 {pj.name}"))
         return items
@@ -335,6 +373,28 @@ def _step9(reports: Path, book: str) -> dict:
     ok = md.exists() and bool(html)
     return _item("12", "Step9 产物", PASS if ok else FAIL,
                  f"{'有' if md.exists() else '缺'} {md.name}；对勘 html {len(html)} 份")
+
+
+def _cos(book: str) -> dict:
+    """国内书影（COS srcbw，1a 小步 `guji start source cos-tier`）：账在、对象数＝源图数、抽 3 个线上对象、抽 2 页 IoU。
+    册没登记页表（老册、试验册）记 skip。"""
+    from .._cv import sources as S
+    from ..cli_source import _book_cfg, _locate, _page_png_fn, _src
+    from ..datastore import cos_tier as C
+    from ..datastore import pagemeta as PM
+    src = _src()
+    try:
+        book_id, vol = _locate(src, S, book)
+    except Exception as e:  # noqa: BLE001 —— 没有 R2 指针＝原图不走页表，不查
+        return _item("15", "国内书影", SKIP, f"没有页表指针（{type(e).__name__}）")
+    table = S.read_table(src, book_id, vol)
+    meta = PM.read_pagemeta(src, book_id, vol, int(table["rev"]))
+    led = C.read_ledger(src, book_id, vol, int(table["rev"]))
+    errs = C.check(table, meta, led, online=3, iou=2, page_png=_page_png_fn(src),
+                   iou_min=_book_cfg(table).get("cos_iou_min"))
+    if errs:
+        return _item("15", "国内书影", FAIL, "；".join(errs[:3]) + (f" 等 {len(errs)} 条" if len(errs) > 3 else ""))
+    return _item("15", "国内书影", PASS, f"{book_id}/{vol} r{int(table['rev']):03d}：{len(led['objects'])} 张，宽 {led['width']}")
 
 
 def _notes(notes: Path) -> list[dict]:
@@ -370,11 +430,13 @@ def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | Non
         ("2c", "□ 有去向", lambda: [_lacuna(book, export_dir, chapter, pending)] if export_dir else
          [_item("2c", "□ 有去向", SKIP, "没给 --export-dir")]),
         ("2d", "整理本对不上的列有交代", lambda: [_fallback(book, pages, eng.store)]),
+        ("2e", "第四步出口检查", lambda: [_decide_gate(book, pages, eng.store, tier, eng)]),
         ("8", "字形库与人裁已推进中心库", lambda: [_store_committed(ws)]),
         ("8b", "字形库 edition 是书 ID", lambda: [_glyph_edition(ws)]),
         ("10", "lines.md／pages.json", lambda: _export(export_dir, chapter) if export_dir else
          [_item("10", "lines.md", SKIP, "没给 --export-dir"), _item("11", "pages.json", SKIP, "没给 --export-dir")]),
         ("12", "Step9 产物", lambda: [_step9(reports or ws / "reports", book)]),
+        ("15", "国内书影", lambda: [_cos(book)]),
         ("7", "避諱表／收尾记录", lambda: _notes(notes) if notes else
          [_item("7", "避諱改字表", SKIP, "没给 --notes"), _item("13", "收尾记录", SKIP, "没给 --notes")]),
     ]
@@ -384,8 +446,8 @@ def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | Non
         except Exception as e:  # noqa: BLE001 —— 一项算不出来不拖垮整张体检表
             items.append(_item(no, name, ERROR, f"{type(e).__name__}: {e}"))
     items.extend(_item(no, txt, MANUAL) for no, txt in MANUAL_ITEMS)
-    order = {s: i for i, s in enumerate(["1a", "1b", "1c", "2", "2b", "2c", "2d", "3", "4", "5", "6", "7", "8", "8b", "9",
-                                         "10", "11", "12", "13", "14"])}
+    order = {s: i for i, s in enumerate(["1a", "1b", "1c", "2", "2b", "2c", "2d", "2e", "3", "4", "5", "6", "7", "8", "8b", "9",
+                                         "10", "11", "12", "13", "14", "15"])}
     items.sort(key=lambda it: order.get(it["no"], 99))
     machine = [it for it in items if it["status"] not in (MANUAL, SKIP)]
     return {"book": book, "workspace": str(ws), "pages": len(pages), "tier": tier,

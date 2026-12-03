@@ -18,12 +18,13 @@ def test_on_promote_skips_non_volume(capsys, monkeypatch):
     assert not called and capsys.readouterr().out == ""
 
 
-def test_on_promote_reports_missing_env(capsys, monkeypatch):
+def test_on_promote_reports_missing_env(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("GUJI_DATA_TOKEN_PROD", raising=False)
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
+    _landed(tmp_path)
     called = []
     monkeypatch.setattr(OL.subprocess, "Popen", lambda *a, **k: called.append(a))
-    OL.on_promote("vol13", "lbl", ws="/tmp")
+    OL.on_promote("vol13", "lbl", ws=str(tmp_path))
     out = capsys.readouterr().out
     assert "GUJI_DATA_TOKEN_PROD" in out and not called
 
@@ -34,7 +35,29 @@ def test_on_promote_can_be_disabled(capsys, monkeypatch):
     assert capsys.readouterr().out == ""
 
 
+def _landed(tmp_path, book="vol13"):
+    d = tmp_path / "reports" / book / "_land"
+    d.mkdir(parents=True)
+    (d / "landed.json").write_text('{"pack": "old"}', encoding="utf-8")
+
+
+def test_on_promote_skips_never_landed_book(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
+    monkeypatch.delenv("GUJI_AUTO_LAND_FIRST", raising=False)
+    called = []
+    monkeypatch.setattr(OL.subprocess, "Popen", lambda *a, **k: called.append(a))
+    OL.on_promote("vol13", "lbl", ws=str(tmp_path))
+    assert not called and "不自动 land" in capsys.readouterr().out
+    monkeypatch.setenv("GUJI_AUTO_LAND_FIRST", "1")
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path))
+    monkeypatch.setenv("GUJI_CV_REPO", str(tmp_path))
+    OL.on_promote("vol13", "lbl", ws=str(tmp_path))
+    assert called
+
+
 def test_on_promote_starts_detached_job(tmp_path, monkeypatch, capsys):
+    _landed(tmp_path)
     monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
     monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path))
@@ -82,3 +105,73 @@ def test_guji_cmd_falls_back_without_path(monkeypatch, tmp_path):
     assert cmd[0] == str(tmp_path / "python") and "open_guji_cv.cli_v2" in cmd[-1]
     monkeypatch.setenv("GUJI_BIN", "/x/guji")
     assert ol._guji_cmd() == ["/x/guji"]
+
+
+def test_cv_repo_env_wins(monkeypatch):
+    monkeypatch.setenv("GUJI_CV_REPO", "/x/cv")
+    assert OL._cfg()["cv"] == "/x/cv"
+
+
+def test_cv_repo_derived_from_installed_cv(monkeypatch, tmp_path):
+    """没设 GUJI_CV_REPO：取本解释器装的 open_guji_cv 所在仓，不用写死的老路径。"""
+    monkeypatch.delenv("GUJI_CV_REPO", raising=False)
+    (tmp_path / "open_guji_cv").mkdir()
+    (tmp_path / "open_guji_cv" / "__init__.py").write_text("")
+    import importlib.util as iu
+    class Spec:
+        origin = str(tmp_path / "open_guji_cv" / "__init__.py")
+    monkeypatch.setattr(iu, "find_spec", lambda name: Spec())
+    assert OL._cv_repo() == str(tmp_path)
+
+
+def _follow_env(monkeypatch, tmp_path, rows, landed=None):
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r"); monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path)); monkeypatch.setenv("GUJI_CV_REPO", str(tmp_path))
+    monkeypatch.delenv("GUJI_AUTO_LAND_TEXT", raising=False)
+    monkeypatch.setattr(OL, "ident", lambda v, w=None: ("bid0000000", "005"))
+    monkeypatch.setattr(OL, "_packs", lambda *a: rows)
+    monkeypatch.setattr(OL, "landed_pack", lambda v, w: landed)
+    calls = []
+    class R:
+        returncode = 0
+    monkeypatch.setattr(OL.subprocess, "run", lambda cmd, **k: (calls.append(cmd), R())[1])
+    return calls
+
+
+def test_follow_main_lands_instead_of_republish(capsys, monkeypatch, tmp_path):
+    """新 main 包没对过：取包再 guji land --apply；不再调 republish／proof_cycle。"""
+    calls = _follow_env(monkeypatch, tmp_path, [{"star": True, "label": "L2", "size": 2}], landed="L1")
+    assert OL.follow_main("005", "/tmp/ws") == 0
+    flat = [" ".join(map(str, c)) for c in calls]
+    assert any("pack fetch 005 --label L2" in f for f in flat)
+    land = [c for c in calls if "land" in c]
+    assert land and "--apply" in land[0] and "--text-id" in land[0] and "bid0000000" in land[0] and "--text-apply" not in land[0]
+    assert not any("republish" in f or "proof_cycle" in f or "proofing-sync" in f for f in flat)
+
+
+def test_follow_main_skips_when_already_landed(capsys, monkeypatch, tmp_path):
+    calls = _follow_env(monkeypatch, tmp_path, [{"star": True, "label": "L2", "size": 2}], landed="L2")
+    assert OL.follow_main("005", "/tmp/ws") == 0
+    assert not calls and "已对到 main" in capsys.readouterr().out
+
+
+def test_follow_main_text_apply_opt_in(monkeypatch, tmp_path):
+    calls = _follow_env(monkeypatch, tmp_path, [{"star": True, "label": "L2", "size": 2}])
+    monkeypatch.setenv("GUJI_AUTO_LAND_TEXT", "1")
+    assert OL.follow_main("005", "/tmp/ws") == 0
+    land = [c for c in calls if "land" in c][0]
+    assert "--text-apply" in land and "--book-text" in land
+
+
+def test_follow_main_blocked_not_retried(capsys, monkeypatch, tmp_path):
+    calls = _follow_env(monkeypatch, tmp_path, [{"star": True, "label": "L2", "size": 2}])
+    class R4:
+        returncode = 4
+    monkeypatch.setattr(OL.subprocess, "run", lambda cmd, **k: (calls.append(cmd), R4() if "land" in cmd else type("R", (), {"returncode": 0})())[1])
+    assert OL.follow_main("005", "/tmp/ws") == 4
+    assert sum("land" in c for c in calls) == 1 and "guji collect" in capsys.readouterr().out
+
+
+def test_follow_main_no_star_pack(capsys, monkeypatch, tmp_path):
+    _follow_env(monkeypatch, tmp_path, [{"star": False, "label": "x", "size": 1}])
+    assert OL.follow_main("005", "/tmp/ws") == 1

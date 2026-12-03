@@ -35,7 +35,7 @@ def test_decisions(tmp_path):
     g.admit_instance("bk:1:1:3", "干", _png(2), provenance="align", page="1", col=1, idx=3)
     g.close()
     r = glyph_audit([
-        _ev(1, {"v": "ok", "key": "k1", "instance_id": "bk:1:1:2"}),
+        _ev(1, {"v": "ok", "key": "k1", "instance_id": "bk:1:1:2", "char_self": "王"}),
         _ev(2, {"v": "evict", "key": "k2", "instance_id": "bk:1:1:1", "target": "bk:1:1:3"}),
         _ev(3, {"v": "relabel", "key": "k3", "instance_id": "bk:1:1:1", "char": "干"}),
         _ev(4, {"v": "relabel", "key": "k4", "instance_id": "bk:1:1:2", "char": "x"}),
@@ -52,6 +52,7 @@ def test_decisions(tmp_path):
     dec = [json.loads(l) for l in open(p.parent / "glyph_selfcheck" / "decisions.jsonl")]
     assert [d["key"] for d in dec] == ["k1", "k2", "k3"]
     assert dec[1]["old_char"] == "干" and dec[2]["old_char"] == "王"
+    assert dec[0]["char_self"] == "王" and dec[1]["char_self"] is None     # 裁决当时的标签（cv #2504 判标签变没变）
 
 
 def test_fidelity(tmp_path):

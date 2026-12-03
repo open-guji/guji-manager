@@ -26,36 +26,73 @@ import open_guji_cv.steps  # noqa: F401  —— 注册全部 Step
 from open_guji_cv.core.step import STEPS
 from cv_paths import KEBEN, keben  # noqa: E402,F401  刻本缺省实现（新旧 cv 两种包名）
 
-#: 框架层，进指纹的是 Step 本身对它们的用法，不单列
-_FRAMEWORK = ("open_guji_cv.core", "open_guji_cv.products", "guji_manager.formats", "open_guji_cv.errors")
+#: 框架层，进指纹的是 Step 本身对它们的用法，不单列。`open_guji_cv.cv_root` 只给仓根路径（cv #2263，GUJI_CV_ROOT），
+#: 读到的 config／models 文件内容另有参数或 sha 进指纹，不按模块列（列进 NOT_IN_FP 会在 cv 未合前因「已不 import」红）
+_FRAMEWORK = ("open_guji_cv.core", "open_guji_cv.products", "guji_manager.formats", "open_guji_cv.errors",
+              "open_guji_cv.cv_root")
 
 #: 不影响产物、不进指纹的 import：(Step 模块, 被 import 模块) → 理由
 NOT_IN_FP: dict[tuple[str, str], str] = {
+    ("open_guji_cv.gates.row_segment_gate", "open_guji_cv.impl.keben.row_boundaries"):
+        "只取 row_split_extra 读 cells 列旗 jiazhu_row_split+N（cv 45d548e5，GUJI-774 书级钩子 jiazhu_step.row_split，缺省 None 不出旗）；"
+        "旗由 row_segment 写进 cells，row_boundaries 已在 row_segment 指纹里，逻辑一变 cells 跟变、本闸按输入过期。"
+        "补进本闸 code_deps 会让各册 row_segment_gate 整体过期（A31 11-19）",
     ("open_guji_cv.steps.seal_detect", "open_guji_cv.utils.image_io"): "只读图",
+    ("open_guji_cv.gates.border_detect_gate", "open_guji_cv.utils.image_io"):
+        "只读图：no_frame_skip 开且册配 ink（墨层书 raw 是二值图）时另读原图灰度判纯色页（cv#1821，缺省关，参数缺省不进 dump）；"
+        "判纯色的阈值与 _no_frame 在本闸模块里，已进指纹",
     ("open_guji_cv.steps.seed_admit", "open_guji_cv.utils.image_io"): "只读图",
-    ("open_guji_cv.steps.seed_admit", "open_guji_cv.clustering.keben_counts"):
-        "只在 solo_5b_cov 开时读刻例数（cv#1278，缺省关；参数进指纹，缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
-        "册开 solo_5b 之前要把本模块并入该册指纹（随 solo_5b 启用的 PR 补）",
-    ("open_guji_cv.steps.seed_admit", "open_guji_cv.groups.textlayer_ref"):
-        "只在 textlayer_ref_gap 开时取图源文本层字（cv#1332，缺省空＝关；参数与文本层数据指纹 textlayer_ref_gap_fingerprint 进参数指纹，"
-        "缺省不进 dump，故关时产物逐字节不变，code_equiv 已证 cv#1335）；列进 code_deps 会让各书 seed_admit 全部过期，"
-        "册开 textlayer_ref_gap 之前要把本模块并入该册指纹（随启用的 PR 补）",
     ("open_guji_cv.steps.glyph_match", "open_guji_cv.clustering.sim_cnn"):
         "只在 sim_model 开时换精验（cv#1394，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "开着时权重 sha256＋sim_cnn 代码哈希经 sim_model_sha 进参数指纹，改 sim_cnn 照样判过期",
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_stages"):
+        "只在 stages 开时跑库匹配之后的分段判定（cv#1589，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
+        "开着时 glyph_stages、near_route、shape_stage、groups.methods、ids_online、registry 的代码哈希＋形近字组表＋终判组模板库"
+        "经 stages_sha 进参数指纹，改这些模块照样判过期",
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_agree"):
+        "只在 agree 开时算近邻一致度、按条件升档（cv#2359，CV3 Q1 第三期，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，"
+        "已登 code_equiv）；开着时 glyph_agree 的代码哈希（＋skip_groups 时形近字组登记表哈希）经 agree_sha 进参数指纹，改它照样判过期",
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_openset"):
+        "只在 open_set 开时跑 3a 库外反证（cv#2381，CV3 Q2，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，"
+        "已登 code_equiv）；开着时 glyph_openset 的代码哈希＋r5 与向量包版本经 openset_sha 进参数指纹，改它照样判过期",
+    ("open_guji_cv.steps.glyph_candidate", "open_guji_cv.hanzi.slices"):
+        "只取库切片摘要（cv#2392，hanzi 拆仓线 V1a；缺省关的步，开着才填）：摘要的值经参数 `hanzi` 进指纹——读的那一片库内容一变摘要跟着变、这一步判过期；与接入版基线相同时不进参数 dump，故产物逐字节不变，已登 code_equiv（GM2 在脉经 1 的 12 页核过）。摘要算法定死、基线由 cv 测试 `test_hanzi_slices` 守着；补进 code_deps 会让组合代码指纹变（要走 SPLITS），不如不列",
+    ("open_guji_cv.steps.context_rank", "open_guji_cv.hanzi.slices"):
+        "只取库切片摘要（cv#2392，hanzi 拆仓线 V1a；缺省关的步，开着才填）：摘要的值经参数 `hanzi` 进指纹——读的那一片库内容一变摘要跟着变、这一步判过期；与接入版基线相同时不进参数 dump，故产物逐字节不变，已登 code_equiv（GM2 在脉经 1 的 12 页核过）。摘要算法定死、基线由 cv 测试 `test_hanzi_slices` 守着；补进 code_deps 会让组合代码指纹变（要走 SPLITS），不如不列",
+    ("open_guji_cv.steps.glyph_analyzer", "open_guji_cv.hanzi.slices"):
+        "只取库切片摘要（cv#2392，hanzi 拆仓线 V1a；缺省关的步，开着才填）：摘要的值经参数 `fuse_hanzi` 进指纹——读的那一片库内容一变摘要跟着变、这一步判过期；与接入版基线相同时不进参数 dump，故产物逐字节不变，已登 code_equiv（GM2 在脉经 1 的 12 页核过）。摘要算法定死、基线由 cv 测试 `test_hanzi_slices` 守着；补进 code_deps 会让组合代码指纹变（要走 SPLITS），不如不列（写了 fuse 才填；各书都没写 fuse，那条路径只靠构造与单测）",
+    ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.lattice"):
+        "只在 lattice 开时出逐线候选影子键 ColumnCells.lattice／lattice_n_hint（cv#2387，CV2 Q5 续，缺省 False＝关，参数不进 dump、键不落盘，"
+        "故关时产物逐字节不变，已登 code_equiv）；开着时参数 dump 带 lattice_rev（seg.lattice.LATTICE_REV），改候选出法须升这个号才让开了的书判过期",
+    ("open_guji_cv.steps.seed_admit_shapes", "open_guji_cv.groups.stroke_veto"):   # cv #1911 起判官各遍搬进 seed_admit_shapes
+        "只在 stroke_veto 开时跑笔画反向护栏（cv#1487，缺省空串＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
+        "册开 stroke_veto 之前要把本模块并入该册指纹（随启用的 PR 补）",
+    ("open_guji_cv.steps.seed_admit_shapes", "open_guji_cv.groups.wu_shape"):
+        "只在 group_flow_wu_shape 开时跑嗚鳴刻形判法（cv#1509，缺省空串＝关，旧指纹不变）；开着时模型文件 sha256 经 \"ws\" 段进参数指纹。"
+        "但 wu_shape 模块代码本身不进指纹（同类 rr_shape 在 code_deps 里）——开它的书（全唐文）改了这个模块要手动判过期，"
+        "或随下次本来就要变 seed_admit code_hash 的 PR 把它补进 code_deps（A31 11-14 登记，已告知 A20）",
+    ("open_guji_cv.steps.seed_admit_shapes", "open_guji_cv.groups.part_shape"):
+        "只在 group_flow_part_shape 开时跑部件刻形判法（cv#1553，缺省空＝关，旧指纹不变）；开着时模型文件经 \"pt\" 段进参数指纹。"
+        "模块代码本身不进指纹（同 wu_shape）——开它的书改了这个模块要手动判过期，或随下次本来就要变 seed_admit code_hash 的 PR 补进 code_deps（A31 11-15 登记）",
     ("open_guji_cv.steps.invert_detect", "open_guji_cv.utils.preclean"): "只解析预处理后的原图路径",
     ("open_guji_cv.steps.border_detect", "open_guji_cv.feedback.lookup"):
         "只读人裁逐列抬头（head-raise-columns）；裁决不进指纹、靠该页显式重跑生效，同 row_segment 读 manual-cells（#706）",
+    ("open_guji_cv.gates.cut_gate", "open_guji_cv.gates.column_gate"):
+        "只借 COLUMN_GATE_SPEC 的闸层次描述（GateSpec.levels），判据代码在 cut_gate 自己（cv #1872）",
+    ("open_guji_cv.gates.cut_gate", "open_guji_cv.steps.column_geometry"):
+        "只借拒收原因名常量 TABLE_COLUMN_REJECT；几何量经 column_geometry 产物读入，产物 sha 进上游指纹",
+    ("open_guji_cv.steps.row_segment", "open_guji_cv.gold.store"):
+        "只读人裁 manual-cells 分片里钉子的几何底 column_basis.geom（cv #1924 钉子护栏，_page_manual_geom）；"
+        "裁决不进指纹、靠该页显式重跑生效，同 row_segment 经 feedback.lookup 读 manual-cells（#706）（CV1 11-26）",
+    ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.frame_types"):
+        "只借 VLine 数据类把钉子几何底还原成边线、交给 _warpmap.ColumnMapper；不含算法，"
+        "列图映射算式在 seg.warp（已在 row_segment code_deps）（CV1 11-26）",
     ("open_guji_cv.steps.row_segment", "open_guji_cv.steps.context_decide"):
         "只借 corpus_fingerprint 算整理本文件指纹（roster_ref_fingerprint 进参数指纹），不影响切分",
 }
 
 #: 存量缺口（2026-10-23 普查）：搭车补，只减不加。
 EXISTING_GAPS: dict[str, set[str]] = {
-    "open_guji_cv.gates.border_detect_gate": {
-        "open_guji_cv.pagetype_model.gate",
-        "open_guji_cv.pagetype_model.model",
-    },
     "open_guji_cv.gates.column_gate": {
         f"{KEBEN}.jiazhu_split",
     },
@@ -96,20 +133,8 @@ EXISTING_GAPS: dict[str, set[str]] = {
         "open_guji_cv.steps._warpmap",
     },
     "open_guji_cv.steps.seed_admit": {
-        "open_guji_cv.clustering.confusable",
         "open_guji_cv.clustering.exclusions",
-        "open_guji_cv.clustering.glyph_db",
-        "open_guji_cv.clustering.glyph_fp",
-        "open_guji_cv.clustering.normalize",
-        "open_guji_cv.feedback.bindings",
-        "open_guji_cv.feedback.lookup",
-        "open_guji_cv.feedback.mojibake",
-        "open_guji_cv.hanzi.symbols",
-        "open_guji_cv.shadow.gate",
-        "open_guji_cv.shadow.model",
-        "open_guji_cv.shadow.signals",
         "open_guji_cv.steps.align_ref",
-        "open_guji_cv.steps.context_decide",
         "open_guji_cv.utils.ji_yi_si",
     },
 }
@@ -172,7 +197,14 @@ def test_existing_gaps_only_shrink():
     assert not stale, f"EXISTING_GAPS 里这些已经不缺了，删掉：{stale}"
 
 
+#: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
+PENDING_CV: dict[tuple[str, str], str] = {
+}
+
+
 def test_not_in_fp_entries_are_live():
     for (m, i), why in NOT_IN_FP.items():
         assert why.strip()
+        if (m, i) in PENDING_CV and i not in _imports(m):
+            continue
         assert i in _imports(m), f"{m} 已不 import {i}，删掉这条 NOT_IN_FP"

@@ -1,6 +1,6 @@
 """`guji seg`：切分的人定与检查（A22，2026-11-12）。
 
-- `guji seg pin <册:页:列> [编辑…]`：整列写定（manual-cells），见 `seg_pin.py` 模块头与 cv `doc/切分覆盖.md` 第四节。
+- `guji seg pin <册:页:列> [编辑…]`：整列写定（manual-cells），见 `seg_pin.py` 模块头与 cv `doc/2-切字/切分覆盖.md` 第四节。
 - `guji seg check <册…>`：切分核查（并了 SJ 史記快筛、cv seg_screen、待审原因码），见 `seg_check.py` 模块头。
 - `guji seg ruler`：人修过的列（召回尺子），给 `seg check --recall`。
 """
@@ -20,7 +20,7 @@ def add_parser(sub) -> None:
         def __call__(self, parser, ns, values, option_string=None):
             ns.edits = (ns.edits or []) + [(option_string.lstrip("-"), values)]
 
-    p = sub.add_parser("seg", help="切分的人定与检查：pin（整列写定 manual-cells）、check（切分核查）、ruler（召回尺子）")
+    p = sub.add_parser("seg", help="切分的人定与检查：pin（整列写定 manual-cells）、check（切分核查）、ruler（召回尺子）、gate（标 main 前不回退闸）")
     ss = p.add_subparsers(dest="seg_cmd", required=True)
     pin = ss.add_parser("pin", help="整列写定：从现行产物（或已有钉子）起稿、按编辑改、出草稿／叠框图／格号对照，--write 才写数据目录")
     pin.add_argument("target", help="册:页:列，如 vol01:88:4")
@@ -55,6 +55,42 @@ def add_parser(sub) -> None:
     rl.add_argument("-w", "--workspace", default=None)
     rl.add_argument("--out", default="seg-ruler.tsv")
 
+    ps = ss.add_parser("pins-stale", help="钉子（manual-cells）的上游列图变了没有：stale＝列图几何变了、坐标必须重核（退出 3）；maybe＝只是 column_warp 指纹变了；另报「未生效」＝钉子改了而该页 row_segment 没重跑")
+    ps.add_argument("books", nargs="*", help="只查这些册（缺省全部 active 钉子）")
+    ps.add_argument("-w", "--workspace", default=None)
+    ps.add_argument("--products", default="", help="产物根（缺省工作区 products；候选包 pack fetch --to 的目录）")
+
+    pb = ss.add_parser("pins-backfill-geom", help="一次性：给没记几何底的老钉子补 geom（只补列窗与钉子当时的底一致的；缺省只列，--write 才写）")
+    pb.add_argument("books", nargs="*", help="只补这些册（缺省全部 active 钉子）")
+    pb.add_argument("-w", "--workspace", default=None)
+    pb.add_argument("--products", default="", help="产物根（缺省工作区 products）")
+    pb.add_argument("--write", action="store_true", help="写回 manual-cells 分片（之后 guji db sync）")
+
+    pr = ss.add_parser("pins-recheck", help="无几何底的老钉子在现行列图上逐条核（生效、在图内、不压墨、不跨两字、格外无墨）：全过补 geom（--write），不过的列清单重钉（退出 3）")
+    pr.add_argument("books", nargs="+", help="册 id（全唐文→史記→脉经；殿本冻结不动）")
+    pr.add_argument("-w", "--workspace", default=None)
+    pr.add_argument("--products", default="", help="产物根（缺省工作区 products）")
+    pr.add_argument("--cache", default="", help="列图缓存根（缺省工作区 cache）")
+    pr.add_argument("--no-judge", action="store_true", help="不加载 U-Net 归属裁判（压墨只当提示）")
+    pr.add_argument("--write", action="store_true", help="给通过的钉子补底写回 manual-cells 分片（之后 guji db sync）")
+
+    pm = ss.add_parser("premain", help="标 main 前的硬检查（绝对、不比旧 main）：格高≥1.6倍、格数少于整理本字数、判空却有墨；命中退出 3，不许标 main")
+    pm.add_argument("books", nargs="+", help="册 id")
+    pm.add_argument("--products", default="", help="产物根（缺省取 GUJI 的 products 根；候选包先 guji products pack fetch --to <根>）")
+    pm.add_argument("--allow", default="", help="放行清单 TSV：册\t页\t列[\t原因]（页、列可写 *），看过图确认无害的列")
+    pm.add_argument("--pages", default="", help="只查这些页")
+    pm.add_argument("--out", default="", help="命中清单 TSV 输出（缺省不写）")
+
+    gt = ss.add_parser("gate", help="标 main 前的切分不回退闸：比新旧两份 seg check，回退或新页级错退出 3，出切分未定清单")
+    gt.add_argument("new", help="候选包的 guji seg check 输出目录（或其 列清单.tsv）")
+    gt.add_argument("--base", required=True, help="现役 main 的 guji seg check 输出目录（同样页范围、同样开关）")
+    gt.add_argument("--ledger", default="", help="切分根因台账 TSV（ai-team domain/CV/A22/切分根因台账.tsv）")
+    gt.add_argument("--book", default="", help="台账里的书名（殿本／史記／全唐文…），给了 --ledger 必给")
+    gt.add_argument("--page-cols", type=int, default=4, help="一页几列结构列且过半算页级错（缺省 4）")
+    gt.add_argument("--new-label", default="", help="候选包标签，写进报告")
+    gt.add_argument("--base-label", default="", help="现役 main 包标签，写进报告")
+    gt.add_argument("--out", default="seg-gate", help="输出目录（gate.md、gate.json、切分未定.tsv）")
+
 
 def cmd_seg(args) -> None:
     if args.seg_cmd == "pin":
@@ -63,6 +99,141 @@ def cmd_seg(args) -> None:
         _cmd_check(args)
     elif args.seg_cmd == "ruler":
         _cmd_ruler(args)
+    elif args.seg_cmd == "gate":
+        _cmd_gate(args)
+    elif args.seg_cmd == "premain":
+        _cmd_premain(args)
+    elif args.seg_cmd == "pins-stale":
+        _cmd_pins_stale(args)
+    elif args.seg_cmd == "pins-backfill-geom":
+        _cmd_pins_backfill(args)
+    elif args.seg_cmd == "pins-recheck":
+        _cmd_pins_recheck(args)
+
+
+def _cmd_pins_backfill(args) -> None:
+    from . import seg_pin as sp
+    _use_ws(args)
+    store = None
+    if args.products:
+        from ._cv import ProductStore
+        store = ProductStore(Path(args.products))
+    path = sp.items_path()
+    items = [r for r in sp.read_items(path) if r.get("status") == "active"
+             and (not args.books or (r.get("anchor") or {}).get("book") in args.books)]
+    done = 0
+    print("钉子\t结果")
+    for r in items:
+        new, why = sp.backfill_geom(r, store)
+        if new is None:
+            print(f"{r.get('id')}\t不补：{why}")
+            continue
+        done += 1
+        print(f"{r.get('id')}\t补 geom")
+        if args.write:
+            sp.write_item(path, new)
+    print(f"共 {len(items)} 条，可补 {done} 条" + ("，已写回（记得 guji db sync）" if args.write and done else
+                                              ("；加 --write 写回" if done else "")), file=sys.stderr)
+
+
+def _cmd_pins_stale(args) -> None:
+    from . import seg_pin as sp
+    from .seg_pin_recheck import effective
+    from ._cv import ProductStore, page_key
+    from ._cv import steps as _s  # noqa: F401 —— 注册产物种类
+    _use_ws(args)
+    store = ProductStore(Path(args.products)) if args.products else ProductStore()
+    items = [r for r in sp.read_items(sp.items_path()) if r.get("status") == "active"
+             and (not args.books or (r.get("anchor") or {}).get("book") in args.books)]
+    n = {"ok": 0, "stale": 0, "maybe": 0, "unknown": 0}
+    idle = 0
+    pages: dict = {}
+    print("钉子\t状态\t说明")
+    for r in items:
+        st, why = sp.basis_status(r, store)
+        n[st] += 1
+        # 钉子改了而该页 row_segment 没重跑（GM2 11-26）：比产物这一列与钉子的格，不比时间（取包会改时间）
+        a = r.get("anchor") or {}
+        k = (a.get("book"), int(a.get("page")))
+        if k not in pages:
+            try:
+                pages[k] = store.read(k[0], "row_segment", page_key(k[1]), "cells")
+            except Exception:  # noqa: BLE001
+                pages[k] = None
+        pc = pages[k]
+        eff = ""
+        if pc is not None:
+            ok, ewhy = effective((r.get("expected") or {}).get("cells") or [],
+                                 next((c for c in pc.columns if c.col == int(a.get("col"))), None))
+            if not ok:
+                idle += 1
+                eff = f"未生效：{ewhy}，需重跑 {a.get('book')} p{a.get('page')}"
+        if st != "ok" or eff:
+            print(f"{r.get('id')}\t{st}{'＋未生效' if eff else ''}\t" + "；".join(x for x in (why, eff) if x))
+    print(f"共 {len(items)} 条：" + "、".join(f"{k} {v}" for k, v in n.items() if v)
+          + (f"；未生效 {idle} 条（钉子改了而该页没重跑）" if idle else ""), file=sys.stderr)
+    if n["stale"]:
+        print("stale 的钉子坐标对不上现在的列图：guji seg pin <册:页:列> 重起稿看叠框图、重写（--write 会记新底）", file=sys.stderr)
+        raise SystemExit(3)
+
+
+def _cmd_pins_recheck(args) -> None:
+    from . import seg_pin as sp
+    from . import seg_pin_recheck as rc
+    from ._cv import ImageCache, ProductStore
+    _use_ws(args)
+    store = ProductStore(Path(args.products)) if args.products else ProductStore()
+    cache = ImageCache(Path(args.cache)) if args.cache else ImageCache()
+    judge = None
+    if not args.no_judge:
+        try:
+            from ._cv import get_judge
+            judge = get_judge()
+        except Exception:  # noqa: BLE001
+            judge = None
+    path = sp.items_path()
+    items = [r for r in sp.read_items(path) if rc.needs_recheck(r)
+             and (r.get("anchor") or {}).get("book") in args.books]
+    n = {"ok": 0, "fail": 0, "skip": 0}
+    print("钉子\t结果\t说明")
+    for r in items:
+        res = rc.recheck_item(r, store, cache, judge)
+        n[res.status] += 1
+        note = "；".join(res.problems or [])
+        if res.hints:
+            note += ("；" if note else "") + "提示：" + "；".join(res.hints)
+        print(f"{res.id}\t{ {'ok': '通过、补底', 'fail': '不过、要人核或重钉', 'skip': '没核'}[res.status] }\t{note}")
+        if res.status == "ok" and args.write:
+            sp.write_item(path, res.item)
+    print(f"共 {len(items)} 条没记几何底的钉子：通过 {n['ok']}、不过 {n['fail']}、没核 {n['skip']}"
+          + ("，通过的已补底（记得 guji db sync）" if args.write and n["ok"] else ("；加 --write 给通过的补底" if n["ok"] else ""))
+          + ("；不过的用 guji pipeline seg pin <册:页:列> 重钉" if n["fail"] else ""), file=sys.stderr)
+    if n["fail"]:
+        raise SystemExit(3)
+
+
+def _cmd_premain(args) -> None:
+    from . import seg_check, seg_premain
+    from ._cv import products_root
+    root = Path(args.products) if args.products else Path(products_root())
+    rows = seg_premain.run(args.books, root, seg_premain.load_allow(args.allow or None),
+                           seg_check.parse_pages(args.pages) if args.pages else None)
+    if args.out:
+        Path(args.out).write_text("册\t页\t列\t类\t说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in rows), encoding="utf-8")
+    for r in rows:
+        print(f"{r[0]}:{r[1]}:{r[2]}\t{r[3]}\t{r[4]}")
+    n = len({(r[0], r[1], r[2]) for r in rows})
+    print(f"seg premain：{'、'.join(args.books)} 命中 {len(rows)} 条（{n} 列）" + ("，不许标 main；看图确认无害的列写进 --allow 清单" if rows else "，通过"))
+    raise SystemExit(3 if rows else 0)
+
+
+def _cmd_gate(args) -> None:
+    from . import seg_gate
+    text, code = seg_gate.run(Path(args.new), Path(args.base), Path(args.out),
+                              ledger_path=Path(args.ledger) if args.ledger else None, page_cols=args.page_cols,
+                              new_label=args.new_label, base_label=args.base_label, book=args.book)
+    print(text)
+    raise SystemExit(code)
 
 
 def _use_ws(args) -> Path | None:

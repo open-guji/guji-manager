@@ -11,12 +11,15 @@
              rows:{字:{adm?, kr?, img?(同 glyphs), tiles:[[格号, 图]…]}}}（见 codepoint.py）
   seg_cause：{key, vol, page, cause, cause_name, advice, detail, flags, pre, cells[{id, reason, img}]}（seg_causes.build_cards 出）
   near_pair：{key, a, b, ex_a:[[实例号, 图]…], ex_b:[…], diff?(差异区高亮图), cells:[{id, img, ctx?, sa?, sb?, inst?(是库里的刻例), cur?(现标的字)}]}
-  lib_audit：{char, tiles:[{id, img, ctx?, prov?, score?}]}（id 是库里的实例号）
+  lib_audit：{char, tiles:[{id, img, ctx?, prov?, score?, sug?}]}（id 是库里的实例号；sug＝建议改成的字，「改成」一点即填）
   gold_sample：{id, pre, left, right, cands:{字:[来源…]}, img?, kind?(pending_reason，页内可筛选), fact?, pilot?,
                ref_char?(整理本字，上下文里标【】), strip?[图…](横向邻格条), strip_at?(目标格下标，红框)}
   closeout：{id, label, n, rate?, examples?[格号 或 {id, img, note?}…], pre?(放行|留人审|算法再处理)}；img 按 cell_shrink 字框裁
   glyph_quality：{id, book?, char?, end?, ctx?, ref?, crops:[{key, sha, img}]}，或 dataset 金标信封（expected.crops.{off,on}，
              图路径相对 root）；--exclude 里的格号撤整格、sha 撤单块（见 glyph_quality.py）
+  col_check：{id(列号), vol, page, col, img(列图 PNG，调用者裁好缩好), cells:[{key, kind?, box:[x0,y0,x1,y1](图像素)}], note?}
+  cut_check：{id(格号), vol, page, col, img(格图 PNG，上下各带半个邻格), top:y|null, bottom:y|null, kind?, note?}（见 cut_check.py）
+             一页书一屏、列从右到左（见 col_check.py）
 图一律内嵌（缩略图由调用者准备好；这里只做 base64，不依赖 cv2/PIL）。
 """
 from __future__ import annotations
@@ -32,7 +35,9 @@ from . import pair_audit
 from . import codepoint as cp_mod
 from . import glyph_quality as gq_mod
 from . import seg_cut as sc_mod
-from .preselect import KINDS
+from . import col_check as cc_mod
+from . import cut_check as ct_mod
+from . import wenyi as wenyi_mod
 from .registry import PageType, get
 
 KIND_NAMES = {"ref_vs_lib": "参校≠库", "ref_missing": "参校缺", "lib_missing": "库没有",
@@ -71,6 +76,10 @@ def render(pt: PageType, data: dict) -> str:
     html = html.replace("/*COMMON_CSS*/", _read("_common.css")).replace("/*COMMON_JS*/", _read("_common.js"))
     return html.replace("/*DATA*/null", json.dumps(data, ensure_ascii=False))
 
+
+# 显示字形库存图（256 白底画布、只缩不放）的页型：缺省按墨迹放大显示。切线／整列／字块质量／切分归因看的是页面切图与边框，不开。
+INK_FIT_PAGES = frozenset({"char_card", "char_grid", "codepoint", "pair_whitelist", "variant_compare", "gold_sample",
+                           "ref_check", "near_pair", "lib_audit", "closeout"})
 
 FONT_NAMES = ["I.Ming-8.10.ttf", "Jigmo.ttf", "Jigmo2.ttf", "Jigmo3.ttf"]   # cv fonts/ 下：I.Ming(IPA)、Jigmo(CC0)，按此顺序补字
 
@@ -121,9 +130,17 @@ def _strings(o):
             yield from _strings(v)
 
 
+def is_rare(c: str) -> bool:
+    """真生僻字：扩展 A（U+3400–4DBF）和第二、三平面（扩展 B 起、兼容补充）。看页的机器系统字体常缺，内嵌也没有时页上显码位。
+    基本区、兼容区、部首符号等任何中文系统字体都有，不算（ZM 12-01：出页机没装字体时几乎全页显成 U+5BAE 之类）。"""
+    o = ord(c)
+    return 0x3400 <= o <= 0x4DBF or o >= 0x20000
+
+
 def font_subset_css(data: dict, fonts: list[str]) -> tuple[str, list[str]]:
     """本页用到的字（候选、说明、上下文、预选字）按给定字体顺序子集化成 woff2，base64 内嵌，排在 --font-glyph 最前。
-    返回（CSS，所有字体都没有的字）；没有 fonttools/brotli 时返回空 CSS 并把缺字当作全部（页上改显码位）。"""
+    返回（CSS，nofont）：nofont 只收内嵌字体都没有的**真生僻字**（is_rare）；常用字内嵌没有也不标，交给看页机器的系统字体
+    （自带 Jigmo3 只有扩展 G–J，出页机找不到 cv fonts/ 时常用字全不在内嵌里）。没有 fonttools 时返回空 CSS，nofont＝页上的真生僻字。"""
     import base64, io
     chars = sorted({c for t in _strings(data) for c in t if ord(c) >= 0x2E80 and not 0xE000 <= ord(c) <= 0xF8FF
                     and not 0xF0000 <= ord(c) <= 0x10FFFF and not 0xFE00 <= ord(c) <= 0xFE0F})
@@ -131,7 +148,7 @@ def font_subset_css(data: dict, fonts: list[str]) -> tuple[str, list[str]]:
         from fontTools.ttLib import TTFont
         from fontTools import subset as ftsub
     except ImportError:
-        return "", chars
+        return "", [c for c in chars if is_rare(c)]
     try:
         import brotli  # noqa: F401
         flavor, mime = "woff2", "font/woff2"
@@ -156,7 +173,16 @@ def font_subset_css(data: dict, fonts: list[str]) -> tuple[str, list[str]]:
         # 字体顺序（Sheldon 11-10 定）：先用系统原字体（大陆标准字形：Noto Serif SC／Songti SC／SimSun），
         # 内嵌的全字库子集（Jigmo、I.Ming，非大陆标准字形）只排在后面，给系统字体没有的冷僻字兜底
         css.append(":root{--font-glyph:\"Noto Serif SC\",\"Songti SC\",\"SimSun\",%s,serif}" % ",".join(fam))
-    return "".join(css), sorted(left)
+    return "".join(css), sorted(c for c in left if is_rare(c))
+
+
+def font_warn(n_chars: int, nofont: list[str], fonts: list[str] | None) -> str | None:
+    """页上显码位的字占比异常（≥20% 且 ≥5 个）时给页顶红条的话；出页机缺字体／fonttools 时多半是这个。"""
+    n = len(nofont or [])
+    if n < 5 or n < 0.2 * max(1, n_chars):
+        return None
+    why = "出页机没找到 cv 字体目录（只有自带 Jigmo3）" if fonts and all("Jigmo3-2025" in f for f in fonts) else "出页机字体不全或没装 fonttools"
+    return f"本页 {n}/{n_chars} 个字字体缺、显成码位（{why}）。请告诉出页方装字体（设 GUJI_FONT_DIR 或装 open_guji_cv）后重出。"
 
 
 def read_ids(paths) -> set[str]:
@@ -180,10 +206,14 @@ def read_ids(paths) -> set[str]:
 def build(page_type: str, items: list[dict], book: str, out, per_page: int | None = None, k: int = 5,
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
           include_labeled: bool = False, box: int | None = None, rest_ok: bool = True,
-          fonts: list[str] | None = None) -> dict:
+          fonts: list[str] | None = None, ink_fit: bool | None = None) -> dict:
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
-    rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。"""
+    rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。
+    ink_fit：256×256 的字形库存图显示时按墨迹外框放大撑满并标原始比例（_common.js inkFit）；None 按页型缺省（INK_FIT_PAGES）。"""
     pt = get(page_type)
+    no_human_n = 0
+    if page_type in wenyi_mod.CHAR_PAGES:     # 己已巳等「拿不准也不出人工页」的组：不论调用方怎么拼 items 都撤（cv #2291）
+        items, no_human_n = wenyi_mod.drop_items(page_type, items, wenyi_mod.no_human())
     if fonts is None and page_type in ("char_card", "char_grid"):
         fonts = auto_fonts()      # 1.3/1.7：扩展 G/H 等字系统字体常缺，默认内嵌子集（Jigmo）
     n0 = len(items)
@@ -223,6 +253,7 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         if fonts:   # 本页用到的字子集化内嵌（1.5.1）；字体都没有的字页上显示码位，不留空白
             font_css, nofont = font_subset_css({"cards": cs}, fonts)
             data["font_css"], data["nofont"] = font_css, nofont
+            data["font_warn"] = font_warn(len({c["char"] for c in cs}), nofont, fonts)
         stat = {"cards": len(cs), "cells": data["n_cells"], "shown": sum(len(c["samples"]) for c in cs),
                 "pages": -(-len(cs) // pp)}
         (Path(out).with_suffix(".cards.json")).write_text(json.dumps(cs, ensure_ascii=False), encoding="utf-8")
@@ -235,6 +266,7 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         if fonts:   # 页上字（字头）子集化内嵌；字体都没有的字页上显示码位
             font_css, nofont = font_subset_css({"chars": sorted(chars)}, fonts)
             data["font_css"], data["nofont"] = font_css, nofont
+            data["font_warn"] = font_warn(len(chars), nofont, fonts)
         stat = {"tiles": len(tiles), "chars": len(chars), "pages": -(-len(tiles) // pp)}
     elif page_type == "codepoint":
         pp = per_page or 8
@@ -250,11 +282,13 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         data = {"book": book, "per_page": pp, "groups": gs, "hint": hint}
         stat = {"groups": len(gs), "pages": -(-len(gs) // pp),
                 "tiles": sum(len(r["tiles"]) for g in gs for r in g["rows"].values())}
-    elif page_type in ("pair_whitelist", "seg_cause"):
+    elif page_type in ("pair_whitelist", "seg_cause", "variant_compare"):
         pp = per_page or 6
         gs = [dict(g, tiles=[[t[0], embed(t[1]), *t[2:]] for t in g.get("tiles", [])],
                    **({"cells": [dict(c, img=embed(c.get("img"))) for c in g["cells"]]} if "cells" in g else {})) for g in items]
         data = {"book": book, "per_page": pp, "groups": gs, "options": list(pt.options), "hint": hint}
+        if page_type == "variant_compare":   # 逐格标记改成 终稿对／另本对／都可／看不清（模板据此换按钮与统计）
+            data["marks"] = [["fin", "终稿对"], ["alt", "另本对"], ["both", "都可以"], ["unclear", "看不清"]]
         stat = {"groups": len(gs), "pages": -(-len(gs) // pp)}
     elif page_type == "near_pair":
         pp = per_page or 4
@@ -287,6 +321,14 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         data = {"book": book, "per_page": pp, "items": its, "hint": hint,
                 "options": [[o, n] for o, n in zip(pt.options, ("要切", "不切", "看不出"))]}
         stat = {"items": len(its), "pages": -(-len(its) // pp)}
+    elif page_type == "col_check":
+        its = [dict(r, img=embed(r["img"])) for r in cc_mod.normalize(items, root)]
+        data = {"book": book, "items": its, "hint": hint}
+        stat = {"items": len(its), "pages": len({r["screen"] for r in its})}
+    elif page_type == "cut_check":
+        its = [dict(r, img=embed(r["img"])) for r in ct_mod.normalize(items, root)]
+        data = {"book": book, "items": its, "hint": hint, "th": box}
+        stat = {"items": len(its), "pages": len({r["screen"] for r in its})}
     elif page_type in ("gold_sample", "ref_check"):
         if page_type == "ref_check":
             mode = "check"
@@ -306,8 +348,11 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         stat = {"items": len(items), "pages": -(-len(items) // pp)}
     else:
         raise SystemExit(f"页型 {page_type} 还没有模板")
+    data["ink_fit"] = (page_type in INK_FIT_PAGES) if ink_fit is None else bool(ink_fit)
     Path(out).write_text(render(pt, data), encoding="utf-8")
     stat["excluded"] = excluded_n if excluded_n is not None else n0 - len(items)
+    if no_human_n:
+        stat["wenyi_no_human"] = no_human_n
     stat["bytes"] = Path(out).stat().st_size
     stat["page_type"], stat["tpl_version"] = pt.key, pt.version
     return stat

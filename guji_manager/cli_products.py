@@ -9,9 +9,10 @@
     guji products pack  push-index | fetch-index                           # 生僻字 embedding 索引（models/*/emb_*.npz）；push-index 另推训好的语言模型
 
 产物根就是含 `<册>/<步>/p0001.json` 的那一层（`products/`、`guji snapshot make` 出的目录、实验变体目录）。
-细则见 doc/受控重跑.md。
+细则见 cv doc/参考/受控重跑.md。
 """
 from __future__ import annotations
+from .products_io import decide_dir
 
 import os
 import sys
@@ -62,7 +63,7 @@ def book_versions(book: str, root: Path | None = None) -> dict:
     钉了有快照的字形库版本时另记 `glyph_digest`（快照内容）与 `glyph_rev`（出快照时的中心库 rev）。
     旧做法的 `glyph_pin` 只钉指纹、不钉字形库内容，所以另记中心库 rev：`db_rev` 是存包时本机数据对应的版本，
     `db_revs` 是 seed_admit 各页跑时记下的版本及页数（产物 manifest 的 `db_rev`，老产物没有）。
-    要精确复现某份包读的库，从那个 rev 开 Neon 实验分支。"""
+    要精确复现某份包读的库，用每周备份或 D1 Time Travel 把那个 rev 恢复成新库（见 wiki「中心库字形账本恢复」）。"""
     from ._cv import core_cv_version as CV
     from ._cv import central_rev
     ver, commit = CV.describe()
@@ -116,7 +117,7 @@ def book_versions(book: str, root: Path | None = None) -> dict:
             pass
     if root is not None:
         from ._cv import Manifest
-        m = Path(root) / book / "seed_admit" / "_manifest.jsonl"
+        m = decide_dir(root, book) / "_manifest.jsonl"
         if m.exists():
             revs: dict[str, int] = {}
             for e in Manifest(m).all().values():
@@ -210,7 +211,8 @@ def cmd_pack(args) -> None:
             _warn_impure(args.book, info["label"])
             _note_main(args.book, info["label"], args.note or "")
     else:
-        info = PK.fetch_products(args.book, _root(args.to or args.root), label=args.label, force=args.force)
+        info = PK.fetch_products(args.book, _root(args.to or args.root), label=args.label, force=args.force,
+                                 steps=[x.strip() for x in args.steps.split(",") if x.strip()] if args.steps else None)
         print(f"已取：{info['name']} → {info['dest']}（{info['files']} 个文件）")
 
 
@@ -350,7 +352,7 @@ def add_parser(sub) -> None:
     p.add_argument("--images", type=int, default=0, help="diff：前 N 个变了的列出看图页（要原图）")
     p.add_argument("--pipeline", default="keben_body_v2")
     p.add_argument("--label", default=None, help="pack：整个标签（ASCII）；push 缺省按版本三段拼（见 --change）；fetch 缺省取 main")
-    p.add_argument("--steps", default=None, help="pack push：只打这几步，逗号分隔；缺省全部")
+    p.add_argument("--steps", default=None, help="pack push：只打这几步；pack fetch：只解这几步（仍整包下载），逗号分隔；缺省全部")
     p.add_argument("--root", default=None, help="pack：产物根，缺省本机产物根")
     p.add_argument("--to", default=None, help="pack fetch：解到哪个产物根")
     p.add_argument("--force", action="store_true", help="pack fetch：目标已有该册产物也覆盖")

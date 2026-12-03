@@ -99,7 +99,7 @@ def test_log_is_append_only(tmp_path):
     assert [json.loads(x)["ver"] for x in lines] == [1, 2]
 
 
-def test_cli_import_withdraw_export(tmp_path, capsys):
+def test_cli_import_withdraw_no_sheet_export(tmp_path, capsys):
     from guji_manager.commands import run
     sheet = P.sheet_path(tmp_path, "bk", "004")
     sheet.parent.mkdir(parents=True)
@@ -107,8 +107,8 @@ def test_cli_import_withdraw_export(tmp_path, capsys):
     base = ["--data", str(tmp_path), "--text-id", "bk", "--chapter", "004"]
     run(["pending", "import", "vol04", *base])
     run(["pending", "withdraw", "vol04", "1:1:2", "--why", "不用看", "--by", "sheldon", *base])
-    doc = json.loads(sheet.read_text(encoding="utf-8"))
-    assert [c["cell"] for c in doc["cells"]] == ["1:1:1"] and doc["withdrawn"][0]["cell"] == "1:1:2"
+    # 整张单已撤（11-28）：改条目不再写回整张 pending.json，单文件保持导入时的样子
+    assert [c["cell"] for c in json.loads(sheet.read_text(encoding="utf-8"))["cells"]] == ["1:1:1", "1:1:2"]
     run(["pending", "ls", "vol04", "--state", "all", *base])
     assert "withdrawn" in capsys.readouterr().out
 
@@ -128,7 +128,7 @@ def test_cellvotes_item_votes_map_to_current_cell(tmp_path, monkeypatch):
             "choice": "char", "char": "於", "voter": "aa", "ts": 1}
     other = {**vote, "item": "pi_ffffffffffff", "voter": "bb"}
     snap.write_text(json.dumps(vote) + "\n" + json.dumps(other) + "\n", encoding="utf-8")
-    args = argparse.Namespace(items=True, from_kv=False, from_file=None, site_book="bk", rev="004-r2", token_env="X")
+    args = argparse.Namespace(items=True, from_kv=False, from_file=str(snap), site_book="bk", rev="004-r2")      # 离线读快照文件
     votes, where = CV._votes(args)
     assert [(v["a"], v["rev"]) for v in votes] == [("1:1:5", "004-r2")]
     assert "1 条找不到条目" in where
@@ -140,3 +140,19 @@ def test_item_sprites_merge_into_sheet(tmp_path):
     s.add("5:5:5", {"img": {"s": e["name"], "x": 0, "y": 0, "w": 40, "h": 40}}, by="x", src="human:x", sprites=[e])
     doc = P.export_sheet(s, {"rev": "004-r1", "sprites": [{"name": "p1.webp", "sha256": "c" * 64, "md5": "d" * 32, "bytes": 5}]})
     assert [x["name"] for x in doc["sprites"]] == ["c0123456789abcdef.webp", "p1.webp"]
+
+
+def test_resolved_not_reopened_when_image_unchanged(tmp_path):
+    """r18 出单：刚落的人裁，图没变、机器又判待审（含锚点类）→ 保持已裁；复审格或图真变了才重开。"""
+    s = P.ItemStore(tmp_path / "x" / "001.items.jsonl")
+    P.reconcile(s, _cells(("1:1:1", "a"), ("1:1:2", "a"), ("1:1:3", "a"), ("1:1:4", "a")), src="r1",
+                fps={"1:1:1": "f1", "1:1:2": "f2", "1:1:3": "f3", "1:1:4": ""})
+    for c in ("1:1:1", "1:1:2", "1:1:3", "1:1:4"):
+        s.resolve(c, by="web")
+    cells = _cells(("1:1:1", "anchor_miss"), ("1:1:2", "b"), ("1:1:3", "b"), ("1:1:4", "b"))
+    cells[1]["recheck"] = True
+    r = P.reconcile(s, cells, src="r2", fps={"1:1:1": "f1", "1:1:2": "f2", "1:1:3": "g3", "1:1:4": "f4"})
+    st = {x["cell"]: x["state"] for x in s.items.values()}
+    assert st == {"1:1:1": "resolved", "1:1:2": "open", "1:1:3": "open", "1:1:4": "resolved"}
+    assert sorted(r["保持已裁"]) == ["1:1:1", "1:1:4"] and sorted(r["重开"]) == ["1:1:2", "1:1:3"]
+    assert all(x["doc"]["review"] == "human" for x in s.items.values() if x["state"] == "resolved")

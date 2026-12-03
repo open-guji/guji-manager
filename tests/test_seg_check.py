@@ -53,6 +53,38 @@ def test_recall_manual_cells_by_pin_stale(tmp_path):
     assert agg["b:5:3"] == "钉子未生效"
 
 
+def test_geo_ref_ok_is_hint_not_structural():
+    """cv geo_ref_ok（格高离群但参校字证实）降成提示列：列出来供抽看，不算结构、不进闸；同列另有结构 flag 照报需钉子。"""
+    rows = {"geo_ref_ok": [("b", 5, 1, "cell_size", "6×0.2"), ("b", 5, 2, "half_width", "3a×0.69")],
+            "cell_size": [("b", 5, 2, "short", "8×0.3")]}
+    out = {r["列"]: (r["类"], r["处置"]) for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert out == {"b:5:1": ("提示", "格高·参校证实"), "b:5:2": ("结构", "需钉子")}
+
+
+def test_align_drift_is_structural_even_with_ref_gap_codes():
+    """cv align_drift（R017 对位串错）算结构「需钉子」；列里带 A6／A9 也照报（劈出来那格整理本本来就没字）。"""
+    rows = {"align_drift": [("b", 5, 1, "split,unsettled", "bnObOOb"), ("b", 5, 2, "run", "OObbbOO")]}
+    causes = {(5, 2): [("3", "A6", False)]}
+    out = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), causes, skip=set())}
+    assert out["b:5:1"] == "需钉子" and out["b:5:2"] == "需钉子"
+
+
+def test_align_drift_whole_page_is_hint():
+    """同页报出 ≥3 列（cv 在 value 加 page）是整页的事（透印、版式），降成提示，不进闸。"""
+    rows = {"align_drift": [("b", 7, 1, "pair,page", "ObbbOO"), ("b", 7, 2, "run,page", "OBbBBO")]}
+    out = {r["列"]: (r["类"], r["处置"], r["结构分"]) for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert out == {"b:7:1": ("提示", "对位串错·整页", 0), "b:7:2": ("提示", "对位串错·整页", 0)}
+
+
+def test_inner_gap_is_structural_and_pinned_review():
+    """cv inner_gap（字内落缝，史記 R002）算结构「需钉子」；钉子列上报出记「已钉·复核」（切分线旧钉子也落进过字内白缝）。"""
+    rows = {"inner_gap": [("b", 5, 1, "1|2", "缝 0px，+34px 处有 17px 宽缝，格态 b/b"),
+                          ("b", 6, 7, "3|4", "缝 1px，-41px 处有 12px 宽缝，格态 b/b")]}
+    out = {r["列"]: (r["类"], r["处置"], r["例格"]) for r in sc.aggregate("b", rows, {(6, 7)}, {}, skip=set())}
+    assert out["b:5:1"] == ("结构", "需钉子", "字内落缝 1|2 缝 0px，+34px 处有 17px 宽缝")
+    assert out["b:6:7"][:2] == ("结构", "已钉·复核")
+
+
 def test_cell_size_is_structural():
     rows = {"cell_size": [("b", 5, 2, "tall", "18×1.88")]}
     assert [r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())] == ["需钉子"]
@@ -67,6 +99,40 @@ def test_defect_and_uniform_rows():
     assert agg == {"b:3:1": "需钉子", "b:3:2": "公用清格", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
 
 
+def test_cut_through_is_structural():
+    rows = {"cut_through": [("b", 27, 6, "中", "8|9 切割量 747px，挪 +31px 可降到 0px，裁判 0.91→0.99 分歧 653→112px")]}
+    (r,) = sc.aggregate("b", rows, set(), {}, skip=set())
+    assert (r["列"], r["处置"], r["结构分"]) == ("b:27:6", "需钉子", 2)
+    assert r["例格"].startswith("劈字中 8|9 切割量 747px")
+
+
+def test_cut_through_weak_is_hint():
+    """cv 弱档（挪不到 1/3 格高，多是上下字笔画相触）只当提示，不算结构。"""
+    rows = {"cut_through": [("b", 27, 6, "弱", "8|9 切割量 400px，挪 +20px 可降到 0px")]}
+    (r,) = sc.aggregate("b", rows, set(), {}, skip=set())
+    assert (r["类"], r["处置"], r["结构分"]) == ("提示", "劈字弱·笔画相触", 0)
+
+
+def test_block_tall_book_hint():
+    """史記写本 BLOCK 只当提示（书级口径）；同列另有劈字等结构旗照样需钉子；殿本缺省不变。"""
+    rows = {"block_tall": [("b", 5, 1, 1.5, "3 字块高 180px 格高 120px"), ("b", 5, 2, 1.4, "4 …")],
+            "cut_through": [("b", 5, 2, "中", "4|5 切割量 600px")]}
+    out = {r["列"]: (r["类"], r["处置"]) for r in sc.aggregate("b", rows, set(), {}, skip=set(), hint_flags=("BLOCK",))}
+    assert out == {"b:5:1": ("提示", "书级提示"), "b:5:2": ("结构", "需钉子")}
+    out = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert out == {"b:5:1": "需钉子", "b:5:2": "需钉子"}
+
+
+def test_book_hint_flags_config(tmp_path):
+    """认书读 workspace.yaml 的 id；写了 seg_check.hint_flags 以它为准。"""
+    (tmp_path / "workspace.yaml").write_text("id: 988g3f0wsu\n", encoding="utf-8")
+    assert sc.book_hint_flags(tmp_path) == ("BLOCK",)
+    (tmp_path / "workspace.yaml").write_text("id: 988g3f0wsu\nseg_check:\n  hint_flags: []\n", encoding="utf-8")
+    assert sc.book_hint_flags(tmp_path) == ()
+    (tmp_path / "workspace.yaml").write_text("id: 96mid1ogzk\n", encoding="utf-8")
+    assert sc.book_hint_flags(tmp_path) == () and sc.book_hint_flags(None) == ()
+
+
 def test_job_text_puts_counts_last():
     rep = "\n".join(["# 切分核查 016", "", "- 处置计数（按列）：需钉子 1", "- 逐格 flags：CLIP 1", "",
                      "## 钉子未生效／格号不符／版式不符／需钉子／已钉复核／原因码看图", "", "- 016:66:9 需钉子：22CLIP",
@@ -77,3 +143,132 @@ def test_job_text_puts_counts_last():
     assert "- ○对位（不归切分）2 列，明细见 report.md" in out
     assert out[-3:] == ["- 处置计数（按列）：需钉子 1", "- 逐格 flags：CLIP 1",
                         "结论：有 1 列要处理（钉子未生效、格号不符、版式不符或需钉子）"]
+
+
+def test_block_tall_is_structural_even_with_lv():
+    # 殿本 vol06 147:3:3：格线对、字块连上长竖线；旧版只有 Lv 判「公用清格」，现在字块过高要进「需钉子」
+    rows = {"cell_flags": [("b", 147, 3, "Lv", "3 fr 0.000 foreign 0 cut 10")],
+            "block_tall": [("b", 147, 3, 3.34, "3 字块高 427px 格高 128px boundary_ink")]}
+    (r,) = sc.aggregate("b", rows, set(), {}, skip=set())
+    assert (r["列"], r["处置"], r["结构分"]) == ("b:147:3", "需钉子", 3)
+    assert r["例格"].startswith("字块过高×3.34")
+
+
+def test_col_geometry_page_coords():
+    """格几何用整页坐标：格框取 quad_page、字框取 bbox_page；夹注 a/b 分开记（seg gate R020）。"""
+    from types import SimpleNamespace as NS
+
+    from guji_manager import seg_check as sc
+    def q(y0, y1):
+        return [[10, y0], [0, y0], [0, y1], [10, y1]]
+    rs = {"cells": {"columns": [{"col": 2, "cells": [
+        {"slot": 2, "sub": None, "quad_page": q(300.4, 500)}, {"slot": 1, "sub": None, "quad_page": q(100, 300.4)},
+        {"slot": 3, "sub": "a", "quad_page": q(500, 700)}, {"slot": 3, "sub": "b", "quad_page": q(500, 700)}]}]}}
+    ci = NS(columns=[NS(col=2, chars=[NS(slot=1, sub=None, bbox_page=[1.2, 110, 9, 290]),
+                                      NS(slot=2, sub=None, bbox_page=None)])])
+    assert sc.col_geometry(rs, ci) == {2: "1:0,100,10,300;2:0,300,10,500;3a:0,500,10,700;3b:0,500,10,700#1:1,110,9,290"}
+
+
+def test_align_pair_on_noref_page_is_hint():
+    """册配置声明没有逐列参校（reference_profile text／none）的页，只有 pair 的对位串错是放行少凑够门槛，降成提示；
+    split／run 照算结构（全唐文 11-17 b1 闸 039:78:1）。"""
+    rows = {"align_drift": [("b", 78, 1, "pair", "NnNnnnNNNnNN"), ("b", 78, 2, "split", "bnOO"),
+                            ("b", 79, 1, "pair", "NnNnnnNNNnNN")]}
+    out = {r["列"]: (r["类"], r["处置"], r["结构分"]) for r in sc.aggregate("b", rows, set(), {}, skip=set(), noref_pages={78})}
+    assert out["b:78:1"] == ("提示", "对位串错·无逐列参校", 0)
+    assert out["b:78:2"][1] == "需钉子" and out["b:79:1"][1] == "需钉子"
+
+
+def test_ink_loss_is_cv_disposition():
+    """清界行抹笔（erased）、字框外丢墨（bbox_drop）→「cv丢笔」，排在需钉子前；同列另有漏切块也归 cv丢笔（单字成列「制」，全唐文 R038）。"""
+    rows = {"erased": [("b", 121, 1, 1128, "bbox [262, 1214, 281, 1304]")],
+            "bbox_drop": [("b", 33, 7, "5", "墨 2716px bbox [215, 851, 258, 1034]")],
+            "orphan": [("b", 33, 7, 0.49, "mid 墨 2739px bbox [215, 851, 258, 1039]")]}
+    out = sc.aggregate("b", rows, set(), {}, skip=set())
+    got = {r["列"]: (r["类"], r["处置"]) for r in out}
+    assert got == {"b:121:1": ("结构", "cv丢笔"), "b:33:7": ("结构", "cv丢笔")}
+    from guji_manager.seg_gate import STRUCT_ACTS
+    assert "cv丢笔" in STRUCT_ACTS
+
+
+def test_override_pins(tmp_path, monkeypatch):
+    """page_map_overrides 里带 cuts／slots 的行算钉子（drop、只改 pitch 的不算；别册的不算）。"""
+    f = tmp_path / "ov.jsonl"
+    f.write_text("\n".join(json.dumps(r) for r in [
+        {"vol": "039", "page": 78, "col": 1, "slots": [1, 2], "cuts": [1, 200, 400], "col_h": 450},
+        {"vol": "039", "page": 18, "col": 9, "cuts": [1, 300], "col_h": 310},
+        {"vol": "039", "page": 5, "col": 2, "slots": [2, 3]},
+        {"vol": "039", "page": 6, "col": 1, "pitch": "free"},
+        {"vol": "039", "page": 7, "col": 1, "drop": True},
+        {"vol": "040", "page": 78, "col": 1, "slots": [1]},
+    ]) + "\n\n", encoding="utf-8")
+
+    class B:
+        params = {"row_segment": {"page_map_overrides": "ov.jsonl"}}
+    monkeypatch.setattr(sc, "_book_of", lambda b: B)
+    import guji_manager._cv as cvm
+    monkeypatch.setattr(cvm, "corpus_path", lambda rel: tmp_path / rel, raising=False)
+    assert sc.override_pins("039") == {(78, 1), (18, 9), (5, 2)}
+    B.params = {}
+    assert sc.override_pins("039") == set()
+
+
+def test_pinned_column_with_struct_is_review_not_need_pin():
+    """钉子列（含覆盖行钉子）上有结构旗记「已钉·复核」，不进闸的「需钉子」。"""
+    rows = {"align_drift": [("b", 78, 1, "pair", "NnNnnn")]}
+    (r,) = sc.aggregate("b", rows, {(78, 1)}, {}, skip=set())
+    assert r["处置"] == "已钉·复核"
+
+
+def test_dp_fail_cols_and_hint(tmp_path):
+    d = tmp_path / "1" / "row_segment"
+    d.mkdir(parents=True)
+    cols = [{"col": 1, "error": None}, {"col": 2, "error": "弹性 DP 无解"}, {"col": 3, "error": "未过交接闸: x"}]
+    (d / "p0113.json").write_text(json.dumps({"cells": {"columns": cols}}), encoding="utf-8")
+    (d / "p0009.json").write_text(json.dumps({"cells": {"columns": [{"col": 1}]}}), encoding="utf-8")
+    got = sc.dp_fail_cols(tmp_path, "1")
+    assert got == [(113, 2)]
+    assert sc.dp_fail_cols(tmp_path, "1", {9}) == []
+    assert sc.dp_fail_cols(tmp_path, "2") == []
+    assert "blank_column_grid: true" in sc.dp_fail_hint("1", got, False)[0]
+    assert sc.dp_fail_hint("1", got, True) == [] and sc.dp_fail_hint("1", [], False) == []
+
+
+def test_char_tall_counts_as_structure():
+    """premain TALL 并进 seg check：字块格高离群记 CTALL，算结构（权重同 TALL），已钉列记「已钉·复核」。"""
+    rows = {"char_tall": [("b", 5, 1, "tall", "格4 高249＝1.71×中位 146"), ("b", 5, 2, "tall", "格3 高300＝1.7×中位 176")]}
+    out = {r["列"]: (r["处置"], r["结构分"]) for r in sc.aggregate("b", rows, {(5, 2)}, {}, skip=set())}
+    assert out == {"b:5:1": ("需钉子", 3), "b:5:2": ("已钉·复核", 3)}
+
+
+def test_clip_end_low_only_demotes_when_switched_on():
+    """末格 CLIP 且边线压墨 0：缺省仍按结构报；clip_end_low 开了降成提示。边线有墨的、列首的不动。"""
+    rows = {
+        "seg_defect": [("b", 5, 1, "clipped", "21 同字墨高 0.78 宽 0.98（参照 16 个） 边线压墨 0.00 端末"),
+                       ("b", 5, 2, "clipped", "21 同字墨高 0.70 宽 0.98（参照 16 个） 边线压墨 0.35 端末"),
+                       ("b", 5, 3, "clipped", "1 同字墨高 0.78 宽 0.98（参照 16 个） 边线压墨 0.00 端首")],
+        "edge_ink": [], "edge_frame_only": [],
+    }
+    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert off == {"b:5:1": "需钉子", "b:5:2": "需钉子", "b:5:3": "需钉子"}
+    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_end_low=True)}
+    assert on == {"b:5:1": "末格切笔·边线无墨", "b:5:2": "需钉子", "b:5:3": "需钉子"}
+
+
+def test_defect_rows_end_tag_only_when_clip_end_low_on(monkeypatch, tmp_path):
+    """clip_end_low 关着：传给 seg_defect 的选项不带 clip_end_tag（特征文字逐字不变）；开着才带。"""
+    from guji_manager import seg_check as sc
+    from guji_manager.review import seg_defect as sd
+    import guji_manager._cv as cv
+    seen = []
+    monkeypatch.setattr(sd, "book_flags", lambda b, store, cache, opts, pages=None: (seen.append(dict(opts)) or ([], {})))
+    monkeypatch.setattr(sd, "_pages_of", lambda store, b: [1])
+    monkeypatch.setattr(sd, "book_id_of", lambda ws: "")
+    monkeypatch.setattr(cv, "ProductStore", lambda p: None)
+    monkeypatch.setattr(cv, "ImageCache", lambda p: None)
+    monkeypatch.setattr(cv, "products_root", lambda: tmp_path)
+    monkeypatch.setattr(cv, "cache_root", lambda: tmp_path)
+    for on in (False, True):
+        monkeypatch.setattr(sc, "book_config", lambda ws, on=on: {"clip_end_low": True} if on else {})
+        sc.defect_rows(["b"], None, {}, tmp_path)
+    assert "clip_end_tag" not in seen[0] and seen[1].get("clip_end_tag") is True

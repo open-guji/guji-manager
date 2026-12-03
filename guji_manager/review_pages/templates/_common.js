@@ -7,15 +7,43 @@ addEventListener("pointerdown",tick);addEventListener("keydown",tick);
 function takeSecs(){tick();const s=Math.round(T.secs*10)/10;T.secs=0;return s}
 let DB=null;
 function setSync(t){const e=$("sync");if(e)e.textContent=t}
-async function initDB(onReady){try{DB=await claude.use("db");if(DB&&onReady)await onReady()}catch(e){}}
+// 页没开 db（发布时没带 capabilities {"db":{}}）时点了只存本机、收不回（史記印框页 12-01 读回为空）：页顶挂红条叫人先别标
+function noDbBanner(why){
+  if(document.getElementById("nodb"))return;
+  const b=document.createElement("div");b.id="nodb";b.setAttribute("role","alert");
+  b.style.cssText="position:sticky;top:0;z-index:9999;background:#b3372c;color:#fff;padding:10px 14px;font-weight:700;font-size:15px;line-height:1.5";
+  b.textContent="本页没连上后台存档（db），点了只存在本浏览器、收不回。请先别标，告诉出页方重发（发布要带 db 能力）。"+(why?"（"+why+"）":"");
+  (document.body||document.documentElement).prepend(b);setSync("没开后台存档：只存在本浏览器")}
+// 出页机缺字体时页上大批字显码位（ZM 12-01）：build 给了 D.font_warn 就页顶挂红条
+(function fontWarnBanner(){
+  if(typeof D==="undefined"||!D||!D.font_warn)return;
+  const put=()=>{if(document.getElementById("fontwarn"))return;
+    const b=document.createElement("div");b.id="fontwarn";b.setAttribute("role","alert");
+    b.style.cssText="background:#b3372c;color:#fff;padding:10px 14px;font-weight:700;font-size:15px;line-height:1.5";
+    b.textContent=D.font_warn;(document.body||document.documentElement).prepend(b)};
+  if(document.body)put();else addEventListener("DOMContentLoaded",put)})();
+async function initDB(onReady){
+  try{DB=await claude.use("db")}catch(e){DB=null;noDbBanner(e&&(e.code||e.message)||"");return}
+  if(!DB){noDbBanner("");return}
+  try{if(onReady)await onReady()}catch(e){}}
 // 后台 db 的文档 id 只认 ASCII：字母、数字、下划线原样，其余（中文书名、- 等）按 UTF-8 字节写成 -xx，一一对应不撞号
 function safeId(s){return Array.from(new TextEncoder().encode(String(s)),b=>/[A-Za-z0-9_]/.test(String.fromCharCode(b))?String.fromCharCode(b):"-"+b.toString(16).padStart(2,"0")).join("")}
+// 整份文档写一次；失败按 2、5、10、20 秒重试，重试期间算「未存后台」（showPend 显示在翻页按钮旁）。
+let PEND_DOCS=0;
+function pendChanged(){if(typeof showPend==="function")showPend()}
 async function saveDoc(id,doc){
   id=safeId(id);
   doc=Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book},doc);
-  if(!DB){setSync("未联网存档（只存在本浏览器）");return}
-  try{await DB.doc((D.coll||"review")+"/"+id).set(doc);setSync("已存后台 · "+id)}
-  catch(e){setSync("后台存档失败："+(e.code||e.message))}
+  if(!DB){setSync("未联网存档（只存在本浏览器）");return false}
+  PEND_DOCS++;pendChanged();
+  try{
+    for(const w of [0,2000,5000,10000,20000]){
+      if(w)await new Promise(r=>setTimeout(r,w));
+      try{await DB.doc((D.coll||"review")+"/"+id).set(doc);setSync("已存后台 · "+id);return true}
+      catch(e){setSync("后台存档失败，重试中："+(e.code||e.message))}
+    }
+    setSync("后台存档失败（"+id+"），请别关页，点「导出」复制备份");return false;
+  }finally{PEND_DOCS--;pendChanged()}
 }
 function lsGet(k,d){try{const s=localStorage.getItem(k);return s?Object.assign(d,JSON.parse(s)):d}catch(e){return d}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
@@ -43,4 +71,36 @@ function glyphPair(items,o){
   };
   for(const it of items){const c=glyphBox(it.src,Object.assign({},o,{label:it.label,alt:it.alt,onload:()=>{if(shared&&--left===0)fit()}}));cells.push(c);row.appendChild(c)}
   row.cells=cells;return row;
+}
+// 字形库存图按墨迹放大显示（2026-12-01）：库图是 256×256 白底画布、墨迹居中、只缩不放，史記一个字只占画布 1/3–1/2，
+// 页上看着又小又大小不一。D.ink_fit 开时，256×256 的图在显示时按墨迹外框裁出、等比放大撑满（仍出 256×256，版式不变），
+// 角上小字「原 NN%」＝原墨迹高占画布的比例，好比字号。只改显示，存图与结果不动。别的尺寸（页面切图）不动；img 带 data-noink 的跳过。
+function inkFit(img){
+  if(!img||img.dataset.ink!==undefined||img.dataset.noink!==undefined)return;
+  const W=img.naturalWidth,H=img.naturalHeight;
+  if(W!==256||H!==256){img.dataset.ink="";return}
+  let px;try{const c=document.createElement("canvas");c.width=W;c.height=H;const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,W,H);g.drawImage(img,0,0);px=g.getImageData(0,0,W,H).data}catch(e){img.dataset.ink="";return}
+  const rows=new Uint16Array(H),cols=new Uint16Array(W);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4;if(px[i]*.299+px[i+1]*.587+px[i+2]*.114<160){rows[y]++;cols[x]++}}
+  const span=a=>{let lo=-1,hi=-1;for(let i=0;i<a.length;i++)if(a[i]>=2){if(lo<0)lo=i;hi=i}return [lo,hi]};   // 少于 2 点的行列当噪点
+  const [y0,y1]=span(rows),[x0,x1]=span(cols);
+  if(y0<0||x0<0){img.dataset.ink="";return}
+  const bw=x1-x0+1,bh=y1-y0+1,m=Math.max(bw,bh),pct=Math.round(bh/H*100);
+  img.dataset.ink=String(pct);
+  if(m<H*0.85){
+    const c=document.createElement("canvas");c.width=W;c.height=H;const g=c.getContext("2d");
+    g.fillStyle="#fff";g.fillRect(0,0,W,H);g.imageSmoothingEnabled=true;g.imageSmoothingQuality="high";
+    const s=(W*0.92)/m;g.drawImage(img,x0,y0,bw,bh,(W-bw*s)/2,(H-bh*s)/2,bw*s,bh*s);
+    img.src=c.toDataURL("image/png");
+  }
+  const p=img.parentNode;if(!p||p.querySelector(":scope>.inkr"))return;
+  if(getComputedStyle(p).position==="static")p.style.position="relative";
+  const t=document.createElement("span");t.className="inkr";t.textContent="原 "+pct+"%";
+  t.title="库存图里墨迹高占 256 画布的 "+pct+"%（显示已放大撑满，比字号看这个数）";
+  t.style.cssText="position:absolute;right:2px;bottom:1px;font:10px/1 system-ui,sans-serif;color:#6d716a;background:rgba(255,255,255,.8);padding:1px 2px;border-radius:2px;pointer-events:none";
+  p.appendChild(t);
+}
+if(D.ink_fit){
+  document.addEventListener("load",e=>{if(e.target&&e.target.tagName==="IMG")inkFit(e.target)},true);
+  addEventListener("DOMContentLoaded",()=>{for(const im of document.images)if(im.complete&&im.naturalWidth)inkFit(im)});
 }
