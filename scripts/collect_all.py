@@ -213,6 +213,8 @@ def main():
             summary.append("  collect 末尾：" + " ｜ ".join(l.strip()[:(500 if dry_ else 120)] for l in tail))
             confirm = re.findall(r"(?m)^\s+(?:落字≠人裁／手改|旧单票挡下)[^\n]*", out)
             summary += [f"- 待书线确认：{c.strip()}" for c in confirm[:30]]
+            if not dry_ and "book-text-push-fail" in out:   # 推 book-text 失败：本地 consumed 已改却没落库，标红让 workflow 失败，工作区不进跨轮缓存（12-03 殿本 403 后脏缓存挡住 07/15/20 的 db pull）
+                failed.append(f"{book_id} 推 book-text 失败")
             for r in wrote:
                 publish.setdefault(book_id, set()).add(r['册'].strip())   # 册号照台账原样（中心库现行写法：脉经/朱楓林集/北行 1，史記 01–42），不硬拼位数
         except Exception as e:                         # 一本书出错不挡别的书
