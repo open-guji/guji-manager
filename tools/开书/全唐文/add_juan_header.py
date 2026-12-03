@@ -8,10 +8,13 @@ def cn(n):
     if n<10: return D[n]
     if n<20: return '十'+(D[n%10] if n%10 else '')
     if n<100: return D[n//10]+'十'+(D[n%10] if n%10 else '')
+    # 书影卷名栏的写法（2026-12-02 对 028p77 卷101、030p153 卷110、031p5 卷111、033p45 卷120、055p143 卷210、029p133 卷106）：
+    # 不写「零」（卷一百一、一百六），十几不写「一」（卷一百十、一百十一），二十以上照常（一百二十）
     h=D[n//100]+'百'; r=n%100
     if r==0: return h
-    if r<10: return h+'零'+D[r]
-    return h+(D[r//10]+'十'+(D[r%10] if r%10 else '') if r>=20 else '一十'+(D[r%10] if r%10 else ''))
+    if r<10: return h+D[r]
+    if r<20: return h+'十'+(D[r%10] if r%10 else '')
+    return h+D[r//10]+'十'+(D[r%10] if r%10 else '')
 
 def add_headers(lines,min_juan=1,also=()):
     """also：小于 min_juan 也要补的卷号（册003 卷1–2，2026-11-08；册04 卷3–6 已定稿不动）。"""
