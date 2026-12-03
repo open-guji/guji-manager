@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
 ## [0.7.89] - 2026-12-03
 
 - 从 dev fe81a35d 切（#1699 AI 放行要第二个独立证据＋规则文档＋release_bench；#1701 待审条目格号闸；#1710 seg pin --move 只动夹注一边＋seg pins-lint；#1713 round-check --body；#1685–#1691 换包／swap／collect 修；#1687 land --only-pages；#1694 guji pending notes；#1697 charnorm unrec≡□；#1698 kanripo_errata；#1708 collect 册级临时排除；collect-all 若干；第一、二、四步文档清理）。不含 #1682（bench 身份账两段走，随 cv v0.10.32 下一版发）。配 cv v0.10.30 用。
