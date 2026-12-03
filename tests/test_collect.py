@@ -442,23 +442,23 @@ def _gate_fixture(tmp_path, rulings, cells, refs, notes_rows=()):
 
 
 def test_release_gate_four_cases(tmp_path):
-    """GM3 12-01 四条：①双高但 AI 字≠机器首选且≠整理本→不放；②AI 字＝整理本→放；③己已巳／日曰→放；
+    """GM3 12-01 四条（12-03 起 ①④ 改用与组外无关的字，同形近字组的现在放）：①双高但 AI 字≠机器首选且≠整理本→不放；②AI 字＝整理本→放；③己已巳／日曰→放；
     ④整理本无字且 AI 字非机器首选（ref_gap）→不放。"""
-    rulings = [("g1", "甲", "乙", "末", "001:1:1:1"),      # ① 机器 未、整理本 朱，AI 末
+    rulings = [("g1", "甲", "乙", "龍", "001:1:1:1"),      # ① 机器 未、整理本 朱，AI 末
                ("g1", "丙", "丁", "末", "001:1:1:2"),      # ② 机器 未、整理本 末
                ("ry", "戊", "庚", "已", "001:1:1:3"),      # ③ 机器 巳、整理本 己：纯文意组
                ("ry", "辛", "壬", "曰", "001:1:1:4"),      # ③ 机器 日、无整理本字：纯文意组
-               ("g1", "癸", "子", "末", "001:1:1:5")]      # ④ 机器 未、无整理本字
-    cells = [("001:1:1:1", "未", 11, ("g1", "甲", "乙")), ("001:1:1:2", "未", 12, ("g1", "丙", "丁")),
+               ("g1", "癸", "子", "龍", "001:1:1:5")]      # ④ 机器 未、无整理本字
+    cells = [("001:1:1:1", "魚", 11, ("g1", "甲", "乙")), ("001:1:1:2", "未", 12, ("g1", "丙", "丁")),
              ("001:1:1:3", "巳", 13, ("ry", "戊", "庚")), ("001:1:1:4", "日", 14, ("ry", "辛", "壬")),
-             ("001:1:1:5", "未", 15, ("g1", "癸", "子"))]
-    root, store = _gate_fixture(tmp_path, rulings, cells, {"001:1:1:1": "朱", "001:1:1:2": "末", "001:1:1:3": "己"},
+             ("001:1:1:5", "魚", 15, ("g1", "癸", "子"))]
+    root, store = _gate_fixture(tmp_path, rulings, cells, {"001:1:1:1": "鳥", "001:1:1:2": "末", "001:1:1:3": "己"},
                                 notes_rows=[{"book": "001", "u": 11, "trace": [{"s": "判末", "status": "pending"}]}])
-    got, notes = C.ai_ruling_chars(root, "001", store, members={"g1": {"末", "未", "朱"}, "ry": {"日", "曰", "己", "已", "巳"}})
+    got, notes = C.ai_ruling_chars(root, "001", store, members={"g1": {"末", "未", "朱", "龍", "魚", "鳥"}, "ry": {"日", "曰", "己", "已", "巳"}})
     assert got == {"1:1:2": ("末", "AI文意/g1"), "1:1:3": ("已", "AI文意/ry"), "1:1:4": ("曰", "AI文意/ry")}
     joined = "\n".join(notes)
-    assert "1:1:1 文意裁定（g1）「末」不过放行闸" in joined and "既不是机器首选「未」也不是整理本字「朱」" in joined
-    assert "1:1:5 文意裁定（g1）「末」不过放行闸" in joined and "ref_gap" in joined
+    assert "1:1:1 文意裁定（g1）「龍」不过放行闸" in joined and "既不是机器首选「魚」也不是整理本字「鳥」" in joined
+    assert "1:1:5 文意裁定（g1）「龍」不过放行闸" in joined and "ref_gap" in joined
     # ai_notes：1:1:1 按（册，u=11）有行，1:1:5 没有 → 只点名 1:1:5
     nonote = [x for x in notes if C.NO_NOTE_TAG in x]
     assert len(nonote) == 1 and nonote[0].startswith("1:1:5 ")
@@ -472,15 +472,15 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     assert "高把握" in C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "mid"]}, pairs)
     assert C.release_gate("末", "未", "末", {"conf": "mid"}, pairs)
     assert C.release_gate("巳", "已", "", {"conf": "high"}, pairs) is None          # 纯文意组按机器首选也认
-    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs)                   # 易混对不是纯文意组
+    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs, groups={})        # 易混对不是纯文意组，也不在形近字组（12-03 起同组才放）
     from guji_manager.charnorm import CharNorm
     norm = CharNorm({"宮": "宫"}).same                                               # 码位表归一（殿本 50:228:3:5 宫／宮，GM3 12-01）
-    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs)                 # 不给归一：字面不等，挡
-    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, norm) is None    # 归一后＝整理本字，放
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, groups={})       # 不给归一、也不给形近组：字面不等，挡
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, norm, groups={}) is None    # 归一后＝整理本字，放
     from guji_manager._cv import RulingLog, RulingStore
     from open_guji_cv.feedback.events import EventTarget, make_event
     log = RulingLog(tmp_path / "fb")
-    for i, (cell, ch, ref) in enumerate([("001:1:1:1", "末", "朱"), ("001:1:1:2", "末", "末")]):
+    for i, (cell, ch, ref) in enumerate([("001:1:1:1", "末", "鳥"), ("001:1:1:2", "末", "末")]):
         pay = {"source": "llm", "group": "O", "prompt_ver": "vis-o1", "char": ch, "conf": "high", "admit_ok": True,
                "cell": cell, "ref": ref, "ctx": {"left": "", "right": "", "hash": f"h{i}"}}
         log.append([make_event("vis-g", i + 1, "ctx_ruling", EventTarget(step="seed_admit", unit="cell", key=cell, book="001"),
@@ -489,9 +489,9 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     for d in ("seed_admit", "align_ref"):
         (root / "001" / d).mkdir(parents=True)
     (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": [
-        {"id": "001:1:1:1", "char": "未"}, {"id": "001:1:1:2", "char": "未"}]}]}}), encoding="utf-8")
+        {"id": "001:1:1:1", "char": "魚"}, {"id": "001:1:1:2", "char": "未"}]}]}}), encoding="utf-8")
     (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
-        {"id": "001:1:1:1", "align_char": "朱"}, {"id": "001:1:1:2", "align_char": "末"}]}}), encoding="utf-8")
+        {"id": "001:1:1:1", "align_char": "鳥"}, {"id": "001:1:1:2", "align_char": "末"}]}}), encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={})
     assert got == {"1:1:2": ("末", "AI看图/vis-o1")}
     assert any(x.startswith("1:1:1 看图裁定（vis-o1）「末」不过放行闸") for x in notes)
@@ -616,3 +616,51 @@ def test_new_votes_only_dry_run_keeps_cursor(tmp_path, monkeypatch):
     C.save_cursor(ws, "b1", 1, [])
     C.cmd_collect(_args(tmp_path, dry_run=True))
     assert C.load_cursor(ws, "b1")["seq"] == 1                           # 演练不动游标
+
+
+def test_release_tier_and_carve():
+    pairs = C.context_pairs()
+    grp = {"兩": {"雨"}, "雨": {"兩"}}
+    assert C.release_tier("曰", "日", "", pairs, groups=grp) == "A"
+    assert C.release_tier("兩", "雨", "雨", pairs, groups=grp) == "G"       # 12-03：同一形近字组按文意放
+    assert C.release_tier("兩", "兩", "雨", pairs, groups=grp) == "B"
+    assert C.release_tier("由", "山", "岀", pairs, groups=grp) == "C"       # 组外不放
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}, groups=grp) is None
+    assert C.release_gate("由", "山", "岀", {"conf": "high"}, pairs, carve={}, groups=grp)
+    cv = {"刺": {"剌"}, "剌": {"刺"}}
+    assert C.release_gate("刺", "剌", "剌", {"conf": "high"}, pairs, carve=cv, groups={"刺": {"剌"}})   # 刻形字对不放
+    assert C.release_gate("刺", "刺", "", {"conf": "high"}, pairs, carve=cv) is None
+    assert C.release_gate("曰", "日", "", {"conf": "high"}, pairs, carve={"曰": {"日"}}) is None
+
+def test_vote_figures_reads_only_figure_without_unk(tmp_path):
+    rows = [{"id": "19:158:4:4", "v": "figure"},
+            {"id": "19:158:4:5", "v": "figure", "unk": "左王右旦"},
+            {"id": "19:158:4:6", "v": "confirm", "shape": "王"},
+            {"id": "19:158:4:7", "v": "not_a_char"}]
+    (tmp_path / "drafts.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    assert C.vote_figures(tmp_path) == {"158:4:4"}
+
+
+def test_figure_want_blank_for_figure_only():
+    """殿本 19 册 6 格（GM2 12-03）：现行无字人裁是图片格、没有更晚定字的写 □；unk／非字／已有定字的不落。"""
+    cells = {"158:4:4": "B1", "158:4:10": "B1", "158:4:12": "B1", "158:4:15": "票", "158:4:17": "B1"}
+    figs = {"158:4:4": {"v": "figure"}, "158:4:10": {"v": "figure", "unk": "左王右旦"},
+            "158:4:12": {"v": "not_a_char"}, "158:4:15": {"v": "figure"}, "1:1:1": {"v": "figure"}}
+    hc = {"158:4:15": "王"}                              # 更晚又定了字：human_chars 给字、nochar 不会同时有，防御
+    want, notes = C.figure_want(cells, figs, hc)
+    assert want == {"158:4:4": ("□", f"B1·{C.FIG_SRC}")}
+    assert len(notes) == 2 and any("unk" in n for n in notes) and any("not_a_char" in n for n in notes)
+
+
+def test_apply_edits_figure_blank_drops_marks():
+    char = _char("亦天", {"1:1:1": {"lacuna": True, "guess_c": "亦", "zi": "x"}, "1:1:2": {"lacuna": True}})
+    out = C.apply_edits(char, [("1:1:1", "亦", "□", f"票·{C.FIG_SRC}"), ("1:1:2", "天", "□", "票")])
+    cells = out["pages"][0]["columns"][0]["cells"]
+    assert cells[0]["c"] == "□" and not ({"lacuna", "guess_c", "zi"} & set(cells[0]))
+    assert cells[1].get("lacuna") is True              # 非图片格来源的 □ 照旧（阙文标记不动）
+
+
+def test_plan_edits_figure_blank_already_and_apply():
+    char = _char("亦□", {})
+    plan = C.plan_edits(char, {"1:1:1": ("□", f"B·{C.FIG_SRC}"), "1:1:2": ("□", f"B·{C.FIG_SRC}")})
+    assert [x[0] for x in plan["apply"]] == ["1:1:1"] and [x[0] for x in plan["already"]] == ["1:1:2"]

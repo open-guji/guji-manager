@@ -7,7 +7,7 @@
 
 给了 `--lines-md` 就核往返：char 生成的分行稿必须与它逐字节相同（阙文带推测字按 9.1 的 `□{guess=X}` 写，
 见 `guji_char_cord.char_to_lines_md`）。另外总要过 schema、过 `check`（cord 的格位
-都在 char 里，页号、列号两边一致）。任何一项不过返回 1，文件照写，方便对照。
+都在 char 里，页号、列号两边一致）、没有整段阙文的单边夹注（`half_jz_lacuna`）。任何一项不过返回 1，文件照写，方便对照。
 """
 from __future__ import annotations
 
@@ -35,6 +35,10 @@ def report(files: dict, lines_md: str | None = None, roundtrip_char: dict | None
     errs = cc.check(char, cord, norm)
     print(f"   格位/页号/列号一致：{'过' if not errs else f'不过 {len(errs)} 处，如 {errs[:3]}'}")
     bad += bool(errs)
+    errs = cc.half_jz_lacuna(char)
+    if errs:
+        print(f"   ✗ 单边夹注整段阙文 {len(errs)} 段（会静默写成 <[[]]>，多半是切分把整格切成半格，请切分线改钉）：{errs[:5]}")
+        bad += 1
     if fig is not None:
         errs = cc.check_fig(char, cord, fig)
         print(f"   图（{len(fig['figures'])} 张）引用／框／裁图：{'过' if not errs else f'不过 {len(errs)} 处，如 {errs[:3]}'}")
