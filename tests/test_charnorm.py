@@ -43,3 +43,10 @@ def test_overlay_pairs(x, y):
     char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": y}]}]}]}
     _, rep = overlay(char, [{"anchor": "1:1:1", "old": "旧", "new": x}], {"1:1:1": "1:1:1"}, N.same)
     assert len(rep.already) == 1 and not rep.overturned
+
+
+def test_unrec_same_as_box():
+    from guji_manager.charnorm import CharNorm
+    n = CharNorm({"戶": "戸"})
+    assert n.same("unrec", "□") and n.same("unk", "□") and n.same("戶", "戸")
+    assert not n.same("unrec", "戸")
