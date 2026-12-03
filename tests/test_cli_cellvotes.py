@@ -244,3 +244,20 @@ def test_split_old_sheet_drops_mismatch_when_vote_char_already_current():
     raw = [{"item": "a", "a": "1:1:1", "vote_a": "1:1:1", "vote_rev": "r1", "choice": "char", "char": "日", "shown": "曰"}]
     cur, old = CVT._split_old_sheet("vol13", "r2", raw, {}, items, {"1:1:1": "日"})
     assert cur == [] and old == []
+
+
+@pytest.mark.parametrize("shown,now", [("妃", "𡚱"), ("胄", "冑"), ("巿", "市")])
+def test_split_old_sheet_same_codepoint_not_blocked(shown, now):
+    """GM4 12-03：殿本 19:114:3:3 页面显示字「妃」与现格「𡚱」只差码位（cp_fei1），旧单条目票不能当「格号对不上」挡下。"""
+    from guji_manager import cli_cellvotes as CVT
+    from guji_manager.charnorm import CharNorm
+    items = {"i1": {"state": "open", "cell": "114:3:3"}}
+    raw = [{"item": "i1", "a": "114:3:3", "vote_a": "114:3:3", "vote_rev": "019-r1", "choice": "char", "char": "甲", "shown": shown}]
+    cell = {"114:3:3": now}
+    _, old = CVT._split_old_sheet("vol19", "019-r2", raw, {}, items, cell)                           # 字面比：挡下
+    assert len(old) == 1 and "格号对不上" in old[0][5]
+    cur, old = CVT._split_old_sheet("vol19", "019-r2", raw, {}, items, cell, same=CharNorm({shown: now}).same)
+    assert old == [] and [v["a"] for v in cur] == ["114:3:3"]
+    raw2 = [{**raw[0], "char": shown}]                                                               # 票字已是现字（只差码位）：无事可落，不列
+    _, old2 = CVT._split_old_sheet("vol19", "019-r2", raw2, {}, items, cell, same=CharNorm({shown: now}).same)
+    assert old2 == []
