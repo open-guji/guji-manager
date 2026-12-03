@@ -215,6 +215,19 @@ def load_notes(path: str | Path) -> dict:
     return idx
 
 
+def load_book_notes(notes_dir: str | Path, book: str) -> dict:
+    """这册的全部 notes：``<notes_dir>/*.jsonl`` 里文件名按 ``norm_vol`` 与 ``book`` 相同的都读（``012``／``12``／``vol12`` 同册）。
+    land 以前只读 ``<book>.jsonl`` 这一个名字，册名写法不同就整册挂不上（GM4 12-03）。目录不在返回空。"""
+    idx: dict = {}
+    d = Path(notes_dir)
+    if not d.is_dir():
+        return idx
+    for f in sorted(d.glob("*.jsonl")):
+        if norm_vol(f.stem) == norm_vol(book):
+            idx.update(load_notes(f))
+    return idx
+
+
 def find_note(idx: dict, *, cell: str | None = None, group: str | None = None, ctx_hash: str | None = None,
               book: str | None = None, u: int | None = None) -> dict | None:
     """先按（册，u）找，再按（组，ctx 哈希）（重切后仍命中），最后按格号。"""

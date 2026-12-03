@@ -27,6 +27,10 @@ on:
         description: "collect 演练：--dry-run＋全量，不写库、不动游标、不推 book-text（用来比较换 cv 版本后各书会变多少格）"
         type: boolean
         default: false
+      reset_ws:
+        description: "只配合 only：先清掉该书缓存里的工作区和数据目录再重拉（脏缓存挡 db pull 时用）"
+        type: boolean
+        default: false
       full:
         description: "全量档：所有有票的册都收（落只改了 AI 裁定、没新票的册）"
         type: boolean
@@ -44,6 +48,8 @@ env:
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
   COLLECT_EXCLUDE: "96mid1ogzk"
+  # 册级临时排除（12-03 QTW 要求）：全唐文 013、030 册——旧 u23252 并入 u23251，旧人裁「白」会把「百」落成「白」；等用户点完零散页、新人裁落库后移出（移出后跑一次 full 补收）。
+  GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:013,030"
   COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2"
 
 jobs:
@@ -73,8 +79,8 @@ jobs:
             ~/ws
             ~/.guji-data
             book-text
-          key: collect-all-v2-${{ github.run_id }}
-          restore-keys: collect-all-v2-
+          key: collect-all-v1-${{ github.run_id }}
+          restore-keys: collect-all-v1-
       - name: book-text 有缓存就只取 dev
         id: bt
         env:
@@ -120,6 +126,7 @@ jobs:
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
           COLLECT_EXCLUDE: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
+          COLLECT_RESET_WS: ${{ (inputs.reset_ws && inputs.only != '') && inputs.only || '' }}
           COLLECT_BOOK_ARGS: ${{ (inputs.only != '' && inputs.book_args != '') && inputs.book_args || env.COLLECT_BOOK_ARGS }}
         run: |
           # book-text 推 dev／取 dev 用的令牌：只放环境变量（GIT_CONFIG_*），不写进要缓存的 .git/config

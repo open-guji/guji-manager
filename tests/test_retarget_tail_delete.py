@@ -47,3 +47,92 @@ def test_heading_on_lone_deleted_cell_dropped():
     left = [["punct", "#0", "90:9:1", "", "##", "ADD_DEL｜旧格无对应（删除格）"]]
     rest, done = _retarget_left_punct(punct, char, left, rows)
     assert rest == [] and punct["punctuations"] == []
+
+
+def test_break_after_deleted_cells_moves_to_prev_real_cell():
+    """030:92:2:1–3 人工钉空位删格，挂在 92:2:3 后的断段（原在 92:1:9 后）回到 92:1:9 之后。"""
+    char = {"pages": [{"cells": [{"a": "92:1:9", "c": "勅"}, {"a": "92:2:4", "c": "申"}]}]}
+    rows = [dict(old="92:1:9", new="92:1:9", kind="同格"), dict(old="92:2:1", new="", kind="删"),
+            dict(old="92:2:2", new="", kind="删"), dict(old="92:2:3", new="", kind="删"), dict(old="92:2:4", new="92:2:4", kind="同格")]
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "小", "anchor": "92:2:3"}]}
+    left = [["punct", "#0", "92:2:3", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == [] and punct["punctuations"][0]["anchor"] == "92:1:9" and punct["punctuations"][0]["pre_char"] == "勅"
+
+
+def test_break_after_deleted_kept_when_live_cell_between():
+    char = {"pages": [{"cells": [{"a": "92:1:8", "c": "死"}]}]}
+    rows = [dict(old="92:1:8", new="92:1:8", kind="同格"), dict(old="92:1:9", new="92:1:7", kind="改号"),
+            dict(old="92:2:1", new="", kind="删")]
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "隧", "anchor": "92:2:1"}]}
+    left = [["punct", "#0", "92:2:1", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == left and not done
+
+
+def test_split_half_anchor_merged_back_by_u_moves_to_whole_cell():
+    """12-03 全唐文 039:21:3:14a 申＋才 → 神：对照表按 u 给出新锚 21:3:14，只是校验字变了（申→神），标点挂到 NN 并刷新校验字。"""
+    char = {"pages": [{"cells": [{"a": "21:3:13a", "c": "闕"}, {"a": "21:3:14", "c": "神"}, {"a": "21:3:15", "c": "采"}]}]}
+    punct = {"punctuations": [{"mark": "，", "kind": "point", "pos": "after", "pre_char": "申", "anchor": "21:3:14a", "u": 4036}]}
+    left = [["punct", "#0", "21:3:14a", "21:3:14", "，", "ANCHOR_MISS｜校验字变了：申→神"]]
+    rest, done = _retarget_left_punct(punct, char, left, [])
+    assert rest == [] and punct["punctuations"][0]["anchor"] == "21:3:14" and punct["punctuations"][0]["pre_char"] == "神"
+    assert done[0][-1] == "劈开的格按u合回一格"
+
+
+def test_anchor_miss_other_char_change_not_retargeted():
+    char = {"pages": [{"cells": [{"a": "21:3:14", "c": "神"}]}]}
+    punct = {"punctuations": [{"mark": "，", "kind": "point", "pos": "after", "pre_char": "申", "anchor": "21:3:14"}]}
+    left = [["punct", "#0", "21:3:14", "21:3:14", "，", "ANCHOR_MISS｜校验字变了：申→神"]]
+    rest, done = _retarget_left_punct(punct, char, left, [])
+    assert rest == left and not done                      # 同格改字（不是劈格合回）仍留人工清单
+
+
+def _p140(cells):
+    return {"pages": [{"page": 140, "columns": [{"col": 8, "cells": [{"a": f"140:8:{k}", "c": c, "u": u} for k, c, u in cells]}]}]}
+
+
+def test_point_after_fragment_merged_into_prev_moves_there():
+    """12-03 全唐文 047 #5029：140:8:11b（u27663）是 10「麄」的残片，身份账 into 27661；「。」挂到 140:8:10 之后，断段同（⑦）。"""
+    char = _p140([("9", "苴", 27659), ("10", "麄", 27661)])
+    rows = [dict(old="140:8:10", new="140:8:10", kind="同格", note="按u"),
+            dict(old="140:8:11a", new="", kind="删", note="u27662 并入 u27661"),
+            dict(old="140:8:11b", new="", kind="删", note="u27663 并入 u27661")]
+    punct = {"punctuations": [
+        {"mark": "。", "kind": "point", "pos": "after", "pre_char": "一", "anchor": "140:8:11b", "u": 27663},
+        {"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "一", "anchor": "140:8:11b", "u": 27663}]}
+    left = [["punct", "#0", "140:8:11b", "", "。", "ADD_DEL｜旧格无对应（删除格）"],
+            ["punct", "#1", "140:8:11b", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == []
+    assert [(p["anchor"], p["pre_char"], p["u"]) for p in punct["punctuations"]] == [("140:8:10", "麄", 27661)] * 2
+    assert [d[-1] for d in done] == ["残片并入前一格，句读跟过去", "删格后断段挂前一真格"]
+
+
+def test_point_after_fragment_kept_when_split_half_still_live():
+    """11a 还活着（新包里是 140:8:11a）：11b 的句读不能越过它挂到 10；断段同理（_cell_key 带后缀）。"""
+    char = _p140([("10", "麄", 27661), ("11a", "一", 27662)])
+    rows = [dict(old="140:8:10", new="140:8:10", kind="同格", note="按u"),
+            dict(old="140:8:11a", new="140:8:11a", kind="同格", note="按u"),
+            dict(old="140:8:11b", new="", kind="删", note="u27663 并入 u27661")]
+    punct = {"punctuations": [
+        {"mark": "。", "kind": "point", "pos": "after", "pre_char": "一", "anchor": "140:8:11b", "u": 27663},
+        {"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "一", "anchor": "140:8:11b", "u": 27663}]}
+    left = [["punct", "#0", "140:8:11b", "", "。", "ADD_DEL｜旧格无对应（删除格）"],
+            ["punct", "#1", "140:8:11b", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert all(d[-1] != "残片并入前一格，句读跟过去" for d in done)
+    assert punct["punctuations"][0]["anchor"] == "140:8:11b"
+    # 断段 ⑦ 现在找到的前一真格是 11a（不越过它）
+    assert punct["punctuations"][1]["anchor"] == "140:8:11a"
+
+
+def test_point_after_deleted_not_merged_kept():
+    """被删格的 u 只是 gone（没并进前一格）：句读仍留人工。"""
+    char = _p140([("10", "麄", 27661)])
+    rows = [dict(old="140:8:10", new="140:8:10", kind="同格", note="按u"),
+            dict(old="140:8:11b", new="", kind="删", note="u27663 删掉")]
+    punct = {"punctuations": [{"mark": "。", "kind": "point", "pos": "after", "pre_char": "一", "anchor": "140:8:11b", "u": 27663}]}
+    left = [["punct", "#0", "140:8:11b", "", "。", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == left and not done

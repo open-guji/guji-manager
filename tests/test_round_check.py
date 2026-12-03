@@ -314,3 +314,55 @@ def test_human_lost_and_admit_changed(tmp_path):
     assert [r["cell"] for r in lost] == ["1:1:5"]             # 1:1:4 main 里本来就掉了，不算新掉
     why = {r["cell"]: r["可疑"] for r in changed}
     assert why == {"1:1:1": "旧字＝参校本", "1:1:2": "旧字是人裁", "1:1:3": ""}
+
+
+# ── 正文口径（--body，12-03 Book 定）──
+def test_body_counts_drop_nonbody_pages(tmp_path):
+    root = tmp_path / "046"
+    d = root / "seed_admit"
+    d.mkdir(parents=True)
+    for pg, chars in {1: [("天", True), ("己", False), ("地", None)], 2: [("官", False), ("職", True)], 3: [("人", False)]}.items():
+        cs = [{"id": f"046:{pg}:1:{i}", "char": ch, "admit": bool(a), **({"channel": "excluded"} if a is None else {})}
+              for i, (ch, a) in enumerate(chars, 1)]
+        (d / f"p{pg:04d}.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": cs}]}}, ensure_ascii=False),
+                                          encoding="utf-8")
+    n, facts = RC.pending_facts(tmp_path, "046")
+    assert (n, len(facts)) == (5, 3)                            # 原口径不变：非 excluded 5 格、待审 3
+    y = tmp_path / "046.yaml"
+    y.write_text("page_kinds:\n  roster: [2]\n", encoding="utf-8")
+    nb, src = RC.nonbody_pages("046", y)
+    assert nb == {"2": "roster"} and src == str(y)
+    b = RC.body_counts(tmp_path, "046", nb)
+    assert b == {"cells": 3, "total": 2, "pass_rate": round(1 - 2 / 3, 6), "nonbody_cells": 2, "nonbody_pending": 1,
+                 "nonbody_pages": ["2"]}
+    assert RC.body_counts(tmp_path, "046", {})["cells"] == n    # 没有非正文页时与原口径一致
+
+
+def test_summary_row_body_columns():
+    s = _summary()
+    assert RC.summary_row({"id": 1, "status": "done"}, s).get("正文格") is None
+    s["pending_body"] = {"cells": 900, "total": 5}
+    row = RC.summary_row({"id": 1, "status": "done"}, s)
+    assert (row["正文格"], row["正文待审"]) == (900, 5) and row["全册格"] == 1000
+
+
+def test_body_option_spec_submit_and_runner(tmp_path):
+    """--rc-body：进单子（不给不出键，老指纹不变），执行方给命令加 --body。"""
+    from guji_manager.jobs.cli import _spec_from_args, fill
+    p = argparse.ArgumentParser()
+    fill(p)
+    a = p.parse_args(["submit", "--book", "42", "--cv", "v", "--rc-pack", "x", "--rc-ledger", "none", "--rc-body"])
+    s = SP.normalize(_spec_from_args(a), resolve=lambda r: C1)
+    assert s["roundcheck"]["body"] is True
+    plain = norm(kind="roundcheck", book="42", cv="v", roundcheck={"pack": "x"})
+    assert "body" not in plain["roundcheck"]
+    assert SP.spec_hash(s) != SP.spec_hash(plain)
+
+    from guji_manager.jobs import runner as R
+    j = object.__new__(R.Job)
+    j.spec = {"book": "42", "pages": "all", "roundcheck": s["roundcheck"]}
+    j.dry, j.id, j.aid, j.ws, j.dir = True, 9, 1, "/ws", tmp_path
+    j.calls = []
+    j.guji = lambda *args, **kw: j.calls.append(args)
+    j.run_roundcheck()
+    assert "--body" in j.calls[0]

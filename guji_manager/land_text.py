@@ -147,6 +147,67 @@ def _show_dev(src: Path, rel: str) -> dict | None:
     return _show(src, "refs/remotes/origin/dev", rel)
 
 
+def parse_pages(spec: str) -> set[int]:
+    """``176``、``47,80``、``10-12`` → 页号集合。"""
+    out: set[int] = set()
+    for t in (spec or "").replace("，", ",").split(","):
+        t = t.strip()
+        if not t:
+            continue
+        if "-" in t[1:]:
+            i = t.index("-", 1)
+            lo, hi = int(t[:i]), int(t[i + 1:])
+            out.update(range(lo, hi + 1))
+        else:
+            out.add(int(t))
+    if not out:
+        raise SystemExit(f"✗ --only-pages 没给页号：{spec!r}")
+    return out
+
+
+def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str, pages: set[int]) -> Path:
+    """只落这几页（GM2 12-03，全唐文 book-text 对齐 main 切分）：另出一份导出，范围外的页整页（char＋cord）换回 book-text dev 现行，
+    这样计划和落文本（do_book）只看得到这几页的差异；范围外包与文本的一般差异（异体来回等）不跟着落。
+    范围外页上旧 u 照留：从新包 ``u_retired`` 里拿掉；两边同一个 u 出现在不同格就停（包把格挪了页，不能只落一半）。"""
+    import shutil
+    from .swap import booktext as B
+    from .formats.guji_char_cord import dumps
+    src = Path(book_text).resolve()
+    rel = B._bt_dir(src, text_id).relative_to(src).as_posix() + "/default"
+    out = export.parent / "export-only"
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(export, out)
+    docs = {}
+    for kind in ("char", "cord"):
+        old = _show_dev(src, f"{rel}/{chapter}.{kind}.json")
+        new = B._load(export / f"{chapter}.{kind}.json")
+        if not old or not new:
+            raise SystemExit(f"✗ --only-pages：book-text dev 或导出里没有 {chapter}.{kind}.json")
+        have_new = {int(p["page"]): p for p in new["pages"]}
+        have_old = {int(p["page"]): p for p in old["pages"]}
+        miss = sorted(pages - set(have_new) - set(have_old))
+        if miss:
+            raise SystemExit(f"✗ --only-pages：包和 book-text 都没有这些页：{miss}")
+        keep = [(n, have_new[n]) for n in have_new if n in pages] + [(n, have_old[n]) for n in have_old if n not in pages]
+        new["pages"] = [p for _, p in sorted(keep, key=lambda x: x[0])]
+        docs[kind] = new
+    ch = docs["char"]
+    seen: dict[int, str] = {}
+    for a, x in B._chars(ch):
+        if "u" in x:
+            u = int(x["u"])
+            if u in seen:
+                raise SystemExit(f"✗ --only-pages：u{u} 同时在 {seen[u]} 和 {a}（包把格挪了页），范围要把两页都带上")
+            seen[u] = a
+    if ch.get("u_retired"):
+        ch["u_retired"] = [r for r in ch["u_retired"] if not (isinstance(r, dict) and "u" in r and int(r["u"]) in seen)]
+    if "u_max" in ch:
+        ch["u_max"] = max(int(ch["u_max"]), max(seen, default=0))
+    for kind, d in docs.items():
+        (out / f"{chapter}.{kind}.json").write_text(dumps(d), encoding="utf-8", newline="\n")
+    return out
+
+
 def open_pending(store: P.ItemStore) -> dict[str, dict]:
     """条目 → ``fill_pending_blanks`` 要的 {格号: 带首选字信息的 doc}。"""
     return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
@@ -163,6 +224,12 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     new = B._load(export / f"{ch}.char.json")
     if not old or not new:
         return {"status": "blocked", "why": f"book-text dev 或导出里没有 {ch}.char.json"}
+    from .formats.guji_char_cord import half_jz_lacuna_runs
+    half = [(d, [k for k in ks if k not in pending]) for d, ks in half_jz_lacuna_runs(new)]
+    half_out = [d for d, ks in half if ks]
+    if half_out:     # 导出器只提示（GM4 12-03）；这里把关：整段阙文的单边夹注格必须在待审条目里、让人看图，否则是切坏格静默落
+        return {"status": "blocked", "why": f"单边夹注整段阙文 {len(half_out)} 段不在待审条目里（多半是切分把整格切成半格，"
+                                            f"请切分线改钉；确是有字没认出的先开待审条目）：{half_out[:5]}"}
     rows = [{"old": a, "new": a} for a, _ in B._chars(new)]
     new_c = copy.deepcopy(new)
     hum = human if human is not None else (B.load_human(book) or {})
@@ -194,7 +261,11 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     counts: dict[str, int] = {}
     for c in changes:
         counts[c[4]] = counts.get(c[4], 0) + 1
-    return {"status": "planned", "changes": changes, "counts": counts, "table": str(f), "n": len(changes),
+    # 格号对不上（增删格、改号）：上面按格号自对自的计划看不出来，要走 swap 的格级对照表（do_book）。
+    # 以前计划 0 格就不落，swap 撞 StaleBase 重跑时条目已是新包、land 判「没变」，文本就停在旧包（GM4 12-03 全唐文 030 b14）
+    ok_, nk_ = {a for a, _ in B._chars(old)}, {a for a, _ in B._chars(new)}
+    structure = len(ok_ ^ nk_)
+    return {"status": "planned", "half_jz_pending": [d for d, _ in half], "changes": changes, "counts": counts, "table": str(f), "n": len(changes), "structure": structure,
             "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
 
 

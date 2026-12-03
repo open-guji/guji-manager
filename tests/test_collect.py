@@ -625,7 +625,10 @@ def test_release_tier_and_carve():
     assert C.release_tier("兩", "雨", "雨", pairs, groups=grp) == "G"       # 12-03：同一形近字组按文意放
     assert C.release_tier("兩", "兩", "雨", pairs, groups=grp) == "B"
     assert C.release_tier("由", "山", "岀", pairs, groups=grp) == "C"       # 组外不放
-    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}, groups=grp) is None
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}, groups=grp)      # 12-03：G 档无第二证据不放
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high", "ev": ["vision"]}, pairs, carve={}, groups=grp) is None
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high", "sources": ["佩文韻府卷三"]}, pairs, carve={}, groups=grp) is None
+    assert C.second_evidence({"prompt_ver": "vis-o1"}) == "vision" and C.second_evidence({"conf": "high"}) == ""
     assert C.release_gate("由", "山", "岀", {"conf": "high"}, pairs, carve={}, groups=grp)
     cv = {"刺": {"剌"}, "剌": {"刺"}}
     assert C.release_gate("刺", "剌", "剌", {"conf": "high"}, pairs, carve=cv, groups={"刺": {"剌"}})   # 刻形字对不放
@@ -664,3 +667,46 @@ def test_plan_edits_figure_blank_already_and_apply():
     char = _char("亦□", {})
     plan = C.plan_edits(char, {"1:1:1": ("□", f"B·{C.FIG_SRC}"), "1:1:2": ("□", f"B·{C.FIG_SRC}")})
     assert [x[0] for x in plan["apply"]] == ["1:1:1"] and [x[0] for x in plan["already"]] == ["1:1:2"]
+
+
+def test_reconcile_char_edits_human_overrides_hand_edit():
+    """12-03 全唐文 040:162:9:14：人裁「龯」撞 QTW 手改清单 new「鉞」→ 清单 new 跟改，同一提交（F-OV-15 不再报过期）。"""
+    from guji_manager.collect import reconcile_char_edits
+    doc = {"schema": "guji-char-edits/0.1", "edits": [
+        {"anchor": "162:9:14", "old": "〓", "new": "鉞", "base_commit": "x", "u": 32175, "ref": "ctx-ruling", "by": "QTW"},
+        {"anchor": "1:1:1", "old": "甲", "new": "乙", "base_commit": "x"}]}
+    apply = [("162:9:14", "鉞", "龯", "人裁/ceng2p3"), ("2:2:2", "丙", "丁", "人裁/x")]
+    out, keep, notes, changed = reconcile_char_edits(doc, apply, "collect r1")
+    assert changed and keep == apply
+    e = out["edits"][0]
+    assert (e["old"], e["new"], e["u"], e["by"]) == ("〓", "龯", 32175, "QTW") and "人裁「龯」覆盖" in e["ref"]
+    assert out["edits"][1]["new"] == "乙" and doc["edits"][0]["new"] == "龯"
+
+
+def test_reconcile_char_edits_back_to_old_drops_entry_and_ai_yields():
+    from guji_manager.collect import reconcile_char_edits
+    doc = {"edits": [{"anchor": "1:1:1", "old": "甲", "new": "乙"}]}
+    out, keep, notes, changed = reconcile_char_edits(doc, [("1:1:1", "乙", "甲", "人裁/x")], "t")
+    assert changed and out is None and len(keep) == 1               # 清空了＝删文件
+    doc = {"edits": [{"anchor": "1:1:1", "old": "甲", "new": "乙"}]}
+    out, keep, notes, changed = reconcile_char_edits(doc, [("1:1:1", "乙", "丙", "AI/ctx")], "t")
+    assert not changed and keep == [] and out is doc and "手改高于 AI" in notes[0]
+    assert reconcile_char_edits(None, [("1:1:1", "乙", "丙", "人裁")], "t")[1] == [("1:1:1", "乙", "丙", "人裁")]
+
+
+def test_release_bench_seed():
+    """benchmark 种子：12-03 现行规则（v1203b）在殿本 15 个有金标的格上放错 0；12-02 早先版（一律放）放错 4。"""
+    import importlib.util
+    from pathlib import Path
+    f = Path(C.__file__).resolve().parents[1] / "tools" / "dianjiao" / "release_bench.py"
+    spec = importlib.util.spec_from_file_location("release_bench", f)
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    cases = rb.load_cases([f.parent / "release_bench" / "殿本-seed.tsv"])
+    same = rb.mk_same(rb.load_equiv())
+    grp = {"大": {"太"}, "太": {"大"}, "子": {"于"}, "于": {"子"}, "兩": {"雨"}, "雨": {"兩"}, "戌": {"戊", "戍"}, "戊": {"戌", "戍"}, "戍": {"戌", "戊"}}
+    scored = [c for c in cases if c["truth"]]
+    assert len(scored) == 15
+    wrong = {r: sum(1 for c in scored if rb.decide(r, c, same, grp) and not same(c["ai"], c["truth"]))
+             for r in ("v1201", "v1202", "v1203a", "v1203b")}
+    assert wrong["v1203b"] == 0 and wrong["v1201"] == 0 and wrong["v1202"] == 4

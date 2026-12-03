@@ -963,14 +963,16 @@ def validate(obj: dict, kind: str) -> list[str]:
     return [f"{'/'.join(map(str, e.path))}: {e.message}" for e in v.iter_errors(obj)]
 
 
-def half_jz_lacuna(char: dict) -> list[str]:
-    """只有一边、而且整段都是阙文的夹注（分行稿写成 `<[[]]>`）→ 每段一条说明；没有返回空表。
+def half_jz_lacuna_runs(char: dict) -> list[tuple[str, list[str]]]:
+    """只有一边、而且整段都是阙文（□）的夹注段 → [(说明, [格位…])]；没有返回空表。分行稿里写成 `<[[]]>`。
 
     单边夹注本身是常见的正当版式（奇数字小注末一行只有右边、跨列接续），book-text 12-03 现有 205 章里单边段约 2,160
-    段、全是有字的，所以有字的单边段一律不管。整段阙文的单边段在现有 book-text 里一段也没有，出现了几乎都是切分把
-    整格留白／阙文切成了半格（全唐文 030 p92 列 2：b9 包把整格空白切成 `2a`、丢了 3 号格，原稿是 `[[]][[]]`）——
-    照写会静默把半格包成 `<[[]]>`，往返也对不上，所以导出器报错，请切分线改钉（GM4 12-03 提议）。"""
-    out: list[str] = []
+    段、全是有字的，所以有字的单边段一律不管。整段阙文的单边段有两种来路，char 里分不出来：
+    - 切分把整格留白／阙文切成了半格（全唐文 030 p92 列 2：b9 包把整格空白切成 `2a`、丢了 3 号格，原稿是 `[[]][[]]`）；
+    - 切分没错、半格里有字但没认出（全唐文 039:66:6:1a，上一列小注延到列首的孤字，seed_admit 没出字）。
+    所以导出器只报出来、不判失败（GM4 12-03：降级成待审，别让整册导出失败）；`guji land` 落文本时要求这些格都在
+    待审条目里（人会在网站上看图），不在的拦下（`land_text.text_plan`）。"""
+    out: list[tuple[str, list[str]]] = []
     for p in char["pages"]:
         for col in p["columns"]:
             runs = _runs(col.get("cells") or [])
@@ -983,9 +985,15 @@ def half_jz_lacuna(char: dict) -> list[str]:
                 if ln in ("jz_r", "jz_l") and all(
                         c.get("fig") is None and (c.get("lacuna") or c.get("c") == LACUNA_CHAR) for c in cs):
                     side = "右（sub=a）" if ln == "jz_r" else "左（sub=b）"
-                    out.append(f"p{p['page']} 列 {col['col']} {'、'.join(c['a'] for c in cs)}：只有{side}半边、整段阙文")
+                    keys = [c["a"] for c in cs]
+                    out.append((f"p{p['page']} 列 {col.get('col')} {'、'.join(keys)}：只有{side}半边、整段阙文", keys))
                 k += 1
     return out
+
+
+def half_jz_lacuna(char: dict) -> list[str]:
+    """`half_jz_lacuna_runs` 的说明部分。"""
+    return [d for d, _ in half_jz_lacuna_runs(char)]
 
 
 def stats(char: dict, cord: dict) -> dict:

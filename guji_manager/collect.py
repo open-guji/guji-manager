@@ -56,7 +56,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .swap import DIANBEN_ID, SITE_PENDING, chapter_of, parse_books
+from .swap import DIANBEN_ID, SITE_PENDING, chapter_of, parse_books, site_pending_url
 
 PLACEHOLDERS = ("□", "〓", "▣")
 FIG_SRC = "图片格"          # want 来源里带这个＝图片格人裁落 □（apply_edits 按它去掉阙文／猜字标记）
@@ -101,6 +101,42 @@ def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, s
             continue
         out["apply"].append((a, old, c, src))
     return out
+
+
+def reconcile_char_edits(doc: dict | None, apply: list[tuple], tag: str) -> tuple[dict | None, list[tuple], list[str], bool]:
+    """人裁落字撞上 ``NNN.char-edits.json`` 已登记的手改格（GM4 12-03 全唐文 040／047「龯」撞 QTW 手改「鉞」，local_check F-OV-15 拦「清单过期」）：
+    - 人裁（来源不是 AI）：人裁高于手改，同一提交把清单那条的 new 改成人裁字（同格多次改字合并成一条：old 取最早、new 取最新，F-OV-15 的规矩）；
+      改完 new＝old 的去掉这条；
+    - AI 裁定：手改高于 AI，这格不落（留在清单的手改字）。
+    返回 (改后的清单（None＝清空了，删文件）, 剩下要落的 apply, 说明, 清单改没改)。``doc`` 为 None（没有清单）原样返回。"""
+    if not doc or not doc.get("edits"):
+        return doc, apply, [], False
+    by = {e.get("anchor"): e for e in doc["edits"] if isinstance(e, dict)}
+    keep, notes, changed = [], [], False
+    drop: set[str] = set()
+    for x in apply:
+        a, _old, c, src = x[0], x[1], x[2], x[3]
+        e = by.get(a)
+        if e is None or e.get("new") == c:
+            keep.append(x)
+            continue
+        if str(src).startswith("AI"):
+            notes.append(f"AI 裁定 {a}「{c}」撞改字清单手改「{e.get('new')}」：手改高于 AI，不落")
+            continue
+        keep.append(x)
+        changed = True
+        if e.get("old") == c:
+            drop.add(a)
+            notes.append(f"人裁 {a}「{c}」＝改字清单原字：清单这条去掉")
+        else:
+            notes.append(f"人裁 {a}「{c}」覆盖改字清单手改「{e.get('new')}」：清单 new 跟改")
+            e["new"] = c
+            e["ref"] = (str(e.get("ref") or "") + f"；人裁「{c}」覆盖（{tag}）").lstrip("；")
+    if not changed:
+        return doc, keep, notes, False
+    out = dict(doc)
+    out["edits"] = [e for e in doc["edits"] if not (isinstance(e, dict) and e.get("anchor") in drop)]
+    return (out if out["edits"] else None), keep, notes, True
 
 
 def apply_edits(char: dict, edits: list[tuple]) -> dict:
@@ -257,12 +293,34 @@ def near_group_mates() -> dict[str, set[str]]:
         return {}
 
 
+#: 第二个独立证据里，「看图路」认的提示词版本（AI 看图判字，不是只读上下文）
+AI_VISION_VERS = ("vis-o1", "src-1")
+
+
+def second_evidence(ruling: dict | None) -> str:
+    """AI 判字有没有**第二个独立证据**（除了文意）：返回证据名（空串＝没有）。
+    ①``vision``：裁定本身是看图路（``prompt_ver`` 在 ``AI_VISION_VERS``），或带 ``ev``／``evidence`` 记了 vision（看图路与上下文盲判路各自判、同字）；
+    ②``search``：带检索出处（``ev`` 记了 search，或有 ``search``／``sources`` 字段，出处要点名具体书与页／卷）。
+    机器首选字、整理本字另算，不在这里（它们是 ``release_tier`` 里的 B 档）。"""
+    r = ruling or {}
+    if r.get("prompt_ver") in AI_VISION_VERS:
+        return "vision"
+    ev = r.get("ev") or r.get("evidence") or []
+    ev = [ev] if isinstance(ev, str) else list(ev)
+    if "vision" in ev:
+        return "vision"
+    if "search" in ev or r.get("search") or r.get("sources"):
+        return "search"
+    return ""
+
+
 def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], same=None,
                  groups: dict[str, set[str]] | None = None) -> str:
-    """放行档位（GM3 12-03 按用户定重定）：``A`` 纯文意组（己已巳、日曰；千干、未末 这类天然分不开的字按用户 12-03 同理加进
-    context_pairs 即可）同组；``B`` AI 字等于机器首选字或整理本字；``G`` AI 字与机器首选字或整理本字同属一个形近字组
-    （``groups``，缺省读 cv 登记表），按文意判；``C`` 其余（组外、与二者都无关），不放。
-    用户原则（12-03）：文意与刻形本该一致，不一致多半是切分问题或字磨损；落在同一形近字组里就按文意判，实在对不上的才让人看。"""
+    """放行档位（GM3 12-03 按用户「要有第二个独立证据」重定）：
+    ``B`` AI 字等于机器首选字或整理本字（两个来源一致，放）；
+    ``A`` 纯文意组（己已巳、日曰；图上分不开，没有别的证据可比，按文意放）里 AI 字与机器首选或整理本字同组；
+    ``G`` AI 字与机器首选或整理本字同属一个形近字组，但与二者都不同——AI 单独推翻两个来源，要有 ``second_evidence`` 才放；
+    ``C`` 其余（组外），不放。"""
     same = same or (lambda a, b: a == b)
     if (machine and same(ch, machine)) or (ref and same(ch, ref)):
         return "B"
@@ -277,13 +335,13 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None) -> str | None:
-    """AI 放行闸（GM3 12-03 重定，取代 12-01 的 5a 第②条与 12-02 早先版；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
+    """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
-    前提：①两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。
-    再看档位（``release_tier``）：A 纯文意组、B 等于机器首选或整理本字、G 与二者之一同属一个形近字组 → 放；C（与二者都无组关系）
-    → 不放，留网站人审（含 ref_gap：整理本无字且 AI 字不是机器首选、也不在机器首选同组）。
-    例外（任何档都不放，A 档除外）：按刻形记的字对（全唐文 32 对，``carve``，缺省读环境变量 ``GUJI_CARVE_PAIRS``）。
-    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字）；不给按字面比。"""
+    前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
+    B（等于机器首选或整理本字）放；A（纯文意组）放；G（形近字组内、但与二者都不同）须有第二个独立证据（看图路或检索出处，
+    ``second_evidence``）才放，没有就留网站人审；C（组外）不放。
+    任何档（A 除外）与按刻形记的字对（全唐文，``carve``，缺省读 ``GUJI_CARVE_PAIRS``）构成一对都不放。
+    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
@@ -298,8 +356,13 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     tier = release_tier(ch, machine, ref, pairs, same, groups)
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
-    if tier in ("A", "B", "G"):
+    if tier in ("A", "B"):
         return None
+    if tier == "G":
+        if second_evidence(r):
+            return None
+        return (f"AI 字「{ch}」与机器首选「{machine or '空'}」、整理本「{ref or '空'}」同属形近字组但与二者都不同，"
+                f"AI 单独推翻两个来源，没有第二个独立证据（看图路或检索出处），留人审")
     if not ref:
         return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap）"
     return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
@@ -974,7 +1037,7 @@ def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], b
 def live_pending(text_id: str, chapter: str) -> dict | None:
     """读者侧网站 ``/api/pending``：由条目现拼，只含开着、没落定的格。"""
     try:
-        with urllib.request.urlopen(SITE_PENDING.format(text_id=text_id, n=int(chapter)) + f"&x={int(time.time())}", timeout=30) as r:
+        with urllib.request.urlopen(site_pending_url(text_id, int(chapter)) + f"&x={int(time.time())}", timeout=30) as r:
             return json.load(r)
     except Exception:  # noqa: BLE001
         return None
@@ -1286,7 +1349,18 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             print(f"    {m}")
         info = {"landed": {}, "plan": {k: len(v) for k, v in plan.items()}}
         write_ledger(out, book, rev, meta, plan={k: len(v) for k, v in plan.items()}, want=len(want), n_ai=n_ai)
+        cef = vdir / f"{ch}.char-edits.json"
+        ce_doc = json.loads(cef.read_text(encoding="utf-8")) if cef.exists() else None
+        ce_new, plan["apply"], ce_notes, ce_changed = reconcile_char_edits(ce_doc, plan["apply"], f"collect {rev}")
+        for m in ce_notes:
+            print(f"    {m}")
+        notes += ce_notes
         if plan["apply"]:
+            if ce_changed:                         # 与落字同一提交（do_book 出错会 checkout 回去）
+                if ce_new is None:
+                    cef.unlink()
+                else:
+                    cef.write_text(json.dumps(ce_new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
             new_char = apply_edits(char, plan["apply"])
             exp = out / "export"
             exp.mkdir(parents=True, exist_ok=True)
@@ -1797,6 +1871,11 @@ def _cmd_collect(a) -> int:
         a.no_pull = True                       # 各册不再各拉一次
         info: dict = {}
         books = auto_books(ws, a.text_id, cursor, info)
+        skip = {v.strip() for it in os.environ.get("GUJI_COLLECT_SKIP_VOLS", "").split(";") if ":" in it
+                for t, vs in [it.split(":", 1)] if t.strip() == a.text_id for v in vs.split(",") if v.strip()}
+        if skip and any(b_ in skip for b_ in books):   # 册级临时排除（环境变量 书ID:册,册;书ID:册）；只在 auto 模式生效
+            print(f"（临时排除册 {sorted(b_ for b_ in books if b_ in skip)}：GUJI_COLLECT_SKIP_VOLS）")
+            books = [b_ for b_ in books if b_ not in skip]
         if not a.dry_run and not getattr(a, "child", False):
             a._inbox = {"seq": info.get("seq", 0), "cursor": cursor}
         if cursor is not None:

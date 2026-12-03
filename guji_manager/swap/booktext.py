@@ -778,6 +778,9 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
     ③ 旧锚是 NNb（劈开的后半）、新包把 NNa／NNb 合回了一格 NN：挂到 NN（11-17 全唐文 010 的 92:2:14b）。
     ④ 旧格是整列末尾多出来、被删掉的格（列框钉后少一格，如殿本 82:147:3:9）：标点的校验字 ＝ 同列前一旧格在新版对应的末格的字
        （字序按图改过、整体前移了一格）→ 挂到那个新末格（12-03 82 册 147:3）。
+    ⑧ 旧锚是劈开的 NNa／NNb、对照表（按 u）已把它指到合回的新格 NN，只是校验字变了：挂到 NN、刷新校验字。
+    ⑤ 被删格后的 after 断段、前一真格后已有断段：重复，去掉；⑦ 前一真格后还没有：挂到前一真格之后（两者间旧格全被删，读序位置不变）。
+    ⑨ 被删格上的 after 句读、这格的 u 已并进前一真格（残片并入）且两者间旧格全被删：挂到那格之后。
     迁之前核新文本里真有这个锚点、且字对得上；核不过的仍留在 left（人工清单）。
     返回 (剩下的 left, 已迁清单[(层, 条目, 旧锚, 新锚, 新校验字, 情形)])。就地改 punct。"""
     if not punct or not left:
@@ -800,6 +803,12 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, m.group(1)
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, m.group(1), "□识出字")); continue
+        if "ANCHOR_MISS" in why and new and new in slots and old not in slots and old[-1:] in ("a", "b") and old[:-1] == new:
+            # ⑧ 旧格是劈开的 NNa／NNb、新包合回一格 NN，对照表（按 u）已给出新锚 NN，只是校验字变了（申→神）：
+            #    标点挂到 NN，校验字刷成新格的字（读序不变；12-03 全唐文 039 #704 21:3:14a 申＋才→神）
+            p["anchor"], p["pre_char"] = new, slots[new]
+            restamp_punct(p, a2u)
+            done.append((layer, ent, old, new, slots[new], "劈开的格按u合回一格")); continue
         if "ADD_DEL" in why and not new and old not in slots:
             cands = sorted((a for a in slots if a.startswith(old) and len(a) == len(old) + 1 and a[-1].isalpha()), key=lambda a: a[-1])
             if cands:
@@ -827,9 +836,25 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
             if _col_lone_deleted(rows, old):
                 drop_idx.add(i)        # 标题锚在孤立的被删格（版框认成字）上：同列没有紧随其后的旧格可挂，去掉（12-03 全唐文 057:90:9:1）
                 done.append((layer, ent, old, "", "", "孤立删格上的标题去掉")); continue
+        if not new and old not in slots and p.get("kind") == "point" and p.get("pos") == "after" and rows:
+            a = _prev_over_deleted(rows, old, slots)
+            into = _into_u(rows, old)
+            if a and into is not None and a2u.get(a) == into \
+                    and not any(x.get("kind") == "point" and x.get("pos") == "after" and x.get("anchor") == a for x in ps):
+                # ⑨ 被删格的 u 并进了前一真格（残片并入，guji uid retire-into），两者之间没有活格：句读挂到并入的那格之后
+                #    （读序位置不变；前一真格后已有句读的留人工；12-03 全唐文 047 #5029 140:8:11b → 140:8:10 麄）
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "残片并入前一格，句读跟过去")); continue
         if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and _prev_has_break(ps, old, slots):
             drop_idx.add(i)            # ⑤ 被删的格（如版框认成字）后的断段，前一个真格后已有断段：重复，去掉（12-03 全唐文 040:86:9:1）
             done.append((layer, ent, old, "", "", "删格后断段重复去掉")); continue
+        if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and rows:
+            a = _prev_over_deleted(rows, old, slots)
+            if a:                      # ⑦ 被删格后的断段、前一个真格后还没有断段：挂到前一个真格之后（读序上同一位置；12-03 全唐文 030:92:2:3、153:1:10）
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "删格后断段挂前一真格")); continue
         rest.append(row)
     if drop_idx:
         punct["punctuations"] = [x for j, x in enumerate(ps) if j not in drop_idx]
@@ -862,15 +887,43 @@ def _next_after_delete(rows: list, old: str, slots: dict) -> str | None:
 
 
 def _prev_has_break(ps: list, old: str, slots: dict) -> bool:
-    """⑤ 的判定：按（页,列,格）序，新文本里 old 之前最近的格上已有 after 断段。"""
-    def key(a):
-        m = re.match(r"^(-?\d+):(-?\d+):(-?\d+)", a)
-        return tuple(int(x) for x in m.groups()) if m else None
-    ko = key(old)
+    """⑤ 的判定：按（页,列,格,劈格后缀）序，新文本里 old 之前最近的格上已有 after 断段。"""
+    ko = _cell_key(old)
     if not ko:
         return False
-    prev = max((a for a in slots if (k := key(a)) and k < ko), key=key, default=None)
+    prev = max((a for a in slots if (k := _cell_key(a)) and k < ko), key=_cell_key, default=None)
     return bool(prev) and any(x.get("kind") == "break" and x.get("pos") == "after" and x.get("anchor") == prev for x in ps)
+
+
+def _cell_key(a: str):
+    """读序键（页, 列, 格, 劈格后缀）：NN < NNa < NNb < NN+1。原先不带后缀，NNa 与 NNb 同键，⑦ 会越过还活着的 NNa（12-03 047:140:8:11a/11b）。"""
+    m = re.match(r"^(-?\d+):(-?\d+):(-?\d+)([a-z]*)$", str(a))
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)) if m else None
+
+
+def _into_u(rows: list, old: str) -> int | None:
+    """⑨ 的判定：对照表里 old 这行写着「并入 uN」（身份账 retire-into）就返回 N。"""
+    for r in rows:
+        if r.get("old") == old:
+            m = re.search(r"并入 u(\d+)", r.get("note") or "")
+            return int(m.group(1)) if m else None
+    return None
+
+
+def _prev_over_deleted(rows: list, old: str, slots: dict) -> str | None:
+    """⑦ 的判定：新文本里读序在 old 之前最近的格（同页），且两者之间的旧格在新版全都被删（中间没有活下来的字），返回它。"""
+    ko = _cell_key(old)
+    if not ko:
+        return None
+    prev = max((a for a in slots if (k := _cell_key(a)) and k < ko and k[0] == ko[0]), key=_cell_key, default=None)
+    if not prev:
+        return None
+    kp = _cell_key(prev)
+    for r in rows:
+        k = _cell_key(r.get("old") or "")
+        if k and kp < k < ko and r.get("new"):
+            return None
+    return prev
 
 
 def _tail_after_delete(rows: list, old: str, slots: dict, pre_char) -> str | None:

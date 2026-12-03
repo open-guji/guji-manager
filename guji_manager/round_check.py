@@ -13,6 +13,8 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
        - 按 `pending_reason` 计数（同出单判法 `review/reasons`）→ pending_by_reason.tsv
   7. 空跑检查：候选包与 main 各步产物 manifest 一字不差（存包前一页都没重跑、旧包换名）→ 不能标 main
   8. summary.json：以上各项的结论与数，外加可复现用的中心库 rev、字形库刻例数指纹
+  9. `--body`（缺省关）：按册配置 `page_kinds` 扣掉非正文页（roster 职名、table 表格、cover 书衣），
+     另出正文口径 `pending_body`（正文格、正文待审、正文放行率、扣掉的页）；缺省口径 `pending` 一字不变（GM1／GM2 12-03，Book 定）
 
 只读：不推库、不标 main、不存包。
 
@@ -295,6 +297,45 @@ def layer_rows(facts: dict[str, dict], cfg: LayerConfig, lib: Counter, sets=None
     return rows
 
 
+# ── 正文口径（--body）──
+def nonbody_pages(book: str, yaml_path: Path | None = None) -> tuple[dict[str, str], str]:
+    """册配置的非正文页 {页号(不带前导 0): 页型} 与出处。缺省读工作区 `books/<册>.yaml`（`guji db sync` 拉下的那份）。"""
+    from .pending_stats import nonbody_of_yaml
+    if yaml_path is None:
+        from ._cv import books_dir
+        bd = books_dir()
+        if bd is None:
+            raise FileNotFoundError("没设 GUJI_WORKSPACE，找不到册配置")
+        yaml_path = Path(bd) / f"{book}.yaml"
+    nb = nonbody_of_yaml(Path(yaml_path).read_text(encoding="utf-8"))
+    return {str(int(k)): v for k, v in nb.items()}, str(yaml_path)
+
+
+def body_counts(products: Path, book: str, nonbody: dict[str, str]) -> dict:
+    """扣掉非正文页后的正文格数、正文待审数（口径同 `pending_facts`：非 excluded 格；待审＝admit 假）。"""
+    root = Path(products) / book
+    cells = pend = nb_cells = nb_pend = 0
+    pages: set[str] = set()
+    for sa in _layer(root, "seed_admit"):
+        for col in sa.get("columns") or []:
+            for c in col.get("chars") or []:
+                if c.get("channel") == "excluded":
+                    continue
+                parts = str(c.get("id", "")).split(":")
+                pg = str(int(parts[1])) if len(parts) > 1 and parts[1].isdigit() else None
+                p = not c.get("admit")
+                if pg in nonbody:
+                    nb_cells += 1
+                    nb_pend += p
+                    pages.add(pg)
+                else:
+                    cells += 1
+                    pend += p
+    rate = round(1 - pend / cells, 6) if cells else None
+    return {"cells": cells, "total": pend, "pass_rate": rate, "nonbody_cells": nb_cells, "nonbody_pending": nb_pend,
+            "nonbody_pages": sorted(pages, key=int)}
+
+
 # ── pending_reason 计数 ──
 def reason_counts(products: Path, book: str, ids: list[str]) -> list[dict]:
     """这些待审格按出单判法（`review/reasons.reasons_for_pending`，带本机字形库算刻例数）的 pending_reason 计数。"""
@@ -417,7 +458,9 @@ def _central_rev() -> int | None:
 
 def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger: Path | None = None,
         ledger_book: str = "", ledger_src: str = "", allow: Path | None = None, pages: str | None = None,
-        cfg: LayerConfig | None = None, keep_packs: bool = False, overrides: dict | None = None) -> dict:
+        cfg: LayerConfig | None = None, keep_packs: bool = False, overrides: dict | None = None,
+        body: str | None = None) -> dict:
+    """`body`：None＝不算正文口径（缺省）；"auto"＝读工作区册 yaml；别的值＝册 yaml 路径。"""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     ws = str(Path(ws).resolve())
@@ -495,6 +538,12 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
         s["pending_reason_error"] = f"{type(e).__name__}: {e}"[:300]
     s["pending"] = {"cells": n_cells, "total": len(rows), "by_layer": {k: by_layer.get(k, 0) for k in LAYERS},
                     "by_reason": by_reason}
+    if body:
+        try:
+            nb, src = nonbody_pages(book, None if body == "auto" else Path(body))
+            s["pending_body"] = {**body_counts(pc_dir, book, nb), "page_kinds_src": src}
+        except Exception as e:  # noqa: BLE001 —— 正文口径是附带的，算不出不挡收轮
+            s["pending_body"] = {"error": f"{type(e).__name__}: {e}"[:300]}
     s["pass"] = (not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
                  and not s.get("unchanged"))   # 候选与 main 一字不差＝空跑换名，不许标 main
     s["secs"] = round(time.time() - t0, 1)
@@ -530,6 +579,7 @@ def verdict_line(s: dict) -> str:
             f"已知未清 {g['n_known']} 列其中未挂台账 {g['n_unregistered']}）"
             f"｜premain {'命中 ' + str(p['hits']) + ' 条（' + str(p['cols']) + ' 列）' if p['hits'] else '过'}"
             f"｜待审 {ps['total']}/{ps['cells']}（{lay or '无'}）"
+            + (f"｜正文待审 {pb['total']}/{pb['cells']}" if (pb := s.get("pending_body") or {}).get("cells") is not None else "")
             + (f"｜放行字变 {fl.get('放行字变', 0)}、admit→review {fl.get('admit→review', 0)}、review→admit {fl.get('review→admit', 0)}"
                if df else "")
             + (f"｜人裁掉格 {s['human_lost']}" if s.get("human_lost") else "")
@@ -540,7 +590,7 @@ def verdict_line(s: dict) -> str:
 # ── 收一批：把任务库里多条 roundcheck 单的结果合成一份 ──
 SUMMARY_COLS = ["册", "任务", "状态", "候选包", "main", "结论", "gate", "回退列", "新页级错", "已知未清", "未挂台账",
                 "premain命中", "premain列", "全册格", "待审", *LAYERS, "main待审", "放行字变", "admit→review", "review→admit",
-                "人裁翻转", "人裁掉格", "空跑", "改字可疑", "中心库rev", "字形库指纹"]
+                "人裁翻转", "人裁掉格", "空跑", "改字可疑", "中心库rev", "字形库指纹", "正文格", "正文待审"]
 
 
 def summary_row(job: dict, s: dict | None) -> dict:
@@ -558,6 +608,8 @@ def summary_row(job: dict, s: dict | None) -> dict:
                 "review→admit": fl.get("review→admit", 0), "人裁翻转": fl.get("admit→human", 0) + fl.get("review→human", 0),
                 "人裁掉格": s.get("human_lost"), "空跑": "是" if s.get("unchanged") else "", "改字可疑": (s.get("admit_changed") or {}).get("suspect"),
                 "中心库rev": s.get("central_rev"), "字形库指纹": (s.get("glyph_lib") or {}).get("sha")})
+    if (pb := s.get("pending_body")) and "cells" in pb:      # 跑了 --body 才有；没跑留空
+        row.update({"正文格": pb["cells"], "正文待审": pb["total"]})
     return row
 
 
@@ -616,6 +668,9 @@ def add_parser(sub) -> None:
     p.add_argument("--out", default="", help="输出目录（缺省 ./round-check/<册>）")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VAL",
                    help="覆盖 workspace.yaml round_check 段（可多次）：seg_defect=true、order=seg,group,lib、cov_min=0.9、lib_min=5")
+    p.add_argument("--body", nargs="?", const="auto", default=None, metavar="册YAML",
+                   help="另算正文口径：按册配置 page_kinds 扣非正文页（roster／table／cover），出 pending_body；"
+                        "不给路径读工作区 books/<册>.yaml。缺省不算，原口径不变")
     p.add_argument("--keep-packs", action="store_true", help="留下取到 <out>/_m、_c 的两份包（缺省做完删）")
     p.add_argument("--job", action="store_true", help="任务单用：结论只看 summary.json，挡了也退出 0")
     p.add_argument("--collect", default="", help="不跑检查，把任务库里这些 roundcheck 单的结果收成一份：12,13,20-40")
@@ -658,7 +713,7 @@ def cmd(args) -> None:
             ledger = Path(args.ledger)
     s = run(book, ws=ws, out=out, pack=args.pack, main=args.main, ledger=ledger, ledger_book=args.ledger_book,
             ledger_src=src, allow=Path(args.allow) if args.allow else None, pages=args.pages or None,
-            keep_packs=args.keep_packs, overrides=overrides)
+            keep_packs=args.keep_packs, overrides=overrides, body=args.body)
     print(verdict_line(s))
     raise SystemExit(0 if (args.job or s["pass"]) else 3)
 

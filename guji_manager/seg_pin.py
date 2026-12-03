@@ -20,6 +20,15 @@
     --ys 12,140,268,…      整列按这些格线重排成 len-1 个正文格（覆盖起稿）
 
 夹注格（同格号 a/b 两半）只能挪、删、整体插；拆／并碰到夹注格就报错，请改用 --ys 或手写。
+
+`--move` 的格号可带范围和半边（ZM 12-03，殿本 35:165:8 夹注右行被列窗截半）：
+
+    --move 7a.x1=455       只挪第 7 格夹注右行（a）的右沿，左行（b）不动
+    --move 7-11a.x1=455    第 7 到 11 格的 a 半一起挪（范围里的正文格跳过，一格 a 都没有才报错）
+    --move 7-11.y1=…       范围不带半边＝整组都挪（同单格）
+
+手改 items.jsonl 后先跑 `guji seg pins-lint`（`lint_item`）：格式（cv `check_manual_cells`）之外，查 a 在 b 右、
+格号自上而下、格框叠上（提示），写钉子时也照查（只提示，不挡）。
 """
 from __future__ import annotations
 
@@ -124,8 +133,20 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
         k, _, v = rest.partition("=")
         if k not in ("y0", "y1", "x0", "x1"):
             raise PinError(f"--move 只认 y0／y1／x0／x1：{arg}")
-        for c in groups[_find(groups, int(s))]:
-            c[k] = float(v)
+        lo, hi, sub = parse_slot_ref(s)
+        try:
+            val = float(v)
+        except ValueError:
+            raise PinError(f"--move 的值不是数：{arg}") from None
+        idx = [_find(groups, n) for n in range(lo, hi + 1)]
+        hit = 0
+        for i in idx:
+            for c in groups[i]:
+                if sub is None or (c.get("sub") or "") == sub:
+                    c[k] = val
+                    hit += 1
+        if sub is not None and not hit:
+            raise PinError(f"--move {arg}：第 {s[:-1]} 格里没有夹注 {sub} 半（正文格不分 a／b）")
     elif op == "insert-after":
         s, _, span = arg.partition("@")
         y0, _, y1 = span.partition(":")
@@ -141,6 +162,84 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
         if not (c["y0"] < c["y1"] and c["x0"] < c["x1"]):
             raise PinError(f"编辑 {op} {arg} 后第 {c['slot']} 格框不对：{c}")
     return out
+
+
+def parse_slot_ref(s: str) -> tuple[int, int, str | None]:
+    """`7`／`7a`／`7-11`／`7-11b` → (起, 止, 半边或 None)。"""
+    import re
+    m = re.fullmatch(r"\s*(\d+)(?:-(\d+))?([ab])?\s*", s)
+    if not m:
+        raise PinError(f"格号写成 7、7a、7-11 或 7-11a（收到 {s!r}）")
+    lo = int(m.group(1))
+    hi = int(m.group(2)) if m.group(2) else lo
+    if hi < lo:
+        raise PinError(f"格号范围要前小后大：{s}")
+    return lo, hi, m.group(3)
+
+
+#: 格号与 y 顺序相反超过这么多 px 才算排反（斜字、抬头会有小幅错位）。
+LINT_ORDER_PX = 40.0
+
+
+def lint_cells(cells: list[dict]) -> tuple[list[str], list[str]]:
+    """格表的结构检查（cv `check_manual_cells` 只查单格格式，这里查格与格之间）→ (错, 提示)。
+
+    口径按中心库现有钉子定（12-03 四书 926 条）：格号可以不从 1 起、可以跳号（只钉了一段）；夹注可以只有一半
+    （单行小注）；kind 可以是 char 带 sub；坐标可以略为负（列窗外）。这些都**不报**。报错的只有确定写坏了的：
+    坐标不是有限数；同一格 a、b 都在却 a 在左（a 是右行，列图 x 大）；格号顺序与 y 顺序相反超过 `LINT_ORDER_PX`。不同格的框叠上只提示（现有钉子里有有意叠的，如全唐文 027:1:5）。"""
+    import math
+    errs: list[str] = []
+    hints: list[str] = []
+    for c in cells:
+        for k in ("x0", "x1", "y0", "y1"):
+            v = c.get(k)
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v):
+                errs.append(f"第 {c.get('slot')}{c.get('sub') or ''} 格 {k}={v!r} 不是数")
+    if errs:
+        return errs, hints
+    groups = sorted(_groups(cells), key=lambda g: int(g[0]["slot"]))
+    tops = [min(c["y0"] for c in g) for g in groups]
+    for g, t0, t1 in zip(groups[1:], tops, tops[1:]):
+        if t1 < t0 - LINT_ORDER_PX:
+            errs.append(f"第 {g[0]['slot']} 格在上一格上面（格号要自上而下）")
+    for g in groups:
+        s = g[0]["slot"]
+        a = [c for c in g if (c.get("sub") or "") == "a"]
+        b = [c for c in g if (c.get("sub") or "") == "b"]
+        if len(a) == 1 and len(b) == 1 and (a[0]["x0"] + a[0]["x1"]) / 2 <= (b[0]["x0"] + b[0]["x1"]) / 2:
+            errs.append(f"第 {s} 格 a 在 b 左边（a 是夹注右行，列图 x 要大）")
+    # 不同格号的两框真叠上（x、y 都交）才算交叠：职名页一列里人名、官衔左右错开，y 交而 x 不交是常态
+    for i, p in enumerate(cells):
+        for q in cells[i + 1:]:
+            if int(p["slot"]) == int(q["slot"]):
+                continue
+            ov_y = min(p["y1"], q["y1"]) - max(p["y0"], q["y0"])
+            ov_x = min(p["x1"], q["x1"]) - max(p["x0"], q["x0"])
+            if ov_y > 1.0 and ov_x > 1.0:
+                hints.append(f"第 {p['slot']}{p.get('sub') or ''} 格与第 {q['slot']}{q.get('sub') or ''} 格框叠上 "
+                             f"{ov_y:.0f}px 高")
+    return list(dict.fromkeys(errs)), list(dict.fromkeys(hints))
+
+
+def lint_item(item: dict) -> tuple[list[str], list[str]]:
+    """一条钉子 → (错, 提示)。错＝格表写坏了（`lint_cells`）；提示＝小交叠、没记上游底（`seg pins-stale` 判不了）
+    之类不挡用但该知道的。手改 items.jsonl 后用 `guji seg pins-lint` 跑。"""
+    cells = (item.get("expected") or {}).get("cells")
+    if not isinstance(cells, list) or not cells:
+        return ["expected.cells 为空"], []
+    try:
+        ok = all(isinstance(c, dict) and int(c["slot"]) == c["slot"] for c in cells)
+    except (KeyError, TypeError, ValueError):
+        ok = False
+    if not ok:
+        return ["cells 里有不是对象、缺 slot 或 slot 不是整数的格"], []
+    errs, hints = lint_cells(cells)
+    basis = (item.get("input") or {}).get("column_basis") or {}
+    if not basis:
+        hints.append("没记上游底 column_basis（seg pins-stale 判不了；有产物时用 guji seg pin <列> --write 重写一次会补上）")
+    elif not basis.get("geom"):
+        hints.append("上游底没有 geom（老钉子，seg pins-backfill-geom 补）")
+    return errs, hints
 
 
 def _span(cs: list[dict], slot: int) -> tuple[float, float]:

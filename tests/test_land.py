@@ -638,3 +638,105 @@ def test_human_deduct_union_recheck_never_deducted(tmp_path):
     st = _store(tmp_path, [_cell("1:1:1")])
     keep, drop = land.human_deduct(st, [{**_cell("2:2:2"), "recheck": True}], {"2:2:2"}, human_us={7}, us_of={"2:2:2": 7})
     assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
+
+
+def test_text_plan_reports_structure_change(tmp_path, monkeypatch):
+    """包与 book-text 格号不同（增删格）：按格号自对自的计划看不出，计划带 structure，land --text-apply 要落（GM4 12-03 030 b14）。"""
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old = _char([("1:1:1", "甲"), ("1:1:2", "乙"), ("1:1:3", "卜")])
+    new = _char([("1:1:1", "甲"), ("1:1:2", "乙")])
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(new), encoding="utf-8")
+    monkeypatch.setattr(B, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    assert plan["n"] == 0 and plan["structure"] == 1
+    assert land.text_left_status(plan) == "未落"
+    assert land.text_left_status({**plan, "apply": {"status": "pushed"}}) is None
+    assert land.text_left_status({"n": 0, "structure": 0}) is None
+
+
+def test_text_plan_half_jz_lacuna_needs_pending(tmp_path, monkeypatch):
+    """单边夹注整段阙文（导出器只提示，GM4 12-03 全唐文 039:66:6:1a）：格在待审条目里照常计划，不在的拦下。"""
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old = _char([("1:1:1", "甲"), ("1:1:2a", "□"), ("1:1:3", "乙")])
+    new = _char([("1:1:1", "甲"), ("1:1:2a", "□"), ("1:1:3", "乙")])
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(new), encoding="utf-8")
+    monkeypatch.setattr(B, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    assert plan["status"] == "blocked" and "1:1:2a" in plan["why"]
+    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={"1:1:2a": {"cell": "1:1:2a"}}, export=exp)
+    assert plan["status"] == "planned" and len(plan["half_jz_pending"]) == 1
+
+
+def _pages_doc(pages):
+    """{页: [(格, 字, u)]} → char；cord 同页同格给框。"""
+    ch = {"version": "1", "u_max": 0, "pages": [{"page": p, "columns": [{"col": 1, "cells": [{"a": a, "c": c, "u": u} for a, c, u in cs]}]}
+                                              for p, cs in pages.items()]}
+    cd = {"pages": [{"page": p, "columns": [{"col": 1, "cells": [{"a": a, "box": [0, 0, 1, 1]} for a, _, _ in cs]}]} for p, cs in pages.items()]}
+    return ch, cd
+
+
+def test_restrict_export_only_pages(tmp_path, monkeypatch):
+    """--only-pages（GM2 12-03 全唐文对齐 main 切分）：范围内页取包、范围外页整页换回 book-text 现行；旧 u 照留不算作废。"""
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old_ch, old_cd = _pages_doc({1: [("1:1:1", "升", 1)], 2: [("2:1:1", "甲", 2), ("2:1:2", "乙", 3)]})
+    new_ch, new_cd = _pages_doc({1: [("1:1:1", "𦫵", 1)], 2: [("2:1:1", "甲", 4)]})
+    new_ch["u_retired"] = [{"u": 2, "gone": True}, {"u": 3, "gone": True}, {"u": 9, "gone": True}]
+    new_ch["u_max"] = 4
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(new_ch), encoding="utf-8")
+    (exp / "001.cord.json").write_text(json.dumps(new_cd), encoding="utf-8")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old_ch if rel.endswith(".char.json") else old_cd)
+    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="t", chapter="001", pages={2})
+    ch = json.loads((out / "001.char.json").read_text(encoding="utf-8"))
+    cells = {a: (x["c"], x["u"]) for a, x in B._chars(ch)}
+    assert cells == {"1:1:1": ("升", 1), "2:1:1": ("甲", 4)}            # 第 1 页的异体差不落；第 2 页按包
+    assert [r["u"] for r in ch["u_retired"]] == [2, 3, 9]
+    cd = json.loads((out / "001.cord.json").read_text(encoding="utf-8"))
+    assert [p["page"] for p in cd["pages"]] == [1, 2] and len(cd["pages"][1]["columns"][0]["cells"]) == 1
+    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="t", chapter="001", pages={1})
+    ch = json.loads((out / "001.char.json").read_text(encoding="utf-8"))
+    assert {a: x["c"] for a, x in B._chars(ch)} == {"1:1:1": "𦫵", "2:1:1": "甲", "2:1:2": "乙"}
+    assert [r["u"] for r in ch["u_retired"]] == [9]                      # 第 2 页旧 u 2、3 还在用
+    assert json.loads((exp / "001.char.json").read_text(encoding="utf-8"))["pages"][1]["columns"][0]["cells"][0]["u"] == 4   # 原导出不动
+
+
+def test_restrict_export_refuses_u_moved_across_pages(tmp_path, monkeypatch):
+    import pytest
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old_ch, old_cd = _pages_doc({1: [("1:1:1", "甲", 1)], 2: [("2:1:1", "乙", 2)]})
+    new_ch, new_cd = _pages_doc({1: [("1:1:1", "甲", 1), ("1:1:2", "乙", 2)], 2: []})
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(new_ch), encoding="utf-8")
+    (exp / "001.cord.json").write_text(json.dumps(new_cd), encoding="utf-8")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old_ch if rel.endswith(".char.json") else old_cd)
+    with pytest.raises(SystemExit, match="u2"):
+        T.restrict_export(exp, book_text=tmp_path / "bt", text_id="t", chapter="001", pages={1})
+
+
+def test_parse_pages():
+    from guji_manager import land_text as T
+    assert T.parse_pages("176") == {176}
+    assert T.parse_pages("47,80") == {47, 80}
+    assert T.parse_pages("10-12，15") == {10, 11, 12, 15}

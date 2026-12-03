@@ -286,6 +286,39 @@ def apply_changes(ws: Path, book: str, *, data: Path, text_id: str, chapter: str
     return out
 
 
+def uid_gate(data: Path, text_id: str, chapter: str, work: P.ItemStore, *, central: bool = True) -> list[dict]:
+    """落地前核这次要追加的条目行：开着且带 u 的，u 要在**中心库**身份账里、且该格号现指这个 u（ZM 12-03；判法见
+    ``datastore.pending_u_gate``）。连不上中心库时退回本机账核（推库时 import_scans 还会按中心账再核一遍）。
+    没带 u 的条目（殿本无 u 四格等）不核。→ 问题清单，空＝过。"""
+    from .datastore import pending_u_gate as G
+    rows = [r for r in G.latest_rows(work.pending).values()
+            if r.get("state") == "open" and isinstance(r.get("u"), int) and not isinstance(r.get("u"), bool)]
+    if not rows:
+        return []
+    where = f"{text_id}/{chapter}"
+    if central:
+        try:
+            from .datastore.connect import connect
+            ws_name = str(json.loads((Path(data) / ".central-state.json").read_text(encoding="utf-8"))["ws"])   # workcopy.STATE
+            conn = connect()
+            try:
+                cur = conn.cursor()
+                lrel = G.ledger_rel_for(str(chapter), G.central_ledger_rels(cur, ws_name))
+                if lrel is None:
+                    return []                              # 中心库没有这册的账：推库闸同样不核
+                return G.audit(rows, G.central_ledger(cur, ws_name, lrel), where=where)
+            finally:
+                conn.close()
+        except (Exception, SystemExit) as e:               # noqa: BLE001  连不上库／没令牌／没状态文件：退回本机账
+            print(f"⚠ {where} 连中心库取身份账没成（{type(e).__name__}: {e}），按本机账核格号", file=sys.stderr)
+    uid_dir = Path(data) / "feedback" / "uid"
+    rels = [f"{G.UID_DIR}{f.name}" for f in uid_dir.glob("*.jsonl")] if uid_dir.is_dir() else []
+    lrel = G.ledger_rel_for(str(chapter), rels)
+    if lrel is None:
+        return []
+    return G.audit(rows, G.parse_ledger((Path(data) / lrel).read_text(encoding="utf-8").splitlines()), where=where)
+
+
 def landed_path(ws: Path, book: str) -> Path:
     return ws / "reports" / book / "_land" / "landed.json"
 
@@ -351,6 +384,12 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
         if not APPLY_READY:
             raise SystemExit("✗ --apply 暂不开放：卡片字段还有没并进条目 doc 的步（见 land_enrich.PENDING_STEPS）")
         if out["changed"]:
+            from .datastore import pending_u_gate as G
+            bad = uid_gate(data, text_id, chapter, plan["_store"])
+            if bad:
+                out["uid_gate"] = bad
+                if not G.allowed():
+                    raise SystemExit(f"✗ {book} " + G.message(bad))
             out.update(apply_changes(ws, book, data=data, text_id=text_id, chapter=chapter, work=plan["_store"],
                                      sprites=list((res or {}).get("sprites") or []), files_dir=files_dir, sync=sync))
         f = landed_path(ws, book)
@@ -362,11 +401,11 @@ def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: fl
     """发站后从读者侧看：网站 ``/api/pending`` 取得到这一章（由条目现拼，只含开着、没落定的格，数目不必等于本地条目数，所以不比格数）。"""
     import time
     import urllib.request
-    from .swap import SITE_PENDING
+    from .swap import site_pending_url
     end = time.time() + minutes * 60
     while True:
         try:
-            with urllib.request.urlopen(SITE_PENDING.format(text_id=text_id, n=n) + f"&x={int(time.time())}", timeout=30) as r:
+            with urllib.request.urlopen(site_pending_url(text_id, n) + f"&x={int(time.time())}", timeout=30) as r:
                 if isinstance(json.load(r).get("cells"), list):
                     return True
         except Exception:  # noqa: BLE001
@@ -627,6 +666,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--text", action="store_true", help="对账后算 book-text 计划：包放行字与 book-text dev 逐格比（只读，出 reports/<册>/_land/text-plan.tsv）")
     p.add_argument("--text-apply", action="store_true", help="计划里有字要改的册写回 book-text（独立 worktree、local_check、推 dev；1.x 开 PR）；隐含 --text")
     p.add_argument("--book-text", help="book-text 仓目录（--text 用）")
+    p.add_argument("--only-pages", help="--text／--text-apply 只看这几页（如 176、47,80、10-12；一次一册）：范围外整页按 book-text 现行，包与文本的其余差异不落")
     p.add_argument("--clean-products", action="store_true", help="每册收完连 products/<册>（取来的包产物）也清；只在确认包已存 R2（★main）时用")
     p.add_argument("--disk-report", action="store_true", help="只列工作区／数据目录／book-text 各项占多大、哪些能删，不动任何东西")
     p.add_argument("--keep-files", action="store_true", help="每册收完不清 _packs／导出／单格图（缺省清，盘紧的执行机用）")
@@ -665,21 +705,38 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
     if not a.book_text:
         raise SystemExit("✗ --text 要 --book-text <book-text 仓>")
     by = {r["book"]: r for r in results}
+    pages = T.parse_pages(a.only_pages) if getattr(a, "only_pages", None) else None
+    if pages and len(books) != 1:
+        raise SystemExit("✗ --only-pages 一次只对一册")
     for b in books:
         ch = chapter_of(b)
         store = P.ItemStore.open(data_dir(ws), a.text_id, ch)
         exp = T.refresh_export(ws, b, chapter=ch, book_text=Path(a.book_text), text_id=a.text_id)
+        if pages:
+            exp = T.restrict_export(exp, book_text=Path(a.book_text), text_id=a.text_id, chapter=ch, pages=pages)
+            print(f"{b}\ttext\t只看第 {sorted(pages)} 页：范围外整页按 book-text 现行（--only-pages）")
         plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp)
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}
-        print(f"{b}\ttext\t{plan.get('status')}\t改 {plan.get('n', '-')} 格 {plan.get('counts', '')}\t{plan.get('table', plan.get('why', ''))}")
+        print(f"{b}\ttext\t{plan.get('status')}\t改 {plan.get('n', '-')} 格 {plan.get('counts', '')}"
+              + (f"\t格号与 book-text 不同 {plan['structure']} 格（按格级对照表换包）" if plan.get("structure") else "")
+              + f"\t{plan.get('table', plan.get('why', ''))}")
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)
-        if a.text_apply and plan.get("n"):
+        if a.text_apply and (plan.get("n") or plan.get("structure")):
             res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp,
                                note=f"{b} land：包放行字写回文本（{plan['counts']}）")
             r["text"]["apply"] = res
             print(f"  {b} book-text 落文本：{res.get('status')} {res.get('why', '')} {res.get('commit', '')}")
+
+
+def text_left_status(text: dict | None) -> str | None:
+    """land 的文本一步：包和 book-text 不一致（有字要改或格号不同）却没落成，返回原因；一致或已落返回 None。"""
+    t = text or {}
+    if not (t.get("n") or t.get("structure")):
+        return None
+    st = (t.get("apply") or {}).get("status")
+    return None if st in ("pushed", "committed", "pr-needed", "pr-opened") else (st or "未落")
 
 
 def disk_report(ws: Path, book_text: str | None) -> None:
@@ -748,7 +805,10 @@ def cmd_land(a) -> int:
             for b in books:
                 clean_book(ws, b, a.clean_products)
     changed = [r["book"] for r in results if r["changed"]]
-    print(json.dumps({"changed": changed, "unchanged": [r["book"] for r in results if not r["changed"]]}, ensure_ascii=False))
+    # 文本没跟上包的册（格号不同或有字要改，却没落成／没开 --text-apply）：swap 不能把它记成 fresh
+    text_left = {r["book"]: text_left_status(r.get("text")) for r in results if text_left_status(r.get("text"))}
+    print(json.dumps({"changed": changed, "unchanged": [r["book"] for r in results if not r["changed"]],
+                      **({"text_left": text_left} if text_left else {})}, ensure_ascii=False))
     if a.apply and changed and not a.no_publish:
         from .swap import publish_batch, vol_no
         print(f"发站：{len(changed)} 册（{','.join(changed)}）排队等发站空闲、发完还要核线上，可能要几十分钟，期间没有输出是正常的；每册发完会打结论",

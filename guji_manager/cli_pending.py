@@ -11,6 +11,7 @@
     guji pending reconcile vol04 --sheet <新出的 pending.json> [--fps <格号→指纹.json>] --src rev:<rev> -w <工作区>
                                                                   # 机器一轮：按新单逐格比，只动有变化的条目
     guji pending cands vol04 --cards <vol04.cards.cands.json> -w <工作区>   # 把 `guji audit cands` 的候选列表 cands/1 并进开着的条目（只追加新 ver）
+    guji pending notes vol04 -w <工作区> [--dry-run]              # 按（册，u）把中心库 ai_notes 的 AI 摘要重挂到开着的条目（notes 后写、没再 land 的册）
     guji pending audit vol04 -w <工作区> [--sheet <候选单.json>] [--norm <码位归一.json>]
                                                                   # 单子体检：不该进判字单的格（机器无字当推翻人裁、失效旧人裁当被推翻、
                                                                   # 锚点格混在判字单…）；有「拦」的类退出码 1。republish push 上线前也跑它
@@ -37,7 +38,7 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
     p.add_argument("action", choices=["ls", "show", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
-                                      "import", "reconcile", "audit"])
+                                      "notes", "import", "reconcile", "audit"])
     p.add_argument("book", help="册号（如 vol04）")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
     p.add_argument("--text-id", default=None, help="book-text 书 id（缺省取工作区目录名 <id>-<书名> 的 id）")
@@ -193,6 +194,19 @@ def cmd_pending(a) -> int:
             print(f"ⓘ 人工撤下、机器仍判待审 {len(res['撤下仍判待审'])} 格（保持撤下）：{' '.join(res['撤下仍判待审'][:20])}")
         if res.get("图变"):
             print(f"ⓘ 格号对上、图块指纹变了 {len(res['图变'])} 格（条目照旧，标 fp_changed）：{' '.join(res['图变'][:20])}")
+        if a.dry_run:
+            print("（--dry-run，没写）")
+            return 0
+        print(f"条目追加 {store.save()} 行 → {store.path}")
+        _publish(a, ws, chapter, data)
+        return 0
+    if act == "notes":
+        from .review.dian_trace import load_book_notes
+        from .review.notes_merge import merge_notes
+        idx = load_book_notes(data / "feedback" / "notes", a.book)
+        res = merge_notes(store, idx, a.book, by=by or "script:notes-merge", why=a.why or "重挂 ai_notes AI 分析摘要")
+        print(f"{a.book} {text_id}/{chapter}：notes {len({id(v) for v in idx.values()})} 行；"
+              + "、".join(f"{k} {v}" for k, v in res.items()))
         if a.dry_run:
             print("（--dry-run，没写）")
             return 0

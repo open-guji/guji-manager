@@ -34,6 +34,11 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 LIVE = "https://data.openguji.com/proof/{text_id}/{n:03d}.pending.json"      # 仅 collect 的旧核线上还在用（整张单 11-27 起已不再发 COS，待 collect 改按条目后删）
 SITE_PENDING = "https://www.openguji.com/api/pending?book={text_id}&vol={n:03d}"      # 读者侧：网站由条目现拼待审格
 DIANBEN_ID = "96mid1ogzk"
+
+
+def site_pending_url(text_id: str, n: int) -> str:
+    """网站待审接口地址。殿本册号 11-30 起迁成两位（01–99，超 99 自然是三位），其余书三位。"""
+    return SITE_PENDING.replace("{n:03d}", "{n:02d}" if text_id == DIANBEN_ID else "{n:03d}").format(text_id=text_id, n=int(n))
 LEDGER_FILES = ("glyphs.jsonl", "exemplars.jsonl", "admissions.jsonl")
 MIN_FREE_GB = 3.0
 LEDGER_FLOOR = 0.9          # 账本行数低于开跑时的这个比例就拒绝往下做
@@ -377,7 +382,7 @@ def publish_and_verify(ws: Path, done: list[str], text_id: str, state: dict, sp:
 
 def land_chunk(ws: Path, chunk: list[str], text_id: str, mains: dict, book_text: str, log: Path, text_apply: bool = True) -> dict[str, dict]:
     """这一批：每册取 ★main 包，再一次 ``guji land <这批> --apply``（对账、推库、发站、核线上都在 land 里）。返回 {册: {verdict, why}}。
-    verdict：verified（有变、已发站且线上核过）、fresh（条目没变）、publish-mismatch（有变但发站没成）、blocked（land 拒绝或没有 main 包）、land-failed。"""
+    verdict：verified（有变、已发站且线上核过）、fresh（条目没变、book-text 也跟上了）、text-pending（条目没变但 book-text 没换到该包）、publish-mismatch（有变但发站没成）、blocked（land 拒绝或没有 main 包）、land-failed。"""
     env = {**os.environ, "GUJI_DB_NO_GLYPH": "1", "GUJI_WORKSPACE": str(ws)}
     cv_cli = [sys.executable, "-m", "open_guji_cv.cli_v2"]
     res: dict[str, dict] = {}
@@ -415,8 +420,12 @@ def land_chunk(ws: Path, chunk: list[str], text_id: str, mains: dict, book_text:
     for b in ready:
         if b in (summary.get("blocked") or {}):
             res[b] = {"verdict": "blocked", "why": str(summary["blocked"][b].get("why", ""))}
+        elif b in (summary.get("unchanged") or []) and b in (summary.get("text_left") or {}):
+            # 条目已是新包（比如上次推完条目后撞 StaleBase），book-text 却没换到这个包：不算 fresh（GM4 12-03 全唐文 030 b14）
+            res[b] = {"verdict": "text-pending", "why": f"条目与 main 包一致，但 book-text 没跟上（{summary['text_left'][b]}）；"
+                                                       f"用 guji land {b} --text-apply 或 guji swap book-text 补落"}
         elif b in (summary.get("unchanged") or []):
-            res[b] = {"verdict": "fresh", "why": "条目与 main 包一致，没动"}
+            res[b] = {"verdict": "fresh", "why": "条目与 main 包一致，book-text 也一致，没动"}
         elif b in (summary.get("changed") or []):
             res[b] = {"verdict": ("done" if no_pub else "verified") if r.returncode == 0 else "publish-mismatch",
                       "why": "land 已对账" + ("、发站并核过" if r.returncode == 0 else f"，但发站没成或线上格数对不上（land 退出码 {r.returncode}）")}

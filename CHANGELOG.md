@@ -2,6 +2,34 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.89] - 2026-12-03
+
+- 从 dev fe81a35d 切（#1699 AI 放行要第二个独立证据＋规则文档＋release_bench；#1701 待审条目格号闸；#1710 seg pin --move 只动夹注一边＋seg pins-lint；#1713 round-check --body；#1685–#1691 换包／swap／collect 修；#1687 land --only-pages；#1694 guji pending notes；#1697 charnorm unrec≡□；#1698 kanripo_errata；#1708 collect 册级临时排除；collect-all 若干；第一、二、四步文档清理）。不含 #1682（bench 身份账两段走，随 cv v0.10.32 下一版发）。配 cv v0.10.30 用。
+- PATCH（12-03，GM3，用户定「放行要有第二个独立证据」）：`collect.second_evidence` 新增；`release_gate` 的 G 档（与机器首选、整理本都不同但同形近字组）须有看图路或检索出处才放；新增 doc `3-文意与知识/AI放行规则.md` 与 `tools/dianjiao/release_bench.py`（放行规则 benchmark，种子殿本 22 格看图页）。
+
+- PATCH（12-03，GM4）：collect-all `reset_ws` 改为对缓存里已有的本地副本做 `guji db pull --force`（只增量、丢本地未推、重建字形库），不再整目录删了重下（全唐文整库冷拉 11 分钟后 runner 被关停）。
+
+- PATCH（12-03，GM2，Book 定）：`guji pipeline round-check` 新增 `--body [册YAML]`（交单 `--rc-body`）：按册配置 `page_kinds` 扣非正文页（roster／table／cover），summary 另出 `pending_body`（正文格、正文待审、正文放行率、扣掉的页），收轮汇总多「正文格」「正文待审」两列；缺省口径 `pending` 不变，不带 `--body` 的单子指纹不变。给 1f 放行率、2e 人审率出正文口径（此前 GM1 手工扣）。
+- 文档（12-03，GM2）：按 sheldon 12-03 定论改第二步文档——待审条目上线（含 v0.1 首发）一律算 4a，2e 到 book-text 0.1.0 与交接单为止；人审以网站为终局，第二步只留 2c 第一次进库字、2d 金标与码位口径两类人点页。不动代码。
+- PATCH（12-03，GM2，ZM 报、CV0／CV2 转）：`seg pin --move` 的格号可带范围和夹注半边（`7a`、`7-11a`、`7-11b`），只动 a 或 b 一半，另一半不动；不带半边仍整组挪。新增 `guji pipeline seg pins-lint [册|册:页:列…] [--items 文件]`：手改 manual-cells items.jsonl 后、推库前查，cv `check_manual_cells` 格式＋结构（a 在 b 右、格号自上而下、坐标是数为错，退出 3；格框叠上、没记上游底为提示；空位钉 kind=blank 的 cv 格式报错降为提示）；`seg pin` 出草稿时也照查（只提示）。口径按中心库四书 860 条现有钉子校准，全过。起因：殿本 35:165:8 夹注右行 7a–11a 被列窗截半，`--move` 只能 a／b 一起动，ZM 只好 `--write` 后手改 a 格 x1；用新写法 `--move 7-11a.x1=190` 重做与手改结果逐格一致。
+- PATCH（12-03，GM4，协调者／Book 定）：`collect --books auto` 认环境变量 `GUJI_COLLECT_SKIP_VOLS`（`书ID:册,册;书ID:册`）临时排除册，collect-all.yml 设 `995ejelvk0:013,030`（全唐文 013、030 册：旧 u23252 并入 u23251，旧人裁「白」会把「百」落成「白」，QTW 要求暂停，等用户点完零散页、新人裁落库后移出）。注意增量游标会越过该册的票，移出后须跑一次 full 补收。
+
+- PATCH（12-03，GM4，仅文档，P1 清理）：命令速查第四步补 `pending notes／pending-parity／pinstate／human-conflicts／launch`、`collect --new-votes-only／--auto-h-batches`、`land --only-pages`、`db history`；一次性审计两篇移入 `doc/archive/`；`全流程与覆盖优先级`、`1.0发布标准` 加现状注；步骤页旧代号改 GM3／GM2。
+- 文档（12-03，GM2，GM 线 P1）：第二步文档清理——过期 7 页（降人审迭代框架、逐轮降人审节奏、配置爬降、决策层漏斗、两档轮与交单检查、重跑需求与执行规范、受控重跑方法论）归档到 `doc/archive/第二步-*.md`，wiki 原位留指针；迭代流程主文去掉过期说法（`python -m guji_manager.jobs`、按 IoU 迁人裁键、`tools/seg_check`），补人审率口径、两档轮、出过 v0.1 不整册重跑；README 小步表 2e 跨步命令写 `guji feedback` 前缀，新测试 `tests/test_step2_readme.py` 守小步表命令属对步；命令速查 2e 行整理。不动代码。
+- PATCH（12-03，GM2，ZM 要）：待审条目格号闸：`db push／sync`（含 `--only`、git 导入）新推的开着的待审条目带 u 的，u 要在该册字格身份账里（同推的账文件，否则中心库的账）且格号现指这个 u，否则拒推（`PendingUidRefused`，`--dry-run` 报 `pending_u`）；`guji land --apply` 存条目前按中心账先核（连不上退本机账），不过整册不写不推。不带 u 的条目（殿本无 u 四格挂 bbox）、非 open、没账的册、库里旧行不拦；应急 `GUJI_ALLOW_PENDING_U_GAP=1`。起因：12-02 land 带没入账的 p66 试跑切分给殿本 38:66 开了 4 条错位待审。
+- PATCH（12-03，GM4）：collect-all 手动档加 `reset_ws`（须配 only）：先清该书缓存里的工作区与数据目录再重拉，解决推 book-text 失败留下的脏缓存挡 db pull（殿本 07/15/20）。中心库为准，未推的本地 consumed 丢弃，对应票在中心库仍未消费，会重收。
+
+- PATCH（12-03，GM2，GM4 报）：AI 分析摘要（ai_notes）挂待审条目补洞：新增 `guji pending notes <册>`，按（册，u）把这册最新一行 notes 的 `ai`／`dnote`／`dout`／`refs`（及点校倾向 ctx）重挂到开着的条目，不重跑不换包，幂等；land 的人工／脚本条目原只补缺的 AI 键，现在新一批 notes 有不同值也换新；`land_enrich.load_dian` 读 notes 改按册名归一（`012`／`12`／`vol12` 同册），不再只认 `<册>.jsonl`。起因：GM3 批 gm3-wenyi-20261203 的 83 条 notes 推库后没再 land，条目上一条也没挂上（挂着的 22 条都是 11-27 supp 旧批）。
+- PATCH（12-03，GM4）：collect-all 缓存键退回 `collect-all-v1-`（#1668 升 v2 后冷启动一轮收不完，06:47Z 起定时收单事实上停摆；v1 里 05:16Z 前成功轮存的暖缓存仍在）。殿本仍在 COLLECT_EXCLUDE，v1 里殿本工作区是脏的，纳回前须先清。
+
+- PATCH（12-03，GM2，GM4 报）：collect 落人裁撞上 `NNN.char-edits.json` 已登记的手改格：人裁高于手改，同一提交把清单那条 new 改成人裁字（old 不动、ref 记覆盖；改回原字的去掉这条，清空删文件）；AI 裁定撞手改清单不落（手改高于 AI）。起因：全唐文 040:162:9:14、047:123:8:21、047:124:3:17 人裁「龯」撞 QTW 手改「鉞」，book-text local_check F-OV-15 报清单过期拦下。
+- PATCH（12-03，GM2，GM4 报）：swap 标点锚自动迁加 ⑨：被删格上的 after 句读，这格的 u 在身份账上并进了前一真格（残片并入，retire-into）且两者间旧格全被删 → 挂到那格之后（前一格已有句读的留人工）；读序键 `_cell_key` 带劈格后缀（NN<NNa<NNb），⑤⑦ 不再越过还活着的 NNa。起因：全唐文 047 #5029「。」、#5030 断段挂 140:8:11b（u27663 into 27661 麄）。
+- PATCH（12-03，GM4）：swap 落文本时标点锚点的自动迁移加一条（`_retarget_left_punct` ⑧）：旧锚是劈开的 NNa／NNb、新包合回一格 NN，对照表（按 u）已把它指到 NN、只是校验字变了（申→神，原因码 ANCHOR_MISS），标点挂到 NN 并刷新校验字；同格改字等其他 ANCHOR_MISS 仍留人工清单。起因：全唐文 039 #704（21:3:14a 申＋才→神）卡在 bump punct，整册落不了。单测 2 例。
+
+- PATCH（12-03，GM2，GM4 要）：`land --text/--text-apply` 加 `--only-pages`（如 `176`、`47,80`；一次一册）：另出一份导出，范围外整页（char＋cord）换回 book-text dev 现行，计划和落文本只含这几页的差异；范围外页旧 u 从 `u_retired` 拿掉，同一 u 跨页就停。缺省不开，行为不变。起因：全唐文 10 册 107 格对齐 main 切分，整包落会带上范围外异体来回（升/𦫵、真/眞 等）。
+- PATCH（12-03，GM2，GM4 报）：swap/land 不再把「条目已是新包、book-text 没跟上」记成 fresh：`land_text.text_plan` 多报 `structure`（book-text 与包格号不同的格数），`land --text-apply` 计划 0 格但格号不同也走 `do_book`（格级对照表）落；land 末行 JSON 加 `text_left`（有字要改或格号不同却没落成的册），`swap run` 遇到记 `text-pending`（下次 run 重做），不再记 fresh。起因：全唐文 030 b14 第一次 swap 推完条目后撞 StaleBase，重跑条目已一致判 fresh，文本停在旧包。
+- PATCH（12-03，GM2，GM4 报）：换包删格后挂在被删格上的 after 断段，前一真格后还没有断段时挂到前一真格之后（两者间旧格须全被删、同页，读序位置不变）；已有断段的仍按 #1675 去掉。起因：全唐文 030 b14 包 92:2:1–3 人工钉空位删格，断段 #2760（原在 92:1:9 后、12-03 换包挪到 92:2:3）锚落空；153:1:10 #4443 同类。
+
 ## [0.7.88] - 2026-12-03
 
 - 从 dev 14c91dcf 切（#1667 strict_uid 显式开、promote 遇 uid_gap_pages>0 一律拒升、A/B 与 rerun 两臂收尾前本机入账；#1673 换包去掉人工钉空位上导出的字格；#1675 删格后重复断段去掉；#1676 换包缺工作区不再静默降级；#1677／#1678 换包标题锚挪新首格、孤立被删格标题去掉；#1679 collect --auto-h-batches；#1680 db history；#1681 branchcopy 逐页带 imports）。配 cv v0.10.29 用。
