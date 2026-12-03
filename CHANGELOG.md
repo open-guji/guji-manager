@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
 ## [0.7.87] - 2026-12-03
 
 - 从 dev ec77ad0a 切（#1656 AI 放行 G 档、release_tier、release_gate carve 参数；#1665 collect 图片格人裁写 □；#1666 导出器拦单边整段阙文夹注；#1670 layout 闸不算空白墨点格；#1671 空位格回 □；#1663 cellvotes 旧单比字按码位表归一；#1668 collect-all 推 book-text 失败整轮标红、缓存键 v2；#1662 collect-all 上传收单记录 artifact；#1660 swap 列末删格后标点迁新末格）。配 cv v0.10.29 用。
