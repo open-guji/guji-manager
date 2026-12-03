@@ -638,3 +638,24 @@ def test_human_deduct_union_recheck_never_deducted(tmp_path):
     st = _store(tmp_path, [_cell("1:1:1")])
     keep, drop = land.human_deduct(st, [{**_cell("2:2:2"), "recheck": True}], {"2:2:2"}, human_us={7}, us_of={"2:2:2": 7})
     assert [c["cell"] for c in keep] == ["2:2:2"] and drop == []
+
+
+def test_text_plan_reports_structure_change(tmp_path, monkeypatch):
+    """包与 book-text 格号不同（增删格）：按格号自对自的计划看不出，计划带 structure，land --text-apply 要落（GM4 12-03 030 b14）。"""
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old = _char([("1:1:1", "甲"), ("1:1:2", "乙"), ("1:1:3", "卜")])
+    new = _char([("1:1:1", "甲"), ("1:1:2", "乙")])
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(new), encoding="utf-8")
+    monkeypatch.setattr(B, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    assert plan["n"] == 0 and plan["structure"] == 1
+    assert land.text_left_status(plan) == "未落"
+    assert land.text_left_status({**plan, "apply": {"status": "pushed"}}) is None
+    assert land.text_left_status({"n": 0, "structure": 0}) is None

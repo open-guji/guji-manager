@@ -194,7 +194,11 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     counts: dict[str, int] = {}
     for c in changes:
         counts[c[4]] = counts.get(c[4], 0) + 1
-    return {"status": "planned", "changes": changes, "counts": counts, "table": str(f), "n": len(changes),
+    # 格号对不上（增删格、改号）：上面按格号自对自的计划看不出来，要走 swap 的格级对照表（do_book）。
+    # 以前计划 0 格就不落，swap 撞 StaleBase 重跑时条目已是新包、land 判「没变」，文本就停在旧包（GM4 12-03 全唐文 030 b14）
+    ok_, nk_ = {a for a, _ in B._chars(old)}, {a for a, _ in B._chars(new)}
+    structure = len(ok_ ^ nk_)
+    return {"status": "planned", "changes": changes, "counts": counts, "table": str(f), "n": len(changes), "structure": structure,
             "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
 
 

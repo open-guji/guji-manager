@@ -180,6 +180,23 @@ def test_land_chunk_publish_failure_and_blocked(tmp_path, monkeypatch):
     assert res["vol01"]["verdict"] == "publish-mismatch" and res["vol02"]["verdict"] == "blocked"
 
 
+def test_land_chunk_unchanged_but_text_left_is_not_fresh(tmp_path, monkeypatch):
+    """条目已是新包（上次推完条目撞 StaleBase）、book-text 没跟上：记 text-pending，不记 fresh（GM4 12-03 030 b14）。"""
+    import guji_manager.swap as S
+
+    class R:
+        def __init__(self, rc=0, out=""):
+            self.returncode, self.stdout, self.stderr = rc, out, ""
+
+    def fake(cmd, **k):
+        return R() if "fetch" in cmd else R(0, '{"changed": [], "unchanged": ["030", "031"], "text_left": {"030": "guard-stop"}}\n')
+
+    monkeypatch.setattr(S.subprocess, "run", fake)
+    res = S.land_chunk(tmp_path, ["030", "031"], "t", {"030": "a", "031": "b"}, "bt", tmp_path / "l.log")
+    assert res["030"]["verdict"] == "text-pending" and "guard-stop" in res["030"]["why"]
+    assert res["031"]["verdict"] == "fresh"
+
+
 def test_chapter_of_follows_book_yaml_width(tmp_path, monkeypatch):
     """册号位数统一后章号按册 yaml 的 volume_width 取：史記 vol17 → 17，不再补成三位 017（11-28）。"""
     (tmp_path / "books").mkdir()
