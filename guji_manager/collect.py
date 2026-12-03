@@ -196,11 +196,13 @@ def carve_pairs_env() -> dict[str, set[str]]:
 
 
 def near_group_mates() -> dict[str, set[str]]:
-    """形近字组登记表里的「组友」{字: 同组其他字}（cv ``FLOW_GROUPS`` 的 members；读不到返回空，这时 G 档不生效）。"""
+    """形近字组登记表里的「组友」{字: 同组其他字}（cv ``FLOW_GROUPS`` 里 kind=near_form 的 members，异体组 variant 不算；读不到返回空，这时 G 档不生效）。"""
     try:
         from ._cv import FLOW_GROUPS
         m: dict[str, set[str]] = {}
         for g in FLOW_GROUPS.values():
+            if getattr(g, "kind", "near_form") != "near_form":      # variant＝异体对，不放
+                continue
             mem = set(g.members)
             for c in mem:
                 m.setdefault(c, set()).update(mem - {c})

@@ -472,11 +472,11 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     assert "高把握" in C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "mid"]}, pairs)
     assert C.release_gate("末", "未", "末", {"conf": "mid"}, pairs)
     assert C.release_gate("巳", "已", "", {"conf": "high"}, pairs) is None          # 纯文意组按机器首选也认
-    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs)                   # 易混对不是纯文意组
+    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs, groups={})        # 易混对不是纯文意组，也不在形近字组（12-03 起同组才放）
     from guji_manager.charnorm import CharNorm
     norm = CharNorm({"宮": "宫"}).same                                               # 码位表归一（殿本 50:228:3:5 宫／宮，GM3 12-01）
-    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs)                 # 不给归一：字面不等，挡
-    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, norm) is None    # 归一后＝整理本字，放
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, groups={})       # 不给归一、也不给形近组：字面不等，挡
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, norm, groups={}) is None    # 归一后＝整理本字，放
     from guji_manager._cv import RulingLog, RulingStore
     from open_guji_cv.feedback.events import EventTarget, make_event
     log = RulingLog(tmp_path / "fb")
