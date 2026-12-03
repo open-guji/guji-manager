@@ -18,3 +18,14 @@ def test_tail_after_delete_keeps_when_char_differs():
     left = [["punct", "#0", "147:3:9", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
     rest, done = _retarget_left_punct(punct, char, left, rows)
     assert rest == left and not done
+
+
+def test_dup_break_after_deleted_cell_dropped():
+    char = {"pages": [{"cells": [{"a": "86:1:19", "c": "碑"}]}]}
+    punct = {"punctuations": [
+        {"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "碑", "anchor": "86:1:19", "u": 1},
+        {"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "卜", "anchor": "86:9:1", "u": 2}]}
+    left = [["punct", "#1", "86:9:1", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, [])
+    assert rest == [] and [p["anchor"] for p in punct["punctuations"]] == ["86:1:19"]
+    assert done[0][-1] == "删格后断段重复去掉"

@@ -782,7 +782,7 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
     slots = _slots_any(new_char)
     a2u = a_to_u(new_char)
     ps = punct.get("punctuations") or []
-    rest, done = [], []
+    rest, done, drop_idx = [], [], set()
     for row in left:
         layer, ent, old, new, _content, why = (list(row) + [""] * 6)[:6]
         i = int(ent.lstrip("#")) if layer == "punct" and ent.lstrip("#").isdigit() else None
@@ -814,8 +814,25 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, slots[a]
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, slots[a], "列末删格后前移")); continue
+        if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and _prev_has_break(ps, old, slots):
+            drop_idx.add(i)            # ⑤ 被删的格（如版框认成字）后的断段，前一个真格后已有断段：重复，去掉（12-03 全唐文 040:86:9:1）
+            done.append((layer, ent, old, "", "", "删格后断段重复去掉")); continue
         rest.append(row)
+    if drop_idx:
+        punct["punctuations"] = [x for j, x in enumerate(ps) if j not in drop_idx]
     return rest, done
+
+
+def _prev_has_break(ps: list, old: str, slots: dict) -> bool:
+    """⑤ 的判定：按（页,列,格）序，新文本里 old 之前最近的格上已有 after 断段。"""
+    def key(a):
+        m = re.match(r"^(-?\d+):(-?\d+):(-?\d+)", a)
+        return tuple(int(x) for x in m.groups()) if m else None
+    ko = key(old)
+    if not ko:
+        return False
+    prev = max((a for a in slots if (k := key(a)) and k < ko), key=key, default=None)
+    return bool(prev) and any(x.get("kind") == "break" and x.get("pos") == "after" and x.get("anchor") == prev for x in ps)
 
 
 def _tail_after_delete(rows: list, old: str, slots: dict, pre_char) -> str | None:
