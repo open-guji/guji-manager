@@ -620,8 +620,12 @@ class Job:
         if self.dry:
             return None
         sp = self.spec
-        r = subprocess.run([str(VENV / "bin" / "python"), "-c", UID_SPLIT_PROBE, sp["book"], sp["pipeline"]],
-                           capture_output=True, text=True, env=self.env(), cwd=str(self.dir), timeout=300)
+        try:
+            r = subprocess.run([str(VENV / "bin" / "python"), "-c", UID_SPLIT_PROBE, sp["book"], sp["pipeline"]],
+                               capture_output=True, text=True, env=self.env(), cwd=str(self.dir), timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.ev(f"问不到本单管线步骤／字格身份账（{type(e).__name__}），收尾前不补入账", level="warn")
+            return None
         if r.returncode != 0:
             self.ev("问不到本单管线步骤／字格身份账，收尾前不补入账：" + redact(r.stderr.strip()[-300:]), level="warn")
             return None
