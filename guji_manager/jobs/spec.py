@@ -353,7 +353,7 @@ def _check_bench(b, kind: str) -> dict | None:
     return out
 
 
-_RC_KEYS = {"pack", "main", "ledger_book", "ledger", "ledger_src", "allow", "config"}
+_RC_KEYS = {"pack", "main", "ledger_book", "ledger", "ledger_src", "allow", "config", "body"}
 
 
 def _check_roundcheck(rc, kind: str) -> dict | None:
@@ -376,6 +376,8 @@ def _check_roundcheck(rc, kind: str) -> dict | None:
         raise SpecError("roundcheck 带了 ledger 就要给 ledger_book（台账里的书名：殿本／史記／全唐文）")
     out = {"pack": pack, "main": main, "ledger_book": rc.get("ledger_book") or None, "ledger": rc.get("ledger") or None,
            "ledger_src": rc.get("ledger_src") or None, "allow": rc.get("allow") or None}
+    if rc.get("body"):                  # 另出正文口径（按册 YAML page_kinds 扣非正文页）；不给不出键，老指纹不变
+        out["body"] = True
     if rc.get("config"):                # 分层配置覆盖（盖过执行机工作区 workspace.yaml 的 round_check 段）；不给不出键，老指纹不变
         from ..round_check import parse_config
         try:
