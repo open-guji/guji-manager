@@ -260,22 +260,26 @@ def blank_seat_cells(cord: dict | None, thresh: float = 0.6) -> set[str]:
 def manual_blank_cells(book: str, pages) -> set[str] | None:
     """切分人工钉成空位的格 {页:列:格}：row_segment 里 ``kind == "blank"`` 且 ``flags`` 含 ``manual``（钉子 manual_cells）。
     cv cell_shrink 的 roster 路径（cv #2565 前）不看 kind，把这些格照字裁图认字，导出成字格（全唐文 040:86:9:1 版框认成「卜」）。
-    读本机产物（``ProductStore``）；读不到返回 None。"""
+    读本机产物（``ProductStore``）；取不到产物库或给的页一页都读不到返回 None（调用方停）。"""
     try:
         from .._cv import ProductStore, page_key
         store = ProductStore()
     except Exception:  # noqa: BLE001
         return None
     out: set[str] = set()
-    for p in sorted({int(x) for x in pages}):
+    pgs, seen = sorted({int(x) for x in pages}), 0
+    for p in pgs:
         try:
             d = json.loads(store.path(book, "row_segment", page_key(p)).read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
             continue
+        seen += 1
         for col in ((d.get("cells") or {}).get("columns") or []):
             for c in col.get("cells") or []:
                 if c.get("kind") == "blank" and "manual" in (c.get("flags") or []) and c.get("slot") is not None:
                     out.add(f"{p}:{col.get('col')}:{c['slot']}{c.get('sub') or ''}")
+    if pgs and not seen:            # 一页都读不到：多半没指对工作区／产物根，别当「没有钉空位」静默放过
+        return None
     return out
 
 
@@ -647,7 +651,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     受保护的格（有效人裁、char-edits 手改）先经对照表换到新格、按人裁最高判字；**账不平就停**：
     受保护的旧格在新包里没了（删），或落字≠人裁／手改字（新包与人裁冲突，按总纲保留人裁，但要人看）。
     human 缺省从事件读（``load_human(book)``，book 缺省 ``vol<章>``）；读不到就只核手改并在 notes 里说明，
-    ``require_human``（1.x 册）时读不到就停。
+    ``require_human``（1.x 册；换包 merge 一律）时读不到就停。
 
     返回 {ok, problems, counts, chars, remap, table, left, review, notes, human_pre}。"""
     repo, vdir = Path(repo), Path(vdir)
@@ -814,6 +818,15 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, slots[a]
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, slots[a], "列末删格后前移")); continue
+        if not new and old not in slots and p.get("kind") == "heading" and p.get("pos") == "before" and rows:
+            a = _next_after_delete(rows, old, slots)
+            if a:
+                p["anchor"] = a
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "列首删格后标题锚后移")); continue
+            if _col_lone_deleted(rows, old):
+                drop_idx.add(i)        # 标题锚在孤立的被删格（版框认成字）上：同列没有紧随其后的旧格可挂，去掉（12-03 全唐文 057:90:9:1）
+                done.append((layer, ent, old, "", "", "孤立删格上的标题去掉")); continue
         if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and _prev_has_break(ps, old, slots):
             drop_idx.add(i)            # ⑤ 被删的格（如版框认成字）后的断段，前一个真格后已有断段：重复，去掉（12-03 全唐文 040:86:9:1）
             done.append((layer, ent, old, "", "", "删格后断段重复去掉")); continue
@@ -821,6 +834,31 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
     if drop_idx:
         punct["punctuations"] = [x for j, x in enumerate(ps) if j not in drop_idx]
     return rest, done
+
+
+def _col_lone_deleted(rows: list, old: str) -> bool:
+    """old 同列的下一格号（n+1）在旧表里根本没有这个格：被删格后面没东西可挂。"""
+    m = re.match(r"^(\d+:\d+):(-?\d+)$", old)
+    if not m:
+        return False
+    nxt = f"{m.group(1)}:{int(m.group(2)) + 1}"
+    return not any(r.get("old") == nxt for r in rows)
+
+
+def _next_after_delete(rows: list, old: str, slots: dict) -> str | None:
+    """⑥：old（如 91:2:1）是被删的列首格，同列下一旧格（91:2:2）在新版对应的格若是新版该列首格，返回其新锚（标题 before 锚挪过去）。"""
+    m = re.match(r"^(\d+:\d+):(-?\d+)$", old)
+    if not m:
+        return None
+    nxt = f"{m.group(1)}:{int(m.group(2)) + 1}"
+    for r in rows:
+        if r.get("old") == nxt and r.get("new") and r["new"] in slots:
+            ncol = r["new"].rsplit(":", 1)[0]
+            first = min((k for k in slots if k.rsplit(":", 1)[0] == ncol and k.rsplit(":", 1)[-1].lstrip("-").isdigit()),
+                        key=lambda k: int(k.rsplit(":", 1)[-1]), default=None)
+            if first == r["new"]:
+                return r["new"]
+    return None
 
 
 def _prev_has_break(ps: list, old: str, slots: dict) -> bool:
@@ -1089,10 +1127,16 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     new_char = _load(export / f"{ch}.char.json")
     if not new_char:
         return {"status": "blocked", "why": f"导出里没有 {ch}.char.json：{export}"}
+    if ws and not os.environ.get("GUJI_WORKSPACE"):
+        # 没设 GUJI_WORKSPACE 时人裁事件（load_human）、产物（ProductStore）都读不到，原先静默跳过（GM4 12-03 040 p86 发现）
+        os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
     dropped: list[tuple[str, str | None]] = []
     if merge:       # 人工钉空位上导出了字格（cv #2565 前 roster 路径的毛病）：去掉，旧文本该格按对照表删（CV4／GM2 12-03）
         manual = manual_blank_cells(book, {int(a.split(":")[0]) for a, _ in _chars(new_char) if a.split(":")[0].lstrip("-").isdigit()})
-        dropped = drop_manual_blank(new_char, None, manual or set())
+        if manual is None:
+            return {"status": "blocked", "why": f"{book}：读不到本机产物（ProductStore），核不了人工钉空位；"
+                                                f"给 -w 工作区或设 GUJI_WORKSPACE／GUJI_PRODUCTS_DIR 再换包"}
+        dropped = drop_manual_blank(new_char, None, manual)
         if dropped:
             print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
     u_block, u_gone = u_handoff(old_char, new_char)
@@ -1138,7 +1182,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             if not t.exists() or t.read_bytes() != f.read_bytes():
                 shutil.copyfile(f, t)
     one_x = str(tv).split(".")[0] not in ("0", "")
-    r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x, book=book, ws=ws,
+    r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws,
                       merge=merge, soft_ledger=not merge)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")

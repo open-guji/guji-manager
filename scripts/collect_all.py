@@ -136,7 +136,7 @@ def run_collect(ws: Path, book_id: str, book_text: str, env, extra):
     full = env.get("COLLECT_FULL", "").strip().lower() in ("1", "true", "yes")
     dry = env.get("COLLECT_DRY", "").strip().lower() in ("1", "true", "yes")      # 演练：全量＋--dry-run，不写库、不动游标
     cmd = ["guji", "collect", "--books", "auto", "-w", str(ws), "--book-text", book_text,
-           "--text-id", book_id, "-j", "4", "--no-publish"] + (["--fresh"] if (full or dry) else ["--new-votes-only"]) \
+           "--text-id", book_id, "-j", "4", "--no-publish", "--auto-h-batches"] + (["--fresh"] if (full or dry) else ["--new-votes-only"]) \
         + (["--dry-run"] if dry else []) + extra
     # 演练是全量（--fresh），史記要超过 55 分钟；job 上限 120 分钟，留出装环境和 db pull 的时间
     return sh(cmd, env=env, timeout=18000 if (dry or full) else 3300)
