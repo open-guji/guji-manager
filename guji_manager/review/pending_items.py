@@ -236,10 +236,19 @@ class ItemStore:
 BACKFILL_KEYS = ("alt", "ai", "dnote", "dout", "refs")      # 人工条目缺这些键时可补（候选字、点校 AI 摘要）；ctx 不补（人工条目可能已有机器 ctx）
 
 
+AI_REFRESH_KEYS = ("ai", "dnote", "dout", "refs")    # 纯由 ai_notes 摘出来的键：新单上有新值就换（不止补缺）
+
+
 def _backfill(old_doc: dict, c: dict, new_doc: dict) -> dict:
-    """old_doc 缺的 BACKFILL_KEYS 从新单这格补上；没有可补的原样返回（同一对象）。"""
-    add = {k: (c.get(k) or new_doc.get(k)) for k in BACKFILL_KEYS
-           if old_doc.get(k) in (None, [], (), "", {}) and (c.get(k) or new_doc.get(k))}
+    """old_doc 缺的 BACKFILL_KEYS 从新单这格补上；AI 摘要键（``AI_REFRESH_KEYS``）新单有值且不同也换成新的
+    （GM3 后一批分析覆盖前一批，人工条目原来会一直挂着旧一批的 ai，GM4 12-03）。没有可补可换的原样返回（同一对象）。"""
+    add = {}
+    for k in BACKFILL_KEYS:
+        v = c.get(k) or new_doc.get(k)
+        if not v:
+            continue
+        if old_doc.get(k) in (None, [], (), "", {}) or (k in AI_REFRESH_KEYS and old_doc.get(k) != v):
+            add[k] = v
     return {**old_doc, **add} if add else old_doc
 
 
