@@ -20,6 +20,8 @@
 | [4d 升 1.0、冻结](../../wiki/反馈迭代/升1.0与冻结.md) | 按 1.0 发布标准 G0–G8 检查、打 1.0、登记冻结基线 | [1.0 发布标准](1.0发布标准.md) | `guji feedback exit-check`、`char-diff`、`audit`、`freeze` |
 | [4e 1.0 之后的反馈](../../wiki/反馈迭代/1.0后的反馈.md) | 网站报错与机器反馈：意见→裁决事件→只经 `revise` 落地，一批一个 PR | [全流程与覆盖优先级](../../wiki/反馈迭代/全流程与覆盖优先级.md) | `guji feedback opinions` |
 
+**口径（用户 2026-12-03 定）：待审条目上线一律算 4a**（出包收尾、补挂 AI 摘要、手加条目都是）。v0.1 之后人审终局全在网站；过渡期 AI 分析＋artifact 审阅页辅助，点选算用户人裁（`level=human／by=Sheldon／channel=console`），收回走 `collect --auto-h-batches` 与 `refvotes`。
+
 一轮落票、`guji land` 收尾、重跑受影响页、book-text 升版的常规操作直接做、做完报结果，见 [步骤](../../wiki/反馈迭代/反馈迭代-步骤.md)。
 
 ## 要点

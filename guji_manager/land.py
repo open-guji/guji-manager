@@ -286,6 +286,39 @@ def apply_changes(ws: Path, book: str, *, data: Path, text_id: str, chapter: str
     return out
 
 
+def uid_gate(data: Path, text_id: str, chapter: str, work: P.ItemStore, *, central: bool = True) -> list[dict]:
+    """落地前核这次要追加的条目行：开着且带 u 的，u 要在**中心库**身份账里、且该格号现指这个 u（ZM 12-03；判法见
+    ``datastore.pending_u_gate``）。连不上中心库时退回本机账核（推库时 import_scans 还会按中心账再核一遍）。
+    没带 u 的条目（殿本无 u 四格等）不核。→ 问题清单，空＝过。"""
+    from .datastore import pending_u_gate as G
+    rows = [r for r in G.latest_rows(work.pending).values()
+            if r.get("state") == "open" and isinstance(r.get("u"), int) and not isinstance(r.get("u"), bool)]
+    if not rows:
+        return []
+    where = f"{text_id}/{chapter}"
+    if central:
+        try:
+            from .datastore.connect import connect
+            ws_name = str(json.loads((Path(data) / ".central-state.json").read_text(encoding="utf-8"))["ws"])   # workcopy.STATE
+            conn = connect()
+            try:
+                cur = conn.cursor()
+                lrel = G.ledger_rel_for(str(chapter), G.central_ledger_rels(cur, ws_name))
+                if lrel is None:
+                    return []                              # 中心库没有这册的账：推库闸同样不核
+                return G.audit(rows, G.central_ledger(cur, ws_name, lrel), where=where)
+            finally:
+                conn.close()
+        except (Exception, SystemExit) as e:               # noqa: BLE001  连不上库／没令牌／没状态文件：退回本机账
+            print(f"⚠ {where} 连中心库取身份账没成（{type(e).__name__}: {e}），按本机账核格号", file=sys.stderr)
+    uid_dir = Path(data) / "feedback" / "uid"
+    rels = [f"{G.UID_DIR}{f.name}" for f in uid_dir.glob("*.jsonl")] if uid_dir.is_dir() else []
+    lrel = G.ledger_rel_for(str(chapter), rels)
+    if lrel is None:
+        return []
+    return G.audit(rows, G.parse_ledger((Path(data) / lrel).read_text(encoding="utf-8").splitlines()), where=where)
+
+
 def landed_path(ws: Path, book: str) -> Path:
     return ws / "reports" / book / "_land" / "landed.json"
 
@@ -351,6 +384,12 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
         if not APPLY_READY:
             raise SystemExit("✗ --apply 暂不开放：卡片字段还有没并进条目 doc 的步（见 land_enrich.PENDING_STEPS）")
         if out["changed"]:
+            from .datastore import pending_u_gate as G
+            bad = uid_gate(data, text_id, chapter, plan["_store"])
+            if bad:
+                out["uid_gate"] = bad
+                if not G.allowed():
+                    raise SystemExit(f"✗ {book} " + G.message(bad))
             out.update(apply_changes(ws, book, data=data, text_id=text_id, chapter=chapter, work=plan["_store"],
                                      sprites=list((res or {}).get("sprites") or []), files_dir=files_dir, sync=sync))
         f = landed_path(ws, book)

@@ -293,12 +293,34 @@ def near_group_mates() -> dict[str, set[str]]:
         return {}
 
 
+#: 第二个独立证据里，「看图路」认的提示词版本（AI 看图判字，不是只读上下文）
+AI_VISION_VERS = ("vis-o1", "src-1")
+
+
+def second_evidence(ruling: dict | None) -> str:
+    """AI 判字有没有**第二个独立证据**（除了文意）：返回证据名（空串＝没有）。
+    ①``vision``：裁定本身是看图路（``prompt_ver`` 在 ``AI_VISION_VERS``），或带 ``ev``／``evidence`` 记了 vision（看图路与上下文盲判路各自判、同字）；
+    ②``search``：带检索出处（``ev`` 记了 search，或有 ``search``／``sources`` 字段，出处要点名具体书与页／卷）。
+    机器首选字、整理本字另算，不在这里（它们是 ``release_tier`` 里的 B 档）。"""
+    r = ruling or {}
+    if r.get("prompt_ver") in AI_VISION_VERS:
+        return "vision"
+    ev = r.get("ev") or r.get("evidence") or []
+    ev = [ev] if isinstance(ev, str) else list(ev)
+    if "vision" in ev:
+        return "vision"
+    if "search" in ev or r.get("search") or r.get("sources"):
+        return "search"
+    return ""
+
+
 def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], same=None,
                  groups: dict[str, set[str]] | None = None) -> str:
-    """放行档位（GM3 12-03 按用户定重定）：``A`` 纯文意组（己已巳、日曰；千干、未末 这类天然分不开的字按用户 12-03 同理加进
-    context_pairs 即可）同组；``B`` AI 字等于机器首选字或整理本字；``G`` AI 字与机器首选字或整理本字同属一个形近字组
-    （``groups``，缺省读 cv 登记表），按文意判；``C`` 其余（组外、与二者都无关），不放。
-    用户原则（12-03）：文意与刻形本该一致，不一致多半是切分问题或字磨损；落在同一形近字组里就按文意判，实在对不上的才让人看。"""
+    """放行档位（GM3 12-03 按用户「要有第二个独立证据」重定）：
+    ``B`` AI 字等于机器首选字或整理本字（两个来源一致，放）；
+    ``A`` 纯文意组（己已巳、日曰；图上分不开，没有别的证据可比，按文意放）里 AI 字与机器首选或整理本字同组；
+    ``G`` AI 字与机器首选或整理本字同属一个形近字组，但与二者都不同——AI 单独推翻两个来源，要有 ``second_evidence`` 才放；
+    ``C`` 其余（组外），不放。"""
     same = same or (lambda a, b: a == b)
     if (machine and same(ch, machine)) or (ref and same(ch, ref)):
         return "B"
@@ -313,13 +335,13 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None) -> str | None:
-    """AI 放行闸（GM3 12-03 重定，取代 12-01 的 5a 第②条与 12-02 早先版；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
+    """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
-    前提：①两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。
-    再看档位（``release_tier``）：A 纯文意组、B 等于机器首选或整理本字、G 与二者之一同属一个形近字组 → 放；C（与二者都无组关系）
-    → 不放，留网站人审（含 ref_gap：整理本无字且 AI 字不是机器首选、也不在机器首选同组）。
-    例外（任何档都不放，A 档除外）：按刻形记的字对（全唐文 32 对，``carve``，缺省读环境变量 ``GUJI_CARVE_PAIRS``）。
-    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字）；不给按字面比。"""
+    前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
+    B（等于机器首选或整理本字）放；A（纯文意组）放；G（形近字组内、但与二者都不同）须有第二个独立证据（看图路或检索出处，
+    ``second_evidence``）才放，没有就留网站人审；C（组外）不放。
+    任何档（A 除外）与按刻形记的字对（全唐文，``carve``，缺省读 ``GUJI_CARVE_PAIRS``）构成一对都不放。
+    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
@@ -334,8 +356,13 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     tier = release_tier(ch, machine, ref, pairs, same, groups)
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
-    if tier in ("A", "B", "G"):
+    if tier in ("A", "B"):
         return None
+    if tier == "G":
+        if second_evidence(r):
+            return None
+        return (f"AI 字「{ch}」与机器首选「{machine or '空'}」、整理本「{ref or '空'}」同属形近字组但与二者都不同，"
+                f"AI 单独推翻两个来源，没有第二个独立证据（看图路或检索出处），留人审")
     if not ref:
         return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap）"
     return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
@@ -1844,6 +1871,11 @@ def _cmd_collect(a) -> int:
         a.no_pull = True                       # 各册不再各拉一次
         info: dict = {}
         books = auto_books(ws, a.text_id, cursor, info)
+        skip = {v.strip() for it in os.environ.get("GUJI_COLLECT_SKIP_VOLS", "").split(";") if ":" in it
+                for t, vs in [it.split(":", 1)] if t.strip() == a.text_id for v in vs.split(",") if v.strip()}
+        if skip and any(b_ in skip for b_ in books):   # 册级临时排除（环境变量 书ID:册,册;书ID:册）；只在 auto 模式生效
+            print(f"（临时排除册 {sorted(b_ for b_ in books if b_ in skip)}：GUJI_COLLECT_SKIP_VOLS）")
+            books = [b_ for b_ in books if b_ not in skip]
         if not a.dry_run and not getattr(a, "child", False):
             a._inbox = {"seq": info.get("seq", 0), "cursor": cursor}
         if cursor is not None:
