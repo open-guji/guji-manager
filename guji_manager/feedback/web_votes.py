@@ -14,7 +14,10 @@
     cut    → confirm v=seg_defect quality=truncated（给了字就带 shape）
     jiazhu → confirm v=seg_defect reason=jiazhu_as_main（给了字就带 shape）
     main   → confirm v=seg_defect reason=main_as_jiazhu（给了字就带 shape）
-    none   → confirm v=not_a_char —— **缺省就写**（2026-11-10 起；原先缺省挂起，因排除名单只增不删、不带锚，M10 调研 B 的 P6）；不想写传 include_none=False／`--no-none`
+    none   → **已停用**（2026-12-04 Book 定：会删格；网站不再发，读到的票丢弃计数）。旧的 not_a_char 路径只剩历史事件
+    ai_confirm_none → confirm v=nochar_ack（人点确认「AI 判无字」：只结案，不写 □、不删格、不进排除名单；记入 structure.tsv 供 GM2 走 2b 补空位钉）
+    released_unsure → v=release_withdraw（放行错判又给不出字：撤回放行、重开条目；collect 暂挂起列清单，执行待实现）
+    released_wrong 票（web_inbox kind=released_wrong，无条目）：book、vol、a、u、choice、chosen_char；u 优先、对不上拒收；choice=char 按人裁落字
     figure → confirm v=figure alt=<说明>（「符号、篆字等」，GUJI-740；票上 `alt` 是卡片说明框里填的，可空）
     unrec  → confirm v=figure unk=<描述>（「认不出的字」，char v0.5 `unk`，2026-11-13：图上有字、认不出、Unicode 没有；票上 `unk` 是描述，可空，空时导出写「无法识别」；对 cv 同图片格）
     damaged → confirm v=damaged guess=<字>（「破损、阙字」，2026-10-25：录成阙字方框 □；票上带的字是「最像的字」，只进金标与括注，不进库）
@@ -63,7 +66,9 @@ from ..formats.guji_char_cord import UNK_DEFAULT
 from ..voter import is_member, voter_by, voter_ident, voter_tag
 from .levels import SETTLED_VS, is_ai_by, settles_cell
 
-CHOICES = ("char", "none", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged")
+CHOICES = ("char", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged", "ai_confirm_none", "released_unsure")
+#: 已停用的取值（Book 12-04 定：网站不再发 choice=none，它会删格；判无字改发 ai_confirm_none）。读到的票一律不收、计数。
+RETIRED_CHOICES = ("none",)
 A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]?)$")
 #: 人裁里算「定了这一格」的 payload.v
 HUMAN_VS = SETTLED_VS  # 口径只在 feedback/levels.py 定义一处（清理计划 1.8）
@@ -114,6 +119,9 @@ def latest_votes(votes: list[dict], site_book: str, rev: str, *, u_any_rev: bool
         if is_test(v):
             dropped["测试票"] += 1
             continue
+        if v.get("choice") in RETIRED_CHOICES:
+            dropped["choice=none 已停用（判无字改 ai_confirm_none）"] += 1
+            continue
         if not A_RE.match(str(v.get("a") or "")) or v.get("choice") not in CHOICES or not v.get("voter"):
             dropped["字段不合法"] += 1
             continue
@@ -135,8 +143,10 @@ def payload_of(choice: str, char: str = "", alt: str = "", unk: str = "") -> dic
         return {"v": "seg_defect", "reason": "jiazhu_as_main", **({"shape": char} if char else {})}
     if choice == "main":
         return {"v": "seg_defect", "reason": "main_as_jiazhu", **({"shape": char} if char else {})}
-    if choice == "none":
-        return {"v": "not_a_char"}
+    if choice == "ai_confirm_none":       # 人点确认「AI 判无字」：只结案，不写 □、不删格、不进排除名单（Book 12-04 定稿）
+        return {"v": "nochar_ack", "note": "ai_confirm"}
+    if choice == "released_unsure":       # 放行错判又给不出字：撤回放行、重开条目回待审
+        return {"v": "release_withdraw"}
     if choice == "figure":
         return {"v": "figure", **({"alt": alt} if alt else {})}
     if choice == "unrec":
@@ -313,7 +323,7 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
         groups[v["a"]].append(v)
     for a in sorted(groups, key=cell_order):
         vs = groups[a]
-        guess = [v for v in vs if v["choice"] in ("none", "unsure", "figure", "unrec") and v.get("char")]
+        guess = [v for v in vs if v["choice"] in ("unsure", "figure", "unrec", "ai_confirm_none", "released_unsure") and v.get("char")]
         if guess:
             what = ("说是图形又给了字：" if any(v["choice"] == "figure" for v in guess) else
                     "说认不出的字又给了字：" if any(v["choice"] == "unrec" for v in guess) else "说无字／看不清又给了字：")
@@ -346,6 +356,9 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
                 continue
             # 用户 11-10 定：网站上的新人裁直接覆盖旧人裁，不用回网站再选一次。
             # 唯一例外：这票没给字（切分错了／破损等），旧裁却是明确的字——不拿它去盖掉旧裁的字。
+            if p["v"] == "nochar_ack" and h.payload.get("shape"):
+                out.skipped.append((a, f"判无字确认不覆盖已有人裁 {h.id}（{h.payload.get('shape')}）"))
+                continue
             if not char and h.payload.get("shape") and p["v"] != "not_a_char":
                 out.skipped.append((a, f"这票没给字，不覆盖已有人裁 {h.id}（{h.payload.get('shape')}）"))
                 continue
@@ -359,7 +372,11 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
                 continue
             d.payload = {**p, "exempt": ai_exempt[0], "exempt_basis": ai_exempt[1].strip()}
             p = d.payload
-        if p["v"] == "not_a_char" and not include_none:
+        if any(v.get("released_wrong") for v in real) and not all(v.get("_by_u") for v in real):
+            d.held, d.kind = "放行不一致票：u 对不上（册没有字格身份账或 u 不属于本册），拒收", "moved"
+        elif p["v"] == "release_withdraw":
+            d.held, d.kind = "撤回放行：collect 暂不执行（撤 AI confirm＋重开条目待实现），列清单交 GM3／GM4 手工处理", "withdraw"
+        elif p["v"] == "not_a_char" and not include_none:
             d.held, d.kind = "无字：调用方显式不写（include_none=False）", "none"
         elif check is not None and not all(v.get("_by_u") for v in real):   # 全是按 u 认的票：u 就是身份，不再对框
             why = check(a)
@@ -377,8 +394,9 @@ RECHECK_KINDS = ("overturn", "disagree", "guess", "moved")
 def vote_label(v: dict) -> str:
     """一票的大白话：选字「X」／没有字／看不清／切分错了「X」……"""
     ch = f"「{v['char']}」" if v.get("char") else ""
-    return {"char": ch, "none": "没有字" + ch, "unsure": "看不清" + ch, "cut": "切分错了" + ch,
+    return {"char": ch, "unsure": "看不清" + ch, "cut": "切分错了" + ch,
             "jiazhu": "小注当正文" + ch, "main": "正文当小注" + ch,
+            "ai_confirm_none": "判无字（确认 AI）", "released_unsure": "放行错了、给不出字",
             "figure": "符号、篆字", "unrec": "认不出的字", "damaged": "破损、阙字" + ch}.get(v["choice"], v["choice"] + ch)
 
 

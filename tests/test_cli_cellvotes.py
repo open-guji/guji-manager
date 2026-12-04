@@ -126,6 +126,7 @@ def _empty_args(tmp_path, monkeypatch, **kw):
 def test_draft_zero_votes_needs_allow_empty_and_full_site_read(tmp_path, monkeypatch):
     """零票（殿本 21–99 册旧单，ZM 11-18）：缺省照旧拒绝；--allow-empty 且网站按单版、按条目都读全为 0 才出空草稿。"""
     monkeypatch.setattr(C, "_inbox_rows", lambda args: [])
+    monkeypatch.setattr(C, "_rw_rows", lambda args: [])
     with pytest.raises(SystemExit, match="别拿空草稿"):
         C.cmd_draft(_empty_args(tmp_path, monkeypatch))
     args = _empty_args(tmp_path, monkeypatch, allow_empty=True)
@@ -142,6 +143,7 @@ def test_draft_allow_empty_refuses_file_or_lost_item_votes(tmp_path, monkeypatch
     with pytest.raises(SystemExit, match="只认 --from-inbox"):
         C.cmd_draft(_empty_args(tmp_path, monkeypatch, from_inbox=False, from_file=str(votes), allow_empty=True))
     # 网站上这一章有条目票、但条目找不到（丢掉）→ 可用票 0 条，也不算零票
+    monkeypatch.setattr(C, "_rw_rows", lambda args: [])
     monkeypatch.setattr(C, "_inbox_rows", lambda args: [{"seq": 1, "kind": "cellreview", "key": f"cr:i:{BOOK}:nope:v1", "book": BOOK, "ts": 0,
                                                          "value": {"vol": "004", "item": "nope", "choice": "char"}}])
     with pytest.raises(SystemExit, match="不是零票"):
