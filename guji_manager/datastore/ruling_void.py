@@ -6,6 +6,12 @@
 - 选行：`--key 04:121:1:7b`（`target.key` 或 `payload.cell` 等于它）、`--u 04:25860`（`payload.u` 等于它、且格号册段＝04）；
   可多给。命中的行连同它的同源件一起删（`<id>` 与 `<id>~u` 互为同源：u 迁移抄的副本），否则另一份照样被采信。
   `--char 已`：只删裁定字是它的（防选错格）。
+- **撤 confirm 落定钉（2026-12-03 起，`--kind confirm --batch <批>`）**：命中 `feedback/events/<批>.jsonl` 里 kind=confirm 的行
+  （裁定字在 `payload.shape`；`--u` 也认 `target.anchor.u`；建议必给 `--batch`，防误伤别批）。**这是撤 confirm 的两种方式之一**：
+  ① 本入口：删库里原事件行＋整行留档进 `u_void`（`stream=events`，带 `event`，可恢复）；
+  ② 往 `u_void` 追加一条作废行、不动原事件（GM2 的写法，由读口按 void 行忽略）。
+  本入口用法：`python -m guji_manager.datastore.ruling_void --ws <工作区> --kind confirm --batch <批> --key <册:页:列:格> --by <谁> --reason "…"`（先演练，再加 `--apply`）；
+  注意：追加一条 `payload.v=skip` 的事件**不能**让旧 confirm 失效（`pending-settle` 仍按旧 confirm 结案）。
 - **红线**：缺省只作废模型裁定。命中人判的裁定（`glyph_audit.is_human_ctx_ruling`：actor=user／level=human／旧来路）时，
   演练给出这几行的指纹，实删要带 `--approve-voids <指纹>`（用户点头后），否则整次拒做，口径同推库人裁作废硬闸。
 - 留档：删掉的每一行原样记进 `feedback/lists/u_void/<册>.jsonl`（`kind=u_void`、`stream=rulings`、带 `id`／`key`／`u`、
@@ -76,6 +82,12 @@ def fingerprint(ws: str, rows: list[dict]) -> str:
     return h.hexdigest()[:16]
 
 
+def _ch(d: dict) -> str | None:
+    """事件上的「裁定字」：ctx_ruling 在 payload.char；confirm 在 payload.shape（无则退 char）。"""
+    p = d.get("payload") or {}
+    return p.get("shape") or p.get("char") if d.get("kind") == "confirm" else p.get("char")
+
+
 def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind: str = "ctx_ruling",
          batch: str | None = None) -> dict:
     """``files``：{工作区相对路径: 字节}（rulings/*.jsonl，可带 u_void/*.jsonl）。
@@ -91,11 +103,11 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind:
                     if d.get("kind") == kind and (batch is None or str(d.get("batch") or "").split("~", 1)[0] == batch):
                         parsed.append((path, i, d))
     hit = [x for x in parsed if _hit(x[2], keys, us)]
-    wrong = [x for x in hit if char is not None and (x[2].get("payload") or {}).get("char") != char]
+    wrong = [x for x in hit if char is not None and _ch(x[2]) != char]
     hit = [x for x in hit if x not in wrong]
     bases = {_base(x[2]["id"]) for x in hit}
     take = [x for x in parsed if _base(x[2]["id"]) in bases
-            and (char is None or (x[2].get("payload") or {}).get("char") == char)]
+            and (char is None or _ch(x[2]) == char)]
     found_k = {k for _, _, d in take for k in keys if k in ((d.get("target") or {}).get("key"), (d.get("payload") or {}).get("cell"))}
     found_u = {(_vol(_cell(d)) or (d.get("payload") or {}).get("book"), (d.get("payload") or {}).get("u")) for _, _, d in take}
     unmatched = sorted(k for k in keys if k not in found_k) + sorted(f"{v}:{n}" for v, n in us if (v, n) not in found_u)
@@ -104,14 +116,14 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind:
     for path, i, d in take:
         drop_at.setdefault(path, set()).add(i)
         p = d.get("payload") or {}
-        rows.append({"path": path, "id": d["id"], "key": _cell(d), "u": p.get("u"), "char": p.get("char"),
+        rows.append({"path": path, "id": d["id"], "key": _cell(d), "u": p.get("u") if p.get("u") is not None else (d.get("target", {}).get("anchor") or {}).get("u"), "char": _ch(d),
                      "model": p.get("model"), "batch": d.get("batch"), "human": is_human(d), "event": d})
     changed = {}
     for path, idx in drop_at.items():
         lines = files[path].decode("utf-8").split("\n")
         changed[path] = "\n".join(x for i, x in enumerate(lines) if i not in idx).encode("utf-8")
     return {"drop": rows, "changed": changed, "unmatched": unmatched,
-            "wrong_char": [{"id": d["id"], "key": _cell(d), "char": (d.get("payload") or {}).get("char")} for _, _, d in wrong]}
+            "wrong_char": [{"id": d["id"], "key": _cell(d), "char": _ch(d)} for _, _, d in wrong]}
 
 
 def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: str, at: str,

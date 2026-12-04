@@ -76,7 +76,7 @@ def test_check_import():
 
 
 def _cf(i, key, batch="confirm-qiangan-ai-1202", **kw):
-    p = {"v": "confirm", "char": "千", "level": kw.pop("level", "ai"), "by": "claude-x", "channel": "llm"}
+    p = {"v": "confirm", "shape": "千", "level": kw.pop("level", "ai"), "by": "claude-x", "channel": "llm"}
     return json.dumps({"id": i, "kind": "confirm", "actor": kw.pop("actor", "model"), "batch": batch,
                        "payload": p, "target": {"unit": "cell", "key": key}}, ensure_ascii=False)
 
@@ -97,3 +97,10 @@ def test_confirm_kind_only_batch_and_ai_level():
 def test_confirm_human_level_flagged():
     f = {"feedback/events/h.jsonl": (_cf("h1", "026:1:1:1", batch="h", level="human", actor="user") + "\n").encode()}
     assert [r["human"] for r in R.plan(f, keys=["026:1:1:1"], kind="confirm")["drop"]] == [True]
+
+
+def test_confirm_char_guard_uses_shape():
+    f = {"feedback/events/b.jsonl": (_cf("c1", "026:1:1:1", batch="b") + "\n").encode()}
+    assert [r["id"] for r in R.plan(f, keys=["026:1:1:1"], kind="confirm", char="千")["drop"]] == ["c1"]
+    q = R.plan(f, keys=["026:1:1:1"], kind="confirm", char="干")
+    assert q["drop"] == [] and q["wrong_char"][0]["char"] == "千"
