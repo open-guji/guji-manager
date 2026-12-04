@@ -103,3 +103,69 @@ def test_booktext_human_on_skipped_page_not_lost(monkeypatch):
     assert B._text_skip_off_new("060", prot, new_char) == {"96:1:1"}       # 新 char 还有这页（--no-text-skip 导的）：照常核
     monkeypatch.setattr(TS, "_effective", lambda book: {})
     assert B._text_skip_off_new("060", prot, new_char) == set()
+
+
+def _pg_char(pages):
+    return {"pages": [{"page": pg, "columns": [{"col": 1, "cells": [{"a": f"{pg}:1:{i + 1}", "c": ch, "u": pg * 10 + i + 1}
+                                                                   for i, ch in enumerate(s)]}]} for pg, s in pages.items()]}
+
+
+def _pg_cord(pages):
+    return {"pages": [{"page": pg, "cells": [{"a": f"{pg}:1:{i + 1}", "box": [90, 10 * i, 10, 10]} for i, _ in enumerate(s)]}
+                      for pg, s in pages.items()]}
+
+
+def test_drop_on_pages_punct_entity():
+    from guji_manager.swap import booktext as B
+    old = _pg_char({1: "甲乙", 2: "丙丁", 3: "戊己"})
+    punct = {"punctuations": [{"anchor": "1:1:2", "u": 12, "kind": "point", "mark": "。"},
+                              {"anchor": "2:1:1", "u": 21, "kind": "point", "mark": "，"},
+                              {"anchor": "2:1:2", "kind": "break"}]}
+    entity = {"entities": [{"id": "e1", "text": "丙丁", "anchor": {"start": "2:1:1", "end": "2:1:2"}, "u_start": 21, "u_end": 22},
+                           {"id": "e2", "text": "乙丙", "anchor": {"start": "1:1:2", "end": "2:1:1"}},
+                           {"id": "e3", "text": "乙…戊", "anchor": {"start": "1:1:2", "end": "3:1:1"}},
+                           {"id": "e4", "text": "甲", "anchor": {"start": "1:1:1", "end": "1:1:1"}}]}
+    out = B.drop_on_pages(punct, entity, old, {2})
+    assert [p["anchor"] for p in punct["punctuations"]] == ["1:1:2"]
+    assert [x["id"] for x in entity["entities"]] == ["e3", "e4"]
+    assert [r[0] for r in out] == ["punct", "punct", "entity", "entity", "entity-跨页专名"]
+    assert B.drop_on_pages(punct, entity, old, set()) == []
+
+
+def test_remap_in_repo_drops_layers_on_skip_pages(tmp_path, monkeypatch):
+    import subprocess
+    from guji_manager.closeout import remap_lib
+    from guji_manager.swap import booktext as B
+    monkeypatch.setattr(TS, "_effective", lambda book: {"text_skip_pages": [{"pages": 2, "why": "重装重复页"}]})
+    repo = tmp_path / "bt"
+    vdir = repo / "Book" / "default"
+    vdir.mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "original_version.py").write_text(
+        "import json\ndef dump_json(p, d):\n    open(p, 'w', encoding='utf-8').write(json.dumps(d, ensure_ascii=False))\n", encoding="utf-8")
+    old_pages = {1: "甲乙", 2: "丙丁"}
+    punct = {"punctuations": [{"anchor": "1:1:2", "u": 12, "kind": "point", "mark": "。"},
+                              {"anchor": "2:1:2", "u": 22, "kind": "point", "mark": "。"}]}
+    entity = {"entities": [{"id": "e1", "type": "people", "text": "丙丁", "anchor": {"start": "2:1:1", "end": "2:1:2"}}]}
+    for t, x in (("char", _pg_char(old_pages)), ("cord", _pg_cord(old_pages)), ("punct", punct), ("entity", entity)):
+        (vdir / f"060.{t}.json").write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+    g = ["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(g + ["add", "-A"], check=True)
+    subprocess.run(g + ["commit", "-qm", "x"], check=True)
+    for t, x in (("char", _pg_char({1: "甲乙"})), ("cord", _pg_cord({1: "甲乙"}))):     # 新包：第 2 页按 text_skip_pages 没导出
+        (vdir / f"060.{t}.json").write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+
+    class _RA:
+        def load_cells(self, p):
+            return p
+    monkeypatch.setattr(remap_lib, "load_ra", lambda repo: _RA())
+    monkeypatch.setattr(remap_lib, "run", lambda ra, ch, nc, p, e, cells: {"punct": json.loads(json.dumps(p)), "entity": json.loads(json.dumps(e)),
+                                                                          "report": [], "moved": 0, "left": 0})
+    r = B.remap_in_repo(repo, vdir, "060", out_dir=tmp_path / "o", book="060")
+    assert r["ok"], r["problems"]
+    assert [x[0] for x in r["text_skip_dropped"]] == ["punct", "entity"]
+    assert [p["anchor"] for p in json.loads((vdir / "060.punct.json").read_text(encoding="utf-8"))["punctuations"]] == ["1:1:2"]
+    assert json.loads((vdir / "060.entity.json").read_text(encoding="utf-8"))["entities"] == []
+    assert (tmp_path / "o" / "text_skip_dropped_vol60.tsv").exists()
