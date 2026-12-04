@@ -63,17 +63,23 @@ def text_id_of_ws(ws: Path | str) -> str:
     """工作区对应的 book-text 书 id（待审条目文件目录名）：先认 workspace.yaml 的 id，没有再取目录名 `<id>-<书名>` 的 id。
 
     只取目录名第一段会把 `mai-jing` 当成书 `mai`（12-04 脉经 22 行条目写进 pending/mai/01，书号不合规、册号也错）。"""
+    import re
+    ok = re.compile(r"[0-9a-z]{10}").fullmatch      # book-text 书 id 是 10 位小写字母数字（同 online_lists._BOOK_ID_RE）
     ws = Path(ws)
     y = ws / "workspace.yaml"
     try:
         import yaml
         d = yaml.safe_load(y.read_text(encoding="utf-8")) or {}
-        bid = str(d.get("id") or "").strip()
-        if bid:
-            return bid
+        for k in ("book_id", "id"):
+            # workspace.yaml 的 id 是中心库工作区名，不一定是书 id：殿本是 `siku-zongmu`（书 id 96mid1ogzk），
+            # 12-04 #1798 之后殿本条目被写进 pending/siku-zongmu/（GM2 01:56:8:-1、ZM 38:126:1:10a），网站读不到
+            bid = str(d.get(k) or "").strip()
+            if bid and ok(bid):
+                return bid
     except Exception:  # noqa: BLE001 —— 没有或读不了 workspace.yaml，照旧按目录名
         pass
-    return ws.name.split("-", 1)[0]
+    head = ws.name.split("-", 1)[0]
+    return head if ok(head) else ""
 
 
 def items_path(data: Path, text_id: str, chapter: str) -> Path:
