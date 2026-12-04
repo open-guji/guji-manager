@@ -5,7 +5,7 @@
     start     第一步 新书启动    1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动
     pipeline  第二步 自动化流程  2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字、2e 出 v0.1
     text      第三步 文意与知识  3a 文意判字、3b 标点、3c 专名
-    feedback  第四步 反馈迭代    4a 待审条目上线、4b 收单落票、4c 更新 book-text、4d 升 1.0 与冻结、4e 1.0 之后的反馈
+    feedback  第四步 反馈迭代    4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制
     output    第五步 排版输出    5a 导出、5b 对勘报告
 
 `guji start source pull …` 与 `guji source pull …` 完全等价：cv 解析参数之前经 `route` 钩子（`route()`）
@@ -36,12 +36,12 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "seg", "uid", "round-check", "close-check", "progress", "iterate", "exp", "perf", "pending-stats",
         "eval", "bench", "check", "gold", "events", "collate",
         "glyph-db", "recheck", "triage", "review-pages", "rare", "variants", "pua-table",
-        "groups", "promote", "pair-attr", "model", "font",
+        "groups", "promote", "pair-attr", "model", "font", "recompute",
     )),
     "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
         "final-review", "rulings-hits", "ctx-ruling",
     )),
-    "feedback": ("第四步 反馈迭代", "4a 待审条目上线、4b 收单落票、4c 更新 book-text、4d 升 1.0 与冻结、4e 1.0 之后的反馈", (
+    "feedback": ("第四步 反馈迭代", "4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制", (
         "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "refvotes", "closeout", "launch", "rekey-cells",
         "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts",
     )),
@@ -75,6 +75,7 @@ PASSTHROUGH: dict[str, tuple[str, str]] = {
     "final-review": ("guji_manager.final_review.__main__:main", "AI 文意终审跨书流水线"),
     "online-lists": ("guji_manager.online_lists:main", "线上待审单：出单、体检（--audit）、同步"),
     "datastore": ("guji_manager.datastore.__main__:main", "中心库底层：schema、导入、核对、备份"),
+    "recompute": ("guji_manager.recompute.cli:main", "钉子与裁定落库后自动重算：状态、排除名单、出单（开关缺省关）"),
 }
 
 
