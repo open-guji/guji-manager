@@ -166,3 +166,33 @@ def test_gates_passed_needs_all_seven():
 def test_registered_under_step2():
     from guji_manager import steps
     assert "recompute" in steps.STEPS["pipeline"][2] and "recompute" in steps.PASSTHROUGH
+
+
+def test_loop_plan_only_filters_excluded_and_busy(conn, monkeypatch):
+    """W6：A 级只出单：没游标的工作区跳过；排除名单、进行中的册不出单；不写账、不动游标。"""
+    from guji_manager.recompute import loop, plan, triggers
+    from guji_manager.recompute.model import PlannedJob, Recipe
+    monkeypatch.setenv(R.LEVEL_ENV, "A")
+    assert loop.once(books=["qtw"], conn=conn)["books"][0]["skip"].startswith("没有游标")
+    L.cursor_set("qtw", 100, conn=conn)
+    L.exclude_add("qtw", "b", "026", "升钉", by="t", conn=conn)
+    _new(conn, "002")
+    seen = {}
+    monkeypatch.setattr(triggers, "since", lambda ws, rev, conn=None: seen.setdefault("rev", rev) and [])
+
+    def fake_group(trig, now=None):
+        mk = lambda v: PlannedJob("b", v, [1], "row_segment", True, Recipe(v, "m", 7), [], 100, 110)  # noqa: E731
+        return [mk("001"), mk("002"), mk("026")]
+    monkeypatch.setattr(plan, "group", fake_group)
+    monkeypatch.setattr(plan, "submit_argv", lambda j: ["job", "submit", j.vol])
+    res = loop.once(books=["qtw"], conn=conn)["books"][0]
+    assert seen["rev"] == 100
+    assert [j["vol"] for j in res["jobs"]] == ["001"] and res["jobs"][0]["submit_argv"] == ["job", "submit", "001"]
+    assert {s["vol"] for s in res["skipped"]} == {"002", "026"}
+    assert L.cursor_get("qtw", conn=conn) == 100 and L.latest("qtw", "001", conn=conn) is None
+
+
+def test_loop_off_does_nothing_live(monkeypatch):
+    from guji_manager.recompute import loop
+    monkeypatch.delenv(R.LEVEL_ENV, raising=False)
+    assert "什么都不做" in loop.once(books=["qtw"], dry=False)["note"]
