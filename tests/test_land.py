@@ -1,4 +1,5 @@
 """guji land：待审条目对账（没变不动，变了就地覆盖）与 pipeline --land 路由。"""
+import copy
 import json
 import subprocess
 from pathlib import Path
@@ -797,3 +798,46 @@ def test_parse_scope():
     assert T.parse_scope("10-11,12:3-4,12:7") == {10: None, 11: None, 12: {3, 4, 7}}
     assert T.parse_scope("12:3,12") == {12: None}
     assert T.parse_pages("12:3,47") == {12, 47}
+
+
+def test_text_plan_pairs_by_u_shiji_15_238(tmp_path, monkeypatch):
+    """史記 15:238（12-04）：重切后 4、6 列段首多切一空格位、格号整体 +1，u 跟着挪；字按 u 全对。
+    以前计划按格号自对自，报 15 格 machine_change（照落会写错一格）；按 u 配格应 0 格要改，结构变动照报。"""
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    rows = [  # (book-text 格, u, 字, 现行包格)
+        ("238:4:1", 48839, "祝", "238:4:2"), ("238:4:2", 48840, "犂", "238:4:3"), ("238:4:3", 48841, "協", "238:4:4"),
+        ("238:4:4", 48842, "洽", "238:4:5"), ("238:4:5", 48843, "五", "238:4:6"), ("238:4:6", 48844, "年", "238:4:7"),
+        ("238:4:18", 48845, "十", "238:4:18"), ("238:4:19", 48846, "二", "238:4:19"),
+        ("238:6:4", 48859, "大", "238:6:5"), ("238:6:5", 48860, "餘", "238:6:6"), ("238:6:6", 48861, "四", "238:6:7"),
+        ("238:6:7", 48862, "十", "238:6:8"), ("238:6:8", 48863, "六", "238:6:9"), ("238:6:13", 48864, "小", "238:6:14"),
+        ("238:6:14", 48865, "餘", "238:6:15"), ("238:6:15", 48866, "十", "238:6:16"), ("238:6:16", 48867, "六", "238:6:17")]
+
+    def doc(idx):
+        cols: dict = {}
+        for r in rows:
+            cols.setdefault(int(r[idx].split(":")[1]), []).append({"a": r[idx], "c": r[2], "u": r[1]})
+        return {"version": "1", "u_max": 55873,
+                "pages": [{"page": 238, "columns": [{"col": c, "cells": cs} for c, cs in sorted(cols.items())]}]}
+
+    old, new = doc(0), doc(3)
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "15.char.json").write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(B, "_chapter", lambda book: "15")
+    monkeypatch.setattr(B, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: copy.deepcopy(old) if rel.endswith(".char.json") else None)
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    plan = T.text_plan(tmp_path, "15", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    assert plan["status"] == "planned" and plan["pair"] == "u"
+    assert plan["n"] == 0, plan["changes"]               # 按格号比会报 238:4:2 犂→祝 等 15 格
+    assert plan["structure"] == 15                       # 15 格改号（4:18/19 没动），落时走对照表
+
+    # 包有格没 u、book-text 带 u：拦下，不退回按格号比
+    for c in new["pages"][0]["columns"][0]["cells"]:
+        c.pop("u")
+    (exp / "15.char.json").write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
+    plan = T.text_plan(tmp_path, "15", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    assert plan["status"] == "blocked" and "u" in plan["why"]
