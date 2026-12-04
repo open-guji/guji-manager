@@ -15,6 +15,8 @@ from .jobs import cli as _jobs_cli
 from .bench import cli as _bench_cli
 from .uid import cli as _uid_cli
 from .cli_cellvotes import cmd_cellvotes
+from .cli_refvotes import add_parser as _add_refvotes
+from .cli_refvotes import cmd_refvotes
 from .cli_freeze import add_parser as _add_freeze
 from .cli_freeze import cmd_freeze
 from .cli_opinions import add_parser as _add_opinions
@@ -26,6 +28,7 @@ COMMANDS: dict = {
     "opinions": (_add_opinions, cmd_opinions),       # P2 第一批，原 cv cli_opinions + opinions/
     "source": (_add_source, cmd_source),             # P2 第二批，原 cv cli_source（原图：R2 源件、页表）
     "cellvotes": (_add_cellvotes, cmd_cellvotes),    # P2 第二批，原 cv cli_cellvotes（网站格级投票落事件）
+    "refvotes": (_add_refvotes, cmd_refvotes),       # 参校本复核页点选落人裁事件（GM4 12-03）
     "freeze": (_add_freeze, cmd_freeze),             # P2 第二批，原 cv cli_freeze（冻结登记）
     # P2 第三批（2026-11-04），原 cv 同名模块；一个模块几条命令共用一个 add_parser
     **cli_exp.COMMANDS,        # exp

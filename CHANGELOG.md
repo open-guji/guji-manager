@@ -2,6 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
+## [0.7.91] - 2026-12-04
+
+- 从 dev 切（#1702 `guji refvotes`；v0.7.90 号留给 #1682）。
+
+- PATCH（12-03，GM4，SJ 转）：新增 `guji refvotes`：参校本复核页点选（读回目录＋page_items.json）→ 人裁事件 jsonl，由 guji-agent `templates/ref-compare/votes_to_events.py` 命令化。定字写 confirm（level=human、by、channel=console，payload 不写 source），看不清／别字写 skip+retract 放回待审；同格取最晚；册 yaml 有 source_rev 的册 anchor 带 source_rev，取不到册 yaml 就停；`--dry-run` 只报数；只写文件不推库。Wiki 参校本对比查漏加「第二遍」一节。单测 4 例。
+
 ## [0.7.89] - 2026-12-03
 
 - 从 dev fe81a35d 切（#1699 AI 放行要第二个独立证据＋规则文档＋release_bench；#1701 待审条目格号闸；#1710 seg pin --move 只动夹注一边＋seg pins-lint；#1713 round-check --body；#1685–#1691 换包／swap／collect 修；#1687 land --only-pages；#1694 guji pending notes；#1697 charnorm unrec≡□；#1698 kanripo_errata；#1708 collect 册级临时排除；collect-all 若干；第一、二、四步文档清理）。不含 #1682（bench 身份账两段走，随 cv v0.10.32 下一版发）。配 cv v0.10.30 用。

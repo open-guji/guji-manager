@@ -16,7 +16,7 @@
 |---|---|---|---|
 | [4a 待审条目上线](../../wiki/反馈迭代/待审条目上线.md) | 出包即收尾：条目就地对账（没变不动、变了改、新的开、不再待审的关）；网站按章现拼待审单 | [待审条目与裁定事件](../数据库/待审条目与裁定事件.md) | `guji land`、`guji pending`、`swap run`、`online-lists --audit` |
 | [4b 收单落票](../../wiki/反馈迭代/收单落票.md) | 读票→写裁定事件→定字直接落 book-text→条目结案→推库→核对线上 | [收单](../../wiki/反馈迭代/收单.md) | `guji feedback collect`、`cellvotes draft／write`、`pending-settle`、`guji db sync` |
-| [4c 更新 book-text](../../wiki/反馈迭代/更新book-text.md) | 换包落 book-text（格号变时走格级对照表）、标 main 后收尾、参校本对比查漏 | [换包落book-text-增删格](../../wiki/反馈迭代/换包落book-text-增删格.md) | `guji feedback swap book-text／finish-merged`、`closeout`、`rekey-cells` |
+| [4c 更新 book-text](../../wiki/反馈迭代/更新book-text.md) | 换包落 book-text（格号变时走格级对照表）、标 main 后收尾、参校本对比查漏（含独立版本第二遍复核页，`guji refvotes` 落事件） | [换包落book-text-增删格](../../wiki/反馈迭代/换包落book-text-增删格.md) | `guji feedback swap book-text／finish-merged`、`closeout`、`rekey-cells` |
 | [4d 升 1.0、冻结](../../wiki/反馈迭代/升1.0与冻结.md) | 按 1.0 发布标准 G0–G8 检查、打 1.0、登记冻结基线 | [1.0 发布标准](1.0发布标准.md) | `guji feedback exit-check`、`char-diff`、`audit`、`freeze` |
 | [4e 1.0 之后的反馈](../../wiki/反馈迭代/1.0后的反馈.md) | 网站报错与机器反馈：意见→裁决事件→只经 `revise` 落地，一批一个 PR | [全流程与覆盖优先级](../../wiki/反馈迭代/全流程与覆盖优先级.md) | `guji feedback opinions` |
 
