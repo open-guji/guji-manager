@@ -2,7 +2,7 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-- 收单 W5：collect_all.py 每本书收单前按 `guji recompute status` 排除 busy／未过期 excluded 的册（经 GUJI_COLLECT_SKIP_VOLS），摘要列册与原因；读不到账退化为不排除并警告，静态 COLLECT_EXCLUDE 保留。
+- 收单 W5：collect_all.py 每本书收单前按 `guji recompute status` 跳过 busy（submitted～landed）的册，excluded 照收只记一行（经 GUJI_COLLECT_SKIP_VOLS），摘要列册与原因；读不到账退化为不排除并警告，静态 COLLECT_EXCLUDE 保留。
 
 - 收单：collect 被「字形库缩水」保护挡下时，collect_all.py 自动 `db pull --force` 一次再重跑（12-03 全唐文增量连红 10 轮的修法）。
 
