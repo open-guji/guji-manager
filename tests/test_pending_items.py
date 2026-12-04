@@ -156,3 +156,15 @@ def test_resolved_not_reopened_when_image_unchanged(tmp_path):
     assert st == {"1:1:1": "resolved", "1:1:2": "open", "1:1:3": "open", "1:1:4": "resolved"}
     assert sorted(r["保持已裁"]) == ["1:1:1", "1:1:4"] and sorted(r["重开"]) == ["1:1:2", "1:1:3"]
     assert all(x["doc"]["review"] == "human" for x in s.items.values() if x["state"] == "resolved")
+
+
+def test_text_id_of_ws_认_workspace_yaml_的_id(tmp_path):
+    from guji_manager.review import pending_items as P
+    ws = tmp_path / "mai-jing"
+    ws.mkdir()
+    assert P.text_id_of_ws(ws) == "mai"                 # 没有 workspace.yaml：老写法按目录名
+    (ws / "workspace.yaml").write_text("id: 99k3i35yww\n", encoding="utf-8")
+    assert P.text_id_of_ws(ws) == "99k3i35yww"          # 目录名不带书 id 的工作区（脉经）
+    ws2 = tmp_path / "995ejelvk0-quan-tang-wen"
+    ws2.mkdir()
+    assert P.text_id_of_ws(ws2) == "995ejelvk0"

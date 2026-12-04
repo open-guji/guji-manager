@@ -73,7 +73,8 @@ def _loc(a) -> tuple[Path, str, str, Path | None]:
             sys.exit("✗ 要 -w <工作区> 或 --data <数据目录>")
         from ._cv import data_root
         data = Path(data_root(ws) or ws)
-    text_id = a.text_id or (ws.name.split("-", 1)[0] if ws else None)
+    from .review.pending_items import text_id_of_ws
+    text_id = a.text_id or (text_id_of_ws(ws) if ws else None)
     if not text_id:
         sys.exit("✗ 要 --text-id")
     chapter = a.chapter
