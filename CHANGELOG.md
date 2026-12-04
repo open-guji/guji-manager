@@ -9,6 +9,8 @@
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
 
 ## [未发版]
+
+- PATCH（12-04，CV0 转总管定）：新增 `guji glyph-db ai-audit --level ai`（`ops/glyph_audit_ai.py`）——**AI 定的字形库改标／撤库**入口，事件记 AI 级（`payload.level=ai`、`actor=model`、`by`＝AI 名、`channel=script`），不写人裁 confirm、不作废人裁、不改 book-text。撤库：机器来路照撤，人裁来路只许撤库保留字（`keep_text`，这格最后一条人裁正是这份的字）；改标：只改机器来路、改完仍是 `auto`，过 `collect.release_gate`（机器首选＝库里现字，整理本字读本机 `align_ref`，与清单 `ref` 不一致拒，没产物才用清单 `ref`）。只吃显式清单（≤200 行，认 jsonl、事件草稿、CV3 `decisions.json`），`--decided-by` 须是 AI 名，一行不合格整张不做，不加 `--apply` 只报告。消费器 `glyph_audit` 对 `level=ai` 的事件同核（`_ai_level_error`，重算放行闸）。只影响带 `payload.level=ai` 的 glyph_audit 事件，旧路径不变。
 - swap 人裁／手改守卫（`human_ledger`）：旧 cord 里没框（旧包排除过）、对照表旧侧没有的受保护格，新包有同键格且没被别的旧格认走时按同键认，不再误报「在新包里没有对应格」而 guard-stop；删、格号平移仍走对照表（PATCH，ZM 11-12，殿本 vol02 125:8:7 於、98:4:17 此，#539）。
 - PATCH（12-04，GM2，CV0 转总管定：脉经几根钉局部落、不手工做对照表）：`guji land --text／--text-apply --only-pages` 认「页:列」（如 `12:12,13:8,54:6`、`12:3-5`，可与整页混写）：这页只有这几列（char 列、cord 列框／格／记号）取包，其余列与别页按 book-text 现行，列序随现行页。拼完核 u：重复（包把格挪进范围）或包里还在却拼没了（包把格挪出范围，整页口径也一并补上）都停，要范围带上两边。
 - PATCH（12-04，GM2，CV3 在实验分支复制三个工作区近一小时后撞外键错）：① 实验分支里没复制的只读借库（借字形库含钉号快照、`corpus-base` 底库、PUA 码表、配置组）自动改从 main 只读（图取正式桶，本机副本目录不变），开实验分支只需 `--ws` 本书工作区；分支里复制了的仍读分支。② `branch create` 复制 changes 只到开工时 main 的库版本为止，不追着别人的推库尾巴读；每批 imports 复制后核对，缺了报清楚的错。

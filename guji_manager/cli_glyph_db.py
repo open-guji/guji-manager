@@ -99,6 +99,24 @@ def cmd_glyph_db(args):
         if rep["refused"] or (rep.get("applied") or {}).get("errors"):
             sys.exit(1)
         return
+    if args.action == "ai-audit":      # AI 定的改标／撤库（ops/glyph_audit_ai.py）：level=ai，不作废人裁，改标过放行闸
+        from .ops import glyph_audit_ai as GA
+        if not args.specs:
+            raise SystemExit("ai-audit 要给 --specs 清单（jsonl 或 json 数组，一行一个实例）")
+        if args.level != "ai":
+            raise SystemExit("ai-audit 要写明 --level ai（只写 AI 级；人定的走 keep-human）")
+        store = None
+        if args.products:
+            from ._cv import ProductStore
+            store = ProductStore(Path(args.products))
+        rep = GA.run(args.specs, decided_by=args.decided_by, basis=args.basis, level=args.level,
+                     apply=args.apply, batch=args.batch, store=store, log=print)
+        if args.report:
+            Path(args.report).write_text(json.dumps(rep, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        print(("✓ 已处理：" if args.apply and rep.get("applied") else "（只报告，没动）") + GA.summary(rep))
+        if rep["refused"] or (rep.get("applied") or {}).get("errors"):
+            sys.exit(1)
+        return
     if args.action == "text-check":    # 库文一致：库里每个刻例的字对这一册文本
         from .ops import lib_text_check as LT
         if not args.books:
@@ -302,7 +320,7 @@ def add_parser(sub) -> None:
     p.add_argument("action",
                    choices=["stats", "export", "rebuild",
                             "import-font", "drop-edition", "repair", "selfcheck",
-                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", *PIN_ACTIONS])
+                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", *PIN_ACTIONS])
     p.add_argument("-w", "--workspace", default=None,
                    help="工作区仓根（含 books/、output/glyph.db）。同 v2 命令那个 -w：给了就覆盖"
                         "本次调用的 GUJI_WORKSPACE，不给就退回读环境变量。任务卡 #54 第13条：这个"
@@ -374,8 +392,12 @@ def add_parser(sub) -> None:
     p.add_argument("--include-rebind", action="store_true", help="rebind-audit --apply 用：也执行 rebind（缺省只执行 withdraw）")
     p.add_argument("--specs", default=None,
                    help="keep-human 用：显式清单 jsonl（一行一个实例：relabel 带 char，evict 带 twin；最多 200 行）")
-    p.add_argument("--decided-by", default=None, help="keep-human 用：定的人（必填，记进事件 reviewer 与入库 evidence）")
-    p.add_argument("--basis", default=None, help="keep-human 用：依据（必填，记进每条事件与入库 evidence）")
+    p.add_argument("--decided-by", default=None, help="keep-human 用：定的人（必填，记进事件 reviewer 与入库 evidence）；ai-audit 用：AI 名（claude-… 或 *-AI）")
+    p.add_argument("--basis", default=None, help="keep-human／ai-audit 用：依据（必填，记进每条事件与入库 evidence）")
+    p.add_argument("--level", default=None, choices=["ai"],
+                   help="ai-audit 用：必须写 ai（AI 定的改标／撤库记 AI 级、actor=model，不作废人裁，改标过放行闸）")
+    p.add_argument("--products", default=None,
+                   help="ai-audit 用：产物根（读 align_ref 取整理本字核放行闸）；缺省按工作区")
     p.add_argument("--title", default=None, help="书名")
     p.add_argument("--pin", type=int, default=None,
                    help="pin-build / pin-verify / snapshot-upload 用：字形库版本号 N（g<N>）")

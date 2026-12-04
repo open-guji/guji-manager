@@ -17,6 +17,8 @@
 `relabel`／`evict` 带 `keep_human: true` 时不作废人裁（改标前人裁已改成新字、撤的是纯重复的一份，或
 `keep_text: true` 的「撤库保留字」：只撤刻例、格里的字不动，见 `_keep_text_error`），
 闸见 `_keep_human_error`；只有 `guji glyph-db keep-human`（`ops/keep_human.py`，显式清单＋依据＋定的人）写这种事件。
+`payload.level: "ai"` 的 relabel／evict 是 AI 定的（`guji glyph-db ai-audit --level ai`，`ops/glyph_audit_ai.py`，12-04）：
+不作废人裁、人裁刻例只许撤库保留字、改标只许改机器来路且过放行闸，改完仍是机器来路，闸见 `_ai_level_error`。
 实例号先过 `cell_key` 归一（`v2:`／`<来源>:` 前缀、停放号、撤下号）；旧切分留档的号不写作废标记。
 
 所有裁决都写 `<库目录>/glyph_selfcheck/decisions.jsonl`（后到覆盖）。撤库与改字
@@ -328,6 +330,55 @@ def _keep_human_error(db, p: dict, v: str, iid: str, latest: dict | None) -> str
     return f"keep_human 只用于 relabel／evict，不认 {v!r}"
 
 
+def _ai_level_error(db, e, p: dict, v: str, iid: str, latest: dict | None) -> str | None:
+    """`payload.level: "ai"` 的 relabel／evict（AI 定的字形库审改，`guji glyph-db ai-audit`，2026-12-04 总管定）的闸。
+
+    AI 定的不能记人裁级、不能作废人裁，所以下面任一条不满足就整条不做（不改库、不作废），报错：
+    - `actor=model`、`by`／`decided_by` 是 AI 名（`levels.is_ai_by`），`basis`、`list_sha` 都要有，不能带 `keep_human`；
+    - evict：机器来路照撤；人裁来路只许「撤库保留字」（`keep_text: true`、不带 twin，这格最后一条人裁正是这份的字）；
+    - relabel：只改机器来路、非旧切分留档号的刻例；`gate` 里记的机器首选要等于库里现在的字，按事件记的
+      整理本字与裁定重算 `collect.release_gate` 要放行。"""
+    from .levels import is_ai_by
+    if getattr(e, "actor", None) != "model":
+        return f"AI 级审改要 actor=model，拿到 {getattr(e, 'actor', None)!r}"
+    if p.get("keep_human"):
+        return "AI 级审改不能带 keep_human（AI 定的不记人裁级）"
+    for k in ("basis", "decided_by", "list_sha", "by"):
+        if not str(p.get(k) or "").strip():
+            return f"AI 级审改缺 {k}"
+    if not is_ai_by(p.get("by")) or not is_ai_by(p.get("decided_by")):
+        return f"AI 级审改的 by／decided_by 要是 AI 名，拿到 {p.get('by')!r}／{p.get('decided_by')!r}"
+    if p.get("twin"):
+        return "AI 级审改不认 twin（撤重复走 keep-human）"
+    human = _was_human(db, iid)
+    if v == "evict":
+        if not human:
+            return None
+        if p.get("keep_text") is not True:
+            return f"AI 级撤库：{iid} 是人裁来路，只许撤库保留字（keep_text），普通撤库会作废人裁"
+        return _keep_text_error(db, iid, latest)
+    if v == "relabel":
+        if human:
+            return f"AI 级改标：{iid} 是人裁来路，AI 不能改人裁刻例"
+        if cell_key(iid)[1] == OLD_CUT:
+            return f"AI 级改标：{iid} 是旧切分留档的号，不改标"
+        g = p.get("gate") or {}
+        row = db.conn.execute("SELECT char FROM admissions WHERE instance_id=?", (iid,)).fetchone()
+        cur = row[0] if row else None
+        if not g or g.get("machine") != cur:
+            return f"AI 级改标：事件里记的机器首选 {g.get('machine')!r} 不是库里现在的字 {cur!r}，不做"
+        try:
+            from ..ops.glyph_audit_ai import gate_check
+            why, tier = gate_check(p.get("char") or "", cur, g.get("ref") or "", g.get("ruling"),
+                                   event_key(iid).split(":")[0])
+        except Exception as ex:      # noqa: BLE001
+            return f"AI 级改标：放行闸算不了（{type(ex).__name__}: {str(ex)[:80]}），不做"
+        if why:
+            return f"AI 级改标不过放行闸（{tier} 档）：{why}"
+        return None
+    return f"AI 级审改只用于 relabel／evict，不认 {v!r}"
+
+
 def _keep_text_error(db, iid: str, latest: dict | None) -> str | None:
     """「撤库保留字」（审阅页 evict_keep，2026-12-02 史記自检批 1）：只撤这份刻例，格里的字不动、人裁不作废。
 
@@ -396,7 +447,16 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
                     res.skipped += 1
                     continue
                 rec["target"] = target
-                if p.get("keep_human"):
+                if p.get("level") == "ai":
+                    err = _ai_level_error(db, e, p, v, target, latest)
+                    if err:
+                        res.errors.append(f"{e.id}: {err}")
+                        res.skipped += 1
+                        continue
+                    rec.update(level="ai", keep_text=bool(p.get("keep_text")), basis=p["basis"],
+                               decided_by=p["decided_by"], list_sha=p["list_sha"])
+                    rec["old_char"] = evict_instance(db, target)       # AI 级：不作废人裁
+                elif p.get("keep_human"):
                     err = _keep_human_error(db, p, v, target, latest)
                     if err:
                         res.errors.append(f"{e.id}: {err}")
@@ -424,7 +484,16 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
                     res.skipped += 1
                     continue
                 png, page, col, idx, bbox = row
-                keep = bool(p.get("keep_human"))
+                ai = p.get("level") == "ai"
+                if ai:
+                    err = _ai_level_error(db, e, p, v, iid, latest)
+                    if err:
+                        res.errors.append(f"{e.id}: {err}")
+                        res.skipped += 1
+                        continue
+                    rec.update(level="ai", basis=p["basis"], decided_by=p["decided_by"], list_sha=p["list_sha"],
+                               gate=p.get("gate"))
+                keep = bool(p.get("keep_human")) and not ai
                 if keep:
                     err = _keep_human_error(db, p, v, iid, latest)
                     if err:
@@ -436,7 +505,8 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
                 was_human = _was_human(db, iid)
                 # `payload.provenance: "auto"`（库文一致 2026-11-18）：机器重新识别后改标，不是人看过，
                 # 改完仍是机器来路；只许用在本来就是机器来路的刻例上，人裁刻例照旧只能按人裁改。
-                prov = "auto" if (p.get("provenance") == "auto" and not was_human) else "human"
+                # AI 级（level=ai，上面已核过不是人裁来路）：改完仍是机器来路，不升成人裁
+                prov = "auto" if ((ai or p.get("provenance") == "auto") and not was_human) else "human"
                 rec["old_char"] = evict_instance(db, iid)
                 if was_human and not keep:
                     _void_or_report(res, rec, e, iid, "glyph_audit relabel", latest)
@@ -445,6 +515,8 @@ def glyph_audit(events, db_path: str | None = None, dry_run: bool = False, **kw)
                 db.admit_instance(iid, ch, bytes(png), provenance=prov, shape=ch,
                                   evidence={"event": e.id, "batch": e.batch, "via": "glyph_audit",
                                             "old_char": rec["old_char"],
+                                            **({"level": "ai", "decided_by": p["decided_by"], "basis": p["basis"],
+                                                "list_sha": p["list_sha"], "gate": p.get("gate")} if ai else {}),
                                             **({"kept_human": True, "basis": p["basis"],
                                                 "decided_by": p["decided_by"], "list_sha": p["list_sha"]}
                                                if keep else {})},
