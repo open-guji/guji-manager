@@ -59,6 +59,23 @@ def _numeric_twin(p: Path, chapter: str, suffix: str) -> Path:
     return p
 
 
+def text_id_of_ws(ws: Path | str) -> str:
+    """工作区对应的 book-text 书 id（待审条目文件目录名）：先认 workspace.yaml 的 id，没有再取目录名 `<id>-<书名>` 的 id。
+
+    只取目录名第一段会把 `mai-jing` 当成书 `mai`（12-04 脉经 22 行条目写进 pending/mai/01，书号不合规、册号也错）。"""
+    ws = Path(ws)
+    y = ws / "workspace.yaml"
+    try:
+        import yaml
+        d = yaml.safe_load(y.read_text(encoding="utf-8")) or {}
+        bid = str(d.get("id") or "").strip()
+        if bid:
+            return bid
+    except Exception:  # noqa: BLE001 —— 没有或读不了 workspace.yaml，照旧按目录名
+        pass
+    return ws.name.split("-", 1)[0]
+
+
 def items_path(data: Path, text_id: str, chapter: str) -> Path:
     p = Path(data) / "feedback" / "lists" / "pending" / text_id / f"{chapter}.items.jsonl"
     return _numeric_twin(p, str(chapter), ".items.jsonl")

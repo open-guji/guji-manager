@@ -343,7 +343,7 @@ def _to_review(rows: list[dict]) -> int:
     from ..review import pending_items as P
     ws = Path(workspace_root())
     data = Path(data_root(ws) or ws)
-    text_id = ws.name.split("-", 1)[0]
+    text_id = P.text_id_of_ws(ws)
     by = os.environ.get("GUJI_ACTOR", "") or "lib_text_check"
     n = 0
     by_book: dict[str, list[dict]] = collections.defaultdict(list)
