@@ -62,9 +62,9 @@ def _src_of(fc: dict | None, rk: list | None, ref: bool) -> dict:
     b = {k: _num(v) for k, v in (ev.get("b") or {}).items() if isinstance(v, (int, float))}
     if b:
         src["b"] = b
-    u = ev.get("u")
+    u = ev.get("ocr")
     if isinstance(u, dict) and u.get("rank") is not None:   # 单字识别（3f glyph_ocr）名次与把握，只供人参考，不进放行闸
-        src["u"] = {"rank": u.get("rank"), "s": _num(u.get("s"))}
+        src["ocr"] = {"rank": u.get("rank"), "s": _num(u.get("s"))}
     if rk is not None and len(rk) > 3 and rk[3] is not None:
         src["ctx"] = _num(rk[3], 3)
     if ref:

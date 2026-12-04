@@ -76,10 +76,10 @@ def test_calibrated_p_goes_first_and_is_copied_and_p_map_passes_through():
 
 
 def test_src_u_passthrough():
-    """3f 单字识别的 evidence.u 透传到 src.u；没有就不带键，也不影响其他字段。"""
+    """3f 单字识别的 evidence.ocr 透传到 src.ocr；没有就不带键，也不影响其他字段。"""
     from guji_manager.review import cands_field as C
-    r = C.build_cands({"cands": [{"char": "甲", "p": None, "evidence": {"u": {"rank": 1, "s": 0.97}}},
+    r = C.build_cands({"cands": [{"char": "甲", "p": None, "evidence": {"ocr": {"rank": 1, "s": 0.97}}},
                                   {"char": "乙", "p": None, "evidence": {}}]}, None)
     by = {x["c"]: x for x in r["list"]}
-    assert by["甲"]["src"]["u"] == {"rank": 1, "s": 0.97}
-    assert "u" not in by["乙"]["src"]
+    assert by["甲"]["src"]["ocr"] == {"rank": 1, "s": 0.97}
+    assert "ocr" not in by["乙"]["src"]
