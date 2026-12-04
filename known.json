@@ -141,9 +141,9 @@
    "1:19:4:3 穀→榖",
    "1:21:11:7 穀→榖"
   ],
-  "why": "CV3 12-04 参照库按册留出重跑（ai-team domain/CV/CV3/Q9-实页识字bench-2026-11-30/脉经decide留出-2026-12-04/结果.md）：留出臂仍放成榖（admit:match_ref），不是库泄漏；原因改为「3a 近平＋match_ref 跟了整理本错字」；v0.10.19 随基线升进（用户 12-02 点卡）",
-  "owner": "榖／穀人裁种子线（CV3 主）",
-  "until": "榖／穀人裁种子补上、重跑不再放错后通知撤"
+  "why": "CV3 12-04 参照库按册留出重跑（ai-team domain/CV/CV3/Q9-实页识字bench-2026-11-30/脉经decide留出-2026-12-04/结果.md）：留出臂仍放成榖（admit:match_ref），不是库泄漏；原因改为「3a 近平＋match_ref 跟了整理本错字」；v0.10.19 随基线升进（用户 12-02 点卡）；CV3 12-04 补：留出臂加 seed_admit.ref_error_table {榖: 穀} 重放后两格变拦住·首选错（review:ref_error_table），不再放成榖",
+  "owner": "MJ（册配置写 seed_admit.ref_error_table {榖: 穀}）＋GM2（换基线）",
+  "until": "两件都办完后撤：①MJ 把 ref_error_table {榖: 穀} 写进脉经册配置（建议随升 v0.10.32 钉同一次推）；②正式基线换成留出臂（用户点卡）"
  },
  {
   "status": "regressed",
