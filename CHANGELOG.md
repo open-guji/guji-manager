@@ -5,6 +5,7 @@
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
 
 ## [未发版]
+- PATCH（12-04，GM2，混用字组 v2 第 3 步 manager 部分；**须 cv #2613 先合**）：`review-pages build／layer` 的 `--skip-groups` 按书取混用字组——cv 有 `wenyi_groups_for`（#2613 起）时用 `--book`（build 本来就有，layer 新加）和新参数 `--series`（书配置里的系列，如 wenyuange）取这本书 `human_page=false` 的组，文渊阁系列多出戍戌；没给系列的书结果与改前相同（己已巳、日曰、未末），cv 早于 #2613 照旧用全书通用组。`_cv._FALLBACK` 加 `wenyi_groups_for`、`wenyi_mixed_pairs_for`。放行 A 档从登记表派生（context_pairs／collect）不在本 PR。
 - PATCH（12-04，GM2，CV3 问）：`guji db branch create` 的用法与 `--ws` 说明写明可重复、一次带多个工作区；对已有（非空）分支给 `--ws` 时不再静默，提示删了重开（补复制会和分支自推的 rev／import_id 撞号）。只改提示文字，行为不变。
 - PATCH（12-04，GM2）：bench 自动取测试集仓的稀疏检出总带 `splits/`（cv #2600 decide `--arg lib=heldout` 读 `splits/testset.yaml` 定留出范围；缺了执行机整跑崩、没写出 result.json，#21982/#21983/#21985）。已有缓存按缺目录 `sparse-checkout add` 补上。
 - PATCH（12-04，GM2，GM4 在全唐文 059 p86–87 干跑 #1764 时 bump punct 被 148 处锚点拦）：落文本 `remap_in_repo` 遇 `text_skip_pages` 上整页离开文本的页，先把挂在这几页上的标点（句读、断段、标题…，按 u 认格）和首或尾在这几页上的专名随页删，再挪锚、守卫（删前删后同口径，守卫不报条数变）；清单写 `text_skip_dropped_vol<NN>.tsv`、结果 `text_skip_dropped`、notes 计数。首尾都不在这几页却整段跨过的专名不删、列「跨页专名」交人看。punct／entity 格式没有作废表，删掉的只记清单。

@@ -78,6 +78,7 @@ def main(argv=None):
     p.add_argument("--root", help="glyph_quality：items 里图路径的相对根（dataset 分片目录）")
     p.add_argument("--all-crops", action="store_true", help="glyph_quality：信封里已有标签的字块也上页（复核用）")
     p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
+    p.add_argument("--series", help="书所属本子系列（书配置 series，如 wenyuange）：按书取混用字组，文渊阁多出戍戌（cv ≥#2613）")
     p.add_argument("--box", type=int, help="glyph_quality：字块放大框边长（px，缺省 120）；cut_check：卡片图高（px，缺省 220，一屏放更多格就调小）")
     p = sub.add_parser("ab-items"); p.add_argument("--old", required=True); p.add_argument("--new", required=True)
     p.add_argument("--pages-dir", required=True, help="原页图目录"); p.add_argument("--page-name", default="{page}.png")
@@ -140,6 +141,8 @@ def main(argv=None):
                    help="本书参校本可信度（书级，定了就不改）")
     p.add_argument("--col-len", type=int, default=21, help="每列字数，判列尾；0＝不判")
     p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
+    p.add_argument("--book", help="书名：按书取混用字组（cv ≥#2613；不给＝全书通用组，与改前一样）")
+    p.add_argument("--series", help="书所属本子系列（书配置 series，如 wenyuange）：文渊阁多出戍戌")
     p.add_argument("--out", required=True, help="输出 jsonl，每行带 layer/why/pre/cands")
     p = sub.add_parser("hard-items"); p.add_argument("--items", required=True)
     p.add_argument("--shrink-dir", required=True); p.add_argument("--pages-dir", required=True)
@@ -171,7 +174,7 @@ def main(argv=None):
         print(json.dumps(res["stats"], ensure_ascii=False))
     elif a.cmd == "build":
         from . import wenyi
-        items, n_wenyi = wenyi.drop_items(a.type, build_mod.read_items(a.items), wenyi.resolve(a.skip_groups))
+        items, n_wenyi = wenyi.drop_items(a.type, build_mod.read_items(a.items), wenyi.resolve(a.skip_groups, a.book, a.series))
         if n_wenyi:
             print(f"按文意判字组撤掉 {n_wenyi} 项（--skip-groups {a.skip_groups}）", file=sys.stderr)
         print(json.dumps(build_mod.build(a.type, items, a.book, a.out,
@@ -197,7 +200,7 @@ def main(argv=None):
             [x.strip() for x in Path(a.cells).read_text(encoding="utf-8").split() if x.strip()]
         from . import wenyi
         bp = L.BookParams(ref_trust=a.ref_trust, col_len=a.col_len or None, near_pairs=L.default_near_pairs(),
-                          skip=wenyi.resolve(a.skip_groups), no_human=wenyi.no_human())
+                          skip=wenyi.resolve(a.skip_groups, a.book, a.series), no_human=wenyi.no_human())
         counts = L.lib_counts_from_exemplars(a.exemplars) if a.exemplars else {}
         rows = [L.to_row(c, bp) for c in L.cells_from_pack(ids, a.pack_dir, counts)]
         _write_jsonl(a.out, rows)
