@@ -203,12 +203,44 @@ def read_ids(paths) -> set[str]:
     return ids
 
 
+def stamp_u(items: list[dict], allow_missing: bool = False) -> tuple[list[dict], int, list[str]]:
+    """char_card 1.6.8：给没带 u 的格按字格身份账补 u（`u_stamp`），点选落库随格写 u、收单按 u 认格。
+    返回 (items, 带 u 的格数, 有账却查不到 u 的格号)。册没账、格号不是完整 `册:页:列:格` 的照旧不带 u。
+    有账查不到 u（切字后没入账）缺省拒出页（ValueError，先 `guji uid advance <册>`）；
+    确实没有 u 的格（如殿本无 u 四格）用 allow_missing=True（CLI `--allow-missing-u`）照出，缺的列进 missing_u。"""
+    from ..u_stamp import _cell_ref, u_of
+    from ..uid.ledger import UidMissing
+    ref, out, n, miss = None, [], 0, []
+    for r in items:
+        if r.get("u") in (None, "") and u_of_ok(r.get("id")):
+            ref = ref or _cell_ref()
+            try:
+                u = u_of(r["id"], ref)
+            except UidMissing:
+                miss.append(r["id"]); u = None
+            if u is not None:
+                r = dict(r, u=u)
+        if r.get("u") not in (None, ""):
+            n += 1
+        out.append(r)
+    if miss and not allow_missing:
+        raise ValueError(f"{len(miss)} 格所在册有字格身份账但查不到 u（如 {', '.join(miss[:5])}）："
+                         "先 guji uid advance <册> 再出页；确实没有 u 的格（如殿本无 u 四格）加 --allow-missing-u 照出")
+    return out, n, miss
+
+
+def u_of_ok(cid) -> bool:
+    from ..u_stamp import is_full_cell
+    return is_full_cell(cid)
+
+
 def build(page_type: str, items: list[dict], book: str, out, per_page: int | None = None, k: int = 5,
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
           include_labeled: bool = False, box: int | None = None, rest_ok: bool = True,
-          fonts: list[str] | None = None, ink_fit: bool | None = None) -> dict:
+          fonts: list[str] | None = None, ink_fit: bool | None = None, allow_missing_u: bool = False) -> dict:
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
     rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。
+    allow_missing_u（char_card）：册有字格身份账而有格查不到 u 时照出页（缺 u 的格点选不带 u）；缺省拒出页，见 stamp_u。
     ink_fit：256×256 的字形库存图显示时按墨迹外框放大撑满并标原始比例（_common.js inkFit）；None 按页型缺省（INK_FIT_PAGES）。"""
     pt = get(page_type)
     no_human_n = 0
@@ -236,6 +268,7 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
     elif exclude:
         items = [r for r in items if r.get("id", r.get("key")) not in exclude]
     if page_type == "char_card":
+        items, n_u, no_u = stamp_u(items, allow_missing_u)
         def _row(r):
             x = dict(r, img=embed(r.get("img")))
             if r.get("ref_img"):
@@ -255,7 +288,9 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
             data["font_css"], data["nofont"] = font_css, nofont
             data["font_warn"] = font_warn(len({c["char"] for c in cs}), nofont, fonts)
         stat = {"cards": len(cs), "cells": data["n_cells"], "shown": sum(len(c["samples"]) for c in cs),
-                "pages": -(-len(cs) // pp)}
+                "pages": -(-len(cs) // pp), "with_u": n_u}
+        if no_u:
+            stat["missing_u"] = no_u
         (Path(out).with_suffix(".cards.json")).write_text(json.dumps(cs, ensure_ascii=False), encoding="utf-8")
     elif page_type == "char_grid":
         pp = per_page or 30

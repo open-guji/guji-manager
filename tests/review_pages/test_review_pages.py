@@ -304,7 +304,7 @@ def test_char_card_cands(tmp_path):
     items = [dict(id="005:142:7:3", pre="邯", ctx="西歸【□】鄘風", cands=[["邯", "字体"], ["邸", "Paddle"], ["⿰甘阝", "IDS"]])]
     st = build("char_card", items, "995ejelvk0", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert st["tpl_version"] == "1.6.7" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
+    assert st["tpl_version"] == "1.6.8" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
 
 
 def test_char_card_ref_img(tmp_path):
@@ -327,7 +327,7 @@ def test_char_card_font_subset(tmp_path):
     items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
     st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, fonts=[])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert "GujiSub" not in html and st["tpl_version"] == "1.6.7"
+    assert "GujiSub" not in html and st["tpl_version"] == "1.6.8"
     css, left = font_subset_css({"c": "卿"}, [])
     assert css == "" and left == []          # 常用字内嵌没有也不标码位（交给看页机器的系统字体）
     css, left = font_subset_css({"c": "卿\U00020001\u3401"}, [])
@@ -838,3 +838,47 @@ def test_expand_fills_lost_tail_and_tail_gaps():
     gaps = results.tail_gaps([s_new, s_old, dict(base, id="d", how="click", t=1, label="ok")])
     assert gaps == [dict(book="b", page_type="col_check", page=1, n_ids=2, missing=["e"])]
     assert results.unconfirmed(["a", "b", "c", "e"], [s_new]) == ["e"]
+
+
+def test_char_card_writes_u(tmp_path, monkeypatch):
+    """char_card 1.6.8（CV3 12-04）：格带 u 时卡记 u_of，点选文档／页文档随格写 u，收单结果带 u；
+    没带 u 的按身份账补，册有账查不到 u 缺省拒出页，--allow-missing-u 照出。"""
+    import json
+    import pytest
+    from guji_manager import u_stamp
+    from guji_manager.uid.ledger import UidMissing
+    from guji_manager.review_pages import build as B, cards as C
+
+    led = {"vol01:1:1:1": 11, "vol01:1:1:2": 12, "vol01:1:1:3": 13}
+
+    def fake_ref():
+        def ref(cid):
+            if cid.startswith("vol09:"):
+                return cid                      # 册没账：恒等
+            if cid not in led:
+                raise UidMissing(cid)
+            return led[cid]
+        return ref
+    monkeypatch.setattr(u_stamp, "_cell_ref", fake_ref)
+    rows = [dict(id=f"vol01:1:1:{i}", pre="之", pre_conf="high") for i in (1, 2, 3)] + \
+        [dict(id="vol09:1:1:1", pre="之", pre_conf="high"), dict(id="x7", pre="之", u=99)]
+    items, n, miss = B.stamp_u(rows)
+    assert n == 4 and miss == [] and [r.get("u") for r in items] == [11, 12, 13, None, 99]
+    with pytest.raises(ValueError, match="allow-missing-u"):
+        B.stamp_u(rows + [dict(id="vol01:5:1:1", pre="之")])
+    _, n2, miss2 = B.stamp_u(rows + [dict(id="vol01:5:1:1", pre="之")], allow_missing=True)
+    assert n2 == 4 and miss2 == ["vol01:5:1:1"]
+
+    card, = C.build_cards(items, k=2)
+    assert card["u_of"] == {"vol01:1:1:1": 11, "vol01:1:1:2": 12, "vol01:1:1:3": 13, "x7": 99}
+    res = C.expand_card_result(card, {"pick": "之", "bad": []})
+    assert {r["id"]: r.get("u") for r in res} == {"vol01:1:1:1": 11, "vol01:1:1:2": 12, "vol01:1:1:3": 13,
+                                                   "vol09:1:1:1": None, "x7": 99}
+
+    out = tmp_path / "cc.html"
+    st = B.build("char_card", rows, "vol01", str(out), fonts=[])
+    assert st["with_u"] == 4 and "missing_u" not in st
+    h = out.read_text(encoding="utf-8")
+    assert '"u_of"' in h and "uOf(c,s)!=null?{u:uOf(c,s)}:{}" in h and "{u_of:c.u_of}" in h
+    cs = json.loads(out.with_suffix(".cards.json").read_text(encoding="utf-8"))
+    assert cs[0]["u_of"]["vol01:1:1:1"] == 11
