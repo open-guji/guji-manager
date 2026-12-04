@@ -6,6 +6,7 @@
     guji recompute exclude list [<工作区>]
     guji recompute plan [--books …]                      # A 级：只出单（W1／W2 做完前报未实现）
     guji recompute level                                 # 看当前开关（GUJI_RECOMPUTE_LEVEL，缺省 off）
+    guji recompute cursor-init <工作区> [--rev N]        # 首次启用：游标设到当前中心库 rev，不回捡历史
 
 读不到中心库：``status`` 退出码 2 并打印 ``{"status": "unknown"}``，调用方按「不排除」退化（GM4 定）。
 """
@@ -43,7 +44,17 @@ def _parser() -> argparse.ArgumentParser:
     pl = sub.add_parser("plan", help="A 级：只出单，不交")
     pl.add_argument("--books", nargs="*")
     sub.add_parser("level", help="看当前开关级别")
+    ci = sub.add_parser("cursor-init", help="首次启用：把工作区游标设到当前中心库 rev（之后的事件才算，不回捡历史）")
+    ci.add_argument("ws")
+    ci.add_argument("--rev", type=int, default=None, help="不给就取中心库现行 max(changes.rev)")
     return p
+
+
+def _current_rev() -> int:
+    from ..datastore import d1conn
+    cur = d1conn.connect().cursor()
+    cur.execute('SELECT MAX("rev") FROM changes')
+    return int(cur.fetchall()[0][0])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,6 +88,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for r in L.exclude_list(a.ws):
                 print(f"{r['ws']}\t{r['vol']}\t{r['reason']}\t{r['by']}\t{r.get('expires_at') or ''}\t{r['created_at']}")
+        return 0
+    if a.cmd == "cursor-init":
+        rev = a.rev if a.rev is not None else _current_rev()
+        if L.cursor_get(a.ws) is not None:
+            print(f"✗ {a.ws} 已有游标 {L.cursor_get(a.ws)}；游标只进不退，不重设", file=sys.stderr)
+            return 1
+        L.cursor_set(a.ws, rev)
+        print(f"{a.ws} 游标设为 {rev}")
         return 0
     if a.cmd == "plan":
         from . import loop
