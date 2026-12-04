@@ -33,8 +33,8 @@ def test_scan(tmp_path):
     rows, stat = GS.scan(c, ledger_root=root, amap={})
     got = {r["instance_id"]: (r["reason"], r["cell_now"]) for r in rows}
     assert got == {"v2:1:3:1:2": ("box_moved", "1:3:1:2"), "v2:1:3:1:3": ("into", "1:3:1:3"),
-                   "v2:2:1:1:1": ("no_ledger", "")}
-    assert stat["ok"] == 2 and stat["not_cell_id"] == 1          # 1 没动；4 改号成 3 但框没动
+                   "v2:2:1:1:1": ("no_ledger", ""), "other": ("old_key", "")}
+    assert stat["ok"] == 2 and stat["old_key"] == 1          # 1 没动；4 改号成 3 但框没动
     rows, _ = GS.scan(c, {"2"}, ledger_root=root, amap={})
     assert [r["instance_id"] for r in rows] == ["v2:2:1:1:1"]
     GS.write_tsv(rows, tmp_path / "o.tsv")

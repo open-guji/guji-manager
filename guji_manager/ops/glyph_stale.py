@@ -8,7 +8,7 @@
 - 现在这个 u 的格和框：该页最新含这个 u 的账行。
 
 两份框（cord 空间 [x, y, w, h]）IoU < 门槛记 ``box_moved``；u 作废记 ``gone``／``into``；账里找不到这一格记
-``no_ledger``（册没有账、或格号对不上）。框没动只是格号变了的不算过期。输出 tsv，不改库、不进指纹；以后要挂
+``no_ledger``（册没有账、或格号对不上）；实例号不是现行 v2 格号的（殿本旧切分 ``vol01:…``、改键遗留）记 ``old_key``。框没动只是格号变了的不算过期。输出 tsv，不改库、不进指纹；以后要挂
 「图已过期」角标或按 u 刷图（refresh_instance_patch）都从这张表出清单。
 """
 from __future__ import annotations
@@ -77,7 +77,13 @@ def scan(conn, books: set[str] | None = None, *, thr: float = IOU, ledger_root=N
     for iid, ch, t in conn.execute(q):
         m = _IID.match(renamed_iid(iid, amap) if amap else iid)
         if not m:
-            stat["not_cell_id"] += 1
+            if books:                     # 按册查时旧键分不清是哪册，不报
+                continue
+            # 不是现行 v2 格号（殿本 siku-qiefen-v2 之前的 `vol01:…`、改键留下的 `v1~r…` 等）：格网已不是现行切分，
+            # 图一定按旧框裁的，记 old_key（12-04 殿本试跑 1.5 万例，与 Book 12-03「殿本旧格号 14,919 例」同一批）
+            stat["old_key"] += 1
+            out.append({"instance_id": iid, "char": ch or "", "admitted_at": t or "", "cell_then": "",
+                        "u": "", "cell_now": "", "iou": "", "reason": "old_key"})
             continue
         book = m["book"]
         if books and book not in books:
@@ -137,8 +143,8 @@ def run(books: str | None, *, thr: float = IOU, report: str | None = None, log=p
         rows, stat = scan(c, want, thr=thr)
     out = report or "glyph-stale.tsv"
     write_tsv(rows, out)
-    by_book = Counter((r["cell_then"].split(":")[0], r["reason"]) for r in rows)
-    log(f"库 {dbp}：本书刻例 {sum(v for k, v in stat.items() if k not in ('not_cell_id', 'before_ledger'))} 例；"
+    by_book = Counter(((r["cell_then"] or "?").split(":")[0], r["reason"]) for r in rows)
+    log(f"库 {dbp}：本书刻例 {sum(v for k, v in stat.items() if k != 'before_ledger')} 例；"
         + "，".join(f"{k} {v}" for k, v in stat.most_common()))
     log(f"过期清单 {len(rows)} 行 → {out}")
     return {"db": str(dbp), "stat": dict(stat), "rows": len(rows), "report": out,
