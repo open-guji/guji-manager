@@ -296,5 +296,5 @@ def summary(rep: dict) -> str:
     s = f"AI 级清单 {rep['lines']} 行（sha {rep['list_sha'][:12]}），合格 {rep['ok']}；批次 {rep['batch']}"
     if a:
         s += f"；已改标／撤 {a['done']}／{a['audit_events']}，错 {len(a['errors'])}"
-        s += "。接着 guji db push --dry-run 看一眼再推，推完读回 rev"
+        s += "。接着 guji db push --with-glyph --dry-run 看一眼再推（字形库账本缺省不推），推完读回 rev"
     return s

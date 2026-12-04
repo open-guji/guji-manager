@@ -96,7 +96,7 @@
 1. 改 `pending_reasons.yaml`（新值加在对应大类里，给新 `code`、`priority`）和 `PendingReason`，在 `reasons.py` 里加判法；补测试。
 2. **码永不复用**；改名不直接改，旧值在 yaml 标 `deprecated_by` 指向新值，并在 `parse()` 里把旧值映射到新值（目前还没有弃用过的值）。
 3. 合进 guji-manager dev 后，`python -m guji_manager.review.pending_reason --json` 重新导出，同步上表各仓副本。找 GM2。
-4. 判法变了不影响任何 Step 指纹（原因在 review 层），下次 `guji land` 对账就生效；要改现有条目，用 cv `scripts/zhengli/backfill_pending_reason.py`。
+4. 判法变了不影响任何 Step 指纹（原因在 review 层），下次 `guji land` 对账就生效；要改现有条目，用 `tools/zhengli/backfill_pending_reason.py`。
 
 ## 七、迁移记录（2026-11-03～04）
 
