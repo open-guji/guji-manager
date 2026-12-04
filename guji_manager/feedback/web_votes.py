@@ -278,13 +278,32 @@ class Triage:
         return [d for d in self.drafts if d.held]
 
 
+#: AI 账号网站票可豁免 AI 放行闸的类型（GM3 12-03 豁免口径：不改字义的才豁免；凡改字一律不豁免）
+AI_EXEMPT_KINDS = ("码位归一", "乱码修复")
+
+
+def all_ai_voters(vs: list[dict]) -> bool:
+    """这几票的投票人是不是全是 AI 名（`levels.is_ai_by`）——写出来就是 `level=ai` 的钉。"""
+    return bool(vs) and all(is_ai_by(voter_by(v)) for v in vs)
+
+
 def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool = True,
            check: Callable[[str], str | None] | None = None, sheet_prior: dict[str, str] | None = None,
-           same: Callable[[str | None, str | None], bool] | None = None) -> Triage:
+           same: Callable[[str | None, str | None], bool] | None = None,
+           ai_exempt: tuple[str, str] | None = None) -> Triage:
     """``votes`` 已经过 latest_votes；``human`` 是 latest_human 的结果；
     ``check(a)`` 核格位（对得上返回 None，否则理由；只对要写的格调用），给 None 表示不核（调用方要自己担保）；
-    ``sheet_prior`` {格位: 单上 prior.id}：投票人看过的旧人裁，票就是有意推翻它（见模块说明）。"""
+    ``sheet_prior`` {格位: 单上 prior.id}：投票人看过的旧人裁，票就是有意推翻它（见模块说明）。
+
+    **AI 账号的票不经网站落（GM2 12-03，CV0／GM3 定 AI 来路要过放行闸）**：投票人全是 AI 名的格写出来是
+    `level=ai` 的钉，collect 会照它改 book-text，绕过 ``collect.release_gate``，所以一律挂起（kind=``ai``，不回网站复审）；
+    AI 判字走裁定库那条路（过闸）。只有 ``ai_exempt=(类型, 依据)``、类型在 ``AI_EXEMPT_KINDS``（码位归一、乱码修复）
+    时照写，payload 记 ``exempt``／``exempt_basis``；用的人须在 ai-team 豁免登记表登一行。"""
     sheet_prior = sheet_prior or {}
+    if ai_exempt is not None:
+        kind_, basis_ = ai_exempt
+        if kind_ not in AI_EXEMPT_KINDS or not str(basis_ or "").strip():
+            raise ValueError(f"ai_exempt 类型只认 {AI_EXEMPT_KINDS}，且要写依据；收到 {ai_exempt!r}")
     out = Triage()
     votes, gone = resolve_u(votes, cv_book)                 # 带 u 的票按字格身份账挂到现在的格（T2）
     for v, why in gone:
@@ -332,6 +351,14 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
                 continue
             p = {**p, "overrides": h.id}
         d = Draft(key, a, p, real)
+        if all_ai_voters(real):
+            if ai_exempt is None:
+                d.held, d.kind = ("AI 账号的票：AI 来路要走裁定库过放行闸（release_gate），不经网站落；"
+                                  f"码位归一／乱码修复可 --ai-exempt 豁免并登记"), "ai"
+                out.drafts.append(d)
+                continue
+            d.payload = {**p, "exempt": ai_exempt[0], "exempt_basis": ai_exempt[1].strip()}
+            p = d.payload
         if p["v"] == "not_a_char" and not include_none:
             d.held, d.kind = "无字：调用方显式不写（include_none=False）", "none"
         elif check is not None and not all(v.get("_by_u") for v in real):   # 全是按 u 认的票：u 就是身份，不再对框

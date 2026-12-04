@@ -3,6 +3,7 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+- PATCH（12-04，GM2，CV0／GM3 定 AI 来路要过放行闸）：堵三处绕过 `release_gate` 的写 confirm 路径：① `cellvotes draft` 投票人全是 AI 名的格一律挂起（kind=`ai`，不回网站复审），只认 `--ai-exempt 码位归一|乱码修复 --ai-exempt-basis …` 豁免照写（payload 记 `exempt`／`exempt_basis`，须登 ai-team 豁免表）；人与 AI 混投照旧按人写；② `glyph-db keep-human` 的 `--decided-by` 是 AI 名直接拒；③ 放行格回库通道只能是机器通道 `CHANNELS` 的子集，书层或 `--channels` 写进文意通道报错。核查全文 ai-team `domain/GM/GM2/AI放行闸绕过核查-…-2026-12-03.md`。
 - PATCH（12-03，GM3，用户定「放行要有第二个独立证据」）：`collect.second_evidence` 新增；`release_gate` 的 G 档（与机器首选、整理本都不同但同形近字组）须有看图路或检索出处才放；新增 doc `3-文意与知识/AI放行规则.md` 与 `tools/dianjiao/release_bench.py`（放行规则 benchmark，种子殿本 22 格看图页）。
 
 - PATCH（12-03，GM4）：collect-all `reset_ws` 改为对缓存里已有的本地副本做 `guji db pull --force`（只增量、丢本地未推、重建字形库），不再整目录删了重下（全唐文整库冷拉 11 分钟后 runner 被关停）。
