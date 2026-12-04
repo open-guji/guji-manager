@@ -115,3 +115,15 @@ def test_confirm_machine_not_human():
     assert not is_human({**base, "actor": "model", "payload": {"v": "confirm"}})          # level ai
     assert is_human({**base, "actor": "user", "payload": {"v": "confirm", "source": "auto"}})  # 人写的不放
     assert is_human({**base, "actor": "user", "payload": {"v": "confirm"}})
+
+
+def test_bulk_needs_token():
+    from guji_manager.datastore.ruling_void import BULK_CELLS, bulk_refusal, bulk_token
+    small = [{"id": f"e{i}", "key": f"01:1:1:{i}"} for i in range(BULK_CELLS)]
+    assert bulk_refusal("w", small, None) is None
+    big = small + [{"id": "x", "key": "01:2:1:1"}]
+    assert bulk_refusal("w", big, None)
+    tok = bulk_token("w", big)
+    assert tok.startswith(f"{BULK_CELLS + 1}-")
+    assert bulk_refusal("w", big, tok) is None
+    assert bulk_refusal("w", big + [{"id": "y", "key": "01:2:1:2"}], tok)      # 清单变了令牌失效
