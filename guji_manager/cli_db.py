@@ -524,7 +524,8 @@ def add_parser(sub) -> None:
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
     p.add_argument("--from-rev", type=int, default=None, help="branch create：从哪个 rev 开（D1 起停用）")
     p.add_argument("--ws", action="append", default=None, metavar="工作区 id",
-                   help="branch create：从 main 复制哪些工作区到新分支（可多次，一次带齐，如 --ws 99k3i35yww --ws corpus-base；-w 的工作区自动带上；"
+                   help="branch create：从 main 复制哪些工作区到新分支（可多次，一次带齐；-w 的工作区自动带上；只读借的库——借字形库、corpus-base、"
+                        "PUA 码表、配置组——不用复制，分支里没有时自动读 main；"
                         "已建好的分支不补复制，要加工作区就删了重开）；history：查哪个工作区")
     p.add_argument("--tables", default=None,
                    help="history：查哪几张表的改动，逗号分隔（缺省 files,source_files；逐行表如 events 也可）")
