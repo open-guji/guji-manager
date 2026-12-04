@@ -537,16 +537,8 @@ def book_id_of(workspace) -> str:
 
     史記 r58/r59（A22 11-13，台账 R012）：任务机上的工作区目录名认不出 id 时，`SELFCHECK_BOOKS` 查不到史記，
     seg check 退回殿本口径（clip_edge_ink 0），写本长笔伸出格全报成 CLIP——15 册殿本口径 clipped 54 列、史記口径 2 列。"""
-    ws = Path(workspace).resolve()
-    try:
-        import yaml
-        d = yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}
-        bid = str(d.get("id") or "").strip()
-        if bid in SELFCHECK_BOOKS:
-            return bid
-    except Exception:  # noqa: BLE001 —— 没有或读不了 workspace.yaml，照旧按目录名
-        pass
-    return ws.name.split("-", 1)[0]
+    from .pending_items import text_id_of_ws
+    return text_id_of_ws(Path(workspace).resolve())
 
 
 def book_opts(book_id: str) -> dict | None:
