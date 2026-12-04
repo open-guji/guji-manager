@@ -127,6 +127,11 @@ def cmd_glyph_db(args):
         if rep["refused"]:
             sys.exit(1)
         return
+    if args.action == "stale":          # 重切后刻例图过期清单（ops/glyph_stale.py，只读）
+        from .ops import glyph_stale as GS
+        rep = GS.run(args.books, thr=args.iou, report=args.report, log=print)
+        print(json.dumps({k: rep[k] for k in ("stat", "rows", "report")}, ensure_ascii=False))
+        return
     if args.action == "text-check":    # 库文一致：库里每个刻例的字对这一册文本
         from .ops import lib_text_check as LT
         if not args.books:
@@ -330,7 +335,7 @@ def add_parser(sub) -> None:
     p.add_argument("action",
                    choices=["stats", "export", "rebuild",
                             "import-font", "drop-edition", "repair", "selfcheck",
-                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", *PIN_ACTIONS])
+                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", "stale", *PIN_ACTIONS])
     p.add_argument("-w", "--workspace", default=None,
                    help="工作区仓根（含 books/、output/glyph.db）。同 v2 命令那个 -w：给了就覆盖"
                         "本次调用的 GUJI_WORKSPACE，不给就退回读环境变量。任务卡 #54 第13条：这个"
@@ -385,7 +390,8 @@ def add_parser(sub) -> None:
                    help="backfill 用（一次性补历史册第一步）：只选格、核验，各册候选连图存到这个目录的 <册>.pkl，不挑不入库，可并行")
     p.add_argument("--from-pool", default=None,
                    help="backfill 用（第二步）：合这个目录里各册的候选，按册序统一挑有区别的例；加 --apply 入库")
-    p.add_argument("--report", default=None, help="backfill／backfill-audit 用：逐格报告写到这个 json")
+    p.add_argument("--report", default=None, help="backfill／backfill-audit 用：逐格报告写到这个 json；stale 用：过期清单 tsv（缺省 ./glyph-stale.tsv）")
+    p.add_argument("--iou", type=float, default=0.9, help="stale 用：入库时框与现框 IoU 低于它算图过期（缺省 0.9）")
     p.add_argument("--before", default=None, help="backfill-audit 用：前一轮（回库前的库跑的）产物根")
     p.add_argument("--after", default=None, help="backfill-audit 用：后一轮（回库后的库跑的）产物根")
     p.add_argument("--batches", default=None, help="backfill-audit 用：只认这些回库批次（逗号分隔；缺省全部带 backfill 标的机器刻例）")
