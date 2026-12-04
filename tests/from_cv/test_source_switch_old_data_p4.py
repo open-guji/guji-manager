@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-from cv_paths import CV_REPO  # cv 仓根（本测试从 cv tests/ 搬来）
 import gzip
 import importlib.util
 import json
@@ -20,7 +19,7 @@ import pytest
 import open_guji_cv.steps  # noqa: F401  注册产物种类
 from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
 
-SCRIPTS = CV_REPO / "scripts" / "zhengli"
+SCRIPTS = Path(__file__).resolve().parents[2] / "tools" / "zhengli"  # 12-04 从 cv scripts/zhengli/ 搬来
 
 
 def _load(name: str):

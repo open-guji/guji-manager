@@ -563,6 +563,13 @@ def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = Tr
     return p
 
 
+def branch_data_dir(root: Path, m: dict) -> Path:
+    """中心库副本里某工作区的数据目录：``<root>/<分支>/<工作区>``，分支名里的 ``/`` 转成 ``__``（同 cv
+    ``core.workspace.central_data_dir``）。12-04 CV3：实验分支 ``exp/GUJI-…`` 直接拼成两层目录，本机实际是
+    ``exp__GUJI-…``，bench 把书配置判成缺失。"""
+    return Path(root) / str(m.get("branch") or "main").replace("/", "__") / str(m["ws"])
+
+
 def data_home_for(ws: Path, cache: Path, ws_opt: str | None) -> Path:
     """给了 --ws 用本机现成的 GUJI_DATA_HOME；缓存里的书用缓存自己的 datahome。"""
     if ws_opt:
@@ -593,9 +600,9 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     from .._cv import data_home
     from ..datastore.workcopy import REUSE_HOME_ENV
     home = data_home()
-    hc = Path(home) / str(m.get("branch") or "main") / str(m["ws"])
+    hc = branch_data_dir(home, m)
     if info is not None:
-        info["bench_copy"] = (Path(dh) / str(m.get("branch") or "main") / str(m["ws"]) / ".central-state.json").is_file()
+        info["bench_copy"] = (branch_data_dir(dh, m) / ".central-state.json").is_file()
     if Path(home).resolve() != Path(dh).resolve():
         # bench 自己的一次性副本，从不 push：本地有改动（多半是上次 bench 跑出来的、或中途断了）就丢掉照中心库拉，
         # 不报「本地有 N 个文件改了还没推」整单缺资源（11-30 #18736 汉书 workspace.yaml）。--ws 用本机常用副本时不加。
@@ -614,7 +621,7 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
                       "要中心库读令牌（gsecrets export）")
     if info is not None:
         info.update(_pull_stats(r.stdout))
-    return dh / str(m.get("branch") or "main") / str(m["ws"])
+    return branch_data_dir(dh, m)
 
 
 #: bench 拉库重建 glyph.db 时 cv 的派生特征缓存（`<此目录>/glyph-derived/<cv 代码键>.sqlite`）。全唐文实测（4 核）：

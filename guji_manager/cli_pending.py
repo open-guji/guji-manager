@@ -6,7 +6,7 @@
     guji pending restore  vol04 <条目或格号…> --why "…" -w <工作区>   # 放回
     guji pending note vol04 <条目或格号> "说明" -w <工作区>           # 改卡片头说明；空串删掉
     guji pending set  vol04 <条目或格号> --field ctx='{"c":"曰"}' -w <工作区>   # 改卡片字段（JSON 值；null 删）
-    guji pending add  vol04 <格号> --note "…" [--recheck] [--src script:xx] -w <工作区>   # 加复审格
+    guji pending add  vol04 <格号> --note "…" [--recheck] [--src script:xx] -w <工作区>   # 加复审格（只按这几格查身份账盖 u，账里没有的不盖）
     guji pending import vol04 -w <工作区>                         # 从现行整张单导入（可重复执行，只动有变化的）
     guji pending reconcile vol04 --sheet <新出的 pending.json> [--fps <格号→指纹.json>] --src rev:<rev> -w <工作区>
                                                                   # 机器一轮：按新单逐格比，只动有变化的条目
@@ -73,9 +73,13 @@ def _loc(a) -> tuple[Path, str, str, Path | None]:
             sys.exit("✗ 要 -w <工作区> 或 --data <数据目录>")
         from ._cv import data_root
         data = Path(data_root(ws) or ws)
-    text_id = a.text_id or (ws.name.split("-", 1)[0] if ws else None)
+    from .review.pending_items import text_id_of_ws
+    text_id = a.text_id
+    if not text_id and ws:
+        from .online_lists import ident       # 先认册配置的 book_id，再认 workspace.yaml／目录名里像书 id 的
+        text_id = ident(a.book, str(ws))[0] or text_id_of_ws(ws)
     if not text_id:
-        sys.exit("✗ 要 --text-id")
+        sys.exit("✗ 推不出 book-text 书 id（册配置没有 book_id，workspace.yaml 的 id 和目录名都不像 10 位书 id）：给 --text-id")
     chapter = a.chapter
     if not chapter:
         from ._cv import chapter_of
@@ -142,6 +146,23 @@ def _item_us(a, doc: dict) -> dict[str, int] | None:
         print(f"⚠ {book} 现行身份账里没有 {len(miss)} 格（如 {miss[:3]}），这几条不盖 u；切字后没入账就先 guji uid advance {book}",
               file=sys.stderr)
     return us or None
+
+
+def _add_us(a) -> dict[str, int]:
+    """`pending add`：只按**这几格**查现行身份账盖 u（GM2 12-04，CV0 转总管：一页的 UidMissing 不拖住整册）。
+
+    逐格宽松查（`u_map_lenient`），不碰本册别的格、别的页：账里有这一格就盖它现行的 u（与 #1701
+    ``PendingUidRefused`` 同口径，盖的 u 必在账里且格号现指它，推库过闸）；账里没有这一格（如殿本无 u 四格）
+    照旧不盖、只提示，条目照开（闸不拦没带 u 的条目）。册没账 → 空，同以前。"""
+    if not getattr(a, "book", None):
+        return {}
+    from .u_stamp import u_map_lenient
+    cells = [P.norm_cell(r) for r in a.refs]
+    us, miss = u_map_lenient(a.book, cells)
+    if miss:
+        print(f"⚠ {a.book} 现行身份账里没有 {' '.join(miss[:5])}{' …' if len(miss) > 5 else ''}：这几条不盖 u"
+              f"（重切后没入账就先 guji uid advance {a.book}）", file=sys.stderr)
+    return us
 
 
 def cmd_pending(a) -> int:
@@ -252,7 +273,14 @@ def cmd_pending(a) -> int:
             done = [store.set_fields(r, fields, by=by, why=a.why) for r in a.refs]
         elif act == "add":
             doc = {**({"note": a.note} if a.note else {}), **({"recheck": True} if a.recheck else {})}
-            done = [store.add(r, doc, by=by, why=a.why, src=a.src or f"human:{by or '?'}") for r in a.refs]
+            us = _add_us(a)
+            was_out = {r["id"] for r in store.by_state("withdrawn")}
+            done = [store.add(r, doc, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
+                              reopen=True)
+                    for r in a.refs]
+            for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开
+                if r["id"] in was_out:
+                    print(f"ℹ {r['cell']} 原有已撤条目 {r['id']}，已重开（沿用旧 id）")
         elif act == "resolve":
             done = [store.resolve(r, by=by, event=a.event, why=a.why) for r in a.refs]
         else:

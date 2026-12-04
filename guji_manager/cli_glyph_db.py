@@ -117,6 +117,21 @@ def cmd_glyph_db(args):
         if rep["refused"] or (rep.get("applied") or {}).get("errors"):
             sys.exit(1)
         return
+    if args.action == "mark-restored":  # 撤后原样补回的刻例：撤例行 reason 补 restored 备注（ops/glyph_restored.py）
+        from .ops import glyph_restored as GR
+        if not args.specs:
+            raise SystemExit("mark-restored 要给 --specs 清单（tsv 带 instance_id 列，或一行一个实例）")
+        rep = GR.run(args.specs, basis=args.basis, do_apply=args.apply, log=print)
+        print(("✓ 已补 " if args.apply else "（只报告，没动）可补 ") + f"{rep['applied'] if args.apply else rep['ok']} 条，跳过 {rep['skipped']}，不合格 {len(rep['refused'])}"
+              + ("；接着 guji db push --with-glyph --dry-run 看一眼再推（字形库账本缺省不推），推完读回" if args.apply and rep["applied"] else ""))
+        if rep["refused"]:
+            sys.exit(1)
+        return
+    if args.action == "stale":          # 重切后刻例图过期清单（ops/glyph_stale.py，只读）
+        from .ops import glyph_stale as GS
+        rep = GS.run(args.books, thr=args.iou, report=args.report, rekey=args.rekey, book_text=args.book_text, log=print)
+        print(json.dumps({k: rep[k] for k in ("stat", "rows", "report", "rekey")}, ensure_ascii=False))
+        return
     if args.action == "text-check":    # 库文一致：库里每个刻例的字对这一册文本
         from .ops import lib_text_check as LT
         if not args.books:
@@ -320,7 +335,7 @@ def add_parser(sub) -> None:
     p.add_argument("action",
                    choices=["stats", "export", "rebuild",
                             "import-font", "drop-edition", "repair", "selfcheck",
-                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", *PIN_ACTIONS])
+                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", "stale", *PIN_ACTIONS])
     p.add_argument("-w", "--workspace", default=None,
                    help="工作区仓根（含 books/、output/glyph.db）。同 v2 命令那个 -w：给了就覆盖"
                         "本次调用的 GUJI_WORKSPACE，不给就退回读环境变量。任务卡 #54 第13条：这个"
@@ -375,7 +390,10 @@ def add_parser(sub) -> None:
                    help="backfill 用（一次性补历史册第一步）：只选格、核验，各册候选连图存到这个目录的 <册>.pkl，不挑不入库，可并行")
     p.add_argument("--from-pool", default=None,
                    help="backfill 用（第二步）：合这个目录里各册的候选，按册序统一挑有区别的例；加 --apply 入库")
-    p.add_argument("--report", default=None, help="backfill／backfill-audit 用：逐格报告写到这个 json")
+    p.add_argument("--report", default=None, help="backfill／backfill-audit 用：逐格报告写到这个 json；stale 用：过期清单 tsv（缺省 ./glyph-stale.tsv）")
+    p.add_argument("--book-text", default=None, help="stale --rekey 用：book-text 检出（核目标格现行字；缺省按册配置找本机仓，没有就取 GitHub raw）")
+    p.add_argument("--rekey", default=None, help="stale 用：另出只读 rekey 清单 tsv（建账框对现格 IoU 唯一对上的；对不上的写 <它>.unmatched.tsv）")
+    p.add_argument("--iou", type=float, default=0.9, help="stale 用：入库时框与现框 IoU 低于它算图过期（缺省 0.9）")
     p.add_argument("--before", default=None, help="backfill-audit 用：前一轮（回库前的库跑的）产物根")
     p.add_argument("--after", default=None, help="backfill-audit 用：后一轮（回库后的库跑的）产物根")
     p.add_argument("--batches", default=None, help="backfill-audit 用：只认这些回库批次（逗号分隔；缺省全部带 backfill 标的机器刻例）")
@@ -391,9 +409,9 @@ def add_parser(sub) -> None:
     p.add_argument("--show-rows", action="store_true", help="rebind-audit 用：把非 keep 的行（ROW\\t动作\\t库例\\t册\\t字\\t键\\t绑到\\t状态\\t新例）打到输出里，任务库 command 单只留输出尾巴时用")
     p.add_argument("--include-rebind", action="store_true", help="rebind-audit --apply 用：也执行 rebind（缺省只执行 withdraw）")
     p.add_argument("--specs", default=None,
-                   help="keep-human 用：显式清单 jsonl（一行一个实例：relabel 带 char，evict 带 twin；最多 200 行）")
+                   help="keep-human 用：显式清单 jsonl（一行一个实例：relabel 带 char，evict 带 twin；最多 200 行）；mark-restored 用：tsv（instance_id 列）或一行一个实例")
     p.add_argument("--decided-by", default=None, help="keep-human 用：定的人（必填，记进事件 reviewer 与入库 evidence）；ai-audit 用：AI 名（claude-… 或 *-AI）")
-    p.add_argument("--basis", default=None, help="keep-human／ai-audit 用：依据（必填，记进每条事件与入库 evidence）")
+    p.add_argument("--basis", default=None, help="keep-human／ai-audit／mark-restored 用：依据（必填，记进每条事件与入库 evidence；mark-restored 记进撤例 reason）")
     p.add_argument("--level", default=None, choices=["ai"],
                    help="ai-audit 用：必须写 ai（AI 定的改标／撤库记 AI 级、actor=model，不作废人裁，改标过放行闸）")
     p.add_argument("--products", default=None,

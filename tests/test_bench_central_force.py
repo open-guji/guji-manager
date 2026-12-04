@@ -24,3 +24,16 @@ def test_bench_copy_pulls_with_force(monkeypatch, tmp_path):
 
 def test_own_home_no_force(monkeypatch, tmp_path):
     assert "--force" not in _run(monkeypatch, tmp_path, tmp_path / "home")
+
+
+def test_exp_branch_dir_escaped(monkeypatch, tmp_path):
+    """实验分支名带 /：数据目录按 cv central_data_dir 转成 __（12-04 CV3 exp/GUJI-783 书配置判缺）。"""
+    monkeypatch.setattr(R.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
+    monkeypatch.setattr("guji_manager._cv.central_marker", lambda ws: {"ws": "x", "branch": "exp/GUJI-1"})
+    monkeypatch.setattr("guji_manager._cv.data_home", lambda: tmp_path / "home")
+    (tmp_path / "home" / "exp__GUJI-1" / "x").mkdir(parents=True)
+    info = {}
+    d = R.central(tmp_path / "ws", tmp_path / "bench-dh", glyph=False, info=info)
+    assert d == tmp_path / "bench-dh" / "exp__GUJI-1" / "x"
+    assert info["home_copy"] == str(tmp_path / "home" / "exp__GUJI-1" / "x")
+    assert R.branch_data_dir(tmp_path, {"ws": "x"}) == tmp_path / "main" / "x"

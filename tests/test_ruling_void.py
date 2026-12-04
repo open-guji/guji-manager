@@ -104,3 +104,26 @@ def test_confirm_char_guard_uses_shape():
     assert [r["id"] for r in R.plan(f, keys=["026:1:1:1"], kind="confirm", char="千")["drop"]] == ["c1"]
     q = R.plan(f, keys=["026:1:1:1"], kind="confirm", char="干")
     assert q["drop"] == [] and q["wrong_char"][0]["char"] == "千"
+
+
+def test_confirm_machine_not_human():
+    """actor=model、source=auto（库里 level=machine）的自动回填放行：不是人裁，可直接撤；actor=user 的照旧算人裁。"""
+    from guji_manager.datastore.ruling_void import is_human
+    base = {"kind": "confirm", "target": {"unit": "cell", "key": "02:129:6:6a"}}
+    assert not is_human({**base, "actor": "model", "batch": "SJ-backfill-r79", "payload": {"v": "confirm", "source": "auto"}})
+    assert not is_human({**base, "actor": "model", "payload": {"v": "confirm", "level": "machine"}})
+    assert not is_human({**base, "actor": "model", "payload": {"v": "confirm"}})          # level ai
+    assert is_human({**base, "actor": "user", "payload": {"v": "confirm", "source": "auto"}})  # 人写的不放
+    assert is_human({**base, "actor": "user", "payload": {"v": "confirm"}})
+
+
+def test_bulk_needs_token():
+    from guji_manager.datastore.ruling_void import BULK_CELLS, bulk_refusal, bulk_token
+    small = [{"id": f"e{i}", "key": f"01:1:1:{i}"} for i in range(BULK_CELLS)]
+    assert bulk_refusal("w", small, None) is None
+    big = small + [{"id": "x", "key": "01:2:1:1"}]
+    assert bulk_refusal("w", big, None)
+    tok = bulk_token("w", big)
+    assert tok.startswith(f"{BULK_CELLS + 1}-")
+    assert bulk_refusal("w", big, tok) is None
+    assert bulk_refusal("w", big + [{"id": "y", "key": "01:2:1:2"}], tok)      # 清单变了令牌失效

@@ -77,7 +77,8 @@ def ident(book: str, ws: str | None = None) -> tuple[str | None, str | None]:
         v = volume_of(book)
         bid = v.book_id
         if not bid and ws:
-            bid = os.path.basename(os.path.normpath(ws)).split("-", 1)[0]
+            from .review.pending_items import text_id_of_ws
+            bid = text_id_of_ws(ws)
         if not (bid and _BOOK_ID_RE.fullmatch(bid)):
             bid = BOOK_ID if re.fullmatch(r"vol\d+", book) else None
         return bid, v.chapter

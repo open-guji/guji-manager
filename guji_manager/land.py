@@ -683,7 +683,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}
         print(f"{b}\ttext\t{plan.get('status')}\t改 {plan.get('n', '-')} 格 {plan.get('counts', '')}"
-              + (f"\t格号与 book-text 不同 {plan['structure']} 格（按格级对照表换包）" if plan.get("structure") else "")
+              + (f"\t格号与 book-text 不同 {plan['structure']} 格（计划按{plan.get('pair', '格号')}配格，落时按格级对照表换包）" if plan.get("structure") else "")
               + f"\t{plan.get('table', plan.get('why', ''))}")
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)

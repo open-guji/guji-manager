@@ -56,6 +56,28 @@ def test_withdrawn_stays_withdrawn(tmp_path):
     assert s.find("2:3:4")[0]["state"] == "open"
 
 
+def test_add_on_withdrawn_reopens_only_when_asked(tmp_path):
+    s = _store(tmp_path)
+    r0 = s.add("2:3:4", {"note": "a"}, by="x", src="t")
+    s.withdraw(r0["id"], by="x", why="挂错")
+    assert s.add("2:3:4", {"note": "b"}, by="m", src="t")["state"] == "withdrawn"     # 机器加格不翻人撤的
+    r = s.add("2:3:4", {"note": "c"}, by="x", src="t", reopen=True)
+    assert r["id"] == r0["id"] and r["state"] == "open" and r["op"] == "restore" and r["doc"]["note"] == "c"
+
+
+def test_cli_add_reopens_withdrawn_with_hint(tmp_path, capsys):
+    from guji_manager.commands import run
+    base = ["--data", str(tmp_path), "--text-id", "bk00000000", "--chapter", "004", "--by", "s"]
+    run(["pending", "add", "vol04", "1:1:2", "--note", "a", *base])
+    run(["pending", "withdraw", "vol04", "1:1:2", "--why", "错", *base])
+    capsys.readouterr()
+    run(["pending", "add", "vol04", "1:1:2", "--note", "b", *base])
+    out = capsys.readouterr().out
+    assert "已重开" in out
+    run(["pending", "ls", "vol04", *base])
+    assert "1:1:2" in capsys.readouterr().out
+
+
 def test_note_add_resolve_and_export(tmp_path):
     s = _store(tmp_path)
     P.reconcile(s, _cells(("1:1:1", "a"), ("1:1:2", "b")), src="r1")
@@ -148,3 +170,21 @@ def test_resolved_not_reopened_when_image_unchanged(tmp_path):
     assert st == {"1:1:1": "resolved", "1:1:2": "open", "1:1:3": "open", "1:1:4": "resolved"}
     assert sorted(r["保持已裁"]) == ["1:1:1", "1:1:4"] and sorted(r["重开"]) == ["1:1:2", "1:1:3"]
     assert all(x["doc"]["review"] == "human" for x in s.items.values() if x["state"] == "resolved")
+
+
+def test_text_id_of_ws_认_workspace_yaml_的_id(tmp_path):
+    from guji_manager.review import pending_items as P
+    ws = tmp_path / "mai-jing"
+    ws.mkdir()
+    assert P.text_id_of_ws(ws) == ""                    # 没有 workspace.yaml、目录名首段不像书 id：推不出（不再写成 mai）
+    (ws / "workspace.yaml").write_text("id: 99k3i35yww\n", encoding="utf-8")
+    assert P.text_id_of_ws(ws) == "99k3i35yww"          # 目录名不带书 id 的工作区（脉经）
+    ws2 = tmp_path / "995ejelvk0-quan-tang-wen"
+    ws2.mkdir()
+    assert P.text_id_of_ws(ws2) == "995ejelvk0"
+    ws3 = tmp_path / "zm"                               # 殿本：workspace.yaml 的 id 是中心库工作区名，不是书 id（12-04）
+    ws3.mkdir()
+    (ws3 / "workspace.yaml").write_text("id: siku-zongmu\n", encoding="utf-8")
+    assert P.text_id_of_ws(ws3) == ""
+    (ws3 / "workspace.yaml").write_text("id: siku-zongmu\nbook_id: 96mid1ogzk\n", encoding="utf-8")
+    assert P.text_id_of_ws(ws3) == "96mid1ogzk"

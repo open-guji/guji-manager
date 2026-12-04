@@ -27,6 +27,17 @@
     --move 7-11a.x1=455    第 7 到 11 格的 a 半一起挪（范围里的正文格跳过，一格 a 都没有才报错）
     --move 7-11.y1=…       范围不带半边＝整组都挪（同单格）
 
+改格的种类用 `--kind`（CV0 12-04 转总管：以后不再手改分片）：
+
+    --kind 5=blank         第 5 格改成空位钉（blank）；改回正文用 --kind 5=char
+    --kind 7-9=blank       第 7 到 9 格一起改
+    --kind 7a=blank        只改夹注右行（a）那半；改回用 --kind 7a=jiazhu（按半边写成 jiazhu_a／jiazhu_b）
+    --kind 8=solo          第 8 格改成單行小注（jiazhu_solo，sub 空；框宽照旧，要收窄另用 --move 8.x1=…）；改回正文用 --kind 8=char
+
+正文格（不带 a／b，含單行小注）只认 char、blank、solo；夹注半边只认 jiazhu、blank。夹注整组（不写半边）改 blank 两半一起改。
+solo 要 cv 的 manual-cells 认 jiazhu_solo（cv #2664 起）；cv 太旧时出草稿的格式检查会报「kind='jiazhu_solo' 不认识」、不写。
+起稿自 row_segment 时算法切出的單行小注照原样带 jiazhu_solo（以前一律写成 char，MJ 12-04 脉经 2:6:1 第 8 格）。
+
 手改 items.jsonl 后先跑 `guji seg pins-lint`（`lint_item`）：格式（cv `check_manual_cells`）之外，查 a 在 b 右、
 格号自上而下、格框叠上（提示），写钉子时也照查（只提示，不挡）。
 """
@@ -147,6 +158,30 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
                     hit += 1
         if sub is not None and not hit:
             raise PinError(f"--move {arg}：第 {s[:-1]} 格里没有夹注 {sub} 半（正文格不分 a／b）")
+    elif op == "kind":
+        s, eq, want = arg.partition("=")
+        want = want.strip()
+        if not eq or want not in ("char", "blank", "jiazhu", "solo"):
+            raise PinError(f"--kind 写成 格=char|blank|jiazhu|solo，如 5=blank、7a=blank、8=solo（收到 {arg!r}）")
+        lo, hi, sub = parse_slot_ref(s)
+        hit = 0
+        for i in [_find(groups, n) for n in range(lo, hi + 1)]:
+            for c in groups[i]:
+                half = c.get("sub") or None
+                if sub is not None and half != sub:
+                    continue
+                if half is None and want == "jiazhu":
+                    raise PinError(f"--kind {arg}：第 {c['slot']} 格是正文格，不能改成夹注（改夹注用 --ys 或手写）")
+                if half is not None and want == "char":
+                    raise PinError(f"--kind {arg}：第 {c['slot']}{half} 是夹注半边，改回写 jiazhu（不是 char）")
+                if half is not None and want == "solo":
+                    raise PinError(f"--kind {arg}：第 {c['slot']}{half} 是夹注半边，單行小注是不分 a／b 的整格"
+                                   "（先 --delete 另一半、再把这格改回正文格，或用 --ys 重写）")
+                c["kind"] = (f"jiazhu_{half}" if want == "jiazhu" else
+                             "jiazhu_solo" if want == "solo" else want)
+                hit += 1
+        if sub is not None and not hit:
+            raise PinError(f"--kind {arg}：第 {s[:-1]} 格里没有夹注 {sub} 半（正文格不分 a／b）")
     elif op == "insert-after":
         s, _, span = arg.partition("@")
         y0, _, y1 = span.partition(":")
@@ -465,6 +500,17 @@ def write_item(path: Path, item: dict) -> None:
     path.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows), encoding="utf-8")
 
 
+def _used_alt_id(st, book: str, page: int, col: int) -> str | None:
+    """收尾（seed_admit／char_decide，退 align_ref）给这一页这一列挑了哪份备选切法；没挑或读不到 None。"""
+    from ._cv import page_key
+    from .alt_cut import alt_cols_map, page_alt_cols
+    try:
+        root = Path(st.path(book, "row_segment", page_key(page))).parent.parent
+    except Exception:            # noqa: BLE001 —— 老 cv 的 store 没有 path：当没挑
+        return None
+    return alt_cols_map(page_alt_cols(root, page)).get(int(col))
+
+
 def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, dict | None]:
     """起稿：active 的 manual-cells 优先，否则现行 row_segment 产物。返回 (草稿, 已有条目或 None)。"""
     from ._cv import ProductStore, page_key
@@ -472,6 +518,15 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
     st = store or ProductStore()
     pc = st.read(book, "row_segment", page_key(page), "cells")
     cc = None if pc is None else next((c for c in pc.columns if c.col == col), None)
+    alt_note = ""
+    alt_id = _used_alt_id(st, book, page, col)
+    if alt_id is not None and pc is not None:
+        # 收尾挑了备选切法的列，下游读的是备选那份；照主切法起稿，钉上后备选列不再出、下游退回主切法格线
+        # （脉经 1:18:12 两半字并读「輕」，GM2 12-04）。从备选那份起稿。
+        ac = next((c for c in (getattr(pc, "alt_columns", None) or [])
+                   if c.col == col and (getattr(c, "alt_id", None) or "a1") == alt_id), None)
+        if ac is not None:
+            cc, alt_note = ac, f"（收尾用备选切法 {alt_id}，从备选那份起稿）"
     content_x = tuple(cc.content_x) if cc is not None and cc.content_x else None
     prev = next((r for r in read_items(items_path())
                  if r.get("id") == f"{book}:{page}:{col}" and r.get("status") == "active"), None)
@@ -483,12 +538,13 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
     else:
         if cc is None:
             raise PinError(f"{book} p{page} 没有 row_segment 产物或没有第 {col} 列：先 products pack fetch，或用 --ys 从零写")
-        cells = [{"slot": int(c.slot), "sub": c.sub, "kind": c.kind if c.kind in ("char", "jiazhu_a", "jiazhu_b") else "char",
+        cells = [{"slot": int(c.slot), "sub": c.sub,
+                  "kind": c.kind if c.kind in ("char", "jiazhu_a", "jiazhu_b", "jiazhu_solo") else "char",
                   "x0": round(float(c.x0), 1), "x1": round(float(c.x1), 1),
                   "y0": round(float(c.y0), 1), "y1": round(float(c.y1), 1)}
                  for c in cc.cells if c.kind != "blank"]
         cells = _renumber(_groups(cells)) if cells else []
-        src = "row_segment"
+        src = "row_segment" + alt_note
     if content_x is None:
         raise PinError("拿不到本列内容宽：没有产物也没有已写的钉子")
     d = Draft(book, page, col, cells, content_x, src, [int(c["slot"]) for c in cells])
