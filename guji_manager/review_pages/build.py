@@ -11,9 +11,9 @@
              rows:{字:{adm?, kr?, img?(同 glyphs), tiles:[[格号, 图]…]}}}（见 codepoint.py）
   seg_cause：{key, vol, page, cause, cause_name, advice, detail, flags, pre, cells[{id, reason, img}]}（seg_causes.build_cards 出）
   near_pair：{key, a, b, ex_a:[[实例号, 图]…], ex_b:[…], diff?(差异区高亮图), cells:[{id, img, ctx?, sa?, sb?, inst?(是库里的刻例), cur?(现标的字)}]}
-  lib_audit：{char, tiles:[{id, img, ctx?, prov?, score?, sug?, sug_trad?}]}（id 是库里的实例号；sug＝建议改成的字，「改成」一点即填；
-             sug_trad＝sug 的繁体（出页方 s2t 算好，≠sug 时并列再出一个繁体「改成」按钮）；
-             字头项可选 trad：{简:繁}，手填的字在表里（连同各 tile 的 sug→sug_trad）就出「繁「X」」一点即改）
+  lib_audit：{char, tiles:[{id, img, ctx?, prov?, score?, sug?, trad?}], trad?}（id 是库里的实例号；sug＝建议改成的字，「改成」一点即填；
+             trad＝sug 的繁体列表（缺省 build 时用 opencc 算，一简多繁给全，如 发→[發,髮]；合法两刻形吕呂脱脫宫宮并幷不出），
+             有则并列再出繁体「改成」按钮；字头项的 trad：{简:繁或[繁…]} 覆盖表，手填字落在表里就出「繁」按钮一点即改）
   gold_sample：{id, pre, left, right, cands:{字:[来源…]}, img?, kind?(pending_reason，页内可筛选), fact?, pilot?,
                ref_char?(整理本字，上下文里标【】), strip?[图…](横向邻格条), strip_at?(目标格下标，红框)}
   closeout：{id, label, n, rate?, examples?[格号 或 {id, img, note?}…], pre?(放行|留人审|算法再处理)}；img 按 cell_shrink 字框裁
@@ -236,6 +236,30 @@ def u_of_ok(cid) -> bool:
     return is_full_cell(cid)
 
 
+#: 合法两刻形：简体写法本身是刻本里的真形，不当简体、不出并列繁体（GM2 12-04）
+LEGIT_TWO_FORMS = frozenset("吕呂脱脫宫宮并幷")
+_TRAD = None
+
+
+def trad_table() -> dict[str, list[str]]:
+    """简→[繁…]（一简多繁给全，如 发→發/髮）；opencc 没装就空表（页照出，只是没有并列繁体）。结果缓存、返回副本。"""
+    global _TRAD
+    if _TRAD is None:
+        t: dict[str, list[str]] = {}
+        try:
+            from opencc import OpenCC
+            t2s = OpenCC("t2s")
+            for cp in list(range(0x4E00, 0xA000)) + list(range(0x3400, 0x4DC0)) + list(range(0x20000, 0x2A6E0)):
+                c = chr(cp)
+                sc = t2s.convert(c)
+                if sc != c and len(sc) == 1 and sc not in LEGIT_TWO_FORMS and c not in LEGIT_TWO_FORMS:
+                    t.setdefault(sc, []).append(c)
+        except ImportError:
+            pass
+        _TRAD = t
+    return {k: list(v) for k, v in _TRAD.items()}
+
+
 def build(page_type: str, items: list[dict], book: str, out, per_page: int | None = None, k: int = 5,
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
           include_labeled: bool = False, box: int | None = None, rest_ok: bool = True,
@@ -340,11 +364,16 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
     elif page_type == "lib_audit":
         pp = per_page or 6
         gs = [dict(g, tiles=[dict(t, img=embed(t.get("img"))) for t in g.get("tiles", [])]) for g in items]
-        trad_of = {}                  # 并列繁体（lib_audit 1.4.0）：简→繁，手填字落在表里就出「繁」按钮
+        trad_of = trad_table()        # 并列繁体（lib_audit 1.4.0）：简→[繁…]，build 时算好，模板只显示
         for g in gs:
-            trad_of.update({a: b for a, b in (g.get("trad") or {}).items() if a != b})
-            trad_of.update({t["sug"]: t["sug_trad"] for t in g.get("tiles", [])
-                            if t.get("sug") and t.get("sug_trad") and t["sug"] != t["sug_trad"]})
+            for k, v in (g.pop("trad", None) or {}).items():
+                trad_of[k] = [v] if isinstance(v, str) else list(v)
+        for g in gs:
+            for t in g["tiles"]:
+                if isinstance(t.get("trad"), str):
+                    t["trad"] = [t["trad"]]
+                elif "trad" not in t and t.get("sug"):
+                    t["trad"] = trad_of.get(t["sug"], [])
         data = {"book": book, "per_page": pp, "groups": gs, "hint": hint, "trad_of": trad_of,
                 "n_tiles": sum(len(g["tiles"]) for g in gs)}
         stat = {"groups": len(gs), "tiles": data["n_tiles"], "pages": -(-len(gs) // pp)}
