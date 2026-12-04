@@ -10,6 +10,7 @@
 
 ## [未发版]
 
+- PATCH（只动测试；cv 深度清理 B6，CV0 2026-12-04）：去掉 `tests/test_console_api.py::test_cv_facade_names_are_a_subset`——cv 的转发门面 `open_guji_cv.console_api` 要退役（guji-console 早已 import `guji_manager.console_api`，org 内再无引用），本包门面自身的名字检查照留。
 - PATCH（12-04，u 迁移清扫）：`guji uid check-u` 对「有人裁事件却没有同名身份账」的册不再静默跳过，末尾加一行 ⓘ 列出册名与条数（只报，不计入退出码；例：北行日錄事件册名 `bxgb`、账名 `1`，此前一直没被查到）。
 
 - PATCH（12-04，CV0 转总管定）：新增 `guji glyph-db ai-audit --level ai`（`ops/glyph_audit_ai.py`）——**AI 定的字形库改标／撤库**入口，事件记 AI 级（`payload.level=ai`、`actor=model`、`by`＝AI 名、`channel=script`），不写人裁 confirm、不作废人裁、不改 book-text。撤库：机器来路照撤，人裁来路只许撤库保留字（`keep_text`，这格最后一条人裁正是这份的字）；改标：只改机器来路、改完仍是 `auto`，过 `collect.release_gate`（机器首选＝库里现字，整理本字读本机 `align_ref`，与清单 `ref` 不一致拒，没产物才用清单 `ref`）。只吃显式清单（≤200 行，认 jsonl、事件草稿、CV3 `decisions.json`），`--decided-by` 须是 AI 名，一行不合格整张不做，不加 `--apply` 只报告。消费器 `glyph_audit` 对 `level=ai` 的事件同核（`_ai_level_error`，重算放行闸）。只影响带 `payload.level=ai` 的 glyph_audit 事件，旧路径不变。
