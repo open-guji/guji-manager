@@ -6,6 +6,7 @@
 
 ## [0.7.93] - 测试中
 
+- PATCH（12-03，GM2，CV0／CV4 定）：decide／decide-gate／decide-groups 在 bench 一次性副本上跑时设 `GUJI_BENCH_UID_ADVANCE=1`，cv decide-bench 两段走（现行代码跑 exp→副本账 advance→只重放 char_decide；只写副本、不 db sync；`--ws` 本机副本不设；旧 cv 不认，行为不变）；`untrusted_reason`／promote 认 `uid_gone_ruled`>0 拒升（不分 strict）。
 - PATCH（12-04，GM2，CV0 查出）：修 `glyph-db ai-audit`／`keep-human` 与 glyph_audit 消费器取「这格最后一条人裁」的口径——以前带字的 confirm 都算（AI 钉、`LEVEL_BATCH_OVERRIDES` 里的 ai 批如 `ZM-cmpqc-*` 也当人裁），且只按 key 字面比（新名 `01:` 下的人裁与旧名 `vol01:` 对不上）。殿本 u9384（01:56:8:-1）现行人裁 12-02「大」被读成 11-12 ZM-cmpqc 的「天」。现只认 `levels.event_level`=human 的 confirm（`is_human_shape_event`），册名 vol01／01／1 视同一格（`norm_cell`，文意裁定同）。也影响普通 glyph_audit 撤例／改标「作废人裁」的判定（按真人裁定比），推库作废闸照旧把关。
 - PATCH（12-04，QTW 总览定是 bug）：`cellvotes draft` 的「票早于人裁，让位」（`_yield_to_newer_human`）只对比票新的**人裁**（`levels.counts_as_human`）让位；比票新的 AI 钉不让位，票照常走一致跳过／推翻。此前 AI 钉（confirm-ya-1128-a「柳」）会盖过更早的人裁票「栁」，落了 AI 字（全唐文 001:55:7:22、001:61:1:7、002:204:6:3）。只改让位判据，不改 `latest_human`。
 - PATCH（12-04，GM2，CV0 要）：`guji glyph-db stale` 旧键（`qiefen-*-evicted:v2:…`、`vol01:页:列:格`、`v1~r2~…`／`bare~r3~…`）解析成格号照常按账核，框没动的记 `old_key`，认不出的记 `old_key_unparsed`；新 `--rekey 清单.tsv`（只读）：建账框对该页现格算 IoU，恰好一格 ≥ 门槛的列目标 u／格（带库图尺寸偏差 size_diff），对不上的写 `.unmatched.tsv` 只打标记；硬条件还要目标格现行字（book-text 现行 char.json，按 u；`--book-text` 指检出）＝库图字，目标格没字记 `target_blank`、异字记 `char_diff`、取不到文本记 `no_text`（ZM 抽 20 条 9 条不对，12-04）。批量改键要总管出卡、用户批准。
