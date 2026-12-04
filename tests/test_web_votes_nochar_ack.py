@@ -41,3 +41,21 @@ def test_released_wrong_rows_to_votes(monkeypatch):
     monkeypatch.setattr(C, "_rw_rows", lambda args: rows)
     out = C._released_wrong_votes(argparse.Namespace(site_book="B", rev="r"), "004")
     assert len(out) == 1 and out[0]["u"] == 77 and out[0]["char"] == "王" and out[0]["released_wrong"]
+
+
+def test_rw_rows_tolerates_http_400(monkeypatch):
+    import argparse
+    from guji_manager import cli_cellvotes as C
+    from guji_manager.feedback import web_inbox as WI
+
+    def boom(*a, **k):
+        raise SystemExit("读网站收件箱失败：HTTP 400（x）")
+    monkeypatch.setattr(WI, "fetch", boom)
+    assert C._rw_rows(argparse.Namespace(site_book="B")) == []
+
+    def boom500(*a, **k):
+        raise SystemExit("读网站收件箱失败：HTTP 500（x）")
+    monkeypatch.setattr(WI, "fetch", boom500)
+    import pytest
+    with pytest.raises(SystemExit):
+        C._rw_rows(argparse.Namespace(site_book="B"))

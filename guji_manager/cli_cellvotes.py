@@ -306,7 +306,14 @@ def _rw_rows(args) -> list[dict]:
     rows = getattr(args, "_rw_rows", None)
     if rows is None:
         from .feedback import web_inbox as WI
-        rows, _ = WI.fetch("released_wrong", args.site_book, token_env=getattr(args, "inbox_token_env", None))
+        try:
+            rows, _ = WI.fetch("released_wrong", args.site_book, token_env=getattr(args, "inbox_token_env", None))
+        except SystemExit as e:
+            # Worker 还没认 kind=released_wrong 时回 HTTP 400（12-04 殿本 21–25 册收单因此整条挂掉）：当没有这类票；别的错照抛
+            if "HTTP 400" not in str(e):
+                raise
+            print("（Worker 暂不认 kind=released_wrong（HTTP 400），本趟按没有放行不一致票处理）")
+            rows = []
         args._rw_rows = rows
     return rows
 
