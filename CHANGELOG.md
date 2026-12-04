@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-04，GM2，ZM 提）：`guji pending add` 落在已撤下条目的格上时一并重开（沿用旧 id，op 记 restore）并提示「已重开」；以前悄悄并进去仍是撤下，网站看不到。机器加格（`add` 缺省）仍不翻人撤的。
 ## [0.7.93] - 测试中
 
 - PATCH（12-04，GM2，CV0 要）：`guji glyph-db stale` 旧键（`qiefen-*-evicted:v2:…`、`vol01:页:列:格`、`v1~r2~…`／`bare~r3~…`）解析成格号照常按账核，框没动的记 `old_key`，认不出的记 `old_key_unparsed`；新 `--rekey 清单.tsv`（只读）：建账框对该页现格算 IoU，恰好一格 ≥ 门槛的列目标 u／格（带库图尺寸偏差 size_diff），对不上的写 `.unmatched.tsv` 只打标记；硬条件还要目标格现行字（book-text 现行 char.json，按 u；`--book-text` 指检出）＝库图字，目标格没字记 `target_blank`、异字记 `char_diff`、取不到文本记 `no_text`（ZM 抽 20 条 9 条不对，12-04）。批量改键要总管出卡、用户批准。

@@ -56,6 +56,28 @@ def test_withdrawn_stays_withdrawn(tmp_path):
     assert s.find("2:3:4")[0]["state"] == "open"
 
 
+def test_add_on_withdrawn_reopens_only_when_asked(tmp_path):
+    s = _store(tmp_path)
+    r0 = s.add("2:3:4", {"note": "a"}, by="x", src="t")
+    s.withdraw(r0["id"], by="x", why="挂错")
+    assert s.add("2:3:4", {"note": "b"}, by="m", src="t")["state"] == "withdrawn"     # 机器加格不翻人撤的
+    r = s.add("2:3:4", {"note": "c"}, by="x", src="t", reopen=True)
+    assert r["id"] == r0["id"] and r["state"] == "open" and r["op"] == "restore" and r["doc"]["note"] == "c"
+
+
+def test_cli_add_reopens_withdrawn_with_hint(tmp_path, capsys):
+    from guji_manager.commands import run
+    base = ["--data", str(tmp_path), "--text-id", "bk00000000", "--chapter", "004", "--by", "s"]
+    run(["pending", "add", "vol04", "1:1:2", "--note", "a", *base])
+    run(["pending", "withdraw", "vol04", "1:1:2", "--why", "错", *base])
+    capsys.readouterr()
+    run(["pending", "add", "vol04", "1:1:2", "--note", "b", *base])
+    out = capsys.readouterr().out
+    assert "已重开" in out
+    run(["pending", "ls", "vol04", *base])
+    assert "1:1:2" in capsys.readouterr().out
+
+
 def test_note_add_resolve_and_export(tmp_path):
     s = _store(tmp_path)
     P.reconcile(s, _cells(("1:1:1", "a"), ("1:1:2", "b")), src="r1")
