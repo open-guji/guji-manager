@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-- PATCH（12-04，GM4，总管批）：collect-all 的 CV_TAG 从 v0.10.22 升到 v0.10.32（史記 27 条已发站完）。
+- PATCH（12-04，GM4，总管批）：collect-all 的 CV_TAG 从 v0.10.22 升到 v0.10.32（史記 27 条已发站完）；定时增量暂把全唐文拆出（COLLECT_EXCLUDE 加 995ejelvk0，单独 only= 跑，手动要带 exclude=none）。
 - PATCH（12-04，GM2，ZM 提）：`guji pending add` 落在已撤下条目的格上时一并重开（沿用旧 id，op 记 restore）并提示「已重开」；以前悄悄并进去仍是撤下，网站看不到。机器加格（`add` 缺省）仍不翻人撤的。
 
 ## [0.7.93] - 2026-12-04

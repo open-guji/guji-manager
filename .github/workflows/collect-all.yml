@@ -47,7 +47,7 @@ env:
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
-  COLLECT_EXCLUDE: "96mid1ogzk"   # 殿本：12-04 纳回后定时增量两轮 runner 被杀（143，47284032061/47287914051），先排除；手动 only= 跑正常
+  COLLECT_EXCLUDE: "96mid1ogzk,995ejelvk0"   # 全唐文：12-04 定时增量三轮在全唐文大批量收单时 runner 被杀（143），拆出来单独 only= 跑（Book 同意）；殿本：12-04 纳回后定时增量两轮 runner 被杀（143，47284032061/47287914051），先排除；手动 only= 跑正常
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
   GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:060;96mid1ogzk:38"
   COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2"
