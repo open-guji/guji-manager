@@ -380,8 +380,9 @@ def _sparse_dirs(rels: list[str]) -> list[str]:
             r = Path(r).parent.as_posix()
         if r and r != ".":
             out.add(r)
-    # guards/ 老框架护栏；testsets/ 共用测试页集（cv #2316：金标 pages_ref 指 testsets/<书>/pages.yaml，缺了 bench 判 failed）
-    return sorted(out | {"guards", "testsets"})
+    # guards/ 老框架护栏；testsets/ 共用测试页集（cv #2316：金标 pages_ref 指 testsets/<书>/pages.yaml，缺了 bench 判 failed）；
+    # splits/ 测试集划分（cv #2600 decide `lib=heldout` 读 splits/testset.yaml 定留出范围，缺了整跑崩，GM2 12-04 #21982）
+    return sorted(out | {"guards", "splits", "testsets"})
 
 
 def _sparse_dataset(cache: Path, rels: list[str], ref: str | None = None) -> Path:
