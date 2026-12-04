@@ -20,35 +20,40 @@ from . import ledger as L
 from .model import PlannedJob
 
 
-def _jobs_for(ws: str, *, conn=None, now=None) -> tuple[list[PlannedJob], dict]:
-    """一个工作区：游标之后的触发 → 合批出单；排除名单与进行中的册在这里筛掉（plan 也会筛，双保险）。"""
+def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None) -> tuple[list[PlannedJob], dict]:
+    """一个工作区：游标之后到 ``upto``（缺省本书最新 rev）的触发 → 合批出单。
+
+    排除名单在认页时筛（``triggers.scan`` 的 exclude）；进行中的册、静默窗口未过的册在合批时挡下（``plan.group`` 的
+    busy／held）；被挡的事件不丢：游标只在 B 级以上、且这一趟所有册都出了单或确认不用出时才前移（W6 后半）。"""
     from . import plan, triggers
-    cur = L.cursor_get(ws, conn=conn)
+    if conn is None:
+        from ..datastore.connect import connect
+        conn = connect()
+    cur = L.cursor_get(ws)
     if cur is None:
-        return [], {"ws": ws, "skip": "没有游标：首次启用要先 guji recompute cursor-init（取当时中心库 rev），不回捡历史"}
-    trig = triggers.since(ws, cur, conn=conn)
-    jobs, skipped = [], []
-    for j in plan.group(trig, now=now):
-        ex = L.excluded(ws, j.vol, conn=conn)
-        if ex:
-            skipped.append({"vol": j.vol, "why": f"excluded：{ex['reason']}"})
-            continue
-        b = L.busy(ws, j.vol, conn=conn)
-        if b:
-            skipped.append({"vol": j.vol, "why": f"busy：{b['state']}（{b['run_id']}）"})
-            continue
-        jobs.append(j)
-    return jobs, {"ws": ws, "cursor": cur, "triggers": len(trig), "skipped": skipped}
+        return [], {"ws": ws, "skip": "没有游标：首次启用先 guji recompute cursor-init（取当时中心库 rev），不回捡历史"}
+
+    def excluded(vol):
+        r = L.excluded(ws, vol)
+        return (r or {}).get("reason") or ("排除名单" if r else None)
+    sc = triggers.scan(conn, ws, cur, upto, exclude=excluded)
+    trig = sc.triggers
+    held: dict = {}
+    rev_at = triggers.rev_times(conn, ws, [t.rev for t in trig]) if trig else {}
+    jobs = plan.group(trig, now=now, busy=lambda b, v: L.busy(b, v), rev_at=rev_at, held=held,
+                      rev_from=sc.rev_from, rev_to=sc.rev_to)
+    info = {"ws": ws, "cursor": cur, "upto": sc.rev_to, "triggers": len(trig),
+            "skipped": [{"vol": v, "why": w} for v, w in sorted(sc.skipped.items())],
+            "held": [{"vol": v, "why": w} for (_, v), w in sorted(held.items())],
+            "leftovers": sc.leftovers, "notes": sc.notes}
+    return jobs, info
 
 
 def _job_dict(j: PlannedJob) -> dict:
     from . import plan
     d = dataclasses.asdict(j)
     d["ok"] = j.ok()
-    try:
-        d["submit_argv"] = plan.submit_argv(j) if j.ok() else None
-    except NotImplementedError:
-        d["submit_argv"] = None
+    d["command"] = plan.command(j) if j.ok() else None
     return d
 
 
@@ -60,7 +65,7 @@ def once(*, books: list[str] | None = None, dry: bool = True, conn=None, now=Non
         out["note"] = "开关关着（GUJI_RECOMPUTE_LEVEL=off），什么都不做"
         return out
     if books is None:
-        books = [r["ws"] for r in L._rows(L.ensure(conn), f'SELECT "ws" FROM {L.CURSOR} ORDER BY "ws"')]
+        books = [r["ws"] for r in L._rows(L.ensure(None), f'SELECT "ws" FROM {L.CURSOR} ORDER BY "ws"')]
     for ws in books:
         jobs, info = _jobs_for(ws, conn=conn, now=now)
         info["jobs"] = [_job_dict(j) for j in jobs]
