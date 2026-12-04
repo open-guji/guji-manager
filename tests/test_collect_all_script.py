@@ -32,3 +32,28 @@ def test_ledger_lines():
     assert not any("册 006" in l for l in out)             # 全 0 的册不列
     assert out[-1] == "  - 合计：收件箱票 53｜旧单挡下 1｜有效票 5｜让位 4｜写人裁 0｜已一致 5｜写book-text 0"
     assert _mod().ledger_lines([], num) == ["  票账：本趟没有册进 collect"]
+
+
+def test_glyph_shrink_guard_selfheal(monkeypatch, tmp_path):
+    """collect 被字形库缩水保护挡下：强拉一次后重跑，重跑成功则整轮不标红（GM4 12-03）。"""
+    m = _mod()
+    calls = {"run": 0, "pull": []}
+    ws = tmp_path / "ws"
+    runs = ws / "reports" / "_collect" / "runs"
+    runs.mkdir(parents=True)
+    monkeypatch.setattr(m, "books_with_votes", lambda ex: {"b1": 3})
+    monkeypatch.setattr(m, "ws_index", lambda: {"b1": ("b1", "b1-x")})
+    monkeypatch.setattr(m, "ensure_workspace", lambda *a, **k: ws)
+    monkeypatch.setattr(m, "sh", lambda cmd, env=None, **k: calls["pull"].append(cmd) or (0, ""))
+
+    def fake_run(ws_, book_id, bt, env, extra):
+        calls["run"] += 1
+        if calls["run"] == 1:
+            return 1, "导出字形库会让账本缩水，已还原、没推"
+        (runs / "x.ledger.tsv").write_text("册\t状态\n合计\t\n", encoding="utf-8")
+        return 0, ""
+    monkeypatch.setattr(m, "run_collect", fake_run)
+    monkeypatch.setattr("sys.argv", ["collect_all", "--ws-root", str(tmp_path), "--no-publish"])
+    assert m.main() in (None, 0)
+    assert calls["run"] == 2
+    assert any("--force" in c for c in calls["pull"])

@@ -196,6 +196,13 @@ def main():
             before = {p.name for p in runs.glob("*.ledger.tsv")} if runs.exists() else set()
             rc, out = run_collect(ws, book_id, book_text, env, _extra_for(a, book_id))
             after = {p.name for p in runs.glob("*.ledger.tsv")} if runs.exists() else set()
+            if rc and not (after - before) and "会让账本缩水" in out:
+                # 字形库缩水保护（缓存里 glyph.db 没重建）：强拉一次重建后重跑，免得每轮都红到有成功轮存缓存为止
+                rc_, out_ = sh(["guji", "db", "pull", "--force", "-w", str(ws)], env=dict(env, GUJI_DATA_TOKEN=env.get("GUJI_DATA_TOKEN_READ") or env.get("GUJI_DATA_TOKEN", "")), timeout=3000)
+                print(f"（{book_id} 字形库缩水保护：强拉 rc={rc_}，重跑 collect）", flush=True)
+                if not rc_:
+                    rc, out = run_collect(ws, book_id, book_text, env, _extra_for(a, book_id))
+                    after = {p.name for p in runs.glob("*.ledger.tsv")} if runs.exists() else set()
             if rc and not (after - before):         # 没出新台账＝没跑成，别拿旧台账冒充
                 raise RuntimeError(f"collect 失败（rc={rc}）：{out[-300:]}")
             led = newest_ledger(ws) if (after - before) else []   # 本轮没出台账＝没有要收的，别拿旧台账冒充
