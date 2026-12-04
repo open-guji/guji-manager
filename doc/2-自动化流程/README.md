@@ -13,9 +13,9 @@
 | 2b 切分 | `seg check／gate` 的结构列清单；下游报回的切分错 | 修好的切分（cv PR、书仓 `k`、册配置、`manual-cells`）；根因台账、本书尺子 | `guji pipeline seg check／gate／premain／pin／pins-stale／pins-lint／ruler` | [切分检查与优化](../../wiki/自动化流程/切分检查与优化.md) |
 | 2c 少见字入库 | L 类待审（`lib_missing`、`lib_sparse_*`、`lib_unrecognized`…）；回库候选 | 字形库快照 `g<N>` 并钉住；回库与库文一致报告 | `guji pipeline review-pages build char_grid`、`triage`、`events route`、`glyph-db snapshot／pin-verify`、`recheck` | [少见字入库与OCR候选](../../wiki/自动化流程/少见字入库与OCR候选.md) |
 | 2d 形近字 | Z（字组）、N（形近护栏）、V（异体）类待审；反复出现的字对 | 每组判法（刻形模板／CNN、码位归一、书级形近表，或交 3a）；金标；码位口径 | `guji pipeline groups`、`promote mine`、`pair-attr`、`model` | [形近字处理](../../wiki/自动化流程/形近字处理.md) |
-| 2e 出 v0.1 | 本批 2b–2d 判停 | 收口单、R1–R6 验收、book-text 文本线 0.1.0、交接单（首发待审条目上线算第四步 a） | `guji pipeline close-check --tier rough`、`guji feedback launch prepare --gate-only`；脚本 `tools/开书/出v01.py` | [出v0.1](../../wiki/自动化流程/出v0.1.md)；规格 [出v0.1与导入book-text](出v0.1与导入book-text.md) |
+| 2e 出 v0.1 | 本批 2b–2d 判停 | 收口单、R1–R6 验收、book-text 文本线 0.1.0、交接单（首发待审条目上线算 4a） | `guji pipeline close-check --tier rough`、`guji feedback launch prepare --gate-only`；脚本 `tools/开书/出v01.py` | [出v0.1](../../wiki/自动化流程/出v0.1.md)；规格 [出v0.1与导入book-text](出v0.1与导入book-text.md) |
 
-**人审以网站为终局**（sheldon 12-03）：第二步只留两类人点——2c 第一次进库的字、2d 金标与码位口径；其余要人看的格都留到 v0.1 之后在网站上点（第四步）。**待审条目上线一律算第四步 a（待审压缩）**（含 v0.1 首发；第四步 12-03 重编为 a–f），第二步到「标 main、book-text 0.1.0、交接单」为止。人审进库（裁定事件 harvest、落字形库）在 2c 做。本步不用 AI；靠文意才能定的字留给 [3a 文意判字](../3-文意与知识/)。
+**人审以网站为终局**（sheldon 12-03）：第二步只留两类人点——2c 第一次进库的字、2d 金标与码位口径；其余要人看的格都留到 v0.1 之后在网站上点（第四步）。**待审条目上线一律算 4a（待审压缩）**（含 v0.1 首发；第四步 12-03 重编为 4a–4f），第二步到「标 main、book-text 0.1.0、交接单」为止。人审进库（裁定事件 harvest、落字形库）在 2c 做。本步不用 AI；靠文意才能定的字留给 [3a 文意判字](../3-文意与知识/)。
 
 ## 规格与事实
 
