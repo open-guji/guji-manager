@@ -366,3 +366,18 @@ def test_body_option_spec_submit_and_runner(tmp_path):
     j.guji = lambda *args, **kw: j.calls.append(args)
     j.run_roundcheck()
     assert "--body" in j.calls[0]
+
+
+def test_cell_rows_match_pending_stats_columns():
+    """G1（Book 12-04）：round-check 逐格 cells.tsv 与 pending-stats 同列，suggest --cells 能直接吃。"""
+    from guji_manager import diagnose
+    facts = {"046:1:1:2": {"ref": "己", "top": "已", "doubts": "near_form"},
+             "046:3:2:5": {"ref": "", "top": "", "doubts": ""}}
+    got = {"046:1:1:2": ("near_form_guard", "x"), "046:3:2:5": ("lib_missing", "")}
+    rows = RC.cell_rows("046", facts, got, nonbody={"3": "roster"})
+    assert [r["cell"] for r in rows] == ["1:1:2", "3:2:5"] and all(set(RC.CELL_COLS) <= set(r) for r in rows)
+    assert [r["pending_reason"] for r in rows] == ["near_form_guard", "lib_missing"]
+    assert rows[0]["ref"] == "己" and rows[0]["top"] == "已" and rows[0]["vol"] == "046"
+    assert [r["kind"] for r in rows] == ["body", "roster"]
+    diagnose.signals(rows, None)                               # suggest 用的同一入口能吃
+    assert RC.cell_rows("046", facts, None)[0]["pending_reason"] == "unknown"   # 原因码没算成
