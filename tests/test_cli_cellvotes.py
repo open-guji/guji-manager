@@ -227,6 +227,20 @@ def test_yield_to_newer_human_drops_older_votes():
     assert [(s[0], s[1], s[3]) for s in stale] == [("1:1:1", "char=甲", "e1")]
 
 
+def test_yield_to_newer_human_ai_pin_does_not_yield():
+    """人裁>AI：比票新的 AI 钉不让位，票照常走（栁/柳：AI 钉 confirm-ya-1128-a 不得盖更早的人裁票）。"""
+    import types
+    from guji_manager import cli_cellvotes as CVT
+    ev = lambda i, ts, lv, sh="": types.SimpleNamespace(id=i, ts=ts, actor="model" if lv == "ai" else "user", batch="x", kind="confirm",  # noqa: E731
+                                                       payload={"shape": sh, "level": lv})
+    human = {"vol01:1:1:1": ev("ai1", "2026-11-28T04:20:11Z", "ai", "柳"), "vol01:1:1:2": ev("h2", "2026-11-28T04:20:11Z", "human", "柳")}
+    t_vote = 1795773000000      # 2026-11-27
+    votes = [{"a": "1:1:1", "choice": "char", "char": "栁", "ts": t_vote}, {"a": "1:1:2", "choice": "char", "char": "栁", "ts": t_vote}]
+    keep, stale = CVT._yield_to_newer_human("vol01", votes, human)
+    assert [v["a"] for v in keep] == ["1:1:1"]                 # AI 钉不让位，人裁让位
+    assert [(s[0], s[3]) for s in stale] == [("1:1:2", "h2")]
+
+
 def test_split_old_sheet_hollow_cell_is_not_a_mismatch():
     """总管 11-23：book-text 现格是 □（或读者看到的是 〓）时，显示字≠现字是正常的，不挡；两边实字不同才挡。"""
     from guji_manager import cli_cellvotes as CVT

@@ -62,7 +62,7 @@ def is_human_ctx_ruling(e) -> bool:
 def _human_ctx_best(keys, amap: dict[str, str] | None = None) -> dict[str, tuple]:
     """这些格（事件 key）**最后一条**人判文意裁定定的字：`{字位 id: 字}`（`char` 空的「其他」裁定不算定字，跳过）。
     裁定库读不了打一行警告、返回空（不当没人裁的证据用，只是这一层保护缺席）。"""
-    want = set(keys)
+    want = {norm_cell(k): k for k in keys}
     if not want:
         return {}
     try:
@@ -72,8 +72,8 @@ def _human_ctx_best(keys, amap: dict[str, str] | None = None) -> dict[str, tuple
             if not is_human_ctx_ruling(ev):
                 continue
             ch = (ev.payload or {}).get("char")
-            k = event_key(ev.target.key, amap)
-            if ch and k in want and (k not in best or replay_key(ev) > best[k][0]):
+            k = want.get(norm_cell(event_key(ev.target.key, amap)))
+            if ch and k is not None and (k not in best or replay_key(ev) > best[k][0]):
                 best[k] = (replay_key(ev), ch)
     except Exception as ex:      # noqa: BLE001
         import sys
@@ -200,6 +200,27 @@ def _book_norm(b: str) -> str:
     return b.lstrip("0") or b
 
 
+def norm_cell(key: str) -> str:
+    """事件 key 的册段归一（`vol01`／`01`／`1` 视为同册），只拿来比「是不是同一格」，不当真实 key 写回。
+
+    12-04 CV0 查出：殿本 u9384（01:56:8:-1）12-02 的人裁写在新名 `01:` 下，旧事件在 `vol01:` 下，册换名表读不到时
+    只按字面比会漏掉新名下的那条、把更早的 AI 钉当成「最后人裁」。"""
+    parts = str(key or "").split(":")
+    if len(parts) == 4:
+        return ":".join([_book_norm(parts[0]), *parts[1:]])
+    return str(key or "")
+
+
+def is_human_shape_event(ev) -> bool:
+    """带字的**人裁** confirm：`kind=confirm`、有 `shape`、`levels.event_level` 判 human。
+
+    AI 钉（`level=ai`、`actor=model`、`LEVEL_BATCH_OVERRIDES` 里的批，如 `ZM-cmpqc-*`）不算人裁，
+    `source` 属模型判断的（auto／knn／vision／llm）也不算（12-04 CV0：u9384 读成 ZM-cmpqc 的「天」）。"""
+    from .levels import event_level
+    return (getattr(ev, "kind", None) == "confirm" and bool((getattr(ev, "payload", None) or {}).get("shape"))
+            and event_level(ev) == "human")
+
+
 def same_cell(a: str, b: str) -> bool:
     """两份实例是不是同一格（册名 `vol01`／`01`／`1` 视为同册；旧切分留档的不算）。"""
     (_ka, wa), (_kb, wb) = cell_key(a), cell_key(b)
@@ -234,7 +255,7 @@ def _void_human_event(instance_id: str, reason: str) -> str | None:
 
 
 def _latest_human_shapes(instance_ids) -> dict[str, str] | None:
-    """这些格各自**最后一条**人裁定字（confirm 事件的 `shape`）：`{字位 id: 字}`。
+    """这些格各自**最后一条**人裁定字（confirm 事件的 `shape`，只认 `is_human_shape_event`；册名 vol01／01／1 视同）：`{字位 id: 字}`。
 
     读不了事件日志返回 None（以前返回空 dict，和「查过、没有人裁」分不开）：普通撤库照旧一律作废，
     `keep_human` 改标见 None 就拒做。"""
@@ -242,15 +263,18 @@ def _latest_human_shapes(instance_ids) -> dict[str, str] | None:
     want = {event_key(i, amap) for i in instance_ids if i}
     if not want:
         return {}
+    wn = {norm_cell(k): k for k in want}
     try:
         from .._cv import EventLog, feedback_root, replay_key
         best: dict[str, tuple] = {}
         for ev in EventLog(feedback_root()).iter_all_cached():
-            k = ev.target.key
-            if ev.kind != "confirm" or k not in want:
+            if ev.kind != "confirm":
+                continue
+            k = wn.get(norm_cell(ev.target.key))
+            if k is None or not is_human_shape_event(ev):
                 continue
             shape = (ev.payload or {}).get("shape")
-            if shape and (k not in best or replay_key(ev) > best[k][0]):
+            if k not in best or replay_key(ev) > best[k][0]:
                 best[k] = (replay_key(ev), shape)
     except Exception:          # noqa: BLE001 —— 读不了：普通撤库照旧（一律作废），keep_human 拒做
         return None

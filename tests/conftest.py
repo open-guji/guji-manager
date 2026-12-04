@@ -1,6 +1,24 @@
 """测试一律不连正式中心库（2026-11-18 迁 D1 后发现：本机有 GUJI_DATA_TOKEN_PROD 时个别测试会真写看板）。"""
 import pytest
 
+@pytest.fixture(autouse=True)
+def _guji_env_restore():
+    """每个测试收尾把 ``GUJI_*`` 环境变量还原成开跑前的样子（排在最前：最先建、最后拆）。
+
+    被测的命令行入口会直接写 ``os.environ``（``GUJI_WORKSPACE``、出单版包设的 ``GUJI_PRODUCTS_DIR`` 等）。
+    测试里先 ``monkeypatch.delenv(k, raising=False)`` 再调这些入口并不保险：变量原本没有时 delenv 什么也不记，
+    撤销时就不会删掉入口新写的值，漏给同一 worker 后面的测试（12-04 test_cli_cellvotes／test_collect 漏
+    ``GUJI_PRODUCTS_DIR``，并行时 tools/zhengli 账本测试读错产物根，cv 仓 manager-suite 偶发红）。"""
+    import os
+    before = {k: v for k, v in os.environ.items() if k.startswith("GUJI")}
+    yield
+    for k in [k for k in os.environ if k.startswith("GUJI") and k not in before]:
+        del os.environ[k]
+    for k, v in before.items():
+        if os.environ.get(k) != v:
+            os.environ[k] = v
+
+
 _LIVE = ("GUJI_DATA_TOKEN", "GUJI_DATA_TOKEN_PROD", "GUJI_DATA_TOKEN_READ", "GUJI_DATA_TOKEN_EXP",
          "GUJI_DATA_URL", "NEON_DATABASE_URL", "GUJI_DATA_PG_DSN")
 
