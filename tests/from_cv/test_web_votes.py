@@ -30,7 +30,9 @@ def test_payload_mapping():
     assert payload_of("jiazhu") == {"v": "seg_defect", "reason": "jiazhu_as_main"}
     assert payload_of("main") == {"v": "seg_defect", "reason": "main_as_jiazhu"}
     assert payload_of("jiazhu", "之") == {"v": "seg_defect", "reason": "jiazhu_as_main", "shape": "之"}
-    assert payload_of("none") == {"v": "not_a_char"}
+    assert payload_of("none") is None                          # choice=none 已停用（Book 12-04，manager #1751）
+    assert payload_of("ai_confirm_none") == {"v": "nochar_ack", "note": "ai_confirm"}
+    assert payload_of("released_unsure") == {"v": "release_withdraw"}
     assert payload_of("damaged") == {"v": "damaged"}
     assert payload_of("damaged", "日") == {"v": "damaged", "guess": "日"}
     assert payload_of("unsure") is None
@@ -65,24 +67,26 @@ def test_load_votes_both_shapes(tmp_path):
 def test_triage_routes():
     votes, _ = latest_votes([
         vote("2:1:1", "char", "象"),                                     # 可写
-        vote("2:1:2", "none"),                                           # 无字：缺省就写（11-10 起）
+        vote("2:1:2", "ai_confirm_none"),                                # 确认 AI 判无字：写 nochar_ack（12-04 起）
         vote("2:1:3", "unsure"),                                         # 只有看不出：跳过
         vote("2:1:4", "char", "甲"), vote("2:1:4", "char", "乙", voter="v2"),   # 意见不一致：挂起
         vote("2:1:5", "char", "丙"),                                     # 与已有人裁一致：跳过
         vote("2:1:6", "char", "丁"),                                     # 推翻已有人裁：直接覆盖（11-10 起）
         vote("2:1:7", "char", "戊"),                                     # 只有看图结论（不算人裁）：可写
         vote("2:1:9", "cut"),                                            # 没给字，旧裁是字：不覆盖
+        vote("2:1:10", "none"),                                          # choice=none 已停用：丢弃计数
     ], BOOK, REV)
     human = latest_human([human_ev("vol04:2:1:5", shape="丙"), human_ev("vol04:2:1:6", shape="己"),
                           human_ev("vol04:2:1:9", shape="壬"),
                           human_ev("vol04:2:1:7", v="wrong", kind="vision_check", source="vision")])
     t = triage(votes, "vol04", human)
     assert [d.a for d in t.ready] == ["2:1:1", "2:1:2", "2:1:6", "2:1:7"]
+    assert {d.a: d.payload for d in t.ready}["2:1:2"] == {"v": "nochar_ack", "note": "ai_confirm"}
     assert {d.a: d.payload.get("overrides") for d in t.ready}["2:1:6"]
     held = {d.a: d.held for d in t.held}
     assert set(held) == {"2:1:4"} and held["2:1:4"].startswith("意见不一致")
     assert {a for a, _ in t.skipped} == {"2:1:3", "2:1:5", "2:1:9"}
-    assert [d.a for d in triage(votes, "vol04", human, include_none=False).held if d.a == "2:1:2"]
+    assert "2:1:10" not in {d.a for d in [*t.ready, *t.held]} and "2:1:10" not in {a for a, _ in t.skipped}
     row = t.ready[0].row("网站精校意见（004-r3）")
     assert row["id"] == "vol04:2:1:1" and row["v"] == "confirm" and row["shape"] == "象"
     assert "v1" in row["source"]
@@ -90,7 +94,7 @@ def test_triage_routes():
 
 def test_triage_flag_with_char():
     """网站 10-21 起四档能同时带字：切分错了带字照写，无字／看不清带字挂起。"""
-    votes, _ = latest_votes([vote("3:1:1", "jiazhu", "之"), vote("3:1:2", "none", "口"), vote("3:1:3", "unsure", "日")],
+    votes, _ = latest_votes([vote("3:1:1", "jiazhu", "之"), vote("3:1:2", "ai_confirm_none", "口"), vote("3:1:3", "unsure", "日")],
                             BOOK, REV)
     t = triage(votes, "vol04", {})
     assert [(d.a, d.payload.get("shape")) for d in t.ready] == [("3:1:1", "之")]
@@ -146,8 +150,8 @@ def test_overturn_on_recheck_sheet_and_recheck_rows():
         vote("2:1:6", "char", "丁"),                                     # 单上 prior 就是 old → 推翻
         vote("2:1:8", "char", "辛"),                                     # 单上 prior 是更早那条 → 挂起
         vote("2:1:4", "char", "甲"), vote("2:1:4", "char", "乙", voter="v2"),
-        vote("3:1:2", "none", "口"),
-        vote("2:1:2", "none"),                                           # 无字：挂起但不回网站
+        vote("3:1:2", "ai_confirm_none", "口"),                          # 判无字又给了字：挂起回网站
+        vote("2:1:2", "ai_confirm_none"),                                # 确认 AI 判无字：照写 nochar_ack
     ], BOOK, REV)
     human = latest_human([old, newer])
     t = triage(votes, "vol04", human, sheet_prior={"2:1:6": old.id, "2:1:8": "older-event"})
@@ -155,10 +159,10 @@ def test_overturn_on_recheck_sheet_and_recheck_rows():
     # 11-10 起新票一律覆盖旧裁：单上没写 prior 的（出单后又来了新裁）也照写
     assert ready["2:1:6"] == {"v": "confirm", "shape": "丁", "overrides": old.id}
     assert ready["2:1:8"] == {"v": "confirm", "shape": "辛", "overrides": newer.id}
-    assert ready["2:1:2"] == {"v": "not_a_char"}
+    assert ready["2:1:2"] == {"v": "nochar_ack", "note": "ai_confirm"}
     kinds = {d.a: d.kind for d in t.held}
     assert kinds == {"2:1:4": "disagree", "3:1:2": "guess"}
     rows = {r[0]: r for r in recheck_rows(t)}
     assert set(rows) == {"2:1:4", "3:1:2"}
     assert "「甲」" in rows["2:1:4"][1] and "「乙」" in rows["2:1:4"][1]
-    assert "没有字「口」" in rows["3:1:2"][1]
+    assert "判无字（确认 AI）" in rows["3:1:2"][1]
