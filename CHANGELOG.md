@@ -10,6 +10,7 @@
 
 ## [未发版]
 
+- PATCH（12-04，CV0 cv 深度清理 B7，GM2 接）：cv `scripts/zhengli/` 整理脚本（22 个，`ensure_manager.py` 不带：manager 已装着，`zl.py` 去掉开工自检）和它们的测试（14 个 `test_zhengli_*`、`test_backfill_event_reason`，外加 cv `test_bench_decide_context` 里 wave_report 读 bench 结果的一条）搬进本仓 `tools/zhengli/`、`tests/tools/zhengli/`；读 cv 仓的东西（`doc/formats/samples`、`.venv`、git 版本号、`doc/exp`、cv `tests/helpers.py`）一律按 `open_guji_cv.cv_root.cv_root()` 找，同目录脚本按本目录找。`swap` 刷看板先找 `tools/zhengli/progress_report.py`，找不到再退回旧 cv 路径。`tests/from_cv` 4 个按路径读脚本的测试改指本仓。**须先于 cv 换转发脚本的 PR 合**。不改产物、不改指纹。
 - PATCH（12-04，CV0 转总管）：`guji seg pin` 加 `--kind 格=char|blank|jiazhu`（如 `5=blank`、`7-9=blank`、`7a=blank`），改格种类不再手改 manual-cells 分片；正文格只认 char／blank，夹注半边只认 jiazhu／blank。
 - PATCH（12-04，CV3 报）：bench 取资源在实验分支（`exp/GUJI-…`）上拼数据目录时把分支名里的 `/` 转成 `__`（同 cv `central_data_dir`），不再把书配置判成缺失；拉库复用本机副本（`GUJI_PULL_REUSE_HOME`）同修。
 

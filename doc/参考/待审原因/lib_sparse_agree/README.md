@@ -66,7 +66,7 @@ def classify(c, ctx):   # L02／L03 命中、而本书库 0 例 → L01
 | enum、priority、hint、detect 文案 | `guji_manager/review/pending_reasons.yaml`（`lib_sparse_agree`，第 268 行） |
 | 判定 | `guji_manager/review/reasons.py`：`LIB_SPARSE`、`_sparse`、`RULES`、`lib_counts`、`classify`、`book_cells`（读 seed_admit／align_ref／glyph_match 拼 `Cell`）、`reasons_for_pending` |
 | 上游让格停下来的护栏 | cv `open_guji_cv/steps/seed_admit.py`：`_context_guard`、`lane_keep_ref_review`、`_rare_ref_pass`、`rare_ref_decide` |
-| 出单写原因 | （原 cv `republish.py` `add_causes`，已删）`guji_manager/land_enrich.py`；回填 `scripts/zhengli/backfill_pending_reason.py` |
+| 出单写原因 | （原 cv `republish.py` `add_causes`，已删）`guji_manager/land_enrich.py`；回填 `tools/zhengli/backfill_pending_reason.py` |
 | 分档 | `guji_manager/iterate/leverage.py` `FIRST_ENTRY` |
 
 ### 结构上不够清楚的地方（2026-11-06 调研；1–3 条已在 11-06 边界调整里处理）
