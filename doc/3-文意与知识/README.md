@@ -20,7 +20,7 @@ v0.1 之后，AI 读整段文意，一遍判三件事：**3a 文意判字**（�
 
 | 小步 | 做什么 | 文档 | 命令 |
 |---|---|---|---|
-| 3a 文意判字 | 按待审原因的默认去向判字；文意判当人裁质检；提示词与窗口版本 | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第四、八节 | `guji text final-review build／batches／status／finalize／write`、`guji text ctx-ruling write`、`guji text rulings-hits`、`guji pipeline review-pages ctx2-export／ctx2-import` |
+| 3a 文意判字 | 按待审原因的默认去向判字；文意判当人裁质检；提示词与窗口版本 | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第四、八节 | `guji text final-review build／batches／status／finalize／write`、`guji text ctx-ruling write`、`guji text rulings-hits`、`guji review-pages ctx2-export／ctx2-import` |
 | 3b 标点 | 每个点号记 `(anchor, mark, pos)`，书名号、引号成对 | [步骤](../../wiki/文意与知识/标点与专名-步骤.md)、[验收标准](验收标准.md) | book-text `local_check.py` |
 | 3c 专名 | 人名、书名、官名、地名、朝代年号等，匹配中心库实体 | [步骤](../../wiki/文意与知识/标点与专名-步骤.md) | book-index 实体库 |
 | 3a 与 3b、3c 的先后 | 同遍（默认），或 3a 先行再标（史記、全唐文 11-20 起试行） | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第九节 | — |

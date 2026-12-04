@@ -92,9 +92,9 @@ def test_legacy_detection(fake):
     assert not legacy.is_legacy("no-such-thing")
 
 
-def test_registered_and_in_pipeline_step():
+def test_registered_as_public_command():
     from guji_manager import commands, steps
-    assert "bench" in commands.COMMANDS and steps.STEP_OF["bench"] == "pipeline"
+    assert "bench" in commands.COMMANDS and "bench" in steps.PUBLIC and "bench" not in steps.STEP_OF   # sheldon 12-03 17:35
 
 
 def test_publish_to_sqlite(fake, monkeypatch):
