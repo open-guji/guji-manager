@@ -79,6 +79,10 @@ def _item_votes(args) -> tuple[list[dict], str]:
         out.append({**v, "a": it["cell"], "rev": args.rev, "item": it["id"],
                     "vote_rev": v.get("rev") or args.rev, "vote_a": v.get("a") or it["cell"]})
     args._item_lost = lost
+    rw = _released_wrong_votes(args, chap) if _live(args) else []
+    out += rw
+    args._n_item_raw += len(rw)
+    where += f"；放行不一致票 {len(rw)} 条" if rw else ""
     return out, f"{where}：条目票 {len(out)} 条" + (f"（{lost} 条找不到条目，丢掉）" if lost else "")
 
 
@@ -225,6 +229,8 @@ def _route(t, out: Path, rev: str) -> dict:
             structure.append((d.a, "破损/无整页坐标", shown, note))
         elif v == "not_a_char":
             exclude.append(d.a)
+        elif v == "nochar_ack":
+            structure.append((d.a, "判无字人确认（结案、不写文本、不排除；2b 补空位钉候选）", shown, note))
     for a, why in t.skipped:
         if "看不出" in why:                    # 与已有人裁一致等跳过项不进清单（那是重跑 draft 时的幂等）
             structure.append((a, "看不出/错位：" + why, "", ""))
@@ -293,6 +299,34 @@ def _load_old_sheet_discard(site_book: str | None) -> set[tuple]:
         return out
     except OSError:
         return set()
+
+
+def _rw_rows(args) -> list[dict]:
+    """收件箱里本书的 released_wrong 行（缓存在 args 上，与 ``_inbox_rows`` 同法）。"""
+    rows = getattr(args, "_rw_rows", None)
+    if rows is None:
+        from .feedback import web_inbox as WI
+        rows, _ = WI.fetch("released_wrong", args.site_book, token_env=getattr(args, "inbox_token_env", None))
+        args._rw_rows = rows
+    return rows
+
+
+def _released_wrong_votes(args, chap: str) -> list[dict]:
+    """网站「与 AI 放行不一致」票（web_inbox kind=released_wrong，无条目；Book 12-04 定稿字段表，Web PR#1000）：
+    字段 book、vol、a、u、choice（char／ai_confirm_none／released_unsure）、chosen_char（给字时）、note、ts、voter。
+    转成同条目票一样的票（带 u、``released_wrong``）：u 优先、a 与 u 不一致以 u 为准，u 对不上的拒收（triage 里挂起）。
+    ``choice=none`` 一律不收（会删格），在 latest_votes 里丢弃计数。"""
+    from .feedback import web_inbox as WI
+    rows = _rw_rows(args)
+    out = []
+    for v in WI.by_value(rows):
+        if str(v.get("book") or "") != str(args.site_book) or str(v.get("vol") or "").zfill(3) != chap.zfill(3):
+            continue
+        out.append({**{k: v.get(k) for k in ("u", "choice", "ts", "voter", "note", "a")},
+                    "book": args.site_book, "rev": args.rev, "vote_rev": args.rev,
+                    **({"char": v["chosen_char"]} if v.get("chosen_char") else {}),
+                    "released_wrong": True})
+    return out
 
 
 def _split_old_sheet(book: str, rev: str, raw: list[dict], human: dict, items: dict | None = None, shown_now: dict | None = None,

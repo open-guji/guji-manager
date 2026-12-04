@@ -67,7 +67,7 @@ PROVENANCE_CHANNELS = ("console", "web_vote", "opinion", "script", "llm", "visio
 
 #: 人裁里算「定了这一格」的 `payload.v`（`kind=confirm`、`target.unit=cell`）。`feedback/web_votes.HUMAN_VS` 引用它；
 #: Worker `pendinglive.ts` 的 `HUMAN_VS` 是镜像。
-SETTLED_VS = ("confirm", "seg_defect", "not_a_char", "damaged", "figure")
+SETTLED_VS = ("confirm", "seg_defect", "not_a_char", "damaged", "figure", "nochar_ack")
 
 
 def event_level(e) -> str | None:
