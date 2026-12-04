@@ -88,13 +88,17 @@ def _shape(ev) -> str | None:
 
 
 def _latest_confirms(keys: set[str]) -> dict:
-    """{字位 id: 最后一条人裁事件}：带 shape 的 confirm，加人判的文意裁定（`is_human_ctx_ruling`，2026-12-01）。"""
+    """{字位 id: 最后一条人裁事件}：带 shape 的人裁级 confirm（`is_human_shape_event`），加人判的文意裁定（`is_human_ctx_ruling`，2026-12-01）。"""
     from .._cv import EventLog, RulingLog, feedback_root, replay_key
-    from ..feedback.glyph_audit import event_key, is_human_ctx_ruling
+    from ..feedback.glyph_audit import event_key, is_human_ctx_ruling, is_human_shape_event, norm_cell
+    # 只认人裁级（AI 钉、覆盖表里的 ai 批不算）；册名 vol01／01／1 视同一格（12-04 CV0：u9384 读成 ZM-cmpqc 的「天」）
+    want = {norm_cell(k): k for k in keys}
     best: dict = {}
     for ev in EventLog().iter_all_cached():
-        k = ev.target.key
-        if ev.kind != "confirm" or k not in keys or not (ev.payload or {}).get("shape"):
+        if ev.kind != "confirm":
+            continue
+        k = want.get(norm_cell(ev.target.key))
+        if k is None or not is_human_shape_event(ev):
             continue
         if k not in best or replay_key(ev) > replay_key(best[k]):
             best[k] = ev
@@ -103,8 +107,8 @@ def _latest_confirms(keys: set[str]) -> dict:
     except Exception:      # noqa: BLE001 —— 没有裁定库：只看 confirm
         rulings = []
     for ev in rulings:
-        k = event_key(ev.target.key)
-        if k not in keys or not is_human_ctx_ruling(ev) or not _shape(ev):
+        k = want.get(norm_cell(event_key(ev.target.key)))
+        if k is None or not is_human_ctx_ruling(ev) or not _shape(ev):
             continue
         if k not in best or replay_key(ev) > replay_key(best[k]):
             best[k] = ev

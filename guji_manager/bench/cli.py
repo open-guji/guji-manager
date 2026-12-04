@@ -86,6 +86,15 @@ def strict_uid_default(spec, args: dict) -> None:
         args["strict_uid"] = "1"
 
 
+def bench_uid_advance_env(spec, a) -> dict:
+    """decide 三项在 bench 一次性副本上跑时，让 cv decide-bench 先把冻结快照的切分补进副本身份账（CV0 12-03 方案 A，cv #2576）：
+    冻结快照的切分多半早于身份账、不在中心账里，不补的话带 u 的人裁在收尾全丢、覆盖检查满屏缺口。只写副本账（下次 db pull --force 丢弃），
+    不 db sync；`--ws` 用本机常用副本时不设（那是真账）。旧 cv 不认这个变量，行为不变。"""
+    if spec.id in STRICT_UID_BENCHES and not getattr(a, "ws", None):
+        return {"GUJI_BENCH_UID_ADVANCE": "1"}
+    return {}
+
+
 def prepare(spec, book: str, a, work: Path, params: str | None = None):
     """按 spec.needs 备齐资源。返回 BenchCtx；没金标返回 ("no_gold", 理由)；缺资源抛 R.Missing。"""
     B = _B()
@@ -294,7 +303,8 @@ def _run_one(spec, book, a, work: Path, out: Path, params=None, against=None):
     if isinstance(ctx, tuple):
         r = B.skipped(spec, B.BenchCtx(book, _vols_arg(a), work, {}, env=_versions()), ctx[1], status=ctx[0])
         return r, B.write_result(out, r)
-    with R.env(GUJI_DATA_HOME=ctx.res.get("data_home", ""), GUJI_WORKSPACE=ctx.res.get("ws", "")) \
+    with R.env(GUJI_DATA_HOME=ctx.res.get("data_home", ""), GUJI_WORKSPACE=ctx.res.get("ws", ""),
+               **bench_uid_advance_env(spec, a)) \
             if ctx.res.get("ws") else R.env():
         try:
             try:

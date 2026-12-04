@@ -450,11 +450,16 @@ def _ts_s(x) -> float:
 def _yield_to_newer_human(book: str, votes: list[dict], human: dict) -> tuple[list[dict], list[tuple]]:
     """「按新的判定结果走」（用户 11-23）：票比这格现行人裁**早**（票的时间 < 人裁事件时间），票让位，不写、不推翻，
     只列进 ``stale_votes.tsv``（旧单上较早的票最常见）。票比人裁晚才照常走（一致跳过／推翻）。
-    返回 (留下的票, [(格, 票, 票时间, 人裁事件, 人裁时间)])。"""
+    返回 (留下的票, [(格, 票, 票时间, 人裁事件, 人裁时间)])。
+
+    ``human`` 里每格最后一条钉可能是 AI 钉（``latest_human`` 口径＝人裁＋AI 钉）；AI 钉比票新也**不**让位
+    （confirm-ya-1128-a 的 AI 钉「柳」曾盖过更早的人裁票「栁」，落了 AI 字，12-04 修）。"""
+    from .feedback.levels import counts_as_human
     keep, out = [], []
     for v in votes:
         e = human.get(f"{book}:{v['a']}")
-        if e is not None and _ts_s(v.get("ts") or 0) < _ts_s(getattr(e, "ts", 0)):
+        # 人裁>AI（用户 11-26，QTW 总览 12-04 定栁/柳是 bug）：只有更新的**人裁**才让位；比票新的 AI 钉不让位，票照常走（一致跳过／推翻）
+        if e is not None and counts_as_human(e) and _ts_s(v.get("ts") or 0) < _ts_s(getattr(e, "ts", 0)):
             if v.get("choice") == "char" and v.get("char") and v["char"] == (getattr(e, "payload", None) or {}).get("shape"):
                 continue                                  # 票的字就是现行人裁的字（多半是这票自己落的）：不冲突，不报
             tag = v.get("choice", "") + (("=" + v["char"]) if v.get("char") else "")
