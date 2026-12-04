@@ -21,6 +21,20 @@ from pathlib import Path
 
 IOU = 0.9
 _IID = re.compile(r"^v2:(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+[a-z]*)$")
+#: 旧键（12-04 殿本 1.5 万例）：撤例改键前缀 ``qiefen-*-evicted:v2:…``、siku-qiefen-v2 之前的 ``vol01:页:列:格``、
+#: 改键遗留 ``v1~r2~vol01~页~列~格``／``bare~r3~…``。解析成 v2 格号再按账核；解析不了的记 ``old_key_unparsed``。
+_OLD = (re.compile(r"^[a-z][a-z0-9-]*-evicted:v2:(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+[a-z]*)$"),
+        re.compile(r"^(?P<book>vol\d+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+[a-z]*)$"),
+        re.compile(r"^(?:v\d+|bare)~r\d+~(?P<book>[^~]+)~(?P<page>-?\d+)~(?P<col>-?\d+)~(?P<slot>-?\d+[a-z]*)$"))
+
+
+def old_key_v2(iid: str) -> str | None:
+    """旧键 → ``v2:<册>:页:列:格``（册段原样，之后照常过 ``renamed_iid``）；认不出 → None。"""
+    for rx in _OLD:
+        m = rx.match(iid)
+        if m:
+            return f"v2:{m['book']}:{int(m['page'])}:{int(m['col'])}:{m['slot']}"
+    return None
 
 
 def iou(a, b) -> float:
@@ -68,23 +82,30 @@ def scan(conn, books: set[str] | None = None, *, thr: float = IOU, ledger_root=N
     from ..uid.ledger import Ledger
     amap = book_aliases() if amap is None else amap
     has_b = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='borrowed'").fetchone()
-    q = ("SELECT i.instance_id, COALESCE(a.char, i.label), a.admitted_at FROM instances i "
+    icols = {r[1] for r in conn.execute("PRAGMA table_info(instances)")}
+    wh = "i.width, i.height" if {"width", "height"} <= icols else "NULL, NULL"
+    q = (f"SELECT i.instance_id, COALESCE(a.char, i.label), a.admitted_at, {wh} FROM instances i "
          "LEFT JOIN admissions a USING(instance_id)")
     if has_b:
         q += " WHERE i.instance_id NOT IN (SELECT instance_id FROM borrowed)"
     cache: dict[str, _Book | None] = {}
     out, stat = [], Counter()
-    for iid, ch, t in conn.execute(q):
+    for iid, ch, t, pw, ph in conn.execute(q):
         m = _IID.match(renamed_iid(iid, amap) if amap else iid)
+        key = "v2"
         if not m:
-            if books:                     # 按册查时旧键分不清是哪册，不报
+            # 不是现行 v2 格号（殿本 siku-qiefen-v2 之前的 `vol01:…`、改键留下的 `v1~r…`、撤例前缀等）：解析成格号后照常核，
+            # 核下来框没动的记 old_key（只差改键）；认不出的记 old_key_unparsed（12-04 殿本 1.5 万例）
+            v2 = old_key_v2(iid)
+            m = _IID.match(renamed_iid(v2, amap) if (v2 and amap) else (v2 or ""))
+            key = "old"
+            if not m:
+                if books:                 # 按册查时认不出的旧键分不清是哪册，不报
+                    continue
+                stat["old_key_unparsed"] += 1
+                out.append({"instance_id": iid, "char": ch or "", "admitted_at": t or "", "cell_then": "",
+                            "u": "", "cell_now": "", "iou": "", "reason": "old_key_unparsed", "key": key})
                 continue
-            # 不是现行 v2 格号（殿本 siku-qiefen-v2 之前的 `vol01:…`、改键留下的 `v1~r…` 等）：格网已不是现行切分，
-            # 图一定按旧框裁的，记 old_key（12-04 殿本试跑 1.5 万例，与 Book 12-03「殿本旧格号 14,919 例」同一批）
-            stat["old_key"] += 1
-            out.append({"instance_id": iid, "char": ch or "", "admitted_at": t or "", "cell_then": "",
-                        "u": "", "cell_now": "", "iou": "", "reason": "old_key"})
-            continue
         book = m["book"]
         if books and book not in books:
             continue
@@ -94,11 +115,12 @@ def scan(conn, books: set[str] | None = None, *, thr: float = IOU, ledger_root=N
         bk = cache[book]
         cell = f"{book}:{m['page']}:{m['col']}:{m['slot']}"
         row = {"instance_id": iid, "char": ch or "", "admitted_at": t or "", "cell_then": cell,
-               "u": "", "cell_now": "", "iou": "", "reason": ""}
+               "u": "", "cell_now": "", "iou": "", "reason": "", "key": key, "_wh": (pw, ph)}
         if bk is None:
             row["reason"] = "no_ledger"
         else:
             u, box0, note = bk.at(int(m["page"]), cell, str(t or ""))
+            row["_box0"], row["_page"], row["_book"] = box0, int(m["page"]), book
             if u is None:
                 row["reason"] = "no_ledger"
             else:
@@ -120,22 +142,61 @@ def scan(conn, books: set[str] | None = None, *, thr: float = IOU, ledger_root=N
                         row["reason"] = "no_ledger"
                 if not row["reason"] and note:
                     stat[note] += 1
+        if key == "old" and not row["reason"]:
+            row["reason"] = "old_key"     # 框没动，只差改键
         stat[row["reason"] or "ok"] += 1
         if row["reason"]:
             out.append(row)
+    if out:
+        _rekey_targets(out, cache, thr)
     return out, stat
 
 
-def write_tsv(rows: list[dict], path: str | Path) -> None:
-    cols = ["instance_id", "char", "admitted_at", "cell_then", "u", "cell_now", "iou", "reason"]
+def _rekey_targets(rows: list[dict], cache: dict, thr: float) -> None:
+    """建账框（入库时那份账上这一格的框）对该页现行各格算 IoU：≥ 门槛的恰好一格 → ``rekey``（目标 u／格）；
+    没有 → ``none``；多于一格 → ``multi``；没有建账框（账里没这格） → ``no_box``。只读，就地写进行的
+    ``target_u``／``target_cell``／``target_iou``／``rekey``（CV0 12-04：唯一对上的列 rekey 清单，对不上的只打标记）。"""
+    cur: dict[tuple[str, int], dict] = {}
+    for r in rows:
+        r.update(target_u="", target_cell="", target_iou="", rekey="no_box", size_diff="")
+        box0, bk = r.get("_box0"), cache.get(r.get("_book"))
+        if not box0 or bk is None:
+            continue
+        k = (r["_book"], r["_page"])
+        if k not in cur:
+            mains = [d for d in bk.pages.get(r["_page"]) or [] if not d.get("view")]
+            cur[k] = mains[-1] if mains else {}
+        d = cur[k]
+        hits = sorted(((iou(box0, bx), c) for c, bx in (d.get("boxes") or {}).items() if bx), reverse=True)
+        ok = [(s, c) for s, c in hits if s >= thr]
+        if len(ok) == 1:
+            s, c = ok[0]
+            r.update(target_u=int(d["map"][c]), target_cell=c, target_iou=round(s, 3), rekey="rekey")
+            pw, ph = r.get("_wh") or (None, None)
+            bx = d["boxes"][c]
+            if pw and ph and bx[2] and bx[3]:     # 库图尺寸对目标框的偏差（看图优先看大的；建账框不一定是入库时的框）
+                r["size_diff"] = round(max(abs(pw / bx[2] - 1), abs(ph / bx[3] - 1)), 3)
+        else:
+            r["rekey"] = "multi" if ok else "none"
+            if hits:
+                r["target_iou"] = round(hits[0][0], 3)
+
+
+COLS = ["instance_id", "char", "admitted_at", "cell_then", "u", "cell_now", "iou", "reason", "key"]
+REKEY_COLS = ["instance_id", "char", "key", "reason", "cell_then", "u", "target_u", "target_cell", "target_iou", "size_diff", "rekey"]
+
+
+def write_tsv(rows: list[dict], path: str | Path, cols: list[str] | None = None) -> None:
+    cols = cols or COLS
     with open(path, "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, cols, delimiter="\t")
+        w = csv.DictWriter(f, cols, delimiter="\t", extrasaction="ignore")
         w.writeheader()
         for r in rows:
             w.writerow(r)
 
 
-def run(books: str | None, *, thr: float = IOU, report: str | None = None, log=print) -> dict:
+def run(books: str | None, *, thr: float = IOU, report: str | None = None, rekey: str | None = None,
+        log=print) -> dict:
     from .._cv import glyph_db_path
     dbp = Path(glyph_db_path())
     want = {b.strip() for b in books.split(",") if b.strip()} if books else None
@@ -147,5 +208,11 @@ def run(books: str | None, *, thr: float = IOU, report: str | None = None, log=p
     log(f"库 {dbp}：本书刻例 {sum(v for k, v in stat.items() if k != 'before_ledger')} 例；"
         + "，".join(f"{k} {v}" for k, v in stat.most_common()))
     log(f"过期清单 {len(rows)} 行 → {out}")
-    return {"db": str(dbp), "stat": dict(stat), "rows": len(rows), "report": out,
+    rk = Counter(r.get("rekey") for r in rows)
+    if rekey:
+        # rekey 清单：只读，交总管出卡、用户批准后才批量改键（不改字、不动人裁事件；CV0 12-04）
+        write_tsv([r for r in rows if r.get("rekey") == "rekey"], rekey, REKEY_COLS)
+        write_tsv([r for r in rows if r.get("rekey") != "rekey"], str(rekey) + ".unmatched.tsv", REKEY_COLS)
+        log(f"rekey 清单 → {rekey}（对不上的 → {rekey}.unmatched.tsv）；" + "，".join(f"{k} {v}" for k, v in rk.most_common()))
+    return {"db": str(dbp), "stat": dict(stat), "rows": len(rows), "report": out, "rekey": dict(rk),
             "by_book": {f"{b}:{r}": n for (b, r), n in sorted(by_book.items())}}

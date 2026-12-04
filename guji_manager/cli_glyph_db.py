@@ -129,8 +129,8 @@ def cmd_glyph_db(args):
         return
     if args.action == "stale":          # 重切后刻例图过期清单（ops/glyph_stale.py，只读）
         from .ops import glyph_stale as GS
-        rep = GS.run(args.books, thr=args.iou, report=args.report, log=print)
-        print(json.dumps({k: rep[k] for k in ("stat", "rows", "report")}, ensure_ascii=False))
+        rep = GS.run(args.books, thr=args.iou, report=args.report, rekey=args.rekey, log=print)
+        print(json.dumps({k: rep[k] for k in ("stat", "rows", "report", "rekey")}, ensure_ascii=False))
         return
     if args.action == "text-check":    # 库文一致：库里每个刻例的字对这一册文本
         from .ops import lib_text_check as LT
@@ -391,6 +391,7 @@ def add_parser(sub) -> None:
     p.add_argument("--from-pool", default=None,
                    help="backfill 用（第二步）：合这个目录里各册的候选，按册序统一挑有区别的例；加 --apply 入库")
     p.add_argument("--report", default=None, help="backfill／backfill-audit 用：逐格报告写到这个 json；stale 用：过期清单 tsv（缺省 ./glyph-stale.tsv）")
+    p.add_argument("--rekey", default=None, help="stale 用：另出只读 rekey 清单 tsv（建账框对现格 IoU 唯一对上的；对不上的写 <它>.unmatched.tsv）")
     p.add_argument("--iou", type=float, default=0.9, help="stale 用：入库时框与现框 IoU 低于它算图过期（缺省 0.9）")
     p.add_argument("--before", default=None, help="backfill-audit 用：前一轮（回库前的库跑的）产物根")
     p.add_argument("--after", default=None, help="backfill-audit 用：后一轮（回库后的库跑的）产物根")
