@@ -9,6 +9,7 @@
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
 
 ## [未发版]
+- PATCH（12-04，GM2，CV0 转总管定：脉经几根钉局部落、不手工做对照表）：`guji land --text／--text-apply --only-pages` 认「页:列」（如 `12:12,13:8,54:6`、`12:3-5`，可与整页混写）：这页只有这几列（char 列、cord 列框／格／记号）取包，其余列与别页按 book-text 现行，列序随现行页。拼完核 u：重复（包把格挪进范围）或包里还在却拼没了（包把格挪出范围，整页口径也一并补上）都停，要范围带上两边。
 - PATCH（12-04，GM2，CV3 在实验分支复制三个工作区近一小时后撞外键错）：① 实验分支里没复制的只读借库（借字形库含钉号快照、`corpus-base` 底库、PUA 码表、配置组）自动改从 main 只读（图取正式桶，本机副本目录不变），开实验分支只需 `--ws` 本书工作区；分支里复制了的仍读分支。② `branch create` 复制 changes 只到开工时 main 的库版本为止，不追着别人的推库尾巴读；每批 imports 复制后核对，缺了报清楚的错。
 - PATCH（12-04，CV4，GM3 要求）：新增可选旁证报表 `tools/dianjiao/release_bench/second_evidence_report.py`（回放 G 档第二证据试案 v1205，输入案例表＋信号表）；不改 `release_bench.py` 放行判定与退出码，默认不跑、不进 CI。
 - PATCH（12-04，GM2，混用字组 v2 第 3 步 manager 部分；**须 cv #2613 先合**）：`review-pages build／layer` 的 `--skip-groups` 按书取混用字组——cv 有 `wenyi_groups_for`（#2613 起）时用 `--book`（build 本来就有，layer 新加）和新参数 `--series`（书配置里的系列，如 wenyuange）取这本书 `human_page=false` 的组，文渊阁系列多出戍戌；没给系列的书结果与改前相同（己已巳、日曰、未末），cv 早于 #2613 照旧用全书通用组。`_cv._FALLBACK` 加 `wenyi_groups_for`、`wenyi_mixed_pairs_for`。放行 A 档从登记表派生（context_pairs／collect）不在本 PR。

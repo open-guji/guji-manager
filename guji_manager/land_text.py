@@ -148,48 +148,133 @@ def _show_dev(src: Path, rel: str) -> dict | None:
 
 
 def parse_pages(spec: str) -> set[int]:
-    """``176``、``47,80``、``10-12`` → 页号集合。"""
-    out: set[int] = set()
-    for t in (spec or "").replace("，", ",").split(","):
+    """``176``、``47,80``、``10-12`` → 页号集合（带「页:列」的项只取页号；要列见 :func:`parse_scope`）。"""
+    return set(parse_scope(spec))
+
+
+def parse_scope(spec: str) -> dict[int, set[int] | None]:
+    """``--only-pages`` 的范围：``176``、``47,80``、``10-12`` 整页；``12:12``、``54:6``、``12:3-5`` 只这页这几列（GM2 12-04，脉经局部落钉）。
+    → {页: None（整页）| {列,…}}；同一页既给整页又给列时按整页。"""
+    out: dict[int, set[int] | None] = {}
+    for t in (spec or "").replace("，", ",").replace("：", ":").split(","):
         t = t.strip()
         if not t:
             continue
-        if "-" in t[1:]:
-            i = t.index("-", 1)
-            lo, hi = int(t[:i]), int(t[i + 1:])
-            out.update(range(lo, hi + 1))
-        else:
-            out.add(int(t))
+        if ":" in t:
+            pg, cs = t.split(":", 1)
+            pg = int(pg)
+            cols = _num_range(cs, t)
+            if not cols:
+                raise SystemExit(f"✗ --only-pages 列号不对：{t!r}")
+            if pg not in out:
+                out[pg] = set(cols)
+            elif out[pg] is not None:
+                out[pg] |= cols
+            continue
+        for pg in _num_range(t, t):
+            out[pg] = None
     if not out:
         raise SystemExit(f"✗ --only-pages 没给页号：{spec!r}")
     return out
 
 
-def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str, pages: set[int]) -> Path:
-    """只落这几页（GM2 12-03，全唐文 book-text 对齐 main 切分）：另出一份导出，范围外的页整页（char＋cord）换回 book-text dev 现行，
-    这样计划和落文本（do_book）只看得到这几页的差异；范围外包与文本的一般差异（异体来回等）不跟着落。
-    范围外页上旧 u 照留：从新包 ``u_retired`` 里拿掉；两边同一个 u 出现在不同格就停（包把格挪了页，不能只落一半）。"""
+def _num_range(t: str, whole: str) -> set[int]:
+    t = t.strip()
+    try:
+        if "-" in t[1:]:
+            i = t.index("-", 1)
+            return set(range(int(t[:i]), int(t[i + 1:]) + 1))
+        return {int(t)}
+    except ValueError:
+        raise SystemExit(f"✗ --only-pages 看不懂：{whole!r}") from None
+
+
+def _col_of(a: str) -> int | None:
+    """格号 ``页:列:行[ab]`` 的列号。"""
+    parts = str(a).split(":")
+    try:
+        return int(parts[1])
+    except (IndexError, ValueError):
+        return None
+
+
+def _col_sort(keys, seen_order: list) -> list:
+    """列号排序随 book-text 现行这页的先后（升序或降序）；None 放最后。"""
+    nums = [k for k in seen_order if k is not None]
+    desc = len(nums) > 1 and nums[0] > nums[-1]
+    return sorted(keys, key=lambda c: (c is None, -(c or 0) if desc else (c or 0)))
+
+
+def _merge_cols(kind: str, old_pg: dict | None, new_pg: dict | None, cols: set[int]) -> dict:
+    """同一页按列拼：``cols`` 这几列（列框、格、记号）取包，其余列按 book-text 现行。"""
+    base = copy.deepcopy(old_pg if old_pg is not None else {**new_pg, "columns": [], "cells": [], "marks": []})
+    src = new_pg or {"columns": [], "cells": [], "marks": []}
+    pick = lambda xs, f: [x for x in xs if f(x) in cols]
+    drop = lambda xs, f: [x for x in xs if f(x) not in cols]
+    if kind == "char":                       # char：pages[].columns[].cells[]，列是 {"col", "cells"}
+        cs = drop(base.get("columns") or [], lambda c: c.get("col")) + copy.deepcopy(pick(src.get("columns") or [], lambda c: c.get("col")))
+        ks = _col_sort({c.get("col") for c in cs}, [c.get("col") for c in base.get("columns") or []])
+        base["columns"] = [c for k in ks for c in cs if c.get("col") == k]
+        return base
+    # cord：pages[].columns[]（列框）、cells[]（平铺，按格号认列）、marks[]（带 col）
+    for k, f in (("columns", lambda c: c.get("col")), ("marks", lambda m: m.get("col"))):
+        if base.get(k) is not None or src.get(k):
+            xs = drop(base.get(k) or [], f) + copy.deepcopy(pick(src.get(k) or [], f))
+            if k == "columns":
+                ks = _col_sort({c.get("col") for c in xs}, [c.get("col") for c in base.get("columns") or []])
+                xs = [c for kk in ks for c in xs if c.get("col") == kk]
+            base[k] = xs
+    by_col: dict = {}
+    for x in base.get("cells") or []:
+        if _col_of(x["a"]) not in cols:
+            by_col.setdefault(_col_of(x["a"]), []).append(x)
+    for x in src.get("cells") or []:
+        if _col_of(x["a"]) in cols:
+            by_col.setdefault(_col_of(x["a"]), []).append(copy.deepcopy(x))
+    seen_order = list(dict.fromkeys(_col_of(x["a"]) for x in base.get("cells") or []))
+    base["cells"] = [x for c in _col_sort(by_col, seen_order) for x in by_col[c]]
+    return base
+
+
+def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str,
+                    pages: set[int] | dict[int, set[int] | None]) -> Path:
+    """只落这几页／这几列（GM2 12-03 全唐文对齐 main 切分；12-04 加「页:列」，脉经局部落钉）：另出一份导出，
+    范围外的页（char＋cord）、范围内页的范围外列换回 book-text dev 现行，这样计划和落文本（do_book）只看得到范围内的差异；
+    范围外包与文本的一般差异（异体来回等）不跟着落。
+    范围外旧 u 照留：从新包 ``u_retired`` 里拿掉；两边同一个 u 出现在不同格就停（包把格挪出了范围，不能只落一半）；
+    包里还在、拼出来却没了的旧 u 也停（包把格挪进了范围外）。"""
     import shutil
     from .swap import booktext as B
     from .formats.guji_char_cord import dumps
+    scope = {p: None for p in pages} if isinstance(pages, (set, frozenset, list, tuple)) else dict(pages)
     src = Path(book_text).resolve()
     rel = B._bt_dir(src, text_id).relative_to(src).as_posix() + "/default"
     out = export.parent / "export-only"
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(export, out)
-    docs = {}
+    docs, olds, news = {}, {}, {}
     for kind in ("char", "cord"):
         old = _show_dev(src, f"{rel}/{chapter}.{kind}.json")
         new = B._load(export / f"{chapter}.{kind}.json")
         if not old or not new:
             raise SystemExit(f"✗ --only-pages：book-text dev 或导出里没有 {chapter}.{kind}.json")
+        olds[kind], news[kind] = old, copy.deepcopy(new)
         have_new = {int(p["page"]): p for p in new["pages"]}
         have_old = {int(p["page"]): p for p in old["pages"]}
-        miss = sorted(pages - set(have_new) - set(have_old))
+        miss = sorted(set(scope) - set(have_new) - set(have_old))
         if miss:
             raise SystemExit(f"✗ --only-pages：包和 book-text 都没有这些页：{miss}")
-        keep = [(n, have_new[n]) for n in have_new if n in pages] + [(n, have_old[n]) for n in have_old if n not in pages]
-        new["pages"] = [p for _, p in sorted(keep, key=lambda x: x[0])]
+        keep = []
+        for n in sorted(set(have_new) | set(have_old)):
+            if n not in scope:
+                if n in have_old:
+                    keep.append(have_old[n])
+            elif scope[n] is None:
+                if n in have_new:
+                    keep.append(have_new[n])
+            else:
+                keep.append(_merge_cols(kind, have_old.get(n), have_new.get(n), scope[n]))
+        new["pages"] = keep
         docs[kind] = new
     ch = docs["char"]
     seen: dict[int, str] = {}
@@ -197,8 +282,14 @@ def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str
         if "u" in x:
             u = int(x["u"])
             if u in seen:
-                raise SystemExit(f"✗ --only-pages：u{u} 同时在 {seen[u]} 和 {a}（包把格挪了页），范围要把两页都带上")
+                raise SystemExit(f"✗ --only-pages：u{u} 同时在 {seen[u]} 和 {a}（包把格挪出了范围），范围要把两边都带上")
             seen[u] = a
+    in_new = {int(x["u"]): a for a, x in B._chars(news["char"]) if "u" in x}
+    lost = sorted((u, a, in_new[u]) for a, x in B._chars(olds["char"]) if "u" in x
+                  for u in [int(x["u"])] if u in in_new and u not in seen)
+    if lost:
+        u, a, b = lost[0]
+        raise SystemExit(f"✗ --only-pages：u{u}（现行 {a}，包里挪到 {b}）拼完没了，共 {len(lost)} 个；范围要把两边都带上")
     if ch.get("u_retired"):
         ch["u_retired"] = [r for r in ch["u_retired"] if not (isinstance(r, dict) and "u" in r and int(r["u"]) in seen)]
     if "u_max" in ch:
