@@ -28,7 +28,7 @@ def add_parser(sub) -> None:
     for op in _EDITS:
         pin.add_argument(f"--{op}", action=Collect, dest="edits", metavar="ARG",
                          help={"split": "格@y：在 y 处拆", "merge": "a-b：并", "move": "格.y0|y1|x0|x1=值；格可写 7a、7-11、7-11a（只动夹注 a 或 b 半）",
-                               "kind": "格=char|blank|jiazhu：改格的种类，如 5=blank、7-9=blank、7a=blank（改回夹注半边写 jiazhu）",
+                               "kind": "格=char|blank|jiazhu|solo：改格的种类，如 5=blank、7-9=blank、7a=blank（改回夹注半边写 jiazhu）、8=solo（單行小注）",
                                "insert-after": "格@y0:y1：在该格后插一格（0 插最前）", "delete": "格：删",
                                "ys": "y0,y1,…：整列按格线重排"}[op])
     pin.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")
@@ -155,17 +155,17 @@ def _cmd_pins_lint(args) -> None:
     if want and not rows:
         print(f"❌ {path} 里没有对上 {'、'.join(want)} 的 active 钉子（册名照 id 写，如 35、vol01、035）", file=sys.stderr)
         raise SystemExit(2)
-    # cv 的格式检查查整个文件：只留选中的行；人工钉空位（kind=blank，manager #1671）cv row_segment 认、
-    # check_manual_cells 还不认，单列成提示不算错（等 cv 补上）
+    # cv 的格式检查查整个文件：只留选中的行；人工钉空位（kind=blank，manager #1671）、單行小注（jiazhu_solo，MJ 12-04）
+    # cv row_segment 照 kind 原样套，旧 cv 的 check_manual_cells 不认（blank 自 cv #2589、solo 自 cv #2664 认），单列成提示不算错
     import re
     picked_lines = {n for n, _ in rows}
-    blank_kind = [x for x in fmt if "kind='blank'" in x]
+    blank_kind = [x for x in fmt if "kind='blank'" in x or "kind='jiazhu_solo'" in x]
     fmt = [x for x in fmt if x not in blank_kind]
     if want:
         fmt = [x for x in fmt if not (m := re.match(r"第 (\d+) 行", x)) or int(m.group(1)) in picked_lines]
         blank_kind = [x for x in blank_kind if (m := re.match(r"第 (\d+) 行", x)) and int(m.group(1)) in picked_lines]
     for x in blank_kind:
-        print(f"   提示 格式：{x}（空位钉 cv 切分认，cv 格式检查还不认，不算错）")
+        print(f"   提示 格式：{x}（cv 切分认，本机 cv 的格式检查还不认，不算错；升 cv 后消失）")
     n_err = 0
     for line_no, r in rows:
         errs, hints = sp.lint_item(r)
