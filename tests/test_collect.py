@@ -762,3 +762,36 @@ def test_admit_gate_writer():
     assert C.admit_gate("龍", "龍", "魚", {"conf": "high"}) is None          # B 档
     assert C.admit_gate("龍", "魚", "鳥", {"conf": "high"})                   # 组外 C 档不放
     assert C.admit_gate("龍", "龍", "", {"conf": "mid"})
+
+
+def test_apply_edits_human_lacuna_sets_lacuna_and_drops_guess():
+    """人裁 □（level=human）按阙文落：c=□＋lacuna，去掉机器猜字标记；普通 □ 改字来源不加 lacuna。"""
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "日", "guess": "日", "guess_c": 0.4},
+                                              {"a": "1:1:2", "c": "天"}]}]}]}
+    out = C.apply_edits(char, [("1:1:1", "日", "□", f"H1·{C.LACUNA_SRC}"), ("1:1:2", "天", "□", "票")])
+    cells = {c["a"]: c for p in out["pages"] for col in p["columns"] for c in col["cells"]}
+    assert cells["1:1:1"]["c"] == "□" and cells["1:1:1"]["lacuna"] is True
+    assert "guess" not in cells["1:1:1"] and "guess_c" not in cells["1:1:1"]
+    assert "lacuna" not in cells["1:1:2"]
+
+
+def test_human_lacuna_cells_only_human_blank(monkeypatch):
+    """hc 里是 □ 的格：最新钉是 level=human 的 confirm □ → 落阙文；AI 的 □、〓、▣、非 □ 都不落。"""
+    from types import SimpleNamespace as NS
+    import guji_manager.collect as CM
+    import guji_manager.feedback.web_votes as WV
+    import guji_manager.feedback.levels as LV
+    import guji_manager._cv as cv
+
+    def ev(shape, level):
+        return NS(payload={"shape": shape, "level": level}, ts="t")
+
+    last = {"15:188:5:13b": ev("□", "human"), "15:7:1:1": ev("□", "ai"), "15:8:1:1": ev("〓", "human")}
+    monkeypatch.setattr(WV, "latest_human", lambda evs: last)
+    monkeypatch.setattr(LV, "event_level", lambda e: e.payload["level"])
+    monkeypatch.setattr(cv, "EventLog", lambda root: NS(iter_all=lambda: []))
+    monkeypatch.setattr(cv, "feedback_root", lambda: None)
+    cells = {"188:5:13b": "H1", "7:1:1": "H2", "8:1:1": "H3", "9:1:1": "H4"}
+    hc = {"188:5:13b": "□", "7:1:1": "□", "8:1:1": "〓", "9:1:1": "王"}
+    got = CM.human_lacuna_cells("15", cells, hc)
+    assert got == {"188:5:13b": ("□", f"H1·{CM.LACUNA_SRC}")}
