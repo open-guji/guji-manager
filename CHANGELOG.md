@@ -6,6 +6,8 @@
 
 ## [0.7.93] - 测试中
 
+- PATCH（12-04，GM2，CV0 查出）：修 `glyph-db ai-audit`／`keep-human` 与 glyph_audit 消费器取「这格最后一条人裁」的口径——以前带字的 confirm 都算（AI 钉、`LEVEL_BATCH_OVERRIDES` 里的 ai 批如 `ZM-cmpqc-*` 也当人裁），且只按 key 字面比（新名 `01:` 下的人裁与旧名 `vol01:` 对不上）。殿本 u9384（01:56:8:-1）现行人裁 12-02「大」被读成 11-12 ZM-cmpqc 的「天」。现只认 `levels.event_level`=human 的 confirm（`is_human_shape_event`），册名 vol01／01／1 视同一格（`norm_cell`，文意裁定同）。也影响普通 glyph_audit 撤例／改标「作废人裁」的判定（按真人裁定比），推库作废闸照旧把关。
+
 - 收单：殿本重新移回 COLLECT_EXCLUDE（纳回后定时增量连两轮 runner 被杀 exit 143，查清前只手动 only= 跑）。
 - 收单：殿本移出 COLLECT_EXCLUDE 纳回定时收单（令牌恢复、21–40 首轮已收），38 册因 UidMissing 临时进 GUJI_COLLECT_SKIP_VOLS（等 ZM uid advance）。
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。

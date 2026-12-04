@@ -232,3 +232,27 @@ def test_consumer_guards_ai_level(tmp_path, monkeypatch):
     ok = _ai_event(8, "v2:bk:73:2:10", v="relabel", char="錯", gate={"machine": "鍇", "ref": "錯", "ruling": HIGH})
     assert glyph_audit([(ok, None)], db_path=str(db_path)).errors == []
     assert _chars(db_path)["v2:bk:73:2:10"] == "錯"
+
+
+def test_last_human_ignores_ai_pins_and_volume_renames(tmp_path, monkeypatch):
+    """12-04 CV0：殿本 u9384（01:56:8:-1）09-07 人裁「大」、11-12 ZM-cmpqc（覆盖表判 ai）「天」、12-02 人裁「大」写在新名 `01:` 下。
+    「最后人裁」要读成「大」：AI 钉不算人裁，册名 vol01／01 视同一格。"""
+    db_path, log = _setup(tmp_path, monkeypatch, [("v2:vol01:56:8:-1", "大", "human", 0)], [])
+
+    def ev(batch, key, shape, ts, actor="user", **extra):
+        bk, pg, col, slot = key.split(":")
+        return make_event(batch, 1, "confirm",
+                          EventTarget(step="char_decide", unit="cell", key=key, book=bk, page=int(pg), col=int(col)),
+                          {"v": "confirm", "shape": shape, **extra}, actor=actor, source_format="server", ts=ts)
+
+    log.append([ev("vol01-51-60-decide~q", "vol01:56:8:-1", "大", "2026-09-07T18:41:33Z", level="human", by="u@x",
+                   channel="console"),
+                ev("ZM-cmpqc-vol01-2026-11-12", "vol01:56:8:-1", "天", "2026-11-12T02:52:20Z")])
+    keep = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:vol01:56:8:-1", "keep_text": True, "old_char": "大"}])
+    assert not GA.run(keep, decided_by=AI, basis="b", log=lambda *_: None)["refused"]      # 天 是 AI 钉，不算
+    log.append([ev("ZM-restore-user-cmpqc-20261202", "01:56:8:-1", "由", "2026-12-02T06:22:56Z", level="human",
+                   by="ZM", channel="script")])
+    rep = GA.run(keep, decided_by=AI, basis="b", log=lambda *_: None)     # 新名下更晚的人裁「由」压过 09-07 的「大」
+    assert rep["refused"] and "'由'" in rep["refused"][0]["why"], rep
+    from guji_manager.feedback.glyph_audit import _latest_human_shapes
+    assert _latest_human_shapes(["v2:vol01:56:8:-1"]) == {"vol01:56:8:-1": "由"}
