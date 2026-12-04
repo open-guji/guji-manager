@@ -2,9 +2,10 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-- 收单：collect 被「字形库缩水」保护挡下时，collect_all.py 自动 `db pull --force` 一次再重跑（12-03 全唐文增量连红 10 轮的修法）。
+## [0.7.92] - 2026-12-04
 
-## [未发版]
+- 从 dev 1e4b022b 切（#1718 写裁定的路径 admit_ok 先过放行闸＋只读扫描；#1720 AI 放行闸补洞：网站全 AI 票挂起、keep_human 拒 AI 名、回库只收机器通道；#1709 ruling_void --kind confirm；#1715 纯文意字组加千干；#1725 char_card 1.6.8 点选随格写 u；#1723 swap 标点迁锚 ⑩；#1727 收单字形库缩水自动强拉；#1724 全唐文 013、030 解除临时排除；#1716 文档）。不含 #1682（未合，v0.7.90 号仍留给它）。配 cv v0.10.31 用。
+- PATCH（12-04，#1727）：收单：collect 被「字形库缩水」保护挡下时，collect_all.py 自动 `db pull --force` 一次再重跑（12-03 全唐文增量连红 10 轮的修法）。
 - PATCH（12-04，GM2，CV3 提、CV0／Book 定）：人审页 char_card 1.6.8 点选随格写 u：逐格文档 `c_<格号>`、页文档 `items` 带 `u`，卡头改字文档 `k_<字>` 带 `u_of`，`cards.build_cards` 卡上记 `u_of`、`expand_card_result` 每格结果带 `u`；格号照写。`review-pages build char_card` 对没带 u 的格按字格身份账补 u（册没账照旧不带）；册有账却查不到 u 缺省拒出页，`--allow-missing-u` 照出（殿本无 u 四格这类），结果 `with_u`／`missing_u`。收单侧暂不改（只多一个字段）。单测＋浏览器测试各 1 例。
 
 - PATCH（12-04，GM4）：collect-all 移出全唐文 013、030 册临时排除（QTW：已解冻，几页人裁已落库 013:21e78e140、030:494425a85/c4fc2cd1e）；`GUJI_COLLECT_SKIP_VOLS` 留空。
