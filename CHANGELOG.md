@@ -5,7 +5,7 @@
 ## [未发版]
 - PATCH（12-04，GM2，CV0／GM3 定 AI 来路要过放行闸）：堵三处绕过 `release_gate` 的写 confirm 路径：① `cellvotes draft` 投票人全是 AI 名的格一律挂起（kind=`ai`，不回网站复审），只认 `--ai-exempt 码位归一|乱码修复 --ai-exempt-basis …` 豁免照写（payload 记 `exempt`／`exempt_basis`，须登 ai-team 豁免表）；人与 AI 混投照旧按人写；② `glyph-db keep-human` 的 `--decided-by` 是 AI 名直接拒；③ 放行格回库通道只能是机器通道 `CHANNELS` 的子集，书层或 `--channels` 写进文意通道报错。核查全文 ai-team `domain/GM/GM2/AI放行闸绕过核查-…-2026-12-03.md`。
 
-## [0.7.91] - 测试中
+## [0.7.91] - 2026-12-04
 
 - 从 dev 切（#1702 `guji refvotes`；v0.7.90 号留给 #1682）。
 
