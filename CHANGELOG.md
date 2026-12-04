@@ -9,6 +9,8 @@
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
 
 ## [未发版]
+- PATCH（12-04，GM2，CV0 转总管；殿本 38 册 p66 无 u 格拖住整册挂待审）：`guji pending add` 只按命令里给的这几格查现行身份账盖 u（逐格宽松查，不碰本册别的格／别页）；账里有就盖现行 u（与 #1701 PendingUidRefused 同口径，推库过闸），账里没有的格照旧不盖 u、只提示，条目照开。原先 add 一律不盖 u。
+
 - PATCH（12-04，GM2，脉经 1:18:12 钉出「輕」「璧墨」）：`guji seg pin` 起稿时，本列在收尾 `alt_cols`（seed_admit／char_decide，退 align_ref）里就从备选切法那份（按 alt_id）起稿，并在「起稿自」里注明；原先只读主切法，钉上后整列 manual、备选列不再出，下游退回主切法格线（脉经 1 的 12:12、18:12 钉都中招）。已有 active 钉子的列照旧从钉子起稿。
 
 - PATCH（12-04，GM2，脉经 1:12 别名行）：身份账主行同一份切分重入账换了号时，旧别名行（alt_base/alt_cand）里主行已没有的 u 不再沿用、重登一行盖过（脉经 1:12 切回原切分后 alt_cand 仍指 1125/1126，uid verify 报「别名行有主行没有的 u」，12-04）；mark-restored／ai-audit 的提示改成 `db push --with-glyph`（字形库账本缺省不推）。
