@@ -32,8 +32,11 @@
     --kind 5=blank         第 5 格改成空位钉（blank）；改回正文用 --kind 5=char
     --kind 7-9=blank       第 7 到 9 格一起改
     --kind 7a=blank        只改夹注右行（a）那半；改回用 --kind 7a=jiazhu（按半边写成 jiazhu_a／jiazhu_b）
+    --kind 8=solo          第 8 格改成單行小注（jiazhu_solo，sub 空；框宽照旧，要收窄另用 --move 8.x1=…）；改回正文用 --kind 8=char
 
-正文格（不带 a／b）只认 char、blank；夹注半边只认 jiazhu、blank。夹注整组（不写半边）改 blank 两半一起改。
+正文格（不带 a／b，含單行小注）只认 char、blank、solo；夹注半边只认 jiazhu、blank。夹注整组（不写半边）改 blank 两半一起改。
+solo 要 cv 的 manual-cells 认 jiazhu_solo（cv #2664 起）；cv 太旧时出草稿的格式检查会报「kind='jiazhu_solo' 不认识」、不写。
+起稿自 row_segment 时算法切出的單行小注照原样带 jiazhu_solo（以前一律写成 char，MJ 12-04 脉经 2:6:1 第 8 格）。
 
 手改 items.jsonl 后先跑 `guji seg pins-lint`（`lint_item`）：格式（cv `check_manual_cells`）之外，查 a 在 b 右、
 格号自上而下、格框叠上（提示），写钉子时也照查（只提示，不挡）。
@@ -158,8 +161,8 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
     elif op == "kind":
         s, eq, want = arg.partition("=")
         want = want.strip()
-        if not eq or want not in ("char", "blank", "jiazhu"):
-            raise PinError(f"--kind 写成 格=char|blank|jiazhu，如 5=blank、7a=blank（收到 {arg!r}）")
+        if not eq or want not in ("char", "blank", "jiazhu", "solo"):
+            raise PinError(f"--kind 写成 格=char|blank|jiazhu|solo，如 5=blank、7a=blank、8=solo（收到 {arg!r}）")
         lo, hi, sub = parse_slot_ref(s)
         hit = 0
         for i in [_find(groups, n) for n in range(lo, hi + 1)]:
@@ -171,7 +174,11 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
                     raise PinError(f"--kind {arg}：第 {c['slot']} 格是正文格，不能改成夹注（改夹注用 --ys 或手写）")
                 if half is not None and want == "char":
                     raise PinError(f"--kind {arg}：第 {c['slot']}{half} 是夹注半边，改回写 jiazhu（不是 char）")
-                c["kind"] = f"jiazhu_{half}" if want == "jiazhu" else want
+                if half is not None and want == "solo":
+                    raise PinError(f"--kind {arg}：第 {c['slot']}{half} 是夹注半边，單行小注是不分 a／b 的整格"
+                                   "（先 --delete 另一半、再把这格改回正文格，或用 --ys 重写）")
+                c["kind"] = (f"jiazhu_{half}" if want == "jiazhu" else
+                             "jiazhu_solo" if want == "solo" else want)
                 hit += 1
         if sub is not None and not hit:
             raise PinError(f"--kind {arg}：第 {s[:-1]} 格里没有夹注 {sub} 半（正文格不分 a／b）")
@@ -531,7 +538,8 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
     else:
         if cc is None:
             raise PinError(f"{book} p{page} 没有 row_segment 产物或没有第 {col} 列：先 products pack fetch，或用 --ys 从零写")
-        cells = [{"slot": int(c.slot), "sub": c.sub, "kind": c.kind if c.kind in ("char", "jiazhu_a", "jiazhu_b") else "char",
+        cells = [{"slot": int(c.slot), "sub": c.sub,
+                  "kind": c.kind if c.kind in ("char", "jiazhu_a", "jiazhu_b", "jiazhu_solo") else "char",
                   "x0": round(float(c.x0), 1), "x1": round(float(c.x1), 1),
                   "y0": round(float(c.y0), 1), "y1": round(float(c.y1), 1)}
                  for c in cc.cells if c.kind != "blank"]
