@@ -10,7 +10,7 @@
 
 ## [0.7.92] - 2026-12-04
 
-- 从 dev 1e4b022b 切（#1718 写裁定的路径 admit_ok 先过放行闸＋只读扫描；#1720 AI 放行闸补洞：网站全 AI 票挂起、keep_human 拒 AI 名、回库只收机器通道；#1709 ruling_void --kind confirm；#1715 纯文意字组加千干；#1725 char_card 1.6.8 点选随格写 u；#1723 swap 标点迁锚 ⑩；#1727 收单字形库缩水自动强拉；#1724 全唐文 013、030 解除临时排除；#1716 文档）。不含 #1682（未合，v0.7.90 号仍留给它）。配 cv v0.10.31 用。
+- 从 dev 1e4b022b 切（#1718 写裁定的路径 admit_ok 先过放行闸＋只读扫描；#1720 AI 放行闸补洞：网站全 AI 票挂起、keep_human 拒 AI 名、回库只收机器通道；#1709 ruling_void --kind confirm；#1715 纯文意字组加千干；#1725 char_card 1.6.8 点选随格写 u；#1723 swap 标点迁锚 ⑩；#1727 收单字形库缩水自动强拉；#1724 全唐文 013、030 解除临时排除；#1716 文档）。不含 #1682（未合；v0.7.90 跳号不用，#1682 合后用 v0.7.93 或更后、配 cv v0.10.32）。配 cv v0.10.31 用。
 - PATCH（12-04，#1727）：收单：collect 被「字形库缩水」保护挡下时，collect_all.py 自动 `db pull --force` 一次再重跑（12-03 全唐文增量连红 10 轮的修法）。
 - PATCH（12-04，GM2，CV3 提、CV0／Book 定）：人审页 char_card 1.6.8 点选随格写 u：逐格文档 `c_<格号>`、页文档 `items` 带 `u`，卡头改字文档 `k_<字>` 带 `u_of`，`cards.build_cards` 卡上记 `u_of`、`expand_card_result` 每格结果带 `u`；格号照写。`review-pages build char_card` 对没带 u 的格按字格身份账补 u（册没账照旧不带）；册有账却查不到 u 缺省拒出页，`--allow-missing-u` 照出（殿本无 u 四格这类），结果 `with_u`／`missing_u`。收单侧暂不改（只多一个字段）。单测＋浏览器测试各 1 例。
 
@@ -19,7 +19,7 @@
 
 ## [0.7.91] - 2026-12-04
 
-- 从 dev 切（#1702 `guji refvotes`；v0.7.90 号留给 #1682）。
+- 从 dev 切（#1702 `guji refvotes`；v0.7.90 跳号不用，#1682 合后用 v0.7.93 或更后）。
 
 - PATCH（12-03，GM4，SJ 转）：新增 `guji refvotes`：参校本复核页点选（读回目录＋page_items.json）→ 人裁事件 jsonl，由 guji-agent `templates/ref-compare/votes_to_events.py` 命令化。定字写 confirm（level=human、by、channel=console，payload 不写 source），看不清／别字写 skip+retract 放回待审；同格取最晚；册 yaml 有 source_rev 的册 anchor 带 source_rev，取不到册 yaml 就停；`--dry-run` 只报数；只写文件不推库。Wiki 参校本对比查漏加「第二遍」一节。单测 4 例。
 
