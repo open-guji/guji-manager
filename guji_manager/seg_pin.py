@@ -493,6 +493,17 @@ def write_item(path: Path, item: dict) -> None:
     path.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows), encoding="utf-8")
 
 
+def _used_alt_id(st, book: str, page: int, col: int) -> str | None:
+    """收尾（seed_admit／char_decide，退 align_ref）给这一页这一列挑了哪份备选切法；没挑或读不到 None。"""
+    from ._cv import page_key
+    from .alt_cut import alt_cols_map, page_alt_cols
+    try:
+        root = Path(st.path(book, "row_segment", page_key(page))).parent.parent
+    except Exception:            # noqa: BLE001 —— 老 cv 的 store 没有 path：当没挑
+        return None
+    return alt_cols_map(page_alt_cols(root, page)).get(int(col))
+
+
 def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, dict | None]:
     """起稿：active 的 manual-cells 优先，否则现行 row_segment 产物。返回 (草稿, 已有条目或 None)。"""
     from ._cv import ProductStore, page_key
@@ -500,6 +511,15 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
     st = store or ProductStore()
     pc = st.read(book, "row_segment", page_key(page), "cells")
     cc = None if pc is None else next((c for c in pc.columns if c.col == col), None)
+    alt_note = ""
+    alt_id = _used_alt_id(st, book, page, col)
+    if alt_id is not None and pc is not None:
+        # 收尾挑了备选切法的列，下游读的是备选那份；照主切法起稿，钉上后备选列不再出、下游退回主切法格线
+        # （脉经 1:18:12 两半字并读「輕」，GM2 12-04）。从备选那份起稿。
+        ac = next((c for c in (getattr(pc, "alt_columns", None) or [])
+                   if c.col == col and (getattr(c, "alt_id", None) or "a1") == alt_id), None)
+        if ac is not None:
+            cc, alt_note = ac, f"（收尾用备选切法 {alt_id}，从备选那份起稿）"
     content_x = tuple(cc.content_x) if cc is not None and cc.content_x else None
     prev = next((r for r in read_items(items_path())
                  if r.get("id") == f"{book}:{page}:{col}" and r.get("status") == "active"), None)
@@ -516,7 +536,7 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
                   "y0": round(float(c.y0), 1), "y1": round(float(c.y1), 1)}
                  for c in cc.cells if c.kind != "blank"]
         cells = _renumber(_groups(cells)) if cells else []
-        src = "row_segment"
+        src = "row_segment" + alt_note
     if content_x is None:
         raise PinError("拿不到本列内容宽：没有产物也没有已写的钉子")
     d = Draft(book, page, col, cells, content_x, src, [int(c["slot"]) for c in cells])

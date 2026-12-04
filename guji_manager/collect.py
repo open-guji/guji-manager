@@ -931,7 +931,7 @@ def current_figures(book: str, products_root: str | None, pages: list[int] | Non
 
 
 H_PREFIX = "H-"
-H_SKIP_PREFIX = "H-web-"      # 网站票的批次（本命令自己写的 H-web-<册>-<时间>），走收件箱，不当手写人裁批
+H_SKIP_PREFIX = "H-web-"      # 网站票的批次（本命令自己写的 H-web-<册>-<时间>）；GM4 12-04 起也自动带（见 auto_h_batches），GUJI_AUTO_H_SKIP_WEB=1 可关
 #: 自动收单永不带的批次前缀（只列不落）：orphan 批里有误裁（殿本 vol05:139:5:21「士」，ZM 看图 12-03，book-text 的「十」才对）。
 #: 另可用环境变量 ``GUJI_AUTO_H_EXCLUDE``（逗号分隔，批次名前缀；也可写完整批次名）加人工黑名单；要落这些批次就显式 ``--batch``。
 H_AUTO_EXCLUDE = ("H-orphan-",)
@@ -944,7 +944,8 @@ def _h_excluded(b: str) -> bool:
 
 def auto_h_batches(book: str, events=None, skipped: list | None = None) -> list[str]:
     """本册里「H- 前缀的手写人裁批」：有格级 ``confirm``、`levels.event_level` 为 human 的事件所在的批次名（含 ``~u`` 等派生件原名）。
-    不含网站票批 ``H-web-``（GM4 12-03，GM2 同意：定时收单自动带手写人裁批；落点仍走 ``--batch`` 同一条路：过绑定表 by_u=prefer、
+    **含**网站票批 ``H-web-``（GM4 12-04：写事件那一趟没落上的网站人裁会一直留在库里，史記 23 格、朱楓林集／脉经各十余格，
+    环境变量 ``GUJI_AUTO_H_SKIP_WEB=1`` 可退回不带）；定时收单自动带手写人裁批（GM4 12-03，GM2 同意）；落点仍走 ``--batch`` 同一条路：过绑定表 by_u=prefer、
     每格取最新、更晚的其他人裁让位、绑不上的只列不落、本轮网站票优先）。命中 ``H_AUTO_EXCLUDE``／``GUJI_AUTO_H_EXCLUDE`` 的批次不带，
     给了 ``skipped`` 就把它们的批次名追加进去（调用方只列不落）。``events`` 给了就不读库（测试用）。"""
     from .feedback.levels import event_level
@@ -955,7 +956,7 @@ def auto_h_batches(book: str, events=None, skipped: list | None = None) -> list[
     out = set()
     for e in events:
         b = str(getattr(e, "batch", None) or "")
-        if not b.startswith(H_PREFIX) or b.startswith(H_SKIP_PREFIX):
+        if not b.startswith(H_PREFIX) or (b.startswith(H_SKIP_PREFIX) and os.environ.get("GUJI_AUTO_H_SKIP_WEB") == "1"):
             continue
         t = getattr(e, "target", None)
         if getattr(e, "kind", None) != "confirm" or getattr(t, "unit", None) != "cell" or not str(getattr(t, "key", "") or "").startswith(pre):

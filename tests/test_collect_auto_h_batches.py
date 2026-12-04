@@ -13,14 +13,22 @@ def _ev(i, batch, key="vol19:158:7:12a", level=None, actor="user", kind="confirm
               target=NS(unit=unit, key=key))
 
 
-def test_auto_h_batches_only_human_h_prefix_and_book():
-    evs = [_ev(1, "H-A24-rollout-fix-1025"), _ev(2, "H-web-vol19-2026-12-03-0100"),          # 网站票批不要
+def test_auto_h_batches_only_human_h_prefix_and_book(monkeypatch):
+    monkeypatch.setenv("GUJI_AUTO_H_SKIP_WEB", "1")                                           # 退回不带网站票批
+    evs = [_ev(1, "H-A24-rollout-fix-1025"), _ev(2, "H-web-vol19-2026-12-03-0100"),          # 网站票批（开关开着）不要
            _ev(3, "zm-ai-confirm-20261202a", level="ai", actor="model"),                     # 非 H- 不要
            _ev(4, "H-ai-guess-1", level="ai", actor="model"),                                # H- 但是 AI 钉不要
            _ev(5, "H-other-book", key="vol20:1:1:1"),                                        # 别的册不要
            _ev(6, "H-page-level", unit="page"), _ev(7, "H-ctx", kind="ctx_ruling"),          # 非格级 confirm 不要
            _ev(8, "H-A24-rollout-fix-1025~u"), _ev(9, "H-A24-rollout-fix-1025")]
     assert C.auto_h_batches("vol19", evs) == ["H-A24-rollout-fix-1025", "H-A24-rollout-fix-1025~u"]
+
+
+def test_auto_h_batches_includes_web_batches_by_default(monkeypatch):
+    monkeypatch.delenv("GUJI_AUTO_H_SKIP_WEB", raising=False)
+    evs = [_ev(1, "H-A24-rollout-fix-1025"), _ev(2, "H-web-vol19-2026-12-03-0100"),
+           _ev(3, "H-web-vol19-ai", level="ai", actor="model")]                              # AI 钉仍不要
+    assert C.auto_h_batches("vol19", evs) == ["H-A24-rollout-fix-1025", "H-web-vol19-2026-12-03-0100"]
 
 
 def test_batch_cells_only_counts_human(monkeypatch):
