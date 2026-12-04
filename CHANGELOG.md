@@ -2,31 +2,24 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-- 收单：殿本重新移回 COLLECT_EXCLUDE（纳回后定时增量连两轮 runner 被杀 exit 143，查清前只手动 only= 跑）。
-
-- 收单：殿本移出 COLLECT_EXCLUDE 纳回定时收单（令牌恢复、21–40 首轮已收），38 册因 UidMissing 临时进 GUJI_COLLECT_SKIP_VOLS（等 ZM uid advance）。
-
-- 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
-
 ## [未发版]
+
+## [0.7.93] - 测试中
+
+- 收单：殿本重新移回 COLLECT_EXCLUDE（纳回后定时增量连两轮 runner 被杀 exit 143，查清前只手动 only= 跑）。
+- 收单：殿本移出 COLLECT_EXCLUDE 纳回定时收单（令牌恢复、21–40 首轮已收），38 册因 UidMissing 临时进 GUJI_COLLECT_SKIP_VOLS（等 ZM uid advance）。
+- 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
 - PATCH（12-04，GM2，CV0 转总管；殿本 38 册 p66 无 u 格拖住整册挂待审）：`guji pending add` 只按命令里给的这几格查现行身份账盖 u（逐格宽松查，不碰本册别的格／别页）；账里有就盖现行 u（与 #1701 PendingUidRefused 同口径，推库过闸），账里没有的格照旧不盖 u、只提示，条目照开。原先 add 一律不盖 u。
-
 - PATCH（12-04，GM2，脉经 1:18:12 钉出「輕」「璧墨」）：`guji seg pin` 起稿时，本列在收尾 `alt_cols`（seed_admit／char_decide，退 align_ref）里就从备选切法那份（按 alt_id）起稿，并在「起稿自」里注明；原先只读主切法，钉上后整列 manual、备选列不再出，下游退回主切法格线（脉经 1 的 12:12、18:12 钉都中招）。已有 active 钉子的列照旧从钉子起稿。
-
 - PATCH（12-04，GM2，脉经 1:12 别名行）：身份账主行同一份切分重入账换了号时，旧别名行（alt_base/alt_cand）里主行已没有的 u 不再沿用、重登一行盖过（脉经 1:12 切回原切分后 alt_cand 仍指 1125/1126，uid verify 报「别名行有主行没有的 u」，12-04）；mark-restored／ai-audit 的提示改成 `db push --with-glyph`（字形库账本缺省不推）。
-
 - PATCH（12-04，CV0 cv 深度清理 B7，GM2 接）：cv `scripts/zhengli/` 整理脚本（22 个，`ensure_manager.py` 不带：manager 已装着，`zl.py` 去掉开工自检）和它们的测试（14 个 `test_zhengli_*`、`test_backfill_event_reason`，外加 cv `test_bench_decide_context` 里 wave_report 读 bench 结果的一条）搬进本仓 `tools/zhengli/`、`tests/tools/zhengli/`；读 cv 仓的东西（`doc/formats/samples`、`.venv`、git 版本号、`doc/exp`、cv `tests/helpers.py`）一律按 `open_guji_cv.cv_root.cv_root()` 找，同目录脚本按本目录找。`swap` 刷看板先找 `tools/zhengli/progress_report.py`，找不到再退回旧 cv 路径。`tests/from_cv` 4 个按路径读脚本的测试改指本仓。**须先于 cv 换转发脚本的 PR 合**。不改产物、不改指纹。
 - PATCH 收单：`--auto-h-batches` 也带 `H-web-` 网站人裁批（写事件那趟没落上的网站人裁一直留库里：史記 36:23:2:13 等 23 格、朱楓林集／脉经各十余格）；`GUJI_AUTO_H_SKIP_WEB=1` 退回旧行为。
-
 - PATCH（12-04，CV0 转总管）：`guji glyph-db mark-restored --specs <tsv> --basis … [--apply]`：撤后原样补回的刻例在最后一条撤例的 reason 补 `| restored <时间>: <依据>`（审计备注；只补撤例之后已有准入的，没补回的整单拒；已标的跳过）。
-
 - PATCH（12-04，CV0 转总管）：字形库「撤没撤」统一判法 `ops/glyph_evicted.py`：撤例之后又有准入（admitted_at ≥ 撤例 at）、或撤例带 `restored` 标记（jsonl 字段或 reason 里含 restored）的算在库；`lib_backfill`、`lib_round_audit`、`glyphlib.select_auto` 改用它（QTW 字形线 12-04 补回 6 条刻例不再被算成撤了）。
 - PATCH（12-04，CV0 转总管）：`guji seg pin` 加 `--kind 格=char|blank|jiazhu`（如 `5=blank`、`7-9=blank`、`7a=blank`），改格种类不再手改 manual-cells 分片；正文格只认 char／blank，夹注半边只认 jiazhu／blank。
 - PATCH（12-04，CV3 报）：bench 取资源在实验分支（`exp/GUJI-…`）上拼数据目录时把分支名里的 `/` 转成 `__`（同 cv `central_data_dir`），不再把书配置判成缺失；拉库复用本机副本（`GUJI_PULL_REUSE_HOME`）同修。
-
 - PATCH（只动测试；cv 深度清理 B6，CV0 2026-12-04）：去掉 `tests/test_console_api.py::test_cv_facade_names_are_a_subset`——cv 的转发门面 `open_guji_cv.console_api` 要退役（guji-console 早已 import `guji_manager.console_api`，org 内再无引用），本包门面自身的名字检查照留。
 - PATCH（12-04，u 迁移清扫）：`guji uid check-u` 对「有人裁事件却没有同名身份账」的册不再静默跳过，末尾加一行 ⓘ 列出册名与条数（只报，不计入退出码；例：北行日錄事件册名 `bxgb`、账名 `1`，此前一直没被查到）。
-
 - PATCH（12-04，CV0 转总管定）：新增 `guji glyph-db ai-audit --level ai`（`ops/glyph_audit_ai.py`）——**AI 定的字形库改标／撤库**入口，事件记 AI 级（`payload.level=ai`、`actor=model`、`by`＝AI 名、`channel=script`），不写人裁 confirm、不作废人裁、不改 book-text。撤库：机器来路照撤，人裁来路只许撤库保留字（`keep_text`，这格最后一条人裁正是这份的字）；改标：只改机器来路、改完仍是 `auto`，过 `collect.release_gate`（机器首选＝库里现字，整理本字读本机 `align_ref`，与清单 `ref` 不一致拒，没产物才用清单 `ref`）。只吃显式清单（≤200 行，认 jsonl、事件草稿、CV3 `decisions.json`），`--decided-by` 须是 AI 名，一行不合格整张不做，不加 `--apply` 只报告。消费器 `glyph_audit` 对 `level=ai` 的事件同核（`_ai_level_error`，重算放行闸）。只影响带 `payload.level=ai` 的 glyph_audit 事件，旧路径不变。
 - swap 人裁／手改守卫（`human_ledger`）：旧 cord 里没框（旧包排除过）、对照表旧侧没有的受保护格，新包有同键格且没被别的旧格认走时按同键认，不再误报「在新包里没有对应格」而 guard-stop；删、格号平移仍走对照表（PATCH，ZM 11-12，殿本 vol02 125:8:7 於、98:4:17 此，#539）。
 - PATCH（12-04，GM2，CV0 转总管定：脉经几根钉局部落、不手工做对照表）：`guji land --text／--text-apply --only-pages` 认「页:列」（如 `12:12,13:8,54:6`、`12:3-5`，可与整页混写）：这页只有这几列（char 列、cord 列框／格／记号）取包，其余列与别页按 book-text 现行，列序随现行页。拼完核 u：重复（包把格挪进范围）或包里还在却拼没了（包把格挪出范围，整页口径也一并补上）都停，要范围带上两边。
