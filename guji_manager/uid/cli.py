@@ -718,8 +718,10 @@ def cmd_check_u(a) -> None:
     books = a.books or sorted({str(e.target.key).split(":", 1)[0] for e in raw})
     fb = Path(log.events_dir).parent
     total, rows, n_anc = 0, [], 0
+    no_ledger = []
     for b in books:
         if not Ledger.load(b).exists:
+            no_ledger.append((b, sum(1 for e in raw if str(e.target.key).startswith(f"{b}:"))))
             continue
         voided = M.void_seen(log, b)
         bad = M.unaccounted(M.latest_by_key(raw, f"{b}:"), voided)
@@ -750,6 +752,10 @@ def cmd_check_u(a) -> None:
         print(f"ⓘ 待审条目活着却没 u {n_item} 条（只报；guji uid items-u --write 补）")
     if a.out:
         Path(a.out).write_text("册\t格\t事件\t问题\n" + "".join(r + "\n" for r in rows), encoding="utf-8")
+    # 有人裁事件却没有身份账的册：check-u 查不了（事件里的册名与账名对不上，或根本没建账），别静默当成 0（只报，不计入退出码）
+    if no_ledger:
+        print("ⓘ 有人裁事件但没有同名身份账、check-u 没查：" + "、".join(f"{b} {n} 条" for b, n in no_ledger)
+              + "（册名与账名对不上请核；没建账的 guji uid init）")
     print(f"合计 {total}" + (f"（其中 ~u 抄件绑不上格 {n_anc}：guji uid anchor-fill 补）" if n_anc else ""))
     if total:
         sys.exit(1)
