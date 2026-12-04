@@ -42,7 +42,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "final-review", "rulings-hits", "ctx-ruling",
     )),
     "feedback": ("第四步 反馈迭代", "4a 待审条目上线、4b 收单落票、4c 更新 book-text、4d 升 1.0 与冻结、4e 1.0 之后的反馈", (
-        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "closeout", "launch", "rekey-cells",
+        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "refvotes", "closeout", "launch", "rekey-cells",
         "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts",
     )),
     "output": ("第五步 排版输出", "5a 导出（md、lines.md／pages.json、维基文库、重排段落）、5b 对勘报告", (
