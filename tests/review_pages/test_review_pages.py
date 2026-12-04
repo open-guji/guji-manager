@@ -527,6 +527,23 @@ def test_lib_audit_build_and_events(tmp_path):
     assert load_specs(kp)[0][0]["keep_text"] is True
 
 
+def test_lib_audit_trad_side_by_side(tmp_path):
+    """lib_audit 1.4.0 并列繁体：build 时算好 tile.trad（一简多繁给列表），合法两刻形不出；事件格式不变。"""
+    pytest.importorskip("opencc")
+    img = tmp_path / "a.png"; img.write_bytes(PNG)
+    items = [dict(char="干", tiles=[
+        dict(id="v2:vol01:1:1:1", img=str(img), sug="发"),
+        dict(id="v2:vol01:1:1:2", img=str(img), sug="宫"),
+        dict(id="v2:vol01:1:1:3", img=str(img), sug="官", trad=["X"])])]
+    out = tmp_path / "la.html"
+    B.build("lib_audit", items, "b1", out)
+    html = out.read_text(encoding="utf-8")
+    assert '"trad": ["發", "髮"]' in html or '"trad":["發","髮"]' in html
+    assert '"trad": ["X"]' in html or '"trad":["X"]' in html
+    assert "宮" not in B.trad_table().get("宫", []) and "宫" not in B.trad_table()
+    assert "吕" not in B.trad_table() and "幷" not in sum(B.trad_table().values(), [])
+
+
 def test_lib_audit_ok_only_on_turned_pages():
     """翻过的页上没点的刻例＝ok；没翻到的页不出决定（没看过不等于认可）。"""
     from guji_manager.review_pages import pair_audit as PA

@@ -11,6 +11,7 @@
 .t .opts button{padding:3px 7px;font-size:12px}
 .t .opts button.sel{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .t .pk{width:3em;font:600 18px/1 var(--font-glyph);text-align:center}
+.t .trad{font-size:12px;padding:2px 6px}
 .t.v-relabel,.t.v-evict,.t.v-evict_keep{border-color:var(--bad);background:var(--bad-bg)}.t.v-near_form{border-color:#b7791f}
 </style>
 /*SHELL*/
@@ -31,7 +32,8 @@ function updStat(){$("stat").textContent=`已标 ${Object.keys(st.v).length} 例
 function setV(id,v,to){if(v)S.set(id,{v,to:to||""},"click");else S.clear(id);updStat()}
 function paint(box,t){
   const x=S.raw(t.id);box.className="t"+(x?" v-"+x.v:"");
-  for(const b of box.querySelectorAll("button"))b.classList.toggle("sel",!!x&&b.dataset.v===x.v);
+  for(const b of box.querySelectorAll("button:not(.trad)"))b.classList.toggle("sel",!!x&&b.dataset.v===x.v&&(b.dataset.to===undefined||b.dataset.to===(x.to||"")));
+  const tb=box.querySelector(".trad");if(tb){const f=(D.trad_of||{})[(x&&x.v==="relabel"&&x.to)||""];tb.hidden=!f;if(f){tb.textContent="繁："+f.join("／");tb.dataset.to=f[0]}}
   const k=box.querySelector(".pk");k.hidden=!(x&&(x.v==="relabel"||x.v==="near_form"));
   k.placeholder=x&&x.v==="near_form"?"形近的字":"应为";
   if(!k.hidden&&document.activeElement!==k)k.value=x.to||"";
@@ -53,11 +55,24 @@ function render(){
       const pk=document.createElement("input");pk.type="text";pk.className="pk";pk.maxLength=2;pk.setAttribute("aria-label","对应的字");
       pk.oninput=()=>{const x=S.raw(t.id);if(x){setV(t.id,x.v,pk.value.trim());paint(b,t)}};
       const o=document.createElement("div");o.className="opts";
+      // 并列繁体（1.4.0）：建议字 sug 有不同的繁体 sug_trad 时，「改成」并列出两个按钮（简／繁各点各的）；
+      // 手填的字若在 D.trad_of（build 时算好的 简→[繁…]）里，旁边出「繁：X」，点一下改成第一个繁体。
+      const btns=[];
       for(const v of ["relabel","evict_keep","evict","near_form"]){
-        const bt=document.createElement("button");bt.type="button";bt.dataset.v=v;bt.textContent=v==="relabel"&&t.sug?"改成「"+t.sug+"」":VN[v]+(v==="relabel"?"…":"");
-        bt.onclick=()=>{const x=S.raw(t.id);if(x&&x.v===v)setV(t.id,null);else setV(t.id,v,v==="relabel"?(t.sug||""):"");paint(b,t);if(S.raw(t.id)&&v!=="evict"&&v!=="evict_keep"&&!(v==="relabel"&&t.sug))pk.focus()};
+        const tr0=(t.trad||[]).filter(c=>c!==t.sug);
+        if(v==="relabel"&&t.sug&&tr0.length){btns.push([v,t.sug,"改成「"+t.sug+"」"]);for(const c of tr0)btns.push([v,c,"改成「"+c+"」（繁）"])}
+        else btns.push([v,v==="relabel"?(t.sug||""):"",v==="relabel"&&t.sug?"改成「"+t.sug+"」":VN[v]+(v==="relabel"?"…":""),v==="relabel"&&t.sug?t.sug:undefined]);
+      }
+      for(const [v,to,lab,tag] of btns){
+        const bt=document.createElement("button");bt.type="button";bt.dataset.v=v;bt.textContent=lab;
+        if(v==="relabel"&&t.sug&&(t.trad||[]).some(c=>c!==t.sug))bt.dataset.to=to;
+        else if(tag!==undefined)bt.dataset.to=tag;
+        bt.onclick=()=>{const x=S.raw(t.id);if(x&&x.v===v&&(bt.dataset.to===undefined||bt.dataset.to===(x.to||"")))setV(t.id,null);else setV(t.id,v,to);paint(b,t);if(S.raw(t.id)&&v!=="evict"&&v!=="evict_keep"&&!(v==="relabel"&&t.sug))pk.focus()};
         o.appendChild(bt);
       }
+      const tr=document.createElement("button");tr.type="button";tr.className="trad";tr.hidden=true;
+      tr.onclick=()=>{if(tr.dataset.to){setV(t.id,"relabel",tr.dataset.to);paint(b,t)}};
+      o.appendChild(tr);
       b.append(w);if(t.ctx){const cx=document.createElement("div");cx.className="ctx";cx.textContent=t.ctx;b.append(cx)}
       b.append(m,o,pk);paint(b,t);gr.appendChild(b);
     }
