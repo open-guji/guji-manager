@@ -56,6 +56,42 @@ def test_on_promote_skips_never_landed_book(tmp_path, monkeypatch, capsys):
     assert called
 
 
+def test_on_promote_lands_when_items_on_site_without_local_landed(tmp_path, monkeypatch, capsys):
+    """本机没 landed.json（上次 land 在别的机器），但数据目录里已有这册待审条目：算上过站，照常自动 land（ZM 12-03 殿本 43 册）。"""
+    monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path))
+    monkeypatch.setenv("GUJI_CV_REPO", str(tmp_path))
+    monkeypatch.delenv("GUJI_AUTO_LAND_FIRST", raising=False)
+    monkeypatch.setattr(OL, "items_on_site", lambda bid, ch, ws: True)
+    called = []
+    monkeypatch.setattr(OL.subprocess, "Popen", lambda *a, **k: called.append(a))
+    OL.on_promote("vol13", "lbl", ws=str(tmp_path))
+    assert called and "不自动 land" not in capsys.readouterr().out
+
+
+def test_items_on_site_reads_data_dir(tmp_path, monkeypatch):
+    import sys
+    import types
+    fake = types.ModuleType("guji_manager.datastore.workcopy")
+    fake.data_dir = lambda ws: tmp_path / "data"
+    monkeypatch.setitem(sys.modules, "guji_manager.datastore.workcopy", fake)
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is False
+    p = tmp_path / "data" / "feedback" / "lists" / "pending" / "bid0000000" / "13.items.jsonl"
+    p.parent.mkdir(parents=True)
+    p.write_text("", encoding="utf-8")
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is False          # 空文件不算
+    p.write_text('{"id": "pi_1"}\n', encoding="utf-8")
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is True
+    fake.data_dir = lambda ws: (_ for _ in ()).throw(SystemExit("没有 .central.json"))
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is False           # 认不出工作区：当没上过站，不抛
+
+
+def test_relanding_hint_order():
+    h = OL.relanding_hint("43", "96mid1ogzk", "/ws")
+    assert h.index("guji uid sync 43") < h.index("guji land 43") and "--apply" in h and "--audit 43" in h
+
+
 def test_on_promote_starts_detached_job(tmp_path, monkeypatch, capsys):
     _landed(tmp_path)
     monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
@@ -132,6 +168,8 @@ def _follow_env(monkeypatch, tmp_path, rows, landed=None):
     monkeypatch.setattr(OL, "_packs", lambda *a: rows)
     monkeypatch.setattr(OL, "landed_pack", lambda v, w: landed)
     calls = []
+    import guji_manager.uid.promote as UP
+    monkeypatch.setattr(UP, "sync", lambda v, label, ws, **k: (calls.append(["uid-sync", v, label]), {"status": "synced"})[1])
     class R:
         returncode = 0
     monkeypatch.setattr(OL.subprocess, "run", lambda cmd, **k: (calls.append(cmd), R())[1])
@@ -146,6 +184,7 @@ def test_follow_main_lands_instead_of_republish(capsys, monkeypatch, tmp_path):
     assert any("pack fetch 005 --label L2" in f for f in flat)
     land = [c for c in calls if "land" in c]
     assert land and "--apply" in land[0] and "--text-id" in land[0] and "bid0000000" in land[0] and "--text-apply" not in land[0]
+    assert calls.index(["uid-sync", "005", "L2"]) < calls.index(land[0])        # 先按新 main 入账再 land（ZM 12-03）
     assert not any("republish" in f or "proof_cycle" in f or "proofing-sync" in f for f in flat)
 
 
