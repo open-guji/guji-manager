@@ -59,6 +59,7 @@ from pathlib import Path
 from .swap import DIANBEN_ID, SITE_PENDING, chapter_of, parse_books, site_pending_url
 
 PLACEHOLDERS = ("□", "〓", "▣")
+LACUNA_SRC = "人裁阙文"     # want 来源里带这个＝level=human 的 confirm □（原书刻的阙文方框）：写 □＋lacuna，AI／机器给的 □ 仍当占位不落（GM4 12-04，史記 15:188）
 FIG_SRC = "图片格"          # want 来源里带这个＝图片格人裁落 □（apply_edits 按它去掉阙文／猜字标记）
 GUJI = [sys.executable, "-m", "open_guji_cv.cli_v2"]
 STEPS = ("pull", "draft", "write", "book-text", "resolve", "sync", "publish", "verify")
@@ -151,6 +152,10 @@ def apply_edits(char: dict, edits: list[tuple]) -> dict:
         if c == "□" and rest and FIG_SRC in str(rest[0]):
             for k in ("lacuna", "guess", "guess_c", "zi"):
                 by[a].pop(k, None)
+        elif c == "□" and rest and LACUNA_SRC in str(rest[0]):
+            for k in ("guess", "guess_c", "zi"):
+                by[a].pop(k, None)
+            by[a]["lacuna"] = True
     verify(char, out, {e[0] for e in edits})
     return out
 
@@ -915,6 +920,24 @@ def current_human(book: str, products_root: str | None, pages: list[int] | None 
     return {bare(k): c for k, c in raw.items() if c and k.startswith(f"{book}:")}
 
 
+def human_lacuna_cells(book: str, cells: dict, hc: dict) -> dict[str, tuple[str, str]]:
+    """现行人裁是 □ 的格里，**最新生效的那条是 level=human 的 confirm □** 的 → ``{格: ("□", "<来源>·人裁阙文")}``。
+    AI／机器给的 □ 不在内（仍当占位不落）；〓／▣ 口径未定，也不在内。用 ``web_votes.latest_human``（按 u 现格、取最新一条钉）认事件。"""
+    ks = [k for k in cells if hc.get(k) == "□"]
+    if not ks:
+        return {}
+    from ._cv import EventLog, feedback_root
+    from .feedback.levels import event_level
+    from .feedback.web_votes import latest_human
+    last = latest_human(EventLog(feedback_root()).iter_all())
+    out = {}
+    for k in ks:
+        e = last.get(f"{book}:{k}")
+        if e is not None and (e.payload or {}).get("shape") == "□" and event_level(e) == "human":
+            out[k] = ("□", f"{cells[k]}·{LACUNA_SRC}")
+    return out
+
+
 def unlanded_notes(cells, want: dict, figs: dict, hc: dict, skipped: dict | None = None) -> list[str]:
     """本轮涉及、却没落的格（不在 ``want`` 也不在 ``figs``）按原因分开报（CV0 12-04，史記 15 册 9 格）：
     人跳过（v=skip，无字可落）／占位字人裁（□〓▣，collect 不落占位字）／其余（绑不上、rev 不符、撤库或作废）。
@@ -925,7 +948,7 @@ def unlanded_notes(cells, want: dict, figs: dict, hc: dict, skipped: dict | None
         if k in want or k in figs:
             continue
         if k in hc and hc[k] in PLACEHOLDERS:
-            out.append(f"{k} 现行人裁是占位字「{hc[k]}」，collect 不落占位字（要落 □ 须记图片格 v=figure），不落")
+            out.append(f"{k} 现行人裁是占位字「{hc[k]}」，collect 不落（level=human 的 □ 按阙文落；AI／机器给的 □、〓、▣ 不落；图片格另记 v=figure），不落")
         elif k in skipped:
             out.append(f"{k} 现行人裁是人跳过（v=skip，判旧字不对、没给字），无字可落，等重放退回待审，不落")
         else:
@@ -1283,6 +1306,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             for k, (_c, b_) in u_got.items():
                 cells.setdefault(k, b_)
         want = {k: (hc[k], src) for k, src in cells.items() if k in hc and hc[k] not in PLACEHOLDERS}
+        _lac = human_lacuna_cells(book, cells, hc)           # 人裁 confirm □（level=human）按阙文落；AI／机器的 □ 仍不落
+        if _lac:
+            want.update(_lac)
+            print(f"  人裁阙文 □ 落 {len(_lac)} 格：{sorted(_lac, key=_key)[:8]}")
         # 图片格人裁（v=figure）：human_chars 不给字，按 nochar 绑到现格写 □（GM2 12-03，殿本 19 册 6 格）
         figs: dict[str, dict] = {}
         fcells = {k: "票" for k in fig_votes if k not in cells} | {k: v for k, v in cells.items() if k not in votes_now}
