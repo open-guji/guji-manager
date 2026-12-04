@@ -136,3 +136,54 @@ def test_point_after_deleted_not_merged_kept():
     left = [["punct", "#0", "140:8:11b", "", "。", "ADD_DEL｜旧格无对应（删除格）"]]
     rest, done = _retarget_left_punct(punct, char, left, rows)
     assert rest == left and not done
+
+
+def _p2(cells):
+    return {"pages": [{"page": 2, "columns": [{"col": 5, "cells": [{"a": f"2:5:{k}", "c": c, "u": u} for k, c, u in cells]}]}]}
+
+
+_MERGE_ROWS = [dict(old="2:5:4", new="2:5:5", kind="改号", note="按u"),
+               dict(old="2:5:5", new="", kind="删", note="u137 删掉")]
+_MERGE_LEFT = ["punct", "#0", "2:5:5", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]
+
+
+def test_break_after_cell_merged_into_prev_same_key():
+    """12-04 全唐文 013 #25：旧 2:5:4 文 u136＋2:5:5 乂 u137 并成新 2:5:5 文 u136；断段锚键不变，校验字、u 刷成新格。"""
+    char = _p2([("4", "大", 135), ("5", "文", 136)])
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "乂", "anchor": "2:5:5", "u": 137}]}
+    rest, done = _retarget_left_punct(punct, char, [list(_MERGE_LEFT)], _MERGE_ROWS)
+    assert rest == []
+    assert punct["punctuations"][0] == {"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "文", "anchor": "2:5:5", "u": 136}
+    assert done[0][-1] == "被删格并入前一格、格号沿用"
+
+
+def test_break_after_merged_cell_dup_dropped():
+    """前一格（旧 2:5:4）本已带断段、跟着改号到 2:5:5：被删格上的断段重复，去掉。"""
+    char = _p2([("5", "文", 136)])
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "文", "anchor": "2:5:5", "u": 136},
+                              {"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "乂", "anchor": "2:5:5", "u": 137}]}
+    left = [["punct", "#1", "2:5:5", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, _MERGE_ROWS)
+    assert rest == [] and len(punct["punctuations"]) == 1 and done[0][-1] == "并格后断段重复去掉"
+
+
+def test_point_after_merged_cell_needs_into():
+    """句读：被删格的 u 只是 gone（没并进那格）留人工；并入了才迁。"""
+    char = _p2([("5", "文", 136)])
+    punct = {"punctuations": [{"mark": "。", "kind": "point", "pos": "after", "pre_char": "乂", "anchor": "2:5:5", "u": 137}]}
+    left = [["punct", "#0", "2:5:5", "", "。", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, _MERGE_ROWS)
+    assert rest == left and not done
+    rows = [_MERGE_ROWS[0], dict(old="2:5:5", new="", kind="删", note="u137 并入 u136")]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == [] and punct["punctuations"][0]["pre_char"] == "文" and punct["punctuations"][0]["u"] == 136
+
+
+def test_deleted_cell_key_reused_by_unrelated_cell_kept():
+    """新格号 2:5:5 来自别的旧格（不是读序紧挨的前一格）：不迁，留人工。"""
+    char = _p2([("4", "文", 136), ("5", "新", 200)])
+    rows = [dict(old="2:5:4", new="2:5:4", kind="同格", note="按u"), dict(old="2:5:5", new="", kind="删", note="u137 删掉"),
+            dict(old="", new="2:5:5", kind="新增", note="u200")]
+    punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "乂", "anchor": "2:5:5", "u": 137}]}
+    rest, done = _retarget_left_punct(punct, char, [list(_MERGE_LEFT)], rows)
+    assert rest == [list(_MERGE_LEFT)] and not done

@@ -160,6 +160,14 @@ def match_gap(gm_rec: dict | None, ch: str) -> float | None:
     return max(own) - max([float(c) for x, c in cand if x != ch], default=0.0)
 
 
+def check_channels(channels) -> None:
+    """通道只能是乙丙档的机器通道（`CHANNELS`）的子集（GM2 12-03，AI 放行闸核查）：文意通道（context／group_flow／iron…）
+    放行的字是 AI 定的，回库不经放行闸，书层或命令行写进来一律报错，不静默收。"""
+    bad = [c for c in channels if c not in CHANNELS]
+    if bad:
+        raise SystemExit(f"放行格回库只收机器通道 {'、'.join(CHANNELS)}；不收 {bad}（AI 定的字要过放行闸，不经回库进字形库）")
+
+
 def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
            channels=CHANNELS, cap: int = CAP, tier_c=TIER_C, thin: int = THIN,
            gm: dict[str, dict] | None = None, match_ref_gap: float = MATCH_REF_GAP,
@@ -172,6 +180,7 @@ def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
     - 夹注半格靠看图裁定放行的格（`evidence.half`，cv `vis_ruling_half`）不选，有人裁的另走人裁入库；
     - 字形对照判「异」的格（`evidence.verdict == "diff"`）不选；
     - 按文意定的字组（`CONTEXT_CHARS`）不选；该格已在库、已有人裁、曾被撤过库的不选。"""
+    check_channels(channels)
     stat: collections.Counter = collections.Counter()
     cand: dict[str, list] = collections.defaultdict(list)
     for k, r in cells.items():

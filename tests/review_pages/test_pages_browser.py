@@ -302,3 +302,26 @@ def test_no_db_shows_banner(browser, tmp_path, mode):
     page, errs = _open(browser, html)
     assert page.locator("#nodb").count() == 0 and not errs
     page.close()
+
+
+def test_char_card_click_and_page_doc_carry_u(browser, tmp_path):
+    """char_card 1.6.8：点选文档 c_<格号> 与页文档 items 随格写 u；卡头改字文档带 u_of；没 u 的格不写 u。"""
+    from tests.review_pages.test_review_pages import PNG
+    img = tmp_path / "a.png"; img.write_bytes(PNG)
+    rows = [dict(id=f"vol01:1:1:{i}", pre="之", pre_conf="high", img=str(img), u=10 + i) for i in (1, 2)] + \
+        [dict(id="vol01:1:1:3", pre="之", pre_conf="high", img=str(img))]
+    out = tmp_path / "cc.html"
+    B.build("char_card", rows, "vol01", out, fonts=[], allow_missing_u=True)
+    page, errs = _open(browser, str(out))
+    page.click(".tile")
+    page.wait_for_timeout(1500)
+    page.click("#next")
+    page.wait_for_timeout(1500)
+    db = page.evaluate("window.__db")
+    cells = [v for v in db.values() if "card" in v and "v" in v]
+    assert len(cells) == 1 and cells[0]["u"] == {"vol01:1:1:1": 11, "vol01:1:1:2": 12}[cells[0]["id"]], db
+    pg = [v for v in db.values() if "items" in v]
+    assert pg, db.keys()
+    us = {it["id"]: it.get("u") for it in pg[0]["items"]}
+    assert us["vol01:1:1:1"] == 11 and us["vol01:1:1:2"] == 12 and us.get("vol01:1:1:3") is None
+    assert not errs, errs

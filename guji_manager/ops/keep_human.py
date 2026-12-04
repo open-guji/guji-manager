@@ -207,6 +207,10 @@ def run(specs_path: str | Path, *, decided_by: str, basis: str, apply: bool = Fa
     from .._cv import GlyphDB, glyph_db_path
     if not str(decided_by or "").strip() or not str(basis or "").strip():
         raise SystemExit("keep-human 要给 --decided-by（定的人）和 --basis（依据）")
+    from ..feedback.levels import is_ai_by
+    if is_ai_by(decided_by):
+        # 这里写的 confirm 是 level=human 的人裁，不过放行闸；AI 定的改字要走裁定库（GM2 12-03，AI 放行闸核查）
+        raise SystemExit(f"keep-human 只收人定的改标／撤库，--decided-by {decided_by!r} 是 AI 名")
     specs, sha = load_specs(specs_path)
     dbp = Path(glyph_db_path())
     db = GlyphDB(str(dbp))

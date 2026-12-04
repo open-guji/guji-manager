@@ -73,3 +73,34 @@ def test_check_import():
             R.check_import({"per_table": bad}, 4, 4)
     with pytest.raises(SystemExit):
         R.parse_u("04-25860")
+
+
+def _cf(i, key, batch="confirm-qiangan-ai-1202", **kw):
+    p = {"v": "confirm", "shape": "千", "level": kw.pop("level", "ai"), "by": "claude-x", "channel": "llm"}
+    return json.dumps({"id": i, "kind": "confirm", "actor": kw.pop("actor", "model"), "batch": batch,
+                       "payload": p, "target": {"unit": "cell", "key": key}}, ensure_ascii=False)
+
+
+def test_confirm_kind_only_batch_and_ai_level():
+    f = {"feedback/events/confirm-qiangan-ai-1202.jsonl": ("\n".join([_cf("c1", "026:78:7:5"), _cf("c2", "026:86:4:11")]) + "\n").encode(),
+         "feedback/events/other.jsonl": (_cf("c3", "026:78:7:5", batch="other") + "\n").encode(),
+         "feedback/rulings/r.jsonl": (_ev("r1", "026:78:7:5") + "\n").encode()}
+    p = R.plan(f, keys=["026:78:7:5"], kind="confirm", batch="confirm-qiangan-ai-1202")
+    assert [r["id"] for r in p["drop"]] == ["c1"] and not any(r["human"] for r in p["drop"])     # 别批、ctx_ruling 不动
+    assert b"c2" in p["changed"]["feedback/events/confirm-qiangan-ai-1202.jsonl"]
+    assert len(R.plan(f, keys=["026:78:7:5"], kind="confirm")["drop"]) == 2                      # 不给批次：两批都命中
+    assert [r["id"] for r in R.plan(f, keys=["026:78:7:5"])["drop"]] == ["r1"]                   # 缺省仍只管 ctx_ruling
+    aud = R.audit_files(f, p["drop"], by="GM4", reason="r", at="T", stream="events")
+    assert json.loads(aud["feedback/lists/u_void/026.jsonl"].splitlines()[0])["stream"] == "events"
+
+
+def test_confirm_human_level_flagged():
+    f = {"feedback/events/h.jsonl": (_cf("h1", "026:1:1:1", batch="h", level="human", actor="user") + "\n").encode()}
+    assert [r["human"] for r in R.plan(f, keys=["026:1:1:1"], kind="confirm")["drop"]] == [True]
+
+
+def test_confirm_char_guard_uses_shape():
+    f = {"feedback/events/b.jsonl": (_cf("c1", "026:1:1:1", batch="b") + "\n").encode()}
+    assert [r["id"] for r in R.plan(f, keys=["026:1:1:1"], kind="confirm", char="千")["drop"]] == ["c1"]
+    q = R.plan(f, keys=["026:1:1:1"], kind="confirm", char="干")
+    assert q["drop"] == [] and q["wrong_char"][0]["char"] == "千"

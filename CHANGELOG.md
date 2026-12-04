@@ -2,7 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-## [未发版]
+## [0.7.92] - 2026-12-04
+
+- 从 dev 1e4b022b 切（#1718 写裁定的路径 admit_ok 先过放行闸＋只读扫描；#1720 AI 放行闸补洞：网站全 AI 票挂起、keep_human 拒 AI 名、回库只收机器通道；#1709 ruling_void --kind confirm；#1715 纯文意字组加千干；#1725 char_card 1.6.8 点选随格写 u；#1723 swap 标点迁锚 ⑩；#1727 收单字形库缩水自动强拉；#1724 全唐文 013、030 解除临时排除；#1716 文档）。不含 #1682（未合，v0.7.90 号仍留给它）。配 cv v0.10.31 用。
+- PATCH（12-04，#1727）：收单：collect 被「字形库缩水」保护挡下时，collect_all.py 自动 `db pull --force` 一次再重跑（12-03 全唐文增量连红 10 轮的修法）。
+- PATCH（12-04，GM2，CV3 提、CV0／Book 定）：人审页 char_card 1.6.8 点选随格写 u：逐格文档 `c_<格号>`、页文档 `items` 带 `u`，卡头改字文档 `k_<字>` 带 `u_of`，`cards.build_cards` 卡上记 `u_of`、`expand_card_result` 每格结果带 `u`；格号照写。`review-pages build char_card` 对没带 u 的格按字格身份账补 u（册没账照旧不带）；册有账却查不到 u 缺省拒出页，`--allow-missing-u` 照出（殿本无 u 四格这类），结果 `with_u`／`missing_u`。收单侧暂不改（只多一个字段）。单测＋浏览器测试各 1 例。
+
+- PATCH（12-04，GM4）：collect-all 移出全唐文 013、030 册临时排除（QTW：已解冻，几页人裁已落库 013:21e78e140、030:494425a85/c4fc2cd1e）；`GUJI_COLLECT_SKIP_VOLS` 留空。
+- PATCH（12-04，GM2，CV0／GM3 定 AI 来路要过放行闸）：堵三处绕过 `release_gate` 的写 confirm 路径：① `cellvotes draft` 投票人全是 AI 名的格一律挂起（kind=`ai`，不回网站复审），只认 `--ai-exempt 码位归一|乱码修复 --ai-exempt-basis …` 豁免照写（payload 记 `exempt`／`exempt_basis`，须登 ai-team 豁免表）；人与 AI 混投照旧按人写；② `glyph-db keep-human` 的 `--decided-by` 是 AI 名直接拒；③ 放行格回库通道只能是机器通道 `CHANNELS` 的子集，书层或 `--channels` 写进文意通道报错。核查全文 ai-team `domain/GM/GM2/AI放行闸绕过核查-…-2026-12-03.md`。
 
 ## [0.7.91] - 2026-12-04
 
@@ -24,6 +31,7 @@
 
 - PATCH（12-03，GM4，仅文档，P1 清理）：命令速查第四步补 `pending notes／pending-parity／pinstate／human-conflicts／launch`、`collect --new-votes-only／--auto-h-batches`、`land --only-pages`、`db history`；一次性审计两篇移入 `doc/archive/`；`全流程与覆盖优先级`、`1.0发布标准` 加现状注；步骤页旧代号改 GM3／GM2。
 - 文档（12-03，GM2，GM 线 P1）：第二步文档清理——过期 7 页（降人审迭代框架、逐轮降人审节奏、配置爬降、决策层漏斗、两档轮与交单检查、重跑需求与执行规范、受控重跑方法论）归档到 `doc/archive/第二步-*.md`，wiki 原位留指针；迭代流程主文去掉过期说法（`python -m guji_manager.jobs`、按 IoU 迁人裁键、`tools/seg_check`），补人审率口径、两档轮、出过 v0.1 不整册重跑；README 小步表 2e 跨步命令写 `guji feedback` 前缀，新测试 `tests/test_step2_readme.py` 守小步表命令属对步；命令速查 2e 行整理。不动代码。
+- PATCH（12-03，GM4）：`ruling_void` 加 `--kind confirm --batch <批>`：按格号／u 作废**落定钉**（`feedback/events/`），只限 level=ai；命中 human 的照例拒做、要 `--approve-voids`。留档走 `u_void`（`stream=events`，带原事件可恢复）。起因：追加 `v=skip` 事件让不了旧 confirm 失效（`pending-settle` 仍按旧 confirm 结案），001 夹注半格 4 格要撤 AI 放行。缺省（kind=ctx_ruling）行为不变。
 - PATCH（12-03，GM2，ZM 要）：待审条目格号闸：`db push／sync`（含 `--only`、git 导入）新推的开着的待审条目带 u 的，u 要在该册字格身份账里（同推的账文件，否则中心库的账）且格号现指这个 u，否则拒推（`PendingUidRefused`，`--dry-run` 报 `pending_u`）；`guji land --apply` 存条目前按中心账先核（连不上退本机账），不过整册不写不推。不带 u 的条目（殿本无 u 四格挂 bbox）、非 open、没账的册、库里旧行不拦；应急 `GUJI_ALLOW_PENDING_U_GAP=1`。起因：12-02 land 带没入账的 p66 试跑切分给殿本 38:66 开了 4 条错位待审。
 - PATCH（12-03，GM4）：collect-all 手动档加 `reset_ws`（须配 only）：先清该书缓存里的工作区与数据目录再重拉，解决推 book-text 失败留下的脏缓存挡 db pull（殿本 07/15/20）。中心库为准，未推的本地 consumed 丢弃，对应票在中心库仍未消费，会重收。
 
@@ -31,6 +39,7 @@
 - PATCH（12-03，GM4）：collect-all 缓存键退回 `collect-all-v1-`（#1668 升 v2 后冷启动一轮收不完，06:47Z 起定时收单事实上停摆；v1 里 05:16Z 前成功轮存的暖缓存仍在）。殿本仍在 COLLECT_EXCLUDE，v1 里殿本工作区是脏的，纳回前须先清。
 
 - PATCH（12-03，GM2，GM4 报）：collect 落人裁撞上 `NNN.char-edits.json` 已登记的手改格：人裁高于手改，同一提交把清单那条 new 改成人裁字（old 不动、ref 记覆盖；改回原字的去掉这条，清空删文件）；AI 裁定撞手改清单不落（手改高于 AI）。起因：全唐文 040:162:9:14、047:123:8:21、047:124:3:17 人裁「龯」撞 QTW 手改「鉞」，book-text local_check F-OV-15 报清单过期拦下。
+- PATCH（12-04，GM2，GM4 报）：swap 标点锚自动迁加 ⑩：被删格与读序紧挨的前一旧格在新包并成一格、新格号正好沿用被删格的旧格号（旧 NN 删、旧 NN−1 改号成 NN）时，被删格上的 after 标点锚键不变、校验字与 u 刷成新格的（断段直接迁，同格已有断段的重复去掉；句读要被删格的 u 并入那格，否则留人工）。起因：全唐文 013 #25 断段，2:5:4 文 u136＋2:5:5 乂 u137 → 2:5:5 文 u136，bump 拦「校验字应为 乂，文本现为 文」。
 - PATCH（12-03，GM2，GM4 报）：swap 标点锚自动迁加 ⑨：被删格上的 after 句读，这格的 u 在身份账上并进了前一真格（残片并入，retire-into）且两者间旧格全被删 → 挂到那格之后（前一格已有句读的留人工）；读序键 `_cell_key` 带劈格后缀（NN<NNa<NNb），⑤⑦ 不再越过还活着的 NNa。起因：全唐文 047 #5029「。」、#5030 断段挂 140:8:11b（u27663 into 27661 麄）。
 - PATCH（12-03，GM4）：swap 落文本时标点锚点的自动迁移加一条（`_retarget_left_punct` ⑧）：旧锚是劈开的 NNa／NNb、新包合回一格 NN，对照表（按 u）已把它指到 NN、只是校验字变了（申→神，原因码 ANCHOR_MISS），标点挂到 NN 并刷新校验字；同格改字等其他 ANCHOR_MISS 仍留人工清单。起因：全唐文 039 #704（21:3:14a 申＋才→神）卡在 bump punct，整册落不了。单测 2 例。
 

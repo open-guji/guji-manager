@@ -1,0 +1,46 @@
+"""只读扫描：按书统计 AI 裁定里 admit_ok=true 但过不了放行闸（release_gate）的条数。人裁（level=human）不碰。
+
+用法：python3 tools/dianjiao/admit_scan.py <feedback 根目录或 rulings 目录> [--list]
+读目录下所有 *.jsonl（每行一个事件，payload 里有 cell／char／machine／ref／conf／admit_ok）；每格取最新一条。
+不写任何东西。输出：书 → 条数、不过闸的条数、按原因分类。"""
+import json
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from guji_manager.collect import admit_gate  # noqa: E402
+
+
+def main(argv):
+    root = Path(argv[1])
+    show = "--list" in argv
+    last = {}
+    for f in sorted(root.rglob("*.jsonl")):
+        for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                e = json.loads(ln)
+            except ValueError:
+                continue
+            p = e.get("payload") or {}
+            if p.get("group") != "O" and "admit_ok" not in p:
+                continue
+            if p.get("level") == "human" or e.get("actor") == "user" or not p.get("cell"):
+                continue
+            last[(e.get("book") or p["cell"].split(":")[0], p["cell"])] = (e.get("ts") or "", p)
+    tot, bad = Counter(), defaultdict(Counter)
+    for (book, cell), (_, p) in sorted(last.items()):
+        if not p.get("admit_ok") or not p.get("char"):
+            continue
+        tot[book] += 1
+        why = admit_gate(p["char"], p.get("machine") or "", p.get("ref") or "", p)
+        if why:
+            bad[book][why.split("，")[0][:30]] += 1
+            if show:
+                print(book, cell, p["char"], p.get("machine"), p.get("ref"), why)
+    for b in sorted(tot):
+        print(f"{b}: admit_ok={tot[b]} 不过闸={sum(bad[b].values())} {dict(bad[b])}")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

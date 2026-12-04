@@ -26,12 +26,18 @@ def pick_samples(items: list[dict], k: int = 5) -> list[dict]:
     return out
 
 
+def _u_of(items: list[dict]) -> dict[str, int]:
+    return {r["id"]: r["u"] for r in items if r.get("u") not in (None, "")}
+
+
 def build_cards(rows: list[dict], k: int = 5, solo: bool = False) -> list[dict]:
-    """rows: 每格 {id, pre, pre_conf, img?, kind?}。返回卡片列表，大卡在前。
-    solo=True（难认字页）：一格一卡、不合卡、照 rows 顺序，没有跟随格。"""
+    """rows: 每格 {id, pre, pre_conf, img?, kind?, u?}。返回卡片列表，大卡在前。
+    solo=True（难认字页）：一格一卡、不合卡、照 rows 顺序，没有跟随格。
+    带 u 的格（字格永久编号）记进卡的 u_of {格号: u}，模板点选落库时随格写 u（char_card 1.6.8）。"""
     if solo:
         return [{"char": r.get("pre") or "？", "n": 1, "samples": [r], "followers": [],
-                 "kinds": [r["kind"]] if r.get("kind") else [], "kind_of": {r["id"]: r["kind"]} if r.get("kind") else {}}
+                 "kinds": [r["kind"]] if r.get("kind") else [], "kind_of": {r["id"]: r["kind"]} if r.get("kind") else {},
+                 "u_of": _u_of([r])}
                 for r in rows]
     groups: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
@@ -44,7 +50,8 @@ def build_cards(rows: list[dict], k: int = 5, solo: bool = False) -> list[dict]:
         cards.append({"char": ch, "n": len(items), "samples": samples,
                       "followers": sorted(r["id"] for r in items if r["id"] not in sid),
                       "kinds": sorted({r.get("kind") for r in items if r.get("kind")}),
-                      "kind_of": {r["id"]: r["kind"] for r in items if r.get("kind")}})
+                      "kind_of": {r["id"]: r["kind"] for r in items if r.get("kind")},
+                      "u_of": _u_of(items)})
     cards.sort(key=lambda c: (-c["n"], c["char"]))
     return cards
 
@@ -78,16 +85,20 @@ def expand_card_result(card: dict, doc: dict | None, cells: dict[str, str] | Non
         per.setdefault(i, "other")
     per.update(cells or {})
     out = []
+    uo = {**(card.get("u_of") or {}), **{s["id"]: s["u"] for s in card["samples"] if s.get("u") not in (None, "")}}
     for s in card["samples"]:
         if doc is None and s["id"] not in per:
             continue
         st_, c = _cell_status(per.get(s["id"]), ch)
         row = {"id": s["id"], "char": c, "status": st_, "kind": s.get("kind")}
+        if uo.get(s["id"]) is not None:
+            row["u"] = uo[s["id"]]
         if st_ == "unknown" and per.get(s["id"], "")[8:]:
             row["parts"] = per[s["id"]][8:]
         out.append(row)
     if doc is not None:
         status = "follow" if all(r["status"] == "ok" for r in out) else "audit"
         ko = card.get("kind_of") or {}
-        out += [{"id": i, "char": ch, "status": status, "kind": ko.get(i)} for i in card["followers"]]
+        out += [dict({"id": i, "char": ch, "status": status, "kind": ko.get(i)}, **({"u": uo[i]} if uo.get(i) is not None else {}))
+                for i in card["followers"]]
     return out

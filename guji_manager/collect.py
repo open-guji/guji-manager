@@ -234,7 +234,7 @@ def consistent_cells(draft_dir: Path) -> dict[str, str]:
 AI_VIS_VERS = ("vis-o1", "src-1", "ctx-m1")
 
 #: 纯文意字组缺省表（同 tools/dianjiao/context_pairs/缺省.tsv；那边读不到时用这份）
-CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"))
+CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"), ("千", "干"))
 #: 放行闸挡下、notes 里点名缺 ai_notes 行的标记（调用方据此计数）
 NO_NOTE_TAG = "缺 ai_notes 行"
 
@@ -359,13 +359,27 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if tier in ("A", "B"):
         return None
     if tier == "G":
-        if second_evidence(r):
+        ev = second_evidence(r)
+        # 12-04 抽样：殿本 G 档错 5/26，其中 4 格是 AI 推翻了「机器首选＝整理本（或整理本无字）」。这一子类只认看图路，检索出处不够
+        overturn = bool(machine) and not same(ch, machine) and (not ref or same(ref, machine))
+        if ev and not (overturn and ev != "vision"):
             return None
+        if ev:
+            return (f"AI 字「{ch}」推翻了机器首选「{machine}」（整理本{'无字' if not ref else '同机器首选'}），"
+                    f"这一类只认看图路作第二证据，检索出处不够，留人审")
         return (f"AI 字「{ch}」与机器首选「{machine or '空'}」、整理本「{ref or '空'}」同属形近字组但与二者都不同，"
                 f"AI 单独推翻两个来源，没有第二个独立证据（看图路或检索出处），留人审")
     if not ref:
         return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap）"
     return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
+
+
+def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None) -> str | None:
+    """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
+
+    返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
+    纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(), same, None, None)
 
 
 def _notes_index(store, book: str) -> dict | None:

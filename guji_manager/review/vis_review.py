@@ -68,12 +68,17 @@ def answers_to_events(rows: list[dict], *, batch: str, subclass: str, model: str
             raise SystemExit(f"第 {n} 行缺 char 或 conf 不在 {CONF}：{a.get('id')}")
         other = ch == OTHER
         left, right = a.get("left") or "", a.get("right") or ""
+        why_gate = None
+        if conf == "high" and not other and ch == a.get("ref"):
+            from ..collect import admit_gate
+            why_gate = admit_gate(ch, a.get("lib_top") or "", a.get("ref") or "", {"conf": conf, "prompt_ver": PROMPT_VER})
         payload = {"source": SOURCE, "group": GROUP, "char": None if other else ch, "other": other, "conf": conf,
                    "why": (a.get("why") or "")[:60], "model": model, "prompt_ver": PROMPT_VER, "cell": a["id"], "tok": {},
                    "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right),
                            **({"src": a["ctx_src"]} if a.get("ctx_src") else {})},
                    "subclass": subclass, "ref": a.get("ref_align") or "", "coord_ref": a.get("ref") or "",
-                   "machine": a.get("lib_top") or "", "admit_ok": conf == "high" and not other and ch == a.get("ref"),
+                   "machine": a.get("lib_top") or "", "admit_ok": conf == "high" and not other and ch == a.get("ref") and why_gate is None,
+                   **({"gate": why_gate} if why_gate else {}),
                    "pending_reason": a.get("reason") or "unknown", "detail": a.get("detail") or ""}
         evs.append(make_event(batch, n, KIND, EventTarget(step=RULING_STEP, unit="cell", key=a["id"], book=a["id"].split(":")[0]),
                               payload, actor="model", ts=ts or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
