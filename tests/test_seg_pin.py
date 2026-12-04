@@ -192,9 +192,18 @@ def test_kind_edit():
     out = sp.apply_edit(cells, ("kind", "4=blank"), CX)
     assert [c["kind"] for c in out if c["slot"] == 4] == ["blank", "blank"]
     assert out[3]["sub"] == "a"                                  # 半边照留
-    for bad in ("2=jiazhu", "4a=char", "1a=blank", "2=foo", "2", "9=blank"):
+    for bad in ("2=jiazhu", "4a=char", "1a=blank", "2=foo", "2", "9=blank", "4a=solo", "4=solo"):
         with pytest.raises(sp.PinError):
             sp.apply_edit(cells, ("kind", bad), CX)
+
+
+def test_kind_edit_solo():
+    """MJ 12-04：單行小注 --kind N=solo（jiazhu_solo，sub 空），改回 --kind N=char；以前只能借 jiazhu_a 的壳。"""
+    cells = _col((0, 100), (100, 200), (200, 300))
+    out = sp.apply_edit(cells, ("kind", "2=solo"), CX)
+    assert [(c["sub"], c["kind"]) for c in out] == [(None, "char"), (None, "jiazhu_solo"), (None, "char")]
+    assert [c["kind"] for c in sp.apply_edit(out, ("kind", "2=char"), CX)][1] == "char"
+    assert not sp.lint_item({"expected": {"cells": out}})[0]
 
 
 def _cc(col, spans, alt_id=None):
@@ -227,3 +236,13 @@ def test_draft_from_alt_when_decide_picked_alt(tmp_path, monkeypatch):
     (tmp_path / "seed_admit" / "p0018.json").write_text(json.dumps({"seed_admit": {"alt_cols": [12]}}), encoding="utf-8")
     d, _ = sp.draft_from_data("1", 18, 12, store=st)
     assert [c["y1"] for c in d.cells] == [60, 130, 200] and "备选" in d.source
+
+
+def test_draft_keeps_solo_from_row_segment(tmp_path, monkeypatch):
+    """起稿自 row_segment：算法切出的單行小注带 jiazhu_solo（以前一律写成 char，MJ 12-04 脉经 2:6:1 第 8 格「木」）。"""
+    from types import SimpleNamespace as N
+    monkeypatch.setattr(sp, "items_path", lambda: tmp_path / "none.jsonl")
+    cc = _cc(1, [(0, 100), (100, 200), (200, 300)])
+    cc.cells[1].kind, cc.cells[1].x0 = "jiazhu_solo", 50.0
+    d, _ = sp.draft_from_data("2", 6, 1, store=_Store(tmp_path, N(columns=[cc], alt_columns=[])))
+    assert [(c["sub"], c["kind"]) for c in d.cells] == [(None, "char"), (None, "jiazhu_solo"), (None, "char")]

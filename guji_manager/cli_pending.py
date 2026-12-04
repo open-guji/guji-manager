@@ -274,8 +274,13 @@ def cmd_pending(a) -> int:
         elif act == "add":
             doc = {**({"note": a.note} if a.note else {}), **({"recheck": True} if a.recheck else {})}
             us = _add_us(a)
-            done = [store.add(r, doc, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)))
+            was_out = {r["id"] for r in store.by_state("withdrawn")}
+            done = [store.add(r, doc, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
+                              reopen=True)
                     for r in a.refs]
+            for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开
+                if r["id"] in was_out:
+                    print(f"ℹ {r['cell']} 原有已撤条目 {r['id']}，已重开（沿用旧 id）")
         elif act == "resolve":
             done = [store.resolve(r, by=by, event=a.event, why=a.why) for r in a.refs]
         else:

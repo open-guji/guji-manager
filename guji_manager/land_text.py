@@ -321,7 +321,18 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     if half_out:     # 导出器只提示（GM4 12-03）；这里把关：整段阙文的单边夹注格必须在待审条目里、让人看图，否则是切坏格静默落
         return {"status": "blocked", "why": f"单边夹注整段阙文 {len(half_out)} 段不在待审条目里（多半是切分把整格切成半格，"
                                             f"请切分线改钉；确是有字没认出的先开待审条目）：{half_out[:5]}"}
-    rows = [{"old": a, "new": a} for a, _ in B._chars(new)]
+    # 配格同 do_book（swap.cell_table）：新旧都带 u 就按 u 对，不再按格号自对自——
+    # 史記 15:238（12-04）重切后页首多一空格位、格号整体 +1，按格号比把包字往下挪一格报成 15 格 machine_change
+    # book-text 带 u、包有格没 u：不能按格号对，拦下（同 do_book 的 u_handoff）
+    u_block, _g = B.u_handoff(old, copy.deepcopy(new))
+    if u_block:
+        return {"status": "blocked", "why": u_block}
+    rows = B.cell_table_by_u(old, new)
+    pair = "u"
+    if rows is None:                         # 老册（无 u）：照旧按格号自对自
+        rows = [{"old": a, "new": a, "kind": "同格"} for a, _ in B._chars(new)]
+        pair = "格号"
+    new_cord = B._load(export / f"{ch}.cord.json")
     new_c = copy.deepcopy(new)
     hum = human if human is not None else (B.load_human(book) or {})
     from .charnorm import codepoints_of, load_norm
@@ -333,30 +344,36 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     same = load_norm(book, extra).same
     edits = (_show_dev(src, f"{rel}/{ch}.char-edits.json") or {}).get("edits") or []
     prot_old, _pre = B.protected_cells(old, hum, edits, same)
-    seats = B.blank_seat_cells(B._load(export / f"{ch}.cord.json"))
-    chars = B.merge_chars(old, new_c, rows, set(pending), prot_old, same, seats)
-    filled = B.fill_pending_blanks(new_c, pending, prot_old, seats)
+    prot_new, _probs = B.human_ledger(rows, prot_old, new_c)      # 人裁／手改按对照表换到新格号（同 remap_in_repo）
+    seats = B.blank_seat_cells(new_cord)
+    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats)
+    filled = B.fill_pending_blanks(new_c, pending, prot_new, seats)
     if filled:
         chars["pending_first_choice"] = filled
+    old_of = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
     changes = []
     for kind, lst in chars.items():
         if kind == "dup_new":
             continue
         for a, cur, nw, out in lst:
             if out != cur:
-                changes.append((a, cur, nw, out, kind))
+                changes.append((a, cur, nw, out, kind, old_of.get(a, "")))
     changes.sort(key=lambda x: [int(t) if t.isdigit() else t for t in B.re.split(r"(\d+)", x[0]) if t])
     f = ws / "reports" / book / "_land" / "text-plan.tsv"
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text("格\t现行字\t包字\t落字\t类别\n" + "".join("\t".join("" if v is None else str(v) for v in c) + "\n" for c in changes), encoding="utf-8")
+    f.write_text("格\t现行字\t包字\t落字\t类别\tbook-text格\n" + "".join("\t".join("" if v is None else str(v) for v in c) + "\n" for c in changes), encoding="utf-8")
     counts: dict[str, int] = {}
     for c in changes:
         counts[c[4]] = counts.get(c[4], 0) + 1
     # 格号对不上（增删格、改号）：上面按格号自对自的计划看不出来，要走 swap 的格级对照表（do_book）。
     # 以前计划 0 格就不落，swap 撞 StaleBase 重跑时条目已是新包、land 判「没变」，文本就停在旧包（GM4 12-03 全唐文 030 b14）
-    ok_, nk_ = {a for a, _ in B._chars(old)}, {a for a, _ in B._chars(new)}
-    structure = len(ok_ ^ nk_)
+    if pair == "u":
+        structure = sum(1 for r in rows if r["kind"] != "同格")
+    else:
+        ok_, nk_ = {a for a, _ in B._chars(old)}, {a for a, _ in B._chars(new)}
+        structure = len(ok_ ^ nk_)
     return {"status": "planned", "half_jz_pending": [d for d, _ in half], "changes": changes, "counts": counts, "table": str(f), "n": len(changes), "structure": structure,
+            "pair": pair,
             "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
 
 

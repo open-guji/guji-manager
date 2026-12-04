@@ -227,8 +227,9 @@ class ItemStore:
         return self.put(r, op=op, by=by, why=why, doc=doc)
 
     def add(self, cell: str, doc: dict, *, by: str, src: str, why: str = "", fp: str = "", state: str = "open",
-            u: int | None = None) -> dict:
-        """加一条（人工复审格、撤库重审、点校等）。这格已有活条目就并进去（改字段、重新打开），不重复开。"""
+            u: int | None = None, reopen: bool = False) -> dict:
+        """加一条（人工复审格、撤库重审、点校等）。这格已有活条目就并进去（改字段、重新打开），不重复开。
+        已撤下的条目缺省保持撤下（机器加格不翻人撤的）；``reopen=True``（人手 ``pending add``）一并重开，op 记 restore。"""
         extra: dict = {}
         if u is not None:
             extra["u"] = u
@@ -240,8 +241,9 @@ class ItemStore:
         if live:
             r = live[0]
             merged = {**(r.get("doc") or {}), **doc}
-            st = r["state"] if r["state"] == "withdrawn" else state
-            return self.put(r, op="add", by=by, why=why, doc=merged, state=st, **({"fp": fp} if fp else {}), **extra)
+            was_out = r["state"] == "withdrawn"
+            st = state if (reopen or not was_out) else "withdrawn"
+            return self.put(r, op="restore" if (was_out and st != "withdrawn") else "add", by=by, why=why, doc=merged, state=st, **({"fp": fp} if fp else {}), **extra)
         at = now()
         return self.put(None, op="open", by=by, why=why, at=at, id=new_id(self.text_id, self.chapter, cell, at, src),
                         cell=cell, fp=fp, state=state, doc=doc, src=src, **extra)
