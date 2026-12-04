@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-04，GM2，用户 12-02 定 C 级、12-03 定开工；自动重算 W0 骨架）：新包 `guji_manager/recompute/` 与 `guji recompute`（归第二步）：`status <工作区> <册>`（idle／busy＋起始时间／excluded＋原因，读不到账退出 2 打 `unknown`，给 GM4 collect-all）、`exclude add|rm|list`（册级排除名单，到期或撤销后从 resume_rev 起算）、`level`、`plan`（A 级，W1／W2 做完前报未实现）；`recompute.ledger` 重算账 `recompute_runs`（八态 CHECK、(ws, vol) 部分唯一索引兜一册一单、推到 gated／promoted 要实算 voids_cells＝0）、`recompute_exclude`、`recompute_cursor` 三表的建表语句（CV0 12-03 审查要点；**本模块不自动建表**，`python -m guji_manager.recompute.ledger --ddl` 打印，用户点头后 CV0 建）；triggers／recipe／plan／gates／loop 为签名桩，由并行会话实现。开关 `GUJI_RECOMPUTE_LEVEL` 缺省 off，各书升 cv v0.10.32 前不在任何书开 B／C（Book 12-03）。单测守住 recompute/ 源码不出现带作废指纹的路径。设计与实施方案：ai-team `domain/GM/GM2/设计-裁定落库后自动重算-2026-12-02.md`、`实施方案-自动重算-2026-12-03.md`。
 - PATCH（12-04，GM4）：collect-all 移出全唐文 013、030 册临时排除（QTW：已解冻，几页人裁已落库 013:21e78e140、030:494425a85/c4fc2cd1e）；`GUJI_COLLECT_SKIP_VOLS` 留空。
 - PATCH（12-04，GM2，CV0／GM3 定 AI 来路要过放行闸）：堵三处绕过 `release_gate` 的写 confirm 路径：① `cellvotes draft` 投票人全是 AI 名的格一律挂起（kind=`ai`，不回网站复审），只认 `--ai-exempt 码位归一|乱码修复 --ai-exempt-basis …` 豁免照写（payload 记 `exempt`／`exempt_basis`，须登 ai-team 豁免表）；人与 AI 混投照旧按人写；② `glyph-db keep-human` 的 `--decided-by` 是 AI 名直接拒；③ 放行格回库通道只能是机器通道 `CHANNELS` 的子集，书层或 `--channels` 写进文意通道报错。核查全文 ai-team `domain/GM/GM2/AI放行闸绕过核查-…-2026-12-03.md`。
 

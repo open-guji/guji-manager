@@ -36,7 +36,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "seg", "uid", "round-check", "close-check", "progress", "iterate", "exp", "perf", "pending-stats",
         "eval", "bench", "check", "gold", "events", "collate",
         "glyph-db", "recheck", "triage", "review-pages", "rare", "variants", "pua-table",
-        "groups", "promote", "pair-attr", "model", "font",
+        "groups", "promote", "pair-attr", "model", "font", "recompute",
     )),
     "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
         "final-review", "rulings-hits", "ctx-ruling",
@@ -75,6 +75,7 @@ PASSTHROUGH: dict[str, tuple[str, str]] = {
     "final-review": ("guji_manager.final_review.__main__:main", "AI 文意终审跨书流水线"),
     "online-lists": ("guji_manager.online_lists:main", "线上待审单：出单、体检（--audit）、同步"),
     "datastore": ("guji_manager.datastore.__main__:main", "中心库底层：schema、导入、核对、备份"),
+    "recompute": ("guji_manager.recompute.cli:main", "钉子与裁定落库后自动重算：状态、排除名单、出单（开关缺省关）"),
 }
 
 
