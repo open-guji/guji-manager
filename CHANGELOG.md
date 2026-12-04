@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-04，GM2，CV0／MJ 要）：`db pull／sync` 重建 glyph.db 改成先建到旁边的临时文件、自检过再换上（同时清掉旧库留下的 -journal／-wal）；以前 cv 重建先删旧库再往新空库里装，半途被打断（带 timeout 的 db sync 超时杀进程）就留下只有表结构的空库，之后每次 sync／pull 都导出全 0、撞缩水闸（脉经 12-04 15:17Z）。另：导出前本机 glyph.db 是 0 实例而字形账本有内容时直接报「本机 glyph.db 是空库」并停下，不再先导出再靠缩水闸拦（那样 exemplars 因悬空范本原样并回看不出少，报错也不点明是空库）。
 - PATCH（12-04，GM2，CV0／GM4 要）：`guji land --text` 的计划（text-plan.tsv）改按 u 配格（同 `--text-apply` 走的 swap `cell_table`）：book-text 与包都带 u 时按 u 对，不再按格号自对自；包有格没 u 而 book-text 带 u 时计划拦下（同 `u_handoff`）；老册（无 u）照旧按格号。text-plan.tsv 加末列「book-text格」，「格号与 book-text 不同」改按对照表非「同格」行计数。史記 15:238 重切后段首多一空格位、格号 +1，以前计划报 15 格 machine_change（假的），现 0 格。`--text-apply` 本来就按 u 配格，落文本结果不变。
 - PATCH（12-04，GM2，CV0 要）：`guji collect` 没落的格按原因分开报：人跳过（v=skip，无字可落，等重放退回待审）／占位字人裁（□〓▣，collect 不落占位字，要落 □ 须记图片格）／其余才是「现行没有生效的定字人裁（绑不上、rev 不符或撤库）」。以前三种都报后一句，史記 15 册 9 格（3 格 skip、188 页 6 格 □）被当成绑定问题去查。只改说明文字，落不落不变；cv 没有 `human_chars(skipped=…)` 时跳过的格照旧报后一句。
 - PATCH（12-04，GM2，ZM 提）：`guji pending add` 落在已撤下条目的格上时一并重开（沿用旧 id，op 记 restore）并提示「已重开」；以前悄悄并进去仍是撤下，网站看不到。机器加格（`add` 缺省）仍不翻人撤的。
