@@ -56,9 +56,9 @@ def mk_same(eq):
     return lambda a, b: a == b or b in eq.get(a, set())
 
 
-def tier(c, same, groups):
+def tier(c, same, groups, rule="v1203b"):
     from guji_manager import collect as C
-    return C.release_tier(c["ai"], c["machine"], c["ref"], CONTEXT, same, groups)
+    return C.release_tier(c["ai"], c["machine"], c["ref"], CONTEXT_1204 if rule == "v1204" else CONTEXT, same, groups)
 
 
 def decide(rule, c, same, groups):
@@ -66,7 +66,7 @@ def decide(rule, c, same, groups):
     from guji_manager import collect as C
     if c.get("conf") != "high":
         return False
-    t = tier(c, same, groups)
+    t = tier(c, same, groups, rule)
     if rule == "v1201":
         return t in ("A", "B")
     if rule == "v1202":
@@ -88,27 +88,41 @@ def run(cases, rules, groups, detail=False):
     same = mk_same(load_equiv())
     scored = [c for c in cases if c.get("truth")]
     print(f"案例 {len(cases)}，有金标 {len(scored)}（金标空＝看不清，不计分）")
-    print(f"{'规则':8} {'放行':>4} {'放对':>4} {'放错':>4} {'错率':>6} {'拦对':>4} {'拦错':>4} {'覆盖率':>6}")
+    print(f"{'规则':8} {'放行':>4} {'放对':>4} {'放错':>4} {'错率':>6} {'拦对':>4} {'拦错':>4} {'覆盖率':>6} {'待审降幅':>8}")
+    tiers_out = []
     for r in rules:
         rel = ok = bad = held_right = held_wrong = 0
+        by = {t: [0, 0, 0, 0] for t in "ABGC"}      # 档 -> [案例, 放行, 放对, 放错]
         rows = []
         for c in scored:
             go = decide(r, c, same, groups)
             right = same(c["ai"], c["truth"])
+            t = tier(c, same, groups, r)
+            by[t][0] += 1
             rel += go
             if go:
                 ok += right
                 bad += (not right)
+                by[t][1] += 1
+                by[t][2] += right
+                by[t][3] += (not right)
             else:
                 held_right += right
                 held_wrong += (not right)
             rows.append((c, go, right))
         n = len(scored) or 1
-        print(f"{r:8} {rel:>4} {ok:>4} {bad:>4} {(bad / rel if rel else 0):>6.0%} {held_wrong:>4} {held_right:>4} {rel / n:>6.0%}")
+        all_rel = sum(1 for c in cases if decide(r, c, same, groups))          # 含无金标的案例：这些待审格里放行了多少
+        drop = all_rel / (len(cases) or 1)
+        print(f"{r:8} {rel:>4} {ok:>4} {bad:>4} {(bad / rel if rel else 0):>6.0%} {held_wrong:>4} {held_right:>4} {rel / n:>6.0%} {drop:>8.0%}")
+        tiers_out.append((r, by))
         if detail:
             for c, go, right in rows:
                 if go and not right:
                     print(f"   放错 {c['cell']} AI {c['ai']} 机器 {c['machine']} 整理本 {c['ref']} 金标 {c['truth']}")
+    print("\n按档（有金标的案例；案例/放行/放对/放错/覆盖率）：")
+    for r, by in tiers_out:
+        print(f"  {r}: " + "  ".join(f"{t}[{v[0]}/{v[1]}/{v[2]}/{v[3]}/{(v[1] / v[0] if v[0] else 0):.0%}]" for t, v in by.items()))
+    print("（待审降幅＝这批案例里放行的比例；案例是待审格时即待审条数降幅）")
 
 
 def main(argv=None):
@@ -117,12 +131,15 @@ def main(argv=None):
     ap.add_argument("--rules", default="v1201,v1202,v1203a,v1203b,v1204")
     ap.add_argument("--groups", default="cv", choices=["cv", "none"])
     ap.add_argument("--detail", action="store_true")
+    ap.add_argument("--allow-no-groups", action="store_true", help="读不到 cv 形近字组表也照跑（G 档不生效，只用于本机没装 cv 的试跑）")
     a = ap.parse_args(argv)
     paths = a.cases or sorted(str(p) for p in (HERE / "release_bench").glob("*-seed.tsv"))
     from guji_manager import collect as C
     groups = C.near_group_mates() if a.groups == "cv" else {}
     if a.groups == "cv" and not groups:
-        print("⚠️ 读不到 cv 形近字组登记表（FLOW_GROUPS），G 档不生效，结果只对 A/B 有意义", file=sys.stderr)
+        print("❌ 读不到 cv 形近字组登记表（FLOW_GROUPS），G 档不生效，bench 结果不可信", file=sys.stderr)
+        if not a.allow_no_groups:
+            raise SystemExit(2)
     run(load_cases(paths), a.rules.split(","), groups, a.detail)
 
 
