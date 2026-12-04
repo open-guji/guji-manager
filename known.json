@@ -119,15 +119,15 @@
   "in_baseline": true,
   "bench": "decide",
   "book": "99k3i35yww",
-  "rcls": "算法错",
+  "rcls": "库泄漏（留出臂已解）",
   "cells": [
    "1:24:11:13 千→干 match_ref",
    "1:54:4:11 冐→胃 context",
    "1:60:7:20 大→太 ref_ctx（3a 读对大 0.990，第四步 ref_ctx 改太）"
   ],
-  "why": "库首位与文意/整理本冲突仍放行；v0.10.19 随基线升进（用户 12-02 点卡）；定性见 ai-team domain/CV/A24/guard-known-定性-1202/",
-  "owner": "CV4",
-  "until": "CV4 修复 PR（缺省关护栏＋A/B）合入后通知撤"
+  "why": "CV3 12-04 参照库按册留出重跑（ai-team domain/CV/CV3/Q9-实页识字bench-2026-11-30/脉经decide留出-2026-12-04/结果.md）：三格在留出臂均拦住、首选对，属参照库含测试页刻例的泄漏，不是算法错；原定性见 ai-team domain/CV/A24/guard-known-定性-1202/；v0.10.19 随基线升进（用户 12-02 点卡）",
+  "owner": "GM2（换基线）",
+  "until": "正式基线换成留出臂（lib=heldout，用户点卡）后撤"
  },
  {
   "status": "regressed",
@@ -141,9 +141,9 @@
    "1:19:4:3 穀→榖",
    "1:21:11:7 穀→榖"
   ],
-  "why": "CV3 根因：3a 库标错＋match_ref 跟着放；CV0 12-02 重定（作废先前走 ref_error_table 的说法）；v0.10.19 随基线升进（用户 12-02 点卡）",
-  "owner": "CV3（主，3a 库）／CV4（辅，match_ref）",
-  "until": "CV3 清库／CV4 修 match_ref 后通知撤"
+  "why": "CV3 12-04 参照库按册留出重跑（ai-team domain/CV/CV3/Q9-实页识字bench-2026-11-30/脉经decide留出-2026-12-04/结果.md）：留出臂仍放成榖（admit:match_ref），不是库泄漏；原因改为「3a 近平＋match_ref 跟了整理本错字」；v0.10.19 随基线升进（用户 12-02 点卡）",
+  "owner": "榖／穀人裁种子线（CV3 主）",
+  "until": "榖／穀人裁种子补上、重跑不再放错后通知撤"
  },
  {
   "status": "regressed",
@@ -152,13 +152,13 @@
   "in_baseline": true,
   "bench": "decide",
   "book": "99k3i35yww",
-  "rcls": "金标待确认",
+  "rcls": "库泄漏（留出臂已解）",
   "cells": [
    "1:25:3:12 胄→胃（整理本胃，上下文 腸胃之）"
   ],
-  "why": "用户人裁，等 Sheldon 回话；先不计错格；v0.10.19 随基线升进（用户 12-02 点卡）；定性见 ai-team domain/CV/A24/guard-known-定性-1202/",
-  "owner": "CV4",
-  "until": "用户回话后定改金标还是撤条"
+  "why": "CV3 12-04 参照库按册留出重跑（ai-team domain/CV/CV3/Q9-实页识字bench-2026-11-30/脉经decide留出-2026-12-04/结果.md）：留出臂拦住、首选胄送审，属库泄漏（原记金标待确认作废）；v0.10.19 随基线升进（用户 12-02 点卡）",
+  "owner": "GM2（换基线）",
+  "until": "正式基线换成留出臂（lib=heldout，用户点卡）后撤"
  },
  {
   "status": "regressed",
@@ -167,14 +167,14 @@
   "in_baseline": true,
   "bench": "decide-groups",
   "book": "99k3i35yww",
-  "rcls": "算法错",
+  "rcls": "库泄漏（留出臂已解）",
   "cells": [
    "1:54:4:11 冐→胃",
    "1:60:7:20 大→太"
   ],
-  "why": "同 decide 算法错；v0.10.19 随基线升进（用户 12-02 点卡）；定性见 ai-team domain/CV/A24/guard-known-定性-1202/",
-  "owner": "CV4",
-  "until": "CV4 修复 PR 合入后通知撤"
+  "why": "CV3 12-04 参照库按册留出重跑（ai-team domain/CV/CV3/Q9-实页识字bench-2026-11-30/脉经decide留出-2026-12-04/结果.md）：冐、大两格留出臂拦住首选对（decide-groups 同格同），属库泄漏；v0.10.19 随基线升进（用户 12-02 点卡）",
+  "owner": "GM2（换基线）",
+  "until": "正式基线换成留出臂（lib=heldout，用户点卡）后撤"
  },
  {
   "bench": "cut-2d",
@@ -193,5 +193,20 @@
   "why": "cv v0.10.25 #21853 lost_cols=4，CV2 12-02 看图确认真跟丢；cv #2539 guard_overrides lost_cols 4（≤现值）",
   "owner": "CV2",
   "until": "各列按回收条件修好后逐列撤、guard_overrides 降到对应值"
+ },
+ {
+  "status": "regressed",
+  "cls": "regressed",
+  "match_rcls": "",
+  "in_baseline": false,
+  "bench": "decide",
+  "book": "99k3i35yww",
+  "rcls": "算法错",
+  "cells": [
+   "1:22:3:18a 干→千 admit:match_ref（只在留出臂出现，泄漏臂是拦住·首选对）"
+  ],
+  "why": "CV3 12-04 参照库按册留出重跑（ai-team domain/CV/CV3/Q9-实页识字bench-2026-11-30/脉经decide留出-2026-12-04/结果.md）：留出臂新出的真错；换留出基线后会作为已知项进基线",
+  "owner": "CV4（第四步 4a match_ref）",
+  "until": "CV4 修 match_ref 后通知撤"
  }
 ]
