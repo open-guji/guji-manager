@@ -66,7 +66,7 @@ def test_recompute_skips(monkeypatch, tmp_path):
     ws = tmp_path / "ws"
     wd = tmp_path / "data" / "books"
     wd.mkdir(parents=True)
-    for v in ("001", "002", "003", "004", "005"):
+    for v in ("001", "002", "003", "004", "005", "006"):
         (wd / f"{v}.yaml").write_text("", encoding="utf-8")
     fake = types.ModuleType("guji_manager.datastore.workcopy")
     fake.data_dir = lambda _w: tmp_path / "data"
@@ -75,12 +75,13 @@ def test_recompute_skips(monkeypatch, tmp_path):
            "002": (0, json.dumps({"status": "busy", "since": "2026-12-01T00:00:00Z", "state": "submitted", "run_id": "r"})),
            "003": (0, json.dumps({"status": "excluded", "reason": "全唐文试点", "by": "GM2", "expires_at": None})),
            "004": (0, json.dumps({"status": "excluded", "reason": "x", "by": "GM2", "expires_at": "2020-01-01T00:00:00Z"})),
-           "005": (2, json.dumps({"status": "unknown"}))}
+           "005": (2, json.dumps({"status": "unknown"})),
+           "006": (0, json.dumps({"status": "busy", "since": "2026-12-04T00:00:00Z", "state": "planned", "run_id": "r"}))}
     monkeypatch.setattr(m, "sh", lambda cmd, env=None, **k: ans[cmd[4]])
     skip, notes = m.recompute_skips("w", ws, {})
-    assert skip == ["002", "003"]
+    assert skip == ["002"]
     text = "\n".join(notes)
-    assert "超 6 小时" in text and "全唐文试点" in text and "1 册读不到" in text
+    assert "超 6 小时" in text and "全唐文试点" in text and "收单照收" in text and "1 册读不到" in text
 
 
 def test_recompute_skips_command_missing(monkeypatch, tmp_path):

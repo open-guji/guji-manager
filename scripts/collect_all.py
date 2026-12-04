@@ -119,9 +119,12 @@ def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
     return ws
 
 
+BUSY_SKIP_STATES = {"submitted", "ran", "gated", "promoted", "landed"}   # planned 当 idle
+
+
 def recompute_skips(ws_id: str, ws: Path, env, now=None):
     """W5：按重算账动态排除（设计第五节）。每册调 ``guji recompute status <工作区> <册> --json``：
-    busy（submitted～landed）和未过期的 excluded 本轮跳过；idle 照收。读不到账（命令不存在、超时、退出码 2／unknown、输出不是 JSON）
+    busy 且 state 在 submitted/ran/gated/promoted/landed 的册本轮跳过；idle、planned、excluded（只记一行）照收。读不到账（命令不存在、超时、退出码 2／unknown、输出不是 JSON）
     一律按「不排除」退化并在摘要写警告，不让整轮失败。busy 超过 6 小时在摘要报书线（不能饿死收单）。
     返回 (跳过的册列表, 摘要行列表)。"""
     import datetime as _dt
@@ -146,22 +149,14 @@ def recompute_skips(ws_id: str, ws: Path, env, now=None):
 
     with ThreadPoolExecutor(8) as ex:
         res = list(ex.map(one, vols))
-    skip, notes, unknown = [], [], []
+    skip, notes, unknown, info = [], [], [], []
     for v, st, err in res:
         if not st or st.get("status") not in ("idle", "busy", "excluded"):
             unknown.append(v)
             continue
-        if st["status"] == "excluded":
-            exp = st.get("expires_at")
-            if exp:
-                try:
-                    if _dt.datetime.fromisoformat(str(exp).replace("Z", "+00:00")) <= now:
-                        continue                    # 过期了：收
-                except ValueError:
-                    pass
-            skip.append(v)
-            notes.append(f"  - 册 {v}：排除（{st.get('reason') or '无原因'}，{st.get('by') or '?'}）")
-        elif st["status"] == "busy":
+        if st["status"] == "excluded":              # 排除名单只管自动重算，收单照常收，只记一行（GM2 12-03 定）
+            info.append(f"  - 册 {v}：在自动重算排除名单（{st.get('reason') or '无原因'}，{st.get('by') or '?'}，到期 {st.get('expires_at') or '不限'}），收单照收")
+        elif st["status"] == "busy" and st.get("state") in BUSY_SKIP_STATES:
             skip.append(v)
             late = ""
             try:
@@ -171,6 +166,9 @@ def recompute_skips(ws_id: str, ws: Path, env, now=None):
                 pass
             notes.append(f"  - 册 {v}：重算中 {st.get('state')}，自 {st.get('since')}{late}")
     out = []
+    if info:
+        out.append(f"  重算状态：{len(info)} 册在自动重算排除名单（收单照收）")
+        out += info[:20] + ([f"  - …另 {len(info) - 20} 册"] if len(info) > 20 else [])
     if skip:
         out.append(f"  重算状态：本轮跳过 {len(skip)} 册")
         out += notes
