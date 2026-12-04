@@ -885,22 +885,52 @@ def u_conflicts(book: str, cells, char: dict, rows: dict, events: dict) -> dict[
     return out
 
 
-def current_human(book: str, products_root: str | None, pages: list[int] | None = None) -> dict[str, str]:
+def current_human(book: str, products_root: str | None, pages: list[int] | None = None,
+                  skipped: dict | None = None) -> dict[str, str]:
     """现行人裁 {格（无册前缀）: 字}：cv ``feedback.lookup.human_chars``（seed_admit 人裁通道同一口径），绑定按
-    ``products_root``（出单版包）算。出错就抛，不退回按格号。"""
+    ``products_root``（出单版包）算。出错就抛，不退回按格号。
+
+    给了 ``skipped``（空 dict）就把「人跳过」（v=skip，人判旧字不对又没给字）的格按现格号（无册前缀）记进去，
+    只供 ``unlanded_notes`` 分类报告用，不影响落不落；cv 没有 ``skipped`` 参数就留空。"""
     if products_root:
         os.environ["GUJI_PRODUCTS_DIR"] = products_root
     from ._cv import human_chars
     # 按 u 绑格（by_u="prefer"，CV4 12-02、CV0 定）：与 `batch_cells` 的绑定同口径，否则批次里按 u 绑上的格这里取不到字
     # （殿本 210 格「图指纹对不上」人裁：batch_cells 绑上了、current_human 仍按框＋指纹判 review，落不上）。
+    sk: dict = {}
     try:                    # 只重绑票涉及的页（全书重绑 QTW 004 要 30 多分钟）；旧版 cv 没有 pages／by_u 参数就退回
-        raw = human_chars(book, pages=pages, by_u="prefer") if pages else human_chars(book, by_u="prefer")
+        try:
+            raw = (human_chars(book, pages=pages, by_u="prefer", skipped=sk) if pages
+                   else human_chars(book, by_u="prefer", skipped=sk))
+        except TypeError:   # cv 没有 skipped 参数：照旧调，跳过的格不分类
+            sk = {}
+            raw = human_chars(book, pages=pages, by_u="prefer") if pages else human_chars(book, by_u="prefer")
     except TypeError:
         try:
             raw = human_chars(book, pages=pages) if pages else human_chars(book)
         except TypeError:
             raw = human_chars(book)
+    if skipped is not None:
+        skipped.update({bare(k): v for k, v in sk.items() if str(k).startswith(f"{book}:")})
     return {bare(k): c for k, c in raw.items() if c and k.startswith(f"{book}:")}
+
+
+def unlanded_notes(cells, want: dict, figs: dict, hc: dict, skipped: dict | None = None) -> list[str]:
+    """本轮涉及、却没落的格（不在 ``want`` 也不在 ``figs``）按原因分开报（CV0 12-04，史記 15 册 9 格）：
+    人跳过（v=skip，无字可落）／占位字人裁（□〓▣，collect 不落占位字）／其余（绑不上、rev 不符、撤库或作废）。
+    只管说明文字，落不落照旧由调用方定。"""
+    skipped = skipped or {}
+    out = []
+    for k in cells:
+        if k in want or k in figs:
+            continue
+        if k in hc and hc[k] in PLACEHOLDERS:
+            out.append(f"{k} 现行人裁是占位字「{hc[k]}」，collect 不落占位字（要落 □ 须记图片格 v=figure），不落")
+        elif k in skipped:
+            out.append(f"{k} 现行人裁是人跳过（v=skip，判旧字不对、没给字），无字可落，等重放退回待审，不落")
+        else:
+            out.append(f"{k} 现行没有生效的定字人裁（绑定不是 valid／rebound 到本格、rev 不符或撤库），不落")
+    return out
 
 
 def current_figures(book: str, products_root: str | None, pages: list[int] | None = None) -> dict[str, dict]:
@@ -1222,13 +1252,14 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             u_got, u_notes = batch_u_cells(book, a.batch, char)
         # 只落「只给 u 锚」的批次、没票、不落 AI：全书绑定表（QTW 004 要 30 多分钟）一格也用不上，不算
         _skip_hc = bool(a.batch and getattr(a, "no_ai", False) and not votes_now and not same_ids and not got and not fig_votes)
+        hc_skip: dict = {}
         try:
             try:
                 if _skip_hc:
                     print("  只有 u 锚批次事件、没票、--no-ai：不算全书绑定表")
                     hc = {}
                 else:
-                    hc = current_human(book, meta.get("products_root"), _pg)
+                    hc = current_human(book, meta.get("products_root"), _pg, skipped=hc_skip)
             except RuntimeError as e:
                 if "字块图拿不到" not in str(e):
                     raise
@@ -1237,7 +1268,8 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 env_ = dict(os.environ)
                 _run([*GUJI, "source", "pull", book, "-w", str(ws)], env_)
                 _run([*GUJI, "cache", "warm", "--book", book, "-w", str(ws)], env_)
-                hc = current_human(book, meta.get("products_root"), _pg)
+                hc_skip.clear()
+                hc = current_human(book, meta.get("products_root"), _pg, skipped=hc_skip)
         except Exception as e:  # noqa: BLE001
             return {"status": "blocked", "rev": rev,
                     "why": f"现行人裁（human_chars）算不出来，不落 book-text：{type(e).__name__}: {str(e)[:300]}"}
@@ -1288,9 +1320,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         if a.dry_run:                              # 演练没写票：这次新票按票上的字算（真跑时写完再从 human_chars 取）
             for k, (c, _) in votes_now.items():
                 want[k] = (c, "票（未写）")
-        for k in cells:
-            if k not in want and k not in figs:
-                notes.append(f"{k} 现行没有生效的定字人裁（绑定不是 valid／rebound 到本格、rev 不符或撤库），不落")
+        notes += unlanded_notes(cells, want, figs, hc, hc_skip)
         # AI 裁定（文意、终审看图）直接落，不等重放（用户 11-20 定）；真人票／现行人裁优先，AI 只补没人裁的格
         n_ai = 0
         rk: list = []

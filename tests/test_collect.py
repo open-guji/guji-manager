@@ -656,6 +656,41 @@ def test_figure_want_blank_for_figure_only():
     assert len(notes) == 2 and any("unk" in n for n in notes) and any("not_a_char" in n for n in notes)
 
 
+def test_unlanded_notes_split_skip_placeholder_unbound():
+    """史記 15 册 9 格（CV0 12-04）：没落的格按原因分开报——人跳过、占位字人裁、真绑不上；落上的、图片格不报。"""
+    cells = {"24:5:19b": "H1", "188:5:13b": "H2", "7:1:1": "H3", "8:1:1": "票", "9:1:1": "H4"}
+    hc = {"188:5:13b": "□", "8:1:1": "王"}
+    want = {"8:1:1": ("王", "票")}
+    figs = {"9:1:1": {"v": "figure"}}
+    skipped = {"24:5:19b": {"event": "e1", "ts": "t", "prev": "朱"}}
+    notes = C.unlanded_notes(cells, want, figs, hc, skipped)
+    assert len(notes) == 3
+    assert notes[0].startswith("24:5:19b 现行人裁是人跳过")
+    assert notes[1].startswith("188:5:13b 现行人裁是占位字「□」")
+    assert notes[2].startswith("7:1:1 现行没有生效的定字人裁")
+    # 不给 skipped（旧 cv）：跳过的格照旧报绑不上那句
+    assert C.unlanded_notes({"24:5:19b": "H1"}, {}, {}, {})[0].startswith("24:5:19b 现行没有生效的定字人裁")
+
+
+def test_current_human_passes_skipped_and_falls_back(monkeypatch):
+    """current_human 把 cv human_chars 的 skipped 按现格号（去册前缀）交出；cv 没有 skipped 参数就照旧调、留空。"""
+    import guji_manager._cv as cvmod
+
+    def hc_new(book, pages=None, by_u=False, skipped=None):
+        skipped["15:24:5:19b"] = {"event": "e1"}
+        skipped["16:1:1:1"] = {"event": "e2"}
+        return {"15:1:1:1": "王", "15:1:1:2": ""}
+
+    def hc_old(book, pages=None, by_u=False):
+        return {"15:1:1:1": "王"}
+
+    for fn, want_skip in ((hc_new, {"24:5:19b": {"event": "e1"}}), (hc_old, {})):
+        monkeypatch.setitem(vars(cvmod), "human_chars", fn)
+        sk: dict = {}
+        assert C.current_human("15", None, [24], skipped=sk) == {"1:1:1": "王"}
+        assert sk == want_skip
+
+
 def test_apply_edits_figure_blank_drops_marks():
     char = _char("亦天", {"1:1:1": {"lacuna": True, "guess_c": "亦", "zi": "x"}, "1:1:2": {"lacuna": True}})
     out = C.apply_edits(char, [("1:1:1", "亦", "□", f"票·{C.FIG_SRC}"), ("1:1:2", "天", "□", "票")])
