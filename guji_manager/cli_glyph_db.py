@@ -123,7 +123,7 @@ def cmd_glyph_db(args):
             raise SystemExit("mark-restored 要给 --specs 清单（tsv 带 instance_id 列，或一行一个实例）")
         rep = GR.run(args.specs, basis=args.basis, do_apply=args.apply, log=print)
         print(("✓ 已补 " if args.apply else "（只报告，没动）可补 ") + f"{rep['applied'] if args.apply else rep['ok']} 条，跳过 {rep['skipped']}，不合格 {len(rep['refused'])}"
-              + ("；接着 guji db push --dry-run 看一眼再推，推完读回" if args.apply and rep["applied"] else ""))
+              + ("；接着 guji db push --with-glyph --dry-run 看一眼再推（字形库账本缺省不推），推完读回" if args.apply and rep["applied"] else ""))
         if rep["refused"]:
             sys.exit(1)
         return

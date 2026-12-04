@@ -11,6 +11,8 @@
 ## [未发版]
 - PATCH（12-04，GM2，脉经 1:18:12 钉出「輕」「璧墨」）：`guji seg pin` 起稿时，本列在收尾 `alt_cols`（seed_admit／char_decide，退 align_ref）里就从备选切法那份（按 alt_id）起稿，并在「起稿自」里注明；原先只读主切法，钉上后整列 manual、备选列不再出，下游退回主切法格线（脉经 1 的 12:12、18:12 钉都中招）。已有 active 钉子的列照旧从钉子起稿。
 
+- PATCH（12-04，GM2，脉经 1:12 别名行）：身份账主行同一份切分重入账换了号时，旧别名行（alt_base/alt_cand）里主行已没有的 u 不再沿用、重登一行盖过（脉经 1:12 切回原切分后 alt_cand 仍指 1125/1126，uid verify 报「别名行有主行没有的 u」，12-04）；mark-restored／ai-audit 的提示改成 `db push --with-glyph`（字形库账本缺省不推）。
+
 - PATCH（12-04，CV0 cv 深度清理 B7，GM2 接）：cv `scripts/zhengli/` 整理脚本（22 个，`ensure_manager.py` 不带：manager 已装着，`zl.py` 去掉开工自检）和它们的测试（14 个 `test_zhengli_*`、`test_backfill_event_reason`，外加 cv `test_bench_decide_context` 里 wave_report 读 bench 结果的一条）搬进本仓 `tools/zhengli/`、`tests/tools/zhengli/`；读 cv 仓的东西（`doc/formats/samples`、`.venv`、git 版本号、`doc/exp`、cv `tests/helpers.py`）一律按 `open_guji_cv.cv_root.cv_root()` 找，同目录脚本按本目录找。`swap` 刷看板先找 `tools/zhengli/progress_report.py`，找不到再退回旧 cv 路径。`tests/from_cv` 4 个按路径读脚本的测试改指本仓。**须先于 cv 换转发脚本的 PR 合**。不改产物、不改指纹。
 - PATCH 收单：`--auto-h-batches` 也带 `H-web-` 网站人裁批（写事件那趟没落上的网站人裁一直留库里：史記 36:23:2:13 等 23 格、朱楓林集／脉经各十余格）；`GUJI_AUTO_H_SKIP_WEB=1` 退回旧行为。
 
