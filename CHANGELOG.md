@@ -6,6 +6,7 @@
 
 ## [0.7.93] - 测试中
 
+- PATCH（12-04，GM2，CV0 要）：`guji glyph-db stale` 旧键（`qiefen-*-evicted:v2:…`、`vol01:页:列:格`、`v1~r2~…`／`bare~r3~…`）解析成格号照常按账核，框没动的记 `old_key`，认不出的记 `old_key_unparsed`；新 `--rekey 清单.tsv`（只读）：建账框对该页现格算 IoU，恰好一格 ≥ 门槛的列目标 u／格（带库图尺寸偏差 size_diff），对不上的写 `.unmatched.tsv` 只打标记；硬条件还要目标格现行字（book-text 现行 char.json，按 u；`--book-text` 指检出）＝库图字，目标格没字记 `target_blank`、异字记 `char_diff`、取不到文本记 `no_text`（ZM 抽 20 条 9 条不对，12-04）。批量改键要总管出卡、用户批准。
 - PATCH（12-04，CV0 定进 rc）：`ruling_void --kind confirm` 把 actor=model 且 `payload.source` 属模型判断来源（auto／knn_infer／llm／vision）或 `level=machine` 的放行事件当**非人裁**，可直接撤（旧判据「非 ai 一律当人裁」把史記 SJ-backfill-r79、SJ-auto-backfill-1119 等自动回填挡在 `--approve-voids` 后面）；actor=user 的照旧走红线。只改撤销闸，不改任何读口与落定口径。
 - PATCH（12-04，CV0 定）：`ruling_void` 单次作废超过 100 格（去重格号）时，`--apply` 须带演练给的 `--confirm-bulk <格数-指纹>` 才实删，清单变一行令牌就失效；不超过 100 格照旧。
 - PATCH（12-04，GM2，全唐文 5,693 条悬空范本）：manager 里所有 `export_store`（`_cv._LOCAL` 指到 `ops/glyph_export.py`）导出后把数据目录原 exemplars.jsonl 里「实例不在本库、导出里也没有」的范本行原样并回。cv 重建时悬空范本不装（12-01 闸 b），原先拉库后本机任何回库／撤例／补备注一导出，`db push --with-glyph` 就会把中心库里这些行删掉（被缩水闸拦下）；只是原样过路，不复活已删的行，要删悬空范本仍走 `datastore.dangling_exemplars`。
