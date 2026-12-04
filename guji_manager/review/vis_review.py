@@ -85,32 +85,34 @@ def answers_to_events(rows: list[dict], *, batch: str, subclass: str, model: str
     return evs
 
 
-def _sheets(todo: list[dict], ws: str, text: str, out: Path, per: int = 10) -> list[Path]:
-    """格图＋参校字刻例＋库首位刻例 拼成对照图（取线上待审单的雪碧图）。没装 PIL、单子上没图的格跳过图。"""
+def _sheets(todo: list[dict], ws: str | None, text: str | None, out: Path, per: int = 10) -> list[Path]:
+    """格图＋参校字字形＋库首位字形 拼成对照图。格图由 cv 的 `patch_reader` 现切（整图坐标），字形由字体现渲；
+    没装 PIL、切不出的格跳过图。`ws`／`text` 保留只为兼容旧调用（不再取线上雪碧图）。"""
     try:
         from PIL import Image, ImageDraw, ImageFont
     except ImportError:
         print("没装 Pillow，不出对照图（todo.jsonl 照出）", file=sys.stderr)
         return []
     from .. import _cv
-    from ..pending_stats import load_db
-    lists, _, _ = load_db(ws, text, None)
-    need: dict[str, dict] = {}
+    from .glyph_render import renderer
+    render = renderer()
+    readers: dict = {}
+    ims: dict = {}
     for t in todo:
-        doc = lists.get(t["vol"]) or _by_number(lists, t["vol"]) or {}
-        c = next((x for x in doc.get("cells") or [] if x.get("cell") == t["cell"]), None)
-        if not c or not c.get("img"):
+        book = t["id"].split(":")[0]
+        rd = readers.get(book) or readers.setdefault(book, _cv.patch_reader(book))
+        f = rd(t["id"])
+        if not f:
             continue
-        sp = {s["name"]: s["sha256"] for s in doc.get("sprites") or []}
-        alts = [x for x in c.get("alt") or [] if x.get("c") == t["ref"]][:2] + [x for x in c.get("alt") or [] if x.get("c") == t["lib_top"]][:1]
-        t["_crops"] = [(c["img"], "")] + [(x["g"], f"{x['c']} {x.get('s', '')}") for x in alts if x.get("g")]
-        for g, _ in t["_crops"]:
-            need[g["s"]] = sp.get(g["s"])
-    cache = _cv.BlobCache()
-    cache.ensure(_cv.WorkerSource(), [s for s in need.values() if s], ext="webp")
+        crops = [(Image.open(f).convert("RGB"), "")]
+        for ch in (t.get("ref"), t.get("lib_top")):
+            g = render(ch) if (render and ch) else None
+            if g is not None:
+                crops.append((g.convert("RGB"), ch))
+        t["_crops"] = crops
     out.mkdir(parents=True, exist_ok=True)
     font = _cjk_font(ImageFont)
-    files, ims = [], {}
+    files = []
     rows = [t for t in todo if t.get("_crops")]
     for i in range(0, len(rows), per):
         chunk = rows[i:i + per]
@@ -118,12 +120,8 @@ def _sheets(todo: list[dict], ws: str, text: str, out: Path, per: int = 10) -> l
         dr = ImageDraw.Draw(S)
         for j, t in enumerate(chunk):
             y = j * 170
-            for k, (g, lab) in enumerate(t["_crops"]):
-                sha = need.get(g["s"])
-                if not sha:
-                    continue
-                im = ims.get(sha) or ims.setdefault(sha, Image.open(cache.path(sha)).convert("RGB"))
-                S.paste(im.crop((g["x"], g["y"], g["x"] + g["w"], g["y"] + g["h"])).resize((150, 150)), (k * 160, y))
+            for k, (im, lab) in enumerate(t["_crops"]):
+                S.paste(im.resize((150, 150)), (k * 160, y))
                 if lab:
                     dr.text((k * 160 + 2, y + 152), lab, fill="red", font=font)
             dr.text((5 * 160, y + 10), f"{i + j + 1}. {t['id']}", fill="black", font=font)
@@ -186,7 +184,7 @@ def main(argv=None) -> int:
             if getattr(w, "src", None):
                 t["ctx_src"] = w.src
         a.out.mkdir(parents=True, exist_ok=True)
-        sheets = _sheets(todo, a.ws, a.text, a.out / "sheets") if a.ws and a.text else []
+        sheets = _sheets(todo, a.ws, a.text, a.out / "sheets")
         (a.out / "todo.jsonl").write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in todo), encoding="utf-8")
         bad = sum(1 for t in todo if not t["window_ok"])
         print(f"{len(todo)} 格 → {a.out}/todo.jsonl（取不到窗口 {bad}），对照图 {len(sheets)} 张")

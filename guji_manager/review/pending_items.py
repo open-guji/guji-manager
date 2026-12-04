@@ -15,7 +15,7 @@ sync 按追加合并（`datastore.workcopy`），不会冲突。
 | `u` | 字格永久编号（册有字格身份账才有，T2 11-24）：重切、补删字后不变，reconcile 最先按它认 |
 | `fp` | 图块指纹：字块图（Step4 `char_patch`）的 sha1，同人裁锚的 `content_sha`；没有产物时为空 |
 | `state` | `open` 待审、`withdrawn` 人工撤下、`resolved` 已有人裁（留着显示结果）、`closed` 机器不再判待审 |
-| `doc` | 网站卡片要的全部字段（与 `pending.json` 的一格相同：`why`、候选、`img`、`note`、`prior`、`recheck`…） |
+| `doc` | 网站卡片要的全部字段（与 `pending.json` 的一格相同：`why`、候选、`note`、`prior`、`recheck`…） |
 | `src` | 谁开的（origin，不带批号）：`pipeline`／`human:<谁>`／`script:<名>`；历史行还有 `land:<书>`／`pack:<包>`／`rev:<批>`／`import:<rev>`，不改，读的时候都当机器出的 |
 | `ver`／`op`／`by`／`at`／`why` | 版本号与这次改动 |
 
@@ -204,10 +204,9 @@ class ItemStore:
         return self.put(r, op=op, by=by, why=why, doc=doc)
 
     def add(self, cell: str, doc: dict, *, by: str, src: str, why: str = "", fp: str = "", state: str = "open",
-            sprites: list[dict] | None = None, u: int | None = None) -> dict:
-        """加一条（人工复审格、撤库重审、点校等）。这格已有活条目就并进去（改字段、重新打开），不重复开。
-        `sprites`：这条自带的字块图（按内容寻址的单图，`[{name, sha256, md5, bytes}]`，第 2 步），导出时并进单头 `sprites[]`。"""
-        extra: dict = {"sprites": sprites} if sprites else {}
+            u: int | None = None) -> dict:
+        """加一条（人工复审格、撤库重审、点校等）。这格已有活条目就并进去（改字段、重新打开），不重复开。"""
+        extra: dict = {}
         if u is not None:
             extra["u"] = u
         cell = norm_cell(cell)
@@ -438,7 +437,7 @@ def rev_cell_map(store: ItemStore, rev: str) -> dict[str, str]:
 
 
 def export_sheet(store: ItemStore, head: dict | None = None) -> dict:
-    """条目 → 整张单形状的 dict（放行闸 `release_gates.sheet_from_items` 与测试用；网站已不读整张单）。单头（rev、cv_version、sprites、sent…）取 `head`，
+    """条目 → 整张单形状的 dict（放行闸 `release_gates.sheet_from_items` 与测试用；网站已不读整张单）。单头（rev、cv_version、sent…）取 `head`，
     `cells[]` 由条目现算（open 与 resolved），撤下的进 `withdrawn[]`。每格带 `id`、`ver`。"""
     doc = {k: v for k, v in (head or {}).items() if k not in _ITEM_KEYS}
     cells = []
@@ -449,13 +448,6 @@ def export_sheet(store: ItemStore, head: dict | None = None) -> dict:
         c.setdefault("review", "human" if r["state"] == "resolved" else "pending")
         cells.append(c)
     doc["cells"] = cells
-    # 条目自带的按内容寻址字块图（第 2 步）并进单头 sprites[]，网站发布时一并传
-    sp = {e["name"]: e for e in doc.get("sprites") or [] if isinstance(e, dict) and e.get("name")}
-    for r in store.by_state(*SHOWN, "withdrawn"):
-        for e in r.get("sprites") or []:
-            sp.setdefault(e["name"], e)
-    if sp:
-        doc["sprites"] = sorted(sp.values(), key=lambda e: e["name"])
     gone = [{"cell": r["cell"], **(r.get("doc") or {}), "id": r["id"], "ver": r["ver"],
              **({"u": r["u"]} if r.get("u") is not None else {}),
              "withdrawn": {"by": r.get("by", ""), "at": r.get("at", ""), "why": r.get("why", "")}}

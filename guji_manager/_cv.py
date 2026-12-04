@@ -23,6 +23,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "context_rank_mod": ("steps.context_rank", None),
     "ctx_fill_mod": ("clustering.ctx_fill", None),
     "pending_cells": ("feedback.pending_cells", "pending_cells"),   # 换包收尾：产物→待审格（cv #1835，GM4 11-24）
+    "patch_reader": ("feedback.pending_cells", "patch_reader"),   # 格号→字块图文件（整图坐标现切；看图对照图用）
     "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "groups_of": ("groups.registry", "groups_of"),
     "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups

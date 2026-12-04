@@ -109,27 +109,12 @@ def test_apply_seg_and_added_cells():
     assert out[1]["selfcheck_kind"] == "clipped" and tagged == 1
 
 
-def test_alt_glyph_images_content_addressed(tmp_path):
-    import numpy as np
+def test_strip_images_drops_img_ex_and_alt_glyph():
     from guji_manager import land_enrich as E
-    def render(ch):
-        a = np.full((256, 256), 255, dtype="uint8")
-        a[60:200, 60:200] = 0 if ch == "甲" else 128
-        return a
-    cells = [{"cell": "1:1:1", "alt": [{"c": "甲"}, {"c": "乙"}, {"c": "丙"}]}, {"cell": "2:2:2", "alt": [{"c": "甲", "g": {"s": "old"}}]}]
-    out, sprites = E.alt_glyph_images(cells, tmp_path, render=lambda ch: None if ch == "丙" else render(ch))
-    assert len(sprites) == 2 and all(s["name"].startswith("a") and (tmp_path / s["name"]).exists() for s in sprites)
-    assert out[0]["alt"][0]["g"]["s"] == out[1]["alt"][0]["g"]["s"]        # 同字同图
-    assert "g" not in out[0]["alt"][2]                                         # 没字形的不出图
-
-
-def test_attach_sprites_and_sheet_rev_unchanged(tmp_path):
-    st = _store(tmp_path, [{**_cell("1:1:1"), "img": {"s": "c1.webp"}}])
-    n = land.attach_sprites(st, [{"name": "c1.webp", "sha256": "ab", "md5": "cd", "bytes": 1}])
-    assert n == 1
-    head = {"rev": "001-r3", "cv_version": "0.9.0"}
-    sheet = P.export_sheet(st, head)
-    assert sheet["rev"] == "001-r3" and sheet["sprites"][0]["name"] == "c1.webp" and len(sheet["cells"]) == 1
+    cells = [{"cell": "1:1:1", "img": {"s": "c1"}, "ex": [{"s": "e"}], "alt": [{"c": "甲", "g": {"s": "a"}, "s": 0.5}]}]
+    out = E.strip_images(cells)
+    assert out == [{"cell": "1:1:1", "alt": [{"c": "甲", "s": 0.5}]}]
+    assert "img" in cells[0]                                                  # 不改入参
 
 
 def test_hand_added_cells_not_closed_and_detail(tmp_path):
@@ -189,7 +174,7 @@ def test_apply_changes_only_syncs_items_and_writes_no_sheet(tmp_path, monkeypatc
     P.reconcile(st, [_cell("1:1:1"), _cell("2:2:2")], src="seed")
     calls = []
     monkeypatch.setattr(land, "db_only", lambda ws, verb, paths, force=False: calls.append((verb, tuple(p.rsplit("/", 1)[-1] for p in paths))) or 0)
-    out = land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st, sprites=[], files_dir=None)
+    out = land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st)
     assert out["synced"] and out["cells"] == 2
     assert calls == [("sync", (items_p.name,))]
     assert not P.sheet_path(data, "t", "001").exists()
@@ -205,7 +190,7 @@ def test_apply_changes_sync_failure_keeps_marker(tmp_path, monkeypatch):
     P.reconcile(st, [_cell("1:1:1")], src="seed")
     monkeypatch.setattr(land, "db_only", lambda *a, **k: 1)
     with pytest.raises(SystemExit):
-        land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st, sprites=[], files_dir=None)
+        land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st)
     assert (tmp_path / "reports" / "vol01" / "_land" / "needs_sync.json").exists()
 
 
