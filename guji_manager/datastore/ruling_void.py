@@ -6,6 +6,12 @@
 - 选行：`--key 04:121:1:7b`（`target.key` 或 `payload.cell` 等于它）、`--u 04:25860`（`payload.u` 等于它、且格号册段＝04）；
   可多给。命中的行连同它的同源件一起删（`<id>` 与 `<id>~u` 互为同源：u 迁移抄的副本），否则另一份照样被采信。
   `--char 已`：只删裁定字是它的（防选错格）。
+- **撤 confirm 落定钉（2026-12-03 起，`--kind confirm --batch <批>`）**：命中 `feedback/events/<批>.jsonl` 里 kind=confirm 的行
+  （裁定字在 `payload.shape`；`--u` 也认 `target.anchor.u`；建议必给 `--batch`，防误伤别批）。**这是撤 confirm 的两种方式之一**：
+  ① 本入口：删库里原事件行＋整行留档进 `u_void`（`stream=events`，带 `event`，可恢复）；
+  ② 往 `u_void` 追加一条作废行、不动原事件（GM2 的写法，由读口按 void 行忽略）。
+  本入口用法：`python -m guji_manager.datastore.ruling_void --ws <工作区> --kind confirm --batch <批> --key <册:页:列:格> --by <谁> --reason "…"`（先演练，再加 `--apply`）；
+  注意：追加一条 `payload.v=skip` 的事件**不能**让旧 confirm 失效（`pending-settle` 仍按旧 confirm 结案）。
 - **红线**：缺省只作废模型裁定。命中人判的裁定（`glyph_audit.is_human_ctx_ruling`：actor=user／level=human／旧来路）时，
   演练给出这几行的指纹，实删要带 `--approve-voids <指纹>`（用户点头后），否则整次拒做，口径同推库人裁作废硬闸。
 - 留档：删掉的每一行原样记进 `feedback/lists/u_void/<册>.jsonl`（`kind=u_void`、`stream=rulings`、带 `id`／`key`／`u`、
@@ -24,6 +30,10 @@ import json
 from types import SimpleNamespace
 
 RULINGS = "feedback/rulings/"
+EVENTS = "feedback/events/"
+#: 可作废的事件类：ctx_ruling（读 feedback/rulings/）；confirm（读 feedback/events/，2026-12-03 加，只限 level=ai 的落定钉，
+#: 全唐文千/干 5 个 AI confirm 按 GM3 新口径要撤，没有「撤销标记」读口，只能删行；人裁照例走 --approve-voids）。
+KINDS = {"ctx_ruling": (RULINGS, "rulings"), "confirm": (EVENTS, "events")}
 U_VOID = "feedback/lists/u_void/"
 SIB = "~u"
 
@@ -48,6 +58,9 @@ def parse_u(s: str) -> tuple[str, int]:
 
 
 def is_human(d: dict) -> bool:
+    if d.get("kind") == "confirm":                       # 落定钉：以 event_level 为准，human 才要用户点头；level=ai 的可直接撤
+        from ..feedback.levels import event_level
+        return event_level(d) != "ai"                    # 非 ai（human／不算钉）一律按红线处理，宁严勿松
     from ..feedback.glyph_audit import is_human_ctx_ruling
     return is_human_ctx_ruling(SimpleNamespace(kind=d.get("kind"), actor=d.get("actor"), payload=d.get("payload"),
                                                batch=d.get("batch")))
@@ -69,24 +82,32 @@ def fingerprint(ws: str, rows: list[dict]) -> str:
     return h.hexdigest()[:16]
 
 
-def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None) -> dict:
+def _ch(d: dict) -> str | None:
+    """事件上的「裁定字」：ctx_ruling 在 payload.char；confirm 在 payload.shape（无则退 char）。"""
+    p = d.get("payload") or {}
+    return p.get("shape") or p.get("char") if d.get("kind") == "confirm" else p.get("char")
+
+
+def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind: str = "ctx_ruling",
+         batch: str | None = None) -> dict:
     """``files``：{工作区相对路径: 字节}（rulings/*.jsonl，可带 u_void/*.jsonl）。
     → {drop: [{path, id, key, u, char, model, human, event}], changed: {路径: 新字节}, unmatched: [...], wrong_char: [...]}。"""
     keys, us = set(keys), set(us)
+    prefix = KINDS[kind][0]
     parsed = []                                            # (path, 行号, dict)
     for path, b in sorted(files.items()):
-        if path.startswith(RULINGS) and path.endswith(".jsonl"):
+        if path.startswith(prefix) and path.endswith(".jsonl"):
             for i, ln in enumerate(b.decode("utf-8").split("\n")):
                 if ln.strip():
                     d = json.loads(ln)
-                    if d.get("kind") == "ctx_ruling":
+                    if d.get("kind") == kind and (batch is None or str(d.get("batch") or "").split("~", 1)[0] == batch):
                         parsed.append((path, i, d))
     hit = [x for x in parsed if _hit(x[2], keys, us)]
-    wrong = [x for x in hit if char is not None and (x[2].get("payload") or {}).get("char") != char]
+    wrong = [x for x in hit if char is not None and _ch(x[2]) != char]
     hit = [x for x in hit if x not in wrong]
     bases = {_base(x[2]["id"]) for x in hit}
     take = [x for x in parsed if _base(x[2]["id"]) in bases
-            and (char is None or (x[2].get("payload") or {}).get("char") == char)]
+            and (char is None or _ch(x[2]) == char)]
     found_k = {k for _, _, d in take for k in keys if k in ((d.get("target") or {}).get("key"), (d.get("payload") or {}).get("cell"))}
     found_u = {(_vol(_cell(d)) or (d.get("payload") or {}).get("book"), (d.get("payload") or {}).get("u")) for _, _, d in take}
     unmatched = sorted(k for k in keys if k not in found_k) + sorted(f"{v}:{n}" for v, n in us if (v, n) not in found_u)
@@ -95,17 +116,18 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None) -> di
     for path, i, d in take:
         drop_at.setdefault(path, set()).add(i)
         p = d.get("payload") or {}
-        rows.append({"path": path, "id": d["id"], "key": _cell(d), "u": p.get("u"), "char": p.get("char"),
+        rows.append({"path": path, "id": d["id"], "key": _cell(d), "u": p.get("u") if p.get("u") is not None else (d.get("target", {}).get("anchor") or {}).get("u"), "char": _ch(d),
                      "model": p.get("model"), "batch": d.get("batch"), "human": is_human(d), "event": d})
     changed = {}
     for path, idx in drop_at.items():
         lines = files[path].decode("utf-8").split("\n")
         changed[path] = "\n".join(x for i, x in enumerate(lines) if i not in idx).encode("utf-8")
     return {"drop": rows, "changed": changed, "unmatched": unmatched,
-            "wrong_char": [{"id": d["id"], "key": _cell(d), "char": (d.get("payload") or {}).get("char")} for _, _, d in wrong]}
+            "wrong_char": [{"id": d["id"], "key": _cell(d), "char": _ch(d)} for _, _, d in wrong]}
 
 
-def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: str, at: str) -> dict[str, bytes]:
+def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: str, at: str,
+                stream: str = "rulings") -> dict[str, bytes]:
     """留档：按册追加到 `feedback/lists/u_void/<册>.jsonl`（文件原有内容不动）。"""
     add: dict[str, list[str]] = {}
     for r in rows:
@@ -113,7 +135,7 @@ def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: s
         if not vol:
             raise SystemExit(f"{r['id']}：认不出册号，不知道留档记到哪个文件")
         add.setdefault(f"{U_VOID}{vol}.jsonl", []).append(json.dumps(
-            {"kind": "u_void", "book": vol, "stream": "rulings", "id": r["id"], "key": r["key"], "u": r["u"],
+            {"kind": "u_void", "book": vol, "stream": stream, "id": r["id"], "key": r["key"], "u": r["u"],
              "reason": reason, "at": at, "by": by, "via": "ruling_void", "event": r["event"]}, ensure_ascii=False))
     out = {}
     for path, lines in add.items():
@@ -148,7 +170,8 @@ def check_import(ir: dict, n_drop: int, n_files: int) -> None:
         raise SystemExit("差分超出预期，不写：" + "；".join(bad))
 
 
-def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]]) -> list[str]:
+def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]], kind: str = "ctx_ruling",
+                     batch: str | None = None) -> list[str]:
     conds, args = [], [ws]
     if keys:
         ph = ", ".join(["%s"] * len(keys))
@@ -157,8 +180,14 @@ def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]]) -
     if us:
         conds.append("json_extract(raw, '$.payload.u') IN (" + ", ".join(["%s"] * len(us)) + ")")
         args += [n for _, n in us]
-    cur.execute("SELECT DISTINCT src_path FROM events WHERE ws = %s AND kind = 'ctx_ruling' AND (" + " OR ".join(conds)
-                + ") ORDER BY src_path", args)
+    bsql = ""
+    if batch is not None:
+        bsql = " AND (batch = %s OR batch LIKE %s)"
+        args = [ws, kind] + args[1:] + [batch, batch + "~%"]
+    else:
+        args = [ws, kind] + args[1:]
+    cur.execute("SELECT DISTINCT src_path FROM events WHERE ws = %s AND kind = %s AND (" + " OR ".join(conds) + ")"
+                + bsql + " ORDER BY src_path", args)
     paths = [r[0] for r in cur.fetchall()]
     # 同源件（<批>.jsonl 与 <批>~u.jsonl）一起取，删的时候成对删
     more = set()
@@ -185,6 +214,9 @@ def main(argv=None) -> None:
     ap.add_argument("--ws", required=True, help="工作区 id（史記 988g3f0wsu）")
     ap.add_argument("--key", action="append", default=[], help="格号（target.key／payload.cell），可多给")
     ap.add_argument("--u", action="append", default=[], help="册:u（如 04:25860），可多给")
+    ap.add_argument("--kind", choices=sorted(KINDS), default="ctx_ruling",
+                    help="作废哪类事件：ctx_ruling（缺省，文意裁定）｜confirm（落定钉，只限 level=ai；人裁走 --approve-voids）")
+    ap.add_argument("--batch", default=None, help="只作废这个批次（`~` 前的根批次名；confirm 类建议必给，防误伤）")
     ap.add_argument("--char", default=None, help="只删裁定字是它的（防选错格）")
     ap.add_argument("--by", required=True, help="谁作废（记进留档）")
     ap.add_argument("--reason", required=True, help="作废原因（记进留档）")
@@ -198,7 +230,7 @@ def main(argv=None) -> None:
     ws = args.ws
     conn = connect()
     src = SqlSource(conn)
-    paths = _paths_with_hits(conn.cursor(), ws, args.key, us)
+    paths = _paths_with_hits(conn.cursor(), ws, args.key, us, args.kind, args.batch)
     conn.commit()
     rev = src.status()
     vols = {k.split(":", 1)[0] for k in args.key if ":" in k} | {v for v, _ in us}
@@ -208,7 +240,7 @@ def main(argv=None) -> None:
                         with_images=False)
         root = Path(tmp)
         files = {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
-    p = plan(files, args.key, us, args.char)
+    p = plan(files, args.key, us, args.char, args.kind, args.batch)
     human = [r for r in p["drop"] if r["human"]]
     fp = fingerprint(ws, human) if human else None
     approved = bool(human) and (args.approve_voids or os.environ.get(APPROVE_VOIDS_ENV, "")).strip() == fp
@@ -219,7 +251,7 @@ def main(argv=None) -> None:
         rep["refused"] = (f"命中 {len(human)} 条人判裁定：缺省只作废模型裁定。清单给用户看、点头后带 --approve-voids {fp} 再跑")
     if p["drop"] and not rep.get("refused"):
         aud = audit_files(files, p["drop"], by=args.by, reason=args.reason,
-                          at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+                          at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stream=KINDS[args.kind][1])
         changed = {**p["changed"], **aud}
         mine = set(changed)
         sc = scan_files([*((k, (lambda b=v: b)) for k, v in changed.items()),
