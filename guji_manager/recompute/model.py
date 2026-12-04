@@ -29,6 +29,11 @@ class Recipe:
     book_code: str | None = None      # k<N>@<sha>
     manager_min: str | None = None
     problems: list[str] = field(default_factory=list)   # 预检不过的理由；非空＝不交单
+    # —— 以下 W2 加（12-04，会话①；只增不改）——
+    pipeline: str | None = None       # 管线 id（照抄产出单；交单要它）
+    main_at: str | None = None        # 这个 main 指针的 UTC 时刻（20261202T193330Z）
+    versions: dict = field(default_factory=dict)        # 包 manifest 的 versions 原样
+    notes: list[str] = field(default_factory=list)      # 只提示、不挡交单
 
 
 @dataclass
