@@ -286,62 +286,14 @@ def anchor_reasons(cells: list[dict], export_char: Path, text_vdir: Path, chapte
         return json.loads(f.read_text(encoding="utf-8"))["cells"], n
 
 
-# ---- 6. alt 字形图按内容寻址 ----
-TILE, INK = 96, 0.80
-
-
-def _glyph_tile(img):
-    from PIL import Image
-    im = Image.fromarray(img).convert("L")
-    bbox = Image.eval(im, lambda v: 255 - v).getbbox()
-    if bbox:
-        im = im.crop(bbox)
-    k = TILE * INK / max(im.width, im.height)
-    im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
-    t = Image.new("L", (TILE, TILE), 255)
-    t.paste(im, ((TILE - im.width) // 2, (TILE - im.height) // 2))
-    return t
-
-
-def alt_glyph_images(cells: list[dict], out_dir: Path, render=None) -> tuple[list[dict], list[dict]]:
-    """每个相似字一张字体字形图（96×96 webp），文件名按内容寻址 ``a<sha256 前 16 位>.webp``；``alt[].g={s,x:0,y:0,w,h}``。
-    两套字体都没有的字不出图、去掉旧 ``g``。``render(ch)`` → 256² 灰度数组或 None（缺省用 cv 字体渲染，iming 优先、jigmo 兜底）。
-    返回 (新 cells, sprites[{name,sha256,md5,bytes}])。同一字只出一张。"""
-    import hashlib
-    import io
-    if render is None:
-        from ._cv import clustering_glyph_selfcheck as GS
-        rs = [r for r in (GS.font_renderer(f) for f in ("iming", "jigmo")) if r]
-        if not rs:
-            raise SystemExit("找不到 iming／jigmo 字体，出不了相似字字形图")
-
-        def render(ch, _rs=rs):
-            return next((im for im in (r.render(ch) for r in _rs) if im is not None), None)
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    made: dict[str, dict] = {}
-    sprites: dict[str, dict] = {}
+# ---- 6. 不再带单格图、例字、相似字字形图 ----
+def strip_images(cells: list[dict]) -> list[dict]:
+    """去掉卡片里的 ``img``（单格图）、``ex``（同字例子）和 ``alt[].g``（相似字字形图）。
+    2026-12-04 起网站不再用这些图（整页图＋坐标截取；扩展区字靠网页字体）；条目里原有的旧键也在这里清掉，下次 land 覆盖。"""
+    out = []
     for c in cells:
-        for x in c.get("alt") or ():
-            ch = x["c"]
-            if ch in made:
-                continue
-            img = render(ch)
-            if img is None:
-                made[ch] = None
-                continue
-            buf = io.BytesIO()
-            _glyph_tile(img).save(buf, "WEBP", quality=80)
-            raw = buf.getvalue()
-            sha = hashlib.sha256(raw).hexdigest()
-            name = f"a{sha[:16]}.webp"
-            (out_dir / name).write_bytes(raw)
-            made[ch] = {"s": name, "x": 0, "y": 0, "w": TILE, "h": TILE}
-            sprites[name] = {"name": name, "sha256": sha, "md5": hashlib.md5(raw).hexdigest(), "bytes": len(raw)}
-    new = []
-    for c in cells:
+        c = {k: v for k, v in c.items() if k not in ("img", "ex")}
         if c.get("alt"):
-            c = dict(c, alt=[{**x, "g": made[x["c"]]} if made.get(x["c"]) else {k: v for k, v in x.items() if k != "g"}
-                             for x in c["alt"]])
-        new.append(c)
-    return new, list(sprites.values())
+            c["alt"] = [{k: v for k, v in x.items() if k != "g"} for x in c["alt"]]
+        out.append(c)
+    return out

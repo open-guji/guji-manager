@@ -431,14 +431,72 @@ def protected_cells(old_char: dict, human: dict[str, str] | None, edits: list[di
     return prot, pre
 
 
+def _text_skip_gone_pages(book: str, new_char: dict) -> set[int]:
+    """本册 ``text_skip_pages`` 里、新 char 已没有的页（导出按配置跳过了，这几页整页离开文本）。"""
+    from ..text_skip import page_of, skip_pages
+    sp = set(skip_pages(book))
+    if not sp:
+        return set()
+    return sp - {page_of(a) for a, _ in _chars(new_char)}
+
+
+def _text_skip_off_new(book: str, prot_old: dict[str, str], new_char: dict) -> set[str]:
+    """受保护旧格里，落在本册 ``text_skip_pages`` 上、且新 char 已没有那一页的格号。"""
+    from ..text_skip import page_of
+    gone = _text_skip_gone_pages(book, new_char)
+    return {a for a in prot_old if page_of(a) in gone} if gone else set()
+
+
+def drop_on_pages(punct: dict | None, entity: dict | None, old_char: dict, pages: set[int]) -> list[tuple]:
+    """不出正文的页（``text_skip_pages``）整页离开文本：挂在这几页上的标点（句读、断段、标题…）与首或尾在这几页上的专名
+    连带删掉（就地改 punct／entity）。按 u 认格（旧 char），没 u 的按格位 key。
+    返回删掉的清单 [(层, 条目, 锚, 内容)]，给报告用；首尾都不在这几页、却整段跨过它们的专名不删，列为「跨页专名」交人看。"""
+    from ..formats.layer_u import entity_cells, punct_cell, u_to_a
+    from ..text_skip import page_of
+    if not pages:
+        return []
+    u2a = u_to_a(old_char)
+    out: list[tuple] = []
+    if punct:
+        keep = []
+        for i, p in enumerate(punct.get("punctuations") or []):
+            a = punct_cell(p, u2a) or p.get("anchor")
+            if page_of(a) in pages:
+                out.append(("punct", f"#{i}", a, f"{p.get('kind')}:{p.get('mark', '')}"))
+            else:
+                keep.append(p)
+        punct["punctuations"] = keep
+    if entity:
+        keep = []
+        lo, hi = min(pages), max(pages)
+        for x in entity.get("entities") or []:
+            s, e = entity_cells(x, u2a)
+            ps, pe = page_of(s), page_of(e)
+            if ps in pages or pe in pages:
+                out.append(("entity", str(x.get("id")), f"{s}–{e}", str(x.get("text", ""))))
+                continue
+            if ps is not None and pe is not None and ps < lo and pe > hi:
+                out.append(("entity-跨页专名", str(x.get("id")), f"{s}–{e}", str(x.get("text", ""))))
+            keep.append(x)
+        entity["entities"] = keep
+    return out
+
+
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
     """受保护的旧格经对照表换新格号；账不平的列成问题：旧格被「删」（新包里这块图没了）、落字≠人裁／手改字。
     返回 ({新格号: 字}, 问题)。落字在 merge 之后再核一遍（``ledger_check``）。"""
     o2n = {r["old"]: r["new"] for r in rows if r["old"] and r["new"]}
     gone = {r["old"] for r in rows if r["kind"] == "删"}
+    seen_old = {r["old"] for r in rows if r["old"]}
+    claimed = {r["new"] for r in rows if r["old"] and r["new"]}      # 已被某个旧格认走的新格号
+    new_keys = {a for a, _ in _chars(new_char)}
     out, probs = {}, []
     for a, c in prot_old.items():
-        if a in gone or a not in o2n:
+        # 旧 cord 里这格没有框（旧包排除过），对照表旧侧没有它：新包有同键格、且没被别的旧格认走，按同键认
+        # （ZM 11-12：殿本 vol02 125:8:7 於、98:4:17 此）。其余仍只走对照表，不按格号比。
+        if a not in seen_old and a in new_keys and a not in claimed:
+            out[a] = c
+        elif a in gone or a not in o2n:
             probs.append(f"{a}「{c}」（人裁／手改）在新包里没有对应格")
         else:
             out[o2n[a]] = c
@@ -685,6 +743,10 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if not norm:
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
     prot_old, human_pre = protected_cells(old["char"], human, edits, same)
+    skip = _text_skip_off_new(bk, prot_old, new_char)
+    if skip:          # 不出正文的页（册配置 text_skip_pages，#1763）：这几页整页离开文本，上面的人裁／手改不算丢（人裁事件不动）
+        prot_old = {a: c for a, c in prot_old.items() if a not in skip}
+        notes.append(f"不出正文的页上人裁／手改 {len(skip)} 格随页离开文本（人裁事件不动）：{sorted(skip)[:8]}")
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
     seats = blank_seat_cells(new_cord)
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats) if merge else {}
@@ -729,6 +791,14 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                          f"专名 text 跟改 {sync['entity']} 处")
         if sync["review"]:
             notes.append(f"专名含□待复核 {len(sync['review'])} 条：" + "；".join(f"{i} {t}" for i, t in sync["review"]))
+    skip_dropped = drop_on_pages(punct, entity, old["char"], _text_skip_gone_pages(bk, new_char))
+    if skip_dropped:      # 不出正文的页（#1763）：页上的标点、专名随页删（删前删后同口径比，守卫不报条数变）；清单写 text_skip_dropped_*.tsv
+        n_p = sum(1 for r in skip_dropped if r[0] == "punct")
+        n_e = sum(1 for r in skip_dropped if r[0] == "entity")
+        n_x = len(skip_dropped) - n_p - n_e
+        notes.append(f"不出正文的页上标点 {n_p} 处、专名 {n_e} 条随页删" + (f"；跨过这几页的专名 {n_x} 条没删，要人看" if n_x else ""))
+        (out_dir / f"text_skip_dropped_vol{vol:02d}.tsv").write_text(
+            "层\t条目\t锚\t内容\n" + "".join("\t".join(map(str, r)) + "\n" for r in skip_dropped), encoding="utf-8")
     res = remap_lib.run(ra, chapter, new_char, punct, entity, ra.load_cells(str(tsv)))
     from ..formats.layer_u import a_to_u, restamp_moved
     a2u = a_to_u(new_char)       # 新 char 上了 u：挪了锚点的条目把 u 跟到新格（punct／entity v0.4 以 u 为准，免得 key 与 u 打架）
@@ -765,7 +835,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             "notes": notes, "human_pre": human_pre, "protected": len(prot_new),
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
-            "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated}
+            "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated,
+            "text_skip_dropped": skip_dropped}
 
 
 _LACUNA_RE = re.compile(r"□→(.)")

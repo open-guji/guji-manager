@@ -127,3 +127,23 @@ def test_summary_text_has_no_jargon():
     from guji_manager.review.dian_trace import jargon_hits
     assert jargon_hits(d["why"]) == []
     assert jargon_hits(" ".join([d["ai"]["s"], d["ai"]["d"], json.dumps(d["ai"]["log"], ensure_ascii=False)])) == []
+
+
+def test_ai_block_nochar_and_ch():
+    tr = [{"level": "L3", "char": "", "nochar": True, "conf": "high", "status": "pending", "why": "框内只有墨污，无字", "s": "判无字·高"}]
+    d = summarize_trace(tr, ["日", "曰"], "pending")
+    assert d["ai"]["nochar"] is True and d["ai"]["c"] == "" and "char" not in d
+    assert summarize_trace([{"level": "L3", "char": "", "status": "unsure"}], ["日"], "unsure").get("ai") is None
+    rel = [{"level": "L3", "char": "曰", "conf": "high", "status": "released", "tier": "G", "ev": "vision", "s": "曰·高"}]
+    ai = summarize_trace(rel, ["日", "曰"], "released")["ai"]
+    assert ai["tier"] == "G" and ai["ev"] == "vision" and "nochar" not in ai
+
+
+def test_write_notes_nochar_and_ch():
+    import importlib.util, pathlib
+    p = pathlib.Path(__file__).parent.parent / "tools/dianjiao/write_notes.py"
+    sp = importlib.util.spec_from_file_location("wn2", p); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+    n = m.row_to_note({"册": "10", "u": "5", "AI判": "", "置信": "high", "状态": "pending", "无字": "是", "详情": "只有墨污"}, "L3", "m", "b")
+    assert n["trace"][0]["nochar"] is True
+    n = m.row_to_note({"册": "10", "u": "6", "AI判": "曰", "置信": "high", "状态": "released", "档位": "G", "证据": "vision"}, "L3", "m", "b", "ev1")
+    assert n["trace"][0]["tier"] == "G" and n["trace"][0]["ev"] == "vision"

@@ -447,12 +447,17 @@ def cmd_db(args) -> None:
                 with _pg_conn("main") as main, _pg_conn(args.args[1]) as exp:
                     res["copied"] = copy_workspaces(main, exp, sorted(set(wss)))
             elif res.get("empty"):
-                res["hint"] = "新分支是空库：加 -w <工作区> 或 --ws <工作区 id> 从 main 复制数据"
+                res["hint"] = "新分支是空库：加 -w <工作区> 或 --ws <工作区 id> 从 main 复制数据（--ws 可重复，如 --ws 99k3i35yww --ws corpus-base）"
+            elif wss:
+                # 已有的分支不补复制：分支上自己推过的 rev／import_id 会和 main 撞号。要多带工作区就删了重开，一次给齐 --ws。
+                res["hint"] = ("分支不是空库，没复制 --ws 的工作区；要多带工作区请 branch delete 后重开，"
+                               "一次给齐（--ws 可重复）")
             _print(res)
         elif op == "delete" and len(args.args) == 2:
             _print(src.delete_branch(args.args[1]))
         else:
-            raise SystemExit("用法：guji db branch list | create <exp/GUJI-号-说明> [--from-rev N] | delete <名>")
+            raise SystemExit("用法：guji db branch list | create <exp/GUJI-号-说明> [--ws <工作区 id>]...（--ws 可重复，一次带多个工作区）"
+                             " [--from-rev N] | delete <名>")
         return
 
     if args.action == "import":
@@ -519,7 +524,9 @@ def add_parser(sub) -> None:
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
     p.add_argument("--from-rev", type=int, default=None, help="branch create：从哪个 rev 开（D1 起停用）")
     p.add_argument("--ws", action="append", default=None, metavar="工作区 id",
-                   help="branch create：从 main 复制哪些工作区到新分支（可多次；-w 的工作区自动带上）；history：查哪个工作区")
+                   help="branch create：从 main 复制哪些工作区到新分支（可多次，一次带齐；-w 的工作区自动带上；只读借的库——借字形库、corpus-base、"
+                        "PUA 码表、配置组——不用复制，分支里没有时自动读 main；"
+                        "已建好的分支不补复制，要加工作区就删了重开）；history：查哪个工作区")
     p.add_argument("--tables", default=None,
                    help="history：查哪几张表的改动，逗号分隔（缺省 files,source_files；逐行表如 events 也可）")
     p.add_argument("--limit", type=int, default=200, help="history：每个文件最多列几条（新的在前）")

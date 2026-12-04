@@ -206,10 +206,10 @@ def products_of(ws: Path) -> Path:
 
 def cv_pending_cells(ws: Path, book: str, out_dir: Path, extra: list[str] | None = None) -> dict:
     """cv 的纯函数入口（cv #1835，经门面）：本机现成 products → 新待审格。只读，不碰中心库／R2／网站／book-text。
-    返回 ``{cells, fps, sprites, digest, …}``；每格一张按内容寻址的单格图（雪碧图坐标会挪，不能用）。"""
+    返回 ``{cells, fps, digest, …}``；不再出单格图（2026-12-04：网站用整页图＋坐标截取）。"""
     from ._cv import pending_cells
     out_dir.mkdir(parents=True, exist_ok=True)
-    return pending_cells(products_of(ws), book, extra=extra or (), images=True, out_dir=out_dir)
+    return pending_cells(products_of(ws), book, extra=extra or (), images=False, out_dir=out_dir)
 
 
 def db_only(ws: Path, verb: str, paths: list[str], force: bool = False) -> int:
@@ -225,54 +225,11 @@ def db_only(ws: Path, verb: str, paths: list[str], force: bool = False) -> int:
     return subprocess.run(cmd, env={**os.environ, "GUJI_DB_NO_GLYPH": "1", "GUJI_WORKSPACE": str(ws)}).returncode
 
 
-def _sprite_names(doc: dict) -> set[str]:
-    names = set()
-    img = doc.get("img")
-    if isinstance(img, dict) and img.get("s"):
-        names.add(img["s"])
-    for x in doc.get("alt") or ():
-        g = x.get("g")
-        if isinstance(g, dict) and g.get("s"):
-            names.add(g["s"])
-    return names
+def apply_changes(ws: Path, book: str, *, data: Path, text_id: str, chapter: str, work: P.ItemStore, sync: bool = True) -> dict:
+    """有变的册落地：存条目 → 只推条目文件（``db sync --only``）。
 
-
-def attach_sprites(work: P.ItemStore, sprites: list[dict], by: str = "") -> int:
-    """条目 doc 里引用的单图（``img.s``、``alt[].g.s``）写进条目自己的 ``sprites``（导出时并进单头 ``sprites[]``，网站发布时传到 COS）。返回改了几条。"""
-    by_name = {e["name"]: e for e in sprites}
-    n = 0
-    for r in list(work.items.values()):
-        if r["state"] not in ("open", "resolved"):
-            continue
-        want = [by_name[x] for x in sorted(_sprite_names(r.get("doc") or {})) if x in by_name]
-        have = {e["name"] for e in r.get("sprites") or []}
-        if want and {e["name"] for e in want} != have:
-            work.put(r, op="machine:sprites", by=by, why="land", sprites=want)
-            n += 1
-    return n
-
-
-def upload_sprites(sprites: list[dict], files_dir: Path) -> dict:
-    """按 sha256 传进 R2 main 桶（已有的跳过）；任何一张没传成就抛错，不让单子在图缺着的情况下上线。"""
-    from .datastore.r2 import upload_files
-    ent = {e["sha256"]: Path(files_dir) / e["name"] for e in sprites if (Path(files_dir) / e["name"]).exists()}
-    if not ent:
-        return {}
-    stats = upload_files(ent, bucket="main", ext="webp")
-    bad = {k: v for k, v in stats.items() if k not in ("uploaded", "exists")}
-    if bad:
-        raise RuntimeError(f"单格图没传完：{bad}")
-    return stats
-
-
-def apply_changes(ws: Path, book: str, *, data: Path, text_id: str, chapter: str, work: P.ItemStore, sprites: list[dict],
-                  files_dir: Path | None, sync: bool = True) -> dict:
-    """有变的册落地：条目带上单图 → 传 R2 → 存条目 → 只推条目文件（``db sync --only``）。
-
-    不再导出整张单：网站由 Worker 直接读库里的条目现拼（``/v1/web/pending-doc``），单格图由 proofing-sync 按条目登记发 COS。"""
-    out: dict = {"sprites_attached": attach_sprites(work, sprites, os.environ.get("GUJI_ACTOR", ""))}
-    if files_dir and sprites:
-        out["uploaded"] = upload_sprites(sprites, files_dir)
+    不再导出整张单：网站由 Worker 直接读库里的条目现拼（``/v1/web/pending-doc``）；不再传单格图（2026-12-04）。"""
+    out: dict = {}
     out["written"] = work.save()
     out["cells"] = len(work.by_state(*P.SHOWN))
     if sync:
@@ -337,7 +294,7 @@ APPLY_READY = not _E.PENDING_STEPS   # 卡片字段还有没并进 doc 的步（
 
 
 def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, apply: bool, by: str,
-         digest: str | None = None, pull: bool = False, files_dir: Path | None = None, sync: bool = True,
+         digest: str | None = None, pull: bool = False, sync: bool = True,
          human: set[str] | None = None) -> dict:
     """一册收尾。``res`` 是 cv ``pending_cells`` 的返回（或 ``{"cells": [...], "fps": {...}}``）。
     ``digest`` 与上次落定相同 → 整册跳过（不用对账）。"""
@@ -355,6 +312,12 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     if pull and db_only(ws, "pull", [items_rel, "feedback/events/"] if human is not None else [items_rel]):
         print(f"⚠ {book} 条目文件没拉成（--only {items_rel}）：按本机现有的对账", file=sys.stderr)
     store = P.ItemStore.open(data, text_id, chapter)
+    skipped: list[str] = []
+    if res and res.get("cells"):        # 册配置 text_skip_pages（重装重复页等）：这几页不出待审（GM2 12-04，#1763）
+        from .text_skip import drop_cells, skip_pages
+        kept, skipped = drop_cells(res["cells"], skip_pages(book))
+        if skipped:
+            res = {**res, "cells": kept}
     deducted: list[str] = []
     if human is not None and res and res.get("cells"):
         from .u_stamp import u_map_lenient
@@ -369,7 +332,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     base = P.ItemStore(store.path, store.text_id, store.chapter)
     base.items = copy.deepcopy(store.items)
     restored = repair_reopened(base, by)
-    plan = plan_book(base, keep_old_alt(store, res["cells"]), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us)
+    plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us)
     structural = [k for k in STRUCTURAL if plan[k]]
     alt_chg = alt_changed(store, plan["_store"], plan["改"])      # 相似字（alt）空→有、或变了：要写，别当「只是 doc 噪声」
     if alt_chg:
@@ -379,7 +342,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
     out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
-           "doc_only": [] if structural else plan["改"]}
+           "doc_only": [] if structural else plan["改"], "text_skipped": skipped}
     if apply:
         if not APPLY_READY:
             raise SystemExit("✗ --apply 暂不开放：卡片字段还有没并进条目 doc 的步（见 land_enrich.PENDING_STEPS）")
@@ -391,7 +354,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
                 if not G.allowed():
                     raise SystemExit(f"✗ {book} " + G.message(bad))
             out.update(apply_changes(ws, book, data=data, text_id=text_id, chapter=chapter, work=plan["_store"],
-                                     sprites=list((res or {}).get("sprites") or []), files_dir=files_dir, sync=sync))
+                                     sync=sync))
         f = landed_path(ws, book)
         atomic_write(f, json.dumps({"digest": digest, "pack": current_main(ws, book), "at": P.now()}))
     return out
@@ -605,7 +568,7 @@ def hand_without_alt(ws: Path, book: str, text_id: str, chapter: str) -> list[st
 
 def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
     """取新待审格并按 CV4 的次序并成完整条目 doc：pending_cells（带复审格、自检要放上单的格）→ 卡片字段 → 复审 → 自检
-    → 待审原因 → 锚点原因 → 相似字字形图（按内容寻址）。返回 (res, 单图所在目录)。"""
+    → 待审原因 → 锚点原因。返回 (res, 输出目录)。"""
     from .swap import chapter_of
     out_dir = ws / "reports" / book / "_land"
     products = products_of(ws)
@@ -643,11 +606,11 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
         print(f"  {book} 送审原因对账：cv 直写 {stat['cv_written']} 格，与 manager 反推不同 {stat['differ']} 格（{out_dir / 'pending-reason-diff.tsv'}）", file=sys.stderr)
     if a.export_char and a.text_vdir:
         cells, _ = _E.anchor_reasons(cells, Path(a.export_char), Path(a.text_vdir), chapter_of(book))
-    cells, alt_sprites = _E.alt_glyph_images(cells, out_dir)
+    cells = _E.strip_images(cells)
     # digest 纳入并好的 doc（卡片、相似字、成因…）：只看 cv 的格号＋图指纹，audit alt 补跑后会被误判「同上次」整册跳过
     import hashlib
     digest = hashlib.sha1((str(res.get("digest")) + json.dumps(cells, ensure_ascii=False, sort_keys=True)).encode()).hexdigest()
-    return {**res, "cells": cells, "digest": digest, "sprites": list(res.get("sprites") or []) + alt_sprites}, out_dir
+    return {**res, "cells": cells, "digest": digest}, out_dir
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
@@ -666,7 +629,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--text", action="store_true", help="对账后算 book-text 计划：包放行字与 book-text dev 逐格比（只读，出 reports/<册>/_land/text-plan.tsv）")
     p.add_argument("--text-apply", action="store_true", help="计划里有字要改的册写回 book-text（独立 worktree、local_check、推 dev；1.x 开 PR）；隐含 --text")
     p.add_argument("--book-text", help="book-text 仓目录（--text 用）")
-    p.add_argument("--only-pages", help="--text／--text-apply 只看这几页（如 176、47,80、10-12；一次一册）：范围外整页按 book-text 现行，包与文本的其余差异不落")
+    p.add_argument("--only-pages", help="--text／--text-apply 只看这几页或这几列（如 176、47,80、10-12；页:列 如 12:12,54:6、12:3-5；一次一册）：范围外的页和列按 book-text 现行，包与文本的其余差异不落")
     p.add_argument("--clean-products", action="store_true", help="每册收完连 products/<册>（取来的包产物）也清；只在确认包已存 R2（★main）时用")
     p.add_argument("--disk-report", action="store_true", help="只列工作区／数据目录／book-text 各项占多大、哪些能删，不动任何东西")
     p.add_argument("--keep-files", action="store_true", help="每册收完不清 _packs／导出／单格图（缺省清，盘紧的执行机用）")
@@ -705,7 +668,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
     if not a.book_text:
         raise SystemExit("✗ --text 要 --book-text <book-text 仓>")
     by = {r["book"]: r for r in results}
-    pages = T.parse_pages(a.only_pages) if getattr(a, "only_pages", None) else None
+    pages = T.parse_scope(a.only_pages) if getattr(a, "only_pages", None) else None
     if pages and len(books) != 1:
         raise SystemExit("✗ --only-pages 一次只对一册")
     for b in books:
@@ -714,7 +677,8 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
         exp = T.refresh_export(ws, b, chapter=ch, book_text=Path(a.book_text), text_id=a.text_id)
         if pages:
             exp = T.restrict_export(exp, book_text=Path(a.book_text), text_id=a.text_id, chapter=ch, pages=pages)
-            print(f"{b}\ttext\t只看第 {sorted(pages)} 页：范围外整页按 book-text 现行（--only-pages）")
+            desc = "、".join(f"{p}" if c is None else f"{p}:{','.join(map(str, sorted(c)))}" for p, c in sorted(pages.items()))
+            print(f"{b}\ttext\t只看 {desc}（页或页:列）：范围外按 book-text 现行（--only-pages）")
         plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp)
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}
@@ -782,23 +746,22 @@ def cmd_land(a) -> int:
     by = os.environ.get("GUJI_ACTOR", "")
     results = []
     for b in books:
-        files_dir = None
         if a.pending_json:
             doc = json.loads(Path(a.pending_json).read_text(encoding="utf-8"))
             res = doc if isinstance(doc, dict) else {"cells": doc}
         else:
-            res, files_dir = prepare(ws, b, a)
+            res, _ = prepare(ws, b, a)
         if not (a.pending_json or a.no_human_deduct):
             warm_if_cold(ws, b)                   # 算人裁（human_cells）要字块图：缓存空先并行预热
         r = land(ws, b, text_id=a.text_id, chapter=chapter_of(b), res=res, apply=a.apply, by=by, digest=res.get("digest"),
-                 pull=not a.no_pull and not a.pending_json, files_dir=files_dir if not a.pending_json else None,
+                 pull=not a.no_pull and not a.pending_json,
                  human=None if (a.pending_json or a.no_human_deduct) else human_cells(ws, b))
         results.append(r)
         if not a.keep_files and (a.apply or not r["changed"]) and not (a.text or a.text_apply):
             freed = clean_book(ws, b, a.clean_products)         # 写文本那步还要用导出，开了 --text 的整趟结束后再清
             if freed > 0.01:
                 print(f"  {b} 清理释放 {freed:.2f} GB", file=sys.stderr)
-        print(f"{b}\t{'有变' if r['changed'] else '没变'}\t{r['summary']}\t明细 {r.get('detail', '')}" + (f"\t按人裁扣掉 {len(r['deducted'])} 格 {r['deducted'][:5]}" if r.get("deducted") else "") + (f"\t已写 {r.get('written', 0)} 行" if a.apply else ""))
+        print(f"{b}\t{'有变' if r['changed'] else '没变'}\t{r['summary']}\t明细 {r.get('detail', '')}" + (f"\t按人裁扣掉 {len(r['deducted'])} 格 {r['deducted'][:5]}" if r.get("deducted") else "") + (f"\t不出正文的页上 {len(r['text_skipped'])} 格不出待审 {r['text_skipped'][:5]}" if r.get("text_skipped") else "") + (f"\t已写 {r.get('written', 0)} 行" if a.apply else ""))
     if (a.text or a.text_apply) and not a.pending_json:
         text_step(ws, a, books, results)
         if not a.keep_files and a.apply:

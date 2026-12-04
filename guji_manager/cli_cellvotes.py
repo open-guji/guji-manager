@@ -79,6 +79,10 @@ def _item_votes(args) -> tuple[list[dict], str]:
         out.append({**v, "a": it["cell"], "rev": args.rev, "item": it["id"],
                     "vote_rev": v.get("rev") or args.rev, "vote_a": v.get("a") or it["cell"]})
     args._item_lost = lost
+    rw = _released_wrong_votes(args, chap) if _live(args) else []
+    out += rw
+    args._n_item_raw += len(rw)
+    where += f"；放行不一致票 {len(rw)} 条" if rw else ""
     return out, f"{where}：条目票 {len(out)} 条" + (f"（{lost} 条找不到条目，丢掉）" if lost else "")
 
 
@@ -225,6 +229,8 @@ def _route(t, out: Path, rev: str) -> dict:
             structure.append((d.a, "破损/无整页坐标", shown, note))
         elif v == "not_a_char":
             exclude.append(d.a)
+        elif v == "nochar_ack":
+            structure.append((d.a, "判无字人确认（结案、不写文本、不排除；2b 补空位钉候选）", shown, note))
     for a, why in t.skipped:
         if "看不出" in why:                    # 与已有人裁一致等跳过项不进清单（那是重跑 draft 时的幂等）
             structure.append((a, "看不出/错位：" + why, "", ""))
@@ -293,6 +299,41 @@ def _load_old_sheet_discard(site_book: str | None) -> set[tuple]:
         return out
     except OSError:
         return set()
+
+
+def _rw_rows(args) -> list[dict]:
+    """收件箱里本书的 released_wrong 行（缓存在 args 上，与 ``_inbox_rows`` 同法）。"""
+    rows = getattr(args, "_rw_rows", None)
+    if rows is None:
+        from .feedback import web_inbox as WI
+        try:
+            rows, _ = WI.fetch("released_wrong", args.site_book, token_env=getattr(args, "inbox_token_env", None))
+        except SystemExit as e:
+            # Worker 还没认 kind=released_wrong 时回 HTTP 400（12-04 殿本 21–25 册收单因此整条挂掉）：当没有这类票；别的错照抛
+            if "HTTP 400" not in str(e):
+                raise
+            print("（Worker 暂不认 kind=released_wrong（HTTP 400），本趟按没有放行不一致票处理）")
+            rows = []
+        args._rw_rows = rows
+    return rows
+
+
+def _released_wrong_votes(args, chap: str) -> list[dict]:
+    """网站「与 AI 放行不一致」票（web_inbox kind=released_wrong，无条目；Book 12-04 定稿字段表，Web PR#1000）：
+    字段 book、vol、a、u、choice（char／ai_confirm_none／released_unsure）、chosen_char（给字时）、note、ts、voter。
+    转成同条目票一样的票（带 u、``released_wrong``）：u 优先、a 与 u 不一致以 u 为准，u 对不上的拒收（triage 里挂起）。
+    ``choice=none`` 一律不收（会删格），在 latest_votes 里丢弃计数。"""
+    from .feedback import web_inbox as WI
+    rows = _rw_rows(args)
+    out = []
+    for v in WI.by_value(rows):
+        if str(v.get("book") or "") != str(args.site_book) or str(v.get("vol") or "").zfill(3) != chap.zfill(3):
+            continue
+        out.append({**{k: v.get(k) for k in ("u", "choice", "ts", "voter", "note", "a")},
+                    "book": args.site_book, "rev": args.rev, "vote_rev": args.rev,
+                    **({"char": v["chosen_char"]} if v.get("chosen_char") else {}),
+                    "released_wrong": True})
+    return out
 
 
 def _split_old_sheet(book: str, rev: str, raw: list[dict], human: dict, items: dict | None = None, shown_now: dict | None = None,
@@ -409,11 +450,16 @@ def _ts_s(x) -> float:
 def _yield_to_newer_human(book: str, votes: list[dict], human: dict) -> tuple[list[dict], list[tuple]]:
     """「按新的判定结果走」（用户 11-23）：票比这格现行人裁**早**（票的时间 < 人裁事件时间），票让位，不写、不推翻，
     只列进 ``stale_votes.tsv``（旧单上较早的票最常见）。票比人裁晚才照常走（一致跳过／推翻）。
-    返回 (留下的票, [(格, 票, 票时间, 人裁事件, 人裁时间)])。"""
+    返回 (留下的票, [(格, 票, 票时间, 人裁事件, 人裁时间)])。
+
+    ``human`` 里每格最后一条钉可能是 AI 钉（``latest_human`` 口径＝人裁＋AI 钉）；AI 钉比票新也**不**让位
+    （confirm-ya-1128-a 的 AI 钉「柳」曾盖过更早的人裁票「栁」，落了 AI 字，12-04 修）。"""
+    from .feedback.levels import counts_as_human
     keep, out = [], []
     for v in votes:
         e = human.get(f"{book}:{v['a']}")
-        if e is not None and _ts_s(v.get("ts") or 0) < _ts_s(getattr(e, "ts", 0)):
+        # 人裁>AI（用户 11-26，QTW 总览 12-04 定栁/柳是 bug）：只有更新的**人裁**才让位；比票新的 AI 钉不让位，票照常走（一致跳过／推翻）
+        if e is not None and counts_as_human(e) and _ts_s(v.get("ts") or 0) < _ts_s(getattr(e, "ts", 0)):
             if v.get("choice") == "char" and v.get("char") and v["char"] == (getattr(e, "payload", None) or {}).get("shape"):
                 continue                                  # 票的字就是现行人裁的字（多半是这票自己落的）：不冲突，不报
             tag = v.get("choice", "") + (("=" + v["char"]) if v.get("char") else "")

@@ -15,6 +15,8 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
   8. summary.json：以上各项的结论与数，外加可复现用的中心库 rev、字形库刻例数指纹
   9. `--body`（缺省关）：按册配置 `page_kinds` 扣掉非正文页（roster 职名、table 表格、cover 书衣），
      另出正文口径 `pending_body`（正文格、正文待审、正文放行率、扣掉的页）；缺省口径 `pending` 一字不变（GM1／GM2 12-03，Book 定）
+  10. cells.tsv：逐格待审表，列与 `pending-stats` 的 cells.tsv 同名同义（vol、cell、pending_reason、key、conc、ref、top、tok…），
+     `guji start suggest --cells` 直接吃包口径（GM1 G1，Book 12-04 定）；开了 `--body` 时 kind 列标出非正文页
 
 只读：不推库、不标 main、不存包。
 
@@ -337,20 +339,64 @@ def body_counts(products: Path, book: str, nonbody: dict[str, str]) -> dict:
 
 
 # ── pending_reason 计数 ──
-def reason_counts(products: Path, book: str, ids: list[str]) -> list[dict]:
-    """这些待审格按出单判法（`review/reasons.reasons_for_pending`，带本机字形库算刻例数）的 pending_reason 计数。"""
+def reason_map(products: Path, book: str, ids: list[str]) -> dict[str, tuple]:
+    """这些待审格按出单判法（`review/reasons.reasons_for_pending`，带本机字形库算刻例数）→ {带册号的格号: (原因, 细节)}。"""
     from .review import reasons as R
-    from .review.pending_reason import specs
     try:
         from ._cv import glyph_db_path
         gdb = glyph_db_path()
     except Exception:  # noqa: BLE001 —— 没有工作区字形库就不判「刻例太少」
         gdb = None
-    doc = {"cells": [{"cell": i if i.startswith(f"{book}:") else f"{book}:{i}"} for i in ids]}
+    doc = {"cells": [{"cell": _full(book, i)} for i in ids]}
     got = R.reasons_for_pending(doc, products, book, glyph_db=gdb, suspect=False)
-    n = Counter(got.get(x["cell"], (R.R.UNKNOWN, ""))[0] for x in doc["cells"])
+    return {x["cell"]: got.get(x["cell"], (R.R.UNKNOWN, "")) for x in doc["cells"]}
+
+
+def _full(book: str, i: str) -> str:
+    return i if i.startswith(f"{book}:") else f"{book}:{i}"
+
+
+def reason_counts(products: Path, book: str, ids: list[str], got: dict | None = None) -> list[dict]:
+    """这些待审格的 pending_reason 计数（`got` 是已算好的 `reason_map`，不给就现算）。"""
+    from .review.pending_reason import specs
+    got = got if got is not None else reason_map(products, book, ids)
+    n = Counter(got[_full(book, i)][0] for i in ids)
     sp = specs()
     return [{"码": sp[r].code, "pending_reason": r.value, "格数": k} for r, k in sorted(n.items(), key=lambda kv: sp[kv[0]].code)]
+
+
+#: 逐格表的列，与 `guji feedback pending-stats` 的 cells.tsv 同名同义（GM1 G1 方案，Book 12-04 定），
+#: `guji start suggest --cells` 可以直接吃包口径。
+CELL_COLS = ["vol", "cell", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top",
+             "tok", "detail"]
+
+
+def cell_rows(book: str, facts: dict[str, dict], got: dict | None, lib: Counter | None = None,
+              codepoints: dict | None = None, nonbody: dict | None = None) -> list[dict]:
+    """包口径的逐格待审表：把候选包待审格（`pending_facts`）拼成待审单格的样子，交 `pending_stats.analyse` 分类，
+    列与 pending-stats 一致。格号去掉册号（同 pending-stats：册号在 vol 列）；`got` 为 None（原因码没算成）时 pending_reason 记 unknown。"""
+    from .pending_stats import analyse
+    cells = []
+    for i, f in facts.items():
+        r, d = (got or {}).get(_full(book, i), (None, ""))
+        cells.append({"cell": i.split(":", 1)[1] if i.startswith(f"{book}:") else i,
+                      "ref": f.get("ref") or None, "lib_top": [f["top"]] if f.get("top") else [],
+                      "why": [x for x in str(f.get("doubts") or "").split() if x],
+                      "pending_reason": getattr(r, "value", r) or None, "pending_reason_detail": d or ""})
+    lib_n = (lambda ch: lib.get(ch, 0)) if lib else None   # noqa: E731
+    return analyse({book: {"cells": cells}}, codepoints or {}, lib_n=lib_n, nonbody={book: nonbody} if nonbody else None)
+
+
+def ws_codepoints(ws: str | Path) -> dict:
+    """工作区 `config/codepoints.yaml`（db pull 后与中心库同份）→ {另一码位: 本书码位}；没有就空。"""
+    p = Path(ws) / "config" / "codepoints.yaml"
+    if not p.is_file():
+        return {}
+    import yaml
+    try:
+        return (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("codepoints") or {}
+    except yaml.YAMLError:
+        return {}
 
 
 def _write_tsv(path: Path, header: list[str], rows: list[dict]) -> None:
@@ -530,12 +576,24 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     rows = layer_rows(facts, cfg, lib)
     _write_tsv(out / "layers.tsv", ["cell", "层", "参校本", "库首位", "cov", "5b前三", "库例数", "疑问"], rows)
     by_layer = Counter(r["层"] for r in rows)
+    got = None
     try:
-        by_reason = reason_counts(pc_dir, book, list(facts))
+        got = reason_map(pc_dir, book, list(facts))
+        by_reason = reason_counts(pc_dir, book, list(facts), got)
         _write_tsv(out / "pending_by_reason.tsv", ["码", "pending_reason", "格数"], by_reason)
     except Exception as e:  # noqa: BLE001 —— 原因码是附带的，算不出不挡分层
         by_reason = None
         s["pending_reason_error"] = f"{type(e).__name__}: {e}"[:300]
+    try:                                # 逐格表（同 pending-stats cells.tsv，给 suggest --cells 吃包口径）；附带，算不出不挡
+        nb = None
+        if body:
+            try:
+                nb = nonbody_pages(book, None if body == "auto" else Path(body))[0]
+            except Exception:  # noqa: BLE001 —— 正文口径另在 pending_body 报错
+                nb = None
+        _write_tsv(out / "cells.tsv", CELL_COLS, cell_rows(book, facts, got, lib, ws_codepoints(ws), nb))
+    except Exception as e:  # noqa: BLE001
+        s["cells_error"] = f"{type(e).__name__}: {e}"[:300]
     s["pending"] = {"cells": n_cells, "total": len(rows), "by_layer": {k: by_layer.get(k, 0) for k in LAYERS},
                     "by_reason": by_reason}
     if body:

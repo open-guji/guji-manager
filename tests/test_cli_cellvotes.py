@@ -126,6 +126,7 @@ def _empty_args(tmp_path, monkeypatch, **kw):
 def test_draft_zero_votes_needs_allow_empty_and_full_site_read(tmp_path, monkeypatch):
     """零票（殿本 21–99 册旧单，ZM 11-18）：缺省照旧拒绝；--allow-empty 且网站按单版、按条目都读全为 0 才出空草稿。"""
     monkeypatch.setattr(C, "_inbox_rows", lambda args: [])
+    monkeypatch.setattr(C, "_rw_rows", lambda args: [])
     with pytest.raises(SystemExit, match="别拿空草稿"):
         C.cmd_draft(_empty_args(tmp_path, monkeypatch))
     args = _empty_args(tmp_path, monkeypatch, allow_empty=True)
@@ -142,6 +143,7 @@ def test_draft_allow_empty_refuses_file_or_lost_item_votes(tmp_path, monkeypatch
     with pytest.raises(SystemExit, match="只认 --from-inbox"):
         C.cmd_draft(_empty_args(tmp_path, monkeypatch, from_inbox=False, from_file=str(votes), allow_empty=True))
     # 网站上这一章有条目票、但条目找不到（丢掉）→ 可用票 0 条，也不算零票
+    monkeypatch.setattr(C, "_rw_rows", lambda args: [])
     monkeypatch.setattr(C, "_inbox_rows", lambda args: [{"seq": 1, "kind": "cellreview", "key": f"cr:i:{BOOK}:nope:v1", "book": BOOK, "ts": 0,
                                                          "value": {"vol": "004", "item": "nope", "choice": "char"}}])
     with pytest.raises(SystemExit, match="不是零票"):
@@ -223,6 +225,20 @@ def test_yield_to_newer_human_drops_older_votes():
     keep, stale = CVT._yield_to_newer_human("vol06", votes, human)
     assert [v["a"] for v in keep] == ["1:1:2", "1:1:3"]       # 1:1:1、1:1:4 让位
     assert [(s[0], s[1], s[3]) for s in stale] == [("1:1:1", "char=甲", "e1")]
+
+
+def test_yield_to_newer_human_ai_pin_does_not_yield():
+    """人裁>AI：比票新的 AI 钉不让位，票照常走（栁/柳：AI 钉 confirm-ya-1128-a 不得盖更早的人裁票）。"""
+    import types
+    from guji_manager import cli_cellvotes as CVT
+    ev = lambda i, ts, lv, sh="": types.SimpleNamespace(id=i, ts=ts, actor="model" if lv == "ai" else "user", batch="x", kind="confirm",  # noqa: E731
+                                                       payload={"shape": sh, "level": lv})
+    human = {"vol01:1:1:1": ev("ai1", "2026-11-28T04:20:11Z", "ai", "柳"), "vol01:1:1:2": ev("h2", "2026-11-28T04:20:11Z", "human", "柳")}
+    t_vote = 1795773000000      # 2026-11-27
+    votes = [{"a": "1:1:1", "choice": "char", "char": "栁", "ts": t_vote}, {"a": "1:1:2", "choice": "char", "char": "栁", "ts": t_vote}]
+    keep, stale = CVT._yield_to_newer_human("vol01", votes, human)
+    assert [v["a"] for v in keep] == ["1:1:1"]                 # AI 钉不让位，人裁让位
+    assert [(s[0], s[3]) for s in stale] == [("1:1:2", "h2")]
 
 
 def test_split_old_sheet_hollow_cell_is_not_a_mismatch():

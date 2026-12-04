@@ -340,7 +340,7 @@ def _reuse_home_data(m: dict, data: Path) -> Path | None:
     root = os.environ.get(REUSE_HOME_ENV)
     if not root or not m.get("ws"):
         return None
-    other = Path(root).expanduser() / str(m.get("branch") or "main") / str(m["ws"])
+    other = Path(root).expanduser() / str(m.get("branch") or "main").replace("/", "__") / str(m["ws"])
     try:
         if not other.is_dir() or other.resolve() == Path(data).resolve():
             return None
@@ -805,12 +805,31 @@ def borrow_dir_of_root(root_name: str, ws_dir: Path) -> Path:
     return resolve_borrow(root_name, ws_dir)
 
 
+def lender_source(src, ws: str, branch: str, bucket: str = "main"):
+    """只读借的工作区（借字形库、底库、PUA 码表、配置组）从哪读 → ``(src, bucket)``。
+
+    实验分支（D1 起是空的独立库）里没复制那个工作区时，改从 main 只读（图也从正式桶取），不用为了借库把整个
+    工作区复制进分支（12-04 CV3 为借全唐文字形库复制 995ejelvk0，跑近一小时后撞外键错）。分支里有就仍读分支。
+    只读副本的本机目录不变（仍按分支名放），只换数据来源。"""
+    if branch == "main" or not hasattr(src, "token") or not hasattr(src, "rows"):
+        return src, bucket
+    try:
+        on_branch = any(True for _ in src.rows("workspaces", ws=ws, cols=["ws"]))
+    except Exception:                                # noqa: BLE001 — 探不到就照旧读分支，不擅自换源
+        return src, bucket
+    if on_branch:
+        return src, bucket
+    print(f"ℹ 实验分支 {branch} 里没有 {ws}：只读借 main 上的（不随分支隔离；要固定版本请钉号）", file=sys.stderr)
+    return type(src)(url=getattr(src, "url", None), token=src.token, branch="main"), "main"
+
+
 def readonly_copy(src, name: str, branch: str, prefixes: tuple[str, ...], *, cache=None,
                   bucket: str = "main") -> tuple[int, bool]:
     """把中心库工作区 ``name`` 里 ``prefixes`` 下的文件拉成本机只读副本（``core.workspace.borrowed_root``）。
 
     副本旁 ``.borrowed-state.json`` 记拉到的 rev；库里那个工作区没新写入、要的目录都在就不重拉。
     返回 (rev, 这次是否重拉了)。借字形库（S4）和底库清单（S2）共用。"""
+    src, bucket = lender_source(src, name, branch, bucket)
     root = borrowed_root(name, branch)
     stf = root / BORROW_STATE
     st = json.loads(stf.read_text(encoding="utf-8")) if stf.exists() else None
@@ -879,6 +898,7 @@ def pinned_lender_copy(src, name: str, n: int, branch: str, *, cache=None, bucke
         except (OSError, ValueError):
             pass
     cache = cache or BlobCache()
+    src, bucket = lender_source(src, name, branch, bucket)
     tmp = root.parent / f".{name}@g{n}.pin.tmp"
     if tmp.exists():
         shutil.rmtree(tmp)

@@ -74,10 +74,11 @@ def _ts(x):
 
 
 def _book_id(run: dict) -> str | None:
-    """书 ID：工作区目录名 `<书ID>-…` 的前段（同 jobs.job.book_id 的口径），取不到回 None。"""
+    """书 ID：先认工作区 workspace.yaml 的 id，没有再取目录名 `<书ID>-…` 的前段，取不到回 None。"""
     import os
+    from ..review.pending_items import text_id_of_ws
     ws = os.environ.get("GUJI_WORKSPACE") or ""
-    head = Path(ws).name.split("-", 1)[0] if ws else ""
+    head = text_id_of_ws(ws) if ws else ""
     return head if len(head) == 10 else None
 
 

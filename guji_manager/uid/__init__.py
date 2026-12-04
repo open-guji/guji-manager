@@ -154,6 +154,7 @@ def alt_view_lines(led: Ledger, store, book: str, page: int, main: dict) -> list
     prev, pu = _prev_cells(main)
     out: list[dict] = []
     seen = {main.get("cells_sha")}
+    main_u = {int(u) for u in (main.get("map") or {}).values()}
     for view, cols in _alt_states(store, book, page, main.get("cells_sha")):
         with alt_override(book, page, cols):
             cut = source.from_products(store, book, page, with_chars=False)
@@ -161,8 +162,9 @@ def alt_view_lines(led: Ledger, store, book: str, page: int, main: dict) -> list
             continue
         seen.add(cut.cells_sha)
         hit = led.by_sha(page, cut.cells_sha)     # 已有同 sha 的别名行且指向同一主行就不再登记；旧的非别名行（早先按主切法入的账）
-        if hit is not None and hit.get("view") and hit.get("for_sha") == main.get("cells_sha"):   # u 可能已作废，照样登记新别名行盖过它
-            continue
+        if (hit is not None and hit.get("view") and hit.get("for_sha") == main.get("cells_sha")   # u 可能已作废，照样登记新别名行盖过它
+                and {int(u) for u in (hit.get("map") or {}).values()} <= main_u):
+            continue                              # 主行重入账换了号（脉经 1:12 切回原切分，1125/1126 记 gone，12-04）：旧别名行的 u 主行已没有，重登盖过它
         tmp = iter(range(-1, -10**9, -1))
         m = match_page(prev, pu, cut.cells, lambda: next(tmp))
         umap = {k: u for k, u in m.map.items() if u > 0}

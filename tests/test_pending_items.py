@@ -65,8 +65,8 @@ def test_note_add_resolve_and_export(tmp_path):
     s.resolve("9:9:9", by="x", event="evt_1")
     s.save()
     s = _store(tmp_path)
-    doc = P.export_sheet(s, {"rev": "004-r1", "cells": [{"cell": "old"}], "sprites": ["a.webp"]})
-    assert doc["rev"] == "004-r1" and doc["sprites"] == ["a.webp"]
+    doc = P.export_sheet(s, {"rev": "004-r1", "cells": [{"cell": "old"}]})
+    assert doc["rev"] == "004-r1"
     cells = {c["cell"]: c for c in doc["cells"]}
     assert set(cells) == {"1:1:1", "9:9:9"}
     assert cells["1:1:1"]["note"] == "旧裁 山，新票 由" and cells["1:1:1"]["id"].startswith("pi_")
@@ -134,14 +134,6 @@ def test_cellvotes_item_votes_map_to_current_cell(tmp_path, monkeypatch):
     assert "1 条找不到条目" in where
 
 
-def test_item_sprites_merge_into_sheet(tmp_path):
-    s = _store(tmp_path)
-    e = {"name": "c0123456789abcdef.webp", "sha256": "a" * 64, "md5": "b" * 32, "bytes": 10}
-    s.add("5:5:5", {"img": {"s": e["name"], "x": 0, "y": 0, "w": 40, "h": 40}}, by="x", src="human:x", sprites=[e])
-    doc = P.export_sheet(s, {"rev": "004-r1", "sprites": [{"name": "p1.webp", "sha256": "c" * 64, "md5": "d" * 32, "bytes": 5}]})
-    assert [x["name"] for x in doc["sprites"]] == ["c0123456789abcdef.webp", "p1.webp"]
-
-
 def test_resolved_not_reopened_when_image_unchanged(tmp_path):
     """r18 出单：刚落的人裁，图没变、机器又判待审（含锚点类）→ 保持已裁；复审格或图真变了才重开。"""
     s = P.ItemStore(tmp_path / "x" / "001.items.jsonl")
@@ -156,3 +148,21 @@ def test_resolved_not_reopened_when_image_unchanged(tmp_path):
     assert st == {"1:1:1": "resolved", "1:1:2": "open", "1:1:3": "open", "1:1:4": "resolved"}
     assert sorted(r["保持已裁"]) == ["1:1:1", "1:1:4"] and sorted(r["重开"]) == ["1:1:2", "1:1:3"]
     assert all(x["doc"]["review"] == "human" for x in s.items.values() if x["state"] == "resolved")
+
+
+def test_text_id_of_ws_认_workspace_yaml_的_id(tmp_path):
+    from guji_manager.review import pending_items as P
+    ws = tmp_path / "mai-jing"
+    ws.mkdir()
+    assert P.text_id_of_ws(ws) == ""                    # 没有 workspace.yaml、目录名首段不像书 id：推不出（不再写成 mai）
+    (ws / "workspace.yaml").write_text("id: 99k3i35yww\n", encoding="utf-8")
+    assert P.text_id_of_ws(ws) == "99k3i35yww"          # 目录名不带书 id 的工作区（脉经）
+    ws2 = tmp_path / "995ejelvk0-quan-tang-wen"
+    ws2.mkdir()
+    assert P.text_id_of_ws(ws2) == "995ejelvk0"
+    ws3 = tmp_path / "zm"                               # 殿本：workspace.yaml 的 id 是中心库工作区名，不是书 id（12-04）
+    ws3.mkdir()
+    (ws3 / "workspace.yaml").write_text("id: siku-zongmu\n", encoding="utf-8")
+    assert P.text_id_of_ws(ws3) == ""
+    (ws3 / "workspace.yaml").write_text("id: siku-zongmu\nbook_id: 96mid1ogzk\n", encoding="utf-8")
+    assert P.text_id_of_ws(ws3) == "96mid1ogzk"

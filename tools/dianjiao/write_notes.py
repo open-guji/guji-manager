@@ -9,6 +9,8 @@
   - 检索：检索记录，多条用「 ; 」分隔，每条「来源|结果|说明」，结果取 同字／异字／查无／取不到；
           浅层判没检索就留空（网站显示「无检索」）；**检索过的要写，包括没查到的**
   - 出处：URL 或本地文件，多条「 | 」分隔，每条「URL 原句前30字」
+  可选列：无字（填「是」＝AI 判这格没有字，AI判留空；网站 ai.nochar=true，人点确认后走 confirm 无字票）、
+          档位（只放行格填 A｜B｜G，网站 ai.tier；与 seed_admit 的 channel 不是一回事）、证据（vision｜search，网站 ai.ev）。
   兼容旧列「理由」＝详情。
   **一句话／详情／检索都是给用户看的：纯中文白话，不写 L2／L3、high／mid／low 等代号和英文**（写法见 wiki 第七节）；
   漏进来的会被自动换成白话，换不掉的（如 pending、found）直接报错。
@@ -59,6 +61,17 @@ def row_to_note(r: dict, level: str, model: str, batch: str, release_batch: str 
     bad = jargon_hits(" ".join([item["s"], item["why"], *(v for e in item["log"] for v in e.values())]))
     if bad:
         sys.exit(f"✗ u={r.get('u')} 摘要里还有内部代号或英文状态词 {bad}：给用户看的话要纯中文白话，见 wiki「AI分析两层做法与待审格摘要」第七节")
+    if (r.get("无字") or "").strip() in ("是", "1", "true", "True"):
+        if item["char"]:
+            sys.exit(f"✗ u={r.get('u')} 标了无字，AI判却写了「{item['char']}」：判无字时 AI判 留空")
+        item["nochar"] = True
+    if (r.get("档位") or "").strip():
+        ch = r["档位"].strip()
+        if ch not in ("A", "B", "G") or status != "released":
+            sys.exit(f"✗ u={r.get('u')} 档位只填 A／B／G，且只放行格（状态 released）才写，拿到 {ch!r}／{status!r}")
+        item["tier"] = ch
+    if (r.get("证据") or "").strip() in ("vision", "search"):
+        item["ev"] = r["证据"].strip()
     cands = [c for c in re.split(r"[/、,\s]+", r.get("候选") or "") if c]
     note = {"book": r["册"].strip(), "u": int(r["u"]), "cell": (r.get("格号") or "").strip() or None,
             "batch": batch, "trace": [item]}

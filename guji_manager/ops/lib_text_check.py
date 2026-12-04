@@ -343,7 +343,7 @@ def _to_review(rows: list[dict]) -> int:
     from ..review import pending_items as P
     ws = Path(workspace_root())
     data = Path(data_root(ws) or ws)
-    text_id = ws.name.split("-", 1)[0]
+    from ..online_lists import ident
     by = os.environ.get("GUJI_ACTOR", "") or "lib_text_check"
     n = 0
     by_book: dict[str, list[dict]] = collections.defaultdict(list)
@@ -351,7 +351,8 @@ def _to_review(rows: list[dict]) -> int:
         by_book[r["key"].split(":")[0]].append(r)
     for bk, rs in by_book.items():
         chapter = chapter_of(bk, None)
-        if not chapter:
+        text_id = ident(bk, str(ws))[0] or P.text_id_of_ws(ws)
+        if not chapter or not text_id:          # 推不出 10 位书 id 就不写（免得落到 pending//… 或错目录）
             continue
         store = P.ItemStore.open(data, text_id, chapter)
         for r in rs:

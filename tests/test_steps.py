@@ -37,8 +37,9 @@ def test_every_member_belongs_to_one_step_and_deleted_ones_are_gone():
     assert len(members) == len(set(members))
     for gone in ("deploy", "release", "batch", "label-batch", "cards", "store"):
         assert gone not in COMMANDS and gone not in steps.STEP_OF
-    manager_only = set(COMMANDS) - set(steps.STEPS) - {"db", "archive", "snap", "central-gc", "datastore"}
+    manager_only = set(COMMANDS) - set(steps.STEPS) - set(steps.PUBLIC)
     assert manager_only <= set(steps.STEP_OF), sorted(manager_only - set(steps.STEP_OF))
+    assert not set(steps.PUBLIC) & set(steps.STEP_OF)          # 公共命令不挂在哪一步
 
 
 def test_pipeline_with_text_id_lands_by_default():
@@ -51,3 +52,19 @@ def test_pipeline_with_text_id_lands_by_default():
 def test_pipeline_no_land_goes_to_cv():
     out = steps.route(["pipeline", "p", "vol01", "-w", "ws", "--text-id", "t", "--no-land"])
     assert out == ["pipeline", "p", "vol01", "-w", "ws"]
+
+
+def test_public_commands_keep_old_prefix_one_version(capsys):
+    """sheldon 12-03 17:35：uid／review-pages／events／bench／评测类归公共，pending-stats 挂第四步；旧前缀留一版并提示。"""
+    for c in ("uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold"):
+        assert c in steps.PUBLIC and c not in steps.STEP_OF
+    assert steps.STEP_OF["pending-stats"] == "feedback"
+    assert steps.route(["pipeline", "uid", "check-u", "042"]) == ["uid", "check-u", "042"]
+    assert "下一版起请写 `guji uid`" in capsys.readouterr().err
+    assert steps.route(["pipeline", "pending-stats"]) == ["pending-stats"]
+    assert "guji feedback pending-stats" in capsys.readouterr().err
+    assert steps.route(["feedback", "pending-stats", "--prev", "x"]) == ["pending-stats", "--prev", "x"]
+    assert capsys.readouterr().err == ""
+    with pytest.raises(SystemExit):
+        steps.route(["text", "uid", "show"])                   # 别的步前缀照旧拒
+    assert "直接 `guji uid`" in capsys.readouterr().err

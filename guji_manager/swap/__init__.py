@@ -334,19 +334,30 @@ def publish_batch(books: list[str], text_id: str, retries: int = 2) -> str:
     return concl
 
 
+def progress_script(cv: Path | None) -> Path | None:
+    """progress_report.py 在哪：先找本仓 `tools/zhengli/`（2026-12-04 从 cv `scripts/zhengli/` 搬来），
+    没有（manager 不是源码检出）再退回旧 cv 路径；过渡期两边都能跑。"""
+    for p in (Path(__file__).resolve().parents[2] / "tools" / "zhengli" / "progress_report.py",
+              cv / "scripts" / "zhengli" / "progress_report.py" if cv else None):
+        if p is not None and p.exists():
+            return p
+    return None
+
+
 def refresh_progress(books: list[str], text_id: str, cv: Path | None, state: dict) -> None:
     """换单后刷新后台「文本整理」看板（pending_review 等）。必须在 db sync 之后跑：对账前算的是旧单，
     读到的还是旧单（11-08 vol44 显示 377、实际 80）。失败要响，并记进 state，不能静默。"""
     cv = cv or (Path(os.environ["GUJI_CV"]) if os.environ.get("GUJI_CV") else None)
-    script = cv / "scripts" / "zhengli" / "progress_report.py" if cv else None
-    if not script or not script.exists():
+    script = progress_script(cv)
+    if not script:
         print(f"⚠ 看板没刷新：找不到 progress_report.py（cv={cv}），请手动 python progress_report.py --books {','.join(books)}", file=sys.stderr)
         for b in books:
             state["books"][b]["progress"] = "no-script"
         return
     for b in books:
         r = subprocess.run([sys.executable, str(script), "--books", b, "--text-id", text_id],
-                           capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(cv)})
+                           capture_output=True, text=True,
+                           env={**os.environ, "PYTHONPATH": str(cv)} if cv else None)
         ok = r.returncode == 0 and "已写 progress" in r.stdout
         state["books"][b]["progress"] = "ok" if ok else "failed"
         if not ok:

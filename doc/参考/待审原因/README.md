@@ -31,12 +31,12 @@
 1. **land 对账条目时**：`guji land`（经 cv `pending-cells`／`pending_list.py`）开／改条目，对每格调 `reasons_for_pending`，写进条目 `raw.doc.pending_reason`、`pending_reason_detail`（读该版产物包的 seed_admit、align_ref、glyph_match）；`pending_items.reason` 虚拟列就是它。
 2. **复审格**：机器推翻已落定裁定的格进复审（X03）；其余 `--recheck` 格是 X04。
 3. **补单**：同字对照自检（`seg_defect --gate`）补上的格带 `src: seg_selfcheck`，原因 S04。
-4. **回填**：老单、老事件用 cv `scripts/zhengli/backfill_pending_reason.py`、`backfill_event_reason.py` 补。
+4. **回填**：老单、老事件用 `tools/zhengli/backfill_pending_reason.py`、`backfill_event_reason.py` 补。
 5. **控制台卡片**：`review/cards.py` `stamp_cards`。
 
 ## 在哪里用到
 
-- **统计**：`guji pipeline pending-stats`（线上条目口径：读条目里写进去的值，判法改了要重新 land 才变；改名的旧值按 yaml `renamed` 换成新名计数。要看现行判法下的数，用 ★main 包现算，见 ai-team `三书待审原因统计/run3.py`）、`iterate round-report`（每轮报告）、ai-team `domain/CV/质检/三书待审原因统计/`（三套书 ★main 包口径）。
+- **统计**：`guji feedback pending-stats`（线上条目口径：读条目里写进去的值，判法改了要重新 land 才变；改名的旧值按 yaml `renamed` 换成新名计数。要看现行判法下的数，用 ★main 包现算，见 ai-team `三书待审原因统计/run3.py`）、`iterate round-report`（每轮报告）、ai-team `domain/CV/质检/三书待审原因统计/`（三套书 ★main 包口径）。
 - **分流**：`route`／`reviewer` 决定进大模型统一审（`llm_queue`）、算法、人审页还是留后；`iterate leverage` 按它排杠杆。
 - **人审页与网站**：网站卡片按 `ui`、`hint` 出形态和说明（kaiyuanguji-web、guji-console 的 `pendingReasons.ts` 是副本，改 yaml 后要用 `--json` 导出同步）。
 - **book-text**：11-09 起不录 `pending_reason`（只录首选字，待审的字和别的字看起来一样）；原因只在待审单里（中心库 → 网站）。三者分工见 [待审条目-裁定事件-book-text格子](../../00-总览/待审条目-裁定事件-book-text格子.md)。

@@ -30,6 +30,9 @@ def _commands(cell: str) -> list[tuple[str, str]]:
             assert "脚本" in cell, f"脚本 {span} 要标「脚本」，别当命令写"
             continue
         toks = span.split()
+        if toks[0] == "guji" and toks[1] in steps.PUBLIC:
+            out.append(("public", toks[1]))           # 公共命令写 `guji <命令>`，不加步前缀
+            continue
         if toks[0] == "guji":
             step, toks = toks[1], toks[2:]
             assert step in steps.STEPS, f"{span}：{step} 不是步名"
@@ -51,6 +54,6 @@ def test_readme_commands_belong_to_their_step():
         cmds = _commands(cell)
         assert cmds, f"{sub} 命令列是空的"
         for step, cmd in cmds:
-            if steps.STEP_OF.get(cmd) != step:
+            if step != "public" and steps.STEP_OF.get(cmd) != step:
                 bad.append(f"{sub}: guji {step} {cmd}（实属 {steps.STEP_OF.get(cmd, '无')}）")
     assert not bad, "README 小步表命令与 guji <步> commands 对不上：\n" + "\n".join(bad)

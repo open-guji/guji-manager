@@ -23,10 +23,13 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "context_rank_mod": ("steps.context_rank", None),
     "ctx_fill_mod": ("clustering.ctx_fill", None),
     "pending_cells": ("feedback.pending_cells", "pending_cells"),   # 换包收尾：产物→待审格（cv #1835，GM4 11-24）
+    "patch_reader": ("feedback.pending_cells", "patch_reader"),   # 格号→字块图文件（整图坐标现切；看图对照图用）
     "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "groups_of": ("groups.registry", "groups_of"),
     "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups
     "wenyi_no_human_groups": ("groups.wenyi", "no_human_groups"),   # 拿不准也不出人工页的组（cv #2291，11-30，己已巳）
+    "wenyi_groups_for": ("groups.wenyi", "wenyi_groups_for"),   # 按书取混用字组（cv #2613，12-04 混用字组 v2）：review-pages --book/--series
+    "wenyi_mixed_pairs_for": ("groups.wenyi", "mixed_pairs_for"),   # 这本书的放行 A 档字对（cv #2613；派生 A 档另行）
     # opinions（P2 搬来）
     "data_home": ("core.workspace", "data_home"),
     "central_data_dir": ("core.workspace", "central_data_dir"),
@@ -495,6 +498,8 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     # 写入以字格永久编号 u 为准（11-25）：append 前盖 u，册有账写不出 u 整批报错
     "EventLog": ("u_stamp", "EventLog"),
     "RulingLog": ("u_stamp", "RulingLog"),
+    # 导出字形库账本保住悬空范本行（12-04 全唐文 5,693 条）：包 cv export_store，见 ops/glyph_export.py
+    "export_store": ("ops.glyph_export", "export_store"),
     # 第 5 步排版输出：cv 原 report/ 的汇总与比对（2026-11-23 搬来）
     "write_diff_strips": ("output.strips", "write_diff_strips"),
     "write_variant_thumbs": ("output.strips", "write_variant_thumbs"),

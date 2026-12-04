@@ -109,27 +109,12 @@ def test_apply_seg_and_added_cells():
     assert out[1]["selfcheck_kind"] == "clipped" and tagged == 1
 
 
-def test_alt_glyph_images_content_addressed(tmp_path):
-    import numpy as np
+def test_strip_images_drops_img_ex_and_alt_glyph():
     from guji_manager import land_enrich as E
-    def render(ch):
-        a = np.full((256, 256), 255, dtype="uint8")
-        a[60:200, 60:200] = 0 if ch == "甲" else 128
-        return a
-    cells = [{"cell": "1:1:1", "alt": [{"c": "甲"}, {"c": "乙"}, {"c": "丙"}]}, {"cell": "2:2:2", "alt": [{"c": "甲", "g": {"s": "old"}}]}]
-    out, sprites = E.alt_glyph_images(cells, tmp_path, render=lambda ch: None if ch == "丙" else render(ch))
-    assert len(sprites) == 2 and all(s["name"].startswith("a") and (tmp_path / s["name"]).exists() for s in sprites)
-    assert out[0]["alt"][0]["g"]["s"] == out[1]["alt"][0]["g"]["s"]        # 同字同图
-    assert "g" not in out[0]["alt"][2]                                         # 没字形的不出图
-
-
-def test_attach_sprites_and_sheet_rev_unchanged(tmp_path):
-    st = _store(tmp_path, [{**_cell("1:1:1"), "img": {"s": "c1.webp"}}])
-    n = land.attach_sprites(st, [{"name": "c1.webp", "sha256": "ab", "md5": "cd", "bytes": 1}])
-    assert n == 1
-    head = {"rev": "001-r3", "cv_version": "0.9.0"}
-    sheet = P.export_sheet(st, head)
-    assert sheet["rev"] == "001-r3" and sheet["sprites"][0]["name"] == "c1.webp" and len(sheet["cells"]) == 1
+    cells = [{"cell": "1:1:1", "img": {"s": "c1"}, "ex": [{"s": "e"}], "alt": [{"c": "甲", "g": {"s": "a"}, "s": 0.5}]}]
+    out = E.strip_images(cells)
+    assert out == [{"cell": "1:1:1", "alt": [{"c": "甲", "s": 0.5}]}]
+    assert "img" in cells[0]                                                  # 不改入参
 
 
 def test_hand_added_cells_not_closed_and_detail(tmp_path):
@@ -189,7 +174,7 @@ def test_apply_changes_only_syncs_items_and_writes_no_sheet(tmp_path, monkeypatc
     P.reconcile(st, [_cell("1:1:1"), _cell("2:2:2")], src="seed")
     calls = []
     monkeypatch.setattr(land, "db_only", lambda ws, verb, paths, force=False: calls.append((verb, tuple(p.rsplit("/", 1)[-1] for p in paths))) or 0)
-    out = land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st, sprites=[], files_dir=None)
+    out = land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st)
     assert out["synced"] and out["cells"] == 2
     assert calls == [("sync", (items_p.name,))]
     assert not P.sheet_path(data, "t", "001").exists()
@@ -205,7 +190,7 @@ def test_apply_changes_sync_failure_keeps_marker(tmp_path, monkeypatch):
     P.reconcile(st, [_cell("1:1:1")], src="seed")
     monkeypatch.setattr(land, "db_only", lambda *a, **k: 1)
     with pytest.raises(SystemExit):
-        land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st, sprites=[], files_dir=None)
+        land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st)
     assert (tmp_path / "reports" / "vol01" / "_land" / "needs_sync.json").exists()
 
 
@@ -740,3 +725,75 @@ def test_parse_pages():
     assert T.parse_pages("176") == {176}
     assert T.parse_pages("47,80") == {47, 80}
     assert T.parse_pages("10-12，15") == {10, 11, 12, 15}
+
+
+def _cols_doc(pages):
+    """{页: {列: [(格, 字, u)]}} → char、cord（cord 格平铺、列框、记号带 col）。"""
+    ch = {"version": "1", "u_max": 0, "pages": [{"page": p, "columns": [{"col": c, "cells": [{"a": a, "c": z, "u": u} for a, z, u in cs]}
+                                                                        for c, cs in cols.items()]} for p, cols in pages.items()]}
+    cd = {"pages": [{"page": p, "columns": [{"col": c, "box": [c, 0, 1, 9]} for c in cols],
+                     "cells": [{"a": a, "box": [c, 0, 1, 1]} for c, cs in cols.items() for a, _, _ in cs],
+                     "marks": [{"kind": "seal", "col": c, "box": [c, 0, 1, 1]} for c in cols]} for p, cols in pages.items()]}
+    return ch, cd
+
+
+def _restrict(tmp_path, monkeypatch, old, new, scope, retired=()):
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old_ch, old_cd = _cols_doc(old)
+    new_ch, new_cd = _cols_doc(new)
+    new_ch["u_retired"] = [{"u": u, "gone": True} for u in retired]
+    exp = tmp_path / "exp"
+    exp.mkdir(exist_ok=True)
+    (exp / "001.char.json").write_text(json.dumps(new_ch), encoding="utf-8")
+    (exp / "001.cord.json").write_text(json.dumps(new_cd), encoding="utf-8")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    (tmp_path / "bt" / "t").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old_ch if rel.endswith(".char.json") else old_cd)
+    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="t", chapter="001", pages=T.parse_scope(scope))
+    return (json.loads((out / "001.char.json").read_text(encoding="utf-8")),
+            json.loads((out / "001.cord.json").read_text(encoding="utf-8")))
+
+
+def test_restrict_export_page_cols(tmp_path, monkeypatch):
+    """--only-pages 12:2（GM2 12-04，脉经局部落钉）：这页只有第 2 列取包（重切多出一格），第 1 列和别页按 book-text 现行。"""
+    from guji_manager.swap import booktext as B
+    old = {12: {1: [("12:1:1", "升", 1)], 2: [("12:2:1", "之", 2)]}, 13: {1: [("13:1:1", "甲", 3)]}}
+    new = {12: {1: [("12:1:1", "𦫵", 1)], 2: [("12:2:1", "之", 2), ("12:2:2", "在", 5)]}, 13: {1: [("13:1:1", "乙", 3)]}}
+    ch, cd = _restrict(tmp_path, monkeypatch, old, new, "12:2", retired=(9,))
+    assert {a: x["c"] for a, x in B._chars(ch)} == {"12:1:1": "升", "12:2:1": "之", "12:2:2": "在", "13:1:1": "甲"}
+    assert [c["col"] for c in ch["pages"][0]["columns"]] == [1, 2]
+    pg = cd["pages"][0]
+    assert [x["a"] for x in pg["cells"]] == ["12:1:1", "12:2:1", "12:2:2"]
+    assert [c["col"] for c in pg["columns"]] == [1, 2] and [m["col"] for m in pg["marks"]] == [1, 2]
+    assert ch["u_max"] == 5 and [r["u"] for r in ch["u_retired"]] == [9]
+
+
+def test_restrict_export_cols_keep_descending_order(tmp_path, monkeypatch):
+    from guji_manager.swap import booktext as B
+    old = {1: {3: [("1:3:1", "甲", 1)], 2: [("1:2:1", "乙", 2)], 1: [("1:1:1", "丙", 3)]}}
+    new = {1: {3: [("1:3:1", "丁", 1)], 2: [("1:2:1", "戊", 2)], 1: [("1:1:1", "己", 3)]}}
+    ch, cd = _restrict(tmp_path, monkeypatch, old, new, "1:2")
+    assert [a for a, _ in B._chars(ch)] == ["1:3:1", "1:2:1", "1:1:1"]
+    assert {a: x["c"] for a, x in B._chars(ch)} == {"1:3:1": "甲", "1:2:1": "戊", "1:1:1": "丙"}
+    assert [x["a"] for x in cd["pages"][0]["cells"]] == ["1:3:1", "1:2:1", "1:1:1"]
+
+
+def test_restrict_export_cols_refuses_u_moved_out(tmp_path, monkeypatch):
+    """包把格从范围内列挪到范围外列（或反之）：拼出来 u 重复或丢，停。"""
+    import pytest
+    old = {1: {1: [("1:1:1", "甲", 1)], 2: [("1:2:1", "乙", 2), ("1:2:2", "丙", 3)]}}
+    moved_in = {1: {1: [("1:1:1", "甲", 1)], 2: [("1:2:1", "乙", 2), ("1:2:2", "丙", 3), ("1:2:3", "甲", 1)]}}
+    with pytest.raises(SystemExit, match="u1"):
+        _restrict(tmp_path, monkeypatch, old, moved_in, "1:2")
+    moved_out = {1: {1: [("1:1:1", "甲", 1), ("1:1:2", "丙", 3)], 2: [("1:2:1", "乙", 2)]}}
+    with pytest.raises(SystemExit, match="u3"):
+        _restrict(tmp_path, monkeypatch, old, moved_out, "1:2")
+
+
+def test_parse_scope():
+    from guji_manager import land_text as T
+    assert T.parse_scope("12:12，13:8,54:6") == {12: {12}, 13: {8}, 54: {6}}
+    assert T.parse_scope("10-11,12:3-4,12:7") == {10: None, 11: None, 12: {3, 4, 7}}
+    assert T.parse_scope("12:3,12") == {12: None}
+    assert T.parse_pages("12:3,47") == {12, 47}

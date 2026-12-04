@@ -749,6 +749,8 @@ class Job:
                 data={"by_layer": s["pending"]["by_layer"], "total": s["pending"]["total"],
                       "text": text(out / "pending_by_reason.tsv")})
         self.db(S.add_result, self.id, self.aid, "output", "pending_layers", data={"text": text(out / "layers.tsv", 400_000)})
+        if (out / "cells.tsv").is_file():                  # 逐格待审表（同 pending-stats cells.tsv，suggest --cells 用）
+            self.db(S.add_result, self.id, self.aid, "output", "pending_cells", data={"text": text(out / "cells.tsv", 800_000)})
         line = verdict_line(s)
         self.db(S.add_result, self.id, self.aid, "output", "roundcheck", data={"summary": s, "line": line})
         self.ev(line)

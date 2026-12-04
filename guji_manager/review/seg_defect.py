@@ -43,7 +43,7 @@ seed_admit／align_ref 产物与字块缓存，把疑似切坏的格列成表，
 **出单自检（B1③，A20／A31 11-05 定）**：`--gate` 只出同字对照命中的两类（`clipped`、`frame_residue`，特征以「同字」起头），
 就是出单时要把已放行格改送人审的那批；`book_flags()` 是它的整册入口，`republish prep` 先跑它出
 `<工作区>/reports/<册>/_publish/<rev>/seg_selfcheck.tsv`（旁边 `.meta.json` 记 manager 版本、参数、读过的各页
-seed_admit／cell_shrink 产物指纹），cv `scripts/zhengli/pending_list.py --seg-flags` 读。哪些书开、书级阈值在
+seed_admit／cell_shrink 产物指纹），`tools/zhengli/pending_list.py --seg-flags` 读。哪些书开、书级阈值在
 `SELFCHECK_BOOKS`（按 book-text 条目 id），不写册配置。不在任何 Step 的 code_deps 里，不动产物指纹。
 """
 from __future__ import annotations
@@ -537,16 +537,8 @@ def book_id_of(workspace) -> str:
 
     史記 r58/r59（A22 11-13，台账 R012）：任务机上的工作区目录名认不出 id 时，`SELFCHECK_BOOKS` 查不到史記，
     seg check 退回殿本口径（clip_edge_ink 0），写本长笔伸出格全报成 CLIP——15 册殿本口径 clipped 54 列、史記口径 2 列。"""
-    ws = Path(workspace).resolve()
-    try:
-        import yaml
-        d = yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}
-        bid = str(d.get("id") or "").strip()
-        if bid in SELFCHECK_BOOKS:
-            return bid
-    except Exception:  # noqa: BLE001 —— 没有或读不了 workspace.yaml，照旧按目录名
-        pass
-    return ws.name.split("-", 1)[0]
+    from .pending_items import text_id_of_ws
+    return text_id_of_ws(Path(workspace).resolve())
 
 
 def book_opts(book_id: str) -> dict | None:

@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-KINDS = ("cellreview", "charfix", "thread", "feedback")
+KINDS = ("cellreview", "charfix", "thread", "feedback", "released_wrong")
 TOKEN_ENVS = ("GUJI_DATA_TOKEN", "GUJI_DATA_TOKEN_PROD", "GUJI_DATA_TOKEN_READ")   # 缺省；实际以 databases.toml [webinbox] 为准
 PAGE = 500
 RETRIES = 6          # 5xx／超时重试次数（含首次），间隔 RETRY_WAIT×第几次 秒
@@ -117,6 +117,11 @@ def item_votes(rows: list[dict], book: str) -> list[dict]:
     """按条目记的票（``cr:i:<书>:``），同 ``/api/cellreview?items=1&book=``。"""
     pre = f"cr:i:{book}:"
     return _sorted_values(rows, lambda k: k.startswith(pre))
+
+
+def by_value(rows: list[dict]) -> list[dict]:
+    """不看键前缀、取全部活行的值（released_wrong 这类无条目的票）。"""
+    return [r["value"] for r in live_rows(rows)]
 
 
 def fix_values(rows: list[dict]) -> list[dict]:

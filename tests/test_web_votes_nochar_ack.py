@@ -1,0 +1,61 @@
+"""Book 12-04 定稿字段表：判无字确认、放行不一致票（GM4）。"""
+from guji_manager.feedback import web_votes as W
+from guji_manager.feedback.levels import SETTLED_VS
+
+
+def _v(a, choice, **kw):
+    return {"book": "B", "rev": "r", "a": a, "choice": choice, "voter": "member:1", "ts": 1, **kw}
+
+
+def test_payload_new_choices():
+    assert W.payload_of("ai_confirm_none") == {"v": "nochar_ack", "note": "ai_confirm"}
+    assert W.payload_of("released_unsure") == {"v": "release_withdraw"}
+    assert "nochar_ack" in SETTLED_VS and "release_withdraw" not in SETTLED_VS
+
+
+def test_none_rejected():
+    got, dropped = W.latest_votes([_v("1:1:1", "none")], "B", "r")
+    assert got == [] and any("none" in k for k in dropped)
+
+
+def test_nochar_ack_ready_and_withdraw_held():
+    t = W.triage([_v("1:1:1", "ai_confirm_none"), _v("1:1:2", "released_unsure")], "9", {})
+    by = {d.a: d for d in t.drafts}
+    assert by["1:1:1"].payload["v"] == "nochar_ack" and not by["1:1:1"].held
+    assert by["1:1:2"].kind == "withdraw" and by["1:1:2"].held
+
+
+def test_released_wrong_needs_u_binding():
+    t = W.triage([_v("1:1:3", "char", char="王", released_wrong=True, u=5)], "9", {})
+    assert t.drafts[0].held and t.drafts[0].kind == "moved"   # 册没有身份账 → u 核不了，拒收
+
+
+def test_released_wrong_rows_to_votes(monkeypatch):
+    import argparse
+    from guji_manager import cli_cellvotes as C
+    rows = [{"seq": 1, "kind": "released_wrong", "key": "rw:1", "book": "B", "ts": 1,
+             "value": {"book": "B", "vol": "4", "a": "3:2:1", "u": 77, "choice": "char", "chosen_char": "王",
+                       "note": "released_wrong", "ts": 5, "voter": "member:9"}},
+            {"seq": 2, "kind": "released_wrong", "key": "rw:2", "book": "B", "ts": 1,
+             "value": {"book": "B", "vol": "5", "a": "3:2:2", "u": 78, "choice": "ai_confirm_none", "voter": "member:9"}}]
+    monkeypatch.setattr(C, "_rw_rows", lambda args: rows)
+    out = C._released_wrong_votes(argparse.Namespace(site_book="B", rev="r"), "004")
+    assert len(out) == 1 and out[0]["u"] == 77 and out[0]["char"] == "王" and out[0]["released_wrong"]
+
+
+def test_rw_rows_tolerates_http_400(monkeypatch):
+    import argparse
+    from guji_manager import cli_cellvotes as C
+    from guji_manager.feedback import web_inbox as WI
+
+    def boom(*a, **k):
+        raise SystemExit("读网站收件箱失败：HTTP 400（x）")
+    monkeypatch.setattr(WI, "fetch", boom)
+    assert C._rw_rows(argparse.Namespace(site_book="B")) == []
+
+    def boom500(*a, **k):
+        raise SystemExit("读网站收件箱失败：HTTP 500（x）")
+    monkeypatch.setattr(WI, "fetch", boom500)
+    import pytest
+    with pytest.raises(SystemExit):
+        C._rw_rows(argparse.Namespace(site_book="B"))

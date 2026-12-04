@@ -175,3 +175,55 @@ def test_pins_lint_cli(tmp_path, capsys):
 def test_lint_item_bad_slot():
     it = {"expected": {"cells": [{"slot": "x", "x0": 0, "x1": 1, "y0": 0, "y1": 1}]}}
     assert sp.lint_item(it)[0]
+
+
+def test_kind_edit():
+    """CV0 12-04：seg pin --kind 改格种类，不再手改分片。"""
+    cells = _col((0, 100), (100, 200), (200, 300)) + _jz(4, 300, 350)
+    out = sp.apply_edit(cells, ("kind", "2=blank"), CX)
+    assert [c["kind"] for c in out] == ["char", "blank", "char", "jiazhu_a", "jiazhu_b"]
+    assert [c["kind"] for c in sp.apply_edit(out, ("kind", "2=char"), CX)][1] == "char"
+    out = sp.apply_edit(cells, ("kind", "1-3=blank"), CX)
+    assert [c["kind"] for c in out][:3] == ["blank"] * 3
+    out = sp.apply_edit(cells, ("kind", "4a=blank"), CX)
+    assert [(c["sub"], c["kind"]) for c in out if c["slot"] == 4] == [("a", "blank"), ("b", "jiazhu_b")]
+    back = sp.apply_edit(out, ("kind", "4a=jiazhu"), CX)
+    assert [c["kind"] for c in back if c["slot"] == 4] == ["jiazhu_a", "jiazhu_b"]
+    out = sp.apply_edit(cells, ("kind", "4=blank"), CX)
+    assert [c["kind"] for c in out if c["slot"] == 4] == ["blank", "blank"]
+    assert out[3]["sub"] == "a"                                  # 半边照留
+    for bad in ("2=jiazhu", "4a=char", "1a=blank", "2=foo", "2", "9=blank"):
+        with pytest.raises(sp.PinError):
+            sp.apply_edit(cells, ("kind", bad), CX)
+
+
+def _cc(col, spans, alt_id=None):
+    from types import SimpleNamespace as N
+    cells = [N(slot=i, sub=None, kind="char", x0=2.0, x1=98.0, y0=float(a), y1=float(b)) for i, (a, b) in enumerate(spans, 1)]
+    return N(col=col, cells=cells, content_x=(2.0, 98.0), alt_id=alt_id)
+
+
+class _Store:
+    def __init__(self, root, pc):
+        self.root, self.pc = root, pc
+
+    def read(self, book, step, key, kind):
+        return self.pc
+
+    def path(self, book, step, key):
+        return self.root / step / f"{key}.json"
+
+
+def test_draft_from_alt_when_decide_picked_alt(tmp_path, monkeypatch):
+    """收尾挑了备选切法的列：从备选那份起稿（脉经 1:18:12，主切法起稿把 1a/1b 并成整字读「輕」，GM2 12-04）。"""
+    import json
+    from types import SimpleNamespace as N
+    monkeypatch.setattr(sp, "items_path", lambda: tmp_path / "none.jsonl")
+    pc = N(columns=[_cc(12, [(0, 100), (100, 200)])], alt_columns=[_cc(12, [(0, 60), (60, 130), (130, 200)], "a1")])
+    st = _Store(tmp_path, pc)
+    d, _ = sp.draft_from_data("1", 18, 12, store=st)
+    assert len(d.cells) == 2 and d.source == "row_segment"               # 收尾没挑备选：主切法
+    (tmp_path / "seed_admit").mkdir()
+    (tmp_path / "seed_admit" / "p0018.json").write_text(json.dumps({"seed_admit": {"alt_cols": [12]}}), encoding="utf-8")
+    d, _ = sp.draft_from_data("1", 18, 12, store=st)
+    assert [c["y1"] for c in d.cells] == [60, 130, 200] and "备选" in d.source
