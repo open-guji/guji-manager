@@ -22,6 +22,7 @@ import collections
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -480,6 +481,8 @@ def run_all(job: PlannedJob, candidate_label: str, job_id: int, *, rc_job: int |
     from .. import seg_pin as sp
     from .._cv import ProductStore
     vol, pages = job.vol, sorted(job.pages)
+    if ws is not None:     # 钉子账、身份账、推库演练都按工作区读（同 round_check.run）
+        os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
     if rc is None and rc_job is not None:
         rc = roundcheck_summary(rc_job)
     tmp = None
