@@ -1,5 +1,4 @@
-"""S8 看图脚本（scripts/zhengli/s8_vision.py）：简表 → jsonl 的校验与回填。联系页出图需要真书产物，归手工验收，不进单测。"""
-from cv_paths import CV_REPO  # cv 仓根（本测试从 cv tests/ 搬来）
+"""S8 看图脚本（tools/zhengli/s8_vision.py）：简表 → jsonl 的校验与回填。联系页出图需要真书产物，归手工验收，不进单测。"""
 import importlib.util
 import json
 import sys
@@ -7,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-HERE = CV_REPO / "scripts" / "zhengli"
+HERE = Path(__file__).resolve().parents[2] / "tools" / "zhengli"  # 12-04 从 cv scripts/zhengli/ 搬来
 sys.path.insert(0, str(HERE))
 spec = importlib.util.spec_from_file_location("s8_vision", HERE / "s8_vision.py")
 s8 = importlib.util.module_from_spec(spec)
