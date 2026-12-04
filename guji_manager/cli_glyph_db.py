@@ -127,6 +127,20 @@ def cmd_glyph_db(args):
         if rep["refused"]:
             sys.exit(1)
         return
+    if args.action == "rekey-list":     # 按批准的逐实例清单改刻例键（ops/glyph_rekey_list.py；殿本 12-04）
+        from .ops import glyph_rekey_list as GK
+        if not args.specs:
+            raise SystemExit("rekey-list 要给 --specs 批准清单（glyph-db stale --rekey 出的 tsv）")
+        rep = GK.run(args.specs, do_apply=args.apply, batch=args.limit, report=args.report, dedup=args.dedup, log=print)
+        print(json.dumps({k: rep.get(k) for k in ("rows", "todo", "done", "clash", "clash_by_class", "out_of_list", "applied", "dedup")},
+                         ensure_ascii=False))
+        if rep["clash"] and not args.dedup:
+            print(f"⚠ {rep['clash']} 条新键在库里已有实例（同格同字录了两遍），没改；用户批了去重再加 --dedup")
+        if args.apply and rep["applied"]:
+            print("✓ 已改，接着 guji db push --with-glyph --dry-run 看一眼再推（字形库账本缺省不推），推完读回")
+        if rep["refused"]:
+            sys.exit(1)
+        return
     if args.action == "stale":          # 重切后刻例图过期清单（ops/glyph_stale.py，只读）
         from .ops import glyph_stale as GS
         rep = GS.run(args.books, thr=args.iou, report=args.report, rekey=args.rekey, book_text=args.book_text, log=print)
@@ -335,7 +349,7 @@ def add_parser(sub) -> None:
     p.add_argument("action",
                    choices=["stats", "export", "rebuild",
                             "import-font", "drop-edition", "repair", "selfcheck",
-                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", "stale", *PIN_ACTIONS])
+                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", "stale", "rekey-list", *PIN_ACTIONS])
     p.add_argument("-w", "--workspace", default=None,
                    help="工作区仓根（含 books/、output/glyph.db）。同 v2 命令那个 -w：给了就覆盖"
                         "本次调用的 GUJI_WORKSPACE，不给就退回读环境变量。任务卡 #54 第13条：这个"
@@ -371,8 +385,9 @@ def add_parser(sub) -> None:
                         "（见 font_glyphs.VERTICAL_ROTATED_PUNCT）")
     p.add_argument("--charset", default=None,
                    help="字表文件（import-font 用，默认取 manifest 里的）")
+    p.add_argument("--dedup", action="store_true", help="rekey-list 用：同格撞键的按「一格一例」去重（留人裁／范本／现行键高者，见 ops/glyph_rekey_list.py；用户批了才加）")
     p.add_argument("--limit", type=int, default=None,
-                   help="只导前 N 个字（import-font 冒烟测试用）")
+                   help="rekey-list --apply 用：这次只改前 N 条待改的（分批，每批推完读回再跑下一批）；只导前 N 个字（import-font 冒烟测试用）")
     p.add_argument("--jobs", type=int, default=None,
                    help="并行进程数：import-font 渲染（缺省 1）；rebuild 算派生表示（缺省 CPU 数）。"
                         "渲染、归一、骨架、HOG 是纯 CPU，写库仍单线程，结果与单进程逐位相同")
@@ -409,7 +424,7 @@ def add_parser(sub) -> None:
     p.add_argument("--show-rows", action="store_true", help="rebind-audit 用：把非 keep 的行（ROW\\t动作\\t库例\\t册\\t字\\t键\\t绑到\\t状态\\t新例）打到输出里，任务库 command 单只留输出尾巴时用")
     p.add_argument("--include-rebind", action="store_true", help="rebind-audit --apply 用：也执行 rebind（缺省只执行 withdraw）")
     p.add_argument("--specs", default=None,
-                   help="keep-human 用：显式清单 jsonl（一行一个实例：relabel 带 char，evict 带 twin；最多 200 行）；mark-restored 用：tsv（instance_id 列）或一行一个实例")
+                   help="keep-human 用：显式清单 jsonl（一行一个实例：relabel 带 char，evict 带 twin；最多 200 行）；mark-restored 用：tsv（instance_id 列）或一行一个实例；rekey-list 用：批准清单 tsv")
     p.add_argument("--decided-by", default=None, help="keep-human 用：定的人（必填，记进事件 reviewer 与入库 evidence）；ai-audit 用：AI 名（claude-… 或 *-AI）")
     p.add_argument("--basis", default=None, help="keep-human／ai-audit／mark-restored 用：依据（必填，记进每条事件与入库 evidence；mark-restored 记进撤例 reason）")
     p.add_argument("--level", default=None, choices=["ai"],

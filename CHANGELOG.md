@@ -4,6 +4,7 @@
 
 ## [未发版]
 - PATCH（12-04，GM2，CV3 知会 cv #2614）：执行方领单前 ML 自检（`_ml_env_gate`）把 `onnxruntime` 也算进去，缺了照 torch 那样用 uv 补装（`onnxruntime>=1.17`），能力串加 `ort<版本>`（如 `ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d`）。cv 3f glyph_ocr 缺省关，册配置开了（全唐文 12-04 要开）而执行机没装时 cv 起跑预检拒跑、单白失败；模型 kind `glyph_ocr_unicode` 走 cv 模型表，pipeline 起跑前自动取，manager 不用另认。开机清单补 `onnx` extra。
+- PATCH（12-04，GM2，殿本 rekey 用户卡批）：新入口 `guji glyph-db rekey-list --specs <批准清单.tsv> [--apply] [--limit N] [--report out.tsv]`，按 `glyph-db stale --rekey` 出的逐实例清单把旧键刻例（`vol01:页:列:格`、`qiefen-*-evicted:v2:…`、`v2~r2~…`）改成 `v2:<册>:页:列:格`；只改清单上 rekey＝rekey 且有尺寸的行，字头或页列格不符整张拒做，新键在库已有实例的单列 clash 不改；加 `--dedup`（用户卡批后）按「一格一例」去重（比人裁、是范本、现行键，高者留；撤走走 evict_instance），可分批、可重跑。同时修 #1829：导出并回悬空范本时，本机在该范本加入之后撤过（evict_instance、改键）的不再并回。
 
 - PATCH（12-04，GM4，总管批）：collect-all 的 CV_TAG 从 v0.10.22 升到 v0.10.32（史記 27 条已发站完）；定时增量暂把全唐文拆出（COLLECT_EXCLUDE 加 995ejelvk0，单独 only= 跑，手动要带 exclude=none）。
 - PATCH（12-04，GM2，MJ 要）：`guji seg pin --kind N=solo` 把正文格改成單行小注（`jiazhu_solo`，sub 空；`--kind N=char` 改回；夹注半边不能直接改 solo）。起稿自 row_segment 时算法切出的 `jiazhu_solo` 照原样带上（以前一律写成 char，脉经 2:6:1 第 8 格「木」）。要 cv manual-cells 认 jiazhu_solo（cv #2664）；旧 cv 出草稿报「不认识」不写，`pins-lint` 对 blank／jiazhu_solo 只提示不算错。
