@@ -127,6 +127,8 @@ def main(argv=None) -> int:
                     help="char-cord 有身份账时：book-text 现行的同章 char.json，保 u 连续（旧版有、本次没导出的 u 记进 u_retired）；"
                          "缺省按册配置自动找（GUJI_BOOK_TEXT 本机仓，没有就取 GitHub main）")
     ap.add_argument("--no-prev-char", action="store_true", help="不参考 book-text 现行 char（首次出、或明知不要连续）")
+    ap.add_argument("--no-text-skip", action="store_true",
+                    help="不理册配置 text_skip_pages（重装重复页等「留格不出正文」的页照出正文；只给排查用）")
     a = ap.parse_args(argv)
     if a.format == "char-cord" and not a.text_version:
         ap.error("--format char-cord 要给 --text-version：首次出写 0.1.0，已有的册写 book-text 上的现行版本"
@@ -139,6 +141,12 @@ def main(argv=None) -> int:
     products = Path(a.products) if a.products else None
     pages, bad = [], 0
     plist = _pages(a.pages, products, a.book)
+    if not a.no_text_skip:          # 册配置 text_skip_pages：重装重复页等「留格不出正文」（GM2 12-04，#1763）
+        from ..text_skip import describe, skip_pages
+        skip = {p: i for p, i in skip_pages(a.book).items() if p in set(plist)}
+        if skip:
+            plist = [p for p in plist if p not in skip]
+            print(f"   不出正文的页 {len(skip)} 页（册配置 text_skip_pages）：{describe(skip)}")
     from ..feedback.vision import vision_pending_ids     # 看图判错待人审：导出记 review=pending
     pend = vision_pending_ids(a.book, plist, a.products)
     figure_alts, regions = {}, {}
