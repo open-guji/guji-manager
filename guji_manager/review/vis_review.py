@@ -71,7 +71,7 @@ def answers_to_events(rows: list[dict], *, batch: str, subclass: str, model: str
         why_gate = None
         if conf == "high" and not other and ch == a.get("ref"):
             from ..collect import admit_gate
-            why_gate = admit_gate(ch, a.get("lib_top") or "", a.get("ref_align") or "", {"conf": conf, "prompt_ver": PROMPT_VER})
+            why_gate = admit_gate(ch, a.get("lib_top") or "", a.get("ref") or "", {"conf": conf, "prompt_ver": PROMPT_VER})
         payload = {"source": SOURCE, "group": GROUP, "char": None if other else ch, "other": other, "conf": conf,
                    "why": (a.get("why") or "")[:60], "model": model, "prompt_ver": PROMPT_VER, "cell": a["id"], "tok": {},
                    "ctx": {"left": left, "right": right, "hash": ctx_hash(left, right),
