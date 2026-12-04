@@ -6,6 +6,8 @@
 
 ## [0.7.93] - 测试中
 
+- PATCH（12-04，CV0 定进 rc）：`ruling_void --kind confirm` 把 actor=model 且 `payload.source` 属模型判断来源（auto／knn_infer／llm／vision）或 `level=machine` 的放行事件当**非人裁**，可直接撤（旧判据「非 ai 一律当人裁」把史記 SJ-backfill-r79、SJ-auto-backfill-1119 等自动回填挡在 `--approve-voids` 后面）；actor=user 的照旧走红线。只改撤销闸，不改任何读口与落定口径。
+- PATCH（12-04，CV0 定）：`ruling_void` 单次作废超过 100 格（去重格号）时，`--apply` 须带演练给的 `--confirm-bulk <格数-指纹>` 才实删，清单变一行令牌就失效；不超过 100 格照旧。
 - 收单：殿本重新移回 COLLECT_EXCLUDE（纳回后定时增量连两轮 runner 被杀 exit 143，查清前只手动 only= 跑）。
 - 收单：殿本移出 COLLECT_EXCLUDE 纳回定时收单（令牌恢复、21–40 首轮已收），38 册因 UidMissing 临时进 GUJI_COLLECT_SKIP_VOLS（等 ZM uid advance）。
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。

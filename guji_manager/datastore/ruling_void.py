@@ -31,10 +31,28 @@ from types import SimpleNamespace
 
 RULINGS = "feedback/rulings/"
 EVENTS = "feedback/events/"
-#: 可作废的事件类：ctx_ruling（读 feedback/rulings/）；confirm（读 feedback/events/，2026-12-03 加，只限 level=ai 的落定钉，
+#: 可作废的事件类：ctx_ruling（读 feedback/rulings/）；confirm（读 feedback/events/，2026-12-03 加，只限 level=ai 的落定钉及 actor=model 的规则／自动回填（machine），
 #: 全唐文千/干 5 个 AI confirm 按 GM3 新口径要撤，没有「撤销标记」读口，只能删行；人裁照例走 --approve-voids）。
 KINDS = {"ctx_ruling": (RULINGS, "rulings"), "confirm": (EVENTS, "events")}
 U_VOID = "feedback/lists/u_void/"
+#: 单次作废超过这么多格（去重格号）：须先演练，再带演练给的 `--confirm-bulk <令牌>` 才实删（CV0 12-04）
+BULK_CELLS = 100
+
+
+def bulk_token(ws: str, rows: list[dict]) -> str:
+    """大批作废的确认令牌：`<格数>-<全部要删事件的指纹>`；清单变一行令牌就变。"""
+    return f"{len({r.get('key') for r in rows})}-{fingerprint(ws, rows)}"
+
+
+def bulk_refusal(ws: str, rows: list[dict], given: str | None) -> str | None:
+    """超过 BULK_CELLS 格又没带对令牌：返回拒绝原因；否则 None。"""
+    n = len({r.get("key") for r in rows})
+    if n <= BULK_CELLS:
+        return None
+    tok = bulk_token(ws, rows)
+    if (given or "").strip() == tok:
+        return None
+    return f"这次要作废 {n} 格，超过 {BULK_CELLS} 格：先演练看清单，确认后带 --confirm-bulk {tok} 再跑"
 SIB = "~u"
 
 
@@ -59,8 +77,13 @@ def parse_u(s: str) -> tuple[str, int]:
 
 def is_human(d: dict) -> bool:
     if d.get("kind") == "confirm":                       # 落定钉：以 event_level 为准，human 才要用户点头；level=ai 的可直接撤
-        from ..feedback.levels import event_level
-        return event_level(d) != "ai"                    # 非 ai（human／不算钉）一律按红线处理，宁严勿松
+        from ..feedback.levels import MODEL_JUDGMENT_SOURCES, event_level
+        lv = event_level(d)
+        if lv is None and d.get("actor") == "model":
+            p = d.get("payload") or {}
+            if p.get("source") in MODEL_JUDGMENT_SOURCES or p.get("level") == "machine":
+                return False                             # 模型写的规则／自动回填（库里 level=machine）：不是人裁（12-04 史記 SJ-backfill-r79 等）
+        return lv != "ai"                                # 其余非 ai（human／来路不明）一律按红线处理，宁严勿松
     from ..feedback.glyph_audit import is_human_ctx_ruling
     return is_human_ctx_ruling(SimpleNamespace(kind=d.get("kind"), actor=d.get("actor"), payload=d.get("payload"),
                                                batch=d.get("batch")))
@@ -222,6 +245,8 @@ def main(argv=None) -> None:
     ap.add_argument("--reason", required=True, help="作废原因（记进留档）")
     ap.add_argument("--approve-voids", default=None, metavar="指纹",
                     help="命中人判裁定时，用户点头后带演练给的指纹才实删（也认环境变量 GUJI_APPROVE_VOIDS）")
+    ap.add_argument("--confirm-bulk", default=None, metavar="令牌",
+                    help=f"单次超过 {BULK_CELLS} 格时，带演练给的令牌才实删")
     ap.add_argument("--apply", action="store_true", help="实删（不加只演练）")
     args = ap.parse_args(argv)
     if not args.key and not args.u:
@@ -249,6 +274,11 @@ def main(argv=None) -> None:
            "rows": [{k: r[k] for k in ("path", "id", "key", "u", "char", "model", "batch", "human")} for r in p["drop"]]}
     if human and not approved:
         rep["refused"] = (f"命中 {len(human)} 条人判裁定：缺省只作废模型裁定。清单给用户看、点头后带 --approve-voids {fp} 再跑")
+    bulk = bulk_refusal(ws, p["drop"], args.confirm_bulk)
+    if bulk:
+        rep["bulk"] = {"cells": len({r.get("key") for r in p["drop"]}), "token": bulk_token(ws, p["drop"])}
+        if args.apply and not rep.get("refused"):
+            rep["refused"] = bulk
     if p["drop"] and not rep.get("refused"):
         aud = audit_files(files, p["drop"], by=args.by, reason=args.reason,
                           at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stream=KINDS[args.kind][1])
