@@ -720,3 +720,13 @@ def test_g_overturn_machine_needs_vision():
     assert C.release_gate("兩", "雨", "", {**h, "sources": ["x"]}, {}, groups=grp, carve={})        # 检索不够
     assert C.release_gate("兩", "雨", "", {**h, "ev": ["vision"]}, {}, groups=grp, carve={}) is None
     assert C.release_gate("兩", "兩", "雨", {**h, "sources": ["x"]}, {}, groups=grp, carve={}) is None   # B 档
+
+    assert wrong["v1203b"] == 0 and wrong["v1201"] == 0 and wrong["v1202"] == 4
+
+
+def test_admit_gate_writer():
+    """写裁定的路径用同一个闸：G 档无第二证据 admit_ok 不该为真（用户 12-03）。"""
+    assert C.admit_gate("曰", "日", "", {"conf": "high"}) is None            # A 档
+    assert C.admit_gate("龍", "龍", "魚", {"conf": "high"}) is None          # B 档
+    assert C.admit_gate("龍", "魚", "鳥", {"conf": "high"})                   # 组外 C 档不放
+    assert C.admit_gate("龍", "龍", "", {"conf": "mid"})

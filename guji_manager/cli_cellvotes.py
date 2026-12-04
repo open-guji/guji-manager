@@ -478,8 +478,13 @@ def cmd_draft(args) -> None:
                + "（" + "、".join(f"{a} {why}" for a, why in unbound[:8]) + ("…" if len(unbound) > 8 else "") + "）")
     check = _box_checker(args.book, Path(args.cord), args.tol) if args.cord else None
     from .charnorm import load_norm
+    ai_exempt = None
+    if getattr(args, "ai_exempt", None):
+        if not str(getattr(args, "ai_exempt_basis", "") or "").strip():
+            raise SystemExit("--ai-exempt 要配 --ai-exempt-basis（依据），并在 ai-team 豁免登记表登一行")
+        ai_exempt = (args.ai_exempt, args.ai_exempt_basis)
     t = triage(votes, args.book, human, include_none=args.include_none, check=check,
-               same=load_norm(args.book).same)
+               same=load_norm(args.book).same, ai_exempt=ai_exempt)
     # 整张单已撤，没有「投票时那张单」可读：待审原因一律 unknown
     for d in t.drafts:
         if d.payload:
@@ -792,6 +797,9 @@ def add_parser(sub) -> None:
     p.add_argument("--allow-empty", action="store_true",
                    help="draft：确实没人投（0 票）也出空草稿，好照常换单；只认 --from-inbox 当场读全、按条目是 0 条")
     p.add_argument("--items", action="store_true", help="draft：读按条目记的票（换成条目现在的格号；--rev 给现行单）")
+    p.add_argument("--ai-exempt", default=None, choices=["码位归一", "乱码修复"],
+                   help="draft：投票人全是 AI 名的票缺省挂起（AI 来路要过放行闸，GM2 12-03）；只有不改字义的这两类可豁免照写")
+    p.add_argument("--ai-exempt-basis", default=None, help="draft --ai-exempt：豁免依据（写进 payload.exempt_basis）")
     p.add_argument("--source", default=DEFAULT_SOURCE, help="draft：写进 payload.source 的来源说明")
     p.add_argument("--out", default=None, help="draft：输出目录")
     p.add_argument("--batch", default=None, help="write：批次名，如 H-web-vol04-2026-10-20")

@@ -781,6 +781,8 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
     ⑧ 旧锚是劈开的 NNa／NNb、对照表（按 u）已把它指到合回的新格 NN，只是校验字变了：挂到 NN、刷新校验字。
     ⑤ 被删格后的 after 断段、前一真格后已有断段：重复，去掉；⑦ 前一真格后还没有：挂到前一真格之后（两者间旧格全被删，读序位置不变）。
     ⑨ 被删格上的 after 句读、这格的 u 已并进前一真格（残片并入）且两者间旧格全被删：挂到那格之后。
+    ⑩ 被删格与前一旧格在新包合成一格、新格号恰好等于被删格的旧格号（旧 NN 删、旧 NN−1 改号成 NN）：锚点键不变，
+       after 标点挂在合并格之后，校验字、u 刷成新格的（断段直接迁；句读要被删格的 u 并入那格；同格已有同类重复的断段去掉）。
     迁之前核新文本里真有这个锚点、且字对得上；核不过的仍留在 left（人工清单）。
     返回 (剩下的 left, 已迁清单[(层, 条目, 旧锚, 新锚, 新校验字, 情形)])。就地改 punct。"""
     if not punct or not left:
@@ -809,6 +811,20 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
             p["anchor"], p["pre_char"] = new, slots[new]
             restamp_punct(p, a2u)
             done.append((layer, ent, old, new, slots[new], "劈开的格按u合回一格")); continue
+        if "ADD_DEL" in why and not new and old in slots and p.get("pos") == "after" and p.get("kind") in ("break", "point") and rows \
+                and _merged_into_same_key(rows, old):
+            # ⑩ 旧 old 被删、读序在它前面的旧格（中间旧格全删）改号成了 old：两格并成一格且格号沿用 old，锚点键看着没变、校验字却是前格的
+            #    （12-04 全唐文 013 #25 断段：2:5:4 文 u136＋2:5:5 乂 u137 → 2:5:5 文 u136，bump 拦「校验字应为 乂，文本现为 文」）
+            into = _into_u(rows, old)
+            dup = any(j != i and x.get("kind") == p.get("kind") and x.get("pos") == "after" and x.get("anchor") == old
+                      and (p.get("kind") != "point" or x.get("mark") == p.get("mark")) for j, x in enumerate(ps))
+            if p.get("kind") == "break" and dup:
+                drop_idx.add(i)
+                done.append((layer, ent, old, "", "", "并格后断段重复去掉")); continue
+            if p.get("kind") == "break" or (into is not None and a2u.get(old) == into and not dup):
+                p["anchor"], p["pre_char"] = old, slots[old]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, old, slots[old], "被删格并入前一格、格号沿用")); continue
         if "ADD_DEL" in why and not new and old not in slots:
             cands = sorted((a for a in slots if a.startswith(old) and len(a) == len(old) + 1 and a[-1].isalpha()), key=lambda a: a[-1])
             if cands:
@@ -908,6 +924,16 @@ def _into_u(rows: list, old: str) -> int | None:
             m = re.search(r"并入 u(\d+)", r.get("note") or "")
             return int(m.group(1)) if m else None
     return None
+
+
+def _merged_into_same_key(rows: list, old: str) -> bool:
+    """⑩ 的判定：old 在对照表里被删；同页读序在它前面、最近一个没被删的旧格，新格号正好是 old（中间的旧格全删）。"""
+    ko = _cell_key(old)
+    if not ko or not any(r.get("old") == old and not r.get("new") for r in rows):
+        return False
+    prev = max((r for r in rows if (k := _cell_key(r.get("old") or "")) and k < ko and k[0] == ko[0] and r.get("new")),
+               key=lambda r: _cell_key(r["old"]), default=None)
+    return bool(prev) and prev["new"] == old
 
 
 def _prev_over_deleted(rows: list, old: str, slots: dict) -> str | None:

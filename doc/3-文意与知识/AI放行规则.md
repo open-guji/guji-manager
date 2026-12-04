@@ -1,6 +1,6 @@
 # AI 判字放行规则（算法规格）
 
-> GM3，2026-12-03，依用户 12-03 定「放行要有第二个独立证据」。代码：`guji_manager/collect.py` 的 `second_evidence`／`release_tier`／`release_gate`（≥ v0.7.88）；benchmark：`tools/dianjiao/release_bench.py`。教程与坑见 wiki「文意判字标点专名合并判定」5a。
+> GM3，2026-12-03，依用户 12-03 定「放行要有第二个独立证据」。代码：`guji_manager/collect.py` 的 `second_evidence`／`release_tier`／`release_gate`（≥ v0.7.89）；benchmark：`tools/dianjiao/release_bench.py`。教程与坑见 wiki「文意判字标点专名合并判定」5a。
 
 ## 1. 要解决的问题
 待审格里有一批「AI 按文意判字」的结果。AI 判字对了，格就不用人审；判错了，就把错字放进 book-text。放行规则就是在「少留人审」和「不放错」之间划线。划线的依据不是「AI 有多自信」（高置信也会错），也不是「字在不在形近组」，而是：**这个字有几个互相独立的来源支持**。

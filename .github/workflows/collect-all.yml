@@ -48,8 +48,8 @@ env:
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
   COLLECT_EXCLUDE: "96mid1ogzk"
-  # 册级临时排除（12-03 QTW 要求）：全唐文 013、030 册——旧 u23252 并入 u23251，旧人裁「白」会把「百」落成「白」；等用户点完零散页、新人裁落库后移出（移出后跑一次 full 补收）。
-  GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:013,030"
+  # 册级临时排除（无）：全唐文 013、030 已解冻（12-04），名单留空；格式 书ID:册,册;书ID:册
+  GUJI_COLLECT_SKIP_VOLS: ""
   COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2"
 
 jobs:
