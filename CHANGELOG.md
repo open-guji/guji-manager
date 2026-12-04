@@ -3,6 +3,10 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+
+## [0.7.94] - 2026-12-04
+
+- 从 dev a71c449c 切（#1849 glyph-db rekey-list＋--dedup；#1796 领单前补装 onnxruntime；#1842 collect-all CV_TAG v0.10.32；#1847 seg pin --kind N=solo；#1845 land --text 计划按 u 配格；#1844 collect 人裁 □ 按阙文落；#1843 collect 没落分三类报；#1840 pending add 重开已撤条目）。不含 #1846（待 CV0 审）。配 cv v0.10.32 用。
 - PATCH（12-04，GM2，CV3 知会 cv #2614）：执行方领单前 ML 自检（`_ml_env_gate`）把 `onnxruntime` 也算进去，缺了照 torch 那样用 uv 补装（`onnxruntime>=1.17`），能力串加 `ort<版本>`（如 `ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d`）。cv 3f glyph_ocr 缺省关，册配置开了（全唐文 12-04 要开）而执行机没装时 cv 起跑预检拒跑、单白失败；模型 kind `glyph_ocr_unicode` 走 cv 模型表，pipeline 起跑前自动取，manager 不用另认。开机清单补 `onnx` extra。
 - PATCH（12-04，GM2，殿本 rekey 用户卡批）：新入口 `guji glyph-db rekey-list --specs <批准清单.tsv> [--apply] [--limit N] [--report out.tsv]`，按 `glyph-db stale --rekey` 出的逐实例清单把旧键刻例（`vol01:页:列:格`、`qiefen-*-evicted:v2:…`、`v2~r2~…`）改成 `v2:<册>:页:列:格`；只改清单上 rekey＝rekey 且有尺寸的行，字头或页列格不符整张拒做，新键在库已有实例的单列 clash 不改；加 `--dedup`（用户卡批后）按「一格一例」去重（比人裁、是范本、现行键，高者留；撤走走 evict_instance），可分批、可重跑。同时修 #1829：导出并回悬空范本时，本机在该范本加入之后撤过（evict_instance、改键）的不再并回。
 
