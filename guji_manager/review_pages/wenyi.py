@@ -6,6 +6,9 @@
 `--skip-groups` 取值：`wenyi`（缺省，登记表里全部组）／`none`（关，与改前逐字节一样）／组 id 逗号列表（如 `jys,ry`，必须是登记表里的组）。
 缺省开（用户 11-30 定，随 v0.7.44 PATCH）；要回到旧行为给 `--skip-groups none`。
 
+按书取（12-04，混用字组 v2，cv #2613 `wenyi_groups_for`）：给了 `book`（和 `series`，书配置里的 `series: wenyuange`）时，
+只取这本书适用的组里 `human_page` 为 false 的（如文渊阁系列多出戍戌 wushu）；没给书、或 cv 早于 #2613 时照旧用全书通用的 `groups()`。
+
 「拿不准也不出人工页」的组（cv `manager_api.wenyi_no_human_groups()`，cv #2291；现为 jys 己已巳，Sheldon 11-30「己已巳我也不会判」）
 不论 `--skip-groups` 给什么都不上任何认字的人工页：`layer` 分到 `llm` 层（原因 `wenyi_no_human`），`build()` 本身撤掉这些项
 （`char_review`、`cold-pages` 等直接调 `build()` 的也兜住）。格仍待审，manager 不放行；多数票定字归 cv／会话。旧 cv 没有这个读口当空集。
@@ -19,9 +22,17 @@ ALL = "wenyi"
 DEFAULT = ALL
 
 
-def groups() -> dict[str, tuple[str, ...]]:
-    """组 id → 成员字；cv 没有读口（旧版）或表读不到时返回空 dict。"""
+def groups(book: str | None = None, series: str | None = None) -> dict[str, tuple[str, ...]]:
+    """组 id → 成员字；cv 没有读口（旧版）或表读不到时返回空 dict。
+    给了 `book`／`series` 且 cv 有 `wenyi_groups_for`（#2613 起）时按书取，只留 `human_page` 为 false 的组。"""
     from .. import _cv
+    if book or series:
+        try:
+            got = _cv.wenyi_groups_for(book, series)
+        except (ImportError, AttributeError, OSError, KeyError, ValueError, TypeError):
+            got = None
+        if got is not None:
+            return {g: tuple(v["chars"]) for g, v in got.items() if not v.get("human_page", False)}
     try:
         return dict(_cv.wenyi_groups())
     except (ImportError, AttributeError, OSError, KeyError, ValueError):
@@ -43,12 +54,12 @@ def no_human() -> frozenset[str]:
 CHAR_PAGES = frozenset({"char_card", "char_grid", "gold_sample", "ref_check", "near_pair", "codepoint", "lib_audit"})
 
 
-def resolve(spec: str | None) -> frozenset[str]:
-    """`--skip-groups` 的值 → 要跳过的字集合。"""
+def resolve(spec: str | None, book: str | None = None, series: str | None = None) -> frozenset[str]:
+    """`--skip-groups` 的值 → 要跳过的字集合（给了书／系列就按书取组，见 `groups`）。"""
     spec = (spec or DEFAULT).strip()
     if spec == OFF:
         return frozenset()
-    reg = groups()
+    reg = groups(book, series)
     if not reg:
         print("提示：cv 没有按文意判字组登记表（cv manager_api.wenyi_groups，cv #2278 起才有），--skip-groups 不生效", file=sys.stderr)
         return frozenset()

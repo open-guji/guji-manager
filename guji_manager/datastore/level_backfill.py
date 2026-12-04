@@ -10,7 +10,8 @@ cv `events.event_level`、中心库 `events.level` 虚拟列、Worker `pendingli
   actor=model 的批次在 `HUMAN_MODEL_BATCHES` → human，其余 → ai；
 - **订正**：已写了 `payload.level` 却被覆盖表改判 ai 的（SJ-lac／pua-1129、SJ-cmp-1201、SJ-歸一-1127*、SJ-tail-1201 写成 human），
   改写成 ai，原值记 `level_was`；
-- 不动：`event_level` 给 None 的（看图结论、文意裁定、模型判断来源、level=machine）、非裁定类（needs_review／cell_review／
+- 不动：人授意批（`HUMAN_MODEL_BATCHES`，actor=model 判 human；事件闸不许 actor=model 配 level=human，仍由批次表认）、
+  改写后仍不合事件模型的（推库闸会拒）、`event_level` 给 None 的（看图结论、文意裁定、模型判断来源、level=machine）、非裁定类（needs_review／cell_review／
   admit_candidate，库里虚拟列算 note），以及已写对的。
 
 改法：`payload` 末尾加 `level`、`level_backfill`（订正的再加 `level_was`）；`actor`、id、ts、字、窗口一字不动，行序不变。
@@ -34,6 +35,8 @@ BASIS = "GM2 2026-12-04 按现行 event_level 回填显式 level（用户 12-04 
 EVENTS = "feedback/events/"
 #: 非裁定类事件：不回填（库里虚拟列给 note）
 NOTE_KINDS = frozenset({"needs_review", "cell_review", "admit_candidate"})
+#: 本该回填但不动的条数（报数用）
+SKIPPED: Counter = Counter()
 _ANON = re.compile(r"(anon:)?[0-9a-f]{16}")
 
 
@@ -71,6 +74,14 @@ def classify(d: dict) -> str | None:
         return None
     if cur is not None and cur not in ("human", "ai"):
         return None
+    if d.get("actor") == "model" and lv == "human":
+        SKIPPED["人授意批（HUMAN_MODEL_BATCHES），留批次表认"] += 1
+        return None          # 人授意批（HUMAN_MODEL_BATCHES）：事件闸不许 actor=model 配 level=human，留批次表认，不改 actor
+    from .event_check import check_event
+    why = check_event({**d, "payload": {**(d.get("payload") or {}), "level": lv}})   # 按改写后的行校验
+    if why:
+        SKIPPED[f"改写后不合事件模型：{why[:60]}"] += 1
+        return None          # 改写后仍不合事件模型（推库闸会拒）：不动，报数另列
     return lv
 
 
@@ -208,6 +219,7 @@ def main(argv=None) -> None:
             w[k] = dict(w[k].most_common())
     if lst:
         lst.close()
+    rep["skipped"] = dict(SKIPPED.most_common())
     rep["total"] = sum(w["rows"] for w in rep["workspaces"].values())
     rep["total_by_level"] = dict(sum((Counter(w["by_level"]) for w in rep["workspaces"].values()), Counter()))
     rep["total_by_group"] = dict(sum((Counter(w["by_group"]) for w in rep["workspaces"].values()), Counter()))

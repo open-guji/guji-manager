@@ -672,7 +672,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--text", action="store_true", help="对账后算 book-text 计划：包放行字与 book-text dev 逐格比（只读，出 reports/<册>/_land/text-plan.tsv）")
     p.add_argument("--text-apply", action="store_true", help="计划里有字要改的册写回 book-text（独立 worktree、local_check、推 dev；1.x 开 PR）；隐含 --text")
     p.add_argument("--book-text", help="book-text 仓目录（--text 用）")
-    p.add_argument("--only-pages", help="--text／--text-apply 只看这几页（如 176、47,80、10-12；一次一册）：范围外整页按 book-text 现行，包与文本的其余差异不落")
+    p.add_argument("--only-pages", help="--text／--text-apply 只看这几页或这几列（如 176、47,80、10-12；页:列 如 12:12,54:6、12:3-5；一次一册）：范围外的页和列按 book-text 现行，包与文本的其余差异不落")
     p.add_argument("--clean-products", action="store_true", help="每册收完连 products/<册>（取来的包产物）也清；只在确认包已存 R2（★main）时用")
     p.add_argument("--disk-report", action="store_true", help="只列工作区／数据目录／book-text 各项占多大、哪些能删，不动任何东西")
     p.add_argument("--keep-files", action="store_true", help="每册收完不清 _packs／导出／单格图（缺省清，盘紧的执行机用）")
@@ -711,7 +711,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
     if not a.book_text:
         raise SystemExit("✗ --text 要 --book-text <book-text 仓>")
     by = {r["book"]: r for r in results}
-    pages = T.parse_pages(a.only_pages) if getattr(a, "only_pages", None) else None
+    pages = T.parse_scope(a.only_pages) if getattr(a, "only_pages", None) else None
     if pages and len(books) != 1:
         raise SystemExit("✗ --only-pages 一次只对一册")
     for b in books:
@@ -720,7 +720,8 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
         exp = T.refresh_export(ws, b, chapter=ch, book_text=Path(a.book_text), text_id=a.text_id)
         if pages:
             exp = T.restrict_export(exp, book_text=Path(a.book_text), text_id=a.text_id, chapter=ch, pages=pages)
-            print(f"{b}\ttext\t只看第 {sorted(pages)} 页：范围外整页按 book-text 现行（--only-pages）")
+            desc = "、".join(f"{p}" if c is None else f"{p}:{','.join(map(str, sorted(c)))}" for p, c in sorted(pages.items()))
+            print(f"{b}\ttext\t只看 {desc}（页或页:列）：范围外按 book-text 现行（--only-pages）")
         plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp)
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}

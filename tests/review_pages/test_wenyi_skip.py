@@ -9,7 +9,7 @@ REG = {"jys": ("己", "已", "巳"), "ry": ("日", "曰"), "wm": ("未", "末")}
 
 @pytest.fixture
 def reg(monkeypatch):
-    monkeypatch.setattr(wenyi, "groups", lambda: dict(REG))
+    monkeypatch.setattr(wenyi, "groups", lambda *a, **k: dict(REG))
 
 
 def cell(ref, top=None, cov=.95):
@@ -107,3 +107,24 @@ def test_no_human_old_cv(reg, monkeypatch):
     import sys
     monkeypatch.setitem(sys.modules, "open_guji_cv.manager_api", None)
     assert wenyi.no_human() == frozenset()
+
+
+def test_by_book_uses_wenyi_groups_for(monkeypatch):
+    """12-04 混用字组 v2：给了书／系列且 cv 有 wenyi_groups_for 时按书取 human_page=false 的组（文渊阁多戍戌）；
+    cv 早于 #2613 没这个读口时退回全书通用组。"""
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "wenyi_groups", lambda: dict(REG), raising=False)
+
+    def gf(book, series=None):
+        out = {g: {"chars": list(cs), "human_page": False} for g, cs in REG.items()}
+        if series == "wenyuange":
+            out["wushu"] = {"chars": ["戍", "戌"], "human_page": False}
+        out["x"] = {"chars": ["甲", "乙"], "human_page": True}
+        return out
+    monkeypatch.setattr(_cv, "wenyi_groups_for", gf, raising=False)
+    assert wenyi.resolve("wenyi", "史記文渊阁", "wenyuange") == frozenset("己已巳日曰未末戍戌")
+    assert wenyi.resolve("wenyi", "殿本") == frozenset("己已巳日曰未末")
+    assert wenyi.resolve("wenyi") == frozenset("己已巳日曰未末")
+    monkeypatch.delattr(_cv, "wenyi_groups_for")
+    monkeypatch.setattr(_cv, "wenyi_groups_for", lambda *a, **k: (_ for _ in ()).throw(AttributeError("old cv")), raising=False)
+    assert wenyi.resolve("wenyi", "史記文渊阁", "wenyuange") == frozenset("己已巳日曰未末")

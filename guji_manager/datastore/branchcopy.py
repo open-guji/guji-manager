@@ -51,6 +51,9 @@ def _copy(src, dst, t: str, cols: list[str], where: str, args: list, before=None
 def copy_workspaces(src, dst, wss: list[str]) -> dict:
     """把 ``wss`` 这些工作区从 ``src``（main）复制到 ``dst``（空的实验分支库）。返回各表行数。"""
     stats: dict[str, int] = {}
+    cur = src.cursor()
+    cur.execute("SELECT COALESCE(max(rev), 0) FROM changes")
+    cap = int(cur.fetchone()[0])
     # 只复制两边都有的列：线上 main 有改名留下的旧列（events.payload_old／target_old，全 NULL），
     # 新分支按 schema_d1.sql 建、没有这些列，照搬 main 的列名会整批 INSERT 失败（11-30 GUJI-779）。
     have = dict(_tables(dst.cursor()))
@@ -66,16 +69,26 @@ def copy_workspaces(src, dst, wss: list[str]) -> dict:
     # changes 引用 imports（外键）：不再先单独 SELECT DISTINCT import_id 扫一遍这些工作区的全部 changes
     # （changes 的 import_id 没索引，殿本一次读约 26 万行；12-02 起 24 次读了 1300 万行，CV0 12-03 要省），
     # 改成复制 changes 时逐页带出本页用到、还没复制的 imports，changes 只读一遍。
+    # changes 只复制到开工时 main 的库版本为止：main 上一直有人推库，追着尾巴复制会读到别人正在分段提交的推库
+    # （12-04 CV3 复制三个工作区近一小时，末尾一页撞 FOREIGN KEY constraint failed）。
     ic = tables["changes"].index("import_id")
     done: set[int] = set()
 
     def _imports_for(rows) -> None:
         need = sorted({r[1 + ic] for r in rows if r[1 + ic] is not None} - done)
         for i in range(0, len(need), 500):
+            chunk = need[i:i + 500]
             stats["imports"] = stats.get("imports", 0) + _copy(src, dst, "imports", tables["imports"],
-                                                               "import_id = ANY(%s)", [need[i:i + 500]])
+                                                               "import_id = ANY(%s)", [chunk])
+            cur = dst.cursor()
+            cur.execute("SELECT import_id FROM imports WHERE import_id = ANY(%s)", (chunk,))
+            miss = sorted(set(chunk) - {r[0] for r in cur.fetchall()})
+            if miss:
+                raise SystemExit(f"复制 changes 时 main 的 imports 里没有 {miss[:5]}（共 {len(miss)} 个）：已复制的部分留在分支里，"
+                                 "先 guji db branch delete 再重开；反复出现报 GM2")
         done.update(need)
 
-    stats["changes"] = _copy(src, dst, "changes", tables["changes"], "ws = ANY(%s)", [wss], before=_imports_for)
+    stats["changes"] = _copy(src, dst, "changes", tables["changes"], "ws = ANY(%s) AND rev <= %s", [wss, cap],
+                             before=_imports_for)
     stats.setdefault("imports", 0)
     return stats

@@ -2,9 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+- 收单：殿本重新移回 COLLECT_EXCLUDE（纳回后定时增量连两轮 runner 被杀 exit 143，查清前只手动 only= 跑）。
+
+- 收单：殿本移出 COLLECT_EXCLUDE 纳回定时收单（令牌恢复、21–40 首轮已收），38 册因 UidMissing 临时进 GUJI_COLLECT_SKIP_VOLS（等 ZM uid advance）。
+
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
 
 ## [未发版]
+- PATCH（12-04，GM2，CV0 转总管定：脉经几根钉局部落、不手工做对照表）：`guji land --text／--text-apply --only-pages` 认「页:列」（如 `12:12,13:8,54:6`、`12:3-5`，可与整页混写）：这页只有这几列（char 列、cord 列框／格／记号）取包，其余列与别页按 book-text 现行，列序随现行页。拼完核 u：重复（包把格挪进范围）或包里还在却拼没了（包把格挪出范围，整页口径也一并补上）都停，要范围带上两边。
+- PATCH（12-04，GM2，CV3 在实验分支复制三个工作区近一小时后撞外键错）：① 实验分支里没复制的只读借库（借字形库含钉号快照、`corpus-base` 底库、PUA 码表、配置组）自动改从 main 只读（图取正式桶，本机副本目录不变），开实验分支只需 `--ws` 本书工作区；分支里复制了的仍读分支。② `branch create` 复制 changes 只到开工时 main 的库版本为止，不追着别人的推库尾巴读；每批 imports 复制后核对，缺了报清楚的错。
+- PATCH（12-04，CV4，GM3 要求）：新增可选旁证报表 `tools/dianjiao/release_bench/second_evidence_report.py`（回放 G 档第二证据试案 v1205，输入案例表＋信号表）；不改 `release_bench.py` 放行判定与退出码，默认不跑、不进 CI。
+- PATCH（12-04，GM2，混用字组 v2 第 3 步 manager 部分；**须 cv #2613 先合**）：`review-pages build／layer` 的 `--skip-groups` 按书取混用字组——cv 有 `wenyi_groups_for`（#2613 起）时用 `--book`（build 本来就有，layer 新加）和新参数 `--series`（书配置里的系列，如 wenyuange）取这本书 `human_page=false` 的组，文渊阁系列多出戍戌；没给系列的书结果与改前相同（己已巳、日曰、未末），cv 早于 #2613 照旧用全书通用组。`_cv._FALLBACK` 加 `wenyi_groups_for`、`wenyi_mixed_pairs_for`。放行 A 档从登记表派生（context_pairs／collect）不在本 PR。
 - PATCH（12-04，GM2，CV3 问）：`guji db branch create` 的用法与 `--ws` 说明写明可重复、一次带多个工作区；对已有（非空）分支给 `--ws` 时不再静默，提示删了重开（补复制会和分支自推的 rev／import_id 撞号）。只改提示文字，行为不变。
 - PATCH（12-04，GM2）：bench 自动取测试集仓的稀疏检出总带 `splits/`（cv #2600 decide `--arg lib=heldout` 读 `splits/testset.yaml` 定留出范围；缺了执行机整跑崩、没写出 result.json，#21982/#21983/#21985）。已有缓存按缺目录 `sparse-checkout add` 补上。
 - PATCH（12-04，GM2，GM4 在全唐文 059 p86–87 干跑 #1764 时 bump punct 被 148 处锚点拦）：落文本 `remap_in_repo` 遇 `text_skip_pages` 上整页离开文本的页，先把挂在这几页上的标点（句读、断段、标题…，按 u 认格）和首或尾在这几页上的专名随页删，再挪锚、守卫（删前删后同口径，守卫不报条数变）；清单写 `text_skip_dropped_vol<NN>.tsv`、结果 `text_skip_dropped`、notes 计数。首尾都不在这几页却整段跨过的专名不删、列「跨页专名」交人看。punct／entity 格式没有作废表，删掉的只记清单。

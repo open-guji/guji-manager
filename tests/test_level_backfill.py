@@ -6,7 +6,8 @@ from guji_manager.feedback.levels import event_level
 
 
 def ev(i, **kw):
-    d = {"id": f"e{i}", "kind": "confirm", "actor": "user", "batch": "b", "target": {"unit": "cell", "key": "v:1:1:1"},
+    d = {"id": f"e{i}", "ts": "2026-11-01T00:00:00Z", "seq": i, "kind": "confirm", "actor": "user", "batch": "b",
+         "target": {"unit": "cell", "key": "v:1:1:1", "step": "char_decide"},
          "payload": {"v": "confirm", "char": "之"}}
     d.update(kw)
     return d
@@ -16,7 +17,7 @@ CASES = [
     (ev(1), "human"),
     (ev(2, reviewer="claude-newchar-review"), "human"),            # 现行就算人裁，原样写死
     (ev(3, actor="model"), "ai"),
-    (ev(4, actor="model", batch="r74-v01~x"), "human"),             # HUMAN_MODEL_BATCHES
+    (ev(4, actor="model", batch="r74-v01~x"), None),               # HUMAN_MODEL_BATCHES：事件闸不许，留批次表
     (ev(5, batch="SJ-settle-1127-03"), "ai"),                       # 覆盖表先于 actor
     (ev(6, batch="SJ-lac-1129-37", payload={"v": "confirm", "level": "human"}), "ai"),   # 订正
     (ev(7, payload={"v": "confirm", "level": "human"}), None),      # 已写对
@@ -45,9 +46,9 @@ def test_plan_keeps_level_and_reverts():
         if p.get("level_backfill") == BASIS:
             assert p["level"] in ("human", "ai")
     assert after[5]["payload"]["level_was"] == "human" and after[5]["payload"]["level"] == "ai"
-    # 无兜底读法（只认 payload.level）与现行一致
+    # 无兜底读法（只认 payload.level）与现行一致（人授意批除外）
     for d, b in zip(after, before):
-        if b is not None and d.get("kind") != "needs_review":
+        if b is not None and d.get("kind") != "needs_review" and d["id"] != "e4":
             assert d["payload"]["level"] == b
     again, rows2 = plan_file("feedback/events/x.jsonl", new)
     assert again is None and rows2 == []
@@ -58,3 +59,14 @@ def test_plan_keeps_level_and_reverts():
 def test_only_events_dir():
     raw = (json.dumps(ev(1)) + "\n").encode()
     assert plan_file("feedback/rulings/x.jsonl", raw) == (None, [])
+
+
+def test_invalid_rows_untouched():
+    bad = ev(1, actor="MJ")
+    assert classify(bad) is None
+
+
+def test_fix_makes_row_valid():
+    # SJ-歸一-1127：actor=model 却写了 level=human（原行不合闸），覆盖表判 ai，订正后合规，要改
+    d = ev(12, actor="model", batch="SJ-歸一-1127", payload={"v": "confirm", "level": "human"})
+    assert classify(d) == "ai"
