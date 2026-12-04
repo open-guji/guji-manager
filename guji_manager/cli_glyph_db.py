@@ -131,10 +131,11 @@ def cmd_glyph_db(args):
         from .ops import glyph_rekey_list as GK
         if not args.specs:
             raise SystemExit("rekey-list 要给 --specs 批准清单（glyph-db stale --rekey 出的 tsv）")
-        rep = GK.run(args.specs, do_apply=args.apply, batch=args.limit, report=args.report, log=print)
-        print(json.dumps({k: rep[k] for k in ("rows", "todo", "done", "clash", "out_of_list", "applied")}, ensure_ascii=False))
-        if rep["clash"]:
-            print(f"⚠ {rep['clash']} 条新键在库里已有实例（同格现行另有一例），没改，--report 里 status=clash 列给人定")
+        rep = GK.run(args.specs, do_apply=args.apply, batch=args.limit, report=args.report, dedup=args.dedup, log=print)
+        print(json.dumps({k: rep.get(k) for k in ("rows", "todo", "done", "clash", "clash_by_class", "out_of_list", "applied", "dedup")},
+                         ensure_ascii=False))
+        if rep["clash"] and not args.dedup:
+            print(f"⚠ {rep['clash']} 条新键在库里已有实例（同格同字录了两遍），没改；用户批了去重再加 --dedup")
         if args.apply and rep["applied"]:
             print("✓ 已改，接着 guji db push --with-glyph --dry-run 看一眼再推（字形库账本缺省不推），推完读回")
         if rep["refused"]:
@@ -384,6 +385,7 @@ def add_parser(sub) -> None:
                         "（见 font_glyphs.VERTICAL_ROTATED_PUNCT）")
     p.add_argument("--charset", default=None,
                    help="字表文件（import-font 用，默认取 manifest 里的）")
+    p.add_argument("--dedup", action="store_true", help="rekey-list 用：同格撞键的按「一格一例」去重（留人裁／范本／现行键高者，见 ops/glyph_rekey_list.py；用户批了才加）")
     p.add_argument("--limit", type=int, default=None,
                    help="rekey-list --apply 用：这次只改前 N 条待改的（分批，每批推完读回再跑下一批）；只导前 N 个字（import-font 冒烟测试用）")
     p.add_argument("--jobs", type=int, default=None,
