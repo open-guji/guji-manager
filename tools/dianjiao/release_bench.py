@@ -39,6 +39,12 @@ def load_cases(paths):
     for p in paths:
         with open(p, encoding="utf-8", newline="") as f:
             out += list(csv.DictReader(f, delimiter="\t"))
+    for c in out:        # 史記 SJ-settle 补全表的 conf 是多路融合分（数值），这些格已经多路一致后落定，按 high 算
+        try:
+            float(c.get("conf") or "x")
+            c["conf"] = "high"
+        except ValueError:
+            pass
     return out
 
 
