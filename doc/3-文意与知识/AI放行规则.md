@@ -64,3 +64,7 @@ AI 文意与前两项合起来才有两票。
 `admit_ok` 不只是个标记：cv 的 `vis_ruling` 通道直接读它放行进 `char_decide`，不经 manager `collect` 的闸。所以闸要在**写 admit_ok 的时候**就过（manager 侧 vis_review、ctx_ruling、final_review、write_go，见 #1718），并在 cv 通道里再过一次（cv #2593 `groups/release_gate`）。旧裁定里已写成 admit_ok=true 但过不了闸的，不批量改；先用 `tools/dianjiao/admit_scan.py` 数，已落 book-text 的按 G 档抽 30 格看图，0 错结案，有错逐条 `ruling_void`。#2593 落地前殿本、全唐文不跑 decide 放行，只跑切分识字。
 
 千干的基线：`tools/dianjiao/release_bench/全唐文-千干-seed.tsv` 5 格（真值是 AI 看图，不是人标金标），规则版本 v1204＝v1203b＋千干进 A 档。
+
+## 10. G 档「推翻机器首选」子类（12-04 加严）
+
+抽样看图（CV3，12-04）：殿本已落 G 档看清 26 格，错 5 格（未→末、出→山、太→大、面→而、間→問），其中 4 格是 AI 推翻了机器首选（整理本无字或同机器首选）。所以 G 档里「AI 字 ≠ 机器首选，且整理本无字或整理本＝机器首选」这一子类，第二证据**只认看图路**（`vis-o1`／`src-1`，或 `ev` 含 vision），检索出处不够；`release_gate` 已按此实现。种子表加了这 5 格（v1202 一律放在殿本 20 个有金标格上放错 9，v1203b／v1204 放错 0）。
