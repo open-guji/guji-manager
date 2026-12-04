@@ -7,6 +7,7 @@
 - 收单：collect 被「字形库缩水」保护挡下时，collect_all.py 自动 `db pull --force` 一次再重跑（12-03 全唐文增量连红 10 轮的修法）。
 
 ## [未发版]
+- PATCH（12-04，GM2，自动重算 W3）：`recompute.gates` 七道闸实装（设计 4.3）：纯净（重跑页＝要求页、别的页逐字节同、版本按配方比；整册索引去掉 mtime／页表 key 再比）、钉子生效（basis_status＋effective，unknown 放行）、切分不回退（roundcheck 单的 seg gate／空跑＋本机两包各扫 premain，**新增命中＝挡**，老命中照报不挡；全唐文 029:133:1 FEWER 回放判停）、改动范围（格号或字变的列 ⊆ 钉子列）、身份账（advance 演练 stale_shrink、人裁掉格、有人裁的 u 变 gone）、作废（推库演练 voids 条数，不看放行标记）、待审增量（每页 ≤max(5, 5%)、每册 ≤30）；`roundcheck_argv` 对照包写 main 的标签不写 main；`prepare` 过闸前 db pull --force、删受影响页列缓存。只加模块，不改现有命令。全唐文批 7–9 共 22 册候选包回放：029 判停（premain 新增 133:1 FEWER）、001 判停（待审 p74 +25、p161 +14，配方 corpus 84→87 整页重判），其余 20 册各闸与当天人判一致（标 main）。
 - PATCH（12-04，GM2，CV3 提、CV0／Book 定）：人审页 char_card 1.6.8 点选随格写 u：逐格文档 `c_<格号>`、页文档 `items` 带 `u`，卡头改字文档 `k_<字>` 带 `u_of`，`cards.build_cards` 卡上记 `u_of`、`expand_card_result` 每格结果带 `u`；格号照写。`review-pages build char_card` 对没带 u 的格按字格身份账补 u（册没账照旧不带）；册有账却查不到 u 缺省拒出页，`--allow-missing-u` 照出（殿本无 u 四格这类），结果 `with_u`／`missing_u`。收单侧暂不改（只多一个字段）。单测＋浏览器测试各 1 例。
 
 - PATCH（12-04，GM4，用户 12-03 17:21 定，文档与描述文字）：第四步换新编号 4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制，**旧 4a–4e 废止**（旧 4d 升 1.0→新 4f；旧 4b/4c 并入 4a，参校本对比查漏→4d）。改：`steps.py` 第四步描述、doc/README、doc/4-反馈迭代 README 与 1.0* 标题、命令速查、wiki 第四步页／侧栏／一部书怎么走完／反馈迭代各页标题。命令名不变。第二步四页由 GM2 #1728 改。映射表：ai-team `domain/GM/GM4/第四步新旧编号映射-1204.md`。
