@@ -171,7 +171,8 @@ def untrusted_reason(d: dict | None) -> str | None:
     - cv 可信门判过不可信（trust.ok false）；
     - 人裁泄漏 human_leak > 0；
     - 身份账缺口 uid_gap_pages > 0：**不论本次带没带 strict_uid 一律拒升**（cv 可信门不带 strict 只记不判，
-      promote 拒升与 strict 无关；CV0 12-03）。"""
+      promote 拒升与 strict 无关；CV0 12-03）；
+    - 身份账接不上的裁定 uid_gone_ruled > 0（bench 副本两段走，cv 可信门第 7 条，CV0 12-03）。"""
     if not d:
         return None
     m = d.get("metrics") or {}
@@ -184,6 +185,9 @@ def untrusted_reason(d: dict | None) -> str | None:
     ug = m.get("uid_gap_pages")
     if isinstance(ug, (int, float)) and ug > 0:
         why.append(f"身份账没覆盖现行切分 {ug} 页（uid_gap_pages；补法：{UID_GAP_FIX}）")
+    gr = m.get("uid_gone_ruled")
+    if isinstance(gr, (int, float)) and gr > 0 and not any("身份账接不上的裁定" in w for w in why):
+        why.append(f"身份账接不上的裁定 {gr} 格（uid_gone_ruled：现行切分上旧 u 落空却挂着人裁／AI 裁定／钉子）")
     return "；".join(why) or None
 
 
