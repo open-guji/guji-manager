@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-_EDITS = ("split", "merge", "move", "insert-after", "delete", "ys")
+_EDITS = ("split", "merge", "move", "kind", "insert-after", "delete", "ys")
 
 
 def add_parser(sub) -> None:
@@ -28,6 +28,7 @@ def add_parser(sub) -> None:
     for op in _EDITS:
         pin.add_argument(f"--{op}", action=Collect, dest="edits", metavar="ARG",
                          help={"split": "格@y：在 y 处拆", "merge": "a-b：并", "move": "格.y0|y1|x0|x1=值；格可写 7a、7-11、7-11a（只动夹注 a 或 b 半）",
+                               "kind": "格=char|blank|jiazhu：改格的种类，如 5=blank、7-9=blank、7a=blank（改回夹注半边写 jiazhu）",
                                "insert-after": "格@y0:y1：在该格后插一格（0 插最前）", "delete": "格：删",
                                "ys": "y0,y1,…：整列按格线重排"}[op])
     pin.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")

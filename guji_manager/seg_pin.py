@@ -27,6 +27,14 @@
     --move 7-11a.x1=455    第 7 到 11 格的 a 半一起挪（范围里的正文格跳过，一格 a 都没有才报错）
     --move 7-11.y1=…       范围不带半边＝整组都挪（同单格）
 
+改格的种类用 `--kind`（CV0 12-04 转总管：以后不再手改分片）：
+
+    --kind 5=blank         第 5 格改成空位钉（blank）；改回正文用 --kind 5=char
+    --kind 7-9=blank       第 7 到 9 格一起改
+    --kind 7a=blank        只改夹注右行（a）那半；改回用 --kind 7a=jiazhu（按半边写成 jiazhu_a／jiazhu_b）
+
+正文格（不带 a／b）只认 char、blank；夹注半边只认 jiazhu、blank。夹注整组（不写半边）改 blank 两半一起改。
+
 手改 items.jsonl 后先跑 `guji seg pins-lint`（`lint_item`）：格式（cv `check_manual_cells`）之外，查 a 在 b 右、
 格号自上而下、格框叠上（提示），写钉子时也照查（只提示，不挡）。
 """
@@ -147,6 +155,26 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
                     hit += 1
         if sub is not None and not hit:
             raise PinError(f"--move {arg}：第 {s[:-1]} 格里没有夹注 {sub} 半（正文格不分 a／b）")
+    elif op == "kind":
+        s, eq, want = arg.partition("=")
+        want = want.strip()
+        if not eq or want not in ("char", "blank", "jiazhu"):
+            raise PinError(f"--kind 写成 格=char|blank|jiazhu，如 5=blank、7a=blank（收到 {arg!r}）")
+        lo, hi, sub = parse_slot_ref(s)
+        hit = 0
+        for i in [_find(groups, n) for n in range(lo, hi + 1)]:
+            for c in groups[i]:
+                half = c.get("sub") or None
+                if sub is not None and half != sub:
+                    continue
+                if half is None and want == "jiazhu":
+                    raise PinError(f"--kind {arg}：第 {c['slot']} 格是正文格，不能改成夹注（改夹注用 --ys 或手写）")
+                if half is not None and want == "char":
+                    raise PinError(f"--kind {arg}：第 {c['slot']}{half} 是夹注半边，改回写 jiazhu（不是 char）")
+                c["kind"] = f"jiazhu_{half}" if want == "jiazhu" else want
+                hit += 1
+        if sub is not None and not hit:
+            raise PinError(f"--kind {arg}：第 {s[:-1]} 格里没有夹注 {sub} 半（正文格不分 a／b）")
     elif op == "insert-after":
         s, _, span = arg.partition("@")
         y0, _, y1 = span.partition(":")
