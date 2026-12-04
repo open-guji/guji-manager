@@ -74,9 +74,12 @@ def _loc(a) -> tuple[Path, str, str, Path | None]:
         from ._cv import data_root
         data = Path(data_root(ws) or ws)
     from .review.pending_items import text_id_of_ws
-    text_id = a.text_id or (text_id_of_ws(ws) if ws else None)
+    text_id = a.text_id
+    if not text_id and ws:
+        from .online_lists import ident       # 先认册配置的 book_id，再认 workspace.yaml／目录名里像书 id 的
+        text_id = ident(a.book, str(ws))[0] or text_id_of_ws(ws)
     if not text_id:
-        sys.exit("✗ 要 --text-id")
+        sys.exit("✗ 推不出 book-text 书 id（册配置没有 book_id，workspace.yaml 的 id 和目录名都不像 10 位书 id）：给 --text-id")
     chapter = a.chapter
     if not chapter:
         from ._cv import chapter_of

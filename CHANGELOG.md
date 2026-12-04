@@ -7,6 +7,7 @@
 ## [0.7.93] - 2026-12-04
 
 - 从 dev e6950f7a 切，rc 上另合 #1829 #1830 #1831 #1833 #1835（含 #1682、#1828）#1836；dev 积压 #1764 #1767 #1780 #1789 #1793 #1817–#1827 随基点带入。配 cv v0.10.32 用（decide bench 两段走、lib=heldout 要这版）。
+- PATCH（12-04，GM2）：修 #1798 回归——殿本 workspace.yaml 的 `id: siku-zongmu` 不是书 id，`guji pending add` 却把待审条目写进 `pending/siku-zongmu/`，网站看不到（01:56:8:-1、38:126:1:10a 两条）。现在书 id 先按册配置（`online_lists.ident`），再取 workspace.yaml 的 `book_id`／`id`、目录名第一段，**只认 10 位书 id**；都推不出时 `pending add` 报错要 `--text-id`，字形库文本核对（lib_text_check）跳过不写。
 - PATCH（12-03，GM2，CV0／CV4 定）：decide／decide-gate／decide-groups 在 bench 一次性副本上跑时设 `GUJI_BENCH_UID_ADVANCE=1`，cv decide-bench 两段走（现行代码跑 exp→副本账 advance→只重放 char_decide；只写副本、不 db sync；`--ws` 本机副本不设；旧 cv 不认，行为不变）；`untrusted_reason`／promote 认 `uid_gone_ruled`>0 拒升（不分 strict）。
 - PATCH（12-04，GM2，CV0 查出）：修 `glyph-db ai-audit`／`keep-human` 与 glyph_audit 消费器取「这格最后一条人裁」的口径——以前带字的 confirm 都算（AI 钉、`LEVEL_BATCH_OVERRIDES` 里的 ai 批如 `ZM-cmpqc-*` 也当人裁），且只按 key 字面比（新名 `01:` 下的人裁与旧名 `vol01:` 对不上）。殿本 u9384（01:56:8:-1）现行人裁 12-02「大」被读成 11-12 ZM-cmpqc 的「天」。现只认 `levels.event_level`=human 的 confirm（`is_human_shape_event`），册名 vol01／01／1 视同一格（`norm_cell`，文意裁定同）。也影响普通 glyph_audit 撤例／改标「作废人裁」的判定（按真人裁定比），推库作废闸照旧把关。
 - PATCH（12-04，QTW 总览定是 bug）：`cellvotes draft` 的「票早于人裁，让位」（`_yield_to_newer_human`）只对比票新的**人裁**（`levels.counts_as_human`）让位；比票新的 AI 钉不让位，票照常走一致跳过／推翻。此前 AI 钉（confirm-ya-1128-a「柳」）会盖过更早的人裁票「栁」，落了 AI 字（全唐文 001:55:7:22、001:61:1:7、002:204:6:3）。只改让位判据，不改 `latest_human`。
