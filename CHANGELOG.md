@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+- 收单：殿本重新移回 COLLECT_EXCLUDE（纳回后定时增量连两轮 runner 被杀 exit 143，查清前只手动 only= 跑）。
+
 - 收单：殿本移出 COLLECT_EXCLUDE 纳回定时收单（令牌恢复、21–40 首轮已收），38 册因 UidMissing 临时进 GUJI_COLLECT_SKIP_VOLS（等 ZM uid advance）。
 
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
