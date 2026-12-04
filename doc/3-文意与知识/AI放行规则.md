@@ -57,3 +57,10 @@ AI 文意与前两项合起来才有两票。
 
 ## 8. Benchmark
 `tools/dianjiao/release_bench.py` 把每条规则（v1201、v1202、v1203a、v1203b，写死不改）跑在同一批有金标的案例上，输出放行数、放对、放错、错率、拦对、拦错、覆盖率。规则要改就加新版本，不改旧版本，新旧可比。案例在 `tools/dianjiao/release_bench/*-seed.tsv`（列：id、book、cell、ai、machine、ref、conf、ev、truth、truth_src、note）。**每次看图或抽样，都把格和金标追加进案例表**（规矩），案例越多规则越可信。当前种子是殿本 22 格看图页（15 格有金标）。
+
+
+## 9. admit_ok 与放行闸的关系（12-04 更正）
+
+`admit_ok` 不只是个标记：cv 的 `vis_ruling` 通道直接读它放行进 `char_decide`，不经 manager `collect` 的闸。所以闸要在**写 admit_ok 的时候**就过（manager 侧 vis_review、ctx_ruling、final_review、write_go，见 #1718），并在 cv 通道里再过一次（cv #2593 `groups/release_gate`）。旧裁定里已写成 admit_ok=true 但过不了闸的，不批量改；先用 `tools/dianjiao/admit_scan.py` 数，已落 book-text 的按 G 档抽 30 格看图，0 错结案，有错逐条 `ruling_void`。#2593 落地前殿本、全唐文不跑 decide 放行，只跑切分识字。
+
+千干的基线：`tools/dianjiao/release_bench/全唐文-千干-seed.tsv` 5 格（真值是 AI 看图，不是人标金标），规则版本 v1204＝v1203b＋千干进 A 档。

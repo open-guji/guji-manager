@@ -1,7 +1,7 @@
 """AI 放行规则 benchmark（GM3 12-03，用户要求：放行规则要有明确的 benchmark，规则改动前后可比）。
 
 用法：
-    python tools/dianjiao/release_bench.py [cases.tsv …] [--rules v1201,v1202,v1203a,v1203b] [--groups cv|none] [--detail]
+    python tools/dianjiao/release_bench.py [cases.tsv …] [--rules v1201,v1202,v1203a,v1203b,v1204] [--groups cv|none] [--detail]
 
 cases.tsv 列：id, book, cell, ai(AI 判出字), machine(机器首选), ref(整理本字), conf, ev(第二证据：vision／search／空),
 truth(金标字，看图或人裁定的；空＝看不清，不计分), truth_src, note。缺省读 release_bench/*-seed.tsv。
@@ -18,6 +18,7 @@ truth(金标字，看图或人裁定的；空＝看不清，不计分), truth_sr
 - v1202：12-02 早先版：最高置信一律放（不看 AI 字）。
 - v1203a：12-03 上午：A、B 放，AI 字与二者之一同属形近字组也放（G 同组即放）。
 - v1203b：12-03 现行（collect.release_gate）：A、B 放；G 须有第二个独立证据；C 不放。
+- v1204：v1203b 加千干进 A 档（用户 12-03 特批；样本只有 5 格全唐文＋脉经 1 格，AI 看图真值不是人标金标，到 50 格复查）。
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
+CONTEXT_1204 = {"己": {"已", "巳"}, "已": {"己", "巳"}, "巳": {"己", "已"}, "日": {"曰"}, "曰": {"日"}, "千": {"干"}, "干": {"千"}}
 CONTEXT = {"己": {"已", "巳"}, "已": {"己", "巳"}, "巳": {"己", "已"}, "日": {"曰"}, "曰": {"日"}}
 
 
@@ -75,6 +77,10 @@ def decide(rule, c, same, groups):
         why = C.release_gate(c["ai"], c["machine"], c["ref"],
                              {"conf": c["conf"], "ev": [c["ev"]] if c.get("ev") else []}, CONTEXT, same, carve={}, groups=groups)
         return why is None
+    if rule == "v1204":
+        why = C.release_gate(c["ai"], c["machine"], c["ref"],
+                             {"conf": c["conf"], "ev": [c["ev"]] if c.get("ev") else []}, CONTEXT_1204, same, carve={}, groups=groups)
+        return why is None
     raise SystemExit(f"没有这个规则版本：{rule}")
 
 
@@ -108,7 +114,7 @@ def run(cases, rules, groups, detail=False):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("cases", nargs="*")
-    ap.add_argument("--rules", default="v1201,v1202,v1203a,v1203b")
+    ap.add_argument("--rules", default="v1201,v1202,v1203a,v1203b,v1204")
     ap.add_argument("--groups", default="cv", choices=["cv", "none"])
     ap.add_argument("--detail", action="store_true")
     a = ap.parse_args(argv)
