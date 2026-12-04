@@ -211,3 +211,22 @@ def test_loop_off_does_nothing_live(monkeypatch):
     from guji_manager.recompute import loop
     monkeypatch.delenv(R.LEVEL_ENV, raising=False)
     assert "什么都不做" in loop.once(books=["qtw"], dry=False)["note"]
+
+
+def test_drop_events_already_in_main():
+    """现行 main 已吃进去的事件不再出单（009:136:2 影子试跑，12-04）。"""
+    from guji_manager.recompute import loop
+    from guji_manager.recompute.model import PlannedJob, Recipe, Trigger
+    assert loop.main_db_rev({"db_rev": "995ejelvk0@main:2041160"}) == 2041160
+    assert loop.main_db_rev({"db_rev": 5}) == 5 and loop.main_db_rev({}) is None
+    t1 = Trigger("q", "009", 136, "row_segment", "manual_cells", 2041128, "009:136:2", True)
+    t2 = Trigger("q", "009", 140, "char_decide", "ruling", 2041300, "e2", False)
+    r = Recipe("009", "m", 21950, versions={"db_rev": "q@main:2041160"})
+    j = PlannedJob("q", "009", [136, 140], "row_segment", True, r, [t1, t2], 2038074, 2041417)
+    keep, cov = loop._drop_covered([j])
+    assert [k.pages for k in keep] == [[140]] and keep[0].step_from == "char_decide" and not keep[0].force
+    assert cov[0]["events"] == ["009:136:2"]
+    j1 = PlannedJob("q", "009", [136], "row_segment", True, r, [t1], 2038074, 2041417)
+    assert loop._drop_covered([j1])[0] == []
+    r0 = Recipe("009", "m", 1)                      # main 没记 db_rev：不筛
+    assert len(loop._drop_covered([PlannedJob("q", "009", [136], "row_segment", True, r0, [t1], 1, 2)])[0]) == 1

@@ -42,11 +42,50 @@ def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None) -> tuple
     rev_at = triggers.rev_times(conn, ws, [t.rev for t in trig]) if trig else {}
     jobs = plan.group(trig, now=now, busy=lambda b, v: L.busy(b, v), rev_at=rev_at, held=held,
                       rev_from=sc.rev_from, rev_to=sc.rev_to)
-    info = {"ws": ws, "cursor": cur, "upto": sc.rev_to, "triggers": len(trig),
+    jobs, covered = _drop_covered(jobs)
+    info = {"ws": ws, "cursor": cur, "upto": sc.rev_to, "triggers": len(trig), "covered": covered,
             "skipped": [{"vol": v, "why": w} for v, w in sorted(sc.skipped.items())],
             "held": [{"vol": v, "why": w} for (_, v), w in sorted(held.items())],
             "leftovers": sc.leftovers, "notes": sc.notes}
     return jobs, info
+
+
+def main_db_rev(versions: dict | None) -> int | None:
+    """现行 main 包 manifest ``versions.db_rev``（写法 ``<ws>@<分支>:<rev>`` 或整数）→ rev；读不出 None。"""
+    v = (versions or {}).get("db_rev")
+    if v is None:
+        return None
+    try:
+        return int(str(v).rsplit(":", 1)[-1])
+    except ValueError:
+        return None
+
+
+def _drop_covered(jobs: list[PlannedJob]) -> tuple[list[PlannedJob], list[dict]]:
+    """现行 main 已经吃进去的事件不再触发（12-04 影子试跑：009:136:2 已由手交 #21950 标 main，游标落后又认出来）。
+
+    事件 rev ≤ main 包记的 ``db_rev`` 就算已含；一单的触发全被含了整单不出，部分被含就只留没含的页。
+    main 包没记 db_rev 的不筛（宁可多出一单，闸和人会看到「与 main 一字不差」）。"""
+    from .triggers import earliest
+    keep, covered = [], []
+    for j in jobs:
+        br = main_db_rev(getattr(j.recipe, "versions", None))
+        if br is None:
+            keep.append(j)
+            continue
+        left = [t for t in j.triggers if t.rev > br]
+        gone = [t for t in j.triggers if t.rev <= br]
+        if gone:
+            covered.append({"vol": j.vol, "main": j.recipe.main_label, "main_db_rev": br,
+                            "events": sorted({t.event_id or str(t.rev) for t in gone})})
+        if not left:
+            continue
+        if gone:
+            pages = sorted({t.page for t in left})
+            j = dataclasses.replace(j, triggers=left, pages=pages, step_from=earliest([t.step for t in left]),
+                                    force=any(t.force for t in left))
+        keep.append(j)
+    return keep, covered
 
 
 def _job_dict(j: PlannedJob) -> dict:
