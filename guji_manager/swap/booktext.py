@@ -431,6 +431,16 @@ def protected_cells(old_char: dict, human: dict[str, str] | None, edits: list[di
     return prot, pre
 
 
+def _text_skip_off_new(book: str, prot_old: dict[str, str], new_char: dict) -> set[str]:
+    """受保护旧格里，落在本册 ``text_skip_pages`` 上、且新 char 已没有那一页的格号。"""
+    from ..text_skip import page_of, skip_pages
+    sp = set(skip_pages(book))
+    if not sp:
+        return set()
+    new_pages = {page_of(a) for a, _ in _chars(new_char)}
+    return {a for a in prot_old if page_of(a) in sp and page_of(a) not in new_pages}
+
+
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
     """受保护的旧格经对照表换新格号；账不平的列成问题：旧格被「删」（新包里这块图没了）、落字≠人裁／手改字。
     返回 ({新格号: 字}, 问题)。落字在 merge 之后再核一遍（``ledger_check``）。"""
@@ -685,6 +695,10 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if not norm:
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
     prot_old, human_pre = protected_cells(old["char"], human, edits, same)
+    skip = _text_skip_off_new(bk, prot_old, new_char)
+    if skip:          # 不出正文的页（册配置 text_skip_pages，#1763）：这几页整页离开文本，上面的人裁／手改不算丢（人裁事件不动）
+        prot_old = {a: c for a, c in prot_old.items() if a not in skip}
+        notes.append(f"不出正文的页上人裁／手改 {len(skip)} 格随页离开文本（人裁事件不动）：{sorted(skip)[:8]}")
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
     seats = blank_seat_cells(new_cord)
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats) if merge else {}
