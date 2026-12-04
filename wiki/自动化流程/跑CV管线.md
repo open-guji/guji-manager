@@ -6,7 +6,7 @@
 
 **输入**：上一轮各层攒下的修复（cv PR、书仓 `code/` 新 `k`、字形库新 `g`、册 yaml／钉子／裁定）。
 **输出**：新的 ★main 产物包；本轮人审率与轮次进后台；待审按 `pending_reason` 归层的派活表；时间账。
-**命令**：`guji pipeline job submit／show／precheck／stats`、`guji pipeline status`（cv）、`guji pipeline rerun --stale`、`guji pipeline products pack／diff`、`guji pipeline cache warm`、`guji pipeline round-check`、`guji pipeline close-check`、`guji pipeline iterate`、`guji pipeline pending-stats`、`guji pipeline exp`、`guji pipeline perf`。
+**命令**：`guji pipeline job submit／show／precheck／stats`、`guji pipeline status`（cv）、`guji pipeline rerun --stale`、`guji pipeline products pack／diff`、`guji pipeline cache warm`、`guji pipeline round-check`、`guji pipeline close-check`、`guji pipeline iterate`、`guji feedback pending-stats`、`guji exp`、`guji perf`。
 
 一轮的十个固定动作以 [迭代流程 第三节](迭代流程#三一轮的固定动作每轮都一样) 为准。
 
