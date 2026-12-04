@@ -6,6 +6,7 @@
 
 ## [未发版]
 
+- PATCH（12-04，GM4，用户 12-03 17:21 定，文档与描述文字）：第四步换新编号 4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制，**旧 4a–4e 废止**（旧 4d 升 1.0→新 4f；旧 4b/4c 并入 4a，参校本对比查漏→4d）。改：`steps.py` 第四步描述、doc/README、doc/4-反馈迭代 README 与 1.0* 标题、命令速查、wiki 第四步页／侧栏／一部书怎么走完／反馈迭代各页标题。命令名不变。第二步四页由 GM2 #1728 改。映射表：ai-team `domain/GM/GM4/第四步新旧编号映射-1204.md`。
 - PATCH（12-04，GM4）：collect-all 移出全唐文 013、030 册临时排除（QTW：已解冻，几页人裁已落库 013:21e78e140、030:494425a85/c4fc2cd1e）；`GUJI_COLLECT_SKIP_VOLS` 留空。
 - PATCH（12-04，GM2，CV0／GM3 定 AI 来路要过放行闸）：堵三处绕过 `release_gate` 的写 confirm 路径：① `cellvotes draft` 投票人全是 AI 名的格一律挂起（kind=`ai`，不回网站复审），只认 `--ai-exempt 码位归一|乱码修复 --ai-exempt-basis …` 豁免照写（payload 记 `exempt`／`exempt_basis`，须登 ai-team 豁免表）；人与 AI 混投照旧按人写；② `glyph-db keep-human` 的 `--decided-by` 是 AI 名直接拒；③ 放行格回库通道只能是机器通道 `CHANNELS` 的子集，书层或 `--channels` 写进文意通道报错。核查全文 ai-team `domain/GM/GM2/AI放行闸绕过核查-…-2026-12-03.md`。
 

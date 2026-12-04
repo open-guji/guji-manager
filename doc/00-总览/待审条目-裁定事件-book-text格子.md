@@ -225,4 +225,4 @@
 - book-text 格子：book-text `docs/design/2026-11-book-text只录首选字.md`（#427）、guji-format char 规范、本仓 `formats/guji_char_cord.py`
 - 待审条目：[待审条目与裁定事件](../数据库/待审条目与裁定事件.md)（现行字段与流程；原设计存档在 [archive](../archive/设计-待审条目化.md)）、本仓 `review/proof_fields.py`（候选字段）、`review/pending_reasons.yaml`（原因码，[待审原因](../参考/待审原因/README.md)）
 - 裁定事件：cv `doc/formats/裁定事件规范.md`、`doc/design/15-人裁锚定与重切后重绑定.md`
-- 改不改 book-text：[4e 1.0 之后的反馈 / 全流程与覆盖优先级](../../wiki/反馈迭代/全流程与覆盖优先级.md)、本仓 `swap/resolve.py`
+- 改不改 book-text：[4e 反馈 / 全流程与覆盖优先级](../../wiki/反馈迭代/全流程与覆盖优先级.md)、本仓 `swap/resolve.py`
