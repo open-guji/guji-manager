@@ -11,6 +11,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _no_dir_overrides(monkeypatch):
+    """同一 xdist 进程里别的测试（如 cellvotes 的 main）会留下 GUJI_PRODUCTS_DIR 等，产物目录就不跟 GUJI_WORKSPACE 走、
+    读不到本测试造的 border_detect_gate（CI 上 total_cells 15≠12，12-04）。这里一律拿掉。"""
+    for k in ("GUJI_PRODUCTS_DIR", "GUJI_REPORTS_DIR", "GUJI_CACHE_DIR"):
+        monkeypatch.delenv(k, raising=False)
+
 LEDGER_PATH = Path(__file__).resolve().parents[3] / "tools" / "zhengli" / "ledger.py"
 spec = importlib.util.spec_from_file_location("ledger_under_test", LEDGER_PATH)
 ledger = importlib.util.module_from_spec(spec)
