@@ -355,6 +355,12 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     if pull and db_only(ws, "pull", [items_rel, "feedback/events/"] if human is not None else [items_rel]):
         print(f"⚠ {book} 条目文件没拉成（--only {items_rel}）：按本机现有的对账", file=sys.stderr)
     store = P.ItemStore.open(data, text_id, chapter)
+    skipped: list[str] = []
+    if res and res.get("cells"):        # 册配置 text_skip_pages（重装重复页等）：这几页不出待审（GM2 12-04，#1763）
+        from .text_skip import drop_cells, skip_pages
+        kept, skipped = drop_cells(res["cells"], skip_pages(book))
+        if skipped:
+            res = {**res, "cells": kept}
     deducted: list[str] = []
     if human is not None and res and res.get("cells"):
         from .u_stamp import u_map_lenient
@@ -379,7 +385,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
     out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
-           "doc_only": [] if structural else plan["改"]}
+           "doc_only": [] if structural else plan["改"], "text_skipped": skipped}
     if apply:
         if not APPLY_READY:
             raise SystemExit("✗ --apply 暂不开放：卡片字段还有没并进条目 doc 的步（见 land_enrich.PENDING_STEPS）")
@@ -798,7 +804,7 @@ def cmd_land(a) -> int:
             freed = clean_book(ws, b, a.clean_products)         # 写文本那步还要用导出，开了 --text 的整趟结束后再清
             if freed > 0.01:
                 print(f"  {b} 清理释放 {freed:.2f} GB", file=sys.stderr)
-        print(f"{b}\t{'有变' if r['changed'] else '没变'}\t{r['summary']}\t明细 {r.get('detail', '')}" + (f"\t按人裁扣掉 {len(r['deducted'])} 格 {r['deducted'][:5]}" if r.get("deducted") else "") + (f"\t已写 {r.get('written', 0)} 行" if a.apply else ""))
+        print(f"{b}\t{'有变' if r['changed'] else '没变'}\t{r['summary']}\t明细 {r.get('detail', '')}" + (f"\t按人裁扣掉 {len(r['deducted'])} 格 {r['deducted'][:5]}" if r.get("deducted") else "") + (f"\t不出正文的页上 {len(r['text_skipped'])} 格不出待审 {r['text_skipped'][:5]}" if r.get("text_skipped") else "") + (f"\t已写 {r.get('written', 0)} 行" if a.apply else ""))
     if (a.text or a.text_apply) and not a.pending_json:
         text_step(ws, a, books, results)
         if not a.keep_files and a.apply:
