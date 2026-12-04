@@ -6,6 +6,7 @@
 
 ## [0.7.93] - 测试中
 
+- PATCH（12-04，QTW 总览定是 bug）：`cellvotes draft` 的「票早于人裁，让位」（`_yield_to_newer_human`）只对比票新的**人裁**（`levels.counts_as_human`）让位；比票新的 AI 钉不让位，票照常走一致跳过／推翻。此前 AI 钉（confirm-ya-1128-a「柳」）会盖过更早的人裁票「栁」，落了 AI 字（全唐文 001:55:7:22、001:61:1:7、002:204:6:3）。只改让位判据，不改 `latest_human`。
 - PATCH（12-04，CV0 定进 rc）：`ruling_void --kind confirm` 把 actor=model 且 `payload.source` 属模型判断来源（auto／knn_infer／llm／vision）或 `level=machine` 的放行事件当**非人裁**，可直接撤（旧判据「非 ai 一律当人裁」把史記 SJ-backfill-r79、SJ-auto-backfill-1119 等自动回填挡在 `--approve-voids` 后面）；actor=user 的照旧走红线。只改撤销闸，不改任何读口与落定口径。
 - PATCH（12-04，CV0 定）：`ruling_void` 单次作废超过 100 格（去重格号）时，`--apply` 须带演练给的 `--confirm-bulk <格数-指纹>` 才实删，清单变一行令牌就失效；不超过 100 格照旧。
 - PATCH（12-04，GM2，全唐文 5,693 条悬空范本）：manager 里所有 `export_store`（`_cv._LOCAL` 指到 `ops/glyph_export.py`）导出后把数据目录原 exemplars.jsonl 里「实例不在本库、导出里也没有」的范本行原样并回。cv 重建时悬空范本不装（12-01 闸 b），原先拉库后本机任何回库／撤例／补备注一导出，`db push --with-glyph` 就会把中心库里这些行删掉（被缩水闸拦下）；只是原样过路，不复活已删的行，要删悬空范本仍走 `datastore.dangling_exemplars`。
