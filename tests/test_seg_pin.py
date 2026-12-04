@@ -195,3 +195,39 @@ def test_kind_edit():
     for bad in ("2=jiazhu", "4a=char", "1a=blank", "2=foo", "2", "9=blank"):
         with pytest.raises(sp.PinError):
             sp.apply_edit(cells, ("kind", bad), CX)
+
+
+class _C:
+    def __init__(self, slot, sub, kind, x0, x1, y0, y1):
+        self.slot, self.sub, self.kind, self.x0, self.x1, self.y0, self.y1 = slot, sub, kind, x0, x1, y0, y1
+
+
+class _Col:
+    def __init__(self, col, cells):
+        self.col, self.cells, self.content_x = col, cells, (2.0, 200.0)
+
+    def model_dump(self):
+        return {"col": self.col, "cells": [vars(c) for c in self.cells]}
+
+
+class _Page:
+    def __init__(self, cols):
+        self.columns = cols
+
+
+def test_draft_uses_alt_cut(monkeypatch, tmp_path):
+    """MJ 12-04 脉经 1:18:12：收尾改用备选切法的列，起稿要取备选那份（夹注 1a/1b），不是主切法的并格。"""
+    main = _Page([_Col(12, [_C(1, None, "char", 86, 284, 717, 863)])])
+    alt = _Page([_Col(12, [_C(1, "a", "jiazhu_a", 186, 284, 722, 849), _C(1, "b", "jiazhu_b", 91, 191, 730, 859)])])
+
+    class Store:
+        def read(self, *a):
+            return main
+    monkeypatch.setattr("guji_manager._cv.read_view", lambda st, *a: alt)
+    monkeypatch.setattr(sp, "items_path", lambda: tmp_path / "items.jsonl")
+    d, prev = sp.draft_from_data("1", 18, 12, store=Store())
+    assert prev is None and "备选" in d.source
+    assert [(c["slot"], c["sub"], c["kind"]) for c in d.cells] == [(1, "a", "jiazhu_a"), (1, "b", "jiazhu_b")]
+    monkeypatch.setattr("guji_manager._cv.read_view", lambda st, *a: main)
+    d, _ = sp.draft_from_data("1", 18, 12, store=Store())
+    assert d.source == "row_segment" and [c["kind"] for c in d.cells] == ["char"]

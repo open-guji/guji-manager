@@ -10,6 +10,8 @@
 
 ## [未发版]
 
+- PATCH（12-04，MJ 脉经 1:18:12）：`guji seg pin` 起稿认备选切法——收尾改用备选切法（alt_cols）的列从备选那份格网起稿（cv `read_view`），打印「起稿自 row_segment（备选切法）」；原先只读主切法，把备选里的夹注 1a/1b 起稿成一个 char 格，钉后该列不再走备选、识字变（豆｜重→輕）。
+
 - PATCH（12-04，CV0 转总管）：`guji seg pin` 加 `--kind 格=char|blank|jiazhu`（如 `5=blank`、`7-9=blank`、`7a=blank`），改格种类不再手改 manual-cells 分片；正文格只认 char／blank，夹注半边只认 jiazhu／blank。
 - PATCH（12-04，CV3 报）：bench 取资源在实验分支（`exp/GUJI-…`）上拼数据目录时把分支名里的 `/` 转成 `__`（同 cv `central_data_dir`），不再把书配置判成缺失；拉库复用本机副本（`GUJI_PULL_REUSE_HOME`）同修。
 

@@ -495,11 +495,16 @@ def write_item(path: Path, item: dict) -> None:
 
 def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, dict | None]:
     """起稿：active 的 manual-cells 优先，否则现行 row_segment 产物。返回 (草稿, 已有条目或 None)。"""
-    from ._cv import ProductStore, page_key
+    from ._cv import ProductStore, page_key, read_view
     from ._cv import steps as _s  # noqa: F401 —— 先注册 Step，否则 store.read 的 kind_of() 查不到产物种类
     st = store or ProductStore()
-    pc = st.read(book, "row_segment", page_key(page), "cells")
+    # 起稿认备选切法（MJ 12-04 脉经 1:18:12）：收尾改用备选切法的列（alt_cols），现行字是按备选那份格网认的；
+    # 只读主切法会把备选里的夹注 1a/1b 起稿成一个 char 格，钉后该列不再走备选，识字就变（豆｜重→輕）。
+    pc = read_view(st, book, "row_segment", page_key(page), "cells")
+    raw = st.read(book, "row_segment", page_key(page), "cells")
     cc = None if pc is None else next((c for c in pc.columns if c.col == col), None)
+    rc = None if raw is None else next((c for c in raw.columns if c.col == col), None)
+    from_alt = cc is not None and rc is not None and cc is not rc and cc.model_dump() != rc.model_dump()
     content_x = tuple(cc.content_x) if cc is not None and cc.content_x else None
     prev = next((r for r in read_items(items_path())
                  if r.get("id") == f"{book}:{page}:{col}" and r.get("status") == "active"), None)
@@ -516,7 +521,7 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
                   "y0": round(float(c.y0), 1), "y1": round(float(c.y1), 1)}
                  for c in cc.cells if c.kind != "blank"]
         cells = _renumber(_groups(cells)) if cells else []
-        src = "row_segment"
+        src = "row_segment（备选切法）" if from_alt else "row_segment"
     if content_x is None:
         raise PinError("拿不到本列内容宽：没有产物也没有已写的钉子")
     d = Draft(book, page, col, cells, content_x, src, [int(c["slot"]) for c in cells])
