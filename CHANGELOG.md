@@ -5,6 +5,7 @@
 - 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
 
 ## [未发版]
+- PATCH（12-04，GM2，CV3 问）：`guji db branch create` 的用法与 `--ws` 说明写明可重复、一次带多个工作区；对已有（非空）分支给 `--ws` 时不再静默，提示删了重开（补复制会和分支自推的 rev／import_id 撞号）。只改提示文字，行为不变。
 - PATCH（12-04，GM2）：bench 自动取测试集仓的稀疏检出总带 `splits/`（cv #2600 decide `--arg lib=heldout` 读 `splits/testset.yaml` 定留出范围；缺了执行机整跑崩、没写出 result.json，#21982/#21983/#21985）。已有缓存按缺目录 `sparse-checkout add` 补上。
 - PATCH（12-04，GM2，GM4 在全唐文 059 p86–87 干跑 #1764 时 bump punct 被 148 处锚点拦）：落文本 `remap_in_repo` 遇 `text_skip_pages` 上整页离开文本的页，先把挂在这几页上的标点（句读、断段、标题…，按 u 认格）和首或尾在这几页上的专名随页删，再挪锚、守卫（删前删后同口径，守卫不报条数变）；清单写 `text_skip_dropped_vol<NN>.tsv`、结果 `text_skip_dropped`、notes 计数。首尾都不在这几页却整段跨过的专名不删、列「跨页专名」交人看。punct／entity 格式没有作废表，删掉的只记清单。
 - PATCH（12-04，GM2，GM4 转 QTW 提，#1763，前移登记 F-QTW-1204d）：册配置新键 `text_skip_pages:`（`[{pages: "94-97", dup_of: "059:181-184", why: …}]`，册层或书层，cv 不读、不进指纹）＝「留格不出正文」：图、切分、识别、身份账照留，① 导出（`guji_format_export`，land --text 与 v0.1 首发都走）这几页不进 char／cord，book-text 现行版这几页的 u 照旧记 u_retired（gone）；② `guji land` 这几页的格不开待审，开着的机器条目按对账关掉（人工／手加不动）；③ 落文本 `remap_in_repo` 这几页上的人裁／手改随页离开文本不算「人裁账不平」（人裁事件不动）。写错（缺 why、不认识的键、一页两次）报错不静默。导出加 `--no-text-skip` 排查用。已出 v0.1 的册只按页补跑：`guji land <册> --text --text-apply --only-pages 94-97`。用于全唐文重装重复页（060 p94–97 等 5 组 48 页）。
