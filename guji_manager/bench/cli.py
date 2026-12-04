@@ -173,7 +173,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         else:
             from .._cv import central_marker
             m = central_marker(ws)
-            res["data"] = str(dh / str((m or {}).get("branch") or "main") / str(m["ws"])) if m else str(ws)
+            res["data"] = str(R.branch_data_dir(dh, m)) if m else str(ws)
         env["central"] = R.central_rev(dh, ws, Path(res["data"]))
         if plan:
             plan, ren = R.canon_vols(Path(res["data"]), plan)   # 金标册号写法与中心库不同（01／1）：按中心库的叫

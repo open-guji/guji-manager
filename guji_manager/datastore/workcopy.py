@@ -340,7 +340,7 @@ def _reuse_home_data(m: dict, data: Path) -> Path | None:
     root = os.environ.get(REUSE_HOME_ENV)
     if not root or not m.get("ws"):
         return None
-    other = Path(root).expanduser() / str(m.get("branch") or "main") / str(m["ws"])
+    other = Path(root).expanduser() / str(m.get("branch") or "main").replace("/", "__") / str(m["ws"])
     try:
         if not other.is_dir() or other.resolve() == Path(data).resolve():
             return None
