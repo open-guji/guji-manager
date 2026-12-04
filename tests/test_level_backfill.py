@@ -64,3 +64,9 @@ def test_only_events_dir():
 def test_invalid_rows_untouched():
     bad = ev(1, actor="MJ")
     assert classify(bad) is None
+
+
+def test_fix_makes_row_valid():
+    # SJ-歸一-1127：actor=model 却写了 level=human（原行不合闸），覆盖表判 ai，订正后合规，要改
+    d = ev(12, actor="model", batch="SJ-歸一-1127", payload={"v": "confirm", "level": "human"})
+    assert classify(d) == "ai"

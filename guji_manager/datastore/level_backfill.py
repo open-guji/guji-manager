@@ -11,7 +11,7 @@ cv `events.event_level`、中心库 `events.level` 虚拟列、Worker `pendingli
 - **订正**：已写了 `payload.level` 却被覆盖表改判 ai 的（SJ-lac／pua-1129、SJ-cmp-1201、SJ-歸一-1127*、SJ-tail-1201 写成 human），
   改写成 ai，原值记 `level_was`；
 - 不动：人授意批（`HUMAN_MODEL_BATCHES`，actor=model 判 human；事件闸不许 actor=model 配 level=human，仍由批次表认）、
-  原行本就不合事件模型的（改写会被推库闸拒）、`event_level` 给 None 的（看图结论、文意裁定、模型判断来源、level=machine）、非裁定类（needs_review／cell_review／
+  改写后仍不合事件模型的（推库闸会拒）、`event_level` 给 None 的（看图结论、文意裁定、模型判断来源、level=machine）、非裁定类（needs_review／cell_review／
   admit_candidate，库里虚拟列算 note），以及已写对的。
 
 改法：`payload` 末尾加 `level`、`level_backfill`（订正的再加 `level_was`）；`actor`、id、ts、字、窗口一字不动，行序不变。
@@ -78,10 +78,10 @@ def classify(d: dict) -> str | None:
         SKIPPED["人授意批（HUMAN_MODEL_BATCHES），留批次表认"] += 1
         return None          # 人授意批（HUMAN_MODEL_BATCHES）：事件闸不许 actor=model 配 level=human，留批次表认，不改 actor
     from .event_check import check_event
-    why = check_event(d)
+    why = check_event({**d, "payload": {**(d.get("payload") or {}), "level": lv}})   # 按改写后的行校验
     if why:
-        SKIPPED[f"原行不合事件模型：{why[:60]}"] += 1
-        return None          # 原行本就不合事件模型（推库闸会拒改写）：不动，报数另列
+        SKIPPED[f"改写后不合事件模型：{why[:60]}"] += 1
+        return None          # 改写后仍不合事件模型（推库闸会拒）：不动，报数另列
     return lv
 
 
