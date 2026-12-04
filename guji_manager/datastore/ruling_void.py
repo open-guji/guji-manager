@@ -31,7 +31,7 @@ from types import SimpleNamespace
 
 RULINGS = "feedback/rulings/"
 EVENTS = "feedback/events/"
-#: 可作废的事件类：ctx_ruling（读 feedback/rulings/）；confirm（读 feedback/events/，2026-12-03 加，只限 level=ai 的落定钉，
+#: 可作废的事件类：ctx_ruling（读 feedback/rulings/）；confirm（读 feedback/events/，2026-12-03 加，只限 level=ai 的落定钉及 actor=model 的规则／自动回填（machine），
 #: 全唐文千/干 5 个 AI confirm 按 GM3 新口径要撤，没有「撤销标记」读口，只能删行；人裁照例走 --approve-voids）。
 KINDS = {"ctx_ruling": (RULINGS, "rulings"), "confirm": (EVENTS, "events")}
 U_VOID = "feedback/lists/u_void/"
@@ -59,8 +59,13 @@ def parse_u(s: str) -> tuple[str, int]:
 
 def is_human(d: dict) -> bool:
     if d.get("kind") == "confirm":                       # 落定钉：以 event_level 为准，human 才要用户点头；level=ai 的可直接撤
-        from ..feedback.levels import event_level
-        return event_level(d) != "ai"                    # 非 ai（human／不算钉）一律按红线处理，宁严勿松
+        from ..feedback.levels import MODEL_JUDGMENT_SOURCES, event_level
+        lv = event_level(d)
+        if lv is None and d.get("actor") == "model":
+            p = d.get("payload") or {}
+            if p.get("source") in MODEL_JUDGMENT_SOURCES or p.get("level") == "machine":
+                return False                             # 模型写的规则／自动回填（库里 level=machine）：不是人裁（12-04 史記 SJ-backfill-r79 等）
+        return lv != "ai"                                # 其余非 ai（human／来路不明）一律按红线处理，宁严勿松
     from ..feedback.glyph_audit import is_human_ctx_ruling
     return is_human_ctx_ruling(SimpleNamespace(kind=d.get("kind"), actor=d.get("actor"), payload=d.get("payload"),
                                                batch=d.get("batch")))
