@@ -5,6 +5,7 @@
 - 收单：collect 被「字形库缩水」保护挡下时，collect_all.py 自动 `db pull --force` 一次再重跑（12-03 全唐文增量连红 10 轮的修法）。
 
 ## [未发版]
+- PATCH（12-04，GM2，CV3 提、CV0／Book 定）：人审页 char_card 1.6.8 点选随格写 u：逐格文档 `c_<格号>`、页文档 `items` 带 `u`，卡头改字文档 `k_<字>` 带 `u_of`，`cards.build_cards` 卡上记 `u_of`、`expand_card_result` 每格结果带 `u`；格号照写。`review-pages build char_card` 对没带 u 的格按字格身份账补 u（册没账照旧不带）；册有账却查不到 u 缺省拒出页，`--allow-missing-u` 照出（殿本无 u 四格这类），结果 `with_u`／`missing_u`。收单侧暂不改（只多一个字段）。单测＋浏览器测试各 1 例。
 
 - PATCH（12-04，GM4）：collect-all 移出全唐文 013、030 册临时排除（QTW：已解冻，几页人裁已落库 013:21e78e140、030:494425a85/c4fc2cd1e）；`GUJI_COLLECT_SKIP_VOLS` 留空。
 - PATCH（12-04，GM2，CV0／GM3 定 AI 来路要过放行闸）：堵三处绕过 `release_gate` 的写 confirm 路径：① `cellvotes draft` 投票人全是 AI 名的格一律挂起（kind=`ai`，不回网站复审），只认 `--ai-exempt 码位归一|乱码修复 --ai-exempt-basis …` 豁免照写（payload 记 `exempt`／`exempt_basis`，须登 ai-team 豁免表）；人与 AI 混投照旧按人写；② `glyph-db keep-human` 的 `--decided-by` 是 AI 名直接拒；③ 放行格回库通道只能是机器通道 `CHANNELS` 的子集，书层或 `--channels` 写进文意通道报错。核查全文 ai-team `domain/GM/GM2/AI放行闸绕过核查-…-2026-12-03.md`。
