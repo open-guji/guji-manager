@@ -36,8 +36,10 @@ for v in vols:
     for k in ids:
         if k not in win: miss.append(k);continue
         l,r_,ref=win[k];ch=todo[k]['AI']
+        from guji_manager.collect import admit_gate
+        _g=admit_gate(ch,todo[k]['机器首选'],ref,{"conf":"high","ab":[ch,ch],"conf_ab":["high","high"],"prompt_ver":"ctx-m1"})
         payload={"source":c.SOURCE,"group":"O","char":ch,"other":False,"conf":"high","why":('文意:'+todo[k]['理由'] if '理由' in todo[k] else '文意判')[:60],"model":"claude-opus-5-5(文意判)","prompt_ver":"ctx-m1","cell":k,"tok":{},
-          "ctx":{"left":l,"right":r_,"hash":c.ctx_hash(l,r_)},"subclass":"W","zgroup":todo[k]['原因'],"ref":ref,"machine":todo[k]['机器首选'],"admit_ok":True,"gate":"ok",**({"u":cell_ref(k)} if is_uid(cell_ref(k)) else {}),"ab":[ch,ch],"conf_ab":["high","high"],"why_b":"","pending_reason":todo[k]['原因']}
+          "ctx":{"left":l,"right":r_,"hash":c.ctx_hash(l,r_)},"subclass":"W","zgroup":todo[k]['原因'],"ref":ref,"machine":todo[k]['机器首选'],"admit_ok":_g is None,"gate":_g or "ok",**({"u":cell_ref(k)} if is_uid(cell_ref(k)) else {}),"ab":[ch,ch],"conf_ab":["high","high"],"why_b":"","pending_reason":todo[k]['原因']}
         n+=1;ev.append(c.make_event(BATCH,n,c.KIND,c.EventTarget(step=RULING_STEP,unit="cell",key=k,book=v),payload,actor="model",ts=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
 print(len(ev),'missing window',miss)
 if '--apply' in sys.argv: print(log.append(ev)); print(log.batch_path(BATCH))

@@ -368,6 +368,14 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
 
 
+def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None) -> str | None:
+    """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
+
+    返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
+    纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(), same, None, None)
+
+
 def _notes_index(store, book: str) -> dict | None:
     """这册的 ai_notes（``<feedback>/notes/<册>.jsonl``，册名 vol 前缀／前导 0 不计）；读不到返回 None（不核）。"""
     try:
