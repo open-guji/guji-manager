@@ -498,6 +498,8 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     # 写入以字格永久编号 u 为准（11-25）：append 前盖 u，册有账写不出 u 整批报错
     "EventLog": ("u_stamp", "EventLog"),
     "RulingLog": ("u_stamp", "RulingLog"),
+    # 导出字形库账本保住悬空范本行（12-04 全唐文 5,693 条）：包 cv export_store，见 ops/glyph_export.py
+    "export_store": ("ops.glyph_export", "export_store"),
     # 第 5 步排版输出：cv 原 report/ 的汇总与比对（2026-11-23 搬来）
     "write_diff_strips": ("output.strips", "write_diff_strips"),
     "write_variant_thumbs": ("output.strips", "write_variant_thumbs"),
