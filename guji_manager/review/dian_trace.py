@@ -139,13 +139,18 @@ def _refs(trace: list[dict]) -> list[dict]:
     return out
 
 
+#: 放行档位 `ai.tier`（不叫 ch：`ch` 留给 seed_admit channel）：A＝纯文意组，B＝等于机器首选或整理本字，G＝形近字组内、有第二证据（看图路 `vis`／检索 `search` 另见 `ai.ev`）
+RELEASE_TIERS = ("A", "B", "G")
+
+
 def _ai_block(trace: list[dict], cands: list[str], st: str | None) -> dict | None:
     """最高一级 trace → 待审单上的 `ai` 对象：{c, k, st, lv, s, d, log, refs}（GM3 11-27，网站折叠显示）。
 
     s＝一句话结论（≤40 字，常显）；d＝详情（≤300 字，折叠）；log＝检索记录 [{src, r, t, u?}]（折叠；浅层判为空）。"""
     best = max(trace, key=_lvl)
     ch = best.get("char") or ""
-    if not ch:
+    nochar = best.get("nochar") is True       # AI 判这格没有字（墨污、切坏、空白）：字段 ai.nochar=true，ai.c 为空串（GM3 12-04）
+    if not ch and not nochar:
         return None
     d = plain_zh(str(best.get("why") or "").strip())
     s = plain_zh(str(best.get("s") or "").strip()) or (d[:38] + "…" if len(d) > 40 else d)
@@ -154,8 +159,14 @@ def _ai_block(trace: list[dict], cands: list[str], st: str | None) -> dict | Non
                          for e in (best.get("log") or []) if isinstance(e, dict)][:12]}
     if st:
         out["st"] = st
-    if ch not in cands and cands:
+    if nochar:
+        out["nochar"] = True
+    if best.get("tier") in RELEASE_TIERS:    # 放行档位（只放行格写；展示与抽样质检分层用，不扣待审）
+        out["tier"] = best["tier"]
+    if ch and ch not in cands and cands:
         out["out_of_cands"] = True      # 倾向字不在候选里（如己已巳组漏己），网站提示
+    if best.get("ev") in ("vision", "search"):
+        out["ev"] = best["ev"]
     refs = _refs(trace)
     if refs:
         out["refs"] = refs
