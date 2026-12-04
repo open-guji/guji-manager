@@ -121,7 +121,8 @@ def select_auto(store: Path, events_dir: Path, *, skip: set[str] = frozenset()) 
     store = Path(store)
     _conf, bad = _confirm_batches(events_dir)
     approx = {r["instance_id"] for r in _read(store / "approx_labels.jsonl")}
-    evicted = {r["instance_id"] for r in _read(store / "evictions.jsonl")}
+    from .glyph_evicted import evicted_now
+    evicted = evicted_now(_read(store / "evictions.jsonl"), _read(store / "admissions.jsonl"))   # evict 后又 admit 的算在库（12-04）
     shape = {r["instance_id"]: r["char"] for r in _read(store / "exemplars.jsonl")}
     live = {}
     for f in sorted((store / "instances").glob("*.jsonl")):

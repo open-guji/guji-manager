@@ -139,11 +139,12 @@ def lib_state(db_path: Path | str) -> dict:
         # 册改过名（册 yaml aliases，殿本 vol01→01）：库里实例号挂旧名，候选格键是现名。两种写法都放进集合，
         # 「在不在库／撤没撤过」才比得上；不然旧名下已有的格会按现名再进一份（12-01，同 #1485）。
         from ..feedback.glyph_audit import book_aliases, renamed_iid
+        from .glyph_evicted import evicted_now_db
         amap = book_aliases()
         both = (lambda ids: {y for x in ids for y in (x, renamed_iid(x, amap))}) if amap else set
         return {
             "in_lib": both(r[0] for r in c.execute("SELECT instance_id FROM admissions")),
-            "evicted": both(r[0] for r in c.execute("SELECT instance_id FROM evictions")),
+            "evicted": both(evicted_now_db(c)),            # evict 后又 admit 的算在库（12-04）
             "counts": collections.Counter(r[0] for r in c.execute(
                 "SELECT g.char FROM exemplars e JOIN glyphs g USING(glyph_id) "
                 "JOIN instances i ON i.instance_id = e.instance_id" + own)),

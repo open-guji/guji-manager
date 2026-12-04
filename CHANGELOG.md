@@ -10,6 +10,7 @@
 
 ## [未发版]
 
+- PATCH（12-04，CV0 转总管）：字形库「撤没撤」统一判法 `ops/glyph_evicted.py`：撤例之后又有准入（admitted_at ≥ 撤例 at）、或撤例带 `restored` 标记（jsonl 字段或 reason 里含 restored）的算在库；`lib_backfill`、`lib_round_audit`、`glyphlib.select_auto` 改用它（QTW 字形线 12-04 补回 6 条刻例不再被算成撤了）。
 - PATCH（12-04，CV0 转总管）：`guji seg pin` 加 `--kind 格=char|blank|jiazhu`（如 `5=blank`、`7-9=blank`、`7a=blank`），改格种类不再手改 manual-cells 分片；正文格只认 char／blank，夹注半边只认 jiazhu／blank。
 - PATCH（12-04，CV3 报）：bench 取资源在实验分支（`exp/GUJI-…`）上拼数据目录时把分支名里的 `/` 转成 `__`（同 cv `central_data_dir`），不再把书配置判成缺失；拉库复用本机副本（`GUJI_PULL_REUSE_HOME`）同修。
 
