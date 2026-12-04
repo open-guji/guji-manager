@@ -59,6 +59,8 @@ function setCell(c,id,v,pk){
   lsSet(KEY,st);queueSave();
   if(HARD){const done=D.cards.reduce((a,c)=>a+c.samples.filter(s=>st.v[s.id]).length,0);$("stat").textContent=`已标 ${done}/${D.n_cells} 格`;$("bar").style.width=(done/Math.max(1,D.n_cells)*100)+"%"}
 }
+// 1.6.8：格带 u（字格永久编号）时，点选文档 c_<格号>、页文档 items、卡头文档 k_（u_of）都随格写 u，收单按 u 认格
+function uOf(c,s){const u=(s.u!=null&&s.u!=="")?s.u:(c.u_of||{})[s.id];return u==null||u===""?null:u}
 let timer=null,inflight=false;
 function queueSave(){if(!DB){setSync("未联网存档（只存在本浏览器）");return}clearTimeout(timer);timer=setTimeout(flush,1200)}
 async function flush(){
@@ -66,13 +68,13 @@ async function flush(){
   try{
     for(const c of D.cards)for(const s of c.samples){
       const id=s.id,x=st.v[id],had=savedT[id]||0,ref=DB.doc(D.coll+"/c_"+safeId(id));
-      if(x&&x.t!==had){await ref.set(Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book,id,card:c.char,v:cellVal(c,id),t:x.t},st.nl[id]?{no_glyph_lib:true}:{}));savedT[id]=x.t}
+      if(x&&x.t!==had){await ref.set(Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book,id,card:c.char,v:cellVal(c,id),t:x.t},uOf(c,s)!=null?{u:uOf(c,s)}:{},st.nl[id]?{no_glyph_lib:true}:{}));savedT[id]=x.t}
       else if(!x&&had){await ref.delete();delete savedT[id]}
     }
     // 卡头改字（整卡都是这个字）也每改即存：文档 k_<卡字>
     for(const c of D.cards){
       const k=c.char,t=st.pickT[k]||0,had=savedK[k]||0,ref=DB.doc(D.coll+"/k_"+safeId(k));
-      if(st.pick[k]&&t!==had){await ref.set({page_type:TPL.type,tpl_version:TPL.version,book:D.book,card:k,pick:st.pick[k],ids:c.samples.map(s=>s.id).concat(c.followers),t});savedK[k]=t}
+      if(st.pick[k]&&t!==had){await ref.set(Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book,card:k,pick:st.pick[k],ids:c.samples.map(s=>s.id).concat(c.followers),t},c.u_of&&Object.keys(c.u_of).length?{u_of:c.u_of}:{}));savedK[k]=t}
       else if(!st.pick[k]&&had){await ref.delete();delete savedK[k]}
     }
     setSync("已存后台");
@@ -85,7 +87,7 @@ function pageDoc(pi){
   for(const c of cs){
     const pick=st.pick[c.char]||c.char, bad=c.samples.filter(s=>{const v=cellVal(c,s.id);return v&&v!=="pick:"+pick}).map(s=>s.id);
     cards.push({char:c.char,pick,bad,n:c.n,cells:Object.fromEntries(c.samples.map(s=>[s.id,cellVal(c,s.id)||"pick:"+pick]))});
-    for(const s of c.samples){const v=cellVal(c,s.id)||"pick:"+pick;items.push({id:s.id,pre:c.char,pick:v.startsWith("pick:")?v.slice(5):"",v,kind:s.kind||null,pre_conf:s.pre_conf||null})}
+    for(const s of c.samples){const v=cellVal(c,s.id)||"pick:"+pick;items.push(Object.assign({id:s.id,pre:c.char,pick:v.startsWith("pick:")?v.slice(5):"",v,kind:s.kind||null,pre_conf:s.pre_conf||null},uOf(c,s)!=null?{u:uOf(c,s)}:{}))}
   }
   return {page:pi,cards,items,secs:takeSecs()};
 }

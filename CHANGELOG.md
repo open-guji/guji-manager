@@ -3,6 +3,7 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+- PATCH（12-04，GM2，CV3 提、CV0／Book 定）：人审页 char_card 1.6.8 点选随格写 u：逐格文档 `c_<格号>`、页文档 `items` 带 `u`，卡头改字文档 `k_<字>` 带 `u_of`，`cards.build_cards` 卡上记 `u_of`、`expand_card_result` 每格结果带 `u`；格号照写。`review-pages build char_card` 对没带 u 的格按字格身份账补 u（册没账照旧不带）；册有账却查不到 u 缺省拒出页，`--allow-missing-u` 照出（殿本无 u 四格这类），结果 `with_u`／`missing_u`。收单侧暂不改（只多一个字段）。单测＋浏览器测试各 1 例。
 - PATCH（12-04，GM2，CV0／GM3 定 AI 来路要过放行闸）：堵三处绕过 `release_gate` 的写 confirm 路径：① `cellvotes draft` 投票人全是 AI 名的格一律挂起（kind=`ai`，不回网站复审），只认 `--ai-exempt 码位归一|乱码修复 --ai-exempt-basis …` 豁免照写（payload 记 `exempt`／`exempt_basis`，须登 ai-team 豁免表）；人与 AI 混投照旧按人写；② `glyph-db keep-human` 的 `--decided-by` 是 AI 名直接拒；③ 放行格回库通道只能是机器通道 `CHANNELS` 的子集，书层或 `--channels` 写进文意通道报错。核查全文 ai-team `domain/GM/GM2/AI放行闸绕过核查-…-2026-12-03.md`。
 
 ## [0.7.91] - 2026-12-04
