@@ -527,6 +527,19 @@ def test_lib_audit_build_and_events(tmp_path):
     assert load_specs(kp)[0][0]["keep_text"] is True
 
 
+def test_lib_audit_trad_side_by_side(tmp_path):
+    """lib_audit 1.4.0 并列繁体：sug_trad 进页数据，trad_of 汇总 sug→sug_trad 与字头 trad 表；事件格式不变。"""
+    img = tmp_path / "a.png"; img.write_bytes(PNG)
+    items = [dict(char="干", trad={"隐": "隱"}, tiles=[
+        dict(id="v2:vol01:1:1:1", img=str(img), sug="干", sug_trad="幹"),
+        dict(id="v2:vol01:1:1:2", img=str(img), sug="官", sug_trad="官")])]
+    out = tmp_path / "la.html"
+    B.build("lib_audit", items, "b1", out)
+    html = out.read_text(encoding="utf-8")
+    assert '"trad_of": {"隐": "隱", "干": "幹"}' in html or '"trad_of":{"隐":"隱","干":"幹"}' in html
+    assert "sug_trad" in html and "并列繁体" in html
+
+
 def test_lib_audit_ok_only_on_turned_pages():
     """翻过的页上没点的刻例＝ok；没翻到的页不出决定（没看过不等于认可）。"""
     from guji_manager.review_pages import pair_audit as PA

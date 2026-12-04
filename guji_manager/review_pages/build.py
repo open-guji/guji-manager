@@ -11,7 +11,9 @@
              rows:{字:{adm?, kr?, img?(同 glyphs), tiles:[[格号, 图]…]}}}（见 codepoint.py）
   seg_cause：{key, vol, page, cause, cause_name, advice, detail, flags, pre, cells[{id, reason, img}]}（seg_causes.build_cards 出）
   near_pair：{key, a, b, ex_a:[[实例号, 图]…], ex_b:[…], diff?(差异区高亮图), cells:[{id, img, ctx?, sa?, sb?, inst?(是库里的刻例), cur?(现标的字)}]}
-  lib_audit：{char, tiles:[{id, img, ctx?, prov?, score?, sug?}]}（id 是库里的实例号；sug＝建议改成的字，「改成」一点即填）
+  lib_audit：{char, tiles:[{id, img, ctx?, prov?, score?, sug?, sug_trad?}]}（id 是库里的实例号；sug＝建议改成的字，「改成」一点即填；
+             sug_trad＝sug 的繁体（出页方 s2t 算好，≠sug 时并列再出一个繁体「改成」按钮）；
+             字头项可选 trad：{简:繁}，手填的字在表里（连同各 tile 的 sug→sug_trad）就出「繁「X」」一点即改）
   gold_sample：{id, pre, left, right, cands:{字:[来源…]}, img?, kind?(pending_reason，页内可筛选), fact?, pilot?,
                ref_char?(整理本字，上下文里标【】), strip?[图…](横向邻格条), strip_at?(目标格下标，红框)}
   closeout：{id, label, n, rate?, examples?[格号 或 {id, img, note?}…], pre?(放行|留人审|算法再处理)}；img 按 cell_shrink 字框裁
@@ -338,7 +340,12 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
     elif page_type == "lib_audit":
         pp = per_page or 6
         gs = [dict(g, tiles=[dict(t, img=embed(t.get("img"))) for t in g.get("tiles", [])]) for g in items]
-        data = {"book": book, "per_page": pp, "groups": gs, "hint": hint,
+        trad_of = {}                  # 并列繁体（lib_audit 1.4.0）：简→繁，手填字落在表里就出「繁」按钮
+        for g in gs:
+            trad_of.update({a: b for a, b in (g.get("trad") or {}).items() if a != b})
+            trad_of.update({t["sug"]: t["sug_trad"] for t in g.get("tiles", [])
+                            if t.get("sug") and t.get("sug_trad") and t["sug"] != t["sug_trad"]})
+        data = {"book": book, "per_page": pp, "groups": gs, "hint": hint, "trad_of": trad_of,
                 "n_tiles": sum(len(g["tiles"]) for g in gs)}
         stat = {"groups": len(gs), "tiles": data["n_tiles"], "pages": -(-len(gs) // pp)}
         Path(out).with_suffix(".items.json").write_text(
