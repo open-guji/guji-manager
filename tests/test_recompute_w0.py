@@ -168,31 +168,65 @@ def test_registered_under_step2():
     assert "recompute" in steps.STEPS["pipeline"][2] and "recompute" in steps.PASSTHROUGH
 
 
-def test_loop_plan_only_filters_excluded_and_busy(conn, monkeypatch):
-    """W6：A 级只出单：没游标的工作区跳过；排除名单、进行中的册不出单；不写账、不动游标。"""
+def test_loop_plan_only_wires_scan_and_group(conn, monkeypatch):
+    """W6：A 级只出单：没游标的工作区跳过；scan 带排除名单回调、group 带 busy／静默；不写账、不动游标。"""
+    from types import SimpleNamespace
+
     from guji_manager.recompute import loop, plan, triggers
     from guji_manager.recompute.model import PlannedJob, Recipe
     monkeypatch.setenv(R.LEVEL_ENV, "A")
-    assert loop.once(books=["qtw"], conn=conn)["books"][0]["skip"].startswith("没有游标")
+    # ledger 函数默认连 D1：测试里换成这条 sqlite
+    for name in ("cursor_get", "excluded", "busy"):
+        f = getattr(L, name)
+        monkeypatch.setattr(L, name, lambda *a, _f=f, **k: _f(*a, **{**k, "conn": conn}))
+    assert loop.once(books=["qtw"], conn=object())["books"][0]["skip"].startswith("没有游标")
     L.cursor_set("qtw", 100, conn=conn)
     L.exclude_add("qtw", "b", "026", "升钉", by="t", conn=conn)
     _new(conn, "002")
     seen = {}
-    monkeypatch.setattr(triggers, "since", lambda ws, rev, conn=None: seen.setdefault("rev", rev) and [])
 
-    def fake_group(trig, now=None):
-        mk = lambda v: PlannedJob("b", v, [1], "row_segment", True, Recipe(v, "m", 7), [], 100, 110)  # noqa: E731
-        return [mk("001"), mk("002"), mk("026")]
+    def fake_scan(c, ws, after, upto=None, *, exclude=None, **k):
+        seen["after"] = after
+        seen["ex026"] = exclude("026")
+        seen["ex001"] = exclude("001")
+        return SimpleNamespace(triggers=[], rev_from=after, rev_to=130, skipped={"026": "升钉"}, leftovers=[], notes=[])
+    monkeypatch.setattr(triggers, "scan", fake_scan)
+
+    def fake_group(trig, *, busy=None, held=None, rev_from=None, rev_to=None, **k):
+        seen["busy002"] = bool(busy("qtw", "002"))
+        seen["rev"] = (rev_from, rev_to)
+        mk = lambda v: PlannedJob("qtw", v, [1], "row_segment", True, Recipe(v, "m", 7), [], rev_from, rev_to)  # noqa: E731
+        held[("qtw", "002")] = "busy"
+        return [mk("001")]
     monkeypatch.setattr(plan, "group", fake_group)
-    monkeypatch.setattr(plan, "submit_argv", lambda j: ["job", "submit", j.vol])
-    res = loop.once(books=["qtw"], conn=conn)["books"][0]
-    assert seen["rev"] == 100
-    assert [j["vol"] for j in res["jobs"]] == ["001"] and res["jobs"][0]["submit_argv"] == ["job", "submit", "001"]
-    assert {s["vol"] for s in res["skipped"]} == {"002", "026"}
-    assert L.cursor_get("qtw", conn=conn) == 100 and L.latest("qtw", "001", conn=conn) is None
+    monkeypatch.setattr(plan, "command", lambda j: f"guji job submit {j.vol}")
+    res = loop.once(books=["qtw"], conn=object())["books"][0]
+    assert seen == {"after": 100, "ex026": "升钉", "ex001": None, "busy002": True, "rev": (100, 130)}
+    assert [j["vol"] for j in res["jobs"]] == ["001"] and res["jobs"][0]["command"] == "guji job submit 001"
+    assert res["skipped"] == [{"vol": "026", "why": "升钉"}] and res["held"] == [{"vol": "002", "why": "busy"}]
+    assert L.cursor_get("qtw") == 100 and L.latest("qtw", "001", conn=conn) is None
 
 
 def test_loop_off_does_nothing_live(monkeypatch):
     from guji_manager.recompute import loop
     monkeypatch.delenv(R.LEVEL_ENV, raising=False)
     assert "什么都不做" in loop.once(books=["qtw"], dry=False)["note"]
+
+
+def test_drop_events_already_in_main():
+    """现行 main 已吃进去的事件不再出单（009:136:2 影子试跑，12-04）。"""
+    from guji_manager.recompute import loop
+    from guji_manager.recompute.model import PlannedJob, Recipe, Trigger
+    assert loop.main_db_rev({"db_rev": "995ejelvk0@main:2041160"}) == 2041160
+    assert loop.main_db_rev({"db_rev": 5}) == 5 and loop.main_db_rev({}) is None
+    t1 = Trigger("q", "009", 136, "row_segment", "manual_cells", 2041128, "009:136:2", True)
+    t2 = Trigger("q", "009", 140, "char_decide", "ruling", 2041300, "e2", False)
+    r = Recipe("009", "m", 21950, versions={"db_rev": "q@main:2041160"})
+    j = PlannedJob("q", "009", [136, 140], "row_segment", True, r, [t1, t2], 2038074, 2041417)
+    keep, cov = loop._drop_covered([j])
+    assert [k.pages for k in keep] == [[140]] and keep[0].step_from == "char_decide" and not keep[0].force
+    assert cov[0]["events"] == ["009:136:2"]
+    j1 = PlannedJob("q", "009", [136], "row_segment", True, r, [t1], 2038074, 2041417)
+    assert loop._drop_covered([j1])[0] == []
+    r0 = Recipe("009", "m", 1)                      # main 没记 db_rev：不筛
+    assert len(loop._drop_covered([PlannedJob("q", "009", [136], "row_segment", True, r0, [t1], 1, 2)])[0]) == 1
