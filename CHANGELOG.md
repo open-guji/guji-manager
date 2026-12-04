@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+- 收单：全唐文 060 临时排除（GUJI_COLLECT_SKIP_VOLS=995ejelvk0:060，QTW 12-04 定，待解冻通知）。
+
 ## [未发版]
 - 收单 W5：collect_all.py 每本书收单前按 `guji recompute status` 跳过 busy（submitted～landed）的册，excluded 照收只记一行（经 GUJI_COLLECT_SKIP_VOLS），摘要列册与原因；读不到账退化为不排除并警告，静态 COLLECT_EXCLUDE 保留。
 - PATCH（12-04，GM2，自动重算 W3）：`recompute.gates` 七道闸实装（设计 4.3）：纯净（重跑页＝要求页、别的页逐字节同、版本按配方比；整册索引去掉 mtime／页表 key 再比）、钉子生效（basis_status＋effective，unknown 放行）、切分不回退（roundcheck 单的 seg gate／空跑＋本机两包各扫 premain，**新增命中＝挡**，老命中照报不挡；全唐文 029:133:1 FEWER 回放判停）、改动范围（格号或字变的列 ⊆ 钉子列）、身份账（advance 演练 stale_shrink、人裁掉格、有人裁的 u 变 gone）、作废（推库演练 voids 条数，不看放行标记）、待审增量（每页 ≤max(5, 5%)、每册 ≤30）；`roundcheck_argv` 对照包写 main 的标签不写 main；`prepare` 过闸前 db pull --force、删受影响页列缓存。只加模块，不改现有命令。全唐文批 7–9 共 22 册候选包回放：029 判停（premain 新增 133:1 FEWER）、001 判停（待审 p74 +25、p161 +14，配方 corpus 84→87 整页重判），其余 20 册各闸与当天人判一致（标 main）。
