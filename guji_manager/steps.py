@@ -13,7 +13,10 @@
 `pipeline` 本来就是 cv 跑管线的命令：后面跟的是本步的命令名就当前缀，否则照旧是
 `guji pipeline <管线> <册>`（管线名与命令名不重）。cv 没有 `route` 时点的旧版，`start`／`text`／`feedback`／`output`
 靠同名子命令兜底（`make_step_handler`），`pipeline` 前缀不可用。
-不属于哪一步的公共命令（`db`、`version`、`archive`、`snap`、`central-gc`、`datastore`、`console`）不加前缀。
+不属于哪一步的公共命令（`PUBLIC`：`db`、`version`、`archive`、`snap`、`central-gc`、`datastore`、`console`；
+sheldon 12-03 17:35 定，跨步用的 `uid`、`review-pages`、`events`、`bench` 与评测类 `eval`、`exp`、`perf`、`check`、`gold`
+也从第二步挪出来归公共；`pending-stats` 读的是上线后的待审条目，改挂第四步）不加前缀。
+挪走的命令带旧前缀（`guji pipeline uid …`）这一版仍能跑，同时提示新写法（`LEGACY_PREFIX`），下一版去掉。
 平的旧写法继续能用（脚本、任务单都这么调），文档一律写带前缀的。
 
 另外把原先只能 `guji-manager <命令>`／`python -m guji_manager.<模块>` 调的几条并进 `guji`（`PASSTHROUGH`）。
@@ -33,9 +36,8 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "pipeline", "step", "status", "book", "binarize", "preclean", "split", "locate-gutter", "survey",
         "calibrate", "calibrate-font", "witness-align", "witness-align-stream", "seed-witness",
         "job", "rerun", "cache", "products", "product", "snapshot",
-        "seg", "uid", "round-check", "close-check", "progress", "iterate", "exp", "perf", "pending-stats",
-        "eval", "bench", "check", "gold", "events", "collate",
-        "glyph-db", "recheck", "triage", "review-pages", "rare", "variants", "pua-table",
+        "seg", "round-check", "close-check", "progress", "iterate", "collate",
+        "glyph-db", "recheck", "triage", "rare", "variants", "pua-table",
         "groups", "promote", "pair-attr", "model", "font", "recompute",
     )),
     "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
@@ -43,7 +45,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     )),
     "feedback": ("第四步 反馈迭代", "4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制", (
         "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "refvotes", "closeout", "launch", "rekey-cells",
-        "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts",
+        "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts", "pending-stats",
     )),
     "output": ("第五步 排版输出", "5a 导出（md、lines.md／pages.json、维基文库、重排段落）、5b 对勘报告", (
         "export", "collation-report",
@@ -52,6 +54,22 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
 
 #: 命令 → 所属步（反查）
 STEP_OF: dict[str, str] = {c: s for s, (_, _, cs) in STEPS.items() for c in cs}
+
+#: 不属于哪一步的公共命令：直接 `guji <命令>`，不加步前缀。
+PUBLIC: tuple[str, ...] = (
+    "db", "version", "archive", "snap", "central-gc", "datastore", "console",
+    "uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold",     # sheldon 12-03 17:35 从第二步挪出
+)
+
+#: 12-03 挪了归属的命令 → 原先的步。带原前缀这一版仍能跑并提示新写法；下一版删掉这张表。
+LEGACY_PREFIX: dict[str, str] = {
+    **{c: "pipeline" for c in ("uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold",
+                               "pending-stats")},
+}
+
+
+def new_spelling(name: str) -> str:
+    return f"guji {STEP_OF[name]} {name}" if name in STEP_OF else f"guji {name}"
 
 
 def _main_of(dotted: str):
@@ -122,7 +140,8 @@ def route(argv: list[str]) -> list[str] | None:
         return None
     step, rest = argv[0], argv[1:]
     helpish = ("-h", "--help", "help", "commands")
-    if step == "pipeline" and (not rest or (rest[0] not in STEP_OF and rest[0] not in ("help", "commands"))):
+    if step == "pipeline" and (not rest or (rest[0] not in STEP_OF and rest[0] not in LEGACY_PREFIX
+                                             and rest[0] not in ("help", "commands"))):
         # 先调 cv 跑管线，再由 manager 收尾（待审条目对账；sheldon 11-23 定：对外交互都归 manager）。
         # sheldon 11-25 定：默认开启——给了 --text-id（收尾要用）就自动收尾；不要收尾加 --no-land（试验跑、没有书 ID 的册）；--land 只出计划
         if "--no-land" in rest:
@@ -146,6 +165,11 @@ def route(argv: list[str]) -> list[str] | None:
 
 
 def _check_member(step: str, name: str) -> None:
+    if STEP_OF.get(name) != step and LEGACY_PREFIX.get(name) == step:
+        print(f"提示：`guji {step} {name}` 是旧写法（12-03 起 `{name}` 改归"
+              f"{'公共命令' if name not in STEP_OF else STEPS[STEP_OF[name]][0]}），这一版仍能用，"
+              f"下一版起请写 `{new_spelling(name)}`", file=sys.stderr)
+        return
     if STEP_OF.get(name) != step:
         where = f"它在 `guji {STEP_OF[name]} {name}`" if name in STEP_OF else f"它不属于哪一步，直接 `guji {name}`"
         print(f"✗ `{name}` 不是{STEPS[step][0]}的命令；{where}。本步命令见 `guji {step} commands`", file=sys.stderr)
@@ -207,6 +231,7 @@ def print_step_help(step: str, out=None) -> None:
         print(f"\n  （本机没装，不可用：{'、'.join(missing)}）", file=out)
     tail = "（`guji pipeline <管线> <册>` 仍是跑管线）" if step == "pipeline" else ""
     print(f"\n`guji {step} <命令> -h` 看某条命令的参数；与不带 `{step}` 的写法等价{tail}。", file=out)
+    print(f"不属于哪一步的公共命令直接 `guji <命令>`：{'、'.join(PUBLIC)}。", file=out)
 
 
 def make_step_handler(step: str):

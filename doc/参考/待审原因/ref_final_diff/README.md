@@ -88,7 +88,7 @@
 
 ## 五、整条流程与参数（下一本书照做）
 
-1. **取数**：`guji pipeline pending-stats --ws <ws> --text <书> --out <目录>`，`cells.tsv` 里 `pending_reason ∈ {ref_mismatch, ref_final_diff}` 是线上单；再用 `P02-scripts/extract.py`（P01 的同款，只改 `want`）逐册拉 ★main 包，`reasons_for_pending` 取 `ref_final_diff` 格，附机器字、整理本字、库候选、cov、前后文、`align_op`（P02 一定是 `coord`）。
+1. **取数**：`guji feedback pending-stats --ws <ws> --text <书> --out <目录>`，`cells.tsv` 里 `pending_reason ∈ {ref_mismatch, ref_final_diff}` 是线上单；再用 `P02-scripts/extract.py`（P01 的同款，只改 `want`）逐册拉 ★main 包，`reasons_for_pending` 取 `ref_final_diff` 格，附机器字、整理本字、库候选、cov、前后文、`align_op`（P02 一定是 `coord`）。
 2. **体检**：看 `align_op` 是不是全是 `coord`（是＝文本对位丢段，本报告的情形）；再看 cov 分布。
 3. **裁格图、看图**：`crops.py` 裁格（要先 `guji db pull -w <ws> --no-rebuild`，云端要 `.central.json`，见 P01 报告「云端坑」）、`sheet.py` 拼表，每张 18 格，逐格标 R／M／S／V／Q／N／?。
 4. **定 cov 上限**：取已标 M 的最小 cov 之下（殿本、史記都是 0.94）。**书不同要各标各的**，不要继承。
