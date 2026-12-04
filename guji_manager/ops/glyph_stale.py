@@ -155,10 +155,11 @@ def scan(conn, books: set[str] | None = None, *, thr: float = IOU, ledger_root=N
 def _rekey_targets(rows: list[dict], cache: dict, thr: float) -> None:
     """建账框（入库时那份账上这一格的框）对该页现行各格算 IoU：≥ 门槛的恰好一格 → ``rekey``（目标 u／格）；
     没有 → ``none``；多于一格 → ``multi``；没有建账框（账里没这格） → ``no_box``。只读，就地写进行的
-    ``target_u``／``target_cell``／``target_iou``／``rekey``（CV0 12-04：唯一对上的列 rekey 清单，对不上的只打标记）。"""
+    ``target_u``／``target_cell``／``target_iou``／``rekey``（CV0 12-04：唯一对上的列 rekey 清单，对不上的只打标记）。
+    之后 ``check_text`` 再按目标格现行字筛一遍。"""
     cur: dict[tuple[str, int], dict] = {}
     for r in rows:
-        r.update(target_u="", target_cell="", target_iou="", rekey="no_box", size_diff="")
+        r.update(target_u="", target_cell="", target_iou="", rekey="no_box", size_diff="", target_char="")
         box0, bk = r.get("_box0"), cache.get(r.get("_book"))
         if not box0 or bk is None:
             continue
@@ -183,7 +184,7 @@ def _rekey_targets(rows: list[dict], cache: dict, thr: float) -> None:
 
 
 COLS = ["instance_id", "char", "admitted_at", "cell_then", "u", "cell_now", "iou", "reason", "key"]
-REKEY_COLS = ["instance_id", "char", "key", "reason", "cell_then", "u", "target_u", "target_cell", "target_iou", "size_diff", "rekey"]
+REKEY_COLS = ["instance_id", "char", "key", "reason", "cell_then", "u", "target_u", "target_cell", "target_char", "target_iou", "size_diff", "rekey"]
 
 
 def write_tsv(rows: list[dict], path: str | Path, cols: list[str] | None = None) -> None:
@@ -195,8 +196,44 @@ def write_tsv(rows: list[dict], path: str | Path, cols: list[str] | None = None)
             w.writerow(r)
 
 
+def check_text(rows: list[dict], chars_of) -> Counter:
+    """rekey 硬条件（ZM 12-04 抽 20 条 9 条不对：7 条目标格空白、2 条异字）：目标格**现行有字且与库图字一致**才留
+    ``rekey``；目标格没字 → ``target_blank``，字不同 → ``char_diff``，这册取不到现行文本 → ``no_text``，都只打标记。
+    现行字取 book-text 现行 char.json（按 u），``chars_of(册) → {u: 字} | None``。"""
+    cache: dict[str, dict | None] = {}
+    st: Counter = Counter()
+    for r in rows:
+        if r.get("rekey") != "rekey":
+            continue
+        book = str(r["target_cell"]).split(":")[0]
+        if book not in cache:
+            cache[book] = chars_of(book)
+        m = cache[book]
+        if m is None:
+            r["rekey"] = "no_text"
+        else:
+            tc = m.get(int(r["target_u"]))
+            r["target_char"] = tc or ""
+            if not tc or tc in ("□", "〼"):
+                r["rekey"] = "target_blank"
+            elif tc != r.get("char"):
+                r["rekey"] = "char_diff"
+        st[r["rekey"]] += 1
+    return st
+
+
+def _bt_chars(book_text: str | None, ws: str | None):
+    def f(book: str) -> dict | None:
+        from ..uid import booktext as BT
+        st = BT.load(book, ws, book_text)
+        if st is None:
+            return None
+        return {u: c for cs in st.cells.values() for u, _b, c in cs}
+    return f
+
+
 def run(books: str | None, *, thr: float = IOU, report: str | None = None, rekey: str | None = None,
-        log=print) -> dict:
+        book_text: str | None = None, chars_of=None, log=print) -> dict:
     from .._cv import glyph_db_path
     dbp = Path(glyph_db_path())
     want = {b.strip() for b in books.split(",") if b.strip()} if books else None
@@ -208,6 +245,9 @@ def run(books: str | None, *, thr: float = IOU, report: str | None = None, rekey
     log(f"库 {dbp}：本书刻例 {sum(v for k, v in stat.items() if k != 'before_ledger')} 例；"
         + "，".join(f"{k} {v}" for k, v in stat.most_common()))
     log(f"过期清单 {len(rows)} 行 → {out}")
+    if rekey:
+        import os
+        check_text(rows, chars_of or _bt_chars(book_text, os.environ.get("GUJI_WORKSPACE")))
     rk = Counter(r.get("rekey") for r in rows)
     if rekey:
         # rekey 清单：只读，交总管出卡、用户批准后才批量改键（不改字、不动人裁事件；CV0 12-04）

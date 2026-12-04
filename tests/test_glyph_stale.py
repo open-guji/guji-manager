@@ -75,3 +75,9 @@ def test_old_keys_and_rekey(tmp_path):
     assert stat["old_key"] == 2
     GS.write_tsv(rows, tmp_path / "r.tsv", GS.REKEY_COLS)
     assert (tmp_path / "r.tsv").read_text(encoding="utf-8").splitlines()[0].endswith("target_iou\tsize_diff\trekey")
+    rows[0]["char"] = "甲"
+    rows[1]["char"] = "甲"
+    st = GS.check_text(rows, lambda b: {1: "甲", 2: ""})
+    assert st == {"rekey": 1, "target_blank": 1}
+    assert GS.check_text([dict(rows[0], rekey="rekey")], lambda b: {1: "乙"}) == {"char_diff": 1}
+    assert GS.check_text([dict(rows[0], rekey="rekey")], lambda b: None) == {"no_text": 1}
