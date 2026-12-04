@@ -100,6 +100,10 @@ def test_db_one_per_vol_index(conn):
         conn.execute(f'INSERT INTO {L.RUNS} ("run_id","ws","book","vol","pages","from_step","level","rev_from",'
                      '"rev_to","state","created_at","updated_at") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                      ("x", "qtw", "b", "001", "[]", "row_segment", "A", 1, 2, "submitted", "t", "t"))
+    with pytest.raises(sqlite3.IntegrityError):   # 六态都算进行中：promoted 也不许并存
+        conn.execute(f'INSERT INTO {L.RUNS} ("run_id","ws","book","vol","pages","from_step","level","rev_from",'
+                     '"rev_to","state","created_at","updated_at") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                     ("y", "qtw", "b", "001", "[]", "row_segment", "A", 1, 2, "promoted", "t", "t"))
     with pytest.raises(sqlite3.IntegrityError):   # state CHECK
         conn.execute(f'UPDATE {L.RUNS} SET "state" = %s', ("done",))
 

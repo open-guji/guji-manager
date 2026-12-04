@@ -28,10 +28,9 @@ TRANSITIONS = {
     "verified": set(),
     "stopped": set(),
 }
-#: 库层「一册一单」兜底（CV0 12-03）：这四态在 (ws, vol) 上唯一
-UNIQUE_STATES = ("planned", "submitted", "ran", "gated")
-#: status 报 busy 的状态（GM4 collect-all 要排到 land 完为止，比库层唯一多两态）
+#: 进行中的六态：status 报 busy（GM4 collect-all 要排到 land 完为止），库层「一册一单」部分唯一索引也按这六态兜（CV0 12-03 建议与 busy() 一致）
 ACTIVE = ("planned", "submitted", "ran", "gated", "promoted", "landed")
+UNIQUE_STATES = ACTIVE
 
 _q = lambda xs: ", ".join(f"'{x}'" for x in xs)   # noqa: E731
 
