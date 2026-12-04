@@ -665,6 +665,9 @@ def test_alt_view_lines_register_base_and_cand(tmp_path, monkeypatch):
     assert led.by_sha(5, "S+P")["map"][f"{B2}:5:2:1"] == 8              # cv 按主切法 sha 查得到
     assert verify(led) == [] and led.u_max() == 8
     assert U.alt_view_lines(led, None, B2, 5, main) == []               # 再跑不重登
+    main2 = dict(main, map={f"{B2}:5:1:1": 7, f"{B2}:5:2:1": 9})       # 主行同 sha 重入账换了号（12-04 脉经 1:12）
+    again = U.alt_view_lines(led, None, B2, 5, main2)
+    assert [v2["map"] for v2 in again] == [{f"{B2}:5:1:1": 7, f"{B2}:5:2:1": 9}]   # 旧别名行有 8、主行已没有：重登
     bad = dict(v, id="x", map={f"{B2}:5:1:1": 99})
     led.lines.append(bad)
     assert any("主行没有的 u" in e for e in verify(led))
