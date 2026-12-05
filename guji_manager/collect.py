@@ -1905,6 +1905,9 @@ def default_text_id(ws: Path) -> str:
     except Exception:  # noqa: BLE001
         pass
     m = re.match(r"([0-9a-z]{10})-", Path(ws).name)
+    if not m:
+        print(f"⚠ 工作区 {Path(ws).name} 没有 text_id（workspace.yaml 无、目录名也不带书 id），按殿本 {DIANBEN_ID} 取；"
+              "非殿本书会报「没有 text_version」——请给 --text-id", file=sys.stderr)
     return m.group(1) if m else DIANBEN_ID
 
 

@@ -93,7 +93,8 @@ def _brief(r: dict) -> str:
     d = r.get("doc") or {}
     why = ",".join(d.get("why") or []) if isinstance(d.get("why"), list) else str(d.get("why") or "")
     extra = (" 图变" if r.get("fp_changed") else "") + (f" 「{d['note']}」" if d.get("note") else "")
-    return f"{r['id']}\t{r['cell']}\t{r['state']}\tv{r['ver']}\t{why}{extra}"
+    u = f"u{r['u']}" if r.get("u") is not None else "-"     # 事件顶层没有 u、只在 target.anchor.u；条目上的 u 单列（反馈清单 A3）
+    return f"{r['id']}\t{r['cell']}\t{u}\t{r['state']}\tv{r['ver']}\t{why}{extra}"
 
 
 
