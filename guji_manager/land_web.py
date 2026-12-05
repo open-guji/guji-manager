@@ -35,6 +35,9 @@ from .voter import is_member, voter_by, voter_tag
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]?)$")
 # 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
 OWNER_ANON = {"010088dcf43c462b": "sheldon"}
+# 不给字的档（GM4 12-05 第三期）：只写人裁事件（网站待审即消失）；图片格（figure 不带 unk）同 collect 落 □，
+# 认不出（unrec＝figure＋unk）、破损阙字（damaged）、确认 AI 判无字（ai_confirm_none→nochar_ack）文本不动，等重放
+NOCHAR_CHOICES = ("figure", "unrec", "damaged", "ai_confirm_none")
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
@@ -136,11 +139,23 @@ def latest_votes(rows: list[dict]) -> list[dict]:
     return list(last.values())
 
 
+def vote_payload(v: dict) -> dict:
+    from .feedback.web_votes import payload_of
+    return payload_of(v.get("choice") or "char", v.get("char") or "", v.get("alt") or "", v.get("unk") or "") or {}
+
+
+def same_ruling(prior: dict, v: dict) -> bool:
+    """库里人裁与这张票裁的是同一回事：给字的比字（shape），不给字的比 v。"""
+    if v.get("choice") in NOCHAR_CHOICES:
+        return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
+    return prior.get("shape") == v.get("char")
+
+
 def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None) -> str | None:
     """快道收不收这票：None＝收；否则是留给 collect 的理由。"""
-    if v.get("choice") not in FAST_CHOICES:
-        return f"档 {v.get('choice')}（快道只收给了字的票）"
-    if len(v.get("char") or "") != 1:
+    if v.get("choice") not in FAST_CHOICES + NOCHAR_CHOICES:
+        return f"档 {v.get('choice')}（快道不收）"
+    if v.get("choice") in FAST_CHOICES and len(v.get("char") or "") != 1:
         return "票上没有一个字"
     if not is_member(str(v.get("voter") or "")) and str(v.get("voter") or "") not in OWNER_ANON:
         return "匿名票（cv 不按 u 钉 anon 人裁）"
@@ -158,7 +173,7 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return "条目已撤下（closed）"
     if item.get("u") is not None and int(item["u"]) != int(v["u"]):
         return f"票的 u {v['u']} 与条目 u {item['u']} 不一致"
-    if prior and (prior.get("ts") or "") >= iso(v["ts"]) and prior.get("shape") != v["char"]:
+    if prior and (prior.get("ts") or "") >= iso(v["ts"]) and not same_ruling(prior, v):
         return f"票早于已有人裁 {prior['id']}，让位"
     return None
 
@@ -223,13 +238,12 @@ def u_index(char: dict) -> dict[int, dict]:
 
 def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None) -> list[dict]:
     """``source_revs``：{册: 页表 rev}，换过图源的册事件要带 ``anchor.source_rev``（RevGate；u 是现行切分上的，取现行 rev）。"""
-    rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v["char"], v["ts"]) for v in votes],
+    rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v.get("char") or v.get("choice"), v["ts"]) for v in votes],
                                                    ensure_ascii=False).encode()).hexdigest()[:16]
     out = []
     for i, v in enumerate(votes, 1):
         page, col, slot, _ab = A_RE.match(v["a"]).groups()
-        from .feedback.web_votes import payload_of
-        p = {**payload_of(v.get("choice") or "char", v["char"]), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or voter_by(v),
+        p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or voter_by(v),
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
@@ -329,7 +343,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 fast.append(v)
             continue
         pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None
-        landed_ev = bool(pr and v.get("choice") in FAST_CHOICES and pr.get("shape") == v.get("char") and (pr.get("ts") or "") >= iso(v["ts"]))
+        landed_ev = bool(pr and v.get("choice") in FAST_CHOICES + NOCHAR_CHOICES and same_ruling(pr, v)
+                         and (pr.get("ts") or "") >= iso(v["ts"]))
         why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr)
         if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
             if why and not why.startswith("条目"):
@@ -342,7 +357,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             slow[why.split("（")[0] if why.startswith("档") else why] += 1
             slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why))
             continue
-        if pr and pr.get("shape") != v["char"]:
+        if pr and not same_ruling(pr, v):
             v["_overrides"] = pr["id"]
         fast.append(v)
     # book-text：按 u 找格
@@ -379,17 +394,26 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 slow["u 不在 book-text 现文本（等重放）"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), "u 不在 book-text 现文本"))
                 continue
-            if cell.get("fig") is not None:
+            if cell.get("fig") is not None and v.get("choice") != "figure":
                 slow["以图代字格"] += 1
                 continue
             v["_bt_a"] = cell["a"]
-            changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
+            ch = v.get("choice")
+            if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动
+                to = "□"
+                changed = cell.get("fig") is None and (cell.get("c") != "□" or any(cell.get(k) for k in ("lacuna", "guess", "guess_c", "zi")))
+                src = "图片格（land-web）"
+            elif ch in NOCHAR_CHOICES:           # 认不出／破损／确认无字：只写事件，文本等重放
+                to, changed, src = None, False, ""
+            else:
+                to, src = v["char"], "票（land-web）"
+                changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
             if v.get("_no_event") and not changed:
                 skipped["已有同字人裁（已落）"] += 1
                 continue
             ready.append(v)
             if changed:
-                plan.setdefault(vol, []).append((cell["a"], cell.get("c") or "", v["char"], "票（land-web）"))
+                plan.setdefault(vol, []).append((cell["a"], cell.get("c") or "", to, src))
     tick("按 u 对格")
     res = {"book": text_id, "votes": len(rows), "latest": len(votes), "fast": len(ready),
            "events_new": sum(1 for v in ready if not v.get("_no_event")),

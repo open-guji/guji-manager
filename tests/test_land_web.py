@@ -28,7 +28,7 @@ def test_classify():
     assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
     assert L.classify(_v(choice="cut"), "1", {"1"}, item, None) is None                  # 切分档带了字的也收（用户 12-05）
     assert "没有一个字" in L.classify(_v(choice="cut", char=""), "1", {"1"}, item, None)
-    assert L.classify(_v(choice="unrec", char=""), "1", {"1"}, item, None).startswith("档 unrec")
+    assert L.classify(_v(choice="unsure", char=""), "1", {"1"}, item, None).startswith("档 unsure")
     assert "身份账" in L.classify(_v(), "1", set(), item, None)
     assert "让位" in L.classify(_v(), "1", {"1"}, item, {"id": "e1", "ts": "2099-01-01T00:00:00Z", "shape": "地"})
     assert L.classify(_v(), "1", {"1"}, item, {"id": "e1", "ts": "2000-01-01T00:00:00Z", "shape": "地"}) is None
@@ -87,3 +87,17 @@ def test_event_votes(monkeypatch):
     (v,) = L.event_votes(None, "ws", ["b"])
     assert (v["vol"], v["a"], v["u"], v["char"], v["_no_event"]) == ("82", "65:8:7", 10641, "吕", True)
     assert L.iso(v["ts"]) == "2026-12-03T04:17:10Z"
+
+
+def test_nochar_choices():
+    """第三期：图片格／认不出／破损／确认无字只写事件（不要字）；payload 与 cellvotes 同口径。"""
+    item = {"ver": 3, "state": "open", "u": 19}
+    for ch in ("figure", "unrec", "damaged", "ai_confirm_none"):
+        assert L.classify(_v(choice=ch, char=""), "1", {"1"}, item, None) is None
+    assert L.classify(_v(choice="none", char=""), "1", {"1"}, item, None).startswith("档 none")
+    (e,) = L.event_rows([_v(_vol="1", choice="unrec", char="", unk="〓")], "b", "r", "t")
+    assert (e["payload"]["v"], e["payload"]["unk"]) == ("figure", "〓")
+    (e,) = L.event_rows([_v(_vol="1", choice="ai_confirm_none", char="")], "b", "r", "t")
+    assert e["payload"]["v"] == "nochar_ack"
+    assert L.same_ruling({"v": "figure", "shape": None}, _v(choice="figure", char=""))
+    assert not L.same_ruling({"v": "confirm", "shape": "天"}, _v(choice="figure", char=""))
