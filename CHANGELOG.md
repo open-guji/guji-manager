@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM2，MJ／CV0 问脉经 7 批 route 作废范围、GM4 核 keep-human-20261204 批）：`events route` 的 `product_invalidate` 结果加 `details`，逐条列册、步、页、触发事件、u、本机哪步有产物（`has_product`，空＝这台机器没跑过这页、真跑算 skipped）、是否已整页失效；dry-run 也列，只读不写。另：对 manifest 前把纯数字册名的前导零归一到本机产物库实际目录（key 写 `02`、目录是 `2` 时标到 `2` 上，`02`／`2` 两批同页只算一次）；只在原名目录不存在、且恰有一个数值相等的纯数字目录时才换，带字母册名、`102`／`02`、`7`／`07` 并存都不动。product_invalidate 本身只在本机该步 `_manifest.jsonl` 追加整页 `invalidated`，不动产物文件、中心库、已存包（含 main）、book-text 与人裁（文档写进 docstring）。
 - PATCH（12-05，GM2，核 QTW 059:153:4:20 时补）：`glyph-db ai-audit`／`keep-human` 与 glyph_audit 消费器取「最后人裁」时跳过 `lists/u_void` 里现行作废的事件（只追加作废行、原事件没删的那种；`u_unvoid` 撤销后照算），同 cv `voided_event_ids` 口径。删原事件的作废（`ruling_void`）本来就读不到，不受影响。
 - PATCH（12-04，GM2，CV0／MJ 要）：`db pull／sync` 重建 glyph.db 改成先建到旁边的临时文件、自检过再换上（同时清掉旧库留下的 -journal／-wal，以及上次被 SIGKILL 留下的 .glyph.db.rebuild* 旧临时库）；以前 cv 重建先删旧库再往新空库里装，半途被打断（带 timeout 的 db sync 超时杀进程）就留下只有表结构的空库，之后每次 sync／pull 都导出全 0、撞缩水闸（脉经 12-04 15:17Z）。另：导出前本机 glyph.db 是 0 实例而字形账本有内容时直接报「本机 glyph.db 是空库」并停下，不再先导出再靠缩水闸拦（那样 exemplars 因悬空范本原样并回看不出少，报错也不点明是空库）。
 
