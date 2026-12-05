@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，Book 要求，文档）：Wiki、doc 按五步新流程（第四步 4a–4f）整理：删已归档与已迁 guji-agent 的指针页、doc/archive、doc/案例、doc/经验、第一步文档清单；重画「五步」「第四步循环」图；Wiki 首页、侧栏、各步总览、命令速查、README、COMPAT 去旧写法；删无人引用的 `eval/v2cols.py`。`guji pipeline <旧前缀命令>` 兼容层暂留（guji-agent 的 skill 还在用，改完再删）。
 - PATCH（12-05，GM4）：book-text push-fail 的 why 带上最后一次 rebase 失败原因（台账 json 里能直接看到，不用翻日志）。
 ## [0.7.99] - 测试中
 
