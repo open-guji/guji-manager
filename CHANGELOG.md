@@ -5,6 +5,7 @@
 ## [未发版]
 
 - PATCH（12-05，GM4，ZM 要）：collect-all 殿本跳过键加 38:66:5:6b（旧切分格，重切后在 5:7b u40930）。
+- PATCH（12-05，GM2，Book 全唐文人审规律前移①）：新增 `guji pipeline seg align-gate <册…>`（`seg_align_gate.py`）：对命中 seg_page_unaligned／seg_col_unaligned 的页列再看切分证据（机器字＝库首位且分≥0.96、无 frag／bleed／seg_kind；页内占比≥0.8），分「对位缺·切分无恙」与「疑切分」。缺省只报告不挡，`--block` 才对疑切分退出 3；纯读，不改任何产物，不影响现有命令。
 - PATCH（12-05，GM3）：文意判字提示词（`tools/dianjiao/prompt_wenyi.md`、`prompt_A.md`）加三条：干支搭配校验（癸巳不是癸己、地支序列用巳、邻近己丑己巳不带偏）、人名号里的己已巳无可核信息写 low 留待审、几票一致不等于正确。来自全唐文己已巳 49 格对金标 6 错（ai-team domain/GM/GM3/己已巳多数票错6格-原因分析-1205.md）。版本名不动（仍 wy-1／ctx-m1，不自造）。
 - PATCH（12-05，GM4，总管批）：逐册闸 `vol_gate.py` 加全唐文——每册开收前避开 QTW 写库窗口 :45–:05（无锁文件）；collect-all 全唐文 job 也接上。
 - PATCH（12-05，CV3，Book 反馈清单 B5）：库文一致加 `key_drift` 类——库图与现格字块墨点交并比 < `DRIFT_IOU`(0.25) 判键漂，只报不动库，先于字体模板判定；取不到现格图时不查（同旧）。阈值待用 Book 的 46 格校。
