@@ -167,6 +167,15 @@ def _ai_block(trace: list[dict], cands: list[str], st: str | None) -> dict | Non
         out["out_of_cands"] = True      # 倾向字不在候选里（如己已巳组漏己），网站提示
     if best.get("ev") in ("vision", "search"):
         out["ev"] = best["ev"]
+    if best.get("release") == "majority":     # 文意多数（低置信）档（GM3/GM4 12-05 定键名，与事件 payload 同名；不进放行数与金标）
+        out["release"] = "majority"
+        out["low_conf"] = True
+        if best.get("group"):
+            out["group"] = str(best["group"])[:20]
+        if isinstance(best.get("votes"), dict):
+            out["votes"] = {str(k)[:4]: int(v) for k, v in best["votes"].items() if isinstance(v, (int, float))}
+        if best.get("basis") == "wenyi":
+            out["basis"] = "wenyi"
     refs = _refs(trace)
     if refs:
         out["refs"] = refs
