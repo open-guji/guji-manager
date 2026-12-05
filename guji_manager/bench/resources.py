@@ -594,13 +594,37 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
             e["GUJI_DATA_SNAPSHOT"] = "0"
     if glyph:
         e["GUJI_CACHE_DIR"] = str(_pull_cache_dir())       # 重建 glyph.db 的派生特征缓存放在 bench-cache 外，清 bench-cache 不连带清它
+    bench_copy = Path(home).resolve() != Path(dh).resolve()      # 一次性副本才允许自清；--ws 本机常用副本绝不动
+    bd = branch_data_dir(dh, m)
+    mark = Path(dh) / f".pulling-{str(m.get('branch') or 'main').replace('/', '__')}-{m['ws']}"
+    if bench_copy and mark.exists():
+        _clean_dirty_copy(bd, mark, info, "上次拉取被中途打断（bench 被杀／超时），副本是半拉子状态")
+    if bench_copy:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(str(os.getpid()), encoding="utf-8")
     r = subprocess.run(cmd, env=e, capture_output=True, text=True)
+    if r.returncode and bench_copy and "FileNotFoundError" in (r.stderr or "") + (r.stdout or ""):
+        # 脏副本的典型症状（脉经 #22124：books/1.yaml 缺失，01→1 改名残留）：清掉副本照中心库重拉一次，不让整单缺资源
+        _clean_dirty_copy(bd, mark, info, "拉库报 FileNotFoundError，副本缺文件（多半是上次被杀留下的半拉子状态）")
+        mark.write_text(str(os.getpid()), encoding="utf-8")
+        r = subprocess.run(cmd, env=e, capture_output=True, text=True)
     if r.returncode:
         raise Missing("config", f"guji db pull 失败：{(r.stderr or r.stdout).strip()[-300:]}",
-                      "要中心库读令牌（gsecrets export）")
+                      "要中心库读令牌（gsecrets export）；若是 FileNotFoundError，手动删 " + str(bd) + " 再重交")
+    mark.unlink(missing_ok=True)                           # 拉完才撤标记；中途被杀标记留着，下次启动检测到就清
     if info is not None:
         info.update(_pull_stats(r.stdout))
-    return branch_data_dir(dh, m)
+    return bd
+
+
+def _clean_dirty_copy(bd: Path, mark: Path, info: dict | None, why: str) -> None:
+    """清掉 bench 一次性副本的数据目录（只多一次下载）并明说。B7 12-05。"""
+    msg = f"⚠ bench 副本 {bd}：{why}，已清掉重拉"
+    print(msg, file=sys.stderr, flush=True)
+    if info is not None:
+        info["dirty_copy_cleaned"] = why
+    shutil.rmtree(bd, ignore_errors=True)
+    mark.unlink(missing_ok=True)
 
 
 #: bench 拉库重建 glyph.db 时 cv 的派生特征缓存（`<此目录>/glyph-derived/<cv 代码键>.sqlite`）。全唐文实测（4 核）：
