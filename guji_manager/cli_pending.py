@@ -273,7 +273,7 @@ def cmd_pending(a) -> int:
                 fields[k.strip()] = json.loads(v) if v.strip() else None
             done = [store.set_fields(r, fields, by=by, why=a.why) for r in a.refs]
         elif act == "add":
-            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True} if a.recheck else {})}
+            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck"} if a.recheck else {})}
             us = _add_us(a)
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             done = [store.add(r, doc, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
