@@ -43,7 +43,7 @@ env:
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
   COLLECT_EXCLUDE: "96mid1ogzk"   # 殿本：12-04 起殿本库只由 ZM 切分线写，collect 要避开它的 promote／land／rekey 时段；等 ZM 点头、试跑干净再移出。全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8，试跑 47460774581 成功）；全唐文 060 册、殿本 38 册在下面 GUJI_COLLECT_SKIP_VOLS
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
-  GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:060;96mid1ogzk:38"
+  GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:060"
   # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
   # ＋ --max-books：一趟最多收几册，先收欠的；余下记进读票游标下趟接着收，票不丢。两本书仍在 COLLECT_EXCLUDE 里，
   # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
@@ -142,6 +142,27 @@ jobs:
         run: |
           pip install -e guji-manager -e "open-guji-cv"
           python -c "import scipy, cv2"
+      # 殿本（96mid1ogzk）收单条件（ZM 12-05）：①只写网站人裁（collect 本来只落网站票→level=human 人裁，不写 AI 裁定、不挂不撤待审）；
+      # ②开跑前查 ai-team domain/殿本/写库锁.md，有「状态：锁定」就跳过殿本；③ZM 每小时 :16–:21、:46–:51 写库，殿本别在这两段开跑（开跑前等到窗口外）。
+      - name: 殿本：查写库锁、避开 ZM 写库窗口
+        if: matrix.book == '96mid1ogzk'
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+        run: |
+          set +e
+          out=$(gh api "repos/open-guji-core/ai-team/contents/domain/殿本/写库锁.md" --jq .content 2>&1); rc=$?
+          if [ $rc -eq 0 ]; then
+            if printf '%s' "$out" | base64 -d 2>/dev/null | grep -q '^状态[:：] *锁定'; then
+              echo "::notice::殿本写库锁已锁定，本轮跳过殿本"; echo "SKIP_DIAN=1" >> "$GITHUB_ENV"; exit 0
+            fi
+          elif ! printf '%s' "$out" | grep -q "Not Found\|404"; then
+            echo "::warning::读不到写库锁（$out），保守起见本轮跳过殿本"; echo "SKIP_DIAN=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          # 等到不在 :16–:21 / :46–:51
+          for i in $(seq 1 12); do
+            m=$(date -u +%M | sed 's/^0//'); m=${m:-0}
+            if { [ "$m" -ge 16 ] && [ "$m" -le 21 ]; } || { [ "$m" -ge 46 ] && [ "$m" -le 51 ]; }; then sleep 60; else break; fi
+          done
       - name: 收单
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
