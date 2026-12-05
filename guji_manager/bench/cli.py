@@ -146,6 +146,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         if not str(cpin).isdigit():
             raise R.Missing("corpus", f"--arg corpus_global 要是底库号（整数）：{cpin!r}")
         cpin = int(cpin)
+    cbook = args.pop("corpus_book", None)                  # 副本同时换书层（Book 12-05：全唐文 004–008 书库 v89 的语料文件也变了）
+    if cbook is not None:
+        if not str(cbook).isdigit():
+            raise R.Missing("corpus", f"--arg corpus_book 要是书库号（整数）：{cbook!r}")
+        cbook = int(cbook)
     strict_uid_default(spec, args)
     st = R.frozen_stage(spec, args)
     if st:
@@ -189,11 +194,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             if ren:
                 env["vol_alias"] = ren
         pv = R.pins(ws, dh, list(plan)) if plan else {}
-        if pv and cpin is not None:
+        if pv and (cpin is not None or cbook is not None):
             if a.ws:
                 raise R.Missing("corpus", "副本改钉只在 bench 缓存副本上做；给了 --ws（本机工作区）不改它的钉")
             # 老册钉的语料与新 cv 的引擎文件对不上时，在缓存副本里改钉底库（CV0 12-02；中心库不动、跑完放回）
-            env["corpus_copy_pin"] = R.copy_pin(ws, dh, cache, book, list(plan), cpin, pv)
+            env["corpus_copy_pin"] = R.copy_pin(ws, dh, cache, book, list(plan), cpin, pv, book_ver=cbook)
             res["copy_pin"] = book
             env["pins_before_copy_pin"] = pv
             pv = R.pins(ws, dh, list(plan))
