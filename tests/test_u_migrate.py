@@ -275,3 +275,39 @@ def test_fill_items_u(tmp_path, monkeypatch):
     assert [d["cell"] for d in M.live_items_without_u(f)] == ["3:1:9"]
     assert M.fill_items_u(f, B, by="t", write=True)["补"] == 0
     assert M.item_files(tmp_path, "028") == [f]
+
+
+def test_vol_aliases_site_vols():
+    """网站票册号别名（land_web 用，GM4 12-05）：同名账优先、非数字册名只认原名。"""
+    from guji_manager import u_migrate as M
+    assert M.vol_aliases("1")[0] == "1" and {"01", "001", "vol01", "v1"} <= set(M.vol_aliases("1"))
+    assert {"vol01", "1"} <= set(M.vol_aliases("01"))
+    assert M.vol_aliases("bxgb") == ("bxgb",)
+    assert M.book_of_prefix("01", ["1", "2"]) == "1"
+    assert M.book_of_prefix("01", ["01", "1"]) == "01"
+    assert M.book_of_prefix("x9", ["1"]) == "x9"
+
+
+def test_prefix_books_by_book_yaml(tmp_path):
+    """事件册段按册 yaml 认（GM2 12-05 审 #1878）：aliases 归现名；同数值另有一册 yaml 的不并（脉经 02.yaml 与 2.yaml 并存）；
+    只有一册按数值相等的认；北行 bxgb（非数字旧名）靠 aliases 认。"""
+    from guji_manager import u_migrate as M
+    bd = tmp_path / "books"
+    bd.mkdir()
+    (bd / "1.yaml").write_text('id: "1"\naliases: ["01"]\n', encoding="utf-8")
+    (bd / "2.yaml").write_text('id: "2"\n', encoding="utf-8")
+    (bd / "02.yaml").write_text('id: "02"\n', encoding="utf-8")
+    (bd / "3.yaml").write_text('id: "3"\naliases: [bxgb]\n', encoding="utf-8")
+    (bd / "04.yaml").write_text('id: "04"\n', encoding="utf-8")
+    (tmp_path / "feedback" / "events").mkdir(parents=True)
+    table = M.books_table(tmp_path / "feedback")
+    assert dict(table) == {"02": [], "04": [], "1": ["01"], "2": [], "3": ["bxgb"]}
+    pmap = M.prefix_books(["01", "1", "02", "2", "bxgb", "4", "004", "vol04", "x9"], table)
+    assert pmap == {"01": "1", "1": "1", "02": "02", "2": "2", "bxgb": "3", "4": "04", "004": "04", "vol04": "vol04", "x9": "x9"}
+    assert M.alias_pre("1", pmap) == ("1:", "01:")
+    assert M.alias_pre("2", pmap) == ("2:",)                     # 02 不并进 2
+    assert M.alias_pre("04", pmap) == ("04:", "004:", "4:")
+    assert M.canon_key("01:3:2:1a", pmap) == "1:3:2:1a"
+    assert M.canon_key("02:3:2:1", pmap) == "02:3:2:1"
+    assert M.canon_key("bxgb:3:2:1", pmap) == "3:3:2:1"
+    assert M.prefix_books(["01"], []) == {"01": "01"}             # 没有 books 表原样

@@ -28,11 +28,7 @@ def make_ctx(tmp_path, monkeypatch, book="vol07"):
     return zl.Ctx(SimpleNamespace(book=book, ws=str(ws), jobs=1, snap=None))
 
 
-# ① st_ws 认仓内子目录 / 默认 URL
-def test_ws_default_url_is_open_guji_org():
-    assert zl.WS_URL == "https://github.com/open-guji/guji-workspace"
-
-
+# ① st_ws 认仓内子目录
 def test_in_git_repo_accepts_subdirectory(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path / "repo")], check=True)
     sub = tmp_path / "repo" / "a" / "b"
@@ -460,16 +456,6 @@ def test_patch_yaml_existing_keys_report_only_zero_diff():
     assert new2 == odd and ch2 == {} and conflicts[k][0] == "12345"
 
 
-def test_ws_remote_url_from_origin(tmp_path):
-    import subprocess
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    assert zl.ws_remote_url(tmp_path) is None                      # 无 remote → 交给默认值
-    subprocess.run(["git", "remote", "add", "origin", "https://github.com/someorg/open-guji-cv.git"], cwd=tmp_path, check=True)
-    assert zl.ws_remote_url(tmp_path) == "https://github.com/someorg/guji-workspace.git"
-    subprocess.run(["git", "remote", "set-url", "origin", "https://example.com/other.git"], cwd=tmp_path, check=True)
-    assert zl.ws_remote_url(tmp_path) is None
-
-
 def test_next_text_says_jiyisi_never_high(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path, monkeypatch)
     with pytest.raises(zl.Gate):
@@ -506,11 +492,6 @@ def test_bg_wait_retries_with_half_jobs(tmp_path, monkeypatch):
     assert seen == ["4", "2"]
 
 
-def test_ws_sparse_patterns_nested_layout():
-    """guji-workspace 是 仓根/<书目录>/data_full/<丛编>/<册>/，只取本册原图。"""
-    assert zl.ws_sparse_patterns("96mid1ogzk-書", "vol06") == ["/*", "!/*/data_full/*/*/", "/96mid1ogzk-書/data_full/*/vol06/"]
-
-
 def test_st_db_skips_without_central_marker(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path, monkeypatch)
     with pytest.raises(zl.Skip):
@@ -542,22 +523,16 @@ def test_fallback_draft_lists_loose_columns(tmp_path, monkeypatch):
     assert zl.fallback_draft(ctx, {"items": [{"no": "2d", "data": None}]}) is None
 
 
-def test_st_ws_adds_book_to_existing_sparse_clone(tmp_path, monkeypatch):
-    """已有的稀疏克隆（仓根/<书目录>）：不克隆，只把本册原图加进稀疏规则。"""
-    subprocess.run(["git", "init", "-q", str(tmp_path / "repo")], check=True)
-    ctx = make_ctx(tmp_path, monkeypatch, book="vol06")
-    ctx.ws = tmp_path / "repo" / "abc-書"
+def test_st_ws_stops_when_not_a_repo(tmp_path, monkeypatch):
+    """--ws 不是书仓、又没给 ZL_WS_URL：停在这一步，不再去克隆老总仓。"""
+    monkeypatch.delenv("ZL_WS_URL", raising=False)
+    ctx = make_ctx(tmp_path, monkeypatch)
+    ctx.ws = tmp_path / "plain"
     ctx.ws.mkdir()
     ctx.reports = ctx.ws / "reports" / ctx.book
-    calls = []
-
-    def spy(c, cmd, **kw):
-        calls.append(list(map(str, cmd)))
-        return 0, ("true\n" if cmd[:3] == ["git", "config", "--get"] else "deadbeef\n")
-    monkeypatch.setattr(zl, "sh", spy)
-    zl.st_ws(ctx)
-    assert not any("clone" in c for c in calls)
-    assert ["git", "sparse-checkout", "add", "/abc-書/data_full/*/vol06/"] in calls
+    monkeypatch.setattr(zl, "sh", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该克隆")))
+    with pytest.raises(zl.Stop):
+        zl.st_ws(ctx)
 
 
 def test_vision_gate_requires_every_admit_change(tmp_path, monkeypatch):

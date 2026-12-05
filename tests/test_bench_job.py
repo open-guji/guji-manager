@@ -173,7 +173,7 @@ def test_bench_spec_ws_glob_follows_bench_book():
 
 def test_ws_repos_cover_book_repos_named_by_id():
     """guji-workspace 下以书 ID 开头的书仓都要登记，没登记的单准备时会退回旧总仓找不到目录（11-29 漢書 #18431）。"""
-    for bid in ("96mid1ogzk", "988g3f0wsu", "995ejelvk0", "988g89tszv", "98y6h42f41"):
+    for bid in ("96mid1ogzk", "988g3f0wsu", "995ejelvk0", "988g89tszv", "98y6h42f41", "988g7gsqhd", "998a1ukohs"):
         assert SP.WS_REPOS[bid].startswith(f"guji-workspace/{bid}-")
     s = SP.normalize({"kind": "rerun", "cv": "dev", "book": "01", "ws_glob": "988g89tszv-*"}, resolve=lambda ref: C1)
     assert s["ws_repo"] == "guji-workspace/988g89tszv-han-shu-wen-yuan-ge"

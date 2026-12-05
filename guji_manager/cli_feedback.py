@@ -41,6 +41,10 @@ def cmd_events(args) -> None:
     elif args.action == "route":
         # 消费落 workspace 裁决表，不落 open-guji-dataset（2026-09-13 三仓边界）
         from ._cv import verdict_store
+        if not args.batch and not args.dry_run and not getattr(args, "all_batches", False):
+            # 不带批次名会路由全部待回流批次，把别人的批消费掉（反馈清单 A1）：缺省只演练
+            print("（未给批次名：只演练，列出会被路由的全部批次；要真路由请给批次名，或确要全部时加 --all-batches）", file=sys.stderr)
+            args.dry_run = True
         table = RouteTable.load(log.root / "routes.yaml")
         out = route_and_consume(log, args.batch, table, verdict_store(), dry_run=args.dry_run)
         print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -52,7 +56,9 @@ def cmd_events(args) -> None:
     elif args.action == "list":
         evs = _select_events(log, args.batch, args.book)
         for e in evs[-args.limit:]:
-            print(f"  {e.id}  {e.kind:12s} {e.target.key:28s} {json.dumps(e.payload, ensure_ascii=False)}")
+            anc = getattr(e.target, "anchor", None)
+            u = anc.get("u") if isinstance(anc, dict) else None      # u 只在 target.anchor.u，不在事件顶层（反馈清单 A3）
+            print(f"  {e.id}  {e.kind:12s} {e.target.key:28s} {('u' + str(u)) if u is not None else '-':>7s} {json.dumps(e.payload, ensure_ascii=False)}")
         print(f"  共 {len(evs)} 条")
 
 
@@ -189,6 +195,7 @@ def add_parser(sub) -> None:
     p.add_argument("--unit", default="page")
     p.add_argument("--kind", default="verdict")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--all-batches", action="store_true", help="route：不给批次名时真路由全部待回流批次（缺省只演练）")
     p.add_argument("--limit", type=int, default=30)
     # import-vision（overview#428）：看图结论 jsonl → feedback/vision/
     p.add_argument("--book", default=None, help="list：只列 target.key 以 <册>: 开头的事件（批次名可带通配 *）；import-vision：只认这一册的格（给了就校验 books/<册>.yaml）")

@@ -4,6 +4,14 @@
 
 ## [未发版]
 
+## [0.7.99] - 测试中
+
+- 从 dev cbd82ba0 切（Book 反馈清单 A 段第一批 #1888；uid 认册名别名 #1884；#1878 后 GM4 book-text 推 dev rebase 修；#1886 land-web 切分档票）。配 cv v0.10.32 用。
+
+- PATCH（12-05，GM2，Book 反馈清单 A 段第一批）：①A1 `guji events route` 不给批次名缺省只演练（以前会把全部待回流批次真路由、消费掉别人的批），确要全部加 `--all-batches`；②A2 `default_text_id` 认不出书 id 退到殿本时在 stderr 报警并提示 `--text-id`；③A3 `guji pending ls` 与 `events list` 输出加 u 列（u 只在条目／anchor 里，不在事件顶层）；④A10 `GUJI_NO_UID_ADVANCE=1` 让本机试跑不入字格身份账（管线收尾提示里点明）。
+- PATCH（12-05，GM4）：book-text 推 dev 前 `pull --rebase --autostash`，rebase 失败时打印原因并 abort（殿本册01 重试 14 次仍推不上，疑 rebase 被未提交改动拒绝，原先吞了错误）。
+- PATCH（12-05，GM2，审 GM4 #1878）：`guji uid check-u`／`migrate-plan` 认事件格号册段改按**册 yaml**（`books/*.yaml` 现名＋`aliases`，与 cv 读事件换名 `core.volume_alias`、交单核册名 `jobs.book_check.resolve_name` 同一口径），不再按数字猜：①本身是某册 yaml 名的不并进别册（脉经 `books/02.yaml` 与 `books/2.yaml` 并存，02 的 11-18 人裁是旧跑次格号，cv 也不读进 2，#1878 会把 462 条并进册 2）；②`v2`／`v1`（字形库实例前缀）不再当成第 2 册；③北行 `bxgb`（非数字旧名，`aliases: [bxgb]`）现在也认到册 1。殿本 vol01–99、朱楓林集 01–05、脉经 01 照旧归到现名。网站票册号（`land_web`）仍用 `vol_aliases`。
+
 ## [0.7.98] - 2026-12-05
 
 - 从 dev e1eedf24 切（#1874 推包／重算闸／实验快照跳过 `_` 开头留档目录，cv #2669 并存册 migrate-name 合并后可正常推包；#1875 人裁已在文本里不算账不平，SJ 史記 15 册；另 GM4 #1869／#1870／collect 逐册闸）。

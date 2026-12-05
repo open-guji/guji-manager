@@ -132,6 +132,20 @@ def has_book_prompt(ws: str) -> bool:
         return cur.fetchone() is not None
 
 
+def _recheck_histories(conn, ws: str, ids: list) -> dict[str, list[dict]]:
+    """复审条目的全部版本（`pending_items` 每个版本一行，按 src_line 升序）→ {条目 id: [{state, at, doc:{recheck}}…]}，
+    给 `settle_sync.plan(histories=)` 算复审开出时刻；没传时会拿当前版本的 `at`（更晚），和网站现算不一致。"""
+    out: dict[str, list[dict]] = {}
+    ids = [i for i in dict.fromkeys(ids) if i]
+    for k in range(0, len(ids), 300):
+        rows = conn.execute("SELECT item_id, state, at, json_extract(raw, '$.doc.recheck') FROM pending_items "
+                            "WHERE ws = ? AND item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id, src_line",
+                            (ws, json.dumps(ids[k:k + 300]))).fetchall()
+        for iid, state, at, rc in rows:
+            out.setdefault(iid, []).append({"id": iid, "state": state, "at": at, "doc": {"recheck": bool(rc)}})
+    return out
+
+
 def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, conn=None) -> dict:
     """待审条目表（`pending_current`，state=open）→ {册号三位: {"cells": [卡片…]}}。11-28 整张单撤后的现行取数口。
 
@@ -156,7 +170,8 @@ def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, 
     if settled and items:
         from .review import settle_sync as S
         evs = S.load_events(conn, ws, [it["u"] for it in items if it["u"] is not None])
-        gone = {x["item"]["id"] for x in S.plan(items, evs)}
+        hist = _recheck_histories(conn, ws, [it["id"] for it in items if (it["doc"] or {}).get("recheck")])
+        gone = {x["item"]["id"] for x in S.plan(items, evs, hist)}      # 复审条目要全部版本才知道「复审开出时刻」（网站 pendingdoc 同口径，GM4 12-05）
         items = [it for it in items if it["id"] not in gone]
     lists: dict = {}
     for it in items:
