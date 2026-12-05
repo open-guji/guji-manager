@@ -351,7 +351,8 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
             continue
         h = human.get(key)
         if h is not None:
-            if same_verdict(h.payload, p, same):
+            if same_verdict(h.payload, p, same) and not (
+                    p.get("unk") and any(v.get("unk_desc") for v in real) and (h.payload.get("unk") or "") != p["unk"]):
                 out.skipped.append((a, f"与已有人裁 {h.id} 一致"))
                 continue
             # 用户 11-10 定：网站上的新人裁直接覆盖旧人裁，不用回网站再选一次。
@@ -372,8 +373,8 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
                 continue
             d.payload = {**p, "exempt": ai_exempt[0], "exempt_basis": ai_exempt[1].strip()}
             p = d.payload
-        if any(v.get("released_wrong") for v in real) and not all(v.get("_by_u") for v in real):
-            d.held, d.kind = "放行不一致票：u 对不上（册没有字格身份账或 u 不属于本册），拒收", "moved"
+        if any(v.get("released_wrong") or v.get("unk_desc") for v in real) and not all(v.get("_by_u") for v in real):
+            d.held, d.kind = "放行不一致／补描述票：u 对不上（册没有字格身份账或 u 不属于本册），拒收", "moved"
         elif p["v"] == "release_withdraw":
             d.held, d.kind = "撤回放行：collect 暂不执行（撤 AI confirm＋重开条目待实现），列清单交 GM3／GM4 手工处理", "withdraw"
         elif p["v"] == "not_a_char" and not include_none:
