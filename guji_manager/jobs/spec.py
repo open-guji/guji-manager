@@ -70,6 +70,8 @@ WS_REPOS = {"96mid1ogzk": "guji-workspace/96mid1ogzk-si-ku-zong-mu",
             "995ejelvk0": "guji-workspace/995ejelvk0-quan-tang-wen",       # 全唐文（2026-11-20：roundcheck 单只给 --book-id、新执行机没克隆就备不了工作区）
             "988g89tszv": "guji-workspace/988g89tszv-han-shu-wen-yuan-ge",  # 漢書文淵閣本（2026-11-29：#18431 没登记，准备退回旧总仓找不到目录）
             "98y6h42f41": "guji-workspace/98y6h42f41-zhu-feng-lin-ji",      # 朱楓林集（2026-11-29 同补）
+            "988g7gsqhd": "guji-workspace/988g7gsqhd-bei-xing-ri-lu-zhi-bu-zu-zhai",  # 北行日錄（2026-12-05：从老总仓迁出）
+            "998a1ukohs": "guji-workspace/998a1ukohs-zeng-guang-you-xue-xu-zhi",      # 增廣幼學須知（2026-12-05：从老总仓迁出）
             "99k3i35yww": "guji-workspace/mai-jing"}                       # 脉经（2026-11-30 CV0：书仓名不带书 id，bench 找 99k3i35yww-* 找不到）
 
 #: 中心库工作区 id 是短名、不等于 10 位书 ID 的老书（同 uid/audit.WS_BOOK_ID）。bench 登记表按工作区 id 写书（殿本 siku-zongmu），
