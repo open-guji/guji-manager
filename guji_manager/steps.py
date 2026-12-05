@@ -16,7 +16,6 @@
 不属于哪一步的公共命令（`PUBLIC`：`db`、`version`、`archive`、`snap`、`central-gc`、`datastore`、`console`；
 sheldon 12-03 17:35 定，跨步用的 `uid`、`review-pages`、`events`、`bench` 与评测类 `eval`、`exp`、`perf`、`check`、`gold`
 也从第二步挪出来归公共；`pending-stats` 读的是上线后的待审条目，改挂第四步）不加前缀。
-挪走的命令带旧前缀（`guji pipeline uid …`）这一版仍能跑，同时提示新写法（`LEGACY_PREFIX`），下一版去掉。
 平的旧写法继续能用（脚本、任务单都这么调），文档一律写带前缀的。
 
 另外把原先只能 `guji-manager <命令>`／`python -m guji_manager.<模块>` 调的几条并进 `guji`（`PASSTHROUGH`）。
@@ -60,17 +59,6 @@ PUBLIC: tuple[str, ...] = (
     "db", "version", "archive", "snap", "central-gc", "datastore", "console",
     "uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold",     # sheldon 12-03 17:35 从第二步挪出
 )
-
-#: 12-03 挪了归属的命令 → 原先的步。带原前缀这一版仍能跑并提示新写法；下一版删掉这张表。
-LEGACY_PREFIX: dict[str, str] = {
-    **{c: "pipeline" for c in ("uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold",
-                               "pending-stats")},
-}
-
-
-def new_spelling(name: str) -> str:
-    return f"guji {STEP_OF[name]} {name}" if name in STEP_OF else f"guji {name}"
-
 
 def _main_of(dotted: str):
     def run(argv: list[str]):
@@ -140,8 +128,7 @@ def route(argv: list[str]) -> list[str] | None:
         return None
     step, rest = argv[0], argv[1:]
     helpish = ("-h", "--help", "help", "commands")
-    if step == "pipeline" and (not rest or (rest[0] not in STEP_OF and rest[0] not in LEGACY_PREFIX
-                                             and rest[0] not in ("help", "commands"))):
+    if step == "pipeline" and (not rest or (rest[0] not in STEP_OF and rest[0] not in ("help", "commands"))):
         # 先调 cv 跑管线，再由 manager 收尾（待审条目对账；sheldon 11-23 定：对外交互都归 manager）。
         # sheldon 11-25 定：默认开启——给了 --text-id（收尾要用）就自动收尾；不要收尾加 --no-land（试验跑、没有书 ID 的册）；--land 只出计划
         if "--no-land" in rest:
@@ -165,11 +152,6 @@ def route(argv: list[str]) -> list[str] | None:
 
 
 def _check_member(step: str, name: str) -> None:
-    if STEP_OF.get(name) != step and LEGACY_PREFIX.get(name) == step:
-        print(f"提示：`guji {step} {name}` 是旧写法（12-03 起 `{name}` 改归"
-              f"{'公共命令' if name not in STEP_OF else STEPS[STEP_OF[name]][0]}），这一版仍能用，"
-              f"下一版起请写 `{new_spelling(name)}`", file=sys.stderr)
-        return
     if STEP_OF.get(name) != step:
         where = f"它在 `guji {STEP_OF[name]} {name}`" if name in STEP_OF else f"它不属于哪一步，直接 `guji {name}`"
         print(f"✗ `{name}` 不是{STEPS[step][0]}的命令；{where}。本步命令见 `guji {step} commands`", file=sys.stderr)
