@@ -1470,7 +1470,11 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             if dest == "dev":
                 # 云端 book-text 是 depth-1 检出：只 pull --rebase 取不到共同祖先，会一直 rebase 失败、推送被拒（12-05 殿本试跑 6 次全败的嫌疑）；先把历史加深再 rebase
                 _git(wt, "fetch", "-q", "--depth", "200", "origin", "dev", check=False)
-                _git(wt, "pull", "-q", "--rebase", "origin", "dev", check=False)
+                # --autostash：工作区里别的册／别的文件有未提交改动时，裸 pull --rebase 会直接拒绝，之后一直被推送拒（殿本册01 12-05 03:36 又败，嫌疑）
+                rb = subprocess.run(["git", "-C", str(wt), "pull", "-q", "--rebase", "--autostash", "origin", "dev"], capture_output=True, text=True)
+                if rb.returncode:
+                    print(f"  ⚠ book-text 推送前 rebase 失败（第 {i + 1} 次）：{scrub((rb.stderr or rb.stdout).strip()[-300:])}", flush=True)
+                    subprocess.run(["git", "-C", str(wt), "rebase", "--abort"], capture_output=True, text=True)
             p = _run(["git", "push", "-q", "origin", f"HEAD:{'refs/heads/' + dest}"], wt)
             if p.returncode == 0:
                 break
