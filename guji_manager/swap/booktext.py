@@ -1414,6 +1414,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             if i:
                 time.sleep(min(2 + 3 * i * random.random(), 25))
             if dest == "dev":
+                # 云端 book-text 是 depth-1 检出：只 pull --rebase 取不到共同祖先，会一直 rebase 失败、推送被拒（12-05 殿本试跑 6 次全败的嫌疑）；先把历史加深再 rebase
+                _git(wt, "fetch", "-q", "--depth", "200", "origin", "dev", check=False)
                 _git(wt, "pull", "-q", "--rebase", "origin", "dev", check=False)
             p = _run(["git", "push", "-q", "origin", f"HEAD:{'refs/heads/' + dest}"], wt)
             if p.returncode == 0:
