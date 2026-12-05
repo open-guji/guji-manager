@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM4，ZM 同意）：collect-all 把殿本移出 COLLECT_EXCLUDE（现为空）：定时轮含殿本，每册开收前查 ZM 写库锁并避 :16–:21／:46–:51 窗口，跳过键 38:66:5:-1／38:66:5:6b；试跑册 01/03/05/18/19/20/28/38 均 synced。
 - PATCH（12-05，GM2，CV2 核 051:39:7 误拦）：`seg align-gate` 把空位格（seed_admit `context_blank_cell`，列尾空白只有版框线墨）算好证据，整段都是空位格的页列判「空位格·非切分」。
 - PATCH（12-05，GM2，CV2 核 053:76 误拦）：`seg align-gate` 缺省改读各册 ★main 包（不给 `--products` 时按 `-w`／GUJI_WORKSPACE 取包到临时目录）；`--pack <标签>` 才读老包（一次一册，复现用）。
 - PATCH（12-05，GM2，Book 全唐文人审规律前移③）：round-check 摘要加 `glyph_selfcheck`（none／fresh／stale／unknown，比体检 summary.json 的 db_fp 与当前库指纹），没做过或早于最近入库时结论行尾提示「库自检…」；只提示不挡。wiki 迭代流程（2b 加 align-gate 一条、2c／2d 前加库自检顺序）、出v0.1 顺序加第 0 步。
