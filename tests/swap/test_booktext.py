@@ -1,4 +1,6 @@
 """换包落 book-text（格号变动按格级对照表）：对照表、逐块图判字、专名两端对上的伸长、守卫。"""
+import json
+
 from guji_manager.swap import booktext as bt
 
 
@@ -514,3 +516,30 @@ def test_manual_blank_cells_none_when_no_products(tmp_path, monkeypatch):
     monkeypatch.setattr(_cv, "ProductStore", _S)
     assert bt.manual_blank_cells("040", [86]) is None          # 一页都读不到：停，不当没有
     assert bt.manual_blank_cells("040", []) == set()
+
+
+def _pages_char(n, u0=1):
+    pages, u = [], u0
+    for pg in range(1, n + 1):
+        pages.append({"page": pg, "columns": [{"col": 1, "cells": [{"a": f"{pg}:1:1", "u": u, "c": "之"}]}]})
+        u += 1
+    return {"u_max": u - 1, "pages": pages}
+
+
+def test_u_handoff_blocks_whole_pages_missing(monkeypatch):
+    """史記 15 册（12-05）：导出只出 7/247 页，落文本把其余页的旧 u 全补记 gone——整页缺 ≥3 页拦下。"""
+    monkeypatch.delenv("GUJI_ALLOW_PAGE_DROP", raising=False)
+    old = _pages_char(10)
+    new = {"u_max": 10, "pages": old["pages"][:5]}
+    why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
+    assert why and "整页缺 5 页" in why and gone == []
+    assert bt.dropped_pages(old, new) == [6, 7, 8, 9, 10]
+    assert bt.dropped_pages(old, new, {6, 7, 8}) == [9, 10]      # text_skip_pages 不算
+    # 缺 1–2 页只提示，照旧补记 gone
+    new2 = {"u_max": 10, "pages": old["pages"][:8]}
+    why, gone = bt.u_handoff(old, new2)
+    assert why is None and gone == [9, 10]
+    # 应急放行
+    monkeypatch.setenv("GUJI_ALLOW_PAGE_DROP", "1")
+    why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
+    assert why is None and gone == [6, 7, 8, 9, 10]
