@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM4）：book-text 推 dev 的重试从 6 次加到 14 次、单次等待上限 25 秒（按书并行 job 同时推 dev，12-05 殿本试跑 6 次仍被抢先，推送失败）。
 - PATCH（12-05，GM4，总管批）：collect-all 把全唐文移出 COLLECT_EXCLUDE（按书拆分后单独 job，试跑成功）；殿本继续排除，等 ZM 点头；全唐文 060 册继续 SKIP。
 - PATCH（12-05，GM2，SJ 报史記 15 册 `land --text` 被 guard-stop 拦）：收尾产物 `char_decide/` 与 `seed_admit/` **并存时按页并认**（同一页新名优先，新目录没有的页取旧目录；同 cv `read_final_store` 逐页口径）。以前 `products_io.decide_pages` 只认 `decide_dir` 选中的一个目录：老册没 `migrate-name` 就在改名版 cv 上局部重跑几页，`char_decide/` 只有重跑页，导出、collect、审阅等全只看见这几页（史記 15 册 7/247 页）。新增 `decide_page_dir`（这一页所在目录；导出取 manifest 行、collect／备选切法／裁图按页名开文件改走它）、`mixed_dirs`（导出遇并存打一行提示）。只有一个目录时逐字不变。另：落文本 `u_handoff`（`land --text` 计划与 `--text-apply`、`swap book-text`、`collect` 共用）加**整页缺页闸**：现行有格、新包整页一格都没有的页（扣除 `text_skip_pages`）≥3 页就拦（以前会把这些页的旧 u 全补记 gone、人裁账对不上，史記 15 册 48120 个），1–2 页只提示；应急 `GUJI_ALLOW_PAGE_DROP=1`。
 ## [0.7.96] - 2026-12-05
