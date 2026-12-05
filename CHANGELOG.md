@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM2，CV4 问 cv #2669）：册级 `_` 开头的目录是留档不是步，推包（`datastore/packs._tar_book`）、重算闸纯净核对（`recompute/gates._step_dirs`）、实验快照戳（`exp/runner.snapshot_stamp`）都不再当步枚举——cv #2669 `migrate-name` 逐页合并后旧目录残余挪到 `<册>/_seed_admit_pre_merge/` 留档，以前会被打进包、闸报「只在 main 里有」。同 `snap/pack` 早有的口径。册级文件 `_migrate_char_decide.json` 照旧随包。
 - PATCH（12-05，GM4，ZM/CV0 要）：collect 加逐册闸 `GUJI_COLLECT_VOL_GATE`（串行时每册开收前跑命令，非 0 跳过该册、记 skipped、票留游标欠收）；collect-all 殿本接 `scripts/vol_gate.py`——每册现读 ai-team 写库锁.md（「状态：锁定，至 HH:MM」未过期跳过）并避开 ZM 写库窗口 :16–:21／:46–:51；殿本 38 册移出 GUJI_COLLECT_SKIP_VOLS；殿本仍在 COLLECT_EXCLUDE，试跑干净后再移。
 - PATCH（12-05，GM4）：book-text 推 dev 的重试从 6 次加到 14 次、单次等待上限 25 秒（按书并行 job 同时推 dev，12-05 殿本试跑 6 次仍被抢先，推送失败）。
 - PATCH（12-05，GM4，总管批）：collect-all 把全唐文移出 COLLECT_EXCLUDE（按书拆分后单独 job，试跑成功）；殿本继续排除，等 ZM 点头；全唐文 060 册继续 SKIP。
