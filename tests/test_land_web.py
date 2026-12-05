@@ -54,3 +54,10 @@ def test_vol_stem():
     assert L.vol_stem(["001", "002"], "2") == "002"
     assert L.vol_stem(["1"], "001") == "1"
     assert L.vol_stem(["01"], "vol03") is None
+
+
+def test_event_rows_source_rev():
+    (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t", {"1": 2})
+    assert e["target"]["anchor"] == {"u": 19, "source_rev": 2}
+    (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t", {"1": None})
+    assert e["target"]["anchor"] == {"u": 19}
