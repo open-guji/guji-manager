@@ -61,7 +61,7 @@ def _ws_remote_head(ws_repo: str) -> str | None:
 
 def resolve_ws_repo(sp: dict) -> str | None:
     """这单的工作区仓：单子存的 ws_repo 优先；空的（提交时没映射上、或书 ID 后来才登记）就按册 ID 现查 WS_REPOS。
-    都没有返回 None，prep 退回 open-guji/guji-workspace 里 ws_glob 匹配的目录。"""
+    都没有返回 None（老总仓 open-guji/guji-workspace 已于 2026-12-05 下线，没有兜底目录）。"""
     return sp.get("ws_repo") or SP.WS_REPOS.get(SP.book_id(sp) or "") or None
 
 
@@ -416,17 +416,12 @@ class Job:
     def ensure_book_repo(self, ws_repo: str) -> None:
         """准备脚本之前先把书仓取好（与 bench 取资源共用 `book_repo`）：缺仓浅克隆 main，已有按显式引用取远端 main
         并 ls-remote 核对（11-29 漢書 #18431 缺仓、史記 #18425 停旧）。读不了的私有仓明确报「缺凭据」，不另找办法取。
-        克隆不了但本机旧总仓里有这部书（迁仓过渡期）照旧交给准备脚本退回旧总仓。"""
+        2026-12-05 起老总仓下线，不再有退回旧总仓的路径。"""
         if self.dry:
             return
         try:
             d, how = BR.ensure(ws_repo)
         except BR.RepoError as e:
-            gw = Path.home() / "guji-workspace"
-            if e.kind != "stale" and not (BR.home_dir(ws_repo) / ".git").exists() \
-                    and any(gw.glob(self.spec.get("ws_glob") or "-")):
-                self.ev(f"⚠️ {e}；本机旧总仓有这部书，准备脚本退回旧总仓")
-                return
             hint = ("；这台执行机没有读这个书仓的凭据，要用户决定是否给执行机加读权限（或换有权限的执行机），"
                     "执行方不要手动绕过" if e.kind == "auth" else "；换会话重试")
             raise StageError("failed", f"准备「取书仓」失败：{e}{hint}", env=e.kind != "auth") from None
@@ -1432,7 +1427,6 @@ IDLE_EVERY = int(os.environ.get("GUJI_JOBS_IDLE_EVERY", "5"))
 CONN_RETRY_S = int(os.environ.get("GUJI_JOBS_CONN_RETRY_S") or 60)
 ENV_PAUSE_MIN = 30
 WORKSPACE_REPO = "https://github.com/" + SP.WS_REPOS[SP.book_id({})]      # 缺省书的工作区仓
-LEGACY_WORKSPACE_REPOS = ["https://github.com/open-guji/guji-workspace"]   # 迁仓过渡期：会话还没挂新仓时 rerun_prep 退回旧总仓
 _preflight_ok_at = 0.0
 
 
@@ -1828,11 +1822,11 @@ def _preflight() -> str | None:
     """执行方领单前自检，返回缺什么（None 是都齐）。通过后 10 分钟内不再查。
 
     工作区仓是私仓，会话没挂（add_repo）时 git 要账号，每条单都会在准备阶段失败。
-    已克隆过的（~/<仓名> 在）不查。新仓和旧总仓有一个读得了就领（旧总仓里殿本目录内容相同）。
+    已克隆过的（~/<仓名> 在）不查。
     挂上之后不用重启执行方，下一轮轮询自动开始领单。
     """
     global _preflight_ok_at
-    repos = [WORKSPACE_REPO, *LEGACY_WORKSPACE_REPOS]
+    repos = [WORKSPACE_REPO]
     if time.time() - _preflight_ok_at < 600 or any((Path.home() / r.rsplit("/", 1)[-1] / ".git").is_dir() for r in repos):
         return None
     err = None

@@ -262,9 +262,6 @@ def st_env(ctx):
     sh(ctx, [ctx.venv_py, "-c", SELF_CHECK])
 
 
-WS_URL = "https://github.com/open-guji/guji-workspace"
-
-
 def in_git_repo(path: Path) -> bool:
     """path 是某个 git 仓的工作树里（含仓内子目录）就算已有 ws，不再克隆。"""
     if not path.is_dir():
@@ -273,37 +270,16 @@ def in_git_repo(path: Path) -> bool:
     return r.returncode == 0 and r.stdout.strip() == "true"
 
 
-def ws_remote_url(cv_repo) -> str | None:
-    """cv 仓的 origin 地址换成同组织的 guji-workspace；取不到返回 None（调用方再用 WS_URL）。"""
-    r = subprocess.run(["git", "remote", "get-url", "origin"], cwd=cv_repo, capture_output=True, text=True)
-    url = r.stdout.strip()
-    if r.returncode != 0 or not url or "open-guji-cv" not in url:
-        return None
-    return url.replace("open-guji-cv", "guji-workspace")
-
-
-def ws_sparse_patterns(ws_name: str, book: str) -> list[str]:
-    """guji-workspace 是「仓根/<书目录>/data_full/<丛编>/<册>/」：只取本书本册原图，其余文件照常。"""
-    return ["/*", "!/*/data_full/*/*/", f"/{ws_name}/data_full/*/{book}/"]
-
-
 def st_ws(ctx):
-    root = ctx.ws.parent                            # 工作区是 guji-workspace 仓里的一个书目录
-    if in_git_repo(ctx.ws):                         # 已有仓（工作区就是仓根或仓内子目录）：以仓根为准
-        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=ctx.ws, capture_output=True, text=True).stdout.strip()
-        root = Path(top) if top else ctx.ws
-    rel = ctx.ws.resolve().relative_to(root.resolve()).as_posix() if ctx.ws.resolve().is_relative_to(root.resolve()) else ctx.ws.name
-    pats = ws_sparse_patterns(rel, ctx.book) if rel != "." else ["/*", "!/data_full/*/", f"/data_full/{ctx.book}/"]   # 老布局：仓根就是书目录
-    if not in_git_repo(root):
-        if root.exists() and any(root.iterdir()):
-            write_next(ctx, "工作区父目录不是 guji-workspace 仓", [f"`{root}` 非空又不是 git 仓；把 --ws 指到 `<仓根>/<书目录>`，仓根要空或不存在。"])
-            raise Stop("工作区父目录不是仓")
-        url = os.environ.get("ZL_WS_URL") or ws_remote_url(ctx.cv) or WS_URL
-        root.parent.mkdir(parents=True, exist_ok=True)
-        sh(ctx, ["git", "clone", "--filter=blob:none", "--sparse", url, str(root)], cwd=root.parent)
-        sh(ctx, ["git", "sparse-checkout", "set", "--no-cone", *pats], cwd=root)
-    elif sh(ctx, ["git", "config", "--get", "core.sparseCheckout"], cwd=root, check=False, retries=0)[1].strip() == "true":
-        sh(ctx, ["git", "sparse-checkout", "add", pats[-1]], cwd=root)   # 已是稀疏克隆：补上本册
+    """S2 工作区：这部书自己的书仓（仓根即工作区）。已在 git 仓里就不再克隆；
+    否则要环境变量 ZL_WS_URL（书仓地址）克隆到 --ws。老总仓 open-guji/guji-workspace 2026-12-05 下线，不再有默认地址和稀疏克隆。"""
+    if not in_git_repo(ctx.ws):
+        url = os.environ.get("ZL_WS_URL")
+        if not url or (ctx.ws.exists() and any(ctx.ws.iterdir())):
+            write_next(ctx, "工作区不是书仓", [f"`{ctx.ws}` 不是 git 仓（或非空）：先把这部书的书仓克隆到 --ws，或设 ZL_WS_URL=<书仓地址> 让脚本克隆到空目录。"])
+            raise Stop("工作区不是书仓")
+        ctx.ws.parent.mkdir(parents=True, exist_ok=True)
+        sh(ctx, ["git", "clone", url, str(ctx.ws)], cwd=ctx.ws.parent)
     pin = os.environ.get("ZL_WS_PIN")
     if pin:
         sh(ctx, ["git", "checkout", pin], cwd=ctx.ws)
@@ -959,7 +935,7 @@ def st_close(ctx):
 # (名, 函数, 说明, 云端/本地)  ——按顺序
 STAGES = [
     ("env", st_env, "S1 装环境（含 shadow extra、自检 joblib/sklearn）"),
-    ("ws", st_ws, "S2 稀疏克隆 ws（只取本册原图）、钉提交、设 noreply 邮箱"),
+    ("ws", st_ws, "S2 书仓当 ws（已克隆或 ZL_WS_URL 克隆）、钉提交、设 noreply 邮箱"),
     ("db", st_db, "S2 拉中心库（册配置、人裁、字形库）"),
     ("yaml", st_yaml, "S3 合并标准 Step7 开关"),
     ("import-snap", st_import_snap, "（可选）从快照分支起步，容忍 CRLF"),

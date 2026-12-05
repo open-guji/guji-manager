@@ -326,7 +326,6 @@ def models() -> dict:
 
 # ------------------------------------------------------------------ 金标
 DATASET_REPO = "https://github.com/open-guji/open-guji-dataset"
-LEGACY_WS_REPO = "https://github.com/open-guji/guji-workspace"   # 迁仓过渡期旧总仓（同 jobs.runner.LEGACY_WORKSPACE_REPOS）
 
 
 def dataset_head(repo: str = DATASET_REPO, ref: str = "HEAD") -> str:
@@ -451,22 +450,6 @@ def _local_repo(book: str) -> Path | None:
     return hit[0] if len(hit) == 1 else None
 
 
-def _legacy_ws(book: str) -> Path | None:
-    """迁仓过渡期的旧总仓 open-guji/guji-workspace 里这部书的目录（准备脚本读不了书仓时也退回这里，内容相同）。
-
-    本机没有旧总仓就克隆一份到 `~/guji-workspace`，与准备脚本同一路径；读不了返回 None。"""
-    from ..jobs.spec import repo_book_id
-    book = repo_book_id(book)
-    gw = Path(os.environ.get("GUJI_LEGACY_WS") or Path.home() / "guji-workspace").expanduser()
-    if not (gw / ".git").exists():
-        r = subprocess.run(["git", "clone", "-q", "--depth", "1", LEGACY_WS_REPO, str(gw)],
-                           capture_output=True, text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-        if r.returncode:
-            return None
-    hit = [p for p in gw.glob(f"{book}-*") if (p / "workspace.yaml").exists() and not (p / ".git").exists()]
-    return hit[0] if len(hit) == 1 else None
-
-
 def _find_repo(book: str) -> str:
     from ..jobs.spec import WS_REPOS, repo_book_id         # 任务库登记的书仓先用（执行机上不一定有 gh 搜索权限）
     book = repo_book_id(book)                              # 殿本登记表写工作区 id siku-zongmu，书仓按书 ID 96mid1ogzk 起名
@@ -544,10 +527,6 @@ def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = Tr
                        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     if r.returncode:
         shutil.rmtree(p, ignore_errors=True)
-        legacy = None if local else _legacy_ws(book)
-        if legacy:                                     # 同准备脚本：书仓读不了（会话没挂）退回旧总仓目录（不对它做 git 操作）
-            print(f"⚠️ 读不了 {url}（会话里 add_repo 就走新仓），退回旧总仓目录 {legacy}", file=sys.stderr)
-            return legacy
         raise Missing("code", f"克隆书仓 {url} 失败：{r.stderr.strip()[-200:]}",
                       "会话里 add_repo 这个书仓，或 --ws 指本机书仓")
     if local:                                          # 远端仍指 GitHub，以后 pull 拿正式版本
