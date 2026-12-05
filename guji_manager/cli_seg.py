@@ -336,7 +336,7 @@ def _cmd_align_gate(args) -> None:
     sus = [r for r in rows if r["verdict"] == "疑切分"]
     for r in rows:
         print(f"{r['book']} {r['kind']} {r['key']}：{r['n']} 格，好证据 {r['n_ok']}（{r['share']:.0%}）→ {r['verdict']}")
-    print(f"seg align-gate：{'、'.join(args.books)} 命中 {len(rows)} 处，疑切分 {len(sus)} 处，对位缺·切分无恙 {len(rows) - len(sus)} 处"
+    print(f"seg align-gate：{'、'.join(args.books)} 命中 {len(rows)} 处，疑切分 {len(sus)} 处，其余（对位缺·切分无恙／空位格）{len(rows) - len(sus)} 处"
           + ("；疑切分的先看图修切分，对位缺的钉整理本页（page_pins）" if rows else ""))
     raise SystemExit(3 if (args.block and sus) else 0)
 

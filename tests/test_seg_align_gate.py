@@ -23,3 +23,11 @@ def test_page_with_weak_evidence_is_suspect():
 def test_frag_cell_is_not_ok():
     c = Cell(id="01:5:1:1", char="字", cands=[["字", 0.99]], frag=True)
     assert not ag.cell_ok(c)
+
+
+def test_blank_tail_seats_are_not_suspect():
+    cells = {}
+    for i in range(1, 13):
+        cells[f"39:7:{i}"] = Cell(id=f"51:39:7:{i}", char="𭽖", cands=[["𭽖", 0.42]], doubts=["context_blank_cell"])
+    rows = ag.evaluate(cells)
+    assert rows and all(r["verdict"] == "空位格·非切分" for r in rows)
