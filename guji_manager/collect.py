@@ -42,7 +42,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 ``guji collect --books vol20 -w <工作区> --book-text <book-text 检出> [--reviewer sheldon] [--batch <早先人裁批次> …]``
 """
 from __future__ import annotations
-from .products_io import decide_dir
+from .products_io import decide_page_dir
 from .products_io import decide_pages, layer
 
 import argparse
@@ -641,7 +641,7 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
         need = [k for k in ks if k not in win]
         if need:
             try:
-                doc = json.loads((decide_dir(root) / fn).read_text(encoding="utf-8"))
+                doc = json.loads((decide_page_dir(root, None, Path(fn).stem) / fn).read_text(encoding="utf-8"))
                 w = _vis_window(doc, amap)
                 for k in need:
                     if k in w:

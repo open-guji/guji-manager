@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM2，SJ 报史記 15 册 `land --text` 被 guard-stop 拦）：收尾产物 `char_decide/` 与 `seed_admit/` **并存时按页并认**（同一页新名优先，新目录没有的页取旧目录；同 cv `read_final_store` 逐页口径）。以前 `products_io.decide_pages` 只认 `decide_dir` 选中的一个目录：老册没 `migrate-name` 就在改名版 cv 上局部重跑几页，`char_decide/` 只有重跑页，导出、collect、审阅等全只看见这几页（史記 15 册 7/247 页）。新增 `decide_page_dir`（这一页所在目录；导出取 manifest 行、collect／备选切法／裁图按页名开文件改走它）、`mixed_dirs`（导出遇并存打一行提示）。只有一个目录时逐字不变。另：落文本 `u_handoff`（`land --text` 计划与 `--text-apply`、`swap book-text`、`collect` 共用）加**整页缺页闸**：现行有格、新包整页一格都没有的页（扣除 `text_skip_pages`）≥3 页就拦（以前会把这些页的旧 u 全补记 gone、人裁账对不上，史記 15 册 48120 个），1–2 页只提示；应急 `GUJI_ALLOW_PAGE_DROP=1`。
 ## [0.7.96] - 2026-12-05
 
 - 从 dev 0c52233d 切（#1846 glyph.db 原子重建；#1862 版本号规矩 3a；#1863 取最后人裁跳过 u_void 作废；#1865 events route 作废逐条明细与册名前导零归一（02↔2，脉经 route 要）；#1864 round-check 两次 seg check 各用空列图缓存，防 main 旧几何列图被候选包复用出假结构列，QTW 要）。
