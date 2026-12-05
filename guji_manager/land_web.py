@@ -93,6 +93,15 @@ def human_by_u(db, ws: str, us) -> dict[int, dict]:
 
 # ── 读票、分流 ──────────────────────────────────────────────────────────────────
 
+WS_ALIAS = {"96mid1ogzk": "siku-zongmu"}       # 网站书 ID → 中心库工作区（不同名的）
+
+
+def ws_of(db, text_id: str) -> str:
+    if q(db, "SELECT ws FROM workspaces WHERE ws = ?", [text_id]):
+        return text_id
+    return WS_ALIAS.get(text_id, text_id)
+
+
 def iso(ms) -> str:
     return dt.datetime.fromtimestamp(int(ms) / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -242,7 +251,8 @@ def _guji(args: list[str], env=None) -> str:
 # ── 主流程 ──────────────────────────────────────────────────────────────────────
 
 def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
-        reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None) -> dict:
+        reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
+        ws: str | None = None) -> dict:
     from .feedback import web_inbox
     T: dict[str, float] = {}
     t0 = time.time()
@@ -253,21 +263,22 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         t0 = time.time()
 
     db = _d1()
+    ws = ws or ws_of(db, text_id)                # 中心库工作区：多数书＝书 ID；殿本是 siku-zongmu
     rows, _ = web_inbox.fetch("cellreview", book=text_id)
     votes = latest_votes(rows)
     if items:
         votes = [v for v in votes if v.get("item") in items]
     tick("读票")
-    names = book_names(db, text_id)
-    leds = ledger_names(db, text_id)
+    names = book_names(db, ws)
+    leds = ledger_names(db, ws)
     for v in votes:
         v["_vol"] = book_of_prefix(str(v.get("vol") or ""), names) if v.get("vol") else None
         if v["_vol"] not in names:
             v["_vol"] = None
     if vols:
         votes = [v for v in votes if v["_vol"] in vols]
-    ws_dir = root / "ws" / text_id
-    data = skeleton(text_id, ws_dir, db)         # 只拉 books/ 与码位表（约 2 秒）：归一比字、推事件都要
+    ws_dir = root / "ws" / ws
+    data = skeleton(ws, ws_dir, db)         # 只拉 books/ 与码位表（约 2 秒）：归一比字、推事件都要
     from .charnorm import codepoints_of, load_norm
     _norm: dict = {}
 
@@ -278,8 +289,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             except BaseException:  # noqa: BLE001
                 _norm[vol] = lambda a_, b_: a_ == b_
         return _norm[vol](p_, q_)
-    cur = current_items(db, text_id, {v["item"] for v in votes})
-    prior = human_by_u(db, text_id, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)})
+    cur = current_items(db, ws, {v["item"] for v in votes})
+    prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)})
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
     slow_rows = []
@@ -423,6 +434,7 @@ def add_parser(sub) -> None:
     p.add_argument("--apply", action="store_true", help="真写：推人裁事件、推 book-text dev（缺省只干跑出计划）")
     p.add_argument("--items", nargs="+", default=None, help="只落这些条目（pi_…）")
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
+    p.add_argument("--ws", default=None, help="中心库工作区（缺省＝书 ID；殿本 96mid1ogzk 自动对 siku-zongmu）")
     p.add_argument("--reviewer", default=os.environ.get("GUJI_REVIEWER", "sheldon"))
     p.add_argument("--root", default=os.environ.get("GUJI_LAND_WEB_ROOT", str(Path.home() / "land-web")),
                    help="book-text 部分克隆、骨架工作区、报告放哪")
@@ -430,7 +442,7 @@ def add_parser(sub) -> None:
 
 def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
-              reviewer=a.reviewer, root=Path(a.root))
+              reviewer=a.reviewer, root=Path(a.root), ws=a.ws)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
     for vol, xs in sorted((res.get("plan") or {}).items()):
