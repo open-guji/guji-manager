@@ -31,6 +31,10 @@ on:
         description: "只配合 only：先清掉该书缓存里的工作区和数据目录再重拉（脏缓存挡 db pull 时用）"
         type: boolean
         default: false
+      scan_unconsumed:
+        description: "只读扫描：不收单，列出各书未 route 的人裁事件（scripts/scan_unconsumed.py），结果在运行摘要里"
+        type: boolean
+        default: false
       full:
         description: "全量档：所有有票的册都收（落只改了 AI 裁定、没新票的册）"
         type: boolean
@@ -167,6 +171,11 @@ jobs:
           args=(--ws-root "$HOME/ws" --no-publish)
           args+=(--only "${{ matrix.book }}")
           [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
+          if [ "${{ inputs.scan_unconsumed }}" = "true" ]; then
+            python scripts/scan_unconsumed.py "${{ matrix.book }}" --days 3650 | tee "../scan-${{ matrix.book }}.tsv"
+            { echo "### ${{ matrix.book }}"; echo '```'; cat "../scan-${{ matrix.book }}.tsv"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           python scripts/collect_all.py "${args[@]}"
       # 收单留证（CV0／Book 12-03 批准）：runner 销毁后 runs json／ledger.tsv／旧单挡下等小表就没了。只收小文件，保留 ≥7 天。
       - name: 收集收单记录
