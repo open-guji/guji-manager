@@ -336,21 +336,16 @@ def test_book_ws_uses_home_clone_like_prep(tmp_path, monkeypatch):
     assert (p / "workspace.yaml").exists() and p == tmp_path / "cache" / "books" / "zz"
 
 
-def test_book_ws_falls_back_to_legacy_monorepo(tmp_path, monkeypatch):
-    """书仓克隆不了（没凭据）时同准备脚本退回旧总仓里的目录；旧总仓也没有就报缺资源。"""
+def test_book_ws_clone_failure_asks_add_repo(tmp_path, monkeypatch):
+    """书仓克隆不了（没凭据）报缺资源并提示 add_repo；老总仓已下线，不再有退回路径（2026-12-05）。"""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setattr(R, "_find_repo", lambda b: "nope-repo")
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")              # https 克隆直接失败，不碰网络
-    monkeypatch.setattr(R, "LEGACY_WS_REPO", str(tmp_path / "no-such"))
     with pytest.raises(R.Missing) as e:
         R.book_ws("zz", tmp_path / "cache", None)
     assert "add_repo" in e.value.how
-    gw = _git_repo(home / "guji-workspace")
-    (gw / "zz-book").mkdir()
-    (gw / "zz-book" / "workspace.yaml").write_text("id: zz\n", encoding="utf-8")
-    assert R.book_ws("zz", tmp_path / "cache", None) == gw / "zz-book"
     assert not (tmp_path / "cache" / "books" / "zz").exists()      # 失败的克隆不留半截目录
 
 
