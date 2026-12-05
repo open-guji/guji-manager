@@ -486,12 +486,19 @@ def _fetch(book: str, label: str, ws: str, to: Path) -> str:
 
 
 def _seg_check(book: str, ws: str, products: Path, out: Path, pages: str | None, defect: bool) -> None:
+    # 列图缓存按 (页,列) 取键、不含产物指纹：main 与候选包共用工作区 cache 时，后跑的会复用先跑的列图，
+    # 几何不同（如 cv 0.7.x 对 0.10.x）就量出处处劈字的假结构列（QTW 091–098，12-05）。每次检查用自己的空缓存。
+    cache = out.parent / ("_cache_" + out.name)
+    shutil.rmtree(cache, ignore_errors=True)
     args = [*_guji(), "seg", "check", book, "-w", ws, "--out", str(out)]
     if not defect:
         args.append("--no-defect")
     if pages:
         args += ["--pages", pages]
-    _sh(args, ok=(0, 3), env={"GUJI_PRODUCTS_DIR": str(products)})
+    try:
+        _sh(args, ok=(0, 3), env={"GUJI_PRODUCTS_DIR": str(products), "GUJI_CACHE_DIR": str(cache)})
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
 
 
 def _central_rev() -> int | None:
