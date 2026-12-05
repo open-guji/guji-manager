@@ -41,7 +41,7 @@ env:
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
-  COLLECT_EXCLUDE: "96mid1ogzk"   # 殿本：12-04 起殿本库只由 ZM 切分线写，collect 要避开它的 promote／land／rekey 时段；等 ZM 点头、试跑干净再移出。全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8，试跑 47460774581 成功）；册级临时排除目前为空（全唐文 060 QTW 12-05 解冻、殿本 38 已移出）
+  COLLECT_EXCLUDE: ""   # 殿本 12-05 纳回（逐册查 ZM 写库锁、避窗口；试跑 01/03/05/18/19/20/28/38 册全 synced）；全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8）
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
   GUJI_COLLECT_SKIP_VOLS: ""
   # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
