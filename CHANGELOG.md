@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM2，核 QTW 059:153:4:20 时补）：`glyph-db ai-audit`／`keep-human` 与 glyph_audit 消费器取「最后人裁」时跳过 `lists/u_void` 里现行作废的事件（只追加作废行、原事件没删的那种；`u_unvoid` 撤销后照算），同 cv `voided_event_ids` 口径。删原事件的作废（`ruling_void`）本来就读不到，不受影响。
 - PATCH（12-04，GM2，CV0／MJ 要）：`db pull／sync` 重建 glyph.db 改成先建到旁边的临时文件、自检过再换上（同时清掉旧库留下的 -journal／-wal，以及上次被 SIGKILL 留下的 .glyph.db.rebuild* 旧临时库）；以前 cv 重建先删旧库再往新空库里装，半途被打断（带 timeout 的 db sync 超时杀进程）就留下只有表结构的空库，之后每次 sync／pull 都导出全 0、撞缩水闸（脉经 12-04 15:17Z）。另：导出前本机 glyph.db 是 0 实例而字形账本有内容时直接报「本机 glyph.db 是空库」并停下，不再先导出再靠缩水闸拦（那样 exemplars 因悬空范本原样并回看不出少，报错也不点明是空库）。
 
 ## [0.7.95] - 2026-12-05

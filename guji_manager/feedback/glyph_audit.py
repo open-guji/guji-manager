@@ -221,6 +221,40 @@ def is_human_shape_event(ev) -> bool:
             and event_level(ev) == "human")
 
 
+def voided_event_ids() -> frozenset[str]:
+    """`<feedback>/lists/u_void/*.jsonl` 里现在有效的作废事件 id（`kind=u_void`、`stream=events`，被后面同 id 的
+    `u_unvoid` 撤销的不算；同 cv `bindings.voided_event_ids` 口径）。作废有两种写法：删原事件＋留档，或只追加作废行、
+    原事件不动（读口按这张表跳过）。取「最后人裁」要跳过后一种，否则作废了的人裁仍算数（12-05 QTW 059:153:4:20 核查时补）。
+    读不了返回空。"""
+    import json as _json
+    try:
+        from .._cv import feedback_root
+        files = sorted((Path(feedback_root()) / "lists" / "u_void").glob("*.jsonl"))
+    except Exception:          # noqa: BLE001
+        return frozenset()
+    live: set[str] = set()
+    for fp in files:
+        try:
+            lines = fp.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = _json.loads(line)
+            except ValueError:
+                continue
+            eid = row.get("id")
+            if not eid or row.get("stream", "events") != "events":
+                continue
+            if row.get("kind") == "u_void":
+                live.add(eid)
+            elif row.get("kind") == "u_unvoid":
+                live.discard(eid)
+    return frozenset(live)
+
+
 def same_cell(a: str, b: str) -> bool:
     """两份实例是不是同一格（册名 `vol01`／`01`／`1` 视为同册；旧切分留档的不算）。"""
     (_ka, wa), (_kb, wb) = cell_key(a), cell_key(b)
@@ -264,11 +298,12 @@ def _latest_human_shapes(instance_ids) -> dict[str, str] | None:
     if not want:
         return {}
     wn = {norm_cell(k): k for k in want}
+    voided = voided_event_ids()
     try:
         from .._cv import EventLog, feedback_root, replay_key
         best: dict[str, tuple] = {}
         for ev in EventLog(feedback_root()).iter_all_cached():
-            if ev.kind != "confirm":
+            if ev.kind != "confirm" or getattr(ev, "id", None) in voided:
                 continue
             k = wn.get(norm_cell(ev.target.key))
             if k is None or not is_human_shape_event(ev):
