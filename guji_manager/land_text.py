@@ -324,7 +324,7 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     # 配格同 do_book（swap.cell_table）：新旧都带 u 就按 u 对，不再按格号自对自——
     # 史記 15:238（12-04）重切后页首多一空格位、格号整体 +1，按格号比把包字往下挪一格报成 15 格 machine_change
     # book-text 带 u、包有格没 u：不能按格号对，拦下（同 do_book 的 u_handoff）
-    u_block, _g = B.u_handoff(old, copy.deepcopy(new))
+    u_block, _g = B.u_handoff(old, copy.deepcopy(new), book)
     if u_block:
         return {"status": "blocked", "why": u_block}
     rows = B.cell_table_by_u(old, new)
