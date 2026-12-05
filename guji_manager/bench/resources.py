@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -598,15 +599,22 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     bd = branch_data_dir(dh, m)
     mark = Path(dh) / f".pulling-{str(m.get('branch') or 'main').replace('/', '__')}-{m['ws']}"
     if bench_copy and mark.exists():
-        _clean_dirty_copy(bd, mark, info, "上次拉取被中途打断（bench 被杀／超时），副本是半拉子状态")
+        st = _mark_state(mark)
+        if st == "alive":
+            raise Missing("config", f"同一副本 {bd} 正被另一个 bench 进程拉取（标记 {mark.name}），不清不抢",
+                          "等它拉完再交；确认它已死就删这个标记文件")
+        if st == "foreign":
+            print(f"⚠ 标记 {mark} 来自别的主机，无法判断是否还在拉，不清副本、照常拉", file=sys.stderr, flush=True)
+        else:
+            _clean_dirty_copy(bd, mark, info, "上次拉取被中途打断（bench 被杀／超时），副本是半拉子状态")
     if bench_copy:
         mark.parent.mkdir(parents=True, exist_ok=True)
-        mark.write_text(str(os.getpid()), encoding="utf-8")
+        mark.write_text(_mark_text(), encoding="utf-8")
     r = subprocess.run(cmd, env=e, capture_output=True, text=True)
     if r.returncode and bench_copy and "FileNotFoundError" in (r.stderr or "") + (r.stdout or ""):
         # 脏副本的典型症状（脉经 #22124：books/1.yaml 缺失，01→1 改名残留）：清掉副本照中心库重拉一次，不让整单缺资源
         _clean_dirty_copy(bd, mark, info, "拉库报 FileNotFoundError，副本缺文件（多半是上次被杀留下的半拉子状态）")
-        mark.write_text(str(os.getpid()), encoding="utf-8")
+        mark.write_text(_mark_text(), encoding="utf-8")
         r = subprocess.run(cmd, env=e, capture_output=True, text=True)
     if r.returncode:
         raise Missing("config", f"guji db pull 失败：{(r.stderr or r.stdout).strip()[-300:]}",
@@ -615,6 +623,32 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     if info is not None:
         info.update(_pull_stats(r.stdout))
     return bd
+
+
+def _mark_text() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _mark_state(mark: Path) -> str:
+    """拉库标记的主人：alive（同主机且进程还活着，别清）｜foreign（别的主机，pid 不可比，不判不清）｜dead（同主机进程已死或标记坏了／是本进程自己的旧标记，可清）。
+    老格式（只有 pid）按同主机算。"""
+    try:
+        txt = mark.read_text(encoding="utf-8").strip()
+        host, _, pid = txt.rpartition(":")
+        pid = int(pid)
+    except (OSError, ValueError):
+        return "dead"
+    if host and host != socket.gethostname():
+        return "foreign"
+    if pid == os.getpid():
+        return "dead"
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return "dead"
+    except PermissionError:
+        return "alive"
+    return "alive"
 
 
 def _clean_dirty_copy(bd: Path, mark: Path, info: dict | None, why: str) -> None:

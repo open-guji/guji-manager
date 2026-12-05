@@ -85,3 +85,47 @@ def test_own_home_never_cleaned(monkeypatch, tmp_path):
     with pytest.raises(R.Missing):
         R.central(tmp_path / "ws", home, glyph=False)
     assert bd.exists()
+
+
+def test_live_pid_marker_not_cleaned(monkeypatch, tmp_path):
+    """GM2 审：标记主人（同主机）还活着就不清、报错，不踩别人正在拉的副本。"""
+    import os, socket, pytest
+    dh = tmp_path / "bench-dh"
+    bd = dh / "main" / "x"
+    bd.mkdir(parents=True)
+    (dh / ".pulling-main-x").write_text(f"{socket.gethostname()}:{os.getppid()}")   # 父进程必活
+    _setup(monkeypatch, tmp_path, lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
+    with pytest.raises(R.Missing):
+        R.central(tmp_path / "ws", dh, glyph=False)
+    assert bd.exists()
+
+
+def test_dead_pid_marker_cleaned_and_same_host_rule(monkeypatch, tmp_path):
+    import socket
+    dh = tmp_path / "bench-dh"
+    bd = dh / "main" / "x"
+    bd.mkdir(parents=True)
+    (dh / ".pulling-main-x").write_text(f"{socket.gethostname()}:2147483646")       # 不存在的 pid
+    _setup(monkeypatch, tmp_path, lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
+    info = {}
+    R.central(tmp_path / "ws", dh, glyph=False, info=info)
+    assert "dirty_copy_cleaned" in info
+    assert R._mark_state(_w(tmp_path, "otherhost:1")) == "foreign"
+    assert R._mark_state(_w(tmp_path, "4194999")) in ("dead", "alive")        # 老格式按同主机
+
+
+def test_foreign_host_marker_not_cleaned(monkeypatch, tmp_path):
+    dh = tmp_path / "bench-dh"
+    bd = dh / "main" / "x"
+    bd.mkdir(parents=True)
+    (dh / ".pulling-main-x").write_text("some-other-host:1")
+    _setup(monkeypatch, tmp_path, lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
+    info = {}
+    R.central(tmp_path / "ws", dh, glyph=False, info=info)
+    assert bd.exists() and "dirty_copy_cleaned" not in info
+
+
+def _w(tmp_path, txt):
+    f = tmp_path / "m"
+    f.write_text(txt)
+    return f
