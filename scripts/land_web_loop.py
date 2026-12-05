@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""网站待审票快道定时轮（GM4 12-05，用户问「分钟内落定有没有定时自动跑」）。
+"""网站待审票快道定时轮（GM4 12-05；用户定「云端每 10 分钟一轮、包括所有书和将来的书、做成 Action」）。
 
-一个 Actions job 里循环：每轮逐书跑 ``guji land-web <书> --apply``，轮间歇 ``--sleep`` 秒，跑到 ``--minutes`` 就退出
-（由 workflow 末步再派一趟自己，接力不断）。每书每轮约 10–60 秒（只碰有新票的册），新票一般几分钟内落定。
+land-web.yml 每 10 分钟跑一次 ``--once``：逐书 ``guji land-web <书> --apply``。书目不写死：现查中心库
+web_inbox 里有精校票（cellreview）的所有书，新书一有票就自动纳入。每书一轮约 10–60 秒（只碰有新票的册）。
 
 闸（同 ``vol_gate.py``）：
 - 殿本：现读 ai-team ``domain/殿本/写库锁.md``，锁着就这轮跳过；ZM 每小时 :16–:21、:46–:51 写库，这两段跳过。
@@ -25,7 +25,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vol_gate  # noqa: E402
 
-BOOKS = ["988g3f0wsu", "98y6h42f41", "99k3i35yww", "995ejelvk0", "96mid1ogzk"]   # 史記、朱楓林集、脉经、全唐文、殿本
+def all_books() -> list[str]:
+    """中心库网站收件箱里有精校票的所有书（新书有票即纳入；不写死书目）。"""
+    from guji_manager.land_web import _d1, q
+    rows = q(_d1(), "SELECT book, MAX(seq) s FROM web_inbox WHERE kind='cellreview' AND book IS NOT NULL AND book != '' "
+                    "GROUP BY book ORDER BY s DESC")
+    return [r["book"] for r in rows]
 
 
 def skip_vols(spec: str) -> dict[str, list[str]]:
@@ -77,11 +82,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--minutes", type=float, default=330, help="跑多久就退出（Actions job 上限 360）")
     ap.add_argument("--sleep", type=int, default=120, help="轮间歇秒数")
-    ap.add_argument("--books", default=",".join(BOOKS))
+    ap.add_argument("--books", default="", help="逗号分隔；缺省＝收件箱里有票的所有书")
     ap.add_argument("--timeout", type=int, default=1800, help="单书一次最多几秒")
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args(argv)
-    books = [b.strip() for b in a.books.split(",") if b.strip()]
+    books = [b.strip() for b in a.books.split(",") if b.strip()] or all_books()
+    print(f"[land-web] 书目：{','.join(books)}", flush=True)
     skips = skip_vols(os.environ.get("LAND_WEB_SKIP_VOLS", ""))
     end = time.time() + a.minutes * 60
     rnd = 0
