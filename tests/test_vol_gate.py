@@ -21,3 +21,8 @@ def test_locked_variants():
 
 def test_window():
     assert g.in_window(16) and g.in_window(51) and not g.in_window(22) and not g.in_window(52)
+
+
+def test_qtw_window():
+    assert g.in_window(45, g.QTW) and g.in_window(59, g.QTW) and g.in_window(0, g.QTW) and g.in_window(5, g.QTW)
+    assert not g.in_window(6, g.QTW) and not g.in_window(30, g.QTW) and not g.in_window(44, g.QTW)

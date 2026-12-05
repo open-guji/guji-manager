@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM4，总管批）：逐册闸 `vol_gate.py` 加全唐文——每册开收前避开 QTW 写库窗口 :45–:05（无锁文件）；collect-all 全唐文 job 也接上。
 - PATCH（12-05，CV3，Book 反馈清单 B5）：库文一致加 `key_drift` 类——库图与现格字块墨点交并比 < `DRIFT_IOU`(0.25) 判键漂，只报不动库，先于字体模板判定；取不到现格图时不查（同旧）。阈值待用 Book 的 46 格校。
 
 - PATCH（12-05，GM4，QTW 通知）：collect-all 的 GUJI_COLLECT_SKIP_VOLS 清空（全唐文 060 册 QTW 已解冻；殿本 38 此前已移出）。
