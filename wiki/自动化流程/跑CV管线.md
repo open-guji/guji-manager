@@ -12,8 +12,6 @@
 
 ## 实测与常踩（三本书 11-17～11-20 的时间账）
 
-> 已迁到 guji-agent 经验仓 [第二步常见坑](https://github.com/open-guji/guji-agent/blob/main/plugins/guji/knowledge/2-%E8%87%AA%E5%8A%A8%E5%8C%96%E6%B5%81%E7%A8%8B/%E5%B8%B8%E8%A7%81%E5%9D%91.md) 的「2a 跑批、交单与重跑」一节，只在那边维护；新坑记 guji-agent 经验收件箱（`/guji:note`）。
-
 ## 相关页面
 
 - [任务库与重跑](任务库与重跑)：任务库怎么交单、spec 写法、谁执行、结果在哪
