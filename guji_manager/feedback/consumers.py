@@ -7,7 +7,7 @@ P1 只实现 `gold_add`（事件 → 金标条目），另外两个（glyphdb_ad
 """
 
 from __future__ import annotations
-from ..products_io import DECIDE_NEW, DECIDE_OLD, invalidate_decide, is_decide_step
+from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, invalidate_decide, is_decide_step
 
 import json
 import os
@@ -50,12 +50,15 @@ class ConsumeResult:
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
+    details: list[dict] = None   # type: ignore[assignment]  —— product_invalidate 逐条：册、步、页、事件、u、本机有无产物（GM2 12-05，MJ 问）
 
     def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
         if self.frame_heavy_keys is None:
             self.frame_heavy_keys = []
+        if self.details is None:
+            self.details = []
 
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
@@ -63,7 +66,8 @@ class ConsumeResult:
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
-                "errors": self.errors}
+                "errors": self.errors,
+                **({"details": self.details} if self.details else {})}
 
 
 # ── gold_add ─────────────────────────────────────────────────────────
@@ -1052,6 +1056,28 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
     return res
 
 
+def _product_book(st, book: str, cache: dict) -> str:
+    """事件里的册名 → 产物库里实际的册目录名（GM2 12-05，脉经 keep-human 批 key 写 `02`、产物目录是 `2`）。
+
+    只归一**纯数字**册名的前导零：本机产物库里恰有一个纯数字目录与它数值相等（`02`↔`2`、`2`↔`002`）就用那个；
+    原名目录已在、没有或不止一个（`2` 与 `02` 并存）都照原名，不猜。带字母的册名（`vol02`、`sjwy01`）一律不动，
+    三位册号只与数值相等的目录配（`102` 不会配 `02`）。"""
+    if book in cache:
+        return cache[book]
+    out = book
+    root = getattr(st, "root", None)
+    if book.isdigit() and root is not None and not (Path(root) / book).is_dir():
+        try:
+            hits = [d.name for d in Path(root).iterdir()
+                    if d.is_dir() and d.name.isdigit() and int(d.name) == int(book)]
+        except OSError:
+            hits = []
+        if len(hits) == 1:
+            out = hits[0]
+    cache[book] = out
+    return out
+
+
 def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) -> ConsumeResult:
     """人裁落定 → 该页的某步产物显式失效（`ManifestEntry.invalidated`），引擎据此
     标 stale、下次跑批重算，下游沿 DAG 跟着过期。
@@ -1062,13 +1088,19 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
     ⚠️ 新接到既有路由上时，历史事件对这个消费者全是 pending——首次会把所有裁过的
     页一起标失效（vol02 就是 160 页 Step3 及下游）。要不追溯就先把历史事件对
     `product_invalidate` 记账（`guji events route --dry-run` 先看数）。
+
+    作用范围：只在**本机**产物库（ProductStore）该步 `_manifest.jsonl` 追加一条带 `invalidated` 的副本（整页），
+    不删产物文件、不改中心库、不改已存的产物包（含标 main 的包）、不改 book-text 和人裁。之后 `guji rerun --stale`
+    或 `guji pipeline` 跑这册时才重算这些页。结果 `details` 逐条列册、步、页、事件、u、本机有无产物
+    （`has_product` 空＝这台机器没跑过这页，真跑会算 skipped）。
     """
     from .._cv import page_key
     from .._cv import ProductStore
 
     st = product_store or ProductStore()
     res = ConsumeResult("product_invalidate", n_events=len(events))
-    done: set[tuple[str, str, str]] = set()
+    done: dict[tuple[str, str, str], dict] = {}
+    book_dirs: dict[str, str] = {}
     for e, d in events:
         step = (d.extra or {}).get("step")
         t = e.target
@@ -1088,11 +1120,26 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
             res.skipped += 1
             res.errors.append(f"{e.id}: 路由没给 extra.step，或事件没 book/page 且 key {t.key!r} 反解不出")
             continue
+        book = _product_book(st, str(book), book_dirs)   # 册名前导零归一到产物库实际目录（02↔2）
         # 定字步 seed_admit／char_decide 两名并认：同时失效两名（没跑过的名不算错），一页只计一次
         key = (book, DECIDE_NEW if is_decide_step(step) else step, page_key(page))
+        u = (e.payload or {}).get("u") if isinstance(e.payload, dict) else None
         if key in done:
+            row = done[key]
+            row["events"].append(e.id)
+            if u is not None and u not in row["u"]:
+                row["u"].append(u)
             continue
-        done.add(key)
+        # 逐条明细（GM2 12-05，MJ 问 dry-run 只给计数核不出作废什么）：页级失效，u 只是触发它的事件带的格号，供核对
+        row = {"book": book, "step": key[1], "page": key[2], "events": [e.id],
+               "u": [u] if u is not None else []}
+        done[key] = row
+        res.details.append(row)
+        steps = DECIDE_STEPS if is_decide_step(step) else (step,)
+        ents = {s: st.manifest(book, s).get(key[2]) for s in steps}
+        row["has_product"] = [s for s, en in ents.items() if en is not None]          # 本机 manifest 有这页条目的步名
+        row["already_invalidated"] = any(en is not None and en.invalidated and en.recheck is None
+                                         for en in ents.values())
         if dry_run:
             res.added += 1
             continue
@@ -1101,6 +1148,7 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
             hit = invalidate_decide(st, book, key[2], reason)
         else:
             hit = bool(st.manifest(book, step).invalidate(key[2], reason))
+        row["marked"] = bool(hit)
         if hit:
             res.added += 1
         else:
