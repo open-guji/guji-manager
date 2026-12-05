@@ -51,7 +51,7 @@ def test_killed_pull_leaves_marker_and_next_start_cleans(monkeypatch, tmp_path, 
     bd = dh / "main" / "x"
     (bd / "books").mkdir(parents=True)
     (bd / "books" / "half.yaml").write_text("x")
-    (dh / ".pulling-main-x").write_text("4194999")
+    (dh / ".pulling-main-x").write_text(str(_dead_pid()))
     _setup(monkeypatch, tmp_path, lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
     info = {}
     R.central(tmp_path / "ws", dh, glyph=False, info=info)
@@ -105,13 +105,13 @@ def test_dead_pid_marker_cleaned_and_same_host_rule(monkeypatch, tmp_path):
     dh = tmp_path / "bench-dh"
     bd = dh / "main" / "x"
     bd.mkdir(parents=True)
-    (dh / ".pulling-main-x").write_text(f"{socket.gethostname()}:2147483646")       # 不存在的 pid
+    (dh / ".pulling-main-x").write_text(f"{socket.gethostname()}:{_dead_pid()}")
     _setup(monkeypatch, tmp_path, lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
     info = {}
     R.central(tmp_path / "ws", dh, glyph=False, info=info)
     assert "dirty_copy_cleaned" in info
     assert R._mark_state(_w(tmp_path, "otherhost:1")) == "foreign"
-    assert R._mark_state(_w(tmp_path, "4194999")) in ("dead", "alive")        # 老格式按同主机
+    assert R._mark_state(_w(tmp_path, str(_dead_pid()))) in ("dead", "alive")        # 老格式按同主机
 
 
 def test_foreign_host_marker_not_cleaned(monkeypatch, tmp_path):
@@ -129,3 +129,31 @@ def _w(tmp_path, txt):
     f = tmp_path / "m"
     f.write_text(txt)
     return f
+
+
+def _dead_pid() -> int:
+    """起个子进程、等它退出，取它的 pid（刚退出的 pid 不会马上被复用）。"""
+    import subprocess as sp, sys
+    p = sp.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_mark_state_oserror_mapping(monkeypatch, tmp_path):
+    """Windows 上对不存在的 pid os.kill 抛 OSError(EINVAL)；EPERM＝活着；其它 errno 保守当活着。"""
+    import errno, os, socket
+    f = _w(tmp_path, f"{socket.gethostname()}:999999")
+    for en, want in ((errno.ESRCH, "dead"), (errno.EINVAL, "dead"), (errno.EPERM, "alive"), (errno.EIO, "alive")):
+        def boom(pid, sig, en=en):
+            raise OSError(en, "x")
+        monkeypatch.setattr(R.os, "kill", boom)
+        assert R._mark_state(f) == want, en
+    monkeypatch.setattr(R.os, "kill", lambda pid, sig: (_ for _ in ()).throw(OverflowError()))
+    assert R._mark_state(f) == "dead"
+    monkeypatch.setattr(R.os, "kill", lambda pid, sig: None)
+    assert R._mark_state(f) == "alive"
+
+
+def test_mark_state_dead_real_pid(tmp_path):
+    import socket
+    assert R._mark_state(_w(tmp_path, f"{socket.gethostname()}:{_dead_pid()}")) == "dead"
