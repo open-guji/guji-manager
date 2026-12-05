@@ -219,7 +219,9 @@ SUFFIX = "~u"
 
 def vol_aliases(book: str) -> tuple[str, ...]:
     """账名（册）在事件格号里出现过的别名：``1``／``01``／``001``／``vol01``／``v1`` 是同一册（GM4 12-05 盘点：
-    朱楓林集、脉经事件写 ``01:``、账叫 ``1``；殿本事件写 ``vol01:``、账叫 ``01``）。账名本身排第一。非数字册名只认原名。"""
+    朱楓林集、脉经事件写 ``01:``、账叫 ``1``；殿本事件写 ``vol01:``、账叫 ``01``）。账名本身排第一。非数字册名只认原名。
+
+    只给网站票的册号（``land_web``，网站册号是 3 位数字）用；事件格号的册段一律走 ``prefix_books``（按册 yaml）。"""
     m = re.fullmatch(r"(?:vol|v)?0*(\d+)", str(book))
     if not m:
         return (str(book),)
@@ -227,15 +229,42 @@ def vol_aliases(book: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys([str(book), n, n.zfill(2), n.zfill(3), "vol" + n.zfill(2), "vol" + n.zfill(3), "v" + n]))
 
 
-def alias_pre(book: str) -> tuple[str, ...]:
-    """``str.startswith`` 用的前缀组（账名及其别名，各带冒号）。"""
-    return tuple(f"{x}:" for x in vol_aliases(book))
+def books_table(fb: Path) -> list[tuple[str, list[str]]]:
+    """数据目录 ``books/*.yaml`` 的 [(现名, yaml aliases)]——册名认法的真源（与 cv 读事件换名 ``core.volume_alias``、
+    交单核册名 ``jobs.book_check`` 同一张表）。``fb`` 是 ``feedback/`` 目录；找不到 ``books/`` 给空表。"""
+    from ._cv import alias_map, sibling_books_dir
+    d = sibling_books_dir(Path(fb))
+    if d is None or not Path(d).is_dir():
+        return []
+    amap = alias_map(d)
+    return [(p.stem, sorted(a for a, n in amap.items() if n == p.stem)) for p in sorted(Path(d).glob("*.yaml"))]
 
 
-def canon_key(key, book: str) -> str:
-    """格号的册段是 ``book`` 的别名就换成账名；别的原样。"""
+def prefix_books(prefixes, table: list[tuple[str, list[str]]]) -> dict[str, str]:
+    """事件格号里出现过的册段 → 现册名（GM2 12-05 审 #1878）。口径＝``jobs.book_check.resolve_name``：
+    ① 本身就是某册 yaml 的名字 → 就是它（**同数值的另一册也在时不并**：脉经 ``books/02.yaml`` 与 ``books/2.yaml`` 并存，
+    02 的 11-18 人裁是旧跑次的格号，cv 也不把它读进 2）；② 写在某册 yaml 的 ``aliases`` 里 → 那一册（殿本 vol01→01、
+    朱楓林集／脉经 01→1、北行 bxgb→1）；③ 纯数字、与恰好一册按数值相等 → 那一册；④ 都不是原样。没有 books 表原样。"""
+    from .jobs.book_check import resolve_name
+    out = {}
+    for v in prefixes:
+        v = str(v)
+        name = resolve_name(v, table)[0] if table else None
+        out[v] = name or v
+    return out
+
+
+def alias_pre(book: str, pmap: dict[str, str] | None = None) -> tuple[str, ...]:
+    """``str.startswith`` 用的前缀组：账名本身，加 ``pmap`` 里归到它的别名（各带冒号）。"""
+    names = [str(book)] + sorted(v for v, b in (pmap or {}).items() if b == str(book) and v != str(book))
+    return tuple(f"{x}:" for x in names)
+
+
+def canon_key(key, pmap: dict[str, str] | None) -> str:
+    """格号的册段按 ``pmap`` 换成现册名；不在表里的原样。"""
     v, sep, rest = str(key).partition(":")
-    return f"{book}:{rest}" if sep and v != str(book) and v in vol_aliases(book) else str(key)
+    b = (pmap or {}).get(v, v)
+    return f"{b}:{rest}" if sep and b != v else str(key)
 
 
 def ledger_books(fb: Path) -> list[str]:
