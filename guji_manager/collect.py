@@ -1807,7 +1807,8 @@ def votes_from_flag() -> str:
 
 
 #: 读票游标（``--new-votes-only``，GM4 12-02 提速）：``reports/_collect/inbox_cursor/<书ID>.json``
-#: ``{"seq": 已全收完的最大 seq, "pending": [没收完的册], "held": 已挑过册的最大 seq（有欠收时才有）, "at": 时间}``
+#: ``{"seq": 已全收完的最大 seq, "pending": [没收完的册], "held": 已挑过册的最大 seq（有欠收时才有）,
+#: "fresh": [pending 里被 --max-books 推到下趟、还没开做的册（下趟从头做）], "at": 时间}``
 #: CV0 12-02：``seq`` 只在一整趟全收完（没有欠收的册）后才前移；读票／拉库失败、整趟中途退出都不动游标。
 #: 有册没收完时 ``seq`` 不动，另记 ``held``＝这趟挑册读到的最大 seq：下趟只挑 ``held`` 之后有新票的册（从头做）
 #: 再并上欠收的册（接着做），收完的册不重做。
@@ -1830,10 +1831,13 @@ def load_cursor(ws: Path, text_id: str) -> dict | None:
     h = c.get("held")
     if h is not None and (not isinstance(h, int) or h < c["seq"]):
         return None
+    if not isinstance(c.get("fresh", []), list):
+        return None
     return c
 
 
-def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int | None = None) -> None:
+def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int | None = None,
+                fresh: list[str] | None = None) -> None:
     from . import dryguard
     dryguard.guard("收单游标")
     p = cursor_path(ws, text_id)
@@ -1841,6 +1845,7 @@ def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int 
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps({"seq": int(seq), "pending": sorted(set(pending)),
                                **({"held": int(held)} if held is not None and pending else {}),
+                               **({"fresh": sorted(set(fresh) & set(pending))} if fresh and pending else {}),
                                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, p)
 
@@ -1950,9 +1955,21 @@ def _cmd_collect(a) -> int:
             books = [b_ for b_ in books if b_ not in skip]
         if not a.dry_run and not getattr(a, "child", False):
             a._inbox = {"seq": info.get("seq", 0), "cursor": cursor}
+        new = set(info.get("new") or ())
+        prev_fresh = set((cursor or {}).get("fresh") or ())
         if cursor is not None:
-            # 有新票的册从头做（旧进度可能停在新票之前，草稿里没有新票）；只是上趟欠收的册接着上趟的进度
-            a._fresh_books = set(info.get("new") or ())
+            # 有新票的册从头做（旧进度可能停在新票之前，草稿里没有新票）；只是上趟欠收的册接着上趟的进度；
+            # 上趟被 --max-books 推过来、还没开做的册也从头做
+            a._fresh_books = new | prev_fresh
+        mx = int(getattr(a, "max_books", 0) or 0)
+        if mx > 0 and len(books) > mx:
+            # 按册分批（GM2 12-05，大书定时收单 runner 被杀 143）：一趟最多收 mx 册，先收欠的再收新的；
+            # 余下的记进游标 pending（下趟接着收），游标 seq 不前移，票不会丢
+            order = [b_ for b_ in books if b_ not in new] + [b_ for b_ in books if b_ in new]
+            books, deferred = order[:mx], order[mx:]
+            a._deferred = {"vols": deferred,
+                           "fresh": [b_ for b_ in deferred if a.fresh or cursor is None or b_ in new or b_ in prev_fresh]}
+            print(f"（--max-books {mx}：这趟收 {'、'.join(books)}；推到下趟 {len(deferred)} 册：{'、'.join(deferred)}）")
         if not books:
             if a._inbox is not None:
                 save_cursor(ws, a.text_id, a._inbox["seq"], [])
@@ -2003,9 +2020,11 @@ def _cmd_collect(a) -> int:
     print_skipped_events(os.environ.get(LE.REPORT_ENV))
     if a._inbox is not None:                   # 全收完才把游标推到这趟读到的最大 seq；有册没收完 seq 不动，记欠收与 held
         unfinished = [b for b, v in res.items() if v.get("status") not in ("done", "synced", "dry-run")]
+        dfr = getattr(a, "_deferred", None) or {}
+        unfinished += [b for b in dfr.get("vols") or () if b not in unfinished]   # --max-books 推到下趟的册也算欠收
         if unfinished:
             old = int((a._inbox["cursor"] or {}).get("seq", 0))
-            save_cursor(ws, a.text_id, old, unfinished, held=a._inbox["seq"])
+            save_cursor(ws, a.text_id, old, unfinished, held=a._inbox["seq"], fresh=dfr.get("fresh"))
             print(f"读票游标不前移（停在 seq {old}）：欠收 {'、'.join(unfinished)}；已挑册到 seq {a._inbox['seq']}")
         else:
             save_cursor(ws, a.text_id, a._inbox["seq"], [])
@@ -2140,6 +2159,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                         "reports/_collect/inbox_cursor/<书ID>.json，没有或读坏回全量；定时收单用（GM4 12-02）")
     p.add_argument("--no-ai", action="store_true",
                    help="不落 AI 裁定（缺省会把出单版包里仍待审、裁定库按窗口命中的高把握文意裁定和可放行的终审看图裁定一起直接写 book-text；人裁优先）")
+    p.add_argument("--max-books", type=int, default=0,
+                   help="（--books auto）一趟最多收几册，先收上趟欠的再收新的；余下的记进读票游标，下趟接着收（票不丢）。"
+                        "大书定时收单用，免得一趟太大 runner 被杀（GM2 12-05）；缺省 0＝不限")
     p.add_argument("-j", "--jobs", type=int, default=1,
                    help="多册并行路数（4–8；各册各用 <book-text>-collect-<册> worktree，拉库／推库／发站各一次）；缺省 1＝逐册")
     p.add_argument("--keep-pack", action="store_true", help="收完不删本册出单版包解出的目录（缺省删，腾盘）")

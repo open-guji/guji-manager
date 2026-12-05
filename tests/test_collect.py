@@ -590,6 +590,34 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     assert C.load_cursor(ws, "b1")["seq"] == 9
 
 
+def test_max_books_defers_rest_to_cursor(tmp_path, monkeypatch):
+    """--max-books（GM2 12-05）：一趟最多收 N 册，余下的记游标 pending＋fresh，seq 不前移；下趟先收欠的、从头做，票不丢。"""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rows = [{"seq": 5, "vol": "01"}, {"seq": 6, "vol": "02"}, {"seq": 7, "vol": "03"}]
+    calls = _stub_collect(monkeypatch, tmp_path, rows, {})
+    C.save_cursor(ws, "b1", 4, [])
+    assert C.cmd_collect(_args(tmp_path, max_books=2)) == 0             # 推到下趟不算失败
+    assert len(calls["books"]) == 2
+    deferred = sorted({"vol01", "vol02", "vol03"} - set(calls["books"]))
+    cur = C.load_cursor(ws, "b1")
+    assert cur["seq"] == 4 and cur["held"] == 7 and cur["pending"] == deferred and cur["fresh"] == deferred
+    # 下趟：没新票、只有推过来的册 → 收它，且从头做（还没开做过）；全收完游标推到 7
+    calls["books"].clear()
+    assert C.cmd_collect(_args(tmp_path, max_books=2)) == 0
+    assert calls["books"] == deferred and calls["fresh"] >= set(deferred)
+    cur = C.load_cursor(ws, "b1")
+    assert cur["seq"] == 7 and cur["pending"] == [] and "fresh" not in cur
+    # 欠收的先收：vol01 欠（接着做，不 fresh）＋ vol02、vol03 新票，max 1 → 只收 vol01
+    C.save_cursor(ws, "b1", 7, ["vol01"], held=7)
+    rows += [{"seq": 8, "vol": "02"}, {"seq": 9, "vol": "03"}]
+    calls["books"].clear()
+    assert C.cmd_collect(_args(tmp_path, max_books=1)) == 0
+    assert calls["books"] == ["vol01"]
+    cur = C.load_cursor(ws, "b1")
+    assert cur["seq"] == 7 and cur["held"] == 9 and cur["pending"] == ["vol02", "vol03"] and cur["fresh"] == ["vol02", "vol03"]
+
+
 @pytest.mark.parametrize("pending", [[], ["vol02"]])
 def test_new_votes_only_fetch_fail_keeps_cursor(tmp_path, monkeypatch, pending):
     """读收件箱失败（中心库 500 重试用完 → SystemExit）：游标 seq、pending 都不动（GM4／CV0 12-02）。"""
