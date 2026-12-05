@@ -275,3 +275,19 @@ def test_fill_items_u(tmp_path, monkeypatch):
     assert [d["cell"] for d in M.live_items_without_u(f)] == ["3:1:9"]
     assert M.fill_items_u(f, B, by="t", write=True)["补"] == 0
     assert M.item_files(tmp_path, "028") == [f]
+
+
+def test_vol_aliases_and_canon_key():
+    """册名别名（GM4 12-05）：事件写 01:／vol01:、账叫 1／01，按账名归并；同名账优先、非数字册名只认原名。"""
+    from guji_manager import u_migrate as M
+    assert M.vol_aliases("1")[0] == "1" and {"01", "001", "vol01", "v1"} <= set(M.vol_aliases("1"))
+    assert {"vol01", "1"} <= set(M.vol_aliases("01"))
+    assert M.vol_aliases("bxgb") == ("bxgb",)
+    assert M.canon_key("01:3:2:1a", "1") == "1:3:2:1a"
+    assert M.canon_key("vol01:3:2:1", "01") == "01:3:2:1"
+    assert M.canon_key("1:3:2:1", "1") == "1:3:2:1"
+    assert M.canon_key("02:3:2:1", "1") == "02:3:2:1"
+    assert M.book_of_prefix("01", ["1", "2"]) == "1"
+    assert M.book_of_prefix("01", ["01", "1"]) == "01"
+    assert M.book_of_prefix("x9", ["1"]) == "x9"
+    assert ("01:", "1:") != M.alias_pre("1") and "01:3:2:1".startswith(M.alias_pre("1"))

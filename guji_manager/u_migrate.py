@@ -25,6 +25,8 @@
 """
 from __future__ import annotations
 
+import re
+
 import json
 from collections import Counter
 from pathlib import Path
@@ -215,13 +217,51 @@ def plan(led: Ledger, *, rulings: list[dict] = (), humans: list[dict] = (), item
 SUFFIX = "~u"
 
 
-def _copy(e, *, payload: dict | None = None, anchor_u: int | None = None):
+def vol_aliases(book: str) -> tuple[str, ...]:
+    """账名（册）在事件格号里出现过的别名：``1``／``01``／``001``／``vol01``／``v1`` 是同一册（GM4 12-05 盘点：
+    朱楓林集、脉经事件写 ``01:``、账叫 ``1``；殿本事件写 ``vol01:``、账叫 ``01``）。账名本身排第一。非数字册名只认原名。"""
+    m = re.fullmatch(r"(?:vol|v)?0*(\d+)", str(book))
+    if not m:
+        return (str(book),)
+    n = m.group(1)
+    return tuple(dict.fromkeys([str(book), n, n.zfill(2), n.zfill(3), "vol" + n.zfill(2), "vol" + n.zfill(3), "v" + n]))
+
+
+def alias_pre(book: str) -> tuple[str, ...]:
+    """``str.startswith`` 用的前缀组（账名及其别名，各带冒号）。"""
+    return tuple(f"{x}:" for x in vol_aliases(book))
+
+
+def canon_key(key, book: str) -> str:
+    """格号的册段是 ``book`` 的别名就换成账名；别的原样。"""
+    v, sep, rest = str(key).partition(":")
+    return f"{book}:{rest}" if sep and v != str(book) and v in vol_aliases(book) else str(key)
+
+
+def ledger_books(fb: Path) -> list[str]:
+    """数据目录 ``feedback/uid/`` 下有账的册名。"""
+    d = Path(fb) / "uid"
+    return sorted(p.stem for p in d.glob("*.jsonl")) if d.is_dir() else []
+
+
+def book_of_prefix(v: str, books: list[str]) -> str:
+    """事件格号的册段 → 有账的册名（同名优先；没有同名账才按别名认；都认不上原样返回）。"""
+    if v in books:
+        return v
+    hit = [b for b in books if v in vol_aliases(b)]
+    return hit[0] if len(hit) == 1 else v
+
+
+def _copy(e, *, payload: dict | None = None, anchor_u: int | None = None, key: str | None = None):
     from ._cv import Event
     d = e.model_dump(mode="json")
     d["id"] = e.id + SUFFIX
     d["batch"] = e.batch + SUFFIX
     if payload is not None:
         d["payload"] = payload
+    if key is not None and key != d["target"].get("key"):   # 册名别名（01→1）：抄件格号、册段改用账名
+        d["target"]["key"] = key
+        d["target"]["book"] = key.split(":", 1)[0]
     if anchor_u is not None:
         d["target"]["anchor"] = {**(d["target"].get("anchor") or {}), "u": int(anchor_u)}
     return Event.model_validate(d)
@@ -346,12 +386,13 @@ def apply(res: dict, *, ruling_events: dict, human_events: dict, ruling_log, eve
     if ok:
         ruling_log.append(ok)
         files |= {str(ruling_log.batch_path(b)) for b in {e.batch for e in ok}}
-    hs = [_copy(human_events[x["id"]], anchor_u=x["u"]) for x in res["human"]]
+    hs = [_copy(human_events[x["id"]], anchor_u=x["u"], key=x["cell"]) for x in res["human"]]
     if hs:
         event_log.append(hs)
         files |= {str(event_log.batch_path(b)) for b in {e.batch for e in hs}}
-        files |= copy_anchor_patches(event_log, [(e.id[:-len(SUFFIX)], e.id, e.target.book or e.target.key.split(":")[0])
-                                            for e in hs])
+        # 补锚档按原件的册名找（别名册的档在 anchors/<原册名>.jsonl）
+        files |= copy_anchor_patches(event_log, [(e.id[:-len(SUFFIX)], e.id, (lambda o: o.target.book or o.target.key.split(":")[0])(
+                                            human_events[e.id[:-len(SUFFIX)]])) for e in hs])
     n_items = 0
     by_file: dict[str, list[dict]] = {}
     for x in res["items"]:
@@ -579,11 +620,12 @@ def is_human_cell(e, human_vs, counts_as_human) -> bool:
             and str(p.get("source") or "") not in NOT_HUMAN_SOURCES)
 
 
-def latest_by_key(evs, pre: str) -> dict:
-    """每格最新一条（按 ts、批次、序号；`~u` 抄件 ts 同原件、批次名在后，所以排在原件之后）。"""
+def latest_by_key(evs, pre, canon=None) -> dict:
+    """每格最新一条（按 ts、批次、序号；`~u` 抄件 ts 同原件、批次名在后，所以排在原件之后）。
+    ``pre`` 可以是前缀组（册名别名）；给了 ``canon`` 就按它换算后的格号归并（``01:3:2:1`` 与 ``1:3:2:1`` 算同一格）。"""
     out: dict = {}
     for e in sorted((e for e in evs if str(e.target.key).startswith(pre)), key=lambda e: (e.ts, e.batch, e.seq)):
-        out[e.target.key] = e
+        out[canon(e.target.key) if canon else e.target.key] = e
     return out
 
 

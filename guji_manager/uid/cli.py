@@ -507,6 +507,8 @@ def cmd_migrate_plan(a) -> None:
     log = EventLog()
     # 收口时记过作废／转待审的（u_void）不再配 u：重跑 migrate-plan 不把作废的旧裁定、人裁抄回来（史記 08，11-26）
     voided, rul_void = M.void_ids(log, a.book)
+    for _v in M.vol_aliases(a.book)[1:]:        # 别名册名下记的作废档也算（u_void/<别名>.jsonl）
+        voided |= M.void_ids(log, _v)[0]
     def _iso(t) -> str:
         return t.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(t, "strftime") else str(t)
     for c in [c for c, e in rul_ev.items() if e.id in voided or _iso(e.ts) <= rul_void.get(c, "")]:
@@ -514,22 +516,25 @@ def cmd_migrate_plan(a) -> None:
         rul_ev.pop(c, None)
     raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
     gated = {e.id for e in log.iter_all() if M.is_human_cell(e, HUMAN_VS, counts_as_pin)}
+    apre = M.alias_pre(a.book)                  # 事件格号的册段可能是别名（01／vol01），按账名归并（GM4 12-05）
+    canon = lambda k: M.canon_key(k, a.book)    # noqa: E731
     for e in sorted((e for e in raw if e.id in gated), key=lambda e: (e.ts, e.batch, e.seq)):
         t = e.target
-        if not str(t.key).startswith(pre):
+        if not str(t.key).startswith(apre):
             continue
         an = t.anchor or {}
+        ck = canon(t.key)
         if e.id in voided:
-            hum.pop(t.key, None)
+            hum.pop(ck, None)
             continue
-        hum[t.key] = {"id": e.id, "cell": t.key, "shape": (e.payload or {}).get("shape"),
+        hum[ck] = {"id": e.id, "cell": ck, "shape": (e.payload or {}).get("shape"),
                       "reading": (e.payload or {}).get("reading"),
                       "cells_sha": an.get("cells_sha"), "u": an.get("u")}
         hum_ev[e.id] = e
     # 页表 rev 闸挡掉的（换图源前的旧事件，cv 不采信；换算件 ~r 另挂在新格号上）：每格最新的是它、又没 u → 作废记档
     rev_void = [{"stream": "events", "id": e.id, "key": k,
                  "reason": "页表 rev 不符（换图源前的旧事件，cv 本就不采信；换算件另挂新格号）"}
-                for k, e in M.latest_by_key(raw, pre).items()
+                for k, e in M.latest_by_key(raw, apre, canon).items()
                 if e.id not in gated and not isinstance((e.target.anchor or {}).get("u"), int)]
     items = []
     for f in a.items or []:
@@ -715,18 +720,21 @@ def cmd_check_u(a) -> None:
     _ws(a)
     log = EventLog()
     raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
-    books = a.books or sorted({str(e.target.key).split(":", 1)[0] for e in raw})
     fb = Path(log.events_dir).parent
+    led_books = M.ledger_books(fb)
+    # 事件格号的册段按账名归并（01／vol01 → 1／01，GM4 12-05）：别名册以前被当成「没账」跳过，漏查
+    books = a.books or sorted({M.book_of_prefix(str(e.target.key).split(":", 1)[0], led_books) for e in raw})
     total, rows, n_anc = 0, [], 0
     no_ledger = []
     for b in books:
+        apre = M.alias_pre(b) if b in led_books else (f"{b}:",)
         if not Ledger.load(b).exists:
-            no_ledger.append((b, sum(1 for e in raw if str(e.target.key).startswith(f"{b}:"))))
+            no_ledger.append((b, sum(1 for e in raw if str(e.target.key).startswith(apre))))
             continue
-        voided = M.void_seen(log, b)
-        bad = M.unaccounted(M.latest_by_key(raw, f"{b}:"), voided)
+        voided = M.void_seen(log, b) | {x for v in M.vol_aliases(b)[1:] for x in M.void_seen(log, v)}
+        bad = M.unaccounted(M.latest_by_key(raw, apre, lambda k, b=b: M.canon_key(k, b)), voided)
         # 第二项（11-25）：~u 抄件要有补锚档（cv 按事件 id 查框；缺了老人裁判 unanchored、seed_admit 报 human_unbound）
-        mine = [e for e in raw if str(e.target.key).startswith(f"{b}:") and e.id not in voided]   # 记过作废的不用绑
+        mine = [e for e in raw if str(e.target.key).startswith(apre) and e.id not in voided]   # 记过作废的不用绑
         pid = M.anchor_patch_ids(fb, b)
         anc = M.missing_anchor_copies(mine, pid)
         nob = [e for e in M.boxless_copies(mine, pid) if e not in anc]     # 第三项：~u 抄件无框无档（guji uid anchor-fill 补）
