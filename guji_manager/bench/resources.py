@@ -695,11 +695,16 @@ def copy_pin_restore(cache: Path, book: str) -> list[str]:
     return back
 
 
-def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int, pins_by_vol: dict) -> dict:
+def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int | None, pins_by_vol: dict,
+             book_ver: int | None = None) -> dict:
     """bench 副本改钉（CV0 12-02）：老册钉的语料（如全唐文 corpus 82、脉经 corpus 1）里引擎仓文件是旧版，cv 新版改了它们
     （#2473 variants.json）就起跑即拦。bench 在**本机缓存副本**里给这几册追加一行钉子账（全局层＝底库 `global_ver`，
     书层、册层沿用），册 yaml 的 `corpus:` 改成新总号；跑完 `copy_pin_restore` 原样放回。中心库的钉不动、不推回
-    （bench 不推库；数据目录本就是部分副本，push 会被拒）。返回 {册: {from, to, global}}，记进结果 env。"""
+    （bench 不推库；数据目录本就是部分副本，push 会被拒）。返回 {册: {from, to, global[, book]}}，记进结果 env。
+
+    `book_ver`（`--arg corpus_book=N`，Book 12-05）：同时把书层换成书库 `v<N>`。老册钉的书库里书仓语料文件后来改过
+    （全唐文 004–008 钉 v89，`corpus/qtw_kanripo_grid.txt` 已变）时，只换底库仍在读语料的步前撞 CorpusDrift。
+    两个都可单给；都没给是调用方的错。同样只改副本。"""
     import re
     from .._cv import append_pin, book_yaml_path, corpus_pins_path, load_pins
     copy_pin_restore(cache, book)                          # 上次崩了没放回的先放回
@@ -719,14 +724,25 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int, 
                         saved[str(p)] = p.read_text(encoding="utf-8") if p.exists() else None
                 bk.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")   # 先存备份再改
                 rows = load_pins(ws, v)
-                if rows and rows[-1].get("global") == global_ver and rows[-1]["n"] == n:
-                    out[v] = {"from": n, "to": n, "global": global_ver, "same": True}
+                layers = {}
+                if global_ver is not None:
+                    layers["global_ver"] = global_ver
+                if book_ver is not None:
+                    layers["book_ver"] = book_ver
+                tag = "＋".join(([f"b{global_ver}"] if global_ver is not None else [])
+                               + ([f"v{book_ver}"] if book_ver is not None else []))
+                last = rows[-1] if rows else {}
+                if rows and last["n"] == n and (global_ver is None or last.get("global") == global_ver) \
+                        and (book_ver is None or last.get("book") == book_ver):
+                    out[v] = {"from": n, "to": n, "global": last.get("global"), "same": True}
+                    if book_ver is not None:
+                        out[v]["book"] = book_ver
                     continue
                 try:
-                    row = append_pin(ws, v, from_n=None if rows else n, global_ver=global_ver,
-                                     note=f"bench 副本 pin b{global_ver}（不推回）")
+                    row = append_pin(ws, v, from_n=None if rows else n, **layers,
+                                     note=f"bench 副本 pin {tag}（不推回）")
                 except (ValueError, FileNotFoundError) as e:
-                    raise Missing("corpus", f"册 {v} 副本改钉 b{global_ver} 失败：{e}") from e
+                    raise Missing("corpus", f"册 {v} 副本改钉 {tag} 失败：{e}") from e
                 y = yp.read_text(encoding="utf-8") if yp.exists() else ""
                 line = f"corpus: {row['n']}"
                 y2, k = re.subn(r"(?m)^corpus:[ \t]*\S+[ \t]*$", line, y)
@@ -734,7 +750,9 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int, 
                     y2 = y + ("" if not y or y.endswith("\n") else "\n") + line + "\n"
                 yp.parent.mkdir(parents=True, exist_ok=True)
                 yp.write_text(y2, encoding="utf-8")
-                out[v] = {"from": n, "to": row["n"], "global": global_ver}
+                out[v] = {"from": n, "to": row["n"], "global": row.get("global", global_ver)}
+                if book_ver is not None:
+                    out[v]["book"] = row.get("book", book_ver)
     except BaseException:
         copy_pin_restore(cache, book)
         raise
