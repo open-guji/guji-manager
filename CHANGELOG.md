@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM4，QTW 通知）：collect-all 的 GUJI_COLLECT_SKIP_VOLS 清空（全唐文 060 册 QTW 已解冻；殿本 38 此前已移出）。
 - PATCH（12-05，GM4，CV0 通知）：collect-all 的 CV_TAG 升到 v0.10.33（朱楓林集、脉经 dry-run 各一轮干净）。升后 cell_shrink/cell_state/char_decide/group_decision 显示过期属正常，不重跑。
 - PATCH（12-05，Book 要求）：去掉 12-03 留的步前缀兼容层 `LEGACY_PREFIX`：`guji pipeline uid／events／bench／eval／exp／perf／check／gold／review-pages／pending-stats` 不再能跑，直接写 `guji <命令>`（`pending-stats` 写 `guji feedback pending-stats`）。guji-agent 里的旧写法已改（guji-agent#119）。
 - PATCH（12-05，GM4，ZM 要）：collect-all 殿本 job 设 `GUJI_CELLVOTES_SKIP_KEYS=38:66:5:-1`（旧切分插入格票，ZM 处理后删）。
