@@ -23,7 +23,9 @@ def test_classify():
     assert L.classify(_v(), "1", {"1"}, {**item, "state": "resolved"}, None) is None      # AI 等结案的照收（人裁高于 AI）
     assert "closed" in L.classify(_v(), "1", {"1"}, {**item, "state": "closed"}, None)
     assert "匿名" in L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None)
-    assert L.classify(_v(choice="cut"), "1", {"1"}, item, None).startswith("档 cut")
+    assert L.classify(_v(choice="cut"), "1", {"1"}, item, None) is None                  # 切分档带了字的也收（用户 12-05）
+    assert "没有一个字" in L.classify(_v(choice="cut", char=""), "1", {"1"}, item, None)
+    assert L.classify(_v(choice="unrec", char=""), "1", {"1"}, item, None).startswith("档 unrec")
     assert "身份账" in L.classify(_v(), "1", set(), item, None)
     assert "让位" in L.classify(_v(), "1", {"1"}, item, {"id": "e1", "ts": "2099-01-01T00:00:00Z", "shape": "地"})
     assert L.classify(_v(), "1", {"1"}, item, {"id": "e1", "ts": "2000-01-01T00:00:00Z", "shape": "地"}) is None
@@ -47,6 +49,8 @@ def test_event_payload_matches_cellvotes():
     (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t")
     base = payload_of("char", "天")
     assert {k: e["payload"][k] for k in base} == base
+    (e,) = L.event_rows([_v(_vol="1", choice="cut")], "b", "r", "t")
+    assert (e["payload"]["v"], e["payload"]["quality"], e["payload"]["shape"]) == ("seg_defect", "truncated", "天")
 
 
 def test_vol_stem():
