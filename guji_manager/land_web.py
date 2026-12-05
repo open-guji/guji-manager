@@ -192,7 +192,8 @@ def u_index(char: dict) -> dict[int, dict]:
 
 # ── 写事件 ──────────────────────────────────────────────────────────────────────
 
-def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str) -> list[dict]:
+def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None) -> list[dict]:
+    """``source_revs``：{册: 页表 rev}，换过图源的册事件要带 ``anchor.source_rev``（RevGate；u 是现行切分上的，取现行 rev）。"""
     rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v["char"], v["ts"]) for v in votes],
                                                    ensure_ascii=False).encode()).hexdigest()[:16]
     out = []
@@ -206,7 +207,9 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str) -> list[di
             p["overrides"] = v["_overrides"]
         out.append({"actor": "user", "batch": batch, "id": f"evt_{batch}_{i:06d}", "kind": "confirm", "payload": p,
                     "reviewer": reviewer, "seq": i, "source_format": "server",
-                    "target": {"anchor": {"u": int(v["u"])}, "book": v["_vol"], "col": int(col), "key": f"{v['_vol']}:{v['a']}",
+                    "target": {"anchor": {"u": int(v["u"]), **({"source_rev": (source_revs or {})[v["_vol"]]}
+                                                              if (source_revs or {}).get(v["_vol"]) is not None else {})},
+                               "book": v["_vol"], "col": int(col), "key": f"{v['_vol']}:{v['a']}",
                                "page": int(page), "slot": int(slot), "step": "char_decide", "unit": "cell"},
                     "ts": ts})
     return out
@@ -220,12 +223,12 @@ def skeleton(ws: str, ws_dir: Path, db) -> Path:
     (ws_dir / "workspace.yaml").write_text(q(db, "SELECT raw FROM workspaces WHERE ws = ?", [ws])[0]["raw"], encoding="utf-8")
     data = data_dir(ws_dir)
     data.mkdir(parents=True, exist_ok=True)
-    st = data / ".central-state.json"
-    if not st.exists():
-        st.write_text(json.dumps({"ws": ws, "rev": 0, "base": {}}), encoding="utf-8")
+    # 每趟重置状态：全局 rev＝库里此刻最新（push --only 的守卫只看这之后范围内有没有人改过；rev 0 会撞「整批导入」）
+    rev = q(db, "SELECT COALESCE(max(rev), 0) AS r FROM changes")[0]["r"]
+    (data / ".central-state.json").write_text(json.dumps({"ws": ws, "rev": int(rev), "base": {}}), encoding="utf-8")
     have = {r["src_path"] for r in q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path IN "
                                          "('config/codepoints.yaml', 'config/book_defaults.yaml')", [ws])}
-    _guji(["db", "pull", "-w", str(ws_dir), "--only", "books/", *sorted(have)])     # 码位表（校验字跟改按归一比）
+    _guji(["db", "pull", "--force", "-w", str(ws_dir), "--only", "books/", *sorted(have)])   # 骨架只读，--force：状态每趟重置     # 码位表（校验字跟改按归一比）
     return data
 
 
@@ -363,7 +366,10 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     batch = f"H-web-{text_id}-lw-{stamp.strftime('%Y-%m-%d-%H%M%S')}"
     new = [v for v in ready if not v.get("_no_event")]
     if new:
-        evs = event_rows(new, batch, reviewer, stamp.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        from ._cv import RevGate
+        gate = RevGate(books_dir=data / "books")
+        evs = event_rows(new, batch, reviewer, stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                         {v["_vol"]: gate.rev(v["_vol"]) for v in new})
         rel = f"feedback/events/{batch}.jsonl"
         (data / rel).parent.mkdir(parents=True, exist_ok=True)
         (data / rel).write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in evs), encoding="utf-8")
@@ -371,8 +377,10 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         res["batch"] = batch
         res["events"] = len(evs)
         tick("写事件推库")
-    # 写 book-text：每册一个提交（与 collect 同一个 do_book）。要改的册这才检出整册文件
-    sparse_vols(wt, text_id, [s for s in stems.values() if s], [stems[v] for v in plan])
+    # 写 book-text：每册一个提交（与 collect 同一个 do_book）。有要改的字才检出整个条目目录：local_check 的格式校验、
+    # 整理本校验按整条目查，缺文件会误报（史記整条目约 200 MB，首次约 30 秒；克隆留着，之后只取变了的文件）
+    if plan:
+        _git(wt, "sparse-checkout", "set", "--no-cone", "/scripts/", f"/{bt_dir(text_id).rsplit('/', 1)[0]}/")
     from .collect import apply_edits, reconcile_char_edits
     from .formats.guji_char_cord import dumps
     from .swap.booktext import do_book
