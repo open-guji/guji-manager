@@ -128,7 +128,8 @@ def route(argv: list[str]) -> list[str] | None:
         return None
     step, rest = argv[0], argv[1:]
     helpish = ("-h", "--help", "help", "commands")
-    if step == "pipeline" and (not rest or (rest[0] not in STEP_OF and rest[0] not in ("help", "commands"))):
+    if step == "pipeline" and (not rest or (rest[0] not in STEP_OF and rest[0] not in PUBLIC
+                                             and rest[0] not in ("help", "commands"))):
         # 先调 cv 跑管线，再由 manager 收尾（待审条目对账；sheldon 11-23 定：对外交互都归 manager）。
         # sheldon 11-25 定：默认开启——给了 --text-id（收尾要用）就自动收尾；不要收尾加 --no-land（试验跑、没有书 ID 的册）；--land 只出计划
         if "--no-land" in rest:
