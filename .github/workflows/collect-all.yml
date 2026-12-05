@@ -37,13 +37,13 @@ on:
         default: false
 
 env:
-  CV_TAG: v0.10.32
+  CV_TAG: v0.10.33
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
-  COLLECT_EXCLUDE: "96mid1ogzk"   # 殿本：12-04 起殿本库只由 ZM 切分线写，collect 要避开它的 promote／land／rekey 时段；等 ZM 点头、试跑干净再移出。全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8，试跑 47460774581 成功）；全唐文 060 册、殿本 38 册在下面 GUJI_COLLECT_SKIP_VOLS
+  COLLECT_EXCLUDE: "96mid1ogzk"   # 殿本：12-04 起殿本库只由 ZM 切分线写，collect 要避开它的 promote／land／rekey 时段；等 ZM 点头、试跑干净再移出。全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8，试跑 47460774581 成功）；册级临时排除目前为空（全唐文 060 QTW 12-05 解冻、殿本 38 已移出）
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
-  GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:060"
+  GUJI_COLLECT_SKIP_VOLS: ""
   # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
   # ＋ --max-books：一趟最多收几册，先收欠的；余下记进读票游标下趟接着收，票不丢。两本书仍在 COLLECT_EXCLUDE 里，
   # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
@@ -156,6 +156,7 @@ jobs:
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
           GUJI_COLLECT_VOL_GATE: ${{ matrix.book == '96mid1ogzk' && format('python {0}/guji-manager/scripts/vol_gate.py', github.workspace) || '' }}
           GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GUJI_CELLVOTES_SKIP_KEYS: ${{ matrix.book == '96mid1ogzk' && '38:66:5:-1' || '' }}   # 殿本旧切分插入格票（ZM 12-05：重切后应落 66:5:1 u40928，旧票账里没有）；ZM 处理完后删这行
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
           COLLECT_EXCLUDE: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
           COLLECT_RESET_WS: ${{ (inputs.reset_ws && inputs.only != '') && matrix.book || '' }}

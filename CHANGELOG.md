@@ -6,6 +6,17 @@
 
 - PATCH（12-05，CV3，Book 反馈清单 B5）：库文一致加 `key_drift` 类——库图与现格字块墨点交并比 < `DRIFT_IOU`(0.25) 判键漂，只报不动库，先于字体模板判定；取不到现格图时不查（同旧）。阈值待用 Book 的 46 格校。
 
+- PATCH（12-05，GM4，QTW 通知）：collect-all 的 GUJI_COLLECT_SKIP_VOLS 清空（全唐文 060 册 QTW 已解冻；殿本 38 此前已移出）。
+- PATCH（12-05，GM4，CV0 通知）：collect-all 的 CV_TAG 升到 v0.10.33（朱楓林集、脉经 dry-run 各一轮干净）。升后 cell_shrink/cell_state/char_decide/group_decision 显示过期属正常，不重跑。
+- PATCH（12-05，Book 要求）：去掉 12-03 留的步前缀兼容层 `LEGACY_PREFIX`：`guji pipeline uid／events／bench／eval／exp／perf／check／gold／review-pages／pending-stats` 不再能跑，直接写 `guji <命令>`（`pending-stats` 写 `guji feedback pending-stats`）。guji-agent 里的旧写法已改（guji-agent#119）。
+- PATCH（12-05，GM4，ZM 要）：collect-all 殿本 job 设 `GUJI_CELLVOTES_SKIP_KEYS=38:66:5:-1`（旧切分插入格票，ZM 处理后删）。
+- PATCH（12-05，GM4，ZM 要）：`cellvotes write` 认环境变量 `GUJI_CELLVOTES_SKIP_KEYS`（逗号分隔格号），只丢这几张票、其余照写；殿本册38 的旧切分插入格票 38:66:5:-1 账里没有，原先让整批写不进。
+- PATCH（12-05，GM3，混用字组 v3 第 5.1 节，Book 批）：放行 A 档表按 cv 混用字组登记表派生——`collect.context_pairs(book, series)` 在缺省表＋书表之上，加本书 `wenyi_kind=mixed` 的组（如文渊阁戍戌）、**减**本书 partial 组（如全唐文日曰，覆盖在 cv wenyi.json）；书 id 经 `WENYI_BOOK_NAMES`（全唐文、史記）或环境变量 `GUJI_WENYI_BOOK`／`GUJI_WENYI_SERIES` 对到登记表书名，取不到名只用全书通用组；`admit_gate`／收单／`glyph_audit_ai` 把书传进来；`GUJI_CONTEXT_PAIRS` 整表覆盖时不叠登记表；cv 读不到时退回缺省表。千干从缺省表去掉（Book 12-05 定走 G 档，不再 A 档；已落的不动，退回走 ruling_void）。测试 `tests/test_context_pairs_derive.py`。
+- PATCH（12-05，GM4）：push-fail 诊断再加跟踪分支／FETCH_HEAD／父提交／推送地址／push 报错开头（殿本册01 仍败：rebase 后只领先 1 提交却被拒）。
+- PATCH（12-05，Book 要求，文档）：`doc/参考/待审原因/` 删一次性分析脚本（group_conflict／ref_lacuna／occluded_with_ref／variant_pair）与「第6轮库相关梳理」报告，断链改纯文字；规范页、各原因 README、金标 tsv、图保留。
+- PATCH（12-05，GM4）：push-fail 的 why 再带本地／远端提交号、是否浅克隆（殿本册01 推 dev 14 次仍败，rebase 无报错，原因待查）。
+- PATCH（12-05，Book 要求，文档）：Wiki、doc 按五步新流程（第四步 4a–4f）整理：删已归档与已迁 guji-agent 的指针页、doc/archive、doc/案例、doc/经验、第一步文档清单；重画「五步」「第四步循环」图；Wiki 首页、侧栏、各步总览、命令速查、README、COMPAT 去旧写法；删无人引用的 `eval/v2cols.py`。`guji pipeline <旧前缀命令>` 兼容层暂留（guji-agent 的 skill 还在用，改完再删）。
+- PATCH（12-05，GM4）：book-text push-fail 的 why 带上最后一次 rebase 失败原因（台账 json 里能直接看到，不用翻日志）。
 ## [0.7.99] - 测试中
 
 - 从 dev cbd82ba0 切（Book 反馈清单 A 段第一批 #1888；uid 认册名别名 #1884；#1878 后 GM4 book-text 推 dev rebase 修；#1886 land-web 切分档票）。配 cv v0.10.32 用。
