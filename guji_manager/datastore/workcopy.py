@@ -238,6 +238,18 @@ def _jsonl_rows(store: Path) -> dict[str, int]:
     return out
 
 
+def _db_instances(db: Path) -> int | None:
+    """glyph.db 里 instances 的行数；不是 SQLite 库、没有这张表等读不了时 None（不判）。"""
+    import sqlite3
+    if not db.is_file():
+        return None
+    try:
+        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
+            return int(c.execute("SELECT count(*) FROM instances").fetchone()[0])
+    except sqlite3.Error:
+        return None
+
+
 def glyph_shrink_problems(before: dict[str, int], after: dict[str, int], ratio: float = GLYPH_SHRINK_RATIO) -> list[str]:
     """导出前后账本行数对比：原来有行、导出后归零或掉到不足 ratio 的，每个报一条（纯函数，便于测）。"""
     bad = []
@@ -270,6 +282,14 @@ def _export_if_changed(glyph: GlyphHooks | None, data: Path, state: dict | None)
             f"（重建 glyph.db，会丢本地没推的改动），再重做刚才的回库／落库；确知本机库是新的设 {ALLOW_STALE_GLYPH_ENV}=1。")
     store = data / GS.rstrip("/")
     before = _jsonl_rows(store)
+    n_inst = _db_instances(Path(glyph.db_path))
+    if n_inst == 0 and any(before.get(n, 0) > 0 for n in ("glyphs.jsonl", "admissions.jsonl", "exemplars.jsonl")):
+        # 2026-12-04 脉经：重建半途被杀，留下只有表结构的空 glyph.db；以前要先导出、靠缩水闸拦，
+        # 而 exemplars 因「实例不在本库的行原样并回」（ops/glyph_export）看不出少，报错也不点明是空库。
+        raise SystemExit(
+            f"✗ 本机 glyph.db 是空库（0 个实例），数据目录的字形账本却有内容：{glyph.db_path}。多半是上次重建"
+            f"（db pull／sync）半途被打断。没导出、没推；先 `guji db pull --force -w <工作区>` 重建（别加 timeout，"
+            f"约几分钟），重建完再 sync／push。")
     backup: dict[str, bytes] = {f.name: f.read_bytes() for f in store.glob("*.jsonl")} if store.is_dir() else {}
     glyph.export(glyph.db_path, store)
     bad = glyph_shrink_problems(before, _jsonl_rows(store))
