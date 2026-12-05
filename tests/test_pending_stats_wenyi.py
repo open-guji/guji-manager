@@ -60,3 +60,13 @@ def test_load_majority_dedup_by_u():
     ev("g", 5, "03:1:1:1")
     out = ps.load_majority("w", {1, 2}, conn=con)
     assert out == {"001": {"jys": 1}, "002": {"ry": 1, "jys": 1}}
+
+
+def test_render_net_change_excludes_majority():
+    prev = ps.summarize([_row("001", "1:1:1"), _row("001", "1:1:2"), _row("001", "1:1:3")], {"001": {}}, {}, {})
+    now = ps.summarize([_row("001", "1:1:1")], {"001": {}}, {}, {"001": {"jys": 1}})
+    assert prev["n_net"] == 3 and now["n_net"] == 2
+    md = ps.render(now, prev, 5)
+    assert "待审数变化 -2，其中多数票新落定 +1" in md and "待审净变化 -1" in md
+    old = {k: v for k, v in prev.items() if k not in ("n_majority", "n_net")}      # 旧版 summary 没有多数票栏
+    assert "不同口径" in ps.render(now, old, 5)

@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-- PATCH：`pending-stats` 单列「文意待审」（还开着、字落在本书不出看图页的文意字组的格，含在待审数里）和「文意多数票（低置信）」（GM4 多数票落定事件 confirm `payload.release=majority`，按 u 去重，不进待审数）两栏，按组分；新增 `--book`／`--series` 按书取混用字组（cv ≥#2613），cells.tsv 加 `wenyi` 列（混用字组 v3 第 5.6／10.3 节，Book 派 GM2）。不给 `--book` 时只用全书通用组。
+- PATCH：`pending-stats` 单列「文意待审」（还开着、字落在本书不出看图页的文意字组的格，含在待审数里）和「文意多数票（低置信）」（GM4 多数票落定事件 confirm `payload.release=majority`，按 u 去重，不进待审数）两栏，按组分；新增 `--book`／`--series` 按书取混用字组（cv ≥#2613），cells.tsv 加 `wenyi` 列（混用字组 v3 第 5.6／10.3 节，Book 派 GM2）。不给 `--book` 时只用全书通用组。summary.json 加 `n_net`（待审数＋多数票落定数），带 `--prev` 报待审净变化：算 4b 门槛净降幅时多数票落定不算待审下降（Book 12-05）。
 
 ## [0.7.94] - 2026-12-04
 

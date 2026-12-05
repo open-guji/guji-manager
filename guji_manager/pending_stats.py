@@ -21,7 +21,9 @@
     如己已巳、日曰、未末，文渊阁系列加戍戌）的格。已含在待审数里，只是单列出来。给 `--book`／`--series` 按书取组（全唐文日曰覆盖等），
     不给只用全书通用组；cv 早于 #2613 时退回旧读口 `wenyi_groups()`。
   - 「文意多数票（低置信）」：GM4 按 v3 写的多数票落定事件（confirm，`payload.release=majority`）落定的格，按 u（无 u 按格号）去重；
-    这些格已不在待审里，只计数，不进待审数、人审率、放行数和金标。GM4 事件没落库前这一栏是 0。`--from-dir` 离线时不读事件，记「—」。
+    这些格已不在待审里，只计数，不进待审数、人审率、放行数和金标。
+    **算 4b 门槛净降幅（Book 12-05）**：多数票落定的格不算待审下降——比 `n_net`（＝待审数＋多数票落定数），前后两轮同口径；
+    带 `--prev` 时报告里直接写出这一行。GM4 事件没落库前这一栏是 0。`--from-dir` 离线时不读事件，记「—」。
 
 统计的是「线上单」，不是 ★main 包：单子落后于 main 包时数字也落后（报告里列了每册单子的版本和时间，落后的先重出单）。
 连库：中心库（D1）经 Worker，要 GUJI_DATA_TOKEN（2026-11-18 起）。
@@ -353,7 +355,7 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
                    "n_wenyi": wv[v], "n_majority": None if majority is None else sum((majority.get(v) or {}).values())}
     return {"n": len(rows), "n_nonbody": sum(nonbody.values()),
             "n_wenyi": sum(by_wenyi.values()), "by_wenyi": dict(by_wenyi),
-            "n_majority": None if majority is None else sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "by_src": dict(by_src), "by_sub": dict(by_sub), "keys": {k: dict(v) for k, v in keys.items()},
+            "n_majority": None if majority is None else sum(by_maj.values()), "n_net": None if majority is None else len(rows) + sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "by_src": dict(by_src), "by_sub": dict(by_sub), "keys": {k: dict(v) for k, v in keys.items()},
             "conc": {k: dict(v) for k, v in conc.items()}, "vols": vols}
 
 
@@ -401,13 +403,20 @@ def render_wenyi(s: dict, prev: dict | None) -> list[str]:
     if not nw and not nm:
         return []
     p = prev or {}
+    net = []
+    if prev is not None and nm is not None and p.get("n_majority") is not None:
+        dn, dm = s["n"] - p.get("n", 0), nm - p["n_majority"]
+        net = [f"**净降幅口径（Book 12-05）**：待审数变化 {dn:+d}，其中多数票新落定 {dm:+d} 格不算待审下降；"
+               f"扣掉后待审净变化 {dn + dm:+d}（＝待审数＋多数票落定数，前后两轮同口径比）。", ""]
+    elif prev is not None and nm is not None:
+        net = ["净降幅口径：上一份没有多数票栏（旧版 pending-stats 或离线），这一轮与它比不同口径，净降幅要等下一轮。", ""]
     fmt = lambda d: "、".join(f"{g} {k}" for g, k in sorted(d.items(), key=lambda kv: -kv[1])) or "—"
     return ["## 文意字组（混用字组 v3，不算字形线欠账）", "",
             "| 栏 | 格数 | 按组 | 说明 |", "|---|---|---|---|",
             f"| 文意待审 | {nw}{_d(nw, p.get('n_wenyi', 0) if prev else None)} | {fmt(s.get('by_wenyi') or {})} | 已含在待审数里；不出看图页，等文意判或网站文意待审 |",
             f"| 文意多数票（低置信） | {'—' if nm is None else nm}{'' if nm is None else _d(nm, p.get('n_majority') or 0 if prev else None)} | "
             f"{'—' if nm is None else fmt(s.get('by_majority') or {})} | 已落定、不在待审里；不进放行数、人审率和金标"
-            + ("；离线未读事件" if nm is None else "") + " |", ""]
+            + ("；离线未读事件" if nm is None else "") + " |", "", *net]
 
 
 def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) -> str:
