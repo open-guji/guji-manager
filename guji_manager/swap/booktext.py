@@ -1410,9 +1410,9 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")
         dest = f"swap/{book}-1x" if one_x else "dev"
-        for i in range(6):                     # collect 多册并行时几册同时推 dev：被抢先就 rebase 再推
+        for i in range(14):                    # collect 多册（及按书并行的多个 job）同时推 dev：被抢先就 rebase 再推；12-05 殿本试跑 6 次仍被抢，加到 14 次
             if i:
-                time.sleep(2 + 3 * i * random.random())
+                time.sleep(min(2 + 3 * i * random.random(), 25))
             if dest == "dev":
                 _git(wt, "pull", "-q", "--rebase", "origin", "dev", check=False)
             p = _run(["git", "push", "-q", "origin", f"HEAD:{'refs/heads/' + dest}"], wt)
