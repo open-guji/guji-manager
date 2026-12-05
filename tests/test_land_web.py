@@ -22,7 +22,10 @@ def test_classify():
     assert L.classify(_v(), "1", {"1"}, item, None) is None
     assert L.classify(_v(), "1", {"1"}, {**item, "state": "resolved"}, None) is None      # AI 等结案的照收（人裁高于 AI）
     assert "closed" in L.classify(_v(), "1", {"1"}, {**item, "state": "closed"}, None)
-    assert "匿名" in L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None)
+    assert "匿名" in L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None)
+    assert L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
+    (e,) = L.event_rows([_v(_vol="1", voter="010088dcf43c462b")], "b", "r", "t")
+    assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
     assert L.classify(_v(choice="cut"), "1", {"1"}, item, None) is None                  # 切分档带了字的也收（用户 12-05）
     assert "没有一个字" in L.classify(_v(choice="cut", char=""), "1", {"1"}, item, None)
     assert L.classify(_v(choice="unrec", char=""), "1", {"1"}, item, None).startswith("档 unrec")
@@ -65,3 +68,22 @@ def test_event_rows_source_rev():
     assert e["target"]["anchor"] == {"u": 19, "source_rev": 2}
     (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t", {"1": None})
     assert e["target"]["anchor"] == {"u": 19}
+
+
+def test_human_by_u_keys_by_vol(monkeypatch):
+    """u 只在一册内唯一：别册同号的人裁不能当这一册的先例（12-05 修）。"""
+    rows = [{"id": "a", "u": 5, "ts": "2026-01-01T00:00:00Z", "book": "02", "k": "02:1:1:1", "shape": "甲", "v": "confirm"},
+            {"id": "b", "u": 5, "ts": "2026-02-01T00:00:00Z", "book": "85", "k": "85:4:3:19", "shape": "乙", "v": "confirm"}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    out = L.human_by_u(None, "ws", {5}, ["02", "85"])
+    assert out[("02", 5)]["id"] == "a" and out[("85", 5)]["id"] == "b"
+
+
+def test_event_votes(monkeypatch):
+    rows = [{"id": "e1", "book": "82", "u": 10641, "ts": "2026-12-03T04:17:10Z", "shape": "吕",
+             "target": '{"key": "82:65:8:7"}'},
+            {"id": "e2", "book": "82", "u": None, "ts": "2026-12-03T04:17:10Z", "shape": "吕", "target": "{}"}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    (v,) = L.event_votes(None, "ws", ["b"])
+    assert (v["vol"], v["a"], v["u"], v["char"], v["_no_event"]) == ("82", "65:8:7", 10641, "吕", True)
+    assert L.iso(v["ts"]) == "2026-12-03T04:17:10Z"
