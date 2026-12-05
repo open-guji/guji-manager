@@ -284,6 +284,26 @@ def lib_counter(path: Path | None) -> tuple[Counter, dict]:
     return lib, {"path": str(path), "rows": sum(lib.values()), "sha": h.hexdigest()[:12]}
 
 
+def selfcheck_state() -> dict:
+    """库自检（4c）做过没有、是不是晚于最近一次入库：拿体检结果 summary.json 记的库指纹 `db_fp` 对当前本书库指纹。
+    只提示不挡（Book 12-05 全唐文人审前移③）。state：none（没做过）｜fresh｜stale（体检后库又变了）｜unknown（读不到库）。"""
+    try:
+        from ._cv import clustering_glyph_selfcheck as G
+        from ._cv import glyph_db_path
+        db = Path(glyph_db_path())
+        meta, _rows = G.load_findings()
+        if not meta:
+            return {"state": "none"}
+        if not db.is_file():
+            return {"state": "unknown", "created_at": meta.get("created_at")}
+        cur = G._fingerprint(G.library_rows(db))
+        rec = meta.get("db_fp")
+        return {"state": "fresh" if rec and rec == cur else "stale", "created_at": meta.get("created_at"),
+                "db_fp": rec, "now_fp": cur}
+    except Exception as e:  # noqa: BLE001 —— 附带提示，算不出不挡收轮
+        return {"state": "unknown", "error": f"{type(e).__name__}: {e}"[:200]}
+
+
 def _cv_sets() -> tuple[frozenset, frozenset]:
     from ._cv import NEAR_FORM_CHARS, groups_registry
     return (frozenset(c for g in groups_registry.GROUPS.values() for c in g.members), frozenset(NEAR_FORM_CHARS))
@@ -580,6 +600,7 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     except Exception:  # noqa: BLE001
         ex = None
     lib, s["glyph_lib"] = lib_counter(ex)
+    s["glyph_selfcheck"] = selfcheck_state()
     rows = layer_rows(facts, cfg, lib)
     _write_tsv(out / "layers.tsv", ["cell", "层", "参校本", "库首位", "cov", "5b前三", "库例数", "疑问"], rows)
     by_layer = Counter(r["层"] for r in rows)
@@ -649,6 +670,8 @@ def verdict_line(s: dict) -> str:
                if df else "")
             + (f"｜人裁掉格 {s['human_lost']}" if s.get("human_lost") else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
+            + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
+               if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")
             + (f"｜改字可疑 {s['admit_changed']['suspect']}" if (s.get("admit_changed") or {}).get("suspect") else ""))
 
 
