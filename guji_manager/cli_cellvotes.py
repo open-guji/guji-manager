@@ -80,9 +80,11 @@ def _item_votes(args) -> tuple[list[dict], str]:
                     "vote_rev": v.get("rev") or args.rev, "vote_a": v.get("a") or it["cell"]})
     args._item_lost = lost
     rw = _released_wrong_votes(args, chap) if _live(args) else []
-    out += rw
-    args._n_item_raw += len(rw)
+    ud = _unk_desc_votes(args, chap) if _live(args) else []
+    out += rw + ud
+    args._n_item_raw += len(rw) + len(ud)
     where += f"；放行不一致票 {len(rw)} 条" if rw else ""
+    where += f"；补描述票 {len(ud)} 条" if ud else ""
     return out, f"{where}：条目票 {len(out)} 条" + (f"（{lost} 条找不到条目，丢掉）" if lost else "")
 
 
@@ -333,6 +335,24 @@ def _released_wrong_votes(args, chap: str) -> list[dict]:
                     "book": args.site_book, "rev": args.rev, "vote_rev": args.rev,
                     **({"char": v["chosen_char"]} if v.get("chosen_char") else {}),
                     "released_wrong": True})
+    return out
+
+
+def _unk_desc_votes(args, chap: str) -> list[dict]:
+    """网站「补描述」卡的票（web_inbox kind=cellreview、键 ``ud:<书>:<册三位>:<u>:<voter>``、value.kind=unk_desc，无条目；Web #1022/#1023）：
+    字段 book、vol、a、u、choice（unrec／figure／damaged）、unk（unrec 的部件描述）、alt（figure 的说明）、ts、voter。
+    转成带 u 的票（``unk_desc``）：u 优先、u 对不上拒收（triage 里挂起）。unrec 在已有「无法识别」的格上是**更新描述**，不算与已有人裁一致。"""
+    from .feedback import web_inbox as WI
+    pre = f"ud:{args.site_book}:"
+    out = []
+    for r in WI.live_rows(_inbox_rows(args)):
+        v = r.get("value") or {}
+        if not str(r["key"]).startswith(pre) or v.get("kind") != "unk_desc":
+            continue
+        if str(v.get("vol") or "").zfill(3) != chap.zfill(3) or v.get("choice") not in ("unrec", "figure", "damaged"):
+            continue
+        out.append({**{k: v.get(k) for k in ("u", "choice", "ts", "voter", "note", "a", "unk", "alt")},
+                    "book": args.site_book, "rev": args.rev, "vote_rev": args.rev, "unk_desc": True})
     return out
 
 
