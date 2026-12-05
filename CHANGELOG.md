@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM2，审 GM4 #1878）：`guji uid check-u`／`migrate-plan` 认事件格号册段改按**册 yaml**（`books/*.yaml` 现名＋`aliases`，与 cv 读事件换名 `core.volume_alias`、交单核册名 `jobs.book_check.resolve_name` 同一口径），不再按数字猜：①本身是某册 yaml 名的不并进别册（脉经 `books/02.yaml` 与 `books/2.yaml` 并存，02 的 11-18 人裁是旧跑次格号，cv 也不读进 2，#1878 会把 462 条并进册 2）；②`v2`／`v1`（字形库实例前缀）不再当成第 2 册；③北行 `bxgb`（非数字旧名，`aliases: [bxgb]`）现在也认到册 1。殿本 vol01–99、朱楓林集 01–05、脉经 01 照旧归到现名。网站票册号（`land_web`）仍用 `vol_aliases`。
+
 ## [0.7.98] - 2026-12-05
 
 - 从 dev e1eedf24 切（#1874 推包／重算闸／实验快照跳过 `_` 开头留档目录，cv #2669 并存册 migrate-name 合并后可正常推包；#1875 人裁已在文本里不算账不平，SJ 史記 15 册；另 GM4 #1869／#1870／collect 逐册闸）。

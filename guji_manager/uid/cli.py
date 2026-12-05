@@ -507,17 +507,19 @@ def cmd_migrate_plan(a) -> None:
     log = EventLog()
     # 收口时记过作废／转待审的（u_void）不再配 u：重跑 migrate-plan 不把作废的旧裁定、人裁抄回来（史記 08，11-26）
     voided, rul_void = M.void_ids(log, a.book)
-    for _v in M.vol_aliases(a.book)[1:]:        # 别名册名下记的作废档也算（u_void/<别名>.jsonl）
-        voided |= M.void_ids(log, _v)[0]
+    raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
+    # 事件格号的册段按册 yaml 归到现册名（aliases：01／vol01 → 1／01；同数值另有一册 yaml 的不并，GM2 12-05）
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in raw}, M.books_table(Path(log.events_dir).parent))
+    apre = M.alias_pre(a.book, pmap)
+    for _v in apre[1:]:                         # 别名册名下记的作废档也算（u_void/<别名>.jsonl）
+        voided |= M.void_ids(log, _v[:-1])[0]
     def _iso(t) -> str:
         return t.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(t, "strftime") else str(t)
     for c in [c for c, e in rul_ev.items() if e.id in voided or _iso(e.ts) <= rul_void.get(c, "")]:
         rul.pop(c, None)
         rul_ev.pop(c, None)
-    raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
     gated = {e.id for e in log.iter_all() if M.is_human_cell(e, HUMAN_VS, counts_as_pin)}
-    apre = M.alias_pre(a.book)                  # 事件格号的册段可能是别名（01／vol01），按账名归并（GM4 12-05）
-    canon = lambda k: M.canon_key(k, a.book)    # noqa: E731
+    canon = lambda k: M.canon_key(k, pmap)      # noqa: E731
     for e in sorted((e for e in raw if e.id in gated), key=lambda e: (e.ts, e.batch, e.seq)):
         t = e.target
         if not str(t.key).startswith(apre):
@@ -721,18 +723,19 @@ def cmd_check_u(a) -> None:
     log = EventLog()
     raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
     fb = Path(log.events_dir).parent
-    led_books = M.ledger_books(fb)
-    # 事件格号的册段按账名归并（01／vol01 → 1／01，GM4 12-05）：别名册以前被当成「没账」跳过，漏查
-    books = a.books or sorted({M.book_of_prefix(str(e.target.key).split(":", 1)[0], led_books) for e in raw})
+    # 事件格号的册段按册 yaml 归到现册名（aliases：01／vol01 → 1／01，GM4 12-05 #1878 起；GM2 12-05 改按 yaml、
+    # 同数值另有一册 yaml 的不并）：别名册以前被当成「没账」跳过，漏查
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in raw}, M.books_table(fb))
+    books = a.books or sorted(set(pmap.values()))
     total, rows, n_anc = 0, [], 0
     no_ledger = []
     for b in books:
-        apre = M.alias_pre(b) if b in led_books else (f"{b}:",)
+        apre = M.alias_pre(b, pmap)
         if not Ledger.load(b).exists:
             no_ledger.append((b, sum(1 for e in raw if str(e.target.key).startswith(apre))))
             continue
-        voided = M.void_seen(log, b) | {x for v in M.vol_aliases(b)[1:] for x in M.void_seen(log, v)}
-        bad = M.unaccounted(M.latest_by_key(raw, apre, lambda k, b=b: M.canon_key(k, b)), voided)
+        voided = M.void_seen(log, b) | {x for v in apre[1:] for x in M.void_seen(log, v[:-1])}
+        bad = M.unaccounted(M.latest_by_key(raw, apre, lambda k: M.canon_key(k, pmap)), voided)
         # 第二项（11-25）：~u 抄件要有补锚档（cv 按事件 id 查框；缺了老人裁判 unanchored、seed_admit 报 human_unbound）
         mine = [e for e in raw if str(e.target.key).startswith(apre) and e.id not in voided]   # 记过作废的不用绑
         pid = M.anchor_patch_ids(fb, b)
