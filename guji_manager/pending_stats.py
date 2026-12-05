@@ -313,7 +313,7 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
     decided = lambda a, b: cp.get(a) == b or cp.get(b) == a   # noqa: E731
     rows = []
     for vol, doc in sorted(lists.items()):
-        cells = [c for c in doc.get("cells") or [] if c.get("review") != "human"]
+        cells = list(doc.get("cells") or [])   # 12-05：不再按 review==human 筛——review 只表示走人审路径，待审＝条目 open 且最新有效裁定不是人裁或放行（同网站 cells）
         occ_page, page_n, col_n = Counter(), Counter(), Counter()
         for c in cells:
             pos = cell_pos(c["cell"])
