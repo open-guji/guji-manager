@@ -328,6 +328,10 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 _norm[vol] = lambda a_, b_: a_ == b_
         return _norm[vol](p_, q_)
     cur = current_items(db, ws, {v["item"] for v in votes if not v.get("_from_event")})
+    for v in votes:                              # 旧票没带 u：用它投的条目的 u（条目已按账补过 u；票与条目一一对应）
+        it = cur.get(v.get("item")) if not v.get("_from_event") else None
+        if not isinstance(v.get("u"), int) and it and it.get("u") is not None:
+            v["u"], v["_u_from_item"] = int(it["u"]), True
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()

@@ -101,3 +101,13 @@ def test_nochar_choices():
     assert e["payload"]["v"] == "nochar_ack"
     assert L.same_ruling({"v": "figure", "shape": None}, _v(choice="figure", char=""))
     assert not L.same_ruling({"v": "confirm", "shape": "天"}, _v(choice="figure", char=""))
+
+
+def test_vote_without_u_takes_item_u(monkeypatch):
+    """旧票没带 u：取所投条目的 u（条目按账补过 u）。"""
+    v = _v()
+    v.pop("u")
+    item = {"ver": 3, "state": "open", "u": 19}
+    assert L.classify(v, "1", {"1"}, item, None) == "票没带 u"
+    v["u"] = item["u"]
+    assert L.classify(v, "1", {"1"}, item, None) is None
