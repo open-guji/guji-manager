@@ -43,7 +43,7 @@ def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=
     def excluded(vol):
         r = L.excluded(ws, vol)
         return (r or {}).get("reason") or ("排除名单" if r else None)
-    sc = triggers.scan(conn, ws, cur, upto, exclude=excluded)
+    sc = triggers.scan(conn, ws, cur, upto, exclude=excluded, kinds=kinds_from_env())
     trig = sc.triggers
     held: dict = {}
     rev_at = triggers.rev_times(conn, ws, [t.rev for t in trig]) if trig else {}
@@ -54,12 +54,53 @@ def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=
     jobs = plan.group(trig, now=now, busy=lambda b, v: L.busy(b, v), rev_at=rev_at, held=held,
                       rev_from=sc.rev_from, rev_to=sc.rev_to, **kw)
     jobs, covered = _drop_covered(jobs)
+    allow = vols_from_env().get(ws)
+    if allow is not None:       # 试点范围外的册：不出单、事件照走（游标越过），记 skipped
+        for j in [j for j in jobs if j.vol not in allow]:
+            sc.skipped[j.vol] = "不在自动重算试点范围（GUJI_RECOMPUTE_VOLS）"
+        jobs = [j for j in jobs if j.vol in allow]
     info = {"ws": ws, "cursor": cur, "upto": sc.rev_to, "triggers": len(trig), "covered": covered,
             "skipped": [{"vol": v, "why": w} for v, w in sorted(sc.skipped.items())],
             "held": [{"vol": v, "why": w} for (_, v), w in sorted(held.items())],
             "leftovers": sc.leftovers, "notes": sc.notes,
             "_trig": trig, "_held": {v for (_, v) in held}}
     return jobs, info
+
+
+KINDS_ENV = "GUJI_RECOMPUTE_KINDS"
+VOLS_ENV = "GUJI_RECOMPUTE_VOLS"
+
+
+def kinds_from_env():
+    """``GUJI_RECOMPUTE_KINDS``：``all``＝连人裁／AI 裁定、上下文裁定也触发（用户 12-05 定 B 级范围含裁定）；
+    逗号分隔＝只认这几类；空＝``triggers.DEFAULT_KINDS``（钉子、钉状态、册 yaml）。"""
+    from . import triggers
+    v = (os.environ.get(KINDS_ENV) or "").strip()
+    if not v:
+        return triggers.DEFAULT_KINDS
+    if v.lower() == "all":
+        return triggers.ALL_KINDS
+    return frozenset(x.strip() for x in v.split(",") if x.strip())
+
+
+def vols_from_env() -> dict[str, set[str]]:
+    """``GUJI_RECOMPUTE_VOLS``：试点范围，``工作区:001-060,070;工作区2:01`` → {工作区: {册}}；没写的工作区不限。
+    区间按位数补零（001-060 → 001…060）。"""
+    out: dict[str, set[str]] = {}
+    for part in (os.environ.get(VOLS_ENV) or "").split(";"):
+        if ":" not in part:
+            continue
+        ws, _, spec = part.partition(":")
+        vols = out.setdefault(ws.strip(), set())
+        for x in spec.split(","):
+            x = x.strip()
+            if "-" in x:
+                a, b = x.split("-", 1)
+                w = len(a)
+                vols.update(str(i).zfill(w) for i in range(int(a), int(b) + 1))
+            elif x:
+                vols.add(x)
+    return out
 
 
 def main_db_rev(versions: dict | None) -> int | None:

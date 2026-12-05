@@ -147,3 +147,26 @@ def test_next_cursor_forward_only():
     assert loop.next_cursor(100, 200, ts, set()) == 200
     assert loop.next_cursor(100, 200, ts, {"002"}) == 119
     assert loop.next_cursor(150, 200, ts, {"001"}) == 150
+
+
+def test_scope_env(monkeypatch):
+    monkeypatch.setenv(loop.VOLS_ENV, "qtw:001-003,010;x:01")
+    assert loop.vols_from_env() == {"qtw": {"001", "002", "003", "010"}, "x": {"01"}}
+    monkeypatch.delenv(loop.VOLS_ENV)
+    assert loop.vols_from_env() == {}
+    monkeypatch.setenv(loop.KINDS_ENV, "all")
+    assert loop.kinds_from_env() == triggers.ALL_KINDS
+    monkeypatch.delenv(loop.KINDS_ENV)
+    assert loop.kinds_from_env() == triggers.DEFAULT_KINDS
+
+
+def test_out_of_scope_vol_skipped_cursor_passes(conn, monkeypatch):
+    monkeypatch.setenv(R.LEVEL_ENV, "B")
+    monkeypatch.setenv(loop.VOLS_ENV, "qtw:001-060")
+    L.cursor_set("qtw", 100)
+    _setup(monkeypatch, [_t("001", 5, 110), _t("070", 7, 120)])
+    res = loop.once(books=["qtw"], dry=False, conn=object(), submit_fn=lambda j: (7, "已排队"),
+                    jobs_conn=_Jobs())["books"][0]
+    assert [d["vol"] for d in res["done"]] == ["001"]
+    assert {"vol": "070", "why": "不在自动重算试点范围（GUJI_RECOMPUTE_VOLS）"} in res["skipped"]
+    assert L.cursor_get("qtw") == 200

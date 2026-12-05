@@ -290,7 +290,8 @@ def _guji(args: list[str], env=None) -> str:
 
 def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
-        ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool = False) -> dict:
+        ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool = False,
+        skip_vols: set[str] | None = None) -> dict:
     from .feedback import web_inbox
     T: dict[str, float] = {}
     t0 = time.time()
@@ -318,6 +319,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             v["_vol"] = None
     if vols:
         votes = [v for v in votes if v["_vol"] in vols]
+    if skip_vols:                                # 暂停的册（如全唐文 060 等解冻）：票原样留着，下次不跳了再落
+        votes = [v for v in votes if v["_vol"] not in skip_vols]
     ws_dir = root / "ws" / ws
     data = skeleton(ws, ws_dir, db)         # 只拉 books/ 与码位表（约 2 秒）：归一比字、推事件都要
     from .charnorm import codepoints_of, load_norm
@@ -414,7 +417,10 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 to, changed, src = None, False, ""
             else:
                 to, src = v["char"], "票（land-web）"
-                changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
+                if v["char"] == "□":             # 人裁 □ 按阙文落（#1844）：文本已是阙文 □ 就不再改（免得每轮空升版）
+                    changed = cell.get("c") != "□" or not cell.get("lacuna")
+                else:
+                    changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
             if v.get("_no_event") and not changed:
                 skipped["已有同字人裁（已落）"] += 1
                 continue
@@ -502,6 +508,7 @@ def add_parser(sub) -> None:
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
     p.add_argument("--allow-1x", action="store_true",
                    help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）")
+    p.add_argument("--skip-vols", nargs="+", default=None, help="这些册不落（暂停／冻结的册；票留着）")
     p.add_argument("--ws", default=None, help="中心库工作区（缺省＝书 ID；殿本 96mid1ogzk 自动对 siku-zongmu）")
     p.add_argument("--reviewer", default=os.environ.get("GUJI_REVIEWER", "sheldon"))
     p.add_argument("--root", default=os.environ.get("GUJI_LAND_WEB_ROOT", str(Path.home() / "land-web")),
@@ -510,7 +517,8 @@ def add_parser(sub) -> None:
 
 def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
-              reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches, allow_1x=a.allow_1x)
+              reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches, allow_1x=a.allow_1x,
+              skip_vols=set(a.skip_vols) if a.skip_vols else None)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
     for vol, xs in sorted((res.get("plan") or {}).items()):
