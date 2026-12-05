@@ -273,7 +273,7 @@ def _guji(args: list[str], env=None) -> str:
 
 def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
-        ws: str | None = None, from_batches: list[str] | None = None) -> dict:
+        ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool = False) -> dict:
     from .feedback import web_inbox
     T: dict[str, float] = {}
     t0 = time.time()
@@ -368,7 +368,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             continue
         tv = next((c.get("text_version") for c in idx.get("chapters", []) if str(c.get("file", "")).startswith(s)), None) \
             or idx.get("text_version") or "0"
-        if str(tv).split(".")[0] not in ("0", ""):
+        if str(tv).split(".")[0] not in ("0", "") and not allow_1x:
             slow[f"册已 {tv}（1.x 要人点头）"] += len(vs)
             continue
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
@@ -469,6 +469,8 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
+    p.add_argument("--allow-1x", action="store_true",
+                   help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）")
     p.add_argument("--ws", default=None, help="中心库工作区（缺省＝书 ID；殿本 96mid1ogzk 自动对 siku-zongmu）")
     p.add_argument("--reviewer", default=os.environ.get("GUJI_REVIEWER", "sheldon"))
     p.add_argument("--root", default=os.environ.get("GUJI_LAND_WEB_ROOT", str(Path.home() / "land-web")),
@@ -477,7 +479,7 @@ def add_parser(sub) -> None:
 
 def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
-              reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches)
+              reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches, allow_1x=a.allow_1x)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
     for vol, xs in sorted((res.get("plan") or {}).items()):

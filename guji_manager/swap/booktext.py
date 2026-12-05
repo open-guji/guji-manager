@@ -1481,7 +1481,19 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             if p.returncode == 0:
                 break
         else:
-            return {"status": "push-fail", "why": (f"rebase：{rb_err} ｜ " if rb_err else "") + p.stderr.strip()[-200:], **r}
+            diag = ""
+            try:
+                diag = " ｜ 诊断：" + " ".join(_git(wt, "status", "-sb", check=False).split("\n")[0:1]) \
+                    + f" 本地 {_git(wt, 'rev-parse', '--short', 'HEAD', check=False).strip()} 远端 {_git(wt, 'ls-remote', '--heads', 'origin', 'dev', check=False).strip()[:12]}" \
+                    + f" 浅={_git(wt, 'rev-parse', '--is-shallow-repository', check=False).strip()}" \
+                    + f" 跟踪 origin/dev={_git(wt, 'rev-parse', '--short', 'origin/dev', check=False).strip()}" \
+                    + f" FETCH_HEAD={_git(wt, 'rev-parse', '--short', 'FETCH_HEAD', check=False).strip()}" \
+                    + f" 父={_git(wt, 'rev-parse', '--short', 'HEAD~1', check=False).strip()}" \
+                    + f" 推送地址={scrub(_git(wt, 'remote', 'get-url', '--push', 'origin', check=False).strip())[:60]}" \
+                    + f" 末次push={scrub(p.stderr.strip()[:200])}"
+            except Exception:  # noqa: BLE001
+                pass
+            return {"status": "push-fail", "why": (f"rebase：{rb_err} ｜ " if rb_err else "") + p.stderr.strip()[-200:] + diag, **r}
         out = {"status": "pr-needed" if one_x else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), **r}
         if one_x and open_pr_:
             out["pr"] = open_pr(wt, dest, f"{book} 换包（1.x）：格号变动按格级对照表落 book-text（patch）", "\n".join(body) + "\n\n" + "\n".join(records))
