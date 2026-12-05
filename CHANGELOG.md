@@ -5,6 +5,8 @@
 ## [未发版]
 
 - PATCH（12-05，GM4，CV0／总管批）：collect-all workflow 按书拆并行 job（plan 列书，matrix 每书一个 job、一个 runner，fail-fast 关）；并发组按书；跨轮缓存键改 `collect-all-v2-<书ID>-<run_id>`（不带 CV_TAG）；只改 workflow，不动代码。COLLECT_EXCLUDE 里的殿本、全唐文待手动试跑通过后移出。
+- PATCH（12-05，GM4，PUA 流程）：新增只读脚本 `tools/pua_candidates.py <book-text 仓根> [输出tsv]`：扫 book-text `Book/` 的认不出格（`unk`），分「缺描述／可候选／矛盾:c非□带unk／无标记□」输出候选单并打印分类计数；不写库、不改 book-text，供 collect-all 每轮报告引用。
+
 - PATCH（12-05，GM4，PUA 流程）：`cellvotes` 读网站「补描述」卡的票（web_inbox kind=cellreview、键 `ud:<书>:<册三位>:<u>:<voter>`、value.kind=unk_desc，Web #1022/#1023）：`_unk_desc_votes` 转成带 `u` 的票（`unk_desc`），choice unrec（带 unk 描述）／figure（带 alt）／damaged 走原有 payload；unrec 在已有「无法识别」的格上**更新描述**（不再算「与已有人裁一致」跳过）；u 对不上同放行不一致票拒收。只读票、不改 book-text 规则。
 
 - PATCH（12-05，GM2，GM4 问定时收单合并）：`guji collect --books auto` 新参数 `--max-books N`：一趟最多收 N 册，先收上趟欠的再收有新票的；余下的记进读票游标 `pending`（新字段 `fresh` 标还没开做、下趟从头做的册），游标 seq 不前移，票不丢；推到下趟不算失败。collect-all 给殿本、全唐文配 `-j 1 --max-books 6／8`（COLLECT_BOOK_ARGS，两本仍在 COLLECT_EXCLUDE，纳回前先手动试一轮），收单步骤每分钟打一行内存／磁盘快照（定位 runner 被回收 exit 143）。缺省 0＝不限，行为不变。
