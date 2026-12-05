@@ -2,7 +2,7 @@ name: recompute
 # 钉子／裁定落库后自动重算（GM2，设计 ai-team domain/GM/GM2/设计-裁定落库后自动重算-2026-12-02.md）。
 # 由云端定时任务每 30 分 workflow_dispatch 触发（同 collect-all，不用 GitHub schedule：本仓 schedule 实测延迟半天）。
 # level 缺省 A（只出单，不写账、不交单）；B＝自动交单（用户 12-05 定范围，见下 VOLS/KINDS）；C 未做（开了报错）。
-# 用到的仓库密钥都已存在：GUJI_DATA_TOKEN_PROD（中心库，写重算账／游标）、JOBSDB_TOKEN（任务库交单）、GH_FULL_ACCESS_TOKEN（取 cv）。
+# 用到的仓库密钥都已存在：GUJI_DATA_TOKEN_PROD（中心库写重算账／游标，也用来连任务库交单）、GH_FULL_ACCESS_TOKEN（取 cv）。
 on:
   workflow_dispatch:
     inputs:
@@ -59,7 +59,8 @@ jobs:
       - name: 跑一趟
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
-          JOBSDB_TOKEN: ${{ secrets.JOBSDB_TOKEN }}
+          GUJI_DATA_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          JOBSDB_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}     # 本仓没有 JOBSDB_TOKEN 密钥；任务库同一 Worker 认 PROD 令牌（同 land-web）
           GUJI_RECOMPUTE_LEVEL: ${{ inputs.level }}
           GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
         run: |
