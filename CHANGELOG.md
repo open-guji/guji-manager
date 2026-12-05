@@ -4,7 +4,31 @@
 
 ## [未发版]
 
-- PATCH（12-04，GM2，CV0／MJ 要）：`db pull／sync` 重建 glyph.db 改成先建到旁边的临时文件、自检过再换上（同时清掉旧库留下的 -journal／-wal）；以前 cv 重建先删旧库再往新空库里装，半途被打断（带 timeout 的 db sync 超时杀进程）就留下只有表结构的空库，之后每次 sync／pull 都导出全 0、撞缩水闸（脉经 12-04 15:17Z）。另：导出前本机 glyph.db 是 0 实例而字形账本有内容时直接报「本机 glyph.db 是空库」并停下，不再先导出再靠缩水闸拦（那样 exemplars 因悬空范本原样并回看不出少，报错也不点明是空库）。
+- PATCH（12-04，GM2，CV0／MJ 要）：`db pull／sync` 重建 glyph.db 改成先建到旁边的临时文件、自检过再换上（同时清掉旧库留下的 -journal／-wal，以及上次被 SIGKILL 留下的 .glyph.db.rebuild* 旧临时库）；以前 cv 重建先删旧库再往新空库里装，半途被打断（带 timeout 的 db sync 超时杀进程）就留下只有表结构的空库，之后每次 sync／pull 都导出全 0、撞缩水闸（脉经 12-04 15:17Z）。另：导出前本机 glyph.db 是 0 实例而字形账本有内容时直接报「本机 glyph.db 是空库」并停下，不再先导出再靠缩水闸拦（那样 exemplars 因悬空范本原样并回看不出少，报错也不点明是空库）。
+
+## [0.7.95] - 2026-12-05
+
+- 从 dev 2d5dbea4 切（#1852 pending-stats 文意待审／多数票两栏；#1853 文意多数票写入器；#1854 collect --max-books；#1855 多数键透传待审卡；#1856 cellvotes 补描述卡；#1857 bench corpus_book；#1858 collect-all 按书并行；#1859 PUA 候选单）。
+- PATCH（12-05，GM4，用户批混用字组 v3 第 10 节）：新增 `guji_manager/feedback/majority.py`（`python -m guji_manager.feedback.majority`）：文意多数票写入器，默认干跑、`--apply` 才写、不推库。入档条件：组在授权名单（现只有 jys）、≥3 次独立判断且 ≥2/3 同字（码位不折叠）、有人裁或 AI 钉的格不盖；事件 `kind=confirm`、step char_decide，payload `release=majority／admit_ok=false／low_conf=true／group／votes`，level=ai、channel=llm、不写 source。
+- PATCH（12-05，GM4）：待审卡 `ai` 块透传 ai_notes 的文意多数键 `release／low_conf／group／votes／basis`（`dian_trace._ai_block`，键名同事件 payload，GM3 定）；`notes_merge` 按 ai 整块换，不用另改。
+
+- PATCH（12-05，GM4，CV0／总管批）：collect-all workflow 按书拆并行 job（plan 列书，matrix 每书一个 job、一个 runner，fail-fast 关）；并发组按书；跨轮缓存键改 `collect-all-v2-<书ID>-<run_id>`（不带 CV_TAG）；只改 workflow，不动代码。COLLECT_EXCLUDE 里的殿本、全唐文待手动试跑通过后移出。
+- PATCH（12-05，GM4，PUA 流程）：新增只读脚本 `tools/pua_candidates.py <book-text 仓根> [输出tsv]`：扫 book-text `Book/` 的认不出格（`unk`），分「缺描述／可候选／矛盾:c非□带unk／无标记□」输出候选单并打印分类计数；不写库、不改 book-text，供 collect-all 每轮报告引用。
+
+- PATCH（12-05，GM4，PUA 流程）：`cellvotes` 读网站「补描述」卡的票（web_inbox kind=cellreview、键 `ud:<书>:<册三位>:<u>:<voter>`、value.kind=unk_desc，Web #1022/#1023）：`_unk_desc_votes` 转成带 `u` 的票（`unk_desc`），choice unrec（带 unk 描述）／figure（带 alt）／damaged 走原有 payload；unrec 在已有「无法识别」的格上**更新描述**（不再算「与已有人裁一致」跳过）；u 对不上同放行不一致票拒收。只读票、不改 book-text 规则。
+
+- PATCH（12-05，GM2，GM4 问定时收单合并）：`guji collect --books auto` 新参数 `--max-books N`：一趟最多收 N 册，先收上趟欠的再收有新票的；余下的记进读票游标 `pending`（新字段 `fresh` 标还没开做、下趟从头做的册），游标 seq 不前移，票不丢；推到下趟不算失败。collect-all 给殿本、全唐文配 `-j 1 --max-books 6／8`（COLLECT_BOOK_ARGS，两本仍在 COLLECT_EXCLUDE，纳回前先手动试一轮），收单步骤每分钟打一行内存／磁盘快照（定位 runner 被回收 exit 143）。缺省 0＝不限，行为不变。
+- PATCH（12-05，GM2，Book 批）：bench 副本改钉加 `--arg corpus_book=N`，在缓存副本里连书层一起换成书库 `v<N>`（可与 `corpus_global` 同给或单给，只改副本、跑完放回，中心库不动）。cv #2656 后 bench 不再放过语料漂移，要显式指定书库层时用（如 `--arg corpus_global=37 --arg corpus_book=97`）。只给 `corpus_global` 时书层沿用钉子账最后一行（不一定是现行总号那行：全唐文 004 现行 82＝b32＋v89，副本改钉后是 b37＋v93），结果 env.corpus_copy_pin 现在每册都记实际用的 `book`，看得出书层换没换。
+- PATCH：`pending-stats` 单列「文意待审」（还开着、字落在本书不出看图页的文意字组的格，含在待审数里）和「文意多数票（低置信）」（GM4 多数票落定事件 confirm `payload.release=majority`，按 u 去重，不进待审数）两栏，按组分；新增 `--book`／`--series` 按书取混用字组（cv ≥#2613），cells.tsv 加 `wenyi` 列（混用字组 v3 第 5.6／10.3 节，Book 派 GM2）。不给 `--book` 时只用全书通用组。summary.json 加 `n_net`（待审数＋多数票落定数），带 `--prev` 报待审净变化：算 4b 门槛净降幅时多数票落定不算待审下降（Book 12-05）。
+
+## [0.7.94] - 2026-12-04
+
+- 从 dev a71c449c 切（#1849 glyph-db rekey-list＋--dedup；#1796 领单前补装 onnxruntime；#1842 collect-all CV_TAG v0.10.32；#1847 seg pin --kind N=solo；#1845 land --text 计划按 u 配格；#1844 collect 人裁 □ 按阙文落；#1843 collect 没落分三类报；#1840 pending add 重开已撤条目）。不含 #1846（待 CV0 审）。配 cv v0.10.32 用。
+- PATCH（12-04，GM2，CV3 知会 cv #2614）：执行方领单前 ML 自检（`_ml_env_gate`）把 `onnxruntime` 也算进去，缺了照 torch 那样用 uv 补装（`onnxruntime>=1.17`），能力串加 `ort<版本>`（如 `ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d`）。cv 3f glyph_ocr 缺省关，册配置开了（全唐文 12-04 要开）而执行机没装时 cv 起跑预检拒跑、单白失败；模型 kind `glyph_ocr_unicode` 走 cv 模型表，pipeline 起跑前自动取，manager 不用另认。开机清单补 `onnx` extra。
+- PATCH（12-04，GM2，殿本 rekey 用户卡批）：新入口 `guji glyph-db rekey-list --specs <批准清单.tsv> [--apply] [--limit N] [--report out.tsv]`，按 `glyph-db stale --rekey` 出的逐实例清单把旧键刻例（`vol01:页:列:格`、`qiefen-*-evicted:v2:…`、`v2~r2~…`）改成 `v2:<册>:页:列:格`；只改清单上 rekey＝rekey 且有尺寸的行，字头或页列格不符整张拒做，新键在库已有实例的单列 clash 不改；加 `--dedup`（用户卡批后）按「一格一例」去重（比人裁、是范本、现行键，高者留；撤走走 evict_instance），可分批、可重跑。同时修 #1829：导出并回悬空范本时，本机在该范本加入之后撤过（evict_instance、改键）的不再并回。
+
+- PATCH（12-04，GM4，总管批）：collect-all 的 CV_TAG 从 v0.10.22 升到 v0.10.32（史記 27 条已发站完）；定时增量暂把全唐文拆出（COLLECT_EXCLUDE 加 995ejelvk0，单独 only= 跑，手动要带 exclude=none）。
+- PATCH（12-04，GM2，MJ 要）：`guji seg pin --kind N=solo` 把正文格改成單行小注（`jiazhu_solo`，sub 空；`--kind N=char` 改回；夹注半边不能直接改 solo）。起稿自 row_segment 时算法切出的 `jiazhu_solo` 照原样带上（以前一律写成 char，脉经 2:6:1 第 8 格「木」）。要 cv manual-cells 认 jiazhu_solo（cv #2664）；旧 cv 出草稿报「不认识」不写，`pins-lint` 对 blank／jiazhu_solo 只提示不算错。
 - PATCH（12-04，GM2，CV0／GM4 要）：`guji land --text` 的计划（text-plan.tsv）改按 u 配格（同 `--text-apply` 走的 swap `cell_table`）：book-text 与包都带 u 时按 u 对，不再按格号自对自；包有格没 u 而 book-text 带 u 时计划拦下（同 `u_handoff`）；老册（无 u）照旧按格号。text-plan.tsv 加末列「book-text格」，「格号与 book-text 不同」改按对照表非「同格」行计数。史記 15:238 重切后段首多一空格位、格号 +1，以前计划报 15 格 machine_change（假的），现 0 格。`--text-apply` 本来就按 u 配格，落文本结果不变。
 - PATCH（12-04，GM2，CV0 要）：`guji collect` 没落的格按原因分开报：人跳过（v=skip，无字可落，等重放退回待审）／占位字人裁（□〓▣，collect 不落占位字，要落 □ 须记图片格）／其余才是「现行没有生效的定字人裁（绑不上、rev 不符或撤库）」。以前三种都报后一句，史記 15 册 9 格（3 格 skip、188 页 6 格 □）被当成绑定问题去查。只改说明文字，落不落不变；cv 没有 `human_chars(skipped=…)` 时跳过的格照旧报后一句。
 - PATCH（12-04，GM2，ZM 提）：`guji pending add` 落在已撤下条目的格上时一并重开（沿用旧 id，op 记 restore）并提示「已重开」；以前悄悄并进去仍是撤下，网站看不到。机器加格（`add` 缺省）仍不翻人撤的。

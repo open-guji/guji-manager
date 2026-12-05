@@ -36,24 +36,51 @@ on:
         type: boolean
         default: false
 
-concurrency:
-  # 演练（collect_dry）不写库、不动游标，单独一组，别把每 30 分钟的正式收单挤掉
-  # 演练按（书，cv 版本）分组；手动指定了 only 的真收（如全唐文首轮全量，约 2 小时）也按书单独一组，不挡每 30 分钟的全量增量档
-  group: collect-all${{ inputs.collect_dry && format('-dry-{0}-{1}', inputs.only, inputs.cv_tag) || (inputs.only != '' && format('-only-{0}', inputs.only)) || '' }}
-  cancel-in-progress: false
-
 env:
-  CV_TAG: v0.10.22
+  CV_TAG: v0.10.32
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
-  COLLECT_EXCLUDE: "96mid1ogzk"   # 殿本：12-04 纳回后定时增量两轮 runner 被杀（143，47284032061/47287914051），先排除；手动 only= 跑正常
+  COLLECT_EXCLUDE: "96mid1ogzk,995ejelvk0"   # 全唐文：12-04 定时增量三轮在全唐文大批量收单时 runner 被杀（143），拆出来单独 only= 跑（Book 同意）；殿本：12-04 纳回后定时增量两轮 runner 被杀（143，47284032061/47287914051），先排除；手动 only= 跑正常
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
   GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:060;96mid1ogzk:38"
-  COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2"
+  # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
+  # ＋ --max-books：一趟最多收几册，先收欠的；余下记进读票游标下趟接着收，票不丢。两本书仍在 COLLECT_EXCLUDE 里，
+  # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
+  COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2;96mid1ogzk=-j 1 --max-books 6;995ejelvk0=-j 1 --max-books 8"
 
 jobs:
+  # 按书拆并行 job（GM4 12-05，CV0／总管批）：每本书自己的 runner、自己的缓存，一本被杀（143）不再拖垮别的书，
+  # 也不再因整轮失败而不存缓存。plan 只负责列出这一轮要收哪几本。
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      books: ${{ steps.p.outputs.books }}
+    steps:
+      - id: p
+        env:
+          ONLY: ${{ inputs.only }}
+          EXCL: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          ALL = ["988g3f0wsu", "98y6h42f41", "99k3i35yww", "995ejelvk0", "96mid1ogzk"]   # 史記、朱楓林集、脉经、全唐文、殿本
+          only = [x.strip() for x in os.environ["ONLY"].split(",") if x.strip()]
+          excl = {x.strip() for x in os.environ["EXCL"].split(",") if x.strip()}
+          books = only or [b for b in ALL if b not in excl]
+          print("books=" + json.dumps(books))
+          PY
   collect:
+    needs: plan
+    if: needs.plan.outputs.books != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        book: ${{ fromJSON(needs.plan.outputs.books) }}
+    # 并发组按书：演练（collect_dry）不写库、不动游标，单独一组；手动 only 的真收和定时增量共用该书的组（同一本书不并行写库）
+    concurrency:
+      group: collect-all-${{ matrix.book }}${{ inputs.collect_dry && format('-dry-{0}', inputs.cv_tag) || '' }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
@@ -79,8 +106,8 @@ jobs:
             ~/ws
             ~/.guji-data
             book-text
-          key: collect-all-v1-${{ github.run_id }}
-          restore-keys: collect-all-v1-
+          key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
+          restore-keys: collect-all-v2-${{ matrix.book }}-
       - name: book-text 有缓存就只取 dev
         id: bt
         env:
@@ -126,7 +153,7 @@ jobs:
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
           COLLECT_EXCLUDE: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
-          COLLECT_RESET_WS: ${{ (inputs.reset_ws && inputs.only != '') && inputs.only || '' }}
+          COLLECT_RESET_WS: ${{ (inputs.reset_ws && inputs.only != '') && matrix.book || '' }}
           COLLECT_BOOK_ARGS: ${{ (inputs.only != '' && inputs.book_args != '') && inputs.book_args || env.COLLECT_BOOK_ARGS }}
         run: |
           # book-text 推 dev／取 dev 用的令牌：只放环境变量（GIT_CONFIG_*），不写进要缓存的 .git/config
@@ -134,9 +161,11 @@ jobs:
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth"
           cd guji-manager
+          # 资源快照（GM2 12-05）：runner 被回收时日志最后几行能看出是内存还是磁盘
+          ( while sleep 60; do echo "[资源 $(date -u +%H:%MZ)] $(free -m | awk '/Mem:/{print "内存 "$3"/"$2"MB"}')；$(df -h / | awk 'NR==2{print "盘 "$3"/"$2" 剩 "$4}')"; done ) &
           # 2026-12-02 用户定：收单只推 book-text dev 就结束，不触发发站（发站有单独的 action）
           args=(--ws-root "$HOME/ws" --no-publish)
-          [ -n "${{ inputs.only }}" ] && args+=(--only "${{ inputs.only }}")
+          args+=(--only "${{ matrix.book }}")
           [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
           python scripts/collect_all.py "${args[@]}"
       # 收单留证（CV0／Book 12-03 批准）：runner 销毁后 runs json／ledger.tsv／旧单挡下等小表就没了。只收小文件，保留 ≥7 天。
@@ -157,7 +186,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: collect-records-${{ github.run_id }}
+          name: collect-records-${{ github.run_id }}-${{ matrix.book }}
           path: collect-out
           retention-days: 14
           if-no-files-found: ignore

@@ -33,8 +33,11 @@ def rebuild_db(ws_dir: Path, store: Path, db_path: Path, extras: list[Path] | No
     # 先建到旁边的临时文件，自检过了再换上（GM2 12-04 脉经）：cv 重建是先删旧库、再新建空库往里装，
     # 半途被打断（带 timeout 的 db sync 超时杀进程）就留下只有表结构的空库，状态里的指纹还是旧的；
     # 之后每次 sync／pull 都把这个空库导出、撞缩水闸。现在断了旧库原样还在。
+    # 被 SIGKILL（timeout -9、关机）时 except 跑不到，会留下 .glyph.db.rebuild<旧 pid>（殿本上 GB 级）；
+    # 每次重建先把这些旧临时库清掉（CV0 审 #1846）。
+    for old in db_path.parent.glob(f".{db_path.name}.rebuild*"):
+        old.unlink(missing_ok=True)
     part = db_path.with_name(f".{db_path.name}.rebuild{os.getpid()}")
-    _drop_sqlite_files(part)
     try:
         summary = (rebuild_from_store(store, part, extra_stores=list(extras), jobs=jobs) if extras
                    else rebuild_from_store(store, part, jobs=jobs))

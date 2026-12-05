@@ -226,3 +226,15 @@ def test_rebuild_replaces_and_drops_stale_journal(tmp_path, monkeypatch):
     assert CG.rebuild_db(_ws(tmp_path), tmp_path / "store", db, []) == {"n": 7}
     assert W._db_instances(db) == 7
     assert sorted(p.name for p in tmp_path.iterdir()) == ["glyph.db", "ws"]
+
+
+def test_rebuild_clears_leftover_partials(tmp_path, monkeypatch):
+    """上次重建被 SIGKILL（except 跑不到）留下的 .glyph.db.rebuild<pid>，下次重建先清掉。"""
+    from guji_manager.ops import central_glyph as CG
+    db = _sqlite_db(tmp_path / "glyph.db", 1)
+    (tmp_path / ".glyph.db.rebuild99999").write_bytes(b"x")
+    (tmp_path / ".glyph.db.rebuild99999-journal").write_bytes(b"x")
+    _patch_cv(monkeypatch, lambda store, path, **k: (_sqlite_db(Path(path), 3), {})[1])
+    CG.rebuild_db(_ws(tmp_path), tmp_path / "store", db, [])
+    assert W._db_instances(db) == 3
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["glyph.db", "ws"]

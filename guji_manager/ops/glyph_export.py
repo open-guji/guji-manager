@@ -35,15 +35,24 @@ def _key(d: dict) -> tuple[str, str, str]:
     return (str(d.get("edition_tag")), str(d.get("char")), str(d.get("instance_id")))
 
 
-def dangling_rows(old: bytes, instance_ids: set[str], exported_keys: set[tuple]) -> list[dict]:
-    """原 exemplars.jsonl 里实例不在本库、导出里也没有的行。"""
+def dangling_rows(old: bytes, instance_ids: set[str], exported_keys: set[tuple],
+                  evicted_at: dict[str, str] | None = None) -> list[dict]:
+    """原 exemplars.jsonl 里实例不在本库、导出里也没有的行。
+
+    本机在这行范本之后撤过（``evictions.at`` 晚于 ``added_at``，同一秒的不算：evict_instance、改键挪走）的不算悬空，是本机删的，
+    不并回（12-04 殿本 rekey：不然改键挪走的旧键范本会被原样并回）。"""
+    evicted_at = evicted_at or {}
     out: list[dict] = []
     for line in old.decode("utf-8").splitlines():
         if not line.strip():
             continue
         d = json.loads(line)
-        if d.get("instance_id") not in instance_ids and _key(d) not in exported_keys:
-            out.append(d)
+        iid = d.get("instance_id")
+        if iid in instance_ids or _key(d) in exported_keys:
+            continue
+        if iid in evicted_at and str(evicted_at[iid])[:19] > str(d.get("added_at") or "")[:19]:
+            continue
+        out.append(d)
     return out
 
 
@@ -56,7 +65,13 @@ def export_store(db, out_dir) -> dict:
         return counts
     ids = {r[0] for r in db.conn.execute("SELECT instance_id FROM instances")}
     new = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
-    keep = dangling_rows(old, ids, {_key(d) for d in new})
+    ev: dict[str, str] = {}
+    try:
+        for iid, at in db.conn.execute("SELECT instance_id, MAX(at) FROM evictions GROUP BY instance_id"):
+            ev[iid] = at
+    except Exception:                    # 老库没有 evictions 表
+        pass
+    keep = dangling_rows(old, ids, {_key(d) for d in new}, ev)
     if not keep:
         return counts
     rows = sorted(new + keep, key=_key)

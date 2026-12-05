@@ -64,10 +64,19 @@ def test_bounded_kills_on_timeout():
 
 
 def test_caps_records_versions(monkeypatch):
-    _setup(monkeypatch, [(0, "torch=2.5.1 transformers=4.46.3 anthropic=2.3.0"), (0, "/x")])
+    _setup(monkeypatch, [(0, "torch=2.5.1 transformers=4.46.3 anthropic=2.3.0 zstandard=0.23 onnxruntime=1.20.1"), (0, "/x")])
     monkeypatch.setattr(R, "_ml_caps", "")
     assert R._ml_env_gate(lambda *_: None) is None
-    assert R._ml_caps == "ml:torch2.5.1,tf4.46.3,enc:" + R.CTX_ENCODER[1][:8]
+    assert R._ml_caps == "ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:" + R.CTX_ENCODER[1][:8]
+
+
+def test_missing_onnxruntime_installs(monkeypatch):
+    """cv 3f glyph_ocr（#2614）要 onnxruntime：执行方缺了领单前补装，能力串记 ortnew。"""
+    calls = _setup(monkeypatch, [(0, "torch=2.5.1 transformers=4.46.3 anthropic=2.3.0 zstandard=0.23 onnxruntime"), (0, ""), (0, "/x")])
+    monkeypatch.setattr(R, "_ml_caps", "")
+    assert R._ml_env_gate(lambda *_: None) is None
+    assert any(c[0] == "uv" and "onnxruntime>=1.17" in c and "torch>=2.0" not in c for c in calls)
+    assert ",ortnew," in R._ml_caps
 
 
 def test_caps_marks_fresh_install(monkeypatch):
