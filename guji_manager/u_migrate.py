@@ -414,7 +414,9 @@ def u_anchor_fill(book: str, copies, led, store) -> tuple[list[dict], list[dict]
         if page not in memo:
             sha = page_cells_sha(book, page, store)
             line = led.by_sha(page, sha) if sha else None
-            if line is None:
+            if not sha:       # 没产物戳＝本机没这页的包，不是账缺行：别误导去跑 uid sync（反馈清单 A 段附加，GM4 12-05）
+                memo[page] = (None, f"本机没有本页产物包（先 guji products pack fetch {book} --to <根>，或设 GUJI_PRODUCTS_DIR）")
+            elif line is None:
                 memo[page] = (None, "账里没有本页现行切分（先 guji uid sync）")
             else:
                 vs = _cells_versions(book, page, store)

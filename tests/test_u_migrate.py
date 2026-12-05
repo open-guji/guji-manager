@@ -203,6 +203,8 @@ def test_u_anchor_fill(tmp_path, monkeypatch):
     assert [d["event"] for d in lines] == ["a~u"]
     assert lines[0]["anchor"]["bbox"] == [10, 20, 30, 40] and lines[0]["evidence"] == {"method": "u", "u": 4, "at": "1:4"}
     assert {x["event"]: x["why"][:4] for x in bad} == {"b~u": "u 不在", "c~u": "账里没有"}
+    _, nobag = M.u_anchor_fill(B, [ev("d~u", f"{B}:5:1:1", 1)], led, store=None)      # 第 5 页本机没包（取不到产物戳）
+    assert "pack fetch" in nobag[0]["why"] and "uid sync" not in nobag[0]["why"]
     copies = [NS(id="a~u", target=NS(anchor={"u": 4})), NS(id="x~u", target=NS(anchor={"bbox": [1]})),
               NS(id="y~u", target=NS(anchor={"u": 1})), NS(id="z", target=NS(anchor={}))]
     assert [e.id for e in M.boxless_copies(copies, {"y~u"})] == ["a~u"]
