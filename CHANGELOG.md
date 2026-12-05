@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM2，核 QTW 059:153:4:20 时补）：`glyph-db ai-audit`／`keep-human` 与 glyph_audit 消费器取「最后人裁」时跳过 `lists/u_void` 里现行作废的事件（只追加作废行、原事件没删的那种；`u_unvoid` 撤销后照算），同 cv `voided_event_ids` 口径。删原事件的作废（`ruling_void`）本来就读不到，不受影响。
+
 ## [0.7.95] - 2026-12-05
 
 - 从 dev 2d5dbea4 切（#1852 pending-stats 文意待审／多数票两栏；#1853 文意多数票写入器；#1854 collect --max-books；#1855 多数键透传待审卡；#1856 cellvotes 补描述卡；#1857 bench corpus_book；#1858 collect-all 按书并行；#1859 PUA 候选单）。
