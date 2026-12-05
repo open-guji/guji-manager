@@ -43,19 +43,19 @@ jobs:
           ref: ${{ env.CV_TAG }}
           path: open-guji-cv
           token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
-      # 书仓要完整历史：书级代码只有 k 号时在历史里定提交（不要 blob 也行）
-      - name: 取书仓
-        run: |
-          for ws in ${{ inputs.books }}; do
-            repo=$(python3 -c "import re,sys;s=open('guji-manager/guji_manager/jobs/spec.py',encoding='utf-8').read();m=re.search(r'\"'$ws'\": *\"([^\"]+)\"',s);print(m.group(1) if m else '')")
-            [ -n "$repo" ] || { echo "::error::$ws 在 jobs/spec.py WS_REPOS 里没有书仓"; exit 1; }
-            git clone -q --filter=blob:none "https://github.com/$repo" "books/$ws"
-          done
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: 装依赖
         run: pip install -e guji-manager -e open-guji-cv
+      # 书仓要完整历史：书级代码只有 k 号时在历史里定提交（不要 blob 也行）
+      - name: 取书仓
+        run: |
+          for ws in ${{ inputs.books }}; do
+            repo=$(python -c 'import sys; from guji_manager._cv import jobs_spec as SP; print(SP.WS_REPOS.get(sys.argv[1], ""))' "$ws")
+            [ -n "$repo" ] || { echo "::error::$ws 在 jobs/spec.py WS_REPOS 里没有书仓"; exit 1; }
+            git clone -q --filter=blob:none "https://github.com/$repo" "books/$ws"
+          done
       - name: 跑一趟
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
