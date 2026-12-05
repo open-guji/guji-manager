@@ -1998,7 +1998,15 @@ def _cmd_collect(a) -> int:
     else:
         res = {}
         print(f"== 本趟收 {len(books)} 册：{'、'.join(books)}")
+        gate = os.environ.get("GUJI_COLLECT_VOL_GATE", "").strip()   # 逐册闸（殿本写库锁，GM4 12-05）：命令 <书ID> <册>，非 0＝这册跳过
         for b in books:
+            if gate and not a.dry_run:
+                import shlex
+                if subprocess.run(shlex.split(gate) + [a.text_id, b]).returncode:
+                    res[b] = {"status": "skipped", "why": "逐册闸未放行（写库锁／窗口），票留在游标欠收里"}
+                    print(f"  ⏸ {b} 逐册闸未放行，跳过", flush=True)
+                    _save_run(run_log, res)
+                    continue
             try:
                 res[b] = collect_book(a, ws, b)
             except SystemExit as e:        # 某册的子步骤 SystemExit 不能把后面几册一起静默带走（GM2 11-23：--books 006,007,008 只跑了 006）
@@ -2029,7 +2037,7 @@ def _cmd_collect(a) -> int:
         else:
             save_cursor(ws, a.text_id, a._inbox["seq"], [])
             print(f"读票游标 → seq {a._inbox['seq']}")
-    bad = {b: v for b, v in res.items() if v["status"] not in ("done", "synced", "dry-run")}
+    bad = {b: v for b, v in res.items() if v["status"] not in ("done", "synced", "dry-run", "skipped")}
     if bad:
         print(f"\n没收完 {len(bad)} 册（原命令再跑，做过的步跳过）：")
         for b, v in bad.items():
