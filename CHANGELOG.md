@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，Book 要求，文档）：`doc/参考/待审原因/` 删一次性分析脚本（group_conflict／ref_lacuna／occluded_with_ref／variant_pair）与「第6轮库相关梳理」报告，断链改纯文字；规范页、各原因 README、金标 tsv、图保留。
 - PATCH（12-05，GM4）：book-text push-fail 的 why 带上最后一次 rebase 失败原因（台账 json 里能直接看到，不用翻日志）。
 ## [0.7.99] - 测试中
 
