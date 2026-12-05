@@ -126,7 +126,11 @@ def _refs(trace: list[dict]) -> list[dict]:
     seen: set[str] = set()
     for t in sorted(trace, key=_lvl, reverse=True):
         for e in t.get("evidence") or []:
-            u = str((e or {}).get("url") or "").strip()
+            if isinstance(e, str):      # 手写 notes 里证据常是裸字符串：是网址就当 url，否则只有文字没法当链接，跳过
+                e = {"url": e}
+            elif not isinstance(e, dict):
+                continue
+            u = str(e.get("url") or "").strip()
             if not u.startswith(("http://", "https://")) or u in seen:
                 continue
             seen.add(u)
@@ -184,6 +188,7 @@ def _ai_block(trace: list[dict], cands: list[str], st: str | None) -> dict | Non
 
 def summarize_trace(trace: list[dict], cands: list[str] | None = None, st: str | None = None) -> dict | None:
     """trace → `{char?, why, refs?, ai?}`；trace 为空返回 None。"""
+    trace = [t for t in (trace or []) if isinstance(t, dict)]     # 手写 notes 里混进非字典元素不崩，跳过
     if not trace:
         return None
     cands = list(cands or [])
