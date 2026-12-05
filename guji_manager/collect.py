@@ -35,7 +35,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 **一条命令落网站人审（GM4 11-23，用户定）**：``guji feedback collect -w <工作区> --book-text <检出>``（``--books`` 缺省 auto：读收件箱，
 挑有票落在开着条目上的册）。全自动，除「特殊需要分析」「待定」的票（挂起、切分类、推翻旧裁、格位变了、条目 fp_changed／撤下的旧单票、
 策略要多人而没到的格）——这些留在 held／old_sheet／waiting 里不落。旧单（vote_rev≠现行 rev）上投的条目票，条目图没变就按条目现格落，
-永远新结果覆盖旧的。落票策略 ``--policy``（缺省 auto；quorum:N 按审阅人会员身份分流，接口见 feedback/landing_policy.py）。
+永远新结果覆盖旧的。落票策略 ``--policy``（缺省 auto＝有会员票才落、纯匿名票不落；quorum:N 按审阅人会员身份分流，接口见 feedback/landing_policy.py）。
 命令末尾打票账（每册：收件箱票→有效→旧单→等多人→写人裁→挂起→book-text 写／已一致／等重放），同存 ``reports/_collect/runs/<本趟>.ledger.tsv``。
 批量落：每册一趟只做一个 book-text 提交；建议每半小时跑一次（没新票的册 auto 自动跳过）。
 
