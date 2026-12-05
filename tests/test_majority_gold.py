@@ -12,3 +12,14 @@ def test_compare_counts():
             {"book": "033", "u": 4, "cell": "d", "group": "jys", "trials": T("己", "已")}]
     r = compare(rows, {("033", 1): "己", ("033", 2): "巳"})
     assert (r["match"], r["wrong"], r["no_gold"], r["no_majority"]) == (1, 1, 1, 1)
+
+
+def test_source_class_and_by_source():
+    from guji_manager.feedback.majority_gold import source_class
+    assert source_class("anon:sheldon") == "用户本人" and source_class("anon:010088dc") == "用户本人"
+    assert source_class("member:KPMPK8HK", "sheldon") == "member"
+    assert source_class(None, "sheldon") == "用户本人" and source_class(None, "local-dev@127.0.0.1") == "来源不明"
+    rows = [{"book": "033", "u": 1, "cell": "a", "group": "jys", "trials": T("己", "己", "已")},
+            {"book": "033", "u": 2, "cell": "b", "group": "jys", "trials": T("已", "已", "已")}]
+    r = compare(rows, {("033", 1): "己", ("033", 2): "巳"}, source={("033", 1): "用户本人", ("033", 2): "member"})
+    assert r["by_source"] == {"用户本人": {"match": 1, "wrong": 0}, "member": {"match": 0, "wrong": 1}}
