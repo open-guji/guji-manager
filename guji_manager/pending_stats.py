@@ -329,7 +329,7 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
             v = classify(c, occ_page_n=occ_page[pos[0]], decided=decided, group_of=_group_of, lib_n=lib_n)
             rows.append({"vol": vol, "cell": c["cell"], "big": v.big, "sub": v.sub, "key": v.key, "owner": v.owner,
                          "fix": v.fix, "conc": conc_tag(page_n[pos[0]], col_n[pos[1]]), "cause": cause_of(c) or "",
-                         "pending_reason": _reason(c.get("pending_reason")),
+                         "pending_reason": _reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
                          "detail": str(c.get("pending_reason_detail") or ""),
                          "src": _tag_of(c),
                          "kind": nb.get(str(pos[0]).lstrip("0") or "0", "body"),
