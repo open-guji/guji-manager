@@ -3,7 +3,7 @@
 和 ``guji collect`` 的区别：不整拉中心库、不下产物包、不算全书绑定表、不落 AI 裁定、不整推；耗时只随涉及的册数增长。
 
     读票（web_inbox，按条目取最新一票）
-      → 分流：快道＝会员票、choice=char、带 u、条目现行（ver 对得上、未结）、册有身份账、u 在 book-text 现文本、册还在 0.x
+      → 分流：快道＝会员票、choice=char 或切分档带了字（cut／jiazhu／main）、带 u、条目现行（ver 对得上、未结）、册有身份账、u 在 book-text 现文本、册还在 0.x
               其余（匿名票、切分／图形／破损等档、没 u、条目已换版、冻结册……）留给定时 collect，列进报告
       → 核库：同 u 上已有不早于票的人裁 → 让位；已有同字人裁 → 不重写事件
       → 写人裁事件（只带 u 锚，level=human、actor=user、channel=web_vote、by=member:<会员号>）：
@@ -33,7 +33,7 @@ from .u_migrate import book_of_prefix
 from .voter import is_member, voter_by, voter_tag
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]?)$")
-FAST_CHOICES = ("char",)
+FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
 
@@ -119,7 +119,7 @@ def latest_votes(rows: list[dict]) -> list[dict]:
 def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None) -> str | None:
     """快道收不收这票：None＝收；否则是留给 collect 的理由。"""
     if v.get("choice") not in FAST_CHOICES:
-        return f"档 {v.get('choice')}（快道只收改字票）"
+        return f"档 {v.get('choice')}（快道只收给了字的票）"
     if len(v.get("char") or "") != 1:
         return "票上没有一个字"
     if not is_member(str(v.get("voter") or "")):
@@ -208,7 +208,8 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
     out = []
     for i, v in enumerate(votes, 1):
         page, col, slot, _ab = A_RE.match(v["a"]).groups()
-        p = {"v": "confirm", "shape": v["char"], "level": "human", "channel": "web_vote", "by": voter_by(v),
+        from .feedback.web_votes import payload_of
+        p = {**payload_of(v.get("choice") or "char", v["char"]), "level": "human", "channel": "web_vote", "by": voter_by(v),
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
@@ -296,7 +297,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     slow_rows = []
     for v in votes:
         pr = prior.get(v["u"]) if isinstance(v.get("u"), int) else None
-        landed_ev = bool(pr and v.get("choice") == "char" and pr.get("shape") == v.get("char") and (pr.get("ts") or "") >= iso(v["ts"]))
+        landed_ev = bool(pr and v.get("choice") in FAST_CHOICES and pr.get("shape") == v.get("char") and (pr.get("ts") or "") >= iso(v["ts"]))
         why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr)
         if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
             if why and not why.startswith("条目"):
