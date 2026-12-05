@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM2，CV2 核 053:76 误拦）：`seg align-gate` 缺省改读各册 ★main 包（不给 `--products` 时按 `-w`／GUJI_WORKSPACE 取包到临时目录）；`--pack <标签>` 才读老包（一次一册，复现用）。
 - PATCH（12-05，GM2，Book 全唐文人审规律前移③）：round-check 摘要加 `glyph_selfcheck`（none／fresh／stale／unknown，比体检 summary.json 的 db_fp 与当前库指纹），没做过或早于最近入库时结论行尾提示「库自检…」；只提示不挡。wiki 迭代流程（2b 加 align-gate 一条、2c／2d 前加库自检顺序）、出v0.1 顺序加第 0 步。
 - PATCH（12-05，GM4，ZM 要）：collect-all 殿本跳过键加 38:66:5:6b（旧切分格，重切后在 5:7b u40930）。
 - PATCH（12-05，GM2，Book 全唐文人审规律前移①）：新增 `guji pipeline seg align-gate <册…>`（`seg_align_gate.py`）：对命中 seg_page_unaligned／seg_col_unaligned 的页列再看切分证据（机器字＝库首位且分≥0.96、无 frag／bleed／seg_kind；页内占比≥0.8），分「对位缺·切分无恙」与「疑切分」。缺省只报告不挡，`--block` 才对疑切分退出 3；纯读，不改任何产物，不影响现有命令。

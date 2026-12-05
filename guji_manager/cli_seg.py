@@ -89,7 +89,9 @@ def add_parser(sub) -> None:
 
     ag = ss.add_parser("align-gate", help="2b 出口的整页／整列对不上闸：命中 S01／S02 的页列再看切分证据，分「对位缺·切分无恙」和「疑切分」；缺省只报告，--block 才对疑切分退出 3")
     ag.add_argument("books", nargs="+", help="册 id")
-    ag.add_argument("--products", default="", help="产物根（缺省取 GUJI 的 products 根）")
+    ag.add_argument("--products", default="", help="已取好的产物根（给了就直接读，不取包）")
+    ag.add_argument("--pack", default="main", help="不给 --products 时取哪个包：缺省 main＝各册 ★main 包；要复现老问题写包标签（只适用于一次一册）")
+    ag.add_argument("-w", "--workspace", default="", help="工作区（取包用；缺省 GUJI_WORKSPACE）")
     ag.add_argument("--top-score", type=float, default=0.96, help="好证据：库首位分下限（缺省 0.96）")
     ag.add_argument("--ok-share", type=float, default=0.8, help="一页（列）里好证据格占比下限（缺省 0.8）")
     ag.add_argument("--block", action="store_true", help="有疑切分的页列就退出 3（缺省只报告）")
@@ -310,9 +312,23 @@ def _cmd_premain(args) -> None:
 
 def _cmd_align_gate(args) -> None:
     from . import seg_align_gate as ag
-    from ._cv import products_root
-    root = Path(args.products) if args.products else Path(products_root())
-    rows = ag.run(args.books, root, args.top_score, args.ok_share)
+    import os
+    import tempfile
+    from . import round_check as rc
+    if args.products:
+        rows = ag.run(args.books, Path(args.products), args.top_score, args.ok_share)
+    else:
+        ws = args.workspace or os.environ.get("GUJI_WORKSPACE") or ""
+        if not ws:
+            raise SystemExit("❌ 取包要工作区：-w 或 GUJI_WORKSPACE（或直接给 --products）")
+        if args.pack != "main" and len(args.books) != 1:
+            raise SystemExit("❌ --pack 给了包标签就只能一次查一册")
+        rows = []
+        with tempfile.TemporaryDirectory(prefix="align-gate-") as td:
+            for b in args.books:
+                got = rc._fetch(b, args.pack, ws, Path(td))
+                print(f"align-gate：{b} 读包 {got}")
+                rows += ag.run([b], Path(td), args.top_score, args.ok_share)
     if args.out:
         Path(args.out).write_text("册\t类\t页或列\t格数\t好证据格\t占比\t判定\t格\n" + "".join(
             "\t".join(map(str, [r["book"], r["kind"], r["key"], r["n"], r["n_ok"], r["share"], r["verdict"], " ".join(r["cells"][:30])])) + "\n"
