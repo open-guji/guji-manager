@@ -33,6 +33,8 @@ from .u_migrate import book_of_prefix
 from .voter import is_member, voter_by, voter_tag
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]?)$")
+# 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
+OWNER_ANON = {"010088dcf43c462b": "sheldon"}
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
@@ -122,7 +124,7 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return f"档 {v.get('choice')}（快道只收给了字的票）"
     if len(v.get("char") or "") != 1:
         return "票上没有一个字"
-    if not is_member(str(v.get("voter") or "")):
+    if not is_member(str(v.get("voter") or "")) and str(v.get("voter") or "") not in OWNER_ANON:
         return "匿名票（cv 不按 u 钉 anon 人裁）"
     if not isinstance(v.get("u"), int):
         return "票没带 u"
@@ -209,9 +211,9 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
     for i, v in enumerate(votes, 1):
         page, col, slot, _ab = A_RE.match(v["a"]).groups()
         from .feedback.web_votes import payload_of
-        p = {**payload_of(v.get("choice") or "char", v["char"]), "level": "human", "channel": "web_vote", "by": voter_by(v),
+        p = {**payload_of(v.get("choice") or "char", v["char"]), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or voter_by(v),
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
-             "voters": {"anon": 0, "member": 1}, "note": v.get("note") or "", "request_id": rid,
+             "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
         if v.get("_overrides"):
             p["overrides"] = v["_overrides"]

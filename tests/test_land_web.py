@@ -22,7 +22,10 @@ def test_classify():
     assert L.classify(_v(), "1", {"1"}, item, None) is None
     assert L.classify(_v(), "1", {"1"}, {**item, "state": "resolved"}, None) is None      # AI 等结案的照收（人裁高于 AI）
     assert "closed" in L.classify(_v(), "1", {"1"}, {**item, "state": "closed"}, None)
-    assert "匿名" in L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None)
+    assert "匿名" in L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None)
+    assert L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
+    (e,) = L.event_rows([_v(_vol="1", voter="010088dcf43c462b")], "b", "r", "t")
+    assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
     assert L.classify(_v(choice="cut"), "1", {"1"}, item, None) is None                  # 切分档带了字的也收（用户 12-05）
     assert "没有一个字" in L.classify(_v(choice="cut", char=""), "1", {"1"}, item, None)
     assert L.classify(_v(choice="unrec", char=""), "1", {"1"}, item, None).startswith("档 unrec")
