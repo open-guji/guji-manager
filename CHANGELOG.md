@@ -7,7 +7,7 @@
 - PATCH（12-05，GM4，PUA 流程）：`cellvotes` 读网站「补描述」卡的票（web_inbox kind=cellreview、键 `ud:<书>:<册三位>:<u>:<voter>`、value.kind=unk_desc，Web #1022/#1023）：`_unk_desc_votes` 转成带 `u` 的票（`unk_desc`），choice unrec（带 unk 描述）／figure（带 alt）／damaged 走原有 payload；unrec 在已有「无法识别」的格上**更新描述**（不再算「与已有人裁一致」跳过）；u 对不上同放行不一致票拒收。只读票、不改 book-text 规则。
 
 - PATCH（12-05，GM2，GM4 问定时收单合并）：`guji collect --books auto` 新参数 `--max-books N`：一趟最多收 N 册，先收上趟欠的再收有新票的；余下的记进读票游标 `pending`（新字段 `fresh` 标还没开做、下趟从头做的册），游标 seq 不前移，票不丢；推到下趟不算失败。collect-all 给殿本、全唐文配 `-j 1 --max-books 6／8`（COLLECT_BOOK_ARGS，两本仍在 COLLECT_EXCLUDE，纳回前先手动试一轮），收单步骤每分钟打一行内存／磁盘快照（定位 runner 被回收 exit 143）。缺省 0＝不限，行为不变。
-- PATCH（12-05，GM2，Book 批）：bench 副本改钉加 `--arg corpus_book=N`，在缓存副本里连书层一起换成书库 `v<N>`（可与 `corpus_global` 同给或单给，只改副本、跑完放回，中心库不动）。cv #2656 后 bench 不再放过语料漂移，全唐文 decide 三项金标册 004／005／008 书库 v89 的 `corpus/qtw_kanripo_grid.txt` 已变，只换底库仍撞 CorpusDrift；用 `--arg corpus_global=37 --arg corpus_book=97`。结果 env.corpus_copy_pin 记 book。
+- PATCH（12-05，GM2，Book 批）：bench 副本改钉加 `--arg corpus_book=N`，在缓存副本里连书层一起换成书库 `v<N>`（可与 `corpus_global` 同给或单给，只改副本、跑完放回，中心库不动）。cv #2656 后 bench 不再放过语料漂移，要显式指定书库层时用（如 `--arg corpus_global=37 --arg corpus_book=97`）。只给 `corpus_global` 时书层沿用钉子账最后一行（不一定是现行总号那行：全唐文 004 现行 82＝b32＋v89，副本改钉后是 b37＋v93），结果 env.corpus_copy_pin 现在每册都记实际用的 `book`，看得出书层换没换。
 - PATCH：`pending-stats` 单列「文意待审」（还开着、字落在本书不出看图页的文意字组的格，含在待审数里）和「文意多数票（低置信）」（GM4 多数票落定事件 confirm `payload.release=majority`，按 u 去重，不进待审数）两栏，按组分；新增 `--book`／`--series` 按书取混用字组（cv ≥#2613），cells.tsv 加 `wenyi` 列（混用字组 v3 第 5.6／10.3 节，Book 派 GM2）。不给 `--book` 时只用全书通用组。summary.json 加 `n_net`（待审数＋多数票落定数），带 `--prev` 报待审净变化：算 4b 门槛净降幅时多数票落定不算待审下降（Book 12-05）。
 
 ## [0.7.94] - 2026-12-04

@@ -699,8 +699,9 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int |
              book_ver: int | None = None) -> dict:
     """bench 副本改钉（CV0 12-02）：老册钉的语料（如全唐文 corpus 82、脉经 corpus 1）里引擎仓文件是旧版，cv 新版改了它们
     （#2473 variants.json）就起跑即拦。bench 在**本机缓存副本**里给这几册追加一行钉子账（全局层＝底库 `global_ver`，
-    书层、册层沿用），册 yaml 的 `corpus:` 改成新总号；跑完 `copy_pin_restore` 原样放回。中心库的钉不动、不推回
-    （bench 不推库；数据目录本就是部分副本，push 会被拒）。返回 {册: {from, to, global[, book]}}，记进结果 env。
+    书层、册层沿用**钉子账最后一行**的——不一定是册 yaml 现行总号那行：全唐文 004 现行 82＝b32＋v89，账末行 83＝v93，
+    副本改钉后是 b37＋v93。结果里 `book` 记实际用的书库号），册 yaml 的 `corpus:` 改成新总号；跑完 `copy_pin_restore` 原样放回。中心库的钉不动、不推回
+    （bench 不推库；数据目录本就是部分副本，push 会被拒）。返回 {册: {from, to, global, book}}，记进结果 env。
 
     `book_ver`（`--arg corpus_book=N`，Book 12-05）：同时把书层换成书库 `v<N>`。老册钉的书库里书仓语料文件后来改过
     （全唐文 004–008 钉 v89，`corpus/qtw_kanripo_grid.txt` 已变）时，只换底库仍在读语料的步前撞 CorpusDrift。
@@ -734,9 +735,7 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int |
                 last = rows[-1] if rows else {}
                 if rows and last["n"] == n and (global_ver is None or last.get("global") == global_ver) \
                         and (book_ver is None or last.get("book") == book_ver):
-                    out[v] = {"from": n, "to": n, "global": last.get("global"), "same": True}
-                    if book_ver is not None:
-                        out[v]["book"] = book_ver
+                    out[v] = {"from": n, "to": n, "global": last.get("global"), "book": last.get("book"), "same": True}
                     continue
                 try:
                     row = append_pin(ws, v, from_n=None if rows else n, **layers,
@@ -750,9 +749,7 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int |
                     y2 = y + ("" if not y or y.endswith("\n") else "\n") + line + "\n"
                 yp.parent.mkdir(parents=True, exist_ok=True)
                 yp.write_text(y2, encoding="utf-8")
-                out[v] = {"from": n, "to": row["n"], "global": row.get("global", global_ver)}
-                if book_ver is not None:
-                    out[v]["book"] = row.get("book", book_ver)
+                out[v] = {"from": n, "to": row["n"], "global": row.get("global", global_ver), "book": row.get("book")}
     except BaseException:
         copy_pin_restore(cache, book)
         raise

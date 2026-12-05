@@ -41,7 +41,7 @@ def test_copy_pin_and_restore(monkeypatch, tmp_path):
     y.write_text("cv_version: 0.9.11\ncorpus: 1\n", encoding="utf-8")
     cache = tmp_path / "cache"
     got = R.copy_pin(tmp_path, tmp_path, cache, "bk", ["1"], 37, {"1": {"corpus": [1, "册 yaml"]}})
-    assert got == {"1": {"from": 1, "to": 2, "global": 37}}
+    assert got == {"1": {"from": 1, "to": 2, "global": 37, "book": 1}}
     assert "corpus: 2" in y.read_text(encoding="utf-8")
     assert (pins / "1.json").exists()
     assert (cache / R.COPY_PIN_DIR / "bk.json").exists()
