@@ -41,9 +41,9 @@ env:
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
-  COLLECT_EXCLUDE: "96mid1ogzk,995ejelvk0"   # 全唐文：12-04 定时增量三轮在全唐文大批量收单时 runner 被杀（143），拆出来单独 only= 跑（Book 同意）；殿本：12-04 纳回后定时增量两轮 runner 被杀（143，47284032061/47287914051），先排除；手动 only= 跑正常
+  COLLECT_EXCLUDE: "96mid1ogzk"   # 殿本：12-04 起殿本库只由 ZM 切分线写，collect 要避开它的 promote／land／rekey 时段；等 ZM 点头、试跑干净再移出。全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8，试跑 47460774581 成功）；全唐文 060 册、殿本 38 册在下面 GUJI_COLLECT_SKIP_VOLS
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
-  GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:060;96mid1ogzk:38"
+  GUJI_COLLECT_SKIP_VOLS: "995ejelvk0:060"
   # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
   # ＋ --max-books：一趟最多收几册，先收欠的；余下记进读票游标下趟接着收，票不丢。两本书仍在 COLLECT_EXCLUDE 里，
   # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
@@ -142,6 +142,9 @@ jobs:
         run: |
           pip install -e guji-manager -e "open-guji-cv"
           python -c "import scipy, cv2"
+      # 殿本（96mid1ogzk）收单条件（ZM 12-05）：①只写网站人裁（collect 本来只落网站票→level=human 人裁，不写 AI 裁定、不挂不撤待审）；
+      # ②每册开收前现读 ai-team domain/殿本/写库锁.md（「状态：锁定，至 HH:MM」未过期就跳过这册，票留游标欠收）；
+      # ③ZM 每小时 :16–:21、:46–:51 写库，每册开收前也避开这两段。逐册闸见 scripts/vol_gate.py（-j 1 串行时生效）。
       - name: 收单
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
@@ -151,6 +154,8 @@ jobs:
           GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
           GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
+          GUJI_COLLECT_VOL_GATE: ${{ matrix.book == '96mid1ogzk' && format('python {0}/guji-manager/scripts/vol_gate.py', github.workspace) || '' }}
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
           COLLECT_EXCLUDE: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
           COLLECT_RESET_WS: ${{ (inputs.reset_ws && inputs.only != '') && matrix.book || '' }}

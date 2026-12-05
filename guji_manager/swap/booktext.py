@@ -805,7 +805,16 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"以图代字格上原有人裁／手改字 {len(fig_over)} 格改为 □：" + "、".join(f"{a}「{c}」" for a, c in list(fig_over.items())[:8]))
     ledger_probs += ledger_check(new_char, {a: c for a, c in prot_new.items() if a not in figs}, same)
     conflicts = (chars.get("protected_conflict") or []) if merge else []
-    ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts]
+    # 人裁晚于包（包里还是机器旧字）：落字＝人裁＝book-text 现行字，文本一字不动——不算账不平，只列出来（Book 12-05，
+    # SJ 史記 15 册 6 格 sheldon 12-04 ref3 批）。落字或现行字与人裁不同的冲突照旧拦。
+    eq_ = same or (lambda p, q: p == q)
+    settled = [(a, cur, n, c) for a, cur, n, c in conflicts
+               if prot_new.get(a) and eq_(c, prot_new[a]) and eq_(cur, prot_new[a])]
+    if settled:
+        notes.append(f"新包旧字、人裁已在文本里 {len(settled)} 格（落字＝人裁＝现行，不改字，不算账不平）："
+                     + "、".join(f"{a} 包「{n}」→人裁「{c}」" for a, _cur, n, c in settled[:8]))
+    sk = {a for a, *_ in settled}
+    ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk]
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
     out_dir = Path(out_dir or tempfile.mkdtemp(prefix="swap-bt-"))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1455,10 +1464,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")
         dest = f"swap/{book}-1x" if one_x else "dev"
-        for i in range(6):                     # collect 多册并行时几册同时推 dev：被抢先就 rebase 再推
+        for i in range(14):                    # collect 多册（及按书并行的多个 job）同时推 dev：被抢先就 rebase 再推；12-05 殿本试跑 6 次仍被抢，加到 14 次
             if i:
-                time.sleep(2 + 3 * i * random.random())
+                time.sleep(min(2 + 3 * i * random.random(), 25))
             if dest == "dev":
+                # 云端 book-text 是 depth-1 检出：只 pull --rebase 取不到共同祖先，会一直 rebase 失败、推送被拒（12-05 殿本试跑 6 次全败的嫌疑）；先把历史加深再 rebase
+                _git(wt, "fetch", "-q", "--depth", "200", "origin", "dev", check=False)
                 _git(wt, "pull", "-q", "--rebase", "origin", "dev", check=False)
             p = _run(["git", "push", "-q", "origin", f"HEAD:{'refs/heads/' + dest}"], wt)
             if p.returncode == 0:
