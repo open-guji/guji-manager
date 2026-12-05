@@ -104,12 +104,57 @@ def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
     return rows
 
 
-def u_handoff(old_char: dict, new_char: dict) -> tuple[str | None, list[int]]:
+#: 新包整页缺（现行有格、新包这页一格都没有）到这么多页就拦（GM2 12-05，史記 15 册导出只出 7/247 页）；
+#: 1–2 页只提示（重切后整页 0 正文是正常的，史記 19/20/21 拆叶修正）。应急放行 ``GUJI_ALLOW_PAGE_DROP=1``。
+PAGE_DROP_BLOCK = 3
+
+
+def dropped_pages(old_char: dict, new_char: dict, skip: set[int] | frozenset = frozenset()) -> list[int]:
+    """现行（book-text）有格、新包这页一格都没有的页（``skip``＝册配置 text_skip_pages，本就不出正文，不算）。"""
+    def pages(ch: dict) -> set[int]:
+        out = set()
+        for pg in ch.get("pages") or []:
+            if any(col.get("cells") for col in pg.get("columns") or []):
+                try:
+                    out.add(int(pg.get("page")))
+                except (TypeError, ValueError):
+                    pass
+        return out
+    return sorted(pages(old_char or {}) - pages(new_char or {}) - set(skip))
+
+
+def page_drop_block(old_char: dict, new_char: dict, book: str | None = None) -> str | None:
+    """新包整页缺 ≥ ``PAGE_DROP_BLOCK`` 页 → 拦截原因（导出不全：产物目录读漏、缺页没跑等）；否则 None（缺 1–2 页打提示）。
+    不拦就会把这些页的旧 u 全补记 gone（退役不复用）、人裁账对不上。"""
+    skip: set[int] = set()
+    if book:
+        try:
+            from ..text_skip import skip_pages
+            skip = set(skip_pages(book))
+        except SystemExit:
+            raise
+        except Exception:  # noqa: BLE001 —— 读不到册配置：没有可跳的页
+            skip = set()
+    miss = dropped_pages(old_char, new_char, skip)
+    if not miss:
+        return None
+    if len(miss) < PAGE_DROP_BLOCK or os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1":
+        print(f"   ⚠ 新包整页没有格、现行有：{len(miss)} 页 {miss[:10]}（这些页的旧 u 补记 gone）", file=sys.stderr)
+        return None
+    return (f"新包整页缺 {len(miss)} 页（现行有格、新包这页一格都没有：{miss[:10]}{'…' if len(miss) > 10 else ''}）——"
+            f"导出不全，多半是产物读漏（char_decide/ 与 seed_admit/ 并存要 manager ≥ 本版按页并认）或缺页没跑；"
+            f"落了会把这些页的旧 u 全补记 gone、人裁账对不上。查清再落；确要删页设 GUJI_ALLOW_PAGE_DROP=1")
+
+
+def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[str | None, list[int]]:
     """换包前核 u 交接（11-26 殿本 vol03／vol05 换包撞车）：
     - 旧版（book-text 现行）带 u、新包有格没 u → 返回拦截原因：新包导出时没找到字格身份账（或用了 --no-uid），
       这时 ``cell_table`` 会退回框配对、标点专名的 u 全对不上 char，bump 才报「u=1 在 char 里没有」；
     - 旧版有、新包没有、新包 ``u_retired`` 也没登记的 u → 记 ``{u, gone: true}`` 补进新包 ``u_retired``（就地改 new_char），
       与导出时给了 ``prev_char`` 的做法相同（不复用、continuity 不报）。返回 (拦截原因或 None, 补登的 u)。"""
+    why = page_drop_block(old_char, new_char, book)
+    if why:
+        return why, []
     oc, nc = _chars(old_char or {"pages": []}), _chars(new_char)
     if not any("u" in x for _, x in oc):
         return None, []
@@ -1289,7 +1334,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         dropped = drop_manual_blank(new_char, None, manual)
         if dropped:
             print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
-    u_block, u_gone = u_handoff(old_char, new_char)
+    u_block, u_gone = u_handoff(old_char, new_char, book)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
     if u_gone:
