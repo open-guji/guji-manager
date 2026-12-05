@@ -4,6 +4,7 @@
 S01／S02 的判据（review/reasons.py）只看「参校本对不上」，不看切得好不好，这些页多半是切对了、参校对位缺。
 所以闸不能一律挡：对每个命中 S01／S02 的页（列），再看**切分证据**：
 
+- 空位格（列尾空白、框内只有版框线墨，seed_admit 记 `context_blank_cell`）算好证据；整段都是空位格的页列判「空位格·非切分」（落字问题，见 #1671 空位格填 □，不是切分）；
 - 好证据（每格）：机器字＝库首位且库首位分 ≥ `--top-score`（缺省 0.96）、没有 frag／bleed／seg_kind 旗；
 - 页（列）里好证据格占比 ≥ `--ok-share`（缺省 0.8）→ **对位缺·切分无恙**（对位问题：钉整理本页或标 `dzg:null`，不是切分问题，不挡）；
 - 否则 → **疑切分**（挡；报告模式只列出，`--block` 才退出 3）。
@@ -22,7 +23,17 @@ TOP_SCORE = 0.96
 OK_SHARE = 0.8
 
 
+BLANK_DOUBT = "context_blank_cell"
+
+
+def is_blank_seat(c: RS.Cell) -> bool:
+    """空位格：列尾空白，框内只有版框线墨（seed_admit 记 `context_blank_cell`）。不是切分问题，库首位分低、认成乱字都正常。"""
+    return BLANK_DOUBT in (c.doubts or [])
+
+
 def cell_ok(c: RS.Cell, top_score: float = TOP_SCORE) -> bool:
+    if is_blank_seat(c):
+        return True
     if c.frag or c.bleed or c.seg_kind:
         return False
     if not c.cands:
@@ -45,9 +56,10 @@ def evaluate(cells: dict[str, RS.Cell], top_score: float = TOP_SCORE, ok_share: 
     out = []
     for (kind, key), cs in sorted(groups.items()):
         ok = sum(cell_ok(c, top_score) for c in cs)
+        nb = sum(is_blank_seat(c) for c in cs)
         share = ok / len(cs)
-        out.append({"kind": kind, "key": key, "n": len(cs), "n_ok": ok, "share": round(share, 3),
-                    "verdict": "对位缺·切分无恙" if share >= ok_share else "疑切分",
+        out.append({"kind": kind, "key": key, "n": len(cs), "n_ok": ok, "n_blank": nb, "share": round(share, 3),
+                    "verdict": "空位格·非切分" if nb == len(cs) else "对位缺·切分无恙" if share >= ok_share else "疑切分",
                     "cells": [c.id for c in cs]})
     return out
 
