@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM4，总管批）：collect-all 的 GUJI_COLLECT_SKIP_VOLS 加殿本 1.x 册 01/02/03/05——1.x 收单推 swap/<书>-1x 分支无人开 PR，每轮被陈旧分支挡住（册01 12-05）；这几册网站票只走 land-web。
 - PATCH（12-05，GM2，MJ 问脉经 02.yaml／2.yaml 并存）：uid 认册段时**先认 yaml aliases**（同 cv 读事件换名：旧名册 yaml 还在也换，#1884 原先是现名优先）；`guji uid migrate-plan --old-name <老册名>` 把老册名格号的人裁当本册的配 u，但只配「账上这格某一版的字＝人裁字」的，其余进清单、留在老册名下；不改册 yaml、不影响 cv 读法。脉经册 2 `--old-name 02` 演练：462 格里 401 可配、61 不配。
 - PATCH（12-05，GM4，ZM 同意）：collect-all 把殿本移出 COLLECT_EXCLUDE（现为空）：定时轮含殿本，每册开收前查 ZM 写库锁并避 :16–:21／:46–:51 窗口，跳过键 38:66:5:-1／38:66:5:6b；试跑册 01/03/05/18/19/20/28/38 均 synced。
 - PATCH（12-05，GM2，CV2 核 051:39:7 误拦）：`seg align-gate` 把空位格（seed_admit `context_blank_cell`，列尾空白只有版框线墨）算好证据，整段都是空位格的页列判「空位格·非切分」。
