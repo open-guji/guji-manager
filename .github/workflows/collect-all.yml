@@ -143,26 +143,8 @@ jobs:
           pip install -e guji-manager -e "open-guji-cv"
           python -c "import scipy, cv2"
       # 殿本（96mid1ogzk）收单条件（ZM 12-05）：①只写网站人裁（collect 本来只落网站票→level=human 人裁，不写 AI 裁定、不挂不撤待审）；
-      # ②开跑前查 ai-team domain/殿本/写库锁.md，有「状态：锁定」就跳过殿本；③ZM 每小时 :16–:21、:46–:51 写库，殿本别在这两段开跑（开跑前等到窗口外）。
-      - name: 殿本：查写库锁、避开 ZM 写库窗口
-        if: matrix.book == '96mid1ogzk'
-        env:
-          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
-        run: |
-          set +e
-          out=$(gh api "repos/open-guji-core/ai-team/contents/domain/殿本/写库锁.md" --jq .content 2>&1); rc=$?
-          if [ $rc -eq 0 ]; then
-            if printf '%s' "$out" | base64 -d 2>/dev/null | grep -q '^状态[:：] *锁定'; then
-              echo "::notice::殿本写库锁已锁定，本轮跳过殿本"; echo "SKIP_DIAN=1" >> "$GITHUB_ENV"; exit 0
-            fi
-          elif ! printf '%s' "$out" | grep -q "Not Found\|404"; then
-            echo "::warning::读不到写库锁（$out），保守起见本轮跳过殿本"; echo "SKIP_DIAN=1" >> "$GITHUB_ENV"; exit 0
-          fi
-          # 等到不在 :16–:21 / :46–:51
-          for i in $(seq 1 12); do
-            m=$(date -u +%M | sed 's/^0//'); m=${m:-0}
-            if { [ "$m" -ge 16 ] && [ "$m" -le 21 ]; } || { [ "$m" -ge 46 ] && [ "$m" -le 51 ]; }; then sleep 60; else break; fi
-          done
+      # ②每册开收前现读 ai-team domain/殿本/写库锁.md（「状态：锁定，至 HH:MM」未过期就跳过这册，票留游标欠收）；
+      # ③ZM 每小时 :16–:21、:46–:51 写库，每册开收前也避开这两段。逐册闸见 scripts/vol_gate.py（-j 1 串行时生效）。
       - name: 收单
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
@@ -172,6 +154,8 @@ jobs:
           GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
           GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
+          GUJI_COLLECT_VOL_GATE: ${{ matrix.book == '96mid1ogzk' && format('python {0}/guji-manager/scripts/vol_gate.py', github.workspace) || '' }}
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
           COLLECT_EXCLUDE: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
           COLLECT_RESET_WS: ${{ (inputs.reset_ws && inputs.only != '') && matrix.book || '' }}

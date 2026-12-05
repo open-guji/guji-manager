@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-- PATCH（12-05，GM4，ZM/CV0 要）：collect-all 殿本收单条件——开跑前读 ai-team 写库锁.md（「状态：锁定」或读不到就跳过殿本）、不在 ZM 写库窗口 :16–:21／:46–:51 开跑；殿本 38 册移出 GUJI_COLLECT_SKIP_VOLS（ZM 已收尾）；殿本仍在 COLLECT_EXCLUDE，试跑干净后再移。
+- PATCH（12-05，GM4，ZM/CV0 要）：collect 加逐册闸 `GUJI_COLLECT_VOL_GATE`（串行时每册开收前跑命令，非 0 跳过该册、记 skipped、票留游标欠收）；collect-all 殿本接 `scripts/vol_gate.py`——每册现读 ai-team 写库锁.md（「状态：锁定，至 HH:MM」未过期跳过）并避开 ZM 写库窗口 :16–:21／:46–:51；殿本 38 册移出 GUJI_COLLECT_SKIP_VOLS；殿本仍在 COLLECT_EXCLUDE，试跑干净后再移。
 - PATCH（12-05，GM4）：book-text 推 dev 的重试从 6 次加到 14 次、单次等待上限 25 秒（按书并行 job 同时推 dev，12-05 殿本试跑 6 次仍被抢先，推送失败）。
 - PATCH（12-05，GM4，总管批）：collect-all 把全唐文移出 COLLECT_EXCLUDE（按书拆分后单独 job，试跑成功）；殿本继续排除，等 ZM 点头；全唐文 060 册继续 SKIP。
 
