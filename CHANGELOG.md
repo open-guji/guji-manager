@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM4，总管批）：vol_gate 全唐文也读写库锁 ai-team domain/全唐文/写库锁.md（格式同殿本「状态：锁定，至 HH:MM」），QTW 临时长窗口（如 15:06–15:44Z）靠它自动让出，不再手动取消 run。
 - PATCH（12-05，GM2，GM4 报）：`anchor-fill`（`u_anchor_fill`）本机没有这页产物包（取不到产物戳）时报「本机没有本页产物包，先 `guji products pack fetch <册> --to <根>` 或设 GUJI_PRODUCTS_DIR」，不再一律报「账里没有本页现行切分（先 guji uid sync）」误导去跑 uid sync；有戳但账没这行才报后者。
 - PATCH（12-05，GM4，总管批）：collect-all 的 GUJI_COLLECT_SKIP_VOLS 加殿本 1.x 册 01/02/03/05——1.x 收单推 swap/<书>-1x 分支无人开 PR，每轮被陈旧分支挡住（册01 12-05）；这几册网站票只走 land-web。
 - PATCH（12-05，GM2，MJ 问脉经 02.yaml／2.yaml 并存）：uid 认册段时**先认 yaml aliases**（同 cv 读事件换名：旧名册 yaml 还在也换，#1884 原先是现名优先）；`guji uid migrate-plan --old-name <老册名>` 把老册名格号的人裁当本册的配 u，但只配「账上这格某一版的字＝人裁字」的，其余进清单、留在老册名下；不改册 yaml、不影响 cv 读法。脉经册 2 `--old-name 02` 演练：462 格里 401 可配、61 不配。
