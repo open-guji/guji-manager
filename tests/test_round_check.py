@@ -381,3 +381,20 @@ def test_cell_rows_match_pending_stats_columns():
     assert [r["kind"] for r in rows] == ["body", "roster"]
     diagnose.signals(rows, None)                               # suggest 用的同一入口能吃
     assert RC.cell_rows("046", facts, None)[0]["pending_reason"] == "unknown"   # 原因码没算成
+
+
+def test_selfcheck_state_none_and_stale(monkeypatch, tmp_path):
+    from guji_manager import round_check as rc
+    import guji_manager._cv as _cvm
+    from open_guji_cv.clustering import glyph_selfcheck as G
+    db = tmp_path / "glyph.db"
+    monkeypatch.setattr(_cvm, "glyph_db_path", lambda: str(db), raising=False)
+    monkeypatch.setattr(G, "load_findings", lambda out=None: ({}, []))
+    assert rc.selfcheck_state()["state"] == "none"
+    db.write_bytes(b"")
+    monkeypatch.setattr(G, "load_findings", lambda out=None: ({"db_fp": "k1:1:old", "created_at": "t"}, []))
+    monkeypatch.setattr(G, "library_rows", lambda p: {})
+    monkeypatch.setattr(G, "_fingerprint", lambda lib: "k1:0:new")
+    assert rc.selfcheck_state()["state"] == "stale"
+    monkeypatch.setattr(G, "_fingerprint", lambda lib: "k1:1:old")
+    assert rc.selfcheck_state()["state"] == "fresh"

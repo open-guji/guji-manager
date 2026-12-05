@@ -112,11 +112,14 @@ def ws_of(db, text_id: str) -> str:
 
 def event_votes(db, ws: str, batches: list[str]) -> list[dict]:
     """``--from-batch``：已在库的人裁事件（confirm、level=human、带 u、有 shape）当作「已落事件的票」，只核 book-text 补落字。"""
-    rows = q(db, f"SELECT id, book, u, ts, json_extract(payload, '$.shape') AS shape, target FROM events WHERE ws = ? "
+    rows = q(db, f"SELECT id, book, u, ts, json_extract(payload, '$.shape') AS shape, json_extract(payload, '$.by') AS by_, target FROM events WHERE ws = ? "
                  f"AND kind = 'confirm' AND level = 'human' AND batch IN ({','.join('?' * len(batches))})", [ws, *batches])
     out = []
     for r in rows:
         if r["u"] is None or not r["shape"]:
+            continue
+        by = str(r.get("by_") or "")
+        if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             continue
         key = str((json.loads(r["target"]) if isinstance(r["target"], str) else r["target"] or {}).get("key") or "")
         out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"],

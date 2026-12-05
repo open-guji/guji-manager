@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -644,10 +645,14 @@ def _mark_state(mark: Path) -> str:
         return "dead"
     try:
         os.kill(pid, 0)
-    except (ProcessLookupError, OverflowError):
+    except OverflowError:
         return "dead"
-    except PermissionError:
-        return "alive"
+    except OSError as e:          # Windows 对不存在的 pid 抛 OSError(EINVAL)，不是 ProcessLookupError
+        if e.errno in (errno.ESRCH, errno.EINVAL):
+            return "dead"
+        if e.errno in (errno.EPERM, errno.EACCES):
+            return "alive"        # 进程在，只是没权限发信号
+        return "alive"            # 判不了就当活着：宁可不清也不踩别人的副本
     return "alive"
 
 

@@ -82,7 +82,9 @@ def test_human_by_u_keys_by_vol(monkeypatch):
 def test_event_votes(monkeypatch):
     rows = [{"id": "e1", "book": "82", "u": 10641, "ts": "2026-12-03T04:17:10Z", "shape": "吕",
              "target": '{"key": "82:65:8:7"}'},
-            {"id": "e2", "book": "82", "u": None, "ts": "2026-12-03T04:17:10Z", "shape": "吕", "target": "{}"}]
+            {"id": "e2", "book": "82", "u": None, "ts": "2026-12-03T04:17:10Z", "shape": "吕", "target": "{}"},
+            {"id": "e3", "book": "82", "u": 7, "ts": "2026-12-03T04:17:10Z", "shape": "垂", "by_": "anon:SJ-ref2-1130",
+             "target": '{"key": "82:1:1:1"}'}]
     monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
     (v,) = L.event_votes(None, "ws", ["b"])
     assert (v["vol"], v["a"], v["u"], v["char"], v["_no_event"]) == ("82", "65:8:7", 10641, "吕", True)

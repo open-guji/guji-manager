@@ -5,6 +5,13 @@
 ## [未发版]
 
 - PATCH（12-05，GM2，MJ 问脉经 02.yaml／2.yaml 并存）：uid 认册段时**先认 yaml aliases**（同 cv 读事件换名：旧名册 yaml 还在也换，#1884 原先是现名优先）；`guji uid migrate-plan --old-name <老册名>` 把老册名格号的人裁当本册的配 u，但只配「账上这格某一版的字＝人裁字」的，其余进清单、留在老册名下；不改册 yaml、不影响 cv 读法。脉经册 2 `--old-name 02` 演练：462 格里 401 可配、61 不配。
+- PATCH（12-05，GM4，ZM 同意）：collect-all 把殿本移出 COLLECT_EXCLUDE（现为空）：定时轮含殿本，每册开收前查 ZM 写库锁并避 :16–:21／:46–:51 窗口，跳过键 38:66:5:-1／38:66:5:6b；试跑册 01/03/05/18/19/20/28/38 均 synced。
+- PATCH（12-05，GM2，CV2 核 051:39:7 误拦）：`seg align-gate` 把空位格（seed_admit `context_blank_cell`，列尾空白只有版框线墨）算好证据，整段都是空位格的页列判「空位格·非切分」。
+- PATCH（12-05，GM2，CV2 核 053:76 误拦）：`seg align-gate` 缺省改读各册 ★main 包（不给 `--products` 时按 `-w`／GUJI_WORKSPACE 取包到临时目录）；`--pack <标签>` 才读老包（一次一册，复现用）。
+- PATCH（12-05，GM2，Book 全唐文人审规律前移③）：round-check 摘要加 `glyph_selfcheck`（none／fresh／stale／unknown，比体检 summary.json 的 db_fp 与当前库指纹），没做过或早于最近入库时结论行尾提示「库自检…」；只提示不挡。wiki 迭代流程（2b 加 align-gate 一条、2c／2d 前加库自检顺序）、出v0.1 顺序加第 0 步。
+- PATCH（12-05，GM4，ZM 要）：collect-all 殿本跳过键加 38:66:5:6b（旧切分格，重切后在 5:7b u40930）。
+- PATCH（12-05，GM2，Book 全唐文人审规律前移①）：新增 `guji pipeline seg align-gate <册…>`（`seg_align_gate.py`）：对命中 seg_page_unaligned／seg_col_unaligned 的页列再看切分证据（机器字＝库首位且分≥0.96、无 frag／bleed／seg_kind；页内占比≥0.8），分「对位缺·切分无恙」与「疑切分」。缺省只报告不挡，`--block` 才对疑切分退出 3；纯读，不改任何产物，不影响现有命令。
+- PATCH（12-05，GM3）：文意判字提示词（`tools/dianjiao/prompt_wenyi.md`、`prompt_A.md`）加三条：干支搭配校验（癸巳不是癸己、地支序列用巳、邻近己丑己巳不带偏）、人名号里的己已巳无可核信息写 low 留待审、几票一致不等于正确。来自全唐文己已巳 49 格对金标 6 错（ai-team domain/GM/GM3/己已巳多数票错6格-原因分析-1205.md）。版本名不动（仍 wy-1／ctx-m1，不自造）。
 - PATCH（12-05，GM4，总管批）：逐册闸 `vol_gate.py` 加全唐文——每册开收前避开 QTW 写库窗口 :45–:05（无锁文件）；collect-all 全唐文 job 也接上。
 - PATCH（12-05，CV3，Book 反馈清单 B5）：库文一致加 `key_drift` 类——库图与现格字块墨点交并比 < `DRIFT_IOU`(0.25) 判键漂，只报不动库，先于字体模板判定；取不到现格图时不查（同旧）。阈值待用 Book 的 46 格校。
 - PATCH（12-05，GM4，QTW 通知）：collect-all 的 GUJI_COLLECT_SKIP_VOLS 清空（全唐文 060 册 QTW 已解冻；殿本 38 此前已移出）。
