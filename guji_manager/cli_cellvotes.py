@@ -654,6 +654,12 @@ def cmd_write(args) -> None:
         os.environ["GUJI_PRODUCTS_DIR"] = meta["products_root"]
         _print(f"产物根：出单版包 {meta.get('pack')}（{meta['products_root']}）")
     rows = [json.loads(line) for line in (out / "drafts.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    skip = {k.strip() for k in os.environ.get("GUJI_CELLVOTES_SKIP_KEYS", "").split(",") if k.strip()}
+    if skip:                                 # 临时跳过个别格（旧切分下的插入格票等，账里没有这一格会让整批写不进）；只丢这几张，其余照写
+        kept = [r for r in rows if not any(str(r.get("id", "")) == k or str(r.get("id", "")).endswith(":" + k) for k in skip)]
+        if len(kept) != len(rows):
+            _print(f"（GUJI_CELLVOTES_SKIP_KEYS：跳过 {len(rows) - len(kept)} 格：{'、'.join(sorted(skip))}）")
+        rows = kept
     if not rows:
         _print("没有可写的格")
         return
