@@ -4,6 +4,12 @@
 
 ## [未发版]
 
+## [0.7.95] - 2026-12-05
+
+- 从 dev 2d5dbea4 切（#1852 pending-stats 文意待审／多数票两栏；#1853 文意多数票写入器；#1854 collect --max-books；#1855 多数键透传待审卡；#1856 cellvotes 补描述卡；#1857 bench corpus_book；#1858 collect-all 按书并行；#1859 PUA 候选单）。
+- PATCH（12-05，GM4，用户批混用字组 v3 第 10 节）：新增 `guji_manager/feedback/majority.py`（`python -m guji_manager.feedback.majority`）：文意多数票写入器，默认干跑、`--apply` 才写、不推库。入档条件：组在授权名单（现只有 jys）、≥3 次独立判断且 ≥2/3 同字（码位不折叠）、有人裁或 AI 钉的格不盖；事件 `kind=confirm`、step char_decide，payload `release=majority／admit_ok=false／low_conf=true／group／votes`，level=ai、channel=llm、不写 source。
+- PATCH（12-05，GM4）：待审卡 `ai` 块透传 ai_notes 的文意多数键 `release／low_conf／group／votes／basis`（`dian_trace._ai_block`，键名同事件 payload，GM3 定）；`notes_merge` 按 ai 整块换，不用另改。
+
 - PATCH（12-05，GM4，CV0／总管批）：collect-all workflow 按书拆并行 job（plan 列书，matrix 每书一个 job、一个 runner，fail-fast 关）；并发组按书；跨轮缓存键改 `collect-all-v2-<书ID>-<run_id>`（不带 CV_TAG）；只改 workflow，不动代码。COLLECT_EXCLUDE 里的殿本、全唐文待手动试跑通过后移出。
 - PATCH（12-05，GM4，PUA 流程）：新增只读脚本 `tools/pua_candidates.py <book-text 仓根> [输出tsv]`：扫 book-text `Book/` 的认不出格（`unk`），分「缺描述／可候选／矛盾:c非□带unk／无标记□」输出候选单并打印分类计数；不写库、不改 book-text，供 collect-all 每轮报告引用。
 
