@@ -5,6 +5,8 @@
 ## [未发版]
 
 - PATCH（12-05，Book 要求）：去掉 12-03 留的步前缀兼容层 `LEGACY_PREFIX`：`guji pipeline uid／events／bench／eval／exp／perf／check／gold／review-pages／pending-stats` 不再能跑，直接写 `guji <命令>`（`pending-stats` 写 `guji feedback pending-stats`）。guji-agent 里的旧写法已改（guji-agent#119）。
+- PATCH（12-05，GM4，ZM 要）：collect-all 殿本 job 设 `GUJI_CELLVOTES_SKIP_KEYS=38:66:5:-1`（旧切分插入格票，ZM 处理后删）。
+- PATCH（12-05，GM4，ZM 要）：`cellvotes write` 认环境变量 `GUJI_CELLVOTES_SKIP_KEYS`（逗号分隔格号），只丢这几张票、其余照写；殿本册38 的旧切分插入格票 38:66:5:-1 账里没有，原先让整批写不进。
 - PATCH（12-05，GM3，混用字组 v3 第 5.1 节，Book 批）：放行 A 档表按 cv 混用字组登记表派生——`collect.context_pairs(book, series)` 在缺省表＋书表之上，加本书 `wenyi_kind=mixed` 的组（如文渊阁戍戌）、**减**本书 partial 组（如全唐文日曰，覆盖在 cv wenyi.json）；书 id 经 `WENYI_BOOK_NAMES`（全唐文、史記）或环境变量 `GUJI_WENYI_BOOK`／`GUJI_WENYI_SERIES` 对到登记表书名，取不到名只用全书通用组；`admit_gate`／收单／`glyph_audit_ai` 把书传进来；`GUJI_CONTEXT_PAIRS` 整表覆盖时不叠登记表；cv 读不到时退回缺省表。千干从缺省表去掉（Book 12-05 定走 G 档，不再 A 档；已落的不动，退回走 ruling_void）。测试 `tests/test_context_pairs_derive.py`。
 - PATCH（12-05，GM4）：push-fail 诊断再加跟踪分支／FETCH_HEAD／父提交／推送地址／push 报错开头（殿本册01 仍败：rebase 后只领先 1 提交却被拒）。
 - PATCH（12-05，Book 要求，文档）：`doc/参考/待审原因/` 删一次性分析脚本（group_conflict／ref_lacuna／occluded_with_ref／variant_pair）与「第6轮库相关梳理」报告，断链改纯文字；规范页、各原因 README、金标 tsv、图保留。

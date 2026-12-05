@@ -1,0 +1,81 @@
+"""多数票对人裁金标（只读）：把多数票的结果（`majority.plan` 能入档的格）与中心库里同格 level=human 的落定事件按（册, u）对，数对上几格、错几格。
+
+满 30 格 0 错才放开多数票（Book 12-05 建议，待用户定）。**只读，不写库、不写文件**（除 --out 的对照表）。
+用法：python -m guji_manager.feedback.majority_gold <trials.jsonl> [--ws 工作区id] [--out 对照.tsv]
+trials.jsonl 同 `feedback.majority` 的输入（一格一行 {book,cell,u,group,trials:[…]}，book 是册号如 033；中心库里按 `--text` 找）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .levels import event_level
+from .majority import GROUPS, decide
+
+
+def compare(rows: list[dict], human: dict[tuple, str], groups=None) -> dict:
+    """human：(册, u) → 人裁字。→ {match, wrong, no_gold, no_majority, detail}。"""
+    groups = GROUPS if groups is None else groups
+    out = {"match": 0, "wrong": 0, "no_gold": 0, "no_majority": 0, "detail": []}
+    for r in rows:
+        ch, votes, why = decide(r.get("trials") or [])
+        g = groups.get(r.get("group"), "")
+        key = (r["book"], r["u"])
+        if ch is None or ch not in g:
+            out["no_majority"] += 1
+            out["detail"].append((key, r.get("cell"), "无多数", why or "多数字不在组内", ""))
+            continue
+        h = human.get(key)
+        if h is None:
+            out["no_gold"] += 1
+            out["detail"].append((key, r.get("cell"), ch, "无人裁", ""))
+        elif h == ch:
+            out["match"] += 1
+            out["detail"].append((key, r.get("cell"), ch, "对", h))
+        else:
+            out["wrong"] += 1
+            out["detail"].append((key, r.get("cell"), ch, "错", h))
+    return out
+
+
+def load_human(conn, ws: str, text: str, rows: list[dict]) -> dict[tuple, str]:
+    """（册, u）→ 最新 level=human 的落定字（payload.shape）。只读库。"""
+    from ..u_stamp import current_cell  # noqa: F401  (保证账可用)
+    us = sorted({r["u"] for r in rows})
+    out: dict[tuple, tuple] = {}
+    for i in range(0, len(us), 400):
+        q = ("SELECT id, ts, u, json_extract(target,'$.key'), json_extract(payload,'$.shape'), kind, actor, batch, level, "
+             "json_extract(payload,'$.level') FROM events WHERE ws=? AND stream='events' AND kind='confirm' "
+             "AND u IN (SELECT value FROM json_each(?)) AND json_extract(payload,'$.v')='confirm'")
+        for eid, ts, u, key, shape, kind, actor, batch, lv, plv in conn.execute(q, (ws, json.dumps(us[i:i + 400]))).fetchall():
+            e = {"kind": kind, "actor": actor, "batch": batch, "payload": {"level": plv or lv}}
+            if event_level(e) != "human" or not shape:
+                continue
+            book = str(key).split(":", 1)[0].zfill(3)
+            if (book, u) not in out or (ts, eid) > out[(book, u)][0]:
+                out[(book, u)] = ((ts, eid), shape)
+    return {k: v[1] for k, v in out.items()}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("input")
+    ap.add_argument("--ws", default="995ejelvk0")
+    ap.add_argument("--out")
+    a = ap.parse_args(argv)
+    rows = [json.loads(x) for x in Path(a.input).read_text(encoding="utf-8").splitlines() if x.strip()]
+    from .. import dbconfig
+    from ..datastore.connect import connect
+    dbconfig.apply_env()
+    human = load_human(connect(), a.ws, "", rows)
+    res = compare(rows, human)
+    print(f"{len(rows)} 格：对上 {res['match']}，错 {res['wrong']}，无人裁 {res['no_gold']}，无多数 {res['no_majority']}（金标样本 {res['match'] + res['wrong']}，满 30 格 0 错才放开）")
+    if a.out:
+        Path(a.out).write_text("\n".join("\t".join(map(str, (k[0], k[1], *d[1:]))) for d in res["detail"] for k in [d[0]]) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
