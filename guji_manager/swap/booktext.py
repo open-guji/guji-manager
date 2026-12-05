@@ -1464,6 +1464,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")
         dest = f"swap/{book}-1x" if one_x else "dev"
+        rb_err = ""
         for i in range(14):                    # collect 多册（及按书并行的多个 job）同时推 dev：被抢先就 rebase 再推；12-05 殿本试跑 6 次仍被抢，加到 14 次
             if i:
                 time.sleep(min(2 + 3 * i * random.random(), 25))
@@ -1473,13 +1474,14 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 # --autostash：工作区里别的册／别的文件有未提交改动时，裸 pull --rebase 会直接拒绝，之后一直被推送拒（殿本册01 12-05 03:36 又败，嫌疑）
                 rb = subprocess.run(["git", "-C", str(wt), "pull", "-q", "--rebase", "--autostash", "origin", "dev"], capture_output=True, text=True)
                 if rb.returncode:
+                    rb_err = scrub((rb.stderr or rb.stdout).strip()[-200:])
                     print(f"  ⚠ book-text 推送前 rebase 失败（第 {i + 1} 次）：{scrub((rb.stderr or rb.stdout).strip()[-300:])}", flush=True)
                     subprocess.run(["git", "-C", str(wt), "rebase", "--abort"], capture_output=True, text=True)
             p = _run(["git", "push", "-q", "origin", f"HEAD:{'refs/heads/' + dest}"], wt)
             if p.returncode == 0:
                 break
         else:
-            return {"status": "push-fail", "why": p.stderr.strip()[-200:], **r}
+            return {"status": "push-fail", "why": (f"rebase：{rb_err} ｜ " if rb_err else "") + p.stderr.strip()[-200:], **r}
         out = {"status": "pr-needed" if one_x else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), **r}
         if one_x and open_pr_:
             out["pr"] = open_pr(wt, dest, f"{book} 换包（1.x）：格号变动按格级对照表落 book-text（patch）", "\n".join(body) + "\n\n" + "\n".join(records))

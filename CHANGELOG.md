@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，GM4）：book-text push-fail 的 why 带上最后一次 rebase 失败原因（台账 json 里能直接看到，不用翻日志）。
 ## [0.7.99] - 测试中
 
 - 从 dev cbd82ba0 切（Book 反馈清单 A 段第一批 #1888；uid 认册名别名 #1884；#1878 后 GM4 book-text 推 dev rebase 修；#1886 land-web 切分档票）。配 cv v0.10.32 用。
