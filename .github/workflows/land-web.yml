@@ -1,7 +1,7 @@
 name: land-web
 # 网站待审票快道定时轮（GM4 12-05）：会员改字票 → 只带 u 锚的人裁事件 → book-text dev，几分钟一轮。
 # 一个 job 循环约 5.5 小时（scripts/land_web_loop.py），末步再派一趟自己接力；不用 GitHub schedule（本仓实测延迟 7–14 小时）。
-# 停：手动 cancel 当前 run，并在派下一趟前把 env LAND_WEB_RELAY 改成 "0"（或删本文件）。不发站（同收单口径）。
+# 停：手动 cancel 当前 run（取消或轮崩了都不再接力），或把 env LAND_WEB_RELAY 改成 "0"。不发站（同收单口径）。
 on:
   workflow_dispatch:
     inputs:
@@ -67,7 +67,7 @@ jobs:
           [ -n "$BOOKS" ] && args+=(--books "$BOOKS")
           python guji-manager/scripts/land_web_loop.py "${args[@]}"
       - name: 接力
-        if: always() && env.LAND_WEB_RELAY == '1' && (inputs.relay || github.event_name != 'workflow_dispatch') && !cancelled()
+        if: success() && env.LAND_WEB_RELAY == '1' && inputs.relay != false
         env:
           GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
         run: |
