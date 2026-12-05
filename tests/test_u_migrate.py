@@ -311,3 +311,19 @@ def test_prefix_books_by_book_yaml(tmp_path):
     assert M.canon_key("02:3:2:1", pmap) == "02:3:2:1"
     assert M.canon_key("bxgb:3:2:1", pmap) == "3:3:2:1"
     assert M.prefix_books(["01"], []) == {"01": "01"}             # 没有 books 表原样
+    (bd / "2.yaml").write_text('id: "2"\naliases: ["02"]\n', encoding="utf-8")   # 旧名册 yaml 还在、新册写了 aliases：认新册（同 cv）
+    assert M.prefix_books(["02"], M.books_table(tmp_path / "feedback")) == {"02": "2"}
+
+
+def test_old_name_gate_keeps_only_same_char():
+    """migrate-plan --old-name：老册名人裁只配「账上某版同字」的，其余进清单（脉经 02→2，12-05）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import u_migrate as M
+    led = NS(lines=[{"page": 3, "map": {"2:3:1:1": 1, "2:3:1:2": 2, "2:3:1:3": 3}, "chars": {"2:3:1:1": "甲", "2:3:1:2": "乙"}}])
+    ev = lambda k, sh: NS(target=NS(key=k), payload={"shape": sh})          # noqa: E731
+    hum_ev = {"a": ev("02:3:1:1", "甲"), "b": ev("02:3:1:2", "丙"), "c": ev("02:3:1:3", "丁"), "d": ev("2:3:1:3", "丁")}
+    res = {"human": [{"id": i, "cell": "2:3:1:" + str(n), "u": n, "how": "各版同格"} for i, n in (("a", 1), ("b", 2), ("c", 3), ("d", 3))],
+           "清单": [], "守恒": {"human": {"迁前": 4, "迁出": 4, "没迁": 0}}}
+    assert M.old_name_gate(led, res, hum_ev, ["02"]) == 2
+    assert [x["id"] for x in res["human"]] == ["a", "d"]                    # 非老册名的 d 不受影响
+    assert res["守恒"]["human"] == {"迁前": 4, "迁出": 2, "没迁": 2} and len(res["清单"]) == 2
