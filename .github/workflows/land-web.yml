@@ -1,0 +1,75 @@
+name: land-web
+# 网站待审票快道定时轮（GM4 12-05）：会员改字票 → 只带 u 锚的人裁事件 → book-text dev，几分钟一轮。
+# 一个 job 循环约 5.5 小时（scripts/land_web_loop.py），末步再派一趟自己接力；不用 GitHub schedule（本仓实测延迟 7–14 小时）。
+# 停：手动 cancel 当前 run，并在派下一趟前把 env LAND_WEB_RELAY 改成 "0"（或删本文件）。不发站（同收单口径）。
+on:
+  workflow_dispatch:
+    inputs:
+      books:
+        description: "只轮这些书 ID（逗号分隔；空＝全部 5 本）"
+        default: ""
+      minutes:
+        description: "这趟跑多久（分钟）"
+        default: "330"
+      relay:
+        description: "跑完再派一趟自己"
+        type: boolean
+        default: true
+
+env:
+  CV_TAG: v0.10.33
+  GUJI_ACTOR: GM4
+  GUJI_DATA_URL: https://data.open-guji.com
+  # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
+  LAND_WEB_SKIP_VOLS: "995ejelvk0:060"
+  LAND_WEB_RELAY: "1"
+
+concurrency:
+  group: land-web
+  cancel-in-progress: false
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: guji-manager
+      - uses: actions/checkout@v4
+        with:
+          repository: open-guji/open-guji-cv
+          ref: ${{ env.CV_TAG }}
+          path: open-guji-cv
+          token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装依赖
+        run: pip install -e guji-manager -e "open-guji-cv"
+      - name: 轮
+        env:
+          GUJI_DATA_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
+          GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          BOOKS: ${{ inputs.books }}
+          MINUTES: ${{ inputs.minutes || '330' }}
+        run: |
+          # book-text 部分克隆／推 dev 的令牌只放环境变量，不写进 .git/config
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_FULL" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth"
+          git config --global user.name "GM4 land-web"
+          git config --global user.email "gm4-land-web@users.noreply.github.com"
+          args=(--minutes "$MINUTES")
+          [ -n "$BOOKS" ] && args+=(--books "$BOOKS")
+          python guji-manager/scripts/land_web_loop.py "${args[@]}"
+      - name: 接力
+        if: always() && env.LAND_WEB_RELAY == '1' && (inputs.relay || github.event_name != 'workflow_dispatch') && !cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+        run: |
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/land-web.yml/dispatches" \
+            -f ref="${{ github.ref_name }}" -f "inputs[books]=${{ inputs.books }}" -f "inputs[minutes]=${{ inputs.minutes || '330' }}"
