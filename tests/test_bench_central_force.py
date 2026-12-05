@@ -51,7 +51,9 @@ def test_killed_pull_leaves_marker_and_next_start_cleans(monkeypatch, tmp_path, 
     bd = dh / "main" / "x"
     (bd / "books").mkdir(parents=True)
     (bd / "books" / "half.yaml").write_text("x")
-    (dh / ".pulling-main-x").write_text("123")
+    dead = subprocess.Popen(["true"])                      # 已退出的进程号：写死 123 在 CI 上可能正好是活进程（判 alive 不清）
+    dead.wait()
+    (dh / ".pulling-main-x").write_text(str(dead.pid))
     _setup(monkeypatch, tmp_path, lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
     info = {}
     R.central(tmp_path / "ws", dh, glyph=False, info=info)
