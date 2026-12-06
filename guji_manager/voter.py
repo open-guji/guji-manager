@@ -44,13 +44,14 @@ OWNER_MEMBER_CODES: frozenset[str] = frozenset({"KPMPK8HK"})
 OWNER_ANON_IDS: frozenset[str] = frozenset({"010088dcf43c462b"})
 
 
+#: 用户本人的 ``payload.by`` 写法（精确匹配，GM2 12-06：不做子串匹配；匿名号比完整 16 位）。
+OWNER_BYS: frozenset[str] = frozenset({"sheldon", "anon:sheldon"} | {f"member:{c}" for c in OWNER_MEMBER_CODES}
+                                      | {f"anon:{a}" for a in OWNER_ANON_IDS})
+
+
 def is_owner_by(by) -> bool:
-    """裁定事件 ``payload.by`` 是不是用户本人：含 sheldon、本人匿名号，或 ``member:<本人会员号>``。"""
-    b = str(by or "")
-    low = b.lower()
-    if "sheldon" in low or any(a[:8] in low for a in OWNER_ANON_IDS):
-        return True
-    return b.startswith("member:") and b[len("member:"):] in OWNER_MEMBER_CODES
+    """裁定事件 ``payload.by`` 是不是用户本人：精确等于 ``OWNER_BYS`` 之一。"""
+    return str(by or "").strip() in OWNER_BYS
 
 
 def voter_ident(v: dict) -> str:

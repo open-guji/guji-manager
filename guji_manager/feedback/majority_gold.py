@@ -18,7 +18,7 @@ from .majority import GROUPS, decide
 
 def source_class(by, reviewer=None) -> str:
     """人裁来源分列（Book 12-05 起；12-06 更正口径，见 ai-team domain/GM/Book/最新口径.md）：
-    用户本人（``voter.is_owner_by``：by 含 sheldon、本人匿名号 010088dc…、本人会员号 member:KPMPK8HK；cv 按 u 钉白名单
+    用户本人（``voter.is_owner_by``：by 精确等于 sheldon、anon:sheldon、本人匿名号 anon:010088dcf43c462b、本人会员号 member:KPMPK8HK；cv 按 u 钉白名单
     ``U_BIND_ANON_ALLOW`` 里的 anon 也归这列；by 空而 reviewer=sheldon）｜member（其他会员，按人裁）｜
     线自判（``anon:<线名>``，各线自判，不是人裁，#1919）｜其他匿名（``anon:<16 位 hex>``，暂不判、保守留待审）｜来源不明。"""
     from ..voter import is_owner_by
