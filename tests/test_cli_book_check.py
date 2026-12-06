@@ -104,3 +104,9 @@ def test_vols_pilot_counts_as_filled(tmp_path):
         'vols: {total: null, registered: "", pages: null}', 'vols: {total: 6, registered: "", pilot: "01,03", pages: 293}'), encoding="utf-8")
     missing, _ = bc.run_check(ws)
     assert not any("vols" in m for m in missing)
+
+
+def test_sec5_not_satisfied_by_page_gate_heading(tmp_path):
+    ws = _ws(tmp_path)
+    (ws / "体检单-5.md").write_text(FULL.replace("## 五、先行册建议与首跑\n待测（要先行册试跑）", "").replace("## 一、原图与页表", "## 一、先行册与页闸"), encoding="utf-8")
+    assert any("五、先行册" in m for m in bc.check_checkup(ws / "体检单-5.md"))
