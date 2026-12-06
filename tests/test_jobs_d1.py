@@ -282,3 +282,14 @@ def test_init_split_keeps_manager_min_trigger():
     c.executescript(text)
     c.execute("DROP TRIGGER attempt_manager_min")
     c.execute(trig[0])
+
+
+def test_claim_skip_books(conn):
+    """读不了缺省书私仓的执行方只跳过那部书的单（含没写 book_id 的缺省书单），别的书照领（12-06 w2-2/4/15）。"""
+    a = _sub(conn, "hz1")                                              # 缺省书（book_id 空）
+    c = _sub(conn, "hq1", book="vol02")
+    _set(conn, "UPDATE job SET book_id = '995ejelvk0' WHERE id = ?", c["id"])
+    got = S.claim(conn, "w1", skip_books=["96mid1ogzk"])
+    assert got is not None and got[0]["id"] == c["id"]
+    assert S.claim(conn, "w1", skip_books=["96mid1ogzk"]) is None      # 只剩缺省书的单
+    assert S.claim(conn, "w2")[0]["id"] == a["id"]                     # 读得了的机器照领

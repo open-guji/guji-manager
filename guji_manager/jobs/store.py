@@ -339,6 +339,7 @@ WITH c AS (
     AND (j.book IS NULL OR NOT EXISTS (SELECT 1 FROM jobs.job r WHERE r.book = j.book
          AND coalesce(r.book_id, '') = coalesce(j.book_id, '') AND r.status = 'running'))
     AND (%(kinds)s::text[] IS NULL OR j.kind = ANY(%(kinds)s))
+    AND (%(skip)s::text[] IS NULL OR coalesce(j.book_id, %(dbk)s) <> ALL(%(skip)s))
     AND (%(only)s::bigint IS NULL OR j.id = %(only)s)
     AND (j.run_after IS NULL OR j.run_after <= now() OR %(only)s::bigint IS NOT NULL)
     AND coalesce((j.spec->>'manager_min_n')::bigint, 0) <= %(mv)s
@@ -356,7 +357,7 @@ FROM c WHERE j.id = c.id RETURNING j.*
 
 def claim(conn, worker: str, *, session: str | None = None, affinity: str | None = None,
           kinds: list[str] | None = None, only: int | None = None, seen: dict | None = None,
-          reap_too: bool = False) -> tuple[dict, dict] | None:
+          reap_too: bool = False, skip_books: list[str] | None = None) -> tuple[dict, dict] | None:
     """领一条可跑的单，返回 (job, attempt)；没有就 None。
 
     ``reap_too``：先收回过期领单；``seen``（worker_seen 的参数，不含 state／job_id）：领完顺手报到，
@@ -364,14 +365,19 @@ def claim(conn, worker: str, *, session: str | None = None, affinity: str | None
     if _d1(conn):
         from . import store_d1
         return store_d1.claim(conn, worker, session=session, affinity=affinity, kinds=kinds, only=only, seen=seen,
-                              reap_too=reap_too)
+                              reap_too=reap_too, skip_books=skip_books)
     if reap_too:
         reap(conn)
-    got = _claim_pg(conn, worker, session=session, affinity=affinity, kinds=kinds, only=only)
+    got = _claim_pg(conn, worker, session=session, affinity=affinity, kinds=kinds, only=only, skip_books=skip_books)
     if seen is not None:
         worker_seen(conn, worker, state="busy" if got else seen.get("state", "idle"), job_id=got and got[0]["id"],
                     **{k: v for k, v in seen.items() if k not in ("state", "job_id")})
     return got
+
+
+def _default_book_id() -> str:
+    from .spec import book_id
+    return book_id({}) or ""
 
 
 def _manager_n() -> int:
@@ -380,12 +386,13 @@ def _manager_n() -> int:
     return version_n(__version__)
 
 
-def _claim_pg(conn, worker, *, session, affinity, kinds, only):
+def _claim_pg(conn, worker, *, session, affinity, kinds, only, skip_books=None):
     import psycopg
     for _ in range(5):
         try:
             with conn.transaction():
                 j = _one(conn.execute(_CLAIM, {"kinds": kinds, "aff": affinity, "only": only, "who": worker,
+                                                  "skip": skip_books or None, "dbk": _default_book_id(),
                                                   "mv": _manager_n()}))
                 if j is None:
                     return None
