@@ -239,6 +239,14 @@ def cmd_groups(args) -> None:
     if args.action == "table":
         from ._cv import groups_catalog as catalog
         raise SystemExit(catalog.main(["--check"] if args.check else []))
+    if args.action == "replay":
+        from .eval import group_replay
+        if not (args.prod and args.out and args.rulings and args.pairs):
+            raise SystemExit("groups replay 要 --prod --rulings --pairs --out")
+        pj, pm = group_replay.run([Path(p) for p in args.prod.split(",")], Path(args.rulings),
+                                  [x for x in args.pairs.split(",") if x], Path(args.out), args.tag)
+        print("写", pj, "\n写", pm)
+        return
     from ._cv import eval_group_status as group_status
     if not args.prod or not args.out:
         raise SystemExit("groups status 要 --prod 与 --out")
@@ -364,8 +372,10 @@ def add_parser(sub) -> None:
                    help="ledger：另外核对库里的图与现在的字块图还像不像（较慢，逐条读图比对）")
     p.add_argument("--out", default="",
                    help="ledger：发现明细另存 jsonl（不给就只在 --json/文字里出汇总数与 counts）")
-    p = sub.add_parser("groups", help="[v2] 字组：table 重生成字组总表 | status 每组状态报告（只读）")
-    p.add_argument("action", choices=["table", "status"])
+    p = sub.add_parser("groups", help="[v2] 字组：table 重生成字组总表 | status 每组状态报告（只读） | replay 形近字对回放（人裁表 × 产物，只读）")
+    p.add_argument("action", choices=["table", "status", "replay"])
+    p.add_argument("--rulings", default="", help="replay：人裁表 TSV（表头要有 册／格(页:列:格)／人裁字）")
+    p.add_argument("--pairs", default="", help="replay：要回放的对，逗号分隔，如 望朢,遙遥")
     p.add_argument("--check", action="store_true", help="table：只比对总表与注册表，不写")
     p.add_argument("--prod", default="", help="status：产物根，逗号分隔（下面是 <册>/char_decide（或旧名 seed_admit）/p*.json）")
     p.add_argument("--labels", default="", help="status：dataset char-groups/labels/unified.jsonl")

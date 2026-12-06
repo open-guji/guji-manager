@@ -13,7 +13,7 @@ from guji_manager import cli_cellvotes as C
 BOOK, REV = "sitebk01", "004-r3"
 
 
-def vote(a, choice, char="", voter="v1", ts=1, **kw):
+def vote(a, choice, char="", voter="00000000-0000-7000-8000-000000000001", ts=1, **kw):
     return {"v": 1, "book": BOOK, "vol": "004", "a": a, "rev": REV, "choice": choice,
             **({"char": char} if char else {}), "note": "", "voter": voter, "ts": ts, **kw}
 
