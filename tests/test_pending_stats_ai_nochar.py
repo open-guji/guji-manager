@@ -63,3 +63,20 @@ def test_ai_nochar_offline_and_prev():
     prev = ps.summarize([_row("001", "1:1:1")], {"001": {}}, {}, {}, {"001": 1})
     now = ps.summarize([_row("001", "1:1:1")], {"001": {}}, {}, {}, {"001": 4})
     assert "ai 级无字：4（+3） 格" in ps.render(now, prev, 5)
+
+
+def test_ai_nochar_key_fallback_only_without_u():
+    """有 u 的格只按（册,u）配后来人裁：格号平移后同号的另一格（别的 u）人裁不能误剔（GM2 审 #1965）。"""
+    con = sqlite3.connect(":memory:")
+    con.execute("create table events (id, ws, stream, kind, u, book, ts, level, target, payload)")
+
+    def ev(i, u, key, v, level, ts, **pl):
+        con.execute("insert into events values (?,?,?,?,?,?,?,?,?,?)",
+                    (i, "w", "events", "confirm", u, key.split(":")[0], ts, level,
+                     json.dumps({"unit": "cell", "key": key}), json.dumps({"v": v, "level": level, **pl})))
+
+    ev("a", 20, "05:1:1:1", "nochar_ack", "ai", "2026-12-06T00:00:00Z", basis="ai_nochar")
+    ev("b", 21, "05:1:1:1", "confirm", "human", "2026-12-07T00:00:00Z", shape="王")      # 同格号、别的 u
+    assert ps.load_ai_nochar("w", {5}, conn=con) == {"005": 1}
+    ev("c", 20, "05:3:3:3", "confirm", "human", "2026-12-08T00:00:00Z", shape="王")      # 同 u（格号已变）：剔
+    assert ps.load_ai_nochar("w", {5}, conn=con) == {}
