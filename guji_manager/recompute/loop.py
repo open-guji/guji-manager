@@ -73,7 +73,7 @@ VOLS_ENV = "GUJI_RECOMPUTE_VOLS"
 
 def kinds_from_env():
     """``GUJI_RECOMPUTE_KINDS``：``all``＝连人裁／AI 裁定、上下文裁定也触发（用户 12-05 定 B 级范围含裁定）；
-    逗号分隔＝只认这几类；空＝``triggers.DEFAULT_KINDS``（钉子、钉状态、册 yaml）。"""
+    逗号分隔＝只认这几类；空＝``triggers.DEFAULT_KINDS``（钉子、钉状态、册 yaml、字形库刻例）。"""
     from . import triggers
     v = (os.environ.get(KINDS_ENV) or "").strip()
     if not v:
