@@ -150,8 +150,17 @@ def cmd_glyph_db(args):
         from .ops import lib_text_check as LT
         if not args.books:
             raise SystemExit("text-check 要给 --books 册号（逗号分隔）")
+        probe = None
+        if args.probe_keys:
+            import re
+            probe = set()
+            for ln in Path(args.probe_keys).read_text(encoding="utf-8").splitlines():
+                ln = ln.strip().split("\t")[0]
+                if ln and not ln.startswith("#"):
+                    ln = re.sub(r"^v2:", "", ln)
+                    probe.add(re.sub(r"^vol(\d+):", r"\1:", ln))      # 殿本旧册名 vol94 → 94
         rep = LT.run([b.strip() for b in args.books.split(",") if b.strip()], apply=args.apply,
-                     batch=args.batch, report=args.report, log=print)
+                     batch=args.batch, report=args.report, log=print, probe_keys=probe)
         if rep["skipped_no_product"]:
             print(f"⚠ 本机没有 seed_admit 产物、没比的册：{', '.join(rep['skipped_no_product'])}（先 guji products pack fetch）")
         print(("✓ 已处理：" if args.apply else "（只报告，没动）") + LT.summary(rep))
@@ -398,6 +407,9 @@ def add_parser(sub) -> None:
     p.add_argument("--books", default=None,
                    help="backfill／text-check 用：册号，逗号分隔。backfill 把这些册机器放行、库里缺例的字核验后补进库"
                         "（ops/lib_backfill.py；不加 --apply 只报告）")
+    p.add_argument("--probe-keys", default=None, metavar="文件",
+                   help="text-check 用：格键清单（一行一个，v2:vol94:14:1:5 或 94:14:1:5 都行，#开头忽略）；这些格不管归哪类都量 drift_iou，"
+                        "写进报告 drift_probe（只量不改类，校 key_drift 阈值用）；不能和 --apply 一起给")
     p.add_argument("--batch", default=None, help="backfill 用：批次名（缺省 auto-backfill-<年月日>，整批撤回按它）")
     p.add_argument("--cap", type=int, default=None, help="backfill 用：每字最多几例（缺省 20）")
     p.add_argument("--channels", default=None, help="backfill 用：收哪些放行通道，逗号分隔（缺省乙档 match_ref,rare_ref 加丙档 witness3 等，见 ops/lib_backfill.py）")
