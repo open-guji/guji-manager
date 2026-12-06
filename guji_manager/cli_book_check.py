@@ -91,6 +91,15 @@ def run_check(ws: Path) -> tuple[list[str], list[str]]:
     elif experience_is_template(exp_p.read_text(encoding="utf-8")):
         (missing if checkups else notes).append("经验/开书经验.md 仍是空模板（只写本书差异的数字）")
     if prog:
+        d1 = ((prog.get("steps") or {}).get("1d") or {})
+        pins_done = ((d1.get("corpus_pins") or {}).get("status") == "done") if isinstance(d1, dict) else False
+        pe = d1.get("page_edges") if isinstance(d1, dict) else None
+        pe_st = (pe or {}).get("status") if isinstance(pe, dict) else None
+        if pins_done and pe_st not in ("done", "skipped"):
+            msg = ("1d 页钉位已完成但折口闸没过：跑 `guji start page-edges`（只读），有候选先修再扫，"
+                   "0 候选或逐个看图判过后把 steps.1d.page_edges 记 done（没有整理本等写 skipped 并说明）")
+            (missing if pe_st == "pending" else notes).append(msg)     # 老进度表没有这一项只提示，新表写着 pending 就拦
+    if prog:
         wsrepo = str(prog.get("ws_repo") or "")
         if not wsrepo or "待填" in wsrepo:
             missing.append("开书进度.yaml 的 ws_repo 没填")
