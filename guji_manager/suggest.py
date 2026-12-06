@@ -27,9 +27,12 @@ def _patch(step, key, value, **kw):
     return {"kind": "patch", "step": step, "key": key, "value": value, "from_step": kw.pop("from_step", step), **kw}
 
 
-def suggest(rows: list[dict], lib_n=None) -> list[dict]:
-    """→ [{id, sig, n, kind, tier, ...}]，按格数从多到少。rows 同 `diagnose.signals`。"""
+def suggest(rows: list[dict], lib_n=None, nonbody: list[dict] | None = None) -> list[dict]:
+    """→ [{id, sig, n, kind, tier, ...}]，按格数从多到少。rows 同 `diagnose.signals`；nonbody 是非正文页的待审格（可选）。"""
     out: list[dict] = []
+    for sg in diagnose.extra_signals(rows, nonbody, lib_n):          # T7 新信号：一律 action，不产 patch
+        out.append({"sig": sg["sig"], "n": sg["n"], "kind": "action", "tier": sg["tier"], "why": sg["why"], "todo": sg["todo"],
+                    **{k: sg[k] for k in ("by_reason", "candidates", "n_chars", "pages") if k in sg}})
     for sg in diagnose.signals(rows, lib_n):
         if sg["tier"] not in ("A", "A–B", "A→B"):
             if sg["sig"].startswith(("借来的字形", "真生僻字")):
@@ -121,6 +124,8 @@ def render(sug: list[dict]) -> str:
             what = f"抽样后再开 `{d['key']}`；候选：{'、'.join(map(str, d['candidates']))}"
         else:
             what = d.get("cmd") or d.get("todo", "")
+            if d.get("candidates"):
+                what += f"；字：{'、'.join(map(str, d['candidates'][:12]))}"
         out.append(f"| {d['id']} | {d['sig']} | {d['n']} | {d['kind']} | {what} | {d.get('check', '')} |")
     out += ["", "点头后：`guji-manager suggest --suggestions suggestions.json --apply <册.yaml> --accept 1,2`（只收 patch；sample 先抽样、自己写）。"]
     return "\n".join(out) + "\n"
@@ -164,7 +169,8 @@ def main(argv=None) -> int:
             cnt[ch] += k or 0
         lib_n = lambda ch: cnt.get(ch, 0)   # noqa: E731
     body = [r for r in rows if r.get("kind", "body") == "body"]
-    sug = suggest(body, lib_n)
+    nonbody = [r for r in rows if r.get("kind", "body") != "body"]
+    sug = suggest(body, lib_n, nonbody)
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "suggestions.json").write_text(json.dumps(sug, ensure_ascii=False, indent=1), encoding="utf-8")
     (a.out / "suggestions.md").write_text(render(sug), encoding="utf-8")
