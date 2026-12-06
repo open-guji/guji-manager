@@ -71,3 +71,14 @@ def test_checkup_missing_and_empty_section(tmp_path):
 def test_registered_as_start_member():
     from guji_manager import steps
     assert "book-check" in steps.STEPS["start"][2]
+
+
+def test_bad_progress_yaml_does_not_crash(tmp_path):
+    ws = _ws(tmp_path)
+    p = ws / "开书进度.yaml"
+    p.write_text("- 1\n- 2\n", encoding="utf-8")
+    missing, _ = bc.run_check(ws)
+    assert any("顶层" in m for m in missing)
+    p.write_text("book_id: x\nvols: 12\nws_repo: a/b\n", encoding="utf-8")
+    missing, _ = bc.run_check(ws)
+    assert any("vols 不是" in m for m in missing)
