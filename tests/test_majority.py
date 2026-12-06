@@ -55,3 +55,28 @@ def test_build_event_shape():
     assert p["group"] == "jys" and p["votes"] == {"己": 2, "已": 1} and "source" not in p
     from guji_manager.feedback.levels import event_level
     assert event_level(ev) == "ai"
+
+
+def test_release_gate_majority_tier():
+    """M 档并入 release_gate（v3 10.2）：不看把握高低；授权组、≥3 票、≥2/3 独占第一、搭配不矛盾才入档。"""
+    from guji_manager import collect as C
+    g = lambda ch, **k: C.release_gate(ch, "", "", {"release": "majority", "group": "jys", **k}, {}, None, {}, {})  # noqa: E731
+    assert g("己", votes={"己": 2, "已": 1}) is None
+    assert "不足" in g("己", votes={"己": 2})                       # 2 次
+    assert "2/3" in g("己", votes={"己": 2, "已": 1, "巳": 1})        # 2/4
+    assert "独占" in g("己", votes={"己": 2, "已": 2})
+    assert "授权" in C.release_gate("日", "", "", {"release": "majority", "group": "ry", "votes": {"日": 3}}, {}, None, {}, {})
+    assert "不在组" in g("日", votes={"日": 3})
+    assert g("己", votes={"己": 3}, n_trials=3) is None
+    assert "搭配矛盾" in g("己", votes={"己": 3}, ctx={"left": "辛卯癸", "right": ""})
+    assert g("巳", votes={"巳": 3}, ctx={"left": "辛卯癸", "right": ""}) is None
+
+
+def test_plan_applies_collocation_when_ctx_given():
+    from guji_manager.feedback import majority as M
+    tr = [{"char": "己"}] * 3
+    rows = [{"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": tr, "ctx": {"left": "癸", "right": ""}},
+            {"book": "28", "cell": "28:1:1:2", "u": 2, "group": "jys", "trials": tr, "ctx": {"left": "自", "right": ""}},
+            {"book": "28", "cell": "28:1:1:3", "u": 3, "group": "jys", "trials": tr}]
+    ok, skipped = M.plan(rows, {})
+    assert [r["u"] for r, _, _ in ok] == [2, 3] and "搭配矛盾" in skipped[0][1]

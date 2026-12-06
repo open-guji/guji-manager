@@ -1,0 +1,1 @@
+- PATCH（12-06，GM3）：`guji ctx-ruling write --nochar`（AI 判无字写 nochar_ack／level=ai／basis=ai_nochar，自查 ai_notes 与人裁）；`collect.release_gate` 并入 M 档「文意多数」（`majority_gate`），`feedback.majority.plan` 过此闸。

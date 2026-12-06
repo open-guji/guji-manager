@@ -99,3 +99,8 @@ AI 文意与前两项合起来才有两票。
 ## 12. 判无字直接写库（Sheldon 12-06）
 
 AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=confirm`、`v=nochar_ack`、`level=ai`、`channel=llm`、`basis=ai_nochar`、批次名带 `nochar`，不进网站待审。它不是放行字，不写 □、不进排除名单、不算放行数与覆盖率；复核每波每书抽 ≥30 格看图 0 错，错则回退，用 `ruling_void --kind confirm --batch <批>-nochar` 批量撤。细则见 [接口定义](接口定义.md) ai_notes「判无字」。
+
+## 13. 前后字搭配硬检查与 M 档（GM3 12-06，Book 派单）
+
+- **搭配硬检查**（`tools/dianjiao/collocation_guard.py`，词例表 `collocation/千干.tsv`）：`release_gate` 在所有档位之前，若有前后文（`ctx=` 参数，或裁定里的 `ctx.left／right`）就查干支（癸己不存在、甲巳不配、辰＿午是地支序列）、千干词例（若干、干戈、千里、三千）、日曰（今日、子曰）。**只拦不放**：矛盾就转网站待审，没矛盾不代表放行。词例表要加词，直接加一行，不必改代码。
+- **M 档「文意多数」**（混用字组 v3 第 10.2 节）并入 `release_gate`：裁定带 `release="majority"` 时走 `majority_gate`，不看把握高低，条件＝授权组（现只有 jys）、≥3 次独立判断、≥2/3 且独占第一、搭配不矛盾。通过只表示可以写多数票事件（`admit_ok=false`、`low_conf=true`），**不是放行**，不进放行数与覆盖率。写入器 `python -m guji_manager.feedback.majority` 的 `plan` 现在也过这个闸（输入行带 `ctx` 才查搭配）。

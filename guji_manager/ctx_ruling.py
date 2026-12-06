@@ -109,7 +109,114 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
     return evs, notes
 
 
+NOCHAR_BASIS = "ai_nochar"
+
+
+def read_nochar_cells(path: Path) -> list[dict]:
+    """`--nochar` 的输入：`格号<TAB>依据`（依据可空；有表头、`#` 行跳过）。"""
+    rows = []
+    for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        f = [x.strip() for x in line.split("\t")]
+        if f[0] in ("格号", "cell", "id"):
+            continue
+        if f[0].count(":") != 3:
+            raise SystemExit(f"第 {n} 行要「格号<TAB>依据」，格号是 册:页:列:格：{line!r}")
+        rows.append({"id": f[0], "why": f[1] if len(f) > 1 else ""})
+    return rows
+
+
+def plan_nochar(rows: list[dict], held: dict, notes_idx: dict[str, dict | None]) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """→ (可写, 跳过 [(行, 原因)])。条件（接口定义 3a「判无字」）：这格 ai_notes 已写且 `nochar:true`；格上没有人裁／AI 钉（人裁高于 AI，不盖）；同格不重复。
+    ``held``：格号（册:页:列:格，按 u 现格号）→ 现有落定钉事件；``notes_idx``：册 → `collect._notes_index` 结果（None＝读不到，不写）。"""
+    from .collect import _has_note
+    from .feedback.levels import event_level
+    ok, skipped, seen = [], [], set()
+    for r in rows:
+        cid, book = r["id"], r["id"].split(":")[0]
+        if cid in seen:
+            skipped.append((r, "同一格重复"))
+            continue
+        seen.add(cid)
+        e = held.get(cid)
+        if e is not None:
+            skipped.append((r, "已有人裁，不盖" if event_level(e) == "human" else "已有 AI 钉，不盖"))
+            continue
+        idx = notes_idx.get(book)
+        if idx is None:
+            skipped.append((r, "读不到这册的 ai_notes（feedback/notes/），不写"))
+            continue
+        row = idx.get(("cell", cid)) or idx.get(("cell", cid.split(":", 1)[-1]))
+        if row is None and not _has_note(idx, book, cid, None):
+            skipped.append((r, "缺 ai_notes 行"))
+            continue
+        if row is not None and row.get("nochar") is not True:
+            skipped.append((r, "ai_notes 里这格不是 nochar:true（两次独立判断都判无字才写）"))
+            continue
+        ok.append({**r, "note_s": (row or {}).get("s") or ""})
+    return ok, skipped
+
+
+def build_nochar_events(rows: list[dict], *, batch: str, model: str, source_rev=None, seq0: int = 0, ts: str | None = None) -> list:
+    """AI 判无字结案事件：`confirm`／`v=nochar_ack`／`level=ai`／`channel=llm`／`basis=ai_nochar`；只结案，不写 □、不删格、不进排除名单（Sheldon 12-06）。"""
+    from ._cv import EventTarget, make_event
+    from .feedback.majority import STEP
+    ts = ts or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    evs = []
+    for i, r in enumerate(rows, 1):
+        book = r["id"].split(":")[0]
+        payload = {"v": "nochar_ack", "level": "ai", "by": str(model), "channel": "llm", "basis": NOCHAR_BASIS,
+                   "note": (r.get("why") or r.get("note_s") or "AI 两次独立判断都认为这格没有字")[:80]}
+        anchor = {"v": 1, **({"source_rev": source_rev(book)} if source_rev and source_rev(book) is not None else {})}
+        evs.append(make_event(batch, seq0 + i, "confirm", EventTarget(step=STEP, unit="cell", key=r["id"], book=book, anchor=anchor),
+                              payload, actor="model", ts=ts))
+    return evs
+
+
+def cmd_nochar(a) -> int:
+    """`guji ctx-ruling write --nochar`：AI 判无字直接写库标 ai 级（不进网站待审）。默认只写通过检查的格；`--dry-run` 只列。"""
+    import os
+    if a.workspace:
+        os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
+    if "nochar" not in a.batch:
+        raise SystemExit(f"✗ --nochar 的批次名要带 nochar（如 llm-ctx-20261206-QTW-nochar），好用 ruling_void --batch 批量撤：{a.batch!r}")
+    rows = read_nochar_cells(Path(a.cells))
+    if not rows:
+        print("没有要写的行", file=sys.stderr)
+        return 1
+    from ._cv import EventLog, feedback_root
+    from .collect import _notes_index
+    from .feedback.web_votes import latest_human
+    log = EventLog(Path(a.ruling_dir).parent if a.ruling_dir and Path(a.ruling_dir).name == "rulings" else (Path(a.ruling_dir) if a.ruling_dir else feedback_root()))
+    held = latest_human(log.iter_all())
+    store = type("S", (), {"log": log})()
+    notes_idx = {b: _notes_index(store, b) for b in {r["id"].split(":")[0] for r in rows}}
+    ok, skipped = plan_nochar(rows, held, notes_idx)
+    print(f"输入 {len(rows)} 格：可写 {len(ok)}，跳过 {len(skipped)}", file=sys.stderr)
+    for why, n in __import__("collections").Counter(w for _, w in skipped).most_common():
+        print(f"  跳过 {n}：{why}", file=sys.stderr)
+    if a.dry_run:
+        for r in ok:
+            print(f"{r['id']}\tnochar_ack\tai_nochar\t{r.get('why') or r.get('note_s')}")
+        print(f"（试跑）批次 {a.batch}；不写 □、不进排除名单；写完每书每波抽 ≥30 格看原图 0 错，出错用 ruling_void --kind confirm --batch {a.batch} 撤", file=sys.stderr)
+        return 0
+    if not ok:
+        return 1
+    gate = log._rev_gate()
+    evs = build_nochar_events(ok, batch=a.batch, model=a.model, source_rev=gate.rev)
+    from .u_stamp import stamp_strict
+    stamp_strict(evs)
+    n = log.append(evs)
+    print(f"写 {n} 条 → {log.batch_path(a.batch)}；推库：guji db pull、设 GUJI_ACTOR，guji db sync --only feedback/events/{a.batch}.jsonl", file=sys.stderr)
+    return 0
+
+
 def cmd(a) -> int:
+    if getattr(a, "nochar", False):
+        return cmd_nochar(a)
+    if not a.products:
+        raise SystemExit("✗ 缺 --products（只有 --nochar 不用产物根）")
     import os
     if a.workspace:
         os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
@@ -163,7 +270,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("ctx-ruling", help="按格号＋字写终审文意裁定（ctx-m1，键按 seed_admit 5c 窗口）")
     p.add_argument("action", choices=["write"])
     p.add_argument("--cells", required=True, help="tsv：格号<TAB>字[<TAB>把握[<TAB>依据]]，把握缺省 high")
-    p.add_argument("--products", required=True, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）")
+    p.add_argument("--products", default=None, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）；--nochar 不用")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")
     p.add_argument("--model", default="claude-session", help="写进裁定的模型名（人判的也照填来路，如 user-quick-page）")
@@ -175,6 +282,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--fetch", action="store_true", help="先取各册产物包，只解 seed_admit、align_ref 到 --products（覆盖）")
     p.add_argument("--label", default=None, help="--fetch 取哪个包标签（缺省各册 main）")
     p.add_argument("--jobs", type=int, default=4, help="--fetch 同时取几册")
+    p.add_argument("--nochar", action="store_true",
+                   help="AI 判无字模式（12-06）：--cells 改为「格号<TAB>依据」，写 confirm／nochar_ack／level=ai／basis=ai_nochar（结案，不写 □、不进排除名单）；"
+                        "要求 ai_notes 已写且 nochar:true、格上无人裁／AI 钉、批次名带 nochar")
     p.add_argument("--dry-run", action="store_true", help="只列窗口与提示，不写")
 
 
