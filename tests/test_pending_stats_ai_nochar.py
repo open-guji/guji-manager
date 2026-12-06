@@ -12,14 +12,16 @@ def _row(vol, cell):
 
 def test_load_ai_nochar_filters_and_dedups():
     con = sqlite3.connect(":memory:")
-    con.execute("create table events (id, ws, stream, kind, u, target, payload)")
+    con.execute("create table events (id, ws, stream, kind, u, book, ts, level, target, payload)")
 
-    def ev(i, u, key, v="nochar_ack", level="ai", basis="ai_nochar", ws="w", kind="confirm", unit="cell"):
+    def ev(i, u, key, v="nochar_ack", level="ai", basis="ai_nochar", ws="w", kind="confirm", unit="cell", ts="2026-12-06T00:00:00Z", shape=None):
         p = {"v": v, "level": level, "channel": "llm"}
         if basis:
             p["basis"] = basis
-        con.execute("insert into events values (?,?,?,?,?,?,?)",
-                    (i, ws, "events", kind, u, json.dumps({"unit": unit, "key": key}), json.dumps(p)))
+        if shape:
+            p["shape"] = shape
+        con.execute("insert into events values (?,?,?,?,?,?,?,?,?,?)",
+                    (i, ws, "events", kind, u, key.split(":")[0], ts, level, json.dumps({"unit": unit, "key": key}), json.dumps(p)))
 
     ev("a", 1, "01:2:3:4")
     ev("b", 1, "01:2:3:4")                       # 同 u 重复
@@ -32,7 +34,16 @@ def test_load_ai_nochar_filters_and_dedups():
     ev("i", 7, "03:1:1:1")                       # 不在所选册
     ev("j", 8, "02:1:1:8", kind="ctx_ruling")    # 不是 confirm
     assert ps.load_ai_nochar("w", {1, 2}, conn=con) == {"001": 1, "002": 2}
-    assert ps.load_ai_nochar("w", None, conn=con) == {"001": 1, "002": 2, "003": 1}
+    # 同格后来人裁给了字：剔除（按 u 认，也按格号认）；人裁在 AI 之前的、后来人点无字的不剔
+    ev("k1", 1, "01:2:3:9", v="confirm", level="human", basis=None, ts="2026-12-07T00:00:00Z", shape="王")   # 同册同 u、格号已变
+    ev("k2", None, "02:1:1:2", v="confirm", level="human", basis=None, ts="2026-12-07T00:00:00Z", shape="玉")
+    ev("k3", 2, "02:1:1:3", v="confirm", level="human", basis=None, ts="2026-12-05T00:00:00Z", shape="土")   # 早于 AI
+    ev("k4", 1, "02:9:9:9", v="confirm", level="human", basis=None, ts="2026-12-07T00:00:00Z", shape="木")   # 别册同 u：不算
+    assert ps.load_ai_nochar("w", {1, 2}, conn=con) == {"002": 1}
+    ev("l1", 2, "02:1:1:3", v="confirm", level="human", basis=None, ts="2026-12-08T00:00:00Z", shape="土")
+    ev("l2", 2, "02:1:1:3", v="nochar_ack", level="human", basis=None, ts="2026-12-09T00:00:00Z")          # 最新人裁又是无字：不剔
+    assert ps.load_ai_nochar("w", {1, 2}, conn=con) == {"002": 1}
+    assert ps.load_ai_nochar("w", None, conn=con) == {"002": 1, "003": 1}
 
 
 def test_summarize_ai_nochar_not_in_pending_or_net():

@@ -28,7 +28,7 @@
 「ai 级无字」（12-06，manager doc/3-文意与知识/AI放行规则.md「AI 判无字」，#1959）：AI 两次独立判断都认不出字、直接写的
 `kind=confirm`、`payload.v=nochar_ack`、`payload.level=ai`、`payload.basis=ai_nochar` 事件结案的格，按 u（无 u 按格号）去重单列。
 这些格已不在待审里，**不算人审欠账、不进待审数、人审率、放行数和覆盖率**，也不进 `n_net`；只计数，供 GM2 每周补空位钉对数。
-人在网站点的无字（level=human 的 nochar_ack）不在这一栏。`--from-dir` 离线时记「—」。
+人在网站点的无字（level=human 的 nochar_ack）不在这一栏；AI 判无字之后同格最新人裁给了字的，也剔除（GM2 12-06）。`--from-dir` 离线时记「—」。
 
 统计的是「线上单」，不是 ★main 包：单子落后于 main 包时数字也落后（报告里列了每册单子的版本和时间，落后的先重出单）。
 连库：中心库（D1）经 Worker，要 GUJI_DATA_TOKEN（2026-11-18 起）。
@@ -238,7 +238,14 @@ _MAJ_SQL = f"""SELECT e.u, json_extract(e.target, '$.key') AS k, json_extract(e.
 #: AI 判无字事件的认法（AI放行规则「AI 判无字」，#1959）
 AI_NOCHAR_BASIS = "ai_nochar"
 
-_AI_NOCHAR_SQL = """SELECT e.u, json_extract(e.target, '$.key') AS k
+# 同格（同册同 u，或同格号）在 AI 判无字之后最新的一条人裁（events.level=human）给了字（shape 非空）的，从这一栏剔除（GM2 12-06）
+_AI_NOCHAR_SQL = """SELECT e.u, json_extract(e.target, '$.key') AS k,
+       (SELECT json_extract(h.payload, '$.shape') FROM events h
+         WHERE h.ws = e.ws AND h.stream = 'events' AND h.kind = 'confirm' AND h.level = 'human'
+           AND json_extract(h.target, '$.unit') = 'cell' AND h.ts > e.ts
+           AND ((e.u IS NOT NULL AND h.u = e.u AND h.book = e.book)
+                OR json_extract(h.target, '$.key') = json_extract(e.target, '$.key'))
+         ORDER BY h.ts DESC LIMIT 1) AS later_shape
   FROM events e
  WHERE e.ws = ? AND e.stream = 'events' AND e.kind = 'confirm'
    AND json_extract(e.target, '$.unit') = 'cell'
@@ -257,16 +264,19 @@ def _connect(conn):
 
 
 def load_ai_nochar(ws: str, vols: set[int] | None, conn=None) -> dict[str, int]:
-    """AI 判无字结案的格 → {册号三位: 格数}；按 u（无 u 按格号）去重。作废走删行（`ruling_void`），删掉的自然不计。"""
+    """AI 判无字结案的格 → {册号三位: 格数}；按 u（无 u 按格号）去重。作废走删行（`ruling_void`），删掉的自然不计。
+    之后同格最新一条人裁给了字的剔除（人裁高于 AI；人后来点的无字、图片格不剔）。"""
     conn = _connect(conn)
     seen: set[tuple] = set()
-    for u, key in conn.execute(_AI_NOCHAR_SQL, (ws, AI_NOCHAR_BASIS)).fetchall():
+    dropped: set[tuple] = set()
+    for u, key, later in conn.execute(_AI_NOCHAR_SQL, (ws, AI_NOCHAR_BASIS)).fetchall():
         m = re.match(r"\s*(\d+)", str(key or ""))
         if not m or (vols is not None and int(m.group(1)) not in vols):
             continue
         vol = f"{int(m.group(1)):03d}"
-        seen.add((vol, u) if u is not None else (vol, "k", key))
-    return dict(Counter(k[0] for k in seen))
+        k = (vol, u) if u is not None else (vol, "k", key)
+        (dropped if later else seen).add(k)
+    return dict(Counter(k[0] for k in seen - dropped))
 
 
 def load_majority(ws: str, vols: set[int] | None, conn=None) -> dict[str, Counter]:
