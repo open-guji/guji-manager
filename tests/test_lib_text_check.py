@@ -216,7 +216,14 @@ def test_probe_keys_only_adds_drift_probe(monkeypatch, tmp_path):
 
 
 def test_probe_keys_exception_is_none_not_abort(monkeypatch, tmp_path):
-    out = _fake_run(monkeypatch, tmp_path, {"001:1:1:1"}, iou=lambda png, img: 1 / 0)
+    calls = []
+
+    def iou(png, img):                  # 探针那格（第 1 次调用）抛异常，其余格照常
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("坏图")
+        return 0.5
+    out = _fake_run(monkeypatch, tmp_path, {"001:1:1:1"}, iou=iou)
     assert out["drift_probe"] == {"001:1:1:1": None}
 
 
