@@ -1,0 +1,73 @@
+# -*- coding: utf-8 -*-
+"""guji start book-check：体检单与三处记录自检。"""
+import argparse
+
+from guji_manager import cli_book_check as bc, cli_new
+
+FULL = """# 体检单
+
+## 一、原图与页表
+12 册 4000 页
+
+## 二、参校本与页表对位
+无整理本
+
+## 三、页型与版式
+小注 2%
+
+## 四、国内书影
+待测
+
+## 五、先行册建议与首跑
+待测（要先行册试跑）
+
+## 六、待测与目标
+待测
+"""
+
+
+def _ws(tmp_path):
+    cli_new.cmd_new(argparse.Namespace(book_id="98y6h42f41", title="朱楓林集", workspace=str(tmp_path),
+                                       work_id="w", ws_repo="guji-workspace/x", project="p", force=False, dry_run=False))
+    return tmp_path
+
+
+def test_fresh_repo_without_checkup_only_notes(tmp_path):
+    ws = _ws(tmp_path)
+    missing, notes = bc.run_check(ws)
+    assert not missing
+    assert any("还没有体检单" in n for n in notes) and any("vols" in n for n in notes)
+
+
+def test_checkup_but_template_records_fail(tmp_path):
+    ws = _ws(tmp_path)
+    (ws / "体检单-2026-12-05.md").write_text(FULL, encoding="utf-8")
+    missing, _ = bc.run_check(ws)
+    assert any("vols" in m for m in missing)
+    assert any("空模板" in m for m in missing)
+    assert bc.cmd_book_check(argparse.Namespace(workspace=str(ws))) == 1
+
+
+def test_all_filled_passes(tmp_path):
+    ws = _ws(tmp_path)
+    (ws / "体检单-2026-12-05.md").write_text(FULL, encoding="utf-8")
+    p = ws / "开书进度.yaml"
+    p.write_text(p.read_text(encoding="utf-8").replace(
+        'vols: {total: null, registered: "", pages: null}', 'vols: {total: 12, registered: "01", pages: 4000}'), encoding="utf-8")
+    (ws / "经验" / "开书经验.md").write_text("# 开书经验\n\n## 1a 元数据\n12-05 · 1a · 12 册\n", encoding="utf-8")
+    missing, _ = bc.run_check(ws)
+    assert not missing
+    assert bc.cmd_book_check(argparse.Namespace(workspace=str(ws))) == 0
+
+
+def test_checkup_missing_and_empty_section(tmp_path):
+    ws = _ws(tmp_path)
+    (ws / "体检单-x.md").write_text("## 一、原图与页表\n\n## 二、参校本与页表对位\n无整理本\n", encoding="utf-8")
+    missing = bc.check_checkup(ws / "体检单-x.md")
+    assert any("原图" in m and "空" in m for m in missing)
+    assert any("缺" in m and "页型" in m for m in missing)
+
+
+def test_registered_as_start_member():
+    from guji_manager import steps
+    assert "book-check" in steps.STEPS["start"][2]
