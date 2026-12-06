@@ -31,7 +31,10 @@ def resolve_name(book: str, books: list[tuple[str, list[str]]]) -> tuple[str | N
     纯数字且与唯一一个纯数字现名数值相等；manager 不再自己猜（以前这里和 u_migrate 各写一份，12-06 脉经 02/2 事故）。"""
     from .. import _cv
     names = [n for n, _ in books]
-    name, how = _cv.resolve_volume(book, books)
+    try:
+        name, how = _cv.resolve_volume(book, books)
+    except (AttributeError, ImportError):          # cv <0.10.35（collect-all 等还装着 0.10.34）：旧版同口径的过渡兜底，cv 下限抬到 0.10.35 后删
+        name, how = _resolve_old(book, books)
     if name is not None:
         if how == "alias":
             return name, f"册 {book} 已改名为 {name}（册 yaml aliases），按新名交"
@@ -39,6 +42,17 @@ def resolve_name(book: str, books: list[tuple[str, list[str]]]) -> tuple[str | N
             return name, f"册 {book} 按数值即 {name}，按 {name} 交"
         return name, ""
     return None, "册 %s 在中心库这部书里没有；%s" % (book, _hint(book, names))
+
+
+def _resolve_old(book: str, books) -> tuple[str | None, str]:
+    names = [str(n) for n, _ in books]
+    if book in names:
+        return book, "exact"
+    for n, al in books:
+        if book in (al or []):
+            return str(n), "alias"
+    same = [n for n in names if book.isdigit() and n.isdigit() and int(n) == int(book)]
+    return (same[0], "number") if len(same) == 1 else (None, "")
 
 
 def _hint(book: str, names: list[str]) -> str:
