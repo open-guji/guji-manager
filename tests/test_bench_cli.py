@@ -1018,3 +1018,12 @@ def test_dataset_guards_refuses_without_guards_dir(tmp_path, monkeypatch):
         cli._dataset_guards(_B, spec, "bk", a)
     (tmp_path / "guards").mkdir()
     assert cli._dataset_guards(_B, spec, "bk", a) == [{"metric": "x"}]
+
+
+def test_compare_score_rev_changed():
+    """计分口径换代（score_rev 变）时 compare 标出，总表归「口径变化」，不当 rc 变化追。"""
+    from guji_manager.bench import baseline as BL
+    base = {"primary_value": 1, "score_rev": None, "gold_tree": {}}
+    d = {"primary": {"name": "any_recall", "value": 0.2}, "env": {"score_rev": 2}}
+    assert BL.compare(d, base, None)["score_rev"] == (1, 2)
+    assert BL.compare({"primary": {"value": 1}, "env": {}}, base, None)["score_rev"] is None

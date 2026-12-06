@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-06，GM2）：bench 对基线比较认计分口径换代：`compare` 新增 `score_rev`（基线与本次 `score_rev` 不同时给 (旧, 新)），护栏总表「基线」列注「口径变化，不可与基线直比」、原因类标「口径变化」，不再只看数值差（cut-gate 朱楓林集 cv #2566 口径换代 1→0.2 被当回退的教训）。
 - PATCH（12-05，GM2）：自动重算加试点范围与触发类开关：`GUJI_RECOMPUTE_VOLS`（如 `995ejelvk0:001-060`，范围外的册不出单、游标照走）、`GUJI_RECOMPUTE_KINDS`（空＝钉子／钉状态／册 yaml，`all`＝连人裁、AI 裁定）；新 workflow `recompute.yml`（workflow_dispatch，level A／B，由云端定时任务每 30 分触发；只用已有密钥）。
 - PATCH（12-05，GM2）：`dian_trace` 兜住手写 notes 的脏数据——evidence 里的裸字符串当网址收（非网址跳过）、trace 里的非字典元素跳过，不再 `AttributeError: 'str' object has no attribute 'get'`（脉经第 2 册 `guji land` 出待审单崩溃）。
 - PATCH（12-05，GM2）：自动重算 B 级接线（`guji_manager.recompute.loop --live`，开关 `GUJI_RECOMPUTE_LEVEL=B` 才生效，缺省 off 逐字节不变）：可交的单写重算账→走 `guji job submit` 同一段代码交单→submitted；配方不过／交单被拒写 stopped 进余项；下一趟跟单：成功记候选包后转交书线（stop_gate=handoff，B 级不标 main），环境类失败重交 ≤2 次；游标只越过处理掉的事件（静默未过、在跑的册留给下一趟）。`--repo 工作区=书仓路径` 让 k 号定到书仓提交、交单时设 GUJI_WORKSPACE 核铺底包。C 级仍未做（开了直接报错）。
