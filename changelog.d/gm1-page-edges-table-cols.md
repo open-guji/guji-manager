@@ -1,0 +1,1 @@
+- PATCH（12-06，GM1）：`guji start page-edges` 读册 yaml `page_kinds.table_cols`（及产物里 table_column 拒因）：首／末列是表格列（不切、没字）的页不比，不再假报「整理本末行多出」（史記 11 p166）。

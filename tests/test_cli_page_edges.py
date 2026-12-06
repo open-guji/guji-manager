@@ -69,3 +69,24 @@ def test_short_last_line_not_fold(tmp_path):
     _page(prod, "001", 1, [a, b, "十家"])
     rows, stat = pe.scan(str(prod), str(data), str(books))
     assert rows == [] and stat["001"]["scanned"] == 1
+
+
+def test_table_cols_skipped(tmp_path):
+    """册 yaml page_kinds.table_cols 点名的末列（不切、没字）：整页不比，不报「整理本末行多出」（史記 11 p166）。"""
+    prod, data, books = tmp_path / "prod", tmp_path / "corpus", tmp_path / "books"
+    data.mkdir(); books.mkdir()
+    a = "天地玄黃宇宙洪荒日月盈昃"
+    b = "辰宿列張寒來暑往秋收冬藏"
+    (data / "g.txt").write_text(f"#@ H1\n{a}\n{b}\n高帝\n", encoding="utf-8")
+    (data / "page_pins.jsonl").write_text(json.dumps({"book": "001", "page": 1, "head": "H1"}) + "\n", encoding="utf-8")
+    (books / "001.yaml").write_text('references:\n  - file: g.txt\npage_kinds:\n  table_cols:\n    1: ["3-3"]\n', encoding="utf-8")
+    d = prod / "001" / "seed_admit"
+    d.mkdir(parents=True)
+    cs = [{"col": i + 1, "chars": [{"char": ch, "slot": j + 1, "sub": None} for j, ch in enumerate(c)]} for i, c in enumerate([a, b, ""])]
+    (d / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": cs}}), encoding="utf-8")
+    rows, stat = pe.scan(str(prod), str(data), str(books))
+    assert rows == [] and stat["001"]["scanned"] == 0 and stat["001"]["skipped"] == 1
+    # 对照：没点名时，末列没字 → 比的是 b 列与整理本末「高帝」，会报
+    (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
+    rows, _ = pe.scan(str(prod), str(data), str(books))
+    assert len(rows) == 1
