@@ -436,6 +436,18 @@ def cmd_db(args) -> None:
         if op == "list":
             _print(src.branches())
         elif op == "create" and len(args.args) == 2:
+            if args.reuse:                      # 已有分支只补差异（不新建）
+                from ._cv import workspace_id
+                wss = list(args.ws or [])
+                if ws_dir is not None:
+                    wss.append(workspace_id(ws_dir))
+                if not wss:
+                    raise SystemExit("--reuse 要同时给 --ws／-w（和第一次复制时一样的工作区）")
+                from .datastore.branchcopy import copy_workspaces
+                with _pg_conn("main") as main, _pg_conn(args.args[1]) as exp:
+                    _print({"reused": args.args[1],
+                            "copied": copy_workspaces(main, exp, sorted(set(wss)), reuse=True)})
+                return
             res = src.create_branch(args.args[1], from_rev=args.from_rev)
             # D1：新分支是空库，按工作区从 main 复制（-w 的工作区，加上 --ws 给的）
             wss = list(args.ws or [])
@@ -445,7 +457,7 @@ def cmd_db(args) -> None:
             if wss and res.get("empty"):
                 from .datastore.branchcopy import copy_workspaces
                 with _pg_conn("main") as main, _pg_conn(args.args[1]) as exp:
-                    res["copied"] = copy_workspaces(main, exp, sorted(set(wss)))
+                    res["copied"] = copy_workspaces(main, exp, sorted(set(wss)), with_changes=args.with_changes)
             elif res.get("empty"):
                 res["hint"] = "新分支是空库：加 -w <工作区> 或 --ws <工作区 id> 从 main 复制数据（--ws 可重复，如 --ws 99k3i35yww --ws corpus-base）"
             elif wss:
@@ -457,7 +469,7 @@ def cmd_db(args) -> None:
             _print(src.delete_branch(args.args[1]))
         else:
             raise SystemExit("用法：guji db branch list | create <exp/GUJI-号-说明> [--ws <工作区 id>]...（--ws 可重复，一次带多个工作区）"
-                             " [--from-rev N] | delete <名>")
+                             " [--with-changes] | create <已有分支> --ws … --reuse | delete <名>")
         return
 
     if args.action == "import":
@@ -522,6 +534,10 @@ def add_parser(sub) -> None:
     p.add_argument("--approve-voids", default=None, metavar="指纹",
                    help="push／sync：这次推库会作废人裁（stale_verdicts.tsv 新增行）时缺省拒推；先 --dry-run 演练看 "
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
+    p.add_argument("--with-changes", action="store_true",
+                   help="branch create：连 changes 历史一起复制（缺省不带：D1 写入计费，殿本约 26 万行；本机副本遇占位记录会整拉）")
+    p.add_argument("--reuse", action="store_true",
+                   help="branch create <已有分支> --ws …：只把 main 上复制点之后的行补进去（分支上推过库则拒绝）")
     p.add_argument("--from-rev", type=int, default=None, help="branch create：从哪个 rev 开（D1 起停用）")
     p.add_argument("--ws", action="append", default=None, metavar="工作区 id",
                    help="branch create：从 main 复制哪些工作区到新分支（可多次，一次带齐；-w 的工作区自动带上；只读借的库——借字形库、corpus-base、"

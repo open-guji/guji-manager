@@ -196,7 +196,7 @@ def test_branch_copy_keeps_revs(repo, conn):  # noqa: F811
     c1 = _commit(repo, _base(), "c1")
     import_commit(conn, repo, c1)
     exp = Conn(SqliteBackend())
-    st = copy_workspaces(conn, exp, ["tws"])
+    st = copy_workspaces(conn, exp, ["tws"], with_changes=True)
     assert st["events"] == 2 and st["changes"] > 0 and st["imports"] == 1
     assert exp.heads() == conn.heads()
     assert verify_commit(exp, repo, c1)["ok"]
@@ -213,7 +213,7 @@ def test_branch_copy_skips_cols_only_on_main(repo, conn):  # noqa: F811
         conn.cursor().execute("ALTER TABLE events ADD COLUMN payload_old TEXT")
         conn.cursor().execute("CREATE TABLE only_on_main (ws TEXT, x TEXT)")
     exp = Conn(SqliteBackend())
-    st = copy_workspaces(conn, exp, ["tws"])
+    st = copy_workspaces(conn, exp, ["tws"], with_changes=True)
     assert st["events"] == 2 and exp.heads() == conn.heads()
 
 
@@ -234,3 +234,57 @@ def test_push_readback_catches_silent_drop(repo, conn, monkeypatch):
     with pytest.raises(importer.PushNotLanded):
         importer.import_commit(conn, repo, c2)
     monkeypatch.setattr(conn.backend, "batch", real)
+
+
+def test_branch_copy_default_no_changes_keeps_heads(repo, conn):  # noqa: F811
+    """缺省不复制 changes 历史：占位记录让库版本对齐 main，行照复制；占位 pk 是 bulk_rows（本机副本整拉）。"""
+    from guji_manager.datastore.branchcopy import copy_workspaces
+    from guji_manager.datastore.d1conn import Conn, SqliteBackend
+    from guji_manager.datastore.importer import import_commit
+    c1 = _commit(repo, _base(), "c1")
+    import_commit(conn, repo, c1)
+    exp = Conn(SqliteBackend())
+    st = copy_workspaces(conn, exp, ["tws"])
+    assert st["events"] == 2 and st["changes"] == 0
+    assert exp.heads()[0] == conn.heads()[0]
+    cur = exp.cursor()
+    cur.execute("SELECT count(*), min(tbl), min(pk) FROM changes")
+    n, tbl, pk = cur.fetchone()
+    assert (n, tbl) == (1, "_branch_copy") and "bulk_rows" in pk
+
+
+def test_branch_copy_reuse_only_diff(repo, conn):  # noqa: F811
+    from guji_manager.datastore.branchcopy import copy_workspaces
+    from guji_manager.datastore.d1conn import Conn, SqliteBackend
+    from guji_manager.datastore.importer import import_commit
+    c1 = _commit(repo, _base(), "c1")
+    import_commit(conn, repo, c1)
+    exp = Conn(SqliteBackend())
+    copy_workspaces(conn, exp, ["tws"])
+    files = _base()
+    files["W/feedback/lists/x.txt"] = b"vol03:1:1:2\n"
+    c2 = _commit(repo, files, "c2")
+    import_commit(conn, repo, c2)
+    st = copy_workspaces(conn, exp, ["tws"], reuse=True)
+    assert st["reused"] and st["to_rev"] == conn.heads()[0]
+    assert exp.heads()[0] == conn.heads()[0]
+    cur = exp.cursor(); cur.execute("SELECT count(*) FROM events"); a = cur.fetchone()[0]
+    cur = conn.cursor(); cur.execute("SELECT count(*) FROM events WHERE ws = 'tws'"); b = cur.fetchone()[0]
+    assert a == b
+    assert copy_workspaces(conn, exp, ["tws"], reuse=True)["to_rev"] == conn.heads()[0]   # 再补一次无差异
+
+
+def test_branch_copy_reuse_refuses_after_push(repo, conn):  # noqa: F811
+    import pytest
+    from guji_manager.datastore.branchcopy import copy_workspaces
+    from guji_manager.datastore.d1conn import Conn, SqliteBackend
+    from guji_manager.datastore.importer import import_commit
+    c1 = _commit(repo, _base(), "c1")
+    import_commit(conn, repo, c1)
+    exp = Conn(SqliteBackend())
+    copy_workspaces(conn, exp, ["tws"])
+    files = _base()
+    files["W/feedback/lists/x.txt"] = b"vol03:1:1:2\n"
+    import_commit(exp, repo, _commit(repo, files, "c2"))
+    with pytest.raises(SystemExit):
+        copy_workspaces(conn, exp, ["tws"], reuse=True)
