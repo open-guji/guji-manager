@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+## [0.7.100] - 测试中
+
+- PATCH（12-06，GM2，Book 统一目标 cv v0.10.34＋manager v0.7.100）：recompute／collect-all／land-web 三个 workflow 的 CV_TAG 升到 v0.10.34。
 - PATCH（12-06，CV4）：终审 `final_review` 读册 yaml 的 `ruling_glyph_min_score／margin`，册里两键都没写时补通用缺省 0.98／0.02（A23 11-05 三书标定，错放殿本 1.0%、史記 0.2%、全唐文 0.19%）。**没写 `ruling_glyph_min_*` 的册终审由旧口径（前五且 ≥0.95）改为 0.98/0.02，会比以前少放行、多留人审**；写了的册（殿本 0.98、全唐文 0.95）不变。
 
 - PATCH（12-05，CV3，Sheldon 要把回放脚本收进 eval）：新增 `guji groups replay --prod --rulings --pairs --out`（`eval/group_replay.py`）：人裁表 × 一轮产物，逐对列 3a 对分类器倾向与人裁字是否一致、反例、全册倾向≠终字的盲区格；只读，不跑管线，不改任何产物与指纹。

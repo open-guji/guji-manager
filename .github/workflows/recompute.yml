@@ -16,7 +16,7 @@ on:
         default: "995ejelvk0"
 
 env:
-  CV_TAG: v0.10.33
+  CV_TAG: v0.10.34
   GUJI_ACTOR: GM2-recompute
   GUJI_JOBS_WHO: GM2-recompute
   GUJI_DATA_URL: https://data.open-guji.com
