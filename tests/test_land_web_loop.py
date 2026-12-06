@@ -88,3 +88,10 @@ def test_settle_after_only_when_events(monkeypatch):
     monkeypatch.setenv("LAND_WEB_SETTLE", "0")
     assert L.settle_after("b", {"rc": 0, "events": 3}) is None            # 开关关
     assert not called
+
+
+def test_settle_after_regates(monkeypatch):
+    monkeypatch.setattr(L, "gate", lambda b, now=None: "写库窗口 :47")
+    monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (_ for _ in ()).throw(AssertionError("不该跑")))
+    r = L.settle_after("96mid1ogzk", {"rc": 0, "events": 2})
+    assert r["status"] == "skip" and "写库窗口" in r["msg"]
