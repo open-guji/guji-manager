@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2）：`jobs/book_check.resolve_name` 在 cv <0.10.35（没有 resolve_volume，collect-all 仍装 0.10.34）时退回同口径的过渡兜底，不崩；cv 下限抬到 0.10.35 后删兜底。

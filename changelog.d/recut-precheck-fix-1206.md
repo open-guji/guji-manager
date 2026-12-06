@@ -1,1 +1,0 @@
-- FIX（12-06，GM4，SJ 回放反馈）：`guji recut-precheck` 读不到册配置不再吞错（✗ 并说明 stain_fit 没查）；有 ✗ 时命令 sys.exit(1)（外层 guji 不取子命令返回值，原退出码实为 0）；`guji live-check` 同样改。

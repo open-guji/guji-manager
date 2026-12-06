@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2）：collect-all 的 CV_TAG 退回 v0.10.34（#2035 顺带升了；它归 GM4 管，要先在史記／朱楓／脉经 dry 试跑再升 v0.10.35）；land-web／recompute 仍是 v0.10.35。
