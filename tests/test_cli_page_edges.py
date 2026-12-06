@@ -1,0 +1,29 @@
+# -*- coding: utf-8 -*-
+"""guji start page-edges：合成两页，一页对、一页首列被整理本多出 2 字（折口）。"""
+import json
+
+from guji_manager import cli_page_edges as pe
+
+
+def _page(root, vol, page, cols):
+    d = root / vol / "seed_admit"
+    d.mkdir(parents=True, exist_ok=True)
+    cs = [{"chars": [{"char": ch, "slot": i + 1, "sub": None} for i, ch in enumerate(c)]} for c in cols]
+    (d / f"p{page:04d}.json").write_text(json.dumps({"seed_admit": {"columns": cs}}), encoding="utf-8")
+
+
+def test_scan_fold(tmp_path):
+    prod, data, books = tmp_path / "prod", tmp_path / "corpus", tmp_path / "books"
+    data.mkdir(); books.mkdir()
+    a = "天地玄黃宇宙洪荒日月盈昃"
+    b = "辰宿列張寒來暑往秋收冬藏"
+    c = "閏餘成歲律呂調陽雲騰致雨"
+    (data / "g.txt").write_text(f"#@ H1\n{a}\n{b}\n{c}\n#@ H2\n甲乙{a}\n{b}\n{c}\n", encoding="utf-8")
+    (data / "page_pins.jsonl").write_text(json.dumps({"book": "001", "page": 1, "head": "H1"}) + "\n" +
+                                          json.dumps({"book": "001", "page": 2, "head": "H2"}) + "\n", encoding="utf-8")
+    (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
+    _page(prod, "001", 1, [a, b, c])
+    _page(prod, "001", 2, [a, b, c])
+    rows, stat = pe.scan(str(prod), str(data), str(books))
+    assert [(r[1], r[5].split(":")[0]) for r in rows] == [(2, "折口候选")]
+    assert stat["001"]["scanned"] == 2
