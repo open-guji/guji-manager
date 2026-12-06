@@ -2,9 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
-## [未发版]
+## [0.7.102] - 2026-12-06
 
 - PATCH（12-06，GM2）：自动重算按配方 cv 版本给续跑步名：cv <0.9.16 的配方收尾步叫 `seed_admit`，`--from char_decide` 会报「没有步骤」（全唐文 057–059 单 #22483–22485）；`recompute.plan.step_for`。
+- PATCH（12-06，GM4）：pending-stats「ai 级无字」栏剔除 AI 判无字之后同格最新人裁给了字的格（按同册 u 或格号认）。
+- PATCH（12-06，WYG）：修 `guji glyph-db text-check --apply` 把 `glyph_store/admissions.jsonl` 清空（db sync 缩水闸拦下）：库里实例的来源（如 `v2`）在 sources 表无行时 cv `export_store` 把 admissions／instances 写成 0 行；`ops/glyph_export.export_store` 导出前给缺来源行的实例补 sources 行（edition 取 book_edition）。
+- **`guji db branch create` 缺省不再复制 changes 历史与 imports，新增 `--with-changes`（带历史）与 `--reuse`（已有分支只补差异）**（Cloudflare D1 写入计费，Book 12-06）：缺省只复制工作区各表的行，另写每个工作区一条占位 changes 记录（pk `{"bulk_rows":0}`）让库版本对齐 main，推库守卫照常；本机副本遇占位记录整拉（拿旧副本直接对分支 sync 不会漏改）。`guji db branch create exp/名 --ws <ws> --reuse` 只补 main 上复制点（db_meta.branch_copy_rev）之后 rev 更大的行与 main 上删掉的行；分支上推过库（库版本≠复制点）会拒绝，要重开。已有的分支不受影响。**一般实验改用本机 SQLite，必须上 D1 才用 --reuse，不要每次整份灌**（整份约 1370 万行写）。
+- PATCH（12-06，Cloudflare 用量）：jobs 看板查询改走索引（新增 job_status／job_finished／attempt_succeeded），去掉每周约 2 B 行的全表扫描读。
+- **字形库四表（glyphs／glyph_exemplars／glyph_admissions／glyph_evictions）加 key_ordered**（GM4 评估 12-06，Book 批准）：文件按主键升序时，中间插删行不再整批 UPDATE src_line（实测 7 天约 351 万行写）；文件不按主键升序的自动回旧做法；库里已有 src_line 不动。
+- PATCH（12-06，GM2，审 #1965）：「ai 级无字」剔除后来人裁时，有 u 的格只按（册,u）配，没有 u 才按格号兜底（原写法 OR 并列，格号平移后同号的另一格人裁会误剔）。
 
 ## [0.7.101] - 2026-12-06
 
