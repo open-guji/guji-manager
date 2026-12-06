@@ -166,7 +166,10 @@ def add_parser(sub) -> None:
 
 
 def cmd_live_check(a) -> int:
-    return run(a.text_id, set(a.vol) if a.vol else None, Path(a.repo) if a.repo else None)
+    rc = run(a.text_id, set(a.vol) if a.vol else None, Path(a.repo) if a.repo else None)
+    if rc:
+        sys.exit(rc)      # 外层 guji 不一定取子命令返回值
+    return rc
 
 
 COMMANDS = {"live-check": (add_parser, cmd_live_check)}
