@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 import time
@@ -483,6 +484,52 @@ def submit_jobs(a) -> None:
         return
     for i in _submit_raw(a, raws):
         print(f"看结果：guji job show {i}")
+
+
+_SHA40 = re.compile(r"[0-9a-f]{40}")
+
+
+def rebaseline_plan(a, raws: list[dict]) -> list[dict]:
+    """重标的交单清单：与 raws 同序，每张 {bench, book, gold}。gold＝金标钉的测试集仓完整提交号。"""
+    return [{"bench": r["bench"]["id"], "book": r["bench"]["book"], "gold": r["bench"]["dataset"]} for r in raws]
+
+
+def cmd_rebaseline(a) -> None:
+    """`guji bench rebaseline <bench…> --book … --cv vX.Y.Z --dataset-ref <40 位提交> --manager-min X.Y.Z [--control-ref <40 位>]`：
+    按 bench×书 交 kind=bench 的单（走 `--job` 同一条路），写出手拼 promote 清单用的 manifest（{jobs:[{id,bench,book,gold}]}），
+    可选再交一臂旧金标对照（分清金标变与 cv 变）。**只交单与清单：不带 --publish／--baseline、不 promote，
+    换现行基线仍要用户点卡后 `guji bench baseline --promote … --from <manifest>`**（GM2 12-06，cut-bench 1.9.0 重标 45 张手拼的教训）。"""
+    if not a.bench or not a.books:
+        sys.exit("guji bench rebaseline 要 bench id（可多个）和 --book（可多个）")
+    for flag, val in (("--cv", a.cv), ("--dataset-ref", getattr(a, "dataset_ref", None)), ("--manager-min", getattr(a, "manager_min", None))):
+        if not val:
+            sys.exit(f"rebaseline 必给 {flag}（缺省值取本机会没人领／取不到资源，12-05 #22309–22353 整批作废的教训）")
+    if not str(a.cv).startswith("v"):
+        sys.exit("rebaseline 的 --cv 要已发版 tag（vX.Y.Z）：重标基线不用 rc／dev")
+    for flag, val in (("--dataset-ref", a.dataset_ref), ("--control-ref", getattr(a, "control_ref", None))):
+        if val and not _SHA40.fullmatch(str(val)):
+            sys.exit(f"{flag} 必须是 40 位完整提交号（短 sha 执行机取不到，#22309–22353 作废）：{val}")
+    if a.publish or a.baseline:
+        sys.exit("rebaseline 不带 --publish／--baseline：换现行基线要用户点卡，之后 guji bench baseline --promote --from <manifest>")
+    a.job = True
+    arms = [("new", a.dataset_ref)] + ([("control", a.control_ref)] if getattr(a, "control_ref", None) else [])
+    man = {"cv": a.cv, "manager_min": a.manager_min, "arms": {}}
+    for arm, ref in arms:
+        a.dataset_ref = ref
+        raws = job_specs(a)
+        plan = rebaseline_plan(a, raws)
+        if a.dry_run:
+            print(f"[{arm}] 将交 {len(raws)} 张（bench×书序）：" + "、".join(f"{x['bench']}@{x['book']}" for x in plan))
+            continue
+        ids = _submit_raw(a, raws)
+        man["arms"][arm] = {"gold": ref, "jobs": [{"id": i, **x} for i, x in zip(ids, plan)]}
+    if a.dry_run:
+        return
+    man["jobs"] = man["arms"]["new"]["jobs"]
+    out = Path(a.promote_out) if a.promote_out else _results_root(a) / "rebaseline" / (time.strftime("%Y%m%d-%H%M%S") + ".json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"清单写到 {out}（{len(man['jobs'])} 张；promote 用 jobs 段，对照臂在 arms.control）")
 
 
 def label_frozen_clash(spec, a) -> str | None:
@@ -1257,12 +1304,12 @@ def _auto_hold(d: dict, x: dict, bl: "_Baselines", no_promote: set) -> str | Non
 
 
 def cmd_bench(a) -> None:
-    {"baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show}[a.action](a)
+    {"baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show, "rebaseline": cmd_rebaseline}[a.action](a)
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void（按书自动备资源）")
-    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void"])
+    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void | rebaseline（按书自动备资源）")
+    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void", "rebaseline"])
     p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id")
     p.add_argument("--book", dest="books", action="append", default=None, help="书 id（工作区 id），可多给")
     p.add_argument("--vol", action="append", default=None, help="只跑这几册（逗号分隔或多给）")
@@ -1311,6 +1358,7 @@ def add_parser(sub) -> None:
     p.add_argument("--manager-min", default=None,
                    help="--job：执行方 manager 版本下限，缺省＝本机 manager 版本（取资源层常改，旧执行方领了白跑，#18365）")
     p.add_argument("--priority", type=int, default=100, help="--job：优先级（小的先跑）")
+    p.add_argument("--control-ref", default=None, help="rebaseline：再交一臂旧金标对照（40 位提交号），分清金标变与 cv 变")
     p.add_argument("--again", action="store_true", help="--job：同配置已跑过也再交一张")
     p.add_argument("--dry-run", action="store_true", help="--job：只打印要交的单，不交")
     p.add_argument("--collect", default=None, metavar="清单",
