@@ -1,0 +1,1 @@
+- PATCH（12-06，WYG）：修 `guji glyph-db text-check --apply` 把 `glyph_store/admissions.jsonl` 清空（db sync 缩水闸拦下）：库里实例的来源（如 `v2`）在 sources 表无行时 cv `export_store` 把 admissions／instances 写成 0 行；`ops/glyph_export.export_store` 导出前给缺来源行的实例补 sources 行（edition 取 book_edition）。
