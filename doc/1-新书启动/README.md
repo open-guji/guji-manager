@@ -18,6 +18,26 @@
 
 册配置字段见 [册配置](../参考/册配置.md)；钉子与产物包见 [产物包与版本钉](../参考/产物包与版本钉.md)。
 
+## 通用规矩：自家文本整理一律用 Book id（用户 2026-12-06 定）
+
+自家的文本整理都针对**具体版本**，所以书仓、book-text 目录、位置表（页表、页钉位、`page_pins`、格位表）一律按 book-index 的 **Book id** 起名、做键，**不是 Work id**。Work id 只用在作品层（如单篇挂钩、分类、实体）。例：《全上古三代秦漢三國六朝文》黃岡王氏刻本，Book `98y4ks162q`，Work `d59f2nqql5hc`；仓、目录、位置表都叫 `98y4ks162q`。
+
+补充（12-06）：book-text 放 `Book/…/<book id>/`，书仓名也用 Book id；**作品层位置**（Work＋卷＋序）和**版本层位置**（Book＋册＋页）要分开，不混写；维基文库等他人转录只作**参校本**，不能当本版文本。经验收件箱见 guji-agent PR #139。
+
+整理的第一层是**册**（物理层），册之下是卷等逻辑层；分层方案由 Book 项目研究，第一步文档先不自定，沿用现行「书 id／册」两级。
+
+本仓现有 Work id 用法（12-06 查 manager 本仓代码与文档，**没查** book-text、book-index 数据和各书仓）：
+
+| 位置 | 用法 | 判断 |
+|---|---|---|
+| `guji_manager/cli_new.py`：`--work-id`、`开书进度.yaml` 的 `work_id`、书仓 README 的「作品 Work」行 | 只当信息字段记下，工作区 id 和键仍是 book ID | 合规（作品层指针）；不当键用即可，不用改 |
+| `guji_manager/feedback/landing_policy.py` | 读 `Book.work_id`、`contained_in` 判「同作品所有版本」的落地范围 | 作品层，合规 |
+| `guji_manager/render/entity_extract.py` | 实体挂 `book-index://Work/<id>` | 作品层，合规 |
+| `guji_manager/opinions/textsrc.py` | 条目目录 `Book\|Work/<c1>/<c2>/<c3>/<书>/`，`c1..c3` 取书 id 末三位 | **待核**：Work 目录分支若被自家整理文本用到，要改成 Book 目录 |
+| `wiki/新书启动/元数据.md` | `classification/…/members` 每行 `[work_id, source]` | 作品层分类，合规 |
+
+出现新用法时按这条判：键是「这个版本的文本」就用 Book id；键是「这部作品」才用 Work id。
+
 ## 入口条件
 
 - 用户给了 book ID（或书名）和已知资源。
