@@ -662,7 +662,8 @@ def verdict_line(s: dict) -> str:
     fl = df.get("flips") or {}
     return (f"收轮检查 {s['book']} {s['pack_got']} 对 {s['main']}：{'通过' if s['pass'] else '不能标 main'}"
             f"｜gate {'挡' if g['blocked'] else '过'}（回退 {g['n_regress']} 列、新页级错 {g['n_bad_pages']} 页、"
-            f"已知未清 {g['n_known']} 列其中未挂台账 {g['n_unregistered']}）"
+            f"已知未清 {g['n_known']} 列" + (f"其中未挂台账 {g['n_unregistered']}" if s.get("ledger_src") else "，没带台账")
+            + "）"
             f"｜premain {'命中 ' + str(p['hits']) + ' 条（' + str(p['cols']) + ' 列）' if p['hits'] else '过'}"
             f"｜待审 {ps['total']}/{ps['cells']}（{lay or '无'}）"
             + (f"｜正文待审 {pb['total']}/{pb['cells']}" if (pb := s.get("pending_body") or {}).get("cells") is not None else "")

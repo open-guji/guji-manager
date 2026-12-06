@@ -98,3 +98,13 @@ def test_r020_qtw_s1_regression_sample():
     real = {r["列"] for r in rows if r["结论"] == "s1 真回退"}
     assert len(real) == 32 and not (same & real)
     assert {r["结论"] for r in rows if r["列"] in same} == {"切分没变(闸误报)"} and len(same) == 53
+
+
+def test_no_ledger_said_plainly_and_pin_hint(tmp_path):
+    """没带台账要明说（汉书 01 12-06：49 列「未挂台账」其实是没接台账）；回退是「钉子未生效」要提示先按钉重跑。"""
+    base = _write(tmp_path / "base", [("01:5:1", "版式不符")])
+    new = _write(tmp_path / "new", [("01:5:1", "版式不符"), ("01:64:4", "钉子未生效")])
+    text, code = sg.run(new, base, tmp_path / "out")
+    assert code == 3 and "没带台账" in text and "其中未挂台账" not in text
+    assert "钉子比候选包新" in text
+    assert json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))["ledger_used"] is False

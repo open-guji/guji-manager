@@ -1,1 +1,0 @@
-- PATCH（12-06，GM4）：land-web 每轮落了新人裁事件的书，当场跑待审对账（复用 #2009 的 settle_step：演练→--apply --sync→明细须等演练、写后剩 0）；收单那五本之外的书（只走 land-web 的 1.x 册等）也不再等收单；`LAND_WEB_SETTLE=0` 关。

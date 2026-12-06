@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2，Book 派单 1，反馈清单 A2）：`guji land`／`guji collect` 没给 `--text-id` 又取不到书 ID（workspace.yaml 无 text_id、目录名不带书 id）且工作区不是殿本时，不再悄悄按殿本，改为报错要求 `--text-id`（以前非殿本书看着像「没有 text_version」书没入库）。另核：`events route` 缺省只演练（`--all-batches` 才真路由）、`GUJI_NO_UID_ADVANCE=1` 试跑不入账、`seg pin --move 7a.x1=…` 夹注半边写法早已有，本 PR 不动。
