@@ -58,3 +58,14 @@ def test_load_types(tmp_path):
               open(d / "v2.json", "w"))
     json.dump({"groups": {"w": {"chars": ["未"]}}}, open(d / "wenyi.json", "w"))
     assert R.load_types(tmp_path) == {"末": "near", "未": "wenyi"}
+
+
+def test_strict_holdout_assert():
+    from guji_manager.bench.cli import strict_holdout_bad as f
+    assert f(None) == [] and f({"metrics": {}}) == []                       # 旧 cv 无键：不判
+    assert f({"metrics": {"lib": "current", "human_leak": 5}}) == []        # 非 heldout 口径：不判
+    ok = {"lib": "heldout", "lib_holdout": {"removed": 2679, "pages": 114}, "human_leak": 0}
+    assert f({"metrics": ok}) == []
+    assert len(f({"metrics": {**ok, "lib_holdout": {"removed": 0}}})) == 1   # 没删到
+    assert len(f({"metrics": {"lib": "heldout"}})) == 1                       # 没报 lib_holdout
+    assert len(f({"metrics": {**ok, "human_leak": 3}})) == 1

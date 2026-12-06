@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2）：护栏判单（`_guard_bad`）加严格口径断言：metrics.lib=heldout（cv #2706 起）时要求 lib_holdout.removed>0 且 human_leak==0，否则不过；旧 cv 不报这些键不判。形近字 benchmark A。

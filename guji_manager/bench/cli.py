@@ -670,6 +670,24 @@ def _guard_plan(a) -> tuple[list[tuple], bool]:
     return plan, bad
 
 
+def strict_holdout_bad(d: dict | None) -> list[str]:
+    """严格口径（`--arg lib=heldout`，cv #2706 起 metrics.lib＝heldout）的起跑后断言（GM2 12-06，形近字 bench A）：
+    ①字形库副本里确实删了本书刻例（`metrics.lib_holdout.removed`>0）；②金标格上被评产物走人裁来源的格数 `human_leak` 为 0。
+    旧 cv 不报这些键、或不是 heldout 口径时不判（返回空）。"""
+    m = (d or {}).get("metrics") or {}
+    if m.get("lib") != "heldout":
+        return []
+    why = []
+    lh = m.get("lib_holdout")
+    rm = lh.get("removed") if isinstance(lh, dict) else None
+    if not isinstance(rm, (int, float)) or isinstance(rm, bool) or rm <= 0:
+        why.append(f"严格口径 lib=heldout 但没删到本书刻例（lib_holdout.removed={rm!r}），留出没生效")
+    hl = m.get("human_leak")
+    if isinstance(hl, (int, float)) and not isinstance(hl, bool) and hl > 0:
+        why.append(f"严格口径下被评产物有人裁来源格 human_leak={hl}")
+    return why
+
+
 def _guard_bad(d: dict, gold: bool) -> list[str]:
     """一份结果（result.json 的 dict）按发版护栏口径不过的原因；空＝过。本机跑和任务库收单共用。"""
     why = []
@@ -683,6 +701,8 @@ def _guard_bad(d: dict, gold: bool) -> list[str]:
         why.append(f"护栏没验到（指标没出数）：{'、'.join(unv)}")
     if st in ("skipped", "no_gold") and gold:
         why.append("登记了金标却没跑成")
+    if st not in ("skipped", "no_gold"):
+        why.extend(strict_holdout_bad(d))
     ug = (d.get("metrics") or {}).get("uid_gap_pages")
     if isinstance(ug, (int, float)) and ug > 0 and st != "failed":     # strict 时 cv 已判 failed，原因在 reason 里
         why.append(f"身份账缺口 {ug} 页（不带 strict_uid 只记不判，但不能升基线；{BL.UID_GAP_FIX}）")
