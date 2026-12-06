@@ -177,7 +177,8 @@ def test_scan_glyph_lib_pending_pages():
         _item("026", "5:1:1", alt=["巾"]),                                      # 排除名单
         _item("057", "9:1:1", alt=["巾"], state="resolved"),                    # 已结案（视图里 state 不是 open）
     ])
-    sc = T.scan(c, WS, 199, 202, exclude={"026": "x"})
+    assert T.scan(c, WS, 199, 202).hits == []                                  # 缺省关
+    sc = T.scan(c, WS, 199, 202, exclude={"026": "x"}, kinds={T.KIND_GLYPH})
     assert sc.pages() == {"057": {101: "glyph_match"}, "058": {28: "glyph_match"}, "059": {183: "glyph_match"}}
     assert all(t.force and t.kind == T.KIND_GLYPH for t in sc.triggers)
     assert sc.skipped == {"026": "x"}
@@ -185,7 +186,7 @@ def test_scan_glyph_lib_pending_pages():
     assert t183.rev == 201 and "場" in t183.event_id
     # 不开这一类就不认；区间外不认
     assert T.scan(c, WS, 199, 202, kinds={T.KIND_PIN}).hits == []
-    assert T.scan(c, WS, 201, 202).hits == []
+    assert T.scan(c, WS, 201, 202, kinds={T.KIND_GLYPH}).hits == []
 
 
 def test_scan_pin_state_without_ledger_goes_to_leftovers(db):

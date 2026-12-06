@@ -11,7 +11,7 @@
 | 人裁、AI 裁定 | ``events`` stream=events／rulings 等，``target.key``／``payload.cell``／u | 同 ``jobs.auto_pages`` | 定字步 |
 | 文意裁定 ctx_ruling | 同上，``kind``／``target.step`` 认 | 事件所在页（别页等整册轮） | context_decide |
 | 册 yaml 带页号的键 | ``books.raw`` 新旧两版 diff（旧版由调用方给） | 键里的页号 | 该键所在步，顶层键 border_detect |
-| 字形库刻例增删改、撤库 | ``changes`` tbl=glyph_exemplars（pk 第二列是字）／glyph_evictions（字查表） | 本书**开着的待审条目**里候选（alt、cands、ai）含这个字的格所在页 | glyph_match（要 force） |
+| 字形库刻例增删改、撤库 | ``changes`` tbl=glyph_exemplars（pk 第二列是字）／glyph_evictions（字查表） | 本书**开着的待审条目**里候选（alt、cands、ai）含这个字的格所在页 | glyph_match（要 force）；**缺省关**，``kinds`` 显式写 glyph_lib 才认 |
 
 字形库那行（Book 12-06 派单第 4 条）：撤／加刻例、改标后，候选里有这个字的待审格要从 3a 起读现行库重判（全唐文 057–059
 也/巾 12 格例：从定字步起跑 glyph_match 沿用旧包，撤例不生效）。只捡待审格的页——放行了的格不因换库重跑（出过 v0.1 的册
@@ -54,7 +54,8 @@ KIND_GLYPH = "glyph_lib"
 #: 要 force 的事件类：切分钉（重切）、钉状态（不进指纹）、字形库（库指纹算法各 cv 版不一，宁可强跑）
 FORCE_KINDS = frozenset({"manual_cells", "pin_state", "glyph_lib"})
 ALL_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_RULING, KIND_CTX, KIND_YAML, KIND_GLYPH})
-DEFAULT_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_YAML, KIND_GLYPH})
+#: 字形库触发缺省关（12-06 用户 B 级只开钉子；开要用户点头，开法 GUJI_RECOMPUTE_KINDS 写上 glyph_lib）
+DEFAULT_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_YAML})
 #: 字形库改动看这两张表（glyph_instances／admissions 是每趟放行都会大量增的实例，不认）
 GLYPH_TABLES = ("glyph_exemplars", "glyph_evictions")
 
