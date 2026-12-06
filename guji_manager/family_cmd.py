@@ -71,18 +71,56 @@ def check_spec(spec: dict, cv_sim: str | None) -> None:
 
 
 def cv_sim_sha(ws: Path, book: str, cv_root: str | None) -> str | None:
-    """当前 cv 书配置里 glyph_match.sim_model 的权重 sha（取不到＝None，不拦，只提示）。"""
+    """当前 cv 书配置里 glyph_match.sim_model 的权重 sha。cv 不在／取不到＝警告后返回 None（不拦）；
+    各册 sim_model 不一致或没配（donor_sim_sha 返回空）＝exit 2。"""
+    if not cv_root:
+        print("⚠ 找不到 cv 根（--cv／GUJI_CV_ROOT）：跳过 sim_model 与族划分的核对", file=sys.stderr)
+        return None
     try:
-        if not cv_root:
-            return None
         sys.path.insert(0, str(Path(cv_root) / "scripts"))
         import build_pair_clf  # type: ignore
         data = os.environ.get("GUJI_DATA_ROOT", "/root/.guji-data/main")
         root = f"{data}/{book}" if os.path.isdir(f"{data}/{book}") else f"{data}/main/{book}"
-        return build_pair_clf.donor_sim_sha(root, str(ws)) or None
+        sha = build_pair_clf.donor_sim_sha(root, str(ws))
     except Exception as e:  # noqa: BLE001
-        print(f"提示：取不到 cv 的 glyph_match.sim_model，跳过与 spec.sim_model 的比对（{type(e).__name__}）", file=sys.stderr)
+        print(f"⚠ 取不到 cv 的 glyph_match.sim_model（{type(e).__name__}: {e}）：跳过与 spec.sim_model 的比对", file=sys.stderr)
         return None
+    if not sha:
+        raise Exit(2, f"✗ 书 {book} 各册的 glyph_match.sim_model 不一致、没配或权重文件不在：先把册配置对齐再做字族")
+    return sha
+
+
+def check_groups(cv_root: str | None, chars: list[str]) -> None:
+    """spec.chars 两两对须在 cv 字组登记表 near_groups/v2.json 里，且不是文意组（handling.methods==[] 或 wenyi mixed）→ 否则 exit 2。
+    新成员不在登记表要先走 cv config/near_groups/shape_pairs.json（CV3 12-06）。cv 不在＝跳过。"""
+    if not cv_root:
+        return
+    d = Path(cv_root) / "config" / "near_groups"
+    try:
+        groups = json.loads((d / "v2.json").read_text(encoding="utf-8"))["groups"]
+        wenyi = json.loads((d / "wenyi.json").read_text(encoding="utf-8")).get("groups", {})
+    except (OSError, ValueError, KeyError):
+        print("⚠ 读不到 cv 的 near_groups 登记表，跳过族划分校验", file=sys.stderr)
+        return
+    pairs = {k: g for g in groups.values() for k in g.get("pairs", {})}
+    mixed = set()
+    for w in wenyi.values():
+        if w.get("wenyi_kind") == "mixed":
+            cs = sorted(set(w["chars"]))
+            mixed |= {a + b for i, a in enumerate(cs) for b in cs[i + 1:]}
+    cs = sorted(set(chars), key=ord)
+    missing, wen = [], []
+    for i, a in enumerate(cs):
+        for b in cs[i + 1:]:
+            g = pairs.get(a + b)
+            if g is None:
+                missing.append(a + b)
+            elif g.get("handling", {}).get("methods") == [] or a + b in mixed:
+                wen.append(a + b)
+    if wen:
+        raise Exit(2, f"✗ 这些字对是文意组，不走本流程（按文意判）：{'、'.join(wen)}")
+    if missing:
+        raise Exit(2, f"✗ 这些字对不在 cv 字组登记表：{'、'.join(missing)}\n  先把新成员加进 cv config/near_groups/shape_pairs.json（cv #2694 隷组例）并重建登记表")
 
 
 # ───────────── 路径与状态 ─────────────
@@ -183,17 +221,15 @@ def _sha12(p: Path) -> str:
 
 def _page_ok(c: Ctx) -> None:
     st = c.state()
+    if st.get("no_cluster"):
+        return
     if not st.get("cluster_id") or st.get("page_cluster_id") != st.get("cluster_id"):
         raise Exit(3, "✗ 聚类已重做，名页还是旧的（或没出过页）：先 `guji family name-page`、发页、收到票后再继续")
 
 
-def regressions(new: Path, old: Path) -> list[str]:
-    """新 pair_clf 里 tier 比现行低的对（与 family_flow register 同一口径）。"""
-    if not (new.is_file() and old.is_file()):
-        return []
-    o, n = json.loads(old.read_text(encoding="utf-8"))["pairs"], json.loads(new.read_text(encoding="utf-8"))["pairs"]
-    rank = lambda t: -1 if t == "context" else int(t)  # noqa: E731
-    return [k for k in n if k in o and rank(n[k]["tier"]) < rank(o[k]["tier"])]
+def flow_register_check(c: Ctx, flow: Path, cv: str | None) -> int:
+    """family_flow register --dry-run：本族键退档／缺失 → 1，sim_model 不一致 → 2（判据都在 family_flow 里，这里不重写）。"""
+    return subprocess.run(flow_cmd(c, flow, cv, "register", ["--dry-run"]), capture_output=True, text=True).returncode
 
 
 # ───────────── 子命令 ─────────────
@@ -209,6 +245,7 @@ def cmd_cluster(c: Ctx, spec: dict, flow: Path, cv: str | None) -> int:
     rows = [l.split("\t") for l in cands.read_text(encoding="utf-8").splitlines()[1:]] if cands.is_file() else []
     if not any(len(r) > 4 and r[4] == "" for r in rows):
         print("无需聚类：没有无金标的候选格")
+        c.save_state(no_cluster=True, cluster_id=None, page_cluster_id=None)
         return 0
     rc = run_stages(c, flow, cv, ["crops", "cluster"], reads, writes)
     if rc:
@@ -217,7 +254,7 @@ def cmd_cluster(c: Ctx, spec: dict, flow: Path, cv: str | None) -> int:
     if not items.is_file():
         print("✗ cluster 没产出 items.json", file=sys.stderr)
         return 2
-    c.save_state(cluster_id=_sha12(items), cluster_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    c.save_state(no_cluster=False, cluster_id=_sha12(items), cluster_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                  page_cluster_id=None)
     print(f"聚类完成，cluster_id={c.state()['cluster_id']}；旧页已作废，下一步 guji family name-page {c.book} {c.name}")
     return 0
@@ -256,11 +293,11 @@ def cmd_train(c: Ctx, spec: dict, flow: Path, cv: str | None) -> int:
         print(f"✗ model.json 的 p_min={model.get('p_min')} 低于 spec.p_min={spec['p_min']}", file=sys.stderr)
         return 2
     gold = json.loads((c.work / "gold.json").read_text(encoding="utf-8"))
-    reg = regressions(c.work / "pair_clf.new.json", Path(c.data_root()) / "config/groups/pair_clf.json")
+    reg = flow_register_check(c, flow, cv) == 1
     c.save_state(trained_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), gold_n=len(gold), clf_regress=bool(reg))
     h = model.get("held", {})
     print(f"留出 n={h.get('n')} 硬错 {h.get('err_hard')} 给字 {h.get('give')}（错 {h.get('give_err')}）p_min={model.get('p_min')}"
-          + (f"\n⚠ pair_clf 有退档对：{reg}（register 会拒绝）" if reg else ""))
+          + ("\n⚠ pair_clf 本族有退档／缺失的对（register 会拒绝，详情跑 register --dry-run）" if reg else ""))
     return 0
 
 
@@ -269,17 +306,13 @@ def cmd_register(c: Ctx, spec: dict, flow: Path, cv: str | None, with_family: bo
     new = c.work / "pair_clf.new.json"
     if not new.is_file():
         raise Exit(2, f"✗ 没有 {new}：先 `guji family train {c.book} {c.name}`")
-    dst = Path(c.data_root()) / "config/groups"
-    bad = regressions(new, dst / "pair_clf.json")
-    if bad:
-        print(f"✗ 拒绝登记：这些对的 tier 比现行 pair_clf 退档：{bad}\n  （多半是 gold 没带齐旧刻例；补齐标签重训。不提供 --force）", file=sys.stderr)
-        return 1
-    files = ["pair_clf.json"] + ([f"family/{c.name}.json"] if with_family else [])
-    if c.dry:
-        print(f"[dry-run] 无退档；会拷到 {dst}：{', '.join(files)}")
-        return 0
-    rc = run_stages(c, flow, cv, ["register"], "", "", {"register": ["--with-family"] if with_family else []})
-    if rc:
+    extra = (["--with-family"] if with_family else []) + (["--dry-run"] if c.dry else [])
+    cmd = flow_cmd(c, flow, cv, "register", extra)
+    print(("[dry-run] " if c.dry else "▶ ") + " ".join(cmd))
+    rc = subprocess.run(cmd).returncode        # 退档 1、sim_model 不一致 2，由 family_flow 判（本族键并入现行 pair_clf，不整文件覆盖）
+    if rc == 1:
+        print("✗ 拒绝登记：本族有对比现行 pair_clf 退档或缺失（不提供 --force，补齐旧刻例重训）", file=sys.stderr)
+    if rc or c.dry:
         return rc
     print("包装不自动推库：下一步 guji db pull → guji db push --dry-run → 推 → 读回（推库前必做）")
     return 0
@@ -315,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
         spec = load_spec(c.spec_path)
         cv = find_cv(c.cv_arg)
         check_spec(spec, cv_sim_sha(c.ws, c.book, cv))
+        check_groups(cv, list(spec["chars"]))
         if spec["name"] != c.name:
             raise Exit(2, f"✗ spec.name={spec['name']!r} 与命令行字族名 {c.name!r} 不一致")
         flow = find_flow(c.ws, c.flow_arg)

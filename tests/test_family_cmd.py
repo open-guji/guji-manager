@@ -21,6 +21,8 @@ stage, spec = sys.argv[1], sys.argv[2]
 a = sys.argv[3:]; work = a[a.index("--work") + 1]
 os.makedirs(work, exist_ok=True)
 open(os.path.join(os.path.dirname(work), "calls.log"), "a").write(stage + " " + " ".join(a) + "\n")
+if stage == "register":
+    sys.exit(int(os.environ.get("FAKE_REGISTER_RC", "0")))
 if stage == "scan":
     open(f"{work}/cands.tsv", "w").write("格\t现判\t前3候选\t放行\t金标\n" + os.environ.get("FAKE_CANDS", "1:1:1:1\t隷\t\t\t\n"))
 if stage == "cluster":
@@ -114,29 +116,63 @@ def _paged(ws, monkeypatch):
     (ws / "experiments/family-li/family_state.json").write_text(json.dumps({**st, "page_cluster_id": st["cluster_id"]}))
 
 
-def _clf(path, tier):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"pairs": {"隷隸": {"tier": tier}}}))
+def _new_clf(ws):
+    (ws / "experiments/family-li/pair_clf.new.json").write_text("{}")
 
 
-def test_register_regress_exit1_and_no_copy(ws, monkeypatch):
+def test_register_regress_exit1(ws, monkeypatch, capsys):
     _paged(ws, monkeypatch)
-    _clf(ws / "experiments/family-li/pair_clf.new.json", 1)
-    old = ws / "data/main/b/config/groups/pair_clf.json"
-    _clf(old, 3)
-    before = old.read_text()
+    _new_clf(ws)
+    monkeypatch.setenv("FAKE_REGISTER_RC", "1")
     assert run(ws, "register", "b", "li") == 1
-    assert old.read_text() == before
-    assert not any(l.startswith("register ") for l in (ws / "experiments/calls.log").read_text().splitlines())
+    assert "拒绝登记" in capsys.readouterr().err
 
 
 def test_register_ok_calls_flow_register(ws, monkeypatch):
     _paged(ws, monkeypatch)
-    _clf(ws / "experiments/family-li/pair_clf.new.json", 3)
-    _clf(ws / "data/main/b/config/groups/pair_clf.json", 1)
+    _new_clf(ws)
     assert run(ws, "register", "b", "li", "--with-family") == 0
     log = (ws / "experiments/calls.log").read_text()
     assert "register" in log and "--with-family" in log
+
+
+def test_register_dry_run_passes_dry_run_to_flow(ws, monkeypatch):
+    _paged(ws, monkeypatch)
+    _new_clf(ws)
+    assert run(ws, "register", "b", "li", "--dry-run") == 0
+    regs = [l for l in (ws / "experiments/calls.log").read_text().splitlines() if l.startswith("register ")]
+    assert regs and all("--dry-run" in l for l in regs)
+
+
+def test_no_cluster_lets_register_through(ws, monkeypatch):
+    monkeypatch.setenv("FAKE_CANDS", "")
+    assert run(ws, "cluster", "b", "li") == 0
+    assert state(ws)["no_cluster"] is True
+    _new_clf(ws)
+    assert run(ws, "register", "b", "li") == 0
+
+
+def _cv(tmp, groups, wenyi=None):
+    d = tmp / "cv/config/near_groups"
+    d.mkdir(parents=True)
+    (d / "v2.json").write_text(json.dumps({"groups": groups}))
+    (d / "wenyi.json").write_text(json.dumps({"groups": wenyi or {}}))
+    return str(tmp / "cv")
+
+
+def test_check_groups(tmp_path):
+    ok = {"p:隷隸": {"pairs": {"隷隸": {}}, "handling": {"methods": ["pair_clf"]}}}
+    family_cmd.check_groups(_cv(tmp_path, ok), ["隷", "隸"])
+    with pytest.raises(family_cmd.Exit) as e:
+        family_cmd.check_groups(_cv(tmp_path / "a", {}), ["隷", "隸"])
+    assert e.value.code == 2 and "shape_pairs" in e.value.msg
+    wen = {"p:己已": {"pairs": {"己已": {}}, "handling": {"methods": []}}}
+    with pytest.raises(family_cmd.Exit) as e:
+        family_cmd.check_groups(_cv(tmp_path / "b", wen), ["己", "已"])
+    assert e.value.code == 2 and "文意" in e.value.msg
+    mixed = {"p:日曰": {"pairs": {"日曰": {}}, "handling": {"methods": ["bars"]}}}
+    with pytest.raises(family_cmd.Exit):
+        family_cmd.check_groups(_cv(tmp_path / "c", mixed, {"ry": {"chars": ["日", "曰"], "wenyi_kind": "mixed"}}), ["日", "曰"])
 
 
 def test_register_without_new_clf_exit2(ws, monkeypatch):
