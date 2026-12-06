@@ -2,7 +2,7 @@
 
     guji pending ls vol04 -w <工作区> [--state open|withdrawn|resolved|closed|all] [--json]
     guji pending show vol04 <条目 id 或格号> -w <工作区>          # 当前版本与全部改动记录
-    guji pending withdraw vol04 <条目或格号…> --why "…" -w <工作区>   # 撤下（机器下一轮不会自己放回）
+    guji pending withdraw vol04 <条目、格号或 u<号>…> --why "…" [--dry-run] -w <工作区>   # 撤下（机器下一轮不会自己放回）；重切后格号变了用 u<号> 找
     guji pending restore  vol04 <条目或格号…> --why "…" -w <工作区>   # 放回
     guji pending note vol04 <条目或格号> "说明" -w <工作区>           # 改卡片头说明；空串删掉
     guji pending set  vol04 <条目或格号> --field ctx='{"c":"曰"}' -w <工作区>   # 改卡片字段（JSON 值；null 删）
