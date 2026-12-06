@@ -95,3 +95,7 @@ AI 文意与前两项合起来才有两票。
 3. 开了 S 档在 `release_tier` 加一档，cv 与 manager 同步，bench 加 v1205。
 
 在此之前这类格留网站待审。
+
+## 12. 判无字直接写库（Sheldon 12-06）
+
+AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=confirm`、`v=nochar_ack`、`level=ai`、`channel=llm`、`basis=ai_nochar`、批次名带 `nochar`，不进网站待审。它不是放行字，不写 □、不进排除名单、不算放行数与覆盖率；复核每波每书抽 ≥30 格看图 0 错，错则回退，用 `ruling_void --kind confirm --batch <批>-nochar` 批量撤。细则见 [接口定义](接口定义.md) ai_notes「判无字」。
