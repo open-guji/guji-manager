@@ -59,13 +59,34 @@ def find_shift(path, head, rec, W=40):
         if 0 <= L + d < len(ls) and key in ls[L + d]: return d
     return None
 
-def cols_of(seed):
-    """每列 (字串, 是否含小注字)。小注列的字序（左右双行）与整理本行序对不上，只记不比。"""
+def cols_of(seed, table=frozenset()):
+    """每列 (字串, 是否含小注字, 是否表格列)。小注列的字序（左右双行）与整理本行序对不上，只记不比。
+    表格列＝册 yaml `page_kinds.table_cols` 点名的列号，或产物里本列因「table_column」被拒（不切、没字）。"""
     out = []
-    for c in seed['columns']:
+    for i, c in enumerate(seed['columns'], 1):
         cs = sorted(c['chars'], key=lambda x: int(x['slot']))
-        out.append((cl(''.join(x['char'] for x in cs if x['char'])), any(x.get('sub') for x in cs)))
+        is_table = int(c.get('col') or i) in table or 'table_col' in str(c.get('error') or '')
+        out.append((cl(''.join(x['char'] for x in cs if x['char'])), any(x.get('sub') for x in cs), is_table))
     return out
+
+
+def table_cols_of(yaml_text):
+    """册 yaml page_kinds.table_cols → {页: {列号}}；列写法 5、"6-8" 都认。"""
+    import yaml
+    try:
+        tc = ((yaml.safe_load(yaml_text) or {}).get("page_kinds") or {}).get("table_cols") or {}
+    except yaml.YAMLError:
+        return {}
+    out = {}
+    for pg, cols in tc.items():
+        ss = set()
+        for c in (cols if isinstance(cols, list) else [cols]):
+            m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+))?\s*", str(c))
+            if m:
+                ss.update(range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1))
+        out[int(pg)] = ss
+    return out
+
 
 def edge(rec, ref_text, end, pad=6):
     """识别串这一列 rec 对整理本半叶全文 ref_text 的起端(head)／末端(tail)。
@@ -118,7 +139,9 @@ def scan(prod, data, books, vols=None, big=5):
         yp = f"{books}/{v}.yaml"
         if not os.path.exists(yp):
             continue
-        m = re.search(r"references:\s*\n\s*-\s*file:\s*(\S+)", open(yp, encoding="utf-8").read())
+        ytext = open(yp, encoding="utf-8").read()
+        tcols = table_cols_of(ytext)
+        m = re.search(r"references:\s*\n\s*-\s*file:\s*(\S+)", ytext)
         gf = m.group(1) if m else _default_grid(data)
         gpath = f"{data}/{gf}"
         if gpath not in grids:
@@ -135,7 +158,11 @@ def scan(prod, data, books, vols=None, big=5):
                 nmiss += 1
                 continue
             dd = json.load(open(fp, encoding="utf-8"))
-            cols = [c for c in cols_of(dd.get("seed_admit") or dd["char_decide"]) if len(c[0]) >= 1]
+            raw = cols_of(dd.get("seed_admit") or dd["char_decide"], tcols.get(page, frozenset()))
+            if raw and (raw[0][2] or raw[-1][2]):   # 首／末列是表格列（不切、没字）：整理本首末行对不上，不比
+                nskip += 1
+                continue
+            cols = [c for c in raw if len(c[0]) >= 1]
             if len(cols) < 2:
                 nskip += 1
                 continue
