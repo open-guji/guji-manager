@@ -297,10 +297,20 @@ def _cmd_pins_recheck(args) -> None:
 
 def _cmd_premain(args) -> None:
     from . import seg_check, seg_premain
-    from ._cv import products_root
-    root = Path(args.products) if args.products else Path(products_root())
+    if args.products:
+        root = Path(args.products)
+    else:
+        from ._cv import products_root
+        root = Path(products_root())
+    read: dict = {}
     rows = seg_premain.run(args.books, root, seg_premain.load_allow(args.allow or None),
-                           seg_check.parse_pages(args.pages) if args.pages else None)
+                           seg_check.parse_pages(args.pages) if args.pages else None, read=read)
+    for b, (d, n) in read.items():
+        print(f"seg premain：读了 {d}：{n} 页")
+    empty = [b for b, (_, n) in read.items() if n == 0]
+    if empty:
+        print(f"❌ seg premain：{'、'.join(empty)} 一页都没读到（包根 {root} 下没有 <册>/cell_shrink/p*.json；读错包根、册名对不上或包没取下来）——不能算通过", file=sys.stderr)
+        raise SystemExit(2)
     if args.out:
         Path(args.out).write_text("册\t页\t列\t类\t说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in rows), encoding="utf-8")
     for r in rows:
@@ -315,8 +325,10 @@ def _cmd_align_gate(args) -> None:
     import os
     import tempfile
     from . import round_check as rc
+    read: dict = {}
     if args.products:
-        rows = ag.run(args.books, Path(args.products), args.top_score, args.ok_share)
+        rows = ag.run(args.books, Path(args.products), args.top_score, args.ok_share, read=read)
+        where = {b: str(Path(args.products) / b) for b in args.books}
     else:
         ws = args.workspace or os.environ.get("GUJI_WORKSPACE") or ""
         if not ws:
@@ -324,11 +336,19 @@ def _cmd_align_gate(args) -> None:
         if args.pack != "main" and len(args.books) != 1:
             raise SystemExit("❌ --pack 给了包标签就只能一次查一册")
         rows = []
+        where = {}
         with tempfile.TemporaryDirectory(prefix="align-gate-") as td:
             for b in args.books:
                 got = rc._fetch(b, args.pack, ws, Path(td))
                 print(f"align-gate：{b} 读包 {got}")
-                rows += ag.run([b], Path(td), args.top_score, args.ok_share)
+                rows += ag.run([b], Path(td), args.top_score, args.ok_share, read=read)
+                where[b] = f"包 {got}"
+    for b in args.books:
+        print(f"align-gate：读了 {where.get(b, b)}：{read.get(b, 0)} 格")
+    nothing = [b for b in args.books if not read.get(b)]
+    if nothing:
+        print(f"❌ align-gate：{'、'.join(nothing)} 一格都没读到（读错包根、册名对不上或包没取下来）——不能算通过", file=sys.stderr)
+        raise SystemExit(2)
     if args.out:
         Path(args.out).write_text("册\t类\t页或列\t格数\t好证据格\t占比\t判定\t格\n" + "".join(
             "\t".join(map(str, [r["book"], r["kind"], r["key"], r["n"], r["n_ok"], r["share"], r["verdict"], " ".join(r["cells"][:30])])) + "\n"
