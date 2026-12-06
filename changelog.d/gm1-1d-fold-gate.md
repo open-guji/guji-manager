@@ -1,0 +1,1 @@
+- PATCH（12-06，GM1）：1d 折口闸并入开书流程：新书进度表 `steps.1d.page_edges`；`guji start book-check` 在页钉位已 done 而折口闸仍 pending 时报缺项（老进度表无此项只提示）；doc 1d 出口与 wiki「整理本与页钉位」写明用 `guji start page-edges` 扫页首末列（该命令见 #2030）。

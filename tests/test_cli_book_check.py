@@ -110,3 +110,24 @@ def test_sec5_not_satisfied_by_page_gate_heading(tmp_path):
     ws = _ws(tmp_path)
     (ws / "体检单-5.md").write_text(FULL.replace("## 五、先行册建议与首跑\n待测（要先行册试跑）", "").replace("## 一、原图与页表", "## 一、先行册与页闸"), encoding="utf-8")
     assert any("五、先行册" in m for m in bc.check_checkup(ws / "体检单-5.md"))
+
+
+def test_page_edges_gate(tmp_path):
+    import yaml
+    ws = _ws(tmp_path)
+    p = ws / "开书进度.yaml"
+    prog = yaml.safe_load(p.read_text(encoding="utf-8"))
+    d1 = prog["steps"]["1d"]
+    assert d1["page_edges"]["status"] == "pending"          # 新书模板自带这一项
+    d1["corpus_pins"]["status"] = "done"
+    p.write_text(yaml.safe_dump(prog, allow_unicode=True), encoding="utf-8")
+    missing, _ = bc.run_check(ws)
+    assert any("折口闸" in m for m in missing)
+    d1["page_edges"]["status"] = "done"
+    p.write_text(yaml.safe_dump(prog, allow_unicode=True), encoding="utf-8")
+    missing, _ = bc.run_check(ws)
+    assert not any("折口闸" in m for m in missing)
+    del d1["page_edges"]                                     # 老进度表：只提示
+    p.write_text(yaml.safe_dump(prog, allow_unicode=True), encoding="utf-8")
+    missing, notes = bc.run_check(ws)
+    assert not any("折口闸" in m for m in missing) and any("折口闸" in n for n in notes)

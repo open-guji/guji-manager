@@ -34,6 +34,7 @@
 | 1c | 原图在 R2，页表页数对，拆页核对图看过；窄条页 0 | `guji start source commons … --dry-run`；拆页表里 h<2000 或 w<1500 的行逐张看过 |
 | 1c | 国内书影已压缩上 COS：每册账在、对象数＝源图数、抽页 IoU 过书级阈值 | `guji start source cos-check <书id> <册>`（close-check 第 15 项同） |
 | 1d | 有逐列整理本，或记下「没有」；格位表、页钉位已进语料，页钉位不多不少 | 中心库 `corpus/`；`corpus verify` 干净 |
+| 1d | 折口闸：页钉位按行记的书（Kanripo 类），每页首末列与整理本半叶头尾字级比对，没有整页错位／整行偏移／折口候选（差 ≥5 字另标整页错位候选）；有候选的逐个看图判过 | `guji start page-edges`（只读，有候选退出码 1）；进度表 `steps.1d.page_edges`，`guji start book-check` 查 |
 | 1e | 按页行款核过：每个异形页型（序文大字、目录、表）的列数与每列字数抽页叠图看过，`expected_cols_pages`、`chars_per_line_pages` 各处都写；边列宽按页量（< 中位数 80% 报）、待审率按列统计 | 叠图；`round-check` 的 `cells.tsv` 按列；做法与坑见 guji-agent `1-新书启动/常见坑.md` |
 | 1e | 版式档案写好；每个新页型有叠图给用户看过（只告知） | `guji start pagekinds` 无漏 |
 | 1e | 开书体检单出了，用户定了目标人审率 | 后台「迭代轮次」有目标线 |
