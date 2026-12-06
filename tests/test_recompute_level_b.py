@@ -170,3 +170,14 @@ def test_out_of_scope_vol_skipped_cursor_passes(conn, monkeypatch):
     assert [d["vol"] for d in res["done"]] == ["001"]
     assert {"vol": "070", "why": "不在自动重算试点范围（GUJI_RECOMPUTE_VOLS）"} in res["skipped"]
     assert L.cursor_get("qtw") == 200
+
+
+def test_old_cv_uses_old_decide_step_name():
+    old = Recipe("057", "cv0.9.4-c83-g-a84863-k13-qtw057-v96", 7, cv="c4ca")
+    new = Recipe("057", "cv0.10.32-b37-g-x-k13-qtw057", 7, cv="d00d")
+    assert plan.step_for("char_decide", old) == "seed_admit"
+    assert plan.step_for("char_decide", new) == "char_decide"
+    assert plan.step_for("row_segment", old) == "row_segment"
+    j = PlannedJob("qtw", "057", [13], "char_decide", True, old, [], 1, 2)
+    a = plan.submit_argv(j)
+    assert a[a.index("--from") + 1] == "seed_admit" and plan.spec(j)["steps"]["from"] == "seed_admit"
