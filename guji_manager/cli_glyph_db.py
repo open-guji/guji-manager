@@ -428,7 +428,7 @@ def add_parser(sub) -> None:
     p.add_argument("--report", default=None, help="backfill／backfill-audit 用：逐格报告写到这个 json；stale 用：过期清单 tsv（缺省 ./glyph-stale.tsv）")
     p.add_argument("--book-text", default=None, help="stale --rekey 用：book-text 检出（核目标格现行字；缺省按册配置找本机仓，没有就取 GitHub raw）")
     p.add_argument("--rekey", default=None, help="stale 用：另出只读 rekey 清单 tsv（建账框对现格 IoU 唯一对上的；对不上的写 <它>.unmatched.tsv）")
-    p.add_argument("--ncc-thr", type=float, default=0.9, help="ncc-check 用：库图与现格字块 NCC 低于它列入清单（缺省 0.9）")
+    p.add_argument("--ncc-thr", type=float, default=0.8, help="ncc-check 用：库图与现格字块 NCC 低于它列入清单（缺省 0.8）")
     p.add_argument("--human-only", action="store_true", help="ncc-check 用：只比人裁来路的刻例")
     p.add_argument("--sample", type=int, default=None, help="ncc-check 用：每册固定种子抽 N 例（定期抽查，不全量）")
     p.add_argument("--iou", type=float, default=0.9, help="stale 用：入库时框与现框 IoU 低于它算图过期（缺省 0.9）")
