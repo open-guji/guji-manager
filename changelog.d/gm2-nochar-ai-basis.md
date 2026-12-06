@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2，GM3 转 sheldon：AI 判无字直接写库 level=ai，basis=ai_nochar）：①新增 `guji uid nochar-list [册] -o tsv`（`u_migrate.nochar_cells`）：列判无字格并把来源分开标（ai_nochar／human_ack／ai_other），供 2b 补空位钉与抽查；②`web_votes.latest_human`：level≠human 的 nochar_ack 不压同格已有的 level=human 人裁（晚到也不压），人点确认无字（level=human）照旧覆盖。nochar_ack 本就不写文本、不进排除名单，写库后文本不动。
