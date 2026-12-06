@@ -208,5 +208,17 @@
   "why": "CV3 12-04 参照库按册留出重跑（ai-team domain/CV/CV3/Q9-实页识字bench-2026-11-30/脉经decide留出-2026-12-04/结果.md）：留出臂新出的真错；换留出基线后会作为已知项进基线",
   "owner": "CV4（第四步 4a match_ref）",
   "until": "CV4 修 match_ref 后通知撤"
+ },
+ {
+  "bench": "cut-gate",
+  "book": "98y6h42f41",
+  "status": "regressed",
+  "cls": "regressed",
+  "match_rcls": "",
+  "rcls": "rc 变化",
+  "in_baseline": false,
+  "why": "cut-bench 1.9.0 重标（GM2 12-05，单 #22373）：any_recall 对 v0.10.14 基线 1→0.2，新旧金标同 0.2，是 cv 回退不是金标；不升基线。CV0 12-06 定",
+  "owner": "CV2",
+  "until": "CV2 二分定位修复后撤"
  }
 ]
