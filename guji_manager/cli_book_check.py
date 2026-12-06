@@ -98,8 +98,8 @@ def run_check(ws: Path) -> tuple[list[str], list[str]]:
             try:
                 from .jobs import spec as SP
                 bid = str(prog.get("book_id") or "")
-                if bid and bid not in SP.WS_REPOS:
-                    notes.append(f"{bid} 不在 jobs/spec.py WS_REPOS：job submit 会自动找仓，bench 等路径仍要登记一行")
+                if bid and not SP.ws_repo_of(bid):
+                    notes.append(f"{bid} 不在 jobs/spec.py WS_REPOS：job submit／bench 会按书仓 origin 或 gh 自动找仓，无需手工登记；执行机拿不到 gh 时才补一行")
             except Exception:       # 只测本包或 spec 不可导入时不拦
                 pass
     return missing, notes

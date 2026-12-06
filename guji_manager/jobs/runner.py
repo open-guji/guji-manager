@@ -62,7 +62,7 @@ def _ws_remote_head(ws_repo: str) -> str | None:
 def resolve_ws_repo(sp: dict) -> str | None:
     """这单的工作区仓：单子存的 ws_repo 优先；空的（提交时没映射上、或书 ID 后来才登记）就按册 ID 现查 WS_REPOS。
     都没有返回 None（老总仓 open-guji/guji-workspace 已于 2026-12-05 下线，没有兜底目录）。"""
-    return sp.get("ws_repo") or SP.WS_REPOS.get(SP.book_id(sp) or "") or None
+    return sp.get("ws_repo") or SP.ws_repo_of(SP.book_id(sp) or "") or None
 
 
 class StageError(Exception):
