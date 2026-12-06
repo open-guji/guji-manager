@@ -210,12 +210,67 @@ def _partial_only_guard(st: dict, only, what: str) -> None:
         _partial_guard(st, f"{what} --only {hit[0]}（和没拉的前缀相交）")
 
 
-def _state(ws_dir: Path) -> tuple[Path, dict]:
-    data = data_dir(Path(ws_dir))
-    st = read_state(data)
+#: 只拉部分文件的新副本的「没拉」标记：state 里 exclude 非空，整体 push／sync 会拒绝（见 ``_partial_guard``），不会把没拉的当成本机删了
+PARTIAL_ONLY = "(only-pull)"
+
+
+def _bootstrap(ws_dir: Path) -> dict | None:
+    """全新的工作区（只有 workspace.yaml，没整库拉过）第一次 ``pull --only``（12-06 sheldon 同意只读读单个文件）：
+    补 .central.json（从 workspace.yaml 的 id，分支缺省 main）和一个空基准的状态；之后整体 ``db pull`` 照常。"""
+    import json
+    from .._cv import CENTRAL_MARKER, central_marker
+    ws_dir = Path(ws_dir)
+    if not central_marker(ws_dir):
+        y = ws_dir / WS_YAML
+        wid = ""
+        if y.is_file():
+            import yaml
+            wid = str((yaml.safe_load(y.read_text(encoding="utf-8")) or {}).get("id") or "")
+        if not wid:
+            return None
+        (ws_dir / CENTRAL_MARKER).write_text(json.dumps({"ws": wid, "branch": os.environ.get("GUJI_DATA_BRANCH") or "main"},
+                                                        ensure_ascii=False) + "\n", encoding="utf-8")
+    data = data_dir(ws_dir)
+    data.mkdir(parents=True, exist_ok=True)
+    m = central_marker(ws_dir)
+    write_state(data, ws=str(m["ws"]), branch=str(m.get("branch") or "main"), rev=0, base={}, glyph_db_fp=None,
+                exclude=[PARTIAL_ONLY])
+    return read_state(data)
+
+
+def _state(ws_dir: Path, *, bootstrap: bool = False) -> tuple[Path, dict]:
+    from .._cv import central_marker
+    st = None
+    if central_marker(Path(ws_dir)):
+        data = data_dir(Path(ws_dir))
+        st = read_state(data)
+    if st is None and bootstrap:
+        st = _bootstrap(ws_dir)
     if st is None:
+        data = data_dir(Path(ws_dir))             # 没标记时这里报「还没迁到中心库」
         raise SystemExit(f"数据目录 {data} 没有 {STATE}：先整体 guji db pull -w {ws_dir}")
-    return data, st
+    return data_dir(Path(ws_dir)), st
+
+
+def _fast_corpus(src, ws: str, only, local: dict[str, str]):
+    """整理本单个文件走 Worker 的只读接口 ``GET /v1/files?ws=&src_path=corpus/…``（read 令牌，返回 {text, sha256, bytes, rev}），
+    不用先列 corpus_files 再取签名下载。只在 ``only`` 全是 corpus/ 下的具体文件时用；旧 Worker（没这接口）、413（超过 30 MB）、
+    任何错误都返回 None，由调用方走原来的路。"""
+    if not hasattr(src, "_call") or not only or not all(x.startswith("corpus/") and not x.endswith("/") for x in only):
+        return None
+    got: dict[str, tuple[bytes, str, int]] = {}
+    for x in only:
+        try:
+            r = src._call("GET", "/v1/files", query={"ws": ws, "src_path": x})
+        except Exception:  # noqa: BLE001 —— 404／413／旧 Worker 的 4xx：回落
+            return None
+        if not isinstance(r, dict) or "text" not in r or "sha256" not in r:
+            return None
+        b = str(r["text"]).encode("utf-8")
+        if sha256(b) != r["sha256"]:
+            raise SystemExit(f"{x}：取回的文本 sha256 与接口给的不符，不写")
+        got[x] = (b, r["sha256"], int(r.get("rev") or 0))
+    return got
 
 
 def pull_only(src, ws_dir: Path, only, *, cache=None, bucket: str = "main", force: bool = False,
@@ -223,7 +278,7 @@ def pull_only(src, ws_dir: Path, only, *, cache=None, bucket: str = "main", forc
     """库里范围内的文件换到本机。范围内本机有没推的改动就拒绝（``force`` 丢掉）；范围外一概不动。"""
     ws_dir = Path(ws_dir)
     only = norm_only(only)
-    data, st = _state(ws_dir)
+    data, st = _state(ws_dir, bootstrap=True)
     ws = str(st["ws"])
     base_in = {k: v for k, v in (st.get("base") or {}).items() if in_only(k, only)}
     local = _local_under(data, only)
@@ -231,6 +286,15 @@ def pull_only(src, ws_dir: Path, only, *, cache=None, bucket: str = "main", forc
     if dirty and not force:
         raise SystemExit(f"范围内本地有 {len(dirty)} 个文件改了还没推（如 {dirty[:3]}）；"
                          f"先 guji db push --only，或 sync --only，或加 --force 丢掉")
+    fast = _fast_corpus(src, ws, only, local)
+    if fast is not None:
+        for x, (b, sha, _rev) in fast.items():
+            if local.get(x) != sha:
+                _write(data, x, b)
+        rev = max((v[2] for v in fast.values()), default=int(st.get("rev") or 0))
+        _save(data, st, only, {x: v[1] for x, v in fast.items()}, rev)
+        return {"ws": ws, "only": list(only), "rev": rev, "files": len(fast), "written": sum(1 for x, v in fast.items() if local.get(x) != v[1]),
+                "removed": 0, "via": "GET /v1/files"}
     for _ in range(retries):
         r0 = src.status()
         files, blobs = _remote_under(src, ws, only)

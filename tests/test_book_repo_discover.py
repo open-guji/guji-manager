@@ -59,3 +59,13 @@ def test_discover_ignores_other_org(tmp_path, monkeypatch):
     real = BR._run
     monkeypatch.setattr(BR, "_run", lambda argv, **k: subprocess.CompletedProcess(argv, 1, "", "") if argv[0] == "gh" else real(argv, **k))
     assert BR.discover("99zzzzzzzz", home=tmp_path) is None
+
+
+def test_ws_repo_of_table_then_discover(tmp_path, monkeypatch):
+    """统一入口：登记表优先；没登记且 discover=True 才按书仓 origin 找（job submit／bench 共用）。"""
+    from guji_manager.jobs import spec as SP
+    assert SP.ws_repo_of("96mid1ogzk") == SP.WS_REPOS["96mid1ogzk"]
+    assert SP.ws_repo_of("siku-zongmu") == SP.WS_REPOS["96mid1ogzk"]      # 短工作区 id 先换书 ID
+    monkeypatch.setattr(BR, "discover", lambda b, home=None: f"guji-workspace/{b}-x")
+    assert SP.ws_repo_of("99zzzzzzzz") is None
+    assert SP.ws_repo_of("99zzzzzzzz", discover=True) == "guji-workspace/99zzzzzzzz-x"

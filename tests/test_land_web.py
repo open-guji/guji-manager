@@ -122,3 +122,76 @@ def test_vote_without_u_takes_item_u(monkeypatch):
     assert L.classify(v, "1", {"1"}, item, None) == "票没带 u"
     v["u"] = item["u"]
     assert L.classify(v, "1", {"1"}, item, None) is None
+
+
+def test_one_x_allowed_and_merge(monkeypatch):
+    import subprocess
+    assert L.one_x_allowed(True, "01") and not L.one_x_allowed(False, "01")
+    assert L.one_x_allowed({"01", "05"}, "05") and not L.one_x_allowed({"01"}, "02")
+    calls = []
+
+    def gh(args):
+        calls.append(args)
+        out = "swap/01-1x" if args[-2:] == ["--jq", ".head.ref"] else ""
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    monkeypatch.setattr(L, "_gh", gh)
+    assert L.merge_1x_pr("https://github.com/open-guji/book-text/pull/77") == (True, "")
+    assert calls[0][:2] == ["pr", "ready"] and "pulls/77/merge" in calls[1][3]
+    assert calls[-1][-1].endswith("git/refs/heads/swap/01-1x")              # 合完删分支
+    assert L.merge_1x_pr("坏地址")[0] is False
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 1, "", "422 draft"))
+    ok, why = L.merge_1x_pr("https://github.com/open-guji/book-text/pull/78")
+    assert not ok and "转正失败" in why
+
+
+def test_open_1x_pr_distinguishes_failure(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 1, "", "HTTP 502"))
+    assert L.open_1x_pr("01") is None                                   # 查询失败≠没有
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 0, "[]", ""))
+    assert L.open_1x_pr("01") == ""
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 0, '["https://x/pull/5"]', ""))
+    assert L.open_1x_pr("01") == "https://x/pull/5"
+
+
+def test_branch_state_and_drop_only_when_merged(monkeypatch):
+    import subprocess
+    calls = []
+
+    def gh_for(ref_rc, ref_out, heads):
+        def gh(a):
+            calls.append(a)
+            if "git/ref/heads" in a[1]:
+                return subprocess.CompletedProcess(a, ref_rc, ref_out if ref_rc == 0 else "", "" if ref_rc == 0 else ref_out)
+            if a[1].startswith("repos/") and "state=closed" in a[1]:
+                return subprocess.CompletedProcess(a, 0, heads, "")
+            return subprocess.CompletedProcess(a, 0, "", "")
+        return gh
+
+    monkeypatch.setattr(L, "_gh", gh_for(1, "gh: Not Found (HTTP 404)", "[]"))
+    assert L.branch_1x_state("01") == "absent"
+    monkeypatch.setattr(L, "_gh", gh_for(1, "HTTP 502", "[]"))
+    assert L.branch_1x_state("01") is None
+    monkeypatch.setattr(L, "_gh", gh_for(0, "abc\n", '["abc"]'))
+    assert L.branch_1x_state("01") == "merged"
+    calls.clear()
+    assert L.drop_1x_branch("01") is True and any(c[:2] == ["api", "-X"] for c in calls)
+    monkeypatch.setattr(L, "_gh", gh_for(0, "def\n", '["abc"]'))           # 分支头不是已合 PR 的头：不删
+    assert L.branch_1x_state("01") == "unsafe"
+    calls.clear()
+    assert L.drop_1x_branch("01") is False and not any(c[:2] == ["api", "-X"] for c in calls)
+
+
+def test_human_by_book_u_public_all_and_default_names(monkeypatch):
+    """公共函数：us 缺省取全部带 u 的人裁；names 缺省读库；取每（册,u）最新一条。"""
+    rows = [{"id": "a", "u": 5, "ts": "2026-01-01T00:00:00Z", "book": "2", "k": "2:1:1:1", "shape": "甲", "v": "confirm"},
+            {"id": "c", "u": 5, "ts": "2026-03-01T00:00:00Z", "book": "02", "k": "02:9:1:1", "shape": "丙", "v": "confirm"},
+            {"id": "b", "u": 5, "ts": "2026-02-01T00:00:00Z", "book": "85", "k": "85:4:3:19", "shape": "乙", "v": "confirm"}]
+    seen = []
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): seen.append(sql) or rows)
+    monkeypatch.setattr(L, "book_names", lambda db, ws: ["02", "85"])
+    out = L.human_by_book_u(None, "ws")
+    assert "u IS NOT NULL" in seen[0]
+    assert out[("02", 5)]["id"] == "c" and out[("85", 5)]["id"] == "b" and len(out) == 2
+    assert L.human_by_u is L.human_by_book_u

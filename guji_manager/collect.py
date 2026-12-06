@@ -304,6 +304,27 @@ def context_pairs(book: str | None = None, series: str | None = None) -> dict[st
     return m
 
 
+def collocation_conflict(ch: str, left: str, right: str) -> str | None:
+    """前后字搭配硬检查（``tools/dianjiao/collocation_guard.conflict``）；装包后没有 tools/ 或读失败＝不检查（只拦不放，缺了不会多放）。"""
+    global _COLLOC
+    if _COLLOC is None:
+        _COLLOC = False
+        f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "collocation_guard.py"
+        if f.exists():
+            try:
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("_guji_collocation_guard", f)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)            # type: ignore[union-attr]
+                _COLLOC = mod.conflict
+            except Exception:  # noqa: BLE001
+                pass
+    return _COLLOC(ch, left, right) if _COLLOC else None
+
+
+_COLLOC = None
+
+
 def carve_pairs_env() -> dict[str, set[str]]:
     """按刻形记的字对表（环境变量 ``GUJI_CARVE_PAIRS``，冒号分隔多张 TSV；没设返回空）。读失败按空表。"""
     import os
@@ -379,17 +400,26 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
 
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
-                 groups: dict[str, set[str]] | None = None) -> str | None:
+                 groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
     B（等于机器首选或整理本字）放；A（纯文意组）放；G（形近字组内、但与二者都不同）须有第二个独立证据（看图路或检索出处，
     ``second_evidence``）才放，没有就留网站人审；C（组外）不放。
     任何档（A 除外）与按刻形记的字对（全唐文，``carve``，缺省读 ``GUJI_CARVE_PAIRS``）构成一对都不放。
-    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。"""
+    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。
+    ``ctx``：(前文, 后文)，缺省取裁定里的 ``ctx``；给得到就先过前后字搭配硬检查（``tools/dianjiao/collocation_guard``：干支、千干词例、日曰，**只拦不放**）。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
+    if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
+        return majority_gate(ch, r, ctx)
+    if ctx is None and isinstance(r.get("ctx"), dict):
+        ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
+    if ctx is not None:
+        why = collocation_conflict(ch, ctx[0], ctx[1])
+        if why:
+            return f"与前后字搭配矛盾：{why}，留人审"
     if r.get("conf") != "high":
         return f"把握 {r.get('conf')}"
     ab, cab = r.get("ab"), r.get("conf_ab")
@@ -417,6 +447,37 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if not ref:
         return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap）"
     return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
+
+
+def majority_gate(ch: str, r: dict, ctx: tuple[str, str] | None = None) -> str | None:
+    """「文意多数」档（M 档，混用字组规则 v3 第 10.2 节，用户 12-04 批；GM3 12-06 并入 release_gate）：返回不能入档的原因，可入档返回 None。
+
+    入档条件：①``r["group"]`` 是授权多数票的组（``feedback.majority.GROUPS``，现只有 jys 己已巳）且 ``ch`` 在组内；
+    ②``r["votes"]``（{字: 票数}，逐码位不折叠）合计 ≥3 次独立判断（可用 ``n_trials`` 补空票数），``ch`` 独占第一且 ≥2/3；
+    ③前后字搭配硬检查不矛盾（只拦）。M 档**不是放行**：事件 ``admit_ok=false``、``low_conf=true``，不进 A 档放行数、覆盖率、金标；
+    人裁、已有 AI 钉的格不盖由写入器（``feedback.majority.plan``）管。"""
+    from .feedback.majority import GROUPS, MIN_FRAC, MIN_TRIALS
+    g = r.get("group")
+    if g not in GROUPS:
+        return f"组 {g!r} 没有多数票授权（只有 {list(GROUPS)}）"
+    if ch not in GROUPS[g]:
+        return f"多数字「{ch}」不在组 {g}（{GROUPS[g]}）内"
+    votes = r.get("votes") or {}
+    n = max(int(r.get("n_trials") or 0), sum(int(v) for v in votes.values()))
+    if n < MIN_TRIALS:
+        return f"独立判断只有 {n} 次，不足 {MIN_TRIALS}"
+    k = int(votes.get(ch) or 0)
+    if any(int(v) >= k for c, v in votes.items() if c != ch):
+        return f"「{ch}」{k}/{n} 票不是独占第一"
+    if k / n < MIN_FRAC - 1e-9:
+        return f"「{ch}」{k}/{n} 不到 2/3"
+    if ctx is None and isinstance(r.get("ctx"), dict):
+        ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
+    if ctx is not None:
+        why = collocation_conflict(ch, ctx[0], ctx[1])
+        if why:
+            return f"与前后字搭配矛盾：{why}，留人审"
+    return None
 
 
 def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None) -> str | None:
@@ -525,10 +586,10 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     nidx = None
     nidx_read = False
 
-    def gated(cid: str, ch: str, v: dict, tag: str) -> bool:
+    def gated(cid: str, ch: str, v: dict, tag: str, ctx: tuple[str, str] | None = None) -> bool:
         """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
         nonlocal nidx, nidx_read
-        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups)
+        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx)
         if why is None:
             return False
         notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")
@@ -571,7 +632,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         if members.get(q["group"]) and v["char"] not in members[q["group"]]:
             notes.append(f"{bare(q['cell'])} 文意裁定「{v['char']}」不在组 {q['group']} 内，不落")
             continue
-        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）"):
+        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）", (q["l"], q["r"])):
             continue
         if cross:
             rekey.append((q, v))
@@ -1934,9 +1995,10 @@ def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | 
 
 
 def default_text_id(ws: Path) -> str:
-    """没给 --text-id 时按工作区取书 ID：workspace.yaml 的 text_id → 工作区目录名前缀（``995ejelvk0-quan-tang-wen``）→ 殿本。
+    """没给 --text-id 时按工作区取书 ID：workspace.yaml 的 text_id → 工作区目录名前缀（``995ejelvk0-quan-tang-wen``）→ 殿本（仅当工作区明确是殿本；否则报错要求 --text-id）。
     （QTW 11-26：在全唐文工作区不带 --text-id 会按殿本收，收不到。）"""
     import re
+    cfg = None
     try:
         import yaml
         cfg = yaml.safe_load((Path(ws) / "workspace.yaml").read_text(encoding="utf-8")) or {}
@@ -1945,10 +2007,17 @@ def default_text_id(ws: Path) -> str:
     except Exception:  # noqa: BLE001
         pass
     m = re.match(r"([0-9a-z]{10})-", Path(ws).name)
-    if not m:
-        print(f"⚠ 工作区 {Path(ws).name} 没有 text_id（workspace.yaml 无、目录名也不带书 id），按殿本 {DIANBEN_ID} 取；"
-              "非殿本书会报「没有 text_version」——请给 --text-id", file=sys.stderr)
-    return m.group(1) if m else DIANBEN_ID
+    if m:
+        return m.group(1)
+    # 以前取不到就悄悄按殿本，非殿本书报「没有 text_version」像是书没入库（Book 反馈清单 A2，12-06）：现在只有明确是殿本才缺省
+    wid = ""
+    try:
+        wid = str((cfg or {}).get("id") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    if wid == "siku-zongmu" or "siku" in Path(ws).name:
+        return DIANBEN_ID
+    raise SystemExit(f"✗ 工作区 {Path(ws).name} 取不到书 ID（workspace.yaml 没有 text_id，目录名也不带书 id，也不是殿本）：请给 --text-id")
 
 
 def cmd_collect(a) -> int:

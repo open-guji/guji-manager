@@ -51,7 +51,7 @@ def test_main_reads_cursor_once_and_records_only_ok(monkeypatch, tmp_path):
 
     monkeypatch.setattr(L, "cursors", cur)
     monkeypatch.setattr(L, "gate", lambda b, now=None: "锁" if b == "c" else "")
-    monkeypatch.setattr(L, "one", lambda b, s, t: (calls["one"].append(b), {"book": b, "rc": 0 if b == "a" else 1})[1])
+    monkeypatch.setattr(L, "one", lambda b, s, t, x=None: (calls["one"].append(b), {"book": b, "rc": 0 if b == "a" else 1})[1])
     assert L.main(["--once"]) == 0
     assert calls["cur"] == 1 and calls["one"] == ["a", "b"]
     import json as _j
@@ -63,3 +63,28 @@ def test_main_reads_cursor_once_and_records_only_ok(monkeypatch, tmp_path):
     calls["one"].clear()
     assert L.main(["--once", "--books", "a"]) == 0
     assert calls["one"] == ["a"]                                 # 手动点名照跑
+
+
+def test_one_passes_allow_1x(monkeypatch):
+    seen = {}
+
+    class P:
+        returncode, stdout, stderr = 0, '{"fast": 1, "book_text": {"01": {"status": "merged", "pr": "u/pull/9"}}}', ""
+
+    monkeypatch.setattr(L.subprocess, "run", lambda cmd, **k: (seen.setdefault("cmd", cmd), P())[1])
+    r = L.one("96mid1ogzk", [], 10, ["01", "05"])
+    assert seen["cmd"][-4:] == ["--allow-1x", "01", "05", "--merge-1x"]
+    assert r["prs"] == {"01": "u/pull/9"} and r["text"] == {"01": "merged"}
+    seen.clear()
+    L.one("988g3f0wsu", [], 10, None)
+    assert "--allow-1x" not in seen["cmd"]
+
+
+def test_settle_after_only_when_events(monkeypatch):
+    called = []
+    monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (called.append(d), ("ok", "标 resolved 2 条"))[1])
+    assert L.settle_after("b", {"rc": 0, "events": 0}) is None            # 没写新事件：不对账（省读量）
+    assert L.settle_after("b", {"rc": 1, "events": 3}) is None            # 落票失败：不对账
+    monkeypatch.setenv("LAND_WEB_SETTLE", "0")
+    assert L.settle_after("b", {"rc": 0, "events": 3}) is None            # 开关关
+    assert not called

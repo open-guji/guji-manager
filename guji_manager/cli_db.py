@@ -10,7 +10,7 @@
     guji db push    -w <工作区> [--dry-run] [--allow-delete] [--approve-voids 指纹]  # 数据目录 → 中心库，先比版本号；会作废人裁的缺省拒推
     guji db sync    -w <工作区> [--dry-run] [--watch 秒] [--no-admit]  # 拉＋合并＋顺带落库＋推；--watch 定时反复做
     guji db status  [-w <工作区>]                             # rev、令牌角色、本地落后几条、没推的文件
-    guji db branch  list | create <exp/GUJI-号-说明> [--from-rev N] | delete <名>
+    guji db branch  list | create <exp/GUJI-号-说明> [--from-rev N] | indexes <名> | delete <名>
     guji db import  --from exp/<名> -w <工作区> [--events ids.txt] [--to main] [--dry-run]
     guji db diff    -w <工作区> --branch exp/<名> [--against main]   # 实验分支与正式库逐文件比
     guji db where                                            # 各库（中心库、网站收件箱、任务库、目录库）解析出的连法
@@ -148,6 +148,14 @@ def only_workspace(action: str, ws_dir: Path, only, *, dry_run: bool = False, fo
                                 uploader=up)
         return wo.sync_only(src or WorkerSource(branch=branch), conn, ws_dir, only, actor=actor, cache=BlobCache(),
                             bucket=bucket, uploader=up, dry_run=dry_run)
+
+
+def _build_indexes(src, name: str) -> dict:
+    """``POST /v1/branches/indexes {name}``：按 schema 一次补齐实验分支的二级索引（幂等）。旧 Worker 没有这个接口：报一行不抛。"""
+    try:
+        return src._call("POST", "/v1/branches/indexes", body={"name": name})
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"补建索引失败（旧 Worker 没有这个接口，或网络错）：{e}；之后可 guji db branch indexes {name} 重跑"}
 
 
 def _ensure_glyph_pins(ws_dir: Path, res: dict) -> None:
@@ -448,16 +456,22 @@ def cmd_db(args) -> None:
                     _print({"reused": args.args[1],
                             "copied": copy_workspaces(main, exp, sorted(set(wss)), reuse=True)})
                 return
-            res = src.create_branch(args.args[1], from_rev=args.from_rev)
             # D1：新分支是空库，按工作区从 main 复制（-w 的工作区，加上 --ws 给的）
             wss = list(args.ws or [])
             if ws_dir is not None:
                 from ._cv import workspace_id
                 wss.append(workspace_id(ws_dir))
+            # 要复制数据：建库带 indexes:false（新 Worker 只建表不建二级索引），灌完再一次补建（D1 写入计费，CV0 12-06）；
+            # 旧 Worker 忽略这个字段、返回里没有 indexes，就当没这回事
+            body = {"name": args.args[1], **({"from_rev": int(args.from_rev)} if args.from_rev is not None else {}),
+                    **({"indexes": False} if wss else {})}
+            res = src._call("POST", "/v1/branches", body=body) if wss else src.create_branch(args.args[1], from_rev=args.from_rev)
             if wss and res.get("empty"):
                 from .datastore.branchcopy import copy_workspaces
                 with _pg_conn("main") as main, _pg_conn(args.args[1]) as exp:
                     res["copied"] = copy_workspaces(main, exp, sorted(set(wss)), with_changes=args.with_changes)
+                if "indexes" in res:                       # 新 Worker：灌完补建索引；失败可 guji db branch indexes <名> 重跑
+                    res["indexes_built"] = _build_indexes(src, args.args[1])
             elif res.get("empty"):
                 res["hint"] = "新分支是空库：加 -w <工作区> 或 --ws <工作区 id> 从 main 复制数据（--ws 可重复，如 --ws 99k3i35yww --ws corpus-base）"
             elif wss:
@@ -465,6 +479,8 @@ def cmd_db(args) -> None:
                 res["hint"] = ("分支不是空库，没复制 --ws 的工作区；要多带工作区请 branch delete 后重开，"
                                "一次给齐（--ws 可重复）")
             _print(res)
+        elif op == "indexes" and len(args.args) == 2:       # 补建二级索引（可重跑；旧 Worker 没这接口）
+            _print(_build_indexes(src, args.args[1]))
         elif op == "delete" and len(args.args) == 2:
             _print(src.delete_branch(args.args[1]))
         else:

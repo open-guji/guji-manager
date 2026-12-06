@@ -64,9 +64,14 @@ def evaluate(cells: dict[str, RS.Cell], top_score: float = TOP_SCORE, ok_share: 
     return out
 
 
-def run(books: list[str], root: Path, top_score: float = TOP_SCORE, ok_share: float = OK_SHARE) -> list[dict]:
+def run(books: list[str], root: Path, top_score: float = TOP_SCORE, ok_share: float = OK_SHARE,
+        read: dict | None = None) -> list[dict]:
+    """``read`` 给了就填 {册: 读到的格数}——闸一格都没读到不能算「0 命中＝过」（读错包根、册名对不上、包没取下来）。"""
     rows = []
     for b in books:
-        for r in evaluate(RS.book_cells(root, b), top_score, ok_share):
+        cells = RS.book_cells(root, b)
+        if read is not None:
+            read[b] = len(cells)
+        for r in evaluate(cells, top_score, ok_share):
             rows.append({"book": b, **r})
     return rows

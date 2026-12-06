@@ -146,12 +146,29 @@ def cmd_glyph_db(args):
         rep = GS.run(args.books, thr=args.iou, report=args.report, rekey=args.rekey, book_text=args.book_text, log=print)
         print(json.dumps({k: rep[k] for k in ("stat", "rows", "report", "rekey")}, ensure_ascii=False))
         return
+    if args.action == "ncc-check":      # 重切后例图错位自查：库图 vs 现行包同格字块 NCC（ops/glyph_ncc.py，只读）
+        from .ops import glyph_ncc as GN
+        if not args.books:
+            raise SystemExit("ncc-check 要给 --books 册号（逗号分隔）")
+        rep = GN.run([b.strip() for b in args.books.split(",") if b.strip()], thr=args.ncc_thr, human_only=args.human_only,
+                     sample=args.sample, report=args.report, products=args.products, log=print)
+        print(json.dumps(rep, ensure_ascii=False))
+        return
     if args.action == "text-check":    # 库文一致：库里每个刻例的字对这一册文本
         from .ops import lib_text_check as LT
         if not args.books:
             raise SystemExit("text-check 要给 --books 册号（逗号分隔）")
+        probe = None
+        if args.probe_keys:
+            import re
+            probe = set()
+            for ln in Path(args.probe_keys).read_text(encoding="utf-8").splitlines():
+                ln = ln.strip().split("\t")[0]
+                if ln and not ln.startswith("#"):
+                    ln = re.sub(r"^v2:", "", ln)
+                    probe.add(re.sub(r"^vol(\d+):", r"\1:", ln))      # 殿本旧册名 vol94 → 94
         rep = LT.run([b.strip() for b in args.books.split(",") if b.strip()], apply=args.apply,
-                     batch=args.batch, report=args.report, log=print)
+                     batch=args.batch, report=args.report, log=print, probe_keys=probe)
         if rep["skipped_no_product"]:
             print(f"⚠ 本机没有 seed_admit 产物、没比的册：{', '.join(rep['skipped_no_product'])}（先 guji products pack fetch）")
         print(("✓ 已处理：" if args.apply else "（只报告，没动）") + LT.summary(rep))
@@ -349,7 +366,7 @@ def add_parser(sub) -> None:
     p.add_argument("action",
                    choices=["stats", "export", "rebuild",
                             "import-font", "drop-edition", "repair", "selfcheck",
-                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", "stale", "rekey-list", *PIN_ACTIONS])
+                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", "stale", "ncc-check", "rekey-list", *PIN_ACTIONS])
     p.add_argument("-w", "--workspace", default=None,
                    help="工作区仓根（含 books/、output/glyph.db）。同 v2 命令那个 -w：给了就覆盖"
                         "本次调用的 GUJI_WORKSPACE，不给就退回读环境变量。任务卡 #54 第13条：这个"
@@ -398,6 +415,9 @@ def add_parser(sub) -> None:
     p.add_argument("--books", default=None,
                    help="backfill／text-check 用：册号，逗号分隔。backfill 把这些册机器放行、库里缺例的字核验后补进库"
                         "（ops/lib_backfill.py；不加 --apply 只报告）")
+    p.add_argument("--probe-keys", default=None, metavar="文件",
+                   help="text-check 用：格键清单（一行一个，v2:vol94:14:1:5 或 94:14:1:5 都行，#开头忽略）；这些格不管归哪类都量 drift_iou，"
+                        "写进报告 drift_probe（只量不改类，校 key_drift 阈值用）；不能和 --apply 一起给")
     p.add_argument("--batch", default=None, help="backfill 用：批次名（缺省 auto-backfill-<年月日>，整批撤回按它）")
     p.add_argument("--cap", type=int, default=None, help="backfill 用：每字最多几例（缺省 20）")
     p.add_argument("--channels", default=None, help="backfill 用：收哪些放行通道，逗号分隔（缺省乙档 match_ref,rare_ref 加丙档 witness3 等，见 ops/lib_backfill.py）")
@@ -408,6 +428,9 @@ def add_parser(sub) -> None:
     p.add_argument("--report", default=None, help="backfill／backfill-audit 用：逐格报告写到这个 json；stale 用：过期清单 tsv（缺省 ./glyph-stale.tsv）")
     p.add_argument("--book-text", default=None, help="stale --rekey 用：book-text 检出（核目标格现行字；缺省按册配置找本机仓，没有就取 GitHub raw）")
     p.add_argument("--rekey", default=None, help="stale 用：另出只读 rekey 清单 tsv（建账框对现格 IoU 唯一对上的；对不上的写 <它>.unmatched.tsv）")
+    p.add_argument("--ncc-thr", type=float, default=0.9, help="ncc-check 用：库图与现格字块 NCC 低于它列入清单（缺省 0.9）")
+    p.add_argument("--human-only", action="store_true", help="ncc-check 用：只比人裁来路的刻例")
+    p.add_argument("--sample", type=int, default=None, help="ncc-check 用：每册固定种子抽 N 例（定期抽查，不全量）")
     p.add_argument("--iou", type=float, default=0.9, help="stale 用：入库时框与现框 IoU 低于它算图过期（缺省 0.9）")
     p.add_argument("--before", default=None, help="backfill-audit 用：前一轮（回库前的库跑的）产物根")
     p.add_argument("--after", default=None, help="backfill-audit 用：后一轮（回库后的库跑的）产物根")

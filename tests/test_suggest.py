@@ -54,3 +54,25 @@ def test_cli_roundtrip(tmp_path):
     y.write_text("id: 01\n", encoding="utf-8")
     assert suggest.main(["--suggestions", str(tmp_path / "suggestions.json"), "--apply", str(y), "--accept", str(sug[0]["id"])]) == 0
     assert yaml.safe_load(y.read_text(encoding="utf-8"))["params"]["seed_admit"]["symbol_ref_blank"] == "○"
+
+
+def test_t7_extra_signals_cover_pending_bulk():
+    body = [_r("ref_gap", i, ref="童", top="童") for i in range(9)] + [_r("hard_pair", i, ref="已", top="已") for i in range(3)]
+    body += [_r("lib_missing", i, ref="傳", top="傅") for i in range(5)] + [_r("lib_sparse_dissent", i, ref="冀", top="志") for i in range(4)]
+    body += [_r("seg_defect", i, ref="a", top="b") for i in range(60)]
+    nb = [_r("lib_sparse_dissent", i, kind="roster", conc="整页", cell=f"53:1:{i}") for i in range(12)]
+    sg = {d["sig"]: d for d in suggest.suggest(body, nonbody=nb)}
+    assert sg["三者同字仍待审"]["n"] == 12 and sg["三者同字仍待审"]["by_reason"]["ref_gap"] == 9
+    assert sg["刻例太少（缺样本）"]["n"] == 9 and sg["刻例太少（缺样本）"]["n_chars"] == 2
+    assert sg["非正文页待审"]["pages"] == ["53"]
+    assert all(d["kind"] == "action" for k, d in sg.items() if k in ("三者同字仍待审", "刻例太少（缺样本）", "非正文页待审"))
+    assert "三者同字仍待审" not in {d["sig"] for d in suggest.suggest(body[:2])}
+
+
+def test_cli_nonbody_rows_feed_nonbody_signal(tmp_path):
+    cols = ["vol", "cell", "pending_reason", "kind", "ref", "top", "tok", "conc"]
+    rows = [_r("lib_sparse_dissent", i, kind="roster", ref="冀", top="冀", tok="", conc="整页", cell=f"53:1:{i}") for i in range(11)]
+    cells = tmp_path / "cells.tsv"
+    cells.write_text("\n".join(["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]) + "\n", encoding="utf-8")
+    assert suggest.main(["--cells", str(cells), "--out", str(tmp_path)]) == 0
+    assert "非正文页待审" in (tmp_path / "suggestions.md").read_text(encoding="utf-8")

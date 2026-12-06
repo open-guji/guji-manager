@@ -437,10 +437,10 @@ def _local_repo(book: str) -> Path | None:
 
     找的地方与跑批准备（cv `scripts/rerun_prep.sh`）一致：`~/<书仓名>`（会话 add_repo 挂上的、或准备脚本克隆过的），
     再找 `GUJI_BOOKS_DIR`（缺省 `~/guji-workspace`）下的 `<书id>-*` 书仓。"""
-    from ..jobs.spec import WS_REPOS, repo_book_id
+    from ..jobs.spec import repo_book_id, ws_repo_of
     home = Path.home()
     book = repo_book_id(book)
-    repo = WS_REPOS.get(book, "")
+    repo = ws_repo_of(book) or ""
     if repo and (home / repo.rsplit("/", 1)[-1] / ".git").exists():
         return home / repo.rsplit("/", 1)[-1]
     hit = [p for p in home.glob(f"{book}-*") if (p / ".git").exists() and (p / "workspace.yaml").exists()]
@@ -453,10 +453,18 @@ def _local_repo(book: str) -> Path | None:
 
 
 def _find_repo(book: str) -> str:
-    from ..jobs.spec import WS_REPOS, repo_book_id         # 任务库登记的书仓先用（执行机上不一定有 gh 搜索权限）
+    from ..jobs import book_repo as BR
+    from ..jobs.spec import repo_book_id, ws_repo_of      # 任务库登记的书仓先用（执行机上不一定有 gh 搜索权限）
     book = repo_book_id(book)                              # 殿本登记表写工作区 id siku-zongmu，书仓按书 ID 96mid1ogzk 起名
-    if WS_REPOS.get(book, "").startswith("guji-workspace/"):
-        return WS_REPOS[book].split("/", 1)[1]
+    reg = ws_repo_of(book) or ""
+    if reg.startswith("guji-workspace/"):
+        return reg.split("/", 1)[1]
+    try:                                                   # 没登记的新书：同 job submit 按本机书仓 origin／gh 搜索自动找（GM2 12-06）
+        found = BR.discover(book)
+    except BR.AmbiguousRepo as e:
+        raise Missing("code", f"guji-workspace 下书仓 {book}-* 找到多个：{'、'.join(e.names)}", "用 --ws 指本机书仓目录") from e
+    if found:
+        return found.split("/", 1)[1]
     names: list[str] = []
     for cmd in (["gh", "api", f"search/repositories?q=org:guji-workspace+{book}+in:name", "-q", ".items[].name"],
                 ["gh", "api", "--paginate", "orgs/guji-workspace/repos", "-q", ".[].name"]):

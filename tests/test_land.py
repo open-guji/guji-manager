@@ -410,6 +410,7 @@ def test_run_killing_kills_group(tmp_path):
 
 
 def test_default_text_id_from_workspace(tmp_path):
+    import pytest
     from guji_manager.collect import default_text_id
     ws = tmp_path / "995ejelvk0-quan-tang-wen"
     ws.mkdir()
@@ -418,6 +419,9 @@ def test_default_text_id_from_workspace(tmp_path):
     assert default_text_id(ws) == "abc1234567"
     other = tmp_path / "ws"
     other.mkdir()
+    with pytest.raises(SystemExit):            # 取不到又不是殿本：不再悄悄按殿本（12-06）
+        default_text_id(other)
+    (other / "workspace.yaml").write_text("id: siku-zongmu\n", encoding="utf-8")
     assert default_text_id(other) == "96mid1ogzk"
 
 

@@ -80,3 +80,10 @@ def test_ai_nochar_key_fallback_only_without_u():
     assert ps.load_ai_nochar("w", {5}, conn=con) == {"005": 1}
     ev("c", 20, "05:3:3:3", "confirm", "human", "2026-12-08T00:00:00Z", shape="王")      # 同 u（格号已变）：剔
     assert ps.load_ai_nochar("w", {5}, conn=con) == {}
+
+
+def test_render_calibers_side_by_side():
+    from guji_manager import pending_stats as PS
+    txt = "\n".join(PS.render_calibers({"n_site_cells": 397, "n_open_all": 410}))
+    assert "网站口径 | 397" in txt and "条目表 open | 410" in txt and "多出 13 格" in txt
+    assert PS.render_calibers({}) == []                       # 离线没算：不出

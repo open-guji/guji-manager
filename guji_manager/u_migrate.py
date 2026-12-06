@@ -277,6 +277,25 @@ def vol_conflicts(table: list[tuple[str, list[str]]], prefixes) -> dict[str, lis
     return {"coexist": coexist, "orphan": orphan}
 
 
+def vol_check(table: list[tuple[str, list[str]]], prefix_counts: dict[str, int], ledger_names=()) -> dict[str, list]:
+    """册名一致性总检（``guji uid check-vol``，GM2 12-06）：在 ``vol_conflicts``（并存／悬空）之上再查两件事——
+
+    ``diff``：同一个事件册段，manager 认作的册（``prefix_books``，含「纯数字按数值等于唯一一册」）和 cv 读事件换名
+    （``core.volume_alias``，只认册 yaml 的 aliases）认作的册不一样——典型是只有 ``2.yaml`` 又没写 aliases 时 manager 把 ``02:`` 并进 2、
+    cv 不并（#1920 之前的事故）；``ledger_no_yaml``：有身份账而没有同名册 yaml（账名对不上册表）。
+    返回各项的清单（元素是可直接打印的字符串）；没有 books 表（空）时只查账名以外的项＝全空。"""
+    out = vol_conflicts(table, set(prefix_counts))
+    out["coexist"] = [" ≡ ".join(g) for g in out["coexist"]]
+    out["orphan"] = [f"{v}（{prefix_counts.get(v, 0)} 条事件）" for v in out["orphan"]]
+    alias = {a: n for n, al in table for a in (al or [])}
+    mine = prefix_books(prefix_counts, table)
+    out["diff"] = [f"{v}：manager 认作 {mine[v]}，cv 读作 {alias.get(v, v)}（{prefix_counts[v]} 条事件）"
+                   for v in sorted(prefix_counts) if table and mine[v] != alias.get(v, v)]
+    names = {n for n, _ in table}
+    out["ledger_no_yaml"] = [b for b in ledger_names if table and b not in names]
+    return out
+
+
 def alias_pre(book: str, pmap: dict[str, str] | None = None) -> tuple[str, ...]:
     """``str.startswith`` 用的前缀组：账名本身，加 ``pmap`` 里归到它的别名（各带冒号）。"""
     names = [str(book)] + sorted(v for v, b in (pmap or {}).items() if b == str(book) and v != str(book))

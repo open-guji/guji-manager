@@ -486,6 +486,19 @@ def render_wenyi(s: dict, prev: dict | None) -> list[str]:
             + ("；离线未读事件" if nm is None else "") + " |", "", *net]
 
 
+def render_calibers(s: dict) -> list[str]:
+    """三种待审数并列（Book 派单 5，12-06）：网站口径＝上面的待审数（扣已落定）；条目表 open 数（`guji pending ls` 的 open，含已有裁定
+    但条目还没关的格）；包口径本命令不算（那是 ★main 包 pending.total，用 `guji round-check`）。离线或没算时不出。"""
+    o, st = s.get("n_open_all"), s.get("n_site_cells")
+    if o is None or st is None:
+        return []
+    return ["**三种待审数（别混着报）**：", "",
+            "| 口径 | 格数 | 说明 |", "|---|---|---|",
+            f"| 网站口径 | {st} | 条目表 open 扣掉已有落定事件的格（＝网站 /api/pending cells，含非正文页；上面的待审数是它去掉非正文页）。**报数只认这个** |",
+            f"| 条目表 open | {o} | `guji pending ls` 的 open 数，多出 {o - st} 格是已有裁定、条目还没关（`guji pending-settle` 会标 resolved） |",
+            "| 包口径 | — | ★main 包 pending.total，本命令不算，用 `guji round-check`；单子落后于 main 包时与前两个不同 |", ""]
+
+
 def render_ai_nochar(s: dict, prev: dict | None) -> list[str]:
     """ai 级无字一行（AI 判无字，#1959）；0 格或离线未读事件时不出。"""
     k = s.get("n_ai_nochar")
@@ -507,6 +520,7 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
            + (f"；另有非正文页（职名、表格）待审 {s['n_nonbody']} 格，单列、不计入" if s.get("n_nonbody") else "")
            + "。分类规则 `guji_manager/taxonomy.py`；跟进方见 guji-manager `doc/参考/待审原因/待审分类规范.md`。"
            + ("括号里是比上一份的增减。" if prev else ""), "",
+           *render_calibers(s),
            *render_reasons(s, prev),
            *render_wenyi(s, prev),
            *render_ai_nochar(s, prev),
@@ -610,6 +624,10 @@ def main(argv=None) -> int:
     rows = analyse(lists, cp, extra, lib_n, nonbody, wenyi_groups(a.book, a.series))
     s = summarize(rows, lists, total, None if a.from_dir else load_majority(a.ws, vols),
                   None if a.from_dir else load_ai_nochar(a.ws, vols))
+    if not a.from_dir and not a.legacy_files and not a.all_open:
+        lists_all, _t, _c = load_db(a.ws, a.text, vols, False, False)       # 同一批条目不扣落定：并列第二种口径
+        cnt = lambda ls: sum(len((d or {}).get("cells") or []) for d in ls.values())   # noqa: E731
+        s["n_site_cells"], s["n_open_all"] = cnt(lists), cnt(lists_all)
     if not a.from_dir and not has_book_prompt(a.ws):
         s["l3_missing"] = True
         print(f"警告：{L3_MISSING}", file=sys.stderr)

@@ -39,6 +39,7 @@ from __future__ import annotations
 import collections
 import datetime
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -239,6 +240,19 @@ class _Top1:
         return self.v.names[int(o[0])], round(float(sc[o[0]] - sc[o[1]]), 4)
 
 
+def _probe_key_map(probe_keys, books: list[str]) -> dict[str, str]:
+    """探针键 → 本次 run 的册现名写法：册段（首段）复用 jobs.book_check.resolve_name 映射
+    （数字按数值并，不唯一或没有就原样）。返回 {映射后键: 调用方原写法}；报告按原写法。
+    01:x 与 1:x 同时给时映射后同键，后者覆盖前者（前者在报告里记 None）。"""
+    from ..jobs.book_check import resolve_name
+    out: dict[str, str] = {}
+    for k in sorted(probe_keys or ()):
+        seg, sep, rest = re.sub(r"^v\d+:", "", k).partition(":")
+        name, _ = resolve_name(seg, [(b, []) for b in books])
+        out[(name or seg) + sep + rest] = k
+    return out
+
+
 def drift_iou(lib_png: bytes | None, cell_img) -> float | None:
     """库里存的图（canonical）与现格字块各过 `normalize_patch`，墨点交并比；任一边读不出返回 None（当没漂，不凭空判漂）。"""
     if not lib_png or cell_img is None:
@@ -281,10 +295,13 @@ def _lib_png(dbp, key: str) -> bytes | None:
 
 
 def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1=None, log=None,
-        report: str | None = None, products: Path | str | None = None, cell_img="auto") -> dict:
+        report: str | None = None, products: Path | str | None = None, cell_img="auto",
+        probe_keys: set[str] | None = None) -> dict:
     """对 `books` 各册比一遍，（`apply` 时）按 `decide` 处理。返回报告。"""
     from .._cv import glyph_db_path, load_book, products_root
     say = log or (lambda *_: None)
+    if probe_keys and apply:
+        raise SystemExit("✗ --probe-keys 只用来量 drift_iou 校阈值，不能和 --apply 一起给（校阈值阶段不写库）")
     if apply:
         from .lib_backfill import apply_problem
         bad = apply_problem()
@@ -296,6 +313,8 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
     acts: collections.Counter = collections.Counter()
     todo: list[dict] = []
     skipped: list[str] = []
+    pk_map = _probe_key_map(probe_keys, books)
+    probe: dict[str, float | None] = {}      # probe_keys 里的格：不管哪一类，都量一下库图与现格字块的 drift_iou（只量不改类，校阈值用）
     for b in books:
         cells, page_at = _seed(root, b)
         if not cells:
@@ -310,6 +329,13 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
         rows = classify(lib_rows(dbp, b), cells, canon, page_at)
         for r in rows:
             stat[r["cat"]] += 1
+            if pk_map and r["key"] in pk_map:
+                try:
+                    probe[pk_map[r["key"]]] = (drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
+                                       if get_img is not None and r["key"] in cells else None)
+                except Exception as e:      # noqa: BLE001 —— 一格量不出不拖垮整批，记 None
+                    say(f"  {r['key']}: drift 探针失败（{type(e).__name__}: {e}）")
+                    probe[pk_map[r["key"]]] = None
             if r["cat"] in ("ok", "pending"):
                 continue
             t = mg = None
@@ -332,6 +358,9 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
     batch = batch or f"lib-text-check-{datetime.date.today():%Y%m%d}"
     rep = {"db": str(dbp), "books": books, "skipped_no_product": skipped, "batch": batch, "apply": apply,
            "stat": dict(stat), "actions": dict(acts), "rows": todo}
+    if probe_keys:
+        rep["drift_probe"] = {k: probe.get(k) for k in sorted(probe_keys)}
+        rep["drift_probe_note"] = "只量不改类：库图与现格字块的墨点交并比；None＝取不到现格字块、或这格不在库／产物里"
     if apply and todo:
         rep["applied"] = _apply(todo, batch, dbp)
     if report:

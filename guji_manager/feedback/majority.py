@@ -13,7 +13,7 @@ admit_ok:false, low_conf:true, group, votes, note}`，不写 source。**默认�
 `<feedback>/events/<批>.jsonl`，推库另走 `guji db sync --only`（本模块不推）。
 
 输入 JSONL，一格一行：`{"book":"28","cell":"28:5:7:6","u":123,"group":"jys","trials":[{"char":"己","conf":"mid"},…]}`
-（`book` 缺省取 ``--book``；`cell` 是 `册:页:列:格`；`trials` 是各次独立判断，空字不算票但占总数）。
+（`book` 缺省取 ``--book``；`cell` 是 `册:页:列:格`；`trials` 是各次独立判断，空字不算票但占总数；可选 `ctx`＝`{"left":…,"right":…}`，给了就多过前后字搭配硬检查）。
 """
 from __future__ import annotations
 
@@ -97,7 +97,14 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
         elif ch not in groups[g]:
             skipped.append((r, f"多数字 {ch} 不在 {g} 组（{groups[g]}）内"))
         else:
-            ok.append((r, ch, votes))
+            from ..collect import release_gate
+            ctx = r.get("ctx") or {}      # 行里带前后文（left／right）就过 release_gate 的 M 档（含搭配硬检查）
+            why = release_gate(ch, "", "", {"release": "majority", "group": g, "votes": votes, "n_trials": len(r.get("trials") or []),
+                                            "ctx": {"left": ctx.get("left", ""), "right": ctx.get("right", "")} if ctx else None}, {})
+            if why:
+                skipped.append((r, why))
+            else:
+                ok.append((r, ch, votes))
     return ok, skipped
 
 
