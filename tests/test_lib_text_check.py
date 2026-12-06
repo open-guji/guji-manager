@@ -234,9 +234,11 @@ def test_probe_keys_with_apply_refused():
 
 def test_probe_key_volume_resolved_to_run_books():
     m = LT._probe_key_map({"v2:01:28:2:20", "94:3:1:1", "9:1:1:1"}, ["1", "94"])
-    assert m == {"1:28:2:20": "v2:01:28:2:20", "94:3:1:1": "94:3:1:1", "9:1:1:1": "9:1:1:1"}
+    assert m == {"1:28:2:20": ["v2:01:28:2:20"], "94:3:1:1": ["94:3:1:1"], "9:1:1:1": ["9:1:1:1"]}
 
 
-def test_probe_key_duplicates_later_wins():
-    m = LT._probe_key_map({"01:1:1:1", "1:1:1:1"}, ["1"])
-    assert m == {"1:1:1:1": "1:1:1:1"}
+def test_probe_key_duplicates_both_get_value(monkeypatch, tmp_path):
+    assert LT._probe_key_map({"01:1:1:1", "1:1:1:1"}, ["1"]) == {"1:1:1:1": ["01:1:1:1", "1:1:1:1"]}
+    # 整跑：库键册段是 001（books=["001"]），探针写 1:/01:/001: 三种，都量到同一个值
+    out = _fake_run(monkeypatch, tmp_path, {"1:1:1:1", "01:1:1:1", "001:1:1:1"})
+    assert out["drift_probe"] == {"1:1:1:1": 0.5, "01:1:1:1": 0.5, "001:1:1:1": 0.5}
