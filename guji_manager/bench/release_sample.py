@@ -181,27 +181,40 @@ def upper95(n: int, wrong: int) -> float | None:
     return min(1.0, p + 1.645 * (p * (1 - p) / n) ** 0.5 + 1.0 / n)
 
 
-def summarize(audits: list[dict], target: int = TARGET_N) -> list[dict]:
-    """audits：{stratum, verdict(ok|wrong|unclear), level(human)}；只算 level=human、verdict ok/wrong。"""
-    agg: dict = collections.defaultdict(lambda: {"n": 0, "wrong": 0, "unclear": 0})
+def summarize(audits: list[dict], target: int = TARGET_N, form_is_error: bool = False) -> list[dict]:
+    """audits：{stratum, verdict(ok|wrong_char|wrong_form|unclear；老写法 wrong＝wrong_char), level(human)}；只算 level=human。
+
+    用户 12-06 定：歲/關/陰/參 不再暂归一、放行抽查按刻形算，错分两类列：wrong_char（错字）、wrong_form（字对、异体形与刻形不符）。
+    wrong_form 缺省不计入「错放」红线与 95% 上界（form_is_error=False，待 GM4/Book 定是否算错）；加 --form-is-error 则同 wrong_char 计。
+    两类都计入 n（人看过的格）。"""
+    agg: dict = collections.defaultdict(lambda: {"n": 0, "wrong_char": 0, "wrong_form": 0, "unclear": 0})
     for a in audits:
         if a.get("level", "human") != "human":
             continue                                    # AI 判的是银标，不进汇总
         s = agg[a["stratum"]]
         v = a["verdict"]
+        if v == "wrong":
+            v = "wrong_char"
         if v == "ok":
             s["n"] += 1
-        elif v == "wrong":
+        elif v in ("wrong_char", "wrong_form"):
             s["n"] += 1
-            s["wrong"] += 1
+            s[v] += 1
         else:
             s["unclear"] += 1
     rows = []
     for st, s in sorted(agg.items()):
-        ub = upper95(s["n"], s["wrong"])
-        status = "RED_wrong_admit" if s["wrong"] else ("pass" if s["n"] >= target else "accumulating")
-        rows.append({"stratum": st, "n": s["n"], "wrong": s["wrong"], "unclear": s["unclear"],
-                     "upper95": ub, "need_more": max(0, target - s["n"]), "status": status})
+        err = s["wrong_char"] + (s["wrong_form"] if form_is_error else 0)
+        ub = upper95(s["n"], err)
+        if s["wrong_char"] or (form_is_error and s["wrong_form"]):
+            status = "RED_wrong_admit"
+        elif s["n"] >= target:
+            status = "pass_with_form_mismatch" if s["wrong_form"] else "pass"
+        else:
+            status = "accumulating"
+        rows.append({"stratum": st, "n": s["n"], "wrong_char": s["wrong_char"], "wrong_form": s["wrong_form"],
+                     "wrong": err, "unclear": s["unclear"], "upper95": ub,
+                     "need_more": max(0, target - s["n"]), "status": status})
     return rows
 
 
@@ -223,12 +236,12 @@ def cmd(a) -> None:
         sys.exit("guji bench release-sample count|sample|summary")
     if mode == "summary":
         if not a.audit:
-            sys.exit("summary 要 --audit <人判结果.tsv>（stratum、verdict ok|wrong|unclear、level）")
-        rows = summarize(read_audits(a.audit), a.target)
-        print(f"{'层':18s}{'n':>6s}{'错':>5s}{'看不清':>7s}{'95%上界':>9s}{'还差':>6s}  状态")
+            sys.exit("summary 要 --audit <人判结果.tsv>（stratum、verdict ok|wrong_char|wrong_form|unclear、level）")
+        rows = summarize(read_audits(a.audit), a.target, a.form_is_error)
+        print(f"{'层':18s}{'n':>6s}{'错字':>5s}{'形不符':>7s}{'看不清':>7s}{'95%上界':>9s}{'还差':>6s}  状态")
         for r in rows:
             ub = "-" if r["upper95"] is None else f"{r['upper95']*100:.2f}%"
-            print(f"{r['stratum']:18s}{r['n']:6d}{r['wrong']:5d}{r['unclear']:7d}{ub:>9s}{r['need_more']:6d}  {r['status']}")
+            print(f"{r['stratum']:18s}{r['n']:6d}{r['wrong_char']:5d}{r['wrong_form']:7d}{r['unclear']:7d}{ub:>9s}{r['need_more']:6d}  {r['status']}")
         if a.out:
             Path(a.out).mkdir(parents=True, exist_ok=True)
             json.dump(rows, open(Path(a.out) / "summary.json", "w", encoding="utf8"), ensure_ascii=False, indent=1)
