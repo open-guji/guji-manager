@@ -41,3 +41,17 @@ def test_short_first_column_not_skipped(tmp_path):
     _page(prod, "001", 1, ["尹暢", b, c])
     rows, _ = pe.scan(str(prod), str(data), str(books))
     assert rows == []
+
+
+def test_volume_number_zero_padding_mismatch(tmp_path):
+    """页钉 book 写 "1"、产物册目录叫 "001"（汉书是 01／钉里 01，别的书补零不同）也要对上。"""
+    prod, data, books = tmp_path / "prod", tmp_path / "corpus", tmp_path / "books"
+    data.mkdir(); books.mkdir()
+    a = "天地玄黃宇宙洪荒日月盈昃"
+    b = "辰宿列張寒來暑往秋收冬藏"
+    (data / "g.txt").write_text(f"#@ H1 x h0\n{a}\n{b}\n", encoding="utf-8")
+    (data / "page_pins.jsonl").write_text(json.dumps({"book": "1", "page": 1, "head": "H1 x h0"}) + "\n", encoding="utf-8")
+    (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
+    _page(prod, "001", 1, [a, b])
+    rows, stat = pe.scan(str(prod), str(data), str(books))
+    assert stat["001"]["scanned"] == 1 and rows == []
