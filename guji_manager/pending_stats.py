@@ -500,8 +500,8 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--ws", default=DEFAULT_WS)
-    ap.add_argument("--text", default=DEFAULT_TEXT, help="文本号（线上单目录名）")
+    ap.add_argument("--ws", default=None, help="中心库工作区 id（书 ID；殿本是 siku-zongmu）。连库时必给：缺省不再默认殿本")
+    ap.add_argument("--text", default=None, help="文本号（线上单目录名；殿本 96mid1ogzk）。连库时必给")
     ap.add_argument("--vols", help="册号范围，如 20-50,56；缺省全部")
     ap.add_argument("--from-dir", type=Path, help="离线：读目录里的 <册号>.pending.json（`{\"cells\":[…]}`，可直接存网站 /api/pending?book=&vol= 的返回），不连库")
     ap.add_argument("--legacy-files", action="store_true", help="读已撤的整张单（files 表 pending.json，历史快照）；缺省读待审条目表")
@@ -516,6 +516,9 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     vols = parse_vols(a.vols)
+    if not a.from_dir and not (a.ws and a.text):
+        ap.error("连库统计必须给 --ws 和 --text（缺省不再默认指向殿本，漏给会把殿本数当成本书的）；"
+                 f"殿本写 --ws {DEFAULT_WS} --text {DEFAULT_TEXT}；离线用 --from-dir")
     lists, total, cp = load_dir(a.from_dir, vols) if a.from_dir else load_db(a.ws, a.text, vols, a.legacy_files, not a.all_open)
     extra = {}
     if a.extra_codepoints:
