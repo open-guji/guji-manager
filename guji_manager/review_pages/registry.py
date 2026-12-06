@@ -24,7 +24,7 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "L01、L03 冷启动；同字头一张卡，看 3–5 个样例，其余跟随；逐格点选（切分/改字/看不清/对），每点即存"),
     PageType("char_grid", "字形快审表（全对点错）", "char_grid.tpl.html", "1.4.2",
              "参校字＝库首位的格；默认全对只点不对（史记冷启动 GUJI-750）"),
-    PageType("pair_whitelist", "字对白名单抽样", "group_decide.tpl.html", "1.3.2",
+    PageType("pair_whitelist", "字对白名单抽样", "group_decide.tpl.html", "1.3.3",
              "N01、V01、越过参校本；按字组各抽 30 格带前后文，逐格点同字/不同字/看不清，每组页尾显示同字率，再定组结论（pair.py）",
              options=("同字", "不同字", "不确定"), doc_prefix="review_pair"),
     PageType("variant_compare", "异体/差异对比（终稿 vs 另一版本，按字对聚类）", "group_decide.tpl.html", "1.1.1",
