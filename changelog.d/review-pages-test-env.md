@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2）：测试修正：tests/review_pages 不带 GUJI_WORKSPACE（切分硬闸 #2014 在设了工作区时才查，cv 仓 manager-suite 环境里设了，夹具册没有切分证据，四条 test_cli_build_* 误红）；只改测试，不改行为。
