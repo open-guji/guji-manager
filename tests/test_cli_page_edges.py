@@ -27,3 +27,17 @@ def test_scan_fold(tmp_path):
     rows, stat = pe.scan(str(prod), str(data), str(books))
     assert [(r[1], r[5].split(":")[0]) for r in rows] == [(2, "折口候选")]
     assert stat["001"]["scanned"] == 2
+
+
+def test_short_first_column_not_skipped(tmp_path):
+    """撰者名短列（2 字）是真正的第一列：整理本头「尹暢暢…」不应被判首列多字。"""
+    prod, data, books = tmp_path / "prod", tmp_path / "corpus", tmp_path / "books"
+    data.mkdir(); books.mkdir()
+    b = "暢開元朝進士辰宿列張寒來暑往"
+    c = "閏餘成歲律呂調陽雲騰致雨露結"
+    (data / "g.txt").write_text(f"#@ H1\n尹暢\n{b}\n{c}\n", encoding="utf-8")
+    (data / "page_pins.jsonl").write_text(json.dumps({"book": "001", "page": 1, "head": "H1"}) + "\n", encoding="utf-8")
+    (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
+    _page(prod, "001", 1, ["尹暢", b, c])
+    rows, _ = pe.scan(str(prod), str(data), str(books))
+    assert rows == []

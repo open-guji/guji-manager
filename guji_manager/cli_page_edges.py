@@ -7,7 +7,9 @@
   整行偏移：首列差 ≥ big 且整理本 ±40 行内找到非 0 偏移（差一整列，相邻页成对）；
   折口(短列)：一头差 ≥ big、另一头 ≤ 2（篇题／撰者短列跨页）；
   待看：一头 ≥ big、另一头 3–4；
-  折口候选：差 1–4 且只在一头多／少 1–3 字。
+  折口候选：差 1–4 且只在一头多／少 1–3 字；
+  差1(疑列尾漏识)：总差恰为 1 的上述形状，多半是识别漏一字，不算折口。
+首列取真正第一列（撰者名等 1–2 字短列也算；12-06 切分线查出跳过短列会把「尹暢｜暢開元朝進士」假报成折口）。
 首／末列含双行小注的页不比（左右行序对不上），只计数。修法一律挪半叶头、不改字，每页挪多少看图定。
 数据：产物 `guji products pack fetch <册> --steps seed_admit --to <根>`（061 起新 cv 的包是 char_decide）；
 整理本、page_pins.jsonl、books/ 取自中心库只读副本（wiki/新书启动/整理本与页钉位「别整库拉图」）。
@@ -108,7 +110,7 @@ def scan(prod, data, books, vols=None, big=5):
                 nmiss += 1
                 continue
             dd = json.load(open(fp, encoding="utf-8"))
-            cols = [c for c in cols_of(dd.get("seed_admit") or dd["char_decide"]) if len(c[0]) >= 3]
+            cols = [c for c in cols_of(dd.get("seed_admit") or dd["char_decide"]) if len(c[0]) >= 1]
             if len(cols) < 2:
                 nskip += 1
                 continue
@@ -145,7 +147,12 @@ def scan(prod, data, books, vols=None, big=5):
                         return "rec多" if lr else "ref多"
                     return ""
                 k1, k2 = kind(e1), kind(e2)
-                if (k1 and d2 <= 1) or (k2 and d1 <= 1):
+                if d1 + d2 == 1 and (k1 or k2):   # 总差 1 且形状是一头多／少 1 字：多半是列尾漏识一字，不算折口
+                    k1 = k2 = ''
+                    cat = '差1(疑列尾漏识)'; nfold += 1
+                if cat:
+                    pass
+                elif (k1 and d2 <= 1) or (k2 and d1 <= 1):
                     cat = "折口候选:" + (f"首{k1}" if k1 else "") + (f"末{k2}" if k2 else "")
                     nfold += 1
             if cat:
