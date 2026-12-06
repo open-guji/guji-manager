@@ -147,6 +147,12 @@ def scan(prod, data, books, vols=None, big=5):
             ref = "".join(G[head])
             r1, r2 = cols[0], cols[-1]
             e1, e2 = edge(r1, ref, "head"), edge(r2, ref, "tail")
+            # 识别串的首／末列恰好等于整理本该半叶的首／末整行：这一列本来就是短列（如考證末行「十家」），不是折口。
+            # （只看窗口会把整理本前一行的字也算成「多出」，史記 24 册 p162 假报末差 6）
+            if e1 is not None and len(r1) >= 2 and r1 == G[head][0]:
+                e1 = (0, 0, 0, 0)
+            if e2 is not None and len(r2) >= 2 and r2 == G[head][-1]:
+                e2 = (0, 0, 0, 0)
             if e1 is None or e2 is None:
                 n -= 1
                 nskip += 1

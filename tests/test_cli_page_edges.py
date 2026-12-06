@@ -55,3 +55,17 @@ def test_volume_number_zero_padding_mismatch(tmp_path):
     _page(prod, "001", 1, [a, b])
     rows, stat = pe.scan(str(prod), str(data), str(books))
     assert stat["001"]["scanned"] == 1 and rows == []
+
+
+def test_short_last_line_not_fold(tmp_path):
+    """末列恰是整理本末整行（短列「十家」）：不报折口。"""
+    prod, data, books = tmp_path / "prod", tmp_path / "corpus", tmp_path / "books"
+    data.mkdir(); books.mkdir()
+    a = "天地玄黃宇宙洪荒日月盈昃"
+    b = "辰宿列張寒來暑往秋收冬藏"
+    (data / "g.txt").write_text(f"#@ H1\n{a}\n{b}\n十家\n", encoding="utf-8")
+    (data / "page_pins.jsonl").write_text(json.dumps({"book": "001", "page": 1, "head": "H1"}) + "\n", encoding="utf-8")
+    (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
+    _page(prod, "001", 1, [a, b, "十家"])
+    rows, stat = pe.scan(str(prod), str(data), str(books))
+    assert rows == [] and stat["001"]["scanned"] == 1
