@@ -1,0 +1,1 @@
+- MINOR（12-06，GM2）：新增 `guji bench release-sample count|sample|summary`：形近字放行抽样查准率（GM4 的 C 与 GM2 P3 方案 A 合一）。按「组类型×放行通道」分层、固定种子逐位可复跑、--ledger 去重；summary 按层算累计 n、错数、95% 上界（0 错=3/n），每层累计 300 格 0 错证 ≤1%，错放>0 退出 3；只收 level=human，AI 银标不进。只读中心库。
