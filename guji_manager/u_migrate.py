@@ -964,3 +964,32 @@ def tidy_recheck(st, chars: dict[str, str] | None = None, by: str = "u-migrate")
             st.put(keep, op="edit", by=by, why="u 迁移收口：同格合并、补候选字", doc={**doc, "alt": alt},
                    **({"u": u} if u is not None and keep.get("u") is None else {}))
     return {"并掉": merged, "补候选": filled}
+
+
+# ── 判无字清单（2b 补空位钉候选；GM2 12-06，GM3 转 sheldon：AI 判无字直接写库 level=ai） ────────────────────
+
+def nochar_cells(events, human_vs, canon=None) -> tuple[list[dict], int]:
+    """格最新的「判无字」落定事件（confirm v=nochar_ack、算钉）→ 清单行；返回 (行, 因已有人裁字而跳过的格数)。
+    来源分开标：``payload.basis == "ai_nochar"`` → ``ai_nochar``（AI 判无字直接写库，level=ai）；level=human → ``human_ack``
+    （人点「确认 AI 判无字」）；其余算 ``ai_other``。**level=ai 不压人裁**：同格有更晚（或同时）的 level=human、给了字的人裁就不列。
+    AI 判错的无字格会被钉成空位（钉会改切分，051:39:7 列尾空白格曾被配成「𭽖」），所以来源列留给抽查。"""
+    from .feedback.levels import event_level
+    pins = [e for e in events if (e.payload or {}).get("v") in human_vs and event_level(e) is not None]
+    by_cell: dict[str, list] = {}
+    for e in sorted(pins, key=lambda e: (e.ts, e.batch, e.seq)):
+        k = canon(e.target.key) if canon else str(e.target.key)
+        by_cell.setdefault(k, []).append(e)
+    rows, skipped = [], 0
+    for k, evs in sorted(by_cell.items()):
+        last = evs[-1]
+        humans = [e for e in evs if event_level(e) == "human"]
+        if humans and (humans[-1].payload or {}).get("v") != "nochar_ack" and (humans[-1].payload or {}).get("shape"):
+            skipped += 1 if (last.payload or {}).get("v") == "nochar_ack" else 0
+            continue
+        if (last.payload or {}).get("v") != "nochar_ack":
+            continue
+        pl = last.payload or {}
+        src = "ai_nochar" if pl.get("basis") == "ai_nochar" else ("human_ack" if event_level(last) == "human" else "ai_other")
+        rows.append({"cell": k, "source": src, "event": last.id, "ts": str(last.ts), "by": str(pl.get("by") or ""),
+                     "note": str(pl.get("note") or "")})
+    return rows, skipped

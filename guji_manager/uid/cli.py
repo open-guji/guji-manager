@@ -425,6 +425,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("-v", "--verbose", action="store_true", help="0 的册也列")
     q.add_argument("-w", "--workspace", default=None)
 
+    q = s.add_parser("nochar-list", help="判无字格清单（2b 补空位钉候选）：basis=ai_nochar（AI 直接写库）与人点确认分开标")
+    q.add_argument("books", nargs="*", help="册（缺省全部）")
+    q.add_argument("-o", "--out", default=None, help="写到这个 tsv")
+    q.add_argument("-w", "--workspace", default=None)
+
     q = s.add_parser("items-u", help="待审条目活着却没 u 的按身份账补 u（缺省只报；--write 追加 op=u-fill 一版）")
     q.add_argument("books", nargs="*", help="册（缺省：有账的全部册）")
     q.add_argument("--write", action="store_true")
@@ -785,6 +790,30 @@ def cmd_check_u(a) -> None:
         sys.exit(1)
 
 
+def cmd_nochar_list(a) -> None:
+    """判无字清单（2b 补空位钉候选）：ai_nochar（AI 判无字直接写库）与 human_ack（人点确认）分开标，便于抽查。"""
+    from .. import u_migrate as M
+    from .._cv import EventLog
+    from ..feedback.levels import SETTLED_VS  # noqa: F401
+    _ws(a)
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    evs = [e for e in log.iter_all(raw=True) if getattr(e, "kind", None) == "confirm"]
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in evs}, M.books_table(fb))
+    rows, skipped = M.nochar_cells(evs, set(SETTLED_VS), lambda k: M.canon_key(k, pmap))
+    if a.books:
+        rows = [r for r in rows if r["cell"].split(":", 1)[0] in set(a.books)]
+    cnt: dict[str, int] = {}
+    for r in rows:
+        cnt[r["source"]] = cnt.get(r["source"], 0) + 1
+    out = "册\t页\t列\t格\t来源\t事件\t时间\t谁\t备注\n" + "".join(
+        "\t".join([*(r["cell"].split(":") + [""] * 4)[:4], r["source"], r["event"], r["ts"], r["by"], r["note"]]) + "\n" for r in rows)
+    if a.out:
+        Path(a.out).write_text(out, encoding="utf-8")
+    print("判无字格 %d：" % len(rows) + "、".join(f"{k} {v}" for k, v in sorted(cnt.items())) + f"；因已有人裁字跳过 {skipped}"
+          + (f"（→ {a.out}）" if a.out else ""))
+
+
 def cmd_items_u(a) -> None:
     from .. import u_migrate as M
     from .._cv import EventLog, chapter_of
@@ -891,7 +920,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "check-u": cmd_check_u, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "check-u": cmd_check_u, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 
