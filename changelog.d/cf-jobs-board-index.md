@@ -1,0 +1,1 @@
+- PATCH（12-06，Cloudflare 用量）：jobs 看板查询改走索引（新增 job_status／job_finished／attempt_succeeded），去掉每周约 2 B 行的全表扫描读。
