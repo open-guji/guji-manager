@@ -99,3 +99,8 @@ AI 文意与前两项合起来才有两票。
 ## 12. 判无字直接写库（Sheldon 12-06）
 
 AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=confirm`、`v=nochar_ack`、`level=ai`、`channel=llm`、`basis=ai_nochar`、批次名带 `nochar`，不进网站待审。它不是放行字，不写 □、不进排除名单、不算放行数与覆盖率；复核每波每书抽 ≥30 格看图 0 错，错则回退，用 `ruling_void --kind confirm --batch <批>-nochar` 批量撤。细则见 [接口定义](接口定义.md) ai_notes「判无字」。
+
+## 14. 干净环境基线脚本（GM3 12-06）
+
+`python tools/dianjiao/release_baseline.py --dataset <open-guji-dataset 根> --ai-table <千干395格-词例核对与需复看.tsv> [--rules v1203b,v1204] [--md 输出.md]`：读 dataset `char-groups/gold/qiangan`（#383）与 `decide-bench/ref-gap`（#384），按规则版本输出放行数、放对、放错、覆盖率（主指标＝放错为 0 前提下的覆盖率）、搭配硬检查再拦几格、错格清单。规则每改一次就跑一遍，输出追加进 ai-team 基线记录。ref_gap 一节是「库首位＋阈值」试案对照，不是现行规则；偏难，别当总体错率。
+
