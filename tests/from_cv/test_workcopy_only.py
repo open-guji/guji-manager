@@ -273,3 +273,24 @@ def test_push_only_retry_stops_when_range_changed_by_others(repo, conn, tmp_path
         workcopy_only.push_only(conn, a, ["feedback/events/"], actor="a")
     ids = {r["id"] for r in src.rows("events", "tws")}
     assert "evt_b_9" in ids and "evt_b_2" not in ids
+
+
+def test_pull_only_bootstraps_fresh_workspace(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """全新工作区（只有 workspace.yaml）直接 pull --only 单个文件，不用先整库拉（12-06）；之后整体 push 被拒（部分副本）。"""
+    from guji_manager.datastore.importer import import_commit
+    from guji_manager.datastore.sqlsource import SqlSource
+    from guji_manager.datastore.workcopy import data_dir, push, read_state
+    from guji_manager.datastore.workcopy_only import PARTIAL_ONLY, pull_only
+    files = _workspace(tmp_path)
+    import_commit(conn, repo, _commit(repo, files, "c1"))
+    cache = _Cache(tmp_path / "cache", {k[2:]: v for k, v in files.items()})
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-new"))
+    d = tmp_path / "fresh"
+    d.mkdir()
+    (d / "workspace.yaml").write_bytes(files["W/workspace.yaml"])
+    out = pull_only(SqlSource(conn), d, [EV], cache=cache)
+    data = data_dir(d)
+    assert out["written"] == 1 and (data / EV).is_file() and not (data / BOOK).exists()
+    assert read_state(data)["exclude"] == [PARTIAL_ONLY]
+    with pytest.raises(SystemExit, match="部分副本"):
+        push(conn, d, actor="x")
