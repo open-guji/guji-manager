@@ -89,3 +89,13 @@ def test_main_dict_grp_and_ref(tmp_path):
     assert rows["107:5:5"]["key"] == "ry"
     assert rows["107:5:6"]["ref"] == "曰"
     assert rows["107:5:7"]["ref"] == "之" and rows["107:5:7"]["top"] == "乏"
+
+
+def test_db_mode_requires_ws_and_text(tmp_path, capsys):
+    """连库统计漏给 --ws/--text 不再默认殿本（以前漏给会把殿本数当成本书的，GM2 12-06）。"""
+    import pytest
+    with pytest.raises(SystemExit) as e:
+        pending_stats.main(["--out", str(tmp_path / "o")])
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "--ws" in err and "siku-zongmu" in err and "96mid1ogzk" in err

@@ -257,6 +257,26 @@ def prefix_books(prefixes, table: list[tuple[str, list[str]]]) -> dict[str, str]
     return out
 
 
+def vol_conflicts(table: list[tuple[str, list[str]]], prefixes) -> dict[str, list]:
+    """册名并存／悬空检查（GM2 12-06，只报）：
+    ``coexist``：两个册 yaml 数值相同（02 与 2）而互不写 aliases——cv 不会把其中一个的事件读进另一个，
+    迁人裁、认册前要人定是不是同一册；``orphan``：事件格号册段在 books 表里既不是册名也不是任何 aliases
+    （册 yaml 没了、或册名写错）。没有 books 表（空）不查。"""
+    if not table:
+        return {"coexist": [], "orphan": []}
+    names = {n for n, _ in table}
+    alias = {a for _, al in table for a in (al or [])}
+    by_num: dict[int, list[str]] = {}
+    for n in sorted(names):
+        if n.isdigit():
+            by_num.setdefault(int(n), []).append(n)
+    amap = {n: set(al or []) for n, al in table}
+    coexist = [g for g in by_num.values() if len(g) > 1
+               and not any(b in amap[a] or a in amap[b] for a in g for b in g if a != b)]
+    orphan = sorted(str(v) for v in prefixes if str(v) not in names and str(v) not in alias)
+    return {"coexist": coexist, "orphan": orphan}
+
+
 def alias_pre(book: str, pmap: dict[str, str] | None = None) -> tuple[str, ...]:
     """``str.startswith`` 用的前缀组：账名本身，加 ``pmap`` 里归到它的别名（各带冒号）。"""
     names = [str(book)] + sorted(v for v, b in (pmap or {}).items() if b == str(book) and v != str(book))
