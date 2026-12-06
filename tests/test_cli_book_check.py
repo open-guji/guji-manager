@@ -10,7 +10,7 @@ FULL = """# 体检单
 12 册 4000 页
 
 ## 二、参校本与页表对位
-无整理本
+无整理本。机检：M3 偏离 0.4%，逐列看图未解释偏离 0；M2 ≥0.9 看图真错 0。
 
 ## 三、页型与版式
 小注 2%
@@ -131,3 +131,15 @@ def test_page_edges_gate(tmp_path):
     p.write_text(yaml.safe_dump(prog, allow_unicode=True), encoding="utf-8")
     missing, notes = bc.run_check(ws)
     assert not any("折口闸" in m for m in missing) and any("折口闸" in n for n in notes)
+
+
+def test_no_reference_book_needs_m2_m3(tmp_path):
+    """第二节写了「无整理本」：体检单里没有 M2／M3 结论就报缺项；写全了过；有整理本的册不查。"""
+    f = tmp_path / "体检单-x.md"
+    f.write_text("## 二、参校本与页表对位\n无整理本\n", encoding="utf-8")
+    miss = bc._no_reference_exit(f, bc._split_sections(f.read_text(encoding="utf-8")))
+    assert len(miss) == 2 and any("M3" in m for m in miss) and any("M2" in m for m in miss)
+    f.write_text("## 二、参校本与页表对位\n无整理本\n## 机检\nM3 偏离 0.4%，逐列看图未解释偏离 0。M2 ≥0.9 18 格看图真错 0。\n", encoding="utf-8")
+    assert bc._no_reference_exit(f, bc._split_sections(f.read_text(encoding="utf-8"))) == []
+    f.write_text("## 二、参校本与页表对位\n整理本 12 万字\n", encoding="utf-8")
+    assert bc._no_reference_exit(f, bc._split_sections(f.read_text(encoding="utf-8"))) == []
