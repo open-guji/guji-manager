@@ -25,17 +25,19 @@ import sys
 
 
 def resolve_name(book: str, books: list[tuple[str, list[str]]]) -> tuple[str | None, str]:
-    """book 在 books（[(现名, 旧名们)]）里对应哪一册。返回 (现名或 None, 说明)。"""
+    """book 在 books（[(现名, 旧名们)]）里对应哪一册。返回 (现名或 None, 说明)。
+
+    认法只有一份，在 cv ``core.volume_alias.resolve_volume``（v0.10.35，cv #2700）：就是现名 → aliases 里的旧名 →
+    纯数字且与唯一一个纯数字现名数值相等；manager 不再自己猜（以前这里和 u_migrate 各写一份，12-06 脉经 02/2 事故）。"""
+    from .. import _cv
     names = [n for n, _ in books]
-    if book in names:
-        return book, ""
-    for n, al in books:
-        if book in (al or []):
-            return n, f"册 {book} 已改名为 {n}（册 yaml aliases），按新名交"
-    if book.isdigit():
-        same = [n for n in names if n.isdigit() and int(n) == int(book)]
-        if len(same) == 1:
-            return same[0], f"册 {book} 按数值即 {same[0]}，按 {same[0]} 交"
+    name, how = _cv.resolve_volume(book, books)
+    if name is not None:
+        if how == "alias":
+            return name, f"册 {book} 已改名为 {name}（册 yaml aliases），按新名交"
+        if how == "number":
+            return name, f"册 {book} 按数值即 {name}，按 {name} 交"
+        return name, ""
     return None, "册 %s 在中心库这部书里没有；%s" % (book, _hint(book, names))
 
 
