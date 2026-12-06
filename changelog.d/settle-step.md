@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2，Book 派单 3 后半）：收单 workflow（collect-all）加「待审对账」步骤，新增 `scripts/settle_step.py`：对该书每个中心库工作区先 `pending-settle` 演练、再 `--apply --sync`，要求实标明细与演练一致、写后重算剩 0，不符则退出码 1 报出、不重试不补写；窗口闸沿用 #1997（窗口内拒绝则本轮跳过、下轮补）；收单 dry_run 只演练、collect_dry 不跑。窗口闸本身（#1997）核过覆盖 pending-settle --apply，其余写库命令（land-web 有 vol_gate、db sync 是各线自己的推库）不另加。
