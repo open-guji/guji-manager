@@ -1,0 +1,1 @@
+- PATCH（12-06，GM3）：`guji text crops` 的实现从 `tools/dianjiao/crops.py` 移进包内 `guji_manager/text_crops.py`，装包后可用（原先装包会报「要在源码仓里用」）；新增 `--per-sheet N` 把拼图按 N 格分页（3b 看图包常用 18），`items.tsv` 加「拼图页」列。新增 wiki「看图出图」与命令速查一行。不改行为（缺省仍出一张拼图.png）。

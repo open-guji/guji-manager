@@ -1,13 +1,9 @@
 """guji text crops：清单读取、u→同格 key 对账、退役剔出（不连库、不出图）。"""
-import importlib.util
 from pathlib import Path
 
 from guji_manager.uid.ledger import Ledger
 
-_f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "crops.py"
-_spec = importlib.util.spec_from_file_location("crops_mod", _f)
-C = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(C)
+from guji_manager import text_crops as C
 
 
 def _ledger():
