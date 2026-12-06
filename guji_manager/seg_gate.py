@@ -177,7 +177,8 @@ def run(new_dir: Path, base_dir: Path, out: Path, *, ledger_path: Path | None = 
             "ledger": str(ledger_path or ""), "book": book, "page_cols": page_cols, "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "blocked": g["blocked"], "n_regress": len(g["regress"]), "n_geo_same": len(g["geo_same"]),
             "geometry": bool(new_geo and base_geo), "n_bad_pages": len(g["bad_pages"]),
-            "n_known": len(g["known"]), "n_fixed": len(g["fixed"]), "n_unregistered": len(g["unregistered"])}
+            "n_known": len(g["known"]), "n_fixed": len(g["fixed"]), "n_unregistered": len(g["unregistered"]),
+            "ledger_used": bool(ledger_path)}
     (out / "gate.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     by_root = collections.Counter(v or "（未登记）" for k, v in g["ledger"].items())
     lines = [f"# 切分不回退闸：{new_label or new_dir} 对 {base_label or base_dir}", "",
@@ -185,11 +186,16 @@ def run(new_dir: Path, base_dir: Path, out: Path, *, ledger_path: Path | None = 
              f"（回退 {len(g['regress'])} 列、新页级错 {len(g['bad_pages'])} 页）",
              f"- 格几何没变、不算回退 {len(g['geo_same'])} 列" + ("" if new_geo and base_geo else
                                                               "（有一份 seg check 没出 格几何.tsv，没比几何：两份都用新版 seg check 重出）"),
-             f"- 已知未清（旧包就有）{len(g['known'])} 列，其中未挂台账 {len(g['unregistered'])} 列；本包修好 {len(g['fixed'])} 列",
+             f"- 已知未清（旧包就有）{len(g['known'])} 列，" + (f"其中未挂台账 {len(g['unregistered'])} 列" if ledger_path else
+                 "没带台账、没比根因（要比加 --ledger <台账> --book <书名>；台账只影响登记，不影响挡不挡）")
+             + f"；本包修好 {len(g['fixed'])} 列",
              "- 剩下结构列按根因：" + ("，".join(f"{k} {v}" for k, v in by_root.most_common()) or "无"),
              f"- 切分未定清单 `切分未定.tsv`（{len(g['struct'])} 列）：下游跳过这些列或先当待审", "",
              "## 回退（新包冒出来的结构列，挡）", ""]
     lines += [f"- {_fmt(k)} {new[k]['处置']}：{new[k].get('例格', '')[:120]}" for k in g["regress"]] or ["- 无"]
+    if any("钉子未生效" in str(new[k].get("处置", "")) for k in g["regress"]):
+        lines += ["", "（回退里有「钉子未生效」：钉子比候选包新。多半是候选包早于 main、或钉子后没从 row_segment 重跑，"
+                      "先按钉子重跑出新包再比，不算算法回退。）"]
     lines += ["", "## 格几何没变（新冒出的结构列，但格子与旧包一样：对位／放行／参校本变了，不挡）", ""]
     lines += [f"- {_fmt(k)} {new[k]['处置']}" for k in g["geo_same"][:200]] or ["- 无"]
     lines += ["", f"## 新页级错（一页 ≥{page_cols} 列且过半是结构列，挡）", ""]

@@ -36,7 +36,7 @@ AI 文意与前两项合起来才有两票。
 6. **所有写 confirm 的路径都过 `release_gate`**，包括直接写 `kind=confirm` 的脚本（ZM 12-02 绕闸放了 呂/吕，是这条的反例）。
 
 ## 4. 永远不由 AI 放行的类（不进上面的算法）
-异体对（variant_pair／variant_form_open）、`ref_ocr_diff`（必须看图）、字库缺字或不识（lib_missing／lib_unrecognized／lib_sparse_dissent）、乱码与切分类（garble_gate、ref_gap、ref_lacuna、occluded_no_ref）、两读皆通、中低置信、两次不一致、夹注半格、索引页数字（走「序列定字」另一路，见 wiki）。
+异体对（variant_pair／variant_form_open）、`ref_ocr_diff`（必须看图）、字库缺字或不识（lib_missing／lib_unrecognized／lib_sparse_dissent）、乱码与切分类（garble_gate、ref_gap、ref_lacuna、occluded_no_ref）、两读皆通、中低置信、两次不一致、夹注半格、索引页数字（走「序列定字」另一路，见 wiki）、**人名、号、地名、书名里的混用字（己已巳、日曰、未末、戍戌、千干，见第 15 节）**。
 
 ## 5. 为什么这样划
 12-01～12-03 的数据（殿本）：
@@ -109,3 +109,12 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 
 `python tools/dianjiao/release_baseline.py --dataset <open-guji-dataset 根> --ai-table <千干395格-词例核对与需复看.tsv> [--rules v1203b,v1204] [--md 输出.md]`：读 dataset `char-groups/gold/qiangan`（#383）与 `decide-bench/ref-gap`（#384），按规则版本输出放行数、放对、放错、覆盖率（主指标＝放错为 0 前提下的覆盖率）、搭配硬检查再拦几格、错格清单。规则每改一次就跑一遍，输出追加进 ai-team 基线记录。ref_gap 一节是「库首位＋阈值」试案对照，不是现行规则；偏难，别当总体错率。
 
+
+## 15. 人名、号、地名、书名里的混用字一律不放行（GM3 12-06，Book 定）
+
+混用字组（己已巳、日曰、未末、戍戌、千干）的格，若该字处在**人名、字号、地名、书名、官署名**里（例：「安叔千」「己氏縣」「□山文集」），上下文给不出可判信息，AI 两次一致也常是猜：12-06 盘点里全唐文 028:150:8:3（安叔千，AI 判千、人裁干）、史記 02:184:6:13b（己氏縣）都是这类。
+
+- **怎么办**：不论置信高低、两次是否一致，一律不进 A／B／G／M 档放行，也不进多数票；留网站待审，ai_notes 照写（一句话写明「专名里的混用字」）。
+- **谁判是专名**：提示词硬规则（prompt_ai_analysis.md／prompt_wenyi.md 已有「人名号不判」一条，随本节生效）；搭配硬检查查不出时由 AI 在 ai_notes 里标 `proper_name=true`，放行闸见到该标即转待审。已有专名层（entity）命中该格时同样当专名。
+- **例外**：专名里的字有第二证据（整理本与参校本同字、且人裁过同一专名的别处）时不在此节管，仍按各档规则；要放宽须 ≥30 格人标 0 错。
+- 依据：ai-team `domain/GM/GM3/混用字组盘点-待审放行与人裁不一致-1206.md`。本节只写口径，代码闸（`proper_name` 标）排期另报，在此之前由提示词与人工审查执行。

@@ -2,6 +2,22 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.105] - 测试中
+
+- PATCH（12-06，GM2）：**升这版 manager 必须同时升 cv 到 0.10.35**（册名数值认法改调 cv `core.volume_alias`，#2035；旧 cv 有兜底但不保证）。
+- PATCH（12-06，CV0/GM4）：recompute：候选包与铺底逐格相同不交书线（nochange，#2040）。- PATCH：文档 AI放行规则 第 15 节：人名、号、地名、书名里的混用字（己已巳、日曰、未末、戍戌、千干）一律不放行，留网站待审；代码闸另排。
+- PATCH（12-06，GM2）：collect-all 的 CV_TAG 退回 v0.10.34（#2035 顺带升了；它归 GM4 管，要先在史記／朱楓／脉经 dry 试跑再升 v0.10.35）；land-web／recompute 仍是 v0.10.35。
+- PATCH（12-06，GM1）：新增 `guji start pins-sample <书id> <册> <corpus目录> <整理本文件名> <输出json> [-n 30] [--seed]` 与 `guji start pins-ingest <样本json> <结果目录>`。前者固定种子抽 30 页出 `gm1-page-pins-sample/1` 样本（键 page_sha256＋pin.head，同种子同结果）；后者读回人标结果（`p<页>.json`），核对页号／sha／head／遗漏／多出与样本一致，再按《边界字问题的量级估计与全量复核口径》判读（x=0 报错页率上界，x≥1 整册全量复核并估折口数）。退出码 0 通过／1 读回不一致／2 有错页。原 ai-team 临时脚本 `make_page_pins_sample.py` 收入。
+- PATCH（12-06，GM4）：collect-all 的 CV_TAG 升到 v0.10.35（dry 试跑史記/朱楓林集/脉经全绿；dev 要求 cv ≥0.10.35）。
+- PATCH（12-06，GM4）：`guji glyph-db ncc-check` 缺省门槛 `--ncc-thr` 由 0.9 收紧到 0.8（CV3 key_drift 校准：0.9 报了 75% 的负例，0.8 召回 66%/误报 38%）；只是抽查口径，不拦、不改字，drift_iou 0.25 不动。**取舍**：殿本已知错位的「審」ncc=0.89，门槛改 0.8 后会漏报（召回 6/7→5/7），换来误报从 75% 降到 38%；要找全就手动加 `--ncc-thr 0.9`。
+- PATCH（12-06，GM4）：land-web 对账前再查一次写库闸（落票一趟最长 30 分钟，窗口／锁可能已变），闸挡下就跳过下轮补。
+- PATCH（12-06，CV3，MJ 复测）：`text-check --probe-keys` 同一格给了多种册号写法（`01:x` 与 `1:x`）时，报告里各写法都记同一个值（原先后者覆盖、前者 None）。
+- FIX（12-06，GM4，SJ 回放反馈）：`guji recut-precheck` 读不到册配置不再吞错（✗ 并说明 stain_fit 没查）；有 ✗ 时命令 sys.exit(1)（外层 guji 不取子命令返回值，原退出码实为 0）；`guji live-check` 同样改。
+- PATCH（12-06，GM2）：`jobs/book_check.resolve_name` 在 cv <0.10.35（没有 resolve_volume，collect-all 仍装 0.10.34）时退回同口径的过渡兜底，不崩；cv 下限抬到 0.10.35 后删兜底。
+- PATCH（12-06，GM2）：测试修正：tests/review_pages 不带 GUJI_WORKSPACE（切分硬闸 #2014 在设了工作区时才查，cv 仓 manager-suite 环境里设了，夹具册没有切分证据，四条 test_cli_build_* 误红）；只改测试，不改行为。
+- PATCH（12-06，GM2，汉书 01 round-check 被挡核查）：`guji seg gate`／round-check 没带台账时不再写「其中未挂台账 N 列」，改写「没带台账、没比根因」（台账只影响登记、不影响挡不挡）；gate.json 加 `ledger_used`。回退列里有「钉子未生效」时 gate.md 提示「钉子比候选包新，先按钉子重跑再比，不算算法回退」。不改挡不挡的判法。
+- PATCH（12-06，GM2，CV0 放行 cv #2700）：册名按数值认的猜法只留 cv 一份（`core.volume_alias`，cv v0.10.35）：`jobs/book_check.resolve_name` 改调 cv `resolve_volume`（经 `_cv` 门面），`u_migrate.vol_conflicts` 改用 cv `same_number`；`books_table` 本来就由 cv `alias_map` 生成；`uid check-vol` 留作护栏。collect-all／land-web／recompute 三个 workflow 的 CV_TAG 升到 v0.10.35（出过 v0.1 的册 context_decide／align_ref 显示过期属正常，不重跑）。**manager 现在要 cv ≥0.10.35**。
+
 ## [0.7.104] - 2026-12-06
 
 - PATCH（12-06，GM4）：本人白名单加会员号 KPMPK8HK（Sheldon 12-06 确认）：`voter.is_owner_by`，己已巳金标按来源统计里 member:KPMPK8HK 归「用户本人」。

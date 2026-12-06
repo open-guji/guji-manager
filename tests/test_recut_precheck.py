@@ -45,3 +45,20 @@ def test_run_injected(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "缺 geom" in out and "19:2:3" in out
     assert R.run(None, ["19"], rows=[_pin("p2")], cfgs={"19": {"id": "19"}}, products=tmp_path) == 0
+
+
+def test_cmd_exits_nonzero_on_fail(monkeypatch):
+    import argparse, pytest
+    monkeypatch.setattr(R, "run", lambda ws, books=None: 1)
+    with pytest.raises(SystemExit) as e:
+        R.cmd_recut_precheck(argparse.Namespace(workspace="/x", books=None))
+    assert e.value.code == 1
+
+
+def test_cfg_error_not_swallowed(tmp_path, capsys, monkeypatch):
+    import sys, types
+    boom = types.SimpleNamespace(book_config_effective=lambda p: (_ for _ in ()).throw(FileNotFoundError("组配置 wenyuange 缺")),
+                                 book_yaml_path=lambda b: b)
+    monkeypatch.setitem(sys.modules, "guji_manager._cv", boom)
+    assert R.run(None, ["19"], rows=[], products=tmp_path) == 1
+    assert "读不到册配置" in capsys.readouterr().out

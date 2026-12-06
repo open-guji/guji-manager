@@ -99,14 +99,15 @@ def run(ws: str | None, books: list[str] | None = None, *, rows=None, cfgs=None,
     pins = no_geom_pins(rows, bset)
     book_ids = sorted(bset or {str(r["anchor"]["book"]) for r in rows if r.get("anchor")} |
                       ({p.name for p in products.iterdir() if p.is_dir()} if products.is_dir() else set()))
+    cfg_err: dict[str, str] = {}
     if cfgs is None:
         from ._cv import book_config_effective as effective_book_dict, book_yaml_path as _book_yaml_path
         cfgs = {}
         for b in book_ids:
             try:
                 cfgs[b] = effective_book_dict(_book_yaml_path(b))
-            except Exception:
-                pass
+            except Exception as e:       # 不吞：读不到册配置 stain_fit 就没查，必须说出来（SJ 12-06 回放：组配置副本缺失被吞）
+                cfg_err[b] = f"{type(e).__name__}: {str(e)[:200]}"
     bad = warn = 0
     mark = {"ok": "✓", "warn": "⚠", "fail": "✗"}
     print("读了：" + f"manual-cells 钉 {len(rows)} 条、产物根 {products}、册配置 {len(cfgs)} 本")
@@ -120,6 +121,9 @@ def run(ws: str | None, books: list[str] | None = None, *, rows=None, cfgs=None,
             print(f"{mark[lv]} {b} {msg}")
             bad += lv == "fail"
             warn += lv == "warn"
+    for b, err in cfg_err.items():
+        print(f"✗ {b} 读不到册配置，stain_fit 没查：{err}（组配置副本缺失？先 guji db pull 配置）")
+    bad += len(cfg_err)
     for b, lv, msg in dual_dirs(products, book_ids):
         print(f"{mark[lv]} {b} {msg}")
         bad += lv == "fail"
@@ -138,7 +142,10 @@ def cmd_recut_precheck(a) -> int:
     ws = a.workspace or os.environ.get("GUJI_WORKSPACE")
     if not ws:
         sys.exit("✗ 要 -w <工作区> 或 GUJI_WORKSPACE")
-    return run(ws, a.books)
+    rc = run(ws, a.books)
+    if rc:
+        sys.exit(rc)      # 外层 guji 不一定取子命令返回值（SJ 12-06 实测有 ✗ 退出码 0）
+    return rc
 
 
 COMMANDS = {"recut-precheck": (add_parser, cmd_recut_precheck)}
