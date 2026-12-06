@@ -230,3 +230,9 @@ def test_probe_keys_exception_is_none_not_abort(monkeypatch, tmp_path):
 def test_probe_keys_with_apply_refused():
     with pytest.raises(SystemExit):
         LT.run(["001"], apply=True, probe_keys={"001:1:1:1"})
+
+
+def test_probe_key_volume_normalized():
+    assert LT._norm_key("v2:01:28:2:20") == "1:28:2:20" == LT._norm_key("1:28:2:20")
+    assert LT._norm_key("vol94:3:1:1") == "94:3:1:1"
+    assert LT._norm_key("001:1:1:1") == "1:1:1:1"

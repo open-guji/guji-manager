@@ -239,6 +239,15 @@ class _Top1:
         return self.v.names[int(o[0])], round(float(sc[o[0]] - sc[o[1]]), 4)
 
 
+def _norm_key(k: str) -> str:
+    """探针键按数值册号归一：去 v2:／vol 前缀，首段册号转 int（01:→1:，册身份是整数 volume）。"""
+    import re
+    k = re.sub(r"^v\d+:", "", k)
+    k = re.sub(r"^vol(?=\d)", "", k)
+    m = re.match(r"^(\d+)(:.*)$", k)
+    return f"{int(m.group(1))}{m.group(2)}" if m else k
+
+
 def drift_iou(lib_png: bytes | None, cell_img) -> float | None:
     """库里存的图（canonical）与现格字块各过 `normalize_patch`，墨点交并比；任一边读不出返回 None（当没漂，不凭空判漂）。"""
     if not lib_png or cell_img is None:
@@ -299,6 +308,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
     acts: collections.Counter = collections.Counter()
     todo: list[dict] = []
     skipped: list[str] = []
+    pk_map = {_norm_key(k): k for k in (probe_keys or ())}     # 归一键 → 调用方给的原写法（报告按原写法）
     probe: dict[str, float | None] = {}      # probe_keys 里的格：不管哪一类，都量一下库图与现格字块的 drift_iou（只量不改类，校阈值用）
     for b in books:
         cells, page_at = _seed(root, b)
@@ -314,13 +324,13 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
         rows = classify(lib_rows(dbp, b), cells, canon, page_at)
         for r in rows:
             stat[r["cat"]] += 1
-            if probe_keys and r["key"] in probe_keys:
+            if pk_map and _norm_key(r["key"]) in pk_map:
                 try:
-                    probe[r["key"]] = (drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
+                    probe[pk_map[_norm_key(r["key"])]] = (drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
                                        if get_img is not None and r["key"] in cells else None)
                 except Exception as e:      # noqa: BLE001 —— 一格量不出不拖垮整批，记 None
                     say(f"  {r['key']}: drift 探针失败（{type(e).__name__}: {e}）")
-                    probe[r["key"]] = None
+                    probe[pk_map[_norm_key(r["key"])]] = None
             if r["cat"] in ("ok", "pending"):
                 continue
             t = mg = None
