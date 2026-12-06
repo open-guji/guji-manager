@@ -2,7 +2,7 @@
 
 刻例图是入库那一刻按当时切分裁的；重切、按新格号重绑人裁后标签跟着新格号走，图却可能还是旧切分那一格
 （史記 g28–g30：标「澤」的库图其实是「又」；一个错例能带偏同册一大片 glyph_match）。本命令把库例图与**现行包同格**
-的字块（`cell_shrink.patch_key` → `char_patch`，同 text-check 的取图口径）算 NCC，< 门槛（缺省 0.9）的列清单。
+的字块（`cell_shrink.patch_key` → `char_patch`，同 text-check 的取图口径）算 NCC，< 门槛（缺省 NCC_THR，0.8）的列清单。
 
 口径（guji-agent 经验收件箱 2026-12-05 史記已验）：二值（>0 为墨）→ 裁到墨框 → 补成方形 → 缩 48px → 高斯模糊 → NCC。
 库图是入库口径的 canonical 图，现格图先 `binarize_page`（edge_margin=0）再 `to_canonical`，与 `lib_text_check.drift_iou` 同。
