@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2，Book 同意）：CHANGELOG 改片段制：PR 在 `changelog.d/<PR号>.md` 写一行，切 rc 时 `scripts/changelog_collect.py --write` 并入「未发版」；规矩见 doc/版本号规矩.md、changelog.d/README.md。旧的直接写在「未发版」下的行继续有效。
