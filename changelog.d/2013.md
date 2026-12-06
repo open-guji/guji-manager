@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2）：新增 `guji uid check-vol`：册名自检——同书两册 yaml 数值相同又互无 aliases、事件册段对不上册 yaml、manager 与 cv 对同一册段认作不同册、账名无册 yaml（有则退出码 1，并印读了哪些表）；check-u 里的并存／悬空提示保留。

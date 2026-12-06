@@ -102,20 +102,33 @@ def current_items(db, ws: str, ids) -> dict[str, dict]:
     return out
 
 
-def human_by_u(db, ws: str, us, names=None) -> dict[tuple, dict]:
-    """每个（册, u）最新一条人裁 confirm（ts 最大）。u 只在一册内唯一：要按册分开（册名取格号册段归到工作区册名，别名也认）。"""
+def human_by_book_u(db, ws: str, us=None, names=None) -> dict[tuple, dict]:
+    """**公共函数**：读中心库人裁，每个（册, u）取最新一条 confirm（level=human，ts 最大）。键＝（册名, u）。
+
+    u 只在一册内唯一，**只按 u 联接会把别册同号的人裁配上**（GM3/GM4/SJ 都踩过，#1896）：各线统计、核对人裁一律调这个，不要自写联接。
+    ``us`` 给就只查这些 u（分批、走 u 索引）；缺省（None）取这个工作区全部带 u 的人裁，大库慎用、能给 us 就给。
+    册名取格号的册段，按 ``names``（工作区册名，缺省读库）归到册名，别名也认。
+    返回值每项含 id、u、ts、book、k（目标格号）、shape（人裁字）、v。"""
+    if names is None:
+        names = book_names(db, ws)
+    sel = ("SELECT id, u, ts, book, json_extract(raw, '$.target.key') AS k, json_extract(raw, '$.payload.shape') AS shape, "
+           "json_extract(raw, '$.payload.v') AS v FROM events WHERE ws = ? AND kind = 'confirm' AND level = 'human'")
+    if us is None:
+        batches = [(f"{sel} AND u IS NOT NULL", [ws])]
+    else:
+        batches = [(f"{sel} AND u IN ({','.join('?' * len(ch))})", [ws, *ch]) for ch in chunks(sorted(us))]
     out: dict[tuple, dict] = {}
-    for ch in chunks(sorted(us)):
-        for r in q(db, f"SELECT id, u, ts, book, json_extract(raw, '$.target.key') AS k, json_extract(raw, '$.payload.shape') AS shape, "
-                       f"json_extract(raw, '$.payload.v') AS v "
-                       f"FROM events WHERE ws = ? AND kind = 'confirm' AND level = 'human' AND u IN ({','.join('?' * len(ch))})",
-                       [ws, *ch]):
+    for sql, params in batches:
+        for r in q(db, sql, params):
             pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
             vol = (book_of_prefix(pre, names) if names else None) or pre
             key = (vol, int(r["u"]))
             if key not in out or (r["ts"] or "") >= (out[key]["ts"] or ""):
                 out[key] = r
     return out
+
+
+human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
 
 
 # ── 读票、分流 ──────────────────────────────────────────────────────────────────

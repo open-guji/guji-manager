@@ -1,0 +1,79 @@
+# -*- coding: utf-8 -*-
+"""出待审页前切分硬闸（seg_hardgate）：夹具＝最小的 seg check 列清单＋证据，覆盖脉经册2 教训的每一项。"""
+import json
+
+import pytest
+
+from guji_manager import seg_hardgate as H
+
+
+def _seg_check(tmp_path, rows):
+    d = tmp_path / "sc"
+    d.mkdir()
+    (d / "列清单.tsv").write_text("列\t类\t处置\t结构分\t装饰分\t各项\t例格\n" + "".join(
+        f"{c}\t结构\t{act}\t1\t0\t\t\n" for c, act in rows), encoding="utf-8")
+    return d
+
+
+GOOD = dict(pack="main-0.10.33", col_exact=0.97, pinned_exact=1.0, seg_open=0, zoom=1.0, zoom_note="p17 col3-6 逐格 1 倍原图")
+
+
+def test_good_evidence_passes():
+    assert H.judge(GOOD) == []
+
+
+@pytest.mark.parametrize("k,v,frag", [
+    ("col_exact", 0.94, "col_exact"), ("col_exact", None, "缺未钉列"),
+    ("pinned_exact", 0.98, "不许稀释"), ("pinned_exact", None, "缺钉列"),
+    ("seg_open", 3, "3 列需看图"), ("seg_open", None, "没跑 seg check"),
+    ("zoom", 0.42, "低倍只能定位"), ("zoom", None, "缺放大复核"), ("zoom_note", "", "缺放大复核"), ("pack", "", "最终产物包"),
+])
+def test_each_item_blocks(k, v, frag):
+    bad = H.judge(dict(GOOD, **{k: v}))
+    assert any(frag in b for b in bad), bad
+
+
+def test_no_evidence_blocks():
+    assert "没有切分硬闸证据" in H.judge(None)[0]
+
+
+def test_record_counts_open_cols_and_allow(tmp_path):
+    sc = _seg_check(tmp_path, [("1:5:2", "需钉子"), ("1:5:3", "公用清格"), ("1:6:1", "格号不符")])
+    ev = H.record(tmp_path, "1", pack="p", col_exact=0.99, pinned_exact=1.0, seg_check_dir=sc, allow={("1", "6", "*")},
+                  zoom=1.0, zoom_note="x")
+    assert ev["seg_open"] == 1 and ev["seg_open_cols"] == ["1:5:2 需钉子"]
+    ok, lines = H.check(tmp_path, "1")
+    assert not ok and lines[0].startswith("读了：") and "1 列需看图" in lines[1]
+
+
+def test_check_reads_what_it_says(tmp_path):
+    ok, lines = H.check(tmp_path, "9")
+    assert not ok and "seg-hardgate/9.json（不存在）" in lines[0]
+
+
+def test_enforce_scope_and_skip(tmp_path):
+    msgs = []
+    H.enforce("char_card", "9", None, say=msgs.append)            # 没工作区：不查只提示
+    assert msgs and "未查切分硬闸" in msgs[0]
+    H.enforce("col_check", "9", tmp_path)                          # 不挡的页型
+    with pytest.raises(SystemExit) as e:
+        H.enforce("char_card", "9", tmp_path)
+    assert "切分硬闸没过" in str(e.value) and "读了：" in str(e.value)
+    H.enforce("char_grid", "9", tmp_path, skip_reason="试读页，非正式", say=msgs.append)
+    assert "试读页，非正式" in (tmp_path / "seg-hardgate" / "skipped.log").read_text(encoding="utf-8")
+    (tmp_path / "seg-hardgate" / "9.json").write_text(json.dumps(GOOD), encoding="utf-8")
+    H.enforce("char_card", "9", tmp_path)                          # 证据齐：放行
+
+
+def test_build_cli_refuses_without_evidence(tmp_path, monkeypatch):
+    from guji_manager.review_pages.__main__ import main
+    items = tmp_path / "i.jsonl"
+    items.write_text(json.dumps(dict(id="1:1:1:1", pre="以", ctx="上【以】文", note="n")) + "\n", encoding="utf-8")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("GUJI_WORKSPACE", str(ws))
+    with pytest.raises(SystemExit):
+        main(["build", "char_card", "--items", str(items), "--book", "1", "--out", str(tmp_path / "p.html")])
+    assert not (tmp_path / "p.html").exists()
+    main(["build", "char_card", "--items", str(items), "--book", "1", "--out", str(tmp_path / "p.html"), "--skip-seg-gate", "测试"])
+    assert (tmp_path / "p.html").exists()

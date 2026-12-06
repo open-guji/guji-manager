@@ -1,0 +1,1 @@
+- MINOR（12-06，GM2）：新增 `guji glyph-db ncc-check --books … [--ncc-thr 0.9] [--human-only] [--sample N] [--report x.tsv]`（`ops/glyph_ncc.py`），重切后字形库例图错位自查：库图与现行包同格字块（二值→裁墨框→补方→48px→高斯→NCC，史記已验口径）NCC<0.9 的列清单；只读，不改库、不进指纹。

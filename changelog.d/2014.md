@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2）：出字审页前的切分硬闸：新增 `guji pipeline seg hardgate <册> [--record …]`（按最终产物证据：未钉列 col_exact≥0.95、钉列 pinned_exact=100%、seg check 无未处置列、≥1 倍放大复核写明倍率），`review-pages build char_card／char_grid` 出页前自动查（工作区 seg-hardgate/<册>.json），不过拒出并写「读了」哪份证据；确要越过 `--skip-seg-gate "理由"`（记 skipped.log）。没设 GUJI_WORKSPACE 不查只提示。

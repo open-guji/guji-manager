@@ -1,0 +1,1 @@
+- PATCH（12-06，GM4，Book 派单「已上站」自检）：新增 `guji live-check <text_id> [--vol N …]`（`guji_manager/live_check.py`）：book-text main 上有该册 char/cord 且 index.json 登记、IIIF manifest 200 且 canvas 数够、网站待审接口读得回，三项不齐退出码 1 并写明读了哪个分支／URL；只读。出 v0.1 后说「已上站」前必跑（脉经 2 册只在 dev 被说成已上站的事故）。

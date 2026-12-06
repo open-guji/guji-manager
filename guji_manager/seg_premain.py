@@ -65,18 +65,23 @@ def scan_page(cell_shrink: dict, align_ref: dict | None) -> list[tuple[int, str,
     return hits
 
 
-def run(books: list[str], products: Path, allow: set, pages: set[int] | None = None) -> list[tuple]:
+def run(books: list[str], products: Path, allow: set, pages: set[int] | None = None, read: dict | None = None) -> list[tuple]:
+    """``read`` 给了就填 {册: (读的目录, 读到的页数)}——一页都没读到不能算「0 命中＝过」（读错包根、册名对不上、包没取下来）。"""
     rows = []
     for b in books:
         d = products / b / "cell_shrink"
+        n = 0
         for f in sorted(d.glob("p*.json")):
             pg = int(f.stem[1:])
             if pages and pg not in pages:
                 continue
+            n += 1
             ar = products / b / "align_ref" / f.name
             hits = scan_page(json.loads(f.read_text(encoding="utf-8")),
                              json.loads(ar.read_text(encoding="utf-8")) if ar.exists() else None)
             for col, kind, why in hits:
                 if not _allowed(allow, b, pg, col):
                     rows.append((b, pg, col, kind, why))
+        if read is not None:
+            read[b] = (str(d), n)
     return rows
