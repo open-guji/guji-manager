@@ -1,1 +1,0 @@
-- **字形库四表（glyphs／glyph_exemplars／glyph_admissions／glyph_evictions）加 key_ordered**（GM4 评估 12-06，Book 批准）：文件按主键升序时，中间插删行不再整批 UPDATE src_line（实测 7 天约 351 万行写）；文件不按主键升序的自动回旧做法；库里已有 src_line 不动。
