@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2）：标 main 后（`on_promote`）多两条只提示：这册 land 过的包落后于新 main（按序 uid advance → db sync → land）；收尾 char_decide/seed_admit 新旧目录并存（读写已按页并认 #1868，提示 migrate-name）。
