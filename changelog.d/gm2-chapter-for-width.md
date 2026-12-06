@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2）：`guji launch prepare` 的 `chapter_for` 不再写死三位：章号走 `swap.chapter_of`（cv `core.volume_id`，按全书册数位数；脉经第 2 册应为 `2` 而非 `002`）；`--chapter` 能读到册配置就补到配置位数，读不到原样用。

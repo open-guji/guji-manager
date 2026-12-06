@@ -1,1 +1,0 @@
-- PATCH（12-06，GM1）：doc/1-新书启动 写入通用规矩——自家文本整理一律用 Book id（书仓、book-text 目录、位置表），Work id 只用于作品层；并列出本仓现有 Work id 用法。纯文档。

@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2）：`guji_manager.ops.renumber --apply` 末尾提示「先 git add -A 并 commit 再跑 local_check」（改名未提交时锚点漂移检查误报）。
