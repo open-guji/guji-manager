@@ -6,7 +6,7 @@
 
 - PATCH（12-06，GM2）：自动重算按配方 cv 版本给续跑步名：cv <0.9.16 的配方收尾步叫 `seed_admit`，`--from char_decide` 会报「没有步骤」（全唐文 057–059 单 #22483–22485）；`recompute.plan.step_for`。
 
-## [0.7.101] - 测试中
+## [0.7.101] - 2026-12-06
 
 - 说明（12-06，GM2）：main 曾被 #1959（GM3 误把 base 选成 main）直接带进未发版内容——#1952、#1953、#1954、#1955、#1956、#1957 的代码，后由 #1962 合回 dev；本版把 tag 与 main 对齐。
 - PATCH（12-06，GM4）：`guji feedback pending-stats` 加「ai 级无字」栏（`basis=ai_nochar` 的 AI 判无字结案格，按 u 去重；不进待审数、n_net、人审率、放行数）；补单测确认 AI 判无字不写 □、不进排除名单。
