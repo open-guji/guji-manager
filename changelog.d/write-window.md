@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2，Book 派单 3）：`guji pending-settle --apply` 加写库窗口闸：殿本每小时 :16–:21／:46–:51、全唐文 :45–:05 窗口内拒绝（防和 ZM／QTW 推库相撞），`--force-window` 越过并记 stderr 与 `~/.guji/force_window.log`（`GUJI_WRITE_WINDOW_LOG` 可改）；新增 `guji_manager/write_window.py`，其他写库命令可同样接入。「排成收单后的定时步骤」不在本 PR（执行机已有 GUJI_PENDING_SETTLE_S 定时，收单 workflow 接入另议）。
