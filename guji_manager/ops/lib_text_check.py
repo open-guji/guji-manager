@@ -240,16 +240,16 @@ class _Top1:
         return self.v.names[int(o[0])], round(float(sc[o[0]] - sc[o[1]]), 4)
 
 
-def _probe_key_map(probe_keys, books: list[str]) -> dict[str, str]:
+def _probe_key_map(probe_keys, books: list[str]) -> dict[str, list[str]]:
     """探针键 → 本次 run 的册现名写法：册段（首段）复用 jobs.book_check.resolve_name 映射
-    （数字按数值并，不唯一或没有就原样）。返回 {映射后键: 调用方原写法}；报告按原写法。
-    01:x 与 1:x 同时给时映射后同键，后者覆盖前者（前者在报告里记 None）。"""
+    （数字按数值并，不唯一或没有就原样）。返回 {映射后键: [调用方原写法…]}；
+    01:x 与 1:x 同时给时映射后是同一格，报告里两个原写法都记同一个值。"""
     from ..jobs.book_check import resolve_name
-    out: dict[str, str] = {}
+    out: dict[str, list[str]] = {}
     for k in sorted(probe_keys or ()):
         seg, sep, rest = re.sub(r"^v\d+:", "", k).partition(":")
         name, _ = resolve_name(seg, [(b, []) for b in books])
-        out[(name or seg) + sep + rest] = k
+        out.setdefault((name or seg) + sep + rest, []).append(k)
     return out
 
 
@@ -331,11 +331,14 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
             stat[r["cat"]] += 1
             if pk_map and r["key"] in pk_map:
                 try:
-                    probe[pk_map[r["key"]]] = (drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
-                                       if get_img is not None and r["key"] in cells else None)
+                    val = (drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
+                           if get_img is not None and r["key"] in cells else None)
+                    for ok in pk_map[r["key"]]:
+                        probe[ok] = val
                 except Exception as e:      # noqa: BLE001 —— 一格量不出不拖垮整批，记 None
                     say(f"  {r['key']}: drift 探针失败（{type(e).__name__}: {e}）")
-                    probe[pk_map[r["key"]]] = None
+                    for ok in pk_map[r["key"]]:
+                        probe[ok] = None
             if r["cat"] in ("ok", "pending"):
                 continue
             t = mg = None
