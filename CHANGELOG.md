@@ -4,10 +4,18 @@
 
 ## [未发版]
 
+## [0.7.101] - 2026-12-06
+
+- 说明（12-06，GM2）：main 曾被 #1959（GM3 误把 base 选成 main）直接带进未发版内容——#1952、#1953、#1954、#1955、#1956、#1957 的代码，后由 #1962 合回 dev；本版把 tag 与 main 对齐。
+- PATCH（12-06，GM4）：`guji feedback pending-stats` 加「ai 级无字」栏（`basis=ai_nochar` 的 AI 判无字结案格，按 u 去重；不进待审数、n_net、人审率、放行数）；补单测确认 AI 判无字不写 □、不进排除名单。
 - PATCH（12-06，GM2）：`guji pending-stats` 连库时必须给 `--ws` 与 `--text`，缺省不再静默指向殿本（漏给会把殿本数当本书的）；报错写明殿本该怎么写。离线 `--from-dir` 不受影响。
 - PATCH（12-06，GM2）：land-web 快道 `classify` 加 u 属册核对：票的 u 不在该册身份账发过的 u 里＝跨册串号，留给 collect（`ledger_u_sets` 读中心库 events 里 feedback/uid/<册>.jsonl，读不到账的册不核）。
 - PATCH（12-06，GM2）：`guji uid check-u` 加册名并存／悬空提示（只报不计入退出码）：两册 yaml 数值相同（02／2）而互无 aliases、事件册段对不上任何册 yaml；`u_migrate.vol_conflicts`。
 - PATCH：collect-all 的 CV_TAG 升到 v0.10.34（试跑史記/朱楓林集/脉经干净；7 步指纹变更，出过 v0.1 的册显示过期属正常，不重跑）。
+- PATCH（12-06，GM1）：文档：第一步「没有整理本的书」的出口按 CV2 无金标机检口径（暂定）改为：全册机检 M1–M5（M2、M3 阈值待用户认可）＋抽 30 页人看图（随机 15＋难例 15）0 错才过，看过的列当天回收成金标；不再用 col_exact≥0.95。写入 doc/1-新书启动/README.md 与 wiki/新书启动/开书体检.md。
+- PATCH（12-06，GM2）：新增 `guji bench rebaseline <bench…> --book … --cv vX.Y.Z --dataset-ref <40位> --manager-min X [--control-ref <40位>]`：重标一条命令，按 bench×书交单（同 --job 路径）、写手拼 promote 用的 manifest（{jobs:[{id,bench,book,gold}]}）、可选交旧金标对照臂；短 sha／缺 manager-min／非正式 cv／带 --publish --baseline 一律拒；不 promote。
+- PATCH（12-06，GM2，Book 同意）：CHANGELOG 改片段制：PR 在 `changelog.d/<PR号>.md` 写一行，切 rc 时 `scripts/changelog_collect.py --write` 并入「未发版」；规矩见 doc/版本号规矩.md、changelog.d/README.md。旧的直接写在「未发版」下的行继续有效。
+- PATCH（12-06，GM2，GM3 转 sheldon：AI 判无字直接写库 level=ai，basis=ai_nochar）：①新增 `guji uid nochar-list [册] -o tsv`（`u_migrate.nochar_cells`）：列判无字格并把来源分开标（ai_nochar／human_ack／ai_other），供 2b 补空位钉与抽查；②`web_votes.latest_human`：level≠human 的 nochar_ack 不压同格已有的 level=human 人裁（晚到也不压），人点确认无字（level=human）照旧覆盖。nochar_ack 本就不写文本、不进排除名单，写库后文本不动。
 
 ## [0.7.100] - 2026-12-06
 

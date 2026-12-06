@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2）：新增 `guji bench rebaseline <bench…> --book … --cv vX.Y.Z --dataset-ref <40位> --manager-min X [--control-ref <40位>]`：重标一条命令，按 bench×书交单（同 --job 路径）、写手拼 promote 用的 manifest（{jobs:[{id,bench,book,gold}]}）、可选交旧金标对照臂；短 sha／缺 manager-min／非正式 cv／带 --publish --baseline 一律拒；不 promote。

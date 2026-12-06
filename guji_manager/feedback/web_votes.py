@@ -64,7 +64,7 @@ from typing import Callable
 
 from ..formats.guji_char_cord import UNK_DEFAULT
 from ..voter import is_member, voter_by, voter_ident, voter_tag
-from .levels import SETTLED_VS, is_ai_by, settles_cell
+from .levels import SETTLED_VS, event_level, is_ai_by, settles_cell
 
 CHOICES = ("char", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged", "ai_confirm_none", "released_unsure")
 #: 已停用的取值（Book 12-04 定：网站不再发 choice=none，它会删格；判无字改发 ai_confirm_none）。读到的票一律不收、计数。
@@ -169,6 +169,9 @@ def latest_human(events) -> dict[str, object]:
         key = current_cell({"cell": t.key, "u": (t.anchor or {}).get("u")})
         if key is None:
             continue
+        if (key in last and (e.payload or {}).get("v") == "nochar_ack" and event_level(e) != "human"
+                and event_level(last[key]) == "human"):
+            continue      # AI 判无字（basis=ai_nochar，level=ai，GM3 12-06）不压已有人裁，晚到也不压
         if key not in last or e.ts >= last[key].ts:
             last[key] = e
     return last
