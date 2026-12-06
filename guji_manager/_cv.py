@@ -15,6 +15,9 @@ from typing import Any
 
 #: 名字 → (cv 内模块, 属性名；None 表示模块本身)；与 cv `manager_api._EXPORTS` 同步，只给旧 cv 兜底用。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
+    # 册名按数值认的唯一实现（cv #2700，v0.10.35）：manager 不再自己猜 02≡2
+    "resolve_volume": ("core.volume_alias", "resolve_volume"),
+    "same_number": ("core.volume_alias", "same_number"),
     "WorkerSource": ("datastore.client", "WorkerSource"),
     # 候选字线（CV3 2026-11-28）：`guji audit cands`
     "glyph_candidate_mod": ("steps.glyph_candidate", None),

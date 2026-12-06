@@ -125,6 +125,9 @@ def settle_after(book: str, r: dict) -> dict | None:
     窗口闸在命令里（殿本、全唐文窗口内拒绝＝跳过下轮补，gate 已在入口挡过一次）。``LAND_WEB_SETTLE=0`` 关。"""
     if os.environ.get("LAND_WEB_SETTLE", "1") == "0" or r.get("rc") != 0 or not r.get("events"):
         return None
+    why = gate(book)                           # 落票一趟最长 30 分钟，写库窗口／锁可能已变：对账前再查一次（GM2 12-06）
+    if why:
+        return {"status": "skip", "msg": f"对账前再查闸：{why}，下轮补"}
     try:
         from guji_manager.land_web import _d1, ws_of
         ws = ws_of(_d1(), book)

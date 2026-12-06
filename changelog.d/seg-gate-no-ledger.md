@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2，汉书 01 round-check 被挡核查）：`guji seg gate`／round-check 没带台账时不再写「其中未挂台账 N 列」，改写「没带台账、没比根因」（台账只影响登记、不影响挡不挡）；gate.json 加 `ledger_used`。回退列里有「钉子未生效」时 gate.md 提示「钉子比候选包新，先按钉子重跑再比，不算算法回退」。不改挡不挡的判法。

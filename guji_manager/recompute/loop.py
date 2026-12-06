@@ -206,9 +206,15 @@ def _pack_of(jobs_conn, job_id: int) -> str | None:
     return rows[-1]["name"] if rows else None
 
 
+def changed_cells(ws, vol, pages, base, cand):
+    """候选包与铺底在重算页上变了哪些格（见 ``nochange``）；测试里替换。"""
+    from .nochange import changed_cells as f
+    return f(ws, vol, pages, base, cand)
+
+
 def track(ws: str, *, lv: str, jobs_conn=None, resubmit=None, conn=None) -> list[dict]:
     """跟本工作区 submitted 的单：成功 → ran（记候选包）；B 级到 ran 为止交书线（转 stopped，stop_gate=handoff，
-    这册随即空出来）；环境类失败重交 ≤ ``ENV_RETRIES`` 次；别的失败 → stopped 进余项。返回这趟的变动。"""
+    这册随即空出来；重算页定字与铺底逐格相同则 stop_gate=nochange，不交书线）；环境类失败重交 ≤ ``ENV_RETRIES`` 次；别的失败 → stopped 进余项。返回这趟的变动。"""
     if jobs_conn is None:
         from ..jobs import d1
         jobs_conn = d1.connect()
@@ -223,10 +229,19 @@ def track(ws: str, *, lv: str, jobs_conn=None, resubmit=None, conn=None) -> list
         if st == "succeeded":
             cand = _pack_of(jobs_conn, jid)
             L.advance(rid, "ran", conn=conn, candidate_tag=cand)
+            ch = None
             if lv == "B":
-                L.advance(rid, "stopped", conn=conn, stop_gate="handoff",
-                          stop_reason=f"B 级到此为止：候选包 {cand or '（没记包）'}（#{jid}）交书线过闸、标 main")
-            out.append({"vol": r["vol"], "job": jid, "state": "ran", "candidate": cand})
+                pages = [int(x) for x in re.findall(r"\d+", str(r.get("pages") or ""))]     # 存的是 "[5, 7]" 或 "5,7"
+                ch = changed_cells(ws, r["vol"], pages, r.get("base_tag"), cand)
+                if ch == []:        # 逐格相同：不占书线过闸
+                    L.advance(rid, "stopped", conn=conn, stop_gate="nochange",
+                              stop_reason=f"候选包 {cand}（#{jid}）在重算页上定字与铺底 {r.get('base_tag')} 逐格相同，不交书线")
+                else:
+                    what = f"，{len(ch)} 格有变" if ch else "（没核出逐格差异，请照常过闸）"
+                    L.advance(rid, "stopped", conn=conn, stop_gate="handoff",
+                              stop_reason=f"B 级到此为止：候选包 {cand or '（没记包）'}（#{jid}）交书线过闸、标 main{what}")
+            out.append({"vol": r["vol"], "job": jid, "state": "ran", "candidate": cand,
+                        "changed": None if ch is None else len(ch)})
             continue
         n = int(r.get("retries") or 0)
         if _env_failure(err) and n < ENV_RETRIES and resubmit is not None:
