@@ -100,6 +100,7 @@ steps:
   1d:                      # 整理本与页钉位
     reference: {{status: pending, note: "参校本是 OCR 稿要先清书眉、版心；别当快审预选"}}
     corpus_pins: {{status: pending}}
+    page_edges: {{status: pending, note: "折口闸：`guji start page-edges`（只读）扫页首末列；有候选就先修（挪半叶头，不改字）再扫，0 候选或候选逐个看图判过才 done；没有整理本或页钉位按整页记的书写 skipped 并说明"}}
   1e:                      # 版式与参数
     layout: {{status: pending, file: layout_profile.yaml}}
     page_kinds: {{status: pending}}

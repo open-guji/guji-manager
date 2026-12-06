@@ -29,7 +29,7 @@ import sys
 #: 步 → (中文名, 一句话, 成员命令)。成员命令名就是 `guji` 的子命令名（cv 的或本包的）。
 STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "start": ("第一步 新书启动", "1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动", (
-        "new", "book-check", "pins-sample", "pins-ingest", "source", "corpus", "code", "pagekinds", "suggest", "glyphlib", "config-group",
+        "new", "book-check", "page-edges", "pins-sample", "pins-ingest", "source", "corpus", "code", "pagekinds", "suggest", "glyphlib", "config-group",
     )),
     "pipeline": ("第二步 自动化流程", "2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字、2e 出 v0.1", (
         "pipeline", "step", "status", "book", "binarize", "preclean", "split", "locate-gutter", "survey",
@@ -43,7 +43,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "final-review", "rulings-hits", "ctx-ruling", "crops",
     )),
     "feedback": ("第四步 反馈迭代", "4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制", (
-        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "refvotes", "land-web", "closeout", "launch", "live-check", "recut-precheck", "rekey-cells",
+        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "refvotes", "land-web", "closeout", "launch", "publish-batch", "live-check", "recut-precheck", "rekey-cells",
         "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts", "pending-stats",
     )),
     "output": ("第五步 排版输出", "5a 导出（md、lines.md／pages.json、维基文库、重排段落）、5b 对勘报告", (
@@ -240,16 +240,9 @@ def make_passthrough_handler(name: str):
 
 
 def _crops_handler(args) -> None:
-    """``guji text crops``：入口在本仓 ``tools/dianjiao/crops.py``（按路径读，同 collect 读 carve_pairs 的做法；装包后没有 tools/ 就报错）。"""
-    import importlib.util
-    from pathlib import Path
-    f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "crops.py"
-    if not f.exists():
-        raise SystemExit("✗ guji text crops 要在 guji-manager 源码仓里用（找不到 tools/dianjiao/crops.py）")
-    spec = importlib.util.spec_from_file_location("guji_text_crops", f)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    rc = mod.run(list(args.rest))
+    """``guji text crops``：入口在包内 ``guji_manager/text_crops.py``（装包后可用；取产物包需 open_guji_cv 与中心库令牌）。"""
+    from guji_manager import text_crops
+    rc = text_crops.run(list(args.rest))
     if isinstance(rc, int) and rc:
         raise SystemExit(rc)
 

@@ -341,6 +341,34 @@ def _rev_gate_dropped(ws_dir: Path | None) -> dict[str, int]:
     return out
 
 
+def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
+    """写中心库前读 ai-team 的写库锁（全唐文、殿本；判法在 write_lock.py，与收单逐册闸 scripts/vol_gate.py 一致）。
+
+    缺省只提醒（stderr）；GUJI_LOCK_ENFORCE=1 时锁住就退出 2；锁文件里「谁：X」与 GUJI_ACTOR 相等（或 X 按 - 切首段相等）
+    的是持锁人，放行；GUJI_LOCK_SKIP=1 跳过检查（收单自有逐册闸时用）。读不到锁（没网／没令牌）不拦。"""
+    if dry_run or action not in ("push", "sync") or os.environ.get("GUJI_LOCK_SKIP") == "1":
+        return
+    try:
+        from . import write_lock as WL
+        from ._cv import workspace_id
+        wid = workspace_id(ws_dir)
+        if wid not in WL.LOCKS:
+            return
+        text, _err = WL.fetch_lock(wid)
+        why = WL.locked(text) if text else ""
+    except Exception:  # noqa: BLE001 — 读不到锁就不拦，不能让检查本身挡住写库
+        return
+    if not why:
+        return
+    holder = WL.holder_of(text)
+    if WL.is_holder(holder, os.environ.get("GUJI_ACTOR", "")):
+        return
+    msg = f"写库锁：{why}（持锁：{holder or '未写'}）；本次 db {action} 会写中心库"
+    if os.environ.get("GUJI_LOCK_ENFORCE") == "1":
+        raise SystemExit(f"✗ {msg}。等锁解除，或让持锁人先放。")
+    print(f"⚠️  {msg}。确需写请先问持锁人（GUJI_LOCK_ENFORCE=1 可改成硬拦）", file=sys.stderr)
+
+
 def cmd_db(args) -> None:
     if args.action == "where":
         from . import dbconfig
@@ -363,6 +391,7 @@ def cmd_db(args) -> None:
         # --branch 等于设 GUJI_DATA_BRANCH：数据目录、glyph.db、products、连库都跟着换（core.workspace.central_marker）
         os.environ["GUJI_DATA_BRANCH"] = args.branch
 
+    _write_lock_guard(ws_dir, args.action, args.dry_run)
     if args.only and args.action in ("pull", "push", "sync"):
         _print(only_workspace(args.action, ws_dir, args.only, dry_run=args.dry_run, force=args.force,
                               allow_delete=args.allow_delete, bucket=args.bucket))

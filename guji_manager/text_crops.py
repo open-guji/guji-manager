@@ -2,7 +2,7 @@
 """``guji text crops``：按（册, u）清单出单字图（红框画字框、上下各带一邻格、外扩 4px、1 倍）＋拼图＋items.tsv。
 
 用法：
-    guji text crops 清单.tsv -o 输出目录 --ws <库名，如 siku-zongmu> [--pad 48] [--ext 4] [--cols 8]
+    guji text crops 清单.tsv -o 输出目录 --ws <库名，如 siku-zongmu> [--pad 48] [--ext 4] [--cols 8] [--per-sheet 18]
 
 清单 tsv：表头须有 ``册`` 与 ``u`` 两列（别名：vol／book、U），其余列原样带进 items.tsv。
   - 册：cv 的册 id（殿本 ``vol31``、全唐文 ``001``、史記 ``18``）；u：册内字格永久编号（册内号，别按 (库,u)）。
@@ -12,12 +12,13 @@
 
 输出（-o 目录）：
   crops/<册>-u<u>.png   单字图：目标字框 +ext 画红框，同列上下各一邻格框（有则带），页图原图 1 倍
-  拼图.png              全部单字图按清单顺序铺成网格（--cols 列），序号对 items.tsv 的「拼图序」
+  拼图.png              全部单字图按清单顺序铺成网格（--cols 列），序号对 items.tsv 的「拼图序」；--per-sheet N 则分成 拼图-01.png…（items.tsv「拼图页」列）
   items.tsv             清单各列＋ key、页、机器首选（glyph_match 首选）、ref（align_ref 的 align_char）、页图sha、
                         bbox、裁图、拼图序、字框外墨、自检、备注
 
 需要：/opt/guji-venv（guji_manager、open_guji_cv、cv2）、GUJI 数据令牌与 NEON_DATABASE_URL（gsecrets 导出）、
--w／GUJI_WORKSPACE 指向含 workspace.yaml 的目录（取产物包用；都不给就按 --ws 临时造一个）。产物包缓存在 GM3_CACHE（缺省 /tmp/gm3_cache）。
+-w／GUJI_WORKSPACE 指向含 workspace.yaml 的目录（取产物包用；都不给就按 --ws 临时造一个）。产物包缓存在 GM3_CACHE（缺省 /tmp/gm3_cache）下按 --ws 分目录。
+入口：包内模块 guji_manager.text_crops（原 tools/dianjiao/crops.py，12-06 移入，装包可用）。
 取框逻辑出自 ai-team domain/GM/GM3/千干与ref_gap分析-1206/出图.py（GM3 12-04）。
 """
 from __future__ import annotations
@@ -89,7 +90,7 @@ def _env():
     from guji_manager import cli_source
     from guji_manager._cv import sources as S
     from guji_manager.datastore import packs
-    from open_guji_cv.manager_api import crop_cell, to_tl_box
+    from guji_manager._cv import crop_cell, to_tl_box
     return cv2, np, cli_source, S, packs, crop_cell, to_tl_box
 
 
@@ -102,6 +103,7 @@ def run(argv: list[str]) -> int:
     ap.add_argument("--pad", type=int, default=48, help="裁图四周留白 px（缺省 48）")
     ap.add_argument("--ext", type=int, default=4, help="字框外扩 px（缺省 4）")
     ap.add_argument("--cols", type=int, default=8, help="拼图每行几张（缺省 8）")
+    ap.add_argument("--per-sheet", type=int, default=0, help="每张拼图最多几格（3b 看图包常用 18）；缺省 0＝全放一张「拼图.png」，>0 则出 拼图-01.png、拼图-02.png…，items.tsv 加「拼图页」列")
     ap.add_argument("--dry-run", action="store_true", help="只对账（u→key、退役剔出），不取产物包、不出图")
     a = ap.parse_args(argv)
 
@@ -129,12 +131,14 @@ def run(argv: list[str]) -> int:
     src = cli_source._src()
     P = a.ext
 
+    prod_root = cache / "prod" / a.ws   # 缓存键带库名：不同书同册号（朱楓林／脈經册1、史記／殿本册04）不再串包
+
     def prod(vol):
         for b in (vol, "vol" + vol):
-            d = cache / "prod" / b
+            d = prod_root / b
             if not d.exists():
                 try:
-                    packs.fetch_products(b, cache / "prod", src=src)
+                    packs.fetch_products(b, prod_root, src=src)
                 except Exception:
                     continue
             if d.exists():
@@ -151,7 +155,7 @@ def run(argv: list[str]) -> int:
     for x in items:
         note = [x["_note"]] if x.get("_note") else []
         x.update({"key": x.get("_key", ""), "页": "", "机器首选": "", "ref": "", "页图sha": "", "bbox": "",
-                  "裁图": "", "拼图序": "", "字框外墨(上下左右)": "", "自检": ""})
+                  "裁图": "", "拼图序": "", "拼图页": "", "字框外墨(上下左右)": "", "自检": ""})
         key = x.get("_key")
         if not key:
             x["备注"] = "；".join(note)
@@ -214,27 +218,33 @@ def run(argv: list[str]) -> int:
         x["拼图序"] = len(made)
 
     # 拼图：每格缩放进同一尺寸的格子里，按清单顺序铺；序号见 items.tsv「拼图序」
+    npage = 0
     if made:
         th = max(c.shape[0] for _, c in made)
         tw = max(c.shape[1] for _, c in made)
         cols = max(1, a.cols)
-        rows = (len(made) + cols - 1) // cols
-        sheet = np.full((rows * (th + 18), cols * tw, 3), 255, np.uint8)
-        for n, (_, c) in enumerate(made):
-            r, k = divmod(n, cols)
-            y0, x0 = r * (th + 18), k * tw
-            sheet[y0 + 18:y0 + 18 + c.shape[0], x0:x0 + c.shape[1]] = c if c.ndim == 3 else cv2.cvtColor(c, cv2.COLOR_GRAY2BGR)
-            cv2.putText(sheet, str(n + 1), (x0 + 2, y0 + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1)
-        cv2.imwrite(str(outd / "拼图.png"), sheet)
+        per = a.per_sheet if a.per_sheet > 0 else len(made)
+        npage = (len(made) + per - 1) // per
+        for pi in range(npage):
+            chunk = made[pi * per:(pi + 1) * per]
+            rows = (len(chunk) + cols - 1) // cols
+            sheet = np.full((rows * (th + 18), cols * tw, 3), 255, np.uint8)
+            for n, (x, c) in enumerate(chunk):
+                r, k = divmod(n, cols)
+                y0, x0 = r * (th + 18), k * tw
+                sheet[y0 + 18:y0 + 18 + c.shape[0], x0:x0 + c.shape[1]] = c if c.ndim == 3 else cv2.cvtColor(c, cv2.COLOR_GRAY2BGR)
+                cv2.putText(sheet, str(x["拼图序"]), (x0 + 2, y0 + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1)
+                x["拼图页"] = "拼图.png" if a.per_sheet <= 0 else f"拼图-{pi + 1:02d}.png"
+            cv2.imwrite(str(outd / (chunk[0][0]["拼图页"])), sheet)
 
     base = [h for h in hdr]
-    extra = ["key", "页", "机器首选", "ref", "页图sha", "bbox", "裁图", "拼图序", "字框外墨(上下左右)", "自检", "备注"]
+    extra = ["key", "页", "机器首选", "ref", "页图sha", "bbox", "裁图", "拼图序", "拼图页", "字框外墨(上下左右)", "自检", "备注"]
     cols_ = list(dict.fromkeys(base + extra))
     with open(outd / "items.tsv", "w", encoding="utf-8") as fo:
         fo.write("\t".join(cols_) + "\n")
         for x in items:
             fo.write("\t".join(str(x.get(k, "")).replace("\t", " ").replace("\n", " ") for k in cols_) + "\n")
-    print(f"出图 {len(made)} 张 → {outd}/crops/，拼图 {'拼图.png' if made else '（无）'}，清单 items.tsv")
+    print(f"出图 {len(made)} 张 → {outd}/crops/，拼图 {npage if made else 0} 张，清单 items.tsv")
     return 0
 
 

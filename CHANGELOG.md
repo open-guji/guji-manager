@@ -2,6 +2,32 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
+## [0.7.106] - 2026-12-06
+
+- PATCH（12-06，GM3）：`guji text crops` 的实现从 `tools/dianjiao/crops.py` 移进包内 `guji_manager/text_crops.py`，装包后可用（原先装包会报「要在源码仓里用」）；新增 `--per-sheet N` 把拼图按 N 格分页（3b 看图包常用 18），`items.tsv` 加「拼图页」列。新增 wiki「看图出图」与命令速查一行。不改行为（缺省仍出一张拼图.png）。
+- PATCH（12-06，GM4）：①`guji close-check` 缺 `--pages` 且本机没有书影缓存时，改按 `products/<册>/glyph_match` 列页，仍为 0 页就报错退出（原先显示「0 页」、全部项空过）；②`guji export` 遇「产物切分不是账上现行那份」时打印 uid sync 的完整步骤（先 `--local --no-push` 演练、再入账推库、写库前读写库锁）；③`guji db push/sync` 写前读 ai-team 写库锁（全唐文/殿本，复用 scripts/vol_gate.py）：缺省只提醒，`GUJI_LOCK_ENFORCE=1` 硬拦，锁里「谁：」等于 GUJI_ACTOR 的持锁人放行，`GUJI_LOCK_SKIP=1` 跳过；④`guji pending add` 手挂卡自动带 `alt`（取本机 `products/<册>/glyph_match` 的 3a 候选，网站读 alt 不读 cands；没取包会提示，land 的 audit alt 仍会按图重算覆盖）；⑤新增 `guji publish-batch <书ID> <册…> [--from-file F] [--min-gap-hours 3]`：带节流、幂等、册号可放文件，发成功才清，退出码 3＝节流未到，供常驻定时任务每轮调用（容器重启不丢请求）。
+- PATCH（12-06，GM4，GM2 事后审 #2052 的跟进）：①写库锁判定挪进包内 `guji_manager/write_lock.py`（pip 装 tag 时 scripts/ 不在包里，原先从 scripts/vol_gate.py 加载会被异常吞掉、检查静默失效）；②持锁人放行改为 GUJI_ACTOR 与锁里「谁：」相等（或「谁：」按 - 切首段相等），不再做前缀匹配（GUJI_ACTOR=GM 不放行 GM4 的锁）；③`guji publish-batch --from-file` 整行 `#` 注释跳过（原按空白切词会把注释里的字当册号），发成功清空时保留注释行。
+- MINOR（12-06，GM3）：`guji text ctx-ruling write` 的 `--cells` 加第 5、6 列（独立看图路的字与把握），写成 `ab`／`conf_ab`／`ev=["vision"]`，放行闸按两路核（不同字或非 high 就 `admit_ok=false`）；新增 `--require-second`（缺第二路一律不放）。没给第二路照旧写，只提示「只有一路」。文档：`AI放行规则.md` 第 16 节；`验收标准.md` 加 3b/3c 错率线（暂定，Wilson 上界，标点 ≤5%、专名每类 ≤10%）。
+- PATCH（12-06，GM3）：`AI放行规则.md` 第 16 节更正依据并加一条：看图路必须盲看（非盲看图 5 格支持 AI，盲看只剩 1 格）。
+- PATCH（12-06，GM2）：执行方领单前自检：读不了缺省书（四库总目）私仓时，不再整机不领单，只跳过那部书的单（`claim(skip_books=…)`），全唐文、脉经等其余书照领；说明写进 worker.note（12-06 w2-2/4/15 空转 11 小时）
+- `guji text crops`：产物包缓存按 --ws 分目录，修不同书同册号串包（朱楓林／脈經册 1、史記／殿本册 04）。
+- PATCH（12-06，GM1）：1d 折口闸并入开书流程：新书进度表 `steps.1d.page_edges`；`guji start book-check` 在页钉位已 done 而折口闸仍 pending 时报缺项（老进度表无此项只提示）；doc 1d 出口与 wiki「整理本与页钉位」写明用 `guji start page-edges` 扫页首末列（该命令见 #2030）。
+- PATCH（12-06，GM1）：doc/1-新书启动 写入通用规矩——自家文本整理一律用 Book id（书仓、book-text 目录、位置表），Work id 只用于作品层；并列出本仓现有 Work id 用法。纯文档。
+- PATCH（12-06，GM1）：文档：第一步 README 1d 行补 page-edges、pins-sample／ingest；wiki 折口闸一节写明小注页照常比。
+- PATCH（12-06，GM1，sheldon 12-06 定）：`guji start book-check`：体检单第二节写了「无整理本」的册，要有 M2／M3 机检结论（M3 偏离列逐列看图未解释偏离＝0；M2 ≥0.9 全看图真错＝0、超 1% 先查漂移），缺则报缺项；有整理本的册不受影响。体检单模板加「无整理本册的机检出口」一节（含 30 页按目标错率定页数）。
+- PATCH（12-06，GM1）：`guji start page-edges`：首／末列含双行小注的页不再整页跳过，改为小注一段按「先右行 a、后左行 b」排序后照常比（与整理本 `<a|b>` 一致）。汉书册 01 扫页 98→189（跳过 11 页是表格列），候选仍是原来 2 个、无新增假报；史記 01／11／24 册 0 候选。「含小注列」计数改为「已比」。
+- PATCH（12-06，GM1）：`guji start page-edges` 适配汉书等非全唐文的书：整理本头键兼认「首词」与「整行」（汉书页钉 head 为整行），册 yaml 无 references 时读 `config/book_defaults.yaml`，册号按数值认（用 cv same_number，`01`／`001`／`1` 同册）（原先汉书扫 0 页）。
+- PATCH（12-06，GM1）：`guji start page-edges`：首／末列恰等于整理本半叶首／末整行（≥2 字的短列，如考證末行）不再假报折口（史記 24 册 p162 原报末差 6）。
+- PATCH（12-06，GM1）：`guji start page-edges` 读册 yaml `page_kinds.table_cols`（及产物里 table_column 拒因）：首／末列是表格列（不切、没字）的页不比，不再假报「整理本末行多出」（史記 11 p166）。
+- PATCH（12-06，GM1）：新增 `guji start page-edges`（只读）：页首末列对整理本半叶首尾字级比对，分整页错位／整行偏移／折口(短列)／折口候选；产物 seed_admit 或 char_decide 都认，首末列含小注的页不比。061–120 抽 30 页看图全真错（全唐文）。
+- PATCH（12-06，GM2）：`guji launch prepare` 的 `chapter_for` 不再写死三位：章号走 `swap.chapter_of`（cv `core.volume_id`，按全书册数位数；脉经第 2 册应为 `2` 而非 `002`）；`--chapter` 能读到册配置就补到配置位数，读不到原样用。
+- MINOR（12-06，GM2）：新增 `guji bench release-sample count|sample|summary`：形近字放行抽样查准率（GM4 的 C 与 GM2 P3 方案 A 合一）。按「组类型×放行通道」分层、固定种子逐位可复跑、--ledger 去重；summary 按层算累计 n、错数、95% 上界（0 错=3/n），每层累计 300 格 0 错证 ≤1%，错放>0 退出 3；只收 level=human，AI 银标不进。只读中心库。
+- PATCH（12-06，GM2）：`guji_manager.ops.renumber --apply` 末尾提示「先 git add -A 并 commit 再跑 local_check」（改名未提交时锚点漂移检查误报）。
+- PATCH（12-06，GM2）：护栏判单（`_guard_bad`）加严格口径断言：metrics.lib=heldout（cv #2706 起）时要求 lib_holdout.removed>0 且 human_leak==0，否则不过；旧 cv 不报这些键不判。形近字 benchmark A。
+- PATCH（12-06，Book）：`guji start v01`（launch/v01.py）认书仓 `workspace.yaml` 的目录模式 `text_layout`（guji-format spec/07 §3.3a）：写进 book-text index.json 镜像；套书 `vol-collection-juan` 的册条目 `juan` 写 `[{collection, juan:[首,末]}]`，必须给 `--juan shang:12-16,qin:1`（卷号不从章题猜），开头就验。没写 text_layout 的书行为不变。
+
 ## [0.7.105] - 测试中
 
 - PATCH（12-06，GM2）：**升这版 manager 必须同时升 cv 到 0.10.35**（册名数值认法改调 cv `core.volume_alias`，#2035；旧 cv 有兜底但不保证）。

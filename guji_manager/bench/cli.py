@@ -670,6 +670,24 @@ def _guard_plan(a) -> tuple[list[tuple], bool]:
     return plan, bad
 
 
+def strict_holdout_bad(d: dict | None) -> list[str]:
+    """严格口径（`--arg lib=heldout`，cv #2706 起 metrics.lib＝heldout）的起跑后断言（GM2 12-06，形近字 bench A）：
+    ①字形库副本里确实删了本书刻例（`metrics.lib_holdout.removed`>0）；②金标格上被评产物走人裁来源的格数 `human_leak` 为 0。
+    旧 cv 不报这些键、或不是 heldout 口径时不判（返回空）。"""
+    m = (d or {}).get("metrics") or {}
+    if m.get("lib") != "heldout":
+        return []
+    why = []
+    lh = m.get("lib_holdout")
+    rm = lh.get("removed") if isinstance(lh, dict) else None
+    if not isinstance(rm, (int, float)) or isinstance(rm, bool) or rm <= 0:
+        why.append(f"严格口径 lib=heldout 但没删到本书刻例（lib_holdout.removed={rm!r}），留出没生效")
+    hl = m.get("human_leak")
+    if isinstance(hl, (int, float)) and not isinstance(hl, bool) and hl > 0:
+        why.append(f"严格口径下被评产物有人裁来源格 human_leak={hl}")
+    return why
+
+
 def _guard_bad(d: dict, gold: bool) -> list[str]:
     """一份结果（result.json 的 dict）按发版护栏口径不过的原因；空＝过。本机跑和任务库收单共用。"""
     why = []
@@ -683,6 +701,8 @@ def _guard_bad(d: dict, gold: bool) -> list[str]:
         why.append(f"护栏没验到（指标没出数）：{'、'.join(unv)}")
     if st in ("skipped", "no_gold") and gold:
         why.append("登记了金标却没跑成")
+    if st not in ("skipped", "no_gold"):
+        why.extend(strict_holdout_bad(d))
     ug = (d.get("metrics") or {}).get("uid_gap_pages")
     if isinstance(ug, (int, float)) and ug > 0 and st != "failed":     # strict 时 cv 已判 failed，原因在 reason 里
         why.append(f"身份账缺口 {ug} 页（不带 strict_uid 只记不判，但不能升基线；{BL.UID_GAP_FIX}）")
@@ -1303,13 +1323,18 @@ def _auto_hold(d: dict, x: dict, bl: "_Baselines", no_promote: set) -> str | Non
     return AG.hold_reason(d, base, cmp, frozen_drift(d))
 
 
+def cmd_release_sample(a) -> None:
+    from . import release_sample
+    release_sample.cmd(a)
+
+
 def cmd_bench(a) -> None:
-    {"baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show, "rebaseline": cmd_rebaseline}[a.action](a)
+    {"release-sample": cmd_release_sample, "baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show, "rebaseline": cmd_rebaseline}[a.action](a)
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void | rebaseline（按书自动备资源）")
-    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void", "rebaseline"])
+    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void | rebaseline | release-sample count|sample|summary（形近字放行抽样查准率）")
+    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void", "rebaseline", "release-sample"])
     p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id")
     p.add_argument("--book", dest="books", action="append", default=None, help="书 id（工作区 id），可多给")
     p.add_argument("--vol", action="append", default=None, help="只跑这几册（逗号分隔或多给）")
@@ -1365,12 +1390,18 @@ def add_parser(sub) -> None:
                    help="guard：收 `guard --job` 交的那批单（清单 bench-results/guard-jobs/<时间>.json），按护栏口径判过不过")
     p.add_argument("--wait", action="store_true", help="guard --job／--collect：等这批单都跑完再判（每分钟看一次）")
     p.add_argument("--wait-timeout", dest="timeout_wait", type=int, default=0, help="配 --wait：最多等几秒，0 不限")
+    p.add_argument("--cv-root", default=None, help="release-sample：open-guji-cv 检出（读 config/near_groups）")
+    p.add_argument("--seed", default="20261207", help="release-sample：抽样种子（同框同种子逐位相同）")
+    p.add_argument("--n", type=int, default=80, help="release-sample sample：每批总格数")
+    p.add_argument("--ledger", default=None, help="release-sample sample：已抽过的格清单（sample.tsv 追加）")
+    p.add_argument("--audit", default=None, help="release-sample summary：人判结果 TSV（stratum、verdict ok|wrong|unclear、level）")
+    p.add_argument("--target", type=int, default=300, help="release-sample：每层累计格数门槛（0 错证 ≤3/n）")
     p.add_argument("--drop-work", action="store_true",
                    help="run：ok／no_gold／skipped 的这次中间文件（bench-cache/work/…）跑完就删（任务库单、guard 缺省带）")
 
 
 def _fix(a):
-    if a.action == "baseline":
+    if a.action in ("baseline", "release-sample"):
         return a
     if a.action == "void":
         if not a.bench or not a.note:

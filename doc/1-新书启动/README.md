@@ -12,11 +12,31 @@
 | 1a 元数据 | book ID 或书名、已知资源 | 开书单（书、版本、资源、先行册、`src_w`）；book-index 有 Work／Book，Book 只挂一个原图资源；版本、参校本有歧义时一张决定卡 | book-index 仓 `check_schema.py`、`check_v2.py` | [元数据](../../wiki/新书启动/元数据.md) |
 | 1b 开仓 | 1a 的 book ID；开书授权 | `guji-workspace` 组织下一书一仓（仓根即工作区，`workspace.yaml` 的 `id` 用书 ID）；`README.md`、`开书进度.yaml`（含授权 `approvals:`）；书仓 `code/` 出 `k1`；任务库书仓表登记；工作区进中心库 | `process/repo_create.py`（ai-team，云会话建仓）、`guji start code release`、`guji db init／push／status` | [开仓](../../wiki/新书启动/开仓.md) |
 | 1c 原图与书影 | 原图来源（Commons 为根） | 拆页表与核对图（窄条页已修）；R2 页表 `r001`；页面范围旁车；国内书影进 COS `srcbw` 并记账 | `guji start source spreads／commons／ia／register／replace`、`guji start source cos-tier／cos-check` | [原图与书影](../../wiki/新书启动/原图与书影.md) |
-| 1d 整理本与页钉位 | 参校本来源；1c 的页表 | 逐列整理本进中心库 `corpus/`；逐列格位表 `layout_slots`；页钉位 `page_pins` 一一对应；语料与 cv 版本对齐后钉 `corpus` | `guji start corpus init／build／verify／pin`、ai-team 模板 `make_page_pins.py`（本仓无） | [整理本与页钉位](../../wiki/新书启动/整理本与页钉位.md) |
+| 1d 整理本与页钉位 | 参校本来源；1c 的页表 | 逐列整理本进中心库 `corpus/`；逐列格位表 `layout_slots`；页钉位 `page_pins` 一一对应；语料与 cv 版本对齐后钉 `corpus` | `guji start corpus init／build／verify／pin`、`guji start page-edges`（折口闸）、`guji start pins-sample／pins-ingest`（页钉位抽样与读回）、ai-team 模板 `make_page_pins.py`（本仓无） | [整理本与页钉位](../../wiki/新书启动/整理本与页钉位.md) |
 | 1e 版式与参数 | 原图、整理本 | 版式档案（工作区 README）；页型声明；套书 `seg_set` 或配置组；cv 版本；书级代码；册 yaml 与书级开关；开书体检单、目标人审率 | `guji start pagekinds`、`guji pipeline binarize／calibrate／survey`、`guji pipeline round-check`（包口径诊断信号 `cells.tsv`）、`guji start suggest --cells`、`guji start config-group`（配置组出新版本） | [版式与参数](../../wiki/新书启动/版式与参数.md) |
 | 1f 先行册试跑与冷启动 | 1e 的册配置；1d 的语料 | dev_set 试跑叠图；借库首跑；首批字形快审入库、钉 `glyph_pin`；重跑；改过切分的人裁已按 u 重绑 | `guji start source pull`、`guji pipeline <管线> <册> --pages dev_set --no-pack`、`guji pipeline product overlay`、`guji pipeline seg check`、`guji pipeline triage`、`guji review-pages`、`guji pipeline glyph-db snapshot／pin-verify` | [先行册试跑与冷启动](../../wiki/新书启动/先行册试跑与冷启动.md) |
 
 册配置字段见 [册配置](../参考/册配置.md)；钉子与产物包见 [产物包与版本钉](../参考/产物包与版本钉.md)。
+
+## 通用规矩：自家文本整理一律用 Book id（用户 2026-12-06 定）
+
+自家的文本整理都针对**具体版本**，所以书仓、book-text 目录、位置表（页表、页钉位、`page_pins`、格位表）一律按 book-index 的 **Book id** 起名、做键，**不是 Work id**。Work id 只用在作品层（如单篇挂钩、分类、实体）。例：《全上古三代秦漢三國六朝文》黃岡王氏刻本，Book `98y4ks162q`，Work `d59f2nqql5hc`；仓、目录、位置表都叫 `98y4ks162q`。
+
+补充（12-06）：book-text 放 `Book/…/<book id>/`，书仓名也用 Book id；**作品层位置**（Work＋卷＋序）和**版本层位置**（Book＋册＋页）要分开，不混写；维基文库等他人转录只作**参校本**，不能当本版文本。经验收件箱见 guji-agent PR #139。
+
+整理的第一层是**册**（物理层），册之下是卷等逻辑层；分层方案由 Book 项目研究，第一步文档先不自定，沿用现行「书 id／册」两级。
+
+本仓现有 Work id 用法（12-06 查 manager 本仓代码与文档，**没查** book-text、book-index 数据和各书仓）：
+
+| 位置 | 用法 | 判断 |
+|---|---|---|
+| `guji_manager/cli_new.py`：`--work-id`、`开书进度.yaml` 的 `work_id`、书仓 README 的「作品 Work」行 | 只当信息字段记下，工作区 id 和键仍是 book ID | 合规（作品层指针）；不当键用即可，不用改 |
+| `guji_manager/feedback/landing_policy.py` | 读 `Book.work_id`、`contained_in` 判「同作品所有版本」的落地范围 | 作品层，合规 |
+| `guji_manager/render/entity_extract.py` | 实体挂 `book-index://Work/<id>` | 作品层，合规 |
+| `guji_manager/opinions/textsrc.py` | 条目目录 `Book\|Work/<c1>/<c2>/<c3>/<书>/`，`c1..c3` 取书 id 末三位 | **待核**：Work 目录分支若被自家整理文本用到，要改成 Book 目录 |
+| `wiki/新书启动/元数据.md` | `classification/…/members` 每行 `[work_id, source]` | 作品层分类，合规 |
+
+出现新用法时按这条判：键是「这个版本的文本」就用 Book id；键是「这部作品」才用 Work id。
 
 ## 入口条件
 
@@ -34,6 +54,7 @@
 | 1c | 原图在 R2，页表页数对，拆页核对图看过；窄条页 0 | `guji start source commons … --dry-run`；拆页表里 h<2000 或 w<1500 的行逐张看过 |
 | 1c | 国内书影已压缩上 COS：每册账在、对象数＝源图数、抽页 IoU 过书级阈值 | `guji start source cos-check <书id> <册>`（close-check 第 15 项同） |
 | 1d | 有逐列整理本，或记下「没有」；格位表、页钉位已进语料，页钉位不多不少 | 中心库 `corpus/`；`corpus verify` 干净 |
+| 1d | 折口闸：页钉位按行记的书（Kanripo 类），每页首末列与整理本半叶头尾字级比对，没有整页错位／整行偏移／折口候选（差 ≥5 字另标整页错位候选）；有候选的逐个看图判过 | `guji start page-edges`（只读，有候选退出码 1）；进度表 `steps.1d.page_edges`，`guji start book-check` 查 |
 | 1e | 按页行款核过：每个异形页型（序文大字、目录、表）的列数与每列字数抽页叠图看过，`expected_cols_pages`、`chars_per_line_pages` 各处都写；边列宽按页量（< 中位数 80% 报）、待审率按列统计 | 叠图；`round-check` 的 `cells.tsv` 按列；做法与坑见 guji-agent `1-新书启动/常见坑.md` |
 | 1e | 版式档案写好；每个新页型有叠图给用户看过（只告知） | `guji start pagekinds` 无漏 |
 | 1e | 开书体检单出了，用户定了目标人审率 | 后台「迭代轮次」有目标线 |
