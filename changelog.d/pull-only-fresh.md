@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2，sheldon 08:03Z 同意只读读单个 corpus 文件）：`guji db pull --only <路径>` 在全新工作区（只有 workspace.yaml、没整库拉过）也能用：自动补 `.central.json`（取 workspace.yaml 的 id）和一个空基准状态，只拉这些路径；状态记 `exclude: ["(only-pull)"]`，之后整体 push／sync 会按「部分副本」拒绝，要整库用 `guji db pull`。汉书整库拉约 9 分钟、全唐文取图 8 万多张的场景不用再整拉。只读，不写库。API 侧（只读 API 按路径取 corpus 文件）由 CV0 做。
