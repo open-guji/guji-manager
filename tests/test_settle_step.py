@@ -1,0 +1,56 @@
+import importlib.util
+import subprocess
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("settle_step", Path(__file__).parent.parent / "scripts" / "settle_step.py")
+S = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(S)
+
+HEAD = "book\tvol\tcell\tu\titem\tevent\trecheck\n"
+
+
+def fake(plan_rows, applied_rows=None, left_rows=(), apply_rc=0, apply_msg=""):
+    calls = []
+
+    def run(ws, rows, *flags):
+        calls.append(flags)
+        if "--apply" in flags:
+            rs = plan_rows if applied_rows is None else applied_rows
+            rows.write_text(HEAD + "".join(r + "\n" for r in rs), encoding="utf-8")
+            return subprocess.CompletedProcess([], apply_rc, "", apply_msg)
+        rs = plan_rows if len([c for c in calls if "--apply" not in c]) == 1 else left_rows
+        rows.write_text(HEAD + "".join(r + "\n" for r in rs), encoding="utf-8")
+        return subprocess.CompletedProcess([], 0, "", "")
+    return run, calls
+
+
+R = ["b\t1\t2:3\t5\ti1\te1\t0", "b\t1\t2:4\t6\ti2\te2\t0"]
+
+
+def test_ok_parity():
+    run, _ = fake(R)
+    assert S.settle_one(Path("."), runner=run)[0] == "ok"
+
+
+def test_nothing_to_do_never_applies():
+    run, calls = fake([])
+    assert S.settle_one(Path("."), runner=run)[0] == "ok"
+    assert all("--apply" not in c for c in calls)
+
+
+def test_dry_run_does_not_write():
+    run, calls = fake(R)
+    assert S.settle_one(Path("."), dry_run=True, runner=run)[0] == "ok"
+    assert all("--apply" not in c for c in calls)
+
+
+def test_window_skips_not_fails():
+    run, _ = fake(R, apply_rc=1, apply_msg="✗ 现在是 殿本 写库窗口")
+    assert S.settle_one(Path("."), runner=run)[0] == "skip"
+
+
+def test_parity_mismatch_and_leftover_fail():
+    run, _ = fake(R, applied_rows=R[:1])
+    assert S.settle_one(Path("."), runner=run)[0] == "fail"
+    run, _ = fake(R, left_rows=R[:1])
+    assert S.settle_one(Path("."), runner=run)[0] == "fail"

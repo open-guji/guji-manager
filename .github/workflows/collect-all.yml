@@ -174,6 +174,18 @@ jobs:
           args+=(--only "${{ matrix.book }}")
           [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
           python scripts/collect_all.py "${args[@]}"
+      # 收单后待审对账（Book 派单 3，GM2 12-06）：pending-settle 先演练、再 --apply --sync，明细须与演练一致、写后重算为 0，
+      # 不符则本步失败并报出（不重试不补写）。窗口闸在命令里：殿本／全唐文写库窗口内拒绝，本轮跳过、下轮补。收单演练（dry_run／collect_dry）只演练。
+      - name: 待审对账
+        if: always() && !inputs.collect_dry
+        env:
+          GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
+        run: |
+          cd guji-manager
+          args=(--ws-root "$HOME/ws" --only "${{ matrix.book }}")
+          [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
+          python scripts/settle_step.py "${args[@]}"
       # 收单留证（CV0／Book 12-03 批准）：runner 销毁后 runs json／ledger.tsv／旧单挡下等小表就没了。只收小文件，保留 ≥7 天。
       - name: 收集收单记录
         if: always()
