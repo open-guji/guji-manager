@@ -734,6 +734,12 @@ def cmd_check_u(a) -> None:
     # 同数值另有一册 yaml 的不并）：别名册以前被当成「没账」跳过，漏查
     pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in raw}, M.books_table(fb))
     books = a.books or sorted(set(pmap.values()))
+    # 册名并存／悬空（GM2 12-06，只报不计入退出码）：02.yaml 与 2.yaml 并存且互无 aliases、事件册段对不上任何册 yaml
+    vc = M.vol_conflicts(M.books_table(fb), {str(e.target.key).split(":", 1)[0] for e in raw})
+    for g in vc["coexist"]:
+        print("ⓘ 册名并存且互无 aliases：" + "、".join(g) + "（数值相同；cv 不会互读事件，请书线定是不是同一册，是就在现名册 yaml 写 aliases）")
+    if vc["orphan"]:
+        print("ⓘ 事件册段对不上任何册 yaml（册名写错或册 yaml 已删）：" + "、".join(vc["orphan"]))
     total, rows, n_anc = 0, [], 0
     no_ledger = []
     for b in books:

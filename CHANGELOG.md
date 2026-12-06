@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-06，GM2）：`guji uid check-u` 加册名并存／悬空提示（只报不计入退出码）：两册 yaml 数值相同（02／2）而互无 aliases、事件册段对不上任何册 yaml；`u_migrate.vol_conflicts`。
 - PATCH：collect-all 的 CV_TAG 升到 v0.10.34（试跑史記/朱楓林集/脉经干净；7 步指纹变更，出过 v0.1 的册显示过期属正常，不重跑）。
 
 ## [0.7.100] - 2026-12-06
