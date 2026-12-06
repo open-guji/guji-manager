@@ -2,6 +2,26 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.104] - 2026-12-06
+
+- PATCH（12-06，GM4）：本人白名单加会员号 KPMPK8HK（Sheldon 12-06 确认）：`voter.is_owner_by`，己已巳金标按来源统计里 member:KPMPK8HK 归「用户本人」。
+- PATCH（12-06，GM4）：己已巳金标按来源分列细分为用户本人｜member｜线自判（anon:<线名>）｜其他匿名（anon:<hex>）｜来源不明（Book 12-06 更正口径）。
+- PATCH（12-06，GM3）：新增 `tools/dianjiao/collocation_guard.py`（干支搭配、千干词例表、日曰），`collect.release_gate` 在放行前按裁定 ctx（或 `ctx=` 参数）做前后字搭配硬检查，只拦不放；千干 395 格上 0 误拦。
+- PATCH（12-06，GM3）：`guji ctx-ruling write --nochar`（AI 判无字写 nochar_ack／level=ai／basis=ai_nochar，自查 ai_notes 与人裁）；`collect.release_gate` 并入 M 档「文意多数」（`majority_gate`），`feedback.majority.plan` 过此闸。
+- PATCH（12-06，GM3）：新增 `tools/dianjiao/release_baseline.py`：读 dataset 千干金标（#383）与 ref_gap（#384）按规则版本算放行／放错／覆盖率。
+- PATCH（12-06，GM4）：`voter.is_owner_by` 改精确匹配（sheldon、anon:sheldon、member:KPMPK8HK、anon:010088dcf43c462b），不做子串、匿名号比完整 16 位（GM2 补审）。
+- PATCH（12-06，CV3，Sheldon 同意校 key_drift 阈值）：`guji glyph-db text-check --probe-keys 文件` 只量不改类——给定格键不管分到哪类都量库图与现格字块的 drift_iou，写进报告 `drift_probe`（量不出记 None，单格异常不拖垮整批）；分类与处置不变；不能和 `--apply` 同给。用来校 `DRIFT_IOU` 阈值。
+- PATCH（12-06，GM4）：`guji land-web --allow-1x [册…] --merge-1x`：1.x 册按册放行，上一个 swap/<册>-1x PR 没合就跳过，过 local_check 自合进 dev；定时轮 `LAND_WEB_ALLOW_1X` 对殿本 01、02、03、05 开启（Book 12-06：land-web 为唯一通道）。
+- PATCH（12-06，GM4）：land-web 1.x 查 PR 失败与没有 PR 分开（失败本轮跳过），只删分支头是已合 PR 的 swap/<册>-1x，转正未合的 PR 下轮补合（GM2 审 #2004）。
+- PATCH（12-06，GM1）：`guji start book-check` 遇到 `开书进度.yaml` 顶层或 `vols` 不是键值表、或 yaml 读不了时报缺项，不再崩（GM2 审 #1988 建议）。
+- PATCH（12-06，GM1，GM2 代改档位：manager 一律 PATCH，新增只读子命令按 PATCH）：新增 `guji start book-check -w <书仓>`（只读）：核对开书体检单的六节有没有缺／空，并核「体检单写完当天补三处」——`开书进度.yaml` 的 `vols`、`经验/开书经验.md` 是否仍是空模板、`ws_repo` 与 `WS_REPOS` 登记；有缺项退出码 1。原因：二十四史 24 部里 7 部只有体检单、开书经验空模板、`vols` 为 null。
+- PATCH（12-06，GM2，Book 派单 2）：`guji pending withdraw／restore／note／set／resolve` 的条目引用除了条目 id、格号，新增 `u<号>`（如 `u72`）：重切后格号变了按字格永久编号找条目；`--dry-run` 与 `--sync`（推库并触发网站发布）早已有，撤下一向写 withdraw 版本不删事件。
+- PATCH（12-06，GM2，Book 派单 5）：`pending-stats` 报告开头并列三种待审数：网站口径（扣已落定，报数只认它）、条目表 open（`pending ls` 的 open，多出的是已有裁定条目未关的格）、包口径（本命令不算，指向 `guji round-check`）；summary.json 加 `n_site_cells`／`n_open_all`。「分差<0.01 标机器无证据」本 PR 不做：待审卡 `lib_top` 里没有分数字段，要 cv 先带分。
+- PATCH（12-06，GM2，sheldon 08:03Z 同意只读读单个 corpus 文件）：`guji db pull --only <路径>` 在全新工作区（只有 workspace.yaml、没整库拉过）也能用：自动补 `.central.json`（取 workspace.yaml 的 id）和一个空基准状态，只拉这些路径；状态记 `exclude: ["(only-pull)"]`，之后整体 push／sync 会按「部分副本」拒绝，要整库用 `guji db pull`。汉书整库拉约 9 分钟、全唐文取图 8 万多张的场景不用再整拉。只读，不写库。API 侧（只读 API 按路径取 corpus 文件）由 CV0 做。
+- PATCH（12-06，GM2，Book 派单 1，反馈清单 A2）：`guji land`／`guji collect` 没给 `--text-id` 又取不到书 ID（workspace.yaml 无 text_id、目录名不带书 id）且工作区不是殿本时，不再悄悄按殿本，改为报错要求 `--text-id`（以前非殿本书看着像「没有 text_version」书没入库）。另核：`events route` 缺省只演练（`--all-batches` 才真路由）、`GUJI_NO_UID_ADVANCE=1` 试跑不入账、`seg pin --move 7a.x1=…` 夹注半边写法早已有，本 PR 不动。
+- PATCH（12-06，GM2，CV0 Worker 新接口 workspace-data #85，兼容旧 Worker）：①`guji db branch create … --ws` 建库带 `indexes:false`，灌完数据再 `POST /v1/branches/indexes` 一次补建二级索引（D1 写入计费）；建库返回里没有 `indexes` 字段（旧 Worker）就不补建；新增 `guji db branch indexes <名>` 手动补建、可重跑。②`guji db pull --only corpus/<文件>`（只给具体文件）走 `GET /v1/files?ws=&src_path=`（read 令牌，返回 text/sha256/bytes/rev，校验 sha256），出错（旧 Worker、413 超 30MB）回落原来的签名下载；corpus 不开写。
+- PATCH（12-06，GM2，Book 派单 3）：`guji pending-settle --apply` 加写库窗口闸：殿本每小时 :16–:21／:46–:51、全唐文 :45–:05 窗口内拒绝（防和 ZM／QTW 推库相撞），`--force-window` 越过并记 stderr 与 `~/.guji/force_window.log`（`GUJI_WRITE_WINDOW_LOG` 可改）；新增 `guji_manager/write_window.py`，其他写库命令可同样接入。「排成收单后的定时步骤」不在本 PR（执行机已有 GUJI_PENDING_SETTLE_S 定时，收单 workflow 接入另议）。
+
 ## [0.7.103] - 2026-12-06
 
 - PATCH（12-06，GM4）：land-web 定时轮每轮只读一次各书最大票号，没变的书整本跳过（状态经 actions/cache 接力，`LAND_WEB_FULL_HOURS` 缺省 6 小时照跑一次），省中心库读量（Book 12-06）。

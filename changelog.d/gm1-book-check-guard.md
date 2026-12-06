@@ -1,1 +1,0 @@
-- PATCH（12-06，GM1）：`guji start book-check` 遇到 `开书进度.yaml` 顶层或 `vols` 不是键值表、或 yaml 读不了时报缺项，不再崩（GM2 审 #1988 建议）。
