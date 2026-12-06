@@ -71,6 +71,25 @@ def ledger_names(db, ws: str) -> set[str]:
             q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path LIKE 'feedback/uid/%'", [ws])}
 
 
+def ledger_u_sets(db, ws: str, vols) -> dict[str, set[int]]:
+    """各册身份账里发过的全部 u（含已作废的）；账读不到的册不进结果（不拦）。读法同推库闸 ``pending_u_gate``。"""
+    import json as _json
+    out: dict[str, set[int]] = {}
+    for vol in sorted({v for v in vols if v}):
+        allu: set[int] = set()
+        for r in q(db, "SELECT raw FROM events WHERE ws = ? AND src_path = ?", [ws, f"feedback/uid/{vol}.jsonl"]):
+            try:
+                d = _json.loads(r["raw"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger":
+                allu |= {int(x) for x in (d.get("map") or {}).values()}
+                allu |= {int(x["u"]) for x in d.get("lineage") or [] if isinstance(x, dict) and "u" in x}
+        if allu:
+            out[vol] = allu
+    return out
+
+
 def current_items(db, ws: str, ids) -> dict[str, dict]:
     """条目现行版本：同 item_id 取 rev 最大、同 rev 取行号最大的一行。"""
     out: dict[str, dict] = {}
@@ -154,8 +173,10 @@ def same_ruling(prior: dict, v: dict) -> bool:
     return prior.get("shape") == v.get("char")
 
 
-def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None) -> str | None:
-    """快道收不收这票：None＝收；否则是留给 collect 的理由。"""
+def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None,
+             ledger_u: dict[str, set[int]] | None = None) -> str | None:
+    """快道收不收这票：None＝收；否则是留给 collect 的理由。``ledger_u``（各册身份账发过的 u）给了就核 u 属于这一册
+    （u 只在册内唯一，票的册段与 u 对不上＝跨册串号，GM2 12-06 总结可提升②）；该册没读到账的不核。"""
     if v.get("choice") not in FAST_CHOICES + NOCHAR_CHOICES:
         return f"档 {v.get('choice')}（快道不收）"
     if v.get("choice") in FAST_CHOICES and len(v.get("char") or "") != 1:
@@ -170,6 +191,8 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return "册名对不上工作区的册"
     if vol not in ledgers:
         return "册没有身份账"
+    if ledger_u and vol in ledger_u and int(v["u"]) not in ledger_u[vol]:
+        return f"票的 u {v['u']} 不在册 {vol} 的身份账里（跨册串号？）"
     if item is None:
         return "库里没有这个条目"
     if item.get("state") == "closed":           # 已撤下（格没了／换单关掉）；resolved 的照收：人裁高于 AI 等别的结案
@@ -338,6 +361,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         it = cur.get(v.get("item")) if not v.get("_from_event") else None
         if not isinstance(v.get("u"), int) and it and it.get("u") is not None:
             v["u"], v["_u_from_item"] = int(it["u"]), True
+    led_u = ledger_u_sets(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("u"), int)} & leds)
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
@@ -355,7 +379,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None
         landed_ev = bool(pr and v.get("choice") in FAST_CHOICES + NOCHAR_CHOICES and same_ruling(pr, v)
                          and (pr.get("ts") or "") >= iso(v["ts"]))
-        why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr)
+        why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr, led_u)
         if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
             if why and not why.startswith("条目"):
                 skipped["已有同字人裁（已落）"] += 1

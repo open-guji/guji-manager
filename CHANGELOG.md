@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-06，GM2）：land-web 快道 `classify` 加 u 属册核对：票的 u 不在该册身份账发过的 u 里＝跨册串号，留给 collect（`ledger_u_sets` 读中心库 events 里 feedback/uid/<册>.jsonl，读不到账的册不核）。
 - PATCH（12-06，GM2）：`guji uid check-u` 加册名并存／悬空提示（只报不计入退出码）：两册 yaml 数值相同（02／2）而互无 aliases、事件册段对不上任何册 yaml；`u_migrate.vol_conflicts`。
 - PATCH：collect-all 的 CV_TAG 升到 v0.10.34（试跑史記/朱楓林集/脉经干净；7 步指纹变更，出过 v0.1 的册显示过期属正常，不重跑）。
 

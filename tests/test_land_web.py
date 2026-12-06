@@ -17,6 +17,15 @@ def test_latest_votes_per_item():
     assert got == {"pi_1": "丙", "pi_2": "天"}
 
 
+def test_classify_u_not_in_ledger():
+    item = {"state": "open", "u": 7}
+    v = _v()
+    v["u"] = 7
+    assert L.classify(v, "1", {"1"}, item, None, {"1": {7, 8}}) is None
+    assert "不在册 1" in L.classify(v, "1", {"1"}, item, None, {"1": {8, 9}})
+    assert L.classify(v, "1", {"1"}, item, None, {"2": {1}}) is None      # 该册没读到账：不核
+
+
 def test_classify():
     item = {"ver": 3, "state": "open", "u": 19}
     assert L.classify(_v(), "1", {"1"}, item, None) is None
