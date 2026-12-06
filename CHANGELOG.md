@@ -2,6 +2,44 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.104] - 2026-12-06
+
+- PATCH（12-06，GM4）：本人白名单加会员号 KPMPK8HK（Sheldon 12-06 确认）：`voter.is_owner_by`，己已巳金标按来源统计里 member:KPMPK8HK 归「用户本人」。
+- PATCH（12-06，GM4）：己已巳金标按来源分列细分为用户本人｜member｜线自判（anon:<线名>）｜其他匿名（anon:<hex>）｜来源不明（Book 12-06 更正口径）。
+- PATCH（12-06，GM3）：新增 `tools/dianjiao/collocation_guard.py`（干支搭配、千干词例表、日曰），`collect.release_gate` 在放行前按裁定 ctx（或 `ctx=` 参数）做前后字搭配硬检查，只拦不放；千干 395 格上 0 误拦。
+- PATCH（12-06，GM3）：`guji ctx-ruling write --nochar`（AI 判无字写 nochar_ack／level=ai／basis=ai_nochar，自查 ai_notes 与人裁）；`collect.release_gate` 并入 M 档「文意多数」（`majority_gate`），`feedback.majority.plan` 过此闸。
+- PATCH（12-06，GM3）：新增 `tools/dianjiao/release_baseline.py`：读 dataset 千干金标（#383）与 ref_gap（#384）按规则版本算放行／放错／覆盖率。
+- PATCH（12-06，GM4）：`voter.is_owner_by` 改精确匹配（sheldon、anon:sheldon、member:KPMPK8HK、anon:010088dcf43c462b），不做子串、匿名号比完整 16 位（GM2 补审）。
+- PATCH（12-06，CV3，Sheldon 同意校 key_drift 阈值）：`guji glyph-db text-check --probe-keys 文件` 只量不改类——给定格键不管分到哪类都量库图与现格字块的 drift_iou，写进报告 `drift_probe`（量不出记 None，单格异常不拖垮整批）；分类与处置不变；不能和 `--apply` 同给。用来校 `DRIFT_IOU` 阈值。
+- PATCH（12-06，GM4）：`guji land-web --allow-1x [册…] --merge-1x`：1.x 册按册放行，上一个 swap/<册>-1x PR 没合就跳过，过 local_check 自合进 dev；定时轮 `LAND_WEB_ALLOW_1X` 对殿本 01、02、03、05 开启（Book 12-06：land-web 为唯一通道）。
+- PATCH（12-06，GM4）：land-web 1.x 查 PR 失败与没有 PR 分开（失败本轮跳过），只删分支头是已合 PR 的 swap/<册>-1x，转正未合的 PR 下轮补合（GM2 审 #2004）。
+- PATCH（12-06，GM1）：`guji start book-check` 遇到 `开书进度.yaml` 顶层或 `vols` 不是键值表、或 yaml 读不了时报缺项，不再崩（GM2 审 #1988 建议）。
+- PATCH（12-06，GM1，GM2 代改档位：manager 一律 PATCH，新增只读子命令按 PATCH）：新增 `guji start book-check -w <书仓>`（只读）：核对开书体检单的六节有没有缺／空，并核「体检单写完当天补三处」——`开书进度.yaml` 的 `vols`、`经验/开书经验.md` 是否仍是空模板、`ws_repo` 与 `WS_REPOS` 登记；有缺项退出码 1。原因：二十四史 24 部里 7 部只有体检单、开书经验空模板、`vols` 为 null。
+- PATCH（12-06，GM2，Book 派单 2）：`guji pending withdraw／restore／note／set／resolve` 的条目引用除了条目 id、格号，新增 `u<号>`（如 `u72`）：重切后格号变了按字格永久编号找条目；`--dry-run` 与 `--sync`（推库并触发网站发布）早已有，撤下一向写 withdraw 版本不删事件。
+- PATCH（12-06，GM2，Book 派单 5）：`pending-stats` 报告开头并列三种待审数：网站口径（扣已落定，报数只认它）、条目表 open（`pending ls` 的 open，多出的是已有裁定条目未关的格）、包口径（本命令不算，指向 `guji round-check`）；summary.json 加 `n_site_cells`／`n_open_all`。「分差<0.01 标机器无证据」本 PR 不做：待审卡 `lib_top` 里没有分数字段，要 cv 先带分。
+- PATCH（12-06，GM2，sheldon 08:03Z 同意只读读单个 corpus 文件）：`guji db pull --only <路径>` 在全新工作区（只有 workspace.yaml、没整库拉过）也能用：自动补 `.central.json`（取 workspace.yaml 的 id）和一个空基准状态，只拉这些路径；状态记 `exclude: ["(only-pull)"]`，之后整体 push／sync 会按「部分副本」拒绝，要整库用 `guji db pull`。汉书整库拉约 9 分钟、全唐文取图 8 万多张的场景不用再整拉。只读，不写库。API 侧（只读 API 按路径取 corpus 文件）由 CV0 做。
+- PATCH（12-06，GM2，Book 派单 1，反馈清单 A2）：`guji land`／`guji collect` 没给 `--text-id` 又取不到书 ID（workspace.yaml 无 text_id、目录名不带书 id）且工作区不是殿本时，不再悄悄按殿本，改为报错要求 `--text-id`（以前非殿本书看着像「没有 text_version」书没入库）。另核：`events route` 缺省只演练（`--all-batches` 才真路由）、`GUJI_NO_UID_ADVANCE=1` 试跑不入账、`seg pin --move 7a.x1=…` 夹注半边写法早已有，本 PR 不动。
+- PATCH（12-06，GM2，CV0 Worker 新接口 workspace-data #85，兼容旧 Worker）：①`guji db branch create … --ws` 建库带 `indexes:false`，灌完数据再 `POST /v1/branches/indexes` 一次补建二级索引（D1 写入计费）；建库返回里没有 `indexes` 字段（旧 Worker）就不补建；新增 `guji db branch indexes <名>` 手动补建、可重跑。②`guji db pull --only corpus/<文件>`（只给具体文件）走 `GET /v1/files?ws=&src_path=`（read 令牌，返回 text/sha256/bytes/rev，校验 sha256），出错（旧 Worker、413 超 30MB）回落原来的签名下载；corpus 不开写。
+- PATCH（12-06，GM2，Book 派单 3）：`guji pending-settle --apply` 加写库窗口闸：殿本每小时 :16–:21／:46–:51、全唐文 :45–:05 窗口内拒绝（防和 ZM／QTW 推库相撞），`--force-window` 越过并记 stderr 与 `~/.guji/force_window.log`（`GUJI_WRITE_WINDOW_LOG` 可改）；新增 `guji_manager/write_window.py`，其他写库命令可同样接入。「排成收单后的定时步骤」不在本 PR（执行机已有 GUJI_PENDING_SETTLE_S 定时，收单 workflow 接入另议）。
+- PATCH（12-06，GM3）：`carve_pairs/全唐文.tsv` 登记 4 对按刻形记的字对（惸𢞛、爪𤓰、異巽、鉞龯），Sheldon 12-06 批。
+- PATCH（12-06，GM2）：新增 `guji pending remap <册>`：重切后按字格身份账 u 反查老待审条目的新格，默认只列计划（要挪／冲突／u 已作废／无 u），`--apply` 撤老（closed）开新（同 u、doc 原样、撤下状态沿用），不动已裁条目、不绕 u 闸、幂等。
+- PATCH（12-06，GM2）：新增 `guji uid check-vol`：册名自检——同书两册 yaml 数值相同又互无 aliases、事件册段对不上册 yaml、manager 与 cv 对同一册段认作不同册、账名无册 yaml（有则退出码 1，并印读了哪些表）；check-u 里的并存／悬空提示保留。
+- PATCH（12-06，GM2）：出字审页前的切分硬闸：新增 `guji pipeline seg hardgate <册> [--record …]`（按最终产物证据：未钉列 col_exact≥0.95、钉列 pinned_exact=100%、seg check 无未处置列、≥1 倍放大复核写明倍率），`review-pages build char_card／char_grid` 出页前自动查（工作区 seg-hardgate/<册>.json），不过拒出并写「读了」哪份证据；确要越过 `--skip-seg-gate "理由"`（记 skipped.log）。没设 GUJI_WORKSPACE 不查只提示。
+- PATCH（12-06，GM2）：闸报错写「读了什么」＋读空即拒：`seg premain`／`seg align-gate` 开头印读了哪个目录／包、几页（格），一页（格）都没读到退出 2、不再当「0 命中＝通过」（读错包根、册名对不上、包没取下来）；补最小夹具测试（tests/test_seg_premain.py、test_seg_align_gate.py）。
+- PATCH（12-06，GM3，Book 派单）：新增 `guji text crops 清单.tsv -o 目录 --ws <库名>`：按（册,u）清单出单字图（目标字框红框、上下各带一邻格、外扩 4px、1 倍）＋`拼图.png`＋`items.tsv`（含 key、机器首选、ref、页图 sha、bbox、字框外墨自检）。u 经中心库字格身份账换成现行同格 key 再取包内字框，账里退役／不在账的 u 剔出并写备注。入口 `tools/dianjiao/crops.py`，只在源码仓里可用。
+- PATCH（12-06，GM2）：标 main 后（`on_promote`）多两条只提示：这册 land 过的包落后于新 main（按序 uid advance → db sync → land）；收尾 char_decide/seed_admit 新旧目录并存（读写已按页并认 #1868，提示 migrate-name）。
+- PATCH（12-06，GM2）：新增 `guji glyph-db ncc-check --books … [--ncc-thr 0.9] [--human-only] [--sample N] [--report x.tsv]`（`ops/glyph_ncc.py`），重切后字形库例图错位自查：库图与现行包同格字块（二值→裁墨框→补方→48px→高斯→NCC，史記已验口径）NCC<0.9 的列清单；只读，不改库、不进指纹。
+- PATCH（12-06，GM1）：`guji start book-check` 认 `经验/实验记录/*体检单*.md`（二十四史体检单在那里，原来整批报「还没有体检单」）；章名认老写法（书与册／先行册与页闸／目标人审率／待用户定）；`vols` 填 `pilot`（只试跑未登记的先行册）也算已填。
+- PATCH（12-06，GM4，Book 派单「已上站」自检）：新增 `guji live-check <text_id> [--vol N …]`（`guji_manager/live_check.py`）：book-text main 上有该册 char/cord 且 index.json 登记、IIIF manifest 200 且 canvas 数够、网站待审接口读得回，三项不齐退出码 1 并写明读了哪个分支／URL；只读。出 v0.1 后说「已上站」前必跑（脉经 2 册只在 dev 被说成已上站的事故）。
+- PATCH（12-06，GM2，Book 派单 3 后半）：收单 workflow（collect-all）加「待审对账」步骤，新增 `scripts/settle_step.py`：对该书每个中心库工作区先 `pending-settle` 演练、再 `--apply --sync`，要求实标明细与演练一致、写后重算剩 0，不符则退出码 1 报出、不重试不补写；窗口闸沿用 #1997（窗口内拒绝则本轮跳过、下轮补）；收单 dry_run 只演练、collect_dry 不跑。窗口闸本身（#1997）核过覆盖 pending-settle --apply，其余写库命令（land-web 有 vol_gate、db sync 是各线自己的推库）不另加。
+- PATCH（12-06，GM2，Book 派单 10）：①`jobs.spec.ws_repo_of(book, discover=)` 统一找书仓入口：先查 `WS_REPOS`，没登记再按本机书仓 origin／gh 搜索（`job submit`、bench `_find_repo`/`_local_repo`、执行方 `resolve_ws_repo`、`guji book-check` 都走它）；新书不用再手工补 WS_REPOS，bench 在没登记的书上也先走 discover（多个候选报 Missing 并列出）。②公共函数 `land_web.human_by_book_u(db, ws, us=None, names=None)`：每（册,u）取最新一条人裁，键＝（册名,u）；us 缺省取全部、names 缺省读库；旧名 `human_by_u` 保留为别名。各线统计/核对人裁调它，不要自写按 u 联接。
+- PATCH（12-06，CV3，MJ 反馈）：`text-check --probe-keys` 的键按数值册号归一匹配（`v2:01:…`、`01:…`、`1:…` 同一格），报告 `drift_probe` 仍按调用方给的写法。
+- DOC（12-06，GM1）：「没有整理本的书」补回收金标的步骤与脚本指引（dataset recover_ungolded.py）、册 1 M5 结果；仅文档。
+- PATCH（12-06，GM1，GM2 提示）：`book-check` 第五节关键词不再用裸「先行册」（「先行册与页闸」会同时满足第一、五节而放过真缺的第五节），改认「先行册试跑／先行册抽页试跑／先行册建议／首跑」。
+- PATCH（12-06，GM4）：land-web 每轮落了新人裁事件的书，当场跑待审对账（复用 #2009 的 settle_step：演练→--apply --sync→明细须等演练、写后剩 0）；收单那五本之外的书（只走 land-web 的 1.x 册等）也不再等收单；`LAND_WEB_SETTLE=0` 关。
+- PATCH（12-06，GM4，Book 派单 #3）：新增只读 `guji recut-precheck -w <工作区> [--books …]`（`guji_manager/recut_precheck.py`）：升 cv／升钉后重切前查三类坑——缺 geom 的整列钉（cv #2696 起拒切）、大印页 `stain_fit`（殿本须显式 false）、旧 `seed_admit/` 与新 `char_decide/` 产物目录并存；有 ✗ 退出码 1。
+- PATCH（12-06，GM1 T7）：`guji start suggest` 补三类信号覆盖待审大头：「三者同字仍待审」（ref_gap／同字 hard_pair／刻例少且 ref＝top）、「刻例太少」（按字合并，格数→字数）、「非正文页待审」（名册等 kind≠body 的格不再被丢）。只出 action，不产 patch、不改任何判定；汉书册 01：建议 3 条→6 条。
+
 ## [0.7.103] - 2026-12-06
 
 - PATCH（12-06，GM4）：land-web 定时轮每轮只读一次各书最大票号，没变的书整本跳过（状态经 actions/cache 接力，`LAND_WEB_FULL_HOURS` 缺省 6 小时照跑一次），省中心库读量（Book 12-06）。
