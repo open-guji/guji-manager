@@ -90,3 +90,34 @@ def test_table_cols_skipped(tmp_path):
     (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
     rows, _ = pe.scan(str(prod), str(data), str(books))
     assert len(rows) == 1
+
+
+def _note_page(root, vol, page, cols):
+    """cols：每列 [(字, sub)]，sub 为 None／'a'／'b'；双行小注 slot 相同、a 右 b 左。"""
+    d = root / vol / "seed_admit"
+    d.mkdir(parents=True, exist_ok=True)
+    out = []
+    for c in cols:
+        chars, slot = [], 0
+        for ch, sub in c:
+            if sub != 'b':
+                slot += 1
+            chars.append({"char": ch, "slot": slot, "sub": sub})
+        out.append({"chars": chars})
+    (d / f"p{page:04d}.json").write_text(json.dumps({"seed_admit": {"columns": out}}), encoding="utf-8")
+
+
+def test_note_columns_compared(tmp_path):
+    """首列是双行小注：a 行在前、b 行在后读，与整理本 `<a|b>` 对上，不再整页跳过；整理本头多 2 字照样报折口。"""
+    prod, data, books = tmp_path / "prod", tmp_path / "corpus", tmp_path / "books"
+    data.mkdir(); books.mkdir()
+    mid = "辰宿列張寒來暑往秋收冬藏"
+    (data / "g.txt").write_text(f"#@ H1\n<甲乙丙丁|戊己庚辛>\n{mid}\n#@ H2\n壬癸<甲乙丙丁|戊己庚辛>\n{mid}\n", encoding="utf-8")
+    (data / "page_pins.jsonl").write_text("".join(json.dumps({"book": "001", "page": p, "head": h}) + "\n" for p, h in ((1, "H1"), (2, "H2"))), encoding="utf-8")
+    (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
+    note = [("甲", "a"), ("戊", "b"), ("乙", "a"), ("己", "b"), ("丙", "a"), ("庚", "b"), ("丁", "a"), ("辛", "b")]
+    for p in (1, 2):
+        _note_page(prod, "001", p, [note, [(c, None) for c in mid]])
+    rows, stat = pe.scan(str(prod), str(data), str(books))
+    assert stat["001"]["scanned"] == 2 and stat["001"]["note_cols"] == 2
+    assert [(r[1], r[5].split(":")[0]) for r in rows] == [(2, "折口候选")]

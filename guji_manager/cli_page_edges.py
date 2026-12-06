@@ -10,7 +10,7 @@
   折口候选：差 1–4 且只在一头多／少 1–3 字；
   差1(疑列尾漏识)：总差恰为 1 的上述形状，多半是识别漏一字，不算折口。
 首列取真正第一列（撰者名等 1–2 字短列也算；12-06 切分线查出跳过短列会把「尹暢｜暢開元朝進士」假报成折口）。
-首／末列含双行小注的页不比（左右行序对不上），只计数。修法一律挪半叶头、不改字，每页挪多少看图定。
+首／末列含双行小注的页照常比：小注一段按「先右行 a、后左行 b」排序，与整理本 `<a|b>` 一致（12-06 前整页跳过，汉书、史記覆盖只有三成到一半）。修法一律挪半叶头、不改字，每页挪多少看图定。
 数据：产物 `guji products pack fetch <册> --steps char_decide --to <根>`（旧册包里是 seed_admit，同样认）；
 整理本、page_pins.jsonl、books/ 取自中心库只读副本（wiki/新书启动/整理本与页钉位「别整库拉图」）。
 退出码：0 无候选；1 有候选。
@@ -59,12 +59,29 @@ def find_shift(path, head, rec, W=40):
         if 0 <= L + d < len(ls) and key in ls[L + d]: return d
     return None
 
+def reading_order(chars):
+    """一列的字按阅读序：正文按 slot；双行小注一段（连续的带 sub 的格）先右行 a 后左行 b，与整理本 `<a|b>` 的写法一致。
+    只按 slot 排会把 a／b 交错成「右左右左」，和整理本对不上（旧版因此整页不比小注页）。"""
+    cs = sorted(chars, key=lambda x: int(x['slot']))
+    out, run = [], []
+    def flush():
+        out.extend(sorted(run, key=lambda x: (x.get('sub') != 'a', int(x['slot']))))   # sorted 稳定：a 在前，各自保持 slot 序
+        run.clear()
+    for x in cs:
+        if x.get('sub'):
+            run.append(x)
+        else:
+            flush(); out.append(x)
+    flush()
+    return out
+
+
 def cols_of(seed, table=frozenset()):
     """每列 (字串, 是否含小注字, 是否表格列)。小注列的字序（左右双行）与整理本行序对不上，只记不比。
     表格列＝册 yaml `page_kinds.table_cols` 点名的列号，或产物里本列因「table_column」被拒（不切、没字）。"""
     out = []
     for i, c in enumerate(seed['columns'], 1):
-        cs = sorted(c['chars'], key=lambda x: int(x['slot']))
+        cs = reading_order(c['chars'])
         is_table = int(c.get('col') or i) in table or 'table_col' in str(c.get('error') or '')
         out.append((cl(''.join(x['char'] for x in cs if x['char'])), any(x.get('sub') for x in cs), is_table))
     return out
@@ -167,8 +184,7 @@ def scan(prod, data, books, vols=None, big=5):
                 nskip += 1
                 continue
             if cols[0][1] or cols[-1][1]:
-                nnote += 1
-                continue
+                nnote += 1   # 含小注列：按「先右行后左行」排序后照常比，只计数
             cols = [c[0] for c in cols]
             n += 1
             ref = "".join(G[head])
@@ -231,7 +247,7 @@ def cmd_page_edges(args) -> int:
     print(f"扫 {sum(s['scanned'] for s in stat.values())} 页，候选 {len(rows)}：" + "，".join(f"{k} {v}" for k, v in sorted(cnt.items())), file=sys.stderr)
     for v, s in stat.items():
         if s["big"] or s["fold"]:
-            print(f"  {v}: 扫{s['scanned']} 大{s['big']} 折口{s['fold']} 无产物{s['no_product']} 跳过{s['skipped']} 小注列未比{s['note_cols']}", file=sys.stderr)
+            print(f"  {v}: 扫{s['scanned']} 大{s['big']} 折口{s['fold']} 无产物{s['no_product']} 跳过{s['skipped']} 含小注列{s['note_cols']}（已比）", file=sys.stderr)
     return 1 if rows else 0
 
 
