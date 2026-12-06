@@ -311,9 +311,58 @@ def _guji(args: list[str], env=None) -> str:
 
 # ── 主流程 ──────────────────────────────────────────────────────────────────────
 
+BOOK_TEXT_REPO = "open-guji/book-text"
+
+
+def one_x_allowed(allow_1x, vol: str) -> bool:
+    """``allow_1x``：True＝所有 1.x 册都落；册名集合＝只这些册（定时轮按书配，如殿本 01、02、03、05）。"""
+    if isinstance(allow_1x, (set, frozenset, list, tuple)):
+        return vol in set(allow_1x)
+    return bool(allow_1x)
+
+
+def _gh(args: list[str]) -> subprocess.CompletedProcess:
+    import shutil
+    gh = shutil.which("gh")
+    if not gh:
+        return subprocess.CompletedProcess(args, 127, "", "没有 gh")
+    return subprocess.run([gh, *args], capture_output=True, text=True)
+
+
+def open_1x_pr(vol: str) -> str:
+    """``swap/<册>-1x`` 上还开着的 PR（投 dev）：有就返回地址，没有或查不到返回空串。"""
+    owner = BOOK_TEXT_REPO.split("/")[0]
+    p = _gh(["api", f"repos/{BOOK_TEXT_REPO}/pulls?state=open&base=dev&head={owner}:swap/{vol}-1x", "--jq", ".[0].html_url // empty"])
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def drop_1x_branch(vol: str) -> None:
+    """没有开着的 PR 时删掉旧的 ``swap/<册>-1x``（上一轮 PR 已合，分支留着会让这次推送非快进被拒）。没有就算了。"""
+    _gh(["api", "-X", "DELETE", f"repos/{BOOK_TEXT_REPO}/git/refs/heads/swap/{vol}-1x"])
+
+
+def merge_1x_pr(url: str) -> tuple[bool, str]:
+    """草稿 PR 转正、squash 合进 dev、删分支。返回（成没成，原因）。"""
+    m = re.search(r"/pull/(\d+)", url or "")
+    if not m:
+        return False, f"认不出 PR 号：{url}"
+    n = m.group(1)
+    r = _gh(["pr", "ready", n, "-R", BOOK_TEXT_REPO])
+    if r.returncode:
+        return False, f"转正失败：{(r.stderr or r.stdout).strip()[-200:]}"
+    r = _gh(["api", "-X", "PUT", f"repos/{BOOK_TEXT_REPO}/pulls/{n}/merge", "-f", "merge_method=squash"])
+    if r.returncode:
+        return False, f"合并失败：{(r.stderr or r.stdout).strip()[-200:]}"
+    r = _gh(["api", f"repos/{BOOK_TEXT_REPO}/pulls/{n}", "--jq", ".head.ref"])
+    if r.returncode == 0 and r.stdout.strip().startswith("swap/"):
+        _gh(["api", "-X", "DELETE", f"repos/{BOOK_TEXT_REPO}/git/refs/heads/{r.stdout.strip()}"])
+    return True, ""
+
+
 def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
-        ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool = False,
+        ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
+        merge_1x: bool = False,
         skip_vols: set[str] | None = None) -> dict:
     from .feedback import web_inbox
     T: dict[str, float] = {}
@@ -409,6 +458,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
     ready: list[dict] = []
+    one_x_vols: set[str] = set()
     for vol, vs in sorted(by_vol.items()):
         s = stems[vol]
         if not s:
@@ -417,9 +467,15 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             continue
         tv = next((c.get("text_version") for c in idx.get("chapters", []) if str(c.get("file", "")).startswith(s)), None) \
             or idx.get("text_version") or "0"
-        if str(tv).split(".")[0] not in ("0", "") and not allow_1x:
-            slow[f"册已 {tv}（1.x 要人点头）"] += len(vs)
-            continue
+        if str(tv).split(".")[0] not in ("0", ""):
+            if not one_x_allowed(allow_1x, vol):
+                slow[f"册已 {tv}（1.x 要人点头）"] += len(vs)
+                continue
+            pr = open_1x_pr(vol)
+            if pr:                                   # 上一个 1.x PR 还没合：不往同一分支推新提交（12-05 殿本册01 卡死）
+                slow[f"上个 1.x PR 未合（{pr}）"] += len(vs)
+                continue
+            one_x_vols.add(vol)
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
         ui = u_index(char)
         for v in vs:
@@ -511,10 +567,20 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         (exp / f"{s}.char.json").write_text(dumps(new_char), encoding="utf-8", newline="\n")
         (exp / f"{s}.cord.json").write_bytes((vdir / f"{s}.cord.json").read_bytes())
         title = f"{vol}：网站人裁定字 {len(edits)} 格直接落文本（land-web，patch）"
+        one_x = vol in one_x_vols
+        if one_x:
+            drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：删掉再推，免得非快进被拒
         r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else ""), push=True,
                     pending={}, out_dir=out / "book-text", merge=False, title=title, store_lineage=False,
                     detail=["人裁定字：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
         landed[vol] = {"status": r.get("status"), "why": r.get("why"), "commit": r.get("commit"), "n": len(edits)}
+        if one_x and r.get("pr"):
+            landed[vol]["pr"] = r["pr"]
+            if merge_1x and r.get("status") == "pr-opened":     # 已过 local_check：按用户 12-05「落，按小版本升」投 dev 自合
+                ok, why = merge_1x_pr(r["pr"])
+                landed[vol]["status"] = "merged" if ok else "pr-opened"
+                if not ok:
+                    landed[vol]["why"] = why
         tick(f"book-text {vol}")
     res["book_text"] = landed
     res["out"] = str(out)
@@ -530,8 +596,11 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
-    p.add_argument("--allow-1x", action="store_true",
-                   help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）")
+    p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",
+                   help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）；"
+                        "后面跟册名就只落这些册，不跟＝所有 1.x 册。上一个 swap/<册>-1x PR 没合的册这轮跳过")
+    p.add_argument("--merge-1x", action="store_true",
+                   help="1.x 册开的 PR 过了 local_check 就转正、squash 合进 dev、删分支（用户 12-05「落，按小版本升」）")
     p.add_argument("--skip-vols", nargs="+", default=None, help="这些册不落（暂停／冻结的册；票留着）")
     p.add_argument("--ws", default=None, help="中心库工作区（缺省＝书 ID；殿本 96mid1ogzk 自动对 siku-zongmu）")
     p.add_argument("--reviewer", default=os.environ.get("GUJI_REVIEWER", "sheldon"))
@@ -541,11 +610,12 @@ def add_parser(sub) -> None:
 
 def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
-              reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches, allow_1x=a.allow_1x,
+              reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches,
+              allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x,
               skip_vols=set(a.skip_vols) if a.skip_vols else None)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
     for vol, xs in sorted((res.get("plan") or {}).items()):
         print(f"  {vol}：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in xs[:12]) + ("…" if len(xs) > 12 else ""))
-    bad = [v for v in (res.get("book_text") or {}).values() if v.get("status") not in ("pushed", "committed")]
+    bad = [v for v in (res.get("book_text") or {}).values() if v.get("status") not in ("pushed", "committed", "merged")]
     return 1 if bad else 0
