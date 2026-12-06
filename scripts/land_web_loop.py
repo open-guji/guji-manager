@@ -10,6 +10,11 @@ web_inbox 里有精校票（cellreview）的所有书，新书一有票就自动
 - ``LAND_WEB_SKIP_VOLS``：册级暂停（``书ID:册,册;书ID:册``，如全唐文 060）。
 - 1.x 册不落（改已发布文本要用户点头，仍手动 ``--allow-1x``）。
 单书失败（rev 撞车、网络）只记日志，下轮再来；不发站（同收单口径，每日 dev→main 后网站发布兜底）。
+
+省中心库读量（Book 12-06：不要高频整读中心库）：每轮只读一次游标（各书收件箱最大票号 ``cursors``）；
+某书最大票号与上次跑通时相同就整本跳过，不读票、不拉骨架。状态存 ``LAND_WEB_STATE``（缺省 ~/.land-web-state.json，
+Action 用 actions/cache 接力）。票号没变但条目、身份账可能变了（如补了 u 让旧票能走快道），所以距上次整跑
+超过 ``LAND_WEB_FULL_HOURS``（缺省 6）小时照跑一次。闸挡下、跑失败的书不记状态，下轮照跑。
 """
 from __future__ import annotations
 
@@ -25,12 +30,42 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vol_gate  # noqa: E402
 
-def all_books() -> list[str]:
-    """中心库网站收件箱里有精校票的所有书（新书有票即纳入；不写死书目）。"""
+def cursors() -> dict[str, int]:
+    """一轮唯一的游标读：中心库网站收件箱里有精校票的各书 → 最大票号（新书有票即纳入；不写死书目）。"""
     from guji_manager.land_web import _d1, q
     rows = q(_d1(), "SELECT book, MAX(seq) s FROM web_inbox WHERE kind='cellreview' AND book IS NOT NULL AND book != '' "
                     "GROUP BY book ORDER BY s DESC")
-    return [r["book"] for r in rows]
+    return {r["book"]: int(r["s"] or 0) for r in rows}
+
+
+def all_books() -> list[str]:
+    return list(cursors())
+
+
+def state_path() -> Path:
+    return Path(os.environ.get("LAND_WEB_STATE") or Path.home() / ".land-web-state.json")
+
+
+def load_state(p: Path) -> dict:
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def unchanged(book: str, seq: int | None, state: dict, now: dt.datetime, full_hours: float) -> str:
+    """非空＝最大票号与上次跑通时相同、且没到整跑间隔：这本书整本跳过（写原因）。"""
+    st = state.get(book) or {}
+    if seq is None or st.get("seq") != seq:
+        return ""
+    try:
+        last = dt.datetime.fromisoformat(str(st.get("full")))
+    except ValueError:
+        return ""
+    if (now - last).total_seconds() >= full_hours * 3600:
+        return ""
+    return f"票号没变（{seq}，上次整跑 {last:%H:%MZ}）"
 
 
 def skip_vols(spec: str) -> dict[str, list[str]]:
@@ -86,8 +121,13 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout", type=int, default=1800, help="单书一次最多几秒")
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args(argv)
-    books = [b.strip() for b in a.books.split(",") if b.strip()] or all_books()
+    forced = [b.strip() for b in a.books.split(",") if b.strip()]   # 手动点名的书照跑，不看票号
+    cur = cursors()
+    books = forced or list(cur)
     print(f"[land-web] 书目：{','.join(books)}", flush=True)
+    sp = state_path()
+    state = load_state(sp)
+    full_hours = float(os.environ.get("LAND_WEB_FULL_HOURS") or 6)
     skips = skip_vols(os.environ.get("LAND_WEB_SKIP_VOLS", ""))
     end = time.time() + a.minutes * 60
     rnd = 0
@@ -96,15 +136,22 @@ def main(argv=None) -> int:
         for b in books:
             if time.time() > end:
                 break
-            why = gate(b)
+            now = dt.datetime.now(dt.timezone.utc)
+            why = "" if b in forced else unchanged(b, cur.get(b), state, now, full_hours)
+            why = why or gate(b)
             if why:
                 print(f"[land-web 第{rnd}轮] {b} 跳过：{why}", flush=True)
                 continue
             r = one(b, skips.get(b, []), a.timeout)
             print(f"[land-web 第{rnd}轮 {dt.datetime.now(dt.timezone.utc):%H:%MZ}] " + json.dumps(r, ensure_ascii=False), flush=True)
+            if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
+                state[b] = {"seq": cur[b], "full": now.isoformat()}
+                sp.parent.mkdir(parents=True, exist_ok=True)
+                sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         if a.once or time.time() + a.sleep > end:
             return 0
         time.sleep(a.sleep)
+        cur = cursors()
 
 
 if __name__ == "__main__":

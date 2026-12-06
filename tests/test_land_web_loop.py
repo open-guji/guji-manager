@@ -28,3 +28,38 @@ def test_gate_qtw_lock(monkeypatch):
     monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": (seen.append(book), ("状态：锁定", ""))[1])
     assert L.gate("995ejelvk0", t)
     assert seen == ["995ejelvk0"]
+
+
+def test_unchanged_skips_only_same_seq_within_full_interval():
+    now = dt.datetime(2026, 12, 6, 7, 0, tzinfo=dt.timezone.utc)
+    st = {"b": {"seq": 10, "full": (now - dt.timedelta(hours=1)).isoformat()}}
+    assert L.unchanged("b", 10, st, now, 6)                    # 票号没变、1 小时前整跑过：跳
+    assert L.unchanged("b", 11, st, now, 6) == ""              # 有新票：跑
+    assert L.unchanged("b", 10, st, now, 0.5) == ""            # 到整跑间隔：跑
+    assert L.unchanged("new", 3, st, now, 6) == ""             # 新书：跑
+    assert L.unchanged("b", 10, {"b": {"seq": 10, "full": "坏"}}, now, 6) == ""
+
+
+def test_main_reads_cursor_once_and_records_only_ok(monkeypatch, tmp_path):
+    sp = tmp_path / "st.json"
+    monkeypatch.setenv("LAND_WEB_STATE", str(sp))
+    calls = {"cur": 0, "one": []}
+
+    def cur():
+        calls["cur"] += 1
+        return {"a": 5, "b": 7, "c": 9}
+
+    monkeypatch.setattr(L, "cursors", cur)
+    monkeypatch.setattr(L, "gate", lambda b, now=None: "锁" if b == "c" else "")
+    monkeypatch.setattr(L, "one", lambda b, s, t: (calls["one"].append(b), {"book": b, "rc": 0 if b == "a" else 1})[1])
+    assert L.main(["--once"]) == 0
+    assert calls["cur"] == 1 and calls["one"] == ["a", "b"]
+    import json as _j
+    st = _j.loads(sp.read_text(encoding="utf-8"))
+    assert set(st) == {"a"} and st["a"]["seq"] == 5             # 失败的 b、闸挡的 c 不记
+    calls["one"].clear()
+    assert L.main(["--once"]) == 0
+    assert calls["one"] == ["b"]                                 # a 票号没变整本跳过
+    calls["one"].clear()
+    assert L.main(["--once", "--books", "a"]) == 0
+    assert calls["one"] == ["a"]                                 # 手动点名照跑
