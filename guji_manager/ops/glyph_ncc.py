@@ -20,7 +20,7 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 
-NCC_THR = 0.9
+NCC_THR = 0.8   # 12-06 由 0.9 收紧（CV3 校准：0.9 报了 75% 负例；0.8 召回 66%/误报 38%）
 SIZE = 48
 SIGMA = 1.0
 COLS = ["key", "char", "provenance", "admitted_at", "via", "ncc", "reason"]

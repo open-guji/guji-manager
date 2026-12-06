@@ -1,0 +1,1 @@
+- PATCH（12-06，GM4）：`guji glyph-db ncc-check` 缺省门槛 `--ncc-thr` 由 0.9 收紧到 0.8（CV3 key_drift 校准：0.9 报了 75% 的负例，0.8 召回 66%/误报 38%）；只是抽查口径，不拦、不改字，drift_iou 0.25 不动。
