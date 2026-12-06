@@ -1,0 +1,1 @@
+- PATCH（12-06，GM1）：`guji start page-edges` 适配汉书等非全唐文的书：整理本头键兼认「首词」与「整行」（汉书页钉 head 为整行），册 yaml 无 references 时读 `config/book_defaults.yaml`，册号 `01`／`001` 不再因补零对不上页钉（原先汉书扫 0 页）。
