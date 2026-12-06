@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2）：新增 `guji family cluster／name-page／train／register`（形近字族流水的薄包装，调 guji-agent 的 family_flow.py；spec 四项必填、聚类与名页一致检查、退档 exit 1；可选依赖 `[family]`；doc/2-自动化流程/形近字族命令.md）。
