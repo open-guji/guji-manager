@@ -15,18 +15,18 @@ import yaml
 
 #: 体检单模板六节：(章名关键词, 提示)。第七节「补三处」不在体检单里，由下面的检查覆盖。
 SECTIONS = (
-    ("原图", "一、原图与页表"),
+    (("原图", "书与册", "先行册与页闸"), "一、原图与页表"),
     (("参校本", "整理本"), "二、参校本与页表对位（没有整理本要明写「无整理本」）"),
     ("页型", "三、页型与版式"),
     ("书影", "四、国内书影"),
-    ("先行册", "五、先行册建议与首跑"),
-    ("待测", "六、待测与目标"),
+    (("先行册试跑", "先行册抽页试跑", "先行册建议", "首跑"), "五、先行册建议与首跑"),
+    (("待测", "目标人审率", "待用户定", "待你定"), "六、待测与目标"),
 )
 
 
 def find_checkups(ws: Path) -> list[Path]:
     out: list[Path] = []
-    for pat in ("体检单*.md", "*体检单*.md", "经验/*体检单*.md", "体检/*.md", "doc/*体检单*.md"):
+    for pat in ("体检单*.md", "*体检单*.md", "经验/*体检单*.md", "体检/*.md", "doc/*体检单*.md", "经验/实验记录/*体检单*.md"):
         out += [p for p in ws.glob(pat) if p.is_file()]
     return sorted(set(out))
 
@@ -83,8 +83,9 @@ def run_check(ws: Path) -> tuple[list[str], list[str]]:
     if not isinstance(vols, dict):
         missing.append("开书进度.yaml 的 vols 不是键值表")
         vols = {}
-    if prog and (not vols or vols.get("total") in (None, "") or not vols.get("registered")):
-        (missing if checkups else notes).append("开书进度.yaml 的 vols 没填（total／registered／pages）")
+    # registered＝已登记册；只试跑未登记的书写 pilot（先行册），二者有一即可
+    if prog and (not vols or vols.get("total") in (None, "") or not (vols.get("registered") or vols.get("pilot"))):
+        (missing if checkups else notes).append("开书进度.yaml 的 vols 没填（total，以及 registered 或 pilot；另可填 pages）")
     if not exp_p.exists():
         missing.append("没有 经验/开书经验.md")
     elif experience_is_template(exp_p.read_text(encoding="utf-8")):
@@ -97,8 +98,8 @@ def run_check(ws: Path) -> tuple[list[str], list[str]]:
             try:
                 from .jobs import spec as SP
                 bid = str(prog.get("book_id") or "")
-                if bid and bid not in SP.WS_REPOS:
-                    notes.append(f"{bid} 不在 jobs/spec.py WS_REPOS：job submit 会自动找仓，bench 等路径仍要登记一行")
+                if bid and not SP.ws_repo_of(bid):
+                    notes.append(f"{bid} 不在 jobs/spec.py WS_REPOS：job submit／bench 会按书仓 origin 或 gh 自动找仓，无需手工登记；执行机拿不到 gh 时才补一行")
             except Exception:       # 只测本包或 spec 不可导入时不拦
                 pass
     return missing, notes

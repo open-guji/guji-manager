@@ -425,6 +425,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("-v", "--verbose", action="store_true", help="0 的册也列")
     q.add_argument("-w", "--workspace", default=None)
 
+    q = s.add_parser("check-vol", help="册名自检：同书两册 yaml 数值相同又互无 aliases、事件册段对不上任何册 yaml、manager 与 cv 对同一册段认作不同册、账名无册 yaml（有则退出码 1）")
+    q.add_argument("-w", "--workspace", default=None)
+
     q = s.add_parser("nochar-list", help="判无字格清单（2b 补空位钉候选）：basis=ai_nochar（AI 直接写库）与人点确认分开标")
     q.add_argument("books", nargs="*", help="册（缺省全部）")
     q.add_argument("-o", "--out", default=None, help="写到这个 tsv")
@@ -790,6 +793,40 @@ def cmd_check_u(a) -> None:
         sys.exit(1)
 
 
+def cmd_check_vol(a) -> None:
+    """册名自检：把 check-u 里只提示的并存／悬空升成独立命令，另比 manager 与 cv 两处认册结果、账名与册 yaml。有问题退出码 1。"""
+    from collections import Counter
+    from .. import u_migrate as M
+    from .._cv import EventLog
+    from ..feedback.levels import counts_as_pin
+    from ..feedback.web_votes import HUMAN_VS
+    _ws(a)
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    table = M.books_table(fb)
+    cnt = Counter(str(e.target.key).split(":", 1)[0] for e in log.iter_all(raw=True)
+                  if M.is_human_cell(e, HUMAN_VS, counts_as_pin) and ":" in str(e.target.key))
+    print(f"读了：册 yaml {len(table)} 个（{fb.parent / 'books'}）、人裁事件册段 {len(cnt)} 种、身份账 {len(M.ledger_books(fb))} 册")
+    if not table:
+        print("❌ 没读到册 yaml（books/ 目录空或找不到）：-w 指对工作区没有？")
+        sys.exit(1)
+    r = M.vol_check(table, cnt, M.ledger_books(fb))
+    heads = {"coexist": "册名并存、数值相同且互无 aliases（cv 不会互读事件；是同一册就在现名册 yaml 写 aliases，不是就各留各的并在册说明里写明）",
+             "orphan": "事件册段对不上任何册 yaml（册名写错或册 yaml 已删）",
+             "diff": "manager 与 cv 认册不一致（同一事件册段两边读到不同册；以 cv 为准，要么在册 yaml 写 aliases 要么别用数值猜）",
+             "ledger_no_yaml": "有身份账却没有同名册 yaml（账名对不上册表）"}
+    n = 0
+    for k, h in heads.items():
+        if r[k]:
+            n += len(r[k])
+            print(f"✗ {h}：")
+            for x in r[k]:
+                print("   " + x)
+    print(f"check-vol 合计 {n}" + ("" if n else "（册名表自洽）"))
+    if n:
+        sys.exit(1)
+
+
 def cmd_nochar_list(a) -> None:
     """判无字清单（2b 补空位钉候选）：ai_nochar（AI 判无字直接写库）与 human_ack（人点确认）分开标，便于抽查。"""
     from .. import u_migrate as M
@@ -920,7 +957,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "check-u": cmd_check_u, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

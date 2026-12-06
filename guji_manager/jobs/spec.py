@@ -84,6 +84,23 @@ def repo_book_id(book: str) -> str:
     return WS_SHORT_IDS.get(book, book)
 
 
+def ws_repo_of(book: str, discover: bool = False) -> str | None:
+    """这部书的工作区仓 ``guji-workspace/<仓名>``：先查手工登记表 ``WS_REPOS``；没登记且 ``discover`` 为真，
+    再按本机书仓 origin／gh 搜索自动找（``jobs.book_repo.discover``，GM2 12-06：开书不用再手工补登记）。
+
+    ``job submit``、bench、执行方都走这一个入口，免得各处各查各的。找不到返回 None；找到多个抛 ``book_repo.AmbiguousRepo``。
+    执行机上不一定有 gh 搜索权限，所以执行方只查表（``discover=False``）、靠单子里存的 ws_repo。"""
+    book = repo_book_id(book or "")
+    if not book:
+        return None
+    if WS_REPOS.get(book):
+        return WS_REPOS[book]
+    if not discover:
+        return None
+    from . import book_repo as BR
+    return BR.discover(book)
+
+
 def book_id(spec: dict) -> str | None:
     """这条任务属于哪部书（book-index 的 10 位 Book ID）：任务里的 `book` 只是册号（vol01），
     不同书的 vol01 是两回事，同册并跑的锁、按册过滤、板子显示都要带上它。取 ws_glob 里第一个 `-` 之前那段。"""
@@ -292,7 +309,7 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     if s["ws_repo"] and not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", s["ws_repo"]):
         raise SpecError(f"ws_repo 不合规（要 owner/repo）：{s['ws_repo']!r}")
     if not s["ws_repo"]:
-        s["ws_repo"] = WS_REPOS.get(book_id(s) or "")
+        s["ws_repo"] = ws_repo_of(book_id(s) or "")
     s["why"] = s.get("why") or None
     s.pop("manager_min_n", None)              # 由 manager_min 推，不收手填
     if s.get("manager_min"):

@@ -31,3 +31,8 @@ def test_blank_tail_seats_are_not_suspect():
         cells[f"39:7:{i}"] = Cell(id=f"51:39:7:{i}", char="𭽖", cands=[["𭽖", 0.42]], doubts=["context_blank_cell"])
     rows = ag.evaluate(cells)
     assert rows and all(r["verdict"] == "空位格·非切分" for r in rows)
+
+
+def test_run_counts_cells_read_and_zero_is_visible(tmp_path):
+    read = {}
+    assert ag.run(["99"], tmp_path, read=read) == [] and read == {"99": 0}   # 读空：调用方据此拒绝「0 命中＝过」

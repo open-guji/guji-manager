@@ -71,6 +71,8 @@ def main(argv=None):
     p.add_argument("--mode", choices=["check"], help="gold_sample：check＝核对模式（显示机器答案，只点对/错填字/看不清）")
     p.add_argument("--exclude", nargs="*", default=[], help="已录入格号文件（json 列表/jsonl/每行一个）")
     p.add_argument("--no-rest-ok", action="store_true", help="char_card：不要「本页其余都对」，没点的格不算对（难认字页）")
+    p.add_argument("--skip-seg-gate", default="", metavar="理由",
+                   help="char_card／char_grid：越过出页前切分硬闸（要写理由，记进工作区 seg-hardgate/skipped.log）；硬闸见 guji pipeline seg hardgate")
     p.add_argument("--allow-missing-u", action="store_true",
                    help="char_card：册有字格身份账而有格查不到 u 时照出页（缺省拒出；殿本无 u 四格这类用）")
     p.add_argument("--ink-fit", dest="ink_fit", action="store_true", default=None, help="字形库存图（256 画布）按墨迹外框放大显示（码位、字对、形近等页型缺省开）")
@@ -174,6 +176,8 @@ def main(argv=None):
         print(json.dumps(res["stats"], ensure_ascii=False))
     elif a.cmd == "build":
         from . import wenyi
+        from .. import seg_hardgate
+        seg_hardgate.enforce(a.type, a.book, seg_hardgate.ws_from_env(), a.skip_seg_gate, say=lambda m: print(m, file=sys.stderr))
         items, n_wenyi = wenyi.drop_items(a.type, build_mod.read_items(a.items), wenyi.resolve(a.skip_groups, a.book, a.series))
         if n_wenyi:
             print(f"按文意判字组撤掉 {n_wenyi} 项（--skip-groups {a.skip_groups}）", file=sys.stderr)

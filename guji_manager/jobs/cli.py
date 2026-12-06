@@ -174,7 +174,7 @@ def _spec_from_args(a) -> dict:
     put("ws_repo", getattr(a, "ws_repo", None))
     if not raw.get("ws_repo"):                   # WS_REPOS 没登记的新书：自动找书仓补进单子（GM1 12-06，原来漏登记＝找不到仓）
         bid = SP.book_id(raw)
-        if bid and bid not in SP.WS_REPOS:
+        if bid and not SP.ws_repo_of(bid):
             from . import book_repo as BR
             try:
                 found = BR.discover(bid)

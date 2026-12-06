@@ -12,6 +12,7 @@
                                                                   # 机器一轮：按新单逐格比，只动有变化的条目
     guji pending cands vol04 --cards <vol04.cards.cands.json> -w <工作区>   # 把 `guji audit cands` 的候选列表 cands/1 并进开着的条目（只追加新 ver）
     guji pending notes vol04 -w <工作区> [--dry-run]              # 按（册，u）把中心库 ai_notes 的 AI 摘要重挂到开着的条目（notes 后写、没再 land 的册）
+    guji pending remap vol04 [--apply] -w <工作区>                # 重切后老条目→新格：按身份账 u 反查，默认只列；--apply 撤老开新（不动人裁、不绕 u 闸）
     guji pending audit vol04 -w <工作区> [--sheet <候选单.json>] [--norm <码位归一.json>]
                                                                   # 单子体检：不该进判字单的格（机器无字当推翻人裁、失效旧人裁当被推翻、
                                                                   # 锚点格混在判字单…）；有「拦」的类退出码 1。republish push 上线前也跑它
@@ -37,7 +38,7 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
-    p.add_argument("action", choices=["ls", "show", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
+    p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
                                       "notes", "import", "reconcile", "audit"])
     p.add_argument("book", help="册号（如 vol04）")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
@@ -60,6 +61,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--norm", default=None, help="audit：码位归一表 json {另一码位: 本书码位}")
     p.add_argument("--keep-missing", action="store_true", help="reconcile：新单上没有的开着条目不关")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
+    p.add_argument("--apply", action="store_true", help="remap：真写（缺省只列计划）")
     p.add_argument("--dry-run", action="store_true", help="只看结果，不写")
 
 
@@ -166,6 +168,38 @@ def _add_us(a) -> dict[str, int]:
     return us
 
 
+def _remap(a, store, ws, chapter, data, by) -> int:
+    """重切后老条目→新格（GM2 12-06，Book 派单 9）。只读 u 账；没账的册没法反查。"""
+    from .cell_ref import _ledger
+    led = _ledger(a.book)
+    if led is None or not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账，没法按 u 反查（要先 guji uid advance {a.book}）")
+    inv = {v: k for k, v in led.current().items()}        # 一次反表，别逐条 O(n) 扫
+    def cell_of_u(u):
+        c = inv.get(int(u))
+        return c.split(":", 1)[1] if c and c.count(":") == 3 else c
+    plan = P.plan_remap(store, cell_of_u)
+    print(f"{a.book} {store.text_id}/{chapter}：要挪 {len(plan['move'])}，新格已有同 u {len(plan['done'])}，格号没变 {plan['same']}，"
+          f"无 u {len(plan['no_u'])}，u 已作废 {len(plan['retired'])}，新格被别的 u 占着 {len(plan['conflict'])}")
+    for r, new in plan["move"] + plan["done"]:
+        print(f"  {r['state']}\t{r['cell']} → {new}\tu{r['u']}\t{r['id']}")
+    for r, new, h in plan["conflict"]:
+        print(f"  ✗ 冲突\t{r['cell']} → {new}（u{r['u']}）被 {h['id']}（u{h.get('u')}）占着，不动，人看")
+    for r in plan["retired"]:
+        print(f"  ⚠ u{r['u']} 已作废／账里没有\t{r['cell']}\t{r['id']}（不动，人决定撤不撤）")
+    if plan["no_u"]:
+        print(f"  ⓘ 无 u 的 {len(plan['no_u'])} 条无法反查（如 {' '.join(r['cell'] for r in plan['no_u'][:5])}）")
+    if not a.apply:
+        print("（只列计划；--apply 才写）")
+        return 0
+    if not plan["move"] and not plan["done"]:
+        return 0
+    P.apply_remap(store, plan, by=by or "script:pending-remap", why=a.why or "重切后格号变了，按 u 撤老开新")
+    print(f"条目追加 {store.save()} 行 → {store.path}")
+    _publish(a, ws, chapter, data)
+    return 0
+
+
 def cmd_pending(a) -> int:
     data, text_id, chapter, ws = _loc(a)
     a.text_id_resolved = text_id
@@ -195,6 +229,8 @@ def cmd_pending(a) -> int:
                     if x["id"] == r["id"]:
                         print(f"v{x['ver']}\t{x['at']}\t{x['op']}\t{x.get('by', '')}\t{x.get('why', '')}")
         return 0
+    if act == "remap":
+        return _remap(a, store, ws, chapter, data, by)
     if act in ("import", "reconcile"):
         fps = json.loads(Path(a.fps).read_text(encoding="utf-8")) if a.fps else None
         if act == "import":
