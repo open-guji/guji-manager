@@ -101,6 +101,7 @@ def test_b_track_handoff_retry_and_fail(conn, monkeypatch):
     J.job = {11: {"status": "succeeded", "error": None}, 12: {"status": "running", "error": None},
              13: {"status": "failed", "error": "环境：连不上中心库"}, 14: {"status": "failed", "error": "配置错"}}
     J.packs = {11: "cand-001"}
+    monkeypatch.setattr(loop, "changed_cells", lambda *a: None)     # 核不了：照旧交书线
     monkeypatch.setattr(loop, "_resubmitter", lambda ws_path=None: (lambda r: (99, "已排队 #99")))
     res = loop.once(books=["qtw"], dry=False, conn=object(), submit_fn=None, jobs_conn=J)["books"][0]
     got = {d["vol"]: d["state"] for d in res["tracked"]}
@@ -116,6 +117,40 @@ def test_b_track_handoff_retry_and_fail(conn, monkeypatch):
     L.advance(ids["003"], "submitted", job_id=99, retries=2)
     loop.once(books=["qtw"], dry=False, conn=object(), submit_fn=None, jobs_conn=J)
     assert L.latest("qtw", "003", conn=conn)["stop_gate"] == "job"
+
+
+def test_b_nochange_not_handed_off(conn, monkeypatch):
+    monkeypatch.setenv(R.LEVEL_ENV, "B")
+    L.cursor_set("qtw", 300)
+    _setup(monkeypatch, [])
+    J = _Jobs()
+    for v, jid in (("001", 11), ("002", 12)):
+        rid = L.new_run(ws="qtw", book="qtw", vol=v, pages=[5, 7], from_step="glyph_match", level="B",
+                        rev_from=1, rev_to=2, base_tag=f"main-{v}")
+        L.advance(rid, "submitted", job_id=jid)
+    J.job = {11: {"status": "succeeded", "error": None}, 12: {"status": "succeeded", "error": None}}
+    J.packs = {11: "cand-001", 12: "cand-002"}
+    seen = []
+
+    def fake(ws, vol, pages, base, cand):
+        seen.append((vol, pages, base, cand))
+        return [] if vol == "001" else [("002:5:1:1", ("巾", False), ("也", True))]
+    monkeypatch.setattr(loop, "changed_cells", fake)
+    res = loop.once(books=["qtw"], dry=False, conn=object(), submit_fn=None, jobs_conn=J)["books"][0]
+    assert seen == [("001", [5, 7], "main-001", "cand-001"), ("002", [5, 7], "main-002", "cand-002")]
+    assert L.latest("qtw", "001", conn=conn)["stop_gate"] == "nochange"
+    r2 = L.latest("qtw", "002", conn=conn)
+    assert r2["stop_gate"] == "handoff" and "1 格有变" in r2["stop_reason"]
+    assert {d["vol"]: d["changed"] for d in res["tracked"]} == {"001": 0, "002": 1}
+
+
+def test_nochange_compares_decide_pages(monkeypatch):
+    from guji_manager.recompute import nochange as N
+    packs = {"A": {5: {"x:5:1:1": ("巾", False)}}, "B": {5: {"x:5:1:1": ("也", True)}}, "C": {5: {"x:5:1:1": ("巾", False)}}}
+    monkeypatch.setattr(N, "_pages", lambda ws, vol, label, pages, src=None: packs.get(label))
+    assert N.changed_cells("w", "x", [5], "A", "C") == []
+    assert N.changed_cells("w", "x", [5], "A", "B") == [("x:5:1:1", ("巾", False), ("也", True))]
+    assert N.changed_cells("w", "x", [5], "A", "Z") is None and N.changed_cells("w", "x", [5], None, "B") is None
 
 
 def test_c_not_ready_and_dry_never_writes(conn, monkeypatch):
