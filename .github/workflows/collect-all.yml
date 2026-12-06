@@ -37,7 +37,7 @@ on:
         default: false
 
 env:
-  CV_TAG: v0.10.34
+  CV_TAG: v0.10.35
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
