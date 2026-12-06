@@ -26,10 +26,10 @@ def add_parser(sub) -> None:
 def _books(a) -> list[str]:
     out = [b for b in a.books]
     if a.from_file and Path(a.from_file).is_file():
-        for tok in Path(a.from_file).read_text(encoding="utf-8").replace(",", "\n").split():
-            tok = tok.strip()
-            if tok and not tok.startswith("#"):
-                out.append(tok)
+        for line in Path(a.from_file).read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith("#"):
+                continue                      # 注释行整行跳过
+            out.extend(t for t in line.replace(",", " ").split() if t)
     seen = []
     for b in out:
         if b not in seen:
@@ -67,7 +67,8 @@ def cmd_publish_batch(a) -> int:
     print(f"proofing-sync：{concl}（{' '.join(books)}）")
     if concl == "success":
         if a.from_file and Path(a.from_file).is_file():
-            Path(a.from_file).write_text("", encoding="utf-8")
+            keep = [ln for ln in Path(a.from_file).read_text(encoding="utf-8").splitlines() if ln.lstrip().startswith("#")]
+            Path(a.from_file).write_text("".join(ln + "\n" for ln in keep), encoding="utf-8")   # 清册号、留注释
         return 0
     return 1
 
