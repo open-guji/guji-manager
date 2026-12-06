@@ -1,1 +1,0 @@
-- PATCH（12-06，GM4，Book 派单 #3）：新增只读 `guji recut-precheck -w <工作区> [--books …]`（`guji_manager/recut_precheck.py`）：升 cv／升钉后重切前查三类坑——缺 geom 的整列钉（cv #2696 起拒切）、大印页 `stain_fit`（殿本须显式 false）、旧 `seed_admit/` 与新 `char_decide/` 产物目录并存；有 ✗ 退出码 1。

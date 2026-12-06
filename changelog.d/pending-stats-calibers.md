@@ -1,1 +1,0 @@
-- PATCH（12-06，GM2，Book 派单 5）：`pending-stats` 报告开头并列三种待审数：网站口径（扣已落定，报数只认它）、条目表 open（`pending ls` 的 open，多出的是已有裁定条目未关的格）、包口径（本命令不算，指向 `guji round-check`）；summary.json 加 `n_site_cells`／`n_open_all`。「分差<0.01 标机器无证据」本 PR 不做：待审卡 `lib_top` 里没有分数字段，要 cv 先带分。
