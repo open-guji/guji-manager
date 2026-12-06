@@ -266,10 +266,16 @@ def vol_conflicts(table: list[tuple[str, list[str]]], prefixes) -> dict[str, lis
         return {"coexist": [], "orphan": []}
     names = {n for n, _ in table}
     alias = {a for _, al in table for a in (al or [])}
-    by_num: dict[int, list[str]] = {}
-    for n in sorted(names):
-        if n.isdigit():
-            by_num.setdefault(int(n), []).append(n)
+    from ._cv import same_number            # 数值相等的判法只在 cv（core.volume_alias，v0.10.35）
+    groups: list[list[str]] = []
+    for n in sorted(n for n in names if n.isdigit()):
+        for g in groups:
+            if same_number(g[0], n):
+                g.append(n)
+                break
+        else:
+            groups.append([n])
+    by_num = {i: g for i, g in enumerate(groups)}
     amap = {n: set(al or []) for n, al in table}
     coexist = [g for g in by_num.values() if len(g) > 1
                and not any(b in amap[a] or a in amap[b] for a in g for b in g if a != b)]
