@@ -172,6 +172,21 @@ def _spec_from_args(a) -> dict:
         put("ws_glob", f"{a.book_id}-*")
     put("cv", a.cv)
     put("ws_repo", getattr(a, "ws_repo", None))
+    if not raw.get("ws_repo"):                   # WS_REPOS 没登记的新书：自动找书仓补进单子（GM1 12-06，原来漏登记＝找不到仓）
+        bid = SP.book_id(raw)
+        if bid and bid not in SP.WS_REPOS:
+            from . import book_repo as BR
+            try:
+                found = BR.discover(bid)
+            except BR.AmbiguousRepo as e:
+                print(f"⚠ 书 {bid} 没在 WS_REPOS 登记，找到多个候选：{'、'.join(e.names)}，请加 --ws-repo 指定", file=sys.stderr)
+                found = None
+                bid = None
+            if found:
+                raw["ws_repo"] = found
+                print(f"书 {bid} 没在 WS_REPOS 登记，已按书仓自动补 ws_repo={found}", file=sys.stderr)
+            elif bid:
+                print(f"⚠ 书 {bid} 没在 WS_REPOS 登记、也没找到书仓：执行机会找不到工作区仓，请加 --ws-repo guji-workspace/<仓名>", file=sys.stderr)
     put("pipeline", a.pipeline)
     put("pages", a.pages)
     put("base", a.base)
