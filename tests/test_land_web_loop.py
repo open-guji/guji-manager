@@ -78,3 +78,13 @@ def test_one_passes_allow_1x(monkeypatch):
     seen.clear()
     L.one("988g3f0wsu", [], 10, None)
     assert "--allow-1x" not in seen["cmd"]
+
+
+def test_settle_after_only_when_events(monkeypatch):
+    called = []
+    monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (called.append(d), ("ok", "标 resolved 2 条"))[1])
+    assert L.settle_after("b", {"rc": 0, "events": 0}) is None            # 没写新事件：不对账（省读量）
+    assert L.settle_after("b", {"rc": 1, "events": 3}) is None            # 落票失败：不对账
+    monkeypatch.setenv("LAND_WEB_SETTLE", "0")
+    assert L.settle_after("b", {"rc": 0, "events": 3}) is None            # 开关关
+    assert not called

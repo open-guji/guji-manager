@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vol_gate  # noqa: E402
+import settle_step  # noqa: E402
 
 def cursors() -> dict[str, int]:
     """一轮唯一的游标读：中心库网站收件箱里有精校票的各书 → 最大票号（新书有票即纳入；不写死书目）。"""
@@ -117,6 +118,25 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
     return res
 
 
+def settle_after(book: str, r: dict) -> dict | None:
+    """这本书这轮写了新人裁事件 → 立刻对账（pending-settle：先演练、再 --apply --sync，明细须等于演练、写后剩 0；GM4 12-06）。
+
+    收单（collect-all）的「待审对账」只覆盖收单那五本、且要等下一轮收单；快道落的票当场对账，网站数与库里 open 数就不会差一截。
+    窗口闸在命令里（殿本、全唐文窗口内拒绝＝跳过下轮补，gate 已在入口挡过一次）。``LAND_WEB_SETTLE=0`` 关。"""
+    if os.environ.get("LAND_WEB_SETTLE", "1") == "0" or r.get("rc") != 0 or not r.get("events"):
+        return None
+    try:
+        from guji_manager.land_web import _d1, ws_of
+        ws = ws_of(_d1(), book)
+        ws_dir = Path(os.environ.get("GUJI_LAND_WEB_ROOT") or Path.home() / "land-web") / "ws" / ws
+        if not ws_dir.is_dir():
+            return {"status": "skip", "msg": f"没有骨架目录 {ws_dir}"}
+        st, msg = settle_step.settle_one(ws_dir)
+    except (SystemExit, Exception) as e:      # 对账失败不影响落票本身，只记日志，下轮／收单再来
+        st, msg = "fail", str(e)[-300:]
+    return {"status": st, "msg": msg}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--minutes", type=float, default=330, help="跑多久就退出（Actions job 上限 360）")
@@ -149,6 +169,9 @@ def main(argv=None) -> int:
                 continue
             r = one(b, skips.get(b, []), a.timeout, allow_1x.get(b))
             print(f"[land-web 第{rnd}轮 {dt.datetime.now(dt.timezone.utc):%H:%MZ}] " + json.dumps(r, ensure_ascii=False), flush=True)
+            sr = settle_after(b, r)
+            if sr:
+                print(f"[settle-step] {b}: {sr['status']} {sr['msg']}", flush=True)
             if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
                 state[b] = {"seq": cur[b], "full": now.isoformat()}
                 sp.parent.mkdir(parents=True, exist_ok=True)
