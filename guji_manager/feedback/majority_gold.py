@@ -35,11 +35,8 @@ def source_class(by, reviewer=None) -> str:
 
 
 def _anon_allow() -> tuple[str, ...]:
-    try:
-        from open_guji_cv.feedback.events import U_BIND_ANON_ALLOW
-        return tuple(U_BIND_ANON_ALLOW)
-    except Exception:  # noqa: BLE001  cv 早于这份名单
-        return ("anon:sheldon",)
+    """cv ``U_BIND_ANON_ALLOW``（CV0 12-02 定的按 u 钉 anon 白名单）的抄件；cv 改名单时这里跟着改。"""
+    return ("anon:sheldon", "anon:SJ-3a-1130", "anon:SJ-unrec-1130")
 
 
 def compare(rows: list[dict], human: dict[tuple, str], groups=None, source: dict[tuple, str] | None = None) -> dict:
