@@ -100,12 +100,18 @@ def _default_grid(data):
     return "qtw_kanripo_grid.txt"
 
 
+def _pins_of(pins, v):
+    """册号按数值认（001 与 1、01 同一册），判法用 cv 的 same_number（core.volume_alias），不自写补零；同一拼写 same_number 返回 False，故先比 ==。"""
+    from ._cv import same_number
+    return [x for k, lst in pins.items() if k == v or same_number(k, v) for x in lst]
+
+
 def scan(prod, data, books, vols=None, big=5):
     """返回 (候选行列表, 分册统计)。候选行：(册, 页, head, 首差, 末差, 类别, 识别首列, 整理本首窗, 识别末列, 整理本末窗)。"""
     pins = collections.defaultdict(list)
     for l in open(f"{data}/page_pins.jsonl", encoding="utf-8"):
         d = json.loads(l)
-        pins[str(d["book"]).lstrip("0")].append((int(d["page"]), d["head"]))
+        pins[str(d["book"])].append((int(d["page"]), d["head"]))
     vols = vols or sorted(v for v in os.listdir(prod) if os.path.isdir(f"{prod}/{v}"))
     grids, rows, stat = {}, [], {}
     for v in vols:
@@ -120,7 +126,7 @@ def scan(prod, data, books, vols=None, big=5):
         G = grids[gpath]
         n = nbig = nfold = nmiss = nskip = nnote = 0
         pages_of = {f.name: f for f in decide_pages(prod, v)}   # 新旧目录并存按页并认
-        for page, head in sorted(pins.get(v.lstrip("0"), [])):
+        for page, head in sorted(_pins_of(pins, v)):
             if head not in G or not G[head] or head.startswith("QTW_TOC"):
                 nskip += 1
                 continue
