@@ -89,19 +89,18 @@ def run(ws: str | None, books: list[str] | None = None, *, rows=None, cfgs=None,
     bset = set(books) if books else None
     if rows is None:
         import json
-        from open_guji_cv.feedback.lookup import MANUAL_CELLS_SHARD
-        from open_guji_cv.gold.store import verdict_store
-        path = verdict_store().items_path(MANUAL_CELLS_SHARD)
+        from ._cv import gold_store_verdict_store
+        from .seg_pin import MANUAL_CELLS_SHARD
+        path = gold_store_verdict_store().items_path(MANUAL_CELLS_SHARD)
         rows = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()] if path.exists() else []
     if products is None:
-        from open_guji_cv.core.workspace import products_root
+        from ._cv import products_root
         products = products_root()
     pins = no_geom_pins(rows, bset)
     book_ids = sorted(bset or {str(r["anchor"]["book"]) for r in rows if r.get("anchor")} |
                       ({p.name for p in products.iterdir() if p.is_dir()} if products.is_dir() else set()))
     if cfgs is None:
-        from open_guji_cv.core.book import _book_yaml_path
-        from open_guji_cv.core.book_config import effective_book_dict
+        from ._cv import book_config_effective as effective_book_dict, book_yaml_path as _book_yaml_path
         cfgs = {}
         for b in book_ids:
             try:
