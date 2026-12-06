@@ -181,3 +181,17 @@ def test_branch_state_and_drop_only_when_merged(monkeypatch):
     assert L.branch_1x_state("01") == "unsafe"
     calls.clear()
     assert L.drop_1x_branch("01") is False and not any(c[:2] == ["api", "-X"] for c in calls)
+
+
+def test_human_by_book_u_public_all_and_default_names(monkeypatch):
+    """公共函数：us 缺省取全部带 u 的人裁；names 缺省读库；取每（册,u）最新一条。"""
+    rows = [{"id": "a", "u": 5, "ts": "2026-01-01T00:00:00Z", "book": "2", "k": "2:1:1:1", "shape": "甲", "v": "confirm"},
+            {"id": "c", "u": 5, "ts": "2026-03-01T00:00:00Z", "book": "02", "k": "02:9:1:1", "shape": "丙", "v": "confirm"},
+            {"id": "b", "u": 5, "ts": "2026-02-01T00:00:00Z", "book": "85", "k": "85:4:3:19", "shape": "乙", "v": "confirm"}]
+    seen = []
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): seen.append(sql) or rows)
+    monkeypatch.setattr(L, "book_names", lambda db, ws: ["02", "85"])
+    out = L.human_by_book_u(None, "ws")
+    assert "u IS NOT NULL" in seen[0]
+    assert out[("02", 5)]["id"] == "c" and out[("85", 5)]["id"] == "b" and len(out) == 2
+    assert L.human_by_u is L.human_by_book_u
