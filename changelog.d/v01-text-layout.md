@@ -1,1 +1,0 @@
-- PATCH（12-06，Book）：`guji start v01`（launch/v01.py）认书仓 `workspace.yaml` 的目录模式 `text_layout`（guji-format spec/07 §3.3a）：写进 book-text index.json 镜像；套书 `vol-collection-juan` 的册条目 `juan` 写 `[{collection, juan:[首,末]}]`，必须给 `--juan shang:12-16,qin:1`（卷号不从章题猜），开头就验。没写 text_layout 的书行为不变。
