@@ -119,12 +119,8 @@ def scan(prod, data, books, vols=None, big=5):
             grids[gpath] = load_grid(gpath)
         G = grids[gpath]
         n = nbig = nfold = nmiss = nskip = nnote = 0
-<<<<<<< ours
         pages_of = {f.name: f for f in decide_pages(prod, v)}   # 新旧目录并存按页并认
-        for page, head in sorted(pins.get(v, [])):
-=======
         for page, head in sorted(pins.get(v.lstrip("0"), [])):
->>>>>>> theirs
             if head not in G or not G[head] or head.startswith("QTW_TOC"):
                 nskip += 1
                 continue
