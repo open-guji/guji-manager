@@ -143,3 +143,41 @@ def test_one_x_allowed_and_merge(monkeypatch):
     monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 1, "", "422 draft"))
     ok, why = L.merge_1x_pr("https://github.com/open-guji/book-text/pull/78")
     assert not ok and "转正失败" in why
+
+
+def test_open_1x_pr_distinguishes_failure(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 1, "", "HTTP 502"))
+    assert L.open_1x_pr("01") is None                                   # 查询失败≠没有
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 0, "[]", ""))
+    assert L.open_1x_pr("01") == ""
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 0, '["https://x/pull/5"]', ""))
+    assert L.open_1x_pr("01") == "https://x/pull/5"
+
+
+def test_branch_state_and_drop_only_when_merged(monkeypatch):
+    import subprocess
+    calls = []
+
+    def gh_for(ref_rc, ref_out, heads):
+        def gh(a):
+            calls.append(a)
+            if "git/ref/heads" in a[1]:
+                return subprocess.CompletedProcess(a, ref_rc, ref_out if ref_rc == 0 else "", "" if ref_rc == 0 else ref_out)
+            if a[1].startswith("repos/") and "state=closed" in a[1]:
+                return subprocess.CompletedProcess(a, 0, heads, "")
+            return subprocess.CompletedProcess(a, 0, "", "")
+        return gh
+
+    monkeypatch.setattr(L, "_gh", gh_for(1, "gh: Not Found (HTTP 404)", "[]"))
+    assert L.branch_1x_state("01") == "absent"
+    monkeypatch.setattr(L, "_gh", gh_for(1, "HTTP 502", "[]"))
+    assert L.branch_1x_state("01") is None
+    monkeypatch.setattr(L, "_gh", gh_for(0, "abc\n", '["abc"]'))
+    assert L.branch_1x_state("01") == "merged"
+    calls.clear()
+    assert L.drop_1x_branch("01") is True and any(c[:2] == ["api", "-X"] for c in calls)
+    monkeypatch.setattr(L, "_gh", gh_for(0, "def\n", '["abc"]'))           # 分支头不是已合 PR 的头：不删
+    assert L.branch_1x_state("01") == "unsafe"
+    calls.clear()
+    assert L.drop_1x_branch("01") is False and not any(c[:2] == ["api", "-X"] for c in calls)

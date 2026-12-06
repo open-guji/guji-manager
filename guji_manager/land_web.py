@@ -329,16 +329,48 @@ def _gh(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run([gh, *args], capture_output=True, text=True)
 
 
-def open_1x_pr(vol: str) -> str:
-    """``swap/<册>-1x`` 上还开着的 PR（投 dev）：有就返回地址，没有或查不到返回空串。"""
+def open_1x_pr(vol: str) -> str | None:
+    """``swap/<册>-1x`` 上还开着的 PR（投 dev）：有就返回地址；确认没有返回空串；**查询失败返回 None**（调用方这册本轮跳过，
+    不能当成「没有」去删分支，GM2 12-06 审 #2004）。"""
     owner = BOOK_TEXT_REPO.split("/")[0]
-    p = _gh(["api", f"repos/{BOOK_TEXT_REPO}/pulls?state=open&base=dev&head={owner}:swap/{vol}-1x", "--jq", ".[0].html_url // empty"])
-    return p.stdout.strip() if p.returncode == 0 else ""
+    p = _gh(["api", f"repos/{BOOK_TEXT_REPO}/pulls?state=open&base=dev&head={owner}:swap/{vol}-1x", "--jq", "[.[].html_url]"])
+    if p.returncode:
+        return None
+    try:
+        urls = json.loads(p.stdout or "null")
+    except ValueError:
+        return None
+    if not isinstance(urls, list):
+        return None
+    return urls[0] if urls else ""
 
 
-def drop_1x_branch(vol: str) -> None:
-    """没有开着的 PR 时删掉旧的 ``swap/<册>-1x``（上一轮 PR 已合，分支留着会让这次推送非快进被拒）。没有就算了。"""
-    _gh(["api", "-X", "DELETE", f"repos/{BOOK_TEXT_REPO}/git/refs/heads/swap/{vol}-1x"])
+def branch_1x_state(vol: str) -> str | None:
+    """``swap/<册>-1x`` 分支现状：``absent``（没有）｜``merged``（分支头就是某个已合 PR 的头，可安全删）｜
+    ``unsafe``（有不属于已合 PR 的提交，不能删也不能往上推）｜None（查询失败）。"""
+    owner = BOOK_TEXT_REPO.split("/")[0]
+    r = _gh(["api", f"repos/{BOOK_TEXT_REPO}/git/ref/heads/swap/{vol}-1x", "--jq", ".object.sha"])
+    if r.returncode:
+        return "absent" if "404" in (r.stderr or r.stdout) or "Not Found" in (r.stderr or r.stdout) else None
+    sha = r.stdout.strip()
+    if not sha:
+        return None
+    r = _gh(["api", f"repos/{BOOK_TEXT_REPO}/pulls?state=closed&base=dev&head={owner}:swap/{vol}-1x&per_page=100",
+             "--jq", "[.[] | select(.merged_at != null) | .head.sha]"])
+    if r.returncode:
+        return None
+    try:
+        heads = json.loads(r.stdout or "[]")
+    except ValueError:
+        return None
+    return "merged" if sha in heads else "unsafe"
+
+
+def drop_1x_branch(vol: str) -> bool:
+    """删掉已合 PR 留下的 ``swap/<册>-1x``（只在 ``branch_1x_state`` 确认是 merged 时删）。返回删没删成。"""
+    if branch_1x_state(vol) != "merged":
+        return False
+    return _gh(["api", "-X", "DELETE", f"repos/{BOOK_TEXT_REPO}/git/refs/heads/swap/{vol}-1x"]).returncode == 0
 
 
 def merge_1x_pr(url: str) -> tuple[bool, str]:
@@ -472,8 +504,19 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 slow[f"册已 {tv}（1.x 要人点头）"] += len(vs)
                 continue
             pr = open_1x_pr(vol)
+            if pr is None:                           # 查不到就当不知道：这册本轮跳过，不删分支、不推
+                slow["查不到 1.x PR 状态（本轮跳过）"] += len(vs)
+                continue
             if pr:                                   # 上一个 1.x PR 还没合：不往同一分支推新提交（12-05 殿本册01 卡死）
-                slow[f"上个 1.x PR 未合（{pr}）"] += len(vs)
+                if apply and merge_1x:               # 转正了却没合成（合并失败）的：补合一次，下轮再落新票
+                    ok, why = merge_1x_pr(pr)
+                    slow[f"上个 1.x PR {'补合成功，下轮再落' if ok else '未合：' + why[:60]}（{pr}）"] += len(vs)
+                else:
+                    slow[f"上个 1.x PR 未合（{pr}）"] += len(vs)
+                continue
+            st = branch_1x_state(vol)
+            if st not in ("absent", "merged"):       # 分支上有不属于已合 PR 的提交，或查不到：不删、不推
+                slow[f"swap/{vol}-1x 分支{'查不到状态' if st is None else '有未合提交'}（本轮跳过）"] += len(vs)
                 continue
             one_x_vols.add(vol)
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
@@ -569,7 +612,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         title = f"{vol}：网站人裁定字 {len(edits)} 格直接落文本（land-web，patch）"
         one_x = vol in one_x_vols
         if one_x:
-            drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：删掉再推，免得非快进被拒
+            drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：确认是已合 PR 的头才删，免得推送非快进被拒
         r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else ""), push=True,
                     pending={}, out_dir=out / "book-text", merge=False, title=title, store_lineage=False,
                     detail=["人裁定字：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
