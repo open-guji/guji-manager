@@ -243,8 +243,8 @@ _AI_NOCHAR_SQL = """SELECT e.u, json_extract(e.target, '$.key') AS k,
        (SELECT json_extract(h.payload, '$.shape') FROM events h
          WHERE h.ws = e.ws AND h.stream = 'events' AND h.kind = 'confirm' AND h.level = 'human'
            AND json_extract(h.target, '$.unit') = 'cell' AND h.ts > e.ts
-           AND ((e.u IS NOT NULL AND h.u = e.u AND h.book = e.book)
-                OR json_extract(h.target, '$.key') = json_extract(e.target, '$.key'))
+           AND CASE WHEN e.u IS NOT NULL THEN (h.u = e.u AND h.book = e.book)          -- 有 u 只按（册,u）配：格号平移后同号可能是另一格
+                    ELSE json_extract(h.target, '$.key') = json_extract(e.target, '$.key') END
          ORDER BY h.ts DESC LIMIT 1) AS later_shape
   FROM events e
  WHERE e.ws = ? AND e.stream = 'events' AND e.kind = 'confirm'

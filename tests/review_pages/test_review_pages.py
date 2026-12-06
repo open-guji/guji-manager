@@ -701,7 +701,7 @@ def test_pair_page_with_ctx_and_cli(tmp_path, capsys):
     main(["pair-items", "--cells", str(cells), "--out", str(tmp_path / "i.jsonl"), "-n", "30"])
     main(["build", "pair_whitelist", "--items", str(tmp_path / "i.jsonl"), "--book", "b1", "--out", str(tmp_path / "p.html")])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert '"left": "左"' in html and "1.3.1" in html and "data:image/png;base64," in html
+    assert '"left": "左"' in html and "1.3.2" in html and "data:image/png;base64," in html
 
 
 def test_codepoint_glyph_images_embedded(tmp_path):
