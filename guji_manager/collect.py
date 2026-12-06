@@ -1934,9 +1934,10 @@ def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | 
 
 
 def default_text_id(ws: Path) -> str:
-    """没给 --text-id 时按工作区取书 ID：workspace.yaml 的 text_id → 工作区目录名前缀（``995ejelvk0-quan-tang-wen``）→ 殿本。
+    """没给 --text-id 时按工作区取书 ID：workspace.yaml 的 text_id → 工作区目录名前缀（``995ejelvk0-quan-tang-wen``）→ 殿本（仅当工作区明确是殿本；否则报错要求 --text-id）。
     （QTW 11-26：在全唐文工作区不带 --text-id 会按殿本收，收不到。）"""
     import re
+    cfg = None
     try:
         import yaml
         cfg = yaml.safe_load((Path(ws) / "workspace.yaml").read_text(encoding="utf-8")) or {}
@@ -1945,10 +1946,17 @@ def default_text_id(ws: Path) -> str:
     except Exception:  # noqa: BLE001
         pass
     m = re.match(r"([0-9a-z]{10})-", Path(ws).name)
-    if not m:
-        print(f"⚠ 工作区 {Path(ws).name} 没有 text_id（workspace.yaml 无、目录名也不带书 id），按殿本 {DIANBEN_ID} 取；"
-              "非殿本书会报「没有 text_version」——请给 --text-id", file=sys.stderr)
-    return m.group(1) if m else DIANBEN_ID
+    if m:
+        return m.group(1)
+    # 以前取不到就悄悄按殿本，非殿本书报「没有 text_version」像是书没入库（Book 反馈清单 A2，12-06）：现在只有明确是殿本才缺省
+    wid = ""
+    try:
+        wid = str((cfg or {}).get("id") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    if wid == "siku-zongmu" or "siku" in Path(ws).name:
+        return DIANBEN_ID
+    raise SystemExit(f"✗ 工作区 {Path(ws).name} 取不到书 ID（workspace.yaml 没有 text_id，目录名也不带书 id，也不是殿本）：请给 --text-id")
 
 
 def cmd_collect(a) -> int:
