@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "guji-manager"
-version = "0.7.102"
+version = "0.7.103"
 description = "古籍 pipeline manager：工作区、取图、打包推中心库、任务库等对外交互；调用 open-guji-cv（pipeline）但自己不含识别算法"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+family = ["numpy", "scikit-learn", "torch", "pyyaml", "pillow"]
 triage = ["numpy", "opencv-python-headless", "scikit-learn", "rapidocr-onnxruntime>=1.2,<1.3"]
 
 [project.entry-points."guji.commands"]

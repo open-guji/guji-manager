@@ -91,7 +91,7 @@ steps:
     ws_repo: {{status: done, on: {today}, note: "guji start new 生成初始文件"}}
     db_init: {{status: pending, note: "要先有最小 books/<册>.yaml；db init 之后立刻写 glyph_store/meta.jsonl 的 book_edition"}}
     code_k1: {{status: pending, note: "code/{{code.yaml,defaults.yaml,samples.yaml}} 加 k1 release"}}
-    jobs_registry: {{status: pending, note: "WS_REPOS 登记或每张单带 --ws-repo；仓里要提交 .central.json"}}
+    jobs_registry: {{status: pending, note: "`job submit` 在 WS_REPOS 没登记时会按本机书仓的 origin 或 gh 搜索自动补 ws_repo（找不到才报）；bench／其他读 WS_REPOS 的路径仍要登记；仓里要提交 .central.json"}}
   1c:                      # 原图与书影
     commons_sha1: {{status: pending, note: "云会话 Commons 429：Actions 取件、核 sha1；退而求其次浏览器下载"}}
     vol_split: {{status: pending, note: "册划分（末册排除封底、附书起点）、拆页、src-sizes"}}
