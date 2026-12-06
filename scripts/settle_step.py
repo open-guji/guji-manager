@@ -1,0 +1,80 @@
+# -*- coding: utf-8 -*-
+"""收单后的待审对账步骤（Book 派单 3，GM2 12-06）：``guji pending-settle`` 定时跑一遍并做 parity。
+
+对 ``--ws-root`` 下该书的每个中心库工作区：
+1. 演练：``pending-settle --pull --rows A.tsv``（只算不写）→ 计划 N 条；
+2. N>0 且非 --dry-run：``--apply --sync --rows B.tsv``（窗口闸在命令里：殿本／全唐文窗口内拒绝，这里当「跳过，下轮补」不算失败）；
+3. parity：B 的明细须等于 A（和手动先演练再 --apply 一致）；写后再 ``--pull`` 演练一遍，应剩 0。
+   任一不符：报出来、退出码 1，不重试不补写。
+用法：python scripts/settle_step.py --ws-root ~/ws [--only <书ID>] [--dry-run]
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def read_rows(p: Path) -> set[tuple]:
+    if not p.exists():
+        return set()
+    lines = p.read_text(encoding="utf-8").splitlines()[1:]
+    return {tuple(l.split("\t")) for l in lines if l.strip()}
+
+
+def run_settle(ws: Path, rows: Path, *flags: str) -> subprocess.CompletedProcess:
+    cmd = ["guji", "pending-settle", "-w", str(ws), "--rows", str(rows), *flags]
+    return subprocess.run(cmd, text=True, capture_output=True)
+
+
+def settle_one(ws: Path, dry_run: bool = False, runner=run_settle) -> tuple[str, str]:
+    """返回 (状态, 说明)：ok／skip／fail。"""
+    with tempfile.TemporaryDirectory() as td:
+        a, b, c = (Path(td) / n for n in ("a.tsv", "b.tsv", "c.tsv"))
+        r = runner(ws, a, "--pull")
+        if r.returncode:
+            return "fail", f"演练失败：{(r.stdout + r.stderr)[-300:]}"
+        plan = read_rows(a)
+        if not plan:
+            return "ok", "没有要标的条目"
+        if dry_run:
+            return "ok", f"演练：待标 {len(plan)} 条（--dry-run 不写）"
+        r = runner(ws, b, "--apply", "--sync")
+        if r.returncode:
+            msg = (r.stdout + r.stderr)
+            if "写库窗口" in msg:
+                return "skip", "在写库窗口内，本轮跳过，下轮补"
+            return "fail", f"--apply 失败：{msg[-300:]}"
+        applied = read_rows(b)
+        if applied != plan:
+            return "fail", f"parity 不符：演练 {len(plan)} 条、实标 {len(applied)} 条（差集 {len(plan ^ applied)}）"
+        r = runner(ws, c, "--pull")
+        left = read_rows(c)
+        if r.returncode or left:
+            return "fail", f"parity 不符：写后重算仍剩 {len(left)} 条待标"
+        return "ok", f"标 resolved {len(applied)} 条，写后重算为 0"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ws-root", required=True)
+    ap.add_argument("--only", default="", help="只做这个中心库工作区 id（书 ID）")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    from guji_manager._cv import central_marker
+    from guji_manager.uid.checku_report import find_workspaces
+    bad = 0
+    for _, d in sorted(find_workspaces([a.ws_root]).items()):
+        ws = str((central_marker(d) or {}).get("ws") or "")
+        if a.only and ws != a.only:
+            continue
+        st, msg = settle_one(d, a.dry_run)
+        print(f"[settle-step] {ws or d}: {st} {msg}", flush=True)
+        bad += st == "fail"
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
