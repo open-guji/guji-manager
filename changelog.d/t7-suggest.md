@@ -1,0 +1,1 @@
+- PATCH（12-06，GM1 T7）：`guji start suggest` 补三类信号覆盖待审大头：「三者同字仍待审」（ref_gap／同字 hard_pair／刻例少且 ref＝top）、「刻例太少」（按字合并，格数→字数）、「非正文页待审」（名册等 kind≠body 的格不再被丢）。只出 action，不产 patch、不改任何判定；汉书册 01：建议 3 条→6 条。
