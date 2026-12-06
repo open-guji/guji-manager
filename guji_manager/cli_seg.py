@@ -97,6 +97,19 @@ def add_parser(sub) -> None:
     ag.add_argument("--block", action="store_true", help="有疑切分的页列就退出 3（缺省只报告）")
     ag.add_argument("--out", default="", help="明细 TSV 输出（缺省不写）")
 
+    hg = ss.add_parser("hardgate", help="出待审页／字审页前的切分硬闸：按最终产物 col_exact≥0.95、pinned_exact 100%、seg check 无未处置列、≥1 倍放大复核；不带 --record 只复核（不过退出 3）")
+    hg.add_argument("book", help="册 id")
+    hg.add_argument("--record", action="store_true", help="记证据（数字由评测方给）；再复核")
+    hg.add_argument("--pack", default="", help="（--record）最终产物包标签")
+    hg.add_argument("--col-exact", type=float, default=None, help="（--record）cut-2d 未钉列 col_exact")
+    hg.add_argument("--pinned-exact", type=float, default=None, help="（--record）cut-2d 钉列 pinned_exact")
+    hg.add_argument("--seg-check", default="", help="（--record）seg check 输出目录（或 列清单.tsv）：数需看图而未放行的列")
+    hg.add_argument("--allow", default="", help="（--record）放行清单 TSV，同 seg premain")
+    hg.add_argument("--zoom", type=float, default=None, help="（--record）放大复核倍率（要 ≥1）")
+    hg.add_argument("--zoom-note", default="", help="（--record）逐格复核证据一句话（哪几页哪几格、看了什么）")
+    hg.add_argument("--by", default="", help="（--record）谁复核的")
+    hg.add_argument("-w", "--workspace", default="", help="工作区（缺省 GUJI_WORKSPACE）")
+
     gt = ss.add_parser("gate", help="标 main 前的切分不回退闸：比新旧两份 seg check，回退或新页级错退出 3，出切分未定清单")
     gt.add_argument("new", help="候选包的 guji seg check 输出目录（或其 列清单.tsv）")
     gt.add_argument("--base", required=True, help="现役 main 的 guji seg check 输出目录（同样页范围、同样开关）")
@@ -129,6 +142,23 @@ def cmd_seg(args) -> None:
         _cmd_pins_recheck(args)
     elif args.seg_cmd == "pins-lint":
         _cmd_pins_lint(args)
+    elif args.seg_cmd == "hardgate":
+        _cmd_hardgate(args)
+
+
+def _cmd_hardgate(args) -> None:
+    from . import seg_hardgate as hg, seg_premain
+    ws = _use_ws(args)
+    if not ws:
+        raise SystemExit("❌ 要工作区：-w 或 GUJI_WORKSPACE")
+    if args.record:
+        hg.record(ws, args.book, pack=args.pack, col_exact=args.col_exact, pinned_exact=args.pinned_exact,
+                  seg_check_dir=args.seg_check or None, allow=seg_premain.load_allow(args.allow or None),
+                  zoom=args.zoom, zoom_note=args.zoom_note, by=args.by)
+    ok, lines = hg.check(ws, args.book)
+    print("\n".join(lines))
+    print(f"seg hardgate：册 {args.book} " + ("过，可出字审页" if ok else "没过，不出字审页"))
+    raise SystemExit(0 if ok else 3)
 
 
 def _cmd_pins_lint(args) -> None:
