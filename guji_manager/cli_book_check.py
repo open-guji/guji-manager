@@ -53,7 +53,24 @@ def check_checkup(path: Path) -> list[str]:
             miss.append(f"{path.name}：缺「{label}」一节")
         elif not any(secs[h] for h in hits):
             miss.append(f"{path.name}：「{label}」是空的（没数就写「待测（要先行册试跑）」，别留空）")
+    miss += _no_reference_exit(path, secs)
     return miss
+
+
+#: 无整理本册的机检出口（sheldon 12-06 定）：M3 偏离列逐列看图、未解释偏离＝0；M2 ≥0.9 全看图、真错＝0，超总格数 1% 先查模型漂移
+_NOREF_NEEDS = (
+    ("M3", "M3 偏离列占比（≤2%）与逐列看图结果（未解释偏离＝0）"),
+    ("M2", "M2 ≥0.9 格全看图的结果（真错＝0；≥0.9 格超总格数 1% 要先查模型漂移）"),
+)
+
+
+def _no_reference_exit(path: Path, secs: dict[str, str]) -> list[str]:
+    """第二节写了「无整理本」的册，体检单里要有 M2／M3 机检结论；没写就报缺项（只在写了「无整理本」时查，有整理本的册不受影响）。"""
+    two = "\n".join(v for h, v in secs.items() if "参校本" in h or "整理本" in h)
+    if "无整理本" not in two:
+        return []
+    allt = "\n".join(secs.values())
+    return [f"{path.name}：无整理本册缺 {label}（见体检单模板「无整理本册的机检出口」）" for key, label in _NOREF_NEEDS if key not in allt]
 
 
 def run_check(ws: Path) -> tuple[list[str], list[str]]:
