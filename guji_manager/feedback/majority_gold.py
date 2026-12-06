@@ -16,11 +16,12 @@ from .majority import GROUPS, decide
 
 
 def source_class(by, reviewer=None) -> str:
-    """人裁来源三类（Book 12-05）：用户本人（by 含 sheldon／010088dc，或 by 空而 reviewer=sheldon）｜member（其他 member:／anon:）｜来源不明。"""
+    """人裁来源三类（Book 12-05）：用户本人（by 含 sheldon／010088dc、本人会员号 member:KPMPK8HK（12-06），或 by 空而
+    reviewer=sheldon；口径见 ``voter.is_owner_by``）｜member（其他 member:／anon:）｜来源不明。"""
+    from ..voter import is_owner_by
     by, reviewer = str(by or ""), str(reviewer or "")
     if by:
-        low = by.lower()
-        if "sheldon" in low or "010088dc" in low:
+        if is_owner_by(by):
             return "用户本人"
         return "member" if by.startswith(("member:", "anon:")) else "来源不明"
     return "用户本人" if reviewer.lower() == "sheldon" else "来源不明"
