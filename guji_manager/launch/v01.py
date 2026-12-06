@@ -96,25 +96,28 @@ def handoff(out: Path, book: str, label: str, rows: list, man: dict) -> None:
 
 
 def chapter_for(book: str, ws: Path, given: str | None = None) -> str:
-    """册号 → book-text 章号（三位）。先认 --chapter，再按 cv 册配置（``core.volume_id.chapter_of``，与 guji land 同法），
-    再退到册号里的数字补三位（史記册号 01 → 001；SJ 11-19：原来直接用册号当章号，落成 01.char.json）。"""
+    """册号 → book-text 章号。位数按全书册数统一（用户 11-27 定，cv ``core.volume_id``）：不到 10 册一位（1、2），
+    10–99 册两位，别处不再写死三位（脉经第 2 册曾被补成 002）。取法同 guji land：``swap.chapter_of``（读册 yaml 的
+    ``volume_width``；没写 chapter_width 就等于册号位数；老书照旧生效）。
+    ``--chapter`` 显式给的数字：能读到册配置就补到配置的位数，读不到就原样用，不再强补三位。"""
     import re
+    os.environ.setdefault("GUJI_WORKSPACE", str(ws))
+    from guji_manager.swap import chapter_of
     if given:
         if not re.fullmatch(r"\d+", given):
             sys.exit(f"✗ --chapter 要是数字：{given}")
-        return f"{int(given):03d}"
+        try:
+            from guji_manager._cv import volume_of
+            v = volume_of(book)
+            if v.volume is not None:
+                return str(int(given)).zfill(v.chapter_width)
+        except Exception:  # noqa: BLE001  cv 太旧或册配置读不到：原样
+            pass
+        return given
     try:
-        os.environ.setdefault("GUJI_WORKSPACE", str(ws))
-        from .._cv import chapter_of
-        ch = chapter_of(book)
-        if ch:
-            return f"{int(ch):03d}" if str(ch).isdigit() else str(ch)
-    except Exception:  # noqa: BLE001  cv 太旧或册配置读不到，退到册号数字
-        pass
-    m = re.fullmatch(r"\D*(\d+)", book)
-    if not m:
-        sys.exit(f"✗ {book} 推不出章号：给 --chapter NNN")
-    return f"{int(m[1]):03d}"
+        return chapter_of(book)
+    except SystemExit:
+        sys.exit(f"✗ {book} 推不出章号：给 --chapter N")
 
 
 def bt_dir(bt: Path, text_id: str) -> Path:
