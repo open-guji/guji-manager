@@ -16,7 +16,15 @@ def test_gate_windows(monkeypatch):
     assert L.gate("96mid1ogzk", t)                       # ZM 写库窗口
     assert L.gate("995ejelvk0", t.replace(minute=50))    # QTW 窗口
     assert L.gate("988g3f0wsu", t) == ""                 # 史記不设窗
-    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda: ("状态：已解锁", ""))
+    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": ("状态：已解锁", ""))
     assert L.gate("96mid1ogzk", t.replace(minute=30)) == ""
-    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda: (None, "x"))
+    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": (None, "x"))
     assert L.gate("96mid1ogzk", t.replace(minute=30))
+
+
+def test_gate_qtw_lock(monkeypatch):
+    t = dt.datetime(2026, 12, 6, 3, 20, tzinfo=dt.timezone.utc)
+    seen = []
+    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": (seen.append(book), ("状态：锁定", ""))[1])
+    assert L.gate("995ejelvk0", t)
+    assert seen == ["995ejelvk0"]
