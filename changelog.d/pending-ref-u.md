@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2，Book 派单 2）：`guji pending withdraw／restore／note／set／resolve` 的条目引用除了条目 id、格号，新增 `u<号>`（如 `u72`）：重切后格号变了按字格永久编号找条目；`--dry-run` 与 `--sync`（推库并触发网站发布）早已有，撤下一向写 withdraw 版本不删事件。

@@ -28,6 +28,7 @@ sync 按追加合并（`datastore.workcopy`），不会冲突。
 from __future__ import annotations
 
 import datetime as _dt
+import re
 import hashlib
 import json
 import re
@@ -147,6 +148,10 @@ class ItemStore:
         ref = ref.strip()
         if ref in self.items:
             return [self.items[ref]]
+        if re.fullmatch(r"u\d+", ref):          # u<号>：重切后格号变了，按字格永久编号找（12-06 派单 2）
+            hit = [r for r in self.items.values() if r.get("u") == int(ref[1:])]
+            live = [r for r in hit if r["state"] in ("open", "withdrawn", "resolved")]
+            return live or hit
         cell = norm_cell(ref)
         hit = [r for r in self.items.values() if r["cell"] == cell]
         live = [r for r in hit if r["state"] in ("open", "withdrawn", "resolved")]
