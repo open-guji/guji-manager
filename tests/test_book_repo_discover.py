@@ -17,7 +17,7 @@ def test_discover_from_local_origin(tmp_path):
     assert BR.discover("99zzzzzzzz", home=tmp_path) == "guji-workspace/99zzzzzzzz-xin-shu"
 
 
-def test_discover_two_local_repos_gives_none(tmp_path, monkeypatch):
+def test_discover_two_local_repos_raises_with_candidates(tmp_path, monkeypatch):
     _mk(tmp_path, "99zzzzzzzz-a", "https://github.com/guji-workspace/99zzzzzzzz-a")
     _mk(tmp_path, "99zzzzzzzz-b", "git@github.com:guji-workspace/99zzzzzzzz-b.git")
     real = BR._run
@@ -26,7 +26,32 @@ def test_discover_two_local_repos_gives_none(tmp_path, monkeypatch):
         assert argv[0] != "gh", "不该走到 gh 搜索"
         return real(argv, **k)
     monkeypatch.setattr(BR, "_run", run)
+    try:
+        BR.discover("99zzzzzzzz", home=tmp_path)
+    except BR.AmbiguousRepo as e:
+        assert e.names == ["guji-workspace/99zzzzzzzz-a", "guji-workspace/99zzzzzzzz-b"]
+    else:
+        raise AssertionError("应抛 AmbiguousRepo")
+
+
+def test_discover_gh_missing_returns_none(tmp_path, monkeypatch):
+    """gh 不在 PATH：subprocess.run 抛 FileNotFoundError，discover 当没找到，不崩。"""
+    def boom(*a, **k):
+        raise FileNotFoundError("gh")
+    monkeypatch.setattr(BR.subprocess, "run", boom)
     assert BR.discover("99zzzzzzzz", home=tmp_path) is None
+    assert BR._run(["gh", "x"]).returncode == 127
+
+
+def test_discover_gh_multiple_raises(tmp_path, monkeypatch):
+    out = "99zzzzzzzz-a\n99zzzzzzzz-b\nother\n"
+    monkeypatch.setattr(BR, "_run", lambda argv, **k: subprocess.CompletedProcess(argv, 0, out, ""))
+    try:
+        BR.discover("99zzzzzzzz", home=tmp_path)
+    except BR.AmbiguousRepo as e:
+        assert e.names == ["guji-workspace/99zzzzzzzz-a", "guji-workspace/99zzzzzzzz-b"]
+    else:
+        raise AssertionError("应抛 AmbiguousRepo")
 
 
 def test_discover_ignores_other_org(tmp_path, monkeypatch):
