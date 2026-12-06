@@ -33,6 +33,12 @@
 - PATCH（12-06，GM4，Book 派单「已上站」自检）：新增 `guji live-check <text_id> [--vol N …]`（`guji_manager/live_check.py`）：book-text main 上有该册 char/cord 且 index.json 登记、IIIF manifest 200 且 canvas 数够、网站待审接口读得回，三项不齐退出码 1 并写明读了哪个分支／URL；只读。出 v0.1 后说「已上站」前必跑（脉经 2 册只在 dev 被说成已上站的事故）。
 - PATCH（12-06，GM2，Book 派单 3 后半）：收单 workflow（collect-all）加「待审对账」步骤，新增 `scripts/settle_step.py`：对该书每个中心库工作区先 `pending-settle` 演练、再 `--apply --sync`，要求实标明细与演练一致、写后重算剩 0，不符则退出码 1 报出、不重试不补写；窗口闸沿用 #1997（窗口内拒绝则本轮跳过、下轮补）；收单 dry_run 只演练、collect_dry 不跑。窗口闸本身（#1997）核过覆盖 pending-settle --apply，其余写库命令（land-web 有 vol_gate、db sync 是各线自己的推库）不另加。
 - PATCH（12-06，GM2，Book 派单 10）：①`jobs.spec.ws_repo_of(book, discover=)` 统一找书仓入口：先查 `WS_REPOS`，没登记再按本机书仓 origin／gh 搜索（`job submit`、bench `_find_repo`/`_local_repo`、执行方 `resolve_ws_repo`、`guji book-check` 都走它）；新书不用再手工补 WS_REPOS，bench 在没登记的书上也先走 discover（多个候选报 Missing 并列出）。②公共函数 `land_web.human_by_book_u(db, ws, us=None, names=None)`：每（册,u）取最新一条人裁，键＝（册名,u）；us 缺省取全部、names 缺省读库；旧名 `human_by_u` 保留为别名。各线统计/核对人裁调它，不要自写按 u 联接。
+- PATCH（12-06，CV3，MJ 反馈）：`text-check --probe-keys` 的键按数值册号归一匹配（`v2:01:…`、`01:…`、`1:…` 同一格），报告 `drift_probe` 仍按调用方给的写法。
+- DOC（12-06，GM1）：「没有整理本的书」补回收金标的步骤与脚本指引（dataset recover_ungolded.py）、册 1 M5 结果；仅文档。
+- PATCH（12-06，GM1，GM2 提示）：`book-check` 第五节关键词不再用裸「先行册」（「先行册与页闸」会同时满足第一、五节而放过真缺的第五节），改认「先行册试跑／先行册抽页试跑／先行册建议／首跑」。
+- PATCH（12-06，GM4）：land-web 每轮落了新人裁事件的书，当场跑待审对账（复用 #2009 的 settle_step：演练→--apply --sync→明细须等演练、写后剩 0）；收单那五本之外的书（只走 land-web 的 1.x 册等）也不再等收单；`LAND_WEB_SETTLE=0` 关。
+- PATCH（12-06，GM4，Book 派单 #3）：新增只读 `guji recut-precheck -w <工作区> [--books …]`（`guji_manager/recut_precheck.py`）：升 cv／升钉后重切前查三类坑——缺 geom 的整列钉（cv #2696 起拒切）、大印页 `stain_fit`（殿本须显式 false）、旧 `seed_admit/` 与新 `char_decide/` 产物目录并存；有 ✗ 退出码 1。
+- PATCH（12-06，GM1 T7）：`guji start suggest` 补三类信号覆盖待审大头：「三者同字仍待审」（ref_gap／同字 hard_pair／刻例少且 ref＝top）、「刻例太少」（按字合并，格数→字数）、「非正文页待审」（名册等 kind≠body 的格不再被丢）。只出 action，不产 patch、不改任何判定；汉书册 01：建议 3 条→6 条。
 
 ## [0.7.103] - 2026-12-06
 
