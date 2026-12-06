@@ -35,7 +35,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 **一条命令落网站人审（GM4 11-23，用户定）**：``guji feedback collect -w <工作区> --book-text <检出>``（``--books`` 缺省 auto：读收件箱，
 挑有票落在开着条目上的册）。全自动，除「特殊需要分析」「待定」的票（挂起、切分类、推翻旧裁、格位变了、条目 fp_changed／撤下的旧单票、
 策略要多人而没到的格）——这些留在 held／old_sheet／waiting 里不落。旧单（vote_rev≠现行 rev）上投的条目票，条目图没变就按条目现格落，
-永远新结果覆盖旧的。落票策略 ``--policy``（缺省 auto；quorum:N 按审阅人会员身份分流，接口见 feedback/landing_policy.py）。
+永远新结果覆盖旧的。落票策略 ``--policy``（缺省 auto＝有会员票才落、纯匿名票不落；quorum:N 按审阅人会员身份分流，接口见 feedback/landing_policy.py）。
 命令末尾打票账（每册：收件箱票→有效→旧单→等多人→写人裁→挂起→book-text 写／已一致／等重放），同存 ``reports/_collect/runs/<本趟>.ledger.tsv``。
 批量落：每册一趟只做一个 book-text 提交；建议每半小时跑一次（没新票的册 auto 自动跳过）。
 
@@ -239,28 +239,68 @@ def consistent_cells(draft_dir: Path) -> dict[str, str]:
 AI_VIS_VERS = ("vis-o1", "src-1", "ctx-m1")
 
 #: 纯文意字组缺省表（同 tools/dianjiao/context_pairs/缺省.tsv；那边读不到时用这份）
-CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"), ("千", "干"))
+CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"))   # 千干 12-05 起不在内：Book 定走 G 档
 #: 放行闸挡下、notes 里点名缺 ai_notes 行的标记（调用方据此计数）
 NO_NOTE_TAG = "缺 ai_notes 行"
 
 
-def context_pairs() -> dict[str, set[str]]:
-    """纯文意字组 {字: 对字集合}：读本仓 ``tools/dianjiao/context_pairs.py``（缺省表＋``GUJI_CONTEXT_PAIRS``／
-    ``GUJI_PAIR_ATTRIBUTION``）；装包后没有 tools/ 就用 ``CONTEXT_PAIRS_DEFAULT``。"""
+#: 书 id → 混用字组登记表里的书名（cv wenyi.json 的 book 层／overrides 按书名）。别的书取不到名＝只用全书通用组。
+WENYI_BOOK_NAMES = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記"}
+
+
+def _wenyi_scope(book: str | None, series: str | None):
+    """(书名, 系列)：环境变量 GUJI_WENYI_BOOK／GUJI_WENYI_SERIES 优先，其次书 id 查 WENYI_BOOK_NAMES，书名原样也认。"""
+    import os
+    b = os.environ.get("GUJI_WENYI_BOOK") or (WENYI_BOOK_NAMES.get(book or "") or (book if book in WENYI_BOOK_NAMES.values() else None))
+    return b, (os.environ.get("GUJI_WENYI_SERIES") or series or None)
+
+
+def _derive_from_registry(m: dict[str, set[str]], book: str | None, series: str | None) -> None:
+    """A 档表按 cv 混用字组登记表派生（混用字组 v3 第 5.1 节，12-05 Book 定）：
+    登记表里本书 wenyi_kind=mixed 的组，组内两两成对并入；本书 wenyi_kind≠mixed（partial，如全唐文日曰覆盖）的组，
+    组内的对从表里**减掉**（书表只加不减的例外，只对登记表里有的组生效）。cv 读不到时不动 m。"""
+    try:
+        from . import _cv
+        groups = _cv.wenyi_groups_for(book, series)
+    except Exception:  # noqa: BLE001
+        return
+    for v in groups.values():
+        cs = sorted(set(v.get("chars") or ()))
+        for i, a in enumerate(cs):
+            for b in cs[i + 1:]:
+                if v.get("wenyi_kind") == "mixed":
+                    m.setdefault(a, set()).add(b)
+                    m.setdefault(b, set()).add(a)
+                else:
+                    m.get(a, set()).discard(b)
+                    m.get(b, set()).discard(a)
+
+
+def context_pairs(book: str | None = None, series: str | None = None) -> dict[str, set[str]]:
+    """纯文意字组 {字: 对字集合}（放行 A 档）：读本仓 ``tools/dianjiao/context_pairs.py``（缺省表＋``GUJI_CONTEXT_PAIRS``／
+    ``GUJI_PAIR_ATTRIBUTION``）；装包后没有 tools/ 就用 ``CONTEXT_PAIRS_DEFAULT``。再按 cv 混用字组登记表派生：
+    加本书 mixed 组（如文渊阁戍戌），减本书 partial 组（如全唐文日曰）。不给 book 只按全书通用组。"""
+    book, series = _wenyi_scope(book, series)
+    m: dict[str, set[str]] = {}
     f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "context_pairs.py"
+    loaded = False
     if f.exists():
         try:
             import importlib.util
             spec = importlib.util.spec_from_file_location("_guji_context_pairs", f)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)            # type: ignore[union-attr]
-            return mod.load()
+            m = mod.load(book=book)
+            loaded = True
         except Exception:  # noqa: BLE001
             pass
-    m: dict[str, set[str]] = {}
-    for a, b in CONTEXT_PAIRS_DEFAULT:
-        m.setdefault(a, set()).add(b)
-        m.setdefault(b, set()).add(a)
+    if not loaded:
+        for a, b in CONTEXT_PAIRS_DEFAULT:
+            m.setdefault(a, set()).add(b)
+            m.setdefault(b, set()).add(a)
+    import os
+    if not os.environ.get("GUJI_CONTEXT_PAIRS"):          # 整表覆盖时不再叠登记表
+        _derive_from_registry(m, book, series)
     return m
 
 
@@ -379,12 +419,12 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
 
 
-def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None) -> str | None:
+def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None) -> str | None:
     """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
-    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(), same, None, None)
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None)
 
 
 def _notes_index(store, book: str) -> dict | None:
@@ -477,7 +517,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
                     ref[c["id"]] = c.get("align_char") or ""
         except (OSError, ValueError):
             continue
-    pairs = context_pairs()
+    pairs = context_pairs(book)
     carve, groups = carve_pairs_env(), near_group_mates()      # 每次调用只算一次，不在每格里重读
     if same is None:
         from .charnorm import load_norm

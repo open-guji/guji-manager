@@ -54,24 +54,23 @@ table.c td{padding:4px 8px;font-size:15px;white-space:nowrap}
 
 <div class="d" id="stages"><h3>文本化一套书（一个 book ID）的五步　命令：guji &lt;步&gt; &lt;命令&gt;</h3>
 <div class="row" style="align-items:stretch">
- <div class="box mg" style="width:170px"><div class="big">1 新书启动</div><code>start</code><br>a 元数据与资源<br>b 页面分析与参数<br>c 选页试运行<br><span class="small">出口：关口 A，先行册 2–3 册达标</span></div><div class="arr" style="align-self:center">→</div>
- <div class="box mg" style="width:200px"><div class="big">2 自动化流程</div><code>pipeline</code><br>多册分批（约 10 册一批）<br>a 跑 CV 管线<br>b 切分检查与优化<br>c 少见字入库、OCR 候选<br>d 形近字处理<br><span class="small">初期 b–d 人参与多，逐步减少<br>出口：本批标 v0.1，导入 book-text</span></div><div class="arr" style="align-self:center">→</div>
- <div class="box cv" style="width:160px"><div class="big">3 文意与知识</div><code>text</code><br>AI 文意判字<br>标点<br>专名<br><span class="small">两路独立判、机器校验；判不了的留人审</span></div><div class="arr" style="align-self:center">→</div>
- <div class="box hm" style="width:190px"><div class="big">4 反馈迭代</div><code>feedback</code><br>出单上线 → 收单落票<br>→ 更新 book-text → 0.x 升版<br>→ 1.0 冻结 → 1.x 反馈<br><span class="small">读者对照原图认字，一人裁即算</span></div><div class="arr" style="align-self:center">→</div>
- <div class="box st" style="width:140px"><div class="big">5 排版输出</div><code>output</code><br>按 book-text<br>导出排版文本</div>
+ <div class="box mg" style="width:190px"><div class="big">1 新书启动</div><code>start</code><br>1a 元数据　1b 开仓<br>1c 原图与书影<br>1d 整理本与页钉位<br>1e 版式与参数<br>1f 先行册试跑<br><span class="small">出口：先行册无成片切分错、放行 ≥90%</span></div><div class="arr" style="align-self:center">→</div>
+ <div class="box mg" style="width:200px"><div class="big">2 自动化流程</div><code>pipeline</code><br>约 10 册一批，一轮一轮跑<br>2a 跑一轮　2b 切分<br>2c 少见字入库<br>2d 形近字　2e 出 v0.1<br><span class="small">前面没稳不做后面<br>出口：判停，标 v0.1，导入 book-text</span></div><div class="arr" style="align-self:center">→</div>
+ <div class="box cv" style="width:150px"><div class="big">3 文意与知识</div><code>text</code><br>3a 文意判字<br>3b 标点　3c 专名<br><span class="small">两路独立判、机器校验；判不了的留待审</span></div><div class="arr" style="align-self:center">→</div>
+ <div class="box hm" style="width:230px"><div class="big">4 反馈迭代</div><code>feedback</code><br>4a 待审压缩（AI 辅助，不整册重跑）<br>4b 待审归零（网站选）<br>4c 字形库自检　4d 参校本对照<br>4e 反馈　4f 质量控制（升 1.0）<br><span class="small">v0.1 之后只改待审单，不整册重跑</span></div><div class="arr" style="align-self:center">→</div>
+ <div class="box st" style="width:130px"><div class="big">5 排版输出</div><code>output</code><br>5a 导出<br>5b 对勘报告</div>
 </div>
 <div class="small" style="margin-top:12px">后层发现前层的问题就回到那一层；各步做的过程中就发布到 book-text。</div></div>
 
-<div class="d" id="loop"><h3>精校循环：人投票 → 机器重跑 → 新单子</h3>
+<div class="d" id="loop"><h3>第四步循环：待审单 → 网站点选 → 收单落 book-text</h3>
 <div class="row">
- <div class="box st">产物包标 ★main</div><div class="arr">→</div>
- <div class="box mg">online_lists<br>自动重出线上单</div><div class="arr">→</div>
- <div class="box hm">网站校对页<br>读者认字、投票</div><div class="arr">→</div>
- <div class="box mg">cellvotes／opinions<br>票 → 事件（中心库）</div><div class="arr">→</div>
- <div class="box mg">任务库<br>只重跑受影响的页</div><div class="arr">→</div>
- <div class="box st">新产物包</div><div class="arr">↺</div>
+ <div class="box mg">guji land<br>待审条目就地对账上线</div><div class="arr">→</div>
+ <div class="box hm">网站校对页<br>读者对照原图选字</div><div class="arr">→</div>
+ <div class="box mg">collect（定时）<br>票 → 裁定事件（中心库）</div><div class="arr">→</div>
+ <div class="box mg">落 book-text dev<br>每天合 main 上站</div><div class="arr">→</div>
+ <div class="box mg">AI 辅助压待审<br>只改待审单、写裁定事件</div><div class="arr">↺</div>
 </div>
-<div class="small" style="margin-top:12px">待审格少到一定程度、过了 1.0 发布标准，就做冻结登记（guji freeze），文本出 1.0。</div></div>
+<div class="small" style="margin-top:12px">待审归零、过了 1.0 发布标准（4f），做冻结登记（guji feedback freeze），文本出 1.0。</div></div>
 
 <div class="d" id="gc"><h3>central-gc：每册哪些产物包要留（任一条成立就留，其余可删）</h3>
 <div class="row" style="flex-wrap:wrap;width:900px">

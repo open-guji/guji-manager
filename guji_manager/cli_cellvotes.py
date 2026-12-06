@@ -654,6 +654,12 @@ def cmd_write(args) -> None:
         os.environ["GUJI_PRODUCTS_DIR"] = meta["products_root"]
         _print(f"产物根：出单版包 {meta.get('pack')}（{meta['products_root']}）")
     rows = [json.loads(line) for line in (out / "drafts.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    skip = {k.strip() for k in os.environ.get("GUJI_CELLVOTES_SKIP_KEYS", "").split(",") if k.strip()}
+    if skip:                                 # 临时跳过个别格（旧切分下的插入格票等，账里没有这一格会让整批写不进）；只丢这几张，其余照写
+        kept = [r for r in rows if not any(str(r.get("id", "")) == k or str(r.get("id", "")).endswith(":" + k) for k in skip)]
+        if len(kept) != len(rows):
+            _print(f"（GUJI_CELLVOTES_SKIP_KEYS：跳过 {len(rows) - len(kept)} 格：{'、'.join(sorted(skip))}）")
+        rows = kept
     if not rows:
         _print("没有可写的格")
         return
@@ -846,7 +852,7 @@ def add_parser(sub) -> None:
     p.add_argument("--chapter", default=None, help="draft：章号 NNN（按条目收票；缺省按 --rev 推）")
     p.add_argument("--rev", help="draft：标签串（如 004-r3 或 004-items）；整张单已撤，它只用来标「这一趟」和推章号，给了 --chapter 可不给")
     p.add_argument("--cord", default=None, help="draft：出单那一版 book-text 的 <册>.cord.json")
-    p.add_argument("--policy", default=None, help="draft：落票策略（auto 缺省＝有票就落；quorum:N＝高等级一票即定、其余要 N 人同一结论；也读 GUJI_LANDING_POLICY）")
+    p.add_argument("--policy", default=None, help="draft：落票策略（auto 缺省＝有会员或 AI 名的票就落、只有匿名票的格不落；quorum:N＝高等级一票即定、其余要 N 人同一结论；也读 GUJI_LANDING_POLICY）")
     p.add_argument("--char-json", default=None, help="draft --items：现行 book-text 的 <册>.char.json；旧单条目票并入前核「页面显示字＝现格字」（格号改过的对不上，不落）；不给则旧单票一律不并入")
     p.add_argument("--no-box-check", action="store_true", help="draft：不核格位（自己担保产物没重切过）")
     p.add_argument("--no-bind-check", action="store_true",

@@ -404,6 +404,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--bind-products", default=None,
                    help="收口先用 cv 绑定认格（book_bindings）读哪份产物（现行 main 包的目录；缺省工作区产物）")
     q.add_argument("--no-bind", action="store_true", help="收口不跑 cv 绑定认格（没装 cv／没产物时）")
+    q.add_argument("--old-name", action="append", default=[], metavar="册段",
+                   help="把格号册段写这个名字的人裁也当本册的（可多次）；不改册 yaml、不影响 cv 读法。"
+                        "用于老册名切分不同、先只按 u 对、对不上的留在老名下（脉经 02→2，12-05）")
 
     q = s.add_parser("tidy-recheck", help="u 迁移转待审的条目：同格并成一条、补候选字（现行字＋旧人裁字＋票字）")
     q.add_argument("book", help="cv 册（读身份账取现行字）")
@@ -510,6 +513,7 @@ def cmd_migrate_plan(a) -> None:
     raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
     # 事件格号的册段按册 yaml 归到现册名（aliases：01／vol01 → 1／01；同数值另有一册 yaml 的不并，GM2 12-05）
     pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in raw}, M.books_table(Path(log.events_dir).parent))
+    pmap.update({str(x): a.book for x in (a.old_name or [])})
     apre = M.alias_pre(a.book, pmap)
     for _v in apre[1:]:                         # 别名册名下记的作废档也算（u_void/<别名>.jsonl）
         voided |= M.void_ids(log, _v[:-1])[0]
@@ -548,6 +552,9 @@ def cmd_migrate_plan(a) -> None:
         items += [{**r, "_file": f} for r in cur.values() if r.get("state") != "closed"]
     from ..charnorm import load_norm
     res = M.plan(led, rulings=list(rul.values()), humans=list(hum.values()), items=items, same=load_norm(a.book).same)
+    if a.old_name:
+        n_old = M.old_name_gate(led, res, hum_ev, a.old_name, same=load_norm(a.book).same)
+        print(f"老册名 {'、'.join(a.old_name)}：账上字对不上、不配 u {n_old} 条（进清单，留在老册名下）", file=sys.stderr)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for name in ("rulings", "human", "items"):

@@ -160,3 +160,29 @@ def test_follow_human_relabels_only_when_library_image_looks_like_the_text_char(
     assert LT.decide(row, canon, "主") == "evict"                         # 机器刻例撤掉
     assert LT.decide(_row("follow_human", lib="主", text="王", prov="human"), canon, "主") == "report"
     assert LT.decide(row, canon, None) == "relabel"                       # 没有识别结果时照旧
+
+
+def test_key_drift_is_report_only_and_in_cats():
+    assert "key_drift" in LT.CATS
+    row = {"key": "001:1:1:1", "cat": "key_drift", "lib": "主", "lib_prov": "human", "text": "王"}
+    assert LT.decide(row, canon, top1="王", margin=0.5) == "report"
+    row["lib_prov"] = "auto"
+    assert LT.decide(row, canon, top1="王", margin=0.5) == "report"      # 机器来路也不撤、不改标
+
+
+def test_drift_iou_same_glyph_vs_other_glyph():
+    np = pytest.importorskip("numpy")
+    cv2 = pytest.importorskip("cv2")
+    a = np.full((80, 80), 255, np.uint8)
+    cv2.rectangle(a, (20, 10), (60, 14), 0, -1)      # 一横
+    cv2.rectangle(a, (38, 10), (42, 70), 0, -1)      # 一竖：「丁」形
+    b = np.full((80, 80), 255, np.uint8)
+    cv2.rectangle(a, (20, 10), (60, 14), 0, -1)
+    cv2.line(b, (15, 15), (65, 65), 0, 4)            # 斜线：另一个形
+    cv2.line(b, (65, 15), (15, 65), 0, 4)
+    png = cv2.imencode(".png", a)[1].tobytes()
+    same = LT.drift_iou(png, a)
+    other = LT.drift_iou(png, b)
+    assert same is not None and other is not None
+    assert same > LT.DRIFT_IOU > other
+    assert LT.drift_iou(None, a) is None and LT.drift_iou(png, None) is None

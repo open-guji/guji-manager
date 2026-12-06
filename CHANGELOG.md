@@ -4,6 +4,40 @@
 
 ## [未发版]
 
+## [0.7.100] - 2026-12-06
+
+- PATCH（12-06，GM2，Book 统一目标 cv v0.10.34＋manager v0.7.100）：recompute／collect-all／land-web 三个 workflow 的 CV_TAG 升到 v0.10.34。
+- PATCH（12-06，CV4）：终审 `final_review` 读册 yaml 的 `ruling_glyph_min_score／margin`，册里两键都没写时补通用缺省 0.98／0.02（A23 11-05 三书标定，错放殿本 1.0%、史記 0.2%、全唐文 0.19%）。**没写 `ruling_glyph_min_*` 的册终审由旧口径（前五且 ≥0.95）改为 0.98/0.02，会比以前少放行、多留人审**；写了的册（殿本 0.98、全唐文 0.95）不变。
+
+- PATCH（12-05，CV3，Sheldon 要把回放脚本收进 eval）：新增 `guji groups replay --prod --rulings --pairs --out`（`eval/group_replay.py`）：人裁表 × 一轮产物，逐对列 3a 对分类器倾向与人裁字是否一致、反例、全册倾向≠终字的盲区格；只读，不跑管线，不改任何产物与指纹。
+- PATCH（12-06，GM2）：bench 对基线比较认计分口径换代：`compare` 新增 `score_rev`（基线与本次 `score_rev` 不同时给 (旧, 新)），护栏总表「基线」列注「口径变化，不可与基线直比」、原因类标「口径变化」，不再只看数值差（cut-gate 朱楓林集 cv #2566 口径换代 1→0.2 被当回退的教训）。
+- PATCH（12-05，GM2）：自动重算加试点范围与触发类开关：`GUJI_RECOMPUTE_VOLS`（如 `995ejelvk0:001-060`，范围外的册不出单、游标照走）、`GUJI_RECOMPUTE_KINDS`（空＝钉子／钉状态／册 yaml，`all`＝连人裁、AI 裁定）；新 workflow `recompute.yml`（workflow_dispatch，level A／B，由云端定时任务每 30 分触发；只用已有密钥）。
+- PATCH（12-05，GM2）：`dian_trace` 兜住手写 notes 的脏数据——evidence 里的裸字符串当网址收（非网址跳过）、trace 里的非字典元素跳过，不再 `AttributeError: 'str' object has no attribute 'get'`（脉经第 2 册 `guji land` 出待审单崩溃）。
+- PATCH（12-05，GM2）：自动重算 B 级接线（`guji_manager.recompute.loop --live`，开关 `GUJI_RECOMPUTE_LEVEL=B` 才生效，缺省 off 逐字节不变）：可交的单写重算账→走 `guji job submit` 同一段代码交单→submitted；配方不过／交单被拒写 stopped 进余项；下一趟跟单：成功记候选包后转交书线（stop_gate=handoff，B 级不标 main），环境类失败重交 ≤2 次；游标只越过处理掉的事件（静默未过、在跑的册留给下一趟）。`--repo 工作区=书仓路径` 让 k 号定到书仓提交、交单时设 GUJI_WORKSPACE 核铺底包。C 级仍未做（开了直接报错）。
+- PATCH（12-05，GM4，总管批）：vol_gate 全唐文也读写库锁 ai-team domain/全唐文/写库锁.md（格式同殿本「状态：锁定，至 HH:MM」），QTW 临时长窗口（如 15:06–15:44Z）靠它自动让出，不再手动取消 run。
+- PATCH（12-05，GM2，GM4 报）：`anchor-fill`（`u_anchor_fill`）本机没有这页产物包（取不到产物戳）时报「本机没有本页产物包，先 `guji products pack fetch <册> --to <根>` 或设 GUJI_PRODUCTS_DIR」，不再一律报「账里没有本页现行切分（先 guji uid sync）」误导去跑 uid sync；有戳但账没这行才报后者。
+- PATCH（12-05，GM4，总管批）：collect-all 的 GUJI_COLLECT_SKIP_VOLS 加殿本 1.x 册 01/02/03/05——1.x 收单推 swap/<书>-1x 分支无人开 PR，每轮被陈旧分支挡住（册01 12-05）；这几册网站票只走 land-web。
+- PATCH（12-05，GM2，MJ 问脉经 02.yaml／2.yaml 并存）：uid 认册段时**先认 yaml aliases**（同 cv 读事件换名：旧名册 yaml 还在也换，#1884 原先是现名优先）；`guji uid migrate-plan --old-name <老册名>` 把老册名格号的人裁当本册的配 u，但只配「账上这格某一版的字＝人裁字」的，其余进清单、留在老册名下；不改册 yaml、不影响 cv 读法。脉经册 2 `--old-name 02` 演练：462 格里 401 可配、61 不配。
+- PATCH（12-05，GM4，ZM 同意）：collect-all 把殿本移出 COLLECT_EXCLUDE（现为空）：定时轮含殿本，每册开收前查 ZM 写库锁并避 :16–:21／:46–:51 窗口，跳过键 38:66:5:-1／38:66:5:6b；试跑册 01/03/05/18/19/20/28/38 均 synced。
+- PATCH（12-05，GM2，CV2 核 051:39:7 误拦）：`seg align-gate` 把空位格（seed_admit `context_blank_cell`，列尾空白只有版框线墨）算好证据，整段都是空位格的页列判「空位格·非切分」。
+- PATCH（12-05，GM2，CV2 核 053:76 误拦）：`seg align-gate` 缺省改读各册 ★main 包（不给 `--products` 时按 `-w`／GUJI_WORKSPACE 取包到临时目录）；`--pack <标签>` 才读老包（一次一册，复现用）。
+- PATCH（12-05，GM2，Book 全唐文人审规律前移③）：round-check 摘要加 `glyph_selfcheck`（none／fresh／stale／unknown，比体检 summary.json 的 db_fp 与当前库指纹），没做过或早于最近入库时结论行尾提示「库自检…」；只提示不挡。wiki 迭代流程（2b 加 align-gate 一条、2c／2d 前加库自检顺序）、出v0.1 顺序加第 0 步。
+- PATCH（12-05，GM4，ZM 要）：collect-all 殿本跳过键加 38:66:5:6b（旧切分格，重切后在 5:7b u40930）。
+- PATCH（12-05，GM2，Book 全唐文人审规律前移①）：新增 `guji pipeline seg align-gate <册…>`（`seg_align_gate.py`）：对命中 seg_page_unaligned／seg_col_unaligned 的页列再看切分证据（机器字＝库首位且分≥0.96、无 frag／bleed／seg_kind；页内占比≥0.8），分「对位缺·切分无恙」与「疑切分」。缺省只报告不挡，`--block` 才对疑切分退出 3；纯读，不改任何产物，不影响现有命令。
+- PATCH（12-05，GM3）：文意判字提示词（`tools/dianjiao/prompt_wenyi.md`、`prompt_A.md`）加三条：干支搭配校验（癸巳不是癸己、地支序列用巳、邻近己丑己巳不带偏）、人名号里的己已巳无可核信息写 low 留待审、几票一致不等于正确。来自全唐文己已巳 49 格对金标 6 错（ai-team domain/GM/GM3/己已巳多数票错6格-原因分析-1205.md）。版本名不动（仍 wy-1／ctx-m1，不自造）。
+- PATCH（12-05，GM4，总管批）：逐册闸 `vol_gate.py` 加全唐文——每册开收前避开 QTW 写库窗口 :45–:05（无锁文件）；collect-all 全唐文 job 也接上。
+- PATCH（12-05，CV3，Book 反馈清单 B5）：库文一致加 `key_drift` 类——库图与现格字块墨点交并比 < `DRIFT_IOU`(0.25) 判键漂，只报不动库，先于字体模板判定；取不到现格图时不查（同旧）。阈值待用 Book 的 46 格校。
+- PATCH（12-05，GM4，QTW 通知）：collect-all 的 GUJI_COLLECT_SKIP_VOLS 清空（全唐文 060 册 QTW 已解冻；殿本 38 此前已移出）。
+- PATCH（12-05，GM4，CV0 通知）：collect-all 的 CV_TAG 升到 v0.10.33（朱楓林集、脉经 dry-run 各一轮干净）。升后 cell_shrink/cell_state/char_decide/group_decision 显示过期属正常，不重跑。
+- PATCH（12-05，Book 要求）：去掉 12-03 留的步前缀兼容层 `LEGACY_PREFIX`：`guji pipeline uid／events／bench／eval／exp／perf／check／gold／review-pages／pending-stats` 不再能跑，直接写 `guji <命令>`（`pending-stats` 写 `guji feedback pending-stats`）。guji-agent 里的旧写法已改（guji-agent#119）。
+- PATCH（12-05，GM4，ZM 要）：collect-all 殿本 job 设 `GUJI_CELLVOTES_SKIP_KEYS=38:66:5:-1`（旧切分插入格票，ZM 处理后删）。
+- PATCH（12-05，GM4，ZM 要）：`cellvotes write` 认环境变量 `GUJI_CELLVOTES_SKIP_KEYS`（逗号分隔格号），只丢这几张票、其余照写；殿本册38 的旧切分插入格票 38:66:5:-1 账里没有，原先让整批写不进。
+- PATCH（12-05，GM3，混用字组 v3 第 5.1 节，Book 批）：放行 A 档表按 cv 混用字组登记表派生——`collect.context_pairs(book, series)` 在缺省表＋书表之上，加本书 `wenyi_kind=mixed` 的组（如文渊阁戍戌）、**减**本书 partial 组（如全唐文日曰，覆盖在 cv wenyi.json）；书 id 经 `WENYI_BOOK_NAMES`（全唐文、史記）或环境变量 `GUJI_WENYI_BOOK`／`GUJI_WENYI_SERIES` 对到登记表书名，取不到名只用全书通用组；`admit_gate`／收单／`glyph_audit_ai` 把书传进来；`GUJI_CONTEXT_PAIRS` 整表覆盖时不叠登记表；cv 读不到时退回缺省表。千干从缺省表去掉（Book 12-05 定走 G 档，不再 A 档；已落的不动，退回走 ruling_void）。测试 `tests/test_context_pairs_derive.py`。
+- PATCH（12-05，GM4）：push-fail 诊断再加跟踪分支／FETCH_HEAD／父提交／推送地址／push 报错开头（殿本册01 仍败：rebase 后只领先 1 提交却被拒）。
+- PATCH（12-05，Book 要求，文档）：`doc/参考/待审原因/` 删一次性分析脚本（group_conflict／ref_lacuna／occluded_with_ref／variant_pair）与「第6轮库相关梳理」报告，断链改纯文字；规范页、各原因 README、金标 tsv、图保留。
+- PATCH（12-05，GM4）：push-fail 的 why 再带本地／远端提交号、是否浅克隆（殿本册01 推 dev 14 次仍败，rebase 无报错，原因待查）。
+- PATCH（12-05，Book 要求，文档）：Wiki、doc 按五步新流程（第四步 4a–4f）整理：删已归档与已迁 guji-agent 的指针页、doc/archive、doc/案例、doc/经验、第一步文档清单；重画「五步」「第四步循环」图；Wiki 首页、侧栏、各步总览、命令速查、README、COMPAT 去旧写法；删无人引用的 `eval/v2cols.py`。`guji pipeline <旧前缀命令>` 兼容层暂留（guji-agent 的 skill 还在用，改完再删）。
+- PATCH（12-05，GM4）：book-text push-fail 的 why 带上最后一次 rebase 失败原因（台账 json 里能直接看到，不用翻日志）。
 ## [0.7.99] - 测试中
 
 - 从 dev cbd82ba0 切（Book 反馈清单 A 段第一批 #1888；uid 认册名别名 #1884；#1878 后 GM4 book-text 推 dev rebase 修；#1886 land-web 切分档票）。配 cv v0.10.32 用。

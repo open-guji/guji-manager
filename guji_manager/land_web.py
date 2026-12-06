@@ -33,6 +33,11 @@ from .u_migrate import book_of_prefix
 from .voter import is_member, voter_by, voter_tag
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]?)$")
+# 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
+OWNER_ANON = {"010088dcf43c462b": "sheldon"}
+# 不给字的档（GM4 12-05 第三期）：只写人裁事件（网站待审即消失）；图片格（figure 不带 unk）同 collect 落 □，
+# 认不出（unrec＝figure＋unk）、破损阙字（damaged）、确认 AI 判无字（ai_confirm_none→nochar_ack）文本不动，等重放
+NOCHAR_CHOICES = ("figure", "unrec", "damaged", "ai_confirm_none")
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
@@ -78,16 +83,19 @@ def current_items(db, ws: str, ids) -> dict[str, dict]:
     return out
 
 
-def human_by_u(db, ws: str, us) -> dict[int, dict]:
-    """每个 u 最新一条人裁 confirm（ts 最大）。"""
-    out: dict[int, dict] = {}
+def human_by_u(db, ws: str, us, names=None) -> dict[tuple, dict]:
+    """每个（册, u）最新一条人裁 confirm（ts 最大）。u 只在一册内唯一：要按册分开（册名取格号册段归到工作区册名，别名也认）。"""
+    out: dict[tuple, dict] = {}
     for ch in chunks(sorted(us)):
-        for r in q(db, f"SELECT id, u, ts, json_extract(raw, '$.payload.shape') AS shape, json_extract(raw, '$.payload.v') AS v "
+        for r in q(db, f"SELECT id, u, ts, book, json_extract(raw, '$.target.key') AS k, json_extract(raw, '$.payload.shape') AS shape, "
+                       f"json_extract(raw, '$.payload.v') AS v "
                        f"FROM events WHERE ws = ? AND kind = 'confirm' AND level = 'human' AND u IN ({','.join('?' * len(ch))})",
                        [ws, *ch]):
-            u = int(r["u"])
-            if u not in out or (r["ts"] or "") >= (out[u]["ts"] or ""):
-                out[u] = r
+            pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
+            vol = (book_of_prefix(pre, names) if names else None) or pre
+            key = (vol, int(r["u"]))
+            if key not in out or (r["ts"] or "") >= (out[key]["ts"] or ""):
+                out[key] = r
     return out
 
 
@@ -100,6 +108,24 @@ def ws_of(db, text_id: str) -> str:
     if q(db, "SELECT ws FROM workspaces WHERE ws = ?", [text_id]):
         return text_id
     return WS_ALIAS.get(text_id, text_id)
+
+
+def event_votes(db, ws: str, batches: list[str]) -> list[dict]:
+    """``--from-batch``：已在库的人裁事件（confirm、level=human、带 u、有 shape）当作「已落事件的票」，只核 book-text 补落字。"""
+    rows = q(db, f"SELECT id, book, u, ts, json_extract(payload, '$.shape') AS shape, json_extract(payload, '$.by') AS by_, target FROM events WHERE ws = ? "
+                 f"AND kind = 'confirm' AND level = 'human' AND batch IN ({','.join('?' * len(batches))})", [ws, *batches])
+    out = []
+    for r in rows:
+        if r["u"] is None or not r["shape"]:
+            continue
+        by = str(r.get("by_") or "")
+        if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
+            continue
+        key = str((json.loads(r["target"]) if isinstance(r["target"], str) else r["target"] or {}).get("key") or "")
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"],
+                    "choice": "char", "_from_event": True, "_no_event": True,
+                    "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
+    return out
 
 
 def iso(ms) -> str:
@@ -116,13 +142,25 @@ def latest_votes(rows: list[dict]) -> list[dict]:
     return list(last.values())
 
 
+def vote_payload(v: dict) -> dict:
+    from .feedback.web_votes import payload_of
+    return payload_of(v.get("choice") or "char", v.get("char") or "", v.get("alt") or "", v.get("unk") or "") or {}
+
+
+def same_ruling(prior: dict, v: dict) -> bool:
+    """库里人裁与这张票裁的是同一回事：给字的比字（shape），不给字的比 v。"""
+    if v.get("choice") in NOCHAR_CHOICES:
+        return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
+    return prior.get("shape") == v.get("char")
+
+
 def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None) -> str | None:
     """快道收不收这票：None＝收；否则是留给 collect 的理由。"""
-    if v.get("choice") not in FAST_CHOICES:
-        return f"档 {v.get('choice')}（快道只收给了字的票）"
-    if len(v.get("char") or "") != 1:
+    if v.get("choice") not in FAST_CHOICES + NOCHAR_CHOICES:
+        return f"档 {v.get('choice')}（快道不收）"
+    if v.get("choice") in FAST_CHOICES and len(v.get("char") or "") != 1:
         return "票上没有一个字"
-    if not is_member(str(v.get("voter") or "")):
+    if not is_member(str(v.get("voter") or "")) and str(v.get("voter") or "") not in OWNER_ANON:
         return "匿名票（cv 不按 u 钉 anon 人裁）"
     if not isinstance(v.get("u"), int):
         return "票没带 u"
@@ -138,7 +176,7 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return "条目已撤下（closed）"
     if item.get("u") is not None and int(item["u"]) != int(v["u"]):
         return f"票的 u {v['u']} 与条目 u {item['u']} 不一致"
-    if prior and (prior.get("ts") or "") >= iso(v["ts"]) and prior.get("shape") != v["char"]:
+    if prior and (prior.get("ts") or "") >= iso(v["ts"]) and not same_ruling(prior, v):
         return f"票早于已有人裁 {prior['id']}，让位"
     return None
 
@@ -203,15 +241,14 @@ def u_index(char: dict) -> dict[int, dict]:
 
 def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None) -> list[dict]:
     """``source_revs``：{册: 页表 rev}，换过图源的册事件要带 ``anchor.source_rev``（RevGate；u 是现行切分上的，取现行 rev）。"""
-    rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v["char"], v["ts"]) for v in votes],
+    rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v.get("char") or v.get("choice"), v["ts"]) for v in votes],
                                                    ensure_ascii=False).encode()).hexdigest()[:16]
     out = []
     for i, v in enumerate(votes, 1):
         page, col, slot, _ab = A_RE.match(v["a"]).groups()
-        from .feedback.web_votes import payload_of
-        p = {**payload_of(v.get("choice") or "char", v["char"]), "level": "human", "channel": "web_vote", "by": voter_by(v),
+        p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or voter_by(v),
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
-             "voters": {"anon": 0, "member": 1}, "note": v.get("note") or "", "request_id": rid,
+             "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
         if v.get("_overrides"):
             p["overrides"] = v["_overrides"]
@@ -253,7 +290,8 @@ def _guji(args: list[str], env=None) -> str:
 
 def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
-        ws: str | None = None) -> dict:
+        ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool = False,
+        skip_vols: set[str] | None = None) -> dict:
     from .feedback import web_inbox
     T: dict[str, float] = {}
     t0 = time.time()
@@ -265,8 +303,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
 
     db = _d1()
     ws = ws or ws_of(db, text_id)                # 中心库工作区：多数书＝书 ID；殿本是 siku-zongmu
-    rows, _ = web_inbox.fetch("cellreview", book=text_id)
-    votes = latest_votes(rows)
+    if from_batches:
+        rows = votes = event_votes(db, ws, from_batches)
+    else:
+        rows, _ = web_inbox.fetch("cellreview", book=text_id)
+        votes = latest_votes(rows)
     if items:
         votes = [v for v in votes if v.get("item") in items]
     tick("读票")
@@ -278,6 +319,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             v["_vol"] = None
     if vols:
         votes = [v for v in votes if v["_vol"] in vols]
+    if skip_vols:                                # 暂停的册（如全唐文 060 等解冻）：票原样留着，下次不跳了再落
+        votes = [v for v in votes if v["_vol"] not in skip_vols]
     ws_dir = root / "ws" / ws
     data = skeleton(ws, ws_dir, db)         # 只拉 books/ 与码位表（约 2 秒）：归一比字、推事件都要
     from .charnorm import codepoints_of, load_norm
@@ -290,14 +333,28 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             except BaseException:  # noqa: BLE001
                 _norm[vol] = lambda a_, b_: a_ == b_
         return _norm[vol](p_, q_)
-    cur = current_items(db, ws, {v["item"] for v in votes})
-    prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)})
+    cur = current_items(db, ws, {v["item"] for v in votes if not v.get("_from_event")})
+    for v in votes:                              # 旧票没带 u：用它投的条目的 u（条目已按账补过 u；票与条目一一对应）
+        it = cur.get(v.get("item")) if not v.get("_from_event") else None
+        if not isinstance(v.get("u"), int) and it and it.get("u") is not None:
+            v["u"], v["_u_from_item"] = int(it["u"]), True
+    prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
     slow_rows = []
     for v in votes:
-        pr = prior.get(v["u"]) if isinstance(v.get("u"), int) else None
-        landed_ev = bool(pr and v.get("choice") in FAST_CHOICES and pr.get("shape") == v.get("char") and (pr.get("ts") or "") >= iso(v["ts"]))
+        if v.get("_from_event"):
+            pr = prior.get((v["_vol"], int(v["u"]))) if v["_vol"] else None
+            if v["_vol"] is None:
+                slow["册名对不上工作区的册"] += 1
+            elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"]:
+                slow["有更晚的别的人裁"] += 1
+            else:
+                fast.append(v)
+            continue
+        pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None
+        landed_ev = bool(pr and v.get("choice") in FAST_CHOICES + NOCHAR_CHOICES and same_ruling(pr, v)
+                         and (pr.get("ts") or "") >= iso(v["ts"]))
         why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr)
         if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
             if why and not why.startswith("条目"):
@@ -310,7 +367,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             slow[why.split("（")[0] if why.startswith("档") else why] += 1
             slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why))
             continue
-        if pr and pr.get("shape") != v["char"]:
+        if pr and not same_ruling(pr, v):
             v["_overrides"] = pr["id"]
         fast.append(v)
     # book-text：按 u 找格
@@ -336,7 +393,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             continue
         tv = next((c.get("text_version") for c in idx.get("chapters", []) if str(c.get("file", "")).startswith(s)), None) \
             or idx.get("text_version") or "0"
-        if str(tv).split(".")[0] not in ("0", ""):
+        if str(tv).split(".")[0] not in ("0", "") and not allow_1x:
             slow[f"册已 {tv}（1.x 要人点头）"] += len(vs)
             continue
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
@@ -347,17 +404,29 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 slow["u 不在 book-text 现文本（等重放）"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), "u 不在 book-text 现文本"))
                 continue
-            if cell.get("fig") is not None:
+            if cell.get("fig") is not None and v.get("choice") != "figure":
                 slow["以图代字格"] += 1
                 continue
             v["_bt_a"] = cell["a"]
-            changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
+            ch = v.get("choice")
+            if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动
+                to = "□"
+                changed = cell.get("fig") is None and (cell.get("c") != "□" or any(cell.get(k) for k in ("lacuna", "guess", "guess_c", "zi")))
+                src = "图片格（land-web）"
+            elif ch in NOCHAR_CHOICES:           # 认不出／破损／确认无字：只写事件，文本等重放
+                to, changed, src = None, False, ""
+            else:
+                to, src = v["char"], "票（land-web）"
+                if v["char"] == "□":             # 人裁 □ 按阙文落（#1844）：文本已是阙文 □ 就不再改（免得每轮空升版）
+                    changed = cell.get("c") != "□" or not cell.get("lacuna")
+                else:
+                    changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
             if v.get("_no_event") and not changed:
                 skipped["已有同字人裁（已落）"] += 1
                 continue
             ready.append(v)
             if changed:
-                plan.setdefault(vol, []).append((cell["a"], cell.get("c") or "", v["char"], "票（land-web）"))
+                plan.setdefault(vol, []).append((cell["a"], cell.get("c") or "", to, src))
     tick("按 u 对格")
     res = {"book": text_id, "votes": len(rows), "latest": len(votes), "fast": len(ready),
            "events_new": sum(1 for v in ready if not v.get("_no_event")),
@@ -435,6 +504,11 @@ def add_parser(sub) -> None:
     p.add_argument("--apply", action="store_true", help="真写：推人裁事件、推 book-text dev（缺省只干跑出计划）")
     p.add_argument("--items", nargs="+", default=None, help="只落这些条目（pi_…）")
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
+    p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
+                   help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
+    p.add_argument("--allow-1x", action="store_true",
+                   help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）")
+    p.add_argument("--skip-vols", nargs="+", default=None, help="这些册不落（暂停／冻结的册；票留着）")
     p.add_argument("--ws", default=None, help="中心库工作区（缺省＝书 ID；殿本 96mid1ogzk 自动对 siku-zongmu）")
     p.add_argument("--reviewer", default=os.environ.get("GUJI_REVIEWER", "sheldon"))
     p.add_argument("--root", default=os.environ.get("GUJI_LAND_WEB_ROOT", str(Path.home() / "land-web")),
@@ -443,7 +517,8 @@ def add_parser(sub) -> None:
 
 def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
-              reviewer=a.reviewer, root=Path(a.root), ws=a.ws)
+              reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches, allow_1x=a.allow_1x,
+              skip_vols=set(a.skip_vols) if a.skip_vols else None)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
     for vol, xs in sorted((res.get("plan") or {}).items()):

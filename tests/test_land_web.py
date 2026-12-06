@@ -22,10 +22,13 @@ def test_classify():
     assert L.classify(_v(), "1", {"1"}, item, None) is None
     assert L.classify(_v(), "1", {"1"}, {**item, "state": "resolved"}, None) is None      # AI 等结案的照收（人裁高于 AI）
     assert "closed" in L.classify(_v(), "1", {"1"}, {**item, "state": "closed"}, None)
-    assert "匿名" in L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None)
+    assert "匿名" in L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None)
+    assert L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
+    (e,) = L.event_rows([_v(_vol="1", voter="010088dcf43c462b")], "b", "r", "t")
+    assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
     assert L.classify(_v(choice="cut"), "1", {"1"}, item, None) is None                  # 切分档带了字的也收（用户 12-05）
     assert "没有一个字" in L.classify(_v(choice="cut", char=""), "1", {"1"}, item, None)
-    assert L.classify(_v(choice="unrec", char=""), "1", {"1"}, item, None).startswith("档 unrec")
+    assert L.classify(_v(choice="unsure", char=""), "1", {"1"}, item, None).startswith("档 unsure")
     assert "身份账" in L.classify(_v(), "1", set(), item, None)
     assert "让位" in L.classify(_v(), "1", {"1"}, item, {"id": "e1", "ts": "2099-01-01T00:00:00Z", "shape": "地"})
     assert L.classify(_v(), "1", {"1"}, item, {"id": "e1", "ts": "2000-01-01T00:00:00Z", "shape": "地"}) is None
@@ -65,3 +68,48 @@ def test_event_rows_source_rev():
     assert e["target"]["anchor"] == {"u": 19, "source_rev": 2}
     (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t", {"1": None})
     assert e["target"]["anchor"] == {"u": 19}
+
+
+def test_human_by_u_keys_by_vol(monkeypatch):
+    """u 只在一册内唯一：别册同号的人裁不能当这一册的先例（12-05 修）。"""
+    rows = [{"id": "a", "u": 5, "ts": "2026-01-01T00:00:00Z", "book": "02", "k": "02:1:1:1", "shape": "甲", "v": "confirm"},
+            {"id": "b", "u": 5, "ts": "2026-02-01T00:00:00Z", "book": "85", "k": "85:4:3:19", "shape": "乙", "v": "confirm"}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    out = L.human_by_u(None, "ws", {5}, ["02", "85"])
+    assert out[("02", 5)]["id"] == "a" and out[("85", 5)]["id"] == "b"
+
+
+def test_event_votes(monkeypatch):
+    rows = [{"id": "e1", "book": "82", "u": 10641, "ts": "2026-12-03T04:17:10Z", "shape": "吕",
+             "target": '{"key": "82:65:8:7"}'},
+            {"id": "e2", "book": "82", "u": None, "ts": "2026-12-03T04:17:10Z", "shape": "吕", "target": "{}"},
+            {"id": "e3", "book": "82", "u": 7, "ts": "2026-12-03T04:17:10Z", "shape": "垂", "by_": "anon:SJ-ref2-1130",
+             "target": '{"key": "82:1:1:1"}'}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    (v,) = L.event_votes(None, "ws", ["b"])
+    assert (v["vol"], v["a"], v["u"], v["char"], v["_no_event"]) == ("82", "65:8:7", 10641, "吕", True)
+    assert L.iso(v["ts"]) == "2026-12-03T04:17:10Z"
+
+
+def test_nochar_choices():
+    """第三期：图片格／认不出／破损／确认无字只写事件（不要字）；payload 与 cellvotes 同口径。"""
+    item = {"ver": 3, "state": "open", "u": 19}
+    for ch in ("figure", "unrec", "damaged", "ai_confirm_none"):
+        assert L.classify(_v(choice=ch, char=""), "1", {"1"}, item, None) is None
+    assert L.classify(_v(choice="none", char=""), "1", {"1"}, item, None).startswith("档 none")
+    (e,) = L.event_rows([_v(_vol="1", choice="unrec", char="", unk="〓")], "b", "r", "t")
+    assert (e["payload"]["v"], e["payload"]["unk"]) == ("figure", "〓")
+    (e,) = L.event_rows([_v(_vol="1", choice="ai_confirm_none", char="")], "b", "r", "t")
+    assert e["payload"]["v"] == "nochar_ack"
+    assert L.same_ruling({"v": "figure", "shape": None}, _v(choice="figure", char=""))
+    assert not L.same_ruling({"v": "confirm", "shape": "天"}, _v(choice="figure", char=""))
+
+
+def test_vote_without_u_takes_item_u(monkeypatch):
+    """旧票没带 u：取所投条目的 u（条目按账补过 u）。"""
+    v = _v()
+    v.pop("u")
+    item = {"ver": 3, "state": "open", "u": 19}
+    assert L.classify(v, "1", {"1"}, item, None) == "票没带 u"
+    v["u"] = item["u"]
+    assert L.classify(v, "1", {"1"}, item, None) is None

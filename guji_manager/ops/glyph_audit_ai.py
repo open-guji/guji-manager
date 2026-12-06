@@ -144,7 +144,7 @@ def gate_check(ch: str, machine: str, ref: str, ruling: dict | None, book: str |
     from ..collect import carve_pairs_env, context_pairs, near_group_mates, release_gate, release_tier
     from ..charnorm import load_norm
     same = load_norm(book).same
-    pairs, groups = context_pairs(), near_group_mates()
+    pairs, groups = context_pairs(book), near_group_mates()
     why = release_gate(ch, machine or "", ref or "", ruling, pairs, same, carve_pairs_env(), groups)
     return why, release_tier(ch, machine or "", ref or "", pairs, same, groups)
 

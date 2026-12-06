@@ -242,14 +242,17 @@ def books_table(fb: Path) -> list[tuple[str, list[str]]]:
 
 def prefix_books(prefixes, table: list[tuple[str, list[str]]]) -> dict[str, str]:
     """事件格号里出现过的册段 → 现册名（GM2 12-05 审 #1878）。口径＝``jobs.book_check.resolve_name``：
-    ① 本身就是某册 yaml 的名字 → 就是它（**同数值的另一册也在时不并**：脉经 ``books/02.yaml`` 与 ``books/2.yaml`` 并存，
+    ⓪ 写在某册 yaml 的 ``aliases`` 里 → 那一册（与 cv 读事件换名一致：旧名册 yaml 还在也换）；
+    ① 本身就是某册 yaml 的名字 → 就是它（**同数值的另一册也在、又没写 aliases 时不并**：脉经 ``books/02.yaml`` 与 ``books/2.yaml`` 并存，
     02 的 11-18 人裁是旧跑次的格号，cv 也不把它读进 2）；② 写在某册 yaml 的 ``aliases`` 里 → 那一册（殿本 vol01→01、
     朱楓林集／脉经 01→1、北行 bxgb→1）；③ 纯数字、与恰好一册按数值相等 → 那一册；④ 都不是原样。没有 books 表原样。"""
     from .jobs.book_check import resolve_name
+    alias = {a: n for n, al in table for a in (al or [])}
     out = {}
     for v in prefixes:
         v = str(v)
-        name = resolve_name(v, table)[0] if table else None
+        # 写进某册 aliases 的旧名先认（同 cv 读事件换名：旧名册的 yaml 还留着也换，12-05 MJ 问脉经 02.yaml）
+        name = alias.get(v) or (resolve_name(v, table)[0] if table else None)
         out[v] = name or v
     return out
 
@@ -279,6 +282,41 @@ def book_of_prefix(v: str, books: list[str]) -> str:
         return v
     hit = [b for b in books if v in vol_aliases(b)]
     return hit[0] if len(hit) == 1 else v
+
+
+def old_name_gate(led: Ledger, res: dict, hum_ev: dict, old_names, same=None) -> int:
+    """``migrate-plan --old-name``：老册名下的人裁（切分是老跑次的，没锚框）只认「账上这格某一版的字＝人裁字」的；
+    别的（「各版同格」但账上无字、各版字都不同）移进清单、不配 u，留在老册名下（脉经 02→2，12-05 MJ/GM2）。返回移走几条。"""
+    same = same or (lambda a, b: a == b)
+    olds = tuple(f"{x}:" for x in old_names)
+    if not olds:
+        return 0
+    chars: dict = {}
+    for d in led.lines:
+        for c, ch in (d.get("chars") or {}).items():
+            chars.setdefault(c, set()).add(ch)
+    keep, n = [], 0
+    for x in res["human"]:
+        e = hum_ev.get(x["id"])
+        if e is None or not str(e.target.key).startswith(olds):
+            keep.append(x)
+            continue
+        p = e.payload or {}
+        mine = [c for c in (p.get("shape"), p.get("reading")) if c]
+        have = chars.get(x["cell"]) or set()
+        if mine and any(same(m, h) for m in mine for h in have):
+            keep.append(x)
+            continue
+        n += 1
+        why = "账上各版都没字" if not have else f"人裁「{'／'.join(mine) or '无字'}」，账上各版是「{'／'.join(sorted(have))}」"
+        res["清单"].append({"类别": "人裁", "键": x["cell"], "理由": f"老册名格号（{e.target.key}）对不上字，不配：{why}"})
+    res["human"] = keep
+    if n:
+        c = res["守恒"]["human"]
+        c["迁出"] -= n
+        c["没迁"] += n
+        res["人裁迁出方式"] = dict(Counter(x["how"] for x in keep))
+    return n
 
 
 def _copy(e, *, payload: dict | None = None, anchor_u: int | None = None, key: str | None = None):
@@ -376,7 +414,9 @@ def u_anchor_fill(book: str, copies, led, store) -> tuple[list[dict], list[dict]
         if page not in memo:
             sha = page_cells_sha(book, page, store)
             line = led.by_sha(page, sha) if sha else None
-            if line is None:
+            if not sha:       # 没产物戳＝本机没这页的包，不是账缺行：别误导去跑 uid sync（反馈清单 A 段附加，GM4 12-05）
+                memo[page] = (None, f"本机没有本页产物包（先 guji products pack fetch {book} --to <根>，或设 GUJI_PRODUCTS_DIR）")
+            elif line is None:
                 memo[page] = (None, "账里没有本页现行切分（先 guji uid sync）")
             else:
                 vs = _cells_versions(book, page, store)

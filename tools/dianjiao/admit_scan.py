@@ -2,7 +2,9 @@
 
 用法：python3 tools/dianjiao/admit_scan.py <feedback 根目录或 rulings 目录> [--list]
 读目录下所有 *.jsonl（每行一个事件，payload 里有 cell／char／machine／ref／conf／admit_ok）；每格取最新一条。
-不写任何东西。输出：书 → 条数、不过闸的条数、按原因分类。"""
+不写任何东西。输出：书 → 条数、不过闸的条数、按原因分类。
+人裁两个流都认（CV0 12-05，Book B1）：rulings 流里 level=human 的、events 流里 actor=user／level=human 的（按 target.key 认格，
+殿本 bc22 批即在 events 流）——格上有人裁就以人裁为准，这格的 AI 裁定不计。给 feedback 根目录才能扫到 events 流。"""
 import json
 import sys
 from collections import Counter, defaultdict
@@ -15,7 +17,7 @@ from guji_manager.collect import admit_gate  # noqa: E402
 def main(argv):
     root = Path(argv[1])
     show = "--list" in argv
-    last = {}
+    last, human = {}, set()
     for f in sorted(root.rglob("*.jsonl")):
         for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
@@ -23,6 +25,11 @@ def main(argv):
             except ValueError:
                 continue
             p = e.get("payload") or {}
+            t = e.get("target") or {}
+            if p.get("level") == "human" or e.get("actor") == "user":
+                k = p.get("cell") or t.get("key")
+                if k:
+                    human.add((e.get("book") or t.get("book") or k.split(":")[0], k))
             if p.get("group") != "O" and "admit_ok" not in p:
                 continue
             if p.get("level") == "human" or e.get("actor") == "user" or not p.get("cell"):
@@ -30,7 +37,7 @@ def main(argv):
             last[(e.get("book") or p["cell"].split(":")[0], p["cell"])] = (e.get("ts") or "", p)
     tot, bad = Counter(), defaultdict(Counter)
     for (book, cell), (_, p) in sorted(last.items()):
-        if not p.get("admit_ok") or not p.get("char"):
+        if (book, cell) in human or not p.get("admit_ok") or not p.get("char"):
             continue
         tot[book] += 1
         why = admit_gate(p["char"], p.get("machine") or "", p.get("ref") or "", p)
