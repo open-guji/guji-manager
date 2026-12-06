@@ -146,6 +146,14 @@ def cmd_glyph_db(args):
         rep = GS.run(args.books, thr=args.iou, report=args.report, rekey=args.rekey, book_text=args.book_text, log=print)
         print(json.dumps({k: rep[k] for k in ("stat", "rows", "report", "rekey")}, ensure_ascii=False))
         return
+    if args.action == "ncc-check":      # 重切后例图错位自查：库图 vs 现行包同格字块 NCC（ops/glyph_ncc.py，只读）
+        from .ops import glyph_ncc as GN
+        if not args.books:
+            raise SystemExit("ncc-check 要给 --books 册号（逗号分隔）")
+        rep = GN.run([b.strip() for b in args.books.split(",") if b.strip()], thr=args.ncc_thr, human_only=args.human_only,
+                     sample=args.sample, report=args.report, products=args.products, log=print)
+        print(json.dumps(rep, ensure_ascii=False))
+        return
     if args.action == "text-check":    # 库文一致：库里每个刻例的字对这一册文本
         from .ops import lib_text_check as LT
         if not args.books:
@@ -358,7 +366,7 @@ def add_parser(sub) -> None:
     p.add_argument("action",
                    choices=["stats", "export", "rebuild",
                             "import-font", "drop-edition", "repair", "selfcheck",
-                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", "stale", "rekey-list", *PIN_ACTIONS])
+                            "set-edition", "font-pack-push", "backfill", "backfill-audit", "text-check", "rebind-audit", "keep-human", "ai-audit", "mark-restored", "stale", "ncc-check", "rekey-list", *PIN_ACTIONS])
     p.add_argument("-w", "--workspace", default=None,
                    help="工作区仓根（含 books/、output/glyph.db）。同 v2 命令那个 -w：给了就覆盖"
                         "本次调用的 GUJI_WORKSPACE，不给就退回读环境变量。任务卡 #54 第13条：这个"
@@ -420,6 +428,9 @@ def add_parser(sub) -> None:
     p.add_argument("--report", default=None, help="backfill／backfill-audit 用：逐格报告写到这个 json；stale 用：过期清单 tsv（缺省 ./glyph-stale.tsv）")
     p.add_argument("--book-text", default=None, help="stale --rekey 用：book-text 检出（核目标格现行字；缺省按册配置找本机仓，没有就取 GitHub raw）")
     p.add_argument("--rekey", default=None, help="stale 用：另出只读 rekey 清单 tsv（建账框对现格 IoU 唯一对上的；对不上的写 <它>.unmatched.tsv）")
+    p.add_argument("--ncc-thr", type=float, default=0.9, help="ncc-check 用：库图与现格字块 NCC 低于它列入清单（缺省 0.9）")
+    p.add_argument("--human-only", action="store_true", help="ncc-check 用：只比人裁来路的刻例")
+    p.add_argument("--sample", type=int, default=None, help="ncc-check 用：每册固定种子抽 N 例（定期抽查，不全量）")
     p.add_argument("--iou", type=float, default=0.9, help="stale 用：入库时框与现框 IoU 低于它算图过期（缺省 0.9）")
     p.add_argument("--before", default=None, help="backfill-audit 用：前一轮（回库前的库跑的）产物根")
     p.add_argument("--after", default=None, help="backfill-audit 用：后一轮（回库后的库跑的）产物根")
