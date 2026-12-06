@@ -90,7 +90,7 @@ def _env():
     from guji_manager import cli_source
     from guji_manager._cv import sources as S
     from guji_manager.datastore import packs
-    from open_guji_cv.manager_api import crop_cell, to_tl_box
+    from guji_manager._cv import crop_cell, to_tl_box
     return cv2, np, cli_source, S, packs, crop_cell, to_tl_box
 
 
