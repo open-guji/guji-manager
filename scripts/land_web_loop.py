@@ -8,7 +8,9 @@ web_inbox 里有精校票（cellreview）的所有书，新书一有票就自动
 - 殿本、全唐文：现读 ai-team ``domain/<书>/写库锁.md``，锁着就这轮跳过；殿本另避 ZM :16–:21、:46–:51。
 - 全唐文：QTW 每小时 :45–:05 写库，这段跳过。
 - ``LAND_WEB_SKIP_VOLS``：册级暂停（``书ID:册,册;书ID:册``，如全唐文 060）。
-- 1.x 册不落（改已发布文本要用户点头，仍手动 ``--allow-1x``）。
+- 1.x 册缺省不落（改已发布文本要用户点头）；``LAND_WEB_ALLOW_1X``（格式同上）列的册带 ``--allow-1x <册…> --merge-1x``：
+  上一个 ``swap/<册>-1x`` PR 合了才推新的，过 local_check 就转正 squash 合进 dev（殿本 01、02、03、05：用户 12-05
+  「落，按小版本升」，Book 12-06 定 land-web 为这四册唯一通道，收单那边一直跳过）。
 单书失败（rev 撞车、网络）只记日志，下轮再来；不发站（同收单口径，每日 dev→main 后网站发布兜底）。
 
 省中心库读量（Book 12-06：不要高频整读中心库）：每轮只读一次游标（各书收件箱最大票号 ``cursors``）；
@@ -92,8 +94,9 @@ def gate(book: str, now: dt.datetime | None = None) -> str:
     return ""
 
 
-def one(book: str, skips: list[str], timeout: int) -> dict:
-    cmd = ["guji", "land-web", book, "--apply"] + (["--skip-vols", *skips] if skips else [])
+def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = None) -> dict:
+    cmd = ["guji", "land-web", book, "--apply"] + (["--skip-vols", *skips] if skips else []) \
+        + (["--allow-1x", *allow_1x, "--merge-1x"] if allow_1x else [])
     t0 = time.time()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -105,7 +108,8 @@ def one(book: str, skips: list[str], timeout: int) -> dict:
     try:
         d = json.JSONDecoder().raw_decode(out[i:])[0] if i >= 0 else {}
         res.update(fast=d.get("fast"), events=d.get("events", d.get("events_new")),
-                   text={k: v.get("status") for k, v in (d.get("book_text") or {}).items()})
+                   text={k: v.get("status") for k, v in (d.get("book_text") or {}).items()},
+                   prs={k: v["pr"] for k, v in (d.get("book_text") or {}).items() if v.get("pr")} or None)
     except ValueError:
         pass
     if p.returncode:
@@ -129,6 +133,7 @@ def main(argv=None) -> int:
     state = load_state(sp)
     full_hours = float(os.environ.get("LAND_WEB_FULL_HOURS") or 6)
     skips = skip_vols(os.environ.get("LAND_WEB_SKIP_VOLS", ""))
+    allow_1x = skip_vols(os.environ.get("LAND_WEB_ALLOW_1X", ""))
     end = time.time() + a.minutes * 60
     rnd = 0
     while True:
@@ -142,7 +147,7 @@ def main(argv=None) -> int:
             if why:
                 print(f"[land-web 第{rnd}轮] {b} 跳过：{why}", flush=True)
                 continue
-            r = one(b, skips.get(b, []), a.timeout)
+            r = one(b, skips.get(b, []), a.timeout, allow_1x.get(b))
             print(f"[land-web 第{rnd}轮 {dt.datetime.now(dt.timezone.utc):%H:%MZ}] " + json.dumps(r, ensure_ascii=False), flush=True)
             if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
                 state[b] = {"seq": cur[b], "full": now.isoformat()}

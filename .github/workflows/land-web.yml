@@ -2,7 +2,7 @@ name: land-web
 # 网站待审票快道定时轮（GM4 12-05；用户定：云端每 10 分钟一轮、覆盖所有书含将来新书、做成 Action）。
 # 每次跑一轮：中心库收件箱里有精校票的每本书 `guji land-web <书> --apply`（会员改字票 → 只带 u 锚的人裁事件 → book-text dev）。
 # 省读量（Book 12-06）：每轮只读一次各书最大票号，没变的书整本跳过（状态经 actions/cache 接力，6 小时照跑一次）。
-# 闸：殿本读 ai-team 写库锁、避 ZM :16–:21/:46–:51；全唐文避 QTW :45–:05（这轮跳过、下轮再来）；1.x 册不落；不发站。
+# 闸：殿本读 ai-team 写库锁、避 ZM :16–:21/:46–:51；全唐文避 QTW :45–:05（这轮跳过、下轮再来）；1.x 册只落 LAND_WEB_ALLOW_1X 列的；不发站。
 # 节拍：本仓 GitHub schedule 实测晚数小时（test.yml 13:17Z 的 cron 常到 21:17Z 才跑），所以每轮跑完等到距开跑约 10 分钟、
 # 再派下一轮（接力）；cron 只当断链后的兜底。停：Actions 页面 Disable workflow（接力派不出去即停）。
 on:
@@ -20,6 +20,9 @@ env:
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
   LAND_WEB_SKIP_VOLS: "995ejelvk0:060"
+  # 1.x 册也落（改已发布文本，用户 12-05「落，按小版本升」）：开 swap/<册>-1x PR、过 local_check 自合进 dev；
+  # 殿本这四册只走 land-web（Book 12-06，收单 GUJI_COLLECT_SKIP_VOLS 一直跳过）。格式同上
+  LAND_WEB_ALLOW_1X: "96mid1ogzk:01,02,03,05"
 
 # 同一时间只跑一轮（上轮没完，新一轮排队；排队的只留最新一个）
 concurrency:

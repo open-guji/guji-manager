@@ -122,3 +122,24 @@ def test_vote_without_u_takes_item_u(monkeypatch):
     assert L.classify(v, "1", {"1"}, item, None) == "票没带 u"
     v["u"] = item["u"]
     assert L.classify(v, "1", {"1"}, item, None) is None
+
+
+def test_one_x_allowed_and_merge(monkeypatch):
+    import subprocess
+    assert L.one_x_allowed(True, "01") and not L.one_x_allowed(False, "01")
+    assert L.one_x_allowed({"01", "05"}, "05") and not L.one_x_allowed({"01"}, "02")
+    calls = []
+
+    def gh(args):
+        calls.append(args)
+        out = "swap/01-1x" if args[-2:] == ["--jq", ".head.ref"] else ""
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    monkeypatch.setattr(L, "_gh", gh)
+    assert L.merge_1x_pr("https://github.com/open-guji/book-text/pull/77") == (True, "")
+    assert calls[0][:2] == ["pr", "ready"] and "pulls/77/merge" in calls[1][3]
+    assert calls[-1][-1].endswith("git/refs/heads/swap/01-1x")              # 合完删分支
+    assert L.merge_1x_pr("坏地址")[0] is False
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 1, "", "422 draft"))
+    ok, why = L.merge_1x_pr("https://github.com/open-guji/book-text/pull/78")
+    assert not ok and "转正失败" in why
