@@ -26,7 +26,7 @@
 | `list[].c` | 字（单字） |
 | `list[].p` | 校准概率，**只在第三步收尾 `p_src` 非空的格才有**（形近组方法，现在只有殿本宫官），原样抄；其余写 null，只按名次显示 |
 | `list[].fam` | 异体族键：并进来的字写它所属的头名字，其余写自己；同族字排在一起时看这个 |
-| `list[].src` | 各来源原始分：`a` 库相似度（3a）、`c` 图像余弦（3c）、`b` 形近组方法分（`{方法: 分}`）、`ctx` 填空 logp（4b）、`ref`＝1 参校本字 |
+| `list[].src` | 各来源原始分：`a` 库相似度（3a）、`c` 图像余弦（3c）、`b` 形近组方法分（`{方法: 分}`）、`ctx` 填空 logp（4b）、`glyph_ocr` 单字识别 `{rank, s}`（cv 3f，只供参考）、`ref`＝1 参校本字 |
 | `p_other` | 「都不对」的概率；现在恒 null（不从 `p_map` 推，也不另算 1−Σp） |
 | `p_map` | 图像毛病的概率，键 cut／border／residue／stain…（第三步收尾 `p_map`），有才写，原样抄 |
 
@@ -62,6 +62,9 @@ def _src_of(fc: dict | None, rk: list | None, ref: bool) -> dict:
     b = {k: _num(v) for k, v in (ev.get("b") or {}).items() if isinstance(v, (int, float))}
     if b:
         src["b"] = b
+    g = ev.get("glyph_ocr")
+    if isinstance(g, dict) and g.get("rank") is not None:   # 单字识别（cv 3f glyph_ocr）名次与把握，只供人参考，不进放行闸
+        src["glyph_ocr"] = {"rank": g.get("rank"), "s": _num(g.get("s"))}
     if rk is not None and len(rk) > 3 and rk[3] is not None:
         src["ctx"] = _num(rk[3], 3)
     if ref:
