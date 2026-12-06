@@ -2,7 +2,8 @@ name: land-web
 # 网站待审票快道定时轮（GM4 12-05；用户定：云端每 10 分钟一轮、覆盖所有书含将来新书、做成 Action）。
 # 每次跑一轮：中心库收件箱里有精校票的每本书 `guji land-web <书> --apply`（会员改字票 → 只带 u 锚的人裁事件 → book-text dev）。
 # 闸：殿本读 ai-team 写库锁、避 ZM :16–:21/:46–:51；全唐文避 QTW :45–:05（这轮跳过、下轮再来）；1.x 册不落；不发站。
-# 停：Actions 页面 Disable workflow。
+# 节拍：本仓 GitHub schedule 实测晚数小时（test.yml 13:17Z 的 cron 常到 21:17Z 才跑），所以每轮跑完等到距开跑约 10 分钟、
+# 再派下一轮（接力）；cron 只当断链后的兜底。停：Actions 页面 Disable workflow（接力派不出去即停）。
 on:
   schedule:
     - cron: "*/10 * * * *"
@@ -29,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: 记开跑时间（接力按它算 10 分钟）
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           path: guji-manager
@@ -61,3 +64,13 @@ jobs:
           args=(--once)
           [ -n "$BOOKS" ] && args+=(--books "$BOOKS")
           python guji-manager/scripts/land_web_loop.py "${args[@]}"
+      - name: 接力（约 10 分钟后下一轮）
+        if: ${{ !cancelled() && inputs.books == '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+        run: |
+          # 下一轮排在本轮开跑后约 10 分钟（并发组保证同一时间只一轮；排队的只留一个）
+          left=$(( ${T0:-$(date +%s)} + 570 - $(date +%s) ))
+          echo "下一轮再等 ${left} 秒"
+          [ "$left" -gt 0 ] && sleep "$left"
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/land-web.yml/dispatches" -f ref="${{ github.ref_name }}"

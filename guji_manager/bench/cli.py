@@ -809,6 +809,8 @@ def _base_note(cmp: dict | None) -> str:
         s += f" 差={dl:.1%}"
     if cmp.get("gold_changed") is None:
         s += " 金标核不了"
+    if cmp.get("score_rev"):
+        s += f" 计分口径 score_rev {cmp['score_rev'][0]}→{cmp['score_rev'][1]}（口径变化，不可与基线直比）"
     return s
 
 
@@ -827,7 +829,7 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
         L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 上游 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|---|"]
         for r in sel:
             L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {r.get('src') or '—'} | {_base_note(r['cmp']).strip()} | "
-                     f"{str(r['reason']).replace('|', '／')[:200]} | {JOBLAYER_CLS if r.get('joblayer') else DRIFT_CLS if r.get('drift') else ('金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else '')} |")
+                     f"{str(r['reason']).replace('|', '／')[:200]} | {JOBLAYER_CLS if r.get('joblayer') else DRIFT_CLS if r.get('drift') else ('口径变化' if r['cmp'] and r['cmp'].get('score_rev') else '金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else '')} |")
         L.append("")
     moved = [r for r in rows if r["cls"] == BL.OK and r["cmp"] and r["cmp"].get("value_changed")]
     if moved:
