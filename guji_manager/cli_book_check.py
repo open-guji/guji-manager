@@ -1,0 +1,121 @@
+# -*- coding: utf-8 -*-
+"""guji start book-check：开书体检单写完当天，核对「三处一起补」有没有补（GM1 12-06）。
+
+起因：二十四史 24 部里 7 部只有体检单，``经验/开书经验.md`` 还是空模板、``开书进度.yaml`` 的 ``vols`` 为 null。
+模板见 doc/1-新书启动/体检单模板.md。只读，不改仓里任何文件。
+退出码：0 无缺项（或还没有体检单）；1 有缺项。
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+#: 体检单模板六节：(章名关键词, 提示)。第七节「补三处」不在体检单里，由下面的检查覆盖。
+SECTIONS = (
+    ("原图", "一、原图与页表"),
+    (("参校本", "整理本"), "二、参校本与页表对位（没有整理本要明写「无整理本」）"),
+    ("页型", "三、页型与版式"),
+    ("书影", "四、国内书影"),
+    ("先行册", "五、先行册建议与首跑"),
+    ("待测", "六、待测与目标"),
+)
+
+
+def find_checkups(ws: Path) -> list[Path]:
+    out: list[Path] = []
+    for pat in ("体检单*.md", "*体检单*.md", "经验/*体检单*.md", "体检/*.md", "doc/*体检单*.md"):
+        out += [p for p in ws.glob(pat) if p.is_file()]
+    return sorted(set(out))
+
+
+def experience_is_template(text: str) -> bool:
+    """开书经验里只有标题、引言和各小步空标题＝没写。"""
+    body = [ln.strip() for ln in text.splitlines()]
+    body = [ln for ln in body if ln and not ln.startswith("#") and not ln.startswith(">")]
+    return not body
+
+
+def _split_sections(text: str) -> dict[str, str]:
+    parts = re.split(r"(?m)^#{1,3}\s+(.+)$", text)
+    return {parts[i].strip(): parts[i + 1].strip() for i in range(1, len(parts) - 1, 2)}
+
+
+def check_checkup(path: Path) -> list[str]:
+    secs = _split_sections(path.read_text(encoding="utf-8"))
+    miss: list[str] = []
+    for key, label in SECTIONS:
+        keys = (key,) if isinstance(key, str) else key
+        hits = [h for h in secs if any(k in h for k in keys)]
+        if not hits:
+            miss.append(f"{path.name}：缺「{label}」一节")
+        elif not any(secs[h] for h in hits):
+            miss.append(f"{path.name}：「{label}」是空的（没数就写「待测（要先行册试跑）」，别留空）")
+    return miss
+
+
+def run_check(ws: Path) -> tuple[list[str], list[str]]:
+    """返回 (缺项, 提示)。"""
+    missing: list[str] = []
+    notes: list[str] = []
+    prog_p = ws / "开书进度.yaml"
+    exp_p = ws / "经验" / "开书经验.md"
+    checkups = find_checkups(ws)
+    prog = {}
+    if prog_p.exists():
+        prog = yaml.safe_load(prog_p.read_text(encoding="utf-8")) or {}
+    else:
+        missing.append("没有 开书进度.yaml（guji start new 生成）")
+    if not checkups:
+        notes.append("还没有体检单（1a–1e 做完要写；模板 doc/1-新书启动/体检单模板.md）；下面三处先按已有内容核")
+    for c in checkups:
+        missing += check_checkup(c)
+    vols = prog.get("vols") or {}
+    if prog and (not vols or vols.get("total") in (None, "") or not vols.get("registered")):
+        (missing if checkups else notes).append("开书进度.yaml 的 vols 没填（total／registered／pages）")
+    if not exp_p.exists():
+        missing.append("没有 经验/开书经验.md")
+    elif experience_is_template(exp_p.read_text(encoding="utf-8")):
+        (missing if checkups else notes).append("经验/开书经验.md 仍是空模板（只写本书差异的数字）")
+    if prog:
+        wsrepo = str(prog.get("ws_repo") or "")
+        if not wsrepo or "待填" in wsrepo:
+            missing.append("开书进度.yaml 的 ws_repo 没填")
+        else:
+            try:
+                from .jobs import spec as SP
+                bid = str(prog.get("book_id") or "")
+                if bid and bid not in SP.WS_REPOS:
+                    notes.append(f"{bid} 不在 jobs/spec.py WS_REPOS：job submit 会自动找仓，bench 等路径仍要登记一行")
+            except Exception:       # 只测本包或 spec 不可导入时不拦
+                pass
+    return missing, notes
+
+
+def cmd_book_check(args) -> int:
+    ws = Path(args.workspace or ".").expanduser().resolve()
+    missing, notes = run_check(ws)
+    print(f"书仓 {ws}")
+    for n in notes:
+        print(f"  · {n}")
+    for m in missing:
+        print(f"  ✗ {m}")
+    if missing:
+        print(f"缺 {len(missing)} 项。体检单写完当天，开书经验、vols、任务库登记三处一起补。")
+        return 1
+    print("体检单与三处记录无缺项。")
+    return 0
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("book-check", help="[v2] 开书体检单自检：体检单各节、开书经验、vols、ws_repo 有没有缺项（只读）")
+    p.add_argument("-w", "--workspace", default=None, help="书仓目录（缺省当前目录）")
+
+
+def _cmd(args) -> None:
+    sys.exit(cmd_book_check(args))
+
+
+COMMANDS = {"book-check": (add_parser, _cmd)}
