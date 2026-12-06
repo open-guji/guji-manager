@@ -100,6 +100,11 @@ AI 文意与前两项合起来才有两票。
 
 AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=confirm`、`v=nochar_ack`、`level=ai`、`channel=llm`、`basis=ai_nochar`、批次名带 `nochar`，不进网站待审。它不是放行字，不写 □、不进排除名单、不算放行数与覆盖率；复核每波每书抽 ≥30 格看图 0 错，错则回退，用 `ruling_void --kind confirm --batch <批>-nochar` 批量撤。细则见 [接口定义](接口定义.md) ai_notes「判无字」。
 
+## 13. 前后字搭配硬检查与 M 档（GM3 12-06，Book 派单）
+
+- **搭配硬检查**（`tools/dianjiao/collocation_guard.py`，词例表 `collocation/千干.tsv`）：`release_gate` 在所有档位之前，若有前后文（`ctx=` 参数，或裁定里的 `ctx.left／right`）就查干支（癸己不存在、甲巳不配、辰＿午是地支序列）、千干词例（若干、干戈、千里、三千）、日曰（今日、子曰）。**只拦不放**：矛盾就转网站待审，没矛盾不代表放行。词例表要加词，直接加一行，不必改代码。
+- **M 档「文意多数」**（混用字组 v3 第 10.2 节）并入 `release_gate`：裁定带 `release="majority"` 时走 `majority_gate`，不看把握高低，条件＝授权组（现只有 jys）、≥3 次独立判断、≥2/3 且独占第一、搭配不矛盾。通过只表示可以写多数票事件（`admit_ok=false`、`low_conf=true`），**不是放行**，不进放行数与覆盖率。写入器 `python -m guji_manager.feedback.majority` 的 `plan` 现在也过这个闸（输入行带 `ctx` 才查搭配）。
+
 ## 14. 干净环境基线脚本（GM3 12-06）
 
 `python tools/dianjiao/release_baseline.py --dataset <open-guji-dataset 根> --ai-table <千干395格-词例核对与需复看.tsv> [--rules v1203b,v1204] [--md 输出.md]`：读 dataset `char-groups/gold/qiangan`（#383）与 `decide-bench/ref-gap`（#384），按规则版本输出放行数、放对、放错、覆盖率（主指标＝放错为 0 前提下的覆盖率）、搭配硬检查再拦几格、错格清单。规则每改一次就跑一遍，输出追加进 ai-team 基线记录。ref_gap 一节是「库首位＋阈值」试案对照，不是现行规则；偏难，别当总体错率。

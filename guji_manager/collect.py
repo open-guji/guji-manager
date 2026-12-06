@@ -412,6 +412,8 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
+    if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
+        return majority_gate(ch, r, ctx)
     if ctx is None and isinstance(r.get("ctx"), dict):
         ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
     if ctx is not None:
@@ -445,6 +447,37 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if not ref:
         return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap）"
     return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
+
+
+def majority_gate(ch: str, r: dict, ctx: tuple[str, str] | None = None) -> str | None:
+    """「文意多数」档（M 档，混用字组规则 v3 第 10.2 节，用户 12-04 批；GM3 12-06 并入 release_gate）：返回不能入档的原因，可入档返回 None。
+
+    入档条件：①``r["group"]`` 是授权多数票的组（``feedback.majority.GROUPS``，现只有 jys 己已巳）且 ``ch`` 在组内；
+    ②``r["votes"]``（{字: 票数}，逐码位不折叠）合计 ≥3 次独立判断（可用 ``n_trials`` 补空票数），``ch`` 独占第一且 ≥2/3；
+    ③前后字搭配硬检查不矛盾（只拦）。M 档**不是放行**：事件 ``admit_ok=false``、``low_conf=true``，不进 A 档放行数、覆盖率、金标；
+    人裁、已有 AI 钉的格不盖由写入器（``feedback.majority.plan``）管。"""
+    from .feedback.majority import GROUPS, MIN_FRAC, MIN_TRIALS
+    g = r.get("group")
+    if g not in GROUPS:
+        return f"组 {g!r} 没有多数票授权（只有 {list(GROUPS)}）"
+    if ch not in GROUPS[g]:
+        return f"多数字「{ch}」不在组 {g}（{GROUPS[g]}）内"
+    votes = r.get("votes") or {}
+    n = max(int(r.get("n_trials") or 0), sum(int(v) for v in votes.values()))
+    if n < MIN_TRIALS:
+        return f"独立判断只有 {n} 次，不足 {MIN_TRIALS}"
+    k = int(votes.get(ch) or 0)
+    if any(int(v) >= k for c, v in votes.items() if c != ch):
+        return f"「{ch}」{k}/{n} 票不是独占第一"
+    if k / n < MIN_FRAC - 1e-9:
+        return f"「{ch}」{k}/{n} 不到 2/3"
+    if ctx is None and isinstance(r.get("ctx"), dict):
+        ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
+    if ctx is not None:
+        why = collocation_conflict(ch, ctx[0], ctx[1])
+        if why:
+            return f"与前后字搭配矛盾：{why}，留人审"
+    return None
 
 
 def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None) -> str | None:
