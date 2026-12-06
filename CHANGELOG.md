@@ -6,7 +6,7 @@
 
 - PATCH：collect-all 的 CV_TAG 升到 v0.10.34（试跑史記/朱楓林集/脉经干净；7 步指纹变更，出过 v0.1 的册显示过期属正常，不重跑）。
 
-## [0.7.100] - 测试中
+## [0.7.100] - 2026-12-06
 
 - PATCH（12-06，GM2，Book 统一目标 cv v0.10.34＋manager v0.7.100）：recompute／collect-all／land-web 三个 workflow 的 CV_TAG 升到 v0.10.34。
 - PATCH（12-06，CV4）：终审 `final_review` 读册 yaml 的 `ruling_glyph_min_score／margin`，册里两键都没写时补通用缺省 0.98／0.02（A23 11-05 三书标定，错放殿本 1.0%、史記 0.2%、全唐文 0.19%）。**没写 `ruling_glyph_min_*` 的册终审由旧口径（前五且 ≥0.95）改为 0.98/0.02，会比以前少放行、多留人审**；写了的册（殿本 0.98、全唐文 0.95）不变。
