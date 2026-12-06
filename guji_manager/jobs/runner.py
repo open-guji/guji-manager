@@ -1223,6 +1223,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     _remember_loaded_manager()
     rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
+    warned_pre = None
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
     db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
@@ -1255,7 +1256,16 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     else:
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
-                bad = _preflight() or _ml_env_gate(say) or _disk_gate(say)
+                skip_books = None
+                pre = _preflight()                  # 读不了缺省书私仓：只不领那部书的单，别的书照领（12-06 w2-2/4/15 空转 11 小时）
+                if pre:
+                    skip_books = pre[0]
+                    if pre[1] != warned_pre:
+                        say(f"不领 {','.join(skip_books)} 的单：{pre[1]}；其余书的单照领")
+                        warned_pre = pre[1]
+                else:
+                    warned_pre = None
+                bad = _ml_env_gate(say) or _disk_gate(say)
                 if bad:
                     # 本会话缺东西（多半是没挂 guji-workspace 私仓）：不领单，免得把每条单的重试次数在几秒内耗光
                     if bad != warned:
@@ -1273,7 +1283,8 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
                     shown_caps = _ml_caps
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
-                         seen={"session": session, "done": done}, reap_too=d1 and slow_tick)
+                         seen={"session": session, "done": done, "note": pre[1] if pre else ""},
+                         reap_too=d1 and slow_tick, skip_books=skip_books)
                 if got is None:
                     _maybe_uid_audit(say)
                     _maybe_uid_checku(say)
@@ -1818,11 +1829,12 @@ def _disk_gate(say=print) -> str | None:
             f"（已清 job 目录和缓存，仍不够），不领单；每轮重查，请扩盘或清盘")
 
 
-def _preflight() -> str | None:
-    """执行方领单前自检，返回缺什么（None 是都齐）。通过后 10 分钟内不再查。
+def _preflight() -> tuple[list[str], str] | None:
+    """执行方领单前自检：返回 (读不了的书 ID 列表, 说明)，None 是都齐。通过后 10 分钟内不再查。
 
-    工作区仓是私仓，会话没挂（add_repo）时 git 要账号，每条单都会在准备阶段失败。
-    已克隆过的（~/<仓名> 在）不查。
+    缺省书（四库总目）的工作区仓是私仓，会话没挂（add_repo）时 git 要账号，那部书的单会在准备阶段失败。
+    只把那部书的单挡在领单之外（`claim(skip_books=…)`），别的书（全唐文、脉经等公开仓）照领；
+    以前这里整机不领单，w2-2/4/15 因此空转 11 小时（2026-12-06 MJ 报）。已克隆过的（~/<仓名> 在）不查。
     挂上之后不用重启执行方，下一轮轮询自动开始领单。
     """
     global _preflight_ok_at
@@ -1840,7 +1852,7 @@ def _preflight() -> str | None:
         if not r.returncode:
             _preflight_ok_at = time.time()
             return None
-    return err or f"本会话读不了 {WORKSPACE_REPO.split('github.com/')[-1]} 私仓（请在会话里 add_repo）"
+    return [SP.book_id({})], err or f"本会话读不了 {WORKSPACE_REPO.split('github.com/')[-1]} 私仓（请在会话里 add_repo）"
 
 
 # 文意 L2/L3 要的重依赖和 SIKU-BERT 权重（pyproject 的 torch／llm extra）。缺了管线不报错、只会让 ctx_l2／ctx_llm 全部弃权

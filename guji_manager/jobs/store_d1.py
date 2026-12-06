@@ -210,6 +210,7 @@ WHERE j.status = 'queued'
        AND coalesce(r.book_id, '') = coalesce(j.book_id, '')))
   AND (?3 IS NULL OR j.kind IN (SELECT value FROM json_each(?3)))
   AND (?4 IS NULL OR j.id = ?4)
+  AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
 ORDER BY j.priority,
@@ -219,10 +220,12 @@ ORDER BY j.priority,
 LIMIT 1""".format(now=NOW)
 
 
-def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min) -> list[tuple[str, list]]:
+def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None) -> list[tuple[str, list]]:
     from .spec import version_n
     from .. import __version__
-    pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__)]
+    from .spec import book_id
+    pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__),
+                 json.dumps(skip_books) if skip_books else None, book_id({}) or ""]
     return [
         (f"UPDATE job SET status = 'running', attempts = attempts + 1, started_at = coalesce(started_at, {NOW}),"
          f" stage = 'claimed', progress = NULL, error = NULL, run_after = NULL, updated_at = {NOW}, mark = ?1"
@@ -238,7 +241,7 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min) -> list[t
 
 
 def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=None,
-          seen: dict | None = None, reap_too: bool = False) -> tuple[dict, dict] | None:
+          seen: dict | None = None, reap_too: bool = False, skip_books: list[str] | None = None) -> tuple[dict, dict] | None:
     """领一条可跑的单，返回 (job, attempt)；没有就 None。
 
     ``seen`` 给了就在同一批里报到（领到记 busy＋单号，没领到记 idle），``reap_too`` 先顺手收回过期领单——
@@ -247,7 +250,7 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
     t = _tag()
     stmts = _reap_stmts(_tag(), LOST_FREE) if reap_too else []
     off = len(stmts)
-    stmts += _claim_stmts(t, worker, session, affinity, kinds, only, LEASE_MIN)
+    stmts += _claim_stmts(t, worker, session, affinity, kinds, only, LEASE_MIN, skip_books)
     if seen is not None:
         stmts.append(_seen_stmt(worker, mark=t, **{"state": "idle", **{k: v for k, v in seen.items()
                                                                        if k != "job_id"}}))
