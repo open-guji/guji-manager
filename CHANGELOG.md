@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-05，CV3，Sheldon 要把回放脚本收进 eval）：新增 `guji groups replay --prod --rulings --pairs --out`（`eval/group_replay.py`）：人裁表 × 一轮产物，逐对列 3a 对分类器倾向与人裁字是否一致、反例、全册倾向≠终字的盲区格；只读，不跑管线，不改任何产物与指纹。
 - PATCH（12-06，GM2）：bench 对基线比较认计分口径换代：`compare` 新增 `score_rev`（基线与本次 `score_rev` 不同时给 (旧, 新)），护栏总表「基线」列注「口径变化，不可与基线直比」、原因类标「口径变化」，不再只看数值差（cut-gate 朱楓林集 cv #2566 口径换代 1→0.2 被当回退的教训）。
 - PATCH（12-05，GM2）：自动重算加试点范围与触发类开关：`GUJI_RECOMPUTE_VOLS`（如 `995ejelvk0:001-060`，范围外的册不出单、游标照走）、`GUJI_RECOMPUTE_KINDS`（空＝钉子／钉状态／册 yaml，`all`＝连人裁、AI 裁定）；新 workflow `recompute.yml`（workflow_dispatch，level A／B，由云端定时任务每 30 分触发；只用已有密钥）。
 - PATCH（12-05，GM2）：`dian_trace` 兜住手写 notes 的脏数据——evidence 里的裸字符串当网址收（非网址跳过）、trace 里的非字典元素跳过，不再 `AttributeError: 'str' object has no attribute 'get'`（脉经第 2 册 `guji land` 出待审单崩溃）。
