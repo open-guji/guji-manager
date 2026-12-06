@@ -151,6 +151,30 @@ def _item_us(a, doc: dict) -> dict[str, int] | None:
     return us or None
 
 
+def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | None:
+    """手挂的卡补 `alt`（相似字候选；网站读 alt、不读 cands，GM4 12-06）：取本机产物包里这一格 3a（glyph_match）的候选。
+
+    没有产物包／没有这一格返回 None（调用方提示先 `guji products pack fetch <册>`）。只排 3a 候选，不现算字块图相似度
+    （那是 land 的 audit alt 的活；land 会按图重算并盖掉）。"""
+    try:
+        page = int(P.norm_cell(cell).split(":")[0])
+        p = Path(ws) / "products" / book / "glyph_match" / f"p{page:04d}.json"
+        if not p.is_file():
+            return None
+        cid = f"{book}:{P.norm_cell(cell)}"
+        for col in json.loads(p.read_text(encoding="utf-8"))["glyph_match"]["columns"]:
+            for ch in col["chars"]:
+                if ch.get("id") == cid:
+                    cand = ch.get("candidates") or []
+                    if not cand:
+                        return None
+                    top = cand[0][0]
+                    return [{"c": c, "s": s, "p": "" if i == 0 else top, "src": "near"} for i, (c, s) in enumerate(cand[:k])]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
 def _add_us(a) -> dict[str, int]:
     """`pending add`：只按**这几格**查现行身份账盖 u（GM2 12-04，CV0 转总管：一页的 UidMissing 不拖住整册）。
 
@@ -312,9 +336,20 @@ def cmd_pending(a) -> int:
             doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck"} if a.recheck else {})}
             us = _add_us(a)
             was_out = {r["id"] for r in store.by_state("withdrawn")}
-            done = [store.add(r, doc, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
-                              reopen=True)
-                    for r in a.refs]
+            done = []
+            no_alt = []
+            for r in a.refs:
+                d = dict(doc)
+                alt = _alt_from_products(ws, a.book, r) if getattr(a, "book", None) and ws else None
+                if alt:
+                    d["alt"] = alt
+                else:
+                    no_alt.append(r)
+                done.append(store.add(r, d, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
+                                      reopen=True))
+            if no_alt:
+                print(f"⚠ {' '.join(no_alt[:5])}{' …' if len(no_alt) > 5 else ''} 没出 alt（本机没有 products/{a.book}/glyph_match 这页）：卡上只有现字，"
+                      f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
             for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开
                 if r["id"] in was_out:
                     print(f"ℹ {r['cell']} 原有已撤条目 {r['id']}，已重开（沿用旧 id）")

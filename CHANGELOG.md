@@ -2,6 +2,10 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [未发版]
+
+- PATCH（12-06，GM4）：①`guji close-check` 缺 `--pages` 且本机没有书影缓存时，改按 `products/<册>/glyph_match` 列页，仍为 0 页就报错退出（原先显示「0 页」、全部项空过）；②`guji export` 遇「产物切分不是账上现行那份」时打印 uid sync 的完整步骤（先 `--local --no-push` 演练、再入账推库、写库前读写库锁）；③`guji db push/sync` 写前读 ai-team 写库锁（全唐文/殿本，复用 scripts/vol_gate.py）：缺省只提醒，`GUJI_LOCK_ENFORCE=1` 硬拦，锁里「谁：」等于 GUJI_ACTOR 的持锁人放行，`GUJI_LOCK_SKIP=1` 跳过；④`guji pending add` 手挂卡自动带 `alt`（取本机 `products/<册>/glyph_match` 的 3a 候选，网站读 alt 不读 cands；没取包会提示，land 的 audit alt 仍会按图重算覆盖）；⑤新增 `guji publish-batch <书ID> <册…> [--from-file F] [--min-gap-hours 3]`：带节流、幂等、册号可放文件，发成功才清，退出码 3＝节流未到，供常驻定时任务每轮调用（容器重启不丢请求）。
+
 ## [0.7.105] - 测试中
 
 - PATCH（12-06，GM2）：**升这版 manager 必须同时升 cv 到 0.10.35**（册名数值认法改调 cv `core.volume_alias`，#2035；旧 cv 有兜底但不保证）。
