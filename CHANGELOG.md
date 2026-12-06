@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.106] - 测试中
+## [0.7.106] - 2026-12-06
 
 - PATCH（12-06，GM3）：`guji text crops` 的实现从 `tools/dianjiao/crops.py` 移进包内 `guji_manager/text_crops.py`，装包后可用（原先装包会报「要在源码仓里用」）；新增 `--per-sheet N` 把拼图按 N 格分页（3b 看图包常用 18），`items.tsv` 加「拼图页」列。新增 wiki「看图出图」与命令速查一行。不改行为（缺省仍出一张拼图.png）。
 - PATCH（12-06，GM4）：①`guji close-check` 缺 `--pages` 且本机没有书影缓存时，改按 `products/<册>/glyph_match` 列页，仍为 0 页就报错退出（原先显示「0 页」、全部项空过）；②`guji export` 遇「产物切分不是账上现行那份」时打印 uid sync 的完整步骤（先 `--local --no-push` 演练、再入账推库、写库前读写库锁）；③`guji db push/sync` 写前读 ai-team 写库锁（全唐文/殿本，复用 scripts/vol_gate.py）：缺省只提醒，`GUJI_LOCK_ENFORCE=1` 硬拦，锁里「谁：」等于 GUJI_ACTOR 的持锁人放行，`GUJI_LOCK_SKIP=1` 跳过；④`guji pending add` 手挂卡自动带 `alt`（取本机 `products/<册>/glyph_match` 的 3a 候选，网站读 alt 不读 cands；没取包会提示，land 的 audit alt 仍会按图重算覆盖）；⑤新增 `guji publish-batch <书ID> <册…> [--from-file F] [--min-gap-hours 3]`：带节流、幂等、册号可放文件，发成功才清，退出码 3＝节流未到，供常驻定时任务每轮调用（容器重启不丢请求）。
