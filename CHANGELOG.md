@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH：collect-all 的 CV_TAG 升到 v0.10.34（试跑史記/朱楓林集/脉经干净；7 步指纹变更，出过 v0.1 的册显示过期属正常，不重跑）。
+
 ## [0.7.100] - 测试中
 
 - PATCH（12-06，GM2，Book 统一目标 cv v0.10.34＋manager v0.7.100）：recompute／collect-all／land-web 三个 workflow 的 CV_TAG 升到 v0.10.34。
