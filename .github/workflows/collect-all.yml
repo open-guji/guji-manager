@@ -156,7 +156,7 @@ jobs:
           COLLECT_FULL: ${{ inputs.full && '1' || '' }}
           GUJI_COLLECT_VOL_GATE: ${{ (matrix.book == '96mid1ogzk' || matrix.book == '995ejelvk0') && format('python {0}/guji-manager/scripts/vol_gate.py', github.workspace) || '' }}
           GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
-          GUJI_CELLVOTES_SKIP_KEYS: ${{ matrix.book == '96mid1ogzk' && '38:66:5:-1,38:66:5:6b' || '' }}   # 殿本旧切分插入格票（ZM 12-05：重切后应落 66:5:1 u40928，旧票账里没有）；ZM 处理完后删这行
+          GUJI_CELLVOTES_SKIP_KEYS: ${{ matrix.book == '96mid1ogzk' && '38:66:5:-1,38:66:5:6b' || '' }}   # 殿本旧切分插入格票（ZM 12-05：重切后应落 66:5:1 u40928，旧票账里没有）；12-06 ZM 定：永久保留，防旧票按旧格号落到新格，别删
           COLLECT_DRY: ${{ inputs.collect_dry && '1' || '' }}
           COLLECT_EXCLUDE: ${{ ((inputs.collect_dry || inputs.only != '') && inputs.exclude != '') && inputs.exclude || env.COLLECT_EXCLUDE }}
           COLLECT_RESET_WS: ${{ (inputs.reset_ws && inputs.only != '') && matrix.book || '' }}
