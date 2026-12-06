@@ -286,6 +286,8 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
     """对 `books` 各册比一遍，（`apply` 时）按 `decide` 处理。返回报告。"""
     from .._cv import glyph_db_path, load_book, products_root
     say = log or (lambda *_: None)
+    if probe_keys and apply:
+        raise SystemExit("✗ --probe-keys 只用来量 drift_iou 校阈值，不能和 --apply 一起给（校阈值阶段不写库）")
     if apply:
         from .lib_backfill import apply_problem
         bad = apply_problem()
@@ -313,8 +315,12 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
         for r in rows:
             stat[r["cat"]] += 1
             if probe_keys and r["key"] in probe_keys:
-                probe[r["key"]] = (drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
-                                   if get_img is not None and r["key"] in cells else None)
+                try:
+                    probe[r["key"]] = (drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
+                                       if get_img is not None and r["key"] in cells else None)
+                except Exception as e:      # noqa: BLE001 —— 一格量不出不拖垮整批，记 None
+                    say(f"  {r['key']}: drift 探针失败（{type(e).__name__}: {e}）")
+                    probe[r["key"]] = None
             if r["cat"] in ("ok", "pending"):
                 continue
             t = mg = None

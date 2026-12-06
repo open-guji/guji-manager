@@ -409,7 +409,7 @@ def add_parser(sub) -> None:
                         "（ops/lib_backfill.py；不加 --apply 只报告）")
     p.add_argument("--probe-keys", default=None, metavar="文件",
                    help="text-check 用：格键清单（一行一个，v2:vol94:14:1:5 或 94:14:1:5 都行，#开头忽略）；这些格不管归哪类都量 drift_iou，"
-                        "写进报告 drift_probe（只量不改类，校 key_drift 阈值用）")
+                        "写进报告 drift_probe（只量不改类，校 key_drift 阈值用）；不能和 --apply 一起给")
     p.add_argument("--batch", default=None, help="backfill 用：批次名（缺省 auto-backfill-<年月日>，整批撤回按它）")
     p.add_argument("--cap", type=int, default=None, help="backfill 用：每字最多几例（缺省 20）")
     p.add_argument("--channels", default=None, help="backfill 用：收哪些放行通道，逗号分隔（缺省乙档 match_ref,rare_ref 加丙档 witness3 等，见 ops/lib_backfill.py）")

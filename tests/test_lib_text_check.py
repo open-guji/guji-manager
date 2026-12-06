@@ -186,3 +186,40 @@ def test_drift_iou_same_glyph_vs_other_glyph():
     assert same is not None and other is not None
     assert same > LT.DRIFT_IOU > other
     assert LT.drift_iou(None, a) is None and LT.drift_iou(png, None) is None
+
+
+def _fake_run(monkeypatch, tmp_path, probe_keys, iou=lambda png, img: 0.5):
+    """用假数据跑 LT.run：库里 2 例，文本都对其中一个不对（follow_human），不连库、不取图。"""
+    import guji_manager._cv as C
+    lib = {"001:1:1:1": _lib("主"), "001:1:1:2": _lib("王", "human")}
+    cells = {"001:1:1:1": {"id": "001:1:1:1", **_cell("主")},
+             "001:1:1:2": {"id": "001:1:1:2", **_cell("玉", "human", provenance="human")}}
+    class Book:
+        canonical_char = staticmethod(canon)
+    monkeypatch.setattr(C, "glyph_db_path", lambda: tmp_path / "x.db")
+    monkeypatch.setattr(C, "load_book", lambda b: Book)
+    monkeypatch.setattr(C, "products_root", lambda: tmp_path)
+    monkeypatch.setattr(LT, "_seed", lambda root, b: (cells, PAGE_AT))
+    monkeypatch.setattr(LT, "lib_rows", lambda db, b: lib)
+    monkeypatch.setattr(LT, "_lib_png", lambda db, k: b"png")
+    monkeypatch.setattr(LT, "drift_iou", iou)
+    return LT.run(["001"], top1=lambda k: ("玉", 0.5), cell_img=lambda cell: object(), probe_keys=probe_keys)
+
+
+def test_probe_keys_only_adds_drift_probe(monkeypatch, tmp_path):
+    base = _fake_run(monkeypatch, tmp_path, None)
+    probed = _fake_run(monkeypatch, tmp_path, {"001:1:1:1", "001:1:1:9"})
+    assert "drift_probe" not in base
+    assert probed["drift_probe"] == {"001:1:1:1": 0.5, "001:1:1:9": None}      # 不在库／产物里的格 None
+    for k in ("stat", "actions", "rows"):
+        assert probed[k] == base[k]                                              # 只多 drift_probe，分类与处置一字不变
+
+
+def test_probe_keys_exception_is_none_not_abort(monkeypatch, tmp_path):
+    out = _fake_run(monkeypatch, tmp_path, {"001:1:1:1"}, iou=lambda png, img: 1 / 0)
+    assert out["drift_probe"] == {"001:1:1:1": None}
+
+
+def test_probe_keys_with_apply_refused():
+    with pytest.raises(SystemExit):
+        LT.run(["001"], apply=True, probe_keys={"001:1:1:1"})
