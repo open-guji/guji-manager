@@ -5,7 +5,7 @@ land-web.yml 每 10 分钟跑一次 ``--once``：逐书 ``guji land-web <书> --
 web_inbox 里有精校票（cellreview）的所有书，新书一有票就自动纳入。每书一轮约 10–60 秒（只碰有新票的册）。
 
 闸（同 ``vol_gate.py``）：
-- 殿本：现读 ai-team ``domain/殿本/写库锁.md``，锁着就这轮跳过；ZM 每小时 :16–:21、:46–:51 写库，这两段跳过。
+- 殿本、全唐文：现读 ai-team ``domain/<书>/写库锁.md``，锁着就这轮跳过；殿本另避 ZM :16–:21、:46–:51。
 - 全唐文：QTW 每小时 :45–:05 写库，这段跳过。
 - ``LAND_WEB_SKIP_VOLS``：册级暂停（``书ID:册,册;书ID:册``，如全唐文 060）。
 - 1.x 册不落（改已发布文本要用户点头，仍手动 ``--allow-1x``）。
@@ -47,8 +47,8 @@ def gate(book: str, now: dt.datetime | None = None) -> str:
     now = now or dt.datetime.now(dt.timezone.utc)
     if book in (vol_gate.DIAN, vol_gate.QTW) and vol_gate.in_window(now.minute, book):
         return f"写库窗口 :{now.minute:02d}"
-    if book == vol_gate.DIAN:
-        text, err = vol_gate.fetch_lock()
+    if book in getattr(vol_gate, "LOCKS", {vol_gate.DIAN: None}):   # 殿本、全唐文写库锁（ai-team domain/<书>/写库锁.md）
+        text, err = vol_gate.fetch_lock(book)
         if text is None:
             return f"读不到写库锁（{err}）"
         why = vol_gate.locked(text, now)
