@@ -304,6 +304,27 @@ def context_pairs(book: str | None = None, series: str | None = None) -> dict[st
     return m
 
 
+def collocation_conflict(ch: str, left: str, right: str) -> str | None:
+    """前后字搭配硬检查（``tools/dianjiao/collocation_guard.conflict``）；装包后没有 tools/ 或读失败＝不检查（只拦不放，缺了不会多放）。"""
+    global _COLLOC
+    if _COLLOC is None:
+        _COLLOC = False
+        f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "collocation_guard.py"
+        if f.exists():
+            try:
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("_guji_collocation_guard", f)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)            # type: ignore[union-attr]
+                _COLLOC = mod.conflict
+            except Exception:  # noqa: BLE001
+                pass
+    return _COLLOC(ch, left, right) if _COLLOC else None
+
+
+_COLLOC = None
+
+
 def carve_pairs_env() -> dict[str, set[str]]:
     """按刻形记的字对表（环境变量 ``GUJI_CARVE_PAIRS``，冒号分隔多张 TSV；没设返回空）。读失败按空表。"""
     import os
@@ -379,17 +400,24 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
 
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
-                 groups: dict[str, set[str]] | None = None) -> str | None:
+                 groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
     B（等于机器首选或整理本字）放；A（纯文意组）放；G（形近字组内、但与二者都不同）须有第二个独立证据（看图路或检索出处，
     ``second_evidence``）才放，没有就留网站人审；C（组外）不放。
     任何档（A 除外）与按刻形记的字对（全唐文，``carve``，缺省读 ``GUJI_CARVE_PAIRS``）构成一对都不放。
-    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。"""
+    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。
+    ``ctx``：(前文, 后文)，缺省取裁定里的 ``ctx``；给得到就先过前后字搭配硬检查（``tools/dianjiao/collocation_guard``：干支、千干词例、日曰，**只拦不放**）。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
+    if ctx is None and isinstance(r.get("ctx"), dict):
+        ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
+    if ctx is not None:
+        why = collocation_conflict(ch, ctx[0], ctx[1])
+        if why:
+            return f"与前后字搭配矛盾：{why}，留人审"
     if r.get("conf") != "high":
         return f"把握 {r.get('conf')}"
     ab, cab = r.get("ab"), r.get("conf_ab")
@@ -525,10 +553,10 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     nidx = None
     nidx_read = False
 
-    def gated(cid: str, ch: str, v: dict, tag: str) -> bool:
+    def gated(cid: str, ch: str, v: dict, tag: str, ctx: tuple[str, str] | None = None) -> bool:
         """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
         nonlocal nidx, nidx_read
-        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups)
+        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx)
         if why is None:
             return False
         notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")
@@ -571,7 +599,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         if members.get(q["group"]) and v["char"] not in members[q["group"]]:
             notes.append(f"{bare(q['cell'])} 文意裁定「{v['char']}」不在组 {q['group']} 内，不落")
             continue
-        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）"):
+        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）", (q["l"], q["r"])):
             continue
         if cross:
             rekey.append((q, v))
