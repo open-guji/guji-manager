@@ -294,3 +294,32 @@ def test_pull_only_bootstraps_fresh_workspace(repo, conn, tmp_path, monkeypatch)
     assert read_state(data)["exclude"] == [PARTIAL_ONLY]
     with pytest.raises(SystemExit, match="部分副本"):
         push(conn, d, actor="x")
+
+
+def test_pull_only_corpus_fast_path_and_fallback(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """corpus 单个文件走 GET /v1/files（Worker 新接口）；接口报错（旧 Worker／413）回落原来的路。"""
+    from guji_manager.datastore.scope import sha256
+    from guji_manager.datastore import workcopy_only as wo
+    from guji_manager.datastore.workcopy import read_state, data_dir
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-f"))
+    d = tmp_path / "f"
+    d.mkdir()
+    (d / "workspace.yaml").write_text("id: tws\n")
+    txt = "一二三\n"
+    calls = []
+
+    class Src:
+        def _call(self, method, path, query=None, **kw):
+            calls.append((method, path, query))
+            return {"text": txt, "sha256": sha256(txt.encode()), "bytes": 10, "rev": 7}
+
+    out = wo.pull_only(Src(), d, ["corpus/x/a.txt"])
+    assert out["via"] == "GET /v1/files" and (data_dir(d) / "corpus/x/a.txt").read_text() == txt
+    assert read_state(data_dir(d))["only_revs"] == {"corpus/x/a.txt": 7}
+    assert calls == [("GET", "/v1/files", {"ws": "tws", "src_path": "corpus/x/a.txt"})]
+
+    class Old:
+        def _call(self, *a, **k):
+            raise RuntimeError("404")
+    assert wo._fast_corpus(Old(), "tws", ["corpus/x/a.txt"], {}) is None
+    assert wo._fast_corpus(Src(), "tws", ["corpus/x/"], {}) is None       # 目录不走快路
