@@ -5,7 +5,12 @@
 就直接用，否则从终态回推）。原先是 ZM 的会话脚本 `write_ctx_ruling_by_cell.py`（11-20），11-21 收进 manager，
 各书同一个口径写键。
 
-输入 tsv（有表头也行，`#` 开头的行跳过）：`格号<TAB>字[<TAB>把握[<TAB>依据]]`，把握缺省 high。
+输入 tsv（有表头也行，`#` 开头的行跳过）：`格号<TAB>字[<TAB>把握[<TAB>依据[<TAB>看图字[<TAB>看图把握]]]]`，把握缺省 high。
+
+第二路（GM3 12-06）：放行要两次独立判断一致且都高把握（AI放行规则第 3 节），ref_ocr_diff 与「推翻机器首选」须看图。
+第 5、6 列给**独立看图路**（不看 AI 字的盲看）读出的字与把握：写成 ``ab=[文意字, 看图字]``、``conf_ab``、``ev=["vision"]``，
+放行闸按两路核；两路不同字或看图不是 high，``admit_ok=false``。不给第二路的行照旧写，但提示「只有一路」；
+加 ``--require-second`` 则没有第二路的行一律 ``admit_ok=false``（gate 记「缺第二路」）。
 管线放行还要：子类在 Z/N＋书级 `vis_ruling_ctx_subclasses` 里、裁定字＝整理本字或同属 `ruling_override_groups` 白名单字组。
 本命令只写、不替管线判；字≠整理本字的行会提示「越过整理本」。
 """
@@ -59,13 +64,19 @@ def read_cells(path: Path) -> list[dict]:
         conf = f[2] if len(f) > 2 and f[2] else "high"
         if conf not in CONF:
             raise SystemExit(f"第 {n} 行把握 {conf!r} 不在 {CONF}")
-        rows.append({"id": f[0], "char": f[1], "conf": conf, "why": f[3] if len(f) > 3 else ""})
+        row = {"id": f[0], "char": f[1], "conf": conf, "why": f[3] if len(f) > 3 else ""}
+        if len(f) > 4 and f[4]:
+            vconf = f[5] if len(f) > 5 and f[5] else "high"
+            if vconf not in CONF:
+                raise SystemExit(f"第 {n} 行看图把握 {vconf!r} 不在 {CONF}")
+            row["vis"], row["vis_conf"] = f[4], vconf
+        rows.append(row)
     return rows
 
 
 def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, model: str, seq0: int = 0,
                  ts: str | None = None, anchors: dict[str, dict] | None = None,
-                 human_by: str | None = None) -> tuple[list, list[str]]:
+                 human_by: str | None = None, require_second: bool = False) -> tuple[list, list[str]]:
     """→ (事件, 提示)。取不到窗口的格不写。
 
     ``human_by``（2026-12-01，CV0／GM2 定，同 cv #2412 `RulingStore.put(human_by=)`）：这批字其实是**人**判的
@@ -88,15 +99,22 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
         if ref and r["char"] != ref and not other:
             notes.append(f"{r['id']} 越过整理本（{ref}→{r['char']}）：管线只在两字同属 ruling_override_groups 白名单字组时放")
         why_gate = None
+        second = {}
+        if r.get("vis"):       # 独立看图路（第二路）：两路都记进裁定，放行闸按两路核
+            second = {"ab": [r["char"], r["vis"]], "conf_ab": [r["conf"], r["vis_conf"]], "ev": ["vision"]}
+        elif not other and not human_by:
+            notes.append(f"{r['id']} 只有一路判断（没给看图字）：放行要两次独立判断一致且都高把握")
         if r["conf"] == "high" and not other:
             from .collect import admit_gate
-            why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER})
+            why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second})
+            if why_gate is None and require_second and not second and not human_by:
+                why_gate = "缺第二路（没有独立看图路），留人审"
         payload = {"source": RULING_SOURCE, "group": GROUP, "char": None if other else r["char"], "other": other,
                    "conf": r["conf"], "why": (r.get("why") or "")[:60], "model": model, "prompt_ver": PROMPT_VER,
                    "cell": r["id"], "tok": {}, "ctx": {"left": left, "right": right, "hash": ruling_ctx_hash(left, right),
                                                          **({"src": w.src} if getattr(w, "src", None) else {})},
                    "subclass": subclass, "ref": ref or "", "admit_ok": r["conf"] == "high" and not other and why_gate is None,
-                   "gate": why_gate or "by_cell", **({"machine": r["machine"]} if r.get("machine") else {})}
+                   "gate": why_gate or "by_cell", **({"machine": r["machine"]} if r.get("machine") else {}), **second}
         payload.update((anchors or {}).get(r["id"]) or {})      # 格锚点：cells_sha（写裁定这一刻的产物戳）＋ref（裁定键长期方案③）
         if human_by:
             payload["level"], payload["by"] = "human", str(human_by)
@@ -247,7 +265,7 @@ def cmd(a) -> int:
         print(f"（没带格锚点：{type(e).__name__}: {str(e)[:100]}）", file=sys.stderr)
         anchors = {}
     evs, notes = build_events(rows, win, batch=a.batch, subclass=a.subclass, model=a.model, seq0=seq0, anchors=anchors,
-                             human_by=getattr(a, "human_by", None))
+                             human_by=getattr(a, "human_by", None), require_second=getattr(a, "require_second", False))
     for n in notes:
         print("  " + n, file=sys.stderr)
     bad = check_events(evs, log)
@@ -269,7 +287,10 @@ def cmd(a) -> int:
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("ctx-ruling", help="按格号＋字写终审文意裁定（ctx-m1，键按 seed_admit 5c 窗口）")
     p.add_argument("action", choices=["write"])
-    p.add_argument("--cells", required=True, help="tsv：格号<TAB>字[<TAB>把握[<TAB>依据]]，把握缺省 high")
+    p.add_argument("--cells", required=True,
+                   help="tsv：格号<TAB>字[<TAB>把握[<TAB>依据[<TAB>看图字[<TAB>看图把握]]]]，把握缺省 high；看图字＝独立看图路（盲看）读出的字")
+    p.add_argument("--require-second", action="store_true",
+                   help="没有第二路（看图字）的行一律 admit_ok=false（gate 记「缺第二路」）；ref_ocr_diff、推翻机器首选的批次建议都加")
     p.add_argument("--products", default=None, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）；--nochar 不用")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")

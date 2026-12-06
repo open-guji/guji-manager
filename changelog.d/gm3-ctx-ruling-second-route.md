@@ -1,0 +1,1 @@
+- MINOR（12-06，GM3）：`guji text ctx-ruling write` 的 `--cells` 加第 5、6 列（独立看图路的字与把握），写成 `ab`／`conf_ab`／`ev=["vision"]`，放行闸按两路核（不同字或非 high 就 `admit_ok=false`）；新增 `--require-second`（缺第二路一律不放）。没给第二路照旧写，只提示「只有一路」。文档：`AI放行规则.md` 第 16 节；`验收标准.md` 加 3b/3c 错率线（暂定，Wilson 上界，标点 ≤5%、专名每类 ≤10%）。
