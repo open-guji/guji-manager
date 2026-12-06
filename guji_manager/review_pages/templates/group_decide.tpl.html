@@ -31,6 +31,7 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
     const rate=document.createElement("div");rate.className="rate";
     const MK=D.marks||[["same","同字"],["diff","不同字"],["unclear","看不清"]];
     function drawRate(){
+      if(g.options&&!hasCtx){rate.textContent="";return}
       if(D.marks){const c={};for(const [k] of MK)c[k]=0;for(const [id] of g.tiles){const m=v.marks[id];if(m&&m in c)c[m]++}
         const left=g.tiles.length-Object.values(c).reduce((a,b)=>a+b,0);
         rate.textContent=MK.map(([k,l])=>l+" "+c[k]).join("，")+`，未判 ${left}，共 ${g.tiles.length} 格`;return}
@@ -57,7 +58,7 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
       const cl=document.createElement("button");cl.type="button";cl.textContent="清除本组";cl.onclick=()=>{v.marks={};save();refresh&&refresh()};bk.appendChild(cl);
       box.appendChild(bk)}
     const op=document.createElement("div");op.className="opts";
-    for(const o of D.options){
+    for(const o of (g.options||D.options)){
       const lb=document.createElement("label");const r=document.createElement("input");r.type="radio";r.name="g_"+g.key;r.checked=cur()===o;
       lb.className=(r.checked?"sel":"")+(g.pre===o?" pre":"");lb.append(r,o);
       r.onchange=()=>{v.pick=o;save();for(const l of op.querySelectorAll("label"))l.classList.remove("sel");lb.classList.add("sel")};
