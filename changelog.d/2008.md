@@ -1,0 +1,1 @@
+- PATCH（12-06，CV3，MJ 反馈）：`text-check --probe-keys` 的键按数值册号归一匹配（`v2:01:…`、`01:…`、`1:…` 同一格），报告 `drift_probe` 仍按调用方给的写法。

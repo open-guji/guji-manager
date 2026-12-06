@@ -230,3 +230,13 @@ def test_probe_keys_exception_is_none_not_abort(monkeypatch, tmp_path):
 def test_probe_keys_with_apply_refused():
     with pytest.raises(SystemExit):
         LT.run(["001"], apply=True, probe_keys={"001:1:1:1"})
+
+
+def test_probe_key_volume_resolved_to_run_books():
+    m = LT._probe_key_map({"v2:01:28:2:20", "94:3:1:1", "9:1:1:1"}, ["1", "94"])
+    assert m == {"1:28:2:20": "v2:01:28:2:20", "94:3:1:1": "94:3:1:1", "9:1:1:1": "9:1:1:1"}
+
+
+def test_probe_key_duplicates_later_wins():
+    m = LT._probe_key_map({"01:1:1:1", "1:1:1:1"}, ["1"])
+    assert m == {"1:1:1:1": "1:1:1:1"}
