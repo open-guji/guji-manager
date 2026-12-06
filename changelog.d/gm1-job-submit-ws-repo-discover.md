@@ -1,0 +1,1 @@
+- PATCH（12-06，GM1）：`guji pipeline job submit` 在书没登记 `WS_REPOS` 时，按本机 `~/<书ID>-*` 书仓的 origin、再按 gh 在 guji-workspace 组织下搜仓名，自动把 `ws_repo` 补进单子（只认唯一命中）；找不到才警告并提示加 `--ws-repo`。新增 `jobs/book_repo.discover`；开书进度模板 `jobs_registry` 的说明同步。原因：`WS_REPOS` 手工登记 16 天补登 5 次，老总仓兜底去掉后漏登记就找不到仓。

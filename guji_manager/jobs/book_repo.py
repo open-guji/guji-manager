@@ -115,3 +115,30 @@ def ensure(ws_repo: str, d: Path | None = None) -> tuple[Path, str]:
         what = ("缺凭据：执行机读不了书仓（私有仓没给这台机读权限，或仓名不对）" if k == "auth" else "网络问题")
         raise RepoError(k, f"克隆书仓 {ws_repo} 失败，{what}：{err[-300:]}")
     return d, "cloned"
+
+
+_GH_REPO = re.compile(r"github\.com[:/]+(guji-workspace/[^/\s]+?)(?:\.git)?/?$")
+
+
+def discover(book_id: str, home: Path | None = None) -> str | None:
+    """按书 ID 找书仓 `guji-workspace/<仓名>`，给 `job submit` 在 `WS_REPOS` 没登记时补 `ws_repo` 用（GM1 12-06）。
+
+    起因：`WS_REPOS` 手工登记，16 天内补登 5 次（全唐文、汉书、朱楓林集、脉经、两部迁出），老总仓兜底去掉后漏登记＝找不到仓。
+    顺序：①本机 `~/<书ID>-*` 里已有的书仓，读它的 origin；②`gh` 在 guji-workspace 组织下按书 ID 搜仓名。
+    两步都只认唯一命中；问不到、有多个都返回 None，由调用方提示加 `--ws-repo`。"""
+    home = home or Path.home()
+    hit = []
+    for d in sorted(home.glob(f"{book_id}-*")):
+        if not (d / ".git").exists():
+            continue
+        r = _run(["git", "remote", "get-url", "origin"], cwd=d, timeout=20)
+        m = _GH_REPO.search((r.stdout or "").strip()) if r.returncode == 0 else None
+        if m and m.group(1).split("/", 1)[1].startswith(f"{book_id}-"):
+            hit.append(m.group(1))
+    if len(set(hit)) == 1:
+        return hit[0]
+    if hit:
+        return None
+    r = _run(["gh", "api", f"search/repositories?q=org:guji-workspace+{book_id}+in:name", "-q", ".items[].name"], timeout=60)
+    names = [n for n in (r.stdout or "").split() if r.returncode == 0 and (n == book_id or n.startswith(f"{book_id}-"))]
+    return f"guji-workspace/{names[0]}" if len(names) == 1 else None
