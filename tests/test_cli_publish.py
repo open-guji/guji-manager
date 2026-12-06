@@ -29,10 +29,10 @@ def test_publish_and_clear(monkeypatch, tmp_path):
     got = []
     monkeypatch.setattr("guji_manager.swap.publish_batch", lambda books, tid: got.append((books, tid)) or "success")
     f = tmp_path / "q.txt"
-    f.write_text("054,055\n058\n", encoding="utf-8")
+    f.write_text("# 说明：不是册号 054\n054,055\n058\n", encoding="utf-8")
     a = SimpleNamespace(text_id="t", books=["047"], from_file=str(f), min_gap_hours=3, dry_run=False)
     assert CP.cmd_publish_batch(a) == 0
-    assert got == [(["047", "054", "055", "058"], "t")] and f.read_text() == ""
+    assert got == [(["047", "054", "055", "058"], "t")] and f.read_text() == "# 说明：不是册号 054\n"
 
 
 def test_failure_keeps_file(monkeypatch, tmp_path):
