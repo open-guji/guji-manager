@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 
-from . import cli_book_check, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
+from . import cli_pins_sample, cli_book_check, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
 from . import pin_state, cli_launch, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, human_conflicts, land, round_check, ruling_hits, swap
 from .cli_cellvotes import add_parser as _add_cellvotes
 from .jobs import cli as _jobs_cli
@@ -46,6 +46,7 @@ COMMANDS: dict = {
     **cli_glyph_db.COMMANDS,   # glyph-db
     **cli_model.COMMANDS,      # model、font
     **cli_new.COMMANDS,        # new（1b 新书仓初始文件）
+    **cli_pins_sample.COMMANDS,  # pins-sample／pins-ingest（页钉位抽样与读回，GM1 12-06）
     **cli_book_check.COMMANDS,  # book-check（开书体检单自检，GM1 12-06）
     **cli_code.COMMANDS,       # code（书级代码，2026-11-09，cv v0.7.0）
     # P3 jobs（2026-11-04），原 cv jobs/cli.py
