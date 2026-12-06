@@ -25,6 +25,11 @@
     **算 4b 门槛净降幅（Book 12-05）**：多数票落定的格不算待审下降——比 `n_net`（＝待审数＋多数票落定数），前后两轮同口径；
     带 `--prev` 时报告里直接写出这一行。GM4 事件没落库前这一栏是 0。`--from-dir` 离线时不读事件，记「—」。
 
+「ai 级无字」（12-06，manager doc/3-文意与知识/AI放行规则.md「AI 判无字」，#1959）：AI 两次独立判断都认不出字、直接写的
+`kind=confirm`、`payload.v=nochar_ack`、`payload.level=ai`、`payload.basis=ai_nochar` 事件结案的格，按 u（无 u 按格号）去重单列。
+这些格已不在待审里，**不算人审欠账、不进待审数、人审率、放行数和覆盖率**，也不进 `n_net`；只计数，供 GM2 每周补空位钉对数。
+人在网站点的无字（level=human 的 nochar_ack）不在这一栏。`--from-dir` 离线时记「—」。
+
 统计的是「线上单」，不是 ★main 包：单子落后于 main 包时数字也落后（报告里列了每册单子的版本和时间，落后的先重出单）。
 连库：中心库（D1）经 Worker，要 GUJI_DATA_TOKEN（2026-11-18 起）。
 过渡期直接 import open_guji_cv 的 datastore.connect、groups.registry（用户 10-27 允许），装了 cv 才能跑；离线 `--from-dir` 且待审单自带 `grp` 时不需要。
@@ -230,6 +235,40 @@ _MAJ_SQL = f"""SELECT e.u, json_extract(e.target, '$.key') AS k, json_extract(e.
    AND json_extract(e.payload, '$.{MAJORITY_KEY}') = ?"""
 
 
+#: AI 判无字事件的认法（AI放行规则「AI 判无字」，#1959）
+AI_NOCHAR_BASIS = "ai_nochar"
+
+_AI_NOCHAR_SQL = """SELECT e.u, json_extract(e.target, '$.key') AS k
+  FROM events e
+ WHERE e.ws = ? AND e.stream = 'events' AND e.kind = 'confirm'
+   AND json_extract(e.target, '$.unit') = 'cell'
+   AND json_extract(e.payload, '$.v') = 'nochar_ack'
+   AND json_extract(e.payload, '$.level') = 'ai'
+   AND json_extract(e.payload, '$.basis') = ?"""
+
+
+def _connect(conn):
+    if conn is None:
+        from . import dbconfig
+        from .datastore.connect import connect
+        dbconfig.apply_env()
+        conn = connect()
+    return conn
+
+
+def load_ai_nochar(ws: str, vols: set[int] | None, conn=None) -> dict[str, int]:
+    """AI 判无字结案的格 → {册号三位: 格数}；按 u（无 u 按格号）去重。作废走删行（`ruling_void`），删掉的自然不计。"""
+    conn = _connect(conn)
+    seen: set[tuple] = set()
+    for u, key in conn.execute(_AI_NOCHAR_SQL, (ws, AI_NOCHAR_BASIS)).fetchall():
+        m = re.match(r"\s*(\d+)", str(key or ""))
+        if not m or (vols is not None and int(m.group(1)) not in vols):
+            continue
+        vol = f"{int(m.group(1)):03d}"
+        seen.add((vol, u) if u is not None else (vol, "k", key))
+    return dict(Counter(k[0] for k in seen))
+
+
 def load_majority(ws: str, vols: set[int] | None, conn=None) -> dict[str, Counter]:
     """文意多数票落定的格 → {册号三位: Counter(组 id)}；按 u（无 u 按格号）去重。作废走删行（`ruling_void`），删掉的自然不计。"""
     if conn is None:
@@ -340,10 +379,11 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
     return rows
 
 
-def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None = None) -> dict:
+def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None = None,
+              ai_nochar: dict | None = None) -> dict:
     """待审数、人审率只算正文格（kind=body）；非正文格数记在 n_nonbody。
     文意待审（正文格里 wenyi 非空）含在 n 里另记 n_wenyi／by_wenyi；文意多数票（`load_majority`）不在待审里，另记 n_majority／by_majority，
-    `majority` 为 None（离线）时这两项记 None。"""
+    `majority` 为 None（离线）时这两项记 None。ai 级无字（`load_ai_nochar`）同理另记 n_ai_nochar，不进 n、n_net。"""
     nonbody = Counter(r["vol"] for r in rows if r.get("kind", "body") != "body")
     rows = [r for r in rows if r.get("kind", "body") == "body"]
     by_sub, by_vol, keys, conc = Counter(), defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
@@ -367,9 +407,11 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
                    "by_big": {b: by_vol[v][b] for b in BIG if by_vol[v][b]},
                    "rev": doc.get("rev"), "cv": doc.get("cv_version"), "at": doc.get("routed_as_of"),
                    "slim": sum(1 for r in rows if r["vol"] == v and r["slim"]), "n_nonbody": nonbody[v],
-                   "n_wenyi": wv[v], "n_majority": None if majority is None else sum((majority.get(v) or {}).values())}
+                   "n_wenyi": wv[v], "n_majority": None if majority is None else sum((majority.get(v) or {}).values()),
+                   "n_ai_nochar": None if ai_nochar is None else int(ai_nochar.get(v) or 0)}
     return {"n": len(rows), "n_nonbody": sum(nonbody.values()),
             "n_wenyi": sum(by_wenyi.values()), "by_wenyi": dict(by_wenyi),
+            "n_ai_nochar": None if ai_nochar is None else sum(ai_nochar.values()),
             "n_majority": None if majority is None else sum(by_maj.values()), "n_net": None if majority is None else len(rows) + sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "by_src": dict(by_src), "by_sub": dict(by_sub), "keys": {k: dict(v) for k, v in keys.items()},
             "conc": {k: dict(v) for k, v in conc.items()}, "vols": vols}
 
@@ -434,6 +476,16 @@ def render_wenyi(s: dict, prev: dict | None) -> list[str]:
             + ("；离线未读事件" if nm is None else "") + " |", "", *net]
 
 
+def render_ai_nochar(s: dict, prev: dict | None) -> list[str]:
+    """ai 级无字一行（AI 判无字，#1959）；0 格或离线未读事件时不出。"""
+    k = s.get("n_ai_nochar")
+    if not k:
+        return []
+    pk = (prev or {}).get("n_ai_nochar") if prev else None
+    return [f"ai 级无字：{k}{_d(k, pk or 0) if prev else ''} 格（AI 两次独立判断认不出字、`basis=ai_nochar` 结案；"
+            "已不在待审里，不算人审欠账，不进待审数、人审率、放行数和净降幅）。", ""]
+
+
 def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) -> str:
     n = s["n"]
     ps = (prev or {}).get("by_sub", {})
@@ -447,6 +499,7 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
            + ("括号里是比上一份的增减。" if prev else ""), "",
            *render_reasons(s, prev),
            *render_wenyi(s, prev),
+           *render_ai_nochar(s, prev),
            *([f"单独计数（已含在上面的原因里）：" + "；".join(f"{SRC_NAMES.get(k, k)} {v}{_d(v, ((prev or {}).get('by_src') or {}).get(k, 0) if prev else None)}"
                                                        for k, v in sorted(s["by_src"].items())), ""] if s.get("by_src") else []),
            *(diag or []),
@@ -480,14 +533,15 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
         ks = sorted(s["keys"][sub].items(), key=lambda kv: -kv[1])
         out.append(f"- **{sub} {SUBS[sub][1]}**（{s['by_sub'][sub]} 格，{len(ks)} 个键）：" + "、".join(f"{k} {v}" for k, v in ks[:top]))
     out += ["", "## 三、分册", "",
-            "| 册 | 待审 | 全册格 | 人审率 | " + " | ".join(BIG[b][0] for b in BIG if by_big[b]) + " | 文意待审 | 文意多数票 | 单子 | cv | 出单时间 | 瘦单格 |",
-            "|---|---|---|---|" + "---|" * (sum(1 for b in BIG if by_big[b]) + 6)]
+            "| 册 | 待审 | 全册格 | 人审率 | " + " | ".join(BIG[b][0] for b in BIG if by_big[b]) + " | 文意待审 | 文意多数票 | ai 级无字 | 单子 | cv | 出单时间 | 瘦单格 |",
+            "|---|---|---|---|" + "---|" * (sum(1 for b in BIG if by_big[b]) + 7)]
     pv = (prev or {}).get("vols", {})
     for v, d in sorted(s["vols"].items()):
         out.append(f"| {v} | {d['n']}{_d(d['n'], pv.get(v, {}).get('n') if prev else None)} | {d['cells'] or '—'} | "
                    f"{'%.2f%%' % (d['rate'] * 100) if d['rate'] is not None else '—'} | "
                    + " | ".join(str(d["by_big"].get(b, 0)) for b in BIG if by_big[b])
                    + f" | {d.get('n_wenyi', 0)} | {'—' if d.get('n_majority') is None else d['n_majority']}"
+                   + f" | {'—' if d.get('n_ai_nochar') is None else d['n_ai_nochar']}"
                    + f" | {d['rev']} | {d['cv']} | {(d['at'] or '')[:16]} | {d['slim']} |")
     cvs = Counter(d["cv"] for d in s["vols"].values())
     slim = sum(d["slim"] for d in s["vols"].values())
@@ -544,7 +598,8 @@ def main(argv=None) -> int:
     elif not a.from_dir:
         nonbody = load_nonbody(a.ws)
     rows = analyse(lists, cp, extra, lib_n, nonbody, wenyi_groups(a.book, a.series))
-    s = summarize(rows, lists, total, None if a.from_dir else load_majority(a.ws, vols))
+    s = summarize(rows, lists, total, None if a.from_dir else load_majority(a.ws, vols),
+                  None if a.from_dir else load_ai_nochar(a.ws, vols))
     if not a.from_dir and not has_book_prompt(a.ws):
         s["l3_missing"] = True
         print(f"警告：{L3_MISSING}", file=sys.stderr)
@@ -557,7 +612,8 @@ def main(argv=None) -> int:
     cols = ["vol", "cell", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "wenyi"]
     (a.out / "cells.tsv").write_text("\n".join(["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]) + "\n", encoding="utf-8")
     print(f"待审 {s['n']} 格（其中文意待审 {s['n_wenyi']}；另非正文 {s['n_nonbody']} 格；文意多数票已落定 "
-          f"{'—' if s['n_majority'] is None else s['n_majority']} 格），{len(lists)} 册 → {a.out}/report.md、cells.tsv、summary.json")
+          f"{'—' if s['n_majority'] is None else s['n_majority']} 格；ai 级无字已结案 "
+          f"{'—' if s.get('n_ai_nochar') is None else s['n_ai_nochar']} 格），{len(lists)} 册 → {a.out}/report.md、cells.tsv、summary.json")
     return 0
 
 
