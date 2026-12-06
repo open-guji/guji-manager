@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `## [未发版]` 下加一行、写明档位；切 rc 时改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
+## [0.7.103] - 2026-12-06
+
+- PATCH（12-06，GM4）：land-web 定时轮每轮只读一次各书最大票号，没变的书整本跳过（状态经 actions/cache 接力，`LAND_WEB_FULL_HOURS` 缺省 6 小时照跑一次），省中心库读量（Book 12-06）。
+- PATCH（12-06，GM1）：文档：新增 `doc/1-新书启动/体检单模板.md`（含体检单写完当天要补的三处）；`wiki/新书启动/整理本与页钉位.md` 加「核对时从中心库读整理本、页钉位」：`guji db pull --exclude output/ review/ feedback/ config/corpus-pack` 全唐文实测 32 秒（原整库约 9 分钟）。
+- PATCH（12-06，GM1）：`guji pipeline job submit` 在书没登记 `WS_REPOS` 时，按本机 `~/<书ID>-*` 书仓的 origin、再按 gh 在 guji-workspace 组织下搜仓名，自动把 `ws_repo` 补进单子（只认唯一命中）；找不到才警告并提示加 `--ws-repo`。新增 `jobs/book_repo.discover`；开书进度模板 `jobs_registry` 的说明同步。原因：`WS_REPOS` 手工登记 16 天补登 5 次，老总仓兜底去掉后漏登记就找不到仓。
+- PATCH（12-06，GM2）：新增 `guji family cluster／name-page／train／register`（形近字族流水的薄包装，调 guji-agent 的 family_flow.py；spec 四项必填、聚类与名页一致检查、退档 exit 1；可选依赖 `[family]`；doc/2-自动化流程/形近字族命令.md）。
+
 ## [0.7.102] - 2026-12-06
 
 - PATCH（12-06，GM2）：自动重算按配方 cv 版本给续跑步名：cv <0.9.16 的配方收尾步叫 `seed_admit`，`--from char_decide` 会报「没有步骤」（全唐文 057–059 单 #22483–22485）；`recompute.plan.step_for`。

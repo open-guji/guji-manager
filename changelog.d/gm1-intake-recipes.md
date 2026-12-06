@@ -1,1 +1,0 @@
-- PATCH（12-06，GM1）：文档：新增 `doc/1-新书启动/体检单模板.md`（含体检单写完当天要补的三处）；`wiki/新书启动/整理本与页钉位.md` 加「核对时从中心库读整理本、页钉位」：`guji db pull --exclude output/ review/ feedback/ config/corpus-pack` 全唐文实测 32 秒（原整库约 9 分钟）。
