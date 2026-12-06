@@ -17,7 +17,7 @@
                         bbox、裁图、拼图序、字框外墨、自检、备注
 
 需要：/opt/guji-venv（guji_manager、open_guji_cv、cv2）、GUJI 数据令牌与 NEON_DATABASE_URL（gsecrets 导出）、
--w／GUJI_WORKSPACE 指向含 workspace.yaml 的目录（取产物包用；都不给就按 --ws 临时造一个）。产物包缓存在 GM3_CACHE（缺省 /tmp/gm3_cache）。
+-w／GUJI_WORKSPACE 指向含 workspace.yaml 的目录（取产物包用；都不给就按 --ws 临时造一个）。产物包缓存在 GM3_CACHE（缺省 /tmp/gm3_cache）下按 --ws 分目录。
 入口：包内模块 guji_manager.text_crops（原 tools/dianjiao/crops.py，12-06 移入，装包可用）。
 取框逻辑出自 ai-team domain/GM/GM3/千干与ref_gap分析-1206/出图.py（GM3 12-04）。
 """
@@ -131,12 +131,14 @@ def run(argv: list[str]) -> int:
     src = cli_source._src()
     P = a.ext
 
+    prod_root = cache / "prod" / a.ws   # 缓存键带库名：不同书同册号（朱楓林／脈經册1、史記／殿本册04）不再串包
+
     def prod(vol):
         for b in (vol, "vol" + vol):
-            d = cache / "prod" / b
+            d = prod_root / b
             if not d.exists():
                 try:
-                    packs.fetch_products(b, cache / "prod", src=src)
+                    packs.fetch_products(b, prod_root, src=src)
                 except Exception:
                     continue
             if d.exists():
