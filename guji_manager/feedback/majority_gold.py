@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -16,15 +17,26 @@ from .majority import GROUPS, decide
 
 
 def source_class(by, reviewer=None) -> str:
-    """人裁来源三类（Book 12-05）：用户本人（by 含 sheldon／010088dc、本人会员号 member:KPMPK8HK（12-06），或 by 空而
-    reviewer=sheldon；口径见 ``voter.is_owner_by``）｜member（其他 member:／anon:）｜来源不明。"""
+    """人裁来源分列（Book 12-05 起；12-06 更正口径，见 ai-team domain/GM/Book/最新口径.md）：
+    用户本人（``voter.is_owner_by``：by 精确等于 sheldon、anon:sheldon、本人匿名号 anon:010088dcf43c462b、本人会员号 member:KPMPK8HK；cv 按 u 钉白名单
+    ``U_BIND_ANON_ALLOW`` 里的 anon 也归这列；by 空而 reviewer=sheldon）｜member（其他会员，按人裁）｜
+    线自判（``anon:<线名>``，各线自判，不是人裁，#1919）｜其他匿名（``anon:<16 位 hex>``，暂不判、保守留待审）｜来源不明。"""
     from ..voter import is_owner_by
     by, reviewer = str(by or ""), str(reviewer or "")
     if by:
-        if is_owner_by(by):
+        if is_owner_by(by) or by in _anon_allow():
             return "用户本人"
-        return "member" if by.startswith(("member:", "anon:")) else "来源不明"
+        if by.startswith("member:"):
+            return "member"
+        if by.startswith("anon:"):
+            return "其他匿名" if re.fullmatch(r"[0-9a-f]{16}", by[5:]) else "线自判"
+        return "来源不明"
     return "用户本人" if reviewer.lower() == "sheldon" else "来源不明"
+
+
+def _anon_allow() -> tuple[str, ...]:
+    """cv ``U_BIND_ANON_ALLOW``（CV0 12-02 定的按 u 钉 anon 白名单）的抄件；cv 改名单时这里跟着改。"""
+    return ("anon:sheldon", "anon:SJ-3a-1130", "anon:SJ-unrec-1130")
 
 
 def compare(rows: list[dict], human: dict[tuple, str], groups=None, source: dict[tuple, str] | None = None) -> dict:

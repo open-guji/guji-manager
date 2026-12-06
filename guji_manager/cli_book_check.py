@@ -65,7 +65,14 @@ def run_check(ws: Path) -> tuple[list[str], list[str]]:
     checkups = find_checkups(ws)
     prog = {}
     if prog_p.exists():
-        prog = yaml.safe_load(prog_p.read_text(encoding="utf-8")) or {}
+        try:
+            prog = yaml.safe_load(prog_p.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as e:
+            prog = {}
+            missing.append(f"开书进度.yaml 读不了：{e}")
+        if not isinstance(prog, dict):
+            missing.append("开书进度.yaml 顶层不是键值表")
+            prog = {}
     else:
         missing.append("没有 开书进度.yaml（guji start new 生成）")
     if not checkups:
@@ -73,6 +80,9 @@ def run_check(ws: Path) -> tuple[list[str], list[str]]:
     for c in checkups:
         missing += check_checkup(c)
     vols = prog.get("vols") or {}
+    if not isinstance(vols, dict):
+        missing.append("开书进度.yaml 的 vols 不是键值表")
+        vols = {}
     if prog and (not vols or vols.get("total") in (None, "") or not vols.get("registered")):
         (missing if checkups else notes).append("开书进度.yaml 的 vols 没填（total／registered／pages）")
     if not exp_p.exists():
