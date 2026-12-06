@@ -11,7 +11,7 @@
   差1(疑列尾漏识)：总差恰为 1 的上述形状，多半是识别漏一字，不算折口。
 首列取真正第一列（撰者名等 1–2 字短列也算；12-06 切分线查出跳过短列会把「尹暢｜暢開元朝進士」假报成折口）。
 首／末列含双行小注的页不比（左右行序对不上），只计数。修法一律挪半叶头、不改字，每页挪多少看图定。
-数据：产物 `guji products pack fetch <册> --steps seed_admit --to <根>`（061 起新 cv 的包是 char_decide）；
+数据：产物 `guji products pack fetch <册> --steps char_decide --to <根>`（旧册包里是 seed_admit，同样认）；
 整理本、page_pins.jsonl、books/ 取自中心库只读副本（wiki/新书启动/整理本与页钉位「别整库拉图」）。
 退出码：0 无候选；1 有候选。
 """
@@ -24,6 +24,8 @@ import os
 import re
 import sys
 from pathlib import Path
+
+from .products_io import decide_pages
 
 CJK = re.compile(r'[^㐀-鿿\U00020000-\U0003ffff]')
 cl = lambda s: CJK.sub('', s)
@@ -99,14 +101,13 @@ def scan(prod, data, books, vols=None, big=5):
             grids[gpath] = load_grid(gpath)
         G = grids[gpath]
         n = nbig = nfold = nmiss = nskip = nnote = 0
+        pages_of = {f.name: f for f in decide_pages(prod, v)}   # 新旧目录并存按页并认
         for page, head in sorted(pins.get(v, [])):
             if head not in G or not G[head] or head.startswith("QTW_TOC"):
                 nskip += 1
                 continue
-            fp = f"{prod}/{v}/seed_admit/p{page:04d}.json"
-            if not os.path.exists(fp):
-                fp = f"{prod}/{v}/char_decide/p{page:04d}.json"
-            if not os.path.exists(fp):
+            fp = pages_of.get(f"p{page:04d}.json")
+            if fp is None:
                 nmiss += 1
                 continue
             dd = json.load(open(fp, encoding="utf-8"))
