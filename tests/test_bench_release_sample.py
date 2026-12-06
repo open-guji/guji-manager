@@ -47,7 +47,7 @@ def test_summarize_rules():
     au += [{"stratum": "near/ai", "verdict": "unclear", "level": "human"}]
     rows = {r["stratum"]: r for r in R.summarize(au)}
     assert rows["near/ref"]["status"] == "pass" and rows["near/ref"]["upper95"] == pytest.approx(0.01)
-    assert rows["near/ai"]["n"] == 11 and rows["near/ai"]["wrong"] == 1
+    assert rows["near/ai"]["n"] == 11 and rows["near/ai"]["wrong_char"] == 1
     assert rows["near/ai"]["unclear"] == 1 and rows["near/ai"]["status"] == "RED_wrong_admit"
 
 
@@ -69,3 +69,13 @@ def test_strict_holdout_assert():
     assert len(f({"metrics": {**ok, "lib_holdout": {"removed": 0}}})) == 1   # 没删到
     assert len(f({"metrics": {"lib": "heldout"}})) == 1                       # 没报 lib_holdout
     assert len(f({"metrics": {**ok, "human_leak": 3}})) == 1
+
+
+def test_summarize_wrong_form_split():
+    au = [{"stratum": "var/ref", "verdict": "ok"}] * 300 + [{"stratum": "var/ref", "verdict": "wrong_form"}] * 2
+    r = {x["stratum"]: x for x in R.summarize(au)}["var/ref"]
+    assert r["n"] == 302 and r["wrong_form"] == 2 and r["wrong_char"] == 0 and r["status"] == "pass_with_form_mismatch"
+    r2 = {x["stratum"]: x for x in R.summarize(au, form_is_error=True)}["var/ref"]
+    assert r2["status"] == "RED_wrong_admit" and r2["wrong"] == 2
+    old = {x["stratum"]: x for x in R.summarize([{"stratum": "a", "verdict": "wrong"}])}["a"]
+    assert old["wrong_char"] == 1 and old["status"] == "RED_wrong_admit"

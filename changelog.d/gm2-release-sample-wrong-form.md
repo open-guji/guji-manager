@@ -1,0 +1,1 @@
+- PATCH（12-06，GM2）：`guji bench release-sample summary` 分列 wrong_char（错字）与 wrong_form（异体形不符，用户 12-06 定放行抽查按刻形算）；wrong_form 缺省只分列、不进红线与上界，`--form-is-error` 才同错字计；老写法 verdict=wrong 当 wrong_char。
