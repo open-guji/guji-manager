@@ -107,3 +107,13 @@ def test_spreads_blank_leaf_midline_not_weak(tmp_path):
     rows, diag = SP.detect(z, "01")
     assert diag[0]["blank"] and not diag[0]["weak"] and diag[0]["x"] == W // 2
     assert rows[0]["xywh"] == [W // 2, 0, W - W // 2, H]
+
+
+def test_encode_level_same_pixels_new_sha(tmp_path):
+    im = Image.new("RGB", (200, 100), (200, 190, 180))
+    a, b = S.encode_page(im), S.encode_page(im, S.FAST_LEVEL)
+    assert a != b and list(Image.open(io.BytesIO(a)).getdata()) == list(Image.open(io.BytesIO(b)).getdata())
+    z = _zip(tmp_path, [_tif(40, 50, "L")])
+    p0, _ = S.build_from_zip(z)
+    p1, _ = S.build_from_zip(z, level=S.FAST_LEVEL)
+    assert p0[0]["sha256"] != p1[0]["sha256"]
