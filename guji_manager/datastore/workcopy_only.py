@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import sys
 import time
 from pathlib import Path
 
@@ -313,6 +314,56 @@ def pull_only(src, ws_dir: Path, only, *, cache=None, bucket: str = "main", forc
     _save(data, st, only, remote_in, r0)
     return {"ws": ws, "only": list(only), "rev": r0, "files": len(remote_in), "written": len(want),
             "removed": len(gone), **stats}
+
+
+#: 按册命名（文件名或目录名＝册号）的数据目录前缀；事件、裁定、消费台账按批名存，不分册，``--vol`` 不拉（要的用 ``--only`` 另加）
+VOL_FILE_DIRS = ("books", "feedback/uid", "feedback/notes", "feedback/anchors", "feedback/wenyi")
+VOL_FILE_EXT = {"books": ".yaml"}
+VOL_NESTED = (("feedback/lists/pending/", ".items.jsonl"), ("feedback/lists/proofing/", ".pending.json"))
+VOL_DIRS = ("feedback/anchor_patches",)
+
+
+def vol_paths(src, ws: str, vols) -> tuple[str, ...]:
+    """``--vol <册>…`` 展开成 ``--only`` 路径：按册命名的文件（册 yaml、uid／notes／anchors／wenyi、各书的待审条目与整张待审单）
+    与锚图目录。只列库里 ``source_files`` 里有的文件（每个目录一次前缀查询，行数是文件数不是数据量）。一个册都没找到就报错。"""
+    vols = [str(v).strip() for v in vols or () if str(v).strip()]
+    if not vols or any("/" in v or ".." in v or v.startswith(".") for v in vols):
+        raise SystemExit("--vol 要册号（如 vol03），不含路径")
+    out: set[str] = set()
+    found: set[str] = set()
+    cols = ("src_path",)
+    for d in VOL_FILE_DIRS:
+        ext = VOL_FILE_EXT.get(d, ".jsonl")
+        have = {r["src_path"] for r in _rows_under(src, "source_files", ws, cols, d + "/")}
+        for v in vols:
+            if f"{d}/{v}{ext}" in have:
+                out.add(f"{d}/{v}{ext}")
+                found.add(v)
+    for d, suf in VOL_NESTED:
+        have = [r["src_path"] for r in _rows_under(src, "source_files", ws, cols, d)]
+        for p in have:
+            for v in vols:
+                if p.startswith(d) and p.count("/") == d.count("/") + 1 and p.endswith("/" + v + suf):
+                    out.add(p)
+                    found.add(v)
+    if not found:
+        raise SystemExit(f"库里找不到册 {vols} 的任何文件（册号按 books/<册>.yaml 的名字，如 vol03）")
+    for v in vols:
+        if v not in found:
+            print(f"! 册 {v}：库里没有它的文件，跳过", file=sys.stderr)
+    for v in sorted(found):
+        for d in VOL_DIRS:
+            out.add(f"{d}/{v}/")
+    return tuple(sorted(out))
+
+
+def pull_vol(src, ws_dir: Path, vols, only=(), **kw) -> dict:
+    """只拉这几册的数据（``guji db pull --vol <册>``）：``vol_paths`` 展开后走 ``pull_only``，``only`` 里的路径一并拉。"""
+    _data, st = _state(Path(ws_dir), bootstrap=True)
+    paths = vol_paths(src, str(st["ws"]), vols)
+    res = pull_only(src, ws_dir, [*paths, *(only or ())], **kw)
+    res["vols"] = list(vols)
+    return res
 
 
 def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = False, allow_delete: bool = False,
