@@ -473,6 +473,8 @@ def cmd_db(args) -> None:
         if op == "list":
             _print(src.branches())
         elif op == "create" and len(args.args) == 2:
+            from .datastore.branchcopy import check_branch_name
+            check_branch_name(args.args[1])
             if args.reuse:                      # 已有分支只补差异（不新建）
                 from ._cv import workspace_id
                 wss = list(args.ws or [])
@@ -499,8 +501,12 @@ def cmd_db(args) -> None:
                 from .datastore.branchcopy import copy_workspaces
                 with _pg_conn("main") as main, _pg_conn(args.args[1]) as exp:
                     res["copied"] = copy_workspaces(main, exp, sorted(set(wss)), with_changes=args.with_changes)
-                if "indexes" in res:                       # 新 Worker：灌完补建索引；失败可 guji db branch indexes <名> 重跑
-                    res["indexes_built"] = _build_indexes(src, args.args[1])
+                if "indexes" in res:                       # 新 Worker：缺省不补建（索引写入是 D1 计费大头，CV0 12-07）；--with-indexes 才补
+                    if args.with_indexes:
+                        res["indexes_built"] = _build_indexes(src, args.args[1])
+                    else:
+                        res["indexes_hint"] = ("没建二级索引（缺省）。要整套：guji db branch indexes <名>；"
+                                               "只要某条：经 /v1/sql 发 CREATE INDEX IF NOT EXISTS …，见 doc/数据库/中心库.md「实验分支」")
             elif res.get("empty"):
                 res["hint"] = "新分支是空库：加 -w <工作区> 或 --ws <工作区 id> 从 main 复制数据（--ws 可重复，如 --ws 99k3i35yww --ws corpus-base）"
             elif wss:
@@ -514,7 +520,7 @@ def cmd_db(args) -> None:
             _print(src.delete_branch(args.args[1]))
         else:
             raise SystemExit("用法：guji db branch list | create <exp/GUJI-号-说明> [--ws <工作区 id>]...（--ws 可重复，一次带多个工作区）"
-                             " [--with-changes] | create <已有分支> --ws … --reuse | delete <名>")
+                             " [--with-changes] [--with-indexes] | create <已有分支> --ws … --reuse | delete <名>")
         return
 
     if args.action == "import":
@@ -581,6 +587,8 @@ def add_parser(sub) -> None:
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
     p.add_argument("--with-changes", action="store_true",
                    help="branch create：连 changes 历史一起复制（缺省不带：D1 写入计费，殿本约 26 万行；本机副本遇占位记录会整拉）")
+    p.add_argument("--with-indexes", action="store_true",
+                   help="branch create 灌完后补建全部二级索引（缺省不建：索引写入贵，按需经 /v1/sql 建单条）")
     p.add_argument("--reuse", action="store_true",
                    help="branch create <已有分支> --ws …：只把 main 上复制点之后的行补进去（分支上推过库则拒绝）")
     p.add_argument("--from-rev", type=int, default=None, help="branch create：从哪个 rev 开（D1 起停用）")
