@@ -26,3 +26,8 @@ def test_window():
 def test_qtw_window():
     assert g.in_window(45, g.QTW) and g.in_window(59, g.QTW) and g.in_window(0, g.QTW) and g.in_window(5, g.QTW)
     assert not g.in_window(6, g.QTW) and not g.in_window(30, g.QTW) and not g.in_window(44, g.QTW)
+
+
+def test_other_book_has_no_window():
+    """未知书没有写库窗口（与 write_window 同口径；收单、land-web 只对殿本、全唐文调窗口闸）。"""
+    assert not any(g.in_window(m, "988g3f0wsu") for m in range(60))

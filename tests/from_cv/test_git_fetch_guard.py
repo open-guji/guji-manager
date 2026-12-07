@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
 """自动部署／snap-watch 的 fetch 护栏（`ops/git_fetch.py`，overview #236）：真 git、假 origin。
 
-09-28 事故：服务器 cv 仓是浅克隆，`guji deploy check` 与 snap-watch 做不带 `--depth` 的
+09-28 事故：服务器 cv 仓是浅克隆，`guji deploy check`（0.6.0 已删，其测试 12-07 一并删）与 snap-watch 做不带 `--depth` 的
 fetch，去拉整个仓的历史（约 4.7 GB），卡了近 7 小时。这里用本地浅克隆夹具断言：
 
-- 浅仓的 fetch 带 `--depth`，拉完仍是浅仓、只多几十个提交；完整仓不带、不被改浅；
-- production 一次前移超过 `--depth` 层时，部署会加深一次再快进，不退回拉全量；
 - fetch 超时整组杀掉、返回 `reason=timeout`；盘余量不够不 fetch、返回 `reason=disk_low`；
 - 被杀的 fetch 留下的 `tmp_pack_*` 会删掉；
 - snap `check_cv` 在浅 cv 仓里能认出落在浅边界下面的老祖先，补拉提交也带 `--depth`。
@@ -19,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from guji_manager.ops import deploy_check as dc
 from guji_manager.ops import git_fetch as gf
 from guji_manager.snap import gitio
 from guji_manager.snap import importer as imp
@@ -91,84 +88,6 @@ class Recorder:
         return [c for c in self.calls if c and c[0] == "fetch"]
 
 
-def _ok(*a, **k):
-    return subprocess.CompletedProcess([], 0, "", "")
-
-
-# ── deploy check ─────────────────────────────────────────────────────
-def test_deploy_fetch_on_shallow_clone_uses_depth(origin, tmp_path):
-    server = _clone(origin, tmp_path / "server", shallow=True)
-    _commits(origin, 3, "new")
-    head = git(origin, "rev-parse", "HEAD")
-    fetch = Recorder(gf.guarded_git_runner())
-    res = dc.deploy_check(server, dry_run=True, git_runner=dc.default_git_runner, fetch_runner=fetch)
-    assert res.status == dc.WOULD_DEPLOY and res.detail["to_rev"] == head
-    assert fetch.fetches() == [["fetch", "--depth", str(gf.DEFAULT_DEPTH), "origin",
-                                "+production:refs/remotes/origin/production"]]
-    assert git(server, "rev-parse", "--is-shallow-repository") == "true"
-    # 只拉了 depth 层，没把 1000 个 base 提交全拉下来
-    assert int(git(server, "rev-list", "--count", "origin/production")) <= gf.DEFAULT_DEPTH
-
-
-def test_deploy_fetch_on_full_clone_has_no_depth_and_stays_full(origin, tmp_path):
-    server = _clone(origin, tmp_path / "server", shallow=False)
-    _commits(origin, 2, "new")
-    fetch = Recorder(gf.guarded_git_runner())
-    res = dc.deploy_check(server, dry_run=True, git_runner=dc.default_git_runner, fetch_runner=fetch)
-    assert res.status == dc.WOULD_DEPLOY
-    assert all("--depth" not in c for c in fetch.fetches())
-    assert git(server, "rev-parse", "--is-shallow-repository") == "false"
-
-
-def test_deploy_deepens_when_production_jumped_past_depth(origin, tmp_path):
-    """production 一次前移 80 个提交（> depth 50）：浅拉 50 层接不上本地分支，
-    要加深一次再 `merge --ff-only`，而不是 MERGE_FAILED 或退回拉全量。"""
-    server = _clone(origin, tmp_path / "server", shallow=True)
-    _commits(origin, 80, "jump")
-    head = git(origin, "rev-parse", "HEAD")
-    fetch = Recorder(gf.guarded_git_runner())
-    res = dc.deploy_check(server, git_runner=dc.default_git_runner, fetch_runner=fetch,
-                          install_runner=_ok, systemctl_runner=_ok, http_get=lambda url: 200,
-                          sleeper=lambda s: None)
-    assert res.status == dc.DEPLOYED, res.to_dict()
-    assert git(server, "rev-parse", "production") == head
-    depths = [c[c.index("--depth") + 1] for c in fetch.fetches()]
-    assert depths == [str(gf.DEFAULT_DEPTH), str(gf.DEFAULT_DEPTH * 10)]
-    assert git(server, "rev-parse", "--is-shallow-repository") == "true"
-
-
-def test_deploy_fetch_timeout_aborts(origin, tmp_path):
-    server = _clone(origin, tmp_path / "server", shallow=True)
-    _commits(origin, 1, "new")
-    # 假 origin 的 upload-pack 先睡 60 秒，模拟「服务端在打 4.7 GB 的包」
-    git(server, "config", "remote.origin.uploadpack", "sleep 60; git-upload-pack")
-    t0 = time.time()
-    res = dc.deploy_check(server, dry_run=True, git_runner=dc.default_git_runner,
-                          fetch_runner=gf.guarded_git_runner(timeout=1.5))
-    assert time.time() - t0 < 20
-    assert res.status == dc.FETCH_FAILED and res.detail["reason"] == gf.GUARD_TIMEOUT
-    assert "超过" in res.detail["stderr"]
-
-
-def test_deploy_fetch_refuses_when_disk_low(origin, tmp_path):
-    server = _clone(origin, tmp_path / "server", shallow=True)
-    before = git(server, "rev-parse", "origin/production")
-    _commits(origin, 1, "new")
-    res = dc.deploy_check(server, dry_run=True, git_runner=dc.default_git_runner,
-                          fetch_runner=gf.guarded_git_runner(min_free_gb=10, free_fn=lambda p: 1 << 30))
-    assert res.status == dc.FETCH_FAILED and res.detail["reason"] == gf.GUARD_DISK_LOW
-    assert git(server, "rev-parse", "origin/production") == before   # 没 fetch
-
-
-def test_default_runner_routes_fetch_through_guard(origin, tmp_path, monkeypatch):
-    """不注入 fetch_runner 时，真 git 的 fetch 也要走护栏（CLI 就是这么调的）。"""
-    server = _clone(origin, tmp_path / "server", shallow=True)
-    monkeypatch.setenv("GUJI_FETCH_MIN_FREE_GB", "1000000")
-    res = dc.deploy_check(server, dry_run=True)
-    assert res.status == dc.FETCH_FAILED and res.detail["reason"] == gf.GUARD_DISK_LOW
-
-
-# ── run_guarded 本身 ───────────────────────────────────────────────────
 def test_timeout_kills_process_group_and_removes_tmp_packs(tmp_path):
     repo = tmp_path / "r"
     repo.mkdir()
