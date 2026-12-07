@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：`guji round-check` 起跑前先列全本机缺件（pair_clf、语料、相似字模型）并给取法（只提醒不拦），免得在 seg check 里逐个撞；云端补模型用 `guji model fetch`（不带 -w）。

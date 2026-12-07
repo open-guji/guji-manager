@@ -529,6 +529,39 @@ def _central_rev() -> int | None:
         return None
 
 
+def preflight(ws: str | Path, cv_root: str | Path | None = None) -> list[dict]:
+    """起跑前一次列全缺件（云端干净容器常见：语料、pair_clf、相似字模型），免得 seg check 里一件件撞（GM4 061，12-07）。
+    只查不取、不拦：→ [{"缺": 说明, "取法": 命令}]；查不准的（cv 仓根找不到）就不查那一项。"""
+    ws = Path(ws)
+    cv = Path(cv_root) if cv_root else None
+    if cv is None:
+        try:
+            from ._cv import cv_repo
+            cv = cv_repo()
+        except Exception:  # noqa: BLE001 —— 找不到 cv 仓根就不查依赖它的项
+            cv = None
+    miss: list[dict] = []
+    if not any((d / "config" / "groups" / "pair_clf.json").is_file() for d in (ws, cv) if d):
+        miss.append({"缺": "config/groups/pair_clf.json（形近字对分类器）",
+                     "取法": f"guji db pull -w {ws} --only config/groups/pair_clf.json --no-rebuild"})
+    cdir = ws / "corpus"
+    if not cdir.is_dir() or not any(cdir.glob("*.txt")):
+        miss.append({"缺": "corpus/ 下没有语料文件（册钉的语料文件名见起跑报错）",
+                     "取法": f"guji db pull -w {ws} --only corpus/<报错里的文件名> --no-rebuild（单个文件，路径不带斜杠）"})
+    if cv:
+        names: set[str] = set()
+        for f in list((ws / "config").rglob("*.yaml")) + list((ws / "config").rglob("*.json")) if (ws / "config").is_dir() else []:
+            try:
+                names |= set(re.findall(r"models/(glyph_sim_\w+)", f.read_text(encoding="utf-8", errors="ignore")))
+            except OSError:
+                pass
+        gone = sorted(n for n in names if not (cv / "models" / n / "model.pt").is_file())
+        if gone:
+            miss.append({"缺": "相似字模型 " + "、".join(f"models/{n}/model.pt" for n in gone),
+                         "取法": "guji model fetch（不带 -w：按 cv 自带的模型表补 models/；带 -w 要工作区有模型清单，云端常没有）"})
+    return miss
+
+
 def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger: Path | None = None,
         ledger_book: str = "", ledger_src: str = "", allow: Path | None = None, pages: str | None = None,
         cfg: LayerConfig | None = None, keep_packs: bool = False, overrides: dict | None = None,
@@ -544,6 +577,11 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
                "ledger_src": ledger_src or (str(ledger) if ledger else None), "pages": pages or "all",
                "layer_config": cfg.as_dict(), "layer_overrides": parse_config(overrides or {}) or None,
                "central_rev": _central_rev()}
+    s["preflight"] = preflight(ws)
+    if s["preflight"]:
+        print("⚠️ round-check 起跑前检查，下面这些本机可能缺（只提醒不拦；后面撞到同名报错就按取法补）：", file=sys.stderr)
+        for m in s["preflight"]:
+            print(f"   - {m['缺']}\n     取法：{m['取法']}", file=sys.stderr)
     pm_dir, pc_dir = out / "_m", out / "_c"
     for d in (pm_dir, pc_dir):
         shutil.rmtree(d, ignore_errors=True)
