@@ -1,1 +1,0 @@
-- MINOR（12-07，GM2）：review_pages 新页型 `punct_judge`（标点判断页 1.0.0）：我方／维基上下文并排差异高亮，判 照维基改／我方是／手改／看不清，没判不能翻页；`punct-judge-items`（读 ZM 4d 待判清单 tsv）、`punct-judge-apply`（出判定 tsv＋ZM apply.py 的 dec_book/dec_pt 两份）。

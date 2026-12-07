@@ -1,1 +1,0 @@
-- PATCH（12-07，GM2）：`guji family` 报错更清楚：找不到 family_flow.py 时列出已找路径并提示 GUJI_AGENT_ROOT；norm_stroke 缺项提示写 0。

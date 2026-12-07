@@ -1,1 +1,0 @@
-- PATCH（12-07，GM1）：`guji source spreads --publish` 缺省用 PNG compress_level=1，页表 encoding 记 `pillow-rgb-png/2`（`--png-level 0` 回缺省 /1）。康熙字典殿本真页（vol20、vol35 各抽 3–5 页）实测：体积 +0.6%～+4%，编码快 3.3–3.7 倍，像素不变。`ia`／`commons`／`build_from_zip` 缺省仍是 /1，不改老书 sha、`--expect` 比对不受影响；已发布册不动。

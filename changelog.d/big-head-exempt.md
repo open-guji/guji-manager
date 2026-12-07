@@ -1,1 +1,0 @@
-- FIX（12-07，GM1，配 cv `row_segment.big_head`）：字典类刻本字头大字并格后占 2 格高，`seg check` 的 MERGED（review/seg_defect）与 TALL／CTALL（seg_premain）对带 `big_head` 旗的字块豁免，不再报并格／格高离群。

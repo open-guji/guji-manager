@@ -1,1 +1,0 @@
-- PATCH（12-07，GM2）：`guji land --text` 计划被拦（status=blocked，如 book-text 里章号位数与册配置 volume_width 不一致找不到章）不再静默当「文本一致」：stderr 报 ⚠，并进 `text_left`；找不到章时提示 dev 上有哪个位数的同章文件、怎么改（汉书 01 首次入库写成 001，12-07）。

@@ -1,1 +1,0 @@
-- FIX（12-07，GM2）：bench 副本改钉备份放回（copy_pin_restore）遇目录已不在（副本被清）不再抛 FileNotFoundError、照删备份；之前该执行机此后每张 bench 单都死在 prepare、报「没写出 result.json」（CV4 hou/ci 单 w2-4/w2-11，GM2 #22945/#22947 的 books/1.yaml 同源）。

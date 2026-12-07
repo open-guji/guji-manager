@@ -1,1 +1,0 @@
-- PATCH（12-07，GM2）：**行为变化** `guji db branch create` 缺省不再补建二级索引（只建表；CV0 12-07，索引写入是 D1 计费大头），加 `--with-indexes` 或之后 `guji db branch indexes <名>` 才建；本地先校验分支名（`exp/GUJI-<数字>(-<小写字母或数字>)*`、≤63、无中文）。文档 doc/数据库/中心库.md「实验分支」写明按需经 /v1/sql 建单条索引与各读口依赖。

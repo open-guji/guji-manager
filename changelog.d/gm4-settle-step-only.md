@@ -1,1 +1,0 @@
-- PATCH（12-07，GM4）：`scripts/settle_step.py --only` 也认目录名里的书 ID（`<书ID>-<书名>`）。collect-all 按书 ID 传，殿本工作区 id 是 siku-zongmu，原来只比工作区 id，殿本的待审对账一直被跳过（287 条已落定没标）。

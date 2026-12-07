@@ -1,1 +1,0 @@
-- PATCH（12-07，深度清理）：死代码清理，不改行为：`_cv._FALLBACK` 删 6 个重复键（值相同、后者覆盖前者），更正表头注释（不在 cv `manager_api` 里的几十个名字只经这张表解析，不只是旧 cv 兜底）；包内 18 处没用的 import、5 个没用的局部变量；删 6 个全仓（含 cv、ai-team）无人引用的函数（`pending_u_gate.is_items_path`、`web_inbox.vote_id`、`glyphlib.write_store`、`rare_index_build.default_jobs`、`reasons._same_form`／`_layer_note`）；删 `tools/move_from_cv.py`（cv 拆仓 11-04 已做完的搬迁助手）。

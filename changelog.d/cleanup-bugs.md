@@ -1,3 +1,0 @@
-- FIX（12-07，深度清理）：`swap/booktext.py` 里有两个同名 `_iou`（xyxy 与 xywh），后者覆盖前者，`cell_table` 在新旧版没 u、走框配对时用错口径（页上靠后的相邻两格 IoU 算成 0.9，删掉的格会被配给邻格）；xywh 那个改名 `_iou_xywh`，加回归测试。
-- FIX（12-07，深度清理）：`datastore/schema_d1.sql` 补进 package-data（`d1conn`／`importer` 运行时读它，原先 wheel 里没有）。
-- PATCH（12-07，深度清理）：`datastore/backup._put` 的 sleep 改成用时再取，测试补丁能打到（两条测试原先真睡 45 秒）；`scripts/check_rc_target.py` 删一个没用的变量。
