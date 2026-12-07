@@ -26,6 +26,7 @@ from pathlib import Path
 
 from .review import pending_items as P
 from .swap import current_main
+from .util import jsonio as _jsonio
 
 ORIGIN_PIPELINE = "pipeline"                    # 条目来源（origin）：机器出的格一律写这个，不带批号、不带哪个包（包信息不进条目来源）
 HAND_SRC = ("human:", "script:")          # 人工加的格、手加格（swap-hand-cells）不被机器对账关掉
@@ -62,23 +63,12 @@ def detail_rows(old: P.ItemStore, new: P.ItemStore) -> list[dict]:
 
 def atomic_write(path: Path, text: str) -> None:
     """先写临时文件再 rename：盘满写一半时不留 0 字节的状态文件（QTW 11-25 alt-tried.json）。"""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:
-        tmp.unlink(missing_ok=True)
-        raise
+    _jsonio.write_text_atomic(path, text)
 
 
 def read_json(path: Path, default=None):
     """状态文件读不出来、是 0 字节或写坏了，就当没有（调用方重新生成），不报 JSONDecodeError 退出。"""
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
+    return _jsonio.read_json(path, default)
 
 
 def write_detail(ws: Path, book: str, rows: list[dict]) -> Path:

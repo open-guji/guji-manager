@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-import subprocess
 from functools import lru_cache
 from pathlib import Path
+
+from ..util import vcs
 
 SHOW = 6
 
@@ -64,7 +65,7 @@ def _is_repo_corpus(rel: str) -> bool:
 
 def _git(repo: Path, *args: str, data: bytes | None = None) -> bytes | None:
     try:
-        r = subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, timeout=120)
+        r = vcs.git(repo, *args, check=False, text=False, input=data, timeout=120, harden=False)
     except Exception:  # noqa: BLE001 —— 没装 git、不是仓：退回比工作树
         return None
     return r.stdout if r.returncode == 0 else None

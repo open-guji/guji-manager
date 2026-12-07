@@ -19,6 +19,8 @@ import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from ..util.geom import iou_xywh
+
 IOU = 0.9
 _IID = re.compile(r"^v2:(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+[a-z]*)$")
 #: 旧键（12-04 殿本 1.5 万例）：撤例改键前缀 ``qiefen-*-evicted:v2:…``、siku-qiefen-v2 之前的 ``vol01:页:列:格``、
@@ -37,14 +39,7 @@ def old_key_v2(iid: str) -> str | None:
     return None
 
 
-def iou(a, b) -> float:
-    ax0, ay0, aw, ah = a
-    bx0, by0, bw, bh = b
-    ix = max(0.0, min(ax0 + aw, bx0 + bw) - max(ax0, bx0))
-    iy = max(0.0, min(ay0 + ah, by0 + bh) - max(ay0, by0))
-    inter = ix * iy
-    union = aw * ah + bw * bh - inter
-    return inter / union if union > 0 else 0.0
+iou = iou_xywh   # 框是 [x, y, w, h]
 
 
 class _Book:

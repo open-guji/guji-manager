@@ -175,3 +175,15 @@ def test_follow_main_blocked_not_retried(capsys, monkeypatch, tmp_path):
 def test_follow_main_no_star_pack(capsys, monkeypatch, tmp_path):
     _follow_env(monkeypatch, tmp_path, [{"star": False, "label": "x", "size": 1}])
     assert OL.follow_main("005", "/tmp/ws") == 1
+
+
+def test_landed_pack_same_path_as_land(tmp_path):
+    """landed_pack 不 import land（拆 import 环），路径要与 land.landed_path 一致。"""
+    from guji_manager import land
+    assert OL.landed_pack("vol13", str(tmp_path)) is None
+    f = land.landed_path(tmp_path, "vol13")
+    f.parent.mkdir(parents=True)
+    f.write_text('{"pack": "p1"}', encoding="utf-8")
+    assert OL.landed_pack("vol13", str(tmp_path)) == "p1"
+    f.write_text("", encoding="utf-8")                  # 0 字节当没落过
+    assert OL.landed_pack("vol13", str(tmp_path)) is None
