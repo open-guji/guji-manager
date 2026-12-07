@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：收单后「待审对账」失败要看得见——`scripts/settle_step.py` 失败时打 `::error::` 注解并写 `GITHUB_STEP_SUMMARY` 表（含跳过项）；两个令牌变量都没有时直接失败（只查有没有、不打印值）。背景：#2009 上线后每轮因缺 GUJI_DATA_TOKEN 失败，到 #2084 才真生效。其他 workflow 核过：land-web／recompute 两个变量都给了，cv-guard-auto 不读 GUJI_DATA_TOKEN。

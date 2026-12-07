@@ -66,3 +66,16 @@ def test_ensure_token_falls_back_to_prod():
     env = {}
     S.ensure_token(env)
     assert "GUJI_DATA_TOKEN" not in env
+
+
+def test_report_error_annotation_and_summary(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "s.md"))
+    S.report([("w1", "fail", "x"), ("w2", "ok", "y")])
+    assert "::error title=待审对账失败 w1::" in capsys.readouterr().out
+    assert "❌ fail" in (tmp_path / "s.md").read_text(encoding="utf-8")
+
+
+def test_no_token_fails_fast(monkeypatch):
+    monkeypatch.delenv("GUJI_DATA_TOKEN", raising=False)
+    monkeypatch.delenv("GUJI_DATA_TOKEN_PROD", raising=False)
+    assert S.main(["--ws-root", "/nonexistent"]) == 1
