@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：R2 批量上传（db push／glyph-db snapshot-upload 等走 upload_via_worker）每 1000 张在 stderr 报一次进度（已处理/总数＋计数），大批量不再静默（SGW g1 快照 129k 张 17 分钟无输出分不出慢还是卡）。
