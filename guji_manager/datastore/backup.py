@@ -185,7 +185,7 @@ PART_BYTES = 64 * 1024 * 1024     # 单次 PUT 超过约 100 MB 会被 Worker/�
 _TRIES = 4
 
 
-def _put(src, day: str, name: str, data: bytes, ct: str, sleep=time.sleep) -> None:
+def _put(src, day: str, name: str, data: bytes, ct: str, sleep=None) -> None:
     """单个文件上传，失败重试几次（网络抖动）；最后一次仍失败就抛出。"""
     for a in range(1, _TRIES + 1):
         try:
@@ -194,7 +194,7 @@ def _put(src, day: str, name: str, data: bytes, ct: str, sleep=time.sleep) -> No
         except Exception:  # noqa: BLE001
             if a == _TRIES:
                 raise
-            sleep(5 * a)
+            (sleep or time.sleep)(5 * a)   # 用时再取：默认参数定义时绑定，测试打 time.sleep 补丁会打不到
 
 
 def upload(src, day: str, files: dict[str, bytes], man: dict, *, part_bytes: int = PART_BYTES) -> dict:

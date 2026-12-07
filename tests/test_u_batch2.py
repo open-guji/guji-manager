@@ -131,3 +131,17 @@ def test_swap_table_by_u():
     # 一边没 u：照旧走框配对（这里没框，全是删／新增也说明没走 u）
     old2 = ch([{"a": "5:2:1", "c": "欽"}])
     assert all(r["note"] != "按u" for r in cell_table(old2, {"pages": []}, new, {"pages": []}))
+
+
+def test_swap_table_box_iou_xyxy():
+    """框配对走 xyxy 的 `_iou`：原先文件下方同名的 xywh `_iou` 覆盖了它，相邻两格算出 IoU≈0.85、被配成一对。"""
+    from guji_manager.swap.booktext import cell_table
+    ch = lambda cells: {"pages": [{"page": 5, "columns": [{"col": 2, "cells": cells}]}]}
+    cord = lambda cells: {"pages": [{"page": 5, "cells": cells}]}
+    old = ch([{"a": "5:2:1", "c": "欽"}])
+    new = ch([{"a": "5:2:2", "c": "定"}])
+    # 页上靠后的两个相邻格（cord 框是 xywh）只蹭 2 像素：真 IoU≈0.03，应是一删一新增
+    rows = cell_table(old, cord([{"a": "5:2:1", "box": [1000, 500, 40, 40]}]),
+                      new, cord([{"a": "5:2:2", "box": [1038, 500, 40, 40]}]))
+    kinds = sorted(r["kind"] for r in rows)
+    assert kinds == ["删", "新增"], rows
