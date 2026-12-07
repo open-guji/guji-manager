@@ -4,6 +4,8 @@
 
 ## [未发版]
 
+- PATCH（12-06，GM4，用户定「认不出」拆出来）：无法识别字事件从 `v=figure`＋`unk` 拆成独立 `v=unrec`，**第一期只改读口**，两种写法都认：`levels.SETTLED_VS`／`lint.CONFIRM_V`／`pack_stats`／`cellvotes.EXCLUDE_VS` 加 `unrec`；新 `levels.unk_of`（unrec 缺描述取「无法识别」）；`figures.figure_cells`、`crop_exclude` 消费者、`collect.figure_want`／`current_figures` 认 `unrec`。写口（`payload_of("unrec")`）不变，等 cv 读口与 Worker `pendinglive.ts` 的 `HUMAN_VS` 镜像也认 `unrec` 后再改（第二期）。
+
 ## [0.7.106] - 2026-12-06
 
 - PATCH（12-06，GM3）：`guji text crops` 的实现从 `tools/dianjiao/crops.py` 移进包内 `guji_manager/text_crops.py`，装包后可用（原先装包会报「要在源码仓里用」）；新增 `--per-sheet N` 把拼图按 N 格分页（3b 看图包常用 18），`items.tsv` 加「拼图页」列。新增 wiki「看图出图」与命令速查一行。不改行为（缺省仍出一张拼图.png）。
