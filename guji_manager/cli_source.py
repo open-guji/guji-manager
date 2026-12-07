@@ -10,7 +10,9 @@
                                                                  # 从 Commons（根）取 DjVu／PDF、存档、解页、发布页表（正式令牌；DjVu 要 ddjvu，PDF 要 pdfimages）
                                                                  # 会话连不上 Commons 时：别处下好 DjVu 与 imageinfo，--djvu 文件 --commons-json 信息
                                                                  # 修好的新版传上 Commons 以后加 --reroot：页序、页图字节不变，只换根
-    guji source spreads <源件 PDF/DjVu/zip> --vol <册号> --out <拆页表.json> [--sheet <核对图.png>]
+    guji source spreads <源件 PDF/DjVu/zip，或 r2:<R2 源件键>> --vol <册号> --out <拆页表.json> [--sheet <核对图.png>]
+                                                                 # 加 --publish --book-id … --why …：拆完直接存档、并行编码、发布页表（折痕不明显的叶要人看，会停；
+                                                                 # 空白叶自动按中线拆不算）。--workers 定进程数
                                                                  # 对开页（一开一张图）找书脊，出拆页表，给 ia/commons 的 --splits
                                                                  # commons 也可直接 --splits auto（现找现用，核对图写在缓存目录）
     guji source commons-pack <书id> <册> --out <目录>           # 修过的页合进根，出回传 Commons 的新版 DjVu 与摘要（只出文件，不上传）
@@ -336,12 +338,35 @@ def _auto_splits(z: Path, vol: str, out: Path) -> list[dict]:
     return rows
 
 
+def _sizes_from_zip(z: Path, out: Path) -> bool:
+    """zip 里带 sizes.json（{叶文件名: [宽, 高]}）→ 拆页登记要的 `--src-sizes`（键 `s1:<叶路径>`）。没有返回 False。"""
+    import zipfile
+    with zipfile.ZipFile(z) as zf:
+        sj = next((n for n in zf.namelist() if n.endswith("sizes.json")), None)
+        if not sj:
+            return False
+        prefix = sj[: -len("sizes.json")]
+        sizes = json.loads(zf.read(sj))
+    out.write_text(json.dumps({f"s1:{prefix}{k}": v for k, v in sizes.items()}), encoding="utf-8")
+    return True
+
+
 def cmd_spreads(args) -> None:
     import tempfile
 
     from ._cv import sources as S
     from ._cv import spreads as SP
-    src = Path(args.src_path)
+    publish = getattr(args, "publish", False)
+    src_arg = args.src_path
+    r2_key = None
+    if src_arg.startswith("r2:"):                      # 源件已在 R2 源件区：先取回
+        r2_key = src_arg[3:]
+        src_arg = str(Path(args.cache or Path.home() / ".cache" / "guji-source") / "spreads" / Path(r2_key).name)
+        if not Path(src_arg).exists():
+            from .datastore import packs as PK
+            n = PK.fetch_file(r2_key, Path(src_arg), src=S._MainBucket(_src()))
+            print(f"  取回 {r2_key}：{n} 字节")
+    src = Path(src_arg)
     vol = S.norm_vol(args.vol)
     with tempfile.TemporaryDirectory() as td:
         if src.suffix.lower() == ".zip":
@@ -349,14 +374,53 @@ def cmd_spreads(args) -> None:
         else:
             z = Path(td) / "leaves.zip"
             S.source_to_zip(src, z)
-        rows, diag = SP.detect(z, vol)
-        if args.sheet:
-            SP.sheet(z, diag, Path(args.sheet))
-    Path(args.out).write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    weak = [d["leaf"] for d in diag if d["weak"]]
-    print(f"✓ 对开 {len(diag)} 张 → 拆页表 {len(rows)} 行 → {args.out}"
-          + (f"；折痕不明显、要人看：{weak}" if weak else "")
-          + (f"；核对图 {args.sheet}" if args.sheet else "（加 --sheet 出核对图，登记前逐张看）"))
+        rows, diag = SP.detect(z, vol, workers=args.workers)
+        out = Path(args.out) if args.out else Path(td) / "splits.json"
+        sheet = Path(args.sheet) if args.sheet else None
+        if publish and not sheet and args.out:
+            sheet = out.with_suffix(".png")           # 登记前的核对图总是留一份
+        if sheet:
+            SP.sheet(z, diag, sheet)
+        out.write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        weak = [d["leaf"] for d in diag if d["weak"]]
+        blank = [d["leaf"] for d in diag if d.get("blank")]
+        print(f"✓ 对开 {len(diag)} 张 → 拆页表 {len(rows)} 行" + (f" → {out}" if args.out else "")
+              + (f"；空白叶按中线拆 {len(blank)} 张" if blank else "")
+              + (f"；折痕不明显、要人看：{weak}" if weak else "")
+              + (f"；核对图 {sheet}" if sheet else "（加 --sheet 出核对图，登记前逐张看）"))
+        if not publish:
+            return
+        if weak and not args.accept_weak:
+            print(f"✗ 有 {len(weak)} 张折痕不明显，不自动发布：看核对图、改拆页表后用 `guji source ia/commons --splits` 登记，"
+                  "或确认都对了加 --accept-weak 再跑", file=sys.stderr)
+            sys.exit(3)
+        for need in ("book_id", "why"):
+            if not getattr(args, need):
+                print(f"✗ --publish 要 --{need.replace('_', '-')}", file=sys.stderr)
+                sys.exit(2)
+        _publish_spreads(args, z, src, vol, rows, r2_key, td)
+
+
+def _publish_spreads(args, z: Path, src_file: Path, vol: str, rows: list[dict], r2_key: str | None, td: str) -> None:
+    """拆页表已有：存档源件（R2 取来的不重存）→ 并行编码页图 → 发布页表（等价 ia/commons 带 --splits，一条命令走完）。"""
+    from ._cv import sources as S
+    src = _src()
+    rec = S.local_source(src_file, args.url or "")
+    if r2_key:
+        rec["r2"] = r2_key
+    elif not args.dry_run:
+        rec["r2"] = S.store_original(src, args.book_id, vol, rec)
+        print(f"  已存 R2 {rec['r2']}")
+    pages, blobs = S.build_from_zip(z, splits=_load_splits(rows, vol), workers=args.workers)
+    print(f"  生成 {len(pages)} 页（{sum(len(b) for b in blobs.values()) / 1e6:.1f} MB）")
+    if not getattr(args, "src_sizes", None):
+        sz = Path(td) / "src-sizes.json"
+        if _sizes_from_zip(z, sz):
+            args.src_sizes = str(sz)
+    ws = args.ws or args.book_id
+    book = args.book_name or f"vol{vol}"
+    table = S.new_table(args.book_id, vol, ws=ws, book=book, sources=[{"key": "s1", **rec}], pages=pages)
+    _finish(src, args, table, blobs, args.why)
 
 
 def cmd_commons_pack(args) -> None:
@@ -638,6 +702,11 @@ def add_parser(sub) -> None:
     p.add_argument("--book", dest="book_name", default=None, help="ia/register：cv 册名，如 vol11")
     p.add_argument("--splits", default=None, help="ia/commons：拆页表（同 web 仓 siku-zongmu-splits.json）；commons 写 auto＝对开页现找书脊")
     p.add_argument("--sheet", default=None, help="spreads：核对图输出路径")
+    p.add_argument("--publish", action="store_true",
+                   help="spreads：拆完直接存档源件、并行编码、发布页表（要 --book-id --why；--ws 缺省＝书 id，--book 缺省 vol<册>）；有折痕不明显的叶就停（退出码 3）")
+    p.add_argument("--accept-weak", action="store_true", help="spreads --publish：折痕不明显的叶已人看过，照发")
+    p.add_argument("--url", default=None, help="spreads --publish：源件来源网址（记进页表）")
+    p.add_argument("--workers", type=int, default=None, help="spreads／编码页图的进程数（缺省按 CPU，最多 8；1＝串行）")
     p.add_argument("--expect", default=None, help="ia/register：产物包里的 _raw_index.json，逐页核 sha，不符不发布")
     p.add_argument("--expect-skip", default=None, help="ia/register：不比的 cv 页号（册配置 preclean 登记的页），逗号分隔")
     p.add_argument("--src-file", action="append", default=None,
@@ -686,8 +755,8 @@ def cmd_source(args) -> None:
         args.book_id = pos[0]
     elif a == "spreads":
         args.src_path = pos[0]
-        if not (args.vol and args.out):
-            print("✗ spreads 要 --vol <册号> 与 --out <拆页表.json>", file=sys.stderr)
+        if not (args.vol and (args.out or args.publish)):
+            print("✗ spreads 要 --vol <册号> 与 --out <拆页表.json>（--publish 时 --out 可省）", file=sys.stderr)
             sys.exit(2)
     else:
         args.book_id, args.vol = pos[0], pos[1]
