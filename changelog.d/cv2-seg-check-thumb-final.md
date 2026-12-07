@@ -1,0 +1,1 @@
+- PATCH（12-07，CV2）：`guji pipeline seg check` 的需看图缩略图画收尾实际选用的切法（改用备选的列取备选那份，`read_view`），与 cv #2718 的筛查口径一致。
