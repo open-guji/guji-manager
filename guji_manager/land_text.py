@@ -299,6 +299,22 @@ def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str
     return out
 
 
+def pending_in_scope(pending: dict[str, dict], pages: dict[int, set[int] | None] | None) -> dict[str, dict]:
+    """``--only-pages`` 时只留范围内的待审格：范围外格不做首选字回填（回填会把别页 □ 填成首选字，超出这次要落的范围）。
+    格号 ``页:列:格``；pages 为 None 不限。"""
+    if not pages:
+        return pending
+    out = {}
+    for a, v in pending.items():
+        try:
+            pg, col = int(str(a).split(":")[0]), int(str(a).split(":")[1])
+        except (ValueError, IndexError):
+            continue
+        if pg in pages and (pages[pg] is None or col in pages[pg]):
+            out[a] = v
+    return out
+
+
 def open_pending(store: P.ItemStore) -> dict[str, dict]:
     """条目 → ``fill_pending_blanks`` 要的 {格号: 带首选字信息的 doc}。"""
     return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
