@@ -1,1 +1,0 @@
-- PATCH（12-07，GM4）：land-web 的 CV_TAG 升到 v0.10.36（同版本 collect-all dry 试跑全绿；land-web 无演练档，升后盯前几轮）。

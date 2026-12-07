@@ -1,1 +1,0 @@
-- PATCH（12-07，GM2）：护栏分类对 score_rev 换代（与基线计分口径不同）的结果归「金标变化／待重标」类、不判 ok／regressed（CV0 12-06：护栏只比同书、同 bench、同 score_rev、同金标版本）。
