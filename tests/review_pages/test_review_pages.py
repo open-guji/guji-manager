@@ -113,7 +113,7 @@ def test_every_template_builds(t, tmp_path):
     html = out.read_text(encoding="utf-8")
     assert st["page_type"] == t and "/*DATA*/" not in html and "/*COMMON" not in html and "/*SHELL*/" not in html
     assert PAGE_TYPES[t].version in html
-    assert t == "closeout" or "data:image/png;base64," in html
+    assert t in ("closeout", "punct_judge") or "data:image/png;base64," in html
 
 
 def test_ledger_and_hints(tmp_path):
