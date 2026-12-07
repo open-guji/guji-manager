@@ -16,6 +16,12 @@ def test_tall_and_inkblank_and_fewer():
     assert kinds == ["FEWER", "INK_BLANK", "TALL"]
 
 
+def test_big_head_not_tall():
+    """字头大字并格（cv `big_head` 旗）占 2 格高，不报 TALL。"""
+    chars = [_c(i, 110) for i in range(1, 6)] + [_c(6, 230, flags=["big_head"])]
+    assert sp.scan_page(_col(chars), None) == []
+
+
 def test_clean_column_and_jiazhu_ignored():
     chars = [_c(i, 110) for i in range(1, 8)] + [_c(8, 240, step3_kind="jiazhu", sub="a")]
     assert sp.scan_page(_col(chars), None) == []

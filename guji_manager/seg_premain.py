@@ -38,7 +38,9 @@ def _allowed(allow, book: str, page: int, col: int) -> bool:
 
 
 def _body(y: dict) -> bool:
-    return y.get("slot", 0) > 0 and not y.get("sub") and y.get("step3_kind") != "jiazhu"
+    # 字头大字并格（cv row_segment big_head，字典类刻本）本来占 2 格高：不进「正文格高中位」、不报 TALL
+    return (y.get("slot", 0) > 0 and not y.get("sub") and y.get("step3_kind") != "jiazhu"
+            and "big_head" not in (y.get("flags") or []))
 
 
 def scan_page(cell_shrink: dict, align_ref: dict | None) -> list[tuple[int, str, str]]:
