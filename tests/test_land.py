@@ -649,6 +649,7 @@ def test_text_plan_reports_structure_change(tmp_path, monkeypatch):
     assert land.text_left_status(plan) == "未落"
     assert land.text_left_status({**plan, "apply": {"status": "pushed"}}) is None
     assert land.text_left_status({"n": 0, "structure": 0}) is None
+    assert land.text_left_status({"status": "blocked", "why": "没有 01.char.json"}).startswith("blocked：")   # 被拦不再静默当一致
 
 
 def test_text_plan_half_jz_lacuna_needs_pending(tmp_path, monkeypatch):

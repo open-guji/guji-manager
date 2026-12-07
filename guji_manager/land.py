@@ -682,6 +682,8 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
         plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp)
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}
+        if plan.get("status") == "blocked":
+            print(f"⚠ {b} book-text 文本一步被拦、没落字：{plan.get('why')}", file=sys.stderr)
         print(f"{b}\ttext\t{plan.get('status')}\t改 {plan.get('n', '-')} 格 {plan.get('counts', '')}"
               + (f"\t格号与 book-text 不同 {plan['structure']} 格（计划按{plan.get('pair', '格号')}配格，落时按格级对照表换包）" if plan.get("structure") else "")
               + f"\t{plan.get('table', plan.get('why', ''))}")
@@ -697,6 +699,8 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
 def text_left_status(text: dict | None) -> str | None:
     """land 的文本一步：包和 book-text 不一致（有字要改或格号不同）却没落成，返回原因；一致或已落返回 None。"""
     t = text or {}
+    if t.get("status") == "blocked":          # 计划被拦（找不到章、单边夹注等）：以前 n/structure 缺省被当「一致」静默过（汉书 12-07）
+        return "blocked：" + str(t.get("why") or "")[:200]
     if not (t.get("n") or t.get("structure")):
         return None
     st = (t.get("apply") or {}).get("status")
