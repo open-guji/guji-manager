@@ -574,14 +574,3 @@ def test_human_already_in_text_not_ledger_problem(tmp_path, monkeypatch):
     assert any("人裁已在文本里 1 格" in n for n in r["notes"])
     assert "苞" in (vdir / "001.char.json").read_text(encoding="utf-8")
     # 现行文本不是人裁字（人裁没进 protected）时不受影响；人裁与现行不同的冲突照旧拦——由 protected_cells 只收现行＝人裁的格保证
-
-
-def test_u_handoff_keeps_old_retired_record():
-    """book-text 已记的作废（如 into 6040）只增不改：新包账把同一 u 记成 gone 时沿用旧写法（cell_uid 只增不改）。"""
-    from guji_manager.swap.booktext import u_handoff
-    cell = lambda a, u: {"a": a, "c": "x", "u": u}
-    old = {"pages": [{"columns": [{"cells": [cell("1:1:1", 5)]}]}], "u_retired": [{"u": 3, "into": 2}]}
-    new = {"pages": [{"columns": [{"cells": [cell("1:1:1", 5)]}]}], "u_retired": [{"u": 3, "gone": True}, {"u": 2, "gone": True}]}
-    why, _ = u_handoff(old, new)
-    assert why is None
-    assert {r["u"]: r for r in new["u_retired"]}[3] == {"u": 3, "into": 2}

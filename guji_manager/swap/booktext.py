@@ -163,11 +163,6 @@ def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[
                 f"带账重导（导出会打印「字格永久编号：账上 N 格」）再换包，别按格号对照表落"), []
     live = {int(x["u"]) for _, x in nc}
     ret = list(new_char.get("u_retired") or [])
-    # book-text 已作废的记录只增不改（本仓 cell_uid.py／check_u_continuity）：新包账上同一个 u 记成别的
-    # （如旧版 into 6040、新账里 6040 自己也作废了 → gone）也沿用旧写法，别让 local_check 判「作废记录被改」。
-    old_ret = {int(r["u"]): r for r in old_char.get("u_retired") or [] if isinstance(r, dict) and "u" in r}
-    ret = [dict(old_ret[int(r["u"])]) if isinstance(r, dict) and "u" in r and int(r["u"]) in old_ret
-           and int(r["u"]) not in live else r for r in ret]
     have = {int(r["u"]) for r in ret if isinstance(r, dict) and "u" in r}
     for r in old_char.get("u_retired") or []:          # book-text 已作废的照留
         if isinstance(r, dict) and "u" in r and int(r["u"]) not in have and int(r["u"]) not in live:
