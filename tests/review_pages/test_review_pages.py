@@ -93,6 +93,8 @@ def test_every_template_builds(t, tmp_path):
                            rows={"為": {"adm": 3, "kr": 9, "tiles": [["1:1:1:1", str(img)]]}, "爲": {"adm": 1}})],
         "seg_cause": [dict(key="v:1", vol="v", page="1", cause="col_gate", cause_name="列", pre="切分错", cells=[{"id":"v:1:1:1","reason":"S02","img":str(img)}])],
         "closeout": [dict(id="S02", label="切分", n=12, pre="算法再处理", examples=["vol1:1:1:1"])],
+        "punct_judge": [dict(id="013:2:8:8:书名号", vol="013", cell="2:8:8", dim="书名号", sub="边界不同", ours="a", wiki="b",
+                             ctx_ours="甲《乙》丙", ctx_wiki="甲《乙丙》")],
         "near_pair": [dict(key="畫書", a="畫", b="書", ex_a=[["i1", str(img)]], ex_b=[["i2", str(img)]],
                            cells=[dict(id="1:1:1:1", img=str(img), inst=True, cur="畫")])],
         "lib_audit": [dict(char="官", tiles=[dict(id="1:1:1:1", img=str(img))])],
