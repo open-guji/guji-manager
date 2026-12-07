@@ -721,7 +721,7 @@ def _check_patch_cache(book: str, rows: list[dict]) -> None:
             f"再重跑这条 write；确知无碍可加 --no-cache-check")
 
 
-EXCLUDE_VS = ("figure", "not_a_char", "damaged")
+EXCLUDE_VS = ("figure", "unrec", "not_a_char", "damaged")
 
 
 def _exclude_now(batch: str, rows: list[dict]) -> None:

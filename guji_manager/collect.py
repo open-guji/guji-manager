@@ -212,7 +212,9 @@ def figure_want(cells: dict[str, str], figs: dict[str, dict], hc: dict[str, str]
         r = figs.get(k)
         if r is None or k in hc:
             continue
-        if r.get("v") != "figure":
+        if r.get("v") == "unrec" or (r.get("v") == "figure" and r.get("unk")):
+            notes.append(f"{k} 现行人裁是无法识别字（unk={r.get('unk') or '无法识别'}），collect 不落，等重放")
+        elif r.get("v") != "figure":
             notes.append(f"{k} 现行人裁是 {r.get('v')}（非字），collect 不落，等重放")
         elif r.get("unk"):
             notes.append(f"{k} 现行人裁是无法识别字（unk={r['unk']}），collect 不落，等重放")
@@ -1072,7 +1074,8 @@ def current_figures(book: str, products_root: str | None, pages: list[int] | Non
         return {}
     from ._cv import EventLog, feedback_root
     ids = {r.get("event") for r in nc.values()}
-    unk = {e.id: (e.payload or {}).get("unk") for e in EventLog(feedback_root()).iter_all() if e.id in ids}
+    from .feedback.levels import unk_of
+    unk = {e.id: unk_of(e.payload or {}) for e in EventLog(feedback_root()).iter_all() if e.id in ids}
     out = {}
     for k, r in nc.items():
         if not str(k).startswith(f"{book}:"):

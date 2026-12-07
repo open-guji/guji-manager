@@ -976,7 +976,7 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
             # `guess`（最像的那个字）只进金标与文本层的括注，不进库：形都不全，
             # 拿它当范本会把破损形钉成那个字的刻例。
             hits.append((e, "damaged", "damaged"))
-        elif e.kind == "confirm" and p.get("v") == "figure":
+        elif e.kind == "confirm" and p.get("v") in ("figure", "unrec"):   # unrec＝无法识别字（12-06 拆出），对 cv 同图片格
             # 图片格（GUJI-740）：这格是图形、不是字。同 damaged 一样不进库、不再出卡，字位占住；
             # 文本层（`report/slots`）按理由 `figure` 出 □＋图，Step9 导出写 char `fig`、fig.json 与裁图。
             hits.append((e, "figure", "figure"))
@@ -1025,10 +1025,11 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
                 note = "审查卡片人裁：原图破损，认不出"
         elif reason == "figure":
             # `alt`（图的说明）进名单：导出写 fig.json 时取它（`feedback/figures.figure_cells`）。
-            if p.get("unk"):
-                # 无法识别字（char v0.5 `unk`）：对 cv 同图片格，导出才区分；描述进名单 `unk=`
-                ev.append(f"unk={p['unk']}")
-                note = f"审查卡片人裁：无法识别字（{p['unk']}）"
+            from .levels import unk_of
+            if unk_of(p):
+                # 无法识别字（char v0.5 `unk`；事件 v=unrec 或旧写法 v=figure＋unk）：对 cv 同图片格，导出才区分；描述进名单 `unk=`
+                ev.append(f"unk={unk_of(p)}")
+                note = f"审查卡片人裁：无法识别字（{unk_of(p)}）"
             else:
                 if p.get("alt"):
                     ev.append(f"alt={p['alt']}")
