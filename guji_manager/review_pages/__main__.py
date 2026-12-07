@@ -20,6 +20,8 @@
                                             缺省只写说明文件复核，--apply 才追加本机事件日志（推库、出 g 另要用户点头）
   ref-check-items --cells c.jsonl --shrink-dir D --pages-dir D --out items.jsonl   整理本真错复核页 items（疑整理本错排最前，带邻格条）
   ref-check-apply --results DIR --out 改字.tsv   复核页结果 → 改字的格（格号、旧字、新字、备注）
+  punct-judge-items --tsv 待判清单.tsv --out items.jsonl [--status 待用户判]   ZM 4d 待判清单（类＝标点）→ 标点判断页 items
+  punct-judge-apply --results DIR --out 判定.tsv   标点判断页结果 → 判定 tsv ＋ .book.tsv/.pt.tsv（ZM apply.py 判定表格式）
   pair-items --cells cells.jsonl --out items.jsonl [-n 30] [--seed S]   字对白名单抽样：每组稳定抽 n 格带前后文 → pair_whitelist items
   pair-apply --results DIR [--min-rate 1.0] [--min-judged 30]            白名单页结果 → 每组同字率＋可入白名单的组
   cp-apply   --results DIR [--who 名] [--items items.jsonl]         码位定夺页结果 → codepoints.yaml 片段＋follow_ref＋分开/未定清单
@@ -112,6 +114,9 @@ def main(argv=None):
     p.add_argument("--page-name", default="{page}.png"); p.add_argument("--out", required=True)
     p.add_argument("--img-dir"); p.add_argument("--strip", type=int, default=2); p.add_argument("--vol")
     p = sub.add_parser("ref-check-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
+    p = sub.add_parser("punct-judge-items"); p.add_argument("--tsv", required=True); p.add_argument("--out", required=True)
+    p.add_argument("--status")
+    p = sub.add_parser("punct-judge-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("pair-items"); p.add_argument("--cells", required=True); p.add_argument("--out", required=True)
     p.add_argument("-n", type=int, default=30); p.add_argument("--seed", default="pair-whitelist")
     p.add_argument("--min-cells", type=int, default=1); p.add_argument("--pre", help="预选 json {组: 同字|不同字|不确定}")
@@ -318,6 +323,15 @@ def main(argv=None):
         rows = ref_check.apply_results(_docs(a.results))
         Path(a.out).write_text("cell\told\tnew\tnote\n" + "".join(f"{r['cell']}\t{r['old']}\t{r['new']}\t{r['note']}\n" for r in rows), encoding="utf-8")
         print(f"{len(rows)} 格改字 → {a.out}")
+    elif a.cmd == "punct-judge-items":
+        from . import punct_judge
+        its = punct_judge.read_items(a.tsv, a.status)
+        _write_jsonl(a.out, its)
+        print(f"{len(its)} 条 → {a.out}")
+    elif a.cmd == "punct-judge-apply":
+        from . import punct_judge
+        st = punct_judge.write_outputs(punct_judge.apply_results(_docs(a.results)), a.out)
+        print(json.dumps(st, ensure_ascii=False) + f" → {a.out}（另 .book.tsv/.pt.tsv）")
     elif a.cmd == "pair-items":
         from . import pair
         pre = json.loads(Path(a.pre).read_text(encoding="utf-8")) if a.pre else None
