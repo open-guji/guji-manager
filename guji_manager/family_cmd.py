@@ -50,7 +50,8 @@ def check_spec(spec: dict, cv_sim: str | None) -> None:
     miss = [k for k in REQUIRED if spec.get(k) in (None, "", [], {})]
     if miss:
         raise Exit(2, "✗ spec 缺必填项：" + "、".join(miss)
-                   + "\n  （outsiders 规则、fold: volume_mod_5、p_min、sim_model、norm_stroke；见 doc/2-自动化流程/形近字族命令.md）")
+                   + "\n  （outsiders 规则、fold: volume_mod_5、p_min、sim_model、norm_stroke；见 doc/2-自动化流程/形近字族命令.md）"
+                   + ("\n  norm_stroke 不传笔画宽请写 0（null 或不写都算缺项）" if "norm_stroke" in miss else ""))
     bad = []
     if spec["fold"] != FOLD:
         bad.append(f"fold 只认 {FOLD}（册号%5），现为 {spec['fold']!r}")
@@ -138,7 +139,8 @@ def find_flow(ws: Path, explicit: str | None) -> Path:
     for c in cands:
         if c.is_file():
             return c
-    raise Exit(2, "✗ 找不到 family_flow.py（--flow、环境 GUJI_FAMILY_FLOW 或 GUJI_AGENT_ROOT 指到 guji-agent 仓）")
+    raise Exit(2, "✗ 找不到 family_flow.py。设环境 GUJI_AGENT_ROOT 指到 guji-agent 仓根（含 plugins/guji/templates/shape-family/family_flow.py），"
+                  "或 --flow / GUJI_FAMILY_FLOW 直接给文件；已找过：" + "、".join(str(c) for c in cands))
 
 
 def find_cv(explicit: str | None) -> str | None:
