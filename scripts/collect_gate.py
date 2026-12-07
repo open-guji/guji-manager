@@ -7,10 +7,12 @@
 
 做法（同 land-web 的「票号没变整本跳过」）：缓存之外另存一份很小的闸状态（``COLLECT_GATE_DIR``，缺省 ~/.collect-gate，
 actions/cache 单独接力，不会被大缓存挤掉）：上一轮跑通后的读票游标（``reports/_collect/inbox_cursor/<书ID>.json``）＋整跑时间。
+闸状态 12-07 下午改用 artifact 接力（``fetch`` 取本仓最近一份 ``collect-gate-<书ID>``）：实测小缓存也被大缓存挤掉（GitHub 按最久未用先删）。
 本轮开工前只读一次中心库收件箱该书最大票号：游标没有欠收的册、最大票号不超过游标、距上次整跑不到 ``COLLECT_GATE_HOURS``
 （缺省 6）小时，就整本跳过——不恢复大缓存、不拉库、不对账。手动 only／full／collect_dry 不走闸。
 
 用法：
+  python scripts/collect_gate.py fetch <书ID>     # 取本仓最近一份闸状态 artifact 解到闸目录（取不到就算没有）
   python scripts/collect_gate.py check <书ID>     # 往 $GITHUB_OUTPUT 写 skip=true/false，并打印原因
   python scripts/collect_gate.py mark  <书ID> --ws-root ~/ws   # 跑通后把游标抄进闸状态
 """
@@ -97,12 +99,44 @@ def cmd_mark(book: str, ws_root: Path) -> int:
     return 0
 
 
+def cmd_fetch(book: str) -> int:
+    """取本仓最近一份 ``collect-gate-<书ID>`` artifact 解到闸目录；任何失败都只打印、返回 0（没有状态＝照跑）。"""
+    import io
+    import subprocess
+    import zipfile
+    repo = os.environ.get("GITHUB_REPOSITORY") or "open-guji/guji-manager"
+    try:
+        r = subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts?name=collect-gate-{book}&per_page=10",
+                            "--jq", "[.artifacts[]|select(.expired|not)]|sort_by(.created_at)|last|.id // empty"],
+                           capture_output=True, text=True, timeout=60)
+        aid = r.stdout.strip()
+        if r.returncode or not aid:
+            print(f"[collect-gate] {book}：没有闸状态 artifact（{(r.stderr or '').strip()[:150]}）", flush=True)
+            return 0
+        z = subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{aid}/zip"], capture_output=True, timeout=120)
+        if z.returncode:
+            print(f"[collect-gate] {book}：取 artifact {aid} 失败（{z.stderr[:150]!r}）", flush=True)
+            return 0
+        d = gate_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(z.stdout)) as zf:
+            data = zf.read(f"{book}.json")
+        json.loads(data)
+        (d / f"{book}.json").write_bytes(data)
+        print(f"[collect-gate] {book}：取到闸状态 artifact {aid}", flush=True)
+    except Exception as e:  # noqa: BLE001 —— 闸只是省流量，取不到就照跑
+        print(f"[collect-gate] {book}：取闸状态失败（{type(e).__name__}: {str(e)[:150]}）", flush=True)
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("action", choices=["check", "mark"])
+    ap.add_argument("action", choices=["fetch", "check", "mark"])
     ap.add_argument("book")
     ap.add_argument("--ws-root", default=str(Path.home() / "ws"))
     a = ap.parse_args(argv)
+    if a.action == "fetch":
+        return cmd_fetch(a.book)
     if a.action == "check":
         return cmd_check(a.book)
     return cmd_mark(a.book, Path(a.ws_root).expanduser())
