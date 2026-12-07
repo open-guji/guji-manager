@@ -79,6 +79,13 @@ def report(results: list[tuple[str, str, str]]) -> None:
                 f.write(f"|{ws}|{'❌ ' if st == 'fail' else ''}{st}|{msg[:200].replace('|', '/')}|\n")
 
 
+def book_ids(ws: str, d: Path) -> set[str]:
+    """工作区能被 ``--only`` 认出的名字：中心库工作区 id，和目录名 ``<书ID>-<书名>`` 的书 ID。
+    collect-all 按书 ID 传 ``--only``，殿本（siku-zongmu）、北行（beixing-guben）工作区 id 不是书 ID，
+    原来只比 ws，这两本的对账一直被跳过（12-07 GM4：殿本 287 条已落定没标）。"""
+    return {x for x in (ws, Path(d).name.split("-", 1)[0]) if x}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ws-root", required=True)
@@ -94,7 +101,7 @@ def main(argv=None) -> int:
     results = []
     for _, d in sorted(find_workspaces([a.ws_root]).items()):
         ws = str((central_marker(d) or {}).get("ws") or "")
-        if a.only and ws != a.only:
+        if a.only and a.only not in book_ids(ws, d):
             continue
         st, msg = settle_one(d, a.dry_run)
         print(f"[settle-step] {ws or d}: {st} {msg}", flush=True)
