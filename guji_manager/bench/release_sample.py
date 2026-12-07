@@ -181,13 +181,37 @@ def upper95(n: int, wrong: int) -> float | None:
     return min(1.0, p + 1.645 * (p * (1 - p) / n) ** 0.5 + 1.0 / n)
 
 
-def summarize(audits: list[dict], target: int = TARGET_N, form_is_error: bool = False) -> list[dict]:
-    """audits：{stratum, verdict(ok|wrong_char|wrong_form|unclear；老写法 wrong＝wrong_char), level(human)}；只算 level=human。
+def load_codepoints(files: list[str] | None) -> dict[str, str]:
+    """读书的码位表（`codepoints.yaml`：{刻形: 归一后的字}，或带 `codepoints:` 一层）；多份合并，后给的盖前面的。"""
+    import yaml
+    m: dict[str, str] = {}
+    for f in files or []:
+        y = yaml.safe_load(Path(f).read_text(encoding="utf-8")) or {}
+        if isinstance(y, dict) and isinstance(y.get("codepoints"), dict):
+            y = y["codepoints"]
+        m.update({str(k): str(v) for k, v in y.items()})
+    return m
 
-    用户 12-06 定：歲/關/陰/參 不再暂归一、放行抽查按刻形算，错分两类列：wrong_char（错字）、wrong_form（字对、异体形与刻形不符）。
-    wrong_form 缺省不计入「错放」红线与 95% 上界（form_is_error=False，待 GM4/Book 定是否算错）；加 --form-is-error 则同 wrong_char 计。
-    两类都计入 n（人看过的格）。"""
-    agg: dict = collections.defaultdict(lambda: {"n": 0, "wrong_char": 0, "wrong_form": 0, "unclear": 0})
+
+def is_folded(released: str | None, form: str | None, codepoints: dict[str, str]) -> bool:
+    """wrong_form 的字对是否「已登记暂归一」：刻形（原图）经书的码位表归一后等于放行字。"""
+    if not released or not form or released == form:
+        return False
+    from ..charnorm import CharNorm
+    return CharNorm(codepoints).same(form, released)
+
+
+def summarize(audits: list[dict], target: int = TARGET_N, codepoints: dict[str, str] | None = None) -> list[dict]:
+    """audits：{stratum, verdict(ok|wrong_char|wrong_form|unclear；老写法 wrong＝wrong_char), level(human), released, form}。
+
+    口径（用户 12-06 15:53/15:55，GM4 12-07 定）：放行抽查按刻形算。
+    - wrong_char（错字）：任何层都算错，进红线。
+    - wrong_form（同字异形不符）：字对已在书码位表登记暂归一（刻形经归一＝放行字）→ form_folded，不算错、单列待拆候选；
+      未登记归一的 wrong_form 算错，进红线。判法要 audit 行带 released（放行字）、form（刻形字）两列，缺列的 wrong_form 按未登记算错（保守）。
+    n 含所有人看过的 ok／wrong_char／wrong_form／form_folded；unclear 不计。"""
+    cp = codepoints or {}
+    keys = ("wrong_char", "wrong_form", "form_folded", "unclear")
+    agg: dict = collections.defaultdict(lambda: {"n": 0, **{k: 0 for k in keys}})
     for a in audits:
         if a.get("level", "human") != "human":
             continue                                    # AI 判的是银标，不进汇总
@@ -195,38 +219,41 @@ def summarize(audits: list[dict], target: int = TARGET_N, form_is_error: bool = 
         v = a["verdict"]
         if v == "wrong":
             v = "wrong_char"
+        if v == "wrong_form" and is_folded(a.get("released"), a.get("form"), cp):
+            v = "form_folded"
         if v == "ok":
             s["n"] += 1
-        elif v in ("wrong_char", "wrong_form"):
+        elif v in ("wrong_char", "wrong_form", "form_folded"):
             s["n"] += 1
             s[v] += 1
         else:
             s["unclear"] += 1
     rows = []
     for st, s in sorted(agg.items()):
-        err = s["wrong_char"] + (s["wrong_form"] if form_is_error else 0)
+        err = s["wrong_char"] + s["wrong_form"]
         ub = upper95(s["n"], err)
-        if s["wrong_char"] or (form_is_error and s["wrong_form"]):
+        if err:
             status = "RED_wrong_admit"
         elif s["n"] >= target:
-            status = "pass_with_form_mismatch" if s["wrong_form"] else "pass"
+            status = "pass_with_folded" if s["form_folded"] else "pass"
         else:
             status = "accumulating"
         rows.append({"stratum": st, "n": s["n"], "wrong_char": s["wrong_char"], "wrong_form": s["wrong_form"],
-                     "wrong": err, "unclear": s["unclear"], "upper95": ub,
+                     "form_folded": s["form_folded"], "wrong": err, "unclear": s["unclear"], "upper95": ub,
                      "need_more": max(0, target - s["n"]), "status": status})
     return rows
 
 
 def read_audits(path: str | Path) -> list[dict]:
-    """TSV 表头：stratum  verdict  [level]（level 缺省 human）；也认 sample.tsv 的 type、chgroup 两列拼层名。"""
+    """TSV 表头：stratum  verdict  [level]（缺省 human）  [released 放行字，缺省取 shape 列]  [form 刻形字，wrong_form 判归一用]；也认 sample.tsv 的 type、chgroup 两列拼层名。"""
     lines = [l.rstrip("\n").split("\t") for l in open(path, encoding="utf8") if l.strip()]
     head = lines[0]
     out = []
     for p in lines[1:]:
         r = dict(zip(head, p))
         st = r.get("stratum") or f"{r.get('type', '?')}/{r.get('chgroup', '?')}"
-        out.append({"stratum": st, "verdict": r.get("verdict", ""), "level": r.get("level", "human")})
+        out.append({"stratum": st, "verdict": r.get("verdict", ""), "level": r.get("level", "human"),
+                    "released": r.get("released") or r.get("shape"), "form": r.get("form")})
     return out
 
 
@@ -237,11 +264,11 @@ def cmd(a) -> None:
     if mode == "summary":
         if not a.audit:
             sys.exit("summary 要 --audit <人判结果.tsv>（stratum、verdict ok|wrong_char|wrong_form|unclear、level）")
-        rows = summarize(read_audits(a.audit), a.target, a.form_is_error)
-        print(f"{'层':18s}{'n':>6s}{'错字':>5s}{'形不符':>7s}{'看不清':>7s}{'95%上界':>9s}{'还差':>6s}  状态")
+        rows = summarize(read_audits(a.audit), a.target, load_codepoints(a.codepoints))
+        print(f"{'层':18s}{'n':>6s}{'错字':>5s}{'形不符':>7s}{'已归一':>7s}{'看不清':>7s}{'95%上界':>9s}{'还差':>6s}  状态")
         for r in rows:
             ub = "-" if r["upper95"] is None else f"{r['upper95']*100:.2f}%"
-            print(f"{r['stratum']:18s}{r['n']:6d}{r['wrong_char']:5d}{r['wrong_form']:7d}{r['unclear']:7d}{ub:>9s}{r['need_more']:6d}  {r['status']}")
+            print(f"{r['stratum']:18s}{r['n']:6d}{r['wrong_char']:5d}{r['wrong_form']:7d}{r['form_folded']:7d}{r['unclear']:7d}{ub:>9s}{r['need_more']:6d}  {r['status']}")
         if a.out:
             Path(a.out).mkdir(parents=True, exist_ok=True)
             json.dump(rows, open(Path(a.out) / "summary.json", "w", encoding="utf8"), ensure_ascii=False, indent=1)

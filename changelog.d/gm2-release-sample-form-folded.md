@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：`guji bench release-sample summary` 按字对判 wrong_form（GM4/用户 12-06 定）：`--codepoints 书的码位表`，刻形经归一等于放行字＝form_folded（暂归一，不算错、单列待拆候选），其余 wrong_form 与 wrong_char 都进红线；汇总分列错字/形不符/已归一；audit TSV 加 released、form 列。取代 --form-is-error。
