@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：`guji family cluster` 起跑前查 sklearn/torch（缺则 exit 4）和候选格所在册的 cell_shrink 产物（缺则 exit 2，提示 products pack fetch）。
