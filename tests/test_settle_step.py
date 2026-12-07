@@ -79,3 +79,10 @@ def test_no_token_fails_fast(monkeypatch):
     monkeypatch.delenv("GUJI_DATA_TOKEN", raising=False)
     monkeypatch.delenv("GUJI_DATA_TOKEN_PROD", raising=False)
     assert S.main(["--ws-root", "/nonexistent"]) == 1
+
+
+def test_only_matches_book_id_prefix_of_dir():
+    assert "96mid1ogzk" in S.book_ids("siku-zongmu", Path("/ws/96mid1ogzk-欽定四庫全書總目"))
+    assert "siku-zongmu" in S.book_ids("siku-zongmu", Path("/ws/96mid1ogzk-欽定四庫全書總目"))
+    assert "995ejelvk0" in S.book_ids("995ejelvk0", Path("/ws/995ejelvk0-quan-tang-wen"))
+    assert "988g3f0wsu" not in S.book_ids("siku-zongmu", Path("/ws/96mid1ogzk-x"))
