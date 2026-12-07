@@ -877,7 +877,7 @@ _RESOLVERS: dict[str, Callable[[str, str], str | None] | None] = {}
 
 def pua_resolver(corpus: Path | str | None = None) -> Callable[[str, str], str | None] | None:
     """出单时用的私用码回查函数 `(整理本前文, 后文) -> "daizhige:U+XXXX" | None`；
-    cv 没有 `utils.pua_lookup`（旧 cv）或源文件读不到时返回 None，调用方退回 `ref_lacuna`。"""
+    源文件读不到（或 cv 读源的 `utils.daizhige` 出错）时返回 None，调用方退回 `ref_lacuna`。"""
     try:
         if corpus is None:
             from .._cv import corpus_dir
@@ -892,7 +892,7 @@ def pua_resolver(corpus: Path | str | None = None) -> Callable[[str, str], str |
 
 def _build_resolver(corpus: Path) -> Callable[[str, str], str | None] | None:
     try:
-        from .._cv import PuaIndex, resolve_pua_code
+        from .pua_lookup import PuaIndex, resolve_pua_code
         files = sorted((corpus / "daizhige").glob("[0-9]*.jsonl"))
         if not files:
             return None

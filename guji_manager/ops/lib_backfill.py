@@ -20,7 +20,7 @@
    也是「按刻形走」：整理本写郎、刻的是郞，模板首位落在郞上，这格不进。
 3. **挑有区别的例**（`pick_diverse`）：用 5a 跨书通用底座的向量，与这个字已有某例相似度 ≥`dup_sim` 的算重复不进；
    每次挑离已有例最远的；同一个字每册最多进 `per_book`（2）例；已有 ≥`thin` 例而与已有例都不像（<`far_sim`）的算离群，不进、记进报告。
-4. **抢首位核验**（2026-11-18，史記 r80，缺省关）：这一册的候选整批模拟进库（cv `BackfillProbe.steal_check`），
+4. **抢首位核验**（2026-11-18，史記 r80，缺省关）：这一册的候选整批模拟进库（`ops/backfill_probe.BackfillProbe.steal_check`，原 cv #1679），
    库首位被新字抢走（harm）、又没有格被它救回（help）的字整字不进，记 `near_common`。
 5. **入库**（`admit`）：`GlyphDB.admit_instance(provenance="auto")`，同时追加一条 `confirm` 事件
    （`actor=model`、`payload.source="auto"`、`backfill: true`，不算人裁，不进绑定表），证据里带通道、档、批次和
@@ -376,7 +376,7 @@ def steal_gate(book: str, book_picks: list, sa: dict, cs: dict, ctx, dbp, *, cel
                probe_cls=None, say=None) -> tuple[dict[str, list[str]], dict]:
     """抢首位核验（2026-11-18，史記 r80）：把这一册核验过的候选整批加进库做模拟，看本册已放行格谁的库首位被抢。
 
-    返回（该拦下的字 → 被抢的格键，统计）。cv 太旧（没有 `BackfillProbe`）时不闸，统计里记 `skipped`。
+    返回（该拦下的字 → 被抢的格键，统计）。探针载入不了时不闸，统计里记 `skipped`（12-07 起探针在本包，正常不会走到）。
     已放行格超过 `cells_max` 时等距抽样（记 `sampled`）；每格要取字块图，量大，所以设上限。"""
     import time
     import cv2
@@ -386,9 +386,9 @@ def steal_gate(book: str, book_picks: list, sa: dict, cs: dict, ctx, dbp, *, cel
     info: dict = {"book": book, "new": len(book_picks)}
     if probe_cls is None:
         try:
-            from .._cv import BackfillProbe as probe_cls
-        except Exception:      # noqa: BLE001 —— 装的 cv 早于 #1679
-            info["skipped"] = "装的 cv 没有 BackfillProbe（要含 cv #1679 的版本），这一册没做抢首位核验、候选照常进库"
+            from .backfill_probe import BackfillProbe as probe_cls
+        except Exception:      # noqa: BLE001
+            info["skipped"] = "抢首位核验探针（ops/backfill_probe）载入失败，这一册没做抢首位核验、候选照常进库"
             if say:
                 say("  ⚠ " + info["skipped"])
             return {}, info
