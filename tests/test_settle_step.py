@@ -86,3 +86,9 @@ def test_only_matches_book_id_prefix_of_dir():
     assert "siku-zongmu" in S.book_ids("siku-zongmu", Path("/ws/96mid1ogzk-欽定四庫全書總目"))
     assert "995ejelvk0" in S.book_ids("995ejelvk0", Path("/ws/995ejelvk0-quan-tang-wen"))
     assert "988g3f0wsu" not in S.book_ids("siku-zongmu", Path("/ws/96mid1ogzk-x"))
+
+
+def test_only_match_dianben_ws_alias():
+    assert S.only_match("siku-zongmu", "96mid1ogzk")      # 12-07：殿本被 --only 静默漏掉
+    assert S.only_match("98y6h42f41", "98y6h42f41")
+    assert not S.only_match("98y6h42f41", "96mid1ogzk")

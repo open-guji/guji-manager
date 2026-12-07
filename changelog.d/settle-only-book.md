@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：`scripts/settle_step.py --only <书ID>` 对不上殿本——殿本中心库工作区 id 是 siku-zongmu、书 ID 是 96mid1ogzk，收单后的待审对账对殿本一直静默什么都没做（脉经 16、朱楓林集 32 已标，全唐文被窗口跳过属正常）。改用 write_window.WS_BOOK 对照；`--only` 一个都没匹配到时出 ::warning::，不再静默成功。
