@@ -66,6 +66,19 @@ def ensure_token(env=os.environ) -> None:
         env["GUJI_DATA_TOKEN"] = env["GUJI_DATA_TOKEN_PROD"]
 
 
+def report(results: list[tuple[str, str, str]]) -> None:
+    """失败要看得见：GitHub 注解（::error::，整轮页面顶部）＋步骤摘要表；跳过也列出（窗口内跳过连着多轮要有人看）。"""
+    for ws, st, msg in results:
+        if st == "fail":
+            print(f"::error title=待审对账失败 {ws}::{msg[:300]}", flush=True)
+    p = os.environ.get("GITHUB_STEP_SUMMARY")
+    if p and results:
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("### 待审对账\n\n|工作区|结果|说明|\n|---|---|---|\n")
+            for ws, st, msg in results:
+                f.write(f"|{ws}|{'❌ ' if st == 'fail' else ''}{st}|{msg[:200].replace('|', '/')}|\n")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ws-root", required=True)
@@ -73,17 +86,21 @@ def main(argv=None) -> int:
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     ensure_token()
+    if not os.environ.get("GUJI_DATA_TOKEN"):
+        report([("-", "fail", "没有 GUJI_DATA_TOKEN／GUJI_DATA_TOKEN_PROD（只查有没有，不打印值）")])
+        return 1
     from guji_manager._cv import central_marker
     from guji_manager.uid.checku_report import find_workspaces
-    bad = 0
+    results = []
     for _, d in sorted(find_workspaces([a.ws_root]).items()):
         ws = str((central_marker(d) or {}).get("ws") or "")
         if a.only and ws != a.only:
             continue
         st, msg = settle_one(d, a.dry_run)
         print(f"[settle-step] {ws or d}: {st} {msg}", flush=True)
-        bad += st == "fail"
-    return 1 if bad else 0
+        results.append((ws or str(d), st, msg))
+    report(results)
+    return 1 if any(r[1] == "fail" for r in results) else 0
 
 
 if __name__ == "__main__":
