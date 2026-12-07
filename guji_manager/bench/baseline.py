@@ -277,6 +277,9 @@ def classify(d: dict | None, cmp: dict | None = None) -> tuple[str, str]:
         why = "按册判：" + "；".join(vb)
     if st in ("ok", "regressed") and cmp and cmp.get("gold_changed"):
         return NOGOLD, "金标变化，待重标（与基线金标分片不同）"
+    if st in ("ok", "regressed") and cmp and cmp.get("score_rev"):
+        # 计分口径换代：数值不可与基线直比，不判 ok／regressed（CV0 12-06：护栏只比同书、同 bench、同 score_rev、同金标版本）
+        return NOGOLD, f"计分口径变化（score_rev {cmp['score_rev'][0]}→{cmp['score_rev'][1]}），待重标"
     if st == "ok":
         return OK, (why if vb is not None and d.get("status") != "ok" else "")
     if st == "regressed":

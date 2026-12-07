@@ -1027,3 +1027,12 @@ def test_compare_score_rev_changed():
     d = {"primary": {"name": "any_recall", "value": 0.2}, "env": {"score_rev": 2}}
     assert BL.compare(d, base, None)["score_rev"] == (1, 2)
     assert BL.compare({"primary": {"value": 1}, "env": {}}, base, None)["score_rev"] is None
+
+
+def test_classify_score_rev_change_not_ok():
+    """score_rev 换代的结果不与旧基线直比：归「金标变化／待重标」类，不算 ok 也不算 regressed。"""
+    from guji_manager.bench import baseline as BL
+    d = {"status": "ok", "primary": {"value": 0.2}}
+    cls, why = BL.classify(d, {"gold_changed": False, "score_rev": (1, 2)})
+    assert cls == BL.NOGOLD and "score_rev 1→2" in why
+    assert BL.classify(d, {"gold_changed": False, "score_rev": None})[0] == BL.OK
