@@ -509,35 +509,53 @@ def _leaf_no(name: str, fallback: int) -> int:
 
 # ─── 生成页图 ─────────────────────────────────────────────────────────────
 
+def _encode_task(task: tuple) -> tuple[str, bytes]:
+    """一页：读 zip 里的叶、做 ops、编码。顶层函数，给进程池用；字节与串行完全一样。"""
+    import zipfile
+    from PIL import Image
+    zip_path, name, ops = task
+    with zipfile.ZipFile(zip_path) as z:
+        im = Image.open(io.BytesIO(z.read(name)))
+        im.load()
+    data = encode_page(apply_ops(im, ops))
+    return sha256(data), data
+
+
 def build_from_zip(zip_path: Path, source_key: str = "s1", splits: dict[int, list[dict]] | None = None,
-                   leaf_ops: dict[int, list[dict]] | None = None, skip: set[int] | None = None) -> tuple[list[dict], dict[str, bytes]]:
+                   leaf_ops: dict[int, list[dict]] | None = None, skip: set[int] | None = None,
+                   workers: int | None = None) -> tuple[list[dict], dict[str, bytes]]:
     """源件 zip → 页表的 `pages` 与 `{sha: 页图字节}`。
 
     `splits`：`{叶号: [{"part": "a", "crop": [x,y,w,h]}, …]}` 合扫叶拆成几页（按列出的顺序）；
     `leaf_ops`：`{叶号: [处理…]}` 整叶旋转等；`skip`：不出页的叶（如重复扫描）。
-    cv 页号从 1 起连续编。"""
-    import zipfile
-    from PIL import Image
+    cv 页号从 1 起连续编。
+    `workers`：编码进程数（缺省按 CPU，最多 8；页少或 1 则串行）。编码是整个流程最耗时的一步（PNG 压缩），
+    各页互不相干，进程池并行不改字节、不改页序，sha 与串行逐位相同。"""
     splits, leaf_ops, skip = splits or {}, leaf_ops or {}, skip or set()
+    plan: list[tuple[int, str, str, list[dict]]] = []     # (叶号, 叶名, part, ops)
+    for i, name in enumerate(zip_leaves(zip_path), 1):
+        leaf = _leaf_no(name, i)
+        if leaf in skip:
+            continue
+        base_ops = list(leaf_ops.get(leaf, []))
+        for p in splits.get(leaf) or [{"part": ""}]:
+            plan.append((leaf, name, p.get("part", ""), base_ops + ([{"crop": p["crop"]}] if p.get("crop") else [])))
+    import os
+    n = workers if workers else min(os.cpu_count() or 1, 8)
+    tasks = [(str(zip_path), name, ops) for _, name, _, ops in plan]
+    if n <= 1 or len(tasks) < 8:
+        done = [_encode_task(t) for t in tasks]
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(n) as ex:
+            done = list(ex.map(_encode_task, tasks, chunksize=max(1, len(tasks) // (n * 4))))
     pages: list[dict] = []
     blobs: dict[str, bytes] = {}
-    with zipfile.ZipFile(zip_path) as z:
-        for i, name in enumerate(zip_leaves(zip_path), 1):
-            leaf = _leaf_no(name, i)
-            if leaf in skip:
-                continue
-            im = Image.open(io.BytesIO(z.read(name)))
-            im.load()
-            base_ops = list(leaf_ops.get(leaf, []))
-            parts = splits.get(leaf) or [{"part": ""}]
-            for p in parts:
-                ops = base_ops + ([{"crop": p["crop"]}] if p.get("crop") else [])
-                data = encode_page(apply_ops(im, ops))
-                s = sha256(data)
-                blobs[s] = data
-                w, h = png_size(data)
-                pages.append({"seq": leaf_seq(leaf, p.get("part", "")), "page": len(pages) + 1, "sha256": s,
-                              "bytes": len(data), "w": w, "h": h, "src": f"{source_key}:{name}", "ops": ops})
+    for (leaf, name, part, ops), (s, data) in zip(plan, done):
+        blobs[s] = data
+        w, h = png_size(data)
+        pages.append({"seq": leaf_seq(leaf, part), "page": len(pages) + 1, "sha256": s,
+                      "bytes": len(data), "w": w, "h": h, "src": f"{source_key}:{name}", "ops": ops})
     return pages, blobs
 
 

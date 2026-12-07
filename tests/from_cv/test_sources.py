@@ -82,3 +82,28 @@ def test_spreads_finds_fold_in_margins(tmp_path):
     assert not diag[0]["weak"]
     SP.sheet(z, diag, tmp_path / "sheet.png")
     assert (tmp_path / "sheet.png").exists()
+
+
+def test_build_from_zip_parallel_same_bytes(tmp_path):
+    """进程池并行编码：页序、sha、字节与串行逐位相同（拆页 + 整叶混合，够开池的页数）。"""
+    leaves = [_tif(60 + i, 80, "L", ink=(i % 50, 5)) for i in range(10)]
+    z = _zip(tmp_path, leaves)
+    splits = {3: [{"part": "a", "crop": [30, 0, 33, 80]}, {"part": "b", "crop": [0, 0, 30, 80]}]}
+    p1, b1 = S.build_from_zip(z, splits=splits, workers=1)
+    p4, b4 = S.build_from_zip(z, splits=splits, workers=4)
+    assert p1 == p4 and b1 == b4
+    assert len(p1) == 11 and [p["page"] for p in p1] == list(range(1, 12))
+
+
+def test_spreads_blank_leaf_midline_not_weak(tmp_path):
+    """空白护叶没有折痕可找：按中线拆、记 blank，不再留人看；有字的叶折痕弱仍报 weak。"""
+    from guji_manager.datastore import spreads as SP
+    W, H = 1000, 700
+    blank = io.BytesIO()
+    Image.new("RGB", (W, H), (225, 225, 225)).save(blank, "PNG")
+    z = tmp_path / "leaves.zip"
+    with zipfile.ZipFile(z, "w") as zz:
+        zz.writestr("s_0001.png", blank.getvalue())
+    rows, diag = SP.detect(z, "01")
+    assert diag[0]["blank"] and not diag[0]["weak"] and diag[0]["x"] == W // 2
+    assert rows[0]["xywh"] == [W // 2, 0, W - W // 2, H]
