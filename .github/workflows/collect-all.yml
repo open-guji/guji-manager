@@ -95,11 +95,38 @@ jobs:
           ref: ${{ inputs.cv_tag || env.CV_TAG }}
           path: open-guji-cv
           token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装依赖
+        run: |
+          pip install -e guji-manager -e "open-guji-cv"
+          python -c "import scipy, cv2"
+      # 票号闸（CV0 12-07）：12-06 17Z 起每轮大缓存（每本 4–8 GB，五本远超仓库 10 GB 上限）互相挤掉、失败轮不存缓存，
+      # 多数 job 从空目录整拉一遍库（约 8.9 万张刻例图），一夜约 770 万次 GET 打到 blob.open-guji.com，而多数轮没有新票。
+      # 现在开工先读一次该书最大票号，与小闸状态（上轮跑通后的读票游标，单独小缓存接力）比：没新票、没欠收、距上次整跑
+      # 不到 COLLECT_GATE_HOURS 小时就整本跳过（不恢复大缓存、不拉库、不对账）。手动 only／full／collect_dry／dry_run 不走闸。
+      - name: 取闸状态
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.collect-gate
+          key: collect-gate-${{ matrix.book }}-${{ github.run_id }}
+          restore-keys: collect-gate-${{ matrix.book }}-
+      - name: 票号闸
+        id: gate
+        env:
+          GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
+          BYPASS: ${{ (inputs.full || inputs.only != '' || inputs.collect_dry || inputs.dry_run) && '1' || '' }}
+        run: |
+          if [ -n "$BYPASS" ]; then echo "手动／全量／演练：不走闸"; echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          python guji-manager/scripts/collect_gate.py check "${{ matrix.book }}"
       # 跨轮缓存（GM4 12-02 提速）：工作区（含 collect 进度 state.json、读票游标 reports/_collect/inbox_cursor）、
       # 中心库本地副本 ~/.guji-data（之后 db pull 只增量）、book-text 检出（之后只 fetch dev）。每轮存一份新的（键带 run_id），
       # 只在整轮成功时存；恢复取最近一份。缓存半截／没有：游标读不到回全量、数据目录没有就整拉、book-text 没有就整检出。
       - name: 恢复跨轮缓存
         id: cache
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -110,6 +137,7 @@ jobs:
           restore-keys: collect-all-v2-${{ matrix.book }}-
       - name: book-text 有缓存就只取 dev
         id: bt
+        if: steps.gate.outputs.skip != 'true'
         env:
           TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
         run: |
@@ -127,7 +155,7 @@ jobs:
           fi
           echo "cached=false" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
-        if: steps.bt.outputs.cached != 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.bt.outputs.cached != 'true'
         with:
           repository: open-guji/book-text
           ref: dev
@@ -135,17 +163,11 @@ jobs:
           fetch-depth: 1
           token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           persist-credentials: false        # 不留在 .git/config（要进缓存）；收单那步用环境变量给 git 令牌
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: 装依赖
-        run: |
-          pip install -e guji-manager -e "open-guji-cv"
-          python -c "import scipy, cv2"
       # 殿本（96mid1ogzk）收单条件（ZM 12-05）：①只写网站人裁（collect 本来只落网站票→level=human 人裁，不写 AI 裁定、不挂不撤待审）；
       # ②每册开收前现读 ai-team domain/殿本/写库锁.md（「状态：锁定，至 HH:MM」未过期就跳过这册，票留游标欠收）；
       # ③ZM 每小时 :16–:21、:46–:51 写库，每册开收前也避开这两段。逐册闸见 scripts/vol_gate.py（-j 1 串行时生效）。
       - name: 收单
+        if: steps.gate.outputs.skip != 'true'
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
           GH_TOKEN_WEB: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
@@ -177,7 +199,7 @@ jobs:
       # 收单后待审对账（Book 派单 3，GM2 12-06）：pending-settle 先演练、再 --apply --sync，明细须与演练一致、写后重算为 0，
       # 不符则本步失败并报出（不重试不补写）。窗口闸在命令里：殿本／全唐文写库窗口内拒绝，本轮跳过、下轮补。收单演练（dry_run／collect_dry）只演练。
       - name: 待审对账
-        if: always() && !inputs.collect_dry
+        if: always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
@@ -188,7 +210,7 @@ jobs:
           python scripts/settle_step.py "${args[@]}"
       # 收单留证（CV0／Book 12-03 批准）：runner 销毁后 runs json／ledger.tsv／旧单挡下等小表就没了。只收小文件，保留 ≥7 天。
       - name: 收集收单记录
-        if: always()
+        if: always() && steps.gate.outputs.skip != 'true'
         run: |
           out=collect-out; mkdir -p "$out"
           for d in "$HOME"/ws/*/; do
@@ -201,10 +223,19 @@ jobs:
           done
           du -sh "$out" || true
       - name: 上传收单记录
-        if: always()
+        if: always() && steps.gate.outputs.skip != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: collect-records-${{ github.run_id }}-${{ matrix.book }}
           path: collect-out
           retention-days: 14
           if-no-files-found: ignore
+      - name: 记闸状态
+        if: success() && steps.gate.outputs.skip == 'false' && !inputs.collect_dry && !inputs.dry_run
+        run: python guji-manager/scripts/collect_gate.py mark "${{ matrix.book }}" --ws-root "$HOME/ws"
+      - name: 存闸状态
+        if: success() && steps.gate.outputs.skip == 'false' && !inputs.collect_dry && !inputs.dry_run
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.collect-gate
+          key: collect-gate-${{ matrix.book }}-${{ github.run_id }}
