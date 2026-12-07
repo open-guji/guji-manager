@@ -26,13 +26,15 @@ import subprocess
 import time
 from pathlib import Path
 
+from ..util import vcs
+
 REPO = _cv.cv_repo()
 SNAP_FORMAT = "guji-snap/1"
 _VER = re.compile(r"\d+\.\d+\.\d+")
 
 
 def _git(repo: Path, *a: str) -> str | None:
-    p = subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, encoding="utf-8")
+    p = vcs.git(repo, *a, check=False, encoding="utf-8", harden=False)
     return p.stdout.strip() if p.returncode == 0 else None
 
 

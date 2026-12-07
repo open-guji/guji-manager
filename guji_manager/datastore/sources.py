@@ -33,6 +33,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from ..util.hashing import sha256_bytes
+
 SCHEMA = "guji-pages/1"
 ENCODING = "pillow-rgb-png/1"            # 页图编码口径：Image.convert("RGB").save(PNG)，Pillow 缺省参数
 ROOT = "source"
@@ -153,8 +155,7 @@ def apply_ops(im, ops: list[dict]):
     return im
 
 
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+sha256 = sha256_bytes   # 原名留着（cos_tier 按这个名字 import）
 
 
 def png_size(data: bytes) -> tuple[int, int]:

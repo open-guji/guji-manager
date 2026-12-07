@@ -29,6 +29,7 @@ from collections import Counter
 from pathlib import Path
 
 from .u_migrate import book_of_prefix
+from .util import vcs
 from .voter import is_member, voter_by, voter_tag
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]?)$")
@@ -223,7 +224,7 @@ def bt_dir(text_id: str) -> str:
 
 
 def _git(cwd, *args, check=True) -> str:
-    p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    p = vcs.git(cwd, *args, check=False, harden=False)
     if check and p.returncode:
         raise RuntimeError(f"git {' '.join(args[:3])} 失败：{(p.stderr or p.stdout).strip()[-400:]}")
     return p.stdout
