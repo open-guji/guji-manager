@@ -106,6 +106,8 @@ def main(argv=None) -> int:
         st, msg = settle_one(d, a.dry_run)
         print(f"[settle-step] {ws or d}: {st} {msg}", flush=True)
         results.append((ws or str(d), st, msg))
+    if a.only and not results:
+        print(f"::warning title=待审对账没找到工作区::--only {a.only} 在 {a.ws_root} 下没匹配到任何中心库工作区（本轮没对账）", flush=True)
     report(results)
     return 1 if any(r[1] == "fail" for r in results) else 0
 
