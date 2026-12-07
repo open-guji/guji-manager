@@ -936,16 +936,16 @@ def _pack_for(book: str) -> str | None:
 
 def _box_problem_fn(book: str, products_root: str | None, cord_path: Path):
     """出单版包（或本机产物根）的 cell_shrink 对 book-text cord：对不上返回理由。"""
-    from . import cli_cellvotes as CV
+    from .feedback import web_votes as WV
     if products_root:
         try:                                     # 出单版包只含重跑过的页：缺的页退回本机主产物根（同 cellvotes draft）
             from ._cv import products_root as _pr
             main = os.environ.pop("GUJI_PRODUCTS_DIR", None)
-            CV._MAIN_ROOT[0] = Path(main) if main and "_packs" not in main else _pr()
+            WV.MAIN_ROOT[0] = Path(main) if main and "_packs" not in main else _pr()
         except Exception:  # noqa: BLE001
-            CV._MAIN_ROOT[0] = None
+            WV.MAIN_ROOT[0] = None
         os.environ["GUJI_PRODUCTS_DIR"] = products_root
-    inner = CV._box_checker(book, cord_path, 8.0)
+    inner = WV.box_checker(book, cord_path, 8.0)
     if not products_root:
         return inner
     # 备选切法列（row_segment alt_cut，收尾 alt_cols）：包里这一列有主切法、备选两套格网，同号格不是同一格；
