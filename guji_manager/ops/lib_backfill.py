@@ -45,6 +45,7 @@ from ..products_io import RULING_STEP
 import collections
 import datetime
 import json
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 
@@ -133,7 +134,7 @@ def lib_state(db_path: Path | str) -> dict:
     刻例数要连 `instances` 数：撤库不删 `exemplars` 的行，只数 `exemplars` 会把撤掉的也算进去。
     **借来的刻例不算**（`borrowed` 表）：借库的书（新书冷启动）库里装着被借那本书的几万例，把它们算成「已有例」，
     本书一例都没有的字也会被当成不缺例而永远不补（脉经 11-18：本书 570 个字头，连借库数是 4,336 个）。"""
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         has_borrowed = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='borrowed'").fetchone()
         own = " WHERE e.instance_id NOT IN (SELECT instance_id FROM borrowed)" if has_borrowed else ""
         # 册改过名（册 yaml aliases，殿本 vol01→01）：库里实例号挂旧名，候选格键是现名。两种写法都放进集合，
@@ -278,7 +279,7 @@ def pick_diverse(exist, cands: list[tuple], room: int, *, n_exist: int, thin: in
 
 def lib_patches(db_path: Path | str, ch: str) -> list[bytes]:
     """这个字本书现有刻例的库图（借来的不算）。"""
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         has_borrowed = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='borrowed'").fetchone()
         own = " AND e.instance_id NOT IN (SELECT instance_id FROM borrowed)" if has_borrowed else ""
         return [r[0] for r in c.execute(
@@ -723,7 +724,7 @@ def _borrowed_ids(dbp) -> frozenset[str]:
     if cv_handles_borrow_clash():
         return frozenset()
     try:
-        with sqlite3.connect(f"file:{dbp}?mode=ro", uri=True) as c:
+        with closing(sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)) as c:
             return frozenset(r[0] for r in c.execute("SELECT instance_id FROM borrowed"))
     except sqlite3.Error:
         return frozenset()

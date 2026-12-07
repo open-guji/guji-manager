@@ -241,10 +241,11 @@ def _jsonl_rows(store: Path) -> dict[str, int]:
 def _db_instances(db: Path) -> int | None:
     """glyph.db 里 instances 的行数；不是 SQLite 库、没有这张表等读不了时 None（不判）。"""
     import sqlite3
+    from contextlib import closing
     if not db.is_file():
         return None
     try:
-        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
+        with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as c:
             return int(c.execute("SELECT count(*) FROM instances").fetchone()[0])
     except sqlite3.Error:
         return None

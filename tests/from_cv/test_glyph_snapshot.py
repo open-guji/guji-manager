@@ -10,6 +10,7 @@ from guji_manager.products_io import active_step  # 收尾步名随本机 cv（c
 import json
 import random
 import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 
 import cv2
@@ -65,7 +66,7 @@ def ws(tmp_path, monkeypatch):
 
 
 def _rows(db):
-    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as c:
         return {q: sorted(c.execute(q).fetchall()) for q in (
             "SELECT e.instance_id, g.edition_tag, g.char FROM exemplars e JOIN glyphs g USING(glyph_id)",
             "SELECT instance_id, char, provenance, admitted_at FROM admissions",
@@ -338,7 +339,7 @@ def test_snapshot_records_borrow_scope_and_pinned_build_honors_it(ws, tmp_path):
     man = load_manifest(ws, out["pin"])
     assert man["borrow"] == ["lend"] and man["borrow_how"] == {"lend": {"scope": "human"}}
     assert out["fingerprints"]["borrow_fingerprint"] == "lend#human"
-    with sqlite3.connect(f"file:{pinned_db_path(out['pin'])}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{pinned_db_path(out['pin'])}?mode=ro", uri=True)) as c:
         assert {r[0] for r in c.execute("SELECT instance_id FROM borrowed")} == {"v2:v009:1:11:1"}
     # 同一批文件、改回借全部：内容指纹不同，不算空升
     (ws / "workspace.yaml").write_text(f"id: tws\nglyph_lib:\n  borrow: ['{store}']\n", encoding="utf-8")

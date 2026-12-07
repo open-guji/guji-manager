@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import random
+from contextlib import closing
 import sqlite3
 from collections import Counter
 from pathlib import Path
@@ -85,7 +86,7 @@ def ncc(a, b) -> float | None:
 def _lib_png_map(dbp, keys: dict[str, str]) -> dict[str, bytes | None]:
     """格键 → 库图 png（一次连接读完；`keys` 格键 → 实例号 iid）。"""
     out: dict[str, bytes | None] = {}
-    with sqlite3.connect(f"file:{dbp}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)) as c:
         for k, iid in keys.items():
             r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (iid,)).fetchone()
             out[k] = r[0] if r else None

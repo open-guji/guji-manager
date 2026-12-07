@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import re
+from contextlib import closing
 import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -237,7 +238,7 @@ def run(books: str | None, *, thr: float = IOU, report: str | None = None, rekey
     from .._cv import glyph_db_path
     dbp = Path(glyph_db_path())
     want = {b.strip() for b in books.split(",") if b.strip()} if books else None
-    with sqlite3.connect(f"file:{dbp}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)) as c:
         rows, stat = scan(c, want, thr=thr)
     out = report or "glyph-stale.tsv"
     write_tsv(rows, out)

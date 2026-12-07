@@ -9,10 +9,7 @@ from pathlib import Path
 import pytest
 
 from guji_manager.jobs import book_code_pin as BCP
-
-
-def _git(d: Path, *a: str) -> str:
-    return subprocess.run(["git", "-C", str(d), *a], check=True, capture_output=True, text=True).stdout.strip()
+from _helpers.git import git as _git
 
 
 def _release(code: Path, n: int) -> None:

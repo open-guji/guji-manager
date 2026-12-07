@@ -28,6 +28,7 @@ from ..products_io import exists_decide, read_decide
 
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
 import json
+from contextlib import closing
 import sqlite3
 import time
 
@@ -130,7 +131,7 @@ def measure(book: str, st: ProductStore) -> dict | None:
     # 路径解析：云端设了 `GUJI_WORKSPACE` 也没用，会在引擎仓下**当场造出一个
     # 0 字节空库**再去查 `admissions`，报 `no such table: admissions`
     # （控制台重构方案 §四·3 实测，是 46 条路由里唯一跑不通的那条）。
-    with sqlite3.connect(str(glyph_db_path())) as c:
+    with closing(sqlite3.connect(str(glyph_db_path()))) as c:
         from ..feedback.glyph_audit import book_names      # 册改过名：旧名下的实例也算（12-01，同 #1485）
         n_human = sum(c.execute(
             "SELECT COUNT(*) FROM admissions WHERE provenance='human' AND instance_id LIKE ?",

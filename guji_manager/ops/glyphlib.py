@@ -410,7 +410,8 @@ def build(src_ws_dir, name: str, *, min_batches: int = 2, per_char: int = 3, act
     dbp = tmp / "check.sqlite"
     rebuild_from_store(tmp / "raw", dbp)                       # 装得进去才算数
     import sqlite3
-    with sqlite3.connect(dbp) as c:
+    from contextlib import closing
+    with closing(sqlite3.connect(dbp)) as c:
         n_db = c.execute("SELECT COUNT(*) FROM exemplars").fetchone()[0]
     if n_db != info["instances"]:
         raise SystemExit(f"出 {name}：选了 {info['instances']} 张，装库后只剩 {n_db} 张（来源行或图缺了），不出")

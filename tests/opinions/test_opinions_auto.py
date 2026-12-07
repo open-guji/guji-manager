@@ -3,7 +3,6 @@
 桩 bump 脚本与自造 book-text 同 test_opinions_revise；真 book-text 的 local_check 不在测试里跑（run_checks=False）。"""
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,10 +13,7 @@ from guji_manager.opinions import auto as A
 from guji_manager.opinions import rules as R
 from guji_manager.opinions.schema import Opinion, make_id
 from guji_manager.opinions.store import LocalBackend, OpinionStore
-
-
-def _git(root: Path, *a: str) -> str:
-    return subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, check=True).stdout.strip()
+from _helpers.git import git as _git
 
 
 @pytest.fixture
