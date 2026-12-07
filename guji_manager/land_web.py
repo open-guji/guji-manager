@@ -674,3 +674,6 @@ def cmd_land_web(a) -> int:
         print(f"  {vol}：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in xs[:12]) + ("…" if len(xs) > 12 else ""))
     bad = [v for v in (res.get("book_text") or {}).values() if v.get("status") not in ("pushed", "committed", "merged")]
     return 1 if bad else 0
+
+
+COMMANDS = {"land-web": (add_parser, cmd_land_web)}
