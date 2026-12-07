@@ -13,7 +13,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-#: 名字 → (cv 内模块, 属性名；None 表示模块本身)；与 cv `manager_api._EXPORTS` 同步，只给旧 cv 兜底用。
+#: 名字 → (cv 内模块, 属性名；None 表示模块本身)。cv 有 `manager_api` 时先查它；不在 `manager_api` 里的名字
+#: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
     # 册名按数值认的唯一实现（cv #2700，v0.10.35）：manager 不再自己猜 02≡2
     "resolve_volume": ("core.volume_alias", "resolve_volume"),
@@ -44,11 +45,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ProductStore": ("products.store", "ProductStore"),
     "products_root": ("core.workspace", "products_root"),
     "EventLog": ("feedback.events", "EventLog"),
-    "load_ver_equiv": ("feedback.rulings", "load_ver_equiv"),
-    "page_cells_sha": ("feedback.rulings", "page_cells_sha"),
     "ruling_validate": ("feedback.rulings", "validate_payload"),   # cv #1837 起；旧 cv 没有，调用方要兜底
-    "pending_cells": ("feedback.pending_cells", "pending_cells"),
-    "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "batches_root": ("core.workspace", "batches_root"),
     "verdicts_root": ("core.workspace", "verdicts_root"),
     "check_manual_cells": ("feedback.lookup", "check_manual_cells"),
@@ -461,8 +458,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "page_state": ("feedback.bindings", "page_state"),             # 旧 cv 没有 page_cells_sha 时 uid 按它同口径自算（11-25）
     "page_cells_sha": ("feedback.rulings", "page_cells_sha"),      # 格锚点用的本页产物戳（cv #1832，裁定键方案③）
     "load_ver_equiv": ("feedback.rulings", "load_ver_equiv"),      # 版本等价表加载（cv #1830）
-    "pending_cells": ("feedback.pending_cells", "pending_cells"),
-    "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "llm_questions_of_page": ("feedback.llm_queue", "questions_of_page"),
     "FLOW_GROUPS": ("groups.registry", "FLOW_GROUPS"),
     "seed_admit_clf_ctx": ("steps.seed_admit", "_clf_ctx"),

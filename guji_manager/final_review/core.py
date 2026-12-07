@@ -207,7 +207,6 @@ def gold_check(rows: list[dict], gold: dict[str, str]) -> dict:
 def override_groups_from_yaml(text: str, defaults: dict | None = None) -> set[str] | None:
     """册/书 yaml 的 `params.seed_admit.ruling_override_groups`（cv #1064）→ 组名集合；没写返回 None（缺省不核）。
     写法可以是列表或空格/逗号分隔的字符串；空列表＝一律不许越过参校本（返回空集）。"""
-    import yaml
     v = (_admit_params(text, defaults).get("ruling_override_groups"))
     if v is None:
         return None
@@ -222,7 +221,6 @@ DEFAULT_GLYPH_MIN = (0.98, 0.02)
 
 def seed_admit_params_from_yaml(text: str, defaults: dict | None = None) -> dict:
     """册/书 yaml 的 `params.seed_admit`（只取终审用到的键）：ruling_glyph_min_score/margin、ruling_ref_lead_min_unseen/oov。"""
-    import yaml
     sa = _admit_params(text, defaults)
     out = {k: sa.get(k) for k in ("ruling_glyph_min_score", "ruling_glyph_min_margin", "ruling_ref_lead_min_unseen", "ruling_ref_lead_min_oov")}
     if out["ruling_glyph_min_score"] is None and out["ruling_glyph_min_margin"] is None:
