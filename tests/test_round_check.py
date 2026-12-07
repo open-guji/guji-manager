@@ -398,3 +398,21 @@ def test_selfcheck_state_none_and_stale(monkeypatch, tmp_path):
     assert rc.selfcheck_state()["state"] == "stale"
     monkeypatch.setattr(G, "_fingerprint", lambda lib: "k1:1:old")
     assert rc.selfcheck_state()["state"] == "fresh"
+
+
+def test_preflight_lists_all_missing(tmp_path):
+    ws, cv = tmp_path / "ws", tmp_path / "cv"
+    (ws / "config").mkdir(parents=True)
+    cv.mkdir()
+    (ws / "config" / "b.yaml").write_text("sim: models/glyph_sim_qtw_v2/model.pt\n", encoding="utf-8")
+    miss = RC.preflight(ws, cv)
+    assert len(miss) == 3
+    assert any("pair_clf" in m["缺"] for m in miss) and any("glyph_sim_qtw_v2" in m["缺"] for m in miss)
+    assert any("corpus" in m["缺"] for m in miss)
+    (ws / "corpus").mkdir()
+    (ws / "corpus" / "a.txt").write_text("x", encoding="utf-8")
+    (ws / "config" / "groups").mkdir()
+    (ws / "config" / "groups" / "pair_clf.json").write_text("{}", encoding="utf-8")
+    (cv / "models" / "glyph_sim_qtw_v2").mkdir(parents=True)
+    (cv / "models" / "glyph_sim_qtw_v2" / "model.pt").write_text("x", encoding="utf-8")
+    assert RC.preflight(ws, cv) == []
