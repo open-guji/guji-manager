@@ -38,6 +38,7 @@ def test_bench_spec_refuses_writes(extra, msg):
     ({"book": "988g3f0wsu"}, "bench.id"),
     ({"id": "x"}, "bench.book"),
     ({"id": "x", "book": "988g3f0wsu", "args": {"update": "1"}}, "update"),
+    ({"id": "x", "book": "988g3f0wsu", "dataset": "09c4a593c"}, "缩写 sha"),     # #22344–22353 blocked 的教训
     ({"id": "x", "book": "988g3f0wsu", "baseline": True}, "publish"),
     ({"id": "x", "book": "988g3f0wsu", "foo": 1}, "只收"),
 ])
@@ -177,3 +178,8 @@ def test_ws_repos_cover_book_repos_named_by_id():
         assert SP.WS_REPOS[bid].startswith(f"guji-workspace/{bid}-")
     s = SP.normalize({"kind": "rerun", "cv": "dev", "book": "01", "ws_glob": "988g89tszv-*"}, resolve=lambda ref: C1)
     assert s["ws_repo"] == "guji-workspace/988g89tszv-han-shu-wen-yuan-ge"
+
+
+def test_bench_dataset_full_sha_or_branch_ok():
+    for ds in ("09c4a593ccc566fa7830291992a1ca95ecffc63d", "main", "cut-bench-1.9"):
+        assert norm(kind="bench", cv="dev", bench={"id": "x", "book": "988g3f0wsu", "dataset": ds})["bench"]["dataset"] == ds

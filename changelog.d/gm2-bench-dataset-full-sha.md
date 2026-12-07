@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：bench 交单拒收缩写 sha 的 `bench.dataset`（4–39 位十六进制），提示 `git rev-parse` 展开后再交；执行方 git fetch 认不了缩写，12-05 #22344–22353 因此整批 blocked。
