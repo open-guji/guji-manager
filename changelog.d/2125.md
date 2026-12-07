@@ -1,0 +1,1 @@
+- PATCH：round-check 加页级体检（前移登记 F-GM4-1206f，GM2 12-07）：包里新出 `pages.tsv`，列页内正文待审 ≥5 格的页（格数、列数、切分类格数、原因前四、该回 2b 切分／遮挡／1d 对位），summary.json 记 `dense_pages`；`pending-stats`／`suggest` 的诊断信号多一条「整页成片待审」。只读，不改判定。全唐文 061–070、091–100 二十册包口径：待审 2,128 格里 62 页占 553 格（26%）。第二步 README 2b 行写进重切前 `recut-precheck`，2e 行写进页级体检。
