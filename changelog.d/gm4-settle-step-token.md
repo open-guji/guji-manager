@@ -1,0 +1,1 @@
+- PATCH（12-07，GM4）：collect-all「待审对账」步 `scripts/settle_step.py` 没有 `GUJI_DATA_TOKEN` 时用 `GUJI_DATA_TOKEN_PROD` 补（同 collect_all.py）。此前每轮演练都报缺令牌失败，对账从没做成，殿本／全唐文／朱楓林集／脉经约 380 条已落定条目没标。

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -57,12 +58,21 @@ def settle_one(ws: Path, dry_run: bool = False, runner=run_settle) -> tuple[str,
         return "ok", f"标 resolved {len(applied)} 条，写后重算为 0"
 
 
+def ensure_token(env=os.environ) -> None:
+    """collect-all 的「待审对账」步只给了 ``GUJI_DATA_TOKEN_PROD``，``guji pending-settle --pull`` 认 ``GUJI_DATA_TOKEN``；
+    没有就用 PROD 补上（同 collect_all.py）。12-07 GM4：此前每轮演练都报「缺环境变量 GUJI_DATA_TOKEN」，对账一直没做，
+    殿本等 300 多格已落定没标（网站现算藏了，pending-stats／parity 对不上）。"""
+    if not env.get("GUJI_DATA_TOKEN") and env.get("GUJI_DATA_TOKEN_PROD"):
+        env["GUJI_DATA_TOKEN"] = env["GUJI_DATA_TOKEN_PROD"]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ws-root", required=True)
     ap.add_argument("--only", default="", help="只做这个中心库工作区 id（书 ID）")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    ensure_token()
     from guji_manager._cv import central_marker
     from guji_manager.uid.checku_report import find_workspaces
     bad = 0

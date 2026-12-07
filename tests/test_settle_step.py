@@ -54,3 +54,15 @@ def test_parity_mismatch_and_leftover_fail():
     assert S.settle_one(Path("."), runner=run)[0] == "fail"
     run, _ = fake(R, left_rows=R[:1])
     assert S.settle_one(Path("."), runner=run)[0] == "fail"
+
+
+def test_ensure_token_falls_back_to_prod():
+    env = {"GUJI_DATA_TOKEN_PROD": "p"}
+    S.ensure_token(env)
+    assert env["GUJI_DATA_TOKEN"] == "p"
+    env = {"GUJI_DATA_TOKEN": "r", "GUJI_DATA_TOKEN_PROD": "p"}
+    S.ensure_token(env)
+    assert env["GUJI_DATA_TOKEN"] == "r"           # 已给的不覆盖
+    env = {}
+    S.ensure_token(env)
+    assert "GUJI_DATA_TOKEN" not in env
