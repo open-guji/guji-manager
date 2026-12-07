@@ -251,6 +251,7 @@ def bench_snapshot_refs(root=None, cache=None) -> set[tuple[str | None, str, str
 
 
 def _vol_key(book: str) -> str:
+    # 定宽三位（尾部数字 zfill(3)），与比较键／R2 键口径不同，见 `guji_manager/volkey.py`。
     m = re.search(r"(\d+)$", book)
     return m.group(1).zfill(3) if m else book
 

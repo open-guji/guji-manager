@@ -33,6 +33,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from ..volkey import r2_key
 from ..util.hashing import sha256_bytes
 
 SCHEMA = "guji-pages/1"
@@ -75,20 +76,8 @@ def pointer_key(ws: str, book: str) -> str:
     return f"{ROOT}/by-ws/{ws}/{book}.json"
 
 
-def norm_vol(vol, width: int | None = None) -> str:
-    """R2 册号。`11`、`vol11`、11 → `11`；`3`、`vol3` → `03`。
-
-    册号位数按全书册数定（2026-11-02，`core/volume_id.py`）：给了 `width` 就补到这个位数；
-    没给时，纯数字串已经补过零的（`001`、`01`）原样保留，别的补到 2 位。全唐文 248 册用 `001`–`248`。"""
-    s = str(vol)
-    m = re.search(r"(\d+)$", s)
-    if not m:
-        raise ValueError(f"认不出册号：{vol!r}")
-    if width:
-        return f"{int(m.group(1)):0{max(2, int(width))}d}"
-    if re.fullmatch(r"\d{2,3}", s):
-        return s
-    return f"{int(m.group(1)):02d}"
+#: R2 册号（`11`、`vol3`→`03`，按全书位数补零）；实现与另几种册号口径的区别见 `guji_manager/volkey.py`。
+norm_vol = r2_key
 
 
 def leaf_seq(leaf: int, part: str = "") -> str:

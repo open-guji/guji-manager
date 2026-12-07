@@ -88,7 +88,9 @@ CODE_STRING_SITES = {
 
 #: _cv._FALLBACK 里指向 cv 私有名（模块或属性以 `_` 开头）的目标，"模块:属性"。cv 改名不会经 manager_api 的测试报出来
 PRIVATE_FALLBACK_TARGETS = {
-    "cli_v2:_add_override", "cli_v2:_engine", "cli_v2:_guard_cv_version", "cli_v2:_out",
+    "cli_v2:_add_override", "cli_v2:_engine",
+    "feedback.anchor:_resolved",   # 12-07 #2091 接手 cv 模块时登记（anchor_resolved），宜请 cv 公开
+    "cli_v2:_guard_cv_version", "cli_v2:_out",
     "clustering.font_candidates:_index_dir", "clustering.font_candidates:_index_key",
     "clustering.glyph_db:_safe", "clustering.glyph_db:_unpng",
     "clustering.match:_PARTNER", "clustering.match:_SHAPE_PAIR_OF",

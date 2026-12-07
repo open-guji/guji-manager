@@ -38,6 +38,7 @@ BY = "settle-sync"
 
 def norm_vol(v: str) -> str:
     """册标签归一：去 `vol` 前缀和前导 0（同 Worker `normVol`）。"""
+    # 与 `volkey.label_key` 意图相同，但边界不同（`01a`→`1a`、空串、`vol` 后无数字），没迁；见 `guji_manager/volkey.py`。
     v = str(v).lower()
     if v.startswith("vol"):
         v = v[3:]
