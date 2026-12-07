@@ -18,6 +18,9 @@ R2 正式桶的布局（全部经 guji-data Worker，按名字只增不改）::
 
 页图编码（`ENCODING`）：源图 `convert("RGB")` 后 Pillow 缺省参数存 PNG。殿本 vol11–20 线上产物用的原图
 （产物包 `_raw_index.json` 记的 sha）就是这样从 IA `_tif.zip` 转出来的，逐字节相同（2026-10-23 逐册核过）。
+2026-12-07 起新册缺省 `ENCODING_FAST`（`pillow-rgb-png/2`，compress_level=1：像素相同、编码快 3–4 倍、体积 +0.6–4%）；
+`encoding` 只是页表里的记录，没有读者按它分支（页图一律 sha 当不透明 id、按 PNG 解码）。已有页表的册重登记沿用其 encoding，
+带 `--expect` 逐页对老产物 sha 的只能用 /1。选择规则见 `cli_source._png_level`。
 已在 git 里的老册（vol01–10）不重编码，原样登记（`register_local`），产物不过期。
 
 令牌：取（`pull`、`show`、`list`）读令牌就够；写正式桶（源件、页图、页表、指针）要正式令牌。

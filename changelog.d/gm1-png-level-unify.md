@@ -1,0 +1,1 @@
+- PATCH（12-07，GM1，sheldon 要统一）：新册页图编码统一走 `pillow-rgb-png/2`（compress_level=1）。`guji source ia／commons／spreads --publish` 同一条规则 `_png_level`：显式 `--png-level` ＞ 该册已有页表就沿用其 encoding（重登记不换 sha）＞ 带 `--expect`（对老产物 sha）用 /1 ＞ 新册 /2。`build_from_zip`／`encode_page` 库函数缺省仍 /1。已发布册不动；encoding 字段无读者按它分支。
