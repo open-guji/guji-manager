@@ -33,7 +33,10 @@ def resolve_name(book: str, books: list[tuple[str, list[str]]]) -> tuple[str | N
     names = [n for n, _ in books]
     try:
         name, how = _cv.resolve_volume(book, books)
-    except (AttributeError, ImportError):          # cv <0.10.35（collect-all 等还装着 0.10.34）：旧版同口径的过渡兜底，cv 下限抬到 0.10.35 后删
+    except (AttributeError, ImportError):          # cv <0.10.35 没有 resolve_volume：同口径的兜底
+        # 删的条件不是「manager 声明的 cv 下限到 0.10.35」（12-06 已到）：执行机按单子 checkout 任意 cv 提交
+        # （jobs/runner checkout／verify_cv，jobs/book_code_pin 还有钉 0.7.x 的册），各 workflow 也各钉 CV_TAG。
+        # 要等任务库里还在用的单子钉的 cv、各 workflow 的 CV_TAG 都 ≥0.10.35 了才能删。
         name, how = _resolve_old(book, books)
     if name is not None:
         if how == "alias":

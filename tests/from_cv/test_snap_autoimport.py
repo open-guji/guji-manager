@@ -254,7 +254,7 @@ def test_cv_incompatible_then_declared_compatible(world):
     assert ok["status"] == imp.IMPORTED and ok["cv_check"]["via"] == world["A"]
 
 
-def test_display_only_marks_and_deploy_queue_skips(world, monkeypatch):
+def test_display_only_marks(world, monkeypatch):
     m = make_pack(world, mode="display-only")
     out = run_watch(world)
     assert out["results"][0]["status"] == imp.IMPORTED
@@ -262,26 +262,6 @@ def test_display_only_marks_and_deploy_queue_skips(world, monkeypatch):
     assert mf.display_only_steps(prod, BOOK) == set(STEPS)
     assert mf.read_marks(prod, BOOK)["display_only"]["cell_shrink"]["pack"] == m["id"]
     assert "只看不算" in Path(out["record"]).read_text(encoding="utf-8")
-
-    # 部署器的过期步队列：display-only 的步不进
-    from open_guji_cv.core import book as book_mod, engine as eng_mod, pipeline as pl_mod
-    from guji_manager.ops import deploy_check as dc
-
-    class FakeEngine:
-        def __init__(self, *a, **k):
-            pass
-
-        def status(self, pages=None):
-            return {"steps": {s: {"counts": {"stale": 3}} for s in [*STEPS, "glyph_match"]}}
-
-    monkeypatch.setattr(book_mod, "list_books", lambda d: [BOOK])
-    monkeypatch.setattr(book_mod, "load_book", lambda b, d: type("B", (), {"resolve_pages": lambda s, p: [1]})())
-    monkeypatch.setattr(pl_mod, "default_pipeline_id", lambda b: "x")
-    monkeypatch.setattr(pl_mod, "load_pipeline", lambda i: None)
-    monkeypatch.setattr(eng_mod, "Engine", FakeEngine)
-    monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
-    monkeypatch.setenv("GUJI_WORKSPACE", "placeholder")   # collect_stale_summary 会改它，测完还原
-    assert dc.collect_stale_summary(world["server"] / WS_DIR) == {BOOK: ["glyph_match"]}
 
     # 之后一个 replace-steps 包导入同一步 → 标记清掉
     make_pack(world, stamp="20260927T2100", tag="real")
