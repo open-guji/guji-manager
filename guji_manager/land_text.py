@@ -320,7 +320,8 @@ def open_pending(store: P.ItemStore) -> dict[str, dict]:
     return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
 
 
-def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, human: dict | None = None) -> dict:
+def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, human: dict | None = None,
+              fill_pages: dict | None = None) -> dict:
     """只读计划：返回 {changes:[(格,现行字,包字,落字,类别)], counts, table}；不写 book-text。"""
     from .swap import booktext as B
     ch = B._chapter(book)
@@ -370,7 +371,7 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     prot_new, _probs = B.human_ledger(rows, prot_old, new_c)      # 人裁／手改按对照表换到新格号（同 remap_in_repo）
     seats = B.blank_seat_cells(new_cord)
     chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats)
-    filled = B.fill_pending_blanks(new_c, pending, prot_new, seats)
+    filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats)
     if filled:
         chars["pending_first_choice"] = filled
     old_of = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
@@ -400,12 +401,13 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
             "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
 
 
-def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, note: str) -> dict:
+def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, note: str,
+               fill_pages: dict | None = None) -> dict:
     """落文本：独立 worktree 里走 swap 的 ``do_book``（人裁最高、bump、local_check、推 dev；1.x 册开 PR）。"""
     from .swap import booktext as B
     src = Path(book_text).resolve()
     sp = (B._bt_dir(Path("."), text_id).as_posix().lstrip("./"),)
     wt = B._worktree(src, Path(str(src) + "-swap").resolve(), sparse=sp)
     out_dir = ws / "reports" / "_swap" / "book-text" / book
-    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir)
+    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir, fill_pages=fill_pages)
     return {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}
