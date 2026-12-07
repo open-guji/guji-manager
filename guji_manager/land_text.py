@@ -314,7 +314,14 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     old = _show_dev(src, f"{rel}/{ch}.char.json")
     new = B._load(export / f"{ch}.char.json")
     if not old or not new:
-        return {"status": "blocked", "why": f"book-text dev 或导出里没有 {ch}.char.json"}
+        why = f"book-text dev 或导出里没有 {ch}.char.json"
+        if not old and new:                  # 章号位数不对（WYG 汉书 12-07：册配置 volume_width=2，book-text 首次入库写成 001）
+            from .swap import chapter_variants
+            alt = [v for v in chapter_variants(ch) if v != ch and _show_dev(src, f"{rel}/{v}.char.json")]
+            if alt:
+                why += (f"；但 dev 上有 {alt[0]}.char.json：章号位数与册配置（volume_width）不一致，"
+                        f"用 python -m guji_manager.ops.renumber 把 book-text 改成 {ch}，或改册配置")
+        return {"status": "blocked", "why": why}
     from .formats.guji_char_cord import half_jz_lacuna_runs
     half = [(d, [k for k in ks if k not in pending]) for d, ks in half_jz_lacuna_runs(new)]
     half_out = [d for d, ks in half if ks]
