@@ -38,6 +38,8 @@ from ..util.hashing import sha256_bytes
 
 SCHEMA = "guji-pages/1"
 ENCODING = "pillow-rgb-png/1"            # 页图编码口径：Image.convert("RGB").save(PNG)，Pillow 缺省参数
+ENCODING_FAST = "pillow-rgb-png/2"       # 同上但 compress_level=1：像素相同、字节（sha）不同；扫描照片类页体积 +0.6–4%、编码快 3–4 倍（GM1 12-07 用康熙字典殿本真页测）
+FAST_LEVEL = 1
 ROOT = "source"
 SEQ_RE = re.compile(r"^\d{4}[a-z]?$")
 BOOK_ID_RE = re.compile(r"^[0-9a-z]{6,16}$")
@@ -117,10 +119,14 @@ def _exists(src, key: str) -> bool:
 
 # ─── 页图编码与处理 ───────────────────────────────────────────────────────
 
-def encode_page(im) -> bytes:
-    """页图编码（见模块头 ENCODING）。确定性：同一张源图、同一 Pillow 主版本，字节相同。"""
+def encode_page(im, level: int | None = None) -> bytes:
+    """页图编码（见模块头 ENCODING）。确定性：同一张源图、同一 Pillow 主版本，字节相同。
+    `level`：PNG compress_level，None＝Pillow 缺省（ENCODING）；`FAST_LEVEL`＝ENCODING_FAST。"""
     buf = io.BytesIO()
-    im.convert("RGB").save(buf, "PNG")
+    if level is None:
+        im.convert("RGB").save(buf, "PNG")
+    else:
+        im.convert("RGB").save(buf, "PNG", compress_level=level)
     return buf.getvalue()
 
 
@@ -513,24 +519,24 @@ def _encode_task(task: tuple) -> tuple[str, bytes]:
     """一页：读 zip 里的叶、做 ops、编码。顶层函数，给进程池用；字节与串行完全一样。"""
     import zipfile
     from PIL import Image
-    zip_path, name, ops = task
+    zip_path, name, ops, level = task
     with zipfile.ZipFile(zip_path) as z:
         im = Image.open(io.BytesIO(z.read(name)))
         im.load()
-    data = encode_page(apply_ops(im, ops))
+    data = encode_page(apply_ops(im, ops), level)
     return sha256(data), data
 
 
 def build_from_zip(zip_path: Path, source_key: str = "s1", splits: dict[int, list[dict]] | None = None,
                    leaf_ops: dict[int, list[dict]] | None = None, skip: set[int] | None = None,
-                   workers: int | None = None) -> tuple[list[dict], dict[str, bytes]]:
+                   workers: int | None = None, level: int | None = None) -> tuple[list[dict], dict[str, bytes]]:
     """源件 zip → 页表的 `pages` 与 `{sha: 页图字节}`。
 
     `splits`：`{叶号: [{"part": "a", "crop": [x,y,w,h]}, …]}` 合扫叶拆成几页（按列出的顺序）；
     `leaf_ops`：`{叶号: [处理…]}` 整叶旋转等；`skip`：不出页的叶（如重复扫描）。
     cv 页号从 1 起连续编。
     `workers`：编码进程数（缺省按 CPU，最多 8；页少或 1 则串行）。编码是整个流程最耗时的一步（PNG 压缩），
-    各页互不相干，进程池并行不改字节、不改页序，sha 与串行逐位相同。"""
+    各页互不相干，进程池并行不改字节、不改页序，sha 与串行逐位相同。`level`：见 `encode_page`（登记页表时 encoding 要跟着写）。"""
     splits, leaf_ops, skip = splits or {}, leaf_ops or {}, skip or set()
     plan: list[tuple[int, str, str, list[dict]]] = []     # (叶号, 叶名, part, ops)
     for i, name in enumerate(zip_leaves(zip_path), 1):
@@ -542,7 +548,7 @@ def build_from_zip(zip_path: Path, source_key: str = "s1", splits: dict[int, lis
             plan.append((leaf, name, p.get("part", ""), base_ops + ([{"crop": p["crop"]}] if p.get("crop") else [])))
     import os
     n = workers if workers else min(os.cpu_count() or 1, 8)
-    tasks = [(str(zip_path), name, ops) for _, name, _, ops in plan]
+    tasks = [(str(zip_path), name, ops, level) for _, name, _, ops in plan]
     if n <= 1 or len(tasks) < 8:
         done = [_encode_task(t) for t in tasks]
     else:

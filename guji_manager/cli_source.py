@@ -411,7 +411,8 @@ def _publish_spreads(args, z: Path, src_file: Path, vol: str, rows: list[dict], 
     elif not args.dry_run:
         rec["r2"] = S.store_original(src, args.book_id, vol, rec)
         print(f"  已存 R2 {rec['r2']}")
-    pages, blobs = S.build_from_zip(z, splits=_load_splits(rows, vol), workers=args.workers)
+    level = None if args.png_level == 0 else args.png_level
+    pages, blobs = S.build_from_zip(z, splits=_load_splits(rows, vol), workers=args.workers, level=level)
     print(f"  生成 {len(pages)} 页（{sum(len(b) for b in blobs.values()) / 1e6:.1f} MB）")
     if not getattr(args, "src_sizes", None):
         sz = Path(td) / "src-sizes.json"
@@ -419,7 +420,8 @@ def _publish_spreads(args, z: Path, src_file: Path, vol: str, rows: list[dict], 
             args.src_sizes = str(sz)
     ws = args.ws or args.book_id
     book = args.book_name or f"vol{vol}"
-    table = S.new_table(args.book_id, vol, ws=ws, book=book, sources=[{"key": "s1", **rec}], pages=pages)
+    enc = S.ENCODING if level is None else (S.ENCODING_FAST if level == S.FAST_LEVEL else f"pillow-rgb-png/c{level}")
+    table = S.new_table(args.book_id, vol, ws=ws, book=book, sources=[{"key": "s1", **rec}], pages=pages, encoding=enc)
     _finish(src, args, table, blobs, args.why)
 
 
@@ -706,6 +708,8 @@ def add_parser(sub) -> None:
                    help="spreads：拆完直接存档源件、并行编码、发布页表（要 --book-id --why；--ws 缺省＝书 id，--book 缺省 vol<册>）；有折痕不明显的叶就停（退出码 3）")
     p.add_argument("--accept-weak", action="store_true", help="spreads --publish：折痕不明显的叶已人看过，照发")
     p.add_argument("--url", default=None, help="spreads --publish：源件来源网址（记进页表）")
+    p.add_argument("--png-level", type=int, default=1,
+                   help="spreads --publish：PNG compress_level，缺省 1（encoding 记 pillow-rgb-png/2，快 3–4 倍、体积 +0.6–4%）；0＝Pillow 缺省（pillow-rgb-png/1）")
     p.add_argument("--workers", type=int, default=None, help="spreads／编码页图的进程数（缺省按 CPU，最多 8；1＝串行）")
     p.add_argument("--expect", default=None, help="ia/register：产物包里的 _raw_index.json，逐页核 sha，不符不发布")
     p.add_argument("--expect-skip", default=None, help="ia/register：不比的 cv 页号（册配置 preclean 登记的页），逗号分隔")
