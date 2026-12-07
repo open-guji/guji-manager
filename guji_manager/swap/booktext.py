@@ -269,8 +269,8 @@ def _why_codes(e: dict) -> set[str]:
     return {c for c in codes if isinstance(c, str) and c}
 
 
-def _iou(a: list, b: list) -> float:
-    """两框 [x, y, w, h] 的交并比。"""
+def _iou_xywh(a: list, b: list) -> float:
+    """两框 [x, y, w, h] 的交并比（与上面 xyxy 的 `_iou` 分开：原先同名，后定义的覆盖了前者，`cell_table` 框配对误用 xywh 口径）。"""
     ix = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
     iy = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
     if ix <= 0 or iy <= 0:
@@ -297,7 +297,7 @@ def blank_seat_cells(cord: dict | None, thresh: float = 0.6) -> set[str]:
                 col = int(str(a).split(":")[1])
             except (IndexError, ValueError):
                 continue
-            if any(m.get("col") in (None, col) and _iou(box, m["box"]) >= thresh for m in marks):
+            if any(m.get("col") in (None, col) and _iou_xywh(box, m["box"]) >= thresh for m in marks):
                 out.add(a)
     return out
 
