@@ -116,13 +116,16 @@ def push_workspace(ws_dir: Path, *, dry_run: bool = False, allow_delete: bool = 
 
 
 def only_workspace(action: str, ws_dir: Path, only, *, dry_run: bool = False, force: bool = False,
-                   allow_delete: bool = False, bucket: str = "main", src=None) -> dict:
+                   allow_delete: bool = False, bucket: str = "main", src=None, vol=None) -> dict:
     """``guji db pull|push|sync --only <路径>…``：只碰这些路径（``datastore/workcopy_only.py``），不碰字形库、不落库、
     不重建 glyph.db（换包按条目对账，GM4 11-24）。"""
     from ._cv import BlobCache, WorkerSource, upload_files
     from .datastore import workcopy_only as wo
     branch = _branch()
     if action == "pull":
+        if vol:
+            return wo.pull_vol(src or WorkerSource(branch=branch), ws_dir, vol, only or (), cache=BlobCache(),
+                               bucket=bucket, force=force)
         return wo.pull_only(src or WorkerSource(branch=branch), ws_dir, only, cache=BlobCache(), bucket=bucket,
                             force=force)
     actor = require_actor(dry_run)
@@ -336,9 +339,11 @@ def cmd_db(args) -> None:
         os.environ["GUJI_DATA_BRANCH"] = args.branch
 
     _write_lock_guard(ws_dir, args.action, args.dry_run)
-    if args.only and args.action in ("pull", "push", "sync"):
+    if args.vol and args.action != "pull":
+        raise SystemExit("--vol 只用于 pull")
+    if (args.only or args.vol) and args.action in ("pull", "push", "sync"):
         _print(only_workspace(args.action, ws_dir, args.only, dry_run=args.dry_run, force=args.force,
-                              allow_delete=args.allow_delete, bucket=args.bucket))
+                              allow_delete=args.allow_delete, bucket=args.bucket, vol=args.vol))
         return
     if args.only:
         raise SystemExit("--only 只用于 pull／push／sync")
@@ -515,6 +520,9 @@ def add_parser(sub) -> None:
     p.add_argument("--only", action="extend", nargs="+", default=None, metavar="路径",
                    help="pull/push/sync：只碰这些路径（一个 --only 后可跟多个，也可多次；目录以 / 结尾，否则是单个文件），范围外库里本机都不动，"
                         "不碰字形库、不重建 glyph.db（例 feedback/lists/pending/<书>/001.items.jsonl）")
+    p.add_argument("--vol", action="extend", nargs="+", default=None, metavar="册",
+                   help="pull：只拉这几册的数据（册 yaml、uid／notes／anchors／wenyi、待审条目、锚图；轻量单册模式，"
+                        "不碰字形库、不重建 glyph.db，范围外本机不动）。事件／裁定按批名存、不分册，要的另加 --only")
     p.add_argument("--no-rebuild", action="store_true", help="pull：不重建 glyph.db")
     p.add_argument("--force", action="store_true", help="pull：丢掉本地没推的改动")
     p.add_argument("--exclude", action="append", default=None, metavar="前缀",
