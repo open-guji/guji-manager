@@ -11,10 +11,12 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -69,6 +71,8 @@ def ensure_token(env=os.environ) -> None:
 def report(results: list[tuple[str, str, str]]) -> None:
     """失败要看得见：GitHub 注解（::error::，整轮页面顶部）＋步骤摘要表；跳过也列出（窗口内跳过连着多轮要有人看）。"""
     for ws, st, msg in results:
+        if st == "skip":
+            print(f"::warning title=待审对账本轮被跳过 {ws}::{msg[:300]}", flush=True)
         if st == "fail":
             print(f"::error title=待审对账失败 {ws}::{msg[:300]}", flush=True)
     p = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -77,6 +81,19 @@ def report(results: list[tuple[str, str, str]]) -> None:
             f.write("### 待审对账\n\n|工作区|结果|说明|\n|---|---|---|\n")
             for ws, st, msg in results:
                 f.write(f"|{ws}|{'❌ ' if st == 'fail' else ''}{st}|{msg[:200].replace('|', '/')}|\n")
+
+
+def wait_out_window(ws: str, max_wait: float = 25 * 60, now=None, sleep=time.sleep) -> float:
+    """收单总在整点前后结束，正撞全唐文 :45–:05 窗口（12-07 对账每轮被跳过）：先等窗口过去再对账，最多等 ``max_wait`` 秒。返回等了几秒。"""
+    from guji_manager.write_window import WS_BOOK, in_window
+    book = WS_BOOK.get(ws)
+    if not book:
+        return 0.0
+    now = now or (lambda: dt.datetime.now(dt.timezone.utc))
+    t0 = time.time()
+    while in_window(now().minute, book) and time.time() - t0 < max_wait:
+        sleep(20)
+    return time.time() - t0
 
 
 def book_ids(ws: str, d: Path) -> set[str]:
@@ -103,6 +120,10 @@ def main(argv=None) -> int:
         ws = str((central_marker(d) or {}).get("ws") or "")
         if a.only and a.only not in book_ids(ws, d):
             continue
+        if not a.dry_run:
+            waited = wait_out_window(ws)
+            if waited:
+                print(f"[settle-step] {ws}: 在写库窗口内，等了 {waited:.0f} 秒", flush=True)
         st, msg = settle_one(d, a.dry_run)
         print(f"[settle-step] {ws or d}: {st} {msg}", flush=True)
         results.append((ws or str(d), st, msg))
