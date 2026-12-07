@@ -1,6 +1,6 @@
 """中心库导入 → 核对 → 重跑幂等 → 增量 → 删除护栏，在真 Postgres 上走一遍。
 
-需要一个可随便建删 schema 的 Postgres：环境变量 ``GUJI_TEST_PG_DSN``（不给就跳过）。
+库用本机 SQLite（2026-11-18 中心库迁 D1 后，建表同 D1），不再要 Postgres。
 每条测试在自己的临时 schema 里跑，跑完删掉；工作区是测试当场 ``git init`` 造的小仓。
 """
 
