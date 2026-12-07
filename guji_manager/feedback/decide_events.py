@@ -63,6 +63,12 @@ def ruling_by_u(events: Iterable[Any], book: str | None = None, kinds: Iterable[
     return out
 
 
+def invalidate_decide(store, book: str, pk: str, reason: str, cells: list[str] | None = None) -> bool:
+    """这一页的定字产物显式失效（两名目录都标，只标有条目的）；有任一名被标返回 True。
+    （12-07 从 products_io 挪来，拆掉 products_io↔decide_events 的 import 环。）"""
+    return bool(invalidate_final(store, book, pk, reason, cells))
+
+
 def invalidate_final(store, book: str, key: str, reason: str, cells: list[str] | None = None) -> list[str]:
     """把某页收尾产物显式失效：**两个名字的目录都标**（只标存在条目的）。返回被标的步名。
     `cells` 给了只失效这些格（同 `Manifest.invalidate`）。"""

@@ -7,7 +7,8 @@ P1 只实现 `gold_add`（事件 → 金标条目），另外两个（glyphdb_ad
 """
 
 from __future__ import annotations
-from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, invalidate_decide, is_decide_step
+from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, is_decide_step
+from .decide_events import invalidate_decide
 
 import json
 import os

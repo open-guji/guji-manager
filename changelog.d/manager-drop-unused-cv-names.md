@@ -1,0 +1,1 @@
+- PATCH（12-07，CV 深度清理跟进 #2091）：`_cv._FALLBACK` 删 16 个 cv `manager_api` 已删、manager 不用的名字（cv #2724）；`invalidate_decide` 从 `products_io` 挪进 `feedback/decide_events`（consumers 改从那里导入），拆掉 products_io↔decide_events 的 import 环，环守卫白名单同删。

@@ -177,7 +177,3 @@ def exists_decide(store: Any, book: str, pk: str) -> bool:
     return False
 
 
-def invalidate_decide(store: Any, book: str, pk: str, reason: str, cells: list[str] | None = None) -> bool:
-    """这一页的定字产物显式失效（两名目录都标，只标有条目的）；有任一名被标返回 True。"""
-    from .feedback.decide_events import invalidate_final   # 原 cv feedback/decide_events，12-07 搬进本包
-    return bool(invalidate_final(store, book, pk, reason, cells))

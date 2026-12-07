@@ -8,7 +8,7 @@ from open_guji_cv.products.kinds.recog import AdmitRec, ColumnAdmit, PageAdmit
 from open_guji_cv.products.manifest import ManifestEntry
 from open_guji_cv.products.store import ProductStore
 
-from guji_manager.feedback.decide_events import decided_view, invalidate_final, ruling_by_u
+from guji_manager.feedback.decide_events import decided_view, invalidate_decide, invalidate_final, ruling_by_u
 from guji_manager.feedback.pending_cells import machine_pending
 
 BOOK = "vol01"
@@ -79,9 +79,8 @@ def test_invalidate_hits_both_dirs(tmp_path):
     assert invalidate_final(st, BOOK, "p0009", "x") == []                  # 没产物的页：没什么可失效
 
 
-def test_products_io_invalidate_uses_local_copy(tmp_path):
-    from guji_manager import products_io
+def test_invalidate_decide_uses_local_copy(tmp_path):
     st = _write_old(tmp_path)
-    assert products_io.invalidate_decide(st, BOOK, "p0001", "人裁") is True
-    assert products_io.invalidate_decide(st, BOOK, "p0009", "x") is False
+    assert invalidate_decide(st, BOOK, "p0001", "人裁") is True
+    assert invalidate_decide(st, BOOK, "p0009", "x") is False
 
