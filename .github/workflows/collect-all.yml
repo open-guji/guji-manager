@@ -106,12 +106,11 @@ jobs:
       # 多数 job 从空目录整拉一遍库（约 8.9 万张刻例图），一夜约 770 万次 GET 打到 blob.open-guji.com，而多数轮没有新票。
       # 现在开工先读一次该书最大票号，与小闸状态（上轮跑通后的读票游标，单独小缓存接力）比：没新票、没欠收、距上次整跑
       # 不到 COLLECT_GATE_HOURS 小时就整本跳过（不恢复大缓存、不拉库、不对账）。手动 only／full／collect_dry／dry_run 不走闸。
+      # 闸状态用 artifact 接力（12-07 实测小缓存也会被大缓存挤掉）
       - name: 取闸状态
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.collect-gate
-          key: collect-gate-${{ matrix.book }}-${{ github.run_id }}
-          restore-keys: collect-gate-${{ matrix.book }}-
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+        run: python guji-manager/scripts/collect_gate.py fetch "${{ matrix.book }}"
       - name: 票号闸
         id: gate
         env:
@@ -235,7 +234,10 @@ jobs:
         run: python guji-manager/scripts/collect_gate.py mark "${{ matrix.book }}" --ws-root "$HOME/ws"
       - name: 存闸状态
         if: success() && steps.gate.outputs.skip == 'false' && !inputs.collect_dry && !inputs.dry_run
-        uses: actions/cache/save@v4
+        uses: actions/upload-artifact@v4
         with:
-          path: ~/.collect-gate
-          key: collect-gate-${{ matrix.book }}-${{ github.run_id }}
+          name: collect-gate-${{ matrix.book }}
+          path: ~/.collect-gate/${{ matrix.book }}.json
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore
