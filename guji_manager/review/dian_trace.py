@@ -213,6 +213,7 @@ def summarize_trace(trace: list[dict], cands: list[str] | None = None, st: str |
 
 def norm_vol(v) -> str:
     """册标签归一（去 vol 前缀、前导 0）：037／37、vol35／035 视为同一册。u 是册内编号，必须带册才唯一。"""
+    # 与 `volkey.label_key` 意图相同，但边界不同（去空白、空串→`0`、`01a`→`1a`），没迁；见 `guji_manager/volkey.py`。
     s = str(v).strip().lower()
     s = s[3:] if s.startswith("vol") else s
     return s.lstrip("0") or "0"

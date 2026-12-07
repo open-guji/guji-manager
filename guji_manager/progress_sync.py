@@ -41,6 +41,7 @@ from pathlib import Path
 
 from .iterate.progress_rounds import SECTION, round_key, round_of
 from .pack_stats import pack_of
+from .volkey import number_key
 
 AITEAM_URL = "https://github.com/open-guji-core/ai-team"
 RUN_PY = ("domain", "CV", "质检", "按包统计人审率", "run.py")
@@ -48,10 +49,8 @@ RUN_PY = ("domain", "CV", "质检", "按包统计人审率", "run.py")
 
 # ---------------------------------------------------------------- 找落后的（纯函数，可测）
 
-def vol_key(vol: str) -> str:
-    """册号比较口径：纯数字去前导零（看板 `01`、条目 `001` 是同一册；11-27 册号位数还在统一中）。"""
-    v = str(vol or "")
-    return str(int(v)) if v.isdigit() else v
+#: 册号比较口径：纯数字去前导零（看板 `01`、条目 `001` 是同一册；11-27 册号位数还在统一中）。见 `volkey.number_key`。
+vol_key = number_key
 
 
 def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
