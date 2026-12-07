@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：`pending-settle`／`load_items` 配格按册 yaml 别名认册段（北行 `bxgb:` 人裁配册 1；脉经 02／2 并存互不写 aliases 不并），认法复用 cv `resolve_volume`（经 `jobs.book_check.resolve_name`）；认不出退回老口径，没有 `books/` 逐位同旧。

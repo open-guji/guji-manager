@@ -44,13 +44,28 @@ def norm_vol(v: str) -> str:
     return v.lstrip("0") or ("0" if v else "")
 
 
-def key_is_cell(key, vol: str, cell: str | None) -> bool:
-    """事件格键（`<册>:<页>:<列>:<序>`）是不是这一册的这一格（同 Worker `keyIsCell`）。"""
+def _vol_name(name: str, books) -> str | None:
+    """册段 → 册现名（册 yaml 的名字或 aliases 里的旧名；认法只有一份：cv `core.volume_alias.resolve_volume`，经 `jobs.book_check.resolve_name`）。认不出给 None。"""
+    from ..jobs.book_check import resolve_name
+    return resolve_name(str(name), books)[0]
+
+
+def key_is_cell(key, vol: str, cell: str | None, books=None) -> bool:
+    """事件格键（`<册>:<页>:<列>:<序>`）是不是这一册的这一格（同 Worker `keyIsCell`）。
+
+    `books`（`[(册现名, aliases)]`，册 yaml 表）给了，两边的册段先各自按册 yaml 换成现名再比：
+    北行 `bxgb:…`（册 yaml `1.yaml` 写了 `aliases: [bxgb]`）配册 `1`；脉经 `02`、`2` 两个 yaml 并存又互不写 aliases 时**不并**（同 cv 读事件）。
+    任一边认不出就退回去 `vol` 前缀、前导 0 的老口径；不给 `books` 逐位同旧。"""
     if not isinstance(key, str) or not cell:
         return False
     if not key.endswith(":" + cell):
         return False
-    return norm_vol(key[: len(key) - len(cell) - 1]) == norm_vol(vol)
+    seg = key[: len(key) - len(cell) - 1]
+    if books:
+        a, b = _vol_name(seg, books), _vol_name(vol, books)
+        if a is not None and b is not None:
+            return a == b
+    return norm_vol(seg) == norm_vol(vol)
 
 
 def recheck_since(history: list[dict]) -> str | None:
@@ -69,12 +84,13 @@ def _ev_rank(e: dict):
     return (str(e.get("ts") or ""), str(e.get("id") or ""))
 
 
-def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None) -> list[dict]:
+def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None, books=None) -> list[dict]:
     """要标 resolved 的条目。
 
     items：条目当前版本（`ItemStore.items.values()`，要有 id、u、cell、state、doc；`vol` 取 `item["vol"]`，缺则看调用方塞的 `_vol`）；
     events：已过 `levels.settles_cell` 的事件摘要 `{id, u, key, ts}`；
-    histories：条目 id → 全部版本（复审开出时刻用）；缺省时用当前版本的 `at`。
+    histories：条目 id → 全部版本（复审开出时刻用）；缺省时用当前版本的 `at`；
+    books：册 yaml 表 `[(现名, aliases)]`（见 `key_is_cell`），给了就按册别名配格；条目的册优先取 `_rawvol`（库里 vol 原样，`_vol` 可能被补零）。
     返回 `[{item, event, why, recheck}]`，每条目至多一项。"""
     by_u: dict[int, list[dict]] = {}
     for e in events:
@@ -84,8 +100,8 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
     for it in items:
         if it.get("state") != "open" or it.get("u") is None or not it.get("cell"):
             continue
-        vol = it.get("_vol") or it.get("vol") or ""
-        hits = [e for e in by_u.get(int(it["u"]), []) if key_is_cell(e.get("key"), vol, it["cell"])]
+        vol = it.get("_rawvol") or it.get("_vol") or it.get("vol") or ""
+        hits = [e for e in by_u.get(int(it["u"]), []) if key_is_cell(e.get("key"), vol, it["cell"], books)]
         if not hits:
             continue
         ev = max(hits, key=_ev_rank)
@@ -126,6 +142,34 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     return out
 
 
+def books_from_data(data: Path) -> list[tuple[str, list[str]]]:
+    """数据目录 `books/*.yaml` → 册 yaml 表（同 `u_migrate.books_table`）；没有 `books/` 给空表（＝老口径）。"""
+    from ..u_migrate import books_table
+    return books_table(Path(data) / "feedback")
+
+
+def books_from_db(conn, ws: str) -> list[tuple[str, list[str]]]:
+    """中心库 `files` 里本书的 `books/<册>.yaml` → 册 yaml 表（读不到给空表，退回老口径）。"""
+    import yaml
+    try:
+        rows = conn.execute("SELECT src_path, raw FROM files WHERE ws = ? AND src_path LIKE 'books/%.yaml'", (ws,)).fetchall()
+    except Exception:
+        return []
+    out = []
+    for path, raw in rows:
+        name = str(path)[len("books/"):-len(".yaml")]
+        if "/" in name:
+            continue
+        try:
+            d = yaml.safe_load(raw) if raw else None
+        except yaml.YAMLError:
+            d = None
+        al = d.get("aliases") if isinstance(d, dict) else None
+        al = [str(x) for x in al] if isinstance(al, (list, tuple)) else ([str(al)] if al else [])
+        out.append((name, al))
+    return sorted(out)
+
+
 def read_histories(path: Path) -> dict[str, list[dict]]:
     h: dict[str, list[dict]] = {}
     if path.exists():
@@ -152,15 +196,16 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
     us = sorted({int(r["u"]) for s, _, _ in stores for r in s.items.values()
                  if r.get("state") == "open" and r.get("u") is not None})
     events = load_events(conn, ws, us) if us else []
+    books = books_from_data(data)
     res = {"files": len(stores), "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "rows": []}
     for s, hist, chapter in stores:
         opens = [dict(r, _vol=chapter) for r in s.items.values() if r.get("state") == "open"]
         res["open"] += len(opens)
-        todo = plan(opens, events, hist)
+        todo = plan(opens, events, hist, books)
         res["recheck_kept"] += sum(1 for r in opens if (r.get("doc") or {}).get("recheck")
                                    and r["id"] not in {t["item"]["id"] for t in todo}
                                    and r.get("u") is not None
-                                   and any(key_is_cell(e.get("key"), chapter, r["cell"])
+                                   and any(key_is_cell(e.get("key"), chapter, r["cell"], books)
                                            for e in events if e["u"] == r["u"]))
         for t in todo:
             it = t["item"]

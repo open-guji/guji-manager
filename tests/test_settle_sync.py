@@ -94,3 +94,25 @@ def test_sync_workspace_apply_resolves_and_records_event(tmp_path):
     r = s2.items[a["id"]]
     assert r["state"] == "resolved" and r["event"] == "evt1" and r["by"] == S.BY and r["doc"]["review"] == "human"
     assert S.sync_workspace(conn, "ws", tmp_path, apply=True)["resolved"] == 0    # 幂等
+
+
+def test_key_is_cell_with_books_aliases():
+    # 北行：册 yaml 1.yaml 写 aliases [bxgb]；9 月人裁 key 仍是 bxgb:
+    books = [("1", ["bxgb"]), ("2", [])]
+    assert S.key_is_cell("bxgb:3:2:5", "1", "3:2:5", books)
+    assert S.key_is_cell("bxgb:3:2:5", "001", "3:2:5", books)          # 001 按数值即 1
+    assert not S.key_is_cell("bxgb:3:2:5", "2", "3:2:5", books)
+    assert not S.key_is_cell("bxgb:3:2:5", "1", "3:2:5")                # 不给 books 逐位同旧
+    # 脉经 02.yaml 与 2.yaml 并存互不写 aliases：不并（同 cv 读事件）
+    both = [("02", []), ("2", [])]
+    assert not S.key_is_cell("02:5:1:1", "2", "5:1:1", both)
+    assert S.key_is_cell("02:5:1:1", "02", "5:1:1", both)
+    # 认不出的册段退回老口径
+    assert S.key_is_cell("vol46:2:4:10", "046", "2:4:10", [("46", [])])
+
+
+def test_plan_books_aliases():
+    items = [dict(_it("a", 7, "3:2:5", vol="001"), _rawvol="1")]
+    assert S.plan(items, [_ev("e", 7, "bxgb:3:2:5")]) == []
+    out = S.plan(items, [_ev("e", 7, "bxgb:3:2:5")], books=[("1", ["bxgb"])])
+    assert [o["item"]["id"] for o in out] == ["a"]

@@ -170,13 +170,13 @@ def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, 
         if not m or not cell or (vols is not None and int(m[-1]) not in vols):
             continue
         r = json.loads(raw) if isinstance(raw, str) else (raw or {})
-        items.append({"id": iid, "ver": ver, "_vol": f"{int(m[-1]):03d}", "vol": vol, "cell": cell, "state": state, "at": at,
+        items.append({"id": iid, "ver": ver, "_vol": f"{int(m[-1]):03d}", "vol": vol, "cell": cell, "state": state, "at": at, "_rawvol": str(vol),
                       "u": r.get("u"), "doc": r.get("doc") or {}})
     if settled and items:
         from .review import settle_sync as S
         evs = S.load_events(conn, ws, [it["u"] for it in items if it["u"] is not None])
         hist = _recheck_histories(conn, ws, [it["id"] for it in items if (it["doc"] or {}).get("recheck")])
-        gone = {x["item"]["id"] for x in S.plan(items, evs, hist)}      # 复审条目要全部版本才知道「复审开出时刻」（网站 pendingdoc 同口径，GM4 12-05）
+        gone = {x["item"]["id"] for x in S.plan(items, evs, hist, S.books_from_db(conn, ws))}      # 复审条目要全部版本才知道「复审开出时刻」（网站 pendingdoc 同口径，GM4 12-05）
         items = [it for it in items if it["id"] not in gone]
     lists: dict = {}
     for it in items:
