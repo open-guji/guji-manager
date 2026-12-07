@@ -32,6 +32,7 @@ from ..products_io import decide_dir
 import collections
 import datetime
 import json
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 
@@ -41,7 +42,7 @@ TOP = 5
 def backfill_chars(db_path: Path | str, batches: set[str] | None = None) -> dict[str, list[str]]:
     """现库里的回库刻例：字 → 刻例 id。只认机器来路、带 `backfill` 标、还在库里的（撤过的不算）。"""
     out: dict[str, list[str]] = collections.defaultdict(list)
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         from .glyph_evicted import evicted_now_db
         evicted = evicted_now_db(c)                        # evict 后又 admit 的算在库（12-04）
         for iid, ch, prov, ev in c.execute("SELECT instance_id, char, provenance, evidence FROM admissions"):

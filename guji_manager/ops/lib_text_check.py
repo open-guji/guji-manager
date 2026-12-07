@@ -40,6 +40,7 @@ import collections
 import datetime
 import json
 import re
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def lib_rows(db_path: Path | str, book: str) -> dict[str, dict]:
     真实实例号记在 `iid`（12-01，同 #1485）。同一格现名、旧名都有时现名那份为准。"""
     from ..feedback.glyph_audit import book_names
     out: dict[str, dict] = {}
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         q = ("SELECT i.instance_id, i.label, a.provenance, a.evidence, a.admitted_at FROM instances i "
              "LEFT JOIN admissions a ON a.instance_id = i.instance_id WHERE i.instance_id LIKE ?")
         for name in reversed(book_names(book)):          # 现名最后查，同格覆盖旧名那份
@@ -227,7 +228,7 @@ class _Top1:
         from .._cv import normalize_patch
         np = self.v.np
         from ..feedback.glyph_audit import db_id_for
-        with sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True) as c:
+        with closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as c:
             r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (db_id_for(c, key),)).fetchone()
         if not r or not r[0]:
             return None
@@ -289,7 +290,7 @@ def _cell_img_provider(root: Path, book: str):
 
 def _lib_png(dbp, key: str) -> bytes | None:
     from ..feedback.glyph_audit import db_id_for
-    with sqlite3.connect(f"file:{dbp}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)) as c:
         r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (db_id_for(c, key),)).fetchone()
     return r[0] if r else None
 

@@ -157,7 +157,8 @@ def test_manifest_sha_cache(tmp_path, monkeypatch):
 
 def _sqlite_db(path: Path, n_instances: int) -> Path:
     import sqlite3
-    with sqlite3.connect(path) as c:
+    from contextlib import closing
+    with closing(sqlite3.connect(path)) as c, c:     # 外层关连接、内层提交
         c.execute("CREATE TABLE instances (instance_id TEXT)")
         c.executemany("INSERT INTO instances VALUES (?)", [(f"i{i}",) for i in range(n_instances)])
     return path
