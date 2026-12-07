@@ -1,0 +1,1 @@
+- PATCH（12-07，GM2）：推库加字形账本行号撞车守卫（LineCollisionRefused）：key_ordered 表推后同文件同 src_line 两行即拒推，GUJI_LINE_SYNC=1 逐行同步行号、GUJI_ALLOW_LINE_COLLISION=1 放行；起因 12-07 全唐文 import 7861。

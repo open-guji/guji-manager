@@ -58,3 +58,19 @@ def test_glyph_db_tables_are_key_ordered():
     """12-06 GM4 评估：字形库四表的文件本来按主键排，中间插行不再整批推 src_line（7 天约 351 万行写）。"""
     for t in ("glyphs", "glyph_exemplars", "glyph_admissions", "glyph_evictions", "glyph_instances"):
         assert TABLES[t].key_ordered, t
+
+
+def test_line_collision_guard():
+    from guji_manager.datastore.importer import line_collisions
+    old, _ = _rows(["a", "c", "e"])
+    existing = {r.key: (fingerprint(r), r.src_line) for r in old}
+    kp = {r.key: (r.src_path, r.src_line) for r in old}
+    # 中间插两行：新行 b 落第 2 行，库里 c 仍记第 2 行 → 撞车
+    new, _ = _rows(["a", "b", "c", "d", "e"])
+    plan = diff(new, existing, key_ordered=True)
+    assert line_collisions(kp, plan)
+    # 末尾追加不撞车
+    new2, _ = _rows(["a", "c", "e", "f"])
+    assert not line_collisions(kp, diff(new2, existing, key_ordered=True))
+    # 逐行同步行号（LINE_SYNC）后不撞车
+    assert not line_collisions(kp, diff(new, existing, key_ordered=False))

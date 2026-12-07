@@ -50,6 +50,16 @@ class HumanVoidRefused(RuntimeError):
     """这次推库会把新的「人裁作废标记」推上中心库（红线硬闸，2026-12-01 CV0 要、GM2 做）。"""
 
 
+class LineCollisionRefused(RuntimeError):
+    """key_ordered 表（字形账本）推库后同文件两行会落在同一 src_line（12-07 全唐文 import 7861 撞车事故）。"""
+
+
+#: 推前守卫放行（不建议：撞车行 pull 时 sha 对不上）
+ALLOW_LINE_COLLISION_ENV = "GUJI_ALLOW_LINE_COLLISION"
+#: 关掉「key_ordered 表不推只是行号变了的行」，逐行同步行号（修撞车用，会多写 moves）
+LINE_SYNC_ENV = "GUJI_LINE_SYNC"
+
+
 class DanglingExemplarRefused(DeleteRefused):
     """这次推库删实例、却留下同 id 的范本又没有撤例记录（悬空范本闸 a，2026-12-01 CV0 要、GM2 做）。"""
 
@@ -172,6 +182,24 @@ def key_sorted_paths(rows: list[Row]) -> set[str]:
             bad.add(p)
         last[p] = r.key
     return set(last) - bad
+
+
+def line_collisions(key_path: dict[tuple, tuple[str, int]], plan: Plan) -> list[str]:
+    """推后同 (src_path, src_line) 有两行以上、且其中至少一行是这次写的 → 撞车清单。
+
+    ``key_path``：{主键: (库里的 src_path, src_line)}。"""
+    final = dict(key_path)
+    for k in plan.deletes:
+        final.pop(k, None)
+    written = {}
+    for r in plan.inserts + plan.updates + plan.moves:
+        final[r.key] = (r.src_path, r.src_line)
+        written[r.key] = True
+    by_pos: dict[tuple, list[tuple]] = {}
+    for k, pos in final.items():
+        by_pos.setdefault(pos, []).append(k)
+    return [f"{pos[0]}:{pos[1]} ← {ks[:4]}" for pos, ks in by_pos.items()
+            if len(ks) > 1 and any(k in written for k in ks)]
 
 
 def diff(rows: list[Row], existing: dict[tuple, tuple[str, int]], key_ordered: bool = False) -> Plan:
@@ -383,6 +411,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         conn.add_group([("INSERT INTO imports (import_id, source, git_commit, actor, rev_from) VALUES (?, ?, ?, ?, ?)",
                          [rep.import_id, source, commit, actor, rep.rev_from])])
         refused = []
+        collisions: list[str] = []
         voids: list[dict] = []
         dangling: list[str] = []
         pending_u: list[dict] = []
@@ -396,7 +425,15 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             rep.skipped[sc.ws] = dict(Counter(_top(p) for p in sc.skipped))
             for tbl in TABLES:
                 existing = load_existing(cur, tbl, sc.ws, only_paths)
-                plan = diff(by_tbl[tbl], existing, key_ordered=TABLES[tbl].key_ordered)
+                ko = TABLES[tbl].key_ordered and os.environ.get(LINE_SYNC_ENV) != "1"
+                plan = diff(by_tbl[tbl], existing, key_ordered=ko)
+                if ko and (plan.inserts or plan.updates):
+                    keys = TABLES[tbl].key
+                    cur.execute(f"SELECT {', '.join(keys)}, src_path, src_line FROM {tbl} WHERE ws = %s", [sc.ws])
+                    kp = {tuple(x[:len(keys)]): (x[len(keys)], x[len(keys) + 1]) for x in cur.fetchall()}
+                    coll = line_collisions(kp, plan)
+                    if coll:
+                        collisions.append(f"{sc.ws}/{tbl}: {len(coll)} 处，如 {coll[:3]}")
                 if (plan.deletes and not allow_delete
                         and emptied_ledger(tbl, len(existing), len(by_tbl[tbl]), len(plan.deletes))):
                     refused.append(f"{sc.ws}/{tbl}: 本地只有 {len(by_tbl[tbl])} 行、库里有 {len(existing)} 行，"
@@ -418,6 +455,11 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             rep.invalid_events = [b.show() for b in bad_ev]
             if os.environ.get(ALLOW_INVALID_ENV) != "1":
                 raise InvalidEventRefused(refuse_message(bad_ev))
+        if collisions and os.environ.get(ALLOW_LINE_COLLISION_ENV) != "1":
+            raise LineCollisionRefused(
+                "推库后同文件会有两行占同一 src_line（key_ordered 账本不推只改行号的行，库里旧行号过时，新行盖上去就撞车，"
+                "db pull 的 sha 会对不上）：" + "；".join(collisions)
+                + f"。先设 {LINE_SYNC_ENV}=1 重推（逐行同步行号）；确要放行设 {ALLOW_LINE_COLLISION_ENV}=1。")
         if dangling and os.environ.get(ALLOW_DANGLING_ENV) != "1":
             raise DanglingExemplarRefused(
                 f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："
