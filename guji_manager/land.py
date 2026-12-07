@@ -679,7 +679,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
             exp = T.restrict_export(exp, book_text=Path(a.book_text), text_id=a.text_id, chapter=ch, pages=pages)
             desc = "、".join(f"{p}" if c is None else f"{p}:{','.join(map(str, sorted(c)))}" for p, c in sorted(pages.items()))
             print(f"{b}\ttext\t只看 {desc}（页或页:列）：范围外按 book-text 现行（--only-pages）")
-        plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp)
+        plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.pending_in_scope(T.open_pending(store), pages), export=exp)
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}
         if plan.get("status") == "blocked":
@@ -690,7 +690,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)
         if a.text_apply and (plan.get("n") or plan.get("structure")):
-            res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp,
+            res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.pending_in_scope(T.open_pending(store), pages), export=exp,
                                note=f"{b} land：包放行字写回文本（{plan['counts']}）")
             r["text"]["apply"] = res
             print(f"  {b} book-text 落文本：{res.get('status')} {res.get('why', '')} {res.get('commit', '')}")
