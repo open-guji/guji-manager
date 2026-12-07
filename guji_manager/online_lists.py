@@ -265,9 +265,9 @@ def _packs(vol: str, ws: str, env: dict) -> list[dict]:
 
 def landed_pack(vol: str, ws: str) -> str | None:
     """这册上次 `guji land --apply` 对到的包标签（`_land/landed.json` 的 pack）；没落过返回 None。"""
-    from pathlib import Path
-    from .land import landed_path, read_json
-    return (read_json(landed_path(Path(ws), vol), {}) or {}).get("pack")
+    from .util.jsonio import read_json
+    # 路径同 `land.landed_path`（不 import land：那条边把 online_lists 拉进 collect／land 的大 import 环）
+    return (read_json(Path(ws) / "reports" / vol / "_land" / "landed.json", {}) or {}).get("pack")
 
 
 def follow_main(vol: str, ws: str) -> int:

@@ -20,7 +20,7 @@
    也是「按刻形走」：整理本写郎、刻的是郞，模板首位落在郞上，这格不进。
 3. **挑有区别的例**（`pick_diverse`）：用 5a 跨书通用底座的向量，与这个字已有某例相似度 ≥`dup_sim` 的算重复不进；
    每次挑离已有例最远的；同一个字每册最多进 `per_book`（2）例；已有 ≥`thin` 例而与已有例都不像（<`far_sim`）的算离群，不进、记进报告。
-4. **抢首位核验**（2026-11-18，史記 r80，缺省关）：这一册的候选整批模拟进库（cv `BackfillProbe.steal_check`），
+4. **抢首位核验**（2026-11-18，史記 r80，缺省关）：这一册的候选整批模拟进库（`ops/backfill_probe.BackfillProbe.steal_check`，原 cv #1679），
    库首位被新字抢走（harm）、又没有格被它救回（help）的字整字不进，记 `near_common`。
 5. **入库**（`admit`）：`GlyphDB.admit_instance(provenance="auto")`，同时追加一条 `confirm` 事件
    （`actor=model`、`payload.source="auto"`、`backfill: true`，不算人裁，不进绑定表），证据里带通道、档、批次和
@@ -45,6 +45,7 @@ from ..products_io import RULING_STEP
 import collections
 import datetime
 import json
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 
@@ -133,7 +134,7 @@ def lib_state(db_path: Path | str) -> dict:
     刻例数要连 `instances` 数：撤库不删 `exemplars` 的行，只数 `exemplars` 会把撤掉的也算进去。
     **借来的刻例不算**（`borrowed` 表）：借库的书（新书冷启动）库里装着被借那本书的几万例，把它们算成「已有例」，
     本书一例都没有的字也会被当成不缺例而永远不补（脉经 11-18：本书 570 个字头，连借库数是 4,336 个）。"""
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         has_borrowed = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='borrowed'").fetchone()
         own = " WHERE e.instance_id NOT IN (SELECT instance_id FROM borrowed)" if has_borrowed else ""
         # 册改过名（册 yaml aliases，殿本 vol01→01）：库里实例号挂旧名，候选格键是现名。两种写法都放进集合，
@@ -278,7 +279,7 @@ def pick_diverse(exist, cands: list[tuple], room: int, *, n_exist: int, thin: in
 
 def lib_patches(db_path: Path | str, ch: str) -> list[bytes]:
     """这个字本书现有刻例的库图（借来的不算）。"""
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         has_borrowed = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='borrowed'").fetchone()
         own = " AND e.instance_id NOT IN (SELECT instance_id FROM borrowed)" if has_borrowed else ""
         return [r[0] for r in c.execute(
@@ -376,7 +377,7 @@ def steal_gate(book: str, book_picks: list, sa: dict, cs: dict, ctx, dbp, *, cel
                probe_cls=None, say=None) -> tuple[dict[str, list[str]], dict]:
     """抢首位核验（2026-11-18，史記 r80）：把这一册核验过的候选整批加进库做模拟，看本册已放行格谁的库首位被抢。
 
-    返回（该拦下的字 → 被抢的格键，统计）。cv 太旧（没有 `BackfillProbe`）时不闸，统计里记 `skipped`。
+    返回（该拦下的字 → 被抢的格键，统计）。探针载入不了时不闸，统计里记 `skipped`（12-07 起探针在本包，正常不会走到）。
     已放行格超过 `cells_max` 时等距抽样（记 `sampled`）；每格要取字块图，量大，所以设上限。"""
     import time
     import cv2
@@ -386,9 +387,9 @@ def steal_gate(book: str, book_picks: list, sa: dict, cs: dict, ctx, dbp, *, cel
     info: dict = {"book": book, "new": len(book_picks)}
     if probe_cls is None:
         try:
-            from .._cv import BackfillProbe as probe_cls
-        except Exception:      # noqa: BLE001 —— 装的 cv 早于 #1679
-            info["skipped"] = "装的 cv 没有 BackfillProbe（要含 cv #1679 的版本），这一册没做抢首位核验、候选照常进库"
+            from .backfill_probe import BackfillProbe as probe_cls
+        except Exception:      # noqa: BLE001
+            info["skipped"] = "抢首位核验探针（ops/backfill_probe）载入失败，这一册没做抢首位核验、候选照常进库"
             if say:
                 say("  ⚠ " + info["skipped"])
             return {}, info
@@ -723,7 +724,7 @@ def _borrowed_ids(dbp) -> frozenset[str]:
     if cv_handles_borrow_clash():
         return frozenset()
     try:
-        with sqlite3.connect(f"file:{dbp}?mode=ro", uri=True) as c:
+        with closing(sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)) as c:
             return frozenset(r[0] for r in c.execute("SELECT instance_id FROM borrowed"))
     except sqlite3.Error:
         return frozenset()

@@ -100,7 +100,7 @@ def _glyph_args(ws_dir: Path, no_glyph: bool) -> dict:
 
 def push_workspace(ws_dir: Path, *, dry_run: bool = False, allow_delete: bool = False,
                    no_glyph: bool = False, with_glyph: bool = False) -> dict:
-    """``guji db push`` 的实现（``guji store commit`` 在已迁移的工作区上也走这里）。
+    """``guji db push`` 的实现（0.6.0 删掉的 ``guji store commit`` 原先在已迁移的工作区上也走这里）。
 
     缺省不导出本机 glyph.db、字形库账本不推（只推册 yaml／glyph_pin／人裁等）；要推字形库账本显式
     ``with_glyph``（``--with-glyph``／``GUJI_DB_WITH_GLYPH=1``）。``no_glyph`` 优先。"""

@@ -16,6 +16,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from .util import vcs
+
 BOOK_TEXT = "https://github.com/open-guji/book-text"
 MANIFEST = "https://data.openguji.com/iiif/{text_id}/{vol}/manifest.json"
 SITE_PENDING = "https://www.openguji.com/api/pending?book={text_id}&vol={vol}"
@@ -47,7 +49,7 @@ def vol_variants(n: int) -> list[str]:
 
 
 def _git(cwd, *a) -> str:
-    p = subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True)
+    p = vcs.git(cwd, *a, check=False, harden=False)
     if p.returncode:
         raise RuntimeError(f"git {' '.join(a[:2])} 失败：{(p.stderr or p.stdout).strip()[-300:]}")
     return p.stdout

@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import csv
 import re
+from contextlib import closing
 import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
+
+from ..util.geom import iou_xywh
 
 IOU = 0.9
 _IID = re.compile(r"^v2:(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+[a-z]*)$")
@@ -37,14 +40,7 @@ def old_key_v2(iid: str) -> str | None:
     return None
 
 
-def iou(a, b) -> float:
-    ax0, ay0, aw, ah = a
-    bx0, by0, bw, bh = b
-    ix = max(0.0, min(ax0 + aw, bx0 + bw) - max(ax0, bx0))
-    iy = max(0.0, min(ay0 + ah, by0 + bh) - max(ay0, by0))
-    inter = ix * iy
-    union = aw * ah + bw * bh - inter
-    return inter / union if union > 0 else 0.0
+iou = iou_xywh   # 框是 [x, y, w, h]
 
 
 class _Book:
@@ -237,7 +233,7 @@ def run(books: str | None, *, thr: float = IOU, report: str | None = None, rekey
     from .._cv import glyph_db_path
     dbp = Path(glyph_db_path())
     want = {b.strip() for b in books.split(",") if b.strip()} if books else None
-    with sqlite3.connect(f"file:{dbp}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)) as c:
         rows, stat = scan(c, want, thr=thr)
     out = report or "glyph-stale.tsv"
     write_tsv(rows, out)

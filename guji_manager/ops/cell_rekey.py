@@ -6,7 +6,7 @@
 
 改四样东西：
 
-- **字形库**（`rekey_glyph_db`，直接改 glyph.db，改完照常 `guji store commit`／`glyph-db export` 出账本）：
+- **字形库**（`rekey_glyph_db`，直接改 glyph.db，改完照常 `guji glyph-db export` 出账本、`guji db push --with-glyph` 推）：
   实例 id 是 `v2:` 加格键，`seed_admit._human_shapes` 按它当「这一格的人裁字形」一票定案，页号重编后旧 id
   会和新页同号的另一格撞上。对上的改成新格键（`instances`／`derived`／`exemplars`／`admissions`／
   `cluster_members`／`approx_labels`／`pairs` 一起改，`instances.page/col/idx` 跟着改、`bbox` 是旧图坐标，清空），

@@ -9,14 +9,13 @@ from __future__ import annotations
 import json
 import sqlite3
 
-import cv2
-import numpy as np
 import pytest
 
 from open_guji_cv.clustering.glyph_db import GlyphDB
 from open_guji_cv.groups.freq import _cell_key
 from guji_manager.ops import cell_rekey as ck
 from guji_manager.ops.glyphlib import cell_key as glyphlib_cell_key
+from _helpers.img import rect_png as _png
 
 HEAD = "旧格\t新格\t旧字\t新字\t类别\tIoU\t说明\n"
 ROWS = [
@@ -27,12 +26,6 @@ ROWS = [
     ("", "vol04:1:6:10", "", "二", "新增", "", ""),
     ("vol04:3:4:7a", "vol04:1:4:7a", "湖", "湖", "同格", "0.89", ""),
 ]
-
-
-def _png(k: int) -> bytes:
-    img = np.full((64, 64), 255, np.uint8)
-    cv2.rectangle(img, (10 + k, 10), (50, 50 - k), 0, 3)
-    return cv2.imencode(".png", img)[1].tobytes()
 
 
 @pytest.fixture

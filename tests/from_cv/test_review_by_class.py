@@ -167,7 +167,7 @@ def test_jys_rows_read_downstream_unchanged(tmp_path):
 # ── 5. 康熙部首归一 ──────────────────────────────────────────────────
 
 def test_fold_radicals():
-    from open_guji_cv.utils.radicals import count_radicals, fold_radicals, is_radical
+    from guji_manager.review.radicals import count_radicals, fold_radicals, is_radical   # 12-07 从 cv utils/ 搬来
     assert fold_radicals("而⼰矣") == "而己矣"
     assert fold_radicals("⺟") == "母"            # 部首补充区有兼容分解的
     assert fold_radicals("⺊") == "⺊"        # ⺊ 没有兼容分解：原样（不瞎猜）

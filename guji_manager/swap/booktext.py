@@ -41,6 +41,8 @@ import time
 from pathlib import Path
 
 from ..formats.guji_format import effective_source
+from ..util import vcs
+from ..util.geom import iou_xyxy
 from .resolve import BLANK, detect_flaws, resolve
 
 #: 文本里的占位符（不是字、也不是阙文）：新包落了 □（定阙或图片格）就照新包，不当「现行有字」留着（ZM 11-19 vol20）
@@ -64,11 +66,7 @@ def _boxes(cord: dict) -> dict[int, list[tuple[str, tuple]]]:
     return out
 
 
-def _iou(a, b) -> float:
-    x1, y1, x2, y2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
-    i = max(0, x2 - x1) * max(0, y2 - y1)
-    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i
-    return i / u if u > 0 else 0.0
+_iou = iou_xyxy   # 框是 (x0, y0, x1, y1)；xywh 口径的是下面的 `_iou_xywh`
 
 
 def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
@@ -572,7 +570,7 @@ def scrub(s: str) -> str:
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> str:
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    r = vcs.git(repo, *args, check=False, harden=False)
     if check and r.returncode:
         raise RuntimeError(scrub(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}"))
     return r.stdout

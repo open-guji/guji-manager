@@ -14,15 +14,7 @@ from open_guji_cv.feedback.lookup import human_chars
 
 from guji_manager.feedback.glyph_audit import glyph_audit
 from guji_manager.ops import glyph_audit_ai as GA
-
-import cv2
-import numpy as np
-
-
-def _png(k=0):
-    img = np.full((64, 64), 255, np.uint8)
-    cv2.rectangle(img, (10 + k, 10), (50, 50 - k), 0, 3)
-    return cv2.imencode(".png", img)[1].tobytes()
+from _helpers.img import rect_png as _png
 
 
 def _confirm(seq, key, shape, ts):

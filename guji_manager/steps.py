@@ -83,6 +83,7 @@ PASSTHROUGH: dict[str, tuple[str, str]] = {
     "datastore": ("guji_manager.datastore.__main__:main", "中心库底层：schema、导入、核对、备份"),
     "family": ("guji_manager.family_cmd:main", "形近字族流水（cluster→name-page→train→register，薄包装 family_flow.py）"),
     "recompute": ("guji_manager.recompute.cli:main", "钉子与裁定落库后自动重算：状态、排除名单、出单（开关缺省关）"),
+    "crops": ("guji_manager.text_crops:main", "按（册,u）清单出单字图：字框红框、上下各一邻格、外扩4px、1倍＋拼图＋items.tsv"),
 }
 
 
@@ -239,20 +240,7 @@ def make_passthrough_handler(name: str):
     return handler
 
 
-def _crops_handler(args) -> None:
-    """``guji text crops``：入口在包内 ``guji_manager/text_crops.py``（装包后可用；取产物包需 open_guji_cv 与中心库令牌）。"""
-    from guji_manager import text_crops
-    rc = text_crops.run(list(args.rest))
-    if isinstance(rc, int) and rc:
-        raise SystemExit(rc)
-
-
-def _crops_add_parser(sub) -> None:
-    _raw_parser(sub, "crops", "按（册,u）清单出单字图：字框红框、上下各一邻格、外扩4px、1倍＋拼图＋items.tsv")
-
-
 COMMANDS: dict = {
     **{s: (add_parser, make_step_handler(s)) for s in STEPS if s != "pipeline"},
     **{n: (add_parser, make_passthrough_handler(n)) for n in PASSTHROUGH},
-    "crops": (_crops_add_parser, _crops_handler),
 }

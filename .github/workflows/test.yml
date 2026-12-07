@@ -31,6 +31,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e "./_cv[dev]"
           pip install -e ".[dev]"
+      # 可选依赖：不装这几条测试一直跳过（12-07 深度清理二期）。djvulibre → from_cv/test_sources_p5 的 djvu 两条；
+      # scikit-learn → review_triage/test_triage 训练分档；brotli（fontTools 出 woff2 子集）→ review_pages/test_cold_start 内嵌字体
+      - name: 装可选依赖（djvulibre、scikit-learn、brotli）
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q djvulibre-bin
+          pip install scikit-learn brotli
       - name: 测试
         env:
           GUJI_FETCH_MIN_FREE_GB: "1"   # 托管 runner 盘只剩 7 GiB 上下，fetch 护栏默认 10 GiB 会拦测试里的本地小仓

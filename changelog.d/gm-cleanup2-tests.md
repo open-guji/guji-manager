@@ -1,0 +1,3 @@
+- FIX（12-07，深度清理二期）：只读查 SQLite 的 15 处 `with sqlite3.connect(...) as c` 改成 `with closing(...)`（连接的 with 只管提交、不关连接，GC 时才关，测试里报几百条 `ResourceWarning: unclosed database`）：`ops/glyph_snapshot`、`glyph_release_gate`、`glyphlib`、`glyph_stale`、`glyph_ncc`、`lib_text_check`、`lib_backfill`、`lib_round_audit`、`datastore/workcopy`、`eval/rate_history`。
+- PATCH（12-07，深度清理二期）：CI 装 djvulibre、scikit-learn、brotli，原先一直跳过的 4 条测试（djvu 两条、triage 训练、内嵌字体）跑起来；`dev` extra 写明 pytest-xdist；新增 `tests/test_cv_independent_list.py`，`cv_independent.txt` 里的路径挪走没重算就红。
+- PATCH（12-07，深度清理二期）：测试共用 helper 收进 `tests/_helpers/`（`git`／`commit`、`rect_png`／`rect_line_png`），替换 17 个文件里逐字相同的副本；`from_cv/test_datastore_pg` 不再整段抄 `pg_fixtures`。

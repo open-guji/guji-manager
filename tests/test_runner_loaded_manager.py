@@ -3,10 +3,7 @@
 import subprocess
 
 from guji_manager.jobs import runner as R
-
-
-def _git(root, *a):
-    return subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout.strip()
+from _helpers.git import git as _git
 
 
 def _commit(root, text):
