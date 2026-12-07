@@ -117,3 +117,21 @@ def test_encode_level_same_pixels_new_sha(tmp_path):
     p0, _ = S.build_from_zip(z)
     p1, _ = S.build_from_zip(z, level=S.FAST_LEVEL)
     assert p0[0]["sha256"] != p1[0]["sha256"]
+
+
+def test_png_level_rule(monkeypatch):
+    """统一规矩：显式 > 已有页表沿用 > --expect 用 /1 > 新册 /2。"""
+    from types import SimpleNamespace as NS
+
+    from guji_manager import cli_source as C
+    def prev(enc):
+        monkeypatch.setattr(S, "read_table", lambda *a, **k: {"encoding": enc} if enc else (_ for _ in ()).throw(KeyError("无")))
+    a = lambda **k: NS(book_id="b", png_level=None, expect=None, **k)   # noqa: E731
+    prev(None)
+    assert C._png_level(a(), None, S, "01") == (1, S.ENCODING_FAST)
+    assert C._png_level(NS(book_id="b", png_level=None, expect="x.json"), None, S, "01") == (None, S.ENCODING)
+    assert C._png_level(NS(book_id="b", png_level=0, expect=None), None, S, "01") == (None, S.ENCODING)
+    prev(S.ENCODING)
+    assert C._png_level(a(), None, S, "01") == (None, S.ENCODING)
+    prev(S.ENCODING_FAST)
+    assert C._png_level(a(), None, S, "01") == (1, S.ENCODING_FAST)
