@@ -92,3 +92,17 @@ def test_copy_pin_book_layer(monkeypatch, tmp_path):
     row = json.loads((pins / "004.json").read_text(encoding="utf-8"))["rows"][-1]
     assert (row["global"], row["book"]) == (35, 97) and got["004"]["book"] == 97
     R.copy_pin_restore(cache, "bk")
+
+
+def test_copy_pin_restore_skips_when_copy_cleaned(monkeypatch, tmp_path):
+    """副本被清（目录没了）后放回备份不崩、备份删掉，不让执行机卡死（12-07 w2-4/w2-11/w2-7 的 bench 单没写出 result.json）。"""
+    pins, ymls = _fake(monkeypatch, tmp_path)
+    y = ymls / "1.yaml"
+    y.write_text("cv_version: 0.9.11\ncorpus: 1\n", encoding="utf-8")
+    cache = tmp_path / "cache"
+    R.copy_pin(tmp_path, tmp_path, cache, "bk", ["1"], 37, {"1": {"corpus": [1, "册 yaml"]}})
+    import shutil
+    shutil.rmtree(ymls)
+    shutil.rmtree(pins)
+    R.copy_pin_restore(cache, "bk")                         # 不抛
+    assert not (cache / R.COPY_PIN_DIR / "bk.json").exists()

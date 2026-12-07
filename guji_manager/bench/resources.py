@@ -738,8 +738,10 @@ def copy_pin_restore(cache: Path, book: str) -> list[str]:
         p = Path(path)
         if text is None:
             p.unlink(missing_ok=True)
-        else:
+        elif p.parent.is_dir():
             p.write_text(text, encoding="utf-8")
+        # else：目录已不在＝副本被清过（_clean_dirty_copy／低盘清缓存），中心库版本由随后的 db pull 拉回，不再硬写
+        # （否则 FileNotFoundError 且备份不删，这台执行机此后每张 bench 单都死在 prepare，12-07 w2-4/w2-11/w2-7）
         back.append(path)
     bk.unlink()
     return back
