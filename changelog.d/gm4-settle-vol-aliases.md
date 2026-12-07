@@ -1,0 +1,1 @@
+- PATCH（12-07，GM4）：待审对账 `pending-settle`（review/settle_sync.py）按册 yaml `aliases` 换旧册名再对格（`key_is_cell(..., aliases)`、`alias_map_for`）。北行改册号 bxgb→1 后 9 月人裁格键带 `bxgb:`，24 格已人裁条目一直没关；纯数字改名（01→1、vol01→01）原本就靠 norm_vol 认得，不受影响。Worker `keyIsCell` 与 pending_stats 读库路径还不认 aliases（网站现算），另报 Web。
