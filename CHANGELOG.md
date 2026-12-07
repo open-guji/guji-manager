@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.107] - 测试中
+## [0.7.107] - 2026-12-07
 
 - PATCH（12-06，GM4，用户定「认不出」拆出来）：无法识别字事件从 `v=figure`＋`unk` 拆成独立 `v=unrec`，**第一期只改读口**，两种写法都认：`levels.SETTLED_VS`／`lint.CONFIRM_V`／`pack_stats`／`cellvotes.EXCLUDE_VS` 加 `unrec`；新 `levels.unk_of`（unrec 缺描述取「无法识别」）；`figures.figure_cells`、`crop_exclude` 消费者、`collect.figure_want`／`current_figures` 认 `unrec`。写口（`payload_of("unrec")`）不变，等 cv 读口与 Worker `pendinglive.ts` 的 `HUMAN_VS` 镜像也认 `unrec` 后再改（第二期）。
 - PATCH（12-07，全上古文 1f）：审页模板 `_store.js` 逐项存档由逐份 await 改为每批 16 份并发写（40 格一页原需约 8 秒，用户反映很慢），删除同理；行为与文档格式不变。
