@@ -79,7 +79,7 @@
 - 旧脚本、旧逐格表保留在 `脚本/旧-11-06/`、[`数据/Z02-逐格-三书132格.tsv`](数据/Z02-逐格-三书132格.tsv)（11-06 版）。
 
 
-派单见同目录 `派单-2026-11-06.md`（第 4 批）。按 sheldon 11-06 定的格式：先说什么情况判成这个原因、现在什么情况，配图看哪些字会归进来；再写完整流程（什么字会进来、判断标准、参数）、benchmark，最后谈怎么提高。同一份放在 guji-manager `doc/01-粗校/待审原因/group_conflict/README.md`。**代码改动在 cv PR（投 dev，缺省全关，见第七节）；原因码分类没动，要改的列在第八节，先经协调者通知 A31–A34。**
+派单原在同目录 `派单-2026-11-06.md`（第 4 批，已删，见 git 历史）。按 sheldon 11-06 定的格式：先说什么情况判成这个原因、现在什么情况，配图看哪些字会归进来；再写完整流程（什么字会进来、判断标准、参数）、benchmark，最后谈怎么提高。同一份放在 guji-manager `doc/参考/待审原因/group_conflict/README.md`。**代码改动在 cv PR（投 dev，缺省全关，见第七节）；原因码分类没动，要改的列在第八节，先经协调者通知 A31–A34。**
 
 一句话：**Z02 的名字叫「判法打架」，其实只有一半是真打架。** 132 格里，28 格是整理本和文意都对、只有一路图像弱票唱反调（B1）；28 格是整理本和本组解法一致、字形路卡住补放（D1）；8 格是 L1 规则误判（B2）；13 格是搭档组根本没有文意裁定（D2，算「打架」不对）；10 格只是异体写法不同（A）；真要人看的（入人八文意与图像互相推翻 C 23、码位冲突等 D3 16、规则右字两可 B2x 6）约 45 格。
 
@@ -216,7 +216,7 @@ seed_admit 主循环放行
 1. **收窄 7 条 L1 规则**（数据，全册审计依据）：`zh-曾經`（前接 附理誤以體統融意 不算；冲突 26→0，好命中 66 不变）、`yh-遺文`（前接 往旋返召放赦送賜贖 不算；22→12）、`yh-還朝`（前接 無補拾所不、往往 不算；15→4）、`yt-圓`（去 形；10→6）、`yt-圖`（后接 篇卽即地、前接崔 不算；6→1，好命中 −3）、`rm-日`（去 每；7→0，好命中 −3）、`js-申-l1`（后接 月聲子帳午 不算；5→0，好命中 −1）。规则文件哈希变了，用到这几组的册 seed_admit 过期一次，第 7 轮重跑时生效。预计 B2 8 格离开 Z02（目视 8／8 放行字对）。
 2. **新旋钮 `group_flow_dissent_keep`**（缺省关）：B1 28 格（目视 27／27，另 1 读不定）里建议名单内 20 格，rr 8 格（目视 7／7）按条件也命中，但入人八图像不稳，建议先不开。
 3. **新旋钮 `group_flow_ref_pair`**（缺省关）：D1 28 格里建议名单内 24 格（目视 机器字错 21、读不定 3；改字后全部＝整理本字＝文意字），rr 3、ry 1 格另算；另在全册里把已被别的通道放行的 309 格都算了一遍，**字全与它一致（0 异）**。
-4. 单测 `tests/test_group_flow_z02.py`（16 条，真实格的解法留痕）；`research/a24/z02/` 放 bench、扫描、审计脚本与种子；`doc/开关登记表.md` 登两行（状态「待开」）；`seed_admit` 1.45。
+4. 单测 cv `tests/groups/test_group_flow_z02.py`（16 条，真实格的解法留痕）；`research/a24/z02/` 放 bench、扫描、审计脚本与种子；`doc/开关登记表.md` 登两行（状态「待开」）；`seed_admit` 1.45。
 
 ### 预计能降多少（殿本为主，三书 132 格）
 
@@ -241,7 +241,7 @@ seed_admit 主循环放行
 ## 九、材料
 
 - 逐格表 `Z02-逐格-三书132格.tsv`（类、真字、各解法字）、`Z02-bench-seed.tsv`、图 `图/`。
-- cv：`research/a24/z02/`（`bench_z02.py`、`Z02_seed.jsonl`、`scan_groups.py`、`rule_audit.py`、`loadall.py`）；`tests/test_group_flow_z02.py`；`config/groups/{zh,yh,yt,rm,js}/rules.yaml`；`doc/4-定字/字组/判法打架.md`。
+- cv：`research/a24/z02/`（`bench_z02.py`、`Z02_seed.jsonl`、`scan_groups.py`、`rule_audit.py`、`loadall.py`）；`tests/groups/test_group_flow_z02.py`；`config/groups/{zh,yh,yt,rm,js}/rules.yaml`；`doc/4-定字/字组/判法打架.md`。
 - 云端取数：同 Z01／Z03（venv 装 cv、manager --no-deps、psycopg[binary]、websockets；假工作区 `workspace.yaml`＋`.central.json`；`GUJI_DATA_TOKEN=$GUJI_DATA_TOKEN_READ GUJI_DATA_HOME=<目录>`；`guji db pull -w <ws>`（要 `glyph.db` 就别加 `--no-rebuild`）、`products pack fetch`、`source pull`）。注意 ★main 包各册生成的 cv 版本不一，三书口径是「各册 ★main 现有产物」。
 
 

@@ -202,15 +202,6 @@ def _fold_fn(x: Context | None):
     return (x.same_writing or x.are_variants) if x else None
 
 
-def _same_form(sol: set, x: Context | None) -> bool:
-    """解法给的几个字彼此是同字异形（象／𧰼、寇／㓂、會／㑹…）→ 不算「几个字」。没给判等函数就不折叠。"""
-    fold = _fold_fn(x)
-    if not (fold and len(sol) > 1):
-        return False
-    first, *rest = sorted(sol)
-    return all(fold(first, r) for r in rest)
-
-
 def _distinct(sol: set, x: Context | None) -> list[str]:
     """解法给的字按同字异形折叠后的不同字；没给判等函数就逐字比。"""
     fold = _fold_fn(x)
@@ -621,10 +612,6 @@ def _none_cols(root: Path, name: str) -> frozenset[int]:
     return frozenset(int(c) for c in ar.get("none_cols") or [])
 
 
-def _layer_note(root: Path, name: str) -> str:
-    return str((_load_layer(root / "align_ref" / name, "align_ref") or {}).get("note") or "")
-
-
 def _bleed_ids(root: Path, name: str) -> set[str]:
     """本页 cell_shrink 打了 boundary_ink 旗的格 id。"""
     shr = _load_layer(root / "cell_shrink" / name, "char_index") or {}
@@ -890,7 +877,7 @@ _RESOLVERS: dict[str, Callable[[str, str], str | None] | None] = {}
 
 def pua_resolver(corpus: Path | str | None = None) -> Callable[[str, str], str | None] | None:
     """出单时用的私用码回查函数 `(整理本前文, 后文) -> "daizhige:U+XXXX" | None`；
-    cv 没有 `utils.pua_lookup`（旧 cv）或源文件读不到时返回 None，调用方退回 `ref_lacuna`。"""
+    源文件读不到（或 cv 读源的 `utils.daizhige` 出错）时返回 None，调用方退回 `ref_lacuna`。"""
     try:
         if corpus is None:
             from .._cv import corpus_dir
@@ -905,7 +892,7 @@ def pua_resolver(corpus: Path | str | None = None) -> Callable[[str, str], str |
 
 def _build_resolver(corpus: Path) -> Callable[[str, str], str | None] | None:
     try:
-        from .._cv import PuaIndex, resolve_pua_code
+        from .pua_lookup import PuaIndex, resolve_pua_code
         files = sorted((corpus / "daizhige").glob("[0-9]*.jsonl"))
         if not files:
             return None

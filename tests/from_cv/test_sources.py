@@ -82,3 +82,56 @@ def test_spreads_finds_fold_in_margins(tmp_path):
     assert not diag[0]["weak"]
     SP.sheet(z, diag, tmp_path / "sheet.png")
     assert (tmp_path / "sheet.png").exists()
+
+
+def test_build_from_zip_parallel_same_bytes(tmp_path):
+    """进程池并行编码：页序、sha、字节与串行逐位相同（拆页 + 整叶混合，够开池的页数）。"""
+    leaves = [_tif(60 + i, 80, "L", ink=(i % 50, 5)) for i in range(10)]
+    z = _zip(tmp_path, leaves)
+    splits = {3: [{"part": "a", "crop": [30, 0, 33, 80]}, {"part": "b", "crop": [0, 0, 30, 80]}]}
+    p1, b1 = S.build_from_zip(z, splits=splits, workers=1)
+    p4, b4 = S.build_from_zip(z, splits=splits, workers=4)
+    assert p1 == p4 and b1 == b4
+    assert len(p1) == 11 and [p["page"] for p in p1] == list(range(1, 12))
+
+
+def test_spreads_blank_leaf_midline_not_weak(tmp_path):
+    """空白护叶没有折痕可找：按中线拆、记 blank，不再留人看；有字的叶折痕弱仍报 weak。"""
+    from guji_manager.datastore import spreads as SP
+    W, H = 1000, 700
+    blank = io.BytesIO()
+    Image.new("RGB", (W, H), (225, 225, 225)).save(blank, "PNG")
+    z = tmp_path / "leaves.zip"
+    with zipfile.ZipFile(z, "w") as zz:
+        zz.writestr("s_0001.png", blank.getvalue())
+    rows, diag = SP.detect(z, "01")
+    assert diag[0]["blank"] and not diag[0]["weak"] and diag[0]["x"] == W // 2
+    assert rows[0]["xywh"] == [W // 2, 0, W - W // 2, H]
+
+
+def test_encode_level_same_pixels_new_sha(tmp_path):
+    im = Image.new("RGB", (200, 100), (200, 190, 180))
+    a, b = S.encode_page(im), S.encode_page(im, S.FAST_LEVEL)
+    assert a != b and list(Image.open(io.BytesIO(a)).getdata()) == list(Image.open(io.BytesIO(b)).getdata())
+    z = _zip(tmp_path, [_tif(40, 50, "L")])
+    p0, _ = S.build_from_zip(z)
+    p1, _ = S.build_from_zip(z, level=S.FAST_LEVEL)
+    assert p0[0]["sha256"] != p1[0]["sha256"]
+
+
+def test_png_level_rule(monkeypatch):
+    """统一规矩：显式 > 已有页表沿用 > --expect 用 /1 > 新册 /2。"""
+    from types import SimpleNamespace as NS
+
+    from guji_manager import cli_source as C
+    def prev(enc):
+        monkeypatch.setattr(S, "read_table", lambda *a, **k: {"encoding": enc} if enc else (_ for _ in ()).throw(KeyError("无")))
+    a = lambda **k: NS(book_id="b", png_level=None, expect=None, **k)   # noqa: E731
+    prev(None)
+    assert C._png_level(a(), None, S, "01") == (1, S.ENCODING_FAST)
+    assert C._png_level(NS(book_id="b", png_level=None, expect="x.json"), None, S, "01") == (None, S.ENCODING)
+    assert C._png_level(NS(book_id="b", png_level=0, expect=None), None, S, "01") == (None, S.ENCODING)
+    prev(S.ENCODING)
+    assert C._png_level(a(), None, S, "01") == (None, S.ENCODING)
+    prev(S.ENCODING_FAST)
+    assert C._png_level(a(), None, S, "01") == (1, S.ENCODING_FAST)

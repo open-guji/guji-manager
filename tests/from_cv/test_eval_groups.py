@@ -127,7 +127,7 @@ def test_image_backend_reports_patch_missing_not_silent(tmp_path, capsys):
 
 
 def test_make_backend_table_and_unknown(tmp_path):
-    from open_guji_cv.groups.backends import GroupClfTableBackend
+    from guji_manager.eval.groups_backends import GroupClfTableBackend
     a = tmp_path / "a.json"
     a.write_text(json.dumps({"schema": "group_clf/1", "group": "ry", "cells": {}}), encoding="utf-8")
     assert isinstance(eg.make_backend(f"table:{a}", "ry"), GroupClfTableBackend)

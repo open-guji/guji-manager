@@ -273,7 +273,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
 
 def run_one(spec, book: str, a, params: str | None = None, against: Path | None = None, tag: str = ""):
     """跑一个 bench 在一本书上，写结果目录并返回（结果, 目录）。`params`＝运行覆盖 JSON（ab 的 B 组），None＝现行。"""
-    B = _B()
+    _B()
     stamp = time.strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     out = _results_root(a) / spec.id / book / stamp
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp
@@ -1394,7 +1394,9 @@ def add_parser(sub) -> None:
     p.add_argument("--seed", default="20261207", help="release-sample：抽样种子（同框同种子逐位相同）")
     p.add_argument("--n", type=int, default=80, help="release-sample sample：每批总格数")
     p.add_argument("--ledger", default=None, help="release-sample sample：已抽过的格清单（sample.tsv 追加）")
-    p.add_argument("--audit", default=None, help="release-sample summary：人判结果 TSV（stratum、verdict ok|wrong|unclear、level）")
+    p.add_argument("--audit", default=None, help="release-sample summary：人判结果 TSV（stratum、verdict ok|wrong_char|wrong_form|unclear、level）")
+    p.add_argument("--codepoints", action="append", default=None, metavar="codepoints.yaml",
+                   help="release-sample summary：书的码位表（可多给，后盖前）；wrong_form 的字对（刻形→放行字）命中＝form_folded（暂归一，不算错）")
     p.add_argument("--target", type=int, default=300, help="release-sample：每层累计格数门槛（0 错证 ≤3/n）")
     p.add_argument("--drop-work", action="store_true",
                    help="run：ok／no_gold／skipped 的这次中间文件（bench-cache/work/…）跑完就删（任务库单、guard 缺省带）")

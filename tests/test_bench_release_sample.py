@@ -47,7 +47,7 @@ def test_summarize_rules():
     au += [{"stratum": "near/ai", "verdict": "unclear", "level": "human"}]
     rows = {r["stratum"]: r for r in R.summarize(au)}
     assert rows["near/ref"]["status"] == "pass" and rows["near/ref"]["upper95"] == pytest.approx(0.01)
-    assert rows["near/ai"]["n"] == 11 and rows["near/ai"]["wrong"] == 1
+    assert rows["near/ai"]["n"] == 11 and rows["near/ai"]["wrong_char"] == 1
     assert rows["near/ai"]["unclear"] == 1 and rows["near/ai"]["status"] == "RED_wrong_admit"
 
 
@@ -69,3 +69,25 @@ def test_strict_holdout_assert():
     assert len(f({"metrics": {**ok, "lib_holdout": {"removed": 0}}})) == 1   # 没删到
     assert len(f({"metrics": {"lib": "heldout"}})) == 1                       # 没报 lib_holdout
     assert len(f({"metrics": {**ok, "human_leak": 3}})) == 1
+
+
+def test_summarize_batch1_form_folded(tmp_path):
+    """C 第一批（GM4 12-06，60 格）：对 21、form_folded 17（陰→隂 13、關→闗 4）、wrong_form 22（嵗→𡻕 21、勢→𫝑 1）、错字 0。"""
+    cp = tmp_path / "codepoints.yaml"
+    cp.write_text("codepoints:\n  隂: 陰\n  闗: 關\n  関: 關\n", encoding="utf-8")
+    m = R.load_codepoints([str(cp)])
+    au = [{"stratum": "var/ai", "verdict": "ok"}] * 21
+    au += [{"stratum": "var/ai", "verdict": "wrong_form", "released": "陰", "form": "隂"}] * 13
+    au += [{"stratum": "var/ai", "verdict": "wrong_form", "released": "關", "form": "闗"}] * 4
+    au += [{"stratum": "var/ai", "verdict": "wrong_form", "released": "嵗", "form": "𡻕"}] * 21
+    au += [{"stratum": "var/ai", "verdict": "wrong_form", "released": "勢", "form": "𫝑"}]
+    r = R.summarize(au, codepoints=m)[0]
+    assert (r["n"], r["wrong_char"], r["wrong_form"], r["form_folded"]) == (60, 0, 22, 17)
+    assert r["status"] == "RED_wrong_admit" and r["wrong"] == 22
+    # 缺 released/form 列的 wrong_form 保守按未登记算错；全是已归一则不红
+    r2 = R.summarize([{"stratum": "a", "verdict": "wrong_form"}] * 2, codepoints=m)[0]
+    assert r2["wrong_form"] == 2
+    ok = R.summarize([{"stratum": "a", "verdict": "wrong_form", "released": "陰", "form": "隂"}] * 300, codepoints=m)[0]
+    assert ok["status"] == "pass_with_folded" and ok["wrong"] == 0
+    old = {x["stratum"]: x for x in R.summarize([{"stratum": "a", "verdict": "wrong"}])}["a"]
+    assert old["wrong_char"] == 1 and old["status"] == "RED_wrong_admit"

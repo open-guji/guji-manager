@@ -241,10 +241,11 @@ def _jsonl_rows(store: Path) -> dict[str, int]:
 def _db_instances(db: Path) -> int | None:
     """glyph.db 里 instances 的行数；不是 SQLite 库、没有这张表等读不了时 None（不判）。"""
     import sqlite3
+    from contextlib import closing
     if not db.is_file():
         return None
     try:
-        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
+        with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as c:
             return int(c.execute("SELECT count(*) FROM instances").fetchone()[0])
     except sqlite3.Error:
         return None
@@ -1038,7 +1039,7 @@ def refresh_pua_table(src, ws_dir: Path, *, cache=None, bucket: str = "main", al
     """有书（册 yaml／``book_defaults.yaml``）钉了 ``pua_table_pin``（或 ``always``）时，把钉到的版本所在共享层
     （v1 ``pua-wyg``，v2 起 ``pua-wenyuange``，``pua_table.pua_ws``）拉成只读副本。返回 rev（拉了几个取最大）；
     用不到返回 None。钉了却拉不到报错（不能悄悄读空表）；``always`` 时 ``pua-wenyuange`` 库里还没有不算错。"""
-    from ..ops.pua_table import ALL_WS, PUA_WS, pins_in, pua_ws
+    from .shared_pins import ALL_WS, PUA_WS, pins_in, pua_ws
     from .materialize import MaterializeError
     m = central_marker(Path(ws_dir)) or {}
     if not m or m.get("ws") in ALL_WS:
@@ -1068,7 +1069,7 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
     """书的基础配置写了 ``groups.config: <组>@<版>`` 时，把 ``group-<组>`` 拉成只读副本（cv 组层，CV0 2026-11-28）。
     返回 ``{工作区: rev}``；没引用组返回空。库里没有该组、或副本里没有钉的那一版 → 报错（不能当成没组：
     入组的书删了同值键后，没组就会整批改值）。"""
-    from ..ops.group_config import config_refs, rename_warning, version_file
+    from .shared_pins import config_refs, rename_warning, version_file
     from .materialize import MaterializeError
     m = central_marker(Path(ws_dir)) or {}
     if not m or str(m.get("ws") or "").startswith(GROUP_PREFIX):

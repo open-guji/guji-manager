@@ -39,32 +39,63 @@ def gutter(im, red: int = 2) -> tuple[int, dict]:
     lo, hi = int(w * 0.42), int(w * 0.58)
     prof = band[:, lo:hi].mean(0)
     x = int(prof.argmin())
-    return (x + lo) * red, {"frame_top": top * red, "frame_bottom": bot * red, "margin_rows": int(band.shape[0] * red),
+    ink = float((g < paper - 25).mean())          # 整开有墨像素占比：空白护叶／衬页近 0
+    return (x + lo) * red, {"ink": round(ink, 5), "frame_top": top * red, "frame_bottom": bot * red, "margin_rows": int(band.shape[0] * red),
                             "contrast": round(float(np.median(prof) - prof[x]), 1)}
 
 
-def detect(zip_path: Path, vol: str, *, min_ratio: float = 0.9, weak: float = 15.0) -> tuple[list[dict], list[dict]]:
+def _detect_one(args: tuple) -> tuple[list[dict], dict] | None:
+    """一叶：不是对开返回 None，否则 (拆页表两行, 诊断)。进程池里跑，所以参数打包、顶层函数。"""
+    zip_path, name, leaf, vol, min_ratio, weak, blank_ink = args
+    from PIL import Image
+
+    from .._cv import leaf_seq
+    with zipfile.ZipFile(zip_path) as z:
+        im = Image.open(io.BytesIO(z.read(name)))
+        w, h = im.size
+        if w / h < min_ratio:
+            return None
+        x, info = gutter(im)
+    is_weak = info["contrast"] < weak
+    blank = False
+    if is_weak and info["ink"] < blank_ink:
+        # 空白叶：没有折痕可找，也没有字被切到的风险，按中线拆，不留人看
+        x, is_weak, blank = w // 2, False, True
+    rows = [{"vol": vol, "ia_leaf": leaf, "canvas_seq": leaf_seq(leaf, "a"), "xywh": [x, 0, w - x, h]},
+            {"vol": vol, "ia_leaf": leaf, "canvas_seq": leaf_seq(leaf, "b"), "xywh": [0, 0, x, h]}]
+    return rows, {"leaf": leaf, "name": name, "w": w, "h": h, "x": x, "ratio": round(x / w, 3),
+                  "weak": is_weak, "blank": blank, **info}
+
+
+def detect(zip_path: Path, vol: str, *, min_ratio: float = 0.9, weak: float = 15.0, blank_ink: float = 0.004,
+           workers: int | None = None) -> tuple[list[dict], list[dict]]:
     """叶 zip 里宽大于高（宽高比 ≥ `min_ratio`）的叶当对开，逐张找书脊。
 
     返回 (拆页表, 诊断)。拆页表每开两行：`a`＝右半叶（先读），`b`＝左半叶。折痕对比度低于 `weak`
-    的记 `weak: true`，要人看。"""
-    from PIL import Image
-
-    from .._cv import _leaf_no, leaf_seq, zip_leaves
+    的记 `weak: true`，要人看；但整开有墨像素占比低于 `blank_ink`（空白护叶）的按中线拆、记 `blank: true`，
+    不算 weak（2026-12-07 康熙字典 27 册里唯一一张 weak 就是空白护叶，原拆法就对）。
+    `workers`：进程数，缺省按 CPU（叶少时不开池）；结果顺序与单进程相同。"""
+    from .._cv import _leaf_no, zip_leaves
+    jobs = [(str(zip_path), name, _leaf_no(name, i), vol, min_ratio, weak, blank_ink)
+            for i, name in enumerate(zip_leaves(zip_path), 1)]
+    res = _pmap(_detect_one, jobs, workers)
     rows, diag = [], []
-    with zipfile.ZipFile(zip_path) as z:
-        for i, name in enumerate(zip_leaves(zip_path), 1):
-            leaf = _leaf_no(name, i)
-            im = Image.open(io.BytesIO(z.read(name)))
-            w, h = im.size
-            if w / h < min_ratio:
-                continue
-            x, info = gutter(im)
-            rows.append({"vol": vol, "ia_leaf": leaf, "canvas_seq": leaf_seq(leaf, "a"), "xywh": [x, 0, w - x, h]})
-            rows.append({"vol": vol, "ia_leaf": leaf, "canvas_seq": leaf_seq(leaf, "b"), "xywh": [0, 0, x, h]})
-            diag.append({"leaf": leaf, "name": name, "w": w, "h": h, "x": x, "ratio": round(x / w, 3),
-                         "weak": info["contrast"] < weak, **info})
+    for r in res:
+        if r:
+            rows += r[0]
+            diag.append(r[1])
     return rows, diag
+
+
+def _pmap(fn, jobs: list, workers: int | None) -> list:
+    """按序 map；叶少或 workers=1 就串行（小测试、单核机不付进程池的开销）。"""
+    import os
+    n = workers if workers else min(os.cpu_count() or 1, 8)
+    if n <= 1 or len(jobs) < 8:
+        return [fn(j) for j in jobs]
+    from concurrent.futures import ProcessPoolExecutor
+    with ProcessPoolExecutor(n) as ex:
+        return list(ex.map(fn, jobs, chunksize=max(1, len(jobs) // (n * 4))))
 
 
 def sheet(zip_path: Path, diag: list[dict], out: Path, cols: int = 8) -> None:
@@ -85,7 +116,7 @@ def sheet(zip_path: Path, diag: list[dict], out: Path, cols: int = 8) -> None:
             dr = ImageDraw.Draw(t)
             dr.line([(160, 0), (160, 12)], fill=(255, 0, 0), width=3)
             dr.line([(160, t.height - 12), (160, t.height)], fill=(255, 0, 0), width=3)
-            dr.text((4, 4), f"{d['leaf']}{' !' if d['weak'] else ''}", fill=(0, 0, 255))
+            dr.text((4, 4), f"{d['leaf']}{' !' if d['weak'] else ''}{' 空' if d.get('blank') else ''}", fill=(0, 0, 255))
             tiles.append(t)
     if not tiles:
         return

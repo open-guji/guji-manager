@@ -52,24 +52,10 @@ def _db_path(ws_dir: Path | None) -> Path | None:
 from ._cv import export_db, glyph_hooks, rebuild_db  # noqa: E402,F401  （旧入口）
 
 
-def _branch() -> str:
-    return os.environ.get("GUJI_DATA_BRANCH") or "main"
-
-
-def _check_write_branch(branch: str) -> None:
-    from ._cv import is_exp_branch
-    if branch != "main" and not is_exp_branch(branch):
-        raise SystemExit(f"只能写 main 或实验分支 exp/GUJI-<号>[-说明]，不能写 {branch}")
-
-
-def _pg_conn(branch: str | None = None):
-    """连 ``branch``（缺省 ``GUJI_DATA_BRANCH`` 或 main）的中心库（D1，经 Worker；实验分支是独立的 D1 库）。"""
-    from ._cv import connect
-    branch = branch or _branch()
-    if branch == "main":
-        return connect()
-    _check_write_branch(branch)
-    return connect(endpoint=branch)
+# 按分支连中心库挪到了 datastore/connect.py（12-07 拆反指边：cli_glyph 等不再 import CLI 模块）；旧名留着
+from .datastore.connect import branch_conn as _pg_conn  # noqa: E402
+from .datastore.connect import check_write_branch as _check_write_branch  # noqa: E402
+from .datastore.connect import current_branch as _branch  # noqa: E402
 
 
 def _bucket(branch: str) -> str:
@@ -114,7 +100,7 @@ def _glyph_args(ws_dir: Path, no_glyph: bool) -> dict:
 
 def push_workspace(ws_dir: Path, *, dry_run: bool = False, allow_delete: bool = False,
                    no_glyph: bool = False, with_glyph: bool = False) -> dict:
-    """``guji db push`` 的实现（``guji store commit`` 在已迁移的工作区上也走这里）。
+    """``guji db push`` 的实现（0.6.0 删掉的 ``guji store commit`` 原先在已迁移的工作区上也走这里）。
 
     缺省不导出本机 glyph.db、字形库账本不推（只推册 yaml／glyph_pin／人裁等）；要推字形库账本显式
     ``with_glyph``（``--with-glyph``／``GUJI_DB_WITH_GLYPH=1``）。``no_glyph`` 优先。"""
@@ -204,50 +190,8 @@ def sync_workspace(ws_dir: Path, *, dry_run: bool = False, src=None, admit: bool
     return res
 
 
-def unconsumed_report(ws_dir: Path, days: float | None = None) -> dict[tuple[str, str], int]:
-    """近 ``days`` 天（缺省 ``GUJI_SYNC_UNCONSUMED_DAYS`` 或 7）的人裁事件里，路由表要它去、却还没记账的
-    （批次, 消费者）→ 条数。只读：不跑消费者。
-
-    11-20 痛点 K2／K7：手写批次漏 route（H-unrec-1113a 七天没进排除名单）、撤库事件因本机缺包没消费，
-    sync 都返回成功、什么也不说。读不了就返回空，不挡 sync。"""
-    from datetime import datetime, timedelta, timezone
-    from ._cv import CONSUMERS, EventLog, RouteTable, feedback_root
-    days = float(os.environ.get("GUJI_SYNC_UNCONSUMED_DAYS") or 7) if days is None else days
-    os.environ["GUJI_WORKSPACE"] = str(ws_dir)
-    try:
-        log = EventLog(feedback_root())
-        table = RouteTable.load(log.root / "routes.yaml")
-        cut = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        evs = [e for e in log.iter_all() if (e.ts or "") >= cut]
-    except Exception:  # noqa: BLE001
-        return {}
-    # 放行格回库的机器 confirm（`lib_backfill`）入库时已直接进库并给 glyphdb_admit 记账，别的去处故意不走：
-    # gold_add／crop_exclude 不认 confirm，product_invalidate 会把整册 seed_admit 判过期。不算漏（汉书 01，GM2 11-28）
-    from .feedback.consumers import _is_backfill
-    evs = [e for e in evs if not (getattr(e, "kind", None) and _is_backfill(e))]
-    out: dict[tuple[str, str], int] = {}
-    dests = {e.id: table.destinations(e) for e in evs}
-    for consumer in CONSUMERS:
-        mine = [e for e in evs if any(d.consumer == consumer for d in dests[e.id])]
-        if not mine:
-            continue
-        done = log.consumed_ids(consumer)
-        for e in mine:
-            if e.id not in done:
-                out[(e.batch, consumer)] = out.get((e.batch, consumer), 0) + 1
-    return out
-
-
-def unconsumed_warning(ws_dir: Path) -> str | None:
-    rep = unconsumed_report(ws_dir)
-    if not rep:
-        return None
-    rows = sorted(rep.items(), key=lambda kv: -kv[1])
-    lines = [f"  {b}  {c}  {n} 条" for (b, c), n in rows[:12]]
-    more = f"\n  …另有 {len(rows) - 12} 组" if len(rows) > 12 else ""
-    batches = " ".join(sorted({b for (b, _), _ in rows}))[:300]
-    return ("⚠️  近期有人裁事件还没被消费者处理（漏 route，或本机缺产物包没消费成）：\n" + "\n".join(lines) + more +
-            f"\n  补跑：guji events route <批次>（缺包的先 guji products pack fetch <册>）；批次：{batches}")
+# 漏消费报告挪到了 feedback/unconsumed.py（12-07 拆反指边：collect 不再 import CLI 模块）；旧名留着
+from .feedback.unconsumed import unconsumed_report, unconsumed_warning  # noqa: E402,F401
 
 
 def _admit_pending(ws_dir: Path, dry_run: bool) -> dict:
@@ -473,6 +417,8 @@ def cmd_db(args) -> None:
         if op == "list":
             _print(src.branches())
         elif op == "create" and len(args.args) == 2:
+            from .datastore.branchcopy import check_branch_name
+            check_branch_name(args.args[1])
             if args.reuse:                      # 已有分支只补差异（不新建）
                 from ._cv import workspace_id
                 wss = list(args.ws or [])
@@ -499,8 +445,12 @@ def cmd_db(args) -> None:
                 from .datastore.branchcopy import copy_workspaces
                 with _pg_conn("main") as main, _pg_conn(args.args[1]) as exp:
                     res["copied"] = copy_workspaces(main, exp, sorted(set(wss)), with_changes=args.with_changes)
-                if "indexes" in res:                       # 新 Worker：灌完补建索引；失败可 guji db branch indexes <名> 重跑
-                    res["indexes_built"] = _build_indexes(src, args.args[1])
+                if "indexes" in res:                       # 新 Worker：缺省不补建（索引写入是 D1 计费大头，CV0 12-07）；--with-indexes 才补
+                    if args.with_indexes:
+                        res["indexes_built"] = _build_indexes(src, args.args[1])
+                    else:
+                        res["indexes_hint"] = ("没建二级索引（缺省）。要整套：guji db branch indexes <名>；"
+                                               "只要某条：经 /v1/sql 发 CREATE INDEX IF NOT EXISTS …，见 doc/数据库/中心库.md「实验分支」")
             elif res.get("empty"):
                 res["hint"] = "新分支是空库：加 -w <工作区> 或 --ws <工作区 id> 从 main 复制数据（--ws 可重复，如 --ws 99k3i35yww --ws corpus-base）"
             elif wss:
@@ -514,7 +464,7 @@ def cmd_db(args) -> None:
             _print(src.delete_branch(args.args[1]))
         else:
             raise SystemExit("用法：guji db branch list | create <exp/GUJI-号-说明> [--ws <工作区 id>]...（--ws 可重复，一次带多个工作区）"
-                             " [--with-changes] | create <已有分支> --ws … --reuse | delete <名>")
+                             " [--with-changes] [--with-indexes] | create <已有分支> --ws … --reuse | delete <名>")
         return
 
     if args.action == "import":
@@ -581,6 +531,8 @@ def add_parser(sub) -> None:
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
     p.add_argument("--with-changes", action="store_true",
                    help="branch create：连 changes 历史一起复制（缺省不带：D1 写入计费，殿本约 26 万行；本机副本遇占位记录会整拉）")
+    p.add_argument("--with-indexes", action="store_true",
+                   help="branch create 灌完后补建全部二级索引（缺省不建：索引写入贵，按需经 /v1/sql 建单条）")
     p.add_argument("--reuse", action="store_true",
                    help="branch create <已有分支> --ws …：只把 main 上复制点之后的行补进去（分支上推过库则拒绝）")
     p.add_argument("--from-rev", type=int, default=None, help="branch create：从哪个 rev 开（D1 起停用）")

@@ -649,6 +649,7 @@ def test_text_plan_reports_structure_change(tmp_path, monkeypatch):
     assert land.text_left_status(plan) == "未落"
     assert land.text_left_status({**plan, "apply": {"status": "pushed"}}) is None
     assert land.text_left_status({"n": 0, "structure": 0}) is None
+    assert land.text_left_status({"status": "blocked", "why": "没有 01.char.json"}).startswith("blocked：")   # 被拦不再静默当一致
 
 
 def test_text_plan_half_jz_lacuna_needs_pending(tmp_path, monkeypatch):
@@ -845,3 +846,11 @@ def test_text_plan_pairs_by_u_shiji_15_238(tmp_path, monkeypatch):
     (exp / "15.char.json").write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
     plan = T.text_plan(tmp_path, "15", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
     assert plan["status"] == "blocked" and "u" in plan["why"]
+
+
+def test_pending_in_scope_limits_first_choice_fill():
+    from guji_manager import land_text as T
+    pend = {"42:1:17": {"x": 1}, "42:2:3": {"x": 2}, "5:2:4": {"x": 3}, "18:8:1": {"x": 4}}
+    assert set(T.pending_in_scope(pend, {42: {1}})) == {"42:1:17"}
+    assert set(T.pending_in_scope(pend, {42: None, 5: {2}})) == {"42:1:17", "42:2:3", "5:2:4"}
+    assert T.pending_in_scope(pend, None) is pend

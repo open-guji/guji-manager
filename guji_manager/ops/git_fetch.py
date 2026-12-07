@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-#: 部署用的深度：值守 09-28 手动绕过用的就是 50，几秒拉完。
+#: 浅仓 fetch 的缺省深度（原给已删的 `guji deploy` 部署用）：值守 09-28 手动绕过用的就是 50，几秒拉完。
 DEFAULT_DEPTH = 50
 
 
@@ -162,14 +162,3 @@ def run_guarded(repo: Path, args: list[str], *, timeout: float | None = None,
     if gone:
         msg += f"；已删半截 pack {len(gone)} 个"
     return _guard_fail(args, reason, msg + f"，已中止（{repo}）")
-
-
-def guarded_git_runner(*, timeout: float | None = None, min_free_gb: float | None = None,
-                       free_fn: Callable[[Path], int] = disk_free):
-    """给 `deploy_check`／`snap.gitio` 用的 runner：签名与它们的 `git_runner` 一样。
-    不给的参数按调用时的环境变量取（见 `default_timeout`／`default_min_free_gb`）。"""
-    def run(repo: Path, args: list[str], env: dict | None = None, binary: bool = False):
-        mfb = None if min_free_gb is None else int(min_free_gb * (1 << 30))
-        return run_guarded(repo, args, timeout=timeout, min_free_bytes=mfb,
-                           env=env, text=not binary, free_fn=free_fn)
-    return run

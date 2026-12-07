@@ -46,7 +46,7 @@ def is_pending(c: dict) -> bool:
 
 
 #: 算「人裁过」的事件结论
-_RULED = ("confirm", "seg_defect", "damaged", "not_a_char", "figure", "nochar_ack")
+_RULED = ("confirm", "seg_defect", "damaged", "not_a_char", "figure", "unrec", "nochar_ack")
 
 
 def human_ruled_keys(book: str) -> set[str] | None:

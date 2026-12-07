@@ -21,8 +21,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import subprocess
 from pathlib import Path
+
+from ..util import vcs
 
 CODE_DIR = "code"
 RELEASES = "releases"
@@ -43,7 +44,7 @@ def parse(v: str) -> tuple[int, str | None]:
 
 
 def _git(repo: Path, *args: str, check: bool = True, text: bool = True, inp=None, timeout: int = 600):
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=text, input=inp, timeout=timeout)
+    r = vcs.git(repo, *args, check=False, text=text, input=inp, timeout=timeout, harden=False)
     if check and r.returncode:
         err = r.stderr if text else r.stderr.decode("utf-8", "replace")
         raise PinError(f"git {' '.join(args[:3])} 失败：{err.strip()[-300:]}")

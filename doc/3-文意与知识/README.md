@@ -22,6 +22,7 @@ v0.1 之后，AI 读整段文意，一遍判三件事：**3a 文意判字**（�
 |---|---|---|---|
 | 3a 文意判字 | 按待审原因的默认去向判字；文意判当人裁质检；提示词与窗口版本 | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第四、八节 | `guji text final-review build／batches／status／finalize／write`、`guji text ctx-ruling write`、`guji text rulings-hits`、`guji text crops`（按（册,u）出看图用单字图）、`guji review-pages ctx2-export／ctx2-import` |
 | 3b 标点 | 每个点号记 `(anchor, mark, pos)`，书名号、引号成对 | [步骤](../../wiki/文意与知识/标点与专名-步骤.md)、[验收标准](验收标准.md) | book-text `local_check.py` |
+| 3b 殿本与维基分歧 | 殿本参校（4d）里我方标点与维基文库的分歧，剩余待判按规则自动判（Y 改、N 我方是、查证、留人） | [殿本标点分歧自动判口径](../../wiki/文意与知识/殿本标点分歧自动判口径.md) | `tools/dianjiao/punct_autojudge.py`（只判不改，改由 ZM 落） |
 | 3c 专名 | 人名、书名、官名、地名、朝代年号等，匹配中心库实体 | [步骤](../../wiki/文意与知识/标点与专名-步骤.md) | book-index 实体库 |
 | 3a 与 3b、3c 的先后 | 同遍（默认），或 3a 先行再标（史記、全唐文 11-20 起试行） | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第九节 | — |
 
@@ -62,6 +63,8 @@ v0.1 之后，AI 读整段文意，一遍判三件事：**3a 文意判字**（�
 ## 规格
 
 - [验收标准](验收标准.md)：机检六项、抽样验收
+- [bench登记表](bench登记表.md)：第三步 benchmark 登记（3a 放行方案 A 定稿）
+- [接口定义](接口定义.md)：第三步 text 的接口（稿）
 
 ## 谁做
 

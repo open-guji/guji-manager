@@ -38,19 +38,35 @@ BY = "settle-sync"
 
 def norm_vol(v: str) -> str:
     """册标签归一：去 `vol` 前缀和前导 0（同 Worker `normVol`）。"""
+    # 与 `volkey.label_key` 意图相同，但边界不同（`01a`→`1a`、空串、`vol` 后无数字），没迁；见 `guji_manager/volkey.py`。
     v = str(v).lower()
     if v.startswith("vol"):
         v = v[3:]
     return v.lstrip("0") or ("0" if v else "")
 
 
-def key_is_cell(key, vol: str, cell: str | None) -> bool:
-    """事件格键（`<册>:<页>:<列>:<序>`）是不是这一册的这一格（同 Worker `keyIsCell`）。"""
+def key_is_cell(key, vol: str, cell: str | None, aliases: dict[str, str] | None = None) -> bool:
+    """事件格键（`<册>:<页>:<列>:<序>`）是不是这一册的这一格（同 Worker `keyIsCell`）。
+    `aliases`：旧册名 → 现册名（册 yaml `aliases`，`alias_map_for`）。改过册号的书（北行 bxgb→1、殿本 vol01→01）
+    旧人裁格键带旧册段，不换名就对不上、条目一直开着（GM4 12-07：北行 24 格已人裁没关）。"""
     if not isinstance(key, str) or not cell:
         return False
     if not key.endswith(":" + cell):
         return False
-    return norm_vol(key[: len(key) - len(cell) - 1]) == norm_vol(vol)
+    pre = key[: len(key) - len(cell) - 1]
+    if aliases and pre in aliases:
+        pre = aliases[pre]
+    return norm_vol(pre) == norm_vol(vol)
+
+
+def alias_map_for(data: Path) -> dict[str, str]:
+    """工作区数据目录 → {旧册名: 现册名}（`books/*.yaml` 的 `aliases`，同 `u_migrate.books_table`）；没有 books 表给空。"""
+    try:
+        from ..u_migrate import books_table
+        table = books_table(Path(data) / "feedback")
+    except Exception:
+        return {}
+    return {a: n for n, al in table for a in (al or [])}
 
 
 def recheck_since(history: list[dict]) -> str | None:
@@ -69,12 +85,14 @@ def _ev_rank(e: dict):
     return (str(e.get("ts") or ""), str(e.get("id") or ""))
 
 
-def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None) -> list[dict]:
+def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
+         aliases: dict[str, str] | None = None) -> list[dict]:
     """要标 resolved 的条目。
 
     items：条目当前版本（`ItemStore.items.values()`，要有 id、u、cell、state、doc；`vol` 取 `item["vol"]`，缺则看调用方塞的 `_vol`）；
     events：已过 `levels.settles_cell` 的事件摘要 `{id, u, key, ts}`；
-    histories：条目 id → 全部版本（复审开出时刻用）；缺省时用当前版本的 `at`。
+    histories：条目 id → 全部版本（复审开出时刻用）；缺省时用当前版本的 `at`；
+    aliases：旧册名 → 现册名（事件格键册段先换名再比）。
     返回 `[{item, event, why, recheck}]`，每条目至多一项。"""
     by_u: dict[int, list[dict]] = {}
     for e in events:
@@ -85,7 +103,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
         if it.get("state") != "open" or it.get("u") is None or not it.get("cell"):
             continue
         vol = it.get("_vol") or it.get("vol") or ""
-        hits = [e for e in by_u.get(int(it["u"]), []) if key_is_cell(e.get("key"), vol, it["cell"])]
+        hits = [e for e in by_u.get(int(it["u"]), []) if key_is_cell(e.get("key"), vol, it["cell"], aliases)]
         if not hits:
             continue
         ev = max(hits, key=_ev_rank)
@@ -152,15 +170,16 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
     us = sorted({int(r["u"]) for s, _, _ in stores for r in s.items.values()
                  if r.get("state") == "open" and r.get("u") is not None})
     events = load_events(conn, ws, us) if us else []
+    aliases = alias_map_for(data)
     res = {"files": len(stores), "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "rows": []}
     for s, hist, chapter in stores:
         opens = [dict(r, _vol=chapter) for r in s.items.values() if r.get("state") == "open"]
         res["open"] += len(opens)
-        todo = plan(opens, events, hist)
+        todo = plan(opens, events, hist, aliases)
         res["recheck_kept"] += sum(1 for r in opens if (r.get("doc") or {}).get("recheck")
                                    and r["id"] not in {t["item"]["id"] for t in todo}
                                    and r.get("u") is not None
-                                   and any(key_is_cell(e.get("key"), chapter, r["cell"])
+                                   and any(key_is_cell(e.get("key"), chapter, r["cell"], aliases)
                                            for e in events if e["u"] == r["u"]))
         for t in todo:
             it = t["item"]

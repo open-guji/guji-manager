@@ -50,7 +50,8 @@ def check_spec(spec: dict, cv_sim: str | None) -> None:
     miss = [k for k in REQUIRED if spec.get(k) in (None, "", [], {})]
     if miss:
         raise Exit(2, "✗ spec 缺必填项：" + "、".join(miss)
-                   + "\n  （outsiders 规则、fold: volume_mod_5、p_min、sim_model、norm_stroke；见 doc/2-自动化流程/形近字族命令.md）")
+                   + "\n  （outsiders 规则、fold: volume_mod_5、p_min、sim_model、norm_stroke；见 doc/2-自动化流程/形近字族命令.md）"
+                   + ("\n  norm_stroke 不传笔画宽请写 0（null 或不写都算缺项）" if "norm_stroke" in miss else ""))
     bad = []
     if spec["fold"] != FOLD:
         bad.append(f"fold 只认 {FOLD}（册号%5），现为 {spec['fold']!r}")
@@ -138,7 +139,8 @@ def find_flow(ws: Path, explicit: str | None) -> Path:
     for c in cands:
         if c.is_file():
             return c
-    raise Exit(2, "✗ 找不到 family_flow.py（--flow、环境 GUJI_FAMILY_FLOW 或 GUJI_AGENT_ROOT 指到 guji-agent 仓）")
+    raise Exit(2, "✗ 找不到 family_flow.py。设环境 GUJI_AGENT_ROOT 指到 guji-agent 仓根（含 plugins/guji/templates/shape-family/family_flow.py），"
+                  "或 --flow / GUJI_FAMILY_FLOW 直接给文件；已找过：" + "、".join(str(c) for c in cands))
 
 
 def find_cv(explicit: str | None) -> str | None:
@@ -233,7 +235,18 @@ def flow_register_check(c: Ctx, flow: Path, cv: str | None) -> int:
 
 
 # ───────────── 子命令 ─────────────
+def _check_cell_shrink(c: Ctx, rows: list[list[str]]) -> None:
+    """候选格所在册的 products/<册>/cell_shrink 必须已取到（只取 seed_admit/glyph_match 会让 crops 空栈报错）。"""
+    vols = sorted({r[0].split(":")[0] for r in rows if r and r[0]})
+    miss = [v for v in vols if not list((c.ws / "products" / v / "cell_shrink").glob("p*.json"))]
+    if miss:
+        raise Exit(2, f"✗ 这些册没有 cell_shrink 产物：{'、'.join(miss)}。crops 要按字框裁原图，先 "
+                      "`guji products pack fetch <册>`（含 cell_shrink，不要只取 seed_admit／glyph_match）")
+
+
 def cmd_cluster(c: Ctx, spec: dict, flow: Path, cv: str | None) -> int:
+    if not c.dry:
+        _need_deps()
     reads = "spec；中心库人裁事件（level=human）；products/<册>/ 的 seed_admit、glyph_match"
     writes = "gold.json cands.tsv cells.npz emb.npz emb_cands.npz png/ items.json clusters_shown.json cl_map.json family_state.json"
     if c.dry:
@@ -243,10 +256,12 @@ def cmd_cluster(c: Ctx, spec: dict, flow: Path, cv: str | None) -> int:
         return rc
     cands = c.work / "cands.tsv"
     rows = [l.split("\t") for l in cands.read_text(encoding="utf-8").splitlines()[1:]] if cands.is_file() else []
-    if not any(len(r) > 4 and r[4] == "" for r in rows):
+    rows = [r for r in rows if len(r) > 4 and r[4] == ""]
+    if not rows:
         print("无需聚类：没有无金标的候选格")
         c.save_state(no_cluster=True, cluster_id=None, page_cluster_id=None)
         return 0
+    _check_cell_shrink(c, rows[:])
     rc = run_stages(c, flow, cv, ["crops", "cluster"], reads, writes)
     if rc:
         return rc

@@ -58,7 +58,7 @@ DEFAULT_ROUTES: list[dict] = [
      "to": [{"consumer": "gold_add", "shard": "char-segmentation/column-warp"}]},
     # 打回（2026-09-27）：`border_class` = glued/none（总览/13 §二·3）→ 只标记过期，
     # 不起跑批，同 cutline/n_body_slots 已有的做法。核实过前端全部卡片 id 形态之后
-    # （见 `feedback/border_class_route.py` 模块头的表），`border_class` 目前只有
+    # （核实表原在 `feedback/border_class_route.py` 模块头；该模块只有测试在用，12-07 删，表见 git 历史），`border_class` 目前只有
     # 列级两种真实/代码形态（`colborder:`、无前缀 `book:page:col`），答案分别落在
     # `border_class`（colborder 一次一端，单值）或 `top_class`/`bot_class`
     # （ColumnReviewPanel 一次两端）三个可能的键上，逐一列出——两种 payload 形状

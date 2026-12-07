@@ -55,7 +55,6 @@ def new_key(row: dict) -> str | None:
 
 def plan(conn, rows: list[dict]) -> dict:
     lab = {}
-    ev_of = {}
     todo, done, clash, refused, out_of_list = [], [], [], [], []
     for r in rows:
         if r.get("rekey") != "rekey" or not str(r.get("size_diff") or "").strip():

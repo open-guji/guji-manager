@@ -25,6 +25,9 @@ TOKENS = (("GUJI_DATA_TOKEN", "中心库读写（db pull/sync、取包）", ("GU
 OPTIONAL_TOKENS: tuple = ()
 # 本机 manager／cv 低于这些版本时，换单与收单的行为与文档不符（见 COMPAT.md、CHANGELOG）
 MIN_MANAGER = ((0, 5, 0), "读票缺省读 web_inbox、collect 落格修复（≥0.4.68）、--books 区间写法")
+# MIN_CV 只管换单文档会失效的那条（0.9.0：`guji pipeline` 前缀），不是 manager 整体要求的 cv 下限
+# （12-06 起 0.10.35，见 CHANGELOG）。0.10.35 带来的是册名按数值认（cv resolve_volume／same_number），
+# 交单核册名有同口径兜底（jobs/book_check._resolve_old）；doctor 这里没跟着抬，要不要抬由负责人定（12-07 深度清理二期只补注释）。
 MIN_CV = ((0, 9, 0), "cv < 0.9.0 时 `guji pipeline <命令>` 前缀不可用，要写老写法 `guji <命令>`；其余照常（COMPAT.md）")
 MIN_FREE_GB = 8.0
 _MISSING_MODELS = ("import sys; from open_guji_cv.core import model_pack as mp; "

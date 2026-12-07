@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -20,9 +19,9 @@ from pathlib import PurePosixPath
 
 import yaml
 
+from ..util.hashing import sha256_bytes
 
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+sha256 = sha256_bytes   # 原名留着：importer／materialize／r2／workcopy 等按这个名字 import
 
 
 def fingerprint(row: Row) -> str:

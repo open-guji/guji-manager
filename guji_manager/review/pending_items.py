@@ -31,7 +31,6 @@ import datetime as _dt
 import re
 import hashlib
 import json
-import re
 from pathlib import Path
 from typing import Iterable
 
@@ -385,7 +384,6 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
         u = us.get(cell) if us else c.get("u")      # 没给 us 时认单上自带的 u（export_sheet 导出的单）
         u = u if isinstance(u, int) and not isinstance(u, bool) else None
         doc = _cell_doc(c)
-        doc_alt = doc.get("alt")
         new_recheck = bool(doc.get("recheck"))        # 新单自己要不要复审（不看条目旧 doc 里留着的 recheck：那是上次复审的痕迹）
         want = "resolved" if doc.get("review") == "human" else "open"
         r = None

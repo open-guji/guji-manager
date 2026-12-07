@@ -41,6 +41,8 @@ import time
 from pathlib import Path
 
 from ..formats.guji_format import effective_source
+from ..util import vcs
+from ..util.geom import iou_xyxy
 from .resolve import BLANK, detect_flaws, resolve
 
 #: 文本里的占位符（不是字、也不是阙文）：新包落了 □（定阙或图片格）就照新包，不当「现行有字」留着（ZM 11-19 vol20）
@@ -64,11 +66,7 @@ def _boxes(cord: dict) -> dict[int, list[tuple[str, tuple]]]:
     return out
 
 
-def _iou(a, b) -> float:
-    x1, y1, x2, y2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
-    i = max(0, x2 - x1) * max(0, y2 - y1)
-    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i
-    return i / u if u > 0 else 0.0
+_iou = iou_xyxy   # 框是 (x0, y0, x1, y1)；xywh 口径的是下面的 `_iou_xywh`
 
 
 def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
@@ -269,8 +267,8 @@ def _why_codes(e: dict) -> set[str]:
     return {c for c in codes if isinstance(c, str) and c}
 
 
-def _iou(a: list, b: list) -> float:
-    """两框 [x, y, w, h] 的交并比。"""
+def _iou_xywh(a: list, b: list) -> float:
+    """两框 [x, y, w, h] 的交并比（与上面 xyxy 的 `_iou` 分开：原先同名，后定义的覆盖了前者，`cell_table` 框配对误用 xywh 口径）。"""
     ix = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
     iy = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
     if ix <= 0 or iy <= 0:
@@ -297,7 +295,7 @@ def blank_seat_cells(cord: dict | None, thresh: float = 0.6) -> set[str]:
                 col = int(str(a).split(":")[1])
             except (IndexError, ValueError):
                 continue
-            if any(m.get("col") in (None, col) and _iou(box, m["box"]) >= thresh for m in marks):
+            if any(m.get("col") in (None, col) and _iou_xywh(box, m["box"]) >= thresh for m in marks):
                 out.add(a)
     return out
 
@@ -572,7 +570,7 @@ def scrub(s: str) -> str:
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> str:
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    r = vcs.git(repo, *args, check=False, harden=False)
     if check and r.returncode:
         raise RuntimeError(scrub(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}"))
     return r.stdout
@@ -747,7 +745,8 @@ def declare_fig_file(vdir: Path, ch: str) -> bool:
 def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", pending: set[str] | frozenset[str] = frozenset(),
                   out_dir: Path | None = None, merge: bool = True, human: dict[str, str] | None = None,
                   book: str | None = None, require_human: bool = False, ws: Path | None = None,
-                  soft_ledger: bool = False, migrate_rulings: dict | None = None) -> dict:
+                  soft_ledger: bool = False, migrate_rulings: dict | None = None,
+                  fill_pages: dict | None = None) -> dict:
     """book-text 工作树里，NNN.char/cord 已换成新包的（未提交）；对照 ``base`` 提交里的旧版：
     出对照表 → 逐块图判字（写回 char）→ 按表挪标点专名 → 守卫。通过才写 punct／entity。不升版、不提交。
 
@@ -796,7 +795,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     seats = blank_seat_cells(new_cord)
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats) if merge else {}
     if merge:
-        filled = fill_pending_blanks(new_char, pending, prot_new, seats)
+        from ..land_text import pending_in_scope
+        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats)
         if filled:
             chars["pending_first_choice"] = filled
     figs = {a for a, x in _chars(new_char) if x.get("fig") is not None}
@@ -1317,7 +1317,7 @@ def _copy_cord(src: Path, dst: Path, cv: Path | None) -> str | None:
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
             pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
             cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
-            detail: list[str] | None = None) -> dict:
+            detail: list[str] | None = None, fill_pages: dict | None = None) -> dict:
     """``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
     不逐块图判字（导出的 char 就是要落的字），不往 lineage 存恒等对照表，提交标题另给。"""
     vdir = _bt_dir(wt, text_id) / "default"
@@ -1387,7 +1387,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 shutil.copyfile(f, t)
     one_x = str(tv).split(".")[0] not in ("0", "")
     r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws,
-                      merge=merge, soft_ledger=not merge)
+                      merge=merge, soft_ledger=not merge, fill_pages=fill_pages)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")

@@ -41,6 +41,10 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.delenv("GUJI_CV_ROOT", raising=False)
     monkeypatch.setattr(family_cmd, "cv_sim_sha", lambda *a, **k: None)
     monkeypatch.setattr(family_cmd, "find_cv", lambda x: None)
+    monkeypatch.setattr(family_cmd, "_need_deps", lambda: None)
+    shrink = tmp_path / "products/1/cell_shrink"
+    shrink.mkdir(parents=True)
+    (shrink / "p0001.json").write_text("{}")
     return tmp_path
 
 
@@ -191,3 +195,18 @@ def test_help_lists_four_subcommands(capsys):
 def test_registered_in_guji_steps():
     from guji_manager import steps
     assert "family" in steps.PASSTHROUGH and steps.STEP_OF["family"] == "pipeline"
+
+
+def test_cluster_missing_cell_shrink_exit2(ws, capsys):
+    import shutil
+    shutil.rmtree(ws / "products")
+    assert run(ws, "cluster", "b", "li") == 2
+    assert "cell_shrink" in capsys.readouterr().err
+
+
+def test_cluster_missing_deps_exit4(ws, monkeypatch, capsys):
+    def boom():
+        raise family_cmd.Exit(4, "✗ 缺依赖：sklearn")
+    monkeypatch.setattr(family_cmd, "_need_deps", boom)
+    assert run(ws, "cluster", "b", "li") == 4
+    assert run(ws, "cluster", "b", "li", "--dry-run") == 0      # dry-run 不查依赖

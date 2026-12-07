@@ -3,7 +3,7 @@
 
 用法：python3 scripts/changelog_collect.py [--write] [--root 仓根]
 缺省只预览；--write 才改 CHANGELOG.md 并删掉已并入的片段（README.md 不动）。
-片段按文件名排序，每个片段 strip 后原样作为若干行追加在该节现有行之后。没有「未发版」一节报错退出 2。
+片段按文件名排序，每个片段 strip 后原样作为若干行追加在该节现有行之后。没有「未发版」一节报错退出（退出码 1）。
 """
 from __future__ import annotations
 

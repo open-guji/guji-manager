@@ -424,3 +424,70 @@ def recheck_rows(t: Triage) -> list[tuple[str, str, str, str, str]]:
             note = f"切字改过，上次在旧框上投了{got}，请按现在的框再看"
         rows.append((d.a, note, pid, pc, pts))
     return rows
+
+
+# ---------------------------------------------------------------- 核格位：现行产物 vs 出单版 cord
+# （原 `cli_cellvotes._box_checker`／`_MAIN_ROOT`，12-07 挪来：collect 也用，领域代码不该 import CLI 模块）
+
+#: `guji cellvotes --pack`／collect 用出单版包时记下主产物根（``box_checker`` 对包里缺的页退回它）
+MAIN_ROOT: list = [None]
+
+
+def box_checker(book: str, cord_path: Path, tol: float):
+    """返回 check(a)：按页懒读现行 cell_shrink，和出单版 cord 比。缺这一页的产物就挂起（不猜）。"""
+    from .._cv import ProductStore, page_key, read_view
+    cord = cord_boxes(json.loads(Path(cord_path).read_text(encoding="utf-8")))
+    store = ProductStore()
+    main = ProductStore(MAIN_ROOT[0]) if MAIN_ROOT[0] else None
+    cache: dict[int, dict | None] = {}
+
+    def check(a: str) -> str | None:
+        pg = int(a.split(":")[0])
+        width, old = cord.get(pg, (0, {}))
+        if pg not in cache:
+            # 读 alt_cut 视图：收尾改用备选切法的列取 alt_columns 那份（出单 cord 也是这么导的），免得备选格误报框变了
+            ci = read_view(store, book, "cell_shrink", page_key(pg), "char_index")
+            if ci is None and main is not None:        # 出单版包没带这页（那页没重跑过）：用主产物
+                ci = read_view(main, book, "cell_shrink", page_key(pg), "char_index")
+            cache[pg] = None if ci is None else shrink_boxes(ci.model_dump(mode="json"), width)
+            if cache[pg]:
+                # 定字判空白墨点（blank_ink）的格导出时不进 cord：现行这边也不算，不然有这种格的列一律报「本列格位变了」
+                # （殿本 19:157:9：包 20 格含 16、18 两个 blank_ink，cord 18 格，9:14 框差 1px 却被挡，GM2 12-03）。
+                # 只去掉 cord 里本就没有的；cord 里有的照比。
+                for k in blank_ink_ids(store, main, book, pg) - set(old):
+                    cache[pg].pop(k, None)
+        if cache[pg] is None:
+            return f"现行产物缺第 {pg} 页（先 guji pipeline keben_body_v2 {book} --pages {pg} --to seed_admit）"
+        return check_cell(a, old, cache[pg], tol)
+    return check
+
+
+def blank_ink_ids(store, main, book: str, pg: int) -> set[str]:
+    """本页定字产物里判空白墨点（channel=blank_ink）的格位（无册前缀）；读不到给空集（照旧口径）。"""
+    from .._cv import page_key
+    from ..products_io import read_decide
+    doc = None
+    for st in (store, main):
+        if st is None:
+            continue
+        try:
+            doc = read_decide(st, book, page_key(pg))
+        except Exception:  # noqa: BLE001
+            doc = None
+        if doc is not None:
+            break
+    if hasattr(doc, "model_dump"):
+        doc = doc.model_dump(mode="json")
+    out: set[str] = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("channel") == "blank_ink" and ":" in str(o.get("id") or ""):
+                out.add(str(o["id"]).split(":", 1)[1])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(doc)
+    return out

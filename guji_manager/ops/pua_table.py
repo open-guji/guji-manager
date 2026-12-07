@@ -24,33 +24,14 @@ import json
 import re
 from pathlib import Path
 
-PUA_WS = "pua-wyg"                 # v1 的工作区（旧名，冻结）
-PUA_WS_V2 = "pua-wenyuange"        # v2 起的工作区
+# 钉的解析与工作区规则挪到了 datastore/shared_pins.py（12-07 拆 workcopy↔ops 环）；旧名照旧从这里可用
+from ..datastore.shared_pins import (  # noqa: F401
+    _PIN_RE, ALL_WS, PIN_KEY, PUA_WS, PUA_WS_V2, parse_pin, pins_in, pua_ws,
+)
+
 PUA_DIR = "config/pua-wyg"         # 兼容旧引用：v1 的目录
-ALL_WS = (PUA_WS, PUA_WS_V2)
 TABLE_FILE = "pua_table.jsonl"
 MANIFEST_FILE = "manifest.json"
-PIN_KEY = "pua_table_pin"
-_PIN_RE = re.compile(r"^v?(\d+)$", re.IGNORECASE)
-
-
-def parse_pin(v) -> int | None:
-    """``3`` / ``"3"`` / ``"v3"`` → 3；空 → None；别的报错（不猜）。"""
-    if v is None or v == "" or v is False:
-        return None
-    m = _PIN_RE.match(str(v).strip())
-    if not m or int(m.group(1)) < 1:
-        raise ValueError(f"{PIN_KEY} 要写版本号（如 1 或 v1），收到 {v!r}")
-    return int(m.group(1))
-
-
-def pua_ws(n: int) -> str:
-    """版本 ``v<n>`` 在哪个共享层工作区：v1 → ``pua-wyg``，v2 起 → ``pua-wenyuange``。
-    与 cv ``core/pua_table_pin.pua_ws``（cv #2150）同一规则；不经门面取 cv 的，免得老 cv 上门面对不齐，
-    两边一致由 ``tests/test_pua_table_shared.py`` 核。"""
-    if int(n) < 1:
-        raise ValueError(f"{PIN_KEY} 要 ≥1，收到 {n!r}")
-    return PUA_WS if int(n) == 1 else PUA_WS_V2
 
 
 def pua_dir(n: int) -> str:
@@ -125,23 +106,6 @@ def read_rows(pin: int, root: Path | str | None = None, *, branch: str = "main")
     if man.get("sha256") != _sha(raw):
         raise SystemExit(f"PUA 码表 v{pin} 的 sha256 与清单不符（{d}），副本损坏：重新 guji db pull")
     return parse_rows(raw.decode("utf-8"))
-
-
-def pins_in(data: Path | str) -> set[int]:
-    """数据目录里 ``config/book_defaults.yaml`` 与 ``books/*.yaml`` 写的 ``pua_table_pin``（顶层键）。"""
-    import yaml
-    data = Path(data)
-    out: set[int] = set()
-    for f in [data / "config" / "book_defaults.yaml", *sorted((data / "books").glob("*.yaml"))]:
-        try:
-            d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-        except (OSError, ValueError, yaml.YAMLError):
-            continue
-        if isinstance(d, dict):
-            n = parse_pin(d.get(PIN_KEY))
-            if n:
-                out.add(n)
-    return out
 
 
 def build(src_jsonl: Path | str, base_ws: Path | str, *, note: str = "") -> Path:

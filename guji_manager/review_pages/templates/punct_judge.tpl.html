@@ -1,0 +1,47 @@
+<title>标点判断页</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>/*COMMON_CSS*/
+.hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.hd .k{font:600 15px var(--font-ui)}
+.basis{font-size:12px;color:var(--muted);margin:2px 0 6px}
+.ln{display:flex;gap:8px;align-items:baseline;margin:3px 0}.ln i{font:12px var(--font-ui);color:var(--muted);font-style:normal;min-width:3.2em}
+.ln span{font:18px/1.7 var(--font-glyph);word-break:break-all}
+.ln mark{background:#f6d86b;color:#222;border-radius:3px;padding:0 1px}
+.opts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.opts button.sel{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.ed{width:100%;margin-top:6px;font:18px/1.6 var(--font-glyph);min-height:3.4em}
+.edh{font-size:12px;color:var(--muted)}
+.card.j-wiki,.card.j-ours,.card.j-edit{border-color:var(--ok)}.card.j-unclear{border-style:dashed}
+</style>
+/*SHELL*/
+<script>
+const D=/*DATA*/null;
+/*COMMON_JS*//*STORE_JS*//*PAGER_JS*/
+// 每条一张卡：我方／维基上下文并排，两边去掉公共头尾后的差异段高亮。判：照维基改／我方是／手改（填目标文本）／看不清。
+// 没判的条不记结果、不能翻页（翻页不替人认「我方是」）。每点一下就存后台。
+const OPTS=[["wiki","照维基改"],["ours","我方是"],["edit","手改"],["unclear","看不清"]];
+function diffRange(a,b){let i=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;let j=0;while(j<a.length-i&&j<b.length-i&&a[a.length-1-j]===b[b.length-1-j])j++;return [i,a.length-j,i,b.length-j]}
+function line(lab,txt,r0,r1){const d=document.createElement("div");d.className="ln";const i=document.createElement("i");i.textContent=lab;
+  const s=document.createElement("span");if(r1>r0){const m=document.createElement("mark");m.textContent=txt.slice(r0,r1);s.append(txt.slice(0,r0),m,txt.slice(r1))}else s.textContent=txt;d.append(i,s);return d}
+const R=makePager({key:"punct-judge",prefix:"p",all:D.items,per:D.per_page,filterKey:"sub",filters:D.subs,
+  hintText:D.hint||"左边「我方」是殿本，右边「维基」是维基文库；黄色是两边不同处。我方标点对的点「我方是」；维基对的点「照维基改」；两边都不对点「手改」，把这一段改成带正确标点的文本（写到下一个不动的字为止）；看不清或拿不准点「看不清」放回。每条都要点才能翻页，每点一下就存。",
+  legacy:[],
+  gate:(its,V)=>{const n=its.filter(x=>!(V(x.id).v)).length;return n?`还有 ${n} 条没判`:null},
+  stats:(done,V)=>{const c={};for(const x of done){const v=(V(x.id).v)||"";c[v]=(c[v]||0)+1}return OPTS.map(([k,t])=>t+" "+(c[k]||0)).join(" · ")},
+  draw(it,box,v,save,refresh){
+    box.classList.add("j-"+(v.v||"none"));
+    const hd=document.createElement("div");hd.className="hd";
+    const k=document.createElement("span");k.className="k";k.textContent=`册 ${it.vol} · ${it.cell}`;
+    const tg=document.createElement("span");tg.className="tag";tg.textContent=it.dim+(it.sub?" · "+it.sub:"");hd.append(k,tg);
+    const [a0,a1,b0,b1]=diffRange(it.ctx_ours,it.ctx_wiki);
+    box.append(hd,line("我方",it.ctx_ours,a0,a1),line("维基",it.ctx_wiki,b0,b1));
+    if(it.basis){const b=document.createElement("div");b.className="basis";b.textContent="机器依据："+it.basis;box.appendChild(b)}
+    const op=document.createElement("div");op.className="opts";
+    for(const [val,t] of OPTS){const b=document.createElement("button");b.type="button";b.textContent=t;b.classList.toggle("sel",v.v===val);
+      b.onclick=()=>{if(v.v===val){delete v.v}else{v.v=val;if(val==="edit"&&v.text==null)v.text=it.ctx_ours}save();refresh()};op.appendChild(b)}
+    const nt=document.createElement("input");nt.type="text";nt.placeholder="备注";nt.value=v.note||"";nt.oninput=()=>{v.note=nt.value;if(v.v)save()};op.appendChild(nt);
+    box.appendChild(op);
+    if(v.v==="edit"){const h=document.createElement("div");h.className="edh";h.textContent="把下面改成这一段正确的带标点文本（去掉标点后须与原文逐字一致，写到下一个不动的字为止）：";
+      const ta=document.createElement("textarea");ta.className="ed";ta.value=v.text||"";ta.oninput=()=>{v.text=ta.value;save()};box.append(h,ta)}
+  },
+  doc(it,v){return {key:it.id,v:v.v||"",text:v.text||"",note:v.note||"",vol:it.vol,cell:it.cell,dim:it.dim,sub:it.sub,ours:it.ours,wiki:it.wiki}}});
+</script>

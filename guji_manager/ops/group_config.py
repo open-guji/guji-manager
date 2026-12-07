@@ -17,47 +17,12 @@ import json
 import re
 from pathlib import Path
 
+# 钉的解析与改名表挪到了 datastore/shared_pins.py（12-07 拆 workcopy↔ops 环）；旧名照旧从这里可用
+from ..datastore.shared_pins import (  # noqa: F401
+    _REF, GROUP_DIR, RENAMED, config_refs, parse_ref, rename_warning, version_file,
+)
+
 GROUP_PREFIX = "group-"
-GROUP_DIR = "config/group"
-_REF = re.compile(r"^([a-z][a-z0-9_]*)@v?(\d+)$")
-#: 配置组改名表 {旧名: 新名}（2026-11-29；新名 v1 与旧名 v1 键值逐字相同）
-RENAMED = {"wyg": "wenyuange", "wyd": "wuyingdian"}
-
-
-def rename_warning(name: str, ver: int | None = None) -> str | None:
-    """书引了已改名的旧组名 → 警告文字（按 ``RENAMED`` 填新名）；没改名返回 None。只是提示，不拦跑。"""
-    new = RENAMED.get(name)
-    if not new:
-        return None
-    old = f"{name}@{ver}" if ver else name
-    want = f"{new}@{ver}" if ver else new
-    return f"配置组 {name} 已改名 {new}，请改 groups.config（{old} → {want}）；旧名冻结只读，照样能读"
-
-
-def parse_ref(v) -> tuple[str, int]:
-    """``"wyg@1"`` → ("wyg", 1)；别的写法报错（与 cv ``book_config.parse_group_ref`` 同口径）。"""
-    m = _REF.match(str(v or "").strip())
-    if not m or int(m.group(2)) < 1:
-        raise SystemExit(f"groups.config 要写成 <组名>@<版本>（如 wyg@1），收到 {v!r}")
-    return m.group(1), int(m.group(2))
-
-
-def config_refs(data: Path | str) -> list[tuple[str, int]]:
-    """数据目录里 ``config/book_defaults.yaml`` 的 ``groups.config``；没写返回空。"""
-    import yaml
-    f = Path(data) / "config" / "book_defaults.yaml"
-    try:
-        d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    g = d.get("groups") if isinstance(d, dict) else None
-    if not isinstance(g, dict) or g.get("config") in (None, ""):
-        return []
-    return [parse_ref(g["config"])]
-
-
-def version_file(root: Path | str, n: int) -> Path:
-    return Path(root) / GROUP_DIR / f"v{n}.yaml"
 
 
 def versions(root: Path | str) -> list[int]:

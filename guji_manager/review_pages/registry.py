@@ -41,6 +41,11 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "待审里「整理本字对不对」：D01 库否决、L02、X01 等；预选整理本字，库首位并排一键改作；按 ref_suspect 排序（ref 最前）；"
              "横向邻格条＋整理本前后文；结果 `ref-check-apply` 出改字 tsv，喂 book-text 改字流程",
              doc_prefix="labels"),
+    PageType("punct_judge", "标点判断页（我方 vs 参校本标点差异，逐条人判）", "punct_judge.tpl.html", "1.0.0",
+             "4d 参校本对照里机器判不了的标点差异（书名号边界/维有我无、点号、引号）；我方／维基上下文并排、差异高亮，"
+             "判 照维基改／我方是／手改（填目标文本）／看不清；没判的不能翻页；结果 `punct-judge-apply` 出判定 tsv，"
+             "并按 ZM apply.py 的 dec_book／dec_pt 格式各出一份（见 punct_judge.py）",
+             options=("wiki", "ours", "edit", "unclear"), doc_prefix="review_punct"),
     PageType("seg_cause", "切分归因看图", "seg_cause.tpl.html", "1.2.0",
              "S01–S04；按页成卡，列该页待审格，定切分错/切对了不是切分/特殊页型/看不出；输入来自 review/seg_causes.py（切分归因）",
              options=("切分错", "切对了不是切分", "特殊页型", "看不出"), doc_prefix="review_seg"),

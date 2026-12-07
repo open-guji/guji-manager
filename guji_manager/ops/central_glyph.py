@@ -1,7 +1,7 @@
 """中心库副本的 glyph.db 三件事：指纹、导出、重建（``datastore.workcopy.GlyphHooks`` 的实现）。
 
 datastore 在第 1 层，不 import 聚类；这里（第 4 层）把聚类层的函数装进去，供 ``guji db``、
-``guji store``、``close-check`` 共用。"""
+``close-check`` 共用（原先的 ``guji store`` 0.6.0 已删）。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -60,7 +60,7 @@ def _drop_sqlite_files(db_path: Path, *, main: bool = True) -> None:
 
 
 def export_db(db_path: Path, store: Path) -> dict:
-    """同 ``guji glyph-db export``（`guji store commit` 用的同一个函数）。"""
+    """同 ``guji glyph-db export``（``guji db push --with-glyph`` 导出账本用的同一个函数）。"""
     from .._cv import GlyphDB, export_store
     db = GlyphDB(db_path)
     try:

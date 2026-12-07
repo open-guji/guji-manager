@@ -9,6 +9,8 @@ rev、import_id 原样保留，所以 main 上拉的本机副本（基准 rev）
 """
 from __future__ import annotations
 
+import re
+
 from .d1conn import insert_rows
 
 PAGE = 1000
@@ -134,6 +136,16 @@ def _reuse(src, dst, wss: list[str], tables, cap: int) -> dict:
     _stub(src, dst, wss, cap)
     _set_mark(dst, cap)
     return stats
+
+
+BRANCH_NAME_RE = re.compile(r"^exp/GUJI-[0-9]+(-[a-z0-9]+)*$")
+
+
+def check_branch_name(name: str) -> None:
+    """实验分支名本地校验（Worker 同口径，CV0 12-07）：``exp/GUJI-<数字>(-<小写字母或数字>)*``，≤63 字符，无中文／大写。"""
+    if len(name) > 63 or not BRANCH_NAME_RE.match(name):
+        raise SystemExit(f"实验分支名不合规：{name!r}。要 exp/GUJI-<卡号数字>(-<小写字母或数字>)*，最多 63 字符，不能有中文／大写／下划线，"
+                         "例 exp/GUJI-1206-d1w-maijing")
 
 
 def copy_workspaces(src, dst, wss: list[str], *, with_changes: bool = False, reuse: bool = False) -> dict:

@@ -45,6 +45,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import diagnose
+from .volkey import label_key
 from .taxonomy import BIG, FIX, SUBS, _c, _grp_id, _ref, _tok, cause_of, cell_pos, classify, conc_tag
 
 DEFAULT_WS, DEFAULT_TEXT = "siku-zongmu", "96mid1ogzk"
@@ -80,8 +81,9 @@ def _expand_pages(spec) -> set[str]:
 
 
 def vol_key(s: str | int) -> str:
-    """册号按数值作键（1、01、001 同一册；用户 11-27 册号位数统一，迁移前后新旧位数并存）。"""
-    return str(int(s))
+    """册号按数值作键（1、01、001、vol01 同一册；用户 11-27 册号位数统一，迁移前后新旧位数并存）。
+    宽比较口径（`volkey.label_key`）；以前是 `str(int(s))`，遇 `vol01` 这类带前缀的会抛 ValueError。"""
+    return label_key(s)
 
 
 def _nonbody_for(nonbody: dict | None, vol: str, digits: str | None) -> dict:
@@ -109,7 +111,7 @@ def nonbody_of_yaml(raw: str) -> dict[str, str]:
 
 
 def load_nonbody(ws: str) -> dict[str, dict[str, str]]:
-    """中心库 `books` 表的册 yaml 原文 → {册号(三位): {页号: 页型}}。"""
+    """中心库 `books` 表的册 yaml 原文 → {册号(去前导零，`vol_key`): {页号: 页型}}。"""
     from ._cv import connect
     with connect() as con:
         cur = con.cursor()
