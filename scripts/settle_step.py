@@ -122,7 +122,7 @@ def main(argv=None) -> int:
             continue
         if not a.dry_run:
             waited = wait_out_window(ws)
-            if waited:
+            if waited >= 1:
                 print(f"[settle-step] {ws}: 在写库窗口内，等了 {waited:.0f} 秒", flush=True)
         st, msg = settle_one(d, a.dry_run)
         print(f"[settle-step] {ws or d}: {st} {msg}", flush=True)
