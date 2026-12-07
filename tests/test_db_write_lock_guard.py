@@ -18,7 +18,7 @@ def _run(monkeypatch, text, **env):
 
 
 LOCKED = "状态：锁定\n\n谁：QTW总览\n"
-LOCKED_GM4 = "状态：锁定，至 23:59\n\n谁：GM4\n"
+LOCKED_GM4 = "状态：锁定\n\n谁：GM4\n"   # 不写「至 HH:MM」＝一直有效；写 23:59 会随当前时刻（UTC 08–12 点）变成已过期而测试变红（12-07）
 
 
 def test_warn_only_by_default(monkeypatch, capsys):
