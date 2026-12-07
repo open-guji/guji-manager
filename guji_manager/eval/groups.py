@@ -209,7 +209,7 @@ def render_markdown(group: str, arms: dict[str, list[Row]], skipped: dict, n_ite
 # ------------------------------------------------------------------ 命令行
 def make_backend(spec_text: str, group: str):
     """`rule` | `ctx_table[:路径]` | `table:<路径>`（group_clf/1） | `image[:<模型>]`。"""
-    from .._cv import CtxTableBackend, GroupClfTableBackend, JysRuleBackend, RrImageBackend
+    from .groups_backends import CtxTableBackend, GroupClfTableBackend, JysRuleBackend, RrImageBackend
     kind, _, arg = spec_text.partition(":")
     if kind == "rule":
         return JysRuleBackend()

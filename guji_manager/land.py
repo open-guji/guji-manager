@@ -207,7 +207,7 @@ def products_of(ws: Path) -> Path:
 def cv_pending_cells(ws: Path, book: str, out_dir: Path, extra: list[str] | None = None) -> dict:
     """cv 的纯函数入口（cv #1835，经门面）：本机现成 products → 新待审格。只读，不碰中心库／R2／网站／book-text。
     返回 ``{cells, fps, digest, …}``；不再出单格图（2026-12-04：网站用整页图＋坐标截取）。"""
-    from ._cv import pending_cells
+    from .feedback.pending_cells import pending_cells
     out_dir.mkdir(parents=True, exist_ok=True)
     return pending_cells(products_of(ws), book, extra=extra or (), images=False, out_dir=out_dir)
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 def _cv_attr(name: str):
-    """cv 的兼容读口（`manager_api`：read_final_store／final_page_dict／final_dir／invalidate_final／is_admit_step）。
+    """cv 的兼容读口（`manager_api`：read_final_store／final_page_dict／final_dir／is_admit_step）。
     有就转给 cv，规则只在 cv 一处；旧 cv 没有时返回 None，退回下面的本地实现（行为相同）。"""
     try:
         from . import _cv
@@ -179,11 +179,5 @@ def exists_decide(store: Any, book: str, pk: str) -> bool:
 
 def invalidate_decide(store: Any, book: str, pk: str, reason: str, cells: list[str] | None = None) -> bool:
     """这一页的定字产物显式失效（两名目录都标，只标有条目的）；有任一名被标返回 True。"""
-    f = _cv_attr("invalidate_final")
-    if f:
-        return bool(f(store, book, pk, reason, cells))
-    hit = False
-    for s in DECIDE_STEPS:
-        if store.manifest(book, s).invalidate(pk, reason, cells):
-            hit = True
-    return hit
+    from .feedback.decide_events import invalidate_final   # 原 cv feedback/decide_events，12-07 搬进本包
+    return bool(invalidate_final(store, book, pk, reason, cells))
