@@ -444,6 +444,7 @@ def glyphdb_admit(events, db_path: str | None = None,
         return res
     finally:
         _OCC_BOOKS.reset(occ_tok)
+        db.close()          # 原先不关、GC 时才关（12-07 查 ResourceWarning）；入库／撤例各自已提交，close 不改语义
 
 
 def borrowed_clash(db, db_id: str) -> bool:
