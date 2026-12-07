@@ -56,7 +56,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .swap import DIANBEN_ID, SITE_PENDING, chapter_of, parse_books, site_pending_url
+from .swap import DIANBEN_ID, chapter_of, parse_books, site_pending_url
 
 PLACEHOLDERS = ("□", "〓", "▣")
 LACUNA_SRC = "人裁阙文"     # want 来源里带这个＝level=human 的 confirm □（原书刻的阙文方框）：写 □＋lacuna，AI／机器给的 □ 仍当占位不落（GM4 12-04，史記 15:188）

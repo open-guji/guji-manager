@@ -273,7 +273,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
 
 def run_one(spec, book: str, a, params: str | None = None, against: Path | None = None, tag: str = ""):
     """跑一个 bench 在一本书上，写结果目录并返回（结果, 目录）。`params`＝运行覆盖 JSON（ab 的 B 组），None＝现行。"""
-    B = _B()
+    _B()
     stamp = time.strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     out = _results_root(a) / spec.id / book / stamp
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp

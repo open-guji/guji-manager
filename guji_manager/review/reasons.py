@@ -202,15 +202,6 @@ def _fold_fn(x: Context | None):
     return (x.same_writing or x.are_variants) if x else None
 
 
-def _same_form(sol: set, x: Context | None) -> bool:
-    """解法给的几个字彼此是同字异形（象／𧰼、寇／㓂、會／㑹…）→ 不算「几个字」。没给判等函数就不折叠。"""
-    fold = _fold_fn(x)
-    if not (fold and len(sol) > 1):
-        return False
-    first, *rest = sorted(sol)
-    return all(fold(first, r) for r in rest)
-
-
 def _distinct(sol: set, x: Context | None) -> list[str]:
     """解法给的字按同字异形折叠后的不同字；没给判等函数就逐字比。"""
     fold = _fold_fn(x)
@@ -619,10 +610,6 @@ def _none_cols(root: Path, name: str) -> frozenset[int]:
     """册配置 `reference_profile` 列级 none 段在本页声明的无参照列（cv align_ref 产物 `none_cols`，CV0 11-28）。"""
     ar = _load_layer(root / "align_ref" / name, "align_ref") or {}
     return frozenset(int(c) for c in ar.get("none_cols") or [])
-
-
-def _layer_note(root: Path, name: str) -> str:
-    return str((_load_layer(root / "align_ref" / name, "align_ref") or {}).get("note") or "")
 
 
 def _bleed_ids(root: Path, name: str) -> set[str]:

@@ -161,7 +161,7 @@ def run(argv: list[str]) -> int:
             x["备注"] = "；".join(note)
             continue
         vol, pg_s, col_s, _ = key.split(":", 3)
-        pg, col = int(pg_s), int(col_s)
+        pg, _col = int(pg_s), int(col_s)
         x["页"] = pg
         if x["_vol"] not in prods:
             prods[x["_vol"]] = prod(x["_vol"])

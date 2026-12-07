@@ -97,7 +97,6 @@ def _sheets(todo: list[dict], ws: str | None, text: str | None, out: Path, per: 
     from .glyph_render import renderer
     render = renderer()
     readers: dict = {}
-    ims: dict = {}
     for t in todo:
         book = t["id"].split(":")[0]
         rd = readers.get(book) or readers.setdefault(book, _cv.patch_reader(book))
