@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import os
+import sys
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -217,6 +218,8 @@ def upload_via_worker(repo, objs: dict[str, Obj], bucket: str = "exp", workers: 
                 break
             for r in res:
                 stats[r] += 1
+            if (i // PUT_BATCH) % 25 == 24 or i + PUT_BATCH >= len(todo):   # 每 1000 张报一次进度，免得大批量传输静默几十分钟分不出慢还是卡（12-07 SGW g1 快照 129k 张）
+                print(f"[上传] {min(i + PUT_BATCH, len(todo))}/{len(todo)} {dict(stats)}", file=sys.stderr, flush=True)
         else:
             rest = []
         if rest:
