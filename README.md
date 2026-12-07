@@ -15,7 +15,7 @@
 
 ## 安装
 
-manager **不把 open-guji-cv 声明成依赖**（2026-11-28 用户定）：cv 没有上包索引，只有 GitHub Release；各册还按 `cv_version` 钉不同的 cv，写成依赖的话，装或升级 manager 可能换掉册钉的 cv。两个包分开装：
+manager 不把 open-guji-cv 声明成依赖，两个包分开装：
 
 ```bash
 pip install --no-deps guji_manager-<版本>-py3-none-any.whl    # manager，Release 附件
@@ -23,9 +23,7 @@ python install_release.py <cv 版本，不带 v>                    # cv，脚�
 guji-manager check                                             # 核对契约
 ```
 
-- 模型、字体、语料要在两个包**装进同一个环境后**自己取：`guji model fetch`、`guji font fetch`、`guji corpus fetch`（命令在 manager 里，要 `GUJI_DATA_TOKEN`，可设成读令牌的值）。cv v0.9.16 的 `install_release.py` 经 `python -m open_guji_cv` 调这三条，该入口不载 manager 的命令，所以不论先装哪个，脚本这一步都取不到：它会提示取回不全、装后自检缺 `models/…`、返回 1，这时 wheel、依赖和资源包已经装好，接着跑上面三条。
-- **不要只装 cv 的 wheel**：models、config、formats、precleaned 在另外的资源包里，由 `install_release.py` 解开。缺了它们，cv v0.9.16 连 `guji-cv version` 都跑不起来。
-- 册钉了 `cv_version` 的，装那一版 cv；不同版本的 cv 各用一个环境，用 `GUJI_CV_BIN` 指定要用的 `guji-cv`（没设或设成空串时找 PATH 上的）。
+为什么分开装、装完还要取的模型／字体／语料、多版本 cv 怎么并存、`check` 的返回值，见 Wiki [安装与环境](https://github.com/open-guji/guji-manager/wiki/安装与环境)（源文件 [wiki/安装与环境.md](wiki/安装与环境.md)）。
 
 ## 开发
 
