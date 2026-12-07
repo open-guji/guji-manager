@@ -18,7 +18,7 @@ from .._cv import jobs_spec as SP
 
 SECTION, KEY, WRITER = "jobs", "board", "任务库"
 RECENT = 40                 # 表里留最近结束的几条
-_MIN_GAP_S = 120            # 节流：本进程两次写之间至少隔这么久（force 不受限）
+_MIN_GAP_S = 300            # 节流：本进程两次写之间至少隔这么久（force 不受限）。12-06 Cloudflare 用量：由 120 放到 300，多个执行方心跳各写一次，看板读写都不用那么勤
 _last = 0.0
 _central = None             # 看板写中心库 progress（D1，经 Worker），与任务库分开连
 
