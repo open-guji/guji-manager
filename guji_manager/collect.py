@@ -1765,7 +1765,7 @@ def sweep_unconsumed(ws: Path, a) -> dict:
     """端到端票账的最后一段：人裁事件已写、路由表要它去消费者、却还没记账的（漏 route，或缺产物包）。
     GM4 管线写的批次（``H-web-*``）自动补 ``guji events route <批次>``，补完 ``guji db sync`` 推库；
     别的线的批次（ZM-、H-ZM-、H-quick- 等）不替他们跑，只列清单交书线。返回 {"routed": [批次], "remaining": {(批次, 消费者): 条数}}。"""
-    from .cli_db import unconsumed_report
+    from .feedback.unconsumed import unconsumed_report
     out = {"routed": [], "remaining": {}, "errors": []}
     try:
         rep = unconsumed_report(ws)

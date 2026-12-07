@@ -339,11 +339,11 @@ def test_write_unconsumed_tsv(tmp_path):
 
 def test_sweep_unconsumed_routes_only_web_batches(monkeypatch, tmp_path):
     import types
-    from guji_manager import cli_db
+    from guji_manager.feedback import unconsumed
     calls = []
     reps = [{("H-web-vol20-r1", "gold_add"): 3, ("ZM-x", "gold_add"): 5, ("H-web-vol13-r1", "glyphdb_admit"): 2},
             {("ZM-x", "gold_add"): 5, ("H-web-vol13-r1", "glyphdb_admit"): 2}]
-    monkeypatch.setattr(cli_db, "unconsumed_report", lambda ws: reps.pop(0))
+    monkeypatch.setattr(unconsumed, "unconsumed_report", lambda ws: reps.pop(0))
     monkeypatch.setattr(C, "_run", lambda cmd, env, tries=1: calls.append([str(c) for c in cmd]) and 0)
     a = types.SimpleNamespace(dry_run=False, no_push=False)
     out = C.sweep_unconsumed(tmp_path, a)
