@@ -33,6 +33,9 @@ ALLOWED: list[frozenset[str]] = [frozenset(s.split()) for s in (
     "bench.baseline bench.publish",
     "bench.cli bench.legacy",
     "commands steps",
+    # 12-07 #2091 从 cv 接手 decide_events 时带来：products_io.invalidate_decide 函数内懒导入 decide_events，
+    # decide_events 又取 products_io.DECIDE_STEPS。宜把 invalidate_decide 挪进 decide_events 再删这行
+    "feedback.decide_events products_io",
 )]
 MAX_SCC = max(len(s) for s in ALLOWED)
 
