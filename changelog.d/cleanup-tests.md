@@ -1,0 +1,1 @@
+- PATCH（12-07，深度清理，只改测试）：删 9 个测试文件里永不触发的 `skipif(not DSN)`（中心库 11-18 迁 D1 后 `pg_fixtures.DSN` 是常量 "sqlite"），文件头「没 GUJI_TEST_PG_DSN 就跳过」的说法改正；swap 相关 4 个测试挪进 `tests/swap/`、`test_vis_ctx_stable` 挪进 `tests/final_review/`，`test_retarget_tail_delete` 并进同测一个函数的 `swap/test_retarget_left_punct.py`；`test_closeout` 的 book-text 检出路径可用 `GUJI_BOOK_TEXT` 指定（原先写死本机路径）。测试数不变（3961 过）。
