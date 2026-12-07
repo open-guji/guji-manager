@@ -1,6 +1,5 @@
-"""任务库的读写。连法看 databases.toml 的 ``[jobs]``：``pg-tunnel``＝美国机 Postgres（经 jobsdb 隧道，要
-JOBSDB_TOKEN＋JOBSDB_PASSWORD），``d1-worker``／``sqlite``＝D1 独立库 guji-jobs（2026-11-22 用户定搬，见 ``store_d1``）。
-下面各函数是 Postgres 写法；连接是 D1 的（``conn.is_d1``）就转给 ``store_d1`` 的同名函数。
+"""任务库的读写。连法看 databases.toml 的 ``[jobs]``：``d1-worker``／``sqlite``＝D1 独立库 guji-jobs（2026-11-22 用户定搬，见 ``store_d1``）。
+下面各函数是 Postgres 写法（旧库已删，只剩 D1 一条路）；连接是 D1 的（``conn.is_d1``）就转给 ``store_d1`` 的同名函数。
 
 任务库 11-03 从 Neon 切到美国机；Neon 项目 2026-11-19 已删，没有退路。`GUJI_JOBS_BRANCH` 只影响产物包的改动名。
 领单：`FOR UPDATE SKIP LOCKED` 挑一条 queued，同册有在跑的就跳过（另有唯一索引兜底）；
@@ -45,8 +44,7 @@ def enabled() -> bool:
         return True
     if spec["driver"] == "d1-worker":
         return bool(dbconfig.tokens("jobs"))
-    from . import jobsdb
-    return jobsdb.enabled()
+    return False
 
 
 def connect():
@@ -55,13 +53,7 @@ def connect():
     if backend() == "d1":
         from . import d1
         return d1.connect()
-    from . import jobsdb
-    if jobsdb.enabled():
-        c = jobsdb.connect()
-        c.autocommit = True
-        return c
-    raise SystemExit("任务库在美国机，本 shell 没有 JOBSDB_TOKEN（Neon 已删，没有退路）。"
-                     "请用 guji_jobs（会自动载入 secret），或先 . /etc/guji_secrets.sh。")
+    raise SystemExit("任务库已在 D1（databases.toml 的 [jobs]）；旧 Postgres 任务库 11-26 已删，没有退路。")
 
 
 def connect_central():

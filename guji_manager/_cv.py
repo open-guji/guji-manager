@@ -661,7 +661,6 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     "jobs_store": ("jobs.store", None),
     "CTX_ENCODER": ("datastore.packs", "CTX_ENCODER"),
     "Destination": ("feedback.routes", "Destination"),
-    "jobs_jobsdb": ("jobs.jobsdb", None),
     "jobs_store_connect": ("jobs.store", "connect"),
     "GlyphHooks": ("datastore.workcopy", "GlyphHooks"),
     "_db_manifest": ("datastore.workcopy", "_db_manifest"),
