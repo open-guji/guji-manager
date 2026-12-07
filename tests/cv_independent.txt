@@ -17,7 +17,6 @@ tests/from_cv/test_jobs_ml_env.py
 tests/from_cv/test_jobs_notify.py
 tests/from_cv/test_jobs_reason.py
 tests/from_cv/test_jobs_runner_refresh.py
-tests/from_cv/test_jobs_transport.py
 tests/from_cv/test_jobs_worker_conn.py
 tests/from_cv/test_jobs_ws_repo.py
 tests/from_cv/test_ledger_emptied_guard.py
@@ -91,8 +90,6 @@ tests/test_jobs_cleanup.py
 tests/test_jobs_d1.py
 tests/test_jobs_finish_reaped.py
 tests/test_jobs_lost_free.py
-tests/test_jobsdb_retry.py
-tests/test_jobsdb_tunnel_revive.py
 tests/test_land_reason_diff.py
 tests/test_landing_policy.py
 tests/test_layer_u.py
