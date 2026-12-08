@@ -316,11 +316,12 @@ def test_claim_heavy_row_segment_only_w2_pool(conn, monkeypatch):
         "h1": {"from": None, "to": None},                       # 整条
         "h2": {"from": "border_detect", "to": "row_segment"},
         "h3": {"from": "column_band", "to": "cell_shrink"},
+        "h4": {"from": "glyph_match", "to": None},              # 12-08 全唐文 glyph_match→尾：旧池白跑，也算重型
     }
     ids = {}
     for i, (h, st) in enumerate(cases.items()):
         ids[h] = S.submit(conn, _spec(f"b{i}", steps=st), h, by="A20", why="测")["id"]
-    light = {"from": "glyph_match", "to": None}
+    light = {"from": "cell_traits", "to": None}
     ids["l"] = S.submit(conn, _spec("b9", steps=light), "hl", by="A20", why="测")["id"]
     got = S.claim(conn, "worker-7")                                   # 旧池：只能领不含 row_segment 的
     assert got[0]["id"] == ids["l"]
@@ -330,4 +331,6 @@ def test_claim_heavy_row_segment_only_w2_pool(conn, monkeypatch):
     monkeypatch.setenv("GUJI_JOBS_HEAVY_POOL", "")                    # 空串＝本机什么都领
     assert S.claim(conn, "worker-8")[0]["id"] == ids["h2"]
     monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL")
+    assert S.claim(conn, "worker-8") is None
     assert S.claim(conn, "w2-4")[0]["id"] == ids["h3"]
+    assert S.claim(conn, "w2-5")[0]["id"] == ids["h4"]
