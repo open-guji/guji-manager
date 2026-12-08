@@ -4,6 +4,19 @@
 
 ## [未发版]
 
+## [0.7.108] - 测试中
+- PATCH：round-check 加页级体检（前移登记 F-GM4-1206f，GM2 12-07）：包里新出 `pages.tsv`，列页内正文待审 ≥5 格的页（格数、列数、切分类格数、原因前四、该回 2b 切分／遮挡／1d 对位），summary.json 记 `dense_pages`；`pending-stats`／`suggest` 的诊断信号多一条「整页成片待审」。只读，不改判定。全唐文 061–070、091–100 二十册包口径：待审 2,128 格里 62 页占 553 格（26%）。第二步 README 2b 行写进重切前 `recut-precheck`，2e 行写进页级体检。
+- PATCH（12-07，GM2）：bench 交单拒收缩写 sha 的 `bench.dataset`（4–39 位十六进制），提示 `git rev-parse` 展开后再交；执行方 git fetch 认不了缩写，12-05 #22344–22353 因此整批 blocked。
+- PATCH（12-07，GM3）：`guji db pull --vol <册>…` 单册轻量拉库（册 yaml、uid／notes／anchors／wenyi、待审条目、锚图；不碰字形库、不重建 glyph.db；事件裁定按批名不分册，另加 `--only`）。
+- PATCH（12-07，GM2）：删旧 Postgres 任务库的残留：`databases.toml` 的 `[jobs_pg]`、`jobs/jobsdb.py` 隧道、`scripts/jobs_pg_to_d1.py` 及其测试；`jobs.store` 在非 D1 配置下直接报错。
+- PATCH（12-08，GM1）：新命令 `guji start pagekinds-detect <册>`（1e／1f 开书体检）：自动探测卷首目录页、表页、校官职名短列页，建议册 `page_kinds`，新书不再各自手数页范围。判据用 cv v0.10.36 `detectors/special_page`（CV1 12-04）的逐页特征，manager 侧加：表页／目录页要求版面 ≥5 列（书衣粗外框不再被当表页）、弱目录页只在紧挨强目录页时并入、同类两段之间隔 ≤2 页补洞、校官职名短列页（页闸因列数拒收且整页有字）。册配置点名优先：点名页不改、不重复建议，点名与探测不一致的列出来。`--sheet <目录>` 出每类抽样联系表看图，`--write` 只往本机册 yaml 的 `page_kinds` 加页（保留原写法与注释，不推库），`--blind` 验证用。不进任何 Step、不进指纹、不改产物。盲跑对手工声明（详见 wiki 版式与参数「实测」）：目录页汉书 01 58/58、南史 01 73/73、北史 01 85/93、晋书 01 目视 80/80、旧唐书 01 148/150（多的两页不是目录）；表页汉书 06 116/116；已知盲区：无横线的算表（旧唐书 21）、殿本职名页、历志短列算法页会被误判目录。顺手修 `guji start source -h` 帮助串里未转义的 `%` 导致打印帮助崩溃。
+- PATCH（12-08，GM2）：R2 批量上传批与批之间并发（缺省 4 批，`GUJI_UPLOAD_BATCH_WORKERS` 可改；每批仍 40 张）：SGW g1 快照 129k 张串行每批约 17 秒、全量要十几小时。
+- PATCH（12-07，GM2）：R2 批量上传（db push／glyph-db snapshot-upload 等走 upload_via_worker）每 1000 张在 stderr 报一次进度（已处理/总数＋计数），大批量不再静默（SGW g1 快照 129k 张 17 分钟无输出分不出慢还是卡）。
+- PATCH（12-08，CV0）：执行方上线（`guji job work` 起）先收回**本执行方**（同名同会话）上个进程没收尾的领单、当场退回排队，不再白等 10 分钟租约（12-05～08 全唐文 rerun 失联 65 次，等租约共约 11 小时）；`GUJI_JOBS_NO_RECLAIM=1` 关。只有 D1 写法。
+- PATCH（12-08）：`guji cos-tier` 加 `--jobs` 册内并发；COS 重试改 8 次、指数退避加抖动（上限 60 秒）（#2140）。
+- PATCH：拆分收尾第三批：cv 的 `clustering/audit`、`glyph_ledger`、`glyph_selfcheck`（字形库账本、体检）搬进本包 `clustering/`，`_cv`、控制台门面与相关测试改指本包；cv 那三份下个 MINOR 删。测试随搬（`tests/clustering/`，字形库夹具 conftest 一并带来）。
+- PATCH：拆分收尾第二批：cv 的 `clustering/ids_lookup`、`clustering/variant_sources`（含联网取字统网的 `ZiCache`）、`utils/bootstrap` 搬进本包（`feedback/ids_lookup`、`review/variant_sources`、`eval/bootstrap`），`_cv` 与控制台门面改指本包；读字表、汉字库等仍经 `_cv` 取 cv 的。cv 那三份下个 MINOR 删。
+
 ## [0.7.107] - 2026-12-07
 
 - PATCH（12-06，GM4，用户定「认不出」拆出来）：无法识别字事件从 `v=figure`＋`unk` 拆成独立 `v=unrec`，**第一期只改读口**，两种写法都认：`levels.SETTLED_VS`／`lint.CONFIRM_V`／`pack_stats`／`cellvotes.EXCLUDE_VS` 加 `unrec`；新 `levels.unk_of`（unrec 缺描述取「无法识别」）；`figures.figure_cells`、`crop_exclude` 消费者、`collect.figure_want`／`current_figures` 认 `unrec`。写口（`payload_of("unrec")`）不变，等 cv 读口与 Worker `pendinglive.ts` 的 `HUMAN_VS` 镜像也认 `unrec` 后再改（第二期）。

@@ -1,1 +1,0 @@
-- PATCH：拆分收尾第三批：cv 的 `clustering/audit`、`glyph_ledger`、`glyph_selfcheck`（字形库账本、体检）搬进本包 `clustering/`，`_cv`、控制台门面与相关测试改指本包；cv 那三份下个 MINOR 删。测试随搬（`tests/clustering/`，字形库夹具 conftest 一并带来）。
