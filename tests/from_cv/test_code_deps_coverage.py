@@ -45,6 +45,9 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
     ("open_guji_cv.steps.glyph_match", "open_guji_cv.clustering.sim_cnn"):
         "只在 sim_model 开时换精验（cv#1394，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "开着时权重 sha256＋sim_cnn 代码哈希经 sim_model_sha 进参数指纹，改 sim_cnn 照样判过期",
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.clustering.lib_emb_cache"):
+        "只缓存 sim_model 开时的整库嵌入到盘（cv#2764，CV3 冷启动提速）：命中读回的就是上次整库现算的那张表，逐位相同，故产物不变（走 code_equiv 登记 glyph_match 模块）；"
+        "键含权重 sha、torch 版本与全部归一图字节，库或权重变了就现算；不进 code_deps，缓存代码改动不让各书判过期（sim_cnn 才进 sim_fingerprint，该模块不动）",
     ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_stages"):
         "只在 stages 开时跑库匹配之后的分段判定（cv#1589，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "开着时 glyph_stages、near_route、shape_stage、groups.methods、ids_online、registry 的代码哈希＋形近字组表＋终判组模板库"
@@ -202,6 +205,7 @@ def test_existing_gaps_only_shrink():
 
 #: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
 PENDING_CV: dict[tuple[str, str], str] = {
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.clustering.lib_emb_cache"): "cv #2764 未合前 dev 上还没有这个 import；合进 cv dev 后删本行",
 }
 
 
