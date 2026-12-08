@@ -586,6 +586,17 @@ def cmd_job(a) -> None:
     elif act == "bump":
         print("已改" if db(S.bump, a.id, a.priority, _actor()) else "✗ 只有排队中的能改优先级")
     elif act == "retry":
+        j = db(S.get, a.id)
+        sp = (j or {}).get("spec")
+        if isinstance(sp, str):
+            try:
+                sp = json.loads(sp)
+            except ValueError:
+                sp = None
+        ds = ((sp or {}).get("bench") or {}).get("dataset") if isinstance(sp, dict) else None
+        if isinstance(ds, str) and SP.is_short_sha(ds):
+            sys.exit(f"✗ #{a.id} 的 bench.dataset 是缩写 sha {ds!r}，执行方取不到，重排也会再 blocked："
+                     "git rev-parse 展开成 40 位后重新 submit")
         print("已重新排队" if db(S.retry, a.id, _actor()) else "✗ 只有失败、拦下、取消的能重排")
     elif act == "work":
         from .runner import work
