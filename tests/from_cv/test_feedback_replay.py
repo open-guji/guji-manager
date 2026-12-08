@@ -83,7 +83,7 @@ def test_no_replay_flag(ws):
 
 
 def test_replay_is_idempotent_and_evicted_history_stays_out(ws):
-    from open_guji_cv.clustering.audit import evict_instance
+    from guji_manager.clustering.audit import evict_instance
     EventLog(ws / "feedback").append([_ev("srv", 1, 2, "以", "2026-09-27T23:30:00Z")])
     _rebuild()
     _rebuild()
@@ -159,7 +159,7 @@ def test_admit_candidate_model_actor_skipped(ws):
 
 
 def test_admit_candidate_consumed_once_and_evicted_stays_out(ws):
-    from open_guji_cv.clustering.audit import evict_instance
+    from guji_manager.clustering.audit import evict_instance
     from guji_manager.feedback.replay import replay_admit_candidates
     log = EventLog(ws / "feedback")
     log.append([_cand("candidates-t", 1, 2, "admit", "2026-09-27T20:00:00Z", shape="以")])

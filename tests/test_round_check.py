@@ -386,7 +386,7 @@ def test_cell_rows_match_pending_stats_columns():
 def test_selfcheck_state_none_and_stale(monkeypatch, tmp_path):
     from guji_manager import round_check as rc
     import guji_manager._cv as _cvm
-    from open_guji_cv.clustering import glyph_selfcheck as G
+    from guji_manager.clustering import glyph_selfcheck as G
     db = tmp_path / "glyph.db"
     monkeypatch.setattr(_cvm, "glyph_db_path", lambda: str(db), raising=False)
     monkeypatch.setattr(G, "load_findings", lambda out=None: ({}, []))
