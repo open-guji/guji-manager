@@ -1,1 +1,0 @@
-- `guji job retry` 拒重排 bench.dataset 写缩写 sha 的单（执行方 git fetch 取不到，重排仍 blocked；#2126 只管新交单）；提示展开成 40 位后重新 submit。

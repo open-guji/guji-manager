@@ -1,2 +1,0 @@
-- 执行方领单前自动补字体（`_font_gate`）：cv v0.10.37 起字体出 git，缺字体会让 glyph_candidate 整页失败；领单前跑 `guji font fetch`（成功后 6 小时不再查，失败 10 分钟后重试，永不挡领单）。
-- 执行方起管线子进程时缺省设持久 `GUJI_CACHE_DIR=~/.cache/guji-jobs-cache`（同机各单共享，免每单冷启动重建；环境或单 env 已设的不覆盖；低盘时照常可清）。执行机须升到本版才生效。

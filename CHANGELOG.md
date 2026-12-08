@@ -4,6 +4,17 @@
 
 ## [未发版]
 
+## [0.7.109] - 2026-12-08
+- PATCH（12-08，GM1）：`guji start pagekinds-detect --write` 改为只自动写高信心页（强目录／表页连成 ≥3 页的段），弱特征并入页、补洞页、孤页、短列职名页留给联系表，看过再 `--write-all`（CV0 转 sheldon 12-07：自动写 page_kinds）。JSON 多 `confident_pages`。
+- PATCH（12-08，GM1）：`pagekinds-detect` 接 cv #2756 `classify_zhiming`（疏字职名页，殿本卷首职名页、SGW 衔名页）：新类 zhiming，建议写 `page_kinds.roster`，不自动写、要看图；顺序 table→zhiming→目录。旧 cv 没有该函数时跳过。
+- 修：`guji events route` / replay 遇本机没有该页切分产物（glyphdb_admit 的 no_products，没取图没入库）时，不再把事件记成已消费（此前空消费）；换到有产物的机器再消费。ConsumeResult 新增 retry_ids。
+- PATCH（12-08，GM2）：`guji review-pages char sheet` 缺省 `--per-char` 14→3，并按快审第一层规则筛格（去小注 a/b、列首、一二三己已巳日曰，cov 限 .90–.95；新参数 `--cov-min/--cov-max/--col-len/--with-jiazhu`）；要旧行为给 `--per-char 14 --cov-min 0 --cov-max 0 --with-jiazhu`（列首仍去）。
+- collect-all、land-web 的 CV_TAG 升到 v0.10.38（collect_dry 试跑五册全绿）。
+- `guji job retry` 拒重排 bench.dataset 写缩写 sha 的单（执行方 git fetch 取不到，重排仍 blocked；#2126 只管新交单）；提示展开成 40 位后重新 submit。
+- 执行方领单前自动补字体（`_font_gate`）：cv v0.10.37 起字体出 git，缺字体会让 glyph_candidate 整页失败；领单前跑 `guji font fetch`（成功后 6 小时不再查，失败 10 分钟后重试，永不挡领单）。
+- 执行方起管线子进程时缺省设持久 `GUJI_CACHE_DIR=~/.cache/guji-jobs-cache`（同机各单共享，免每单冷启动重建；环境或单 env 已设的不覆盖；低盘时照常可清）。执行机须升到本版才生效。
+- PATCH（12-08，GM2）：跑含 glyph_candidate 的单前自动把全字表向量包拉到本机缓存（`ops/prep.ensure_emb_pack`，等同 `guji cache pull-rare-index` 不带参数那半；缓存有就跳过，失败只提示不挡跑批；`GUJI_NO_RARE_INDEX_PREP=1` 关）。执行机镜像够不着，所以放起单前。
+
 ## [0.7.108] - 2026-12-08
 - PATCH：round-check 加页级体检（前移登记 F-GM4-1206f，GM2 12-07）：包里新出 `pages.tsv`，列页内正文待审 ≥5 格的页（格数、列数、切分类格数、原因前四、该回 2b 切分／遮挡／1d 对位），summary.json 记 `dense_pages`；`pending-stats`／`suggest` 的诊断信号多一条「整页成片待审」。只读，不改判定。全唐文 061–070、091–100 二十册包口径：待审 2,128 格里 62 页占 553 格（26%）。第二步 README 2b 行写进重切前 `recut-precheck`，2e 行写进页级体检。
 - PATCH（12-07，GM2）：bench 交单拒收缩写 sha 的 `bench.dataset`（4–39 位十六进制），提示 `git rev-parse` 展开后再交；执行方 git fetch 认不了缩写，12-05 #22344–22353 因此整批 blocked。

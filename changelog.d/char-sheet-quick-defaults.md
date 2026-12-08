@@ -1,1 +1,0 @@
-- PATCH（12-08，GM2）：`guji review-pages char sheet` 缺省 `--per-char` 14→3，并按快审第一层规则筛格（去小注 a/b、列首、一二三己已巳日曰，cov 限 .90–.95；新参数 `--cov-min/--cov-max/--col-len/--with-jiazhu`）；要旧行为给 `--per-char 14 --cov-min 0 --cov-max 0 --with-jiazhu`（列首仍去）。
