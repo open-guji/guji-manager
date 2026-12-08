@@ -390,6 +390,17 @@ PERF_HOOKS: dict[str, dict] = {
     "open_guji_cv.clustering.cnn_candidates": {"methods": {"CnnCandidates": ("topk_batch", "emb_topk_batch",
                                                                             "emb_topk_batch_subset")}},
     "open_guji_cv.clustering.stroke_evidence": {"methods": {"StrokeEvidence": ("rerank_rows",)}},
+    # ── 2026-12-08 第四轮（CV0 性能复查）：12-01～08 新冒出的大头 cut_gate 93 h、context_rank 100 h、glyph_near 33 h、
+    # cell_state 15 h 都没有分段。旧 cv 没有的模块／函数 import 或取属性失败就跳过。
+    "open_guji_cv.gates.cut_gate": {"funcs": ("jiazhu_column_frac", "inner_rule_points", "inward_gap_exempt", "foreign_flags",
+                                              "overlap_slots", "_blob_scores", "col_flag_holds", "quality_flags",
+                                              "judge_min_score", "lone_jiazhu_slots")},
+    "open_guji_cv.gates.cell_quality": {"funcs": ("score_page", "page_inputs", "clean_page")},
+    "open_guji_cv.gates.cell_foreign": {"funcs": ("foreign_ink", "blob_foreign", "seam_erase", "side_clip")},
+    "open_guji_cv.gates.row_segment_gate": {"funcs": ("_col_profile",)},
+    "open_guji_cv.clustering.ctx_fill": {"methods": {"CtxLM": ("_logp", "prefetch", "sem")}},
+    "open_guji_cv.steps.glyph_near": {"methods": {"GlyphNearStep": ("_pass", "_patches", "_cell")}},
+    "open_guji_cv.steps.cell_state": {"funcs": ("classify", "detect_page", "alt_page")},
 }
 _HOOKED = False
 
