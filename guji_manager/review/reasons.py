@@ -386,13 +386,16 @@ SELFCHECK_DETAIL = "同字对照自检："
 #: 撤库重审（Sheldon 11-09）：库内刻例审阅卡上人点了「撤库」的格（多半切坏、认不出字），cv seed_admit `evict_review` 闸
 #: 退回待审、带 doubt 码 `evict_review`：归 seg_defect，细分记 evict_review。
 EVICT_REVIEW = "evict_review"
+#: 出口闸字框质量分拦截（cv `seed_admit.cut_quality_detail`，CV4 12-08，GM2/GM3 定方案 B）：仍归 seg_defect，细分写 `cut_quality:<头>`
+#: （头＝foreign/trunc/merge/split），不新增原因取值；pending_stats 按这个前缀单独计数。
+CUT_QUALITY_PREFIX = "cut_quality:"
 SEG_KINDS = ("merged", "clipped", "bleed", "frame_residue", JIAZHU_UNEVEN, EVICT_REVIEW)
 
 
 def seg_kind_of(c: Cell) -> str:
     """切坏细分：单上的 `seg_kind` 优先，其次产物 evidence.seg_kind，再次 doubt 码 jiazhu_uneven；不在 SEG_KINDS 里的不认。"""
     k = c.seg_kind or (c.evidence or {}).get("seg_kind")
-    if k in SEG_KINDS:
+    if k in SEG_KINDS or (isinstance(k, str) and k.startswith(CUT_QUALITY_PREFIX)):
         return k
     if JIAZHU_UNEVEN in c.codes:
         return JIAZHU_UNEVEN

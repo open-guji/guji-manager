@@ -57,3 +57,9 @@ def test_cut_quality_detail_counted_by_head(tmp_path):
     s = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert s["by_src"] == {"cut_quality:foreign": 2, "cut_quality:merge": 1}
     assert s["by_reason"]["seg_defect"] == 4
+
+
+def test_seg_kind_of_accepts_cut_quality_prefix():
+    from guji_manager.review.reasons import Cell, seg_kind_of
+    assert seg_kind_of(Cell(id="b:1:1:1", evidence={"seg_kind": "cut_quality:merge"})) == "cut_quality:merge"
+    assert seg_kind_of(Cell(id="b:1:1:1", evidence={"seg_kind": "cut_quality_x"})) != "cut_quality_x"
