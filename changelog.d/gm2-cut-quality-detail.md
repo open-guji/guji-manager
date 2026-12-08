@@ -1,1 +1,0 @@
-- PATCH（12-08，GM2）：`guji pending-stats`：待审 detail 以 `cut_quality:<head>`（cv 切分质量拦截，原因归 seg_defect）开头的格按 head 单独计入 by_src 与报告「单独计数」行，不新增原因取值。
