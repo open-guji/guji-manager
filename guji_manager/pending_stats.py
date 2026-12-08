@@ -347,13 +347,20 @@ def _reason(v) -> str:
 
 #: 单独计数的标记：单上 `src`，或 pending_reason_detail 前缀。（待收字 11-05 定加取值 glyph_pending，按原因计数，不在这里）
 DETAIL_TAGS = (("同字对照自检：", "seg_selfcheck"),)
+#: 切分质量拦截（cv cut_gate quality_hold）：原因归 seg_defect，detail 写 `cut_quality:<head>`（foreign／merge／trunc），不新增原因取值。
+CUT_QUALITY_PREFIX = "cut_quality:"
 
 
 def _tag_of(c: dict) -> str:
     if c.get("src"):
         return str(c["src"])
     d = str(c.get("pending_reason_detail") or "")
-    return next((t for pre, t in DETAIL_TAGS if d.startswith(pre)), "")
+    t = next((t for pre, t in DETAIL_TAGS if d.startswith(pre)), "")
+    if t:
+        return t
+    if d.startswith(CUT_QUALITY_PREFIX):   # cv cut_gate 质量拦截：detail＝cut_quality:<head>，按 head 分开计数（SGW 放行率）
+        return d.split(" | ")[0].strip()
+    return ""
 
 
 def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=None,
