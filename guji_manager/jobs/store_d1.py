@@ -10,6 +10,7 @@ D1 单库串行执行，天然不会两人同时领到一条）：
 from __future__ import annotations
 
 import json
+import os
 import random
 import socket
 import uuid
@@ -225,6 +226,9 @@ WHERE j.status = 'queued'
   AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
+  AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab')
+       OR NOT ((json_extract(j.spec, '$.steps.from') IS NULL OR json_extract(j.spec, '$.steps.from') IN (SELECT value FROM json_each(?10)))
+               AND (json_extract(j.spec, '$.steps.to') IS NULL OR json_extract(j.spec, '$.steps.to') NOT IN (SELECT value FROM json_each(?11)))))
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
@@ -232,12 +236,28 @@ ORDER BY j.priority,
 LIMIT 1""".format(now=NOW)
 
 
+#: 重型整册单（含 row_segment 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
+#: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，
+#: 前缀可用环境变量 GUJI_JOBS_HEAVY_POOL 改（空串＝本机什么单都领，本机调试用）。只在新代码的执行方生效，旧进程要等自更新。
+HEAVY_STEP = "row_segment"
+HEAVY_POOL_DEFAULT = "w2-"
+
+
+def _heavy_args(worker: str) -> list:
+    """（?9 是否领重型单, ?10 能让区间含 row_segment 的 from 取值, ?11 让区间不含 row_segment 的 to 取值）。"""
+    from ..recompute.triggers import DEFAULT_ORDER
+    pool = os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT)
+    i = DEFAULT_ORDER.index(HEAVY_STEP)
+    return [1 if worker.startswith(pool) else 0, json.dumps(list(DEFAULT_ORDER[:i + 1])),
+            json.dumps(list(DEFAULT_ORDER[:i]))]
+
+
 def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None) -> list[tuple[str, list]]:
     from .spec import version_n
     from .. import __version__
     from .spec import book_id
     pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__),
-                 json.dumps(skip_books) if skip_books else None, book_id({}) or ""]
+                 json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker)]
     return [
         (f"UPDATE job SET status = 'running', attempts = attempts + 1, started_at = coalesce(started_at, {NOW}),"
          f" stage = 'claimed', progress = NULL, error = NULL, run_after = NULL, updated_at = {NOW}, mark = ?1"
