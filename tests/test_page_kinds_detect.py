@@ -131,3 +131,15 @@ def test_table_gap_wider_than_toc_gap():
     got = PKD.smooth(cl, gap=2, table_gap=4)
     assert got["table"]["pages"] == list(range(3, 11))        # 隔 4 页：补
     assert got["toc"]["pages"] == [13, 14, 18, 19]            # 隔 3 页 > gap 2：不补
+
+
+def test_confident_excludes_weak_filled_isolated():
+    rows = {p: {"class": "body", "why": ""} for p in range(1, 40)}
+    for p in range(5, 10):
+        rows[p]["class"] = "toc"
+    rows[10]["class"] = "toc_weak"       # 延伸页：低信心
+    rows[20]["class"] = "toc"            # 孤页
+    rows[30]["class"] = "short"
+    res = PKD.suggest({"rows": rows, "missing": [], "declared": {}})
+    assert res["confident_pages"] == {"roster": [5, 6, 7, 8, 9]}
+    assert 10 in res["new_pages"]["roster"] and 20 in res["new_pages"]["roster"]

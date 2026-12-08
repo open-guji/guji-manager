@@ -68,16 +68,21 @@ def cmd_pagekinds_detect(args) -> int:
         PKD.print_report(res)
         for f in res.get("sheets", []):
             print(f"联系表：{f}")
-    if args.write and args.blind:
+    if (args.write or args.write_all) and args.blind:
         print("✗ --blind 与 --write 不能同用", file=sys.stderr)
         return 2
-    if args.write and res["new_pages"]:
+    todo = res["new_pages"] if args.write_all else res["confident_pages"]
+    if (args.write or args.write_all) and todo:
         from ._cv import books_dir
         f = Path(books_dir()) / f"{book.id}.yaml"
-        new, added = PKD.merge_into_yaml(f.read_text(encoding="utf-8"), res["new_pages"])
+        new, added = PKD.merge_into_yaml(f.read_text(encoding="utf-8"), todo)
         if new:
             f.write_text(new, encoding="utf-8")
             print(f"\n已写 {f}（本机；不推库）：" + "；".join(f"{k} +{PKD.fmt_ranges(v)}" for k, v in added.items()))
+            left = {k: [p for p in v if p not in set(added.get(k, [])) and p not in {q for x in (f2 for f2 in [res["declared"]]) for vv in x.values() for q in vv}] for k, v in res["new_pages"].items()}
+            left = {k: v for k, v in left.items() if v}
+            if left:
+                print("低信心页没写（看联系表后用 --write-all，或手工加）：" + "；".join(f"{k} {PKD.fmt_ranges(v)}" for k, v in left.items()))
             print("写完后：看联系表或叠图确认，再重跑受影响的步（页型进 Step 参数指纹，旧产物会过期）。")
     return 1 if (res["new_pages"] or res["disagree"]) else 0
 
@@ -92,7 +97,8 @@ def add_parser(sub) -> None:
     p.add_argument("--table-gap", type=int, default=4, help="表页两段之间隔几页「自己判成正文」的页时并成一段（疏表页常只剩外框），缺省 4")
     p.add_argument("--sheet", default=None, help="把每类抽样页拼成联系表 PNG 存到这个目录，给人看图确认")
     p.add_argument("--blind", action="store_true", help="验证用：当作册里没点名页型（拿手工声明当金标比对时用；不要和 --write 一起）")
-    p.add_argument("--write", action="store_true", help="把建议并进本机册 yaml 的 page_kinds（只加页，不改已有项；不推库）")
+    p.add_argument("--write", action="store_true", help="只把高信心页（强目录／表页连成 ≥3 页的段）并进本机册 yaml 的 page_kinds（只加页，不改已有项；不推库）；弱特征并入、补洞、孤页、短列页留给联系表看图")
+    p.add_argument("--write-all", action="store_true", help="含低信心页一起写（看过联系表再用）")
     p.add_argument("--json", action="store_true")
     _add_override(p)
 
