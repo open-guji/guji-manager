@@ -669,7 +669,7 @@ def cmd_cos_tier(args) -> None:
         out = Path(args.out) if args.out else None
         up = C.Cos() if args.upload else None
         objects = C.build(src, table, meta, width, cache=cache, page_png=_page_png_fn(src), out=out, upload=up,
-                          force=args.force)
+                          force=args.force, jobs=max(1, getattr(args, "jobs", None) or 1))
         how_built = "upload" if up else "local"
     total = sum(o["bytes"] for o in objects.values())
     print(f"  ✓ {len(objects)} 张全过闸，共 {total / 1e6:.1f} MB，均 {total / max(1, len(objects)) / 1e3:.0f} KB")
@@ -759,6 +759,7 @@ def add_parser(sub) -> None:
     p.add_argument("--upload", action="store_true", help="cos-tier：传 COS srcbw（要 COS_* 令牌）并记账")
     p.add_argument("--adopt", action="store_true", help="cos-tier：已由网站仓脚本传过的册，线上取回过闸后补账，不重出")
     p.add_argument("--force", action="store_true", help="cos-tier：桶里内容相同也重传")
+    p.add_argument("--jobs", type=int, default=None, help="cos-tier：册内并发数（取图、压图、上传并行；缺省 1）")
     p.add_argument("--online", type=int, default=5, help="cos-check：线上抽查几个对象（缺省 5）")
     p.add_argument("--iou", type=int, default=3, help="cos-check：抽几页核墨迹 IoU（≥0.9，书配置 cos_iou_min 可放宽）与摆位分（≥0.95）（缺省 3）")
     p.add_argument("--iou-min", type=float, default=None, help="cos-check：墨迹 IoU 线，盖过书配置 cos_iou_min（缺省 0.9）")
