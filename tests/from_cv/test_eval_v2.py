@@ -218,7 +218,7 @@ def test_missing_pages_by_book_uses_gold_anchors(monkeypatch):
             ]
 
     have = {("vol01", 1)}
-    monkeypatch.setattr("open_guji_cv.utils.bootstrap.has_products",
+    monkeypatch.setattr("guji_manager.eval.bootstrap.has_products",
                         lambda book, pg, store: (book, pg) in have)
     missing = runner._missing_pages_by_book(EVALS["touching_cuts"], FakeGoldStore())
     assert missing == {"vol01": [2], "vol02": [5]}
@@ -228,7 +228,7 @@ def test_bootstrap_missing_calls_ensure_products_per_book(monkeypatch):
     from guji_manager.eval import runner
 
     called = []
-    monkeypatch.setattr("open_guji_cv.utils.bootstrap.ensure_products",
+    monkeypatch.setattr("guji_manager.eval.bootstrap.ensure_products",
                         lambda bk, pages, store, cache: called.append((bk.id, sorted(pages))))
     monkeypatch.setattr("open_guji_cv.core.book.load_book",
                         lambda bid: type("FakeBook", (), {"id": bid})())
