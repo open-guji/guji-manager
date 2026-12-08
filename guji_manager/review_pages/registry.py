@@ -61,6 +61,10 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "切字 benchmark L2 层：字与字之间的切点；一屏原书一列，每格上下各带半个邻格、画上下切线，点图上半/下半标那条切线不准，"
              "列首尾与边框之间、左右宽窄不审；结果用 cutcheck-apply 导出（见 cut_check.py）",
              options=("ok", "bad", "unsure", "fix"), doc_prefix="review_cutcheck"),
+    PageType("frame_shape", "字框形态标注（圈框／方框／括框：形状、画出的边、多字框位置、是否连字、去框结果）", "frame_shape.tpl.html", "1.0.0",
+             "cv 2e 框形态识别与去框的评测集（CV2 12-08）：每格一张字块图，标形状、四边、位置、连字；有「去框后」图再标 干净／残框／伤字；"
+             "结果 `doc` 字段 shape/sides/role/touch/after，收回后进 dataset cut-frame-shape",
+             options=("shape", "sides", "role", "touch", "after"), doc_prefix="review_frameshape"),
     PageType("near_pair", "形近字对比卡（两字各摆库刻例，待审格居中）", "near_pair.tpl.html", "1.1.1",
              "L4 同字聚合后的形近对（畫/書、全/今、文/又…）；选 A/B/都不是/看不清/切分有问题，点即存；"
              "可带 near_shape 差异区高亮；结果经 `pair_audit` 出 relabel/confirm 事件",
