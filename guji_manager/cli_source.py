@@ -731,7 +731,7 @@ def add_parser(sub) -> None:
     p.add_argument("--accept-weak", action="store_true", help="spreads --publish：折痕不明显的叶已人看过，照发")
     p.add_argument("--url", default=None, help="spreads --publish：源件来源网址（记进页表）")
     p.add_argument("--png-level", type=int, default=None,
-                   help="ia／commons／spreads --publish：PNG compress_level。缺省：该册已有页表沿用其 encoding；带 --expect 用 0；否则新册 1（encoding pillow-rgb-png/2，快 3–4 倍、体积 +0.6–4%）。0＝Pillow 缺省（pillow-rgb-png/1）")
+                   help="ia／commons／spreads --publish：PNG compress_level。缺省：该册已有页表沿用其 encoding；带 --expect 用 0；否则新册 1（encoding pillow-rgb-png/2，快 3–4 倍、体积 +0.6–4%%）。0＝Pillow 缺省（pillow-rgb-png/1）")
     p.add_argument("--workers", type=int, default=None, help="spreads／编码页图的进程数（缺省按 CPU，最多 8；1＝串行）")
     p.add_argument("--expect", default=None, help="ia/register：产物包里的 _raw_index.json，逐页核 sha，不符不发布")
     p.add_argument("--expect-skip", default=None, help="ia/register：不比的 cv 页号（册配置 preclean 登记的页），逗号分隔")

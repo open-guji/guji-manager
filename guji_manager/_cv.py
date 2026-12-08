@@ -148,6 +148,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "products_kinds": ("products.kinds", None),
     "column_key": ("core.spec", "column_key"),
     "core_step_page_key": ("core.step", "page_key"),
+    "special_page_mod": ("detectors.special_page", None),   # 写本特殊版式页探测（cv #2616，v0.10.36）：`guji start pagekinds-detect`
     "INK_ON_LINE": ("eval.rulers", "INK_ON_LINE"),
     "_col_profile": ("eval.rulers", "_col_profile"),
     "STUCK_FLOOR": ("eval.rulers", "STUCK_FLOOR"),

@@ -13,7 +13,7 @@
 | 1b 开仓 | 1a 的 book ID；开书授权 | `guji-workspace` 组织下一书一仓（仓根即工作区，`workspace.yaml` 的 `id` 用书 ID）；`README.md`、`开书进度.yaml`（含授权 `approvals:`）；书仓 `code/` 出 `k1`；任务库书仓表登记；工作区进中心库 | `process/repo_create.py`（ai-team，云会话建仓）、`guji start code release`、`guji db init／push／status` | [开仓](../../wiki/新书启动/开仓.md) |
 | 1c 原图与书影 | 原图来源（Commons 为根） | 拆页表与核对图（窄条页已修）；R2 页表 `r001`；页面范围旁车；国内书影进 COS `srcbw` 并记账 | `guji start source spreads／commons／ia／register／replace`、`guji start source cos-tier／cos-check` | [原图与书影](../../wiki/新书启动/原图与书影.md) |
 | 1d 整理本与页钉位 | 参校本来源；1c 的页表 | 逐列整理本进中心库 `corpus/`；逐列格位表 `layout_slots`；页钉位 `page_pins` 一一对应；语料与 cv 版本对齐后钉 `corpus` | `guji start corpus init／build／verify／pin`、`guji start page-edges`（折口闸）、`guji start pins-sample／pins-ingest`（页钉位抽样与读回）、ai-team 模板 `make_page_pins.py`（本仓无） | [整理本与页钉位](../../wiki/新书启动/整理本与页钉位.md) |
-| 1e 版式与参数 | 原图、整理本 | 版式档案（工作区 README）；页型声明；套书 `seg_set` 或配置组；cv 版本；书级代码；册 yaml 与书级开关；开书体检单、目标人审率 | `guji start pagekinds`、`guji pipeline binarize／calibrate／survey`、`guji pipeline round-check`（包口径诊断信号 `cells.tsv`）、`guji start suggest --cells`、`guji start config-group`（配置组出新版本） | [版式与参数](../../wiki/新书启动/版式与参数.md) |
+| 1e 版式与参数 | 原图、整理本 | 版式档案（工作区 README）；页型声明；套书 `seg_set` 或配置组；cv 版本；书级代码；册 yaml 与书级开关；开书体检单、目标人审率 | `guji start pagekinds-detect`（自动探测目录页、表页）、`guji start pagekinds`、`guji pipeline binarize／calibrate／survey`、`guji pipeline round-check`（包口径诊断信号 `cells.tsv`）、`guji start suggest --cells`、`guji start config-group`（配置组出新版本） | [版式与参数](../../wiki/新书启动/版式与参数.md) |
 | 1f 先行册试跑与冷启动 | 1e 的册配置；1d 的语料 | dev_set 试跑叠图；借库首跑；首批字形快审入库、钉 `glyph_pin`；重跑；改过切分的人裁已按 u 重绑 | `guji start source pull`、`guji pipeline <管线> <册> --pages dev_set --no-pack`、`guji pipeline product overlay`、`guji pipeline seg check`、`guji pipeline triage`、`guji review-pages`、`guji pipeline glyph-db snapshot／pin-verify` | [先行册试跑与冷启动](../../wiki/新书启动/先行册试跑与冷启动.md) |
 
 册配置字段见 [册配置](../参考/册配置.md)；钉子与产物包见 [产物包与版本钉](../参考/产物包与版本钉.md)。
@@ -58,7 +58,7 @@
 | 1d | 有逐列整理本，或记下「没有」；格位表、页钉位已进语料，页钉位不多不少 | 中心库 `corpus/`；`corpus verify` 干净 |
 | 1d | 折口闸：页钉位按行记的书（Kanripo 类），每页首末列与整理本半叶头尾字级比对，没有整页错位／整行偏移／折口候选（差 ≥5 字另标整页错位候选）；有候选的逐个看图判过 | `guji start page-edges`（只读，有候选退出码 1）；进度表 `steps.1d.page_edges`，`guji start book-check` 查 |
 | 1e | 按页行款核过：每个异形页型（序文大字、目录、表）的列数与每列字数抽页叠图看过，`expected_cols_pages`、`chars_per_line_pages` 各处都写；边列宽按页量（< 中位数 80% 报）、待审率按列统计 | 叠图；`round-check` 的 `cells.tsv` 按列；做法与坑见 guji-agent `1-新书启动/常见坑.md` |
-| 1e | 版式档案写好；每个新页型有叠图给用户看过（只告知） | `guji start pagekinds` 无漏 |
+| 1e | 版式档案写好；每个新页型有叠图给用户看过（只告知）；卷首目录页、表页、校官职名短列页已探测并声明（新书不再逐册手数页范围） | `guji start pagekinds-detect <册> --sheet <目录>` 的建议并进册 yaml、联系表看过；`guji start pagekinds` 无漏 |
 | 1e | 开书体检单出了，用户定了目标人审率 | 后台「迭代轮次」有目标线 |
 | 1f | 先行册无整页／整列成片切分错（`cut_gate` 无整页拒，按页碎格数无异常页） | `guji pipeline seg check` |
 | 1f | 放行 ≥90%、正文 ≥95%；常用字有 15–20 个本书刻例 | `guji pipeline round-check <册> --pack <包> --body`（dev_set 页范围，口径见 ai-team `domain/GM/GM1/1f放行率定义-2026-12-03.md`）；字形库深度 |
