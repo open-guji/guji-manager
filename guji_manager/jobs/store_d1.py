@@ -202,6 +202,18 @@ def reap(conn, *, free: int | None = None) -> list[tuple[int, str]]:
     return [(r["id"], r["status"]) for r in res[1]] + [(r["id"], "blocked") for r in res[3]]
 
 
+
+def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | None = None) -> list[tuple[int, str]]:
+    """执行方上线时收回**自己**上一个进程没收尾的领单，不等租约过期（12-08 全唐文 72 小时失联 65 次，
+    每次白等租约约 10 分钟、共约 11 小时）。拿到本机锁说明同机旧进程已死；只认同名且同会话（会话缺省时同名）。"""
+    from .store import LOST_FREE
+    t = _tag()
+    expire = ("UPDATE attempt SET lease_until = strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 seconds')"
+              " WHERE finished_at IS NULL AND worker = ?1 AND (?2 IS NULL OR session = ?2)"
+              " RETURNING id", [worker, session])
+    res = conn.batch([expire] + _reap_stmts(t, LOST_FREE if free is None else free))
+    return [(r["id"], r["status"]) for r in res[2]]
+
 _PICK = """
 SELECT j.id FROM job j
 WHERE j.status = 'queued'
