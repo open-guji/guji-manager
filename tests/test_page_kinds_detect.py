@@ -143,3 +143,14 @@ def test_confident_excludes_weak_filled_isolated():
     res = PKD.suggest({"rows": rows, "missing": [], "declared": {}})
     assert res["confident_pages"] == {"roster": [5, 6, 7, 8, 9]}
     assert 10 in res["new_pages"]["roster"] and 20 in res["new_pages"]["roster"]
+
+
+def test_zhiming_class_when_cv_has_it(monkeypatch):
+    sp = PKD._special()
+    monkeypatch.setattr(sp, "classify_zhiming", lambda f: bool(f and f.get("gap", 0) >= 0.3), raising=False)
+    f = _feat(gap=0.5, n_full=8)
+    assert PKD.page_class(f, None)[0] == "zhiming"
+    assert PKD.page_class(_feat(gap=0.5, hl=6), None)[0] == "table"          # 先 table
+    res = PKD.suggest({"rows": {p: {"class": "zhiming" if 3 <= p <= 5 else "body", "why": ""} for p in range(1, 9)},
+                       "missing": [], "declared": {}})
+    assert res["page_kinds"] == {"roster": ["3-5"]} and res["confident_pages"] == {}   # 职名页建议 roster，但不自动写
