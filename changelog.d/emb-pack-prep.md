@@ -1,1 +1,0 @@
-- PATCH（12-08，GM2）：跑含 glyph_candidate 的单前自动把全字表向量包拉到本机缓存（`ops/prep.ensure_emb_pack`，等同 `guji cache pull-rare-index` 不带参数那半；缓存有就跳过，失败只提示不挡跑批；`GUJI_NO_RARE_INDEX_PREP=1` 关）。执行机镜像够不着，所以放起单前。

@@ -13,6 +13,7 @@
 - `guji job retry` 拒重排 bench.dataset 写缩写 sha 的单（执行方 git fetch 取不到，重排仍 blocked；#2126 只管新交单）；提示展开成 40 位后重新 submit。
 - 执行方领单前自动补字体（`_font_gate`）：cv v0.10.37 起字体出 git，缺字体会让 glyph_candidate 整页失败；领单前跑 `guji font fetch`（成功后 6 小时不再查，失败 10 分钟后重试，永不挡领单）。
 - 执行方起管线子进程时缺省设持久 `GUJI_CACHE_DIR=~/.cache/guji-jobs-cache`（同机各单共享，免每单冷启动重建；环境或单 env 已设的不覆盖；低盘时照常可清）。执行机须升到本版才生效。
+- PATCH（12-08，GM2）：跑含 glyph_candidate 的单前自动把全字表向量包拉到本机缓存（`ops/prep.ensure_emb_pack`，等同 `guji cache pull-rare-index` 不带参数那半；缓存有就跳过，失败只提示不挡跑批；`GUJI_NO_RARE_INDEX_PREP=1` 关）。执行机镜像够不着，所以放起单前。
 
 ## [0.7.108] - 2026-12-08
 - PATCH：round-check 加页级体检（前移登记 F-GM4-1206f，GM2 12-07）：包里新出 `pages.tsv`，列页内正文待审 ≥5 格的页（格数、列数、切分类格数、原因前四、该回 2b 切分／遮挡／1d 对位），summary.json 记 `dense_pages`；`pending-stats`／`suggest` 的诊断信号多一条「整页成片待审」。只读，不改判定。全唐文 061–070、091–100 二十册包口径：待审 2,128 格里 62 页占 553 格（26%）。第二步 README 2b 行写进重切前 `recut-precheck`，2e 行写进页级体检。
