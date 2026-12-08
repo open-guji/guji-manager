@@ -51,6 +51,7 @@ class ConsumeResult:
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
+    retry_ids: list[str] = None   # type: ignore[assignment]  —— 本次没真正处理、不该记「已消费」的事件 id（glyphdb_admit 本机没产物 no_products；12-08 events route 空消费修复）
     details: list[dict] = None   # type: ignore[assignment]  —— product_invalidate 逐条：册、步、页、事件、u、本机有无产物（GM2 12-05，MJ 问）
 
     def __post_init__(self) -> None:
@@ -60,6 +61,8 @@ class ConsumeResult:
             self.frame_heavy_keys = []
         if self.details is None:
             self.details = []
+        if self.retry_ids is None:
+            self.retry_ids = []
 
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
@@ -68,6 +71,7 @@ class ConsumeResult:
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors,
+                **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
                 **({"details": self.details} if self.details else {})}
 
 
@@ -644,6 +648,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         patch_from = _bound_key(e, book, bind_of, bind_memo)
         if patch_from == NO_PRODUCTS:
             res.no_products += 1
+            res.retry_ids.append(e.id)   # 没取图没入库，不能记已消费（换到有产物的机器再消费）
             continue
         if patch_from is None:
             res.unbound += 1
@@ -1231,8 +1236,10 @@ def route_and_consume(log: EventLog, batch: str | None = None,
                 # vs gold_add 记账 509」这 2 条差值的全部来源）。按事件 id 去重
                 # 再记账，金标本身（各分片各写一条）不受影响。
                 seen: dict[str, Event] = {}
+                retry = set(res.retry_ids)   # 本机没法处理的（如 glyphdb_admit 没切分产物）不记账，下回再试
                 for e, _ in pairs:
-                    seen.setdefault(e.id, e)
+                    if e.id not in retry:
+                        seen.setdefault(e.id, e)
                 log.mark_consumed(consumer, seen.values(), note=batch or "")
         return {"batch": batch, "dry_run": dry_run,
                 "results": [r.to_dict() for r in results],
