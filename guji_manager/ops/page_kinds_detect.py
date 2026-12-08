@@ -41,6 +41,8 @@ SHORT_COLS_FRAC = 0.7
 #: 单页放宽会把卷末少字页、短正文页误认成目录，所以必须连着强目录页才算。
 WEAK_FULL_MAX = 3
 WEAK_MEAN_END = 0.85
+#: 高信心自动写入：强目录／表页（不含弱特征并入页、补洞页、孤页、短列页）连成至少这么多页的段
+MIN_RUN = 3
 #: 建议写进 `page_kinds` 的哪一类（目录页走职名页分支，不定字数；cv `row_segment.roster_pages`）
 KIND_OF = {"table": "table", "toc": "roster", "short": "roster"}
 
@@ -190,6 +192,15 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
         if p in got_kind:
             disagree.append({"page": p, "declared": "body", "detected": got_kind[p]})
     counts = Counter(c for c in classes.values())
+    confident: dict[str, list[int]] = {}
+    for k in ("table", "toc"):
+        d = sm[k]
+        weak = set(d["extended"]) | set(d["filled"])
+        core = [p for p in d["pages"] if p not in weak]
+        keep = [a for a, b in to_ranges(core) if b - a + 1 >= MIN_RUN for a in range(a, b + 1)]
+        if keep:
+            confident.setdefault(KIND_OF[k], []).extend(keep)
+    confident = {k: sorted(v) for k, v in confident.items()}
     res = dict(res, declared=declared)
     return {
         "book": None,
@@ -199,6 +210,7 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
         "detail": {k: {f: sm[k][f] for f in ("pages", "extended", "filled", "isolated")} for k in sm},
         "page_kinds": {k: fmt_ranges(v) for k, v in page_kinds.items()},
         "new_pages": page_kinds,
+        "confident_pages": confident,
         "disagree": disagree,
         "declared": declared,
     }
