@@ -126,6 +126,8 @@ def cmd_cache(args) -> None:
         _cmd_cache_push_patches(args)
     elif args.action == "gc-patches":
         _cmd_cache_gc_patches(args)
+    elif args.action in ("pull-judge", "push-judge"):
+        _cmd_cache_judge(args)
     elif args.action == "build-rare-index":
         _cmd_cache_build_rare_index(args)
     elif args.action == "build-font-index":
@@ -156,6 +158,23 @@ def _cmd_cache_push_patches(args) -> None:
     print(("（试算，没传）" if args.dry_run else "") +
           f"字块包：新存 {res['pushed']} 页 {res['bytes'] / 2**20:.1f} MB，已有 {res['already']}，"
           f"没产物 {res['no_product']}，缓存不对版 {res['stale_cache']}，没字块 {res['no_files']}（共 {res['pages']} 页）")
+
+
+def _cmd_cache_judge(args) -> None:
+    """`guji cache pull-judge|push-judge --book B`：切点判官结果缓存整册存取 R2（`datastore/judge_share.py`）。
+    永远退出 0（缓存只是提速）；`GUJI_JUDGE_SHARE=0` 关。"""
+    from .datastore import judge_share as JS
+    if not args.book:
+        print("必须给 --book"); sys.exit(1)
+    if args.action == "pull-judge":
+        r = JS.pull(args.book)
+        print("判官缓存取回：" + (f"跳过（{r['skipped']}）" if r["skipped"] else
+              f"拉 {r['pulled']} 份 {r['files']} 个窗口 {r['bytes'] / 2**20:.1f} MB，已是最新 {r['up_to_date']} 份"))
+    else:
+        r = JS.push(args.book, dry_run=args.dry_run)
+        print("判官缓存存上：" + (f"跳过（{r['skipped']}）" if r["skipped"] else
+              f"{'（试算，没传）' if args.dry_run else ''}本单新算 {r['new']} 个，册共 {r['files']} 个窗口 {r['segs']} 段 "
+              f"{r['bytes'] / 2**20:.1f} MB，删旧 {r['deleted']} 段"))
 
 
 def _cmd_cache_gc_patches(args) -> None:
@@ -452,13 +471,13 @@ def add_parser(sub) -> None:
     p.add_argument("--json", action="store_true")
     _add_override(p)
     p = sub.add_parser("cache", help="[v2] 图像缓存：usage | prune | get | column | verify | warm | "
-                                     "push-patches | gc-patches | "
+                                     "push-patches | gc-patches | pull-judge | push-judge | "
                                      "build-rare-index | build-font-index | pull-rare-index | build-emb-pack")
     p.add_argument("action", choices=["usage", "prune", "get", "column", "verify", "warm",
-                                      "push-patches", "gc-patches",
+                                      "push-patches", "gc-patches", "pull-judge", "push-judge",
                                       "build-rare-index", "build-font-index", "pull-rare-index",
                                       "build-emb-pack"])
-    p.add_argument("--dry-run", action="store_true", help="push-patches：只算不传")
+    p.add_argument("--dry-run", action="store_true", help="push-patches／push-judge：只算不传")
     p.add_argument("--apply", action="store_true", help="gc-patches：真删（缺省只列清单）")
     p.add_argument("--keep-days", type=int, default=7, help="gc-patches：几天内传的都留，缺省 7")
     p.add_argument("--pipeline", default=None, help="verify：管线 id，缺省按册")

@@ -870,6 +870,30 @@ class Job:
         m = re.search(r"字块包：(.+)", out)
         self.ev(m.group(1).strip() if m else "字块包已存")
 
+    def pull_judge(self) -> None:
+        """run 前取这册的切点判官窗口包（`datastore/judge_share.py`）。失败/没有只记一笔，不挡单；`GUJI_JUDGE_SHARE=0` 关。"""
+        if os.environ.get("GUJI_JUDGE_SHARE", "1") in ("0", "false", "no", "off"):
+            return
+        try:
+            out = self.guji("cache", "pull-judge", "--book", self.spec["book"], "-w", self.ws or "")
+        except StageError as e:
+            self.ev(f"判官缓存没取到（不挡单）：{str(e)[:300]}")
+            return
+        m = re.search(r"判官缓存取回：(.+)", out)
+        self.ev("判官缓存 " + (m.group(1).strip() if m else "已取"))
+
+    def push_judge(self) -> None:
+        """run 后：本单有新算窗口才把这册判官窗口包存 R2。失败只记一笔，不挡单。"""
+        if os.environ.get("GUJI_JUDGE_SHARE", "1") in ("0", "false", "no", "off"):
+            return
+        try:
+            out = self.guji("cache", "push-judge", "--book", self.spec["book"], "-w", self.ws or "", write=True)
+        except StageError as e:
+            self.ev(f"判官缓存没存上（不挡单）：{str(e)[:300]}")
+            return
+        m = re.search(r"判官缓存存上：(.+)", out)
+        self.ev("判官缓存 " + (m.group(1).strip() if m else "已存"))
+
     # ── 总流程 ──
     def run(self) -> str:
         hb = threading.Thread(target=self._beat, daemon=True)
@@ -897,6 +921,8 @@ class Job:
                 self.step("check", self.checks)
                 if sp.get("glyph_diff") is not None:
                     self.step("recheck", self.glyph_recheck)
+                if sp.get("book"):
+                    self.step("judge", self.pull_judge)
                 self.step("run", self.run_pipeline)
             elif sp["kind"] == "roundcheck":
                 self.step("run", self.run_roundcheck)
@@ -912,6 +938,7 @@ class Job:
                 self.step("push", self.push)
                 if sp["kind"] in ("rerun", "ab"):
                     self.step("patches", self.push_patches)
+                    self.step("judge", self.push_judge)
         except Cancelled:
             outcome, err = "cancelled", ("租约已失：失联后这次领单已被收回，单已退回排队" if self.lease_lost
                                          else self._cancel_reason())
