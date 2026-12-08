@@ -1,0 +1,1 @@
+- PATCH：拆分收尾第二批：cv 的 `clustering/ids_lookup`、`clustering/variant_sources`（含联网取字统网的 `ZiCache`）、`utils/bootstrap` 搬进本包（`feedback/ids_lookup`、`review/variant_sources`、`eval/bootstrap`），`_cv` 与控制台门面改指本包；读字表、汉字库等仍经 `_cv` 取 cv 的。cv 那三份下个 MINOR 删。

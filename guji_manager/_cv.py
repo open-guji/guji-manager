@@ -462,6 +462,10 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "utils_ji_yi_si_clf": ("utils.ji_yi_si_clf", None),
     "utils_near_form_ctx": ("utils.near_form_ctx", None),
     "utils_rr_clf": ("utils.rr_clf", None),
+    # 第二批搬进本包的 cv 模块（12-08：ids_lookup、variant_sources、bootstrap）仍要用的 cv 内部
+    "ids_struct_load_table": ("clustering.ids_struct", "load_table"),
+    "ids_struct_tokenize": ("clustering.ids_struct", "tokenize"),
+    "HanziDB": ("hanzi", "HanziDB"),
 }
 
 
@@ -480,6 +484,12 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     "GroupClfTableBackend": ("eval.groups_backends", "GroupClfTableBackend"),
     "JysRuleBackend": ("eval.groups_backends", "JysRuleBackend"),
     "RrImageBackend": ("eval.groups_backends", "RrImageBackend"),
+    # 拆分收尾第二批（12-08）
+    "encoded_match": ("feedback.ids_lookup", "encoded_match"),
+    "ZiCache": ("review.variant_sources", "ZiCache"),
+    "family_pool": ("review.variant_sources", "family_pool"),
+    "has_products": ("eval.bootstrap", "has_products"),
+    "ensure_products": ("eval.bootstrap", "ensure_products"),
     "PuaIndex": ("review.pua_lookup", "PuaIndex"),
     "resolve_pua_code": ("review.pua_lookup", "resolve_pua_code"),
     # cv 三链合一（#2055，11-28）：按册展开管线，老 cv 退回 load_pipeline(pid)

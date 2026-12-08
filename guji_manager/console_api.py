@@ -40,8 +40,8 @@ _EXPORTS: dict[str, tuple[str, str | None]] = {
     "load_findings": ("clustering.glyph_selfcheck", 'load_findings'),
     "out_dir": ("clustering.glyph_selfcheck", 'out_dir'),
     # clustering.ids_lookup
-    "lookup": ("clustering.ids_lookup", 'lookup'),
-    "warm": ("clustering.ids_lookup", 'warm'),
+    "lookup": ("guji_manager.feedback.ids_lookup", 'lookup'),
+    "warm": ("guji_manager.feedback.ids_lookup", 'warm'),
     # clustering.normalize
     "normalize_patch": ("clustering.normalize", 'normalize_patch'),
     # clustering.rare_panel
@@ -54,7 +54,7 @@ _EXPORTS: dict[str, tuple[str, str | None]] = {
     # clustering.seeding
     "cached_matcher_from_db": ("clustering.seeding", 'cached_matcher_from_db'),
     # clustering.variant_sources
-    "shared_zi": ("clustering.variant_sources", 'shared_zi'),
+    "shared_zi": ("guji_manager.review.variant_sources", 'shared_zi'),
     # core.anchor
     "x_tr_to_tl": ("core.anchor", 'x_tr_to_tl'),
     # core.book
