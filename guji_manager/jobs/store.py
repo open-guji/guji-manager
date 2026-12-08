@@ -277,6 +277,12 @@ def retry(conn, job_id: int, by: str) -> bool:
 
 # ── 执行方 ────────────────────────────────────────────────────────────────
 
+@_routed
+def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | None = None) -> list[tuple[int, str]]:
+    """执行方上线时收回自己旧进程没收尾的领单（只 D1 实现，见 store_d1.reclaim_own）。"""
+    return []
+
+
 def reap(conn) -> list[tuple[int, str]]:
     """租约过期的 attempt 记 lost，任务退回排队（次数用完记 failed）；依赖失败的排队单记 blocked。"""
     if _d1(conn):
