@@ -126,6 +126,8 @@ def cmd_cache(args) -> None:
         _cmd_cache_push_patches(args)
     elif args.action == "gc-patches":
         _cmd_cache_gc_patches(args)
+    elif args.action in ("pull-judge", "push-judge"):
+        _cmd_cache_judge(args)
     elif args.action == "build-rare-index":
         _cmd_cache_build_rare_index(args)
     elif args.action == "build-font-index":
@@ -156,6 +158,48 @@ def _cmd_cache_push_patches(args) -> None:
     print(("（试算，没传）" if args.dry_run else "") +
           f"字块包：新存 {res['pushed']} 页 {res['bytes'] / 2**20:.1f} MB，已有 {res['already']}，"
           f"没产物 {res['no_product']}，缓存不对版 {res['stale_cache']}，没字块 {res['no_files']}（共 {res['pages']} 页）")
+
+
+def _cmd_cache_judge(args) -> None:
+    """切点判官结果缓存整册取回／存 R2（`datastore/judge_packs.py`；`GUJI_JUDGE_SHARE=0` 关）。"""
+    from .datastore import judge_packs as JP
+    from .datastore.packs import _ws_name
+    if not args.book:
+        print("必须给 --book"); sys.exit(1)
+    if os.environ.get("GUJI_JUDGE_SHARE", "1") in ("0", "false", "no", "off") or \
+            os.environ.get("GUJI_JUDGE_CACHE", "1") == "0":
+        print("判官包：已关（GUJI_JUDGE_SHARE=0 或 GUJI_JUDGE_CACHE=0）")
+        return
+    if args.action == "pull-judge" and getattr(args, "step_range", None):
+        frm, _, to = args.step_range.partition(":")
+        if not _range_has(args.book, args.pipeline, frm or None, to or None, "row_segment"):
+            print("判官包：这一段不含 row_segment，不取")
+            return
+    ws = _ws_name()
+    if args.action == "pull-judge":
+        r = JP.pull_book(ws, args.book)
+        print(f"判官包：取回 {r['packs']} 份 {r['bytes'] / 2**20:.1f} MB，{r['files']} 个窗口（新写 {r['new']}），本机已有跳过 {r['skipped']} 份")
+    else:
+        r = JP.push_book(ws, args.book, dry_run=args.dry_run)
+        print(("（试算，没传）" if args.dry_run else "") +
+              (f"判官包：存 {r['packs']} 份 {r['bytes'] / 2**20:.1f} MB，{r['files']} 个窗口（本单新算 {r['new']}），"
+               f"删旧 {r['dropped']} 份" if r["packs"] else "判官包：本单没有新算的窗口，不存"))
+
+
+def _range_has(book_id: str, pipeline: str | None, frm: str | None, to: str | None, step: str) -> bool:
+    """这册管线从 `frm` 到 `to`（含；None＝头／尾）有没有 `step`。问不出来当有（多取一次只是慢点）。"""
+    try:
+        from ._cv import load_book, default_pipeline_id, pipeline_for
+        book = load_book(book_id)
+        ids = [getattr(getattr(s, "spec", None), "id", s) for s in pipeline_for(book, pipeline or default_pipeline_id(book)).steps]
+    except Exception:  # noqa: BLE001
+        return True
+    if step not in ids:
+        return False
+    i = ids.index(step)
+    lo = ids.index(frm) if frm in ids else 0
+    hi = ids.index(to) if to in ids else len(ids) - 1
+    return lo <= i <= hi
 
 
 def _cmd_cache_gc_patches(args) -> None:
@@ -452,15 +496,17 @@ def add_parser(sub) -> None:
     p.add_argument("--json", action="store_true")
     _add_override(p)
     p = sub.add_parser("cache", help="[v2] 图像缓存：usage | prune | get | column | verify | warm | "
-                                     "push-patches | gc-patches | "
+                                     "push-patches | gc-patches | pull-judge | push-judge | "
                                      "build-rare-index | build-font-index | pull-rare-index | build-emb-pack")
     p.add_argument("action", choices=["usage", "prune", "get", "column", "verify", "warm",
-                                      "push-patches", "gc-patches",
+                                      "push-patches", "gc-patches", "pull-judge", "push-judge",
                                       "build-rare-index", "build-font-index", "pull-rare-index",
                                       "build-emb-pack"])
     p.add_argument("--dry-run", action="store_true", help="push-patches：只算不传")
     p.add_argument("--apply", action="store_true", help="gc-patches：真删（缺省只列清单）")
     p.add_argument("--keep-days", type=int, default=7, help="gc-patches：几天内传的都留，缺省 7")
+    p.add_argument("--range", dest="step_range", default=None,
+                   help="pull-judge：本单跑的段 FROM:TO（任一边可空），不含 row_segment 就不取")
     p.add_argument("--pipeline", default=None, help="verify：管线 id，缺省按册")
     p.add_argument("--pages", default="all", help="verify / warm：页表达式，缺省 all")
     p.add_argument("--fix", action="store_true", help="verify：把错位页的字块/列图缓存清掉，惰性重建")
