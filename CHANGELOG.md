@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.108] - 测试中
+## [0.7.108] - 2026-12-08
 - PATCH：round-check 加页级体检（前移登记 F-GM4-1206f，GM2 12-07）：包里新出 `pages.tsv`，列页内正文待审 ≥5 格的页（格数、列数、切分类格数、原因前四、该回 2b 切分／遮挡／1d 对位），summary.json 记 `dense_pages`；`pending-stats`／`suggest` 的诊断信号多一条「整页成片待审」。只读，不改判定。全唐文 061–070、091–100 二十册包口径：待审 2,128 格里 62 页占 553 格（26%）。第二步 README 2b 行写进重切前 `recut-precheck`，2e 行写进页级体检。
 - PATCH（12-07，GM2）：bench 交单拒收缩写 sha 的 `bench.dataset`（4–39 位十六进制），提示 `git rev-parse` 展开后再交；执行方 git fetch 认不了缩写，12-05 #22344–22353 因此整批 blocked。
 - PATCH（12-07，GM3）：`guji db pull --vol <册>…` 单册轻量拉库（册 yaml、uid／notes／anchors／wenyi、待审条目、锚图；不碰字形库、不重建 glyph.db；事件裁定按批名不分册，另加 `--only`）。
