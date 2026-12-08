@@ -109,7 +109,7 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
     store.put("ry", "v1", "辰", "巳", char="月", conf="high", why="", model="m", cell="001:1:1:3")     # 不在组内
     store.put("ry", "v1", "午", "未", char="曰", conf="high", why="", model="m", cell="001:1:1:8")     # 已放行
     log = RulingLog(tmp_path / "fb")
-    for i, (cell, ref) in enumerate([("001:1:1:4", "日"), ("001:1:1:5", "日"), ("001:1:1:6a", "日")]):
+    for i, (cell, ref) in enumerate([("001:1:1:4", "日"), ("001:1:1:5", "日"), ("001:1:1:6a", "日"), ("001:1:1:9", "日"), ("001:1:1:10", "日")]):
         pay = {"source": "llm", "group": "O", "prompt_ver": "vis-o1", "char": "曰", "conf": "high", "admit_ok": True,
                "cell": cell, "ref": ref, "ctx": {"left": "", "right": "", "hash": f"h{i}"}}
         log.append([make_event("vis-b", i + 1, "ctx_ruling", EventTarget(step="seed_admit", unit="cell", key=cell, book="001"),
@@ -120,14 +120,17 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
     cells = [{"id": "001:1:1:1", "char": "日", **ask("甲乙", "丙丁")}, {"id": "001:1:1:2", "char": "日", **ask("子丑", "寅卯")},
              {"id": "001:1:1:3", "char": "日", **ask("辰", "巳")}, {"id": "001:1:1:4", "char": "日"},
              {"id": "001:1:1:5", "char": "日"}, {"id": "001:1:1:6a", "char": "日"},
-             {"id": "001:1:1:8", "char": "曰", "admit": True, **ask("午", "未")}]
+             {"id": "001:1:1:8", "char": "曰", "admit": True, **ask("午", "未")},
+             {"id": "001:1:1:9", "char": "曰", "admit": True},       # 包里已放行、AI 看图字相同：book-text 可能还是放行前的字，要落
+             {"id": "001:1:1:10", "char": "日", "admit": True}]     # 已放行但 AI 字不同：不动
     (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": cells}]}}), encoding="utf-8")
     (root / "001" / "align_ref").mkdir(parents=True)
     (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
-        {"id": "001:1:1:4", "align_char": "日"}, {"id": "001:1:1:5", "align_char": "曰"}, {"id": "001:1:1:6a", "align_char": "日"}]}}),
+        {"id": "001:1:1:4", "align_char": "日"}, {"id": "001:1:1:5", "align_char": "曰"}, {"id": "001:1:1:6a", "align_char": "日"},
+        {"id": "001:1:1:9", "align_char": "日"}, {"id": "001:1:1:10", "align_char": "日"}]}}),
         encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
-    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1")}
+    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1"), "1:1:9": ("曰", "AI看图/vis-o1")}
     joined = "\n".join(notes)
     assert "把握 mid" in joined and "不在组" in joined and "对位字" in joined and "半格" in joined
 
