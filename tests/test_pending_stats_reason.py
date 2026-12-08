@@ -39,3 +39,27 @@ def test_src_selfcheck_counted(tmp_path):
     s = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert s["by_src"] == {"seg_selfcheck": 2}
     assert "同字对照自检（seg_selfcheck） 2" in (out / "report.md").read_text(encoding="utf-8")
+
+
+def test_cut_quality_detail_counted_by_head(tmp_path):
+    d = tmp_path / "lists"
+    d.mkdir()
+    doc = {"rev": "r1", "cells": [
+        {"cell": "1:1:1", "pending_reason": "seg_defect", "pending_reason_detail": "cut_quality:foreign", "why": []},
+        {"cell": "1:1:2", "pending_reason": "seg_defect", "pending_reason_detail": "cut_quality:foreign", "why": []},
+        {"cell": "1:1:3", "pending_reason": "seg_defect", "pending_reason_detail": "cut_quality:merge", "why": []},
+        {"cell": "1:1:4", "pending_reason": "seg_defect", "pending_reason_detail": "bleed", "why": []},
+    ]}
+    (d / "020.pending.json").write_text(json.dumps(doc), encoding="utf-8")
+    out = tmp_path / "out"
+    pending_stats._group_of = lambda ch: None
+    assert pending_stats.main(["--from-dir", str(d), "--out", str(out)]) == 0
+    s = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert s["by_src"] == {"cut_quality:foreign": 2, "cut_quality:merge": 1}
+    assert s["by_reason"]["seg_defect"] == 4
+
+
+def test_seg_kind_of_accepts_cut_quality_prefix():
+    from guji_manager.review.reasons import Cell, seg_kind_of
+    assert seg_kind_of(Cell(id="b:1:1:1", evidence={"seg_kind": "cut_quality:merge"})) == "cut_quality:merge"
+    assert seg_kind_of(Cell(id="b:1:1:1", evidence={"seg_kind": "cut_quality_x"})) != "cut_quality_x"

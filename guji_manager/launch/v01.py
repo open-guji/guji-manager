@@ -29,6 +29,9 @@ from pathlib import Path
 
 # 这些原因是切分／版面的毛病，算法能修（改册配置、格位表、换 cv），出 v0.1 前要再跑一轮
 ALGO = {"seg_defect", "seg_col_unaligned", "seg_page_unaligned", "col_width_out_of_band", "machine_changed"}
+# 单页零星残留（用户 12-08 同意）：同页算法再处理格 ≤ SOFT_MAX 且全是 seg_defect（空页墨点、残缺字）→ 转留人审，不判停；
+# 整页整列没对位（seg_col_unaligned／seg_page_unaligned 等）或同页多格仍判停
+SOFT_MAX = 3
 
 
 def lib_count_fn(ws: Path, text_id: str):
@@ -66,6 +69,14 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
         f.write("cell\tpending_reason\tcategory\towner\tdetail\tchar\tref\t去向\n")
         for x in rows:
             f.write("\t".join([x["cell"], x["reason"], x["category"], x["owner"], x["detail"], x["char"], x["ref"], x["fate"]]) + "\n")
+    pg = defaultdict(list)
+    for x in rows:
+        if x["fate"] == "算法再处理":
+            pg[x["cell"].split(":")[1]].append(x)
+    for xs in pg.values():
+        if len(xs) <= SOFT_MAX and all(x["reason"] == "seg_defect" for x in xs):
+            for x in xs:
+                x["fate"] = "留人审（单页零星切分残留）"
     algo = [x for x in rows if x["fate"] == "算法再处理"]
     by_page = defaultdict(list)
     for x in algo:

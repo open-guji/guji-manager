@@ -218,6 +218,7 @@ def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | No
 #: 重型整册单（含 row_segment／glyph_match 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
 #: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment 或 glyph_match（12-08 全唐文 glyph_match→尾 的单在旧池失联 30／成功 8，row_segment 一条没有，原判定漏了）；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，
 #: 前缀可用环境变量 GUJI_JOBS_HEAVY_POOL 改（空串＝本机什么单都领，本机调试用）。只在新代码的执行方生效，旧进程要等自更新。
+#: 12-08 Book 第 7 轮：近 24h 旧池失联率 bench 3/7、roundcheck 2/6（w2 为 1/8、0/4），bench／roundcheck 单整单算重型，同样只派 w2 池。
 HEAVY_STEPS = ("row_segment", "glyph_match")
 HEAVY_POOL_DEFAULT = "w2-"
 
@@ -255,8 +256,8 @@ WHERE j.status = 'queued'
   AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
-  AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab')
-       OR NOT ({heavy}))
+  AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab', 'bench', 'roundcheck')
+       OR (j.kind IN ('rerun', 'ab') AND NOT ({heavy})))
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
