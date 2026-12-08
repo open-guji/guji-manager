@@ -466,6 +466,20 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ids_struct_load_table": ("clustering.ids_struct", "load_table"),
     "ids_struct_tokenize": ("clustering.ids_struct", "tokenize"),
     "HanziDB": ("hanzi", "HanziDB"),
+    # 第三批搬进本包的 cv 模块（12-08：clustering.audit、glyph_ledger、glyph_selfcheck）仍要用的 cv 内部
+    "GLYPH_DB_REL": ("core.workspace", "GLYPH_DB_REL"),
+    "alt_view_resolve_patch_key": ("products.alt_view", "resolve_patch_key"),
+    "binarized_binarize_page": ("utils.binarized", "binarize_page"),
+    "canonical_to_canonical": ("clustering.canonical", "to_canonical"),
+    "cv_root_dir": ("cv_root", "cv_root"),
+    "discover_workspaces": ("core.workspace", "discover_workspaces"),
+    "features_get_feature": ("clustering.features", "get_feature"),
+    "font_glyphs_FontRenderer": ("clustering.font_glyphs", "FontRenderer"),
+    "ids_guard_ids_of": ("clustering.ids_guard", "ids_of"),
+    "match_cell_parts": ("clustering.match", "_cell_parts"),
+    "normalize_drop_stray_components": ("clustering.normalize", "_drop_stray_components"),
+    "normalize_remove_edge_specks": ("clustering.normalize", "remove_edge_specks"),
+    "normalize_sauvola_binarize": ("clustering.normalize", "sauvola_binarize"),
 }
 
 
@@ -484,6 +498,19 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     "GroupClfTableBackend": ("eval.groups_backends", "GroupClfTableBackend"),
     "JysRuleBackend": ("eval.groups_backends", "JysRuleBackend"),
     "RrImageBackend": ("eval.groups_backends", "RrImageBackend"),
+    # 拆分收尾第三批（12-08）：字形库一组
+    "crosscheck": ("clustering.glyph_ledger", "crosscheck"),
+    "clustering_glyph_selfcheck": ("clustering.glyph_selfcheck", None),
+    "evict_shadow_duplicates": ("clustering.glyph_ledger", "evict_shadow_duplicates"),
+    "label_mismatches": ("clustering.glyph_ledger", "label_mismatches"),
+    "repair_glyph_heads": ("clustering.glyph_ledger", "repair_glyph_heads"),
+    "semantic_disagreements": ("clustering.glyph_ledger", "semantic_disagreements"),
+    "library_summary": ("clustering.glyph_ledger", "library_summary"),
+    "connect_ro": ("clustering.glyph_ledger", "connect_ro"),
+    "edition_problems": ("clustering.glyph_ledger", "edition_problems"),
+    "evict_instance": ("clustering.audit", "evict_instance"),
+    "V1_TWIN_COV": ("clustering.glyph_ledger", "V1_TWIN_COV"),
+    "v1_twin_ids": ("clustering.glyph_ledger", "v1_twin_ids"),
     # 拆分收尾第二批（12-08）
     "encoded_match": ("feedback.ids_lookup", "encoded_match"),
     "ZiCache": ("review.variant_sources", "ZiCache"),

@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 
 import open_guji_cv.steps  # noqa: F401
-from open_guji_cv.clustering.audit import evict_instance
+from guji_manager.clustering.audit import evict_instance
 from open_guji_cv.clustering.glyph_db import GlyphDB
 from guji_manager.feedback.consumers import glyphdb_admit
 from open_guji_cv.feedback.events import EventTarget, make_event
@@ -146,7 +146,7 @@ def test_no_glyph_lib_approx_not_in_db(db):
 # ── 4. 查询 ──────────────────────────────────────────────────────────────
 
 def test_has_approx_query_and_char_table(db):
-    from open_guji_cv.clustering.glyph_ledger import char_detail, char_table, has_approx
+    from guji_manager.clustering.glyph_ledger import char_detail, char_table, has_approx
     assert not has_approx(db, "之")
     g = GlyphDB(db)
     g.admit_instance(f"v2:{BOOK}:1:1:2", "之", _png(2), provenance="human", page="1", col=1, idx=2)

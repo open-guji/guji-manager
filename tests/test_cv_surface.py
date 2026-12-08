@@ -93,6 +93,7 @@ PRIVATE_FALLBACK_TARGETS = {
     "cli_v2:_guard_cv_version", "cli_v2:_out",
     "clustering.font_candidates:_index_dir", "clustering.font_candidates:_index_key",
     "clustering.glyph_db:_safe", "clustering.glyph_db:_unpng",
+    "clustering.match:_cell_parts", "clustering.normalize:_drop_stray_components",   # 12-08 第三批接手 glyph_selfcheck 时登记，宜请 cv 公开
     "clustering.match:_PARTNER", "clustering.match:_SHAPE_PAIR_OF",
     "clustering.rare_panel:_book_norm_stroke", "clustering.rare_panel:_rare_charsets",
     "core.book:_book_yaml_path", "core.book:_expand_pages",
