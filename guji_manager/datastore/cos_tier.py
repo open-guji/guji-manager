@@ -43,6 +43,10 @@ WYG_W = 1600                      # 文淵閣整套（用户 11-26 定：实测�
 WYG_MARK = "文淵閣四庫全書"         # 源件 Commons 标题里有这几个字就按文淵閣
 BW_THRESHOLD = 160                # 黑白源图缩小后的二值阈（同网站仓 wyg_src_tier）
 METHOD = 4                        # method 6 体积一样、慢 25 倍
+#: 核图缩宽：先 200 宽（原口径），再 400 宽，IoU、摆位分各取高者（2026-12-08 全唐文 101 r001 0083／0134／0135：
+#: 近空白页 1–2 像素细界栏在 200 宽走样，纯缩放的正确图摆位只 0.93、IoU 0.82–0.90；400 宽摆位 ≥0.995、IoU ≥0.957。
+#: 真错位两档都不过：错 25 像素 400 宽摆位 0.5–0.6，错 10 像素 400 宽 IoU 0.3–0.4、200 宽 0.56–0.65）
+SCALES = (200, 400)
 IOU_MIN = 0.9                     # 规格（A20）缺省；小注密的书在书配置写 `cos_iou_min` 放宽（汉书 11-27）
 ALIGN_MIN = 0.95                  # 摆位分（容 1 格），任何书都不放宽：错位的最后一道闸
 PUBLIC_BASE = os.environ.get("GUJI_COS_PUBLIC_BASE", "https://data.openguji.com")
@@ -538,12 +542,20 @@ def adopt(table: dict, meta: dict, width: int, *, get: Callable[[str], bytes | N
 
 # ─── 核 ────────────────────────────────────────────────────────────────
 
-def ink_iou(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int = 200) -> float:
+def ink_iou(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int | None = None) -> float:
     """墨迹 IoU（见 `ink_scores`）。"""
     return ink_scores(page_png, cos_webp, matrix, scale_w)[0]
 
 
-def ink_scores(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int = 200) -> tuple[float, float]:
+def ink_scores(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int | None = None) -> tuple[float, float]:
+    """(IoU, 摆位分)。`scale_w` 缺省按 `SCALES` 各量一遍、两项各取高者；给了就只量那一档（见 `_ink_scores_at`）。"""
+    if scale_w:
+        return _ink_scores_at(page_png, cos_webp, matrix, scale_w)
+    got = [_ink_scores_at(page_png, cos_webp, matrix, w) for w in SCALES]
+    return max(g[0] for g in got), max(g[1] for g in got)
+
+
+def _ink_scores_at(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int = 200) -> tuple[float, float]:
     """COS 整页图按 matrix 摆到页图坐标，与页图比墨迹，都缩到 scale_w 宽再比。返回 (IoU, 摆位分)。
 
     IoU 同时受笔画粗细影响：缩宽后按 160 二值偏粗，史記 1600 宽实测摆对 0.92–0.96，汉书小注密的页 0.88–0.90
