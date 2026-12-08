@@ -41,8 +41,10 @@ SHORT_COLS_FRAC = 0.7
 #: 单页放宽会把卷末少字页、短正文页误认成目录，所以必须连着强目录页才算。
 WEAK_FULL_MAX = 3
 WEAK_MEAN_END = 0.85
+#: 高信心自动写入：强目录／表页（不含弱特征并入页、补洞页、孤页、短列页）连成至少这么多页的段
+MIN_RUN = 3
 #: 建议写进 `page_kinds` 的哪一类（目录页走职名页分支，不定字数；cv `row_segment.roster_pages`）
-KIND_OF = {"table": "table", "toc": "roster", "short": "roster"}
+KIND_OF = {"table": "table", "toc": "roster", "short": "roster", "zhiming": "roster"}
 
 
 def _special():
@@ -60,6 +62,10 @@ def page_class(feat: dict | None, gate: dict | None, ink: float = 0.0) -> tuple[
     got = sp.classify_special(feat)
     if got == "table" and n_cols >= MIN_COLS:
         return "table", f"长横线 {feat['hl']} 条，{n_cols} 列"
+    # 职名页（疏字、各列多写到框底，殿本卷首职名页、SGW 衔名页）：cv classify_zhiming（cv #2756，12-08）；旧 cv 没有就跳过。先 table、再 zhiming、再 toc
+    zh = getattr(sp, "classify_zhiming", None)
+    if zh and n_cols >= MIN_COLS and zh(feat):
+        return "zhiming", f"职名页特征：列间空 {feat['gap']:.2f}、{feat['n_full']}/{n_cols} 列墨到底"
     if got == "roster" and n_cols >= MIN_COLS:
         return "toc", f"{n_cols} 列都有墨、墨到底的列 {feat['n_full']}、墨尾均值 {feat['mean_end']:.2f}"
     if (got == "body" and feat and n_cols >= MIN_COLS and feat["n_filled"] >= n_cols
@@ -100,7 +106,7 @@ def smooth(classes: dict[int, str], *, gap: int = GAP, skip: set[int] | None = N
     """
     skip = skip or set()
     pages = sorted(classes)
-    out: dict[str, dict] = {k: {"pages": set(), "extended": set(), "filled": set(), "isolated": []} for k in ("table", "toc", "short")}
+    out: dict[str, dict] = {k: {"pages": set(), "extended": set(), "filled": set(), "isolated": []} for k in ("table", "toc", "short", "zhiming")}
     for k in out:
         hit = {p for p in pages if classes[p] == k and p not in skip}
         out[k]["pages"] |= hit
@@ -122,7 +128,7 @@ def smooth(classes: dict[int, str], *, gap: int = GAP, skip: set[int] | None = N
                 out[k]["filled"].update(mid)
     for k, d in out.items():
         # 孤页：本类里前后一页都不在本类的页（short 本来就是零散的，不标）
-        if k != "short":
+        if k not in ("short", "zhiming"):
             d["isolated"] = sorted(p for p in d["pages"] if p - 1 not in d["pages"] and p + 1 not in d["pages"])
         for f in ("pages", "extended", "filled"):
             d[f] = sorted(d[f])
@@ -171,14 +177,14 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
     classes = {p: r["class"] for p, r in rows.items()}
     sm = smooth(classes, gap=gap, skip=named, table_gap=table_gap)
     page_kinds: dict[str, list[int]] = {}
-    for k in ("table", "toc", "short"):
+    for k in ("table", "toc", "short", "zhiming"):
         if sm[k]["pages"]:
             kind = KIND_OF[k]
             page_kinds[kind] = sorted(set(page_kinds.get(kind, [])) | set(sm[k]["pages"]))
     # 点名与探测的对照：用「不跳过点名页」的平滑结果比（点名页会被相邻强目录页带成目录段，和人写整段的习惯一致）
     sm_all = smooth(classes, gap=gap, skip=None, table_gap=table_gap)
     got_kind = {}
-    for k in ("table", "toc", "short"):
+    for k in ("table", "toc", "short", "zhiming"):
         for p in sm_all[k]["pages"]:
             got_kind.setdefault(p, KIND_OF[k])
     disagree = []
@@ -190,6 +196,15 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
         if p in got_kind:
             disagree.append({"page": p, "declared": "body", "detected": got_kind[p]})
     counts = Counter(c for c in classes.values())
+    confident: dict[str, list[int]] = {}
+    for k in ("table", "toc"):
+        d = sm[k]
+        weak = set(d["extended"]) | set(d["filled"])
+        core = [p for p in d["pages"] if p not in weak]
+        keep = [a for a, b in to_ranges(core) if b - a + 1 >= MIN_RUN for a in range(a, b + 1)]
+        if keep:
+            confident.setdefault(KIND_OF[k], []).extend(keep)
+    confident = {k: sorted(v) for k, v in confident.items()}
     res = dict(res, declared=declared)
     return {
         "book": None,
@@ -199,6 +214,7 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
         "detail": {k: {f: sm[k][f] for f in ("pages", "extended", "filled", "isolated")} for k in sm},
         "page_kinds": {k: fmt_ranges(v) for k, v in page_kinds.items()},
         "new_pages": page_kinds,
+        "confident_pages": confident,
         "disagree": disagree,
         "declared": declared,
     }
@@ -246,8 +262,9 @@ def print_report(res: dict, *, show: int = 40) -> None:
           + (f"（缺产物或原图 {len(res['missing'])} 页）" if res["missing"] else "")
           + "：" + "，".join(f"{k} {v}" for k, v in sorted(c.items())))
     names = {"table": "表页（建议 page_kinds.table）", "toc": "卷首目录页（建议 page_kinds.roster）",
-             "short": "校官职名／卷题短列页（建议 page_kinds.roster，**必须看图**）"}
-    for k in ("table", "toc", "short"):
+             "short": "校官职名／卷题短列页（建议 page_kinds.roster，**必须看图**）",
+             "zhiming": "疏字职名页（建议 page_kinds.roster，**必须看图**；SGW 封面可能误报）"}
+    for k in ("table", "toc", "short", "zhiming"):
         d = res["detail"][k]
         if not d["pages"]:
             continue

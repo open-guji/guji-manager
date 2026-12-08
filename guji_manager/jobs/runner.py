@@ -239,6 +239,10 @@ class Job:
             e["GUJI_BOOK_OVERRIDE"] = json.dumps(self.prep_override, ensure_ascii=False)
         if self.spec.get("no_reuse"):
             e["GUJI_NO_REUSE"] = "1"
+        # 同机各单共享一个持久缓存目录（CV0 12-08）：缺省 ~/.cache/guji-jobs-cache，免得每单冷启动重建派生特征／稀见字索引；
+        # 放 ~/.cache 下，低盘时 `_clean_dotcache` 照样能清。环境或单上已设 GUJI_CACHE_DIR 的不覆盖。
+        if not e.get("GUJI_CACHE_DIR") and not (self.spec.get("env") or {}).get("GUJI_CACHE_DIR"):
+            e["GUJI_CACHE_DIR"] = str(_DOTCACHE / "guji-jobs-cache")
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
         e.update(self.spec.get("env") or {})
         # 推库操作人：单上带了 GUJI_ACTOR（如 A31）就照旧；没带就缺省填执行方名字（GUJI_JOBS_WHO）
@@ -1271,7 +1275,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                         warned_pre = pre[1]
                 else:
                     warned_pre = None
-                bad = _ml_env_gate(say) or _disk_gate(say)
+                bad = _ml_env_gate(say) or _font_gate(say) or _disk_gate(say)
                 if bad:
                     # 本会话缺东西（多半是没挂 guji-workspace 私仓）：不领单，免得把每条单的重试次数在几秒内耗光
                     if bad != warned:
@@ -1954,6 +1958,35 @@ def _ml_env_gate(say=print) -> str | None:
     if rc:
         return fail(f"拉不到文意 L2 权重 {name}（rc {rc}，查网络 huggingface.co）：{out}")
     _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
+    return None
+
+
+_font_ok_at = 0.0
+FONT_FETCH_TIMEOUT_S = 600
+FONT_RETRY_S = 600
+FONT_OK_S = 6 * 3600     # 字体档按 sha 取、已有的不重下，成功后 6 小时内不再查（换 cv 版本重启执行方也会重查）
+
+
+def _font_gate(say=print) -> None:
+    """领单前补字体：cv v0.10.37 起字体出 git（#2725），缺了要 `guji font fetch` 从 R2 取回 fonts/；缺字体时
+    glyph_candidate 等步骤整页失败（CV3 查 12-08：1425 页）。永远不挡领单（商业字体不上 R2，fetch 退出码 1 是常态），
+    失败只记一行日志、10 分钟后再试；成功后 6 小时内不再查。GUJI_JOBS_SKIP_ML_CHECK=1 跳过（测试用）。返回值恒为 None。"""
+    global _font_ok_at
+    if os.environ.get("GUJI_JOBS_SKIP_ML_CHECK") or time.time() - _font_ok_at < FONT_OK_S:
+        return None
+    guji = VENV / "bin" / "guji"
+    if not guji.exists():
+        return None
+    tok = os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_TOKEN_READ")
+    if not tok:
+        _font_ok_at = time.time() - FONT_OK_S + FONT_RETRY_S
+        return None
+    rc, out = _run_bounded([str(guji), "font", "fetch"], FONT_FETCH_TIMEOUT_S, {"GUJI_DATA_TOKEN": tok})
+    if rc:
+        say(f"补字体 `guji font fetch` 未全成（rc {rc}，{FONT_RETRY_S // 60} 分钟后重试，不挡领单）：{out[-160:]}")
+        _font_ok_at = time.time() - FONT_OK_S + FONT_RETRY_S
+    else:
+        _font_ok_at = time.time()
     return None
 
 

@@ -103,3 +103,23 @@ def test_clean_hf_cache_resets_ml_gate(monkeypatch, tmp_path):
     R._clean_dotcache(lambda *_: None)
     assert not (tmp_path / "huggingface").exists()
     assert R._ml_ok_at == 0.0
+
+
+def test_font_gate_fetches_once_and_never_blocks(monkeypatch, tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "guji").write_text("")
+    calls = []
+    monkeypatch.delenv("GUJI_JOBS_SKIP_ML_CHECK", raising=False)
+    monkeypatch.setenv("GUJI_DATA_TOKEN", "t")
+    monkeypatch.setattr(R, "VENV", tmp_path)
+    monkeypatch.setattr(R, "_font_ok_at", 0.0)
+    monkeypatch.setattr(R, "_run_bounded", lambda cmd, timeout, env=None: (calls.append(cmd), (1, "not_in_r2"))[1])
+    assert R._font_gate(lambda *_: None) is None          # 失败也不挡领单
+    assert calls and calls[0][1:] == ["font", "fetch"]
+    n = len(calls)
+    assert R._font_gate(lambda *_: None) is None          # 退避期内不重跑
+    assert len(calls) == n
+    monkeypatch.setattr(R, "_font_ok_at", 0.0)
+    monkeypatch.setattr(R, "_run_bounded", lambda cmd, timeout, env=None: (calls.append(cmd), (0, "{}"))[1])
+    R._font_gate(lambda *_: None)
+    assert R._font_ok_at > 0 and len(calls) == n + 1

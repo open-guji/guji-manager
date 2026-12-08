@@ -141,6 +141,11 @@ class SpecError(ValueError):
     """任务定义不合规。消息直接给提交人看。"""
 
 
+def is_short_sha(ref: str) -> bool:
+    """4–39 位十六进制＝缩写 sha（执行方 git fetch 按名取不到）。"""
+    return bool(re.fullmatch(r"[0-9a-f]{4,39}", ref))
+
+
 def normalize(raw: dict, *, resolve=None) -> dict:
     """规整成标准形并校验；`resolve(ref) -> 40 位提交` 缺省 `resolve_cv`（测试里传假的）。"""
     if not isinstance(raw, dict):
@@ -361,7 +366,7 @@ def _check_bench(b, kind: str) -> dict | None:
     for k in ("label", "dataset"):
         if b.get(k) is not None and not (isinstance(b[k], str) and _LABEL.match(b[k])):
             raise SpecError(f"bench.{k} 不合规：{b[k]!r}")
-    if isinstance(b.get("dataset"), str) and re.fullmatch(r"[0-9a-f]{4,39}", b["dataset"]):
+    if isinstance(b.get("dataset"), str) and is_short_sha(b["dataset"]):
         # 执行方 git fetch 按名取，缩写 sha 取不到，整单 blocked（#22344–22353，12-05，CV0 12-07 盘点）
         raise SpecError(f"bench.dataset 要写完整 40 位提交号或分支名，缩写 sha 执行方取不到：{b['dataset']!r}"
                         "（git rev-parse <缩写> 展开后再交）")

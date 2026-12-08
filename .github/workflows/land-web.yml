@@ -15,7 +15,7 @@ on:
         default: ""
 
 env:
-  CV_TAG: v0.10.36
+  CV_TAG: v0.10.38
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册

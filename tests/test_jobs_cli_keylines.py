@@ -80,3 +80,10 @@ def test_submit_fresh_no_base():
     # 不给 --fresh 时照旧：从中间步起缺省铺 main
     a = p.parse_args(["submit", "--book", "25", "--cv", "v0.10.17", "--pages", "114", "--from", "row_segment"])
     assert SP.normalize(cli._spec_from_args(a), resolve=lambda r: "0" * 40)["base"] == "main"
+
+
+def test_is_short_sha():
+    from guji_manager.jobs.spec import is_short_sha
+    assert is_short_sha("09c4a593c")
+    assert not is_short_sha("09c4a593ccc566fa7830291992a1ca95ecffc63d")
+    assert not is_short_sha("main")
