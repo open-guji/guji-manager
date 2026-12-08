@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+## [0.7.111] - 2026-12-08
+- PATCH（12-08，GM2）：重型单只派 w2 池的判定补上 `glyph_match`：rerun/ab 单 steps 区间含 row_segment 或 glyph_match 才算（12-08 全唐文 `glyph_match→尾` 的单在旧 worker-N 池失联 30／成功 8，原只认 row_segment 一条没拦住）。
+
 ## [0.7.110] - 2026-12-08
 - PATCH（12-08，GM2）：含 `row_segment` 步的 rerun/ab 单（steps 区间含它，缺 from＝从头、缺 to＝到尾）只派执行方名以 `w2-` 开头的池领，旧 worker-N 池不领（12-05 起 worker-N 失联 189／成功 25，w2 失联 16／成功 373）；`GUJI_JOBS_HEAVY_POOL` 可改前缀（空串＝本机都领）。只在新代码的执行方生效。
 
