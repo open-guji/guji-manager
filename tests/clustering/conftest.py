@@ -104,3 +104,9 @@ def _lenient_book_edition():
     GlyphDB.require_book_edition = False
     yield
     GlyphDB.require_book_edition = True
+
+
+@pytest.fixture(autouse=True)
+def _no_derived_cache(monkeypatch):
+    """字形库派生缓存（`<cv 仓>/cache/glyph-derived/*.sqlite`）别落到仓内：cv 的「不往仓内易变目录写」守卫会把它报成污染。"""
+    monkeypatch.setenv("GUJI_NO_DERIVED_CACHE", "1")
