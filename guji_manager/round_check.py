@@ -17,6 +17,8 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
      另出正文口径 `pending_body`（正文格、正文待审、正文放行率、扣掉的页）；缺省口径 `pending` 一字不变（GM1／GM2 12-03，Book 定）
   10. cells.tsv：逐格待审表，列与 `pending-stats` 的 cells.tsv 同名同义（vol、cell、pending_reason、key、conc、ref、top、tok…），
      `guji start suggest --cells` 直接吃包口径（GM1 G1，Book 12-04 定）；开了 `--body` 时 kind 列标出非正文页
+  11. pages.tsv：页级体检（前移登记 F-GM4-1206f，GM2 12-07）：页内正文待审 ≥5 格的页，按格数排；summary.json `dense_pages`
+     记页数、格数。出 v0.1 前这些页整页回 2b 切分／1d 对位复核，别逐格送审
 
 只读：不推库、不标 main、不存包。
 
@@ -657,7 +659,12 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
                 nb = nonbody_pages(book, None if body == "auto" else Path(body))[0]
             except Exception:  # noqa: BLE001 —— 正文口径另在 pending_body 报错
                 nb = None
-        _write_tsv(out / "cells.tsv", CELL_COLS, cell_rows(book, facts, got, lib, ws_codepoints(ws), nb))
+        crows = cell_rows(book, facts, got, lib, ws_codepoints(ws), nb)
+        _write_tsv(out / "cells.tsv", CELL_COLS, crows)
+        from .diagnose import DENSE_PAGE_MIN, dense_pages      # 页级体检（F-GM4-1206f）：页内正文待审 ≥5 格的页
+        dp = dense_pages(crows)
+        _write_tsv(out / "pages.tsv", ["vol", "page", "n", "cols", "seg", "reasons", "to"], dp)
+        s["dense_pages"] = {"min": DENSE_PAGE_MIN, "pages": len(dp), "cells": sum(d["n"] for d in dp)}
     except Exception as e:  # noqa: BLE001
         s["cells_error"] = f"{type(e).__name__}: {e}"[:300]
     s["pending"] = {"cells": n_cells, "total": len(rows), "by_layer": {k: by_layer.get(k, 0) for k in LAYERS},

@@ -148,6 +148,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "products_kinds": ("products.kinds", None),
     "column_key": ("core.spec", "column_key"),
     "core_step_page_key": ("core.step", "page_key"),
+    "special_page_mod": ("detectors.special_page", None),   # 写本特殊版式页探测（cv #2616，v0.10.36）：`guji start pagekinds-detect`
     "INK_ON_LINE": ("eval.rulers", "INK_ON_LINE"),
     "_col_profile": ("eval.rulers", "_col_profile"),
     "STUCK_FLOOR": ("eval.rulers", "STUCK_FLOOR"),
@@ -462,6 +463,24 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "utils_ji_yi_si_clf": ("utils.ji_yi_si_clf", None),
     "utils_near_form_ctx": ("utils.near_form_ctx", None),
     "utils_rr_clf": ("utils.rr_clf", None),
+    # 第二批搬进本包的 cv 模块（12-08：ids_lookup、variant_sources、bootstrap）仍要用的 cv 内部
+    "ids_struct_load_table": ("clustering.ids_struct", "load_table"),
+    "ids_struct_tokenize": ("clustering.ids_struct", "tokenize"),
+    "HanziDB": ("hanzi", "HanziDB"),
+    # 第三批搬进本包的 cv 模块（12-08：clustering.audit、glyph_ledger、glyph_selfcheck）仍要用的 cv 内部
+    "GLYPH_DB_REL": ("core.workspace", "GLYPH_DB_REL"),
+    "alt_view_resolve_patch_key": ("products.alt_view", "resolve_patch_key"),
+    "binarized_binarize_page": ("utils.binarized", "binarize_page"),
+    "canonical_to_canonical": ("clustering.canonical", "to_canonical"),
+    "cv_root_dir": ("cv_root", "cv_root"),
+    "discover_workspaces": ("core.workspace", "discover_workspaces"),
+    "features_get_feature": ("clustering.features", "get_feature"),
+    "font_glyphs_FontRenderer": ("clustering.font_glyphs", "FontRenderer"),
+    "ids_guard_ids_of": ("clustering.ids_guard", "ids_of"),
+    "match_cell_parts": ("clustering.match", "_cell_parts"),
+    "normalize_drop_stray_components": ("clustering.normalize", "_drop_stray_components"),
+    "normalize_remove_edge_specks": ("clustering.normalize", "remove_edge_specks"),
+    "normalize_sauvola_binarize": ("clustering.normalize", "sauvola_binarize"),
 }
 
 
@@ -480,6 +499,25 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     "GroupClfTableBackend": ("eval.groups_backends", "GroupClfTableBackend"),
     "JysRuleBackend": ("eval.groups_backends", "JysRuleBackend"),
     "RrImageBackend": ("eval.groups_backends", "RrImageBackend"),
+    # 拆分收尾第三批（12-08）：字形库一组
+    "crosscheck": ("clustering.glyph_ledger", "crosscheck"),
+    "clustering_glyph_selfcheck": ("clustering.glyph_selfcheck", None),
+    "evict_shadow_duplicates": ("clustering.glyph_ledger", "evict_shadow_duplicates"),
+    "label_mismatches": ("clustering.glyph_ledger", "label_mismatches"),
+    "repair_glyph_heads": ("clustering.glyph_ledger", "repair_glyph_heads"),
+    "semantic_disagreements": ("clustering.glyph_ledger", "semantic_disagreements"),
+    "library_summary": ("clustering.glyph_ledger", "library_summary"),
+    "connect_ro": ("clustering.glyph_ledger", "connect_ro"),
+    "edition_problems": ("clustering.glyph_ledger", "edition_problems"),
+    "evict_instance": ("clustering.audit", "evict_instance"),
+    "V1_TWIN_COV": ("clustering.glyph_ledger", "V1_TWIN_COV"),
+    "v1_twin_ids": ("clustering.glyph_ledger", "v1_twin_ids"),
+    # 拆分收尾第二批（12-08）
+    "encoded_match": ("feedback.ids_lookup", "encoded_match"),
+    "ZiCache": ("review.variant_sources", "ZiCache"),
+    "family_pool": ("review.variant_sources", "family_pool"),
+    "has_products": ("eval.bootstrap", "has_products"),
+    "ensure_products": ("eval.bootstrap", "ensure_products"),
     "PuaIndex": ("review.pua_lookup", "PuaIndex"),
     "resolve_pua_code": ("review.pua_lookup", "resolve_pua_code"),
     # cv 三链合一（#2055，11-28）：按册展开管线，老 cv 退回 load_pipeline(pid)
@@ -661,7 +699,6 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     "jobs_store": ("jobs.store", None),
     "CTX_ENCODER": ("datastore.packs", "CTX_ENCODER"),
     "Destination": ("feedback.routes", "Destination"),
-    "jobs_jobsdb": ("jobs.jobsdb", None),
     "jobs_store_connect": ("jobs.store", "connect"),
     "GlyphHooks": ("datastore.workcopy", "GlyphHooks"),
     "_db_manifest": ("datastore.workcopy", "_db_manifest"),

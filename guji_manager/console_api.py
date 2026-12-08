@@ -27,21 +27,21 @@ _EXPORTS: dict[str, tuple[str, str | None]] = {
     # clustering.glyph_db
     "GlyphDB": ("clustering.glyph_db", 'GlyphDB'),
     # clustering.glyph_ledger
-    "char_detail": ("clustering.glyph_ledger", 'char_detail'),
-    "char_table": ("clustering.glyph_ledger", 'char_table'),
-    "library_summary": ("clustering.glyph_ledger", 'library_summary'),
+    "char_detail": ("guji_manager.clustering.glyph_ledger", 'char_detail'),
+    "char_table": ("guji_manager.clustering.glyph_ledger", 'char_table'),
+    "library_summary": ("guji_manager.clustering.glyph_ledger", 'library_summary'),
     # clustering.glyph_selfcheck
-    "FLAG_LABELS": ("clustering.glyph_selfcheck", 'FLAG_LABELS'),
-    "FONT_SETS": ("clustering.glyph_selfcheck", 'FONT_SETS'),
-    "STALE_MSG": ("clustering.glyph_selfcheck", 'STALE_MSG'),
-    "decisions": ("clustering.glyph_selfcheck", 'decisions'),
-    "font_renderer": ("clustering.glyph_selfcheck", 'font_renderer'),
-    "freshness": ("clustering.glyph_selfcheck", 'freshness'),
-    "load_findings": ("clustering.glyph_selfcheck", 'load_findings'),
-    "out_dir": ("clustering.glyph_selfcheck", 'out_dir'),
+    "FLAG_LABELS": ("guji_manager.clustering.glyph_selfcheck", 'FLAG_LABELS'),
+    "FONT_SETS": ("guji_manager.clustering.glyph_selfcheck", 'FONT_SETS'),
+    "STALE_MSG": ("guji_manager.clustering.glyph_selfcheck", 'STALE_MSG'),
+    "decisions": ("guji_manager.clustering.glyph_selfcheck", 'decisions'),
+    "font_renderer": ("guji_manager.clustering.glyph_selfcheck", 'font_renderer'),
+    "freshness": ("guji_manager.clustering.glyph_selfcheck", 'freshness'),
+    "load_findings": ("guji_manager.clustering.glyph_selfcheck", 'load_findings'),
+    "out_dir": ("guji_manager.clustering.glyph_selfcheck", 'out_dir'),
     # clustering.ids_lookup
-    "lookup": ("clustering.ids_lookup", 'lookup'),
-    "warm": ("clustering.ids_lookup", 'warm'),
+    "lookup": ("guji_manager.feedback.ids_lookup", 'lookup'),
+    "warm": ("guji_manager.feedback.ids_lookup", 'warm'),
     # clustering.normalize
     "normalize_patch": ("clustering.normalize", 'normalize_patch'),
     # clustering.rare_panel
@@ -54,7 +54,7 @@ _EXPORTS: dict[str, tuple[str, str | None]] = {
     # clustering.seeding
     "cached_matcher_from_db": ("clustering.seeding", 'cached_matcher_from_db'),
     # clustering.variant_sources
-    "shared_zi": ("clustering.variant_sources", 'shared_zi'),
+    "shared_zi": ("guji_manager.review.variant_sources", 'shared_zi'),
     # core.anchor
     "x_tr_to_tl": ("core.anchor", 'x_tr_to_tl'),
     # core.book

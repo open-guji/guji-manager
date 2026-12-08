@@ -103,7 +103,7 @@ steps:
     page_edges: {{status: pending, note: "折口闸：`guji start page-edges`（只读）扫页首末列；有候选就先修（挪半叶头，不改字）再扫，0 候选或候选逐个看图判过才 done；没有整理本或页钉位按整页记的书写 skipped 并说明"}}
   1e:                      # 版式与参数
     layout: {{status: pending, file: layout_profile.yaml}}
-    page_kinds: {{status: pending}}
+    page_kinds: {{status: pending, note: "先跑 `guji start pagekinds-detect <册> --sheet <目录>` 自动探测卷首目录页、表页、校官职名短列页，看联系表确认后 --write；点名优先，书衣页 1 自己点名"}}
     row_layout: {{status: pending, note: "按页行款：expected_cols_pages 与 chars_per_line_pages 都核，列数字数各抽页叠图看；边列宽（<中位数 80% 报）"}}
     checkup: {{status: pending, note: "合格标准：cut_gate 无整页拒、按页碎格数无异常页；用户定目标人审率"}}
   1f:                      # 先行册试跑与冷启动

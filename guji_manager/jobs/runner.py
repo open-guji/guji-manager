@@ -1227,6 +1227,12 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
     db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
+    if not (dry or os.environ.get("GUJI_JOBS_NO_RECLAIM")):
+        try:
+            for jid, st in db(S.reclaim_own, worker, session=session) or []:
+                say(f"收回本执行方上个进程没收尾的 #{jid} → {st}（不等租约过期）")
+        except Exception as e:  # noqa: BLE001 —— 收不回就照旧等租约过期
+            say(f"收回旧领单没成（{type(e).__name__}），照旧等租约过期")
     say(f"执行方 {worker} 上线（runner {rc or '?'}，空闲 {idle_minutes or 0} 分钟后退出）")
     XT.start(HOME, say)                  # 报上次存活／退出原因，装 SIGTERM/SIGHUP 处理，起存活时间戳
     try:

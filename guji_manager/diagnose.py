@@ -129,6 +129,7 @@ AGREE_SHARE = 0.10
 SPARSE_MIN = 8            # 刻例少（lib_missing＋lib_sparse_*）格数 ≥ 这个才出建议
 SPARSE_SHARE = 0.10
 NONBODY_MIN = 10          # 非正文页待审格数 ≥ 这个才出建议
+DENSE_PAGE_MIN = 5        # 页内正文待审格数 ≥ 这个算「整页成片」（前移登记 F-GM4-1206f：这类页占 live 待审 48%）
 SPARSE = {"lib_missing", "lib_sparse_dissent", "lib_sparse_agree"}
 AGREE_REASONS = ("ref_gap", "hard_pair", "lib_sparse_dissent", "lib_sparse_agree")
 
@@ -138,6 +139,37 @@ FOLD_GROUPS = ("己已巳", "日曰")
 def _folded(a, b) -> bool:
     """两字同在一个折叠组（11-05 用户定：己已巳、日曰图上分不开，算同一个）。"""
     return bool(a and b) and any(a in g and b in g for g in FOLD_GROUPS)
+
+
+def _page_key(r: dict) -> tuple[str, str]:
+    return str(r.get("vol") or ""), str(r.get("cell") or "").split(":")[0]
+
+
+def dense_pages(rows: list[dict], min_cells: int = DENSE_PAGE_MIN) -> list[dict]:
+    """页级体检（前移登记 F-GM4-1206f，GM2 12-07）：页内正文待审 ≥ ``min_cells`` 格的页，按格数从多到少。
+
+    只算正文格（``kind`` 为空或 body）；格号 ``页:列:格``，页取第一段，册在 ``vol`` 列。
+    这类页多半是整页切分／对位出了问题（脉经 2:18 一页 96 格、北行 1:56 18 格），逐格送审不划算，
+    出 v0.1 前整页回 2b 切分／1d 对位复核，修好整页再出单。只读，不改判定。"""
+    by: dict[tuple[str, str], list[dict]] = {}
+    for r in rows:
+        if (r.get("kind") or "body") != "body":
+            continue
+        by.setdefault(_page_key(r), []).append(r)
+    out = []
+    for (vol, page), rs in by.items():
+        if len(rs) < min_cells:
+            continue
+        reasons = Counter(r.get("pending_reason") or "unknown" for r in rs)
+        seg = sum(k for x, k in reasons.items() if x in SEG)
+        occ = sum(k for x, k in reasons.items() if x in OCC)
+        out.append({"vol": vol, "page": page, "n": len(rs), "seg": seg,
+                    "cols": len({str(r.get("cell")).split(":")[1] if ":" in str(r.get("cell")) else "" for r in rs}),
+                    "reasons": _top(reasons, 4),
+                    "to": ("2b 切分" if seg * 2 >= len(rs) else
+                           "2b 遮挡（印章／污迹页，核 seal_detect 与钉 blank）" if occ * 2 >= len(rs) else
+                           "2b 切分／1d 对位（先看图定成因）")})
+    return sorted(out, key=lambda d: (-d["n"], d["vol"], d["page"]))
 
 
 def extra_signals(rows: list[dict], nonbody: list[dict] | None = None, lib_n=None) -> list[dict]:
@@ -168,6 +200,15 @@ def extra_signals(rows: list[dict], nonbody: list[dict] | None = None, lib_n=Non
         add("刻例太少（缺样本）", len(sp), f"{len(sp)} 格只涉及 {len(refs)} 个字；{_top(refs)}",
             "按字合并成批：同字全书一张卡，人裁后入库（刻例补上，后续同字自动放行）；别按格一个个审", "C", "人审＋书项目",
             n_chars=len(refs), candidates=[c for c, _ in refs.most_common(30)])
+
+    dp = dense_pages(rows)
+    if dp:
+        k = sum(d["n"] for d in dp)
+        add("整页成片待审", k, f"{len(dp)} 页各 ≥{DENSE_PAGE_MIN} 格；最多的页："
+            + "、".join(f"{d['vol']}:{d['page']}（{d['n']}）" for d in dp[:5]),
+            "出 v0.1 前页级体检：这些页整页回 2b 切分／1d 对位复核（先抽 3 页看图定成因），修好整页再出单；"
+            "清单见 round-check 包 pages.tsv", "A", "书项目＋CV2",
+            pages=[f"{d['vol']}:{d['page']}" for d in dp[:20]])
 
     nb = nonbody or []
     if len(nb) >= NONBODY_MIN:

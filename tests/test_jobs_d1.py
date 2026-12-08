@@ -293,3 +293,17 @@ def test_claim_skip_books(conn):
     assert got is not None and got[0]["id"] == c["id"]
     assert S.claim(conn, "w1", skip_books=["96mid1ogzk"]) is None      # 只剩缺省书的单
     assert S.claim(conn, "w2")[0]["id"] == a["id"]                     # 读得了的机器照领
+
+
+def test_reclaim_own_on_restart(conn):
+    """执行方重起（同名同会话）：上个进程没收尾的领单当场收回排队，不等 10 分钟租约（12-08 全唐文失联）。"""
+    a = _sub(conn, "h1")
+    b = _sub(conn, "h2", book="vol02")
+    _, att = S.claim(conn, "w1", session="s1")
+    _, other = S.claim(conn, "w2", session="s2")
+    assert S.reclaim_own(conn, "w1", session="sX") == []          # 会话不同不动
+    assert S.reclaim_own(conn, "w1", session="s1") == [(a["id"], "queued")]
+    assert S.heartbeat(conn, att["id"]) == "lost"
+    assert S.get(conn, b["id"])["status"] == "running"            # 别人的不动
+    assert S.heartbeat(conn, other["id"]) != "lost"
+    assert S.reclaim_own(conn, "w1", session="s1") == []

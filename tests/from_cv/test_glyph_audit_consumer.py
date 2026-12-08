@@ -70,5 +70,5 @@ def test_fidelity(tmp_path):
     got = dict(c.execute("select instance_id, fidelity || '|' || coalesce(ids,'') from instances"))
     c.close()
     assert got == {"bk:1:1:1": "exact|", "bk:1:1:2": "nearest|⿱一土"}
-    from open_guji_cv.clustering.glyph_ledger import library_summary
+    from guji_manager.clustering.glyph_ledger import library_summary
     assert library_summary(p)["fidelity"] == {"exact": 1, "nearest": 1}
