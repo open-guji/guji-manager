@@ -50,6 +50,11 @@ def ref_missing(ch: str | None) -> bool:
                                            for c in ch))
 
 
+#: 符号格（SJ 12-08）：整理本这位空，机器字落在口囗□日四，或库前三含圈号○（cv `symbol_ref_blank`）。框没切坏，不归 seg_defect。
+SYMBOL_CELL_CHARS = "口囗□日四"
+SYMBOL_CIRCLE = "○"
+
+
 @dataclass
 class Cell:
     """判原因要用的一格事实（都从产物或待审单来，缺就是 None／空）。"""
@@ -338,7 +343,8 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.RECHECK: lambda c, x: c.recheck,
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
-        or bool(c.codes & {"seg_defect", JIAZHU_UNEVEN, EVICT_REVIEW}) or (c.frag and not c.ref),
+        or bool(c.codes & {"seg_defect", JIAZHU_UNEVEN, EVICT_REVIEW}) or (c.frag and not c.ref and not is_symbol_cell(c)),
+    R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
     R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and (
@@ -368,6 +374,12 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.LIB_UNRECOGNIZED: lambda c, x: (c.has_ref and c.char == c.ref) or (c.ref_by_design and not c.has_ref),
     R.REF_FINAL_DIFF: lambda c, x: c.has_ref and c.char != c.ref,
 }
+
+
+def is_symbol_cell(c: Cell) -> bool:
+    if c.ref:
+        return False
+    return (c.char or "") in SYMBOL_CELL_CHARS and bool(c.char) or SYMBOL_CIRCLE in [cd[0] for cd in c.cands[:3] if cd]
 
 
 def _ordered() -> list[R]:
@@ -478,6 +490,8 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     if reason is R.LIB_MISSING:
         k = lib_missing_kind(c, ctx)
         return f"{k}:{c.ref or ''}" if k else (c.ref or "")
+    if reason is R.SYMBOL_CELL:
+        return SYMBOL_CIRCLE if SYMBOL_CIRCLE in [cd[0] for cd in c.cands[:3] if cd] else (c.char or "")
     if reason in (R.SEG_PAGE_UNALIGNED,):
         return _page(c.id)
     if reason in (R.SEG_COL_UNALIGNED,):
