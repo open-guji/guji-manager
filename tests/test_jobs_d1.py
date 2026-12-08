@@ -334,3 +334,18 @@ def test_claim_heavy_row_segment_only_w2_pool(conn, monkeypatch):
     assert S.claim(conn, "worker-8") is None
     assert S.claim(conn, "w2-4")[0]["id"] == ids["h3"]
     assert S.claim(conn, "w2-5")[0]["id"] == ids["h4"]
+
+
+def test_claim_bench_roundcheck_only_w2_pool(conn, monkeypatch):
+    """bench／roundcheck 单整单算重型，只派 w2- 池（12-08 Book 第 7 轮）；其余 kind 照旧。"""
+    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
+    light = {"from": "cell_traits", "to": None}
+    ids = {}
+    for i, k in enumerate(("bench", "roundcheck", "eval")):
+        j = S.submit(conn, _spec(f"b{i}", steps=light), f"hk{i}", by="A20", why="测")
+        _set(conn, "UPDATE job SET kind = ?1 WHERE id = ?2", k, j["id"])   # 绕过各 kind 的 spec 校验，只测领单过滤
+        ids[k] = j["id"]
+    assert S.claim(conn, "worker-7")[0]["id"] == ids["eval"]          # 旧池只能领非重型
+    assert S.claim(conn, "worker-7") is None
+    got = {S.claim(conn, "w2-1")[0]["id"], S.claim(conn, "w2-2")[0]["id"]}
+    assert got == {ids["bench"], ids["roundcheck"]}

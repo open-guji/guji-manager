@@ -1,0 +1,1 @@
+- PATCH（12-08，GM2，Book 第 7 轮）：bench、roundcheck 单也只派 w2- 池领单（近 24h 旧池失联率 bench 3/7、roundcheck 2/6，w2 为 1/8、0/4；样本小）。`GUJI_JOBS_HEAVY_POOL` 同样可改前缀、空串＝都领；旧代码执行方不受限，要等自更新；已在旧池跑的单不取消。
