@@ -51,6 +51,38 @@ def test_install_is_reversible_and_keeps_lru_interface(monkeypatch):
     assert mod.f is f
 
 
+def test_static_and_class_methods_keep_binding(monkeypatch):
+    """staticmethod／classmethod 要照原样包回去（#2165 套 GlyphNearStep._patches 后多收一个 self、每页 TypeError）。"""
+    import sys
+    import types
+    monkeypatch.delenv("GUJI_PERF", raising=False)
+    mod = types.ModuleType("_t_perf_hook_cls")
+
+    class C:
+        def m(self, x):
+            return x + 1
+
+        @staticmethod
+        def s(a, b):
+            return a * b
+
+        @classmethod
+        def c(cls, x):
+            return (cls.__name__, x)
+    mod.C = C
+    monkeypatch.setitem(sys.modules, "_t_perf_hook_cls", mod)
+    orig = {n: C.__dict__[n] for n in ("m", "s", "c")}
+    hooks = {"_t_perf_hook_cls": {"methods": {"C": ("m", "s", "c")}}}
+    assert sorted(cli_perf.install_hooks(hooks)) == ["C.c", "C.m", "C.s"]
+    assert isinstance(C.__dict__["s"], staticmethod) and isinstance(C.__dict__["c"], classmethod)
+    assert cli_perf.install_hooks(hooks) == [], "不重复套壳"
+    with perf.page_scope() as rec:
+        assert C().m(1) == 2 and C().s(2, 3) == 6 and C.s(2, 3) == 6 and C.c(5) == ("C", 5)
+    assert set(rec.to_dict()["spans"]) == {"C.m", "C.s", "C.c"}
+    cli_perf.uninstall_hooks(hooks)
+    assert all(C.__dict__[n] is orig[n] for n in orig)
+
+
 def test_disabled_installs_nothing(monkeypatch):
     import sys
     import types
