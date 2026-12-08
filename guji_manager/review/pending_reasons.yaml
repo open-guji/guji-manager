@@ -117,7 +117,7 @@ reasons:
     route: human
     owner: GM2
     reviewer: human
-    priority: 10
+    priority: 13
     label: 符号格
     hint: 图上是圈号○一类的符号，整理本这一位是空的，库首位被认成口、囗、日等；框没切坏，看图确认是不是符号
     ui: confirm
