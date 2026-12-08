@@ -111,6 +111,18 @@ reasons:
     ui: free
     detect: 人或闸标了切坏格（confirm v=seg_defect，或单上 cls=seg_defect）；史記夹注两行分法不均、按整理本切的格（doubt 码 jiazhu_uneven，cv#1011）也归这里，细分 jiazhu_uneven；整理本这位没字、且格框比本页同类格小得多（边长 <0.6 倍中位数，或长宽比 <0.35；半截字、墨点、框角）的碎片格也归这里，细分 clipped（R02 深挖 11-06）
     legacy: {cls: [seg_defect]}
+  symbol_cell:
+    code: L06
+    category: glyph_lib
+    route: human
+    owner: GM2
+    reviewer: human
+    priority: 13
+    label: 符号格
+    hint: 图上是圈号○一类的符号，整理本这一位是空的，库首位被认成口、囗、日等；框没切坏，看图确认是不是符号
+    ui: confirm
+    detect: 整理本这一位没字（ref 为空），且机器字∈口囗□日四，或库前三含○（cv symbol_ref_blank 缺省开后同口径，GUJI-777）；与 seg_defect 并判时让给本类——原先这类格因格框小（frag）被归 seg_defect/clipped，其实框没切坏（SJ 12-08，史記 17/40/41 册 7 格）；人或闸明确标的 seg_defect（cls／疑问码）仍归 seg_defect。detail 写符号本身（○ 或机器字）。按符号批量定人裁模板见 wiki/反馈迭代/符号格批量定人裁.md
+    legacy: {}
 
   # ── D 遮挡 ─────────────────────────────────────────────
   occluded_with_ref:
