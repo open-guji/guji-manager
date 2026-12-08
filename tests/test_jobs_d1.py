@@ -307,3 +307,27 @@ def test_reclaim_own_on_restart(conn):
     assert S.get(conn, b["id"])["status"] == "running"            # 别人的不动
     assert S.heartbeat(conn, other["id"]) != "lost"
     assert S.reclaim_own(conn, "w1", session="s1") == []
+
+
+def test_claim_heavy_row_segment_only_w2_pool(conn, monkeypatch):
+    """含 row_segment 的 rerun/ab 单只派 w2- 池；不含的、非 rerun 的照旧谁都领（12-08）。"""
+    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
+    cases = {  # 书 → steps
+        "h1": {"from": None, "to": None},                       # 整条
+        "h2": {"from": "border_detect", "to": "row_segment"},
+        "h3": {"from": "column_band", "to": "cell_shrink"},
+    }
+    ids = {}
+    for i, (h, st) in enumerate(cases.items()):
+        ids[h] = S.submit(conn, _spec(f"b{i}", steps=st), h, by="A20", why="测")["id"]
+    light = {"from": "glyph_match", "to": None}
+    ids["l"] = S.submit(conn, _spec("b9", steps=light), "hl", by="A20", why="测")["id"]
+    got = S.claim(conn, "worker-7")                                   # 旧池：只能领不含 row_segment 的
+    assert got[0]["id"] == ids["l"]
+    assert S.claim(conn, "worker-8") is None
+    j, _ = S.claim(conn, "w2-3")
+    assert j["id"] == ids["h1"]
+    monkeypatch.setenv("GUJI_JOBS_HEAVY_POOL", "")                    # 空串＝本机什么都领
+    assert S.claim(conn, "worker-8")[0]["id"] == ids["h2"]
+    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL")
+    assert S.claim(conn, "w2-4")[0]["id"] == ids["h3"]
