@@ -104,6 +104,25 @@ def ensure_rare_index(book: str, jobs: int = 1, log=print) -> None:
         flush=True)
 
 
+def ensure_emb_pack(log=print) -> bool:
+    """跑含 glyph_candidate 的单前，把全字表向量包拉到本机 blob 缓存（等同 `guji cache pull-rare-index` 不带参数那半）。
+    本机缓存已有就是命中、几乎不花时间；没有同规格的包或拉不下来只提示、不挡跑批（cv 开跑预检缺索引会自己拒跑并说明）。
+    执行机镜像归别人管、够不着，所以放在起单前自动做（12-08 Book/CV0）。`GUJI_NO_RARE_INDEX_PREP=1` 关掉。"""
+    import os
+    if os.environ.get("GUJI_NO_RARE_INDEX_PREP") == "1":
+        return False
+    try:
+        from .._cv import clustering_emb_pack as emb_pack
+        pk = emb_pack.load_current()
+    except Exception as e:  # noqa: BLE001 —— 只是预备
+        log(f"全字表向量包：拉取失败（{type(e).__name__}: {e}），不挡跑批", flush=True)
+        return False
+    if pk is None:
+        log("全字表向量包：本机没有同规格的包（`guji cache pull-rare-index` 看详情），不挡跑批", flush=True)
+        return False
+    return True
+
+
 def ensure_glyph_pin(book) -> None:
     """册钉了有快照的字形库版本：本机没建那一版的库（或库过时）就先建（`ops/glyph_snapshot.py`，GUJI-727）。"""
     if not getattr(book, "glyph_pin", None):
