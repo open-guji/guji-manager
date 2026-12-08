@@ -1,1 +1,0 @@
-- PATCH（12-08，GM2）：含 `row_segment` 步的 rerun/ab 单（steps 区间含它，缺 from＝从头、缺 to＝到尾）只派执行方名以 `w2-` 开头的池领，旧 worker-N 池不领（12-05 起 worker-N 失联 189／成功 25，w2 失联 16／成功 373）；`GUJI_JOBS_HEAVY_POOL` 可改前缀（空串＝本机都领）。只在新代码的执行方生效。
