@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.109] - 测试中
+## [0.7.109] - 2026-12-08
 - PATCH（12-08，GM1）：`guji start pagekinds-detect --write` 改为只自动写高信心页（强目录／表页连成 ≥3 页的段），弱特征并入页、补洞页、孤页、短列职名页留给联系表，看过再 `--write-all`（CV0 转 sheldon 12-07：自动写 page_kinds）。JSON 多 `confident_pages`。
 - PATCH（12-08，GM1）：`pagekinds-detect` 接 cv #2756 `classify_zhiming`（疏字职名页，殿本卷首职名页、SGW 衔名页）：新类 zhiming，建议写 `page_kinds.roster`，不自动写、要看图；顺序 table→zhiming→目录。旧 cv 没有该函数时跳过。
 - 修：`guji events route` / replay 遇本机没有该页切分产物（glyphdb_admit 的 no_products，没取图没入库）时，不再把事件记成已消费（此前空消费）；换到有产物的机器再消费。ConsumeResult 新增 retry_ids。
