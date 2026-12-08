@@ -21,7 +21,7 @@ def _write_sheet(book, rows: dict, out: Path, per_kind: int = 12) -> list[str]:
     from PIL import Image, ImageDraw
     made = []
     out.mkdir(parents=True, exist_ok=True)
-    for cls in ("table", "toc", "short"):
+    for cls in ("table", "toc", "short", "zhiming"):
         ps = sorted(p for p, r in rows.items() if r["class"] == cls or (cls == "toc" and r["class"] == "toc_weak"))
         if not ps:
             continue
