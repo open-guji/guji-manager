@@ -4,6 +4,12 @@
 
 ## [未发版]
 
+## [0.7.112] - 2026-12-08
+* review/reasons：`seg_kind_of` 认 `cut_quality:<头>` 前缀（cv `seed_admit.cut_quality_detail` 写的出口闸字框质量分拦截细分；仍归 seg_defect，不新增原因取值）（CV4）
+- PATCH（12-08，GM2）：`guji pending-stats`：待审 detail 以 `cut_quality:<head>`（cv 切分质量拦截，原因归 seg_defect）开头的格按 head 单独计入 by_src 与报告「单独计数」行，不新增原因取值。
+- PATCH（12-08，GM2，Book 第 7 轮）：bench、roundcheck 单也只派 w2- 池领单（近 24h 旧池失联率 bench 3/7、roundcheck 2/6，w2 为 1/8、0/4；样本小）。`GUJI_JOBS_HEAVY_POOL` 同样可改前缀、空串＝都领；旧代码执行方不受限，要等自更新；已在旧池跑的单不取消。
+- PATCH（12-08，GM4）：`guji launch prepare` 判停口径：同页算法再处理格 ≤3 且全是 seg_defect 的转留人审，不再整册判停（整页整列错位、同页多格仍判停；用户 12-08 同意）。
+
 ## [0.7.111] - 2026-12-08
 - PATCH（12-08，GM2）：重型单只派 w2 池的判定补上 `glyph_match`：rerun/ab 单 steps 区间含 row_segment 或 glyph_match 才算（12-08 全唐文 `glyph_match→尾` 的单在旧 worker-N 池失联 30／成功 8，原只认 row_segment 一条没拦住）。
 
