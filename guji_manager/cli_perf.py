@@ -461,6 +461,10 @@ def _wrap(label: str, fn):
     return w
 
 
+#: (类, 方法名) → 换之前的原描述符（普通函数、staticmethod、classmethod），换回用
+_ORIG_DESC: dict = {}
+
+
 def install_hooks(hooks: dict | None = None) -> list[str]:
     """把 `PERF_HOOKS`（＋各步 render）里的函数换成计时薄壳；关了统计（`GUJI_PERF=0`）不换。返回换上的名字。
     同一进程只换一次；找不到的名字跳过（代码改名后不报错，只是少一段）。"""
@@ -487,9 +491,19 @@ def install_hooks(hooks: dict | None = None) -> list[str]:
                 continue
             for name in meths:
                 fn = cls.__dict__.get(name)
-                if callable(fn) and not hasattr(fn, "__perf_hook__"):
-                    setattr(cls, name, _wrap(f"{cname}.{name}", fn))
-                    done.append(f"{cname}.{name}")
+                if (cls, name) in _ORIG_DESC or fn is None:
+                    continue
+                if isinstance(fn, (staticmethod, classmethod)):
+                    # 描述符要照原样包回去：staticmethod 自 3.10 也 callable，直接包成普通函数会被当方法多收一个 self
+                    # （#2165 套了 GlyphNearStep._patches 后 glyph_near 每页 TypeError）
+                    new = type(fn)(_wrap(f"{cname}.{name}", fn.__func__))
+                elif callable(fn) and not hasattr(fn, "__perf_hook__"):
+                    new = _wrap(f"{cname}.{name}", fn)
+                else:
+                    continue
+                _ORIG_DESC[(cls, name)] = fn
+                setattr(cls, name, new)
+                done.append(f"{cname}.{name}")
     if hooks is None:
         _HOOKED = True
     return done
@@ -511,9 +525,9 @@ def uninstall_hooks(hooks: dict | None = None) -> None:
         for cname, meths in spec.get("methods", {}).items():
             cls = getattr(mod, cname, None)
             for name in meths if cls is not None else ():
-                fn = cls.__dict__.get(name)
-                if hasattr(fn, "__perf_hook__"):
-                    setattr(cls, name, fn.__perf_hook__)
+                orig = _ORIG_DESC.pop((cls, name), None)
+                if orig is not None:
+                    setattr(cls, name, orig)
     if hooks is None:
         _HOOKED = False
 
