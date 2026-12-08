@@ -398,7 +398,7 @@ PERF_HOOKS: dict[str, dict] = {
     "open_guji_cv.gates.cell_quality": {"funcs": ("score_page", "page_inputs", "clean_page")},
     "open_guji_cv.gates.cell_foreign": {"funcs": ("foreign_ink", "blob_foreign", "seam_erase", "side_clip")},
     "open_guji_cv.gates.row_segment_gate": {"funcs": ("_col_profile",)},
-    "open_guji_cv.clustering.ctx_fill": {"methods": {"CtxLM": ("_logp", "prefetch", "sem")}},
+    "open_guji_cv.clustering.ctx_fill": {"methods": {"CtxLM": ("_logp", "sem")}},
     "open_guji_cv.steps.glyph_near": {"methods": {"GlyphNearStep": ("_pass", "_patches", "_cell")}},
     "open_guji_cv.steps.cell_state": {"funcs": ("classify", "detect_page", "alt_page")},
 }
