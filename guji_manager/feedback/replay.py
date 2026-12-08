@@ -148,7 +148,8 @@ def replay_admit_candidates(db_path: str | Path, feedback_root: str | Path,
     rep["result"] = {"added": r.added, "updated": r.updated, "no_lib": r.no_lib,
                      "skipped": r.skipped, "errors": r.errors[:20]}
     # 消费失败的（缓存里没图块、字形不是单字…）不记账，下回还会再试
-    ok = [e for e in todo if not any(m.startswith(e.target.key + ":") for m in r.errors)]
+    ok = [e for e in todo if e.id not in set(r.retry_ids)
+          and not any(m.startswith(e.target.key + ":") for m in r.errors)]
     fresh = [e for e in ok if e.id not in done]
     log.mark_consumed("glyphdb_admit", fresh, note=CANDIDATE_NOTE)
     return rep

@@ -168,7 +168,26 @@ def test_no_products_refuses_original_key(db, monkeypatch):
     e = _ev({"v": "confirm", "shape": "由"}, "2026-10-24T18:15:12Z", "new")
     r = glyphdb_admit([(e, None)], db_path=str(db), bindings_of=lambda b, p: None)
     assert r.no_products == 1 and r.added == 0 and not r.errors
+    assert r.retry_ids == [e.id]   # 没入库的不能记已消费
     assert _lib(db) == "之"
     # 查到了页、只是没有这条事件的行：照旧按原键（缓存在不在另说，不贴错图的前提是页有产物）
     r2 = glyphdb_admit([(e, None)], db_path=str(db), bindings_of=lambda b, p: {})
     assert r2.no_products == 0
+
+
+def test_route_does_not_mark_no_products_consumed(db, monkeypatch, tmp_path):
+    """events route：本机无产物（no_products）的 glyphdb_admit 事件不记已消费，换机器还能再消费（12-08 空消费修复）。"""
+    from open_guji_cv.feedback.events import EventLog
+    from guji_manager.feedback.consumers import route_and_consume
+    from guji_manager.feedback.routes import Destination, Route, RouteTable
+    monkeypatch.delenv("GUJI_ADMIT_NO_PRODUCTS_OK", raising=False)
+    root = tmp_path / "fb"
+    log = EventLog(root)
+    e = _ev({"v": "confirm", "shape": "由"}, "2026-10-24T18:15:12Z", "new")
+    log.append([e])
+    table = RouteTable([Route(match={"kind": "confirm"}, to=[Destination(consumer="glyphdb_admit")])])
+    out = route_and_consume(log, table=table, db_path=str(db), bindings_of=lambda b, p: None)
+    assert out["results"][0]["no_products"] == 1
+    assert e.id not in log.consumed_ids("glyphdb_admit")
+    # 有产物（绑定查得到页）后再消费就能入库并记账
+    route_and_consume(log, table=table, db_path=str(db), bindings_of=lambda b, p: {})
