@@ -1,0 +1,1 @@
+- PATCH（12-08，GM2）：重型单只派 w2 池的判定补上 `glyph_match`：rerun/ab 单 steps 区间含 row_segment 或 glyph_match 才算（12-08 全唐文 `glyph_match→尾` 的单在旧 worker-N 池失联 30／成功 8，原只认 row_segment 一条没拦住）。

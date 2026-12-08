@@ -215,6 +215,35 @@ def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | No
     res = conn.batch([expire] + _reap_stmts(t, LOST_FREE if free is None else free))
     return [(r["id"], r["status"]) for r in res[2]]
 
+#: 重型整册单（含 row_segment／glyph_match 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
+#: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment 或 glyph_match（12-08 全唐文 glyph_match→尾 的单在旧池失联 30／成功 8，row_segment 一条没有，原判定漏了）；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，
+#: 前缀可用环境变量 GUJI_JOBS_HEAVY_POOL 改（空串＝本机什么单都领，本机调试用）。只在新代码的执行方生效，旧进程要等自更新。
+HEAVY_STEPS = ("row_segment", "glyph_match")
+HEAVY_POOL_DEFAULT = "w2-"
+
+
+def _heavy_cond() -> str:
+    """区间含某个重型步：from 缺＝从头（含）、from ≤ 该步；to 缺＝到尾、to ≥ 该步。每个重型步占两个参数（?10+2i, ?11+2i）。"""
+    parts = []
+    for i in range(len(HEAVY_STEPS)):
+        f, t = 10 + 2 * i, 11 + 2 * i
+        parts.append(f"((json_extract(j.spec, '$.steps.from') IS NULL OR json_extract(j.spec, '$.steps.from') IN"
+                     f" (SELECT value FROM json_each(?{f}))) AND (json_extract(j.spec, '$.steps.to') IS NULL OR"
+                     f" json_extract(j.spec, '$.steps.to') NOT IN (SELECT value FROM json_each(?{t}))))")
+    return " OR ".join(parts)
+
+
+def _heavy_args(worker: str) -> list:
+    """（?9 是否领重型单，其后每个重型步两个：能让区间含它的 from 取值、让区间不含它的 to 取值）。"""
+    from ..recompute.triggers import DEFAULT_ORDER
+    pool = os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT)
+    out: list = [1 if worker.startswith(pool) else 0]
+    for h in HEAVY_STEPS:
+        i = DEFAULT_ORDER.index(h)
+        out += [json.dumps(list(DEFAULT_ORDER[:i + 1])), json.dumps(list(DEFAULT_ORDER[:i]))]
+    return out
+
+
 _PICK = """
 SELECT j.id FROM job j
 WHERE j.status = 'queued'
@@ -227,29 +256,12 @@ WHERE j.status = 'queued'
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
   AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab')
-       OR NOT ((json_extract(j.spec, '$.steps.from') IS NULL OR json_extract(j.spec, '$.steps.from') IN (SELECT value FROM json_each(?10)))
-               AND (json_extract(j.spec, '$.steps.to') IS NULL OR json_extract(j.spec, '$.steps.to') NOT IN (SELECT value FROM json_each(?11)))))
+       OR NOT ({heavy}))
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
   (j.book IS ?5) DESC, j.created_at, j.id
-LIMIT 1""".format(now=NOW)
-
-
-#: 重型整册单（含 row_segment 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
-#: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，
-#: 前缀可用环境变量 GUJI_JOBS_HEAVY_POOL 改（空串＝本机什么单都领，本机调试用）。只在新代码的执行方生效，旧进程要等自更新。
-HEAVY_STEP = "row_segment"
-HEAVY_POOL_DEFAULT = "w2-"
-
-
-def _heavy_args(worker: str) -> list:
-    """（?9 是否领重型单, ?10 能让区间含 row_segment 的 from 取值, ?11 让区间不含 row_segment 的 to 取值）。"""
-    from ..recompute.triggers import DEFAULT_ORDER
-    pool = os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT)
-    i = DEFAULT_ORDER.index(HEAVY_STEP)
-    return [1 if worker.startswith(pool) else 0, json.dumps(list(DEFAULT_ORDER[:i + 1])),
-            json.dumps(list(DEFAULT_ORDER[:i]))]
+LIMIT 1""".format(now=NOW, heavy=_heavy_cond())
 
 
 def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None) -> list[tuple[str, list]]:
