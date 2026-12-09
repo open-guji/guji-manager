@@ -627,7 +627,9 @@ def _dataset_guards(B, spec, book, a) -> list:
 
 
 #: 页面类 bench：殿本用工作区 id `siku-zongmu` 跑；其余（识字类等）殿本只跑书 id `96mid1ogzk`，两份数字相同（CV0 11-30 第四节）
-PAGE_BENCHES = frozenset({"bottom-border", "page-type", "seal-box", "unsupported-layout", "page-survey", "layout"})
+#: page-type-special：写本特殊版式页（表页／目录职名页）探测，CV1 cv #2616，12-04 登记
+PAGE_BENCHES = frozenset({"bottom-border", "page-type", "page-type-special", "seal-box", "unsupported-layout",
+                          "page-survey", "layout"})
 #: 已知项、移出护栏清单（CV0《bench与护栏可信度》第五节；改了要同步规范）
 GUARD_SKIP = {
     ("seal-box", "99k3i35yww"): "脉经 seal-box 召回 0/26，用户 11-29 定不追",

@@ -4,6 +4,7 @@
 
 ## [未发版]
 
+- PATCH（12-04，GM2，CV0 要）：`guji bench` 页面类清单 `PAGE_BENCHES` 加 `page-type-special`（写本特殊版式页探测，原生 bench 见 open-guji-cv #2667），殿本护栏清单里它按页面类同 `siku-zongmu` 一起跑。只动清单，别的 bench 不变。
 ## [0.7.112] - 2026-12-08
 * review/reasons：`seg_kind_of` 认 `cut_quality:<头>` 前缀（cv `seed_admit.cut_quality_detail` 写的出口闸字框质量分拦截细分；仍归 seg_defect，不新增原因取值）（CV4）
 - PATCH（12-08，GM2）：`guji pending-stats`：待审 detail 以 `cut_quality:<head>`（cv 切分质量拦截，原因归 seg_defect）开头的格按 head 单独计入 by_src 与报告「单独计数」行，不新增原因取值。
