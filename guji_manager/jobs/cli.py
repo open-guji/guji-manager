@@ -97,6 +97,9 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--rc-allow", default=None, help="收轮检查：seg premain 放行清单 TSV（本地文件，随单带上）")
     s.add_argument("--rc-body", action="store_true", default=None,
                    help="收轮检查：另出正文口径（按执行机 cv 册 YAML 的 page_kinds 扣非正文页，summary 多 pending_body）；缺省口径不变")
+    s.add_argument("--batch", default=None,
+                   help="批次名（缺省取环境变量 GUJI_JOBS_BATCH）：同一提交人同一批次的单全部结束后汇总通知一次；"
+                        "任一条失败／拦下，收尾约 5 分钟即单独通知，不等整批。不进指纹")
     s.add_argument("--priority", type=int, default=100, help="越小越先，缺省 100；插队给 10")
     s.add_argument("--after", type=int, action="append", default=[], help="等这条任务成功后再跑（可多次）")
     s.add_argument("--again", action="store_true", help="同配置已跑过也再跑一次")
@@ -173,6 +176,7 @@ def _spec_from_args(a) -> dict:
     if getattr(a, "book_id", None):
         put("ws_glob", f"{a.book_id}-*")
     put("cv", a.cv)
+    put("batch", getattr(a, "batch", None) or (None if raw.get("batch") else os.environ.get("GUJI_JOBS_BATCH") or None))
     put("ws_repo", getattr(a, "ws_repo", None))
     if not raw.get("ws_repo"):                   # WS_REPOS 没登记的新书：自动找书仓补进单子（GM1 12-06，原来漏登记＝找不到仓）
         bid = SP.book_id(raw)
