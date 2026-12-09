@@ -418,3 +418,16 @@ def test_batch_not_in_hash():
     b = SP.normalize(_spec(batch="批A"), resolve=lambda r: "a" * 40)
     assert b["batch"] == "批A" and "batch" not in a
     assert SP.spec_hash(a) == SP.spec_hash(b)
+
+
+def test_failure_waits_five_minutes_when_batch_still_open(conn, monkeypatch):
+    """失败先于其他单结束：收尾不满 FAIL_NOTIFY_MIN（缺省 5）分钟不通知，满了才单独通知（批次未完）。"""
+    monkeypatch.setattr(store_d1, "FAIL_NOTIFY_MIN", 5.0)
+    _subb(conn, "f1", "批F", book="vol01")
+    _subb(conn, "f2", "批F", book="vol02")
+    bad = _run(conn, "failed", error="退出码 2")
+    assert S.notify_due(conn) == []                  # 刚失败、批次还有一条排队：不发
+    _set(conn, "UPDATE job SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 minutes') WHERE id = ?", bad["id"])
+    due = S.notify_due(conn)                         # 过了 5 分钟：单独通知，批次未完
+    assert [j["id"] for j in due[0]["jobs"]] == [bad["id"]] and due[0]["done"] is False
+    assert S.notify_due(conn) == []                  # 不重发
