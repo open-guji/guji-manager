@@ -69,7 +69,7 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
         "开着时参数 dump 带 big_head_rev（seg.big_head.BIG_HEAD_REV），改并格判据须升这个号才让开了的书判过期",
     ("open_guji_cv.steps.row_segment", "open_guji_cv.impl.keben.thin_strip"):
         "只在 thin_strip_fix 开时挪笔画分离字细条的格线（cv 36174959，CV2 12-09，缺省 False＝关、参数不进 dump，关时产物逐字节不变，"
-        "已登 code_equiv 汉书 01 10 页）；开着时改 thin_strip 不会让开了的书判过期，待 CV2 补 rev 号进参数 dump（CV0 12-09 登）",
+        "已登 code_equiv 汉书 01 10 页）；开着时参数 dump 带 thin_strip_rev（impl.keben.thin_strip.THIN_STRIP_REV，CV2 12-09），改细条判据须升这个号才让开了的书判过期",
     ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.lattice"):
         "只在 lattice 开时出逐线候选影子键 ColumnCells.lattice／lattice_n_hint（cv#2387，CV2 Q5 续，缺省 False＝关，参数不进 dump、键不落盘，"
         "故关时产物逐字节不变，已登 code_equiv）；开着时参数 dump 带 lattice_rev（seg.lattice.LATTICE_REV），改候选出法须升这个号才让开了的书判过期",
