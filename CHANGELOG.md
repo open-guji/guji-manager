@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.118] - 2026-12-09
+
+- PATCH（12-09，EXE2）：修 v0.7.117 在 machine 表还没建时 `guji_jobs machine ls` 等命令挂住不返回（D1 Worker 对「no such table」回 5xx，客户端重试几十秒再重试多轮）：先查 sqlite_master 判表在不在，不在就立即报「machine 表还没建：先执行 guji_jobs init」；领单遇到没表也不撞错，直接按旧前缀规则。建表后立即可用。
+
 ## [0.7.117] - 2026-12-09
 
 - PATCH（12-09，EXE2）：任务库加 `machine` 表（机器注册：稳定 id、uuid、自报配置、管理员设的 pool／enabled）；`guji_jobs machine register|report|ls|show|set|drain|undrain|retire`；领单按 machine.pool 分配重型单（未登记的机器退回 `w2-` 前缀）；排空的机器不领新单。建表用 `guji_jobs init`（幂等，只新增 machine 表）；表还没建时领单照旧按前缀规则，不受影响。

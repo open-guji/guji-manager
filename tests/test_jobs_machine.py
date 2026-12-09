@@ -6,6 +6,13 @@ import pytest
 from guji_manager.jobs import d1, store_d1 as SD
 
 
+@pytest.fixture(autouse=True)
+def _reset_table_cache():
+    SD._MACHINE_TABLE.update(ok=False, no_until=0.0)
+    yield
+    SD._MACHINE_TABLE.update(ok=False, no_until=0.0)
+
+
 @pytest.fixture()
 def conn():
     c = d1.connect({"driver": "sqlite", "path": ":memory:"})
@@ -66,16 +73,21 @@ def test_drained_machine_claims_nothing(conn):
     assert SD.claim(conn, "srv-gcp-1") is None
 
 
-def test_claim_works_before_machine_table_exists():
-    """新版先发、表后建：没有 machine 表时领单不报错，按旧前缀规则。"""
+def test_no_machine_table_does_not_break_or_hang():
+    """新版先发、表后建：没有 machine 表时领单照旧、machine 命令明确报「先 init」，都不去撞 no such table。"""
     c = d1.connect({"driver": "sqlite", "path": ":memory:"})
     text = open(__import__("guji_manager.jobs", fromlist=["x"]).__file__.replace("__init__.py", "schema_d1.sql"),
                 encoding="utf-8").read()
     stmts = [s.strip() for s in text.split(";\n") if s.strip() and not s.strip().startswith("--")]
-    c.batch([(s, []) for s in stmts if "TABLE IF NOT EXISTS machine" not in s])
-    SD._MACHINE_MISSING_UNTIL = 0.0
+    c.batch([("DROP TABLE IF EXISTS machine", [])])      # d1.connect 的本机 SQLite 会自动建全套表，这里拆掉 machine 模拟「表还没建」
+    SD._MACHINE_TABLE.update(ok=False, no_until=0.0)
     assert SD.machine_policy(c, "w2-1") is None
-    SD._MACHINE_MISSING_UNTIL = 0.0
     assert SD.claim(c, "w2-1") is None            # 队列空，但不能抛 no such table
-    SD._MACHINE_MISSING_UNTIL = 0.0                # 别让这次的缓存影响别的测试
+    for call in (lambda: SD.machine_ls(c), lambda: SD.machine_show(c, "srv-gcp-1"),
+                 lambda: SD.machine_set(c, "srv-gcp-1", pool="light"),
+                 lambda: SD.machine_register(c, _m()), lambda: SD.machine_report(c, {"id": "srv-gcp-1", "uuid": "u"})):
+        with pytest.raises(SD.MachineTableMissing):
+            call()
+    c.batch([(s, []) for s in stmts if "TABLE IF NOT EXISTS machine" in s])      # 建表后立刻可用
+    assert SD.machine_ls(c) == []
     c.close()
