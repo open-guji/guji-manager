@@ -2,7 +2,7 @@
 
 走 claude-relay 的 send-to-roster（和 ai-team 的 process/send.py 同一条路，只在内部）：按 `submitted_by`
 （提交时的 GUJI_JOBS_WHO 名字）找花名册里的人叫醒。需要环境变量 CLAUDE_RELAY_TOKEN，或本机 ~/.config/claude-relay/token；
-没有令牌就静默跳过（单子已落库，提交人仍可 `guji_jobs ls／wait`）。
+没有令牌的执行方不认领通知（留给有令牌的机器发；单子已落库，提交人仍可 `guji_jobs ls／wait`）。
 发送失败不影响任何单的结果：认领退回，下次有单收尾再试；名字不在花名册（HTTP 404）就不再试。
 """
 from __future__ import annotations
@@ -108,6 +108,10 @@ def notify_submitters(db, say=print) -> int:
     global _disabled
     if _disabled:
         return 0
+    if not _token():
+        # 没有中转站令牌的执行方不认领：认领会把单标成已通知，而它发不出去，别的有令牌的机器就再也不会发
+        # （12-09 EXE2 通知测试：失败批次的失败通知没到，嫌疑就是这条；每台空闲执行方每 5 轮都会来抢认领）
+        return 0
     sent = 0
     try:
         due = db(S.notify_due) or []          # 库层返回 None（空、测试替身）当没有到期的
@@ -134,5 +138,5 @@ def notify_submitters(db, say=print) -> int:
             except Exception:       # noqa: BLE001
                 pass
         else:
-            say(f"通知 {g['by']} 跳过（花名册里没有这个名字或本机无中转站令牌）")
+            say(f"通知 {g['by']} 跳过（中转站说花名册里没有这个名字，单 {ids}）")
     return sent
