@@ -87,9 +87,18 @@ def check_event(rec) -> str | None:
 _NOTE_KINDS = frozenset({"needs_review", "cell_review", "admit_candidate"})
 
 
+def is_note_kind(rec: dict) -> bool:
+    """非裁定类：needs_review／cell_review，以及没给 admit/reject/unclear 裁决的 admit_candidate。
+    有裁决的 admit_candidate 是人裁（replay.latest_candidate_verdicts 读），要写 level。"""
+    k = rec.get("kind")
+    if k == "admit_candidate":
+        return (rec.get("payload") or {}).get("v") not in ("admit", "reject", "unclear")
+    return k in _NOTE_KINDS
+
+
 def _needs_level(rec: dict) -> bool:
     """没写 level、而读口得靠兜底推出级别的事件（要补写 level 才放行）。"""
-    if rec.get("kind") in _NOTE_KINDS:
+    if is_note_kind(rec):
         return False
     from ..feedback.levels import HUMAN_MODEL_BATCHES, LEVEL_BATCH_OVERRIDES, event_level
     b = str(rec.get("batch") or "").split("~", 1)[0]

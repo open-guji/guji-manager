@@ -64,7 +64,8 @@ def group(d: dict, lv: str) -> str:
 
 def classify(d: dict) -> str | None:
     """一条事件 → 要写的 level；不用改返回 None。"""
-    if d.get("kind") in NOTE_KINDS:
+    from .event_check import is_note_kind
+    if is_note_kind(d):
         return None
     lv = event_level(d)
     if lv is None:

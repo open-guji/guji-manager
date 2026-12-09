@@ -1,0 +1,1 @@
+- 推库闸：有 admit/reject/unclear 裁决的 admit_candidate 也要写 payload.level（replay 当人裁读）；level_backfill 同口径。(PATCH)
