@@ -4,7 +4,14 @@
 
 ## [未发版]
 
+## [0.7.113] - 2026-12-09
+
 - PATCH（12-04，GM2，CV0 要）：`guji bench` 页面类清单 `PAGE_BENCHES` 加 `page-type-special`（写本特殊版式页探测，原生 bench 见 open-guji-cv #2667），殿本护栏清单里它按页面类同 `siku-zongmu` 一起跑。只动清单，别的 bench 不变。
+- PATCH（12-08，GM2）：待审原因新增 `symbol_cell`（L06 符号格）：整理本这位空且机器字∈口囗□日四或库前三含○的格，不再因格框小被归 seg_defect/clipped；`guji pending-stats` 等读 pending_reason 的口径多一个取值（Web 的 CI 导出副本需同步）。附按符号批量定人裁模板 wiki/反馈迭代/符号格批量定人裁.md。
+- PATCH（12-08，GM4）：收单 AI 落字（`collect.ai_ruling_chars`）看图路也认「出单版包里已放行（admit）、AI 看图裁定字与放行字相同」的格——此前只认仍待审格，放行格的 book-text 停在放行前占位字（殿本 94 册 128:4:19 u19196 〓，AI 判「揚」）永远落不上。人裁优先、放行闸、半格不落等条件不变；AI 字与放行字不同的不动。
+- PATCH：同书零碎单页重跑合并成一单多页（Book 12-08）：`guji job submit` 交 rerun／ab 单、pages 是具体页号时，若同册已有一条还在排队、没领过、除页号外配置全同的单，就把新页并进那条（页号取并集、指纹重算、写 merge 事件），新单记成 duplicate 指向它；已在跑的单不动。`--no-merge-pages` 或 `GUJI_NO_MERGE_PAGES=1` 关。（`jobs/merge_pages.py`、`store_d1.merge_pages`）
+- PATCH：拆分收尾第四批：cv 的 `feedback/llm_queue`（待裁清单）、`feedback/vis_queue`（看图待判）、`feedback/cell_image`（按格号取格图）搬进本包（`feedback/llm_queue`、`feedback/vis_queue`、`review_pages/cell_image`），`_cv` 与测试改指本包；看图字块图改经 cv 新公开的 `ops.vis_ask.patch_for_ask`，不再碰 Step 私有名。命令入口改为 `python -m guji_manager.feedback.llm_queue vis-export／vis-import`。cv 那三份下个 MINOR 删。
+
 ## [0.7.112] - 2026-12-08
 * review/reasons：`seg_kind_of` 认 `cut_quality:<头>` 前缀（cv `seed_admit.cut_quality_detail` 写的出口闸字框质量分拦截细分；仍归 seg_defect，不新增原因取值）（CV4）
 - PATCH（12-08，GM2）：`guji pending-stats`：待审 detail 以 `cut_quality:<head>`（cv 切分质量拦截，原因归 seg_defect）开头的格按 head 单独计入 by_src 与报告「单独计数」行，不新增原因取值。
