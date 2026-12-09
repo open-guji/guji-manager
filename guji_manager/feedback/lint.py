@@ -34,7 +34,7 @@ from .._cv import Event, EventLog, replay_key
 from .._cv import parse_card_id
 
 #: `confirm` 的 `payload.v` 取值（规范 §5.1）
-CONFIRM_V = frozenset({"confirm", "seg_defect", "not_a_char", "skip", "damaged", "figure", "nochar_ack", "release_withdraw"})
+CONFIRM_V = frozenset({"confirm", "seg_defect", "not_a_char", "skip", "damaged", "figure", "unrec", "nochar_ack", "release_withdraw"})
 
 #: `anchor.product_key` 只许这几个键（规范 §7.2）
 PRODUCT_KEY_FIELDS = frozenset({"step", "key", "fingerprint"})

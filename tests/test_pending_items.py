@@ -188,3 +188,13 @@ def test_text_id_of_ws_认_workspace_yaml_的_id(tmp_path):
     assert P.text_id_of_ws(ws3) == ""
     (ws3 / "workspace.yaml").write_text("id: siku-zongmu\nbook_id: 96mid1ogzk\n", encoding="utf-8")
     assert P.text_id_of_ws(ws3) == "96mid1ogzk"
+
+
+def test_find_by_u_ref(tmp_path):
+    """重切后格号变了：withdraw／restore 等可用 u<号> 找条目（12-06 派单 2）。"""
+    s = _store(tmp_path)
+    P.reconcile(s, _cells(("1:1:1", "lib_low"), ("1:1:2", "lib_low")), src="rev:004-r1",
+                fps={"1:1:1": "f1", "1:1:2": "f2"}, us={"1:1:1": 71, "1:1:2": 72})
+    r = s.withdraw("u72", by="t", why="格号已平移")
+    assert r["cell"] == "1:1:2" and r["state"] == "withdrawn"
+    assert s.find("u999") == []

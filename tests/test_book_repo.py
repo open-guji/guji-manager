@@ -98,10 +98,10 @@ def test_prep_fetches_book_repo_before_script_and_stops_on_auth(tmp_path, monkey
     with pytest.raises(R.StageError, match="取书仓.*缺凭据") as e:
         j.ensure_book_repo("guji-workspace/988g89tszv-han-shu-wen-yuan-ge")
     assert e.value.env is False                                         # 换会话重试也一样，等人定
-    # 本机旧总仓里有这部书（迁仓过渡期）：照旧交给准备脚本退回
+    # 本机即使有旧总仓目录也不再退回：老总仓 2026-12-05 下线
     (tmp_path / "guji-workspace" / "988g89tszv-han-shu").mkdir(parents=True)
-    j.ensure_book_repo("guji-workspace/988g89tszv-han-shu-wen-yuan-ge")
-    assert "退回旧总仓" in j.evs[-1]
+    with pytest.raises(R.StageError, match="取书仓.*缺凭据"):
+        j.ensure_book_repo("guji-workspace/988g89tszv-han-shu-wen-yuan-ge")
     # 网络类：换会话重试
     monkeypatch.setattr(BR, "ensure", lambda repo: (_ for _ in ()).throw(BR.RepoError("stale", "落后远端 main")))
     with pytest.raises(R.StageError) as e:

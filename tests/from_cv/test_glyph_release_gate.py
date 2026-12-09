@@ -38,7 +38,8 @@ def _db(path, cells):
 
 def _sql(path, q, args=()):
     import sqlite3
-    with sqlite3.connect(path) as c:
+    from contextlib import closing
+    with closing(sqlite3.connect(path)) as c, c:     # 外层关连接、内层提交
         c.execute(q, args)
 
 

@@ -38,6 +38,22 @@ def voter_tag(voter: str | None) -> str:
     return v
 
 
+#: 用户本人的网站身份（本人白名单，与 cv ``U_BIND_ANON_ALLOW`` 的 anon:sheldon 同类）：这些号的票／人裁按「用户本人」统计，
+#: 不单列待确认。会员号 KPMPK8HK（Sheldon 12-06 07:47Z 原话「这个是我」，经 Book）；匿名号 010088dcf43c462b（用户 12-05 卡片确认）。
+OWNER_MEMBER_CODES: frozenset[str] = frozenset({"KPMPK8HK"})
+OWNER_ANON_IDS: frozenset[str] = frozenset({"010088dcf43c462b"})
+
+
+#: 用户本人的 ``payload.by`` 写法（精确匹配，GM2 12-06：不做子串匹配；匿名号比完整 16 位）。
+OWNER_BYS: frozenset[str] = frozenset({"sheldon", "anon:sheldon"} | {f"member:{c}" for c in OWNER_MEMBER_CODES}
+                                      | {f"anon:{a}" for a in OWNER_ANON_IDS})
+
+
+def is_owner_by(by) -> bool:
+    """裁定事件 ``payload.by`` 是不是用户本人：精确等于 ``OWNER_BYS`` 之一。"""
+    return str(by or "").strip() in OWNER_BYS
+
+
 def voter_ident(v: dict) -> str:
     """一票的投票人身份：网站会员号迁移（11-27，36 位 uid → 8 位会员号）后的票带 ``voter_prev``＝原 uid，
     按原值认，与迁移前已导入的票、人裁事件「意见来源」对得上；没有 ``voter_prev`` 就是 ``voter``。"""

@@ -73,3 +73,14 @@ def test_calibrated_p_goes_first_and_is_copied_and_p_map_passes_through():
     assert [x["c"] for x in c["list"]] == ["官", "宮", "宫"] and [x["p"] for x in c["list"]] == [0.6, 0.3, None]
     assert c["p_map"] == {"cut": 0.1} and c["p_other"] is None
     assert "p_map" not in cf.build_cands(FINAL, RANK)
+
+
+def test_src_glyph_ocr_passthrough():
+    """cv 3f 单字识别的 evidence.glyph_ocr 透传到 src.glyph_ocr；没有就不带键。"""
+    from guji_manager.review import cands_field as C
+    r = C.build_cands({"cands": [{"char": "甲", "p": None, "evidence": {"glyph_ocr": {"rank": 1, "s": 0.97}}},
+                                  {"char": "乙", "p": None, "evidence": {}}]}, None)
+    by = {x["c"]: x for x in r["list"]}
+    assert by["甲"]["src"]["glyph_ocr"] == {"rank": 1, "s": 0.97}
+    assert "glyph_ocr" not in by["乙"]["src"]
+

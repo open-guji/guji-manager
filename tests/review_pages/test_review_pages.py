@@ -87,12 +87,15 @@ def test_every_template_builds(t, tmp_path):
     items = {
         "char_card": [dict(id=f"1:{i}:1:1", pre="以", pre_conf="low", img=str(img)) for i in range(6)],
         "char_grid": [dict(id="1:1:1:1", pre="以", cov=0.9, img=str(img))],
+        "frame_shape": [dict(id="1:1:1:1", img=str(img), after=str(img))],
         "pair_whitelist": [dict(key="王/玉", pre="不同字", tiles=[["1:1:1:1", str(img), "王"]])],
         "variant_compare": [dict(key="冊_册", tiles=[["1:1:1:1", str(img), "终稿「冊」/ 另本「册」", dict(left="封", right="平", ref_char="冊")]])],
         "codepoint": [dict(key="g1", chars=["為", "爲"], pre="unify:爲",
                            rows={"為": {"adm": 3, "kr": 9, "tiles": [["1:1:1:1", str(img)]]}, "爲": {"adm": 1}})],
         "seg_cause": [dict(key="v:1", vol="v", page="1", cause="col_gate", cause_name="列", pre="切分错", cells=[{"id":"v:1:1:1","reason":"S02","img":str(img)}])],
         "closeout": [dict(id="S02", label="切分", n=12, pre="算法再处理", examples=["vol1:1:1:1"])],
+        "punct_judge": [dict(id="013:2:8:8:书名号", vol="013", cell="2:8:8", dim="书名号", sub="边界不同", ours="a", wiki="b",
+                             ctx_ours="甲《乙》丙", ctx_wiki="甲《乙丙》")],
         "near_pair": [dict(key="畫書", a="畫", b="書", ex_a=[["i1", str(img)]], ex_b=[["i2", str(img)]],
                            cells=[dict(id="1:1:1:1", img=str(img), inst=True, cur="畫")])],
         "lib_audit": [dict(char="官", tiles=[dict(id="1:1:1:1", img=str(img))])],
@@ -111,7 +114,7 @@ def test_every_template_builds(t, tmp_path):
     html = out.read_text(encoding="utf-8")
     assert st["page_type"] == t and "/*DATA*/" not in html and "/*COMMON" not in html and "/*SHELL*/" not in html
     assert PAGE_TYPES[t].version in html
-    assert t == "closeout" or "data:image/png;base64," in html
+    assert t in ("closeout", "punct_judge") or "data:image/png;base64," in html
 
 
 def test_ledger_and_hints(tmp_path):
@@ -693,6 +696,7 @@ def test_pair_rates_and_whitelist(tmp_path, capsys):
 
 
 def test_pair_page_with_ctx_and_cli(tmp_path, capsys):
+    from guji_manager.review_pages import registry
     from guji_manager.review_pages.__main__ import main
     img = tmp_path / "a.png"; img.write_bytes(PNG)
     cells = tmp_path / "c.jsonl"
@@ -701,7 +705,7 @@ def test_pair_page_with_ctx_and_cli(tmp_path, capsys):
     main(["pair-items", "--cells", str(cells), "--out", str(tmp_path / "i.jsonl"), "-n", "30"])
     main(["build", "pair_whitelist", "--items", str(tmp_path / "i.jsonl"), "--book", "b1", "--out", str(tmp_path / "p.html")])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert '"left": "左"' in html and "1.3.1" in html and "data:image/png;base64," in html
+    assert '"left": "左"' in html and registry.get("pair_whitelist").version in html and "data:image/png;base64," in html
 
 
 def test_codepoint_glyph_images_embedded(tmp_path):

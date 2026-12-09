@@ -168,7 +168,7 @@ def cmd_corpus(args) -> None:
 
     from ._cv import ops_corpus_pack as cp
     if args.action == "build-base":                   # 底库：不要 -w，写中心库的 corpus-base（共享方案 S2）
-        from .cli_db import _pg_conn
+        from .datastore.connect import branch_conn as _pg_conn
         from ._cv import WorkerSource
         actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or None
         with _pg_conn() as conn:
@@ -331,7 +331,7 @@ def cmd_glyphlib(args) -> None:
         cli_v2._out(res)
         sys.exit(1)
     if args.push:
-        from .cli_db import _pg_conn
+        from .datastore.connect import branch_conn as _pg_conn
         from ._cv import upload_files
         with _pg_conn() as conn:
             res["push"] = gl.publish(conn, args.name, actor=actor,
@@ -343,7 +343,7 @@ def cmd_pua_table(args) -> None:
     """PUA 码表共享层（v1 `pua-wyg`，v2 起 `pua-wenyuange`）：publish 把码表 jsonl 出成新版本 v<N> 推进中心库（升级脚本身份，旧版本不覆盖）。"""
     import os
 
-    from .cli_db import _pg_conn
+    from .datastore.connect import branch_conn as _pg_conn
     from .ops import pua_table as pt
     actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or None
     from ._cv import WorkerSource
@@ -355,7 +355,7 @@ def cmd_group(args) -> None:
     """配置组共享层 `group-<组>`：publish 把一份组配置 yaml 出成新版本 v<N> 推进中心库（升级脚本身份，旧版本不覆盖）。"""
     import os
 
-    from .cli_db import _pg_conn
+    from .datastore.connect import branch_conn as _pg_conn
     from .ops import group_config as gc
     actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or None
     from ._cv import WorkerSource

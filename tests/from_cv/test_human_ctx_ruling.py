@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import json
 
-import cv2
-import numpy as np
 import pytest
 from open_guji_cv.clustering.glyph_db import GlyphDB
 from open_guji_cv.feedback.events import EventTarget, make_event
@@ -18,12 +16,7 @@ from open_guji_cv.feedback.rulings import RulingLog
 from guji_manager import ctx_ruling as CR
 from guji_manager.feedback.glyph_audit import glyph_audit, is_human_ctx_ruling
 from guji_manager.ops import keep_human as KH
-
-
-def _png(k=0):
-    img = np.full((64, 64), 255, np.uint8)
-    cv2.rectangle(img, (10 + k, 10), (50, 50 - k), 0, 3)
-    return cv2.imencode(".png", img)[1].tobytes()
+from _helpers.img import rect_png as _png
 
 
 def _ruling(seq, key, char, *, model, actor="model", level=None):

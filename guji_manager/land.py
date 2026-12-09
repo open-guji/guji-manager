@@ -26,6 +26,7 @@ from pathlib import Path
 
 from .review import pending_items as P
 from .swap import current_main
+from .util import jsonio as _jsonio
 
 ORIGIN_PIPELINE = "pipeline"                    # 条目来源（origin）：机器出的格一律写这个，不带批号、不带哪个包（包信息不进条目来源）
 HAND_SRC = ("human:", "script:")          # 人工加的格、手加格（swap-hand-cells）不被机器对账关掉
@@ -62,23 +63,12 @@ def detail_rows(old: P.ItemStore, new: P.ItemStore) -> list[dict]:
 
 def atomic_write(path: Path, text: str) -> None:
     """先写临时文件再 rename：盘满写一半时不留 0 字节的状态文件（QTW 11-25 alt-tried.json）。"""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:
-        tmp.unlink(missing_ok=True)
-        raise
+    _jsonio.write_text_atomic(path, text)
 
 
 def read_json(path: Path, default=None):
     """状态文件读不出来、是 0 字节或写坏了，就当没有（调用方重新生成），不报 JSONDecodeError 退出。"""
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
+    return _jsonio.read_json(path, default)
 
 
 def write_detail(ws: Path, book: str, rows: list[dict]) -> Path:
@@ -207,7 +197,7 @@ def products_of(ws: Path) -> Path:
 def cv_pending_cells(ws: Path, book: str, out_dir: Path, extra: list[str] | None = None) -> dict:
     """cv 的纯函数入口（cv #1835，经门面）：本机现成 products → 新待审格。只读，不碰中心库／R2／网站／book-text。
     返回 ``{cells, fps, digest, …}``；不再出单格图（2026-12-04：网站用整页图＋坐标截取）。"""
-    from ._cv import pending_cells
+    from .feedback.pending_cells import pending_cells
     out_dir.mkdir(parents=True, exist_ok=True)
     return pending_cells(products_of(ws), book, extra=extra or (), images=False, out_dir=out_dir)
 
@@ -679,16 +669,18 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
             exp = T.restrict_export(exp, book_text=Path(a.book_text), text_id=a.text_id, chapter=ch, pages=pages)
             desc = "、".join(f"{p}" if c is None else f"{p}:{','.join(map(str, sorted(c)))}" for p, c in sorted(pages.items()))
             print(f"{b}\ttext\t只看 {desc}（页或页:列）：范围外按 book-text 现行（--only-pages）")
-        plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp)
+        plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages)
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}
+        if plan.get("status") == "blocked":
+            print(f"⚠ {b} book-text 文本一步被拦、没落字：{plan.get('why')}", file=sys.stderr)
         print(f"{b}\ttext\t{plan.get('status')}\t改 {plan.get('n', '-')} 格 {plan.get('counts', '')}"
               + (f"\t格号与 book-text 不同 {plan['structure']} 格（计划按{plan.get('pair', '格号')}配格，落时按格级对照表换包）" if plan.get("structure") else "")
               + f"\t{plan.get('table', plan.get('why', ''))}")
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)
         if a.text_apply and (plan.get("n") or plan.get("structure")):
-            res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp,
+            res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages,
                                note=f"{b} land：包放行字写回文本（{plan['counts']}）")
             r["text"]["apply"] = res
             print(f"  {b} book-text 落文本：{res.get('status')} {res.get('why', '')} {res.get('commit', '')}")
@@ -697,6 +689,8 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
 def text_left_status(text: dict | None) -> str | None:
     """land 的文本一步：包和 book-text 不一致（有字要改或格号不同）却没落成，返回原因；一致或已落返回 None。"""
     t = text or {}
+    if t.get("status") == "blocked":          # 计划被拦（找不到章、单边夹注等）：以前 n/structure 缺省被当「一致」静默过（汉书 12-07）
+        return "blocked：" + str(t.get("why") or "")[:200]
     if not (t.get("n") or t.get("structure")):
         return None
     st = (t.get("apply") or {}).get("status")

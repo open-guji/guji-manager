@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -20,9 +19,9 @@ from pathlib import PurePosixPath
 
 import yaml
 
+from ..util.hashing import sha256_bytes
 
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+sha256 = sha256_bytes   # 原名留着：importer／materialize／r2／workcopy 等按这个名字 import
 
 
 def fingerprint(row: Row) -> str:
@@ -97,10 +96,10 @@ TABLES: dict[str, TableSpec] = {t.name: t for t in (
     TableSpec("files", ("src_path",)),
     TableSpec("glyph_sources", ("source_id",), has_doc=False),
     TableSpec("glyph_instances", ("instance_id",), has_doc=False, key_ordered=True),
-    TableSpec("glyphs", ("edition_tag", "char"), has_doc=False),
-    TableSpec("glyph_exemplars", ("edition_tag", "char", "instance_id"), has_doc=False),
-    TableSpec("glyph_admissions", ("instance_id",), has_doc=False),
-    TableSpec("glyph_evictions", ("instance_id", "at"), has_doc=False),
+    TableSpec("glyphs", ("edition_tag", "char"), has_doc=False, key_ordered=True),
+    TableSpec("glyph_exemplars", ("edition_tag", "char", "instance_id"), has_doc=False, key_ordered=True),
+    TableSpec("glyph_admissions", ("instance_id",), has_doc=False, key_ordered=True),
+    TableSpec("glyph_evictions", ("instance_id", "at"), has_doc=False, key_ordered=True),
     TableSpec("glyph_approx_labels", ("instance_id",), has_doc=False),
     TableSpec("glyph_approx_clears", ("instance_id", "at"), has_doc=False),
     TableSpec("glyph_meta", ("key",), has_doc=False),

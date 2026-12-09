@@ -18,7 +18,7 @@ from .._cv import jobs_spec as SP
 
 SECTION, KEY, WRITER = "jobs", "board", "任务库"
 RECENT = 40                 # 表里留最近结束的几条
-_MIN_GAP_S = 120            # 节流：本进程两次写之间至少隔这么久（force 不受限）
+_MIN_GAP_S = 300            # 节流：本进程两次写之间至少隔这么久（force 不受限）。12-06 Cloudflare 用量：由 120 放到 300，多个执行方心跳各写一次，看板读写都不用那么勤
 _last = 0.0
 _central = None             # 看板写中心库 progress（D1，经 Worker），与任务库分开连
 
@@ -96,9 +96,11 @@ def _read_d1(conn):
     jobs = conn.q(
         "SELECT j.*, a.worker AS a_worker, a.started_at AS a_start, a.heartbeat_at AS a_beat, a.finished_at AS a_end"
         f" FROM job j LEFT JOIN attempt a ON a.job_id = j.id AND a.n = {last}"
-        " WHERE j.status IN ('running', 'queued')"
-        "    OR j.id IN (SELECT id FROM job WHERE status IN ('succeeded', 'failed', 'blocked', 'cancelled')"
-        "         ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT ?)"
+        # 12-06 Cloudflare 用量：原写法 OR 让 job 全表扫（每周 2.9 万次读 0.93B）；改成两路索引 UNION，
+        # 近期已完成的走 job_finished（finished_at 倒序，凑够 LIMIT 就停）
+        " WHERE j.id IN (SELECT id FROM job WHERE status IN ('running', 'queued')"
+        "         UNION SELECT id FROM (SELECT id FROM job WHERE finished_at IS NOT NULL"
+        "         ORDER BY finished_at DESC, id DESC LIMIT ?))"
         " ORDER BY CASE j.status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,"
         "          CASE WHEN j.status = 'queued' THEN j.priority END, CASE WHEN j.status = 'queued' THEN j.created_at END,"
         "          j.finished_at DESC NULLS LAST, j.id DESC", [RECENT])
@@ -108,9 +110,9 @@ def _read_d1(conn):
                 j[k] = _dt.datetime.fromisoformat(j[k].replace("Z", "+00:00"))
     done = conn.q(
         "SELECT j.kind, json_extract(j.spec, '$.steps') AS steps, json_extract(j.spec, '$.pages') AS pages,"
-        " (julianday(a.finished_at) - julianday(a.started_at)) * 86400 AS secs FROM job j"
-        " JOIN attempt a ON a.job_id = j.id AND a.outcome = 'succeeded'"
-        " WHERE j.status = 'succeeded' ORDER BY a.finished_at DESC LIMIT 200")
+        " (julianday(a.finished_at) - julianday(a.started_at)) * 86400 AS secs FROM attempt a"
+        " CROSS JOIN job j ON j.id = a.job_id"      # CROSS JOIN 固定从 attempt_succeeded 索引倒序取起
+        " WHERE a.outcome = 'succeeded' AND j.status = 'succeeded' ORDER BY a.finished_at DESC LIMIT 200")
     for d in done:
         if isinstance(d.get("steps"), str):
             try:

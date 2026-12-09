@@ -1,0 +1,153 @@
+"""文意多数票：混用字组（`uncertain=llm_majority`，现只有己已巳 jys）中低置信格的「文意多数」档写入器。
+
+口径：ai-team `domain/GM/Book/混用字组规则-草案v3-2026-12-04.md` 第 10 节（用户 12-04 批）；字段定义见
+`domain/GM/GM4/多数票事件字段定义-2026-12-04.md`。
+
+入档条件（缺一不写，写到 ``skipped`` 里带原因）：
+  1. 组在 ``--groups`` 内（缺省 jys）且多数字属于该组；
+  2. ≥3 次独立判断，且 ≥2/3 同字（逐码位比，不折叠异体）；
+  3. 这格没有人裁（`levels.event_level=="human"` 的落定钉，任何时间都不盖）；也不盖已有的 AI 钉（有 AI 钉的格留给 AI 放行线）。
+
+写出的事件：`kind=confirm`、step=char_decide、payload `{v, shape, level:"ai", by, channel:"llm", u, release:"majority",
+admit_ok:false, low_conf:true, group, votes, note}`，不写 source。**默认只干跑**；``--apply`` 才写
+`<feedback>/events/<批>.jsonl`，推库另走 `guji db sync --only`（本模块不推）。
+
+输入 JSONL，一格一行：`{"book":"28","cell":"28:5:7:6","u":123,"group":"jys","trials":[{"char":"己","conf":"mid"},…]}`
+（`book` 缺省取 ``--book``；`cell` 是 `册:页:列:格`；`trials` 是各次独立判断，空字不算票但占总数；可选 `ctx`＝`{"left":…,"right":…}`，给了就多过前后字搭配硬检查）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+GROUPS = {"jys": "己已巳"}          # 允许多数票的组（v3 10.1：只有己已巳；别的组要用户另点名）
+MIN_TRIALS = 3
+MIN_FRAC = 2 / 3
+BY = "AI文意多数"
+STEP = "char_decide"
+
+
+def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float = MIN_FRAC):
+    """→ (多数字, 票数 dict, 原因)。成了原因为 None；不成字为 None。"""
+    n = len(trials or [])
+    votes = Counter((t or {}).get("char") or "" for t in (trials or []))
+    votes.pop("", None)
+    if n < min_trials:
+        return None, dict(votes), f"独立判断只有 {n} 次，不足 {min_trials}"
+    if not votes:
+        return None, {}, "没有任何一次给出字"
+    ch, k = votes.most_common(1)[0]
+    ties = [c for c, v in votes.items() if v == k]
+    if len(ties) > 1:
+        return None, dict(votes), "并列第一，无多数"
+    if k / n < min_frac - 1e-9:
+        return None, dict(votes), f"{k}/{n} 不到 2/3"
+    return ch, dict(votes), None
+
+
+def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY):
+    from .._cv import EventTarget, make_event
+    book, u = row["book"], row["u"]
+    anchor = {"u": u, "v": 1}
+    if source_rev is not None:
+        anchor["source_rev"] = source_rev
+    note = (f"wenyi/llm_majority：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），"
+            "低置信，不进放行数与金标")
+    payload = {"v": "confirm", "shape": ch, "level": "ai", "by": by, "channel": "llm", "u": u,
+               "release": "majority", "admit_ok": False, "low_conf": True, "group": row.get("group"),
+               "votes": votes, "note": note}
+    tgt = EventTarget(step=STEP, unit="cell", key=row["cell"], book=book, anchor=anchor)
+    return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
+
+
+def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, book: str | None = None,
+         min_trials: int = MIN_TRIALS, min_frac: float = MIN_FRAC):
+    """→ (可写 [(row, 字, votes)], 跳过 [(row, 原因)])。
+
+    ``held``：key（册:页:列:格，已按 u 取现格号）→ 这格现有的落定钉事件（`web_votes.latest_human` 的结果，人裁＋AI 钉）。"""
+    from .levels import event_level
+    groups = GROUPS if groups is None else groups
+    ok, skipped = [], []
+    seen: set = set()
+    for r in rows:
+        r = {**r, "book": r.get("book") or book}
+        if not r.get("cell") or not isinstance(r.get("u"), int) or isinstance(r.get("u"), bool) or not r["book"]:
+            skipped.append((r, "缺 book/cell/u"))
+            continue
+        ident = (r["book"], r["u"])
+        if ident in seen:
+            skipped.append((r, "同一格重复"))
+            continue
+        seen.add(ident)
+        g = r.get("group")
+        if g not in groups:
+            skipped.append((r, f"组 {g!r} 不在多数票授权组内"))
+            continue
+        e = held.get(r["cell"])
+        if e is not None:
+            skipped.append((r, "已有人裁，不盖" if event_level(e) == "human" else "已有 AI 钉，不盖"))
+            continue
+        ch, votes, why = decide(r.get("trials") or [], min_trials=min_trials, min_frac=min_frac)
+        if why:
+            skipped.append((r, why))
+        elif ch not in groups[g]:
+            skipped.append((r, f"多数字 {ch} 不在 {g} 组（{groups[g]}）内"))
+        else:
+            from ..collect import release_gate
+            ctx = r.get("ctx") or {}      # 行里带前后文（left／right）就过 release_gate 的 M 档（含搭配硬检查）
+            why = release_gate(ch, "", "", {"release": "majority", "group": g, "votes": votes, "n_trials": len(r.get("trials") or []),
+                                            "ctx": {"left": ctx.get("left", ""), "right": ctx.get("right", "")} if ctx else None}, {})
+            if why:
+                skipped.append((r, why))
+            else:
+                ok.append((r, ch, votes))
+    return ok, skipped
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m guji_manager.feedback.majority", description=__doc__.split("\n")[0])
+    ap.add_argument("input", help="判断 JSONL（见模块说明）")
+    ap.add_argument("--book", help="册（行里没有 book 时用）")
+    ap.add_argument("--groups", default="jys", help="授权多数票的组，逗号分隔（缺省 jys）")
+    ap.add_argument("--batch", help="事件批次名（--apply 必给，如 M-qtw-jys-1204）")
+    ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
+    ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
+    a = ap.parse_args(argv)
+    rows = [json.loads(x) for x in Path(a.input).read_text(encoding="utf-8").splitlines() if x.strip()]
+    from .._cv import EventLog, feedback_root
+    from .web_votes import latest_human
+    log = EventLog(feedback_root())
+    held = latest_human(log.iter_all())
+    gs = {g: GROUPS[g] for g in a.groups.split(",") if g in GROUPS}
+    bad = [g for g in a.groups.split(",") if g not in GROUPS]
+    if bad:
+        raise SystemExit(f"✗ 组 {bad} 没有授权多数票（v3 10.1：只有 {list(GROUPS)}）；要加先让用户点名并改 GROUPS")
+    ok, skipped = plan(rows, held, groups=gs, book=a.book)
+    print(f"输入 {len(rows)} 格：可写 {len(ok)}，跳过 {len(skipped)}")
+    for why, n in Counter(w for _, w in skipped).most_common():
+        print(f"  跳过 {n}：{why}")
+    if a.out:
+        lines = [f"{r['book']}\t{r.get('cell')}\t{r.get('u')}\t{r.get('group')}\t{ch}\t{json.dumps(v, ensure_ascii=False)}" for r, ch, v in ok]
+        lines += [f"{r.get('book')}\t{r.get('cell')}\t{r.get('u')}\t{r.get('group')}\t跳过\t{w}" for r, w in skipped]
+        Path(a.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if not a.apply:
+        print("（干跑，没写。写之前按 v3 10.3：抽 30 格交 CV3 看图 0 错）")
+        return 0
+    if not a.batch:
+        raise SystemExit("✗ --apply 要给 --batch")
+    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    gate = log._rev_gate()
+    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts) for i, (r, ch, v) in enumerate(ok, 1)]
+    from ..u_stamp import stamp_strict
+    stamp_strict(evs)
+    n = log.append(evs)
+    print(f"写了 {n} 条 → {log.batch_path(a.batch)}（推库：guji db sync --only feedback/events/{a.batch}.jsonl，不带 --sync）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

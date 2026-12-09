@@ -126,7 +126,11 @@ def _refs(trace: list[dict]) -> list[dict]:
     seen: set[str] = set()
     for t in sorted(trace, key=_lvl, reverse=True):
         for e in t.get("evidence") or []:
-            u = str((e or {}).get("url") or "").strip()
+            if isinstance(e, str):      # 手写 notes 里证据常是裸字符串：是网址就当 url，否则只有文字没法当链接，跳过
+                e = {"url": e}
+            elif not isinstance(e, dict):
+                continue
+            u = str(e.get("url") or "").strip()
             if not u.startswith(("http://", "https://")) or u in seen:
                 continue
             seen.add(u)
@@ -167,6 +171,15 @@ def _ai_block(trace: list[dict], cands: list[str], st: str | None) -> dict | Non
         out["out_of_cands"] = True      # 倾向字不在候选里（如己已巳组漏己），网站提示
     if best.get("ev") in ("vision", "search"):
         out["ev"] = best["ev"]
+    if best.get("release") == "majority":     # 文意多数（低置信）档（GM3/GM4 12-05 定键名，与事件 payload 同名；不进放行数与金标）
+        out["release"] = "majority"
+        out["low_conf"] = True
+        if best.get("group"):
+            out["group"] = str(best["group"])[:20]
+        if isinstance(best.get("votes"), dict):
+            out["votes"] = {str(k)[:4]: int(v) for k, v in best["votes"].items() if isinstance(v, (int, float))}
+        if best.get("basis") == "wenyi":
+            out["basis"] = "wenyi"
     refs = _refs(trace)
     if refs:
         out["refs"] = refs
@@ -175,6 +188,7 @@ def _ai_block(trace: list[dict], cands: list[str], st: str | None) -> dict | Non
 
 def summarize_trace(trace: list[dict], cands: list[str] | None = None, st: str | None = None) -> dict | None:
     """trace → `{char?, why, refs?, ai?}`；trace 为空返回 None。"""
+    trace = [t for t in (trace or []) if isinstance(t, dict)]     # 手写 notes 里混进非字典元素不崩，跳过
     if not trace:
         return None
     cands = list(cands or [])
@@ -199,6 +213,7 @@ def summarize_trace(trace: list[dict], cands: list[str] | None = None, st: str |
 
 def norm_vol(v) -> str:
     """册标签归一（去 vol 前缀、前导 0）：037／37、vol35／035 视为同一册。u 是册内编号，必须带册才唯一。"""
+    # 与 `volkey.label_key` 意图相同，但边界不同（去空白、空串→`0`、`01a`→`1a`），没迁；见 `guji_manager/volkey.py`。
     s = str(v).strip().lower()
     s = s[3:] if s.startswith("vol") else s
     return s.lstrip("0") or "0"

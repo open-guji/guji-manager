@@ -90,12 +90,13 @@ def _shape(ev) -> str | None:
 def _latest_confirms(keys: set[str]) -> dict:
     """{字位 id: 最后一条人裁事件}：带 shape 的人裁级 confirm（`is_human_shape_event`），加人判的文意裁定（`is_human_ctx_ruling`，2026-12-01）。"""
     from .._cv import EventLog, RulingLog, feedback_root, replay_key
-    from ..feedback.glyph_audit import event_key, is_human_ctx_ruling, is_human_shape_event, norm_cell
+    from ..feedback.glyph_audit import event_key, is_human_ctx_ruling, is_human_shape_event, norm_cell, voided_event_ids
     # 只认人裁级（AI 钉、覆盖表里的 ai 批不算）；册名 vol01／01／1 视同一格（12-04 CV0：u9384 读成 ZM-cmpqc 的「天」）
     want = {norm_cell(k): k for k in keys}
     best: dict = {}
+    voided = voided_event_ids()          # 只追加作废行、原事件没删的人裁不算（12-05）
     for ev in EventLog().iter_all_cached():
-        if ev.kind != "confirm":
+        if ev.kind != "confirm" or getattr(ev, "id", None) in voided:
             continue
         k = want.get(norm_cell(ev.target.key))
         if k is None or not is_human_shape_event(ev):

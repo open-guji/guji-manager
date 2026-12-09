@@ -1,6 +1,6 @@
 # 待审原因（pending_reason）
 
-> **术语说明（2026-11-28）**：本目录里按日期记的深挖、benchmark 写于整张换单时代。文中的「出单」＝`guji land` 开／改待审条目、给每格判原因；「线上单」＝网站按章现拼的待审条目视图；「换单」＝新一轮包到来后条目对账。现在没有整张单、没有 rev，结构见 [待审条目与裁定事件](../../数据库/待审条目与裁定事件.md)；旧做法存档在 [archive](../../archive/README.md)。数字与结论仍是当时的记录，不随术语改。
+> **术语说明（2026-11-28）**：本目录里按日期记的深挖、benchmark 写于整张换单时代。文中的「出单」＝`guji land` 开／改待审条目、给每格判原因；「线上单」＝网站按章现拼的待审条目视图；「换单」＝新一轮包到来后条目对账。现在没有整张单、没有 rev，结构见 [待审条目与裁定事件](../../数据库/待审条目与裁定事件.md)；旧做法见 git 历史。数字与结论仍是当时的记录，不随术语改。
 
 
 > 第二步 [迭代流程](../../../wiki/自动化流程/迭代流程.md) 第四节按它把格归到 2b–2d、3a 与人审；每个原因一个子文件夹，写怎么处理。
@@ -44,45 +44,48 @@
 
 ## 原因一览
 
-现状列是 2026-11-06 各册 ★main 包现算的正文页格数（四库总目 99 册、史记 10 册、全唐文 11 册）。
+现状列是 2026-11-06 各册 ★main 包现算的正文页格数（四库总目 99 册、史记 10 册、全唐文 11 册）。「负责」列按 `pending_reasons.yaml` 的 `owner`（12-07 同步）；以 yaml 为准。A 类（标点专名重挂，A01–A03）是 11-06 之后加的，没有现算数，也没有子文件夹，定义见 yaml。
 
 | 码 | 原因 | 名 | 去向 | 负责 | 四库总目 | 史记 | 全唐文 |
 |---|---|---|---|---|---:|---:|---:|
-| D01 | [`occluded_with_ref`](occluded_with_ref/README.md) | 有遮挡 | 先改算法，改完剩下的并入 llm | A32 | 33‡ | 4 | 0 |
-| D02 | [`occluded_no_ref`](occluded_no_ref/README.md) | 有遮挡且参校本缺 | 一定人审 | A32 | 53‡ | 0 | 1 |
-| H01 | [`hard_pair`](hard_pair/README.md) | 极难形近 | 留到标点、专名阶段 | A24 | 432 | 117 | 21 |
-| L01 | [`lib_missing`](lib_missing/README.md) | 少见的字 | 一定人审 | A24 | 354 | 112 | 5 |
-| L02 | [`lib_sparse_dissent`](lib_sparse_dissent/README.md) | 刻例太少（11-07 起并入原 L03） | 大模型统一过一遍 | A23 | 84\* | 10\* | 0\* |
-| L03 | [`lib_sparse_agree`](lib_sparse_agree/README.md) | 刻例太少（11-07 停用并入 L02） | 一定人审 | A23 | 105† | 1† | 1† |
-| L04 | [`lib_unrecognized`](lib_unrecognized/README.md) | 库认不出 | 先改算法，改完剩下的并入 llm | A23 | 392 | 9 | 3 |
-| L05 | [`garble_gate`](garble_gate/README.md) | 像框线或墨点 | 先改算法，改完剩下的并入 llm | A24 | 184 | 52 | 2 |
-| N01 | [`near_form_guard`](near_form_guard/README.md) | 形近字 | 大模型统一过一遍 | A24 | 273 | 40 | 6 |
-| P01 | [`ref_ocr_diff`](ref_ocr_diff/README.md) | 识别字与参校本不同 | 先改算法（殿本开 p_ref，见页内），改完剩下的并入 llm | A24 | 174 | 77 | 30 |
-| P02 | [`ref_final_diff`](ref_final_diff/README.md) | 定字与参校本不同 | 大模型统一过一遍 | A24 | 374 | 68 | 0 |
-| R01 | [`ref_lacuna`](ref_lacuna/README.md) | 参校本缺字 | 先改算法，改完剩下的并入 llm | A24 | 287 | 12 | 2 |
-| R02 | [`ref_gap`](ref_gap/README.md) | 参校本这里没字 | 大模型统一过一遍 | A24 | 145 | 76 | 9 |
-| R03 | [`glyph_pending`](glyph_pending/README.md) | 待收字 | 留到标点、专名阶段 | A24 | 0 | 0 | 0 |
-| S01 | [`seg_page_unaligned`](seg_page_unaligned/README.md) | 整页对不上 | 先改算法，改完剩下的并入 llm | A22 | 341 | 0 | 0 |
-| S02 | [`seg_col_unaligned`](seg_col_unaligned/README.md) | 整列对不上 | 先改算法，改完剩下的并入 llm | A22 | 43 | 14 | 0 |
-| S03 | [`col_width_out_of_band`](col_width_out_of_band/README.md) | 列宽异常 | 先改算法，改完剩下的并入 llm | A22 | 0 | 0 | 0 |
-| S04 | [`seg_defect`](seg_defect/README.md) | 切坏格 | 一定人审 | A22 | 0 | 20 | 0 |
+| A01 | `anchor_miss` | 标点专名要重挂 | 留到标点、专名阶段 | GM3 | — | — | — |
+| A02 | `add_del` | 增删格处重挂 | 留到标点、专名阶段 | GM3 | — | — | — |
+| A03 | `anchor_drift` | 标点位置存疑 | 留到标点、专名阶段 | GM3 | — | — | — |
+| D01 | [`occluded_with_ref`](occluded_with_ref/README.md) | 有遮挡 | 先改算法，改完剩下的并入 llm | GM4 | 33‡ | 4 | 0 |
+| D02 | [`occluded_no_ref`](occluded_no_ref/README.md) | 有遮挡且参校本缺 | 一定人审 | GM4 | 53‡ | 0 | 1 |
+| H01 | [`hard_pair`](hard_pair/README.md) | 极难形近 | 留到标点、专名阶段 | CV4 | 432 | 117 | 21 |
+| L01 | [`lib_missing`](lib_missing/README.md) | 少见的字 | 一定人审 | CV4 | 354 | 112 | 5 |
+| L02 | [`lib_sparse_dissent`](lib_sparse_dissent/README.md) | 刻例太少（11-07 起并入原 L03） | 大模型统一过一遍 | CV3 | 84\* | 10\* | 0\* |
+| L03 | [`lib_sparse_agree`](lib_sparse_agree/README.md) | 刻例太少（11-07 停用并入 L02） | 一定人审 | CV3 | 105† | 1† | 1† |
+| L04 | [`lib_unrecognized`](lib_unrecognized/README.md) | 库认不出 | 先改算法，改完剩下的并入 llm | CV3 | 392 | 9 | 3 |
+| L05 | [`garble_gate`](garble_gate/README.md) | 像框线或墨点 | 先改算法，改完剩下的并入 llm | CV4 | 184 | 52 | 2 |
+| N01 | [`near_form_guard`](near_form_guard/README.md) | 形近字 | 大模型统一过一遍 | CV4 | 273 | 40 | 6 |
+| P01 | [`ref_ocr_diff`](ref_ocr_diff/README.md) | 识别字与参校本不同 | 先改算法（殿本开 p_ref，见页内），改完剩下的并入 llm | CV4 | 174 | 77 | 30 |
+| P02 | [`ref_final_diff`](ref_final_diff/README.md) | 定字与参校本不同 | 大模型统一过一遍 | CV4 | 374 | 68 | 0 |
+| R01 | [`ref_lacuna`](ref_lacuna/README.md) | 参校本缺字 | 先改算法，改完剩下的并入 llm | CV4 | 287 | 12 | 2 |
+| R02 | [`ref_gap`](ref_gap/README.md) | 参校本这里没字 | 大模型统一过一遍 | CV4 | 145 | 76 | 9 |
+| R03 | [`glyph_pending`](glyph_pending/README.md) | 待收字 | 留到标点、专名阶段 | CV4 | 0 | 0 | 0 |
+| S01 | [`seg_page_unaligned`](seg_page_unaligned/README.md) | 整页对不上 | 先改算法，改完剩下的并入 llm | CV2 | 341 | 0 | 0 |
+| S02 | [`seg_col_unaligned`](seg_col_unaligned/README.md) | 整列对不上 | 先改算法，改完剩下的并入 llm | CV2 | 43 | 14 | 0 |
+| S03 | [`col_width_out_of_band`](col_width_out_of_band/README.md) | 列宽异常 | 先改算法，改完剩下的并入 llm | CV2 | 0 | 0 | 0 |
+| S04 | [`seg_defect`](seg_defect/README.md) | 切坏格 | 一定人审 | CV2 | 0 | 20 | 0 |
 | S05 | `manual_cells_remapped` | 钉子换算待核 | 一定人审 | CV2 | — | — | — |
-| V01 | [`variant_pair`](variant_pair/README.md) | 异体字 | 一定人审 | A24 | 260 | 122 | 2 |
-| V02 | [`variant_form_open`](variant_form_open/README.md) | 写法待定（原 Z06 `group_form_open`，11-07 改归异体类） | 先改算法，改完剩下的并入 llm | A24 | 4 | 0 | 0 |
-| X01 | [`ruling_conflict`](ruling_conflict/README.md) | 裁定有冲突 | 一定人审 | A31 | 6 | 0 | 0 |
-| X02 | [`vision_flagged`](vision_flagged/README.md) | 看图觉得不对 | 一定人审 | A31 | 0 | 0 | 0 |
-| X03 | [`machine_changed`](machine_changed/README.md) | 机器改了字 | 一定人审 | A32 | 0 | 0 | 0 |
-| X04 | [`recheck`](recheck/README.md) | 复审 | 一定人审 | A32 | 0 | 0 | 0 |
-| X99 | [`unknown`](unknown/README.md) | 原因不明 | 一定人审 | A31 | 0 | 0 | 0 |
-| Z01 | [`group_abstain`](group_abstain/README.md) | 形近字·没把握 | 大模型统一过一遍 | A24 | 525 | 103 | 11 |
-| Z02 | [`group_conflict`](group_conflict/README.md) | 形近字·判法打架 | 大模型统一过一遍 | A24 | 149 | 16 | 23 |
-| Z03 | [`group_demoted`](group_demoted/README.md) | 形近字·复核推翻 | 大模型统一过一遍 | A24 | 202 | 34 | 11 |
-| Z04 | [`group_ref_dissent`](group_ref_dissent/README.md) | 形近字·与参校本不同 | 大模型统一过一遍 | A24 | 277 | 10 | 5 |
-| Z05 | [`group_weak`](group_weak/README.md) | 形近字·证据弱（**已停用 11-06**，并入 Z01／R 类） | — | A24 | 35 | 5 | 3 |
-| Z06 | `group_form_open` | 已改名 `variant_form_open`（V02，11-07） | — | A24 | — | — | — |
-| Z07 | [`group_unconfirmed`](group_unconfirmed/README.md) | 形近字·差一路确认（11-07 新增） | 大模型统一过一遍 | A24 | 110\* | 0\* | 14\* |
+| V01 | [`variant_pair`](variant_pair/README.md) | 异体字 | 一定人审 | CV4 | 260 | 122 | 2 |
+| V02 | [`variant_form_open`](variant_form_open/README.md) | 写法待定（原 Z06 `group_form_open`，11-07 改归异体类） | 先改算法，改完剩下的并入 llm | CV4 | 4 | 0 | 0 |
+| X01 | [`ruling_conflict`](ruling_conflict/README.md) | 裁定有冲突 | 一定人审 | CV4 | 6 | 0 | 0 |
+| X02 | [`vision_flagged`](vision_flagged/README.md) | 看图觉得不对 | 一定人审 | GM2 | 0 | 0 | 0 |
+| X03 | [`machine_changed`](machine_changed/README.md) | 机器改了字 | 一定人审 | GM4 | 0 | 0 | 0 |
+| X04 | [`recheck`](recheck/README.md) | 复审 | 一定人审 | GM4 | 0 | 0 | 0 |
+| X99 | [`unknown`](unknown/README.md) | 原因不明 | 一定人审 | GM2 | 0 | 0 | 0 |
+| Z01 | [`group_abstain`](group_abstain/README.md) | 形近字·没把握 | 大模型统一过一遍 | CV4 | 525 | 103 | 11 |
+| Z02 | [`group_conflict`](group_conflict/README.md) | 形近字·判法打架 | 大模型统一过一遍 | CV4 | 149 | 16 | 23 |
+| Z03 | [`group_demoted`](group_demoted/README.md) | 形近字·复核推翻 | 大模型统一过一遍 | CV4 | 202 | 34 | 11 |
+| Z04 | [`group_ref_dissent`](group_ref_dissent/README.md) | 形近字·与参校本不同 | 大模型统一过一遍 | CV4 | 277 | 10 | 5 |
+| Z05 | [`group_weak`](group_weak/README.md) | 形近字·证据弱（**已停用 11-06**，并入 Z01／R 类） | — | CV4 | 35 | 5 | 3 |
+| Z06 | `group_form_open` | 已改名 `variant_form_open`（V02，11-07） | — | — | — | — | — |
+| Z07 | [`group_unconfirmed`](group_unconfirmed/README.md) | 形近字·差一路确认（11-07 新增） | 大模型统一过一遍 | CV4 | 110\* | 0\* | 14\* |
 
-> **2026-11-07 字库类判法调整**（第 6 轮梳理，Sheldon 同意，A23；报告 [第6轮库相关梳理](第6轮库相关梳理-2026-11-07.md)）：L01 只留本书 0 例；印糊整字（5a 判 diff、本书库已有）改归 L05／L04；无对位的 L01 格归 R02；L03 停用并入 L02；L04 的 human_unbound 归 X01。下面各表是调整前的数。
+> **2026-11-07 字库类判法调整**（第 6 轮梳理，Sheldon 同意，A23；报告 第6轮库相关梳理）：L01 只留本书 0 例；印糊整字（5a 判 diff、本书库已有）改归 L05／L04；无对位的 L01 格归 R02；L03 停用并入 L02；L04 的 human_unbound 归 X01。下面各表是调整前的数。
 
 \* L02、L03 两行接了字形库重算（L02 用四库总目 g19、史记 g6、全唐文中心库最新；L03 用三书中心库 11-06 最新 glyph.db；史记的刻例数都含借来的全唐文刻例），其余行没接字形库，所以这些格在其余行（多半是 P01、P02、L04）里也各算了一次，合计不能直接相加。L02 是 11-06 manager #258 之后的口径：参校字库里 0 例的格改判 L01（四库总目 277、史记 32、全唐文 1 格，是同一批包上 L02 改判前后之差，库用四库总目 g19、史记 g6；A24 用三书中心库最新 glyph.db 算 L01 的增量是 366、36、1，见 `tools/l01_profile.py`），这部分没加进 L01 那一行（L01 行没接字形库）（A23 11-06，见 [L02 页](lib_sparse_dissent/README.md)、[L03 页](lib_sparse_agree/README.md)）。
 

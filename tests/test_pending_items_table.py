@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-import subprocess
 
 import pytest
+from _helpers.git import commit as _commit, git as _git
 
 #: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
 EVENT_STUBS = True
@@ -15,18 +15,6 @@ def _line(**kw) -> str:
     return json.dumps(kw, ensure_ascii=False, sort_keys=True)
 
 
-def _git(repo, *args) -> str:
-    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
-
-
-def _commit(repo, files: dict[str, bytes], msg: str) -> str:
-    for rel, data in files.items():
-        p = repo / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(data)
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg)
-    return _git(repo, "rev-parse", "HEAD")
 
 
 @pytest.fixture

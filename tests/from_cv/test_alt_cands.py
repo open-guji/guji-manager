@@ -11,7 +11,7 @@ import json
 
 import numpy as np
 
-from open_guji_cv.clustering import variant_sources as vs
+from guji_manager.review import variant_sources as vs
 from guji_manager.review.alt_cands import attach, pivots_of, rank_pool
 from guji_manager.review.proof_fields import pending_fields
 

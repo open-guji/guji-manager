@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import os
+import sys
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -210,15 +211,23 @@ def upload_via_worker(repo, objs: dict[str, Obj], bucket: str = "exp", workers: 
     todo = sorted(objs.values(), key=lambda o: o.sha)[:limit]
     try:
         rest = todo
-        for i in range(0, len(todo), PUT_BATCH):
-            res = batch(todo[i:i + PUT_BATCH])
-            if res is None:                     # 旧版 Worker：退回逐张签
-                rest = todo[i:]
-                break
-            for r in res:
-                stats[r] += 1
-        else:
-            rest = []
+        # 批与批之间并发（12-07 SGW g1 快照 129k 张：串行每批约 17 秒，全量要十几小时）；每批内部仍是 PUT_BATCH 张、workers 线程
+        bw = max(1, int(os.environ.get("GUJI_UPLOAD_BATCH_WORKERS", "4")))
+        chunks = [todo[i:i + PUT_BATCH] for i in range(0, len(todo), PUT_BATCH)]
+        done = 0
+        legacy_at = None
+        with ThreadPoolExecutor(bw) as bex:
+            for k in range(0, len(chunks), bw * 8):
+                results = list(bex.map(batch, chunks[k:k + bw * 8]))
+                if any(r is None for r in results):    # 旧版 Worker：退回逐张签
+                    legacy_at = (k + next(j for j, r in enumerate(results) if r is None)) * PUT_BATCH
+                    break
+                for res in results:
+                    for r in res:
+                        stats[r] += 1
+                    done += len(res)
+                print(f"[上传] {done}/{len(todo)} {dict(stats)}", file=sys.stderr, flush=True)
+        rest = todo[legacy_at:] if legacy_at is not None else []
         if rest:
             with ThreadPoolExecutor(workers) as ex:
                 for res in ex.map(one, rest):

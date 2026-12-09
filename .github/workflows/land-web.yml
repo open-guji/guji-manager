@@ -1,0 +1,93 @@
+name: land-web
+# 网站待审票快道定时轮（GM4 12-05；用户定：云端每 10 分钟一轮、覆盖所有书含将来新书、做成 Action）。
+# 每次跑一轮：中心库收件箱里有精校票的每本书 `guji land-web <书> --apply`（会员改字票 → 只带 u 锚的人裁事件 → book-text dev）。
+# 省读量（Book 12-06）：每轮只读一次各书最大票号，没变的书整本跳过（状态经 actions/cache 接力，6 小时照跑一次）。
+# 闸：殿本读 ai-team 写库锁、避 ZM :16–:21/:46–:51；全唐文避 QTW :45–:05（这轮跳过、下轮再来）；1.x 册只落 LAND_WEB_ALLOW_1X 列的；不发站。
+# 节拍：本仓 GitHub schedule 实测晚数小时（test.yml 13:17Z 的 cron 常到 21:17Z 才跑），所以每轮跑完等到距开跑约 10 分钟、
+# 再派下一轮（接力）；cron 只当断链后的兜底。停：Actions 页面 Disable workflow（接力派不出去即停）。
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      books:
+        description: "只跑这些书 ID（逗号分隔；空＝收件箱里有票的所有书）"
+        default: ""
+
+env:
+  CV_TAG: v0.10.38
+  GUJI_ACTOR: GM4
+  GUJI_DATA_URL: https://data.open-guji.com
+  # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
+  LAND_WEB_SKIP_VOLS: "995ejelvk0:060"
+  # 1.x 册也落（改已发布文本，用户 12-05「落，按小版本升」）：开 swap/<册>-1x PR、过 local_check 自合进 dev；
+  # 殿本这四册只走 land-web（Book 12-06，收单 GUJI_COLLECT_SKIP_VOLS 一直跳过）。格式同上
+  LAND_WEB_ALLOW_1X: "96mid1ogzk:01,02,03,05"
+
+# 同一时间只跑一轮（上轮没完，新一轮排队；排队的只留最新一个）
+concurrency:
+  group: land-web
+  cancel-in-progress: false
+
+jobs:
+  round:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: 记开跑时间（接力按它算 10 分钟）
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          path: guji-manager
+      - uses: actions/checkout@v4
+        with:
+          repository: open-guji/open-guji-cv
+          ref: ${{ env.CV_TAG }}
+          path: open-guji-cv
+          token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+      - name: 取上一轮的票号状态（没变的书整本跳过，省中心库读量）
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.land-web-state.json
+          key: land-web-state-${{ github.run_id }}
+          restore-keys: land-web-state-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装依赖
+        run: pip install -e guji-manager -e "open-guji-cv"
+      - name: 落票一轮
+        env:
+          GUJI_DATA_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
+          GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          BOOKS: ${{ inputs.books }}
+        run: |
+          # book-text 部分克隆／推 dev 的令牌只放环境变量，不写进 .git/config
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_FULL" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth"
+          git config --global user.name "GM4 land-web"
+          git config --global user.email "gm4-land-web@users.noreply.github.com"
+          [ -f ~/.land-web-state.json ] || echo '{}' > ~/.land-web-state.json
+          args=(--once)
+          [ -n "$BOOKS" ] && args+=(--books "$BOOKS")
+          python guji-manager/scripts/land_web_loop.py "${args[@]}"
+      - name: 存票号状态
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.land-web-state.json
+          key: land-web-state-${{ github.run_id }}
+      - name: 接力（约 10 分钟后下一轮）
+        if: ${{ !cancelled() && inputs.books == '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+        run: |
+          # 下一轮排在本轮开跑后约 10 分钟（并发组保证同一时间只一轮；排队的只留一个）
+          left=$(( ${T0:-$(date +%s)} + 570 - $(date +%s) ))
+          echo "下一轮再等 ${left} 秒"
+          [ "$left" -gt 0 ] && sleep "$left"
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/land-web.yml/dispatches" -f ref="${{ github.ref_name }}"

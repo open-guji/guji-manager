@@ -336,21 +336,16 @@ def test_book_ws_uses_home_clone_like_prep(tmp_path, monkeypatch):
     assert (p / "workspace.yaml").exists() and p == tmp_path / "cache" / "books" / "zz"
 
 
-def test_book_ws_falls_back_to_legacy_monorepo(tmp_path, monkeypatch):
-    """书仓克隆不了（没凭据）时同准备脚本退回旧总仓里的目录；旧总仓也没有就报缺资源。"""
+def test_book_ws_clone_failure_asks_add_repo(tmp_path, monkeypatch):
+    """书仓克隆不了（没凭据）报缺资源并提示 add_repo；老总仓已下线，不再有退回路径（2026-12-05）。"""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setattr(R, "_find_repo", lambda b: "nope-repo")
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")              # https 克隆直接失败，不碰网络
-    monkeypatch.setattr(R, "LEGACY_WS_REPO", str(tmp_path / "no-such"))
     with pytest.raises(R.Missing) as e:
         R.book_ws("zz", tmp_path / "cache", None)
     assert "add_repo" in e.value.how
-    gw = _git_repo(home / "guji-workspace")
-    (gw / "zz-book").mkdir()
-    (gw / "zz-book" / "workspace.yaml").write_text("id: zz\n", encoding="utf-8")
-    assert R.book_ws("zz", tmp_path / "cache", None) == gw / "zz-book"
     assert not (tmp_path / "cache" / "books" / "zz").exists()      # 失败的克隆不留半截目录
 
 
@@ -1023,3 +1018,21 @@ def test_dataset_guards_refuses_without_guards_dir(tmp_path, monkeypatch):
         cli._dataset_guards(_B, spec, "bk", a)
     (tmp_path / "guards").mkdir()
     assert cli._dataset_guards(_B, spec, "bk", a) == [{"metric": "x"}]
+
+
+def test_compare_score_rev_changed():
+    """计分口径换代（score_rev 变）时 compare 标出，总表归「口径变化」，不当 rc 变化追。"""
+    from guji_manager.bench import baseline as BL
+    base = {"primary_value": 1, "score_rev": None, "gold_tree": {}}
+    d = {"primary": {"name": "any_recall", "value": 0.2}, "env": {"score_rev": 2}}
+    assert BL.compare(d, base, None)["score_rev"] == (1, 2)
+    assert BL.compare({"primary": {"value": 1}, "env": {}}, base, None)["score_rev"] is None
+
+
+def test_classify_score_rev_change_not_ok():
+    """score_rev 换代的结果不与旧基线直比：归「金标变化／待重标」类，不算 ok 也不算 regressed。"""
+    from guji_manager.bench import baseline as BL
+    d = {"status": "ok", "primary": {"value": 0.2}}
+    cls, why = BL.classify(d, {"gold_changed": False, "score_rev": (1, 2)})
+    assert cls == BL.NOGOLD and "score_rev 1→2" in why
+    assert BL.classify(d, {"gold_changed": False, "score_rev": None})[0] == BL.OK

@@ -126,7 +126,7 @@ def test_seed_admit_params_from_yaml():
     y = "params:\n  seed_admit:\n    ruling_glyph_min_score: 0.98\n    ruling_glyph_min_margin: 0.02\n    ruling_ref_lead_min_unseen: 0.01\n"
     p = core.seed_admit_params_from_yaml(y)
     assert p["ruling_glyph_min_score"] == 0.98 and p["ruling_ref_lead_min_unseen"] == 0.01 and p["ruling_ref_lead_min_oov"] is None
-    assert core.seed_admit_params_from_yaml("a: 1")["ruling_glyph_min_score"] is None
+    assert core.seed_admit_params_from_yaml("a: 1")["ruling_glyph_min_score"] == 0.98 and core.seed_admit_params_from_yaml("a: 1")["ruling_glyph_min_margin"] == 0.02
 
 
 def test_gate_refuses_ref_placeholder_and_non_ideograph():

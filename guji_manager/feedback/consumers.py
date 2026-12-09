@@ -7,7 +7,8 @@ P1 只实现 `gold_add`（事件 → 金标条目），另外两个（glyphdb_ad
 """
 
 from __future__ import annotations
-from ..products_io import DECIDE_NEW, DECIDE_OLD, invalidate_decide, is_decide_step
+from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, is_decide_step
+from .decide_events import invalidate_decide
 
 import json
 import os
@@ -50,12 +51,18 @@ class ConsumeResult:
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
+    retry_ids: list[str] = None   # type: ignore[assignment]  —— 本次没真正处理、不该记「已消费」的事件 id（glyphdb_admit 本机没产物 no_products；12-08 events route 空消费修复）
+    details: list[dict] = None   # type: ignore[assignment]  —— product_invalidate 逐条：册、步、页、事件、u、本机有无产物（GM2 12-05，MJ 问）
 
     def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
         if self.frame_heavy_keys is None:
             self.frame_heavy_keys = []
+        if self.details is None:
+            self.details = []
+        if self.retry_ids is None:
+            self.retry_ids = []
 
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
@@ -63,7 +70,9 @@ class ConsumeResult:
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
-                "errors": self.errors}
+                "errors": self.errors,
+                **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
+                **({"details": self.details} if self.details else {})}
 
 
 # ── gold_add ─────────────────────────────────────────────────────────
@@ -440,6 +449,7 @@ def glyphdb_admit(events, db_path: str | None = None,
         return res
     finally:
         _OCC_BOOKS.reset(occ_tok)
+        db.close()          # 原先不关、GC 时才关（12-07 查 ResourceWarning）；入库／撤例各自已提交，close 不改语义
 
 
 def borrowed_clash(db, db_id: str) -> bool:
@@ -638,6 +648,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         patch_from = _bound_key(e, book, bind_of, bind_memo)
         if patch_from == NO_PRODUCTS:
             res.no_products += 1
+            res.retry_ids.append(e.id)   # 没取图没入库，不能记已消费（换到有产物的机器再消费）
             continue
         if patch_from is None:
             res.unbound += 1
@@ -972,7 +983,7 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
             # `guess`（最像的那个字）只进金标与文本层的括注，不进库：形都不全，
             # 拿它当范本会把破损形钉成那个字的刻例。
             hits.append((e, "damaged", "damaged"))
-        elif e.kind == "confirm" and p.get("v") == "figure":
+        elif e.kind == "confirm" and p.get("v") in ("figure", "unrec"):   # unrec＝无法识别字（12-06 拆出），对 cv 同图片格
             # 图片格（GUJI-740）：这格是图形、不是字。同 damaged 一样不进库、不再出卡，字位占住；
             # 文本层（`report/slots`）按理由 `figure` 出 □＋图，Step9 导出写 char `fig`、fig.json 与裁图。
             hits.append((e, "figure", "figure"))
@@ -1021,10 +1032,11 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
                 note = "审查卡片人裁：原图破损，认不出"
         elif reason == "figure":
             # `alt`（图的说明）进名单：导出写 fig.json 时取它（`feedback/figures.figure_cells`）。
-            if p.get("unk"):
-                # 无法识别字（char v0.5 `unk`）：对 cv 同图片格，导出才区分；描述进名单 `unk=`
-                ev.append(f"unk={p['unk']}")
-                note = f"审查卡片人裁：无法识别字（{p['unk']}）"
+            from .levels import unk_of
+            if unk_of(p):
+                # 无法识别字（char v0.5 `unk`；事件 v=unrec 或旧写法 v=figure＋unk）：对 cv 同图片格，导出才区分；描述进名单 `unk=`
+                ev.append(f"unk={unk_of(p)}")
+                note = f"审查卡片人裁：无法识别字（{unk_of(p)}）"
             else:
                 if p.get("alt"):
                     ev.append(f"alt={p['alt']}")
@@ -1052,6 +1064,28 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
     return res
 
 
+def _product_book(st, book: str, cache: dict) -> str:
+    """事件里的册名 → 产物库里实际的册目录名（GM2 12-05，脉经 keep-human 批 key 写 `02`、产物目录是 `2`）。
+
+    只归一**纯数字**册名的前导零：本机产物库里恰有一个纯数字目录与它数值相等（`02`↔`2`、`2`↔`002`）就用那个；
+    原名目录已在、没有或不止一个（`2` 与 `02` 并存）都照原名，不猜。带字母的册名（`vol02`、`sjwy01`）一律不动，
+    三位册号只与数值相等的目录配（`102` 不会配 `02`）。"""
+    if book in cache:
+        return cache[book]
+    out = book
+    root = getattr(st, "root", None)
+    if book.isdigit() and root is not None and not (Path(root) / book).is_dir():
+        try:
+            hits = [d.name for d in Path(root).iterdir()
+                    if d.is_dir() and d.name.isdigit() and int(d.name) == int(book)]
+        except OSError:
+            hits = []
+        if len(hits) == 1:
+            out = hits[0]
+    cache[book] = out
+    return out
+
+
 def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) -> ConsumeResult:
     """人裁落定 → 该页的某步产物显式失效（`ManifestEntry.invalidated`），引擎据此
     标 stale、下次跑批重算，下游沿 DAG 跟着过期。
@@ -1062,13 +1096,19 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
     ⚠️ 新接到既有路由上时，历史事件对这个消费者全是 pending——首次会把所有裁过的
     页一起标失效（vol02 就是 160 页 Step3 及下游）。要不追溯就先把历史事件对
     `product_invalidate` 记账（`guji events route --dry-run` 先看数）。
+
+    作用范围：只在**本机**产物库（ProductStore）该步 `_manifest.jsonl` 追加一条带 `invalidated` 的副本（整页），
+    不删产物文件、不改中心库、不改已存的产物包（含标 main 的包）、不改 book-text 和人裁。之后 `guji rerun --stale`
+    或 `guji pipeline` 跑这册时才重算这些页。结果 `details` 逐条列册、步、页、事件、u、本机有无产物
+    （`has_product` 空＝这台机器没跑过这页，真跑会算 skipped）。
     """
     from .._cv import page_key
     from .._cv import ProductStore
 
     st = product_store or ProductStore()
     res = ConsumeResult("product_invalidate", n_events=len(events))
-    done: set[tuple[str, str, str]] = set()
+    done: dict[tuple[str, str, str], dict] = {}
+    book_dirs: dict[str, str] = {}
     for e, d in events:
         step = (d.extra or {}).get("step")
         t = e.target
@@ -1088,11 +1128,26 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
             res.skipped += 1
             res.errors.append(f"{e.id}: 路由没给 extra.step，或事件没 book/page 且 key {t.key!r} 反解不出")
             continue
+        book = _product_book(st, str(book), book_dirs)   # 册名前导零归一到产物库实际目录（02↔2）
         # 定字步 seed_admit／char_decide 两名并认：同时失效两名（没跑过的名不算错），一页只计一次
         key = (book, DECIDE_NEW if is_decide_step(step) else step, page_key(page))
+        u = (e.payload or {}).get("u") if isinstance(e.payload, dict) else None
         if key in done:
+            row = done[key]
+            row["events"].append(e.id)
+            if u is not None and u not in row["u"]:
+                row["u"].append(u)
             continue
-        done.add(key)
+        # 逐条明细（GM2 12-05，MJ 问 dry-run 只给计数核不出作废什么）：页级失效，u 只是触发它的事件带的格号，供核对
+        row = {"book": book, "step": key[1], "page": key[2], "events": [e.id],
+               "u": [u] if u is not None else []}
+        done[key] = row
+        res.details.append(row)
+        steps = DECIDE_STEPS if is_decide_step(step) else (step,)
+        ents = {s: st.manifest(book, s).get(key[2]) for s in steps}
+        row["has_product"] = [s for s, en in ents.items() if en is not None]          # 本机 manifest 有这页条目的步名
+        row["already_invalidated"] = any(en is not None and en.invalidated and en.recheck is None
+                                         for en in ents.values())
         if dry_run:
             res.added += 1
             continue
@@ -1101,6 +1156,7 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
             hit = invalidate_decide(st, book, key[2], reason)
         else:
             hit = bool(st.manifest(book, step).invalidate(key[2], reason))
+        row["marked"] = bool(hit)
         if hit:
             res.added += 1
         else:
@@ -1180,8 +1236,10 @@ def route_and_consume(log: EventLog, batch: str | None = None,
                 # vs gold_add 记账 509」这 2 条差值的全部来源）。按事件 id 去重
                 # 再记账，金标本身（各分片各写一条）不受影响。
                 seen: dict[str, Event] = {}
+                retry = set(res.retry_ids)   # 本机没法处理的（如 glyphdb_admit 没切分产物）不记账，下回再试
                 for e, _ in pairs:
-                    seen.setdefault(e.id, e)
+                    if e.id not in retry:
+                        seen.setdefault(e.id, e)
                 log.mark_consumed(consumer, seen.values(), note=batch or "")
         return {"batch": batch, "dry_run": dry_run,
                 "results": [r.to_dict() for r in results],

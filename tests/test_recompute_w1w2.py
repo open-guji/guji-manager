@@ -48,6 +48,8 @@ class _Conn:
             CREATE TABLE books (ws TEXT, book TEXT, raw TEXT, rev INTEGER);
             CREATE TABLE files (ws TEXT, src_path TEXT, raw TEXT);
             CREATE TABLE corpus_files (ws TEXT, src_path TEXT, sha256 TEXT);
+            CREATE TABLE glyph_evictions (ws TEXT, instance_id TEXT, char TEXT, at TEXT);
+            CREATE TABLE pending_current (ws TEXT, vol TEXT, cell TEXT, state TEXT, raw TEXT);
         """)
 
     def cursor(self):
@@ -152,6 +154,38 @@ def test_scan_pins_exclude_and_kinds(db):
         raise RuntimeError("x")
     sc3 = T.scan(db, WS, 99, 107, exclude=boom, kinds={T.KIND_PIN})
     assert sc3.hits == [] and set(sc3.skipped) == {"001", "004", "026"}
+
+
+def _item(vol, cell, alt=(), cands=(), ai=None, state="open", ws=WS):
+    doc = {"alt": [{"c": c, "p": c} for c in alt], "cands": {"list": [{"c": c} for c in cands]}}
+    if ai:
+        doc["ai"] = {"c": ai}
+    return (ws, vol, cell, state, json.dumps({"cell": cell, "doc": doc}, ensure_ascii=False))
+
+
+def test_scan_glyph_lib_pending_pages():
+    c = _Conn()
+    c.change(200, "glyph_exemplars", [WS, "巾", "v2:059:153:4:20"], op="delete")
+    c.change(201, "glyph_evictions", ["v2:035:92:9:22", "2026-12-05T08:38:47+00:00"])
+    c.c.execute("INSERT INTO glyph_evictions VALUES (?,?,?,?)", (WS, "v2:035:92:9:22", "場", "t"))
+    c.change(202, "glyph_exemplars", ["other", "也", "v2:001:1:1:1"], ws="other")  # 别的书：不认
+    c.c.executemany("INSERT INTO pending_current VALUES (?,?,?,?,?)", [
+        _item("057", "101:1:6", alt=["也"], cands=["巾"]),                       # 候选含巾 → 101 页
+        _item("058", "28:1:22", ai="巾"),                                        # ai 字也算
+        _item("059", "183:2:5", alt=["場", "塲"]),                               # 撤库的場
+        _item("059", "10:1:1", alt=["也"]),                                     # 候选里没有动过的字
+        _item("026", "5:1:1", alt=["巾"]),                                      # 排除名单
+        _item("057", "9:1:1", alt=["巾"], state="resolved"),                    # 已结案（视图里 state 不是 open）
+    ])
+    sc = T.scan(c, WS, 199, 202, exclude={"026": "x"})
+    assert sc.pages() == {"057": {101: "glyph_match"}, "058": {28: "glyph_match"}, "059": {183: "glyph_match"}}
+    assert all(t.force and t.kind == T.KIND_GLYPH for t in sc.triggers)
+    assert sc.skipped == {"026": "x"}
+    t183 = next(t for t in sc.triggers if t.vol == "059")
+    assert t183.rev == 201 and "場" in t183.event_id
+    # 不开这一类就不认；区间外不认
+    assert T.scan(c, WS, 199, 202, kinds={T.KIND_PIN}).hits == []
+    assert T.scan(c, WS, 201, 202).hits == []
 
 
 def test_scan_pin_state_without_ledger_goes_to_leftovers(db):

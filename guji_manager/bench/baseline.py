@@ -231,6 +231,18 @@ def _vol_cmp(d: dict, base: dict) -> dict[str, dict]:
     return out
 
 
+def score_rev_change(d: dict, base: dict) -> tuple[int, int] | None:
+    """计分口径版本（cv BenchSpec.score_rev，没写＝1）与基线不同时给 (基线, 本次)，否则 None。
+    口径换代后的数值与旧基线不可直比，总表按「口径变化」归，不当 rc 变化追（cut-gate 朱楓林集 12-06 教训）。"""
+    def rev(x):
+        v = (x or {}).get("score_rev")
+        if v is None:
+            v = ((x or {}).get("env") or {}).get("score_rev")
+        return int(v) if v is not None else 1
+    a, b = rev(base), rev(d)
+    return (a, b) if a != b else None
+
+
 def compare(d: dict, base: dict | None, ds: Path | None = None) -> dict:
     """一份结果（result.json 的 dict）对基线：{baseline: 简要, gold_changed, delta, value_changed, by_vol}。
     结果按册分报（`metrics.by_vol`）时 `by_vol` 给各册对基线同册的差（基线没分册的册记 base None），任一册差 >1% 也算数值变了。"""
@@ -241,6 +253,7 @@ def compare(d: dict, base: dict | None, ds: Path | None = None) -> dict:
     vc = _vol_cmp(d, base)
     return {"baseline": {k: base.get(k) for k in ("run_id", "cv", "kind", "dataset", "primary_value", "n", "ran_at")},
             "gold_changed": gold_changed(d.get("env") or {}, base, ds), "delta": dl,
+            "score_rev": score_rev_change(d, base),
             "value_changed": (dl is not None and dl > 0.01) or pv in (None, 0)
             or any((x.get("delta") or 0) > 0.01 for x in vc.values()),
             "by_vol": vc}
@@ -264,6 +277,9 @@ def classify(d: dict | None, cmp: dict | None = None) -> tuple[str, str]:
         why = "按册判：" + "；".join(vb)
     if st in ("ok", "regressed") and cmp and cmp.get("gold_changed"):
         return NOGOLD, "金标变化，待重标（与基线金标分片不同）"
+    if st in ("ok", "regressed") and cmp and cmp.get("score_rev"):
+        # 计分口径换代：数值不可与基线直比，不判 ok／regressed（CV0 12-06：护栏只比同书、同 bench、同 score_rev、同金标版本）
+        return NOGOLD, f"计分口径变化（score_rev {cmp['score_rev'][0]}→{cmp['score_rev'][1]}），待重标"
     if st == "ok":
         return OK, (why if vb is not None and d.get("status") != "ok" else "")
     if st == "regressed":

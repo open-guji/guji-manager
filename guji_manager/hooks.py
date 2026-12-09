@@ -54,6 +54,8 @@ def prepare(book, steps: list[str], jobs: int = 1) -> None:
     prep.ensure_glyph_pin(book)
     prep.ensure_model_pin(book)
     prep.ensure_corpus_files(book)
+    if "glyph_candidate" in steps:
+        prep.ensure_emb_pack()
     if "rare_candidates" in steps:
         prep.ensure_rare_index(book.id, jobs=max(1, jobs or 1))
 
@@ -113,13 +115,17 @@ def _uid_advance(eng) -> None:
     执行机（任务库单里，有 ``GUJI_JOB_ID``）不入：包标 main 时由 ``uid/promote.py`` 入账并推中心库。入账失败只报不拦：之后 `cell_ref()` 查不到会报错，`guji uid verify --check-products` 也会列出来。"""
     if os.environ.get("GUJI_JOB_ID"):   # 执行机：跑出的包不推数据回中心库，本机账白入还会弄脏下张单的 db pull；改在标 main 时入（uid/promote.py）
         return
+    if os.environ.get("GUJI_NO_UID_ADVANCE", "").strip() in ("1", "true", "yes"):
+        print(f"  ⓘ GUJI_NO_UID_ADVANCE=1：不入字格身份账（{eng.book.id}）", file=sys.stderr)   # 本机试跑不推进账（反馈清单 A10）
+        return
     try:
         from . import uid
         if not uid.enabled(eng.book.id):
             return
         r = uid.advance(eng.book.id, eng.store)
         if r["entered"]:
-            print(f"字格身份账：{eng.book.id} 入账 {r['entered']} 页（u_max={r['u_max']}，{r['via']}）", file=sys.stderr)
+            print(f"字格身份账：{eng.book.id} 入账 {r['entered']} 页（u_max={r['u_max']}，{r['via']}）"
+                  "；只是试跑不想入账就设 GUJI_NO_UID_ADVANCE=1", file=sys.stderr)
         if r.get("stale_shrink"):
             pp = r["stale_shrink"]
             print(f"ⓘ 字格身份账：{eng.book.id} 有 {len(pp)} 页字块（cell_shrink）不是在现行切分上跑的，先不入账"

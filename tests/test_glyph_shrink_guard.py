@@ -151,3 +151,91 @@ def test_manifest_sha_cache(tmp_path, monkeypatch):
     m2 = W.manifest(ws, data)
     assert m2["feedback/events/a.jsonl"] != m1["feedback/events/a.jsonl"]
     assert m2["feedback/events/a.jsonl"] == W.sha256(f.read_bytes())
+
+
+# ---- 2026-12-04 脉经：重建半途被杀留下空 glyph.db ----
+
+def _sqlite_db(path: Path, n_instances: int) -> Path:
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(path)) as c, c:     # 外层关连接、内层提交
+        c.execute("CREATE TABLE instances (instance_id TEXT)")
+        c.executemany("INSERT INTO instances VALUES (?)", [(f"i{i}",) for i in range(n_instances)])
+    return path
+
+
+def test_empty_sqlite_db_refused_before_export(tmp_path, monkeypatch):
+    monkeypatch.delenv(W.ALLOW_GLYPH_SHRINK_ENV, raising=False)
+    store = _seed(tmp_path / "data", {"glyphs.jsonl": 100, "exemplars.jsonl": 50})
+    db = _sqlite_db(tmp_path / "glyph.db", 0)
+    h = W.GlyphHooks(fingerprint=lambda p: "new-fp", export=lambda *a: pytest.fail("空库不该导出"),
+                     rebuild=lambda *a, **k: {}, db_path=db)
+    with pytest.raises(SystemExit, match="空库"):
+        W._export_if_changed(h, tmp_path / "data", {"glyph_db_fp": "old"})
+    assert W._jsonl_rows(store) == {"exemplars.jsonl": 50, "glyphs.jsonl": 100}
+
+
+def test_nonempty_sqlite_db_exports(tmp_path):
+    _seed(tmp_path / "data", {"glyphs.jsonl": 3})
+    db = _sqlite_db(tmp_path / "glyph.db", 2)
+    seen = []
+    h = W.GlyphHooks(fingerprint=lambda p: "new-fp", export=lambda *a: seen.append(a) or {},
+                     rebuild=lambda *a, **k: {}, db_path=db)
+    assert W._export_if_changed(h, tmp_path / "data", {"glyph_db_fp": "old"}) and seen
+
+
+def test_empty_db_with_empty_ledger_not_refused(tmp_path):
+    """新书：账本本来就空，空库照常导出。"""
+    (tmp_path / "data").mkdir()
+    db = _sqlite_db(tmp_path / "glyph.db", 0)
+    h = W.GlyphHooks(fingerprint=lambda p: "new-fp", export=lambda *a: {}, rebuild=lambda *a, **k: {}, db_path=db)
+    assert W._export_if_changed(h, tmp_path / "data", {"glyph_db_fp": "old"})
+
+
+def _patch_cv(monkeypatch, rebuild):
+    import guji_manager._cv as CV
+    monkeypatch.setattr(CV, "rebuild_from_store", rebuild, raising=False)
+    monkeypatch.setattr(CV, "assert_db_not_silently_empty", lambda *a, **k: None, raising=False)
+
+
+def _ws(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "workspace.yaml").write_text("id: t\n", encoding="utf-8")
+    return ws
+
+
+def test_rebuild_interrupted_keeps_old_db(tmp_path, monkeypatch):
+    from guji_manager.ops import central_glyph as CG
+    db = _sqlite_db(tmp_path / "glyph.db", 5)
+
+    def boom(store, path, **k):
+        _sqlite_db(Path(path), 0)            # cv 先建出空库……
+        raise KeyboardInterrupt              # ……然后被 timeout 杀掉
+    _patch_cv(monkeypatch, boom)
+    with pytest.raises(KeyboardInterrupt):
+        CG.rebuild_db(_ws(tmp_path), tmp_path / "store", db, [])
+    assert W._db_instances(db) == 5
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["glyph.db", "ws"]   # 临时库已清
+
+
+def test_rebuild_replaces_and_drops_stale_journal(tmp_path, monkeypatch):
+    from guji_manager.ops import central_glyph as CG
+    db = _sqlite_db(tmp_path / "glyph.db", 0)
+    Path(f"{db}-journal").write_bytes(b"stale")
+    _patch_cv(monkeypatch, lambda store, path, **k: (_sqlite_db(Path(path), 7), {"n": 7})[1])
+    assert CG.rebuild_db(_ws(tmp_path), tmp_path / "store", db, []) == {"n": 7}
+    assert W._db_instances(db) == 7
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["glyph.db", "ws"]
+
+
+def test_rebuild_clears_leftover_partials(tmp_path, monkeypatch):
+    """上次重建被 SIGKILL（except 跑不到）留下的 .glyph.db.rebuild<pid>，下次重建先清掉。"""
+    from guji_manager.ops import central_glyph as CG
+    db = _sqlite_db(tmp_path / "glyph.db", 1)
+    (tmp_path / ".glyph.db.rebuild99999").write_bytes(b"x")
+    (tmp_path / ".glyph.db.rebuild99999-journal").write_bytes(b"x")
+    _patch_cv(monkeypatch, lambda store, path, **k: (_sqlite_db(Path(path), 3), {})[1])
+    CG.rebuild_db(_ws(tmp_path), tmp_path / "store", db, [])
+    assert W._db_instances(db) == 3
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["glyph.db", "ws"]

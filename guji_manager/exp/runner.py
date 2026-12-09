@@ -144,7 +144,7 @@ def _owned_dirs(steps: list[str]) -> set[str]:
 def snapshot_stamp(book_dir: Path) -> dict[str, str]:
     """各步 `_manifest.jsonl` 的内容戳（快照换了，实验结果就不可比——记下来）。"""
     out = {}
-    for d in sorted(p for p in book_dir.iterdir() if p.is_dir()):
+    for d in sorted(p for p in book_dir.iterdir() if p.is_dir() and not p.name.startswith("_")):   # `_` 开头是留档（cv #2669）
         m = d / "_manifest.jsonl"
         if m.exists():
             out[d.name] = hashlib.sha256(m.read_bytes()).hexdigest()[:16]

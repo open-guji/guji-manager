@@ -16,7 +16,6 @@
 不属于哪一步的公共命令（`PUBLIC`：`db`、`version`、`archive`、`snap`、`central-gc`、`datastore`、`console`；
 sheldon 12-03 17:35 定，跨步用的 `uid`、`review-pages`、`events`、`bench` 与评测类 `eval`、`exp`、`perf`、`check`、`gold`
 也从第二步挪出来归公共；`pending-stats` 读的是上线后的待审条目，改挂第四步）不加前缀。
-挪走的命令带旧前缀（`guji pipeline uid …`）这一版仍能跑，同时提示新写法（`LEGACY_PREFIX`），下一版去掉。
 平的旧写法继续能用（脚本、任务单都这么调），文档一律写带前缀的。
 
 另外把原先只能 `guji-manager <命令>`／`python -m guji_manager.<模块>` 调的几条并进 `guji`（`PASSTHROUGH`）。
@@ -30,7 +29,7 @@ import sys
 #: 步 → (中文名, 一句话, 成员命令)。成员命令名就是 `guji` 的子命令名（cv 的或本包的）。
 STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "start": ("第一步 新书启动", "1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动", (
-        "new", "source", "corpus", "code", "pagekinds", "suggest", "glyphlib", "config-group",
+        "new", "book-check", "page-edges", "pagekinds-detect", "pins-sample", "pins-ingest", "source", "corpus", "code", "pagekinds", "suggest", "glyphlib", "config-group",
     )),
     "pipeline": ("第二步 自动化流程", "2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字、2e 出 v0.1", (
         "pipeline", "step", "status", "book", "binarize", "preclean", "split", "locate-gutter", "survey",
@@ -38,13 +37,13 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "job", "rerun", "cache", "products", "product", "snapshot",
         "seg", "round-check", "close-check", "progress", "iterate", "collate",
         "glyph-db", "recheck", "triage", "rare", "variants", "pua-table",
-        "groups", "promote", "pair-attr", "model", "font", "recompute",
+        "groups", "promote", "pair-attr", "model", "font", "recompute", "family",
     )),
     "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
-        "final-review", "rulings-hits", "ctx-ruling",
+        "final-review", "rulings-hits", "ctx-ruling", "crops",
     )),
     "feedback": ("第四步 反馈迭代", "4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制", (
-        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "refvotes", "closeout", "launch", "rekey-cells",
+        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "refvotes", "land-web", "closeout", "launch", "publish-batch", "live-check", "recut-precheck", "rekey-cells",
         "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts", "pending-stats",
     )),
     "output": ("第五步 排版输出", "5a 导出（md、lines.md／pages.json、维基文库、重排段落）、5b 对勘报告", (
@@ -60,17 +59,6 @@ PUBLIC: tuple[str, ...] = (
     "db", "version", "archive", "snap", "central-gc", "datastore", "console",
     "uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold",     # sheldon 12-03 17:35 从第二步挪出
 )
-
-#: 12-03 挪了归属的命令 → 原先的步。带原前缀这一版仍能跑并提示新写法；下一版删掉这张表。
-LEGACY_PREFIX: dict[str, str] = {
-    **{c: "pipeline" for c in ("uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold",
-                               "pending-stats")},
-}
-
-
-def new_spelling(name: str) -> str:
-    return f"guji {STEP_OF[name]} {name}" if name in STEP_OF else f"guji {name}"
-
 
 def _main_of(dotted: str):
     def run(argv: list[str]):
@@ -93,7 +81,9 @@ PASSTHROUGH: dict[str, tuple[str, str]] = {
     "final-review": ("guji_manager.final_review.__main__:main", "AI 文意终审跨书流水线"),
     "online-lists": ("guji_manager.online_lists:main", "线上待审单：出单、体检（--audit）、同步"),
     "datastore": ("guji_manager.datastore.__main__:main", "中心库底层：schema、导入、核对、备份"),
+    "family": ("guji_manager.family_cmd:main", "形近字族流水（cluster→name-page→train→register，薄包装 family_flow.py）"),
     "recompute": ("guji_manager.recompute.cli:main", "钉子与裁定落库后自动重算：状态、排除名单、出单（开关缺省关）"),
+    "crops": ("guji_manager.text_crops:main", "按（册,u）清单出单字图：字框红框、上下各一邻格、外扩4px、1倍＋拼图＋items.tsv"),
 }
 
 
@@ -140,7 +130,7 @@ def route(argv: list[str]) -> list[str] | None:
         return None
     step, rest = argv[0], argv[1:]
     helpish = ("-h", "--help", "help", "commands")
-    if step == "pipeline" and (not rest or (rest[0] not in STEP_OF and rest[0] not in LEGACY_PREFIX
+    if step == "pipeline" and (not rest or (rest[0] not in STEP_OF and rest[0] not in PUBLIC
                                              and rest[0] not in ("help", "commands"))):
         # 先调 cv 跑管线，再由 manager 收尾（待审条目对账；sheldon 11-23 定：对外交互都归 manager）。
         # sheldon 11-25 定：默认开启——给了 --text-id（收尾要用）就自动收尾；不要收尾加 --no-land（试验跑、没有书 ID 的册）；--land 只出计划
@@ -165,11 +155,6 @@ def route(argv: list[str]) -> list[str] | None:
 
 
 def _check_member(step: str, name: str) -> None:
-    if STEP_OF.get(name) != step and LEGACY_PREFIX.get(name) == step:
-        print(f"提示：`guji {step} {name}` 是旧写法（12-03 起 `{name}` 改归"
-              f"{'公共命令' if name not in STEP_OF else STEPS[STEP_OF[name]][0]}），这一版仍能用，"
-              f"下一版起请写 `{new_spelling(name)}`", file=sys.stderr)
-        return
     if STEP_OF.get(name) != step:
         where = f"它在 `guji {STEP_OF[name]} {name}`" if name in STEP_OF else f"它不属于哪一步，直接 `guji {name}`"
         print(f"✗ `{name}` 不是{STEPS[step][0]}的命令；{where}。本步命令见 `guji {step} commands`", file=sys.stderr)

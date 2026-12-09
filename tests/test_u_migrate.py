@@ -203,6 +203,8 @@ def test_u_anchor_fill(tmp_path, monkeypatch):
     assert [d["event"] for d in lines] == ["a~u"]
     assert lines[0]["anchor"]["bbox"] == [10, 20, 30, 40] and lines[0]["evidence"] == {"method": "u", "u": 4, "at": "1:4"}
     assert {x["event"]: x["why"][:4] for x in bad} == {"b~u": "u 不在", "c~u": "账里没有"}
+    _, nobag = M.u_anchor_fill(B, [ev("d~u", f"{B}:5:1:1", 1)], led, store=None)      # 第 5 页本机没包（取不到产物戳）
+    assert "pack fetch" in nobag[0]["why"] and "uid sync" not in nobag[0]["why"]
     copies = [NS(id="a~u", target=NS(anchor={"u": 4})), NS(id="x~u", target=NS(anchor={"bbox": [1]})),
               NS(id="y~u", target=NS(anchor={"u": 1})), NS(id="z", target=NS(anchor={}))]
     assert [e.id for e in M.boxless_copies(copies, {"y~u"})] == ["a~u"]
@@ -275,3 +277,55 @@ def test_fill_items_u(tmp_path, monkeypatch):
     assert [d["cell"] for d in M.live_items_without_u(f)] == ["3:1:9"]
     assert M.fill_items_u(f, B, by="t", write=True)["补"] == 0
     assert M.item_files(tmp_path, "028") == [f]
+
+
+def test_vol_aliases_site_vols():
+    """网站票册号别名（land_web 用，GM4 12-05）：同名账优先、非数字册名只认原名。"""
+    from guji_manager import u_migrate as M
+    assert M.vol_aliases("1")[0] == "1" and {"01", "001", "vol01", "v1"} <= set(M.vol_aliases("1"))
+    assert {"vol01", "1"} <= set(M.vol_aliases("01"))
+    assert M.vol_aliases("bxgb") == ("bxgb",)
+    assert M.book_of_prefix("01", ["1", "2"]) == "1"
+    assert M.book_of_prefix("01", ["01", "1"]) == "01"
+    assert M.book_of_prefix("x9", ["1"]) == "x9"
+
+
+def test_prefix_books_by_book_yaml(tmp_path):
+    """事件册段按册 yaml 认（GM2 12-05 审 #1878）：aliases 归现名；同数值另有一册 yaml 的不并（脉经 02.yaml 与 2.yaml 并存）；
+    只有一册按数值相等的认；北行 bxgb（非数字旧名）靠 aliases 认。"""
+    from guji_manager import u_migrate as M
+    bd = tmp_path / "books"
+    bd.mkdir()
+    (bd / "1.yaml").write_text('id: "1"\naliases: ["01"]\n', encoding="utf-8")
+    (bd / "2.yaml").write_text('id: "2"\n', encoding="utf-8")
+    (bd / "02.yaml").write_text('id: "02"\n', encoding="utf-8")
+    (bd / "3.yaml").write_text('id: "3"\naliases: [bxgb]\n', encoding="utf-8")
+    (bd / "04.yaml").write_text('id: "04"\n', encoding="utf-8")
+    (tmp_path / "feedback" / "events").mkdir(parents=True)
+    table = M.books_table(tmp_path / "feedback")
+    assert dict(table) == {"02": [], "04": [], "1": ["01"], "2": [], "3": ["bxgb"]}
+    pmap = M.prefix_books(["01", "1", "02", "2", "bxgb", "4", "004", "vol04", "x9"], table)
+    assert pmap == {"01": "1", "1": "1", "02": "02", "2": "2", "bxgb": "3", "4": "04", "004": "04", "vol04": "vol04", "x9": "x9"}
+    assert M.alias_pre("1", pmap) == ("1:", "01:")
+    assert M.alias_pre("2", pmap) == ("2:",)                     # 02 不并进 2
+    assert M.alias_pre("04", pmap) == ("04:", "004:", "4:")
+    assert M.canon_key("01:3:2:1a", pmap) == "1:3:2:1a"
+    assert M.canon_key("02:3:2:1", pmap) == "02:3:2:1"
+    assert M.canon_key("bxgb:3:2:1", pmap) == "3:3:2:1"
+    assert M.prefix_books(["01"], []) == {"01": "01"}             # 没有 books 表原样
+    (bd / "2.yaml").write_text('id: "2"\naliases: ["02"]\n', encoding="utf-8")   # 旧名册 yaml 还在、新册写了 aliases：认新册（同 cv）
+    assert M.prefix_books(["02"], M.books_table(tmp_path / "feedback")) == {"02": "2"}
+
+
+def test_old_name_gate_keeps_only_same_char():
+    """migrate-plan --old-name：老册名人裁只配「账上某版同字」的，其余进清单（脉经 02→2，12-05）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import u_migrate as M
+    led = NS(lines=[{"page": 3, "map": {"2:3:1:1": 1, "2:3:1:2": 2, "2:3:1:3": 3}, "chars": {"2:3:1:1": "甲", "2:3:1:2": "乙"}}])
+    ev = lambda k, sh: NS(target=NS(key=k), payload={"shape": sh})          # noqa: E731
+    hum_ev = {"a": ev("02:3:1:1", "甲"), "b": ev("02:3:1:2", "丙"), "c": ev("02:3:1:3", "丁"), "d": ev("2:3:1:3", "丁")}
+    res = {"human": [{"id": i, "cell": "2:3:1:" + str(n), "u": n, "how": "各版同格"} for i, n in (("a", 1), ("b", 2), ("c", 3), ("d", 3))],
+           "清单": [], "守恒": {"human": {"迁前": 4, "迁出": 4, "没迁": 0}}}
+    assert M.old_name_gate(led, res, hum_ev, ["02"]) == 2
+    assert [x["id"] for x in res["human"]] == ["a", "d"]                    # 非老册名的 d 不受影响
+    assert res["守恒"]["human"] == {"迁前": 4, "迁出": 2, "没迁": 2} and len(res["清单"]) == 2

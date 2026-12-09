@@ -2,7 +2,7 @@
 
 > **统一提示词模板**：`tools/dianjiao/prompt_ai_analysis.md`（摘要写法＋示例）；浅层判法 `prompt_wenyi.md`。用户反馈的问题记在本页第七节，模板随反馈改。
 
-适用：已出 v0.1 的册，对**剩余待审格**做 AI 分析。判字总口径仍是 [合并判定](文意判字标点专名合并判定.md) 第八节，摘要存储是第十二节；本页是一份能照着做的完整 guidance。史记己已巳、日曰两组已跑过，可跳过。
+适用：已出 v0.1 的册，对**剩余待审格**做 AI 分析。判字总口径仍是 [合并判定](文意判字标点专名合并判定) 第八节，摘要存储是第十二节；本页是一份能照着做的完整 guidance。史记己已巳、日曰两组已跑过，可跳过。
 
 ## 一、两层分析
 
@@ -69,7 +69,7 @@
 
 ```bash
 # 1 L2：按字组/按原因类批跑（已落地）
-tools/dianjiao/run_groups.py  run_all_pending.py  prompt_wenyi.md
+tools/dianjiao/archive/run_groups.py  archive/run_all_pending.py（已存档）  prompt_wenyi.md
 # 2 校验与修复（模型会无声归一写法、多/少一字）
 tools/dianjiao/check_out.py   repair.py
 # 3 写摘要：TSV → feedback/notes/<册>.jsonl

@@ -64,7 +64,7 @@ from typing import Callable
 
 from ..formats.guji_char_cord import UNK_DEFAULT
 from ..voter import is_member, voter_by, voter_ident, voter_tag
-from .levels import SETTLED_VS, is_ai_by, settles_cell
+from .levels import SETTLED_VS, event_level, is_ai_by, settles_cell
 
 CHOICES = ("char", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged", "ai_confirm_none", "released_unsure")
 #: 已停用的取值（Book 12-04 定：网站不再发 choice=none，它会删格；判无字改发 ai_confirm_none）。读到的票一律不收、计数。
@@ -169,6 +169,9 @@ def latest_human(events) -> dict[str, object]:
         key = current_cell({"cell": t.key, "u": (t.anchor or {}).get("u")})
         if key is None:
             continue
+        if (key in last and (e.payload or {}).get("v") == "nochar_ack" and event_level(e) != "human"
+                and event_level(last[key]) == "human"):
+            continue      # AI 判无字（basis=ai_nochar，level=ai，GM3 12-06）不压已有人裁，晚到也不压
         if key not in last or e.ts >= last[key].ts:
             last[key] = e
     return last
@@ -351,7 +354,8 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
             continue
         h = human.get(key)
         if h is not None:
-            if same_verdict(h.payload, p, same):
+            if same_verdict(h.payload, p, same) and not (
+                    p.get("unk") and any(v.get("unk_desc") for v in real) and (h.payload.get("unk") or "") != p["unk"]):
                 out.skipped.append((a, f"与已有人裁 {h.id} 一致"))
                 continue
             # 用户 11-10 定：网站上的新人裁直接覆盖旧人裁，不用回网站再选一次。
@@ -372,8 +376,8 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
                 continue
             d.payload = {**p, "exempt": ai_exempt[0], "exempt_basis": ai_exempt[1].strip()}
             p = d.payload
-        if any(v.get("released_wrong") for v in real) and not all(v.get("_by_u") for v in real):
-            d.held, d.kind = "放行不一致票：u 对不上（册没有字格身份账或 u 不属于本册），拒收", "moved"
+        if any(v.get("released_wrong") or v.get("unk_desc") for v in real) and not all(v.get("_by_u") for v in real):
+            d.held, d.kind = "放行不一致／补描述票：u 对不上（册没有字格身份账或 u 不属于本册），拒收", "moved"
         elif p["v"] == "release_withdraw":
             d.held, d.kind = "撤回放行：collect 暂不执行（撤 AI confirm＋重开条目待实现），列清单交 GM3／GM4 手工处理", "withdraw"
         elif p["v"] == "not_a_char" and not include_none:
@@ -420,3 +424,70 @@ def recheck_rows(t: Triage) -> list[tuple[str, str, str, str, str]]:
             note = f"切字改过，上次在旧框上投了{got}，请按现在的框再看"
         rows.append((d.a, note, pid, pc, pts))
     return rows
+
+
+# ---------------------------------------------------------------- 核格位：现行产物 vs 出单版 cord
+# （原 `cli_cellvotes._box_checker`／`_MAIN_ROOT`，12-07 挪来：collect 也用，领域代码不该 import CLI 模块）
+
+#: `guji cellvotes --pack`／collect 用出单版包时记下主产物根（``box_checker`` 对包里缺的页退回它）
+MAIN_ROOT: list = [None]
+
+
+def box_checker(book: str, cord_path: Path, tol: float):
+    """返回 check(a)：按页懒读现行 cell_shrink，和出单版 cord 比。缺这一页的产物就挂起（不猜）。"""
+    from .._cv import ProductStore, page_key, read_view
+    cord = cord_boxes(json.loads(Path(cord_path).read_text(encoding="utf-8")))
+    store = ProductStore()
+    main = ProductStore(MAIN_ROOT[0]) if MAIN_ROOT[0] else None
+    cache: dict[int, dict | None] = {}
+
+    def check(a: str) -> str | None:
+        pg = int(a.split(":")[0])
+        width, old = cord.get(pg, (0, {}))
+        if pg not in cache:
+            # 读 alt_cut 视图：收尾改用备选切法的列取 alt_columns 那份（出单 cord 也是这么导的），免得备选格误报框变了
+            ci = read_view(store, book, "cell_shrink", page_key(pg), "char_index")
+            if ci is None and main is not None:        # 出单版包没带这页（那页没重跑过）：用主产物
+                ci = read_view(main, book, "cell_shrink", page_key(pg), "char_index")
+            cache[pg] = None if ci is None else shrink_boxes(ci.model_dump(mode="json"), width)
+            if cache[pg]:
+                # 定字判空白墨点（blank_ink）的格导出时不进 cord：现行这边也不算，不然有这种格的列一律报「本列格位变了」
+                # （殿本 19:157:9：包 20 格含 16、18 两个 blank_ink，cord 18 格，9:14 框差 1px 却被挡，GM2 12-03）。
+                # 只去掉 cord 里本就没有的；cord 里有的照比。
+                for k in blank_ink_ids(store, main, book, pg) - set(old):
+                    cache[pg].pop(k, None)
+        if cache[pg] is None:
+            return f"现行产物缺第 {pg} 页（先 guji pipeline keben_body_v2 {book} --pages {pg} --to seed_admit）"
+        return check_cell(a, old, cache[pg], tol)
+    return check
+
+
+def blank_ink_ids(store, main, book: str, pg: int) -> set[str]:
+    """本页定字产物里判空白墨点（channel=blank_ink）的格位（无册前缀）；读不到给空集（照旧口径）。"""
+    from .._cv import page_key
+    from ..products_io import read_decide
+    doc = None
+    for st in (store, main):
+        if st is None:
+            continue
+        try:
+            doc = read_decide(st, book, page_key(pg))
+        except Exception:  # noqa: BLE001
+            doc = None
+        if doc is not None:
+            break
+    if hasattr(doc, "model_dump"):
+        doc = doc.model_dump(mode="json")
+    out: set[str] = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("channel") == "blank_ink" and ":" in str(o.get("id") or ""):
+                out.add(str(o["id"]).split(":", 1)[1])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(doc)
+    return out

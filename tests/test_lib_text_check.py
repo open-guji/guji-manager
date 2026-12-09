@@ -160,3 +160,85 @@ def test_follow_human_relabels_only_when_library_image_looks_like_the_text_char(
     assert LT.decide(row, canon, "主") == "evict"                         # 机器刻例撤掉
     assert LT.decide(_row("follow_human", lib="主", text="王", prov="human"), canon, "主") == "report"
     assert LT.decide(row, canon, None) == "relabel"                       # 没有识别结果时照旧
+
+
+def test_key_drift_is_report_only_and_in_cats():
+    assert "key_drift" in LT.CATS
+    row = {"key": "001:1:1:1", "cat": "key_drift", "lib": "主", "lib_prov": "human", "text": "王"}
+    assert LT.decide(row, canon, top1="王", margin=0.5) == "report"
+    row["lib_prov"] = "auto"
+    assert LT.decide(row, canon, top1="王", margin=0.5) == "report"      # 机器来路也不撤、不改标
+
+
+def test_drift_iou_same_glyph_vs_other_glyph():
+    np = pytest.importorskip("numpy")
+    cv2 = pytest.importorskip("cv2")
+    a = np.full((80, 80), 255, np.uint8)
+    cv2.rectangle(a, (20, 10), (60, 14), 0, -1)      # 一横
+    cv2.rectangle(a, (38, 10), (42, 70), 0, -1)      # 一竖：「丁」形
+    b = np.full((80, 80), 255, np.uint8)
+    cv2.rectangle(a, (20, 10), (60, 14), 0, -1)
+    cv2.line(b, (15, 15), (65, 65), 0, 4)            # 斜线：另一个形
+    cv2.line(b, (65, 15), (15, 65), 0, 4)
+    png = cv2.imencode(".png", a)[1].tobytes()
+    same = LT.drift_iou(png, a)
+    other = LT.drift_iou(png, b)
+    assert same is not None and other is not None
+    assert same > LT.DRIFT_IOU > other
+    assert LT.drift_iou(None, a) is None and LT.drift_iou(png, None) is None
+
+
+def _fake_run(monkeypatch, tmp_path, probe_keys, iou=lambda png, img: 0.5):
+    """用假数据跑 LT.run：库里 2 例，文本都对其中一个不对（follow_human），不连库、不取图。"""
+    import guji_manager._cv as C
+    lib = {"001:1:1:1": _lib("主"), "001:1:1:2": _lib("王", "human")}
+    cells = {"001:1:1:1": {"id": "001:1:1:1", **_cell("主")},
+             "001:1:1:2": {"id": "001:1:1:2", **_cell("玉", "human", provenance="human")}}
+    class Book:
+        canonical_char = staticmethod(canon)
+    monkeypatch.setattr(C, "glyph_db_path", lambda: tmp_path / "x.db")
+    monkeypatch.setattr(C, "load_book", lambda b: Book)
+    monkeypatch.setattr(C, "products_root", lambda: tmp_path)
+    monkeypatch.setattr(LT, "_seed", lambda root, b: (cells, PAGE_AT))
+    monkeypatch.setattr(LT, "lib_rows", lambda db, b: lib)
+    monkeypatch.setattr(LT, "_lib_png", lambda db, k: b"png")
+    monkeypatch.setattr(LT, "drift_iou", iou)
+    return LT.run(["001"], top1=lambda k: ("玉", 0.5), cell_img=lambda cell: object(), probe_keys=probe_keys)
+
+
+def test_probe_keys_only_adds_drift_probe(monkeypatch, tmp_path):
+    base = _fake_run(monkeypatch, tmp_path, None)
+    probed = _fake_run(monkeypatch, tmp_path, {"001:1:1:1", "001:1:1:9"})
+    assert "drift_probe" not in base
+    assert probed["drift_probe"] == {"001:1:1:1": 0.5, "001:1:1:9": None}      # 不在库／产物里的格 None
+    for k in ("stat", "actions", "rows"):
+        assert probed[k] == base[k]                                              # 只多 drift_probe，分类与处置一字不变
+
+
+def test_probe_keys_exception_is_none_not_abort(monkeypatch, tmp_path):
+    calls = []
+
+    def iou(png, img):                  # 探针那格（第 1 次调用）抛异常，其余格照常
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("坏图")
+        return 0.5
+    out = _fake_run(monkeypatch, tmp_path, {"001:1:1:1"}, iou=iou)
+    assert out["drift_probe"] == {"001:1:1:1": None}
+
+
+def test_probe_keys_with_apply_refused():
+    with pytest.raises(SystemExit):
+        LT.run(["001"], apply=True, probe_keys={"001:1:1:1"})
+
+
+def test_probe_key_volume_resolved_to_run_books():
+    m = LT._probe_key_map({"v2:01:28:2:20", "94:3:1:1", "9:1:1:1"}, ["1", "94"])
+    assert m == {"1:28:2:20": ["v2:01:28:2:20"], "94:3:1:1": ["94:3:1:1"], "9:1:1:1": ["9:1:1:1"]}
+
+
+def test_probe_key_duplicates_both_get_value(monkeypatch, tmp_path):
+    assert LT._probe_key_map({"01:1:1:1", "1:1:1:1"}, ["1"]) == {"1:1:1:1": ["01:1:1:1", "1:1:1:1"]}
+    # 整跑：库键册段是 001（books=["001"]），探针写 1:/01:/001: 三种，都量到同一个值
+    out = _fake_run(monkeypatch, tmp_path, {"1:1:1:1", "01:1:1:1", "001:1:1:1"})
+    assert out["drift_probe"] == {"1:1:1:1": 0.5, "01:1:1:1": 0.5, "001:1:1:1": 0.5}

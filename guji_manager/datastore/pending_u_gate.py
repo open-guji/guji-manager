@@ -41,11 +41,6 @@ class PendingUidRefused(RuntimeError):
     """待审条目带的 u 不在中心账里，或格号与 u 对不上。"""
 
 
-def is_items_path(rel: str) -> bool:
-    p = PurePosixPath(rel)
-    return len(p.parts) == 5 and p.parts[:3] == PENDING_DIR and p.name.endswith(PENDING_SUFFIX)
-
-
 def chapter_of(rel: str) -> str:
     return PurePosixPath(rel).name[: -len(PENDING_SUFFIX)]
 

@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..exp.compare import cell_state
+from ..util.geom import iou_xyxy
 
 IOU_MIN = 0.5
 GEOM_TOL = 2.0
@@ -104,15 +105,7 @@ def page_cells(root: Path, book: str, page: int) -> dict[int, list[Cell]] | None
 
 
 def _iou(p, q) -> float:
-    if not p or not q:
-        return 0.0
-    x0, y0 = max(p[0], q[0]), max(p[1], q[1])
-    x1, y1 = min(p[2], q[2]), min(p[3], q[3])
-    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
-    if inter <= 0:
-        return 0.0
-    area = (p[2] - p[0]) * (p[3] - p[1]) + (q[2] - q[0]) * (q[3] - q[1]) - inter
-    return inter / area if area > 0 else 0.0
+    return iou_xyxy(p, q) if p and q else 0.0
 
 
 def match(a: list[Cell], b: list[Cell]) -> list[tuple[int, int]]:

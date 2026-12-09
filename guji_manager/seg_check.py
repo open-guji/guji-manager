@@ -364,6 +364,7 @@ def montage(rows: list[dict], out: Path, limit: int = 60) -> int:
         column_key,
         load_book,
         page_key,
+        read_view,
     )
     from ._cv import steps as _s  # noqa: F401
     store, cache = ProductStore(), ImageCache()
@@ -378,7 +379,7 @@ def montage(rows: list[dict], out: Path, limit: int = 60) -> int:
             img = ctxs[book].materialize("column_image", column_key(p, c))
         except Exception:  # noqa: BLE001
             continue
-        ci = store.read(book, "cell_shrink", page_key(p), "char_index")
+        ci = read_view(store, book, "cell_shrink", page_key(p), "char_index")   # 收尾选用的切法（备选列取备选那份）
         chars = [] if ci is None else [x for cc in ci.columns if cc.col == c for x in cc.chars if x.bbox_col]
         im = Image.open(img).convert("RGB")
         d = ImageDraw.Draw(im)

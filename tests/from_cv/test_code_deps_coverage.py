@@ -45,6 +45,9 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
     ("open_guji_cv.steps.glyph_match", "open_guji_cv.clustering.sim_cnn"):
         "只在 sim_model 开时换精验（cv#1394，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "开着时权重 sha256＋sim_cnn 代码哈希经 sim_model_sha 进参数指纹，改 sim_cnn 照样判过期",
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.clustering.lib_emb_cache"):
+        "只缓存 sim_model 开时的整库嵌入到盘（cv#2764，CV3 冷启动提速）：命中读回的就是上次整库现算的那张表，逐位相同，故产物不变（走 code_equiv 登记 glyph_match 模块）；"
+        "键含权重 sha、torch 版本与全部归一图字节，库或权重变了就现算；不进 code_deps，缓存代码改动不让各书判过期（sim_cnn 才进 sim_fingerprint，该模块不动）",
     ("open_guji_cv.steps.glyph_match", "open_guji_cv.steps.glyph_stages"):
         "只在 stages 开时跑库匹配之后的分段判定（cv#1589，缺省 None＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "开着时 glyph_stages、near_route、shape_stage、groups.methods、ids_online、registry 的代码哈希＋形近字组表＋终判组模板库"
@@ -61,6 +64,9 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
         "只取库切片摘要（cv#2392，hanzi 拆仓线 V1a；缺省关的步，开着才填）：摘要的值经参数 `hanzi` 进指纹——读的那一片库内容一变摘要跟着变、这一步判过期；与接入版基线相同时不进参数 dump，故产物逐字节不变，已登 code_equiv（GM2 在脉经 1 的 12 页核过）。摘要算法定死、基线由 cv 测试 `test_hanzi_slices` 守着；补进 code_deps 会让组合代码指纹变（要走 SPLITS），不如不列",
     ("open_guji_cv.steps.glyph_analyzer", "open_guji_cv.hanzi.slices"):
         "只取库切片摘要（cv#2392，hanzi 拆仓线 V1a；缺省关的步，开着才填）：摘要的值经参数 `fuse_hanzi` 进指纹——读的那一片库内容一变摘要跟着变、这一步判过期；与接入版基线相同时不进参数 dump，故产物逐字节不变，已登 code_equiv（GM2 在脉经 1 的 12 页核过）。摘要算法定死、基线由 cv 测试 `test_hanzi_slices` 守着；补进 code_deps 会让组合代码指纹变（要走 SPLITS），不如不列（写了 fuse 才填；各书都没写 fuse，那条路径只靠构造与单测）",
+    ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.big_head"):
+        "只在 big_head 开时把字典字头大字的相邻两格并成一格（cv#2726，GM1，缺省 False＝关，参数不进 dump，故关时产物逐字节不变，已登 code_equiv）；"
+        "开着时参数 dump 带 big_head_rev（seg.big_head.BIG_HEAD_REV），改并格判据须升这个号才让开了的书判过期",
     ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.lattice"):
         "只在 lattice 开时出逐线候选影子键 ColumnCells.lattice／lattice_n_hint（cv#2387，CV2 Q5 续，缺省 False＝关，参数不进 dump、键不落盘，"
         "故关时产物逐字节不变，已登 code_equiv）；开着时参数 dump 带 lattice_rev（seg.lattice.LATTICE_REV），改候选出法须升这个号才让开了的书判过期",
@@ -199,6 +205,7 @@ def test_existing_gaps_only_shrink():
 
 #: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
 PENDING_CV: dict[tuple[str, str], str] = {
+    ("open_guji_cv.steps.glyph_match", "open_guji_cv.clustering.lib_emb_cache"): "cv #2764 未合前 dev 上还没有这个 import；合进 cv dev 后删本行",
 }
 
 

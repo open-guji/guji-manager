@@ -1,0 +1,680 @@
+"""网站待审票快道落定（``guji land-web``，GM4 12-05，用户定「分钟内、线性、只碰相关文件」）。
+
+和 ``guji collect`` 的区别：不整拉中心库、不下产物包、不算全书绑定表、不落 AI 裁定、不整推；耗时只随涉及的册数增长。
+
+    读票（web_inbox，按条目取最新一票）
+      → 分流：快道＝会员票、choice=char 或切分档带了字（cut／jiazhu／main）、带 u、条目现行（ver 对得上、未结）、册有身份账、u 在 book-text 现文本、册还在 0.x
+              其余（匿名票、切分／图形／破损等档、没 u、条目已换版、冻结册……）留给定时 collect，列进报告
+      → 核库：同 u 上已有不早于票的人裁 → 让位；已有同字人裁 → 不重写事件
+      → 写人裁事件（只带 u 锚，level=human、actor=user、channel=web_vote、by=member:<会员号>）：
+        骨架工作区只拉 ``books/``，事件写一个新文件，``guji db push --only`` 推这一个文件
+      → book-text：部分克隆（blob:none、depth 1、稀疏）只检出涉及的册，按 u 找格改字，
+        每册走 ``swap.booktext.do_book``（与 collect 同一套：校验字跟改、升 patch 版、local_check、推 dev）
+
+cv 认只带 u 锚的人裁作钉的前提（GM2 12-05）：level=human、actor=user、by 不是 ``anon:``；该页 cells_sha 在身份账里；
+册配置没写 ``human_by_u: false``。所以匿名票先不走快道。
+
+缺省只干跑（``--apply`` 才写）。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+from collections import Counter
+from pathlib import Path
+
+from .u_migrate import book_of_prefix
+from .util import vcs
+from .voter import is_member, voter_by, voter_tag
+
+A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]?)$")
+# 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
+OWNER_ANON = {"010088dcf43c462b": "sheldon"}
+# 不给字的档（GM4 12-05 第三期）：只写人裁事件（网站待审即消失）；图片格（figure 不带 unk）同 collect 落 □，
+# 认不出（unrec＝figure＋unk）、破损阙字（damaged）、确认 AI 判无字（ai_confirm_none→nochar_ack）文本不动，等重放
+NOCHAR_CHOICES = ("figure", "unrec", "damaged", "ai_confirm_none")
+FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
+GUJI = [os.environ.get("GUJI_BIN", "guji")]
+
+
+# ── 中心库读 ────────────────────────────────────────────────────────────────────
+
+def _d1():
+    from .datastore.d1conn import HttpBackend
+    return HttpBackend()
+
+
+def q(db, sql: str, params=()) -> list[dict]:
+    cols, rows = db.read(sql, list(params))
+    return [dict(zip(cols, r)) for r in rows]
+
+
+def chunks(xs, n=90):
+    xs = list(xs)
+    for i in range(0, len(xs), n):
+        yield xs[i:i + n]
+
+
+def book_names(db, ws: str) -> list[str]:
+    """工作区的册名（``books/<册>.yaml``）。"""
+    return sorted(r["src_path"][6:-5] for r in q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path LIKE 'books/%'", [ws])
+                  if r["src_path"].endswith(".yaml"))
+
+
+def ledger_names(db, ws: str) -> set[str]:
+    return {r["src_path"][len("feedback/uid/"):-6] for r in
+            q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path LIKE 'feedback/uid/%'", [ws])}
+
+
+def ledger_u_sets(db, ws: str, vols) -> dict[str, set[int]]:
+    """各册身份账里发过的全部 u（含已作废的）；账读不到的册不进结果（不拦）。读法同推库闸 ``pending_u_gate``。"""
+    import json as _json
+    out: dict[str, set[int]] = {}
+    for vol in sorted({v for v in vols if v}):
+        allu: set[int] = set()
+        for r in q(db, "SELECT raw FROM events WHERE ws = ? AND src_path = ?", [ws, f"feedback/uid/{vol}.jsonl"]):
+            try:
+                d = _json.loads(r["raw"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger":
+                allu |= {int(x) for x in (d.get("map") or {}).values()}
+                allu |= {int(x["u"]) for x in d.get("lineage") or [] if isinstance(x, dict) and "u" in x}
+        if allu:
+            out[vol] = allu
+    return out
+
+
+def current_items(db, ws: str, ids) -> dict[str, dict]:
+    """条目现行版本：同 item_id 取 rev 最大、同 rev 取行号最大的一行。"""
+    out: dict[str, dict] = {}
+    for ch in chunks(sorted(ids)):
+        for r in q(db, f"SELECT item_id, ver, state, u, src_path, src_line, rev FROM pending_items WHERE ws = ? "
+                       f"AND item_id IN ({','.join('?' * len(ch))})", [ws, *ch]):
+            k = r["item_id"]
+            if k not in out or (r["rev"], r["src_line"]) > (out[k]["rev"], out[k]["src_line"]):
+                out[k] = r
+    return out
+
+
+def human_by_book_u(db, ws: str, us=None, names=None) -> dict[tuple, dict]:
+    """**公共函数**：读中心库人裁，每个（册, u）取最新一条 confirm（level=human，ts 最大）。键＝（册名, u）。
+
+    u 只在一册内唯一，**只按 u 联接会把别册同号的人裁配上**（GM3/GM4/SJ 都踩过，#1896）：各线统计、核对人裁一律调这个，不要自写联接。
+    ``us`` 给就只查这些 u（分批、走 u 索引）；缺省（None）取这个工作区全部带 u 的人裁，大库慎用、能给 us 就给。
+    册名取格号的册段，按 ``names``（工作区册名，缺省读库）归到册名，别名也认。
+    返回值每项含 id、u、ts、book、k（目标格号）、shape（人裁字）、v。"""
+    if names is None:
+        names = book_names(db, ws)
+    sel = ("SELECT id, u, ts, book, json_extract(raw, '$.target.key') AS k, json_extract(raw, '$.payload.shape') AS shape, "
+           "json_extract(raw, '$.payload.v') AS v FROM events WHERE ws = ? AND kind = 'confirm' AND level = 'human'")
+    if us is None:
+        batches = [(f"{sel} AND u IS NOT NULL", [ws])]
+    else:
+        batches = [(f"{sel} AND u IN ({','.join('?' * len(ch))})", [ws, *ch]) for ch in chunks(sorted(us))]
+    out: dict[tuple, dict] = {}
+    for sql, params in batches:
+        for r in q(db, sql, params):
+            pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
+            vol = (book_of_prefix(pre, names) if names else None) or pre
+            key = (vol, int(r["u"]))
+            if key not in out or (r["ts"] or "") >= (out[key]["ts"] or ""):
+                out[key] = r
+    return out
+
+
+human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
+
+
+# ── 读票、分流 ──────────────────────────────────────────────────────────────────
+
+WS_ALIAS = {"96mid1ogzk": "siku-zongmu"}       # 网站书 ID → 中心库工作区（不同名的）
+
+
+def ws_of(db, text_id: str) -> str:
+    if q(db, "SELECT ws FROM workspaces WHERE ws = ?", [text_id]):
+        return text_id
+    return WS_ALIAS.get(text_id, text_id)
+
+
+def event_votes(db, ws: str, batches: list[str]) -> list[dict]:
+    """``--from-batch``：已在库的人裁事件（confirm、level=human、带 u、有 shape）当作「已落事件的票」，只核 book-text 补落字。"""
+    rows = q(db, f"SELECT id, book, u, ts, json_extract(payload, '$.shape') AS shape, json_extract(payload, '$.by') AS by_, target FROM events WHERE ws = ? "
+                 f"AND kind = 'confirm' AND level = 'human' AND batch IN ({','.join('?' * len(batches))})", [ws, *batches])
+    out = []
+    for r in rows:
+        if r["u"] is None or not r["shape"]:
+            continue
+        by = str(r.get("by_") or "")
+        if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
+            continue
+        key = str((json.loads(r["target"]) if isinstance(r["target"], str) else r["target"] or {}).get("key") or "")
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"],
+                    "choice": "char", "_from_event": True, "_no_event": True,
+                    "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
+    return out
+
+
+def iso(ms) -> str:
+    return dt.datetime.fromtimestamp(int(ms) / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def latest_votes(rows: list[dict]) -> list[dict]:
+    last: dict[str, dict] = {}
+    for r in rows:
+        v = r.get("value") or {}
+        k = v.get("item")
+        if k and (k not in last or int(v.get("ts") or 0) >= int(last[k].get("ts") or 0)):
+            last[k] = v
+    return list(last.values())
+
+
+def vote_payload(v: dict) -> dict:
+    from .feedback.web_votes import payload_of
+    return payload_of(v.get("choice") or "char", v.get("char") or "", v.get("alt") or "", v.get("unk") or "") or {}
+
+
+def same_ruling(prior: dict, v: dict) -> bool:
+    """库里人裁与这张票裁的是同一回事：给字的比字（shape），不给字的比 v。"""
+    if v.get("choice") in NOCHAR_CHOICES:
+        return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
+    return prior.get("shape") == v.get("char")
+
+
+def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None,
+             ledger_u: dict[str, set[int]] | None = None) -> str | None:
+    """快道收不收这票：None＝收；否则是留给 collect 的理由。``ledger_u``（各册身份账发过的 u）给了就核 u 属于这一册
+    （u 只在册内唯一，票的册段与 u 对不上＝跨册串号，GM2 12-06 总结可提升②）；该册没读到账的不核。"""
+    if v.get("choice") not in FAST_CHOICES + NOCHAR_CHOICES:
+        return f"档 {v.get('choice')}（快道不收）"
+    if v.get("choice") in FAST_CHOICES and len(v.get("char") or "") != 1:
+        return "票上没有一个字"
+    if not is_member(str(v.get("voter") or "")) and str(v.get("voter") or "") not in OWNER_ANON:
+        return "匿名票（cv 不按 u 钉 anon 人裁）"
+    if not isinstance(v.get("u"), int):
+        return "票没带 u"
+    if not A_RE.match(str(v.get("a") or "")):
+        return "格号格式不对"
+    if vol is None:
+        return "册名对不上工作区的册"
+    if vol not in ledgers:
+        return "册没有身份账"
+    if ledger_u and vol in ledger_u and int(v["u"]) not in ledger_u[vol]:
+        return f"票的 u {v['u']} 不在册 {vol} 的身份账里（跨册串号？）"
+    if item is None:
+        return "库里没有这个条目"
+    if item.get("state") == "closed":           # 已撤下（格没了／换单关掉）；resolved 的照收：人裁高于 AI 等别的结案
+        return "条目已撤下（closed）"
+    if item.get("u") is not None and int(item["u"]) != int(v["u"]):
+        return f"票的 u {v['u']} 与条目 u {item['u']} 不一致"
+    if prior and (prior.get("ts") or "") >= iso(v["ts"]) and not same_ruling(prior, v):
+        return f"票早于已有人裁 {prior['id']}，让位"
+    return None
+
+
+# ── book-text（部分克隆） ─────────────────────────────────────────────────────────
+
+def bt_dir(text_id: str) -> str:
+    return f"Book/{text_id[-3]}/{text_id[-2]}/{text_id[-1]}/{text_id}/default"
+
+
+def _git(cwd, *args, check=True) -> str:
+    p = vcs.git(cwd, *args, check=False, harden=False)
+    if check and p.returncode:
+        raise RuntimeError(f"git {' '.join(args[:3])} 失败：{(p.stderr or p.stdout).strip()[-400:]}")
+    return p.stdout
+
+
+def partial_clone(dest: Path, url: str = "https://github.com/open-guji/book-text") -> Path:
+    """book-text 部分克隆：只要目录树，文件内容按需取。已有就只取最新 dev。"""
+    if not (dest / ".git").exists():
+        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", "--depth", "1", "--single-branch",
+                        "-b", "dev", url, str(dest)], check=True)
+        _git(dest, "sparse-checkout", "set", "--no-cone", "/scripts/")
+        _git(dest, "checkout", "-q", "dev")
+    _git(dest, "fetch", "-q", "--depth", "1", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+    _git(dest, "fetch", "-q", "--depth", "1", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    _git(dest, "checkout", "-q", "-B", "dev", "refs/remotes/origin/dev")
+    _git(dest, "reset", "-q", "--hard", "refs/remotes/origin/dev")
+    return dest
+
+
+def sparse_vols(wt: Path, text_id: str, read: list[str], write: list[str] = ()) -> None:
+    """稀疏检出：``read`` 的册只要 char.json（按 u 对格）；``write`` 的册要整册文件（改字、校验字跟改、升版）。"""
+    d = bt_dir(text_id)
+    top = d.rsplit("/", 1)[0]                   # 条目根的 manifest.json（default 是否 original 看它）、README 等
+    pats = ["/scripts/", f"/{top}/*.json", f"/{top}/*.md", f"/{d}/index.json", f"/{d}/*.md"] + [f"/{d}/{s}.char.json" for s in read]
+    pats += [f"/{d}/{s}.*" for s in write] + [f"/{d}/fig/{s}/" for s in write]
+    _git(wt, "sparse-checkout", "set", "--no-cone", *pats)
+
+
+def vol_stem(names: list[str], vol: str) -> str | None:
+    """book-text 文件名里这一册的前缀（史記 02、全唐文 001、朱楓林集 001…）：按数字认。"""
+    m = re.fullmatch(r"(?:vol|v)?0*(\d+)", vol)
+    n = int(m.group(1)) if m else None
+    for s in names:
+        if s == vol or (n is not None and s.isdigit() and int(s) == n):
+            return s
+    return None
+
+
+def u_index(char: dict) -> dict[int, dict]:
+    out = {}
+    for p in char.get("pages") or []:
+        for c in p.get("columns") or []:
+            for cell in c.get("cells") or []:
+                if isinstance(cell.get("u"), int):
+                    out[cell["u"]] = cell
+    return out
+
+
+# ── 写事件 ──────────────────────────────────────────────────────────────────────
+
+def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None) -> list[dict]:
+    """``source_revs``：{册: 页表 rev}，换过图源的册事件要带 ``anchor.source_rev``（RevGate；u 是现行切分上的，取现行 rev）。"""
+    rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v.get("char") or v.get("choice"), v["ts"]) for v in votes],
+                                                   ensure_ascii=False).encode()).hexdigest()[:16]
+    out = []
+    for i, v in enumerate(votes, 1):
+        page, col, slot, _ab = A_RE.match(v["a"]).groups()
+        p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or voter_by(v),
+             "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
+             "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
+             "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
+        if v.get("_overrides"):
+            p["overrides"] = v["_overrides"]
+        out.append({"actor": "user", "batch": batch, "id": f"evt_{batch}_{i:06d}", "kind": "confirm", "payload": p,
+                    "reviewer": reviewer, "seq": i, "source_format": "server",
+                    "target": {"anchor": {"u": int(v["u"]), **({"source_rev": (source_revs or {})[v["_vol"]]}
+                                                              if (source_revs or {}).get(v["_vol"]) is not None else {})},
+                               "book": v["_vol"], "col": int(col), "key": f"{v['_vol']}:{v['a']}",
+                               "page": int(page), "slot": int(slot), "step": "char_decide", "unit": "cell"},
+                    "ts": ts})
+    return out
+
+
+def skeleton(ws: str, ws_dir: Path, db) -> Path:
+    """只拉 ``books/`` 的骨架工作区（push --only 要的：workspace.yaml、册配置）。"""
+    from .datastore.workcopy import data_dir
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    (ws_dir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
+    (ws_dir / "workspace.yaml").write_text(q(db, "SELECT raw FROM workspaces WHERE ws = ?", [ws])[0]["raw"], encoding="utf-8")
+    data = data_dir(ws_dir)
+    data.mkdir(parents=True, exist_ok=True)
+    # 每趟重置状态：全局 rev＝库里此刻最新（push --only 的守卫只看这之后范围内有没有人改过；rev 0 会撞「整批导入」）
+    rev = q(db, "SELECT COALESCE(max(rev), 0) AS r FROM changes")[0]["r"]
+    (data / ".central-state.json").write_text(json.dumps({"ws": ws, "rev": int(rev), "base": {}}), encoding="utf-8")
+    have = {r["src_path"] for r in q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path IN "
+                                         "('config/codepoints.yaml', 'config/book_defaults.yaml')", [ws])}
+    _guji(["db", "pull", "--force", "-w", str(ws_dir), "--only", "books/", *sorted(have)])   # 骨架只读，--force：状态每趟重置     # 码位表（校验字跟改按归一比）
+    return data
+
+
+def _guji(args: list[str], env=None) -> str:
+    p = subprocess.run([*GUJI, *args], capture_output=True, text=True, env={**os.environ, **(env or {})})
+    if p.returncode:
+        raise RuntimeError(f"guji {' '.join(args[:3])} 失败：{(p.stderr or p.stdout).strip()[-800:]}")
+    return p.stdout
+
+
+# ── 主流程 ──────────────────────────────────────────────────────────────────────
+
+BOOK_TEXT_REPO = "open-guji/book-text"
+
+
+def one_x_allowed(allow_1x, vol: str) -> bool:
+    """``allow_1x``：True＝所有 1.x 册都落；册名集合＝只这些册（定时轮按书配，如殿本 01、02、03、05）。"""
+    if isinstance(allow_1x, (set, frozenset, list, tuple)):
+        return vol in set(allow_1x)
+    return bool(allow_1x)
+
+
+def _gh(args: list[str]) -> subprocess.CompletedProcess:
+    import shutil
+    gh = shutil.which("gh")
+    if not gh:
+        return subprocess.CompletedProcess(args, 127, "", "没有 gh")
+    return subprocess.run([gh, *args], capture_output=True, text=True)
+
+
+def open_1x_pr(vol: str) -> str | None:
+    """``swap/<册>-1x`` 上还开着的 PR（投 dev）：有就返回地址；确认没有返回空串；**查询失败返回 None**（调用方这册本轮跳过，
+    不能当成「没有」去删分支，GM2 12-06 审 #2004）。"""
+    owner = BOOK_TEXT_REPO.split("/")[0]
+    p = _gh(["api", f"repos/{BOOK_TEXT_REPO}/pulls?state=open&base=dev&head={owner}:swap/{vol}-1x", "--jq", "[.[].html_url]"])
+    if p.returncode:
+        return None
+    try:
+        urls = json.loads(p.stdout or "null")
+    except ValueError:
+        return None
+    if not isinstance(urls, list):
+        return None
+    return urls[0] if urls else ""
+
+
+def branch_1x_state(vol: str) -> str | None:
+    """``swap/<册>-1x`` 分支现状：``absent``（没有）｜``merged``（分支头就是某个已合 PR 的头，可安全删）｜
+    ``unsafe``（有不属于已合 PR 的提交，不能删也不能往上推）｜None（查询失败）。"""
+    owner = BOOK_TEXT_REPO.split("/")[0]
+    r = _gh(["api", f"repos/{BOOK_TEXT_REPO}/git/ref/heads/swap/{vol}-1x", "--jq", ".object.sha"])
+    if r.returncode:
+        return "absent" if "404" in (r.stderr or r.stdout) or "Not Found" in (r.stderr or r.stdout) else None
+    sha = r.stdout.strip()
+    if not sha:
+        return None
+    r = _gh(["api", f"repos/{BOOK_TEXT_REPO}/pulls?state=closed&base=dev&head={owner}:swap/{vol}-1x&per_page=100",
+             "--jq", "[.[] | select(.merged_at != null) | .head.sha]"])
+    if r.returncode:
+        return None
+    try:
+        heads = json.loads(r.stdout or "[]")
+    except ValueError:
+        return None
+    return "merged" if sha in heads else "unsafe"
+
+
+def drop_1x_branch(vol: str) -> bool:
+    """删掉已合 PR 留下的 ``swap/<册>-1x``（只在 ``branch_1x_state`` 确认是 merged 时删）。返回删没删成。"""
+    if branch_1x_state(vol) != "merged":
+        return False
+    return _gh(["api", "-X", "DELETE", f"repos/{BOOK_TEXT_REPO}/git/refs/heads/swap/{vol}-1x"]).returncode == 0
+
+
+def merge_1x_pr(url: str) -> tuple[bool, str]:
+    """草稿 PR 转正、squash 合进 dev、删分支。返回（成没成，原因）。"""
+    m = re.search(r"/pull/(\d+)", url or "")
+    if not m:
+        return False, f"认不出 PR 号：{url}"
+    n = m.group(1)
+    r = _gh(["pr", "ready", n, "-R", BOOK_TEXT_REPO])
+    if r.returncode:
+        return False, f"转正失败：{(r.stderr or r.stdout).strip()[-200:]}"
+    r = _gh(["api", "-X", "PUT", f"repos/{BOOK_TEXT_REPO}/pulls/{n}/merge", "-f", "merge_method=squash"])
+    if r.returncode:
+        return False, f"合并失败：{(r.stderr or r.stdout).strip()[-200:]}"
+    r = _gh(["api", f"repos/{BOOK_TEXT_REPO}/pulls/{n}", "--jq", ".head.ref"])
+    if r.returncode == 0 and r.stdout.strip().startswith("swap/"):
+        _gh(["api", "-X", "DELETE", f"repos/{BOOK_TEXT_REPO}/git/refs/heads/{r.stdout.strip()}"])
+    return True, ""
+
+
+def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
+        reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
+        ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
+        merge_1x: bool = False,
+        skip_vols: set[str] | None = None) -> dict:
+    from .feedback import web_inbox
+    T: dict[str, float] = {}
+    t0 = time.time()
+
+    def tick(k):
+        nonlocal t0
+        T[k] = round(time.time() - t0, 2)
+        t0 = time.time()
+
+    db = _d1()
+    ws = ws or ws_of(db, text_id)                # 中心库工作区：多数书＝书 ID；殿本是 siku-zongmu
+    if from_batches:
+        rows = votes = event_votes(db, ws, from_batches)
+    else:
+        rows, _ = web_inbox.fetch("cellreview", book=text_id)
+        votes = latest_votes(rows)
+    if items:
+        votes = [v for v in votes if v.get("item") in items]
+    tick("读票")
+    names = book_names(db, ws)
+    leds = ledger_names(db, ws)
+    for v in votes:
+        v["_vol"] = book_of_prefix(str(v.get("vol") or ""), names) if v.get("vol") else None
+        if v["_vol"] not in names:
+            v["_vol"] = None
+    if vols:
+        votes = [v for v in votes if v["_vol"] in vols]
+    if skip_vols:                                # 暂停的册（如全唐文 060 等解冻）：票原样留着，下次不跳了再落
+        votes = [v for v in votes if v["_vol"] not in skip_vols]
+    ws_dir = root / "ws" / ws
+    data = skeleton(ws, ws_dir, db)         # 只拉 books/ 与码位表（约 2 秒）：归一比字、推事件都要
+    from .charnorm import codepoints_of, load_norm
+    _norm: dict = {}
+
+    def same(vol, p_, q_):
+        if vol not in _norm:
+            try:
+                _norm[vol] = load_norm(None, codepoints_of(data, vol)).same
+            except BaseException:  # noqa: BLE001
+                _norm[vol] = lambda a_, b_: a_ == b_
+        return _norm[vol](p_, q_)
+    cur = current_items(db, ws, {v["item"] for v in votes if not v.get("_from_event")})
+    for v in votes:                              # 旧票没带 u：用它投的条目的 u（条目已按账补过 u；票与条目一一对应）
+        it = cur.get(v.get("item")) if not v.get("_from_event") else None
+        if not isinstance(v.get("u"), int) and it and it.get("u") is not None:
+            v["u"], v["_u_from_item"] = int(it["u"]), True
+    led_u = ledger_u_sets(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("u"), int)} & leds)
+    prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
+    tick("核库")
+    fast, slow, skipped = [], Counter(), Counter()
+    slow_rows = []
+    for v in votes:
+        if v.get("_from_event"):
+            pr = prior.get((v["_vol"], int(v["u"]))) if v["_vol"] else None
+            if v["_vol"] is None:
+                slow["册名对不上工作区的册"] += 1
+            elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"]:
+                slow["有更晚的别的人裁"] += 1
+            else:
+                fast.append(v)
+            continue
+        pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None
+        landed_ev = bool(pr and v.get("choice") in FAST_CHOICES + NOCHAR_CHOICES and same_ruling(pr, v)
+                         and (pr.get("ts") or "") >= iso(v["ts"]))
+        why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr, led_u)
+        if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
+            if why and not why.startswith("条目"):
+                skipped["已有同字人裁（已落）"] += 1
+                continue
+            v["_no_event"] = True
+            fast.append(v)
+            continue
+        if why:
+            slow[why.split("（")[0] if why.startswith("档") else why] += 1
+            slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why))
+            continue
+        if pr and not same_ruling(pr, v):
+            v["_overrides"] = pr["id"]
+        fast.append(v)
+    # book-text：按 u 找格
+    root.mkdir(parents=True, exist_ok=True)
+    wt = partial_clone(root / "book-text", book_text_url or "https://github.com/open-guji/book-text")
+    all_names = [n[:-len(".char.json")] for n in _git(wt, "ls-tree", "--name-only", "HEAD", bt_dir(text_id) + "/").split()
+                 if n.endswith(".char.json")]
+    all_names = [Path(n).name for n in all_names]
+    by_vol: dict[str, list[dict]] = {}
+    for v in fast:
+        by_vol.setdefault(v["_vol"], []).append(v)
+    stems = {vol: vol_stem(all_names, vol) for vol in by_vol}
+    sparse_vols(wt, text_id, [s for s in stems.values() if s])
+    idx = json.loads((wt / bt_dir(text_id) / "index.json").read_text(encoding="utf-8")) if (wt / bt_dir(text_id) / "index.json").exists() else {}
+    tick(f"取 book-text（{len(by_vol)} 册）")
+    plan: dict[str, list] = {}
+    ready: list[dict] = []
+    one_x_vols: set[str] = set()
+    for vol, vs in sorted(by_vol.items()):
+        s = stems[vol]
+        if not s:
+            for v in vs:
+                slow["book-text 没有这一册"] += 1
+            continue
+        tv = next((c.get("text_version") for c in idx.get("chapters", []) if str(c.get("file", "")).startswith(s)), None) \
+            or idx.get("text_version") or "0"
+        if str(tv).split(".")[0] not in ("0", ""):
+            if not one_x_allowed(allow_1x, vol):
+                slow[f"册已 {tv}（1.x 要人点头）"] += len(vs)
+                continue
+            pr = open_1x_pr(vol)
+            if pr is None:                           # 查不到就当不知道：这册本轮跳过，不删分支、不推
+                slow["查不到 1.x PR 状态（本轮跳过）"] += len(vs)
+                continue
+            if pr:                                   # 上一个 1.x PR 还没合：不往同一分支推新提交（12-05 殿本册01 卡死）
+                if apply and merge_1x:               # 转正了却没合成（合并失败）的：补合一次，下轮再落新票
+                    ok, why = merge_1x_pr(pr)
+                    slow[f"上个 1.x PR {'补合成功，下轮再落' if ok else '未合：' + why[:60]}（{pr}）"] += len(vs)
+                else:
+                    slow[f"上个 1.x PR 未合（{pr}）"] += len(vs)
+                continue
+            st = branch_1x_state(vol)
+            if st not in ("absent", "merged"):       # 分支上有不属于已合 PR 的提交，或查不到：不删、不推
+                slow[f"swap/{vol}-1x 分支{'查不到状态' if st is None else '有未合提交'}（本轮跳过）"] += len(vs)
+                continue
+            one_x_vols.add(vol)
+        char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
+        ui = u_index(char)
+        for v in vs:
+            cell = ui.get(int(v["u"]))
+            if cell is None:
+                slow["u 不在 book-text 现文本（等重放）"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), "u 不在 book-text 现文本"))
+                continue
+            if cell.get("fig") is not None and v.get("choice") != "figure":
+                slow["以图代字格"] += 1
+                continue
+            v["_bt_a"] = cell["a"]
+            ch = v.get("choice")
+            if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动
+                to = "□"
+                changed = cell.get("fig") is None and (cell.get("c") != "□" or any(cell.get(k) for k in ("lacuna", "guess", "guess_c", "zi")))
+                src = "图片格（land-web）"
+            elif ch in NOCHAR_CHOICES:           # 认不出／破损／确认无字：只写事件，文本等重放
+                to, changed, src = None, False, ""
+            else:
+                to, src = v["char"], "票（land-web）"
+                if v["char"] == "□":             # 人裁 □ 按阙文落（#1844）：文本已是阙文 □ 就不再改（免得每轮空升版）
+                    changed = cell.get("c") != "□" or not cell.get("lacuna")
+                else:
+                    changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
+            if v.get("_no_event") and not changed:
+                skipped["已有同字人裁（已落）"] += 1
+                continue
+            ready.append(v)
+            if changed:
+                plan.setdefault(vol, []).append((cell["a"], cell.get("c") or "", to, src))
+    tick("按 u 对格")
+    res = {"book": text_id, "votes": len(rows), "latest": len(votes), "fast": len(ready),
+           "events_new": sum(1 for v in ready if not v.get("_no_event")),
+           "change_text": sum(len(x) for x in plan.values()), "vols_changed": sorted(plan),
+           "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T}
+    out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
+                                        encoding="utf-8")
+    if not apply or not ready:
+        res["out"] = str(out)
+        (out / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+        return res
+    # 写事件
+    from . import dryguard
+    dryguard.guard("land-web 写人裁事件")
+    stamp = dt.datetime.now(dt.timezone.utc)
+    batch = f"H-web-{text_id}-lw-{stamp.strftime('%Y-%m-%d-%H%M%S')}"
+    new = [v for v in ready if not v.get("_no_event")]
+    if new:
+        from ._cv import RevGate
+        gate = RevGate(books_dir=data / "books")
+        evs = event_rows(new, batch, reviewer, stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                         {v["_vol"]: gate.rev(v["_vol"]) for v in new})
+        rel = f"feedback/events/{batch}.jsonl"
+        (data / rel).parent.mkdir(parents=True, exist_ok=True)
+        (data / rel).write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in evs), encoding="utf-8")
+        _guji(["db", "push", "-w", str(ws_dir), "--only", rel])
+        res["batch"] = batch
+        res["events"] = len(evs)
+        tick("写事件推库")
+    # 写 book-text：每册一个提交（与 collect 同一个 do_book）。有要改的字才检出整个条目目录：local_check 的格式校验、
+    # 整理本校验按整条目查，缺文件会误报（史記整条目约 200 MB，首次约 30 秒；克隆留着，之后只取变了的文件）
+    if plan:
+        _git(wt, "sparse-checkout", "set", "--no-cone", "/scripts/", f"/{bt_dir(text_id).rsplit('/', 1)[0]}/")
+    from .collect import apply_edits, reconcile_char_edits
+    from .formats.guji_char_cord import dumps
+    from .swap.booktext import do_book
+    landed = {}
+    for vol, edits in sorted(plan.items()):
+        s = stems[vol]
+        vdir = wt / bt_dir(text_id)
+        char = json.loads((vdir / f"{s}.char.json").read_text(encoding="utf-8"))
+        cef = vdir / f"{s}.char-edits.json"
+        ce_doc = json.loads(cef.read_text(encoding="utf-8")) if cef.exists() else None
+        ce_new, edits, _notes, ce_changed = reconcile_char_edits(ce_doc, edits, f"land-web {batch}")
+        if not edits:
+            continue
+        if ce_changed:
+            if ce_new is None:
+                cef.unlink()
+            else:
+                cef.write_text(json.dumps(ce_new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        new_char = apply_edits(char, edits)
+        exp = out / "export" / vol
+        exp.mkdir(parents=True, exist_ok=True)
+        new_char["version"] = char.get("version", new_char.get("version"))
+        (exp / f"{s}.char.json").write_text(dumps(new_char), encoding="utf-8", newline="\n")
+        (exp / f"{s}.cord.json").write_bytes((vdir / f"{s}.cord.json").read_bytes())
+        title = f"{vol}：网站人裁定字 {len(edits)} 格直接落文本（land-web，patch）"
+        one_x = vol in one_x_vols
+        if one_x:
+            drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：确认是已合 PR 的头才删，免得推送非快进被拒
+        r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else ""), push=True,
+                    pending={}, out_dir=out / "book-text", merge=False, title=title, store_lineage=False,
+                    detail=["人裁定字：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
+        landed[vol] = {"status": r.get("status"), "why": r.get("why"), "commit": r.get("commit"), "n": len(edits)}
+        if one_x and r.get("pr"):
+            landed[vol]["pr"] = r["pr"]
+            if merge_1x and r.get("status") == "pr-opened":     # 已过 local_check：按用户 12-05「落，按小版本升」投 dev 自合
+                ok, why = merge_1x_pr(r["pr"])
+                landed[vol]["status"] = "merged" if ok else "pr-opened"
+                if not ok:
+                    landed[vol]["why"] = why
+        tick(f"book-text {vol}")
+    res["book_text"] = landed
+    res["out"] = str(out)
+    (out / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    return res
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("land-web", help="网站待审票快道落定：会员改字票 → 只带 u 锚的人裁事件 → book-text（缺省干跑）")
+    p.add_argument("text_id", help="书 ID（如 988g3f0wsu；不叫 book：cv 入口见 book 参数就要求 -w）")
+    p.add_argument("--apply", action="store_true", help="真写：推人裁事件、推 book-text dev（缺省只干跑出计划）")
+    p.add_argument("--items", nargs="+", default=None, help="只落这些条目（pi_…）")
+    p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
+    p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
+                   help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
+    p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",
+                   help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）；"
+                        "后面跟册名就只落这些册，不跟＝所有 1.x 册。上一个 swap/<册>-1x PR 没合的册这轮跳过")
+    p.add_argument("--merge-1x", action="store_true",
+                   help="1.x 册开的 PR 过了 local_check 就转正、squash 合进 dev、删分支（用户 12-05「落，按小版本升」）")
+    p.add_argument("--skip-vols", nargs="+", default=None, help="这些册不落（暂停／冻结的册；票留着）")
+    p.add_argument("--ws", default=None, help="中心库工作区（缺省＝书 ID；殿本 96mid1ogzk 自动对 siku-zongmu）")
+    p.add_argument("--reviewer", default=os.environ.get("GUJI_REVIEWER", "sheldon"))
+    p.add_argument("--root", default=os.environ.get("GUJI_LAND_WEB_ROOT", str(Path.home() / "land-web")),
+                   help="book-text 部分克隆、骨架工作区、报告放哪")
+
+
+def cmd_land_web(a) -> int:
+    res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
+              reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches,
+              allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x,
+              skip_vols=set(a.skip_vols) if a.skip_vols else None)
+    show = {k: v for k, v in res.items() if k != "plan"}
+    print(json.dumps(show, ensure_ascii=False, indent=1))
+    for vol, xs in sorted((res.get("plan") or {}).items()):
+        print(f"  {vol}：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in xs[:12]) + ("…" if len(xs) > 12 else ""))
+    bad = [v for v in (res.get("book_text") or {}).values() if v.get("status") not in ("pushed", "committed", "merged")]
+    return 1 if bad else 0
+
+
+COMMANDS = {"land-web": (add_parser, cmd_land_web)}

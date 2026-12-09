@@ -25,6 +25,8 @@ import sys
 import time
 from pathlib import Path
 
+from ..util import vcs
+
 #: git 的说法：文件挡路（overwritten）、目录里的未跟踪文件会被删（removed）；checkout 和 merge（runner 自更新的 ff）各一套
 _HEADS = tuple(f"untracked working tree files would be {how} by {op}"
                for op in ("checkout", "merge") for how in ("overwritten", "removed"))
@@ -59,9 +61,7 @@ def conflict_paths(err: str) -> list[str]:
 
 
 def _git(repo: Path, *args: str, timeout: int = 600) -> subprocess.CompletedProcess:
-    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "GIT_TERMINAL_PROMPT": "0"}
-    return subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(repo), *args],
-                          capture_output=True, text=True, timeout=timeout, env=env)
+    return vcs.git(repo, *args, check=False, timeout=timeout)      # 加固（LC_ALL=C 等）就是 util.vcs 的缺省
 
 
 def _is_tracked(repo: Path, rel: str) -> bool:

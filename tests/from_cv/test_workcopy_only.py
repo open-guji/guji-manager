@@ -6,10 +6,9 @@ import pytest
 
 #: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
 EVENT_STUBS = True
-from pg_fixtures import DSN, _commit, _line, conn, repo  # noqa: F401  (fixtures)
+from pg_fixtures import _commit, _line, conn, repo  # noqa: F401  (fixtures)
 from test_datastore_pull import _Cache, _workspace
 
-pytestmark = pytest.mark.skipif(not DSN, reason="没有测试库")
 
 EV = "feedback/events/b.jsonl"
 BOOK = "books/vol03.yaml"
@@ -273,3 +272,53 @@ def test_push_only_retry_stops_when_range_changed_by_others(repo, conn, tmp_path
         workcopy_only.push_only(conn, a, ["feedback/events/"], actor="a")
     ids = {r["id"] for r in src.rows("events", "tws")}
     assert "evt_b_9" in ids and "evt_b_2" not in ids
+
+
+def test_pull_only_bootstraps_fresh_workspace(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """全新工作区（只有 workspace.yaml）直接 pull --only 单个文件，不用先整库拉（12-06）；之后整体 push 被拒（部分副本）。"""
+    from guji_manager.datastore.importer import import_commit
+    from guji_manager.datastore.sqlsource import SqlSource
+    from guji_manager.datastore.workcopy import data_dir, push, read_state
+    from guji_manager.datastore.workcopy_only import PARTIAL_ONLY, pull_only
+    files = _workspace(tmp_path)
+    import_commit(conn, repo, _commit(repo, files, "c1"))
+    cache = _Cache(tmp_path / "cache", {k[2:]: v for k, v in files.items()})
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-new"))
+    d = tmp_path / "fresh"
+    d.mkdir()
+    (d / "workspace.yaml").write_bytes(files["W/workspace.yaml"])
+    out = pull_only(SqlSource(conn), d, [EV], cache=cache)
+    data = data_dir(d)
+    assert out["written"] == 1 and (data / EV).is_file() and not (data / BOOK).exists()
+    assert read_state(data)["exclude"] == [PARTIAL_ONLY]
+    with pytest.raises(SystemExit, match="部分副本"):
+        push(conn, d, actor="x")
+
+
+def test_pull_only_corpus_fast_path_and_fallback(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """corpus 单个文件走 GET /v1/files（Worker 新接口）；接口报错（旧 Worker／413）回落原来的路。"""
+    from guji_manager.datastore.scope import sha256
+    from guji_manager.datastore import workcopy_only as wo
+    from guji_manager.datastore.workcopy import read_state, data_dir
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-f"))
+    d = tmp_path / "f"
+    d.mkdir()
+    (d / "workspace.yaml").write_text("id: tws\n")
+    txt = "一二三\n"
+    calls = []
+
+    class Src:
+        def _call(self, method, path, query=None, **kw):
+            calls.append((method, path, query))
+            return {"text": txt, "sha256": sha256(txt.encode()), "bytes": 10, "rev": 7}
+
+    out = wo.pull_only(Src(), d, ["corpus/x/a.txt"])
+    assert out["via"] == "GET /v1/files" and (data_dir(d) / "corpus/x/a.txt").read_text() == txt
+    assert read_state(data_dir(d))["only_revs"] == {"corpus/x/a.txt": 7}
+    assert calls == [("GET", "/v1/files", {"ws": "tws", "src_path": "corpus/x/a.txt"})]
+
+    class Old:
+        def _call(self, *a, **k):
+            raise RuntimeError("404")
+    assert wo._fast_corpus(Old(), "tws", ["corpus/x/a.txt"], {}) is None
+    assert wo._fast_corpus(Src(), "tws", ["corpus/x/"], {}) is None       # 目录不走快路

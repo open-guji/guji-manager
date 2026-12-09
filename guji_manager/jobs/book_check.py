@@ -25,18 +25,37 @@ import sys
 
 
 def resolve_name(book: str, books: list[tuple[str, list[str]]]) -> tuple[str | None, str]:
-    """book 在 books（[(现名, 旧名们)]）里对应哪一册。返回 (现名或 None, 说明)。"""
+    """book 在 books（[(现名, 旧名们)]）里对应哪一册。返回 (现名或 None, 说明)。
+
+    认法只有一份，在 cv ``core.volume_alias.resolve_volume``（v0.10.35，cv #2700）：就是现名 → aliases 里的旧名 →
+    纯数字且与唯一一个纯数字现名数值相等；manager 不再自己猜（以前这里和 u_migrate 各写一份，12-06 脉经 02/2 事故）。"""
+    from .. import _cv
     names = [n for n, _ in books]
+    try:
+        name, how = _cv.resolve_volume(book, books)
+    except (AttributeError, ImportError):          # cv <0.10.35 没有 resolve_volume：同口径的兜底
+        # 删的条件不是「manager 声明的 cv 下限到 0.10.35」（12-06 已到）：执行机按单子 checkout 任意 cv 提交
+        # （jobs/runner checkout／verify_cv，jobs/book_code_pin 还有钉 0.7.x 的册），各 workflow 也各钉 CV_TAG。
+        # 要等任务库里还在用的单子钉的 cv、各 workflow 的 CV_TAG 都 ≥0.10.35 了才能删。
+        name, how = _resolve_old(book, books)
+    if name is not None:
+        if how == "alias":
+            return name, f"册 {book} 已改名为 {name}（册 yaml aliases），按新名交"
+        if how == "number":
+            return name, f"册 {book} 按数值即 {name}，按 {name} 交"
+        return name, ""
+    return None, "册 %s 在中心库这部书里没有；%s" % (book, _hint(book, names))
+
+
+def _resolve_old(book: str, books) -> tuple[str | None, str]:
+    names = [str(n) for n, _ in books]
     if book in names:
-        return book, ""
+        return book, "exact"
     for n, al in books:
         if book in (al or []):
-            return n, f"册 {book} 已改名为 {n}（册 yaml aliases），按新名交"
-    if book.isdigit():
-        same = [n for n in names if n.isdigit() and int(n) == int(book)]
-        if len(same) == 1:
-            return same[0], f"册 {book} 按数值即 {same[0]}，按 {same[0]} 交"
-    return None, "册 %s 在中心库这部书里没有；%s" % (book, _hint(book, names))
+            return str(n), "alias"
+    same = [n for n in names if book.isdigit() and n.isdigit() and int(n) == int(book)]
+    return (same[0], "number") if len(same) == 1 else (None, "")
 
 
 def _hint(book: str, names: list[str]) -> str:

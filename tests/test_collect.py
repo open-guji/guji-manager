@@ -109,7 +109,7 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
     store.put("ry", "v1", "辰", "巳", char="月", conf="high", why="", model="m", cell="001:1:1:3")     # 不在组内
     store.put("ry", "v1", "午", "未", char="曰", conf="high", why="", model="m", cell="001:1:1:8")     # 已放行
     log = RulingLog(tmp_path / "fb")
-    for i, (cell, ref) in enumerate([("001:1:1:4", "日"), ("001:1:1:5", "日"), ("001:1:1:6a", "日")]):
+    for i, (cell, ref) in enumerate([("001:1:1:4", "日"), ("001:1:1:5", "日"), ("001:1:1:6a", "日"), ("001:1:1:9", "日"), ("001:1:1:10", "日")]):
         pay = {"source": "llm", "group": "O", "prompt_ver": "vis-o1", "char": "曰", "conf": "high", "admit_ok": True,
                "cell": cell, "ref": ref, "ctx": {"left": "", "right": "", "hash": f"h{i}"}}
         log.append([make_event("vis-b", i + 1, "ctx_ruling", EventTarget(step="seed_admit", unit="cell", key=cell, book="001"),
@@ -120,14 +120,17 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
     cells = [{"id": "001:1:1:1", "char": "日", **ask("甲乙", "丙丁")}, {"id": "001:1:1:2", "char": "日", **ask("子丑", "寅卯")},
              {"id": "001:1:1:3", "char": "日", **ask("辰", "巳")}, {"id": "001:1:1:4", "char": "日"},
              {"id": "001:1:1:5", "char": "日"}, {"id": "001:1:1:6a", "char": "日"},
-             {"id": "001:1:1:8", "char": "曰", "admit": True, **ask("午", "未")}]
+             {"id": "001:1:1:8", "char": "曰", "admit": True, **ask("午", "未")},
+             {"id": "001:1:1:9", "char": "曰", "admit": True},       # 包里已放行、AI 看图字相同：book-text 可能还是放行前的字，要落
+             {"id": "001:1:1:10", "char": "日", "admit": True}]     # 已放行但 AI 字不同：不动
     (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": cells}]}}), encoding="utf-8")
     (root / "001" / "align_ref").mkdir(parents=True)
     (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
-        {"id": "001:1:1:4", "align_char": "日"}, {"id": "001:1:1:5", "align_char": "曰"}, {"id": "001:1:1:6a", "align_char": "日"}]}}),
+        {"id": "001:1:1:4", "align_char": "日"}, {"id": "001:1:1:5", "align_char": "曰"}, {"id": "001:1:1:6a", "align_char": "日"},
+        {"id": "001:1:1:9", "align_char": "日"}, {"id": "001:1:1:10", "align_char": "日"}]}}),
         encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
-    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1")}
+    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1"), "1:1:9": ("曰", "AI看图/vis-o1")}
     joined = "\n".join(notes)
     assert "把握 mid" in joined and "不在组" in joined and "对位字" in joined and "半格" in joined
 
@@ -339,11 +342,11 @@ def test_write_unconsumed_tsv(tmp_path):
 
 def test_sweep_unconsumed_routes_only_web_batches(monkeypatch, tmp_path):
     import types
-    from guji_manager import cli_db
+    from guji_manager.feedback import unconsumed
     calls = []
     reps = [{("H-web-vol20-r1", "gold_add"): 3, ("ZM-x", "gold_add"): 5, ("H-web-vol13-r1", "glyphdb_admit"): 2},
             {("ZM-x", "gold_add"): 5, ("H-web-vol13-r1", "glyphdb_admit"): 2}]
-    monkeypatch.setattr(cli_db, "unconsumed_report", lambda ws: reps.pop(0))
+    monkeypatch.setattr(unconsumed, "unconsumed_report", lambda ws: reps.pop(0))
     monkeypatch.setattr(C, "_run", lambda cmd, env, tries=1: calls.append([str(c) for c in cmd]) and 0)
     a = types.SimpleNamespace(dry_run=False, no_push=False)
     out = C.sweep_unconsumed(tmp_path, a)
@@ -389,12 +392,13 @@ def test_verify_book_checks_site_pending_not_sheet(monkeypatch, tmp_path):
 def test_box_problem_holds_alt_cut_columns(tmp_path, monkeypatch):
     """备选切法列（包里同号格不是 book-text 的那一格）一律不自动落；其余列照旧交给格框检查（GM4 11-30，脉经 1 册 p11 第 12 列）。"""
     import json
-    from guji_manager import collect as C, cli_cellvotes as CV
+    from guji_manager import collect as C
+    from guji_manager.feedback import web_votes as WV
     d = tmp_path / "b1" / "align_ref"
     d.mkdir(parents=True)
     (d / "p0011.json").write_text(json.dumps({"align_ref": {"alt_cols": [12]}}), encoding="utf-8")
-    monkeypatch.setattr(CV, "_box_checker", lambda book, cord, tol: (lambda a: None))
-    monkeypatch.setattr(CV, "_MAIN_ROOT", [None])
+    monkeypatch.setattr(WV, "box_checker", lambda book, cord, tol: (lambda a: None))
+    monkeypatch.setattr(WV, "MAIN_ROOT", [None])
     monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
     box = C._box_problem_fn("b1", str(tmp_path), tmp_path / "x.cord.json")
     assert "备选切法列" in box("11:12:2")
@@ -590,6 +594,34 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     assert C.load_cursor(ws, "b1")["seq"] == 9
 
 
+def test_max_books_defers_rest_to_cursor(tmp_path, monkeypatch):
+    """--max-books（GM2 12-05）：一趟最多收 N 册，余下的记游标 pending＋fresh，seq 不前移；下趟先收欠的、从头做，票不丢。"""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rows = [{"seq": 5, "vol": "01"}, {"seq": 6, "vol": "02"}, {"seq": 7, "vol": "03"}]
+    calls = _stub_collect(monkeypatch, tmp_path, rows, {})
+    C.save_cursor(ws, "b1", 4, [])
+    assert C.cmd_collect(_args(tmp_path, max_books=2)) == 0             # 推到下趟不算失败
+    assert len(calls["books"]) == 2
+    deferred = sorted({"vol01", "vol02", "vol03"} - set(calls["books"]))
+    cur = C.load_cursor(ws, "b1")
+    assert cur["seq"] == 4 and cur["held"] == 7 and cur["pending"] == deferred and cur["fresh"] == deferred
+    # 下趟：没新票、只有推过来的册 → 收它，且从头做（还没开做过）；全收完游标推到 7
+    calls["books"].clear()
+    assert C.cmd_collect(_args(tmp_path, max_books=2)) == 0
+    assert calls["books"] == deferred and calls["fresh"] >= set(deferred)
+    cur = C.load_cursor(ws, "b1")
+    assert cur["seq"] == 7 and cur["pending"] == [] and "fresh" not in cur
+    # 欠收的先收：vol01 欠（接着做，不 fresh）＋ vol02、vol03 新票，max 1 → 只收 vol01
+    C.save_cursor(ws, "b1", 7, ["vol01"], held=7)
+    rows += [{"seq": 8, "vol": "02"}, {"seq": 9, "vol": "03"}]
+    calls["books"].clear()
+    assert C.cmd_collect(_args(tmp_path, max_books=1)) == 0
+    assert calls["books"] == ["vol01"]
+    cur = C.load_cursor(ws, "b1")
+    assert cur["seq"] == 7 and cur["held"] == 9 and cur["pending"] == ["vol02", "vol03"] and cur["fresh"] == ["vol02", "vol03"]
+
+
 @pytest.mark.parametrize("pending", [[], ["vol02"]])
 def test_new_votes_only_fetch_fail_keeps_cursor(tmp_path, monkeypatch, pending):
     """读收件箱失败（中心库 500 重试用完 → SystemExit）：游标 seq、pending 都不动（GM4／CV0 12-02）。"""
@@ -622,7 +654,7 @@ def test_release_tier_and_carve():
     pairs = C.context_pairs()
     grp = {"兩": {"雨"}, "雨": {"兩"}}
     assert C.release_tier("曰", "日", "", pairs, groups=grp) == "A"
-    assert C.release_tier("千", "干", "", pairs, groups=grp) == "A"       # 12-03：千干天然分不开，按文意
+    assert C.release_tier("千", "干", "", pairs, groups=grp) != "A"       # 12-05 Book 定：千干走 G 档（不再 A）
     assert C.release_tier("兩", "雨", "雨", pairs, groups=grp) == "G"       # 12-03：同一形近字组按文意放
     assert C.release_tier("兩", "兩", "雨", pairs, groups=grp) == "B"
     assert C.release_tier("由", "山", "岀", pairs, groups=grp) == "C"       # 组外不放

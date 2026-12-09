@@ -18,6 +18,9 @@ R2 正式桶的布局（全部经 guji-data Worker，按名字只增不改）::
 
 页图编码（`ENCODING`）：源图 `convert("RGB")` 后 Pillow 缺省参数存 PNG。殿本 vol11–20 线上产物用的原图
 （产物包 `_raw_index.json` 记的 sha）就是这样从 IA `_tif.zip` 转出来的，逐字节相同（2026-10-23 逐册核过）。
+2026-12-07 起新册缺省 `ENCODING_FAST`（`pillow-rgb-png/2`，compress_level=1：像素相同、编码快 3–4 倍、体积 +0.6–4%）；
+`encoding` 只是页表里的记录，没有读者按它分支（页图一律 sha 当不透明 id、按 PNG 解码）。已有页表的册重登记沿用其 encoding，
+带 `--expect` 逐页对老产物 sha 的只能用 /1。选择规则见 `cli_source._png_level`。
 已在 git 里的老册（vol01–10）不重编码，原样登记（`register_local`），产物不过期。
 
 令牌：取（`pull`、`show`、`list`）读令牌就够；写正式桶（源件、页图、页表、指针）要正式令牌。
@@ -33,8 +36,13 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from ..volkey import r2_key
+from ..util.hashing import sha256_bytes
+
 SCHEMA = "guji-pages/1"
 ENCODING = "pillow-rgb-png/1"            # 页图编码口径：Image.convert("RGB").save(PNG)，Pillow 缺省参数
+ENCODING_FAST = "pillow-rgb-png/2"       # 同上但 compress_level=1：像素相同、字节（sha）不同；扫描照片类页体积 +0.6–4%、编码快 3–4 倍（GM1 12-07 用康熙字典殿本真页测）
+FAST_LEVEL = 1
 ROOT = "source"
 SEQ_RE = re.compile(r"^\d{4}[a-z]?$")
 BOOK_ID_RE = re.compile(r"^[0-9a-z]{6,16}$")
@@ -73,20 +81,8 @@ def pointer_key(ws: str, book: str) -> str:
     return f"{ROOT}/by-ws/{ws}/{book}.json"
 
 
-def norm_vol(vol, width: int | None = None) -> str:
-    """R2 册号。`11`、`vol11`、11 → `11`；`3`、`vol3` → `03`。
-
-    册号位数按全书册数定（2026-11-02，`core/volume_id.py`）：给了 `width` 就补到这个位数；
-    没给时，纯数字串已经补过零的（`001`、`01`）原样保留，别的补到 2 位。全唐文 248 册用 `001`–`248`。"""
-    s = str(vol)
-    m = re.search(r"(\d+)$", s)
-    if not m:
-        raise ValueError(f"认不出册号：{vol!r}")
-    if width:
-        return f"{int(m.group(1)):0{max(2, int(width))}d}"
-    if re.fullmatch(r"\d{2,3}", s):
-        return s
-    return f"{int(m.group(1)):02d}"
+#: R2 册号（`11`、`vol3`→`03`，按全书位数补零）；实现与另几种册号口径的区别见 `guji_manager/volkey.py`。
+norm_vol = r2_key
 
 
 def leaf_seq(leaf: int, part: str = "") -> str:
@@ -126,10 +122,14 @@ def _exists(src, key: str) -> bool:
 
 # ─── 页图编码与处理 ───────────────────────────────────────────────────────
 
-def encode_page(im) -> bytes:
-    """页图编码（见模块头 ENCODING）。确定性：同一张源图、同一 Pillow 主版本，字节相同。"""
+def encode_page(im, level: int | None = None) -> bytes:
+    """页图编码（见模块头 ENCODING）。确定性：同一张源图、同一 Pillow 主版本，字节相同。
+    `level`：PNG compress_level，None＝Pillow 缺省（ENCODING）；`FAST_LEVEL`＝ENCODING_FAST。"""
     buf = io.BytesIO()
-    im.convert("RGB").save(buf, "PNG")
+    if level is None:
+        im.convert("RGB").save(buf, "PNG")
+    else:
+        im.convert("RGB").save(buf, "PNG", compress_level=level)
     return buf.getvalue()
 
 
@@ -153,8 +153,7 @@ def apply_ops(im, ops: list[dict]):
     return im
 
 
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+sha256 = sha256_bytes   # 原名留着（cos_tier 按这个名字 import）
 
 
 def png_size(data: bytes) -> tuple[int, int]:
@@ -519,35 +518,53 @@ def _leaf_no(name: str, fallback: int) -> int:
 
 # ─── 生成页图 ─────────────────────────────────────────────────────────────
 
+def _encode_task(task: tuple) -> tuple[str, bytes]:
+    """一页：读 zip 里的叶、做 ops、编码。顶层函数，给进程池用；字节与串行完全一样。"""
+    import zipfile
+    from PIL import Image
+    zip_path, name, ops, level = task
+    with zipfile.ZipFile(zip_path) as z:
+        im = Image.open(io.BytesIO(z.read(name)))
+        im.load()
+    data = encode_page(apply_ops(im, ops), level)
+    return sha256(data), data
+
+
 def build_from_zip(zip_path: Path, source_key: str = "s1", splits: dict[int, list[dict]] | None = None,
-                   leaf_ops: dict[int, list[dict]] | None = None, skip: set[int] | None = None) -> tuple[list[dict], dict[str, bytes]]:
+                   leaf_ops: dict[int, list[dict]] | None = None, skip: set[int] | None = None,
+                   workers: int | None = None, level: int | None = None) -> tuple[list[dict], dict[str, bytes]]:
     """源件 zip → 页表的 `pages` 与 `{sha: 页图字节}`。
 
     `splits`：`{叶号: [{"part": "a", "crop": [x,y,w,h]}, …]}` 合扫叶拆成几页（按列出的顺序）；
     `leaf_ops`：`{叶号: [处理…]}` 整叶旋转等；`skip`：不出页的叶（如重复扫描）。
-    cv 页号从 1 起连续编。"""
-    import zipfile
-    from PIL import Image
+    cv 页号从 1 起连续编。
+    `workers`：编码进程数（缺省按 CPU，最多 8；页少或 1 则串行）。编码是整个流程最耗时的一步（PNG 压缩），
+    各页互不相干，进程池并行不改字节、不改页序，sha 与串行逐位相同。`level`：见 `encode_page`（登记页表时 encoding 要跟着写）。"""
     splits, leaf_ops, skip = splits or {}, leaf_ops or {}, skip or set()
+    plan: list[tuple[int, str, str, list[dict]]] = []     # (叶号, 叶名, part, ops)
+    for i, name in enumerate(zip_leaves(zip_path), 1):
+        leaf = _leaf_no(name, i)
+        if leaf in skip:
+            continue
+        base_ops = list(leaf_ops.get(leaf, []))
+        for p in splits.get(leaf) or [{"part": ""}]:
+            plan.append((leaf, name, p.get("part", ""), base_ops + ([{"crop": p["crop"]}] if p.get("crop") else [])))
+    import os
+    n = workers if workers else min(os.cpu_count() or 1, 8)
+    tasks = [(str(zip_path), name, ops, level) for _, name, _, ops in plan]
+    if n <= 1 or len(tasks) < 8:
+        done = [_encode_task(t) for t in tasks]
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(n) as ex:
+            done = list(ex.map(_encode_task, tasks, chunksize=max(1, len(tasks) // (n * 4))))
     pages: list[dict] = []
     blobs: dict[str, bytes] = {}
-    with zipfile.ZipFile(zip_path) as z:
-        for i, name in enumerate(zip_leaves(zip_path), 1):
-            leaf = _leaf_no(name, i)
-            if leaf in skip:
-                continue
-            im = Image.open(io.BytesIO(z.read(name)))
-            im.load()
-            base_ops = list(leaf_ops.get(leaf, []))
-            parts = splits.get(leaf) or [{"part": ""}]
-            for p in parts:
-                ops = base_ops + ([{"crop": p["crop"]}] if p.get("crop") else [])
-                data = encode_page(apply_ops(im, ops))
-                s = sha256(data)
-                blobs[s] = data
-                w, h = png_size(data)
-                pages.append({"seq": leaf_seq(leaf, p.get("part", "")), "page": len(pages) + 1, "sha256": s,
-                              "bytes": len(data), "w": w, "h": h, "src": f"{source_key}:{name}", "ops": ops})
+    for (leaf, name, part, ops), (s, data) in zip(plan, done):
+        blobs[s] = data
+        w, h = png_size(data)
+        pages.append({"seq": leaf_seq(leaf, part), "page": len(pages) + 1, "sha256": s,
+                      "bytes": len(data), "w": w, "h": h, "src": f"{source_key}:{name}", "ops": ops})
     return pages, blobs
 
 

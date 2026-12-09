@@ -32,7 +32,7 @@ TRANSITIONS = {
 ACTIVE = ("planned", "submitted", "ran", "gated", "promoted", "landed")
 UNIQUE_STATES = ACTIVE
 
-_q = lambda xs: ", ".join(f"'{x}'" for x in xs)   # noqa: E731
+_q = lambda xs: ", ".join(f"'{x}'" for x in xs)
 
 #: 建表语句（CV0 12-03 审查要点）。**本模块不自动建表**：建表是中心库生产 schema 变更，用户点头后由 CV0 执行
 #: （``python -m guji_manager.recompute.ledger --ddl`` 打印）。表不在时读写都会报错，status 报 unknown，调用方按不排除退化。
@@ -204,6 +204,13 @@ def busy(ws: str, vol: str, *, conn=None) -> dict | None:
     r = _rows(c, f'SELECT * FROM {RUNS} WHERE "ws" = %s AND "vol" = %s AND "state" IN ({ph}) '
                  f'ORDER BY "created_at" DESC LIMIT 1', (ws, vol, *ACTIVE))
     return r[0] if r else None
+
+
+def runs_in(ws: str, states: tuple[str, ...], *, conn=None) -> list[dict]:
+    """本工作区处在 ``states`` 里的各行（B 级跟单用：submitted 的单去任务库看结果）。"""
+    c = ensure(conn)
+    ph = ", ".join(["%s"] * len(states))
+    return _rows(c, f'SELECT * FROM {RUNS} WHERE "ws" = %s AND "state" IN ({ph}) ORDER BY "created_at"', (ws, *states))
 
 
 # ─── 游标（每工作区一个，CV0 12-03 三） ─────────────────────────────

@@ -11,7 +11,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from .products_io import decide_dir, layer_strict
+from .products_io import decide_page_dir, layer_strict
 
 DEFAULT_ALT_ID = "a1"
 
@@ -84,7 +84,7 @@ def pick_columns(ci: dict, alt_cols=(), want=()) -> list[dict]:
 def page_alt_cols(root: Path | str, page: int) -> AltCols:
     """`root`（一册的产物目录，含 char_decide/ 或 seed_admit/、align_ref/）里这一页改用备选切法的列（带 `ids`＝各列用哪一份）；读不到为空。"""
     root = Path(root)
-    for f, admit in ((decide_dir(root) / f"p{page:04d}.json", True), (root / "align_ref" / f"p{page:04d}.json", False)):
+    for f, admit in ((decide_page_dir(root, None, f"p{page:04d}") / f"p{page:04d}.json", True), (root / "align_ref" / f"p{page:04d}.json", False)):
         try:
             raw = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):

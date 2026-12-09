@@ -201,11 +201,6 @@ def pick_per_char(picked: list[dict], per_char: int, *, emb_of=None, dup_sim: fl
     return out, st
 
 
-def write_store(src_store: Path, picked: list[dict], out_store: Path, *, src_ws: str, edition: str) -> dict:
-    """把选中的刻例写成一个字形库真源（未规范化；``build`` 再装库、导出一遍）。单来源的老接口。"""
-    return write_store_multi([(Path(src_store), picked, src_ws)], out_store, edition=edition)
-
-
 def write_store_multi(parts: list[tuple[Path, list[dict], str]], out_store: Path, *, edition: str) -> dict:
     """多来源：``parts`` 是 [(来源字形库真源, 选中的刻例, 来源工作区名)]，实例 id 加 ``<来源>:``、来源 id 加 ``<来源>.``。
     选中项可带 ``auto``（回库例，标签保留 auto）、``suspect``（标记原因，写进入库证据）。"""
@@ -415,7 +410,8 @@ def build(src_ws_dir, name: str, *, min_batches: int = 2, per_char: int = 3, act
     dbp = tmp / "check.sqlite"
     rebuild_from_store(tmp / "raw", dbp)                       # 装得进去才算数
     import sqlite3
-    with sqlite3.connect(dbp) as c:
+    from contextlib import closing
+    with closing(sqlite3.connect(dbp)) as c:
         n_db = c.execute("SELECT COUNT(*) FROM exemplars").fetchone()[0]
     if n_db != info["instances"]:
         raise SystemExit(f"出 {name}：选了 {info['instances']} 张，装库后只剩 {n_db} 张（来源行或图缺了），不出")

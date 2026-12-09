@@ -30,6 +30,7 @@ _OP_ID = re.compile(r"\bop_[a-z0-9-]+_[0-9a-f]{10}(?:_\d+)?\b")
 
 
 def vol_key(v) -> str:
+    # 书文本仓文件名的定宽三位（`001.char.json`），不是比较键；几种册号口径见 `guji_manager/volkey.py`。
     m = re.search(r"(\d+)$", str(v))
     return f"{int(m.group(1)):03d}" if m else str(v)
 

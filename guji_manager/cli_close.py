@@ -19,6 +19,16 @@ def cmd_close_check(args) -> None:
     from .ops import close_check as CC
     eng = cli_v2._engine(args.book, args.pipeline, quiet=True)
     pages = eng.book.resolve_pages(args.pages)
+    if not pages and not args.pages:
+        # 本机没有书影原图缓存时 resolve_pages 给空表，体检会显示「0 页」、全部项空过（GM4 12-06 踩坑）。
+        # 退回按已取来的产物包（products/<册>/glyph_match/pNNNN.json）列页。
+        import re as _re
+        gm = (workspace_root() or Path.cwd()) / "products" / eng.book.id / "glyph_match"
+        pages = sorted(int(m.group(1)) for p in (gm.glob("p*.json") if gm.is_dir() else ())
+                       if (m := _re.fullmatch(r"p0*(\d+)\.json", p.name)))
+    if not pages:
+        sys.exit(f"{args.book}：没有可体检的页（书影缓存与 products/{args.book}/glyph_match 都没有）。"
+                 "先 guji products pack fetch，或用 --pages 指定页")
     res = CC.run(eng, workspace_root() or Path.cwd(), pages,
                  export_dir=Path(args.export_dir) if args.export_dir else None,
                  chapter=args.chapter, notes=Path(args.notes) if args.notes else None,

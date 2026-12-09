@@ -15,7 +15,7 @@ from guji_manager.opinions import ingest as I
 BOOK, REV = "sitebk01", "004-r3"
 
 
-def vote(a, choice, char="", voter="v1", ts=1, rev=REV, **kw):
+def vote(a, choice, char="", voter="00000000-0000-7000-8000-000000000001", ts=1, rev=REV, **kw):
     return {"v": 1, "book": BOOK, "vol": "004", "a": a, "rev": rev, "choice": choice,
             **({"char": char} if char else {}), "note": "", "voter": voter, "ts": ts, **kw}
 
@@ -121,7 +121,7 @@ def test_draft_from_inbox(tmp_path, monkeypatch):
     P.reconcile(st, [{"cell": "1:1:1", "why": ["R02"]}, {"cell": "1:1:2", "why": ["R02"]}], src="pipeline")
     st.save()
     ids = {r["cell"]: r["id"] for r in st.items.values()}
-    iv = lambda cell, ch, voter="v1", ts=1: vote(cell, "char", ch, voter=voter, ts=ts, item=ids[cell], ver=1)   # noqa: E731
+    iv = lambda cell, ch, voter="00000000-0000-7000-8000-000000000001", ts=1: vote(cell, "char", ch, voter=voter, ts=ts, item=ids[cell], ver=1)   # noqa: E731
     keyed = [(f"cr:i:{BOOK}:{ids['1:1:1']}:v1", iv("1:1:1", "甲", ts=5)),
              (f"cr:i:{BOOK}:{ids['1:1:2']}:v1", iv("1:1:2", "乙", ts=3)),
              (f"cr:{REV}:{BOOK}:1:1:3:v9", vote("1:1:3", "char", "旧", voter="v9"))]            # 旧键票：不读

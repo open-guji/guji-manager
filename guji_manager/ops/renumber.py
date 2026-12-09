@@ -241,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
                                  ensure_ascii=False), encoding="utf-8")
         apply(plan)
         print(f"已改；回滚清单 {mf}", file=sys.stderr)
+        print("提示：book-text 要先 git add -A 并 commit（让 git 认成改名），再跑 local_check；"
+              "没提交时旧名已删、新名未跟踪，锚点漂移检查会误报。", file=sys.stderr)
     return 0
 
 

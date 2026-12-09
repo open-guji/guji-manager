@@ -9,13 +9,14 @@ sha256 的来源，按优先级：`--sha256` 显式给的 > Release 资产自带
 `sha256:…`）。两者都没有就拒绝解包（`--no-verify` 才放行），免得解出一个没核过的包。"""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import tarfile
 import urllib.request
 from pathlib import Path
 from typing import Callable
+
+from ..util.hashing import sha256_file
 
 DEFAULT_REPO = "open-guji/open-guji-dataset"
 API = "https://api.github.com"
@@ -66,12 +67,7 @@ def _download(url: str, dest: Path) -> None:
             f.write(chunk)
 
 
-def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+sha256_of = sha256_file
 
 
 def pick_asset(release: dict, name: str | None = None) -> dict:

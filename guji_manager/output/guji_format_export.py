@@ -29,7 +29,7 @@ sha 对得上才用，再取 R2 页图 `blob.open-guji.com`；`--no-fetch` 不�
 定，照出，说明写「图形符号」）。
 """
 from __future__ import annotations
-from ..products_io import decide_pages
+from ..products_io import decide_pages, mixed_dirs
 
 import argparse
 import json
@@ -49,6 +49,10 @@ def _pages(spec: str | None, products: Path | None, book: str) -> list[int]:
     if not spec:
         if products is None:
             raise SystemExit("不给 --products 时要给 --pages")
+        mx = mixed_dirs(products, book)
+        if mx:
+            print(f"   ⚠ {book}：char_decide/ 与 seed_admit/ 并存（迁移做了一半：老册没 migrate-name 就局部重跑）——"
+                  f"按页并认：char_decide {mx[0]} 页，seed_admit 补 {mx[1]} 页")
         return sorted(int(p.stem[1:]) for p in decide_pages(products / book))
     out: list[int] = []
     for part in spec.split(","):
@@ -184,7 +188,10 @@ def main(argv=None) -> int:
             stale = stale_uid_pages(a.book, plist, products)
             if stale:
                 print(f"   ✗ 字格永久编号：{len(stale)} 页的产物切分不是账上现行那份（第 {stale[:10]} 页）——按格号取 u 会把号挂错格。"
-                      f"先把这份切分入账：guji uid sync {a.book} -w <工作区> --label <包> 或 guji uid advance {a.book}，再导")
+                      f"先把这份切分入账（步骤）：①包已取到本机 products/{a.book} 时先演练 guji uid sync {a.book} -w <工作区> --local --no-push"
+                      f"（看 entered 页数、via 里 gone/merge/new 是否合理）；②再 guji uid sync {a.book} -w <工作区> --local"
+                      f"（若报「本地有改了还没推」，改用 guji db sync -w <工作区> --only feedback/uid/{a.book}.jsonl）；"
+                      f"③写中心库前读写库锁、避开别线窗口；④再重导。没有本机包用 --label <包>；同一份切分重跑用 guji uid advance {a.book}")
                 return 1
         prev_char = None
         if uids is not None and not a.no_prev_char:

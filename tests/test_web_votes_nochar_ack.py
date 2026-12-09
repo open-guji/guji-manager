@@ -59,3 +59,25 @@ def test_rw_rows_tolerates_http_400(monkeypatch):
     import pytest
     with pytest.raises(SystemExit):
         C._rw_rows(argparse.Namespace(site_book="B"))
+
+
+def test_unk_desc_votes_from_inbox_and_update_desc(monkeypatch):
+    """补描述卡（GM4 12-05）：ud: 键的票转成带 u 的票；unrec 在已有『无法识别』的格上更新描述，不算与已有人裁一致。"""
+    import argparse
+    from types import SimpleNamespace
+    from guji_manager import cli_cellvotes as C
+    rows = [{"seq": 1, "kind": "cellreview", "key": "ud:B:004:77:member:9", "book": "B", "ts": 1,
+             "value": {"kind": "unk_desc", "book": "B", "vol": "004", "a": "3:2:1", "u": 77, "choice": "unrec",
+                       "unk": "左王右旦", "ts": 5, "voter": "member:9"}},
+            {"seq": 2, "kind": "cellreview", "key": "cr:i:B:x:member:9", "book": "B", "ts": 1,
+             "value": {"book": "B", "vol": "004", "a": "3:2:2", "choice": "char", "char": "王", "voter": "member:9"}}]
+    monkeypatch.setattr(C, "_inbox_rows", lambda args: rows)
+    out = C._unk_desc_votes(argparse.Namespace(site_book="B", rev="r"), "004")
+    assert len(out) == 1 and out[0]["u"] == 77 and out[0]["unk"] == "左王右旦" and out[0]["unk_desc"]
+    old = SimpleNamespace(id="e1", payload={"v": "figure", "unk": "无法识别"}, ts=1)
+    t = W.triage([{**out[0], "_by_u": True}], "9", {"9:3:2:1": old})
+    d = [x for x in t.drafts if x.a == "3:2:1"]
+    assert d and d[0].payload["unk"] == "左王右旦" and not d[0].held
+    same = SimpleNamespace(id="e2", payload={"v": "figure", "unk": "左王右旦"}, ts=1)
+    t2 = W.triage([{**out[0], "_by_u": True}], "9", {"9:3:2:1": same})
+    assert not t2.drafts and t2.skipped

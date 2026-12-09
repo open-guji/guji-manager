@@ -21,3 +21,15 @@ def test_stray_positional_rejected():
     a = _parse(["db", "push", "x.jsonl", "--only", "a.jsonl"])
     with pytest.raises(SystemExit, match="不收这些参数"):
         cli_db.cmd_db(a)
+
+
+def test_build_indexes_tolerates_old_worker():
+    class Old:
+        def _call(self, *a, **k):
+            raise RuntimeError("404 no route")
+
+    class New:
+        def _call(self, method, path, body=None, **k):
+            return {"built": 21, "name": body["name"]}
+    assert "补建索引失败" in cli_db._build_indexes(Old(), "exp/GUJI-1")["error"]
+    assert cli_db._build_indexes(New(), "exp/GUJI-1") == {"built": 21, "name": "exp/GUJI-1"}

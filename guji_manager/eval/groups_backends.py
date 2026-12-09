@@ -1,0 +1,116 @@
+"""判别后端适配器：**包住**现有判别函数，不改其算法、不重定义弃权语义。
+
+| 适配器 | 包住 | 说明 |
+|---|---|---|
+| `JysRuleBackend` | `utils.ji_yi_si_clf.classify` | 己已巳规则路（前后各 30 字搭配），纯函数，无指纹 |
+| `CtxTableBackend` | `utils.near_form_ctx.decide` | 己已巳语料决策表（前后 1–2 字），指纹＝表文件哈希 |
+| `GroupClfTableBackend` | 原 `steps.group_decide.lookup` 同一读法（该步 2026-10-18 已删） | `group_clf/1` 答案表（B1 §2.1）；原样返回 `votes` 进 `extra` |
+| `RrImageBackend` | `utils.rr_clf.classify` | 入人八图像模型（numpy 随机森林），缺图抛 `PatchUnavailable` |
+
+窗口只从 `JudgeInput.window` 取（文本类后端各自要的宽度不同：规则／表 30，近形表 2）。
+`GroupClfTableBackend` 原与 `steps.group_decide.lookup` 是两份读法、有对拍测试盯着；Step6b `group_decide`
+已于 2026-10-18 删除（sheldon 定），这里成了唯一实现，`tests/test_groups_backends.py` 对写死的逐格答案。
+
+从 open-guji-cv `groups/backends.py` 搬来（2026-12-07，拆分收尾第一批；cv 那份下个 MINOR 删）。包住的判别函数是 Step 在用的，
+留在 cv，经 `_cv` 取模块（`utils_ji_yi_si_clf`、`utils_near_form_ctx`、`utils_rr_clf`；旧 cv 没登记时走兜底表直取，模块都在）。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:                       # 运行时惰性取（同 `_cv` 的规矩）：用到才 import cv
+    from .._cv import JudgeInput
+
+CTX_WIDTH = 30
+
+
+def _file_fp(path) -> str:
+    p = Path(path) if path else None
+    return hashlib.sha256(p.read_bytes()).hexdigest()[:16] if p and p.exists() else ""
+
+
+class JysRuleBackend:
+    name = "rule"
+    fingerprint = ""
+
+    def judge(self, spec, cell: JudgeInput):
+        from .._cv import GroupVerdict, utils_ji_yi_si_clf
+        left, right = cell.window(CTX_WIDTH)
+        ch, why = utils_ji_yi_si_clf.classify(left, right)
+        return GroupVerdict(
+            char=ch, why="agree" if ch else "abstain:rule", via="rule",
+            extra={"rule": ch, "rule_why": why,
+                   # 与现行 `seed_admit._ji_yi_si_clf_cell` 写进 evidence 的两块结构逐字一致（没有表、没有 llm 路时）
+                   "clf_ev": {"rule": ch, "why": why, "via": "rule" if ch else None},
+                   "ji_yi_si": {"char": ch, "why": why}})
+
+
+class CtxTableBackend:
+    name = "ctx_table"
+
+    def __init__(self, purity: float = 0.98, min_n: int = 5, path: str | Path | None = None):
+        self.purity, self.min_n, self.path = purity, min_n, (str(path) if path else None)
+        from .._cv import utils_near_form_ctx
+        self.fingerprint = _file_fp(self.path or utils_near_form_ctx.CONFIG)
+
+    def judge(self, spec, cell: JudgeInput):
+        from .._cv import GroupVerdict, utils_near_form_ctx
+        left, right = cell.window(2)
+        # 近形表要「连续已知的字」：碰到 □（未知）就停，不跨过空位拼接
+        prev, nxt = left.rsplit("□", 1)[-1], right.split("□", 1)[0]
+        ch, why = utils_near_form_ctx.decide(prev, nxt, self.purity, self.min_n, self.path)
+        return GroupVerdict(char=ch, why="agree" if ch else "abstain:ctx_table", via="ctx_table",
+                            extra={"ctx_why": why})
+
+
+class GroupClfTableBackend:
+    """`group_clf/1` 答案表。弃权语义就是表里的：缺格／ctx 不符／ver 不符一律弃权并写明原因。"""
+    name = "table"
+
+    def __init__(self, table: dict | str | Path):
+        if isinstance(table, dict):
+            self._table, self.fingerprint = table, ""
+        else:
+            self._table = json.loads(Path(table).read_text(encoding="utf-8"))
+            self.fingerprint = _file_fp(table)
+
+    def judge(self, spec, cell: JudgeInput):
+        from .._cv import GroupVerdict, utils_ji_yi_si_clf
+        t = self._table
+        if t.get("schema") != "group_clf/1" or t.get("group") != spec.id:
+            return GroupVerdict(None, why="ver_mismatch", via="table")
+        e = (t.get("cells") or {}).get(cell.id)
+        if not e:
+            return GroupVerdict(None, why="cache_miss", via="table")
+        left, right = cell.window(CTX_WIDTH)
+        if e.get("ctx") != utils_ji_yi_si_clf.ctx_key(left, right, CTX_WIDTH):
+            return GroupVerdict(None, why="ctx_mismatch", via="table")
+        ch = e.get("char")
+        if ch is not None and ch not in spec.members:
+            ch = None
+        return GroupVerdict(ch, conf=e.get("conf"), why=str(e.get("why") or ""), via="table",
+                            extra={"votes": e.get("votes")})
+
+
+class RrImageBackend:
+    """入人八图像模型。**缺图不静默弃权**：`cell.patch` 缺或读不到抛 `PatchUnavailable`，由调用方按 skip／raise 处理并留痕。"""
+    name = "image"
+
+    def __init__(self, model_path: str | Path | None = None, p_thr: float = 0.5):
+        self.model_path = str(model_path) if model_path else None
+        self.p_thr = p_thr
+        from .._cv import utils_rr_clf as rr_clf
+        self.fingerprint = rr_clf.model_fingerprint(self.model_path) or ""
+
+    def judge(self, spec, cell: JudgeInput):
+        from .._cv import GroupVerdict, PatchUnavailable
+        from .._cv import utils_rr_clf as rr_clf
+        if cell.patch is None:
+            raise PatchUnavailable(cell.id)
+        c = rr_clf.classify(cell.patch(), self.model_path, self.p_thr)
+        pick = c["pick"]
+        why = "agree" if pick else ("abstain:gated" if c["gated"] else "abstain:low_p")
+        return GroupVerdict(pick, conf=c["p"], why=why, via="image", extra={"legacy": c, "probs": c["probs"]})

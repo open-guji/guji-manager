@@ -1,0 +1,97 @@
+import datetime as dt
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import land_web_loop as L  # noqa: E402
+
+
+def test_skip_vols_parse():
+    assert L.skip_vols("995ejelvk0:060;96mid1ogzk:38,28") == {"995ejelvk0": ["060"], "96mid1ogzk": ["38", "28"]}
+    assert L.skip_vols("") == {}
+
+
+def test_gate_windows(monkeypatch):
+    t = dt.datetime(2026, 12, 5, 20, 47, tzinfo=dt.timezone.utc)
+    assert L.gate("96mid1ogzk", t)                       # ZM 写库窗口
+    assert L.gate("995ejelvk0", t.replace(minute=50))    # QTW 窗口
+    assert L.gate("988g3f0wsu", t) == ""                 # 史記不设窗
+    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": ("状态：已解锁", ""))
+    assert L.gate("96mid1ogzk", t.replace(minute=30)) == ""
+    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": (None, "x"))
+    assert L.gate("96mid1ogzk", t.replace(minute=30))
+
+
+def test_gate_qtw_lock(monkeypatch):
+    t = dt.datetime(2026, 12, 6, 3, 20, tzinfo=dt.timezone.utc)
+    seen = []
+    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": (seen.append(book), ("状态：锁定", ""))[1])
+    assert L.gate("995ejelvk0", t)
+    assert seen == ["995ejelvk0"]
+
+
+def test_unchanged_skips_only_same_seq_within_full_interval():
+    now = dt.datetime(2026, 12, 6, 7, 0, tzinfo=dt.timezone.utc)
+    st = {"b": {"seq": 10, "full": (now - dt.timedelta(hours=1)).isoformat()}}
+    assert L.unchanged("b", 10, st, now, 6)                    # 票号没变、1 小时前整跑过：跳
+    assert L.unchanged("b", 11, st, now, 6) == ""              # 有新票：跑
+    assert L.unchanged("b", 10, st, now, 0.5) == ""            # 到整跑间隔：跑
+    assert L.unchanged("new", 3, st, now, 6) == ""             # 新书：跑
+    assert L.unchanged("b", 10, {"b": {"seq": 10, "full": "坏"}}, now, 6) == ""
+
+
+def test_main_reads_cursor_once_and_records_only_ok(monkeypatch, tmp_path):
+    sp = tmp_path / "st.json"
+    monkeypatch.setenv("LAND_WEB_STATE", str(sp))
+    calls = {"cur": 0, "one": []}
+
+    def cur():
+        calls["cur"] += 1
+        return {"a": 5, "b": 7, "c": 9}
+
+    monkeypatch.setattr(L, "cursors", cur)
+    monkeypatch.setattr(L, "gate", lambda b, now=None: "锁" if b == "c" else "")
+    monkeypatch.setattr(L, "one", lambda b, s, t, x=None: (calls["one"].append(b), {"book": b, "rc": 0 if b == "a" else 1})[1])
+    assert L.main(["--once"]) == 0
+    assert calls["cur"] == 1 and calls["one"] == ["a", "b"]
+    import json as _j
+    st = _j.loads(sp.read_text(encoding="utf-8"))
+    assert set(st) == {"a"} and st["a"]["seq"] == 5             # 失败的 b、闸挡的 c 不记
+    calls["one"].clear()
+    assert L.main(["--once"]) == 0
+    assert calls["one"] == ["b"]                                 # a 票号没变整本跳过
+    calls["one"].clear()
+    assert L.main(["--once", "--books", "a"]) == 0
+    assert calls["one"] == ["a"]                                 # 手动点名照跑
+
+
+def test_one_passes_allow_1x(monkeypatch):
+    seen = {}
+
+    class P:
+        returncode, stdout, stderr = 0, '{"fast": 1, "book_text": {"01": {"status": "merged", "pr": "u/pull/9"}}}', ""
+
+    monkeypatch.setattr(L.subprocess, "run", lambda cmd, **k: (seen.setdefault("cmd", cmd), P())[1])
+    r = L.one("96mid1ogzk", [], 10, ["01", "05"])
+    assert seen["cmd"][-4:] == ["--allow-1x", "01", "05", "--merge-1x"]
+    assert r["prs"] == {"01": "u/pull/9"} and r["text"] == {"01": "merged"}
+    seen.clear()
+    L.one("988g3f0wsu", [], 10, None)
+    assert "--allow-1x" not in seen["cmd"]
+
+
+def test_settle_after_only_when_events(monkeypatch):
+    called = []
+    monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (called.append(d), ("ok", "标 resolved 2 条"))[1])
+    assert L.settle_after("b", {"rc": 0, "events": 0}) is None            # 没写新事件：不对账（省读量）
+    assert L.settle_after("b", {"rc": 1, "events": 3}) is None            # 落票失败：不对账
+    monkeypatch.setenv("LAND_WEB_SETTLE", "0")
+    assert L.settle_after("b", {"rc": 0, "events": 3}) is None            # 开关关
+    assert not called
+
+
+def test_settle_after_regates(monkeypatch):
+    monkeypatch.setattr(L, "gate", lambda b, now=None: "写库窗口 :47")
+    monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (_ for _ in ()).throw(AssertionError("不该跑")))
+    r = L.settle_after("96mid1ogzk", {"rc": 0, "events": 2})
+    assert r["status"] == "skip" and "写库窗口" in r["msg"]

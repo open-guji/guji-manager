@@ -390,6 +390,17 @@ PERF_HOOKS: dict[str, dict] = {
     "open_guji_cv.clustering.cnn_candidates": {"methods": {"CnnCandidates": ("topk_batch", "emb_topk_batch",
                                                                             "emb_topk_batch_subset")}},
     "open_guji_cv.clustering.stroke_evidence": {"methods": {"StrokeEvidence": ("rerank_rows",)}},
+    # ── 2026-12-08 第四轮（CV0 性能复查）：12-01～08 新冒出的大头 cut_gate 93 h、context_rank 100 h、glyph_near 33 h、
+    # cell_state 15 h 都没有分段。旧 cv 没有的模块／函数 import 或取属性失败就跳过。
+    "open_guji_cv.gates.cut_gate": {"funcs": ("jiazhu_column_frac", "inner_rule_points", "inward_gap_exempt", "foreign_flags",
+                                              "overlap_slots", "_blob_scores", "col_flag_holds", "quality_flags",
+                                              "judge_min_score", "lone_jiazhu_slots")},
+    "open_guji_cv.gates.cell_quality": {"funcs": ("score_page", "page_inputs", "clean_page")},
+    "open_guji_cv.gates.cell_foreign": {"funcs": ("foreign_ink", "blob_foreign", "seam_erase", "side_clip")},
+    "open_guji_cv.gates.row_segment_gate": {"funcs": ("_col_profile",)},
+    "open_guji_cv.clustering.ctx_fill": {"methods": {"CtxLM": ("_logp", "sem")}},
+    "open_guji_cv.steps.glyph_near": {"methods": {"GlyphNearStep": ("_pass", "_patches", "_cell")}},
+    "open_guji_cv.steps.cell_state": {"funcs": ("classify", "detect_page", "alt_page")},
 }
 _HOOKED = False
 
@@ -450,6 +461,10 @@ def _wrap(label: str, fn):
     return w
 
 
+#: (类, 方法名) → 换之前的原描述符（普通函数、staticmethod、classmethod），换回用
+_ORIG_DESC: dict = {}
+
+
 def install_hooks(hooks: dict | None = None) -> list[str]:
     """把 `PERF_HOOKS`（＋各步 render）里的函数换成计时薄壳；关了统计（`GUJI_PERF=0`）不换。返回换上的名字。
     同一进程只换一次；找不到的名字跳过（代码改名后不报错，只是少一段）。"""
@@ -476,9 +491,19 @@ def install_hooks(hooks: dict | None = None) -> list[str]:
                 continue
             for name in meths:
                 fn = cls.__dict__.get(name)
-                if callable(fn) and not hasattr(fn, "__perf_hook__"):
-                    setattr(cls, name, _wrap(f"{cname}.{name}", fn))
-                    done.append(f"{cname}.{name}")
+                if (cls, name) in _ORIG_DESC or fn is None:
+                    continue
+                if isinstance(fn, (staticmethod, classmethod)):
+                    # 描述符要照原样包回去：staticmethod 自 3.10 也 callable，直接包成普通函数会被当方法多收一个 self
+                    # （#2165 套了 GlyphNearStep._patches 后 glyph_near 每页 TypeError）
+                    new = type(fn)(_wrap(f"{cname}.{name}", fn.__func__))
+                elif callable(fn) and not hasattr(fn, "__perf_hook__"):
+                    new = _wrap(f"{cname}.{name}", fn)
+                else:
+                    continue
+                _ORIG_DESC[(cls, name)] = fn
+                setattr(cls, name, new)
+                done.append(f"{cname}.{name}")
     if hooks is None:
         _HOOKED = True
     return done
@@ -500,9 +525,9 @@ def uninstall_hooks(hooks: dict | None = None) -> None:
         for cname, meths in spec.get("methods", {}).items():
             cls = getattr(mod, cname, None)
             for name in meths if cls is not None else ():
-                fn = cls.__dict__.get(name)
-                if hasattr(fn, "__perf_hook__"):
-                    setattr(cls, name, fn.__perf_hook__)
+                orig = _ORIG_DESC.pop((cls, name), None)
+                if orig is not None:
+                    setattr(cls, name, orig)
     if hooks is None:
         _HOOKED = False
 

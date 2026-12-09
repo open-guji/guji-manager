@@ -29,3 +29,21 @@ def test_rare_chars_and_pairs():
 
 def test_render_empty():
     assert "没有命中的信号" in "\n".join(diagnose.render([]))
+
+
+def test_dense_pages_page_level_check():
+    """前移登记 F-GM4-1206f：页内正文待审 ≥5 格的页单列；非正文页不算；切分类过半指 2b。"""
+    from guji_manager import diagnose as D
+    rows = [{"vol": "2", "cell": f"18:{c}:{k}", "pending_reason": "seg_col_unaligned", "kind": "body"}
+            for c in (1, 2) for k in range(1, 4)]                      # 2:18 六格切分类
+    rows += [{"vol": "2", "cell": f"24:1:{k}", "pending_reason": "ref_gap"} for k in range(1, 6)]   # 2:24 五格，kind 缺省算正文
+    rows += [{"vol": "2", "cell": f"30:1:{k}", "pending_reason": "ref_gap"} for k in range(1, 5)]   # 4 格不够
+    rows += [{"vol": "2", "cell": f"40:1:{k}", "pending_reason": "lib_missing", "kind": "roster"} for k in range(1, 9)]
+    dp = D.dense_pages(rows)
+    assert [(d["vol"], d["page"], d["n"]) for d in dp] == [("2", "18", 6), ("2", "24", 5)]
+    assert dp[0]["to"] == "2b 切分" and dp[0]["cols"] == 2 and dp[1]["to"].startswith("2b 切分／1d")
+    sg = [s for s in D.extra_signals(rows) if s["sig"] == "整页成片待审"]
+    assert sg and sg[0]["n"] == 11 and sg[0]["pages"] == ["2:18", "2:24"]
+    assert not [s for s in D.extra_signals(rows[11:]) if s["sig"] == "整页成片待审"]
+    occ = [{"vol": "9", "cell": f"5:1:{k}", "pending_reason": "occluded_no_ref"} for k in range(1, 6)]
+    assert D.dense_pages(occ)[0]["to"].startswith("2b 遮挡")

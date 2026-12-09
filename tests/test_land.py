@@ -410,6 +410,7 @@ def test_run_killing_kills_group(tmp_path):
 
 
 def test_default_text_id_from_workspace(tmp_path):
+    import pytest
     from guji_manager.collect import default_text_id
     ws = tmp_path / "995ejelvk0-quan-tang-wen"
     ws.mkdir()
@@ -418,6 +419,9 @@ def test_default_text_id_from_workspace(tmp_path):
     assert default_text_id(ws) == "abc1234567"
     other = tmp_path / "ws"
     other.mkdir()
+    with pytest.raises(SystemExit):            # 取不到又不是殿本：不再悄悄按殿本（12-06）
+        default_text_id(other)
+    (other / "workspace.yaml").write_text("id: siku-zongmu\n", encoding="utf-8")
     assert default_text_id(other) == "96mid1ogzk"
 
 
@@ -645,6 +649,7 @@ def test_text_plan_reports_structure_change(tmp_path, monkeypatch):
     assert land.text_left_status(plan) == "未落"
     assert land.text_left_status({**plan, "apply": {"status": "pushed"}}) is None
     assert land.text_left_status({"n": 0, "structure": 0}) is None
+    assert land.text_left_status({"status": "blocked", "why": "没有 01.char.json"}).startswith("blocked：")   # 被拦不再静默当一致
 
 
 def test_text_plan_half_jz_lacuna_needs_pending(tmp_path, monkeypatch):
@@ -841,3 +846,11 @@ def test_text_plan_pairs_by_u_shiji_15_238(tmp_path, monkeypatch):
     (exp / "15.char.json").write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
     plan = T.text_plan(tmp_path, "15", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
     assert plan["status"] == "blocked" and "u" in plan["why"]
+
+
+def test_pending_in_scope_limits_first_choice_fill():
+    from guji_manager import land_text as T
+    pend = {"42:1:17": {"x": 1}, "42:2:3": {"x": 2}, "5:2:4": {"x": 3}, "18:8:1": {"x": 4}}
+    assert set(T.pending_in_scope(pend, {42: {1}})) == {"42:1:17"}
+    assert set(T.pending_in_scope(pend, {42: None, 5: {2}})) == {"42:1:17", "42:2:3", "5:2:4"}
+    assert T.pending_in_scope(pend, None) is pend

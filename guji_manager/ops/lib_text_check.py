@@ -21,6 +21,7 @@
 | `human_unapplied` 库是人裁、文本没采信 | 库例人裁来路，文本机器放行了别的字 | 多半是切分变过、人裁落在了别的格上：这一格加进待审单复审，库不动 |
 | `orphan` 格没了 | 库例的格在产物里不存在 | 机器来路的撤库例；人裁来路的只报 |
 | `pending` 格在待审 | 文本这一格没放行 | 不处理（人裁定了自然一致） |
+| `key_drift` 键漂 | 库图与现格字块（同一把归一）墨点交并比 < `DRIFT_IOU`（只对 `follow_human`／`machine`／`human_unapplied` 三类查） | **只报**，不改库不撤例不进待审：图已不是这一格的字，拿文本或字体模板去判它都不成立（12-05 Book B5：46 格里 37 格原标是对的，键漂是根因） |
 | `ok` | 归一后同字 | — |
 
 「文本可疑」不直接改文本：改字要么靠人裁、要么靠重跑，这里只把它送到人眼前。
@@ -38,12 +39,15 @@ from __future__ import annotations
 import collections
 import datetime
 import json
+import re
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-CATS = ("ok", "pending", "text_stale", "shifted", "follow_human", "machine", "human_unapplied", "orphan")
+CATS = ("ok", "pending", "text_stale", "shifted", "follow_human", "machine", "human_unapplied", "orphan", "key_drift")
 HUMAN = ("human",)
 SAME_GROUP = frozenset("己已巳")     # 同 cv `utils/ji_yi_si.FAMILY`
+DRIFT_IOU = 0.25      # 库图与现格字块（同一把归一）墨点交并比低于这个＝键漂；待用 Book 46 格校（12-05，B5）
 MARGIN_MIN = 0.03     # 字体模板首位领先次位不到这么多，不凭它改库标（史記 11-18：黄 被认成 簧）
 
 
@@ -70,7 +74,7 @@ def lib_rows(db_path: Path | str, book: str) -> dict[str, dict]:
     真实实例号记在 `iid`（12-01，同 #1485）。同一格现名、旧名都有时现名那份为准。"""
     from ..feedback.glyph_audit import book_names
     out: dict[str, dict] = {}
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         q = ("SELECT i.instance_id, i.label, a.provenance, a.evidence, a.admitted_at FROM instances i "
              "LEFT JOIN admissions a ON a.instance_id = i.instance_id WHERE i.instance_id LIKE ?")
         for name in reversed(book_names(book)):          # 现名最后查，同格覆盖旧名那份
@@ -135,6 +139,8 @@ def decide(row: dict, canon=None, top1: str | None = None, margin: float | None 
     cat = row["cat"]
     if cat in ("ok", "pending"):
         return "none"
+    if cat == "key_drift":
+        return "report"
     if cat == "text_stale":
         return "invalidate"
     if cat == "shifted":
@@ -222,7 +228,7 @@ class _Top1:
         from .._cv import normalize_patch
         np = self.v.np
         from ..feedback.glyph_audit import db_id_for
-        with sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True) as c:
+        with closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as c:
             r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (db_id_for(c, key),)).fetchone()
         if not r or not r[0]:
             return None
@@ -235,11 +241,68 @@ class _Top1:
         return self.v.names[int(o[0])], round(float(sc[o[0]] - sc[o[1]]), 4)
 
 
+def _probe_key_map(probe_keys, books: list[str]) -> dict[str, list[str]]:
+    """探针键 → 本次 run 的册现名写法：册段（首段）复用 jobs.book_check.resolve_name 映射
+    （数字按数值并，不唯一或没有就原样）。返回 {映射后键: [调用方原写法…]}；
+    01:x 与 1:x 同时给时映射后是同一格，报告里两个原写法都记同一个值。"""
+    from ..jobs.book_check import resolve_name
+    out: dict[str, list[str]] = {}
+    for k in sorted(probe_keys or ()):
+        seg, sep, rest = re.sub(r"^v\d+:", "", k).partition(":")
+        name, _ = resolve_name(seg, [(b, []) for b in books])
+        out.setdefault((name or seg) + sep + rest, []).append(k)
+    return out
+
+
+def drift_iou(lib_png: bytes | None, cell_img) -> float | None:
+    """库里存的图（canonical）与现格字块各过 `normalize_patch`，墨点交并比；任一边读不出返回 None（当没漂，不凭空判漂）。"""
+    if not lib_png or cell_img is None:
+        return None
+    import cv2
+    import numpy as np
+    from .._cv import normalize_patch, to_canonical
+    a = cv2.imdecode(np.frombuffer(lib_png, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if a is None:
+        return None
+    x = normalize_patch(a) > 0
+    y = normalize_patch(to_canonical(cell_img)) > 0      # cell_img：binarize_page 后的现格字块，与入库同口径
+    u = int((x | y).sum())
+    return None if u == 0 else round(int((x & y).sum()) / u, 4)
+
+
+def _cell_img_provider(root: Path, book: str):
+    """现格字块（`cell_shrink` 的 `patch_key` → `char_patch` 图 → `binarize_page`，同入库口径）：格记录 → 图｜None。
+    取不到（缺原图、缺缓存、没这格）都返回 None，调用方当没漂。"""
+    from .._cv import ImageCache, ProductStore, RunContext, binarize_page, load_book
+    from .lib_backfill import _seed_cells
+    cs = _seed_cells(root, book, "cell_shrink")
+    ctx = RunContext(load_book(book), ProductStore(), ImageCache(), log=lambda *_: None)
+
+    def get(cell: dict):
+        pk = (cs.get(cell.get("id")) or {}).get("patch_key")
+        try:
+            img = ctx.image("char_patch", pk) if pk else None
+            return None if img is None else binarize_page(img, edge_margin=0)
+        except Exception:      # noqa: BLE001
+            return None
+    return get
+
+
+def _lib_png(dbp, key: str) -> bytes | None:
+    from ..feedback.glyph_audit import db_id_for
+    with closing(sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)) as c:
+        r = c.execute("SELECT patch_png FROM instances WHERE instance_id=?", (db_id_for(c, key),)).fetchone()
+    return r[0] if r else None
+
+
 def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1=None, log=None,
-        report: str | None = None, products: Path | str | None = None) -> dict:
+        report: str | None = None, products: Path | str | None = None, cell_img="auto",
+        probe_keys: set[str] | None = None) -> dict:
     """对 `books` 各册比一遍，（`apply` 时）按 `decide` 处理。返回报告。"""
     from .._cv import glyph_db_path, load_book, products_root
     say = log or (lambda *_: None)
+    if probe_keys and apply:
+        raise SystemExit("✗ --probe-keys 只用来量 drift_iou 校阈值，不能和 --apply 一起给（校阈值阶段不写库）")
     if apply:
         from .lib_backfill import apply_problem
         bad = apply_problem()
@@ -251,18 +314,42 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
     acts: collections.Counter = collections.Counter()
     todo: list[dict] = []
     skipped: list[str] = []
+    pk_map = _probe_key_map(probe_keys, books)
+    probe: dict[str, float | None] = {}      # probe_keys 里的格：不管哪一类，都量一下库图与现格字块的 drift_iou（只量不改类，校阈值用）
     for b in books:
         cells, page_at = _seed(root, b)
         if not cells:
             skipped.append(b)
             continue
         canon = load_book(b).canonical_char
+        try:
+            get_img = _cell_img_provider(root, b) if cell_img == "auto" else cell_img
+        except Exception as e:      # noqa: BLE001 —— 取不到现格图就不查键漂（和旧行为一样），报在日志里
+            say(f"  {b}: 现格字块取不到，不查键漂（{type(e).__name__}: {e}）")
+            get_img = None
         rows = classify(lib_rows(dbp, b), cells, canon, page_at)
         for r in rows:
             stat[r["cat"]] += 1
+            if pk_map and r["key"] in pk_map:
+                try:
+                    val = (drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
+                           if get_img is not None and r["key"] in cells else None)
+                    for ok in pk_map[r["key"]]:
+                        probe[ok] = val
+                except Exception as e:      # noqa: BLE001 —— 一格量不出不拖垮整批，记 None
+                    say(f"  {r['key']}: drift 探针失败（{type(e).__name__}: {e}）")
+                    for ok in pk_map[r["key"]]:
+                        probe[ok] = None
             if r["cat"] in ("ok", "pending"):
                 continue
             t = mg = None
+            if r["cat"] in ("machine", "follow_human", "human_unapplied") and get_img is not None:
+                iou = drift_iou(_lib_png(dbp, r["key"]), get_img(cells[r["key"]]))
+                r["drift_iou"] = iou
+                if iou is not None and iou < DRIFT_IOU:
+                    stat[r["cat"]] -= 1
+                    r["cat"] = "key_drift"
+                    stat["key_drift"] += 1
             if r["cat"] in ("machine", "follow_human"):
                 top1 = top1 or _Top1(dbp)
                 got = top1(r["key"])
@@ -275,6 +362,9 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
     batch = batch or f"lib-text-check-{datetime.date.today():%Y%m%d}"
     rep = {"db": str(dbp), "books": books, "skipped_no_product": skipped, "batch": batch, "apply": apply,
            "stat": dict(stat), "actions": dict(acts), "rows": todo}
+    if probe_keys:
+        rep["drift_probe"] = {k: probe.get(k) for k in sorted(probe_keys)}
+        rep["drift_probe_note"] = "只量不改类：库图与现格字块的墨点交并比；None＝取不到现格字块、或这格不在库／产物里"
     if apply and todo:
         rep["applied"] = _apply(todo, batch, dbp)
     if report:

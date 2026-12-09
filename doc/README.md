@@ -38,19 +38,18 @@ guji start             guji pipeline          guji text              guji feedba
 | 查某一步用哪个命令 | [00-总览/命令速查](00-总览/命令速查.md)（按五步分组，`guji <步> commands`） |
 | 开一部新书 | [1-新书启动](1-新书启动/) |
 | 交一轮重跑、看结果、标 main | [跑CV管线](../wiki/自动化流程/跑CV管线.md) |
+| 部署、排查定时收单（collect-all） | [collect-all-部署](collect-all-部署.md) |
 | 某个待审原因（`pending_reason`）怎么处理 | [参考/待审原因](参考/待审原因/) |
 | 出包后对账待审条目、落网站的票 | [4-反馈迭代](4-反馈迭代/) |
 | 查各数据库放哪、表结构、怎么改连库方式（databases.toml） | [数据库](数据库/) |
 | 查册配置字段、产物包与版本钉、5a／5b 模型 | [参考](参考/) |
 | 给本仓提 PR、切 rc、发版打 tag | [版本号规矩](版本号规矩.md) |
-| 看某部书实际怎么做的 | [案例](案例/) |
 | 查踩坑、经验、案例 | [guji-agent 经验仓](https://github.com/open-guji/guji-agent/tree/main/plugins/guji/knowledge)（各步「常见坑」、各书案例；Claude 插件 `guji` 自带，也可直接读） |
-| 查整张换单、rev 时代的旧做法（只作历史） | [archive](archive/README.md) |
 
 ## 写文档的规矩
 
 - 公开仓：不写令牌、密码、内部地址。
-- 规格、字段、标准放进它所属那一步的 doc 目录；跨步骤的查表资料进 [参考](参考/)，各书的数字和历史进 [案例](案例/)。
+- 规格、字段、标准放进它所属那一步的 doc 目录；跨步骤的查表资料进 [参考](参考/)。
 - 教程、做法写进 Wiki 对应步骤目录（`wiki/<步名>/`，页名全 Wiki 唯一）；**踩坑、经验、各书案例不再写在本仓**，写到 [guji-agent 经验仓](https://github.com/open-guji/guji-agent/tree/main/plugins/guji/knowledge)（`/guji:note` 记一条，或见它的 `AGENTS.md`）。
 - 同一件事只写一处，别处链过去；流程主文（如[迭代流程](../wiki/自动化流程/迭代流程.md)）与细节文档冲突时以主文为准，并顺手把细节改掉。
-- Wiki 源文件随 PR 改；网页上的 Wiki 只在 MINOR 发版合进 main 时同步，每升一次 MINOR 对照五步结构整体检查一遍。
+- Wiki 源文件随 PR 改；网页上的 Wiki 随发版合进 main 时由 wiki-sync 同步（PATCH 发版也同步）；每升一次 MINOR 对照五步结构整体检查一遍。

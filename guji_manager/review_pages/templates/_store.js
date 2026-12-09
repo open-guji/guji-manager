@@ -5,6 +5,7 @@
 // 逐项文档照常后台补写；下游 results.expand 用 s_ 文档补齐没写成的逐项文档（全唐文 11-30：75 格只写成 50 份）。
 // 还没写进后台的项数显示在翻页按钮旁（showPend），有未存的关页会先提示。
 const STORES=[];
+const FLUSH_PAR=16;  // 逐项文档并发写的批大小
 function pendCount(){return STORES.reduce((n,f)=>n+f(),0)+(typeof PEND_DOCS==="number"?PEND_DOCS:0)}
 // 翻页按钮旁的「还有 N 格未存后台」：每个 #next/#next2 后面挂一个 span.pend
 function showPend(){
@@ -38,9 +39,14 @@ function makeStore(o){
     if(inflight){again=true;return}   // 正在写：记下，写完再补一轮（快速翻页时最后几页的标注曾丢，2026-11-23）
     inflight=true;
     try{
-      for(const id in st.v){const x=st.v[id];
-        if(x.t!==saved[id]){await ref(id).set(docFor(id));saved[id]=x.t;pendChanged()}}
-      for(const id in saved)if(!st.v[id]){await ref(id).delete();delete saved[id];pendChanged()}
+      // 并发写：每批 FLUSH_PAR 份同时发出（原先逐份 await，每份约 0.2 秒，40 格一页要 8 秒；2026-12-07 全上古文 1f 用户反映很慢）
+      const dirty=Object.keys(st.v).filter(id=>st.v[id].t!==saved[id]);
+      for(let i=0;i<dirty.length;i+=FLUSH_PAR){
+        await Promise.all(dirty.slice(i,i+FLUSH_PAR).map(async id=>{const x=st.v[id];if(!x)return;
+          await ref(id).set(docFor(id));saved[id]=x.t;pendChanged()}))}
+      const gone=Object.keys(saved).filter(id=>!st.v[id]);
+      for(let i=0;i<gone.length;i+=FLUSH_PAR){
+        await Promise.all(gone.slice(i,i+FLUSH_PAR).map(async id=>{await ref(id).delete();delete saved[id];pendChanged()}))}
       setSync("已存后台");
     }catch(e){setSync("后台存档失败，重试中："+(e.code||e.message));timer=setTimeout(flush,8000)}
     finally{inflight=false;if(again){again=false;flush()}}

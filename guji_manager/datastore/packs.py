@@ -98,8 +98,9 @@ def _tar_book(root: Path, book: str, steps: list[str] | None) -> tuple[bytes, in
     base = Path(root) / book
     if not base.is_dir():
         raise FileNotFoundError(f"没有产物目录 {base}")
-    # `<步>.bak-*` 是手工备份，不是一步的产物：不进包，免得随铺底带到别的机器（11-26 史記 03）
-    avail = sorted(p.name for p in base.iterdir() if p.is_dir() and not p.name.startswith(".") and ".bak-" not in p.name)
+    # `<步>.bak-*` 是手工备份，不是一步的产物：不进包，免得随铺底带到别的机器（11-26 史記 03）；
+    # `_` 开头的册级目录是留档不是步（cv #2669 migrate-name 合并后的 `_seed_admit_pre_merge/`，GM2 12-05），同 snap/pack 口径
+    avail = sorted(p.name for p in base.iterdir() if p.is_dir() and not p.name.startswith((".", "_")) and ".bak-" not in p.name)
     use = steps or avail
     missing = [s for s in use if s not in avail]
     if missing:
@@ -252,9 +253,23 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
           content_type="application/json", tries=3)
     if not steps:                       # 只打了几步的包不算整册存过
         write_mark(root, book, label, "push")
-    from ..pack_stats import record     # 存包的同时把这册的人审率分子分母写进看板（不再靠事后统计脚本）；写不了只提示
-    record(book, label, root, steps)
+    _after_push(book, label, root, steps)   # 存包的同时把这册的人审率分子分母写进看板（不再靠事后统计脚本）；写不了只提示
     return man
+
+
+#: 整册存包成功后要调的钩子，每项 ``fn(book, label, root, steps)`` 或 ``"模块:函数"``（调用时才导入）。
+#: 缺省只有 ``pack_stats.record``（人审率写看板，自己不抛）。按名字晚绑定：datastore 是底层，不 import 上层的
+#: ``pack_stats``（它要 ``online_lists``→``land``，12-07 拆 import 环）；测试或别的调用方可增删这张表。
+AFTER_PUSH: list = ["guji_manager.pack_stats:record"]
+
+
+def _after_push(book: str, label: str, root, steps) -> None:
+    import importlib
+    for h in AFTER_PUSH:
+        if isinstance(h, str):
+            mod, _, attr = h.partition(":")
+            h = getattr(importlib.import_module(mod), attr)
+        h(book, label, root, steps)
 
 
 def list_packs(book: str | None = None, src=None) -> list[dict]:

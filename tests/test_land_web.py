@@ -1,0 +1,197 @@
+"""guji land-web 快道的纯函数（GM4 12-05）。"""
+from guji_manager import land_web as L
+
+MEM = "KPMPK8HK"   # 会员号（校验位对）
+
+
+def _v(**kw):
+    v = {"item": "pi_1", "ver": 3, "choice": "char", "char": "天", "voter": MEM, "u": 19, "a": "2:2:8", "vol": "001", "ts": 1796435026127}
+    v.update(kw)
+    return v
+
+
+def test_latest_votes_per_item():
+    rows = [{"value": _v(ts=1, char="甲")}, {"value": _v(ts=3, char="丙")}, {"value": _v(ts=2, char="乙")},
+            {"value": _v(item="pi_2", ts=1)}]
+    got = {v["item"]: v["char"] for v in L.latest_votes(rows)}
+    assert got == {"pi_1": "丙", "pi_2": "天"}
+
+
+def test_classify_u_not_in_ledger():
+    item = {"state": "open", "u": 7}
+    v = _v()
+    v["u"] = 7
+    assert L.classify(v, "1", {"1"}, item, None, {"1": {7, 8}}) is None
+    assert "不在册 1" in L.classify(v, "1", {"1"}, item, None, {"1": {8, 9}})
+    assert L.classify(v, "1", {"1"}, item, None, {"2": {1}}) is None      # 该册没读到账：不核
+
+
+def test_classify():
+    item = {"ver": 3, "state": "open", "u": 19}
+    assert L.classify(_v(), "1", {"1"}, item, None) is None
+    assert L.classify(_v(), "1", {"1"}, {**item, "state": "resolved"}, None) is None      # AI 等结案的照收（人裁高于 AI）
+    assert "closed" in L.classify(_v(), "1", {"1"}, {**item, "state": "closed"}, None)
+    assert "匿名" in L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None)
+    assert L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
+    (e,) = L.event_rows([_v(_vol="1", voter="010088dcf43c462b")], "b", "r", "t")
+    assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
+    assert L.classify(_v(choice="cut"), "1", {"1"}, item, None) is None                  # 切分档带了字的也收（用户 12-05）
+    assert "没有一个字" in L.classify(_v(choice="cut", char=""), "1", {"1"}, item, None)
+    assert L.classify(_v(choice="unsure", char=""), "1", {"1"}, item, None).startswith("档 unsure")
+    assert "身份账" in L.classify(_v(), "1", set(), item, None)
+    assert "让位" in L.classify(_v(), "1", {"1"}, item, {"id": "e1", "ts": "2099-01-01T00:00:00Z", "shape": "地"})
+    assert L.classify(_v(), "1", {"1"}, item, {"id": "e1", "ts": "2000-01-01T00:00:00Z", "shape": "地"}) is None
+    assert "不一致" in L.classify(_v(), "1", {"1"}, {**item, "u": 20}, None)
+
+
+def test_event_rows_u_only_anchor():
+    v = _v(_vol="1", _overrides="evt_old")
+    (e,) = L.event_rows([v], "H-web-x-lw-1", "sheldon", "2026-12-05T00:00:00Z")
+    assert e["actor"] == "user" and e["kind"] == "confirm"
+    assert e["target"] == {"anchor": {"u": 19}, "book": "1", "col": 2, "key": "1:2:2:8", "page": 2, "slot": 8,
+                           "step": "char_decide", "unit": "cell"}
+    p = e["payload"]
+    assert (p["v"], p["shape"], p["level"], p["channel"], p["by"]) == ("confirm", "天", "human", "web_vote", f"member:{MEM}")
+    assert p["overrides"] == "evt_old" and p["item"] == "pi_1"
+
+
+def test_event_payload_matches_cellvotes():
+    """快道的改字票 payload 主体与 cellvotes（web_votes.payload_of）同口径。"""
+    from guji_manager.feedback.web_votes import payload_of
+    (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t")
+    base = payload_of("char", "天")
+    assert {k: e["payload"][k] for k in base} == base
+    (e,) = L.event_rows([_v(_vol="1", choice="cut")], "b", "r", "t")
+    assert (e["payload"]["v"], e["payload"]["quality"], e["payload"]["shape"]) == ("seg_defect", "truncated", "天")
+
+
+def test_vol_stem():
+    assert L.vol_stem(["01", "02", "10"], "002") == "02"
+    assert L.vol_stem(["001", "002"], "2") == "002"
+    assert L.vol_stem(["1"], "001") == "1"
+    assert L.vol_stem(["01"], "vol03") is None
+
+
+def test_event_rows_source_rev():
+    (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t", {"1": 2})
+    assert e["target"]["anchor"] == {"u": 19, "source_rev": 2}
+    (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t", {"1": None})
+    assert e["target"]["anchor"] == {"u": 19}
+
+
+def test_human_by_u_keys_by_vol(monkeypatch):
+    """u 只在一册内唯一：别册同号的人裁不能当这一册的先例（12-05 修）。"""
+    rows = [{"id": "a", "u": 5, "ts": "2026-01-01T00:00:00Z", "book": "02", "k": "02:1:1:1", "shape": "甲", "v": "confirm"},
+            {"id": "b", "u": 5, "ts": "2026-02-01T00:00:00Z", "book": "85", "k": "85:4:3:19", "shape": "乙", "v": "confirm"}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    out = L.human_by_u(None, "ws", {5}, ["02", "85"])
+    assert out[("02", 5)]["id"] == "a" and out[("85", 5)]["id"] == "b"
+
+
+def test_event_votes(monkeypatch):
+    rows = [{"id": "e1", "book": "82", "u": 10641, "ts": "2026-12-03T04:17:10Z", "shape": "吕",
+             "target": '{"key": "82:65:8:7"}'},
+            {"id": "e2", "book": "82", "u": None, "ts": "2026-12-03T04:17:10Z", "shape": "吕", "target": "{}"},
+            {"id": "e3", "book": "82", "u": 7, "ts": "2026-12-03T04:17:10Z", "shape": "垂", "by_": "anon:SJ-ref2-1130",
+             "target": '{"key": "82:1:1:1"}'}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    (v,) = L.event_votes(None, "ws", ["b"])
+    assert (v["vol"], v["a"], v["u"], v["char"], v["_no_event"]) == ("82", "65:8:7", 10641, "吕", True)
+    assert L.iso(v["ts"]) == "2026-12-03T04:17:10Z"
+
+
+def test_nochar_choices():
+    """第三期：图片格／认不出／破损／确认无字只写事件（不要字）；payload 与 cellvotes 同口径。"""
+    item = {"ver": 3, "state": "open", "u": 19}
+    for ch in ("figure", "unrec", "damaged", "ai_confirm_none"):
+        assert L.classify(_v(choice=ch, char=""), "1", {"1"}, item, None) is None
+    assert L.classify(_v(choice="none", char=""), "1", {"1"}, item, None).startswith("档 none")
+    (e,) = L.event_rows([_v(_vol="1", choice="unrec", char="", unk="〓")], "b", "r", "t")
+    assert (e["payload"]["v"], e["payload"]["unk"]) == ("figure", "〓")
+    (e,) = L.event_rows([_v(_vol="1", choice="ai_confirm_none", char="")], "b", "r", "t")
+    assert e["payload"]["v"] == "nochar_ack"
+    assert L.same_ruling({"v": "figure", "shape": None}, _v(choice="figure", char=""))
+    assert not L.same_ruling({"v": "confirm", "shape": "天"}, _v(choice="figure", char=""))
+
+
+def test_vote_without_u_takes_item_u(monkeypatch):
+    """旧票没带 u：取所投条目的 u（条目按账补过 u）。"""
+    v = _v()
+    v.pop("u")
+    item = {"ver": 3, "state": "open", "u": 19}
+    assert L.classify(v, "1", {"1"}, item, None) == "票没带 u"
+    v["u"] = item["u"]
+    assert L.classify(v, "1", {"1"}, item, None) is None
+
+
+def test_one_x_allowed_and_merge(monkeypatch):
+    import subprocess
+    assert L.one_x_allowed(True, "01") and not L.one_x_allowed(False, "01")
+    assert L.one_x_allowed({"01", "05"}, "05") and not L.one_x_allowed({"01"}, "02")
+    calls = []
+
+    def gh(args):
+        calls.append(args)
+        out = "swap/01-1x" if args[-2:] == ["--jq", ".head.ref"] else ""
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    monkeypatch.setattr(L, "_gh", gh)
+    assert L.merge_1x_pr("https://github.com/open-guji/book-text/pull/77") == (True, "")
+    assert calls[0][:2] == ["pr", "ready"] and "pulls/77/merge" in calls[1][3]
+    assert calls[-1][-1].endswith("git/refs/heads/swap/01-1x")              # 合完删分支
+    assert L.merge_1x_pr("坏地址")[0] is False
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 1, "", "422 draft"))
+    ok, why = L.merge_1x_pr("https://github.com/open-guji/book-text/pull/78")
+    assert not ok and "转正失败" in why
+
+
+def test_open_1x_pr_distinguishes_failure(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 1, "", "HTTP 502"))
+    assert L.open_1x_pr("01") is None                                   # 查询失败≠没有
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 0, "[]", ""))
+    assert L.open_1x_pr("01") == ""
+    monkeypatch.setattr(L, "_gh", lambda a: subprocess.CompletedProcess(a, 0, '["https://x/pull/5"]', ""))
+    assert L.open_1x_pr("01") == "https://x/pull/5"
+
+
+def test_branch_state_and_drop_only_when_merged(monkeypatch):
+    import subprocess
+    calls = []
+
+    def gh_for(ref_rc, ref_out, heads):
+        def gh(a):
+            calls.append(a)
+            if "git/ref/heads" in a[1]:
+                return subprocess.CompletedProcess(a, ref_rc, ref_out if ref_rc == 0 else "", "" if ref_rc == 0 else ref_out)
+            if a[1].startswith("repos/") and "state=closed" in a[1]:
+                return subprocess.CompletedProcess(a, 0, heads, "")
+            return subprocess.CompletedProcess(a, 0, "", "")
+        return gh
+
+    monkeypatch.setattr(L, "_gh", gh_for(1, "gh: Not Found (HTTP 404)", "[]"))
+    assert L.branch_1x_state("01") == "absent"
+    monkeypatch.setattr(L, "_gh", gh_for(1, "HTTP 502", "[]"))
+    assert L.branch_1x_state("01") is None
+    monkeypatch.setattr(L, "_gh", gh_for(0, "abc\n", '["abc"]'))
+    assert L.branch_1x_state("01") == "merged"
+    calls.clear()
+    assert L.drop_1x_branch("01") is True and any(c[:2] == ["api", "-X"] for c in calls)
+    monkeypatch.setattr(L, "_gh", gh_for(0, "def\n", '["abc"]'))           # 分支头不是已合 PR 的头：不删
+    assert L.branch_1x_state("01") == "unsafe"
+    calls.clear()
+    assert L.drop_1x_branch("01") is False and not any(c[:2] == ["api", "-X"] for c in calls)
+
+
+def test_human_by_book_u_public_all_and_default_names(monkeypatch):
+    """公共函数：us 缺省取全部带 u 的人裁；names 缺省读库；取每（册,u）最新一条。"""
+    rows = [{"id": "a", "u": 5, "ts": "2026-01-01T00:00:00Z", "book": "2", "k": "2:1:1:1", "shape": "甲", "v": "confirm"},
+            {"id": "c", "u": 5, "ts": "2026-03-01T00:00:00Z", "book": "02", "k": "02:9:1:1", "shape": "丙", "v": "confirm"},
+            {"id": "b", "u": 5, "ts": "2026-02-01T00:00:00Z", "book": "85", "k": "85:4:3:19", "shape": "乙", "v": "confirm"}]
+    seen = []
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): seen.append(sql) or rows)
+    monkeypatch.setattr(L, "book_names", lambda db, ws: ["02", "85"])
+    out = L.human_by_book_u(None, "ws")
+    assert "u IS NOT NULL" in seen[0]
+    assert out[("02", 5)]["id"] == "c" and out[("85", 5)]["id"] == "b" and len(out) == 2
+    assert L.human_by_u is L.human_by_book_u

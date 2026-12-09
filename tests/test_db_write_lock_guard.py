@@ -1,0 +1,65 @@
+# -*- coding: utf-8 -*-
+"""db push/sync 写前读写库锁（GM4 12-06；判锁在包内 write_lock.py）：缺省只提醒、ENFORCE 硬拦、持锁人放行、读不到锁不拦。"""
+from pathlib import Path
+
+import pytest
+
+from guji_manager import cli_db, write_lock as WL
+
+
+def _run(monkeypatch, text, **env):
+    monkeypatch.setattr("guji_manager._cv.workspace_id", lambda ws: "995ejelvk0")
+    monkeypatch.setattr(WL, "fetch_lock", lambda wid: (text, ""))
+    for k in ("GUJI_LOCK_ENFORCE", "GUJI_LOCK_SKIP", "GUJI_ACTOR"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    cli_db._write_lock_guard(Path("/tmp/x"), "sync", False)
+
+
+LOCKED = "状态：锁定\n\n谁：QTW总览\n"
+LOCKED_GM4 = "状态：锁定\n\n谁：GM4\n"   # 不写「至 HH:MM」＝一直有效；写 23:59 会随当前时刻（UTC 08–12 点）变成已过期而测试变红（12-07）
+
+
+def test_warn_only_by_default(monkeypatch, capsys):
+    _run(monkeypatch, LOCKED)
+    assert "写库锁" in capsys.readouterr().err
+
+
+def test_enforce_blocks(monkeypatch):
+    with pytest.raises(SystemExit):
+        _run(monkeypatch, LOCKED, GUJI_LOCK_ENFORCE="1")
+
+
+def test_holder_exact_passes(monkeypatch, capsys):
+    _run(monkeypatch, LOCKED_GM4, GUJI_LOCK_ENFORCE="1", GUJI_ACTOR="GM4")
+    assert capsys.readouterr().err == ""
+
+
+def test_prefix_actor_does_not_pass(monkeypatch):
+    with pytest.raises(SystemExit):        # GUJI_ACTOR=GM 不能放行 GM4 的锁（GM2 审）
+        _run(monkeypatch, LOCKED_GM4, GUJI_LOCK_ENFORCE="1", GUJI_ACTOR="GM")
+
+
+def test_is_holder():
+    assert WL.is_holder("QTW-总览", "QTW") and WL.is_holder("gm4", "GM4")
+    assert not WL.is_holder("GM4", "GM") and not WL.is_holder("", "GM4") and not WL.is_holder("GM4", "")
+
+
+def test_unlocked_silent(monkeypatch, capsys):
+    _run(monkeypatch, "状态：已解锁\n", GUJI_LOCK_ENFORCE="1")
+    assert capsys.readouterr().err == ""
+
+
+def test_dry_run_skips(monkeypatch):
+    monkeypatch.setenv("GUJI_LOCK_ENFORCE", "1")
+    cli_db._write_lock_guard(Path("/tmp/x"), "sync", True)
+
+
+def test_same_judgement_as_vol_gate():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vol_gate", Path(WL.__file__).resolve().parents[1] / "scripts" / "vol_gate.py")
+    vg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vg)
+    for t in ("状态：已解锁", "状态：锁定", "状态：锁定，至 00:01", "无状态行", "状态：锁定，至 23:59"):
+        assert bool(WL.locked(t)) == bool(vg.locked(t)), t

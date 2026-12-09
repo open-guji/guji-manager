@@ -10,6 +10,7 @@ D1 单库串行执行，天然不会两人同时领到一条）：
 from __future__ import annotations
 
 import json
+import os
 import random
 import socket
 import uuid
@@ -202,6 +203,48 @@ def reap(conn, *, free: int | None = None) -> list[tuple[int, str]]:
     return [(r["id"], r["status"]) for r in res[1]] + [(r["id"], "blocked") for r in res[3]]
 
 
+
+def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | None = None) -> list[tuple[int, str]]:
+    """执行方上线时收回**自己**上一个进程没收尾的领单，不等租约过期（12-08 全唐文 72 小时失联 65 次，
+    每次白等租约约 10 分钟、共约 11 小时）。拿到本机锁说明同机旧进程已死；只认同名且同会话（会话缺省时同名）。"""
+    from .store import LOST_FREE
+    t = _tag()
+    expire = ("UPDATE attempt SET lease_until = strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 seconds')"
+              " WHERE finished_at IS NULL AND worker = ?1 AND (?2 IS NULL OR session = ?2)"
+              " RETURNING id", [worker, session])
+    res = conn.batch([expire] + _reap_stmts(t, LOST_FREE if free is None else free))
+    return [(r["id"], r["status"]) for r in res[2]]
+
+#: 重型整册单（含 row_segment／glyph_match 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
+#: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment 或 glyph_match（12-08 全唐文 glyph_match→尾 的单在旧池失联 30／成功 8，row_segment 一条没有，原判定漏了）；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，
+#: 前缀可用环境变量 GUJI_JOBS_HEAVY_POOL 改（空串＝本机什么单都领，本机调试用）。只在新代码的执行方生效，旧进程要等自更新。
+#: 12-08 Book 第 7 轮：近 24h 旧池失联率 bench 3/7、roundcheck 2/6（w2 为 1/8、0/4），bench／roundcheck 单整单算重型，同样只派 w2 池。
+HEAVY_STEPS = ("row_segment", "glyph_match")
+HEAVY_POOL_DEFAULT = "w2-"
+
+
+def _heavy_cond() -> str:
+    """区间含某个重型步：from 缺＝从头（含）、from ≤ 该步；to 缺＝到尾、to ≥ 该步。每个重型步占两个参数（?10+2i, ?11+2i）。"""
+    parts = []
+    for i in range(len(HEAVY_STEPS)):
+        f, t = 10 + 2 * i, 11 + 2 * i
+        parts.append(f"((json_extract(j.spec, '$.steps.from') IS NULL OR json_extract(j.spec, '$.steps.from') IN"
+                     f" (SELECT value FROM json_each(?{f}))) AND (json_extract(j.spec, '$.steps.to') IS NULL OR"
+                     f" json_extract(j.spec, '$.steps.to') NOT IN (SELECT value FROM json_each(?{t}))))")
+    return " OR ".join(parts)
+
+
+def _heavy_args(worker: str) -> list:
+    """（?9 是否领重型单，其后每个重型步两个：能让区间含它的 from 取值、让区间不含它的 to 取值）。"""
+    from ..recompute.triggers import DEFAULT_ORDER
+    pool = os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT)
+    out: list = [1 if worker.startswith(pool) else 0]
+    for h in HEAVY_STEPS:
+        i = DEFAULT_ORDER.index(h)
+        out += [json.dumps(list(DEFAULT_ORDER[:i + 1])), json.dumps(list(DEFAULT_ORDER[:i]))]
+    return out
+
+
 _PICK = """
 SELECT j.id FROM job j
 WHERE j.status = 'queued'
@@ -210,19 +253,24 @@ WHERE j.status = 'queued'
        AND coalesce(r.book_id, '') = coalesce(j.book_id, '')))
   AND (?3 IS NULL OR j.kind IN (SELECT value FROM json_each(?3)))
   AND (?4 IS NULL OR j.id = ?4)
+  AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
+  AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab', 'bench', 'roundcheck')
+       OR (j.kind IN ('rerun', 'ab') AND NOT ({heavy})))
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
   (j.book IS ?5) DESC, j.created_at, j.id
-LIMIT 1""".format(now=NOW)
+LIMIT 1""".format(now=NOW, heavy=_heavy_cond())
 
 
-def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min) -> list[tuple[str, list]]:
+def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None) -> list[tuple[str, list]]:
     from .spec import version_n
     from .. import __version__
-    pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__)]
+    from .spec import book_id
+    pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__),
+                 json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker)]
     return [
         (f"UPDATE job SET status = 'running', attempts = attempts + 1, started_at = coalesce(started_at, {NOW}),"
          f" stage = 'claimed', progress = NULL, error = NULL, run_after = NULL, updated_at = {NOW}, mark = ?1"
@@ -238,7 +286,7 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min) -> list[t
 
 
 def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=None,
-          seen: dict | None = None, reap_too: bool = False) -> tuple[dict, dict] | None:
+          seen: dict | None = None, reap_too: bool = False, skip_books: list[str] | None = None) -> tuple[dict, dict] | None:
     """领一条可跑的单，返回 (job, attempt)；没有就 None。
 
     ``seen`` 给了就在同一批里报到（领到记 busy＋单号，没领到记 idle），``reap_too`` 先顺手收回过期领单——
@@ -247,7 +295,7 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
     t = _tag()
     stmts = _reap_stmts(_tag(), LOST_FREE) if reap_too else []
     off = len(stmts)
-    stmts += _claim_stmts(t, worker, session, affinity, kinds, only, LEASE_MIN)
+    stmts += _claim_stmts(t, worker, session, affinity, kinds, only, LEASE_MIN, skip_books)
     if seen is not None:
         stmts.append(_seen_stmt(worker, mark=t, **{"state": "idle", **{k: v for k, v in seen.items()
                                                                        if k != "job_id"}}))

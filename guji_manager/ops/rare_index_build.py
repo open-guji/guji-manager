@@ -21,7 +21,6 @@
 """
 from __future__ import annotations
 
-import os
 from concurrent.futures import ProcessPoolExecutor
 
 
@@ -70,7 +69,3 @@ def build_parallel(inst, cs: tuple[str, ...], jobs: int, build_shard=_build_shar
     names = [c for _, ns in results for c in ns]
     mat = np.concatenate(mats).astype(np.float32) if mats else np.zeros((0, 256), np.float32)
     return mat, names
-
-
-def default_jobs() -> int:
-    return max(1, os.cpu_count() or 1)

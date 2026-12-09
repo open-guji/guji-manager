@@ -9,10 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from test_datastore_pg import DSN, conn, repo  # noqa: F401  (fixtures)
+from test_datastore_pg import conn, repo  # noqa: F401  (fixtures)
 
 # 用到 Postgres 的用例跟 test_datastore_pg 同口径：没给测试库就跳过（装了 psycopg 也一样）
-_needs_pg = pytest.mark.skipif(not DSN, reason="没有 GUJI_TEST_PG_DSN（测试用 Postgres）")
 
 EXP = "exp/GUJI-612-try"
 

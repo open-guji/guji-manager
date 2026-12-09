@@ -211,9 +211,9 @@ def _align_ref_maps(st: ProductStore, book: str, pg: int) -> tuple[dict, dict]:
     卡片「整理本」一栏与上下文都读它——正是 seed_admit 做准入时用的那份对位
     （#247 起不再绕 `gold.v2_align.align_book`：那条路缺产物时要现建 34 万字的 8-gram
     索引，四庫 vol03 一次载入 6 s／600 MB 全花在这上）。整理本里若混进康熙部首码位
-    （⼰ U+2F30 之类），这里一并归一成正字（`utils.radicals.fold_radicals`）。
+    （⼰ U+2F30 之类），这里一并归一成正字（`review.radicals.fold_radicals`）。
     """
-    from .._cv import fold_radicals
+    from .radicals import fold_radicals
     ar = st.read(book, "align_ref", page_key(pg), "align_ref")
     if ar is None:
         return {}, {}

@@ -226,3 +226,32 @@ def test_check_iou_min_from_book_config(tmp_path):
     assert errs and "IoU" in errs[0] and "摆位" in errs[0]
     iou = C.ink_scores(page, thick, pages["0002"]["matrix"])[0]
     assert C.check(t, m, led, iou=1, page_png=lambda s: page, get=lambda k: thick, iou_min=iou - 0.01) == []
+
+
+def _sparse_page(w=4296, h=6065):
+    """近空白页：上下版框、10 条 5 像素细界栏、几个字（仿全唐文 101 r001 0083／0135，12-08）。"""
+    im = Image.new("L", (w, h), 255)
+    d = ImageDraw.Draw(im)
+    d.rectangle([300, 900, w - 200, 930], fill=0)
+    d.rectangle([300, h - 900, w - 200, h - 870], fill=0)
+    for i in range(10):
+        x = 400 + i * 360
+        d.rectangle([x, 930, x + 4, h - 900], fill=0)
+    for j in range(5):
+        d.rectangle([3300, 1400 + j * 260, 3420, 1520 + j * 260], fill=0)
+    return im
+
+
+def test_sparse_page_thin_rules_not_misreported_as_misplaced():
+    """全唐文 101 r001 0083／0134／0135：纯缩放的正确图，200 宽核图时细界栏走样报错位（摆位 0.93）。"""
+    P = _sparse_page()
+    s, _, _ = C.scaled_size(P.width, P.height, 3840)
+    M = C.cos_matrix([[1, 0, 0], [0, 1, 0], [0, 0, 1]], s)
+    cos = C.encode(C.to_bw(P, 3840))
+    page = _png(P)
+    assert C.ink_scores(page, cos, M, 200)[1] < C.ALIGN_MIN        # 旧缩宽误报
+    assert C.ink_scores(page, cos, M)[1] >= C.ALIGN_MIN            # 缺省缩宽不误报
+    shifted = list(M)
+    shifted[2] += 25                                               # 真错位仍抓得到
+    iou, al = C.ink_scores(page, cos, shifted)
+    assert al < C.ALIGN_MIN or iou < 0.5

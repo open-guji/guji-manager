@@ -381,3 +381,38 @@ def test_cell_rows_match_pending_stats_columns():
     assert [r["kind"] for r in rows] == ["body", "roster"]
     diagnose.signals(rows, None)                               # suggest 用的同一入口能吃
     assert RC.cell_rows("046", facts, None)[0]["pending_reason"] == "unknown"   # 原因码没算成
+
+
+def test_selfcheck_state_none_and_stale(monkeypatch, tmp_path):
+    from guji_manager import round_check as rc
+    import guji_manager._cv as _cvm
+    from guji_manager.clustering import glyph_selfcheck as G
+    db = tmp_path / "glyph.db"
+    monkeypatch.setattr(_cvm, "glyph_db_path", lambda: str(db), raising=False)
+    monkeypatch.setattr(G, "load_findings", lambda out=None: ({}, []))
+    assert rc.selfcheck_state()["state"] == "none"
+    db.write_bytes(b"")
+    monkeypatch.setattr(G, "load_findings", lambda out=None: ({"db_fp": "k1:1:old", "created_at": "t"}, []))
+    monkeypatch.setattr(G, "library_rows", lambda p: {})
+    monkeypatch.setattr(G, "_fingerprint", lambda lib: "k1:0:new")
+    assert rc.selfcheck_state()["state"] == "stale"
+    monkeypatch.setattr(G, "_fingerprint", lambda lib: "k1:1:old")
+    assert rc.selfcheck_state()["state"] == "fresh"
+
+
+def test_preflight_lists_all_missing(tmp_path):
+    ws, cv = tmp_path / "ws", tmp_path / "cv"
+    (ws / "config").mkdir(parents=True)
+    cv.mkdir()
+    (ws / "config" / "b.yaml").write_text("sim: models/glyph_sim_qtw_v2/model.pt\n", encoding="utf-8")
+    miss = RC.preflight(ws, cv)
+    assert len(miss) == 3
+    assert any("pair_clf" in m["缺"] for m in miss) and any("glyph_sim_qtw_v2" in m["缺"] for m in miss)
+    assert any("corpus" in m["缺"] for m in miss)
+    (ws / "corpus").mkdir()
+    (ws / "corpus" / "a.txt").write_text("x", encoding="utf-8")
+    (ws / "config" / "groups").mkdir()
+    (ws / "config" / "groups" / "pair_clf.json").write_text("{}", encoding="utf-8")
+    (cv / "models" / "glyph_sim_qtw_v2").mkdir(parents=True)
+    (cv / "models" / "glyph_sim_qtw_v2" / "model.pt").write_text("x", encoding="utf-8")
+    assert RC.preflight(ws, cv) == []

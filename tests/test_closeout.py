@@ -1,5 +1,6 @@
 """标 main 后收尾：锚点待审格、红线、dev 错位写回、叠改字（不连网、不连库）。"""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -214,7 +215,7 @@ def test_overlay_verify_catches_misalignment():
 
 
 # ---------- CLI 与 remap_data 联调（有 book-text 检出才跑） ----------
-BT = Path("/home/user/open-guji/book-text")
+BT = Path(os.environ.get("GUJI_BOOK_TEXT") or "/home/user/open-guji/book-text")   # book-text 检出；不在就跳过
 
 
 @pytest.mark.skipif(not (BT / "scripts/book-text/remap_anchors.py").is_file(), reason="无 book-text 检出")

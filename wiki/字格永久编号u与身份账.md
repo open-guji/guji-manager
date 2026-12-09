@@ -1,6 +1,6 @@
 # 字格永久编号 u 与身份账
 
-> 按 guji-manager **v0.6.24**（2026-11-26）写。细节和全部命令见仓里的 [doc/参考/字格身份账.md](https://github.com/open-guji/guji-manager/blob/dev/doc/参考/字格身份账.md)，改挂清单见 [doc/4-反馈迭代/设计-字格u改挂.md](https://github.com/open-guji/guji-manager/blob/dev/doc/4-反馈迭代/设计-字格u改挂.md)。
+> 按 guji-manager **v0.6.24**（2026-11-26）写。细节和全部命令见仓里的 [doc/参考/字格身份账.md](https://github.com/open-guji/guji-manager/blob/dev/doc/参考/字格身份账.md)。
 
 ## 一句话
 

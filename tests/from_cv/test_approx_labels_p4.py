@@ -18,25 +18,16 @@ from guji_manager.products_io import active_step  # 收尾步名随本机 cv（c
 import sqlite3
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pytest
 
 import open_guji_cv.steps  # noqa: F401
-from open_guji_cv.clustering.audit import evict_instance
 from open_guji_cv.clustering.glyph_db import GlyphDB
-from guji_manager.feedback.consumers import glyphdb_admit
 from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
 from guji_manager.review.verdict_view import review_verdicts
+from _helpers.img import rect_line_png as _png
 
 BOOK = "abook"
-
-
-def _png(k: int = 0) -> bytes:
-    img = np.full((80, 80), 255, np.uint8)
-    cv2.rectangle(img, (6 + k % 20, 10), (70, 70 - k % 15), 0, 4)
-    cv2.line(img, (10, 10 + k % 30), (70, 40), 0, 3)
-    return cv2.imencode(".png", img)[1].tobytes()
 
 
 def _ev(key: str, payload: dict, seq: int = 1, ts: str | None = None, actor: str = "user",

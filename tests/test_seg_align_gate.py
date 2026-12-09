@@ -1,0 +1,38 @@
+from guji_manager import seg_align_gate as ag
+from guji_manager.review.reasons import Cell
+
+
+def _page(n_noref=10, good=True, page=5):
+    cells = {}
+    for i in range(1, n_noref + 1):
+        cid = f"01:{page}:{(i - 1) // 5 + 1}:{i}"
+        cells[f"{page}:{(i - 1) // 5 + 1}:{i}"] = Cell(id=cid, char="字", ref=None, cands=[["字" if good else "它", 0.97 if good else 0.7]])
+    return cells
+
+
+def test_page_without_ref_but_good_cut_is_not_suspect():
+    rows = ag.evaluate(_page(good=True))
+    assert rows and all(r["verdict"] == "对位缺·切分无恙" for r in rows)
+
+
+def test_page_with_weak_evidence_is_suspect():
+    rows = ag.evaluate(_page(good=False))
+    assert rows and any(r["verdict"] == "疑切分" for r in rows)
+
+
+def test_frag_cell_is_not_ok():
+    c = Cell(id="01:5:1:1", char="字", cands=[["字", 0.99]], frag=True)
+    assert not ag.cell_ok(c)
+
+
+def test_blank_tail_seats_are_not_suspect():
+    cells = {}
+    for i in range(1, 13):
+        cells[f"39:7:{i}"] = Cell(id=f"51:39:7:{i}", char="𭽖", cands=[["𭽖", 0.42]], doubts=["context_blank_cell"])
+    rows = ag.evaluate(cells)
+    assert rows and all(r["verdict"] == "空位格·非切分" for r in rows)
+
+
+def test_run_counts_cells_read_and_zero_is_visible(tmp_path):
+    read = {}
+    assert ag.run(["99"], tmp_path, read=read) == [] and read == {"99": 0}   # 读空：调用方据此拒绝「0 命中＝过」

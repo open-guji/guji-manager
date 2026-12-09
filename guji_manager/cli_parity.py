@@ -11,16 +11,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
-import sys
 import urllib.error
 import urllib.request
 
+from .volkey import label_key
 
-def vol_key(v: object) -> str:
-    """册／章号归一：取其中的数字、去前导零（``01``／``001``／``vol01`` 同口径，同 Worker normVol）；没有数字原样。"""
-    m = re.search(r"\d+", str(v))
-    return str(int(m.group())) if m else str(v)
+#: 册／章号归一：取其中的数字、去前导零（``01``／``001``／``vol01`` 同口径，同 Worker normVol）；没有数字原样。
+#: 见 `volkey.label_key`。
+vol_key = label_key
 
 
 def compare(db_open: dict[tuple[str, str], int], site: dict[tuple[str, str], int]) -> list[dict]:

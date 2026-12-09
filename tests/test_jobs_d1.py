@@ -282,3 +282,70 @@ def test_init_split_keeps_manager_min_trigger():
     c.executescript(text)
     c.execute("DROP TRIGGER attempt_manager_min")
     c.execute(trig[0])
+
+
+def test_claim_skip_books(conn):
+    """读不了缺省书私仓的执行方只跳过那部书的单（含没写 book_id 的缺省书单），别的书照领（12-06 w2-2/4/15）。"""
+    a = _sub(conn, "hz1")                                              # 缺省书（book_id 空）
+    c = _sub(conn, "hq1", book="vol02")
+    _set(conn, "UPDATE job SET book_id = '995ejelvk0' WHERE id = ?", c["id"])
+    got = S.claim(conn, "w1", skip_books=["96mid1ogzk"])
+    assert got is not None and got[0]["id"] == c["id"]
+    assert S.claim(conn, "w1", skip_books=["96mid1ogzk"]) is None      # 只剩缺省书的单
+    assert S.claim(conn, "w2")[0]["id"] == a["id"]                     # 读得了的机器照领
+
+
+def test_reclaim_own_on_restart(conn):
+    """执行方重起（同名同会话）：上个进程没收尾的领单当场收回排队，不等 10 分钟租约（12-08 全唐文失联）。"""
+    a = _sub(conn, "h1")
+    b = _sub(conn, "h2", book="vol02")
+    _, att = S.claim(conn, "w1", session="s1")
+    _, other = S.claim(conn, "w2", session="s2")
+    assert S.reclaim_own(conn, "w1", session="sX") == []          # 会话不同不动
+    assert S.reclaim_own(conn, "w1", session="s1") == [(a["id"], "queued")]
+    assert S.heartbeat(conn, att["id"]) == "lost"
+    assert S.get(conn, b["id"])["status"] == "running"            # 别人的不动
+    assert S.heartbeat(conn, other["id"]) != "lost"
+    assert S.reclaim_own(conn, "w1", session="s1") == []
+
+
+def test_claim_heavy_row_segment_only_w2_pool(conn, monkeypatch):
+    """含 row_segment 的 rerun/ab 单只派 w2- 池；不含的、非 rerun 的照旧谁都领（12-08）。"""
+    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
+    cases = {  # 书 → steps
+        "h1": {"from": None, "to": None},                       # 整条
+        "h2": {"from": "border_detect", "to": "row_segment"},
+        "h3": {"from": "column_band", "to": "cell_shrink"},
+        "h4": {"from": "glyph_match", "to": None},              # 12-08 全唐文 glyph_match→尾：旧池白跑，也算重型
+    }
+    ids = {}
+    for i, (h, st) in enumerate(cases.items()):
+        ids[h] = S.submit(conn, _spec(f"b{i}", steps=st), h, by="A20", why="测")["id"]
+    light = {"from": "cell_traits", "to": None}
+    ids["l"] = S.submit(conn, _spec("b9", steps=light), "hl", by="A20", why="测")["id"]
+    got = S.claim(conn, "worker-7")                                   # 旧池：只能领不含 row_segment 的
+    assert got[0]["id"] == ids["l"]
+    assert S.claim(conn, "worker-8") is None
+    j, _ = S.claim(conn, "w2-3")
+    assert j["id"] == ids["h1"]
+    monkeypatch.setenv("GUJI_JOBS_HEAVY_POOL", "")                    # 空串＝本机什么都领
+    assert S.claim(conn, "worker-8")[0]["id"] == ids["h2"]
+    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL")
+    assert S.claim(conn, "worker-8") is None
+    assert S.claim(conn, "w2-4")[0]["id"] == ids["h3"]
+    assert S.claim(conn, "w2-5")[0]["id"] == ids["h4"]
+
+
+def test_claim_bench_roundcheck_only_w2_pool(conn, monkeypatch):
+    """bench／roundcheck 单整单算重型，只派 w2- 池（12-08 Book 第 7 轮）；其余 kind 照旧。"""
+    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
+    light = {"from": "cell_traits", "to": None}
+    ids = {}
+    for i, k in enumerate(("bench", "roundcheck", "eval")):
+        j = S.submit(conn, _spec(f"b{i}", steps=light), f"hk{i}", by="A20", why="测")
+        _set(conn, "UPDATE job SET kind = ?1 WHERE id = ?2", k, j["id"])   # 绕过各 kind 的 spec 校验，只测领单过滤
+        ids[k] = j["id"]
+    assert S.claim(conn, "worker-7")[0]["id"] == ids["eval"]          # 旧池只能领非重型
+    assert S.claim(conn, "worker-7") is None
+    got = {S.claim(conn, "w2-1")[0]["id"], S.claim(conn, "w2-2")[0]["id"]}
+    assert got == {ids["bench"], ids["roundcheck"]}

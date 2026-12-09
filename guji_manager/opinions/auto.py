@@ -21,6 +21,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from ..util import vcs
 from . import revise as V
 from .schema import cell_key, norm_class, now_iso
 from .textsrc import BookText, vol_key
@@ -86,7 +87,7 @@ def decide_pending(st, rules: dict) -> list[dict]:
 # ---------------- S4–S6：聚批、改文本、检查、提交 ----------------
 
 def _git(root: Path, *args: str, check: bool = True) -> str:
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    r = vcs.git(root, *args, check=False, harden=False)
     if check and r.returncode != 0:
         raise AutoError(f"git {' '.join(args)} 失败：{(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()

@@ -70,6 +70,8 @@ WS_REPOS = {"96mid1ogzk": "guji-workspace/96mid1ogzk-si-ku-zong-mu",
             "995ejelvk0": "guji-workspace/995ejelvk0-quan-tang-wen",       # 全唐文（2026-11-20：roundcheck 单只给 --book-id、新执行机没克隆就备不了工作区）
             "988g89tszv": "guji-workspace/988g89tszv-han-shu-wen-yuan-ge",  # 漢書文淵閣本（2026-11-29：#18431 没登记，准备退回旧总仓找不到目录）
             "98y6h42f41": "guji-workspace/98y6h42f41-zhu-feng-lin-ji",      # 朱楓林集（2026-11-29 同补）
+            "988g7gsqhd": "guji-workspace/988g7gsqhd-bei-xing-ri-lu-zhi-bu-zu-zhai",  # 北行日錄（2026-12-05：从老总仓迁出）
+            "998a1ukohs": "guji-workspace/998a1ukohs-zeng-guang-you-xue-xu-zhi",      # 增廣幼學須知（2026-12-05：从老总仓迁出）
             "99k3i35yww": "guji-workspace/mai-jing"}                       # 脉经（2026-11-30 CV0：书仓名不带书 id，bench 找 99k3i35yww-* 找不到）
 
 #: 中心库工作区 id 是短名、不等于 10 位书 ID 的老书（同 uid/audit.WS_BOOK_ID）。bench 登记表按工作区 id 写书（殿本 siku-zongmu），
@@ -80,6 +82,23 @@ WS_SHORT_IDS = {"siku-zongmu": "96mid1ogzk", "beixing-guben": "988g7gsqhd"}
 def repo_book_id(book: str) -> str:
     """找书仓用的书 ID：短工作区 id 换成 10 位书 ID，其余原样。"""
     return WS_SHORT_IDS.get(book, book)
+
+
+def ws_repo_of(book: str, discover: bool = False) -> str | None:
+    """这部书的工作区仓 ``guji-workspace/<仓名>``：先查手工登记表 ``WS_REPOS``；没登记且 ``discover`` 为真，
+    再按本机书仓 origin／gh 搜索自动找（``jobs.book_repo.discover``，GM2 12-06：开书不用再手工补登记）。
+
+    ``job submit``、bench、执行方都走这一个入口，免得各处各查各的。找不到返回 None；找到多个抛 ``book_repo.AmbiguousRepo``。
+    执行机上不一定有 gh 搜索权限，所以执行方只查表（``discover=False``）、靠单子里存的 ws_repo。"""
+    book = repo_book_id(book or "")
+    if not book:
+        return None
+    if WS_REPOS.get(book):
+        return WS_REPOS[book]
+    if not discover:
+        return None
+    from . import book_repo as BR
+    return BR.discover(book)
 
 
 def book_id(spec: dict) -> str | None:
@@ -120,6 +139,11 @@ _NOT_HASHED = ("why", "output", "cv_ref", "ws_repo", "manager_min", "manager_min
 
 class SpecError(ValueError):
     """任务定义不合规。消息直接给提交人看。"""
+
+
+def is_short_sha(ref: str) -> bool:
+    """4–39 位十六进制＝缩写 sha（执行方 git fetch 按名取不到）。"""
+    return bool(re.fullmatch(r"[0-9a-f]{4,39}", ref))
 
 
 def normalize(raw: dict, *, resolve=None) -> dict:
@@ -290,7 +314,7 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     if s["ws_repo"] and not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", s["ws_repo"]):
         raise SpecError(f"ws_repo 不合规（要 owner/repo）：{s['ws_repo']!r}")
     if not s["ws_repo"]:
-        s["ws_repo"] = WS_REPOS.get(book_id(s) or "")
+        s["ws_repo"] = ws_repo_of(book_id(s) or "")
     s["why"] = s.get("why") or None
     s.pop("manager_min_n", None)              # 由 manager_min 推，不收手填
     if s.get("manager_min"):
@@ -342,6 +366,10 @@ def _check_bench(b, kind: str) -> dict | None:
     for k in ("label", "dataset"):
         if b.get(k) is not None and not (isinstance(b[k], str) and _LABEL.match(b[k])):
             raise SpecError(f"bench.{k} 不合规：{b[k]!r}")
+    if isinstance(b.get("dataset"), str) and is_short_sha(b["dataset"]):
+        # 执行方 git fetch 按名取，缩写 sha 取不到，整单 blocked（#22344–22353，12-05，CV0 12-07 盘点）
+        raise SpecError(f"bench.dataset 要写完整 40 位提交号或分支名，缩写 sha 执行方取不到：{b['dataset']!r}"
+                        "（git rev-parse <缩写> 展开后再交）")
     if b.get("note") is not None and not isinstance(b["note"], str):
         raise SpecError("bench.note 要是字符串")
     out = {"id": b["id"], "book": b["book"], "vols": vols, "params": params or None,

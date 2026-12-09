@@ -1,6 +1,5 @@
-"""任务库的读写。连法看 databases.toml 的 ``[jobs]``：``pg-tunnel``＝美国机 Postgres（经 jobsdb 隧道，要
-JOBSDB_TOKEN＋JOBSDB_PASSWORD），``d1-worker``／``sqlite``＝D1 独立库 guji-jobs（2026-11-22 用户定搬，见 ``store_d1``）。
-下面各函数是 Postgres 写法；连接是 D1 的（``conn.is_d1``）就转给 ``store_d1`` 的同名函数。
+"""任务库的读写。连法看 databases.toml 的 ``[jobs]``：``d1-worker``／``sqlite``＝D1 独立库 guji-jobs（2026-11-22 用户定搬，见 ``store_d1``）。
+下面各函数是 Postgres 写法（旧库已删，只剩 D1 一条路）；连接是 D1 的（``conn.is_d1``）就转给 ``store_d1`` 的同名函数。
 
 任务库 11-03 从 Neon 切到美国机；Neon 项目 2026-11-19 已删，没有退路。`GUJI_JOBS_BRANCH` 只影响产物包的改动名。
 领单：`FOR UPDATE SKIP LOCKED` 挑一条 queued，同册有在跑的就跳过（另有唯一索引兜底）；
@@ -45,8 +44,7 @@ def enabled() -> bool:
         return True
     if spec["driver"] == "d1-worker":
         return bool(dbconfig.tokens("jobs"))
-    from . import jobsdb
-    return jobsdb.enabled()
+    return False
 
 
 def connect():
@@ -55,13 +53,7 @@ def connect():
     if backend() == "d1":
         from . import d1
         return d1.connect()
-    from . import jobsdb
-    if jobsdb.enabled():
-        c = jobsdb.connect()
-        c.autocommit = True
-        return c
-    raise SystemExit("任务库在美国机，本 shell 没有 JOBSDB_TOKEN（Neon 已删，没有退路）。"
-                     "请用 guji_jobs（会自动载入 secret），或先 . /etc/guji_secrets.sh。")
+    raise SystemExit("任务库已在 D1（databases.toml 的 [jobs]）；旧 Postgres 任务库 11-26 已删，没有退路。")
 
 
 def connect_central():
@@ -285,6 +277,12 @@ def retry(conn, job_id: int, by: str) -> bool:
 
 # ── 执行方 ────────────────────────────────────────────────────────────────
 
+@_routed
+def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | None = None) -> list[tuple[int, str]]:
+    """执行方上线时收回自己旧进程没收尾的领单（只 D1 实现，见 store_d1.reclaim_own）。"""
+    return []
+
+
 def reap(conn) -> list[tuple[int, str]]:
     """租约过期的 attempt 记 lost，任务退回排队（次数用完记 failed）；依赖失败的排队单记 blocked。"""
     if _d1(conn):
@@ -339,6 +337,7 @@ WITH c AS (
     AND (j.book IS NULL OR NOT EXISTS (SELECT 1 FROM jobs.job r WHERE r.book = j.book
          AND coalesce(r.book_id, '') = coalesce(j.book_id, '') AND r.status = 'running'))
     AND (%(kinds)s::text[] IS NULL OR j.kind = ANY(%(kinds)s))
+    AND (%(skip)s::text[] IS NULL OR coalesce(j.book_id, %(dbk)s) <> ALL(%(skip)s))
     AND (%(only)s::bigint IS NULL OR j.id = %(only)s)
     AND (j.run_after IS NULL OR j.run_after <= now() OR %(only)s::bigint IS NOT NULL)
     AND coalesce((j.spec->>'manager_min_n')::bigint, 0) <= %(mv)s
@@ -356,7 +355,7 @@ FROM c WHERE j.id = c.id RETURNING j.*
 
 def claim(conn, worker: str, *, session: str | None = None, affinity: str | None = None,
           kinds: list[str] | None = None, only: int | None = None, seen: dict | None = None,
-          reap_too: bool = False) -> tuple[dict, dict] | None:
+          reap_too: bool = False, skip_books: list[str] | None = None) -> tuple[dict, dict] | None:
     """领一条可跑的单，返回 (job, attempt)；没有就 None。
 
     ``reap_too``：先收回过期领单；``seen``（worker_seen 的参数，不含 state／job_id）：领完顺手报到，
@@ -364,14 +363,19 @@ def claim(conn, worker: str, *, session: str | None = None, affinity: str | None
     if _d1(conn):
         from . import store_d1
         return store_d1.claim(conn, worker, session=session, affinity=affinity, kinds=kinds, only=only, seen=seen,
-                              reap_too=reap_too)
+                              reap_too=reap_too, skip_books=skip_books)
     if reap_too:
         reap(conn)
-    got = _claim_pg(conn, worker, session=session, affinity=affinity, kinds=kinds, only=only)
+    got = _claim_pg(conn, worker, session=session, affinity=affinity, kinds=kinds, only=only, skip_books=skip_books)
     if seen is not None:
         worker_seen(conn, worker, state="busy" if got else seen.get("state", "idle"), job_id=got and got[0]["id"],
                     **{k: v for k, v in seen.items() if k not in ("state", "job_id")})
     return got
+
+
+def _default_book_id() -> str:
+    from .spec import book_id
+    return book_id({}) or ""
 
 
 def _manager_n() -> int:
@@ -380,12 +384,13 @@ def _manager_n() -> int:
     return version_n(__version__)
 
 
-def _claim_pg(conn, worker, *, session, affinity, kinds, only):
+def _claim_pg(conn, worker, *, session, affinity, kinds, only, skip_books=None):
     import psycopg
     for _ in range(5):
         try:
             with conn.transaction():
                 j = _one(conn.execute(_CLAIM, {"kinds": kinds, "aff": affinity, "only": only, "who": worker,
+                                                  "skip": skip_books or None, "dbk": _default_book_id(),
                                                   "mv": _manager_n()}))
                 if j is None:
                     return None

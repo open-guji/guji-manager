@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import subprocess
@@ -178,10 +179,38 @@ def push_pack_rate(book: str, ws: str | None, label: str | None = None) -> None:
         print(f"（包口径人审率没起来：{e}）")
 
 
+def promote_hints(book: str, label: str, ws: str | None) -> list[str]:
+    """标 main 后的提示（GM2 12-06，只提示不动手，永远不抛）：
+    ① 这册 land 过、上次对到的包 ≠ 新 main → 还没重新 land（殿本 43 册教训：重切升 main 后须 uid advance→db sync→land）；
+    ② 新旧收尾目录并存（老册没 migrate-name 就局部重跑）→ 提示 `decide migrate-name`（史記 15 册 12-05；导出已按页并认，#1868）。"""
+    out: list[str] = []
+    if not ws:
+        return out
+    try:
+        done = landed_pack(book, ws)
+        if done and done != label:
+            out.append(f"⚠ {book} 上次 land 对到 {done}，现在 main 是 {label}，线上还没重新 land；"
+                       f"按序：guji uid advance {book} → guji db sync → guji land {book} --apply（别漏 uid advance）")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from .products_io import mixed_dirs
+        from .snap.importer import products_root_for
+        mx = mixed_dirs(products_root_for(Path(ws)), book)
+        if mx:
+            out.append(f"⚠ {book} 收尾产物新旧目录并存（char_decide {mx[0]} 页，seed_admit 另有 {mx[1]} 页）：读写已按页并认，"
+                       f"但迁移没做完；要整理跑 cv 的 decide migrate-name {book}（见并存会拒迁，先看 doc 里并存的处理）")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def on_promote(book: str, label: str, ws: str | None = None) -> None:
     """cv 标 main 后调用。永远不抛：自动对账失败不能挡标 main。"""
     record_main(book, label, ws)
     push_pack_rate(book, ws, label)
+    for h in promote_hints(book, label, ws):
+        print(h)
     try:
         if os.environ.get("GUJI_AUTO_ONLINE_LISTS", "1") == "0":
             return
@@ -236,9 +265,9 @@ def _packs(vol: str, ws: str, env: dict) -> list[dict]:
 
 def landed_pack(vol: str, ws: str) -> str | None:
     """这册上次 `guji land --apply` 对到的包标签（`_land/landed.json` 的 pack）；没落过返回 None。"""
-    from pathlib import Path
-    from .land import landed_path, read_json
-    return (read_json(landed_path(Path(ws), vol), {}) or {}).get("pack")
+    from .util.jsonio import read_json
+    # 路径同 `land.landed_path`（不 import land：那条边把 online_lists 拉进 collect／land 的大 import 环）
+    return (read_json(Path(ws) / "reports" / vol / "_land" / "landed.json", {}) or {}).get("pack")
 
 
 def follow_main(vol: str, ws: str) -> int:

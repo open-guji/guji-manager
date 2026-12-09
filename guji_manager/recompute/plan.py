@@ -102,7 +102,7 @@ def spec(job: PlannedJob) -> dict:
     """→ 写进任务库的 spec 形状（``jobs.spec.normalize`` 会再规整；比对、记账用）。"""
     r: Recipe = job.recipe
     s = {"kind": "rerun", "book": job.vol, "book_id": job.book, "cv": r.cv, "pipeline": r.pipeline,
-         "pages": page_str(job.pages), "steps": {"from": job.step_from, "to": None}, "force": bool(job.force),
+         "pages": page_str(job.pages), "steps": {"from": step_for(job.step_from, r), "to": None}, "force": bool(job.force),
          "base": r.main_label, "book_overrides": dict(r.override or {}), "params": dict(r.params or {}),
          "output": {"change": change_name(job), "note": None, "pack": True}, "manager_min": r.manager_min,
          "env": {}, "why": why(job)}
@@ -112,13 +112,31 @@ def spec(job: PlannedJob) -> dict:
     return s
 
 
+#: cv 收尾步改名（seed_admit → char_decide）的那一版；配方 cv 早于它的单，``--from`` 要写旧名（12-06 #22483–#22485 写新名在 cv 0.9.4 上全失败）
+DECIDE_RENAMED_IN = (0, 9, 16)
+
+
+def _cv_ver(r: Recipe) -> tuple[int, ...] | None:
+    import re
+    m = re.match(r"cv(\d+)\.(\d+)\.(\d+)", r.main_label or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def step_for(step: str, r: Recipe) -> str:
+    """认页用新步名；交单时按配方 cv 换回它认得的名字（只 char_decide 改过名）。认不出版本照新名。"""
+    v = _cv_ver(r)
+    if step == "char_decide" and v is not None and v < DECIDE_RENAMED_IN:
+        return "seed_admit"
+    return step
+
+
 def submit_argv(job: PlannedJob) -> list[str]:
     """→ ``guji job submit`` 参数（A 级只打印、不交）。配方不可交（``ok()`` 假）也照拼，调用方自己挡。"""
     r = job.recipe
     a = ["guji", "job", "submit", "--book-id", job.book, "--book", job.vol, "--cv", str(r.cv)]
     if r.pipeline:
         a += ["--pipeline", r.pipeline]
-    a += ["--from", job.step_from, "--pages", page_str(job.pages), "--base", r.main_label]
+    a += ["--from", step_for(job.step_from, r), "--pages", page_str(job.pages), "--base", r.main_label]
     if r.override:
         a += ["--override", json.dumps(r.override, ensure_ascii=False, separators=(",", ":"))]
     if r.params:

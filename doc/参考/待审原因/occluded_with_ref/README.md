@@ -1,5 +1,7 @@
 # D01 `occluded_with_ref`：有遮挡
 
+> 本目录的 `scripts/` 一次性分析脚本已删（2026-12-05），要看去 git 历史；下文提到的脚本路径只作来历。
+
 > [待审原因总览](../README.md)　·　兄弟：[D02 有遮挡且参校本缺](../occluded_no_ref/README.md)
 
 **一句话**：被印章或污渍遮住，整理本这一位有字，请看图上像不像。
@@ -23,7 +25,7 @@ H01 ←     遮挡 ∧ 整理本字 ∈ {日 曰 己 已 巳} ∧ 机器字没�
 
 ## 二、现状（第 7 轮殿本 vol20–99）
 
-D01 52 格（35 册），**34 格在首叶（p1）**，其余零散在卷内印页。逐格看图后（金标 `benchmark/D-gold-第7轮105格.tsv`，D01／D02 共用一份；图 `图/`）：
+D01 52 格（35 册），**34 格在首叶（p1）**，其余零散在卷内印页。逐格看图后（金标 [`benchmark/D-gold-第7轮105格.tsv`](benchmark/D-gold-第7轮105格.tsv)，D01／D02 共用一份；图 `图/`）：
 
 | 类 | 格 | 看图结论 | 怎么办 |
 |---|---:|---|---|
@@ -43,7 +45,7 @@ D01 52 格（35 册），**34 格在首叶（p1）**，其余零散在卷内印�
 
 ## 三、整条流程（下一本书怎么快速做）
 
-1. **现算**：`doc/01-粗校/待审原因/ref_lacuna/scripts/按码现算.py --codes D01,D02,H01 --books siku --out <目录> --glyph-db <glyph.db>`（装法见该脚本头：假工作区、`psycopg[binary]`、`websockets`、`GUJI_DATA_TOKEN=$GUJI_DATA_TOKEN_READ`）。出 `cells-occluded_with_ref.tsv`／`-occluded_no_ref.tsv`／`-hard_pair.tsv`。
+1. **现算**：`ref_lacuna/scripts/按码现算.py`（12-05 已删，见 git 历史）`--codes D01,D02,H01 --books siku --out <目录> --glyph-db <glyph.db>`（装法见该脚本头：假工作区、`psycopg[binary]`、`websockets`、`GUJI_DATA_TOKEN=$GUJI_DATA_TOKEN_READ`）。出 `cells-occluded_with_ref.tsv`／`-occluded_no_ref.tsv`／`-hard_pair.tsv`。
 2. **取证据**：每格的 seed_admit 产物里有 `evidence.occluded`（密度、默认字来源 via）、`lane_skip`（库否决的 cov、库首位、why）、`fold_pending`。
 3. **裁图看图**：`scripts/d_crops.py` 逐册拉 ★main 的 cell_shrink 和书影，按 `bbox_page` 裁格；`scripts/d_sheet.py` 每 18–20 格拼一张（格图＋整理本字＋库首位＋整理本前后文）。可疑格再放大对比。
 4. **分类**（每格只下一个结论）：J 己已巳族、R 整理本字对、E 整理本字错（写图字）、S 对位错位、C 切半截、? 看不准。上下文通顺性是最快的旁证，但**只作旁证**，定字以图为准。
@@ -107,4 +109,4 @@ params:
 
 - 逐格明细与图：本目录 `benchmark/`、`图/`；原稿 ai-team `domain/CV/质检/待审原因深挖/D01-*.md`、`D02-*.md`；第 7 轮全局分析 ai-team `domain/CV/质检/待审清单-2026-11-07-r7/按码-A24-第8轮建议.md`。
 - cv：`doc/design/印章遮挡格-判据与放行.md`、`doc/4-定字/字组/折叠组.md`。
-- manager：`doc/01-粗校/印章遮挡格-校对处理.md`（校对环节怎么处理）。
+- manager：[印章遮挡格-校对处理](../../../../wiki/自动化流程/印章遮挡格-校对处理.md)（校对环节怎么处理）。

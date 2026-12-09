@@ -13,8 +13,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-#: 名字 → (cv 内模块, 属性名；None 表示模块本身)；与 cv `manager_api._EXPORTS` 同步，只给旧 cv 兜底用。
+#: 名字 → (cv 内模块, 属性名；None 表示模块本身)。cv 有 `manager_api` 时先查它；不在 `manager_api` 里的名字
+#: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
+    # 册名按数值认的唯一实现（cv #2700，v0.10.35）：manager 不再自己猜 02≡2
+    "resolve_volume": ("core.volume_alias", "resolve_volume"),
+    "same_number": ("core.volume_alias", "same_number"),
     "WorkerSource": ("datastore.client", "WorkerSource"),
     # 候选字线（CV3 2026-11-28）：`guji audit cands`
     "glyph_candidate_mod": ("steps.glyph_candidate", None),
@@ -22,14 +26,10 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "frozen_pack_mod": ("eval.frozen_pack", None),   # 按步冻结包（cv #2379，12-01）：bench 起跑前取包、has_step
     "context_rank_mod": ("steps.context_rank", None),
     "ctx_fill_mod": ("clustering.ctx_fill", None),
-    "pending_cells": ("feedback.pending_cells", "pending_cells"),   # 换包收尾：产物→待审格（cv #1835，GM4 11-24）
-    "patch_reader": ("feedback.pending_cells", "patch_reader"),   # 格号→字块图文件（整图坐标现切；看图对照图用）
-    "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "groups_of": ("groups.registry", "groups_of"),
     "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups
     "wenyi_no_human_groups": ("groups.wenyi", "no_human_groups"),   # 拿不准也不出人工页的组（cv #2291，11-30，己已巳）
     "wenyi_groups_for": ("groups.wenyi", "wenyi_groups_for"),   # 按书取混用字组（cv #2613，12-04 混用字组 v2）：review-pages --book/--series
-    "wenyi_mixed_pairs_for": ("groups.wenyi", "mixed_pairs_for"),   # 这本书的放行 A 档字对（cv #2613；派生 A 档另行）
     # opinions（P2 搬来）
     "data_home": ("core.workspace", "data_home"),
     "central_data_dir": ("core.workspace", "central_data_dir"),
@@ -41,11 +41,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ProductStore": ("products.store", "ProductStore"),
     "products_root": ("core.workspace", "products_root"),
     "EventLog": ("feedback.events", "EventLog"),
-    "load_ver_equiv": ("feedback.rulings", "load_ver_equiv"),
-    "page_cells_sha": ("feedback.rulings", "page_cells_sha"),
     "ruling_validate": ("feedback.rulings", "validate_payload"),   # cv #1837 起；旧 cv 没有，调用方要兜底
-    "pending_cells": ("feedback.pending_cells", "pending_cells"),
-    "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "batches_root": ("core.workspace", "batches_root"),
     "verdicts_root": ("core.workspace", "verdicts_root"),
     "check_manual_cells": ("feedback.lookup", "check_manual_cells"),
@@ -67,9 +63,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "imread": ("utils.image_io", "imread"),
     # 按格号取格图（cv #2514，12-02 取图口径）：右上原点 x→W−1−x 的唯一入口
     "crop_cell": ("feedback.cell_image", "crop_cell"),
-    "crop_cell_by_key": ("feedback.cell_image", "crop_cell_by_key"),
     "to_tl_box": ("feedback.cell_image", "to_tl_box"),
-    "key_of_u": ("feedback.cell_image", "key_of_u"),
     "steps": ("steps", None),
     "ProductMissing": ("errors", "ProductMissing"),
     "out": ("cli_v2", "_out"),
@@ -129,10 +123,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "book_config_effective": ("core.book_config", "effective_book_dict"),   # corpus 缺省号认运行覆盖（2026-11-26）
     # 配置组层（CV0 2026-11-28，cv #2064）：书级生效配置、解析 groups:、组配置禁写检查
     "effective_defaults": ("core.book_config", "effective_defaults"),
-    "book_groups": ("core.book_config", "book_groups"),
     "check_group_layer": ("core.book_config", "check_group_layer"),
     "lib_pins_expand": ("core.lib_pins", "expand_layer"),
-    "core_lib_pins": ("core.lib_pins", None),
     "core_font_files": ("core.font_files", None),
     "groups_registry": ("groups.registry", None),
     "GROUPS": ("groups", "GROUPS"),
@@ -142,10 +134,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "JudgeInput": ("groups", "JudgeInput"),
     "PatchUnavailable": ("groups", "PatchUnavailable"),
     "window_from_text": ("groups", "window_from_text"),
-    "CtxTableBackend": ("groups.backends", "CtxTableBackend"),
-    "GroupClfTableBackend": ("groups.backends", "GroupClfTableBackend"),
-    "JysRuleBackend": ("groups.backends", "JysRuleBackend"),
-    "RrImageBackend": ("groups.backends", "RrImageBackend"),
     "cands_prereq_missing": ("eval.benches.read", "rare_index_missing"),   # land 现算候选字前查前置条件（cv 2026-11-29 登记；旧 cv 没有时 land 当缺环境、跳过）
     "counts_as_human": ("feedback.events", "counts_as_human"),
     "counts_as_pin": ("feedback.events", "counts_as_pin"),   # cv b161293 事件分级（GM4）
@@ -160,6 +148,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "products_kinds": ("products.kinds", None),
     "column_key": ("core.spec", "column_key"),
     "core_step_page_key": ("core.step", "page_key"),
+    "special_page_mod": ("detectors.special_page", None),   # 写本特殊版式页探测（cv #2616，v0.10.36）：`guji start pagekinds-detect`
     "INK_ON_LINE": ("eval.rulers", "INK_ON_LINE"),
     "_col_profile": ("eval.rulers", "_col_profile"),
     "STUCK_FLOOR": ("eval.rulers", "STUCK_FLOOR"),
@@ -226,7 +215,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "_patch": ("steps.glyph_match", "_patch"),
     "to_canonical": ("clustering.canonical", "to_canonical"),     # 放行格回库：按库里实际存的图核验（2026-11-17）
     "normalize_patch": ("clustering.normalize", "normalize_patch"),
-    "BackfillProbe": ("clustering.backfill_probe", "BackfillProbe"),   # 回库抢首位核验（cv #1679，2026-11-18）
     "sim_load_net": ("clustering.sim_cnn", "load_net"),     # 放行格回库挑有区别的例：5a 相似度模型的向量（2026-11-18）
     "sim_embed": ("clustering.sim_cnn", "embed"),
     "_SHAPE_PAIR_OF": ("clustering.match", "_SHAPE_PAIR_OF"),
@@ -235,13 +223,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "K_MIN": ("clustering.glyph_db", "K_MIN"),
     "KIND_PARAM": ("core.page_kinds", "KIND_PARAM"),
     "load_page_kinds": ("core.page_kinds", "load_page_kinds"),
-    # 参校本属性（cv #1273，A 块）
-    "RefProfile": ("core.ref_profile", "RefProfile"),
-    "load_reference_profile": ("core.ref_profile", "load_reference_profile"),
-    "ref_profile_lint": ("core.ref_profile", "lint"),
     "params_hash": ("core.engine", "params_hash"),
     "core_corpus_pin_REPO_ROOT": ("core.corpus_pin", "REPO_ROOT"),
-    "ADMIT_KIND": ("report.slots", "ADMIT_KIND"),
     "ADMIT_STEP": ("report.slots", "ADMIT_STEP"),
     "PageCells": ("products.kinds.cells", "PageCells"),
     "SlotRec": ("report.slots", "SlotRec"),
@@ -273,7 +256,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "cache_root": ("core.workspace", "cache_root"),
     "parse_cells_spec": ("core.book", "parse_cells_spec"),
     "FAMILY": ("utils.ji_yi_si", "FAMILY"),
-    "fold_radicals": ("utils.radicals", "fold_radicals"),
     "edition_for": ("core.ledger_edition", "edition_for"),
     "ledger_path": ("variant_ledger", "ledger_path"),
     "are_variants": ("variants", "are_variants"),
@@ -331,7 +313,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "BASE_DIR": ("core.corpus_pin", "BASE_DIR"),
     "BASE_WS": ("core.corpus_pin", "BASE_WS"),
     "ITEMS": ("core.corpus_pin", "ITEMS"),
-    "PACK_DIR": ("core.corpus_pin", "PACK_DIR"),
     "base_manifest_path": ("core.corpus_pin", "base_manifest_path"),
     "base_versions": ("core.corpus_pin", "base_versions"),
     "check_files": ("core.corpus_pin", "check_files"),
@@ -342,19 +323,12 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "NEVER_MATCH_FAMILIES": ("clustering.match", "NEVER_MATCH_FAMILIES"),
     "near_registry_pairs": ("clustering.confusable", "registry_pairs"),
     # 收尾步 seed_admit→char_decide 兼容读口（cv #2008，P3a-1，11-28）
-    "ADMIT_STEPS": ("core.decide_names", "ADMIT_STEPS"),
-    "LEGACY_ADMIT_STEP": ("core.decide_names", "LEGACY_ADMIT_STEP"),
-    "NEW_ADMIT_STEP": ("core.decide_names", "NEW_ADMIT_STEP"),
     "ADMIT_STEP_ACTIVE": ("core.decide_names", "ADMIT_STEP_ACTIVE"),   # 本 cv 收尾步现名（v0.9.16 起 char_decide）
     "is_admit_step": ("core.decide_names", "is_admit_step"),
-    "same_admit_step": ("core.decide_names", "same_admit_step"),
     "fold_admit_params": ("core.decide_names", "fold_admit_params"),
-    "read_final": ("steps.decide_final", "read_final"),
     "read_final_store": ("products.final_read", "read_final_store"),
     "final_page_dict": ("core.decide_names", "final_page_dict"),
     "final_dir": ("core.decide_names", "final_dir"),
-    "ruling_by_u": ("feedback.decide_events", "ruling_by_u"),
-    "invalidate_final": ("feedback.decide_events", "invalidate_final"),
     "collect_vol": ("core.corpus_pin", "collect_vol"),
     "vol_manifest_path": ("core.corpus_pin", "vol_manifest_path"),
     "vol_versions": ("core.corpus_pin", "vol_versions"),
@@ -444,9 +418,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "_corpus_text": ("steps.align_ref", "_corpus_text"),
     "BookSpec": ("core.book", "BookSpec"),
     "FORBIDDEN_IN_OVERRIDE": ("core.book_config", "FORBIDDEN_IN_OVERRIDE"),
-    # 待收字窗口回查（#197，2026-11-05）
-    "PuaIndex": ("utils.pua_lookup", "PuaIndex"),
-    "resolve_pua_code": ("utils.pua_lookup", "resolve_pua_code"),
     # 大模型文意终审裁定（final_review，2026-11-05）；cv 门面登记后改走 manager_api
     "RulingLog": ("feedback.rulings", "RulingLog"),
     "ruling_ctx_hash": ("feedback.rulings", "ctx_hash"),
@@ -458,11 +429,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "page_state": ("feedback.bindings", "page_state"),             # 旧 cv 没有 page_cells_sha 时 uid 按它同口径自算（11-25）
     "page_cells_sha": ("feedback.rulings", "page_cells_sha"),      # 格锚点用的本页产物戳（cv #1832，裁定键方案③）
     "load_ver_equiv": ("feedback.rulings", "load_ver_equiv"),      # 版本等价表加载（cv #1830）
-    "pending_cells": ("feedback.pending_cells", "pending_cells"),
-    "machine_pending": ("feedback.pending_cells", "machine_pending"),
     "llm_questions_of_page": ("feedback.llm_queue", "questions_of_page"),
     "FLOW_GROUPS": ("groups.registry", "FLOW_GROUPS"),
-    "seed_admit_clf_ctx": ("steps.seed_admit", "_clf_ctx"),
     "seed_admit_override_ok": ("steps.seed_admit", "_override_ok"),
     "CTX_WIDTH": ("groups.context", "WIDTH"),
     # 第 5 步排版输出（cv 原 Step9 report/ 搬来，2026-11-23）要用的 cv 名字
@@ -487,12 +455,71 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ColumnMapper": ("steps._warpmap", "ColumnMapper"),
     "remap_manual_spec": ("steps.row_segment", "_remap_manual_spec"),
     "geom_vline": ("steps.row_segment", "_geom_vline"),
+    # 第一批搬进本包的 cv 模块（12-07：radicals、decide_events、backfill_probe、pending_cells、groups_backends、pua_lookup）
+    # 仍要用的 cv 内部；旧 cv 没登记时按本表直取（这几个模块旧 cv 0.7.x 都有）
+    "patch_key": ("feedback.anchor", "patch_key"),
+    "anchor_resolved": ("feedback.anchor", "_resolved"),
+    "utils_daizhige": ("utils.daizhige", None),
+    "utils_ji_yi_si_clf": ("utils.ji_yi_si_clf", None),
+    "utils_near_form_ctx": ("utils.near_form_ctx", None),
+    "utils_rr_clf": ("utils.rr_clf", None),
+    # 第二批搬进本包的 cv 模块（12-08：ids_lookup、variant_sources、bootstrap）仍要用的 cv 内部
+    "ids_struct_load_table": ("clustering.ids_struct", "load_table"),
+    "ids_struct_tokenize": ("clustering.ids_struct", "tokenize"),
+    "HanziDB": ("hanzi", "HanziDB"),
+    # 第三批搬进本包的 cv 模块（12-08：clustering.audit、glyph_ledger、glyph_selfcheck）仍要用的 cv 内部
+    "GLYPH_DB_REL": ("core.workspace", "GLYPH_DB_REL"),
+    "alt_view_resolve_patch_key": ("products.alt_view", "resolve_patch_key"),
+    "binarized_binarize_page": ("utils.binarized", "binarize_page"),
+    "canonical_to_canonical": ("clustering.canonical", "to_canonical"),
+    "cv_root_dir": ("cv_root", "cv_root"),
+    "discover_workspaces": ("core.workspace", "discover_workspaces"),
+    "features_get_feature": ("clustering.features", "get_feature"),
+    "font_glyphs_FontRenderer": ("clustering.font_glyphs", "FontRenderer"),
+    "ids_guard_ids_of": ("clustering.ids_guard", "ids_of"),
+    "match_cell_parts": ("clustering.match", "_cell_parts"),
+    "normalize_drop_stray_components": ("clustering.normalize", "_drop_stray_components"),
+    "normalize_remove_edge_specks": ("clustering.normalize", "remove_edge_specks"),
+    "normalize_sauvola_binarize": ("clustering.normalize", "sauvola_binarize"),
 }
 
 
 #: 已搬进本包的名字 → (guji_manager 内模块, 属性名)。先查这张表：模块已不在 cv，不再问 cv 门面。
 #: 老代码 `from ._cv import X` 照样能用；新代码直接 import 本包模块。
 _LOCAL: dict[str, tuple[str, str | None]] = {
+    # 拆分收尾第一批（12-07）：只有 manager 用的 cv 模块搬进本包，执行机 checkout 旧 cv 也用这份
+    "fold_radicals": ("review.radicals", "fold_radicals"),
+    "ruling_by_u": ("feedback.decide_events", "ruling_by_u"),
+    "invalidate_final": ("feedback.decide_events", "invalidate_final"),
+    "BackfillProbe": ("ops.backfill_probe", "BackfillProbe"),
+    "pending_cells": ("feedback.pending_cells", "pending_cells"),
+    "patch_reader": ("feedback.pending_cells", "patch_reader"),
+    "machine_pending": ("feedback.pending_cells", "machine_pending"),
+    "CtxTableBackend": ("eval.groups_backends", "CtxTableBackend"),
+    "GroupClfTableBackend": ("eval.groups_backends", "GroupClfTableBackend"),
+    "JysRuleBackend": ("eval.groups_backends", "JysRuleBackend"),
+    "RrImageBackend": ("eval.groups_backends", "RrImageBackend"),
+    # 拆分收尾第三批（12-08）：字形库一组
+    "crosscheck": ("clustering.glyph_ledger", "crosscheck"),
+    "clustering_glyph_selfcheck": ("clustering.glyph_selfcheck", None),
+    "evict_shadow_duplicates": ("clustering.glyph_ledger", "evict_shadow_duplicates"),
+    "label_mismatches": ("clustering.glyph_ledger", "label_mismatches"),
+    "repair_glyph_heads": ("clustering.glyph_ledger", "repair_glyph_heads"),
+    "semantic_disagreements": ("clustering.glyph_ledger", "semantic_disagreements"),
+    "library_summary": ("clustering.glyph_ledger", "library_summary"),
+    "connect_ro": ("clustering.glyph_ledger", "connect_ro"),
+    "edition_problems": ("clustering.glyph_ledger", "edition_problems"),
+    "evict_instance": ("clustering.audit", "evict_instance"),
+    "V1_TWIN_COV": ("clustering.glyph_ledger", "V1_TWIN_COV"),
+    "v1_twin_ids": ("clustering.glyph_ledger", "v1_twin_ids"),
+    # 拆分收尾第二批（12-08）
+    "encoded_match": ("feedback.ids_lookup", "encoded_match"),
+    "ZiCache": ("review.variant_sources", "ZiCache"),
+    "family_pool": ("review.variant_sources", "family_pool"),
+    "has_products": ("eval.bootstrap", "has_products"),
+    "ensure_products": ("eval.bootstrap", "ensure_products"),
+    "PuaIndex": ("review.pua_lookup", "PuaIndex"),
+    "resolve_pua_code": ("review.pua_lookup", "resolve_pua_code"),
     # cv 三链合一（#2055，11-28）：按册展开管线，老 cv 退回 load_pipeline(pid)
     "pipeline_for": ("pipeline_ref", "pipeline_for"),
     # 写入以字格永久编号 u 为准（11-25）：append 前盖 u，册有账写不出 u 整批报错
@@ -672,7 +699,6 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     "jobs_store": ("jobs.store", None),
     "CTX_ENCODER": ("datastore.packs", "CTX_ENCODER"),
     "Destination": ("feedback.routes", "Destination"),
-    "jobs_jobsdb": ("jobs.jobsdb", None),
     "jobs_store_connect": ("jobs.store", "connect"),
     "GlyphHooks": ("datastore.workcopy", "GlyphHooks"),
     "_db_manifest": ("datastore.workcopy", "_db_manifest"),

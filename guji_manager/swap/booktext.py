@@ -41,6 +41,8 @@ import time
 from pathlib import Path
 
 from ..formats.guji_format import effective_source
+from ..util import vcs
+from ..util.geom import iou_xyxy
 from .resolve import BLANK, detect_flaws, resolve
 
 #: 文本里的占位符（不是字、也不是阙文）：新包落了 □（定阙或图片格）就照新包，不当「现行有字」留着（ZM 11-19 vol20）
@@ -64,11 +66,7 @@ def _boxes(cord: dict) -> dict[int, list[tuple[str, tuple]]]:
     return out
 
 
-def _iou(a, b) -> float:
-    x1, y1, x2, y2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
-    i = max(0, x2 - x1) * max(0, y2 - y1)
-    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i
-    return i / u if u > 0 else 0.0
+_iou = iou_xyxy   # 框是 (x0, y0, x1, y1)；xywh 口径的是下面的 `_iou_xywh`
 
 
 def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
@@ -104,12 +102,57 @@ def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
     return rows
 
 
-def u_handoff(old_char: dict, new_char: dict) -> tuple[str | None, list[int]]:
+#: 新包整页缺（现行有格、新包这页一格都没有）到这么多页就拦（GM2 12-05，史記 15 册导出只出 7/247 页）；
+#: 1–2 页只提示（重切后整页 0 正文是正常的，史記 19/20/21 拆叶修正）。应急放行 ``GUJI_ALLOW_PAGE_DROP=1``。
+PAGE_DROP_BLOCK = 3
+
+
+def dropped_pages(old_char: dict, new_char: dict, skip: set[int] | frozenset = frozenset()) -> list[int]:
+    """现行（book-text）有格、新包这页一格都没有的页（``skip``＝册配置 text_skip_pages，本就不出正文，不算）。"""
+    def pages(ch: dict) -> set[int]:
+        out = set()
+        for pg in ch.get("pages") or []:
+            if any(col.get("cells") for col in pg.get("columns") or []):
+                try:
+                    out.add(int(pg.get("page")))
+                except (TypeError, ValueError):
+                    pass
+        return out
+    return sorted(pages(old_char or {}) - pages(new_char or {}) - set(skip))
+
+
+def page_drop_block(old_char: dict, new_char: dict, book: str | None = None) -> str | None:
+    """新包整页缺 ≥ ``PAGE_DROP_BLOCK`` 页 → 拦截原因（导出不全：产物目录读漏、缺页没跑等）；否则 None（缺 1–2 页打提示）。
+    不拦就会把这些页的旧 u 全补记 gone（退役不复用）、人裁账对不上。"""
+    skip: set[int] = set()
+    if book:
+        try:
+            from ..text_skip import skip_pages
+            skip = set(skip_pages(book))
+        except SystemExit:
+            raise
+        except Exception:  # noqa: BLE001 —— 读不到册配置：没有可跳的页
+            skip = set()
+    miss = dropped_pages(old_char, new_char, skip)
+    if not miss:
+        return None
+    if len(miss) < PAGE_DROP_BLOCK or os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1":
+        print(f"   ⚠ 新包整页没有格、现行有：{len(miss)} 页 {miss[:10]}（这些页的旧 u 补记 gone）", file=sys.stderr)
+        return None
+    return (f"新包整页缺 {len(miss)} 页（现行有格、新包这页一格都没有：{miss[:10]}{'…' if len(miss) > 10 else ''}）——"
+            f"导出不全，多半是产物读漏（char_decide/ 与 seed_admit/ 并存要 manager ≥ 本版按页并认）或缺页没跑；"
+            f"落了会把这些页的旧 u 全补记 gone、人裁账对不上。查清再落；确要删页设 GUJI_ALLOW_PAGE_DROP=1")
+
+
+def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[str | None, list[int]]:
     """换包前核 u 交接（11-26 殿本 vol03／vol05 换包撞车）：
     - 旧版（book-text 现行）带 u、新包有格没 u → 返回拦截原因：新包导出时没找到字格身份账（或用了 --no-uid），
       这时 ``cell_table`` 会退回框配对、标点专名的 u 全对不上 char，bump 才报「u=1 在 char 里没有」；
     - 旧版有、新包没有、新包 ``u_retired`` 也没登记的 u → 记 ``{u, gone: true}`` 补进新包 ``u_retired``（就地改 new_char），
       与导出时给了 ``prev_char`` 的做法相同（不复用、continuity 不报）。返回 (拦截原因或 None, 补登的 u)。"""
+    why = page_drop_block(old_char, new_char, book)
+    if why:
+        return why, []
     oc, nc = _chars(old_char or {"pages": []}), _chars(new_char)
     if not any("u" in x for _, x in oc):
         return None, []
@@ -224,8 +267,8 @@ def _why_codes(e: dict) -> set[str]:
     return {c for c in codes if isinstance(c, str) and c}
 
 
-def _iou(a: list, b: list) -> float:
-    """两框 [x, y, w, h] 的交并比。"""
+def _iou_xywh(a: list, b: list) -> float:
+    """两框 [x, y, w, h] 的交并比（与上面 xyxy 的 `_iou` 分开：原先同名，后定义的覆盖了前者，`cell_table` 框配对误用 xywh 口径）。"""
     ix = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
     iy = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
     if ix <= 0 or iy <= 0:
@@ -252,7 +295,7 @@ def blank_seat_cells(cord: dict | None, thresh: float = 0.6) -> set[str]:
                 col = int(str(a).split(":")[1])
             except (IndexError, ValueError):
                 continue
-            if any(m.get("col") in (None, col) and _iou(box, m["box"]) >= thresh for m in marks):
+            if any(m.get("col") in (None, col) and _iou_xywh(box, m["box"]) >= thresh for m in marks):
                 out.add(a)
     return out
 
@@ -527,7 +570,7 @@ def scrub(s: str) -> str:
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> str:
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    r = vcs.git(repo, *args, check=False, harden=False)
     if check and r.returncode:
         raise RuntimeError(scrub(f"git {' '.join(args)}：{r.stderr.strip()[-300:]}"))
     return r.stdout
@@ -702,7 +745,8 @@ def declare_fig_file(vdir: Path, ch: str) -> bool:
 def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", pending: set[str] | frozenset[str] = frozenset(),
                   out_dir: Path | None = None, merge: bool = True, human: dict[str, str] | None = None,
                   book: str | None = None, require_human: bool = False, ws: Path | None = None,
-                  soft_ledger: bool = False, migrate_rulings: dict | None = None) -> dict:
+                  soft_ledger: bool = False, migrate_rulings: dict | None = None,
+                  fill_pages: dict | None = None) -> dict:
     """book-text 工作树里，NNN.char/cord 已换成新包的（未提交）；对照 ``base`` 提交里的旧版：
     出对照表 → 逐块图判字（写回 char）→ 按表挪标点专名 → 守卫。通过才写 punct／entity。不升版、不提交。
 
@@ -751,7 +795,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     seats = blank_seat_cells(new_cord)
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats) if merge else {}
     if merge:
-        filled = fill_pending_blanks(new_char, pending, prot_new, seats)
+        from ..land_text import pending_in_scope
+        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats)
         if filled:
             chars["pending_first_choice"] = filled
     figs = {a for a, x in _chars(new_char) if x.get("fig") is not None}
@@ -760,7 +805,16 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"以图代字格上原有人裁／手改字 {len(fig_over)} 格改为 □：" + "、".join(f"{a}「{c}」" for a, c in list(fig_over.items())[:8]))
     ledger_probs += ledger_check(new_char, {a: c for a, c in prot_new.items() if a not in figs}, same)
     conflicts = (chars.get("protected_conflict") or []) if merge else []
-    ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts]
+    # 人裁晚于包（包里还是机器旧字）：落字＝人裁＝book-text 现行字，文本一字不动——不算账不平，只列出来（Book 12-05，
+    # SJ 史記 15 册 6 格 sheldon 12-04 ref3 批）。落字或现行字与人裁不同的冲突照旧拦。
+    eq_ = same or (lambda p, q: p == q)
+    settled = [(a, cur, n, c) for a, cur, n, c in conflicts
+               if prot_new.get(a) and eq_(c, prot_new[a]) and eq_(cur, prot_new[a])]
+    if settled:
+        notes.append(f"新包旧字、人裁已在文本里 {len(settled)} 格（落字＝人裁＝现行，不改字，不算账不平）："
+                     + "、".join(f"{a} 包「{n}」→人裁「{c}」" for a, _cur, n, c in settled[:8]))
+    sk = {a for a, *_ in settled}
+    ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk]
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
     out_dir = Path(out_dir or tempfile.mkdtemp(prefix="swap-bt-"))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1263,7 +1317,7 @@ def _copy_cord(src: Path, dst: Path, cv: Path | None) -> str | None:
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
             pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
             cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
-            detail: list[str] | None = None) -> dict:
+            detail: list[str] | None = None, fill_pages: dict | None = None) -> dict:
     """``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
     不逐块图判字（导出的 char 就是要落的字），不往 lineage 存恒等对照表，提交标题另给。"""
     vdir = _bt_dir(wt, text_id) / "default"
@@ -1289,7 +1343,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         dropped = drop_manual_blank(new_char, None, manual)
         if dropped:
             print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
-    u_block, u_gone = u_handoff(old_char, new_char)
+    u_block, u_gone = u_handoff(old_char, new_char, book)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
     if u_gone:
@@ -1333,7 +1387,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 shutil.copyfile(f, t)
     one_x = str(tv).split(".")[0] not in ("0", "")
     r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws,
-                      merge=merge, soft_ledger=not merge)
+                      merge=merge, soft_ledger=not merge, fill_pages=fill_pages)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
@@ -1410,16 +1464,36 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")
         dest = f"swap/{book}-1x" if one_x else "dev"
-        for i in range(6):                     # collect 多册并行时几册同时推 dev：被抢先就 rebase 再推
+        rb_err = ""
+        for i in range(14):                    # collect 多册（及按书并行的多个 job）同时推 dev：被抢先就 rebase 再推；12-05 殿本试跑 6 次仍被抢，加到 14 次
             if i:
-                time.sleep(2 + 3 * i * random.random())
+                time.sleep(min(2 + 3 * i * random.random(), 25))
             if dest == "dev":
-                _git(wt, "pull", "-q", "--rebase", "origin", "dev", check=False)
+                # 云端 book-text 是 depth-1 检出：只 pull --rebase 取不到共同祖先，会一直 rebase 失败、推送被拒（12-05 殿本试跑 6 次全败的嫌疑）；先把历史加深再 rebase
+                _git(wt, "fetch", "-q", "--depth", "200", "origin", "dev", check=False)
+                # --autostash：工作区里别的册／别的文件有未提交改动时，裸 pull --rebase 会直接拒绝，之后一直被推送拒（殿本册01 12-05 03:36 又败，嫌疑）
+                rb = subprocess.run(["git", "-C", str(wt), "pull", "-q", "--rebase", "--autostash", "origin", "dev"], capture_output=True, text=True)
+                if rb.returncode:
+                    rb_err = scrub((rb.stderr or rb.stdout).strip()[-200:])
+                    print(f"  ⚠ book-text 推送前 rebase 失败（第 {i + 1} 次）：{scrub((rb.stderr or rb.stdout).strip()[-300:])}", flush=True)
+                    subprocess.run(["git", "-C", str(wt), "rebase", "--abort"], capture_output=True, text=True)
             p = _run(["git", "push", "-q", "origin", f"HEAD:{'refs/heads/' + dest}"], wt)
             if p.returncode == 0:
                 break
         else:
-            return {"status": "push-fail", "why": p.stderr.strip()[-200:], **r}
+            diag = ""
+            try:
+                diag = " ｜ 诊断：" + " ".join(_git(wt, "status", "-sb", check=False).split("\n")[0:1]) \
+                    + f" 本地 {_git(wt, 'rev-parse', '--short', 'HEAD', check=False).strip()} 远端 {_git(wt, 'ls-remote', '--heads', 'origin', 'dev', check=False).strip()[:12]}" \
+                    + f" 浅={_git(wt, 'rev-parse', '--is-shallow-repository', check=False).strip()}" \
+                    + f" 跟踪 origin/dev={_git(wt, 'rev-parse', '--short', 'origin/dev', check=False).strip()}" \
+                    + f" FETCH_HEAD={_git(wt, 'rev-parse', '--short', 'FETCH_HEAD', check=False).strip()}" \
+                    + f" 父={_git(wt, 'rev-parse', '--short', 'HEAD~1', check=False).strip()}" \
+                    + f" 推送地址={scrub(_git(wt, 'remote', 'get-url', '--push', 'origin', check=False).strip())[:60]}" \
+                    + f" 末次push={scrub(p.stderr.strip()[:200])}"
+            except Exception:  # noqa: BLE001
+                pass
+            return {"status": "push-fail", "why": (f"rebase：{rb_err} ｜ " if rb_err else "") + p.stderr.strip()[-200:] + diag, **r}
         out = {"status": "pr-needed" if one_x else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), **r}
         if one_x and open_pr_:
             out["pr"] = open_pr(wt, dest, f"{book} 换包（1.x）：格号变动按格级对照表落 book-text（patch）", "\n".join(body) + "\n\n" + "\n".join(records))

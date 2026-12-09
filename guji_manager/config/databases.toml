@@ -30,15 +30,6 @@ url = "https://data.open-guji.com"
 token = ["JOBSDB_TOKEN"]        # Worker 认 JOBSDB_TOKEN_RW 指纹为 jobs（读写）、_RO 为 jobsread
 env_url = "GUJI_JOBS_URL"
 
-[jobs_pg]                       # 旧任务库（美国机 Postgres，搬 D1 后只读保留，搬家脚本与核对用）
-driver = "pg-tunnel"
-url = "wss://relay.open-guji.com/jobsdb"
-token = ["JOBSDB_TOKEN"]
-password = ["JOBSDB_PASSWORD"]
-user = "jobs_rw"
-env_url = "JOBSDB_URL"
-env_user = "JOBSDB_USER"
-
 [catalog]                       # 目录库（A11 维护，美国机 Postgres；manager 现不连，只登记）
 driver = "postgres"
 dsn_env = "CATALOG_DSN"

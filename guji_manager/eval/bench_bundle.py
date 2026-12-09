@@ -14,10 +14,11 @@ cache 里已有就用；没有就按钉死的 sha 核对冻结包再解开；包
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import zipfile
 from pathlib import Path
+
+from ..util.hashing import sha256_file
 
 BUNDLE_SHA256 = "a1012b50a006e8e225c534e231b1c84f7a850f69b1363182c9bf47e73a483b45"   # 2026-10-14 版
 BENCH_DIRS = ("glyph_bench", "oov_bench")
@@ -39,12 +40,7 @@ def bench_present(cache: Path | None = None) -> bool:
     return all((cache / d / "items.jsonl").exists() for d in BENCH_DIRS)
 
 
-def _sha256(p: Path) -> str:
-    h = hashlib.sha256()
-    with p.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+_sha256 = sha256_file
 
 
 def ensure_bench(cache: Path | None = None, bundle: Path | None = None,

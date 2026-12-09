@@ -2,12 +2,13 @@
 """快照包格式 v1：manifest、分支名、工作区短 id、导入标记文件。"""
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+from ..util.hashing import sha256_file  # noqa: F401 —— 原名留着：snap.pack／importer／indexes、ops.freeze 从这里 import
 
 FORMAT = "guji-snap/1"
 BRANCH_PREFIX = "snap/"
@@ -56,12 +57,6 @@ def branch_name(ws: str, book: str, stamp: str) -> str:
     return f"{BRANCH_PREFIX}{ws}/{book}/{stamp}"
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def safe_relpath(rel: str) -> str:

@@ -15,7 +15,6 @@ from ..products_io import decide_pages
 from ..products_io import layer_strict
 
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
-import glob
 import json
 from collections import Counter, defaultdict
 from pathlib import Path

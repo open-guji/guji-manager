@@ -252,6 +252,7 @@ def test_lib_missing_detail_split():
 def test_lib_split_counts_own_vs_borrowed(tmp_path):
     import random
     import sqlite3
+    from contextlib import closing
 
     import cv2
 
@@ -270,7 +271,7 @@ def test_lib_split_counts_own_vs_borrowed(tmp_path):
         db.conn.commit()
     finally:
         db.close()
-    with sqlite3.connect(p) as c:
+    with closing(sqlite3.connect(p)) as c, c:     # 外层关连接、内层提交
         c.execute("CREATE TABLE borrowed (instance_id TEXT PRIMARY KEY, store TEXT)")
         c.executemany("INSERT INTO borrowed VALUES (?, 'x')", [("b:1",), ("b:2",), ("b:3",)])
     f = lib_split_counts(p)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 import time
@@ -146,6 +147,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         if not str(cpin).isdigit():
             raise R.Missing("corpus", f"--arg corpus_global 要是底库号（整数）：{cpin!r}")
         cpin = int(cpin)
+    cbook = args.pop("corpus_book", None)                  # 副本同时换书层（Book 12-05：全唐文 004–008 书库 v89 的语料文件也变了）
+    if cbook is not None:
+        if not str(cbook).isdigit():
+            raise R.Missing("corpus", f"--arg corpus_book 要是书库号（整数）：{cbook!r}")
+        cbook = int(cbook)
     strict_uid_default(spec, args)
     st = R.frozen_stage(spec, args)
     if st:
@@ -189,11 +195,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             if ren:
                 env["vol_alias"] = ren
         pv = R.pins(ws, dh, list(plan)) if plan else {}
-        if pv and cpin is not None:
+        if pv and (cpin is not None or cbook is not None):
             if a.ws:
                 raise R.Missing("corpus", "副本改钉只在 bench 缓存副本上做；给了 --ws（本机工作区）不改它的钉")
             # 老册钉的语料与新 cv 的引擎文件对不上时，在缓存副本里改钉底库（CV0 12-02；中心库不动、跑完放回）
-            env["corpus_copy_pin"] = R.copy_pin(ws, dh, cache, book, list(plan), cpin, pv)
+            env["corpus_copy_pin"] = R.copy_pin(ws, dh, cache, book, list(plan), cpin, pv, book_ver=cbook)
             res["copy_pin"] = book
             env["pins_before_copy_pin"] = pv
             pv = R.pins(ws, dh, list(plan))
@@ -267,7 +273,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
 
 def run_one(spec, book: str, a, params: str | None = None, against: Path | None = None, tag: str = ""):
     """跑一个 bench 在一本书上，写结果目录并返回（结果, 目录）。`params`＝运行覆盖 JSON（ab 的 B 组），None＝现行。"""
-    B = _B()
+    _B()
     stamp = time.strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     out = _results_root(a) / spec.id / book / stamp
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp
@@ -480,6 +486,52 @@ def submit_jobs(a) -> None:
         print(f"看结果：guji job show {i}")
 
 
+_SHA40 = re.compile(r"[0-9a-f]{40}")
+
+
+def rebaseline_plan(a, raws: list[dict]) -> list[dict]:
+    """重标的交单清单：与 raws 同序，每张 {bench, book, gold}。gold＝金标钉的测试集仓完整提交号。"""
+    return [{"bench": r["bench"]["id"], "book": r["bench"]["book"], "gold": r["bench"]["dataset"]} for r in raws]
+
+
+def cmd_rebaseline(a) -> None:
+    """`guji bench rebaseline <bench…> --book … --cv vX.Y.Z --dataset-ref <40 位提交> --manager-min X.Y.Z [--control-ref <40 位>]`：
+    按 bench×书 交 kind=bench 的单（走 `--job` 同一条路），写出手拼 promote 清单用的 manifest（{jobs:[{id,bench,book,gold}]}），
+    可选再交一臂旧金标对照（分清金标变与 cv 变）。**只交单与清单：不带 --publish／--baseline、不 promote，
+    换现行基线仍要用户点卡后 `guji bench baseline --promote … --from <manifest>`**（GM2 12-06，cut-bench 1.9.0 重标 45 张手拼的教训）。"""
+    if not a.bench or not a.books:
+        sys.exit("guji bench rebaseline 要 bench id（可多个）和 --book（可多个）")
+    for flag, val in (("--cv", a.cv), ("--dataset-ref", getattr(a, "dataset_ref", None)), ("--manager-min", getattr(a, "manager_min", None))):
+        if not val:
+            sys.exit(f"rebaseline 必给 {flag}（缺省值取本机会没人领／取不到资源，12-05 #22309–22353 整批作废的教训）")
+    if not str(a.cv).startswith("v"):
+        sys.exit("rebaseline 的 --cv 要已发版 tag（vX.Y.Z）：重标基线不用 rc／dev")
+    for flag, val in (("--dataset-ref", a.dataset_ref), ("--control-ref", getattr(a, "control_ref", None))):
+        if val and not _SHA40.fullmatch(str(val)):
+            sys.exit(f"{flag} 必须是 40 位完整提交号（短 sha 执行机取不到，#22309–22353 作废）：{val}")
+    if a.publish or a.baseline:
+        sys.exit("rebaseline 不带 --publish／--baseline：换现行基线要用户点卡，之后 guji bench baseline --promote --from <manifest>")
+    a.job = True
+    arms = [("new", a.dataset_ref)] + ([("control", a.control_ref)] if getattr(a, "control_ref", None) else [])
+    man = {"cv": a.cv, "manager_min": a.manager_min, "arms": {}}
+    for arm, ref in arms:
+        a.dataset_ref = ref
+        raws = job_specs(a)
+        plan = rebaseline_plan(a, raws)
+        if a.dry_run:
+            print(f"[{arm}] 将交 {len(raws)} 张（bench×书序）：" + "、".join(f"{x['bench']}@{x['book']}" for x in plan))
+            continue
+        ids = _submit_raw(a, raws)
+        man["arms"][arm] = {"gold": ref, "jobs": [{"id": i, **x} for i, x in zip(ids, plan)]}
+    if a.dry_run:
+        return
+    man["jobs"] = man["arms"]["new"]["jobs"]
+    out = Path(a.promote_out) if a.promote_out else _results_root(a) / "rebaseline" / (time.strftime("%Y%m%d-%H%M%S") + ".json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"清单写到 {out}（{len(man['jobs'])} 张；promote 用 jobs 段，对照臂在 arms.control）")
+
+
 def label_frozen_clash(spec, a) -> str | None:
     """给了 --label（要量这份产物包的上游）、又没写 `--arg frozen=…`，而这个 bench 缺省从冻结包起跑：冻结包会静默顶掉
     --label 的上游，两臂输入一样（12-01 vline_track 六书 A/B #19990–20031 汉书 02 两臂 0 列变）。返回报错文字，不冲突返回 None。"""
@@ -620,6 +672,24 @@ def _guard_plan(a) -> tuple[list[tuple], bool]:
     return plan, bad
 
 
+def strict_holdout_bad(d: dict | None) -> list[str]:
+    """严格口径（`--arg lib=heldout`，cv #2706 起 metrics.lib＝heldout）的起跑后断言（GM2 12-06，形近字 bench A）：
+    ①字形库副本里确实删了本书刻例（`metrics.lib_holdout.removed`>0）；②金标格上被评产物走人裁来源的格数 `human_leak` 为 0。
+    旧 cv 不报这些键、或不是 heldout 口径时不判（返回空）。"""
+    m = (d or {}).get("metrics") or {}
+    if m.get("lib") != "heldout":
+        return []
+    why = []
+    lh = m.get("lib_holdout")
+    rm = lh.get("removed") if isinstance(lh, dict) else None
+    if not isinstance(rm, (int, float)) or isinstance(rm, bool) or rm <= 0:
+        why.append(f"严格口径 lib=heldout 但没删到本书刻例（lib_holdout.removed={rm!r}），留出没生效")
+    hl = m.get("human_leak")
+    if isinstance(hl, (int, float)) and not isinstance(hl, bool) and hl > 0:
+        why.append(f"严格口径下被评产物有人裁来源格 human_leak={hl}")
+    return why
+
+
 def _guard_bad(d: dict, gold: bool) -> list[str]:
     """一份结果（result.json 的 dict）按发版护栏口径不过的原因；空＝过。本机跑和任务库收单共用。"""
     why = []
@@ -633,6 +703,8 @@ def _guard_bad(d: dict, gold: bool) -> list[str]:
         why.append(f"护栏没验到（指标没出数）：{'、'.join(unv)}")
     if st in ("skipped", "no_gold") and gold:
         why.append("登记了金标却没跑成")
+    if st not in ("skipped", "no_gold"):
+        why.extend(strict_holdout_bad(d))
     ug = (d.get("metrics") or {}).get("uid_gap_pages")
     if isinstance(ug, (int, float)) and ug > 0 and st != "failed":     # strict 时 cv 已判 failed，原因在 reason 里
         why.append(f"身份账缺口 {ug} 页（不带 strict_uid 只记不判，但不能升基线；{BL.UID_GAP_FIX}）")
@@ -806,6 +878,8 @@ def _base_note(cmp: dict | None) -> str:
         s += f" 差={dl:.1%}"
     if cmp.get("gold_changed") is None:
         s += " 金标核不了"
+    if cmp.get("score_rev"):
+        s += f" 计分口径 score_rev {cmp['score_rev'][0]}→{cmp['score_rev'][1]}（口径变化，不可与基线直比）"
     return s
 
 
@@ -824,7 +898,7 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
         L += [f"## {c}（{len(sel)}）", "", "| 单 | bench · 书 | 主指标 | 上游 | 基线 | 原因 | 原因类 |", "|---|---|---|---|---|---|---|"]
         for r in sel:
             L.append(f"| {r['id']} | {r['bench']} · {r['book']} | {r['pv']} | {r.get('src') or '—'} | {_base_note(r['cmp']).strip()} | "
-                     f"{str(r['reason']).replace('|', '／')[:200]} | {JOBLAYER_CLS if r.get('joblayer') else DRIFT_CLS if r.get('drift') else ('金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else '')} |")
+                     f"{str(r['reason']).replace('|', '／')[:200]} | {JOBLAYER_CLS if r.get('joblayer') else DRIFT_CLS if r.get('drift') else ('口径变化' if r['cmp'] and r['cmp'].get('score_rev') else '金标变化' if c == BL.NOGOLD and r['cmp'] and r['cmp'].get('gold_changed') else '')} |")
         L.append("")
     moved = [r for r in rows if r["cls"] == BL.OK and r["cmp"] and r["cmp"].get("value_changed")]
     if moved:
@@ -1251,13 +1325,18 @@ def _auto_hold(d: dict, x: dict, bl: "_Baselines", no_promote: set) -> str | Non
     return AG.hold_reason(d, base, cmp, frozen_drift(d))
 
 
+def cmd_release_sample(a) -> None:
+    from . import release_sample
+    release_sample.cmd(a)
+
+
 def cmd_bench(a) -> None:
-    {"baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show}[a.action](a)
+    {"release-sample": cmd_release_sample, "baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show, "rebaseline": cmd_rebaseline}[a.action](a)
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void（按书自动备资源）")
-    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void"])
+    p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void | rebaseline | release-sample count|sample|summary（形近字放行抽样查准率）")
+    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void", "rebaseline", "release-sample"])
     p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id")
     p.add_argument("--book", dest="books", action="append", default=None, help="书 id（工作区 id），可多给")
     p.add_argument("--vol", action="append", default=None, help="只跑这几册（逗号分隔或多给）")
@@ -1306,18 +1385,27 @@ def add_parser(sub) -> None:
     p.add_argument("--manager-min", default=None,
                    help="--job：执行方 manager 版本下限，缺省＝本机 manager 版本（取资源层常改，旧执行方领了白跑，#18365）")
     p.add_argument("--priority", type=int, default=100, help="--job：优先级（小的先跑）")
+    p.add_argument("--control-ref", default=None, help="rebaseline：再交一臂旧金标对照（40 位提交号），分清金标变与 cv 变")
     p.add_argument("--again", action="store_true", help="--job：同配置已跑过也再交一张")
     p.add_argument("--dry-run", action="store_true", help="--job：只打印要交的单，不交")
     p.add_argument("--collect", default=None, metavar="清单",
                    help="guard：收 `guard --job` 交的那批单（清单 bench-results/guard-jobs/<时间>.json），按护栏口径判过不过")
     p.add_argument("--wait", action="store_true", help="guard --job／--collect：等这批单都跑完再判（每分钟看一次）")
     p.add_argument("--wait-timeout", dest="timeout_wait", type=int, default=0, help="配 --wait：最多等几秒，0 不限")
+    p.add_argument("--cv-root", default=None, help="release-sample：open-guji-cv 检出（读 config/near_groups）")
+    p.add_argument("--seed", default="20261207", help="release-sample：抽样种子（同框同种子逐位相同）")
+    p.add_argument("--n", type=int, default=80, help="release-sample sample：每批总格数")
+    p.add_argument("--ledger", default=None, help="release-sample sample：已抽过的格清单（sample.tsv 追加）")
+    p.add_argument("--audit", default=None, help="release-sample summary：人判结果 TSV（stratum、verdict ok|wrong_char|wrong_form|unclear、level）")
+    p.add_argument("--codepoints", action="append", default=None, metavar="codepoints.yaml",
+                   help="release-sample summary：书的码位表（可多给，后盖前）；wrong_form 的字对（刻形→放行字）命中＝form_folded（暂归一，不算错）")
+    p.add_argument("--target", type=int, default=300, help="release-sample：每层累计格数门槛（0 错证 ≤3/n）")
     p.add_argument("--drop-work", action="store_true",
                    help="run：ok／no_gold／skipped 的这次中间文件（bench-cache/work/…）跑完就删（任务库单、guard 缺省带）")
 
 
 def _fix(a):
-    if a.action == "baseline":
+    if a.action in ("baseline", "release-sample"):
         return a
     if a.action == "void":
         if not a.bench or not a.note:

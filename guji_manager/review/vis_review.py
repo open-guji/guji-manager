@@ -86,21 +86,20 @@ def answers_to_events(rows: list[dict], *, batch: str, subclass: str, model: str
 
 
 def _sheets(todo: list[dict], ws: str | None, text: str | None, out: Path, per: int = 10) -> list[Path]:
-    """格图＋参校字字形＋库首位字形 拼成对照图。格图由 cv 的 `patch_reader` 现切（整图坐标），字形由字体现渲；
+    """格图＋参校字字形＋库首位字形 拼成对照图。格图由 `feedback.pending_cells.patch_reader` 现切（整图坐标），字形由字体现渲；
     没装 PIL、切不出的格跳过图。`ws`／`text` 保留只为兼容旧调用（不再取线上雪碧图）。"""
     try:
         from PIL import Image, ImageDraw, ImageFont
     except ImportError:
         print("没装 Pillow，不出对照图（todo.jsonl 照出）", file=sys.stderr)
         return []
-    from .. import _cv
+    from ..feedback.pending_cells import patch_reader
     from .glyph_render import renderer
     render = renderer()
     readers: dict = {}
-    ims: dict = {}
     for t in todo:
         book = t["id"].split(":")[0]
-        rd = readers.get(book) or readers.setdefault(book, _cv.patch_reader(book))
+        rd = readers.get(book) or readers.setdefault(book, patch_reader(book))
         f = rd(t["id"])
         if not f:
             continue

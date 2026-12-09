@@ -6,9 +6,9 @@
 from __future__ import annotations
 
 import json
-import subprocess
 
 import pytest
+from _helpers.git import commit, git as _git
 
 from guji_manager.datastore import pending_u_gate as G
 
@@ -79,18 +79,8 @@ def test_bare_strips_vol_prefix_keys():
 
 # ── 推库（import_scans） ──
 
-def _git(repo, *args) -> str:
-    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
-
-
 def _commit(repo, files: dict[str, str], msg: str) -> str:
-    for rel, text in files.items():
-        p = repo / "W" / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg)
-    return _git(repo, "rev-parse", "HEAD")
+    return commit(repo, {f"W/{rel}": text for rel, text in files.items()}, msg)    # 工作区在仓里的 W/ 下
 
 
 @pytest.fixture

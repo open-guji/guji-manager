@@ -54,7 +54,6 @@ def why_not_default(raw: dict, base_cv: str | None = None) -> str | None:
 
 
 def base_manifest(book: str, base: str | None) -> dict | None:
-    import json
     from ..datastore import packs as PK
     src = PK._client()
     label = PK.main_label(book, src) if not base or base == "main" else base

@@ -17,6 +17,7 @@ Sheldon 2026-11-04 定（ai-team `domain/CV/字形领域/长期规划与总览.m
 """
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def _same_char(a: str, b: str) -> bool:
 def check(db_path: str | Path) -> dict:
     """查 ``db_path`` 这份 glyph.db。返回 ``{"ok", "multi_glyph", "human_misfiled", "human_dup", ...}``，
     每类是 ``{"n": 条数, "sample": [...]}``；``ok`` 为三类都是 0。"""
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         borrowed = _has_table(c, "borrowed")
         own = ("i.instance_id NOT IN (SELECT instance_id FROM borrowed)" if borrowed else "1")
         nofont = "s.kind != 'font'"

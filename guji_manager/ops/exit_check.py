@@ -31,6 +31,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from ..util import vcs
+
 
 def _ver(s: str | None) -> tuple[int, ...]:
     m = re.match(r"^(\d+)\.(\d+)\.(\d+)", str(s or ""))
@@ -68,8 +70,7 @@ def tags_containing(repo: Path, commit: str) -> list[str] | None:
     """包含该提交、而且远端 origin 也有的 `v*`、`freeze/*` tag（只在本地打、没推上去的不算）；
     git 不可用或连不上远端返回 None。"""
     def git(*a):
-        return subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True,
-                              encoding="utf-8", timeout=60)
+        return vcs.git(repo, *a, check=False, encoding="utf-8", timeout=60, harden=False)
     try:
         local = git("tag", "--contains", commit)
         remote = git("ls-remote", "--tags", "origin")
@@ -101,8 +102,7 @@ def dup_mark_ids(cord_doc: dict) -> list[str]:
 def text_commit(text_dir: Path, files: list[str]) -> dict | None:
     """{head, dirty:[…], on_main: bool}；不在 git 里或没有 origin/main 返回 None。"""
     def git(*a):
-        return subprocess.run(["git", "-C", str(text_dir), *a], capture_output=True, text=True,
-                              encoding="utf-8", timeout=60)
+        return vcs.git(text_dir, *a, check=False, encoding="utf-8", timeout=60, harden=False)
     try:
         head = git("rev-parse", "HEAD")
         if head.returncode != 0:

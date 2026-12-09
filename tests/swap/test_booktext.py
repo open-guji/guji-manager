@@ -1,4 +1,6 @@
 """换包落 book-text（格号变动按格级对照表）：对照表、逐块图判字、专名两端对上的伸长、守卫。"""
+import json
+
 from guji_manager.swap import booktext as bt
 
 
@@ -514,3 +516,61 @@ def test_manual_blank_cells_none_when_no_products(tmp_path, monkeypatch):
     monkeypatch.setattr(_cv, "ProductStore", _S)
     assert bt.manual_blank_cells("040", [86]) is None          # 一页都读不到：停，不当没有
     assert bt.manual_blank_cells("040", []) == set()
+
+
+def _pages_char(n, u0=1):
+    pages, u = [], u0
+    for pg in range(1, n + 1):
+        pages.append({"page": pg, "columns": [{"col": 1, "cells": [{"a": f"{pg}:1:1", "u": u, "c": "之"}]}]})
+        u += 1
+    return {"u_max": u - 1, "pages": pages}
+
+
+def test_u_handoff_blocks_whole_pages_missing(monkeypatch):
+    """史記 15 册（12-05）：导出只出 7/247 页，落文本把其余页的旧 u 全补记 gone——整页缺 ≥3 页拦下。"""
+    monkeypatch.delenv("GUJI_ALLOW_PAGE_DROP", raising=False)
+    old = _pages_char(10)
+    new = {"u_max": 10, "pages": old["pages"][:5]}
+    why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
+    assert why and "整页缺 5 页" in why and gone == []
+    assert bt.dropped_pages(old, new) == [6, 7, 8, 9, 10]
+    assert bt.dropped_pages(old, new, {6, 7, 8}) == [9, 10]      # text_skip_pages 不算
+    # 缺 1–2 页只提示，照旧补记 gone
+    new2 = {"u_max": 10, "pages": old["pages"][:8]}
+    why, gone = bt.u_handoff(old, new2)
+    assert why is None and gone == [9, 10]
+    # 应急放行
+    monkeypatch.setenv("GUJI_ALLOW_PAGE_DROP", "1")
+    why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
+    assert why is None and gone == [6, 7, 8, 9, 10]
+
+
+def test_human_already_in_text_not_ledger_problem(tmp_path, monkeypatch):
+    """人裁晚于包：新包还是机器旧字，book-text 现行已是人裁字——落字＝人裁＝现行，不算账不平（SJ 史記 15 册 6 格，12-05）。"""
+    import subprocess
+    repo = tmp_path / "bt"
+    vdir = repo / "Book" / "default"
+    vdir.mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "original_version.py").write_text(
+        "import json\ndef dump_json(p, d):\n    open(p, 'w', encoding='utf-8').write(json.dumps(d, ensure_ascii=False))\n",
+        encoding="utf-8")
+    for t, x in (("char", _char({1: "方苞"})), ("cord", _cord({1: "方苞"})), ("punct", {"punctuations": []}), ("entity", {"entities": []})):
+        (vdir / f"001.{t}.json").write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=t", "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "x"], check=True)
+    (vdir / "001.char.json").write_text(json.dumps(_char({1: "方芭"}), ensure_ascii=False), encoding="utf-8")   # 新包：机器旧字
+    (vdir / "001.cord.json").write_text(json.dumps(_cord({1: "方芭"}), ensure_ascii=False), encoding="utf-8")
+
+    class _RA:
+        def load_cells(self, p):
+            return p
+    from guji_manager.closeout import remap_lib
+    monkeypatch.setattr(remap_lib, "load_ra", lambda repo: _RA())
+    monkeypatch.setattr(remap_lib, "run", lambda ra, ch, nc, p, e, cells: {"punct": p, "entity": e, "report": [], "moved": 0, "left": 0})
+    r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={"1:1:2": "苞"})
+    assert r["ok"], r["problems"]
+    assert any("人裁已在文本里 1 格" in n for n in r["notes"])
+    assert "苞" in (vdir / "001.char.json").read_text(encoding="utf-8")
+    # 现行文本不是人裁字（人裁没进 protected）时不受影响；人裁与现行不同的冲突照旧拦——由 protected_cells 只收现行＝人裁的格保证

@@ -260,7 +260,7 @@ def outer_cards(store: ProductStore, book: str, pages: list[int]) -> list[dict]:
 
 
 def batch_cards(batch_id: str) -> list[dict]:
-    """`pages=batch:<批次id>`：读 `guji label-batch make` 冻结的卡片（抽样已定，不现算）。"""
+    """`pages=batch:<批次id>`：读 `review.label_batches` 出批时冻结的卡片（原 `guji label-batch make`，0.6.0 已删）（抽样已定，不现算）。"""
     from .label_batches import read_cards
     try:
         return read_cards(batch_id)

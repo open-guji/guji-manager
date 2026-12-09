@@ -28,9 +28,9 @@ sync 按追加合并（`datastore.workcopy`），不会冲突。
 from __future__ import annotations
 
 import datetime as _dt
+import re
 import hashlib
 import json
-import re
 from pathlib import Path
 from typing import Iterable
 
@@ -147,6 +147,10 @@ class ItemStore:
         ref = ref.strip()
         if ref in self.items:
             return [self.items[ref]]
+        if re.fullmatch(r"u\d+", ref):          # u<号>：重切后格号变了，按字格永久编号找（12-06 派单 2）
+            hit = [r for r in self.items.values() if r.get("u") == int(ref[1:])]
+            live = [r for r in hit if r["state"] in ("open", "withdrawn", "resolved")]
+            return live or hit
         cell = norm_cell(ref)
         hit = [r for r in self.items.values() if r["cell"] == cell]
         live = [r for r in hit if r["state"] in ("open", "withdrawn", "resolved")]
@@ -254,6 +258,59 @@ class ItemStore:
         return self.put(r, op="resolve", by=by, why=why, state="resolved", doc=doc, **({"event": event} if event else {}))
 
 
+# ---- 重切后老条目 → 新格（pending remap） ----
+
+
+def plan_remap(store: ItemStore, cell_of_u) -> dict:
+    """按字格身份账反查：开着／撤下的带 u 条目，现行账里这个 u 已挂在别的格 → 要挪。
+
+    ``cell_of_u(u) -> 格号(不带册前缀) | None``（None＝u 已作废／账里没有）。
+    返回 {"move": [(条目, 新格)], "same": n, "no_u": [条目], "retired": [条目], "conflict": [(条目, 新格, 占位条目)]}。
+    resolved／closed 不动（人裁按 u 认，不靠条目的格号）。"""
+    out: dict = {"move": [], "same": 0, "no_u": [], "retired": [], "conflict": [], "done": []}
+    moving = {}
+    for r in store.by_state("open", "withdrawn"):
+        u = r.get("u")
+        if u is None:
+            out["no_u"].append(r)
+            continue
+        new = cell_of_u(u)
+        if new is None:
+            out["retired"].append(r)
+            continue
+        new = norm_cell(new)
+        if new == r["cell"]:
+            out["same"] += 1
+        else:
+            moving[r["id"]] = (r, new)
+    for r, new in moving.values():
+        holders = [x for x in store.items.values() if x["cell"] == new and x["state"] in ("open", "withdrawn", "resolved")
+                   and x["id"] != r["id"] and x["id"] not in moving]
+        if any(h.get("u") == r["u"] for h in holders):
+            out["done"].append((r, new))              # 新格上已有同 u 的条目：只需撤掉老的
+        elif holders:
+            out["conflict"].append((r, new, holders[0]))
+        else:
+            out["move"].append((r, new))
+    return out
+
+
+def apply_remap(store: ItemStore, plan: dict, *, by: str = "", why: str = "重切后格号变了，按 u 撤老开新") -> list[tuple[str, str, str]]:
+    """撤老开新：老条目关成 closed（格号已不是它），新格开同 u 的条目，doc／fp 之外原样带过去，状态沿用（撤下的仍撤下，
+    机器下一轮不会把人撤的放回）。返回 [(老 id, 新 id, 新格)]。不碰已有占位的格（conflict 只报）。"""
+    at = now()
+    res = []
+    for r, new in plan["move"]:
+        nid = new_id(store.text_id, store.chapter, new, at, "remap:" + r["id"])
+        store.put(None, op="open", by=by, why=f"{why}（自 {r['cell']}／{r['id']}）", at=at, id=nid, cell=new, fp="",
+                  state=r["state"], doc=dict(r.get("doc") or {}), src=f"remap:{r['id']}", u=r["u"])
+        store.put(r, op="close", by=by, why=f"{why}（→ {new}／{nid}）", at=at, state="closed")
+        res.append((r["id"], nid, new))
+    for r, new in plan["done"]:
+        store.put(r, op="close", by=by, why=f"{why}（新格 {new} 已有同 u 条目）", at=at, state="closed")
+    return res
+
+
 # ---- 机器一轮：按新单逐格比 ----
 
 
@@ -327,7 +384,6 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
         u = us.get(cell) if us else c.get("u")      # 没给 us 时认单上自带的 u（export_sheet 导出的单）
         u = u if isinstance(u, int) and not isinstance(u, bool) else None
         doc = _cell_doc(c)
-        doc_alt = doc.get("alt")
         new_recheck = bool(doc.get("recheck"))        # 新单自己要不要复审（不看条目旧 doc 里留着的 recheck：那是上次复审的痕迹）
         want = "resolved" if doc.get("review") == "human" else "open"
         r = None

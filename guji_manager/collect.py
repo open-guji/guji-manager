@@ -35,14 +35,14 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 **一条命令落网站人审（GM4 11-23，用户定）**：``guji feedback collect -w <工作区> --book-text <检出>``（``--books`` 缺省 auto：读收件箱，
 挑有票落在开着条目上的册）。全自动，除「特殊需要分析」「待定」的票（挂起、切分类、推翻旧裁、格位变了、条目 fp_changed／撤下的旧单票、
 策略要多人而没到的格）——这些留在 held／old_sheet／waiting 里不落。旧单（vote_rev≠现行 rev）上投的条目票，条目图没变就按条目现格落，
-永远新结果覆盖旧的。落票策略 ``--policy``（缺省 auto；quorum:N 按审阅人会员身份分流，接口见 feedback/landing_policy.py）。
+永远新结果覆盖旧的。落票策略 ``--policy``（缺省 auto＝有会员票才落、纯匿名票不落；quorum:N 按审阅人会员身份分流，接口见 feedback/landing_policy.py）。
 命令末尾打票账（每册：收件箱票→有效→旧单→等多人→写人裁→挂起→book-text 写／已一致／等重放），同存 ``reports/_collect/runs/<本趟>.ledger.tsv``。
 批量落：每册一趟只做一个 book-text 提交；建议每半小时跑一次（没新票的册 auto 自动跳过）。
 
 ``guji collect --books vol20 -w <工作区> --book-text <book-text 检出> [--reviewer sheldon] [--batch <早先人裁批次> …]``
 """
 from __future__ import annotations
-from .products_io import decide_dir
+from .products_io import decide_page_dir
 from .products_io import decide_pages, layer
 
 import argparse
@@ -56,7 +56,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .swap import DIANBEN_ID, SITE_PENDING, chapter_of, parse_books, site_pending_url
+from .swap import DIANBEN_ID, chapter_of, parse_books, site_pending_url
 
 PLACEHOLDERS = ("□", "〓", "▣")
 LACUNA_SRC = "人裁阙文"     # want 来源里带这个＝level=human 的 confirm □（原书刻的阙文方框）：写 □＋lacuna，AI／机器给的 □ 仍当占位不落（GM4 12-04，史記 15:188）
@@ -212,7 +212,9 @@ def figure_want(cells: dict[str, str], figs: dict[str, dict], hc: dict[str, str]
         r = figs.get(k)
         if r is None or k in hc:
             continue
-        if r.get("v") != "figure":
+        if r.get("v") == "unrec" or (r.get("v") == "figure" and r.get("unk")):
+            notes.append(f"{k} 现行人裁是无法识别字（unk={r.get('unk') or '无法识别'}），collect 不落，等重放")
+        elif r.get("v") != "figure":
             notes.append(f"{k} 现行人裁是 {r.get('v')}（非字），collect 不落，等重放")
         elif r.get("unk"):
             notes.append(f"{k} 现行人裁是无法识别字（unk={r['unk']}），collect 不落，等重放")
@@ -239,29 +241,90 @@ def consistent_cells(draft_dir: Path) -> dict[str, str]:
 AI_VIS_VERS = ("vis-o1", "src-1", "ctx-m1")
 
 #: 纯文意字组缺省表（同 tools/dianjiao/context_pairs/缺省.tsv；那边读不到时用这份）
-CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"), ("千", "干"))
+CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"))   # 千干 12-05 起不在内：Book 定走 G 档
 #: 放行闸挡下、notes 里点名缺 ai_notes 行的标记（调用方据此计数）
 NO_NOTE_TAG = "缺 ai_notes 行"
 
 
-def context_pairs() -> dict[str, set[str]]:
-    """纯文意字组 {字: 对字集合}：读本仓 ``tools/dianjiao/context_pairs.py``（缺省表＋``GUJI_CONTEXT_PAIRS``／
-    ``GUJI_PAIR_ATTRIBUTION``）；装包后没有 tools/ 就用 ``CONTEXT_PAIRS_DEFAULT``。"""
+#: 书 id → 混用字组登记表里的书名（cv wenyi.json 的 book 层／overrides 按书名）。别的书取不到名＝只用全书通用组。
+WENYI_BOOK_NAMES = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記"}
+
+
+def _wenyi_scope(book: str | None, series: str | None):
+    """(书名, 系列)：环境变量 GUJI_WENYI_BOOK／GUJI_WENYI_SERIES 优先，其次书 id 查 WENYI_BOOK_NAMES，书名原样也认。"""
+    import os
+    b = os.environ.get("GUJI_WENYI_BOOK") or (WENYI_BOOK_NAMES.get(book or "") or (book if book in WENYI_BOOK_NAMES.values() else None))
+    return b, (os.environ.get("GUJI_WENYI_SERIES") or series or None)
+
+
+def _derive_from_registry(m: dict[str, set[str]], book: str | None, series: str | None) -> None:
+    """A 档表按 cv 混用字组登记表派生（混用字组 v3 第 5.1 节，12-05 Book 定）：
+    登记表里本书 wenyi_kind=mixed 的组，组内两两成对并入；本书 wenyi_kind≠mixed（partial，如全唐文日曰覆盖）的组，
+    组内的对从表里**减掉**（书表只加不减的例外，只对登记表里有的组生效）。cv 读不到时不动 m。"""
+    try:
+        from . import _cv
+        groups = _cv.wenyi_groups_for(book, series)
+    except Exception:  # noqa: BLE001
+        return
+    for v in groups.values():
+        cs = sorted(set(v.get("chars") or ()))
+        for i, a in enumerate(cs):
+            for b in cs[i + 1:]:
+                if v.get("wenyi_kind") == "mixed":
+                    m.setdefault(a, set()).add(b)
+                    m.setdefault(b, set()).add(a)
+                else:
+                    m.get(a, set()).discard(b)
+                    m.get(b, set()).discard(a)
+
+
+def context_pairs(book: str | None = None, series: str | None = None) -> dict[str, set[str]]:
+    """纯文意字组 {字: 对字集合}（放行 A 档）：读本仓 ``tools/dianjiao/context_pairs.py``（缺省表＋``GUJI_CONTEXT_PAIRS``／
+    ``GUJI_PAIR_ATTRIBUTION``）；装包后没有 tools/ 就用 ``CONTEXT_PAIRS_DEFAULT``。再按 cv 混用字组登记表派生：
+    加本书 mixed 组（如文渊阁戍戌），减本书 partial 组（如全唐文日曰）。不给 book 只按全书通用组。"""
+    book, series = _wenyi_scope(book, series)
+    m: dict[str, set[str]] = {}
     f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "context_pairs.py"
+    loaded = False
     if f.exists():
         try:
             import importlib.util
             spec = importlib.util.spec_from_file_location("_guji_context_pairs", f)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)            # type: ignore[union-attr]
-            return mod.load()
+            m = mod.load(book=book)
+            loaded = True
         except Exception:  # noqa: BLE001
             pass
-    m: dict[str, set[str]] = {}
-    for a, b in CONTEXT_PAIRS_DEFAULT:
-        m.setdefault(a, set()).add(b)
-        m.setdefault(b, set()).add(a)
+    if not loaded:
+        for a, b in CONTEXT_PAIRS_DEFAULT:
+            m.setdefault(a, set()).add(b)
+            m.setdefault(b, set()).add(a)
+    import os
+    if not os.environ.get("GUJI_CONTEXT_PAIRS"):          # 整表覆盖时不再叠登记表
+        _derive_from_registry(m, book, series)
     return m
+
+
+def collocation_conflict(ch: str, left: str, right: str) -> str | None:
+    """前后字搭配硬检查（``tools/dianjiao/collocation_guard.conflict``）；装包后没有 tools/ 或读失败＝不检查（只拦不放，缺了不会多放）。"""
+    global _COLLOC
+    if _COLLOC is None:
+        _COLLOC = False
+        f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "collocation_guard.py"
+        if f.exists():
+            try:
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("_guji_collocation_guard", f)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)            # type: ignore[union-attr]
+                _COLLOC = mod.conflict
+            except Exception:  # noqa: BLE001
+                pass
+    return _COLLOC(ch, left, right) if _COLLOC else None
+
+
+_COLLOC = None
 
 
 def carve_pairs_env() -> dict[str, set[str]]:
@@ -339,17 +402,26 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
 
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
-                 groups: dict[str, set[str]] | None = None) -> str | None:
+                 groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
     B（等于机器首选或整理本字）放；A（纯文意组）放；G（形近字组内、但与二者都不同）须有第二个独立证据（看图路或检索出处，
     ``second_evidence``）才放，没有就留网站人审；C（组外）不放。
     任何档（A 除外）与按刻形记的字对（全唐文，``carve``，缺省读 ``GUJI_CARVE_PAIRS``）构成一对都不放。
-    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。"""
+    ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。
+    ``ctx``：(前文, 后文)，缺省取裁定里的 ``ctx``；给得到就先过前后字搭配硬检查（``tools/dianjiao/collocation_guard``：干支、千干词例、日曰，**只拦不放**）。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
+    if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
+        return majority_gate(ch, r, ctx)
+    if ctx is None and isinstance(r.get("ctx"), dict):
+        ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
+    if ctx is not None:
+        why = collocation_conflict(ch, ctx[0], ctx[1])
+        if why:
+            return f"与前后字搭配矛盾：{why}，留人审"
     if r.get("conf") != "high":
         return f"把握 {r.get('conf')}"
     ab, cab = r.get("ab"), r.get("conf_ab")
@@ -379,12 +451,43 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     return f"AI 字既不是机器首选「{machine or '空'}」也不是整理本字「{ref}」，与二者也不同属一个形近字组"
 
 
-def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None) -> str | None:
+def majority_gate(ch: str, r: dict, ctx: tuple[str, str] | None = None) -> str | None:
+    """「文意多数」档（M 档，混用字组规则 v3 第 10.2 节，用户 12-04 批；GM3 12-06 并入 release_gate）：返回不能入档的原因，可入档返回 None。
+
+    入档条件：①``r["group"]`` 是授权多数票的组（``feedback.majority.GROUPS``，现只有 jys 己已巳）且 ``ch`` 在组内；
+    ②``r["votes"]``（{字: 票数}，逐码位不折叠）合计 ≥3 次独立判断（可用 ``n_trials`` 补空票数），``ch`` 独占第一且 ≥2/3；
+    ③前后字搭配硬检查不矛盾（只拦）。M 档**不是放行**：事件 ``admit_ok=false``、``low_conf=true``，不进 A 档放行数、覆盖率、金标；
+    人裁、已有 AI 钉的格不盖由写入器（``feedback.majority.plan``）管。"""
+    from .feedback.majority import GROUPS, MIN_FRAC, MIN_TRIALS
+    g = r.get("group")
+    if g not in GROUPS:
+        return f"组 {g!r} 没有多数票授权（只有 {list(GROUPS)}）"
+    if ch not in GROUPS[g]:
+        return f"多数字「{ch}」不在组 {g}（{GROUPS[g]}）内"
+    votes = r.get("votes") or {}
+    n = max(int(r.get("n_trials") or 0), sum(int(v) for v in votes.values()))
+    if n < MIN_TRIALS:
+        return f"独立判断只有 {n} 次，不足 {MIN_TRIALS}"
+    k = int(votes.get(ch) or 0)
+    if any(int(v) >= k for c, v in votes.items() if c != ch):
+        return f"「{ch}」{k}/{n} 票不是独占第一"
+    if k / n < MIN_FRAC - 1e-9:
+        return f"「{ch}」{k}/{n} 不到 2/3"
+    if ctx is None and isinstance(r.get("ctx"), dict):
+        ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
+    if ctx is not None:
+        why = collocation_conflict(ch, ctx[0], ctx[1])
+        if why:
+            return f"与前后字搭配矛盾：{why}，留人审"
+    return None
+
+
+def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None) -> str | None:
     """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
-    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(), same, None, None)
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None)
 
 
 def _notes_index(store, book: str) -> dict | None:
@@ -448,6 +551,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     out: dict[str, tuple[str, str]] = {}
     notes: list[str] = []
     pending: set[str] = set()
+    admitted: dict[str, str] = {}      # 包里已放行（admit）格 {id: 字}：AI 裁定与它同字时也要落进 book-text（book-text 可能还停在放行前的占位字，GM4 12-08）
     machine: dict[str, str] = {}
     uid: dict[str, object] = {}
     asks: list[dict] = []
@@ -468,16 +572,21 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
                     machine[c["id"]] = c.get("char") or ""
                     if c.get("u") is not None:
                         uid[c["id"]] = c["u"]
+                elif c.get("id") and c.get("admit") and c.get("char") and mine(c["id"]):
+                    admitted[c["id"]] = c["char"]
+                    machine[c["id"]] = c["char"]
+                    if c.get("u") is not None:
+                        uid[c["id"]] = c["u"]
         asks += [q for q in llm_questions_of_page(doc) if q.get("cell") and mine(q["cell"])]
     ref: dict[str, str] = {}
     for f in sorted((root / "align_ref").glob("p*.json")):
         try:
             for c in json.loads(f.read_text(encoding="utf-8")).get("align_ref", {}).get("chars") or []:
-                if c.get("id") in pending:
+                if c.get("id") in pending or c.get("id") in admitted:
                     ref[c["id"]] = c.get("align_char") or ""
         except (OSError, ValueError):
             continue
-    pairs = context_pairs()
+    pairs = context_pairs(book)
     carve, groups = carve_pairs_env(), near_group_mates()      # 每次调用只算一次，不在每格里重读
     if same is None:
         from .charnorm import load_norm
@@ -485,10 +594,10 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     nidx = None
     nidx_read = False
 
-    def gated(cid: str, ch: str, v: dict, tag: str) -> bool:
+    def gated(cid: str, ch: str, v: dict, tag: str, ctx: tuple[str, str] | None = None) -> bool:
         """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
         nonlocal nidx, nidx_read
-        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups)
+        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx)
         if why is None:
             return False
         notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")
@@ -531,7 +640,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         if members.get(q["group"]) and v["char"] not in members[q["group"]]:
             notes.append(f"{bare(q['cell'])} 文意裁定「{v['char']}」不在组 {q['group']} 内，不落")
             continue
-        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）"):
+        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）", (q["l"], q["r"])):
             continue
         if cross:
             rekey.append((q, v))
@@ -558,9 +667,12 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         p = e.payload or {}
         if p.get("cell") and p.get("group") == "O" and p.get("prompt_ver") in AI_VIS_VERS:
             vis[p["cell"]] = p
+    vis_adm = {k: v for k, v in vis.items() if k in admitted and k not in pending and bare(k) not in out
+               and same(v.get("char") or "", admitted[k])}      # 包里已放行、AI 看图字与放行字相同
     vis = {k: v for k, v in vis.items() if k in pending and bare(k) not in out}
-    if not vis:
+    if not vis and not vis_adm:
         return out, notes
+    vis.update(vis_adm)
     for k, v in sorted(vis.items()):
         if not (v.get("char") and not v.get("other")) or v["char"] in PLACEHOLDERS:
             continue
@@ -641,7 +753,7 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
         need = [k for k in ks if k not in win]
         if need:
             try:
-                doc = json.loads((decide_dir(root) / fn).read_text(encoding="utf-8"))
+                doc = json.loads((decide_page_dir(root, None, Path(fn).stem) / fn).read_text(encoding="utf-8"))
                 w = _vis_window(doc, amap)
                 for k in need:
                     if k in w:
@@ -833,16 +945,16 @@ def _pack_for(book: str) -> str | None:
 
 def _box_problem_fn(book: str, products_root: str | None, cord_path: Path):
     """出单版包（或本机产物根）的 cell_shrink 对 book-text cord：对不上返回理由。"""
-    from . import cli_cellvotes as CV
+    from .feedback import web_votes as WV
     if products_root:
         try:                                     # 出单版包只含重跑过的页：缺的页退回本机主产物根（同 cellvotes draft）
             from ._cv import products_root as _pr
             main = os.environ.pop("GUJI_PRODUCTS_DIR", None)
-            CV._MAIN_ROOT[0] = Path(main) if main and "_packs" not in main else _pr()
+            WV.MAIN_ROOT[0] = Path(main) if main and "_packs" not in main else _pr()
         except Exception:  # noqa: BLE001
-            CV._MAIN_ROOT[0] = None
+            WV.MAIN_ROOT[0] = None
         os.environ["GUJI_PRODUCTS_DIR"] = products_root
-    inner = CV._box_checker(book, cord_path, 8.0)
+    inner = WV.box_checker(book, cord_path, 8.0)
     if not products_root:
         return inner
     # 备选切法列（row_segment alt_cut，收尾 alt_cols）：包里这一列有主切法、备选两套格网，同号格不是同一格；
@@ -971,7 +1083,8 @@ def current_figures(book: str, products_root: str | None, pages: list[int] | Non
         return {}
     from ._cv import EventLog, feedback_root
     ids = {r.get("event") for r in nc.values()}
-    unk = {e.id: (e.payload or {}).get("unk") for e in EventLog(feedback_root()).iter_all() if e.id in ids}
+    from .feedback.levels import unk_of
+    unk = {e.id: unk_of(e.payload or {}) for e in EventLog(feedback_root()).iter_all() if e.id in ids}
     out = {}
     for k, r in nc.items():
         if not str(k).startswith(f"{book}:"):
@@ -1661,7 +1774,7 @@ def sweep_unconsumed(ws: Path, a) -> dict:
     """端到端票账的最后一段：人裁事件已写、路由表要它去消费者、却还没记账的（漏 route，或缺产物包）。
     GM4 管线写的批次（``H-web-*``）自动补 ``guji events route <批次>``，补完 ``guji db sync`` 推库；
     别的线的批次（ZM-、H-ZM-、H-quick- 等）不替他们跑，只列清单交书线。返回 {"routed": [批次], "remaining": {(批次, 消费者): 条数}}。"""
-    from .cli_db import unconsumed_report
+    from .feedback.unconsumed import unconsumed_report
     out = {"routed": [], "remaining": {}, "errors": []}
     try:
         rep = unconsumed_report(ws)
@@ -1807,7 +1920,8 @@ def votes_from_flag() -> str:
 
 
 #: 读票游标（``--new-votes-only``，GM4 12-02 提速）：``reports/_collect/inbox_cursor/<书ID>.json``
-#: ``{"seq": 已全收完的最大 seq, "pending": [没收完的册], "held": 已挑过册的最大 seq（有欠收时才有）, "at": 时间}``
+#: ``{"seq": 已全收完的最大 seq, "pending": [没收完的册], "held": 已挑过册的最大 seq（有欠收时才有）,
+#: "fresh": [pending 里被 --max-books 推到下趟、还没开做的册（下趟从头做）], "at": 时间}``
 #: CV0 12-02：``seq`` 只在一整趟全收完（没有欠收的册）后才前移；读票／拉库失败、整趟中途退出都不动游标。
 #: 有册没收完时 ``seq`` 不动，另记 ``held``＝这趟挑册读到的最大 seq：下趟只挑 ``held`` 之后有新票的册（从头做）
 #: 再并上欠收的册（接着做），收完的册不重做。
@@ -1830,10 +1944,13 @@ def load_cursor(ws: Path, text_id: str) -> dict | None:
     h = c.get("held")
     if h is not None and (not isinstance(h, int) or h < c["seq"]):
         return None
+    if not isinstance(c.get("fresh", []), list):
+        return None
     return c
 
 
-def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int | None = None) -> None:
+def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int | None = None,
+                fresh: list[str] | None = None) -> None:
     from . import dryguard
     dryguard.guard("收单游标")
     p = cursor_path(ws, text_id)
@@ -1841,6 +1958,7 @@ def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int 
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps({"seq": int(seq), "pending": sorted(set(pending)),
                                **({"held": int(held)} if held is not None and pending else {}),
+                               **({"fresh": sorted(set(fresh) & set(pending))} if fresh and pending else {}),
                                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, p)
 
@@ -1889,9 +2007,10 @@ def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | 
 
 
 def default_text_id(ws: Path) -> str:
-    """没给 --text-id 时按工作区取书 ID：workspace.yaml 的 text_id → 工作区目录名前缀（``995ejelvk0-quan-tang-wen``）→ 殿本。
+    """没给 --text-id 时按工作区取书 ID：workspace.yaml 的 text_id → 工作区目录名前缀（``995ejelvk0-quan-tang-wen``）→ 殿本（仅当工作区明确是殿本；否则报错要求 --text-id）。
     （QTW 11-26：在全唐文工作区不带 --text-id 会按殿本收，收不到。）"""
     import re
+    cfg = None
     try:
         import yaml
         cfg = yaml.safe_load((Path(ws) / "workspace.yaml").read_text(encoding="utf-8")) or {}
@@ -1900,7 +2019,17 @@ def default_text_id(ws: Path) -> str:
     except Exception:  # noqa: BLE001
         pass
     m = re.match(r"([0-9a-z]{10})-", Path(ws).name)
-    return m.group(1) if m else DIANBEN_ID
+    if m:
+        return m.group(1)
+    # 以前取不到就悄悄按殿本，非殿本书报「没有 text_version」像是书没入库（Book 反馈清单 A2，12-06）：现在只有明确是殿本才缺省
+    wid = ""
+    try:
+        wid = str((cfg or {}).get("id") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    if wid == "siku-zongmu" or "siku" in Path(ws).name:
+        return DIANBEN_ID
+    raise SystemExit(f"✗ 工作区 {Path(ws).name} 取不到书 ID（workspace.yaml 没有 text_id，目录名也不带书 id，也不是殿本）：请给 --text-id")
 
 
 def cmd_collect(a) -> int:
@@ -1950,9 +2079,21 @@ def _cmd_collect(a) -> int:
             books = [b_ for b_ in books if b_ not in skip]
         if not a.dry_run and not getattr(a, "child", False):
             a._inbox = {"seq": info.get("seq", 0), "cursor": cursor}
+        new = set(info.get("new") or ())
+        prev_fresh = set((cursor or {}).get("fresh") or ())
         if cursor is not None:
-            # 有新票的册从头做（旧进度可能停在新票之前，草稿里没有新票）；只是上趟欠收的册接着上趟的进度
-            a._fresh_books = set(info.get("new") or ())
+            # 有新票的册从头做（旧进度可能停在新票之前，草稿里没有新票）；只是上趟欠收的册接着上趟的进度；
+            # 上趟被 --max-books 推过来、还没开做的册也从头做
+            a._fresh_books = new | prev_fresh
+        mx = int(getattr(a, "max_books", 0) or 0)
+        if mx > 0 and len(books) > mx:
+            # 按册分批（GM2 12-05，大书定时收单 runner 被杀 143）：一趟最多收 mx 册，先收欠的再收新的；
+            # 余下的记进游标 pending（下趟接着收），游标 seq 不前移，票不会丢
+            order = [b_ for b_ in books if b_ not in new] + [b_ for b_ in books if b_ in new]
+            books, deferred = order[:mx], order[mx:]
+            a._deferred = {"vols": deferred,
+                           "fresh": [b_ for b_ in deferred if a.fresh or cursor is None or b_ in new or b_ in prev_fresh]}
+            print(f"（--max-books {mx}：这趟收 {'、'.join(books)}；推到下趟 {len(deferred)} 册：{'、'.join(deferred)}）")
         if not books:
             if a._inbox is not None:
                 save_cursor(ws, a.text_id, a._inbox["seq"], [])
@@ -1981,7 +2122,15 @@ def _cmd_collect(a) -> int:
     else:
         res = {}
         print(f"== 本趟收 {len(books)} 册：{'、'.join(books)}")
+        gate = os.environ.get("GUJI_COLLECT_VOL_GATE", "").strip()   # 逐册闸（殿本写库锁，GM4 12-05）：命令 <书ID> <册>，非 0＝这册跳过
         for b in books:
+            if gate and not a.dry_run:
+                import shlex
+                if subprocess.run(shlex.split(gate) + [a.text_id, b]).returncode:
+                    res[b] = {"status": "skipped", "why": "逐册闸未放行（写库锁／窗口），票留在游标欠收里"}
+                    print(f"  ⏸ {b} 逐册闸未放行，跳过", flush=True)
+                    _save_run(run_log, res)
+                    continue
             try:
                 res[b] = collect_book(a, ws, b)
             except SystemExit as e:        # 某册的子步骤 SystemExit 不能把后面几册一起静默带走（GM2 11-23：--books 006,007,008 只跑了 006）
@@ -2003,14 +2152,16 @@ def _cmd_collect(a) -> int:
     print_skipped_events(os.environ.get(LE.REPORT_ENV))
     if a._inbox is not None:                   # 全收完才把游标推到这趟读到的最大 seq；有册没收完 seq 不动，记欠收与 held
         unfinished = [b for b, v in res.items() if v.get("status") not in ("done", "synced", "dry-run")]
+        dfr = getattr(a, "_deferred", None) or {}
+        unfinished += [b for b in dfr.get("vols") or () if b not in unfinished]   # --max-books 推到下趟的册也算欠收
         if unfinished:
             old = int((a._inbox["cursor"] or {}).get("seq", 0))
-            save_cursor(ws, a.text_id, old, unfinished, held=a._inbox["seq"])
+            save_cursor(ws, a.text_id, old, unfinished, held=a._inbox["seq"], fresh=dfr.get("fresh"))
             print(f"读票游标不前移（停在 seq {old}）：欠收 {'、'.join(unfinished)}；已挑册到 seq {a._inbox['seq']}")
         else:
             save_cursor(ws, a.text_id, a._inbox["seq"], [])
             print(f"读票游标 → seq {a._inbox['seq']}")
-    bad = {b: v for b, v in res.items() if v["status"] not in ("done", "synced", "dry-run")}
+    bad = {b: v for b, v in res.items() if v["status"] not in ("done", "synced", "dry-run", "skipped")}
     if bad:
         print(f"\n没收完 {len(bad)} 册（原命令再跑，做过的步跳过）：")
         for b, v in bad.items():
@@ -2140,6 +2291,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                         "reports/_collect/inbox_cursor/<书ID>.json，没有或读坏回全量；定时收单用（GM4 12-02）")
     p.add_argument("--no-ai", action="store_true",
                    help="不落 AI 裁定（缺省会把出单版包里仍待审、裁定库按窗口命中的高把握文意裁定和可放行的终审看图裁定一起直接写 book-text；人裁优先）")
+    p.add_argument("--max-books", type=int, default=0,
+                   help="（--books auto）一趟最多收几册，先收上趟欠的再收新的；余下的记进读票游标，下趟接着收（票不丢）。"
+                        "大书定时收单用，免得一趟太大 runner 被杀（GM2 12-05）；缺省 0＝不限")
     p.add_argument("-j", "--jobs", type=int, default=1,
                    help="多册并行路数（4–8；各册各用 <book-text>-collect-<册> worktree，拉库／推库／发站各一次）；缺省 1＝逐册")
     p.add_argument("--keep-pack", action="store_true", help="收完不删本册出单版包解出的目录（缺省删，腾盘）")

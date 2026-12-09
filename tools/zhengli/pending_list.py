@@ -72,8 +72,8 @@ def products_source_rev(products: Path, book: str) -> int | None:
 
 
 def pending_cells(seed_dir: Path, book: str) -> tuple[list[dict], int]:
-    """返回 (待审格列表, 应有格数)。口径在 cv `feedback/pending_cells.machine_pending`（manager 收尾也调它）。"""
-    from open_guji_cv.feedback.pending_cells import machine_pending
+    """返回 (待审格列表, 应有格数)。口径在 `guji_manager.feedback.pending_cells.machine_pending`（manager 收尾也调它；12-07 从 cv 搬来）。"""
+    from guji_manager.feedback.pending_cells import machine_pending
     try:
         cells, n_review, _ = machine_pending(Path(seed_dir).parent.parent, book)
     except ValueError as e:
@@ -83,7 +83,7 @@ def pending_cells(seed_dir: Path, book: str) -> tuple[list[dict], int]:
 
 def all_cells(seed_dir: Path, book: str) -> set[str]:
     """现行产物里的全部格号（放行、待审、排除名单都算）。"""
-    from open_guji_cv.feedback.pending_cells import machine_pending
+    from guji_manager.feedback.pending_cells import machine_pending
     return machine_pending(Path(seed_dir).parent.parent, book)[2]
 
 

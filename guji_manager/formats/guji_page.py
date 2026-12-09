@@ -32,6 +32,8 @@ import re
 from pathlib import Path
 from typing import Iterable
 
+from ..util.geom import iou_xywh
+
 SCHEMA_ID = "guji-page/0.2"
 SCHEMA_V01 = "guji-page/0.1"
 SCHEMA_V0 = "guji-page/0"
@@ -100,14 +102,7 @@ def union_xywh(boxes: Iterable[list[int]]) -> list[int] | None:
     return [x0, y0, x1 - x0, y1 - y0]
 
 
-def iou(a, b) -> float:
-    ax1, ay1, bx1, by1 = a[0] + a[2], a[1] + a[3], b[0] + b[2], b[1] + b[3]
-    iw = min(ax1, bx1) - max(a[0], b[0])
-    ih = min(ay1, by1) - max(a[1], b[1])
-    if iw <= 0 or ih <= 0:
-        return 0.0
-    inter = iw * ih
-    return inter / float(a[2] * a[3] + b[2] * b[3] - inter)
+iou = iou_xywh   # 框是 [x, y, w, h]；原名在 __all__ 里
 
 
 def intersects(a, b) -> bool:

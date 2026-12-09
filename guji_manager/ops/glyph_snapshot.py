@@ -189,12 +189,13 @@ def assemble(ws: Path, man: dict, dest: Path, *, local: bool = True, src=None, c
 def _copy_fonts(live_db: Path, db) -> list[dict]:
     """当前库的字体域原样拷进新库（`font_pack` 的导出／导入，逐列相同）。当前库没有字体域就不拷。"""
     import sqlite3
+    from contextlib import closing
     import tempfile
     from .._cv import export_pack, import_pack
     from .._cv import GlyphDB
     if not Path(live_db).exists():
         return []
-    with sqlite3.connect(f"file:{live_db}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{live_db}?mode=ro", uri=True)) as c:
         eds = [r[0] for r in c.execute("SELECT source_id FROM sources WHERE kind='font' ORDER BY source_id")]
     out = []
     if not eds:
@@ -305,9 +306,10 @@ def _build_pinned_db_locked(ws: Path, version: int, *, force: bool = False, loca
 def _fingerprints(db_path: Path) -> dict:
     """新建的钉版库里，参数要用到、又不能不开库算的那几项（`core/glyph_pin._snapshot_pin` 读）。"""
     import sqlite3
+    from contextlib import closing
     from .._cv import borrow_fingerprint
     from .._cv import _approx_fingerprint
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         n_human = c.execute("SELECT count(*) FROM admissions WHERE provenance='human'").fetchone()[0]
         n_inst = c.execute("SELECT count(*) FROM instances i JOIN sources s USING(source_id) "
                            "WHERE s.kind != 'font'").fetchone()[0]

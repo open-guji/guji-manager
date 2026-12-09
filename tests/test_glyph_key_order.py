@@ -52,3 +52,9 @@ def test_materialize_rebuilds_key_ordered_file_from_stale_lines():
     src = _Src(db, body)
     texts, _, fetched, _ = _texts(src, "tws", {P: src.sf}, None)
     assert texts[P] == body and fetched == 1
+
+
+def test_glyph_db_tables_are_key_ordered():
+    """12-06 GM4 评估：字形库四表的文件本来按主键排，中间插行不再整批推 src_line（7 天约 351 万行写）。"""
+    for t in ("glyphs", "glyph_exemplars", "glyph_admissions", "glyph_evictions", "glyph_instances"):
+        assert TABLES[t].key_ordered, t

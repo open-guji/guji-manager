@@ -477,7 +477,7 @@ def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.
                 continue
             hits: list[tuple[str, str]] = []
             base = jz_med if r.sub else ph
-            if base and r.height >= MERGED_H * base:
+            if base and r.height >= MERGED_H * base and "big_head" not in r.flags:   # 字头大字并格（cv row_segment big_head）本来占 2 格高
                 v = _valley_split(_patch(cache, book, resolve_patch_key(book, r.patch_key, store)), base)
                 if v:
                     hits.append(("merged", f"h={r.height:.0f}/{base:.0f} {v}"))

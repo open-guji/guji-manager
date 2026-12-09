@@ -238,6 +238,19 @@ def _jsonl_rows(store: Path) -> dict[str, int]:
     return out
 
 
+def _db_instances(db: Path) -> int | None:
+    """glyph.db 里 instances 的行数；不是 SQLite 库、没有这张表等读不了时 None（不判）。"""
+    import sqlite3
+    from contextlib import closing
+    if not db.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as c:
+            return int(c.execute("SELECT count(*) FROM instances").fetchone()[0])
+    except sqlite3.Error:
+        return None
+
+
 def glyph_shrink_problems(before: dict[str, int], after: dict[str, int], ratio: float = GLYPH_SHRINK_RATIO) -> list[str]:
     """导出前后账本行数对比：原来有行、导出后归零或掉到不足 ratio 的，每个报一条（纯函数，便于测）。"""
     bad = []
@@ -270,6 +283,14 @@ def _export_if_changed(glyph: GlyphHooks | None, data: Path, state: dict | None)
             f"（重建 glyph.db，会丢本地没推的改动），再重做刚才的回库／落库；确知本机库是新的设 {ALLOW_STALE_GLYPH_ENV}=1。")
     store = data / GS.rstrip("/")
     before = _jsonl_rows(store)
+    n_inst = _db_instances(Path(glyph.db_path))
+    if n_inst == 0 and any(before.get(n, 0) > 0 for n in ("glyphs.jsonl", "admissions.jsonl", "exemplars.jsonl")):
+        # 2026-12-04 脉经：重建半途被杀，留下只有表结构的空 glyph.db；以前要先导出、靠缩水闸拦，
+        # 而 exemplars 因「实例不在本库的行原样并回」（ops/glyph_export）看不出少，报错也不点明是空库。
+        raise SystemExit(
+            f"✗ 本机 glyph.db 是空库（0 个实例），数据目录的字形账本却有内容：{glyph.db_path}。多半是上次重建"
+            f"（db pull／sync）半途被打断。没导出、没推；先 `guji db pull --force -w <工作区>` 重建（别加 timeout，"
+            f"约几分钟），重建完再 sync／push。")
     backup: dict[str, bytes] = {f.name: f.read_bytes() for f in store.glob("*.jsonl")} if store.is_dir() else {}
     glyph.export(glyph.db_path, store)
     bad = glyph_shrink_problems(before, _jsonl_rows(store))
@@ -1018,7 +1039,7 @@ def refresh_pua_table(src, ws_dir: Path, *, cache=None, bucket: str = "main", al
     """有书（册 yaml／``book_defaults.yaml``）钉了 ``pua_table_pin``（或 ``always``）时，把钉到的版本所在共享层
     （v1 ``pua-wyg``，v2 起 ``pua-wenyuange``，``pua_table.pua_ws``）拉成只读副本。返回 rev（拉了几个取最大）；
     用不到返回 None。钉了却拉不到报错（不能悄悄读空表）；``always`` 时 ``pua-wenyuange`` 库里还没有不算错。"""
-    from ..ops.pua_table import ALL_WS, PUA_WS, pins_in, pua_ws
+    from .shared_pins import ALL_WS, PUA_WS, pins_in, pua_ws
     from .materialize import MaterializeError
     m = central_marker(Path(ws_dir)) or {}
     if not m or m.get("ws") in ALL_WS:
@@ -1048,7 +1069,7 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
     """书的基础配置写了 ``groups.config: <组>@<版>`` 时，把 ``group-<组>`` 拉成只读副本（cv 组层，CV0 2026-11-28）。
     返回 ``{工作区: rev}``；没引用组返回空。库里没有该组、或副本里没有钉的那一版 → 报错（不能当成没组：
     入组的书删了同值键后，没组就会整批改值）。"""
-    from ..ops.group_config import config_refs, rename_warning, version_file
+    from .shared_pins import config_refs, rename_warning, version_file
     from .materialize import MaterializeError
     m = central_marker(Path(ws_dir)) or {}
     if not m or str(m.get("ws") or "").startswith(GROUP_PREFIX):

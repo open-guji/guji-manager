@@ -207,7 +207,6 @@ def gold_check(rows: list[dict], gold: dict[str, str]) -> dict:
 def override_groups_from_yaml(text: str, defaults: dict | None = None) -> set[str] | None:
     """册/书 yaml 的 `params.seed_admit.ruling_override_groups`（cv #1064）→ 组名集合；没写返回 None（缺省不核）。
     写法可以是列表或空格/逗号分隔的字符串；空列表＝一律不许越过参校本（返回空集）。"""
-    import yaml
     v = (_admit_params(text, defaults).get("ruling_override_groups"))
     if v is None:
         return None
@@ -216,8 +215,16 @@ def override_groups_from_yaml(text: str, defaults: dict | None = None) -> set[st
     return {str(x) for x in v if str(x)}
 
 
+#: `ruling_glyph_min_score`／`_margin` 没写时的通用缺省（首位、≥ score、领先 ≥ margin）
+DEFAULT_GLYPH_MIN = (0.98, 0.02)
+
+
 def seed_admit_params_from_yaml(text: str, defaults: dict | None = None) -> dict:
     """册/书 yaml 的 `params.seed_admit`（只取终审用到的键）：ruling_glyph_min_score/margin、ruling_ref_lead_min_unseen/oov。"""
-    import yaml
     sa = _admit_params(text, defaults)
-    return {k: sa.get(k) for k in ("ruling_glyph_min_score", "ruling_glyph_min_margin", "ruling_ref_lead_min_unseen", "ruling_ref_lead_min_oov")}
+    out = {k: sa.get(k) for k in ("ruling_glyph_min_score", "ruling_glyph_min_margin", "ruling_ref_lead_min_unseen", "ruling_ref_lead_min_oov")}
+    if out["ruling_glyph_min_score"] is None and out["ruling_glyph_min_margin"] is None:
+        # 通用缺省（CV4 12-06，开关审计）：没写就取最保守的 0.98／0.02（A23 11-05 三书标定：错放殿本 1.0%、史記 0.2%、全唐文 0.19%；
+        # 旧口径「前五且 ≥0.95」错放 34–43%）。全唐文、史記要更高召回的书层写 0.95／0.02。
+        out["ruling_glyph_min_score"], out["ruling_glyph_min_margin"] = DEFAULT_GLYPH_MIN
+    return out

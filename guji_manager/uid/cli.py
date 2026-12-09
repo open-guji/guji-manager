@@ -404,6 +404,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--bind-products", default=None,
                    help="收口先用 cv 绑定认格（book_bindings）读哪份产物（现行 main 包的目录；缺省工作区产物）")
     q.add_argument("--no-bind", action="store_true", help="收口不跑 cv 绑定认格（没装 cv／没产物时）")
+    q.add_argument("--old-name", action="append", default=[], metavar="册段",
+                   help="把格号册段写这个名字的人裁也当本册的（可多次）；不改册 yaml、不影响 cv 读法。"
+                        "用于老册名切分不同、先只按 u 对、对不上的留在老名下（脉经 02→2，12-05）")
 
     q = s.add_parser("tidy-recheck", help="u 迁移转待审的条目：同格并成一条、补候选字（现行字＋旧人裁字＋票字）")
     q.add_argument("book", help="cv 册（读身份账取现行字）")
@@ -420,6 +423,14 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("books", nargs="*", help="册（缺省：事件里出现的、有账的全部册）")
     q.add_argument("-o", "--out", default=None, help="清单写到这个 tsv")
     q.add_argument("-v", "--verbose", action="store_true", help="0 的册也列")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("check-vol", help="册名自检：同书两册 yaml 数值相同又互无 aliases、事件册段对不上任何册 yaml、manager 与 cv 对同一册段认作不同册、账名无册 yaml（有则退出码 1）")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("nochar-list", help="判无字格清单（2b 补空位钉候选）：basis=ai_nochar（AI 直接写库）与人点确认分开标")
+    q.add_argument("books", nargs="*", help="册（缺省全部）")
+    q.add_argument("-o", "--out", default=None, help="写到这个 tsv")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("items-u", help="待审条目活着却没 u 的按身份账补 u（缺省只报；--write 追加 op=u-fill 一版）")
@@ -507,29 +518,37 @@ def cmd_migrate_plan(a) -> None:
     log = EventLog()
     # 收口时记过作废／转待审的（u_void）不再配 u：重跑 migrate-plan 不把作废的旧裁定、人裁抄回来（史記 08，11-26）
     voided, rul_void = M.void_ids(log, a.book)
+    raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
+    # 事件格号的册段按册 yaml 归到现册名（aliases：01／vol01 → 1／01；同数值另有一册 yaml 的不并，GM2 12-05）
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in raw}, M.books_table(Path(log.events_dir).parent))
+    pmap.update({str(x): a.book for x in (a.old_name or [])})
+    apre = M.alias_pre(a.book, pmap)
+    for _v in apre[1:]:                         # 别名册名下记的作废档也算（u_void/<别名>.jsonl）
+        voided |= M.void_ids(log, _v[:-1])[0]
     def _iso(t) -> str:
         return t.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(t, "strftime") else str(t)
     for c in [c for c, e in rul_ev.items() if e.id in voided or _iso(e.ts) <= rul_void.get(c, "")]:
         rul.pop(c, None)
         rul_ev.pop(c, None)
-    raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
     gated = {e.id for e in log.iter_all() if M.is_human_cell(e, HUMAN_VS, counts_as_pin)}
+    canon = lambda k: M.canon_key(k, pmap)      # noqa: E731
     for e in sorted((e for e in raw if e.id in gated), key=lambda e: (e.ts, e.batch, e.seq)):
         t = e.target
-        if not str(t.key).startswith(pre):
+        if not str(t.key).startswith(apre):
             continue
         an = t.anchor or {}
+        ck = canon(t.key)
         if e.id in voided:
-            hum.pop(t.key, None)
+            hum.pop(ck, None)
             continue
-        hum[t.key] = {"id": e.id, "cell": t.key, "shape": (e.payload or {}).get("shape"),
+        hum[ck] = {"id": e.id, "cell": ck, "shape": (e.payload or {}).get("shape"),
                       "reading": (e.payload or {}).get("reading"),
                       "cells_sha": an.get("cells_sha"), "u": an.get("u")}
         hum_ev[e.id] = e
     # 页表 rev 闸挡掉的（换图源前的旧事件，cv 不采信；换算件 ~r 另挂在新格号上）：每格最新的是它、又没 u → 作废记档
     rev_void = [{"stream": "events", "id": e.id, "key": k,
                  "reason": "页表 rev 不符（换图源前的旧事件，cv 本就不采信；换算件另挂新格号）"}
-                for k, e in M.latest_by_key(raw, pre).items()
+                for k, e in M.latest_by_key(raw, apre, canon).items()
                 if e.id not in gated and not isinstance((e.target.anchor or {}).get("u"), int)]
     items = []
     for f in a.items or []:
@@ -541,6 +560,9 @@ def cmd_migrate_plan(a) -> None:
         items += [{**r, "_file": f} for r in cur.values() if r.get("state") != "closed"]
     from ..charnorm import load_norm
     res = M.plan(led, rulings=list(rul.values()), humans=list(hum.values()), items=items, same=load_norm(a.book).same)
+    if a.old_name:
+        n_old = M.old_name_gate(led, res, hum_ev, a.old_name, same=load_norm(a.book).same)
+        print(f"老册名 {'、'.join(a.old_name)}：账上字对不上、不配 u {n_old} 条（进清单，留在老册名下）", file=sys.stderr)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for name in ("rulings", "human", "items"):
@@ -715,18 +737,28 @@ def cmd_check_u(a) -> None:
     _ws(a)
     log = EventLog()
     raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
-    books = a.books or sorted({str(e.target.key).split(":", 1)[0] for e in raw})
     fb = Path(log.events_dir).parent
+    # 事件格号的册段按册 yaml 归到现册名（aliases：01／vol01 → 1／01，GM4 12-05 #1878 起；GM2 12-05 改按 yaml、
+    # 同数值另有一册 yaml 的不并）：别名册以前被当成「没账」跳过，漏查
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in raw}, M.books_table(fb))
+    books = a.books or sorted(set(pmap.values()))
+    # 册名并存／悬空（GM2 12-06，只报不计入退出码）：02.yaml 与 2.yaml 并存且互无 aliases、事件册段对不上任何册 yaml
+    vc = M.vol_conflicts(M.books_table(fb), {str(e.target.key).split(":", 1)[0] for e in raw})
+    for g in vc["coexist"]:
+        print("ⓘ 册名并存且互无 aliases：" + "、".join(g) + "（数值相同；cv 不会互读事件，请书线定是不是同一册，是就在现名册 yaml 写 aliases）")
+    if vc["orphan"]:
+        print("ⓘ 事件册段对不上任何册 yaml（册名写错或册 yaml 已删）：" + "、".join(vc["orphan"]))
     total, rows, n_anc = 0, [], 0
     no_ledger = []
     for b in books:
+        apre = M.alias_pre(b, pmap)
         if not Ledger.load(b).exists:
-            no_ledger.append((b, sum(1 for e in raw if str(e.target.key).startswith(f"{b}:"))))
+            no_ledger.append((b, sum(1 for e in raw if str(e.target.key).startswith(apre))))
             continue
-        voided = M.void_seen(log, b)
-        bad = M.unaccounted(M.latest_by_key(raw, f"{b}:"), voided)
+        voided = M.void_seen(log, b) | {x for v in apre[1:] for x in M.void_seen(log, v[:-1])}
+        bad = M.unaccounted(M.latest_by_key(raw, apre, lambda k: M.canon_key(k, pmap)), voided)
         # 第二项（11-25）：~u 抄件要有补锚档（cv 按事件 id 查框；缺了老人裁判 unanchored、seed_admit 报 human_unbound）
-        mine = [e for e in raw if str(e.target.key).startswith(f"{b}:") and e.id not in voided]   # 记过作废的不用绑
+        mine = [e for e in raw if str(e.target.key).startswith(apre) and e.id not in voided]   # 记过作废的不用绑
         pid = M.anchor_patch_ids(fb, b)
         anc = M.missing_anchor_copies(mine, pid)
         nob = [e for e in M.boxless_copies(mine, pid) if e not in anc]     # 第三项：~u 抄件无框无档（guji uid anchor-fill 补）
@@ -759,6 +791,64 @@ def cmd_check_u(a) -> None:
     print(f"合计 {total}" + (f"（其中 ~u 抄件绑不上格 {n_anc}：guji uid anchor-fill 补）" if n_anc else ""))
     if total:
         sys.exit(1)
+
+
+def cmd_check_vol(a) -> None:
+    """册名自检：把 check-u 里只提示的并存／悬空升成独立命令，另比 manager 与 cv 两处认册结果、账名与册 yaml。有问题退出码 1。"""
+    from collections import Counter
+    from .. import u_migrate as M
+    from .._cv import EventLog
+    from ..feedback.levels import counts_as_pin
+    from ..feedback.web_votes import HUMAN_VS
+    _ws(a)
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    table = M.books_table(fb)
+    cnt = Counter(str(e.target.key).split(":", 1)[0] for e in log.iter_all(raw=True)
+                  if M.is_human_cell(e, HUMAN_VS, counts_as_pin) and ":" in str(e.target.key))
+    print(f"读了：册 yaml {len(table)} 个（{fb.parent / 'books'}）、人裁事件册段 {len(cnt)} 种、身份账 {len(M.ledger_books(fb))} 册")
+    if not table:
+        print("❌ 没读到册 yaml（books/ 目录空或找不到）：-w 指对工作区没有？")
+        sys.exit(1)
+    r = M.vol_check(table, cnt, M.ledger_books(fb))
+    heads = {"coexist": "册名并存、数值相同且互无 aliases（cv 不会互读事件；是同一册就在现名册 yaml 写 aliases，不是就各留各的并在册说明里写明）",
+             "orphan": "事件册段对不上任何册 yaml（册名写错或册 yaml 已删）",
+             "diff": "manager 与 cv 认册不一致（同一事件册段两边读到不同册；以 cv 为准，要么在册 yaml 写 aliases 要么别用数值猜）",
+             "ledger_no_yaml": "有身份账却没有同名册 yaml（账名对不上册表）"}
+    n = 0
+    for k, h in heads.items():
+        if r[k]:
+            n += len(r[k])
+            print(f"✗ {h}：")
+            for x in r[k]:
+                print("   " + x)
+    print(f"check-vol 合计 {n}" + ("" if n else "（册名表自洽）"))
+    if n:
+        sys.exit(1)
+
+
+def cmd_nochar_list(a) -> None:
+    """判无字清单（2b 补空位钉候选）：ai_nochar（AI 判无字直接写库）与 human_ack（人点确认）分开标，便于抽查。"""
+    from .. import u_migrate as M
+    from .._cv import EventLog
+    from ..feedback.levels import SETTLED_VS  # noqa: F401
+    _ws(a)
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    evs = [e for e in log.iter_all(raw=True) if getattr(e, "kind", None) == "confirm"]
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in evs}, M.books_table(fb))
+    rows, skipped = M.nochar_cells(evs, set(SETTLED_VS), lambda k: M.canon_key(k, pmap))
+    if a.books:
+        rows = [r for r in rows if r["cell"].split(":", 1)[0] in set(a.books)]
+    cnt: dict[str, int] = {}
+    for r in rows:
+        cnt[r["source"]] = cnt.get(r["source"], 0) + 1
+    out = "册\t页\t列\t格\t来源\t事件\t时间\t谁\t备注\n" + "".join(
+        "\t".join([*(r["cell"].split(":") + [""] * 4)[:4], r["source"], r["event"], r["ts"], r["by"], r["note"]]) + "\n" for r in rows)
+    if a.out:
+        Path(a.out).write_text(out, encoding="utf-8")
+    print("判无字格 %d：" % len(rows) + "、".join(f"{k} {v}" for k, v in sorted(cnt.items())) + f"；因已有人裁字跳过 {skipped}"
+          + (f"（→ {a.out}）" if a.out else ""))
 
 
 def cmd_items_u(a) -> None:
@@ -867,7 +957,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "check-u": cmd_check_u, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

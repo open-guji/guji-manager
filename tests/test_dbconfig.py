@@ -20,7 +20,6 @@ def test_defaults():
     w = dbconfig.get("webinbox")
     assert w["driver"] == "d1-worker" and w["url"] == c["url"]          # inherit central
     assert dbconfig.get("jobs")["driver"] == "d1-worker" and dbconfig.get("jobs")["env_url"] == "GUJI_JOBS_URL"
-    assert dbconfig.get("jobs_pg")["driver"] == "pg-tunnel"          # 旧库只读保留
 
 
 def test_user_file_and_env_override(monkeypatch, tmp_path):
@@ -69,3 +68,13 @@ def test_bad_driver(monkeypatch, tmp_path):
     monkeypatch.setenv("GUJI_DB_CONFIG", str(f))
     with pytest.raises(SystemExit):
         dbconfig.get("central")
+
+
+def test_branch_name_check():
+    import pytest
+    from guji_manager.datastore.branchcopy import check_branch_name
+    for ok in ("exp/GUJI-1206-d1w-maijing", "exp/GUJI-9-x", "exp/GUJI-612"):
+        check_branch_name(ok)
+    for bad in ("exp/GUJI-gm2-d1写入量", "exp/GUJI-12-Ab", "exp/foo", "exp/GUJI-1_2", "exp/GUJI-1-" + "a" * 60):
+        with pytest.raises(SystemExit):
+            check_branch_name(bad)

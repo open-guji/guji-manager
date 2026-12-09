@@ -176,10 +176,12 @@ def write_events(log, batches, verdicts, products, *, batch: str, step: str, uni
         b.status = "open"
     out = {"appended": n, "batch": batch}
     if consume and n and is_label_batch(batch, batches.root):
-        # L3 补标签批（`guji label-batch make` 冻结了卡片文件）：**只写事件，不消费**。
+        # L3 补标签批（`review.label_batches` 出批时冻结了卡片文件）：**只写事件，不消费**。
         # 路由表会把 cutline/glued/none 事件落进工作区裁决表并把 Step3/Step2 产物标 invalidated——
-        # 补标签不该动现行产物；收割走 `guji label-batch harvest`，直接进 dataset。
-        out["consume_skipped"] = "L3 补标签批：只写事件，不自动消费（收割用 guji label-batch harvest）"
+        # 补标签不该动现行产物；收割走 `review.label_batches.harvest_batch`，直接进 dataset
+        # （原 `guji label-batch harvest` 命令 0.6.0 已删，现只能在 Python 里调）。
+        out["consume_skipped"] = ("L3 补标签批：只写事件，不自动消费（收割：python -c \"from guji_manager.review.label_batches "
+                                  "import harvest_batch; print(harvest_batch('<批次id>'))\"）")
     elif consume and n:
         # 写完直接消费（见控制台 EventsIn.consume）。**失败不抛**：事件已经落盘，
         # 消费只是把它送进字形库/金标，出了岔子在「收割与消费」那块补跑即可——

@@ -30,7 +30,9 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
     v.marks=v.marks||{};
     const rate=document.createElement("div");rate.className="rate";
     const MK=D.marks||[["same","同字"],["diff","不同字"],["unclear","看不清"]];
+    function cntOut(){if(g.options&&!hasCtx){const n=Object.values(v.marks).filter(x=>x==="out").length;rate.textContent=n?`已剔除 ${n} 格（红色）：这些格不算本类，会另聚一轮`:"点某一格＝它不是本类（变红剔除）；其余格按本类的答案"}}
     function drawRate(){
+      if(g.options&&!hasCtx){cntOut();return}
       if(D.marks){const c={};for(const [k] of MK)c[k]=0;for(const [id] of g.tiles){const m=v.marks[id];if(m&&m in c)c[m]++}
         const left=g.tiles.length-Object.values(c).reduce((a,b)=>a+b,0);
         rate.textContent=MK.map(([k,l])=>l+" "+c[k]).join("，")+`，未判 ${left}，共 ${g.tiles.length} 格`;return}
@@ -41,6 +43,9 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
     for(const [id,img,cap,ctx] of g.tiles){const t=document.createElement("div");t.className="tile";t.style.cursor="default";t.title=id;
       const w=document.createElement("div");w.className="img";const im=document.createElement("img");im.src=img;im.alt=cap||"";im.loading="lazy";w.appendChild(im);
       t.appendChild(w);
+      if(g.options&&!hasCtx){   // 聚类定名页：点一格＝剔除（变红），再点恢复；剔除的格不跟本类的答案
+        const paintX=()=>{const o=v.marks[id]==="out";t.style.outline=o?"3px solid #c62828":"";t.style.background=o?"#ffd6d6":"";w.style.opacity=o?".45":"1"};
+        t.style.cursor="pointer";t.onclick=()=>{if(v.marks[id]==="out")delete v.marks[id];else v.marks[id]="out";save();paintX();cntOut()};paintX()}
       if(ctx&&typeof ctx==="object"){const c=document.createElement("div");c.className="ctxl";
         c.append(ctx.left||"");const b=document.createElement("b");b.textContent=ctx.ref_char?"【"+ctx.ref_char+"】":"〔　〕";c.append(b,ctx.right||"");t.appendChild(c)}
       else{const m=document.createElement("div");m.className="m";m.textContent=cap||"";t.appendChild(m)}
@@ -57,7 +62,7 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
       const cl=document.createElement("button");cl.type="button";cl.textContent="清除本组";cl.onclick=()=>{v.marks={};save();refresh&&refresh()};bk.appendChild(cl);
       box.appendChild(bk)}
     const op=document.createElement("div");op.className="opts";
-    for(const o of D.options){
+    for(const o of (g.options||D.options)){
       const lb=document.createElement("label");const r=document.createElement("input");r.type="radio";r.name="g_"+g.key;r.checked=cur()===o;
       lb.className=(r.checked?"sel":"")+(g.pre===o?" pre":"");lb.append(r,o);
       r.onchange=()=>{v.pick=o;save();for(const l of op.querySelectorAll("label"))l.classList.remove("sel");lb.classList.add("sel")};
@@ -68,5 +73,5 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
   },
   doc(g,v){const mk=v.marks||{},cnt=k=>Object.values(mk).filter(x=>x===k).length,s=cnt("same"),f=cnt("diff");
     return {key:g.key,pre:g.pre??null,pick:v.pick??g.pre??null,note:v.note||"",kind:g.kind||null,
-      marks:mk,same:s,diff:f,unclear:cnt("unclear"),judged:s+f,n_tiles:g.tiles.length,rate:s+f?s/(s+f):null}}});
+      marks:mk,out:Object.keys(mk).filter(k=>mk[k]==="out"),same:s,diff:f,unclear:cnt("unclear"),judged:s+f,n_tiles:g.tiles.length,rate:s+f?s/(s+f):null}}});
 </script>

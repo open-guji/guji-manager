@@ -1,8 +1,11 @@
 """冷启动快审页（char_grid）的生成与落库：原 ai-team 冷启动快审流程/模板 的
 char_review_sheet.py（只留 --grid 全对点错模式）、pull_char_review.py、ingest_char_review.py。
 
-  sheet   <工作区> <册> <out.html> [--grid 30] [--per-char 14] [--unadmitted]
-          借来的字形库首位字 ＝ 整理本字的格，按字归并，每字取像素匹配度最高的格，出 char_grid 页。
+  sheet   <工作区> <册> <out.html> [--grid 30] [--per-char 3] [--unadmitted] [--cov-min .90] [--cov-max .95]
+          [--col-len N] [--with-jiazhu]
+          借来的字形库首位字 ＝ 整理本字的格，按字归并，每字取像素匹配度最高的格（缺省 3 个代表格），出 char_grid 页。
+          按快审第一层规则筛：不要双行小注格（a/b）、列首格、（给了 --col-len 时）列尾格，不要形近难辨组（一二三、己已巳、日曰），
+          cov 限在 [cov-min, cov-max]（≥.95 框线碎片混入，对率反降；0 关上限／下限）。
           只读产物（glyph_match/align_ref/seed_admit）和 cache/<册>/char_patch，不写库。
   pull    rows.json out.json    把后台 review 集合导出的文档合成 ingest 吃的 JSON
   ingest  result.json --reviewer 账号 [--batch NAME] [--dry-run]
@@ -66,11 +69,34 @@ def _key(i: str):
     return tuple(int(x) for x in re.findall(r"\d+", i))
 
 
+#: 快审第一层永远不上的字（形近难辨，靠文意或看上下文；见 wiki/自动化流程/字形快速入库.md 分层规则）
+NEVER_QUICK = frozenset("一二三己已巳日曰")
+
+
+def quick_ok(cid: str, ch: str, cov: float, a) -> bool:
+    """快审第一层筛选：小注 a/b、列首、列尾、难辨字、cov 越界的格不进快审页。"""
+    if ch in NEVER_QUICK:
+        return False
+    if (a.cov_min and cov < a.cov_min) or (a.cov_max and cov > a.cov_max):
+        return False
+    m = re.fullmatch(r"(-?\d+)([ab]?)", cid.split(":")[-1])
+    if not m:
+        return False
+    if m.group(2) and not a.with_jiazhu:
+        return False
+    slot = int(m.group(1))
+    if slot == 1 or (a.col_len and slot >= a.col_len):
+        return False
+    return True
+
+
 def cmd_sheet(a) -> None:
     from .build import build
     gm, ar, sa = load(Path(a.ws) / "products" / a.book)
     groups: dict[str, list[str]] = collections.defaultdict(list)
     for i, r in gm.items():
+        if not quick_ok(i, ar.get(i) or "", float(r.get("cov") or 0), a):
+            continue
         top = (r.get("candidates") or [[None]])[0][0]
         if a.unadmitted:
             if ar.get(i) and not sa.get(i, {}).get("admit"):
@@ -153,7 +179,11 @@ def main(argv=None) -> None:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("sheet"); p.add_argument("ws"); p.add_argument("book"); p.add_argument("out")
-    p.add_argument("--grid", type=int, default=30); p.add_argument("--per-char", type=int, default=14)
+    p.add_argument("--grid", type=int, default=30); p.add_argument("--per-char", type=int, default=3, help="每字取几个代表格（缺省 3）")
+    p.add_argument("--cov-min", type=float, default=0.90, help="cov 下限（缺省 .90；0＝不限）")
+    p.add_argument("--cov-max", type=float, default=0.95, help="cov 上限（缺省 .95；0＝不限）")
+    p.add_argument("--col-len", type=int, default=0, help="每列字数；给了才去列尾格（0＝只去列首）")
+    p.add_argument("--with-jiazhu", action="store_true", help="含双行小注格（缺省不含）")
     p.add_argument("--unadmitted", action="store_true", help="只出还没放行、但整理本有对应字的格（第二轮）")
     p = sub.add_parser("pull"); p.add_argument("rows"); p.add_argument("out")
     p = sub.add_parser("ingest"); p.add_argument("result"); p.add_argument("--batch", default="char-review-grid")

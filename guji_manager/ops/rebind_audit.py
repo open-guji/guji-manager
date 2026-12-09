@@ -22,7 +22,6 @@ from __future__ import annotations
 import base64
 import csv
 import json
-import sqlite3
 from pathlib import Path
 
 COLS = ["instance", "book", "char", "event", "admitted_at", "key", "bound", "status", "action", "new_instance"]
@@ -127,7 +126,6 @@ def apply(db, rows: list[dict], confirmed_by: str, undo_path: str | Path, cache=
     if not (confirmed_by or "").strip():
         raise ValueError("apply 必须说明谁确认的（--confirmed-by）")
     import cv2
-    import numpy as np
     from .._cv import binarize_page, evict_instance, resolve_patch_key
     if cache is None:
         from .._cv import ImageCache

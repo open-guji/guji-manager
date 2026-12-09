@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 def _cv_attr(name: str):
-    """cv 的兼容读口（`manager_api`：read_final_store／final_page_dict／final_dir／invalidate_final／is_admit_step）。
+    """cv 的兼容读口（`manager_api`：read_final_store／final_page_dict／final_dir／is_admit_step）。
     有就转给 cv，规则只在 cv 一处；旧 cv 没有时返回 None，退回下面的本地实现（行为相同）。"""
     try:
         from . import _cv
@@ -84,7 +84,43 @@ def decide_dir(root: Path | str, book: str | None = None) -> Path:
 
 
 def decide_pages(root: Path | str, book: str | None = None) -> list[Path]:
-    return sorted(decide_dir(root, book).glob("p*.json"))
+    """本册收尾产物的页文件。**新旧目录并存时按页并认**：同一页 `char_decide/` 优先，`char_decide/` 没有的页取
+    `seed_admit/`（同 cv `read_final_store` 逐页先新后旧的口径）。
+
+    并存的来历：老册没 `migrate-name` 就在改名版 cv 上局部重跑几页，新页落 `char_decide/`、其余仍在 `seed_admit/`，
+    `migrate-name` 见并存拒迁。以前这里只认 `decide_dir` 选中的一个目录——史記 15 册（12-05 SJ）`char_decide/` 只有重跑的
+    7 页、`seed_admit/` 有 240 页，导出只出 7 页，`land --text` 把其余页的 48120 个 u 补记 gone，被 guard-stop 拦下。
+    只有一个目录时与以前逐字相同。返回按页名排序。"""
+    base = Path(root) / book if book else Path(root)
+    new, old = base / DECIDE_NEW, base / DECIDE_OLD
+    if not (new.is_dir() and old.is_dir()):
+        return sorted(decide_dir(root, book).glob("p*.json"))
+    seen: dict[str, Path] = {f.name: f for f in new.glob("p*.json")}
+    for f in old.glob("p*.json"):
+        seen.setdefault(f.name, f)
+    return [seen[k] for k in sorted(seen)]
+
+
+def mixed_dirs(root: Path | str, book: str | None = None) -> tuple[int, int] | None:
+    """新旧目录并存且旧目录补了新目录没有的页 → (新目录页数, 旧目录补上的页数)；否则 None。导出等处据此提示。"""
+    base = Path(root) / book if book else Path(root)
+    new, old = base / DECIDE_NEW, base / DECIDE_OLD
+    if not (new.is_dir() and old.is_dir()):
+        return None
+    n_new = {f.name for f in new.glob("p*.json")}
+    extra = {f.name for f in old.glob("p*.json")} - n_new
+    return (len(n_new), len(extra)) if n_new and extra else None
+
+
+def decide_page_dir(root: Path | str, book: str | None, key: str) -> Path:
+    """这一页（`key`＝pNNNN）收尾产物所在的目录：同 `decide_pages` 逐页先新后旧；都没有返回 `decide_dir`。
+    读这页的 `_manifest.jsonl` 行、按页名直接开页文件用（新旧目录并存时，旧目录补上的页只在旧目录里）。
+    `book` 为 None 时 `root` 就是一册的产物目录（同 `decide_dir`）。"""
+    base = Path(root) / book if book else Path(root)
+    for s in DECIDE_STEPS:
+        if (base / s / f"{key}.json").exists():
+            return base / s
+    return decide_dir(root, book)
 
 
 def layer(doc: dict) -> dict:
@@ -141,13 +177,3 @@ def exists_decide(store: Any, book: str, pk: str) -> bool:
     return False
 
 
-def invalidate_decide(store: Any, book: str, pk: str, reason: str, cells: list[str] | None = None) -> bool:
-    """这一页的定字产物显式失效（两名目录都标，只标有条目的）；有任一名被标返回 True。"""
-    f = _cv_attr("invalidate_final")
-    if f:
-        return bool(f(store, book, pk, reason, cells))
-    hit = False
-    for s in DECIDE_STEPS:
-        if store.manifest(book, s).invalidate(pk, reason, cells):
-            hit = True
-    return hit

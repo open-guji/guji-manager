@@ -17,9 +17,13 @@ def _fake(monkeypatch, tmp_path):
         p = pins_path(ws, v)
         return json.loads(p.read_text(encoding="utf-8"))["rows"] if p.exists() else []
 
-    def append_pin(ws, v, from_n=None, global_ver=None, note=""):
+    keep = object()
+
+    def append_pin(ws, v, from_n=None, global_ver=keep, book_ver=keep, note=""):
         rows = load_pins(ws, v) or [{"n": from_n, "global": 35, "book": from_n, "vol": None}]
-        row = {"n": max(r["n"] for r in rows) + 1, "global": global_ver, "book": rows[-1]["book"], "vol": None, "note": note}
+        row = {"n": max(r["n"] for r in rows) + 1,
+               "global": rows[-1]["global"] if global_ver is keep else global_ver,
+               "book": rows[-1]["book"] if book_ver is keep else book_ver, "vol": None, "note": note}
         pins.mkdir(parents=True, exist_ok=True)
         pins_path(ws, v).write_text(json.dumps({"rows": rows + [row]}), encoding="utf-8")
         return row
@@ -37,7 +41,7 @@ def test_copy_pin_and_restore(monkeypatch, tmp_path):
     y.write_text("cv_version: 0.9.11\ncorpus: 1\n", encoding="utf-8")
     cache = tmp_path / "cache"
     got = R.copy_pin(tmp_path, tmp_path, cache, "bk", ["1"], 37, {"1": {"corpus": [1, "册 yaml"]}})
-    assert got == {"1": {"from": 1, "to": 2, "global": 37}}
+    assert got == {"1": {"from": 1, "to": 2, "global": 37, "book": 1}}
     assert "corpus: 2" in y.read_text(encoding="utf-8")
     assert (pins / "1.json").exists()
     assert (cache / R.COPY_PIN_DIR / "bk.json").exists()
@@ -69,4 +73,36 @@ def test_copy_pin_no_corpus_pin_raises_and_leaves_nothing(monkeypatch, tmp_path)
         assert "没钉 corpus" in str(e)
     else:
         raise AssertionError("应报缺资源")
+    assert not (cache / R.COPY_PIN_DIR / "bk.json").exists()
+
+
+def test_copy_pin_book_layer(monkeypatch, tmp_path):
+    """`--arg corpus_book=N`（Book 12-05）：副本里连书层一起换；可与底库同给，也可单给。"""
+    pins, ymls = _fake(monkeypatch, tmp_path)
+    y = ymls / "004.yaml"
+    y.write_text("corpus: 82\n", encoding="utf-8")
+    cache = tmp_path / "cache"
+    got = R.copy_pin(tmp_path, tmp_path, cache, "bk", ["004"], 37, {"004": {"corpus": [82, "册 yaml"]}}, book_ver=97)
+    assert got == {"004": {"from": 82, "to": 83, "global": 37, "book": 97}}
+    row = json.loads((pins / "004.json").read_text(encoding="utf-8"))["rows"][-1]
+    assert (row["global"], row["book"]) == (37, 97) and "b37＋v97" in row["note"]
+    R.copy_pin_restore(cache, "bk")
+    assert y.read_text(encoding="utf-8") == "corpus: 82\n"
+    got = R.copy_pin(tmp_path, tmp_path, cache, "bk", ["004"], None, {"004": {"corpus": [82, "册 yaml"]}}, book_ver=97)
+    row = json.loads((pins / "004.json").read_text(encoding="utf-8"))["rows"][-1]
+    assert (row["global"], row["book"]) == (35, 97) and got["004"]["book"] == 97
+    R.copy_pin_restore(cache, "bk")
+
+
+def test_copy_pin_restore_skips_when_copy_cleaned(monkeypatch, tmp_path):
+    """副本被清（目录没了）后放回备份不崩、备份删掉，不让执行机卡死（12-07 w2-4/w2-11/w2-7 的 bench 单没写出 result.json）。"""
+    pins, ymls = _fake(monkeypatch, tmp_path)
+    y = ymls / "1.yaml"
+    y.write_text("cv_version: 0.9.11\ncorpus: 1\n", encoding="utf-8")
+    cache = tmp_path / "cache"
+    R.copy_pin(tmp_path, tmp_path, cache, "bk", ["1"], 37, {"1": {"corpus": [1, "册 yaml"]}})
+    import shutil
+    shutil.rmtree(ymls)
+    shutil.rmtree(pins)
+    R.copy_pin_restore(cache, "bk")                         # 不抛
     assert not (cache / R.COPY_PIN_DIR / "bk.json").exists()

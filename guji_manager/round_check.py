@@ -17,6 +17,8 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
      另出正文口径 `pending_body`（正文格、正文待审、正文放行率、扣掉的页）；缺省口径 `pending` 一字不变（GM1／GM2 12-03，Book 定）
   10. cells.tsv：逐格待审表，列与 `pending-stats` 的 cells.tsv 同名同义（vol、cell、pending_reason、key、conc、ref、top、tok…），
      `guji start suggest --cells` 直接吃包口径（GM1 G1，Book 12-04 定）；开了 `--body` 时 kind 列标出非正文页
+  11. pages.tsv：页级体检（前移登记 F-GM4-1206f，GM2 12-07）：页内正文待审 ≥5 格的页，按格数排；summary.json `dense_pages`
+     记页数、格数。出 v0.1 前这些页整页回 2b 切分／1d 对位复核，别逐格送审
 
 只读：不推库、不标 main、不存包。
 
@@ -284,6 +286,26 @@ def lib_counter(path: Path | None) -> tuple[Counter, dict]:
     return lib, {"path": str(path), "rows": sum(lib.values()), "sha": h.hexdigest()[:12]}
 
 
+def selfcheck_state() -> dict:
+    """库自检（4c）做过没有、是不是晚于最近一次入库：拿体检结果 summary.json 记的库指纹 `db_fp` 对当前本书库指纹。
+    只提示不挡（Book 12-05 全唐文人审前移③）。state：none（没做过）｜fresh｜stale（体检后库又变了）｜unknown（读不到库）。"""
+    try:
+        from ._cv import clustering_glyph_selfcheck as G
+        from ._cv import glyph_db_path
+        db = Path(glyph_db_path())
+        meta, _rows = G.load_findings()
+        if not meta:
+            return {"state": "none"}
+        if not db.is_file():
+            return {"state": "unknown", "created_at": meta.get("created_at")}
+        cur = G._fingerprint(G.library_rows(db))
+        rec = meta.get("db_fp")
+        return {"state": "fresh" if rec and rec == cur else "stale", "created_at": meta.get("created_at"),
+                "db_fp": rec, "now_fp": cur}
+    except Exception as e:  # noqa: BLE001 —— 附带提示，算不出不挡收轮
+        return {"state": "unknown", "error": f"{type(e).__name__}: {e}"[:200]}
+
+
 def _cv_sets() -> tuple[frozenset, frozenset]:
     from ._cv import NEAR_FORM_CHARS, groups_registry
     return (frozenset(c for g in groups_registry.GROUPS.values() for c in g.members), frozenset(NEAR_FORM_CHARS))
@@ -486,12 +508,19 @@ def _fetch(book: str, label: str, ws: str, to: Path) -> str:
 
 
 def _seg_check(book: str, ws: str, products: Path, out: Path, pages: str | None, defect: bool) -> None:
+    # 列图缓存按 (页,列) 取键、不含产物指纹：main 与候选包共用工作区 cache 时，后跑的会复用先跑的列图，
+    # 几何不同（如 cv 0.7.x 对 0.10.x）就量出处处劈字的假结构列（QTW 091–098，12-05）。每次检查用自己的空缓存。
+    cache = out.parent / ("_cache_" + out.name)
+    shutil.rmtree(cache, ignore_errors=True)
     args = [*_guji(), "seg", "check", book, "-w", ws, "--out", str(out)]
     if not defect:
         args.append("--no-defect")
     if pages:
         args += ["--pages", pages]
-    _sh(args, ok=(0, 3), env={"GUJI_PRODUCTS_DIR": str(products)})
+    try:
+        _sh(args, ok=(0, 3), env={"GUJI_PRODUCTS_DIR": str(products), "GUJI_CACHE_DIR": str(cache)})
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
 
 
 def _central_rev() -> int | None:
@@ -500,6 +529,39 @@ def _central_rev() -> int | None:
         return int(WorkerSource().status())
     except Exception:  # noqa: BLE001
         return None
+
+
+def preflight(ws: str | Path, cv_root: str | Path | None = None) -> list[dict]:
+    """起跑前一次列全缺件（云端干净容器常见：语料、pair_clf、相似字模型），免得 seg check 里一件件撞（GM4 061，12-07）。
+    只查不取、不拦：→ [{"缺": 说明, "取法": 命令}]；查不准的（cv 仓根找不到）就不查那一项。"""
+    ws = Path(ws)
+    cv = Path(cv_root) if cv_root else None
+    if cv is None:
+        try:
+            from ._cv import cv_repo
+            cv = cv_repo()
+        except Exception:  # noqa: BLE001 —— 找不到 cv 仓根就不查依赖它的项
+            cv = None
+    miss: list[dict] = []
+    if not any((d / "config" / "groups" / "pair_clf.json").is_file() for d in (ws, cv) if d):
+        miss.append({"缺": "config/groups/pair_clf.json（形近字对分类器）",
+                     "取法": f"guji db pull -w {ws} --only config/groups/pair_clf.json --no-rebuild"})
+    cdir = ws / "corpus"
+    if not cdir.is_dir() or not any(cdir.glob("*.txt")):
+        miss.append({"缺": "corpus/ 下没有语料文件（册钉的语料文件名见起跑报错）",
+                     "取法": f"guji db pull -w {ws} --only corpus/<报错里的文件名> --no-rebuild（单个文件，路径不带斜杠）"})
+    if cv:
+        names: set[str] = set()
+        for f in list((ws / "config").rglob("*.yaml")) + list((ws / "config").rglob("*.json")) if (ws / "config").is_dir() else []:
+            try:
+                names |= set(re.findall(r"models/(glyph_sim_\w+)", f.read_text(encoding="utf-8", errors="ignore")))
+            except OSError:
+                pass
+        gone = sorted(n for n in names if not (cv / "models" / n / "model.pt").is_file())
+        if gone:
+            miss.append({"缺": "相似字模型 " + "、".join(f"models/{n}/model.pt" for n in gone),
+                         "取法": "guji model fetch（不带 -w：按 cv 自带的模型表补 models/；带 -w 要工作区有模型清单，云端常没有）"})
+    return miss
 
 
 def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger: Path | None = None,
@@ -517,6 +579,11 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
                "ledger_src": ledger_src or (str(ledger) if ledger else None), "pages": pages or "all",
                "layer_config": cfg.as_dict(), "layer_overrides": parse_config(overrides or {}) or None,
                "central_rev": _central_rev()}
+    s["preflight"] = preflight(ws)
+    if s["preflight"]:
+        print("⚠️ round-check 起跑前检查，下面这些本机可能缺（只提醒不拦；后面撞到同名报错就按取法补）：", file=sys.stderr)
+        for m in s["preflight"]:
+            print(f"   - {m['缺']}\n     取法：{m['取法']}", file=sys.stderr)
     pm_dir, pc_dir = out / "_m", out / "_c"
     for d in (pm_dir, pc_dir):
         shutil.rmtree(d, ignore_errors=True)
@@ -573,6 +640,7 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     except Exception:  # noqa: BLE001
         ex = None
     lib, s["glyph_lib"] = lib_counter(ex)
+    s["glyph_selfcheck"] = selfcheck_state()
     rows = layer_rows(facts, cfg, lib)
     _write_tsv(out / "layers.tsv", ["cell", "层", "参校本", "库首位", "cov", "5b前三", "库例数", "疑问"], rows)
     by_layer = Counter(r["层"] for r in rows)
@@ -591,7 +659,12 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
                 nb = nonbody_pages(book, None if body == "auto" else Path(body))[0]
             except Exception:  # noqa: BLE001 —— 正文口径另在 pending_body 报错
                 nb = None
-        _write_tsv(out / "cells.tsv", CELL_COLS, cell_rows(book, facts, got, lib, ws_codepoints(ws), nb))
+        crows = cell_rows(book, facts, got, lib, ws_codepoints(ws), nb)
+        _write_tsv(out / "cells.tsv", CELL_COLS, crows)
+        from .diagnose import DENSE_PAGE_MIN, dense_pages      # 页级体检（F-GM4-1206f）：页内正文待审 ≥5 格的页
+        dp = dense_pages(crows)
+        _write_tsv(out / "pages.tsv", ["vol", "page", "n", "cols", "seg", "reasons", "to"], dp)
+        s["dense_pages"] = {"min": DENSE_PAGE_MIN, "pages": len(dp), "cells": sum(d["n"] for d in dp)}
     except Exception as e:  # noqa: BLE001
         s["cells_error"] = f"{type(e).__name__}: {e}"[:300]
     s["pending"] = {"cells": n_cells, "total": len(rows), "by_layer": {k: by_layer.get(k, 0) for k in LAYERS},
@@ -634,7 +707,8 @@ def verdict_line(s: dict) -> str:
     fl = df.get("flips") or {}
     return (f"收轮检查 {s['book']} {s['pack_got']} 对 {s['main']}：{'通过' if s['pass'] else '不能标 main'}"
             f"｜gate {'挡' if g['blocked'] else '过'}（回退 {g['n_regress']} 列、新页级错 {g['n_bad_pages']} 页、"
-            f"已知未清 {g['n_known']} 列其中未挂台账 {g['n_unregistered']}）"
+            f"已知未清 {g['n_known']} 列" + (f"其中未挂台账 {g['n_unregistered']}" if s.get("ledger_src") else "，没带台账")
+            + "）"
             f"｜premain {'命中 ' + str(p['hits']) + ' 条（' + str(p['cols']) + ' 列）' if p['hits'] else '过'}"
             f"｜待审 {ps['total']}/{ps['cells']}（{lay or '无'}）"
             + (f"｜正文待审 {pb['total']}/{pb['cells']}" if (pb := s.get("pending_body") or {}).get("cells") is not None else "")
@@ -642,6 +716,8 @@ def verdict_line(s: dict) -> str:
                if df else "")
             + (f"｜人裁掉格 {s['human_lost']}" if s.get("human_lost") else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
+            + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
+               if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")
             + (f"｜改字可疑 {s['admit_changed']['suspect']}" if (s.get("admit_changed") or {}).get("suspect") else ""))
 
 

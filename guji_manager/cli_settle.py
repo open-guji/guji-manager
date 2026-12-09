@@ -28,6 +28,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--sync", action="store_true", help="写完 db sync --only 条目目录（要 --apply）")
     p.add_argument("--json", action="store_true")
     p.add_argument("--rows", default=None, help="把明细写成 TSV")
+    p.add_argument("--force-window", action="store_true", dest="force_window",
+                   help="--apply 时越过写库窗口闸（殿本 :16–:21／:46–:51、全唐文 :45–:05 默认拒绝；越过会记日志）")
     p.add_argument("--by", default=None, help="记在条目上的操作者（缺省 settle-sync）")
 
 
@@ -41,6 +43,9 @@ def _one(ws_dir: Path, a, conn) -> dict:
         raise SystemExit(f"✗ {ws_dir} 不是中心库工作区（没有中心库标记）")
     if a.pull and db_only(ws_dir, "pull", [PEND]):
         raise SystemExit(f"✗ {ws_dir}：db pull --only {PEND} 失败")
+    if a.apply:
+        from .write_window import check
+        check(ws, what="pending-settle --apply", force=getattr(a, "force_window", False))
     res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY)
     res["ws"] = ws
     if a.apply and a.sync and db_only(ws_dir, "sync", [PEND]):

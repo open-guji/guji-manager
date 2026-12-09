@@ -1,18 +1,17 @@
 # guji-manager Wiki
 
-> **本 Wiki 对应 guji-manager v0.6.24**（2026-11-26 按 0.6.24 补改字格永久编号 u：按角色写「我要做什么」、入账时机与兜底、对照规则与史記 18 真例截图、导出保 u 连续、换单按 u、常见报错；全流程、换单、收单、投票页改讲 u。上一次整体补改是 0.6.9）。
-> 版本号差了一个 MINOR（比如代码到了 0.7.x），说明这里可能过时，以仓里 [doc/](https://github.com/open-guji/guji-manager/blob/dev/doc/README.md) 为准，并按[维护规矩](版本与Wiki维护)重改。
+> **本 Wiki 对应 guji-manager v0.7**（2026-12-05 按五步新流程重写）。版本号差了一个 MINOR 说明可能过时，以仓里 [doc/](https://github.com/open-guji/guji-manager/blob/dev/doc/README.md) 为准，并按[维护规矩](版本与Wiki维护)重改。
 
 **guji-manager** 是开源古籍整理流水线的「管家」：新建工作区、登记和取原图、跑批派单、推拉中心库、出线上待审单、收读者投票、冻结发布——一切和外界打交道的事。
 识别算法本身（切分、识别、定字）在 [open-guji-cv](https://github.com/open-guji/open-guji-cv)。
 
 ![两个仓怎么分工](images/boundary.png)
 
-一句话分界：**会改变识别产物字节的在 cv，其余在 manager**。所以改 manager 不用给 cv 发版，也不会让任何一册的产物过期。0.4 起拆分完成：cv 里已没有 manager 一侧的代码，`guji` 里整理流程的命令都由 manager 提供，cv 只留识别本身的（`pipeline`／`step`／`status` 等）。2026-11-22 起命令按五步加前缀，如 `guji pipeline seg check`（不带前缀的老写法照旧能用）。
+一句话分界：**会改变识别产物字节的在 cv，其余在 manager**。所以改 manager 不用给 cv 发版，也不会让任何一册的产物过期。`guji` 里整理流程的命令都由 manager 提供，cv 只留识别本身的（`pipeline`／`step`／`status` 等）。命令按五步加前缀，如 `guji pipeline seg check`。
 
 ## 经验与案例在哪
 
-踩坑、各书案例和实战经验已搬到 [guji-agent 经验仓](https://github.com/open-guji/guji-agent/tree/main/plugins/guji/knowledge)（Claude 插件 `guji` 自带；终端装插件即可，云端会话克隆即可）。本 Wiki 只保留介绍和教程；旧页面留一行指针，链接不会断。
+踩坑、各书案例和实战经验已搬到 [guji-agent 经验仓](https://github.com/open-guji/guji-agent/tree/main/plugins/guji/knowledge)（Claude 插件 `guji` 自带；终端装插件即可，云端会话克隆即可）。本 Wiki 只保留介绍和教程。
 
 ## 先看哪页
 

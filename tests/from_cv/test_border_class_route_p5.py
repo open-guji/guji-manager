@@ -3,7 +3,7 @@
 
 `border_class` 只有两种真实/代码列级形态（`colborder:`、无前缀 `book:page:col`），
 `headcol:`/`outer:` 两种前缀核实后**不是** `border_class`（分别是 `head_raise`/
-`verdict`），见 `feedback/border_class_route.py` 模块头的表。路由只标记过期
+`verdict`），核实表原在 `feedback/border_class_route.py` 模块头（12-07 删，见 git 历史）。路由只标记过期
 （`product_invalidate`），不起跑批，同 `cutline`/`n_body_slots` 已有的做法。
 """
 from __future__ import annotations

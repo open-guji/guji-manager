@@ -13,7 +13,7 @@ from guji_manager import cli_cellvotes as C
 BOOK, REV = "sitebk01", "004-r3"
 
 
-def vote(a, choice, char="", voter="v1", ts=1, **kw):
+def vote(a, choice, char="", voter="00000000-0000-7000-8000-000000000001", ts=1, **kw):
     return {"v": 1, "book": BOOK, "vol": "004", "a": a, "rev": REV, "choice": choice,
             **({"char": char} if char else {}), "note": "", "voter": voter, "ts": ts, **kw}
 
@@ -284,6 +284,7 @@ def test_box_checker_ignores_blank_ink_cells_missing_from_cord(tmp_path, monkeyp
     import json
     import types
     from guji_manager import cli_cellvotes as CV
+    from guji_manager.feedback import web_votes as WV
     import guji_manager._cv as cv
     W = 100
     cells = {"1:1:1": [10, 0, 20, 10], "1:1:2": [10, 20, 20, 10], "1:1:3": [10, 40, 20, 10]}
@@ -304,7 +305,7 @@ def test_box_checker_ignores_blank_ink_cells_missing_from_cord(tmp_path, monkeyp
 
     monkeypatch.setattr(cv, "ProductStore", Store, raising=False)
     monkeypatch.setattr(cv, "read_view", lambda *a, **k: ci, raising=False)
-    monkeypatch.setattr(CV, "_MAIN_ROOT", [None])
+    monkeypatch.setattr(WV, "MAIN_ROOT", [None])
     check = CV._box_checker("b", cf, 8.0)
     assert check("1:1:1") is None and check("1:1:3") is None
     decide["seed_admit"]["records"][0]["channel"] = "lib"        # 不是 blank_ink：照旧报本列格位变了

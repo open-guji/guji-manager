@@ -1,0 +1,91 @@
+name: recompute
+# 钉子／裁定落库后自动重算（GM2，设计 ai-team domain/GM/GM2/设计-裁定落库后自动重算-2026-12-02.md）。
+# 由云端定时任务每 30 分 workflow_dispatch 触发（同 collect-all，不用 GitHub schedule：本仓 schedule 实测延迟半天）。
+# level 缺省 A（只出单，不写账、不交单）；B＝自动交单（用户 12-05 定范围，见下 VOLS/KINDS）；C 未做（开了报错）。
+# 用到的仓库密钥都已存在：GUJI_DATA_TOKEN_PROD（中心库写重算账／游标，也用来连任务库交单）、GH_FULL_ACCESS_TOKEN（取 cv）。
+on:
+  workflow_dispatch:
+    inputs:
+      level:
+        description: "A＝只出单（影子）；B＝自动交单"
+        type: choice
+        options: [A, B]
+        default: A
+      books:
+        description: "工作区（空格分隔）"
+        default: "995ejelvk0"
+
+env:
+  CV_TAG: v0.10.36
+  GUJI_ACTOR: GM2-recompute
+  GUJI_JOBS_WHO: GM2-recompute
+  GUJI_DATA_URL: https://data.open-guji.com
+  # 试点范围（用户 12-05 定）：全唐文 001–060，排除名单另在中心库 recompute_exclude
+  GUJI_RECOMPUTE_VOLS: "995ejelvk0:001-060"
+  # 触发事件：空＝只钉子／钉状态／册 yaml；all＝连人裁、AI 裁定
+  GUJI_RECOMPUTE_KINDS: ""
+
+concurrency:
+  group: recompute
+  cancel-in-progress: false
+
+jobs:
+  once:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: guji-manager
+      - uses: actions/checkout@v4
+        with:
+          repository: open-guji/open-guji-cv
+          ref: ${{ env.CV_TAG }}
+          path: open-guji-cv
+          token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装依赖
+        run: pip install -e guji-manager -e open-guji-cv
+      # 书仓要完整历史：书级代码只有 k 号时在历史里定提交（不要 blob 也行）
+      - name: 取书仓
+        run: |
+          for ws in ${{ inputs.books }}; do
+            repo=$(python -c 'import sys; from guji_manager._cv import jobs_spec as SP; print(SP.WS_REPOS.get(sys.argv[1], ""))' "$ws")
+            [ -n "$repo" ] || { echo "::error::$ws 在 jobs/spec.py WS_REPOS 里没有书仓"; exit 1; }
+            git clone -q --filter=blob:none "https://github.com/$repo" "books/$ws"
+          done
+      - name: 跑一趟
+        env:
+          GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GUJI_DATA_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          JOBSDB_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}     # 本仓没有 JOBSDB_TOKEN 密钥；任务库同一 Worker 认 PROD 令牌（同 land-web）
+          GUJI_RECOMPUTE_LEVEL: ${{ inputs.level }}
+          GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
+        run: |
+          repos=""; for ws in ${{ inputs.books }}; do repos="$repos --repo $ws=$GITHUB_WORKSPACE/books/$ws"; done
+          live=""; [ "${{ inputs.level }}" = "A" ] || live="--live"
+          cd guji-manager
+          python -m guji_manager.recompute.loop --books ${{ inputs.books }} $repos $live --out ../recompute.json > /dev/null
+          python - <<'PY'
+          import json
+          d = json.load(open("../recompute.json"))
+          lines = [f"## 自动重算 level={d['level']} dry={d['dry']}"]
+          for b in d["books"]:
+              lines.append(f"### {b['ws']}：游标 {b.get('cursor')} → {b.get('cursor_to', b.get('cursor'))}（库到 {b.get('upto')}），事件 {b.get('triggers')}")
+              for j in b.get("jobs", []):
+                  lines.append(f"- 出单 {j['vol']} 页 {','.join(map(str, j['pages']))} 从 {j['step_from']}" + ("" if j["ok"] else f"（不交：{'；'.join(j['recipe']['problems'])[:200]}）"))
+              for x in b.get("done", []) + b.get("tracked", []):
+                  lines.append(f"- {x['vol']}：{x['state']} {x.get('job', '')} {str(x.get('why', '') or x.get('candidate', ''))[:200]}")
+              for s in b.get("held", []):
+                  lines.append(f"- 留下趟 {s['vol']}：{s['why']}")
+          open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a").write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recompute-${{ github.run_id }}
+          path: recompute.json
+          if-no-files-found: ignore

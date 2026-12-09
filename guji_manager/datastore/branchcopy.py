@@ -1,10 +1,15 @@
 """开实验分支后按工作区从 main 复制数据（2026-11-18 中心库迁 D1：D1 没有分支克隆，实验分支是空的独立库）。
 
+缺省（2026-12-06 起）不复制 ``changes`` 历史与 imports（D1 写入计费：殿本一份 changes 约 26 万行）；只补每个工作区一条
+占位 changes 行（pk 为 ``{"bulk_rows": 0}``，让本机副本遇到它就整拉）并把库版本 max(rev) 对齐到 main 开工时的版本，所以推库守卫照样能用。
+``with_changes=True`` 才照旧复制历史。``reuse=True`` 在已有分支上只补 main 上 rev 大于上次复制点的行。
 复制：``workspaces`` 与各张带 ``ws`` 列的表里这些工作区的行、它们的 ``changes`` 记录、被引用到的 ``imports``、``db_meta``。
 rev、import_id 原样保留，所以 main 上拉的本机副本（基准 rev）在实验分支上照样能推。
 大文件原文（files.body_r2）在正式桶里内容寻址，两边共用，不用复制。
 """
 from __future__ import annotations
+
+import re
 
 from .d1conn import insert_rows
 
@@ -48,8 +53,103 @@ def _copy(src, dst, t: str, cols: list[str], where: str, args: list, before=None
         last = rows[-1][0]
 
 
-def copy_workspaces(src, dst, wss: list[str]) -> dict:
-    """把 ``wss`` 这些工作区从 ``src``（main）复制到 ``dst``（空的实验分支库）。返回各表行数。"""
+MARK = "branch_copy_rev"
+
+
+def _stub(src, dst, wss: list[str], cap: int) -> None:
+    """不带 changes 历史时：补一条 imports 与每个 ws 一条占位 changes，使 dst.heads() == main 开工时的版本。"""
+    cur = src.cursor()
+    cur.execute("SELECT COALESCE(max(import_id), 0) FROM imports")
+    iid = int(cur.fetchone()[0])
+    with dst.transaction():
+        if iid:
+            insert_rows(dst, '"imports"', ['"import_id"', '"source"', '"rev_from"', '"rev_to"'],
+                        [[iid, "branch-copy-stub", cap, cap]], conflict="ON CONFLICT DO NOTHING")
+        rows = [[max(1, cap - i), iid or None, "_branch_copy", "update", w, '{"bulk_rows": 0}']
+                for i, w in enumerate(wss)]
+        insert_rows(dst, '"changes"', ['"rev"', '"import_id"', '"tbl"', '"op"', '"ws"', '"pk"'], rows,
+                    conflict="ON CONFLICT DO NOTHING")
+
+
+def _set_mark(dst, cap: int) -> None:
+    cur = dst.cursor()
+    with dst.transaction():
+        cur.execute('DELETE FROM db_meta WHERE "key" = %s', (MARK,))
+        cur.execute('INSERT INTO db_meta ("key", "value") VALUES (%s, %s)', (MARK, str(cap)))
+
+
+def _pkcols(dst, t: str) -> list[str]:
+    c = dst.cursor()
+    c.execute("SELECT name FROM pragma_table_info(%s) WHERE pk > 0 ORDER BY pk", (t,))
+    return [x[0] for x in c.fetchall()]
+
+
+def _reuse(src, dst, wss: list[str], tables, cap: int) -> dict:
+    import json
+    cur = dst.cursor()
+    cur.execute('SELECT "value" FROM db_meta WHERE "key" = %s', (MARK,))
+    r = cur.fetchone()
+    if not r:
+        raise SystemExit("--reuse：这个分支不是 branch create 复制出来的（db_meta 没有 branch_copy_rev），不能补差异")
+    mark = int(r[0])
+    if dst.heads()[0] != mark:
+        raise SystemExit(f"--reuse：分支上推过库（库版本 {dst.heads()[0]} ≠ 复制点 {mark}），补差异会盖掉分支上的改动；"
+                         "请 branch delete 后重开，或换一个分支")
+    stats: dict = {"reused": True, "from_rev": mark, "to_rev": cap}
+    if cap <= mark:
+        return stats
+    # main 上这段时间删掉的行：按 changes 里 op=delete 的主键删
+    scur = src.cursor()
+    scur.execute("SELECT tbl, pk FROM changes WHERE ws = ANY(%s) AND rev > %s AND rev <= %s AND op = 'delete'",
+                 (wss, mark, cap))
+    pkc: dict[str, list[str]] = {}
+    for t, pk in scur.fetchall():
+        if t not in tables:
+            continue
+        pkc.setdefault(t, _pkcols(dst, t))
+        vals = json.loads(pk) if isinstance(pk, str) else pk
+        if isinstance(vals, list) and pkc[t] and len(vals) == len(pkc[t]):
+            with dst.transaction():
+                dst.cursor().execute(f'DELETE FROM "{t}" WHERE ' + " AND ".join(f'"{c}" = %s' for c in pkc[t]), vals)
+            stats["deleted"] = stats.get("deleted", 0) + 1
+
+    def _replacer(t, cols):
+        pk = _pkcols(dst, t)
+        idx = [cols.index(k) for k in pk]
+
+        def before(rows):                       # 先删同主键的旧行再插，更新过的行也能补上
+            with dst.transaction():
+                for row in rows:
+                    dst.cursor().execute(f'DELETE FROM "{t}" WHERE ' + " AND ".join(f'"{k}" = %s' for k in pk),
+                                         [row[1 + i] for i in idx])
+        return before if pk else None
+
+    for t, cols in tables.items():
+        if t in ("db_meta", "imports", "changes") or "ws" not in cols or "rev" not in cols:
+            continue
+        n = _copy(src, dst, t, cols, "ws = ANY(%s) AND rev > %s AND rev <= %s", [wss, mark, cap],
+                  before=_replacer(t, cols))
+        if n:
+            stats[t] = n
+    with dst.transaction():
+        dst.cursor().execute("DELETE FROM changes WHERE tbl = '_branch_copy'")
+    _stub(src, dst, wss, cap)
+    _set_mark(dst, cap)
+    return stats
+
+
+BRANCH_NAME_RE = re.compile(r"^exp/GUJI-[0-9]+(-[a-z0-9]+)*$")
+
+
+def check_branch_name(name: str) -> None:
+    """实验分支名本地校验（Worker 同口径，CV0 12-07）：``exp/GUJI-<数字>(-<小写字母或数字>)*``，≤63 字符，无中文／大写。"""
+    if len(name) > 63 or not BRANCH_NAME_RE.match(name):
+        raise SystemExit(f"实验分支名不合规：{name!r}。要 exp/GUJI-<卡号数字>(-<小写字母或数字>)*，最多 63 字符，不能有中文／大写／下划线，"
+                         "例 exp/GUJI-1206-d1w-maijing")
+
+
+def copy_workspaces(src, dst, wss: list[str], *, with_changes: bool = False, reuse: bool = False) -> dict:
+    """把 ``wss`` 这些工作区从 ``src``（main）复制到 ``dst``（空的实验分支库；``reuse`` 时是已复制过的库，只补差异）。返回各表行数。"""
     stats: dict[str, int] = {}
     cur = src.cursor()
     cur.execute("SELECT COALESCE(max(rev), 0) FROM changes")
@@ -58,6 +158,8 @@ def copy_workspaces(src, dst, wss: list[str]) -> dict:
     # 新分支按 schema_d1.sql 建、没有这些列，照搬 main 的列名会整批 INSERT 失败（11-30 GUJI-779）。
     have = dict(_tables(dst.cursor()))
     tables = {t: [c for c in cols if c in have[t]] for t, cols in _tables(src.cursor()) if t in have}
+    if reuse:
+        return _reuse(src, dst, wss, tables, cap)
     stats["db_meta"] = _copy(src, dst, "db_meta", tables["db_meta"], "1 = 1", [])
     stats["workspaces"] = _copy(src, dst, "workspaces", tables["workspaces"], "ws = ANY(%s)", [wss])
     for t, cols in tables.items():
@@ -66,6 +168,13 @@ def copy_workspaces(src, dst, wss: list[str]) -> dict:
         n = _copy(src, dst, t, cols, "ws = ANY(%s)", [wss])
         if n:
             stats[t] = n
+    if not with_changes:
+        _stub(src, dst, wss, cap)
+        _set_mark(dst, cap)
+        stats["changes"] = 0
+        stats["imports"] = 0
+        return stats
+    _set_mark(dst, cap)
     # changes 引用 imports（外键）：不再先单独 SELECT DISTINCT import_id 扫一遍这些工作区的全部 changes
     # （changes 的 import_id 没索引，殿本一次读约 26 万行；12-02 起 24 次读了 1300 万行，CV0 12-03 要省），
     # 改成复制 changes 时逐页带出本页用到、还没复制的 imports，changes 只读一遍。

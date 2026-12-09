@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """补标签两批（L3，2026-10-01）：本地一条命令出批次 → 控制台点卡 → 一条命令收割进 dataset。
 
+> `guji label-batch`、`guji batch` 两条命令 0.6.0（11-22）已删，下表「命令」一栏是当时的写法，留作历史。
+> 现在出批调 `build_cutline_gold`／`build_column_end`，收割调 `harvest_batch`，都只能在 Python 里调；
+> 控制台认批次（`review/event_write.is_label_batch`、`border_cards.batch_cards`）照旧。
+
 背景：overview #323 第一批结论——学习模型卡在「干净标签太少」。用户 10-01 同意出两批卡：
 
 | 批 | 命令 | 控制台入口 | 收割进 dataset |
@@ -156,7 +160,7 @@ def sampling_path(batch_id: str, root: Path | None = None) -> Path:
 def read_cards(batch_id: str, root: Path | None = None) -> list[dict]:
     p = cards_path(batch_id, root)
     if not p.exists():
-        raise FileNotFoundError(f"批次 {batch_id} 没有冻结卡片文件：{p}（先 `guji label-batch make`）")
+        raise FileNotFoundError(f"批次 {batch_id} 没有冻结卡片文件：{p}（先用 `build_cutline_gold`／`build_column_end` 出批）")
     return [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
 
@@ -166,7 +170,7 @@ def _write_batch(batch_id: str, title: str, step: str, kind: str, book: str, sha
     from .batches import Batch, BatchStore
     store = BatchStore(root)
     if store.get(batch_id):
-        raise FileExistsError(f"批次 {batch_id} 已存在（换个 --id，或先 `guji batch show {batch_id}` 看进度）")
+        raise FileExistsError(f"批次 {batch_id} 已存在（换个批次 id，或先看 `BatchStore().get(...)` 的进度）")
     cp = cards_path(batch_id, root)
     cp.parent.mkdir(parents=True, exist_ok=True)
     cp.write_text("\n".join(json.dumps(c, ensure_ascii=False) for c in cards) + "\n", encoding="utf-8")
@@ -331,11 +335,11 @@ def build_cutline_gold(book: str, n: int = 200, batch_id: str | None = None, pag
                 "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     out = _write_batch(batch_id, f"切线金标 {book}（分层 {len(cards)} 个切点）", "row_segment", "cutline",
                        book, CUTLINE_SHARD, cards, sampling, ["ok", "moved", "overlap", "seam_ok", "idk"],
-                       "L3 补标签 A 批：页面坐标口径；收割 `guji label-batch harvest <id>`", batches_root)
+                       "L3 补标签 A 批：页面坐标口径；收割 `review.label_batches.harvest_batch(<id>)`", batches_root)
     lists = Path(lists_root) if lists_root else feedback_root() / "lists"
     lists.mkdir(parents=True, exist_ok=True)
     lp = lists / f"{batch_id}.txt"
-    lp.write_text("# L3 切线金标清单（由 `guji label-batch make cutline-gold` 生成）\n"
+    lp.write_text("# L3 切线金标清单（由 `review.label_batches.build_cutline_gold` 生成）\n"
                   + "\n".join(c["id"] for c in cards) + "\n", encoding="utf-8")
     out.update(list_file=str(lp), console_pages=f"list:{batch_id}")
     return out
@@ -466,7 +470,7 @@ def build_column_end(book: str, n: int = 240, batch_id: str | None = None, pages
                 "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     return _write_batch(batch_id, f"列端版框分档 {book}（{len(cards)} 端）", "column_warp", "border_class",
                         book, COLEND_SHARD, cards, sampling, list(END_CLASSES),
-                        "L3 补标签 B 批：none/trim/glued/double/idk；收割 `guji label-batch harvest <id>`", batches_root)
+                        "L3 补标签 B 批：none/trim/glued/double/idk；收割 `review.label_batches.harvest_batch(<id>)`", batches_root)
 
 
 def _end_crop(img: np.ndarray, end: str, denoise, text_band) -> np.ndarray:

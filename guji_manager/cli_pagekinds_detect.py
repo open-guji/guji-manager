@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""guji start pagekinds-detect <册>：开书体检自动识别目录页、表页、校官职名短列页，建议册 `page_kinds`（GM1 12-08）。
+
+只读（`--write` 才改本机册 yaml，**不推库**，推库另走 `guji db push`）。判据与护栏见 `ops/page_kinds_detect.py`。
+前提：册的 `border_detect` 产物和原图已在本机（`guji start source pull`；1f 试跑里 border_detect 本来就先跑）。
+缺 border_detect 产物时加 `--run`：只跑第一步 border_detect，不动别的步。
+
+退出码：0 没有需要新声明的页；1 有建议（或点名与探测不一致）；2 没法探测（没产物、没原图）。
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from ._cv import DEFAULT_PIPELINE, _add_override, _engine
+
+
+def _write_sheet(book, rows: dict, out: Path, per_kind: int = 12) -> list[str]:
+    """每类抽至多 `per_kind` 页（均匀取），拼成一张缩略图联系表，叠图给人看（1e 出口「每个新页型有叠图给用户看过」）。"""
+    from PIL import Image, ImageDraw
+    made = []
+    out.mkdir(parents=True, exist_ok=True)
+    for cls in ("table", "toc", "short", "zhiming"):
+        ps = sorted(p for p, r in rows.items() if r["class"] == cls or (cls == "toc" and r["class"] == "toc_weak"))
+        if not ps:
+            continue
+        step = max(1, len(ps) // per_kind)
+        pick = ps[::step][:per_kind]
+        tiles = []
+        for p in pick:
+            im = Image.open(book.raw_path(p)).convert("L")
+            im.thumbnail((280, 420))
+            t = Image.new("L", (280, 440), 255)
+            t.paste(im, (0, 20))
+            ImageDraw.Draw(t).text((4, 4), f"p{p}", fill=0)
+            tiles.append(t)
+        cols = min(6, len(tiles))
+        nrow = (len(tiles) + cols - 1) // cols
+        sheet = Image.new("L", (280 * cols, 440 * nrow), 255)
+        for i, t in enumerate(tiles):
+            sheet.paste(t, ((i % cols) * 280, (i // cols) * 440))
+        f = out / f"{book.id}-{cls}.png"
+        sheet.save(f)
+        made.append(str(f))
+    return made
+
+
+def cmd_pagekinds_detect(args) -> int:
+    from .ops import page_kinds_detect as PKD
+    eng = _engine(args.book, args.pipeline, quiet=True)
+    book, store = eng.book, eng.store
+    pages = book.resolve_pages(args.pages)
+    sc = PKD.scan(book, store, pages)
+    if not sc["rows"]:
+        print(f"✗ {book.id}：没有可探测的页（border_detect 产物或原图缺）。先 `guji start source pull {book.id}`，"
+              f"再 `guji pipeline {args.pipeline} {book.id} --from border_detect --to border_detect --pages all --no-pack`",
+              file=sys.stderr)
+        return 2
+    res = PKD.suggest(sc, gap=args.gap, blind=args.blind, table_gap=args.table_gap)
+    res["book"] = book.id
+    if args.sheet:
+        res["sheets"] = _write_sheet(book, sc["rows"], Path(args.sheet))
+    if args.json:
+        res["rows"] = {str(p): {"class": r["class"], "why": r["why"]} for p, r in sc["rows"].items()}
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        PKD.print_report(res)
+        for f in res.get("sheets", []):
+            print(f"联系表：{f}")
+    if (args.write or args.write_all) and args.blind:
+        print("✗ --blind 与 --write 不能同用", file=sys.stderr)
+        return 2
+    todo = res["new_pages"] if args.write_all else res["confident_pages"]
+    if (args.write or args.write_all) and todo:
+        from ._cv import books_dir
+        f = Path(books_dir()) / f"{book.id}.yaml"
+        new, added = PKD.merge_into_yaml(f.read_text(encoding="utf-8"), todo)
+        if new:
+            f.write_text(new, encoding="utf-8")
+            print(f"\n已写 {f}（本机；不推库）：" + "；".join(f"{k} +{PKD.fmt_ranges(v)}" for k, v in added.items()))
+            left = {k: [p for p in v if p not in set(added.get(k, [])) and p not in {q for x in (f2 for f2 in [res["declared"]]) for vv in x.values() for q in vv}] for k, v in res["new_pages"].items()}
+            left = {k: v for k, v in left.items() if v}
+            if left:
+                print("低信心页没写（看联系表后用 --write-all，或手工加）：" + "；".join(f"{k} {PKD.fmt_ranges(v)}" for k, v in left.items()))
+            print("写完后：看联系表或叠图确认，再重跑受影响的步（页型进 Step 参数指纹，旧产物会过期）。")
+    return 1 if (res["new_pages"] or res["disagree"]) else 0
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("pagekinds-detect",
+                       help="[v2] 开书体检：自动探测目录页／表页／校官职名短列页，建议册 page_kinds（只读；--write 改本机册 yaml）")
+    p.add_argument("book")
+    p.add_argument("--pipeline", default=DEFAULT_PIPELINE)
+    p.add_argument("--pages", default="all", help="页范围，缺省整册")
+    p.add_argument("--gap", type=int, default=2, help="同类两段之间隔着几页「自己判成正文」的页时并成一段，缺省 2")
+    p.add_argument("--table-gap", type=int, default=4, help="表页两段之间隔几页「自己判成正文」的页时并成一段（疏表页常只剩外框），缺省 4")
+    p.add_argument("--sheet", default=None, help="把每类抽样页拼成联系表 PNG 存到这个目录，给人看图确认")
+    p.add_argument("--blind", action="store_true", help="验证用：当作册里没点名页型（拿手工声明当金标比对时用；不要和 --write 一起）")
+    p.add_argument("--write", action="store_true", help="只把高信心页（强目录／表页连成 ≥3 页的段）并进本机册 yaml 的 page_kinds（只加页，不改已有项；不推库）；弱特征并入、补洞、孤页、短列页留给联系表看图")
+    p.add_argument("--write-all", action="store_true", help="含低信心页一起写（看过联系表再用）")
+    p.add_argument("--json", action="store_true")
+    _add_override(p)
+
+
+def _cmd(args) -> None:
+    sys.exit(cmd_pagekinds_detect(args))
+
+
+COMMANDS = {"pagekinds-detect": (add_parser, _cmd)}

@@ -1,5 +1,12 @@
 """测试一律不连正式中心库（2026-11-18 迁 D1 后发现：本机有 GUJI_DATA_TOKEN_PROD 时个别测试会真写看板）。"""
 import pytest
+import sys
+from pathlib import Path as _P
+
+# 共用 helper（tests/_helpers/）按 `from _helpers.x import y` 导入：tests/ 要在 sys.path 上。
+# pytest 默认 prepend 导入加载本 conftest 时已放进去；这里再写明一次，换 --import-mode=importlib 也不坏。
+if str(_P(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(_P(__file__).resolve().parent))
 
 @pytest.fixture(autouse=True)
 def _guji_env_restore():

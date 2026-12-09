@@ -58,6 +58,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..util.geom import iou_xywh
+
 CHAR_SCHEMA_URL = "https://open-guji.org/schema/char/v0.1.json"
 CHAR_SCHEMA_URL_V02 = "https://open-guji.org/schema/char/v0.2.json"     # 有 guess_c（阙文带推测字）才写这一版
 CHAR_SCHEMA_URL_V03 = "https://open-guji.org/schema/char/v0.3.json"     # 有图片格或图列才写这一版
@@ -573,12 +575,7 @@ def inline_fig_id(a: str) -> str:
     return f"f{pg}-{col}-{'m' + str(-slot) if slot < 0 else slot}{sub}"
 
 
-def _iou(a: list, b: list) -> float:
-    x0, y0 = max(a[0], b[0]), max(a[1], b[1])
-    x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
-    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
-    union = a[2] * a[3] + b[2] * b[3] - inter
-    return inter / union if union > 0 else 0.0
+_iou = iou_xywh   # 框是 [x, y, w, h]
 
 
 def _apply_figures(char_pages: list[dict], cord_pages: list[dict], fig_alt: dict[tuple[int, str], str],

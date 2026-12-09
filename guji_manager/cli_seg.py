@@ -87,6 +87,29 @@ def add_parser(sub) -> None:
     pm.add_argument("--pages", default="", help="只查这些页")
     pm.add_argument("--out", default="", help="命中清单 TSV 输出（缺省不写）")
 
+    ag = ss.add_parser("align-gate", help="2b 出口的整页／整列对不上闸：命中 S01／S02 的页列再看切分证据，分「对位缺·切分无恙」和「疑切分」；缺省只报告，--block 才对疑切分退出 3")
+    ag.add_argument("books", nargs="+", help="册 id")
+    ag.add_argument("--products", default="", help="已取好的产物根（给了就直接读，不取包）")
+    ag.add_argument("--pack", default="main", help="不给 --products 时取哪个包：缺省 main＝各册 ★main 包；要复现老问题写包标签（只适用于一次一册）")
+    ag.add_argument("-w", "--workspace", default="", help="工作区（取包用；缺省 GUJI_WORKSPACE）")
+    ag.add_argument("--top-score", type=float, default=0.96, help="好证据：库首位分下限（缺省 0.96）")
+    ag.add_argument("--ok-share", type=float, default=0.8, help="一页（列）里好证据格占比下限（缺省 0.8）")
+    ag.add_argument("--block", action="store_true", help="有疑切分的页列就退出 3（缺省只报告）")
+    ag.add_argument("--out", default="", help="明细 TSV 输出（缺省不写）")
+
+    hg = ss.add_parser("hardgate", help="出待审页／字审页前的切分硬闸：按最终产物 col_exact≥0.95、pinned_exact 100%、seg check 无未处置列、≥1 倍放大复核；不带 --record 只复核（不过退出 3）")
+    hg.add_argument("book", help="册 id")
+    hg.add_argument("--record", action="store_true", help="记证据（数字由评测方给）；再复核")
+    hg.add_argument("--pack", default="", help="（--record）最终产物包标签")
+    hg.add_argument("--col-exact", type=float, default=None, help="（--record）cut-2d 未钉列 col_exact")
+    hg.add_argument("--pinned-exact", type=float, default=None, help="（--record）cut-2d 钉列 pinned_exact")
+    hg.add_argument("--seg-check", default="", help="（--record）seg check 输出目录（或 列清单.tsv）：数需看图而未放行的列")
+    hg.add_argument("--allow", default="", help="（--record）放行清单 TSV，同 seg premain")
+    hg.add_argument("--zoom", type=float, default=None, help="（--record）放大复核倍率（要 ≥1）")
+    hg.add_argument("--zoom-note", default="", help="（--record）逐格复核证据一句话（哪几页哪几格、看了什么）")
+    hg.add_argument("--by", default="", help="（--record）谁复核的")
+    hg.add_argument("-w", "--workspace", default="", help="工作区（缺省 GUJI_WORKSPACE）")
+
     gt = ss.add_parser("gate", help="标 main 前的切分不回退闸：比新旧两份 seg check，回退或新页级错退出 3，出切分未定清单")
     gt.add_argument("new", help="候选包的 guji seg check 输出目录（或其 列清单.tsv）")
     gt.add_argument("--base", required=True, help="现役 main 的 guji seg check 输出目录（同样页范围、同样开关）")
@@ -109,6 +132,8 @@ def cmd_seg(args) -> None:
         _cmd_gate(args)
     elif args.seg_cmd == "premain":
         _cmd_premain(args)
+    elif args.seg_cmd == "align-gate":
+        _cmd_align_gate(args)
     elif args.seg_cmd == "pins-stale":
         _cmd_pins_stale(args)
     elif args.seg_cmd == "pins-backfill-geom":
@@ -117,6 +142,23 @@ def cmd_seg(args) -> None:
         _cmd_pins_recheck(args)
     elif args.seg_cmd == "pins-lint":
         _cmd_pins_lint(args)
+    elif args.seg_cmd == "hardgate":
+        _cmd_hardgate(args)
+
+
+def _cmd_hardgate(args) -> None:
+    from . import seg_hardgate as hg, seg_premain
+    ws = _use_ws(args)
+    if not ws:
+        raise SystemExit("❌ 要工作区：-w 或 GUJI_WORKSPACE")
+    if args.record:
+        hg.record(ws, args.book, pack=args.pack, col_exact=args.col_exact, pinned_exact=args.pinned_exact,
+                  seg_check_dir=args.seg_check or None, allow=seg_premain.load_allow(args.allow or None),
+                  zoom=args.zoom, zoom_note=args.zoom_note, by=args.by)
+    ok, lines = hg.check(ws, args.book)
+    print("\n".join(lines))
+    print(f"seg hardgate：册 {args.book} " + ("过，可出字审页" if ok else "没过，不出字审页"))
+    raise SystemExit(0 if ok else 3)
 
 
 def _cmd_pins_lint(args) -> None:
@@ -285,10 +327,20 @@ def _cmd_pins_recheck(args) -> None:
 
 def _cmd_premain(args) -> None:
     from . import seg_check, seg_premain
-    from ._cv import products_root
-    root = Path(args.products) if args.products else Path(products_root())
+    if args.products:
+        root = Path(args.products)
+    else:
+        from ._cv import products_root
+        root = Path(products_root())
+    read: dict = {}
     rows = seg_premain.run(args.books, root, seg_premain.load_allow(args.allow or None),
-                           seg_check.parse_pages(args.pages) if args.pages else None)
+                           seg_check.parse_pages(args.pages) if args.pages else None, read=read)
+    for b, (d, n) in read.items():
+        print(f"seg premain：读了 {d}：{n} 页")
+    empty = [b for b, (_, n) in read.items() if n == 0]
+    if empty:
+        print(f"❌ seg premain：{'、'.join(empty)} 一页都没读到（包根 {root} 下没有 <册>/cell_shrink/p*.json；读错包根、册名对不上或包没取下来）——不能算通过", file=sys.stderr)
+        raise SystemExit(2)
     if args.out:
         Path(args.out).write_text("册\t页\t列\t类\t说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in rows), encoding="utf-8")
     for r in rows:
@@ -296,6 +348,47 @@ def _cmd_premain(args) -> None:
     n = len({(r[0], r[1], r[2]) for r in rows})
     print(f"seg premain：{'、'.join(args.books)} 命中 {len(rows)} 条（{n} 列）" + ("，不许标 main；看图确认无害的列写进 --allow 清单" if rows else "，通过"))
     raise SystemExit(3 if rows else 0)
+
+
+def _cmd_align_gate(args) -> None:
+    from . import seg_align_gate as ag
+    import os
+    import tempfile
+    from . import round_check as rc
+    read: dict = {}
+    if args.products:
+        rows = ag.run(args.books, Path(args.products), args.top_score, args.ok_share, read=read)
+        where = {b: str(Path(args.products) / b) for b in args.books}
+    else:
+        ws = args.workspace or os.environ.get("GUJI_WORKSPACE") or ""
+        if not ws:
+            raise SystemExit("❌ 取包要工作区：-w 或 GUJI_WORKSPACE（或直接给 --products）")
+        if args.pack != "main" and len(args.books) != 1:
+            raise SystemExit("❌ --pack 给了包标签就只能一次查一册")
+        rows = []
+        where = {}
+        with tempfile.TemporaryDirectory(prefix="align-gate-") as td:
+            for b in args.books:
+                got = rc._fetch(b, args.pack, ws, Path(td))
+                print(f"align-gate：{b} 读包 {got}")
+                rows += ag.run([b], Path(td), args.top_score, args.ok_share, read=read)
+                where[b] = f"包 {got}"
+    for b in args.books:
+        print(f"align-gate：读了 {where.get(b, b)}：{read.get(b, 0)} 格")
+    nothing = [b for b in args.books if not read.get(b)]
+    if nothing:
+        print(f"❌ align-gate：{'、'.join(nothing)} 一格都没读到（读错包根、册名对不上或包没取下来）——不能算通过", file=sys.stderr)
+        raise SystemExit(2)
+    if args.out:
+        Path(args.out).write_text("册\t类\t页或列\t格数\t好证据格\t占比\t判定\t格\n" + "".join(
+            "\t".join(map(str, [r["book"], r["kind"], r["key"], r["n"], r["n_ok"], r["share"], r["verdict"], " ".join(r["cells"][:30])])) + "\n"
+            for r in rows), encoding="utf-8")
+    sus = [r for r in rows if r["verdict"] == "疑切分"]
+    for r in rows:
+        print(f"{r['book']} {r['kind']} {r['key']}：{r['n']} 格，好证据 {r['n_ok']}（{r['share']:.0%}）→ {r['verdict']}")
+    print(f"seg align-gate：{'、'.join(args.books)} 命中 {len(rows)} 处，疑切分 {len(sus)} 处，其余（对位缺·切分无恙／空位格）{len(rows) - len(sus)} 处"
+          + ("；疑切分的先看图修切分，对位缺的钉整理本页（page_pins）" if rows else ""))
+    raise SystemExit(3 if (args.block and sus) else 0)
 
 
 def _cmd_gate(args) -> None:

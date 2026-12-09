@@ -50,6 +50,11 @@ def ref_missing(ch: str | None) -> bool:
                                            for c in ch))
 
 
+#: 符号格（SJ 12-08）：整理本这位空，机器字落在口囗□日四，或库前三含圈号○（cv `symbol_ref_blank`）。框没切坏，不归 seg_defect。
+SYMBOL_CELL_CHARS = "口囗□日四"
+SYMBOL_CIRCLE = "○"
+
+
 @dataclass
 class Cell:
     """判原因要用的一格事实（都从产物或待审单来，缺就是 None／空）。"""
@@ -202,15 +207,6 @@ def _fold_fn(x: Context | None):
     return (x.same_writing or x.are_variants) if x else None
 
 
-def _same_form(sol: set, x: Context | None) -> bool:
-    """解法给的几个字彼此是同字异形（象／𧰼、寇／㓂、會／㑹…）→ 不算「几个字」。没给判等函数就不折叠。"""
-    fold = _fold_fn(x)
-    if not (fold and len(sol) > 1):
-        return False
-    first, *rest = sorted(sol)
-    return all(fold(first, r) for r in rest)
-
-
 def _distinct(sol: set, x: Context | None) -> list[str]:
     """解法给的字按同字异形折叠后的不同字；没给判等函数就逐字比。"""
     fold = _fold_fn(x)
@@ -347,7 +343,8 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.RECHECK: lambda c, x: c.recheck,
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
-        or bool(c.codes & {"seg_defect", JIAZHU_UNEVEN, EVICT_REVIEW}) or (c.frag and not c.ref),
+        or bool(c.codes & {"seg_defect", JIAZHU_UNEVEN, EVICT_REVIEW}) or (c.frag and not c.ref and not is_symbol_cell(c)),
+    R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
     R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and (
@@ -379,6 +376,12 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
 }
 
 
+def is_symbol_cell(c: Cell) -> bool:
+    if c.ref:
+        return False
+    return (c.char or "") in SYMBOL_CELL_CHARS and bool(c.char) or SYMBOL_CIRCLE in [cd[0] for cd in c.cands[:3] if cd]
+
+
 def _ordered() -> list[R]:
     return sorted((r for r in R if r is not R.UNKNOWN), key=lambda r: specs()[r].priority)
 
@@ -395,13 +398,16 @@ SELFCHECK_DETAIL = "同字对照自检："
 #: 撤库重审（Sheldon 11-09）：库内刻例审阅卡上人点了「撤库」的格（多半切坏、认不出字），cv seed_admit `evict_review` 闸
 #: 退回待审、带 doubt 码 `evict_review`：归 seg_defect，细分记 evict_review。
 EVICT_REVIEW = "evict_review"
+#: 出口闸字框质量分拦截（cv `seed_admit.cut_quality_detail`，CV4 12-08，GM2/GM3 定方案 B）：仍归 seg_defect，细分写 `cut_quality:<头>`
+#: （头＝foreign/trunc/merge/split），不新增原因取值；pending_stats 按这个前缀单独计数。
+CUT_QUALITY_PREFIX = "cut_quality:"
 SEG_KINDS = ("merged", "clipped", "bleed", "frame_residue", JIAZHU_UNEVEN, EVICT_REVIEW)
 
 
 def seg_kind_of(c: Cell) -> str:
     """切坏细分：单上的 `seg_kind` 优先，其次产物 evidence.seg_kind，再次 doubt 码 jiazhu_uneven；不在 SEG_KINDS 里的不认。"""
     k = c.seg_kind or (c.evidence or {}).get("seg_kind")
-    if k in SEG_KINDS:
+    if k in SEG_KINDS or (isinstance(k, str) and k.startswith(CUT_QUALITY_PREFIX)):
         return k
     if JIAZHU_UNEVEN in c.codes:
         return JIAZHU_UNEVEN
@@ -484,6 +490,8 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     if reason is R.LIB_MISSING:
         k = lib_missing_kind(c, ctx)
         return f"{k}:{c.ref or ''}" if k else (c.ref or "")
+    if reason is R.SYMBOL_CELL:
+        return SYMBOL_CIRCLE if SYMBOL_CIRCLE in [cd[0] for cd in c.cands[:3] if cd] else (c.char or "")
     if reason in (R.SEG_PAGE_UNALIGNED,):
         return _page(c.id)
     if reason in (R.SEG_COL_UNALIGNED,):
@@ -619,10 +627,6 @@ def _none_cols(root: Path, name: str) -> frozenset[int]:
     """册配置 `reference_profile` 列级 none 段在本页声明的无参照列（cv align_ref 产物 `none_cols`，CV0 11-28）。"""
     ar = _load_layer(root / "align_ref" / name, "align_ref") or {}
     return frozenset(int(c) for c in ar.get("none_cols") or [])
-
-
-def _layer_note(root: Path, name: str) -> str:
-    return str((_load_layer(root / "align_ref" / name, "align_ref") or {}).get("note") or "")
 
 
 def _bleed_ids(root: Path, name: str) -> set[str]:
@@ -890,7 +894,7 @@ _RESOLVERS: dict[str, Callable[[str, str], str | None] | None] = {}
 
 def pua_resolver(corpus: Path | str | None = None) -> Callable[[str, str], str | None] | None:
     """出单时用的私用码回查函数 `(整理本前文, 后文) -> "daizhige:U+XXXX" | None`；
-    cv 没有 `utils.pua_lookup`（旧 cv）或源文件读不到时返回 None，调用方退回 `ref_lacuna`。"""
+    源文件读不到（或 cv 读源的 `utils.daizhige` 出错）时返回 None，调用方退回 `ref_lacuna`。"""
     try:
         if corpus is None:
             from .._cv import corpus_dir
@@ -905,7 +909,7 @@ def pua_resolver(corpus: Path | str | None = None) -> Callable[[str, str], str |
 
 def _build_resolver(corpus: Path) -> Callable[[str, str], str | None] | None:
     try:
-        from .._cv import PuaIndex, resolve_pua_code
+        from .pua_lookup import PuaIndex, resolve_pua_code
         files = sorted((corpus / "daizhige").glob("[0-9]*.jsonl"))
         if not files:
             return None

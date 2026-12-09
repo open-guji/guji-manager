@@ -8,28 +8,20 @@ from __future__ import annotations
 
 import argparse
 
-from . import cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
-from . import pin_state, cli_launch, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, human_conflicts, land, round_check, ruling_hits, swap
-from .cli_cellvotes import add_parser as _add_cellvotes
+from . import cli_page_edges, cli_pagekinds_detect, cli_pins_sample, cli_book_check, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
+from . import pin_state, cli_launch, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, human_conflicts, land, round_check, ruling_hits, swap
+from . import cli_cellvotes, cli_freeze, cli_opinions, cli_refvotes, cli_source, land_web
 from .jobs import cli as _jobs_cli
 from .bench import cli as _bench_cli
 from .uid import cli as _uid_cli
-from .cli_cellvotes import cmd_cellvotes
-from .cli_refvotes import add_parser as _add_refvotes
-from .cli_refvotes import cmd_refvotes
-from .cli_freeze import add_parser as _add_freeze
-from .cli_freeze import cmd_freeze
-from .cli_opinions import add_parser as _add_opinions
-from .cli_opinions import cmd_opinions
-from .cli_source import add_parser as _add_source
-from .cli_source import cmd_source
 
 COMMANDS: dict = {
-    "opinions": (_add_opinions, cmd_opinions),       # P2 第一批，原 cv cli_opinions + opinions/
-    "source": (_add_source, cmd_source),             # P2 第二批，原 cv cli_source（原图：R2 源件、页表）
-    "cellvotes": (_add_cellvotes, cmd_cellvotes),    # P2 第二批，原 cv cli_cellvotes（网站格级投票落事件）
-    "refvotes": (_add_refvotes, cmd_refvotes),       # 参校本复核页点选落人裁事件（GM4 12-03）
-    "freeze": (_add_freeze, cmd_freeze),             # P2 第二批，原 cv cli_freeze（冻结登记）
+    **cli_opinions.COMMANDS,   # opinions（P2 第一批，原 cv cli_opinions + opinions/）
+    **cli_source.COMMANDS,     # source（P2 第二批，原 cv cli_source：原图、R2 源件、页表）
+    **cli_cellvotes.COMMANDS,  # cellvotes（P2 第二批，原 cv cli_cellvotes：网站格级投票落事件）
+    **cli_refvotes.COMMANDS,   # refvotes（参校本复核页点选落人裁事件，GM4 12-03）
+    **land_web.COMMANDS,       # land-web（网站待审票快道落定，GM4 12-05）
+    **cli_freeze.COMMANDS,     # freeze（P2 第二批，原 cv cli_freeze：冻结登记）
     # P2 第三批（2026-11-04），原 cv 同名模块；一个模块几条命令共用一个 add_parser
     **cli_exp.COMMANDS,        # exp
     **cli_ops.COMMANDS,        # snap、archive
@@ -43,6 +35,11 @@ COMMANDS: dict = {
     **cli_glyph_db.COMMANDS,   # glyph-db
     **cli_model.COMMANDS,      # model、font
     **cli_new.COMMANDS,        # new（1b 新书仓初始文件）
+    **cli_pins_sample.COMMANDS,  # pins-sample／pins-ingest（页钉位抽样与读回，GM1 12-06）
+    **cli_book_check.COMMANDS,  # book-check（开书体检单自检，GM1 12-06）
+    **cli_publish.COMMANDS,     # publish-batch（带节流、可重复调用的发站，GM4 12-06）
+    **cli_page_edges.COMMANDS,  # page-edges（页首末列字级比对，GM1 12-06）
+    **cli_pagekinds_detect.COMMANDS,  # pagekinds-detect（开书体检自动探测目录页／表页，GM1 12-08）
     **cli_code.COMMANDS,       # code（书级代码，2026-11-09，cv v0.7.0）
     # P3 jobs（2026-11-04），原 cv jobs/cli.py
     **_jobs_cli.COMMANDS,      # job
@@ -50,6 +47,8 @@ COMMANDS: dict = {
     **cli_perf.COMMANDS,       # perf（拆分 P4）
     **cli_runs.COMMANDS,       # rerun、pagekinds、cache、product（拆分 P4）
     **cli_launch.COMMANDS,     # launch（新书首发 prepare，GM4 11-28）
+    **recut_precheck.COMMANDS,  # recut-precheck（重切前预检，GM4 12-06）
+    **live_check.COMMANDS,     # live-check（「已上站」自检，GM4 12-06）
     **cli_closeout.COMMANDS,   # closeout（标 main 后收尾，A32 11-09）
     **swap.COMMANDS,           # swap（换单 driver，A32 11-05）
     **pin_state.COMMANDS,      # pinstate（钉状态流：删钉／过期／重新生效，GM4 11-26）

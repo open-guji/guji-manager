@@ -147,3 +147,25 @@ def test_write_notes_nochar_and_ch():
     assert n["trace"][0]["nochar"] is True
     n = m.row_to_note({"册": "10", "u": "6", "AI判": "曰", "置信": "high", "状态": "released", "档位": "G", "证据": "vision"}, "L3", "m", "b", "ev1")
     assert n["trace"][0]["tier"] == "G" and n["trace"][0]["ev"] == "vision"
+
+
+def test_majority_keys_pass_through_ai_block():
+    tr = [{"level": "L2", "char": "己", "conf": "mid", "why": "文意", "release": "majority", "group": "jys",
+           "votes": {"己": 2, "已": 1}, "basis": "wenyi"}]
+    ai = summarize_trace(tr, ["己", "已", "巳"])["ai"]
+    assert ai["release"] == "majority" and ai["low_conf"] is True and ai["group"] == "jys"
+    assert ai["votes"] == {"己": 2, "已": 1} and ai["basis"] == "wenyi"
+    plain = summarize_trace([{"level": "L2", "char": "己", "conf": "mid", "why": "x"}], ["己", "已"])["ai"]
+    assert "release" not in plain and "low_conf" not in plain
+
+
+def test_str_elements_in_trace_do_not_crash():
+    """手写 notes：evidence 里是裸字符串、trace 里混进字符串元素，都跳过不崩（MJ 12-05 脉经 2）。"""
+    tr = ["随手一句",
+          {"level": "L2", "char": "日", "conf": "mid", "why": "書名"},
+          {"level": "L3", "char": "日", "conf": "high", "status": "confirmed",
+           "evidence": ["https://zh.wikipedia.org/wiki/x", "只有文字没网址", None, 3]}]
+    d = summarize_trace(tr, CANDS)
+    assert d["char"] == "日"
+    assert d["refs"] == [{"u": "https://zh.wikipedia.org/wiki/x", "t": "https://zh.wikipedia.org/wiki/x"}]
+    assert summarize_trace(["只有字符串"], CANDS) is None

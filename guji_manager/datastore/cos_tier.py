@@ -22,7 +22,9 @@ import hashlib
 import io
 import json
 import os
+import random
 import re
+import threading
 import shutil
 import subprocess
 import tempfile
@@ -41,6 +43,10 @@ WYG_W = 1600                      # 文淵閣整套（用户 11-26 定：实测�
 WYG_MARK = "文淵閣四庫全書"         # 源件 Commons 标题里有这几个字就按文淵閣
 BW_THRESHOLD = 160                # 黑白源图缩小后的二值阈（同网站仓 wyg_src_tier）
 METHOD = 4                        # method 6 体积一样、慢 25 倍
+#: 核图缩宽：先 200 宽（原口径），再 400 宽，IoU、摆位分各取高者（2026-12-08 全唐文 101 r001 0083／0134／0135：
+#: 近空白页 1–2 像素细界栏在 200 宽走样，纯缩放的正确图摆位只 0.93、IoU 0.82–0.90；400 宽摆位 ≥0.995、IoU ≥0.957。
+#: 真错位两档都不过：错 25 像素 400 宽摆位 0.5–0.6，错 10 像素 400 宽 IoU 0.3–0.4、200 宽 0.56–0.65）
+SCALES = (200, 400)
 IOU_MIN = 0.9                     # 规格（A20）缺省；小注密的书在书配置写 `cos_iou_min` 放宽（汉书 11-27）
 ALIGN_MIN = 0.95                  # 摆位分（容 1 格），任何书都不放宽：错位的最后一道闸
 PUBLIC_BASE = os.environ.get("GUJI_COS_PUBLIC_BASE", "https://data.openguji.com")
@@ -346,7 +352,7 @@ class Cos:
             raise SystemExit("✗ 传 COS 要 COS_SECRET_ID、COS_SECRET_KEY、COS_BUCKET（见 doc/00-总览/环境与令牌.md）")
         self.host = f"{self.bucket}.cos.{env.get('COS_REGION', 'ap-shanghai')}.myqcloud.com"
 
-    def _req(self, method: str, key: str, data: bytes | None = None, headers: dict | None = None, tries: int = 5):
+    def _req(self, method: str, key: str, data: bytes | None = None, headers: dict | None = None, tries: int = 8):
         if method not in ("GET", "HEAD"):
             from .. import dryguard
             dryguard.guard(f"COS {method} {key[:60]}")
@@ -368,7 +374,8 @@ class Cos:
                     raise
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 last = e
-            time.sleep(0.5 * 2 ** i)
+            if i + 1 < tries:     # 跨境长连接常被重置：指数退避＋抖动，上限 60 秒；每次重试新建连接
+                time.sleep(min(60.0, 2.0 ** i) * (0.5 + random.random()))
         raise last
 
     def etag(self, key: str) -> str | None:
@@ -450,40 +457,62 @@ def publish_ledger(src, led: dict) -> dict:
 
 def build(src, table: dict, meta: dict, width: int, *, cache: Path, page_png: Callable[[str], bytes],
           out: Path | None = None, upload: Cos | None = None, force: bool = False,
-          log: Callable[[str], None] = print) -> dict[str, dict]:
-    """逐个出对象、过闸；给了 `out` 落盘，给了 `upload` 就传（桶里 md5 相同跳过）。返回 objects（带 bytes、md5、状态）。"""
+          log: Callable[[str], None] = print, jobs: int = 1) -> dict[str, dict]:
+    """逐个出对象、过闸；给了 `out` 落盘，给了 `upload` 就传（桶里 md5 相同跳过）。返回 objects（带 bytes、md5、状态）。
+
+    `jobs`>1 时册内并发（取图、压图、PUT 都在线程里，瓶颈是网络往返）；缺省 1 与原先逐个做一样。"""
+    from concurrent.futures import ThreadPoolExecutor
     from PIL import Image
     objects, _ = plan(table, meta, width)
     local: dict[str, Path] = {}
-    n_up = n_skip = 0
-    try:
-        for i, (slug, o) in enumerate(sorted(objects.items()), 1):
-            if o["kind"] == "page":
-                with Image.open(io.BytesIO(page_png(o["sha256"]))) as im:
-                    im.load()
-                    if im.size != (o["src_w"], o["src_h"]):
-                        raise ValueError(f"{slug}：页图 {im.size} ≠ 页表 {o['src_w']}×{o['src_h']}")
-                    bw = to_bw(im, width)
-            else:
-                rec, ref = src_ref(table, o["src_id"])
+    lock = threading.Lock()
+    file_locks: dict[str, threading.Lock] = {}
+    cnt = {"done": 0, "up": 0, "skip": 0}
+
+    def one(item):
+        slug, o = item
+        if o["kind"] == "page":
+            with Image.open(io.BytesIO(page_png(o["sha256"]))) as im:
+                im.load()
+                if im.size != (o["src_w"], o["src_h"]):
+                    raise ValueError(f"{slug}：页图 {im.size} ≠ 页表 {o['src_w']}×{o['src_h']}")
+                bw = to_bw(im, width)
+        else:
+            rec, ref = src_ref(table, o["src_id"])
+            with lock:
+                fl = file_locks.setdefault(rec["file"], threading.Lock())
+            with fl:                      # 同一源件只取一次
                 if rec["file"] not in local:
                     local[rec["file"]] = fetch_source(src, rec, cache / rec["file"])
-                bw = render_src(local[rec["file"]], ref, o["src_w"], o["src_h"], width)
-            data = encode(bw)
-            gate(data, width, (o["w"], o["h"]))
-            o["bytes"], o["md5"] = len(data), hashlib.md5(data).hexdigest()
-            if out is not None:
-                p = out / o["key"]
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-            if upload is not None:
-                if not force and upload.etag(o["key"]) == o["md5"]:
-                    n_skip += 1
-                else:
-                    upload.put(o["key"], data)
-                    n_up += 1
+            bw = render_src(local[rec["file"]], ref, o["src_w"], o["src_h"], width)
+        data = encode(bw)
+        gate(data, width, (o["w"], o["h"]))
+        o["bytes"], o["md5"] = len(data), hashlib.md5(data).hexdigest()
+        if out is not None:
+            p = out / o["key"]
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+        up = False
+        if upload is not None:
+            if force or upload.etag(o["key"]) != o["md5"]:
+                upload.put(o["key"], data)
+                up = True
+        with lock:
+            cnt["done"] += 1
+            cnt["up" if up else "skip"] += 1 if upload is not None else 0
+            i = cnt["done"]
             if i % 50 == 0 or i == len(objects):
-                log(f"  {i}/{len(objects)}" + (f"（传 {n_up}，同内容跳过 {n_skip}）" if upload else ""))
+                log(f"  {i}/{len(objects)}" + (f"（传 {cnt['up']}，同内容跳过 {cnt['skip']}）" if upload else ""))
+
+    items = sorted(objects.items())
+    try:
+        if jobs <= 1:
+            for it in items:
+                one(it)
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as ex:
+                for f in [ex.submit(one, it) for it in items]:
+                    f.result()
     finally:
         for p in local.values():          # 源件一册用完就删，磁盘只留一册
             p.unlink(missing_ok=True)
@@ -513,12 +542,20 @@ def adopt(table: dict, meta: dict, width: int, *, get: Callable[[str], bytes | N
 
 # ─── 核 ────────────────────────────────────────────────────────────────
 
-def ink_iou(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int = 200) -> float:
+def ink_iou(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int | None = None) -> float:
     """墨迹 IoU（见 `ink_scores`）。"""
     return ink_scores(page_png, cos_webp, matrix, scale_w)[0]
 
 
-def ink_scores(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int = 200) -> tuple[float, float]:
+def ink_scores(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int | None = None) -> tuple[float, float]:
+    """(IoU, 摆位分)。`scale_w` 缺省按 `SCALES` 各量一遍、两项各取高者；给了就只量那一档（见 `_ink_scores_at`）。"""
+    if scale_w:
+        return _ink_scores_at(page_png, cos_webp, matrix, scale_w)
+    got = [_ink_scores_at(page_png, cos_webp, matrix, w) for w in SCALES]
+    return max(g[0] for g in got), max(g[1] for g in got)
+
+
+def _ink_scores_at(page_png: bytes, cos_webp: bytes, matrix: list[float], scale_w: int = 200) -> tuple[float, float]:
     """COS 整页图按 matrix 摆到页图坐标，与页图比墨迹，都缩到 scale_w 宽再比。返回 (IoU, 摆位分)。
 
     IoU 同时受笔画粗细影响：缩宽后按 160 二值偏粗，史記 1600 宽实测摆对 0.92–0.96，汉书小注密的页 0.88–0.90

@@ -12,15 +12,22 @@
 """
 from __future__ import annotations
 
+import argparse
+import contextlib
 import dataclasses
+import functools
+import io
+import os
+import re
 import sys
 
-from . import at_least, level as _level
+from . import at_least
 from . import ledger as L
+from . import level as _level
 from .model import PlannedJob
 
 
-def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None) -> tuple[list[PlannedJob], dict]:
+def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=None) -> tuple[list[PlannedJob], dict]:
     """一个工作区：游标之后到 ``upto``（缺省本书最新 rev）的触发 → 合批出单。
 
     排除名单在认页时筛（``triggers.scan`` 的 exclude）；进行中的册、静默窗口未过的册在合批时挡下（``plan.group`` 的
@@ -36,18 +43,64 @@ def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None) -> tuple
     def excluded(vol):
         r = L.excluded(ws, vol)
         return (r or {}).get("reason") or ("排除名单" if r else None)
-    sc = triggers.scan(conn, ws, cur, upto, exclude=excluded)
+    sc = triggers.scan(conn, ws, cur, upto, exclude=excluded, kinds=kinds_from_env())
     trig = sc.triggers
     held: dict = {}
     rev_at = triggers.rev_times(conn, ws, [t.rev for t in trig]) if trig else {}
+    kw = {}
+    if ws_path:     # 书级代码只有 k 号时要本机书仓（完整历史）定提交（12-04 影子对照：不给就每单报「k13 没定到书仓提交」）
+        from .recipe import for_main
+        kw["recipe_of"] = lambda b, v: for_main(b, v, ws_path=ws_path)
     jobs = plan.group(trig, now=now, busy=lambda b, v: L.busy(b, v), rev_at=rev_at, held=held,
-                      rev_from=sc.rev_from, rev_to=sc.rev_to)
+                      rev_from=sc.rev_from, rev_to=sc.rev_to, **kw)
     jobs, covered = _drop_covered(jobs)
+    allow = vols_from_env().get(ws)
+    if allow is not None:       # 试点范围外的册：不出单、事件照走（游标越过），记 skipped
+        for j in [j for j in jobs if j.vol not in allow]:
+            sc.skipped[j.vol] = "不在自动重算试点范围（GUJI_RECOMPUTE_VOLS）"
+        jobs = [j for j in jobs if j.vol in allow]
     info = {"ws": ws, "cursor": cur, "upto": sc.rev_to, "triggers": len(trig), "covered": covered,
             "skipped": [{"vol": v, "why": w} for v, w in sorted(sc.skipped.items())],
             "held": [{"vol": v, "why": w} for (_, v), w in sorted(held.items())],
-            "leftovers": sc.leftovers, "notes": sc.notes}
+            "leftovers": sc.leftovers, "notes": sc.notes,
+            "_trig": trig, "_held": {v for (_, v) in held}}
     return jobs, info
+
+
+KINDS_ENV = "GUJI_RECOMPUTE_KINDS"
+VOLS_ENV = "GUJI_RECOMPUTE_VOLS"
+
+
+def kinds_from_env():
+    """``GUJI_RECOMPUTE_KINDS``：``all``＝连人裁／AI 裁定、上下文裁定也触发（用户 12-05 定 B 级范围含裁定）；
+    逗号分隔＝只认这几类；空＝``triggers.DEFAULT_KINDS``（钉子、钉状态、册 yaml、字形库刻例）。"""
+    from . import triggers
+    v = (os.environ.get(KINDS_ENV) or "").strip()
+    if not v:
+        return triggers.DEFAULT_KINDS
+    if v.lower() == "all":
+        return triggers.ALL_KINDS
+    return frozenset(x.strip() for x in v.split(",") if x.strip())
+
+
+def vols_from_env() -> dict[str, set[str]]:
+    """``GUJI_RECOMPUTE_VOLS``：试点范围，``工作区:001-060,070;工作区2:01`` → {工作区: {册}}；没写的工作区不限。
+    区间按位数补零（001-060 → 001…060）。"""
+    out: dict[str, set[str]] = {}
+    for part in (os.environ.get(VOLS_ENV) or "").split(";"):
+        if ":" not in part:
+            continue
+        ws, _, spec = part.partition(":")
+        vols = out.setdefault(ws.strip(), set())
+        for x in spec.split(","):
+            x = x.strip()
+            if "-" in x:
+                a, b = x.split("-", 1)
+                w = len(a)
+                vols.update(str(i).zfill(w) for i in range(int(a), int(b) + 1))
+            elif x:
+                vols.add(x)
+    return out
 
 
 def main_db_rev(versions: dict | None) -> int | None:
@@ -96,22 +149,201 @@ def _job_dict(j: PlannedJob) -> dict:
     return d
 
 
-def once(*, books: list[str] | None = None, dry: bool = True, conn=None, now=None) -> dict:
-    """跑一趟，返回摘要。``books`` 是工作区名列表（不给＝游标表里登记过的全部工作区）。"""
+# ---------------------------------------------------------------- B 级：交单、跟单、推游标（W6 后半）
+
+#: 环境类失败（执行方会话的毛病，换会话再跑能好）在本模块层面再重交的次数（任务库自己还会重排 max_attempts 次）
+ENV_RETRIES = 2
+_QUEUED = re.compile(r"已排队 #(\d+)")
+_DUP = re.compile(r"= #(\d+) 与 #(\d+)")
+
+
+def submit(job: PlannedJob, *, again: bool = False, cmd=None, ws_path=None) -> tuple[int | None, str]:
+    """照 ``plan.submit_argv`` 真交一单（走 ``guji job submit`` 同一段代码：书仓核对、铺底核对、指纹去重都在）。
+
+    ``ws_path``：本机书仓（要有 workspace.yaml）；交单时设成 ``GUJI_WORKSPACE``，铺底包核对才知道工作区名
+    （不给就跳过铺底核对、只提示）。返回 ``(任务号, 输出)``；同配置已有单（duplicate）返回原单号去跟；交不上返回 ``(None, 原因)``。"""
+    from . import plan
+    argv = plan.submit_argv(job)[2:] + (["--again"] if again else [])     # 去掉 "guji job"
+    os.environ.setdefault("GUJI_JOBS_WHO", "GM2-recompute")
+    if cmd is None:
+        from ..jobs import cli as JC
+        p = argparse.ArgumentParser(prog="guji job")
+        JC.fill(p)
+
+        def cmd(args):
+            JC.cmd_job(p.parse_args(args))
+    buf = io.StringIO()
+    old = os.environ.get("GUJI_WORKSPACE")
+    if ws_path:
+        os.environ["GUJI_WORKSPACE"] = str(ws_path)
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            cmd(argv)
+    except SystemExit as e:
+        return None, (buf.getvalue() + f"\n{e.code}").strip()
+    finally:
+        if ws_path:
+            if old is None:
+                os.environ.pop("GUJI_WORKSPACE", None)
+            else:
+                os.environ["GUJI_WORKSPACE"] = old
+    out = buf.getvalue()
+    m = _QUEUED.search(out)
+    if m:
+        return int(m.group(1)), out
+    m = _DUP.search(out)
+    if m:
+        return int(m.group(2)), out
+    return None, out.strip() or "交单没有回任务号"
+
+
+def _env_failure(err: str | None) -> bool:
+    return bool(err) and (err.startswith("环境") or "环境（瞬时）" in err[:40])
+
+
+def _pack_of(jobs_conn, job_id: int) -> str | None:
+    rows = jobs_conn.q("SELECT name FROM result WHERE job_id = ? AND kind = 'pack' ORDER BY name", [job_id])
+    return rows[-1]["name"] if rows else None
+
+
+def changed_cells(ws, vol, pages, base, cand):
+    """候选包与铺底在重算页上变了哪些格（见 ``nochange``）；测试里替换。"""
+    from .nochange import changed_cells as f
+    return f(ws, vol, pages, base, cand)
+
+
+def track(ws: str, *, lv: str, jobs_conn=None, resubmit=None, conn=None) -> list[dict]:
+    """跟本工作区 submitted 的单：成功 → ran（记候选包）；B 级到 ran 为止交书线（转 stopped，stop_gate=handoff，
+    这册随即空出来；重算页定字与铺底逐格相同则 stop_gate=nochange，不交书线）；环境类失败重交 ≤ ``ENV_RETRIES`` 次；别的失败 → stopped 进余项。返回这趟的变动。"""
+    if jobs_conn is None:
+        from ..jobs import d1
+        jobs_conn = d1.connect()
+    out = []
+    for r in L.runs_in(ws, ("submitted",), conn=conn):
+        jid = r.get("job_id")
+        rows = jobs_conn.q("SELECT status, error FROM job WHERE id = ?", [jid]) if jid else []
+        st, err = (rows[0]["status"], rows[0].get("error")) if rows else ("missing", "任务库里没有这张单")
+        rid = r["run_id"]
+        if st in ("queued", "running"):
+            continue
+        if st == "succeeded":
+            cand = _pack_of(jobs_conn, jid)
+            L.advance(rid, "ran", conn=conn, candidate_tag=cand)
+            ch = None
+            if lv == "B":
+                pages = [int(x) for x in re.findall(r"\d+", str(r.get("pages") or ""))]     # 存的是 "[5, 7]" 或 "5,7"
+                ch = changed_cells(ws, r["vol"], pages, r.get("base_tag"), cand)
+                if ch == []:        # 逐格相同：不占书线过闸
+                    L.advance(rid, "stopped", conn=conn, stop_gate="nochange",
+                              stop_reason=f"候选包 {cand}（#{jid}）在重算页上定字与铺底 {r.get('base_tag')} 逐格相同，不交书线")
+                else:
+                    what = f"，{len(ch)} 格有变" if ch else "（没核出逐格差异，请照常过闸）"
+                    L.advance(rid, "stopped", conn=conn, stop_gate="handoff",
+                              stop_reason=f"B 级到此为止：候选包 {cand or '（没记包）'}（#{jid}）交书线过闸、标 main{what}")
+            out.append({"vol": r["vol"], "job": jid, "state": "ran", "candidate": cand,
+                        "changed": None if ch is None else len(ch)})
+            continue
+        n = int(r.get("retries") or 0)
+        if _env_failure(err) and n < ENV_RETRIES and resubmit is not None:
+            new, msg = resubmit(r)
+            if new:
+                L.advance(rid, "submitted", conn=conn, job_id=new, retries=n + 1)
+                out.append({"vol": r["vol"], "job": new, "state": "resubmitted", "was": jid, "why": (err or "")[:200]})
+                continue
+            err = f"{err}；重交失败：{msg[:200]}"
+        L.advance(rid, "stopped", conn=conn, stop_gate="job", stop_reason=f"#{jid} {st}：{(err or '')[:300]}")
+        out.append({"vol": r["vol"], "job": jid, "state": "stopped", "why": (err or st)[:300]})
+    return out
+
+
+def next_cursor(cur: int, rev_to: int, trig, keep_vols: set) -> int:
+    """游标前移到哪：这趟没处理掉的册（静默未过、在跑、交单失败）最早一条事件之前；都处理了就到 ``rev_to``。只进不退。"""
+    revs = [t.rev for t in trig if t.vol in keep_vols]
+    to = (min(revs) - 1) if revs else rev_to
+    return max(cur, to)
+
+
+def _recipe_json(j: PlannedJob) -> dict:
+    r = j.recipe
+    return {"main_label": r.main_label, "source_job": r.source_job, "cv": r.cv, "pipeline": r.pipeline,
+            "override": r.override, "params": r.params, "book_code": r.book_code, "manager_min": r.manager_min}
+
+
+def _go_b(ws: str, jobs: list[PlannedJob], info: dict, *, submit_fn=submit, conn=None) -> None:
+    """B 级一趟：可交的单写账→交单→submitted；配方不过的册写账即停（stopped，余项）；推游标。"""
+    from .. import __version__
+    cur = info["cursor"]
+    keep = set(info.get("_held") or ())
+    done = []
+    for j in jobs:
+        evs = sorted({t.event_id or str(t.rev) for t in j.triggers})
+        rid = L.new_run(ws=ws, book=j.book, vol=j.vol, pages=j.pages, from_step=j.step_from, level="B",
+                        rev_from=j.rev_from, rev_to=j.rev_to, event_ids=evs, recipe_job=j.recipe.source_job,
+                        recipe=_recipe_json(j), base_tag=j.recipe.main_label, manager=__version__, cv=j.recipe.cv,
+                        conn=conn)
+        if not j.ok():
+            L.advance(rid, "stopped", conn=conn, stop_gate="recipe", stop_reason="；".join(j.recipe.problems)[:900])
+            done.append({"vol": j.vol, "state": "stopped", "why": j.recipe.problems})
+            continue
+        jid, msg = submit_fn(j)
+        if jid is None:
+            L.advance(rid, "stopped", conn=conn, stop_gate="submit", stop_reason=msg[-900:])
+            done.append({"vol": j.vol, "state": "stopped", "why": msg[-300:]})
+            continue
+        L.advance(rid, "submitted", conn=conn, job_id=jid)
+        done.append({"vol": j.vol, "state": "submitted", "job": jid})
+    new = next_cursor(cur, info["upto"], info.get("_trig") or [], keep)
+    if new > cur:
+        L.cursor_set(ws, new, conn=conn)
+    info["done"] = done
+    info["cursor_to"] = new
+
+
+def _resubmitter(ws_path=None):
+    """环境类失败重交：照账里那一行重拼单（配方从现行 main 重取，页、起步照账）再交，带 --again。"""
+    def go(r: dict):
+        import json
+
+        from .recipe import for_main
+        rec = for_main(r["book"], r["vol"], ws_path=ws_path)
+        if rec.problems:
+            return None, "；".join(rec.problems)
+        j = PlannedJob(book=r["book"], vol=r["vol"], pages=json.loads(r["pages"]), step_from=r["from_step"],
+                       force=True, recipe=rec, triggers=[], rev_from=r["rev_from"], rev_to=r["rev_to"])
+        return submit(j, again=True, ws_path=ws_path)
+    return go
+
+
+def once(*, books: list[str] | None = None, dry: bool = True, conn=None, now=None, repos: dict | None = None,
+         jobs_conn=None, submit_fn=submit) -> dict:
+    """跑一趟，返回摘要。``books`` 是工作区名列表（不给＝游标表里登记过的全部工作区）；``repos``：工作区 → 本机书仓路径。"""
     lv = _level()
     out: dict = {"level": lv, "dry": dry, "books": []}
     if lv == "off" and not dry:
         out["note"] = "开关关着（GUJI_RECOMPUTE_LEVEL=off），什么都不做"
         return out
+    live_b = not dry and at_least("B")
+    if live_b and at_least("C"):
+        raise NotImplementedError("C 级（闸全过自动标 main，W7）还没做；先用 B")
     if books is None:
         books = [r["ws"] for r in L._rows(L.ensure(None), f'SELECT "ws" FROM {L.CURSOR} ORDER BY "ws"')]
+    repos = repos or {}
     for ws in books:
-        jobs, info = _jobs_for(ws, conn=conn, now=now)
+        info0 = {}
+        if live_b:       # 先跟上一趟交的单：跑完的册空出来，这趟才能再出
+            info0["tracked"] = track(ws, lv=lv, jobs_conn=jobs_conn, conn=conn,
+                                     resubmit=_resubmitter(repos.get(ws)))
+        jobs, info = _jobs_for(ws, conn=conn, now=now, ws_path=repos.get(ws))
+        info.update(info0)
         info["jobs"] = [_job_dict(j) for j in jobs]
+        if live_b and "skip" not in info:
+            fn = submit_fn
+            if fn is submit and repos.get(ws):
+                fn = functools.partial(submit, ws_path=repos[ws])
+            _go_b(ws, jobs, info, submit_fn=fn)
+        info.pop("_trig", None)
+        info["held_vols"] = sorted(info.pop("_held", set()) or [])
         out["books"].append(info)
-        if dry or not at_least("B"):
-            continue
-        raise NotImplementedError("B 级交单（W6 后半）还没做：等 W1／W2 回放验收后再接")
     return out
 
 
@@ -122,8 +354,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--books", nargs="*")
     p.add_argument("--live", action="store_true", help="按开关级别真做（缺省只出单）")
     p.add_argument("--out", default=None, help="摘要另存 JSON")
+    p.add_argument("--repo", action="append", default=[], metavar="工作区=路径",
+                   help="本机书仓（完整历史），书级代码只有 k 号时用它定提交；可多次")
     a = p.parse_args(argv)
-    res = once(books=a.books, dry=not a.live)
+    repos = dict(x.split("=", 1) for x in a.repo)
+    res = once(books=a.books, dry=not a.live, repos=repos)
     txt = json.dumps(res, ensure_ascii=False, indent=1, default=str)
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:

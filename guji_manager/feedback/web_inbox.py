@@ -134,12 +134,3 @@ def by_prefix(kind: str, prefix: str, token_env: str | None = None, **kw) -> lis
     返回值（已去墓碑、探测条目，按键排序）。"""
     rows, _ = fetch(kind, "", token_env=token_env, **kw)
     return _sorted_values(rows, lambda k: k.startswith(prefix))
-
-
-# ---- 对账（双写期：KV 管理读 vs 收件箱）----
-
-def vote_id(v: dict) -> str:
-    """一票的身份（KV 键去掉前缀后的部分）：条目票 ``i:<条目>:<voter>``，单版票 ``<rev>:<格>:<voter>``。"""
-    if v.get("item"):
-        return f"i:{v['item']}:{v.get('voter')}"
-    return f"{v.get('rev')}:{v.get('a')}:{v.get('voter')}"

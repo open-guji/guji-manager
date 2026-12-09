@@ -6,18 +6,11 @@ from __future__ import annotations
 import json
 import sqlite3
 
-import cv2
-import numpy as np
 
 from open_guji_cv.clustering.glyph_db import GlyphDB
 from open_guji_cv.feedback.events import EventTarget, make_event
 from guji_manager.feedback.glyph_audit import glyph_audit
-
-
-def _png(k):
-    img = np.full((64, 64), 255, np.uint8)
-    cv2.rectangle(img, (10 + k, 10), (50, 50 - k), 0, 3)
-    return cv2.imencode(".png", img)[1].tobytes()
+from _helpers.img import rect_png as _png
 
 
 def _ev(seq, payload):
@@ -77,5 +70,5 @@ def test_fidelity(tmp_path):
     got = dict(c.execute("select instance_id, fidelity || '|' || coalesce(ids,'') from instances"))
     c.close()
     assert got == {"bk:1:1:1": "exact|", "bk:1:1:2": "nearest|⿱一土"}
-    from open_guji_cv.clustering.glyph_ledger import library_summary
+    from guji_manager.clustering.glyph_ledger import library_summary
     assert library_summary(p)["fidelity"] == {"exact": 1, "nearest": 1}

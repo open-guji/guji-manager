@@ -20,7 +20,6 @@ from __future__ import annotations
 import glob
 import json
 import re
-import sys
 from pathlib import Path
 
 VOTE_FIX = ("wiki", "book")             # 选定一个字

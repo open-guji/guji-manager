@@ -30,10 +30,11 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ..voter import is_member
+from ..voter import is_member, voter_by
+from .levels import is_ai_by
 
 DEFAULT_TIER = "member"
 SOLO_TIERS = ("owner", "editor")          # 旧 quorum 策略的缺省；rules 策略的缺省见 Rules
@@ -187,11 +188,16 @@ class Rules:
 # ───────────── 3. 策略 ─────────────
 
 class AutoPolicy:
-    """缺省：有票就落（单人审阅期）。"""
+    """缺省：有会员（登录账号）的票就落（单人审阅期）；**只有匿名票的格不落**（Sheldon 2026-12-05：匿名票不自动落，
+    要按会员权限定）。AI 名的票（``is_ai_by``，``claude-…``／``*-AI``）不算匿名读者，照旧放行，由后面的 AI 闸管。"""
     name = "auto"
 
     def decide(self, cell: str, votes: list[dict], book: str | None = None) -> Decision:
-        return Decision(True) if votes else Decision(False, "无票")
+        if not votes:
+            return Decision(False, "无票")
+        if any(is_member(str(v.get("voter") or "")) or is_ai_by(voter_by(v)) for v in votes):
+            return Decision(True)
+        return Decision(False, "只有匿名票（%d 票），不自动落地，等会员确认" % len(votes))
 
 
 class QuorumPolicy:

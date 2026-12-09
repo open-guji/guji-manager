@@ -299,12 +299,29 @@ def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str
     return out
 
 
+def pending_in_scope(pending: dict[str, dict], pages: dict[int, set[int] | None] | None) -> dict[str, dict]:
+    """``--only-pages`` 时只留范围内的待审格：范围外格不做首选字回填（回填会把别页 □ 填成首选字，超出这次要落的范围）。
+    格号 ``页:列:格``；pages 为 None 不限。"""
+    if not pages:
+        return pending
+    out = {}
+    for a, v in pending.items():
+        try:
+            pg, col = int(str(a).split(":")[0]), int(str(a).split(":")[1])
+        except (ValueError, IndexError):
+            continue
+        if pg in pages and (pages[pg] is None or col in pages[pg]):
+            out[a] = v
+    return out
+
+
 def open_pending(store: P.ItemStore) -> dict[str, dict]:
     """条目 → ``fill_pending_blanks`` 要的 {格号: 带首选字信息的 doc}。"""
     return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
 
 
-def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, human: dict | None = None) -> dict:
+def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, human: dict | None = None,
+              fill_pages: dict | None = None) -> dict:
     """只读计划：返回 {changes:[(格,现行字,包字,落字,类别)], counts, table}；不写 book-text。"""
     from .swap import booktext as B
     ch = B._chapter(book)
@@ -314,7 +331,14 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     old = _show_dev(src, f"{rel}/{ch}.char.json")
     new = B._load(export / f"{ch}.char.json")
     if not old or not new:
-        return {"status": "blocked", "why": f"book-text dev 或导出里没有 {ch}.char.json"}
+        why = f"book-text dev 或导出里没有 {ch}.char.json"
+        if not old and new:                  # 章号位数不对（WYG 汉书 12-07：册配置 volume_width=2，book-text 首次入库写成 001）
+            from .swap import chapter_variants
+            alt = [v for v in chapter_variants(ch) if v != ch and _show_dev(src, f"{rel}/{v}.char.json")]
+            if alt:
+                why += (f"；但 dev 上有 {alt[0]}.char.json：章号位数与册配置（volume_width）不一致，"
+                        f"用 python -m guji_manager.ops.renumber 把 book-text 改成 {ch}，或改册配置")
+        return {"status": "blocked", "why": why}
     from .formats.guji_char_cord import half_jz_lacuna_runs
     half = [(d, [k for k in ks if k not in pending]) for d, ks in half_jz_lacuna_runs(new)]
     half_out = [d for d, ks in half if ks]
@@ -324,7 +348,7 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     # 配格同 do_book（swap.cell_table）：新旧都带 u 就按 u 对，不再按格号自对自——
     # 史記 15:238（12-04）重切后页首多一空格位、格号整体 +1，按格号比把包字往下挪一格报成 15 格 machine_change
     # book-text 带 u、包有格没 u：不能按格号对，拦下（同 do_book 的 u_handoff）
-    u_block, _g = B.u_handoff(old, copy.deepcopy(new))
+    u_block, _g = B.u_handoff(old, copy.deepcopy(new), book)
     if u_block:
         return {"status": "blocked", "why": u_block}
     rows = B.cell_table_by_u(old, new)
@@ -347,7 +371,7 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     prot_new, _probs = B.human_ledger(rows, prot_old, new_c)      # 人裁／手改按对照表换到新格号（同 remap_in_repo）
     seats = B.blank_seat_cells(new_cord)
     chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats)
-    filled = B.fill_pending_blanks(new_c, pending, prot_new, seats)
+    filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats)
     if filled:
         chars["pending_first_choice"] = filled
     old_of = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
@@ -377,12 +401,13 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
             "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
 
 
-def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, note: str) -> dict:
+def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, note: str,
+               fill_pages: dict | None = None) -> dict:
     """落文本：独立 worktree 里走 swap 的 ``do_book``（人裁最高、bump、local_check、推 dev；1.x 册开 PR）。"""
     from .swap import booktext as B
     src = Path(book_text).resolve()
     sp = (B._bt_dir(Path("."), text_id).as_posix().lstrip("./"),)
     wt = B._worktree(src, Path(str(src) + "-swap").resolve(), sparse=sp)
     out_dir = ws / "reports" / "_swap" / "book-text" / book
-    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir)
+    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir, fill_pages=fill_pages)
     return {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}

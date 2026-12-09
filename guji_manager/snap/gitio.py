@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """快照收发用到的 git 调用。都走一个可注入的 `runner(repo, args, env=None, stdin=None)`，
-跟 `ops/deploy_check.py` 同一套路：测试里换成对假 origin 的真 git，或纯假实现。"""
+测试里换成对假 origin 的真 git，或纯假实现。"""
 from __future__ import annotations
 
 import os
@@ -55,8 +55,8 @@ def ls_remote_heads(repo: Path, pattern: str, remote: str = "origin",
 
 def fetch_branches(repo: Path, branches: list[str], remote: str = "origin",
                    git: GitRunner = default_git) -> None:
-    """显式 refspec 拉到 `refs/remotes/<remote>/<branch>`（裸分支名不可靠，见
-    deploy_check 的注释）。
+    """显式 refspec 拉到 `refs/remotes/<remote>/<branch>`（裸分支名不可靠：`git fetch <remote> <branch>`
+    更不更新 `refs/remotes/<remote>/<branch>` 取决于这个 checkout 配的 fetch refspec）。
 
     ⚠️ **只在仓本来就是浅克隆时才加 `--depth 1`**：对完整 clone 带 `--depth` 拉，git 会写
     `.git/shallow`、把整个仓变成浅仓（2026-09-27 实测）——服务器上那份 guji-workspace 还要

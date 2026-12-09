@@ -24,19 +24,13 @@ import json
 import time
 from pathlib import Path
 
+from ..util.geom import iou_xyxy
+
 IOU_SAME = 0.85
 
 
 def _iou(p, q) -> float:
-    if not p or not q:
-        return 0.0
-    ix = max(0.0, min(p[2], q[2]) - max(p[0], q[0]))
-    iy = max(0.0, min(p[3], q[3]) - max(p[1], q[1]))
-    inter = ix * iy
-    if inter <= 0:
-        return 0.0
-    ua = (p[2] - p[0]) * (p[3] - p[1]) + (q[2] - q[0]) * (q[3] - q[1]) - inter
-    return inter / ua if ua > 0 else 0.0
+    return iou_xyxy(p, q) if p and q else 0.0
 
 
 def page_boxes(root: Path, book: str, page: int) -> dict[str, list[float]] | None:

@@ -36,7 +36,6 @@ def verdict(target: str, tags: set[str], rc_heads: list[str]) -> tuple[int, str]
         return 3, f"{target} 不是 dev，也不是 rc/vX.Y.Z"
     tag = "v%d.%d.%d" % v
     if tag in tags:
-        newer = sorted((h for h in rc_heads if (_ver(h) or (0, 0, 0)) > v), key=_ver)
         return 1, f"{tag} 已发版，合进 {target} 的改动不会进任何版本，改投 dev"
     newest = max((h for h in rc_heads if _ver(h)), key=_ver, default=None)
     if newest and _ver(newest) > v:

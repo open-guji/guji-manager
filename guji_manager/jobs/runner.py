@@ -61,8 +61,8 @@ def _ws_remote_head(ws_repo: str) -> str | None:
 
 def resolve_ws_repo(sp: dict) -> str | None:
     """这单的工作区仓：单子存的 ws_repo 优先；空的（提交时没映射上、或书 ID 后来才登记）就按册 ID 现查 WS_REPOS。
-    都没有返回 None，prep 退回 open-guji/guji-workspace 里 ws_glob 匹配的目录。"""
-    return sp.get("ws_repo") or SP.WS_REPOS.get(SP.book_id(sp) or "") or None
+    都没有返回 None（老总仓 open-guji/guji-workspace 已于 2026-12-05 下线，没有兜底目录）。"""
+    return sp.get("ws_repo") or SP.ws_repo_of(SP.book_id(sp) or "") or None
 
 
 class StageError(Exception):
@@ -239,6 +239,10 @@ class Job:
             e["GUJI_BOOK_OVERRIDE"] = json.dumps(self.prep_override, ensure_ascii=False)
         if self.spec.get("no_reuse"):
             e["GUJI_NO_REUSE"] = "1"
+        # 同机各单共享一个持久缓存目录（CV0 12-08）：缺省 ~/.cache/guji-jobs-cache，免得每单冷启动重建派生特征／稀见字索引；
+        # 放 ~/.cache 下，低盘时 `_clean_dotcache` 照样能清。环境或单上已设 GUJI_CACHE_DIR 的不覆盖。
+        if not e.get("GUJI_CACHE_DIR") and not (self.spec.get("env") or {}).get("GUJI_CACHE_DIR"):
+            e["GUJI_CACHE_DIR"] = str(_DOTCACHE / "guji-jobs-cache")
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
         e.update(self.spec.get("env") or {})
         # 推库操作人：单上带了 GUJI_ACTOR（如 A31）就照旧；没带就缺省填执行方名字（GUJI_JOBS_WHO）
@@ -416,17 +420,12 @@ class Job:
     def ensure_book_repo(self, ws_repo: str) -> None:
         """准备脚本之前先把书仓取好（与 bench 取资源共用 `book_repo`）：缺仓浅克隆 main，已有按显式引用取远端 main
         并 ls-remote 核对（11-29 漢書 #18431 缺仓、史記 #18425 停旧）。读不了的私有仓明确报「缺凭据」，不另找办法取。
-        克隆不了但本机旧总仓里有这部书（迁仓过渡期）照旧交给准备脚本退回旧总仓。"""
+        2026-12-05 起老总仓下线，不再有退回旧总仓的路径。"""
         if self.dry:
             return
         try:
             d, how = BR.ensure(ws_repo)
         except BR.RepoError as e:
-            gw = Path.home() / "guji-workspace"
-            if e.kind != "stale" and not (BR.home_dir(ws_repo) / ".git").exists() \
-                    and any(gw.glob(self.spec.get("ws_glob") or "-")):
-                self.ev(f"⚠️ {e}；本机旧总仓有这部书，准备脚本退回旧总仓")
-                return
             hint = ("；这台执行机没有读这个书仓的凭据，要用户决定是否给执行机加读权限（或换有权限的执行机），"
                     "执行方不要手动绕过" if e.kind == "auth" else "；换会话重试")
             raise StageError("failed", f"准备「取书仓」失败：{e}{hint}", env=e.kind != "auth") from None
@@ -871,6 +870,32 @@ class Job:
         m = re.search(r"字块包：(.+)", out)
         self.ev(m.group(1).strip() if m else "字块包已存")
 
+    def pull_judge(self) -> None:
+        """开跑前整册取回切点判官结果缓存（`datastore/judge_packs.py`，用户 12-08 定放 R2 共用）。
+        这一段不含 row_segment 就不取；失败只记一笔，不挡单（缓存只管快慢，不改产物）。"""
+        sp = self.spec
+        rng = f"{sp['steps'].get('from') or ''}:{sp['steps'].get('to') or ''}"
+        try:
+            out = self.guji("cache", "pull-judge", "--book", sp["book"], "--range", rng,
+                            "--pipeline", sp.get("pipeline") or "", "-w", self.ws or "")
+        except StageError as e:
+            self.ev(f"判官包没取到（不挡单，现算）：{str(e)[:300]}")
+            return
+        m = re.search(r"判官包：(.+)", out)
+        self.ev(m.group(1).strip() if m else "判官包已取")
+
+    def push_judge(self) -> None:
+        """存包之后把本单新算的判官窗口连同取回的一起存 R2（`GUJI_JUDGE_SHARE=0` 关）。失败只记一笔，不挡单。"""
+        if os.environ.get("GUJI_JUDGE_SHARE", "1") in ("0", "false", "no", "off"):
+            return
+        try:
+            out = self.guji("cache", "push-judge", "--book", self.spec["book"], "-w", self.ws or "", write=True)
+        except StageError as e:
+            self.ev(f"判官包没存上（不挡单）：{str(e)[:300]}")
+            return
+        m = re.search(r"判官包：(.+)", out)
+        self.ev(m.group(1).strip() if m else "判官包已存")
+
     # ── 总流程 ──
     def run(self) -> str:
         hb = threading.Thread(target=self._beat, daemon=True)
@@ -898,6 +923,7 @@ class Job:
                 self.step("check", self.checks)
                 if sp.get("glyph_diff") is not None:
                     self.step("recheck", self.glyph_recheck)
+                self.step("judge", self.pull_judge)
                 self.step("run", self.run_pipeline)
             elif sp["kind"] == "roundcheck":
                 self.step("run", self.run_roundcheck)
@@ -913,6 +939,7 @@ class Job:
                 self.step("push", self.push)
                 if sp["kind"] in ("rerun", "ab"):
                     self.step("patches", self.push_patches)
+                    self.step("judgepush", self.push_judge)
         except Cancelled:
             outcome, err = "cancelled", ("租约已失：失联后这次领单已被收回，单已退回排队" if self.lease_lost
                                          else self._cancel_reason())
@@ -1228,9 +1255,16 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     _remember_loaded_manager()
     rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
+    warned_pre = None
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
     db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
+    if not (dry or os.environ.get("GUJI_JOBS_NO_RECLAIM")):
+        try:
+            for jid, st in db(S.reclaim_own, worker, session=session) or []:
+                say(f"收回本执行方上个进程没收尾的 #{jid} → {st}（不等租约过期）")
+        except Exception as e:  # noqa: BLE001 —— 收不回就照旧等租约过期
+            say(f"收回旧领单没成（{type(e).__name__}），照旧等租约过期")
     say(f"执行方 {worker} 上线（runner {rc or '?'}，空闲 {idle_minutes or 0} 分钟后退出）")
     XT.start(HOME, say)                  # 报上次存活／退出原因，装 SIGTERM/SIGHUP 处理，起存活时间戳
     try:
@@ -1260,7 +1294,16 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     else:
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
-                bad = _preflight() or _ml_env_gate(say) or _disk_gate(say)
+                skip_books = None
+                pre = _preflight()                  # 读不了缺省书私仓：只不领那部书的单，别的书照领（12-06 w2-2/4/15 空转 11 小时）
+                if pre:
+                    skip_books = pre[0]
+                    if pre[1] != warned_pre:
+                        say(f"不领 {','.join(skip_books)} 的单：{pre[1]}；其余书的单照领")
+                        warned_pre = pre[1]
+                else:
+                    warned_pre = None
+                bad = _ml_env_gate(say) or _font_gate(say) or _disk_gate(say)
                 if bad:
                     # 本会话缺东西（多半是没挂 guji-workspace 私仓）：不领单，免得把每条单的重试次数在几秒内耗光
                     if bad != warned:
@@ -1278,7 +1321,8 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
                     shown_caps = _ml_caps
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
-                         seen={"session": session, "done": done}, reap_too=d1 and slow_tick)
+                         seen={"session": session, "done": done, "note": pre[1] if pre else ""},
+                         reap_too=d1 and slow_tick, skip_books=skip_books)
                 if got is None:
                     _maybe_uid_audit(say)
                     _maybe_uid_checku(say)
@@ -1432,7 +1476,6 @@ IDLE_EVERY = int(os.environ.get("GUJI_JOBS_IDLE_EVERY", "5"))
 CONN_RETRY_S = int(os.environ.get("GUJI_JOBS_CONN_RETRY_S") or 60)
 ENV_PAUSE_MIN = 30
 WORKSPACE_REPO = "https://github.com/" + SP.WS_REPOS[SP.book_id({})]      # 缺省书的工作区仓
-LEGACY_WORKSPACE_REPOS = ["https://github.com/open-guji/guji-workspace"]   # 迁仓过渡期：会话还没挂新仓时 rerun_prep 退回旧总仓
 _preflight_ok_at = 0.0
 
 
@@ -1824,15 +1867,16 @@ def _disk_gate(say=print) -> str | None:
             f"（已清 job 目录和缓存，仍不够），不领单；每轮重查，请扩盘或清盘")
 
 
-def _preflight() -> str | None:
-    """执行方领单前自检，返回缺什么（None 是都齐）。通过后 10 分钟内不再查。
+def _preflight() -> tuple[list[str], str] | None:
+    """执行方领单前自检：返回 (读不了的书 ID 列表, 说明)，None 是都齐。通过后 10 分钟内不再查。
 
-    工作区仓是私仓，会话没挂（add_repo）时 git 要账号，每条单都会在准备阶段失败。
-    已克隆过的（~/<仓名> 在）不查。新仓和旧总仓有一个读得了就领（旧总仓里殿本目录内容相同）。
+    缺省书（四库总目）的工作区仓是私仓，会话没挂（add_repo）时 git 要账号，那部书的单会在准备阶段失败。
+    只把那部书的单挡在领单之外（`claim(skip_books=…)`），别的书（全唐文、脉经等公开仓）照领；
+    以前这里整机不领单，w2-2/4/15 因此空转 11 小时（2026-12-06 MJ 报）。已克隆过的（~/<仓名> 在）不查。
     挂上之后不用重启执行方，下一轮轮询自动开始领单。
     """
     global _preflight_ok_at
-    repos = [WORKSPACE_REPO, *LEGACY_WORKSPACE_REPOS]
+    repos = [WORKSPACE_REPO]
     if time.time() - _preflight_ok_at < 600 or any((Path.home() / r.rsplit("/", 1)[-1] / ".git").is_dir() for r in repos):
         return None
     err = None
@@ -1846,15 +1890,17 @@ def _preflight() -> str | None:
         if not r.returncode:
             _preflight_ok_at = time.time()
             return None
-    return err or f"本会话读不了 {WORKSPACE_REPO.split('github.com/')[-1]} 私仓（请在会话里 add_repo）"
+    return [SP.book_id({})], err or f"本会话读不了 {WORKSPACE_REPO.split('github.com/')[-1]} 私仓（请在会话里 add_repo）"
 
 
 # 文意 L2/L3 要的重依赖和 SIKU-BERT 权重（pyproject 的 torch／llm extra）。缺了管线不报错、只会让 ctx_l2／ctx_llm 全部弃权
 # （abstain:no_encoder／no_api_key），待审单就偏多（2026-11-01 史記 02 册：835 条变 1181 条）。所以执行方领单前就查，缺了先补，补不上就不领单。
 from .._cv import CTX_ENCODER   # (模型名, 钉住的 revision)；R2 镜像见 packs.fetch_hf_model
-_ML_PKGS = ("torch", "transformers", "anthropic", "zstandard")   # zstandard：bench 解按步冻结包（cv #2379）
+_ML_PKGS = ("torch", "transformers", "anthropic", "zstandard", "onnxruntime")   # zstandard：bench 解按步冻结包（cv #2379）
+# onnxruntime：cv 3f glyph_ocr 外部单字 OCR（cv #2614，缺省关，全唐文 12-04 要开）。册配置开了却没装，cv 起跑预检拒跑、单白白失败；
+# 所以执行方领单前一并补装（模型文件 glyph_ocr_unicode 由 pipeline 起跑前按 cv 模型表自动从 R2 取，不用这里管）
 _ml_ok_at = 0.0
-_ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,enc:bb25260d」；没跑过／跳过为空
+_ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d」；没跑过／跳过为空
 _ml_fail: tuple[float, str] | None = None     # (时间, 原因)：失败后 10 分钟内不再重试，直接复用这条原因，免得每个轮询周期都重跑安装
 ML_INSTALL_TIMEOUT_S = 600
 ML_RETRY_S = 600
@@ -1884,7 +1930,7 @@ def _find_uv() -> str | None:
 
 
 def _ml_env_gate(say=print) -> str | None:
-    """领单前查管线 venv 里的 torch／transformers／anthropic 和 SIKU-BERT 权重；缺依赖就 uv pip install，权重就预拉进 HF 缓存。
+    """领单前查管线 venv 里的 torch／transformers／anthropic／zstandard／onnxruntime 和 SIKU-BERT 权重；缺依赖就 uv pip install，权重就预拉进 HF 缓存。
     返回缺什么（None 是都齐）；通过后 30 分钟内不再查。失败不挂住：每步都有超时（超时杀整个进程组），
     失败原因返回给调用方（写进 workers 的 note），10 分钟后再试。GUJI_JOBS_SKIP_ML_CHECK=1 可跳过（测试用）。"""
     global _ml_ok_at, _ml_fail, _ml_caps
@@ -1919,7 +1965,7 @@ def _ml_env_gate(say=print) -> str | None:
         say(f"管线环境缺 {' '.join(miss)}，补装中（最长 {ML_INSTALL_TIMEOUT_S} 秒）…")
         idx = ["--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"] if "torch" in miss else []
         spec = {"transformers": "transformers>=4.40", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0",
-                "zstandard": "zstandard>=0.22"}
+                "zstandard": "zstandard>=0.22", "onnxruntime": "onnxruntime>=1.17"}
         rc, out = _run_bounded([uv, "pip", "install", "-q", "--no-progress", "--python", py, *idx, *[spec[m] for m in miss]],
                                ML_INSTALL_TIMEOUT_S, {"UV_HTTP_TIMEOUT": "60"})
         if rc:
@@ -1943,11 +1989,40 @@ def _ml_env_gate(say=print) -> str | None:
     return None
 
 
+_font_ok_at = 0.0
+FONT_FETCH_TIMEOUT_S = 600
+FONT_RETRY_S = 600
+FONT_OK_S = 6 * 3600     # 字体档按 sha 取、已有的不重下，成功后 6 小时内不再查（换 cv 版本重启执行方也会重查）
+
+
+def _font_gate(say=print) -> None:
+    """领单前补字体：cv v0.10.37 起字体出 git（#2725），缺了要 `guji font fetch` 从 R2 取回 fonts/；缺字体时
+    glyph_candidate 等步骤整页失败（CV3 查 12-08：1425 页）。永远不挡领单（商业字体不上 R2，fetch 退出码 1 是常态），
+    失败只记一行日志、10 分钟后再试；成功后 6 小时内不再查。GUJI_JOBS_SKIP_ML_CHECK=1 跳过（测试用）。返回值恒为 None。"""
+    global _font_ok_at
+    if os.environ.get("GUJI_JOBS_SKIP_ML_CHECK") or time.time() - _font_ok_at < FONT_OK_S:
+        return None
+    guji = VENV / "bin" / "guji"
+    if not guji.exists():
+        return None
+    tok = os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_TOKEN_READ")
+    if not tok:
+        _font_ok_at = time.time() - FONT_OK_S + FONT_RETRY_S
+        return None
+    rc, out = _run_bounded([str(guji), "font", "fetch"], FONT_FETCH_TIMEOUT_S, {"GUJI_DATA_TOKEN": tok})
+    if rc:
+        say(f"补字体 `guji font fetch` 未全成（rc {rc}，{FONT_RETRY_S // 60} 分钟后重试，不挡领单）：{out[-160:]}")
+        _font_ok_at = time.time() - FONT_OK_S + FONT_RETRY_S
+    else:
+        _font_ok_at = time.time()
+    return None
+
+
 def _caps(vers: dict, installed: list, rev: str) -> str:
-    """能力串：torch／transformers 版本＋文意 L2 权重 revision 前 8 位。本轮刚补装的记「new」（版本下次自检再填）。"""
+    """能力串：torch／transformers／onnxruntime 版本＋文意 L2 权重 revision 前 8 位。本轮刚补装的记「new」（版本下次自检再填）。"""
     def one(m, tag):
         return tag + (vers.get(m) or ("new" if m in installed else "?"))
-    return f"ml:{one('torch', 'torch')},{one('transformers', 'tf')},enc:{rev[:8]}"
+    return f"ml:{one('torch', 'torch')},{one('transformers', 'tf')},{one('onnxruntime', 'ort')},enc:{rev[:8]}"
 
 
 def _last_book() -> str | None:

@@ -14,15 +14,29 @@ def _mod():
     return m
 
 
-def test_chapter_given_padded(tmp_path):
-    assert _mod().chapter_for("01", tmp_path, "7") == "007"
+def test_chapter_given_not_forced_to_3(tmp_path, monkeypatch):
+    m = _mod()
+    monkeypatch.setitem(__import__("sys").modules, "open_guji_cv.core.volume_id", None)   # 读不到册配置：原样
+    assert m.chapter_for("2", tmp_path, "2") == "2"
+    assert m.chapter_for("02", tmp_path, "007") == "007"
+
+
+def test_chapter_given_padded_to_config(tmp_path, monkeypatch):
+    import types
+    pytest.importorskip("open_guji_cv")
+    m = _mod()
+    from guji_manager import _cv
+    fake = types.SimpleNamespace(volume=2, chapter_width=1)
+    monkeypatch.setattr(_cv, "volume_of", lambda b: fake, raising=False)
+    assert m.chapter_for("2", tmp_path, "02") == "2"
 
 
 def test_chapter_from_book_digits(tmp_path, monkeypatch):
     m = _mod()
-    monkeypatch.setitem(__import__("sys").modules, "open_guji_cv.core.volume_id", None)   # cv 推不出时退到册号数字
-    assert m.chapter_for("01", tmp_path) == "001"
-    assert m.chapter_for("vol12", tmp_path) == "012"
+    monkeypatch.setitem(__import__("sys").modules, "open_guji_cv.core.volume_id", None)   # cv 推不出时退到册名
+    assert m.chapter_for("2", tmp_path) == "2"          # 纯数字册名按册名位数，不补三位
+    assert m.chapter_for("01", tmp_path) == "01"
+    assert m.chapter_for("vol12", tmp_path) == "012"    # 老 volNN 书照旧三位
     with pytest.raises(SystemExit):
         m.chapter_for("abc", tmp_path)
 

@@ -101,3 +101,62 @@ def test_build_events_model_writes_level_ai():
     assert evs[0].actor == "model" and evs[0].payload["level"] == "ai" and evs[0].payload["by"] == "m"
     evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m", human_by="sheldon")
     assert evs[0].actor == "user" and evs[0].payload["level"] == "human" and evs[0].payload["by"] == "sheldon"
+
+
+def test_nochar_plan_and_event():
+    """AI 判无字（12-06）：只写 ai_notes 已写且 nochar:true、格上没有人裁／AI 钉的格；事件是 confirm／nochar_ack／level=ai／basis=ai_nochar。"""
+    from types import SimpleNamespace as N
+    rows = [{"id": "028:5:7:6", "why": "墨污"}, {"id": "028:5:7:7", "why": ""}, {"id": "028:5:7:8", "why": ""},
+            {"id": "028:5:7:9", "why": ""}, {"id": "028:5:7:6", "why": "重复"}, {"id": "029:1:1:1", "why": ""}]
+    idx28 = {("cell", "028:5:7:6"): {"nochar": True, "s": "一句话"}, ("cell", "028:5:7:7"): {"s": "有字"},
+             ("cell", "028:5:7:9"): {"nochar": True}}
+    held = {"028:5:7:9": N(payload={"v": "confirm", "shape": "曰", "level": "human"}, actor="user", reviewer="x")}
+    ok, skipped = CR.plan_nochar(rows, held, {"028": idx28, "029": None})
+    assert [r["id"] for r in ok] == ["028:5:7:6"]
+    why = {r["id"]: w for r, w in skipped}
+    assert "不是 nochar" in why["028:5:7:7"] and "缺 ai_notes" in why["028:5:7:8"] and "已有" in why["028:5:7:9"]
+    assert "读不到" in why["029:1:1:1"]
+    evs = CR.build_nochar_events(ok, batch="b-nochar", model="claude-session")
+    p = evs[0].payload
+    assert evs[0].kind == "confirm" and p["v"] == "nochar_ack" and p["level"] == "ai" and p["basis"] == "ai_nochar" and p["channel"] == "llm"
+    assert "shape" not in p and evs[0].target.key == "028:5:7:6"
+
+
+def test_nochar_batch_name_must_say_nochar(tmp_path):
+    import pytest
+    f = tmp_path / "c.tsv"
+    f.write_text("028:5:7:6\t墨污\n", encoding="utf-8")
+    a = NS(workspace=None, cells=str(f), batch="llm-x", model="m", ruling_dir=None, dry_run=True, nochar=True)
+    with pytest.raises(SystemExit):
+        CR.cmd(a)
+
+
+def test_second_route_vision(tmp_path, capsys):
+    """第 5、6 列＝独立看图路：两路同字都 high 记 ab/conf_ab/ev 并放行；不同字不放；--require-second 无第二路不放（GM3 12-06）。"""
+    _pkg(tmp_path / "p")
+    cells = tmp_path / "c.tsv"
+    cells.write_text("001:1:1:2\t曰\thigh\t文意\t曰\thigh\n001:1:1:4\t犬\thigh\t文意\t大\thigh\n", encoding="utf-8")
+    evs, notes = CR.build_events(CR.read_cells(cells), {"001:1:1:2": ("甲", "丙犬", "曰"), "001:1:1:4": ("丙", "", "犬")},
+                                 batch="b", subclass="P", model="m")
+    p1, p2 = evs[0].payload, evs[1].payload
+    assert p1["ab"] == ["曰", "曰"] and p1["conf_ab"] == ["high", "high"] and p1["ev"] == ["vision"] and p1["admit_ok"]
+    assert p2["ab"] == ["犬", "大"] and not p2["admit_ok"] and "两路判字不一致" in p2["gate"]
+    assert not [n for n in notes if "只有一路" in n]
+
+
+def test_require_second(tmp_path):
+    f = tmp_path / "c.tsv"
+    f.write_text("001:1:1:2\t曰\n", encoding="utf-8")
+    win = {"001:1:1:2": ("甲", "丙犬", "曰")}
+    evs, notes = CR.build_events(CR.read_cells(f), win, batch="b", subclass="P", model="m")
+    assert evs[0].payload["admit_ok"] and any("只有一路" in n for n in notes)       # 缺省照旧写，只提示
+    evs, _ = CR.build_events(CR.read_cells(f), win, batch="b", subclass="P", model="m", require_second=True)
+    assert not evs[0].payload["admit_ok"] and "缺第二路" in evs[0].payload["gate"]
+
+
+def test_bad_vis_conf(tmp_path):
+    import pytest
+    f = tmp_path / "c.tsv"
+    f.write_text("001:1:1:2\t曰\thigh\t\t曰\tsure\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        CR.read_cells(f)

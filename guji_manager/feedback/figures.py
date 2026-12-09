@@ -60,7 +60,7 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None)
     if not out:
         return out
     from .._cv import EventLog, iter_events_readonly, replay_key
-    from .levels import counts_as_pin
+    from .levels import FIGURE_VS, counts_as_pin, unk_of
     try:
         evs = sorted(iter_events_readonly(log or EventLog()), key=replay_key)
     except FileNotFoundError:
@@ -69,9 +69,9 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None)
         if e.kind != "confirm" or e.target.key not in out or not counts_as_pin(e):
             continue
         p = e.payload or {}
-        if p.get("v") == "figure":
-            if p.get("unk"):
-                out[e.target.key] = UnkDesc(str(p["unk"]))
+        if p.get("v") in FIGURE_VS:
+            if unk_of(p):
+                out[e.target.key] = UnkDesc(unk_of(p))
             elif p.get("alt"):
                 out[e.target.key] = str(p["alt"])
             elif isinstance(out[e.target.key], UnkDesc):

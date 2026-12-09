@@ -1,5 +1,5 @@
 """中心库备份与恢复演练（GUJI-611）：导出 → 恢复到另一个库 → 逐表行数与哈希一致；改一行就对不上。
-要 ``GUJI_TEST_PG_DSN``，不给就跳过；经 Worker 存取那段用假的存储。"""
+库用本机 SQLite（`pg_fixtures`，建表同 D1）；经 Worker 存取那段用假的存储。"""
 
 from __future__ import annotations
 
@@ -11,10 +11,9 @@ import pytest
 #: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
 EVENT_STUBS = True
 
-from test_datastore_pg import DSN, _commit, conn, repo  # noqa: F401  (fixtures)
+from test_datastore_pg import _commit, conn, repo  # noqa: F401  (fixtures)
 from test_datastore_pull import _line, _workspace
 
-pytestmark = pytest.mark.skipif(not DSN, reason="没有 GUJI_TEST_PG_DSN（测试用 Postgres）")
 
 
 class _Store:

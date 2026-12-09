@@ -277,14 +277,15 @@ def test_steal_gate_samples_cells_and_skips_new(monkeypatch):
     assert "img_s" in info and "sim_s" in info
 
 
-def test_steal_gate_old_cv_is_loud(monkeypatch):
+def test_steal_gate_probe_missing_is_loud(monkeypatch):
+    import sys
+
     from guji_manager import _cv
 
     real = _cv.__getattr__
+    monkeypatch.setitem(sys.modules, "guji_manager.ops.backfill_probe", None)   # 探针载入不了 → import 报 ImportError
 
     def boom(name):
-        if name == "BackfillProbe":
-            raise ModuleNotFoundError("No module named 'open_guji_cv.clustering.backfill_probe'")
         if name == "binarize_page":
             return lambda img, edge_margin=0: img
         return real(name)
@@ -297,10 +298,12 @@ def test_steal_gate_old_cv_is_loud(monkeypatch):
     assert "抢首位核验未开" in LB.summary({"stat": {}, "picks": 1, "chars": 1, "steal_check": None})
 
 
-def test_backfill_probe_registered():
-    """闸靠 `from .._cv import BackfillProbe`：没登记会永远走「cv 太旧」那条路、闸从不生效（OCR WIP 里漏了）。"""
+def test_backfill_probe_is_local():
+    """探针 12-07 从 cv 搬进本包（`ops/backfill_probe`）：闸直接用它，老写法 `_cv.BackfillProbe` 也指向这份。"""
     from guji_manager import _cv
-    assert _cv._FALLBACK["BackfillProbe"] == ("clustering.backfill_probe", "BackfillProbe")
+    from guji_manager.ops.backfill_probe import BackfillProbe
+    assert _cv._LOCAL["BackfillProbe"] == ("ops.backfill_probe", "BackfillProbe")
+    assert _cv.BackfillProbe is BackfillProbe
 
 
 def test_steal_check_default_off():

@@ -3,19 +3,12 @@
 
 from __future__ import annotations
 
-import cv2
-import numpy as np
 
 from open_guji_cv.clustering.glyph_db import GlyphDB
 from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
 from guji_manager.feedback.glyph_audit import glyph_audit
 from open_guji_cv.feedback.lookup import human_chars
-
-
-def _png(k=0):
-    img = np.full((64, 64), 255, np.uint8)
-    cv2.rectangle(img, (10 + k, 10), (50, 50 - k), 0, 3)
-    return cv2.imencode(".png", img)[1].tobytes()
+from _helpers.img import rect_png as _png
 
 
 def _confirm(seq, key, shape, ts):

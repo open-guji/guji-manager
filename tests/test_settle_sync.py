@@ -94,3 +94,26 @@ def test_sync_workspace_apply_resolves_and_records_event(tmp_path):
     r = s2.items[a["id"]]
     assert r["state"] == "resolved" and r["event"] == "evt1" and r["by"] == S.BY and r["doc"]["review"] == "human"
     assert S.sync_workspace(conn, "ws", tmp_path, apply=True)["resolved"] == 0    # 幂等
+
+
+def test_key_is_cell_honours_book_aliases():
+    # 北行改册号 bxgb→1（11-28）：9 月人裁格键带旧册段
+    assert not S.key_is_cell("bxgb:16:16:3", "1", "16:16:3")
+    assert S.key_is_cell("bxgb:16:16:3", "1", "16:16:3", {"bxgb": "1"})
+    assert S.key_is_cell("vol01:2:1:1", "01", "2:1:1", {"vol01": "01"})
+    assert not S.key_is_cell("bxgb:16:16:3", "2", "16:16:3", {"bxgb": "1"})       # 旧名换成别册不算
+    items = [_it("a", 5, "16:16:3", vol="1")]
+    assert S.plan(items, [_ev("e", 5, "bxgb:16:16:3")]) == []
+    assert [o["item"]["id"] for o in S.plan(items, [_ev("e", 5, "bxgb:16:16:3")], aliases={"bxgb": "1"})] == ["a"]
+
+
+def test_sync_workspace_reads_aliases_from_books_yaml(tmp_path):
+    (tmp_path / "books").mkdir()
+    (tmp_path / "books" / "1.yaml").write_text("aliases: [bxgb]\n", encoding="utf-8")
+    (tmp_path / "feedback").mkdir()
+    assert S.alias_map_for(tmp_path) == {"bxgb": "1"}
+    s = P.ItemStore.open(tmp_path, "bk", "1")
+    s.add("16:16:3", {}, by="t", src="script:x", u=4504)
+    s.save()
+    conn = _Conn([("evt9", 4504, "2026-09-20T00:00:00Z", "confirm", "user", "H-y", "human", "bxgb:16:16:3", "cell", "confirm", None, None)])
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 1

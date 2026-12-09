@@ -11,8 +11,12 @@
 | 人裁、AI 裁定 | ``events`` stream=events／rulings 等，``target.key``／``payload.cell``／u | 同 ``jobs.auto_pages`` | 定字步 |
 | 文意裁定 ctx_ruling | 同上，``kind``／``target.step`` 认 | 事件所在页（别页等整册轮） | context_decide |
 | 册 yaml 带页号的键 | ``books.raw`` 新旧两版 diff（旧版由调用方给） | 键里的页号 | 该键所在步，顶层键 border_detect |
+| 字形库刻例增删改、撤库 | ``changes`` tbl=glyph_exemplars（pk 第二列是字）／glyph_evictions（字查表） | 本书**开着的待审条目**里候选（alt、cands、ai）含这个字的格所在页 | glyph_match（要 force） |
 
-册 yaml 其它键、参数、语料、字形库、cv 换版**不触发**（那是换配方，照旧人定整册轮），只记进 ``notes``。
+字形库那行（Book 12-06 派单第 4 条）：撤／加刻例、改标后，候选里有这个字的待审格要从 3a 起读现行库重判（全唐文 057–059
+也/巾 12 格例：从定字步起跑 glyph_match 沿用旧包，撤例不生效）。只捡待审格的页——放行了的格不因换库重跑（出过 v0.1 的册
+不整册重跑）；借库（别的工作区的刻例）不认。
+册 yaml 其它键、参数、语料、cv 换版**不触发**（那是换配方，照旧人定整册轮），只记进 ``notes``。
 人裁／AI 裁定类缺省**不进**出单（``DEFAULT_KINDS``）：v0.1 前的册已由 ``--pages auto`` 按页重放，v0.1 后照「改待审单」
 规矩不重跑；要开写 ``kinds=ALL_KINDS``。
 
@@ -32,6 +36,7 @@ STEP_PIN = "row_segment"
 STEP_DECIDE = "char_decide"            # 定字步；老 cv 叫 seed_admit，见 STEP_ALIASES
 STEP_CTX = "context_decide"
 STEP_LAYOUT = "border_detect"
+STEP_GLYPH = "glyph_match"
 STEP_ALIASES = {"seed_admit": "char_decide"}
 
 #: 管线步序（keben_body_v2，cv v0.10.x）；装了 cv 时以 load_pipeline 为准，这里只作读不到时的退路
@@ -45,10 +50,13 @@ KIND_PIN_STATE = "pin_state"
 KIND_RULING = "ruling"
 KIND_CTX = "ctx_ruling"
 KIND_YAML = "book_yaml_page_key"
-#: 要 force 的事件类：切分钉（重切）、钉状态（不进指纹）
-FORCE_KINDS = frozenset({"manual_cells", "pin_state"})
-ALL_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_RULING, KIND_CTX, KIND_YAML})
-DEFAULT_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_YAML})
+KIND_GLYPH = "glyph_lib"
+#: 要 force 的事件类：切分钉（重切）、钉状态（不进指纹）、字形库（库指纹算法各 cv 版不一，宁可强跑）
+FORCE_KINDS = frozenset({"manual_cells", "pin_state", "glyph_lib"})
+ALL_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_RULING, KIND_CTX, KIND_YAML, KIND_GLYPH})
+DEFAULT_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_YAML, KIND_GLYPH})
+#: 字形库改动看这两张表（glyph_instances／admissions 是每趟放行都会大量增的实例，不认）
+GLYPH_TABLES = ("glyph_exemplars", "glyph_evictions")
 
 #: 裁定类事件流（uid 是身份账、不是裁定）
 RULING_STREAMS = ("events", "rulings", "vision", "vis_glyph", "wenyi")
@@ -392,8 +400,69 @@ def scan(conn, ws: str, after: int, upto: int | None = None, *, books=None, excl
             if other:
                 sc.notes.append(f"{b}：册 yaml 改了 {'、'.join(other[:8])}{' …' if len(other) > 8 else ''}"
                                 f"（rev {r['rev']}，换配方类，不自动重算）")
+    if KIND_GLYPH in kinds:
+        hits += glyph_hits(conn, ws, after, upto, keep=keep)
     sc.hits = sorted(set(hits), key=lambda h: (h.book, h.page, h.rev, h.ref))
     return sc
+
+
+def glyph_changes(conn, ws: str, after: int, upto: int) -> dict[str, tuple[int, str]]:
+    """区间里本书字形库动过的字 → (最后一次的 rev, 引用)。刻例表 pk＝[ws, 字, 实例]；撤库表 pk＝[实例, 时刻]，字查表。"""
+    out: dict[str, tuple[int, str]] = {}
+    ph = ",".join(["%s"] * len(GLYPH_TABLES))
+    for r in _rows(conn, f"SELECT rev, tbl, op, pk FROM changes WHERE tbl IN ({ph}) AND ws = %s AND rev > %s "
+                         f"AND rev <= %s ORDER BY rev", (*GLYPH_TABLES, ws, after, upto)):
+        pk = _pk(r["pk"])
+        ch, inst = None, None
+        if r["tbl"] == "glyph_exemplars" and len(pk) >= 3:
+            ch, inst = str(pk[1]), str(pk[2])
+        elif r["tbl"] == "glyph_evictions" and pk:
+            inst = str(pk[0])
+            got = _rows(conn, "SELECT char FROM glyph_evictions WHERE ws = %s AND instance_id = %s", (ws, inst))
+            ch = str(got[0]["char"]) if got and got[0].get("char") else None
+        if ch:
+            out[ch] = (int(r["rev"]), f"{r['tbl']}:{r['op']}:{ch}:{inst}@{r['rev']}")
+    return out
+
+
+def item_chars(raw) -> set[str]:
+    """待审条目 doc 里出现过的候选字：alt[].c／p、cands.list[].c、ai.c。"""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return set()
+    doc = (raw or {}).get("doc") or {}
+    cs = set()
+    for a in doc.get("alt") or []:
+        if isinstance(a, dict):
+            cs.update(str(a[k]) for k in ("c", "p") if a.get(k))
+    for a in ((doc.get("cands") or {}).get("list") or []):
+        if isinstance(a, dict) and a.get("c"):
+            cs.add(str(a["c"]))
+    if isinstance(doc.get("ai"), dict) and doc["ai"].get("c"):
+        cs.add(str(doc["ai"]["c"]))
+    return cs
+
+
+def glyph_hits(conn, ws: str, after: int, upto: int, *, keep=lambda b: True) -> list[Hit]:
+    """字形库动过的字 → 本书开着的待审条目里候选含这些字的格所在页（从 glyph_match 起）。"""
+    chars = glyph_changes(conn, ws, after, upto)
+    if not chars:
+        return []
+    hits = []
+    for r in _rows(conn, "SELECT vol, cell, raw FROM pending_current WHERE ws = %s AND state = 'open'", (ws,)):
+        b = str(r.get("vol") or "")
+        pg = _page_of_key(r.get("cell"), b)
+        if not b or pg is None:
+            continue
+        hit = item_chars(r.get("raw")) & set(chars)
+        if not hit or not keep(b):
+            continue
+        ch = max(hit, key=lambda c: chars[c][0])      # 取最后动的那个字记 rev（合批静默按它算）
+        rev, ref = chars[ch]
+        hits.append(Hit(b, pg[1], STEP_GLYPH, KIND_GLYPH, f"{ref}→{b}:{r.get('cell')}", rev))
+    return hits
 
 
 # ---------------------------------------------------------------- 与 pins-stale 交叉核

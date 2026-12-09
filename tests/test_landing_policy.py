@@ -5,10 +5,14 @@ def _v(a, voter, choice="char", char="字"):
     return {"a": a, "voter": voter, "choice": choice, "char": char}
 
 
-def test_auto_lands_everything():
-    votes = [_v("1:1:1", "u1"), _v("1:1:2", "u2")]
+def test_auto_lands_member_and_ai_votes_but_holds_anon_only():
+    anon = "573b7b69a2b5ffa4"                       # 匿名 voter＝16 位十六进制
+    member = "00000000-0000-7000-8000-000000000001"  # 旧形成员 uid（UUID）
+    votes = [_v("1:1:1", member), _v("1:1:2", anon), _v("1:1:3", anon), _v("1:1:3", member),
+             _v("1:1:4", "SJ-lac-1129-AI")]
     ok, wait = LP.apply_policy(LP.get_policy("auto"), votes)
-    assert ok == votes and wait == []
+    assert {v["a"] for v in ok} == {"1:1:1", "1:1:3", "1:1:4"}
+    assert [w[0] for w in wait] == ["1:1:2"]
 
 
 def test_quorum_solo_tier_and_two_member_agreement(tmp_path, monkeypatch):

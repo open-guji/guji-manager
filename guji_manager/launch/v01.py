@@ -29,6 +29,9 @@ from pathlib import Path
 
 # 这些原因是切分／版面的毛病，算法能修（改册配置、格位表、换 cv），出 v0.1 前要再跑一轮
 ALGO = {"seg_defect", "seg_col_unaligned", "seg_page_unaligned", "col_width_out_of_band", "machine_changed"}
+# 单页零星残留（用户 12-08 同意）：同页算法再处理格 ≤ SOFT_MAX 且全是 seg_defect（空页墨点、残缺字）→ 转留人审，不判停；
+# 整页整列没对位（seg_col_unaligned／seg_page_unaligned 等）或同页多格仍判停
+SOFT_MAX = 3
 
 
 def lib_count_fn(ws: Path, text_id: str):
@@ -66,6 +69,14 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
         f.write("cell\tpending_reason\tcategory\towner\tdetail\tchar\tref\t去向\n")
         for x in rows:
             f.write("\t".join([x["cell"], x["reason"], x["category"], x["owner"], x["detail"], x["char"], x["ref"], x["fate"]]) + "\n")
+    pg = defaultdict(list)
+    for x in rows:
+        if x["fate"] == "算法再处理":
+            pg[x["cell"].split(":")[1]].append(x)
+    for xs in pg.values():
+        if len(xs) <= SOFT_MAX and all(x["reason"] == "seg_defect" for x in xs):
+            for x in xs:
+                x["fate"] = "留人审（单页零星切分残留）"
     algo = [x for x in rows if x["fate"] == "算法再处理"]
     by_page = defaultdict(list)
     for x in algo:
@@ -96,25 +107,28 @@ def handoff(out: Path, book: str, label: str, rows: list, man: dict) -> None:
 
 
 def chapter_for(book: str, ws: Path, given: str | None = None) -> str:
-    """册号 → book-text 章号（三位）。先认 --chapter，再按 cv 册配置（``core.volume_id.chapter_of``，与 guji land 同法），
-    再退到册号里的数字补三位（史記册号 01 → 001；SJ 11-19：原来直接用册号当章号，落成 01.char.json）。"""
+    """册号 → book-text 章号。位数按全书册数统一（用户 11-27 定，cv ``core.volume_id``）：不到 10 册一位（1、2），
+    10–99 册两位，别处不再写死三位（脉经第 2 册曾被补成 002）。取法同 guji land：``swap.chapter_of``（读册 yaml 的
+    ``volume_width``；没写 chapter_width 就等于册号位数；老书照旧生效）。
+    ``--chapter`` 显式给的数字：能读到册配置就补到配置的位数，读不到就原样用，不再强补三位。"""
     import re
+    os.environ.setdefault("GUJI_WORKSPACE", str(ws))
+    from guji_manager.swap import chapter_of
     if given:
         if not re.fullmatch(r"\d+", given):
             sys.exit(f"✗ --chapter 要是数字：{given}")
-        return f"{int(given):03d}"
+        try:
+            from guji_manager._cv import volume_of
+            v = volume_of(book)
+            if v.volume is not None:
+                return str(int(given)).zfill(v.chapter_width)
+        except Exception:  # noqa: BLE001  cv 太旧或册配置读不到：原样
+            pass
+        return given
     try:
-        os.environ.setdefault("GUJI_WORKSPACE", str(ws))
-        from .._cv import chapter_of
-        ch = chapter_of(book)
-        if ch:
-            return f"{int(ch):03d}" if str(ch).isdigit() else str(ch)
-    except Exception:  # noqa: BLE001  cv 太旧或册配置读不到，退到册号数字
-        pass
-    m = re.fullmatch(r"\D*(\d+)", book)
-    if not m:
-        sys.exit(f"✗ {book} 推不出章号：给 --chapter NNN")
-    return f"{int(m[1]):03d}"
+        return chapter_of(book)
+    except SystemExit:
+        sys.exit(f"✗ {book} 推不出章号：给 --chapter N")
 
 
 def bt_dir(bt: Path, text_id: str) -> Path:
@@ -139,9 +153,41 @@ def _cn_num(s: str) -> int | None:
     return tot + cur or None
 
 
-def parse_juan(spec: str | None, title: str) -> list[int] | None:
+def text_layout_of(ws: Path) -> dict | None:
+    """书仓 workspace.yaml 的目录模式 text_layout（guji-format spec/07 §3.3a）；没写返回 None（按 vol-juan）。"""
+    import yaml
+    t = (yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}).get("text_layout")
+    if t is None:
+        return None
+    if not isinstance(t, dict) or t.get("mode") not in ("vol-juan", "vol-collection-juan", "hui", "juan", "pian"):
+        sys.exit(f"✗ {ws}/workspace.yaml 的 text_layout 不合规格（spec/07 §3.3a）：{t!r}")
+    return t
+
+
+def parse_collection_juan(spec: str | None) -> list[dict]:
+    """套书（vol-collection-juan）册条目的 juan：--juan「shang:12-16,qin:1」→ [{collection, juan:[首,末]}]，按册内次序。
+    卷号只在 collection 内唯一，不能从章题猜，必须给 --juan。"""
+    if not spec:
+        sys.exit("✗ 套书（text_layout.mode=vol-collection-juan）要给 --juan「<collection>:<首>-<末>,…」，卷号不能从章题猜")
+    out = []
+    for part in spec.split(","):
+        code, sep, rng = part.strip().partition(":")
+        if not sep or not re.fullmatch(r"[a-z][a-z0-9-]*", code):
+            sys.exit(f"✗ --juan 段「{part}」要写成 <collection>:<首>-<末>（collection 用小写 code）")
+        a, _, b = rng.partition("-")
+        lo, hi = int(a), int(b or a)
+        if not (1 <= lo <= hi):
+            sys.exit(f"✗ 卷号 {code}:{lo}-{hi} 不合法")
+        out.append({"collection": code, "juan": [lo, hi]})
+    return out
+
+
+def parse_juan(spec: str | None, title: str, mode: str | None = None) -> list | None:
     """册含的原书卷号 [起, 止]：优先 --juan「3-6」；没给就从章题「卷三至卷六」「总目三、卷一至卷二」里取；取不到（序、总目）返回 None 不写。
-    index.json 的章条目 ``juan`` 是对校（book-text-util）按册取对照本卷的固定字段，不再让它解析章题。"""
+    index.json 的章条目 ``juan`` 是对校（book-text-util）按册取对照本卷的固定字段，不再让它解析章题。
+    套书（mode=vol-collection-juan）走 parse_collection_juan。"""
+    if mode == "vol-collection-juan":
+        return parse_collection_juan(spec)
     if spec:
         a, _, b = spec.partition("-")
         lo, hi = int(a), int(b or a)
@@ -157,7 +203,8 @@ def parse_juan(spec: str | None, title: str) -> list[int] | None:
     return [lo, hi]
 
 
-def bt_add_chapter(bt: Path, text_id: str, chapter: str, export: Path, title: str, note: str, juan: list[int] | None = None) -> None:
+def bt_add_chapter(bt: Path, text_id: str, chapter: str, export: Path, title: str, note: str, juan: list | None = None,
+                   text_layout: dict | None = None) -> None:
     """book-text 条目加一章（已有同章则换文本、版本不动由调用方定）：拷文件（有 NNN.gaps.json 一并拷、写 gaps_file）、改 index／manifest 章数；版本记录打印出来，调用方写进提交信息（book-text 不再有 CHANGES.md）。"""
     d = bt_dir(bt, text_id)
     dd = d / "default"
@@ -184,6 +231,8 @@ def bt_add_chapter(bt: Path, text_id: str, chapter: str, export: Path, title: st
         ent["gaps_file"] = gaps.name                 # 网站／阅读包按它读缺页（Web 11-23 要），与 cord_file 同级
     if juan:
         ent["juan"] = juan
+    if text_layout:
+        idx["text_layout"] = text_layout             # 目录模式镜像（真源 book-index Book 条目；书仓 workspace.yaml 同写）
     chs = [c for c in idx["chapters"] if c.get("file") != chapter] + [ent]
     idx["chapters"] = sorted(chs, key=lambda c: int(c["n"]))
     idx["total_chapters"] = len(idx["chapters"])
@@ -216,7 +265,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--label", required=True, help="main 包标签（guji products pack list <册>）")
     ap.add_argument("--book-text")
     ap.add_argument("--title", help="章题，如「卷三至卷六」")
-    ap.add_argument("--juan", help="本册含的原书卷号「3-6」，写进章条目 juan（对校按它取对照本的卷）；不给就从 --title 取")
+    ap.add_argument("--juan", help="本册含的原书卷号「3-6」，写进章条目 juan（对校按它取对照本的卷）；不给就从 --title 取。"
+                    "套书（workspace.yaml text_layout.mode=vol-collection-juan）必给「shang:12-16,qin:1」")
     ap.add_argument("--gate-only", action="store_true", help="只判停、出收口清单")
     ap.add_argument("--force", action="store_true", help="有算法再处理也往下走（只在人定放行时用）")
     ap.add_argument("--promote", metavar="WHY", help="顺手把包标 main（写令牌），WHY 是 dev cv 包进 main 的理由")
@@ -256,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not (a.book_text and a.title):
         sys.exit("✗ 往下走要 --book-text 和 --title")
+    layout = text_layout_of(ws)                        # 先验目录模式与 --juan，别等导出完才报
+    juan = parse_juan(a.juan, a.title, (layout or {}).get("mode"))
     step9(py, book, ws, env)
     import re
     m = re.match(r"cv(.+?)(?:pg([0-9a-f]+))?-c", a.label)          # 包标签：cv<版本>[pg<commit>]-c<语料>-g-…
@@ -292,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
         return rc or 1
     note = (f"粗校 v0.1：产物包 {a.label}（cv {man.get('cv_version') or '?'}），待审 {s['n']} 格（收口全留人审），"
             f"proofing: true")
-    bt_add_chapter(bt, text_id, chapter, export, a.title, note, parse_juan(a.juan, a.title))
+    bt_add_chapter(bt, text_id, chapter, export, a.title, note, juan, layout)
     subprocess.run([py, "scripts/local_check.py", "--dev"], cwd=bt)
     vdir = bt_dir(bt, text_id) / "default"
     print("\n接下来（推东西，人或总览线做）：")

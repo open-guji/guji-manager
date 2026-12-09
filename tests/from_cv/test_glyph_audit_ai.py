@@ -14,15 +14,7 @@ from open_guji_cv.feedback.lookup import human_chars
 
 from guji_manager.feedback.glyph_audit import glyph_audit
 from guji_manager.ops import glyph_audit_ai as GA
-
-import cv2
-import numpy as np
-
-
-def _png(k=0):
-    img = np.full((64, 64), 255, np.uint8)
-    cv2.rectangle(img, (10 + k, 10), (50, 50 - k), 0, 3)
-    return cv2.imencode(".png", img)[1].tobytes()
+from _helpers.img import rect_png as _png
 
 
 def _confirm(seq, key, shape, ts):
@@ -256,3 +248,21 @@ def test_last_human_ignores_ai_pins_and_volume_renames(tmp_path, monkeypatch):
     assert rep["refused"] and "'由'" in rep["refused"][0]["why"], rep
     from guji_manager.feedback.glyph_audit import _latest_human_shapes
     assert _latest_human_shapes(["v2:vol01:56:8:-1"]) == {"vol01:56:8:-1": "由"}
+
+
+def test_last_human_skips_voided(tmp_path, monkeypatch):
+    """12-05 QTW 059:153:4:20：作废行（u_void）记着的人裁、原事件没删的，不算「最后人裁」；u_unvoid 撤销作废后又算。"""
+    db_path, log = _setup(tmp_path, monkeypatch, [("v2:bk:1:1:1", "巾", "human", 0)],
+                          [("bk:1:1:1", "也", "2026-10-01T00:00:00Z"), ("bk:1:1:1", "巾", "2026-12-02T00:00:00Z")])
+    from guji_manager.feedback.glyph_audit import _latest_human_shapes
+    assert _latest_human_shapes(["v2:bk:1:1:1"]) == {"bk:1:1:1": "巾"}
+    last = [e for e in EventLog(tmp_path / "feedback").read("b") if e.payload.get("shape") == "巾"][0]
+    vd = tmp_path / "feedback" / "lists" / "u_void"
+    vd.mkdir(parents=True)
+    (vd / "bk.jsonl").write_text(json.dumps({"kind": "u_void", "stream": "events", "id": last.id}) + "\n", encoding="utf-8")
+    assert _latest_human_shapes(["v2:bk:1:1:1"]) == {"bk:1:1:1": "也"}
+    keep = _specs(tmp_path, [{"v": "evict", "instance_id": "v2:bk:1:1:1", "keep_text": True}])
+    assert "'也'" in GA.run(keep, decided_by=AI, basis="b", log=lambda *_: None)["refused"][0]["why"]
+    with open(vd / "bk.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"kind": "u_unvoid", "stream": "events", "id": last.id}) + "\n")
+    assert not GA.run(keep, decided_by=AI, basis="b", log=lambda *_: None)["refused"]

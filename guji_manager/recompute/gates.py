@@ -107,7 +107,8 @@ def _manifest_keys(path: Path) -> list[str]:
 
 
 def _step_dirs(vol_dir: Path) -> dict[str, Path]:
-    return {d.name: d for d in sorted(vol_dir.iterdir()) if d.is_dir()} if vol_dir.is_dir() else {}
+    # `_` 开头是留档不是步（cv #2669 `_seed_admit_pre_merge/`）：只一边有不算「不纯」
+    return {d.name: d for d in sorted(vol_dir.iterdir()) if d.is_dir() and not d.name.startswith("_")} if vol_dir.is_dir() else {}
 
 
 # ── 1 纯净 ──

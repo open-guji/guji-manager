@@ -16,10 +16,12 @@
              有则并列再出繁体「改成」按钮；字头项的 trad：{简:繁或[繁…]} 覆盖表，手填字落在表里就出「繁」按钮一点即改）
   gold_sample：{id, pre, left, right, cands:{字:[来源…]}, img?, kind?(pending_reason，页内可筛选), fact?, pilot?,
                ref_char?(整理本字，上下文里标【】), strip?[图…](横向邻格条), strip_at?(目标格下标，红框)}
+  punct_judge：{id, vol, cell, dim, sub, ours, wiki, ctx_ours, ctx_wiki, basis?}（punct_judge.read_items 从 ZM 待判清单 tsv 出）
   closeout：{id, label, n, rate?, examples?[格号 或 {id, img, note?}…], pre?(放行|留人审|算法再处理)}；img 按 cell_shrink 字框裁
   glyph_quality：{id, book?, char?, end?, ctx?, ref?, crops:[{key, sha, img}]}，或 dataset 金标信封（expected.crops.{off,on}，
              图路径相对 root）；--exclude 里的格号撤整格、sha 撤单块（见 glyph_quality.py）
   col_check：{id(列号), vol, page, col, img(列图 PNG，调用者裁好缩好), cells:[{key, kind?, box:[x0,y0,x1,y1](图像素)}], note?}
+  frame_shape：{id(格号 册:页:列:格), vol?, img(字块图 PNG，含框), after?(去框后字块图), note?, src?}（2e 框形态评测集，见 registry）
   cut_check：{id(格号), vol, page, col, img(格图 PNG，上下各带半个邻格), top:y|null, bottom:y|null, kind?, note?}（见 cut_check.py）
              一页书一屏、列从右到左（见 col_check.py）
 图一律内嵌（缩略图由调用者准备好；这里只做 base64，不依赖 cv2/PIL）。
@@ -392,6 +394,11 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         data = {"book": book, "per_page": pp, "items": its, "hint": hint,
                 "options": [[o, n] for o, n in zip(pt.options, ("要切", "不切", "看不出"))]}
         stat = {"items": len(its), "pages": -(-len(its) // pp)}
+    elif page_type == "frame_shape":
+        pp = per_page or 10
+        its = [dict(r, img=embed(r["img"]), **({"after": embed(r["after"])} if r.get("after") else {})) for r in items]
+        data = {"book": book, "per_page": pp, "items": its, "hint": hint, "img_h": box}
+        stat = {"items": len(its), "pages": -(-len(its) // pp), "with_after": sum(1 for r in its if r.get("after"))}
     elif page_type == "col_check":
         its = [dict(r, img=embed(r["img"])) for r in cc_mod.normalize(items, root)]
         data = {"book": book, "items": its, "hint": hint}
@@ -410,6 +417,11 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
                for r in items]
         data = {"book": book, "per_page": pp, "items": its, "hint": hint, "mode": mode}
         stat = {"items": len(its), "pages": -(-len(its) // pp)}
+    elif page_type == "punct_judge":
+        pp = per_page or 10
+        subs = sorted({r.get("sub") for r in items if r.get("sub")})
+        data = {"book": book, "per_page": pp, "items": items, "hint": hint, "subs": subs}
+        stat = {"items": len(items), "pages": -(-len(items) // pp)}
     elif page_type == "closeout":
         pp = per_page or 12
         # examples 的元素可以是格号字串，也可以是 {id, img(路径或 data URI), note?}（img 按 cell_shrink 字框裁）

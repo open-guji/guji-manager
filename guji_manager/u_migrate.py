@@ -1,4 +1,4 @@
-"""存量迁移提案：给一册已有的裁定、人裁、待审条目配上字格永久编号 u（T2，设计 doc/4-反馈迭代/设计-字格u改挂.md §二.7）。
+"""存量迁移提案：给一册已有的裁定、人裁、待审条目配上字格永久编号 u（T2，设计稿已删、见 git 历史；现行见 doc/参考/字格身份账.md）。
 
 **只出提案和清单，不写库**。真写（追加事件、推库）放在试点那一步，问过 Sheldon 再做。
 
@@ -24,6 +24,8 @@
 过不了的（旧提示词版本，seed_admit 本来就不认）不抄、记下；待审条目追加一版补 `u`（op=u）。原事件不动。
 """
 from __future__ import annotations
+
+import re
 
 import json
 from collections import Counter
@@ -215,13 +217,163 @@ def plan(led: Ledger, *, rulings: list[dict] = (), humans: list[dict] = (), item
 SUFFIX = "~u"
 
 
-def _copy(e, *, payload: dict | None = None, anchor_u: int | None = None):
+def vol_aliases(book: str) -> tuple[str, ...]:
+    """账名（册）在事件格号里出现过的别名：``1``／``01``／``001``／``vol01``／``v1`` 是同一册（GM4 12-05 盘点：
+    朱楓林集、脉经事件写 ``01:``、账叫 ``1``；殿本事件写 ``vol01:``、账叫 ``01``）。账名本身排第一。非数字册名只认原名。
+
+    只给网站票的册号（``land_web``，网站册号是 3 位数字）用；事件格号的册段一律走 ``prefix_books``（按册 yaml）。"""
+    m = re.fullmatch(r"(?:vol|v)?0*(\d+)", str(book))
+    if not m:
+        return (str(book),)
+    n = m.group(1)
+    return tuple(dict.fromkeys([str(book), n, n.zfill(2), n.zfill(3), "vol" + n.zfill(2), "vol" + n.zfill(3), "v" + n]))
+
+
+def books_table(fb: Path) -> list[tuple[str, list[str]]]:
+    """数据目录 ``books/*.yaml`` 的 [(现名, yaml aliases)]——册名认法的真源（与 cv 读事件换名 ``core.volume_alias``、
+    交单核册名 ``jobs.book_check`` 同一张表）。``fb`` 是 ``feedback/`` 目录；找不到 ``books/`` 给空表。"""
+    from ._cv import alias_map, sibling_books_dir
+    d = sibling_books_dir(Path(fb))
+    if d is None or not Path(d).is_dir():
+        return []
+    amap = alias_map(d)
+    return [(p.stem, sorted(a for a, n in amap.items() if n == p.stem)) for p in sorted(Path(d).glob("*.yaml"))]
+
+
+def prefix_books(prefixes, table: list[tuple[str, list[str]]]) -> dict[str, str]:
+    """事件格号里出现过的册段 → 现册名（GM2 12-05 审 #1878）。口径＝``jobs.book_check.resolve_name``：
+    ⓪ 写在某册 yaml 的 ``aliases`` 里 → 那一册（与 cv 读事件换名一致：旧名册 yaml 还在也换）；
+    ① 本身就是某册 yaml 的名字 → 就是它（**同数值的另一册也在、又没写 aliases 时不并**：脉经 ``books/02.yaml`` 与 ``books/2.yaml`` 并存，
+    02 的 11-18 人裁是旧跑次的格号，cv 也不把它读进 2）；② 写在某册 yaml 的 ``aliases`` 里 → 那一册（殿本 vol01→01、
+    朱楓林集／脉经 01→1、北行 bxgb→1）；③ 纯数字、与恰好一册按数值相等 → 那一册；④ 都不是原样。没有 books 表原样。"""
+    from .jobs.book_check import resolve_name
+    alias = {a: n for n, al in table for a in (al or [])}
+    out = {}
+    for v in prefixes:
+        v = str(v)
+        # 写进某册 aliases 的旧名先认（同 cv 读事件换名：旧名册的 yaml 还留着也换，12-05 MJ 问脉经 02.yaml）
+        name = alias.get(v) or (resolve_name(v, table)[0] if table else None)
+        out[v] = name or v
+    return out
+
+
+def vol_conflicts(table: list[tuple[str, list[str]]], prefixes) -> dict[str, list]:
+    """册名并存／悬空检查（GM2 12-06，只报）：
+    ``coexist``：两个册 yaml 数值相同（02 与 2）而互不写 aliases——cv 不会把其中一个的事件读进另一个，
+    迁人裁、认册前要人定是不是同一册；``orphan``：事件格号册段在 books 表里既不是册名也不是任何 aliases
+    （册 yaml 没了、或册名写错）。没有 books 表（空）不查。"""
+    if not table:
+        return {"coexist": [], "orphan": []}
+    names = {n for n, _ in table}
+    alias = {a for _, al in table for a in (al or [])}
+    from ._cv import same_number            # 数值相等的判法只在 cv（core.volume_alias，v0.10.35）
+    groups: list[list[str]] = []
+    for n in sorted(n for n in names if n.isdigit()):
+        for g in groups:
+            if same_number(g[0], n):
+                g.append(n)
+                break
+        else:
+            groups.append([n])
+    by_num = {i: g for i, g in enumerate(groups)}
+    amap = {n: set(al or []) for n, al in table}
+    coexist = [g for g in by_num.values() if len(g) > 1
+               and not any(b in amap[a] or a in amap[b] for a in g for b in g if a != b)]
+    orphan = sorted(str(v) for v in prefixes if str(v) not in names and str(v) not in alias)
+    return {"coexist": coexist, "orphan": orphan}
+
+
+def vol_check(table: list[tuple[str, list[str]]], prefix_counts: dict[str, int], ledger_names=()) -> dict[str, list]:
+    """册名一致性总检（``guji uid check-vol``，GM2 12-06）：在 ``vol_conflicts``（并存／悬空）之上再查两件事——
+
+    ``diff``：同一个事件册段，manager 认作的册（``prefix_books``，含「纯数字按数值等于唯一一册」）和 cv 读事件换名
+    （``core.volume_alias``，只认册 yaml 的 aliases）认作的册不一样——典型是只有 ``2.yaml`` 又没写 aliases 时 manager 把 ``02:`` 并进 2、
+    cv 不并（#1920 之前的事故）；``ledger_no_yaml``：有身份账而没有同名册 yaml（账名对不上册表）。
+    返回各项的清单（元素是可直接打印的字符串）；没有 books 表（空）时只查账名以外的项＝全空。"""
+    out = vol_conflicts(table, set(prefix_counts))
+    out["coexist"] = [" ≡ ".join(g) for g in out["coexist"]]
+    out["orphan"] = [f"{v}（{prefix_counts.get(v, 0)} 条事件）" for v in out["orphan"]]
+    alias = {a: n for n, al in table for a in (al or [])}
+    mine = prefix_books(prefix_counts, table)
+    out["diff"] = [f"{v}：manager 认作 {mine[v]}，cv 读作 {alias.get(v, v)}（{prefix_counts[v]} 条事件）"
+                   for v in sorted(prefix_counts) if table and mine[v] != alias.get(v, v)]
+    names = {n for n, _ in table}
+    out["ledger_no_yaml"] = [b for b in ledger_names if table and b not in names]
+    return out
+
+
+def alias_pre(book: str, pmap: dict[str, str] | None = None) -> tuple[str, ...]:
+    """``str.startswith`` 用的前缀组：账名本身，加 ``pmap`` 里归到它的别名（各带冒号）。"""
+    names = [str(book)] + sorted(v for v, b in (pmap or {}).items() if b == str(book) and v != str(book))
+    return tuple(f"{x}:" for x in names)
+
+
+def canon_key(key, pmap: dict[str, str] | None) -> str:
+    """格号的册段按 ``pmap`` 换成现册名；不在表里的原样。"""
+    v, sep, rest = str(key).partition(":")
+    b = (pmap or {}).get(v, v)
+    return f"{b}:{rest}" if sep and b != v else str(key)
+
+
+def ledger_books(fb: Path) -> list[str]:
+    """数据目录 ``feedback/uid/`` 下有账的册名。"""
+    d = Path(fb) / "uid"
+    return sorted(p.stem for p in d.glob("*.jsonl")) if d.is_dir() else []
+
+
+def book_of_prefix(v: str, books: list[str]) -> str:
+    """事件格号的册段 → 有账的册名（同名优先；没有同名账才按别名认；都认不上原样返回）。"""
+    if v in books:
+        return v
+    hit = [b for b in books if v in vol_aliases(b)]
+    return hit[0] if len(hit) == 1 else v
+
+
+def old_name_gate(led: Ledger, res: dict, hum_ev: dict, old_names, same=None) -> int:
+    """``migrate-plan --old-name``：老册名下的人裁（切分是老跑次的，没锚框）只认「账上这格某一版的字＝人裁字」的；
+    别的（「各版同格」但账上无字、各版字都不同）移进清单、不配 u，留在老册名下（脉经 02→2，12-05 MJ/GM2）。返回移走几条。"""
+    same = same or (lambda a, b: a == b)
+    olds = tuple(f"{x}:" for x in old_names)
+    if not olds:
+        return 0
+    chars: dict = {}
+    for d in led.lines:
+        for c, ch in (d.get("chars") or {}).items():
+            chars.setdefault(c, set()).add(ch)
+    keep, n = [], 0
+    for x in res["human"]:
+        e = hum_ev.get(x["id"])
+        if e is None or not str(e.target.key).startswith(olds):
+            keep.append(x)
+            continue
+        p = e.payload or {}
+        mine = [c for c in (p.get("shape"), p.get("reading")) if c]
+        have = chars.get(x["cell"]) or set()
+        if mine and any(same(m, h) for m in mine for h in have):
+            keep.append(x)
+            continue
+        n += 1
+        why = "账上各版都没字" if not have else f"人裁「{'／'.join(mine) or '无字'}」，账上各版是「{'／'.join(sorted(have))}」"
+        res["清单"].append({"类别": "人裁", "键": x["cell"], "理由": f"老册名格号（{e.target.key}）对不上字，不配：{why}"})
+    res["human"] = keep
+    if n:
+        c = res["守恒"]["human"]
+        c["迁出"] -= n
+        c["没迁"] += n
+        res["人裁迁出方式"] = dict(Counter(x["how"] for x in keep))
+    return n
+
+
+def _copy(e, *, payload: dict | None = None, anchor_u: int | None = None, key: str | None = None):
     from ._cv import Event
     d = e.model_dump(mode="json")
     d["id"] = e.id + SUFFIX
     d["batch"] = e.batch + SUFFIX
     if payload is not None:
         d["payload"] = payload
+    if key is not None and key != d["target"].get("key"):   # 册名别名（01→1）：抄件格号、册段改用账名
+        d["target"]["key"] = key
+        d["target"]["book"] = key.split(":", 1)[0]
     if anchor_u is not None:
         d["target"]["anchor"] = {**(d["target"].get("anchor") or {}), "u": int(anchor_u)}
     return Event.model_validate(d)
@@ -307,7 +459,9 @@ def u_anchor_fill(book: str, copies, led, store) -> tuple[list[dict], list[dict]
         if page not in memo:
             sha = page_cells_sha(book, page, store)
             line = led.by_sha(page, sha) if sha else None
-            if line is None:
+            if not sha:       # 没产物戳＝本机没这页的包，不是账缺行：别误导去跑 uid sync（反馈清单 A 段附加，GM4 12-05）
+                memo[page] = (None, f"本机没有本页产物包（先 guji products pack fetch {book} --to <根>，或设 GUJI_PRODUCTS_DIR）")
+            elif line is None:
                 memo[page] = (None, "账里没有本页现行切分（先 guji uid sync）")
             else:
                 vs = _cells_versions(book, page, store)
@@ -346,12 +500,13 @@ def apply(res: dict, *, ruling_events: dict, human_events: dict, ruling_log, eve
     if ok:
         ruling_log.append(ok)
         files |= {str(ruling_log.batch_path(b)) for b in {e.batch for e in ok}}
-    hs = [_copy(human_events[x["id"]], anchor_u=x["u"]) for x in res["human"]]
+    hs = [_copy(human_events[x["id"]], anchor_u=x["u"], key=x["cell"]) for x in res["human"]]
     if hs:
         event_log.append(hs)
         files |= {str(event_log.batch_path(b)) for b in {e.batch for e in hs}}
-        files |= copy_anchor_patches(event_log, [(e.id[:-len(SUFFIX)], e.id, e.target.book or e.target.key.split(":")[0])
-                                            for e in hs])
+        # 补锚档按原件的册名找（别名册的档在 anchors/<原册名>.jsonl）
+        files |= copy_anchor_patches(event_log, [(e.id[:-len(SUFFIX)], e.id, (lambda o: o.target.book or o.target.key.split(":")[0])(
+                                            human_events[e.id[:-len(SUFFIX)]])) for e in hs])
     n_items = 0
     by_file: dict[str, list[dict]] = {}
     for x in res["items"]:
@@ -579,11 +734,12 @@ def is_human_cell(e, human_vs, counts_as_human) -> bool:
             and str(p.get("source") or "") not in NOT_HUMAN_SOURCES)
 
 
-def latest_by_key(evs, pre: str) -> dict:
-    """每格最新一条（按 ts、批次、序号；`~u` 抄件 ts 同原件、批次名在后，所以排在原件之后）。"""
+def latest_by_key(evs, pre, canon=None) -> dict:
+    """每格最新一条（按 ts、批次、序号；`~u` 抄件 ts 同原件、批次名在后，所以排在原件之后）。
+    ``pre`` 可以是前缀组（册名别名）；给了 ``canon`` 就按它换算后的格号归并（``01:3:2:1`` 与 ``1:3:2:1`` 算同一格）。"""
     out: dict = {}
     for e in sorted((e for e in evs if str(e.target.key).startswith(pre)), key=lambda e: (e.ts, e.batch, e.seq)):
-        out[e.target.key] = e
+        out[canon(e.target.key) if canon else e.target.key] = e
     return out
 
 
@@ -833,3 +989,32 @@ def tidy_recheck(st, chars: dict[str, str] | None = None, by: str = "u-migrate")
             st.put(keep, op="edit", by=by, why="u 迁移收口：同格合并、补候选字", doc={**doc, "alt": alt},
                    **({"u": u} if u is not None and keep.get("u") is None else {}))
     return {"并掉": merged, "补候选": filled}
+
+
+# ── 判无字清单（2b 补空位钉候选；GM2 12-06，GM3 转 sheldon：AI 判无字直接写库 level=ai） ────────────────────
+
+def nochar_cells(events, human_vs, canon=None) -> tuple[list[dict], int]:
+    """格最新的「判无字」落定事件（confirm v=nochar_ack、算钉）→ 清单行；返回 (行, 因已有人裁字而跳过的格数)。
+    来源分开标：``payload.basis == "ai_nochar"`` → ``ai_nochar``（AI 判无字直接写库，level=ai）；level=human → ``human_ack``
+    （人点「确认 AI 判无字」）；其余算 ``ai_other``。**level=ai 不压人裁**：同格有更晚（或同时）的 level=human、给了字的人裁就不列。
+    AI 判错的无字格会被钉成空位（钉会改切分，051:39:7 列尾空白格曾被配成「𭽖」），所以来源列留给抽查。"""
+    from .feedback.levels import event_level
+    pins = [e for e in events if (e.payload or {}).get("v") in human_vs and event_level(e) is not None]
+    by_cell: dict[str, list] = {}
+    for e in sorted(pins, key=lambda e: (e.ts, e.batch, e.seq)):
+        k = canon(e.target.key) if canon else str(e.target.key)
+        by_cell.setdefault(k, []).append(e)
+    rows, skipped = [], 0
+    for k, evs in sorted(by_cell.items()):
+        last = evs[-1]
+        humans = [e for e in evs if event_level(e) == "human"]
+        if humans and (humans[-1].payload or {}).get("v") != "nochar_ack" and (humans[-1].payload or {}).get("shape"):
+            skipped += 1 if (last.payload or {}).get("v") == "nochar_ack" else 0
+            continue
+        if (last.payload or {}).get("v") != "nochar_ack":
+            continue
+        pl = last.payload or {}
+        src = "ai_nochar" if pl.get("basis") == "ai_nochar" else ("human_ack" if event_level(last) == "human" else "ai_other")
+        rows.append({"cell": k, "source": src, "event": last.id, "ts": str(last.ts), "by": str(pl.get("by") or ""),
+                     "note": str(pl.get("note") or "")})
+    return rows, skipped

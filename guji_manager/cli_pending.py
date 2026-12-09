@@ -2,7 +2,7 @@
 
     guji pending ls vol04 -w <工作区> [--state open|withdrawn|resolved|closed|all] [--json]
     guji pending show vol04 <条目 id 或格号> -w <工作区>          # 当前版本与全部改动记录
-    guji pending withdraw vol04 <条目或格号…> --why "…" -w <工作区>   # 撤下（机器下一轮不会自己放回）
+    guji pending withdraw vol04 <条目、格号或 u<号>…> --why "…" [--dry-run] -w <工作区>   # 撤下（机器下一轮不会自己放回）；重切后格号变了用 u<号> 找
     guji pending restore  vol04 <条目或格号…> --why "…" -w <工作区>   # 放回
     guji pending note vol04 <条目或格号> "说明" -w <工作区>           # 改卡片头说明；空串删掉
     guji pending set  vol04 <条目或格号> --field ctx='{"c":"曰"}' -w <工作区>   # 改卡片字段（JSON 值；null 删）
@@ -12,6 +12,7 @@
                                                                   # 机器一轮：按新单逐格比，只动有变化的条目
     guji pending cands vol04 --cards <vol04.cards.cands.json> -w <工作区>   # 把 `guji audit cands` 的候选列表 cands/1 并进开着的条目（只追加新 ver）
     guji pending notes vol04 -w <工作区> [--dry-run]              # 按（册，u）把中心库 ai_notes 的 AI 摘要重挂到开着的条目（notes 后写、没再 land 的册）
+    guji pending remap vol04 [--apply] -w <工作区>                # 重切后老条目→新格：按身份账 u 反查，默认只列；--apply 撤老开新（不动人裁、不绕 u 闸）
     guji pending audit vol04 -w <工作区> [--sheet <候选单.json>] [--norm <码位归一.json>]
                                                                   # 单子体检：不该进判字单的格（机器无字当推翻人裁、失效旧人裁当被推翻、
                                                                   # 锚点格混在判字单…）；有「拦」的类退出码 1。republish push 上线前也跑它
@@ -37,7 +38,7 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
-    p.add_argument("action", choices=["ls", "show", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
+    p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
                                       "notes", "import", "reconcile", "audit"])
     p.add_argument("book", help="册号（如 vol04）")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
@@ -60,6 +61,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--norm", default=None, help="audit：码位归一表 json {另一码位: 本书码位}")
     p.add_argument("--keep-missing", action="store_true", help="reconcile：新单上没有的开着条目不关")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
+    p.add_argument("--apply", action="store_true", help="remap：真写（缺省只列计划）")
     p.add_argument("--dry-run", action="store_true", help="只看结果，不写")
 
 
@@ -93,7 +95,8 @@ def _brief(r: dict) -> str:
     d = r.get("doc") or {}
     why = ",".join(d.get("why") or []) if isinstance(d.get("why"), list) else str(d.get("why") or "")
     extra = (" 图变" if r.get("fp_changed") else "") + (f" 「{d['note']}」" if d.get("note") else "")
-    return f"{r['id']}\t{r['cell']}\t{r['state']}\tv{r['ver']}\t{why}{extra}"
+    u = f"u{r['u']}" if r.get("u") is not None else "-"     # 事件顶层没有 u、只在 target.anchor.u；条目上的 u 单列（反馈清单 A3）
+    return f"{r['id']}\t{r['cell']}\t{u}\t{r['state']}\tv{r['ver']}\t{why}{extra}"
 
 
 
@@ -148,6 +151,30 @@ def _item_us(a, doc: dict) -> dict[str, int] | None:
     return us or None
 
 
+def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | None:
+    """手挂的卡补 `alt`（相似字候选；网站读 alt、不读 cands，GM4 12-06）：取本机产物包里这一格 3a（glyph_match）的候选。
+
+    没有产物包／没有这一格返回 None（调用方提示先 `guji products pack fetch <册>`）。只排 3a 候选，不现算字块图相似度
+    （那是 land 的 audit alt 的活；land 会按图重算并盖掉）。"""
+    try:
+        page = int(P.norm_cell(cell).split(":")[0])
+        p = Path(ws) / "products" / book / "glyph_match" / f"p{page:04d}.json"
+        if not p.is_file():
+            return None
+        cid = f"{book}:{P.norm_cell(cell)}"
+        for col in json.loads(p.read_text(encoding="utf-8"))["glyph_match"]["columns"]:
+            for ch in col["chars"]:
+                if ch.get("id") == cid:
+                    cand = ch.get("candidates") or []
+                    if not cand:
+                        return None
+                    top = cand[0][0]
+                    return [{"c": c, "s": s, "p": "" if i == 0 else top, "src": "near"} for i, (c, s) in enumerate(cand[:k])]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
 def _add_us(a) -> dict[str, int]:
     """`pending add`：只按**这几格**查现行身份账盖 u（GM2 12-04，CV0 转总管：一页的 UidMissing 不拖住整册）。
 
@@ -163,6 +190,38 @@ def _add_us(a) -> dict[str, int]:
         print(f"⚠ {a.book} 现行身份账里没有 {' '.join(miss[:5])}{' …' if len(miss) > 5 else ''}：这几条不盖 u"
               f"（重切后没入账就先 guji uid advance {a.book}）", file=sys.stderr)
     return us
+
+
+def _remap(a, store, ws, chapter, data, by) -> int:
+    """重切后老条目→新格（GM2 12-06，Book 派单 9）。只读 u 账；没账的册没法反查。"""
+    from .cell_ref import _ledger
+    led = _ledger(a.book)
+    if led is None or not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账，没法按 u 反查（要先 guji uid advance {a.book}）")
+    inv = {v: k for k, v in led.current().items()}        # 一次反表，别逐条 O(n) 扫
+    def cell_of_u(u):
+        c = inv.get(int(u))
+        return c.split(":", 1)[1] if c and c.count(":") == 3 else c
+    plan = P.plan_remap(store, cell_of_u)
+    print(f"{a.book} {store.text_id}/{chapter}：要挪 {len(plan['move'])}，新格已有同 u {len(plan['done'])}，格号没变 {plan['same']}，"
+          f"无 u {len(plan['no_u'])}，u 已作废 {len(plan['retired'])}，新格被别的 u 占着 {len(plan['conflict'])}")
+    for r, new in plan["move"] + plan["done"]:
+        print(f"  {r['state']}\t{r['cell']} → {new}\tu{r['u']}\t{r['id']}")
+    for r, new, h in plan["conflict"]:
+        print(f"  ✗ 冲突\t{r['cell']} → {new}（u{r['u']}）被 {h['id']}（u{h.get('u')}）占着，不动，人看")
+    for r in plan["retired"]:
+        print(f"  ⚠ u{r['u']} 已作废／账里没有\t{r['cell']}\t{r['id']}（不动，人决定撤不撤）")
+    if plan["no_u"]:
+        print(f"  ⓘ 无 u 的 {len(plan['no_u'])} 条无法反查（如 {' '.join(r['cell'] for r in plan['no_u'][:5])}）")
+    if not a.apply:
+        print("（只列计划；--apply 才写）")
+        return 0
+    if not plan["move"] and not plan["done"]:
+        return 0
+    P.apply_remap(store, plan, by=by or "script:pending-remap", why=a.why or "重切后格号变了，按 u 撤老开新")
+    print(f"条目追加 {store.save()} 行 → {store.path}")
+    _publish(a, ws, chapter, data)
+    return 0
 
 
 def cmd_pending(a) -> int:
@@ -194,6 +253,8 @@ def cmd_pending(a) -> int:
                     if x["id"] == r["id"]:
                         print(f"v{x['ver']}\t{x['at']}\t{x['op']}\t{x.get('by', '')}\t{x.get('why', '')}")
         return 0
+    if act == "remap":
+        return _remap(a, store, ws, chapter, data, by)
     if act in ("import", "reconcile"):
         fps = json.loads(Path(a.fps).read_text(encoding="utf-8")) if a.fps else None
         if act == "import":
@@ -272,12 +333,23 @@ def cmd_pending(a) -> int:
                 fields[k.strip()] = json.loads(v) if v.strip() else None
             done = [store.set_fields(r, fields, by=by, why=a.why) for r in a.refs]
         elif act == "add":
-            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True} if a.recheck else {})}
+            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck"} if a.recheck else {})}
             us = _add_us(a)
             was_out = {r["id"] for r in store.by_state("withdrawn")}
-            done = [store.add(r, doc, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
-                              reopen=True)
-                    for r in a.refs]
+            done = []
+            no_alt = []
+            for r in a.refs:
+                d = dict(doc)
+                alt = _alt_from_products(ws, a.book, r) if getattr(a, "book", None) and ws else None
+                if alt:
+                    d["alt"] = alt
+                else:
+                    no_alt.append(r)
+                done.append(store.add(r, d, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
+                                      reopen=True))
+            if no_alt:
+                print(f"⚠ {' '.join(no_alt[:5])}{' …' if len(no_alt) > 5 else ''} 没出 alt（本机没有 products/{a.book}/glyph_match 这页）：卡上只有现字，"
+                      f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
             for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开
                 if r["id"] in was_out:
                     print(f"ℹ {r['cell']} 原有已撤条目 {r['id']}，已重开（沿用旧 id）")

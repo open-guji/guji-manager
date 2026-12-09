@@ -1,7 +1,7 @@
 """中心库副本的 glyph.db 三件事：指纹、导出、重建（``datastore.workcopy.GlyphHooks`` 的实现）。
 
 datastore 在第 1 层，不 import 聚类；这里（第 4 层）把聚类层的函数装进去，供 ``guji db``、
-``guji store``、``close-check`` 共用。"""
+``close-check`` 共用（原先的 ``guji store`` 0.6.0 已删）。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -30,14 +30,37 @@ def rebuild_db(ws_dir: Path, store: Path, db_path: Path, extras: list[Path] | No
     # 派生表示按 CPU 数多进程算，同 `glyph-db rebuild` 缺省（库内容与单进程逐行相同；新机器 `db pull`
     # 里这一步原是单进程，殿本约 160 s）
     jobs = os.cpu_count() or 1
-    summary = (rebuild_from_store(store, db_path, extra_stores=list(extras), jobs=jobs) if extras
-               else rebuild_from_store(store, db_path, jobs=jobs))
-    assert_db_not_silently_empty(db_path, store)
+    # 先建到旁边的临时文件，自检过了再换上（GM2 12-04 脉经）：cv 重建是先删旧库、再新建空库往里装，
+    # 半途被打断（带 timeout 的 db sync 超时杀进程）就留下只有表结构的空库，状态里的指纹还是旧的；
+    # 之后每次 sync／pull 都把这个空库导出、撞缩水闸。现在断了旧库原样还在。
+    # 被 SIGKILL（timeout -9、关机）时 except 跑不到，会留下 .glyph.db.rebuild<旧 pid>（殿本上 GB 级）；
+    # 每次重建先把这些旧临时库清掉（CV0 审 #1846）。
+    for old in db_path.parent.glob(f".{db_path.name}.rebuild*"):
+        old.unlink(missing_ok=True)
+    part = db_path.with_name(f".{db_path.name}.rebuild{os.getpid()}")
+    try:
+        summary = (rebuild_from_store(store, part, extra_stores=list(extras), jobs=jobs) if extras
+                   else rebuild_from_store(store, part, jobs=jobs))
+        assert_db_not_silently_empty(part, store)
+    except BaseException:
+        _drop_sqlite_files(part)
+        raise
+    _drop_sqlite_files(db_path, main=False)   # 旧库留下的回滚日志不能挂到新库上（会被当热日志回滚进去）
+    os.replace(part, db_path)
+    _drop_sqlite_files(part, main=False)
     return summary
 
 
+def _drop_sqlite_files(db_path: Path, *, main: bool = True) -> None:
+    """删掉一个 SQLite 库的旁文件（-journal、-wal、-shm）；``main`` 时连库文件本身一起删。"""
+    for suf in ("-journal", "-wal", "-shm"):
+        Path(f"{db_path}{suf}").unlink(missing_ok=True)
+    if main:
+        Path(db_path).unlink(missing_ok=True)
+
+
 def export_db(db_path: Path, store: Path) -> dict:
-    """同 ``guji glyph-db export``（`guji store commit` 用的同一个函数）。"""
+    """同 ``guji glyph-db export``（``guji db push --with-glyph`` 导出账本用的同一个函数）。"""
     from .._cv import GlyphDB, export_store
     db = GlyphDB(db_path)
     try:

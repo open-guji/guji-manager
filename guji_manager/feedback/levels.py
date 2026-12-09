@@ -67,7 +67,22 @@ PROVENANCE_CHANNELS = ("console", "web_vote", "opinion", "script", "llm", "visio
 
 #: 人裁里算「定了这一格」的 `payload.v`（`kind=confirm`、`target.unit=cell`）。`feedback/web_votes.HUMAN_VS` 引用它；
 #: Worker `pendinglive.ts` 的 `HUMAN_VS` 是镜像。
-SETTLED_VS = ("confirm", "seg_defect", "not_a_char", "damaged", "figure", "nochar_ack")
+SETTLED_VS = ("confirm", "seg_defect", "not_a_char", "damaged", "figure", "unrec", "nochar_ack")
+
+#: 无法识别字（认不出的字）：2026-12-06 用户定从 `v=figure`＋`unk` 拆成独立 `v=unrec`。第一期只改读口：
+#: 两种写法都认，`unrec` 当作带 `unk` 的图片格处理（对 cv 同图片格，导出写 `unk`）。
+FIGURE_VS = ("figure", "unrec")
+UNK_DEFAULT_DESC = "无法识别"
+
+
+def unk_of(p: dict) -> str:
+    """无法识别字的描述：`v=unrec` 取 `unk`（没写取「无法识别」）；旧写法 `v=figure`＋`unk` 取 `unk`；其余空串。"""
+    p = p or {}
+    if p.get("v") == "unrec":
+        return str(p.get("unk") or UNK_DEFAULT_DESC)
+    if p.get("v") == "figure" and p.get("unk"):
+        return str(p["unk"])
+    return ""
 
 
 def event_level(e) -> str | None:

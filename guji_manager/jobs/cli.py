@@ -172,6 +172,21 @@ def _spec_from_args(a) -> dict:
         put("ws_glob", f"{a.book_id}-*")
     put("cv", a.cv)
     put("ws_repo", getattr(a, "ws_repo", None))
+    if not raw.get("ws_repo"):                   # WS_REPOS 没登记的新书：自动找书仓补进单子（GM1 12-06，原来漏登记＝找不到仓）
+        bid = SP.book_id(raw)
+        if bid and not SP.ws_repo_of(bid):
+            from . import book_repo as BR
+            try:
+                found = BR.discover(bid)
+            except BR.AmbiguousRepo as e:
+                print(f"⚠ 书 {bid} 没在 WS_REPOS 登记，找到多个候选：{'、'.join(e.names)}，请加 --ws-repo 指定", file=sys.stderr)
+                found = None
+                bid = None
+            if found:
+                raw["ws_repo"] = found
+                print(f"书 {bid} 没在 WS_REPOS 登记，已按书仓自动补 ws_repo={found}", file=sys.stderr)
+            elif bid:
+                print(f"⚠ 书 {bid} 没在 WS_REPOS 登记、也没找到书仓：执行机会找不到工作区仓，请加 --ws-repo guji-workspace/<仓名>", file=sys.stderr)
     put("pipeline", a.pipeline)
     put("pages", a.pages)
     put("base", a.base)
@@ -571,6 +586,17 @@ def cmd_job(a) -> None:
     elif act == "bump":
         print("已改" if db(S.bump, a.id, a.priority, _actor()) else "✗ 只有排队中的能改优先级")
     elif act == "retry":
+        j = db(S.get, a.id)
+        sp = (j or {}).get("spec")
+        if isinstance(sp, str):
+            try:
+                sp = json.loads(sp)
+            except ValueError:
+                sp = None
+        ds = ((sp or {}).get("bench") or {}).get("dataset") if isinstance(sp, dict) else None
+        if isinstance(ds, str) and SP.is_short_sha(ds):
+            sys.exit(f"✗ #{a.id} 的 bench.dataset 是缩写 sha {ds!r}，执行方取不到，重排也会再 blocked："
+                     "git rev-parse 展开成 40 位后重新 submit")
         print("已重新排队" if db(S.retry, a.id, _actor()) else "✗ 只有失败、拦下、取消的能重排")
     elif act == "work":
         from .runner import work

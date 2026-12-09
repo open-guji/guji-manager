@@ -476,7 +476,6 @@ def cmd_run(a) -> int:
     if text_id == DIANBEN_ID and any(not b.startswith("vol") for b in parse_books(a.books)):
         raise SystemExit("非殿本的册（纯数字册名）要写 --text-id <书 ID>（全唐文 995ejelvk0、史記 988g3f0wsu）")
     cv = Path(a.cv)
-    env = {**os.environ, "GUJI_DB_NO_GLYPH": "1", "GUJI_WORKSPACE": str(ws)}
     books = parse_books(a.books)
     mains = {b: current_main(ws, b) for b in books}
     for b in books:                                      # 状态按「册＋主包」记：标了新 main 的册，旧结论作废（全唐文 11-20 d2 29 册假 verified）

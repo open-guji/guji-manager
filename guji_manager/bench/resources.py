@@ -8,10 +8,12 @@
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -326,7 +328,6 @@ def models() -> dict:
 
 # ------------------------------------------------------------------ 金标
 DATASET_REPO = "https://github.com/open-guji/open-guji-dataset"
-LEGACY_WS_REPO = "https://github.com/open-guji/guji-workspace"   # 迁仓过渡期旧总仓（同 jobs.runner.LEGACY_WORKSPACE_REPOS）
 
 
 def dataset_head(repo: str = DATASET_REPO, ref: str = "HEAD") -> str:
@@ -436,10 +437,10 @@ def _local_repo(book: str) -> Path | None:
 
     找的地方与跑批准备（cv `scripts/rerun_prep.sh`）一致：`~/<书仓名>`（会话 add_repo 挂上的、或准备脚本克隆过的），
     再找 `GUJI_BOOKS_DIR`（缺省 `~/guji-workspace`）下的 `<书id>-*` 书仓。"""
-    from ..jobs.spec import WS_REPOS, repo_book_id
+    from ..jobs.spec import repo_book_id, ws_repo_of
     home = Path.home()
     book = repo_book_id(book)
-    repo = WS_REPOS.get(book, "")
+    repo = ws_repo_of(book) or ""
     if repo and (home / repo.rsplit("/", 1)[-1] / ".git").exists():
         return home / repo.rsplit("/", 1)[-1]
     hit = [p for p in home.glob(f"{book}-*") if (p / ".git").exists() and (p / "workspace.yaml").exists()]
@@ -451,27 +452,19 @@ def _local_repo(book: str) -> Path | None:
     return hit[0] if len(hit) == 1 else None
 
 
-def _legacy_ws(book: str) -> Path | None:
-    """迁仓过渡期的旧总仓 open-guji/guji-workspace 里这部书的目录（准备脚本读不了书仓时也退回这里，内容相同）。
-
-    本机没有旧总仓就克隆一份到 `~/guji-workspace`，与准备脚本同一路径；读不了返回 None。"""
-    from ..jobs.spec import repo_book_id
-    book = repo_book_id(book)
-    gw = Path(os.environ.get("GUJI_LEGACY_WS") or Path.home() / "guji-workspace").expanduser()
-    if not (gw / ".git").exists():
-        r = subprocess.run(["git", "clone", "-q", "--depth", "1", LEGACY_WS_REPO, str(gw)],
-                           capture_output=True, text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-        if r.returncode:
-            return None
-    hit = [p for p in gw.glob(f"{book}-*") if (p / "workspace.yaml").exists() and not (p / ".git").exists()]
-    return hit[0] if len(hit) == 1 else None
-
-
 def _find_repo(book: str) -> str:
-    from ..jobs.spec import WS_REPOS, repo_book_id         # 任务库登记的书仓先用（执行机上不一定有 gh 搜索权限）
+    from ..jobs import book_repo as BR
+    from ..jobs.spec import repo_book_id, ws_repo_of      # 任务库登记的书仓先用（执行机上不一定有 gh 搜索权限）
     book = repo_book_id(book)                              # 殿本登记表写工作区 id siku-zongmu，书仓按书 ID 96mid1ogzk 起名
-    if WS_REPOS.get(book, "").startswith("guji-workspace/"):
-        return WS_REPOS[book].split("/", 1)[1]
+    reg = ws_repo_of(book) or ""
+    if reg.startswith("guji-workspace/"):
+        return reg.split("/", 1)[1]
+    try:                                                   # 没登记的新书：同 job submit 按本机书仓 origin／gh 搜索自动找（GM2 12-06）
+        found = BR.discover(book)
+    except BR.AmbiguousRepo as e:
+        raise Missing("code", f"guji-workspace 下书仓 {book}-* 找到多个：{'、'.join(e.names)}", "用 --ws 指本机书仓目录") from e
+    if found:
+        return found.split("/", 1)[1]
     names: list[str] = []
     for cmd in (["gh", "api", f"search/repositories?q=org:guji-workspace+{book}+in:name", "-q", ".items[].name"],
                 ["gh", "api", "--paginate", "orgs/guji-workspace/repos", "-q", ".[].name"]):
@@ -544,10 +537,6 @@ def book_ws(book: str, cache: Path, ws_opt: str | None = None, update: bool = Tr
                        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     if r.returncode:
         shutil.rmtree(p, ignore_errors=True)
-        legacy = None if local else _legacy_ws(book)
-        if legacy:                                     # 同准备脚本：书仓读不了（会话没挂）退回旧总仓目录（不对它做 git 操作）
-            print(f"⚠️ 读不了 {url}（会话里 add_repo 就走新仓），退回旧总仓目录 {legacy}", file=sys.stderr)
-            return legacy
         raise Missing("code", f"克隆书仓 {url} 失败：{r.stderr.strip()[-200:]}",
                       "会话里 add_repo 这个书仓，或 --ws 指本机书仓")
     if local:                                          # 远端仍指 GitHub，以后 pull 拿正式版本
@@ -615,13 +604,74 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
             e["GUJI_DATA_SNAPSHOT"] = "0"
     if glyph:
         e["GUJI_CACHE_DIR"] = str(_pull_cache_dir())       # 重建 glyph.db 的派生特征缓存放在 bench-cache 外，清 bench-cache 不连带清它
+    bench_copy = Path(home).resolve() != Path(dh).resolve()      # 一次性副本才允许自清；--ws 本机常用副本绝不动
+    bd = branch_data_dir(dh, m)
+    mark = Path(dh) / f".pulling-{str(m.get('branch') or 'main').replace('/', '__')}-{m['ws']}"
+    if bench_copy and mark.exists():
+        st = _mark_state(mark)
+        if st == "alive":
+            raise Missing("config", f"同一副本 {bd} 正被另一个 bench 进程拉取（标记 {mark.name}），不清不抢",
+                          "等它拉完再交；确认它已死就删这个标记文件")
+        if st == "foreign":
+            print(f"⚠ 标记 {mark} 来自别的主机，无法判断是否还在拉，不清副本、照常拉", file=sys.stderr, flush=True)
+        else:
+            _clean_dirty_copy(bd, mark, info, "上次拉取被中途打断（bench 被杀／超时），副本是半拉子状态")
+    if bench_copy:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(_mark_text(), encoding="utf-8")
     r = subprocess.run(cmd, env=e, capture_output=True, text=True)
+    if r.returncode and bench_copy and "FileNotFoundError" in (r.stderr or "") + (r.stdout or ""):
+        # 脏副本的典型症状（脉经 #22124：books/1.yaml 缺失，01→1 改名残留）：清掉副本照中心库重拉一次，不让整单缺资源
+        _clean_dirty_copy(bd, mark, info, "拉库报 FileNotFoundError，副本缺文件（多半是上次被杀留下的半拉子状态）")
+        mark.write_text(_mark_text(), encoding="utf-8")
+        r = subprocess.run(cmd, env=e, capture_output=True, text=True)
     if r.returncode:
         raise Missing("config", f"guji db pull 失败：{(r.stderr or r.stdout).strip()[-300:]}",
-                      "要中心库读令牌（gsecrets export）")
+                      "要中心库读令牌（gsecrets export）；若是 FileNotFoundError，手动删 " + str(bd) + " 再重交")
+    mark.unlink(missing_ok=True)                           # 拉完才撤标记；中途被杀标记留着，下次启动检测到就清
     if info is not None:
         info.update(_pull_stats(r.stdout))
-    return branch_data_dir(dh, m)
+    return bd
+
+
+def _mark_text() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _mark_state(mark: Path) -> str:
+    """拉库标记的主人：alive（同主机且进程还活着，别清）｜foreign（别的主机，pid 不可比，不判不清）｜dead（同主机进程已死或标记坏了／是本进程自己的旧标记，可清）。
+    老格式（只有 pid）按同主机算。"""
+    try:
+        txt = mark.read_text(encoding="utf-8").strip()
+        host, _, pid = txt.rpartition(":")
+        pid = int(pid)
+    except (OSError, ValueError):
+        return "dead"
+    if host and host != socket.gethostname():
+        return "foreign"
+    if pid == os.getpid():
+        return "dead"
+    try:
+        os.kill(pid, 0)
+    except OverflowError:
+        return "dead"
+    except OSError as e:          # Windows 对不存在的 pid 抛 OSError(EINVAL)，不是 ProcessLookupError
+        if e.errno in (errno.ESRCH, errno.EINVAL):
+            return "dead"
+        if e.errno in (errno.EPERM, errno.EACCES):
+            return "alive"        # 进程在，只是没权限发信号
+        return "alive"            # 判不了就当活着：宁可不清也不踩别人的副本
+    return "alive"
+
+
+def _clean_dirty_copy(bd: Path, mark: Path, info: dict | None, why: str) -> None:
+    """清掉 bench 一次性副本的数据目录（只多一次下载）并明说。B7 12-05。"""
+    msg = f"⚠ bench 副本 {bd}：{why}，已清掉重拉"
+    print(msg, file=sys.stderr, flush=True)
+    if info is not None:
+        info["dirty_copy_cleaned"] = why
+    shutil.rmtree(bd, ignore_errors=True)
+    mark.unlink(missing_ok=True)
 
 
 #: bench 拉库重建 glyph.db 时 cv 的派生特征缓存（`<此目录>/glyph-derived/<cv 代码键>.sqlite`）。全唐文实测（4 核）：
@@ -688,18 +738,26 @@ def copy_pin_restore(cache: Path, book: str) -> list[str]:
         p = Path(path)
         if text is None:
             p.unlink(missing_ok=True)
-        else:
+        elif p.parent.is_dir():
             p.write_text(text, encoding="utf-8")
+        # else：目录已不在＝副本被清过（_clean_dirty_copy／低盘清缓存），中心库版本由随后的 db pull 拉回，不再硬写
+        # （否则 FileNotFoundError 且备份不删，这台执行机此后每张 bench 单都死在 prepare，12-07 w2-4/w2-11/w2-7）
         back.append(path)
     bk.unlink()
     return back
 
 
-def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int, pins_by_vol: dict) -> dict:
+def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int | None, pins_by_vol: dict,
+             book_ver: int | None = None) -> dict:
     """bench 副本改钉（CV0 12-02）：老册钉的语料（如全唐文 corpus 82、脉经 corpus 1）里引擎仓文件是旧版，cv 新版改了它们
     （#2473 variants.json）就起跑即拦。bench 在**本机缓存副本**里给这几册追加一行钉子账（全局层＝底库 `global_ver`，
-    书层、册层沿用），册 yaml 的 `corpus:` 改成新总号；跑完 `copy_pin_restore` 原样放回。中心库的钉不动、不推回
-    （bench 不推库；数据目录本就是部分副本，push 会被拒）。返回 {册: {from, to, global}}，记进结果 env。"""
+    书层、册层沿用**钉子账最后一行**的——不一定是册 yaml 现行总号那行：全唐文 004 现行 82＝b32＋v89，账末行 83＝v93，
+    副本改钉后是 b37＋v93。结果里 `book` 记实际用的书库号），册 yaml 的 `corpus:` 改成新总号；跑完 `copy_pin_restore` 原样放回。中心库的钉不动、不推回
+    （bench 不推库；数据目录本就是部分副本，push 会被拒）。返回 {册: {from, to, global, book}}，记进结果 env。
+
+    `book_ver`（`--arg corpus_book=N`，Book 12-05）：同时把书层换成书库 `v<N>`。老册钉的书库里书仓语料文件后来改过
+    （全唐文 004–008 钉 v89，`corpus/qtw_kanripo_grid.txt` 已变）时，只换底库仍在读语料的步前撞 CorpusDrift。
+    两个都可单给；都没给是调用方的错。同样只改副本。"""
     import re
     from .._cv import append_pin, book_yaml_path, corpus_pins_path, load_pins
     copy_pin_restore(cache, book)                          # 上次崩了没放回的先放回
@@ -719,14 +777,23 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int, 
                         saved[str(p)] = p.read_text(encoding="utf-8") if p.exists() else None
                 bk.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")   # 先存备份再改
                 rows = load_pins(ws, v)
-                if rows and rows[-1].get("global") == global_ver and rows[-1]["n"] == n:
-                    out[v] = {"from": n, "to": n, "global": global_ver, "same": True}
+                layers = {}
+                if global_ver is not None:
+                    layers["global_ver"] = global_ver
+                if book_ver is not None:
+                    layers["book_ver"] = book_ver
+                tag = "＋".join(([f"b{global_ver}"] if global_ver is not None else [])
+                               + ([f"v{book_ver}"] if book_ver is not None else []))
+                last = rows[-1] if rows else {}
+                if rows and last["n"] == n and (global_ver is None or last.get("global") == global_ver) \
+                        and (book_ver is None or last.get("book") == book_ver):
+                    out[v] = {"from": n, "to": n, "global": last.get("global"), "book": last.get("book"), "same": True}
                     continue
                 try:
-                    row = append_pin(ws, v, from_n=None if rows else n, global_ver=global_ver,
-                                     note=f"bench 副本 pin b{global_ver}（不推回）")
+                    row = append_pin(ws, v, from_n=None if rows else n, **layers,
+                                     note=f"bench 副本 pin {tag}（不推回）")
                 except (ValueError, FileNotFoundError) as e:
-                    raise Missing("corpus", f"册 {v} 副本改钉 b{global_ver} 失败：{e}") from e
+                    raise Missing("corpus", f"册 {v} 副本改钉 {tag} 失败：{e}") from e
                 y = yp.read_text(encoding="utf-8") if yp.exists() else ""
                 line = f"corpus: {row['n']}"
                 y2, k = re.subn(r"(?m)^corpus:[ \t]*\S+[ \t]*$", line, y)
@@ -734,7 +801,7 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int, 
                     y2 = y + ("" if not y or y.endswith("\n") else "\n") + line + "\n"
                 yp.parent.mkdir(parents=True, exist_ok=True)
                 yp.write_text(y2, encoding="utf-8")
-                out[v] = {"from": n, "to": row["n"], "global": global_ver}
+                out[v] = {"from": n, "to": row["n"], "global": row.get("global", global_ver), "book": row.get("book")}
     except BaseException:
         copy_pin_restore(cache, book)
         raise

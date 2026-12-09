@@ -1,7 +1,7 @@
 """中心库读路径验收（GUJI-606）：篡改的库内容被拒、实验分支事件显式导入、经 Worker 读（假 Worker）
 分页与批量签名。拉、推、迁移见 ``test_datastore_workcopy.py``。
 
-要 ``GUJI_TEST_PG_DSN``（可建删 schema 的 Postgres），不给就跳过；假 Worker 那条不要库。
+库用本机 SQLite（`pg_fixtures`，建表同 D1）；假 Worker 那条不要库。
 """
 
 from __future__ import annotations
@@ -21,9 +21,8 @@ import pytest
 #: 事件行是存储层桩（缺 ts／target），放行推库事件模型校验（见 tests/conftest.py `_event_stub_files`）
 EVENT_STUBS = True
 
-from pg_fixtures import DSN, _commit, _git, _line, conn, repo  # noqa: F401  (fixtures)
+from pg_fixtures import _commit, _git, _line, conn, repo  # noqa: F401  (fixtures)
 
-needs_pg = pytest.mark.skipif(not DSN, reason="没有 GUJI_TEST_PG_DSN（测试用 Postgres）")
 
 _spec = importlib.util.spec_from_file_location(
     "_clustering_conftest", CV_TESTS / "clustering" / "conftest.py")
@@ -80,7 +79,6 @@ def _tables(db_path: Path) -> dict[str, list]:
         c.close()
 
 
-@needs_pg
 def test_materialize_refuses_tampered_db(repo, conn, tmp_path):  # noqa: F811
     from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit
@@ -109,7 +107,6 @@ class _FakeDst:
         return {"inserted": [json.loads(x)["id"] for x in lines], "duplicates": [], "import_id": 9, "rev_to": 99}
 
 
-@needs_pg
 def test_import_events_from_exp_branch(repo, conn, tmp_path):  # noqa: F811
     from guji_manager.datastore.sqlsource import SqlSource as PgSource
     from guji_manager.datastore.importer import import_commit

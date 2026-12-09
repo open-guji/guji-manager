@@ -68,3 +68,15 @@ def test_count_skips_human_ruled(tmp_path):
     mk(tmp_path, "vol1", [[True, False, False]])
     assert PS.count(tmp_path, "vol1")["review"] == 2
     assert PS.count(tmp_path, "vol1", {"0:1"})["review"] == 1
+
+
+def test_push_hook_defaults_to_record(monkeypatch):
+    """datastore.packs 不 import pack_stats：存包后的钩子按名字晚绑定，缺省就是 pack_stats.record。"""
+    from guji_manager.datastore import packs as PK
+    calls = []
+    monkeypatch.setattr(PS, "record", lambda *a: calls.append(a) or True)
+    PK._after_push("vol01", "g1", "/r", None)
+    assert calls == [("vol01", "g1", "/r", None)]
+    monkeypatch.setattr(PK, "AFTER_PUSH", [lambda *a: calls.append(("x",) + a)])
+    PK._after_push("vol01", "g2", "/r", ["seed_admit"])
+    assert calls[-1] == ("x", "vol01", "g2", "/r", ["seed_admit"])
