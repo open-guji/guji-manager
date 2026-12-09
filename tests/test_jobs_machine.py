@@ -64,3 +64,18 @@ def test_drained_machine_claims_nothing(conn):
     SD.machine_register(conn, _m(pool_default="light"))
     SD.machine_set(conn, "srv-gcp-1", enabled=0)
     assert SD.claim(conn, "srv-gcp-1") is None
+
+
+def test_claim_works_before_machine_table_exists():
+    """新版先发、表后建：没有 machine 表时领单不报错，按旧前缀规则。"""
+    c = d1.connect({"driver": "sqlite", "path": ":memory:"})
+    text = open(__import__("guji_manager.jobs", fromlist=["x"]).__file__.replace("__init__.py", "schema_d1.sql"),
+                encoding="utf-8").read()
+    stmts = [s.strip() for s in text.split(";\n") if s.strip() and not s.strip().startswith("--")]
+    c.batch([(s, []) for s in stmts if "TABLE IF NOT EXISTS machine" not in s])
+    SD._MACHINE_MISSING_UNTIL = 0.0
+    assert SD.machine_policy(c, "w2-1") is None
+    SD._MACHINE_MISSING_UNTIL = 0.0
+    assert SD.claim(c, "w2-1") is None            # 队列空，但不能抛 no such table
+    SD._MACHINE_MISSING_UNTIL = 0.0                # 别让这次的缓存影响别的测试
+    c.close()

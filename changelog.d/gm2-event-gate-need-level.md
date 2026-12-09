@@ -1,1 +1,0 @@
-- PATCH（12-09，GM2，CV0 定）：推库事件闸：新写／改写的裁定事件缺 `payload.level` 一律拒推（InvalidEventRefused）；不要求的有看图结论／文意裁定／模型判断来源、level=machine、批次覆盖表、人授意批、非裁定类。为去掉读口「缺 level 按 actor 推」兜底（顺序见 ai-team domain/GM/GM2/交接-1204/去读口兜底-顺序方案-1209.md）。应急 GUJI_ALLOW_INVALID_EVENTS=1。

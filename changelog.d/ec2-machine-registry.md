@@ -1,1 +1,0 @@
-- MINOR（12-09，EXE2）：任务库加 `machine` 表（机器注册：稳定 id、uuid、自报配置、管理员设的 pool／enabled）；`guji_jobs machine register|report|ls|show|set|drain|undrain|retire`；领单按 machine.pool 分配重型单（未登记的机器退回 `w2-` 前缀）；排空的机器不领新单。**表未建，生产 DDL 待用户点头。**

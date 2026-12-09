@@ -250,11 +250,22 @@ def _heavy_cond() -> str:
 #: 机器注册表（machine）里重型单的分配：pool＝heavy 一律领；pool＝auto 且 caps 含 heavy 且 provider 在此列才领。
 MACHINE_HEAVY_PROVIDERS = ("gcp", "home")
 MACHINE_POOLS = ("auto", "heavy", "light", "none")
+_MACHINE_MISSING_UNTIL = 0.0
 
 
 def machine_policy(conn, worker: str) -> dict | None:
     """执行方在 machine 表里的分配设定；没登记就 None（退回前缀规则）。"""
-    rows = conn.q("SELECT pool, enabled, provider, caps FROM machine WHERE id = ?", [worker])
+    import time
+    global _MACHINE_MISSING_UNTIL
+    if time.time() < _MACHINE_MISSING_UNTIL:
+        return None
+    try:
+        rows = conn.q("SELECT pool, enabled, provider, caps FROM machine WHERE id = ?", [worker])
+    except Exception as e:     # noqa: BLE001  任务库还没建 machine 表（新版先发、表后建）：不挡领单，按旧前缀规则
+        if "no such table" in str(e).lower():
+            _MACHINE_MISSING_UNTIL = time.time() + 600     # 10 分钟内不再问（Worker 报错会重试，别每次领单都拖慢）
+            return None
+        raise
     return rows[0] if rows else None
 
 

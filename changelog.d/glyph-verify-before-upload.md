@@ -1,1 +1,0 @@
-- PATCH（12-09，GM2，SGW g2 pin-verify 撞 CDN 负缓存）：`glyph-db snapshot` 出号后在本机缓存目录记「未上传」标记，`snapshot-upload --execute` 全成功才清；标记在时 `pin-verify` 直接拒（报先上传），不再去 GET 还没传的 sha——blob.open-guji.com 会把 404 缓存 4 小时。应急 GUJI_VERIFY_ALLOW_UNUPLOADED=1。
