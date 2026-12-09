@@ -481,6 +481,17 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "normalize_drop_stray_components": ("clustering.normalize", "_drop_stray_components"),
     "normalize_remove_edge_specks": ("clustering.normalize", "remove_edge_specks"),
     "normalize_sauvola_binarize": ("clustering.normalize", "sauvola_binarize"),
+    # 第四批搬进本包的 cv 模块（12-09：llm_queue、vis_queue、cell_image）仍要用的 cv 内部
+    "vis_img_cands_key": ("groups.vis_img", "cands_key"),
+    "groups_vis_img": ("groups.vis_img", None),
+    "vis_glyph_default_root": ("feedback.vis_glyph", "default_root"),
+    "vis_glyph_open_store": ("feedback.vis_glyph", "open_store"),
+    "vis_glyph_VisGlyphStore": ("feedback.vis_glyph", "VisGlyphStore"),
+    "vis_glyph_answer_of": ("feedback.vis_glyph", "answer_of"),
+    "cell_foreign_page_threshold": ("gates.cell_foreign", "page_threshold"),
+    "chars_PageChars": ("products.kinds.chars", "PageChars"),
+    "rulings_UidLedger": ("feedback.rulings", "UidLedger"),
+    "vis_ask_patch": ("ops.vis_ask", "patch_for_ask"),
 }
 
 
@@ -499,6 +510,12 @@ _LOCAL: dict[str, tuple[str, str | None]] = {
     "GroupClfTableBackend": ("eval.groups_backends", "GroupClfTableBackend"),
     "JysRuleBackend": ("eval.groups_backends", "JysRuleBackend"),
     "RrImageBackend": ("eval.groups_backends", "RrImageBackend"),
+    # 拆分收尾第四批（12-09）：与 glyph_vis 缓存键相关的待裁／看图队列与取图口径
+    "llm_questions_of_page": ("feedback.llm_queue", "questions_of_page"),
+    "crop_cell": ("review_pages.cell_image", "crop_cell"),
+    "crop_cell_by_key": ("review_pages.cell_image", "crop_cell_by_key"),
+    "to_tl_box": ("review_pages.cell_image", "to_tl_box"),
+    "key_of_u": ("review_pages.cell_image", "key_of_u"),
     # 拆分收尾第三批（12-08）：字形库一组
     "crosscheck": ("clustering.glyph_ledger", "crosscheck"),
     "clustering_glyph_selfcheck": ("clustering.glyph_selfcheck", None),
