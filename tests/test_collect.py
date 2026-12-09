@@ -101,7 +101,7 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
     """AI 裁定直接落（11-20）：文意按窗口命中且 high、字在组内；看图 O 要 admit_ok、对位字没变、非半格；已放行格不落。"""
     from guji_manager._cv import RulingLog, RulingStore
     from open_guji_cv.feedback.events import EventTarget, make_event
-    from open_guji_cv.feedback.llm_queue import PENDING
+    from guji_manager.feedback.llm_queue import PENDING
     store = RulingStore(tmp_path / "fb")
     store._batch = "llm-x"
     store.put("ry", "v1", "甲乙", "丙丁", char="曰", conf="high", why="", model="m", cell="001:1:1:1")
@@ -138,7 +138,7 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
 def test_ai_ruling_chars_cross_version_same_window(tmp_path):
     """提示词版本／字组改名、窗口没变的文意裁定（ZM 11-21 约 210 格）：rekey 列表给了才落，并记下待补键；窗口变了的不认。"""
     from guji_manager._cv import RulingStore
-    from open_guji_cv.feedback.llm_queue import PENDING
+    from guji_manager.feedback.llm_queue import PENDING
     store = RulingStore(tmp_path / "fb")
     store._batch = "llm-x"
     store.put("ry", "v1#m:high", "甲乙", "丙丁", char="曰", conf="high", why="w", model="m", cell="001:1:1:1")
@@ -218,7 +218,7 @@ def test_ai_ruling_chars_by_cell(tmp_path):
     """按格写的文意裁定（ZM 11-21 兩雨 3 格、閔 1 格 landed 0）：seed_admit 没 ask，或 ask 同组同版本但窗口小变，
     按格号取、窗口大体一致（紧邻字一样、相似度够）且字是整理本字／库前五／组员才落；对不上的写进 notes。"""
     from guji_manager._cv import RulingStore
-    from open_guji_cv.feedback.llm_queue import PENDING
+    from guji_manager.feedback.llm_queue import PENDING
     L, R = "江南江北之地凡十有二", "淮之鹽皆屬焉其後又分"
     store = RulingStore(tmp_path / "fb")
     store._batch = "llm-wenyi-b5"
@@ -425,7 +425,7 @@ def test_u_conflicts_flags_event_u_not_matching_cell_u():
 
 def _gate_fixture(tmp_path, rulings, cells, refs, notes_rows=()):
     from guji_manager._cv import RulingStore
-    from open_guji_cv.feedback.llm_queue import PENDING
+    from guji_manager.feedback.llm_queue import PENDING
     store = RulingStore(tmp_path / "fb")
     store._batch = "llm-gate"
     for grp, l, r, ch, cell in rulings:

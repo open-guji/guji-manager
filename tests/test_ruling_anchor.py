@@ -3,7 +3,7 @@ import json
 
 from guji_manager import ruling_anchor as RA
 from guji_manager._cv import RulingStore
-from open_guji_cv.feedback.llm_queue import PENDING
+from guji_manager.feedback.llm_queue import PENDING
 
 
 def _page(root, cells):

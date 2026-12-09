@@ -15,7 +15,7 @@ def test_tl_box_mirrors_x():
 
 
 def test_tl_box_matches_cv_entry():
-    cv = pytest.importorskip("open_guji_cv.feedback.cell_image")
+    cv = pytest.importorskip("guji_manager.review_pages.cell_image")
     for b in ([160, 5, 179, 30], [10.4, 2.6, 33.5, 40.2], [0, 0, 199, 99]):
         assert crop.tl_box(b, 200) == tuple(cv.to_tl_box(b, 200))
 
