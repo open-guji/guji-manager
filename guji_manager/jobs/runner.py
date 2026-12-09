@@ -243,6 +243,8 @@ class Job:
         # 放 ~/.cache 下，低盘时 `_clean_dotcache` 照样能清。环境或单上已设 GUJI_CACHE_DIR 的不覆盖。
         if not e.get("GUJI_CACHE_DIR") and not (self.spec.get("env") or {}).get("GUJI_CACHE_DIR"):
             e["GUJI_CACHE_DIR"] = str(_DOTCACHE / "guji-jobs-cache")
+        if getattr(self, "allow_no_events", False):   # 新册中心库无 events 目录：当空事件照跑（12-09，Book 要）
+            e["GUJI_ALLOW_NO_EVENTS"] = "1"
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
         e.update(self.spec.get("env") or {})
         # 推库操作人：单上带了 GUJI_ACTOR（如 A31）就照旧；没带就缺省填执行方名字（GUJI_JOBS_WHO）
@@ -588,8 +590,21 @@ class Job:
                     data={"book": sp["book"], "keys": miss})
             self.ev(PN.message(sp["book"], miss), level="warn")
 
+    def _allow_no_events_if_missing(self) -> None:
+        """新书／新册中心库没有 feedback/events 目录：当「没人裁过」照跑，只记警告，不再要求单上带 GUJI_ALLOW_NO_EVENTS=1
+        （cv char_decide 的 _require_events_dir 会整步失败，WYG 14 单、KX #23267 都中；Book 12-09）。
+        目录在、或单上／环境已显式设了该变量（含 0）的不动。"""
+        if self.dry or "GUJI_ALLOW_NO_EVENTS" in (self.spec.get("env") or {}) or "GUJI_ALLOW_NO_EVENTS" in os.environ:
+            return
+        _prod, fb = self._cv_roots()
+        if (Path(fb) / "events").is_dir():
+            return
+        self.allow_no_events = True
+        self.ev(f"人裁事件目录不存在（{fb}/events）：当空事件照跑（新书／新册无人裁；若本该有人裁，先 guji db pull）", level="warn")
+
     def run_pipeline(self) -> None:
         sp = self.spec
+        self._allow_no_events_if_missing()
         self._migrate_decide_name()
         frm, to = sp["steps"]["from"], sp["steps"]["to"]
         plan = self._uid_split(frm, to)
