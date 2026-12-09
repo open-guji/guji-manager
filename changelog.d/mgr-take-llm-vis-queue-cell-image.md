@@ -1,0 +1,1 @@
+- PATCH：拆分收尾第四批：cv 的 `feedback/llm_queue`（待裁清单）、`feedback/vis_queue`（看图待判）、`feedback/cell_image`（按格号取格图）搬进本包（`feedback/llm_queue`、`feedback/vis_queue`、`review_pages/cell_image`），`_cv` 与测试改指本包；看图字块图改经 cv 新公开的 `ops.vis_ask.patch_for_ask`，不再碰 Step 私有名。命令入口改为 `python -m guji_manager.feedback.llm_queue vis-export／vis-import`。cv 那三份下个 MINOR 删。

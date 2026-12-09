@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 from guji_manager import ruling_hits as RH
 from guji_manager._cv import RulingStore
-from open_guji_cv.feedback.llm_queue import PENDING
+from guji_manager.feedback.llm_queue import PENDING
 
 
 def _page(root, cells):
