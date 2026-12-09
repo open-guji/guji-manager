@@ -7,7 +7,11 @@
 - 事件形状的流（``feedback/{events,vision,rulings,vis_glyph,wenyi}/*.jsonl``，与 ``feedback.lint`` 同一批目录）里
   **这次要新写或改写的行**按 cv ``Event`` 模型校验（``actor``、``kind`` 按枚举，``target`` 必填等）；
 - ``payload.level``／``payload.channel`` 写了就必须在枚举里（``feedback.levels.PROVENANCE_LEVELS／CHANNELS``）；
-- 组合（12-02，CV4 要）：``actor=model`` 不许配 ``payload.level=human``。
+- 组合（12-02，CV4 要）：``actor=model`` 不许配 ``payload.level=human``；
+- 必填（12-09，CV0 定，为去读口「缺 level 按 actor 推」兜底）：``payload.level`` 没写、而现行读口要靠兜底推出级别的
+  （``event_level`` 不是 None）一律拒推。不要求的：看图结论／文意裁定／模型判断来源／``level=machine`` 这类本来就没有级别的，
+  批次覆盖表里的，人授意批（``HUMAN_MODEL_BATCHES``，actor=model 配不了 level=human，仍由批次表认），以及非裁定类
+  （needs_review／cell_review／admit_candidate）。
 
 不合规整次拒推（``InvalidEventRefused``），报清每条的文件:行、事件 id、批次和原因。库里已有、这次没动的行不查
 （存量坏行另行处理，不在推库时顺手改）。应急放行 ``GUJI_ALLOW_INVALID_EVENTS=1``（只给知道自己在干什么的人）。
@@ -73,7 +77,25 @@ def check_event(rec) -> str | None:
         # 来源三字段组合（12-02，CV4 要）：模型写的不能自称人裁。史記 SJ-歸一-1127 2,138 条就是这样进的库。
         # 人授意的重写／重绑照抄人裁时 actor 写 user、reviewer 写原 by（ruling_anchor／ruling_hits 的做法）。
         return "actor=model 却写 payload.level=human（模型写的不能记成人裁；照抄人裁请写 actor=user＋reviewer）"
+    if p.get("level") in (None, "") and _needs_level(rec):
+        return ("没写 payload.level（人写 level=human、AI 写 level=ai、规则写 level=machine；"
+                "用 feedback.levels.provenance 生成三字段，别靠读口按 actor 推）")
     return None
+
+
+#: 非裁定类事件：不要求写级别（同 level_backfill.NOTE_KINDS）
+_NOTE_KINDS = frozenset({"needs_review", "cell_review", "admit_candidate"})
+
+
+def _needs_level(rec: dict) -> bool:
+    """没写 level、而读口得靠兜底推出级别的事件（要补写 level 才放行）。"""
+    if rec.get("kind") in _NOTE_KINDS:
+        return False
+    from ..feedback.levels import HUMAN_MODEL_BATCHES, LEVEL_BATCH_OVERRIDES, event_level
+    b = str(rec.get("batch") or "").split("~", 1)[0]
+    if b.startswith(LEVEL_BATCH_OVERRIDES) or b in HUMAN_MODEL_BATCHES:
+        return False
+    return event_level(rec) is not None
 
 
 def bad_rows(rows) -> list[BadEvent]:

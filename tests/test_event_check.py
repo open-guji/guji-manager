@@ -14,8 +14,10 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv("GUJI_ALLOW_INVALID_EVENTS", raising=False)
 
 
-def _ev(seq, actor="user", level=None, kind="confirm", batch="b1", **extra):
+def _ev(seq, actor="user", level=None, kind="confirm", batch="b1", nolevel=False, **extra):
     p = {"v": "confirm", "shape": "曰"}
+    if level is None and not nolevel:        # 12-09 起推库要求写 level：缺省按 actor 补
+        level = "human" if actor == "user" else "ai"
     if level is not None:
         p.update(level=level, by="claude-x", channel="script")
     return json.dumps({"id": f"evt_{batch}_{seq:06d}", "ts": "2026-12-01T00:00:00Z", "batch": batch, "seq": seq,
@@ -156,3 +158,21 @@ def test_lenient_read_keeps_model_human_rows(tmp_path, monkeypatch):
     (fb / "events" / "SJ-歸一-1127.jsonl").write_text(_ev(1, actor="model", level="human", batch="SJ-歸一-1127") + "\n",
                                                      encoding="utf-8")
     assert [e.id for e in EventLog(fb).iter_all(raw=True)] == ["evt_SJ-歸一-1127_000001"]
+
+
+def test_missing_level_refused_unless_exempt():
+    """12-09（CV0 定）：缺 payload.level 而读口要靠兜底推级别的，拒推；本来没有级别的、覆盖表／人授意批、非裁定类不要求。"""
+    from guji_manager.datastore.event_check import check_event
+    why = check_event(_ev(1, nolevel=True))
+    assert why and "payload.level" in why
+    assert check_event(_ev(1, actor="model", nolevel=True))                     # AI 也要写
+    assert check_event(_ev(1, nolevel=True, kind="needs_review")) is None        # 非裁定类
+    assert check_event(_ev(1, nolevel=True, batch="SJ-settle-1127-x")) is None   # 覆盖表
+    from guji_manager.feedback.levels import HUMAN_MODEL_BATCHES
+    hb = sorted(HUMAN_MODEL_BATCHES)[0]
+    assert check_event(_ev(1, actor="model", nolevel=True, batch=hb)) is None    # 人授意批
+    src = json.loads(_ev(1, actor="model", nolevel=True))
+    src["payload"]["source"] = "vision"                                          # 模型判断来源：本来无级别
+    assert check_event(src) is None
+    mach = json.loads(_ev(1, actor="model", level="machine"))
+    assert check_event(mach) is None
