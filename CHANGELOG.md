@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.116] - 测试中
+
+- PATCH（12-09，Admin）：`datastore/sqlsource.py` 的 `SqlSource.rows` 过滤列不再包 `CAST(列 AS TEXT)`：包了之后 events 等表的 `(ws, src_path, id)` 主键索引用不上，每页按 rowid 全表扫（12-09 D1 过载主因，当天 3793 次读 18.7 亿行）。结果行不变，只是走索引。
+
 ## [0.7.115] - 2026-12-09
 
 - PATCH（12-09，A30，用户要）：任务库失败通知不再等整批：failed／blocked 单收尾满 `GUJI_JOBS_FAIL_NOTIFY_MIN`（缺省 5）分钟，即使提交人名下还有单在排队／在跑，也先单独通知这几条（同人这段时间的失败合成一条）；成功单照旧等整批跑完再汇总。此前长期有单在队的提交人（WYG 12-06～12-09 失败 6 条）一条失败通知都收不到。（`store_d1.notify_due`、`notify.message`）
