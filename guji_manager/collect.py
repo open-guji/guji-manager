@@ -551,6 +551,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     out: dict[str, tuple[str, str]] = {}
     notes: list[str] = []
     pending: set[str] = set()
+    admitted: dict[str, str] = {}      # 包里已放行（admit）格 {id: 字}：AI 裁定与它同字时也要落进 book-text（book-text 可能还停在放行前的占位字，GM4 12-08）
     machine: dict[str, str] = {}
     uid: dict[str, object] = {}
     asks: list[dict] = []
@@ -571,12 +572,17 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
                     machine[c["id"]] = c.get("char") or ""
                     if c.get("u") is not None:
                         uid[c["id"]] = c["u"]
+                elif c.get("id") and c.get("admit") and c.get("char") and mine(c["id"]):
+                    admitted[c["id"]] = c["char"]
+                    machine[c["id"]] = c["char"]
+                    if c.get("u") is not None:
+                        uid[c["id"]] = c["u"]
         asks += [q for q in llm_questions_of_page(doc) if q.get("cell") and mine(q["cell"])]
     ref: dict[str, str] = {}
     for f in sorted((root / "align_ref").glob("p*.json")):
         try:
             for c in json.loads(f.read_text(encoding="utf-8")).get("align_ref", {}).get("chars") or []:
-                if c.get("id") in pending:
+                if c.get("id") in pending or c.get("id") in admitted:
                     ref[c["id"]] = c.get("align_char") or ""
         except (OSError, ValueError):
             continue
@@ -661,9 +667,12 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         p = e.payload or {}
         if p.get("cell") and p.get("group") == "O" and p.get("prompt_ver") in AI_VIS_VERS:
             vis[p["cell"]] = p
+    vis_adm = {k: v for k, v in vis.items() if k in admitted and k not in pending and bare(k) not in out
+               and same(v.get("char") or "", admitted[k])}      # 包里已放行、AI 看图字与放行字相同
     vis = {k: v for k, v in vis.items() if k in pending and bare(k) not in out}
-    if not vis:
+    if not vis and not vis_adm:
         return out, notes
+    vis.update(vis_adm)
     for k, v in sorted(vis.items()):
         if not (v.get("char") and not v.get("other")) or v["char"] in PLACEHOLDERS:
             continue

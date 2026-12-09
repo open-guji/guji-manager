@@ -870,6 +870,32 @@ class Job:
         m = re.search(r"字块包：(.+)", out)
         self.ev(m.group(1).strip() if m else "字块包已存")
 
+    def pull_judge(self) -> None:
+        """开跑前整册取回切点判官结果缓存（`datastore/judge_packs.py`，用户 12-08 定放 R2 共用）。
+        这一段不含 row_segment 就不取；失败只记一笔，不挡单（缓存只管快慢，不改产物）。"""
+        sp = self.spec
+        rng = f"{sp['steps'].get('from') or ''}:{sp['steps'].get('to') or ''}"
+        try:
+            out = self.guji("cache", "pull-judge", "--book", sp["book"], "--range", rng,
+                            "--pipeline", sp.get("pipeline") or "", "-w", self.ws or "")
+        except StageError as e:
+            self.ev(f"判官包没取到（不挡单，现算）：{str(e)[:300]}")
+            return
+        m = re.search(r"判官包：(.+)", out)
+        self.ev(m.group(1).strip() if m else "判官包已取")
+
+    def push_judge(self) -> None:
+        """存包之后把本单新算的判官窗口连同取回的一起存 R2（`GUJI_JUDGE_SHARE=0` 关）。失败只记一笔，不挡单。"""
+        if os.environ.get("GUJI_JUDGE_SHARE", "1") in ("0", "false", "no", "off"):
+            return
+        try:
+            out = self.guji("cache", "push-judge", "--book", self.spec["book"], "-w", self.ws or "", write=True)
+        except StageError as e:
+            self.ev(f"判官包没存上（不挡单）：{str(e)[:300]}")
+            return
+        m = re.search(r"判官包：(.+)", out)
+        self.ev(m.group(1).strip() if m else "判官包已存")
+
     # ── 总流程 ──
     def run(self) -> str:
         hb = threading.Thread(target=self._beat, daemon=True)
@@ -897,6 +923,7 @@ class Job:
                 self.step("check", self.checks)
                 if sp.get("glyph_diff") is not None:
                     self.step("recheck", self.glyph_recheck)
+                self.step("judge", self.pull_judge)
                 self.step("run", self.run_pipeline)
             elif sp["kind"] == "roundcheck":
                 self.step("run", self.run_roundcheck)
@@ -912,6 +939,7 @@ class Job:
                 self.step("push", self.push)
                 if sp["kind"] in ("rerun", "ab"):
                     self.step("patches", self.push_patches)
+                    self.step("judgepush", self.push_judge)
         except Cancelled:
             outcome, err = "cancelled", ("租约已失：失联后这次领单已被收回，单已退回排队" if self.lease_lost
                                          else self._cancel_reason())

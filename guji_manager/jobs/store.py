@@ -180,6 +180,14 @@ def submit(conn, spec: dict, h: str, *, by: str, why: str | None, priority: int 
     return row
 
 
+def merge_pages(conn, job_id: int, old_hash: str, spec: dict, new_hash: str, by: str, msg: str) -> bool:
+    """合并零碎单页重跑（jobs/merge_pages.py）：只有 D1 路径（旧 Postgres 任务库已删）。"""
+    if _d1(conn):
+        from . import store_d1
+        return store_d1.merge_pages(conn, job_id, old_hash, spec, new_hash, by, msg)
+    raise SystemExit("任务库已在 D1，旧 Postgres 路径不支持合并")
+
+
 def _now(conn):
     return conn.execute("SELECT now()").fetchone()[0]
 

@@ -35,6 +35,7 @@
 | L03 | `lib_sparse_agree` | 刻例太少 | 字形库 | human | human | CV3 |
 | L04 | `lib_unrecognized` | 库认不出 | 字形库 | algo | llm_then_human | CV3 |
 | L05 | `garble_gate` | 像框线或墨点 | 字形库 | algo | llm_then_human | CV4 |
+| L06 | `symbol_cell` | 符号格：整理本这位空、库认成口囗□日四或库前三含○（框没切坏） | 字形库 | human | human | GM2 |
 | N01 | `near_form_guard` | 形近字 | 形近护栏 | llm | llm_then_human | CV4 |
 | P01 | `ref_ocr_diff`（旧名 `ref_replaced`） | 识别字与参校本不同：Step6 对位时识别字就≠参校字（replace 段） | 与参校本不一致 | llm | llm_then_human | CV4 |
 | P02 | `ref_final_diff`（旧名 `ref_mismatch`） | 定字与参校本不同：对位相同或坐标对位，最后定字≠参校字 | 与参校本不一致 | llm | llm_then_human | CV4 |
