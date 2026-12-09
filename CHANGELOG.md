@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.7.115] - 测试中
+- PATCH（12-09，A30，用户要）：任务库失败通知不再等整批：failed／blocked 单收尾满 `GUJI_JOBS_FAIL_NOTIFY_MIN`（缺省 5）分钟，即使提交人名下还有单在排队／在跑，也先单独通知这几条（同人这段时间的失败合成一条）；成功单照旧等整批跑完再汇总。此前长期有单在队的提交人（WYG 12-06～12-09 失败 6 条）一条失败通知都收不到。（`store_d1.notify_due`、`notify.message`）
+- PATCH（12-09，A30，用户要）：任务库加「批次」：`guji job submit --batch <名>`（或环境变量 `GUJI_JOBS_BATCH`）把单记进 spec.batch（不进指纹）。同一提交人同一批次的单全部结束（重复单看它指向的那条）就整批汇总通知一次，不再等提交人名下所有单都跑完；任一条失败／拦下仍按 #2182 收尾约 5 分钟单独通知，汇总时不重列。不带批次的单照旧，只是只看名下无批次的单是否跑完。不改 D1 表结构。
+- PATCH（12-09，Book 要）：执行方跑 pipeline 前，若本机人裁根（feedback）下没有 `events/` 目录（新书／新册中心库没人裁），自动给本单带 `GUJI_ALLOW_NO_EVENTS=1` 当空事件照跑，只记一条警告；不再需要单上手带该变量（WYG 14 单、KX #23267 曾整步失败）。目录在、或单上／环境已显式设了该变量的不动。该册其实有人裁时仍要先 `guji db pull`。
+
 ## [0.7.114] - 2026-12-09
 
 - PATCH：拆分收尾第四批：cv 的 `feedback/llm_queue`（待裁清单）、`feedback/vis_queue`（看图待判）、`feedback/cell_image`（按格号取格图）搬进本包（`feedback/llm_queue`、`feedback/vis_queue`、`review_pages/cell_image`），`_cv` 与测试改指本包；看图字块图改经 cv 新公开的 `ops.vis_ask.patch_for_ask`，不再碰 Step 私有名。命令入口改为 `python -m guji_manager.feedback.llm_queue vis-export／vis-import`。cv 那三份下个 MINOR 删。
