@@ -247,11 +247,36 @@ def _heavy_cond() -> str:
     return " OR ".join(parts)
 
 
-def _heavy_args(worker: str) -> list:
-    """（?9 是否领重型单，其后每个重型步两个：能让区间含它的 from 取值、让区间不含它的 to 取值）。"""
+#: 机器注册表（machine）里重型单的分配：pool＝heavy 一律领；pool＝auto 且 caps 含 heavy 且 provider 在此列才领。
+MACHINE_HEAVY_PROVIDERS = ("gcp", "home")
+MACHINE_POOLS = ("auto", "heavy", "light", "none")
+
+
+def machine_policy(conn, worker: str) -> dict | None:
+    """执行方在 machine 表里的分配设定；没登记就 None（退回前缀规则）。"""
+    rows = conn.q("SELECT pool, enabled, provider, caps FROM machine WHERE id = ?", [worker])
+    return rows[0] if rows else None
+
+
+def machine_heavy(pol: dict | None, worker: str) -> bool:
+    """这台机器能不能领重型单。没登记（pol 为 None）退回旧规则：名字前缀（GUJI_JOBS_HEAVY_POOL，缺省 w2-）。"""
+    if pol is None:
+        return worker.startswith(os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT))
+    if pol["pool"] == "heavy":
+        return True
+    if pol["pool"] == "auto":
+        caps = json.loads(pol.get("caps") or "[]")
+        return pol.get("provider") in MACHINE_HEAVY_PROVIDERS and "heavy" in caps
+    return False
+
+
+def _heavy_args(worker: str, heavy: bool | None = None) -> list:
+    """（?9 是否领重型单，其后每个重型步两个：能让区间含它的 from 取值、让区间不含它的 to 取值）。
+    ``heavy`` 给了就用它（claim 里已按 machine 表算好），不给就按名字前缀。"""
     from ..recompute.triggers import DEFAULT_ORDER
-    pool = os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT)
-    out: list = [1 if worker.startswith(pool) else 0]
+    if heavy is None:
+        heavy = worker.startswith(os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT))
+    out: list = [1 if heavy else 0]
     for h in HEAVY_STEPS:
         i = DEFAULT_ORDER.index(h)
         out += [json.dumps(list(DEFAULT_ORDER[:i + 1])), json.dumps(list(DEFAULT_ORDER[:i]))]
@@ -278,12 +303,13 @@ ORDER BY j.priority,
 LIMIT 1""".format(now=NOW, heavy=_heavy_cond())
 
 
-def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None) -> list[tuple[str, list]]:
+def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None,
+                 heavy: bool | None = None) -> list[tuple[str, list]]:
     from .spec import version_n
     from .. import __version__
     from .spec import book_id
     pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__),
-                 json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker)]
+                 json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker, heavy)]
     return [
         (f"UPDATE job SET status = 'running', attempts = attempts + 1, started_at = coalesce(started_at, {NOW}),"
          f" stage = 'claimed', progress = NULL, error = NULL, run_after = NULL, updated_at = {NOW}, mark = ?1"
@@ -305,10 +331,17 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
     ``seen`` 给了就在同一批里报到（领到记 busy＋单号，没领到记 idle），``reap_too`` 先顺手收回过期领单——
     执行方空闲轮询一次只发一个请求（D1 按请求和读行计费）。"""
     from .store import LEASE_MIN, LOST_FREE
+    pol = machine_policy(conn, worker)
+    if pol is not None and not pol["enabled"]:
+        # 排空中的机器：不领新单，但照常报到（看板上显示在线、没领）
+        if seen is not None:
+            conn.batch([_seen_stmt(worker, **{"state": "idle", **{k: v for k, v in seen.items() if k != "job_id"}})])
+        return None
     t = _tag()
     stmts = _reap_stmts(_tag(), LOST_FREE) if reap_too else []
     off = len(stmts)
-    stmts += _claim_stmts(t, worker, session, affinity, kinds, only, LEASE_MIN, skip_books)
+    stmts += _claim_stmts(t, worker, session, affinity, kinds, only, LEASE_MIN, skip_books,
+                          heavy=machine_heavy(pol, worker))
     if seen is not None:
         stmts.append(_seen_stmt(worker, mark=t, **{"state": "idle", **{k: v for k, v in seen.items()
                                                                        if k != "job_id"}}))
@@ -490,3 +523,94 @@ def live_workers(conn, minutes: int = 3) -> list[dict]:
 
 def queue_depth(conn) -> int:
     return int(conn.q("SELECT count(*) AS n FROM job WHERE status = 'queued'")[0]["n"])
+
+
+# ── 机器注册表 machine（2026-12-09）：登记、心跳、看板与管理 ─────────────────────
+
+class MachineConflict(Exception):
+    """同一个 id 已被别的 uuid 登记（另一台机器），本机不能用这个 id。"""
+
+
+class MachineUnknown(Exception):
+    """没登记过，或 uuid 对不上（心跳只认已登记、uuid 相符的机器）。"""
+
+
+_MACHINE_COLS = ("id", "name", "machine_uuid", "env_kind", "provider", "os", "arch", "cpu_cores", "mem_gb", "disk_gb",
+                 "disk_free_gb", "gpu", "python_ver", "torch_ver", "cv_version", "manager_version", "bootstrap_ver",
+                 "caps")
+_MACHINE_ENV_KINDS = ("claude-cloud", "wsl", "server")
+
+
+def _machine_row(m: dict) -> dict:
+    row = {c: m.get(c) for c in _MACHINE_COLS if c != "machine_uuid"}
+    row["machine_uuid"] = m.get("uuid") or m.get("machine_uuid")
+    row["caps"] = json.dumps(m.get("caps") or [])
+    row["name"] = row["id"]
+    return row
+
+
+def machine_register(conn, m: dict) -> str:
+    """机器登记：upsert 自报字段。``pool`` 只在第一次登记时取 ``pool_default``，之后不覆盖（管理员的设定保留）。
+    同 id 已登记别的 uuid → MachineConflict（条件 upsert，一条语句内判，不会两台都进）。"""
+    import re
+    row = _machine_row(m)
+    if not re.fullmatch(r"(srv|wsl|cc)-[A-Za-z0-9]+-[0-9]+", row["id"] or ""):
+        raise ValueError(f"机器 id 格式不对：{row['id']!r}")
+    if not row["machine_uuid"]:
+        raise ValueError("缺 uuid")
+    if row["env_kind"] not in _MACHINE_ENV_KINDS:
+        raise ValueError(f"env_kind 不认：{row['env_kind']!r}")
+    pool = m.get("pool_default") if m.get("pool_default") in MACHINE_POOLS else "light"
+    cols = list(_MACHINE_COLS)
+    vals = [row.get(c) for c in cols]
+    marks = ",".join(f"?{i + 1}" for i in range(len(cols)))
+    sql = (f"INSERT INTO machine ({', '.join(cols)}, pool, seen_at) VALUES ({marks}, ?{len(cols) + 1}, {NOW})"
+           f" ON CONFLICT (id) DO UPDATE SET "
+           + ", ".join(f"{c} = excluded.{c}" for c in cols if c != "id")
+           + f", seen_at = {NOW} WHERE machine.machine_uuid = excluded.machine_uuid RETURNING id")
+    got = conn.batch([(sql, vals + [pool])])[0]
+    if not got:
+        raise MachineConflict(row["id"])
+    return row["id"]
+
+
+def machine_report(conn, m: dict) -> None:
+    """机器心跳：只刷新磁盘、版本与 seen_at；必须已登记且 uuid 相符。"""
+    uid = m.get("uuid") or m.get("machine_uuid")
+    got = conn.batch([(
+        f"UPDATE machine SET disk_free_gb = ?2, cv_version = coalesce(?3, cv_version),"
+        f" manager_version = coalesce(?4, manager_version), torch_ver = coalesce(?5, torch_ver),"
+        f" bootstrap_ver = coalesce(?6, bootstrap_ver), seen_at = {NOW}"
+        " WHERE id = ?1 AND machine_uuid = ?7 RETURNING id",
+        [m.get("id"), m.get("disk_free_gb"), m.get("cv_version"), m.get("manager_version"), m.get("torch_ver"),
+         m.get("bootstrap_ver"), uid])])[0]
+    if not got:
+        raise MachineUnknown(m.get("id"))
+
+
+def machine_ls(conn, minutes: int = 5) -> list[dict]:
+    return conn.q(
+        "SELECT m.*, (m.enabled = 1 AND m.seen_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' minutes'))"
+        " AS online FROM machine m ORDER BY online DESC, m.id", [minutes])
+
+
+def machine_show(conn, mid: str) -> dict | None:
+    rows = conn.q("SELECT * FROM machine WHERE id = ?", [mid])
+    if not rows:
+        return None
+    out = dict(rows[0])
+    out["attempts"] = {r["outcome"]: r["n"] for r in conn.q(
+        "SELECT outcome, count(*) AS n FROM attempt WHERE worker = ? AND finished_at IS NOT NULL GROUP BY outcome",
+        [mid])}
+    return out
+
+
+def machine_set(conn, mid: str, *, pool: str | None = None, note: str | None = None,
+                enabled: int | None = None) -> bool:
+    """管理员改设定（pool／note／enabled）。drain＝enabled 0，undrain＝1，retire＝0 并记备注。"""
+    if pool is not None and pool not in MACHINE_POOLS:
+        raise ValueError(f"pool 不认：{pool!r}")
+    got = conn.batch([(
+        "UPDATE machine SET pool = coalesce(?2, pool), note = coalesce(?3, note), enabled = coalesce(?4, enabled)"
+        " WHERE id = ?1 RETURNING id", [mid, pool, note, enabled])])[0]
+    return bool(got)

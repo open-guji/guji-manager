@@ -179,3 +179,32 @@ WHEN coalesce((SELECT json_extract(spec, '$.manager_min_n') FROM job WHERE id = 
               WHERE name = NEW.worker AND instr(runner, ' m') > 0))), 0)
   -- BEGIN…END 写在一行；注释放在语句里面（init 丢掉以 -- 开头的整段）：store_d1.init 按「;换行」切语句，体内的分号不能紧跟换行
 BEGIN SELECT RAISE(ABORT, 'manager_min：领单执行方的 manager 版本低于单子要求，单子留在排队'); END;
+
+CREATE TABLE IF NOT EXISTS machine (
+  -- 机器注册表（EXE2 2026-12-09）：稳定身份与配置。pool／enabled 只由管理员改，机器不覆盖。
+  -- 生产表：未经用户点头不执行 init／DDL。
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL UNIQUE,
+  machine_uuid  TEXT NOT NULL,
+  env_kind      TEXT NOT NULL CHECK (env_kind IN ('claude-cloud', 'wsl', 'server')),
+  provider      TEXT,
+  os            TEXT,
+  arch          TEXT,
+  cpu_cores     INTEGER,
+  mem_gb        REAL,
+  disk_gb       REAL,
+  disk_free_gb  REAL,
+  gpu           TEXT,
+  python_ver    TEXT,
+  torch_ver     TEXT,
+  cv_version    TEXT,
+  manager_version TEXT,
+  bootstrap_ver TEXT,
+  caps          TEXT,
+  pool          TEXT NOT NULL DEFAULT 'light' CHECK (pool IN ('auto', 'heavy', 'light', 'none')),
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  owner         TEXT,
+  note          TEXT,
+  registered_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  seen_at       TEXT
+);

@@ -147,6 +147,27 @@ def fill(p: argparse.ArgumentParser) -> None:
     s = js.add_parser("workers", help="列执行方：谁在线、空闲还是在跑哪条")
     s.add_argument("--all", action="store_true", help="连已离线的也列")
 
+    s = js.add_parser("machine", help="机器注册表 machine（执行机自己登记：register／report；其余看板与管理）")
+    ms = s.add_subparsers(dest="machine_action", required=True)
+    ms.add_parser("register", help="登记本机（stdin 读 JSON：id、uuid 与自报配置）；同 id 别的 uuid 退出码 3")
+    ms.add_parser("report", help="心跳（stdin 读 JSON：id、uuid 与磁盘、版本）；未登记退出码 4")
+    x = ms.add_parser("ls", help="列机器")
+    x.add_argument("--online", action="store_true", help="只列在线的")
+    x = ms.add_parser("show", help="看一台机器的配置与最近收尾结果")
+    x.add_argument("id")
+    x.add_argument("--json", action="store_true")
+    x = ms.add_parser("set", help="管理员：改分配池／备注")
+    x.add_argument("id")
+    x.add_argument("--pool", choices=["auto", "heavy", "light", "none"])
+    x.add_argument("--note", default=None)
+    x = ms.add_parser("drain", help="管理员：排空（不再领新单，跑完手上的）")
+    x.add_argument("id")
+    x = ms.add_parser("undrain", help="管理员：恢复领单")
+    x.add_argument("id")
+    x = ms.add_parser("retire", help="管理员：退役（置排空并记备注，不删行）")
+    x.add_argument("id")
+    x.add_argument("--why", default="retired")
+
     js.add_parser("init", help="建表（幂等）")
 
     s = js.add_parser("precheck", help="交单前逐册核生效的 cv_version／code／glyph_pin／corpus／model（与来源层）；不连任务库")
@@ -416,6 +437,68 @@ def _central_rev() -> int | None:
         return None
 
 
+def _cmd_machine(a, db) -> None:
+    """机器注册表：register／report 从 stdin 读 JSON（执行机 guji-register 调用），其余看板与管理。"""
+    from . import store as MS
+    from .store_d1 import MachineConflict, MachineUnknown
+    ma = a.machine_action
+    if ma in ("register", "report"):
+        m = json.load(sys.stdin)
+        try:
+            if ma == "register":
+                db(MS.machine_register, m)
+                print(f"已登记 {m.get('id')}")
+            else:
+                db(MS.machine_report, m)
+                print(f"已上报 {m.get('id')}")
+        except MachineConflict as e:
+            print(f"✗ {e} 已被别的机器（别的 uuid）登记，本机拒起", file=sys.stderr)
+            sys.exit(3)
+        except MachineUnknown as e:
+            print(f"✗ {e} 未登记，或 uuid 不符：先 register", file=sys.stderr)
+            sys.exit(4)
+        except ValueError as e:
+            sys.exit(f"✗ {e}")
+    elif ma == "ls":
+        rows = db(MS.machine_ls)
+        for m in rows:
+            if a.online and not m["online"]:
+                continue
+            pol = m["pool"] + ("" if m["enabled"] else "·排空")
+            print(f"{'●' if m['online'] else '○'} {m['id']:<16} {pol:<10} {m['provider'] or '-':<10} "
+                  f"{m['cpu_cores'] or '?'}核/{m['mem_gb'] or '?'}G  盘余 {m['disk_free_gb'] or '?'}G  "
+                  f"cv {m['cv_version'] or '?'}  gm {m['manager_version'] or '?'}  "
+                  f"最近 {_fmt_time(m['seen_at'])}" + (f"  备注 {m['note']}" if m.get("note") else ""))
+        if not rows:
+            print("（machine 表是空的：还没有机器登记）")
+    elif ma == "show":
+        m = db(MS.machine_show, a.id)
+        if m is None:
+            sys.exit(f"✗ 没有机器 {a.id}")
+        if a.json:
+            print(json.dumps(m, ensure_ascii=False, default=str, indent=2))
+        else:
+            for k in ("id", "env_kind", "provider", "pool", "enabled", "cpu_cores", "mem_gb", "disk_gb", "disk_free_gb",
+                      "gpu", "os", "python_ver", "torch_ver", "cv_version", "manager_version", "bootstrap_ver", "caps",
+                      "registered_at", "seen_at", "note"):
+                print(f"{k:<16} {m.get(k)}")
+            print(f"{'收尾结果':<16} {m.get('attempts') or '（无）'}")
+    elif ma in ("set", "drain", "undrain", "retire"):
+        kw = {}
+        if ma == "set":
+            kw = {"pool": a.pool, "note": a.note}
+        elif ma == "drain":
+            kw = {"enabled": 0}
+        elif ma == "undrain":
+            kw = {"enabled": 1}
+        else:
+            from datetime import datetime, timezone
+            kw = {"enabled": 0, "note": f"[retired {datetime.now(timezone.utc):%Y-%m-%dT%H:%MZ}] {a.why}"}
+        if all(v is None for v in kw.values()):
+            sys.exit("✗ 没有要改的（--pool／--note）")
+        print("已改" if db(MS.machine_set, a.id, **kw) else f"✗ 没有机器 {a.id}")
+
+
 def cmd_job(a) -> None:
     act = a.job_action
     if act == "submit":
@@ -596,6 +679,8 @@ def cmd_job(a) -> None:
                   f"  {w.get('session') or ''}" + (f"\n    ⚠ {w['note']}" if w["online"] and w.get("note") else ""))
         if not any(w["online"] for w in rows):
             print("（没有在线的执行方）")
+    elif act == "machine":
+        _cmd_machine(a, db)
     elif act == "cancel":
         print(db(S.cancel, a.id, _actor()))
     elif act == "bump":
