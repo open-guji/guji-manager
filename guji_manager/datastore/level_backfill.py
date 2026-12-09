@@ -156,6 +156,7 @@ def main(argv=None) -> None:
     ap.add_argument("--revert", action="store_true", help="撤回本入口回填的（按 level_backfill 认）")
     ap.add_argument("--apply", action="store_true", help="实写（不加只演练）")
     ap.add_argument("--check-import", action="store_true", help="演练时也逐文件跑 import_scans 演练核行数（慢）")
+    ap.add_argument("--batch-files", type=int, default=1, help="一次导入几个文件（缺省 1；撞库多时调大，如 25）")
     ap.add_argument("--list", metavar="TSV", help="逐条清单写到这个文件")
     args = ap.parse_args(argv)
     conn = connect()
@@ -170,51 +171,58 @@ def main(argv=None) -> None:
         w = {"rows": 0, "files": 0, "by_level": Counter(), "by_group": Counter(), "by_batch": Counter(), "imports": []}
         rep["workspaces"][ws] = w
         wsy = None
-        for path in paths:
-            rev = src.status()
-            b, rebuilt = _file_bytes(src, ws, path)
-            new, rows = plan_file(path, b, BASIS, args.revert)
-            if new is None and rebuilt:
-                print(f"{ws}：{path} 与登记 sha 对不上（上次写了一半？），先跳过，报出来", file=sys.stderr)
-                w.setdefault("sha_mismatch", []).append(path)
-                continue
-            if new is None:
-                continue
-            w["rows"] += len(rows)
-            w["files"] += 1
-            for r in rows:
-                w["by_level"][r["level"]] += 1
-                w["by_group"][r["group"]] += 1
-                w["by_batch"][f"{r['group']}\t{r['batch']}"] += 1
-                if lst:
-                    lst.write(f"{ws}\t{path}\t{r['id']}\t{r['level']}\t{r['group']}\t{r['batch']}\n")
-            if not (args.apply or args.check_import):
+        step = max(1, args.batch_files)
+        for i0 in range(0, len(paths), step):
+            rev = src.status()          # 先取 rev 再读这批文件：之后这批里任何文件有新写入，守卫就停
+            todo = []                   # [(path, 新字节, 行)]
+            for path in paths[i0:i0 + step]:
+                b, rebuilt = _file_bytes(src, ws, path)
+                new, rows = plan_file(path, b, BASIS, args.revert)
+                if new is None and rebuilt:
+                    print(f"{ws}：{path} 与登记 sha 对不上（上次写了一半？），先跳过，报出来", file=sys.stderr)
+                    w.setdefault("sha_mismatch", []).append(path)
+                    continue
+                if new is None:
+                    continue
+                w["rows"] += len(rows)
+                w["files"] += 1
+                for r in rows:
+                    w["by_level"][r["level"]] += 1
+                    w["by_group"][r["group"]] += 1
+                    w["by_batch"][f"{r['group']}\t{r['batch']}"] += 1
+                    if lst:
+                        lst.write(f"{ws}\t{path}\t{r['id']}\t{r['level']}\t{r['group']}\t{r['batch']}\n")
+                todo.append((path, new, rows))
+            if not todo or not (args.apply or args.check_import):
                 continue
             if wsy is None:
                 with tempfile.TemporaryDirectory() as tmp:
                     materialize(src, ws, tmp, prefixes=("workspace.yaml",), with_images=False)
                     wsy = (Path(tmp) / "workspace.yaml").read_bytes()
-            sc = scan_files([(path, (lambda b=new: b)), ("workspace.yaml", (lambda b=wsy: b))], ws)
+            scans = [(path, (lambda b=new: b)) for path, new, _ in todo] + [("workspace.yaml", (lambda b=wsy: b))]
+            sc = scan_files(scans, ws)
             sc.ws = ws
+            pset = {path for path, _, _ in todo}
+            nrows = sum(len(rows) for _, _, rows in todo)
 
-            def guard(cur, ws=ws, rev=rev, path=path):
+            def guard(cur, ws=ws, rev=rev, pset=pset):
                 cur.execute("SELECT pk FROM changes WHERE ws = %s AND rev > %s", (ws, rev))
                 for (pk,) in cur.fetchall():
                     pk = json.loads(pk) if isinstance(pk, str) else pk
-                    if pk and pk[0] == path:
-                        raise SystemExit(f"{ws}：{path} 在 rev {rev} 之后有新写入；重跑")
+                    if pk and pk[0] in pset:
+                        raise SystemExit(f"{ws}：{pk[0]} 在 rev {rev} 之后有新写入；重跑")
 
             label = f"level_backfill{'-revert' if args.revert else ''}:{ws}@{rev}"
             conn.commit()
             dry = import_scans(conn, [sc], label=label, actor="level_backfill", dry_run=True, source="migrate", guard=guard,
-                               only_paths={path})
-            check_import(dry.as_dict(), len(rows), 1)
+                               only_paths=pset)
+            check_import(dry.as_dict(), nrows, len(pset))
             if args.apply:
                 conn.commit()
                 ir = import_scans(conn, [sc], label=label, actor="level_backfill", dry_run=False, source="migrate",
-                                  guard=guard, only_paths={path})
+                                  guard=guard, only_paths=pset)
                 d = ir.as_dict()
-                w["imports"].append({"path": path, "import_id": d["import_id"], "events": d["per_table"]["events"]["update"]})
+                w["imports"].append({"paths": sorted(pset), "import_id": d["import_id"], "events": d["per_table"]["events"]["update"]})
         for k in ("by_level", "by_group", "by_batch"):
             w[k] = dict(w[k].most_common())
     if lst:
