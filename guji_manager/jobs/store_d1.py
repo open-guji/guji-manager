@@ -77,6 +77,19 @@ def submit(conn, spec: dict, h: str, *, by: str, why: str | None, priority: int 
     return row
 
 
+def merge_pages(conn, job_id: int, old_hash: str, spec: dict, new_hash: str, by: str, msg: str) -> bool:
+    """把还在排队、没领过的单改成多页（合并零碎单页重跑，jobs/merge_pages.py）。条件写死在 WHERE：
+    仍是 queued、没领过、指纹还是读到时那个——被领走或被别人改了就不动，返回 False。"""
+    t = _tag()
+    res = conn.batch([
+        (f"UPDATE job SET spec = ?2, spec_hash = ?3, updated_at = {NOW}, mark = ?5"
+         " WHERE id = ?1 AND status = 'queued' AND attempts = 0 AND spec_hash = ?4 RETURNING id",
+         [job_id, json.dumps(spec, ensure_ascii=False), new_hash, old_hash, t]),
+        (_ev("id", "NULL", "merge", "info", "?2", "FROM job WHERE mark = ?1"), [t, msg]),
+    ])
+    return bool(res[0])
+
+
 def list_jobs(conn, *, status=None, book=None, limit=30, mine=None, book_id=None) -> list[dict]:
     q = ["SELECT j.*, (SELECT a.worker FROM attempt a WHERE a.job_id = j.id ORDER BY a.n DESC LIMIT 1) AS worker"
          " FROM job j WHERE 1"]

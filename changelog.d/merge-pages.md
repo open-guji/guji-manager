@@ -1,0 +1,1 @@
+- PATCH：同书零碎单页重跑合并成一单多页（Book 12-08）：`guji job submit` 交 rerun／ab 单、pages 是具体页号时，若同册已有一条还在排队、没领过、除页号外配置全同的单，就把新页并进那条（页号取并集、指纹重算、写 merge 事件），新单记成 duplicate 指向它；已在跑的单不动。`--no-merge-pages` 或 `GUJI_NO_MERGE_PAGES=1` 关。（`jobs/merge_pages.py`、`store_d1.merge_pages`）
