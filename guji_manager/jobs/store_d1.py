@@ -382,14 +382,25 @@ def finish(conn, job_id, attempt_id, outcome, *, error=None, exit_code=None, log
     ])
 
 
+#: 失败／拦下的单不等整批：收尾满这么多分钟就单独通知（同人这段时间里的失败合成一条）。
+#: 以前要等提交人名下没有排队／在跑的单才发，长期有单在队的人（WYG 12-06～12-09 失败 6 条）一条都收不到。
+FAIL_NOTIFY_MIN = float(os.environ.get("GUJI_JOBS_FAIL_NOTIFY_MIN", "5"))
+
+
 def notify_due(conn) -> list[dict]:
-    """同 store.notify_due：某人名下已没有排队／在跑的单，把其没通知过的终态单一次认领。"""
+    """同 store.notify_due：某人名下已没有排队／在跑的单，把其没通知过的终态单一次认领。
+    另：failed／blocked 单收尾满 FAIL_NOTIFY_MIN 分钟即使名下还有单也先认领通知（只认领失败／拦下的，成功的照旧等整批）。"""
+    fail_cut = f"strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ?1 || ' minutes')"
     rows = conn.batch([(
         f"UPDATE job SET notified_at = {NOW}"
-        f" WHERE notified_at IS NULL AND status IN {_TERM_SQL} AND submitted_by IN ("
+        f" WHERE notified_at IS NULL AND status IN {_TERM_SQL} AND (submitted_by IN ("
         f"   SELECT DISTINCT c.submitted_by FROM job c WHERE c.notified_at IS NULL AND c.status IN {_TERM_SQL}"
         "    AND NOT EXISTS (SELECT 1 FROM job q WHERE q.submitted_by = c.submitted_by AND q.status IN ('queued','running')))"
-        " RETURNING id, kind, book, status, error, submitted_by, json_extract(spec, '$.why') AS why", [])])[0]
+        "  OR (status IN ('failed', 'blocked') AND submitted_by IN ("
+        "   SELECT DISTINCT f.submitted_by FROM job f WHERE f.notified_at IS NULL AND f.status IN ('failed', 'blocked')"
+        f"    AND f.finished_at <= {fail_cut})))"
+        " RETURNING id, kind, book, status, error, submitted_by, json_extract(spec, '$.why') AS why",
+        [FAIL_NOTIFY_MIN])])[0]
     if rows:
         # 单上的提醒（warn 事件）一起带回：重试成功前的失败、不挡单的补入账失败等，只看终态会漏（GM2 11-25 #17277）
         sql = ("SELECT job_id, stage, msg FROM event WHERE level = 'warn'"
