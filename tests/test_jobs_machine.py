@@ -37,6 +37,18 @@ def test_register_conflict_and_pool_kept(conn):
     assert SD.machine_policy(conn, "srv-gcp-1")["pool"] == "light"
 
 
+def test_cloud_machine_can_take_over_id_but_server_cannot(conn):
+    cc = dict(id="cc-C-1", uuid="u-a", env_kind="claude-cloud", provider="anthropic", pool_default="light")
+    SD.machine_register(conn, cc)
+    with pytest.raises(SD.MachineConflict):
+        SD.machine_register(conn, {**cc, "uuid": "u-b"})                    # 没带 takeover：照旧拒
+    SD.machine_register(conn, {**cc, "uuid": "u-b", "takeover": True})      # 容器重置后接管
+    assert conn.q("SELECT machine_uuid FROM machine WHERE id = 'cc-C-1'")[0]["machine_uuid"] == "u-b"
+    SD.machine_register(conn, _m())
+    with pytest.raises(SD.MachineConflict):
+        SD.machine_register(conn, _m(uuid="u-x", takeover=True))            # srv 不认 takeover
+
+
 def test_report_needs_matching_uuid(conn):
     SD.machine_register(conn, _m())
     SD.machine_report(conn, {"id": "srv-gcp-1", "uuid": "u-1", "disk_free_gb": 33.0})
