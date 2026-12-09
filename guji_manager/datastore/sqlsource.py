@@ -37,11 +37,13 @@ class SqlSource:
         for k, v in filters.items():
             if not k.replace("_", "").isalnum():
                 raise ValueError(f"列名不对：{k}")
+            # 不要给列包 CAST(... AS TEXT)：包了就用不上 (ws, src_path, id) 主键，每页全表扫（12-09 D1 过载主因）。
+            # SQLite 比较时按列的亲和性转换参数，整数列传字符串照样对得上。
             if isinstance(v, (list, tuple, set, frozenset)):
-                conds.append(f'CAST("{k}" AS TEXT) = ANY(%s)')
+                conds.append(f'"{k}" = ANY(%s)')
                 args.append([str(x) for x in v])
             else:
-                conds.append(f'CAST("{k}" AS TEXT) = %s')
+                conds.append(f'"{k}" = %s')
                 args.append(str(v))
         what = "*" if cols is None else ", ".join(f'"{c}"' for c in cols)
         q = f'SELECT rowid AS _rid, {what} FROM "{table}" WHERE rowid > %s'
