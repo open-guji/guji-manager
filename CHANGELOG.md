@@ -4,6 +4,12 @@
 
 ## [未发版]
 
+## [0.7.120] - 2026-12-09
+
+- PATCH（12-09，EXE2）：没有中转站令牌（CLAUDE_RELAY_TOKEN）的执行方不再认领通知。认领会把单标成已通知，它却发不出去，别的有令牌的机器就再也不发（12-09 EXE2 通知测试：失败批次 #23441 失败后 12 分钟没有失败通知，嫌疑就是这条）。被中转站回 404（花名册没这个名字）时日志写明单号。
+- PATCH（12-09，GM4）：`render_page`（`guji export md`／第五步 lines.md）把 Step3 人钉整列里 kind 写成裸 `jiazhu`、带 sub a/b 的夹注格认回 `jiazhu_a`/`jiazhu_b`。此前整列被平铺成正文，与 char 生成的分行稿往返不同，land/launch 报「往返不同」不写 book-text（全唐文 115 p113 col1，w8b 包）。根因在钉子写法（`_apply_manual_cells` 原样取 `c["kind"]`），建议钉子写 jiazhu_a/jiazhu_b。
+- PATCH（12-09，GM4）：`formats/guji_page_cv.export_page` 同样把裸 `jiazhu`＋sub a/b 的格按 sub 认回（lane 查表此前落到 main，lines.md 平铺；与上一条同一根因，115 p113 修完 render_page 后 lines.md 这一路仍不同）。
+
 ## [0.7.119] - 2026-12-09
 
 - PATCH（12-09，EXE2）：`guji_jobs machine register` 的 payload 带 `takeover` 时，Claude 云端机（env_kind=claude-cloud）可接管已登记的 id（云端容器重置后 uuid 留不住）；srv／wsl 仍严格按 uuid，同 id 别的 uuid 拒。
