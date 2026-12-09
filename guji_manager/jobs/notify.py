@@ -36,7 +36,11 @@ def message(jobs: list[dict]) -> str | None:
         return None
     n_ok = sum(j["status"] == "succeeded" for j in jobs)
     bad = [j for j in jobs if j["status"] in ("failed", "blocked")]
-    head = f"【任务库】你提交的 {len(jobs)} 条单已全部结束：{n_ok} 成功" + (f"，{len(bad)} 未成" if bad else "") + "。"
+    if bad and n_ok == 0 and len(bad) == len([j for j in jobs if j["status"] != "cancelled"]):
+        # 失败即时通知（名下可能还有单在排队／在跑，见 store_d1.FAIL_NOTIFY_MIN）
+        head = f"【任务库】你提交的单有 {len(bad)} 条未成（失败／拦下），名下其余单若还在跑，跑完另行汇总。"
+    else:
+        head = f"【任务库】你提交的 {len(jobs)} 条单已全部结束：{n_ok} 成功" + (f"，{len(bad)} 未成" if bad else "") + "。"
     lines = []
     for j in jobs:
         tail = f"：{(j['error'] or '').splitlines()[0][:120]}" if j["status"] != "succeeded" and j["error"] else ""

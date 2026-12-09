@@ -92,7 +92,26 @@ def test_notify_waits_until_all_done(conn):
     j, att = S.claim(conn, "w1")
     S.finish(conn, j["id"], att["id"], "failed", error="代码错")
     assert S.get(conn, a["id"])["status"] == "failed"
-    assert S.notify_due(conn) == []                    # 还有一条在排队
+    assert S.notify_due(conn) == []                    # 还有一条在排队，失败也还没满 FAIL_NOTIFY_MIN
+
+
+def test_failed_notified_without_waiting_for_batch(conn, monkeypatch):
+    monkeypatch.setattr(store_d1, "FAIL_NOTIFY_MIN", 0)
+    a = _sub(conn, "h1")
+    b = _sub(conn, "h2", book="vol02")
+    c = _sub(conn, "h3", book="vol03")
+    j, att = S.claim(conn, "w1")
+    S.finish(conn, j["id"], att["id"], "succeeded")
+    j2, att2 = S.claim(conn, "w1")
+    S.finish(conn, j2["id"], att2["id"], "failed", error="代码错")
+    due = S.notify_due(conn)                           # 第三条还在排队：只认领失败那条，成功的等整批
+    assert [[x["id"] for x in g["jobs"]] for g in due] == [[j2["id"]]]
+    assert due[0]["jobs"][0]["status"] == "failed"
+    assert S.notify_due(conn) == []
+    j3, att3 = S.claim(conn, "w1")
+    S.finish(conn, j3["id"], att3["id"], "succeeded")
+    due = S.notify_due(conn)                           # 整批跑完：补发剩下的成功单
+    assert sorted(x["id"] for x in due[0]["jobs"]) == sorted({a["id"], b["id"], c["id"]} - {j2["id"]})
 
 
 def test_env_failure_requeues_with_backoff(conn):
