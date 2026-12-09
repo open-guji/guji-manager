@@ -66,17 +66,22 @@ function queueSave(){if(!DB){setSync("未联网存档（只存在本浏览器）
 async function flush(){
   if(!DB||inflight)return;inflight=true;
   try{
+    // 批量并发写（sheldon 12-09：逐份 await 太慢）：先收齐要写/删的文档，每批 16 份同时发出
+    const ops=[];
     for(const c of D.cards)for(const s of c.samples){
       const id=s.id,x=st.v[id],had=savedT[id]||0,ref=DB.doc(D.coll+"/c_"+safeId(id));
-      if(x&&x.t!==had){await ref.set(Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book,id,card:c.char,v:cellVal(c,id),t:x.t},uOf(c,s)!=null?{u:uOf(c,s)}:{},st.nl[id]?{no_glyph_lib:true}:{}));savedT[id]=x.t}
-      else if(!x&&had){await ref.delete();delete savedT[id]}
+      if(x&&x.t!==had){const t=x.t,doc=Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book,id,card:c.char,v:cellVal(c,id),t},uOf(c,s)!=null?{u:uOf(c,s)}:{},st.nl[id]?{no_glyph_lib:true}:{});ops.push(()=>ref.set(doc).then(()=>{savedT[id]=t}))}
+      else if(!x&&had)ops.push(()=>ref.delete().then(()=>{delete savedT[id]}));
     }
     // 卡头改字（整卡都是这个字）也每改即存：文档 k_<卡字>
     for(const c of D.cards){
       const k=c.char,t=st.pickT[k]||0,had=savedK[k]||0,ref=DB.doc(D.coll+"/k_"+safeId(k));
-      if(st.pick[k]&&t!==had){await ref.set(Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book,card:k,pick:st.pick[k],ids:c.samples.map(s=>s.id).concat(c.followers),t},c.u_of&&Object.keys(c.u_of).length?{u_of:c.u_of}:{}));savedK[k]=t}
-      else if(!st.pick[k]&&had){await ref.delete();delete savedK[k]}
+      if(st.pick[k]&&t!==had){const doc=Object.assign({page_type:TPL.type,tpl_version:TPL.version,book:D.book,card:k,pick:st.pick[k],ids:c.samples.map(s=>s.id).concat(c.followers),t},c.u_of&&Object.keys(c.u_of).length?{u_of:c.u_of}:{});ops.push(()=>ref.set(doc).then(()=>{savedK[k]=t}))}
+      else if(!st.pick[k]&&had)ops.push(()=>ref.delete().then(()=>{delete savedK[k]}));
     }
+    if(ops.length){SAVE_PEND=ops.length;saveTip()}
+    try{for(let i=0;i<ops.length;i+=16){await Promise.all(ops.slice(i,i+16).map(f=>f()));SAVE_PEND=Math.max(0,ops.length-i-16);saveTip()}}
+    finally{SAVE_PEND=0}
     setSync("已存后台");
   }catch(e){setSync("后台存档失败，重试中："+(e.code||e.message));timer=setTimeout(flush,8000)}
   finally{inflight=false}

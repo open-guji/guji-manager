@@ -3,19 +3,12 @@
 // 没有文档的项＝未确认；下游（expand/cp-apply/ledger）只认带 how 的文档。
 // 翻页（「本页没问题」）用 S.savePage：把本页各项的完整文档（page_items）和 page_ok 的 id 列表一次写进 s_ 文档，
 // 逐项文档照常后台补写；下游 results.expand 用 s_ 文档补齐没写成的逐项文档（全唐文 11-30：75 格只写成 50 份）。
-// 还没写进后台的项数显示在翻页按钮旁（showPend），有未存的关页会先提示。
+// 还没写进后台的项数显示在右下角浮签（showPend），有未存的关页会先提示。
 const STORES=[];
 const FLUSH_PAR=16;  // 逐项文档并发写的批大小
 function pendCount(){return STORES.reduce((n,f)=>n+f(),0)+(typeof PEND_DOCS==="number"?PEND_DOCS:0)}
-// 翻页按钮旁的「还有 N 格未存后台」：每个 #next/#next2 后面挂一个 span.pend
-function showPend(){
-  const n=pendCount();
-  for(const bid of ["next","next2"]){const b=document.getElementById(bid);if(!b)continue;
-    let e=b.parentNode.querySelector(".pend[data-for='"+bid+"']");
-    if(!e){e=document.createElement("span");e.className="pend";e.dataset.for=bid;e.setAttribute("role","status");
-      e.style.cssText="font-size:12px;color:var(--bad,#b3372c);font-weight:600";b.after(e)}
-    e.textContent=n?`还有 ${n} 格未存后台，请稍等`:""}
-}
+// 未存后台的项数显示在右下角浮签（setSync 同一个，position:fixed 不占版面；原先挂在翻页按钮旁，页顶按钮旁文字一变整排跳，sheldon 12-09）
+function showPend(){SAVE_PEND=pendCount();saveTip()}
 addEventListener("beforeunload",e=>{if(typeof DB!=="undefined"&&DB&&pendCount()>0){e.preventDefault();e.returnValue=""}});
 function lsRaw(k){try{const x=localStorage.getItem(k);return x?JSON.parse(x):null}catch(e){return null}}
 function makeStore(o){
