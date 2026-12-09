@@ -5,10 +5,10 @@
 规矩全文见仓里 [doc/版本号规矩.md](https://github.com/open-guji/guji-manager/blob/dev/doc/版本号规矩.md)（2026-11-03 起，全部仿照 open-guji-cv）。要点：
 
 - guji-manager 用自己的 `vX.Y.Z` tag（和 cv 同名不同仓，说的时候写「manager v0.2.0」），**不钉到册、不进产物指纹**，所以发版不会让任何册过期。
-- 分支：PR 一律投 **dev**；准备发版时从 dev 切 `rc/vX.Y.Z` 测；测完用 merge commit 合进 **main**，在合并提交上打 tag。main 只接发版，Wiki 也随 main 同步。
+- 分支：**不开 PR，直接 commit 推 dev**（12-08 定）；准备发版时从 dev 切 `rc/vX.Y.Z` 测；测完用 merge commit 合进 **main**，在合并提交上打 tag。main 只接发版，Wiki 也随 main 同步。
 - PATCH（Z）：修 bug、新命令、从 cv 搬来单个命令、文档。不用问用户。
 - MINOR（Y）：用法要跟着变（已有命令不兼容、契约范围变、拆分一个阶段做完）。MINOR 升版要用户点头，还要整体重改 Wiki（下一节）。
-- 合 PR 前跑 `python scripts/check_rc_target.py <目标分支>`，发版后跑 `python scripts/check_release_tags.py`。
+- 推送前跑 `python scripts/check_rc_target.py <目标分支>`，发版后跑 `python scripts/check_release_tags.py`。
 - 推 tag 自动建 GitHub Release，挂 wheel。每版改了什么写在 [CHANGELOG.md](https://github.com/open-guji/guji-manager/blob/dev/CHANGELOG.md)。
 
 ## Wiki 什么时候改
@@ -28,7 +28,7 @@
 
 ## 怎么改
 
-- 源文件在主仓 `wiki/`，图在 `wiki/images/`，走 PR、和代码一起审。
+- 源文件在主仓 `wiki/`，图在 `wiki/images/`，直接推 dev、和代码一起改。
 - 合进 main 后 Action `wiki-sync` 自动把 `wiki/` 整个同步到 GitHub Wiki。**别在 Wiki 网页上直接改**，会被下次同步覆盖。
 - 截图尽量用真数据（殿本总目 vol03 是现成的演示册）；示意图的源 HTML 在 `wiki/images/src/`，改完用 Playwright 重新截。
 

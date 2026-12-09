@@ -11,7 +11,7 @@
 - 接口契约：open-guji-cv 仓 `doc/参考/契约.md`；本仓 [COMPAT.md](COMPAT.md) 记每个 manager 版本支持哪些契约
 - 调用方式：跑管线经子进程 `guji-cv`（`GUJI_CV_BIN` 指定，缺省 PATH）；manager 的命令作为插件装进 cv 的 `guji`（entry point `guji.commands`／`guji.hooks`／`guji.post_promote`）；要用 cv 的函数一律经门面 `guji_manager/_cv.py`（优先 cv `manager_api`），不直接 import `open_guji_cv` 内部。现状与例外见 [深度清理与架构整理路线](doc/参考/深度清理与架构整理路线.md) 第三节；`tests/test_cv_surface.py` 守着静态 import、`import_module`、`python -c` 代码串与 `_FALLBACK` 私有名四处，存量列在白名单里只许删不许加
 - 版本：`vX.Y.Z` tag，规矩同 open-guji-cv，见 [doc/版本号规矩.md](doc/版本号规矩.md)；**不钉到册、不进产物指纹**
-- 分支：**PR 一律投 `dev`**；发版从 dev 切 `rc/vX.Y.Z`，测完 merge 进 `main` 打 tag。main 只接发版。合 PR 前跑 `python scripts/check_rc_target.py <目标分支>`
+- 分支：**不开 PR，直接 commit 推 `dev`**（12-08 sheldon 定）；发版从 dev 切 `rc/vX.Y.Z`，测完 merge 进 `main` 打 tag。main 只接发版。推送前跑 `python scripts/check_rc_target.py <目标分支>`
 
 ## 安装
 
