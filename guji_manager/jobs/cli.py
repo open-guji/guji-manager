@@ -59,6 +59,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--pages", default=None,
                    help="页集（3-6,9／all／auto／auto:<rev>）。不写时：从 context_decide／seed_admit 起的纯重放、cv 同铺底包、没改配置，"
                         "就自动只跑铺底包所记中心库 rev 之后入库了人裁／AI 裁定的页（auto）；其余整册")
+    s.add_argument("--no-merge-pages", action="store_true",
+                   help="不把这单的页号并进同册已在排队的同配置单（缺省并，同书零碎单页合成一单多页）")
     s.add_argument("--no-force", action="store_true", help="不加 --force（按指纹能跳就跳）")
     s.add_argument("--corpus", type=int, default=None)
     s.add_argument("--glyph-pin", type=int, default=None)
@@ -443,14 +445,23 @@ def cmd_job(a) -> None:
                 miss = PN.not_in_book(spec["params"], ls)
                 if miss:
                     print(PN.message(spec["book"], miss), file=sys.stderr)
+        merged, db0 = None, None
+        if not (getattr(a, "again", False) or getattr(a, "after", None) or getattr(a, "dry_run", False)
+                or getattr(a, "no_merge_pages", False)):
+            from . import merge_pages as MP
+            if MP.eligible(spec):
+                spec, merged = MP.merge_into_queued(db0 := S.DB(), S, spec, by=_actor())
         h = SP.spec_hash(spec)
         if a.dry_run:
             print(json.dumps(spec, ensure_ascii=False, indent=1))
             print("指纹", h)
             return
-        db = S.DB()
+        db = db0 if merged is not None else S.DB()
         row = db(S.submit, spec, h, by=_actor(), why=spec.get("why"), priority=a.priority,
                  depends_on=a.after, again=a.again)
+        if merged:
+            print(f"⇢ 并入排队中的 #{merged['id']}：页号 {merged['old_pages']} → {merged['new_pages']}"
+                  f"（同书零碎单页合并成一单；不想合加 --no-merge-pages）")
         if row["status"] == "duplicate":
             print(f"= #{row['id']} 与 #{row['duplicate_of']}（{row['dup_status']}）同一配置，不另跑；"
                   f"看结果：guji job show {row['duplicate_of']}（确要再跑加 --again）")
