@@ -602,9 +602,24 @@ class Job:
         self.allow_no_events = True
         self.ev(f"人裁事件目录不存在（{fb}/events）：当空事件照跑（新书／新册无人裁；若本该有人裁，先 guji db pull）", level="warn")
 
+    def _log_cache_dir(self) -> None:
+        """开跑记一行持久缓存目录现状（有无、几项、多大），读回「GUJI_CACHE_DIR 是否持久」不必上机器 ls（T2，12-09）。"""
+        d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(_DOTCACHE / "guji-jobs-cache")
+        try:
+            p = Path(d)
+            if not p.is_dir():
+                self.ev(f"缓存目录 {d} 不存在（本单是冷启动，首建）")
+                return
+            n = sum(1 for _ in p.iterdir())
+            mb = _du(p) / 1048576
+            self.ev(f"缓存目录 {d} 已有 {n} 项、{mb:.0f} MB（热启动）")
+        except Exception as e:  # noqa: BLE001 —— 只是读回，出错不碍跑
+            self.ev(f"缓存目录 {d} 读不了（忽略）：{e}", level="warn")
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._allow_no_events_if_missing()
+        self._log_cache_dir()
         self._migrate_decide_name()
         frm, to = sp["steps"]["from"], sp["steps"]["to"]
         plan = self._uid_split(frm, to)
