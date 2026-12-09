@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.116] - 测试中
+## [0.7.116] - 2026-12-09
 
 - PATCH（12-09，Admin）：`datastore/sqlsource.py` 的 `SqlSource.rows` 过滤列不再包 `CAST(列 AS TEXT)`：包了之后 events 等表的 `(ws, src_path, id)` 主键索引用不上，每页按 rowid 全表扫（12-09 D1 过载主因，当天 3793 次读 18.7 亿行）。结果行不变，只是走索引。
 
