@@ -19,6 +19,13 @@ import pytest
 from open_guji_cv.clustering.synth import degrade, synthetic_glyph
 
 
+@pytest.fixture(autouse=True)
+def _pending_marker_env(tmp_path, monkeypatch):
+    """未上传标记落临时缓存目录；老用例默认放行（它们不走真上传），专测的用例自己去掉放行。"""
+    monkeypatch.setenv("GUJI_DATA_CACHE", str(tmp_path / "datacache"))
+    monkeypatch.setenv("GUJI_VERIFY_ALLOW_UNUPLOADED", "1")
+
+
 def _png(seed: int) -> bytes:
     g = degrade(synthetic_glyph(random.Random(300 + seed)), random.Random(seed), wear=0.3)
     ok, buf = cv2.imencode(".png", 255 - (g * 255).astype("uint8"))
@@ -346,3 +353,19 @@ def test_snapshot_records_borrow_scope_and_pinned_build_honors_it(ws, tmp_path):
     out2 = snapshot(ws, note="借全部")
     assert out2["digest"] != out["digest"] and "borrow_how" not in load_manifest(ws, out2["pin"])
     assert out2["fingerprints"]["borrow_fingerprint"] == "lend"
+
+
+def test_verify_refuses_before_upload(ws, monkeypatch):
+    """出了快照还没 snapshot-upload --execute 就 pin-verify：先报未上传，不去 GET（GET 会让 blob 域缓存 404 四小时）。"""
+    from guji_manager.ops.glyph_snapshot import _pending_marker, snapshot, verify_remote
+    from open_guji_cv.core.glyph_pin import load_manifest
+    snapshot(ws)
+    man = load_manifest(ws, 1)
+    monkeypatch.delenv("GUJI_VERIFY_ALLOW_UNUPLOADED")
+    assert _pending_marker(man["ws"], 1).exists()
+
+    class Boom:
+        def fetch_blobs(self, *a, **k):
+            raise AssertionError("不该去取")
+    with pytest.raises(SystemExit, match="还没 snapshot-upload"):
+        verify_remote(ws, 1, src=Boom())

@@ -48,6 +48,12 @@ def build_key() -> dict:
             "algo": dict(ALGO_VERSIONS)}
 
 
+def _pending_marker(man_ws: str, n: int) -> Path:
+    """「出了快照、还没 snapshot-upload --execute」的本机标记（缓存目录，不进数据目录、不推库）。"""
+    root = Path(os.environ.get("GUJI_DATA_CACHE") or Path.home() / ".cache" / "guji-data")
+    return root / "snapshot-pending" / f"{man_ws}-g{n}"
+
+
 def _sha256(p: Path) -> str:
     from .._cv import sha256_file
     return sha256_file(p)
@@ -391,6 +397,9 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
             raise
     mp.write_text(_dump(man), encoding="utf-8")
     out["gate"] = man["gate"]
+    mk = _pending_marker(man["ws"], n)      # 上传前 pin-verify 的 GET 会让 blob 域把 404 缓存 4 小时（12-09 SGW g2）
+    mk.parent.mkdir(parents=True, exist_ok=True)
+    mk.write_text(man["created"], encoding="utf-8")
     return out
 
 
@@ -493,6 +502,8 @@ def upload_blobs(ws: Path, version: int, *, execute: bool = False, full: bool = 
         from .._cv import upload_files
         plan["upload"] = {ext: upload_files(d, bucket="main", ext=ext) for ext, d in have.items() if d}
         plan["executed"] = True
+        if all(k in ("uploaded", "exists") for d in plan["upload"].values() for k in d) and not absent:
+            _pending_marker(load_manifest(ws, version)["ws"], version).unlink(missing_ok=True)
     return plan
 
 
@@ -505,6 +516,11 @@ def verify_remote(ws: Path, version: int, src=None, *, full: bool = False) -> di
     if man is None:
         raise SystemExit(f"没有字形库 g{version} 的清单")
     full_n = len(man["items"])
+    mk = _pending_marker(man["ws"], version)
+    if mk.exists() and os.environ.get("GUJI_VERIFY_ALLOW_UNUPLOADED") != "1":
+        raise SystemExit(f"g{version} 出了快照还没 snapshot-upload --execute（本机有未上传标记）：现在 pin-verify 会去 GET 还没传的 sha，"
+                         f"blob 域会把 404 缓存 4 小时。先 guji glyph-db snapshot-upload --pin {version} --execute；"
+                         f"确要核（标记过期）设 GUJI_VERIFY_ALLOW_UNUPLOADED=1")
     man, skipped = _new_since_previous(Path(ws), man, full)
     with tempfile.TemporaryDirectory() as td:
         info = assemble(Path(ws), man, Path(td) / "g", local=False, src=src, cache=BlobCache(Path(td) / "cache"))

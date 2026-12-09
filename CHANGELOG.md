@@ -4,6 +4,12 @@
 
 ## [未发版]
 
+## [0.7.117] - 2026-12-09
+
+- PATCH（12-09，EXE2）：任务库加 `machine` 表（机器注册：稳定 id、uuid、自报配置、管理员设的 pool／enabled）；`guji_jobs machine register|report|ls|show|set|drain|undrain|retire`；领单按 machine.pool 分配重型单（未登记的机器退回 `w2-` 前缀）；排空的机器不领新单。建表用 `guji_jobs init`（幂等，只新增 machine 表）；表还没建时领单照旧按前缀规则，不受影响。
+- PATCH（12-09，GM2，SGW g2 pin-verify 撞 CDN 负缓存）：`glyph-db snapshot` 出号后在本机缓存目录记「未上传」标记，`snapshot-upload --execute` 全成功才清；标记在时 `pin-verify` 直接拒（报先上传），不再去 GET 还没传的 sha——blob.open-guji.com 会把 404 缓存 4 小时。应急 GUJI_VERIFY_ALLOW_UNUPLOADED=1。
+- PATCH（12-09，GM2，CV0 定）：推库事件闸：新写／改写的裁定事件缺 `payload.level` 一律拒推（InvalidEventRefused）；不要求的有看图结论／文意裁定／模型判断来源、level=machine、批次覆盖表、人授意批、非裁定类。为去掉读口「缺 level 按 actor 推」兜底（顺序见 ai-team domain/GM/GM2/交接-1204/去读口兜底-顺序方案-1209.md）。应急 GUJI_ALLOW_INVALID_EVENTS=1。
+
 ## [0.7.116] - 2026-12-09
 
 - PATCH（12-09，Admin）：`datastore/sqlsource.py` 的 `SqlSource.rows` 过滤列不再包 `CAST(列 AS TEXT)`：包了之后 events 等表的 `(ws, src_path, id)` 主键索引用不上，每页按 rowid 全表扫（12-09 D1 过载主因，当天 3793 次读 18.7 亿行）。结果行不变，只是走索引。
