@@ -590,13 +590,16 @@ def machine_register(conn, m: dict) -> str:
     if row["env_kind"] not in _MACHINE_ENV_KINDS:
         raise ValueError(f"env_kind 不认：{row['env_kind']!r}")
     pool = m.get("pool_default") if m.get("pool_default") in MACHINE_POOLS else "light"
+    takeover = bool(m.get("takeover")) and row["env_kind"] == "claude-cloud"
     cols = list(_MACHINE_COLS)
     vals = [row.get(c) for c in cols]
     marks = ",".join(f"?{i + 1}" for i in range(len(cols)))
     sql = (f"INSERT INTO machine ({', '.join(cols)}, pool, seen_at) VALUES ({marks}, ?{len(cols) + 1}, {NOW})"
            f" ON CONFLICT (id) DO UPDATE SET "
            + ", ".join(f"{c} = excluded.{c}" for c in cols if c != "id")
-           + f", seen_at = {NOW} WHERE machine.machine_uuid = excluded.machine_uuid RETURNING id")
+           + f", seen_at = {NOW}"
+           # Claude 云端容器会重置、本机 uuid 留不住：cc 机器可带 takeover 接管 id（srv／wsl 仍严格按 uuid 判）
+           + ("" if takeover else " WHERE machine.machine_uuid = excluded.machine_uuid") + " RETURNING id")
     got = conn.batch([(sql, vals + [pool])])[0]
     if not got:
         raise MachineConflict(row["id"])
