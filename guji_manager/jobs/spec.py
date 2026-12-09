@@ -133,8 +133,8 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "bench", "manager_min", "manager_min_n", "book_code"}
-_NOT_HASHED = ("why", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
+         "glyph_diff", "db_rev", "roundcheck", "bench", "manager_min", "manager_min_n", "book_code", "batch"}
+_NOT_HASHED = ("why", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "batch")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
 class SpecError(ValueError):
@@ -316,6 +316,12 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     if not s["ws_repo"]:
         s["ws_repo"] = ws_repo_of(book_id(s) or "")
     s["why"] = s.get("why") or None
+    if s.get("batch"):                        # 批次名：只管通知（整批跑完汇总一次），不进指纹
+        s["batch"] = str(s["batch"]).strip()
+        if not re.match(r"^[^\s'\"]{1,80}$", s["batch"]):
+            raise SpecError(f"batch 不合规（1–80 字、不含空白和引号）：{s['batch']!r}")
+    else:
+        s.pop("batch", None)                  # 没给就不写进单子：旧单的标准形不变
     s.pop("manager_min_n", None)              # 由 manager_min 推，不收手填
     if s.get("manager_min"):
         s["manager_min_n"] = version_n(s["manager_min"])

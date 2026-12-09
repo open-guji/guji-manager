@@ -30,13 +30,26 @@ def _token() -> str | None:
         return None
 
 
-def message(jobs: list[dict]) -> str | None:
-    """通知正文；全是被取消的单就不打扰（返回 None）。"""
+def message(jobs: list[dict], group: dict | None = None) -> str | None:
+    """通知正文；全是被取消的单就不打扰（返回 None）。``group`` 是 notify_due 的分组（带 batch／done／counts）。"""
     if all(j["status"] == "cancelled" for j in jobs):
         return None
+    g = group or {}
     n_ok = sum(j["status"] == "succeeded" for j in jobs)
     bad = [j for j in jobs if j["status"] in ("failed", "blocked")]
-    head = f"【任务库】你提交的 {len(jobs)} 条单已全部结束：{n_ok} 成功" + (f"，{len(bad)} 未成" if bad else "") + "。"
+    batch = g.get("batch")
+    if batch and g.get("done"):
+        c = g.get("counts") or {}
+        nb = c.get("failed", 0) + c.get("blocked", 0)
+        head = (f"【任务库】批次「{batch}」全部结束：共 {g.get('total')} 条，{c.get('succeeded', 0)} 成功"
+                + (f"，{nb} 未成" if nb else "") + (f"，{c['cancelled']} 已停" if c.get("cancelled") else "") + "。"
+                + ("（未成的单收尾时已另行通知过的不再列出）" if nb > len(bad) else ""))
+    elif bad and n_ok == 0 and len(bad) == len([j for j in jobs if j["status"] != "cancelled"]):
+        # 失败即时通知（名下／本批可能还有单在排队／在跑，见 store_d1.FAIL_NOTIFY_MIN）
+        where = f"批次「{batch}」" if batch else "你提交的单"
+        head = f"【任务库】{where}有 {len(bad)} 条未成（失败／拦下），其余单若还在跑，全部结束后另行汇总。"
+    else:
+        head = f"【任务库】你提交的 {len(jobs)} 条单已全部结束：{n_ok} 成功" + (f"，{len(bad)} 未成" if bad else "") + "。"
     lines = []
     for j in jobs:
         tail = f"：{(j['error'] or '').splitlines()[0][:120]}" if j["status"] != "succeeded" and j["error"] else ""
@@ -107,7 +120,7 @@ def notify_submitters(db, say=print) -> int:
         return 0
     for g in due:
         ids = [j["id"] for j in g["jobs"]]
-        text = message(g["jobs"])
+        text = message(g["jobs"], g)
         if text is None:
             continue
         r = _send(g["by"], text)

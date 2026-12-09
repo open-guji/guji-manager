@@ -92,7 +92,26 @@ def test_notify_waits_until_all_done(conn):
     j, att = S.claim(conn, "w1")
     S.finish(conn, j["id"], att["id"], "failed", error="代码错")
     assert S.get(conn, a["id"])["status"] == "failed"
-    assert S.notify_due(conn) == []                    # 还有一条在排队
+    assert S.notify_due(conn) == []                    # 还有一条在排队，失败也还没满 FAIL_NOTIFY_MIN
+
+
+def test_failed_notified_without_waiting_for_batch(conn, monkeypatch):
+    monkeypatch.setattr(store_d1, "FAIL_NOTIFY_MIN", 0)
+    a = _sub(conn, "h1")
+    b = _sub(conn, "h2", book="vol02")
+    c = _sub(conn, "h3", book="vol03")
+    j, att = S.claim(conn, "w1")
+    S.finish(conn, j["id"], att["id"], "succeeded")
+    j2, att2 = S.claim(conn, "w1")
+    S.finish(conn, j2["id"], att2["id"], "failed", error="代码错")
+    due = S.notify_due(conn)                           # 第三条还在排队：只认领失败那条，成功的等整批
+    assert [[x["id"] for x in g["jobs"]] for g in due] == [[j2["id"]]]
+    assert due[0]["jobs"][0]["status"] == "failed"
+    assert S.notify_due(conn) == []
+    j3, att3 = S.claim(conn, "w1")
+    S.finish(conn, j3["id"], att3["id"], "succeeded")
+    due = S.notify_due(conn)                           # 整批跑完：补发剩下的成功单
+    assert sorted(x["id"] for x in due[0]["jobs"]) == sorted({a["id"], b["id"], c["id"]} - {j2["id"]})
 
 
 def test_env_failure_requeues_with_backoff(conn):
@@ -349,3 +368,53 @@ def test_claim_bench_roundcheck_only_w2_pool(conn, monkeypatch):
     assert S.claim(conn, "worker-7") is None
     got = {S.claim(conn, "w2-1")[0]["id"], S.claim(conn, "w2-2")[0]["id"]}
     assert got == {ids["bench"], ids["roundcheck"]}
+
+
+def _subb(conn, h, batch, book="vol01", by="A20"):
+    return S.submit(conn, _spec(book, batch=batch), h, by=by, why="测")
+
+
+def _run(conn, outcome, error=None):
+    j, att = S.claim(conn, "w1")
+    S.finish(conn, j["id"], att["id"], outcome, error=error)
+    return j
+
+
+def test_batch_notified_when_batch_done_even_if_other_jobs_queued(conn):
+    a = _subb(conn, "b1", "批A", book="vol01")
+    b = _subb(conn, "b2", "批A", book="vol02")
+    _subb(conn, "b3", "批B", book="vol03")          # 另一批还在排队，不挡批A
+    _sub(conn, "n1", book="vol04")                   # 无批次单也在排队
+    _run(conn, "succeeded")
+    assert S.notify_due(conn) == []                  # 批A 还有一条没跑
+    _run(conn, "succeeded")
+    due = S.notify_due(conn)
+    assert len(due) == 1 and due[0]["batch"] == "批A" and due[0]["done"] is True
+    assert sorted(j["id"] for j in due[0]["jobs"]) == sorted([a["id"], b["id"]])
+    assert due[0]["counts"] == {"succeeded": 2} and due[0]["total"] == 2
+    from guji_manager.jobs import notify as N
+    assert "批次「批A」全部结束：共 2 条，2 成功" in N.message(due[0]["jobs"], due[0])
+
+
+def test_batch_failure_first_then_summary(conn, monkeypatch):
+    monkeypatch.setattr(store_d1, "FAIL_NOTIFY_MIN", 0)
+    _subb(conn, "b1", "批A", book="vol01")
+    _subb(conn, "b2", "批A", book="vol02")
+    bad = _run(conn, "failed", error="代码错")
+    due = S.notify_due(conn)                         # 失败立刻单独通知，批次未完
+    assert [j["id"] for j in due[0]["jobs"]] == [bad["id"]] and due[0]["done"] is False
+    from guji_manager.jobs import notify as N
+    assert "批次「批A」有 1 条未成" in N.message(due[0]["jobs"], due[0])
+    _run(conn, "succeeded")
+    due = S.notify_due(conn)                         # 整批结束：汇总，已通知的失败不重列
+    assert due[0]["done"] is True and due[0]["counts"] == {"failed": 1, "succeeded": 1}
+    msg = N.message(due[0]["jobs"], due[0])
+    assert "共 2 条，1 成功，1 未成" in msg and "已另行通知" in msg
+
+
+def test_batch_not_in_hash():
+    from guji_manager.jobs import spec as SP
+    a = SP.normalize(_spec(), resolve=lambda r: "a" * 40)
+    b = SP.normalize(_spec(batch="批A"), resolve=lambda r: "a" * 40)
+    assert b["batch"] == "批A" and "batch" not in a
+    assert SP.spec_hash(a) == SP.spec_hash(b)

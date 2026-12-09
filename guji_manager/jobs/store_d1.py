@@ -382,26 +382,65 @@ def finish(conn, job_id, attempt_id, outcome, *, error=None, exit_code=None, log
     ])
 
 
+#: 失败／拦下的单不等整批：收尾满这么多分钟就单独通知（同人这段时间里的失败合成一条）。
+#: 以前要等提交人名下没有排队／在跑的单才发，长期有单在队的人（WYG 12-06～12-09 失败 6 条）一条都收不到。
+FAIL_NOTIFY_MIN = float(os.environ.get("GUJI_JOBS_FAIL_NOTIFY_MIN", "5"))
+
+
+_BATCH = "json_extract({t}.spec, '$.batch')"
+#: 同提交人同批次里还有没结束的单（重复单看它指向的那条）
+_BATCH_OPEN = ("EXISTS (SELECT 1 FROM job q WHERE q.submitted_by = {t}.submitted_by"
+               " AND json_extract(q.spec, '$.batch') = json_extract({t}.spec, '$.batch')"
+               " AND (q.status IN ('queued', 'running') OR (q.status = 'duplicate' AND EXISTS"
+               "  (SELECT 1 FROM job o WHERE o.id = q.duplicate_of AND o.status IN ('queued', 'running')))))")
+
+
 def notify_due(conn) -> list[dict]:
-    """同 store.notify_due：某人名下已没有排队／在跑的单，把其没通知过的终态单一次认领。"""
+    """认领该通知的终态单，按（提交人，批次）分组返回。三条规则（任一满足即认领）：
+
+    1. failed／blocked 单收尾满 FAIL_NOTIFY_MIN 分钟：不等别的单，先通知（同人这段时间的失败合成一条）；
+    2. 带批次（spec.batch，`guji job submit --batch`）的单：同提交人同批次全部结束（重复单看它指向的那条）就整批通知一次；
+    3. 不带批次的单：照旧，提交人名下没有排队／在跑的无批次单时通知。
+
+    返回 [{by, batch, done, total, counts, jobs:[...]}]：done＝该批是否已全部结束，total／counts 是整批（含早先已通知的）单数。"""
+    fail_cut = "strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ?1 || ' minutes')"
     rows = conn.batch([(
         f"UPDATE job SET notified_at = {NOW}"
-        f" WHERE notified_at IS NULL AND status IN {_TERM_SQL} AND submitted_by IN ("
-        f"   SELECT DISTINCT c.submitted_by FROM job c WHERE c.notified_at IS NULL AND c.status IN {_TERM_SQL}"
-        "    AND NOT EXISTS (SELECT 1 FROM job q WHERE q.submitted_by = c.submitted_by AND q.status IN ('queued','running')))"
-        " RETURNING id, kind, book, status, error, submitted_by, json_extract(spec, '$.why') AS why", [])])[0]
-    if rows:
-        # 单上的提醒（warn 事件）一起带回：重试成功前的失败、不挡单的补入账失败等，只看终态会漏（GM2 11-25 #17277）
-        sql = ("SELECT job_id, stage, msg FROM event WHERE level = 'warn'"
-               " AND job_id IN (SELECT value FROM json_each(?1)) ORDER BY id")
-        warns = conn.batch([(sql, [json.dumps([r["id"] for r in rows])])])[0]
-        for r in rows:
-            r["warns"] = [f"{w['stage']}：{w['msg']}" if w.get("stage") else w["msg"]
-                          for w in warns if w["job_id"] == r["id"]]
-    by: dict[str, list[dict]] = {}
+        f" WHERE notified_at IS NULL AND status IN {_TERM_SQL} AND ("
+        f"   (status IN ('failed', 'blocked') AND finished_at <= {fail_cut})"
+        f"   OR ({_BATCH.format(t='job')} IS NOT NULL AND NOT {_BATCH_OPEN.format(t='job')})"
+        f"   OR ({_BATCH.format(t='job')} IS NULL AND NOT EXISTS (SELECT 1 FROM job q WHERE q.submitted_by = job.submitted_by"
+        "        AND q.status IN ('queued', 'running') AND json_extract(q.spec, '$.batch') IS NULL)))"
+        " RETURNING id, kind, book, status, error, submitted_by, json_extract(spec, '$.why') AS why,"
+        " json_extract(spec, '$.batch') AS batch",
+        [FAIL_NOTIFY_MIN])])[0]
+    if not rows:
+        return []
+    # 单上的提醒（warn 事件）一起带回：重试成功前的失败、不挡单的补入账失败等，只看终态会漏（GM2 11-25 #17277）
+    sql = ("SELECT job_id, stage, msg FROM event WHERE level = 'warn'"
+           " AND job_id IN (SELECT value FROM json_each(?1)) ORDER BY id")
+    warns = conn.batch([(sql, [json.dumps([r["id"] for r in rows])])])[0]
+    for r in rows:
+        r["warns"] = [f"{w['stage']}：{w['msg']}" if w.get("stage") else w["msg"]
+                      for w in warns if w["job_id"] == r["id"]]
+    groups: dict[tuple, list[dict]] = {}
     for r in sorted(rows, key=lambda r: r["id"]):
-        by.setdefault(r["submitted_by"], []).append(r)
-    return [{"by": k, "jobs": v} for k, v in by.items()]
+        groups.setdefault((r["submitted_by"], r.get("batch")), []).append(r)
+    out = []
+    for (by, batch), jobs in groups.items():
+        g = {"by": by, "batch": batch, "jobs": jobs, "done": None, "total": None, "counts": None}
+        if batch:
+            st = conn.batch([(
+                "SELECT j.status, (SELECT o.status FROM job o WHERE o.id = j.duplicate_of) AS dup_status FROM job j"
+                " WHERE j.submitted_by = ?1 AND json_extract(j.spec, '$.batch') = ?2", [by, batch])])[0]
+            counts: dict[str, int] = {}
+            for x in st:
+                k = x["dup_status"] if x["status"] == "duplicate" and x.get("dup_status") else x["status"]
+                counts[k] = counts.get(k, 0) + 1
+            g.update(total=len(st), counts=counts,
+                     done=not any(k in ("queued", "running", "duplicate") for k in counts))
+        out.append(g)
+    return out
 
 
 def notify_undo(conn, job_ids: list[int]) -> None:
