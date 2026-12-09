@@ -124,7 +124,8 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "uid-audit", s
     conn = d1conn.connect()
     src = _client()
     cur = conn.cursor()
-    cur.execute("SELECT DISTINCT ws FROM events WHERE stream = 'uid'")
+    # 每个 ws 只探一行（走 events_ws_stream_book 索引），不再 DISTINCT 扫全部 uid 事件（12-09 D1 读量排查）
+    cur.execute("SELECT ws FROM workspaces w WHERE EXISTS (SELECT 1 FROM events e WHERE e.ws = w.ws AND e.stream = 'uid')")
     wss = sorted(r[0] for r in cur.fetchall())
     gaps = []
     for ws in wss:
