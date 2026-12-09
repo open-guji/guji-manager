@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.117] - 测试中
+## [0.7.117] - 2026-12-09
 
 - PATCH（12-09，EXE2）：任务库加 `machine` 表（机器注册：稳定 id、uuid、自报配置、管理员设的 pool／enabled）；`guji_jobs machine register|report|ls|show|set|drain|undrain|retire`；领单按 machine.pool 分配重型单（未登记的机器退回 `w2-` 前缀）；排空的机器不领新单。建表用 `guji_jobs init`（幂等，只新增 machine 表）；表还没建时领单照旧按前缀规则，不受影响。
 - PATCH（12-09，GM2，SGW g2 pin-verify 撞 CDN 负缓存）：`glyph-db snapshot` 出号后在本机缓存目录记「未上传」标记，`snapshot-upload --execute` 全成功才清；标记在时 `pin-verify` 直接拒（报先上传），不再去 GET 还没传的 sha——blob.open-guji.com 会把 404 缓存 4 小时。应急 GUJI_VERIFY_ALLOW_UNUPLOADED=1。
