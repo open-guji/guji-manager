@@ -440,7 +440,14 @@ def _central_rev() -> int | None:
 def _cmd_machine(a, db) -> None:
     """机器注册表：register／report 从 stdin 读 JSON（执行机 guji-register 调用），其余看板与管理。"""
     from . import store as MS
-    from .store_d1 import MachineConflict, MachineUnknown
+    from .store_d1 import MachineConflict, MachineTableMissing, MachineUnknown
+    try:
+        _cmd_machine_inner(a, db, MS, MachineConflict, MachineUnknown)
+    except MachineTableMissing as e:
+        sys.exit(f"✗ {e}")
+
+
+def _cmd_machine_inner(a, db, MS, MachineConflict, MachineUnknown) -> None:
     ma = a.machine_action
     if ma in ("register", "report"):
         m = json.load(sys.stdin)

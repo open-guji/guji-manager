@@ -250,22 +250,39 @@ def _heavy_cond() -> str:
 #: 机器注册表（machine）里重型单的分配：pool＝heavy 一律领；pool＝auto 且 caps 含 heavy 且 provider 在此列才领。
 MACHINE_HEAVY_PROVIDERS = ("gcp", "home")
 MACHINE_POOLS = ("auto", "heavy", "light", "none")
-_MACHINE_MISSING_UNTIL = 0.0
+_MACHINE_TABLE = {"ok": False, "no_until": 0.0}   # 表在不在：在了就一直在，不在 5 分钟内不再问
+
+
+class MachineTableMissing(Exception):
+    """任务库还没建 machine 表（先 guji_jobs init）。"""
+
+
+def machine_table_exists(conn, *, fresh: bool = False) -> bool:
+    """machine 表在不在。查 sqlite_master（读不会报错），不去撞「no such table」：
+    D1 Worker 对 SQL 错误回 5xx，客户端会重试几十秒（12-09 w2-2 上 machine ls 挂 90 秒不返回）。"""
+    import time
+    if _MACHINE_TABLE["ok"]:
+        return True
+    if not fresh and time.time() < _MACHINE_TABLE["no_until"]:
+        return False
+    ok = bool(conn.q("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'machine'"))
+    if ok:
+        _MACHINE_TABLE["ok"] = True
+    else:
+        _MACHINE_TABLE["no_until"] = time.time() + 300
+    return ok
+
+
+def _need_machine_table(conn) -> None:
+    if not machine_table_exists(conn, fresh=True):
+        raise MachineTableMissing("machine 表还没建：先执行 guji_jobs init（幂等，只新增 machine 表）")
 
 
 def machine_policy(conn, worker: str) -> dict | None:
-    """执行方在 machine 表里的分配设定；没登记就 None（退回前缀规则）。"""
-    import time
-    global _MACHINE_MISSING_UNTIL
-    if time.time() < _MACHINE_MISSING_UNTIL:
+    """执行方在 machine 表里的分配设定；没登记、或表还没建（新版先发、表后建）就 None（退回前缀规则）。"""
+    if not machine_table_exists(conn):
         return None
-    try:
-        rows = conn.q("SELECT pool, enabled, provider, caps FROM machine WHERE id = ?", [worker])
-    except Exception as e:     # noqa: BLE001  任务库还没建 machine 表（新版先发、表后建）：不挡领单，按旧前缀规则
-        if "no such table" in str(e).lower():
-            _MACHINE_MISSING_UNTIL = time.time() + 600     # 10 分钟内不再问（Worker 报错会重试，别每次领单都拖慢）
-            return None
-        raise
+    rows = conn.q("SELECT pool, enabled, provider, caps FROM machine WHERE id = ?", [worker])
     return rows[0] if rows else None
 
 
@@ -563,6 +580,7 @@ def _machine_row(m: dict) -> dict:
 def machine_register(conn, m: dict) -> str:
     """机器登记：upsert 自报字段。``pool`` 只在第一次登记时取 ``pool_default``，之后不覆盖（管理员的设定保留）。
     同 id 已登记别的 uuid → MachineConflict（条件 upsert，一条语句内判，不会两台都进）。"""
+    _need_machine_table(conn)
     import re
     row = _machine_row(m)
     if not re.fullmatch(r"(srv|wsl|cc)-[A-Za-z0-9]+-[0-9]+", row["id"] or ""):
@@ -587,6 +605,7 @@ def machine_register(conn, m: dict) -> str:
 
 def machine_report(conn, m: dict) -> None:
     """机器心跳：只刷新磁盘、版本与 seen_at；必须已登记且 uuid 相符。"""
+    _need_machine_table(conn)
     uid = m.get("uuid") or m.get("machine_uuid")
     got = conn.batch([(
         f"UPDATE machine SET disk_free_gb = ?2, cv_version = coalesce(?3, cv_version),"
@@ -600,12 +619,14 @@ def machine_report(conn, m: dict) -> None:
 
 
 def machine_ls(conn, minutes: int = 5) -> list[dict]:
+    _need_machine_table(conn)
     return conn.q(
         "SELECT m.*, (m.enabled = 1 AND m.seen_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' minutes'))"
         " AS online FROM machine m ORDER BY online DESC, m.id", [minutes])
 
 
 def machine_show(conn, mid: str) -> dict | None:
+    _need_machine_table(conn)
     rows = conn.q("SELECT * FROM machine WHERE id = ?", [mid])
     if not rows:
         return None
@@ -619,6 +640,7 @@ def machine_show(conn, mid: str) -> dict | None:
 def machine_set(conn, mid: str, *, pool: str | None = None, note: str | None = None,
                 enabled: int | None = None) -> bool:
     """管理员改设定（pool／note／enabled）。drain＝enabled 0，undrain＝1，retire＝0 并记备注。"""
+    _need_machine_table(conn)
     if pool is not None and pool not in MACHINE_POOLS:
         raise ValueError(f"pool 不认：{pool!r}")
     got = conn.batch([(
