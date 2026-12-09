@@ -573,3 +573,31 @@ def live_workers(conn, minutes: int = 3) -> list[dict]:
 @_routed
 def queue_depth(conn) -> int:
     return conn.execute("SELECT count(*) FROM jobs.job WHERE status='queued'").fetchone()[0]
+
+
+# ── 机器注册表 machine（D1 才有；实现在 store_d1）────────────────────────────
+
+@_routed
+def machine_register(conn, m: dict) -> str:
+    raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")
+
+
+@_routed
+def machine_report(conn, m: dict) -> None:
+    raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")
+
+
+@_routed
+def machine_ls(conn, minutes: int = 5) -> list[dict]:
+    raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")
+
+
+@_routed
+def machine_show(conn, mid: str) -> dict | None:
+    raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")
+
+
+@_routed
+def machine_set(conn, mid: str, *, pool: str | None = None, note: str | None = None,
+                enabled: int | None = None) -> bool:
+    raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")
