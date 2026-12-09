@@ -164,8 +164,8 @@ def cmd_ingest(a) -> None:
                               EventTarget(step=RULING_STEP, unit="cell", key=cid, book=book,
                                           page=int(page), col=int(col), slot=int(m.group(1))),
                               {"v": "confirm", "shape": ch, "source": "char_review",
-                               **provenance("human", a.reviewer, "console")}),
-                              reviewer=a.reviewer)
+                               **provenance("human", a.reviewer, "console")},
+                              reviewer=a.reviewer))
     print(f"确认 {len(evs)} 格，剔除 {len(bad & {x[0] for x in res['ok']})} 格，不对 {len(bad)} 格")
     if a.dry_run:
         print("dry-run：不写事件、不落库")
