@@ -110,3 +110,39 @@ def test_sync_admit_can_be_switched_off(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_AUTO_ADMIT", "0")
     cli_db.sync_workspace(tmp_path, src=object())
     assert syncs == [False, False] and admits == []
+
+
+def test_stale_evict_of_later_human_instance_is_skipped(tmp_path, monkeypatch):
+    """事件早于现行库状态、重放会撤掉后来按人裁回库的例 → 默认跳过不记账（12-09 史記 743 条）。"""
+    import cv2
+    import numpy as np
+
+    from guji_manager.feedback.auto_admit import split_stale
+    from open_guji_cv.clustering.glyph_db import GlyphDB
+
+    img = np.full((80, 80), 255, np.uint8)
+    cv2.rectangle(img, (6, 10), (26, 70), 0, 4)
+    png = cv2.imencode(".png", img)[1].tobytes()
+    g = GlyphDB(tmp_path / "g.db")
+    g.require_book_edition = False
+    for i, prov in ((1, "human"), (2, "auto")):
+        assert g.admit_instance(f"v2:03:94:5:{i}", "應", png, provenance=prov, shape="應",
+                                evidence={"event": f"e{i}"}, page="94", col=5, idx=i)
+    g.conn.execute("UPDATE admissions SET admitted_at='2026-12-01T00:00:00+00:00'")
+    g.conn.commit()
+    g.close()
+
+    def ev(seq, iid, ts, **extra):
+        return make_event("old", seq, "glyph_audit", EventTarget(step="glyph_audit", unit="cell", key=iid, book="03"),
+                          {"v": "evict", "instance_id": iid, **extra}, ts=ts)
+
+    old, new = "2026-11-27T00:00:00Z", "2026-12-05T00:00:00Z"
+    pairs = [(e, None) for e in (ev(1, "v2:03:94:5:1", old),                      # 人裁例、事件更早 → 跳过
+                                 ev(2, "v2:03:94:5:2", old),                      # 机器例 → 照落
+                                 ev(3, "v2:03:94:5:1", new),                      # 事件晚于入库 → 照落
+                                 ev(4, "v2:03:94:5:1", old, keep_human=True))]    # keep_human → 照落
+    keep, skip = split_stale(pairs, str(tmp_path / "g.db"))
+    assert [e.id for e, _ in skip] == ["evt_old_000001"]
+    assert len(keep) == 3
+    monkeypatch.setenv("GUJI_AUTO_ADMIT_STALE_GUARD", "0")
+    assert split_stale(pairs, str(tmp_path / "g.db"))[1] == []

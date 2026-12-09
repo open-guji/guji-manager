@@ -186,8 +186,9 @@ def cmd_glyph_db(args):
             elif args.apply:
                 if not (args.tsv and args.undo_file and args.confirmed_by):
                     raise SystemExit("--apply 要给 --tsv（已审的分类表）、--undo-file、--confirmed-by")
+                from ._cv import EventLog
                 print(RA.apply(db, RA.read_tsv(args.tsv), args.confirmed_by, args.undo_file,
-                               include_rebind=args.include_rebind))
+                               include_rebind=args.include_rebind, elog=EventLog()))
             else:
                 if not (args.after and args.before):
                     raise SystemExit("rebind-audit 要给 --after / --before（进库时间窗，ISO）")

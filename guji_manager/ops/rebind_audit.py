@@ -117,7 +117,7 @@ def _snapshot(db, iid: str) -> dict | None:
 
 
 def apply(db, rows: list[dict], confirmed_by: str, undo_path: str | Path, cache=None, batch: str = "rebind-audit",
-          include_rebind: bool = False) -> dict:
+          include_rebind: bool = False, elog=None) -> dict:
     """真写。`confirmed_by` 必填（谁确认的，记进撤库原因与 undo）。只处理 action 为 rebind／withdraw 的行。
     撤掉的旧例（含图）记进 `undo_path`（jsonl，追加）。重入库取图失败（缓存没有）的 rebind 行不撤旧例。
 
@@ -130,6 +130,7 @@ def apply(db, rows: list[dict], confirmed_by: str, undo_path: str | Path, cache=
     if cache is None:
         from .._cv import ImageCache
         cache = ImageCache()
+    evicted: list[str] = []
     res = {"withdrawn": 0, "rebound": 0, "rebind_no_image": 0, "rebind_exists": 0, "rebind_skip_exists": 0, "missing": 0}
     reason = f"{batch}:{confirmed_by}"
     with open(undo_path, "a", encoding="utf-8") as uf:
@@ -163,6 +164,7 @@ def apply(db, rows: list[dict], confirmed_by: str, undo_path: str | Path, cache=
             uf.write(json.dumps({**snap, "action": act, "new_instance": r["new_instance"]}, ensure_ascii=False) + "\n")
             uf.flush()
             evict_instance(db, r["instance"], reason=reason)
+            evicted.append(r["instance"])
             res["withdrawn"] += act == "withdraw"
             if act == "rebind":
                 ev = json.loads(snap["evidence"]) if isinstance(snap["evidence"], str) else dict(snap["evidence"] or {})
@@ -173,7 +175,25 @@ def apply(db, rows: list[dict], confirmed_by: str, undo_path: str | Path, cache=
                                        shape=snap["char"], evidence=ev, page=pg, col=int(col), idx=int(sn))
                 res["rebound" if ok else "rebind_exists"] += 1
     db.conn.commit()
+    if elog is not None and evicted:
+        res["consumed_events"] = _record_consumed(elog, evicted, f"{batch}-evict", confirmed_by)
     return res
+
+
+def _record_consumed(elog, instances: list[str], batch: str, by: str) -> int:
+    """直接撤库的同一步写 glyph_audit evict 事件并记 consumed（2026-12-09）：不记账的话，以后任何带自动落库的
+    `db sync` 都会把它们当新事件重放，把后来按人裁回库的同号例再撤一次（史記 11-27 的 743 条）。"""
+    from .._cv import EventTarget, make_event
+    seq = elog.latest_seq(batch)
+    evs = []
+    for iid in instances:
+        key = iid[3:] if iid.startswith("v2:") else iid
+        tgt = EventTarget(step="glyph_audit", unit="cell", key=iid, book=key.split(":")[0])
+        evs.append(make_event(batch, seq + len(evs) + 1, "glyph_audit", tgt,
+                              {"v": "evict", "instance_id": iid, "source": f"rebind-audit 直接撤库：{by}"},
+                              actor="user", reviewer=by))
+    elog.append(evs)
+    return elog.mark_consumed("glyph_audit", evs, note="rebind-audit 直接撤库：已处理")
 
 
 def undo(db, undo_path: str | Path) -> dict:

@@ -49,6 +49,36 @@ def _failed_ids(consumer: str, pairs, errors: list[str]) -> set[str]:
     return bad
 
 
+def stale_guard_enabled() -> bool:
+    return os.environ.get("GUJI_AUTO_ADMIT_STALE_GUARD", "1") != "0"
+
+
+def split_stale(pairs, db_path: str | None = None) -> tuple[list, list]:
+    """glyph_audit 待落库对里，拆出「事件早于现行库状态、重放会作废人裁」的（旧账重放）：返回 (照落, 跳过)。
+
+    跳过的不落、不记账、只告警（撤库当时没记 consumed 账的老事件，12-09 史記 743 条）；真要作废人裁走显式事件，
+    不靠 sync 顺带重放。库打不开就照落（闸还在推库那一步）。`GUJI_AUTO_ADMIT_STALE_GUARD=0` 关。"""
+    if not pairs or not stale_guard_enabled():
+        return list(pairs), []
+    try:
+        from .._cv import GlyphDB, glyph_db_path
+        from pathlib import Path
+        dbp = Path(glyph_db_path(db_path))
+        if not dbp.exists():
+            return list(pairs), []
+        from .glyph_audit import replay_voids_human
+        db = GlyphDB(str(dbp))
+    except Exception:       # noqa: BLE001
+        return list(pairs), []
+    keep, skip = [], []
+    try:
+        for e, d in pairs:
+            (skip if replay_voids_human(db, e) else keep).append((e, d))
+    finally:
+        db.close()
+    return keep, skip
+
+
 def pending_pairs(log: EventLog, table) -> dict[str, list]:
     """两个字形库消费者各自未记账的 (事件, 去向)，按时间序。"""
     evs = sorted(log.iter_all(), key=replay_key)
@@ -75,8 +105,19 @@ def admit_pending(log: EventLog | None = None, *, dry_run: bool = False, consume
         for consumer, pairs in pending_pairs(log, table).items():
             if not pairs:
                 continue
+            stale: list = []
+            if consumer == "glyph_audit":
+                pairs, stale = split_stale(pairs, consumer_kw.get("db_path"))
+            stale_ids = sorted({e.id for e, _ in stale})
+            if stale_ids:
+                print(f"⚠ 跳过 {len(stale_ids)} 条旧撤库事件（早于现行库状态，重放会作废人裁；撤库当时没记 consumed 账？）："
+                      f"{', '.join(stale_ids[:3])}…；补账：guji db sync --only feedback/consumed/glyph_audit.jsonl --no-admit --no-glyph")
             if dry_run:
-                out[consumer] = {"events": len({e.id for e, _ in pairs}), "dry_run": True}
+                out[consumer] = {"events": len({e.id for e, _ in pairs}), "dry_run": True,
+                                 **({"skipped_stale": len(stale_ids)} if stale_ids else {})}
+                continue
+            if not pairs:
+                out[consumer] = {"marked": 0, "left": [], "skipped_stale": len(stale_ids), "skipped_stale_ids": stale_ids}
                 continue
             res = fns[consumer](pairs, **consumer_kw)
             bad = _failed_ids(consumer, pairs, res.errors)
@@ -85,7 +126,8 @@ def admit_pending(log: EventLog | None = None, *, dry_run: bool = False, consume
                 if e.id not in bad:
                     seen.setdefault(e.id, e)
             n = log.mark_consumed(consumer, seen.values(), note=NOTE) if seen else 0
-            out[consumer] = {**res.to_dict(), "marked": n, "left": sorted(bad)}
+            out[consumer] = {**res.to_dict(), "marked": n, "left": sorted(bad),
+                             **({"skipped_stale": len(stale_ids), "skipped_stale_ids": stale_ids} if stale_ids else {})}
     return out
 
 
