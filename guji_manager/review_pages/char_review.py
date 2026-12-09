@@ -157,12 +157,14 @@ def cmd_ingest(a) -> None:
     log = EventLog()
     base = log.latest_seq(a.batch) + 1
     evs = []
+    rev = log._rev_gate().rev(book)       # 换过图源的册：锚带现行页表 rev（RevGate），否则整批被拒
+    anchor = {"v": 1, **({"source_rev": rev} if rev is not None else {})}
     for k, (cid, ch) in enumerate(x for x in res["ok"] if x[0] not in bad):
         _b, page, col, slot = cid.split(":")
         m = re.fullmatch(r"(-?\d+)([ab]?)", slot)
         evs.append(make_event(a.batch, base + k, "confirm",
                               EventTarget(step=RULING_STEP, unit="cell", key=cid, book=book,
-                                          page=int(page), col=int(col), slot=int(m.group(1))),
+                                          page=int(page), col=int(col), slot=int(m.group(1)), anchor=anchor),
                               {"v": "confirm", "shape": ch, "source": "char_review",
                                **provenance("human", a.reviewer, "console")},
                               reviewer=a.reviewer))
