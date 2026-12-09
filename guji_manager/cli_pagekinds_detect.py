@@ -72,6 +72,11 @@ def cmd_pagekinds_detect(args) -> int:
         print("✗ --blind 与 --write 不能同用", file=sys.stderr)
         return 2
     todo = res["new_pages"] if args.write_all else res["confident_pages"]
+    if args.exclude:
+        from ._cv import _expand_pages
+        bad = set(_expand_pages(args.exclude))
+        todo = {k: [p for p in v if p not in bad] for k, v in todo.items()}
+        todo = {k: v for k, v in todo.items() if v}
     if (args.write or args.write_all) and todo:
         from ._cv import books_dir
         f = Path(books_dir()) / f"{book.id}.yaml"
@@ -98,6 +103,7 @@ def add_parser(sub) -> None:
     p.add_argument("--sheet", default=None, help="把每类抽样页拼成联系表 PNG 存到这个目录，给人看图确认")
     p.add_argument("--blind", action="store_true", help="验证用：当作册里没点名页型（拿手工声明当金标比对时用；不要和 --write 一起）")
     p.add_argument("--write", action="store_true", help="只把高信心页（强目录／表页连成 ≥3 页的段）并进本机册 yaml 的 page_kinds（只加页，不改已有项；不推库）；弱特征并入、补洞、孤页、短列页留给联系表看图")
+    p.add_argument("--exclude", nargs="*", default=None, help="写入时剔除这些页（看联系表判成误报的页，如 48-50），写法同页范围")
     p.add_argument("--write-all", action="store_true", help="含低信心页一起写（看过联系表再用）")
     p.add_argument("--json", action="store_true")
     _add_override(p)
