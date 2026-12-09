@@ -141,6 +141,18 @@ def test_later_human_char_lifts_exclusion(lst):
     assert ret[0]["retired_by"] == "consume:char_confirm"
 
 
+def test_placeholder_shape_does_not_lift_exclusion(lst):
+    """□〓▣○ 等占位符不是字：后来的 □ 裁定不撤「无法识别」排除（SJ 12-09）。"""
+    _excluded(lst)
+    before = lst.read_text(encoding="utf-8")
+    for i, sh in enumerate(["□", "〓", "▣", "○"]):
+        ev = _later("vol01:114:8:20", {"v": "confirm", "shape": sh, "level": "human", "by": "u", "channel": "console"},
+                    f"2026-12-02T00:00:0{i}Z")
+        res = crop_exclude(_pairs(ev), list_path=str(lst))
+        assert res.withdrawn == 0
+    assert lst.read_text(encoding="utf-8") == before
+
+
 def test_ai_char_needs_override_human(lst):
     _excluded(lst)
     plain = _later("vol01:114:8:20", {"v": "confirm", "shape": "曰", "level": "ai", "by": "m", "channel": "llm"},
