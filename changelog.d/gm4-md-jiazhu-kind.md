@@ -1,0 +1,1 @@
+- PATCH（12-09，GM4）：`render_page`（`guji export md`／第五步 lines.md）把 Step3 人钉整列里 kind 写成裸 `jiazhu`、带 sub a/b 的夹注格认回 `jiazhu_a`/`jiazhu_b`。此前整列被平铺成正文，与 char 生成的分行稿往返不同，land/launch 报「往返不同」不写 book-text（全唐文 115 p113 col1，w8b 包）。根因在钉子写法（`_apply_manual_cells` 原样取 `c["kind"]`），建议钉子写 jiazhu_a/jiazhu_b。

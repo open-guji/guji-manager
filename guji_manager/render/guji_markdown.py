@@ -45,6 +45,8 @@ join（Step3 `cells` × Step7 `seed_admit`、`sort_by_reading` 读序、blank/ex
    确认对方用的是哪个版本。
 """
 from __future__ import annotations
+
+import dataclasses
 from .._cv import read_view as _read_view   # alt_cut：读挑中的那套切法
 
 from .._cv import page_key
@@ -149,6 +151,11 @@ def _char_text(rec: SlotRec, approx_ids: dict[str, tuple[str, str]] | None = Non
     return text
 
 
+def normalize_bare_jiazhu(slots):
+    return [dataclasses.replace(r, kind=f"jiazhu_{r.sub}") if r.kind == "jiazhu" and r.sub in ("a", "b") else r
+            for r in slots]
+
+
 def render_page(store: ProductStore, book: str, page: int, stale: list[str],
                 keep_empty_cols: bool = False,
                 approx_ids: dict[str, tuple[str, str]] | None = None) -> str:
@@ -162,6 +169,10 @@ def render_page(store: ProductStore, book: str, page: int, stale: list[str],
     近似说明另出侧表（`render.approx.sidecar_rows`），正文与不标近似时逐字相同。
     """
     slots = page_slots(store, book, page, stale)
+    # 人钉整列（row_segment `_apply_manual_cells`）若把双行夹注格的 kind 写成裸 `jiazhu`（应为 jiazhu_a/jiazhu_b），
+    # 按 sub 认回来：否则整列被当正文平铺，lines.md 无 `<a|b>`，与 char 生成的分行稿往返不同
+    # （全唐文 115 p113 col1 的 17 对 a/b，12-09 w8b 包）。
+    slots = normalize_bare_jiazhu(slots)
 
     step = cells_step(book)
     cells: PageCells | None = _read_view(store, book, step, page_key(page), CELLS_KIND)  # type: ignore[assignment]
