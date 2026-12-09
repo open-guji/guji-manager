@@ -25,6 +25,7 @@ def test_send_without_token_is_gone(monkeypatch, tmp_path):
 
 def test_missing_column_disables_quietly(monkeypatch):
     monkeypatch.setattr(N, "_disabled", False)
+    monkeypatch.setattr(N, "_token", lambda: "t")      # 没令牌的机器不认领（v0.7.120），这里要走到库那一步
     calls = []
 
     def db(fn, *a, **k):

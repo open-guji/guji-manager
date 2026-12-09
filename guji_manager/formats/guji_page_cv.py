@@ -228,7 +228,9 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                               "col": cid, "slot": s.slot, "box": box, "by": "cv",
                               "cv_id": s.id, "note": "排除名单·非字（墨污/切坏）"})
                 continue
-            lane = LANE_OF_KIND.get(s.kind, "main")
+            # 人钉整列把夹注格 kind 写成裸 jiazhu（带 sub a/b）时按 sub 认回（全唐文 115 p113，同 render_page）
+            kind = f"jiazhu_{s.sub}" if s.kind == "jiazhu" and s.sub in ("a", "b") else s.kind
+            lane = LANE_OF_KIND.get(kind, "main")
             i = len(text)
             if s.char is None:                 # 不知道原字：v0.2 写可见的「□」并记进页上 lacuna
                 text.append(LACUNA_CHAR)

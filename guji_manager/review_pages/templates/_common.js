@@ -6,7 +6,19 @@ function tick(){const n=Date.now();T.secs+=Math.min(n-T.last,30000)/1000;T.last=
 addEventListener("pointerdown",tick);addEventListener("keydown",tick);
 function takeSecs(){tick();const s=Math.round(T.secs*10)/10;T.secs=0;return s}
 let DB=null;
-function setSync(t){const e=$("sync");if(e)e.textContent=t}
+// 存档状态放页面右下角浮签（position:fixed，不占版面）：放页顶会随字数变宽变窄、把整页排版挤得跳动（sheldon 12-09）。
+// 「已存」类状态 2 秒后淡出；失败、未存、没联网的一直留着。页顶的 #sync 留空不再写。
+let SAVE_TIP=null,SAVE_TIP_T=null,SAVE_MSG="",SAVE_PEND=0;
+function saveTip(){
+  if(!SAVE_TIP){SAVE_TIP=document.createElement("div");SAVE_TIP.id="savetip";SAVE_TIP.setAttribute("role","status");
+    SAVE_TIP.style.cssText="position:fixed;right:10px;bottom:10px;z-index:9000;max-width:60vw;padding:4px 10px;border-radius:6px;background:var(--panel,#fff);border:1px solid var(--line,#ccc);font-size:12px;color:var(--muted,#666);pointer-events:none;transition:opacity .4s;opacity:0";
+    (document.body||document.documentElement).appendChild(SAVE_TIP)}
+  const bad=/失败|未联网|没开|未存/.test(SAVE_MSG)||SAVE_PEND>0;
+  SAVE_TIP.textContent=SAVE_PEND>0?`正在存后台（${SAVE_PEND}）`:SAVE_MSG;
+  SAVE_TIP.style.color=/失败|没开/.test(SAVE_MSG)?"var(--bad,#b3372c)":"var(--muted,#666)";
+  SAVE_TIP.style.opacity=SAVE_TIP.textContent?"1":"0";clearTimeout(SAVE_TIP_T);
+  if(!bad&&SAVE_TIP.textContent)SAVE_TIP_T=setTimeout(()=>{SAVE_TIP.style.opacity="0"},2000)}
+function setSync(t){SAVE_MSG=String(t||"").replace(/ · .*$/,"");saveTip()}
 // 页没开 db（发布时没带 capabilities {"db":{}}）时点了只存本机、收不回（史記印框页 12-01 读回为空）：页顶挂红条叫人先别标
 function noDbBanner(why){
   if(document.getElementById("nodb"))return;
