@@ -75,7 +75,9 @@ def check(products: Path, book: str, store) -> list[dict]:
             for c in col.get("chars") or []:
                 ks: set[str] = set()
                 for sv in (((c.get("evidence") or {}).get("group") or {}).get("solvers") or []):
-                    ks |= set((sv.get("probs") or {}).keys()) | set((sv.get("scores") or {}).keys())
+                    # scores/probs 的键是候选字；cv #2793 起 scores 可能多 split、foreign 等非字键，只收单字键
+                    ks |= {k for k in set((sv.get("probs") or {}).keys()) | set((sv.get("scores") or {}).keys())
+                           if isinstance(k, str) and len(k) == 1}
                 if c.get("id"):
                     cands[c["id"]] = ks
         for q in llm_questions_of_page(doc):
