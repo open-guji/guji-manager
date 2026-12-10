@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.133] - 2026-12-10
+- PATCH（12-10，GM2，MJ 报续）：其余读 align_ref 主切 `chars`／`coord` 取参校字的读者改过 `alt_cut.align_ref_alt`／`store_align_ref`（备选列读 alt_draft）：collect（人裁落字参照、AI 窗口参照）、ruling_hits、ruling_anchor、round_check、closeout/lib_disagree、text_crops、review_pages（crop／ctx2／char_review）、final_review/pack、formats/guji_page_cv、ops/glyph_audit_ai、review/seg_defect、ops/release_gates.fallback_columns。`align_for_seed` 搬进 alt_cut（reasons 里原名保留，免 import 环）。没动：gold/v2_align（对位新鲜度判定，按主切对账）、uid/_alt_states（只读 alt_cand 列号）。
+- PATCH（12-10，GM4）：收单加「人裁扫落」`collect.human_u_sweep`：库里带 u 的人裁 confirm（带字），不管批次名，按 u 落进 book-text 现字是占位（□〓▣）的格——绑定表不采信（页表 rev 对不上、11-13「~u」抄件批）、非 H- 前缀的批，以前都落不上。作废的、匿名的、模型的不算；现字是实字的只在说明里列出，不自动改。
+
 ## [0.7.132] - 2026-12-10
 - PATCH（12-10，CV0，MJ 报）：`review/reasons.align_for_seed` 对备选切法列除 `alt_draft.coord` 外把 `alt_draft.chars`（不分行参照的 8-gram 对位字）也换进来，同 cv `merge_alt`；此前脉经这类书备选列在待审原因／cause 里整理本字全空。
 - PATCH（12-10，GM2，MJ 报）：`review/cards._align_ref_maps` 对改用备选切法的列（char_decide `alt_cols`）改读 align_ref `alt_draft` 的参校字。此前读主切 `chars` 同号格，备选比主切多/少一格时，待审条目的「参校字」「候选首位」是下一格的字（脉经 3–6 册 alt 列 111 条待审里 37 条：4:21:11:15 图苓、条目桂等）。图（bbox）本来就对。
