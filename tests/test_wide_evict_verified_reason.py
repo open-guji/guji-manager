@@ -16,7 +16,8 @@ def test_wide_cell_is_seg_defect_merged():
 
 
 def test_not_wide_unchanged():
-    assert classify(_cell(doubts=["lib_miss"]), Context()) is R.LIB_MISSING
+    assert classify(_cell(doubts=["lib_miss"]), Context(lib_own=lambda ch: 0)) is R.LIB_MISSING     # 真 0 例才是库缺字
+    assert classify(_cell(doubts=["lib_miss"]), Context()) is R.LIB_UNRECOGNIZED                    # 刻例数不知道：不说库缺字（12-10）
 
 
 def test_evict_review_counts_unless_verified():

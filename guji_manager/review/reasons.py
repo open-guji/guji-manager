@@ -540,7 +540,7 @@ def classify(c: Cell, ctx: Context) -> R:
                          不带 lib_miss 码的照旧往后落（多半 L04 库认不出、P01／P02）
 
     带 `lib_miss` 码的格：整理本这一位没字（ref_blank）不是「库里没有它」，不归 L01，往后落（多半 R02）；
-    没给字形库（n 是 None）时按老办法一律 L01。其余 L01–L04 的格不受影响。
+    没给字形库（n 是 None）时落 L04 lib_diff（12-10 起；原按老办法一律 L01，全唐文 99/100 格误标）。其余 L01–L04 的格不受影响。
     L04 里旧人裁锚点漂移（细分 human_unbound，数据问题不是库问题）改归 X01 裁定有冲突。"""
     for r in _ordered():
         rule = RULES.get(r)
@@ -552,7 +552,13 @@ def classify(c: Cell, ctx: Context) -> R:
             if not c.has_ref:
                 continue                                      # 整理本这位没字：不是库的事，往后落
             n = lib_own_n(c, ctx)
-            if n is not None and n >= 1:
+            if n is None:
+                # 刻例数读不到（没给库／库读错）：不知道库里有没有，不能说库缺字（QTW 12-10：100 格 lib_missing 99 格库里≥3 例）；
+                # lib_miss 码＝5a 判 diff（图不像任何刻例），落库认不出（细分 lib_diff）
+                if c.codes & _GARBLE:
+                    return R.GARBLE_GATE
+                r = R.LIB_UNRECOGNIZED
+            elif n >= 1:
                 if n <= LIB_SPARSE:
                     return R.LIB_SPARSE_DISSENT
                 if c.codes & _GARBLE:
