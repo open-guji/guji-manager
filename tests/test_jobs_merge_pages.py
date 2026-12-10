@@ -53,6 +53,13 @@ def test_merge_into_queued(db):
     assert len(db(S.list_jobs, status=["queued"])) == 1
 
 
+def test_merge_ignores_why(db):
+    """why 每次交单都不同（QTW 逐条写页号说明），不能挡合并（T25：命中数 0 的原因之一）。"""
+    _, _, r1 = _submit(db, _spec("12", why="027 p12 钉列补跑"))
+    _, i2, r2 = _submit(db, _spec("30", why="027 p30 钉列补跑"))
+    assert i2 and i2["new_pages"] == "12,30" and r2["status"] == "duplicate" and r2["duplicate_of"] == r1["id"]
+
+
 def test_not_merged(db):
     _, _, r1 = _submit(db, _spec("12"))
     for other in (_spec("5", cv_ref="v0.10.37"), _spec("5", params={"x": 1}), _spec("all"),

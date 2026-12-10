@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.7.128] - 2026-12-10
+- PATCH（12-10，GM2，T25）：同书零碎页并单（#2178）判「同配置」时不再比 why（QTW 补跑每条 why 都写不同页号说明，导致命中恒为 0）；合并后沿用先交那条的 why。
+- MINOR（12-10，Web）：读者改字意见并入待审条目：新增 `guji pending readers <册>`（`review/reader_items.py`）把意见池里待定的 `charfix` 意见按 u 并进开着的条目（候选加 `src.reader`）或开新条目（`src=human:reader`、新待审原因 `reader_report` X05）；意见入池带上 `u`。
+- MINOR（12-10，Web）：条目落定后把结果记回意见池同格的读者改字意见（accept／reject／discuss），`pending-settle --apply` 顺带做；`settle_sync` 事件带 shape。
+
 ## [0.7.124] - 2026-12-09
 - PATCH（12-10，CV0，#2201）：执行方存包后不再整清 `~/.cache/guji-data`，按最近用到留 6 GB（`GUJI_JOBS_BLOB_CACHE_KEEP_GB`，0＝旧做法；剩余不足 8 GB 照旧整清）；只动 `jobs/runner._clean_blob_cache`，止住 blob 每天 350–400 万次 GET 的重下。
 - PATCH（12-10，GM2）：新增 `guji book-effective <册…> --repo <书id>`：云端免手工克隆，浅克隆书仓＋轻量拉册 yaml／基础配置／配置组，导出中心库真实生效的册配置（含套书缺省层与来源）和可直接给 `ab_isolated.py --override` 的 `<册>.override.json`；解析不出管线层退出码 4。（`db pull --vol` 只拉册 yaml，`book show --effective` 会静默少基础配置／组／套书缺省三层。）
