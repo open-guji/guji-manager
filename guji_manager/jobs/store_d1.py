@@ -629,11 +629,20 @@ def machine_ls(conn, minutes: int = 5) -> list[dict]:
         "SELECT m.*, w.seen_at AS worker_seen_at, w.state AS worker_state FROM machine m"
         " LEFT JOIN worker w ON w.name = m.id ORDER BY m.id")
     from datetime import datetime, timedelta, timezone
-    cut = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%fZ")
+
+    def _dt(x):  # 列别名 worker_seen_at 不在 d1.TIME_COLS 里，可能是 ISO 字符串；统一成带时区 datetime
+        if isinstance(x, str):
+            x = datetime.fromisoformat(x.replace("Z", "+00:00"))
+        if x is not None and x.tzinfo is None:
+            x = x.replace(tzinfo=timezone.utc)
+        return x
+
+    cut = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     for r in rows:
-        seen = max([x for x in (r.get("seen_at"), r.get("worker_seen_at")) if x] or [None], key=lambda x: str(x), default=None)
+        cands = [_dt(x) for x in (r.get("seen_at"), r.get("worker_seen_at")) if x]
+        seen = max(cands) if cands else None
         r["seen_at"] = seen
-        r["online"] = bool(r["enabled"] and seen and str(seen) > cut and r.get("worker_state") != "stopped")
+        r["online"] = bool(r["enabled"] and seen and seen > cut and r.get("worker_state") != "stopped")
     rows.sort(key=lambda r: (not r["online"], r["id"]))
     return rows
 

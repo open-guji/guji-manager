@@ -112,4 +112,12 @@ def test_ls_online_follows_worker_heartbeat(conn):
     assert SD.machine_ls(conn)[0]["online"] is False                  # 没有 worker 在报到
     SD.worker_seen(conn, "cc-C-2", state="idle")
     r = SD.machine_ls(conn)[0]
-    assert r["online"] is True and r["seen_at"] == r["worker_seen_at"]
+    assert r["online"] is True
+    assert r["seen_at"].isoformat()[:19] == str(r["worker_seen_at"]).replace(" ", "T")[:19]
+    assert not isinstance(r["seen_at"], str)                          # 12-10：曾是字符串，_fmt_time 崩
+
+
+def test_fmt_time_accepts_str_and_datetime():
+    from guji_manager.jobs.cli import _fmt_time
+    assert _fmt_time("2026-12-10T08:00:00.000Z") == "12-10 00:00"
+    assert _fmt_time(None) == "-"

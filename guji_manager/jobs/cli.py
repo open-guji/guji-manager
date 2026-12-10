@@ -325,7 +325,12 @@ def _roundcheck_from_args(a, rc: dict) -> dict:
 
 def _fmt_time(t) -> str:
     """洛杉矶时间（团队规矩）。"""
+    from datetime import datetime, timezone
     from zoneinfo import ZoneInfo
+    if isinstance(t, str):  # 兜底：个别列别名没转成 datetime
+        t = datetime.fromisoformat(t.replace("Z", "+00:00"))
+    if t is not None and t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
     return t.astimezone(ZoneInfo("America/Los_Angeles")).strftime("%m-%d %H:%M") if t else "-"
 
 
