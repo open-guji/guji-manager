@@ -189,3 +189,6 @@ R.LIB_UNRECOGNIZED: lambda c, x: c.has_ref and c.char == c.ref,
 3. **看图 high 的标准：** 整字完整、笔画能数清、与参校字的近形字有可见区别（如 白／臼、自／目）。糊墨但完整的给 mid，不放。第 7 轮 36 格里 23 high、10 mid、3 low。
 4. **同页成片低覆盖先问 CV2 和字库**：先排除切分（列图拉伸），再看是不是罕见字页，别当单字问题处理。
 5. 判据里需要图像的条件（越界墨、拉歪、夹注误拆）放在切分自检里做，reasons.py 只读产物旗；读得到旗的才归类。
+
+## 12-10 变更：细分 no_ref 拆出为独立原因 ref_none_solo（R04）
+本页／本列没配参校本（`ref_by_design`）的单证据格，原来落这里（细分 `no_ref`），全唐文 12-10 看图 6/7 机器字清楚且对，不是库认不出。Sheldon 12-10 同意新增 R04 `ref_none_solo`「无参校本·单证据」（priority 59，route llm，放行靠看图第二路）。旧人裁绑丢（human_unbound）仍归 X01。刻例数读不到时 lib_missing 也不再一律标 L01，落本类细分 lib_diff。

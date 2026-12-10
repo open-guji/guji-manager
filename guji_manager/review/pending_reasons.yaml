@@ -377,6 +377,18 @@ reasons:
     ui: pick
     detect: 整理本这位没字，且不成片（不属 S01/S02）
     legacy: {cause: [A9, A1], v2: "R 整理本这位没字·上下文不足"}
+  ref_none_solo:
+    code: R04
+    category: reference
+    route: llm
+    owner: CV4
+    reviewer: llm_then_human
+    priority: 59
+    label: 无参校本·单证据
+    hint: 这一页（或这一列）没有参校本可对，机器字是唯一证据；看图确认机器字对不对
+    ui: pick
+    detect: 本页／本列没配参校本或参校本读不到（ref_by_design，align_ref ref_kind none／note「未配置整理本」「整理本读不到」、none_cols）、没有参校字，且不是旧人裁绑丢（human_unbound 仍归 X01）。原落 L04 lib_unrecognized 细分 no_ref（全唐文 12-10 看图 6/7 机器字清楚且对，不是库认不出）；放行靠看图第二路（12-10 Sheldon 口径：机器≥0.95＋图清楚＋另一模型盲读同字，先剔切分嫌疑格）
+    legacy: {cause: [A5], v2: "R 无参校本·单证据"}
 
   # ── P 与整理本不一致 ──────────────────────────────────
   # P01 与 P02 的区别在「哪一步和参校本不同」：
