@@ -205,7 +205,7 @@ def cmd_ingest(a) -> None:
                                           page=int(page), col=int(col), slot=int(m.group(1)),
                                           anchor={**anchor, **boxes.get(cid, {})}),
                               {"v": "confirm", "shape": ch, "source": "char_review",
-                               **provenance("human", a.reviewer, "console")},
+                               **provenance(a.level, a.reviewer, "console" if a.level == "human" else "vision")},
                               reviewer=a.reviewer))
     print(f"确认 {len(evs)} 格，剔除 {len(bad & {x[0] for x in res['ok']})} 格，不对 {len(bad)} 格")
     if a.dry_run:
@@ -230,6 +230,7 @@ def main(argv=None) -> None:
     p = sub.add_parser("ingest"); p.add_argument("result"); p.add_argument("--batch", default="char-review-grid")
     p.add_argument("--reviewer", help="审查人账号（写 payload.by；必填）")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--level", choices=["human", "ai"], default="human", help="ai＝AI 按 1 倍图＋上下文预判（--reviewer 写 AI 名，如 claude-KX）；12-04 规矩：人标页前先 AI 预判")
     p.add_argument("--allow-no-box", action="store_true", help="本机产物里找不到格框也照写（不推荐：重切后判 unanchored）")
     a = ap.parse_args(argv)
     {"sheet": cmd_sheet, "pull": cmd_pull, "ingest": cmd_ingest}[a.cmd](a)
