@@ -136,3 +136,10 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 - 满足即按 B 档放（AI 字≠机器首选时，coord 字就是与 AI 一致的第二来源，等同 B 档的「＝整理本字」，不另要看图）。
 **实现**：`release_gate(..., ref_coord="", coord_agree=None)`，两参缺省空，**不传行为不变**；调用方（cv 通道、ctx-ruling 写入器）要自己算 `coord_agree=(k, n)` 再传。ai_notes 写明「K 档：coord 整理本字＝AI 字，邻格 k/4 佐证」。
 **抽检**：每波每书抽 ≥30 格看图 0 错，有错该档暂停、回报 GM3，错格进 bench 种子表。cv 侧 `groups/release_gate`（#2593）需同步同一判据，按调用方接入。
+
+## 18. 撤库格「机器字＝参校字」不再重审（用户 12-10 定，Book 转）
+**与旧规矩的关系**：11-09（Sheldon）定「库内刻例审阅卡上点了撤库的格，文本一并撤下、重新人审」（cv seed_admit `evict_review` 闸，doubt 码 `evict_review`，待审原因归 seg_defect）。**本条是该规矩的例外，不是废止**：
+- 例外条件：撤库格的机器字＝整理本（参校）字（成因 H）。这类格不再因 evict_review 退回待审，按放行字落文本；
+- 其余撤库格（机器字≠参校字、无参校字、参校不一致）仍照 11-09 重新人审；
+- 依据：QTW 全唐文 12-10 看图，evict_review 32 格机器字＝参校字、90/90 字对框对，多数撤库只是「库里那条例子标错」，格本身没错（guji-agent 8cfc19f）。变体对（宮／宫）不算「＝」。
+**实现状态**：cv dev 118db53 的 `seed_admit.hold_keep_ref_agree`（缺省 0 关；设 0.95＝已放行、放行字＝整理本字、glyph_match cov≥0.95 时 bleed 闸与 evict_review 闸都不降）；书层配置开了才生效。manager 侧 12-10 起待审原因统计已把此类格从 seg_defect 工作量里扣掉（pending-stats 净数）。
