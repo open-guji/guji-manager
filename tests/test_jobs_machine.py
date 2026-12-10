@@ -103,3 +103,13 @@ def test_no_machine_table_does_not_break_or_hang():
     c.batch([(s, []) for s in stmts if "TABLE IF NOT EXISTS machine" in s])      # 建表后立刻可用
     assert SD.machine_ls(c) == []
     c.close()
+
+
+def test_ls_online_follows_worker_heartbeat(conn):
+    """云端机没有看门：machine.seen_at 停在登记时刻，在线要看同名 worker 的 seen_at。"""
+    SD.machine_register(conn, _m(id="cc-C-2", uuid="u-c", env_kind="claude-cloud", provider="anthropic"))
+    conn.batch([("UPDATE machine SET seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours') WHERE id = 'cc-C-2'", [])])
+    assert SD.machine_ls(conn)[0]["online"] is False                  # 没有 worker 在报到
+    SD.worker_seen(conn, "cc-C-2", state="idle")
+    r = SD.machine_ls(conn)[0]
+    assert r["online"] is True and r["seen_at"] == r["worker_seen_at"]
