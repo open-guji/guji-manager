@@ -12,6 +12,8 @@ from guji_manager.feedback.web_votes import (
 BOOK, REV = "sitebk01", "004-r3"
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 def vote(a, choice, char="", voter="v1", ts=1, **kw):
     return {"v": 1, "book": BOOK, "vol": "004", "a": a, "rev": REV, "choice": choice,
             **({"char": char} if char else {}), "note": "", "voter": voter, "ts": ts, **kw}

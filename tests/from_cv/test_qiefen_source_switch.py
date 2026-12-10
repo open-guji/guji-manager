@@ -15,6 +15,8 @@ from guji_manager.feedback.consumers import glyphdb_admit
 from open_guji_cv.feedback.events import EventTarget, make_event
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 class _FakeSrc:
     def __init__(self, tables: dict[int, dict]):
         self.objs = {S.table_key("96mid1ogzk", "11", r): json.dumps(t).encode() for r, t in tables.items()}

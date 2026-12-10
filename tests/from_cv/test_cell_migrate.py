@@ -10,6 +10,8 @@ import pytest
 from guji_manager.feedback.cell_migrate import Row, load_table, migrate_events, migrate_votes, write_report
 from open_guji_cv.feedback.events import EventTarget, make_event
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 HEAD = "旧格\t新格\t旧字\t新字\t类别\tIoU\t说明\n"
 TABLE = HEAD + "\n".join([
     "vol04:3:1:1\tvol04:1:1:1\t欽\t欽\t同格\t0.88\t",

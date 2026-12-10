@@ -13,6 +13,8 @@ import numpy as np
 
 sys.path.insert(0, str(CV_REPO / "scripts"))
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 BOOK = "keben"
 
 
@@ -44,7 +46,7 @@ def _seed_human_event(ws, key: str, shape: str):
     是**新写**的，同一测试秒内两条事件靠墙钟时间分不出先后，而
     `human_chars` 按 `(ts, batch, seq)` 排序取最后一条，ts 打平就要退回按
     批次名字符串比大小，跟真实场景（原裁决本来就是历史数据）不是一回事。"""
-    from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
+    from open_guji_cv.feedback.events import EventLog, EventTarget, make_event; from helpers import make_event_h as make_event
     from guji_manager.feedback.harvest import parse_card_id
 
     log = EventLog()
