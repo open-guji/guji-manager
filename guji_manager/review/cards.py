@@ -14,6 +14,7 @@ CLI 只看 `id`/`char`/`doubts` 那几列就行；换成别的形状会动到前
 from __future__ import annotations
 from ..products_io import read_decide
 from .._cv import read_view as _read_view   # alt_cut：读挑中的那套切法
+from .._cv import alt_cols_of as _alt_cols_of, with_alt_ref as _with_alt_ref, alt_ids_of as _alt_ids_of
 
 import json
 import re
@@ -217,6 +218,11 @@ def _align_ref_maps(st: ProductStore, book: str, pg: int) -> tuple[dict, dict]:
     ar = st.read(book, "align_ref", page_key(pg), "align_ref")
     if ar is None:
         return {}, {}
+    # alt_cut：收尾改用备选切法的列，格号与主切法 `chars` 同号不同格（备选多/少一格就整列错位一格），
+    # 参校字要换成 `alt_draft` 那份（12-10 脉经 3–6 册 alt 列 37 条待审的参校字是下一格的字）
+    _cols = _alt_cols_of(book, pg, st)
+    if _cols:
+        ar = _with_alt_ref(ar, _cols, _alt_ids_of(_cols))
     main = ({c.id: (fold_radicals(c.align_char), c.align_op, c.ref_run) for c in ar.chars
              if c.align_char} if ar.anchored else {})
     coord = {c.id: fold_radicals(c.ref_char) for c in (getattr(ar, "coord", None) or [])

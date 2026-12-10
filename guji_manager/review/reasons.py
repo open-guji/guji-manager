@@ -540,7 +540,7 @@ def classify(c: Cell, ctx: Context) -> R:
                          不带 lib_miss 码的照旧往后落（多半 L04 库认不出、P01／P02）
 
     带 `lib_miss` 码的格：整理本这一位没字（ref_blank）不是「库里没有它」，不归 L01，往后落（多半 R02）；
-    没给字形库（n 是 None）时按老办法一律 L01。其余 L01–L04 的格不受影响。
+    没给字形库（n 是 None）时落 L04 lib_diff（12-10 起；原按老办法一律 L01，全唐文 99/100 格误标）。其余 L01–L04 的格不受影响。
     L04 里旧人裁锚点漂移（细分 human_unbound，数据问题不是库问题）改归 X01 裁定有冲突。"""
     for r in _ordered():
         rule = RULES.get(r)
@@ -552,7 +552,13 @@ def classify(c: Cell, ctx: Context) -> R:
             if not c.has_ref:
                 continue                                      # 整理本这位没字：不是库的事，往后落
             n = lib_own_n(c, ctx)
-            if n is not None and n >= 1:
+            if n is None:
+                # 刻例数读不到（没给库／库读错）：不知道库里有没有，不能说库缺字（QTW 12-10：100 格 lib_missing 99 格库里≥3 例）；
+                # lib_miss 码＝5a 判 diff（图不像任何刻例），落库认不出（细分 lib_diff）
+                if c.codes & _GARBLE:
+                    return R.GARBLE_GATE
+                r = R.LIB_UNRECOGNIZED
+            elif n >= 1:
                 if n <= LIB_SPARSE:
                     return R.LIB_SPARSE_DISSENT
                 if c.codes & _GARBLE:
@@ -580,7 +586,7 @@ def _load_layer(path: Path, key: str) -> dict | None:
 
 def align_for_seed(seed: dict, align: dict | None) -> dict | None:
     """史記 `alt_cut`：准入改用备选切法的列（seed_admit `alt_cols`，退回 align_ref 的），格号与 align_ref 现役
-    `chars`／`coord`（主切法）不对应，这些列改读 align_ref `alt_draft` 的坐标对位、丢掉现役对位字。
+    `chars`／`coord`（主切法）不对应，这些列改读 align_ref `alt_draft` 的坐标对位与对位字（有就读）、丢掉现役对位字。
     没有备选列就原样返回（殿本等不受影响）。"""
     if not align:
         return align
@@ -597,7 +603,11 @@ def align_for_seed(seed: dict, align: dict | None) -> dict | None:
     cols = set(ids)
     col_of = lambda cid: int(cid.split(":")[2])
     out = dict(align)
-    out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols]
+    # 不分行参照（text）的草稿带备选那份的 8-gram 对位字（`alt_draft.chars`），一并换进来（同 cv `merge_alt`）；
+    # 只删不补时这些列在不分行参照的书（脉经）上整理本字全空（MJ 12-10）
+    out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols] + \
+                   [c for aid, d in sorted(drafts.items()) for c in d.get("chars") or []
+                    if ids.get(col_of(c["id"])) == aid]
     out["coord"] = [c for c in align.get("coord") or [] if col_of(c["id"]) not in cols] + \
                    [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
                     if ids.get(col_of(c["id"])) == aid]

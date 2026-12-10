@@ -239,8 +239,11 @@ def test_lib_missing_detail_split():
              "人": Cell(id="v:1:1:3", char="入", ref="人", doubts=["库里没有这个字"]),
              "∅": Cell(id="v:1:1:4", char="和", ref=None, doubts=["库里没有这个字"])}
     for k, c in cells.items():
-        # 11-07：整理本这一位没字（ref_blank）不是「库里没有它」，不归 L01，落 R02；没给 lib_own 时其余仍按 5a 判 diff 归 L01
-        assert classify(c, ctx) is (R.REF_GAP if k == "∅" else R.LIB_MISSING)
+        # 11-07：整理本这一位没字（ref_blank）不是「库里没有它」，不归 L01，落 R02；12-10 起没给 lib_own（刻例数不知道）
+        # 不再一律归 L01（全唐文 99/100 格误标），落 L04 lib_diff；给了 lib_own＝0 才是 L01
+        assert classify(c, ctx) is (R.REF_GAP if k == "∅" else R.LIB_UNRECOGNIZED)
+    ctx0 = build_context([], lib_split=lambda ch: split.get(ch, (0, 0)), lib_own=lambda ch: 0)
+    assert classify(cells["松"], ctx0) is R.LIB_MISSING
     assert {k: detail_of(R.LIB_MISSING, c, ctx) for k, c in cells.items()} == {
         "以": "own_zero_borrow_has:以", "松": "all_zero:松", "人": "own_has:人", "∅": "ref_blank:"}
     no_lib = build_context([])
@@ -385,6 +388,16 @@ def test_align_for_seed_alt_cols():
     assert [c["id"] for c in got["chars"]] == ["v:1:5:1"]
     assert {c["id"]: c["ref_char"] for c in got["coord"]} == {"v:1:6:-1": "赤", "v:1:6:1": "埴"}
     assert align_for_seed({}, align) is align
+
+
+def test_align_for_seed_alt_draft_chars():
+    """不分行参照（脉经）的备选草稿带 8-gram 对位字 `alt_draft.chars`：备选列换成它（MJ 12-10 4:21:11:15 苓 读成主切法的 桂）。"""
+    from guji_manager.review.reasons import align_for_seed
+    align = {"chars": [{"id": "v:21:11:15", "align_char": "桂"}, {"id": "v:21:10:1", "align_char": "甲"}],
+             "alt_draft": {"chars": [{"id": "v:21:11:15", "align_char": "苓"}, {"id": "v:21:10:1", "align_char": "乙"}],
+                           "coord": []}}
+    got = align_for_seed({"alt_cols": [11]}, align)
+    assert {c["id"]: c["align_char"] for c in got["chars"]} == {"v:21:10:1": "甲", "v:21:11:15": "苓"}
 
 
 def test_load_pua_table_reads_config_pua(tmp_path):
