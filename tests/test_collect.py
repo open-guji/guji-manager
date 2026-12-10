@@ -98,7 +98,7 @@ def test_books_with_votes_picks_open_items_only():
 
 
 def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
-    """AI 裁定直接落（11-20）：文意按窗口命中且 high、字在组内；看图 O 要 admit_ok、对位字没变、非半格；已放行格不落。"""
+    """AI 裁定直接落（11-20）：文意按窗口命中且 high、字在组内；看图 O 要 admit_ok、对位字没变（夹注半格 12-10 起同正文）；已放行格不落。"""
     from guji_manager._cv import RulingLog, RulingStore
     from open_guji_cv.feedback.events import EventTarget, make_event
     from guji_manager.feedback.llm_queue import PENDING
@@ -130,9 +130,10 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
         {"id": "001:1:1:9", "align_char": "日"}, {"id": "001:1:1:10", "align_char": "日"}]}}),
         encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
-    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1"), "1:1:9": ("曰", "AI看图/vis-o1")}
+    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1"), "1:1:6a": ("曰", "AI看图/vis-o1"),
+                   "1:1:9": ("曰", "AI看图/vis-o1")}      # 夹注半格 6a：12-10 起同正文（T34）
     joined = "\n".join(notes)
-    assert "把握 mid" in joined and "不在组" in joined and "对位字" in joined and "半格" in joined
+    assert "把握 mid" in joined and "不在组" in joined and "对位字" in joined
 
 
 def test_ai_ruling_chars_cross_version_same_window(tmp_path):

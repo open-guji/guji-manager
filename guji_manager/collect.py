@@ -20,7 +20,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
    - 其余：写人裁的字（去掉 lacuna／guess_c），校验字（标点 pre_char、专名 text）跟改，升 patch，``local_check --dev``，推 dev
      （1.x 册推 ``swap/<册>-1x`` 开草稿 PR，同 ``guji swap book-text``）。char-edits 手改与人裁冲突就停（守卫）。
    **AI 裁定也一起落**（用户 2026-11-20 定，``--no-ai`` 关）：出单版包里仍待审的格，文意裁定按窗口命中（同重放的键）且
-   ``conf=high``、字在组内；终审看图裁定（group=O）``high``＋``admit_ok``、整理本对位字没变、不是夹注半格。人裁（票、现行人裁、
+   ``conf=high``、字在组内；终审看图裁定（group=O）``high``＋``admit_ok``、整理本对位字没变（夹注半格 12-10 起同正文）。人裁（票、现行人裁、
    ``--batch``）优先，AI 只补没人裁的格；单上的条目不结案（用户再投票仍以票为准）。见 ``ai_ruling_chars``。
 5. ``--batch`` 落的格：线上单上还开着的条目标已裁。
 6. ``db sync`` 一次（推事件、单子；人裁照常落字形库）。
@@ -575,7 +575,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     只认出单版包里**仍待审**的格，且裁定确定对得上这一格：
     - 文意（L3 组）：这格的 ask 窗口在裁定库里**按窗口命中**（与重放 seed_admit 同一把键），``conf=high``、字在组内、不是「其他」；
     - 终审／看图（group=O，``vis-o1``/``src-1``/``ctx-m1``）：按格号取最新一条，``conf=high``、``admit_ok``、有字，
-      且裁定时的整理本对位字与包里现在的一样；夹注半格（格号带 a／b）不落（seed_admit 缺省也不放）。
+      且裁定时的整理本对位字与包里现在的一样；夹注半格（格号带 a／b）12-10 起同正文（Sheldon 12-10 选 C，全放开；门槛仍是 high＋admit_ok＋放行闸）。
     人裁优先由调用方处理（有现行人裁的格不用这里的字）。
 
     **放行闸（12-01，有意收紧）**：以上三路落字前都过 ``release_gate``——AI 字须等于机器首选字（包里这格的字）或整理本
@@ -727,9 +727,6 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
             continue
         if v.get("conf") != "high" or not v.get("admit_ok"):
             notes.append(f"{bare(k)} 终审裁定「{v['char']}」{v.get('prompt_ver')} 把握 {v.get('conf')}、admit_ok={v.get('admit_ok')}，不直接落")
-            continue
-        if re.search(r"[ab]$", k):
-            notes.append(f"{bare(k)} 看图裁定「{v['char']}」是夹注半格，不直接落")
             continue
         if (v.get("ref") or "") != ref.get(k, ""):
             notes.append(f"{bare(k)} 看图裁定「{v['char']}」时整理本对位字 {v.get('ref') or '空'}，现 {ref.get(k) or '空'}，不落")
