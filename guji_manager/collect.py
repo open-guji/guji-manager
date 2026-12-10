@@ -423,6 +423,26 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
     return "C"
 
 
+#: 文意中档放宽（QTW 12-10 金标回测 己已巳/千干于/予子于 两路同字、都不低：42/42、9/9 全对）；其余组样本不足不放
+MID_RELAX_CHARS = frozenset("己已巳千干于予子")
+
+
+def mid_relax_ok(ch, machine, ref, r, pairs, same=None, groups=None) -> bool:
+    """文意中档放行：只限 己已巳／千干于／予子于；两路同字且 conf_ab 都在 high/mid；非专名、非两读皆通；
+    官方提示词重判 ``n_same``≥4 次同字；与按刻形记字对无关（调用方另查）。缺任一条件＝False（缺省不放宽）。"""
+    same = same or (lambda a, b: a == b)
+    if ch not in MID_RELAX_CHARS or r.get("in_name") or r.get("both_read_ok"):
+        return False
+    ab, cab = r.get("ab"), r.get("conf_ab")
+    if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
+        return False
+    if not (isinstance(cab, list) and len(cab) >= 2 and all(x in ("high", "mid") for x in cab)):
+        return False
+    if int(r.get("n_same") or 0) < 4:
+        return False
+    return release_tier(ch, machine, ref, pairs, same, groups) in ("A", "B") and bool(r.get("mid_relax"))
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
@@ -461,13 +481,14 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.99 and lib1[2] >= 0.05 \
             and not (carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}):
         return None      # L 档（Sheldon 12-10）：整理本缺位、机器首选空、库首位 cov≥0.99 且领先≥0.05，字形库一路就够，不要求 AI 高把握（人名、目录页判不了文意）
-    if r.get("conf") != "high":
+    relax = mid_relax_ok(ch, machine, ref, r, pairs, same, groups)      # 中档放宽只放宽「都 high」，其余闸照过
+    if r.get("conf") != "high" and not relax:
         return f"把握 {r.get('conf')}"
     ab, cab = r.get("ab"), r.get("conf_ab")
     if ab is not None or cab is not None:
         if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
             return f"两路判字不一致（{ab}）"
-        if not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
+        if not relax and not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
             return f"两路不都是高把握（{cab}）"
     tier = release_tier(ch, machine, ref, pairs, same, groups)
     if tier != "A":

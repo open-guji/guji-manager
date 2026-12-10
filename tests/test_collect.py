@@ -862,3 +862,13 @@ def test_human_u_sweep(tmp_path, monkeypatch):
     got, notes = C.human_u_sweep("001", char, events)
     assert got == {"1:1:1": ("辦", "H-x~u")}
     assert any("氐" in n for n in notes)
+
+
+def test_release_gate_mid_relax():
+    pairs = {"巳": {"已"}, "已": {"巳"}}
+    # #11 中档放宽：必须同时 mid_relax、n_same>=4、非专名
+    m = {"conf": "mid", "ab": ["已", "已"], "conf_ab": ["high", "mid"], "mid_relax": True, "n_same": 4}
+    assert C.release_gate("已", "巳", "", m, pairs, groups={}) is None
+    assert C.release_gate("已", "巳", "", {**m, "n_same": 3}, pairs, groups={})
+    assert C.release_gate("已", "巳", "", {**m, "in_name": True}, pairs, groups={})
+    assert C.release_gate("已", "巳", "", {k: v for k, v in m.items() if k != "mid_relax"}, pairs, groups={})
