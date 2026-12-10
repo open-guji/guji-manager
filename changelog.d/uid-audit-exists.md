@@ -1,1 +1,0 @@
-- PATCH（12-09，Admin）：`guji uid audit` 取有 uid 流的工作区改用 `workspaces` + `EXISTS`（走 `events_ws_stream_book` 索引，每个 ws 探一行），不再 `SELECT DISTINCT ws FROM events WHERE stream='uid'` 扫全部 uid 事件（每次约读 45 万行，D1 读量排查）。结果不变。

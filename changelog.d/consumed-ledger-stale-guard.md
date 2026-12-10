@@ -1,1 +1,0 @@
-- PATCH（12-09，GM2）：①`guji glyph-db rebind-audit --apply` 直接撤库的同一步写 glyph_audit evict 事件并记 consumed（不再欠账）；②`db sync` 自动落库（auto_admit）遇到 glyph_audit 事件早于现行库状态、且会撤／改后来入库的人裁例时默认跳过并告警，不记账（`GUJI_AUTO_ADMIT_STALE_GUARD=0` 关）。起因：史記 11-27 撤库 743 条没记账，12-09 被 sync 重放，闸报作废 370 格人裁。
