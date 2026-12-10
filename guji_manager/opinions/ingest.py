@@ -113,6 +113,17 @@ def _char_cat_prop(r: dict) -> tuple[str, dict]:
     return "wrong", {"text": r.get("new_char")}
 
 
+def _char_extra(r: dict) -> dict | None:
+    """改字意见的附带字段：``entity_ids``，以及字格永久编号 ``u``（待审条目按 u 认格，见 review/reader_items.py）。"""
+    x = {}
+    if r.get("entity_ids"):
+        x["entity_ids"] = r["entity_ids"]
+    u = r.get("u")
+    if isinstance(u, int) and not isinstance(u, bool):
+        x["u"] = u
+    return x or None
+
+
 def from_fix_record(r: dict, book: str, hidden: set[str] = frozenset(), source: str = "fixes.jsonl") -> Incoming:
     """中心库 ``fixes.jsonl`` 的一行（KV 原值：``{v, kind, book_id, volume, text_version, …, voter, ts}``）。"""
     if r.get("book_id") != book:
@@ -130,7 +141,7 @@ def from_fix_record(r: dict, book: str, hidden: set[str] = frozenset(), source: 
         op = _op("charfix", book, v3, f"cf:{book}:{v3}:{tv}:{cell}|{w6}", f"cf:{book}:{vol}:{tv}:{cell}", voter,
                  r.get("ts"), {"start": cell, "end": cell, "text_version": tv, **({"check": r["old_char"]} if r.get("old_char") else {})},
                  *_char_cat_prop(r), r.get("basis"),
-                 {"entity_ids": r["entity_ids"]} if r.get("entity_ids") else None)
+                 _char_extra(r))
         return Incoming(op=op, source=source)
     if kind == "span":
         s, e, sub = r.get("start"), r.get("end"), r.get("sub") or "other"
@@ -177,6 +188,8 @@ def from_public_fixes(payload: dict, book: str, hidden: set[str] = frozenset()) 
             rec = {"kind": kind, "book_id": book, "volume": vol, "voter": who, "ts": it.get("ts")}
             if kind == "char":
                 rec.update(text_version=it.get("tv"), cell_id=at, old_char=it.get("old"), new_char=it.get("new"), basis=it.get("note"))
+                if it.get("u") is not None:
+                    rec["u"] = it["u"]
                 if it.get("fig"):
                     rec.update(figure=True, alt=it.get("alt"))
             elif kind == "span":
