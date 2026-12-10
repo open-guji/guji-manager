@@ -58,7 +58,7 @@ import pytest
 
 from guji_manager.feedback.levels import SETTLED_VS, provenance, settles_cell
 
-#: 中心库 `events.level` 虚拟列表达式（拷自 guji-workspace-data `d1/migrations/2026-12-02-events-level-sj-cmp-1201.sql`（11-27 收窄、11-30 加批次覆盖表、12-01 加 ZM-cmpqc、12-02 加 SJ-cmp-1201）；
+#: 中心库 `events.level` 虚拟列表达式（拷自 guji-workspace-data `d1/migrations/2026-12-02-events-level-sj-cmp-1201.sql`（11-27 收窄、11-30 加批次覆盖表、12-01 加 ZM-cmpqc、12-02 加 SJ-cmp-1201；12-11 去 actor 兜底、ELSE NULL，见 `2026-12-11-events-level-drop-fallback.sql`）；
 #: 同级目录有那个仓时 `test_sql_copy_matches_workspace_data` 核对这份拷贝没过期）。
 LEVEL_SQL = """CASE
        WHEN stream = 'uid' THEN 'ledger'
@@ -73,11 +73,10 @@ LEVEL_SQL = """CASE
          OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-tail-1201-%' THEN 'ai'
        WHEN json_extract(raw, '$.payload.level') IN ('human', 'ai', 'machine') THEN json_extract(raw, '$.payload.level')
        WHEN kind IN ('needs_review', 'cell_review', 'admit_candidate') THEN 'note'
-       WHEN COALESCE(actor, 'user') <> 'model' THEN 'human'
        WHEN (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) IN (
             'H-mojibake-fix-20260927', 'r74-v01', 'r77-重绑', 'r79-v01', 'SJ-ry-rebind-1120', 'SJ-sheldon-1123',
             'SJ-L1取消归一-human24', 'SJ-v02-rebind-1124', 'SJ-歲暫歸一-1125') THEN 'human'
-       ELSE 'ai' END"""
+       ELSE NULL END"""
 
 
 def _matrix():
