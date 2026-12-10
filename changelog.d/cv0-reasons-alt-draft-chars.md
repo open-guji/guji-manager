@@ -1,0 +1,1 @@
+- PATCH（12-10，CV0，MJ 报）：`review/reasons.align_for_seed` 对备选切法列除 `alt_draft.coord` 外把 `alt_draft.chars`（不分行参照的 8-gram 对位字）也换进来，同 cv `merge_alt`；此前脉经这类书备选列在待审原因／cause 里整理本字全空。
