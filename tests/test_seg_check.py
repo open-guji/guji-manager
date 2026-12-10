@@ -272,3 +272,27 @@ def test_defect_rows_end_tag_only_when_clip_end_low_on(monkeypatch, tmp_path):
         monkeypatch.setattr(sc, "book_config", lambda ws, on=on: {"clip_end_low": True} if on else {})
         sc.defect_rows(["b"], None, {}, tmp_path)
     assert "clip_end_tag" not in seen[0] and seen[1].get("clip_end_tag") is True
+
+
+def test_jz_geo_rows_narrow_pair_and_flat_cell(tmp_path):
+    """夹注半格宽异常 JZN、夹注并成正文格 JZFLAT：只读 row_segment／cell_shrink／char_decide，不要列图（全唐文 12-10）。"""
+    import json
+    from guji_manager import seg_check
+    b = tmp_path / "068"
+    for d in ("row_segment", "cell_shrink", "char_decide"):
+        (b / d).mkdir(parents=True)
+
+    def cell(slot, sub, x0, x1):
+        return {"slot": slot, "sub": sub, "kind": "jiazhu_" + sub, "x0": x0, "x1": x1, "y0": 0, "y1": 100}
+    (b / "row_segment" / "p0032.json").write_text(json.dumps({"cells": {"columns": [
+        {"col": 4, "cells": [cell(20, "a", 260, 352), cell(20, "b", 6, 260), cell(21, "a", 190, 352), cell(21, "b", 6, 190)]}]}}))
+    (b / "cell_shrink" / "p0032.json").write_text(json.dumps({"char_index": {"columns": [{"col": 4, "chars": [
+        {"slot": 5, "sub": None, "cell_type": "char", "bbox_col": [10, 0, 330, 170]},
+        {"slot": 6, "sub": None, "cell_type": "char", "bbox_col": [10, 0, 330, 170]},
+        {"slot": 7, "sub": None, "cell_type": "char", "bbox_col": [10, 0, 120, 170]}]}]}}))
+    (b / "char_decide" / "p0032.json").write_text(json.dumps({"char_decide": {"columns": [{"col": 4, "chars": [
+        {"slot": 5, "sub": None, "char": "翔", "admit": False},
+        {"slot": 6, "sub": None, "char": "王", "admit": False},
+        {"slot": 7, "sub": None, "char": "好", "admit": False}]}]}}))
+    rows = seg_check.jz_geo_rows(["068"], None, tmp_path)
+    assert [(r[1], r[2], r[3], r[4].split()[0]) for r in rows] == [(32, 4, "JZN", "20"), (32, 4, "JZFLAT", "5")]
