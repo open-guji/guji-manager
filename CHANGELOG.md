@@ -4,7 +4,8 @@
 
 ## [未发版]
 
-## [0.7.124] - 测试中
+## [0.7.124] - 2026-12-09
+- PATCH（12-10，CV0，#2201）：执行方存包后不再整清 `~/.cache/guji-data`，按最近用到留 6 GB（`GUJI_JOBS_BLOB_CACHE_KEEP_GB`，0＝旧做法；剩余不足 8 GB 照旧整清）；只动 `jobs/runner._clean_blob_cache`，止住 blob 每天 350–400 万次 GET 的重下。
 - PATCH（12-10，GM2）：新增 `guji book-effective <册…> --repo <书id>`：云端免手工克隆，浅克隆书仓＋轻量拉册 yaml／基础配置／配置组，导出中心库真实生效的册配置（含套书缺省层与来源）和可直接给 `ab_isolated.py --override` 的 `<册>.override.json`；解析不出管线层退出码 4。（`db pull --vol` 只拉册 yaml，`book show --effective` 会静默少基础配置／组／套书缺省三层。）
 - PATCH（12-10，GM3）：`release_gate` 加 K 档（ref_gap 但 coord 整理本字＝AI 字且邻格佐证 ≥3/4 才放），新参 `ref_coord`／`coord_agree` 缺省空、不传行为不变；规则文档第 17 节。
 
