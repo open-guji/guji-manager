@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.124] - 测试中
+- PATCH（12-10，GM2）：新增 `guji book-effective <册…> --repo <书id>`：云端免手工克隆，浅克隆书仓＋轻量拉册 yaml／基础配置／配置组，导出中心库真实生效的册配置（含套书缺省层与来源）和可直接给 `ab_isolated.py --override` 的 `<册>.override.json`；解析不出管线层退出码 4。（`db pull --vol` 只拉册 yaml，`book show --effective` 会静默少基础配置／组／套书缺省三层。）
+- PATCH（12-10，GM3）：`release_gate` 加 K 档（ref_gap 但 coord 整理本字＝AI 字且邻格佐证 ≥3/4 才放），新参 `ref_coord`／`coord_agree` 缺省空、不传行为不变；规则文档第 17 节。
+
 ## [0.7.123] - 2026-12-10
 - PATCH（12-10，GM2，EXE1 报）：修 v0.7.122 `guji_jobs machine ls` 崩 `'str' object has no attribute 'astimezone'`：同名 worker 的 seen_at（列别名 worker_seen_at）是 ISO 字符串，取较新值后原样交给 `_fmt_time`；现统一转带时区 datetime（顺带修在线判断里字符串与 datetime 混比），`_fmt_time` 也兜底认字符串。另加 console script `guji_jobs`（= `guji_manager.jobs.cli:main`），执行机 venv 重装后可直接用文档里的 `guji_jobs …`（原先只能 `python -m guji_manager.jobs`）。
 

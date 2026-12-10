@@ -1,1 +1,0 @@
-- PATCH（12-10，GM3）：`release_gate` 加 K 档（ref_gap 但 coord 整理本字＝AI 字且邻格佐证 ≥3/4 才放），新参 `ref_coord`／`coord_agree` 缺省空、不传行为不变；规则文档第 17 节。
