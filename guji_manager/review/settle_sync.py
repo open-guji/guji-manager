@@ -122,7 +122,8 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
 _EV_SQL = """SELECT e.id, e.u, e.ts, e.kind, e.actor, e.batch, e.level,
        json_extract(e.target, '$.key') AS k, json_extract(e.target, '$.unit') AS unit,
        json_extract(e.payload, '$.v') AS v, json_extract(e.payload, '$.source') AS source,
-       json_extract(e.payload, '$.level') AS plevel
+       json_extract(e.payload, '$.level') AS plevel,
+       json_extract(e.payload, '$.shape') AS shape
   FROM events e
  WHERE e.ws = ? AND e.stream = 'events' AND e.kind = 'confirm' AND e.u IN (SELECT value FROM json_each(?))
    AND json_extract(e.target, '$.unit') = 'cell'
@@ -136,11 +137,11 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     for i in range(0, len(us), chunk):
         rows = conn.execute(_EV_SQL, (ws, json.dumps(us[i:i + chunk]), json.dumps(list(L.SETTLED_VS)))).fetchall()
         for r in rows:
-            eid, u, ts, kind, actor, batch, level, key, unit, v, source, plevel = r
+            eid, u, ts, kind, actor, batch, level, key, unit, v, source, plevel, *rest = r
             ev = {"kind": kind, "actor": actor, "batch": batch, "target": {"unit": unit, "key": key},
                   "payload": {k: x for k, x in (("v", v), ("source", source), ("level", plevel)) if x is not None}}
             if L.settles_cell(ev):
-                out.append({"id": eid, "u": u, "key": key, "ts": ts})
+                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, **({"shape": rest[0]} if rest and rest[0] else {})})
     return out
 
 
@@ -186,9 +187,26 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
             res["resolved"] += 1
             res["recheck_resolved"] += t["recheck"]
             res["rows"].append({"book": s.text_id, "vol": chapter, "cell": it["cell"], "u": it["u"], "item": it["id"],
-                                "event": t["event"]["id"], "recheck": t["recheck"]})
+                                "event": t["event"]["id"], "recheck": t["recheck"],
+                                "v": t["event"].get("v"), "shape": t["event"].get("shape")})
             if apply:
                 s.resolve(it["id"], by=by, event=t["event"]["id"], why=t["why"])
         if apply:
             s.save()
+            res["reader_writeback"] = res.get("reader_writeback", 0) + _reader_writeback(data, s.text_id, chapter, res["rows"], by)
     return res
+
+
+def _reader_writeback(data: Path, text_id: str, chapter: str, rows: list[dict], by: str) -> int:
+    """条目落定后把结果记回意见池里同格的读者改字意见（review/reader_items.py writeback）；没有意见池的书不管。"""
+    root = Path(data) / "feedback" / "lists" / "opinions"
+    if not (root / text_id).is_dir():
+        return 0
+    from ..opinions.ingest import vol3
+    from ..opinions.store import open_store
+    from . import reader_items as R
+    pool = open_store(text_id, root=root, by=by)
+    n = R.writeback(pool, [r for r in rows if r["book"] == text_id and vol3(r["vol"]) == vol3(chapter)], by=by)
+    if n:
+        pool.save()
+    return n
