@@ -586,7 +586,7 @@ def _load_layer(path: Path, key: str) -> dict | None:
 
 def align_for_seed(seed: dict, align: dict | None) -> dict | None:
     """史記 `alt_cut`：准入改用备选切法的列（seed_admit `alt_cols`，退回 align_ref 的），格号与 align_ref 现役
-    `chars`／`coord`（主切法）不对应，这些列改读 align_ref `alt_draft` 的坐标对位、丢掉现役对位字。
+    `chars`／`coord`（主切法）不对应，这些列改读 align_ref `alt_draft` 的坐标对位与对位字（有就读）、丢掉现役对位字。
     没有备选列就原样返回（殿本等不受影响）。"""
     if not align:
         return align
@@ -603,7 +603,11 @@ def align_for_seed(seed: dict, align: dict | None) -> dict | None:
     cols = set(ids)
     col_of = lambda cid: int(cid.split(":")[2])
     out = dict(align)
-    out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols]
+    # 不分行参照（text）的草稿带备选那份的 8-gram 对位字（`alt_draft.chars`），一并换进来（同 cv `merge_alt`）；
+    # 只删不补时这些列在不分行参照的书（脉经）上整理本字全空（MJ 12-10）
+    out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols] + \
+                   [c for aid, d in sorted(drafts.items()) for c in d.get("chars") or []
+                    if ids.get(col_of(c["id"])) == aid]
     out["coord"] = [c for c in align.get("coord") or [] if col_of(c["id"]) not in cols] + \
                    [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
                     if ids.get(col_of(c["id"])) == aid]

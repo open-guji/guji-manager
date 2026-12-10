@@ -390,6 +390,16 @@ def test_align_for_seed_alt_cols():
     assert align_for_seed({}, align) is align
 
 
+def test_align_for_seed_alt_draft_chars():
+    """不分行参照（脉经）的备选草稿带 8-gram 对位字 `alt_draft.chars`：备选列换成它（MJ 12-10 4:21:11:15 苓 读成主切法的 桂）。"""
+    from guji_manager.review.reasons import align_for_seed
+    align = {"chars": [{"id": "v:21:11:15", "align_char": "桂"}, {"id": "v:21:10:1", "align_char": "甲"}],
+             "alt_draft": {"chars": [{"id": "v:21:11:15", "align_char": "苓"}, {"id": "v:21:10:1", "align_char": "乙"}],
+                           "coord": []}}
+    got = align_for_seed({"alt_cols": [11]}, align)
+    assert {c["id"]: c["align_char"] for c in got["chars"]} == {"v:21:10:1": "甲", "v:21:11:15": "苓"}
+
+
 def test_load_pua_table_reads_config_pua(tmp_path):
     """码表在数据目录 config/pua/pua_table.jsonl；不在＝空表，坏行跳过；只报数，不改判法。"""
     from guji_manager.review.reasons import load_pua_table, pua_table_stats
