@@ -90,9 +90,9 @@ def test_votes_no_ledger_unchanged(led):
 def test_latest_human_follows_u(led):
     from guji_manager._cv import EventTarget, make_event
     e = make_event("h", 1, "confirm", EventTarget(step="seed_admit", unit="cell", key=f"{B}:5:2:1", anchor={"u": 1}),
-                   {"v": "confirm", "shape": "欽"})
+                   {"v": "confirm", "shape": "欽", "level": "human"})
     g = make_event("h", 2, "confirm", EventTarget(step="seed_admit", unit="cell", key=f"{B}:5:2:4", anchor={"u": 9}),
-                   {"v": "confirm", "shape": "庫"})
+                   {"v": "confirm", "shape": "庫", "level": "human"})
     assert set(W.latest_human([e, g])) == {f"{B}:5:2:2"}
 
 

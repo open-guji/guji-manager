@@ -69,12 +69,12 @@ class _Conn:
 
 
 def test_load_events_applies_manager_levels():
-    rows = [("e_ok", 1, "2026-11-27T00:00:00Z", "confirm", "user", "H-x", "human", "46:1:1:1", "cell", "confirm", None, None),
-            ("e_vis", 2, "2026-11-27T00:00:00Z", "confirm", "user", "H-x", "human", "46:1:1:2", "cell", "confirm", "vision", None),
+    rows = [("e_ok", 1, "2026-11-27T00:00:00Z", "confirm", "user", "H-x", "human", "46:1:1:1", "cell", "confirm", None, "human"),
+            ("e_vis", 2, "2026-11-27T00:00:00Z", "confirm", "user", "H-x", "human", "46:1:1:2", "cell", "confirm", "vision", "human"),
             ("e_mach", 3, "2026-11-27T00:00:00Z", "confirm", "align", "H-x", "machine", "46:1:1:3", "cell", "confirm", None, "machine"),
-            ("e_ai", 4, "2026-11-27T00:00:00Z", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:4", "cell", "confirm", None, None),
+            ("e_ai", 4, "2026-11-27T00:00:00Z", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:4", "cell", "confirm", None, "ai"),
             # AI 判字、真人点按钮确认（actor=user、没写 level）：算 human
-            ("e_click", 5, "2026-11-27T00:00:00Z", "confirm", "user", "SJ-settle-1127-ai2", "human", "46:1:1:5", "cell", "confirm", None, None)]
+            ("e_click", 5, "2026-11-27T00:00:00Z", "confirm", "user", "SJ-settle-1127-ai2", "human", "46:1:1:5", "cell", "confirm", None, "human")]
     got = {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3, 4, 5])}
     assert got == {"e_ok", "e_ai", "e_click"}
 
@@ -84,7 +84,7 @@ def test_sync_workspace_apply_resolves_and_records_event(tmp_path):
     a = s.add("1:1:1", {}, by="t", src="script:x", u=7)
     s.add("1:1:2", {}, by="t", src="script:x")
     s.save()
-    conn = _Conn([("evt1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, None)])
+    conn = _Conn([("evt1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human")])
     dry = S.sync_workspace(conn, "ws", tmp_path, apply=False)
     assert dry["resolved"] == 1 and dry["open"] == 2
     assert P.ItemStore.open(tmp_path, "bk", "046").counts()["open"] == 2          # 只算不写
@@ -115,5 +115,5 @@ def test_sync_workspace_reads_aliases_from_books_yaml(tmp_path):
     s = P.ItemStore.open(tmp_path, "bk", "1")
     s.add("16:16:3", {}, by="t", src="script:x", u=4504)
     s.save()
-    conn = _Conn([("evt9", 4504, "2026-09-20T00:00:00Z", "confirm", "user", "H-y", "human", "bxgb:16:16:3", "cell", "confirm", None, None)])
+    conn = _Conn([("evt9", 4504, "2026-09-20T00:00:00Z", "confirm", "user", "H-y", "human", "bxgb:16:16:3", "cell", "confirm", None, "human")])
     assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 1
