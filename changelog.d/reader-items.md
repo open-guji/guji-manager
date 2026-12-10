@@ -1,1 +1,0 @@
-- MINOR（12-10，Web）：读者改字意见并入待审条目：新增 `guji pending readers <册>`（`review/reader_items.py`）把意见池里待定的 `charfix` 意见按 u 并进开着的条目（候选加 `src.reader`）或开新条目（`src=human:reader`、新待审原因 `reader_report` X05）；意见入池带上 `u`。
