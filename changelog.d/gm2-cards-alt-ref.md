@@ -1,0 +1,1 @@
+- PATCH（12-10，GM2，MJ 报）：`review/cards._align_ref_maps` 对改用备选切法的列（char_decide `alt_cols`）改读 align_ref `alt_draft` 的参校字。此前读主切 `chars` 同号格，备选比主切多/少一格时，待审条目的「参校字」「候选首位」是下一格的字（脉经 3–6 册 alt 列 111 条待审里 37 条：4:21:11:15 图苓、条目桂等）。图（bbox）本来就对。
