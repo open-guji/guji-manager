@@ -91,6 +91,7 @@ def test_clean_blob_cache_removes_root_and_keeps_data_home(tmp_path, monkeypatch
     (data / "x.jsonl").write_text("人裁", encoding="utf-8")
     monkeypatch.setenv("GUJI_DATA_CACHE", str(cache))
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "gdata"))
+    monkeypatch.setattr(R, "BLOB_CACHE_KEEP_GB", 0)          # 0＝整个清（旧做法）
     assert R._clean_blob_cache() == 7
     assert not cache.exists() and (data / "x.jsonl").exists()
     assert R._clean_blob_cache() == 0
@@ -102,3 +103,33 @@ def test_clean_blob_cache_keep_switch(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_DATA_CACHE", str(cache))
     monkeypatch.setenv("GUJI_JOBS_KEEP_ARTIFACTS", "1")
     assert R._clean_blob_cache() == 0 and cache.exists()
+
+
+def test_clean_blob_cache_keeps_recent_up_to_cap(tmp_path, monkeypatch):
+    """12-10：不再每单整个清，按最近用到的留到上限，旧的先删（止住执行方反复从 blob 重下）。"""
+    import os as _os
+    cache = tmp_path / "gdcache"
+    paths = []
+    for i, name in enumerate(["old", "mid", "new"]):
+        p = cache / "sha256" / name[:2] / f"{name}.png"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"z" * 100)
+        _os.utime(p, (1000 + i, 1000 + i))
+        paths.append(p)
+    monkeypatch.setenv("GUJI_DATA_CACHE", str(cache))
+    monkeypatch.setattr(R, "BLOB_CACHE_KEEP_GB", 200 / 2**30)   # 留 200 字节
+    monkeypatch.setattr(R, "_free_gb", lambda: 100.0)
+    assert R._clean_blob_cache() == 100
+    assert not paths[0].exists() and paths[1].exists() and paths[2].exists()
+    assert R._clean_blob_cache() == 0                         # 已在上限内，不再删
+
+
+def test_clean_blob_cache_wipes_when_disk_tight(tmp_path, monkeypatch):
+    cache = tmp_path / "gdcache"
+    p = cache / "sha256" / "ab" / "abc.png"
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"q" * 9)
+    monkeypatch.setenv("GUJI_DATA_CACHE", str(cache))
+    monkeypatch.setattr(R, "BLOB_CACHE_KEEP_GB", 6)
+    monkeypatch.setattr(R, "_free_gb", lambda: 1.0)           # 盘紧：照旧整个清
+    assert R._clean_blob_cache() == 9 and not cache.exists()
