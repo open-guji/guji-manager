@@ -108,6 +108,28 @@ def event_level(e) -> str | None:
     return None              # 没写 level：2026-12-11 起不再按 actor 推（推库闸已拒缺 level，库内已全回填）
 
 
+def legacy_event_level(e) -> str | None:
+    """2026-12-11 去兜底前的 event_level（缺 level 按 actor 推）。只给推库闸（判「旧口径会给级别」）和
+    level_backfill（revert／对账）用；读口一律用 event_level。"""
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    if g("kind") in ("vision_check", "ctx_ruling", "vis_glyph", "wenyi_glyph"):
+        return None
+    p = g("payload") or {}
+    if p.get("source") in MODEL_JUDGMENT_SOURCES:
+        return None
+    b = str(g("batch") or "").split("~", 1)[0]
+    if b.startswith(LEVEL_BATCH_OVERRIDES):
+        return "ai"
+    lv = p.get("level")
+    if lv in EVENT_LEVELS:
+        return lv
+    if lv == "machine":
+        return None
+    if g("actor") != "model":
+        return "human"
+    return "human" if b in HUMAN_MODEL_BATCHES else "ai"
+
+
 def counts_as_pin(e) -> bool:
     return event_level(e) is not None
 

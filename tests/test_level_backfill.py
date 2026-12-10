@@ -2,7 +2,7 @@
 import json
 
 from guji_manager.datastore.level_backfill import BASIS, classify, plan_file
-from guji_manager.feedback.levels import event_level
+from guji_manager.feedback.levels import legacy_event_level as event_level
 
 
 def ev(i, **kw):

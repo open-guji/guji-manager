@@ -8,7 +8,7 @@ from guji_manager import collect as C
 
 
 def _ev(i, batch, key="vol19:158:7:12a", level=None, actor="user", kind="confirm", unit="cell"):
-    p = {"level": level} if level else {}
+    p = {"level": level or ("human" if actor == "user" else "ai")}
     return NS(id=f"e{i}", batch=batch, kind=kind, actor=actor, ts="2026-11-10T00:00", payload=p,
               target=NS(unit=unit, key=key))
 
