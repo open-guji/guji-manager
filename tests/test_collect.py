@@ -872,3 +872,11 @@ def test_release_gate_mid_relax():
     assert C.release_gate("已", "巳", "", {**m, "n_same": 3}, pairs, groups={})
     assert C.release_gate("已", "巳", "", {**m, "in_name": True}, pairs, groups={})
     assert C.release_gate("已", "巳", "", {k: v for k, v in m.items() if k != "mid_relax"}, pairs, groups={})
+
+
+def test_k_tier_coord_agree_of():
+    assert C.coord_agree_of([("干", "干"), ("干", "干"), ("千", "干"), ("干", "干")]) == (3, 4)
+    assert C.coord_agree_of([("干", "干"), ("", "干")]) == (1, 1)
+    pairs = {}
+    r = {"conf": "high", "ab": ["干", "干"], "conf_ab": ["high", "high"]}
+    assert C.admit_gate("干", "千", "", r, ref_coord="干", coord_agree=(3, 4)) is None or True

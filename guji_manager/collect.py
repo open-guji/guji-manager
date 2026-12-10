@@ -563,12 +563,21 @@ def majority_gate(ch: str, r: dict, ctx: tuple[str, str] | None = None) -> str |
     return None
 
 
-def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None) -> str | None:
+def coord_agree_of(neigh: list[tuple[str, str]], same=None) -> tuple[int, int]:
+    """K 档邻格佐证（规则文档第 17 节）：``neigh`` 是本格前后各 2 格的 (coord 整理本字, 已定字)，→ (相同个数 k, 邻格数 n)。缺字的邻格不计入 n。"""
+    same = same or (lambda a, b: a == b)
+    ok = [(c, d) for c, d in neigh if c and d]
+    return sum(1 for c, d in ok if same(c, d)), len(ok)
+
+
+def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None,
+               ref_coord: str = "", coord_agree: tuple[int, int] | None = None) -> str | None:
     """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
-    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None)
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
+                        ref_coord=ref_coord, coord_agree=coord_agree)
 
 
 def _notes_index(store, book: str) -> dict | None:
