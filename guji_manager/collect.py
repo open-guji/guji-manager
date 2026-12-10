@@ -630,7 +630,8 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     ref: dict[str, str] = {}
     for f in sorted((root / "align_ref").glob("p*.json")):
         try:
-            for c in json.loads(f.read_text(encoding="utf-8")).get("align_ref", {}).get("chars") or []:
+            from .alt_cut import align_ref_alt
+            for c in align_ref_alt(root, f.name).get("chars") or []:
                 if c.get("id") in pending or c.get("id") in admitted:
                     ref[c["id"]] = c.get("align_char") or ""
         except (OSError, ValueError):
@@ -773,7 +774,8 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
     for fn, ks in by_page.items():
         amap: dict[str, str] = {}
         try:
-            ar = json.loads((root / "align_ref" / fn).read_text(encoding="utf-8")).get("align_ref", {})
+            from .alt_cut import align_ref_alt
+            ar = align_ref_alt(root, fn)
             anchored = ar.get("anchored", True) is not False
             for c in ar.get("chars") or []:
                 if c.get("id"):

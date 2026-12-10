@@ -35,7 +35,8 @@ def load(prod: Path):
             for r in c["chars"]:
                 gm[r["id"]] = r
     for f in glob.glob(str(prod / "align_ref/p*.json")):
-        d = json.load(open(f, encoding="utf-8"))["align_ref"]
+        from ..alt_cut import align_ref_alt
+        d = align_ref_alt(prod, os.path.basename(f))
         for c in d["chars"]:
             if c["align_op"] in ("equal", "replace"):
                 ar[c["id"]] = c["align_char"]

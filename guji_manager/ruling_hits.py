@@ -65,7 +65,8 @@ def check(products: Path, book: str, store) -> list[dict]:
                    for c in col.get("chars") or []}
         ref: dict[str, str] = {}
         try:
-            ar = json.loads((Path(products) / book / "align_ref" / f.name).read_text(encoding="utf-8")).get("align_ref", {})
+            from .alt_cut import align_ref_alt
+            ar = align_ref_alt(Path(products) / book, f.name)
             if ar.get("anchored", True) is not False:
                 ref = {c["id"]: c.get("align_char") or "" for c in ar.get("chars") or [] if c.get("id")}
         except (OSError, ValueError):
@@ -245,7 +246,8 @@ def check_vis(products: Path, book: str, store, subs: frozenset = VIS_SUBS, over
         anchored = True
         af = root / "align_ref" / f.name
         try:
-            ar = json.loads(af.read_text(encoding="utf-8")).get("align_ref", {})
+            from .alt_cut import align_ref_alt
+            ar = align_ref_alt(root, f.name)
             anchored = ar.get("anchored", True) is not False      # 同 cv `_align`：没锚定整页不认整理本字
             for c in ar.get("chars") or []:
                 if c.get("id") and anchored:

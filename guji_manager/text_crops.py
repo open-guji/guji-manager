@@ -185,7 +185,8 @@ def run(argv: list[str]) -> int:
             for ch in c["chars"]:
                 if ch["id"] == key and ch["candidates"]:
                     x["机器首选"] = f"{ch['candidates'][0][0]}({ch['candidates'][0][1]})"
-        for ch in (al or {}).get("align_ref", {}).get("chars", []):
+        from .alt_cut import align_ref_alt
+        for ch in (align_ref_alt(d, f"p{pg:04d}.json", (al or {}).get("align_ref", {})) if al else {}).get("chars", []):
             if ch["id"] == key:
                 x["ref"] = ch.get("align_char") or ""
         sj = json.load(open(d / "_source.json", encoding="utf-8"))

@@ -127,7 +127,8 @@ def ref_from_products(key: str, store=None) -> str | None:
         from .._cv import ProductStore, page_key
         store = store or ProductStore()
         for name in book_names(book):
-            ar = store.read(name, "align_ref", page_key(pg), "align_ref")
+            from ..alt_cut import store_align_ref
+            ar = store_align_ref(store, name, pg)
             if ar is None:
                 continue
             for c in getattr(ar, "chars", None) or []:
