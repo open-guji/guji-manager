@@ -62,3 +62,16 @@ def test_dry_run_writes_nothing(tmp_path):
     ops = [_op(1, "提", 7, "a")]
     r = R.sync(s, ops, {ops[0].id: "new"}, dry_run=True)
     assert len(r["开"]) == 1 and not s.pending and not s.items
+
+
+def test_writeback_decides_by_settled_shape(tmp_path):
+    from guji_manager.opinions.store import open_store
+    pool = open_store("96mid1ogzk", root=tmp_path)
+    a, b, c = _op(1, "提", 7, "a"), _op(2, "是", 7, "b"), _op(3, "提", 8, "c", cell="1:1:2")
+    for o in (a, b, c):
+        pool.add(o)
+    n = R.writeback(pool, [{"u": 7, "event": "ev1", "shape": "提"}, {"u": 8, "event": "ev2", "shape": None}])
+    assert n == 3
+    st = pool.statuses()
+    assert st[a.id] == "accepted" and st[b.id] == "rejected" and st[c.id] == "discussing"
+    assert R.writeback(pool, [{"u": 7, "event": "ev1", "shape": "提"}, {"u": 8, "event": "ev2", "shape": None}]) == 0     # 已定的、已记「再看」的不再记

@@ -103,3 +103,29 @@ def sync(store, ops, statuses: dict[str, str], *, by: str = "", dry_run: bool = 
             doc["cands"] = _merge_cands(doc.get("cands"), reader)
             store.put(live, op="reader", by=by or "reader-sync", why="并入读者改字意见", doc=doc)
     return res
+
+
+def writeback(pool, rows: list[dict], *, by: str = "") -> int:
+    """条目落定后，把结果记回池里同格还没定的读者改字意见（log ``decided``）。
+
+    ``rows``＝``settle_sync`` 的结果行 ``{u, event, v, shape}``：
+    - 落定字（``shape``）＝读者建议的字 → ``accept``；
+    - 落定成别的字 → ``reject``；
+    - 落定的不是字（切坏、图形、认不出等，没有 ``shape``）→ ``discuss``，留给人看。
+    之后 ``opinions webstatus`` 把它推成网站上的「已采纳／未采纳／讨论中」。返回记了几条。"""
+    by_u = {int(r["u"]): r for r in rows if r.get("u") is not None}
+    statuses = pool.statuses()
+    n = 0
+    for op in list(pool.opinions.values()):
+        r = by_u.get((op.extra or {}).get("u")) if isinstance((op.extra or {}).get("u"), int) else None
+        c = (op.proposal or {}).get("text")
+        if r is None or op.channel != "charfix" or op.category != "wrong" or statuses.get(op.id, "new") not in OPEN_STATUSES:
+            continue
+        shape = r.get("shape")
+        dec = "discuss" if not shape else ("accept" if shape == c else "reject")
+        if dec == "discuss" and statuses[op.id] == "discussing" and (pool.last(op.id, "decided") or None) is not None:
+            continue                                  # 已经记过「还要再看」，重跑不重复写
+        pool.log(op.id, "decided", {"decision": dec, "by": by or "pending-settle", "auto": True, "event": r.get("event"),
+                                    "note": f"条目已落定为「{shape}」" if shape else "条目已落定，不是改字"}, by=by or None)
+        n += 1
+    return n

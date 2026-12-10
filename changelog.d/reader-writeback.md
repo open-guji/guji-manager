@@ -1,0 +1,1 @@
+- MINOR（12-10，Web）：条目落定后把结果记回意见池同格的读者改字意见（accept／reject／discuss），`pending-settle --apply` 顺带做；`settle_sync` 事件带 shape。
