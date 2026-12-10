@@ -877,6 +877,8 @@ def test_release_gate_mid_relax():
 def test_k_tier_coord_agree_of():
     assert C.coord_agree_of([("干", "干"), ("干", "干"), ("千", "干"), ("干", "干")]) == (3, 4)
     assert C.coord_agree_of([("干", "干"), ("", "干")]) == (1, 1)
-    pairs = {}
     r = {"conf": "high", "ab": ["干", "干"], "conf_ab": ["high", "high"]}
-    assert C.admit_gate("干", "千", "", r, ref_coord="干", coord_agree=(3, 4)) is None or True
+    g = {"干": {"千"}}
+    assert C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(3, 4)) is None
+    assert "邻格佐证" in C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(2, 4))
+    assert C.release_gate("干", "", "", r, {}, groups=g, carve={})        # 不给 coord_agree 不放
