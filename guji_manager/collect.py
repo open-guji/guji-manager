@@ -427,7 +427,8 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
                  ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
-                 lib1: tuple[str, float, float] | None = None) -> str | None:
+                 lib1: tuple[str, float, float] | None = None,
+                 zi: tuple[str, float, float] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
@@ -445,6 +446,10 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
+    if r.get("pick2") or r.get("src") == "pick2":
+        # 二选一盲读（QTW 12-10 金标回测 569 格错 2 格 异体；史記 4 格与文意相反）：答案按构造必在 机器首选／整理本 之中，必落 B 档，
+        # 但它不是独立于二者的证据——不得走放行，一律留网站二选一卡人审
+        return "二选一盲读的答案按构造在机器首选／整理本之中，不算第二个独立证据，留人审（二选一卡）"
     if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
         return majority_gate(ch, r, ctx)
     if ctx is None and isinstance(r.get("ctx"), dict):
@@ -479,6 +484,12 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             return f"「{ch}」与机器首选「{machine}」／coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
         if not coord_agree or coord_agree[1] < 4 or coord_agree[0] < 3:
             return f"coord 整理本字「{ref_coord}」没有邻格佐证（{coord_agree}，须 ≥3/4），ref_gap 留人审"
+        return None
+    if tier in ("C", "G") and zi and same(ch, zi[0]) and zi[1] >= 0.5 and zi[2] >= 0.2:
+        # Kanripo ``:zi[IDS]`` 录入者刻形描述（QTW 12-10，Sheldon 同意算独立证据）：首选 IDS 相似≥0.5 且领先第 2–6 名≥0.2。
+        # 金标仅覆盖 8 个字，上线后要人点几个字扩金标；仅限参校本为 Kanripo 的书（调用方保证）；刻形字对照旧不放
+        if carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
+            return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
         return None
     if tier in ("C", "G") and not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
         if carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}:
