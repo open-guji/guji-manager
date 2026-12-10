@@ -239,8 +239,11 @@ def test_lib_missing_detail_split():
              "人": Cell(id="v:1:1:3", char="入", ref="人", doubts=["库里没有这个字"]),
              "∅": Cell(id="v:1:1:4", char="和", ref=None, doubts=["库里没有这个字"])}
     for k, c in cells.items():
-        # 11-07：整理本这一位没字（ref_blank）不是「库里没有它」，不归 L01，落 R02；没给 lib_own 时其余仍按 5a 判 diff 归 L01
-        assert classify(c, ctx) is (R.REF_GAP if k == "∅" else R.LIB_MISSING)
+        # 11-07：整理本这一位没字（ref_blank）不是「库里没有它」，不归 L01，落 R02；12-10 起没给 lib_own（刻例数不知道）
+        # 不再一律归 L01（全唐文 99/100 格误标），落 L04 lib_diff；给了 lib_own＝0 才是 L01
+        assert classify(c, ctx) is (R.REF_GAP if k == "∅" else R.LIB_UNRECOGNIZED)
+    ctx0 = build_context([], lib_split=lambda ch: split.get(ch, (0, 0)), lib_own=lambda ch: 0)
+    assert classify(cells["松"], ctx0) is R.LIB_MISSING
     assert {k: detail_of(R.LIB_MISSING, c, ctx) for k, c in cells.items()} == {
         "以": "own_zero_borrow_has:以", "松": "all_zero:松", "人": "own_has:人", "∅": "ref_blank:"}
     no_lib = build_context([])
@@ -385,6 +388,16 @@ def test_align_for_seed_alt_cols():
     assert [c["id"] for c in got["chars"]] == ["v:1:5:1"]
     assert {c["id"]: c["ref_char"] for c in got["coord"]} == {"v:1:6:-1": "赤", "v:1:6:1": "埴"}
     assert align_for_seed({}, align) is align
+
+
+def test_align_for_seed_alt_draft_chars():
+    """不分行参照（脉经）的备选草稿带 8-gram 对位字 `alt_draft.chars`：备选列换成它（MJ 12-10 4:21:11:15 苓 读成主切法的 桂）。"""
+    from guji_manager.review.reasons import align_for_seed
+    align = {"chars": [{"id": "v:21:11:15", "align_char": "桂"}, {"id": "v:21:10:1", "align_char": "甲"}],
+             "alt_draft": {"chars": [{"id": "v:21:11:15", "align_char": "苓"}, {"id": "v:21:10:1", "align_char": "乙"}],
+                           "coord": []}}
+    got = align_for_seed({"alt_cols": [11]}, align)
+    assert {c["id"]: c["align_char"] for c in got["chars"]} == {"v:21:10:1": "甲", "v:21:11:15": "苓"}
 
 
 def test_load_pua_table_reads_config_pua(tmp_path):
@@ -676,14 +689,17 @@ def test_private_use_ref_is_lacuna():
 
 
 def test_ref_by_design_not_seg_or_ref_gap():
-    """本页本就没配参校本（全唐文 001–003 故意不带）：不判 S01／S02／R02，落 L04（细分 no_ref）；库 unsure 带 lib_miss 的细分 lib_diff。"""
+    """本页本就没配参校本（全唐文 001–003 故意不带）：不判 S01／S02／R02，落 R04 ref_none_solo。"""
     page = [Cell(id=f"v:8:{i % 3 + 1}:{i}", char="甲", ref=None, ref_by_design=True) for i in range(12)]
     ctx = build_context(page)
-    assert set(classify(c, ctx) for c in page) == {R.LIB_UNRECOGNIZED}
-    assert detail_of(R.LIB_UNRECOGNIZED, page[0], ctx) == "no_ref:"
+    # 12-10 Sheldon 同意新增 R04 ref_none_solo（无参校本·单证据）：不再混在「库认不出」里
+    assert set(classify(c, ctx) for c in page) == {R.REF_NONE_SOLO}
+    assert detail_of(R.REF_NONE_SOLO, page[0], ctx) == "甲"
     miss = Cell(id="v:8:1:30", char="甲", ref=None, ref_by_design=True, doubts=["lib_miss"])
-    assert classify(miss, build_context([miss])) is R.LIB_UNRECOGNIZED
-    assert detail_of(R.LIB_UNRECOGNIZED, miss, None) == "lib_diff:"
+    assert classify(miss, build_context([miss])) is R.REF_NONE_SOLO
+    # 旧人裁绑丢仍归 X01
+    hu = Cell(id="v:8:1:31", char="甲", ref=None, ref_by_design=True, doubts=["human_unbound"], evidence={"human_unbound": {"char": "乙"}})
+    assert classify(hu, build_context([hu])) is R.RULING_CONFLICT
     # 对照：没标设计的同样 12 格仍是整页对不上
     plain = [Cell(id=f"v:9:{i % 3 + 1}:{i}", char="甲", ref=None) for i in range(12)]
     assert set(_cls(plain)) == {R.SEG_PAGE_UNALIGNED}

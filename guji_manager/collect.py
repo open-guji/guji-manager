@@ -20,7 +20,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
    - 其余：写人裁的字（去掉 lacuna／guess_c），校验字（标点 pre_char、专名 text）跟改，升 patch，``local_check --dev``，推 dev
      （1.x 册推 ``swap/<册>-1x`` 开草稿 PR，同 ``guji swap book-text``）。char-edits 手改与人裁冲突就停（守卫）。
    **AI 裁定也一起落**（用户 2026-11-20 定，``--no-ai`` 关）：出单版包里仍待审的格，文意裁定按窗口命中（同重放的键）且
-   ``conf=high``、字在组内；终审看图裁定（group=O）``high``＋``admit_ok``、整理本对位字没变、不是夹注半格。人裁（票、现行人裁、
+   ``conf=high``、字在组内；终审看图裁定（group=O）``high``＋``admit_ok``、整理本对位字没变（夹注半格 12-10 起同正文）。人裁（票、现行人裁、
    ``--batch``）优先，AI 只补没人裁的格；单上的条目不结案（用户再投票仍以票为准）。见 ``ai_ruling_chars``。
 5. ``--batch`` 落的格：线上单上还开着的条目标已裁。
 6. ``db sync`` 一次（推事件、单子；人裁照常落字形库）。
@@ -382,6 +382,29 @@ def second_evidence(ruling: dict | None) -> str:
     return ""
 
 
+def vision_dissent(ch: str, ruling: dict | None, same=None) -> str:
+    """图像读法与文意判字相反（SJ 12-10，T30 放行时发现，B 档闸挡不住）：返回不放的原因（空串＝无分歧）。
+    B 档只比「文意字＝机器首选／整理本字」，机器首选与文意都可能顺着文意走，图上刻的却是形近的另一个字。
+    裁定里带看图路的读法（``vis``＝{``c``字, ``conf``把握}，或 ``vis_c``／``vision_c`` 字）且与 AI 字不同（``same`` 不算同字）时，
+    不论档位（纯文意组 A 除外，图上本就分不开）一律不放，留网站人审并写 ai_notes「图读 X、文意 Y」。
+    看图路没跑（无此字段）不在这里管，由调用方按流程补跑。"""
+    same = same or (lambda a, b: a == b)
+    r = ruling or {}
+    v = r.get("vis")
+    c = (v.get("c") or v.get("char") or "") if isinstance(v, dict) else (v if isinstance(v, str) else "")
+    c = c or r.get("vis_c") or r.get("vision_c") or ""
+    if c and not same(ch, c):
+        return f"看图读「{c}」与文意判字「{ch}」相反（两读不一致），留人审"
+    # 反方向（SJ f8ece74）：放行字来自看图路，但文意路另有把握≥mid 的字——看图单独推翻文意，不放
+    k = r.get("ctx_c") or r.get("ai_c") or ""
+    kc = r.get("ctx_conf") or r.get("ai_conf") or ""
+    if k and kc in ("high", "mid") and not same(ch, k):
+        return f"文意路判「{k}」（{kc}）与放行字「{ch}」相反，看图单独推翻文意，留人审（疑抄误或误读）"
+    if r.get("in_name"):
+        return f"「{ch}」在人名／地名／书名里的形近字，看图与文意之争留人审"
+    return ""
+
+
 def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], same=None,
                  groups: dict[str, set[str]] | None = None) -> str:
     """放行档位（GM3 12-03 按用户「要有第二个独立证据」重定）：
@@ -400,10 +423,57 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
     return "C"
 
 
+#: 文意中档放宽（QTW 12-10 金标回测 己已巳/千干于/予子于 两路同字、都不低：42/42、9/9 全对）；其余组样本不足不放
+MID_RELAX_CHARS = frozenset("己已巳千干于予子")
+
+
+def mid_relax_ok(ch, machine, ref, r, pairs, same=None, groups=None) -> bool:
+    """文意中档放行：只限 己已巳／千干于／予子于；两路同字且 conf_ab 都在 high/mid；非专名、非两读皆通；
+    官方提示词重判 ``n_same``≥4 次同字；与按刻形记字对无关（调用方另查）。缺任一条件＝False（缺省不放宽）。"""
+    same = same or (lambda a, b: a == b)
+    if ch not in MID_RELAX_CHARS or r.get("in_name") or r.get("both_read_ok"):
+        return False
+    ab, cab = r.get("ab"), r.get("conf_ab")
+    if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
+        return False
+    if not (isinstance(cab, list) and len(cab) >= 2 and all(x in ("high", "mid") for x in cab)):
+        return False
+    if int(r.get("n_same") or 0) < 4:
+        return False
+    return release_tier(ch, machine, ref, pairs, same, groups) in ("A", "B") and bool(r.get("mid_relax"))
+
+
+_DIFF_HOLD_MSG = ("机器首选「{machine}」≠整理本「{ref}」且二者不同义、不同属一个形近字组：AI 取「{ch}」只是在两者里盲二选一，"
+                  "金标回测（QTW 12-10）人裁机器 48%／参校 39%／都不是 14%，不放，留人看图")
+
+
+def ref_diff_blind(machine: str, ref: str, same=None, pairs: dict[str, set[str]] | None = None,
+                   groups: dict[str, set[str]] | None = None) -> bool:
+    """机器首选≠整理本字、二者不同义、也不同属一个形近字组／纯文意组 → True（ref_ocr_diff 的盲二选一局面）。
+    与 open_guji_cv ``groups/release_gate.ref_diff_blind`` 同一份逻辑（cv db853be，Sheldon 12-10）；改一边必须同改另一边。
+    机器或整理本任一为空不算（ref_gap／无参校另有口径）。"""
+    same = same or (lambda a, b: a == b)
+    if not machine or not ref or same(machine, ref):
+        return False
+    pairs = context_pairs() if pairs is None else pairs
+    if ref in pairs.get(machine, ()) or machine in pairs.get(ref, ()):
+        return False
+    gm = (near_group_mates() if groups is None else groups).get(machine, set())
+    return ref not in gm
+
+
+def _tier_relaxed(ch: str, machine: str, same, ref_tier: str) -> bool:
+    """参校本质量档放宽（GM4 规则文档 21.6；cv ae6a5da 同逻辑，改一边必须同改另一边）：high／mid 档 AI 字＝机器首选时不要求参校字作证；
+    取参校字、very_high（缺省）一律不放。只放宽 diff_hold 里取机器首选这一支。书层键 seed_admit.ref_quality_tier。"""
+    return ref_tier in ("high", "mid") and bool(machine) and same(ch, machine)
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
-                 ref_coord: str = "", coord_agree: tuple[int, int] | None = None) -> str | None:
+                 ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
+                 lib1: tuple[str, float, float] | None = None, diff_hold: bool = False, ref_tier: str = "very_high",
+                 zi: tuple[str, float, float] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
@@ -414,10 +484,17 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     ``ctx``：(前文, 后文)，缺省取裁定里的 ``ctx``；给得到就先过前后字搭配硬检查（``tools/dianjiao/collocation_guard``：干支、千干词例、日曰，**只拦不放**）。
     ``ref_coord`` / ``coord_agree``（K 档，GM3 12-10，全唐文 061–120 千干/于子 144 格 ref_gap）：包里没有对位整理本字（``ref`` 空）但坐标对位页（coord）钉了整理本字时，
     AI 字＝``ref_coord`` 且 coord 可信才放。可信判据 ``coord_agree=(k, n)``：本格前后各 2 格（共 n≤4 个邻格）里，coord 整理本字与已定字（机器首选／已放行）相同的有 k 个，须 n≥4 且 k≥3；
-    不给 ``coord_agree`` 就不放。AI 字≠机器首选时 coord 整理本字就是与 AI 一致的第二来源（等同 B 档里「＝整理本字」），不另要看图。刻形字对照旧不放。"""
+    不给 ``coord_agree`` 就不放。
+    ``lib1``（L 档，QTW 12-10，「欽定全唐文卷…目錄」页的全／定／制／康）：``(库首位字, cov, 与第二名的分差)``。整理本无字（整页锚不上，A5）、机器首选空时，
+    领先第二名 ≥0.05 且 cov ≥0.99 时字形库一路就放（不要求 AI 高把握，Sheldon 12-10：人名、目录页文意判不了）；cov ≥0.992、领先 ≥0.03 时 AI 两路高把握同字也放——字形库本来就认定是这个字，只是被「形近字表伙伴」把 same 降成了 unsure。刻形字对照旧不放。
+    AI 字≠机器首选时 coord 整理本字就是与 AI 一致的第二来源（等同 B 档里「＝整理本字」），不另要看图。刻形字对照旧不放。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
+    if r.get("pick2") or r.get("src") == "pick2":
+        # 二选一盲读（QTW 12-10 金标回测 569 格错 2 格 异体；史記 4 格与文意相反）：答案按构造必在 机器首选／整理本 之中，必落 B 档，
+        # 但它不是独立于二者的证据——不得走放行，一律留网站二选一卡人审
+        return "二选一盲读的答案按构造在机器首选／整理本之中，不算第二个独立证据，留人审（二选一卡）"
     if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
         return majority_gate(ch, r, ctx)
     if ctx is None and isinstance(r.get("ctx"), dict):
@@ -426,17 +503,27 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         why = collocation_conflict(ch, ctx[0], ctx[1])
         if why:
             return f"与前后字搭配矛盾：{why}，留人审"
-    if r.get("conf") != "high":
+    if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.99 and lib1[2] >= 0.05 \
+            and not (carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}):
+        return None      # L 档（Sheldon 12-10）：整理本缺位、机器首选空、库首位 cov≥0.99 且领先≥0.05，字形库一路就够，不要求 AI 高把握（人名、目录页判不了文意）
+    relax = mid_relax_ok(ch, machine, ref, r, pairs, same, groups)      # 中档放宽只放宽「都 high」，其余闸照过
+    if r.get("conf") != "high" and not relax:
         return f"把握 {r.get('conf')}"
     ab, cab = r.get("ab"), r.get("conf_ab")
     if ab is not None or cab is not None:
         if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
             return f"两路判字不一致（{ab}）"
-        if not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
+        if not relax and not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
             return f"两路不都是高把握（{cab}）"
     tier = release_tier(ch, machine, ref, pairs, same, groups)
+    if tier != "A":
+        why = vision_dissent(ch, r, same)
+        if why:
+            return why
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
+    if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
+        return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)      # 机器≠参校不盲二选一（cv db853be）
     if tier in ("A", "B"):
         return None
     if tier in ("C", "G") and not ref and ref_coord and same(ch, ref_coord):
@@ -446,6 +533,16 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         if not coord_agree or coord_agree[1] < 4 or coord_agree[0] < 3:
             return f"coord 整理本字「{ref_coord}」没有邻格佐证（{coord_agree}，须 ≥3/4），ref_gap 留人审"
         return None
+    if tier in ("C", "G") and zi and same(ch, zi[0]) and zi[1] >= 0.5 and zi[2] >= 0.2:
+        # Kanripo ``:zi[IDS]`` 录入者刻形描述（QTW 12-10，Sheldon 同意算独立证据）：首选 IDS 相似≥0.5 且领先第 2–6 名≥0.2。
+        # 金标仅覆盖 8 个字，上线后要人点几个字扩金标；仅限参校本为 Kanripo 的书（调用方保证）；刻形字对照旧不放
+        if carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
+            return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
+        return None
+    if tier in ("C", "G") and not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
+        if carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}:
+            return f"「{ch}」与 coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
+        return None            # L 档：库首位同字且遥遥领先，整理本缺位
     if tier == "G":
         ev = second_evidence(r)
         # 12-04 抽样：殿本 G 档错 5/26，其中 4 格是 AI 推翻了「机器首选＝整理本（或整理本无字）」。这一子类只认看图路，检索出处不够
@@ -493,12 +590,22 @@ def majority_gate(ch: str, r: dict, ctx: tuple[str, str] | None = None) -> str |
     return None
 
 
-def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None) -> str | None:
+def coord_agree_of(neigh: list[tuple[str, str]], same=None) -> tuple[int, int]:
+    """K 档邻格佐证（规则文档第 17 节）：``neigh`` 是本格前后各 2 格的 (coord 整理本字, 已定字)，→ (相同个数 k, 邻格数 n)。缺字的邻格不计入 n。"""
+    same = same or (lambda a, b: a == b)
+    ok = [(c, d) for c, d in neigh if c and d]
+    return sum(1 for c, d in ok if same(c, d)), len(ok)
+
+
+def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None,
+               ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
+               ref_tier: str = "very_high") -> str | None:
     """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
-    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None)
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
+                        ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True, ref_tier=ref_tier)
 
 
 def _notes_index(store, book: str) -> dict | None:
@@ -537,7 +644,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     只认出单版包里**仍待审**的格，且裁定确定对得上这一格：
     - 文意（L3 组）：这格的 ask 窗口在裁定库里**按窗口命中**（与重放 seed_admit 同一把键），``conf=high``、字在组内、不是「其他」；
     - 终审／看图（group=O，``vis-o1``/``src-1``/``ctx-m1``）：按格号取最新一条，``conf=high``、``admit_ok``、有字，
-      且裁定时的整理本对位字与包里现在的一样；夹注半格（格号带 a／b）不落（seed_admit 缺省也不放）。
+      且裁定时的整理本对位字与包里现在的一样；夹注半格（格号带 a／b）12-10 起同正文（Sheldon 12-10 选 C，全放开；门槛仍是 high＋admit_ok＋放行闸）。
     人裁优先由调用方处理（有现行人裁的格不用这里的字）。
 
     **放行闸（12-01，有意收紧）**：以上三路落字前都过 ``release_gate``——AI 字须等于机器首选字（包里这格的字）或整理本
@@ -592,7 +699,8 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     ref: dict[str, str] = {}
     for f in sorted((root / "align_ref").glob("p*.json")):
         try:
-            for c in json.loads(f.read_text(encoding="utf-8")).get("align_ref", {}).get("chars") or []:
+            from .alt_cut import align_ref_alt
+            for c in align_ref_alt(root, f.name).get("chars") or []:
                 if c.get("id") in pending or c.get("id") in admitted:
                     ref[c["id"]] = c.get("align_char") or ""
         except (OSError, ValueError):
@@ -608,7 +716,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     def gated(cid: str, ch: str, v: dict, tag: str, ctx: tuple[str, str] | None = None) -> bool:
         """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
         nonlocal nidx, nidx_read
-        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx)
+        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx, diff_hold=True)
         if why is None:
             return False
         notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")
@@ -690,9 +798,6 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         if v.get("conf") != "high" or not v.get("admit_ok"):
             notes.append(f"{bare(k)} 终审裁定「{v['char']}」{v.get('prompt_ver')} 把握 {v.get('conf')}、admit_ok={v.get('admit_ok')}，不直接落")
             continue
-        if re.search(r"[ab]$", k):
-            notes.append(f"{bare(k)} 看图裁定「{v['char']}」是夹注半格，不直接落")
-            continue
         if (v.get("ref") or "") != ref.get(k, ""):
             notes.append(f"{bare(k)} 看图裁定「{v['char']}」时整理本对位字 {v.get('ref') or '空'}，现 {ref.get(k) or '空'}，不落")
             continue
@@ -738,7 +843,8 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
     for fn, ks in by_page.items():
         amap: dict[str, str] = {}
         try:
-            ar = json.loads((root / "align_ref" / fn).read_text(encoding="utf-8")).get("align_ref", {})
+            from .alt_cut import align_ref_alt
+            ar = align_ref_alt(root, fn)
             anchored = ar.get("anchored", True) is not False
             for c in ar.get("chars") or []:
                 if c.get("id"):
@@ -1209,6 +1315,63 @@ def batch_u_cells(book: str, batches: list[str], char: dict) -> tuple[dict[str, 
     return out, notes
 
 
+def human_u_sweep(book: str, char: dict, events=None) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """人裁扫落（GM4 12-10）：不管批次名，把库里这册**带 u 的人裁 confirm（带字）**按 u 落进 book-text，
+    只落「book-text 现字是占位（□〓▣）」的格。用在绑定表不采信（页表 rev 对不上、11-13「~u」抄件批等）、``--batch`` 又没点名、
+    定时收单不带的人裁——u 是册内永久格号，按 u 查格不依赖页表。每个 u 取最新一条人裁（replay_key）；作废的（u_void 表）不算；
+    现字已是别的实字的格不动（只列进说明，覆盖已发布文本要用户点头）；查到 0 或多格不落。
+    返回 ({格号: (字, 批次)}, 说明)。``events`` 给了就不读库（测试用）。"""
+    from ._cv import EventLog, feedback_root, replay_key
+    from .feedback.glyph_audit import is_human_shape_event, voided_event_ids
+    if events is None:
+        events = EventLog(feedback_root()).iter_all()
+    voided = voided_event_ids()
+    pre = f"{book}:"
+    latest: dict[int, object] = {}
+    evs = []
+    for e in events:
+        t = getattr(e, "target", None)
+        if getattr(t, "unit", None) != "cell" or not str(getattr(t, "key", "") or "").startswith(pre):
+            continue
+        if e.id in voided or not is_human_shape_event(e) or getattr(e, "actor", None) == "model":
+            continue
+        by = str((e.payload or {}).get("by") or "")
+        if by.startswith("anon:"):
+            continue
+        anc = getattr(t, "anchor", None)
+        u = anc.get("u") if isinstance(anc, dict) else None
+        if u is None:
+            u = (e.payload or {}).get("u")
+        if not isinstance(u, int):
+            continue
+        evs.append((u, e))
+    for u, e in sorted(evs, key=lambda x: replay_key(x[1])):
+        latest[u] = e
+    index: dict[int, list[tuple[str, str]]] = {}
+    for pg in char.get("pages") or []:
+        for col in pg.get("columns") or []:
+            for c in col.get("cells") or []:
+                if c.get("u") is not None:
+                    index.setdefault(int(c["u"]), []).append((c["a"], c.get("c") or ""))
+    out: dict[str, tuple[str, str]] = {}
+    notes: list[str] = []
+    for u, e in latest.items():
+        ch = str(e.payload.get("shape") or "").strip()
+        if not ch or ch in PLACEHOLDERS or len(ch) != 1 and not ch.startswith(("[", "{")):
+            continue
+        hit = index.get(u) or []
+        if len(hit) != 1:
+            continue
+        a_, cur = hit[0]
+        if cur == ch:
+            continue
+        if cur in PLACEHOLDERS:
+            out[a_] = (ch, e.batch)
+        else:
+            notes.append(f"人裁扫落：u={u}（{a_}）人裁「{ch}」（{e.batch}）与 book-text 现字「{cur}」不同，改已有实字不自动落，留着要人看")
+    return out, notes
+
+
 def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], by: str, why: str) -> int:
     """这些格还开着的条目标已裁（只改条目，不再导整张单）。返回标了几条。"""
     from .datastore.workcopy import data_dir
@@ -1456,6 +1619,18 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             for k, (c_, b_) in u_got.items():
                 if k not in want and c_ not in PLACEHOLDERS:
                     want[k] = (c_, b_)
+        try:                                       # 人裁扫落：库里带 u 的人裁，book-text 现字是占位的，不管批次名都落（见 human_u_sweep）
+            sw, sw_notes = human_u_sweep(book, char)
+            n_sw = 0
+            for k, v_ in sw.items():
+                if k not in want and k not in cells:
+                    want[k] = v_
+                    n_sw += 1
+            if n_sw:
+                print(f"  人裁扫落（按 u，现字是占位）{n_sw} 格：{sorted(sw, key=_key)[:8]}")
+            notes += sw_notes
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"人裁扫落没做成（{type(e).__name__}: {str(e)[:120]}），这次不落")
         # 绑定表把别格的人裁绑到本格（脉经 11:12:2：第 的事件按格框绑到产物包的 2 号格，book-text 的 2 号格是 虚，
         # 11-30 每轮把虚写回第）：本轮票就落在这一格、现行人裁字却和票不同，且票的字不是占位，按本轮票（同格后到覆盖），
         # 不信绑定结果，并列进报告（GM4 11-30）

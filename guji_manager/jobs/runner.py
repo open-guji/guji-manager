@@ -215,11 +215,21 @@ class Job:
                         os.killpg(self.proc.pid, signal.SIGTERM)
             except Exception as e:      # noqa: BLE001 —— 断网时下一拍再续；租约 10 分钟，断几拍不丢单
                 self._w(f"[心跳失败] {e}")
-        db.close()
+        try:
+            db.close()
+        except Exception:               # noqa: BLE001
+            pass
 
     def _w(self, line: str) -> None:
-        self.log.write(redact(line).rstrip("\n") + "\n")
-        self.log.flush()
+        # 日志在 run() 收尾时关掉；心跳线程若还在最后一拍里写日志会撞 ValueError（I/O operation on closed file，cc-B-31 12-10），
+        # 并且它是在 except 里写的、会连带让线程崩。关了就不写。
+        try:
+            if self.log.closed:
+                return
+            self.log.write(redact(line).rstrip("\n") + "\n")
+            self.log.flush()
+        except ValueError:
+            return
 
     def ev(self, msg: str, *, level: str = "info", secs: float | None = None, data: dict | None = None) -> None:
         self._w(f"[{self.stage}] {msg}")
@@ -377,7 +387,9 @@ class Job:
             if m:
                 hint = (f"；中心库这部书没有册 {m.group(1)}：多半是册名写错或已改名（看 books/*.yaml 的 aliases），"
                         f"改 --book 重交（新版 guji job submit 交单时会核册名）")
-            raise StageError("failed", f"准备「{part}」段失败：{e}{hint}", e.code, env=env) from None
+            # 只有「== 段名」一行时看不出原因（12-08/12-10 cv 段退出码 128）：把日志里最后 8 行非空输出（含 git 的 stderr）一并记进错误
+            tail = " ⏎ ".join(redact(ln.strip())[:200] for ln in [x for x in log.splitlines() if x.strip()][-8:])
+            raise StageError("failed", f"准备「{part}」段失败：{e}{hint}；日志末尾：{tail}", e.code, env=env) from None
         m = re.search(r"^WS=(\S+)", out, re.M)
         self.ws = m.group(1) if m else self.ws
         m = re.search(r"^OVERRIDE=(.*)$", out, re.M)
@@ -1014,6 +1026,7 @@ class Job:
             if self.proc and self.proc.poll() is None:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             self.unpin_book_code()
+            hb.join(timeout=20)         # 先等心跳线程收工再关日志（它最后一拍可能还在写 run.log）
         self.log.close()
         tail = redact((self.dir / "run.log").read_text(encoding="utf-8", errors="replace")[-8000:])
         self.env_failed = bool(err and err.startswith("环境："))
@@ -1984,9 +1997,12 @@ def _preflight() -> tuple[list[str], str] | None:
 # 文意 L2/L3 要的重依赖和 SIKU-BERT 权重（pyproject 的 torch／llm extra）。缺了管线不报错、只会让 ctx_l2／ctx_llm 全部弃权
 # （abstain:no_encoder／no_api_key），待审单就偏多（2026-11-01 史記 02 册：835 条变 1181 条）。所以执行方领单前就查，缺了先补，补不上就不领单。
 from .._cv import CTX_ENCODER   # (模型名, 钉住的 revision)；R2 镜像见 packs.fetch_hf_model
-_ML_PKGS = ("torch", "transformers", "anthropic", "zstandard", "onnxruntime")   # zstandard：bench 解按步冻结包（cv #2379）
+_ML_PKGS = ("torch", "transformers", "anthropic", "zstandard", "onnxruntime", "scikit-learn")   # zstandard：bench 解按步冻结包（cv #2379）
 # onnxruntime：cv 3f glyph_ocr 外部单字 OCR（cv #2614，缺省关，全唐文 12-04 要开）。册配置开了却没装，cv 起跑预检拒跑、单白白失败；
 # 所以执行方领单前一并补装（模型文件 glyph_ocr_unicode 由 pipeline 起跑前按 cv 模型表自动从 R2 取，不用这里管）
+# scikit-learn 钉版本：影子模型（HistGradientBoosting 等）是 1.9.1 训练的，装 1.10.0 会 ShadowModelError 整册 char_decide 全败
+# （12-10 SGW #23625 在 cc-B-33 176/176 页败）。自检发现版本不符就重装钉版本；GUJI_JOBS_SKLEARN_PIN 可改，设成空串＝不钉。
+SKLEARN_PIN = os.environ.get("GUJI_JOBS_SKLEARN_PIN", "1.9.1")
 _ml_ok_at = 0.0
 _ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d」；没跑过／跳过为空
 _ml_fail: tuple[float, str] | None = None     # (时间, 原因)：失败后 10 分钟内不再重试，直接复用这条原因，免得每个轮询周期都重跑安装
@@ -2043,6 +2059,9 @@ def _ml_env_gate(say=print) -> str | None:
         return fail(f"管线 venv 的 python 跑不了（{VENV}）：{out}")
     vers = dict(t.split("=", 1) for t in out.split() if "=" in t)
     miss = [t for t in out.split() if "=" not in t]
+    if SKLEARN_PIN and "scikit-learn" not in miss and vers.get("scikit-learn") != SKLEARN_PIN:
+        say(f"scikit-learn 版本 {vers.get('scikit-learn')} ≠ 钉的 {SKLEARN_PIN}，重装")
+        miss.append("scikit-learn")
     if miss:
         uv = _find_uv()
         if not uv:
@@ -2053,7 +2072,8 @@ def _ml_env_gate(say=print) -> str | None:
         say(f"管线环境缺 {' '.join(miss)}，补装中（最长 {ML_INSTALL_TIMEOUT_S} 秒）…")
         idx = ["--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"] if "torch" in miss else []
         spec = {"transformers": "transformers>=4.40", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0",
-                "zstandard": "zstandard>=0.22", "onnxruntime": "onnxruntime>=1.17"}
+                "zstandard": "zstandard>=0.22", "onnxruntime": "onnxruntime>=1.17",
+                "scikit-learn": f"scikit-learn=={SKLEARN_PIN}" if SKLEARN_PIN else "scikit-learn"}
         rc, out = _run_bounded([uv, "pip", "install", "-q", "--no-progress", "--python", py, *idx, *[spec[m] for m in miss]],
                                ML_INSTALL_TIMEOUT_S, {"UV_HTTP_TIMEOUT": "60"})
         if rc:

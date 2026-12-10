@@ -51,6 +51,7 @@
 | X02 | `vision_flagged` | 看图觉得不对 | 复审与其他 | human | human | GM2 |
 | X03 | `machine_changed` | 机器改了字 | 复审与其他 | human | human | GM4 |
 | X04 | `recheck` | 复审 | 复审与其他 | human | human | GM4 |
+| X05 | `reader_report` | 读者提出 | 复审与其他 | human | human | Web（不由管线判出，`guji pending readers` 直接写） |
 | X99 | `unknown` | 原因不明 | 复审与其他 | human | human | GM2 |
 | Z01 | `group_abstain` | 形近字·没把握 | 形近字组 | llm | llm_then_human | CV4 |
 | Z02 | `group_conflict` | 形近字·判法打架 | 形近字组 | llm | llm_then_human | CV4 |

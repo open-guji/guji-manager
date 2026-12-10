@@ -61,7 +61,8 @@ def _candidates(store: ProductStore, book: str, key: str) -> dict[str, dict[str,
     for col in (rare.columns if rare else []):
         for r in col.chars:
             put(r.id, "rare", r.candidates[0].char if r.candidates else None)
-    ar = store.read(book, "align_ref", key, "align_ref")
+    from ..alt_cut import store_align_ref
+    ar = store_align_ref(store, book, int(key[1:5]))   # 备选列读 alt_draft（12-10）
     if ar:
         for r in ar.coord:
             put(r.id, "ref", r.ref_char)

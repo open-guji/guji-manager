@@ -99,3 +99,59 @@ def page_alt_cols(root: Path | str, page: int) -> AltCols:
         if got:
             return got
     return AltCols()
+
+
+def align_ref_alt(root: Path | str, name: str, ar: dict | None = None) -> dict:
+    """`root`（一册产物目录）里页文件 `name`（p0012.json）的 align_ref 字典，改用备选切法的列换成 `alt_draft` 那份
+    （`review.reasons.align_for_seed`）。读 `chars`／`coord` 按格号取参校字的读者一律过这里：备选列与主切同号不同格，
+    直接读主切会取到邻格的字（脉经 3–6 册 12-10）。`ar` 给了就用它（已读好的 `align_ref` 内层字典）；读不到返回 {}。"""
+    root = Path(root)
+    if ar is None:
+        try:
+            raw = json.loads((root / "align_ref" / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        ar = raw.get("align_ref", raw) if isinstance(raw, dict) else {}
+    cols = page_alt_cols(root, int(name[1:5]))
+    if not cols:
+        return ar
+    return align_for_seed({"alt_cols": dict(cols.ids)}, ar) or ar
+
+
+def store_align_ref(store, book: str, page: int):
+    """ProductStore 版：读 `align_ref` 产物对象，改用备选切法的列换成备选那份（cv `with_alt_ref`）。读不到 → None。"""
+    from ._cv import alt_cols_of, alt_ids_of, page_key, with_alt_ref
+    ar = store.read(book, "align_ref", page_key(page), "align_ref")
+    if ar is None:
+        return None
+    cols = alt_cols_of(book, page, store)
+    return with_alt_ref(ar, cols, alt_ids_of(cols)) if cols else ar
+
+
+def align_for_seed(seed: dict, align: dict | None) -> dict | None:
+    """史記 `alt_cut`：准入改用备选切法的列（seed_admit `alt_cols`，退回 align_ref 的），格号与 align_ref 现役
+    `chars`／`coord`（主切法）不对应，这些列改读 align_ref `alt_draft` 的坐标对位与对位字（有就读）、丢掉现役对位字。
+    没有备选列就原样返回（殿本等不受影响）。"""
+    if not align:
+        return align
+    # alt_cols 两种形状：[列]（都用 a1）、{列: alt_id}（cv #2402 第四步挑了 a2／a3，落盘键是串）
+    ids = alt_cols_map(seed.get("alt_cols") or align.get("alt_cols"))
+    if not ids:
+        return align
+    more = align.get("alt_more") or {}
+    drafts = {aid: ((align.get("alt_draft") or {}) if aid == DEFAULT_ALT_ID else ((more.get(aid) or {}).get("draft") or {}))
+              for aid in set(ids.values())}
+    if not any(drafts.values()):
+        return align
+    cols = set(ids)
+    col_of = lambda cid: int(cid.split(":")[2])
+    out = dict(align)
+    # 不分行参照（text）的草稿带备选那份的 8-gram 对位字（`alt_draft.chars`），一并换进来（同 cv `merge_alt`）；
+    # 只删不补时这些列在不分行参照的书（脉经）上整理本字全空（MJ 12-10）
+    out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols] + \
+                   [c for aid, d in sorted(drafts.items()) for c in d.get("chars") or []
+                    if ids.get(col_of(c["id"])) == aid]
+    out["coord"] = [c for c in align.get("coord") or [] if col_of(c["id"]) not in cols] + \
+                   [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
+                    if ids.get(col_of(c["id"])) == aid]
+    return out

@@ -181,6 +181,15 @@ def _layer(root: Path, step: str):
             continue
 
 
+def _align_layer(root: Path):
+    """align_ref 各页（改用备选切法的列换成 alt_draft 那份，见 alt_cut.align_ref_alt）。"""
+    from .alt_cut import align_ref_alt
+    for f in sorted((root / "align_ref").glob("p*.json")):
+        d = align_ref_alt(root, f.name)
+        if d:
+            yield d
+
+
 def _top(cd: list) -> tuple[str, float]:
     if not cd:
         return "", 0.0
@@ -216,7 +225,7 @@ def pending_facts(products: Path, book: str) -> tuple[int, dict[str, dict]]:
             for c in col.get("chars") or []:
                 if c.get("id") in pend:
                     gm[c["id"]] = c.get("candidates") or []
-    for d in _layer(root, "align_ref"):
+    for d in _align_layer(root):
         for c in d.get("chars") or []:
             if c.get("id") in pend:
                 al[c["id"]] = c.get("align_char") or ""
@@ -244,7 +253,7 @@ def _cells(root: Path) -> dict[str, dict]:
 
 def _refs(root: Path, ids: set[str]) -> dict[str, str]:
     out = {}
-    for d in _layer(root, "align_ref"):
+    for d in _align_layer(root):
         for c in d.get("chars") or []:
             if c.get("id") in ids:
                 out[c["id"]] = c.get("align_char") or ""

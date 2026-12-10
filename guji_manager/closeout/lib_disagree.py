@@ -73,7 +73,7 @@ def scan_pack(root: str | Path, *, declared: Callable[[str, str], bool], min_cov
         g, a = root / "glyph_match" / f.name, root / "align_ref" / f.name
         if not g.is_file() or not a.is_file():
             continue
-        rows += scan_page(_page(g, "glyph_match"), _page(f, "seed_admit"), _page(a, "align_ref"),
+        rows += scan_page(_page(g, "glyph_match"), _page(f, "seed_admit"), __import__("guji_manager.alt_cut", fromlist=["x"]).align_ref_alt(root, f.name),
                           declared=declared, min_cov=min_cov, human=human)
     return rows
 

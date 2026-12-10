@@ -423,7 +423,8 @@ def scan_page(book: str, page: int, store, cache, frame_line_max_off: float = 0.
     cells = read_view(store, book, "row_segment", pk, "cells")
     chars = read_view(store, book, "cell_shrink", pk, "char_index")
     adm = read_decide(store, book, pk)
-    ref = store.read(book, "align_ref", pk, "align_ref")
+    from ..alt_cut import store_align_ref
+    ref = store_align_ref(store, book, page)
     try:
         seals = store.read(book, "seal_detect", pk, "seals")
     except Exception:                          # noqa: BLE001

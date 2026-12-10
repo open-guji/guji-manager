@@ -24,13 +24,17 @@
 - 字块格高离群 CTALL（2026-12-02，并入 `seg premain` 的 TALL）：cell_shrink 字块高 ≥ 本列正文字块中位 × 1.6，权重同 TALL，算结构。
   cv `cell_size` 只比 row_segment 格高（≥1.7×），格框没并、字块并了两字时漏（脉经 2 册 69:5「發熱」「小堅」格高仅 1.5×）。
   量过：脉经 2 册多标 2 列（1 真错 1 误报）、脉经 1 册 0、史記 42 册 1 列；`--no-cell` 时不算。
+- 夹注半格宽异常 JZN／夹注并成正文格 JZFLAT（2026-12-10，几何即可、不要列图）：a/b 两半宽度比 < 0.6；正文字块宽高比 ≥ 1.5、宽 ≥ 150px 且机器没放行（排除王八玉入二三一士土工），权重 3，算结构。
+  全唐文 1–120 册抓出夹注并格约 70 格、窄半格约 13 格。没有列图时 cv 把看图类检查整列跳过，现在会按册打 ⚠️（`no_column_image`）。
 - 原因码·看图：只有切分／对位类待审原因码（A1/A3/A4/A5/A6/A9）；
 - 已钉·复核：钉子列上有结构类 flag。钉子＝中心库人裁 manual-cells，加上册配置 `row_segment.page_map_overrides`
   （corpus 下 jsonl）里带 `cuts` 或 `slots` 的覆盖行（人核过的格线／格位，`drop` 行不算；全唐文 11-17）；
 - 对位（○）：列里有○、原因码来自整理本不录○（只列不报，SJ 第 6 条）；
 - 格高·参校证实：只有格高／半格宽离群、但参校字落在字形匹配前 3 名且邻格无反证的格（cv `geo_ref_ok`，2026-11-13 史記 R011／R013），
   只列不算结构、不挡闸；写本册抽看用（SJ 11-14：R011 那批里混有真错）；
-- 公用清格：只有装饰类 flag（FOR／Fend／Fpatch／Lh／Lv／端格只有框线／同字对照带框 FRAME、FRAME_HEAVY＝重档／邻格笔画溢入 BLEED，未量过）；
+- 带框线·看图（2026-12-10 CV2 起）：只有列端版框 Fend、同字对照带框 FRAME／FRAME_HEAVY（不再当装饰），字框里带着下（上）版框线；
+  修法多是升 cv（end_rule_trim／manual_ink_fit）重切 cell_shrink，不是钉子；进 LOOK（硬闸要处置或放行），不进 STRUCT_ACTS（不回退闸不计）；
+- 公用清格：只有装饰类 flag（FOR／Fpatch／Lh／Lv／端格只有框线 FRAME_ONLY／邻格笔画溢入 BLEED，未量过）；
 - 点名跳过、卷首页：书配置点名的页、卷首几页单列（SJ 第 3 条）；
 - 书级提示：书级口径里只当提示的旗（`BOOK_HINT_FLAGS`／`seg_check.hint_flags`，史記写本的 BLOCK），只有这类旗的列。
 
@@ -58,11 +62,15 @@ from .products_io import decide_pages
 import collections
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 
 SEG_CAUSES = {"A1", "A3", "A4", "A5", "A6", "A9"}
-COSM_FLAGS = ("FOR", "Fend", "Fpatch", "Lh", "Lv", "FRAME_ONLY", "FRAME", "FRAME_HEAVY", "BLEED")
+COSM_FLAGS = ("FOR", "Fpatch", "Lh", "Lv", "FRAME_ONLY", "BLEED")
+#: 列端／字框带版框线（Fend＝列端版框、FRAME／FRAME_HEAVY＝同字对照带框）：字框里带着下（上）版框线，不是装饰，
+#: 单列 处置「带框线·看图」（CV2 12-10，全唐文 054 有 278 个列端格带清晰下框线都被当装饰放过）
+FRAME_FLAGS = ("Fend", "FRAME", "FRAME_HEAVY")
 #: 同字对照切坏检测（review/seg_defect）的 seg_kind → 列清单里的 flag
 DEFECT_FLAG = {"merged": "MERGED", "clipped": "CLIP", "bleed": "BLEED", "frame_residue": "FRAME"}
 RULER_SHARDS = {
@@ -72,8 +80,8 @@ RULER_SHARDS = {
     "touching-cuts": "char-segmentation/touching-cuts",
     "solo-notes": "char-segmentation/solo-notes",
 }
-LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图")
-ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "已钉·复核": 2, "对位（○）": 3,
+LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "带框线·看图")
+ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "带框线·看图": 1.9, "已钉·复核": 2, "对位（○）": 3,
          "公用清格": 4, "格高·参校证实": 4.5, "对位串错·整页": 4.6, "对位串错·无逐列参校": 4.65, "劈字弱·笔画相触": 4.7, "书级提示": 4.8, "已钉": 5}
 
 
@@ -303,12 +311,13 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
                 cn[f + "_HINT"] = cn.pop(f)
         hinted = [f for f in hint_flags if cn.get(f + "_HINT")]
         cause_n = sum(cn[a] for a in SEG_CAUSES)
-        struct = (cn["ORPH_mid"] * 5 + cn["JZW"] * 3 + cn["TALL"] * 3 + cn["CTALL"] * 3 + cn["BLOCK"] * 3 + cn["SHORT"] * 2 + cn["ORPH_head"]
+        struct = (cn["ORPH_mid"] * 5 + cn["JZW"] * 3 + cn["JZN"] * 3 + cn["JZFLAT"] * 3 + cn["TALL"] * 3 + cn["CTALL"] * 3 + cn["BLOCK"] * 3 + cn["SHORT"] * 2 + cn["ORPH_head"]
                   + cn["MERGED"] * 3 + cn["CLIP"] * 2 + cn["PITCH"] * 2 + cn["HALF"] * 2 + cn["CUT"] * 2
                   + cn["ORPH_tail"] + cn["EDGE"]
                   + cn["PIN"] * 10 + cause_n * 2
                   + cn["ALIGN"] * 3 + cn["GAP"] * 3 + cn["ERASE"] * 3 + cn["DROP"] * 3)
         cosm = sum(cn[f] for f in COSM_FLAGS)
+        frame = sum(cn[f] for f in FRAME_FLAGS)
         pg = "点名跳过" if k[0] in skip else "卷首页" if k[0] <= head_pages else ""
         if cn["PIN_STALE"]:
             cls, act = "结构", "钉子未生效"
@@ -317,7 +326,7 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
         elif cn["LAYOUT"] and not pg:
             cls, act = "结构", "版式不符"
         elif pg:
-            cls, act = ("结构" if struct else "装饰" if cosm else "提示" if cn["GEO_OK"] or cn["ALIGN_PAGE"] or cn["ALIGN_NOREF"]
+            cls, act = ("结构" if struct else "装饰" if cosm or frame else "提示" if cn["GEO_OK"] or cn["ALIGN_PAGE"] or cn["ALIGN_NOREF"]
                          or cn["CUT_WEAK"] or cn["CLIP_LOW"] or hinted else "对位"), pg
         elif cn["ERASE"] or cn["DROP"]:
             cls, act = "结构", "cv丢笔"
@@ -329,6 +338,8 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "对位", "原因码·看图"
         elif cn["○对位"]:
             cls, act = "对位", "对位（○）"
+        elif frame:
+            cls, act = "结构", "带框线·看图"
         elif cosm:
             cls, act = "装饰", "公用清格"
         elif cn["GEO_OK"]:
@@ -347,7 +358,7 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "", "已钉"
         else:
             continue
-        out.append({"列": f"{book}:{k[0]}:{k[1]}", "类": cls, "处置": act, "结构分": struct, "装饰分": cosm,
+        out.append({"列": f"{book}:{k[0]}:{k[1]}", "类": cls, "处置": act, "结构分": struct, "装饰分": cosm + frame,
                     "各项": json.dumps(dict(cn), ensure_ascii=False), "例格": " ".join(ex[k][:14])})
     out.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
     return out
@@ -675,6 +686,76 @@ def dp_fail_hint(book: str, cols: list[tuple[int, int]], on: bool) -> list[str]:
             "（或 page_kinds 标 cover）再从 row_segment `--force` 重跑；不是空栏的看图钉。"]
 
 
+#: 夹注半格宽异常（JZN）：一格夹注两半（a 右／b 左）宽度比 min/max 低于它。全唐文 12-10：068:32:4「并序」两半 92／254px（0.36），
+#: 右半被切成窄条、左半吃掉半个字，机器仍给高分；全 120 册 20240 对夹注里 <0.6 的 42 对（几何即可查，不要列图）。
+JZN_RATIO = 0.6
+#: 夹注当正文并成一格（JZFLAT）：cell_shrink 字块宽高比 ≥ 此值、宽 ≥ JZFLAT_MIN_W px、机器没放行（char_decide admit 假）。
+#: 全唐文 12-10：「字闕」「二其」「一闕」「謝叔」两个小注字并在一个正文格里，被读成一个怪字（098 册 14:6:22 四其→畔）。
+JZFLAT_ASPECT = 1.5
+JZFLAT_MIN_W = 150
+JZFLAT_EXEMPT = frozenset("王八玉入二三一士土工")  # 横画长的真单字，宽扁但不是并格
+
+
+def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tuple]:
+    """只读产物（row_segment、cell_shrink、char_decide），**不要列图**：
+    - JZN：夹注 a/b 两半宽度比 < `JZN_RATIO`；
+    - JZFLAT：正文格字块又宽又扁且机器没放行，疑似夹注两字并成一格。
+    行 (册, 页, 列, 旗, 说明)，说明首词是格号（同 cell_flags）。读不到的页跳过。"""
+    import json
+    rows = []
+    for b in books:
+        rsdir = Path(prod) / b / "row_segment"
+        if not rsdir.is_dir():
+            continue
+        for f in sorted(rsdir.glob("p*.json")):
+            try:
+                page = int(f.stem[1:])
+            except ValueError:
+                continue
+            if pages and page not in pages:
+                continue
+            try:
+                cols = json.loads(f.read_text(encoding="utf-8"))["cells"]["columns"]
+            except Exception:  # noqa: BLE001
+                continue
+            for col in cols:
+                cw = {}
+                for k in col.get("cells", []):
+                    if k.get("sub") in ("a", "b") and k.get("kind", "").startswith("jiazhu"):
+                        cw.setdefault(k["slot"], {})[k["sub"]] = float(k["x1"]) - float(k["x0"])
+                for slot, d in cw.items():
+                    if len(d) == 2 and max(d.values()) > 0 and min(d.values()) / max(d.values()) < JZN_RATIO:
+                        rows.append((b, page, col["col"], "JZN", f"{slot} 夹注半格宽 a{d['a']:.0f}／b{d['b']:.0f}"))
+            ci = Path(prod) / b / "cell_shrink" / f"p{page:04d}.json"
+            cd = Path(prod) / b / "char_decide" / f"p{page:04d}.json"
+            if not ci.exists():
+                continue
+            try:
+                cs = json.loads(ci.read_text(encoding="utf-8"))["char_index"]["columns"]
+                adm = {}
+                if cd.exists():
+                    for c2 in json.loads(cd.read_text(encoding="utf-8"))["char_decide"]["columns"]:
+                        for ch in c2.get("chars", []):
+                            adm[(c2["col"], ch.get("slot"), ch.get("sub"))] = ch
+            except Exception:  # noqa: BLE001
+                continue
+            for c2 in cs:
+                for ch in c2.get("chars", []):
+                    if ch.get("cell_type", "char") != "char" or ch.get("sub"):
+                        continue
+                    x0, y0, x1, y1 = ch["bbox_col"]
+                    w, h = x1 - x0, y1 - y0
+                    if h <= 0 or w < JZFLAT_MIN_W or w / h < JZFLAT_ASPECT:
+                        continue
+                    d = adm.get((c2["col"], ch.get("slot"), ch.get("sub")))
+                    if d is None or d.get("admit"):
+                        continue
+                    if (d.get("char") or "") in JZFLAT_EXEMPT:
+                        continue
+                    rows.append((b, page, c2["col"], "JZFLAT", f"{ch.get('slot')} 字块 {w:.0f}×{h:.0f} 宽扁未放行，疑夹注两字并格"))
+    return rows
+
+
 def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tuple]:
     """premain 的 TALL（字块高 ≥ 本列字块中位 × `seg_premain.TALL_RATIO`）并进 seg check：行 (册, 页, 列, 'tall', 说明)。
     cv 的 `cell_size` 只看 row_segment 的格高（≥ 1.7×），格框本身没并、字块并了两字（脉经 2 册 69:5「發熱」「小堅」，格高只有 1.5×）就漏；
@@ -690,7 +771,8 @@ def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path) -> list
 
 def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dict[str, set[int]] | None = None,
         head_pages: int = 0, cell_checks: bool = True, causes: bool = True, montage_limit: int = 60,
-        ruler_tsv: Path | None = None, defect: bool = True, ws: Path | None = None) -> tuple[str, int]:
+        ruler_tsv: Path | None = None, defect: bool = True, ws: Path | None = None,
+        allow_no_image: bool = False) -> tuple[str, int]:
     from ._cv import products_root
     try:
         from ._cv import screen_seg_book, write_seg_screen_report
@@ -721,6 +803,17 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
             noref_all[b] = set()
     if cell_checks:
         rows["char_tall"] = char_tall_rows(books, pages, prod)
+        rows.setdefault("cell_flags", []).extend(jz_geo_rows(books, pages, prod))
+    for b in books:
+        n_noimg = int((counts.get(b) or {}).get("no_column_image", 0))
+        if n_noimg:
+            print(f"⚠️ {b}：{n_noimg} 列没有列图——半格宽 HALF、格高离群、劈字、漏切块等看图类检查整列被跳过，结论不完整；"
+                  f"先 `guji source pull {b}` 拉原图再跑（全唐文 12-10 因此漏查 068:32:4「并序」窄夹注）", file=sys.stderr)
+    no_img = [b for b in books if int((counts.get(b) or {}).get("no_column_image", 0))]
+    if no_img and cell_checks and not (allow_no_image or os.environ.get("GUJI_SEG_ALLOW_NO_IMAGE")):
+        # 12-10 T29（QTW 随机看图报告）：没拉原图时看图类检查整列静默跳过、结论像「没问题」；改成拒跑，要越过显式给 --allow-no-image
+        raise SystemExit(f"❌ {'、'.join(no_img)}：有列没有列图，看图类检查（半格宽、格高离群、劈字、漏切块）会被整列跳过，结论不完整；"
+                         f"先 `guji source pull {no_img[0]}` 拉原图再跑（确要越过：--allow-no-image 或 GUJI_SEG_ALLOW_NO_IMAGE=1）")
     if defect:
         rows["seg_defect"] = defect_rows(books, pages, skip, ws)
     write_seg_screen_report(rows, counts, out / "筛查")

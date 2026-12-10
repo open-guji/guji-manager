@@ -4,6 +4,35 @@
 
 ## [未发版]
 
+## [0.7.135] - 2026-12-10
+- PATCH（12-10，GM2，QTW 全唐文经验推广）：待审原因标签三处错标修复：①刻例数读不到（没接字形库）时不再一律标 lib_missing，落 lib_unrecognized(lib_diff)，真 0 例才 lib_missing（全唐文 99/100 格误标）；②新增 R04 ref_none_solo「无参校本·单证据」（route llm，ui pick，原落 lib_unrecognized 细分 no_ref，旧人裁绑丢仍归 X01）；③与 cv v0.10.58 的 char_decide_reasons 副本对齐（并格 T27、符号格、none_cols）。已出过标签的册要从 char_decide 起重算才变，只改标签不改放行。
+- PATCH（12-10，GM3／GM4）：放行闸：二选一盲读 pick2 不放、Kanripo :zi 描述证据 zi（限参校本为 Kanripo 的书）、文意中档放宽 mid_relax（仅己已巳/千干于/予子于，缺省关）；ctx-ruling 写入器 --coord 接入 K 档 coord_agree；AI 放行规则文档第19、21节（参校本质量档、alt 列不放）。
+
+## [0.7.134] - 2026-12-10
+- PATCH（12-10，GM2）：补发 v0.7.133 的坑：v0.7.133 发版时误把 pyproject.toml 与 guji_manager/__init__.py 清空，`guji` 命令装不上、管理命令全不可用；**v0.7.133 作废，不要装**，内容同 v0.7.133（其余 align_ref 读者读备选对位字）。
+
+## [0.7.133] - 2026-12-10（已作废：发版误清空 pyproject.toml／__init__.py，装不上；内容并入 0.7.134，请装 v0.7.134）
+- PATCH（12-10，GM2，MJ 报续）：其余读 align_ref 主切 `chars`／`coord` 取参校字的读者改过 `alt_cut.align_ref_alt`／`store_align_ref`（备选列读 alt_draft）：collect（人裁落字参照、AI 窗口参照）、ruling_hits、ruling_anchor、round_check、closeout/lib_disagree、text_crops、review_pages（crop／ctx2／char_review）、final_review/pack、formats/guji_page_cv、ops/glyph_audit_ai、review/seg_defect、ops/release_gates.fallback_columns。`align_for_seed` 搬进 alt_cut（reasons 里原名保留，免 import 环）。没动：gold/v2_align（对位新鲜度判定，按主切对账）、uid/_alt_states（只读 alt_cand 列号）。
+- PATCH（12-10，GM4）：收单加「人裁扫落」`collect.human_u_sweep`：库里带 u 的人裁 confirm（带字），不管批次名，按 u 落进 book-text 现字是占位（□〓▣）的格——绑定表不采信（页表 rev 对不上、11-13「~u」抄件批）、非 H- 前缀的批，以前都落不上。作废的、匿名的、模型的不算；现字是实字的只在说明里列出，不自动改。
+
+## [0.7.132] - 2026-12-10
+- PATCH（12-10，CV0，MJ 报）：`review/reasons.align_for_seed` 对备选切法列除 `alt_draft.coord` 外把 `alt_draft.chars`（不分行参照的 8-gram 对位字）也换进来，同 cv `merge_alt`；此前脉经这类书备选列在待审原因／cause 里整理本字全空。
+- PATCH（12-10，GM2，MJ 报）：`review/cards._align_ref_maps` 对改用备选切法的列（char_decide `alt_cols`）改读 align_ref `alt_draft` 的参校字。此前读主切 `chars` 同号格，备选比主切多/少一格时，待审条目的「参校字」「候选首位」是下一格的字（脉经 3–6 册 alt 列 111 条待审里 37 条：4:21:11:15 图苓、条目桂等）。图（bbox）本来就对。
+
+## [0.7.131] - 2026-12-10
+- PATCH（12-10，GM2，T34）：collect：终审看图裁定不再因格号带 a／b 拒落夹注半格（Sheldon 12-10 选 C，全放开），门槛仍是 high＋admit_ok＋放行闸（GM2 T34）
+- PATCH（12-10，GM2，CV2 建议）：`guji seg check` 把列端版框 Fend、同字对照带框 FRAME／FRAME_HEAVY 从装饰类拿出，单列处置「带框线·看图」（进 LOOK、不进 STRUCT_ACTS）；全唐文 054 有 278 个列端格带清晰下框线曾被当「公用清格」放过。汉书/脉经实测：原「公用清格」里 9%／8% 的列改归此类。
+- PATCH（12-10，GM4）：`pending-stats` 报 seg_defect 毛数／净数：扣 evict_review 残留与机器字＝参校字（成因 H）的格再算切分工作量（summary.json 加 seg_defect_gross／_resid／_net，report 零节加一行；cells.tsv 因 rows 加 seg_resid 字段）。依据 guji-agent 8cfc19f。
+
+## [0.7.129] - 2026-12-10
+- PATCH（12-10，GM2，T27）：待审原因判法：①cell_shrink 格框 宽/高>1.6 的格（并格嫌疑，QTW 抽样约 85% 真）归 seg_defect、细分 merged（先于 lib_missing 等）；②`<产物根>/<册>/seg-verified.txt`（切分线核无误清单，每行 页:列:行）里的格，evict_review 码不再算 seg_defect。起因：QTW 12-10 随机看图报告，seg_defect 159 里约 90 是切分线已核无误的残留标签、lib_missing 104 里 43 是并格。
+- PATCH（12-10，GM2，T29）：`guji seg check` 遇到有列没有列图（没先 `guji source pull`）时拒跑（退出 ❌），不再只打 ⚠️ 就带着被整列跳过的看图类检查出结论；确要越过用 `--allow-no-image` 或 GUJI_SEG_ALLOW_NO_IMAGE=1。起因：QTW 12-10 随机看图抽查，068:32:4「并序」窄夹注因此漏查。
+
+## [0.7.128] - 2026-12-10
+- PATCH（12-10，GM2，T25）：同书零碎页并单（#2178）判「同配置」时不再比 why（QTW 补跑每条 why 都写不同页号说明，导致命中恒为 0）；合并后沿用先交那条的 why。
+- MINOR（12-10，Web）：读者改字意见并入待审条目：新增 `guji pending readers <册>`（`review/reader_items.py`）把意见池里待定的 `charfix` 意见按 u 并进开着的条目（候选加 `src.reader`）或开新条目（`src=human:reader`、新待审原因 `reader_report` X05）；意见入池带上 `u`。
+- MINOR（12-10，Web）：条目落定后把结果记回意见池同格的读者改字意见（accept／reject／discuss），`pending-settle --apply` 顺带做；`settle_sync` 事件带 shape。
+
 ## [0.7.124] - 2026-12-09
 - PATCH（12-10，CV0，#2201）：执行方存包后不再整清 `~/.cache/guji-data`，按最近用到留 6 GB（`GUJI_JOBS_BLOB_CACHE_KEEP_GB`，0＝旧做法；剩余不足 8 GB 照旧整清）；只动 `jobs/runner._clean_blob_cache`，止住 blob 每天 350–400 万次 GET 的重下。
 - PATCH（12-10，GM2）：新增 `guji book-effective <册…> --repo <书id>`：云端免手工克隆，浅克隆书仓＋轻量拉册 yaml／基础配置／配置组，导出中心库真实生效的册配置（含套书缺省层与来源）和可直接给 `ab_isolated.py --override` 的 `<册>.override.json`；解析不出管线层退出码 4。（`db pull --vol` 只拉册 yaml，`book show --effective` 会静默少基础配置／组／套书缺省三层。）

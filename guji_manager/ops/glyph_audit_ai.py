@@ -127,7 +127,8 @@ def ref_from_products(key: str, store=None) -> str | None:
         from .._cv import ProductStore, page_key
         store = store or ProductStore()
         for name in book_names(book):
-            ar = store.read(name, "align_ref", page_key(pg), "align_ref")
+            from ..alt_cut import store_align_ref
+            ar = store_align_ref(store, name, pg)
             if ar is None:
                 continue
             for c in getattr(ar, "chars", None) or []:
@@ -145,7 +146,7 @@ def gate_check(ch: str, machine: str, ref: str, ruling: dict | None, book: str |
     from ..charnorm import load_norm
     same = load_norm(book).same
     pairs, groups = context_pairs(book), near_group_mates()
-    why = release_gate(ch, machine or "", ref or "", ruling, pairs, same, carve_pairs_env(), groups)
+    why = release_gate(ch, machine or "", ref or "", ruling, pairs, same, carve_pairs_env(), groups, diff_hold=True)
     return why, release_tier(ch, machine or "", ref or "", pairs, same, groups)
 
 

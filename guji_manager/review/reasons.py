@@ -34,6 +34,8 @@ COL_AGREE_MAX = 0.5
 #: 碎片格（R02 深挖 11-06，sheldon 定直接改归 S04）：格框边长（√宽×高）小于本页同类（正文／夹注分开）格中位数的这个比例，
 #: 或短边／长边小于 FRAG_ASPECT，是切坏的碎片；只对**整理本这位没字**的格生效（有整理本字的格走别的原因）。
 FRAG_REL, FRAG_ASPECT = 0.6, 0.35
+#: 并格判据（T27，QTW 12-10 随机看图：宽高比>1.6 的格抽样约 85% 是夹注双字并一格）：cell_shrink 格框 宽/高 超过它归 seg_defect 细分 merged
+WIDE_ASPECT = 1.6
 #: 「机器改判」复审格：待审单上 recheck=true 且说明以此开头（auto_cycle 出的复审清单）
 MACHINE_CHANGED_NOTE = "机器改判"
 #: 11-05 起（cv #1148）只有「机器推翻最新人裁」才进复审，说明里带这几个字；老单上「机器改判…，无人裁」的复审格不算 X03，归 recheck。
@@ -77,6 +79,8 @@ class Cell:
     col_agree: float | None = None                     # 本列（含已放行格）有参校字的格里机器字＝参校字的比例；不知道是 None（照旧算弱证据）
     bleed: bool = False                                # cell_shrink 给这格打了 boundary_ink 旗（框线／邻字墨溢进格框，A22 11-08 L04 残片判据第 2 条）；没读到就是 False
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
+    wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
+    evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`）里的格：evict_review 码不再算 seg_defect（T27）
     frag: bool = False                                 # 格框明显小于本页同类格（半截字、墨点、框角），见 `FRAG_REL`；没读到 cell_shrink 就是 False
 
     @property
@@ -343,7 +347,8 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.RECHECK: lambda c, x: c.recheck,
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
-        or bool(c.codes & {"seg_defect", JIAZHU_UNEVEN, EVICT_REVIEW}) or (c.frag and not c.ref and not is_symbol_cell(c)),
+        or bool(c.codes & ({"seg_defect", JIAZHU_UNEVEN} | (set() if c.evict_verified else {EVICT_REVIEW}))) or c.wide
+        or (c.frag and not c.ref and not is_symbol_cell(c)),
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
@@ -366,6 +371,7 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     # 要有整理本字才算 L05（A24 L05 深挖 11-06，sheldon 同意）：无对位的糊格（框线碎片、并格、圈点）不是「库首位错」，落到后面的 R02
     R.GARBLE_GATE: lambda c, x: bool(c.codes & _GARBLE) and c.has_ref,
     R.REF_GAP: lambda c, x: not c.ref and not c.ref_by_design,
+    R.REF_NONE_SOLO: lambda c, x: c.ref_by_design and not c.has_ref and lib_unrecognized_kind(c, x) != "human_unbound",
     R.VARIANT_PAIR: _variant_with_ref,
     R.NEAR_FORM_GUARD: _near_form,
     R.LIB_SPARSE_AGREE: lambda c, x: False,                 # L03 11-07 停用，并入 L02（不论机器字是否＝参校字；A23，sheldon 11-07）
@@ -411,8 +417,10 @@ def seg_kind_of(c: Cell) -> str:
         return k
     if JIAZHU_UNEVEN in c.codes:
         return JIAZHU_UNEVEN
-    if EVICT_REVIEW in c.codes:
+    if EVICT_REVIEW in c.codes and not c.evict_verified:
         return EVICT_REVIEW
+    if c.wide:
+        return "merged"
     if c.bleed:
         return "bleed"
     return "clipped" if c.frag and not c.ref else ""
@@ -507,6 +515,8 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
         return c.pua_code or ""
     if reason is R.LIB_UNRECOGNIZED:
         return f"{lib_unrecognized_kind(c, ctx)}:{c.ref or ''}"
+    if reason is R.REF_NONE_SOLO:
+        return c.char or ""
     if reason is R.LIB_SPARSE_AGREE:
         return c.ref or ""
     if reason is R.REF_LACUNA and c.ref and any(0xE000 <= ord(x) <= 0xF8FF or ord(x) >= 0xF0000 for x in c.ref):
@@ -533,7 +543,7 @@ def classify(c: Cell, ctx: Context) -> R:
                          不带 lib_miss 码的照旧往后落（多半 L04 库认不出、P01／P02）
 
     带 `lib_miss` 码的格：整理本这一位没字（ref_blank）不是「库里没有它」，不归 L01，往后落（多半 R02）；
-    没给字形库（n 是 None）时按老办法一律 L01。其余 L01–L04 的格不受影响。
+    没给字形库（n 是 None）时落 L04 lib_diff（12-10 起；原按老办法一律 L01，全唐文 99/100 格误标）。其余 L01–L04 的格不受影响。
     L04 里旧人裁锚点漂移（细分 human_unbound，数据问题不是库问题）改归 X01 裁定有冲突。"""
     for r in _ordered():
         rule = RULES.get(r)
@@ -545,7 +555,13 @@ def classify(c: Cell, ctx: Context) -> R:
             if not c.has_ref:
                 continue                                      # 整理本这位没字：不是库的事，往后落
             n = lib_own_n(c, ctx)
-            if n is not None and n >= 1:
+            if n is None:
+                # 刻例数读不到（没给库／库读错）：不知道库里有没有，不能说库缺字（QTW 12-10：100 格 lib_missing 99 格库里≥3 例）；
+                # lib_miss 码＝5a 判 diff（图不像任何刻例），落库认不出（细分 lib_diff）
+                if c.codes & _GARBLE:
+                    return R.GARBLE_GATE
+                r = R.LIB_UNRECOGNIZED
+            elif n >= 1:
                 if n <= LIB_SPARSE:
                     return R.LIB_SPARSE_DISSENT
                 if c.codes & _GARBLE:
@@ -571,30 +587,7 @@ def _load_layer(path: Path, key: str) -> dict | None:
     return doc.get(key)
 
 
-def align_for_seed(seed: dict, align: dict | None) -> dict | None:
-    """史記 `alt_cut`：准入改用备选切法的列（seed_admit `alt_cols`，退回 align_ref 的），格号与 align_ref 现役
-    `chars`／`coord`（主切法）不对应，这些列改读 align_ref `alt_draft` 的坐标对位、丢掉现役对位字。
-    没有备选列就原样返回（殿本等不受影响）。"""
-    if not align:
-        return align
-    from ..alt_cut import DEFAULT_ALT_ID, alt_cols_map
-    # alt_cols 两种形状：[列]（都用 a1）、{列: alt_id}（cv #2402 第四步挑了 a2／a3，落盘键是串）
-    ids = alt_cols_map(seed.get("alt_cols") or align.get("alt_cols"))
-    if not ids:
-        return align
-    more = align.get("alt_more") or {}
-    drafts = {aid: ((align.get("alt_draft") or {}) if aid == DEFAULT_ALT_ID else ((more.get(aid) or {}).get("draft") or {}))
-              for aid in set(ids.values())}
-    if not any(drafts.values()):
-        return align
-    cols = set(ids)
-    col_of = lambda cid: int(cid.split(":")[2])
-    out = dict(align)
-    out["chars"] = [c for c in align.get("chars", []) if col_of(c["id"]) not in cols]
-    out["coord"] = [c for c in align.get("coord") or [] if col_of(c["id"]) not in cols] + \
-                   [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
-                    if ids.get(col_of(c["id"])) == aid]
-    return out
+from ..alt_cut import align_for_seed  # noqa: E402,F401  搬到 alt_cut（12-10，免 import 环）；这里原名保留
 
 
 def _page_kind(root: Path, name: str) -> str | None:
@@ -660,12 +653,29 @@ def _frag_ids(root: Path, name: str) -> set[str]:
     return out
 
 
+def _wide_ids(root: Path, name: str) -> set[str]:
+    """本页并格嫌疑格 id：cell_shrink 格框 宽/高 > WIDE_ASPECT（T27）。"""
+    shr = _load_layer(root / "cell_shrink" / name, "char_index") or {}
+    return {ch["id"] for key in ("columns", "alt_columns") for col in shr.get(key) or []
+            for ch in col.get("chars") or [] if ch.get("width") and ch.get("height")
+            and float(ch["width"]) / float(ch["height"]) > WIDE_ASPECT}
+
+
+def _verified_cells(root: Path) -> set[str]:
+    """切分线核无误清单 `<产物根>/<册>/seg-verified.txt`：每行一个格号 `页:列:行`（同 book_cells 的键，不带册前缀），`#` 开头为注释。没有文件＝空集。"""
+    p = root / "seg-verified.txt"
+    if not p.is_file():
+        return set()
+    return {ln.split("#")[0].strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.split("#")[0].strip()}
+
+
 def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[str, Cell]:
     """全册没放行的格（排除名单除外；钉子换算待核列 `manual_cells_remapped` 的格放行了也算）→ `Cell`。格号不带册前缀（同 `causes.book_causes`）。
 
     给了 `bigrams` 就顺手把全册整理本字（按页、按列序连起来）的相邻二字计数加进去，给 `ref_suspect` 用。"""
     root = Path(products_dir) / book
     out: dict[str, Cell] = {}
+    verified = _verified_cells(root)
     for f in sorted(decide_pages(root)):
         seed = _load_layer(f, "seed_admit")
         if not seed:
@@ -681,6 +691,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
         by_design = _ref_by_design(root, f.name)
         none_cols = _none_cols(root, f.name)
         frags = _frag_ids(root, f.name)
+        wides = _wide_ids(root, f.name)
         bleeds = _bleed_ids(root, f.name)
         rs = _load_layer(root / "row_segment" / f.name, "cells") or {}
         remap_cols = {int(c["col"]) for c in rs.get("columns") or [] if PIN_REMAPPED_DOUBT in (c.get("flags") or [])}
@@ -705,7 +716,8 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                                                  doubts=list(ch.get("doubts") or []) + ([PIN_REMAPPED_DOUBT] if remap else []), evidence=dict(ch.get("evidence") or {}),
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
                                                  col_agree=agree, page_kind=kind,
-                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds)
+                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
+                                                 evict_verified=cid.split(":", 1)[1] in verified)
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
                     i = at[cid]
                     out[cid.split(":", 1)[1]].ref_left = "".join(c for _, c in seq[max(0, i - 20):i])

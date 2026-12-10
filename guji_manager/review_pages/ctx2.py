@@ -75,7 +75,8 @@ def _ext_chars(seed_file: str) -> dict:
     af = Path(seed_file).parent.parent / "align_ref" / Path(seed_file).name
     if not af.exists():
         return {}
-    a = json.loads(af.read_text(encoding="utf-8")).get("align_ref") or {}
+    from ..alt_cut import align_ref_alt
+    a = align_ref_alt(af.parent.parent, af.name) or {}
     out: dict = {}
     if a.get("anchored"):
         for c in a.get("chars") or []:

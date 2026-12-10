@@ -98,7 +98,7 @@ def test_books_with_votes_picks_open_items_only():
 
 
 def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
-    """AI 裁定直接落（11-20）：文意按窗口命中且 high、字在组内；看图 O 要 admit_ok、对位字没变、非半格；已放行格不落。"""
+    """AI 裁定直接落（11-20）：文意按窗口命中且 high、字在组内；看图 O 要 admit_ok、对位字没变（夹注半格 12-10 起同正文）；已放行格不落。"""
     from guji_manager._cv import RulingLog, RulingStore
     from open_guji_cv.feedback.events import EventTarget, make_event
     from guji_manager.feedback.llm_queue import PENDING
@@ -130,9 +130,10 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
         {"id": "001:1:1:9", "align_char": "日"}, {"id": "001:1:1:10", "align_char": "日"}]}}),
         encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
-    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1"), "1:1:9": ("曰", "AI看图/vis-o1")}
+    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1"), "1:1:6a": ("曰", "AI看图/vis-o1"),
+                   "1:1:9": ("曰", "AI看图/vis-o1")}      # 夹注半格 6a：12-10 起同正文（T34）
     joined = "\n".join(notes)
-    assert "把握 mid" in joined and "不在组" in joined and "对位字" in joined and "半格" in joined
+    assert "把握 mid" in joined and "不在组" in joined and "对位字" in joined
 
 
 def test_ai_ruling_chars_cross_version_same_window(tmp_path):
@@ -791,7 +792,8 @@ def test_g_overturn_machine_needs_vision():
 def test_admit_gate_writer():
     """写裁定的路径用同一个闸：G 档无第二证据 admit_ok 不该为真（用户 12-03）。"""
     assert C.admit_gate("曰", "日", "", {"conf": "high"}) is None            # A 档
-    assert C.admit_gate("龍", "龍", "魚", {"conf": "high"}) is None          # B 档
+    assert "盲二选一" in C.admit_gate("龍", "龍", "魚", {"conf": "high"})          # B 档但机器≠参校且不同组：不盲二选一（cv db853be，12-10）
+    assert C.admit_gate("龍", "龍", "龍", {"conf": "high"}) is None          # B 档：机器＝整理本
     assert C.admit_gate("龍", "魚", "鳥", {"conf": "high"})                   # 组外 C 档不放
     assert C.admit_gate("龍", "龍", "", {"conf": "mid"})
 
@@ -841,3 +843,66 @@ def test_release_gate_k_coord(tmp_path):
     assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="子", coord_agree=(4, 4))   # coord 字≠AI 字
     assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={}, ref_coord="于", coord_agree=(4, 4))  # 前提不变
     assert C.release_gate("于", "子", "末", r, pairs, groups={}, ref_coord="于", coord_agree=(4, 4))  # 包里有 ref 时 coord 不起作用
+
+
+def test_human_u_sweep(tmp_path, monkeypatch):
+    """人裁扫落：带 u 的人裁按 u 落到「现字是占位」的格；现字是实字的只报不落；匿名、作废、模型的不算。"""
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr("guji_manager.feedback.glyph_audit.voided_event_ids", lambda: frozenset({"e_void"}))
+
+    def ev(i, key, shape, u, ts, by="sheldon", actor="user", batch="H-x~u"):
+        return NS(id=i, kind="confirm", actor=actor, batch=batch, ts=ts, seq=0, reviewer=None,
+                  target=NS(unit="cell", key=key, anchor={"u": u}, page=None, col=None, slot=None),
+                  payload={"shape": shape, "level": "human", "by": by, "v": "confirm"})
+    events = [ev("e1", "001:1:1:1", "辦", 11, "2026-11-13T00:00:00Z"), ev("e2", "001:1:1:2", "槩", 12, "2026-11-13T00:00:00Z"),
+              ev("e3", "001:1:1:3", "氐", 13, "2026-11-13T00:00:00Z"), ev("e4", "001:1:1:4", "甲", 14, "2026-11-13T00:00:00Z", by="anon:abcd"),
+              ev("e_void", "001:1:1:5", "乙", 15, "2026-11-13T00:00:00Z"), ev("e6", "002:1:1:1", "丙", 16, "2026-11-13T00:00:00Z")]
+    cell = lambda a, u, c: {"a": a, "u": u, "c": c}  # noqa: E731
+    char = {"pages": [{"columns": [{"cells": [cell("1:1:1", 11, "□"), cell("1:1:2", 12, "槩"), cell("1:1:3", 13, "氏"),
+                                              cell("1:1:4", 14, "□"), cell("1:1:5", 15, "□"), cell("1:1:6", 16, "□")]}]}]}
+    got, notes = C.human_u_sweep("001", char, events)
+    assert got == {"1:1:1": ("辦", "H-x~u")}
+    assert any("氐" in n for n in notes)
+
+
+def test_release_gate_mid_relax():
+    pairs = {"巳": {"已"}, "已": {"巳"}}
+    # #11 中档放宽：必须同时 mid_relax、n_same>=4、非专名
+    m = {"conf": "mid", "ab": ["已", "已"], "conf_ab": ["high", "mid"], "mid_relax": True, "n_same": 4}
+    assert C.release_gate("已", "巳", "", m, pairs, groups={}) is None
+    assert C.release_gate("已", "巳", "", {**m, "n_same": 3}, pairs, groups={})
+    assert C.release_gate("已", "巳", "", {**m, "in_name": True}, pairs, groups={})
+    assert C.release_gate("已", "巳", "", {k: v for k, v in m.items() if k != "mid_relax"}, pairs, groups={})
+
+
+def test_k_tier_coord_agree_of():
+    assert C.coord_agree_of([("干", "干"), ("干", "干"), ("千", "干"), ("干", "干")]) == (3, 4)
+    assert C.coord_agree_of([("干", "干"), ("", "干")]) == (1, 1)
+    r = {"conf": "high", "ab": ["干", "干"], "conf_ab": ["high", "high"]}
+    g = {"干": {"千"}}
+    assert C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(3, 4)) is None
+    assert "邻格佐证" in C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(2, 4))
+    assert C.release_gate("干", "", "", r, {}, groups=g, carve={})        # 不给 coord_agree 不放
+
+
+def test_diff_hold_ref_diff_blind():
+    H = {"conf": "high"}
+    for ch in ("天", "地"):
+        why = C.release_gate(ch, "天", "地", H, {}, groups={}, carve={}, diff_hold=True)
+        assert why and "盲二选一" in why
+        assert C.release_gate(ch, "天", "地", H, {}, groups={}, carve={}) is None      # 关＝旧口径
+    G = {"大": {"太"}, "太": {"大"}}
+    assert C.release_gate("大", "大", "太", H, {}, groups=G, carve={}, diff_hold=True) is None   # 同属形近组
+    assert C.release_gate("日", "日", "曰", H, {"日": {"曰"}, "曰": {"日"}}, groups={}, carve={}, diff_hold=True) is None
+    assert C.release_gate("天", "天", "天", H, {}, groups={}, carve={}, diff_hold=True) is None
+    assert C.release_gate("天", "天", "", H, {}, groups={}, carve={}, diff_hold=True) is None
+    assert C.admit_gate("天", "天", "地", H, book=None)        # 写入器路径缺省开
+
+
+def test_ref_tier_relaxes_only_machine_pick():
+    H = {"conf": "high"}
+    for tier in ("high", "mid"):
+        assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier) is None
+        assert C.release_gate("地", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier)
+    assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier="very_high")
+    assert C.admit_gate("天", "天", "地", H, ref_tier="mid") is None

@@ -96,7 +96,7 @@ def test_defect_and_uniform_rows():
             "page_pitch": [("b", 4, 1, 0.85, " 本页格高 100px")],
             "half_width": [("b", 4, 2, 1, "6ab 差0.6 本册半格宽 50px")]}
     agg = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
-    assert agg == {"b:3:1": "需钉子", "b:3:2": "公用清格", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
+    assert agg == {"b:3:1": "需钉子", "b:3:2": "带框线·看图", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
 
 
 def test_cut_through_is_structural():
@@ -272,3 +272,36 @@ def test_defect_rows_end_tag_only_when_clip_end_low_on(monkeypatch, tmp_path):
         monkeypatch.setattr(sc, "book_config", lambda ws, on=on: {"clip_end_low": True} if on else {})
         sc.defect_rows(["b"], None, {}, tmp_path)
     assert "clip_end_tag" not in seen[0] and seen[1].get("clip_end_tag") is True
+
+
+def test_jz_geo_rows_narrow_pair_and_flat_cell(tmp_path):
+    """夹注半格宽异常 JZN、夹注并成正文格 JZFLAT：只读 row_segment／cell_shrink／char_decide，不要列图（全唐文 12-10）。"""
+    import json
+    from guji_manager import seg_check
+    b = tmp_path / "068"
+    for d in ("row_segment", "cell_shrink", "char_decide"):
+        (b / d).mkdir(parents=True)
+
+    def cell(slot, sub, x0, x1):
+        return {"slot": slot, "sub": sub, "kind": "jiazhu_" + sub, "x0": x0, "x1": x1, "y0": 0, "y1": 100}
+    (b / "row_segment" / "p0032.json").write_text(json.dumps({"cells": {"columns": [
+        {"col": 4, "cells": [cell(20, "a", 260, 352), cell(20, "b", 6, 260), cell(21, "a", 190, 352), cell(21, "b", 6, 190)]}]}}))
+    (b / "cell_shrink" / "p0032.json").write_text(json.dumps({"char_index": {"columns": [{"col": 4, "chars": [
+        {"slot": 5, "sub": None, "cell_type": "char", "bbox_col": [10, 0, 330, 170]},
+        {"slot": 6, "sub": None, "cell_type": "char", "bbox_col": [10, 0, 330, 170]},
+        {"slot": 7, "sub": None, "cell_type": "char", "bbox_col": [10, 0, 120, 170]}]}]}}))
+    (b / "char_decide" / "p0032.json").write_text(json.dumps({"char_decide": {"columns": [{"col": 4, "chars": [
+        {"slot": 5, "sub": None, "char": "翔", "admit": False},
+        {"slot": 6, "sub": None, "char": "王", "admit": False},
+        {"slot": 7, "sub": None, "char": "好", "admit": False}]}]}}))
+    rows = seg_check.jz_geo_rows(["068"], None, tmp_path)
+    assert [(r[1], r[2], r[3], r[4].split()[0]) for r in rows] == [(32, 4, "JZN", "20"), (32, 4, "JZFLAT", "5")]
+
+
+def test_frame_flags_not_cosmetic():
+    """列端带框线 Fend／同字对照 FRAME 不再当装饰（CV2 12-10，全唐文 054）。"""
+    rows = {"cell_flags": [("b", 5, 1, "FOR", "x"), ("b", 5, 2, "Fend", "y"), ("b", 5, 3, "FOR,Fend", "z")],
+            "seg_defect": [("b", 5, 4, "frame_residue", "7 带框 重")], "edge_ink": [], "edge_frame_only": []}
+    out = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert out == {"b:5:1": "公用清格", "b:5:2": "带框线·看图", "b:5:3": "带框线·看图", "b:5:4": "带框线·看图"}
+    assert "带框线·看图" in sc.LOOK

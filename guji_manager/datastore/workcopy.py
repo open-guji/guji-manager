@@ -22,6 +22,7 @@ push 拿库锁后查这个工作区在 rev 之后有没有别人写过，有就�
 from __future__ import annotations
 
 import json
+import errno
 import os
 import re
 import shutil
@@ -521,7 +522,7 @@ def _catch_up(src, ws: str, tmp: Path, cache, bucket: str, rev: int, extra: set[
             for rel in got:
                 dst = tmp / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(side / rel, dst)
+                _move(side / rel, dst)
             return rev2, len(paths)
         # 补不齐：明确报错、说清哪些文件一直在变，不装不一致的库（CV0 12-01）
         d = _remote_delta(src, ws, rev, extra)
@@ -726,6 +727,20 @@ def _materialize_delta(src, ws: str, tmp: Path, cache, bucket: str, base: dict[s
     return None
 
 
+def _move(src, dst) -> None:
+    """``os.replace``，但跨文件系统（EXDEV，Errno 18）时退回「同目录先拷成临时名再 replace、删源」。
+    暂存目录（如 /srv/guji/guji-data）和工作区（~/<书仓>）不在同一盘时，直接 os.replace 会整段 db-pull 失败（12-10 SGW cc-B-53/58）。"""
+    try:
+        os.replace(src, dst)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        part = Path(str(dst) + ".xdev.part")
+        shutil.copy2(src, part)
+        os.replace(part, dst)
+        os.unlink(src)
+
+
 def _install(tmp: Path, ws_dir: Path, data: Path) -> tuple[int, int]:
     """把 tmp 里还原的文件换进数据目录（镜像；没被引用的刻例图留着），workspace.yaml 进工作区。"""
     got = {p.relative_to(tmp).as_posix() for p in tmp.rglob("*") if p.is_file()}
@@ -737,7 +752,7 @@ def _install(tmp: Path, ws_dir: Path, data: Path) -> tuple[int, int]:
     for rel in sorted(got):
         dst = (Path(ws_dir) if rel == WS_YAML else data) / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(tmp / rel, dst)
+        _move(tmp / rel, dst)
     shutil.rmtree(tmp, ignore_errors=True)
     return len(got), removed
 
@@ -754,7 +769,7 @@ def _install_delta(tmp: Path, ws_dir: Path, data: Path, changed: set[str]) -> tu
     for rel in sorted(got):
         dst = (Path(ws_dir) if rel == WS_YAML else data) / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(tmp / rel, dst)
+        _move(tmp / rel, dst)
     shutil.rmtree(tmp, ignore_errors=True)
     return len(got), removed
 
@@ -1865,7 +1880,7 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
         dst = (ws_dir if rel == WS_YAML else data) / rel
         if (tmp / rel).exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(tmp / rel, dst)
+            _move(tmp / rel, dst)
         elif dst.exists():
             dst.unlink()
         store_changed |= rel.startswith(GS)
@@ -1875,7 +1890,7 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
             q = data / GS / "patches" / p.name
             if not q.exists():
                 q.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(p, q)
+                _move(p, q)
     if renamed:                                            # 撞号重编：本地引用跟着改（规范 §9 F-6）
         out["renamed_refs"] = _apply_renames(
             renamed, merged=merged, remote={r: (tmp / r).read_bytes() for r in merged if (tmp / r).exists()},

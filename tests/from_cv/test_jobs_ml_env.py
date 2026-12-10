@@ -13,6 +13,7 @@ def _setup(monkeypatch, results):
     monkeypatch.delenv("GUJI_DATA_TOKEN_READ", raising=False)
     monkeypatch.setattr(R, "_ml_ok_at", 0.0)
     monkeypatch.setattr(R, "_ml_fail", None)
+    monkeypatch.setattr(R, "SKLEARN_PIN", "")                  # 缺省测试不管 scikit-learn；钉版本单独测
     monkeypatch.setattr(R, "_find_uv", lambda: "uv")
     monkeypatch.setattr(R, "_run_bounded", lambda cmd, timeout, env=None: (calls.append(cmd), next(it))[1])
     return calls
@@ -56,6 +57,21 @@ def test_r2_miss_falls_back_to_hf(monkeypatch):
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "t")
     assert R._ml_env_gate(lambda *_: None) is None
     assert "snapshot_download" in calls[-1][-1]
+
+
+def test_sklearn_pin_reinstalls_wrong_version(monkeypatch):
+    """影子模型 1.9.1 训练，执行机装了 1.10.0 会整册 char_decide 全败（12-10 SGW）：版本不符就重装钉版本。"""
+    calls = _setup(monkeypatch, [(0, "scikit-learn=1.10.0"), (0, ""), (0, "/x")])
+    monkeypatch.setattr(R, "SKLEARN_PIN", "1.9.1")
+    assert R._ml_env_gate(lambda *_: None) is None
+    assert any(c[0] == "uv" and "scikit-learn==1.9.1" in c for c in calls)
+
+
+def test_sklearn_pin_ok_no_install(monkeypatch):
+    calls = _setup(monkeypatch, [(0, "scikit-learn=1.9.1"), (0, "/x")])
+    monkeypatch.setattr(R, "SKLEARN_PIN", "1.9.1")
+    assert R._ml_env_gate(lambda *_: None) is None
+    assert not any(c[0] == "uv" for c in calls)
 
 
 def test_bounded_kills_on_timeout():
