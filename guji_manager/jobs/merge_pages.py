@@ -16,7 +16,7 @@ from .._cv import jobs_spec as SP
 _NUM = re.compile(r"^[0-9][0-9,\-]*$")
 MERGEABLE_KINDS = ("rerun", "ab")
 #: 判「除页号外同配置」时不比的键：页号本身；db_rev 每次交单都可能变（合并后取较新的）
-_SKIP = ("pages", "db_rev")
+_SKIP = ("pages", "db_rev", "why")   # why 是人写的说明，每次交单都不同（QTW 的补跑 why 逐条写页号），不算配置差异
 
 
 def parse_pages(s: str) -> set[int]:
@@ -53,7 +53,7 @@ def _numeric(spec: dict) -> bool:
 
 def sibling_key(spec: dict) -> str:
     """除页号（和 db_rev）外的配置指纹：同 key 的单才合并。"""
-    return SP.spec_hash({**spec, "pages": "*", "db_rev": None})
+    return SP.spec_hash({**spec, "pages": "*", "db_rev": None, "why": None})
 
 
 def eligible(spec: dict) -> bool:
