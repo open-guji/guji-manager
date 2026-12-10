@@ -351,6 +351,16 @@ DETAIL_TAGS = (("同字对照自检：", "seg_selfcheck"),)
 CUT_QUALITY_PREFIX = "cut_quality:"
 
 
+def seg_residue(pending_reason: str, detail: str, cause: str) -> str:
+    """seg_defect 残留（QTW 12-10 随机看图，guji-agent 2b6b866／8cfc19f）：evict_review 闸降下来的（人已核过图）记 `evict_review`；
+    机器字＝参校字（成因 H）的格（多是 bleed 闸降级，字框都对）记 `ref_agree`；其余真待切分线看的记空串。先判 evict_review。"""
+    if pending_reason != "seg_defect":
+        return ""
+    if str(detail or "").split(" | ")[0].strip().startswith("evict_review"):
+        return "evict_review"
+    return "ref_agree" if cause == "H" else ""
+
+
 def _tag_of(c: dict) -> str:
     if c.get("src"):
         return str(c["src"])
@@ -390,6 +400,8 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
                          "pending_reason": _reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
                          "detail": str(c.get("pending_reason_detail") or ""),
                          "src": _tag_of(c),
+                         "seg_resid": seg_residue(_reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
+                                                  str(c.get("pending_reason_detail") or ""), cause_of(c) or ""),
                          "kind": nb.get(str(pos[0]).lstrip("0") or "0", "body"),
                          "ref": _ref(c) or "", "top": next((_c(x) for x in c.get("lib_top") or []), "") or "",
                          "tok": ",".join(sorted(_tok(c))),
@@ -414,6 +426,8 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
         by_vol[r["vol"]]["n"] += 1
         keys[r["sub"]][r["key"] or "—"] += 1
         conc[r["big"]][r["conc"]] += 1
+    seg_resid = Counter(r["seg_resid"] for r in rows if r.get("seg_resid"))
+    n_seg = by_reason.get("seg_defect", 0)
     by_wenyi = Counter(r["wenyi"] for r in rows if r.get("wenyi"))
     wv = Counter(r["vol"] for r in rows if r.get("wenyi"))
     by_maj = Counter()
@@ -431,7 +445,8 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
     return {"n": len(rows), "n_nonbody": sum(nonbody.values()),
             "n_wenyi": sum(by_wenyi.values()), "by_wenyi": dict(by_wenyi),
             "n_ai_nochar": None if ai_nochar is None else sum(ai_nochar.values()),
-            "n_majority": None if majority is None else sum(by_maj.values()), "n_net": None if majority is None else len(rows) + sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "by_src": dict(by_src), "by_sub": dict(by_sub), "keys": {k: dict(v) for k, v in keys.items()},
+            "n_majority": None if majority is None else sum(by_maj.values()), "n_net": None if majority is None else len(rows) + sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "seg_defect_gross": n_seg, "seg_defect_resid": dict(seg_resid),
+            "seg_defect_net": n_seg - sum(seg_resid.values()), "by_src": dict(by_src), "by_sub": dict(by_sub), "keys": {k: dict(v) for k, v in keys.items()},
             "conc": {k: dict(v) for k, v in conc.items()}, "vols": vols}
 
 
@@ -464,6 +479,11 @@ def render_reasons(s: dict, prev: dict | None) -> list[str]:
         code, label, route = sp.get(r, ("", "", ""))
         route_n[route or "?"] += k
         out.append(f"| `{r}` | {code} | {label} | {route} | {k}{_d(k, pr.get(r, 0) if prev else None)} | {k / n:.1%} |")
+    g = s.get("seg_defect_gross")
+    if g:
+        rs = s.get("seg_defect_resid") or {}
+        out += ["", f"切分工作量口径：seg_defect {g} 格，扣掉残留 evict_review {rs.get('evict_review', 0)}（人已核图）、"
+                    f"机器字＝参校字 {rs.get('ref_agree', 0)}（多为 bleed 闸降级、字框无误），净 **{s.get('seg_defect_net', g)}** 格才是切分线要看的。"]
     if sp:
         out += ["", "按去向：" + "；".join(f"{r} {k}（{k / n:.0%}）" for r, k in route_n.most_common())]
     return out + [""]
