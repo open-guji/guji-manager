@@ -897,3 +897,12 @@ def test_diff_hold_ref_diff_blind():
     assert C.release_gate("天", "天", "天", H, {}, groups={}, carve={}, diff_hold=True) is None
     assert C.release_gate("天", "天", "", H, {}, groups={}, carve={}, diff_hold=True) is None
     assert C.admit_gate("天", "天", "地", H, book=None)        # 写入器路径缺省开
+
+
+def test_ref_tier_relaxes_only_machine_pick():
+    H = {"conf": "high"}
+    for tier in ("high", "mid"):
+        assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier) is None
+        assert C.release_gate("地", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier)
+    assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier="very_high")
+    assert C.admit_gate("天", "天", "地", H, ref_tier="mid") is None

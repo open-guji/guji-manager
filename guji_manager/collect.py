@@ -462,11 +462,17 @@ def ref_diff_blind(machine: str, ref: str, same=None, pairs: dict[str, set[str]]
     return ref not in gm
 
 
+def _tier_relaxed(ch: str, machine: str, same, ref_tier: str) -> bool:
+    """参校本质量档放宽（GM4 规则文档 21.6；cv ae6a5da 同逻辑，改一边必须同改另一边）：high／mid 档 AI 字＝机器首选时不要求参校字作证；
+    取参校字、very_high（缺省）一律不放。只放宽 diff_hold 里取机器首选这一支。书层键 seed_admit.ref_quality_tier。"""
+    return ref_tier in ("high", "mid") and bool(machine) and same(ch, machine)
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
                  ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
-                 lib1: tuple[str, float, float] | None = None, diff_hold: bool = False,
+                 lib1: tuple[str, float, float] | None = None, diff_hold: bool = False, ref_tier: str = "very_high",
                  zi: tuple[str, float, float] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
@@ -516,7 +522,7 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             return why
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
-    if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups):
+    if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
         return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)      # 机器≠参校不盲二选一（cv db853be）
     if tier in ("A", "B"):
         return None
@@ -592,13 +598,14 @@ def coord_agree_of(neigh: list[tuple[str, str]], same=None) -> tuple[int, int]:
 
 
 def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None,
-               ref_coord: str = "", coord_agree: tuple[int, int] | None = None) -> str | None:
+               ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
+               ref_tier: str = "very_high") -> str | None:
     """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
     return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
-                        ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True)
+                        ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True, ref_tier=ref_tier)
 
 
 def _notes_index(store, book: str) -> dict | None:
