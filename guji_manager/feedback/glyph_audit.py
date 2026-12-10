@@ -86,6 +86,32 @@ def _human_ctx_chars(keys, amap: dict[str, str] | None = None) -> dict[str, str]
     return {k: v[1] for k, v in _human_ctx_best(keys, amap).items()}
 
 
+def _parse_ts(ts) -> "datetime.datetime | None":
+    import datetime
+    try:
+        d = datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+
+
+def replay_voids_human(db, e) -> bool:
+    """这条 glyph_audit 事件现在重放，会不会把**晚于事件**才入库的人裁刻例撤掉／改掉（旧账重放）。
+
+    撤库当时没记 consumed 账的旧事件（史記 11-27 rebind-audit 743 条，12-09）被 `db sync` 自动落库重放，
+    会把后来按人裁回库的 370 例再撤一次。判法：事件会撤／改的实例现在是人裁来路、入库时间晚于事件时间。
+    keep_human／level=ai／keep_text 的事件本来就不作废人裁，不算。"""
+    p = e.payload or {}
+    if p.get("v") not in ("evict", "relabel") or p.get("keep_human") or p.get("keep_text") or p.get("level") == "ai":
+        return False
+    iid = (p.get("target") if p.get("v") == "evict" else None) or p.get("instance_id") or e.target.key
+    row = db.conn.execute("SELECT provenance, admitted_at FROM admissions WHERE instance_id=?", (iid,)).fetchone()
+    if not row or str(row[0]) != "human":
+        return False
+    at, ev = _parse_ts(row[1]), _parse_ts(getattr(e, "ts", None))
+    return bool(at and ev and at > ev)
+
+
 #: 本次 glyph_audit 里有人判文意裁定的格（事件 key），`_was_human` 认它们为人裁来路
 _HUMAN_CTX: set[str] = set()
 

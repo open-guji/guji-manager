@@ -4,6 +4,15 @@
 
 ## [未发版]
 
+## [0.7.121] - 2026-12-10
+- 修：crop_exclude 撤排除只认真正汉字的有字裁定；□〓▣○ 等占位/符号不再撤「无法识别」排除（SJ 12-09）。
+- PATCH（12-09，GM2）：①`guji glyph-db rebind-audit --apply` 直接撤库的同一步写 glyph_audit evict 事件并记 consumed（不再欠账）；②`db sync` 自动落库（auto_admit）遇到 glyph_audit 事件早于现行库状态、且会撤／改后来入库的人裁例时默认跳过并告警，不记账（`GUJI_AUTO_ADMIT_STALE_GUARD=0` 关）。起因：史記 11-27 撤库 743 条没记账，12-09 被 sync 重放，闸报作废 370 格人裁。
+- PATCH（12-09，GM1）：`pagekinds-detect` 加 `--exclude <页…>`：写入时剔除看联系表判成误报的页（配 `--write-all`）。脈經册 02 实测：职名页 5、35 命中（卷首职名列），48–50 脈訣短行正文误报、p1 书衣误报表页，阈值不动。
+- 推库闸：有 admit/reject/unclear 裁决的 admit_candidate 也要写 payload.level（replay 当人裁读）；level_backfill 同口径。(PATCH)
+- PATCH（12-10，GM2，Book 要，KX #23479）：执行方不再认单上／环境里的 `GUJI_ALLOW_NO_EVENTS`（`env()` 剔掉它；`guji job submit --env/--spec` 交单时也去掉并提示），只在拉库后 `feedback/events/` 目录真不存在时自己放行并记警告（新册无人裁照跑，v0.7.115 起的做法不变）。新增跑完读回：`jobs/human_bind.py`，单结果 `human_bind` 记「人裁事件读到几条、按人裁放行几格、绑不上几格（按状态）」，读到人裁却 0 格放行（KX #23479：479 条全 unanchored，事件只带格键没带框／u／指纹，重切后人裁早于切分不采信）时单日志报 warn。只报告不挡单。
+- PATCH（12-09，GM2）：执行方开跑记一行持久缓存目录现状（有无/几项/MB），读回缓存是否持久不必上机器（T2）。
+- PATCH（12-09，Admin）：`guji uid audit` 取有 uid 流的工作区改用 `workspaces` + `EXISTS`（走 `events_ws_stream_book` 索引，每个 ws 探一行），不再 `SELECT DISTINCT ws FROM events WHERE stream='uid'` 扫全部 uid 事件（每次约读 45 万行，D1 读量排查）。结果不变。
+
 ## [0.7.120] - 2026-12-09
 
 - PATCH（12-09，EXE2）：没有中转站令牌（CLAUDE_RELAY_TOKEN）的执行方不再认领通知。认领会把单标成已通知，它却发不出去，别的有令牌的机器就再也不发（12-09 EXE2 通知测试：失败批次 #23441 失败后 12 分钟没有失败通知，嫌疑就是这条）。被中转站回 404（花名册没这个名字）时日志写明单号。

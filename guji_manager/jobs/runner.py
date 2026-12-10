@@ -247,6 +247,10 @@ class Job:
             e["GUJI_ALLOW_NO_EVENTS"] = "1"
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
         e.update(self.spec.get("env") or {})
+        # GUJI_ALLOW_NO_EVENTS 只由执行方按「拉库后 events 目录真没有」自己放行（_allow_no_events_if_missing），
+        # 单上／环境里写的一律不认（12-10，KX #23479：单上带了它，人裁读不到也照跑，体检不报）
+        if not getattr(self, "allow_no_events", False):
+            e.pop("GUJI_ALLOW_NO_EVENTS", None)
         # 推库操作人：单上带了 GUJI_ACTOR（如 A31）就照旧；没带就缺省填执行方名字（GUJI_JOBS_WHO）
         if not e.get("GUJI_ACTOR") and os.environ.get("GUJI_JOBS_WHO"):
             e["GUJI_ACTOR"] = os.environ["GUJI_JOBS_WHO"]
@@ -591,20 +595,57 @@ class Job:
             self.ev(PN.message(sp["book"], miss), level="warn")
 
     def _allow_no_events_if_missing(self) -> None:
-        """新书／新册中心库没有 feedback/events 目录：当「没人裁过」照跑，只记警告，不再要求单上带 GUJI_ALLOW_NO_EVENTS=1
-        （cv char_decide 的 _require_events_dir 会整步失败，WYG 14 单、KX #23267 都中；Book 12-09）。
-        目录在、或单上／环境已显式设了该变量（含 0）的不动。"""
-        if self.dry or "GUJI_ALLOW_NO_EVENTS" in (self.spec.get("env") or {}) or "GUJI_ALLOW_NO_EVENTS" in os.environ:
+        """新书／新册中心库没有 feedback/events 目录：当「没人裁过」照跑，只记警告（cv char_decide 的 _require_events_dir
+        会整步失败，WYG 14 单、KX #23267 都中；Book 12-09）。**由这里按目录有无判，不看单上／环境里的 GUJI_ALLOW_NO_EVENTS**
+        （12-10 改：单上带了它等于关掉「读不到人裁就停」的保险，KX #23479；env() 会把它剔掉）。
+        该册其实有人裁而目录没拉到时，先 guji db pull。"""
+        if self.dry:
             return
+        sp_env = (self.spec.get("env") or {})
+        if "GUJI_ALLOW_NO_EVENTS" in sp_env:
+            self.ev("单上的 GUJI_ALLOW_NO_EVENTS 不再认（执行机按拉库后 events 目录有无自己判）", level="warn")
         _prod, fb = self._cv_roots()
         if (Path(fb) / "events").is_dir():
             return
         self.allow_no_events = True
         self.ev(f"人裁事件目录不存在（{fb}/events）：当空事件照跑（新书／新册无人裁；若本该有人裁，先 guji db pull）", level="warn")
 
+    def _report_human_bind(self) -> None:
+        """跑完读回：人裁事件读到几条、char_decide 里绑上几格、没绑上的按状态数（12-10，KX #23479：479 条全 unanchored、
+        0 格放行，单子却 succeeded、没人看得出）。读到人裁而一格都没绑上 → warn 并记结果 human_bind.warn。只报告，不挡单。"""
+        if self.dry:
+            return
+        from . import human_bind as HB
+        try:
+            prod, fb = self._cv_roots()
+            st = HB.stats(Path(prod) / self.spec["book"], Path(fb) / "events", self.spec["book"])
+        except Exception as e:  # noqa: BLE001 —— 只是读回
+            self.ev(f"人裁绑定读回失败（忽略）：{e}", level="warn")
+            return
+        if st is None:
+            return
+        self.db(S.add_result, self.id, self.aid, "check", "human_bind", data=st)
+        msg, warn = HB.message(st)
+        self.ev(msg, level="warn" if warn else "info")
+
+    def _log_cache_dir(self) -> None:
+        """开跑记一行持久缓存目录现状（有无、几项、多大），读回「GUJI_CACHE_DIR 是否持久」不必上机器 ls（T2，12-09）。"""
+        d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(_DOTCACHE / "guji-jobs-cache")
+        try:
+            p = Path(d)
+            if not p.is_dir():
+                self.ev(f"缓存目录 {d} 不存在（本单是冷启动，首建）")
+                return
+            n = sum(1 for _ in p.iterdir())
+            mb = _du(p) / 1048576
+            self.ev(f"缓存目录 {d} 已有 {n} 项、{mb:.0f} MB（热启动）")
+        except Exception as e:  # noqa: BLE001 —— 只是读回，出错不碍跑
+            self.ev(f"缓存目录 {d} 读不了（忽略）：{e}", level="warn")
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._allow_no_events_if_missing()
+        self._log_cache_dir()
         self._migrate_decide_name()
         frm, to = sp["steps"]["from"], sp["steps"]["to"]
         plan = self._uid_split(frm, to)
@@ -628,6 +669,7 @@ class Job:
                     else:
                         ledger.write_bytes(backup)
         self._check_pipeline_out(out)
+        self._report_human_bind()
 
     def _uid_split(self, frm, to):
         """→ None（照旧一次跑完）或 (收尾前一步, 要不要拆两段, 账文件)。册没启用 u、这段不含收尾、问不到 cv 都是 None。"""

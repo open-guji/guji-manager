@@ -176,3 +176,16 @@ def test_missing_level_refused_unless_exempt():
     assert check_event(src) is None
     mach = json.loads(_ev(1, actor="model", level="machine"))
     assert check_event(mach) is None
+
+
+def test_admit_candidate_verdict_needs_level():
+    """12-09（CV0）：有 admit/reject/unclear 裁决的 admit_candidate 是人裁（replay 读），缺 level 拒推；无裁决的仍是 note。"""
+    from guji_manager.datastore.event_check import check_event
+    d = json.loads(_ev(1, nolevel=True, kind="admit_candidate"))
+    d["payload"]["v"] = "admit"
+    assert check_event(d) and "payload.level" in check_event(d)
+    d["payload"]["level"] = "human"
+    assert check_event(d) is None
+    d2 = json.loads(_ev(2, nolevel=True, kind="admit_candidate"))
+    d2["payload"]["v"] = "note"
+    assert check_event(d2) is None

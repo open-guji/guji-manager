@@ -87,3 +87,18 @@ def test_rebind_skips_when_new_cell_already_in_lib(tmp_path):
     r = RA.apply(g, rows, "Sheldon", tmp_path / "u.jsonl", cache=_Cache(tmp_path), include_rebind=True)
     assert r["rebind_skip_exists"] == 1
     assert g.conn.execute("SELECT 1 FROM admissions WHERE instance_id='v2:03:94:5:2'").fetchone()
+
+
+def test_apply_records_consumed_events(tmp_path):
+    """直接撤库同一步写 glyph_audit evict 事件并记 consumed（12-09）：否则 db sync 自动落库会重放。"""
+    from open_guji_cv.feedback.events import EventLog
+    fb = tmp_path / "feedback"
+    (fb / "events").mkdir(parents=True)
+    elog = EventLog(fb)
+    g = _db(tmp_path)
+    rows = RA.plan(g, "2026-11-26T19:00", "2026-11-26T21:30", bindings_of=lambda b: BIND, has_products=lambda b, p: True)
+    r = RA.apply(g, rows, "Sheldon", tmp_path / "u.jsonl", cache=_Cache(tmp_path), elog=elog)
+    assert r["withdrawn"] == 1 and r["consumed_events"] == 1
+    evs = [e for e in elog.iter_all() if e.kind == "glyph_audit"]
+    assert [e.payload["instance_id"] for e in evs] == ["v2:03:94:5:4"]
+    assert elog.consumed_ids("glyph_audit") == {e.id for e in evs}

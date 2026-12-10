@@ -64,7 +64,8 @@ def group(d: dict, lv: str) -> str:
 
 def classify(d: dict) -> str | None:
     """一条事件 → 要写的 level；不用改返回 None。"""
-    if d.get("kind") in NOTE_KINDS:
+    from .event_check import is_note_kind
+    if is_note_kind(d):
         return None
     lv = event_level(d)
     if lv is None:
@@ -157,12 +158,18 @@ def main(argv=None) -> None:
     ap.add_argument("--apply", action="store_true", help="实写（不加只演练）")
     ap.add_argument("--check-import", action="store_true", help="演练时也逐文件跑 import_scans 演练核行数（慢）")
     ap.add_argument("--batch-files", type=int, default=1, help="一次导入几个文件（缺省 1；撞库多时调大，如 25）")
+    ap.add_argument("--only-path", action="append", default=None,
+                    help="只处理这些文件路径（如 feedback/events/xxx.jsonl，可多次；免扫全库）")
     ap.add_argument("--list", metavar="TSV", help="逐条清单写到这个文件")
     args = ap.parse_args(argv)
     conn = connect()
     src = SqlSource(conn)
     hits = _ws_paths(conn.cursor(), set(args.ws) if args.ws else None)
     conn.commit()
+    if args.only_path:
+        keep = set(args.only_path)
+        hits = {ws: [p for p in ps if p in keep] for ws, ps in hits.items()}
+        hits = {ws: ps for ws, ps in hits.items() if ps}
     rep = {"apply": args.apply, "revert": args.revert, "basis": BASIS, "workspaces": {}}
     lst = open(args.list, "w", encoding="utf-8") if args.list else None
     if lst:

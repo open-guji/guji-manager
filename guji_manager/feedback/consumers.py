@@ -949,6 +949,14 @@ def _lift_exclusions(lifts, path, res: ConsumeResult, dry_run: bool, events) -> 
     load_exclusions.cache_clear()
 
 
+def _is_real_char(shape) -> bool:
+    """裁定的 shape 是单个汉字（含 CJK 扩展／兼容区、PUA 造字）才算有字；□〓▣○ 等占位符、标点不算。"""
+    s = str(shape or "").strip()
+    if len(s) != 1 or ord(s) < 0x2E80:
+        return False
+    return not (0x3000 <= ord(s) <= 0x303F and s != "\u3007")   # 〓 等 CJK 符号区不算字（〇 算）
+
+
 def crop_exclude(events, list_path: str = "", dry_run: bool = False,
                  **kw) -> ConsumeResult:
     """`not_a_char` / `damaged` / `figure` 事件 → 追加进 `config/crop_exclusions.jsonl`。
@@ -973,7 +981,9 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
     for e, _d in events:
         p = e.payload or {}
         if e.kind == "confirm" and p.get("v") == "confirm" and p.get("shape"):
-            lifts.append(e)
+            # 「有字裁定」要真是字：□〓▣○ 等占位／符号不是字（SJ 12-09：04:10:2:19b 的「无法识别」排除被 □ 撤掉），不撤排除
+            if _is_real_char(p.get("shape")):
+                lifts.append(e)
             continue
         if e.kind == "not_a_char" or (e.kind == "confirm" and p.get("v") == "not_a_char"):
             hits.append((e, "not_text", "not_a_char"))

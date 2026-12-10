@@ -143,6 +143,39 @@ def cmd_pull(a) -> None:
     print(f"册{book}: {len(pages)} 页, ok {len(ok)}, bad {len(bad)}")
 
 
+
+def _review_boxes(book: str, cids: list[str]) -> tuple[dict[str, dict], list[str]]:
+    """审阅格 → 锚框（出页那一版产物里这一格的框，同 cv 绑定口径 ``bindings._cells_versions``＋``_cell_index``）。
+
+    人裁 confirm 只带格号与 source_rev 时，执行机全新重切后按框找不到格，整批判 ``unanchored`` 不采信
+    （KX 第 3 册 12-09：479 条全丢）。所以写事件时就把当时的框写进 ``target.anchor``：
+    ``{"bbox", "space", "source": "char_review", "cells_sha"}``；册有字格身份账时 EventLog 另盖 ``u``。
+    → (``{格号: 锚片段}``, 找不到框的格号)。"""
+    from .._cv import ProductStore, _cell_index, _cells_versions
+    from ..uid.source import page_cells_sha
+    store = ProductStore()
+    memo: dict[int, tuple] = {}
+    out, miss = {}, []
+    for cid in cids:
+        _b, page, col, slot = cid.split(":")
+        p = int(page)
+        if p not in memo:
+            try:
+                vs = _cells_versions(book, p, store)
+                cur = vs[-1] if vs and vs[-1][0] == "current" else None
+                memo[p] = (_cell_index(cur[3]) if cur else {}, page_cells_sha(book, p, store) if cur else None)
+            except Exception:                       # 本机没这页产物
+                memo[p] = ({}, None)
+        idx, sha = memo[p]
+        m = re.fullmatch(r"(-?\d+)([ab]?)", slot)
+        hit = idx.get((int(col), int(m.group(1)), m.group(2))) if m else None
+        if not hit:
+            miss.append(cid)
+            continue
+        out[cid] = {"space": "raw_page_px@top-right", "bbox": [round(float(x), 2) for x in hit[0]],
+                    "source": "char_review", **({"cells_sha": sha} if sha else {})}
+    return out, miss
+
 def cmd_ingest(a) -> None:
     res = json.load(open(a.result, encoding="utf-8"))
     if not os.environ.get("GUJI_WORKSPACE"):
@@ -157,15 +190,23 @@ def cmd_ingest(a) -> None:
     log = EventLog()
     base = log.latest_seq(a.batch) + 1
     evs = []
-    for k, (cid, ch) in enumerate(x for x in res["ok"] if x[0] not in bad):
+    rev = log._rev_gate().rev(book)       # 换过图源的册：锚带现行页表 rev（RevGate），否则整批被拒
+    anchor = {"v": 1, **({"source_rev": rev} if rev is not None else {})}
+    todo = [x for x in res["ok"] if x[0] not in bad]
+    boxes, nobox = _review_boxes(book, [c for c, _ in todo])
+    if nobox and not a.allow_no_box:
+        sys.exit(f"{len(nobox)} 格在本机产物里找不到框（{nobox[:5]}）：人裁要带锚框，否则重切后判 unanchored 不采信。"
+                 "先设 GUJI_PRODUCTS_DIR 指向出审阅页那一版产物（guji products pack fetch …）；确要无框写加 --allow-no-box")
+    for k, (cid, ch) in enumerate(todo):
         _b, page, col, slot = cid.split(":")
         m = re.fullmatch(r"(-?\d+)([ab]?)", slot)
         evs.append(make_event(a.batch, base + k, "confirm",
                               EventTarget(step=RULING_STEP, unit="cell", key=cid, book=book,
-                                          page=int(page), col=int(col), slot=int(m.group(1))),
+                                          page=int(page), col=int(col), slot=int(m.group(1)),
+                                          anchor={**anchor, **boxes.get(cid, {})}),
                               {"v": "confirm", "shape": ch, "source": "char_review",
-                               **provenance("human", a.reviewer, "console")}),
-                              reviewer=a.reviewer)
+                               **provenance("human", a.reviewer, "console")},
+                              reviewer=a.reviewer))
     print(f"确认 {len(evs)} 格，剔除 {len(bad & {x[0] for x in res['ok']})} 格，不对 {len(bad)} 格")
     if a.dry_run:
         print("dry-run：不写事件、不落库")
@@ -189,5 +230,6 @@ def main(argv=None) -> None:
     p = sub.add_parser("ingest"); p.add_argument("result"); p.add_argument("--batch", default="char-review-grid")
     p.add_argument("--reviewer", help="审查人账号（写 payload.by；必填）")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--allow-no-box", action="store_true", help="本机产物里找不到格框也照写（不推荐：重切后判 unanchored）")
     a = ap.parse_args(argv)
     {"sheet": cmd_sheet, "pull": cmd_pull, "ingest": cmd_ingest}[a.cmd](a)
