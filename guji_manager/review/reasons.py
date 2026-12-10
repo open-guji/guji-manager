@@ -34,6 +34,8 @@ COL_AGREE_MAX = 0.5
 #: 碎片格（R02 深挖 11-06，sheldon 定直接改归 S04）：格框边长（√宽×高）小于本页同类（正文／夹注分开）格中位数的这个比例，
 #: 或短边／长边小于 FRAG_ASPECT，是切坏的碎片；只对**整理本这位没字**的格生效（有整理本字的格走别的原因）。
 FRAG_REL, FRAG_ASPECT = 0.6, 0.35
+#: 并格判据（T27，QTW 12-10 随机看图：宽高比>1.6 的格抽样约 85% 是夹注双字并一格）：cell_shrink 格框 宽/高 超过它归 seg_defect 细分 merged
+WIDE_ASPECT = 1.6
 #: 「机器改判」复审格：待审单上 recheck=true 且说明以此开头（auto_cycle 出的复审清单）
 MACHINE_CHANGED_NOTE = "机器改判"
 #: 11-05 起（cv #1148）只有「机器推翻最新人裁」才进复审，说明里带这几个字；老单上「机器改判…，无人裁」的复审格不算 X03，归 recheck。
@@ -77,6 +79,8 @@ class Cell:
     col_agree: float | None = None                     # 本列（含已放行格）有参校字的格里机器字＝参校字的比例；不知道是 None（照旧算弱证据）
     bleed: bool = False                                # cell_shrink 给这格打了 boundary_ink 旗（框线／邻字墨溢进格框，A22 11-08 L04 残片判据第 2 条）；没读到就是 False
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
+    wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
+    evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`）里的格：evict_review 码不再算 seg_defect（T27）
     frag: bool = False                                 # 格框明显小于本页同类格（半截字、墨点、框角），见 `FRAG_REL`；没读到 cell_shrink 就是 False
 
     @property
@@ -343,7 +347,8 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.RECHECK: lambda c, x: c.recheck,
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
-        or bool(c.codes & {"seg_defect", JIAZHU_UNEVEN, EVICT_REVIEW}) or (c.frag and not c.ref and not is_symbol_cell(c)),
+        or bool(c.codes & ({"seg_defect", JIAZHU_UNEVEN} | (set() if c.evict_verified else {EVICT_REVIEW}))) or c.wide
+        or (c.frag and not c.ref and not is_symbol_cell(c)),
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
@@ -411,8 +416,10 @@ def seg_kind_of(c: Cell) -> str:
         return k
     if JIAZHU_UNEVEN in c.codes:
         return JIAZHU_UNEVEN
-    if EVICT_REVIEW in c.codes:
+    if EVICT_REVIEW in c.codes and not c.evict_verified:
         return EVICT_REVIEW
+    if c.wide:
+        return "merged"
     if c.bleed:
         return "bleed"
     return "clipped" if c.frag and not c.ref else ""
@@ -660,12 +667,29 @@ def _frag_ids(root: Path, name: str) -> set[str]:
     return out
 
 
+def _wide_ids(root: Path, name: str) -> set[str]:
+    """本页并格嫌疑格 id：cell_shrink 格框 宽/高 > WIDE_ASPECT（T27）。"""
+    shr = _load_layer(root / "cell_shrink" / name, "char_index") or {}
+    return {ch["id"] for key in ("columns", "alt_columns") for col in shr.get(key) or []
+            for ch in col.get("chars") or [] if ch.get("width") and ch.get("height")
+            and float(ch["width"]) / float(ch["height"]) > WIDE_ASPECT}
+
+
+def _verified_cells(root: Path) -> set[str]:
+    """切分线核无误清单 `<产物根>/<册>/seg-verified.txt`：每行一个格号 `页:列:行`（同 book_cells 的键，不带册前缀），`#` 开头为注释。没有文件＝空集。"""
+    p = root / "seg-verified.txt"
+    if not p.is_file():
+        return set()
+    return {ln.split("#")[0].strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.split("#")[0].strip()}
+
+
 def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[str, Cell]:
     """全册没放行的格（排除名单除外；钉子换算待核列 `manual_cells_remapped` 的格放行了也算）→ `Cell`。格号不带册前缀（同 `causes.book_causes`）。
 
     给了 `bigrams` 就顺手把全册整理本字（按页、按列序连起来）的相邻二字计数加进去，给 `ref_suspect` 用。"""
     root = Path(products_dir) / book
     out: dict[str, Cell] = {}
+    verified = _verified_cells(root)
     for f in sorted(decide_pages(root)):
         seed = _load_layer(f, "seed_admit")
         if not seed:
@@ -681,6 +705,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
         by_design = _ref_by_design(root, f.name)
         none_cols = _none_cols(root, f.name)
         frags = _frag_ids(root, f.name)
+        wides = _wide_ids(root, f.name)
         bleeds = _bleed_ids(root, f.name)
         rs = _load_layer(root / "row_segment" / f.name, "cells") or {}
         remap_cols = {int(c["col"]) for c in rs.get("columns") or [] if PIN_REMAPPED_DOUBT in (c.get("flags") or [])}
@@ -705,7 +730,8 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                                                  doubts=list(ch.get("doubts") or []) + ([PIN_REMAPPED_DOUBT] if remap else []), evidence=dict(ch.get("evidence") or {}),
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
                                                  col_agree=agree, page_kind=kind,
-                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds)
+                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
+                                                 evict_verified=cid.split(":", 1)[1] in verified)
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
                     i = at[cid]
                     out[cid.split(":", 1)[1]].ref_left = "".join(c for _, c in seq[max(0, i - 20):i])
