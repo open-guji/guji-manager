@@ -395,6 +395,13 @@ def vision_dissent(ch: str, ruling: dict | None, same=None) -> str:
     c = c or r.get("vis_c") or r.get("vision_c") or ""
     if c and not same(ch, c):
         return f"看图读「{c}」与文意判字「{ch}」相反（两读不一致），留人审"
+    # 反方向（SJ f8ece74）：放行字来自看图路，但文意路另有把握≥mid 的字——看图单独推翻文意，不放
+    k = r.get("ctx_c") or r.get("ai_c") or ""
+    kc = r.get("ctx_conf") or r.get("ai_conf") or ""
+    if k and kc in ("high", "mid") and not same(ch, k):
+        return f"文意路判「{k}」（{kc}）与放行字「{ch}」相反，看图单独推翻文意，留人审（疑抄误或误读）"
+    if r.get("in_name"):
+        return f"「{ch}」在人名／地名／书名里的形近字，看图与文意之争留人审"
     return ""
 
 
