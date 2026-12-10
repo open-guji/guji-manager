@@ -1,0 +1,1 @@
+- PATCH（12-10，GM2）：新增 `guji book-effective <册…> --repo <书id>`：云端免手工克隆，浅克隆书仓＋轻量拉册 yaml／基础配置／配置组，导出中心库真实生效的册配置（含套书缺省层与来源）和可直接给 `ab_isolated.py --override` 的 `<册>.override.json`；解析不出管线层退出码 4。（`db pull --vol` 只拉册 yaml，`book show --effective` 会静默少基础配置／组／套书缺省三层。）

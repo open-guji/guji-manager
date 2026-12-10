@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 
-from . import cli_page_edges, cli_pagekinds_detect, cli_pins_sample, cli_book_check, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
+from . import cli_page_edges, cli_pagekinds_detect, cli_pins_sample, cli_book_check, cli_book_effective, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
 from . import pin_state, cli_launch, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, human_conflicts, land, round_check, ruling_hits, swap
 from . import cli_cellvotes, cli_freeze, cli_opinions, cli_refvotes, cli_source, land_web
 from .jobs import cli as _jobs_cli
@@ -37,6 +37,7 @@ COMMANDS: dict = {
     **cli_new.COMMANDS,        # new（1b 新书仓初始文件）
     **cli_pins_sample.COMMANDS,  # pins-sample／pins-ingest（页钉位抽样与读回，GM1 12-06）
     **cli_book_check.COMMANDS,  # book-check（开书体检单自检，GM1 12-06）
+    **cli_book_effective.COMMANDS,  # book-effective（云端导出册生效配置，GM2 12-09）
     **cli_publish.COMMANDS,     # publish-batch（带节流、可重复调用的发站，GM4 12-06）
     **cli_page_edges.COMMANDS,  # page-edges（页首末列字级比对，GM1 12-06）
     **cli_pagekinds_detect.COMMANDS,  # pagekinds-detect（开书体检自动探测目录页／表页，GM1 12-08）
