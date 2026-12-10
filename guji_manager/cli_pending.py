@@ -11,6 +11,7 @@
     guji pending reconcile vol04 --sheet <新出的 pending.json> [--fps <格号→指纹.json>] --src rev:<rev> -w <工作区>
                                                                   # 机器一轮：按新单逐格比，只动有变化的条目
     guji pending cands vol04 --cards <vol04.cards.cands.json> -w <工作区>   # 把 `guji audit cands` 的候选列表 cands/1 并进开着的条目（只追加新 ver）
+    guji pending readers vol04 -w <工作区> [--dry-run]            # 把意见池里待定的读者改字意见并进条目（同 u 的并候选，没有的开一条，src=human:reader）；land 之后再跑一次
     guji pending notes vol04 -w <工作区> [--dry-run]              # 按（册，u）把中心库 ai_notes 的 AI 摘要重挂到开着的条目（notes 后写、没再 land 的册）
     guji pending remap vol04 [--apply] -w <工作区>                # 重切后老条目→新格：按身份账 u 反查，默认只列；--apply 撤老开新（不动人裁、不绕 u 闸）
     guji pending audit vol04 -w <工作区> [--sheet <候选单.json>] [--norm <码位归一.json>]
@@ -39,7 +40,7 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
     p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
-                                      "notes", "import", "reconcile", "audit"])
+                                      "notes", "readers", "import", "reconcile", "audit"])
     p.add_argument("book", help="册号（如 vol04）")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
     p.add_argument("--text-id", default=None, help="book-text 书 id（缺省取工作区目录名 <id>-<书名> 的 id）")
@@ -255,6 +256,8 @@ def cmd_pending(a) -> int:
         return 0
     if act == "remap":
         return _remap(a, store, ws, chapter, data, by)
+    if act == "readers":
+        return _readers(a, store, ws, chapter, data, text_id, by)
     if act in ("import", "reconcile"):
         fps = json.loads(Path(a.fps).read_text(encoding="utf-8")) if a.fps else None
         if act == "import":
@@ -366,6 +369,27 @@ def cmd_pending(a) -> int:
         return 0
     store.save()
     _publish(a, ws, chapter, data)
+    return 0
+
+
+def _readers(a, store, ws, chapter, data, text_id, by) -> int:
+    """读者改字意见 → 条目（review/reader_items.py）。意见池读数据目录 feedback/lists/opinions/<书>/。"""
+    from .opinions.store import open_store
+    from .opinions.ingest import vol3
+    from .review import reader_items as R
+    pool = open_store(text_id, root=Path(data) / "feedback" / "lists" / "opinions")
+    want = vol3(chapter)
+    ops = [o for o in pool.opinions.values() if o.vol == want]
+    res = R.sync(store, ops, pool.statuses(), by=by, dry_run=a.dry_run)
+    print(f"{text_id}/{chapter}：读者改字意见 {len(ops)} 条 → 开 {len(res['开'])}、并 {len(res['并'])}、不变 {res['不变']}、跳过 {len(res['跳过'])}")
+    for k in ("开", "并", "跳过"):
+        for x in res[k]:
+            print(f"  {k}\t{x}")
+    if a.dry_run:
+        print("（--dry-run，没写）")
+        return 0
+    if store.save():
+        _publish(a, ws, chapter, data)
     return 0
 
 
