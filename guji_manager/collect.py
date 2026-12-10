@@ -443,11 +443,30 @@ def mid_relax_ok(ch, machine, ref, r, pairs, same=None, groups=None) -> bool:
     return release_tier(ch, machine, ref, pairs, same, groups) in ("A", "B") and bool(r.get("mid_relax"))
 
 
+_DIFF_HOLD_MSG = ("机器首选「{machine}」≠整理本「{ref}」且二者不同义、不同属一个形近字组：AI 取「{ch}」只是在两者里盲二选一，"
+                  "金标回测（QTW 12-10）人裁机器 48%／参校 39%／都不是 14%，不放，留人看图")
+
+
+def ref_diff_blind(machine: str, ref: str, same=None, pairs: dict[str, set[str]] | None = None,
+                   groups: dict[str, set[str]] | None = None) -> bool:
+    """机器首选≠整理本字、二者不同义、也不同属一个形近字组／纯文意组 → True（ref_ocr_diff 的盲二选一局面）。
+    与 open_guji_cv ``groups/release_gate.ref_diff_blind`` 同一份逻辑（cv db853be，Sheldon 12-10）；改一边必须同改另一边。
+    机器或整理本任一为空不算（ref_gap／无参校另有口径）。"""
+    same = same or (lambda a, b: a == b)
+    if not machine or not ref or same(machine, ref):
+        return False
+    pairs = context_pairs() if pairs is None else pairs
+    if ref in pairs.get(machine, ()) or machine in pairs.get(ref, ()):
+        return False
+    gm = (near_group_mates() if groups is None else groups).get(machine, set())
+    return ref not in gm
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
                  ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
-                 lib1: tuple[str, float, float] | None = None,
+                 lib1: tuple[str, float, float] | None = None, diff_hold: bool = False,
                  zi: tuple[str, float, float] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
@@ -497,6 +516,8 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             return why
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
+    if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups):
+        return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)      # 机器≠参校不盲二选一（cv db853be）
     if tier in ("A", "B"):
         return None
     if tier in ("C", "G") and not ref and ref_coord and same(ch, ref_coord):
@@ -577,7 +598,7 @@ def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
     return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
-                        ref_coord=ref_coord, coord_agree=coord_agree)
+                        ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True)
 
 
 def _notes_index(store, book: str) -> dict | None:
@@ -688,7 +709,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
     def gated(cid: str, ch: str, v: dict, tag: str, ctx: tuple[str, str] | None = None) -> bool:
         """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
         nonlocal nidx, nidx_read
-        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx)
+        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx, diff_hold=True)
         if why is None:
             return False
         notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")
