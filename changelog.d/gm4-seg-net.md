@@ -1,1 +1,0 @@
-- PATCH（12-10，GM4）：`pending-stats` 报 seg_defect 毛数／净数：扣 evict_review 残留与机器字＝参校字（成因 H）的格再算切分工作量（summary.json 加 seg_defect_gross／_resid／_net，report 零节加一行；cells.tsv 因 rows 加 seg_resid 字段）。依据 guji-agent 8cfc19f。

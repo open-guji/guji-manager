@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.7.131] - 2026-12-10
+- PATCH（12-10，GM2，T34）：collect：终审看图裁定不再因格号带 a／b 拒落夹注半格（Sheldon 12-10 选 C，全放开），门槛仍是 high＋admit_ok＋放行闸（GM2 T34）
+- PATCH（12-10，GM2，CV2 建议）：`guji seg check` 把列端版框 Fend、同字对照带框 FRAME／FRAME_HEAVY 从装饰类拿出，单列处置「带框线·看图」（进 LOOK、不进 STRUCT_ACTS）；全唐文 054 有 278 个列端格带清晰下框线曾被当「公用清格」放过。汉书/脉经实测：原「公用清格」里 9%／8% 的列改归此类。
+- PATCH（12-10，GM4）：`pending-stats` 报 seg_defect 毛数／净数：扣 evict_review 残留与机器字＝参校字（成因 H）的格再算切分工作量（summary.json 加 seg_defect_gross／_resid／_net，report 零节加一行；cells.tsv 因 rows 加 seg_resid 字段）。依据 guji-agent 8cfc19f。
+
 ## [0.7.129] - 2026-12-10
 - PATCH（12-10，GM2，T27）：待审原因判法：①cell_shrink 格框 宽/高>1.6 的格（并格嫌疑，QTW 抽样约 85% 真）归 seg_defect、细分 merged（先于 lib_missing 等）；②`<产物根>/<册>/seg-verified.txt`（切分线核无误清单，每行 页:列:行）里的格，evict_review 码不再算 seg_defect。起因：QTW 12-10 随机看图报告，seg_defect 159 里约 90 是切分线已核无误的残留标签、lib_missing 104 里 43 是并格。
 - PATCH（12-10，GM2，T29）：`guji seg check` 遇到有列没有列图（没先 `guji source pull`）时拒跑（退出 ❌），不再只打 ⚠️ 就带着被整列跳过的看图类检查出结论；确要越过用 `--allow-no-image` 或 GUJI_SEG_ALLOW_NO_IMAGE=1。起因：QTW 12-10 随机看图抽查，068:32:4「并序」窄夹注因此漏查。
