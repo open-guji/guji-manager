@@ -842,3 +842,23 @@ def test_release_gate_k_coord(tmp_path):
     assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="子", coord_agree=(4, 4))   # coord 字≠AI 字
     assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={}, ref_coord="于", coord_agree=(4, 4))  # 前提不变
     assert C.release_gate("于", "子", "末", r, pairs, groups={}, ref_coord="于", coord_agree=(4, 4))  # 包里有 ref 时 coord 不起作用
+
+
+def test_human_u_sweep(tmp_path, monkeypatch):
+    """人裁扫落：带 u 的人裁按 u 落到「现字是占位」的格；现字是实字的只报不落；匿名、作废、模型的不算。"""
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr("guji_manager.feedback.glyph_audit.voided_event_ids", lambda: frozenset({"e_void"}))
+
+    def ev(i, key, shape, u, ts, by="sheldon", actor="user", batch="H-x~u"):
+        return NS(id=i, kind="confirm", actor=actor, batch=batch, ts=ts, seq=0, reviewer=None,
+                  target=NS(unit="cell", key=key, anchor={"u": u}, page=None, col=None, slot=None),
+                  payload={"shape": shape, "level": "human", "by": by, "v": "confirm"})
+    events = [ev("e1", "001:1:1:1", "辦", 11, "2026-11-13T00:00:00Z"), ev("e2", "001:1:1:2", "槩", 12, "2026-11-13T00:00:00Z"),
+              ev("e3", "001:1:1:3", "氐", 13, "2026-11-13T00:00:00Z"), ev("e4", "001:1:1:4", "甲", 14, "2026-11-13T00:00:00Z", by="anon:abcd"),
+              ev("e_void", "001:1:1:5", "乙", 15, "2026-11-13T00:00:00Z"), ev("e6", "002:1:1:1", "丙", 16, "2026-11-13T00:00:00Z")]
+    cell = lambda a, u, c: {"a": a, "u": u, "c": c}  # noqa: E731
+    char = {"pages": [{"columns": [{"cells": [cell("1:1:1", 11, "□"), cell("1:1:2", 12, "槩"), cell("1:1:3", 13, "氏"),
+                                              cell("1:1:4", 14, "□"), cell("1:1:5", 15, "□"), cell("1:1:6", 16, "□")]}]}]}
+    got, notes = C.human_u_sweep("001", char, events)
+    assert got == {"1:1:1": ("辦", "H-x~u")}
+    assert any("氐" in n for n in notes)

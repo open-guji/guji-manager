@@ -1244,6 +1244,63 @@ def batch_u_cells(book: str, batches: list[str], char: dict) -> tuple[dict[str, 
     return out, notes
 
 
+def human_u_sweep(book: str, char: dict, events=None) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """人裁扫落（GM4 12-10）：不管批次名，把库里这册**带 u 的人裁 confirm（带字）**按 u 落进 book-text，
+    只落「book-text 现字是占位（□〓▣）」的格。用在绑定表不采信（页表 rev 对不上、11-13「~u」抄件批等）、``--batch`` 又没点名、
+    定时收单不带的人裁——u 是册内永久格号，按 u 查格不依赖页表。每个 u 取最新一条人裁（replay_key）；作废的（u_void 表）不算；
+    现字已是别的实字的格不动（只列进说明，覆盖已发布文本要用户点头）；查到 0 或多格不落。
+    返回 ({格号: (字, 批次)}, 说明)。``events`` 给了就不读库（测试用）。"""
+    from ._cv import EventLog, feedback_root, replay_key
+    from .feedback.glyph_audit import is_human_shape_event, voided_event_ids
+    if events is None:
+        events = EventLog(feedback_root()).iter_all()
+    voided = voided_event_ids()
+    pre = f"{book}:"
+    latest: dict[int, object] = {}
+    evs = []
+    for e in events:
+        t = getattr(e, "target", None)
+        if getattr(t, "unit", None) != "cell" or not str(getattr(t, "key", "") or "").startswith(pre):
+            continue
+        if e.id in voided or not is_human_shape_event(e) or getattr(e, "actor", None) == "model":
+            continue
+        by = str((e.payload or {}).get("by") or "")
+        if by.startswith("anon:"):
+            continue
+        anc = getattr(t, "anchor", None)
+        u = anc.get("u") if isinstance(anc, dict) else None
+        if u is None:
+            u = (e.payload or {}).get("u")
+        if not isinstance(u, int):
+            continue
+        evs.append((u, e))
+    for u, e in sorted(evs, key=lambda x: replay_key(x[1])):
+        latest[u] = e
+    index: dict[int, list[tuple[str, str]]] = {}
+    for pg in char.get("pages") or []:
+        for col in pg.get("columns") or []:
+            for c in col.get("cells") or []:
+                if c.get("u") is not None:
+                    index.setdefault(int(c["u"]), []).append((c["a"], c.get("c") or ""))
+    out: dict[str, tuple[str, str]] = {}
+    notes: list[str] = []
+    for u, e in latest.items():
+        ch = str(e.payload.get("shape") or "").strip()
+        if not ch or ch in PLACEHOLDERS or len(ch) != 1 and not ch.startswith(("[", "{")):
+            continue
+        hit = index.get(u) or []
+        if len(hit) != 1:
+            continue
+        a_, cur = hit[0]
+        if cur == ch:
+            continue
+        if cur in PLACEHOLDERS:
+            out[a_] = (ch, e.batch)
+        else:
+            notes.append(f"人裁扫落：u={u}（{a_}）人裁「{ch}」（{e.batch}）与 book-text 现字「{cur}」不同，改已有实字不自动落，留着要人看")
+    return out, notes
+
+
 def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], by: str, why: str) -> int:
     """这些格还开着的条目标已裁（只改条目，不再导整张单）。返回标了几条。"""
     from .datastore.workcopy import data_dir
@@ -1491,6 +1548,18 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             for k, (c_, b_) in u_got.items():
                 if k not in want and c_ not in PLACEHOLDERS:
                     want[k] = (c_, b_)
+        try:                                       # 人裁扫落：库里带 u 的人裁，book-text 现字是占位的，不管批次名都落（见 human_u_sweep）
+            sw, sw_notes = human_u_sweep(book, char)
+            n_sw = 0
+            for k, v_ in sw.items():
+                if k not in want and k not in cells:
+                    want[k] = v_
+                    n_sw += 1
+            if n_sw:
+                print(f"  人裁扫落（按 u，现字是占位）{n_sw} 格：{sorted(sw, key=_key)[:8]}")
+            notes += sw_notes
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"人裁扫落没做成（{type(e).__name__}: {str(e)[:120]}），这次不落")
         # 绑定表把别格的人裁绑到本格（脉经 11:12:2：第 的事件按格框绑到产物包的 2 号格，book-text 的 2 号格是 虚，
         # 11-30 每轮把虚写回第）：本轮票就落在这一格、现行人裁字却和票不同，且票的字不是占位，按本轮票（同格后到覆盖），
         # 不信绑定结果，并列进报告（GM4 11-30）
