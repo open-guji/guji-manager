@@ -5,6 +5,10 @@
 ## [未发版]
 
 ## [0.7.121] - 2026-12-10
+
+- PATCH（12-10，EXE2）：`guji_jobs machine ls` 的「在线／最近」取 machine.seen_at 与同名 worker.seen_at 里较新的。云端机（cc-C-N）没有看门进程刷 machine.seen_at，seen_at 一直停在登记时刻；执行方每轮领单本来就报到，不另加写入。
+
+## [0.7.121] - 2026-12-10
 - 修：crop_exclude 撤排除只认真正汉字的有字裁定；□〓▣○ 等占位/符号不再撤「无法识别」排除（SJ 12-09）。
 - PATCH（12-09，GM2）：①`guji glyph-db rebind-audit --apply` 直接撤库的同一步写 glyph_audit evict 事件并记 consumed（不再欠账）；②`db sync` 自动落库（auto_admit）遇到 glyph_audit 事件早于现行库状态、且会撤／改后来入库的人裁例时默认跳过并告警，不记账（`GUJI_AUTO_ADMIT_STALE_GUARD=0` 关）。起因：史記 11-27 撤库 743 条没记账，12-09 被 sync 重放，闸报作废 370 格人裁。
 - PATCH（12-09，GM1）：`pagekinds-detect` 加 `--exclude <页…>`：写入时剔除看联系表判成误报的页（配 `--write-all`）。脈經册 02 实测：职名页 5、35 命中（卷首职名列），48–50 脈訣短行正文误报、p1 书衣误报表页，阈值不动。
