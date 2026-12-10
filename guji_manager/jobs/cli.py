@@ -238,6 +238,10 @@ def _spec_from_args(a) -> dict:
         raw["checks"] = {**raw.get("checks", {}), "human_chars": a.human_chars}
     if a.env:
         raw["env"] = {**raw.get("env", {}), **dict(e.split("=", 1) for e in a.env)}
+    if "GUJI_ALLOW_NO_EVENTS" in (raw.get("env") or {}):
+        # 12-10（KX #23479）：执行机不再认单上的这个变量，按拉库后 events 目录有无自己判；交单时就去掉，免得以为它在管事
+        raw["env"] = {k: v for k, v in raw["env"].items() if k != "GUJI_ALLOW_NO_EVENTS"}
+        print("⚠ GUJI_ALLOW_NO_EVENTS 不再随单带：执行机按拉库后 events 目录有无自己判（新册确实没人裁会自动放行）", file=sys.stderr)
     if a.params:
         raw["params"] = json.loads(a.params)
     if a.compare_to:

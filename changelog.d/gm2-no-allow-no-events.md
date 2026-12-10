@@ -1,0 +1,1 @@
+- PATCH（12-10，GM2，Book 要，KX #23479）：执行方不再认单上／环境里的 `GUJI_ALLOW_NO_EVENTS`（`env()` 剔掉它；`guji job submit --env/--spec` 交单时也去掉并提示），只在拉库后 `feedback/events/` 目录真不存在时自己放行并记警告（新册无人裁照跑，v0.7.115 起的做法不变）。新增跑完读回：`jobs/human_bind.py`，单结果 `human_bind` 记「人裁事件读到几条、按人裁放行几格、绑不上几格（按状态）」，读到人裁却 0 格放行（KX #23479：479 条全 unanchored，事件只带格键没带框／u／指纹，重切后人裁早于切分不采信）时单日志报 warn。只报告不挡单。
