@@ -9,6 +9,7 @@
 .cand.sp{font:600 15px var(--font-ui)}
 .strip{display:flex;gap:3px;margin:6px 0;align-items:center;flex-wrap:nowrap;overflow-x:auto}.strip img{height:56px;width:auto;background:#fff;border:2px solid transparent;border-radius:3px}.strip img.at{border-color:var(--bad)}
 .cellimg{max-height:90px;background:#fff;border-radius:4px;padding:2px}
+.colimg{max-height:300px;width:auto;background:#fff;border-radius:4px;padding:2px;margin-left:4px}
 select{font:inherit;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px}
 </style>
 /*SHELL*/
@@ -47,6 +48,7 @@ makePager({key:"cellpick-"+D.page_type,prefix:"p",all:D.items,per:D.per_page,fil
     }
     const cs=document.createElement("div");cs.className="cands";
     if(it.img){const im=document.createElement("img");im.className="cellimg";im.src=it.img;im.alt="字块";cs.appendChild(im)}
+    if(it.col){const im=document.createElement("img");im.className="colimg";im.src=it.col;im.alt="整列（红框＝目标格）";cs.appendChild(im)} // 整列图并排（红框标目标格）
     if(D.mode==="check"){ // 核对模式：显示机器答案和来源，只点「对」「错（填字）」「看不清」
       const big=document.createElement("span");big.style.cssText="font:600 34px/1 var(--font-glyph);margin-right:6px";big.textContent=it.pre||"？";cs.appendChild(big);
       const srcs=document.createElement("small");srcs.style.cssText="color:var(--muted);max-width:220px";srcs.textContent="机器答案"+((it.cands||{})[it.pre]?"：来源 "+it.cands[it.pre].join("、"):"");cs.appendChild(srcs);
