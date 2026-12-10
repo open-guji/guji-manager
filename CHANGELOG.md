@@ -4,10 +4,14 @@
 
 ## [未发版]
 
+## [0.7.135] - 2026-12-10
+- PATCH（12-10，GM2，QTW 全唐文经验推广）：待审原因标签三处错标修复：①刻例数读不到（没接字形库）时不再一律标 lib_missing，落 lib_unrecognized(lib_diff)，真 0 例才 lib_missing（全唐文 99/100 格误标）；②新增 R04 ref_none_solo「无参校本·单证据」（route llm，ui pick，原落 lib_unrecognized 细分 no_ref，旧人裁绑丢仍归 X01）；③与 cv v0.10.58 的 char_decide_reasons 副本对齐（并格 T27、符号格、none_cols）。已出过标签的册要从 char_decide 起重算才变，只改标签不改放行。
+- PATCH（12-10，GM3／GM4）：放行闸：二选一盲读 pick2 不放、Kanripo :zi 描述证据 zi（限参校本为 Kanripo 的书）、文意中档放宽 mid_relax（仅己已巳/千干于/予子于，缺省关）；ctx-ruling 写入器 --coord 接入 K 档 coord_agree；AI 放行规则文档第19、21节（参校本质量档、alt 列不放）。
+
 ## [0.7.134] - 2026-12-10
 - PATCH（12-10，GM2）：补发 v0.7.133 的坑：v0.7.133 发版时误把 pyproject.toml 与 guji_manager/__init__.py 清空，`guji` 命令装不上、管理命令全不可用；**v0.7.133 作废，不要装**，内容同 v0.7.133（其余 align_ref 读者读备选对位字）。
 
-## [0.7.133] - 2026-12-10
+## [0.7.133] - 2026-12-10（已作废：发版误清空 pyproject.toml／__init__.py，装不上；内容并入 0.7.134，请装 v0.7.134）
 - PATCH（12-10，GM2，MJ 报续）：其余读 align_ref 主切 `chars`／`coord` 取参校字的读者改过 `alt_cut.align_ref_alt`／`store_align_ref`（备选列读 alt_draft）：collect（人裁落字参照、AI 窗口参照）、ruling_hits、ruling_anchor、round_check、closeout/lib_disagree、text_crops、review_pages（crop／ctx2／char_review）、final_review/pack、formats/guji_page_cv、ops/glyph_audit_ai、review/seg_defect、ops/release_gates.fallback_columns。`align_for_seed` 搬进 alt_cut（reasons 里原名保留，免 import 环）。没动：gold/v2_align（对位新鲜度判定，按主切对账）、uid/_alt_states（只读 alt_cand 列号）。
 - PATCH（12-10，GM4）：收单加「人裁扫落」`collect.human_u_sweep`：库里带 u 的人裁 confirm（带字），不管批次名，按 u 落进 book-text 现字是占位（□〓▣）的格——绑定表不采信（页表 rev 对不上、11-13「~u」抄件批）、非 H- 前缀的批，以前都落不上。作废的、匿名的、模型的不算；现字是实字的只在说明里列出，不自动改。
 

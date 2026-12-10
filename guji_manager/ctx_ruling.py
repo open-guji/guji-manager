@@ -106,7 +106,8 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
             notes.append(f"{r['id']} 只有一路判断（没给看图字）：放行要两次独立判断一致且都高把握")
         if r["conf"] == "high" and not other:
             from .collect import admit_gate
-            why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second})
+            why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second},
+                                  ref_coord=r.get("ref_coord") or "", coord_agree=r.get("coord_agree"))     # K 档：coord 数据由 --coord 给
             if why_gate is None and require_second and not second and not human_by:
                 why_gate = "缺第二路（没有独立看图路），留人审"
         payload = {"source": RULING_SOURCE, "group": GROUP, "char": None if other else r["char"], "other": other,
@@ -242,6 +243,15 @@ def cmd(a) -> int:
     if not rows:
         print("没有要写的行", file=sys.stderr)
         return 1
+    if getattr(a, "coord", None):       # K 档：格号<TAB>coord整理本字<TAB>邻格佐证k<TAB>邻格数n（n 须 4、k≥3，见规则文档第 17 节）
+        cm = {}
+        for ln in Path(a.coord).read_text(encoding="utf-8").splitlines():
+            f = ln.split("\t")
+            if len(f) >= 4 and f[0].count(":") == 3 and f[2].isdigit() and f[3].isdigit():
+                cm[f[0]] = (f[1], (int(f[2]), int(f[3])))
+        for r in rows:
+            if r["id"] in cm:
+                r["ref_coord"], r["coord_agree"] = cm[r["id"]]
     books = sorted({r["id"].split(":")[0] for r in rows})
     if a.fetch:
         from .ruling_hits import fetch_books
@@ -291,6 +301,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                    help="tsv：格号<TAB>字[<TAB>把握[<TAB>依据[<TAB>看图字[<TAB>看图把握]]]]，把握缺省 high；看图字＝独立看图路（盲看）读出的字")
     p.add_argument("--require-second", action="store_true",
                    help="没有第二路（看图字）的行一律 admit_ok=false（gate 记「缺第二路」）；ref_ocr_diff、推翻机器首选的批次建议都加")
+    p.add_argument("--coord", default=None, metavar="TSV",
+                   help="K 档（规则文档第 17 节）：格号<TAB>coord整理本字<TAB>邻格佐证k<TAB>邻格数n；k、n 用 collect.coord_agree_of 由前后各 2 格算；n=4 且 k≥3 才放")
     p.add_argument("--products", default=None, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）；--nochar 不用")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")

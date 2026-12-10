@@ -37,3 +37,13 @@ def test_resolve_pending_falls_back_to_sheet_without_items(tmp_path, monkeypatch
     monkeypatch.setattr(RG, "chapter_of", lambda b, c=None: c or "004")
     path, _ = RG.resolve_pending(None, "vol04", "004", root=lists)
     assert path == stale
+
+
+def test_pick2_never_released_and_zi_evidence():
+    from guji_manager.collect import release_gate
+    r = {"conf": "high", "pick2": True}
+    assert release_gate("市", "市", "巿", r, {}, carve={}, groups={}) is not None
+    r2 = {"conf": "high"}
+    assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.6, 0.3)) is None
+    assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.4, 0.3)) is not None
+    assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.6, 0.1)) is not None

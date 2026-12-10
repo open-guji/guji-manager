@@ -55,6 +55,7 @@ class PendingReason(str, Enum):
     GLYPH_PENDING = "glyph_pending"
     REF_LACUNA = "ref_lacuna"
     REF_GAP = "ref_gap"
+    REF_NONE_SOLO = "ref_none_solo"      # R04 2026-12-10：本页／列没配参校本、机器字单证据（原落 lib_unrecognized 细分 no_ref）
     REF_OCR_DIFF = "ref_ocr_diff"        # P01 Step6 对位时识别字（字形库首位）就≠参校字（replace 段）；旧名 ref_replaced
     REF_FINAL_DIFF = "ref_final_diff"    # P02 文本对位没给标签、整理本字只来自坐标对位，机器字≠参校字；旧名 ref_mismatch
     RULING_CONFLICT = "ruling_conflict"

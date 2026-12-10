@@ -423,11 +423,32 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
     return "C"
 
 
+#: 文意中档放宽（QTW 12-10 金标回测 己已巳/千干于/予子于 两路同字、都不低：42/42、9/9 全对）；其余组样本不足不放
+MID_RELAX_CHARS = frozenset("己已巳千干于予子")
+
+
+def mid_relax_ok(ch, machine, ref, r, pairs, same=None, groups=None) -> bool:
+    """文意中档放行：只限 己已巳／千干于／予子于；两路同字且 conf_ab 都在 high/mid；非专名、非两读皆通；
+    官方提示词重判 ``n_same``≥4 次同字；与按刻形记字对无关（调用方另查）。缺任一条件＝False（缺省不放宽）。"""
+    same = same or (lambda a, b: a == b)
+    if ch not in MID_RELAX_CHARS or r.get("in_name") or r.get("both_read_ok"):
+        return False
+    ab, cab = r.get("ab"), r.get("conf_ab")
+    if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
+        return False
+    if not (isinstance(cab, list) and len(cab) >= 2 and all(x in ("high", "mid") for x in cab)):
+        return False
+    if int(r.get("n_same") or 0) < 4:
+        return False
+    return release_tier(ch, machine, ref, pairs, same, groups) in ("A", "B") and bool(r.get("mid_relax"))
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
                  ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
-                 lib1: tuple[str, float, float] | None = None) -> str | None:
+                 lib1: tuple[str, float, float] | None = None,
+                 zi: tuple[str, float, float] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
@@ -445,6 +466,10 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
+    if r.get("pick2") or r.get("src") == "pick2":
+        # 二选一盲读（QTW 12-10 金标回测 569 格错 2 格 异体；史記 4 格与文意相反）：答案按构造必在 机器首选／整理本 之中，必落 B 档，
+        # 但它不是独立于二者的证据——不得走放行，一律留网站二选一卡人审
+        return "二选一盲读的答案按构造在机器首选／整理本之中，不算第二个独立证据，留人审（二选一卡）"
     if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
         return majority_gate(ch, r, ctx)
     if ctx is None and isinstance(r.get("ctx"), dict):
@@ -456,13 +481,14 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.99 and lib1[2] >= 0.05 \
             and not (carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}):
         return None      # L 档（Sheldon 12-10）：整理本缺位、机器首选空、库首位 cov≥0.99 且领先≥0.05，字形库一路就够，不要求 AI 高把握（人名、目录页判不了文意）
-    if r.get("conf") != "high":
+    relax = mid_relax_ok(ch, machine, ref, r, pairs, same, groups)      # 中档放宽只放宽「都 high」，其余闸照过
+    if r.get("conf") != "high" and not relax:
         return f"把握 {r.get('conf')}"
     ab, cab = r.get("ab"), r.get("conf_ab")
     if ab is not None or cab is not None:
         if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
             return f"两路判字不一致（{ab}）"
-        if not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
+        if not relax and not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
             return f"两路不都是高把握（{cab}）"
     tier = release_tier(ch, machine, ref, pairs, same, groups)
     if tier != "A":
@@ -479,6 +505,12 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             return f"「{ch}」与机器首选「{machine}」／coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
         if not coord_agree or coord_agree[1] < 4 or coord_agree[0] < 3:
             return f"coord 整理本字「{ref_coord}」没有邻格佐证（{coord_agree}，须 ≥3/4），ref_gap 留人审"
+        return None
+    if tier in ("C", "G") and zi and same(ch, zi[0]) and zi[1] >= 0.5 and zi[2] >= 0.2:
+        # Kanripo ``:zi[IDS]`` 录入者刻形描述（QTW 12-10，Sheldon 同意算独立证据）：首选 IDS 相似≥0.5 且领先第 2–6 名≥0.2。
+        # 金标仅覆盖 8 个字，上线后要人点几个字扩金标；仅限参校本为 Kanripo 的书（调用方保证）；刻形字对照旧不放
+        if carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
+            return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
         return None
     if tier in ("C", "G") and not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
         if carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}:
@@ -531,12 +563,21 @@ def majority_gate(ch: str, r: dict, ctx: tuple[str, str] | None = None) -> str |
     return None
 
 
-def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None) -> str | None:
+def coord_agree_of(neigh: list[tuple[str, str]], same=None) -> tuple[int, int]:
+    """K 档邻格佐证（规则文档第 17 节）：``neigh`` 是本格前后各 2 格的 (coord 整理本字, 已定字)，→ (相同个数 k, 邻格数 n)。缺字的邻格不计入 n。"""
+    same = same or (lambda a, b: a == b)
+    ok = [(c, d) for c, d in neigh if c and d]
+    return sum(1 for c, d in ok if same(c, d)), len(ok)
+
+
+def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None,
+               ref_coord: str = "", coord_agree: tuple[int, int] | None = None) -> str | None:
     """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
-    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None)
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
+                        ref_coord=ref_coord, coord_agree=coord_agree)
 
 
 def _notes_index(store, book: str) -> dict | None:
