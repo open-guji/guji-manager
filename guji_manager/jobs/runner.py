@@ -377,7 +377,9 @@ class Job:
             if m:
                 hint = (f"；中心库这部书没有册 {m.group(1)}：多半是册名写错或已改名（看 books/*.yaml 的 aliases），"
                         f"改 --book 重交（新版 guji job submit 交单时会核册名）")
-            raise StageError("failed", f"准备「{part}」段失败：{e}{hint}", e.code, env=env) from None
+            # 只有「== 段名」一行时看不出原因（12-08/12-10 cv 段退出码 128）：把日志里最后 8 行非空输出（含 git 的 stderr）一并记进错误
+            tail = " ⏎ ".join(redact(ln.strip())[:200] for ln in [x for x in log.splitlines() if x.strip()][-8:])
+            raise StageError("failed", f"准备「{part}」段失败：{e}{hint}；日志末尾：{tail}", e.code, env=env) from None
         m = re.search(r"^WS=(\S+)", out, re.M)
         self.ws = m.group(1) if m else self.ws
         m = re.search(r"^OVERRIDE=(.*)$", out, re.M)
