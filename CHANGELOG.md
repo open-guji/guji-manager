@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.132] - 2026-12-10
+- PATCH（12-10，CV0，MJ 报）：`review/reasons.align_for_seed` 对备选切法列除 `alt_draft.coord` 外把 `alt_draft.chars`（不分行参照的 8-gram 对位字）也换进来，同 cv `merge_alt`；此前脉经这类书备选列在待审原因／cause 里整理本字全空。
+- PATCH（12-10，GM2，MJ 报）：`review/cards._align_ref_maps` 对改用备选切法的列（char_decide `alt_cols`）改读 align_ref `alt_draft` 的参校字。此前读主切 `chars` 同号格，备选比主切多/少一格时，待审条目的「参校字」「候选首位」是下一格的字（脉经 3–6 册 alt 列 111 条待审里 37 条：4:21:11:15 图苓、条目桂等）。图（bbox）本来就对。
+
 ## [0.7.131] - 2026-12-10
 - PATCH（12-10，GM2，T34）：collect：终审看图裁定不再因格号带 a／b 拒落夹注半格（Sheldon 12-10 选 C，全放开），门槛仍是 high＋admit_ok＋放行闸（GM2 T34）
 - PATCH（12-10，GM2，CV2 建议）：`guji seg check` 把列端版框 Fend、同字对照带框 FRAME／FRAME_HEAVY 从装饰类拿出，单列处置「带框线·看图」（进 LOOK、不进 STRUCT_ACTS）；全唐文 054 有 278 个列端格带清晰下框线曾被当「公用清格」放过。汉书/脉经实测：原「公用清格」里 9%／8% 的列改归此类。
