@@ -1,0 +1,1 @@
+- PATCH（12-10，GM4）：`collect --books auto` 全量档（游标没有／`GUJI_COLLECT_SWEEP=1`）并上「清扫册」：开着的待审条目在库里已有人裁（带字）或 AI 文意裁定的册（`collect.sweep_books`，按册号归一的（册,u）对）。这些格不靠新票，以前册没被挑中就一直落不进 book-text。定时增量档不变。
