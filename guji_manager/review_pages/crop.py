@@ -222,7 +222,8 @@ def column_images(ids, shrink_dir: str, pages_dir: str, out_dir, page_name: str 
         if pack_dir:
             ar = Path(_fmt(pack_dir, v, p)) / "align_ref" / f"p{p:04d}.json"
             if ar.exists():
-                refc = ref_chars(json.loads(ar.read_text(encoding="utf-8")).get("align_ref", {}))
+                from ..alt_cut import align_ref_alt
+                refc = ref_chars(align_ref_alt(Path(_fmt(pack_dir, v, p)), ar.name))
 
         def col_img(cn, mark=None, yr=None):
             bx = cols.get(cn)

@@ -30,7 +30,8 @@ def _load_steps(pkg, vol):
     seed = {_pageno(f): layer_strict(json.load(open(f, encoding="utf-8"))) for f in map(str, decide_pages(f"{pkg}/{vol}"))}
     align, anchored = {}, {}
     for f in glob.glob(f"{pkg}/{vol}/align_ref/p*.json"):
-        ar = json.load(open(f, encoding="utf-8"))["align_ref"]
+        from ..alt_cut import align_ref_alt
+        ar = align_ref_alt(f"{pkg}/{vol}", os.path.basename(f))
         anchored[_pageno(f)] = {c["id"]: c.get("align_char") for c in ar.get("chars", [])} if ar.get("anchored") else {}
         for c in ar.get("chars", []):
             align[c["id"]] = c

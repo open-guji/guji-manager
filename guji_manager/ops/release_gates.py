@@ -283,10 +283,10 @@ def check_lacuna(book: str, export_dir: Path, chapter: str | None, pending: Path
 
 def fallback_columns(book: str, pages, store) -> list[dict]:
     """align_ref 产物里 `coord_fallback` 的列 → `[{"page", "col", "why"}]`。没产物的页跳过。"""
-    from .._cv import page_key
+    from ..alt_cut import store_align_ref
     out = []
     for pg in pages:
-        ar = store.read(book, "align_ref", page_key(pg), "align_ref")
+        ar = store_align_ref(store, book, pg)       # 备选列读 alt_draft 那份的退回原因（12-10）
         if ar is None:
             continue
         for col, why in sorted(ar.coord_fallback.items(), key=lambda kv: int(kv[0])):

@@ -55,3 +55,20 @@ def test_align_for_seed_alt_more():
     got = align_for_seed({"alt_cols": {"6": "a1", "5": "a2"}}, align)
     assert [c["id"] for c in got["chars"]] == ["v:1:4:1"]
     assert {c["id"]: c["ref_char"] for c in got["coord"]} == {"v:1:4:1": "丁", "v:1:6:1": "乙", "v:1:5:1": "丙"}
+
+
+def test_align_ref_alt_dict_readers(tmp_path):
+    """alt_cut.align_ref_alt：备选列的参校字读 alt_draft.chars（collect／ruling_hits／crop 等 dict 读者共用，12-10）。"""
+    import json
+    from guji_manager.alt_cut import align_ref_alt
+    ar = {"anchored": True, "chars": [{"id": "v:1:1:1", "col": 1, "align_char": "茯"}, {"id": "v:1:1:2", "col": 1, "align_char": "苓"},
+                                      {"id": "v:1:2:1", "col": 2, "align_char": "乙"}],
+          "alt_draft": {"chars": [{"id": "v:1:1:1", "col": 1, "align_char": "豚"}, {"id": "v:1:1:2", "col": 1, "align_char": "茯"}]}}
+    (tmp_path / "align_ref").mkdir()
+    (tmp_path / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": ar}), encoding="utf-8")
+    assert {c["id"]: c["align_char"] for c in align_ref_alt(tmp_path, "p0001.json")["chars"]}["v:1:1:2"] == "苓"   # 没换备选
+    d = tmp_path / "char_decide"
+    d.mkdir()
+    (d / "p0001.json").write_text(json.dumps({"char_decide": {"alt_cols": [1]}}), encoding="utf-8")
+    got = {c["id"]: c["align_char"] for c in align_ref_alt(tmp_path, "p0001.json")["chars"]}
+    assert got == {"v:1:2:1": "乙", "v:1:1:1": "豚", "v:1:1:2": "茯"}

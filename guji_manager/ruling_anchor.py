@@ -62,7 +62,8 @@ def backfill(products: Path, book: str, store, batch: str, *, write: bool = Fals
             continue
         amap: dict[str, str] = {}
         try:
-            ar = json.loads((Path(products) / book / "align_ref" / f.name).read_text(encoding="utf-8")).get("align_ref", {})
+            from .alt_cut import align_ref_alt
+            ar = align_ref_alt(Path(products) / book, f.name)
             if ar.get("anchored", True) is not False:
                 amap = {c["id"]: c.get("align_char") or "" for c in ar.get("chars") or [] if c.get("id")}
         except (OSError, ValueError):
