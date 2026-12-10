@@ -142,4 +142,4 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 - 例外条件：撤库格的机器字＝整理本（参校）字（成因 H）。这类格不再因 evict_review 退回待审，按放行字落文本；
 - 其余撤库格（机器字≠参校字、无参校字、参校不一致）仍照 11-09 重新人审；
 - 依据：QTW 全唐文 12-10 看图，evict_review 32 格机器字＝参校字、90/90 字对框对，多数撤库只是「库里那条例子标错」，格本身没错（guji-agent 8cfc19f）。变体对（宮／宫）不算「＝」。
-**实现状态**：cv dev 118db53 的 `seed_admit.hold_keep_ref_agree`（缺省 0 关；设 0.95＝已放行、放行字＝整理本字、glyph_match cov≥0.95 时 bleed 闸与 evict_review 闸都不降）；书层配置开了才生效。manager 侧 12-10 起待审原因统计已把此类格从 seg_defect 工作量里扣掉（pending-stats 净数）。
+**实现状态（12-10 Book 补充）**：走**书层开关、cv 缺省不改（缺省关）**。cv dev e7e64bdb 把两道闸拆开：撤库闸 `seed_admit.evict_keep_ref_agree`（撤库格机器字＝参校字时 evict_review 不退回待审）、外来墨闸 `seed_admit.hold_keep_ref_agree`（缺省 0 关；设 0.95＝已放行、放行字＝整理本字、glyph_match cov≥0.95 时 bleed 闸不降）；两个都要在书层 `params` 里开才生效。**QTW 先开，史記不开**；别的书要开先问 Book。manager 侧 12-10 起待审原因统计已把此类格从 seg_defect 工作量里扣掉（pending-stats 净数）。
