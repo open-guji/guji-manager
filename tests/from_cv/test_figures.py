@@ -28,6 +28,8 @@ from open_guji_cv.products.store import ProductStore
 from open_guji_cv.report.slots import _to_slot
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 FIG_ID = f"{BOOK}:{PAGE}:2:5"
 
 

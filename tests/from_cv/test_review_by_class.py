@@ -17,6 +17,8 @@ import pytest
 import open_guji_cv.steps  # noqa: F401  注册产物种类
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 def _rec(cid, slot, doubts, *, admit=False, char="之", evidence=None, sub=None):
     from open_guji_cv.products.kinds.recog import AdmitRec
     return AdmitRec(id=cid, slot=slot, sub=sub, admit=admit, char=char, doubts=doubts,
@@ -142,7 +144,7 @@ def test_ref_reads_align_ref_product_and_folds_radicals(env):
 def test_jys_rows_read_downstream_unchanged(tmp_path):
     """己已巳卡发的行（上面 node 用例钉住的形状）经 `/api/events` 同一套信封写进日志后，
     `human_chars` 读出的就是选的那个字——与普通卡点同一个字的结果完全一样；`seg_defect` 带字同理。"""
-    from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
+    from open_guji_cv.feedback.events import EventLog, EventTarget, make_event; from helpers import make_event_h as make_event
     from open_guji_cv.feedback.lookup import human_chars
     rows = [
         {"id": "vol01:4:1:3", "v": "confirm", "shape": "已", "no_glyph_lib": False, "client_ts": 1, "dwell_ms": 2},
