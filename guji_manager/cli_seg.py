@@ -50,6 +50,7 @@ def add_parser(sub) -> None:
     ck.add_argument("--no-cell", action="store_true", help="不跑格级 flags（要读字块，慢）")
     ck.add_argument("--no-defect", action="store_true", help="不跑同字对照切坏检测（并格／切笔／带框，要读全册字块）")
     ck.add_argument("--no-causes", action="store_true", help="不读待审原因码（产物没有 seed_admit 时自动跳过）")
+    ck.add_argument("--allow-no-image", action="store_true", help="没拉原图（列无图）也照跑：看图类检查整列跳过、结论不完整（缺省拒跑，T29）")
     ck.add_argument("--montage", type=int, default=60, help="缩略图最多几列")
     ck.add_argument("--recall", default="", help="召回尺子 TSV（guji seg ruler 出的），量各检查的查全")
     ck.add_argument("--out", default="", help="报告目录（缺省 ./seg-check）")
@@ -424,7 +425,7 @@ def _cmd_check(args) -> None:
     text, code = sc.run(args.books, Path(args.out or "seg-check"), pages=sc.parse_pages(args.pages) or None,
                         skip=skip, head_pages=head, cell_checks=not args.no_cell, causes=not args.no_causes,
                         montage_limit=args.montage, ruler_tsv=Path(args.recall) if args.recall else None,
-                        defect=not args.no_defect, ws=ws)
+                        defect=not args.no_defect, ws=ws, allow_no_image=args.allow_no_image)
     if args.job:
         print(sc.job_text(text))
         raise SystemExit(0)

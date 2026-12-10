@@ -1,0 +1,1 @@
+- PATCH（12-10，GM2，T29）：`guji seg check` 遇到有列没有列图（没先 `guji source pull`）时拒跑（退出 ❌），不再只打 ⚠️ 就带着被整列跳过的看图类检查出结论；确要越过用 `--allow-no-image` 或 GUJI_SEG_ALLOW_NO_IMAGE=1。起因：QTW 12-10 随机看图抽查，068:32:4「并序」窄夹注因此漏查。
