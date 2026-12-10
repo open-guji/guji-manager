@@ -9,7 +9,7 @@ from guji_manager import cli, commands, steps
 
 #: 12-07 改造前从 dev 记下的 83 条（含步前缀 start／text／feedback／output 与 PASSTHROUGH）
 SNAPSHOT = {
-    "archive", "audit", "bench", "book-check", "cache", "cellvotes", "central-gc", "char-diff", "check", "close-check",
+    "archive", "audit", "bench", "book-check", "book-effective", "cache", "cellvotes", "central-gc", "char-diff", "check", "close-check",
     "closeout", "code", "collate", "collation-report", "collect", "config-group", "corpus", "crops", "ctx-ruling",
     "datastore", "db", "eval", "events", "exit-check", "exp", "export", "family", "feedback", "final-review", "font",
     "freeze", "glyph-db", "glyphlib", "gold", "groups", "human-conflicts", "iterate", "job", "land", "land-web", "launch",
