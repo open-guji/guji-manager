@@ -382,6 +382,29 @@ def second_evidence(ruling: dict | None) -> str:
     return ""
 
 
+def vision_dissent(ch: str, ruling: dict | None, same=None) -> str:
+    """图像读法与文意判字相反（SJ 12-10，T30 放行时发现，B 档闸挡不住）：返回不放的原因（空串＝无分歧）。
+    B 档只比「文意字＝机器首选／整理本字」，机器首选与文意都可能顺着文意走，图上刻的却是形近的另一个字。
+    裁定里带看图路的读法（``vis``＝{``c``字, ``conf``把握}，或 ``vis_c``／``vision_c`` 字）且与 AI 字不同（``same`` 不算同字）时，
+    不论档位（纯文意组 A 除外，图上本就分不开）一律不放，留网站人审并写 ai_notes「图读 X、文意 Y」。
+    看图路没跑（无此字段）不在这里管，由调用方按流程补跑。"""
+    same = same or (lambda a, b: a == b)
+    r = ruling or {}
+    v = r.get("vis")
+    c = (v.get("c") or v.get("char") or "") if isinstance(v, dict) else (v if isinstance(v, str) else "")
+    c = c or r.get("vis_c") or r.get("vision_c") or ""
+    if c and not same(ch, c):
+        return f"看图读「{c}」与文意判字「{ch}」相反（两读不一致），留人审"
+    # 反方向（SJ f8ece74）：放行字来自看图路，但文意路另有把握≥mid 的字——看图单独推翻文意，不放
+    k = r.get("ctx_c") or r.get("ai_c") or ""
+    kc = r.get("ctx_conf") or r.get("ai_conf") or ""
+    if k and kc in ("high", "mid") and not same(ch, k):
+        return f"文意路判「{k}」（{kc}）与放行字「{ch}」相反，看图单独推翻文意，留人审（疑抄误或误读）"
+    if r.get("in_name"):
+        return f"「{ch}」在人名／地名／书名里的形近字，看图与文意之争留人审"
+    return ""
+
+
 def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], same=None,
                  groups: dict[str, set[str]] | None = None) -> str:
     """放行档位（GM3 12-03 按用户「要有第二个独立证据」重定）：
@@ -442,6 +465,10 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         if not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
             return f"两路不都是高把握（{cab}）"
     tier = release_tier(ch, machine, ref, pairs, same, groups)
+    if tier != "A":
+        why = vision_dissent(ch, r, same)
+        if why:
+            return why
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
     if tier in ("A", "B"):

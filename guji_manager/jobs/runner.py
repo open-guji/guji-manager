@@ -215,11 +215,21 @@ class Job:
                         os.killpg(self.proc.pid, signal.SIGTERM)
             except Exception as e:      # noqa: BLE001 —— 断网时下一拍再续；租约 10 分钟，断几拍不丢单
                 self._w(f"[心跳失败] {e}")
-        db.close()
+        try:
+            db.close()
+        except Exception:               # noqa: BLE001
+            pass
 
     def _w(self, line: str) -> None:
-        self.log.write(redact(line).rstrip("\n") + "\n")
-        self.log.flush()
+        # 日志在 run() 收尾时关掉；心跳线程若还在最后一拍里写日志会撞 ValueError（I/O operation on closed file，cc-B-31 12-10），
+        # 并且它是在 except 里写的、会连带让线程崩。关了就不写。
+        try:
+            if self.log.closed:
+                return
+            self.log.write(redact(line).rstrip("\n") + "\n")
+            self.log.flush()
+        except ValueError:
+            return
 
     def ev(self, msg: str, *, level: str = "info", secs: float | None = None, data: dict | None = None) -> None:
         self._w(f"[{self.stage}] {msg}")
@@ -1016,6 +1026,7 @@ class Job:
             if self.proc and self.proc.poll() is None:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             self.unpin_book_code()
+            hb.join(timeout=20)         # 先等心跳线程收工再关日志（它最后一拍可能还在写 run.log）
         self.log.close()
         tail = redact((self.dir / "run.log").read_text(encoding="utf-8", errors="replace")[-8000:])
         self.env_failed = bool(err and err.startswith("环境："))
