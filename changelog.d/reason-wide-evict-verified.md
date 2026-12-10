@@ -1,1 +1,0 @@
-- PATCH（12-10，GM2，T27）：待审原因判法：①cell_shrink 格框 宽/高>1.6 的格（并格嫌疑，QTW 抽样约 85% 真）归 seg_defect、细分 merged（先于 lib_missing 等）；②`<产物根>/<册>/seg-verified.txt`（切分线核无误清单，每行 页:列:行）里的格，evict_review 码不再算 seg_defect。起因：QTW 12-10 随机看图报告，seg_defect 159 里约 90 是切分线已核无误的残留标签、lib_missing 104 里 43 是并格。
