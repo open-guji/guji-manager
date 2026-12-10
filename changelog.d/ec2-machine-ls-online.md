@@ -1,0 +1,1 @@
+- PATCH（12-10，EXE2）：`guji_jobs machine ls` 的「在线／最近」取 machine.seen_at 与同名 worker.seen_at 里较新的。云端机（cc-C-N）没有看门进程刷 machine.seen_at，seen_at 一直停在登记时刻；执行方每轮领单本来就报到，不另加写入。

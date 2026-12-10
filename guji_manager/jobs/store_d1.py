@@ -622,10 +622,20 @@ def machine_report(conn, m: dict) -> None:
 
 
 def machine_ls(conn, minutes: int = 5) -> list[dict]:
+    """机器列表。在线与「最近」取 machine.seen_at（登记、心跳）和同名 worker.seen_at（执行方每轮领单都报到）里较新的：
+    云端机没有看门进程刷 machine.seen_at，不用另加写入（D1 按请求计费）。"""
     _need_machine_table(conn)
-    return conn.q(
-        "SELECT m.*, (m.enabled = 1 AND m.seen_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' minutes'))"
-        " AS online FROM machine m ORDER BY online DESC, m.id", [minutes])
+    rows = conn.q(
+        "SELECT m.*, w.seen_at AS worker_seen_at, w.state AS worker_state FROM machine m"
+        " LEFT JOIN worker w ON w.name = m.id ORDER BY m.id")
+    from datetime import datetime, timedelta, timezone
+    cut = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%fZ")
+    for r in rows:
+        seen = max([x for x in (r.get("seen_at"), r.get("worker_seen_at")) if x] or [None], key=lambda x: str(x), default=None)
+        r["seen_at"] = seen
+        r["online"] = bool(r["enabled"] and seen and str(seen) > cut and r.get("worker_state") != "stopped")
+    rows.sort(key=lambda r: (not r["online"], r["id"]))
+    return rows
 
 
 def machine_show(conn, mid: str) -> dict | None:
