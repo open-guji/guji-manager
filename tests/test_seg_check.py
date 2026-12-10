@@ -96,7 +96,7 @@ def test_defect_and_uniform_rows():
             "page_pitch": [("b", 4, 1, 0.85, " 本页格高 100px")],
             "half_width": [("b", 4, 2, 1, "6ab 差0.6 本册半格宽 50px")]}
     agg = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
-    assert agg == {"b:3:1": "需钉子", "b:3:2": "公用清格", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
+    assert agg == {"b:3:1": "需钉子", "b:3:2": "带框线·看图", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
 
 
 def test_cut_through_is_structural():
@@ -296,3 +296,12 @@ def test_jz_geo_rows_narrow_pair_and_flat_cell(tmp_path):
         {"slot": 7, "sub": None, "char": "好", "admit": False}]}]}}))
     rows = seg_check.jz_geo_rows(["068"], None, tmp_path)
     assert [(r[1], r[2], r[3], r[4].split()[0]) for r in rows] == [(32, 4, "JZN", "20"), (32, 4, "JZFLAT", "5")]
+
+
+def test_frame_flags_not_cosmetic():
+    """列端带框线 Fend／同字对照 FRAME 不再当装饰（CV2 12-10，全唐文 054）。"""
+    rows = {"cell_flags": [("b", 5, 1, "FOR", "x"), ("b", 5, 2, "Fend", "y"), ("b", 5, 3, "FOR,Fend", "z")],
+            "seg_defect": [("b", 5, 4, "frame_residue", "7 带框 重")], "edge_ink": [], "edge_frame_only": []}
+    out = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert out == {"b:5:1": "公用清格", "b:5:2": "带框线·看图", "b:5:3": "带框线·看图", "b:5:4": "带框线·看图"}
+    assert "带框线·看图" in sc.LOOK

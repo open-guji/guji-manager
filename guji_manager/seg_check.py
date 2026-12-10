@@ -32,7 +32,9 @@
 - 对位（○）：列里有○、原因码来自整理本不录○（只列不报，SJ 第 6 条）；
 - 格高·参校证实：只有格高／半格宽离群、但参校字落在字形匹配前 3 名且邻格无反证的格（cv `geo_ref_ok`，2026-11-13 史記 R011／R013），
   只列不算结构、不挡闸；写本册抽看用（SJ 11-14：R011 那批里混有真错）；
-- 公用清格：只有装饰类 flag（FOR／Fend／Fpatch／Lh／Lv／端格只有框线／同字对照带框 FRAME、FRAME_HEAVY＝重档／邻格笔画溢入 BLEED，未量过）；
+- 带框线·看图（2026-12-10 CV2 起）：只有列端版框 Fend、同字对照带框 FRAME／FRAME_HEAVY（不再当装饰），字框里带着下（上）版框线；
+  修法多是升 cv（end_rule_trim／manual_ink_fit）重切 cell_shrink，不是钉子；进 LOOK（硬闸要处置或放行），不进 STRUCT_ACTS（不回退闸不计）；
+- 公用清格：只有装饰类 flag（FOR／Fpatch／Lh／Lv／端格只有框线 FRAME_ONLY／邻格笔画溢入 BLEED，未量过）；
 - 点名跳过、卷首页：书配置点名的页、卷首几页单列（SJ 第 3 条）；
 - 书级提示：书级口径里只当提示的旗（`BOOK_HINT_FLAGS`／`seg_check.hint_flags`，史記写本的 BLOCK），只有这类旗的列。
 
@@ -65,7 +67,10 @@ import sys
 from pathlib import Path
 
 SEG_CAUSES = {"A1", "A3", "A4", "A5", "A6", "A9"}
-COSM_FLAGS = ("FOR", "Fend", "Fpatch", "Lh", "Lv", "FRAME_ONLY", "FRAME", "FRAME_HEAVY", "BLEED")
+COSM_FLAGS = ("FOR", "Fpatch", "Lh", "Lv", "FRAME_ONLY", "BLEED")
+#: 列端／字框带版框线（Fend＝列端版框、FRAME／FRAME_HEAVY＝同字对照带框）：字框里带着下（上）版框线，不是装饰，
+#: 单列 处置「带框线·看图」（CV2 12-10，全唐文 054 有 278 个列端格带清晰下框线都被当装饰放过）
+FRAME_FLAGS = ("Fend", "FRAME", "FRAME_HEAVY")
 #: 同字对照切坏检测（review/seg_defect）的 seg_kind → 列清单里的 flag
 DEFECT_FLAG = {"merged": "MERGED", "clipped": "CLIP", "bleed": "BLEED", "frame_residue": "FRAME"}
 RULER_SHARDS = {
@@ -75,8 +80,8 @@ RULER_SHARDS = {
     "touching-cuts": "char-segmentation/touching-cuts",
     "solo-notes": "char-segmentation/solo-notes",
 }
-LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图")
-ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "已钉·复核": 2, "对位（○）": 3,
+LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "带框线·看图")
+ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "带框线·看图": 1.9, "已钉·复核": 2, "对位（○）": 3,
          "公用清格": 4, "格高·参校证实": 4.5, "对位串错·整页": 4.6, "对位串错·无逐列参校": 4.65, "劈字弱·笔画相触": 4.7, "书级提示": 4.8, "已钉": 5}
 
 
@@ -312,6 +317,7 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
                   + cn["PIN"] * 10 + cause_n * 2
                   + cn["ALIGN"] * 3 + cn["GAP"] * 3 + cn["ERASE"] * 3 + cn["DROP"] * 3)
         cosm = sum(cn[f] for f in COSM_FLAGS)
+        frame = sum(cn[f] for f in FRAME_FLAGS)
         pg = "点名跳过" if k[0] in skip else "卷首页" if k[0] <= head_pages else ""
         if cn["PIN_STALE"]:
             cls, act = "结构", "钉子未生效"
@@ -320,7 +326,7 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
         elif cn["LAYOUT"] and not pg:
             cls, act = "结构", "版式不符"
         elif pg:
-            cls, act = ("结构" if struct else "装饰" if cosm else "提示" if cn["GEO_OK"] or cn["ALIGN_PAGE"] or cn["ALIGN_NOREF"]
+            cls, act = ("结构" if struct else "装饰" if cosm or frame else "提示" if cn["GEO_OK"] or cn["ALIGN_PAGE"] or cn["ALIGN_NOREF"]
                          or cn["CUT_WEAK"] or cn["CLIP_LOW"] or hinted else "对位"), pg
         elif cn["ERASE"] or cn["DROP"]:
             cls, act = "结构", "cv丢笔"
@@ -332,6 +338,8 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "对位", "原因码·看图"
         elif cn["○对位"]:
             cls, act = "对位", "对位（○）"
+        elif frame:
+            cls, act = "结构", "带框线·看图"
         elif cosm:
             cls, act = "装饰", "公用清格"
         elif cn["GEO_OK"]:
@@ -350,7 +358,7 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "", "已钉"
         else:
             continue
-        out.append({"列": f"{book}:{k[0]}:{k[1]}", "类": cls, "处置": act, "结构分": struct, "装饰分": cosm,
+        out.append({"列": f"{book}:{k[0]}:{k[1]}", "类": cls, "处置": act, "结构分": struct, "装饰分": cosm + frame,
                     "各项": json.dumps(dict(cn), ensure_ascii=False), "例格": " ".join(ex[k][:14])})
     out.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
     return out
