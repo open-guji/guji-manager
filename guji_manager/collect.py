@@ -2149,6 +2149,48 @@ def save_cursor(ws: Path, text_id: str, seq: int, pending: list[str], held: int 
     os.replace(tmp, p)
 
 
+def sweep_books(ws: Path, text_id: str, have: set[str], stem_of) -> list[str]:
+    """清扫册（GM4 12-10）：哪些册有「开着的待审条目，库里却已有人裁／AI 文意裁定」——这类格不靠新票，只靠收单把裁定落进 book-text，
+    没有票的册定时收单不会碰它们（全唐文 12 格人裁停在□、AI 高把握格 400 余格没落，都是册没被挑中）。
+    用本地已拉的事件与裁定按（册,u）对条目 u；返回册 id 列表（按 ``stem_of`` 归一成工作区册名）。读不出来返回空。"""
+    from .datastore.workcopy import data_dir
+    from .review import pending_items as P
+    from ._cv import EventLog, feedback_root
+    from .feedback.glyph_audit import is_human_shape_event, voided_event_ids
+
+    def _vn(v: str) -> str:                   # 册号归一：vol94／094／94 → 94
+        v = v[3:] if v.startswith("vol") else v
+        return v.lstrip("0") or "0"
+    try:
+        voided = voided_event_ids()
+        have_u: set[tuple[str, int]] = set()
+        for e in EventLog(feedback_root()).iter_all():
+            t = getattr(e, "target", None)
+            if getattr(t, "unit", None) != "cell":
+                continue
+            human = e.kind == "confirm" and e.id not in voided and is_human_shape_event(e)
+            ai_ctx = e.kind == "ctx_ruling"
+            if not (human or ai_ctx):
+                continue
+            anc = getattr(t, "anchor", None)
+            u = anc.get("u") if isinstance(anc, dict) else None
+            if u is None:
+                u = (e.payload or {}).get("u")
+            vol = str(getattr(t, "key", "") or "").split(":")[0]
+            if isinstance(u, int) and vol:
+                have_u.add((_vn(vol), u))
+        data = data_dir(ws)
+        out = []
+        for stem in sorted(have):
+            st = P.ItemStore.open(data, text_id, stem)
+            if any((_vn(stem), r.get("u")) in have_u for r in st.by_state("open") if isinstance(r.get("u"), int)):
+                out.append(stem)
+        return out
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⓘ 清扫册没算出来（{type(e).__name__}: {str(e)[:120]}）")
+        return []
+
+
 def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | None = None) -> list[str]:
     """``--books auto``：读一遍网站条目票（中心库 web_inbox），挑出有票落在还开着的条目上的册（ZM 11-19：不知道哪些册有新票，
     只能全拉自己比）。先拉库，条目以库为准。
@@ -2181,6 +2223,11 @@ def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | 
                 return c
         return b
     books = [stem_of(b) for b in books]
+    if cursor is None or os.environ.get("GUJI_COLLECT_SWEEP") == "1":       # 全量档／手动：并上「开着条目已有裁定」的册（见 sweep_books）
+        extra = [b for b in sweep_books(ws, text_id, have, stem_of) if b not in books]
+        if extra:
+            print(f"清扫册（开着的待审条目已有人裁／AI 文意裁定，只差落进 book-text）：{'、'.join(extra)}")
+            books += extra
     if info is not None:
         info["new"] = list(books)
     if cursor:
