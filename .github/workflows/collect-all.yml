@@ -43,7 +43,7 @@ env:
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
   COLLECT_EXCLUDE: ""   # 殿本 12-05 纳回（逐册查 ZM 写库锁、避窗口；试跑 01/03/05/18/19/20/28/38 册全 synced）；全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8）
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
-  GUJI_COLLECT_SKIP_VOLS: "96mid1ogzk:01,02,03,05"   # 殿本 1.x 册（01/02/03/05，text_version 主版本≠0）：收单推 swap/<书>-1x 要开 PR，12-05 与 land-web 抢同一分支卡死册01；这几册网站票改只走 guji land-web（总管 12-05 定）。1.x 册升 0.x 以外的新册出现时要补进来
+  GUJI_COLLECT_SKIP_VOLS: "96mid1ogzk:01,02,03,05;995ejelvk0:046"   # 殿本 1.x 册（01/02/03/05，text_version 主版本≠0）：收单推 swap/<书>-1x 要开 PR，12-05 与 land-web 抢同一分支卡死册01；这几册网站票改只走 guji land-web（总管 12-05 定）。1.x 册升 0.x 以外的新册出现时要补进来
   # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
   # ＋ --max-books：一趟最多收几册，先收欠的；余下记进读票游标下趟接着收，票不丢。两本书仍在 COLLECT_EXCLUDE 里，
   # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
