@@ -402,7 +402,8 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
 
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
-                 groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None) -> str | None:
+                 groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
+                 ref_coord: str = "", coord_agree: tuple[int, int] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
@@ -410,7 +411,10 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     ``second_evidence``）才放，没有就留网站人审；C（组外）不放。
     任何档（A 除外）与按刻形记的字对（全唐文，``carve``，缺省读 ``GUJI_CARVE_PAIRS``）构成一对都不放。
     ``same``：同字判法（``charnorm.CharNorm.same``，宫／宮 算同字；码位表归一的字算同字）；不给按字面比。
-    ``ctx``：(前文, 后文)，缺省取裁定里的 ``ctx``；给得到就先过前后字搭配硬检查（``tools/dianjiao/collocation_guard``：干支、千干词例、日曰，**只拦不放**）。"""
+    ``ctx``：(前文, 后文)，缺省取裁定里的 ``ctx``；给得到就先过前后字搭配硬检查（``tools/dianjiao/collocation_guard``：干支、千干词例、日曰，**只拦不放**）。
+    ``ref_coord`` / ``coord_agree``（K 档，GM3 12-10，全唐文 061–120 千干/于子 144 格 ref_gap）：包里没有对位整理本字（``ref`` 空）但坐标对位页（coord）钉了整理本字时，
+    AI 字＝``ref_coord`` 且 coord 可信才放。可信判据 ``coord_agree=(k, n)``：本格前后各 2 格（共 n≤4 个邻格）里，coord 整理本字与已定字（机器首选／已放行）相同的有 k 个，须 n≥4 且 k≥3；
+    不给 ``coord_agree`` 就不放。AI 字≠机器首选时 coord 整理本字就是与 AI 一致的第二来源（等同 B 档里「＝整理本字」），不另要看图。刻形字对照旧不放。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
@@ -434,6 +438,13 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
     if tier in ("A", "B"):
+        return None
+    if tier in ("C", "G") and not ref and ref_coord and same(ch, ref_coord):
+        # K 档：整理本字只在 coord 页钉坐标里（ref_gap），coord 对位须有邻格佐证才可信
+        if carve and carve.get(ch, set()) & {x for x in (machine, ref_coord) if x}:
+            return f"「{ch}」与机器首选「{machine}」／coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
+        if not coord_agree or coord_agree[1] < 4 or coord_agree[0] < 3:
+            return f"coord 整理本字「{ref_coord}」没有邻格佐证（{coord_agree}，须 ≥3/4），ref_gap 留人审"
         return None
     if tier == "G":
         ev = second_evidence(r)

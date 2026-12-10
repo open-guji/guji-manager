@@ -827,3 +827,17 @@ def test_human_lacuna_cells_only_human_blank(monkeypatch):
     hc = {"188:5:13b": "□", "7:1:1": "□", "8:1:1": "〓", "9:1:1": "王"}
     got = CM.human_lacuna_cells("15", cells, hc)
     assert got == {"188:5:13b": ("□", f"H1·{CM.LACUNA_SRC}")}
+
+
+def test_release_gate_k_coord(tmp_path):
+    """K 档（12-10）：ref_gap 且 AI 字≠机器首选，coord 整理本字＝AI 字，须邻格佐证 ≥3/4；默认不传行为不变。"""
+    pairs = C.context_pairs()
+    r = {"conf": "high", "ab": ["于", "于"], "conf_ab": ["high", "high"]}
+    assert C.release_gate("于", "子", "", r, pairs, groups={})                                   # 不传 coord：ref_gap 照旧不放
+    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于")                    # 无佐证不放
+    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(2, 4))
+    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(3, 3))  # 邻格不足 4
+    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(3, 4)) is None
+    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="子", coord_agree=(4, 4))   # coord 字≠AI 字
+    assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={}, ref_coord="于", coord_agree=(4, 4))  # 前提不变
+    assert C.release_gate("于", "子", "末", r, pairs, groups={}, ref_coord="于", coord_agree=(4, 4))  # 包里有 ref 时 coord 不起作用

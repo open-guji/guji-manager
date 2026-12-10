@@ -1028,7 +1028,7 @@ class Job:
         if getattr(self, "pushed", False):                          # 只在 pack push 成功后才清（失败、没推到的不清）
             freed = _clean_blob_cache()
             if freed:
-                _say_clean(f"单 #{self.id} 已存包，清本机图缓存 guji-data，释放 {freed / 2**20:.0f} MB（可从中心库重取）")
+                _say_clean(f"单 #{self.id} 已存包，修剪本机图缓存 guji-data，释放 {freed / 2**20:.0f} MB（留最近用到的 {BLOB_CACHE_KEEP_GB:g} GB）")
         return outcome
 
 
@@ -1555,19 +1555,50 @@ def _retire_dir(d: Path, outcome: str, job_id: int, n: int) -> None:
     shutil.rmtree(d, ignore_errors=True)
 
 
-def _clean_blob_cache() -> int:
-    """存包成功后清本机图缓存（``$GUJI_DATA_CACHE``，缺省 ``~/.cache/guji-data``：按 sha 去重的图副本），返回释放的字节数。
+#: 存包后图缓存留多少 GB（按最近用到的留，CV0 12-10）。0＝像以前一样整个清掉。盘紧（剩余不到 SWEEP_FREE_GB）时也整个清。
+BLOB_CACHE_KEEP_GB = float(os.environ.get("GUJI_JOBS_BLOB_CACHE_KEEP_GB") or 6)
 
-    这是跨册共享的 sha 缓存，清掉后下一单按需从 R2 重取（核 sha），代价只是重下。人裁、工作区数据在 ``$GUJI_DATA_HOME``（缺省 ``~/.guji-data``），
-    不碰。调用方只在 pack push 成功后调用；设 GUJI_JOBS_KEEP_ARTIFACTS=1 可关掉（调试用）。"""
+
+def _clean_blob_cache() -> int:
+    """存包成功后修剪本机图缓存（``$GUJI_DATA_CACHE``，缺省 ``~/.cache/guji-data``：按 sha 去重的图副本），返回释放的字节数。
+
+    原先每单存包后整个删掉（v0.6.3 #837，防盘满）：下一单的 ``db pull``／``source pull`` 要的刻例图、原图就全得从
+    blob.open-guji.com 重下。12-08、12-09 每天约 350–400 万次 GET 来自执行方（Book 12-10 催办），每单 db-pull 80–360 秒。
+    现在按最近用到（atime／mtime 取大）从旧往新删，只留 ``BLOB_CACHE_KEEP_GB``；剩余空间不到 ``SWEEP_FREE_GB`` 时照旧整个清。
+    人裁、工作区数据在 ``$GUJI_DATA_HOME``（缺省 ``~/.guji-data``），不碰。设 GUJI_JOBS_KEEP_ARTIFACTS=1 不清（调试用）。"""
     if os.environ.get("GUJI_JOBS_KEEP_ARTIFACTS") == "1":
         return 0
     root = Path(os.environ.get("GUJI_DATA_CACHE") or (Path.home() / ".cache" / "guji-data"))
     if not root.is_dir() or root.is_symlink():
         return 0
-    size = sum(f.stat().st_size for f in root.rglob("*") if f.is_file() and not f.is_symlink())
-    shutil.rmtree(root, ignore_errors=True)
-    return size
+    keep = BLOB_CACHE_KEEP_GB * 2**30
+    try:
+        tight = _free_gb() < SWEEP_FREE_GB
+    except OSError:
+        tight = True
+    if keep <= 0 or tight:
+        size = sum(f.stat().st_size for f in root.rglob("*") if f.is_file() and not f.is_symlink())
+        shutil.rmtree(root, ignore_errors=True)
+        return size
+    files = []
+    for f in root.rglob("*"):
+        try:
+            if f.is_file() and not f.is_symlink():
+                st = f.stat()
+                files.append((max(st.st_atime, st.st_mtime), st.st_size, f))
+        except OSError:
+            continue
+    total = sum(sz for _, sz, _ in files)
+    freed = 0
+    for _, sz, f in sorted(files, key=lambda x: x[0]):
+        if total - freed <= keep:
+            break
+        try:
+            f.unlink()
+            freed += sz
+        except OSError:
+            continue
+    return freed
 
 
 def _say_clean(msg: str) -> None:
