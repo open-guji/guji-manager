@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.135] - 2026-12-10
+- PATCH（12-10，GM2，QTW 全唐文经验推广）：待审原因标签三处错标修复：①刻例数读不到（没接字形库）时不再一律标 lib_missing，落 lib_unrecognized(lib_diff)，真 0 例才 lib_missing（全唐文 99/100 格误标）；②新增 R04 ref_none_solo「无参校本·单证据」（route llm，ui pick，原落 lib_unrecognized 细分 no_ref，旧人裁绑丢仍归 X01）；③与 cv v0.10.58 的 char_decide_reasons 副本对齐（并格 T27、符号格、none_cols）。已出过标签的册要从 char_decide 起重算才变，只改标签不改放行。
+- PATCH（12-10，GM3／GM4）：放行闸：二选一盲读 pick2 不放、Kanripo :zi 描述证据 zi（限参校本为 Kanripo 的书）、文意中档放宽 mid_relax（仅己已巳/千干于/予子于，缺省关）；ctx-ruling 写入器 --coord 接入 K 档 coord_agree；AI 放行规则文档第19、21节（参校本质量档、alt 列不放）。
+
 ## [0.7.134] - 2026-12-10
 - PATCH（12-10，GM2）：补发 v0.7.133 的坑：v0.7.133 发版时误把 pyproject.toml 与 guji_manager/__init__.py 清空，`guji` 命令装不上、管理命令全不可用；**v0.7.133 作废，不要装**，内容同 v0.7.133（其余 align_ref 读者读备选对位字）。
 
