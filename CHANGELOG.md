@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.129] - 2026-12-10
+- PATCH（12-10，GM2，T27）：待审原因判法：①cell_shrink 格框 宽/高>1.6 的格（并格嫌疑，QTW 抽样约 85% 真）归 seg_defect、细分 merged（先于 lib_missing 等）；②`<产物根>/<册>/seg-verified.txt`（切分线核无误清单，每行 页:列:行）里的格，evict_review 码不再算 seg_defect。起因：QTW 12-10 随机看图报告，seg_defect 159 里约 90 是切分线已核无误的残留标签、lib_missing 104 里 43 是并格。
+- PATCH（12-10，GM2，T29）：`guji seg check` 遇到有列没有列图（没先 `guji source pull`）时拒跑（退出 ❌），不再只打 ⚠️ 就带着被整列跳过的看图类检查出结论；确要越过用 `--allow-no-image` 或 GUJI_SEG_ALLOW_NO_IMAGE=1。起因：QTW 12-10 随机看图抽查，068:32:4「并序」窄夹注因此漏查。
+
 ## [0.7.128] - 2026-12-10
 - PATCH（12-10，GM2，T25）：同书零碎页并单（#2178）判「同配置」时不再比 why（QTW 补跑每条 why 都写不同页号说明，导致命中恒为 0）；合并后沿用先交那条的 why。
 - MINOR（12-10，Web）：读者改字意见并入待审条目：新增 `guji pending readers <册>`（`review/reader_items.py`）把意见池里待定的 `charfix` 意见按 u 并进开着的条目（候选加 `src.reader`）或开新条目（`src=human:reader`、新待审原因 `reader_report` X05）；意见入池带上 `u`。

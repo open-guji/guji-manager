@@ -403,7 +403,8 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
-                 ref_coord: str = "", coord_agree: tuple[int, int] | None = None) -> str | None:
+                 ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
+                 lib1: tuple[str, float, float] | None = None) -> str | None:
     """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
@@ -414,7 +415,10 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     ``ctx``：(前文, 后文)，缺省取裁定里的 ``ctx``；给得到就先过前后字搭配硬检查（``tools/dianjiao/collocation_guard``：干支、千干词例、日曰，**只拦不放**）。
     ``ref_coord`` / ``coord_agree``（K 档，GM3 12-10，全唐文 061–120 千干/于子 144 格 ref_gap）：包里没有对位整理本字（``ref`` 空）但坐标对位页（coord）钉了整理本字时，
     AI 字＝``ref_coord`` 且 coord 可信才放。可信判据 ``coord_agree=(k, n)``：本格前后各 2 格（共 n≤4 个邻格）里，coord 整理本字与已定字（机器首选／已放行）相同的有 k 个，须 n≥4 且 k≥3；
-    不给 ``coord_agree`` 就不放。AI 字≠机器首选时 coord 整理本字就是与 AI 一致的第二来源（等同 B 档里「＝整理本字」），不另要看图。刻形字对照旧不放。"""
+    不给 ``coord_agree`` 就不放。
+    ``lib1``（L 档，QTW 12-10，「欽定全唐文卷…目錄」页的全／定／制／康）：``(库首位字, cov, 与第二名的分差)``。整理本无字（整页锚不上，A5）、机器首选空时，
+    领先第二名 ≥0.05 且 cov ≥0.99 时字形库一路就放（不要求 AI 高把握，Sheldon 12-10：人名、目录页文意判不了）；cov ≥0.992、领先 ≥0.03 时 AI 两路高把握同字也放——字形库本来就认定是这个字，只是被「形近字表伙伴」把 same 降成了 unsure。刻形字对照旧不放。
+    AI 字≠机器首选时 coord 整理本字就是与 AI 一致的第二来源（等同 B 档里「＝整理本字」），不另要看图。刻形字对照旧不放。"""
     same = same or (lambda a, b: a == b)
     carve = carve_pairs_env() if carve is None else carve
     r = ruling or {}
@@ -426,6 +430,9 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         why = collocation_conflict(ch, ctx[0], ctx[1])
         if why:
             return f"与前后字搭配矛盾：{why}，留人审"
+    if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.99 and lib1[2] >= 0.05 \
+            and not (carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}):
+        return None      # L 档（Sheldon 12-10）：整理本缺位、机器首选空、库首位 cov≥0.99 且领先≥0.05，字形库一路就够，不要求 AI 高把握（人名、目录页判不了文意）
     if r.get("conf") != "high":
         return f"把握 {r.get('conf')}"
     ab, cab = r.get("ab"), r.get("conf_ab")
@@ -446,6 +453,10 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         if not coord_agree or coord_agree[1] < 4 or coord_agree[0] < 3:
             return f"coord 整理本字「{ref_coord}」没有邻格佐证（{coord_agree}，须 ≥3/4），ref_gap 留人审"
         return None
+    if tier in ("C", "G") and not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
+        if carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}:
+            return f"「{ch}」与 coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
+        return None            # L 档：库首位同字且遥遥领先，整理本缺位
     if tier == "G":
         ev = second_evidence(r)
         # 12-04 抽样：殿本 G 档错 5/26，其中 4 格是 AI 推翻了「机器首选＝整理本（或整理本无字）」。这一子类只认看图路，检索出处不够
