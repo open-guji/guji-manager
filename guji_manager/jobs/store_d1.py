@@ -363,6 +363,18 @@ LOST_BACKOFF_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_H", "1"))   # 12-1
 LOST_BACKOFF_CAP_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_CAP_H", "4"))    # 12-11 由 24 降为 4
 _BACKOFF = {}   # worker -> (查询时刻 time.time(), 退避到的时刻 or 0)；同机 2 分钟内不重复查任务库（冻结醒来后墙钟已过，会重查）
 _BACKOFF_TTL_S = 120
+#: 云机（provider=anthropic）领重型单要「近 HEAVY_RECENT_H 小时有成功，或这段时间一次失联也没有」：刚失联过又没成功过的机器（多半刚被冻过）只给轻单，
+#: 成一单轻的再放重的（12-11 Book：云机失联率仍约 30%，按近期成功分级）。GUJI_JOBS_HEAVY_RECENT_H=0 关闭。
+HEAVY_RECENT_H = float(os.environ.get("GUJI_JOBS_HEAVY_RECENT_H", "2"))
+
+
+def heavy_tier_ok(conn, worker: str, pol: dict | None) -> bool:
+    """云机这会儿能不能领重型单（见 HEAVY_RECENT_H）。非云机、开关关、查不到都算能。"""
+    if HEAVY_RECENT_H <= 0 or not pol or pol.get("provider") != "anthropic":
+        return True
+    lost_backoff(conn, worker)                  # 顺手刷新缓存
+    hit = _BACKOFF.get(worker)
+    return True if not hit or len(hit) < 4 else bool(hit[3])
 
 
 def lost_backoff(conn, worker: str) -> tuple[int, float] | None:
@@ -381,11 +393,15 @@ def lost_backoff(conn, worker: str) -> tuple[int, float] | None:
         " FROM attempt WHERE worker = ?1 AND (finished_at IS NOT NULL OR lease_until < " + NOW + ")"
         " ORDER BY id DESC LIMIT 12", [worker])
     n, newest, streak_open = 0, None, True
+    recent_ok = recent_lost = 0                 # 近 HEAVY_RECENT_H 小时内的成功／失联数（云机重型单分级用）
     for r in rows:
         o = r["outcome"]
+        young = r["age_h"] is not None and r["age_h"] < HEAVY_RECENT_H
         if o == "succeeded":
             streak_open = False
+            recent_ok += young
         elif o in (None, "lost"):
+            recent_lost += young
             if streak_open:
                 n += 1
             newest = r["age_h"] if newest is None else newest
@@ -395,7 +411,7 @@ def lost_backoff(conn, worker: str) -> tuple[int, float] | None:
         if newest < wait_h:
             left = wait_h - newest
             until = now + left * 3600
-    _BACKOFF[worker] = (now, until, n)
+    _BACKOFF[worker] = (now, until, n, recent_ok > 0 or recent_lost == 0)
     return (n, left) if left else None
 
 
@@ -428,7 +444,7 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
     stmts = _reap_stmts(_tag(), LOST_FREE) if reap_too else []
     off = len(stmts)
     stmts += _claim_stmts(t, worker, session, affinity, kinds, only, LEASE_MIN, skip_books,
-                          heavy=machine_heavy(pol, worker))
+                          heavy=machine_heavy(pol, worker) and heavy_tier_ok(conn, worker, pol))
     if seen is not None:
         stmts.append(_seen_stmt(worker, mark=t, **{"state": "idle", **{k: v for k, v in seen.items()
                                                                        if k != "job_id"}}))

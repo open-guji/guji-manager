@@ -15,7 +15,7 @@ from importlib import resources
 
 from .spec import book_id as _book_id
 
-LEASE_MIN = int(os.environ.get("GUJI_JOBS_LEASE_MIN", "10"))
+LEASE_MIN = int(os.environ.get("GUJI_JOBS_LEASE_MIN", "4"))
 #: 执行机整机暂停导致的失联（租约过期）不是任务的错：每条单最多这么多次失联不占重试额度，超过的才占。0＝恢复旧行为。
 LOST_FREE = int(os.environ.get("GUJI_JOBS_LOST_FREE", "5"))
 
