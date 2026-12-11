@@ -124,3 +124,23 @@ def test_status_report_item(monkeypatch, capsys):
     D.print_status({**d, "changed": []})
     D.print_status(None)
     assert capsys.readouterr().out == ""
+
+
+def test_r2_registered_external_not_missing(fake_cv, monkeypatch, tmp_path):
+    """corpus/external/* 自 cv #2725 起不进 git、登记在 config/corpus-registry.json（R2 取回）：不算缺，按登记 sha 比。"""
+    import json
+    ext = "corpus/external/daizhige_ru_yi.txt"
+    reg = {"schema": "corpus-registry/1", "items": [{"path": ext, "size": 1, "sha256": _sha(b"zz")}]}
+    (fake_cv / "config" / "corpus-registry.json").write_text(json.dumps(reg))
+    g = ["git", "-C", str(fake_cv), "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run(g + ["add", "-A"], check=True)
+    subprocess.run(g + ["commit", "-qm", "reg"], check=True)
+    subprocess.run(g + ["tag", "v9.9.8"], check=True)
+    _manifest(monkeypatch, [{"root": "repo", "path": ext, "sha256": _sha(b"zz")}])
+    for cv in ("9.9.8", "9.9.10"):                       # 标签路径、工作树路径
+        D.cv_files.cache_clear()
+        d = D.drift(tmp_path, 12, "01", cv)
+        assert d["missing"] == [] and d["changed"] == [], (cv, d)
+    _manifest(monkeypatch, [{"root": "repo", "path": ext, "sha256": "0" * 64}])   # 清单 sha 与登记不同才算改了
+    D.cv_files.cache_clear()
+    assert D.drift(tmp_path, 12, "01", "9.9.8")["changed"] == [ext]

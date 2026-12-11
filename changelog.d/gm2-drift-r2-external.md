@@ -1,0 +1,1 @@
+- PATCH（12-11，GM2）：语料漂移提示（ops/corpus_repo_drift）不再把 R2 登记的 `corpus/external/*`（cv #2725 起不进 git、见 config/corpus-registry.json）算成「缺」；标签与工作树两条路都并入登记的 sha，汉书01 03–53 册 precheck 的 daizhige_ru_yi/zhaoling 误报消失（CV0 报）。
