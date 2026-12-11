@@ -246,3 +246,23 @@ def test_draft_keeps_solo_from_row_segment(tmp_path, monkeypatch):
     cc.cells[1].kind, cc.cells[1].x0 = "jiazhu_solo", 50.0
     d, _ = sp.draft_from_data("2", 6, 1, store=_Store(tmp_path, N(columns=[cc], alt_columns=[])))
     assert [(c["sub"], c["kind"]) for c in d.cells] == [(None, "char"), (None, "jiazhu_solo"), (None, "char")]
+
+
+def test_lint_cells_nested_note():
+    """夹注半行里再夹双行小注（脉经 2:17:1）：嵌套格带 nested，格号按读序、y 回头一次不报；嵌套每行仍要自上而下。"""
+    J = lambda s, sub, x0, x1, y0, y1, **kw: {"slot": s, "sub": sub, "kind": f"jiazhu_{sub}", "x0": x0, "x1": x1,
+                                              "y0": y0, "y1": y1, **kw}
+    cells = [J(1, "a", 100.0, 190.0, 0.0, 150.0), J(1, "b", 5.0, 100.0, 0.0, 150.0),
+             J(2, "a", 116.0, 190.0, 150.0, 330.0), J(2, "b", 55.0, 114.0, 150.0, 230.0, nested="a"),
+             J(3, "b", 57.0, 124.0, 230.0, 330.0, nested="a"),
+             J(4, "b", 5.0, 71.0, 150.0, 230.0, nested="b"), J(5, "b", 5.0, 62.0, 230.0, 330.0, nested="b"),
+             J(6, "a", 100.0, 190.0, 330.0, 480.0), J(6, "b", 5.0, 100.0, 330.0, 480.0)]
+    errs, _ = sp.lint_cells(cells)
+    assert errs == []
+    # 不带 nested 就照旧报
+    plain = [{k: v for k, v in c.items() if k != "nested"} for c in cells]
+    assert any("格号要自上而下" in p for p in sp.lint_cells(plain)[0])
+    # 嵌套行自己排反要报；nested 只认 a／b
+    bad = [dict(c, y0=c["y0"] + 300, y1=c["y1"] + 300) if c["slot"] == 4 else c for c in cells]
+    assert any("嵌套小注b行" in p for p in sp.lint_cells(bad)[0])
+    assert any("只认 a、b" in p for p in sp.lint_cells([dict(cells[0], nested="c")])[0])
