@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.145] - 2026-12-11
+- PATCH（12-11，Book/T41）：任务完成通知不再等「名下没有排队／在跑的单」或「整批结束」：成功／取消的单收尾满 `GUJI_JOBS_DONE_NOTIFY_MIN`（缺省 2）分钟就通知（同人同批合成一条，正文写明其余单各自收尾后另行通知）。原先长期有单在队的线完成后平均晚 50–240 分钟（WYG-三国志线 240／SGW 119／QTW 102／汉书 67），不是丢失而是被批量攒着发。
+- PATCH（12-11）：`notify_due` 的 `UPDATE job SET notified_at` 用 `INDEXED BY job_unnotified` 钉住部分索引；原先 D1 走 job_status 每次读 1.4 万行终态单（实测改后 1 行），guji-jobs 每天省约 3500 万行读。
+
 ## [0.7.144] - 2026-12-11
 - PATCH（12-11，EXE2，Sheldon 同意）：放宽连续失联退避：退避基数 4→1 小时、封顶 24→4 小时（`GUJI_JOBS_LOST_BACKOFF_H`／`GUJI_JOBS_LOST_BACKOFF_CAP_H` 仍可调）；撤销 0718aad 的「半冻结」规则（近 12 次失联 ≥5 且 ≥2×成功也退避），不再压住偶尔成功的机器。起因：排队 37 单，cc-B 24 台、cc-C 9 台空闲机仍在退避、不领单。`GUJI_JOBS_LOST_STREAK=0` 仍可关闭。
 - PATCH（12-11，GM2，Book 令）：①租约默认 10→4 分钟（心跳 60 秒，失联单少占约 6 分钟；`GUJI_JOBS_LEASE_MIN` 可调）；②云机（machine.provider=anthropic）领重型单要近 2 小时有成功或这 2 小时一次失联也没有，刚失联过又没成功的只给轻单，成一单轻单后再放重型（`GUJI_JOBS_HEAVY_RECENT_H`，0 关闭）。

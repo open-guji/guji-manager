@@ -1,1 +1,0 @@
-- PATCH（12-11）：`notify_due` 的 `UPDATE job SET notified_at` 用 `INDEXED BY job_unnotified` 钉住部分索引；原先 D1 走 job_status 每次读 1.4 万行终态单（实测改后 1 行），guji-jobs 每天省约 3500 万行读。
