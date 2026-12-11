@@ -30,7 +30,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 COLS = ["cell", "shown", "expect", "kind", "source", "note"]
-CELL_RE = re.compile(r"^(vol\d{2}):(\d+):(\d+):(-?\d+[ab]?)$")
+CELL_RE = re.compile(r"^(vol\d{2}):(\d+):(\d+):(-?\d+[ab]{0,2})$")
 
 
 def _first_char(s: str) -> str:
@@ -130,7 +130,7 @@ def merge(rows: list[dict]) -> list[dict]:
 def _sort_key(r: dict):
     m = CELL_RE.match(r["cell"])
     vol, page, col, slot = m.groups()
-    return (vol, int(page), int(col), int(re.sub(r"[ab]$", "", slot)), slot)
+    return (vol, int(page), int(col), int(re.sub(r"[ab]{1,2}$", "", slot)), slot)
 
 
 def load_text(text_dir: Path) -> dict[str, dict[str, str]]:

@@ -309,6 +309,6 @@ def parse_revision(s: str | None) -> dict | None:
     d = json.loads(s)
     d["class"] = norm_class(d.get("class"))
     for c in d.get("cells") or []:
-        if not re.match(r"^\d+:\d+:-?[1-9]\d*[ab]?$", str(c.get("a", ""))):
+        if not re.match(r"^\d+:\d+:-?[1-9]\d*[ab]{0,2}$", str(c.get("a", ""))):
             raise RuleError(f"revision 格号不对：{c.get('a')!r}")
     return d

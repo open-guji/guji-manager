@@ -65,10 +65,12 @@ CHAR_SCHEMA_URL_V02 = "https://open-guji.org/schema/char/v0.2.json"     # 有 gu
 CHAR_SCHEMA_URL_V03 = "https://open-guji.org/schema/char/v0.3.json"     # 有图片格或图列才写这一版
 CHAR_SCHEMA_URL_V04 = "https://open-guji.org/schema/char/v0.4.json"     # 有待审格（pending_reason）才写这一版（已停用）
 CHAR_SCHEMA_URL_V05 = "https://open-guji.org/schema/char/v0.5.json"     # 有无法识别字（unk）才写这一版
-CHAR_SCHEMA_URL_V06 = "https://open-guji.org/schema/char/v0.6.json"     # 带字格永久编号 u（u_max、u_retired）才写这一版
+CHAR_SCHEMA_URL_V06 = "https://open-guji.org/schema/char/v0.6.json"
+CHAR_SCHEMA_URL_V07 = "https://open-guji.org/schema/char/v0.7.json"     # 有两字母子列（夹注里再夹双行小注，6ba）才写这一版     # 带字格永久编号 u（u_max、u_retired）才写这一版
 NORM_SCHEMA_URL_V03 = "https://open-guji.org/schema/norm/v0.3.json"     # 带 u 的 norm（顶层改 $schema）
 CORD_SCHEMA_URL = "https://open-guji.org/schema/cord/v0.1.json"
-CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"     # 有插图块（marks.figure）才写这一版
+CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"
+CORD_SCHEMA_URL_V03 = "https://open-guji.org/schema/cord/v0.3.json"     # 有两字母子列才写这一版（同 char v0.7）     # 有插图块（marks.figure）才写这一版
 FIG_SCHEMA_URL = "https://open-guji.org/schema/fig/v0.1.json"
 FIG_DEFAULT_ALT = "图形符号"           # 人定是图时没写说明（spec 09 §3.2）
 UNK_DEFAULT = "无法识别"               # 人定无法识别字时没写描述
@@ -86,15 +88,18 @@ CHAR_SCHEMA_FILES = {CHAR_SCHEMA_URL: SCHEMA_PATHS["char"], CHAR_SCHEMA_URL_V02:
                      # v0.5 随 manager 带一份（guji-format#31 的副本），cv 的 formats/ 还没有它
                      CHAR_SCHEMA_URL_V05: Path(__file__).with_name("guji_char_v0.5.schema.json"),
                      # v0.6 与 norm v0.3 也随 manager 带（guji-format#34 的副本，字格永久编号 u）
-                     CHAR_SCHEMA_URL_V06: Path(__file__).with_name("guji_char_v0.6.schema.json")}
+                     CHAR_SCHEMA_URL_V06: Path(__file__).with_name("guji_char_v0.6.schema.json"),
+                     # v0.7、cord v0.3 随 manager 带（guji-format 215281fb 的副本，两字母子列）
+                     CHAR_SCHEMA_URL_V07: Path(__file__).with_name("guji_char_v0.7.schema.json")}
 NORM_SCHEMA_FILES = {NORM_SCHEMA_URL_V03: Path(__file__).with_name("guji_norm_v0.3.schema.json")}
-CORD_SCHEMA_FILES = {CORD_SCHEMA_URL: SCHEMA_PATHS["cord"], CORD_SCHEMA_URL_V02: _FORMATS / "guji_cord_v0.2.schema.json"}
+CORD_SCHEMA_FILES = {CORD_SCHEMA_URL: SCHEMA_PATHS["cord"], CORD_SCHEMA_URL_V02: _FORMATS / "guji_cord_v0.2.schema.json",
+                     CORD_SCHEMA_URL_V03: Path(__file__).with_name("guji_cord_v0.3.schema.json")}
 KEYS = ("cv", "lines")
 
 _REGION_KINDS = ("body", "banxin", "margin")
 _MARK_KINDS = ("blank", "seal", "excluded")      # pages.json 里认的；`figure` 由 regions 另加
 _JZ_SUFFIX = {"jz_r": "a", "jz_l": "b"}
-_KEY_RE = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]?)$")
+_KEY_RE = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]{0,2})$")
 
 
 def parse_key(a: str) -> tuple[int, int, int, str]:
@@ -168,6 +173,9 @@ def column_line(col: dict, *, guess_c_as_qz: bool = False, alts: dict | None = N
         return _tok(cell, in_solo=in_solo, guess_c_as_qz=guess_c_as_qz, alts=alts)
 
     out = ["^" * int(col.get("raised") or 0) + "." * int(col.get("lead_blank") or 0)]
+    if any(_path(c) and len(_path(c)) > 1 for c in col["cells"]):
+        # 有两字母子列（夹注里再夹双行小注，char v0.7）：逐层递归出嵌套 <…|…>；没有的列照旧走下面，逐字节不变
+        return out[0] + _nested_line(col["cells"], 0, tok)
     runs = _runs(col["cells"])
     k = 0
     while k < len(runs):
@@ -184,6 +192,47 @@ def column_line(col: dict, *, guess_c_as_qz: bool = False, alts: dict | None = N
         else:
             out.append("".join(map(tok, cs)))
         k += 1
+    return "".join(out)
+
+
+def _path(cell: dict) -> str:
+    """格的子列路径（key 末尾的 a／b 字母，0–2 个）；單行小注没有。"""
+    if cell.get("lane") == "solo":
+        return ""
+    return parse_key(cell["a"])[3]
+
+
+def _nested_line(cells: list[dict], depth: int, tok) -> str:
+    """一串格（读序）在第 `depth` 层的分行稿：本层的格直接写，更深一层的连续段写 `<右|左>`，段内两列各自递归。
+    第 0 层的單行小注照旧写 `:jz[…]{type=单行}`。同一层里 b 之后又见 a 就是下一段（同 `_runs` 把相邻两段分开写）。"""
+    out: list[str] = []
+    i = 0
+    while i < len(cells):
+        c = cells[i]
+        p = _path(c)
+        if len(p) <= depth:
+            if depth == 0 and c.get("lane") == "solo":
+                j = i
+                while j < len(cells) and cells[j].get("lane") == "solo":
+                    j += 1
+                out.append(":jz[" + "".join(tok(x, in_solo=True) for x in cells[i:j]) + "]{type=单行}")
+                i = j
+                continue
+            out.append(tok(c))
+            i += 1
+            continue
+        j, seen_b = i, False
+        while j < len(cells) and len(_path(cells[j])) > depth:
+            ln = _path(cells[j])[depth]
+            if ln == "a" and seen_b:
+                break
+            seen_b = seen_b or ln == "b"
+            j += 1
+        seg = cells[i:j]
+        right = _nested_line([x for x in seg if _path(x)[depth] == "a"], depth + 1, tok)
+        left = _nested_line([x for x in seg if _path(x)[depth] == "b"], depth + 1, tok)
+        out.append(f"<{right}|{left}>" if right and left else f"<{right}{left}>")
+        i = j
     return "".join(out)
 
 
@@ -243,6 +292,10 @@ def lines_slots(md: str) -> list[str]:
         mp = _PREFIX.match(line)
         raised, dots = len(mp.group(1)), len(mp.group(2))
         g = (dots + 1) if dots else (-raised if raised else 1)
+        if _has_nested_jz(line[mp.end():]):
+            # 夹注里再夹双行小注（`<…|…<…|…>…>`，char v0.7）：按 `<`／`>` 计数配对逐层数；没有嵌套的行照旧走下面
+            keys += _nested_slots(line[mp.end():], page, col, g)
+            continue
         for u in _UNIT.finditer(line[mp.end():]):
             if u.group("jz") is not None:
                 first, _, second = u.group("jz").partition("|")
@@ -265,6 +318,101 @@ def lines_slots(md: str) -> list[str]:
             else:
                 keys.append(f"{page}:{col}:{g}")
                 g = _next(g)
+    return keys
+
+
+def _has_nested_jz(s: str) -> bool:
+    d = 0
+    for ch in s:
+        if ch == "<":
+            d += 1
+            if d > 1:
+                return True
+        elif ch == ">":
+            d = max(0, d - 1)
+    return False
+
+
+def _match_gt(s: str, i: int) -> int:
+    """`s[i] == "<"` 的配对 `>` 的下标。"""
+    d = 0
+    for j in range(i, len(s)):
+        if s[j] == "<":
+            d += 1
+        elif s[j] == ">":
+            d -= 1
+            if d == 0:
+                return j
+    raise ValueError(f"分行稿夹注 < > 不配对：{s!r}")
+
+
+def _split_top_bar(s: str) -> tuple[str, str | None]:
+    """按本层（不在任何内层 <…> 里）的第一个 `|` 切成右、左两列；没有 `|` 返回 (s, None)。"""
+    d = 0
+    for j, ch in enumerate(s):
+        if ch == "<":
+            d += 1
+        elif ch == ">":
+            d -= 1
+        elif ch == "|" and d == 0:
+            return s[:j], s[j + 1:]
+    return s, None
+
+
+def _lane_keys(s: str, page: int, col: int, g: int, sub: str, keys: list[str]) -> int:
+    """夹注某一列（子列路径 `sub`）的内容 → 往 `keys` 里续格位，返回这一列占了几个号。"""
+    start, i = g, 0
+    while i < len(s):
+        if s[i] == "<":
+            j = _match_gt(s, i)
+            g += _jz_keys(s[i + 1:j], page, col, g, sub, keys)
+            i = j + 1
+            continue
+        m = _INNER.match(s, i)
+        i = m.end()
+        if m.group("ch") is not None and m.group("ch").isspace():
+            continue
+        keys.append(f"{page}:{col}:{g}{sub}")
+        g = _next(g)
+    n, x = 0, start
+    while x != g:
+        x, n = _next(x), n + 1
+    return n
+
+
+def _jz_keys(body: str, page: int, col: int, g: int, prefix: str, keys: list[str]) -> int:
+    """一段双行夹注（`<` `>` 之间）→ 右列全部、再左列全部的格位；返回这段占几个号（两列较长的）。"""
+    right, left = _split_top_bar(body)
+    if left is None:                  # 只有一列（`<字>`）：按右列记，同 lines_slots 一层时的口径
+        return _lane_keys(right, page, col, g, prefix + "a", keys)
+    na = _lane_keys(right, page, col, g, prefix + "a", keys)
+    nb = _lane_keys(left, page, col, g, prefix + "b", keys)
+    return max(na, nb)
+
+
+def _nested_slots(s: str, page: int, col: int, g: int) -> list[str]:
+    """有嵌套夹注的一行（去掉行首 ^ 和 .）→ 格位。正文、`:jz[…]`（單行小注）、`:zi[…]` 同 `lines_slots`。"""
+    keys: list[str] = []
+    i = 0
+    while i < len(s):
+        if s[i] == "<":
+            j = _match_gt(s, i)
+            n = _jz_keys(s[i + 1:j], page, col, g, "", keys)
+            for _ in range(n):
+                g = _next(g)
+            i = j + 1
+            continue
+        u = _UNIT.match(s, i)
+        i = u.end()
+        if u.group("dj") is not None:
+            for _ in range(_inner_n(u.group("dj"))):
+                keys.append(f"{page}:{col}:{g}")
+                g = _next(g)
+        elif u.group("ch") is not None and u.group("ch").isspace():
+            continue
+        else:
+            keys.append(f"{page}:{col}:{g}")
+            g = _next(g)
     return keys
 
 
@@ -520,7 +668,8 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
     has_fig = bool(figures)
     has_guess_c = any("guess_c" in c for p in char_pages for col in p["columns"] for c in col["cells"])
     has_unk = any("unk" in c for p in char_pages for col in p["columns"] for c in col["cells"])
-    char = {"$schema": (CHAR_SCHEMA_URL_V06 if uids is not None else CHAR_SCHEMA_URL_V05 if has_unk
+    has_nest = any(len(parse_key(c["a"])[3]) > 1 for p in char_pages for col in p["columns"] for c in col["cells"])
+    char = {"$schema": (CHAR_SCHEMA_URL_V07 if has_nest else CHAR_SCHEMA_URL_V06 if uids is not None else CHAR_SCHEMA_URL_V05 if has_unk
                         else CHAR_SCHEMA_URL_V03 if has_fig else CHAR_SCHEMA_URL_V02 if has_guess_c else CHAR_SCHEMA_URL),
             "version": version, **head}
     if uids is not None:
@@ -555,7 +704,7 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
         rep["u_revived"] = revived
     char["pages"] = char_pages
     has_block = any(m["kind"] == "figure" for p in cord_pages for m in p.get("marks", []))
-    cord = {"$schema": CORD_SCHEMA_URL_V02 if has_block else CORD_SCHEMA_URL, **head, "pages": cord_pages}
+    cord = {"$schema": CORD_SCHEMA_URL_V03 if has_nest else CORD_SCHEMA_URL_V02 if has_block else CORD_SCHEMA_URL, **head, "pages": cord_pages}
     norm_out = ({"$schema": NORM_SCHEMA_URL_V03} if uids is not None else {"schema": NORM_SCHEMA}) | {
         **head, "table": (norm or {}).get("table"), "items": norm_items}
     out = {f"{chapter}.char.json": char, f"{chapter}.cord.json": cord, f"{chapter}.norm.json": norm_out}
@@ -802,6 +951,8 @@ def first_choice(cell: dict) -> tuple[str | None, str]:
 def char_schema_for(char: dict) -> str:
     """按 char 里实际用到的写法取最低的 `$schema`：带 u v0.6，无法识别字 v0.5，图片格／图列 v0.3，阙文推测字 v0.2，否则 v0.1（不再写 v0.4）。"""
     cells = [c for p in char.get("pages") or [] for col in p.get("columns") or [] for c in col.get("cells") or []]
+    if any(len(parse_key(c.get("a") or "")[3]) > 1 for c in cells if _KEY_RE.match(c.get("a") or "")):
+        return CHAR_SCHEMA_URL_V07                          # 两字母子列（嵌套小注）只有 v0.7 认
     if "u_max" in char or any("u" in c for c in cells):     # 带 u 的 char 只能是 v0.6（以前降成 v0.1，book-text 升版拦）
         return CHAR_SCHEMA_URL_V06
     if any(c.get("unk") is not None for c in cells):

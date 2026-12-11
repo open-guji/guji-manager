@@ -58,7 +58,7 @@ def anchor_of(cv_id: str | None) -> str | None:
 
 
 def parse_anchor(a: str) -> tuple[int, int, int, str]:
-    m = re.fullmatch(r"(\d+):(\d+):(-?\d+)([ab]?)", a)
+    m = re.fullmatch(r"(\d+):(\d+):(-?\d+)([ab]{0,2})", a)
     if not m:
         raise ValueError(f"锚点格式不对：{a!r}")
     return int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)

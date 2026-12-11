@@ -52,7 +52,7 @@ def load(prod: Path):
 
 def patch_name(cid: str) -> str:
     _b, page, col, slot = cid.split(":")
-    m = re.fullmatch(r"(-?\d+)([ab]?)", slot)
+    m = re.fullmatch(r"(-?\d+)([ab]{0,2})", slot)
     return f"p{int(page):04d}c{int(col):02d}s{m.group(1)}{m.group(2)}.png"
 
 
@@ -80,7 +80,7 @@ def quick_ok(cid: str, ch: str, cov: float, a) -> bool:
         return False
     if (a.cov_min and cov < a.cov_min) or (a.cov_max and cov > a.cov_max):
         return False
-    m = re.fullmatch(r"(-?\d+)([ab]?)", cid.split(":")[-1])
+    m = re.fullmatch(r"(-?\d+)([ab]{0,2})", cid.split(":")[-1])
     if not m:
         return False
     if m.group(2) and not a.with_jiazhu:
@@ -168,7 +168,7 @@ def _review_boxes(book: str, cids: list[str]) -> tuple[dict[str, dict], list[str
             except Exception:                       # 本机没这页产物
                 memo[p] = ({}, None)
         idx, sha = memo[p]
-        m = re.fullmatch(r"(-?\d+)([ab]?)", slot)
+        m = re.fullmatch(r"(-?\d+)([ab]{0,2})", slot)
         hit = idx.get((int(col), int(m.group(1)), m.group(2))) if m else None
         if not hit:
             miss.append(cid)
@@ -200,7 +200,7 @@ def cmd_ingest(a) -> None:
                  "先设 GUJI_PRODUCTS_DIR 指向出审阅页那一版产物（guji products pack fetch …）；确要无框写加 --allow-no-box")
     for k, (cid, ch) in enumerate(todo):
         _b, page, col, slot = cid.split(":")
-        m = re.fullmatch(r"(-?\d+)([ab]?)", slot)
+        m = re.fullmatch(r"(-?\d+)([ab]{0,2})", slot)
         evs.append(make_event(a.batch, base + k, "confirm",
                               EventTarget(step=RULING_STEP, unit="cell", key=cid, book=book,
                                           page=int(page), col=int(col), slot=int(m.group(1)),
