@@ -57,3 +57,12 @@ def test_in_name_whitelist():
     assert BP.in_name_ok("千", "", "金方", ["千金"]) is True
     assert BP.in_name_ok("千", "安叔", "", ["千金"]) is False
     assert BP.in_name_ok("金", "千", "方", ["千金"]) is True
+
+
+def test_reads_params_char_decide(tmp_path, monkeypatch):
+    """书层写在 params.char_decide（seed_admit 改名后的段名，史記 12-11）也要读到。"""
+    from guji_manager import book_pairs as BP
+    d = _ws(tmp_path, 'params:\n  char_decide:\n    ref_carved_pairs: "圖圗,冀兾"\n')
+    BP._CACHE.clear()
+    bp = BP.load(d)
+    assert "圗" in bp.carve.get("圖", set()) and "兾" in bp.carve.get("冀", set())

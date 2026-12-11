@@ -71,7 +71,9 @@ def parse_carved(v) -> list[tuple[str, str]]:
 def _find(y, key: str):
     if not isinstance(y, dict):
         return None
-    for d in (y.get("seed_admit"), (y.get("params") or {}).get("seed_admit") if isinstance(y.get("params"), dict) else None, y):
+    pa = y.get("params") if isinstance(y.get("params"), dict) else {}
+    # 第四步 seed_admit 已改名 char_decide（cv core/config_keys._STEP_ALIAS）：新旧段名都认，史記等书写在 params.char_decide 下
+    for d in (y.get("char_decide"), y.get("seed_admit"), pa.get("char_decide"), pa.get("seed_admit"), y):
         if isinstance(d, dict) and d.get(key) is not None:
             return d[key]
     return None
