@@ -944,6 +944,7 @@ class Job:
         这一段不含 row_segment 就不取；失败只记一笔，不挡单（缓存只管快慢，不改产物）。"""
         sp = self.spec
         rng = f"{sp['steps'].get('from') or ''}:{sp['steps'].get('to') or ''}"
+        self.judge_pulled = False
         try:
             out = self.guji("cache", "pull-judge", "--book", sp["book"], "--range", rng,
                             "--pipeline", sp.get("pipeline") or "", "-w", self.ws or "")
@@ -951,11 +952,18 @@ class Job:
             self.ev(f"判官包没取到（不挡单，现算）：{str(e)[:300]}")
             return
         m = re.search(r"判官包：(.+)", out)
-        self.ev(m.group(1).strip() if m else "判官包已取")
+        msg = m.group(1).strip() if m else "判官包已取"
+        # 取回记录（.pull-*.json）只在真取了时才写；「不含 row_segment」「已关」两种没写，收尾就不存（#2224 后复查：
+        # 12-08～12-11 只跑下游的单在存包段报「没有取回记录」345 次，每次白起一个子进程约 10 s）
+        self.judge_pulled = not ("不含 row_segment" in msg or "已关" in msg)
+        self.ev(msg)
 
     def push_judge(self) -> None:
         """存包之后把本单新算的判官窗口连同取回的一起存 R2（`GUJI_JUDGE_SHARE=0` 关）。失败只记一笔，不挡单。"""
         if os.environ.get("GUJI_JUDGE_SHARE", "1") in ("0", "false", "no", "off"):
+            return
+        if not getattr(self, "judge_pulled", False):
+            self.ev("本单没取判官包（没跑 row_segment 或取包失败），不存")
             return
         try:
             out = self.guji("cache", "push-judge", "--book", self.spec["book"], "-w", self.ws or "", write=True)
