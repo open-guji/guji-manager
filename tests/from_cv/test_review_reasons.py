@@ -754,7 +754,7 @@ def test_near_pairs_from_registry_equals_never_match():
         pytest.skip("装的 cv 早于登记表第二期，只走 NEVER_MATCH_FAMILIES 兜底")
     old = frozenset(tuple(sorted(p)) for p in _cv.NEVER_MATCH_FAMILIES)
     assert rs._hand_pairs_from_cv() == frozenset(map(tuple, reg)) == old
-    assert len(old) == 20
+    assert len(old) >= 20                  # cv v0.10.60（31f47a77）起 13 对禁配并入，共 33；manager 无副本，_never_match_hash 读 cv 现值
 
 
 def test_near_pairs_falls_back_on_old_cv(monkeypatch):
