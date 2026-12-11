@@ -28,7 +28,8 @@ import json
 import re
 from collections import Counter
 
-from ..feedback.levels import LEVEL_BATCH_OVERRIDES, event_level, is_ai_by
+from ..feedback.levels import LEVEL_BATCH_OVERRIDES, is_ai_by
+from ..feedback.levels import legacy_event_level as event_level
 from .human_ctx_backfill import check_import
 
 BASIS = "GM2 2026-12-04 按现行 event_level 回填显式 level（用户 12-04 定，去读口兜底前）"

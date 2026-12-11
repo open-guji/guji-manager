@@ -97,14 +97,14 @@ def is_note_kind(rec: dict) -> bool:
 
 
 def _needs_level(rec: dict) -> bool:
-    """没写 level、而读口得靠兜底推出级别的事件（要补写 level 才放行）。"""
+    """没写 level、而去兜底前的读口（按 actor 推）会给出级别的事件：要补写 level 才放行。"""
     if is_note_kind(rec):
         return False
-    from ..feedback.levels import HUMAN_MODEL_BATCHES, LEVEL_BATCH_OVERRIDES, event_level
+    from ..feedback.levels import HUMAN_MODEL_BATCHES, LEVEL_BATCH_OVERRIDES, legacy_event_level
     b = str(rec.get("batch") or "").split("~", 1)[0]
     if b.startswith(LEVEL_BATCH_OVERRIDES) or b in HUMAN_MODEL_BATCHES:
         return False
-    return event_level(rec) is not None
+    return legacy_event_level(rec) is not None
 
 
 def bad_rows(rows) -> list[BadEvent]:

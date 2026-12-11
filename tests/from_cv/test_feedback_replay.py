@@ -16,6 +16,8 @@ from open_guji_cv.clustering.glyph_db import GlyphDB, export_store
 from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 def _img(k: int) -> np.ndarray:
     img = np.full((80, 80), 255, np.uint8)
     cv2.rectangle(img, (10 + k, 12), (68, 66 - k), 0, 5)

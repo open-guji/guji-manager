@@ -10,21 +10,29 @@ def _ev(batch, actor="model", kind="confirm", **p):
 
 def test_levels():
     assert len(HUMAN_MODEL_BATCHES) == 9
-    assert event_level(_ev("r52-ctx2-2rounds")) == "ai"
-    assert event_level(_ev("r77-重绑")) == event_level(_ev("SJ-歲暫歸一-1125~u")) == "human"
+    assert event_level(_ev("r52-ctx2-2rounds")) is None            # 12-11 去兜底：没写 level 不再按 actor 推
+    assert event_level(_ev("x", actor="user")) is None
+    assert event_level(_ev("r52-ctx2-2rounds", level="ai")) == "ai"
+    assert event_level(_ev("r77-重绑")) == event_level(_ev("SJ-歲暫歸一-1125~u")) == "human"   # 人授意批表
     assert event_level(_ev("r52-ctx2-2rounds", level="human")) == "human"
     assert event_level(_ev("r77-重绑", level="ai")) == "ai"
-    assert event_level(_ev("x", actor="user")) == "human"
+    assert event_level(_ev("x", actor="user", level="human")) == "human"
     assert event_level(_ev("x", source="vision")) is None and event_level(_ev("x", source="auto")) is None
     assert event_level(_ev("x", kind="vision_check", actor="user")) is None
-    a = _ev("r59-ctx2")
+    a = _ev("r59-ctx2", level="ai")
     assert counts_as_pin(a) and not counts_as_human(a)
 
 
 def test_dict_events():
     d = {"kind": "confirm", "actor": "model", "batch": "r79-v01~u", "payload": {"v": "confirm"}}
     assert event_level(d) == "human"
-    assert event_level({**d, "batch": "qtw-backfill-audit-d2"}) == "ai"
+    assert event_level({**d, "batch": "qtw-backfill-audit-d2"}) is None
+    assert event_level({**d, "batch": "qtw-backfill-audit-d2", "payload": {"v": "confirm", "level": "ai"}}) == "ai"
+    # 非裁定类：认 level 在先；没 level 的 note 三类给 None；带 level 的 admit_candidate 仍是人裁
+    for k in ("needs_review", "cell_review"):
+        assert event_level({"kind": k, "actor": "user", "batch": "x", "payload": {}}) is None
+    ac = {"kind": "admit_candidate", "actor": "user", "batch": "x", "payload": {"v": "admit"}}
+    assert event_level(ac) is None and event_level({**ac, "payload": {"v": "admit", "level": "human"}}) == "human"
 
 
 def test_same_table_as_cv():
@@ -50,7 +58,7 @@ import pytest
 
 from guji_manager.feedback.levels import SETTLED_VS, provenance, settles_cell
 
-#: 中心库 `events.level` 虚拟列表达式（拷自 guji-workspace-data `d1/migrations/2026-12-02-events-level-sj-cmp-1201.sql`（11-27 收窄、11-30 加批次覆盖表、12-01 加 ZM-cmpqc、12-02 加 SJ-cmp-1201）；
+#: 中心库 `events.level` 虚拟列表达式（拷自 guji-workspace-data `d1/migrations/2026-12-02-events-level-sj-cmp-1201.sql`（11-27 收窄、11-30 加批次覆盖表、12-01 加 ZM-cmpqc、12-02 加 SJ-cmp-1201；12-11 去 actor 兜底、ELSE NULL，见 `2026-12-11-events-level-drop-fallback.sql`）；
 #: 同级目录有那个仓时 `test_sql_copy_matches_workspace_data` 核对这份拷贝没过期）。
 LEVEL_SQL = """CASE
        WHEN stream = 'uid' THEN 'ledger'
@@ -65,11 +73,10 @@ LEVEL_SQL = """CASE
          OR (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) LIKE 'SJ-tail-1201-%' THEN 'ai'
        WHEN json_extract(raw, '$.payload.level') IN ('human', 'ai', 'machine') THEN json_extract(raw, '$.payload.level')
        WHEN kind IN ('needs_review', 'cell_review', 'admit_candidate') THEN 'note'
-       WHEN COALESCE(actor, 'user') <> 'model' THEN 'human'
        WHEN (CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) IN (
             'H-mojibake-fix-20260927', 'r74-v01', 'r77-重绑', 'r79-v01', 'SJ-ry-rebind-1120', 'SJ-sheldon-1123',
             'SJ-L1取消归一-human24', 'SJ-v02-rebind-1124', 'SJ-歲暫歸一-1125') THEN 'human'
-       ELSE 'ai' END"""
+       ELSE NULL END"""
 
 
 def _matrix():
@@ -118,6 +125,10 @@ KNOWN_DIVERGENCES: set[str] = set()   # 11-27 用户定收窄，库表达式已�
 
 
 def test_manager_vs_central_db_level():
+    probe = {"stream": "events", "kind": "confirm", "actor": "user", "batch": "x", "payload": {"v": "confirm"},
+             "target": {"unit": "cell"}}
+    if _sql_settled([probe])[0][0] == "human":
+        pytest.skip("库表达式（LEVEL_SQL）还没去兜底：等 CV0 的 D1 迁移（12-11）同步进来后本测试生效")
     rows = list(_matrix())
     sql = _sql_settled(rows)
     cats, reverse = set(), []
@@ -138,7 +149,8 @@ def test_manager_vs_cv_event_level():
     ev = pytest.importorskip("open_guji_cv.feedback.events")
     if not hasattr(ev, "PROVENANCE_LEVELS"):
         pytest.skip("cv 版本还没有来源三字段（11-27）")
-    from types import SimpleNamespace
+    if ev.event_level(SimpleNamespace(kind="confirm", actor="user", batch="x", payload={"v": "confirm"})) == "human":
+        pytest.skip("cv 的 event_level 还没去兜底：等 CV0 的 cv 改动（12-11）发出后本测试生效")
     for r in _matrix():
         cv_e = SimpleNamespace(kind=r["kind"], actor=r["actor"] or "user", batch=r["batch"], payload=r["payload"])
         mine = SimpleNamespace(**{**cv_e.__dict__, "actor": r["actor"] or "user"})
@@ -156,7 +168,8 @@ def test_machine_level_does_not_settle():
 
 
 def test_settles_cell_conditions():
-    base = {"kind": "confirm", "actor": "user", "batch": "b", "target": {"unit": "cell"}, "payload": {"v": "confirm"}}
+    base = {"kind": "confirm", "actor": "user", "batch": "b", "target": {"unit": "cell"},
+            "payload": {"v": "confirm", "level": "human"}}
     assert settles_cell(base)
     assert not settles_cell({**base, "kind": "cell_review"})
     assert not settles_cell({**base, "target": {"unit": "page"}})

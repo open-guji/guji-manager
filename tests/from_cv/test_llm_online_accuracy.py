@@ -9,6 +9,8 @@ from guji_manager.eval import llm_online_accuracy as mla
 from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 def _write_log(tmp_path: Path, book: str, rows: list[dict]) -> Path:
     p = tmp_path / "llm_online_calls" / f"{book}.jsonl"
     p.parent.mkdir(parents=True, exist_ok=True)

@@ -11,6 +11,8 @@ from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
 from guji_manager.review.verdict_view import decided_cells
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 def _ev(key: str, kind: str, payload: dict, seq: int):
     _, pg, col, slot = key.split(":")
     return make_event("b", seq, kind,

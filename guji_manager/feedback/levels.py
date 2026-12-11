@@ -86,8 +86,7 @@ def unk_of(p: dict) -> str:
 
 
 def event_level(e) -> str | None:
-    """先认 `payload.level`；没有的：`actor` 不是 model 的算 human，是 model 的批次在 `HUMAN_MODEL_BATCHES` 算 human、
-    其余算 ai。看图结论、文意裁定、模型判断来源的给 None。`e` 可以是 Event，也可以是事件 dict。"""
+    """先认 `payload.level`；没有的：只有 `HUMAN_MODEL_BATCHES` 的批次算 human，其余 None（2026-12-11 去兜底）。看图结论、文意裁定、模型判断来源的给 None。`e` 可以是 Event，也可以是事件 dict。"""
     g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
     if g("kind") in ("vision_check", "ctx_ruling", "vis_glyph", "wenyi_glyph"):   # vis_glyph：cv 第三步看图缓存（CV3 11-28），不算钉
         return None
@@ -101,9 +100,34 @@ def event_level(e) -> str | None:
         return lv
     if lv == "machine":      # 规则自动补的：不算钉（中心库 events.level 同样给 machine，Worker 只认 human／ai）
         return None
+    if g("kind") in ("needs_review", "cell_review") or (
+            g("kind") == "admit_candidate" and p.get("v") not in ("admit", "reject", "unclear")):
+        return None          # 非裁定类（与 D1 events.level 一致）
+    if str(g("batch") or "").split("~", 1)[0] in HUMAN_MODEL_BATCHES:   # 人授意批（236 条，冻结，见上）
+        return "human"
+    return None              # 没写 level：2026-12-11 起不再按 actor 推（推库闸已拒缺 level，库内已全回填）
+
+
+def legacy_event_level(e) -> str | None:
+    """2026-12-11 去兜底前的 event_level（缺 level 按 actor 推）。只给推库闸（判「旧口径会给级别」）和
+    level_backfill（revert／对账）用；读口一律用 event_level。"""
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    if g("kind") in ("vision_check", "ctx_ruling", "vis_glyph", "wenyi_glyph"):
+        return None
+    p = g("payload") or {}
+    if p.get("source") in MODEL_JUDGMENT_SOURCES:
+        return None
+    b = str(g("batch") or "").split("~", 1)[0]
+    if b.startswith(LEVEL_BATCH_OVERRIDES):
+        return "ai"
+    lv = p.get("level")
+    if lv in EVENT_LEVELS:
+        return lv
+    if lv == "machine":
+        return None
     if g("actor") != "model":
         return "human"
-    return "human" if str(g("batch") or "").split("~", 1)[0] in HUMAN_MODEL_BATCHES else "ai"
+    return "human" if b in HUMAN_MODEL_BATCHES else "ai"
 
 
 def counts_as_pin(e) -> bool:

@@ -792,7 +792,8 @@ def test_g_overturn_machine_needs_vision():
 def test_admit_gate_writer():
     """写裁定的路径用同一个闸：G 档无第二证据 admit_ok 不该为真（用户 12-03）。"""
     assert C.admit_gate("曰", "日", "", {"conf": "high"}) is None            # A 档
-    assert C.admit_gate("龍", "龍", "魚", {"conf": "high"}) is None          # B 档
+    assert "盲二选一" in C.admit_gate("龍", "龍", "魚", {"conf": "high"})          # B 档但机器≠参校且不同组：不盲二选一（cv db853be，12-10）
+    assert C.admit_gate("龍", "龍", "龍", {"conf": "high"}) is None          # B 档：机器＝整理本
     assert C.admit_gate("龍", "魚", "鳥", {"conf": "high"})                   # 组外 C 档不放
     assert C.admit_gate("龍", "龍", "", {"conf": "mid"})
 
@@ -882,3 +883,26 @@ def test_k_tier_coord_agree_of():
     assert C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(3, 4)) is None
     assert "邻格佐证" in C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(2, 4))
     assert C.release_gate("干", "", "", r, {}, groups=g, carve={})        # 不给 coord_agree 不放
+
+
+def test_diff_hold_ref_diff_blind():
+    H = {"conf": "high"}
+    for ch in ("天", "地"):
+        why = C.release_gate(ch, "天", "地", H, {}, groups={}, carve={}, diff_hold=True)
+        assert why and "盲二选一" in why
+        assert C.release_gate(ch, "天", "地", H, {}, groups={}, carve={}) is None      # 关＝旧口径
+    G = {"大": {"太"}, "太": {"大"}}
+    assert C.release_gate("大", "大", "太", H, {}, groups=G, carve={}, diff_hold=True) is None   # 同属形近组
+    assert C.release_gate("日", "日", "曰", H, {"日": {"曰"}, "曰": {"日"}}, groups={}, carve={}, diff_hold=True) is None
+    assert C.release_gate("天", "天", "天", H, {}, groups={}, carve={}, diff_hold=True) is None
+    assert C.release_gate("天", "天", "", H, {}, groups={}, carve={}, diff_hold=True) is None
+    assert C.admit_gate("天", "天", "地", H, book=None)        # 写入器路径缺省开
+
+
+def test_ref_tier_relaxes_only_machine_pick():
+    H = {"conf": "high"}
+    for tier in ("high", "mid"):
+        assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier) is None
+        assert C.release_gate("地", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier)
+    assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier="very_high")
+    assert C.admit_gate("天", "天", "地", H, ref_tier="mid") is None

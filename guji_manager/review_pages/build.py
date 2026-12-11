@@ -15,7 +15,7 @@
              trad＝sug 的繁体列表（缺省 build 时用 opencc 算，一简多繁给全，如 发→[發,髮]；合法两刻形吕呂脱脫宫宮并幷不出），
              有则并列再出繁体「改成」按钮；字头项的 trad：{简:繁或[繁…]} 覆盖表，手填字落在表里就出「繁」按钮一点即改）
   gold_sample：{id, pre, left, right, cands:{字:[来源…]}, img?, kind?(pending_reason，页内可筛选), fact?, pilot?,
-               ref_char?(整理本字，上下文里标【】), strip?[图…](横向邻格条), strip_at?(目标格下标，红框)}
+               ref_char?(整理本字，上下文里标【】), strip?[图…](横向邻格条), strip_at?(目标格下标，红框), col?(整列图，红框标目标格，并排在字块图旁)}
   punct_judge：{id, vol, cell, dim, sub, ours, wiki, ctx_ours, ctx_wiki, basis?}（punct_judge.read_items 从 ZM 待判清单 tsv 出）
   closeout：{id, label, n, rate?, examples?[格号 或 {id, img, note?}…], pre?(放行|留人审|算法再处理)}；img 按 cell_shrink 字框裁
   glyph_quality：{id, book?, char?, end?, ctx?, ref?, crops:[{key, sha, img}]}，或 dataset 金标信封（expected.crops.{off,on}，
@@ -413,7 +413,8 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
             hint = hint or ("看图和上下文（专名、书名、套语最快）判整理本字对不对：对→点「对」；库首位对→点「改作 X」；都不对→点「错（填字）」；"
                             "看不准→「看不清」，不要硬改。疑整理本错的格排在最前。每点一下就存。")
         pp = per_page or 10
-        its = [dict(r, img=embed(r.get("img")), **({"strip": [embed(x) for x in r["strip"]]} if r.get("strip") else {}))
+        its = [dict(r, img=embed(r.get("img")), **({"col": embed(r["col"])} if r.get("col") else {}),
+                    **({"strip": [embed(x) for x in r["strip"]]} if r.get("strip") else {}))
                for r in items]
         data = {"book": book, "per_page": pp, "items": its, "hint": hint, "mode": mode}
         stat = {"items": len(its), "pages": -(-len(its) // pp)}

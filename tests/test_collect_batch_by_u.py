@@ -15,7 +15,7 @@ CASES = {"vol19:158:7:12a": "額", "vol15:130:2:8": "注", "vol20:170:9:20": "�
 
 
 def _ev(i, key):
-    return NS(id=f"evt{i}", batch="B1", kind="confirm", ts="2026-11-10T00:00", target=NS(unit="cell", key=key))
+    return NS(id=f"evt{i}", batch="B1", kind="confirm", ts="2026-11-10T00:00", actor="user", payload={"level": "human"}, target=NS(unit="cell", key=key))
 
 
 def _install(monkeypatch, by_u_status):

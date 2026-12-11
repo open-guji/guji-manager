@@ -28,6 +28,8 @@ from open_guji_cv.feedback.events import EventTarget, make_event
 BOOK, PAGE = "keben", 1
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 @pytest.fixture(autouse=True)
 def _no_occlusion(monkeypatch):
     """冻结样页（低分辨率）本身会被遮挡检测判成大片遮挡（65 格），而本文件测的是别的行为。

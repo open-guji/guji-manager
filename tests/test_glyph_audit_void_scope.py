@@ -28,7 +28,7 @@ def test_void_only_when_latest_human_verdict_is_the_old_char(monkeypatch):
 
 def test_latest_human_shapes_takes_last_confirm(monkeypatch):
     def ev(key, ts, shape, kind="confirm", seq=1):
-        return NS(kind=kind, ts=ts, batch="b", seq=seq, target=NS(key=key), payload={"shape": shape})
+        return NS(kind=kind, ts=ts, batch="b", seq=seq, target=NS(key=key), payload={"shape": shape, "level": "human"})
     evs = [ev("v:1:1:1", "2026-11-01T00:00:00Z", "日"), ev("v:1:1:1", "2026-11-05T00:00:00Z", "曰", seq=2),
            ev("v:1:1:2", "2026-11-05T00:00:00Z", "口"), ev("v:1:1:1", "2026-11-09T00:00:00Z", "x", kind="glyph_audit", seq=3)]
     import guji_manager._cv as CV

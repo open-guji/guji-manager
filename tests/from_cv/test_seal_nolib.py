@@ -31,6 +31,8 @@ import find_and_evict as fe  # noqa: E402
 
 
 # ── 1. 判据同源 ─────────────────────────────────────────────────────────
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 def test_page_occluded_is_what_seed_admit_uses(tmp_path, monkeypatch):
     img, cells = _page_and_cells()
     ctx = make_ctx(tmp_path, make_book(SBOOK), raw={SPAGE: img}, monkeypatch=monkeypatch)

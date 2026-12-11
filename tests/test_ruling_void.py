@@ -112,9 +112,10 @@ def test_confirm_machine_not_human():
     base = {"kind": "confirm", "target": {"unit": "cell", "key": "02:129:6:6a"}}
     assert not is_human({**base, "actor": "model", "batch": "SJ-backfill-r79", "payload": {"v": "confirm", "source": "auto"}})
     assert not is_human({**base, "actor": "model", "payload": {"v": "confirm", "level": "machine"}})
-    assert not is_human({**base, "actor": "model", "payload": {"v": "confirm"}})          # level ai
+    assert not is_human({**base, "actor": "model", "payload": {"v": "confirm", "level": "ai"}})
+    assert is_human({**base, "actor": "model", "payload": {"v": "confirm"}})    # 12-11 去兜底：没写 level 的来路不明，宁严勿松
     assert is_human({**base, "actor": "user", "payload": {"v": "confirm", "source": "auto"}})  # 人写的不放
-    assert is_human({**base, "actor": "user", "payload": {"v": "confirm"}})
+    assert is_human({**base, "actor": "user", "payload": {"v": "confirm", "level": "human"}})
 
 
 def test_bulk_needs_token():

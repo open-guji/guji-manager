@@ -20,6 +20,8 @@ import pytest
 import open_guji_cv.steps  # noqa: F401  注册产物种类
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 def _rec(cid, slot, doubts, *, char="之"):
     from open_guji_cv.products.kinds.recog import AdmitRec
     return AdmitRec(id=cid, slot=slot, admit=False, char=char, doubts=doubts, evidence={})
@@ -62,7 +64,7 @@ def test_defect_only_cells_latest_wins(tmp_path):
 
 def test_flagged_cells_latest_wins_and_goes_manual(tmp_path):
     """网格里点「要细审」→ 不算已裁（不在 decided_cells），归逐张；后来有了定字裁决就作废。"""
-    from open_guji_cv.feedback.events import EventLog, EventTarget, make_event
+    from open_guji_cv.feedback.events import EventLog, EventTarget, make_event; from helpers import make_event_h as make_event
     from guji_manager.review.cards import replace_align_sub
     from guji_manager.review.verdict_view import decided_cells, flagged_cells
     log = EventLog(tmp_path)
@@ -158,7 +160,7 @@ def test_cards_without_cls_unchanged(env):
 # ── 3. 下游：多了 reason 行为不变 ──────────────────────────────────────
 
 def _ev(key: str, payload: dict, seq: int, book: str = "vol01", batch: str = "b"):
-    from open_guji_cv.feedback.events import EventTarget, make_event
+    from open_guji_cv.feedback.events import EventTarget, make_event; from helpers import make_event_h as make_event
     _, pg, col, slot = key.split(":")
     return make_event(batch, seq, "confirm",
                       EventTarget(step="seed_admit", unit="cell", key=key, book=book,

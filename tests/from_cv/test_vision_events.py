@@ -20,6 +20,8 @@ from guji_manager.feedback.vision import (VISION_DOUBT, VISION_SHARD, VisionLog,
                                           parse_jsonl, vision_checks, vision_pending)
 
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 def _ev(key: str, payload: dict, seq: int, *, kind: str = "confirm", actor: str = "user", batch: str = "b"):
     book, pg, col, slot = key.split(":")
     return make_event(batch, seq, kind,

@@ -18,8 +18,10 @@ def test_pick_reason_detail_body_only():
     assert [t["id"] for t in pick(ROWS, "lib_unrecognized", vol_fmt="{n:03d}")] == ["001:21:9:21", "015:151:1:4"]
 
 
-def test_answers_to_events_admit_only_high_ref():
+def test_answers_to_events_admit_only_high_ref(monkeypatch):
     pytest.importorskip("open_guji_cv")
+    # 12-11：放行闸缺省开盲二选一闸（机器≠参校且不同义不同组的 B 档不放）；本测试验的是「只放高把握且字＝参校字」，关掉它免盖住
+    monkeypatch.setattr("guji_manager.collect.ref_diff_blind", lambda *a, **k: False)
     from guji_manager.review.vis_review import answers_to_events
     base = {"left": "甲", "right": "乙", "ref_align": "", "reason": "lib_unrecognized"}
     rows = [{**pick(ROWS, "lib_unrecognized", "lib_other")[0], **base, "char": "全", "conf": "high", "why": "x"},

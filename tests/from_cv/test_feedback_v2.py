@@ -27,6 +27,8 @@ from open_guji_cv.gold.store import GoldStore
 from open_guji_cv.products.cache import ImageCache
 from guji_manager.review.batches import Batch, BatchStore, render_registry_markdown
 
+from helpers import make_event_h as make_event   # 12-11 去读口兜底：人裁夹具补 level（cv tests/helpers.py）
+
 REPO = CV_REPO
 
 

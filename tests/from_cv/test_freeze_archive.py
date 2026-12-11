@@ -53,10 +53,10 @@ def frozen(tmp_path):
     fb = tmp_path / "feedback" / "events"
     fb.mkdir(parents=True)
     rows = [
-        {"ts": "2026-10-17T19:00:00Z", "kind": "confirm", "target": {"book": "bk"}, "payload": {}},  # 基线前
-        {"ts": "2026-10-18T01:00:00Z", "kind": "confirm", "target": {"book": "bk"}, "payload": {}},
-        {"ts": "2026-10-18T02:00:00Z", "kind": "vision_check", "target": {"book": "bk"}, "payload": {}},
-        {"ts": "2026-10-18T02:00:00Z", "kind": "confirm", "target": {"book": "other"}, "payload": {}},
+        {"ts": "2026-10-17T19:00:00Z", "kind": "confirm", "target": {"book": "bk"}, "payload": {"level": "human"}},  # 基线前
+        {"ts": "2026-10-18T01:00:00Z", "kind": "confirm", "target": {"book": "bk"}, "payload": {"level": "human"}},
+        {"ts": "2026-10-18T02:00:00Z", "kind": "vision_check", "target": {"book": "bk"}, "payload": {"level": "human"}},
+        {"ts": "2026-10-18T02:00:00Z", "kind": "confirm", "target": {"book": "other"}, "payload": {"level": "human"}},
     ]
     (fb / "b.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     return tmp_path, prod, book
