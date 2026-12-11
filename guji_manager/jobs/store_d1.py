@@ -378,14 +378,20 @@ def lost_backoff(conn, worker: str) -> tuple[int, float] | None:
         "SELECT outcome, (julianday('now') - julianday(coalesce(finished_at, lease_until))) * 24 AS age_h"
         " FROM attempt WHERE worker = ?1 AND (finished_at IS NOT NULL OR lease_until < " + NOW + ")"
         " ORDER BY id DESC LIMIT 12", [worker])
-    n, newest = 0, None
+    n, newest, streak_open = 0, None, True
+    lost_all = ok_all = 0
     for r in rows:
         o = r["outcome"]
         if o == "succeeded":
-            break
-        if o in (None, "lost"):
-            n += 1
+            streak_open = False
+            ok_all += 1
+        elif o in (None, "lost"):
+            lost_all += 1
+            if streak_open:
+                n += 1
             newest = r["age_h"] if newest is None else newest
+    if n < LOST_STREAK and lost_all >= 5 and lost_all >= 2 * ok_all:
+        n = LOST_STREAK          # 半冻结机：偶尔成一单把连续数断掉，但近 12 次里失联 ≥5 且 ≥2×成功，同样退避
     until, left = 0.0, None
     if n >= LOST_STREAK and newest is not None:
         wait_h = min(LOST_BACKOFF_H * 2 ** (n - LOST_STREAK), LOST_BACKOFF_CAP_H)
