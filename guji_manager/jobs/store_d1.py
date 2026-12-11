@@ -356,9 +356,11 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_book
 #: 每次被唤醒又领一单再冻）。某台最近连续 LOST_STREAK 次领单都失联（中间成功才断连）→ 退避：
 #: 退避时长 = min(BASE × 2^(连续次数−LOST_STREAK), CAP) 小时，从最近一次失联起算；期间不领新单，过了放一单探路，成功即清零。
 #: GUJI_JOBS_LOST_STREAK=0 关闭；指定单号（only）的领法不受限。
+#: 12-11 放宽：退避基数 4→1 小时、封顶 24→4 小时；撤销 0718aad 的「半冻结」规则（近 12 次失联 ≥5 且 ≥2×成功也退避），
+#: 那条把偶尔成功的机器也长期压住，致 cc- 空闲机大量不领单。
 LOST_STREAK = int(os.environ.get("GUJI_JOBS_LOST_STREAK", "3"))
-LOST_BACKOFF_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_H", "4"))
-LOST_BACKOFF_CAP_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_CAP_H", "24"))
+LOST_BACKOFF_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_H", "1"))   # 12-11 由 4 降为 1（空闲机大量退避、排队 37 单不领）
+LOST_BACKOFF_CAP_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_CAP_H", "4"))    # 12-11 由 24 降为 4
 _BACKOFF = {}   # worker -> (查询时刻 time.time(), 退避到的时刻 or 0)；同机 2 分钟内不重复查任务库（冻结醒来后墙钟已过，会重查）
 _BACKOFF_TTL_S = 120
 
@@ -379,19 +381,14 @@ def lost_backoff(conn, worker: str) -> tuple[int, float] | None:
         " FROM attempt WHERE worker = ?1 AND (finished_at IS NOT NULL OR lease_until < " + NOW + ")"
         " ORDER BY id DESC LIMIT 12", [worker])
     n, newest, streak_open = 0, None, True
-    lost_all = ok_all = 0
     for r in rows:
         o = r["outcome"]
         if o == "succeeded":
             streak_open = False
-            ok_all += 1
         elif o in (None, "lost"):
-            lost_all += 1
             if streak_open:
                 n += 1
             newest = r["age_h"] if newest is None else newest
-    if n < LOST_STREAK and lost_all >= 5 and lost_all >= 2 * ok_all:
-        n = LOST_STREAK          # 半冻结机：偶尔成一单把连续数断掉，但近 12 次里失联 ≥5 且 ≥2×成功，同样退避
     until, left = 0.0, None
     if n >= LOST_STREAK and newest is not None:
         wait_h = min(LOST_BACKOFF_H * 2 ** (n - LOST_STREAK), LOST_BACKOFF_CAP_H)
