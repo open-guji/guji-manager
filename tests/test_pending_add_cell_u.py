@@ -15,7 +15,7 @@ def _args(tmp_path, *refs):
     sub = argparse.ArgumentParser().add_subparsers()
     cli_pending.add_parser(sub)
     ns = sub.choices["pending"].parse_args(["add", B, *refs, "--data", str(tmp_path), "--text-id", "t",
-                                            "--chapter", "038", "--by", "t"])
+                                            "--chapter", "038", "--by", "t", "--recheck"])
     return ns
 
 

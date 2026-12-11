@@ -68,10 +68,10 @@ def test_add_on_withdrawn_reopens_only_when_asked(tmp_path):
 def test_cli_add_reopens_withdrawn_with_hint(tmp_path, capsys):
     from guji_manager.commands import run
     base = ["--data", str(tmp_path), "--text-id", "bk00000000", "--chapter", "004", "--by", "s"]
-    run(["pending", "add", "vol04", "1:1:2", "--note", "a", *base])
+    run(["pending", "add", "vol04", "1:1:2", "--note", "a", "--recheck", *base])
     run(["pending", "withdraw", "vol04", "1:1:2", "--why", "错", *base])
     capsys.readouterr()
-    run(["pending", "add", "vol04", "1:1:2", "--note", "b", *base])
+    run(["pending", "add", "vol04", "1:1:2", "--note", "b", "--recheck", *base])
     out = capsys.readouterr().out
     assert "已重开" in out
     run(["pending", "ls", "vol04", *base])
@@ -198,3 +198,18 @@ def test_find_by_u_ref(tmp_path):
     r = s.withdraw("u72", by="t", why="格号已平移")
     assert r["cell"] == "1:1:2" and r["state"] == "withdrawn"
     assert s.find("u999") == []
+
+
+
+def test_cli_add_requires_reason(tmp_path):
+    """GUJI-788：手挂待审单要带原因（--recheck 或 --reason），否则拒收；--allow-unknown 放行。"""
+    import pytest
+    from guji_manager.commands import run
+    base = ["--data", str(tmp_path), "--text-id", "bk00000000", "--chapter", "004", "--by", "s"]
+    with pytest.raises(SystemExit) as e:
+        run(["pending", "add", "vol04", "1:1:9", "--note", "x", *base])
+    assert "原因" in str(e.value)
+    with pytest.raises(SystemExit):
+        run(["pending", "add", "vol04", "1:1:9", "--reason", "不存在", *base])
+    run(["pending", "add", "vol04", "1:1:9", "--note", "x", "--reason", "ref_ocr_diff", *base])
+    run(["pending", "add", "vol04", "1:1:8", "--note", "x", "--allow-unknown", *base])

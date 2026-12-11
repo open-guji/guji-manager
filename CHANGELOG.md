@@ -4,6 +4,15 @@
 
 ## [未发版]
 
+## [0.7.142] - 2026-12-11
+- PATCH（12-11，MJ，GM2 审）：`guji land` 两处修复：①待审原因计算也传 glyph_db（存在且非 0 字节才给），此前只给 cause_db 时 lib_own=None，P01 被误标 C01 stage_missing（脉经 41 格）；②`VISIBLE_KEYS` 加 `pending_reason`，重标待审原因只改它时也写条目。
+- PATCH（12-11，GM2）：并入 v0.7.141（SqlSource 主键键集分页，Admin）已在 dev 的内容；v0.7.141 的 rc 未合 main，号不再用。
+- MINOR（12-11，CV4，GM2 定）：L01 lib_missing 前加同字异码位折叠：参校字本书刻例 0 例（或首次进库）时，机器字／库候选前 6／异体表 variants_of 里有 T1／T2 异体、本书刻例 ≥3 的，不归 L01，往后落（P01 codepoint／V01）。脉经 12-11 lib_missing 约 49 格里 35 格翻出（黄/属/歴/顚 等）；榖→穀 没有异体边，仍 L01，要异体表补边。manager_api／_cv 新增 variants_of。
+- MINOR（12-11，CV4，GUJI-788，GM2 定）：`guji pending add` 手挂待审单必须带原因：`--recheck`（写 recheck）或 `--reason <原因名>`；都没有就拒收，说不清才加 `--allow-unknown`（落 unknown，报表算 bug）。各书挂单脚本要补。
+
+## [0.7.141] - 测试中
+- PATCH（12-11）：`SqlSource.rows` 改按主键键集分页并钉主键索引（INDEXED BY），不再 `rowid > ? ORDER BY rowid` 每页整读该 ws 的全部行；D1 读量 events 一条 6.7 亿行/天 → 预计降 20 倍以上。
+
 ## [0.7.140] - 2026-12-11
 - PATCH（12-11，GM2）：语料漂移提示（ops/corpus_repo_drift）不再把 R2 登记的 `corpus/external/*`（cv #2725 起不进 git、见 config/corpus-registry.json）算成「缺」；标签与工作树两条路都并入登记的 sha，汉书01 03–53 册 precheck 的 daizhige_ru_yi/zhaoling 误报消失（CV0 报）。
 

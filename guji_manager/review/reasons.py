@@ -599,6 +599,23 @@ def _first_entry(c: Cell, ctx: Context) -> bool:
     return lib_own_n(c, ctx) == 0
 
 
+def _equiv_in_lib(c: Cell, ctx: Context) -> str | None:
+    """参校字本书 0 例时，找同字异码位：机器字、库候选前 6 里，与参校字是异体（`ctx.are_variants`）且本书刻例 ≥ LIB_SPARSE+1 的字。
+    脉经 12-11：参校字 黄/属/歴/榖 本书 0 例，正字 黃 160／屬 143／歷／穀 133 刻例很多，是码位口径不是库缺字（GM2 定）。没有就 None。"""
+    if not c.has_ref or ctx.are_variants is None or ctx.lib_own is None:
+        return None
+    try:
+        from .._cv import variants_of
+        known = [v for v, _src in variants_of(c.ref)]          # 异体表里参校字的所有同字异码位（不依赖这格候选里有没有）
+    except Exception:  # noqa: BLE001 —— 旧 cv 没有就只看机器字和候选
+        known = []
+    for x in dict.fromkeys([c.char, *(cd[0] for cd in c.cands[:6] if cd), *known]):
+        if (x and x != c.ref and ctx.are_variants(c.ref, x) and (ctx.lib_own(x) or 0) > LIB_SPARSE
+                and (ctx.edge_tier is None or ctx.edge_tier(c.ref, x) in ("T1", "T2"))):          # 只认 T1／T2（同 V01 收窄），T3 是形近不是同字
+            return x
+    return None
+
+
 def classify(c: Cell, ctx: Context) -> R:
     """一格 → 原因。按 priority 第一个命中的；都不中 `UNKNOWN`。
 
@@ -617,11 +634,15 @@ def classify(c: Cell, ctx: Context) -> R:
         if not (rule and rule(c, ctx)):
             continue
         if r is R.LIB_SPARSE_DISSENT and _first_entry(c, ctx):
+            if _equiv_in_lib(c, ctx):
+                continue                                      # 同字异码位库里有刻例：不是第一次进库，往后落（V01／P01 codepoint）
             return R.LIB_MISSING
         if r is R.LIB_MISSING:
             if not c.has_ref:
                 continue                                      # 整理本这位没字：不是库的事，往后落
             n = lib_own_n(c, ctx)
+            if n == 0 and _equiv_in_lib(c, ctx):
+                continue                                      # 同 L02 分支：参校字 0 例但同字异码位有刻例，不归 L01
             if n is None:
                 # 刻例数读不到（没给库／库读错）：不知道库里有没有，不能说库缺字（QTW 12-10：100 格 lib_missing 99 格库里≥3 例），
                 # 也不能说库认不出——是管线缺件，先补件重跑（12-11 起落 C01 stage_missing，detail glyph_db；原落 lib_unrecognized lib_diff）

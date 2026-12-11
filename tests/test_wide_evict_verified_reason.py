@@ -83,3 +83,18 @@ def test_ref_ocr_diff_kinds():
     assert kind_of(R.REF_FINAL_DIFF, z, x) == ""
     n = _cell(id="v:1:6:1", char=None, ref="人", ref_op="replace", cands=[])
     assert kind_of(R.REF_OCR_DIFF, n, x) == "no_top"
+
+
+def test_lib_missing_folds_codepoint_variant():
+    """脉经 12-11：参校字 黄 本书 0 例但异码位 黃 160 例 → 不归 L01。"""
+    from guji_manager.review.reasons import build_context
+    av = lambda a, b: {a, b} == {"黄", "黃"}                       # noqa: E731
+    own = {"黄": 0, "黃": 160, "闕": 0}
+    x = build_context([], lib_own=lambda ch: own.get(ch, 0), are_variants=av)
+    c = _cell(char="黃", ref="黄", ref_op="replace", cands=[["黃", 0.8]], doubts=["lib_miss"])
+    r = classify(c, x)
+    assert r is not R.LIB_MISSING and r is not R.LIB_SPARSE_DISSENT and detail_of(R.REF_OCR_DIFF, c, x) == "黄>黃"
+    from guji_manager.review.reasons import kind_of
+    assert kind_of(R.REF_OCR_DIFF, c, x) == "codepoint"
+    z = _cell(char="闕", ref="闕", cands=[["闕", 0.8]], doubts=["lib_miss"])
+    assert classify(z, x) is R.LIB_MISSING                        # 真 0 例、无等价字：照旧 L01

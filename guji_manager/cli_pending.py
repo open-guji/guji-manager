@@ -6,7 +6,7 @@
     guji pending restore  vol04 <条目或格号…> --why "…" -w <工作区>   # 放回
     guji pending note vol04 <条目或格号> "说明" -w <工作区>           # 改卡片头说明；空串删掉
     guji pending set  vol04 <条目或格号> --field ctx='{"c":"曰"}' -w <工作区>   # 改卡片字段（JSON 值；null 删）
-    guji pending add  vol04 <格号> --note "…" [--recheck] [--src script:xx] -w <工作区>   # 加复审格（只按这几格查身份账盖 u，账里没有的不盖）
+    guji pending add  vol04 <格号> --note "…" (--recheck | --reason <原因名>) [--src script:xx] -w <工作区>   # 加复审格（只按这几格查身份账盖 u，账里没有的不盖）
     guji pending import vol04 -w <工作区>                         # 从现行整张单导入（可重复执行，只动有变化的）
     guji pending reconcile vol04 --sheet <新出的 pending.json> [--fps <格号→指纹.json>] --src rev:<rev> -w <工作区>
                                                                   # 机器一轮：按新单逐格比，只动有变化的条目
@@ -52,6 +52,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--by", default=None, help="谁改的（缺省 GUJI_ACTOR）")
     p.add_argument("--note", default=None, help="add：卡片头说明")
     p.add_argument("--recheck", action="store_true", help="add：标复审格")
+    p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
+    p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown）")
     p.add_argument("--field", action="append", default=[], help="set：键=JSON 值")
     p.add_argument("--src", default=None, help="add／reconcile：来源（rev:<rev>、pack:<标签>、script:<名>…）")
     p.add_argument("--event", default="", help="resolve：落成的人裁事件 id")
@@ -337,6 +339,15 @@ def cmd_pending(a) -> int:
             done = [store.set_fields(r, fields, by=by, why=a.why) for r in a.refs]
         elif act == "add":
             doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck"} if a.recheck else {})}
+            if a.reason:                          # GUJI-788：手挂的待审单必须带原因，不留 unknown（GM2 12-11）
+                from .review.pending_reason import PendingReason
+                try:
+                    doc["pending_reason"] = PendingReason(a.reason).value
+                except ValueError:
+                    sys.exit(f"✗ --reason {a.reason} 不是待审原因名（见 guji_manager/review/pending_reasons.yaml）")
+            if "pending_reason" not in doc and not a.allow_unknown:
+                sys.exit("✗ 手挂待审单要带原因：--recheck（复审）或 --reason <原因名>（如 ref_ocr_diff、lib_unrecognized）；"
+                         "确实说不清才加 --allow-unknown（会落 unknown，报表里算 bug）")
             us = _add_us(a)
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             done = []
