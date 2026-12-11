@@ -1,0 +1,1 @@
+- PATCH（12-11，CV4）：manager 自判路径（reasons_for_pending／land）也写 `pending_reason_kind`（P01 细分），不只 cv 直写；史記 0.7.x 老包 land 后 ref_ocr_diff 原先没有 kind。
