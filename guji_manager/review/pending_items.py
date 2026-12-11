@@ -37,7 +37,7 @@ from typing import Iterable
 STATES = ("open", "withdrawn", "resolved", "closed")
 #: 导出时进 `cells[]` 的状态（resolved＝已人审、留在单上显示结果，`review: human`）
 SHOWN = ("open", "resolved")
-_CELL = re.compile(r"^-?\d+:-?\d+:-?\d+[ab]?$")
+_CELL = re.compile(r"^-?\d+:-?\d+:-?\d+[ab]{0,2}$")
 #: 单头里不归条目管的键（导出时由条目重算）
 _ITEM_KEYS = ("cells", "withdrawn", "edits")
 
@@ -101,7 +101,7 @@ def norm_cell(x: str) -> str:
 def cell_sort_key(cell: str):
     out = []
     for p in str(cell).split(":"):
-        m = re.fullmatch(r"(-?\d+)([ab]?)", p)
+        m = re.fullmatch(r"(-?\d+)([ab]{0,2})", p)
         out.append((int(m[1]), m[2]) if m else (0, p))
     return out
 

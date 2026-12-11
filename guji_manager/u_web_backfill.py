@@ -30,7 +30,7 @@ from .voter import voter_ident, voter_tag
 
 #: 这些档带的字是「这格就是 X」（cut／jiazhu／main 给了字也是），可拿来当核字的字；none、unsure、figure、damaged 的字不算
 VOTE_CHAR_CHOICES = ("char", "cut", "jiazhu", "main")
-A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]?)$")
+A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]{0,2})$")
 
 
 def ledger_from_raws(book: str, raws) -> Ledger:

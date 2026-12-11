@@ -69,7 +69,7 @@ from .levels import SETTLED_VS, event_level, is_ai_by, settles_cell
 CHOICES = ("char", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged", "ai_confirm_none", "released_unsure")
 #: 已停用的取值（Book 12-04 定：网站不再发 choice=none，它会删格；判无字改发 ai_confirm_none）。读到的票一律不收、计数。
 RETIRED_CHOICES = ("none",)
-A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]?)$")
+A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]{0,2})$")
 #: 人裁里算「定了这一格」的 payload.v
 HUMAN_VS = SETTLED_VS  # 口径只在 feedback/levels.py 定义一处（清理计划 1.8）
 BOX_TOL = 8.0

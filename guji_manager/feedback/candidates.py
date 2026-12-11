@@ -42,7 +42,7 @@ BATCH_PREFIX = "candidates-"
 
 _REASON = re.compile(r"^[a-z][a-z0-9_]*$")   # 只查写法；值在不在表里由读的一方 review.pending_reason.parse 判（feedback 不许 import review）
 _LIST_ID = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
-_CELL = re.compile(r"^(?P<book>[A-Za-z][A-Za-z0-9_-]*):(?P<page>\d+):(?P<col>\d+):(?P<slot>-?\d+)(?P<sub>[ab]?)$")
+_CELL = re.compile(r"^(?P<book>[A-Za-z][A-Za-z0-9_-]*):(?P<page>\d+):(?P<col>\d+):(?P<slot>-?\d+)(?P<sub>[ab]{0,2})$")
 
 
 def candidates_dir() -> Path:

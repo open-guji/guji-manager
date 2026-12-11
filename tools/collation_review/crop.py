@@ -18,7 +18,7 @@ def page_img(v,page):
         Image.open(io.BytesIO(data)).convert('RGB').save(fn)
     return Image.open(fn)
 def key(a):
-    m=re.match(r'(\d+):(\d+):(-?\d+)([ab]?)',a); return int(m[1]),int(m[2]),int(m[3]),m[4]
+    m=re.match(r'(\d+):(\d+):(-?\d+)([ab]{0,2})',a); return int(m[1]),int(m[2]),int(m[3]),m[4]
 def crop(v,a0,a1,out,label=''):
     pg,col,_,_=key(a0)
     d=cord(v); P=next(p for p in d['pages'] if p['page']==pg)

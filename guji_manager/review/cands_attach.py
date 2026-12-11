@@ -116,7 +116,7 @@ def attach(cards: list[dict], cands: dict[str, dict]) -> int:
     return n
 
 
-_CELL = __import__("re").compile(r"^(-?\d+):(-?\d+):(-?\d+)([ab]?)$")
+_CELL = __import__("re").compile(r"^(-?\d+):(-?\d+):(-?\d+)([ab]{0,2})$")
 
 
 def cards_of_items(book: str, items: list[dict]) -> list[dict]:

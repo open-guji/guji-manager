@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.146] - 2026-12-11
+- PATCH（12-11，CV0，Sheldon 令，配 cv v0.10.63）：夹注嵌套小注两字母子列（`6ba`＝外层左行里嵌套小注的右行）。格位正则放宽到 `[ab]{0,2}`；`seg pins-lint` 改按子列路径查（每层 a 在 b 右、嵌套每行各自自上而下；旧 `nested` 字段与三字母子列报错）；分行稿出 `<…|…<…|…>…>` 并能转回格位；含两字母子列的章写 char v0.7／cord v0.3（其余仍旧版）。方案见 cv `doc/design/夹注嵌套小注坐标.md`。从 v0.7.145 切＋cherry-pick，不带 dev 上 GM3 book_pairs（MINOR 待发）。
+- PATCH（12-11，QTW）：ref_missing 认 □（Kanripo 阙字占位），归 ref_lacuna（与 cv v0.10.63 副本同改）。
+
 ## [0.7.145] - 2026-12-11
 - PATCH（12-11，Book/T41）：任务完成通知不再等「名下没有排队／在跑的单」或「整批结束」：成功／取消的单收尾满 `GUJI_JOBS_DONE_NOTIFY_MIN`（缺省 2）分钟就通知（同人同批合成一条，正文写明其余单各自收尾后另行通知）。原先长期有单在队的线完成后平均晚 50–240 分钟（WYG-三国志线 240／SGW 119／QTW 102／汉书 67），不是丢失而是被批量攒着发。
 - PATCH（12-11）：`notify_due` 的 `UPDATE job SET notified_at` 用 `INDEXED BY job_unnotified` 钉住部分索引；原先 D1 走 job_status 每次读 1.4 万行终态单（实测改后 1 行），guji-jobs 每天省约 3500 万行读。

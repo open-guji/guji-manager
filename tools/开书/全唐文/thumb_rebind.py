@@ -33,7 +33,7 @@ def idx(pg):
 rows=[];stat={'ok':0,'weak':0,'nothumb':0,'nocand':0}
 for e in evs:
     k=e['target']['key']; _,pg,col,sl=k.split(':'); pg,col=int(pg),int(col)
-    m=re.fullmatch(r'(-?\d+)([ab]?)',sl); slot=int(m.group(1)); sub=m.group(2)
+    m=re.fullmatch(r'(-?\d+)([ab]{0,2})',sl); slot=int(m.group(1)); sub=m.group(2)
     f=f"{FG}/patches/v2_{k.replace(':','_')}.png"
     row={"event":e['id'],"key":k,"ts":e['ts'],"shape":(e.get('payload') or {}).get('shape'),"anchor":None,"evidence":{}}
     rows.append(row)

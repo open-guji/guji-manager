@@ -270,7 +270,7 @@ def review_rate(pages_json: dict, pending_json: dict, *, body_only: bool = True,
 
 def _anchor_key(a: str) -> list:
     return [(0, int(x), "") if x.lstrip("-").isdigit() else (1, 0, x)
-            for x in re.split(r":|(?<=\d)(?=[ab]$)", a) if x]
+            for x in re.split(r":|(?<=\d)(?=[ab]{1,2}$)", a) if x]
 
 
 # ---------------------------------------------------------------- 取数（CLI）

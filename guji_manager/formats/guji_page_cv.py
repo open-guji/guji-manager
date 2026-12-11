@@ -230,7 +230,7 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                               "cv_id": s.id, "note": "排除名单·非字（墨污/切坏）"})
                 continue
             # 人钉整列把夹注格 kind 写成裸 jiazhu（带 sub a/b）时按 sub 认回（全唐文 115 p113，同 render_page）
-            kind = f"jiazhu_{s.sub}" if s.kind == "jiazhu" and s.sub in ("a", "b") else s.kind
+            kind = f"jiazhu_{s.sub[-1]}" if s.kind == "jiazhu" and s.sub and s.sub[-1] in ("a", "b") else s.kind   # 两字母子列（嵌套小注）按最里一层
             lane = LANE_OF_KIND.get(kind, "main")
             i = len(text)
             if s.char is None:                 # 不知道原字：v0.2 写可见的「□」并记进页上 lacuna

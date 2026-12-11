@@ -202,7 +202,7 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
 def parse_slot_ref(s: str) -> tuple[int, int, str | None]:
     """`7`／`7a`／`7-11`／`7-11b` → (起, 止, 半边或 None)。"""
     import re
-    m = re.fullmatch(r"\s*(\d+)(?:-(\d+))?([ab])?\s*", s)
+    m = re.fullmatch(r"\s*(\d+)(?:-(\d+))?([ab]{1,2})?\s*", s)
     if not m:
         raise PinError(f"格号写成 7、7a、7-11 或 7-11a（收到 {s!r}）")
     lo = int(m.group(1))
@@ -222,7 +222,7 @@ def lint_cells(cells: list[dict]) -> tuple[list[str], list[str]]:
     口径按中心库现有钉子定（12-03 四书 926 条）：格号可以不从 1 起、可以跳号（只钉了一段）；夹注可以只有一半
     （单行小注）；kind 可以是 char 带 sub；坐标可以略为负（列窗外）。这些都**不报**。报错的只有确定写坏了的：
     坐标不是有限数；同一格 a、b 都在却 a 在左（a 是右行，列图 x 大）；格号顺序与 y 顺序相反超过 `LINT_ORDER_PX`
-    （带 ``nested`` 的嵌套小注格除外：只查嵌套每行各自自上而下，口径见 doc 钉子说明「嵌套小注」）。不同格的框叠上只提示（现有钉子里有有意叠的，如全唐文 027:1:5）。"""
+    （两字母子列的嵌套小注格除外：只查嵌套每行各自自上而下，口径见 cv doc/design/夹注嵌套小注坐标.md）。不同格的框叠上只提示（现有钉子里有有意叠的，如全唐文 027:1:5）。"""
     import math
     errs: list[str] = []
     hints: list[str] = []
@@ -234,27 +234,34 @@ def lint_cells(cells: list[dict]) -> tuple[list[str], list[str]]:
     if errs:
         return errs, hints
     groups = sorted(_groups(cells), key=lambda g: int(g[0]["slot"]))
-    # 嵌套小注（夹注半行里再夹双行小注，格带 nested=a|b）：格号按读序排（嵌套右行先、左行后），y 会回头一次，
-    # 不查整列自上而下，改为嵌套每一行各自自上而下（MJ 12-11 脉经 2:17:1）
-    plain = [g for g in groups if not all(c.get("nested") for c in g)]
+    # 嵌套小注（夹注半行里再夹双行小注，子列两个字母 ba／bb，cv doc/design/夹注嵌套小注坐标.md，12-11 定）：嵌套格号从嵌套起始格
+    # 逻辑地数，与外层另一行同号不同高，整列自上而下只看外层（子列 0–1 个字母）的格，嵌套每一行另查各自自上而下
+    def sub(c):
+        return c.get("sub") or ""
+    for c in cells:
+        if "nested" in c:
+            errs.append(f"第 {c.get('slot')}{sub(c)} 格带临时字段 nested：改写成两字母 sub（ba／bb），见 cv doc/design/夹注嵌套小注坐标.md 第五节")
+        if len(sub(c)) > 2 or any(ch not in "ab" for ch in sub(c)):
+            errs.append(f"第 {c.get('slot')}{sub(c)} 格 sub={c.get('sub')!r}（只许 0–2 个 a／b 字母）")
+    plain = [[c for c in g if len(sub(c)) < 2] for g in groups]
+    plain = [g for g in plain if g]
     tops = [min(c["y0"] for c in g) for g in plain]
     for g, t0, t1 in zip(plain[1:], tops, tops[1:]):
         if t1 < t0 - LINT_ORDER_PX:
             errs.append(f"第 {g[0]['slot']} 格在上一格上面（格号要自上而下）")
-    for c in cells:
-        if c.get("nested") not in (None, "a", "b"):
-            errs.append(f"第 {c.get('slot')}{c.get('sub') or ''} 格 nested={c.get('nested')!r}（只认 a、b）")
-    for side in ("a", "b"):
-        ns = sorted((c for c in cells if c.get("nested") == side), key=lambda c: int(c["slot"]))
+    for lane in sorted({sub(c) for c in cells if len(sub(c)) == 2}):
+        ns = sorted((c for c in cells if sub(c) == lane), key=lambda c: int(c["slot"]))
         for p, q in zip(ns, ns[1:]):
             if q["y0"] < p["y0"] - LINT_ORDER_PX:
-                errs.append(f"嵌套小注{side}行第 {q['slot']}{q.get('sub') or ''} 格在上一格上面（嵌套每行格号要自上而下）")
+                errs.append(f"嵌套小注 {lane} 行第 {q['slot']}{lane} 格在上一格上面（嵌套每行格号要自上而下）")
     for g in groups:
         s = g[0]["slot"]
-        a = [c for c in g if (c.get("sub") or "") == "a"]
-        b = [c for c in g if (c.get("sub") or "") == "b"]
-        if len(a) == 1 and len(b) == 1 and (a[0]["x0"] + a[0]["x1"]) / 2 <= (b[0]["x0"] + b[0]["x1"]) / 2:
-            errs.append(f"第 {s} 格 a 在 b 左边（a 是夹注右行，列图 x 要大）")
+        for par in sorted({sub(c)[:-1] for c in g if sub(c)}):
+            a = [c for c in g if sub(c) == par + "a"]
+            b = [c for c in g if sub(c) == par + "b"]
+            if len(a) == 1 and len(b) == 1 and (a[0]["x0"] + a[0]["x1"]) / 2 <= (b[0]["x0"] + b[0]["x1"]) / 2:
+                errs.append(f"第 {s} 格 {par}a 在 {par}b 左边（a 是右行，列图 x 要大）" if par else
+                            f"第 {s} 格 a 在 b 左边（a 是夹注右行，列图 x 要大）")
     # 不同格号的两框真叠上（x、y 都交）才算交叠：职名页一列里人名、官衔左右错开，y 交而 x 不交是常态
     for i, p in enumerate(cells):
         for q in cells[i + 1:]:
