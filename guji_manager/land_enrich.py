@@ -130,6 +130,9 @@ def add_causes(cells: list[dict], products: Path, book: str, glyph_db: Path | No
     res = book_causes(products, book, glyph_db=cause_db or glyph_db)
     doc = {"cells": [dict(c) for c in cells]}
     stamp(doc, reasons_for_pending(doc, products, book, glyph_db=glyph_db))
+    for c in doc["cells"]:                       # 细分型只属 P01：manager 重判后原因变了，cv 带来的旧 kind 不能留（脉经 12-11：C01 格带着 shift／other）
+        if c.get("pending_reason") != "ref_ocr_diff":
+            c.pop("pending_reason_kind", None)
     if cv_reasons and os.environ.get(REASON_SOURCE_ENV, "manager") == "cv":
         sp = specs()
         for c in doc["cells"]:
