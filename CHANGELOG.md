@@ -4,6 +4,13 @@
 
 ## [未发版]
 
+## [0.7.136] - 测试中
+- PATCH（12-11，GM2，CV0 去读口兜底，配 cv v0.10.59＋D1 迁移＋Worker v0.1.15）：`levels.event_level` 不再按 actor 推——缺 `payload.level` 的事件一律 None（仅 HUMAN_MODEL_BATCHES 人授意批算 human；needs_review／cell_review／无裁决的 admit_candidate 给 None，写了 level 的 admit_candidate 仍是人裁）；新增 `legacy_event_level`（推库闸判「旧口径会给级别」与 level_backfill 用）；推库闸对有 admit/reject/unclear 裁决的 admit_candidate 也要求写 level；level_backfill 加 `--only-path`；tests/from_cv 夹具与 LEVEL_SQL 换新；pick2 补登命令快照。写端须带 level（用 feedback.levels.provenance）。
+collect: 放行闸加文意中档放宽（mid_relax，己已巳/千干于/予子于），缺省不变；规则文档第 19 节（GM3 12-10，全唐文清单 #8/#11）
+ctx-ruling write 加 --coord：K 档 coord 整理本字与邻格佐证传给放行闸；collect.coord_agree_of 算 k/n（GM3 12-10）
+collect: 同步 cv db853be——release_gate 加 diff_hold（缺省 False）与 ref_diff_blind；写入器 admit_gate、collect 落库、glyph_audit_ai 缺省开：机器首选≠整理本字、不同义不同组的 B 档格不放行（Sheldon 12-10）
+collect: 同步 cv ae6a5da——release_gate／admit_gate 加 ref_tier（缺省 very_high；high/mid 时取机器首选不被 diff_hold 拦，取参校字仍拦；书层键 seed_admit.ref_quality_tier）
+
 ## [0.7.135] - 2026-12-10
 - PATCH（12-10，GM2，QTW 全唐文经验推广）：待审原因标签三处错标修复：①刻例数读不到（没接字形库）时不再一律标 lib_missing，落 lib_unrecognized(lib_diff)，真 0 例才 lib_missing（全唐文 99/100 格误标）；②新增 R04 ref_none_solo「无参校本·单证据」（route llm，ui pick，原落 lib_unrecognized 细分 no_ref，旧人裁绑丢仍归 X01）；③与 cv v0.10.58 的 char_decide_reasons 副本对齐（并格 T27、符号格、none_cols）。已出过标签的册要从 char_decide 起重算才变，只改标签不改放行。
 - PATCH（12-10，GM3／GM4）：放行闸：二选一盲读 pick2 不放、Kanripo :zi 描述证据 zi（限参校本为 Kanripo 的书）、文意中档放宽 mid_relax（仅己已巳/千干于/予子于，缺省关）；ctx-ruling 写入器 --coord 接入 K 档 coord_agree；AI 放行规则文档第19、21节（参校本质量档、alt 列不放）。
