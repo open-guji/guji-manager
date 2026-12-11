@@ -589,7 +589,7 @@ def st_audit(ctx):
 
 
 # ───────── S8 看图联系页 ─────────
-CELL_ID = re.compile(r"^(?P<book>[^:]+):(?P<page>\d+):(?P<col>\d+):(?P<slot>\d+)(?P<sub>[ab])?$")
+CELL_ID = re.compile(r"^(?P<book>[^:]+):(?P<page>\d+):(?P<col>\d+):(?P<slot>\d+)(?P<sub>[ab]{1,2})?$")
 
 
 def parse_cell_id(cid: str):

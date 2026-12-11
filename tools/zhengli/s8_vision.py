@@ -191,7 +191,7 @@ def validate(book: str, rows: list[dict], judge: str, ts: str, wenyi: set[str] |
     """空 verdict 先报；其余交给 vision.parse_jsonl（同一套规则，不另立）。"""
     import tempfile
     errs = [f"简表第 {r['_line']} 行：{r['cell']} 在文意定清单里，ok/wrong 不是看图结论，走人裁（只许 unsure）"
-            for r in rows if wenyi and re.sub(r"[ab]$", "", r["cell"]) in wenyi and r["verdict"] in ("ok", "wrong")]
+            for r in rows if wenyi and re.sub(r"[ab]{1,2}$", "", r["cell"]) in wenyi and r["verdict"] in ("ok", "wrong")]
     errs += [f"简表第 {r['_line']} 行：{r['cell']} 还没填 verdict" for r in rows if not r["verdict"]]
     todo = [r for r in rows if r["verdict"]]
     with tempfile.TemporaryDirectory() as td:

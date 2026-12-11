@@ -40,7 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 #: 格键：`册:页:列:格[a|b]`，格可以是 -1（页边格）
-CELL_RE = re.compile(r"^(?P<book>[^:~]+):(?P<page>\d+):(?P<col>-?\d+):(?P<slot>-?\d+)(?P<sub>[ab]?)$")
+CELL_RE = re.compile(r"^(?P<book>[^:~]+):(?P<page>\d+):(?P<col>-?\d+):(?P<slot>-?\d+)(?P<sub>[ab]{0,2})$")
 MATCHED = ("同格", "改号")
 DELETED = "删"
 ADDED = "新增"

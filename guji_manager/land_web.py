@@ -32,7 +32,7 @@ from .u_migrate import book_of_prefix
 from .util import vcs
 from .voter import is_member, voter_by, voter_tag
 
-A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]?)$")
+A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})$")
 # 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
 OWNER_ANON = {"010088dcf43c462b": "sheldon"}
 # 不给字的档（GM4 12-05 第三期）：只写人裁事件（网站待审即消失）；图片格（figure 不带 unk）同 collect 落 □，

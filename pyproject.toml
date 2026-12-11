@@ -36,4 +36,4 @@ include = ["guji_manager*"]
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-guji_manager = ["formats/guji_char_v0.5.schema.json", "formats/guji_char_v0.6.schema.json", "formats/guji_norm_v0.3.schema.json", "review_triage/review_grid.tpl.html", "opinions/rules.json", "review/pending_reasons.yaml", "datastore/schema.sql", "datastore/schema_d1.sql", "jobs/schema.sql", "jobs/schema_d1.sql", "config/databases.toml", "review_pages/templates/*", "review_pages/fonts/*"]
+guji_manager = ["formats/guji_char_v0.5.schema.json", "formats/guji_char_v0.6.schema.json", "formats/guji_char_v0.7.schema.json", "formats/guji_cord_v0.3.schema.json", "formats/guji_norm_v0.3.schema.json", "review_triage/review_grid.tpl.html", "opinions/rules.json", "review/pending_reasons.yaml", "datastore/schema.sql", "datastore/schema_d1.sql", "jobs/schema.sql", "jobs/schema_d1.sql", "config/databases.toml", "review_pages/templates/*", "review_pages/fonts/*"]

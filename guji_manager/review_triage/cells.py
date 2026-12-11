@@ -22,7 +22,7 @@ class CellId:
     @classmethod
     def parse(cls, cid: str) -> "CellId":
         b, p, c, s = cid.split(":")
-        m = re.fullmatch(r"(\d+)([ab]?)", s)
+        m = re.fullmatch(r"(\d+)([ab]{0,2})", s)
         if not m:
             raise ValueError(f"格号不认识：{cid}")
         return cls(b, int(p), int(c), int(m.group(1)), m.group(2))

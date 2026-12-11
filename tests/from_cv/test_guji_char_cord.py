@@ -476,3 +476,30 @@ def test_first_choice_skips_placeholders():
     assert cc.first_choice({"lib_top": [{"c": "〓"}], "alt": [{"c": "▣"}, {"c": "纏"}]}) == ("纏", "alt")
     assert cc.first_choice({"ref": {"c": "〓"}, "lib_top": [{"c": "▣"}], "ctx": {"c": "却"}}) == ("却", "ctx")
     assert cc.first_choice({"stale": {"c": "〓"}, "refc": "▣", "lib_top": [{"c": "□"}], "alt": [{"c": "〓"}]}) == (None, "none")
+
+
+def test_nested_note_lines_roundtrip():
+    """夹注里再夹双行小注（两字母子列，char v0.7，cv doc/design/夹注嵌套小注坐标.md）：分行稿写嵌套 <…|…<…|…>…>，
+    转回格位逐个相同；没有嵌套的列照旧。"""
+    from guji_manager.formats import guji_char_cord as gcc
+    a = ["17:1:1", "17:1:2a", "17:1:3a", "17:1:4a", "17:1:5a", "17:1:6a", "17:1:2b",
+         "17:1:3ba", "17:1:4ba", "17:1:5ba", "17:1:3bb", "17:1:4bb", "17:1:5bb", "17:1:6b", "17:1:7"]
+    cs = "正右右右右右沙一作涉又作妙達文"
+    char = {"pages": [{"page": 17, "columns": [{"col": 1, "cells": [{"a": k, "c": c} for k, c in zip(a, cs)]},
+                                                {"col": 2, "cells": [{"a": "17:2:1", "c": "甲"}, {"a": "17:2:2a", "c": "乙"},
+                                                                     {"a": "17:2:2b", "c": "丙"}]}]}]}
+    md = gcc.char_to_lines_md(char)
+    assert md == "<!-- p17 -->\n正<右右右右右|沙<一作涉|又作妙>達>文\n甲<乙|丙>\n"
+    assert gcc.lines_slots(md) == a + ["17:2:1", "17:2:2a", "17:2:2b"]
+    assert gcc.char_schema_for(char) == gcc.CHAR_SCHEMA_URL_V07
+    assert gcc.parse_key("17:1:6ba") == (17, 1, 6, "ba")
+
+
+def test_nested_note_two_segments_in_lane():
+    """嵌套在外层右行、外层左行之后又一段一层夹注：各段分开写。"""
+    from guji_manager.formats import guji_char_cord as gcc
+    a = ["3:1:1a", "3:1:2aa", "3:1:3aa", "3:1:2ab", "3:1:4a", "3:1:1b", "3:1:2b", "3:1:5a", "3:1:5b"]
+    char = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": k, "c": c} for k, c in zip(a, "甲子丑寅乙丙丁戊己")]}]}]}
+    md = gcc.char_to_lines_md(char)
+    assert md == "<!-- p3 -->\n<甲<子丑|寅>乙|丙丁><戊|己>\n"
+    assert gcc.lines_slots(md) == a

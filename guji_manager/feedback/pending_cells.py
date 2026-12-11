@@ -28,7 +28,7 @@ from ..products_io import DECIDE_STEPS, active_step, layer_strict
 
 SCHEMA = "guji-pending-cells/0.1"
 PATCH_KIND = "char_patch"
-_CELL = re.compile(r"(\d+):(\d+):(-?\d+)([ab]?)")
+_CELL = re.compile(r"(\d+):(\d+):(-?\d+)([ab]{0,2})")
 
 
 def _human_settled_excluded(ch: dict) -> bool:

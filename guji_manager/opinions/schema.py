@@ -29,7 +29,7 @@ PROFILES = ("published", "proofing")
 STATUSES = ("new", "to_normalize", "superseded", "dup", "forwarded", "auto_accepted", "auto_rejected",
             "to_user", "discussing", "accepted", "rejected", "applied", "reverted")
 
-CELL_RE = re.compile(r"^\d+:\d+:-?[1-9]\d*[ab]?$")
+CELL_RE = re.compile(r"^\d+:\d+:-?[1-9]\d*[ab]{0,2}$")
 VOL_RE = re.compile(r"^\d{3}$")
 ID_RE = re.compile(r"^op_[a-z0-9:_-]+_[0-9a-f]{10}(?:_\d+)?$")
 
