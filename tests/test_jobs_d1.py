@@ -481,3 +481,20 @@ def test_lost_streak_reset_by_success_and_off_switch(conn, monkeypatch):
     assert S.claim(conn, "cc-Z-1") is not None
 
 
+
+
+def test_cloud_heavy_tier(conn, monkeypatch):
+    """云机（provider=anthropic）刚失联过、近 2h 没成功：不领重型单；成一单轻单后再放（12-11）。"""
+    store_d1._BACKOFF.clear()
+    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
+    conn.batch([("INSERT INTO machine (id, name, machine_uuid, env_kind, provider, caps, pool, enabled) VALUES ('cc-T-1','cc-T-1','u','claude-cloud','anthropic','[\"heavy\"]','heavy',1)", [])])
+    _lose(conn, "cc-T-1", 1)                                             # 近 2h 一次失联、无成功
+    _set(conn, "UPDATE job SET status = 'cancelled' WHERE status = 'queued'")   # 失联退回的那条先撤掉
+    store_d1._BACKOFF.clear()
+    S.submit(conn, _spec("hb", steps={"from": None, "to": None}), "hv", by="A20", why="测")
+    assert S.claim(conn, "cc-T-1") is None                                # 重型不给
+    S.submit(conn, _spec("lb", steps={"from": "cell_traits", "to": None}), "lt", by="A20", why="测")
+    j, att = S.claim(conn, "cc-T-1")                                      # 轻单给
+    S.finish(conn, j["id"], att["id"], "succeeded")
+    store_d1._BACKOFF.clear()
+    assert S.claim(conn, "cc-T-1") is not None                            # 成功后放重型

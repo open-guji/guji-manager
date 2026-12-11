@@ -1108,6 +1108,11 @@ def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, ar
     for x, c in zip(doc.get("cells", []), cells):
         r = classify(c, ctx)
         out[x["cell"]] = (r, detail_of(r, c, ctx))
+        k = kind_of(r, c, ctx)                    # 细分型（P01）：manager 自判路径也写，不只 cv 直写（史記 0.7.x 老包 land 后 ref_ocr_diff 没有 kind）
+        if k:
+            x["pending_reason_kind"] = k
+        else:
+            x.pop("pending_reason_kind", None)
         if suspect:
             v = ref_suspect(c, bigrams)
             if v:
