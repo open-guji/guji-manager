@@ -1,1 +1,0 @@
-- PATCH（12-11，GM2，Book 令）：①租约默认 10→4 分钟（心跳 60 秒，失联单少占约 6 分钟；`GUJI_JOBS_LEASE_MIN` 可调）；②云机（machine.provider=anthropic）领重型单要近 2 小时有成功或这 2 小时一次失联也没有，刚失联过又没成功的只给轻单，成一单轻单后再放重型（`GUJI_JOBS_HEAVY_RECENT_H`，0 关闭）。

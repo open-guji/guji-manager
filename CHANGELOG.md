@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.7.144] - 2026-12-11
+- PATCH（12-11，EXE2，Sheldon 同意）：放宽连续失联退避：退避基数 4→1 小时、封顶 24→4 小时（`GUJI_JOBS_LOST_BACKOFF_H`／`GUJI_JOBS_LOST_BACKOFF_CAP_H` 仍可调）；撤销 0718aad 的「半冻结」规则（近 12 次失联 ≥5 且 ≥2×成功也退避），不再压住偶尔成功的机器。起因：排队 37 单，cc-B 24 台、cc-C 9 台空闲机仍在退避、不领单。`GUJI_JOBS_LOST_STREAK=0` 仍可关闭。
+- PATCH（12-11，GM2，Book 令）：①租约默认 10→4 分钟（心跳 60 秒，失联单少占约 6 分钟；`GUJI_JOBS_LEASE_MIN` 可调）；②云机（machine.provider=anthropic）领重型单要近 2 小时有成功或这 2 小时一次失联也没有，刚失联过又没成功的只给轻单，成一单轻单后再放重型（`GUJI_JOBS_HEAVY_RECENT_H`，0 关闭）。
+- PATCH（12-11，CV4）：manager 自判路径（reasons_for_pending／land）也写 `pending_reason_kind`（P01 细分），不只 cv 直写；史記 0.7.x 老包 land 后 ref_ocr_diff 原先没有 kind。
+
 ## [0.7.142] - 2026-12-11
 - PATCH（12-11，MJ，GM2 审）：`guji land` 两处修复：①待审原因计算也传 glyph_db（存在且非 0 字节才给），此前只给 cause_db 时 lib_own=None，P01 被误标 C01 stage_missing（脉经 41 格）；②`VISIBLE_KEYS` 加 `pending_reason`，重标待审原因只改它时也写条目。
 - PATCH（12-11，GM2）：并入 v0.7.141（SqlSource 主键键集分页，Admin）已在 dev 的内容；v0.7.141 的 rc 未合 main，号不再用。

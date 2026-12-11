@@ -1,1 +1,0 @@
-- PATCH（12-11，EXE2，Sheldon 同意）：放宽连续失联退避：退避基数 4→1 小时、封顶 24→4 小时（`GUJI_JOBS_LOST_BACKOFF_H`／`GUJI_JOBS_LOST_BACKOFF_CAP_H` 仍可调）；撤销 0718aad 的「半冻结」规则（近 12 次失联 ≥5 且 ≥2×成功也退避），不再压住偶尔成功的机器。起因：排队 37 单，cc-B 24 台、cc-C 9 台空闲机仍在退避、不领单。`GUJI_JOBS_LOST_STREAK=0` 仍可关闭。
