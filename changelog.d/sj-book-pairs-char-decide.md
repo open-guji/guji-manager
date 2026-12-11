@@ -1,1 +1,0 @@
-- PATCH（12-11，SJ-batch，史記）：`book_pairs` 读书层字对也认 `char_decide` 段名（顶层与 `params.char_decide`；seed_admit 改名后史記等书写在这里，原来只认 seed_admit 读不到）。
