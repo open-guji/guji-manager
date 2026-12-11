@@ -541,7 +541,8 @@ def notify_due(conn) -> list[dict]:
     返回 [{by, batch, done, total, counts, jobs:[...]}]：done＝该批是否已全部结束，total／counts 是整批（含早先已通知的）单数。"""
     fail_cut = "strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ?1 || ' minutes')"
     rows = conn.batch([(
-        f"UPDATE job SET notified_at = {NOW}"
+        # INDEXED BY：不钉的话 D1 走 job_status（status 等值）把 1.4 万行终态单全读一遍；部分索引 job_unnotified 只含没通知的（通常 0 行）。
+        f"UPDATE job INDEXED BY job_unnotified SET notified_at = {NOW}"
         f" WHERE notified_at IS NULL AND status IN {_TERM_SQL} AND ("
         f"   (status IN ('failed', 'blocked') AND finished_at <= {fail_cut})"
         f"   OR ({_BATCH.format(t='job')} IS NOT NULL AND NOT {_BATCH_OPEN.format(t='job')})"
