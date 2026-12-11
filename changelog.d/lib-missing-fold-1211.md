@@ -1,0 +1,1 @@
+- MINOR（12-11，CV4，GM2 定）：L01 lib_missing 前加同字异码位折叠：参校字本书刻例 0 例（或首次进库）时，机器字／库候选前 6／异体表 variants_of 里有 T1／T2 异体、本书刻例 ≥3 的，不归 L01，往后落（P01 codepoint／V01）。脉经 12-11 lib_missing 约 49 格里 35 格翻出（黄/属/歴/顚 等）；榖→穀 没有异体边，仍 L01，要异体表补边。manager_api／_cv 新增 variants_of。
