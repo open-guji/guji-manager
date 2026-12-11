@@ -85,6 +85,7 @@ class Cell:
     page_kind: str | None = None                       # 非正文页型（border_detect_gate page_type≠body，或职名页分支 roster）；正文页是 None。非正文页不判 S01
     col_agree: float | None = None                     # 本列（含已放行格）有参校字的格里机器字＝参校字的比例；不知道是 None（照旧算弱证据）
     bleed: bool = False                                # cell_shrink 给这格打了 boundary_ink 旗（框线／邻字墨溢进格框，A22 11-08 L04 残片判据第 2 条）；没读到就是 False
+    ref_unreadable: bool = False                       # 本页配了参校本却读不到（align_ref note「整理本读不到」）：管线缺件 C01 ref_corpus，不是设计上无参校（GUJI-788 #43）
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
     wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
     evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`）里的格：evict_review 码不再算 seg_defect（T27）
@@ -132,6 +133,7 @@ class Context:
     page_noref: Counter = field(default_factory=Counter)
     page_weak: Counter = field(default_factory=Counter)
     col_noref: Counter = field(default_factory=Counter)
+    col_diff: dict = field(default_factory=dict)        # 列 → 本列「有参校字且机器字≠参校字」的行号集，给 P01 shift 型用
     lib_n: Callable[[str], int] | None = None            # 老口径刻例数（含借来的）；只在没给 lib_split 时兜底
     are_variants: Callable[[str, str], bool] | None = None
     same_writing: Callable[[str, str], bool] | None = None      # 同一个字的不同写法（cv 暂归一表 forms，比 are_variants 窄）；Z 类折叠解法给字用它，没给退回 are_variants
@@ -145,6 +147,36 @@ def _page(cid: str) -> str:
     return ":".join(cid.split(":")[:-2])
 
 
+def _row(cid: str) -> int:
+    import re
+    m = re.match(r"\d+", cid.split(":")[-1])
+    return int(m.group()) if m else -1
+
+
+#: P01 ref_ocr_diff 细分（GUJI-788 #41，ref-ocr-diff 根因报告分型）：只用格内与同列事实判的几型，写成 ``<型>:<参校字>><机器字>``。
+#:   no_top    机器无首选（候选空）
+#:   shift     同列相邻行也「机器≠参校」（邻格错位，连着不一致）
+#:   codepoint 两字是异体／同字写法（码位、口径不同）
+#:   near      手工形近表里的一对（一方看错）
+#:   other     以上都不是（含参校拆字／造字 ref_frag，待 IDS 部件接入再分出）
+REF_OCR_KINDS = ("no_top", "shift", "codepoint", "near", "other")
+
+
+def ref_ocr_kind(c: "Cell", ctx: "Context | None") -> str:
+    if not c.cands and not c.char:
+        return "no_top"
+    if ctx is not None:
+        rows = ctx.col_diff.get(_col(c.id)) or set()
+        r = _row(c.id)
+        if r >= 0 and (r - 1 in rows or r + 1 in rows):
+            return "shift"
+        if c.has_ref and c.char and ctx.are_variants and ctx.are_variants(c.ref, c.char):
+            return "codepoint"
+    if c.has_ref and c.char and tuple(sorted((c.ref, c.char))) in _near_pairs():
+        return "near"
+    return "other"
+
+
 def _col(cid: str) -> str:
     return ":".join(cid.split(":")[:-1])
 
@@ -154,6 +186,8 @@ def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=No
     ctx = Context(lib_n=lib_n, are_variants=are_variants, lib_split=lib_split, glyph_pending=frozenset(glyph_pending),
                   edge_tier=edge_tier, lib_own=lib_own, same_writing=same_writing)
     for c in cells:
+        if c.has_ref and c.char != c.ref:
+            ctx.col_diff.setdefault(_col(c.id), set()).add(_row(c.id))
         if not c.has_ref and not c.ref_by_design:
             if c.ref is None or not ref_missing(c.ref):      # 〓 是整理本缺字（R01），不算「无对位」（S01 深挖 11-06，与列一支同口径）
                 ctx.page_noref[_page(c.id)] += 1
@@ -368,6 +402,7 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.MACHINE_CHANGED: lambda c, x: c.recheck and c.note.startswith(MACHINE_CHANGED_NOTE) and MACHINE_OVERRULE_MARK in c.note,
     R.RECHECK: lambda c, x: c.recheck,
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
+    R.STAGE_MISSING: lambda c, x: c.ref_unreadable and not c.has_ref and not c.ref,
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
         or (bool(c.codes & {"seg_defect"}) and not c.strong_agree) or JIAZHU_UNEVEN in c.codes
         or (c.wide and not c.strong_agree)
@@ -521,7 +556,7 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     if reason is R.SEG_DEFECT:
         return SELFCHECK_DETAIL + seg_kind_of(c) if c.src == SELFCHECK_SRC else seg_kind_of(c)
     if reason is R.STAGE_MISSING:
-        return f"glyph_db:{c.ref or ''}"
+        return "ref_corpus" if c.ref_unreadable and not c.has_ref else f"glyph_db:{c.ref or ''}"
     if reason is R.EVICT_RECHECK:
         return EVICT_REVIEW
     if reason is R.LIB_MISSING:
@@ -538,7 +573,9 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
         return f"{c.group.get('id') or ''}:{mode}" if mode in GROUP_SCENES else str(c.group.get("id") or "")
     if reason in (R.HARD_PAIR, R.NEAR_FORM_GUARD, R.VARIANT_PAIR):
         return "/".join(sorted({v for v in (c.ref, c.char, c.top) if v}))
-    if reason in (R.REF_OCR_DIFF, R.REF_FINAL_DIFF, R.LIB_SPARSE_DISSENT):
+    if reason is R.REF_OCR_DIFF:
+        return f"{ref_ocr_kind(c, ctx)}:{c.ref or ''}>{c.char or ''}"
+    if reason in (R.REF_FINAL_DIFF, R.LIB_SPARSE_DISSENT):
         return f"{c.ref or ''}>{c.char or ''}"
     if reason is R.GLYPH_PENDING:
         return c.pua_code or ""
@@ -645,6 +682,12 @@ def _ref_by_design(root: Path, name: str) -> bool:
     return any(n in note for n in NOREF_NOTES)
 
 
+def _ref_unreadable(root: Path, name: str) -> bool:
+    """配了参校本却读不到（note「整理本读不到」，不含声明无参照）→ C01 ref_corpus。"""
+    ar = _load_layer(root / "align_ref" / name, "align_ref") or {}
+    return ar.get("ref_kind") != "none" and "整理本读不到" in str(ar.get("note") or "")
+
+
 def _none_cols(root: Path, name: str) -> frozenset[int]:
     """册配置 `reference_profile` 列级 none 段在本页声明的无参照列（cv align_ref 产物 `none_cols`，CV0 11-28）。"""
     ar = _load_layer(root / "align_ref" / name, "align_ref") or {}
@@ -725,6 +768,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
         cands = {c["id"]: c.get("candidates") or [] for col in gm.get("columns", []) for c in col.get("chars", [])}
         kind = _page_kind(root, f.name)
         by_design = _ref_by_design(root, f.name)
+        unreadable = _ref_unreadable(root, f.name)
         none_cols = _none_cols(root, f.name)
         frags = _frag_ids(root, f.name)
         wides = _wide_ids(root, f.name)
@@ -752,6 +796,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                                                  doubts=list(ch.get("doubts") or []) + ([PIN_REMAPPED_DOUBT] if remap else []), evidence=dict(ch.get("evidence") or {}),
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
                                                  col_agree=agree, page_kind=kind,
+                                                 ref_unreadable=unreadable,
                                                  ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
                                                  evict_verified=cid.split(":", 1)[1] in verified)
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
