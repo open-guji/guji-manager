@@ -1,1 +1,0 @@
-- MINOR（12-11，CV4，GUJI-788，GM2 定）：`guji pending add` 手挂待审单必须带原因：`--recheck`（写 recheck）或 `--reason <原因名>`；都没有就拒收，说不清才加 `--allow-unknown`（落 unknown，报表算 bug）。各书挂单脚本要补。
