@@ -473,12 +473,18 @@ def render_reasons(s: dict, prev: dict | None) -> list[str]:
     sp = reason_specs()
     out = ["## 零、按待审原因（pending_reason）", "",
            "原因码表真源 guji-manager `guji_manager/review/pending_reasons.yaml`；单上没有这个字段的格记 `unknown`。", "",
-           "| 原因 | 码 | 名 | 去向 | 格数 | 占比 |", "|---|---|---|---|---|---|"]
+           "| 原因 | 码 | 名 | 去向 | 格数 | 占比 | 下一步 |", "|---|---|---|---|---|---|---|"]
     route_n = Counter()
+    from .review.pending_reason import specs as _specs
+    nxt = {r.value: sp_.next for r, sp_ in _specs().items()}
     for r, k in sorted(s.get("by_reason", {}).items(), key=lambda kv: -kv[1]):
         code, label, route = sp.get(r, ("", "", ""))
         route_n[route or "?"] += k
-        out.append(f"| `{r}` | {code} | {label} | {route} | {k}{_d(k, pr.get(r, 0) if prev else None)} | {k / n:.1%} |")
+        out.append(f"| `{r}` | {code} | {label} | {route} | {k}{_d(k, pr.get(r, 0) if prev else None)} | {k / n:.1%} | {nxt.get(r, "")} |")
+    br = s.get("by_reason", {})
+    if br.get("stage_missing") or br.get("unknown"):
+        out += ["", f"> **先补件、补规则再看别的数字**：管线缺件（stage_missing）{br.get('stage_missing', 0)} 格——补件重跑后这些格会改标，"
+                    f"其余原因的格数暂不当基线；原因不明（unknown）{br.get('unknown', 0)} 格——是规则漏了，报 GM2 补规则。"]
     g = s.get("seg_defect_gross")
     if g:
         rs = s.get("seg_defect_resid") or {}

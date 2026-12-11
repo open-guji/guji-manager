@@ -54,7 +54,7 @@
 | D01 | [`occluded_with_ref`](occluded_with_ref/README.md) | 有遮挡 | 先改算法，改完剩下的并入 llm | GM4 | 33‡ | 4 | 0 |
 | D02 | [`occluded_no_ref`](occluded_no_ref/README.md) | 有遮挡且参校本缺 | 一定人审 | GM4 | 53‡ | 0 | 1 |
 | H01 | [`hard_pair`](hard_pair/README.md) | 极难形近 | 留到标点、专名阶段 | CV4 | 432 | 117 | 21 |
-| L01 | [`lib_missing`](lib_missing/README.md) | 少见的字 | 一定人审 | CV4 | 354 | 112 | 5 |
+| L01 | [`lib_missing`](lib_missing/README.md) | 字形库缺这个字 | 一定人审 | CV4 | 354 | 112 | 5 |
 | L02 | [`lib_sparse_dissent`](lib_sparse_dissent/README.md) | 刻例太少（11-07 起并入原 L03） | 大模型统一过一遍 | CV3 | 84\* | 10\* | 0\* |
 | L03 | [`lib_sparse_agree`](lib_sparse_agree/README.md) | 刻例太少（11-07 停用并入 L02） | 一定人审 | CV3 | 105† | 1† | 1† |
 | L04 | [`lib_unrecognized`](lib_unrecognized/README.md) | 库认不出 | 先改算法，改完剩下的并入 llm | CV3 | 392 | 9 | 3 |

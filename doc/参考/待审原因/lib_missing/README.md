@@ -1,4 +1,4 @@
-# L01 `lib_missing`：少见的字
+# L01 `lib_missing`：字形库缺这个字（原「少见的字」）
 
 > [待审原因总览](../README.md) · [流程与参数](流程与参数.md) · [benchmark](benchmark.md)
 

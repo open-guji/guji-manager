@@ -98,6 +98,33 @@ def build_events(votes: list[dict], batch: str, by: str, books_dir: str | None =
     return ev
 
 
+def inbox_votes(book: str, fetch=None) -> list[dict]:
+    """读中心库网站收件箱里 ref_ocr_diff 二选一票（value.kind=pick2；Worker 存 kind=cellreview 或 kind=pick2 都认；某 kind 没有时当 0 票）。
+    返回票 {vol,a,u,choice,char,ref_c,ch_c,order,at,by}。"""
+    from .feedback import web_inbox as WI
+    fetch = fetch or WI.fetch
+    rows = []
+    for kind in ("pick2", "cellreview"):
+        try:
+            r, _ = fetch(kind, book)
+        except SystemExit as e:
+            if "HTTP 400" in str(e):
+                continue
+            raise
+        rows += r
+    out = []
+    for r in WI.live_rows(rows):
+        v = r.get("value") or {}
+        if v.get("kind") != "pick2" and not str(r["key"]).startswith("pick2:"):
+            continue
+        if str(v.get("book") or book) != str(book):
+            continue
+        out.append({"vol": str(v.get("vol") or "").zfill(3), "a": v.get("a"), "u": v.get("u"), "choice": v.get("choice"),
+                    "char": v.get("char"), "ref_c": v.get("ref_c"), "ch_c": v.get("ch_c"), "order": v.get("order"),
+                    "at": str(v.get("ts") or v.get("at") or ""), "by": v.get("voter")})
+    return out
+
+
 def cmd_pick2(args) -> None:
     if args.sub == "build":
         rows = read_list(args.list)
@@ -106,12 +133,21 @@ def cmd_pick2(args) -> None:
         Path(args.out).write_text(json.dumps(cards, ensure_ascii=False), encoding="utf-8")
         print(f"写 {args.out}：{len(cards)} 张卡，缺框 {nobox}（缺框的卡网站无法截图，须补 --boxes）")
         return
-    p = Path(args.votes)
-    files = sorted(glob.glob(str(p / "*.json"))) if p.is_dir() else [str(p)]
     votes = []
-    for f in files:
-        d = json.loads(Path(f).read_text(encoding="utf-8"))
-        votes.extend(d if isinstance(d, list) else [d])
+    if args.from_inbox:
+        if not args.book:
+            raise SystemExit("--from-inbox 要 --book <网站书 id>")
+        votes = inbox_votes(args.book)
+    else:
+        if not args.votes:
+            raise SystemExit("给票目录／票文件，或 --from-inbox --book <书>")
+        p = Path(args.votes)
+        for f in (sorted(glob.glob(str(p / "*.json"))) if p.is_dir() else [str(p)]):
+            d = json.loads(Path(f).read_text(encoding="utf-8"))
+            votes.extend(d if isinstance(d, list) else [d])
+    if not votes:
+        print("没有 pick2 票")
+        return
     ev = build_events(votes, args.batch, args.by, args.books_dir)
     n_fix = sum(1 for e in ev if e["payload"]["v"] == "confirm")
     print(f"读到 {len(votes)} 票，去重后 {len(ev)} 格：定字 confirm {n_fix}、放回待审 {len(ev) - n_fix}")
@@ -133,7 +169,9 @@ def add_parser(sub) -> None:
     b.add_argument("--out", required=True)
     b.add_argument("--boxes", default=None, help="key→{box,canvasWidth,a} 的 json")
     v = s.add_parser("votes")
-    v.add_argument("votes", help="票目录或单个票 json（list 或单票）")
+    v.add_argument("votes", nargs="?", default=None, help="票目录或单个票 json（list 或单票）；或用 --from-inbox")
+    v.add_argument("--from-inbox", action="store_true", help="读中心库网站收件箱（令牌 GUJI_DATA_TOKEN 等）")
+    v.add_argument("--book", default=None, help="--from-inbox 的网站书 id，如 995ejelvk0")
     v.add_argument("--batch", required=True)
     v.add_argument("--by", default="web")
     v.add_argument("--books-dir", default=None)

@@ -30,7 +30,7 @@
 | D01 | `occluded_with_ref` | 有遮挡 | 遮挡 | algo | llm_then_human | GM4 |
 | D02 | `occluded_no_ref` | 有遮挡且参校本缺 | 遮挡 | human | human | GM4 |
 | H01 | `hard_pair` | 极难形近 | 极难形近 | deferred | none | CV4 |
-| L01 | `lib_missing` | 少见的字 | 字形库 | human | human | CV4 |
+| L01 | `lib_missing` | 字形库缺这个字 | 字形库 | human | human | CV4 |
 | L02 | `lib_sparse_dissent` | 刻例太少·不一致 | 字形库 | llm | llm_then_human | CV3 |
 | L03 | `lib_sparse_agree` | 刻例太少 | 字形库 | human | human | CV3 |
 | L04 | `lib_unrecognized` | 库认不出 | 字形库 | algo | llm_then_human | CV3 |

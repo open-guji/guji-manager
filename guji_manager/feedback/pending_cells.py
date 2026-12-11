@@ -47,7 +47,7 @@ def _pending_row(cell: str, ch: dict | None = None) -> dict:
     cv 只写第四步名下的原因，见 `doc/4-定字/pending_reason.md`。"""
     ch = ch or {}
     return {"cell": cell, "review": "pending", "pending_reason": ch.get("pending_reason"),
-            "pending_reason_detail": ch.get("pending_reason_detail"), "form_src": ch.get("form_src")}
+            "pending_reason_detail": ch.get("pending_reason_detail"), "pending_reason_kind": ch.get("pending_reason_kind"), "form_src": ch.get("form_src")}
 
 
 def _final_dir(products: Path, book: str) -> Path | None:
