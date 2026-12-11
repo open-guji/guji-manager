@@ -286,8 +286,8 @@ reasons:
     owner: CV4
     reviewer: human
     priority: 51
-    label: 少见的字
-    hint: 字形库里还没有这个字，这一格就是它第一次进库，请确认图上是不是参校本的字
+    label: 字形库缺这个字
+    hint: 本书字形库里没有收到参校本这个字的字形（可能确实少见，也可能字图被污渍或框线盖住、没认出来）；请看图确认是不是参校本的字
     ui: pick
     detect: 参校字在本书库里 0 例（第一次进库；刻例只算本书版本，借来的不算；A23 11-06）。11-07 起只留这一种：5a 判 diff 但本书库已有这个字（≥3 例）的印糊整字改归 L05／L04，整理本这一位没字的（ref_blank）改归 R02。没接字形库时（不知道刻例数）仍按 5a 判 diff（why 含 lib_miss／「库里没有」）归这里
     legacy: {cause: [F0, F], cls: [lib_miss], taxonomy: [L0, L1], v2: "L 库里没有这个字"}
