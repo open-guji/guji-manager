@@ -98,6 +98,27 @@ def check_fresh(d: Path, want: str) -> None:
                                  f"（fetch 没拿到新提交，查执行机网络／凭据）")
 
 
+#: 每次 ensure 成功后刷新的「最近使用」戳（在 .git 里，不进工作树）。runner 空间紧时按它的时间从旧往新清长期不用的书仓检出。
+USED_STAMP = "guji-last-used"
+
+
+def touch_used(d: Path) -> None:
+    try:
+        (d / ".git" / USED_STAMP).touch()
+    except OSError:
+        pass
+
+
+def last_used(d: Path) -> float:
+    """书仓最近被用到的时间（戳；没有戳时退回 FETCH_HEAD／index 的修改时间；都没有返回 0）。"""
+    for p in (d / ".git" / USED_STAMP, d / ".git" / "FETCH_HEAD", d / ".git" / "index"):
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            continue
+    return 0.0
+
+
 def ensure(ws_repo: str, d: Path | None = None) -> tuple[Path, str]:
     """书仓 `ws_repo`（如 `guji-workspace/988g89tszv-han-shu-wen-yuan-ge`）在本机 `d`（缺省 `~/<仓名>`）就位、
     origin/main 是远端最新。返回 (目录, 是 'cloned' 还是 'fetched')。失败抛 RepoError。"""
@@ -105,6 +126,7 @@ def ensure(ws_repo: str, d: Path | None = None) -> tuple[Path, str]:
     if (d / ".git").exists():
         want = fetch_main(d)
         check_fresh(d, want)
+        touch_used(d)
         return d, "fetched"
     if d.exists() and any(d.iterdir()):
         raise RepoError("net", f"{d} 已存在但不是 git 仓，不覆盖；请执行方看一下这个目录")
@@ -116,6 +138,7 @@ def ensure(ws_repo: str, d: Path | None = None) -> tuple[Path, str]:
         k = kind_of(err)
         what = ("缺凭据：执行机读不了书仓（私有仓没给这台机读权限，或仓名不对）" if k == "auth" else "网络问题")
         raise RepoError(k, f"克隆书仓 {ws_repo} 失败，{what}：{err[-300:]}")
+    touch_used(d)
     return d, "cloned"
 
 
