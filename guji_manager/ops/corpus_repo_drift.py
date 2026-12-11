@@ -79,8 +79,33 @@ def _resolve_ref(repo: Path, cv: str) -> str | None:
     return None
 
 
+REGISTRY = "config/corpus-registry.json"
+
+
+def _registry_items(raw: bytes | None) -> dict[str, str]:
+    """cv ``config/corpus-registry.json`` 里的 {路径: sha256}：``corpus/external/*`` 自 cv #2725 起不进 git、按登记存 R2，
+    树里（标签、工作树）永远没有这些文件，不能算缺；以登记的 sha 为准（真取回时 cv 自会按 sha 校验）。"""
+    if not raw:
+        return {}
+    try:
+        import json
+        items = json.loads(raw).get("items", [])
+    except Exception:  # noqa: BLE001
+        return {}
+    return {it["path"]: it["sha256"] for it in items
+            if isinstance(it, dict) and it.get("path") and it.get("sha256") and _is_repo_corpus(it["path"])}
+
+
 def _ref_files(repo: Path, commit: str) -> dict[str, str]:
-    """标签里语料类仓内文件的 {相对路径: sha256}（一次 ls-tree＋cat-file --batch）。"""
+    """标签里语料类仓内文件的 {相对路径: sha256}（一次 ls-tree＋cat-file --batch）；git 里没有、登记在 R2 的并进来。"""
+    reg = _registry_items(_git(repo, "cat-file", "blob", f"{commit}:{REGISTRY}"))
+    res = _ref_git_files(repo, commit)
+    for p, s in reg.items():
+        res.setdefault(p, s)
+    return res
+
+
+def _ref_git_files(repo: Path, commit: str) -> dict[str, str]:
     out = _git(repo, "ls-tree", "-r", "--full-tree", commit, "--", "config", "corpus")
     if out is None:
         return {}
@@ -116,6 +141,9 @@ def _tree_files() -> dict[str, str]:
             rel = p.relative_to(root).as_posix()
             if p.is_file() and rel not in res and not _not_corpus("repo", rel):
                 res[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+    reg = root / REGISTRY
+    for p, sha in _registry_items(reg.read_bytes() if reg.is_file() else None).items():
+        res.setdefault(p, sha)
     return res
 
 

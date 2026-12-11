@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+## [0.7.140] - 2026-12-11
+- PATCH（12-11，GM2）：语料漂移提示（ops/corpus_repo_drift）不再把 R2 登记的 `corpus/external/*`（cv #2725 起不进 git、见 config/corpus-registry.json）算成「缺」；标签与工作树两条路都并入登记的 sha，汉书01 03–53 册 precheck 的 daizhige_ru_yi/zhaoling 误报消失（CV0 报）。
+
 ## [0.7.139] - 2026-12-11
 - PATCH（12-11，GM2）：连续失联退避补「半冻结机」：近 12 次领单里失联 ≥5 且 ≥2×成功（偶尔成一单把连续数断掉的机器，如 cc-B-31）也退避。
 
