@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.136] - 测试中
+## [0.7.136] - 2026-12-11
 - PATCH（12-11，GM2，CV0 去读口兜底，配 cv v0.10.59＋D1 迁移＋Worker v0.1.15）：`levels.event_level` 不再按 actor 推——缺 `payload.level` 的事件一律 None（仅 HUMAN_MODEL_BATCHES 人授意批算 human；needs_review／cell_review／无裁决的 admit_candidate 给 None，写了 level 的 admit_candidate 仍是人裁）；新增 `legacy_event_level`（推库闸判「旧口径会给级别」与 level_backfill 用）；推库闸对有 admit/reject/unclear 裁决的 admit_candidate 也要求写 level；level_backfill 加 `--only-path`；tests/from_cv 夹具与 LEVEL_SQL 换新；pick2 补登命令快照。写端须带 level（用 feedback.levels.provenance）。
 collect: 放行闸加文意中档放宽（mid_relax，己已巳/千干于/予子于），缺省不变；规则文档第 19 节（GM3 12-10，全唐文清单 #8/#11）
 ctx-ruling write 加 --coord：K 档 coord 整理本字与邻格佐证传给放行闸；collect.coord_agree_of 算 k/n（GM3 12-10）
