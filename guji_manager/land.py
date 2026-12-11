@@ -590,7 +590,9 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
         cells = _E.merge_recheck(cells, rc)
     if rows:
         cells, _ = _E.apply_seg(cells, rows, kinds, set(added))
-    cells = _E.add_causes(cells, products, book, cv_reasons=cv_reasons, cause_db=ws / "output" / "glyph.db")
+    _gdb = ws / "output" / "glyph.db"
+    _gdb = _gdb if _gdb.is_file() and _gdb.stat().st_size > 0 else None   # 待审原因也要库刻例数：只给 cause_db 时 lib_own=None，P01 被误标 C01 stage_missing（脉经 12-11 41 格）
+    cells = _E.add_causes(cells, products, book, glyph_db=_gdb, cv_reasons=cv_reasons, cause_db=ws / "output" / "glyph.db")
     if cv_reasons:                      # 过渡期对账：cv 直写的原因与 manager 反推的差异表（一两轮后切读产物）
         stat = _E.write_reason_diff(out_dir / "pending-reason-diff.tsv", book, cells, cv_reasons)
         print(f"  {book} 送审原因对账：cv 直写 {stat['cv_written']} 格，与 manager 反推不同 {stat['differ']} 格（{out_dir / 'pending-reason-diff.tsv'}）", file=sys.stderr)
