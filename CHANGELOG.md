@@ -5,6 +5,9 @@
 ## [未发版]
 
 ## [0.7.138] - 2026-12-11
+- PATCH（12-11，GM2）：连续失联退避补「半冻结机」：近 12 次领单里失联 ≥5 且 ≥2×成功（偶尔成一单把连续数断掉的机器，如 cc-B-31）也退避。
+
+## [0.7.138] - 2026-12-11
 - MINOR（12-11，Agent，Sheldon 令：待审原因要准、每码有下一步）：待审原因判法校准，详见 guji-agent `待审原因码-校准与每码下一步.md`。①新增 C01 `stage_missing`（管线缺件，owner CV4，reviewer none）：带 lib_miss 且有参校字、但刻例数读不到（没接字形库）的格不再落 lib_unrecognized(lib_diff)，改落它，detail `glyph_db:<参校字>`——先补件重跑，不进人审；②新增 X06 `evict_recheck`（撤库复核，owner CV3）：doubt evict_review 的格从 seg_defect 拆出（w24 061–072 seg_defect 34 格里 13 格是它）；有并格嫌疑、碎片等切坏硬证据的仍归 S04；③并格判据收紧：宽高比在 (1.6, 3.0] 且框高 ≥0.7×本页同类格框高中位数（原只看 >1.6，w24 读回 merged 9 格里 7 格是 一／入／八／寸 扁字）；④机器字＝参校字＝库首位且分 ≥0.95 的格，并格嫌疑与 seg_defect 疑问码（外来墨／撤库闸降级）不再归 seg_defect，往后落（多半 L04 clear＝放行候选）；⑤lib_miss 且 replace_align、机器≠参校的读坏格（刻例 ≥3、非乱码闸）归 P01 ref_ocr_diff，不归 L04 库认不出。cv 副本 char_decide_reasons 同步（cv 另有记录）；yaml 加 C01、X06 与大类 stage，网站／控制台 pendingReasons.ts 副本要重新导出。已出过标签的册要从 char_decide 重标才变。
 - MINOR（12-11，CV4，GUJI-788 #41）：P01 ref_ocr_diff 加细分字段 `pending_reason_kind`（no_top／shift 同列相邻行也不一致／codepoint 异体写法／near 形近表一对／other 含参校拆字待 IDS），detail 不变（卡片与 pending-stats 在读）；cv AdmitRec、pending_cells、land_enrich、控制台卡同步带这个字段，None 不落盘。ref_corpus 并入 C01 撤销（全唐文 001–003 故意不配，备注分不开，要 cv 先在产物里区分）。已出过标签的册要从 char_decide 重标才有。
 - PATCH（12-11，Agent，Sheldon 令：每个待审原因都要有明确下一步）：`pending_reasons.yaml` 每个原因加 `next`（下一步：谁、怎么做、怎么离开待审），`ReasonSpec.next` 读出，导出 `--json` 带出；新测试守着每个原因必填。`guji feedback pending-stats` 报告原因表加「下一步」列，并在管线缺件（stage_missing）或原因不明（unknown）非 0 时加一行提示「先补件、补规则再看别的数字」。
