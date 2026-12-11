@@ -1,0 +1,59 @@
+"""书层字对配置（seed_admit.pure_meaning_pairs／ref_carved_pairs）是放行闸的单一真源（GM3 12-11，MJ 反馈）。"""
+from pathlib import Path
+
+from guji_manager import book_pairs as BP
+from guji_manager import collect as C
+
+
+def _ws(tmp_path: Path, defaults: str, vol: str = "") -> Path:
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "book_defaults.yaml").write_text(defaults, encoding="utf-8")
+    if vol:
+        (tmp_path / "books").mkdir()
+        (tmp_path / "books" / "03.yaml").write_text(vol, encoding="utf-8")
+    return tmp_path
+
+
+DEF = 'seed_admit:\n  pure_meaning_pairs: ["千干"]\n  ref_carved_pairs: "𮮲鼻>𮮲,補𥙷>補"\n'
+
+
+def test_parse():
+    assert BP.parse_pure(["千干", "己已巳"]) == [("千", "干"), ("己", "已"), ("己", "巳"), ("已", "巳")]
+    assert BP.parse_pure("千干,日曰") == [("千", "干"), ("日", "曰")]
+    assert BP.parse_carved("𮮲鼻>𮮲,補𥙷>補") == [("𮮲鼻", "𮮲"), ("補𥙷", "補")]
+
+
+def test_gate_reads_book_layer(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_BOOK_CONFIG_DIR", str(_ws(tmp_path, DEF)))
+    monkeypatch.delenv("GUJI_CARVE_PAIRS", raising=False)
+    monkeypatch.delenv("GUJI_CONTEXT_PAIRS", raising=False)
+    pairs, carve = C.context_pairs(), C.carve_pairs_env()
+    assert "干" in pairs["千"] and "鼻" in carve["𮮲"] and "𥙷" in carve["補"]
+    # 千干 是纯文意对：不再按形近 G 档要看图
+    assert C.release_tier("千", "干", "", pairs) == "A"
+    # 刻形守卫默认开：机器字＝刻形 𮮲，AI 按文意写 鼻 → 拦
+    ok = {"conf": "high", "ab": ["鼻", "鼻"], "conf_ab": ["high", "high"]}
+    why = C.release_gate("鼻", "𮮲", "", ok, pairs, None, None, {})
+    assert why and "刻形" in why
+
+
+def test_vol_layer_and_carve_union(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_BOOK_CONFIG_DIR", str(_ws(tmp_path, DEF, 'seed_admit:\n  pure_meaning_pairs: ["未末"]\n  ref_carved_pairs: "匈𦙄>匈"\n')))
+    assert "末" not in BP.load().pure.get("未", set())            # 不给册号：只认 book_defaults
+    assert "末" in BP.load(vol="3").pure["未"] and "末" in BP.load(vol="03").pure["未"]
+    assert "𦙄" in BP.load().carve["匈"]                           # 刻形取各册并集
+
+
+def test_check_consistent_and_errors(tmp_path):
+    ws = _ws(tmp_path, DEF)
+    errs, _ = BP.check(ws)
+    assert errs == []
+    bad = _ws(tmp_path / "b", 'seed_admit:\n  ref_carved_pairs: "甲乙>丙"\n') if (tmp_path / "b").mkdir() is None else None
+    errs, _ = BP.check(bad)
+    assert any("刻形字不在对里" in e for e in errs)
+
+
+def test_in_name_whitelist():
+    assert BP.in_name_ok("千", "", "金方", ["千金"]) is True
+    assert BP.in_name_ok("千", "安叔", "", ["千金"]) is False
+    assert BP.in_name_ok("金", "千", "方", ["千金"]) is True

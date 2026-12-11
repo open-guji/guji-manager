@@ -623,6 +623,7 @@ def main(argv=None) -> int:
     ap.add_argument("--prev", type=Path, help="上一份 summary.json，报告里写增减")
     ap.add_argument("--glyph-db", type=Path, help="字形库 db（<工作区>/output/glyph-gN.db）：给了就把「整理本字库样本≤2」的成因 I 单列成 L4 库样本过少")
     ap.add_argument("--top", type=int, default=15)
+    ap.add_argument("--no-block", action="store_true", help="「文意 L3 未运行」「书层字对不一致」只警告不阻断（缺省退出码 2，书线跑 3a 前必须先清掉）")
     ap.add_argument("--nonbody-dir", type=Path, help="离线：册 yaml 所在目录（判非正文页）；连库时缺省读中心库 books 表")
     ap.add_argument("--book", help="书名（混用字组登记的 book 键，如 全唐文）：按书取文意字组，套书级覆盖；缺省只用全书通用组")
     ap.add_argument("--series", help="书所属本子系列（书配置 series，如 wenyuange）：文渊阁多出戍戌")
@@ -666,6 +667,13 @@ def main(argv=None) -> int:
     if not a.from_dir and not has_book_prompt(a.ws):
         s["l3_missing"] = True
         print(f"警告：{L3_MISSING}", file=sys.stderr)
+    pair_errs: list[str] = []
+    if not a.from_dir:
+        from . import book_pairs as BP
+        pair_errs, _notes = BP.check(None, a.book)          # 在书的工作区里跑才读得到书配置；读不到只提示不算错
+        for e in pair_errs:
+            print(f"警告：书层字对与放行闸不一致：{e}", file=sys.stderr)
+        s["book_pairs_errors"] = pair_errs
     body_rows = [r for r in rows if r["kind"] == "body"]
     prev = json.loads(a.prev.read_text(encoding="utf-8")) if a.prev else None
     a.out.mkdir(parents=True, exist_ok=True)
@@ -677,6 +685,9 @@ def main(argv=None) -> int:
     print(f"待审 {s['n']} 格（其中文意待审 {s['n_wenyi']}；另非正文 {s['n_nonbody']} 格；文意多数票已落定 "
           f"{'—' if s['n_majority'] is None else s['n_majority']} 格；ai 级无字已结案 "
           f"{'—' if s.get('n_ai_nochar') is None else s['n_ai_nochar']} 格），{len(lists)} 册 → {a.out}/report.md、cells.tsv、summary.json")
+    if (s.get("l3_missing") or pair_errs) and not a.no_block:
+        print("✗ 阻断：文意 L3 未运行或书层字对不一致，上面的数字不可信；先补 book_prompt.json／字对再统计（--no-block 可只警告）", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -1,0 +1,1 @@
+- MINOR（12-11，GM3）：放行闸直接读书层 `seed_admit.pure_meaning_pairs`／`ref_carved_pairs`（新 `guji_manager/book_pairs.py`，单一真源；tools 下按书名的 tsv 降为缺省），刻形字对守卫不再靠环境变量 `GUJI_CARVE_PAIRS`（默认开）；新 `guji check book-pairs`；`pending-stats` 在「文意 L3 未运行」「书层字对不一致」时退出 2（`--no-block` 放行）；`in_name_ok_words` 固定书名白名单机制（默认空，须 Sheldon 批词）；`WENYI_BOOK_NAMES` 加脉经。规则文档第 22 节。
