@@ -1,1 +1,0 @@
-- PATCH（12-11，Agent，Sheldon 令：每个待审原因都要有明确下一步）：`pending_reasons.yaml` 每个原因加 `next`（下一步：谁、怎么做、怎么离开待审），`ReasonSpec.next` 读出，导出 `--json` 带出；新测试守着每个原因必填。`guji feedback pending-stats` 报告原因表加「下一步」列，并在管线缺件（stage_missing）或原因不明（unknown）非 0 时加一行提示「先补件、补规则再看别的数字」。

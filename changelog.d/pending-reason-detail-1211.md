@@ -1,1 +1,0 @@
-- MINOR（12-11，CV4，GUJI-788 #41）：P01 ref_ocr_diff 加细分字段 `pending_reason_kind`（no_top／shift 同列相邻行也不一致／codepoint 异体写法／near 形近表一对／other 含参校拆字待 IDS），detail 不变（卡片与 pending-stats 在读）；cv AdmitRec、pending_cells、land_enrich、控制台卡同步带这个字段，None 不落盘。ref_corpus 并入 C01 撤销（全唐文 001–003 故意不配，备注分不开，要 cv 先在产物里区分）。已出过标签的册要从 char_decide 重标才有。
