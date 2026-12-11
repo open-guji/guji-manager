@@ -431,3 +431,51 @@ def test_failure_waits_five_minutes_when_batch_still_open(conn, monkeypatch):
     due = S.notify_due(conn)                         # 过了 5 分钟：单独通知，批次未完
     assert [j["id"] for j in due[0]["jobs"]] == [bad["id"]] and due[0]["done"] is False
     assert S.notify_due(conn) == []                  # 不重发
+
+
+def _lose(conn, worker, n, hours_ago=0.1):
+    """让 worker 连续领 n 单并失联（租约过期、被收回），失联时刻设成 hours_ago 小时前。"""
+    for i in range(n):
+        _sub(conn, f"lost-{worker}-{i}-{hours_ago}", book=f"lb-{worker}-{i}")
+        got = S.claim(conn, worker)
+        assert got is not None, i
+        _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", got[1]["id"])
+        store_d1.reap(conn)
+    _set(conn, "UPDATE attempt SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE worker = ? AND outcome = 'lost'",
+         f"-{int(hours_ago * 3600)} seconds", worker)
+
+
+def test_lost_streak_backoff(conn, monkeypatch):
+    """连续失联 3 次的机器退避：不领新单、看板写明；退避过了放一单探路；成功清零（12-11 cc- 云机冻结白跑）。"""
+    store_d1._BACKOFF.clear()
+    _lose(conn, "cc-X-1", 3, hours_ago=0.1)
+    _sub(conn, "later", book="lb-new")
+    store_d1._BACKOFF.clear()
+    assert S.claim(conn, "cc-X-1", seen={"session": None, "done": 0}) is None
+    w = [w for w in S.workers(conn) if w["name"] == "cc-X-1"][0]
+    assert "连续失联 3 次" in (w["note"] or "")
+    assert S.claim(conn, "cc-X-2") is not None                      # 别的机器不受影响
+    store_d1._BACKOFF.clear()
+    assert S.claim(conn, "cc-X-1", only=None) is None
+    # 退避时长按 4 小时算，失联在 5 小时前 → 放一单探路
+    _set(conn, "UPDATE attempt SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 hours') WHERE worker = 'cc-X-1'")
+    store_d1._BACKOFF.clear()
+    _sub(conn, "probe", book="lb-probe")
+    assert S.claim(conn, "cc-X-1") is not None
+
+
+def test_lost_streak_reset_by_success_and_off_switch(conn, monkeypatch):
+    store_d1._BACKOFF.clear()
+    _lose(conn, "cc-Y-1", 2)
+    _sub(conn, "ok1", book="ok-b")
+    j, att = S.claim(conn, "cc-Y-1")                                # 只失联 2 次：还能领
+    S.finish(conn, j["id"], att["id"], "succeeded")
+    _lose(conn, "cc-Y-1", 2)
+    store_d1._BACKOFF.clear()
+    _sub(conn, "ok2", book="ok-c")
+    assert S.claim(conn, "cc-Y-1") is not None                      # 成功后只失联 2 次，不算连续 3
+    _lose(conn, "cc-Z-1", 3)
+    _sub(conn, "ok3", book="ok-d")
+    store_d1._BACKOFF.clear()
+    monkeypatch.setattr(store_d1, "LOST_STREAK", 0)                 # 关闭开关
+    assert S.claim(conn, "cc-Z-1") is not None

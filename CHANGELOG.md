@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+## [0.7.137] - 2026-12-11
+- PATCH（12-11，GM2）：任务库领单加「连续失联退避」：某台执行机最近连续 3 次领单都失联（会话冻结等）就退避 4 小时（每多一次翻倍、上限 24 小时），期间不领新单、看板写明；退避过了放一单探路，成功即清零。`GUJI_JOBS_LOST_STREAK=0` 关闭，`GUJI_JOBS_LOST_BACKOFF_H`／`GUJI_JOBS_LOST_BACKOFF_CAP_H` 调时长；指定单号领（only）不受限。起因：12-10 近 24h 失联 591 次／白跑 171h，约 37 台 cc- 云机领单后冻结、整天没成一单。
+
 ## [0.7.136] - 2026-12-11
 - PATCH（12-11，GM2，CV0 去读口兜底，配 cv v0.10.59＋D1 迁移＋Worker v0.1.15）：`levels.event_level` 不再按 actor 推——缺 `payload.level` 的事件一律 None（仅 HUMAN_MODEL_BATCHES 人授意批算 human；needs_review／cell_review／无裁决的 admit_candidate 给 None，写了 level 的 admit_candidate 仍是人裁）；新增 `legacy_event_level`（推库闸判「旧口径会给级别」与 level_backfill 用）；推库闸对有 admit/reject/unclear 裁决的 admit_candidate 也要求写 level；level_backfill 加 `--only-path`；tests/from_cv 夹具与 LEVEL_SQL 换新；pick2 补登命令快照。写端须带 level（用 feedback.levels.provenance）。
 collect: 放行闸加文意中档放宽（mid_relax，己已巳/千干于/予子于），缺省不变；规则文档第 19 节（GM3 12-10，全唐文清单 #8/#11）

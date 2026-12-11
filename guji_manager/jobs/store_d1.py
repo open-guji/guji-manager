@@ -352,6 +352,50 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_book
     ]
 
 
+#: 连续失联退避（12-11 GM2：近 24h 失联 591 次／白跑 171h，全在 cc- 云机；约 49 台领单后 3–6 分钟整机冻结、24h 一单没成，
+#: 每次被唤醒又领一单再冻）。某台最近连续 LOST_STREAK 次领单都失联（中间成功才断连）→ 退避：
+#: 退避时长 = min(BASE × 2^(连续次数−LOST_STREAK), CAP) 小时，从最近一次失联起算；期间不领新单，过了放一单探路，成功即清零。
+#: GUJI_JOBS_LOST_STREAK=0 关闭；指定单号（only）的领法不受限。
+LOST_STREAK = int(os.environ.get("GUJI_JOBS_LOST_STREAK", "3"))
+LOST_BACKOFF_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_H", "4"))
+LOST_BACKOFF_CAP_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_CAP_H", "24"))
+_BACKOFF = {}   # worker -> (查询时刻 time.time(), 退避到的时刻 or 0)；同机 2 分钟内不重复查任务库（冻结醒来后墙钟已过，会重查）
+_BACKOFF_TTL_S = 120
+
+
+def lost_backoff(conn, worker: str) -> tuple[int, float] | None:
+    """这台最近连续失联且仍在退避期：返回 (连续次数, 还要退避的小时数)；否则 None。"""
+    import time
+    if LOST_STREAK <= 0:
+        return None
+    now = time.time()
+    hit = _BACKOFF.get(worker)
+    if hit and hit[1] > now:
+        return hit[2], (hit[1] - now) / 3600
+    if hit and now - hit[0] < _BACKOFF_TTL_S and hit[1] == 0:
+        return None
+    rows = conn.q(
+        "SELECT outcome, (julianday('now') - julianday(coalesce(finished_at, lease_until))) * 24 AS age_h"
+        " FROM attempt WHERE worker = ?1 AND (finished_at IS NOT NULL OR lease_until < " + NOW + ")"
+        " ORDER BY id DESC LIMIT 12", [worker])
+    n, newest = 0, None
+    for r in rows:
+        o = r["outcome"]
+        if o == "succeeded":
+            break
+        if o in (None, "lost"):
+            n += 1
+            newest = r["age_h"] if newest is None else newest
+    until, left = 0.0, None
+    if n >= LOST_STREAK and newest is not None:
+        wait_h = min(LOST_BACKOFF_H * 2 ** (n - LOST_STREAK), LOST_BACKOFF_CAP_H)
+        if newest < wait_h:
+            left = wait_h - newest
+            until = now + left * 3600
+    _BACKOFF[worker] = (now, until, n)
+    return (n, left) if left else None
+
+
 def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=None,
           seen: dict | None = None, reap_too: bool = False, skip_books: list[str] | None = None) -> tuple[dict, dict] | None:
     """领一条可跑的单，返回 (job, attempt)；没有就 None。
@@ -365,6 +409,18 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
         if seen is not None:
             conn.batch([_seen_stmt(worker, **{"state": "idle", **{k: v for k, v in seen.items() if k != "job_id"}})])
         return None
+    if only is None:
+        bo = lost_backoff(conn, worker)
+        if bo is not None:
+            # 连续失联的机器（多半是会话冻结）：不领新单，别再白占一单；照常报到，看板写明
+            note = f"连续失联 {bo[0]} 次无成功，退避中（还约 {bo[1]:.1f} 小时）"
+            stmts = ([] if not reap_too else _reap_stmts(_tag(), LOST_FREE))
+            if seen is not None:
+                stmts.append(_seen_stmt(worker, **{"state": "idle", "note": note,
+                                                   **{k: v for k, v in seen.items() if k not in ("job_id", "note")}}))
+            if stmts:
+                conn.batch(stmts)
+            return None
     t = _tag()
     stmts = _reap_stmts(_tag(), LOST_FREE) if reap_too else []
     off = len(stmts)
