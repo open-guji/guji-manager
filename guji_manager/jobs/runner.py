@@ -1874,6 +1874,130 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
+def _central_unsaved(ws: Path) -> str | None:
+    """中心库检出 ``ws`` 有没推回中心库的东西（相对基准的本地改动、glyph.db 没导出的改动）就返回原因；都没有返回 None。
+    读不出同步状态或判不清也返回原因（判不清就不删）。"""
+    from ..datastore.workcopy import data_dir, local_changes, read_state
+    try:
+        data = data_dir(ws)
+        st = read_state(data)
+        if st is None:
+            return "没有同步状态，判不清"
+        if local_changes(ws, None):
+            return "有没推的改动"
+        db = ws / "output" / "glyph.db"
+        if db.exists():
+            from ..ops.central_glyph import glyph_hooks
+            if glyph_hooks(ws).fingerprint(db) != st.get("glyph_db_fp"):
+                return "glyph.db 有没导出的改动"
+    except (Exception, SystemExit) as e:  # noqa: BLE001 —— 判不清就不删
+        return f"判不清（{type(e).__name__}: {str(e)[:120]}）"
+    return None
+
+
+#: 书仓检出超过这么多天没被领单／取资源用到，空间紧时可删（能从远端原样重克隆、本机没有未推内容的才删）
+REPO_STALE_DAYS = float(os.environ.get("GUJI_JOBS_REPO_STALE_DAYS") or 14)
+
+
+def _repo_unsaved(d: Path) -> str | None:
+    """书仓检出 ``d`` 本机有没推上去的东西就返回原因；没有返回 None。执行机没有 GitHub 凭据，推不上去，只能不删。
+    要求：工作区干净（无改动、无未跟踪文件）、没有只在本地的提交、没有 stash；中心库检出还要 `_central_unsaved` 为空；
+    无中心库标记的，连被 .gitignore 忽略的文件也不能有（那可能是没入库的产物）。"""
+    def git(*a: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(d), *a], capture_output=True, text=True, timeout=300)
+    try:
+        r = git("status", "--porcelain")
+        if r.returncode != 0:
+            return "git status 出错"
+        if r.stdout.strip():
+            return "有未提交或未跟踪的改动"
+        r = git("rev-list", "--branches", "--tags", "--not", "--remotes", "--count")
+        if r.returncode != 0 or r.stdout.strip() != "0":
+            return "有只在本地的提交"
+        if git("stash", "list").stdout.strip():
+            return "有 stash"
+        if (d / ".central.json").is_file():
+            return _central_unsaved(d)
+        if any(ln.startswith("!!") for ln in git("status", "--porcelain", "--ignored").stdout.splitlines()):
+            return "有被忽略的文件（无中心库标记，判不清是不是没入库的产物）"
+    except (OSError, subprocess.SubprocessError) as e:  # noqa: BLE001
+        return f"判不清（{type(e).__name__}）"
+    return None
+
+
+def _book_repo_clones() -> list[Path]:
+    """本机书仓检出（``~/<仓名>``，origin 指向 WS_REPOS 登记的书仓）。别的仓（manager、cv 等）不碰。"""
+    want = {BR.url_of(r).removesuffix(".git").rstrip("/") for r in SP.WS_REPOS.values()}
+    out: list[Path] = []
+    for d in Path.home().iterdir():
+        if d.is_symlink() or not (d / ".git").is_dir():
+            continue
+        try:
+            url = subprocess.run(["git", "-C", str(d), "remote", "get-url", "origin"], capture_output=True,
+                                 text=True, timeout=30).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if url.removesuffix(".git").rstrip("/") in want:
+            out.append(d)
+    return out
+
+
+def _prune_stale_repos(say=print, target_gb: float | None = None) -> int:
+    """空间不够时，按最近使用时间从旧往新删长期不用的书仓检出（``~/<仓名>``），到 ``target_gb`` 为止；返回删了几个。
+    只删 ``REPO_STALE_DAYS`` 天以上没用到、且 `_repo_unsaved` 判定没有未推内容的。下一张用到这本书的单准备时会重新浅克隆。
+    领单前才跑，本机没有在跑的单，不会删到在用的检出。"""
+    target = SWEEP_FREE_GB if target_gb is None else target_gb
+    now = time.time()
+    cands = []
+    for d in _book_repo_clones():
+        used = BR.last_used(d)
+        if now - used >= REPO_STALE_DAYS * 86400:
+            cands.append((used, d))
+    n = 0
+    for used, d in sorted(cands):
+        if _free_gb() >= target:
+            break
+        why = _repo_unsaved(d)
+        if why:
+            say(f"书仓检出 {d} 长期不用但不清：{why}")
+            continue
+        before = _free_gb()
+        shutil.rmtree(d, ignore_errors=True)
+        n += 1
+        say(f"磁盘紧：清长期不用的书仓检出 {d}（{(now - used) / 86400:.0f} 天没用，释放约 {_free_gb() - before:.1f} GB，"
+            f"下次用到时重新克隆）")
+    return n
+
+
+#: worker.log 超过这么多 MB 就截掉前面，只留最后 LOG_KEEP_MB（systemd 用 >> 追加写，截断后写入仍接在新文件尾）
+LOG_MAX_MB = float(os.environ.get("GUJI_JOBS_LOG_MAX_MB") or 50)
+LOG_KEEP_MB = float(os.environ.get("GUJI_JOBS_LOG_KEEP_MB") or 10)
+
+
+def _rotate_worker_log(say=print) -> int:
+    """worker.log 太大就截到最后 LOG_KEEP_MB，返回截掉的字节数。领单前空闲时跑，不在跑单时动。"""
+    p = Path.home() / ".guji-jobs" / "worker.log"
+    try:
+        size = p.stat().st_size
+    except OSError:
+        return 0
+    if size <= LOG_MAX_MB * 2**20:
+        return 0
+    keep = int(LOG_KEEP_MB * 2**20)
+    with p.open("rb") as f:
+        f.seek(max(0, size - keep))
+        tail = f.read()
+    if size > keep:
+        i = tail.find(b"\n")            # 从一整行开始，免得开头是半行
+        if i >= 0:
+            tail = tail[i + 1:]
+    with p.open("r+b") as f:
+        f.truncate(0)
+        f.write(tail)
+    say(f"worker.log 超过 {LOG_MAX_MB:g} MB，截掉前面，只留最后约 {LOG_KEEP_MB:g} MB（释放 {(size - len(tail)) / 2**20:.0f} MB）")
+    return size - len(tail)
+
+
 def _prune_data_home(say=print, target_gb: float | None = None) -> int:
     """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
 
@@ -1881,7 +2005,7 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
     没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
     按数据目录最近修改从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
     下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。"""
-    from ..datastore.workcopy import data_dir, local_changes, read_state
+    from ..datastore.workcopy import data_dir
     target = SWEEP_FREE_GB if target_gb is None else target_gb
     cands = []
     for ws in _workspace_roots():
@@ -1895,21 +2019,9 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
     for _, ws, data in sorted(cands, key=lambda c: c[0]):
         if _free_gb() >= target:
             break
-        try:
-            st = read_state(data)
-            if st is None:
-                continue
-            if local_changes(ws, None):
-                say(f"中心库副本 {data} 有没推的改动，不清")
-                continue
-            db = ws / "output" / "glyph.db"
-            if db.exists():
-                from ..ops.central_glyph import glyph_hooks
-                if glyph_hooks(ws).fingerprint(db) != st.get("glyph_db_fp"):
-                    say(f"{db} 有没导出的改动，不清 {data}")
-                    continue
-        except (Exception, SystemExit) as e:  # noqa: BLE001 —— 判不清就不删
-            say(f"判不清 {data} 能否清（{type(e).__name__}: {str(e)[:120]}），不清")
+        why = _central_unsaved(ws)
+        if why:
+            say(f"中心库副本 {data} 不清：{why}")
             continue
         size = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
         shutil.rmtree(data, ignore_errors=True)
@@ -1926,6 +2038,10 @@ def _disk_gate(say=print) -> str | None:
     """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data、bench-cache 缓存，再清 ~/.cache 其余
     可重下的（大的先）；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
+    try:
+        _rotate_worker_log(say)
+    except OSError as e:        # noqa: BLE001 —— 截日志失败不碍领单
+        say(f"截 worker.log 出错（忽略）：{e}")
     try:
         _prune_glyph_dbs(say)
         if _free_gb() < MIN_FREE_GB:        # 册 yaml 钉的版本多（殿本各册钉号不一），上面清不够：只留最近用的几个
@@ -1947,6 +2063,11 @@ def _disk_gate(say=print) -> str | None:
                     f"（高于 {MIN_FREE_GB:g} GB 照常领单）")
         except Exception as e:  # noqa: BLE001
             say(f"清各册目录出错（忽略）：{e}")
+        if _free_gb() < SWEEP_FREE_GB:
+            try:
+                _prune_stale_repos(say, SWEEP_FREE_GB)      # 长期不用、无未推内容的书仓检出：可重克隆，先于 bench 缓存清
+            except Exception as e:  # noqa: BLE001
+                say(f"清长期不用的书仓检出出错（忽略）：{e}")
         if _free_gb() < SWEEP_FREE_GB:
             bc = _CACHES[-1]                    # bench-cache：全是能重取的资源，比中心库副本先清
             if bc.exists():
