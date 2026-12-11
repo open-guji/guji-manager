@@ -113,7 +113,14 @@ def test_evict_human_without_keep_text_refused(tmp_path, monkeypatch):
     assert _chars(db_path) == {"v2:bk:1:1:1": "田"} and _stale(tmp_path) == ""
 
 
+def _no_blind_hold(monkeypatch):
+    """12-11：放行闸缺省开「机器≠参校且不同义不同组的 B 档不放」（ref_diff_blind，Sheldon 12-10）。本文件测的是
+    改标/消费的其余闸，用的 鍇/錯 恰是这种对，先关掉盲二选一闸以免盖住被测逻辑；闸本身另有测试。"""
+    monkeypatch.setattr("guji_manager.collect.ref_diff_blind", lambda *a, **k: False)
+
+
 def test_relabel_machine_passes_gate(tmp_path, monkeypatch):
+    _no_blind_hold(monkeypatch)
     """鍇→錯 那种：机器来路刻例，整理本字＝新字（B 档）、高把握 → 改标，仍是机器来路。"""
     db_path, _ = _setup(tmp_path, monkeypatch, [("v2:bk:73:2:10", "鍇", "auto", 0)], [])
     store = _Store({("bk", 73): [(2, 10, "", "錯")]})
@@ -133,6 +140,7 @@ def test_relabel_machine_passes_gate(tmp_path, monkeypatch):
 
 
 def test_relabel_refused_by_gate(tmp_path, monkeypatch):
+    _no_blind_hold(monkeypatch)
     _setup(tmp_path, monkeypatch, [("v2:bk:73:2:10", "鍇", "auto", 0)], [])
     store = _Store({("bk", 73): [(2, 10, "", "錯")]})
     row = {"v": "relabel", "instance_id": "v2:bk:73:2:10", "char": "錯"}
@@ -197,6 +205,7 @@ def _ai_event(seq, iid, **p):
 
 
 def test_consumer_guards_ai_level(tmp_path, monkeypatch):
+    _no_blind_hold(monkeypatch)
     """事件不经入口直写：消费器同样把关，不作废人裁。"""
     db_path, _ = _setup(tmp_path, monkeypatch,
                         [("v2:bk:1:1:1", "田", "human", 0), ("v2:bk:73:2:10", "鍇", "auto", 1)],
