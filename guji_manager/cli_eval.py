@@ -141,6 +141,21 @@ def _cmd_guard(args) -> None:
     sys.exit(0 if summary.ok else 1)
 
 
+def _cmd_book_pairs(args) -> int:
+    """`guji check book-pairs [书]`：书配置里每个字对（pure_meaning_pairs／ref_carved_pairs）放行闸都看得见（GM3 12-11）。0＝一致，1＝有错。"""
+    from . import book_pairs as BP
+    book = args.book if args.book and args.book != "vol01" else None
+    errs, notes = BP.check(args.config_dir, book)
+    bp = BP.load(args.config_dir)
+    print(f"书层字对：纯文意 {len(bp.pure_list)} 对、刻形 {len(bp.carved_list)} 组、专名白名单 {len(bp.ok_words)} 词（来源 {', '.join(bp.sources) or '无'}）")
+    for n in notes:
+        print(f"  · {n}")
+    for e in errs:
+        print(f"  ✗ {e}")
+    print("放行闸与书配置一致。" if not errs else f"✗ {len(errs)} 处不一致：先补齐再跑 3a／ai_release。")
+    return 1 if errs else 0
+
+
 def cmd_check(args) -> None:
     """判据与体检：quality | rulers | round | rate。
 
@@ -150,6 +165,8 @@ def cmd_check(args) -> None:
     from ._cv import load_book
     from ._cv import ProductStore
 
+    if args.action == "book-pairs":
+        sys.exit(_cmd_book_pairs(args))
     st = ProductStore()
     if args.action == "quality":
         from ._cv import quality
@@ -355,7 +372,7 @@ def add_parser(sub) -> None:
     p.add_argument("--against", default="",
                    help="上一次 --save-dir 的目录：逐项比指标、列误认／错例清单的新增与消失")
     p = sub.add_parser("check", help="[v2] 判据与体检：quality | rulers | round | rate | throughput | ledger")
-    p.add_argument("action", choices=["quality", "rulers", "round", "rate", "throughput", "ledger"])
+    p.add_argument("action", choices=["quality", "rulers", "round", "rate", "throughput", "ledger", "book-pairs"])
     p.add_argument("book", nargs="?", default="vol01")
     p.add_argument("--pages", default=None,
                    help="不给：quality/rulers 默认 all，round/rate/throughput/ledger 仍默认 "
@@ -368,6 +385,8 @@ def add_parser(sub) -> None:
                    help="rulers：detail 不截断（默认只带前 20 条，做全量错例统计要这个）")
     p.add_argument("--detail", default=None, metavar="RULER",
                    help="rulers：只印这把尺子（如 R2c）的全量页／列明细，一行一条（JSON 里另有 by_page 汇总）")
+    p.add_argument("--config-dir", default=None,
+                   help="book-pairs：书的数据目录（含 config/、books/；缺省当前工作区，或环境变量 GUJI_BOOK_CONFIG_DIR）")
     p.add_argument("--drift", action="store_true",
                    help="ledger：另外核对库里的图与现在的字块图还像不像（较慢，逐条读图比对）")
     p.add_argument("--out", default="",

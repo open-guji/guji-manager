@@ -247,7 +247,7 @@ NO_NOTE_TAG = "缺 ai_notes 行"
 
 
 #: 书 id → 混用字组登记表里的书名（cv wenyi.json 的 book 层／overrides 按书名）。别的书取不到名＝只用全书通用组。
-WENYI_BOOK_NAMES = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記"}
+WENYI_BOOK_NAMES = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記", "99k3i35yww": "脉经"}
 
 
 def _wenyi_scope(book: str | None, series: str | None):
@@ -278,7 +278,7 @@ def _derive_from_registry(m: dict[str, set[str]], book: str | None, series: str 
                     m.get(b, set()).discard(a)
 
 
-def context_pairs(book: str | None = None, series: str | None = None) -> dict[str, set[str]]:
+def context_pairs(book: str | None = None, series: str | None = None, vol=None) -> dict[str, set[str]]:
     """纯文意字组 {字: 对字集合}（放行 A 档）：读本仓 ``tools/dianjiao/context_pairs.py``（缺省表＋``GUJI_CONTEXT_PAIRS``／
     ``GUJI_PAIR_ATTRIBUTION``）；装包后没有 tools/ 就用 ``CONTEXT_PAIRS_DEFAULT``。再按 cv 混用字组登记表派生：
     加本书 mixed 组（如文渊阁戍戌），减本书 partial 组（如全唐文日曰）。不给 book 只按全书通用组。"""
@@ -303,6 +303,10 @@ def context_pairs(book: str | None = None, series: str | None = None) -> dict[st
     import os
     if not os.environ.get("GUJI_CONTEXT_PAIRS"):          # 整表覆盖时不再叠登记表
         _derive_from_registry(m, book, series)
+        from . import book_pairs as BP                    # 书层 seed_admit.pure_meaning_pairs 是单一真源（GM3 12-11，脉经千干）
+        for a, b in BP.load(vol=vol).pure_list:
+            m.setdefault(a, set()).add(b)
+            m.setdefault(b, set()).add(a)
     return m
 
 
@@ -327,22 +331,38 @@ def collocation_conflict(ch: str, left: str, right: str) -> str | None:
 _COLLOC = None
 
 
-def carve_pairs_env() -> dict[str, set[str]]:
-    """按刻形记的字对表（环境变量 ``GUJI_CARVE_PAIRS``，冒号分隔多张 TSV；没设返回空）。读失败按空表。"""
+def carve_pairs_env(book: str | None = None, vol=None) -> dict[str, set[str]]:
+    """按刻形记的字对表 {字: 对字集合}。来源（并集，只会多拦）：
+
+    1. 书层配置 ``seed_admit.ref_carved_pairs``（数据目录 ``config/book_defaults.yaml``＋册 yaml，``book_pairs.load``；单一真源，GM3 12-11）；
+    2. 环境变量 ``GUJI_CARVE_PAIRS``（冒号分隔多张 TSV）；
+    3. 读不到书配置时，``tools/dianjiao/carve_pairs/<书名>.tsv`` 当缺省（书名按 ``WENYI_BOOK_NAMES`` 或原样）。
+    不再「没设环境变量＝刻形守卫默认关」。读失败按空表并出声。"""
     import os
-    if not os.environ.get("GUJI_CARVE_PAIRS"):
-        return {}
+    from . import book_pairs as BP
+    m: dict[str, set[str]] = {}
+    bl = BP.load(vol=vol)
+    for a, bs in bl.carve.items():
+        m.setdefault(a, set()).update(bs)
+    name = (WENYI_BOOK_NAMES.get(book or "") or book) if book else None
+    tsv_env = os.environ.get("GUJI_CARVE_PAIRS")
+    if not tsv_env and not (name and not bl.found):
+        return m
     f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "carve_pairs.py"
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location("_guji_carve_pairs", f)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)            # type: ignore[union-attr]
-        return mod.load()
+        extra = mod.load() if tsv_env else mod.load(book=name)
     except Exception as e:  # noqa: BLE001 —— 设了却读不到会悄悄关掉刻形守卫，所以必须出声
         import sys
-        print(f"⚠️ GUJI_CARVE_PAIRS 已设置但读不了刻形字对表（{type(e).__name__}: {e}），刻形守卫未生效", file=sys.stderr)
-        return {}
+        if tsv_env:
+            print(f"⚠️ GUJI_CARVE_PAIRS 已设置但读不了刻形字对表（{type(e).__name__}: {e}），刻形守卫未生效", file=sys.stderr)
+        return m
+    for a, bs in extra.items():
+        m.setdefault(a, set()).update(bs)
+    return m
 
 
 def near_group_mates() -> dict[str, set[str]]:
@@ -401,7 +421,10 @@ def vision_dissent(ch: str, ruling: dict | None, same=None) -> str:
     if k and kc in ("high", "mid") and not same(ch, k):
         return f"文意路判「{k}」（{kc}）与放行字「{ch}」相反，看图单独推翻文意，留人审（疑抄误或误读）"
     if r.get("in_name"):
-        return f"「{ch}」在人名／地名／书名里的形近字，看图与文意之争留人审"
+        from . import book_pairs as BP
+        cx = r.get("ctx") if isinstance(r.get("ctx"), dict) else {}
+        if not BP.in_name_ok(ch, cx.get("left") or "", cx.get("right") or "", BP.load().ok_words):      # 书层 in_name_ok_words 白名单（规则文档第 22 节，须 Sheldon 批）
+            return f"「{ch}」在人名／地名／书名里的形近字，看图与文意之争留人审"
     return ""
 
 
