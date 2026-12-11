@@ -22,3 +22,11 @@ def test_votes_to_events(monkeypatch):
     assert ev[0]["payload"]["shape"] == "陁" and ev[0]["payload"]["pick2"] is True
     assert ev[1]["payload"]["v"] == "skip" and ev[1]["payload"]["retract"]
     assert ev[2]["payload"]["shape"] == "Z" and ev[2]["payload"]["channel"] == "web_vote"
+
+
+def test_inbox_votes_filters_pick2():
+    rows = [{"seq": 1, "key": "k1", "value": {"kind": "pick2", "book": "b", "vol": "68", "a": "1:3:8", "u": 5,
+                                              "choice": "ref", "ref_c": "x", "ch_c": "y", "ts": "2026-12-11T01:00:00Z"}},
+            {"seq": 2, "key": "k2", "value": {"kind": "other", "book": "b"}}]
+    v = p.inbox_votes("b", fetch=lambda kind, book: (rows if kind == "pick2" else [], 2))
+    assert len(v) == 1 and v[0]["vol"] == "068" and v[0]["choice"] == "ref"

@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-KINDS = ("cellreview", "charfix", "thread", "feedback", "released_wrong")
+KINDS = ("cellreview", "charfix", "thread", "feedback", "released_wrong", "pick2")
 TOKEN_ENVS = ("GUJI_DATA_TOKEN", "GUJI_DATA_TOKEN_PROD", "GUJI_DATA_TOKEN_READ")   # 缺省；实际以 databases.toml [webinbox] 为准
 PAGE = 500
 RETRIES = 6          # 5xx／超时重试次数（含首次），间隔 RETRY_WAIT×第几次 秒
