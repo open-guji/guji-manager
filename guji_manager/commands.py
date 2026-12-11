@@ -10,7 +10,7 @@ import argparse
 
 from . import cli_page_edges, cli_pagekinds_detect, cli_pins_sample, cli_book_check, cli_book_effective, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
 from . import pin_state, cli_launch, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, human_conflicts, land, round_check, ruling_hits, swap
-from . import cli_cellvotes, cli_freeze, cli_opinions, cli_refvotes, cli_source, land_web
+from . import cli_cellvotes, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, land_web
 from .jobs import cli as _jobs_cli
 from .bench import cli as _bench_cli
 from .uid import cli as _uid_cli
@@ -19,6 +19,7 @@ COMMANDS: dict = {
     **cli_opinions.COMMANDS,   # opinions（P2 第一批，原 cv cli_opinions + opinions/）
     **cli_source.COMMANDS,     # source（P2 第二批，原 cv cli_source：原图、R2 源件、页表）
     **cli_cellvotes.COMMANDS,  # cellvotes（P2 第二批，原 cv cli_cellvotes：网站格级投票落事件）
+    **cli_pick2.COMMANDS,      # pick2（二选一卡数据与收票，GM4 12-11）
     **cli_refvotes.COMMANDS,   # refvotes（参校本复核页点选落人裁事件，GM4 12-03）
     **land_web.COMMANDS,       # land-web（网站待审票快道落定，GM4 12-05）
     **cli_freeze.COMMANDS,     # freeze（P2 第二批，原 cv cli_freeze：冻结登记）
