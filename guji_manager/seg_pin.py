@@ -221,7 +221,8 @@ def lint_cells(cells: list[dict]) -> tuple[list[str], list[str]]:
 
     口径按中心库现有钉子定（12-03 四书 926 条）：格号可以不从 1 起、可以跳号（只钉了一段）；夹注可以只有一半
     （单行小注）；kind 可以是 char 带 sub；坐标可以略为负（列窗外）。这些都**不报**。报错的只有确定写坏了的：
-    坐标不是有限数；同一格 a、b 都在却 a 在左（a 是右行，列图 x 大）；格号顺序与 y 顺序相反超过 `LINT_ORDER_PX`。不同格的框叠上只提示（现有钉子里有有意叠的，如全唐文 027:1:5）。"""
+    坐标不是有限数；同一格 a、b 都在却 a 在左（a 是右行，列图 x 大）；格号顺序与 y 顺序相反超过 `LINT_ORDER_PX`
+    （带 ``nested`` 的嵌套小注格除外：只查嵌套每行各自自上而下，口径见 doc 钉子说明「嵌套小注」）。不同格的框叠上只提示（现有钉子里有有意叠的，如全唐文 027:1:5）。"""
     import math
     errs: list[str] = []
     hints: list[str] = []
@@ -233,10 +234,21 @@ def lint_cells(cells: list[dict]) -> tuple[list[str], list[str]]:
     if errs:
         return errs, hints
     groups = sorted(_groups(cells), key=lambda g: int(g[0]["slot"]))
-    tops = [min(c["y0"] for c in g) for g in groups]
-    for g, t0, t1 in zip(groups[1:], tops, tops[1:]):
+    # 嵌套小注（夹注半行里再夹双行小注，格带 nested=a|b）：格号按读序排（嵌套右行先、左行后），y 会回头一次，
+    # 不查整列自上而下，改为嵌套每一行各自自上而下（MJ 12-11 脉经 2:17:1）
+    plain = [g for g in groups if not all(c.get("nested") for c in g)]
+    tops = [min(c["y0"] for c in g) for g in plain]
+    for g, t0, t1 in zip(plain[1:], tops, tops[1:]):
         if t1 < t0 - LINT_ORDER_PX:
             errs.append(f"第 {g[0]['slot']} 格在上一格上面（格号要自上而下）")
+    for c in cells:
+        if c.get("nested") not in (None, "a", "b"):
+            errs.append(f"第 {c.get('slot')}{c.get('sub') or ''} 格 nested={c.get('nested')!r}（只认 a、b）")
+    for side in ("a", "b"):
+        ns = sorted((c for c in cells if c.get("nested") == side), key=lambda c: int(c["slot"]))
+        for p, q in zip(ns, ns[1:]):
+            if q["y0"] < p["y0"] - LINT_ORDER_PX:
+                errs.append(f"嵌套小注{side}行第 {q['slot']}{q.get('sub') or ''} 格在上一格上面（嵌套每行格号要自上而下）")
     for g in groups:
         s = g[0]["slot"]
         a = [c for c in g if (c.get("sub") or "") == "a"]

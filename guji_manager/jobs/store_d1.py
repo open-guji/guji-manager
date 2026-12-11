@@ -521,6 +521,9 @@ def finish(conn, job_id, attempt_id, outcome, *, error=None, exit_code=None, log
 #: 失败／拦下的单不等整批：收尾满这么多分钟就单独通知（同人这段时间里的失败合成一条）。
 #: 以前要等提交人名下没有排队／在跑的单才发，长期有单在队的人（WYG 12-06～12-09 失败 6 条）一条都收不到。
 FAIL_NOTIFY_MIN = float(os.environ.get("GUJI_JOBS_FAIL_NOTIFY_MIN", "5"))
+#: 成功／取消的单同理（12-11 Book/T41：只等「名下没有排队／在跑」或「整批结束」，长期有单在队的线完成后平均晚 50–240 分钟才收到通知）：
+#: 收尾满这么多分钟就通知，同人同批这段时间收尾的合成一条。通知本身最迟再等一次通知时机（执行方收尾一条单，或空闲每 5 轮一次）。
+DONE_NOTIFY_MIN = float(os.environ.get("GUJI_JOBS_DONE_NOTIFY_MIN", "2"))
 
 
 _BATCH = "json_extract({t}.spec, '$.batch')"
@@ -534,22 +537,26 @@ _BATCH_OPEN = ("EXISTS (SELECT 1 FROM job q WHERE q.submitted_by = {t}.submitted
 def notify_due(conn) -> list[dict]:
     """认领该通知的终态单，按（提交人，批次）分组返回。三条规则（任一满足即认领）：
 
-    1. failed／blocked 单收尾满 FAIL_NOTIFY_MIN 分钟：不等别的单，先通知（同人这段时间的失败合成一条）；
+    1. failed／blocked 单收尾满 FAIL_NOTIFY_MIN 分钟、succeeded／cancelled 单收尾满 DONE_NOTIFY_MIN 分钟：不等别的单，先通知
+       （同人同批这段时间的合成一条；成功单别再等「名下没有在跑的单」，12-11 起）；
     2. 带批次（spec.batch，`guji job submit --batch`）的单：同提交人同批次全部结束（重复单看它指向的那条）就整批通知一次；
     3. 不带批次的单：照旧，提交人名下没有排队／在跑的无批次单时通知。
 
     返回 [{by, batch, done, total, counts, jobs:[...]}]：done＝该批是否已全部结束，total／counts 是整批（含早先已通知的）单数。"""
     fail_cut = "strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ?1 || ' minutes')"
+    done_cut = "strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ?2 || ' minutes')"
     rows = conn.batch([(
-        f"UPDATE job SET notified_at = {NOW}"
+        # INDEXED BY：不钉的话 D1 走 job_status（status 等值）把 1.4 万行终态单全读一遍；部分索引 job_unnotified 只含没通知的（通常 0 行）。
+        f"UPDATE job INDEXED BY job_unnotified SET notified_at = {NOW}"
         f" WHERE notified_at IS NULL AND status IN {_TERM_SQL} AND ("
         f"   (status IN ('failed', 'blocked') AND finished_at <= {fail_cut})"
+        f"   OR (status IN ('succeeded', 'cancelled') AND finished_at <= {done_cut})"
         f"   OR ({_BATCH.format(t='job')} IS NOT NULL AND NOT {_BATCH_OPEN.format(t='job')})"
         f"   OR ({_BATCH.format(t='job')} IS NULL AND NOT EXISTS (SELECT 1 FROM job q WHERE q.submitted_by = job.submitted_by"
         "        AND q.status IN ('queued', 'running') AND json_extract(q.spec, '$.batch') IS NULL)))"
         " RETURNING id, kind, book, status, error, submitted_by, json_extract(spec, '$.why') AS why,"
         " json_extract(spec, '$.batch') AS batch",
-        [FAIL_NOTIFY_MIN])])[0]
+        [FAIL_NOTIFY_MIN, DONE_NOTIFY_MIN])])[0]
     if not rows:
         return []
     # 单上的提醒（warn 事件）一起带回：重试成功前的失败、不挡单的补入账失败等，只看终态会漏（GM2 11-25 #17277）

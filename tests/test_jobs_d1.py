@@ -498,3 +498,15 @@ def test_cloud_heavy_tier(conn, monkeypatch):
     S.finish(conn, j["id"], att["id"], "succeeded")
     store_d1._BACKOFF.clear()
     assert S.claim(conn, "cc-T-1") is not None                            # 成功后放重型
+
+
+def test_succeeded_notified_without_waiting_for_queue(conn, monkeypatch):
+    """12-11：名下还有单在排队，成功单收尾满 DONE_NOTIFY_MIN 就单独通知，不再等整批／名下清空。"""
+    monkeypatch.setattr(store_d1, "DONE_NOTIFY_MIN", 0)
+    a = _sub(conn, "h1")
+    _sub(conn, "h2", book="vol02")                     # 这条一直排队
+    j, att = S.claim(conn, "w1")
+    S.finish(conn, j["id"], att["id"], "succeeded")
+    due = S.notify_due(conn)
+    assert [[x["id"] for x in g["jobs"]] for g in due] == [[j["id"]]]
+    assert S.notify_due(conn) == []

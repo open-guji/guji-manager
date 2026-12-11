@@ -48,6 +48,10 @@ def message(jobs: list[dict], group: dict | None = None) -> str | None:
         # 失败即时通知（名下／本批可能还有单在排队／在跑，见 store_d1.FAIL_NOTIFY_MIN）
         where = f"批次「{batch}」" if batch else "你提交的单"
         head = f"【任务库】{where}有 {len(bad)} 条未成（失败／拦下），其余单若还在跑，全部结束后另行汇总。"
+    elif batch or g.get("by"):
+        # 单个／分批收尾（名下或本批还有单在排队／在跑也不等，store_d1.DONE_NOTIFY_MIN）
+        where = f"批次「{batch}」" if batch else "你提交的单"
+        head = f"【任务库】{where}有 {len(jobs)} 条已结束：{n_ok} 成功" + (f"，{len(bad)} 未成" if bad else "") + "（其余单若还在跑，各自收尾后另行通知）。"
     else:
         head = f"【任务库】你提交的 {len(jobs)} 条单已全部结束：{n_ok} 成功" + (f"，{len(bad)} 未成" if bad else "") + "。"
     lines = []
