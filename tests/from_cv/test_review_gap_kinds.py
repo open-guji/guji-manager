@@ -26,3 +26,13 @@ def test_cause_detail_marks_image():
 
 def test_ordinary_char_is_not_missing():
     assert not ref_missing("字")
+
+
+def test_square_placeholder_is_missing_ref():
+    """□（Kanripo 阙字占位）同 〓：不是真参校字，不能让格落 lib_missing／near_form_guard／ref_final_diff（QTW 12-11 抽审 144 格）。"""
+    from guji_manager.review.pending_reason import PendingReason as R
+    from guji_manager.review.reasons import Cell, Context, classify
+    assert ref_missing("□")
+    assert "□" in _MISSING_REF
+    c = Cell(id="995ejelvk0:69:52:6:22", char="倐", ref="□", cands=[["倐", 0.967]], doubts=["lib_miss"])
+    assert classify(c, Context()) is R.REF_LACUNA
