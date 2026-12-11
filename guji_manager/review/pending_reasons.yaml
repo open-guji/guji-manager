@@ -42,6 +42,7 @@ categories:
   mismatch:     {code: P, label: 与参校本不一致}
   review:       {code: X, label: 复审与其他}
   anchor:       {code: A, label: 标点专名重挂}
+  stage:        {code: C, label: 管线缺件}
 
 routes:
   human:    {label: 一定人审}
@@ -278,6 +279,19 @@ reasons:
     detect: 疑问码 form_open：seed_admit 整理本通道放行位，整理本字在用字账（variant_ledger）≥2 写法的同义组里、decide_form 定不了写法（不是形近字组流程产生的）。旧名 group_form_open、码 Z06（2026-11-07 改归异体类，Z06 不再用）
     legacy: {cls: [form_open], cause: [C], v2: "Z 同义组"}
 
+  # ── C 管线缺件（先补件重跑，不进人审；2026-12-11 Agent 提、Sheldon 令：原因要说根因）──────────────
+  stage_missing:
+    code: C01
+    category: stage
+    route: algo
+    owner: CV4
+    reviewer: none
+    priority: 15
+    label: 管线缺件
+    hint: 这一格没法判，因为管线缺了东西（字形库读不到、字组模型或提示词缺、参校本读不到）；先补件重跑，不用人看
+    ui: confirm
+    detect: 刻例数读不到（没接字形库／库读错／空壳），带 lib_miss 码（5a 判 diff）的有参校字的格；detail 写缺的是什么（现只有 glyph_db，后续加 group_model／group_prompt／ref_corpus／alt_cols）。原落 lib_unrecognized 细分 lib_diff（12-10 起；更早落 lib_missing，全唐文 99/100 格误标）。classify 在 lib_missing 分支里直接给，不走 priority 顺序
+    legacy: {}
   # ── L 字形库 ──────────────────────────────────────────
   lib_missing:
     code: L01
@@ -469,6 +483,18 @@ reasons:
     ui: pick
     detect: recheck=true（其余复审原因，含旧裁与新票不一致）
     legacy: {taxonomy: [P2]}
+  evict_recheck:
+    code: X06
+    category: review
+    route: human
+    owner: CV3
+    reviewer: human
+    priority: 14
+    label: 撤库复核
+    hint: 这一格对应的库例被人点过「撤库」，放行后又退回待审；请看图判撤得对不对（字对、框对就是撤错了，恢复库例）
+    ui: confirm
+    detect: doubt 码 evict_review（cv seed_admit 撤库重审闸，库内刻例审阅卡上人点了撤库），且不在切分线核无误清单里，也没有别的切坏证据（并格、碎片、jiazhu_uneven）。原归 seg_defect 细分 evict_review：撤库的理由多半是库例标错字或切坏，不是这一格的框坏；去向是库线复核（全唐文 w24 061–072：seg_defect 34 格里 13 格是它，11 格机器＝参校、分 ≥0.97）
+    legacy: {}
   reader_report:
     code: X05
     category: review

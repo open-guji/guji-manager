@@ -221,12 +221,15 @@ def test_jiazhu_uneven_is_seg_defect():
     assert detail_of(R.SEG_DEFECT, c2) == "jiazhu_uneven"
 
 
-def test_evict_review_is_seg_defect():
-    """库内刻例审阅卡撤库的格（cv seed_admit evict_review 闸，Sheldon 11-09）归 seg_defect，细分 evict_review。"""
+def test_evict_review_is_evict_recheck():
+    """库内刻例审阅卡撤库的格（cv seed_admit evict_review 闸，Sheldon 11-09）：12-11 起归 X06 evict_recheck（原挂 seg_defect 名下，撤库理由多半不是框坏）。
+    同时带并格嫌疑等切坏硬证据的仍归 seg_defect。"""
     from guji_manager.review.reasons import detail_of
     c = Cell(id="v:1:2:5", char="甲", ref="甲", doubts=["evict_review"], evidence={"seg_kind": "evict_review"})
-    assert _cls([c]) == [R.SEG_DEFECT]
-    assert detail_of(R.SEG_DEFECT, c) == "evict_review"
+    assert _cls([c]) == [R.EVICT_RECHECK]
+    assert detail_of(R.EVICT_RECHECK, c) == "evict_review"
+    w = Cell(id="v:1:2:6", char="甲", ref="乙", doubts=["evict_review"], wide=True)
+    assert _cls([w]) == [R.SEG_DEFECT]
 
 
 def test_lib_missing_detail_split():
@@ -240,8 +243,8 @@ def test_lib_missing_detail_split():
              "∅": Cell(id="v:1:1:4", char="和", ref=None, doubts=["库里没有这个字"])}
     for k, c in cells.items():
         # 11-07：整理本这一位没字（ref_blank）不是「库里没有它」，不归 L01，落 R02；12-10 起没给 lib_own（刻例数不知道）
-        # 不再一律归 L01（全唐文 99/100 格误标），落 L04 lib_diff；给了 lib_own＝0 才是 L01
-        assert classify(c, ctx) is (R.REF_GAP if k == "∅" else R.LIB_UNRECOGNIZED)
+        # 不再一律归 L01（全唐文 99/100 格误标）；12-11 起落 C01 stage_missing（管线缺件，detail glyph_db）；给了 lib_own＝0 才是 L01
+        assert classify(c, ctx) is (R.REF_GAP if k == "∅" else R.STAGE_MISSING)
     ctx0 = build_context([], lib_split=lambda ch: split.get(ch, (0, 0)), lib_own=lambda ch: 0)
     assert classify(cells["松"], ctx0) is R.LIB_MISSING
     assert {k: detail_of(R.LIB_MISSING, c, ctx) for k, c in cells.items()} == {

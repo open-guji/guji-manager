@@ -36,6 +36,13 @@ COL_AGREE_MAX = 0.5
 FRAG_REL, FRAG_ASPECT = 0.6, 0.35
 #: 并格判据（T27，QTW 12-10 随机看图：宽高比>1.6 的格抽样约 85% 是夹注双字并一格）：cell_shrink 格框 宽/高 超过它归 seg_defect 细分 merged
 WIDE_ASPECT = 1.6
+#: 并格判据收紧（2026-12-11，CV2 标定 cell_wide_pair＋Agent 看 w24 061–072 读回：旧判据只看宽高比 >1.6，merged 9 格里 7 格是 一／入／八／寸 本来就扁的字）：
+#: 宽高比在 (WIDE_ASPECT, WIDE_ASPECT_MAX] 内，且框高 ≥ WIDE_MIN_H × 本页同类（夹注／非夹注分开）格框高中位数；扁字「一」框高小，被滤掉。
+WIDE_ASPECT_MAX = 3.0
+WIDE_MIN_H = 0.7
+#: 「机器字＝整理本字＝库首位且分够高」：这样的格就算被闸降级也是清楚字（全唐文 12-10 看图：seg_defect 残留 90/90 框对字对；
+#: w24 061–072 bleed 9 格里 5 格是它）。并格嫌疑、seg_defect 疑问码（外来墨／撤库闸降级）遇到它不再归 seg_defect，往后落（多半 L04 clear＝放行候选）。
+STRONG_AGREE_COV = 0.95
 #: 「机器改判」复审格：待审单上 recheck=true 且说明以此开头（auto_cycle 出的复审清单）
 MACHINE_CHANGED_NOTE = "机器改判"
 #: 11-05 起（cv #1148）只有「机器推翻最新人裁」才进复审，说明里带这几个字；老单上「机器改判…，无人裁」的复审格不算 X03，归 recheck。
@@ -102,6 +109,21 @@ class Cell:
     @property
     def has_ref(self) -> bool:
         return bool(self.ref) and not ref_missing(self.ref)
+
+    @property
+    def strong_agree(self) -> bool:
+        """机器字＝整理本字＝库首位，库首位分 ≥ STRONG_AGREE_COV。"""
+        try:
+            return (self.has_ref and bool(self.char) and self.char == self.ref and self.top == self.ref
+                    and float(self.cands[0][1]) >= STRONG_AGREE_COV)
+        except (TypeError, ValueError, IndexError):
+            return False
+
+    @property
+    def seg_evidence(self) -> bool:
+        """切坏的硬证据（并格嫌疑、碎片、夹注不均、人标/自检标）：有它的格不因机器＝参校而豁免 seg_defect。"""
+        return (self.cls == "seg_defect" or self.src == SELFCHECK_SRC or JIAZHU_UNEVEN in self.codes
+                or (self.wide and not self.strong_agree) or (self.frag and not self.ref))
 
 
 @dataclass
@@ -347,8 +369,11 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.RECHECK: lambda c, x: c.recheck,
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
-        or bool(c.codes & ({"seg_defect", JIAZHU_UNEVEN} | (set() if c.evict_verified else {EVICT_REVIEW}))) or c.wide
+        or (bool(c.codes & {"seg_defect"}) and not c.strong_agree) or JIAZHU_UNEVEN in c.codes
+        or (c.wide and not c.strong_agree)
         or (c.frag and not c.ref and not is_symbol_cell(c)),
+    # X06：撤库重审闸退回的格（原挂 seg_defect 名下，12-11 拆出）；有切坏硬证据的先归 S04（上一行优先级更小）
+    R.EVICT_RECHECK: lambda c, x: EVICT_REVIEW in c.codes and not c.evict_verified,
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
@@ -417,7 +442,7 @@ def seg_kind_of(c: Cell) -> str:
         return k
     if JIAZHU_UNEVEN in c.codes:
         return JIAZHU_UNEVEN
-    if EVICT_REVIEW in c.codes and not c.evict_verified:
+    if EVICT_REVIEW in c.codes and not c.evict_verified and c.seg_evidence:
         return EVICT_REVIEW
     if c.wide:
         return "merged"
@@ -495,6 +520,10 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     """给人看的一点细节（字对、组 id、页号），不是判定依据。"""
     if reason is R.SEG_DEFECT:
         return SELFCHECK_DETAIL + seg_kind_of(c) if c.src == SELFCHECK_SRC else seg_kind_of(c)
+    if reason is R.STAGE_MISSING:
+        return f"glyph_db:{c.ref or ''}"
+    if reason is R.EVICT_RECHECK:
+        return EVICT_REVIEW
     if reason is R.LIB_MISSING:
         k = lib_missing_kind(c, ctx)
         return f"{k}:{c.ref or ''}" if k else (c.ref or "")
@@ -556,16 +585,16 @@ def classify(c: Cell, ctx: Context) -> R:
                 continue                                      # 整理本这位没字：不是库的事，往后落
             n = lib_own_n(c, ctx)
             if n is None:
-                # 刻例数读不到（没给库／库读错）：不知道库里有没有，不能说库缺字（QTW 12-10：100 格 lib_missing 99 格库里≥3 例）；
-                # lib_miss 码＝5a 判 diff（图不像任何刻例），落库认不出（细分 lib_diff）
-                if c.codes & _GARBLE:
-                    return R.GARBLE_GATE
-                r = R.LIB_UNRECOGNIZED
+                # 刻例数读不到（没给库／库读错）：不知道库里有没有，不能说库缺字（QTW 12-10：100 格 lib_missing 99 格库里≥3 例），
+                # 也不能说库认不出——是管线缺件，先补件重跑（12-11 起落 C01 stage_missing，detail glyph_db；原落 lib_unrecognized lib_diff）
+                return R.STAGE_MISSING
             elif n >= 1:
                 if n <= LIB_SPARSE:
                     return R.LIB_SPARSE_DISSENT
                 if c.codes & _GARBLE:
                     return R.GARBLE_GATE
+                if c.char != c.ref and (c.ref_op == "replace" or "replace_align" in c.codes):
+                    return R.REF_OCR_DIFF                     # 读坏格（机器读成别的字，并非库不认）：根因是参校与机器分歧，归 P01 不归库（12-11）
                 r = R.LIB_UNRECOGNIZED
         if r is R.LIB_UNRECOGNIZED and lib_unrecognized_kind(c, ctx) == "human_unbound":
             return R.RULING_CONFLICT
@@ -654,11 +683,18 @@ def _frag_ids(root: Path, name: str) -> set[str]:
 
 
 def _wide_ids(root: Path, name: str) -> set[str]:
-    """本页并格嫌疑格 id：cell_shrink 格框 宽/高 > WIDE_ASPECT（T27）。"""
+    """本页并格嫌疑格 id：cell_shrink 格框 宽/高在 (WIDE_ASPECT, WIDE_ASPECT_MAX] 且框高 ≥ WIDE_MIN_H×本页同类格框高中位数（T27，12-11 收紧）。"""
     shr = _load_layer(root / "cell_shrink" / name, "char_index") or {}
-    return {ch["id"] for key in ("columns", "alt_columns") for col in shr.get(key) or []
-            for ch in col.get("chars") or [] if ch.get("width") and ch.get("height")
-            and float(ch["width"]) / float(ch["height"]) > WIDE_ASPECT}
+    boxes = [(ch["id"], float(ch["width"]), float(ch["height"]), ch.get("step3_kind") == "jiazhu")
+             for key in ("columns", "alt_columns") for col in shr.get(key) or []
+             for ch in col.get("chars") or [] if ch.get("width") and ch.get("height")]
+    med: dict[bool, float] = {}
+    for jz in (False, True):
+        v = sorted(h for _, _, h, j in boxes if j == jz)
+        if len(v) >= 5:
+            med[jz] = v[len(v) // 2]
+    return {cid for cid, w, h, jz in boxes
+            if WIDE_ASPECT < w / h <= WIDE_ASPECT_MAX and (jz not in med or h >= WIDE_MIN_H * med[jz])}
 
 
 def _verified_cells(root: Path) -> set[str]:
