@@ -479,3 +479,16 @@ def test_lost_streak_reset_by_success_and_off_switch(conn, monkeypatch):
     store_d1._BACKOFF.clear()
     monkeypatch.setattr(store_d1, "LOST_STREAK", 0)                 # 关闭开关
     assert S.claim(conn, "cc-Z-1") is not None
+
+
+def test_lost_backoff_half_frozen(conn):
+    """偶尔成一单把连续数断掉的半冻结机：近 12 次里失联 ≥5 且 ≥2×成功，也退避（12-11 复查 cc-B-31 等）。"""
+    store_d1._BACKOFF.clear()
+    _lose(conn, "cc-H-1", 4)
+    _sub(conn, "hok", book="h-ok")
+    j, att = S.claim(conn, "cc-H-1")
+    S.finish(conn, j["id"], att["id"], "succeeded")
+    _lose(conn, "cc-H-1", 2, hours_ago=0.1)           # 末尾只连续 2 次失联，但近 7 次里失联 6、成功 1
+    store_d1._BACKOFF.clear()
+    _sub(conn, "hnext", book="h-next")
+    assert S.claim(conn, "cc-H-1") is None
