@@ -132,6 +132,7 @@ class Context:
     page_noref: Counter = field(default_factory=Counter)
     page_weak: Counter = field(default_factory=Counter)
     col_noref: Counter = field(default_factory=Counter)
+    col_diff: dict = field(default_factory=dict)        # 列 → 本列「有参校字且机器字≠参校字」的行号集，给 P01 shift 型用
     lib_n: Callable[[str], int] | None = None            # 老口径刻例数（含借来的）；只在没给 lib_split 时兜底
     are_variants: Callable[[str, str], bool] | None = None
     same_writing: Callable[[str, str], bool] | None = None      # 同一个字的不同写法（cv 暂归一表 forms，比 are_variants 窄）；Z 类折叠解法给字用它，没给退回 are_variants
@@ -145,6 +146,36 @@ def _page(cid: str) -> str:
     return ":".join(cid.split(":")[:-2])
 
 
+def _row(cid: str) -> int:
+    import re
+    m = re.match(r"\d+", cid.split(":")[-1])
+    return int(m.group()) if m else -1
+
+
+#: P01 ref_ocr_diff 细分（GUJI-788 #41，ref-ocr-diff 根因报告分型）：只用格内与同列事实判的几型，写成 ``<型>:<参校字>><机器字>``。
+#:   no_top    机器无首选（候选空）
+#:   shift     同列相邻行也「机器≠参校」（邻格错位，连着不一致）
+#:   codepoint 两字是异体／同字写法（码位、口径不同）
+#:   near      手工形近表里的一对（一方看错）
+#:   other     以上都不是（含参校拆字／造字 ref_frag，待 IDS 部件接入再分出）
+REF_OCR_KINDS = ("no_top", "shift", "codepoint", "near", "other")
+
+
+def ref_ocr_kind(c: "Cell", ctx: "Context | None") -> str:
+    if not c.cands and not c.char:
+        return "no_top"
+    if ctx is not None:
+        rows = ctx.col_diff.get(_col(c.id)) or set()
+        r = _row(c.id)
+        if r >= 0 and (r - 1 in rows or r + 1 in rows):
+            return "shift"
+        if c.has_ref and c.char and ctx.are_variants and ctx.are_variants(c.ref, c.char):
+            return "codepoint"
+    if c.has_ref and c.char and tuple(sorted((c.ref, c.char))) in _near_pairs():
+        return "near"
+    return "other"
+
+
 def _col(cid: str) -> str:
     return ":".join(cid.split(":")[:-1])
 
@@ -154,6 +185,8 @@ def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=No
     ctx = Context(lib_n=lib_n, are_variants=are_variants, lib_split=lib_split, glyph_pending=frozenset(glyph_pending),
                   edge_tier=edge_tier, lib_own=lib_own, same_writing=same_writing)
     for c in cells:
+        if c.has_ref and c.char != c.ref:
+            ctx.col_diff.setdefault(_col(c.id), set()).add(_row(c.id))
         if not c.has_ref and not c.ref_by_design:
             if c.ref is None or not ref_missing(c.ref):      # 〓 是整理本缺字（R01），不算「无对位」（S01 深挖 11-06，与列一支同口径）
                 ctx.page_noref[_page(c.id)] += 1
@@ -514,6 +547,11 @@ def lib_unrecognized_kind(c: Cell, ctx: Context | None = None) -> str:
     if any(x and x != c.ref and not same(c.ref, x) and top - float(v) < LIB_UNREC_GAP for x, v, *_ in c.cands[1:6]):
         return "near_rival"
     return "clear"
+
+
+def kind_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
+    """细分型，写 `pending_reason_kind`（不动 detail，卡片与 pending-stats 在读 detail；Agent 12-11）。现只有 P01：no_top／shift／codepoint／near／other。"""
+    return ref_ocr_kind(c, ctx) if reason is R.REF_OCR_DIFF else ""
 
 
 def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
@@ -1092,3 +1130,6 @@ def stamp_cards(cards: list[dict], cells: list[Cell], *, glyph_db=None, are_vari
         d = detail_of(r, c, ctx)
         if d:
             card["pending_reason_detail"] = d
+        k = kind_of(r, c, ctx)
+        if k:
+            card["pending_reason_kind"] = k

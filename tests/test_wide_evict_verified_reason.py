@@ -68,3 +68,18 @@ def test_wide_ids_filters_flat_and_too_wide(tmp_path):
               {"id": "b:1:2:3", "width": 400, "height": 100}]    # 宽高比 >3：不是两字并格
     (d / "p0001.json").write_text(json.dumps({"char_index": {"columns": [{"chars": chars}]}}), encoding="utf-8")
     assert _wide_ids(tmp_path, "p0001.json") == {"b:1:2:1"}
+
+
+def test_ref_ocr_diff_kinds():
+    from guji_manager.review.reasons import build_context
+    a = _cell(id="v:1:2:3", char="入", ref="人", ref_op="replace", cands=[["入", 0.8]])
+    b = _cell(id="v:1:2:4", char="大", ref="天", ref_op="replace", cands=[["大", 0.8]])
+    z = _cell(id="v:1:5:9", char="未", ref="末", ref_op="replace", cands=[["未", 0.8]])
+    x = build_context([a, b, z])
+    from guji_manager.review.reasons import kind_of
+    assert detail_of(R.REF_OCR_DIFF, a, x) == "人>入"                   # detail 不变
+    assert kind_of(R.REF_OCR_DIFF, a, x) == "shift"                  # 同列相邻行连着不一致
+    assert kind_of(R.REF_OCR_DIFF, z, x) in ("near", "other")
+    assert kind_of(R.REF_FINAL_DIFF, z, x) == ""
+    n = _cell(id="v:1:6:1", char=None, ref="人", ref_op="replace", cands=[])
+    assert kind_of(R.REF_OCR_DIFF, n, x) == "no_top"

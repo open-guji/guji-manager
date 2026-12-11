@@ -91,7 +91,7 @@ def cv_reason_snapshot(cells: list[dict]) -> dict[str, dict]:
     out = {}
     for c in cells:
         if c.get("pending_reason") or c.get("form_src"):
-            out[c["cell"]] = {k: c.get(k) for k in ("pending_reason", "pending_reason_detail", "form_src")}
+            out[c["cell"]] = {k: c.get(k) for k in ("pending_reason", "pending_reason_detail", "pending_reason_kind", "form_src")}
     return out
 
 
@@ -148,6 +148,11 @@ def add_causes(cells: list[dict], products: Path, book: str, glyph_db: Path | No
                     c["pending_reason_detail"] = d
                 else:
                     c.pop("pending_reason_detail", None)
+                kd = cv_reasons[c["cell"]].get("pending_reason_kind")
+                if kd:
+                    c["pending_reason_kind"] = kd
+                else:
+                    c.pop("pending_reason_kind", None)
     for c in doc["cells"]:
         r = res.get(c["cell"])
         if not r:
