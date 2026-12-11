@@ -134,6 +134,7 @@ class ReasonSpec:
     ui: Ui
     detect: str
     legacy: dict = field(default_factory=dict)
+    next: str = ""       # 下一步：谁、怎么做（12-11 起每个原因必填，见 pending_reasons.yaml 头注）
 
 
 def _load(path: Path = CONFIG_PATH) -> dict:
@@ -154,7 +155,7 @@ def specs() -> dict[PendingReason, ReasonSpec]:
         out[r] = ReasonSpec(
             reason=r, code=v["code"], category=Category(v["category"]), route=Route(v["route"]),
             owner=v["owner"], reviewer=Reviewer(v["reviewer"]), priority=int(v["priority"]),
-            label=v["label"], hint=v["hint"], ui=Ui(v["ui"]), detect=v["detect"], legacy=v.get("legacy") or {})
+            label=v["label"], hint=v["hint"], ui=Ui(v["ui"]), detect=v["detect"], legacy=v.get("legacy") or {}, next=v.get("next") or "")
     return out
 
 
