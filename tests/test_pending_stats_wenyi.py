@@ -47,10 +47,9 @@ def test_analyse_marks_wenyi(monkeypatch):
 
 def test_load_majority_dedup_by_u():
     con = sqlite3.connect(":memory:")
-    con.execute("create table events (id, ws, stream, kind, u, target, payload)")
-    ev = lambda i, u, key, rel="majority", g="jys", ws="w", kind="confirm": con.execute(
-        "insert into events values (?,?,?,?,?,?,?)",
-        (i, ws, "events", kind, u, json.dumps({"unit": "cell", "key": key}), json.dumps({"v": "ok", "release": rel, "group": g})))
+    con.execute("create table text_decision (id, ws, unit, kind, u, cell_key, extra)")
+    ev = lambda i, u, key, rel="majority", g="jys", ws="w": con.execute(
+        "insert into text_decision values (?,?,?,?,?,?,?)", (i, ws, "cell", "ok", u, key, json.dumps({"release": rel, "group": g})))
     ev("a", 1, "01:2:3:4")
     ev("b", 1, "01:2:3:4")                 # 同 u 重复
     ev("c", 2, "02:1:1:1", g="ry")

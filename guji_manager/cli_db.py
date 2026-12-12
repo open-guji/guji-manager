@@ -110,9 +110,33 @@ def push_workspace(ws_dir: Path, *, dry_run: bool = False, allow_delete: bool = 
     branch = _branch()
     _check_write_branch(branch)
     with _pg_conn(branch) as conn:
-        return push(conn, ws_dir, actor=actor, dry_run=dry_run, allow_delete=allow_delete,
-                    uploader=lambda imgs, ext="png": upload_files(imgs, bucket=_bucket(branch), ext=ext),
-                    **_glyph_args(ws_dir, no_glyph_wanted(no_glyph) or not with_glyph_wanted(with_glyph)))
+        res = push(conn, ws_dir, actor=actor, dry_run=dry_run, allow_delete=allow_delete,
+                   uploader=lambda imgs, ext="png": upload_files(imgs, bucket=_bucket(branch), ext=ext),
+                   **_glyph_args(ws_dir, no_glyph_wanted(no_glyph) or not with_glyph_wanted(with_glyph)))
+    res["decisions"] = _decisions_push(ws_dir, branch, dry_run)
+    return res
+
+
+def _decisions_push(ws_dir: Path, branch: str, dry_run: bool) -> dict:
+    """本机 decisions/pending（cv 新写的单字决定）→ 中心库 text_decision。失败只记在结果里，不让整次 push 失败（重跑即可，同 id 幂等）。"""
+    from . import decisions_sync
+    try:
+        res = decisions_sync.push_pending(ws_dir, branch=branch, dry_run=dry_run)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        return {"error": f"推决定失败：{e}"}
+    if res.get("failed"):
+        print(f"⚠️  有 {len(res['failed'])} 个决定文件没推上去（留在 decisions/pending，重跑 guji db push 即可）：{res['failed'][0]['error']}", file=sys.stderr)
+    return res
+
+
+def _decisions_pull(ws_dir: Path, branch: str) -> dict:
+    """中心库 text_decision → 本机 decisions/<册>.jsonl（只读缓存，增量）。"""
+    from . import decisions_sync
+    try:
+        return decisions_sync.pull(ws_dir, branch=branch)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        print(f"⚠️  拉决定失败（cv 读不到最新的单字决定）：{e}", file=sys.stderr)
+        return {"error": str(e)}
 
 
 def only_workspace(action: str, ws_dir: Path, only, *, dry_run: bool = False, force: bool = False,
@@ -122,21 +146,33 @@ def only_workspace(action: str, ws_dir: Path, only, *, dry_run: bool = False, fo
     from ._cv import BlobCache, WorkerSource, upload_files
     from .datastore import workcopy_only as wo
     branch = _branch()
+    # 单字决定（text_decision）跟着「feedback/events」走：--only 碰到事件目录（或没限定）就一并拉／推决定
+    with_dec = (not only) or any(str(o).startswith(("feedback/events", "feedback/")) or str(o) in ("feedback", "feedback/") for o in only) or bool(vol)
     if action == "pull":
         if vol:
-            return wo.pull_vol(src or WorkerSource(branch=branch), ws_dir, vol, only or (), cache=BlobCache(),
-                               bucket=bucket, force=force)
-        return wo.pull_only(src or WorkerSource(branch=branch), ws_dir, only, cache=BlobCache(), bucket=bucket,
-                            force=force)
+            res = wo.pull_vol(src or WorkerSource(branch=branch), ws_dir, vol, only or (), cache=BlobCache(),
+                              bucket=bucket, force=force)
+        else:
+            res = wo.pull_only(src or WorkerSource(branch=branch), ws_dir, only, cache=BlobCache(), bucket=bucket,
+                               force=force)
+        if with_dec and isinstance(res, dict):
+            res["decisions"] = _decisions_pull(ws_dir, branch)
+        return res
     actor = require_actor(dry_run)
     _check_write_branch(branch)
     up = lambda imgs, ext="png": upload_files(imgs, bucket=_bucket(branch), ext=ext)  # noqa: E731
     with _pg_conn(branch) as conn:
         if action == "push":
-            return wo.push_only(conn, ws_dir, only, actor=actor, dry_run=dry_run, allow_delete=allow_delete,
-                                uploader=up)
-        return wo.sync_only(src or WorkerSource(branch=branch), conn, ws_dir, only, actor=actor, cache=BlobCache(),
-                            bucket=bucket, uploader=up, dry_run=dry_run)
+            res = wo.push_only(conn, ws_dir, only, actor=actor, dry_run=dry_run, allow_delete=allow_delete,
+                               uploader=up)
+        else:
+            res = wo.sync_only(src or WorkerSource(branch=branch), conn, ws_dir, only, actor=actor, cache=BlobCache(),
+                               bucket=bucket, uploader=up, dry_run=dry_run)
+    if with_dec and isinstance(res, dict):
+        res["decisions_push"] = _decisions_push(ws_dir, branch, dry_run)
+        if action == "sync" and not dry_run:
+            res["decisions_pull"] = _decisions_pull(ws_dir, branch)
+    return res
 
 
 def _build_indexes(src, name: str) -> dict:
@@ -186,6 +222,9 @@ def sync_workspace(ws_dir: Path, *, dry_run: bool = False, src=None, admit: bool
                         replay=lambda ids: _reconsume(ws_dir, ids), **_glyph_args(ws_dir, no_glyph))
 
     res = once()
+    res["decisions_push"] = _decisions_push(ws_dir, branch, dry_run)
+    if not dry_run:
+        res["decisions_pull"] = _decisions_pull(ws_dir, branch)
     if admit and auto_admit.enabled():
         res["glyph_admit"] = _admit_pending(ws_dir, dry_run)
         if not dry_run and auto_admit.touched(res["glyph_admit"]):
@@ -398,6 +437,7 @@ def cmd_db(args) -> None:
         res["worker_requests"] = src.requests
         if not args.no_rebuild:
             _ensure_glyph_pins(ws_dir, res)
+        res["decisions"] = _decisions_pull(ws_dir, _branch())
         _print(res)
         return
 

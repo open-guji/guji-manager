@@ -230,30 +230,29 @@ def load_dir(path: Path, vols: set[int] | None):
 #: 文意多数票事件的认法（混用字组 v3 第 10 节；GM4 写，字段名与 GM4 对过再改这里）
 MAJORITY_KEY, MAJORITY_VAL = "release", "majority"
 
-_MAJ_SQL = f"""SELECT e.u, json_extract(e.target, '$.key') AS k, json_extract(e.payload, '$.group') AS g
-  FROM events e
- WHERE e.ws = ? AND e.stream = 'events' AND e.kind = 'confirm'
-   AND json_extract(e.target, '$.unit') = 'cell'
-   AND json_extract(e.payload, '$.{MAJORITY_KEY}') = ?"""
+# 12-12 起读 text_decision（老 events 的 confirm 已回填）：payload 里没搬进专列的键（release、group、basis…）在 extra 顶层
+_MAJ_SQL = f"""SELECT e.u, COALESCE(json_extract(e.extra, '$._ev.target.key'), e.cell_key) AS k, json_extract(e.extra, '$.group') AS g
+  FROM text_decision e
+ WHERE e.ws = ? AND e.unit = 'cell'
+   AND json_extract(e.extra, '$.{MAJORITY_KEY}') = ?"""
 
 
 #: AI 判无字事件的认法（AI放行规则「AI 判无字」，#1959）
 AI_NOCHAR_BASIS = "ai_nochar"
 
 # 同格（同册同 u，或同格号）在 AI 判无字之后最新的一条人裁（events.level=human）给了字（shape 非空）的，从这一栏剔除（GM2 12-06）
-_AI_NOCHAR_SQL = """SELECT e.u, json_extract(e.target, '$.key') AS k,
-       (SELECT json_extract(h.payload, '$.shape') FROM events h
-         WHERE h.ws = e.ws AND h.stream = 'events' AND h.kind = 'confirm' AND h.level = 'human'
-           AND json_extract(h.target, '$.unit') = 'cell' AND h.ts > e.ts
+_AI_NOCHAR_SQL = """SELECT e.u, COALESCE(json_extract(e.extra, '$._ev.target.key'), e.cell_key) AS k,
+       (SELECT NULLIF(h.value, '') FROM text_decision h
+         WHERE h.ws = e.ws AND (h.level = 'human' OR (h.level = 'reader' AND h.confirmed = 1))
+           AND h.unit = 'cell' AND h.ts > e.ts
            AND CASE WHEN e.u IS NOT NULL THEN (h.u = e.u AND h.book = e.book)          -- 有 u 只按（册,u）配：格号平移后同号可能是另一格
-                    ELSE json_extract(h.target, '$.key') = json_extract(e.target, '$.key') END
+                    ELSE COALESCE(json_extract(h.extra, '$._ev.target.key'), h.cell_key) = COALESCE(json_extract(e.extra, '$._ev.target.key'), e.cell_key) END
          ORDER BY h.ts DESC LIMIT 1) AS later_shape
-  FROM events e
- WHERE e.ws = ? AND e.stream = 'events' AND e.kind = 'confirm'
-   AND json_extract(e.target, '$.unit') = 'cell'
-   AND json_extract(e.payload, '$.v') = 'nochar_ack'
-   AND json_extract(e.payload, '$.level') = 'ai'
-   AND json_extract(e.payload, '$.basis') = ?"""
+  FROM text_decision e
+ WHERE e.ws = ? AND e.unit = 'cell'
+   AND e.kind = 'nochar_ack'
+   AND e.level = 'ai'
+   AND json_extract(e.extra, '$.basis') = ?"""
 
 
 def _connect(conn):
