@@ -83,6 +83,8 @@ def _central(path: Path) -> None:
     con.execute("INSERT INTO events (ws, src_path, id, stream, book, kind, actor, ts, src_line, raw, rev) VALUES "
                 "('ws1', 'e.jsonl', 'ev1', 'events', 'bk', 'confirm', 'user', '2026-11-27T00:00:00Z', 1, ?, 1)",
                 (json.dumps(ev),))
+    con.execute("INSERT INTO text_decision (ws, id, book, unit, u, cell_key, kind, value, level, submitted_by, source, batch, ts, note, extra, confirmed) "
+                "VALUES ('ws1', 'ev1', 'bk', 'cell', 13, '01:2:1:2', 'confirm', '字', 'human', 'user', '', 'B', '2026-11-27T00:00:00Z', '', '{}', 1)")
     con.commit()
     con.close()
 

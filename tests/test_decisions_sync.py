@@ -1,0 +1,122 @@
+"""decisions_sync：本机 decisions/ 与中心库 text_decision 的搬运（用本机假 Worker 验：按 rowid 增量、整刷读者票、pending 推送与并入）。
+
+需要 cv 带 core.decision_rows（cv#2799 起）；旧 cv 整个文件跳过。"""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+pytest.importorskip("open_guji_cv.core.decision_rows")
+
+from guji_manager import decisions_sync as ds  # noqa: E402
+from guji_manager.decisions_client import DecisionsClient  # noqa: E402
+
+TABLE: list[dict] = []            # 假库：按落库先后
+CALLS: list[dict] = []
+
+
+def _row(i, book="01", level="human", confirmed=1, **kw):
+    return {"ws": "w1", "id": f"e{i}", "book": book, "unit": "cell", "u": i, "u2": None, "cell_key": f"{book}:1:2:{i}", "sub": None,
+            "kind": "confirm", "value": "字", "item": None, "item_ver": None, "level": level, "submitted_by": "x", "source": "", "batch": "B",
+            "ts": f"2026-12-0{1 + i % 9}T00:00:00Z", "note": "", "extra": {}, "confirmed": confirmed, "confirmed_by": "auto" if confirmed else None,
+            "confirmed_at": None, "consumed": None, "consumed_ver": None, "consumed_at": None, **kw}
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        CALLS.append({"m": "GET", "q": q})
+        since = int(q.get("since_seq", 0)); limit = int(q.get("limit", 500))
+        hits = [dict(r, seq=i + 1) for i, r in enumerate(TABLE) if i + 1 > since and (not q.get("level") or r["level"] == q["level"])][:limit]
+        self._send(200, {"rows": hits, "next_seq": hits[-1]["seq"] if hits else since, "more": len(hits) >= limit})
+
+    def do_POST(self):
+        u = urlparse(self.path); body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        CALLS.append({"m": "POST", "path": u.path, "body": body})
+        ids = {r["id"] for r in TABLE}
+        n = 0
+        for d in body["decisions"]:
+            if d["id"] not in ids:
+                TABLE.append(_row(len(TABLE) + 1, book=d["book"], id=d["id"], level=d.get("level", "machine")))
+                n += 1
+        self._send(200, {"submitted": len(body["decisions"]), "inserted": n, "ids": [d["id"] for d in body["decisions"]]})
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    s = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    TABLE.clear(); CALLS.clear()
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path))
+    yield DecisionsClient(base=f"http://127.0.0.1:{s.server_port}", token="t"), tmp_path
+    s.shutdown()
+
+
+def _lines(p):
+    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def test_pull_is_incremental_by_seq_and_groups_by_book(env):
+    dc, home = env
+    TABLE.extend([_row(1), _row(2, book="02"), _row(3)])
+    r = ds.pull(home, "w1", client=dc)
+    root = home / "main" / "w1" / "feedback" / "decisions"
+    assert r["new_rows"] == 3 and r["seq"] == 3
+    assert [x["id"] for x in _lines(root / "01.jsonl")] == ["e1", "e3"] and [x["id"] for x in _lines(root / "02.jsonl")] == ["e2"]
+    assert "seq" not in _lines(root / "01.jsonl")[0]
+    TABLE.append(_row(4))
+    CALLS.clear()
+    r = ds.pull(home, "w1", client=dc)
+    assert r["new_rows"] == 1 and CALLS[0]["q"]["since_seq"] == "3"        # 只取新落库的
+    assert [x["id"] for x in _lines(root / "01.jsonl")] == ["e1", "e3", "e4"]
+
+
+def test_pull_refreshes_reader_rows_when_confirmed(env):
+    dc, home = env
+    TABLE.extend([_row(1), _row(2, level="reader", confirmed=0)])
+    ds.pull(home, "w1", client=dc)
+    root = home / "main" / "w1" / "feedback" / "decisions"
+    assert _lines(root / "01.jsonl")[1]["confirmed"] == 0
+    TABLE[1]["confirmed"] = 1; TABLE[1]["confirmed_by"] = "A2000002"          # editor 确认：rowid 不动
+    ds.pull(home, "w1", client=dc)
+    assert _lines(root / "01.jsonl")[1]["confirmed"] == 1
+
+
+def test_push_pending_submits_then_merges_into_book_file_and_deletes_pending(env):
+    from open_guji_cv.core import decision_rows as dr
+    dc, home = env
+    root = home / "main" / "w1" / "feedback" / "decisions"
+    ev = {"id": "evt_new_1", "ts": "2026-12-12T00:00:00Z", "batch": "NB", "seq": 1, "actor": "user", "kind": "confirm",
+          "target": {"unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "Sheldon"}}
+    row = dr.event_dict_to_row(ev, "w1")
+    (root / "pending").mkdir(parents=True)
+    (root / "pending" / "NB.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    dry = ds.push_pending(home, "w1", client=dc, dry_run=True)
+    assert dry["rows"] == 1 and not CALLS and (root / "pending" / "NB.jsonl").exists()
+    r = ds.push_pending(home, "w1", client=dc)
+    assert r["inserted"] == 1 and r["failed"] == []
+    sent = CALLS[0]["body"]["decisions"][0]
+    assert sent["id"] == "evt_new_1" and sent["level"] == "human" and sent["confirmed"] is True and sent["extra"]["_ev"]["actor"] == "user"
+    assert not (root / "pending" / "NB.jsonl").exists()
+    assert [x["id"] for x in _lines(root / "01.jsonl")] == ["evt_new_1"]        # 立刻可读
+    # 再推一次：没有 pending，不再请求
+    CALLS.clear()
+    assert ds.push_pending(home, "w1", client=dc)["files"] == 0 and not CALLS
+
+
+def test_push_failure_keeps_pending(env):
+    dc, home = env
+    root = home / "main" / "w1" / "feedback" / "decisions"
+    (root / "pending").mkdir(parents=True)
+    (root / "pending" / "B.jsonl").write_text(json.dumps({"id": "x"}) + "\n", encoding="utf-8")      # 缺 ws／book／kind：入参转换失败
+    r = ds.push_pending(home, "w1", client=dc)
+    assert r["failed"] and (root / "pending" / "B.jsonl").exists()

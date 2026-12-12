@@ -12,16 +12,16 @@ def _row(vol, cell):
 
 def test_load_ai_nochar_filters_and_dedups():
     con = sqlite3.connect(":memory:")
-    con.execute("create table events (id, ws, stream, kind, u, book, ts, level, target, payload)")
+    con.execute("create table text_decision (id, ws, unit, kind, u, book, ts, level, confirmed, cell_key, value, extra)")
 
     def ev(i, u, key, v="nochar_ack", level="ai", basis="ai_nochar", ws="w", kind="confirm", unit="cell", ts="2026-12-06T00:00:00Z", shape=None):
-        p = {"v": v, "level": level, "channel": "llm"}
+        if kind != "confirm":                        # 不是 confirm 的事件不进 text_decision（回填只搬 kind=confirm）
+            return
+        p = {}
         if basis:
             p["basis"] = basis
-        if shape:
-            p["shape"] = shape
-        con.execute("insert into events values (?,?,?,?,?,?,?,?,?,?)",
-                    (i, ws, "events", kind, u, key.split(":")[0], ts, level, json.dumps({"unit": unit, "key": key}), json.dumps(p)))
+        con.execute("insert into text_decision values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (i, ws, unit, v, u, key.split(":")[0], ts, level, 1, key, shape or "", json.dumps(p)))
 
     ev("a", 1, "01:2:3:4")
     ev("b", 1, "01:2:3:4")                       # 同 u 重复
@@ -68,12 +68,11 @@ def test_ai_nochar_offline_and_prev():
 def test_ai_nochar_key_fallback_only_without_u():
     """有 u 的格只按（册,u）配后来人裁：格号平移后同号的另一格（别的 u）人裁不能误剔（GM2 审 #1965）。"""
     con = sqlite3.connect(":memory:")
-    con.execute("create table events (id, ws, stream, kind, u, book, ts, level, target, payload)")
+    con.execute("create table text_decision (id, ws, unit, kind, u, book, ts, level, confirmed, cell_key, value, extra)")
 
     def ev(i, u, key, v, level, ts, **pl):
-        con.execute("insert into events values (?,?,?,?,?,?,?,?,?,?)",
-                    (i, "w", "events", "confirm", u, key.split(":")[0], ts, level,
-                     json.dumps({"unit": "cell", "key": key}), json.dumps({"v": v, "level": level, **pl})))
+        con.execute("insert into text_decision values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (i, "w", "cell", v, u, key.split(":")[0], ts, level, 1, key, pl.get("shape", ""), json.dumps({k: x for k, x in pl.items() if k != "shape"})))
 
     ev("a", 20, "05:1:1:1", "nochar_ack", "ai", "2026-12-06T00:00:00Z", basis="ai_nochar")
     ev("b", 21, "05:1:1:1", "confirm", "human", "2026-12-07T00:00:00Z", shape="王")      # 同格号、别的 u
