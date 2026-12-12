@@ -93,6 +93,13 @@ class DecisionsClient:
             "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
         return j["decisions"], j.get("next")
 
+    def rows_page(self, ws: str, *, since_seq: int = 0, level: str | None = None, book: str | None = None,
+                  limit: int = PAGE) -> tuple[list[dict], int, bool]:
+        """原始表行（snake_case，extra 已解成对象，带 ``seq``＝落库序号）按落库先后翻页：``db pull`` 落本地 decisions/ 用。
+        返回 (rows, next_seq, more)；下一页把 next_seq 当 since_seq。"""
+        j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": since_seq, "level": level, "book": book, "limit": limit})
+        return j["rows"], int(j["next_seq"]), bool(j["more"])
+
     def iter(self, ws: str, **filters) -> Iterator[dict]:
         after = None
         while True:

@@ -1,0 +1,174 @@
+"""text_decision 的本地副本：``guji db pull`` 把表行落成 ``<数据目录>/feedback/decisions/<册>.jsonl``，
+``guji db push`` 把 cv 写的 ``decisions/pending/*.jsonl`` 交给 Worker（2026-12-12，Sheldon 定：单字决定搬出 events，不双写）。
+
+    pull(ws_dir)         中心库 → decisions/<册>.jsonl（只读缓存；按落库先后 rowid 增量；未确认的读者票每次整刷，免得漏掉被 editor 确认）
+    push_pending(ws_dir) decisions/pending/*.jsonl → POST /v1/decision/submit-many；成功才把行并进 decisions/<册>.jsonl、删 pending 文件
+
+**为什么独立于 ``datastore/workcopy``**：workcopy 管的是「文件 ↔ 行」按字节镜像（events 的 raw 行、src_line），决定表不是这个形状；
+``classify('feedback/decisions/…')`` 返回 None，workcopy 不扫、不推、不算「本地有未推改动」，所以这里自己管，两边不打架。
+
+**读写口径都在 cv 的 ``core.decision_rows``**（表行 ↔ 事件互转、落盘路径），本模块只搬运，不解释行的内容；规则（级别、是否确认）在 Worker。
+"""
+from __future__ import annotations
+
+import json
+import os
+from collections import defaultdict
+from pathlib import Path
+
+from .decisions_client import DecisionsClient, DecisionError
+
+PAGE = 1000
+FLUSH_ROWS = 20000                  # 内存里攒这么多行就落一次盘（殿本约 7.5 万行、每行约 1.5 KB）
+STATE = ".pull-state.json"
+CALLER = {"kind": "script", "id": "db-push"}
+
+
+def _dirs(ws_dir: Path, ws: str, branch: str) -> tuple[Path, Path]:
+    from ._cv import central_data_dir
+    root = Path(central_data_dir(ws, branch)) / "feedback" / "decisions"
+    return root, root / "pending"
+
+
+def _safe_book(book: str) -> str:
+    from ._cv import decision_rows
+    return decision_rows.safe_batch_name(book or "_nobook")
+
+
+def _read_lines(path: Path) -> list[dict]:
+    out: list[dict] = []
+    if path.is_file():
+        with path.open(encoding="utf-8") as f:
+            for ln in f:
+                ln = ln.strip()
+                if ln:
+                    try:
+                        out.append(json.loads(ln))
+                    except ValueError:
+                        continue          # 坏行不留（下次整刷读者票、增量取新行时由中心库补回）
+    return out
+
+
+def _write_rows(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _merge_into_files(root: Path, by_book: dict[str, list[dict]]) -> int:
+    """把行并进各册文件：同 id 以新给的为准（中心库为准），新 id 追加在后。返回写了几个文件。"""
+    n = 0
+    for book, rows in by_book.items():
+        path = root / f"{_safe_book(book)}.jsonl"
+        have = _read_lines(path)
+        pos = {r["id"]: i for i, r in enumerate(have) if "id" in r}
+        changed = False
+        for r in rows:
+            i = pos.get(r["id"])
+            if i is None:
+                pos[r["id"]] = len(have)
+                have.append(r)
+                changed = True
+            elif have[i] != r:
+                have[i] = r
+                changed = True
+        if changed or not path.exists():
+            _write_rows(path, have)
+            n += 1
+    return n
+
+
+def _load_state(root: Path, ws: str, branch: str) -> dict:
+    p = root / STATE
+    try:
+        st = json.loads(p.read_text(encoding="utf-8"))
+        if st.get("ws") == ws and st.get("branch") == branch:
+            return st
+    except (OSError, ValueError):
+        pass
+    return {"ws": ws, "branch": branch, "seq": 0}
+
+
+def _save_state(root: Path, st: dict) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / (STATE + ".tmp")
+    tmp.write_text(json.dumps(st, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, root / STATE)
+
+
+def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None, full: bool = False) -> dict:
+    """中心库 → 本机 decisions/。增量：记 seq（text_decision 的 rowid），每次只取之后新落库的；再整刷未确认的读者票。"""
+    from ._cv import workspace_id
+    ws = ws or workspace_id(ws_dir)
+    client = client or DecisionsClient(branch=branch)
+    root, _ = _dirs(ws_dir, ws, branch)
+    st = {"ws": ws, "branch": branch, "seq": 0} if full else _load_state(root, ws, branch)
+    new = files = 0
+    buf: dict[str, list[dict]] = defaultdict(list)
+    buffered = 0
+    seq = int(st["seq"])
+    while True:
+        rows, nxt, more = client.rows_page(ws, since_seq=seq)
+        for r in rows:
+            r.pop("seq", None)             # rowid 只在本次取数里有意义，不落盘（各分支的 rowid 不同）
+            buf[r["book"]].append(r)
+        new += len(rows)
+        buffered += len(rows)
+        seq = nxt
+        if buffered >= FLUSH_ROWS or not more:
+            files += _merge_into_files(root, buf)
+            buf = defaultdict(list)
+            buffered = 0
+            st["seq"] = seq
+            _save_state(root, st)
+        if not more:
+            break
+    # 读者票：被 editor 确认会改 confirmed／confirmed_by，rowid 不动，增量取不到——整刷这一小部分
+    readers: dict[str, list[dict]] = defaultdict(list)
+    nreaders = 0
+    s2 = 0
+    while True:
+        rows, s2, more = client.rows_page(ws, since_seq=s2, level="reader")
+        for r in rows:
+            r.pop("seq", None)
+            readers[r["book"]].append(r)
+        nreaders += len(rows)
+        if not more:
+            break
+    files += _merge_into_files(root, readers)
+    return {"ws": ws, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq}
+
+
+def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None,
+                 dry_run: bool = False) -> dict:
+    """本机 pending → 中心库。同 id 幂等，失败的文件原样留着，重跑即可。成功的行并进 decisions/<册>.jsonl（立刻可读），pending 文件删掉。"""
+    from ._cv import decision_submit_input, workspace_id
+    ws = ws or workspace_id(ws_dir)
+    root, pend = _dirs(ws_dir, ws, branch)
+    files = sorted(pend.glob("*.jsonl")) if pend.is_dir() else []
+    out = {"ws": ws, "files": len(files), "rows": 0, "inserted": 0, "failed": []}
+    if not files:
+        return out
+    client = client or DecisionsClient(branch=branch)
+    for f in files:
+        rows = _read_lines(f)
+        out["rows"] += len(rows)
+        if dry_run or not rows:
+            continue
+        try:
+            inputs = []
+            for r in rows:
+                r.setdefault("ws", ws)
+                inputs.append(decision_submit_input(r))
+            res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"])
+        except (DecisionError, KeyError, ValueError) as e:
+            out["failed"].append({"file": f.name, "error": str(e)[:300]})
+            continue
+        out["inserted"] += res["inserted"]
+        by_book: dict[str, list[dict]] = defaultdict(list)
+        for r in rows:
+            by_book[str(r.get("book") or "")].append(r)
+        _merge_into_files(root, by_book)
+        f.unlink()
+    return out
