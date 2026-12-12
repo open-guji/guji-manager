@@ -36,3 +36,10 @@ def test_nested_md_written_and_parsed_back():
 def test_flat_columns_unchanged():
     cells = [("時", "1", "main"), ("甲", "2a", "jz_r"), ("乙", "2b", "jz_l"), ("於", "3", "main")]
     assert gp.to_guji_markdown(_page(cells)).splitlines()[1] == "時<甲|乙>於"
+
+
+def test_roundtrip_with_char_lines_md():
+    """核 9.1 往返：char 生成（guess_c_as_qz=True）与 guji-page 导出的 lines.md 逐字节相同。"""
+    md = gp.to_guji_markdown(_page(CELLS)) + "\n"
+    char = {"pages": [{"page": 17, "columns": [{"col": 1, "cells": [{"a": f"17:1:{k}", "c": c} for c, k, _ in CELLS]}]}]}
+    assert cc.char_to_lines_md(char, guess_c_as_qz=True) == md
