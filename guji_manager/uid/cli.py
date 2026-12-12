@@ -403,6 +403,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--review-items", default=None, help="转待审的条目写进哪个文件（缺省 --items 第一个）")
     q.add_argument("--bind-products", default=None,
                    help="收口先用 cv 绑定认格（book_bindings）读哪份产物（现行 main 包的目录；缺省工作区产物）")
+    q.add_argument("--no-pack-chars", action="store_true",
+                   help="不用主包 char_decide 的字覆盖账行字（缺省覆盖：账行字来自入账时的 book-text，落后时字对不上）")
     q.add_argument("--no-bind", action="store_true", help="收口不跑 cv 绑定认格（没装 cv／没产物时）")
     q.add_argument("--old-name", action="append", default=[], metavar="册段",
                    help="把格号册段写这个名字的人裁也当本册的（可多次）；不改册 yaml、不影响 cv 读法。"
@@ -493,6 +495,35 @@ def _cv_bound(book: str, products: str | None) -> dict[str, str]:
     return out
 
 
+def _overlay_pack_chars(led, book: str, products: str | None) -> int:
+    """账行 ``chars`` 是入账（init 自 book-text）时的字：book-text 落后于主包（格里还是 □）时，按字对不上、人裁配不上 u。
+    这里用现行主包 char_decide／seed_admit 的字（``source.from_products``）覆盖内存里的账行字：只覆盖空／□ 或与主包不同的格，
+    且格号集合一致才用（切分没变）；不写盘。→ 覆盖格数（GM4 12-12，MJ 诊断）。跑不了就报一行、返回 0。"""
+    try:
+        from .._cv import ProductStore
+        from . import source
+        store = ProductStore(Path(products)) if products else ProductStore()
+    except Exception as ex:                 # noqa: BLE001
+        print(f"⚠ 主包字覆盖没跑成（{type(ex).__name__}: {ex}），仍用账行里的字", file=sys.stderr)
+        return 0
+    n = 0
+    for pg, line in led.latest().items():
+        try:
+            cut = source.from_products(store, book, int(pg))
+        except Exception:                   # noqa: BLE001
+            continue
+        if cut is None or cut.stale or not cut.cells:
+            continue
+        if {c.id for c in cut.cells} != set((line.get("map") or {}).keys()):
+            continue
+        ch = line.setdefault("chars", {})
+        for c in cut.cells:
+            if c.c and c.c != "□" and ch.get(c.id) != c.c:
+                ch[c.id] = c.c
+                n += 1
+    return n
+
+
 def cmd_migrate_plan(a) -> None:
     from .. import u_migrate as M
     from .._cv import RULING_KIND, EventLog, RulingStore, replay_key
@@ -559,6 +590,8 @@ def cmd_migrate_plan(a) -> None:
                 cur[r["id"]] = r
         items += [{**r, "_file": f} for r in cur.values() if r.get("state") != "closed"]
     from ..charnorm import load_norm
+    if not a.no_pack_chars:
+        print(f"主包字覆盖账行字 {_overlay_pack_chars(led, a.book, a.bind_products)} 格", file=sys.stderr)
     res = M.plan(led, rulings=list(rul.values()), humans=list(hum.values()), items=items, same=load_norm(a.book).same)
     if a.old_name:
         n_old = M.old_name_gate(led, res, hum_ev, a.old_name, same=load_norm(a.book).same)
