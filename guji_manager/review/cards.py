@@ -13,6 +13,7 @@ CLI 只看 `id`/`char`/`doubts` 那几列就行；换成别的形状会动到前
 """
 from __future__ import annotations
 from ..products_io import read_decide
+from ..refgap import ref_missing
 from .._cv import read_view as _read_view   # alt_cut：读挑中的那套切法
 from .._cv import alt_cols_of as _alt_cols_of, with_alt_ref as _with_alt_ref, alt_ids_of as _alt_ids_of
 
@@ -226,7 +227,7 @@ def _align_ref_maps(st: ProductStore, book: str, pg: int) -> tuple[dict, dict]:
     main = ({c.id: (fold_radicals(c.align_char), c.align_op, c.ref_run) for c in ar.chars
              if c.align_char} if ar.anchored else {})
     coord = {c.id: fold_radicals(c.ref_char) for c in (getattr(ar, "coord", None) or [])
-             if c.ref_char and c.ref_char not in ("〓", "▣")}   # 逐列本的 PUA 生僻字占位，不当整理本字显示
+             if c.ref_char and not ref_missing(c.ref_char)}   # 逐列本的 PUA 生僻字占位，不当整理本字显示
     return main, coord
 
 

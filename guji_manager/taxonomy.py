@@ -62,7 +62,16 @@ SUBS: dict[str, tuple[str, str, str, str, str]] = {
 _DISSENT = {"group_flow_disagree", "group_flow_ref_dissent", "group_flow_coord_dissent", "group_flow_ctx_contra",
             "group_flow_conflict"}
 _WEAK = {"group_flow_joint", "group_flow_weak"}
-_MISSING_REF = {"", "〓", "▣", "□", None}
+from .refgap import ref_missing as _ref_missing
+
+
+class _MissingRef:
+    """`ref in _MISSING_REF`：空／None 或参校缺字占位（refgap.ref_missing，〓▣□■ 等）。"""
+    def __contains__(self, ref):
+        return not ref or _ref_missing(ref)
+
+
+_MISSING_REF = _MissingRef()
 
 #: 页内遮挡格 ≥ 这个数算「整页成片」
 OCC_PAGE_MIN = 15
