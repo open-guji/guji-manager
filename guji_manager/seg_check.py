@@ -821,6 +821,10 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
     for b in books:
         if cell_checks and (counts.get(b) or {}).get("cut_through_off"):
             incomplete.append(f"{b}：cut_through（格线劈字）没跑——缺 U-Net 归属裁判（torch／权重）")
+        if (counts.get(b) or {}).get("layout_prior_missing"):
+            incomplete.append(f"{b}：册配置点了格位表（layout_prior）但读不到，版式对格号／格位回退整项没查")
+        if (counts.get(b) or {}).get("pins_read_failed"):
+            incomplete.append(f"{b}：读 manual-cells 失败，钉子列被当普通列查")
     if defect:
         rows["seg_defect"] = defect_rows(books, pages, skip, ws, incomplete)
     if incomplete:
