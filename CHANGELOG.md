@@ -4,6 +4,14 @@
 
 ## [未发版]
 
+## [0.7.150] - 2026-12-12
+- PATCH（12-11，A30）：执行方每 10 分钟把本进程的 manager 版本（与磁盘）报到机器表 machine（上线即报一次），机器表不再停在注册时的版本；只 D1、机器 id 命名（srv-／wsl-／cc-）且本机有 uuid 才报。
+- PATCH（12-12，GM4）：`guji uid anchor-fill` 把抄件键的册段按册 yaml 归到现册名（别名册 01→1），以前报「账里没有本页现行切分」补不了（朱楓林集册 1 的 86 条）。
+- PATCH（12-12，GM4）：`guji uid migrate-plan --old-name --close` 遇老册名闸挡下的行（无 _h）不再 KeyError，按设计留在老册名下不收口（脉经 02–06）。
+migrate-plan 默认用现行主包 char_decide 的字覆盖账行字（账行字来自入账时的 book-text，book-text 落后时字对不上）；`--no-pack-chars` 关闭，`--bind-products` 指产物目录。
+- 换包对照表：按 u 出表时，旧格「删」与新格「新增」若同页同列同字且新格是 -1 抬头位，配成一格换号（殿本 28 聖祖仁皇帝抬头格重切，专名校验字曾对不上）。
+- PATCH（QTW 12-12，彻底修 Kanripo □ 当真参校字）：新增 `guji_manager/refgap.py`，参校缺字判据（〓▣□■、缅甸文占位、私用码）唯一入口，与 cv `utils/gap.is_ref_missing` 同口径；`review/reasons.ref_missing`、`taxonomy._MISSING_REF`、`review/causes`（□ 同〓归 A2）、`eval/review_breakdown`、`review/cards` 都走它；tests/test_refgap.py 钉住。
+
 ## [0.7.149] - 2026-12-12
 - PATCH（12-12，CV0，MJ 报脉经 2:17:1 land 2 往返不同）：guji-page 导出 lines.md（`to_guji_markdown`）按字框 `cv_id` 的两字母子列路径写嵌套 `<…|…<…|…>…>`，`parse_lines_md` 逐层配对读回；核 9.1 往返因此撤回 v0.7.148 的「嵌套按平铺生成」，两边都写嵌套。没有嵌套的列逐字节不变。 从 v0.7.148 切＋cherry-pick。
 
