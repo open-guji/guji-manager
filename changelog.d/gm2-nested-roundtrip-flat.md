@@ -1,1 +1,0 @@
-- PATCH（12-12，GM2，MJ 脉经 2 册 2:17:1 往返校验不过）：核 9.1 往返（`char_to_lines_md(guess_c_as_qz=True)`，导出器 char-cord 与 lines.md 逐字节比）时嵌套小注（两字母子列 ba／bb）改按平铺生成：9.1 的 lines.md（`guji_page.to_guji_markdown`）不认嵌套、按最里一层字母归 jz_r／jz_l，原先 char 一侧写成嵌套 `<…|…<…|…>…>` 必然对不上，`guji land --text` 因此出不了文本。缺省（不带 `guess_c_as_qz`）仍写嵌套分行稿与转回格位，不变。

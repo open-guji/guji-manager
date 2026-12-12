@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.148] - 2026-12-12
+- PATCH（12-11，GM2）：book_pairs.check 拆到叶子模块 book_pairs_check，book_pairs 不再反指 collect，修 test_import_cycles 在 cv v0.10.64 上的新环（465725e 带入）。
+- PATCH（12-12，GM2，MJ 脉经 2 册 2:17:1 往返校验不过）：核 9.1 往返（`char_to_lines_md(guess_c_as_qz=True)`，导出器 char-cord 与 lines.md 逐字节比）时嵌套小注（两字母子列 ba／bb）改按平铺生成：9.1 的 lines.md（`guji_page.to_guji_markdown`）不认嵌套、按最里一层字母归 jz_r／jz_l，原先 char 一侧写成嵌套 `<…|…<…|…>…>` 必然对不上，`guji land --text` 因此出不了文本。缺省（不带 `guess_c_as_qz`）仍写嵌套分行稿与转回格位，不变。
+
 ## [0.7.147] - 2026-12-11
 - PATCH（12-11，EXE2，Sheldon 令：执行机自己清硬盘）：领单前空间紧（剩余不到 8GB）时，在原有清盘之外再：①清长期不用的书仓检出（`~/<仓>`，`GUJI_JOBS_REPO_STALE_DAYS`，缺省 14 天）：按最近使用从旧往新删，只删能从远端原样重克隆、没有未推内容的（工作区干净、无只在本地的提交、无 stash；中心库检出还要无未导出改动；无中心库标记的连忽略文件也不能有），排在 bench 缓存之前；每次 ensure 刷新 `.git/guji-last-used`。②`~/.guji-jobs/worker.log` 超过 50MB 截到最后 10MB（`GUJI_JOBS_LOG_MAX_MB`／`GUJI_JOBS_LOG_KEEP_MB`），领单前空闲时做。`_prune_data_home` 与新逻辑共用 `_central_unsaved` 判定。
 - MINOR（12-11，GM3）：放行闸直接读书层 `seed_admit.pure_meaning_pairs`／`ref_carved_pairs`（新 `guji_manager/book_pairs.py`，单一真源；tools 下按书名的 tsv 降为缺省），刻形字对守卫不再靠环境变量 `GUJI_CARVE_PAIRS`（默认开）；新 `guji check book-pairs`；`pending-stats` 在「文意 L3 未运行」「书层字对不一致」时退出 2（`--no-block` 放行）；`in_name_ok_words` 固定书名白名单机制（默认空，须 Sheldon 批词）；`WENYI_BOOK_NAMES` 加脉经。规则文档第 22 节。
