@@ -309,7 +309,7 @@ reasons:
     label: 管线缺件
     hint: 这一格没法判，因为管线缺了东西（字形库读不到、字组模型或提示词缺、参校本读不到）；先补件重跑，不用人看
     ui: confirm
-    detect: 刻例数读不到（没接字形库／库读错／空壳），带 lib_miss 码（5a 判 diff）的有参校字的格；detail 写缺的是什么（现只有 glyph_db，后续加 group_model／group_prompt／ref_corpus／alt_cols）。原落 lib_unrecognized 细分 lib_diff（12-10 起；更早落 lib_missing，全唐文 99/100 格误标）。classify 在 lib_missing 分支里直接给，不走 priority 顺序
+    detect: 刻例数读不到（没接字形库／库读错／空壳），带 lib_miss 码（5a 判 diff）的有参校字的格；detail 写缺的是什么：glyph_db（刻例数读不到）、group_prompt:<组>／group_model:<组>（书层缺文意提示词／字组模型，字组本该管却没跑；需给配置目录才判）、ref_corpus（cv align_ref 写 ref_unreadable：配了整理本读不到；老产物只有「整理本读不到」备注，分不出故意不配，不判）、alt_cols（备选切分列换成备选对位后一个参校字都没有而主切法有，键对不上）。原落 lib_unrecognized 细分 lib_diff（12-10 起；更早落 lib_missing，全唐文 99/100 格误标）。classify 在 lib_missing 分支里直接给，不走 priority 顺序
     legacy: {}
     next: "书线/GM2：按 detail 补件（升执行机 glyph.db、补字组模型/提示词、修参校本路径）后从 char_decide 重跑；不进人审"
   # ── L 字形库 ──────────────────────────────────────────

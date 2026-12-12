@@ -117,7 +117,7 @@ def write_reason_diff(path: Path, book: str, cells: list[dict], cv: dict[str, di
 
 
 def add_causes(cells: list[dict], products: Path, book: str, glyph_db: Path | None = None,
-               cv_reasons: dict[str, dict] | None = None, cause_db: Path | None = None) -> list[dict]:
+               cv_reasons: dict[str, dict] | None = None, cause_db: Path | None = None, cfg_dirs=None) -> list[dict]:
     """第 4 步：待审原因与成因码细分（同 cv republish.add_causes，只是在内存 doc 上做）。
 
     原因：manager 先反推（``reasons_for_pending``），cv 直写的值（``cv_reasons``）``GUJI_PENDING_REASON_SOURCE=cv`` 时
@@ -129,7 +129,16 @@ def add_causes(cells: list[dict], products: Path, book: str, glyph_db: Path | No
     # 成因码 F0／F 只要整理本字在库里有几例：`cause_db` 只给成因用，不改待审原因（`glyph_db`）的口径
     res = book_causes(products, book, glyph_db=cause_db or glyph_db)
     doc = {"cells": [dict(c) for c in cells]}
-    stamp(doc, reasons_for_pending(doc, products, book, glyph_db=glyph_db))
+    gap = None
+    if cfg_dirs:               # 书层字组缺文意提示词／字组模型 → C01（给了配置目录才判；没拉配置不猜）
+        from .review.reasons import stage_gap_chars
+        try:
+            from .review_pages import wenyi as W
+            wg = {g: frozenset(cs) for g, cs in W.groups(book, None).items()}
+        except Exception:  # noqa: BLE001 —— 取不到文意字组表就只判字组模型
+            wg = {}
+        gap = stage_gap_chars(cfg_dirs, wg)
+    stamp(doc, reasons_for_pending(doc, products, book, glyph_db=glyph_db, gap_chars=gap))
     for c in doc["cells"]:                       # 细分型只属 P01：manager 重判后原因变了，cv 带来的旧 kind 不能留（脉经 12-11：C01 格带着 shift／other）
         if c.get("pending_reason") != "ref_ocr_diff":
             c.pop("pending_reason_kind", None)
