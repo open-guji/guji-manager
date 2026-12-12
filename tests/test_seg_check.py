@@ -334,3 +334,25 @@ def test_defect_rows_failure_is_collected_and_run_refuses(monkeypatch, tmp_path)
     with pytest.raises(SystemExit) as e:
         sc.run(["b"], tmp_path / "o", defect=True, cell_checks=False, ws=tmp_path)
     assert "没跑成" in str(e.value) and "--allow-incomplete" in str(e.value)
+
+
+def test_run_refuses_when_cut_through_off(monkeypatch, tmp_path):
+    """cv 回报 cut_through_off（没 torch／权重不跑劈字检查）：run() 缺省报错。"""
+    import pytest
+    from guji_manager import seg_check as sc
+    import guji_manager._cv as cv
+
+    def fake_screen(b, pages, a, rows, counts, cell_checks=True):
+        counts[b] = {"cut_through_off": 1}
+    monkeypatch.setattr(cv, "screen_seg_book", fake_screen, raising=False)
+    monkeypatch.setattr(cv, "write_seg_screen_report", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(cv, "resolved_manual_cells", lambda b: [], raising=False)
+    monkeypatch.setattr(cv, "products_root", lambda: tmp_path, raising=False)
+    monkeypatch.setattr(sc, "override_pins", lambda b: set())
+    monkeypatch.setattr(sc, "noref_pages", lambda b, p: set())
+    monkeypatch.setattr(sc, "char_tall_rows", lambda *a: [])
+    monkeypatch.setattr(sc, "jz_geo_rows", lambda *a: [])
+    monkeypatch.delenv("GUJI_SEG_ALLOW_INCOMPLETE", raising=False)
+    with pytest.raises(SystemExit) as e:
+        sc.run(["b"], tmp_path / "o", defect=False, ws=tmp_path)
+    assert "cut_through" in str(e.value)
