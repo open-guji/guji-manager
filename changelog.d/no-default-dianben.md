@@ -1,0 +1,1 @@
+- 去掉命令缺省指向殿本：`job submit` 没给 `--book-id`／`--ws-repo`／spec 里 `ws_glob` 就报缺；`swap --text-id` 按工作区取、取不到报缺；`eval group_progress --book` 必给；`online_lists.ident` 认不出书 id 不再按 volNN 猜殿本。（`pending-stats`、`land --text-id` 此前已改。）

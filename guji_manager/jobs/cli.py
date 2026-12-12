@@ -50,7 +50,7 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("file", nargs="?", help="spec JSON 文件，- 为标准输入；不给就用下面的参数拼")
     s.add_argument("--kind", default=None, choices=SP.KINDS)
     s.add_argument("--book", default=None, help="册号（vol10），不同书的册号会重名，配 --book-id")
-    s.add_argument("--book-id", default=None, help="书 ID（book-index 的 10 位 Book ID）；缺省 96mid1ogzk（殿本四库总目）")
+    s.add_argument("--book-id", default=None, help="书 ID（book-index 的 10 位 Book ID，如殿本 96mid1ogzk）。必给（或给 --ws-repo／文件里写 ws_glob）：不再缺省殿本")
     s.add_argument("--cv", default=None, help="tag／分支／提交（必填）")
     s.add_argument("--ws-repo", default=None, help="书仓 owner/repo（仓根即工作区）；缺省按 --book-id 查 jobs/spec.py 的 WS_REPOS")
     s.add_argument("--pipeline", default=None)
@@ -520,6 +520,9 @@ def cmd_job(a) -> None:
     if act == "submit":
         try:
             raw = _spec_from_args(a)
+            if not (raw.get("ws_glob") or raw.get("ws_repo") or (raw.get("bench") or {}).get("book")):
+                sys.exit("✗ 没说是哪本书：请给 --book-id <书 ID>（或 --ws-repo、spec 里写 ws_glob）。"
+                         "缺省不再指向殿本，漏给会把别的书的单子跑到殿本上（殿本写 --book-id 96mid1ogzk）")
             if getattr(a, "manager_min", None):
                 raw["manager_min"] = a.manager_min
             if not getattr(a, "no_book_check", False):

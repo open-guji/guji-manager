@@ -534,7 +534,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--books", default=None, help="如 vol20-vol99 或 vol23,vol24（doctor 可不给：给了才核各册引擎的模型）")
     p.add_argument("-w", "--workspace", required=True)
     p.add_argument("--book-text", required=True)
-    p.add_argument("--text-id", default=DIANBEN_ID, help="book-text 书 ID（缺省殿本；全唐文 995ejelvk0、史記 988g3f0wsu）")
+    p.add_argument("--text-id", default=None, help="book-text 书 ID（按工作区取不到就必须显式给；殿本 96mid1ogzk、全唐文 995ejelvk0、史記 988g3f0wsu）")
     p.add_argument("--cv", default=os.environ.get("GUJI_CV", str(Path.home() / "cv")), help="open-guji-cv 检出目录")
     p.add_argument("--batch-size", type=int, default=6, help="每批几册（一批一次 guji land，也是发站的一批）")
     p.add_argument("--publish-batch", type=int, default=10, help="（已不起作用：发站按 --batch-size 一批）")
@@ -577,6 +577,9 @@ def cmd_audit(a) -> int:
 
 
 def cmd_swap(args) -> int:
+    if not args.text_id:                      # 按工作区取，取不到报缺，不再缺省殿本（别的书误用）
+        from ..collect import default_text_id
+        args.text_id = default_text_id(Path(args.workspace).resolve())
     if args.action == "doctor":
         from .doctor import cmd_doctor
         return cmd_doctor(args, parse_books(args.books) if args.books else [])
