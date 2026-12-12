@@ -14,7 +14,7 @@ def _cell(cell, why="R01", c="字"):
 
 
 def _store(tmp_path, cells):
-    s = P.ItemStore(tmp_path / "pending" / "t" / "001.items.jsonl", "t", "001")
+    s = P.ItemStore(tmp_path / "pending" / "tbk0000000" / "001.items.jsonl", "t", "001")
     P.reconcile(s, cells, src="seed")
     s.save()
     return P.ItemStore(s.path, "t", "001")
@@ -45,8 +45,8 @@ def test_resolved_not_reopened(tmp_path):
 
 
 def test_land_argv_routes_text_id_only_to_land():
-    out = land_argv(["main-pipe", "vol05", "-w", "/ws", "--text-id", "tid", "--land", "--force"])
-    assert out[:7] == ["land", "vol05", "-w", "/ws", "--text-id", "tid", "--run"]
+    out = land_argv(["main-pipe", "vol05", "-w", "/ws", "--text-id", "tbk0000000", "--land", "--force"])
+    assert out[:7] == ["land", "vol05", "-w", "/ws", "--text-id", "tbk0000000", "--run"]
     assert out[7:] == ["main-pipe", "vol05", "-w", "/ws", "--force"]
 
 
@@ -55,12 +55,12 @@ def test_land_skips_on_same_digest_and_flags_structural(tmp_path, monkeypatch):
     monkeypatch.setattr(W, "data_dir", lambda ws: tmp_path / "data")
     ws = tmp_path / "ws"
     res = {"cells": [_cell("1:1:1")], "fps": {}, "digest": "d1"}
-    r = land.land(ws, "vol05", text_id="t", chapter="005", res=res, apply=False, by="x", digest="d1")
+    r = land.land(ws, "vol05", text_id="tbk0000000", chapter="005", res=res, apply=False, by="x", digest="d1")
     assert r["changed"] and "开" in r["summary"]                  # 条目是空的 → 新开
     f = land.landed_path(ws, "vol05")
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps({"digest": "d1"}), encoding="utf-8")
-    r = land.land(ws, "vol05", text_id="t", chapter="005", res=res, apply=False, by="x", digest="d1")
+    r = land.land(ws, "vol05", text_id="tbk0000000", chapter="005", res=res, apply=False, by="x", digest="d1")
     assert r["skipped"] == "digest" and not r["changed"]
 
 
@@ -69,7 +69,7 @@ def test_apply_not_open_yet(tmp_path, monkeypatch):
     import guji_manager.datastore.workcopy as W
     monkeypatch.setattr(W, "data_dir", lambda ws: tmp_path / "data")
     with pytest.raises(SystemExit):
-        land.land(tmp_path / "ws", "vol05", text_id="t", chapter="005", res={"cells": [_cell("1:1:1")]}, apply=True, by="x")
+        land.land(tmp_path / "ws", "vol05", text_id="tbk0000000", chapter="005", res={"cells": [_cell("1:1:1")]}, apply=True, by="x")
 
 
 def test_merge_recheck_and_read_recheck(tmp_path):
@@ -93,7 +93,7 @@ def test_merge_cards_cv_keys_win():
 
 
 def test_land_apply_route_flag():
-    out = land_argv(["p", "vol05", "-w", "/ws", "--text-id", "t", "--land-apply"])
+    out = land_argv(["p", "vol05", "-w", "/ws", "--text-id", "tbk0000000", "--land-apply"])
     assert "--apply" in out and out.index("--apply") < out.index("--run")
 
 
@@ -119,7 +119,7 @@ def test_strip_images_drops_img_ex_and_alt_glyph():
 
 
 def test_hand_added_cells_not_closed_and_detail(tmp_path):
-    s = P.ItemStore(tmp_path / "pending" / "t" / "001.items.jsonl", "t", "001")
+    s = P.ItemStore(tmp_path / "pending" / "tbk0000000" / "001.items.jsonl", "t", "001")
     P.reconcile(s, [_cell("1:1:1")], src="pack:x")
     s.add("9:9:9", {"note": "手加"}, by="u", src="human:u")
     s.save()
@@ -139,7 +139,7 @@ def test_human_deduct_only_for_cells_without_item(tmp_path):
 
 
 def test_human_src_doc_untouched(tmp_path):
-    s = P.ItemStore(tmp_path / "pending" / "t" / "001.items.jsonl", "t", "001")
+    s = P.ItemStore(tmp_path / "pending" / "tbk0000000" / "001.items.jsonl", "t", "001")
     s.add("5:5:5", {"note": "人写的备注"}, by="u", src="human:qtw-web")
     s.save()
     st = P.ItemStore(s.path, "t", "001")
@@ -169,13 +169,13 @@ def test_resolved_reopen_on_image_change_marks_recheck(tmp_path):
 def test_apply_changes_only_syncs_items_and_writes_no_sheet(tmp_path, monkeypatch):
     """落地只存条目、只推条目文件：不再导整张单、不碰 pending.json。"""
     data = tmp_path / "data"
-    items_p = P.items_path(data, "t", "001")
+    items_p = P.items_path(data, "tbk0000000", "001")
     items_p.parent.mkdir(parents=True)
     st = P.ItemStore(items_p, "t", "001")
     P.reconcile(st, [_cell("1:1:1"), _cell("2:2:2")], src="seed")
     calls = []
     monkeypatch.setattr(land, "db_only", lambda ws, verb, paths, force=False: calls.append((verb, tuple(p.rsplit("/", 1)[-1] for p in paths))) or 0)
-    out = land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st)
+    out = land.apply_changes(tmp_path, "vol01", data=data, text_id="tbk0000000", chapter="001", work=st)
     assert out["synced"] and out["cells"] == 2
     assert calls == [("sync", (items_p.name,))]
     assert not P.sheet_path(data, "t", "001").exists()
@@ -185,13 +185,13 @@ def test_apply_changes_only_syncs_items_and_writes_no_sheet(tmp_path, monkeypatc
 def test_apply_changes_sync_failure_keeps_marker(tmp_path, monkeypatch):
     import pytest
     data = tmp_path / "data"
-    items_p = P.items_path(data, "t", "001")
+    items_p = P.items_path(data, "tbk0000000", "001")
     items_p.parent.mkdir(parents=True)
     st = P.ItemStore(items_p, "t", "001")
     P.reconcile(st, [_cell("1:1:1")], src="seed")
     monkeypatch.setattr(land, "db_only", lambda *a, **k: 1)
     with pytest.raises(SystemExit):
-        land.apply_changes(tmp_path, "vol01", data=data, text_id="t", chapter="001", work=st)
+        land.apply_changes(tmp_path, "vol01", data=data, text_id="tbk0000000", chapter="001", work=st)
     assert (tmp_path / "reports" / "vol01" / "_land" / "needs_sync.json").exists()
 
 
@@ -235,7 +235,7 @@ def test_text_plan_fills_blank_from_pack_and_keeps_human(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
     monkeypatch.setattr(B, "load_human", lambda book: {"1:1:3": "乙"})
     (tmp_path / "bt" / "t").mkdir(parents=True)
-    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    plan = T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)
     got = {c[0]: c for c in plan["changes"]}
     assert got["1:1:1"][3] == "巿"                      # □ 补包字
     assert "1:1:2" not in got                           # 没变
@@ -244,7 +244,7 @@ def test_text_plan_fills_blank_from_pack_and_keeps_human(tmp_path, monkeypatch):
 
 def test_hand_cell_gets_alt_but_nothing_else(tmp_path):
     """手加格没有候选字：补 alt；doc 里别的键一律不碰（机器的 note／原因不覆盖）。"""
-    s = P.ItemStore(tmp_path / "pending" / "t" / "001.items.jsonl", "t", "001")
+    s = P.ItemStore(tmp_path / "pending" / "tbk0000000" / "001.items.jsonl", "t", "001")
     s.add("5:5:5", {"note": "人写的备注"}, by="u", src="human:qtw-web")
     s.save()
     st = P.ItemStore(s.path, "t", "001")
@@ -338,7 +338,7 @@ def test_ensure_alt_cards_reruns_for_card_without_alt(tmp_path, monkeypatch):
 
 
 def test_resolved_recheck_cell_gets_alt_only(tmp_path):
-    s = P.ItemStore(tmp_path / "pending" / "t" / "001.items.jsonl", "t", "001")
+    s = P.ItemStore(tmp_path / "pending" / "tbk0000000" / "001.items.jsonl", "t", "001")
     r = s.put(None, op="open", by="x", at="2026-11-01", id="pi_1", cell="1:2:3", fp="f", state="resolved",
               doc={"recheck": True, "review": "human"}, src="import:r11")
     s.save()
@@ -350,7 +350,7 @@ def test_resolved_recheck_cell_gets_alt_only(tmp_path):
 
 
 def test_hand_resolved_recheck_not_reopened_and_restored(tmp_path):
-    s = P.ItemStore(tmp_path / "pending" / "t" / "001.items.jsonl", "t", "001")
+    s = P.ItemStore(tmp_path / "pending" / "tbk0000000" / "001.items.jsonl", "t", "001")
     s.put(None, op="open", by="x", at="2026-11-01", id="pi_1", cell="1:2:3", fp="f", state="resolved",
           doc={"recheck": True, "review": "human"}, src="human:qtw-web")
     s.put(None, op="machine:doc+reopen", by="x", at="2026-11-01", id="pi_2", cell="1:2:4", fp="g", state="open",
@@ -463,7 +463,7 @@ def test_merge_cards_attaches_notes_by_book_u():
 
 
 def test_hand_item_backfills_ai_without_touching_other_keys(tmp_path):
-    s = P.ItemStore(tmp_path / "pending" / "t" / "001.items.jsonl", "t", "001")
+    s = P.ItemStore(tmp_path / "pending" / "tbk0000000" / "001.items.jsonl", "t", "001")
     s.put(None, op="open", by="x", at="2026-11-01", id="pi_1", cell="1:2:3", fp="f", state="open",
           doc={"why": ["人工"], "review": "pending"}, src="human:qtw-web")
     s.save()
@@ -487,11 +487,11 @@ def test_ai_summary_change_counts_as_changed_and_applies(tmp_path, monkeypatch):
     monkeypatch.setattr(W, "data_dir", lambda ws: tmp_path / "data")
     ws = tmp_path / "ws"
     data = tmp_path / "data"
-    s = P.ItemStore(P.items_path(data, "t", "005"), "t", "005")
+    s = P.ItemStore(P.items_path(data, "tbk0000000", "005"), "t", "005")
     P.reconcile(s, [_cell("1:1:1")], src="seed", fps={"1:1:1": "f"})
     s.save()
     cells = [{**_cell("1:1:1"), "ai": {"s": "摘要"}, "dnote": "n"}]
-    r = land.land(ws, "vol05", text_id="t", chapter="005", res={"cells": cells, "fps": {"1:1:1": "f"}, "digest": "d2"},
+    r = land.land(ws, "vol05", text_id="tbk0000000", chapter="005", res={"cells": cells, "fps": {"1:1:1": "f"}, "digest": "d2"},
                   apply=False, by="x")
     assert r["changed"] and r["alt_changed"] == ["1:1:1"]
 
@@ -519,7 +519,7 @@ def test_refresh_export_uses_char_cord_args_like_from_pack(tmp_path, monkeypatch
 
     monkeypatch.setattr(T.subprocess, "run", fake_run)
     ws = tmp_path / "ws"
-    out = T.refresh_export(ws, "01", chapter="001", book_text=bt, text_id="x")
+    out = T.refresh_export(ws, "01", chapter="001", book_text=bt, text_id="tbk0000000")
     cmd = seen["cmd"]
     assert cmd[1:3] == ["-m", "guji_manager.output.guji_format_export"]
     assert "-w" not in cmd and "format" not in cmd[:4]
@@ -548,7 +548,7 @@ def test_refresh_export_fails_when_no_char_even_if_exit_0(tmp_path, monkeypatch)
     (stale / "001.char.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(T.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 0))
     with pytest.raises(SystemExit, match="没出 001.char.json"):
-        T.refresh_export(ws, "01", chapter="001", book_text=bt, text_id="x")
+        T.refresh_export(ws, "01", chapter="001", book_text=bt, text_id="tbk0000000")
 
 
 def test_dev_text_version_missing_stops(tmp_path, monkeypatch):
@@ -644,7 +644,7 @@ def test_text_plan_reports_structure_change(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
     monkeypatch.setattr(B, "load_human", lambda book: {})
     (tmp_path / "bt" / "t").mkdir(parents=True)
-    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    plan = T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)
     assert plan["n"] == 0 and plan["structure"] == 1
     assert land.text_left_status(plan) == "未落"
     assert land.text_left_status({**plan, "apply": {"status": "pushed"}}) is None
@@ -666,9 +666,9 @@ def test_text_plan_half_jz_lacuna_needs_pending(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
     monkeypatch.setattr(B, "load_human", lambda book: {})
     (tmp_path / "bt" / "t").mkdir(parents=True)
-    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    plan = T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)
     assert plan["status"] == "blocked" and "1:1:2a" in plan["why"]
-    plan = T.text_plan(tmp_path, "vol01", text_id="t", book_text=tmp_path / "bt", pending={"1:1:2a": {"cell": "1:1:2a"}}, export=exp)
+    plan = T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={"1:1:2a": {"cell": "1:1:2a"}}, export=exp)
     assert plan["status"] == "planned" and len(plan["half_jz_pending"]) == 1
 
 
@@ -695,14 +695,14 @@ def test_restrict_export_only_pages(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
     (tmp_path / "bt" / "t").mkdir(parents=True)
     monkeypatch.setattr(T, "_show_dev", lambda src, rel: old_ch if rel.endswith(".char.json") else old_cd)
-    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="t", chapter="001", pages={2})
+    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="tbk0000000", chapter="001", pages={2})
     ch = json.loads((out / "001.char.json").read_text(encoding="utf-8"))
     cells = {a: (x["c"], x["u"]) for a, x in B._chars(ch)}
     assert cells == {"1:1:1": ("升", 1), "2:1:1": ("甲", 4)}            # 第 1 页的异体差不落；第 2 页按包
     assert [r["u"] for r in ch["u_retired"]] == [2, 3, 9]
     cd = json.loads((out / "001.cord.json").read_text(encoding="utf-8"))
     assert [p["page"] for p in cd["pages"]] == [1, 2] and len(cd["pages"][1]["columns"][0]["cells"]) == 1
-    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="t", chapter="001", pages={1})
+    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="tbk0000000", chapter="001", pages={1})
     ch = json.loads((out / "001.char.json").read_text(encoding="utf-8"))
     assert {a: x["c"] for a, x in B._chars(ch)} == {"1:1:1": "𦫵", "2:1:1": "甲", "2:1:2": "乙"}
     assert [r["u"] for r in ch["u_retired"]] == [9]                      # 第 2 页旧 u 2、3 还在用
@@ -723,7 +723,7 @@ def test_restrict_export_refuses_u_moved_across_pages(tmp_path, monkeypatch):
     (tmp_path / "bt" / "t").mkdir(parents=True)
     monkeypatch.setattr(T, "_show_dev", lambda src, rel: old_ch if rel.endswith(".char.json") else old_cd)
     with pytest.raises(SystemExit, match="u2"):
-        T.restrict_export(exp, book_text=tmp_path / "bt", text_id="t", chapter="001", pages={1})
+        T.restrict_export(exp, book_text=tmp_path / "bt", text_id="tbk0000000", chapter="001", pages={1})
 
 
 def test_parse_pages():
@@ -756,7 +756,7 @@ def _restrict(tmp_path, monkeypatch, old, new, scope, retired=()):
     monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
     (tmp_path / "bt" / "t").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(T, "_show_dev", lambda src, rel: old_ch if rel.endswith(".char.json") else old_cd)
-    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="t", chapter="001", pages=T.parse_scope(scope))
+    out = T.restrict_export(exp, book_text=tmp_path / "bt", text_id="tbk0000000", chapter="001", pages=T.parse_scope(scope))
     return (json.loads((out / "001.char.json").read_text(encoding="utf-8")),
             json.loads((out / "001.cord.json").read_text(encoding="utf-8")))
 
@@ -835,7 +835,7 @@ def test_text_plan_pairs_by_u_shiji_15_238(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "_show_dev", lambda src, rel: copy.deepcopy(old) if rel.endswith(".char.json") else None)
     monkeypatch.setattr(B, "load_human", lambda book: {})
     (tmp_path / "bt" / "t").mkdir(parents=True)
-    plan = T.text_plan(tmp_path, "15", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    plan = T.text_plan(tmp_path, "15", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)
     assert plan["status"] == "planned" and plan["pair"] == "u"
     assert plan["n"] == 0, plan["changes"]               # 按格号比会报 238:4:2 犂→祝 等 15 格
     assert plan["structure"] == 15                       # 15 格改号（4:18/19 没动），落时走对照表
@@ -844,7 +844,7 @@ def test_text_plan_pairs_by_u_shiji_15_238(tmp_path, monkeypatch):
     for c in new["pages"][0]["columns"][0]["cells"]:
         c.pop("u")
     (exp / "15.char.json").write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
-    plan = T.text_plan(tmp_path, "15", text_id="t", book_text=tmp_path / "bt", pending={}, export=exp)
+    plan = T.text_plan(tmp_path, "15", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)
     assert plan["status"] == "blocked" and "u" in plan["why"]
 
 

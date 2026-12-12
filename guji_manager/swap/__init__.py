@@ -470,7 +470,8 @@ def cmd_run(a) -> int:
     ws = Path(a.workspace).resolve()
     sp = Path(a.state) if a.state else ws / "reports" / "_swap" / "state.json"
     state = load_state(sp)
-    text_id = a.text_id
+    from ..textid import require_text_id
+    text_id = require_text_id(a.text_id, what="--text-id")
     precheck(ws, state, text_id)
     save_state(sp, state)
     if text_id == DIANBEN_ID and any(not b.startswith("vol") for b in parse_books(a.books)):

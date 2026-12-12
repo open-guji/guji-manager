@@ -728,6 +728,8 @@ def cmd_land(a) -> int:
     if not a.text_id:
         from .collect import default_text_id
         a.text_id = default_text_id(ws)
+    from .textid import require_text_id
+    a.text_id = require_text_id(a.text_id, what="--text-id")
     os.environ["GUJI_WORKSPACE"] = str(ws)             # cv 的 products_root／缓存按它找，不让用户另外 export（QTW 11-24）
     if a.run:
         from .pipeline import run as cv_run

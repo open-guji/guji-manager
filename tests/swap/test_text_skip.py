@@ -83,11 +83,11 @@ def test_land_no_pending_on_skip_pages(tmp_path, monkeypatch):
     import guji_manager.datastore.workcopy as W
     monkeypatch.setattr(W, "data_dir", lambda ws: tmp_path / "data")
     monkeypatch.setattr(TS, "_effective", lambda book: CFG)
-    s = P.ItemStore.open(tmp_path / "data", "t", "060")
+    s = P.ItemStore.open(tmp_path / "data", "tbk0000000", "060")
     P.reconcile(s, [_cell("94:5:21"), _cell("93:1:1")], src=land.ORIGIN_PIPELINE)
     s.save()
     res = {"cells": [_cell("93:1:1"), _cell("94:5:21"), _cell("96:2:2")], "fps": {}}
-    r = land.land(tmp_path / "ws", "060", text_id="t", chapter="060", res=res, apply=False, by="x")
+    r = land.land(tmp_path / "ws", "060", text_id="tbk0000000", chapter="060", res=res, apply=False, by="x")
     assert r["text_skipped"] == ["94:5:21", "96:2:2"]
     assert r["summary"] == "关1，不动 1"          # 94:5:21 关掉、96:2:2 不新开、93:1:1 不变
 

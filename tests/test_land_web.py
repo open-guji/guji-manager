@@ -23,7 +23,16 @@ def test_classify_u_not_in_ledger():
     v["u"] = 7
     assert L.classify(v, "1", {"1"}, item, None, {"1": {7, 8}}) is None
     assert "不在册 1" in L.classify(v, "1", {"1"}, item, None, {"1": {8, 9}})
-    assert L.classify(v, "1", {"1"}, item, None, {"2": {1}}) is None      # 该册没读到账：不核
+    assert "没读到" in L.classify(v, "1", {"1"}, item, None, {"2": {1}})   # 该册账没读到 u：硬拒（GM 痛点 #2，不再放行）
+    assert "不在册 1" in L.classify(v, "1", {"1"}, item, None, {"1": set()})  # 账在但读不出 u：同样拒（ledger_u_sets 现返回空集）
+    assert L.classify(v, "1", {"1"}, item, None, None) is None            # 不给 ledger_u（单测／不连库）才不核
+
+
+def test_u_not_in_book():
+    assert L.u_not_in_book("1", 7, {"1": {7}}) is None
+    assert "跨册" in L.u_not_in_book("1", 7, {"1": {8}, "2": {7}})        # u 只在别册有
+    assert "没读到" in L.u_not_in_book("1", 7, {})
+    assert L.u_not_in_book("1", 7, None) is None and L.u_not_in_book(None, 7, {"1": {7}}) is None
 
 
 def test_classify():

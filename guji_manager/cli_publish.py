@@ -54,6 +54,8 @@ def cmd_publish_batch(a) -> int:
     if not books:
         print("没有要发的册")
         return 0
+    from .textid import require_text_id
+    a.text_id = require_text_id(a.text_id, what="书 ID")
     age = last_run_age_hours(_proofing_runs())
     if age is not None and age < a.min_gap_hours:
         nxt = datetime.fromtimestamp(time.time() + (a.min_gap_hours - age) * 3600, tz=timezone.utc)

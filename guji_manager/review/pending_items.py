@@ -136,6 +136,8 @@ class ItemStore:
 
     @classmethod
     def open(cls, data: Path, text_id: str, chapter: str) -> "ItemStore":
+        from ..textid import check_text_id
+        check_text_id(text_id)                  # 条目文件目录名必须是书 id，不是工作区 id／册名（#1839 后补全）
         return cls(items_path(data, text_id, chapter), text_id, chapter)
 
     # ---- 查 ----

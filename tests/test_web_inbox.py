@@ -12,7 +12,7 @@ from guji_manager import cli_cellvotes as C
 from guji_manager.feedback import web_inbox as WI
 from guji_manager.opinions import ingest as I
 
-BOOK, REV = "sitebk01", "004-r3"
+BOOK, REV = "sitebk0001", "004-r3"
 
 
 def vote(a, choice, char="", voter="00000000-0000-7000-8000-000000000001", ts=1, rev=REV, **kw):
@@ -93,8 +93,8 @@ def test_fetch_gives_up_after_retries_and_does_not_retry_4xx(monkeypatch):
 
 
 def test_key_filters_and_probe_ignored():
-    rows = rows_of([("cr:i:sitebk01:pi_b:v1", {"n": 2}), ("cr:004-r3:sitebk01:1:1:1:v1", {"n": 3}),
-                    ("cr:i:sitebk01:pi_a:v1", {"n": 1}), ("cr:004-r4:sitebk01:1:1:1:v1", {"n": 4}),
+    rows = rows_of([("cr:i:sitebk0001:pi_b:v1", {"n": 2}), ("cr:004-r3:sitebk0001:1:1:1:v1", {"n": 3}),
+                    ("cr:i:sitebk0001:pi_a:v1", {"n": 1}), ("cr:004-r4:sitebk0001:1:1:1:v1", {"n": 4}),
                     ("cr:i:other:pi_a:v1", {"n": 9}), ("probe:tmp", {"n": 0})])
     assert [v["n"] for v in WI.item_votes(rows, BOOK)] == [1, 2]
     assert not hasattr(WI, "rev_votes") and not hasattr(WI, "rev_files")        # 按单版的旧票读法 2026-11-29 删了

@@ -15,6 +15,8 @@ def cmd_freeze(args) -> None:
     from ._cv import freeze_register as FR
     from ._cv import default_products_root
     root = Path(args.root).expanduser().resolve() if args.root else default_products_root()
+    from .textid import require_text_id
+    args.text_id = require_text_id(args.text_id, what="--text-id")
     p = FR.plan(args.book, args.version, text_id=args.text_id, ws_name=PK._ws_name(), products_root=root,
                 text_dir=Path(args.text_dir) if args.text_dir else None, note=args.note or "",
                 **({"repo": Path(args.repo).expanduser().resolve()} if getattr(args, "repo", None) else {}))

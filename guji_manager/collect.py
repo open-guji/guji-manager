@@ -2224,7 +2224,8 @@ def default_text_id(ws: Path) -> str:
         import yaml
         cfg = yaml.safe_load((Path(ws) / "workspace.yaml").read_text(encoding="utf-8")) or {}
         if isinstance(cfg, dict) and cfg.get("text_id"):
-            return str(cfg["text_id"])
+            from .textid import require_text_id
+            return require_text_id(str(cfg["text_id"]), what="workspace.yaml 的 text_id")
     except Exception:  # noqa: BLE001
         pass
     m = re.match(r"([0-9a-z]{10})-", Path(ws).name)
@@ -2252,6 +2253,8 @@ def _cmd_collect(a) -> int:
     if not a.text_id:
         a.text_id = default_text_id(ws)
         print(f"（未给 --text-id，按工作区取书 ID：{a.text_id}）")
+    from .textid import require_text_id
+    a.text_id = require_text_id(a.text_id, what="--text-id")
     os.environ["GUJI_WORKSPACE"] = str(ws)
     run_log = ws / "reports" / "_collect" / "runs" / f"{time.strftime('%Y%m%dT%H%M%S')}.json"
     # 坏事件跳过（GM4 12-01）：读事件遇不合 Event 模型的行跳过、记报告，不让整册停；子进程（cellvotes、并行子册）继承

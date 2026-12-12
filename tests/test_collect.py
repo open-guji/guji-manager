@@ -207,7 +207,7 @@ def test_run_parallel_one_sync(tmp_path, monkeypatch):
         def mark(self, step, info=None, t=None):
             marked.append((self.b, step))
     monkeypatch.setattr(C, "_state_of", lambda ws, tid, b: (None, R(b), None))
-    a = argparse.Namespace(no_pull=False, book_text=str(tmp_path / "bt"), text_id="t", reviewer="r", batch=None, no_push=False,
+    a = argparse.Namespace(no_pull=False, book_text=str(tmp_path / "bt"), text_id="tbk0000000", reviewer="r", batch=None, no_push=False,
                            no_ai=False, fresh=False, keep_pack=False, jobs=3, no_publish=False)
     res = C.run_parallel(a, tmp_path, ["vol01", "vol02", "vol03"], tmp_path / "runs" / "x.json")
     assert {b: v["status"] for b, v in res.items()} == {"vol01": "to-publish", "vol02": "to-publish", "vol03": "blocked"}
@@ -307,7 +307,7 @@ def test_publish_throttled_when_last_sync_recent(monkeypatch, tmp_path):
     monkeypatch.setattr(swap, "publish_batch", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该发")))
     R = types.SimpleNamespace(done=lambda k: False)
     monkeypatch.setattr(collect, "_state_of", lambda ws, t, b: (tmp_path / "p.json", R, tmp_path))
-    a = types.SimpleNamespace(text_id="x")
+    a = types.SimpleNamespace(text_id="tbk0000000")
     out = collect.publish_and_verify(a, tmp_path, ["vol01"])
     assert out["vol01"]["status"] == "synced" and "throttled" in out["vol01"]["publish"]
     assert out["vol01"]["rev"] == tmp_path.name          # 带 rev，票账和交项目确认清单才找得到各册的账
@@ -380,7 +380,7 @@ def test_batch_u_cells_looks_up_u_in_char_and_takes_latest(monkeypatch):
 def test_verify_book_checks_site_pending_not_sheet(monkeypatch, tmp_path):
     """整张单已撤：核对网站 /api/pending（只含开着的格），本趟已落定的格不该还在。"""
     from types import SimpleNamespace
-    a = SimpleNamespace(text_id="bk")
+    a = SimpleNamespace(text_id="tbk0000000")
     R = SimpleNamespace(st={"done": {"book-text": {"info": {"landed": {"1:1:1": "师"}}}}}, mark=lambda *x, **k: None)
     monkeypatch.setattr(C, "live_pending", lambda t, ch: {"cells": [{"cell": "1:1:2"}]})
     assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "done"
@@ -395,13 +395,13 @@ def test_box_problem_holds_alt_cut_columns(tmp_path, monkeypatch):
     import json
     from guji_manager import collect as C
     from guji_manager.feedback import web_votes as WV
-    d = tmp_path / "b1" / "align_ref"
+    d = tmp_path / "tbk0000000" / "align_ref"
     d.mkdir(parents=True)
     (d / "p0011.json").write_text(json.dumps({"align_ref": {"alt_cols": [12]}}), encoding="utf-8")
     monkeypatch.setattr(WV, "box_checker", lambda book, cord, tol: (lambda a: None))
     monkeypatch.setattr(WV, "MAIN_ROOT", [None])
     monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
-    box = C._box_problem_fn("b1", str(tmp_path), tmp_path / "x.cord.json")
+    box = C._box_problem_fn("tbk0000000", str(tmp_path), tmp_path / "x.cord.json")
     assert "备选切法列" in box("11:12:2")
     assert box("11:12:2b") and box("11:12:20")
     assert box("11:11:2") is None
@@ -506,18 +506,18 @@ def test_release_gate_two_routes_and_vis(tmp_path):
 # ── 读票游标（--new-votes-only，GM4 12-02 提速） ──
 
 def test_cursor_roundtrip_and_corrupt(tmp_path):
-    assert C.load_cursor(tmp_path, "b1") is None                       # 没有 → 回全量
-    C.save_cursor(tmp_path, "b1", 42, ["vol03", "vol03"])
-    assert C.load_cursor(tmp_path, "b1")["seq"] == 42 and C.load_cursor(tmp_path, "b1")["pending"] == ["vol03"]
-    p = C.cursor_path(tmp_path, "b1")
+    assert C.load_cursor(tmp_path, "tbk0000000") is None                       # 没有 → 回全量
+    C.save_cursor(tmp_path, "tbk0000000", 42, ["vol03", "vol03"])
+    assert C.load_cursor(tmp_path, "tbk0000000")["seq"] == 42 and C.load_cursor(tmp_path, "tbk0000000")["pending"] == ["vol03"]
+    p = C.cursor_path(tmp_path, "tbk0000000")
     for bad in ("{半截", '{"seq": "x"}', '{"seq": -1}', '{"seq": 3, "pending": "vol01"}', "[]"):
         p.write_text(bad, encoding="utf-8")
-        assert C.load_cursor(tmp_path, "b1") is None                    # 缓存半截／读坏 → 回全量
+        assert C.load_cursor(tmp_path, "tbk0000000") is None                    # 缓存半截／读坏 → 回全量
 
 
 def _args(tmp_path, **kw):
     import argparse
-    d = dict(workspace=str(tmp_path / "ws"), text_id="b1", books="auto", no_pull=False, dry_run=False, child=False,
+    d = dict(workspace=str(tmp_path / "ws"), text_id="tbk0000000", books="auto", no_pull=False, dry_run=False, child=False,
              jobs=1, new_votes_only=True, fresh=False, no_publish=True)
     d.update(kw)
     return argparse.Namespace(**d)
@@ -573,7 +573,7 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     # 第一趟：没有游标 → 全量挑册（after=0）；vol02 没收完 → seq 不前移（CV0 12-02），记欠收 vol02、已挑到 held 7
     assert C.cmd_collect(_args(tmp_path)) == 2
     assert calls["fetch"] == [0] and sorted(calls["books"]) == ["vol01", "vol02"] and calls["pull"] == 1
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["seq"] == 0 and cur["held"] == 7 and cur["pending"] == ["vol02"]
     # 第二趟：没新票、但有欠收 → 照样拉库，只收 vol02，接着上趟进度（不 fresh）
     st["vol02"] = "synced"
@@ -581,7 +581,7 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     calls["fetch"].clear()
     assert C.cmd_collect(_args(tmp_path)) == 0
     assert calls["books"] == ["vol02"] and calls["fetch"] == [7] and calls["fresh"] == set()
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["pending"] == [] and cur["seq"] == 7 and "held" not in cur   # 全收完才前移
     # 第三趟：没新票、没欠收 → 不拉库、秒结束
     calls["books"].clear()
@@ -592,7 +592,7 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     rows.append({"seq": 9, "vol": "03"})
     assert C.cmd_collect(_args(tmp_path)) == 0
     assert calls["books"] == ["vol03"] and calls["fresh"] == {"vol03"}
-    assert C.load_cursor(ws, "b1")["seq"] == 9
+    assert C.load_cursor(ws, "tbk0000000")["seq"] == 9
 
 
 def test_max_books_defers_rest_to_cursor(tmp_path, monkeypatch):
@@ -601,25 +601,25 @@ def test_max_books_defers_rest_to_cursor(tmp_path, monkeypatch):
     ws.mkdir()
     rows = [{"seq": 5, "vol": "01"}, {"seq": 6, "vol": "02"}, {"seq": 7, "vol": "03"}]
     calls = _stub_collect(monkeypatch, tmp_path, rows, {})
-    C.save_cursor(ws, "b1", 4, [])
+    C.save_cursor(ws, "tbk0000000", 4, [])
     assert C.cmd_collect(_args(tmp_path, max_books=2)) == 0             # 推到下趟不算失败
     assert len(calls["books"]) == 2
     deferred = sorted({"vol01", "vol02", "vol03"} - set(calls["books"]))
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["seq"] == 4 and cur["held"] == 7 and cur["pending"] == deferred and cur["fresh"] == deferred
     # 下趟：没新票、只有推过来的册 → 收它，且从头做（还没开做过）；全收完游标推到 7
     calls["books"].clear()
     assert C.cmd_collect(_args(tmp_path, max_books=2)) == 0
     assert calls["books"] == deferred and calls["fresh"] >= set(deferred)
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["seq"] == 7 and cur["pending"] == [] and "fresh" not in cur
     # 欠收的先收：vol01 欠（接着做，不 fresh）＋ vol02、vol03 新票，max 1 → 只收 vol01
-    C.save_cursor(ws, "b1", 7, ["vol01"], held=7)
+    C.save_cursor(ws, "tbk0000000", 7, ["vol01"], held=7)
     rows += [{"seq": 8, "vol": "02"}, {"seq": 9, "vol": "03"}]
     calls["books"].clear()
     assert C.cmd_collect(_args(tmp_path, max_books=1)) == 0
     assert calls["books"] == ["vol01"]
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["seq"] == 7 and cur["held"] == 9 and cur["pending"] == ["vol02", "vol03"] and cur["fresh"] == ["vol02", "vol03"]
 
 
@@ -630,15 +630,15 @@ def test_new_votes_only_fetch_fail_keeps_cursor(tmp_path, monkeypatch, pending):
     ws = tmp_path / "ws"
     ws.mkdir()
     _stub_collect(monkeypatch, tmp_path, [{"seq": 9, "vol": "03"}], {})
-    C.save_cursor(ws, "b1", 7, pending, held=8 if pending else None)
-    before = C.load_cursor(ws, "b1")
+    C.save_cursor(ws, "tbk0000000", 7, pending, held=8 if pending else None)
+    before = C.load_cursor(ws, "tbk0000000")
 
     def boom(*a, **k):
         raise SystemExit("读网站收件箱失败：HTTP 500（/v1/web/inbox）")
     monkeypatch.setattr(WI, "fetch", boom)
     with pytest.raises(SystemExit):
         C.cmd_collect(_args(tmp_path))
-    after = C.load_cursor(ws, "b1")
+    after = C.load_cursor(ws, "tbk0000000")
     assert after["seq"] == 7 and after["pending"] == pending and after.get("held") == before.get("held")
 
 
@@ -646,9 +646,9 @@ def test_new_votes_only_dry_run_keeps_cursor(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
     _stub_collect(monkeypatch, tmp_path, [{"seq": 5, "vol": "01"}], {"vol01": "dry-run"})
-    C.save_cursor(ws, "b1", 1, [])
+    C.save_cursor(ws, "tbk0000000", 1, [])
     C.cmd_collect(_args(tmp_path, dry_run=True))
-    assert C.load_cursor(ws, "b1")["seq"] == 1                           # 演练不动游标
+    assert C.load_cursor(ws, "tbk0000000")["seq"] == 1                           # 演练不动游标
 
 
 def test_release_tier_and_carve():

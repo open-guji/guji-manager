@@ -51,7 +51,7 @@ def test_resume_skips_issued_books(tmp_path, monkeypatch):
                                    "vol22": {"status": "verified"}, "vol23": {"status": "need-A33"}}})
     monkeypatch.setattr(swap, "precheck", lambda ws, state, *a: None)
     monkeypatch.setattr(swap, "current_main", lambda ws, b: None)
-    a = argparse.Namespace(workspace=str(ws), state=str(sp), text_id="x", cv=str(ws), book_text=str(ws),
+    a = argparse.Namespace(workspace=str(ws), state=str(sp), text_id="tbk0000000", cv=str(ws), book_text=str(ws),
                            books="vol20-vol24", batch_size=6, dry_run=True)
     import io, contextlib
     buf = io.StringIO()
@@ -105,7 +105,7 @@ def test_new_main_voids_old_verdict(tmp_path, monkeypatch):
                                    "vol22": {"status": "verified"}}})
     monkeypatch.setattr(swap, "precheck", lambda ws, state, *a: None)
     monkeypatch.setattr(swap, "current_main", lambda ws, b: "d2")
-    a = argparse.Namespace(workspace=str(tmp_path), state=str(sp), text_id="x", cv=str(tmp_path),
+    a = argparse.Namespace(workspace=str(tmp_path), state=str(sp), text_id="tbk0000000", cv=str(tmp_path),
                            book_text=str(tmp_path), books="vol20-vol22", batch_size=6, dry_run=True)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
