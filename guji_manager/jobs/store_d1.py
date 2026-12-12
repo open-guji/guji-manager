@@ -322,6 +322,7 @@ WHERE j.status = 'queued'
   AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
+  AND coalesce(json_extract(j.spec, '$.manager_max_n'), 999999999999) >= ?6
   AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab', 'bench', 'roundcheck')
        OR (j.kind IN ('rerun', 'ab') AND NOT ({heavy})))
 ORDER BY j.priority,

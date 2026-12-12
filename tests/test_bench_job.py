@@ -183,3 +183,15 @@ def test_ws_repos_cover_book_repos_named_by_id():
 def test_bench_dataset_full_sha_or_branch_ok():
     for ds in ("09c4a593ccc566fa7830291992a1ca95ecffc63d", "main", "cut-bench-1.9"):
         assert norm(kind="bench", cv="dev", bench={"id": "x", "book": "988g3f0wsu", "dataset": ds})["bench"]["dataset"] == ds
+
+
+def test_manager_pin_sets_min_and_max_not_hashed(monkeypatch):
+    """manager_pin：钉死执行方版本，下限、上限都是它；不进指纹；没给不写进单子。"""
+    monkeypatch.setattr(SP, "resolve_cv", lambda ref, *a, **k: C1)
+    raw = {"kind": "rerun", "book": "vol01", "cv_ref": "dev", "pages": "all"}
+    a = SP.normalize(dict(raw))
+    assert "manager_pin" not in a and "manager_max_n" not in a
+    b = SP.normalize({**raw, "manager_pin": "0.7.15", "manager_max_n": 1})
+    assert b["manager_min_n"] == b["manager_max_n"] == 7015 and b["manager_min"] == "0.7.15"
+    assert SP.spec_hash(a) == SP.spec_hash(b)
+    assert "钉 manager==0.7.15" in SP.summary(b)

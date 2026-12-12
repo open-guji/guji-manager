@@ -87,6 +87,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--why", default=None, help="为什么跑（谁要、要回答什么问题）")
     s.add_argument("--manager-min", default=None,
                    help="执行方 manager 版本下限 X.Y.Z：低于它的执行方不领（等它自更新）；单子要新版 manager 才认的东西时用")
+    s.add_argument("--manager-pin", default=None,
+                   help="钉死执行方 manager 版本 X.Y.Z：只有恰好这一版的执行方才领（比 --manager-min 严；评测、重标要可复现时用；没有那一版的执行方单子会一直排队）")
     s.add_argument("--rc-pack", default=None, help="收轮检查（--kind roundcheck）：候选包标签")
     s.add_argument("--rc-main", default=None, help="收轮检查：对照包，main（缺省）或包标签")
     s.add_argument("--rc-ledger-book", default=None, help="收轮检查：根因台账里的书名（殿本／史記／全唐文）；给了就带台账")
@@ -176,6 +178,10 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--code", default=None, help="本轮要钉的书级代码号（3 或 k3）")
     s.add_argument("--glyph-pin", default=None, help="本轮要钉的字形库号（24 或 g24）")
     s.add_argument("--corpus", default=None, help="本轮要钉的语料号（27 或 b27 写数字）")
+
+    s = js.add_parser("submit-round", help="一轮整册交单一条命令：逐册拼好 job submit（缺省干跑，--go 才交；--pin 钉死 manager 版本）")
+    from . import round_submit as _rs
+    _rs.add_args(s)
 
     s = js.add_parser("stats", help="按轮统计一本书的时间账：排队（首领−交单）、真运行、失联次数与耗时、失败三分类")
     s.add_argument("--book-id", default=None, help="书 ID；不给统计全部")
@@ -525,6 +531,8 @@ def cmd_job(a) -> None:
                          "缺省不再指向殿本，漏给会把别的书的单子跑到殿本上（殿本写 --book-id 96mid1ogzk）")
             if getattr(a, "manager_min", None):
                 raw["manager_min"] = a.manager_min
+            if getattr(a, "manager_pin", None):
+                raw["manager_pin"] = a.manager_pin
             if not getattr(a, "no_book_check", False):
                 from .book_check import check as _book_check
                 bad = _book_check(raw, default_glob=SP.DEFAULT_WS_GLOB)
@@ -579,6 +587,13 @@ def cmd_job(a) -> None:
             except Exception:       # noqa: BLE001 —— 看板写不上不影响交单
                 pass
         return
+    if act == "submit-round":
+        from . import round_submit as _rs
+        def _one(argv):
+            p = argparse.ArgumentParser()
+            fill(p)
+            cmd_job(p.parse_args(["submit", *argv]))
+        sys.exit(_rs.main(a, run_one=_one))
     if act == "precheck":
         from .precheck import main as _precheck
         sys.exit(_precheck(a))

@@ -133,8 +133,8 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "bench", "manager_min", "manager_min_n", "book_code", "batch"}
-_NOT_HASHED = ("why", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "batch")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
+         "glyph_diff", "db_rev", "roundcheck", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch"}
+_NOT_HASHED = ("why", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
 class SpecError(ValueError):
@@ -323,6 +323,12 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     else:
         s.pop("batch", None)                  # 没给就不写进单子：旧单的标准形不变
     s.pop("manager_min_n", None)              # 由 manager_min 推，不收手填
+    s.pop("manager_max_n", None)              # 由 manager_pin 推
+    if s.get("manager_pin"):                  # 钉死执行方 manager 版本：只有恰好这一版的执行方才领（下限、上限都是它）
+        s["manager_max_n"] = version_n(s["manager_pin"])
+        s["manager_min"] = s["manager_pin"]
+    else:
+        s.pop("manager_pin", None)
     if s.get("manager_min"):
         s["manager_min_n"] = version_n(s["manager_min"])
     else:
@@ -499,6 +505,8 @@ def summary(spec: dict) -> str:
         if spec["compare_to"]:
             c = spec["compare_to"]
             body += f" 比 {'#' + str(c['job']) if isinstance(c, dict) else c}"
-    if spec.get("manager_min"):
+    if spec.get("manager_pin"):
+        body += f" 钉 manager=={spec['manager_pin']}"
+    elif spec.get("manager_min"):
         body += f" 需 manager≥{spec['manager_min']}"
     return f"cv {spec['cv_ref']}({spec['cv'][:7]}) {body}"
