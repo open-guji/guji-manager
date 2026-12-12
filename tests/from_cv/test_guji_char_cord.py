@@ -505,12 +505,12 @@ def test_nested_note_two_segments_in_lane():
     assert gcc.lines_slots(md) == a
 
 
-def test_nested_note_roundtrip_mode_is_flat():
-    """核 9.1 往返（guess_c_as_qz=True）时嵌套小注按平铺写，与 9.1 lines.md（不认嵌套、按最里一层字母归道）逐字节相同；
-    缺省仍写嵌套 <…|…<…|…>…>（脉经 2 册 2:17:1 往返校验不过，12-12）。"""
+def test_nested_note_roundtrip_mode_also_nested():
+    """核 9.1 往返（guess_c_as_qz=True）时嵌套小注也写嵌套 <…|…<…|…>…>，与 9.1 lines.md（guji_page.to_guji_markdown
+    按 cv_id 子列路径写嵌套，tests/from_cv/test_guji_page_nested_md.py）逐字节相同（脉经 2 册 2:17:1，12-12）。"""
     from guji_manager.formats import guji_char_cord as gcc
     a = ["17:1:1", "17:1:2a", "17:1:3a", "17:1:2b",
          "17:1:3ba", "17:1:4ba", "17:1:3bb", "17:1:4bb", "17:1:5b", "17:1:6"]
     char = {"pages": [{"page": 17, "columns": [{"col": 1, "cells": [{"a": k, "c": c} for k, c in zip(a, "正右右沙一作又作妙文")]}]}]}
     assert gcc.char_to_lines_md(char) == "<!-- p17 -->\n正<右右|沙<一作|又作>妙>文\n"
-    assert gcc.char_to_lines_md(char, guess_c_as_qz=True) == "<!-- p17 -->\n正<右右|沙><一作|又作妙>文\n"
+    assert gcc.char_to_lines_md(char, guess_c_as_qz=True) == "<!-- p17 -->\n正<右右|沙<一作|又作>妙>文\n"
