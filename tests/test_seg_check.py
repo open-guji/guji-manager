@@ -305,3 +305,32 @@ def test_frame_flags_not_cosmetic():
     out = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
     assert out == {"b:5:1": "公用清格", "b:5:2": "带框线·看图", "b:5:3": "带框线·看图", "b:5:4": "带框线·看图"}
     assert "带框线·看图" in sc.LOOK
+
+
+def test_defect_rows_failure_is_collected_and_run_refuses(monkeypatch, tmp_path):
+    """同字对照切坏检测没跑成（缺 torch 等）：记进 incomplete，run() 缺省报错（待办 #11），--allow-incomplete 才越过。"""
+    import pytest
+    from guji_manager import seg_check as sc
+    from guji_manager.review import seg_defect as sd
+    import guji_manager._cv as cv
+
+    def boom(*a, **k):
+        raise ModuleNotFoundError("No module named 'torch'")
+    monkeypatch.setattr(sd, "book_flags", boom)
+    monkeypatch.setattr(sd, "_pages_of", lambda store, b: [1])
+    monkeypatch.setattr(sd, "book_id_of", lambda ws: "")
+    for n in ("ProductStore", "ImageCache"):
+        monkeypatch.setattr(cv, n, lambda p: None, raising=False)
+    monkeypatch.setattr(cv, "products_root", lambda: tmp_path, raising=False)
+    monkeypatch.setattr(cv, "cache_root", lambda: tmp_path, raising=False)
+    inc: list = []
+    assert sc.defect_rows(["b"], None, {}, tmp_path, inc) == [] and "torch" in inc[0]
+    monkeypatch.setattr(cv, "screen_seg_book", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(cv, "write_seg_screen_report", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(cv, "resolved_manual_cells", lambda b: [], raising=False)
+    monkeypatch.setattr(sc, "override_pins", lambda b: set())
+    monkeypatch.setattr(sc, "noref_pages", lambda b, p: set())
+    monkeypatch.delenv("GUJI_SEG_ALLOW_INCOMPLETE", raising=False)
+    with pytest.raises(SystemExit) as e:
+        sc.run(["b"], tmp_path / "o", defect=True, cell_checks=False, ws=tmp_path)
+    assert "没跑成" in str(e.value) and "--allow-incomplete" in str(e.value)
