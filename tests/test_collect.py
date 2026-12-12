@@ -651,7 +651,8 @@ def test_new_votes_only_dry_run_keeps_cursor(tmp_path, monkeypatch):
     assert C.load_cursor(ws, "tbk0000000")["seq"] == 1                           # 演练不动游标
 
 
-def test_release_tier_and_carve():
+def test_release_tier_and_carve(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_BOOK_CONFIG_DIR", str(tmp_path))   # 隔离：不读工作区/cv 检出里的书配置（那里 book_defaults 可能含 pure_meaning_pairs 千干，CI 上变 A）
     pairs = C.context_pairs()
     grp = {"兩": {"雨"}, "雨": {"兩"}}
     assert C.release_tier("曰", "日", "", pairs, groups=grp) == "A"
