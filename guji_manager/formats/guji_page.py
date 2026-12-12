@@ -532,6 +532,48 @@ def _token_md(page: dict, i: int, guess_at: dict[int, str], lac: set[int]) -> st
     return t
 
 
+_CV_SUB = re.compile(r":-?\d+([ab]{1,2})$")
+_LANE_PATH = {"jz_r": "a", "jz_l": "b"}
+
+
+def _nested_md(items: list[tuple[int, str, str]], depth: int, tok) -> str:
+    """一列的字（读序，`(字元下标, 子列路径, lane)`）在第 `depth` 层的分行稿：本层的字直接写，更深一层的连续段写
+    `<右|左>`、两列各自递归；第 0 层的單行小注写 `:jz[…]{type=单行}`。同一层 b 之后又见 a 是下一段。"""
+    out: list[str] = []
+    i = 0
+    while i < len(items):
+        idx, p, ln = items[i]
+        if len(p) <= depth:
+            if depth == 0 and ln == "solo":
+                j = i
+                while j < len(items) and items[j][2] == "solo":
+                    j += 1
+                seg = "".join(tok(x[0]) for x in items[i:j])
+                if seg:
+                    out.append(":jz[" + seg.replace("[[]]", "□") + "]{type=单行}")
+                i = j
+                continue
+            out.append(tok(idx))
+            i += 1
+            continue
+        j, seen_b = i, False
+        while j < len(items) and len(items[j][1]) > depth:
+            c = items[j][1][depth]
+            if c == "a" and seen_b:
+                break
+            seen_b = seen_b or c == "b"
+            j += 1
+        seg = items[i:j]
+        right = _nested_md([x for x in seg if x[1][depth] == "a"], depth + 1, tok)
+        left = _nested_md([x for x in seg if x[1][depth] == "b"], depth + 1, tok)
+        if right and left:
+            out.append(f"<{right}|{left}>")
+        elif right or left:
+            out.append(f"<{right}{left}>")
+        i = j
+    return "".join(out)
+
+
 def to_guji_markdown(page: dict, *, page_comment: bool = True, keep_empty_cols: bool = False,
                      layer: str = "orig") -> str:
     """一列一行的 guji-markdown（与 CV `render/guji_markdown.render_page` 逐字相同的记法）。
@@ -548,6 +590,11 @@ def to_guji_markdown(page: dict, *, page_comment: bool = True, keep_empty_cols: 
     norm = {nm["i"]: nm["t"] for nm in page.get("norm", [])} if layer == "norm" else {}
     zi = zi_at(page)
     lac = lacuna_set(page)
+    path_at: dict[int, str] = {}
+    for g in page.get("glyphs", []):
+        m = _CV_SUB.search(str(g.get("cv_id") or ""))
+        if m and g["text"][1] - g["text"][0] == 1:
+            path_at[g["text"][0]] = m.group(1)
 
     def tok(i):
         if i in norm:
@@ -566,6 +613,13 @@ def to_guji_markdown(page: dict, *, page_comment: bool = True, keep_empty_cols: 
                 lines.append("")
             continue
         out = [("^" * int(col.get("raised", 0) or 0)) + ("." * int(col.get("lead_blank", 0) or 0))]
+        idxs = [(i, r["lane"]) for r in runs for i in range(*r["text"])]
+        if any(len(path_at.get(i, "")) > 1 for i, _ in idxs):
+            # 夹注里再夹双行小注（两字母子列，cv doc/design/夹注嵌套小注坐标.md）：runs 只有一层 lane 表达不了，
+            # 按字框 cv_id 的子列路径逐层写 `<…|…<…|…>…>`，同 guji_char_cord.column_line；没有嵌套的列照旧走下面
+            items = [(i, path_at.get(i, _LANE_PATH.get(ln, "")), ln) for i, ln in idxs]
+            lines.append(out[0] + _nested_md(items, 0, tok))
+            continue
         k = 0
         while k < len(runs):
             r = runs[k]
