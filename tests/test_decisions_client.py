@@ -1,0 +1,75 @@
+"""decisions_client：薄客户端只转发 /v1/decision/*（用本机假 Worker 验：查询串、翻页游标、submit 请求体、401 换令牌）。"""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+from guji_manager.decisions_client import DecisionError, DecisionsClient
+
+CALLS: list[dict] = []
+PAGES = {None: ([{"id": "a"}, {"id": "b"}], "t1|b"), "t1|b": ([{"id": "c"}], None)}
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        CALLS.append({"m": "GET", "path": u.path, "q": q, "auth": self.headers.get("authorization"), "ua": self.headers.get("user-agent")})
+        if self.headers.get("authorization") == "Bearer bad":
+            return self._send(401, {"error": "unauthorized", "message": "令牌无效"})
+        rows, nxt = PAGES[q.get("after")]
+        self._send(200, {"decisions": rows, "next": nxt})
+
+    def do_POST(self):
+        u = urlparse(self.path); body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        CALLS.append({"m": "POST", "path": u.path, "body": body})
+        if u.path.endswith("/confirm"):
+            return self._send(409, {"error": "already_confirmed", "message": "已确认"})
+        self._send(201, {"decision": {"id": "x", **body}})
+
+
+@pytest.fixture()
+def server():
+    s = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    CALLS.clear()
+    yield f"http://127.0.0.1:{s.server_port}"
+    s.shutdown()
+
+
+def test_iter_pages_and_query(server):
+    dc = DecisionsClient(base=server, token="tok")
+    assert [d["id"] for d in dc.iter("w1", book="02", confirmed=True)] == ["a", "b", "c"]
+    assert CALLS[0]["q"]["ws"] == "w1" and CALLS[0]["q"]["book"] == "02" and CALLS[0]["q"]["confirmed"] == "1" and "after" not in CALLS[0]["q"]
+    assert CALLS[1]["q"]["after"] == "t1|b"
+    assert CALLS[0]["auth"] == "Bearer tok" and CALLS[0]["ua"]
+
+
+def test_submit_body_is_script_caller_and_idempotent_id(server):
+    dc = DecisionsClient(base=server, token="tok")
+    d = dc.submit("w1", "02", u=None, kind="confirm", value="於", cell_key="02:1:2:3", by="land-web", id="evt_1", extra={"_ev": {"actor": "user"}})
+    b = CALLS[0]["body"]
+    assert b["caller"] == {"kind": "script", "id": "land-web"} and b["id"] == "evt_1" and b["cellKey"] == "02:1:2:3" and b["extra"] == {"_ev": {"actor": "user"}}
+    assert "u" not in b and d["id"] == "evt_1"
+
+
+def test_confirm_conflict_raises(server):
+    dc = DecisionsClient(base=server, token="tok")
+    with pytest.raises(DecisionError) as e:
+        dc.confirm("w1", "evt_1", member_id="M1", role="editor")
+    assert e.value.status == 409 and e.value.code == "already_confirmed"
+
+
+def test_401_switches_to_next_token(server):
+    dc = DecisionsClient(base=server, token="bad")
+    dc.tokens = ["bad", "good"]
+    dc.list_page("w1")
+    assert [c["auth"] for c in CALLS] == ["Bearer bad", "Bearer good"]
