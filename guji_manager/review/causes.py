@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 from ..products_io import layer_strict
+from ..refgap import ref_missing
 from ..products_io import decide_pages
 
 import re
@@ -84,10 +85,10 @@ def cause_of(char: dict, aligned: dict | None, coord: dict | None, col_fallback:
         return "D", ""
     if codes & _GROUP_CODES or any(c and c in FAMILY for c in (mine, ref)):
         return "C", ",".join(sorted(codes & _GROUP_CODES)) or "己已巳"
-    if ref == "〓":
-        return "A2", ""
     if ref == "▣":                       # 以图代字（整理本侧表 kind=image）：同 A2，detail 标 image 方便单独统计／出图片格页
         return "A2", "image"
+    if ref and ref != "▣" and ref_missing(ref):       # 〓□■ 等缺字占位（□＝Kanripo 阙字，12-12 起同 A2）
+        return "A2", ""
     if not ref:
         if codes & _GARBLE_CODES:
             return "A6", ",".join(sorted(codes & _GARBLE_CODES))

@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 from ..products_io import decide_pages
+from ..refgap import ref_missing
 from ..products_io import layer_strict
 
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
@@ -37,7 +38,7 @@ def load_edges(path: Path | None = None) -> dict[str, set]:
 
 
 def _missing(ch) -> bool:
-    return ch is None or ch in ("〓", "▣") or any(0x1000 <= ord(c) <= 0x109F for c in ch)
+    return ch is None or ref_missing(ch)
 
 
 def classify(r: dict, ref: str | None, cands: list, cand_variants, edges: dict) -> tuple[str, str]:

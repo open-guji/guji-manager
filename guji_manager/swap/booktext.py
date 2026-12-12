@@ -99,7 +99,38 @@ def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
                          iou=1.0, note="按u" + ("；改字" if x.get("c") != y.get("c") else "")))
     rows += [dict(old="", new=b, oc="", nc=y.get("c", ""), kind="新增", iou=0.0, note=f"u{y['u']}")
              for b, y in nc if y["u"] not in old_us and y["u"] not in taken]
-    return rows
+    return _pair_raised(rows)
+
+
+def _pair_raised(rows: list[dict]) -> list[dict]:
+    """抬头格重切（殿本 28 p4:6 聖祖仁皇帝：旧 4:6:1 → 新 4:6:-1，旧 u 删、新 u 新增）：同页同列、同一个字，
+    旧格「删」与新格「新增」（新格号是 -1 抬头位）配成一格换号，免得标点／专名锚落到下一格、专名校验字对不上（GM4 12-12）。
+    只配同页同列同字且新格是 -1 的；配不上的照旧删／新增。"""
+    def pc(k: str):
+        p = k.split(":")
+        return (p[0], p[1]) if len(p) >= 3 else None
+
+    adds = [r for r in rows if r["kind"] == "新增" and r["new"].endswith(":-1")]
+    used: set[int] = set()
+    out: list[dict] = []
+    drop: set[int] = set()
+    for r in rows:
+        if r["kind"] != "删":
+            continue
+        m = next((a for a in adds if id(a) not in used and pc(a["new"]) == pc(r["old"]) and a["nc"] == r["oc"]), None)
+        if m is None:
+            continue
+        used.add(id(m))
+        drop.add(id(r))
+        out.append((id(r), dict(old=r["old"], new=m["new"], oc=r["oc"], nc=m["nc"], kind="同格" if r["old"] == m["new"] else "改号",
+                                iou=1.0, note=f"按u：{r['note']}→{m['note']} 抬头格重切（同页同列同字）")))
+    rep = {k: v for k, v in out}
+    res: list[dict] = []
+    for r in rows:
+        if id(r) in used:
+            continue
+        res.append(rep.get(id(r), r))
+    return res
 
 
 #: 新包整页缺（现行有格、新包这页一格都没有）到这么多页就拦（GM2 12-05，史記 15 册导出只出 7/247 页）；
