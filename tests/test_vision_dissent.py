@@ -20,3 +20,11 @@ def test_ctx_route_opposes_vision_choice():
     assert release_gate("玉", "王", "玉", r2, {}, carve={}, groups={}) is None
     r3 = {"conf": "high", "in_name": True}
     assert "人名" in release_gate("玉", "王", "玉", r3, {}, carve={}, groups={})
+
+
+def test_in_name_holds_a_tier():
+    """千干 12-12 进 A 档后，专名（安叔千）里的混用字仍留人审；不带 in_name 的 A 档照放。"""
+    pairs = {"千": {"干"}, "干": {"千"}}
+    r = {"conf": "high", "in_name": True, "ctx": {"left": "安叔", "right": ""}}
+    assert "人名" in release_gate("千", "干", "", r, pairs, carve={}, groups={})
+    assert release_gate("千", "干", "", {"conf": "high"}, pairs, carve={}, groups={}) is None

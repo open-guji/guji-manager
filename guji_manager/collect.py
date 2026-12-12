@@ -241,7 +241,7 @@ def consistent_cells(draft_dir: Path) -> dict[str, str]:
 AI_VIS_VERS = ("vis-o1", "src-1", "ctx-m1")
 
 #: 纯文意字组缺省表（同 tools/dianjiao/context_pairs/缺省.tsv；那边读不到时用这份）
-CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"))   # 千干 12-05 起不在内：Book 定走 G 档
+CONTEXT_PAIRS_DEFAULT = (("己", "已"), ("已", "巳"), ("己", "巳"), ("日", "曰"))   # 千干 12-12 起由 cv 登记表 qg 派生进 A 档，不写在缺省表
 #: 放行闸挡下、notes 里点名缺 ai_notes 行的标记（调用方据此计数）
 NO_NOTE_TAG = "缺 ai_notes 行"
 
@@ -420,6 +420,13 @@ def vision_dissent(ch: str, ruling: dict | None, same=None) -> str:
     kc = r.get("ctx_conf") or r.get("ai_conf") or ""
     if k and kc in ("high", "mid") and not same(ch, k):
         return f"文意路判「{k}」（{kc}）与放行字「{ch}」相反，看图单独推翻文意，留人审（疑抄误或误读）"
+    return in_name_hold(ch, r)
+
+
+def in_name_hold(ch: str, ruling: dict | None) -> str:
+    """专名里的混用字不放（规则文档第 15 节）：裁定带 ``in_name`` 且不在书层 ``in_name_ok_words`` 白名单词内，返回不放的原因。
+    各档都管，包括纯文意组 A 档（千干 12-12 起进 A 档，全唐文「安叔千」AI 判错；用户 12-12 同意人名一律留人审）。"""
+    r = ruling or {}
     if r.get("in_name"):
         from . import book_pairs as BP
         cx = r.get("ctx") if isinstance(r.get("ctx"), dict) else {}
@@ -541,6 +548,10 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     tier = release_tier(ch, machine, ref, pairs, same, groups)
     if tier != "A":
         why = vision_dissent(ch, r, same)
+        if why:
+            return why
+    else:
+        why = in_name_hold(ch, r)          # A 档不看图，但专名里的混用字照样留人审（第 15 节）
         if why:
             return why
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:

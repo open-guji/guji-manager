@@ -656,7 +656,7 @@ def test_release_tier_and_carve(tmp_path, monkeypatch):
     pairs = C.context_pairs()
     grp = {"兩": {"雨"}, "雨": {"兩"}}
     assert C.release_tier("曰", "日", "", pairs, groups=grp) == "A"
-    assert C.release_tier("千", "干", "", pairs, groups=grp) != "A"       # 12-05 Book 定：千干走 G 档（不再 A）
+    assert C.release_tier("千", "干", "", pairs, groups=grp) == "A"       # 12-12 用户特批：千干进 A 档（cv wenyi.json 组 qg，全局）；12-05 曾定走 G 档
     assert C.release_tier("兩", "雨", "雨", pairs, groups=grp) == "G"       # 12-03：同一形近字组按文意放
     assert C.release_tier("兩", "兩", "雨", pairs, groups=grp) == "B"
     assert C.release_tier("由", "山", "岀", pairs, groups=grp) == "C"       # 组外不放
