@@ -1,1 +1,0 @@
-- PATCH（QTW 12-12，彻底修 Kanripo □ 当真参校字）：新增 `guji_manager/refgap.py`，参校缺字判据（〓▣□■、缅甸文占位、私用码）唯一入口，与 cv `utils/gap.is_ref_missing` 同口径；`review/reasons.ref_missing`、`taxonomy._MISSING_REF`、`review/causes`（□ 同〓归 A2）、`eval/review_breakdown`、`review/cards` 都走它；tests/test_refgap.py 钉住。
