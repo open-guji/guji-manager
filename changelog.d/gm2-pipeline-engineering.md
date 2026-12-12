@@ -1,0 +1,1 @@
+- PATCH（12-12，GM2）：①写库固定分钟窗口（殿本 :16–:21／:46–:51、全唐文 :45–:05；`write_window.in_window`、`pending-settle --apply` 的窗口闸、`vol_gate`／`land_web_loop`／`settle_step` 等候）**缺省关闭**，窗口约定已由写库锁取代（待办 #20）；要恢复设 `GUJI_WRITE_WINDOW=1`。②测试加 `local_state` 标记：依赖本机状态（同级仓检出 guji-workspace-data／book-text）的测试缺省跳过，设 `GUJI_LOCAL_TESTS=1` 才跑，免得各线本机和执行机上 dev 时红时绿。

@@ -5,6 +5,17 @@ import pytest
 from guji_manager import write_window as W
 
 
+@pytest.fixture(autouse=True)
+def _window_on(monkeypatch):
+    monkeypatch.setenv("GUJI_WRITE_WINDOW", "1")    # 固定窗口缺省关；本文件测的是开着时的判法
+
+
+def test_default_off(monkeypatch):
+    monkeypatch.delenv("GUJI_WRITE_WINDOW", raising=False)
+    W.check("siku-zongmu", what="x", now=_t(17))      # 缺省不拦
+    assert not W.in_window(50, W.QTW)
+
+
 def _t(m):
     return dt.datetime(2026, 12, 6, 10, m, tzinfo=dt.timezone.utc)
 

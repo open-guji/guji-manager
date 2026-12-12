@@ -4,6 +4,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import land_web_loop as L  # noqa: E402
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _window_on(monkeypatch):
+    monkeypatch.setenv("GUJI_WRITE_WINDOW", "1")    # 固定窗口缺省关；这里测开着时的判法
+
 
 
 def test_skip_vols_parse():

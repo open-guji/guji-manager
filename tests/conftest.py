@@ -104,3 +104,19 @@ def _dryguard_env_clean():
         os.environ.pop("GUJI_DRY_RUN", None)
     else:
         os.environ["GUJI_DRY_RUN"] = before
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "local_state: 依赖本机状态（同级仓检出、本机目录、已装的 cv 版本）；缺省跳过，设 GUJI_LOCAL_TESTS=1 才跑")
+
+
+def pytest_collection_modifyitems(config, items):
+    """依赖本机状态的测试缺省跳过（12-12 GM2 痛点：它们让各线本机、执行机上的 dev 时红时绿）。
+    要跑：``GUJI_LOCAL_TESTS=1 pytest``；CI 若要覆盖同级仓检出，也在 workflow 里设这个变量。"""
+    import os
+    if os.environ.get("GUJI_LOCAL_TESTS", "").strip().lower() in ("1", "true", "yes", "on"):
+        return
+    skip = pytest.mark.skip(reason="依赖本机状态；设 GUJI_LOCAL_TESTS=1 才跑")
+    for it in items:
+        if "local_state" in it.keywords:
+            it.add_marker(skip)

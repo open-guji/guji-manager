@@ -4,6 +4,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import vol_gate as g  # noqa: E402
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _window_on(monkeypatch):
+    monkeypatch.setenv("GUJI_WRITE_WINDOW", "1")    # 固定窗口缺省关；本文件测开着时的判法
 
 N = dt.datetime(2026, 12, 5, 3, 0, tzinfo=dt.timezone.utc)   # UTC 03:00＝洛杉矶 19:00
 
