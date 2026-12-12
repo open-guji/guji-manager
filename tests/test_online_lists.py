@@ -4,11 +4,15 @@ import pytest
 
 from guji_manager import online_lists as OL
 
+_REAL_IDENT = OL.ident
+
 
 @pytest.fixture(autouse=True)
 def _no_db(monkeypatch):
     monkeypatch.setattr(OL, "record_main", lambda *a: None)   # 标 main 记看板要连中心库，测试不连
     monkeypatch.setattr(OL, "push_pack_rate", lambda *a: None)   # 包口径人审率要连库、写 ai-team，测试不碰
+    # 60e8fa2 起 ident 不再把 volNN 缺省当殿本：测试里按册给书 id，不靠缺省
+    monkeypatch.setattr(OL, "ident", lambda book, ws=None: ("96mid1ogzk", "013") if book == "vol13" else (None, None))
 
 
 def test_on_promote_skips_non_volume(capsys, monkeypatch):
@@ -88,10 +92,10 @@ def test_ident_uses_book_config(monkeypatch):
            "junk": SimpleNamespace(book_id=None, chapter=None)}
     monkeypatch.setattr(_cv, "volume_of", lambda b: cfg[b], raising=False)
     monkeypatch.setenv("GUJI_WORKSPACE", "/x")       # ident 会 setdefault 工作区；先占住，测完还原
-    assert OL.ident("bxgb") == ("988g7gsqhd", "001")
-    assert OL.ident("05", "/x/988g3f0wsu-史記") == ("988g3f0wsu", "05")
-    assert OL.ident("vol13") == ("96mid1ogzk", "013")
-    assert OL.ident("junk") == (None, None)
+    assert _REAL_IDENT("bxgb") == ("988g7gsqhd", "001")
+    assert _REAL_IDENT("05", "/x/988g3f0wsu-史記") == ("988g3f0wsu", "05")
+    assert _REAL_IDENT("vol13") == (None, "013")        # 册 yaml 没写 book_id、工作区也认不出：报缺，不当殿本
+    assert _REAL_IDENT("junk") == (None, None)
     assert OL.book_text_dir("/bt", "988g7gsqhd") == "/bt/Book/q/h/d/988g7gsqhd"
 
 
