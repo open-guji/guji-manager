@@ -669,8 +669,8 @@ def main(argv=None) -> int:
         print(f"警告：{L3_MISSING}", file=sys.stderr)
     pair_errs: list[str] = []
     if not a.from_dir:
-        from . import book_pairs as BP
-        pair_errs, _notes = BP.check(None, a.book)          # 在书的工作区里跑才读得到书配置；读不到只提示不算错
+        from . import book_pairs_check as BPC
+        pair_errs, _notes = BPC.check(None, a.book)          # 在书的工作区里跑才读得到书配置；读不到只提示不算错
         for e in pair_errs:
             print(f"警告：书层字对与放行闸不一致：{e}", file=sys.stderr)
         s["book_pairs_errors"] = pair_errs

@@ -1,0 +1,1 @@
+- PATCH（12-11，GM2）：book_pairs.check 拆到叶子模块 book_pairs_check，book_pairs 不再反指 collect，修 test_import_cycles 在 cv v0.10.64 上的新环（465725e 带入）。

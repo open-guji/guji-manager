@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from guji_manager import book_pairs as BP
+from guji_manager import book_pairs_check as BPC
 from guji_manager import collect as C
 
 
@@ -46,10 +47,10 @@ def test_vol_layer_and_carve_union(tmp_path, monkeypatch):
 
 def test_check_consistent_and_errors(tmp_path):
     ws = _ws(tmp_path, DEF)
-    errs, _ = BP.check(ws)
+    errs, _ = BPC.check(ws)
     assert errs == []
     bad = _ws(tmp_path / "b", 'seed_admit:\n  ref_carved_pairs: "甲乙>丙"\n') if (tmp_path / "b").mkdir() is None else None
-    errs, _ = BP.check(bad)
+    errs, _ = BPC.check(bad)
     assert any("刻形字不在对里" in e for e in errs)
 
 
