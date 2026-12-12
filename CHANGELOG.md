@@ -4,6 +4,9 @@
 
 ## [未发版]
 
+## [0.7.149] - 2026-12-12
+- PATCH（12-12，CV0，MJ 报脉经 2:17:1 land 2 往返不同）：guji-page 导出 lines.md（`to_guji_markdown`）按字框 `cv_id` 的两字母子列路径写嵌套 `<…|…<…|…>…>`，`parse_lines_md` 逐层配对读回；核 9.1 往返因此撤回 v0.7.148 的「嵌套按平铺生成」，两边都写嵌套。没有嵌套的列逐字节不变。 从 v0.7.148 切＋cherry-pick。
+
 ## [0.7.148] - 2026-12-12
 - PATCH（12-11，GM2）：book_pairs.check 拆到叶子模块 book_pairs_check，book_pairs 不再反指 collect，修 test_import_cycles 在 cv v0.10.64 上的新环（465725e 带入）。
 - PATCH（12-12，GM2，MJ 脉经 2 册 2:17:1 往返校验不过）：核 9.1 往返（`char_to_lines_md(guess_c_as_qz=True)`，导出器 char-cord 与 lines.md 逐字节比）时嵌套小注（两字母子列 ba／bb）改按平铺生成：9.1 的 lines.md（`guji_page.to_guji_markdown`）不认嵌套、按最里一层字母归 jz_r／jz_l，原先 char 一侧写成嵌套 `<…|…<…|…>…>` 必然对不上，`guji land --text` 因此出不了文本。缺省（不带 `guess_c_as_qz`）仍写嵌套分行稿与转回格位，不变。
