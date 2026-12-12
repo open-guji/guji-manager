@@ -1,0 +1,1 @@
+- PATCH（12-12，Agent，GM 总览痛点 1 册名唯一真源）：`guji job precheck` 新增「册名并存」闸——books/ 里 02.yaml 与 2.yaml 这类数值相同又互无 aliases，交单前直接报（算问题、退出 1），不再等 `guji uid check-vol` 手查；并存判法抽成 `u_migrate.coexist_names`（数值判法仍只在 cv `same_number`，`vol_conflicts` 与 precheck 共用）。册名认法现在 cv `core.volume_alias` 一份，manager 的 `resolve_name`／`books_table`／`volkey.resolve` 全是委托。

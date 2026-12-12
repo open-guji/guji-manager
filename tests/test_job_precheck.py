@@ -97,3 +97,17 @@ def test_renamed_config_group_warns_not_blocks(ws, monkeypatch):
     assert "⚠ 配置组 wyg 已改名 wenyuange" in P.render(res)
     monkeypatch.setattr(CV, "book_config_layers", real, raising=False)
     assert P.check(["vol01"], {})["warnings"] == []
+
+
+def test_vol_coexist_blocks_precheck(tmp_path, monkeypatch):
+    """02.yaml 与 2.yaml 并存且互无 aliases：交单前就报（册名唯一真源整改）。"""
+    w = _ws(tmp_path, 'cv_version: "0.7.58"\n', {"02": "", "2": ""})
+    monkeypatch.setattr(CV, "books_dir", lambda ws=None: w / "books", raising=False)
+    got = P.vol_coexist_problems(w)
+    assert len(got) == 1 and "02" in got[0] and "2" in got[0]
+
+
+def test_vol_coexist_ok_with_alias(tmp_path, monkeypatch):
+    w = _ws(tmp_path, 'cv_version: "0.7.58"\n', {"02": "", "2": "aliases: [\"02\"]\n"})
+    monkeypatch.setattr(CV, "books_dir", lambda ws=None: w / "books", raising=False)
+    assert P.vol_coexist_problems(w) == []
