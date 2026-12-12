@@ -52,6 +52,10 @@ def load_specs(path: str | Path) -> tuple[list[dict], str]:
         if not line.strip():
             continue
         d = json.loads(line)
+        # 清单行自带 level／actor 时不能悄悄被忽略（12-12 待办 #18：原来一律写人裁级、actor=user）
+        lv = d.get("level") or (d.get("payload") or {}).get("level")
+        if lv not in (None, "", "human"):
+            raise ValueError(f"第 {n} 行 level={lv!r}：keep-human 只写人裁级；AI 级的改标／撤库走 `guji glyph-db ai-audit --level ai`")
         if isinstance(d.get("payload"), dict):
             if d.get("kind") not in (None, "glyph_audit"):
                 raise ValueError(f"第 {n} 行 kind={d.get('kind')!r}，只认 glyph_audit")

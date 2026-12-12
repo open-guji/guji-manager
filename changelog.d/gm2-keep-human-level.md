@@ -1,0 +1,1 @@
+- PATCH（12-12，GM2）：`guji glyph-db keep-human` 的清单行带 `level`（含 payload.level）且不是 human 时报错并指向 `ai-audit --level ai`，不再悄悄忽略写成人裁级、actor=user（待办 #18）。
