@@ -1,0 +1,1 @@
+- PATCH（12-12，Agent，待办 #39）：`round-check preflight` 把缺 `config/groups/book_prompt.json`（文意 L3 提示词变量，缺了 seed_admit 静默跳过所有文意组）也列成缺件，与 pair_clf 同口径（只提醒不拦；`pending-stats` 缺它时本来就拦）。

@@ -555,6 +555,9 @@ def preflight(ws: str | Path, cv_root: str | Path | None = None) -> list[dict]:
     if not any((d / "config" / "groups" / "pair_clf.json").is_file() for d in (ws, cv) if d):
         miss.append({"缺": "config/groups/pair_clf.json（形近字对分类器）",
                      "取法": f"guji db pull -w {ws} --only config/groups/pair_clf.json --no-rebuild"})
+    if not any((d / "config" / "groups" / "book_prompt.json").is_file() for d in (ws, cv) if d):
+        miss.append({"缺": "config/groups/book_prompt.json（文意 L3 提示词变量；缺了 seed_admit 静默跳过所有文意组，待审偏高）",
+                     "取法": f"guji db pull -w {ws} --only config/groups/book_prompt.json --no-rebuild（中心库也没有就要给本书写一份，参照同组已有书）"})
     cdir = ws / "corpus"
     if not cdir.is_dir() or not any(cdir.glob("*.txt")):
         miss.append({"缺": "corpus/ 下没有语料文件（册钉的语料文件名见起跑报错）",
