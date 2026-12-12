@@ -1301,6 +1301,46 @@ def _runner_commit() -> str | None:
         return None
 
 
+#: 机器表心跳间隔（秒）：每台机把「本进程实际跑的 manager 版本」报到 machine 表，派单按它判断（gm 0.7.140 起要求 ≥）。
+MACHINE_BEAT_S = int(os.environ.get("GUJI_MACHINE_BEAT_S") or 600)
+_machine_beat_next: float = 0.0
+
+
+def _machine_uuid() -> str | None:
+    """本机登记用的 uuid：与 guji-register 同一查找顺序（/var/lib/guji-server/uuid，再 ~/.guji-server/uuid）。没有就不报。"""
+    for p in (Path("/var/lib/guji-server/uuid"), Path.home() / ".guji-server" / "uuid"):
+        try:
+            if p.is_file():
+                return p.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            continue
+    return None
+
+
+def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
+    """机器表心跳：刷新 machine.manager_version（＋磁盘），让机器表始终跟本机实际运行的版本一致。
+    只在 D1 任务库、执行方名是机器 id（srv-／wsl-／cc-N）且本机已有 uuid 时报；未登记或报不上只记一行，下一轮再报。"""
+    global _machine_beat_next
+    now = time.time()
+    if not force and now < _machine_beat_next:
+        return
+    _machine_beat_next = now + MACHINE_BEAT_S
+    if S.backend() != "d1" or not re.fullmatch(r"(srv|wsl|cc)-[A-Za-z0-9]+-[0-9]+", worker or ""):
+        return
+    uid = _machine_uuid()
+    if not uid:
+        return
+    from .. import __version__ as mver
+    try:
+        free = round(shutil.disk_usage(str(HOME)).free / 2 ** 30, 1)
+    except OSError:
+        free = None
+    try:
+        db(S.machine_report, {"id": worker, "uuid": uid, "manager_version": mver, "disk_free_gb": free})
+    except Exception as e:  # noqa: BLE001 —— 心跳失败不影响领单
+        say(f"机器表心跳没成（{type(e).__name__}），下一轮再报")
+
+
 def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 0, poll_s: int | None = None,
          only: int | None = None, kinds: list[str] | None = None, dry: bool = False, say=print) -> int:
     """领单跑单。缺省跑到队列空就退出；`idle_minutes` 给了就空闲这么久才退（常驻执行方用，见 doc 第「执行方」节）。
@@ -1337,6 +1377,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
     db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
+    _machine_beat(db, worker, say, force=True)     # 上线即报一次：重起后机器表马上是新版本
     if not (dry or os.environ.get("GUJI_JOBS_NO_RECLAIM")):
         try:
             for jid, st in db(S.reclaim_own, worker, session=session) or []:
@@ -1398,6 +1439,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     # 能力探针：把自检查到的 torch／transformers 版本和文意 L2 权重写进 worker.runner，`guji job workers` 一眼看全（11-30 CV4/A20 要）
                     db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
                     shown_caps = _ml_caps
+                _machine_beat(db, worker, say)              # 每 MACHINE_BEAT_S 秒一次，平时不发请求
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
                          seen={"session": session, "done": done, "note": pre[1] if pre else ""},
                          reap_too=d1 and slow_tick, skip_books=skip_books)
