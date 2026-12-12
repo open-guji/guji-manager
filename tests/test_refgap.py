@@ -6,12 +6,12 @@ from guji_manager.review.reasons import ref_missing as reasons_rm
 from guji_manager.taxonomy import _MISSING_REF
 
 
-@pytest.mark.parametrize("g", ["□", "〓", "▣", "■", "ခ", "", "\U000f0001"])
+@pytest.mark.parametrize("g", ["□", "〓", "▣", "■", "⬤", "▲", "ခ", "", "\U000f0001"])
 def test_missing(g):
     assert ref_missing(g) and reasons_rm(g) and g in _MISSING_REF
 
 
-@pytest.mark.parametrize("g", [None, "", "字", "口", "囗", "日", "○"])
+@pytest.mark.parametrize("g", [None, "", "字", "口", "囗", "日", "○", "〇"])
 def test_not_missing(g):
     assert not ref_missing(g) and not reasons_rm(g)
 

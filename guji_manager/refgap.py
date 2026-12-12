@@ -6,7 +6,7 @@ None／空串是「无对位」，不是缺字。参照本原数据不改，只�
 from __future__ import annotations
 
 GAP_SYMBOLS = frozenset("〓▣□")
-OTHER_BOX = frozenset("■▢◻◼")
+OTHER_BOX = frozenset("■▢◻◼⬤▲")   # Kanripo 全库普查（12-12，2880 部）：□ 12.7 万、■ 1461、⬤ 852、▲ 714；○ 是句读不算
 
 
 def ref_missing(ch) -> bool:
