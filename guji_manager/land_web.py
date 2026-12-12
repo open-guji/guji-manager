@@ -42,6 +42,10 @@ FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
 
+#: 「这条是人裁」：level=human，或会员读者票被 editor 确认过（level=reader 且 confirmed=1，按 human 算）。text_decision 的口径在 Worker service/decision.ts
+HUMAN_COND = "(level = 'human' OR (level = 'reader' AND confirmed = 1))"
+
+
 # ── 中心库读 ────────────────────────────────────────────────────────────────────
 
 def _d1():
@@ -110,8 +114,9 @@ def human_by_book_u(db, ws: str, us=None, names=None) -> dict[tuple, dict]:
     返回值每项含 id、u、ts、book、k（目标格号）、shape（人裁字）、v。"""
     if names is None:
         names = book_names(db, ws)
-    sel = ("SELECT id, u, ts, book, json_extract(raw, '$.target.key') AS k, json_extract(raw, '$.payload.shape') AS shape, "
-           "json_extract(raw, '$.payload.v') AS v FROM events WHERE ws = ? AND kind = 'confirm' AND level = 'human'")
+    # 12-12 起读 text_decision（老 events 的 confirm 已回填）；k 取原事件的格号（_ev.target.key，没补零），没有（网站新写）才用 cell_key
+    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v "
+           f"FROM text_decision WHERE ws = ? AND {HUMAN_COND}")
     if us is None:
         batches = [(f"{sel} AND u IS NOT NULL", [ws])]
     else:
@@ -143,8 +148,8 @@ def ws_of(db, text_id: str) -> str:
 
 def event_votes(db, ws: str, batches: list[str]) -> list[dict]:
     """``--from-batch``：已在库的人裁事件（confirm、level=human、带 u、有 shape）当作「已落事件的票」，只核 book-text 补落字。"""
-    rows = q(db, f"SELECT id, book, u, ts, json_extract(payload, '$.shape') AS shape, json_extract(payload, '$.by') AS by_, target FROM events WHERE ws = ? "
-                 f"AND kind = 'confirm' AND level = 'human' AND batch IN ({','.join('?' * len(batches))})", [ws, *batches])
+    rows = q(db, "SELECT id, book, u, ts, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
+                 f"FROM text_decision WHERE ws = ? AND {HUMAN_COND} AND batch IN ({','.join('?' * len(batches))})", [ws, *batches])
     out = []
     for r in rows:
         if r["u"] is None or not r["shape"]:
@@ -152,7 +157,7 @@ def event_votes(db, ws: str, batches: list[str]) -> list[dict]:
         by = str(r.get("by_") or "")
         if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             continue
-        key = str((json.loads(r["target"]) if isinstance(r["target"], str) else r["target"] or {}).get("key") or "")
+        key = str(r.get("k") or "")
         out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"],
                     "choice": "char", "_from_event": True, "_no_event": True,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
@@ -607,10 +612,10 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         gate = RevGate(books_dir=data / "books")
         evs = event_rows(new, batch, reviewer, stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
                          {v["_vol"]: gate.rev(v["_vol"]) for v in new})
-        rel = f"feedback/events/{batch}.jsonl"
-        (data / rel).parent.mkdir(parents=True, exist_ok=True)
-        (data / rel).write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in evs), encoding="utf-8")
-        _guji(["db", "push", "-w", str(ws_dir), "--only", rel])
+        from . import decisions_sync
+        sub = decisions_sync.submit_events(ws, evs)        # 单字决定不再写 events：经 Worker /v1/decision/submit-many 进 text_decision（同 id 幂等）
+        if sub["inserted"] != len(evs):
+            res["events_already"] = len(evs) - sub["inserted"]
         res["batch"] = batch
         res["events"] = len(evs)
         tick("写事件推库")

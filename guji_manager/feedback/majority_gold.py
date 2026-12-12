@@ -74,12 +74,13 @@ def load_human(conn, ws: str, text: str, rows: list[dict], with_source: bool = F
     us = sorted({r["u"] for r in rows})
     out: dict[tuple, tuple] = {}
     for i in range(0, len(us), 400):
-        q = ("SELECT id, ts, u, json_extract(target,'$.key'), json_extract(payload,'$.shape'), kind, actor, batch, level, "
-             "json_extract(payload,'$.level'), json_extract(payload,'$.by'), reviewer FROM events WHERE ws=? AND stream='events' AND kind='confirm' "
-             "AND u IN (SELECT value FROM json_each(?)) AND json_extract(payload,'$.v')='confirm'")
-        for eid, ts, u, key, shape, kind, actor, batch, lv, plv, pby, rev in conn.execute(q, (ws, json.dumps(us[i:i + 400]))).fetchall():
-            e = {"kind": kind, "actor": actor, "batch": batch, "payload": {"level": plv or lv}}
-            if event_level(e) != "human" or not shape:
+        # 12-12 起读 text_decision：level 已是现行算出的级别（含批次覆盖），不用再按事件算；by 取原事件 payload.by（回填行在 _ev.p.by；网站新写的没有 _ev，取提交人），reviewer 取原事件的
+        q = ("SELECT id, ts, u, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key), value, "
+             "CASE WHEN json_type(extra, '$._ev') IS NULL THEN submitted_by ELSE json_extract(extra, '$._ev.p.by') END, json_extract(extra, '$._ev.reviewer') "
+             "FROM text_decision WHERE ws=? AND unit='cell' AND kind='confirm' AND (level='human' OR (level='reader' AND confirmed=1)) "
+             "AND u IN (SELECT value FROM json_each(?))")
+        for eid, ts, u, key, shape, pby, rev in conn.execute(q, (ws, json.dumps(us[i:i + 400]))).fetchall():
+            if not shape:
                 continue
             book = str(key).split(":", 1)[0].zfill(3)
             if (book, u) not in out or (ts, eid) > out[(book, u)][0]:

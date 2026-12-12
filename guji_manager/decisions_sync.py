@@ -172,3 +172,12 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
         _merge_into_files(root, by_book)
         f.unlink()
     return out
+
+
+def submit_events(ws: str, events: list[dict], *, branch: str = "main", client: DecisionsClient | None = None, by: str = "land-web") -> dict:
+    """脚本直接交事件（不经本机 pending 文件）：事件 dict（cv 的 Event 信封）→ 表行 → ``submit-many``。给 land-web 这类「读票→写人裁」的快道用。
+    同 id 幂等：重跑不会重复写。返回 {submitted, inserted}。"""
+    from ._cv import decision_event_to_row, decision_submit_input
+    client = client or DecisionsClient(branch=branch)
+    inputs = [decision_submit_input(decision_event_to_row(e, ws)) for e in events]
+    return client.submit_many(inputs, by=by, caller_kind="script")

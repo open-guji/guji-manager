@@ -29,15 +29,16 @@ TARGET_N = 300          # 每层累计格数门槛：0 错证错误率 ≤ 3/300
 DEFAULT_SEED = "20261207"
 SAMPLE_HEAD = ["ws", "book", "u", "key", "shape", "level", "channel", "batch", "type", "chgroup", "seed"]
 
-BASE_WHERE = ("stream='events' AND kind='confirm' AND level IN ('ai','machine') AND u IS NOT NULL "
-              "AND NOT EXISTS (SELECT 1 FROM events h WHERE h.ws=e.ws AND h.book=e.book AND h.u=e.u "
-              "AND h.level='human' AND h.kind='confirm')")
+# 12-12 起读 text_decision（老 events 的 confirm 已回填；payload.shape→value、payload.channel→source）
+BASE_WHERE = ("level IN ('ai','machine') AND u IS NOT NULL "
+              "AND NOT EXISTS (SELECT 1 FROM text_decision h WHERE h.ws=e.ws AND h.book=e.book AND h.u=e.u "
+              "AND (h.level='human' OR (h.level='reader' AND h.confirmed=1)))")
 CHCOND = {
     "ai": "level='ai'",
-    "ref": "level='machine' AND json_extract(payload,'$.channel')='match_ref'",
-    "rare": "level='machine' AND json_extract(payload,'$.channel')='rare_ref'",
-    "w3": "level='machine' AND json_extract(payload,'$.channel')='witness3'",
-    "other": "level='machine' AND ifnull(json_extract(payload,'$.channel'),'') NOT IN ('match_ref','rare_ref','witness3')",
+    "ref": "level='machine' AND source='match_ref'",
+    "rare": "level='machine' AND source='rare_ref'",
+    "w3": "level='machine' AND source='witness3'",
+    "other": "level='machine' AND ifnull(source,'') NOT IN ('match_ref','rare_ref','witness3')",
 }
 
 Query = Callable[[str, list | None], list[list]]
@@ -82,8 +83,8 @@ def load_types(cv: Path | str) -> dict[str, str]:
 
 
 def frame_counts(types: dict[str, str], q: Query = sql_query) -> collections.Counter:
-    rows = q("SELECT ws, level, json_extract(payload,'$.channel') ch, json_extract(payload,'$.shape') s, "
-             f"count(DISTINCT book||':'||u) n FROM events e WHERE {BASE_WHERE} GROUP BY ws,level,ch,s")
+    rows = q("SELECT ws, level, source ch, value s, "
+             f"count(DISTINCT book||':'||u) n FROM text_decision e WHERE {BASE_WHERE} GROUP BY ws,level,ch,s")
     c: collections.Counter = collections.Counter()
     for ws, lv, ch, s, n in rows:
         if s in types:
@@ -140,9 +141,9 @@ def pick(fc: collections.Counter, types: dict[str, str], seed: str, n: int, done
         cand = []
         for ws in sorted({w for (w, tt, cc) in fc if tt == t and cc == cg}):
             mod = max(1, fc[(ws, t, cg)] // (k * 40))     # 先按 u 取模砍到约 k×40 条，再在 Python 里按 sha1 取最小
-            rows = q("SELECT book, u, json_extract(target,'$.key'), json_extract(payload,'$.shape'), level, "
-                     f"json_extract(payload,'$.channel'), batch FROM events e WHERE {BASE_WHERE} AND ws=? "
-                     f"AND {CHCOND[cg]} AND json_extract(payload,'$.shape') IN ({lit}) "
+            rows = q("SELECT book, u, COALESCE(json_extract(extra,'$._ev.target.key'), cell_key), value, level, "
+                     f"source, batch FROM text_decision e WHERE {BASE_WHERE} AND ws=? "
+                     f"AND {CHCOND[cg]} AND value IN ({lit}) "
                      f"AND ((u*2654435761) % {mod})=0", [ws])
             for book, u, key, s, lv, ch, batch in rows:
                 if (ws, str(book), str(u)) not in done:

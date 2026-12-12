@@ -119,15 +119,16 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
 
 # ---- 读库／读盘 ----
 
-_EV_SQL = """SELECT e.id, e.u, e.ts, e.kind, e.actor, e.batch, e.level,
-       json_extract(e.target, '$.key') AS k, json_extract(e.target, '$.unit') AS unit,
-       json_extract(e.payload, '$.v') AS v, json_extract(e.payload, '$.source') AS source,
-       json_extract(e.payload, '$.level') AS plevel,
-       json_extract(e.payload, '$.shape') AS shape
-  FROM events e
- WHERE e.ws = ? AND e.stream = 'events' AND e.kind = 'confirm' AND e.u IN (SELECT value FROM json_each(?))
-   AND json_extract(e.target, '$.unit') = 'cell'
-   AND json_extract(e.payload, '$.v') IN (SELECT value FROM json_each(?))"""
+# 12-12 起读 text_decision（老 events 的 confirm 已回填）。level 列是现行算出的级别；actor／原 payload.level 在 extra._ev；source 等没搬进专列的键在 extra 顶层
+_EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.extra, '$._ev.actor'), 'user') AS actor, e.batch, e.level,
+       COALESCE(json_extract(e.extra, '$._ev.target.key'), e.cell_key) AS k, e.unit AS unit,
+       e.kind AS v, json_extract(e.extra, '$.source') AS source,
+       CASE WHEN e.level = 'reader' THEN 'human' ELSE e.level END AS plevel,   -- 读者票被 editor 确认过（confirmed=1）按人裁算
+       e.value AS shape
+  FROM text_decision e
+ WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
+   AND e.unit = 'cell'
+   AND e.kind IN (SELECT value FROM json_each(?))"""
 
 
 def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
