@@ -144,8 +144,9 @@ def _cmd_guard(args) -> None:
 def _cmd_book_pairs(args) -> int:
     """`guji check book-pairs [书]`：书配置里每个字对（pure_meaning_pairs／ref_carved_pairs）放行闸都看得见（GM3 12-11）。0＝一致，1＝有错。"""
     from . import book_pairs as BP
+    from . import book_pairs_check as BPC
     book = args.book if args.book and args.book != "vol01" else None
-    errs, notes = BP.check(args.config_dir, book)
+    errs, notes = BPC.check(args.config_dir, book)
     bp = BP.load(args.config_dir)
     print(f"书层字对：纯文意 {len(bp.pure_list)} 对、刻形 {len(bp.carved_list)} 组、专名白名单 {len(bp.ok_words)} 词（来源 {', '.join(bp.sources) or '无'}）")
     for n in notes:
