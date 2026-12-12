@@ -31,6 +31,10 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path); body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         CALLS.append({"m": "POST", "path": u.path, "body": body})
+        if u.path.endswith("/submit-many"):
+            return self._send(200, {"submitted": len(body["decisions"]), "inserted": len(body["decisions"]), "ids": []})
+        if self.headers.get("authorization") == "Bearer ro":
+            return self._send(403, {"error": "forbidden", "message": "只读"})
         if u.path.endswith("/confirm"):
             return self._send(409, {"error": "already_confirmed", "message": "已确认"})
         self._send(201, {"decision": {"id": "x", **body}})
@@ -73,3 +77,20 @@ def test_401_switches_to_next_token(server):
     dc.tokens = ["bad", "good"]
     dc.list_page("w1")
     assert [c["auth"] for c in CALLS] == ["Bearer bad", "Bearer good"]
+
+
+def test_submit_level_confirmed_and_submit_many_chunks(server):
+    dc = DecisionsClient(base=server, token="tok")
+    dc.submit("w1", "02", u=3, kind="confirm", value="己", by="sheldon", level="human", confirmed=True, confirmed_by="M1", id="e1")
+    b = CALLS[0]["body"]
+    assert b["level"] == "human" and b["confirmed"] is True and b["confirmedBy"] == "M1" and b["by"] == "sheldon"
+    r = dc.submit_many([{"ws": "w1", "book": "02", "unit": "cell", "u": i, "kind": "confirm", "value": "己", "id": f"x{i}"} for i in range(1201)])
+    assert r == {"submitted": 1201, "inserted": 1201}
+    assert [len(c["body"]["decisions"]) for c in CALLS[1:]] == [500, 500, 201]
+
+
+def test_write_403_tries_next_token(server):
+    dc = DecisionsClient(base=server, token="ro")
+    dc.tokens = ["ro", "main"]
+    dc.submit("w1", "02", u=3, kind="confirm", value="己", id="e1")
+    assert dc.token == "main"

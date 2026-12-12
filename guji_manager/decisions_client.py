@@ -47,6 +47,7 @@ class DecisionsClient:
             names = "／".join(dbconfig.token_names("central", branch=branch))
             raise SystemExit(f"连中心库要令牌（{names}；见 databases.toml [central]）")
         self.token = self.tokens[0]
+        self.more = False
 
     # ── 底层 ────────────────────────────────────────────────────────────────
     def _call(self, method: str, path: str, *, query: dict | None = None, body: dict | None = None, retry: bool = True) -> dict:
@@ -66,7 +67,7 @@ class DecisionsClient:
                     j = json.loads(e.read())
                 except ValueError:
                     j = {}
-                if e.code == 401 and self._next_token():
+                if (e.code == 401 or (e.code == 403 and method == "POST")) and self._next_token():  # 只读令牌写会 403，换下一把
                     continue
                 if (e.code == 429 or e.code >= 500) and i + 1 < tries:
                     time.sleep(min(30.0, 2.0 * 2 ** i)); i += 1; continue
@@ -101,20 +102,39 @@ class DecisionsClient:
                 return
 
     def to_land(self, ws: str, book: str) -> list[dict]:
-        """已确定、还没落进 book-text 的决定（consumed=0）。存量（consumed 为空）不在内，存量仍靠逐格比对落地。"""
-        return self._call("GET", "/v1/decision/to-land", query={"ws": ws, "book": book})["decisions"]
+        """已确定、还没落进 book-text 的决定（consumed=0）。存量（consumed 为空）不在内，存量仍靠逐格比对落地。
+        Worker 单次最多回 5000 条；回满时 ``self.more`` 为 True——落完这批、``mark_consumed`` 之后再调一次取下一批。"""
+        j = self._call("GET", "/v1/decision/to-land", query={"ws": ws, "book": book})
+        self.more = bool(j.get("more"))
+        return j["decisions"]
 
     # ── 写 ──────────────────────────────────────────────────────────────────
-    def submit(self, ws: str, book: str, *, u: int, kind: str, value: str = "", unit: str = "cell", by: str = "manager",
+    def submit(self, ws: str, book: str, *, u: int | None, kind: str, value: str = "", unit: str = "cell", by: str = "manager",
                caller_kind: str = "script", u2: int | None = None, sub: str | None = None, cell_key: str | None = None,
                item: dict | None = None, note: str = "", source: str = "", batch: str = "", extra: dict | None = None,
-               id: str | None = None, ts: str | None = None) -> dict:
+               id: str | None = None, ts: str | None = None, level: str | None = None, confirmed: bool | None = None,
+               confirmed_by: str | None = None) -> dict:
         """写一条决定。``caller_kind``：script（level=machine）、model（level=ai）；人（会员）的票由网站边缘函数带会员身份写，不走这里。
-        ``id``／``ts`` 只给搬迁与重放用（沿用原事件 id 与时间）；带 id 重发幂等。"""
+        ``id``／``ts`` 只给搬迁与重放用（沿用原事件 id 与时间）；带 id 重发幂等。
+        ``level``（human／ai／machine／model／reader）、``confirmed``、``confirmed_by`` 只有 main 令牌能带：人裁、落字等不由身份推出的写法用它；
+        不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
         body = {"caller": {"kind": caller_kind, "id": by}, "ws": ws, "book": book, "unit": unit, "u": u, "kind": kind, "value": value,
                 "u2": u2, "sub": sub, "cellKey": cell_key, "item": item, "note": note, "source": source, "batch": batch,
-                "extra": extra or {}, "id": id, "ts": ts}
-        return self._call("POST", "/v1/decision/submit", body={k: v for k, v in body.items() if v is not None}, retry=False)["decision"]
+                "extra": extra or {}, "id": id, "ts": ts, "level": level, "confirmed": confirmed, "confirmedBy": confirmed_by}
+        if level is not None or confirmed is not None:
+            body["by"] = by          # 显式级别时，提交人如实写 by；否则 by 只是 caller.id
+        return self._call("POST", "/v1/decision/submit", body={k: v for k, v in body.items() if v is not None},
+                          retry=id is not None)["decision"]
+
+    def submit_many(self, decisions: list[dict], *, by: str = "manager", caller_kind: str = "script") -> dict:
+        """批量写（每批 ≤500，自动切）。``decisions`` 每项同 Worker 入参（ws、book、unit、u、kind、value、cellKey、extra、id、ts、level、confirmed、by…）；
+        带 id 同 id 幂等，可放心重发。返回 {submitted, inserted}。"""
+        tot = {"submitted": 0, "inserted": 0}
+        for i in range(0, len(decisions), 500):
+            r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},
+                           retry=all(d.get("id") for d in decisions[i:i + 500]))
+            tot["submitted"] += r["submitted"]; tot["inserted"] += r["inserted"]
+        return tot
 
     def confirm(self, ws: str, id: str, *, member_id: str, role: str) -> dict:
         """reviewer 以上确认一条未确定的意见（已被确认回 409）。"""
