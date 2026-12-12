@@ -30,7 +30,7 @@ from pathlib import Path
 
 from .u_migrate import book_of_prefix
 from .util import vcs
-from .voter import is_member, voter_by, voter_tag
+from .voter import is_member, may_land, voter_by, voter_tag
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})$")
 # 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
@@ -194,6 +194,8 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return f"档 {v.get('choice')}（快道不收）"
     if v.get("choice") in FAST_CHOICES and len(v.get("char") or "") != 1:
         return "票上没有一个字"
+    if not may_land(v):
+        return f"读者票（role={v.get('role')}，不自动落字，等 editor 确认）"
     if not is_member(str(v.get("voter") or "")) and str(v.get("voter") or "") not in OWNER_ANON:
         return "匿名票（cv 不按 u 钉 anon 人裁）"
     if not isinstance(v.get("u"), int):

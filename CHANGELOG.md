@@ -3,6 +3,7 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]`，再改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+- PATCH（12-12，Web，Sheldon 令：匿名、reader 的票不再自动落字，reviewer／editor／admin 才自动落）：新增 `voter.may_land(v)` 与 `STAFF_ROLES`，凭网站 cellreview 票上新记的 `role`（匿名写 `anon`）判断；`land-web` 的 `classify` 把 reader／anon 票列进「留给 editor 确认」，`collect` 的 `web_votes.latest_votes` 丢掉这类票（计入 dropped）。**没有 `role` 的老票行为不变**。AI 名的票照旧由放行闸挂起。需网站 cellreview 带 role 的版本先上线。
 
 ## [0.7.151] - 2026-12-12
 - 说明：v0.7.150 的 tag 误打在 v0.7.149 的提交上且无法删除，v0.7.150 号作废永不再用，内容全部在本版。
