@@ -97,6 +97,92 @@ def _inner_tokens(s: str, lane: str) -> list[dict]:
     return out
 
 
+def _has_nested(s: str) -> bool:
+    d = 0
+    for ch in s:
+        if ch == "<":
+            d += 1
+            if d > 1:
+                return True
+        elif ch == ">":
+            d = max(0, d - 1)
+    return False
+
+
+def _match_gt(s: str, i: int) -> int:
+    d = 0
+    for j in range(i, len(s)):
+        if s[j] == "<":
+            d += 1
+        elif s[j] == ">":
+            d -= 1
+            if d == 0:
+                return j
+    raise ValueError(f"lines.md 夹注 < > 不配对：{s!r}")
+
+
+def _split_top_bar(s: str) -> tuple[str, str | None]:
+    d = 0
+    for j, ch in enumerate(s):
+        if ch == "<":
+            d += 1
+        elif ch == ">":
+            d -= 1
+        elif ch == "|" and d == 0:
+            return s[:j], s[j + 1:]
+    return s, None
+
+
+def _lane_tokens(s: str, lane: str) -> list[dict]:
+    """夹注某一列的内容（可再含 `<…>`）→ 字元；本列的字记 `lane`，内层按右 jz_r／左 jz_l。"""
+    out: list[dict] = []
+    i = 0
+    while i < len(s):
+        if s[i] == "<":
+            j = _match_gt(s, i)
+            out += _jz_tokens(s[i + 1:j])
+            i = j + 1
+            continue
+        k = s.find("<", i)
+        k = len(s) if k < 0 else k
+        out += _inner_tokens(s[i:k], lane)
+        i = k
+    return out
+
+
+def _jz_tokens(body: str) -> list[dict]:
+    right, left = _split_top_bar(body)
+    if left is None:
+        return _lane_tokens(right, "jz_r")
+    return _lane_tokens(right, "jz_r") + _lane_tokens(left, "jz_l")
+
+
+def _nested_tokens(s: str) -> list[dict]:
+    """有嵌套夹注的一行（去掉行首 ^ 和 .）→ 字元；正文、`:jz[…]`、`:zi[…]`、阙文同 `parse_lines_md`。"""
+    out: list[dict] = []
+    i = 0
+    while i < len(s):
+        if s[i] == "<":
+            j = _match_gt(s, i)
+            out += _jz_tokens(s[i + 1:j])
+            i = j + 1
+            continue
+        u = _UNIT.match(s, i)
+        i = u.end()
+        if u.group("solo") is not None:
+            out += _inner_tokens(u.group("solo"), "solo")
+        elif u.group("zi") is not None:
+            out.append({"t": None, "zi": u.group("zi"), "lane": "main"})
+        elif u.group("gap") is not None:
+            out.append({"t": gp.LACUNA_CHAR, "lacuna": True, "lane": "main",
+                        **({"label": u.group("gap")} if u.group("gap") else {})})
+        elif u.group("guess") is not None:
+            out.append({"t": "□", "guess": u.group("guess"), "lane": "main"})
+        elif u.group("ch") is not None and not u.group("ch").isspace():
+            out.append({"t": u.group("ch"), "lane": "main"})
+    return out
+
+
 def parse_lines_md(md: str) -> list[dict]:
     """lines.md → `[{page, lines: [{raised, dots, tokens: [{t, lane, lacuna?, zi?, guess?}]}]}]`。
 
@@ -120,6 +206,10 @@ def parse_lines_md(md: str) -> list[dict]:
         m = _PREFIX.match(s)
         raised, dots = len(m.group(1)), len(m.group(2))
         toks: list[dict] = []
+        if _has_nested(s[m.end():]):
+            # 夹注里再夹双行小注（`<…|…<…|…>…>`，两字母子列）：逐层配对数，字序同 cv 读序（每层先右列全部再左列）
+            cur["lines"].append({"raised": raised, "dots": dots, "tokens": _nested_tokens(s[m.end():])})
+            continue
         for u in _UNIT.finditer(s[m.end():]):
             if u.group("jz") is not None:
                 body = u.group("jz")

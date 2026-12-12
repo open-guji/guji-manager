@@ -173,10 +173,9 @@ def column_line(col: dict, *, guess_c_as_qz: bool = False, alts: dict | None = N
         return _tok(cell, in_solo=in_solo, guess_c_as_qz=guess_c_as_qz, alts=alts)
 
     out = ["^" * int(col.get("raised") or 0) + "." * int(col.get("lead_blank") or 0)]
-    if not guess_c_as_qz and any(_path(c) and len(_path(c)) > 1 for c in col["cells"]):
+    if any(_path(c) and len(_path(c)) > 1 for c in col["cells"]):
         # 有两字母子列（夹注里再夹双行小注，char v0.7）：逐层递归出嵌套 <…|…>；没有的列照旧走下面，逐字节不变。
-        # `guess_c_as_qz=True`（核 9.1 往返）不走这条：9.1 的 lines.md（guji_page.to_guji_markdown）只认 jz_r／jz_l 两道、
-        # 不知道嵌套，两字母子列按最里一层字母归道（ba→右、bb→左），写成平铺 <…|…><…|…>；这里也按平铺生成才逐字节相同（MJ 12-12 脉经 2 册 2:17:1）
+        # 核 9.1 往返（guess_c_as_qz=True）也写嵌套：9.1 的 lines.md（guji_page.to_guji_markdown）12-12 起按字框 cv_id 的子列路径写嵌套
         return out[0] + _nested_line(col["cells"], 0, tok)
     runs = _runs(col["cells"])
     k = 0
