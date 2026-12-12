@@ -357,6 +357,9 @@ def _cmd_align_gate(args) -> None:
     import tempfile
     from . import round_check as rc
     read: dict = {}
+    if args.products and args.pack != "main":
+        raise SystemExit(f"❌ align-gate：--products（读 {args.products} 下现成的包）与 --pack {args.pack}（取老包）不能同给，"
+                         "否则 --pack 被悄悄忽略、读的不是你要复现的那个包")
     if args.products:
         rows = ag.run(args.books, Path(args.products), args.top_score, args.ok_share, read=read)
         where = {b: str(Path(args.products) / b) for b in args.books}
@@ -378,7 +381,7 @@ def _cmd_align_gate(args) -> None:
         print(f"align-gate：读了 {where.get(b, b)}：{read.get(b, 0)} 格")
     nothing = [b for b in args.books if not read.get(b)]
     if nothing:
-        print(f"❌ align-gate：{'、'.join(nothing)} 一格都没读到（读错包根、册名对不上或包没取下来）——不能算通过", file=sys.stderr)
+        print(f"❌ align-gate：{'、'.join(nothing)} 一格都没读到（读了 {'；'.join(where.get(b, b) for b in nothing)}；读错包根、册名对不上或包没取下来）——不能算通过", file=sys.stderr)
         raise SystemExit(2)
     if args.out:
         Path(args.out).write_text("册\t类\t页或列\t格数\t好证据格\t占比\t判定\t格\n" + "".join(

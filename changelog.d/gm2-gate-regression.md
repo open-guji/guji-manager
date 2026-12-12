@@ -1,0 +1,1 @@
+- PATCH（12-12，GM2）：闸回归集 `tests/test_gate_regression.py`（史記 15 册并存、053:76、051:39:7、pending-stats 缺省书）；`pending-stats` 读空（目录／`--vols` 筛空／书 id 对不上）拒绝出报告并报「读了哪个对象」；`seg align-gate` 的 `--pack` 与 `--products` 同给时拒绝（以前 `--pack` 被悄悄忽略），读空的报错写明读了哪个包。

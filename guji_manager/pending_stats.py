@@ -634,6 +634,12 @@ def main(argv=None) -> int:
         ap.error("连库统计必须给 --ws 和 --text（缺省不再默认指向殿本，漏给会把殿本数当成本书的）；"
                  f"殿本写 --ws {DEFAULT_WS} --text {DEFAULT_TEXT}；离线用 --from-dir")
     lists, total, cp = load_dir(a.from_dir, vols) if a.from_dir else load_db(a.ws, a.text, vols, a.legacy_files, not a.all_open)
+    where = (f"目录 {a.from_dir}（<册号>.pending.json）" if a.from_dir
+             else f"中心库 ws={a.ws} text={a.text}（{'files 表整张单' if a.legacy_files else '待审条目表'}）")
+    print(f"pending-stats：读了 {where}：{len(lists)} 册" + (f"（册范围 {a.vols}）" if a.vols else ""))
+    if not lists:       # 读空不能出一份「0 格待审」的报告当通过（读错目录／书 id／册范围，GM2 12-12）
+        print(f"❌ pending-stats：{where} 一册都没读到——读错目录、--ws/--text 对不上这本书或 --vols 筛空了；不出报告", file=sys.stderr)
+        return 2
     extra = {}
     if a.extra_codepoints:
         import yaml
