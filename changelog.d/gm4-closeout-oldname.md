@@ -1,0 +1,1 @@
+- PATCH（12-12，GM4）：`guji uid migrate-plan --old-name --close` 遇老册名闸挡下的行（无 _h）不再 KeyError，按设计留在老册名下不收口（脉经 02–06）。

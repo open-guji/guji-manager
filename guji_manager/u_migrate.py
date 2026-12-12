@@ -626,6 +626,8 @@ def close_out(led: Ledger, left: list[dict], *, human_u: set | None = None) -> d
             withdraw.append({"id": x["_id"], "file": x.get("_file"), "reason": x["理由"]})
         elif x.get("_why") == "u_exclude":
             continue                           # 排除名单（u_exclude）：留着不动，等 CV0 解除
+        elif "_h" not in x:
+            continue                           # 老册名闸（--old-name）挡下的：账上字对不上，按设计留在老册名下，不收口（GM4 12-12，原 KeyError）
         else:
             h, why = x["_h"], x.get("_why")
             cell = h["cell"]
