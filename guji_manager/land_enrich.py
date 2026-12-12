@@ -139,8 +139,8 @@ def add_causes(cells: list[dict], products: Path, book: str, glyph_db: Path | No
             wg = {}
         gap = stage_gap_chars(cfg_dirs, wg)
     stamp(doc, reasons_for_pending(doc, products, book, glyph_db=glyph_db, gap_chars=gap))
-    for c in doc["cells"]:                       # 细分型只属 P01：manager 重判后原因变了，cv 带来的旧 kind 不能留（脉经 12-11：C01 格带着 shift／other）
-        if c.get("pending_reason") != "ref_ocr_diff":
+    for c in doc["cells"]:                       # 细分型只属 P01／R02／R01：manager 重判后原因变了，cv 带来的旧 kind 不能留（脉经 12-11：C01 格带着 shift／other）
+        if c.get("pending_reason") not in ("ref_ocr_diff", "ref_gap", "ref_lacuna"):      # 有细分型的三个码（P01／R02／R01）
             c.pop("pending_reason_kind", None)
     if cv_reasons and os.environ.get(REASON_SOURCE_ENV, "manager") == "cv":
         sp = specs()
