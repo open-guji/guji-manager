@@ -881,11 +881,14 @@ def cmd_anchor_fill(a) -> None:
     log = EventLog()
     fb = Path(log.events_dir).parent
     raw = [e for e in log.iter_all(raw=True) if M.is_human_cell(e, HUMAN_VS, counts_as_pin)]
-    books = a.books or sorted({str(e.target.key).split(":", 1)[0] for e in raw if str(e.id).endswith(M.SUFFIX)})
+    # 册段按册 yaml 归到现册名（别名册 01→1：抄件键是旧名，账与产物包都在现名下；以前报「账里没有本页现行切分」，GM4 12-12）
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in raw if str(e.id).endswith(M.SUFFIX)},
+                          M.books_table(fb))
+    books = a.books or sorted(set(pmap.values()) or {str(e.target.key).split(":", 1)[0] for e in raw if str(e.id).endswith(M.SUFFIX)})
     store = ProductStore()
     out, bads = {}, []
     for b in books:
-        mine = [e for e in raw if str(e.target.key).startswith(f"{b}:")]
+        mine = [e for e in raw if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
         if a.write:
             M.copy_anchor_patches(log, [(e.id[:-len(M.SUFFIX)], e.id, b) for e in mine if str(e.id).endswith(M.SUFFIX)])
         todo = M.boxless_copies(mine, M.anchor_patch_ids(fb, b))
