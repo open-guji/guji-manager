@@ -154,3 +154,9 @@ class DecisionsClient:
         for i in range(0, len(ids), 500):
             n += self._call("POST", "/v1/decision/consumed", body={"ws": ws, "ids": ids[i:i + 500], "ver": ver}, retry=False)["updated"]
         return n
+
+    def void(self, ws: str, *, ids: list[str] | None = None, book: str | None = None, keys: list[str] | None = None,
+             us: list[int] | None = None, batch: str | None = None, dry_run: bool = True) -> dict:
+        """撤决定（硬删，Worker v0.1.31，只认 main 令牌，每次最多 5000 行）。返回 ``{matched, deleted, ids}``。**缺省只演练**。"""
+        body = {"ws": ws, "ids": ids, "book": book, "keys": keys, "us": us, "batch": batch, "dry_run": dry_run}
+        return self._call("POST", "/v1/decision/void", body={k: v for k, v in body.items() if v is not None}, retry=False)

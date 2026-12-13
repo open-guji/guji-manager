@@ -39,6 +39,26 @@ U_VOID = "feedback/lists/u_void/"
 BULK_CELLS = 100
 
 
+def decision_files(ws: str, vols, branch: str = "main") -> dict[str, bytes]:
+    """撤 confirm 用：把 text_decision 里这些册的行还原成旧事件形状，按批次装成 ``feedback/events/<批>.jsonl``（只在内存里，供 plan 用）。
+    还原规则在 cv ``core.decision_rows.row_to_event_dict``（12-12 起单字决定不在 events 里）。"""
+    from .._cv import decision_rows
+    from ..decisions_client import DecisionsClient
+    dc = DecisionsClient(branch=branch)
+    by_file: dict[str, list[str]] = {}
+    for vol in sorted(vols):
+        since = 0
+        while True:
+            rows, since, more = dc.rows_page(ws, since_seq=since, book=vol)
+            for r in rows:
+                ev = decision_rows.row_to_event_dict(r)
+                name = decision_rows.safe_batch_name(str(ev.get("batch") or "web-decision"))
+                by_file.setdefault(f"{EVENTS}{name}.jsonl", []).append(json.dumps(ev, ensure_ascii=False))
+            if not more:
+                break
+    return {k: ("\n".join(v) + "\n").encode("utf-8") for k, v in by_file.items()}
+
+
 def bulk_token(ws: str, rows: list[dict]) -> str:
     """大批作废的确认令牌：`<格数>-<全部要删事件的指纹>`；清单变一行令牌就变。"""
     return f"{len({r.get('key') for r in rows})}-{fingerprint(ws, rows)}"
@@ -169,24 +189,25 @@ def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: s
     return out
 
 
-def check_import(ir: dict, n_drop: int, n_files: int) -> None:
+def check_import(ir: dict, n_drop: int, n_files: int, n_audit: int | None = None) -> None:
     """差分只许：events 删 n_drop 行（加行号挪动），list_rows 增 n_drop 行，source_files 只动这几个文件；别的表不动。"""
     bad = []
     pt = ir.get("per_table") or {}
+    n_audit = n_drop if n_audit is None else n_audit        # 留档行数可以多于 events 删行数（text_decision 里的行不在 events）
     for tbl, c in pt.items():
         ins, upd, dele = c.get("insert", 0), c.get("update", 0), c.get("delete", 0)
         if tbl == "events":
             if ins or upd or dele != n_drop:
                 bad.append(f"{tbl} {c}（应只删 {n_drop} 行）")
         elif tbl == "list_rows":
-            if upd or dele or ins != n_drop:
-                bad.append(f"{tbl} {c}（应只增 {n_drop} 行留档）")
+            if upd or dele or ins != n_audit:
+                bad.append(f"{tbl} {c}（应只增 {n_audit} 行留档）")
         elif tbl == "source_files":
             if dele or ins + upd > n_files:
                 bad.append(f"{tbl} {c}")
         elif ins or upd or dele:
             bad.append(f"{tbl} {c}")
-    for tbl in ("events", "list_rows"):
+    for tbl in (("events", "list_rows") if n_drop else ("list_rows",)):
         if tbl not in pt:
             bad.append(f"差分里没有 {tbl}")
     if bad:
@@ -266,21 +287,29 @@ def main(argv=None) -> None:
         root = Path(tmp)
         files = {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
     p = plan(files, args.key, us, args.char, args.kind, args.batch)
-    human = [r for r in p["drop"] if r["human"]]
+    dec_only: list[dict] = []        # 只在 text_decision 里的（events 里没有同 id 行）：撤 confirm 才有
+    if args.kind == "confirm":
+        pd = plan(decision_files(ws, vols), args.key, us, args.char, "confirm", args.batch)
+        have = {r["id"] for r in p["drop"]}
+        dec_only = [r for r in pd["drop"] if r["id"] not in have]
+        p["unmatched"] = [k for k in p["unmatched"] if k in pd["unmatched"]]
+        p["wrong_char"] = p["wrong_char"] + [w for w in pd["wrong_char"] if w not in p["wrong_char"]]
+    all_drop = p["drop"] + dec_only
+    human = [r for r in all_drop if r["human"]]
     fp = fingerprint(ws, human) if human else None
     approved = bool(human) and (args.approve_voids or os.environ.get(APPROVE_VOIDS_ENV, "")).strip() == fp
-    rep = {"ws": ws, "rev": rev, "drop": len(p["drop"]), "unmatched": p["unmatched"], "wrong_char": p["wrong_char"],
+    rep = {"ws": ws, "rev": rev, "drop": len(all_drop), "drop_in_events": len(p["drop"]), "drop_in_text_decision": len(dec_only), "unmatched": p["unmatched"], "wrong_char": p["wrong_char"],
            "human": {"n": len(human), "fingerprint": fp, "approved": approved} if human else None,
-           "rows": [{k: r[k] for k in ("path", "id", "key", "u", "char", "model", "batch", "human")} for r in p["drop"]]}
+           "rows": [{k: r[k] for k in ("path", "id", "key", "u", "char", "model", "batch", "human")} for r in all_drop]}
     if human and not approved:
         rep["refused"] = (f"命中 {len(human)} 条人判裁定：缺省只作废模型裁定。清单给用户看、点头后带 --approve-voids {fp} 再跑")
-    bulk = bulk_refusal(ws, p["drop"], args.confirm_bulk)
+    bulk = bulk_refusal(ws, all_drop, args.confirm_bulk)
     if bulk:
-        rep["bulk"] = {"cells": len({r.get("key") for r in p["drop"]}), "token": bulk_token(ws, p["drop"])}
+        rep["bulk"] = {"cells": len({r.get("key") for r in all_drop}), "token": bulk_token(ws, all_drop)}
         if args.apply and not rep.get("refused"):
             rep["refused"] = bulk
-    if p["drop"] and not rep.get("refused"):
-        aud = audit_files(files, p["drop"], by=args.by, reason=args.reason,
+    if all_drop and not rep.get("refused"):
+        aud = audit_files(files, all_drop, by=args.by, reason=args.reason,
                           at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stream=KINDS[args.kind][1])
         changed = {**p["changed"], **aud}
         mine = set(changed)
@@ -297,7 +326,7 @@ def main(argv=None) -> None:
         dry = import_scans(conn, [sc], label=f"ruling_void:{ws}@{rev}", actor="ruling_void", dry_run=True,
                            source="migrate", guard=guard, allow_delete=True, only_paths=mine)
         rep["import_plan"] = {k: dry.as_dict().get(k) for k in ("per_table", "voids")}
-        check_import(rep["import_plan"], len(p["drop"]), len(mine))
+        check_import(rep["import_plan"], len(p["drop"]), len(mine), len(all_drop))
         if args.apply:
             conn.commit()
             ir = import_scans(conn, [sc], label=f"ruling_void:{ws}@{rev}", actor="ruling_void", dry_run=False,
@@ -305,7 +334,20 @@ def main(argv=None) -> None:
             rep["import"] = {k: ir.as_dict()[k] for k in ("import_id", "rev_from", "rev_to", "per_table")}
             if not src.changes_since(ws, rev, limit=1):
                 raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
-    rep["applied"] = bool(args.apply and p["drop"] and not rep.get("refused"))
+        if dec_only or args.kind == "confirm":
+            # text_decision 里的行：先演练再删（Worker 硬删）；events 里同 id 的行上面已随 import 删了，免得补填又搬回来
+            from ..decisions_client import DecisionsClient
+            dc = DecisionsClient()
+            ids = [r["id"] for r in all_drop]
+            dry = dc.void(ws, ids=ids, dry_run=True)
+            rep["decision_void"] = {"matched": dry.get("matched"), "dry_run": True}
+            if args.apply:
+                done = {"matched": 0, "deleted": 0}
+                for i in range(0, len(ids), 5000):
+                    j = dc.void(ws, ids=ids[i:i + 5000], dry_run=False)
+                    done["matched"] += j.get("matched", 0); done["deleted"] += j.get("deleted", 0)
+                rep["decision_void"] = done
+    rep["applied"] = bool(args.apply and all_drop and not rep.get("refused"))
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)
     print()
     if args.apply and rep.get("refused"):

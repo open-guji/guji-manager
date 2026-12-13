@@ -128,3 +128,13 @@ def test_bulk_needs_token():
     assert tok.startswith(f"{BULK_CELLS + 1}-")
     assert bulk_refusal("w", big, tok) is None
     assert bulk_refusal("w", big + [{"id": "y", "key": "01:2:1:2"}], tok)      # 清单变了令牌失效
+
+
+def test_check_import_audit_more_than_events_drop():
+    """撤 confirm：text_decision 里的行不在 events，留档行数可多于 events 删行数；events 没动时也不要求差分里有 events。"""
+    from guji_manager.datastore.ruling_void import check_import
+    check_import({"per_table": {"events": {"delete": 2}, "list_rows": {"insert": 5}, "source_files": {"update": 2}}}, 2, 3, 5)
+    check_import({"per_table": {"list_rows": {"insert": 3}, "source_files": {"update": 1}}}, 0, 1, 3)
+    import pytest
+    with pytest.raises(SystemExit):
+        check_import({"per_table": {"events": {"delete": 2}, "list_rows": {"insert": 2}}}, 2, 3, 5)
