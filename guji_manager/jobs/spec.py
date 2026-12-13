@@ -72,7 +72,34 @@ WS_REPOS = {"96mid1ogzk": "guji-workspace/96mid1ogzk-si-ku-zong-mu",
             "98y6h42f41": "guji-workspace/98y6h42f41-zhu-feng-lin-ji",      # 朱楓林集（2026-11-29 同补）
             "988g7gsqhd": "guji-workspace/988g7gsqhd-bei-xing-ri-lu-zhi-bu-zu-zhai",  # 北行日錄（2026-12-05：从老总仓迁出）
             "998a1ukohs": "guji-workspace/998a1ukohs-zeng-guang-you-xue-xu-zhi",      # 增廣幼學須知（2026-12-05：从老总仓迁出）
-            "99k3i35yww": "guji-workspace/mai-jing"}                       # 脉经（2026-11-30 CV0：书仓名不带书 id，bench 找 99k3i35yww-* 找不到）
+            "99k3i35yww": "guji-workspace/mai-jing",                       # 脉经（2026-11-30 CV0：书仓名不带书 id，bench 找 99k3i35yww-* 找不到）
+            # 2026-12-13 GM2：#25278（後汉书 uidsync）没登记失败；补登 guji-workspace 下全部有书 id 的书仓（执行机没 gh 搜索、只查表）
+            "988g44mdch": "guji-workspace/988g44mdch-san-guo-zhi-wen-yuan-ge",
+            "988g25ri0x": "guji-workspace/988g25ri0x-hou-han-shu-wen-yuan-ge",
+            "96kzj1joqo": "guji-workspace/96kzj1joqo-zhi-yan-zhai-zhong-ping-shi-tou-ji-ji-mao-ben",
+            "96kzii6z28": "guji-workspace/96kzii6z28-zhi-yan-zhai-zhong-ping-shi-tou-ji-jia-xu-ben",
+            "98y4ks162q": "guji-workspace/98y4ks162q-quan-shang-gu-wen",
+            "988mhdsvsz": "guji-workspace/988mhdsvsz-kang-xi-zi-dian-wu-ying-dian",
+            "988g0zxp8q": "guji-workspace/988g0zxp8q-yuan-shi-wen-yuan-ge",
+            "988g08gtg1": "guji-workspace/988g08gtg1-liao-shi-wen-yuan-ge",
+            "988g2xjmdl": "guji-workspace/988g2xjmdl-xin-tang-shu-wen-yuan-ge",
+            "988g37ugas": "guji-workspace/988g37ugas-nan-shi-wen-yuan-ge",
+            "988g847j7k": "guji-workspace/988g847j7k-jin-shi-wen-yuan-ge",
+            "988g4wehor": "guji-workspace/988g4wehor-jiu-tang-shu-wen-yuan-ge",
+            "988g7bsxsc": "guji-workspace/988g7bsxsc-jiu-wu-dai-shi-wen-yuan-ge",
+            "988g1tl8u9": "guji-workspace/988g1tl8u9-xin-wu-dai-shi-wen-yuan-ge",
+            "988g4n1de3": "guji-workspace/988g4n1de3-bei-qi-shu-wen-yuan-ge",
+            "988g7hf7k7": "guji-workspace/988g7hf7k7-bei-shi-wen-yuan-ge",
+            "988fz3vyto": "guji-workspace/988fz3vyto-sui-shu-wen-yuan-ge",
+            "988g90cz5z": "guji-workspace/988g90cz5z-wei-shu-wen-yuan-ge",
+            "988g14m9dw": "guji-workspace/988g14m9dw-song-shu-wen-yuan-ge",
+            "988g0517gz": "guji-workspace/988g0517gz-nan-qi-shu-wen-yuan-ge",
+            "988g7c46bz": "guji-workspace/988g7c46bz-zhou-shu-wen-yuan-ge",
+            "988fz6dv67": "guji-workspace/988fz6dv67-liang-shu-wen-yuan-ge",
+            "988g65z4zr": "guji-workspace/988g65z4zr-chen-shu-wen-yuan-ge",
+            "988g02jb4n": "guji-workspace/988g02jb4n-jin-shu-wen-yuan-ge",
+            "988g2rxclc": "guji-workspace/988g2rxclc-ming-shi-wen-yuan-ge",
+            "988g0y29zh": "guji-workspace/988g0y29zh-song-shi-wen-yuan-ge"}
 
 #: 中心库工作区 id 是短名、不等于 10 位书 ID 的老书（同 uid/audit.WS_BOOK_ID）。bench 登记表按工作区 id 写书（殿本 siku-zongmu），
 #: 找书仓要先换成书 ID（2026-11-30 #18598：按 siku-zongmu-* 找书仓 0 个）。
