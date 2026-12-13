@@ -1,1 +1,0 @@
-- PATCH（12-13，Agent，GM3 待办 #6）：`guji text ctx-ruling write` 的 K 档 `coord_agree` 由写入器自算：没用 `--coord` 给的格，读产物 align_ref 的坐标对位 `coord[].ref_char`，按读序（跨页、去 excluded）取前后各 2 格，与邻格已定字（放行字，没有则机器首选）比，得 `ref_coord` 与 `(k, n)` 写进裁定（新 `final_review.pack.coord_context`）；〓▣□ 的邻格不计入 n。`--coord` 给的行优先，`--no-auto-coord` 关闭。

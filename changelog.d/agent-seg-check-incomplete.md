@@ -1,1 +1,0 @@
-- PATCH（12-12，Agent，待办 #11）：`guji pipeline seg check` 同字对照切坏检测没跑成、、cv 回报 cut_through 没跑或格位表/钉子读不到（缺 torch／权重／原图等）时不再只打警告就出「0 需处理」的结论，改成报错退出；确要越过 `--allow-incomplete` 或 `GUJI_SEG_ALLOW_INCOMPLETE=1`。缺原图早已拒跑（T29，`--allow-no-image`）。

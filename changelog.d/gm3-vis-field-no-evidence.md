@@ -1,1 +1,0 @@
-- PATCH（12-13，GM3）：①`ctx-ruling write` 看图结果写统一字段 `vis={reads:[{c,conf}],c,conf,img_sha}`（输入 tsv 第 7 列可给页图 sha，取自 `guji text crops` 的 items.tsv「页图sha」），`vision_dissent` 认 `vis.reads`（任一路读出与 AI 字不同即不放）。此前只写 `ab/conf_ab/ev`，`vis` 字段闸读不到。②新增 `collect.overturn_kind`：库分差 <0.01 的机器首选记「机器无证据」，不计入「推翻机器首选」；`tools/dianjiao/admit_scan.py` 按它分开报数。只改报数，不改放行口径。

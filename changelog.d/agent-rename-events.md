@@ -1,1 +1,0 @@
-- PATCH（12-12，Agent，GUJI-789 册名唯一标准）：`ops.rename_volume` 加 `--events`，把 feedback/events 里的旧册名（格号册段、book 字段）一次改写成新名，id、batch 不动；`册:页`／`册:页:列` 这类 key／id／cell 值也认；改名后新旧名合并出的同 id verdicts 条目保留最后一条。用户 12-12 定不再向后兼容，改写完才删 aliases 兼容代码。

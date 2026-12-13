@@ -1,1 +1,0 @@
-- PATCH（12-12，Agent，GM 共同痛点 #2）：书 id／u 唯一性补闸。①新增 `textid.py`：书 id 只认 10 位小写字母数字，`land`／`collect`／`land-web`／`swap run`／`freeze`／`publish-batch`／`live-check`／`uid init`／`pending` 的 `--text-id` 与 `ItemStore.open` 一律硬校验，工作区 id（`siku-zongmu`）和册名当书 id 直接报错并指出对应书 id。②`land-web`：u 必须在本册身份账里——账没读到、账里读不出 u、`--from-batch` 补落的事件票，都不再放行（原来「账读不到就不核」「from-batch 不核」）。

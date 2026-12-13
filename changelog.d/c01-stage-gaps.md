@@ -1,3 +1,0 @@
-- 待审原因 C01 `stage_missing` 补全（GUJI-788）：detail 新增 `group_prompt:<组>`／`group_model:<组>`（书层缺 book_prompt.json／l2model，字组本该管却没跑；`land` 给工作区配置目录才判，没拉配置不猜）、`ref_corpus`（cv align_ref 新字段 `ref_unreadable`，老产物只有备注、分不出故意不配，不判）、`alt_cols`（备选列换对位后一个参校字都没了）。
-- R01 `ref_lacuna` 细分 `box`／`dropped`／`pua`、R02 `ref_gap` 细分 `ref_unaligned`／`ref_absent`，写 `pending_reason_kind`（detail 不变）。
-- pending-stats 报告头一行列缺件：缺件 N 格＋缺什么；0 也写一行。
