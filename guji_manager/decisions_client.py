@@ -123,6 +123,18 @@ class DecisionsClient:
                 raise DecisionError(0, "no_progress", f"since_ingested 翻页不前进（{cur}）")
             cur = new
 
+    def iter_ballots(self, ws: str, since_seq: int = 0) -> Iterator[dict]:
+        """网站精校票（Worker v0.1.37 起存 text_decision：source=web_ballot、level=reader 的读者行，整张票在 ``extra._vote``，原键在 ``extra._key``）。
+        按落库序号 ``seq`` 翻页；每行是原始表行（snake_case）。"""
+        cur = since_seq
+        while True:
+            rows, cur, more = self.rows_page(ws, since_seq=cur, level="reader")
+            for r in rows:
+                if r.get("source") == "web_ballot":
+                    yield r
+            if not more:
+                return
+
     def iter(self, ws: str, **filters) -> Iterator[dict]:
         after = None
         while True:

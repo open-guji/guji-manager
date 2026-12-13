@@ -54,9 +54,63 @@ def _tokens(token_env: str | None = None) -> list[str]:
     return out
 
 
+#: 网站精校票（按条目记）12-13 起存 text_decision，seq 取 BALLOT_SEQ_BASE＋落库序号（比 web_inbox 的 seq 大得多，一个游标管两处）
+BALLOT_SEQ_BASE = 10 ** 9
+WS_ALIAS = {"96mid1ogzk": "siku-zongmu"}       # 网站书 ID → 中心库工作区（同 land_web.WS_ALIAS）
+
+
+def fetch_ballots(book: str = "", after: int = 0, token_env: str | None = None, client=None) -> tuple[list[dict], int]:
+    """网站精校票（text_decision 里 source=web_ballot 的读者行）还原成 web_inbox 行的样子：
+    ``{kind:'cellreview', key:<原键>, book, value:<整张票>, ts, seq}``，同原键只留最新一张（同 web_inbox 同键覆盖的口径）。
+    value 里多一个 ``_td: {ws, id}``，指回 text_decision 的行。``book`` 是网站书 ID；不给就读所有工作区。"""
+    from ..decisions_client import DecisionsClient
+    dc = client or DecisionsClient(token=_tokens(token_env)[0] if token_env else None)
+    since = max(0, int(after) - BALLOT_SEQ_BASE)
+    if book:
+        wss = [WS_ALIAS.get(book, book)]
+    else:
+        from ..datastore.d1conn import HttpBackend
+        _, rs = HttpBackend().read("SELECT ws FROM workspaces ORDER BY ws", [])
+        wss = [r[0] for r in rs]
+    latest: dict[str, dict] = {}
+    top = int(after)
+    for ws in wss:
+        for r in dc.iter_ballots(ws, since):
+            ex = r.get("extra") or {}
+            vote, key = ex.get("_vote"), ex.get("_key")
+            if not isinstance(vote, dict) or not key:
+                continue
+            seq = BALLOT_SEQ_BASE + int(r["seq"])
+            top = max(top, seq)
+            row = {"kind": "cellreview", "key": key, "book": str(vote.get("book") or ""), "value": {**vote, "_td": {"ws": ws, "id": r["id"]}},
+                   "ts": int(vote.get("ts") or 0), "seq": seq}
+            old = latest.get(key)
+            if old is None or (row["ts"], row["seq"]) >= (old["ts"], old["seq"]):
+                latest[key] = row
+    return list(latest.values()), top
+
+
 def fetch(kind: str, book: str = "", after: int = 0, token_env: str | None = None, base: str | None = None,
           opener=urllib.request.urlopen, limit: int = PAGE, sleep=time.sleep) -> tuple[list[dict], int]:
-    """按 seq 增量读全（翻页到 hasMore=false）。返回 (行, 读到的最大 seq；一行没有就是 after)。读失败直接抛。"""
+    """按 seq 增量读全（翻页到 hasMore=false）。返回 (行, 读到的最大 seq；一行没有就是 after)。读失败直接抛。
+
+    ``kind=cellreview`` 的按条目票（键 ``cr:i:``）12-13 起存在 text_decision，这里合并读：web_inbox 里的行（老按批号票、补描述 ``ud:``、
+    还没清的旧按条目票）＋ text_decision 的网站票，同键取新（seq 加了 BALLOT_SEQ_BASE，``after`` 一个游标管两处）。"""
+    if kind == "cellreview":
+        leg, lseq = _fetch_inbox(kind, book, min(int(after), BALLOT_SEQ_BASE - 1), token_env, base, opener, limit, sleep) if int(after) < BALLOT_SEQ_BASE else ([], int(after))
+        bal, bseq = fetch_ballots(book, after, token_env)
+        # 同键取更新的一张（时间相同取 text_decision 的）：web_inbox 里还留着的旧票与回填过去的是同一张，换新后到 web_inbox 的（迁移窗口内）也不丢
+        by_key = {r["key"]: r for r in leg}
+        for r in bal:
+            o = by_key.get(r["key"])
+            if o is None or r["ts"] >= int(o.get("ts") or 0):
+                by_key[r["key"]] = r
+        return list(by_key.values()), max(lseq, bseq)
+    return _fetch_inbox(kind, book, after, token_env, base, opener, limit, sleep)
+
+
+def _fetch_inbox(kind: str, book: str, after: int, token_env: str | None, base: str | None,
+                 opener, limit: int, sleep) -> tuple[list[dict], int]:
     if kind not in KINDS:
         raise ValueError(f"kind 须是 {'、'.join(KINDS)}：{kind}")
     base = (base or base_url()).rstrip("/")
