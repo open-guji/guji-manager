@@ -558,16 +558,19 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         return None      # L 档（Sheldon 12-10）：整理本缺位、机器首选空、库首位 cov≥0.99 且领先≥0.05，字形库一路就够，不要求 AI 高把握（人名、目录页判不了文意）
     relax = mid_relax_ok(ch, machine, ref, r, pairs, same, groups)      # 中档放宽只放宽「都 high」，其余闸照过
     conf = r.get("conf")
-    if conf not in ("high", "mid") and not relax:
-        return f"把握 {conf}"                      # 低置信（任一路 low／只有一路）：用户 12-13 待定要几个证据，定之前一律留审
+    if conf not in ("high", "mid", "low") and not relax:
+        return f"把握 {conf}"
+    if strict and conf not in ("high",) and not relax:
+        return f"把握 {conf}"
     ab, cab = r.get("ab"), r.get("conf_ab")
     if ab is not None or cab is not None:
         if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
             return f"两路判字不一致（{ab}）"
-        if not (isinstance(cab, list) and len(cab) >= 2 and all(x in ("high", "mid") for x in cab)):
-            return f"两路里有低把握（{cab}）"
-    # 置信度（用户 12-13）：high＝两路同字且都 high，高置信不再要第二证据；mid＝其余（都不低），要 ≥1 个其他证据
+        if not (isinstance(cab, list) and len(cab) >= 2):
+            return f"两路把握记录不全（{cab}）"
+    # 置信度（用户 12-13）：high＝两路同字且都 high，不要第二证据；mid＝都不低但不全 high，要 ≥1 个其他证据；low＝任一路 low 或只有一路低，要 ≥2 个
     high = conf == "high" and (cab is None or all(x == "high" for x in cab))
+    low = conf == "low" or (isinstance(cab, list) and "low" in cab)
     if strict and not high:
         return f"两路不都是高把握（{cab}）" if cab else f"把握 {conf}"
     tier = release_tier(ch, machine, ref, pairs, same, groups, strict_mates=strict)
@@ -582,42 +585,62 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             return why
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
-    # 旁路证据：K（coord 整理本）、Kanripo 刻形描述、L（库首位）——ref_gap 里整理本只在别处的几种钉法，高低置信都认
-    if not ref and ref_coord and same(ch, ref_coord):
-        if carve and carve.get(ch, set()) & {x for x in (machine, ref_coord) if x}:
-            return f"「{ch}」与机器首选「{machine}」／coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
-        if coord_agree and coord_agree[1] >= 4 and coord_agree[0] >= 3:
-            return None
-        if tier not in ("A", "B"):
-            return f"coord 整理本字「{ref_coord}」没有邻格佐证（{coord_agree}，须 ≥3/4），ref_gap 留人审"
-    if zi and same(ch, zi[0]) and zi[1] >= 0.5 and zi[2] >= 0.2:
-        return None                      # Kanripo ``:zi[IDS]``；刻形字对已在上面拦过
-    if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
-        return None                      # L 档：库首位同字且遥遥领先，整理本缺位
     if strict:
+        # 旁路证据（12-03 旧读法）：K（coord 整理本）、Kanripo 刻形描述、L（库首位）
+        if not ref and ref_coord and same(ch, ref_coord):
+            if carve and carve.get(ch, set()) & {x for x in (machine, ref_coord) if x}:
+                return f"「{ch}」与机器首选「{machine}」／coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
+            if coord_agree and coord_agree[1] >= 4 and coord_agree[0] >= 3:
+                return None
+            if tier not in ("A", "B"):
+                return f"coord 整理本字「{ref_coord}」没有邻格佐证（{coord_agree}，须 ≥3/4），ref_gap 留人审"
+        if zi and same(ch, zi[0]) and zi[1] >= 0.5 and zi[2] >= 0.2:
+            return None                      # Kanripo ``:zi[IDS]``；刻形字对已在上面拦过
+        if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
+            return None                      # L 档：库首位同字且遥遥领先，整理本缺位
         return _strict_tail(ch, machine, ref, r, tier, pairs, same, groups, diff_hold, ref_tier)
+    # 新口径（用户 12-13）：高置信过硬拦项就放（含 ref_gap），不要证据；中置信要 ≥1 个、低置信要 ≥2 个其他证据
+    # diff_hold（机器≠参校的盲二选一）任何置信度都拦（用户 12-13 晚定）；只有参校质量档放宽（AI 字＝机器首选、参校本 high／mid）可过
+    if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
+        return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)
     if high:
-        # 高置信（用户 12-13）：过了硬拦项就放——不再要求 AI 字等于机器首选／整理本、同属一组，也不要看图或检索出处；
-        # diff_hold（机器≠参校的盲二选一）只拦中低置信。例外：整理本无字且 AI 字不是机器首选（ref_gap）仍不放，待用户定（❓）
-        if not ref and not (machine and same(ch, machine)) and tier != "A":
-            return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap），留人审"
         return None
-    # 中置信：要 ≥1 个其他证据
     if relax:
         return None
-    if tier == "B":
-        if diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
-            return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)      # E1 在盲二选一时不算证据
-        return None                      # E1：AI 字＝机器首选或整理本字
-    ev = second_evidence(r)              # E2 看图路／E3 检索出处
-    if ev:
-        overturn = bool(machine) and not same(ch, machine) and (not ref or same(ref, machine))
-        if not (overturn and ev != "vision"):
-            return None
-        return (f"AI 字「{ch}」推翻了机器首选「{machine}」（整理本{'无字' if not ref else '同机器首选'}），"
-                f"中置信这一类只认看图路作证据，检索出处不够，留人审")
-    return (f"中置信（{cab or conf}）且没有其他证据（机器首选「{machine or '空'}」、整理本「{ref or '空'}」、看图路、检索出处、coord、库首位、Kanripo 都不支持「{ch}」），留人审")
+    evs = release_evidence(ch, machine, ref, r, tier, pairs, same, groups, carve, ref_coord, coord_agree, lib1, zi, diff_hold, ref_tier)
+    need = 2 if low else 1
+    if len(evs) >= need:
+        return None
+    if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
+        return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)
+    grade = "低" if low else "中"
+    return (f"{grade}置信（{cab or conf}）要 ≥{need} 个其他证据，只有 {len(evs)} 个（{'、'.join(evs) or '无'}）；"
+            f"机器首选「{machine or '空'}」、整理本「{ref or '空'}」、看图路、检索出处、coord、库首位、Kanripo 不够支持「{ch}」，留人审")
 
+
+def release_evidence(ch, machine, ref, r, tier, pairs, same, groups, carve, ref_coord="", coord_agree=None, lib1=None, zi=None,
+                     diff_hold=False, ref_tier="very_high") -> list[str]:
+    """中低置信放行要数的「其他证据」（用户 12-13，3a 各档定义页第四节 E1–E6）：返回命中的证据名列表。
+    E1 AI 字＝机器首选或整理本字（机器≠整理本且不同义不同组的盲二选一不算，参校质量档放宽照旧）；E2 看图路；E3 检索出处（推翻机器首选的只认看图路）；
+    E4 coord 整理本字＝AI 字且邻格佐证 ≥3/4；E5 字形库首位 cov≥0.992 领先≥0.03（整理本、机器首选都空）；E6 Kanripo ``:zi`` IDS 相似≥0.5 领先≥0.2。"""
+    evs: list[str] = []
+    if tier == "B" and not (diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier)):
+        evs.append("E1机器首选或整理本一致")
+    overturn = bool(machine) and not same(ch, machine) and (not ref or same(ref, machine))
+    vis = r.get("prompt_ver") in AI_VISION_VERS or "vision" in ([r.get("ev")] if isinstance(r.get("ev"), str) else list(r.get("ev") or r.get("evidence") or []))
+    sea = bool(r.get("search") or r.get("sources") or "search" in ([r.get("ev")] if isinstance(r.get("ev"), str) else list(r.get("ev") or [])))
+    if vis:
+        evs.append("E2看图路")
+    if sea and not overturn:
+        evs.append("E3检索出处")
+    if not ref and ref_coord and same(ch, ref_coord) and coord_agree and coord_agree[1] >= 4 and coord_agree[0] >= 3 \
+            and not (carve and carve.get(ch, set()) & {x for x in (machine, ref_coord) if x}):
+        evs.append("E4coord整理本")
+    if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
+        evs.append("E5字形库首位")
+    if zi and same(ch, zi[0]) and zi[1] >= 0.5 and zi[2] >= 0.2:
+        evs.append("E6Kanripo")
+    return evs
 
 def _strict_tail(ch, machine, ref, r, tier, pairs, same, groups, diff_hold, ref_tier):
     """12-03 旧口径的收尾（B 受 diff_hold；A 放；G 须看图／检索；C 不放）。"""

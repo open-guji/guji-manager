@@ -460,13 +460,10 @@ def test_release_gate_four_cases(tmp_path):
     root, store = _gate_fixture(tmp_path, rulings, cells, {"001:1:1:1": "鳥", "001:1:1:2": "末", "001:1:1:3": "己"},
                                 notes_rows=[{"book": "001", "u": 11, "trace": [{"s": "判末", "status": "pending"}]}])
     got, notes = C.ai_ruling_chars(root, "001", store, members={"g1": {"末", "未", "朱", "龍", "魚", "鳥"}, "ry": {"日", "曰", "己", "已", "巳"}})
-    assert got == {"1:1:1": ("龍", "AI文意/g1"), "1:1:2": ("末", "AI文意/g1"), "1:1:3": ("已", "AI文意/ry"), "1:1:4": ("曰", "AI文意/ry")}      # 12-13：①组外高置信也放；④ ref_gap 仍不放
+    assert got == {"1:1:1": ("龍", "AI文意/g1"), "1:1:2": ("末", "AI文意/g1"), "1:1:3": ("已", "AI文意/ry"), "1:1:4": ("曰", "AI文意/ry"), "1:1:5": ("龍", "AI文意/g1")}      # 12-13：①组外高置信也放；④ ref_gap 高置信也放
     joined = "\n".join(notes)
-    assert "1:1:5 文意裁定（g1）「龍」不过放行闸" in joined and "整理本无字且 AI 字不是机器首选「魚」" in joined
-    assert "1:1:5 文意裁定（g1）「龍」不过放行闸" in joined and "ref_gap" in joined
-    # ai_notes：1:1:1 按（册，u=11）有行，1:1:5 没有 → 只点名 1:1:5
-    nonote = [x for x in notes if C.NO_NOTE_TAG in x]
-    assert len(nonote) == 1 and nonote[0].startswith("1:1:5 ")
+    assert "不过放行闸" not in joined
+    assert not [x for x in notes if C.NO_NOTE_TAG in x]      # 都放了，没有「不过闸缺 ai_notes」
 
 
 def test_release_gate_two_routes_and_vis(tmp_path):
@@ -479,7 +476,7 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     assert C.release_gate("末", "未", "朱", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "mid"]}, pairs, groups={})   # 中置信无证据不放
     assert C.release_gate("末", "未", "末", {"conf": "low"}, pairs)
     assert C.release_gate("巳", "已", "", {"conf": "high"}, pairs) is None          # 纯文意组按机器首选也认
-    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs, groups={})        # ref_gap（整理本无字、非机器首选）仍不放
+    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs, groups={}) is None   # 12-13 晚：ref_gap 高置信也放
     assert C.release_gate("十", "千", "朱", {"conf": "high"}, pairs, groups={}) is None   # 12-13：组外高置信放
     from guji_manager.charnorm import CharNorm
     norm = CharNorm({"宮": "宫"}).same                                               # 码位表归一（殿本 50:228:3:5 宫／宮，GM3 12-01）
@@ -501,9 +498,8 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
         {"id": "001:1:1:1", "align_char": ""}, {"id": "001:1:1:2", "align_char": "末"}]}}), encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={})
-    assert got == {"1:1:2": ("末", "AI看图/vis-o1")}
-    assert any(x.startswith("1:1:1 看图裁定（vis-o1）「末」不过放行闸") for x in notes)
-    assert sum(1 for x in notes if "不过放行闸" in x and " 看图裁定（" in x) == 1      # collect 据此单独打看图路挡下数
+    assert got == {"1:1:1": ("末", "AI看图/vis-o1"), "1:1:2": ("末", "AI看图/vis-o1")}      # 12-13 晚：ref_gap 高置信也放
+    assert not any("不过放行闸" in x for x in notes)
 
 
 # ── 读票游标（--new-votes-only，GM4 12-02 提速） ──
@@ -798,13 +794,14 @@ def test_g_overturn_machine_needs_vision():
 def test_admit_gate_writer():
     """写裁定的路径用同一个闸：G 档无第二证据 admit_ok 不该为真（用户 12-03）。"""
     assert C.admit_gate("曰", "日", "", {"conf": "high"}) is None            # A 档
-    assert C.admit_gate("龍", "龍", "魚", {"conf": "high"}) is None          # 12-13：高置信不再受 diff_hold 约束
-    assert "盲二选一" in C.admit_gate("龍", "龍", "魚", {"conf": "mid"})            # 中置信的 B 档：机器≠参校且不同组，盲二选一不算证据（cv db853be，12-10）
+    assert "盲二选一" in C.admit_gate("龍", "龍", "魚", {"conf": "high"})          # B 档但机器≠参校且不同组：盲二选一任何置信度都拦（cv db853be，12-10；12-13 晚再定）
+    assert "盲二选一" in C.admit_gate("龍", "龍", "魚", {"conf": "mid"})
     assert C.admit_gate("龍", "龍", "龍", {"conf": "high"}) is None          # B 档：机器＝整理本
     assert C.admit_gate("龍", "魚", "鳥", {"conf": "high"}) is None          # 12-13：组外 C 档高置信也放
     assert C.admit_gate("龍", "魚", "鳥", {"conf": "mid"})                   # 中置信无证据不放
     assert C.admit_gate("龍", "龍", "", {"conf": "mid"}) is None             # 中置信＝机器首选（E1）放
-    assert C.admit_gate("龍", "魚", "", {"conf": "high"})                    # ref_gap 且非机器首选：仍留人审（待用户定）
+    assert C.admit_gate("龍", "魚", "", {"conf": "high"}) is None            # ref_gap 高置信放
+    assert C.admit_gate("龍", "魚", "鳥", {"conf": "low"}, ) and C.admit_gate("龍", "魚", "鳥", {"conf": "low", "ev": ["vision"], "sources": ["x"]}) is None   # 低置信要 ≥2 个证据（E2 看图＋E3 检索；机器≠参校无 E1）
     assert C.admit_gate("龍", "魚", "鳥", {"conf": "low"})
 
 
@@ -845,12 +842,16 @@ def test_release_gate_k_coord(tmp_path):
     """K 档（12-10）：ref_gap 且 AI 字≠机器首选，coord 整理本字＝AI 字，须邻格佐证 ≥3/4；默认不传行为不变。"""
     pairs = C.context_pairs()
     r = {"conf": "high", "ab": ["于", "于"], "conf_ab": ["high", "high"]}
-    assert C.release_gate("于", "子", "", r, pairs, groups={})                                   # 不传 coord：ref_gap 照旧不放
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于")                    # 无佐证不放
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(2, 4))
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(3, 3))  # 邻格不足 4
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(3, 4)) is None
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="子", coord_agree=(4, 4))   # coord 字≠AI 字
+    assert C.release_gate("于", "子", "", r, pairs, groups={}) is None                          # 12-13 晚：高置信 ref_gap 也放，K 只在中低置信里算证据
+    rm = {**r, "conf_ab": ["high", "mid"]}                                                       # 中置信：要 ≥1 个证据
+    assert C.release_gate("于", "子", "", rm, pairs, groups={})
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="于")                   # 无佐证不放
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="于", coord_agree=(2, 4))
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="于", coord_agree=(3, 3))  # 邻格不足 4
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="于", coord_agree=(3, 4)) is None
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="子", coord_agree=(4, 4))   # coord 字≠AI 字
+    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(3, 4), strict=True) is None
+    assert "邻格佐证" in C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(2, 4), strict=True)
     assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={}, ref_coord="于", coord_agree=(4, 4), strict=True)  # 旧口径：非 high 不放
     assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={}, ref_coord="于", coord_agree=(4, 4)) is None      # 12-13：中置信有 coord 证据放
     assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={})                     # 中置信无证据不放
@@ -893,8 +894,8 @@ def test_k_tier_coord_agree_of():
     r = {"conf": "high", "ab": ["干", "干"], "conf_ab": ["high", "high"]}
     g = {"干": {"千"}}
     assert C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(3, 4)) is None
-    assert "邻格佐证" in C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(2, 4))
-    assert C.release_gate("干", "", "", r, {}, groups=g, carve={})        # 不给 coord_agree 不放
+    assert "邻格佐证" in C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(2, 4), strict=True)
+    assert C.release_gate("干", "", "", r, {}, groups=g, carve={}, strict=True)        # 不给 coord_agree 不放（旧口径）
 
 
 def test_diff_hold_ref_diff_blind():
@@ -908,7 +909,7 @@ def test_diff_hold_ref_diff_blind():
     assert C.release_gate("日", "日", "曰", H, {"日": {"曰"}, "曰": {"日"}}, groups={}, carve={}, diff_hold=True, strict=True) is None
     assert C.release_gate("天", "天", "天", H, {}, groups={}, carve={}, diff_hold=True, strict=True) is None
     assert C.release_gate("天", "天", "", H, {}, groups={}, carve={}, diff_hold=True, strict=True) is None
-    assert C.admit_gate("天", "天", "地", H, book=None) is None      # 12-13：高置信不受 diff_hold 约束
+    assert C.admit_gate("天", "天", "地", H, book=None)      # 12-13 晚：盲二选一任何置信度都拦
     assert C.admit_gate("天", "天", "地", {"conf": "mid"}, book=None)  # 写入器路径缺省开：中置信盲二选一不放
 
 
