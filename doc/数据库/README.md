@@ -7,6 +7,7 @@ guji-manager 用到四个库。每个库「怎么连」只写在连库配置 `da
 |---|---|---|---|---|---|---|
 | `central` 中心库 | 册配置、裁定事件、字形库账、整文件、进度看板 | Cloudflare D1 `guji-data-main`（11-18 从 Neon 迁来） | guji-data Worker `data.open-guji.com/v1/sql` | 各线程、执行机（`guji db push/sync`）；控制台写看板 | 所有人（`guji db pull`）；cv 跑批经数据目录读 | [中心库.md](中心库.md) |
 | `webinbox` 网站收件箱 | 读者的票、改字意见、讨论、线上待审单、网站键值 | 与中心库同一个 D1 库，表 `web_inbox` | Worker `/v1/web/inbox` | 网站边缘函数（webinbox 令牌）；`guji feedback pending` 放待审单 | `guji feedback cellvotes`、`opinions ingest`；网站 | [网站收件箱.md](网站收件箱.md) |
+| `central` 中心库·文本裁定 `text_decision` | 单字决定（原 events 的 kind=confirm）、网站读者投票（未确定读者行）、一段类决定 | 同一个 D1 库，表 `text_decision` | Worker `/v1/decision/*`、`/v1/web/vote` | 网站边缘函数（读者票）、manager／cv（`guji db push/sync`、`land-web`） | 网站待审页、manager、cv（`guji db pull` 落 `decisions/`） | [文本裁定-text_decision.md](文本裁定-text_decision.md) |
 | `jobs` 任务库 | 重跑／评测单、领单记录、进展、结果、执行方、耗时统计 | Cloudflare D1 `guji-jobs`（11-23 从美国机 Postgres 搬来，旧库只读保留到 12 月初） | guji-data Worker `/v1/sql?db=jobs` | `guji pipeline job submit`、执行方 | `guji pipeline job ls/show`、`guji perf`、控制台 | [任务库.md](任务库.md) |
 | `catalog` 目录库 | 书目、实体、book-text 元数据（只读） | 美国机 Postgres `catalog_latest`／`catalog_rN` | 直连（只在美国机上） | A11 的 book-index 同步任务（每 15 分钟） | 网站搜索、专名识别；manager 现不连 | [目录库.md](目录库.md) |
 
@@ -23,6 +24,7 @@ guji-manager 用到四个库。每个库「怎么连」只写在连库配置 `da
 | 中心库 看板 `progress_*` | 第二步 `pipeline`（`guji pipeline progress`、任务看板） | GM2 主导 | 第四步的 `progress-sync` 也写，改结构由 GM2 做 |
 | 任务库 `jobs`（D1 `guji-jobs`） | 第二步 `pipeline`（`guji pipeline job`、执行方） | GM2 | Worker 的 `/v1/sql?db=jobs` 路由归 CV0 |
 | 第三步 `text` | — | GM3 | 第三步暂无专用表；裁定写 `events`，由第四步（GM4）管。裁定是否直落 book-text 未定 |
+| 中心库 `text_decision`（12-12 起单字决定与网站票） | 第四步 `feedback` | GM4（Web 线搭的，规则在 Worker `service/decision.ts`） | 详见 [文本裁定-text_decision.md](文本裁定-text_decision.md) |
 | 中心库 `events`、`consumed`、`verdicts`、`anchors`、`anchor_patches_meta`、`files`（kind=list、batch、feedback_misc） | 第四步 `feedback` | GM4 | |
 | 网站收件箱 `web_inbox` | 第四步 `feedback` | GM4 主导 | 网站（Web）写入端配合；Worker 接口改动也由 GM4 提、CV0 部署 |
 | 第五步 `output` | — | — | 不写库 |
