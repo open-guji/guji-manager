@@ -576,3 +576,44 @@ CREATE TABLE IF NOT EXISTS bench_runs (
   "result" TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bench_runs_bench_book ON bench_runs ("bench", "book", "ran_at");
+
+-- 12-12：单字决定表（Worker d1/schema.sql 同款；规则在 Worker service/decision.ts）
+-- 12-12 文本决定表 text_decision（Sheldon 定：把 events 里 kind=confirm 的单字决定搬出来；设计见项目文件 web/文本修改-text_decision表设计-v2.md）。
+--   一格（或字间、一段）上的一条决定。身份 (ws, id)，id 沿用原事件 id；level／confirmed／consumed 是真实列，不是现算。
+--   confirmed／confirmed_by／confirmed_at、consumed／consumed_ver／consumed_at 允许修改（确认、落到 book-text 之后写），其余列只追加。
+--   confirmed 为空＝存量（按旧口径读），consumed 为空＝存量未知；索引的「待落地」条件是 confirmed=1 AND consumed=0，所以只命中新写的行。
+-- 只建表建索引，不动 events。幂等。顺序：①Time Travel 书签；②执行；③PRAGMA table_xinfo(text_decision)；④再跑回填（2026-12-12-text-decision-backfill.sql，由 scripts/backfill_text_decision.py 按 (ws, src_path) 分批）。
+-- 回滚：DROP TABLE text_decision（回填前表是空的，直接删）。
+CREATE TABLE IF NOT EXISTS text_decision (
+  "ws" TEXT NOT NULL,
+  "id" TEXT NOT NULL,
+  "book" TEXT NOT NULL,
+  "unit" TEXT NOT NULL,
+  "u" INTEGER,
+  "u2" INTEGER,
+  "cell_key" TEXT,
+  "sub" TEXT,
+  "kind" TEXT NOT NULL,
+  "value" TEXT NOT NULL DEFAULT '',
+  "item" TEXT,
+  "item_ver" INTEGER,
+  "level" TEXT NOT NULL,
+  "submitted_by" TEXT NOT NULL,
+  "source" TEXT NOT NULL DEFAULT '',
+  "batch" TEXT NOT NULL DEFAULT '',
+  "ts" TEXT NOT NULL,
+  "note" TEXT NOT NULL DEFAULT '',
+  "extra" TEXT NOT NULL DEFAULT '{}',
+  "confirmed" INTEGER,
+  "confirmed_by" TEXT,
+  "confirmed_at" TEXT,
+  "consumed" INTEGER,
+  "consumed_ver" TEXT,
+  "consumed_at" TEXT,
+  PRIMARY KEY ("ws", "id")
+);
+CREATE INDEX IF NOT EXISTS text_decision_to_land ON text_decision (ws, book, u) WHERE confirmed = 1 AND consumed = 0;
+CREATE INDEX IF NOT EXISTS text_decision_to_confirm ON text_decision (ws, book, ts) WHERE confirmed = 0 AND level = 'reader';
+CREATE INDEX IF NOT EXISTS text_decision_cell ON text_decision (ws, book, u);
+CREATE INDEX IF NOT EXISTS text_decision_item ON text_decision (ws, item) WHERE item IS NOT NULL;
+CREATE INDEX IF NOT EXISTS text_decision_by ON text_decision (submitted_by, ts);

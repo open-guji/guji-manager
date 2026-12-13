@@ -20,6 +20,12 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "resolve_volume": ("core.volume_alias", "resolve_volume"),
     "same_number": ("core.volume_alias", "same_number"),
     "WorkerSource": ("datastore.client", "WorkerSource"),
+    # 单字决定（text_decision 表，2026-12-12，cv#2799）：表行 ↔ 事件互转、本地落盘路径、submit 入参
+    "decision_rows": ("core.decision_rows", None),
+    "decision_row_to_event": ("core.decision_rows", "row_to_event_dict"),
+    "decision_event_to_row": ("core.decision_rows", "event_dict_to_row"),
+    "is_decision_event": ("core.decision_rows", "is_decision_event"),
+    "decision_submit_input": ("datastore.client", "decision_submit_input"),
     # 候选字线（CV3 2026-11-28）：`guji audit cands`
     "glyph_candidate_mod": ("steps.glyph_candidate", None),
     "bench_mod": ("eval.bench", None),   # benchmark 统一接口（cv #2083，`guji bench`）

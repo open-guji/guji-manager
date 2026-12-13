@@ -231,8 +231,11 @@ def load_votes(conn, site_book: str, site_vol: str) -> list[dict]:
 
 def load_vote_events(conn, ws: str, book: str) -> dict:
     rows = conn.execute(
-        "SELECT id, payload, target FROM events WHERE ws = %s AND stream = 'events' AND kind = 'confirm' "
-        "AND book = %s AND json_extract(payload, '$.source') LIKE %s",
+        # 12-12 起单字决定在 text_decision（不再读 events）：payload.source 留在 extra，target 取信封 _ev.target，缺则由列拼
+        "SELECT id, json_object('source', json_extract(extra, '$.source')), "
+        "COALESCE(json_extract(extra, '$._ev.target'), json_object('unit', unit, 'key', cell_key, 'anchor', json_object('u', u))) "
+        "FROM text_decision WHERE ws = %s "
+        "AND book = %s AND json_extract(extra, '$.source') LIKE %s",
         [ws, book, "网站精校意见%"]).fetchall()
     return vote_events(rows)
 

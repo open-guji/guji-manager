@@ -24,10 +24,9 @@ def _item(con, iid, vol, cell, u, state="open", line=1, doc=None):
 
 
 def _event(con, eid, u, key, level="human"):
-    raw = {"payload": {"v": "confirm", "level": level}, "target": {"unit": "cell", "key": key, "anchor": {"u": u}}}
-    con.execute("INSERT INTO events (ws, src_path, id, stream, book, kind, actor, ts, src_line, raw, rev) "
-                "VALUES ('w', 'e.jsonl', ?, 'events', 'bk', 'confirm', 'user', '2026-11-27T00:00:00Z', 1, ?, 1)",
-                (eid, json.dumps(raw, ensure_ascii=False)))
+    # 12-12 起落定读 text_decision（老 events 的 confirm 已回填）
+    con.execute("INSERT INTO text_decision (ws, id, book, unit, u, cell_key, kind, value, level, submitted_by, source, batch, ts, note, extra, confirmed) "
+                "VALUES ('w', ?, 'bk', 'cell', ?, ?, 'confirm', '字', ?, 'user', '', 'B', '2026-11-27T00:00:00Z', '', '{}', 1)", (eid, u, key, level))
 
 
 def test_load_items_subtracts_settled(monkeypatch):

@@ -70,3 +70,18 @@ def voter_by(v: dict) -> str:
     if is_member(voter):
         return f"member:{voter_tag(voter)}"
     return f"anon:{voter_tag(voter_ident(v))[:16]}"
+
+
+#: 票上 ``role``（网站 cellreview 12-12 起按 session cookie 记下投票人当时的会员角色，匿名写 ``anon``）里，能让票直接落字的角色。
+#: 用户 12-12 定：匿名、reader 的票不自动落字（留在意见里等 editor 确认）；reviewer、editor、admin 的票自动落。
+STAFF_ROLES: frozenset[str] = frozenset({"reviewer", "editor", "admin"})
+
+
+def may_land(v: dict) -> bool:
+    """这一票能不能不经 editor 确认直接落字（写人裁事件、改 book-text）。
+
+    票上没有 ``role``＝12-12 以前的老票，照旧（行为不变，已落的不回头改）；有 ``role``＝只有会员且角色是 reviewer／editor／admin 才算。
+    AI 名的票（``voter_by`` 是 AI 名）不在这里管：它们本来就不经网站落，由 collect 的放行闸挂起。"""
+    if "role" not in v:
+        return True
+    return v.get("role") in STAFF_ROLES and is_member(str(v.get("voter") or ""))
