@@ -73,7 +73,7 @@ PER_BOOK_LAYERS = ("config/corpus-pack/vol", "config/corpus-vol")
 REPORT_ONLY = ("feedback/events/", "output/glyph_store/", "corpus/", "feedback/lists/pending/")
 #: 模型文件（同 cv ``core/model_pack.KINDS`` 里 root=data 的几类）：里面的格号是训练来源记录，改了只让 sha 变、
 #: 模型系统判成新版本，不改，只报（11-29 殿本改名把 l2model rm／ry 的 train 注释改了，CV4 查出）。
-MODEL_GLOBS = ("config/groups/l2model/*", "config/groups/rr_shape.json", "config/groups/wu_shape.json",
+MODEL_GLOBS = ("config/groups/l2model/*", "config/groups/l2/*", "config/groups/rr_shape.json", "config/groups/wu_shape.json",
                "config/groups/part_shape.json", "config/groups/pair_shape*.json", "config/groups/book_knn/*",
                "config/groups/ids/*", "config/groups/*/unet.npz", "config/groups/*/ids_bank.json",
                "config/groups/*/whole_bank.json")
