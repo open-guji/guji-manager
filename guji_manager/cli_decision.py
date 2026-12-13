@@ -6,6 +6,8 @@
     guji decision consumed <ws> <ver> <id> [<id> ...]   # 落到 dev 之后标记
     guji decision pull <ws> [--full]                    # 中心库 → 本机 decisions/<册>.jsonl（cv 读的缓存；db pull 也会做）
     guji decision push <ws>                             # 本机 decisions/pending → 中心库（db push 也会做）
+    guji decision consumed-sweep <书ID> [--apply] [--vols 册,册] [--legacy]   # 待落地的决定同 book-text 现文本逐格比，一致的标 consumed（land-web 落完字自己会标，这是补标）
+    guji decision consumed-audit <书ID> [--reset] [--vols 册,册]            # 兜底核对：标了 consumed 的格 book-text 里是不是真是那个字（--reset 撤回对不上的标记）
     guji decision from-events <ws> <事件文件…> [--dry-run]   # 旧写法的出口：feedback/events/*.jsonl 里的 confirm 行交 text_decision 并从文件拿掉（db push 因此拒收时跑）
     guji decision submit <ws> <book> --u N --kind confirm --value 字 --cell-key 册:页:列:行 --by 名 [--model]   # 脚本写一条
 """
@@ -19,7 +21,7 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--book")
@@ -34,6 +36,10 @@ def add_parser(sub):
     p.add_argument("--cell-key", help="submit：单字决定必带（Worker v0.1.33 起缺则 400），如 02:51:2:3")
     p.add_argument("--model", action="store_true", help="submit：以模型身份写（level=ai）")
     p.add_argument("--dry-run", action="store_true", help="from-events：只数不写")
+    p.add_argument("--apply", action="store_true", help="consumed-sweep：真标（缺省只演练，只数）")
+    p.add_argument("--reset", action="store_true", help="consumed-audit：把对不上的 consumed 标记撤回")
+    p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标")
+    p.add_argument("--vols", help="consumed-sweep／audit：只看这些册（逗号分隔）")
     return p
 
 
@@ -57,6 +63,13 @@ def cmd_decision(args) -> int:
             print(json.dumps(d, ensure_ascii=False))
     elif args.action == "consumed":
         print(dc.mark_consumed(a[0], a[2:], a[1]))
+    elif args.action in ("consumed-sweep", "consumed-audit"):
+        from . import decision_consume as DC
+        vols = {x.strip() for x in (args.vols or "").split(",") if x.strip()} or None
+        res = (DC.sweep(a[0], apply=args.apply, vols=vols, legacy=args.legacy) if args.action == "consumed-sweep"
+               else DC.audit(a[0], reset=args.reset, vols=vols))
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+        return 1 if args.action == "consumed-audit" and res["bad"] and not args.reset else 0
     elif args.action == "from-events":
         from . import decisions_sync
         print(json.dumps(decisions_sync.divert_event_files(a[0], a[1:], branch=args.branch, client=dc, dry_run=args.dry_run), ensure_ascii=False))
