@@ -19,7 +19,7 @@ def test_consume_plan_marks_only_what_really_landed():
     b["_vol"] = "004"                                  # 1.x 册 PR 还没合：不标
     e["_vol"] = "004"                                  # figure 改文本，同样要等推成
     got = LW.consume_plan([a, b, c, d, e], ids, landed, {"003": "0.9.1", "004": "1.0.2"}, "T1")
-    assert got == {("w", "T1:003@0.9.1"): ["id1", "id3"], ("w", "no-text"): ["id4"]}
+    assert got == {("w", "0.9.1"): ["id1", "id3"], ("w", "no-text"): ["id4"]}
 
 
 def test_cell_matches():
