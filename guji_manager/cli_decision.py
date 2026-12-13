@@ -6,6 +6,7 @@
     guji decision consumed <ws> <ver> <id> [<id> ...]   # 落到 dev 之后标记
     guji decision pull <ws> [--full]                    # 中心库 → 本机 decisions/<册>.jsonl（cv 读的缓存；db pull 也会做）
     guji decision push <ws>                             # 本机 decisions/pending → 中心库（db push 也会做）
+    guji decision from-events <ws> <事件文件…> [--dry-run]   # 旧写法的出口：feedback/events/*.jsonl 里的 confirm 行交 text_decision 并从文件拿掉（db push 因此拒收时跑）
     guji decision submit <ws> <book> --u N --kind confirm --value 字 --cell-key 册:页:列:行 --by 名 [--model]   # 脚本写一条
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--book")
@@ -32,6 +33,7 @@ def add_parser(sub):
     p.add_argument("--full", action="store_true", help="pull：不看上次进度，整表重取")
     p.add_argument("--cell-key", help="submit：单字决定必带（Worker v0.1.33 起缺则 400），如 02:51:2:3")
     p.add_argument("--model", action="store_true", help="submit：以模型身份写（level=ai）")
+    p.add_argument("--dry-run", action="store_true", help="from-events：只数不写")
     return p
 
 
@@ -55,6 +57,9 @@ def cmd_decision(args) -> int:
             print(json.dumps(d, ensure_ascii=False))
     elif args.action == "consumed":
         print(dc.mark_consumed(a[0], a[2:], a[1]))
+    elif args.action == "from-events":
+        from . import decisions_sync
+        print(json.dumps(decisions_sync.divert_event_files(a[0], a[1:], branch=args.branch, client=dc, dry_run=args.dry_run), ensure_ascii=False))
     elif args.action in ("pull", "push"):
         from pathlib import Path
         from . import decisions_sync
