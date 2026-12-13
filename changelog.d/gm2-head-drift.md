@@ -1,0 +1,1 @@
+- PATCH（12-13，GM2，WYG 汉书 28/29）：`pending_cells`（land 取新待审格）页头 `n_review` 与格上放行标记不符时，若不符页的 `n_auto+n_review+n_excluded` 仍＝本页格数（cv0.10.70 重跑页页头 n_review 少算 1，混版本包铺底页不受影响），改按格走并在结果记 `head_drift`、stderr 提示；总数也对不上才报「待审格数不符」。不改包、不用 `--no-base-check` 之外的开关。

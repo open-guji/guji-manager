@@ -66,9 +66,8 @@ def _iter_chars(seed_dir: Path):
         yield s, [ch for col in s["columns"] for ch in col["chars"]]
 
 
-def machine_pending(products: Path, book: str) -> tuple[list[dict], int, set[str]]:
-    """产物里机器没放行的格。返回 (待审格, 应有格数, 全册格号)。应有格数＝页头 `n_review` 之和＋排除名单上
-    没人定过而照样上单的格；与待审格数不等说明产物不一致，调用方应停。格号不以 `<册>:` 开头 → ValueError。"""
+def _scan(products: Path, book: str) -> tuple[list[dict], int, set[str], list[dict]]:
+    """`machine_pending` 的底层：多返回一项 `drift`＝页头 `n_review` 与本页实际待审格数对不上的页（含总数是否自洽）。"""
     seed_dir = _final_dir(products, book)                     # char_decide/ 优先，其次 seed_admit/
     if seed_dir is None:
         raise FileNotFoundError(f"没有 {Path(products) / book / active_step()}（也没有 {'／'.join(DECIDE_STEPS)} 任一目录）")
@@ -76,8 +75,10 @@ def machine_pending(products: Path, book: str) -> tuple[list[dict], int, set[str
     cells: list[dict] = []
     n_review = 0
     every: set[str] = set()
+    drift: list[dict] = []
     for s, chars in _iter_chars(seed_dir):
-        n_review += s.get("n_review", 0)
+        head = s.get("n_review", 0)
+        page_cells = page_ex = 0
         for ch in chars:
             cid = ch["id"]
             if not cid.startswith(prefix):
@@ -86,8 +87,20 @@ def machine_pending(products: Path, book: str) -> tuple[list[dict], int, set[str
             if ch["admit"] or _human_settled_excluded(ch):
                 continue
             if "excluded" in (ch.get("doubts") or []):
-                n_review += 1
+                page_ex += 1
+            page_cells += 1
             cells.append(_pending_row(cid[len(prefix):], ch))
+        n_review += head + page_ex
+        if page_cells != head + page_ex:
+            total = s.get("n_auto", 0) + head + s.get("n_excluded", 0)
+            drift.append({"page": s.get("page"), "cells": page_cells, "head": head + page_ex, "total_ok": total == len(chars)})
+    return cells, n_review, every, drift
+
+
+def machine_pending(products: Path, book: str) -> tuple[list[dict], int, set[str]]:
+    """产物里机器没放行的格。返回 (待审格, 应有格数, 全册格号)。应有格数＝页头 `n_review` 之和＋排除名单上
+    没人定过而照样上单的格；与待审格数不等说明产物不一致，调用方应停。格号不以 `<册>:` 开头 → ValueError。"""
+    cells, n_review, every, _ = _scan(products, book)
     return cells, n_review, every
 
 
@@ -145,12 +158,23 @@ def pending_cells(products: Path, book: str, *, extra: Iterable[str] = (), image
       现行切分里没有的进 `missing`，不上单。
     - `strict`：待审格数与页头 `n_review` 不等就抛 ValueError（同 pending_list 退出）。
     - `read_patch`：格号 → 字块图文件，缺省 `patch_reader(book, products, render=render)`（测试可换）。
-    返回 `{schema, book, source_rev, n_review, cells, fps, missing, no_image, digest}`。"""
+    返回 `{schema, book, source_rev, n_review, head_drift, cells, fps, missing, no_image, digest}`。"""
     from .._cv import ProductStore
     products = Path(products)
-    cells, n_review, every = machine_pending(products, book)
-    if strict and len(cells) != n_review:
-        raise ValueError(f"{book} 待审格数不符：产物未放行 {len(cells)}，seed_admit 页头 n_review 合计 {n_review}")
+    cells, n_review, every, drift = _scan(products, book)
+    head_drift: list[dict] = []
+    if len(cells) != n_review:
+        # 页头 n_review 只是计数；格上的 admit 才是真源。逐页看：不符的页若 n_auto+n_review+n_excluded 仍＝本页格数（只是放行／待审两栏
+        # 分错了，混版本包里 cv0.10.70 重跑页就这样：页头 n_review 少算 1），按格走并记 head_drift；总数也对不上才是产物真不一致，停。
+        # （汉书 28/29 12-13）
+        if strict and (not drift or not all(d["total_ok"] for d in drift)):
+            raise ValueError(f"{book} 待审格数不符：产物未放行 {len(cells)}，seed_admit 页头 n_review 合计 {n_review}"
+                             + (f"；页头总数也对不上的页：{[d['page'] for d in drift if not d['total_ok']]}" if drift else ""))
+        if drift and all(d["total_ok"] for d in drift):
+            head_drift = drift
+            n_review = len(cells)
+            import sys
+            print(f"⚠ {book} 页头 n_review 与格上放行标记不符（总数自洽，按格走）：" + "、".join(f"p{d['page']}（页头{d['head']}／实{d['cells']}）" for d in drift), file=sys.stderr)
     have = {c["cell"] for c in cells}
     missing: list[str] = []
     read = read_patch or patch_reader(book, products, render=render)
@@ -178,7 +202,7 @@ def pending_cells(products: Path, book: str, *, extra: Iterable[str] = (), image
         raw = Path(p).read_bytes()
         fps[c["cell"]] = hashlib.sha1(raw).hexdigest()
     return {"schema": SCHEMA, "book": book, "source_rev": ProductStore(products).source_rev(book),
-            "n_review": n_review, "cells": cells, "fps": fps,
+            "n_review": n_review, "head_drift": head_drift, "cells": cells, "fps": fps,
             "missing": sorted(missing, key=cell_sort_key), "no_image": no_image,
             "digest": digest_of(cells, fps)}
 
