@@ -6,7 +6,7 @@
     guji decision consumed <ws> <ver> <id> [<id> ...]   # 落到 dev 之后标记
     guji decision pull <ws> [--full]                    # 中心库 → 本机 decisions/<册>.jsonl（cv 读的缓存；db pull 也会做）
     guji decision push <ws>                             # 本机 decisions/pending → 中心库（db push 也会做）
-    guji decision submit <ws> <book> --u N --kind confirm --value 字 --by 名 [--model]   # 脚本写一条
+    guji decision submit <ws> <book> --u N --kind confirm --value 字 --cell-key 册:页:列:行 --by 名 [--model]   # 脚本写一条
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ def add_parser(sub):
     p.add_argument("--value", default="")
     p.add_argument("--by", default="manager")
     p.add_argument("--full", action="store_true", help="pull：不看上次进度，整表重取")
+    p.add_argument("--cell-key", help="submit：单字决定必带（Worker v0.1.33 起缺则 400），如 02:51:2:3")
     p.add_argument("--model", action="store_true", help="submit：以模型身份写（level=ai）")
     return p
 
@@ -61,7 +62,7 @@ def cmd_decision(args) -> int:
                else decisions_sync.push_pending(Path("."), a[0], branch=args.branch, client=dc))
         print(json.dumps(res, ensure_ascii=False))
     else:
-        d = dc.submit(a[0], a[1], u=args.u, kind=args.kind, value=args.value, by=args.by, caller_kind="model" if args.model else "script")
+        d = dc.submit(a[0], a[1], u=args.u, kind=args.kind, value=args.value, cell_key=args.cell_key, by=args.by, caller_kind="model" if args.model else "script")
         print(json.dumps(d, ensure_ascii=False))
     return 0
 
