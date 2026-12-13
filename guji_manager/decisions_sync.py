@@ -181,3 +181,10 @@ def submit_events(ws: str, events: list[dict], *, branch: str = "main", client: 
     client = client or DecisionsClient(branch=branch)
     inputs = [decision_submit_input(decision_event_to_row(e, ws)) for e in events]
     return client.submit_many(inputs, by=by, caller_kind="script")
+
+
+def refuse_events_path(out: str) -> None:
+    """12-12 起单字人裁（kind=confirm）不再写 events：``--out`` 指到 feedback/events/ 下会把它们推进 events 表（旧路径，Web 要求停）。
+    改用 ``--ws <工作区>`` 直接交 text_decision，或把文件放别处自己 ``guji decision`` 提交。"""
+    if "feedback/events" in str(out).replace("\\", "/"):
+        raise SystemExit(f"{out}：单字人裁已搬到 text_decision，不要再写进 feedback/events/；改用 --ws <工作区> 直接提交")
