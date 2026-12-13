@@ -7,6 +7,11 @@
 - PATCH（12-12，Web，文本决定搬进 text_decision 的薄客户端，不改现有行为）：新增 `guji_manager/decisions_client.py`（`DecisionsClient`：`iter`／`list_page` 自动翻页、`to_land`、`submit`、`confirm`、`mark_consumed`，只转发 Worker `/v1/decision/*`，规则不在这里）与 `guji decision` 命令（list／count／to-land／consumed／submit）。切换日 manager 里读写 confirm 的代码改调它。
 - PATCH（12-12，Web，Sheldon 令：匿名、reader 的票不再自动落字，reviewer／editor／admin 才自动落）：新增 `voter.may_land(v)` 与 `STAFF_ROLES`，凭网站 cellreview 票上新记的 `role`（匿名写 `anon`）判断；`land-web` 的 `classify` 把 reader／anon 票列进「留给 editor 确认」，`collect` 的 `web_votes.latest_votes` 丢掉这类票（计入 dropped）。**没有 `role` 的老票行为不变**。AI 名的票照旧由放行闸挂起。需网站 cellreview 带 role 的版本先上线。
 
+## [0.7.152] - 2026-12-13
+- PATCH（12-12，Web，text_decision 切换，向后兼容）：新增 `guji_manager/decisions_sync.py`——`guji db pull` 把中心库 `text_decision` 按落库先后（rowid）增量落成 `<数据目录>/feedback/decisions/<册>.jsonl`（cv 读的只读缓存，未确认的读者票每次整刷）；`guji db push`／`sync` 把 cv 写的 `decisions/pending/*.jsonl` 交 Worker `/v1/decision/submit-many`，成功才并进 decisions/ 并删 pending，失败原样留着可重跑。命令 `guji decision pull|push <ws>`。decisions/ 不在 workcopy 的 classify 里（返回 None），不影响「本地有未推改动」判断。需要 cv≥cv#2799、Worker≥v0.1.29。
+- PATCH（12-12，Web，文本决定搬进 text_decision 的薄客户端，不改现有行为）：新增 `guji_manager/decisions_client.py`（`DecisionsClient`：`iter`／`list_page` 自动翻页、`to_land`、`submit`、`confirm`、`mark_consumed`，只转发 Worker `/v1/decision/*`，规则不在这里）与 `guji decision` 命令（list／count／to-land／consumed／submit）。切换日 manager 里读写 confirm 的代码改调它。
+- PATCH（12-12，Web，Sheldon 令：匿名、reader 的票不再自动落字，reviewer／editor／admin 才自动落）：新增 `voter.may_land(v)` 与 `STAFF_ROLES`，凭网站 cellreview 票上新记的 `role`（匿名写 `anon`）判断；`land-web` 的 `classify` 把 reader／anon 票列进「留给 editor 确认」，`collect` 的 `web_votes.latest_votes` 丢掉这类票（计入 dropped）。**没有 `role` 的老票行为不变**。AI 名的票照旧由放行闸挂起。需网站 cellreview 带 role 的版本先上线。
+
 ## [0.7.151] - 2026-12-12
 - 说明：v0.7.150 的 tag 误打在 v0.7.149 的提交上且无法删除，v0.7.150 号作废永不再用，内容全部在本版。
 - PATCH（12-11，A30）：执行方每 10 分钟把本进程的 manager 版本（与磁盘）报到机器表 machine（上线即报一次），机器表不再停在注册时的版本；只 D1、机器 id 命名（srv-／wsl-／cc-）且本机有 uuid 才报。
