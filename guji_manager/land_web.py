@@ -347,7 +347,7 @@ def consume_plan(ready: list[dict], decision_ids: dict[int, tuple[str, str]], la
         else:
             if v.get("_changed") and (landed.get(vol) or {}).get("status") not in ("pushed", "merged"):
                 continue
-            ver = f"{text_id}:{vol}@{tvs.get(vol, '?')}"
+            ver = str(tvs.get(vol, "?"))
         out.setdefault((got[0], ver), []).append(got[1])
     return out
 

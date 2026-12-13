@@ -6,7 +6,7 @@ land-web 落完字就标（``land_web.consume_plan``）；别的路径（收单�
 标了 consumed 的格 book-text 里是不是真是那个字，不是就报（``--reset`` 撤回标记，让它重新待落地），偶尔跑一次就行。
 
 标法（``consumed_ver``）：
-- ``<书ID>:<册>@<text_version>``：这格 book-text 里就是这个字（落了，或本来就一致）；
+- ``<text_version>``（如 0.1.16；书 ID、册号待审格子上已有，不重复记）：这格 book-text 里就是这个字（落了，或本来就一致）；
 - ``superseded``：这格后来有更新的人裁，这条不用落了；
 - ``no-text``：不改文本的决定（认不出、破损、确认无字、切坏…），文本等重放，不是落地要管的。
 存量行（12-12 前搬来的，consumed 为空）不在待落地里，也不核；要补标存量，``sweep --legacy``（按同一套比法，只标对得上的）。
@@ -153,7 +153,7 @@ def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: 
         tv = bk.text_version(vol)
         n = 0
         for ver, ids in mark.items():
-            ver = f"{text_id}:{vol}@{tv}" if ver == "@" else ver
+            ver = tv if ver == "@" else ver
             n += len(ids)
             out["marked"][ver] = out["marked"].get(ver, 0) + len(ids)
             if apply:
