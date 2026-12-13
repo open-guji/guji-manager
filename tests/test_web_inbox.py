@@ -15,6 +15,12 @@ from guji_manager.opinions import ingest as I
 BOOK, REV = "sitebk0001", "004-r3"
 
 
+@pytest.fixture(autouse=True)
+def _no_ballots(monkeypatch):
+    """网站精校票 12-13 起存 text_decision；这些旧测试只测 web_inbox 一侧，text_decision 一侧另有用例（test_web_ballots）"""
+    monkeypatch.setattr(WI, "fetch_ballots", lambda book="", after=0, token_env=None, client=None: ([], int(after)))
+
+
 def vote(a, choice, char="", voter="00000000-0000-7000-8000-000000000001", ts=1, rev=REV, **kw):
     return {"v": 1, "book": BOOK, "vol": "004", "a": a, "rev": rev, "choice": choice,
             **({"char": char} if char else {}), "note": "", "voter": voter, "ts": ts, **kw}
