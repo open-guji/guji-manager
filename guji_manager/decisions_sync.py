@@ -161,6 +161,7 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
             for r in rows:
                 r.setdefault("ws", ws)
                 inputs.append(decision_submit_input(r))
+            check_keys(inputs)
             res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"])
         except (DecisionError, KeyError, ValueError) as e:
             out["failed"].append({"file": f.name, "error": str(e)[:300]})
@@ -180,7 +181,15 @@ def submit_events(ws: str, events: list[dict], *, branch: str = "main", client: 
     from ._cv import decision_event_to_row, decision_submit_input
     client = client or DecisionsClient(branch=branch)
     inputs = [decision_submit_input(decision_event_to_row(e, ws)) for e in events]
+    check_keys(inputs)
     return client.submit_many(inputs, by=by, caller_kind="script")
+
+
+def check_keys(inputs: list[dict]) -> None:
+    """Worker v0.1.33 起单字决定必须带 cellKey，缺了整批 400。提交前先查，报出缺的 id（前 5 个），免得整批被拒还不知道哪条。"""
+    miss = [i.get("id") for i in inputs if i.get("unit", "cell") == "cell" and not i.get("cellKey")]
+    if miss:
+        raise ValueError(f"{len(miss)} 条单字决定缺 cellKey（事件 target.key 为空）：{miss[:5]}")
 
 
 def refuse_events_path(out: str) -> None:

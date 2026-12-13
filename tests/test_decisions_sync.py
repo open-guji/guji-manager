@@ -120,3 +120,11 @@ def test_push_failure_keeps_pending(env):
     (root / "pending" / "B.jsonl").write_text(json.dumps({"id": "x"}) + "\n", encoding="utf-8")      # 缺 ws／book／kind：入参转换失败
     r = ds.push_pending(home, "w1", client=dc)
     assert r["failed"] and (root / "pending" / "B.jsonl").exists()
+
+
+def test_check_keys_reports_missing():
+    import pytest
+    from guji_manager.decisions_sync import check_keys
+    check_keys([{"id": "a", "cellKey": "02:1:1:1a"}])
+    with pytest.raises(ValueError, match="缺 cellKey"):
+        check_keys([{"id": "a", "cellKey": "02:1:1:1a"}, {"id": "b", "cellKey": ""}])
