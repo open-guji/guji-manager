@@ -56,3 +56,29 @@ def test_fetch_cellreview_merges_inbox_and_ballots_newest_wins(monkeypatch):
     by = {r["key"]: r["value"]["char"] for r in rows}
     assert by == {k: "新", f"cr:i:{BOOK}:pi_cccccccccccc:KPMPK8HK": "仅旧", f"cr:r1:{BOOK}:1:2:3:abc": "批号票"}
     assert top == WI.BALLOT_SEQ_BASE + 10
+
+
+def test_ballot_tops_maps_ws_back_to_site_book_and_uses_seq_base():
+    from guji_manager.feedback import web_inbox as W
+    got = W.ballot_tops([("siku-zongmu", 120), ("995ejelvk0", 7), ("", 9), ("x", None)])
+    assert got == {"96mid1ogzk": W.BALLOT_SEQ_BASE + 120, "995ejelvk0": W.BALLOT_SEQ_BASE + 7, "x": W.BALLOT_SEQ_BASE}
+
+
+def test_land_web_cursors_merge_web_inbox_and_ballots(monkeypatch):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import land_web_loop as L
+    from guji_manager import land_web as LW
+    from guji_manager.feedback import web_inbox as W
+
+    class DB:
+        def read(self, sql, params):
+            if "text_decision" in sql:
+                return ["ws", "m"], [("siku-zongmu", 5), ("newbook001", 2)]
+            return ["book", "s"], [("96mid1ogzk", 100), ("995ejelvk0", 50)]
+    monkeypatch.setattr(LW, "_d1", lambda: DB())
+    cur = L.cursors()
+    assert cur["96mid1ogzk"] == W.BALLOT_SEQ_BASE + 5      # 同书取大：票在 text_decision 的盖过 web_inbox 旧号
+    assert cur["995ejelvk0"] == 50                          # 只在 web_inbox
+    assert cur["newbook001"] == W.BALLOT_SEQ_BASE + 2       # 新书只在 text_decision 也要纳入

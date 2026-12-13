@@ -35,10 +35,21 @@ import settle_step  # noqa: E402
 
 def cursors() -> dict[str, int]:
     """一轮唯一的游标读：中心库网站收件箱里有精校票的各书 → 最大票号（新书有票即纳入；不写死书目）。"""
+    from guji_manager.feedback.web_inbox import BALLOT_TOPS_SQL, ballot_tops
     from guji_manager.land_web import _d1, q
-    rows = q(_d1(), "SELECT book, MAX(seq) s FROM web_inbox WHERE kind='cellreview' AND book IS NOT NULL AND book != '' "
-                    "GROUP BY book ORDER BY s DESC")
-    return {r["book"]: int(r["s"] or 0) for r in rows}
+    db = _d1()
+    rows = q(db, "SELECT book, MAX(seq) s FROM web_inbox WHERE kind='cellreview' AND book IS NOT NULL AND book != '' "
+                 "GROUP BY book ORDER BY s DESC")
+    cur = {r["book"]: int(r["s"] or 0) for r in rows}
+    # 12-13 起网站精校票存 text_decision，不再进 web_inbox：新书、新票只在那边，游标要合并两处（同 fetch 的 seq 口径）
+    try:
+        _, bal = db.read(BALLOT_TOPS_SQL, [])
+    except Exception as e:  # noqa: BLE001 —— 读不到只丢这一路游标，web_inbox 那路照用，下轮再试
+        print(f"[land-web] 读不到网站票游标（{type(e).__name__}: {str(e)[:200]}），这轮只看 web_inbox", flush=True)
+        bal = []
+    for b, top in ballot_tops(bal).items():
+        cur[b] = max(cur.get(b, 0), top)
+    return cur
 
 
 def all_books() -> list[str]:

@@ -1,0 +1,1 @@
+- PATCH（12-13，Web，Sheldon 令，text_decision 往后流程梳理）：云端 `land-web`／`collect-all` 的 `CV_TAG` 由 v0.10.38 升到 v0.10.69（旧 cv 没有 `core.decision_rows`，manager dev 在云端 land-web 里每书 rc=1、网站票落不了字）；`land_web_loop` 游标、`collect_gate` 票号闸、`collect_all` 有票书名单合并读 text_decision 的网站票（`web_inbox.BALLOT_TOPS_SQL`／`ballot_tops`，只扫 `text_decision_to_confirm` 局部索引），新书只有 text_decision 票时也纳入、新票会让「票号没变」的闸放行。
