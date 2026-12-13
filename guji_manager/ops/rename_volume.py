@@ -73,7 +73,7 @@ PER_BOOK_LAYERS = ("config/corpus-pack/vol", "config/corpus-vol")
 REPORT_ONLY = ("feedback/events/", "output/glyph_store/", "corpus/", "feedback/lists/pending/")
 #: 模型文件（同 cv ``core/model_pack.KINDS`` 里 root=data 的几类）：里面的格号是训练来源记录，改了只让 sha 变、
 #: 模型系统判成新版本，不改，只报（11-29 殿本改名把 l2model rm／ry 的 train 注释改了，CV4 查出）。
-MODEL_GLOBS = ("config/groups/l2model/*", "config/groups/l2/*", "config/groups/rr_shape.json", "config/groups/wu_shape.json",
+MODEL_GLOBS = ("config/groups/l2model/*", "config/groups/rr_shape.json", "config/groups/wu_shape.json",
                "config/groups/part_shape.json", "config/groups/pair_shape*.json", "config/groups/book_knn/*",
                "config/groups/ids/*", "config/groups/*/unet.npz", "config/groups/*/ids_bank.json",
                "config/groups/*/whole_bank.json")
@@ -170,7 +170,7 @@ def _move(plan: Plan, src: Path, dst: Path) -> bool:
 
 
 def build_plan(amap: dict[str, str], data_dir: Path | None, products: Path | None, cache: Path | None,
-               shamap: dict[str, str] | None = None, events: bool = False) -> Plan:
+               shamap: dict[str, str] | None = None, events: bool = False, keep_l2: bool = False) -> Plan:
     """`shamap`（`--repair`）：上次改名的产物 sha 对照表；内容里带这些旧 sha 的数据文件也要改写。"""
     plan = Plan(amap, products_root=products)
     clash = sorted(set(amap) & set(amap.values()))
@@ -235,7 +235,7 @@ def build_plan(amap: dict[str, str], data_dir: Path | None, products: Path | Non
             if not (n or hit):
                 continue
             if (rel.startswith(REPORT_ONLY) and not (events and rel.startswith("feedback/events/"))) \
-                    or p.suffix == ".yaml" or _is_model(rel):
+                    or p.suffix == ".yaml" or _is_model(rel) or (keep_l2 and rel.startswith("config/groups/l2/")):
                 if n:
                     plan.leftovers.append(f"{rel}（{n} 处）")
                 continue
@@ -449,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--r2-only", action="store_true", help="只补 R2 原图登记（已改过名、当时漏了这步的书），配 --map 与 --ws；加 --apply 才写")
     ap.add_argument("--events", action="store_true",
                     help="同时改写 feedback/events/ 里事件的册名（格号册段、book 字段；id、batch 不动）。用户 12-12 定不再向后兼容：旧名记录一次改成新名，之后可删 aliases 兼容（GUJI-789）")
+    ap.add_argument("--keep-l2", action="store_true",
+                    help="config/groups/l2/ 语料表只报不改：它们登记在语料库版本里，改了推库会被「语料库 vN 登记的文件内容变了」拒（殿本 12-12）；要改就先 guji corpus build 出新版本")
     ap.add_argument("--repair", type=Path, help="已用旧版工具改过名的书：按当时的备份目录补改数据目录（配 --data-dir）")
     a = ap.parse_args(argv)
     if a.repair:
@@ -484,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
         for ln in r2_pointers(amap, ws, write=a.apply):
             print(ln)
         return 0
-    plan = build_plan(amap, a.data_dir, a.products, a.cache, events=a.events)
+    plan = build_plan(amap, a.data_dir, a.products, a.cache, events=a.events, keep_l2=a.keep_l2)
     print(json.dumps(plan.summary(), ensure_ascii=False, indent=2))
     for m in plan.moves:
         print(f"mv {m['from']} → {m['to']}")
