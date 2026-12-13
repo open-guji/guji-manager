@@ -72,16 +72,13 @@ def test_judge_punct_wilson_line():
     assert T.judge_punct(rows)["pending"] == 1
 
 
-def test_judge_entity_relaxed_needs_cause():
-    def mk(t, k, cause):
-        return [{"序号": i, "类型": t, "结果": "错" if i < k else "对", "错因": cause if i < k else "", "不足": "0"}
-                for i in range(30)]
-    ok = T.judge_entity(mk("people", 1, ""), per_type=30)["types"]["people"]   # 1/30 上界约 16%
-    assert ok["passed"] is False
-    assert T.judge_entity(mk("place", 3, "同名异地"), per_type=30)["types"]["place"]["passed"] is False
-    r = T.judge_entity(mk("people", 0, ""), per_type=30)["types"]["people"]
-    assert r["upper95"] < 0.12 and r["passed"] is False       # 0/30 上界 11.4%：30 条不够过 10% 线
-    assert T.judge_entity(mk("place", 0, ""), per_type=30)["types"]["place"]["passed"] is True
+def test_judge_entity_30_enough_point_rate():
+    def mk(t, k, n=30):
+        return [{"序号": i, "类型": t, "结果": "错" if i < k else "对", "错因": "x", "不足": "0"} for i in range(n)]
+    assert T.judge_entity(mk("people", 0), per_type=30)["types"]["people"]["passed"] is True
+    assert T.judge_entity(mk("people", 3), per_type=30)["types"]["people"]["passed"] is True    # 10%
+    assert T.judge_entity(mk("people", 4), per_type=30)["types"]["people"]["passed"] is False
+    assert T.judge_entity(mk("place", 0, 20), per_type=30)["types"]["place"]["passed"] is False  # 不足 30
 
 
 def test_cli_roundtrip_writes_review(tmp_path):

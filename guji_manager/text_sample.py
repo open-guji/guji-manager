@@ -37,8 +37,6 @@ from .formats.layer_u import entity_cells, punct_cell, u_to_a
 from .ops.exit_check import find_chapter
 
 LINE = {"punct": 0.05, "entity": 0.10}
-RELAXED = {"book": 0.15, "place": 0.15}      # 书名、地名暂放到 15%，须附错因
-DEFAULT_RELAXED_TYPES = ("book", "place")
 OK_WORDS = {"对", "可接受", "ok", "OK", "是", "√", "✓"}
 ERR_WORDS = {"错", "不可接受", "否", "x", "X", "×", "✗"}
 STRATA = ("句读", "引号", "书名号", "小注")
@@ -270,16 +268,14 @@ def judge_entity(rows: list[dict], limit: float = LINE["entity"], per_type: int 
         done = [r for r in sub if _verdict(r.get("结果")) is not None]
         bad = [r for r in done if _verdict(r["结果"]) is False]
         st = _stat(len(bad), len(done))
-        lim = RELAXED.get(t, limit) if t in RELAXED else limit
-        causes = all((r.get("错因") or "").strip() for r in bad)
+        # 12-12 用户定：每类 30 条即可，不再卡 Wilson 上界 ≤10%（30 条全对上界也有 11.4%）；
+        # 过线＝判满 ≥per_type 条（或总体不足全抽）且点估计错率 ≤limit；上界照报，仅供参考。
         short = any(str(r.get("不足", "0")).strip() == "1" for r in sub)
-        ok_strict = bool(st["n"]) and st["upper95"] <= limit
-        ok_relaxed = bool(st["n"]) and st["upper95"] <= lim and causes
-        st.update(limit=limit, relaxed_limit=lim if lim != limit else None, short=short,
-                  enough=len(done) >= per_type or short, pending=len(sub) - len(done),
-                  passed=(ok_strict or ok_relaxed) and len(sub) == len(done),
-                  note=("" if ok_strict else "放宽线（≤15%）通过，错因已附" if ok_relaxed
-                        else "未过" + ("；错因没写全" if bad and not causes else "")),
+        enough = len(done) >= per_type or short
+        ok = bool(st["n"]) and enough and st["rate"] <= limit
+        st.update(limit=limit, short=short, enough=enough, pending=len(sub) - len(done),
+                  passed=ok and len(sub) == len(done),
+                  note="" if ok else ("样本不足" if not enough else "未过：点估计错率超线"),
                   errors=[{"no": r["序号"], "text": r.get("专名", ""), "ctx": r.get("上下文", ""),
                            "cause": r.get("错因", "")} for r in bad])
         types[t] = st
