@@ -128,3 +128,20 @@ def test_check_keys_reports_missing():
     check_keys([{"id": "a", "cellKey": "02:1:1:1a"}])
     with pytest.raises(ValueError, match="缺 cellKey"):
         check_keys([{"id": "a", "cellKey": "02:1:1:1a"}, {"id": "b", "cellKey": ""}])
+
+
+def test_push_pending_fills_empty_ws(env):
+    """cv 写 decisions/pending 行时 ws 是空串（events.py 写死 ws=""）：推送要补成当前工作区，不能让 Worker 报「ws 无效」。"""
+    from open_guji_cv.core import decision_rows as dr
+    dc, home = env
+    root = home / "main" / "w1" / "feedback" / "decisions"
+    ev = {"id": "evt_new_2", "ts": "2026-12-13T00:00:00Z", "batch": "NB2", "seq": 1, "actor": "model", "kind": "confirm",
+          "target": {"unit": "cell", "key": "01:5:6:7", "anchor": {"u": 78}}, "payload": {"v": "confirm", "shape": "己", "level": "ai", "by": "x"}}
+    row = dr.event_dict_to_row(ev, "")
+    assert row["ws"] == ""
+    (root / "pending").mkdir(parents=True)
+    (root / "pending" / "NB2.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    CALLS.clear()
+    r = ds.push_pending(home, "w1", client=dc)
+    assert r["failed"] == [] and r["inserted"] == 1
+    assert CALLS[0]["body"]["decisions"][0]["ws"] == "w1"
