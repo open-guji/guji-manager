@@ -45,3 +45,9 @@ def test_max_limits_and_dry_run_has_no_ledger(tmp_path):
     seen = []
     R.main(_args(["--max", "2", "--ledger", str(tmp_path / "l.tsv")]), run_one=lambda argv: seen.append(argv))
     assert len(seen) == 2 and not (tmp_path / "l.tsv").exists()
+
+
+def test_vol_argv_finish_by_default_whole_book_only():
+    assert "--finish" in R.vol_argv(_args(), "061")                       # 整册缺省带：跑单收尾自动检查并标 main
+    assert "--finish" not in R.vol_argv(_args(["--no-finish"]), "061")
+    assert "--finish" not in R.vol_argv(_args(["--pages", "1-10"]), "061")  # 局部页的包不能标 main

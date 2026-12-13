@@ -774,10 +774,11 @@ class Job:
             self.db(S.add_result, self.id, self.aid, "output", f"run{i + 1}: {' '.join(a)[:200]}",
                          data={"tail": redact(out)[-6000:]})
 
-    def run_roundcheck(self) -> None:
+    def run_roundcheck(self, rc: dict | None = None) -> None:
         """收轮检查（`guji round-check`，见 guji_manager/round_check.py）：只读，结果写回任务结果，不存包。
         台账、放行清单随单带来（交单时从 ai-team 取），这里落成文件再交给命令。"""
-        sp, rc = self.spec, self.spec["roundcheck"]
+        sp = self.spec
+        rc = rc or sp["roundcheck"]
         out = self.dir / "roundcheck"
         args = ["round-check", sp["book"], "-w", self.ws or "", "--pack", rc["pack"], "--main", rc["main"],
                 "--out", str(out), "--job"]
@@ -822,6 +823,7 @@ class Job:
         line = verdict_line(s)
         self.db(S.add_result, self.id, self.aid, "output", "roundcheck", data={"summary": s, "line": line})
         self.ev(line)
+        self.rc_summary = s
 
     def bench_argv(self) -> list[str]:
         """kind=bench：拼 `guji bench run` 参数。结果落本单目录 bench-results/；资源缓存用本机共享的
@@ -925,6 +927,38 @@ class Job:
                      data={"change": change, "info": m.group(2) if m else None})
         self.ev(f"已存包 {label}" + (f"（{m.group(2)}）" if m else ""))
         self.pushed = True
+        self.pack_label = label
+
+    def auto_finish(self) -> None:
+        """跑单收尾：对现役 main 做收轮检查（含逐格比对、切分闸、标 main 前硬检查），通过且 `finish.promote` 就标 main
+        （标 main 的联动照旧：轮次、字格身份账、上过站的册自动 land）。没通过只记一行结论。
+        一律不让本单失败：包已经存好，收尾出错只记事件，人再手工补（`guji pipeline round-check`、`pack promote`）。"""
+        fin = self.spec["finish"]
+        label = getattr(self, "pack_label", None)
+        if not getattr(self, "pushed", False) or not label or label.startswith("?"):
+            self.ev("没有存下包，不做收尾检查")
+            return
+        self.rc_summary = None
+        try:
+            self.run_roundcheck({"pack": label, "main": fin["main"], "ledger_book": fin.get("ledger_book")})
+        except StageError as e:
+            self.ev(f"收尾检查没跑成（不挡单；没有现役 main 的首跑册请手工标 main）：{str(e)[:300]}")
+            return
+        s = getattr(self, "rc_summary", None)
+        if self.dry or not s:
+            return
+        if not s.get("pass"):
+            self.ev("收轮检查未通过，不自动标 main；看上一条结论，修好后手工 round-check 再标")
+            return
+        if not fin.get("promote", True):
+            self.ev("收轮检查通过；finish.promote=false，不自动标 main")
+            return
+        try:
+            out = self.guji("products", "pack", "promote", self.spec["book"], "--label", label, "-w", self.ws or "", write=True)
+        except StageError as e:
+            self.ev(f"检查通过，但标 main 没成（不挡单，手工补）：{str(e)[:300]}")
+            return
+        self.ev(f"检查通过，已自动标 main：{label}｜{out.strip().splitlines()[0] if out.strip() else ''}")
 
     def push_patches(self) -> None:
         """存产物包之后把这册 R2 上还没有的字块页包存上去（`datastore/patch_packs.py`，2026-11-25），
@@ -1017,6 +1051,8 @@ class Job:
                 if sp["kind"] in ("rerun", "ab"):
                     self.step("patches", self.push_patches)
                     self.step("judgepush", self.push_judge)
+                if sp["kind"] == "rerun" and sp.get("finish") and getattr(self, "pushed", False):
+                    self.step("finish", self.auto_finish)
         except Cancelled:
             outcome, err = "cancelled", ("租约已失：失联后这次领单已被收回，单已退回排队" if self.lease_lost
                                          else self._cancel_reason())

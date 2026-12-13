@@ -1,0 +1,1 @@
+- PATCH（12-13，GM2，用户令「6、7 应该在跑单收尾时自动跑」）：整册 rerun 单新增 `finish`（`guji pipeline job submit --finish`，`submit-round` 整册缺省带，`--no-finish` 关）：跑单存包后执行机自动对 main 做收轮检查（逐格比对、切分闸、标 main 前硬检查），通过就自动 `pack promote`（联动轮次、身份账、上过站的册 land）；检查不过、没有现役 main、标 main 失败都只记事件、不让本单失败。局部页的包不带。不进任务指纹。
