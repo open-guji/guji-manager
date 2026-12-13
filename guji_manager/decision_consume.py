@@ -1,0 +1,188 @@
+"""text_decision 的 consumed（已落进 book-text）：补标与兜底核对（Sheldon 12-13）。
+
+``consumed`` 的意思：这条**已确定**的人裁（level=human，或被确认的读者票）已经落进 book-text dev。谁落谁标：
+land-web 落完字就标（``land_web.consume_plan``）；别的路径（收单、console、cv 重放落的）靠这里的 ``sweep`` 补标——
+把待落地（consumed=0）的决定逐格同 book-text 现文本比，一致就标，不一致留着等落。兜底 ``audit`` 反过来核：
+标了 consumed 的格 book-text 里是不是真是那个字，不是就报（``--reset`` 撤回标记，让它重新待落地），偶尔跑一次就行。
+
+标法（``consumed_ver``）：
+- ``<书ID>:<册>@<text_version>``：这格 book-text 里就是这个字（落了，或本来就一致）；
+- ``superseded``：这格后来有更新的人裁，这条不用落了；
+- ``no-text``：不改文本的决定（认不出、破损、确认无字、切坏…），文本等重放，不是落地要管的。
+存量行（12-12 前搬来的，consumed 为空）不在待落地里，也不核；要补标存量，``sweep --legacy``（按同一套比法，只标对得上的）。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+LANDABLE = ("confirm", "figure")       # 会改 book-text 一格字的决定；别的 kind 只记事实
+NO_TEXT, SUPERSEDED = "no-text", "superseded"
+
+
+def cell_matches(cell: dict, row: dict, same=None) -> bool:
+    """book-text 这一格现在就是这条决定要的样子（口径同 land_web.run 判「要不要改」的反面）。"""
+    eq = same or (lambda a, b: a == b)
+    val = row.get("value") or ""
+    if row.get("kind") == "figure":
+        return cell.get("fig") is not None or cell.get("c") == "□"
+    if val == "□":
+        return cell.get("c") == "□" and bool(cell.get("lacuna"))
+    return bool(cell.get("c")) and eq(cell["c"], val) and not cell.get("lacuna")
+
+
+def judge(rows: list[dict], winners: dict[tuple, str], lookup, same_for) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """待落地的行 → (要标的 {ver: [id]}, 留着等落的 {id: 原因})。
+
+    ``winners``：{(册, u): 这格现行人裁的 id}（同格取最新）；``lookup(册, u)`` → book-text 里这格（没有给 None）；
+    ``same_for(册)`` → 同字判定函数。"""
+    mark: dict[str, list[str]] = {}
+    wait: dict[str, str] = {}
+    for r in rows:
+        rid, vol, u = r["id"], str(r.get("book") or ""), r.get("u")
+        if r.get("kind") not in LANDABLE:
+            mark.setdefault(NO_TEXT, []).append(rid)
+            continue
+        if u is None:
+            wait[rid] = "没有 u"
+            continue
+        win = winners.get((vol, int(u)))
+        if win and win != rid:
+            mark.setdefault(SUPERSEDED, []).append(rid)
+            continue
+        cell = lookup(vol, int(u))
+        if cell is None:
+            wait[rid] = "u 不在 book-text 现文本"
+        elif cell_matches(cell, r, same_for(vol)):
+            mark.setdefault("@", []).append(rid)         # ver 由调用方按册补 text_version
+        else:
+            wait[rid] = "book-text 里还不是这个字"
+    return mark, wait
+
+
+def audit_rows(rows: list[dict], winners: dict[tuple, str], lookup, same_for) -> list[dict]:
+    """标了 consumed 的行里，book-text 里其实不是这个字的（只核现行那条；已被更新人裁盖掉的、不改文本的跳过）。"""
+    bad = []
+    for r in rows:
+        if r.get("kind") not in LANDABLE or r.get("consumedVer") in (NO_TEXT, SUPERSEDED) or r.get("u") is None:
+            continue
+        vol, u = str(r.get("book") or ""), int(r["u"])
+        win = winners.get((vol, u))
+        if win and win != r["id"]:
+            continue
+        cell = lookup(vol, u)
+        if cell is None:
+            bad.append({"id": r["id"], "book": vol, "u": u, "value": r.get("value"), "why": "u 不在 book-text 现文本"})
+        elif not cell_matches(cell, r, same_for(vol)):
+            bad.append({"id": r["id"], "book": vol, "u": u, "value": r.get("value"), "now": cell.get("c"), "why": "book-text 里不是这个字"})
+    return bad
+
+
+# ── 接 book-text 与中心库 ───────────────────────────────────────────────────────
+
+class Book:
+    """一本书的 book-text 只读视图（部分克隆，只取需要册的 char.json）。"""
+
+    def __init__(self, text_id: str, ws: str, db, root: Path, book_text_url: str | None = None):
+        from . import land_web as LW
+        self.LW, self.text_id, self.ws, self.db = LW, text_id, ws, db
+        self.names = LW.book_names(db, ws)
+        self.wt = LW.partial_clone(root / "book-text", book_text_url or "https://github.com/open-guji/book-text")
+        self.files = [Path(n).name[:-len(".char.json")] for n in LW._git(self.wt, "ls-tree", "--name-only", "HEAD", LW.bt_dir(text_id) + "/").split()
+                      if n.endswith(".char.json")]
+        self.stems = {v: LW.vol_stem(self.files, v) for v in self.names}
+        LW.sparse_vols(self.wt, text_id, [s for s in self.stems.values() if s])
+        self._idx: dict[str, dict] = {}
+        self._same: dict[str, object] = {}
+        self._data = None
+        self._root = root
+        self.index = json.loads((self.wt / LW.bt_dir(text_id) / "index.json").read_text(encoding="utf-8")) \
+            if (self.wt / LW.bt_dir(text_id) / "index.json").exists() else {}
+
+    def text_version(self, vol: str) -> str:
+        s = self.stems.get(vol) or ""
+        tv = next((c.get("text_version") for c in self.index.get("chapters", []) if str(c.get("file", "")).startswith(s)), None) \
+            or self.index.get("text_version") or "0"
+        return str(tv)
+
+    def lookup(self, vol: str, u: int):
+        if vol not in self._idx:
+            s = self.stems.get(vol)
+            f = self.wt / self.LW.bt_dir(self.text_id) / f"{s}.char.json" if s else None
+            self._idx[vol] = self.LW.u_index(json.loads(f.read_text(encoding="utf-8"))) if f and f.exists() else {}
+        return self._idx[vol].get(u)
+
+    def same(self, vol: str):
+        if vol not in self._same:
+            try:
+                if self._data is None:
+                    self._data = self.LW.skeleton(self.ws, self._root / "ws" / self.ws, self.db)
+                from .charnorm import codepoints_of, load_norm
+                self._same[vol] = load_norm(None, codepoints_of(self._data, vol)).same
+            except BaseException:  # noqa: BLE001 —— 同字表读不到就按字面比（宁可多留几条待落，不错标）
+                self._same[vol] = lambda a, b: a == b
+        return self._same[vol]
+
+
+def _winners(db, ws: str, rows: list[dict], names) -> dict[tuple, str]:
+    from . import land_web as LW
+    us = {int(r["u"]) for r in rows if r.get("u") is not None}
+    return {k: v["id"] for k, v in LW.human_by_book_u(db, ws, us, names).items()} if us else {}
+
+
+def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: set[str] | None = None, legacy: bool = False,
+          book: Book | None = None, client=None, book_text_url: str | None = None) -> dict:
+    """待落地（consumed=0）的决定逐格同 book-text 比，一致的标 consumed。``legacy``：存量（consumed 空）也比、也标。"""
+    from . import land_web as LW
+    from .decisions_client import DecisionsClient
+    db = LW._d1()
+    ws = LW.ws_of(db, text_id)
+    dc = client or DecisionsClient()
+    bk = book or Book(text_id, ws, db, root or Path.home() / "land-web", book_text_url)
+    out = {"book": text_id, "ws": ws, "marked": {}, "waiting": {}, "vols": {}}
+    for vol in sorted(bk.names):
+        if vols and vol not in vols:
+            continue
+        rows = list(dc.iter(ws, book=vol, confirmed=True)) if legacy else dc.to_land(ws, vol)
+        rows = [r for r in rows if r.get("level") in ("human", "reader") and r.get("unit", "cell") == "cell"
+                and (not legacy or r.get("consumed") is None)]
+        if not rows:
+            continue
+        win = _winners(db, ws, rows, bk.names)
+        mark, wait = judge(rows, win, bk.lookup, bk.same)
+        tv = bk.text_version(vol)
+        n = 0
+        for ver, ids in mark.items():
+            ver = f"{text_id}:{vol}@{tv}" if ver == "@" else ver
+            n += len(ids)
+            out["marked"][ver] = out["marked"].get(ver, 0) + len(ids)
+            if apply:
+                dc.mark_consumed(ws, ids, ver)
+        out["vols"][vol] = {"rows": len(rows), "mark": n, "wait": len(wait)}
+        for why in wait.values():
+            out["waiting"][why] = out["waiting"].get(why, 0) + 1
+    return out
+
+
+def audit(text_id: str, *, reset: bool = False, root: Path | None = None, vols: set[str] | None = None, book: Book | None = None,
+          client=None, book_text_url: str | None = None) -> dict:
+    """兜底核对：标了 consumed 的格，book-text 里是不是真是那个字。``reset`` 把对不上的标记撤回（重新待落地）。"""
+    from . import land_web as LW
+    from .decisions_client import DecisionsClient
+    db = LW._d1()
+    ws = LW.ws_of(db, text_id)
+    dc = client or DecisionsClient()
+    bk = book or Book(text_id, ws, db, root or Path.home() / "land-web", book_text_url)
+    out = {"book": text_id, "ws": ws, "checked": 0, "bad": [], "reset": 0}
+    for vol in sorted(bk.names):
+        if vols and vol not in vols:
+            continue
+        rows = [r for r in dc.iter(ws, book=vol, consumed=True, confirmed=True) if r.get("level") in ("human", "reader")]
+        out["checked"] += len(rows)
+        if not rows:
+            continue
+        bad = audit_rows(rows, _winners(db, ws, rows, bk.names), bk.lookup, bk.same)
+        out["bad"] += bad
+        if reset and bad:
+            out["reset"] += dc.reset_consumed(ws, [b["id"] for b in bad])
+    return out

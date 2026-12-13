@@ -119,7 +119,7 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
     i = out.find("{")
     try:
         d = json.JSONDecoder().raw_decode(out[i:])[0] if i >= 0 else {}
-        res.update(fast=d.get("fast"), events=d.get("events", d.get("events_new")),
+        res.update(fast=d.get("fast"), events=d.get("events", d.get("events_new")), confirmed=d.get("confirmed"), consumed=d.get("consumed"),
                    text={k: v.get("status") for k, v in (d.get("book_text") or {}).items()},
                    prs={k: v["pr"] for k, v in (d.get("book_text") or {}).items() if v.get("pr")} or None)
     except ValueError:
@@ -127,6 +127,24 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
     if p.returncode:
         res["err"] = (p.stderr or out)[-600:]
     return res
+
+
+def sweep_after(book: str, r: dict, timeout: int = 900) -> dict | None:
+    """这轮跑通了就顺手补标 consumed：待落地（consumed=0）的决定逐格同 book-text 比，一致的标上（别的路径落的字、本轮之前的欠账）。
+    land-web 自己落的字当场已标；这步是补标，不改文本。``LAND_WEB_SWEEP=0`` 关。失败只记一行，不影响落字。"""
+    if r.get("rc") != 0 or os.environ.get("LAND_WEB_SWEEP") == "0":
+        return None
+    try:
+        p = subprocess.run(["guji", "decision", "consumed-sweep", book, "--apply"], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout"}
+    if p.returncode:
+        return {"status": "fail", "msg": (p.stderr or p.stdout)[-300:]}
+    try:
+        d = json.loads(p.stdout)
+    except ValueError:
+        return {"status": "fail", "msg": p.stdout[-200:]}
+    return {"status": "ok", "marked": d.get("marked"), "waiting": d.get("waiting")}
 
 
 def settle_after(book: str, r: dict) -> dict | None:
@@ -186,6 +204,9 @@ def main(argv=None) -> int:
             sr = settle_after(b, r)
             if sr:
                 print(f"[settle-step] {b}: {sr['status']} {sr['msg']}", flush=True)
+            sw = sweep_after(b, r)
+            if sw:
+                print(f"[consume-sweep] {b}: {json.dumps(sw, ensure_ascii=False)}", flush=True)
             if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
                 state[b] = {"seq": cur[b], "full": now.isoformat()}
                 sp.parent.mkdir(parents=True, exist_ok=True)
