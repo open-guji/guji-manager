@@ -5,6 +5,7 @@
 ## [未发版]
 
 ## [0.7.154] - 2026-12-13
+- PATCH（12-13，GM2，CV0 报後汉书 27／30）：`uid.mark_synced` 写的「已对过」标记行 id 改为带时间＋写者尾巴，两台机器各自没见到对方的标记时不再写出同 id 不同内容的行（db sync 拒推「主键重复内容不同」）。已有的重复行 WYG 已手工清（88e9054）。
 - PATCH（12-13，Web，Sheldon 令，text_decision 切换，向后兼容，#2234）：`feedback/web_inbox.fetch(cellreview)` 网站精校票改为合并读 text_decision 与原处，同键取新；`DecisionsClient.iter_ballots`。text_decision 里还没有网站票时行为不变。
 - PATCH（12-12，Web，text_decision 切换，向后兼容）：新增 `guji_manager/decisions_sync.py`——`guji db pull` 把中心库 `text_decision` 按落库先后（rowid）增量落成 `<数据目录>/feedback/decisions/<册>.jsonl`（cv 读的只读缓存，未确认的读者票每次整刷）；`guji db push`／`sync` 把 cv 写的 `decisions/pending/*.jsonl` 交 Worker `/v1/decision/submit-many`，成功才并进 decisions/ 并删 pending，失败原样留着可重跑。命令 `guji decision pull|push <ws>`。decisions/ 不在 workcopy 的 classify 里（返回 None），不影响「本地有未推改动」判断。需要 cv≥cv#2799、Worker≥v0.1.29。
 - PATCH（12-12，Web，文本决定搬进 text_decision 的薄客户端，不改现有行为）：新增 `guji_manager/decisions_client.py`（`DecisionsClient`：`iter`／`list_page` 自动翻页、`to_land`、`submit`、`confirm`、`mark_consumed`，只转发 Worker `/v1/decision/*`，规则不在这里）与 `guji decision` 命令（list／count／to-land／consumed／submit）。切换日 manager 里读写 confirm 的代码改调它。
