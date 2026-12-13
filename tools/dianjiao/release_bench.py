@@ -18,6 +18,7 @@ truth(金标字，看图或人裁定的；空＝看不清，不计分), truth_sr
 - v1202：12-02 早先版：最高置信一律放（不看 AI 字）。
 - v1203a：12-03 上午：A、B 放，AI 字与二者之一同属形近字组也放（G 同组即放）。
 - v1203b：12-03 现行（collect.release_gate）：A、B 放；G 须有第二个独立证据；C 不放。
+- v1213：12-13 新口径（高置信即放，不要第二证据；中置信要 ≥1 个其他证据）。殿本-seed 136 格有金标：放 74、错 5（7%，G 档放 12 错 3、C 档放 4 错 1），v1203b 放 58 错 1。v1203b／v1204 现用 strict=True 保持旧口径。
 - v1204：v1203b 加千干进 A 档（用户 12-03 特批；样本只有 5 格全唐文＋脉经 1 格，AI 看图真值不是人标金标，到 50 格复查）。
 """
 from __future__ import annotations
@@ -81,11 +82,15 @@ def decide(rule, c, same, groups):
         return t in ("A", "B", "G")
     if rule == "v1203b":
         why = C.release_gate(c["ai"], c["machine"], c["ref"],
+                             {"conf": c["conf"], "ev": [c["ev"]] if c.get("ev") else []}, CONTEXT, same, carve={}, groups=groups, strict=True)
+        return why is None
+    if rule == "v1213":      # 12-13 新口径：高置信即放（不要第二证据）；对照 殿本-seed 看放错数
+        why = C.release_gate(c["ai"], c["machine"], c["ref"],
                              {"conf": c["conf"], "ev": [c["ev"]] if c.get("ev") else []}, CONTEXT, same, carve={}, groups=groups)
         return why is None
     if rule == "v1204":
         why = C.release_gate(c["ai"], c["machine"], c["ref"],
-                             {"conf": c["conf"], "ev": [c["ev"]] if c.get("ev") else []}, CONTEXT_1204, same, carve={}, groups=groups)
+                             {"conf": c["conf"], "ev": [c["ev"]] if c.get("ev") else []}, CONTEXT_1204, same, carve={}, groups=groups, strict=True)
         return why is None
     raise SystemExit(f"没有这个规则版本：{rule}")
 

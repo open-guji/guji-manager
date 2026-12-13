@@ -146,7 +146,7 @@ def gate_check(ch: str, machine: str, ref: str, ruling: dict | None, book: str |
     from ..charnorm import load_norm
     same = load_norm(book).same
     pairs, groups = context_pairs(book), near_group_mates()
-    why = release_gate(ch, machine or "", ref or "", ruling, pairs, same, carve_pairs_env(), groups, diff_hold=True)
+    why = release_gate(ch, machine or "", ref or "", ruling, pairs, same, carve_pairs_env(), groups, diff_hold=True, strict=True)      # 字形库改字不是 3a 文意判字，保持 12-03 旧口径
     return why, release_tier(ch, machine or "", ref or "", pairs, same, groups)
 
 

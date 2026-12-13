@@ -453,7 +453,7 @@ def in_name_hold(ch: str, ruling: dict | None) -> str:
 
 
 def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], same=None,
-                 groups: dict[str, set[str]] | None = None) -> str:
+                 groups: dict[str, set[str]] | None = None, strict_mates: bool = False) -> str:
     """放行档位（GM3 12-03 按用户「要有第二个独立证据」重定）：
     ``B`` AI 字等于机器首选字或整理本字（两个来源一致，放）；
     ``A`` 纯文意组（己已巳、日曰；图上分不开，没有别的证据可比，按文意放）里 AI 字与机器首选或整理本字同组；
@@ -462,8 +462,8 @@ def release_tier(ch: str, machine: str, ref: str, pairs: dict[str, set[str]], sa
     same = same or (lambda a, b: a == b)
     if (machine and same(ch, machine)) or (ref and same(ch, ref)):
         return "B"
-    if ch in pairs and ((machine and machine in pairs[ch]) or (ref and ref in pairs[ch])):
-        return "A"
+    if ch in pairs and (not strict_mates or (machine and machine in pairs[ch]) or (ref and ref in pairs[ch])):
+        return "A"                       # 混用组（只按文意）里的字；不再要求与机器首选／整理本同组（用户 12-13；strict_mates 是 12-03 旧读法）
     gm = (near_group_mates() if groups is None else groups).get(ch, set())
     if gm and ((machine and machine in gm) or (ref and ref in gm)):
         return "G"
@@ -520,8 +520,11 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
                  ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
                  lib1: tuple[str, float, float] | None = None, diff_hold: bool = False, ref_tier: str = "very_high",
-                 zi: tuple[str, float, float] | None = None) -> str | None:
-    """AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
+                 zi: tuple[str, float, float] | None = None, strict: bool = False) -> str | None:
+    """AI 放行闸（用户 12-13 改口径：**高置信即放，不要第二证据**；中置信要 ≥1 个其他证据；低置信不放；硬拦项不论置信度都拦。
+    各档定义见 guji-agent ``3a放行规则-各档定义.md``。``strict=True`` 走 12-03 旧口径（G 档须看图／检索、C 组外不放、A 须同组、B 受 diff_hold 约束），
+    给字形库改字（``ops/glyph_audit_ai``）这类不是 3a 文意判字的路径用，那里没有改口径。下面 docstring 是 12-03 旧口径的细节，K／L／zi 旁路仍有效。）
+    旧：AI 放行闸（用户 12-03 定「放行要有第二个独立证据」；manager wiki「文意判字标点专名合并判定」5a）。返回不放的原因，放行返回 None。
 
     前提：两次独立判断一致且都高置信（``conf=high``；带 ``ab``／``conf_ab`` 的两路须同字且都 high）。再按档位（``release_tier``）：
     B（等于机器首选或整理本字）放；A（纯文意组）放；G（形近字组内、但与二者都不同）须有第二个独立证据（看图路或检索出处，
@@ -554,15 +557,21 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             and not (carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}):
         return None      # L 档（Sheldon 12-10）：整理本缺位、机器首选空、库首位 cov≥0.99 且领先≥0.05，字形库一路就够，不要求 AI 高把握（人名、目录页判不了文意）
     relax = mid_relax_ok(ch, machine, ref, r, pairs, same, groups)      # 中档放宽只放宽「都 high」，其余闸照过
-    if r.get("conf") != "high" and not relax:
-        return f"把握 {r.get('conf')}"
+    conf = r.get("conf")
+    if conf not in ("high", "mid") and not relax:
+        return f"把握 {conf}"                      # 低置信（任一路 low／只有一路）：用户 12-13 待定要几个证据，定之前一律留审
     ab, cab = r.get("ab"), r.get("conf_ab")
     if ab is not None or cab is not None:
         if not (isinstance(ab, list) and len(ab) >= 2 and all(same(x, ch) for x in ab)):
             return f"两路判字不一致（{ab}）"
-        if not relax and not (isinstance(cab, list) and len(cab) >= 2 and all(x == "high" for x in cab)):
-            return f"两路不都是高把握（{cab}）"
-    tier = release_tier(ch, machine, ref, pairs, same, groups)
+        if not (isinstance(cab, list) and len(cab) >= 2 and all(x in ("high", "mid") for x in cab)):
+            return f"两路里有低把握（{cab}）"
+    # 置信度（用户 12-13）：high＝两路同字且都 high，高置信不再要第二证据；mid＝其余（都不低），要 ≥1 个其他证据
+    high = conf == "high" and (cab is None or all(x == "high" for x in cab))
+    if strict and not high:
+        return f"两路不都是高把握（{cab}）" if cab else f"把握 {conf}"
+    tier = release_tier(ch, machine, ref, pairs, same, groups, strict_mates=strict)
+    # 硬拦项（不论置信度）：看图相反、专名、刻形字对
     if tier != "A":
         why = vision_dissent(ch, r, same)
         if why:
@@ -573,30 +582,51 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
             return why
     if tier != "A" and carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
         return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
-    if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
-        return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)      # 机器≠参校不盲二选一（cv db853be）
-    if tier in ("A", "B"):
-        return None
-    if tier in ("C", "G") and not ref and ref_coord and same(ch, ref_coord):
-        # K 档：整理本字只在 coord 页钉坐标里（ref_gap），coord 对位须有邻格佐证才可信
+    # 旁路证据：K（coord 整理本）、Kanripo 刻形描述、L（库首位）——ref_gap 里整理本只在别处的几种钉法，高低置信都认
+    if not ref and ref_coord and same(ch, ref_coord):
         if carve and carve.get(ch, set()) & {x for x in (machine, ref_coord) if x}:
             return f"「{ch}」与机器首选「{machine}」／coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
-        if not coord_agree or coord_agree[1] < 4 or coord_agree[0] < 3:
+        if coord_agree and coord_agree[1] >= 4 and coord_agree[0] >= 3:
+            return None
+        if tier not in ("A", "B"):
             return f"coord 整理本字「{ref_coord}」没有邻格佐证（{coord_agree}，须 ≥3/4），ref_gap 留人审"
+    if zi and same(ch, zi[0]) and zi[1] >= 0.5 and zi[2] >= 0.2:
+        return None                      # Kanripo ``:zi[IDS]``；刻形字对已在上面拦过
+    if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
+        return None                      # L 档：库首位同字且遥遥领先，整理本缺位
+    if strict:
+        return _strict_tail(ch, machine, ref, r, tier, pairs, same, groups, diff_hold, ref_tier)
+    if high:
+        # 高置信（用户 12-13）：过了硬拦项就放——不再要求 AI 字等于机器首选／整理本、同属一组，也不要看图或检索出处；
+        # diff_hold（机器≠参校的盲二选一）只拦中低置信。例外：整理本无字且 AI 字不是机器首选（ref_gap）仍不放，待用户定（❓）
+        if not ref and not (machine and same(ch, machine)) and tier != "A":
+            return f"整理本无字且 AI 字不是机器首选「{machine or '空'}」（ref_gap），留人审"
         return None
-    if tier in ("C", "G") and zi and same(ch, zi[0]) and zi[1] >= 0.5 and zi[2] >= 0.2:
-        # Kanripo ``:zi[IDS]`` 录入者刻形描述（QTW 12-10，Sheldon 同意算独立证据）：首选 IDS 相似≥0.5 且领先第 2–6 名≥0.2。
-        # 金标仅覆盖 8 个字，上线后要人点几个字扩金标；仅限参校本为 Kanripo 的书（调用方保证）；刻形字对照旧不放
-        if carve and carve.get(ch, set()) & {x for x in (machine, ref) if x}:
-            return f"「{ch}」与机器首选「{machine}」／整理本「{ref}」是按刻形记的字对，不放（留人看图）"
+    # 中置信：要 ≥1 个其他证据
+    if relax:
         return None
-    if tier in ("C", "G") and not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.992 and lib1[2] >= 0.03:
-        if carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}:
-            return f"「{ch}」与 coord 整理本「{ref_coord}」是按刻形记的字对，不放（留人看图）"
-        return None            # L 档：库首位同字且遥遥领先，整理本缺位
+    if tier == "B":
+        if diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
+            return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)      # E1 在盲二选一时不算证据
+        return None                      # E1：AI 字＝机器首选或整理本字
+    ev = second_evidence(r)              # E2 看图路／E3 检索出处
+    if ev:
+        overturn = bool(machine) and not same(ch, machine) and (not ref or same(ref, machine))
+        if not (overturn and ev != "vision"):
+            return None
+        return (f"AI 字「{ch}」推翻了机器首选「{machine}」（整理本{'无字' if not ref else '同机器首选'}），"
+                f"中置信这一类只认看图路作证据，检索出处不够，留人审")
+    return (f"中置信（{cab or conf}）且没有其他证据（机器首选「{machine or '空'}」、整理本「{ref or '空'}」、看图路、检索出处、coord、库首位、Kanripo 都不支持「{ch}」），留人审")
+
+
+def _strict_tail(ch, machine, ref, r, tier, pairs, same, groups, diff_hold, ref_tier):
+    """12-03 旧口径的收尾（B 受 diff_hold；A 放；G 须看图／检索；C 不放）。"""
+    if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
+        return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)
+    if tier in ("A", "B"):
+        return None
     if tier == "G":
         ev = second_evidence(r)
-        # 12-04 抽样：殿本 G 档错 5/26，其中 4 格是 AI 推翻了「机器首选＝整理本（或整理本无字）」。这一子类只认看图路，检索出处不够
         overturn = bool(machine) and not same(ch, machine) and (not ref or same(ref, machine))
         if ev and not (overturn and ev != "vision"):
             return None
