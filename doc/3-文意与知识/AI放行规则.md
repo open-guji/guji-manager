@@ -134,7 +134,7 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 - 取本格前后各 2 格（共 4 个邻格），看其 coord 整理本字与已定字（机器首选或已放行字）是否相同；须 **n＝4 且 k≥3**（≥3/4）。邻格不足 4 个、佐证不到 3 个，仍是 ref_gap，留人审；
 - AI 字须＝coord 整理本字；其余前提不变（conf＝high、两路同字且都 high、搭配硬检查、刻形字对不放、专名里混用字不放）；
 - 满足即按 B 档放（AI 字≠机器首选时，coord 字就是与 AI 一致的第二来源，等同 B 档的「＝整理本字」，不另要看图）。
-**实现**：`release_gate(..., ref_coord="", coord_agree=None)`，两参缺省空，**不传行为不变**；调用方（cv 通道、ctx-ruling 写入器）要自己算 `coord_agree=(k, n)` 再传。ai_notes 写明「K 档：coord 整理本字＝AI 字，邻格 k/4 佐证」。
+**实现**：`release_gate(..., ref_coord="", coord_agree=None)`，两参缺省空，**不传行为不变**；`guji text ctx-ruling write` 自己算（12-13 起）：读产物 align_ref 的 `coord[].ref_char`，按读序取前后各 2 格，与邻格已定字比；`--coord` 给的行优先，`--no-auto-coord` 关闭。其他调用方（cv 通道）仍要自己算 `coord_agree=(k, n)` 再传。ai_notes 写明「K 档：coord 整理本字＝AI 字，邻格 k/4 佐证」。
 **抽检**：每波每书抽 ≥30 格看图 0 错，有错该档暂停、回报 GM3，错格进 bench 种子表。cv 侧 `groups/release_gate`（#2593）需同步同一判据，按调用方接入。
 
 ## 18. 撤库格「机器字＝参校字」不再重审（用户 12-10 定，Book 转）
@@ -156,7 +156,7 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 ## 20. 全唐文 12-10 修复清单的推广（GM3 12-10，QTW 经收件箱转 Sheldon 要求）
 - **二选一盲读不走 B 档**（清单 #8）：已由第 19 节 `pick2` 实现，GM3 不另立标记。
 - **文意中档放宽**（清单 #11，金标 405 格回测：己已巳／千干于 42/42，予子于 9/9）：仅限字组 己已巳、千干于、予子于；裁定须带 `mid_relax=true`（调用方用官方提示词重判）、`n_same≥4`（四次同字）、`ab` 两路同字且 `conf_ab` 都在 high/mid、非专名（`in_name`）、非两读皆通（`both_read_ok`）；只放宽「都 high」一条，搭配硬检查、看图相反、刻形字对等闸照过。日曰、官宫等其余组样本不足，不放。两路不同字别放（9/23 对）。
-- **K 档、L 档**（清单 #12/#13）已按第 17 节与 `release_gate(lib1=)` 在 dev；写入器自动算 `coord_agree` 仍待做。
+- **K 档、L 档**（清单 #12/#13）已按第 17 节与 `release_gate(lib1=)` 在 dev；写入器自动算 `coord_agree` 已做（12-13）。
 - **整理本字取法**（清单 #14）：写放行脚本取整理本字用包里 `align_ref.chars`，不用 API 的 refc（coord 虚高）。
 - **金标回放门槛**（清单 #7）：新放行规则一律先用人裁金标回放，覆盖 ≥30 格且 0 错才开。
 

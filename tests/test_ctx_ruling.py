@@ -160,3 +160,33 @@ def test_bad_vis_conf(tmp_path):
     f.write_text("001:1:1:2\t曰\thigh\t\t曰\tsure\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         CR.read_cells(f)
+
+
+def _pkg_coord(root, agree):
+    """001 册一页 7 格（读序 1..7），格 4 是千干类缺整理本字的格；coord 给 1–7 号格的整理本字，邻格 2、3、5、6 与已定字相同的个数由 agree 控制。"""
+    d = root / "001"
+    (d / "seed_admit").mkdir(parents=True)
+    (d / "align_ref").mkdir()
+    machine = "甲乙丙干丁戊己"
+    chars = [{"id": f"001:1:1:{i + 1}", "slot": i + 1, "sub": None, "char": c, "admit": True} for i, c in enumerate(machine)]
+    (d / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"page": 1, "columns": [{"col": 1, "chars": chars}]}},
+                                                            ensure_ascii=False), encoding="utf-8")
+    coord_chars = list(machine)
+    for i, bad in zip((1, 4, 5, 2), ("〓", "某", "某", "某")):       # 4 个邻格依次失效：先 〓（不计入 n）再改字
+        if i in (1, 4, 5, 2)[agree:] and agree < 4:
+            coord_chars[i] = bad
+    (d / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"anchored": True, "chars": [], "coord": [
+        {"id": f"001:1:1:{i + 1}", "ref_char": c} for i, c in enumerate(coord_chars)]}}, ensure_ascii=False), encoding="utf-8")
+
+
+def test_coord_context_auto(tmp_path):
+    from guji_manager.final_review import pack
+    sort_fn, _, _, _ = pack.default_cv()
+    _pkg_coord(tmp_path / "p", 4)
+    got = pack.coord_context(tmp_path / "p", ["001:1:1:4", "001:1:1:1"], sort_fn)
+    assert got["001:1:1:4"] == ("干", (4, 4))
+    assert got["001:1:1:1"] == ("甲", (2, 2))      # 页首邻格不足 4
+    pack_ = tmp_path / "q"
+    _pkg_coord(pack_, 0)
+    got = pack.coord_context(pack_, ["001:1:1:4"], sort_fn)
+    assert got["001:1:1:4"] == ("干", (0, 3))      # 〓 邻格不计，其余三个改了字不佐证

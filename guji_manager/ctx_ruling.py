@@ -258,6 +258,11 @@ def cmd(a) -> int:
         fetch_books(books, Path(a.products), a.label, a.jobs)
     from .final_review import pack
     sort_fn, _, _, width = pack.default_cv()
+    if not getattr(a, "no_auto_coord", False):     # K 档自算（12-13）：--coord 没给的格，由产物里 align_ref 坐标对位与前后各 2 格算 coord 字与 (k, n)
+        auto = pack.coord_context(Path(a.products), [r["id"] for r in rows if "coord_agree" not in r], sort_fn)
+        for r in rows:
+            if r["id"] in auto and "coord_agree" not in r:
+                r["ref_coord"], r["coord_agree"] = auto[r["id"]]
     win = pack.key_windows(Path(a.products), [r["id"] for r in rows], sort_fn, width)
     from ._cv import RulingLog
     rd = Path(a.ruling_dir) if a.ruling_dir else None
@@ -302,7 +307,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--require-second", action="store_true",
                    help="没有第二路（看图字）的行一律 admit_ok=false（gate 记「缺第二路」）；ref_ocr_diff、推翻机器首选的批次建议都加")
     p.add_argument("--coord", default=None, metavar="TSV",
-                   help="K 档（规则文档第 17 节）：格号<TAB>coord整理本字<TAB>邻格佐证k<TAB>邻格数n；k、n 用 collect.coord_agree_of 由前后各 2 格算；n=4 且 k≥3 才放")
+                   help="K 档（规则文档第 17 节）：格号<TAB>coord整理本字<TAB>邻格佐证k<TAB>邻格数n；不给则写入器自算（产物里 align_ref 坐标对位＋前后各 2 格）；n=4 且 k≥3 才放")
+    p.add_argument("--no-auto-coord", action="store_true", help="不自算 K 档 coord_agree（缺省由写入器按 align_ref 坐标对位与前后各 2 格自算；--coord 给的行优先）")
     p.add_argument("--products", default=None, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）；--nochar 不用")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")
