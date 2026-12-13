@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.7.155] - 2026-12-13
+- PATCH（12-13，GM2，WYG 汉书 28/29）：`pending_cells`（land 取新待审格）页头 `n_review` 与格上放行标记不符时，若不符页的 `n_auto+n_review+n_excluded` 仍＝本页格数（cv0.10.70 重跑页页头 n_review 少算 1，混版本包铺底页不受影响），改按格走并在结果记 `head_drift`、stderr 提示；总数也对不上才报「待审格数不符」。不改包、不用 `--no-base-check` 之外的开关。
+- PATCH（12-13，GM2，用户令「6、7 应该在跑单收尾时自动跑」）：整册 rerun 单新增 `finish`（`guji pipeline job submit --finish`，`submit-round` 整册缺省带，`--no-finish` 关）：跑单存包后执行机自动对 main 做收轮检查（逐格比对、切分闸、标 main 前硬检查），通过就自动 `pack promote`（联动轮次、身份账、上过站的册 land）；检查不过、没有现役 main、标 main 失败都只记事件、不让本单失败。局部页的包不带。不进任务指纹。
+- PATCH（12-13，GM2，待办 #38／#39）：`round-check preflight` 加查：册配置点名的 config/groups/*.json 缺了、有 pair_clf.json 却没挂 stages.pair，都列进缺件（只提醒不拦）。
+
 ## [0.7.154] - 2026-12-13
 - PATCH（12-13，GM2，CV0 报後汉书 27／30）：`uid.mark_synced` 写的「已对过」标记行 id 改为带时间＋写者尾巴，两台机器各自没见到对方的标记时不再写出同 id 不同内容的行（db sync 拒推「主键重复内容不同」）。已有的重复行 WYG 已手工清（88e9054）。
 - PATCH（12-13，Web，Sheldon 令，text_decision 切换，向后兼容，#2234）：`feedback/web_inbox.fetch(cellreview)` 网站精校票改为合并读 text_decision 与原处，同键取新；`DecisionsClient.iter_ballots`。text_decision 里还没有网站票时行为不变。
