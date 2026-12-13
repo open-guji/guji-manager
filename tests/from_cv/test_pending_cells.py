@@ -97,3 +97,31 @@ def test_cv_facade_names_route_to_local_copy():
     from guji_manager import _cv
     assert _cv.pending_cells is PC.pending_cells
     assert _cv.machine_pending is PC.machine_pending and _cv.patch_reader is PC.patch_reader
+
+
+def _drift_products(tmp_path: Path, *, total_ok: bool) -> Path:
+    """混版本包里 cv0.10.70 重跑页的样子：页头 n_review 少算 1（n_auto 多 1），总数仍＝格数。"""
+    seed = tmp_path / "products" / "vol01" / "char_decide"
+    seed.mkdir(parents=True)
+    chars = [{"id": "vol01:1:1:1", "admit": True}, {"id": "vol01:1:1:2", "admit": False, "doubts": ["lib_miss"]}]
+    n_auto = 2 if total_ok else 5
+    doc = {"char_decide": {"page": 1, "n_auto": n_auto, "n_review": 0, "n_excluded": 0, "columns": [{"chars": chars}]}}
+    (seed / "p0001.json").write_text(json.dumps(doc), encoding="utf-8")
+    return tmp_path / "products"
+
+
+def test_head_drift_tolerated_when_page_total_consistent(tmp_path, capsys):
+    r = PC.pending_cells(_drift_products(tmp_path, total_ok=True), "vol01", read_patch=patches(tmp_path, {"1:1:2": 10}))
+    assert [c["cell"] for c in r["cells"]] == ["1:1:2"] and r["n_review"] == 1
+    assert r["head_drift"] == [{"page": 1, "cells": 1, "head": 0, "total_ok": True}]
+    assert "页头 n_review" in capsys.readouterr().err
+
+
+def test_head_drift_still_stops_when_page_total_wrong(tmp_path):
+    with pytest.raises(ValueError, match="待审格数不符.*总数也对不上"):
+        PC.pending_cells(_drift_products(tmp_path, total_ok=False), "vol01", read_patch=patches(tmp_path, {"1:1:2": 10}))
+
+
+def test_head_drift_empty_when_consistent(tmp_path):
+    r = PC.pending_cells(make_products(tmp_path), "vol01", read_patch=patches(tmp_path, {"1:1:2": 10, "1:2:1a": 200}))
+    assert r["head_drift"] == []

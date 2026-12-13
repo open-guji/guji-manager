@@ -111,6 +111,26 @@ def test_move_one_side_of_jiazhu():
             sp.apply_edit(cells, ("move", bad), CX)
 
 
+def test_ys_half_relayout_one_side():
+    """汉书 02 p180:8：夹注 a 半并格＋列尾劈开，整体错位；只重排 a 半 y，b 半、x、格号不动。"""
+    cells = _col((0, 100)) + _jz(2, 100, 150) + _jz(3, 150, 200) + _jz(4, 200, 250)
+    out = sp.apply_edit(cells, ("ys-half", "2-4a=100,120,190,250"), CX)
+    a = {c["slot"]: (c["y0"], c["y1"]) for c in out if c["sub"] == "a"}
+    b = {c["slot"]: (c["y0"], c["y1"]) for c in out if c["sub"] == "b"}
+    assert a == {2: (100.0, 120.0), 3: (120.0, 190.0), 4: (190.0, 250.0)}
+    assert b == {2: (100.0, 150.0), 3: (150.0, 200.0), 4: (200.0, 250.0)}
+    assert [c["slot"] for c in out] == [1, 2, 2, 3, 3, 4, 4]
+    assert all(c["x0"] == (50.0 if c["sub"] == "a" else c["x0"]) for c in out if c["sub"] == "a")
+    assert sp.lint_cells(out)[0] == []
+    for bad in ("2-4a=100,120,190",          # 线数不对
+                "2-4a=100,190,120,250",      # 不单调
+                "2-4=100,120,190,250",       # 没写半边
+                "1-2a=0,50,100",             # 第 1 格是正文格
+                "2-4a=1,x,3,4", "2-4a"):
+        with pytest.raises(sp.PinError):
+            sp.apply_edit(cells, ("ys-half", bad), CX)
+
+
 def test_parse_slot_ref():
     assert sp.parse_slot_ref("7") == (7, 7, None)
     assert sp.parse_slot_ref("7a") == (7, 7, "a")

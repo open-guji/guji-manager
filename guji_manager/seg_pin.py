@@ -18,6 +18,9 @@
     --insert-after 4@380:455   第 4 格后插一格，y 从 380 到 455（--insert-after 0@… 插在最前）
     --delete 9             删掉第 9 格
     --ys 12,140,268,…      整列按这些格线重排成 len-1 个正文格（覆盖起稿）
+    --ys-half 7-21a=y0,y1,…   只重排夹注一半：第 7 到 21 格的 a 半（右行）按这些格线重定 y（格数不变，要 n+1 条线），
+                           b 半、x、格号、格种类都不动（夹注半列整体错位，如汉书 02 p180:8 a 半并格＋列尾劈开；
+                           split／merge 只认整槽，半边改不了）
 
 夹注格（同格号 a/b 两半）只能挪、删、整体插；拆／并碰到夹注格就报错，请改用 --ys 或手写。
 
@@ -158,6 +161,30 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
                     hit += 1
         if sub is not None and not hit:
             raise PinError(f"--move {arg}：第 {s[:-1]} 格里没有夹注 {sub} 半（正文格不分 a／b）")
+    elif op == "ys-half":
+        s, eq, ys_s = arg.partition("=")
+        if not eq:
+            raise PinError(f"--ys-half 写成 格范围半边=y0,y1,…，如 7-21a=1228,1320,…（收到 {arg!r}）")
+        lo, hi, sub = parse_slot_ref(s)
+        if sub is None:
+            raise PinError(f"--ys-half {arg}：要写半边（7-21a 或 7-21b）；整列重排用 --ys")
+        try:
+            ys = [float(v) for v in ys_s.split(",") if v.strip()]
+        except ValueError:
+            raise PinError(f"--ys-half 的格线不是数：{arg}") from None
+        if any(b <= a for a, b in zip(ys, ys[1:])):
+            raise PinError(f"--ys-half 的格线要严格自上而下：{ys_s}")
+        halves = []
+        for n in range(lo, hi + 1):
+            hs = [c for c in groups[_find(groups, n)] if (c.get("sub") or "") == sub]
+            if len(hs) != 1:
+                raise PinError(f"--ys-half {arg}：第 {n} 格没有夹注 {sub} 半（要范围内每格都有这半边）")
+            halves.append(hs[0])
+        if len(ys) != len(halves) + 1:
+            raise PinError(f"--ys-half {arg}：{len(halves)} 个格要 {len(halves) + 1} 条格线（收到 {len(ys)} 条）；"
+                           "要改格数请整列 --ys 重写")
+        for c, a, b in zip(halves, ys, ys[1:]):
+            c["y0"], c["y1"] = a, b
     elif op == "kind":
         s, eq, want = arg.partition("=")
         want = want.strip()

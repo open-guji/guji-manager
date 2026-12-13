@@ -89,6 +89,8 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="执行方 manager 版本下限 X.Y.Z：低于它的执行方不领（等它自更新）；单子要新版 manager 才认的东西时用")
     s.add_argument("--manager-pin", default=None,
                    help="钉死执行方 manager 版本 X.Y.Z：只有恰好这一版的执行方才领（比 --manager-min 严；评测、重标要可复现时用；没有那一版的执行方单子会一直排队）")
+    s.add_argument("--finish", action="store_true", help="跑单收尾自动做收轮检查，通过就标 main 并收尾（只给整册 rerun；检查不过只记结论）")
+    s.add_argument("--finish-no-promote", action="store_true", help="配 --finish：只做检查，不自动标 main")
     s.add_argument("--rc-pack", default=None, help="收轮检查（--kind roundcheck）：候选包标签")
     s.add_argument("--rc-main", default=None, help="收轮检查：对照包，main（缺省）或包标签")
     s.add_argument("--rc-ledger-book", default=None, help="收轮检查：根因台账里的书名（殿本／史記／全唐文）；给了就带台账")
@@ -265,7 +267,10 @@ def _spec_from_args(a) -> dict:
         import shlex
         raw["run"] = [shlex.split(r) for r in a.run]
         raw.setdefault("kind", "command")
-    rc_args = (a.rc_pack, a.rc_main, a.rc_ledger_book, a.rc_ledger, a.rc_allow, a.rc_set, a.rc_body)
+    if getattr(a, "finish", False):
+        raw["finish"] = {"main": a.rc_main or "main", "ledger_book": a.rc_ledger_book, "promote": not a.finish_no_promote}
+    fin = getattr(a, "finish", False)      # --finish 时 --rc-main／--rc-ledger-book 归 finish，不当收轮检查单
+    rc_args = (a.rc_pack, None if fin else a.rc_main, None if fin else a.rc_ledger_book, a.rc_ledger, a.rc_allow, a.rc_set, a.rc_body)
     if any(v is not None for v in rc_args) or raw.get("kind") == "roundcheck":
         raw.setdefault("kind", "roundcheck")
         raw["roundcheck"] = _roundcheck_from_args(a, dict(raw.get("roundcheck") or {}))

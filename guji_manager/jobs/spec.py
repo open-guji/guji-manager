@@ -160,8 +160,8 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch"}
-_NOT_HASHED = ("why", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
+         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch"}
+_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
 class SpecError(ValueError):
@@ -322,6 +322,9 @@ def normalize(raw: dict, *, resolve=None) -> dict:
         s.pop("roundcheck")             # 不给就不出这个键：老任务的指纹不变
     elif s["base"] or s["compare_to"] or s["output"]["pack"]:
         raise SpecError("roundcheck 自己取包、只读：不收 base、compare_to，不存包")
+    s["finish"] = _check_finish(s.get("finish"), kind, s)
+    if s["finish"] is None:
+        s.pop("finish")                 # 不给就不出这个键
     s["bench"] = _check_bench(s.get("bench"), kind)
     if s["bench"] is None:
         s.pop("bench")                  # 不给就不出这个键：老任务的指纹不变
@@ -421,6 +424,30 @@ def _check_bench(b, kind: str) -> dict | None:
 
 
 _RC_KEYS = {"pack", "main", "ledger_book", "ledger", "ledger_src", "allow", "config", "body"}
+
+
+_FINISH_KEYS = {"main", "ledger_book", "promote"}
+
+
+def _check_finish(fin, kind: str, s: dict) -> dict | None:
+    """跑单收尾自动做收轮检查，通过就标 main（GM2 12-13，用户令「6、7 应该在跑单收尾时自动跑」）。
+    只给整册 rerun：局部页的包不能标 main。不改计算，不进指纹。"""
+    if fin is None or fin is False:
+        return None
+    if kind != "rerun":
+        raise SpecError("finish 只给 kind=rerun 用")
+    if fin is True:
+        fin = {}
+    if not isinstance(fin, dict) or set(fin) - _FINISH_KEYS:
+        raise SpecError(f"finish 要是对象，只收 {', '.join(sorted(_FINISH_KEYS))}")
+    main = fin.get("main") or "main"
+    if not (isinstance(main, str) and _LABEL.match(main)):
+        raise SpecError(f"finish.main 是包标签（main 可写 main）：{main!r}")
+    if fin.get("ledger_book") is not None and not isinstance(fin["ledger_book"], str):
+        raise SpecError("finish.ledger_book 要是字符串")
+    if s.get("pages") not in (None, "all") or not s["output"]["pack"]:
+        raise SpecError("finish 只给整册（--pages all）且存包的单：局部页的包不能标 main")
+    return {"main": main, "ledger_book": fin.get("ledger_book") or None, "promote": fin.get("promote", True) is not False}
 
 
 def _check_roundcheck(rc, kind: str) -> dict | None:

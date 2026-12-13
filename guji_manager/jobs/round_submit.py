@@ -35,6 +35,7 @@ def add_args(s: argparse.ArgumentParser) -> None:
     s.add_argument("--max", type=int, default=16, help="本次最多交几册（缺省 16，余下的下一批）")
     s.add_argument("--ledger", default=None, help="把「册\\t种类\\t单号\\t时间」追加进这个 TSV")
     s.add_argument("--extra", default="", help="原样追加给每册 `job submit` 的参数串，如 '--override {\"cv_version\":\"0.10.63\"} --again'")
+    s.add_argument("--no-finish", action="store_true", help="不要跑单收尾自动检查并标 main（缺省整册单都带 --finish：对 main 做收轮检查，通过就自动标 main 并收尾）")
     s.add_argument("--go", action="store_true", help="真交；缺省干跑")
 
 
@@ -68,6 +69,8 @@ def vol_argv(a, vol: str) -> list[str]:
         argv += ["--ws-repo", a.ws_repo]
     if a.batch:
         argv += ["--batch", a.batch]
+    if a.pages == "all" and not getattr(a, "no_finish", False):
+        argv += ["--finish"]            # 6、7 在跑单收尾自动做（用户 12-13）；局部页的包不能标 main，不带
     if not a.go:
         argv += ["--dry-run"]
     return argv + shlex.split(a.extra or "")

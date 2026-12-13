@@ -558,6 +558,24 @@ def preflight(ws: str | Path, cv_root: str | Path | None = None) -> list[dict]:
     if not any((d / "config" / "groups" / "book_prompt.json").is_file() for d in (ws, cv) if d):
         miss.append({"缺": "config/groups/book_prompt.json（文意 L3 提示词变量；缺了 seed_admit 静默跳过所有文意组，待审偏高）",
                      "取法": f"guji db pull -w {ws} --only config/groups/book_prompt.json --no-rebuild（中心库也没有就要给本书写一份，参照同组已有书）"})
+    # 册配置点名的字组文件缺了也是静默不跑（待办 #38／#39，文渊阁 24 部查出）：点名的 config/groups/*.json 要在，
+    # 有 pair_clf.json 却没人挂 stages.pair（分类器在也不用）也提醒。读的是本机工作区 config/ 下的文本，只提醒不拦。
+    cfgs = list((ws / "config").rglob("*.yaml")) + list((ws / "config").rglob("*.json")) if (ws / "config").is_dir() else []
+    ctext = ""
+    for f in cfgs:
+        try:
+            ctext += f.read_text(encoding="utf-8", errors="ignore") + "\n"
+        except OSError:
+            pass
+    named = sorted(set(re.findall(r"config/groups/([\w./-]+\.json)", ctext)))
+    gone_groups = [n for n in named if not any((d / "config" / "groups" / n).is_file() for d in (ws, cv) if d)]
+    if gone_groups:
+        miss.append({"缺": "册配置点名的字组文件：" + "、".join(f"config/groups/{n}" for n in gone_groups)
+                    + "（缺了字组模型静默不跑，待审偏高）",
+                     "取法": f"guji db pull -w {ws} --only config/groups/<文件> --no-rebuild（中心库也没有就从同组样板书拷一份并出册配置挂法）"})
+    if (ws / "config" / "groups" / "pair_clf.json").is_file() and not re.search(r"stages:.*?\bpair\b|\bpair:\s*\{?\s*\n?\s*model", ctext, re.S):
+        miss.append({"缺": "有 config/groups/pair_clf.json 但册配置没挂 params.glyph_match.stages.pair（分类器在也不用）",
+                     "取法": "书配置加 stages.pair: {model: config/groups/pair_clf.json, final: false}（证据档；final:true 要 decide-bench 放错 0）"})
     cdir = ws / "corpus"
     if not cdir.is_dir() or not any(cdir.glob("*.txt")):
         miss.append({"缺": "corpus/ 下没有语料文件（册钉的语料文件名见起跑报错）",
