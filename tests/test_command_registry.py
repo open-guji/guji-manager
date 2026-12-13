@@ -11,11 +11,11 @@ from guji_manager import cli, commands, steps
 SNAPSHOT = {
     "archive", "audit", "bench", "book-check", "book-effective", "cache", "cellvotes", "pick2", "central-gc", "char-diff", "check", "close-check",
     "closeout", "code", "collate", "collation-report", "collect", "config-group", "corpus", "crops", "ctx-ruling",
-    "datastore", "db", "eval", "events", "exit-check", "exp", "export", "family", "feedback", "final-review", "font",
+    "datastore", "db", "entity", "eval", "events", "exit-check", "exp", "export", "family", "feedback", "final-review", "font",
     "freeze", "glyph-db", "glyphlib", "gold", "groups", "human-conflicts", "iterate", "job", "land", "land-web", "decision", "launch",
     "live-check", "model", "new", "online-lists", "opinions", "output", "page-edges", "pagekinds-detect", "pagekinds", "pair-attr", "pending",
     "pending-parity", "pending-settle", "pending-stats", "perf", "pins-ingest", "pins-sample", "pinstate", "product",
-    "products", "progress", "progress-sync", "promote", "pua-table", "publish-batch", "recheck", "recompute",
+    "products", "progress", "progress-sync", "promote", "pua-table", "punct", "publish-batch", "recheck", "recompute",
     "recut-precheck", "refvotes", "rekey-cells", "rerun", "review-pages", "round-check", "rulings-hits", "seg", "snap",
     "source", "start", "suggest", "swap", "text", "triage", "uid",
 }

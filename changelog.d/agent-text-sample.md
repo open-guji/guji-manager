@@ -1,0 +1,1 @@
+- MINOR（12-12，Agent，GM3 痛点）：新增 `guji text punct`／`guji text entity`（`text_sample.py`）：`sample` 按种子出验收抽样清单（标点 200 处主样本＋分层补抽；专名每类型 ≥30）、`record` 算错率与 Wilson 95% 上界并写进 punct.json／entity.json 顶层 `review`、`check` 机检。验收线 12-06 定（标点 ≤5%，专名每类 ≤10%，书名地名 ≤15% 须附错因）。
