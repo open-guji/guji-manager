@@ -5,7 +5,7 @@
 就直接用，否则从终态回推）。原先是 ZM 的会话脚本 `write_ctx_ruling_by_cell.py`（11-20），11-21 收进 manager，
 各书同一个口径写键。
 
-输入 tsv（有表头也行，`#` 开头的行跳过）：`格号<TAB>字[<TAB>把握[<TAB>依据[<TAB>看图字[<TAB>看图把握]]]]`，把握缺省 high。
+输入 tsv（有表头也行，`#` 开头的行跳过）：`格号<TAB>字[<TAB>把握[<TAB>依据[<TAB>看图字[<TAB>看图把握[<TAB>页图sha]]]]]`，把握缺省 high。
 
 第二路（GM3 12-06）：放行要两次独立判断一致且都高把握（AI放行规则第 3 节），ref_ocr_diff 与「推翻机器首选」须看图。
 第 5、6 列给**独立看图路**（不看 AI 字的盲看）读出的字与把握：写成 ``ab=[文意字, 看图字]``、``conf_ab``、``ev=["vision"]``，
@@ -70,6 +70,8 @@ def read_cells(path: Path) -> list[dict]:
             if vconf not in CONF:
                 raise SystemExit(f"第 {n} 行看图把握 {vconf!r} 不在 {CONF}")
             row["vis"], row["vis_conf"] = f[4], vconf
+            if len(f) > 6 and f[6]:
+                row["vis_sha"] = f[6]      # 第 7 列：看图用的页图 sha（`guji text crops` items.tsv 的「页图sha」）
         rows.append(row)
     return rows
 
@@ -101,7 +103,11 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
         why_gate = None
         second = {}
         if r.get("vis"):       # 独立看图路（第二路）：两路都记进裁定，放行闸按两路核
-            second = {"ab": [r["char"], r["vis"]], "conf_ab": [r["conf"], r["vis_conf"]], "ev": ["vision"]}
+            second = {"ab": [r["char"], r["vis"]], "conf_ab": [r["conf"], r["vis_conf"]], "ev": ["vision"],
+                      # 看图结果统一字段（GM3 12-13）：reads＝各路看图读出的字与把握，c／conf＝首路，img_sha＝所看页图；
+                      # `collect.vision_dissent` 读它，与 crops 出的图（items.tsv 页图sha）对得上
+                      "vis": {"reads": [{"c": r["vis"], "conf": r["vis_conf"]}], "c": r["vis"], "conf": r["vis_conf"],
+                              **({"img_sha": r["vis_sha"]} if r.get("vis_sha") else {})}}
         elif not other and not human_by:
             notes.append(f"{r['id']} 只有一路判断（没给看图字）：放行要两次独立判断一致且都高把握")
         if r["conf"] == "high" and not other:

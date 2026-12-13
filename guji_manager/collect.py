@@ -402,16 +402,33 @@ def second_evidence(ruling: dict | None) -> str:
     return ""
 
 
+NO_EVIDENCE_MARGIN = 0.01
+
+
+def overturn_kind(ch: str, machine: str, ref: str, lib_margin: float | None, same=None) -> str:
+    """放行报表里的「推翻机器首选」只数机器首选真有证据的格（GM3 12-13，旧任务 #5；**只改报数，不改放行口径**）。
+    AI 字≠机器首选才谈推翻；字形库首位与第二名分差 <``NO_EVIDENCE_MARGIN``（0.01）时机器首选约等于掷硬币（千干 43 格分差中位约 0.003），
+    返回 ``"no_evidence"``（机器无证据，不计入推翻）；分差不明（None）返回 ``"overturn_unknown_margin"``；否则 ``"overturn"``；AI 字就是机器首选返回空串。"""
+    same = same or (lambda a, b: a == b)
+    if not machine or same(ch, machine):
+        return ""
+    if lib_margin is None:
+        return "overturn_unknown_margin"
+    return "no_evidence" if lib_margin < NO_EVIDENCE_MARGIN else "overturn"
+
+
 def vision_dissent(ch: str, ruling: dict | None, same=None) -> str:
     """图像读法与文意判字相反（SJ 12-10，T30 放行时发现，B 档闸挡不住）：返回不放的原因（空串＝无分歧）。
     B 档只比「文意字＝机器首选／整理本字」，机器首选与文意都可能顺着文意走，图上刻的却是形近的另一个字。
-    裁定里带看图路的读法（``vis``＝{``c``字, ``conf``把握}，或 ``vis_c``／``vision_c`` 字）且与 AI 字不同（``same`` 不算同字）时，
+    裁定里带看图路的读法（``vis``＝{``reads``[{c,conf}…]（统一字段）／``c``字, ``conf``把握}，或 ``vis_c``／``vision_c`` 字）且与 AI 字不同（``same`` 不算同字）时，
     不论档位（纯文意组 A 除外，图上本就分不开）一律不放，留网站人审并写 ai_notes「图读 X、文意 Y」。
     看图路没跑（无此字段）不在这里管，由调用方按流程补跑。"""
     same = same or (lambda a, b: a == b)
     r = ruling or {}
     v = r.get("vis")
     c = (v.get("c") or v.get("char") or "") if isinstance(v, dict) else (v if isinstance(v, str) else "")
+    if isinstance(v, dict) and v.get("reads"):         # 统一字段 vis.reads=[{c, conf}…]（GM3 12-13）：任一路读出与 AI 字不同的字就算相反
+        c = next((x.get("c") for x in v["reads"] if isinstance(x, dict) and x.get("c") and not same(ch, x["c"])), c)
     c = c or r.get("vis_c") or r.get("vision_c") or ""
     if c and not same(ch, c):
         return f"看图读「{c}」与文意判字「{ch}」相反（两读不一致），留人审"

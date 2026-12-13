@@ -190,3 +190,12 @@ def test_coord_context_auto(tmp_path):
     _pkg_coord(pack_, 0)
     got = pack.coord_context(pack_, ["001:1:1:4"], sort_fn)
     assert got["001:1:1:4"] == ("干", (0, 3))      # 〓 邻格不计，其余三个改了字不佐证
+
+
+def test_second_route_writes_unified_vis_field(tmp_path):
+    """看图结果写统一字段 vis{reads,c,conf,img_sha}（GM3 12-13），第 7 列给页图 sha。"""
+    cells = tmp_path / "c.tsv"
+    cells.write_text("001:1:1:2\t曰\thigh\t文意\t曰\thigh\tabc123\n", encoding="utf-8")
+    evs, _ = CR.build_events(CR.read_cells(cells), {"001:1:1:2": ("甲", "丙犬", "曰")}, batch="b", subclass="P", model="m")
+    v = evs[0].payload["vis"]
+    assert v["reads"] == [{"c": "曰", "conf": "high"}] and v["c"] == "曰" and v["img_sha"] == "abc123"

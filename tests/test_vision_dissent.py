@@ -28,3 +28,19 @@ def test_in_name_holds_a_tier():
     r = {"conf": "high", "in_name": True, "ctx": {"left": "安叔", "right": ""}}
     assert "人名" in release_gate("千", "干", "", r, pairs, carve={}, groups={})
     assert release_gate("千", "干", "", {"conf": "high"}, pairs, carve={}, groups={}) is None
+
+
+def test_vision_reads_unified_field():
+    """统一字段 vis.reads（GM3 12-13）：任一路读出与 AI 字不同的字就算相反。"""
+    r = {"conf": "high", "vis": {"reads": [{"c": "未", "conf": "high"}, {"c": "末", "conf": "mid"}]}}
+    assert "看图读「末」" in release_gate("未", "未", "未", r, {}, carve={}, groups={})
+    r2 = {"conf": "high", "vis": {"reads": [{"c": "未", "conf": "high"}]}}
+    assert release_gate("未", "未", "未", r2, {}, carve={}, groups={}) is None
+
+
+def test_overturn_kind_no_evidence_below_001():
+    from guji_manager.collect import overturn_kind
+    assert overturn_kind("千", "干", "", 0.003) == "no_evidence"
+    assert overturn_kind("千", "干", "", 0.02) == "overturn"
+    assert overturn_kind("千", "干", "", None) == "overturn_unknown_margin"
+    assert overturn_kind("千", "千", "", 0.0) == "" and overturn_kind("千", "", "", 0.0) == ""
