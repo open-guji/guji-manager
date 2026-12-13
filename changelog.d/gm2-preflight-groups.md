@@ -1,0 +1,1 @@
+- PATCH（12-13，GM2，待办 #38／#39）：`round-check preflight` 加查：册配置点名的 config/groups/*.json 缺了、有 pair_clf.json 却没挂 stages.pair，都列进缺件（只提醒不拦）。

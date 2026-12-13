@@ -417,4 +417,25 @@ def test_preflight_lists_all_missing(tmp_path):
     (ws / "config" / "groups" / "book_prompt.json").write_text("{}", encoding="utf-8")
     (cv / "models" / "glyph_sim_qtw_v2").mkdir(parents=True)
     (cv / "models" / "glyph_sim_qtw_v2" / "model.pt").write_text("x", encoding="utf-8")
+    (ws / "config" / "b.yaml").write_text("sim: models/glyph_sim_qtw_v2/model.pt\nstages:\n  pair: {model: config/groups/pair_clf.json}\n",
+                                          encoding="utf-8")
+    assert RC.preflight(ws, cv) == []
+
+
+def test_preflight_group_files_named_by_config_and_pair_mount(tmp_path):
+    """册配置点名的字组文件缺了、pair_clf 在却没挂 stages.pair：都要提醒（待办 #38／#39）。"""
+    ws, cv = tmp_path / "ws", tmp_path / "cv"
+    (ws / "config" / "groups").mkdir(parents=True)
+    (ws / "corpus").mkdir()
+    (ws / "corpus" / "a.txt").write_text("x", encoding="utf-8")
+    cv.mkdir()
+    for n in ("pair_clf.json", "book_prompt.json"):
+        (ws / "config" / "groups" / n).write_text("{}", encoding="utf-8")
+    (ws / "config" / "b.yaml").write_text("x: config/groups/l2model/jys.json\n", encoding="utf-8")
+    miss = RC.preflight(ws, cv)
+    assert any("l2model/jys.json" in m["缺"] for m in miss)
+    assert any("stages.pair" in m["缺"] for m in miss)
+    (ws / "config" / "groups" / "l2model").mkdir()
+    (ws / "config" / "groups" / "l2model" / "jys.json").write_text("{}", encoding="utf-8")
+    (ws / "config" / "b.yaml").write_text("x: config/groups/l2model/jys.json\nstages:\n  pair: {model: config/groups/pair_clf.json}\n", encoding="utf-8")
     assert RC.preflight(ws, cv) == []
