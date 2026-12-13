@@ -32,7 +32,7 @@
 | `source`／`batch`／`ts`／`note` | 来源标签、批次、时间（ISO，写入时校验）、备注 |
 | `extra` | JSON。搬来的行有 `_ev` 信封（`actor/seq/reviewer/source_format/target/p`，cv 往返还原用，键集固定）；网站票有 `_vote`（整张票）与 `_key`（原键） |
 | `confirmed`／`confirmed_by`／`confirmed_at` | 是否已确定；`confirmed_by`＝会员号或 `auto`（脚本、模型、reviewer 以上自己写的自动确定） |
-| `consumed`／`consumed_ver`／`consumed_at` | 是否已落到 book-text dev（**只有落到 dev 之后才写**，且只能标已确定的行）；存量搬来的行为 NULL＝按旧口径逐格比对落地 |
+| `consumed`／`consumed_ver`／`consumed_at` | 是否已落到 book-text dev（**只有落到 dev 之后才写**，且只能标已确定的 human／reader 行）。新写的 human／reader 行起初 `consumed=0`（待落地）；ai／machine／model 行为空（它们只是候选，不落地）；存量搬来的行为空＝按旧口径逐格比对。`consumed_ver` 的取值见第五节 |
 | `ingested_at` | 入库墙钟时间（12-13 加，GM2 auto_pages 按它找「新进来的人裁」） |
 
 索引：`text_decision_ws_u (ws,u)`（12-13 补，pending-live-index 靠它）、`text_decision_to_land`（已确定未落地）、`text_decision_to_confirm`（未确定的读者票）、`_cell`、`_item`、`_by (submitted_by,ts)`、`_ingested (ws,ingested_at)`。建表与迁移文件在 guji-workspace-data `d1/migrations/2026-12-12-text-decision*.sql`、`2026-12-13-*.sql`；表由 `d1-migrate` 工作流建（正式库 DDL 要用户点头）。
@@ -59,20 +59,32 @@
 
 ```
 读者在精校页点一票
-  → 边缘函数 → Worker /v1/web/vote → text_decision（reader、未确定）
+  → 边缘函数 → Worker /v1/web/vote → text_decision（reader、未确定、consumed=0）
   → 网站待审页：这格仍待审（读者行不算落定）
-  → manager land-web（执行机每隔几分钟，按书）：
+  → manager land-web（云端 Action 每 10 分钟一轮，按书；游标合并看 web_inbox 与 text_decision）：
        web_inbox.fetch("cellreview") 读票 = web_inbox 旧行 + text_decision 的 web_ballot 行，同键取新
        分流：role 为 reviewer/editor/admin 才进快道（may_land）；匿名/reader 留着
        核：条目现行（ver 对得上、未撤下）、册有身份账、u 属于这册、u 在 book-text 现文本、册不是 1.x（1.x 要点头）、
             库里同 u 已有不早于票的人裁则让位
-       过 → 另写一行 human 已确定决定（`decisions_sync.submit_events` → submit-many，source=web_vote，同 id 幂等）
+       过 → 确认这一票本身（`POST /v1/decision/confirm-many`，confirmed_by＝投票人会员号；level 仍是 reader，
+            reader＋confirmed 按 human 算落定）——不再另写一行人裁（老 web_inbox 票没有 text_decision 行，才另写）
             → 按 u 改 book-text（每册一个提交，`do_book`，推 dev）
+            → 落完当场标 consumed
        不过 → 留给定时 collect，理由进 `留给collect.tsv`
   → 读者票要落字：editor 确认（`confirm` 或以自己名义投同一票）
 ```
 
-脚本侧的决定（cv 重放、字形、对校、pick2 等）直接 `submit-many` 写 human／ai／machine 行；落地用 `GET /v1/decision/to-land`（已确定且 `consumed=0`，单次 ≤5000，回 `more`）→ 落进 book-text dev → `POST /v1/decision/consumed` 标 `consumed=1`。存量行 `consumed` 为 NULL，仍靠逐格比对落地。
+**consumed 怎么管（12-13 起）**：已确定的人裁落进 book-text dev 后才标 `consumed=1`，`consumed_ver` 记落在哪：
+
+| consumed_ver | 意思 |
+|---|---|
+| `<text_version>`（如 `0.1.16`） | 这格 book-text 里就是这个字（落了，或本来就一致）；书 ID、册号决定行上已有，不重复记 |
+| `superseded` | 这格后来有更新的人裁，这条不用落了 |
+| `no-text` | 不改文本的决定（认不出、破损、确认无字、切坏…），文本等重放 |
+
+谁标：`land-web` 落完当场标（改字的格要这册推成功才标；1.x 的 PR 没合不标）；别的路径落的字（收单、console、cv 重放）靠 `guji decision consumed-sweep <书ID> [--apply] [--vols] [--legacy]` 补标——待落地（consumed=0）的决定逐格同 book-text 现文本比，一致才标，不一致留着等落；云端 land-web 每轮跑通后顺手跑一次（`LAND_WEB_SWEEP=0` 关）。兜底 `guji decision consumed-audit <书ID> [--reset]`：核标了 consumed 的格 book-text 里是不是真是那个字，不是就报，`--reset` 撤回标记重新待落地，偶尔跑一次即可。`GET /v1/decision/to-land` 因此就是「已确定、还没落进文本」的真待办清单（存量行 consumed 为空，不在内）。
+
+脚本侧的决定（cv 重放、字形、对校、pick2 等）直接 `submit-many` 写 human／ai／machine 行；落地后同样靠上面的 sweep 标 consumed。
 
 本机缓存：`guji db pull` 把 text_decision 按 rowid 增量落成 `<数据目录>/feedback/decisions/<册>.jsonl`（cv 读的只读缓存；未确认的读者票每次整刷）；pull 到 `decisions/` 目录就是 cv 切到新读法的开关。cv 写的新决定先进 `decisions/pending/*.jsonl`，`db push/sync` 成功才并进并删 pending。
 
@@ -84,8 +96,9 @@
 | `POST /v1/decision/submit` | web／main | 写一条；级别由身份定，web 令牌不能自带 level／confirmed／by／id／ts |
 | `POST /v1/decision/submit-many` | main | ≤500 条，请求体 ≤2 MiB，坏一条整批不写，同 id 幂等 |
 | `POST /v1/decision/confirm` | web／main | reviewer 以上确认读者行；已确认回 409 |
+| `POST /v1/decision/confirm-many` | main | 脚本替会员确认读者行：`{ws, items:[{id, by}]}`，`by`＝投票人会员号；land-web 核过管理员以上的票后用 |
 | `GET /v1/decision/list` | 非 webinbox／exp | 条件：`ws`、`book`、`u`、`item`、`by`、`level`、`confirmed`、`consumed`；翻页 `after=<ts>\|<id>`、`since_seq`、`since_ingested`（回 `next_ingested`）；`format=row` 回原始表行（带 `seq`，`db pull` 用） |
-| `GET /v1/decision/to-land`、`POST /v1/decision/consumed` | main | 落地与标记 |
+| `GET /v1/decision/to-land`、`POST /v1/decision/consumed` | main | 待落地清单与标记；`consumed` 带 `reset:true` 撤回标记（兜底核对用） |
 | `POST /v1/decision/void` | main | **硬删**撤销（`ids` 或 `book/keys/us/batch`，≤5000 行，缺省先 `dry_run`）；撤 confirm 走 `ruling_void`（两边一起撤） |
 | `GET /v1/web/my-history` | web | 会员的判字投票历史，读 text_decision（同键取最新，盖过 web_inbox 旧票） |
 
@@ -96,6 +109,7 @@ manager 一律用 `guji_manager/decisions_client.py`（`DecisionsClient`：`iter
 - **仍在 `web_inbox`**：放行错判（`released_wrong`）、参校复核（`ref_review`）、字形簇投票（`cluster_vote`）、二选一卡（`pick2`）、补描述（`cellreview` 里 `ud:` 键）、老按批号票（`cr:<rev>:`，986 行）；改字意见／一段类（`charfix`）归「一段类」线。其余票种迁移时照第四节的做法各定 `kind` 与 `_vote` 封装。
 - **旧行保留**：`events` 里 `stream=events, kind=confirm` 的 32 万旧行还在，作备份；删除前要对账、做私有备份并请用户点头（Sheldon 12-13：稳定运行一段时间后再议）。期间撤销一律走 `ruling_void`。
 - **回填工具**：`guji-workspace-data/scripts/backfill_text_decision.py`（events→text_decision，`--apply --allow-main`，≤2 个并行进程，D1 3 个以上并行写会让网站接口 503）、`backfill_web_ballots.py`（web_inbox 精校票→读者行，`--apply`，可重跑）。
+- **consumed 现状**：只有 12-13 之后新落的（land-web 标的、sweep 补标的）有标记；12-12 前搬来的存量行仍为空，要补标可 `consumed-sweep --legacy`（逐格比，只标对得上的）。
 - **未做**：editor「确认」按钮与待确认队列；读者票硬删入口；一段类（gap／span）的网站投票与表；`auto_pages` 重开自动重算要执行机升版并 `db pull`。
 - **D1 限制**：一条语句最多 100 个绑定参数（列表用 JSON 数组参数加 `json_each`）；大表查询要有索引（12-13 复测：缺 `(ws,u)` 索引时大书整本待审计数 36 秒超时）；UPDATE…FROM 会物化来源行，要分批用子查询限量。
 

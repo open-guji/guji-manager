@@ -59,6 +59,7 @@ def test_main_reads_cursor_once_and_records_only_ok(monkeypatch, tmp_path):
     monkeypatch.setattr(L, "cursors", cur)
     monkeypatch.setattr(L, "gate", lambda b, now=None: "锁" if b == "c" else "")
     monkeypatch.setattr(L, "one", lambda b, s, t, x=None: (calls["one"].append(b), {"book": b, "rc": 0 if b == "a" else 1})[1])
+    monkeypatch.setattr(L, "sweep_after", lambda b, r, t=900: None)
     assert L.main(["--once"]) == 0
     assert calls["cur"] == 1 and calls["one"] == ["a", "b"]
     import json as _j
@@ -102,3 +103,23 @@ def test_settle_after_regates(monkeypatch):
     monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (_ for _ in ()).throw(AssertionError("不该跑")))
     r = L.settle_after("96mid1ogzk", {"rc": 0, "events": 2})
     assert r["status"] == "skip" and "写库窗口" in r["msg"]
+
+
+def test_sweep_after_only_after_ok_round_and_never_raises(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    ran = []
+
+    def fake(cmd, **kw):
+        ran.append(cmd)
+        return SimpleNamespace(returncode=0, stdout='{"marked": {"no-text": 2}, "waiting": {}}', stderr="")
+    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.delenv("LAND_WEB_SWEEP", raising=False)
+    assert L.sweep_after("b1", {"rc": 1}) is None and not ran                      # 这轮没跑通：不补标
+    assert L.sweep_after("b1", {"rc": 0}) == {"status": "ok", "marked": {"no-text": 2}, "waiting": {}}
+    assert ran[0][:4] == ["guji", "decision", "consumed-sweep", "b1"] and "--apply" in ran[0]
+    monkeypatch.setenv("LAND_WEB_SWEEP", "0")
+    assert L.sweep_after("b1", {"rc": 0}) is None                                  # 开关
+    monkeypatch.delenv("LAND_WEB_SWEEP")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=2, stdout="", stderr="炸了"))
+    assert L.sweep_after("b1", {"rc": 0})["status"] == "fail"

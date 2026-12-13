@@ -58,6 +58,17 @@ def _tokens(token_env: str | None = None) -> list[str]:
 BALLOT_SEQ_BASE = 10 ** 9
 WS_ALIAS = {"96mid1ogzk": "siku-zongmu"}       # 网站书 ID → 中心库工作区（同 land_web.WS_ALIAS）
 
+#: 各工作区网站票的最大落库序号（游标/闸用，只扫 text_decision_to_confirm 局部索引，几千个条目，不整表读）。
+#: 票被 editor 确认后会离开这个索引，最大值只会变小，闸只看「是否比游标大」，不受影响。
+BALLOT_TOPS_SQL = ("SELECT ws, MAX(rowid) FROM text_decision "
+                   "WHERE level = 'reader' AND confirmed = 0 AND source = 'web_ballot' GROUP BY ws")
+
+
+def ballot_tops(rows) -> dict[str, int]:
+    """``BALLOT_TOPS_SQL`` 的结果行 ``(ws, max_rowid)`` → ``{网站书 ID: BALLOT_SEQ_BASE＋max_rowid}``（与 ``fetch`` 的 seq 同一口径）。"""
+    back = {v: k for k, v in WS_ALIAS.items()}
+    return {back.get(ws, ws): BALLOT_SEQ_BASE + int(m or 0) for ws, m in rows if ws}
+
 
 def fetch_ballots(book: str = "", after: int = 0, token_env: str | None = None, client=None) -> tuple[list[dict], int]:
     """网站精校票（text_decision 里 source=web_ballot 的读者行）还原成 web_inbox 行的样子：

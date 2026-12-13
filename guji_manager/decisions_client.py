@@ -190,6 +190,21 @@ class DecisionsClient:
             n += self._call("POST", "/v1/decision/consumed", body={"ws": ws, "ids": ids[i:i + 500], "ver": ver}, retry=False)["updated"]
         return n
 
+    def reset_consumed(self, ws: str, ids: list[str]) -> int:
+        """撤回「已落地」标记（兜底核对发现标了但 book-text 里没有）。返回实际改回的条数。"""
+        n = 0
+        for i in range(0, len(ids), 500):
+            n += self._call("POST", "/v1/decision/consumed", body={"ws": ws, "ids": ids[i:i + 500], "reset": True}, retry=False)["reset"]
+        return n
+
+    def confirm_many(self, ws: str, items: list[dict]) -> int:
+        """脚本替会员确认读者行（Worker v0.1.38，只认 main 令牌）：``items=[{id, by}]``，by＝投票人会员号。
+        只改还没确认的读者行，返回实际确认的条数。一次最多 500 条。"""
+        n = 0
+        for i in range(0, len(items), 500):
+            n += self._call("POST", "/v1/decision/confirm-many", body={"ws": ws, "items": items[i:i + 500]}, retry=False)["confirmed"]
+        return n
+
     def void(self, ws: str, *, ids: list[str] | None = None, book: str | None = None, keys: list[str] | None = None,
              us: list[int] | None = None, batch: str | None = None, dry_run: bool = True) -> dict:
         """撤决定（硬删，Worker v0.1.31，只认 main 令牌，每次最多 5000 行）。返回 ``{matched, deleted, ids}``。**缺省只演练**。"""

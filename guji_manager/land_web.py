@@ -318,6 +318,40 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
     return out
 
 
+def ballot_confirms(ready: list[dict]) -> dict[str, list[dict]]:
+    """票本身就是 text_decision 里的一行（``_td``，12-13 起网站精校票存那里）：管理员以上的票核过，**确认这一行**
+    （confirmed_by＝投票人会员号），不再另写一行人裁。→ ``{工作区: [{id, by}]}``。老 web_inbox 票没有 ``_td``，走原来的另写人裁。"""
+    out: dict[str, list[dict]] = {}
+    for v in ready:
+        td = v.get("_td")
+        if isinstance(td, dict) and td.get("id") and td.get("ws") and v.get("voter"):
+            out.setdefault(str(td["ws"]), []).append({"id": str(td["id"]), "by": str(v["voter"])})
+    return out
+
+
+def consume_plan(ready: list[dict], decision_ids: dict[int, tuple[str, str]], landed: dict[str, dict], tvs: dict[str, str],
+                 text_id: str) -> dict[tuple[str, str], list[str]]:
+    """落完 book-text 后哪些决定可以标 consumed → ``{(工作区, consumed_ver): [决定 id]}``。
+
+    ``decision_ids``：id(票) → (工作区, 决定 id)（票自己的行或这轮新写的人裁行）。
+    要改字的格：这一册推成功（pushed／merged）才算；本来就一致的格：已经落着，直接算。认不出／破损／确认无字这类不改文本的：
+    ver 记 ``no-text``（文本等重放，不是 land-web 的事）。1.x 册的 PR 还没合、没推成的，不标，下轮再来。"""
+    out: dict[tuple[str, str], list[str]] = {}
+    for v in ready:
+        got = decision_ids.get(id(v))
+        if not got:
+            continue
+        vol = v["_vol"]
+        if v.get("choice") in NOCHAR_CHOICES and v.get("choice") != "figure":       # figure（不带 unk）同 collect 落 □，是改文本的
+            ver = "no-text"
+        else:
+            if v.get("_changed") and (landed.get(vol) or {}).get("status") not in ("pushed", "merged"):
+                continue
+            ver = str(tvs.get(vol, "?"))
+        out.setdefault((got[0], ver), []).append(got[1])
+    return out
+
+
 def skeleton(ws: str, ws_dir: Path, db) -> Path:
     """只拉 ``books/`` 的骨架工作区（push --only 要的：workspace.yaml、册配置）。"""
     from .datastore.workcopy import data_dir
@@ -528,6 +562,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
     ready: list[dict] = []
+    tvs: dict[str, str] = {}
     one_x_vols: set[str] = set()
     for vol, vs in sorted(by_vol.items()):
         s = stems[vol]
@@ -537,6 +572,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             continue
         tv = next((c.get("text_version") for c in idx.get("chapters", []) if str(c.get("file", "")).startswith(s)), None) \
             or idx.get("text_version") or "0"
+        tvs[vol] = str(tv)
         if str(tv).split(".")[0] not in ("0", ""):
             if not one_x_allowed(allow_1x, vol):
                 slow[f"册已 {tv}（1.x 要人点头）"] += len(vs)
@@ -585,6 +621,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             if v.get("_no_event") and not changed:
                 skipped["已有同字人裁（已落）"] += 1
                 continue
+            v["_changed"] = bool(changed)
             ready.append(v)
             if changed:
                 plan.setdefault(vol, []).append((cell["a"], cell.get("c") or "", to, src))
@@ -606,7 +643,15 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     dryguard.guard("land-web 写人裁事件")
     stamp = dt.datetime.now(dt.timezone.utc)
     batch = f"H-web-{text_id}-lw-{stamp.strftime('%Y-%m-%d-%H%M%S')}"
-    new = [v for v in ready if not v.get("_no_event")]
+    new = [v for v in ready if not v.get("_no_event") and not v.get("_td")]       # 老 web_inbox 票：另写一行人裁
+    decision_ids: dict[int, tuple[str, str]] = {id(v): (str(v["_td"]["ws"]), str(v["_td"]["id"]))
+                                                for v in ready if isinstance(v.get("_td"), dict) and v["_td"].get("id")}
+    from .decisions_client import DecisionsClient
+    dc = DecisionsClient()
+    conf = ballot_confirms(ready)                       # 网站票就是 text_decision 里的一行：确认它本身，不另写人裁行（Sheldon 12-13）
+    if conf:
+        res["confirmed"] = sum(dc.confirm_many(w, items) for w, items in sorted(conf.items()))
+        tick("确认票")
     if new:
         from ._cv import RevGate
         gate = RevGate(books_dir=data / "books")
@@ -616,6 +661,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         sub = decisions_sync.submit_events(ws, evs)        # 单字决定不再写 events：经 Worker /v1/decision/submit-many 进 text_decision（同 id 幂等）
         if sub["inserted"] != len(evs):
             res["events_already"] = len(evs) - sub["inserted"]
+        decision_ids.update({id(v): (ws, e["id"]) for v, e in zip(new, evs)})
         res["batch"] = batch
         res["events"] = len(evs)
         tick("写事件推库")
@@ -664,6 +710,14 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                     landed[vol]["why"] = why
         tick(f"book-text {vol}")
     res["book_text"] = landed
+    # 落完标 consumed（只标真落了的）：以后待落地一眼可见；漏标靠 `guji decision consumed-audit` 兜底核
+    marked = 0
+    for (w, ver), ids in sorted(consume_plan(ready, decision_ids, landed, tvs, text_id).items()):
+        try:
+            marked += dc.mark_consumed(w, ids, ver)
+        except Exception as e:  # noqa: BLE001 —— 标记失败不影响已落的文本，下轮 sweep 补
+            res.setdefault("consume_errors", []).append(str(e)[:200])
+    res["consumed"] = marked
     res["out"] = str(out)
     (out / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     return res

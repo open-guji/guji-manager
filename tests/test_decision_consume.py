@@ -1,0 +1,67 @@
+"""consumed：land-web 落完标、sweep 补标、audit 兜底核对（12-13）。"""
+from guji_manager import decision_consume as DC
+from guji_manager import land_web as LW
+
+
+def _v(i, vol="003", choice="char", changed=False, **kw):
+    return {"item": f"pi_{i}", "ver": 1, "_vol": vol, "choice": choice, "char": "曹", "voter": f"KPMPK8H{i}", "_changed": changed, **kw}
+
+
+def test_ballot_confirms_only_ballot_votes_grouped_by_ws():
+    r = [_v(1, _td={"ws": "w1", "id": "a~1"}), _v(2), _v(3, _td={"ws": "w2", "id": "b~1"}), _v(4, _td={"ws": "w1", "id": "c~1"}, voter="")]
+    assert LW.ballot_confirms(r) == {"w1": [{"id": "a~1", "by": "KPMPK8H1"}], "w2": [{"id": "b~1", "by": "KPMPK8H3"}]}
+
+
+def test_consume_plan_marks_only_what_really_landed():
+    a, b, c, d, e = (_v(1, changed=True), _v(2, changed=True), _v(3, changed=False), _v(4, choice="unrec"), _v(5, choice="figure", changed=True))
+    ids = {id(x): ("w", f"id{n}") for n, x in enumerate((a, b, c, d, e), 1)}
+    landed = {"003": {"status": "pushed"}, "004": {"status": "pr-opened"}}
+    b["_vol"] = "004"                                  # 1.x 册 PR 还没合：不标
+    e["_vol"] = "004"                                  # figure 改文本，同样要等推成
+    got = LW.consume_plan([a, b, c, d, e], ids, landed, {"003": "0.9.1", "004": "1.0.2"}, "T1")
+    assert got == {("w", "0.9.1"): ["id1", "id3"], ("w", "no-text"): ["id4"]}
+
+
+def test_cell_matches():
+    same = lambda x, y: x == y or {x, y} == {"别", "別"}                       # noqa: E731
+    assert DC.cell_matches({"c": "曹"}, {"kind": "confirm", "value": "曹"})
+    assert DC.cell_matches({"c": "別"}, {"kind": "confirm", "value": "别"}, same)
+    assert not DC.cell_matches({"c": "即"}, {"kind": "confirm", "value": "曹"})
+    assert not DC.cell_matches({"c": "曹", "lacuna": True}, {"kind": "confirm", "value": "曹"})      # 阙文格还没落
+    assert DC.cell_matches({"c": "□", "lacuna": True}, {"kind": "confirm", "value": "□"})
+    assert not DC.cell_matches({"c": "□"}, {"kind": "confirm", "value": "□"})
+    assert DC.cell_matches({"c": "x", "fig": "f1"}, {"kind": "figure", "value": ""})
+
+
+CELLS = {("003", 1): {"c": "曹"}, ("003", 2): {"c": "即"}, ("003", 4): {"c": "國"}}
+
+
+def lookup(vol, u):
+    return CELLS.get((vol, u))
+
+
+def test_judge_marks_landed_superseded_and_no_text_and_keeps_the_rest():
+    rows = [
+        {"id": "r1", "book": "003", "u": 1, "kind": "confirm", "value": "曹"},          # 已一致 → 标
+        {"id": "r2", "book": "003", "u": 2, "kind": "confirm", "value": "曹"},          # book-text 还是别的字 → 等落
+        {"id": "r3", "book": "003", "u": 3, "kind": "confirm", "value": "甲"},          # u 不在文本 → 等
+        {"id": "r4", "book": "003", "u": 4, "kind": "confirm", "value": "旧"},          # 后来有更新的人裁 → superseded
+        {"id": "r5", "book": "003", "u": 5, "kind": "unrec", "value": ""},              # 不改文本
+        {"id": "r6", "book": "003", "u": None, "kind": "confirm", "value": "字"},       # 没 u → 等
+    ]
+    mark, wait = DC.judge(rows, {("003", 4): "r_new", ("003", 1): "r1"}, lookup, lambda v: None)
+    assert mark == {"@": ["r1"], DC.SUPERSEDED: ["r4"], DC.NO_TEXT: ["r5"]}
+    assert wait == {"r2": "book-text 里还不是这个字", "r3": "u 不在 book-text 现文本", "r6": "没有 u"}
+
+
+def test_audit_rows_reports_only_current_winner_mismatches():
+    rows = [
+        {"id": "ok", "book": "003", "u": 1, "kind": "confirm", "value": "曹", "consumedVer": "T:003@1"},
+        {"id": "bad", "book": "003", "u": 2, "kind": "confirm", "value": "曹", "consumedVer": "T:003@1"},       # 文本是「即」
+        {"id": "old", "book": "003", "u": 4, "kind": "confirm", "value": "旧", "consumedVer": "T:003@1"},       # 已被更新人裁盖掉
+        {"id": "sup", "book": "003", "u": 2, "kind": "confirm", "value": "曹", "consumedVer": DC.SUPERSEDED},   # 标的是 superseded，不核
+        {"id": "gone", "book": "003", "u": 9, "kind": "confirm", "value": "曹", "consumedVer": "T:003@1"},
+        {"id": "nt", "book": "003", "u": 2, "kind": "unrec", "value": "", "consumedVer": DC.NO_TEXT},
+    ]
+    bad = DC.audit_rows(rows, {("003", 4): "r_new", ("003", 2): "bad", ("003", 9): "gone"}, lookup, lambda v: None)
+    assert [(b["id"], b["why"]) for b in bad] == [("bad", "book-text 里不是这个字"), ("gone", "u 不在 book-text 现文本")]
