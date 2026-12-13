@@ -321,10 +321,14 @@ def mark_synced(book: str, label: str, *, root=None, src: str = "sync", reconfir
     if any(d.get("id") == lid for d in led.lines) or any(d.get("label") == label for d in led.lines):
         if not reconfirm:
             return False
-        lid += "-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S")
-        if any(d.get("id") == lid for d in led.lines):
-            return False
-    from .ledger import make_line
+    # 12-13 後汉书 27／30：两台机器各自没见到对方的标记就都写同一个 id（label 的哈希）、内容（ts／by）不同，推库撞「同主键内容不同」。
+    # 所以新写的标记 id 一律带时间＋写者尾巴，不同机器不会撞键；「已有同一笔」仍按老 id（无尾巴）或同 label 判。
+    from .ledger import default_by, make_line
+    lid += "-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + hashlib.sha256(default_by().encode()).hexdigest()[:4]
+    taken = {d.get("id") for d in led.lines}
+    n, base = 2, lid
+    while lid in taken:                  # 同一秒同一写者再记一笔（reconfirm）：加序号
+        lid, n = f"{base}-{n}", n + 1
     d = make_line(book, 0, None, {}, src=src)
     d["id"] = lid
     d["label"] = label
