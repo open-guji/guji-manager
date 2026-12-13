@@ -1,6 +1,13 @@
 import importlib.util
 import subprocess
 from pathlib import Path
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _window_on(monkeypatch):
+    monkeypatch.setenv("GUJI_WRITE_WINDOW", "1")    # 固定窗口缺省关；这里测开着时的判法
+
 
 spec = importlib.util.spec_from_file_location("settle_step", Path(__file__).parent.parent / "scripts" / "settle_step.py")
 S = importlib.util.module_from_spec(spec)

@@ -14,7 +14,7 @@ B = "38"
 def _args(tmp_path, *refs):
     sub = argparse.ArgumentParser().add_subparsers()
     cli_pending.add_parser(sub)
-    ns = sub.choices["pending"].parse_args(["add", B, *refs, "--data", str(tmp_path), "--text-id", "t",
+    ns = sub.choices["pending"].parse_args(["add", B, *refs, "--data", str(tmp_path), "--text-id", "tbk0000000",
                                             "--chapter", "038", "--by", "t", "--recheck"])
     return ns
 
@@ -32,7 +32,7 @@ def _ledger(monkeypatch, m):
 
 
 def _rows(tmp_path):
-    f = P.items_path(tmp_path, "t", "038")
+    f = P.items_path(tmp_path, "tbk0000000", "038")
     return [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 

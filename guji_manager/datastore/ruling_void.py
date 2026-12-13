@@ -39,17 +39,20 @@ U_VOID = "feedback/lists/u_void/"
 BULK_CELLS = 100
 
 
-def decision_files(ws: str, vols, branch: str = "main") -> dict[str, bytes]:
+def decision_files(ws: str, vols, branch: str = "main", dc=None) -> dict[str, bytes]:
     """撤 confirm 用：把 text_decision 里这些册的行还原成旧事件形状，按批次装成 ``feedback/events/<批>.jsonl``（只在内存里，供 plan 用）。
     还原规则在 cv ``core.decision_rows.row_to_event_dict``（12-12 起单字决定不在 events 里）。"""
     from .._cv import decision_rows
     from ..decisions_client import DecisionsClient
-    dc = DecisionsClient(branch=branch)
+    dc = dc or DecisionsClient(branch=branch)
     by_file: dict[str, list[str]] = {}
     for vol in sorted(vols):
         since = 0
         while True:
-            rows, since, more = dc.rows_page(ws, since_seq=since, book=vol)
+            rows, nxt, more = dc.rows_page(ws, since_seq=since, book=vol)
+            if more and nxt <= since:
+                raise SystemExit(f"{ws} 册 {vol}：text_decision 翻页没前进（since_seq={since}），停下免得死循环")
+            since = nxt
             for r in rows:
                 ev = decision_rows.row_to_event_dict(r)
                 name = decision_rows.safe_batch_name(str(ev.get("batch") or "web-decision"))
@@ -308,6 +311,13 @@ def main(argv=None) -> None:
         rep["bulk"] = {"cells": len({r.get("key") for r in all_drop}), "token": bulk_token(ws, all_drop)}
         if args.apply and not rep.get("refused"):
             rep["refused"] = bulk
+    dcl = None
+    if args.kind == "confirm" and all_drop and not rep.get("refused"):
+        # text_decision 的撤销先演练：演练失败就整体不动（真删仍在 events import 之后）
+        from ..decisions_client import DecisionsClient
+        dcl = DecisionsClient()
+        dry = dcl.void(ws, ids=[r["id"] for r in all_drop], dry_run=True)
+        rep["decision_void"] = {"matched": dry.get("matched"), "dry_run": True}
     if all_drop and not rep.get("refused"):
         aud = audit_files(files, all_drop, by=args.by, reason=args.reason,
                           at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stream=KINDS[args.kind][1])
@@ -334,19 +344,14 @@ def main(argv=None) -> None:
             rep["import"] = {k: ir.as_dict()[k] for k in ("import_id", "rev_from", "rev_to", "per_table")}
             if not src.changes_since(ws, rev, limit=1):
                 raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
-        if dec_only or args.kind == "confirm":
-            # text_decision 里的行：先演练再删（Worker 硬删）；events 里同 id 的行上面已随 import 删了，免得补填又搬回来
-            from ..decisions_client import DecisionsClient
-            dc = DecisionsClient()
+        if dcl is not None and args.apply:
+            # events 里同 id 的行上面已随 import 删了（免得补填又搬回来）；这里撤 text_decision 里的行（Worker 硬删）
             ids = [r["id"] for r in all_drop]
-            dry = dc.void(ws, ids=ids, dry_run=True)
-            rep["decision_void"] = {"matched": dry.get("matched"), "dry_run": True}
-            if args.apply:
-                done = {"matched": 0, "deleted": 0}
-                for i in range(0, len(ids), 5000):
-                    j = dc.void(ws, ids=ids[i:i + 5000], dry_run=False)
-                    done["matched"] += j.get("matched", 0); done["deleted"] += j.get("deleted", 0)
-                rep["decision_void"] = done
+            done = {"matched": 0, "deleted": 0}
+            for i in range(0, len(ids), 5000):
+                j = dcl.void(ws, ids=ids[i:i + 5000], dry_run=False)
+                done["matched"] += j.get("matched", 0); done["deleted"] += j.get("deleted", 0)
+            rep["decision_void"] = done
     rep["applied"] = bool(args.apply and all_drop and not rep.get("refused"))
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)
     print()

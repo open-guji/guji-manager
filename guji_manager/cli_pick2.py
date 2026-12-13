@@ -154,8 +154,14 @@ def cmd_pick2(args) -> None:
     if args.dry_run:
         print("--dry-run：不写文件")
         return
+    if getattr(args, "ws", None):
+        from .decisions_sync import submit_events
+        print("已交 text_decision：", submit_events(args.ws, ev, by=args.by))
+        return
     if not args.out:
         raise SystemExit("要 --out <事件.jsonl>（或先 --dry-run）")
+    from .decisions_sync import refuse_events_path
+    refuse_events_path(args.out)
     Path(args.out).write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in ev) + "\n", encoding="utf-8")
     print(f"已写 {args.out}；推库前：guji db push --dry-run --only <文件> 看 voids")
 
@@ -176,6 +182,7 @@ def add_parser(sub) -> None:
     v.add_argument("--by", default="web")
     v.add_argument("--books-dir", default=None)
     v.add_argument("--out", default=None)
+    v.add_argument("--ws", default=None, help="工作区 id：直接交 text_decision（单字人裁不再写 events，不用 --out）")
     v.add_argument("--dry-run", action="store_true")
 
 

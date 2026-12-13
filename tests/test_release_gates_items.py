@@ -16,11 +16,11 @@ def _items(data, text_id, chap):
 def test_resolve_pending_prefers_items_over_stale_sheet(tmp_path, monkeypatch):
     data = tmp_path / "data"
     lists = data / "feedback" / "lists"
-    _items(data, "bk", "004")
-    stale = lists / "proofing" / "bk" / "004.pending.json"
+    _items(data, "tbk0000000", "004")
+    stale = lists / "proofing" / "tbk0000000" / "004.pending.json"
     stale.parent.mkdir(parents=True)
     stale.write_text(json.dumps({"cells": [{"cell": "9:9:9"}]}), encoding="utf-8")       # 旧的整张单：现已不更新
-    monkeypatch.setattr(RG, "book_text_id", lambda b: "bk")
+    monkeypatch.setattr(RG, "book_text_id", lambda b: "tbk0000000")
     monkeypatch.setattr(RG, "chapter_of", lambda b, c=None: c or "004")
     path, note = RG.resolve_pending(None, "vol04", "004", root=lists)
     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -30,10 +30,10 @@ def test_resolve_pending_prefers_items_over_stale_sheet(tmp_path, monkeypatch):
 
 def test_resolve_pending_falls_back_to_sheet_without_items(tmp_path, monkeypatch):
     lists = tmp_path / "data" / "feedback" / "lists"
-    stale = lists / "proofing" / "bk" / "004.pending.json"
+    stale = lists / "proofing" / "tbk0000000" / "004.pending.json"
     stale.parent.mkdir(parents=True)
     stale.write_text(json.dumps({"cells": [{"cell": "9:9:9"}]}), encoding="utf-8")
-    monkeypatch.setattr(RG, "book_text_id", lambda b: "bk")
+    monkeypatch.setattr(RG, "book_text_id", lambda b: "tbk0000000")
     monkeypatch.setattr(RG, "chapter_of", lambda b, c=None: c or "004")
     path, _ = RG.resolve_pending(None, "vol04", "004", root=lists)
     assert path == stale
@@ -43,7 +43,7 @@ def test_pick2_never_released_and_zi_evidence():
     from guji_manager.collect import release_gate
     r = {"conf": "high", "pick2": True}
     assert release_gate("市", "市", "巿", r, {}, carve={}, groups={}) is not None
-    r2 = {"conf": "high"}
+    r2 = {"conf": "mid"}      # 12-13：高置信 ref_gap 也放，zi 只在中低置信里算证据
     assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.6, 0.3)) is None
     assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.4, 0.3)) is not None
     assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.6, 0.1)) is not None

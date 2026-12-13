@@ -100,6 +100,41 @@ class DecisionsClient:
         j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": since_seq, "level": level, "book": book, "limit": limit})
         return j["rows"], int(j["next_seq"]), bool(j["more"])
 
+    def iter_since_ingested(self, ws: str, since: str, *, backoff_ms: int = 2000, limit: int = PAGE, **filters) -> Iterator[dict]:
+        """按入库时间（``ingestedAt``，Worker v0.1.32）晚于 ``since``（ISO）翻页；同毫秒多行会在页界上漏，所以每次下一页回退 ``backoff_ms``
+        重取、按 id 去重。行带 ``ingestedAt``、``book``、``cellKey``、``u``。"""
+        from datetime import datetime, timedelta, timezone
+        seen: set[str] = set()
+        cur = since
+        while True:
+            q = {"ws": ws, "since_ingested": cur, "limit": limit, **{k: v for k, v in filters.items() if v is not None}}
+            j = self._call("GET", "/v1/decision/list", query=q)
+            rows = j["decisions"]
+            for r in rows:
+                if r["id"] not in seen:
+                    seen.add(r["id"])
+                    yield r
+            nxt = j.get("next_ingested") or j.get("nextIngested")
+            if not (j.get("more") and nxt):
+                return
+            t = datetime.fromisoformat(str(nxt).replace("Z", "+00:00")) - timedelta(milliseconds=backoff_ms)
+            new = t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
+            if new <= cur:
+                raise DecisionError(0, "no_progress", f"since_ingested 翻页不前进（{cur}）")
+            cur = new
+
+    def iter_ballots(self, ws: str, since_seq: int = 0) -> Iterator[dict]:
+        """网站精校票（Worker v0.1.37 起存 text_decision：source=web_ballot、level=reader 的读者行，整张票在 ``extra._vote``，原键在 ``extra._key``）。
+        按落库序号 ``seq`` 翻页；每行是原始表行（snake_case）。"""
+        cur = since_seq
+        while True:
+            rows, cur, more = self.rows_page(ws, since_seq=cur, level="reader")
+            for r in rows:
+                if r.get("source") == "web_ballot":
+                    yield r
+            if not more:
+                return
+
     def iter(self, ws: str, **filters) -> Iterator[dict]:
         after = None
         while True:

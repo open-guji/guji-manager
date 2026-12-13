@@ -16,14 +16,16 @@ from pathlib import Path
 
 PKG = Path(__file__).resolve().parents[1] / "guji_manager"
 
+#: 12-13：online_lists／pack_stats／progress_sync 已分出成独立 3 环（主环缩）；final_review.pack 经 collect.coord_agree_of 懒导入（ctx-ruling K 档自算 coord_agree，849a1c35）入环，环 29 个仍小于拆前 37、不增大
 #: 12-07 拆完 cli_db／cli_cellvotes／datastore.packs／datastore.workcopy 四条反指边后的环（拆前最大 37、共 9 个）
 ALLOWED: list[frozenset[str]] = [frozenset(s.split()) for s in (
     # 落定／反馈主环（拆前 37 个模块）
-    "cli_db collect ctx_ruling eval.touching feedback.auto_admit feedback.collate_consumers feedback.consumers "
+    "cli_db collect ctx_ruling eval.touching feedback.auto_admit final_review.pack feedback.collate_consumers feedback.consumers "
     "feedback.glyph_audit feedback.majority feedback.unconsumed feedback.vision land land_enrich land_text "
-    "machine_audit online_lists ops.glyph_audit_ai ops.keep_human pack_stats progress_sync review.cards "
+    "machine_audit ops.glyph_audit_ai ops.keep_human review.cards "
     "review.causes review.proof_fields review.reasons ruling_anchor ruling_hits swap swap.booktext swap.doctor "
     "swap.finish swap.rulings_migrate",
+    "online_lists pack_stats progress_sync",          # 12-13 从主环里分出来的小环
     "jobs.spec jobs.store jobs.store_d1 round_check",
     "datastore.pull datastore.workcopy",
     "datastore.pagemeta datastore.sources",

@@ -257,6 +257,23 @@ def prefix_books(prefixes, table: list[tuple[str, list[str]]]) -> dict[str, str]
     return out
 
 
+def coexist_names(table: list[tuple[str, list[str]]]) -> list[list[str]]:
+    """册 yaml 名数值相同（02 与 2）而互不写 aliases 的各组（数值判法只在 cv ``same_number``）。
+    只看册表、不看事件，所以交单前（``guji job precheck``）也能查：这种两册 cv 不会互读事件（#1865/#1881/#1884/#1920）。"""
+    from ._cv import same_number
+    groups: list[list[str]] = []
+    for n in sorted(n for n, _ in table if n.isdigit()):
+        for g in groups:
+            if same_number(g[0], n):
+                g.append(n)
+                break
+        else:
+            groups.append([n])
+    amap = {n: set(al or []) for n, al in table}
+    return [g for g in groups if len(g) > 1
+            and not any(b in amap[a] or a in amap[b] for a in g for b in g if a != b)]
+
+
 def vol_conflicts(table: list[tuple[str, list[str]]], prefixes) -> dict[str, list]:
     """册名并存／悬空检查（GM2 12-06，只报）：
     ``coexist``：两个册 yaml 数值相同（02 与 2）而互不写 aliases——cv 不会把其中一个的事件读进另一个，
@@ -266,19 +283,7 @@ def vol_conflicts(table: list[tuple[str, list[str]]], prefixes) -> dict[str, lis
         return {"coexist": [], "orphan": []}
     names = {n for n, _ in table}
     alias = {a for _, al in table for a in (al or [])}
-    from ._cv import same_number            # 数值相等的判法只在 cv（core.volume_alias，v0.10.35）
-    groups: list[list[str]] = []
-    for n in sorted(n for n in names if n.isdigit()):
-        for g in groups:
-            if same_number(g[0], n):
-                g.append(n)
-                break
-        else:
-            groups.append([n])
-    by_num = {i: g for i, g in enumerate(groups)}
-    amap = {n: set(al or []) for n, al in table}
-    coexist = [g for g in by_num.values() if len(g) > 1
-               and not any(b in amap[a] or a in amap[b] for a in g for b in g if a != b)]
+    coexist = coexist_names(table)
     orphan = sorted(str(v) for v in prefixes if str(v) not in names and str(v) not in alias)
     return {"coexist": coexist, "orphan": orphan}
 

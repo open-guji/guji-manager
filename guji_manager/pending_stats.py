@@ -418,6 +418,7 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
     rows = [r for r in rows if r.get("kind", "body") == "body"]
     by_sub, by_vol, keys, conc = Counter(), defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     by_reason = Counter(r["pending_reason"] for r in rows)
+    gaps = Counter((r.get("detail") or "").split(":")[0] or "?" for r in rows if r["pending_reason"] == "stage_missing")   # 缺什么（detail 冒号前）
     by_src = Counter(r["src"] for r in rows if r.get("src"))   # 单上来源标记，如 seg_selfcheck（出单同字对照自检）
     for r in rows:
         by_sub[r["sub"]] += 1
@@ -444,7 +445,7 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
     return {"n": len(rows), "n_nonbody": sum(nonbody.values()),
             "n_wenyi": sum(by_wenyi.values()), "by_wenyi": dict(by_wenyi),
             "n_ai_nochar": None if ai_nochar is None else sum(ai_nochar.values()),
-            "n_majority": None if majority is None else sum(by_maj.values()), "n_net": None if majority is None else len(rows) + sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "seg_defect_gross": n_seg, "seg_defect_resid": dict(seg_resid),
+            "n_majority": None if majority is None else sum(by_maj.values()), "n_net": None if majority is None else len(rows) + sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "stage_missing_by": dict(gaps), "seg_defect_gross": n_seg, "seg_defect_resid": dict(seg_resid),
             "seg_defect_net": n_seg - sum(seg_resid.values()), "by_src": dict(by_src), "by_sub": dict(by_sub), "keys": {k: dict(v) for k, v in keys.items()},
             "conc": {k: dict(v) for k, v in conc.items()}, "vols": vols}
 
@@ -543,11 +544,28 @@ def render_ai_nochar(s: dict, prev: dict | None) -> list[str]:
             "已不在待审里，不算人审欠账，不进待审数、人审率、放行数和净降幅）。", ""]
 
 
+GAP_NAMES = {"glyph_db": "字形库刻例数读不到（升执行机 glyph.db）", "group_model": "字组模型文件缺（config/groups/l2model/…）",
+             "group_prompt": "文意提示词缺（config/groups/book_prompt.json）", "ref_corpus": "整理本配了却读不到（修参校本路径）",
+             "alt_cols": "备选切分列键对不上（修 alt 键）", "?": "未写缺什么"}
+
+
+def render_gaps(s: dict) -> list[str]:
+    """报告头一行：缺件 N 格＋缺什么（用户 12-12：pending-stats 报告头行要列出缺件）。非 0 就先补件，其余数字暂不当基线；0 也写一行，免得看漏。"""
+    by = s.get("stage_missing_by") or {}
+    n = sum(by.values())
+    if not n:
+        return ["**缺件：0 格**（管线件齐，下面数字可当基线；原因不明 unknown "
+                f"{(s.get('by_reason') or {}).get('unknown', 0)} 格，非 0 是规则漏了）", ""]
+    return [f"**缺件 {n} 格，先补件重跑，其余数字暂不当基线**：" + "；".join(
+        f"{k} {v}（{GAP_NAMES.get(k, k)}）" for k, v in sorted(by.items(), key=lambda kv: -kv[1])), ""]
+
+
 def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) -> str:
     n = s["n"]
     ps = (prev or {}).get("by_sub", {})
     tot_cells = sum(v["cells"] or 0 for v in s["vols"].values())
     out = ["# 待审格分类统计", "",
+           *render_gaps(s),
            *([f"> **注意：{L3_MISSING}**", ""] if s.get("l3_missing") else []),
            f"口径：待审条目（中心库 `pending_items`，已扣落定事件）或离线单，{len(s['vols'])} 册，待审 **{n}** 格"
            + (f"，占全册 {tot_cells} 格的 {n / tot_cells:.2%}" if tot_cells else "")
@@ -633,6 +651,12 @@ def main(argv=None) -> int:
         ap.error("连库统计必须给 --ws 和 --text（缺省不再默认指向殿本，漏给会把殿本数当成本书的）；"
                  f"殿本写 --ws {DEFAULT_WS} --text {DEFAULT_TEXT}；离线用 --from-dir")
     lists, total, cp = load_dir(a.from_dir, vols) if a.from_dir else load_db(a.ws, a.text, vols, a.legacy_files, not a.all_open)
+    where = (f"目录 {a.from_dir}（<册号>.pending.json）" if a.from_dir
+             else f"中心库 ws={a.ws} text={a.text}（{'files 表整张单' if a.legacy_files else '待审条目表'}）")
+    print(f"pending-stats：读了 {where}：{len(lists)} 册" + (f"（册范围 {a.vols}）" if a.vols else ""))
+    if not lists:       # 读空不能出一份「0 格待审」的报告当通过（读错目录／书 id／册范围，GM2 12-12）
+        print(f"❌ pending-stats：{where} 一册都没读到——读错目录、--ws/--text 对不上这本书或 --vols 筛空了；不出报告", file=sys.stderr)
+        return 2
     extra = {}
     if a.extra_codepoints:
         import yaml

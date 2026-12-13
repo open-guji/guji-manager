@@ -20,7 +20,7 @@ def test_throttled(monkeypatch, tmp_path):
     monkeypatch.setattr("guji_manager.swap._proofing_runs", lambda *a, **k: [{"createdAt": _iso(1)}])
     called = []
     monkeypatch.setattr("guji_manager.swap.publish_batch", lambda *a, **k: called.append(a) or "success")
-    a = SimpleNamespace(text_id="t", books=["054"], from_file=None, min_gap_hours=3, dry_run=False)
+    a = SimpleNamespace(text_id="tbk0000000", books=["054"], from_file=None, min_gap_hours=3, dry_run=False)
     assert CP.cmd_publish_batch(a) == 3 and not called
 
 
@@ -30,9 +30,9 @@ def test_publish_and_clear(monkeypatch, tmp_path):
     monkeypatch.setattr("guji_manager.swap.publish_batch", lambda books, tid: got.append((books, tid)) or "success")
     f = tmp_path / "q.txt"
     f.write_text("# 说明：不是册号 054\n054,055\n058\n", encoding="utf-8")
-    a = SimpleNamespace(text_id="t", books=["047"], from_file=str(f), min_gap_hours=3, dry_run=False)
+    a = SimpleNamespace(text_id="tbk0000000", books=["047"], from_file=str(f), min_gap_hours=3, dry_run=False)
     assert CP.cmd_publish_batch(a) == 0
-    assert got == [(["047", "054", "055", "058"], "t")] and f.read_text() == "# 说明：不是册号 054\n"
+    assert got == [(["047", "054", "055", "058"], "tbk0000000")] and f.read_text() == "# 说明：不是册号 054\n"
 
 
 def test_failure_keeps_file(monkeypatch, tmp_path):
@@ -40,5 +40,5 @@ def test_failure_keeps_file(monkeypatch, tmp_path):
     monkeypatch.setattr("guji_manager.swap.publish_batch", lambda *a, **k: "failure")
     f = tmp_path / "q.txt"
     f.write_text("054\n", encoding="utf-8")
-    a = SimpleNamespace(text_id="t", books=[], from_file=str(f), min_gap_hours=3, dry_run=False)
+    a = SimpleNamespace(text_id="tbk0000000", books=[], from_file=str(f), min_gap_hours=3, dry_run=False)
     assert CP.cmd_publish_batch(a) == 1 and f.read_text() == "054\n"

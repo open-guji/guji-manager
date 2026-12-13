@@ -80,17 +80,17 @@ def test_load_events_applies_manager_levels():
 
 
 def test_sync_workspace_apply_resolves_and_records_event(tmp_path):
-    s = P.ItemStore.open(tmp_path, "bk", "046")
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
     a = s.add("1:1:1", {}, by="t", src="script:x", u=7)
     s.add("1:1:2", {}, by="t", src="script:x")
     s.save()
     conn = _Conn([("evt1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human")])
     dry = S.sync_workspace(conn, "ws", tmp_path, apply=False)
     assert dry["resolved"] == 1 and dry["open"] == 2
-    assert P.ItemStore.open(tmp_path, "bk", "046").counts()["open"] == 2          # 只算不写
+    assert P.ItemStore.open(tmp_path, "tbk0000000", "046").counts()["open"] == 2          # 只算不写
     res = S.sync_workspace(conn, "ws", tmp_path, apply=True)
     assert res["resolved"] == 1 and res["rows"][0]["event"] == "evt1"
-    s2 = P.ItemStore.open(tmp_path, "bk", "046")
+    s2 = P.ItemStore.open(tmp_path, "tbk0000000", "046")
     r = s2.items[a["id"]]
     assert r["state"] == "resolved" and r["event"] == "evt1" and r["by"] == S.BY and r["doc"]["review"] == "human"
     assert S.sync_workspace(conn, "ws", tmp_path, apply=True)["resolved"] == 0    # 幂等
@@ -112,7 +112,7 @@ def test_sync_workspace_reads_aliases_from_books_yaml(tmp_path):
     (tmp_path / "books" / "1.yaml").write_text("aliases: [bxgb]\n", encoding="utf-8")
     (tmp_path / "feedback").mkdir()
     assert S.alias_map_for(tmp_path) == {"bxgb": "1"}
-    s = P.ItemStore.open(tmp_path, "bk", "1")
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "1")
     s.add("16:16:3", {}, by="t", src="script:x", u=4504)
     s.save()
     conn = _Conn([("evt9", 4504, "2026-09-20T00:00:00Z", "confirm", "user", "H-y", "human", "bxgb:16:16:3", "cell", "confirm", None, "human")])

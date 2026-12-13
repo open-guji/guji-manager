@@ -592,7 +592,7 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
         cells, _ = _E.apply_seg(cells, rows, kinds, set(added))
     _gdb = ws / "output" / "glyph.db"
     _gdb = _gdb if _gdb.is_file() and _gdb.stat().st_size > 0 else None   # 待审原因也要库刻例数：只给 cause_db 时 lib_own=None，P01 被误标 C01 stage_missing（脉经 12-11 41 格）
-    cells = _E.add_causes(cells, products, book, glyph_db=_gdb, cv_reasons=cv_reasons, cause_db=ws / "output" / "glyph.db")
+    cells = _E.add_causes(cells, products, book, glyph_db=_gdb, cv_reasons=cv_reasons, cause_db=ws / "output" / "glyph.db", cfg_dirs=[ws])
     if cv_reasons:                      # 过渡期对账：cv 直写的原因与 manager 反推的差异表（一两轮后切读产物）
         stat = _E.write_reason_diff(out_dir / "pending-reason-diff.tsv", book, cells, cv_reasons)
         print(f"  {book} 送审原因对账：cv 直写 {stat['cv_written']} 格，与 manager 反推不同 {stat['differ']} 格（{out_dir / 'pending-reason-diff.tsv'}）", file=sys.stderr)
@@ -728,6 +728,8 @@ def cmd_land(a) -> int:
     if not a.text_id:
         from .collect import default_text_id
         a.text_id = default_text_id(ws)
+    from .textid import require_text_id
+    a.text_id = require_text_id(a.text_id, what="--text-id")
     os.environ["GUJI_WORKSPACE"] = str(ws)             # cv 的 products_root／缓存按它找，不让用户另外 export（QTW 11-24）
     if a.run:
         from .pipeline import run as cv_run

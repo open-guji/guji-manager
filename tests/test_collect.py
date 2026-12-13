@@ -207,7 +207,7 @@ def test_run_parallel_one_sync(tmp_path, monkeypatch):
         def mark(self, step, info=None, t=None):
             marked.append((self.b, step))
     monkeypatch.setattr(C, "_state_of", lambda ws, tid, b: (None, R(b), None))
-    a = argparse.Namespace(no_pull=False, book_text=str(tmp_path / "bt"), text_id="t", reviewer="r", batch=None, no_push=False,
+    a = argparse.Namespace(no_pull=False, book_text=str(tmp_path / "bt"), text_id="tbk0000000", reviewer="r", batch=None, no_push=False,
                            no_ai=False, fresh=False, keep_pack=False, jobs=3, no_publish=False)
     res = C.run_parallel(a, tmp_path, ["vol01", "vol02", "vol03"], tmp_path / "runs" / "x.json")
     assert {b: v["status"] for b, v in res.items()} == {"vol01": "to-publish", "vol02": "to-publish", "vol03": "blocked"}
@@ -307,7 +307,7 @@ def test_publish_throttled_when_last_sync_recent(monkeypatch, tmp_path):
     monkeypatch.setattr(swap, "publish_batch", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该发")))
     R = types.SimpleNamespace(done=lambda k: False)
     monkeypatch.setattr(collect, "_state_of", lambda ws, t, b: (tmp_path / "p.json", R, tmp_path))
-    a = types.SimpleNamespace(text_id="x")
+    a = types.SimpleNamespace(text_id="tbk0000000")
     out = collect.publish_and_verify(a, tmp_path, ["vol01"])
     assert out["vol01"]["status"] == "synced" and "throttled" in out["vol01"]["publish"]
     assert out["vol01"]["rev"] == tmp_path.name          # 带 rev，票账和交项目确认清单才找得到各册的账
@@ -380,7 +380,7 @@ def test_batch_u_cells_looks_up_u_in_char_and_takes_latest(monkeypatch):
 def test_verify_book_checks_site_pending_not_sheet(monkeypatch, tmp_path):
     """整张单已撤：核对网站 /api/pending（只含开着的格），本趟已落定的格不该还在。"""
     from types import SimpleNamespace
-    a = SimpleNamespace(text_id="bk")
+    a = SimpleNamespace(text_id="tbk0000000")
     R = SimpleNamespace(st={"done": {"book-text": {"info": {"landed": {"1:1:1": "师"}}}}}, mark=lambda *x, **k: None)
     monkeypatch.setattr(C, "live_pending", lambda t, ch: {"cells": [{"cell": "1:1:2"}]})
     assert C.verify_book(a, tmp_path, "vol04", R)["status"] == "done"
@@ -395,13 +395,13 @@ def test_box_problem_holds_alt_cut_columns(tmp_path, monkeypatch):
     import json
     from guji_manager import collect as C
     from guji_manager.feedback import web_votes as WV
-    d = tmp_path / "b1" / "align_ref"
+    d = tmp_path / "tbk0000000" / "align_ref"
     d.mkdir(parents=True)
     (d / "p0011.json").write_text(json.dumps({"align_ref": {"alt_cols": [12]}}), encoding="utf-8")
     monkeypatch.setattr(WV, "box_checker", lambda book, cord, tol: (lambda a: None))
     monkeypatch.setattr(WV, "MAIN_ROOT", [None])
     monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
-    box = C._box_problem_fn("b1", str(tmp_path), tmp_path / "x.cord.json")
+    box = C._box_problem_fn("tbk0000000", str(tmp_path), tmp_path / "x.cord.json")
     assert "备选切法列" in box("11:12:2")
     assert box("11:12:2b") and box("11:12:20")
     assert box("11:11:2") is None
@@ -460,13 +460,10 @@ def test_release_gate_four_cases(tmp_path):
     root, store = _gate_fixture(tmp_path, rulings, cells, {"001:1:1:1": "鳥", "001:1:1:2": "末", "001:1:1:3": "己"},
                                 notes_rows=[{"book": "001", "u": 11, "trace": [{"s": "判末", "status": "pending"}]}])
     got, notes = C.ai_ruling_chars(root, "001", store, members={"g1": {"末", "未", "朱", "龍", "魚", "鳥"}, "ry": {"日", "曰", "己", "已", "巳"}})
-    assert got == {"1:1:2": ("末", "AI文意/g1"), "1:1:3": ("已", "AI文意/ry"), "1:1:4": ("曰", "AI文意/ry")}
+    assert got == {"1:1:1": ("龍", "AI文意/g1"), "1:1:2": ("末", "AI文意/g1"), "1:1:3": ("已", "AI文意/ry"), "1:1:4": ("曰", "AI文意/ry"), "1:1:5": ("龍", "AI文意/g1")}      # 12-13：①组外高置信也放；④ ref_gap 高置信也放
     joined = "\n".join(notes)
-    assert "1:1:1 文意裁定（g1）「龍」不过放行闸" in joined and "既不是机器首选「魚」也不是整理本字「鳥」" in joined
-    assert "1:1:5 文意裁定（g1）「龍」不过放行闸" in joined and "ref_gap" in joined
-    # ai_notes：1:1:1 按（册，u=11）有行，1:1:5 没有 → 只点名 1:1:5
-    nonote = [x for x in notes if C.NO_NOTE_TAG in x]
-    assert len(nonote) == 1 and nonote[0].startswith("1:1:5 ")
+    assert "不过放行闸" not in joined
+    assert not [x for x in notes if C.NO_NOTE_TAG in x]      # 都放了，没有「不过闸缺 ai_notes」
 
 
 def test_release_gate_two_routes_and_vis(tmp_path):
@@ -474,18 +471,21 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     pairs = C.context_pairs()
     assert C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "high"]}, pairs) is None
     assert "不一致" in C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "未"], "conf_ab": ["high", "high"]}, pairs)
-    assert "高把握" in C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "mid"]}, pairs)
-    assert C.release_gate("末", "未", "末", {"conf": "mid"}, pairs)
+    assert "高把握" in C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "mid"]}, pairs, strict=True)
+    assert C.release_gate("末", "未", "末", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "mid"]}, pairs) is None     # 12-13：中置信，＝整理本（E1）放
+    assert C.release_gate("末", "未", "朱", {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "mid"]}, pairs, groups={})   # 中置信无证据不放
+    assert C.release_gate("末", "未", "末", {"conf": "low"}, pairs)
     assert C.release_gate("巳", "已", "", {"conf": "high"}, pairs) is None          # 纯文意组按机器首选也认
-    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs, groups={})        # 易混对不是纯文意组，也不在形近字组（12-03 起同组才放）
+    assert C.release_gate("十", "千", "", {"conf": "high"}, pairs, groups={}) is None   # 12-13 晚：ref_gap 高置信也放
+    assert C.release_gate("十", "千", "朱", {"conf": "high"}, pairs, groups={}) is None   # 12-13：组外高置信放
     from guji_manager.charnorm import CharNorm
     norm = CharNorm({"宮": "宫"}).same                                               # 码位表归一（殿本 50:228:3:5 宫／宮，GM3 12-01）
-    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, groups={})       # 不给归一、也不给形近组：字面不等，挡
+    assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, groups={}, strict=True)       # 旧口径：不给归一、也不给形近组：字面不等，挡
     assert C.release_gate("宮", "官", "宫", {"conf": "high"}, pairs, norm, groups={}) is None    # 归一后＝整理本字，放
     from guji_manager._cv import RulingLog, RulingStore
     from open_guji_cv.feedback.events import EventTarget, make_event
     log = RulingLog(tmp_path / "fb")
-    for i, (cell, ch, ref) in enumerate([("001:1:1:1", "末", "鳥"), ("001:1:1:2", "末", "末")]):
+    for i, (cell, ch, ref) in enumerate([("001:1:1:1", "末", ""), ("001:1:1:2", "末", "末")]):
         pay = {"source": "llm", "group": "O", "prompt_ver": "vis-o1", "char": ch, "conf": "high", "admit_ok": True,
                "cell": cell, "ref": ref, "ctx": {"left": "", "right": "", "hash": f"h{i}"}}
         log.append([make_event("vis-g", i + 1, "ctx_ruling", EventTarget(step="seed_admit", unit="cell", key=cell, book="001"),
@@ -496,28 +496,27 @@ def test_release_gate_two_routes_and_vis(tmp_path):
     (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": [
         {"id": "001:1:1:1", "char": "魚"}, {"id": "001:1:1:2", "char": "未"}]}]}}), encoding="utf-8")
     (root / "001" / "align_ref" / "p0001.json").write_text(json.dumps({"align_ref": {"chars": [
-        {"id": "001:1:1:1", "align_char": "鳥"}, {"id": "001:1:1:2", "align_char": "末"}]}}), encoding="utf-8")
+        {"id": "001:1:1:1", "align_char": ""}, {"id": "001:1:1:2", "align_char": "末"}]}}), encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={})
-    assert got == {"1:1:2": ("末", "AI看图/vis-o1")}
-    assert any(x.startswith("1:1:1 看图裁定（vis-o1）「末」不过放行闸") for x in notes)
-    assert sum(1 for x in notes if "不过放行闸" in x and " 看图裁定（" in x) == 1      # collect 据此单独打看图路挡下数
+    assert got == {"1:1:1": ("末", "AI看图/vis-o1"), "1:1:2": ("末", "AI看图/vis-o1")}      # 12-13 晚：ref_gap 高置信也放
+    assert not any("不过放行闸" in x for x in notes)
 
 
 # ── 读票游标（--new-votes-only，GM4 12-02 提速） ──
 
 def test_cursor_roundtrip_and_corrupt(tmp_path):
-    assert C.load_cursor(tmp_path, "b1") is None                       # 没有 → 回全量
-    C.save_cursor(tmp_path, "b1", 42, ["vol03", "vol03"])
-    assert C.load_cursor(tmp_path, "b1")["seq"] == 42 and C.load_cursor(tmp_path, "b1")["pending"] == ["vol03"]
-    p = C.cursor_path(tmp_path, "b1")
+    assert C.load_cursor(tmp_path, "tbk0000000") is None                       # 没有 → 回全量
+    C.save_cursor(tmp_path, "tbk0000000", 42, ["vol03", "vol03"])
+    assert C.load_cursor(tmp_path, "tbk0000000")["seq"] == 42 and C.load_cursor(tmp_path, "tbk0000000")["pending"] == ["vol03"]
+    p = C.cursor_path(tmp_path, "tbk0000000")
     for bad in ("{半截", '{"seq": "x"}', '{"seq": -1}', '{"seq": 3, "pending": "vol01"}', "[]"):
         p.write_text(bad, encoding="utf-8")
-        assert C.load_cursor(tmp_path, "b1") is None                    # 缓存半截／读坏 → 回全量
+        assert C.load_cursor(tmp_path, "tbk0000000") is None                    # 缓存半截／读坏 → 回全量
 
 
 def _args(tmp_path, **kw):
     import argparse
-    d = dict(workspace=str(tmp_path / "ws"), text_id="b1", books="auto", no_pull=False, dry_run=False, child=False,
+    d = dict(workspace=str(tmp_path / "ws"), text_id="tbk0000000", books="auto", no_pull=False, dry_run=False, child=False,
              jobs=1, new_votes_only=True, fresh=False, no_publish=True)
     d.update(kw)
     return argparse.Namespace(**d)
@@ -573,7 +572,7 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     # 第一趟：没有游标 → 全量挑册（after=0）；vol02 没收完 → seq 不前移（CV0 12-02），记欠收 vol02、已挑到 held 7
     assert C.cmd_collect(_args(tmp_path)) == 2
     assert calls["fetch"] == [0] and sorted(calls["books"]) == ["vol01", "vol02"] and calls["pull"] == 1
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["seq"] == 0 and cur["held"] == 7 and cur["pending"] == ["vol02"]
     # 第二趟：没新票、但有欠收 → 照样拉库，只收 vol02，接着上趟进度（不 fresh）
     st["vol02"] = "synced"
@@ -581,7 +580,7 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     calls["fetch"].clear()
     assert C.cmd_collect(_args(tmp_path)) == 0
     assert calls["books"] == ["vol02"] and calls["fetch"] == [7] and calls["fresh"] == set()
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["pending"] == [] and cur["seq"] == 7 and "held" not in cur   # 全收完才前移
     # 第三趟：没新票、没欠收 → 不拉库、秒结束
     calls["books"].clear()
@@ -592,7 +591,7 @@ def test_new_votes_only_flow(tmp_path, monkeypatch):
     rows.append({"seq": 9, "vol": "03"})
     assert C.cmd_collect(_args(tmp_path)) == 0
     assert calls["books"] == ["vol03"] and calls["fresh"] == {"vol03"}
-    assert C.load_cursor(ws, "b1")["seq"] == 9
+    assert C.load_cursor(ws, "tbk0000000")["seq"] == 9
 
 
 def test_max_books_defers_rest_to_cursor(tmp_path, monkeypatch):
@@ -601,25 +600,25 @@ def test_max_books_defers_rest_to_cursor(tmp_path, monkeypatch):
     ws.mkdir()
     rows = [{"seq": 5, "vol": "01"}, {"seq": 6, "vol": "02"}, {"seq": 7, "vol": "03"}]
     calls = _stub_collect(monkeypatch, tmp_path, rows, {})
-    C.save_cursor(ws, "b1", 4, [])
+    C.save_cursor(ws, "tbk0000000", 4, [])
     assert C.cmd_collect(_args(tmp_path, max_books=2)) == 0             # 推到下趟不算失败
     assert len(calls["books"]) == 2
     deferred = sorted({"vol01", "vol02", "vol03"} - set(calls["books"]))
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["seq"] == 4 and cur["held"] == 7 and cur["pending"] == deferred and cur["fresh"] == deferred
     # 下趟：没新票、只有推过来的册 → 收它，且从头做（还没开做过）；全收完游标推到 7
     calls["books"].clear()
     assert C.cmd_collect(_args(tmp_path, max_books=2)) == 0
     assert calls["books"] == deferred and calls["fresh"] >= set(deferred)
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["seq"] == 7 and cur["pending"] == [] and "fresh" not in cur
     # 欠收的先收：vol01 欠（接着做，不 fresh）＋ vol02、vol03 新票，max 1 → 只收 vol01
-    C.save_cursor(ws, "b1", 7, ["vol01"], held=7)
+    C.save_cursor(ws, "tbk0000000", 7, ["vol01"], held=7)
     rows += [{"seq": 8, "vol": "02"}, {"seq": 9, "vol": "03"}]
     calls["books"].clear()
     assert C.cmd_collect(_args(tmp_path, max_books=1)) == 0
     assert calls["books"] == ["vol01"]
-    cur = C.load_cursor(ws, "b1")
+    cur = C.load_cursor(ws, "tbk0000000")
     assert cur["seq"] == 7 and cur["held"] == 9 and cur["pending"] == ["vol02", "vol03"] and cur["fresh"] == ["vol02", "vol03"]
 
 
@@ -630,15 +629,15 @@ def test_new_votes_only_fetch_fail_keeps_cursor(tmp_path, monkeypatch, pending):
     ws = tmp_path / "ws"
     ws.mkdir()
     _stub_collect(monkeypatch, tmp_path, [{"seq": 9, "vol": "03"}], {})
-    C.save_cursor(ws, "b1", 7, pending, held=8 if pending else None)
-    before = C.load_cursor(ws, "b1")
+    C.save_cursor(ws, "tbk0000000", 7, pending, held=8 if pending else None)
+    before = C.load_cursor(ws, "tbk0000000")
 
     def boom(*a, **k):
         raise SystemExit("读网站收件箱失败：HTTP 500（/v1/web/inbox）")
     monkeypatch.setattr(WI, "fetch", boom)
     with pytest.raises(SystemExit):
         C.cmd_collect(_args(tmp_path))
-    after = C.load_cursor(ws, "b1")
+    after = C.load_cursor(ws, "tbk0000000")
     assert after["seq"] == 7 and after["pending"] == pending and after.get("held") == before.get("held")
 
 
@@ -646,9 +645,9 @@ def test_new_votes_only_dry_run_keeps_cursor(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
     _stub_collect(monkeypatch, tmp_path, [{"seq": 5, "vol": "01"}], {"vol01": "dry-run"})
-    C.save_cursor(ws, "b1", 1, [])
+    C.save_cursor(ws, "tbk0000000", 1, [])
     C.cmd_collect(_args(tmp_path, dry_run=True))
-    assert C.load_cursor(ws, "b1")["seq"] == 1                           # 演练不动游标
+    assert C.load_cursor(ws, "tbk0000000")["seq"] == 1                           # 演练不动游标
 
 
 def test_release_tier_and_carve(tmp_path, monkeypatch):
@@ -656,15 +655,17 @@ def test_release_tier_and_carve(tmp_path, monkeypatch):
     pairs = C.context_pairs()
     grp = {"兩": {"雨"}, "雨": {"兩"}}
     assert C.release_tier("曰", "日", "", pairs, groups=grp) == "A"
-    assert C.release_tier("千", "干", "", pairs, groups=grp) != "A"       # 12-05 Book 定：千干走 G 档（不再 A）
+    assert C.release_tier("曰", "山", "", pairs, groups=grp) == "A"       # 12-13：混用组里的字不再要求与机器首选／整理本同组
+    assert C.release_tier("曰", "山", "", pairs, groups=grp, strict_mates=True) == "C"
+    assert C.release_tier("千", "干", "", pairs, groups=grp) == "A"       # 12-12 用户特批：千干进 A 档（cv wenyi.json 组 qg，全局）；12-05 曾定走 G 档
     assert C.release_tier("兩", "雨", "雨", pairs, groups=grp) == "G"       # 12-03：同一形近字组按文意放
     assert C.release_tier("兩", "兩", "雨", pairs, groups=grp) == "B"
     assert C.release_tier("由", "山", "岀", pairs, groups=grp) == "C"       # 组外不放
-    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}, groups=grp)      # 12-03：G 档无第二证据不放
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high"}, pairs, carve={}, groups=grp, strict=True)      # 12-03：G 档无第二证据不放
     assert C.release_gate("兩", "雨", "雨", {"conf": "high", "ev": ["vision"]}, pairs, carve={}, groups=grp) is None
-    assert C.release_gate("兩", "雨", "雨", {"conf": "high", "sources": ["佩文韻府卷三"]}, pairs, carve={}, groups=grp)   # 12-04：推翻机器首选只认看图
+    assert C.release_gate("兩", "雨", "雨", {"conf": "high", "sources": ["佩文韻府卷三"]}, pairs, carve={}, groups=grp, strict=True)   # 12-04：推翻机器首选只认看图
     assert C.second_evidence({"prompt_ver": "vis-o1"}) == "vision" and C.second_evidence({"conf": "high"}) == ""
-    assert C.release_gate("由", "山", "岀", {"conf": "high"}, pairs, carve={}, groups=grp)
+    assert C.release_gate("由", "山", "岀", {"conf": "high"}, pairs, carve={}, groups=grp, strict=True)
     cv = {"刺": {"剌"}, "剌": {"刺"}}
     assert C.release_gate("刺", "剌", "剌", {"conf": "high"}, pairs, carve=cv, groups={"刺": {"剌"}})   # 刻形字对不放
     assert C.release_gate("刺", "刺", "", {"conf": "high"}, pairs, carve=cv) is None
@@ -786,17 +787,22 @@ def test_g_overturn_machine_needs_vision():
     """12-04：G 档里 AI 推翻机器首选（整理本无字或同机器首选）只认看图路。"""
     grp = {"兩": {"雨"}, "雨": {"兩"}}
     h = {"conf": "high"}
-    assert C.release_gate("兩", "雨", "", {**h, "sources": ["x"]}, {}, groups=grp, carve={})        # 检索不够
-    assert C.release_gate("兩", "雨", "", {**h, "ev": ["vision"]}, {}, groups=grp, carve={}) is None
-    assert C.release_gate("兩", "兩", "雨", {**h, "sources": ["x"]}, {}, groups=grp, carve={}) is None   # B 档
+    assert C.release_gate("兩", "雨", "", {**h, "sources": ["x"]}, {}, groups=grp, carve={}, strict=True)        # 检索不够
+    assert C.release_gate("兩", "雨", "", {**h, "ev": ["vision"]}, {}, groups=grp, carve={}, strict=True) is None
+    assert C.release_gate("兩", "兩", "雨", {**h, "sources": ["x"]}, {}, groups=grp, carve={}, strict=True) is None   # B 档
 
 def test_admit_gate_writer():
     """写裁定的路径用同一个闸：G 档无第二证据 admit_ok 不该为真（用户 12-03）。"""
     assert C.admit_gate("曰", "日", "", {"conf": "high"}) is None            # A 档
-    assert "盲二选一" in C.admit_gate("龍", "龍", "魚", {"conf": "high"})          # B 档但机器≠参校且不同组：不盲二选一（cv db853be，12-10）
+    assert "盲二选一" in C.admit_gate("龍", "龍", "魚", {"conf": "high"})          # B 档但机器≠参校且不同组：盲二选一任何置信度都拦（cv db853be，12-10；12-13 晚再定）
+    assert "盲二选一" in C.admit_gate("龍", "龍", "魚", {"conf": "mid"})
     assert C.admit_gate("龍", "龍", "龍", {"conf": "high"}) is None          # B 档：机器＝整理本
-    assert C.admit_gate("龍", "魚", "鳥", {"conf": "high"})                   # 组外 C 档不放
-    assert C.admit_gate("龍", "龍", "", {"conf": "mid"})
+    assert C.admit_gate("龍", "魚", "鳥", {"conf": "high"}) is None          # 12-13：组外 C 档高置信也放
+    assert C.admit_gate("龍", "魚", "鳥", {"conf": "mid"})                   # 中置信无证据不放
+    assert C.admit_gate("龍", "龍", "", {"conf": "mid"}) is None             # 中置信＝机器首选（E1）放
+    assert C.admit_gate("龍", "魚", "", {"conf": "high"}) is None            # ref_gap 高置信放
+    assert C.admit_gate("龍", "魚", "鳥", {"conf": "low"}, ) and C.admit_gate("龍", "魚", "鳥", {"conf": "low", "ev": ["vision"], "sources": ["x"]}) is None   # 低置信要 ≥2 个证据（E2 看图＋E3 检索；机器≠参校无 E1）
+    assert C.admit_gate("龍", "魚", "鳥", {"conf": "low"})
 
 
 def test_apply_edits_human_lacuna_sets_lacuna_and_drops_guess():
@@ -836,14 +842,20 @@ def test_release_gate_k_coord(tmp_path):
     """K 档（12-10）：ref_gap 且 AI 字≠机器首选，coord 整理本字＝AI 字，须邻格佐证 ≥3/4；默认不传行为不变。"""
     pairs = C.context_pairs()
     r = {"conf": "high", "ab": ["于", "于"], "conf_ab": ["high", "high"]}
-    assert C.release_gate("于", "子", "", r, pairs, groups={})                                   # 不传 coord：ref_gap 照旧不放
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于")                    # 无佐证不放
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(2, 4))
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(3, 3))  # 邻格不足 4
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(3, 4)) is None
-    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="子", coord_agree=(4, 4))   # coord 字≠AI 字
-    assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={}, ref_coord="于", coord_agree=(4, 4))  # 前提不变
-    assert C.release_gate("于", "子", "末", r, pairs, groups={}, ref_coord="于", coord_agree=(4, 4))  # 包里有 ref 时 coord 不起作用
+    assert C.release_gate("于", "子", "", r, pairs, groups={}) is None                          # 12-13 晚：高置信 ref_gap 也放，K 只在中低置信里算证据
+    rm = {**r, "conf_ab": ["high", "mid"]}                                                       # 中置信：要 ≥1 个证据
+    assert C.release_gate("于", "子", "", rm, pairs, groups={})
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="于")                   # 无佐证不放
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="于", coord_agree=(2, 4))
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="于", coord_agree=(3, 3))  # 邻格不足 4
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="于", coord_agree=(3, 4)) is None
+    assert C.release_gate("于", "子", "", rm, pairs, groups={}, ref_coord="子", coord_agree=(4, 4))   # coord 字≠AI 字
+    assert C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(3, 4), strict=True) is None
+    assert "邻格佐证" in C.release_gate("于", "子", "", r, pairs, groups={}, ref_coord="于", coord_agree=(2, 4), strict=True)
+    assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={}, ref_coord="于", coord_agree=(4, 4), strict=True)  # 旧口径：非 high 不放
+    assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={}, ref_coord="于", coord_agree=(4, 4)) is None      # 12-13：中置信有 coord 证据放
+    assert C.release_gate("于", "子", "", {**r, "conf": "mid"}, pairs, groups={})                     # 中置信无证据不放
+    assert C.release_gate("于", "子", "末", r, pairs, groups={}, ref_coord="于", coord_agree=(4, 4), strict=True)  # 包里有 ref 时 coord 不起作用（旧口径）
 
 
 def test_human_u_sweep(tmp_path, monkeypatch):
@@ -882,28 +894,49 @@ def test_k_tier_coord_agree_of():
     r = {"conf": "high", "ab": ["干", "干"], "conf_ab": ["high", "high"]}
     g = {"干": {"千"}}
     assert C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(3, 4)) is None
-    assert "邻格佐证" in C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(2, 4))
-    assert C.release_gate("干", "", "", r, {}, groups=g, carve={})        # 不给 coord_agree 不放
+    assert "邻格佐证" in C.release_gate("干", "", "", r, {}, groups=g, carve={}, ref_coord="干", coord_agree=(2, 4), strict=True)
+    assert C.release_gate("干", "", "", r, {}, groups=g, carve={}, strict=True)        # 不给 coord_agree 不放（旧口径）
 
 
 def test_diff_hold_ref_diff_blind():
     H = {"conf": "high"}
     for ch in ("天", "地"):
-        why = C.release_gate(ch, "天", "地", H, {}, groups={}, carve={}, diff_hold=True)
+        why = C.release_gate(ch, "天", "地", H, {}, groups={}, carve={}, diff_hold=True, strict=True)
         assert why and "盲二选一" in why
-        assert C.release_gate(ch, "天", "地", H, {}, groups={}, carve={}) is None      # 关＝旧口径
+        assert C.release_gate(ch, "天", "地", H, {}, groups={}, carve={}, strict=True) is None      # 关＝旧口径
     G = {"大": {"太"}, "太": {"大"}}
-    assert C.release_gate("大", "大", "太", H, {}, groups=G, carve={}, diff_hold=True) is None   # 同属形近组
-    assert C.release_gate("日", "日", "曰", H, {"日": {"曰"}, "曰": {"日"}}, groups={}, carve={}, diff_hold=True) is None
-    assert C.release_gate("天", "天", "天", H, {}, groups={}, carve={}, diff_hold=True) is None
-    assert C.release_gate("天", "天", "", H, {}, groups={}, carve={}, diff_hold=True) is None
-    assert C.admit_gate("天", "天", "地", H, book=None)        # 写入器路径缺省开
+    assert C.release_gate("大", "大", "太", H, {}, groups=G, carve={}, diff_hold=True, strict=True) is None   # 同属形近组
+    assert C.release_gate("日", "日", "曰", H, {"日": {"曰"}, "曰": {"日"}}, groups={}, carve={}, diff_hold=True, strict=True) is None
+    assert C.release_gate("天", "天", "天", H, {}, groups={}, carve={}, diff_hold=True, strict=True) is None
+    assert C.release_gate("天", "天", "", H, {}, groups={}, carve={}, diff_hold=True, strict=True) is None
+    assert C.admit_gate("天", "天", "地", H, book=None)      # 12-13 晚：盲二选一任何置信度都拦
+    assert C.admit_gate("天", "天", "地", {"conf": "mid"}, book=None)  # 写入器路径缺省开：中置信盲二选一不放
 
 
 def test_ref_tier_relaxes_only_machine_pick():
     H = {"conf": "high"}
     for tier in ("high", "mid"):
-        assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier) is None
-        assert C.release_gate("地", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier)
-    assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier="very_high")
+        assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier, strict=True) is None
+        assert C.release_gate("地", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier=tier, strict=True)
+    assert C.release_gate("天", "天", "地", H, {}, groups={}, carve={}, diff_hold=True, ref_tier="very_high", strict=True)
     assert C.admit_gate("天", "天", "地", H, ref_tier="mid") is None
+
+
+def test_release_gate_1213_confidence_tiers():
+    """用户 12-13：高置信过硬拦项就放；中置信要 ≥1 个其他证据；低置信不放；硬拦项不论置信度都拦。"""
+    H = {"conf": "high", "ab": ["兩", "兩"], "conf_ab": ["high", "high"]}
+    M = {"conf": "high", "ab": ["兩", "兩"], "conf_ab": ["high", "mid"]}
+    grp = {"兩": {"雨"}, "雨": {"兩"}}
+    assert C.release_gate("兩", "雨", "雨", H, {}, groups=grp, carve={}) is None                    # G 档推翻两源：高置信不要看图
+    assert C.release_gate("兩", "雨", "雨", M, {}, groups=grp, carve={})                           # 中置信无证据
+    assert C.release_gate("兩", "雨", "雨", {**M, "ev": ["vision"]}, {}, groups=grp, carve={}) is None   # E2
+    assert C.release_gate("兩", "雨", "雨", {**M, "sources": ["x"]}, {}, groups=grp, carve={})     # 推翻机器首选检索不够
+    assert C.release_gate("兩", "雨", "雨", {"conf": "low"}, {}, groups=grp, carve={})
+    assert C.release_gate("兩", "雨", "雨", {**H, "pick2": True}, {}, groups=grp, carve={})         # 硬拦：二选一盲读
+    assert C.release_gate("兩", "雨", "雨", {**H, "vis": {"c": "雨"}}, {}, groups=grp, carve={})    # 硬拦：看图相反
+    assert C.release_gate("兩", "雨", "雨", H, {}, groups=grp, carve={"兩": {"雨"}})               # 硬拦：刻形字对
+    assert C.release_gate("兩", "雨", "雨", {**H, "in_name": True}, {}, groups=grp, carve={})       # 硬拦：专名
+    pairs = {"戍": {"戌"}, "戌": {"戍"}}                                                            # 混用组高置信：不要求与机器首选／整理本同组；专名仍拦
+    Hw = {"conf": "high", "ab": ["戍", "戍"], "conf_ab": ["high", "high"]}
+    assert C.release_gate("戍", "戊", "戊", Hw, pairs, groups={}, carve={}) is None
+    assert C.release_gate("戍", "戊", "戊", {**Hw, "in_name": True}, pairs, groups={}, carve={})

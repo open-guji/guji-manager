@@ -2,6 +2,7 @@
 
 窗口内跑会往中心库写的命令（如 ``pending-settle --apply``）会和那条线的推库撞（StaleBase、重复写），所以窗口内拒绝；
 ``--force-window`` 越过，并把越过记进 stderr 与 ``GUJI_WRITE_WINDOW_LOG`` 指的文件（缺省 ``~/.guji/force_window.log``）。
+**缺省关闭**（设 ``GUJI_WRITE_WINDOW=1`` 恢复）；写库互斥以写库锁 ``write_lock`` 为准。
 只看分钟（UTC 与洛杉矶整点差，分钟相同）；锁文件另由收单的 ``scripts/vol_gate.py`` 管，这里不读网络。
 """
 from __future__ import annotations
@@ -15,7 +16,14 @@ DIAN, QTW = "96mid1ogzk", "995ejelvk0"
 WS_BOOK = {"siku-zongmu": DIAN, DIAN: DIAN, QTW: QTW}
 
 
+def enabled() -> bool:
+    """固定分钟窗口缺省关（12-12：窗口约定已由写库锁 write_lock 取代，待办 #20）；设 GUJI_WRITE_WINDOW=1 才开。"""
+    return os.environ.get("GUJI_WRITE_WINDOW", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def in_window(minute: int, book: str) -> bool:
+    if not enabled():
+        return False
     if book == QTW:
         return minute >= 45 or minute <= 5
     if book == DIAN:

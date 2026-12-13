@@ -95,6 +95,23 @@ def code_problems(n: int, ws: Path | None) -> list[str]:
     return [f"书仓 code/ 工作副本与 k{n} 清单不一致：{'；'.join(d[:5])}{' …' if len(d) > 5 else ''}"] if d else []
 
 
+def vol_coexist_problems(ws: Path | None = None) -> list[str]:
+    """册名并存即报（唯一真源整改 12-12）：册 yaml 里 02 与 2 这种数值相同又互无 aliases，交单前就拦——
+    cv 不会互读两边事件，之后 02 对 2 的事（#1865/#1881/#1884/#1920）都从这来。读不到册表不拦（给空）。"""
+    try:
+        from .._cv import alias_map, books_dir
+        from ..u_migrate import coexist_names
+        d = books_dir(ws)
+        if d is None or not Path(d).is_dir():
+            return []
+        amap = alias_map(d)
+        table = [(p.stem, sorted(a for a, n in amap.items() if n == p.stem)) for p in sorted(Path(d).glob("*.yaml"))]
+        return [f"册名并存且互无 aliases：{'、'.join(g)}（数值相同，cv 不互读事件；是同一册就在现名册 yaml 写 aliases，详见 `guji uid check-vol`）"
+                for g in coexist_names(table)]
+    except Exception:                                    # noqa: BLE001 —— 读不到不拦交单
+        return []
+
+
 def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
     """返回 {rows: [{book, pins}], problems: [str], values: {键: {值: [册…]}}}。"""
     from ..ops.group_config import parse_ref, rename_warning
@@ -130,6 +147,7 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
             problems.append(f"{k} 全批不一致：" + "，".join(parts))
     for n in sorted({v for v in values["code"] if isinstance(v, int)}):
         problems += code_problems(n, ws)
+    problems += vol_coexist_problems(ws)
     try:                                                 # 钉的语料号早于所钉 cv 的仓内语料文件：只提示不拦（GM2 11-30，CV0 要）
         from ..ops.corpus_repo_drift import check_books
         warnings += check_books(rows, ws, expect.get("cv_version"))

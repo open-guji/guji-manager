@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from guji_manager.collect import admit_gate  # noqa: E402
+from guji_manager.collect import admit_gate, overturn_kind  # noqa: E402
 
 
 def main(argv):
@@ -35,11 +35,18 @@ def main(argv):
             if p.get("level") == "human" or e.get("actor") == "user" or not p.get("cell"):
                 continue
             last[(e.get("book") or p["cell"].split(":")[0], p["cell"])] = (e.get("ts") or "", p)
-    tot, bad = Counter(), defaultdict(Counter)
+    tot, bad, ovr = Counter(), defaultdict(Counter), defaultdict(Counter)
     for (book, cell), (_, p) in sorted(last.items()):
         if (book, cell) in human or not p.get("admit_ok") or not p.get("char"):
             continue
         tot[book] += 1
+        top = p.get("lib_top") or []
+        mg = p.get("lib_margin")
+        if mg is None and len(top) >= 2 and all(isinstance(x, dict) and x.get("s") is not None for x in top[:2]):
+            mg = top[0]["s"] - top[1]["s"]
+        k = overturn_kind(p["char"], p.get("machine") or "", p.get("ref") or "", mg)
+        if k:
+            ovr[book][k] += 1
         why = admit_gate(p["char"], p.get("machine") or "", p.get("ref") or "", p)
         if why:
             bad[book][why.split("，")[0][:30]] += 1
@@ -47,6 +54,8 @@ def main(argv):
                 print(book, cell, p["char"], p.get("machine"), p.get("ref"), why)
     for b in sorted(tot):
         print(f"{b}: admit_ok={tot[b]} 不过闸={sum(bad[b].values())} {dict(bad[b])}")
+        if ovr[b]:     # 「推翻机器首选」只数机器首选有证据的（库分差≥0.01）；<0.01 记「机器无证据」不计入推翻（GM3 12-13，只改报数）
+            print(f"   推翻机器首选={ovr[b]['overturn']} 机器无证据(库分差<0.01，不计入推翻)={ovr[b]['no_evidence']} 分差不明={ovr[b]['overturn_unknown_margin']}")
 
 
 if __name__ == "__main__":

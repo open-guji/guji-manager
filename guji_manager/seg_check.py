@@ -507,7 +507,8 @@ def recall(ruler: list[dict], rows: dict[str, list], products_dir: Path, books: 
             "missed": [f"{b}:{p}:{c}" for b, p, c in target if (b, p, c) not in anyhit]}
 
 
-def defect_rows(books: list[str], pages: set[int] | None, skip: dict[str, set[int]], ws: Path | None) -> list[tuple]:
+def defect_rows(books: list[str], pages: set[int] | None, skip: dict[str, set[int]], ws: Path | None,
+                incomplete: list[str] | None = None) -> list[tuple]:
     """同字对照切坏检测（`review.seg_defect.book_flags`，有尺子：殿本列端 677 块，切笔查全 0.69／查准 0.84，
     带框 0.60／0.79）→ 筛查表行 (book, page, col, seg_kind, "格号 特征 程度")。书级阈值取 `SELFCHECK_BOOKS`
     （按工作区的 book-text id），没登记的书用殿本口径（查带框）。缺 seed_admit 等产物的册跳过并提示。"""
@@ -529,6 +530,8 @@ def defect_rows(books: list[str], pages: set[int] | None, skip: dict[str, set[in
             rs, _meta = sd.book_flags(b, store, cache, opts, pages=pgs)
         except Exception as e:  # noqa: BLE001
             print(f"⚠️ {b}：同字对照切坏检测没跑成（{type(e).__name__}: {e}），列清单里不含并格／切笔／带框", file=sys.stderr)
+            if incomplete is not None:
+                incomplete.append(f"{b}：同字对照切坏检测没跑成（{type(e).__name__}: {e}；缺 torch／权重／原图？）")
             continue
         for r in rs:
             parts = str(r["格号"]).split(":")
@@ -772,7 +775,7 @@ def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path) -> list
 def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dict[str, set[int]] | None = None,
         head_pages: int = 0, cell_checks: bool = True, causes: bool = True, montage_limit: int = 60,
         ruler_tsv: Path | None = None, defect: bool = True, ws: Path | None = None,
-        allow_no_image: bool = False) -> tuple[str, int]:
+        allow_no_image: bool = False, allow_incomplete: bool = False) -> tuple[str, int]:
     from ._cv import products_root
     try:
         from ._cv import screen_seg_book, write_seg_screen_report
@@ -814,8 +817,21 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
         # 12-10 T29（QTW 随机看图报告）：没拉原图时看图类检查整列静默跳过、结论像「没问题」；改成拒跑，要越过显式给 --allow-no-image
         raise SystemExit(f"❌ {'、'.join(no_img)}：有列没有列图，看图类检查（半格宽、格高离群、劈字、漏切块）会被整列跳过，结论不完整；"
                          f"先 `guji source pull {no_img[0]}` 拉原图再跑（确要越过：--allow-no-image 或 GUJI_SEG_ALLOW_NO_IMAGE=1）")
+    incomplete: list[str] = []
+    for b in books:
+        if cell_checks and (counts.get(b) or {}).get("cut_through_off"):
+            incomplete.append(f"{b}：cut_through（格线劈字）没跑——缺 U-Net 归属裁判（torch／权重）")
+        if (counts.get(b) or {}).get("layout_prior_missing"):
+            incomplete.append(f"{b}：册配置点了格位表（layout_prior）但读不到，版式对格号／格位回退整项没查")
+        if (counts.get(b) or {}).get("pins_read_failed"):
+            incomplete.append(f"{b}：读 manual-cells 失败，钉子列被当普通列查")
     if defect:
-        rows["seg_defect"] = defect_rows(books, pages, skip, ws)
+        rows["seg_defect"] = defect_rows(books, pages, skip, ws, incomplete)
+    if incomplete:
+        if not (allow_incomplete or os.environ.get("GUJI_SEG_ALLOW_INCOMPLETE")):
+            # 待办 #11：检查没跑成时结论会像「0 需处理」；缺件（torch／权重／原图）一律报错，不静默放过
+            raise SystemExit("❌ seg check 有检查没跑成，结论不完整：\n  " + "\n  ".join(incomplete)
+                             + "\n补齐环境（torch、cv 权重、guji source pull <册>）再跑；确要越过：--allow-incomplete 或 GUJI_SEG_ALLOW_INCOMPLETE=1")
     write_seg_screen_report(rows, counts, out / "筛查")
     allrows = []
     hint = book_hint_flags(ws)

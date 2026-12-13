@@ -25,7 +25,6 @@ import sys
 import time
 import urllib.request
 
-BOOK_ID = "96mid1ogzk"          # 殿本；册 yaml 没写 book_id、工作区目录名也认不出时的老口径（只对 volNN）
 _BOOK_ID_RE = re.compile(r"[0-9a-z]{10}")
 DATA = "https://data.openguji.com"
 
@@ -81,11 +80,10 @@ def ident(book: str, ws: str | None = None) -> tuple[str | None, str | None]:
             from .review.pending_items import text_id_of_ws
             bid = text_id_of_ws(ws)
         if not (bid and _BOOK_ID_RE.fullmatch(bid)):
-            bid = BOOK_ID if re.fullmatch(r"vol\d+", book) else None
+            bid = None                     # 不再把 volNN 缺省当殿本：认不出书 id 就报缺，别的书不误指殿本
         return bid, v.chapter
-    except Exception:  # noqa: BLE001 —— 老 cv：只认殿本 volNN
-        m = re.fullmatch(r"vol(\d+)", book)
-        return (BOOK_ID, m.group(1).zfill(3)) if m else (None, None)
+    except Exception:  # noqa: BLE001 —— 老 cv 没有 volume_of：认不出，报缺（不再按殿本 volNN 猜）
+        return (None, None)
 
 
 def book_text_dir(book_text: str, book_id: str) -> str:

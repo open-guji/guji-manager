@@ -218,6 +218,7 @@ def test_overlay_verify_catches_misalignment():
 BT = Path(os.environ.get("GUJI_BOOK_TEXT") or "/home/user/open-guji/book-text")   # book-text 检出；不在就跳过
 
 
+@pytest.mark.local_state
 @pytest.mark.skipif(not (BT / "scripts/book-text/remap_anchors.py").is_file(), reason="无 book-text 检出")
 def test_remap_lib_smoke():
     from guji_manager.closeout import remap_lib

@@ -110,13 +110,45 @@ def _event_rows_since(rev: int | None = None, since_ts: str | None = None):
     return [({"unit": u, "key": k}, {"cell": c}) for u, k, c in rows]
 
 
-def changed_pages(book: str, since_rev: int | None, rows=None, since_ts: str | None = None) -> set[int]:
+DECISION_BACKOFF_H = 6        # 铺底包 created 是存包时间，晚于它读库的时刻（整册包要跑好几小时）；往前退 6 小时，只会多算页不会漏
+
+
+def _norm_book(b) -> str:
+    s = str(b or "").lower()
+    s = s[3:] if s.startswith("vol") else s
+    return s.lstrip("0") or "0"
+
+
+def decision_cells_since(book: str, since_ts: str, ws: str | None = None):
+    """text_decision（单字人裁，12-12 起不在 events 里）入库时间晚于 ``since_ts`` 的行：[(target, payload)]，同 ``_event_rows_since`` 形状。
+    按 ``ingestedAt`` 判（Worker v0.1.32），不按 rev（text_decision 不记 changes）。"""
+    from datetime import datetime, timedelta, timezone
+    from ..decisions_client import DecisionsClient
+    if ws is None:
+        from ..datastore import packs as PK
+        ws = PK._ws_name()
+    t = datetime.fromisoformat(str(since_ts).replace("Z", "+00:00")) - timedelta(hours=DECISION_BACKOFF_H)
+    since = t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    out = []
+    for r in DecisionsClient().iter_since_ingested(ws, since):
+        if _norm_book(r.get("book")) != _norm_book(book):
+            continue
+        k = r.get("cellKey") or r.get("cell_key")
+        if k:
+            parts = str(k).split(":")
+            out.append(({"unit": "cell", "key": f"{book}:{':'.join(parts[-3:])}"}, {}))    # 键可带或不带册号，统一成本册号开头
+    return out
+
+
+def changed_pages(book: str, since_rev: int | None, rows=None, since_ts: str | None = None, decision_since: str | None = None) -> set[int]:
     """中心库 rev > ``since_rev`` 之后有人裁／AI 裁定入库的页。
 
     按入库 rev 而不是事件 ts 判：ts 是判定时间，裁定早判、晚推库的会被 ts 口径漏掉（全唐文 閒 14 条，11-20）；
     rev 是写进库那一刻的版本，铺底包记着自己跑时的 rev，两边同一把尺。老包没记 rev 的，退而用库里的入库时间
     ``ingested_at`` 比包的 created（都是入库／存包的墙钟时间，不是判定时间，不会像 ts 那样漏）。"""
     rows = _event_rows_since(since_rev, since_ts) if rows is None else rows
+    if decision_since:                       # 12-13：单字人裁搬进 text_decision，events 里再没有；另读一路（按入库时间）
+        rows = list(rows) + decision_cells_since(book, decision_since)
     out: set[int] = set()
     for target, payload in rows:
         keys = []
@@ -173,7 +205,7 @@ def resolve(raw: dict) -> None:
             return
         print(f"ⓘ 铺底包 {man.get('label')} 没记中心库 rev（老包），改按入库时间晚于 {since_ts} 判", file=sys.stderr)
     try:
-        pages = changed_pages(book, rev, since_ts=since_ts)
+        pages = changed_pages(book, rev, since_ts=since_ts, decision_since=man.get("created"))
     except BaseException as e:  # noqa: BLE001
         if explicit:
             sys.exit(f"✗ --pages auto 读不了中心库事件（{type(e).__name__}: {str(e)[:120]}）；要整册写 --pages all")

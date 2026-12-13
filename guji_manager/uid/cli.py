@@ -82,6 +82,8 @@ def cmd_init(a) -> None:
     elif a.from_book_text:
         if not a.text_id:
             sys.exit("--from-book-text 要给 --text-id <书 ID>")
+        from ..textid import require_text_id
+        a.text_id = require_text_id(a.text_id, what="--text-id")
         from ..online_lists import book_text_dir
         from ..swap import chapter_of
         d = Path(book_text_dir(a.from_book_text, a.text_id)) / a.edition

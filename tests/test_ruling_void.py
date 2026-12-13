@@ -138,3 +138,33 @@ def test_check_import_audit_more_than_events_drop():
     import pytest
     with pytest.raises(SystemExit):
         check_import({"per_table": {"events": {"delete": 2}, "list_rows": {"insert": 2}}}, 2, 3, 5)
+
+
+class _FakeDC:
+    def __init__(self, pages):
+        self.pages = pages
+
+    def rows_page(self, ws, since_seq=0, book=None, **kw):
+        return self.pages[since_seq]
+
+
+def _row(i, key, u, shape="於", level="ai", batch="bX"):
+    return {"id": i, "ws": "w", "book": "02", "unit": "cell", "u": u, "cell_key": key, "kind": "confirm", "value": shape,
+            "level": level, "submitted_by": "claude-x", "source": "llm", "batch": batch, "ts": "2026-12-12T00:00:00Z", "note": "", "extra": {}}
+
+
+def test_decision_only_rows_counted_in_plan():
+    """只在 text_decision 里有的行：decision_files 还原成事件后 plan 能命中、计入 drop。"""
+    from guji_manager.datastore.ruling_void import decision_files, plan
+    dc = _FakeDC({0: ([_row("e1", "02:1:1:1a", 11), _row("e2", "02:1:1:2a", 12)], 2, False)})
+    files = decision_files("w", ["02"], dc=dc)
+    p = plan(files, ["02:1:1:1a"], [], None, "confirm", "bX")
+    assert [r["id"] for r in p["drop"]] == ["e1"] and not p["drop"][0]["human"]
+
+
+def test_decision_files_paging_stuck_raises():
+    import pytest
+    from guji_manager.datastore.ruling_void import decision_files
+    dc = _FakeDC({0: ([_row("e1", "02:1:1:1a", 11)], 0, True)})
+    with pytest.raises(SystemExit):
+        decision_files("w", ["02"], dc=dc)

@@ -193,6 +193,7 @@ def _workspace_data_dir():
     return None
 
 
+@pytest.mark.local_state
 def test_sql_copy_matches_workspace_data():
     """上面拷的表达式、Worker 的 HUMAN_VS 与 guji-workspace-data 里的现行版一致（同级目录没有那个仓就跳过）。"""
     d = _workspace_data_dir()

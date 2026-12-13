@@ -10,7 +10,7 @@ import pytest
 
 from guji_manager import cli_cellvotes as C
 
-BOOK, REV = "sitebk01", "004-r3"
+BOOK, REV = "sitebk0001", "004-r3"
 
 
 def vote(a, choice, char="", voter="00000000-0000-7000-8000-000000000001", ts=1, **kw):

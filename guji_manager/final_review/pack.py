@@ -213,3 +213,43 @@ def key_windows(pkg, cell_ids, sort_fn, width):
             seq = [c for c in _reading(seed[pg], sort_fn) if "excluded" not in (c.get("doubts") or [])]
             win.update(vis_windows(seq, amap, width, want))
     return win
+
+
+_NOT_REF = set("〓▣□ \u3000")
+
+
+def coord_context(pkg, cell_ids, sort_fn, n=2):
+    """K 档邻格佐证（规则文档第 17 节）：按读序取每格前后各 ``n`` 格（跨页、去 excluded），
+    读 align_ref 的坐标对位（``coord[].ref_char``，备选切法列按 alt_draft）当邻格的 coord 整理本字，
+    和邻格已定字（放行字，没有就机器首选）比。→ {id: (本格 coord 字, (k, 邻格数))}；本格没有 coord 字的不出。"""
+    from ..collect import coord_agree_of
+    from ..alt_cut import align_ref_alt
+    byvol: dict[str, set[int]] = {}
+    for i in cell_ids:
+        byvol.setdefault(i.split(":")[0], set()).add(int(i.split(":")[1]))
+    out = {}
+    for vol, pages in byvol.items():
+        seed = {_pageno(f): layer_strict(json.load(open(f, encoding="utf-8"))) for f in map(str, decide_pages(f"{pkg}/{vol}"))}
+        coord: dict[str, str] = {}
+        for pg in sorted(set(pages) | {q + d for q in pages for d in (-1, 1)}):
+            if pg not in seed:
+                continue
+            ar = align_ref_alt(f"{pkg}/{vol}", f"p{pg:04d}.json")
+            for c in ar.get("coord") or []:
+                ch = c.get("ref_char")
+                if ch and ch not in _NOT_REF:
+                    coord[c["id"]] = ch
+        seq = []     # 整册读序 [(id, 已定字)]
+        for pg in sorted(seed):
+            for c in _reading(seed[pg], sort_fn):
+                if "excluded" in (c.get("doubts") or []):
+                    continue
+                seq.append((c["id"], c.get("char") or ""))
+        pos = {i: k for k, (i, _) in enumerate(seq)}
+        for i in cell_ids:
+            if i.split(":")[0] != vol or i not in pos or i not in coord:
+                continue
+            k = pos[i]
+            neigh = [(coord.get(seq[j][0], ""), seq[j][1]) for j in list(range(max(0, k - n), k)) + list(range(k + 1, min(len(seq), k + 1 + n)))]
+            out[i] = (coord[i], coord_agree_of(neigh))
+    return out

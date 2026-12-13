@@ -510,3 +510,17 @@ def test_succeeded_notified_without_waiting_for_queue(conn, monkeypatch):
     due = S.notify_due(conn)
     assert [[x["id"] for x in g["jobs"]] for g in due] == [[j["id"]]]
     assert S.notify_due(conn) == []
+
+
+def test_manager_pin_only_exact_version_claims(conn, monkeypatch):
+    """manager_pin：版本高于或低于钉的执行方都不领，恰好那一版才领。"""
+    import guji_manager
+    from guji_manager.jobs import spec as SP
+    pin = S.submit(conn, _spec("vol01", manager_pin="9.0.0", manager_min="9.0.0",
+                               manager_min_n=SP.version_n("9.0.0"), manager_max_n=SP.version_n("9.0.0")), "p1", by="A", why="测")
+    monkeypatch.setattr(guji_manager, "__version__", "9.0.1")
+    assert S.claim(conn, "w-hi", seen={"session": None, "done": 0}) is None      # 更新的不领
+    monkeypatch.setattr(guji_manager, "__version__", "9.0.0")
+    _set(conn, "INSERT INTO worker (name, runner) VALUES (?, ?)", "w-eq", "b7a637c7 m9.0.0")
+    j, _ = S.claim(conn, "w-eq")
+    assert j["id"] == pin["id"]

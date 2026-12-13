@@ -5,7 +5,7 @@ from guji_manager.review import pending_items as P
 
 
 def _store(tmp_path):
-    s = P.ItemStore.open(tmp_path, "t", "038")
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "038")
     s.add("10:1:1", {"note": "甲"}, by="t", src="human:t", u=1)
     s.add("10:1:2", {"note": "乙"}, by="t", src="human:t", u=2)
     s.add("10:1:3", {"note": "丙"}, by="t", src="human:t", u=3)
@@ -28,7 +28,7 @@ def test_plan_and_apply(tmp_path):
     assert live["10:1:3"] == (2, "withdrawn", "乙")                   # 人撤下的仍撤下
     assert not [r for r in s.by_state("open") if r["cell"] == "10:1:1"]
     s.save()
-    again = P.plan_remap(P.ItemStore.open(tmp_path, "t", "038"), m.get)
+    again = P.plan_remap(P.ItemStore.open(tmp_path, "tbk0000000", "038"), m.get)
     assert not again["move"] and not again["conflict"]               # 幂等
 
 

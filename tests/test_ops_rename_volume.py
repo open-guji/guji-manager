@@ -216,3 +216,17 @@ def test_refix_already_renamed_products(tmp_path):
     rollback(tmp_path / "bk")
     assert '"vol40:34:9:-1"' in pg.read_text(encoding="utf-8")
     assert json.loads((prod / "40" / "_renamed.json").read_text(encoding="utf-8"))["shamap"] == {"b" * 64: post}
+
+
+def test_events_rewrite_pagekey_and_dedupe():
+    """GUJI-789：--events 改写事件册段；verdicts 的 `册:页` id 也换；新旧名合并后的同 id 保留最后一条。"""
+    from guji_manager.ops.rename_volume import Rewriter, _dedupe_by_id
+    rw = Rewriter({"bxgb": "1"})
+    t = '{"id": "evt_bxgb-x_1", "batch": "bxgb-x", "target": {"book": "bxgb", "key": "bxgb:3:2:1"}, "payload": {"cell": "bxgb:3:2:1"}}'
+    out, n = rw.json_text(t)
+    assert '"book": "1"' in out and '"key": "1:3:2:1"' in out and '"cell": "1:3:2:1"' in out
+    assert 'evt_bxgb-x_1' in out and '"batch": "bxgb-x"' in out and n == 3
+    out, n = rw.json_text('{"id": "bxgb:12", "x": 1}\n{"id": "bxgb:12:3"}')
+    assert '"id": "1:12"' in out and '"id": "1:12:3"' in out
+    out, n = _dedupe_by_id('{"id": "a", "v": 1}\n{"id": "b"}\n{"id": "a", "v": 2}\n')
+    assert n == 1 and out == '{"id": "b"}\n{"id": "a", "v": 2}\n'

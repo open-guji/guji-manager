@@ -25,7 +25,7 @@
 不改什么
 --------
 - **R2 原图登记**（``source/by-ws/<ws>/<册>.json``）：``--apply`` 末尾给新名补一份指针（指向旧名同一书同一册，旧的不删）；漏了的书用 ``--r2-only --ws <工作区> --map 旧=新 … --apply`` 补（11-28 北行漏这步，取原图 404）。
-- **事件**（``feedback/events/``）：只追加，不改写；cv 读时按册 yaml 的 ``aliases`` 换名（cv #1970）。
+- **事件**（``feedback/events/``）：缺省只追加，不改写（cv 读时按册 yaml 的 ``aliases`` 换名，cv #1970）；``--events`` 一次改写成新名（12-12 用户定不再向后兼容，GUJI-789）。
 - **字形库**（``output/glyph_store/``）与一切实例 id（``v2:vol01:…``、``bare~r2~vol01~…``）：不透明编号，不改。
 - 原图目录（册 yaml ``raw_dir``）：照旧指向原处。
 - book-text 章号、待审单：归 ``ops/renumber``。
@@ -104,6 +104,8 @@ class Rewriter:
         # 列、格可以是负数：seed_admit 的补格 idx -1／-2…（`vol40:34:9:-1`，12-01 GM4 查出殿本改名包漏改）
         self._cell = re.compile(r'"(?:((?!(?:' + ns + r'):)[a-z][a-z0-9_]*:)(' + alt + r')([:/]\d)'
                                 r'|()(' + alt + r')(:\d+:-?\d+:-?\d|/\d))')
+        # 页键／列键（`册:页`、`册:页:列`）：只认 key／id／cell 这类字段的整值，免得误伤别的 "册:数字" 文本（12-12 GUJI-789 北行演练查出 verdicts 的 id）
+        self._pk = re.compile(r'("(?:key|id|cell|page_key)"\s*:\s*")(' + alt + r')(:\d+(?::-?\d+)*")')
         self._field = re.compile(r'("(?:' + "|".join(BOOK_FIELDS) + r')"\s*:\s*)"(' + alt + r')"')
         # yaml：不带引号也认，要求后面至少还有三段（册:页:列:格），免得误伤时刻之类
         self._yaml = re.compile(r'(?<![\w:~])(' + alt + r')(?=:\d+:-?\d+:-?\d)')
@@ -114,7 +116,8 @@ class Rewriter:
             return f'"{pre}{self.amap[old]}{rest}'
         t, a = self._cell.subn(cell, t)
         t, b = self._field.subn(lambda m: f'{m.group(1)}"{self.amap[m.group(2)]}"', t)
-        return t, a + b
+        t, c = self._pk.subn(lambda m: f'{m.group(1)}{self.amap[m.group(2)]}{m.group(3)}', t)
+        return t, a + b + c
 
     def yaml_text(self, t: str) -> tuple[str, int]:
         return self._yaml.subn(lambda m: self.amap[m.group(1)], t)
@@ -167,7 +170,7 @@ def _move(plan: Plan, src: Path, dst: Path) -> bool:
 
 
 def build_plan(amap: dict[str, str], data_dir: Path | None, products: Path | None, cache: Path | None,
-               shamap: dict[str, str] | None = None) -> Plan:
+               shamap: dict[str, str] | None = None, events: bool = False, keep_l2: bool = False) -> Plan:
     """`shamap`（`--repair`）：上次改名的产物 sha 对照表；内容里带这些旧 sha 的数据文件也要改写。"""
     plan = Plan(amap, products_root=products)
     clash = sorted(set(amap) & set(amap.values()))
@@ -221,7 +224,7 @@ def build_plan(amap: dict[str, str], data_dir: Path | None, products: Path | Non
             if p.suffix not in (".json", ".jsonl", ".yaml"):
                 continue
             rel = p.relative_to(data_dir).as_posix()
-            if rel.startswith(("feedback/events/", "output/glyph_store/")):
+            if rel.startswith("output/glyph_store/") or (rel.startswith("feedback/events/") and not events):
                 continue
             try:
                 t = p.read_text(encoding="utf-8")
@@ -231,7 +234,8 @@ def build_plan(amap: dict[str, str], data_dir: Path | None, products: Path | Non
             hit = bool(old_shas) and any(h in old_shas for h in _HEX.findall(t))
             if not (n or hit):
                 continue
-            if rel.startswith(REPORT_ONLY) or p.suffix == ".yaml" or _is_model(rel):
+            if (rel.startswith(REPORT_ONLY) and not (events and rel.startswith("feedback/events/"))) \
+                    or p.suffix == ".yaml" or _is_model(rel) or (keep_l2 and rel.startswith("config/groups/l2/")):
                 if n:
                     plan.leftovers.append(f"{rel}（{n} 处）")
                 continue
@@ -321,9 +325,38 @@ def apply(plan: Plan, backup: Path, shamap: dict[str, str] | None = None) -> dic
         mk.write_text(json.dumps(d, ensure_ascii=False, indent=0), encoding="utf-8")
         if str(mk) not in log["files"]:
             log["files"].append(str(mk))
+    # 改名后新旧名下的同一条合成一个主键：verdicts 的 items.jsonl 按 id 存、后者覆盖（与中心库同口径），保留最后一条
+    import re as _re
+    for f in list(log["files"]):
+        if _re.search(r"feedback/verdicts/.*items\.jsonl$", f):
+            edit(f, _dedupe_by_id)
     save_log()
     (backup / "shamap.json").write_text(json.dumps(prod_map, indent=0), encoding="utf-8")
     return log
+
+
+def _dedupe_by_id(t: str) -> tuple[str, int]:
+    """逐行 JSON 按 ``id`` 去重，保留最后一条（位置取最后一条所在处）；不是 JSON 的行原样保留。"""
+    lines = t.splitlines(keepends=True)
+    last: dict[str, int] = {}
+    for i, ln in enumerate(lines):
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and isinstance(d.get("id"), str):
+            last[d["id"]] = i
+    keep = []
+    for i, ln in enumerate(lines):
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            keep.append(ln)
+            continue
+        if isinstance(d, dict) and isinstance(d.get("id"), str) and last[d["id"]] != i:
+            continue
+        keep.append(ln)
+    return "".join(keep), len(lines) - len(keep)
 
 
 def _yaml_book(t: str, rw: Rewriter) -> tuple[str, int]:
@@ -414,6 +447,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ws", default=None, help="中心库工作区 id（R2 原图登记用）；缺省取 --data-dir 的目录名")
     ap.add_argument("--no-r2", action="store_true", help="--apply 时不补 R2 原图登记（新名指针）")
     ap.add_argument("--r2-only", action="store_true", help="只补 R2 原图登记（已改过名、当时漏了这步的书），配 --map 与 --ws；加 --apply 才写")
+    ap.add_argument("--events", action="store_true",
+                    help="同时改写 feedback/events/ 里事件的册名（格号册段、book 字段；id、batch 不动）。用户 12-12 定不再向后兼容：旧名记录一次改成新名，之后可删 aliases 兼容（GUJI-789）")
+    ap.add_argument("--keep-l2", action="store_true",
+                    help="config/groups/l2/ 语料表只报不改：它们登记在语料库版本里，改了推库会被「语料库 vN 登记的文件内容变了」拒（殿本 12-12）；要改就先 guji corpus build 出新版本")
     ap.add_argument("--repair", type=Path, help="已用旧版工具改过名的书：按当时的备份目录补改数据目录（配 --data-dir）")
     a = ap.parse_args(argv)
     if a.repair:
@@ -449,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
         for ln in r2_pointers(amap, ws, write=a.apply):
             print(ln)
         return 0
-    plan = build_plan(amap, a.data_dir, a.products, a.cache)
+    plan = build_plan(amap, a.data_dir, a.products, a.cache, events=a.events, keep_l2=a.keep_l2)
     print(json.dumps(plan.summary(), ensure_ascii=False, indent=2))
     for m in plan.moves:
         print(f"mv {m['from']} → {m['to']}")

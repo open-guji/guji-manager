@@ -88,6 +88,7 @@ class Cell:
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
     wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
     evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`）里的格：evict_review 码不再算 seg_defect（T27）
+    stage_gap: str = ""                                # 本格所在页／列的管线缺件（C01 detail）：ref_corpus（整理本配了读不到）／alt_cols（备选切分列键对不上）；空＝无
     frag: bool = False                                 # 格框明显小于本页同类格（半截字、墨点、框角），见 `FRAG_REL`；没读到 cell_shrink 就是 False
 
     @property
@@ -139,6 +140,7 @@ class Context:
     edge_tier: Callable[[str, str], str | None] | None = None   # 异体边分型 T1／T2／T3；给了就只认 T1、T2 算异体（V01 收窄）
     lib_split: Callable[[str], tuple[int, int]] | None = None   # 字 → (本书刻例数, 借来刻例数)，给 lib_missing 细分
     lib_own: Callable[[str], int] | None = None         # 字 → 本书版本的刻例数（n_confirmed）；L01–L03 边界用它
+    gap_chars: dict = field(default_factory=dict)               # 字 → 缺件 detail（group_prompt:<组>／group_model:<组>）：书层缺文意提示词／字组模型时，该组的字没法判（见 `stage_gap_chars`）；没给＝空
     glyph_pending: frozenset[str] = frozenset()                 # 私用码表里登记为「已判定待收」的永久编号；没给＝一个都不算
 
 
@@ -181,9 +183,9 @@ def _col(cid: str) -> str:
 
 
 def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=None, glyph_pending=(), edge_tier=None,
-                  lib_own=None, same_writing=None) -> Context:
+                  lib_own=None, same_writing=None, gap_chars=None) -> Context:
     ctx = Context(lib_n=lib_n, are_variants=are_variants, lib_split=lib_split, glyph_pending=frozenset(glyph_pending),
-                  edge_tier=edge_tier, lib_own=lib_own, same_writing=same_writing)
+                  edge_tier=edge_tier, lib_own=lib_own, same_writing=same_writing, gap_chars=dict(gap_chars or {}))
     for c in cells:
         if c.has_ref and c.char != c.ref:
             ctx.col_diff.setdefault(_col(c.id), set()).add(_row(c.id))
@@ -395,7 +397,22 @@ def _near_form(c: Cell, x: Context) -> bool:
 PIN_REMAPPED_DOUBT = "manual_cells_remapped"
 
 
+def gap_of(c: Cell, x: Context) -> str:
+    """这格的管线缺件（C01 detail）；没有就空串。优先级：格自带（整理本读不到、备选列键对不上）＞ 字组缺模型／提示词。
+    字组缺件只算「字组本该管、但没跑」的格：有整理本字、机器字≠整理本字、没有字组证据（`evidence.group`），
+    且整理本字与机器字（或库首位）同在缺件字集里（同一个组）。"""
+    if c.stage_gap:
+        return c.stage_gap
+    if not x.gap_chars or not c.has_ref or c.group or c.char == c.ref:
+        return ""
+    g = x.gap_chars.get(c.ref)
+    if g and any(x.gap_chars.get(o) == g for o in (c.char, c.top) if o and o != c.ref):
+        return g
+    return ""
+
+
 RULES: dict[R, Callable[[Cell, Context], bool]] = {
+    R.STAGE_MISSING: lambda c, x: bool(gap_of(c, x)),
     R.RULING_CONFLICT: lambda c, x: "src_code_conflict" in c.codes,
     R.VISION_FLAGGED: lambda c, x: "vision_flag" in c.codes,
     R.MACHINE_CHANGED: lambda c, x: c.recheck and c.note.startswith(MACHINE_CHANGED_NOTE) and MACHINE_OVERRULE_MARK in c.note,
@@ -549,9 +566,44 @@ def lib_unrecognized_kind(c: Cell, ctx: Context | None = None) -> str:
     return "clear"
 
 
+#: R02 ref_gap 细分（GUJI-788 #41）：`ref_unaligned`＝这一位周围的格大多也没对上整理本（对位断了，整理本这段其实有字，补位后重标）；
+#: `ref_absent`＝周围都对上了、只缺这一位（整理本真无此字：脱字，人审）。用格自己的整理本前后文判（`seq` 里没对上的位置是 □），启发式，要抽样看图校准。
+REF_GAP_KINDS = ("ref_unaligned", "ref_absent")
+GAP_NEIGHBOR = 3           # 看前后各几位
+GAP_UNALIGNED_MIN = 3      # 前后 2×GAP_NEIGHBOR 位里至少几位也没对上，算对位断了
+
+
+def ref_gap_kind(c: "Cell") -> str:
+    near = c.ref_left[-GAP_NEIGHBOR:] + c.ref_right[:GAP_NEIGHBOR]
+    if not near:
+        return ""
+    return "ref_unaligned" if near.count("□") >= GAP_UNALIGNED_MIN else "ref_absent"
+
+
+#: R01 ref_lacuna 细分（GUJI-788 #41）：整理本这位的占位符。`box` 是 □ 一类方框（Kanripo 阙字）；`dropped` 是〓／▣（整理本脱字、以图代字）；
+#: `pua` 是私用码／缅文占位（没码位的字，待收字登记）。`zi_desc`（Kanripo `:zi` 录入者刻形描述）、`frag`（拆字碎片）要 cv 在对位层带出整理本原串，还没有，不判。
+REF_LACUNA_KINDS = ("box", "dropped", "pua")
+
+
+def ref_lacuna_kind(c: "Cell") -> str:
+    from ..refgap import GAP_SYMBOLS, OTHER_BOX
+    r = c.ref or ""
+    if any(ch in OTHER_BOX or ch == "□" for ch in r):
+        return "box"
+    if any(ch in GAP_SYMBOLS for ch in r):
+        return "dropped"
+    return "pua" if r else ""
+
+
 def kind_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
-    """细分型，写 `pending_reason_kind`（不动 detail，卡片与 pending-stats 在读 detail；Agent 12-11）。现只有 P01：no_top／shift／codepoint／near／other。"""
-    return ref_ocr_kind(c, ctx) if reason is R.REF_OCR_DIFF else ""
+    """细分型，写 `pending_reason_kind`（不动 detail，卡片与 pending-stats 在读 detail；Agent 12-11）。P01：no_top／shift／codepoint／near／other；R02：ref_unaligned／ref_absent；R01：box／dropped／pua。"""
+    if reason is R.REF_OCR_DIFF:
+        return ref_ocr_kind(c, ctx)
+    if reason is R.REF_GAP:
+        return ref_gap_kind(c)
+    if reason is R.REF_LACUNA:
+        return ref_lacuna_kind(c)
+    return ""
 
 
 def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
@@ -559,7 +611,7 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     if reason is R.SEG_DEFECT:
         return SELFCHECK_DETAIL + seg_kind_of(c) if c.src == SELFCHECK_SRC else seg_kind_of(c)
     if reason is R.STAGE_MISSING:
-        return f"glyph_db:{c.ref or ''}"
+        return (gap_of(c, ctx) if ctx is not None else c.stage_gap) or f"glyph_db:{c.ref or ''}"
     if reason is R.EVICT_RECHECK:
         return EVICT_REVIEW
     if reason is R.LIB_MISSING:
@@ -675,7 +727,7 @@ def _load_layer(path: Path, key: str) -> dict | None:
     return doc.get(key)
 
 
-from ..alt_cut import align_for_seed  # noqa: E402,F401  搬到 alt_cut（12-10，免 import 环）；这里原名保留
+from ..alt_cut import align_for_seed, alt_cols_map  # noqa: E402,F401  搬到 alt_cut（12-10，免 import 环）；这里原名保留
 
 
 def _page_kind(root: Path, name: str) -> str | None:
@@ -702,6 +754,27 @@ def _ref_by_design(root: Path, name: str) -> bool:
         return True
     note = str(ar.get("note") or "")
     return any(n in note for n in NOREF_NOTES)
+
+
+def _ref_unreadable(root: Path, name: str) -> bool:
+    """本页对位层说「册配置了整理本却读不到」：cv align_ref ≥ 2026-12-12 写 `ref_unreadable: true`（与「设计上无参校」的 `ref_kind: none` 分开）。
+    只认这个字段，不认备注文字——老产物只有「整理本读不到」备注，分不出是故意不配还是真读不到（全唐文 001–003），照旧按设计算（`_ref_by_design`），不落 C01。"""
+    ar = _load_layer(root / "align_ref" / name, "align_ref") or {}
+    return bool(ar.get("ref_unreadable")) and ar.get("ref_kind") != "none"
+
+
+def _alt_gap_cols(seed: dict, raw_align: dict | None, align: dict | None) -> set[int]:
+    """备选切分列键对不上：seed 的 `alt_cols` 里改用备选的列，换成备选对位后一个整理本字都没有，而主切法对位在这一列原本有字
+    （备选草稿的格号与终稿格号对不上，待办 #12）。这些列的格不按看图放行，先修键。"""
+    ids = alt_cols_map(seed.get("alt_cols") or (raw_align or {}).get("alt_cols"))
+    if not ids or not raw_align or not align:
+        return set()
+    col_of = lambda cid: int(cid.split(":")[2])      # noqa: E731
+    now = {col_of(c["id"]) for c in align.get("chars", []) if c.get("align_char")} | \
+          {col_of(c["id"]) for c in align.get("coord") or [] if c.get("ref_char")}
+    before = {col_of(c["id"]) for c in raw_align.get("chars", []) if c.get("align_char")} | \
+             {col_of(c["id"]) for c in raw_align.get("coord") or [] if c.get("ref_char")}
+    return {col for col in ids if col in before and col not in now}
 
 
 def _none_cols(root: Path, name: str) -> frozenset[int]:
@@ -775,7 +848,10 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
         seed = _load_layer(f, "seed_admit")
         if not seed:
             continue
-        align = align_for_seed(seed, _load_layer(root / "align_ref" / f.name, "align_ref")) or {}
+        raw_align = _load_layer(root / "align_ref" / f.name, "align_ref")
+        align = align_for_seed(seed, raw_align) or {}
+        alt_gap = _alt_gap_cols(seed, raw_align, align)
+        unreadable = _ref_unreadable(root, f.name)
         gm = _load_layer(root / "glyph_match" / f.name, "glyph_match") or {}
         ref = {c["id"]: (c.get("align_char"), c.get("align_op")) for c in align.get("chars", [])}
         for c in align.get("coord") or []:
@@ -812,7 +888,8 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
                                                  col_agree=agree, page_kind=kind,
                                                  ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
-                                                 evict_verified=cid.split(":", 1)[1] in verified)
+                                                 evict_verified=cid.split(":", 1)[1] in verified,
+                                                 stage_gap="ref_corpus" if unreadable and not r else ("alt_cols" if int(col.get("col", -1)) in alt_gap else ""))
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
                     i = at[cid]
                     out[cid.split(":", 1)[1]].ref_left = "".join(c for _, c in seq[max(0, i - 20):i])
@@ -1057,8 +1134,34 @@ def ref_suspect(c: Cell, bigrams: Counter | None) -> str:
     return ""
 
 
+#: 己已巳、日曰两个字组的文意模型文件（书层 `config/groups/l2model/<组>.json`）和各自的字
+L2_MODEL_GROUPS = {"jys": "己已巳", "ry": "日曰"}
+
+
+def stage_gap_chars(cfg_dirs, wenyi_groups: dict | None = None) -> dict[str, str]:
+    """书层字组缺件 → {字: C01 detail}。`cfg_dirs`（工作区／数据目录，只要其中之一有 `config/groups/` 就认；**都没有这个目录＝没拉配置，不知道，返回空，不猜**）：
+      - 没有 `config/groups/book_prompt.json` → 文意字组（`wenyi_groups`＝{组 id: 字集}）的字落 `group_prompt:<组>`（seed_admit 文意 L3 整组静默跳过）；
+      - 没有 `config/groups/l2model/jys.json`／`ry.json` → 己已巳／日曰落 `group_model:<组>`。
+    同一个字先到先得（提示词缺件优先）。体检脚本：guji-agent `plugins/guji/scripts/near_groups_readiness.py`。"""
+    dirs = [Path(d) / "config" / "groups" for d in (cfg_dirs or ()) if d]
+    dirs = [d for d in dirs if d.is_dir()]
+    if not dirs:
+        return {}
+    has = lambda rel: any((d / rel).is_file() for d in dirs)      # noqa: E731
+    out: dict[str, str] = {}
+    if not has("book_prompt.json"):
+        for gid, chars in (wenyi_groups or {}).items():
+            for ch in chars:
+                out.setdefault(ch, f"group_prompt:{gid}")
+    for gid, chars in L2_MODEL_GROUPS.items():
+        if not has(f"l2model/{gid}.json"):
+            for ch in chars:
+                out.setdefault(ch, f"group_model:{gid}")
+    return out
+
+
 def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, are_variants=None, glyph_pending=None,
-                        pua_resolve=None, stats=None, suspect=True) -> dict[str, tuple[R, str]]:
+                        pua_resolve=None, stats=None, suspect=True, gap_chars=None) -> dict[str, tuple[R, str]]:
     """待审单 `doc` 的每格 → (原因, 细节)。产物里找不到的格（如复审格）只用单上的字段判，判不出就 `unknown`。
 
     `suspect`（缺省开）：顺手在 `doc` 的格上写只读标记 `ref_suspect`（见 `ref_suspect()`；分不出就删掉旧值），
@@ -1103,7 +1206,7 @@ def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, ar
     ctx = build_context(cells, lib_n=lib_counts(glyph_db) if glyph_db else None, are_variants=are_variants,
                         lib_split=lib_split_counts(glyph_db) if glyph_db else None, glyph_pending=glyph_pending,
                         lib_own=lib_own_counts(glyph_db) if glyph_db else None,
-                        edge_tier=tier, same_writing=same_writing)
+                        edge_tier=tier, same_writing=same_writing, gap_chars=gap_chars)
     out = {}
     for x, c in zip(doc.get("cells", []), cells):
         r = classify(c, ctx)

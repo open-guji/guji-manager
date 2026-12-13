@@ -67,7 +67,7 @@ def test_add_on_withdrawn_reopens_only_when_asked(tmp_path):
 
 def test_cli_add_reopens_withdrawn_with_hint(tmp_path, capsys):
     from guji_manager.commands import run
-    base = ["--data", str(tmp_path), "--text-id", "bk00000000", "--chapter", "004", "--by", "s"]
+    base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004", "--by", "s"]
     run(["pending", "add", "vol04", "1:1:2", "--note", "a", "--recheck", *base])
     run(["pending", "withdraw", "vol04", "1:1:2", "--why", "错", *base])
     capsys.readouterr()
@@ -123,10 +123,10 @@ def test_log_is_append_only(tmp_path):
 
 def test_cli_import_withdraw_no_sheet_export(tmp_path, capsys):
     from guji_manager.commands import run
-    sheet = P.sheet_path(tmp_path, "bk", "004")
+    sheet = P.sheet_path(tmp_path, "tbk0000000", "004")
     sheet.parent.mkdir(parents=True)
     sheet.write_text(json.dumps({"rev": "004-r2", "cells": _cells(("1:1:1", "a"), ("1:1:2", "b"))}), encoding="utf-8")
-    base = ["--data", str(tmp_path), "--text-id", "bk", "--chapter", "004"]
+    base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004"]
     run(["pending", "import", "vol04", *base])
     run(["pending", "withdraw", "vol04", "1:1:2", "--why", "不用看", "--by", "sheldon", *base])
     # 整张单已撤（11-28）：改条目不再写回整张 pending.json，单文件保持导入时的样子
@@ -139,18 +139,18 @@ def test_cellvotes_item_votes_map_to_current_cell(tmp_path, monkeypatch):
     import argparse
     from guji_manager import cli_cellvotes as CV
     monkeypatch.setenv("GUJI_FEEDBACK_DIR", str(tmp_path / "feedback"))
-    s = P.ItemStore.open(tmp_path, "bk", "004")
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "004")
     P.reconcile(s, _cells(("1:1:1", "a")), src="r1", fps={"1:1:1": "f1"})
     P.reconcile(s, _cells(("1:1:5", "a")), src="r2", fps={"1:1:5": "f1"})   # 重切后挪到 1:1:5
     s.save()
     iid = s.find("1:1:5")[0]["id"]
-    snap = tmp_path / "feedback" / "lists" / "web" / "bk" / "items.jsonl"
+    snap = tmp_path / "feedback" / "lists" / "web" / "tbk0000000" / "items.jsonl"
     snap.parent.mkdir(parents=True)
-    vote = {"v": 1, "book": "bk", "vol": "004", "a": "1:1:1", "rev": "004-r1", "item": iid, "ver": 1,
+    vote = {"v": 1, "book": "tbk0000000", "vol": "004", "a": "1:1:1", "rev": "004-r1", "item": iid, "ver": 1,
             "choice": "char", "char": "於", "voter": "aa", "ts": 1}
     other = {**vote, "item": "pi_ffffffffffff", "voter": "bb"}
     snap.write_text(json.dumps(vote) + "\n" + json.dumps(other) + "\n", encoding="utf-8")
-    args = argparse.Namespace(items=True, from_kv=False, from_file=str(snap), site_book="bk", rev="004-r2")      # 离线读快照文件
+    args = argparse.Namespace(items=True, from_kv=False, from_file=str(snap), site_book="tbk0000000", rev="004-r2")      # 离线读快照文件
     votes, where = CV._votes(args)
     assert [(v["a"], v["rev"]) for v in votes] == [("1:1:5", "004-r2")]
     assert "1 条找不到条目" in where
@@ -205,7 +205,7 @@ def test_cli_add_requires_reason(tmp_path):
     """GUJI-788：手挂待审单要带原因（--recheck 或 --reason），否则拒收；--allow-unknown 放行。"""
     import pytest
     from guji_manager.commands import run
-    base = ["--data", str(tmp_path), "--text-id", "bk00000000", "--chapter", "004", "--by", "s"]
+    base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004", "--by", "s"]
     with pytest.raises(SystemExit) as e:
         run(["pending", "add", "vol04", "1:1:9", "--note", "x", *base])
     assert "原因" in str(e.value)

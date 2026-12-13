@@ -89,8 +89,7 @@ def ledger_u_sets(db, ws: str, vols) -> dict[str, set[int]]:
             if isinstance(d, dict) and d.get("kind") == "uid_ledger":
                 allu |= {int(x) for x in (d.get("map") or {}).values()}
                 allu |= {int(x["u"]) for x in d.get("lineage") or [] if isinstance(x, dict) and "u" in x}
-        if allu:
-            out[vol] = allu
+        out[vol] = allu          # 账存在但读不出任何 u 也要进结果（空集）：classify 据此拒绝，不当「没读到账＝不核」放行
     return out
 
 
@@ -191,6 +190,19 @@ def same_ruling(prior: dict, v: dict) -> bool:
     return prior.get("shape") == v.get("char")
 
 
+def u_not_in_book(vol: str | None, u, ledger_u: dict[str, set[int]] | None) -> str | None:
+    """**u 属于这一册的硬校验**（GM 痛点 #2：u 只在册内唯一，别册同号会串）。``ledger_u`` 是 :func:`ledger_u_sets` 的结果；
+    给了（不是 None）就必须核：册的账没读到 u、或 u 不在这册账里，一律拒（返回理由），不再「账读不到就放行」。
+    ``ledger_u is None`` 只给单测／不连库的调用用。"""
+    if ledger_u is None or vol is None:
+        return None
+    if vol not in ledger_u:
+        return f"册 {vol} 的身份账没读到（不放行 u {u}）"
+    if int(u) not in ledger_u[vol]:
+        return f"票的 u {u} 不在册 {vol} 的身份账里（跨册串号？）"
+    return None
+
+
 def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None,
              ledger_u: dict[str, set[int]] | None = None) -> str | None:
     """快道收不收这票：None＝收；否则是留给 collect 的理由。``ledger_u``（各册身份账发过的 u）给了就核 u 属于这一册
@@ -211,8 +223,9 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return "册名对不上工作区的册"
     if vol not in ledgers:
         return "册没有身份账"
-    if ledger_u and vol in ledger_u and int(v["u"]) not in ledger_u[vol]:
-        return f"票的 u {v['u']} 不在册 {vol} 的身份账里（跨册串号？）"
+    why_u = u_not_in_book(vol, v["u"], ledger_u)
+    if why_u:
+        return why_u
     if item is None:
         return "库里没有这个条目"
     if item.get("state") == "closed":           # 已撤下（格没了／换单关掉）；resolved 的照收：人裁高于 AI 等别的结案
@@ -417,6 +430,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         merge_1x: bool = False,
         skip_vols: set[str] | None = None) -> dict:
     from .feedback import web_inbox
+    from .textid import require_text_id
+    text_id = require_text_id(text_id, what="书 ID")        # 不收工作区 id（siku-zongmu）／册名；中心库工作区另用 --ws
     T: dict[str, float] = {}
     t0 = time.time()
 
@@ -472,6 +487,9 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             pr = prior.get((v["_vol"], int(v["u"]))) if v["_vol"] else None
             if v["_vol"] is None:
                 slow["册名对不上工作区的册"] += 1
+            elif (why_u := u_not_in_book(v["_vol"], v["u"], led_u)):
+                slow[why_u] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_u))
             elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"]:
                 slow["有更晚的别的人裁"] += 1
             else:

@@ -671,3 +671,18 @@ def test_alt_view_lines_register_base_and_cand(tmp_path, monkeypatch):
     bad = dict(v, id="x", map={f"{B2}:5:1:1": 99})
     led.lines.append(bad)
     assert any("主行没有的 u" in e for e in verify(led))
+
+
+def test_mark_synced_ids_never_collide_across_writers(tmp_path, monkeypatch):
+    """12-13 後汉书：两台机器各写一笔同 label 的标记，id 不能相同（否则推库撞同键异内容）。"""
+    from guji_manager import uid
+    monkeypatch.setenv("GUJI_ACTOR", "m1")
+    assert uid.mark_synced("27", "lab", root=tmp_path)
+    assert not uid.mark_synced("27", "lab", root=tmp_path)            # 同 label 已有 → 不写
+    other = tmp_path / "o"
+    other.mkdir()
+    monkeypatch.setenv("GUJI_ACTOR", "m2")
+    assert uid.mark_synced("27", "lab", root=other)                   # 另一台没见到对方的账
+    import json
+    ids = [json.loads(l)["id"] for p in (tmp_path, other) for l in (p / "27.jsonl").read_text().splitlines() if l.strip()]
+    assert len(ids) == 2 and len(set(ids)) == 2
