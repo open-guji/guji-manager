@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.7.156] - 2026-12-13
+- PATCH（12-13，Web，Sheldon 令）：**consumed 开始用起来**。①`land-web`：管理员以上的网站票核过后**确认那一票本身**（`POST /v1/decision/confirm-many`，confirmed_by＝投票人会员号），不再另写一行 human 人裁（老 web_inbox 票没有 text_decision 行的，仍另写）；落完 book-text 当场给这些决定标 `consumed`（改字的格要这册推成功才标，本来就一致的直接标，认不出／破损等不改文本的记 `no-text`，1.x 的 PR 没合不标）。②新增 `guji decision consumed-sweep <书ID> [--apply] [--vols] [--legacy]`：待落地（consumed=0）的决定逐格同 book-text 比，一致标 consumed，被更新人裁盖掉的记 `superseded`，云端 land-web 每轮跑通后顺手跑（`LAND_WEB_SWEEP=0` 关）。③新增兜底 `guji decision consumed-audit <书ID> [--reset]`：核标了 consumed 的格 book-text 里是不是真是那个字，不是就报（`--reset` 撤回标记），偶尔跑一次。需 Worker≥v0.1.38。
+- PATCH（12-13，Web，Sheldon 令「把旧的流程停掉」）：`guji db push／sync` 拒收库里还没有的单字人裁行（`feedback/events/*.jsonl` 里 `kind=confirm`，闸 `datastore/confirm_gate.py`，库里已有的老行照留；应急 `GUJI_ALLOW_EVENTS_CONFIRM=1`）：单字决定 12-12 起存 text_decision，写进 events 读口看不见，12-13 当天仍有汉书、三国志的 AI 确认文件这样推进库里 400 多条。新增 `guji decision from-events <工作区> <事件文件…>`（`decisions_sync.divert_event_files`）：把文件里这些行交 text_decision（同 id 幂等），成功后才从文件拿掉，别的行逐字节不动；push 拒收的提示里写的就是它。
+- PATCH（12-13，Web，Sheldon 令，text_decision 往后流程梳理）：云端 `land-web`／`collect-all` 的 `CV_TAG` 由 v0.10.38 升到 v0.10.69（旧 cv 没有 `core.decision_rows`，manager dev 在云端 land-web 里每书 rc=1、网站票落不了字）；`land_web_loop` 游标、`collect_gate` 票号闸、`collect_all` 有票书名单合并读 text_decision 的网站票（`web_inbox.BALLOT_TOPS_SQL`／`ballot_tops`，只扫 `text_decision_to_confirm` 局部索引），新书只有 text_decision 票时也纳入、新票会让「票号没变」的闸放行。
+
 ## [0.7.155] - 2026-12-13
 - PATCH（12-13，GM2，WYG 汉书 28/29）：`pending_cells`（land 取新待审格）页头 `n_review` 与格上放行标记不符时，若不符页的 `n_auto+n_review+n_excluded` 仍＝本页格数（cv0.10.70 重跑页页头 n_review 少算 1，混版本包铺底页不受影响），改按格走并在结果记 `head_drift`、stderr 提示；总数也对不上才报「待审格数不符」。不改包、不用 `--no-base-check` 之外的开关。
 - PATCH（12-13，GM2，用户令「6、7 应该在跑单收尾时自动跑」）：整册 rerun 单新增 `finish`（`guji pipeline job submit --finish`，`submit-round` 整册缺省带，`--no-finish` 关）：跑单存包后执行机自动对 main 做收轮检查（逐格比对、切分闸、标 main 前硬检查），通过就自动 `pack promote`（联动轮次、身份账、上过站的册 land）；检查不过、没有现役 main、标 main 失败都只记事件、不让本单失败。局部页的包不带。不进任务指纹。
