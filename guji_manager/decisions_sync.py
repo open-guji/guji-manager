@@ -197,3 +197,32 @@ def refuse_events_path(out: str) -> None:
     改用 ``--ws <工作区>`` 直接交 text_decision，或把文件放别处自己 ``guji decision`` 提交。"""
     if "feedback/events" in str(out).replace("\\", "/"):
         raise SystemExit(f"{out}：单字人裁已搬到 text_decision，不要再写进 feedback/events/；改用 --ws <工作区> 直接提交")
+
+
+def divert_event_files(ws: str, files: list, *, branch: str = "main", client: DecisionsClient | None = None, dry_run: bool = False) -> dict:
+    """旧写法的出口（12-13，Sheldon 令停旧流程）：事件文件（``feedback/events/*.jsonl``）里 ``kind=confirm`` 的行交给 text_decision
+    （``submit-many``，同 id 幂等），成功后从文件里拿掉这些行（别的行原样不动，逐字节），文件空了就留空文件。
+    ``db push`` 因为这些行拒收时，提示里让跑的就是这个。返回每个文件的 {moved, kept}。"""
+    out: dict = {"ws": ws, "files": {}, "submitted": 0, "inserted": 0}
+    for f in files:
+        path = Path(f)
+        keep: list[str] = []
+        moved: list[dict] = []
+        for ln in path.read_text(encoding="utf-8").splitlines(keepends=True):
+            try:
+                e = json.loads(ln) if ln.strip() else None
+            except ValueError:
+                e = None
+            if isinstance(e, dict) and e.get("kind") == "confirm":
+                moved.append(e)
+            else:
+                keep.append(ln)
+        out["files"][str(path)] = {"moved": len(moved), "kept": len(keep)}
+        if not moved or dry_run:
+            continue
+        res = submit_events(ws, moved, branch=branch, client=client, by="from-events")
+        out["submitted"] += len(moved)
+        out["inserted"] += int(res.get("inserted", 0))
+        path.write_text("".join(keep), encoding="utf-8")
+    return out
+

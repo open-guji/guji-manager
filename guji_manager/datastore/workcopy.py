@@ -1313,6 +1313,8 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
                 if r.tbl == "events" and not rgate.admits(r.cols.get("kind"), r.cols.get("target") or {})}
     from ..u_stamp import NO_U_ENV, no_u_message, no_u_rows
     no_u = {} if os.environ.get(NO_U_ENV) == "1" else no_u_rows(sc.rows, data)   # 册有账却没带 u 的新事件拒收
+    from . import confirm_gate
+    new_confirm = confirm_gate.confirm_rows(sc.rows)                              # 单字人裁不再进 events（12-13）
     if not creating and not shared_writer:
         from .._cv import push_problems
         problems = push_problems(ws_dir)
@@ -1344,6 +1346,7 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
             new_nu = sorted(set(no_u) - {r[0] for r in cur.fetchall()})
             if new_nu:
                 raise SystemExit(no_u_message(new_nu, no_u))
+        confirm_gate.check(cur, sc.ws, new_confirm)
         if stale_ev:                                           # 库里已有的旧事件照留，只拦这次新推的
             cur.execute("SELECT id FROM events WHERE ws = %s AND id = ANY(%s)", (sc.ws, list(stale_ev)))
             new = sorted(set(stale_ev) - {r[0] for r in cur.fetchall()})
