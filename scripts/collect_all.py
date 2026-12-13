@@ -45,7 +45,18 @@ def books_with_votes(exclude: set[str]) -> dict[str, int]:
     from guji_manager.datastore.d1conn import connect
     c = connect("main")
     rows = c.execute("select book, count(*) from web_inbox where kind='cellreview' group by book").fetchall()
-    return {r[0]: r[1] for r in rows if r[0] and r[0] not in exclude}
+    out = {r[0]: r[1] for r in rows if r[0] and r[0] not in exclude}
+    # 12-13 起网站精校票存 text_decision：只在那边有票的书（新书）也要进名单
+    from guji_manager.feedback.web_inbox import BALLOT_TOPS_SQL, ballot_tops
+    try:
+        tops = ballot_tops(c.execute(BALLOT_TOPS_SQL).fetchall())
+    except Exception as e:  # noqa: BLE001 —— 读不到只丢这一路，web_inbox 那路照用
+        print(f"[collect-all] 读不到网站票所在书（{type(e).__name__}: {str(e)[:200]}），只用 web_inbox", flush=True)
+        tops = {}
+    for b in tops:
+        if b not in exclude:
+            out.setdefault(b, 0)
+    return out
 
 
 LEDGER_REPORT = ("收件箱票", "旧单挡下", "有效票", "票早于人裁", "写人裁", "已一致", "写book-text")

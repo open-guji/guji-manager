@@ -36,7 +36,10 @@ def max_seq(book: str) -> int | None:
         from guji_manager.datastore.d1conn import connect
         c = connect("main")
         row = c.execute("select max(seq) from web_inbox where kind='cellreview' and book = ?", (book,)).fetchone()
-        return int(row[0] or 0) if row else 0
+        top = int(row[0] or 0) if row else 0
+        # 12-13 起网站精校票存 text_decision（seq 加了 BALLOT_SEQ_BASE，与 fetch 同口径）
+        from guji_manager.feedback.web_inbox import BALLOT_TOPS_SQL, ballot_tops
+        return max(top, ballot_tops(c.execute(BALLOT_TOPS_SQL).fetchall()).get(book, 0))
     except Exception as e:  # noqa: BLE001 —— 闸只是省流量，读不到就照跑
         print(f"[collect-gate] 读不到 {book} 最大票号（{type(e).__name__}: {str(e)[:200]}），照跑", flush=True)
         return None
