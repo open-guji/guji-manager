@@ -3,6 +3,8 @@
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]`，再改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
+
+## [0.8.1] - 测试中
 - PATCH（12-14）：`guji decision consumed-sweep/consumed-audit` 扫不到 book 字段不是册名的行（全唐文 268 行 book＝书 ID，events 原样）；这类行的册改按 cell_key 的册段认（`decision_consume.vol_rows`，+测试）。
 - 第三步：新增 `tools/dianjiao/residue_list.py`，生成 3→4 残留清单（待审格按网站 /api/pending、专名 new_candidate／ambiguous、汇总 md），汉书册 32、35 实跑通过（GM3 12-14）。
 - 第三步：冷启动种子（source=cold_start_char_card）不再被 AI 放行当成「有人裁」：`latest_human(..., include_seed=False)`，`wenyi-batch finish`、`ctx_ruling` 判无字、`majority` 三处 AI 写入入口用它；待审扣除等其余读口保持原样（GM3 12-14，待办 #23 的 manager 部分）。
@@ -11,6 +13,11 @@
 - PATCH（12-14，QTW P01）：`pending-stats` 的 cells.tsv 加 `u`（字格永久编号）与 `reason_kind`（pending_reason_kind 细分：P01 no_top／shift／codepoint／near／other，R02 ref_unaligned／ref_absent，R01 box／dropped／pua）两列，`round-check` 逐格表同列；4a 按 kind 分路与按 u 写事件不用再自己查（QTW 4a 试跑 P01 清单 #5／#6）。
 - PATCH（12-14，GM2）：`DecisionsClient.iter_since_ingested` 一整页都落在回退窗口内（批量入库）时不再抛 no_progress，改按页尾时刻前进；起因：自动重算放开人裁类触发、回放 6 天窗口时整趟崩。+测试。
 - PATCH（12-14，QTW Z 类线）：`guji text wenyi-batch prep` 的 cells.json 里 cell 只有「页:列:格」时自动补「册:页:列:格」（pending-stats 的 cells.tsv 就是这种），否则 finish 写 rel.tsv 报「第 1 行要格号<TAB>字」；`tools/dianjiao/context_pairs/全唐文.tsv` 加 汩汨（纯文意，汨只用于汨罗）。
+- PATCH（12-14，GM1）：`guji start book-check` 对 `steps.1d.page_edges` 记 done 的册，没写 `coverage`（0–1）提示补，<0.9 提示「覆盖不足」；`guji start new` 生成的进度表加 `coverage` 字段。
+- PATCH（12-14，GM1）：`guji start page-edges` 每册报「扫／总页（覆盖率）」，覆盖 <90% 标「覆盖不足」，0 候选不等于全对；`cos-check` 等读不到书配置时不再静默回落缺省，打印一行警告并提示 `--iou-min`。
+- PATCH（12-14，GM1）：冷启动快审第一层不再放戍戌、千干（12-13 起入混用字组，按文意判、归 3a，与己已巳、日曰同）。
+- PATCH（12-14，GM4，text_decision 切换）：①`decisions_sync.pull(full=True)`／`guji decision pull <ws> --full` 整表重取后剔掉本机 `decisions/` 里中心库已没有的行（被撤、被删的决定；增量 pull 的 rowid 只增不减，剔不掉，cv 会把旧行读回来），返回 `pruned`；②`ruling_void --kind confirm`：新表一侧改按 id 撤（events 一侧已先撤掉也能撤新表残留；`--ids-file` 同样撤新表），撤完提示各机跑 `--full`；`tests/test_decisions_sync.py`、`tests/test_ruling_void.py` 补用例。
+- PATCH（12-10，GM4）：`collect --books auto` 全量档（游标没有／`GUJI_COLLECT_SWEEP=1`）并上「清扫册」：开着的待审条目在库里已有人裁（带字）或 AI 文意裁定的册（`collect.sweep_books`，按册号归一的（册,u）对）。这些格不靠新票，以前册没被挑中就一直落不进 book-text。定时增量档不变。
 
 ## [0.8.0] - 2026-12-14
 

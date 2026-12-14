@@ -1,1 +1,0 @@
-- PATCH（12-14，GM4，text_decision 切换）：①`decisions_sync.pull(full=True)`／`guji decision pull <ws> --full` 整表重取后剔掉本机 `decisions/` 里中心库已没有的行（被撤、被删的决定；增量 pull 的 rowid 只增不减，剔不掉，cv 会把旧行读回来），返回 `pruned`；②`ruling_void --kind confirm`：新表一侧改按 id 撤（events 一侧已先撤掉也能撤新表残留；`--ids-file` 同样撤新表），撤完提示各机跑 `--full`；`tests/test_decisions_sync.py`、`tests/test_ruling_void.py` 补用例。
