@@ -168,3 +168,19 @@ def test_decision_files_paging_stuck_raises():
     dc = _FakeDC({0: ([_row("e1", "02:1:1:1a", 11)], 0, True)})
     with pytest.raises(SystemExit):
         decision_files("w", ["02"], dc=dc)
+
+
+def test_plan_exact_ids_keeps_later_same_cell():
+    """按 id 精确撤：同格更晚的人裁、~u 同源件都不连带。"""
+    import json
+    from guji_manager.datastore.ruling_void import plan
+
+    def ev(i, key, shape):
+        return {"id": i, "kind": "confirm", "batch": "bA", "target": {"key": key, "unit": "cell"},
+                "payload": {"v": "confirm", "shape": shape, "level": "human", "by": "u1"}}
+    f = {"feedback/events/bA.jsonl": ("\n".join(json.dumps(e) for e in [ev("e1", "02:1:1:1a", "甲"), ev("e1~u", "02:1:1:1a", "甲"),
+                                                                       ev("e2", "02:1:1:1a", "乙")]) + "\n").encode()}
+    p = plan(f, kind="confirm", ids={"e1", "nope"})
+    assert [r["id"] for r in p["drop"]] == ["e1"] and p["unmatched"] == ["nope"]
+    left = [json.loads(x)["id"] for x in p["changed"]["feedback/events/bA.jsonl"].decode().split("\n") if x.strip()]
+    assert left == ["e1~u", "e2"]

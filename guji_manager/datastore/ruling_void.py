@@ -135,7 +135,7 @@ def _ch(d: dict) -> str | None:
 
 
 def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind: str = "ctx_ruling",
-         batch: str | None = None) -> dict:
+         batch: str | None = None, ids=None) -> dict:
     """``files``：{工作区相对路径: 字节}（rulings/*.jsonl，可带 u_void/*.jsonl）。
     → {drop: [{path, id, key, u, char, model, human, event}], changed: {路径: 新字节}, unmatched: [...], wrong_char: [...]}。"""
     keys, us = set(keys), set(us)
@@ -148,6 +148,11 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind:
                     d = json.loads(ln)
                     if d.get("kind") == kind and (batch is None or str(d.get("batch") or "").split("~", 1)[0] == batch):
                         parsed.append((path, i, d))
+    if ids is not None:                                    # 按 id 精确删：不看格号、不连 ~u 同源件、不按字筛（用户点名的那几条，同格更晚的人裁留下）
+        ids = set(ids)
+        take = [x for x in parsed if x[2]["id"] in ids]
+        got = {x[2]["id"] for x in take}
+        return _plan_rows(files, take, sorted(ids - got), [])
     hit = [x for x in parsed if _hit(x[2], keys, us)]
     wrong = [x for x in hit if char is not None and _ch(x[2]) != char]
     hit = [x for x in hit if x not in wrong]
@@ -157,6 +162,11 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind:
     found_k = {k for _, _, d in take for k in keys if k in ((d.get("target") or {}).get("key"), (d.get("payload") or {}).get("cell"))}
     found_u = {(_vol(_cell(d)) or (d.get("payload") or {}).get("book"), (d.get("payload") or {}).get("u")) for _, _, d in take}
     unmatched = sorted(k for k in keys if k not in found_k) + sorted(f"{v}:{n}" for v, n in us if (v, n) not in found_u)
+    return _plan_rows(files, take, unmatched,
+                      [{"id": d["id"], "key": _cell(d), "char": _ch(d)} for _, _, d in wrong])
+
+
+def _plan_rows(files, take, unmatched, wrong_char) -> dict:
     drop_at: dict[str, set] = {}
     rows = []
     for path, i, d in take:
@@ -168,8 +178,7 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind:
     for path, idx in drop_at.items():
         lines = files[path].decode("utf-8").split("\n")
         changed[path] = "\n".join(x for i, x in enumerate(lines) if i not in idx).encode("utf-8")
-    return {"drop": rows, "changed": changed, "unmatched": unmatched,
-            "wrong_char": [{"id": d["id"], "key": _cell(d), "char": _ch(d)} for _, _, d in wrong]}
+    return {"drop": rows, "changed": changed, "unmatched": unmatched, "wrong_char": wrong_char}
 
 
 def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: str, at: str,
@@ -264,6 +273,8 @@ def main(argv=None) -> None:
     ap.add_argument("--kind", choices=sorted(KINDS), default="ctx_ruling",
                     help="作废哪类事件：ctx_ruling（缺省，文意裁定）｜confirm（落定钉，只限 level=ai；人裁走 --approve-voids）")
     ap.add_argument("--batch", default=None, help="只作废这个批次（`~` 前的根批次名；confirm 类建议必给，防误伤）")
+    ap.add_argument("--ids-file", default=None, help="按事件 id 精确撤（仅 --kind confirm）：文件每行一个 id，或 tsv 取 id 列（列 ws 与 --ws 不符的行跳过）；"
+                                                      "只撤 events 一侧（text_decision 里已无），不连 ~u 同源件、不按格号连带，同格更晚的人裁留下")
     ap.add_argument("--char", default=None, help="只删裁定字是它的（防选错格）")
     ap.add_argument("--by", required=True, help="谁作废（记进留档）")
     ap.add_argument("--reason", required=True, help="作废原因（记进留档）")
@@ -273,25 +284,56 @@ def main(argv=None) -> None:
                     help=f"单次超过 {BULK_CELLS} 格时，带演练给的令牌才实删")
     ap.add_argument("--apply", action="store_true", help="实删（不加只演练）")
     args = ap.parse_args(argv)
-    if not args.key and not args.u:
-        raise SystemExit("至少给一个 --key 或 --u")
+    id_set = None
+    if args.ids_file:
+        if args.kind != "confirm":
+            raise SystemExit("--ids-file 只用于 --kind confirm")
+        id_set = set()
+        for ln in open(args.ids_file, encoding="utf-8"):
+            f = ln.rstrip("\n").split("\t")
+            if len(f) >= 3 and f[1] != args.ws:        # 类别 ws id
+                continue
+            if len(f) == 2 and f[0] != args.ws:        # ws id
+                continue
+            i = f[-1].strip()
+            if i and i not in ("id",):
+                id_set.add(i)
+        if not id_set:
+            raise SystemExit(f"{args.ids_file} 里没有 {args.ws} 的 id")
+    elif not args.key and not args.u:
+        raise SystemExit("至少给一个 --key 或 --u（或 --ids-file）")
     us = [parse_u(s) for s in args.u]
     ws = args.ws
     conn = connect()
     src = SqlSource(conn)
-    paths = _paths_with_hits(conn.cursor(), ws, args.key, us, args.kind, args.batch)
+    if id_set is not None:
+        cur = conn.cursor()
+        paths, vols = set(), set()
+        lst = sorted(id_set)
+        for i in range(0, len(lst), 300):
+            ph = ", ".join(["%s"] * len(lst[i:i + 300]))
+            cur.execute(f"SELECT DISTINCT src_path, book FROM events WHERE ws = %s AND stream = 'events' AND kind = 'confirm' AND id IN ({ph})",
+                        [ws, *lst[i:i + 300]])
+            for sp, bk in cur.fetchall():
+                paths.add(sp)
+                if bk:
+                    vols.add(bk)
+        paths = sorted(paths)
+    else:
+        paths = _paths_with_hits(conn.cursor(), ws, args.key, us, args.kind, args.batch)
     conn.commit()
     rev = src.status()
-    vols = {k.split(":", 1)[0] for k in args.key if ":" in k} | {v for v, _ in us}
+    if id_set is None:
+        vols = {k.split(":", 1)[0] for k in args.key if ":" in k} | {v for v, _ in us}
     with tempfile.TemporaryDirectory() as tmp:
         if paths:
             materialize(src, ws, tmp, prefixes=("workspace.yaml", *paths, *(f"{U_VOID}{v}.jsonl" for v in sorted(vols))),
                         with_images=False)
         root = Path(tmp)
         files = {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
-    p = plan(files, args.key, us, args.char, args.kind, args.batch)
+    p = plan(files, args.key, us, args.char, args.kind, args.batch, ids=id_set)
     dec_only: list[dict] = []        # 只在 text_decision 里的（events 里没有同 id 行）：撤 confirm 才有
-    if args.kind == "confirm":
+    if args.kind == "confirm" and id_set is None:
         pd = plan(decision_files(ws, vols), args.key, us, args.char, "confirm", args.batch)
         have = {r["id"] for r in p["drop"]}
         dec_only = [r for r in pd["drop"] if r["id"] not in have]
@@ -312,7 +354,7 @@ def main(argv=None) -> None:
         if args.apply and not rep.get("refused"):
             rep["refused"] = bulk
     dcl = None
-    if args.kind == "confirm" and all_drop and not rep.get("refused"):
+    if args.kind == "confirm" and id_set is None and all_drop and not rep.get("refused"):
         # text_decision 的撤销先演练：演练失败就整体不动（真删仍在 events import 之后）
         from ..decisions_client import DecisionsClient
         dcl = DecisionsClient()
