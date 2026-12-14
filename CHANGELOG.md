@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.8.1] - 测试中
+## [0.8.1] - 2026-12-14
 - PATCH（12-14）：`guji decision consumed-sweep/consumed-audit` 扫不到 book 字段不是册名的行（全唐文 268 行 book＝书 ID，events 原样）；这类行的册改按 cell_key 的册段认（`decision_consume.vol_rows`，+测试）。
 - 第三步：新增 `tools/dianjiao/residue_list.py`，生成 3→4 残留清单（待审格按网站 /api/pending、专名 new_candidate／ambiguous、汇总 md），汉书册 32、35 实跑通过（GM3 12-14）。
 - 第三步：冷启动种子（source=cold_start_char_card）不再被 AI 放行当成「有人裁」：`latest_human(..., include_seed=False)`，`wenyi-batch finish`、`ctx_ruling` 判无字、`majority` 三处 AI 写入入口用它；待审扣除等其余读口保持原样（GM3 12-14，待办 #23 的 manager 部分）。
