@@ -1,0 +1,1 @@
+- PATCH（12-14）：`guji decision consumed-sweep/consumed-audit` 只扫册名原样的行，库里 book 写成补零的（'03' 对册名 '3'，99k3i35yww 约 1.7 千行）一直扫不到、永远等落；改为按册名别名一并取并把 book 统一成册名（`decision_consume.vol_rows`，+测试）。

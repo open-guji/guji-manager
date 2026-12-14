@@ -65,3 +65,20 @@ def test_audit_rows_reports_only_current_winner_mismatches():
     ]
     bad = DC.audit_rows(rows, {("003", 4): "r_new", ("003", 2): "bad", ("003", 9): "gone"}, lookup, lambda v: None)
     assert [(b["id"], b["why"]) for b in bad] == [("bad", "book-text 里不是这个字"), ("gone", "u 不在 book-text 现文本")]
+
+
+def test_vol_rows_merges_zero_padded_book_spellings():
+    from guji_manager import decision_consume as DC
+
+    class FakeDC:
+        def iter(self, ws, book=None, **kw):
+            return iter({"03": [{"id": "a", "book": "03"}], "3": [{"id": "b", "book": "3"}]}.get(book, []))
+
+    import guji_manager.land_web as LW
+    orig = LW.q
+    LW.q = lambda db, sql, params=(): [{"book": "03"}, {"book": "3"}]
+    try:
+        rows = DC.vol_rows(None, FakeDC(), "ws", ["1", "2", "3"], "3", confirmed=True)
+    finally:
+        LW.q = orig
+    assert sorted((r["id"], r["book"]) for r in rows) == [("a", "3"), ("b", "3")]
