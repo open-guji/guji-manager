@@ -1,0 +1,1 @@
+- PATCH（12-14，GM4）：清扫册也读 AI 裁定库（rulings 流，RulingStore）：高把握且（看图路）admit_ok 的 AI 裁定所在册并入全量档（`collect.sweep_books`；12-10 版只读了 EventLog，AI 文意／看图裁定在 rulings 流里，汉书 115 格 admit_ok 的格因此没被挑中）。中低把握、admit_ok=0 的不拉册。
