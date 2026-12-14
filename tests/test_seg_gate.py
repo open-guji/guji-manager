@@ -108,3 +108,25 @@ def test_no_ledger_said_plainly_and_pin_hint(tmp_path):
     assert code == 3 and "没带台账" in text and "其中未挂台账" not in text
     assert "钉子比候选包新" in text
     assert json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))["ledger_used"] is False
+
+
+def test_nonbody_pages_do_not_block(tmp_path):
+    """册配置 page_kinds 声明的非正文页（三国志 10:91 卷首题名页声明 roster，12-14）：上面的结构列不算回退、不算页级错，
+    单列「非正文」；正文页照挡。"""
+    cols = [(f"10:91:{c}", "版式不符") for c in range(1, 7)] + [("10:5:2", "需钉子")]
+    base = _write(tmp_path / "base", [("10:91:1", "公用清格")])
+    new = _write(tmp_path / "new", cols)
+    y = tmp_path / "10.yaml"
+    y.write_text("id: '10'\npage_kinds:\n  roster: [91]\n", encoding="utf-8")
+    nb = sg.read_nonbody([y])
+    assert nb == {("10", 91)}
+    g = sg.gate(sg.read_check(new), sg.read_check(base), [], nonbody=nb)
+    assert g["bad_pages"] == [] and g["regress"] == [("10", 5, 2)] and len(g["nonbody"]) == 6 and g["blocked"]
+    new2 = _write(tmp_path / "new2", cols[:-1])
+    text, code = sg.run(new2, base, tmp_path / "out", nonbody=nb)
+    assert code == 0 and "非正文页" in text
+    rows = list(csv.DictReader(open(tmp_path / "out" / "切分未定.tsv", encoding="utf-8"), delimiter="\t"))
+    assert len(rows) == 6 and {r["回退"] for r in rows} == {"非正文"}
+    meta = json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))
+    assert meta["n_nonbody"] == 6 and meta["nonbody_pages"] == ["10:91"]
+    assert sg.gate(sg.read_check(new2), sg.read_check(base), [])["blocked"]      # 不给非正文页照旧挡
