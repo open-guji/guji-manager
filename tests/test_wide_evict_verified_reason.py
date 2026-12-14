@@ -98,3 +98,13 @@ def test_lib_missing_folds_codepoint_variant():
     assert kind_of(R.REF_OCR_DIFF, c, x) == "codepoint"
     z = _cell(char="闕", ref="闕", cands=[["闕", 0.8]], doubts=["lib_miss"])
     assert classify(z, x) is R.LIB_MISSING                        # 真 0 例、无等价字：照旧 L01
+
+
+def test_verified_column_suppresses_machine_seg_defect(tmp_path):
+    """12-14：AI 级旗列全看判切线对的列，写 `页:列` 整列行；机器判的 wide／seg_defect 码不再归切分，人裁来源（cls）不受影响。"""
+    (tmp_path / "seg-verified.txt").write_text("17:3  # 整列\n", encoding="utf-8")
+    assert _verified_cells(tmp_path) == {"17:3"}
+    assert classify(_cell(wide=True), Context()) is R.SEG_DEFECT
+    assert classify(_cell(wide=True, evict_verified=True), Context()) is not R.SEG_DEFECT
+    assert classify(_cell(doubts=["seg_defect"], evict_verified=True), Context()) is not R.SEG_DEFECT
+    assert classify(_cell(cls="seg_defect", evict_verified=True), Context()) is R.SEG_DEFECT
