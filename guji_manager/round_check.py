@@ -6,7 +6,9 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
   1. 取对照包（`--main`，缺省 ★main）、候选包（`--pack`）各到 <out>/_m、<out>/_c（`pack fetch --to`，不动工作区产物）
   2. 两份各 `guji seg check`（同页范围、同开关；缺省 `--no-defect`，书级可开）→ seg-main/、seg-new/
   3. `guji seg gate seg-new --base seg-main [--ledger 台账 --book 书名] [--nonbody-yaml 册 yaml]` → seg-gate/（gate.md、gate.json、切分未定.tsv）；
-     册配置 page_kinds 声明的非正文页（roster／table／cover）上的结构列不挡（12-14）
+     册配置 page_kinds 声明的非正文页（roster／table／cover）上的结构列不挡（12-14）；
+     换图页（两包 `_raw_index.json` 原图 sha 不同：重拆页／换图源）对照包不查（旧几何对新图再生不出列图），
+     闸收 `--resourced`：结构列不算回退、页级错照挡（12-14，后汉书 21／22／28 重拆页）
   4. `guji products diff`（候选对 main）→ diff/（report.md、summary.json 里的翻转数）
   5. `guji seg premain <册> --products <候选>` [--allow 放行.tsv] → premain.tsv
   6. 候选包待审格（seed_admit `admit` 假且 `channel` 不是 excluded，同 QTW tot.py）：
@@ -557,6 +559,50 @@ def _fetch(book: str, label: str, ws: str, to: Path) -> str:
     return m.group(1).rsplit("/", 1)[-1] if m else label
 
 
+def _raw_shas(vol_dir: Path) -> dict[int, str]:
+    """包里 `_raw_index.json`（原图文件名 → sha256）→ {页: sha}；页号取文件名里最后一串数字。没有这张表返回空。"""
+    f = Path(vol_dir) / "_raw_index.json"
+    try:
+        idx = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out: dict[int, str] = {}
+    for name, rec in (idx or {}).items():
+        nums = re.findall(r"\d+", Path(name).stem)
+        if nums and isinstance(rec, dict) and rec.get("sha256"):
+            out[int(nums[-1])] = str(rec["sha256"])
+    return out
+
+
+def resourced_pages(pm: Path, pc: Path, book: str) -> list[int]:
+    """换图页：两包都记了原图 sha 且不同的页（重拆页／换图源）。对照包在这些页的列几何是按旧图出的，
+    拿本机（新）原图再生列图尺寸对不上（cv StaleRenderError），seg check 报「N 列没有列图」（后汉书 21:56，12-14）。"""
+    a, b = _raw_shas(pm / book), _raw_shas(pc / book)
+    return sorted(p for p in a.keys() & b.keys() if a[p] != b[p])
+
+
+def _ranges(pages: list[int]) -> str:
+    out, i = [], 0
+    while i < len(pages):
+        j = i
+        while j + 1 < len(pages) and pages[j + 1] == pages[j] + 1:
+            j += 1
+        out.append(str(pages[i]) if i == j else f"{pages[i]}-{pages[j]}")
+        i = j + 1
+    return ",".join(out)
+
+
+def _page_nums(vol_dir: Path) -> list[int]:
+    return sorted({int(m.group(1)) for f in decide_pages(vol_dir) if (m := re.match(r"p(\d+)", f.stem))})
+
+
+def parse_pages_or_all(pages: str | None, vol_dir: Path) -> list[int]:
+    if pages:
+        from .seg_check import parse_pages
+        return sorted(parse_pages(pages))
+    return _page_nums(vol_dir)
+
+
 def _seg_check(book: str, ws: str, products: Path, out: Path, pages: str | None, defect: bool) -> None:
     # 列图缓存按 (页,列) 取键、不含产物指纹：main 与候选包共用工作区 cache 时，后跑的会复用先跑的列图，
     # 几何不同（如 cv 0.7.x 对 0.10.x）就量出处处劈字的假结构列（QTW 091–098，12-05）。每次检查用自己的空缓存。
@@ -661,7 +707,24 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     s["main"] = _fetch(book, main, ws, pm_dir)
     s["pack_got"] = _fetch(book, pack, ws, pc_dir)
     s["unchanged"] = unchanged_vs_main(pm_dir, pc_dir, book, s["main"], s["pack_got"])
-    _seg_check(book, ws, pm_dir, out / "seg-main", pages, cfg.seg_defect)
+    rs = resourced_pages(pm_dir, pc_dir, book)
+    if pages and rs:
+        from .seg_check import parse_pages
+        want = parse_pages(pages)
+        rs = [p for p in rs if p in want]
+    s["resourced_pages"] = rs
+    if rs:
+        print(f"ℹ️ {book}：{len(rs)} 页候选包原图与对照包不同（换图／重拆）：{_ranges(rs)}——对照包这些页不查，闸里结构列不算回退、页级错照挡",
+              file=sys.stderr)
+        base_pages = sorted(set(parse_pages_or_all(pages, pm_dir / book)) - set(rs))
+        if base_pages:
+            _seg_check(book, ws, pm_dir, out / "seg-main", _ranges(base_pages), cfg.seg_defect)
+        else:                           # 要查的页全换了图：对照包一页不查，给闸一份空清单
+            (out / "seg-main").mkdir(parents=True, exist_ok=True)
+            (out / "seg-main" / "列清单.tsv").write_text("列\t类\t处置\t结构分\t装饰分\t各项\t例格\n", encoding="utf-8")
+            (out / "seg-main" / "格几何.tsv").write_text("列\t格几何\n", encoding="utf-8")
+    else:
+        _seg_check(book, ws, pm_dir, out / "seg-main", pages, cfg.seg_defect)
     _seg_check(book, ws, pc_dir, out / "seg-new", pages, cfg.seg_defect)
 
     gate = [*_guji(), "seg", "gate", str(out / "seg-new"), "--base", str(out / "seg-main"), "--out", str(out / "seg-gate"),
@@ -671,6 +734,8 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     yml = _book_yaml(book, None if body in (None, "auto") else Path(body))
     if yml is not None:                 # 册配置声明的非正文页（roster／table／cover）上的结构列不挡（seg_gate 模块头，12-14）
         gate += ["--nonbody-yaml", str(yml)]
+    if rs:
+        gate += ["--resourced", *(f"{book}:{r}" for r in _ranges(rs).split(","))]
     _sh(gate, ok=(0, 3))
     g = json.loads((out / "seg-gate" / "gate.json").read_text(encoding="utf-8"))
     s["gate"] = {k: g.get(k) for k in ("blocked", "n_regress", "n_geo_same", "n_bad_pages", "n_known", "n_fixed",

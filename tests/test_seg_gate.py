@@ -130,3 +130,23 @@ def test_nonbody_pages_do_not_block(tmp_path):
     meta = json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))
     assert meta["n_nonbody"] == 6 and meta["nonbody_pages"] == ["10:91"]
     assert sg.gate(sg.read_check(new2), sg.read_check(base), [])["blocked"]      # 不给非正文页照旧挡
+
+
+def test_resourced_pages_not_regress_but_bad_page_blocks(tmp_path):
+    """换图页（后汉书 21:56 重拆，12-14）：对照包这页没查（旧几何对新图再生不出列图），结构列不算回退、单列「换图」；
+    页级错照挡（重拆就是为修整页错列）。"""
+    base = _write(tmp_path / "base", [("21:55:1", "公用清格")])
+    new = _write(tmp_path / "new", [("21:56:2", "版式不符"), ("21:56:3", "版式不符"), ("21:56:9", "公用清格")])
+    rs = sg.parse_resourced(["21:56", "21:60-61"])
+    assert rs == {("21", 56), ("21", 60), ("21", 61)}
+    g = sg.gate(sg.read_check(new), sg.read_check(base), [], resourced=rs)
+    assert g["regress"] == [] and len(g["resourced"]) == 2 and not g["blocked"]
+    text, code = sg.run(new, base, tmp_path / "out", resourced=rs)
+    assert code == 0 and "换图页" in text
+    rows = list(csv.DictReader(open(tmp_path / "out" / "切分未定.tsv", encoding="utf-8"), delimiter="\t"))
+    assert {r["回退"] for r in rows} == {"换图"}
+    meta = json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))
+    assert meta["n_resourced"] == 2 and meta["resourced_pages"] == ["21:56", "21:60", "21:61"]
+    bad = _write(tmp_path / "bad", [(f"21:56:{c}", "版式不符") for c in range(1, 7)])
+    assert sg.gate(sg.read_check(bad), sg.read_check(base), [], resourced=rs)["bad_pages"] == [("21", 56)]
+    assert sg.gate(sg.read_check(new), sg.read_check(base), [])["blocked"]        # 不给换图页照旧算回退

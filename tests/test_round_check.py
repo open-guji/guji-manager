@@ -461,3 +461,17 @@ def test_verdict_and_summary_show_4a_and_land_stale():
     row = RC.summary_row({"id": 1, "book": "046", "status": "succeeded"}, s)
     assert row["C01"] == 3 and row["2e"] == "不过" and row["待审单落后"] == "046-r10→046-r11"
     assert "待审单落后" not in RC.verdict_line(_summary())
+
+
+def test_resourced_pages_from_raw_index(tmp_path):
+    """两包 `_raw_index.json` 原图 sha 不同的页＝换图页（后汉书 21:56 重拆，12-14）；只一包有、缺表都不算。"""
+    pm, pc = tmp_path / "m" / "21", tmp_path / "c" / "21"
+    pm.mkdir(parents=True)
+    pc.mkdir(parents=True)
+    (pm / "_raw_index.json").write_text(json.dumps({"55.png": {"sha256": "a"}, "56.png": {"sha256": "b"},
+                                                    "57.png": {"sha256": "c"}}), encoding="utf-8")
+    (pc / "_raw_index.json").write_text(json.dumps({"55.png": {"sha256": "a"}, "56.png": {"sha256": "B"},
+                                                    "58.png": {"sha256": "d"}}), encoding="utf-8")
+    assert RC.resourced_pages(tmp_path / "m", tmp_path / "c", "21") == [56]
+    assert RC.resourced_pages(tmp_path / "m", tmp_path / "x", "21") == []
+    assert RC._ranges([1, 2, 3, 5, 7, 8]) == "1-3,5,7-8"

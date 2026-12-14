@@ -125,6 +125,8 @@ def add_parser(sub) -> None:
     gt.add_argument("--out", default="seg-gate", help="输出目录（gate.md、gate.json、切分未定.tsv）")
     gt.add_argument("--nonbody-yaml", nargs="*", default=[], help="册 yaml（文件名＝册号，如 books/10.yaml）：里面 page_kinds "
                     "声明的 roster／table／cover 页上的结构列不挡，单列「非正文页」（round-check 自动带）")
+    gt.add_argument("--resourced", nargs="*", default=[], help="换图页 册:页（可 册:起-止、逗号连写）：候选包原图与对照包不同、"
+                    "无可比基线，上面的结构列不算回退（页级错照挡）；round-check 按两包 _raw_index.json 自动带")
 
 
 def cmd_seg(args) -> None:
@@ -405,7 +407,8 @@ def _cmd_gate(args) -> None:
     text, code = seg_gate.run(Path(args.new), Path(args.base), Path(args.out),
                               ledger_path=Path(args.ledger) if args.ledger else None, page_cols=args.page_cols,
                               new_label=args.new_label, base_label=args.base_label, book=args.book,
-                              nonbody=seg_gate.read_nonbody([Path(f) for f in args.nonbody_yaml]))
+                              nonbody=seg_gate.read_nonbody([Path(f) for f in args.nonbody_yaml]),
+                              resourced=seg_gate.parse_resourced(args.resourced))
     print(text)
     raise SystemExit(code)
 
