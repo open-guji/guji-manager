@@ -1,0 +1,1 @@
+- PATCH（12-14，GM2）：自动重算认页接 text_decision——单字人裁 12-12 起不在 events、不记 changes，`recompute/triggers.py` 新增 `decision_hits`（Worker `since_ingested`，时间窗＝游标 rev 的入库时刻往前退 6 小时，Hit.rev 记本趟 upto，`dec:<id>` 记进重算账 event_ids 去重，读不到 Worker 整趟抛错、游标不动）；只在 `GUJI_RECOMPUTE_KINDS` 含人裁（all）时读。+测试。

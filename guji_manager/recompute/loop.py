@@ -43,7 +43,12 @@ def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=
     def excluded(vol):
         r = L.excluded(ws, vol)
         return (r or {}).get("reason") or ("排除名单" if r else None)
-    sc = triggers.scan(conn, ws, cur, upto, exclude=excluded, kinds=kinds_from_env())
+    kinds = kinds_from_env()
+    dsince, dseen = None, frozenset()
+    if triggers.KIND_RULING in kinds:      # 12-12 起单字人裁在 text_decision（无 rev）：按游标 rev 的入库时刻另读一路
+        dsince = _decision_since(conn, ws, cur)
+        dseen = L.decision_ids_seen(ws, since=dsince)
+    sc = triggers.scan(conn, ws, cur, upto, exclude=excluded, kinds=kinds, decision_since=dsince, decision_seen=dseen)
     trig = sc.triggers
     held: dict = {}
     rev_at = triggers.rev_times(conn, ws, [t.rev for t in trig]) if trig else {}
@@ -65,6 +70,13 @@ def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=
             "leftovers": sc.leftovers, "notes": sc.notes,
             "_trig": trig, "_held": {v for (_, v) in held}}
     return jobs, info
+
+
+def _decision_since(conn, ws: str, cur: int) -> str:
+    """text_decision 时间窗起点：游标 rev 的入库时刻（``changes.at``）；查不到（该行已清）退到游标行的 ``updated_at``。"""
+    from . import triggers
+    at = triggers.rev_times(conn, ws, [cur]).get(int(cur))
+    return at or L.cursor_updated_at(ws) or "1970-01-01T00:00:00Z"
 
 
 KINDS_ENV = "GUJI_RECOMPUTE_KINDS"

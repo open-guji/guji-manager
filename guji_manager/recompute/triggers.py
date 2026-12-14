@@ -9,6 +9,7 @@
 | 切分钉 manual-cells（增、改、删） | ``changes`` tbl=verdicts，pk ``[…/manual-cells/items.jsonl, 册:页:列]`` | pk 里的页 | row_segment |
 | 钉状态 pin_state（删／过期／复活） | ``events`` stream=pin_state，``payload.u`` | u → 身份账 | 定字步（要 force） |
 | 人裁、AI 裁定 | ``events`` stream=events／rulings 等，``target.key``／``payload.cell``／u | 同 ``jobs.auto_pages`` | 定字步 |
+| 单字人裁（12-12 起） | Worker ``text_decision``（``/v1/decision/list?since_ingested=``，按入库时间，**不记 changes、没有 rev**） | ``cellKey`` 的页 | 定字步 |
 | 文意裁定 ctx_ruling | 同上，``kind``／``target.step`` 认 | 事件所在页（别页等整册轮） | context_decide |
 | 册 yaml 带页号的键 | ``books.raw`` 新旧两版 diff（旧版由调用方给） | 键里的页号 | 该键所在步，顶层键 border_detect |
 | 字形库刻例增删改、撤库 | ``changes`` tbl=glyph_exemplars（pk 第二列是字）／glyph_evictions（字查表） | 本书**开着的待审条目**里候选（alt、cands、ai）含这个字的格所在页 | glyph_match（要 force） |
@@ -319,14 +320,17 @@ def head_rev(conn, ws: str) -> int:
 
 
 def scan(conn, ws: str, after: int, upto: int | None = None, *, books=None, exclude=None,
-         kinds=DEFAULT_KINDS, u_page=None, prev_yaml=None, order=DEFAULT_ORDER) -> Scan:
+         kinds=DEFAULT_KINDS, u_page=None, prev_yaml=None, order=DEFAULT_ORDER, decision_since: str | None = None,
+         decision_seen=frozenset(), decision_client=None) -> Scan:
     """读 ``ws`` 在 (after, upto] 区间里的改动，认出页。
 
     - ``books``：只看这些册（None＝全书）；``exclude``：{册: 原因} 或 ``f(册) -> 原因 | None``，排除名单里的册
       整册跳过、游标照走（调度器传 ``ledger.excluded`` 包一层）；
     - ``kinds``：认哪几类事件（缺省 ``DEFAULT_KINDS``）；
     - ``u_page(book, u)``：身份账查页（钉状态要它）；
-    - ``prev_yaml(book) -> dict | None``：该册上一版 yaml（调度器记在重算账里）；给不出就只记一条 notes、不触发。"""
+    - ``prev_yaml(book) -> dict | None``：该册上一版 yaml（调度器记在重算账里）；给不出就只记一条 notes、不触发；
+    - ``decision_since``：ISO 时间；给了且 ``kinds`` 含人裁（``KIND_RULING``）就另读 text_decision 里此后入库的单字人裁（见 ``decision_hits``），
+      ``decision_seen`` 是已进过重算账的 ``dec:<id>``。读不到 Worker 不拦整趟：记进 notes。"""
     upto = head_rev(conn, ws) if upto is None else int(upto)
     sc = Scan(ws=ws, rev_from=int(after), rev_to=upto)
     want = set(books) if books else None
@@ -380,6 +384,10 @@ def scan(conn, ws: str, after: int, upto: int | None = None, *, books=None, excl
             if h.kind in kinds and keep(h.book):
                 hits.append(h)
 
+    if decision_since and KIND_RULING in kinds:
+        dh, dleft = decision_hits(ws, decision_since, upto, seen=decision_seen, client=decision_client, keep=keep)
+        hits += dh                    # 读不到 Worker 就整趟抛错（游标不动）：吞掉的话游标越过去，这段人裁就永远漏了
+        sc.leftovers += dleft
     if KIND_YAML in kinds:
         import yaml
         for r in _rows(conn, "SELECT rev, pk FROM changes WHERE tbl = %s AND ws = %s AND rev > %s AND rev <= %s "
@@ -404,6 +412,37 @@ def scan(conn, ws: str, after: int, upto: int | None = None, *, books=None, excl
         hits += glyph_hits(conn, ws, after, upto, keep=keep)
     sc.hits = sorted(set(hits), key=lambda h: (h.book, h.page, h.rev, h.ref))
     return sc
+
+
+DECISION_BACKOFF_H = 6        # 同 jobs.auto_pages：时间窗往前退一点只会多认页，不会漏；重复靠 ledger 里的 event_ids 去
+
+
+def decision_hits(ws: str, since: str, rev: int, *, seen=frozenset(), client=None, keep=lambda b: True) -> tuple[list[Hit], list[str]]:
+    """text_decision 里入库时间晚于 ``since`` 的单字人裁 → (Hit, 认不出页的说明)。
+
+    text_decision 没有 rev（changes 表不记它），所以 Hit 的 ``rev`` 统一记本趟 ``upto``：游标、静默窗口（``rev_times``）都按它走；
+    ``ref`` 是决定 id（``dec:<id>``），``seen`` 里已有的（重算账 ``event_ids`` 里出现过）跳过，免得游标不动时每趟重出单。
+    没有 cellKey 的行进第二项（余项）。"""
+    from datetime import datetime, timedelta, timezone
+    if client is None:
+        from ..decisions_client import DecisionsClient
+        client = DecisionsClient()
+    t = datetime.fromisoformat(str(since).replace("Z", "+00:00")) - timedelta(hours=DECISION_BACKOFF_H)
+    start = t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    hits: list[Hit] = []
+    left: list[str] = []
+    for r in client.iter_since_ingested(ws, start):
+        ref = f"dec:{r.get('id')}"
+        if ref in seen:
+            continue
+        k = r.get("cellKey") or r.get("cell_key")
+        bp = _page_of_key(k, str(r.get("book") or "") or None) if k else None
+        if bp is None:
+            left.append(f"{ref}：text_decision 行 {r.get('book') or '?'} 认不出页（cellKey={k!r}）")
+            continue
+        if keep(bp[0]):
+            hits.append(Hit(bp[0], bp[1], STEP_DECIDE, KIND_RULING, ref, int(rev)))
+    return hits, left
 
 
 def glyph_changes(conn, ws: str, after: int, upto: int) -> dict[str, tuple[int, str]]:

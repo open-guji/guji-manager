@@ -392,3 +392,38 @@ def test_compare():
     assert P.compare(auto, hand) == [("book_overrides", {"cv_version": "0.7.104", "corpus": 84},
                                       {"corpus": 87, "cv_version": "0.7.104"})]
     assert P.compare({"pages": "3-5"}, {"pages": "3,4,5"}, fields=("pages",)) == []
+
+
+# ---------------------------------------------------------------- text_decision（12-12 起单字人裁不在 events）
+
+
+class _FakeDC:
+    def __init__(self, rows):
+        self.rows, self.since = rows, None
+
+    def iter_since_ingested(self, ws, since, **kw):
+        self.since = since
+        yield from self.rows
+
+
+def test_scan_text_decision_hits(db):
+    dc = _FakeDC([{"id": "d1", "book": "001", "cellKey": "001:12:3:4"},
+                  {"id": "d2", "book": "001", "cellKey": "20:2:1"},           # 缺册号的键：册取行里的 book
+                  {"id": "d3", "book": "026", "cellKey": "026:9:1:1"},        # 排除名单里的册
+                  {"id": "d4", "book": "001"},                                 # 没 cellKey：进余项
+                  {"id": "d5", "book": "001", "cellKey": "001:99:1:1"}])      # 账里见过的：跳过
+    sc = T.scan(db, WS, 99, 107, exclude={"026": "x"}, kinds={T.KIND_RULING}, decision_since="2026-12-02T12:00:00Z",
+                decision_seen=frozenset({"dec:d5"}), decision_client=dc)
+    assert dc.since == "2026-12-02T06:00:00.000Z"                            # 往前退 6 小时
+    dec = [t for t in sc.triggers if str(t.event_id).startswith("dec:")]          # fixture 里 events 的 e106 另算
+    assert {(t.vol, t.page) for t in dec} == {("001", 12), ("001", 20)}
+    assert {t.event_id for t in dec} == {"dec:d1", "dec:d2"} and {t.rev for t in dec} == {107} and all(t.step == "char_decide" for t in dec)
+    assert len(sc.leftovers) == 1 and "dec:d4" in sc.leftovers[0] and "026" in sc.skipped
+
+
+def test_scan_text_decision_only_when_ruling_kind_and_since(db):
+    dc = _FakeDC([{"id": "d1", "book": "001", "cellKey": "001:12:3:4"}])
+    T.scan(db, WS, 99, 107, kinds=set(T.DEFAULT_KINDS), decision_since="2026-12-02T12:00:00Z", decision_client=dc)
+    assert dc.since is None                                                       # 缺省 kinds 不含人裁：不读
+    T.scan(db, WS, 99, 107, kinds={T.KIND_RULING}, decision_client=dc)
+    assert dc.since is None                                                       # 不给 since 不读

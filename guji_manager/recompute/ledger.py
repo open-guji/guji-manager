@@ -220,6 +220,34 @@ def cursor_get(ws: str, *, conn=None) -> int | None:
     return int(r[0]["rev"]) if r else None
 
 
+def cursor_updated_at(ws: str, *, conn=None) -> str | None:
+    r = _rows(ensure(conn), f'SELECT "updated_at" FROM {CURSOR} WHERE "ws" = %s', (ws,))
+    return str(r[0]["updated_at"]) if r else None
+
+
+def decision_ids_seen(ws: str, *, since: str | None = None, conn=None) -> frozenset[str]:
+    """重算账里（任何状态）出现过的 ``dec:<id>``（text_decision 触发，``triggers.decision_hits`` 记在 event_ids 里）；
+    时间窗内的行才看（``created_at`` ≥ ``since`` 往前一天），游标不动时靠它不重复出单。读不到表按没有。"""
+    try:
+        rows = _rows(ensure(conn), f'SELECT "event_ids" FROM {RUNS} WHERE "ws" = %s AND "event_ids" LIKE %s'
+                     + (' AND "created_at" >= %s' if since else ''),
+                     (ws, '%dec:%', *( (_day_before(since),) if since else ())))
+    except Exception:  # noqa: BLE001
+        return frozenset()
+    out: set[str] = set()
+    for r in rows:
+        try:
+            out.update(x for x in json.loads(r["event_ids"]) if str(x).startswith("dec:"))
+        except ValueError:
+            pass
+    return frozenset(out)
+
+
+def _day_before(ts: str) -> str:
+    t = dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00")) - dt.timedelta(days=1)
+    return t.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def cursor_set(ws: str, rev: int, *, conn=None) -> None:
     """只往前走：比现值小就抛错。"""
     c = ensure(conn)
