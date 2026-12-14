@@ -52,3 +52,15 @@ def test_put_gives_up_after_tries(monkeypatch):
     with pytest.raises(ConnectionResetError):
         B.upload(st, "d", {"t.copy.gz": b"x"}, _man(["t.copy.gz"]))
     assert st.puts == B._TRIES
+
+
+def test_upload_streams_from_file(tmp_path):
+    """dump 给的是本机文件路径：按片从文件读着传，拼回与原文件逐字节相同。"""
+    st = _Store()
+    big = bytes(range(256)) * 40
+    f = tmp_path / "big.jsonl.gz"
+    f.write_bytes(big)
+    out = B.upload(st, "d", {"big.jsonl.gz": f}, _man(["big.jsonl.gz"]), part_bytes=4096)
+    assert out["files"] == 3 + 1 and out["bytes"] > len(big)
+    got, _ = B.fetch(st, "d")
+    assert got["big.jsonl.gz"] == big

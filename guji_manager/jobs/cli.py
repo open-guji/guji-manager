@@ -35,7 +35,13 @@ def _actor() -> str:
     if not os.environ.get("GUJI_JOBS_WHO"):
         print("⚠ 没设 GUJI_JOBS_WHO：这次操作在任务库里记成主机名「%s」，事后看不出是谁；"
               "请先 export GUJI_JOBS_WHO=<你的名字>（如 QTW）" % S.who(), file=sys.stderr)
-    return S.who()
+    import re
+    w = S.who()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,30}", w):
+        # 中转站花名册只收英文字母开头、字母数字_-、最长 31 位的名字；中文等名字完成通知会被跳过（12-14 WYG-三国志线）
+        print("⚠ GUJI_JOBS_WHO「%s」不是花名册能登记的名字（要英文字母开头，字母数字 _ -，最多 31 位）："
+              "单跑完后的完成通知会被中转站跳过。请改用已登记的名字（如 WYG）" % w, file=sys.stderr)
+    return w
 
 
 def add_parser(sub) -> argparse.ArgumentParser:

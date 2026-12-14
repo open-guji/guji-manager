@@ -8,7 +8,13 @@ D1 自带 Time Travel（30 天内任意时刻可回滚，第一道保险）；�
 
 **导出**：对每张表按 rowid 分页 ``SELECT``（经 Worker ``/v1/sql``），每行一个 JSON 数组（按列序）写成 JSONL，
 gzip 后各存一个文件；``manifest.json`` 记每张表的列、行数、哈希（各行 JSON 排序后的 sha256，与行的物理顺序无关）、
-库版本 rev。D1 读没有快照：导出前后各读一次库版本，变了就只重导 changes 记到被改的表（changes、imports 只补新行），最多 8 轮。
+库版本 rev。D1 读没有快照：导出前后各读一次库版本，变了就只重导 changes 记到被改的表（changes、imports 只补新行），
+最多 ``MAX_ROUNDS`` 轮；仍在被写就照样收尾，清单记 ``consistent: false`` 与起止 rev（D1 Time Travel 兜底）。
+
+**流式**（2026-12-14，GM2 报 12-14 周备份 OOM：导出期间库一直在写，多轮补导把 changes／files／source_files／consumed／imports
+整表留在内存里撑爆）：每张表边读边写进本机临时文件（不留整表在内存），哈希逐行累加，收尾时逐表流式 gzip；上传按片从文件读。
+内存峰值与表大小无关。哈希口径（格式 3）：各行 JSON 的 sha256 当 256 位整数求和取模（与行序无关，不用排序、不用存行）；
+格式 2 的旧备份（各行排序后整体 sha256）照样能 fetch／restore／check。
 大文件原文（files.body_r2=1）不在表里，在正式桶 ``files/<sha256>``（内容寻址，只增不删），不另备份。
 
 **恢复**：只许恢复到 main 以外的分支（``--endpoint`` 必给，是 main 就拒绝）。清掉目标库清单上的表，逐表分批插回，
@@ -17,15 +23,26 @@ gzip 后各存一个文件；``manifest.json`` 记每张表的列、行数、哈
 
 from __future__ import annotations
 
+import bisect
 import gzip
 import hashlib
 import json
+import shutil
 import sys
+import tempfile
 import time
+from array import array
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 MANIFEST = "manifest.json"
-FORMAT = "guji-data-backup/2"
+FORMAT = "guji-data-backup/3"
+#: 还认得的旧格式（哈希口径不同：各行排序后整体 sha256）
+FORMAT_V2 = "guji-data-backup/2"
+FORMATS = (FORMAT, FORMAT_V2)
+#: 导出期间库一直在写时最多导几轮（第一轮整导＋补导）；超过就收尾、清单记 consistent: false
+MAX_ROUNDS = 4
+_MOD = 1 << 256
 #: 一页起步行数；一页回包超过 PAGE_BYTES 就减半
 PAGE_ROWS = 2000
 PAGE_BYTES = 16_000_000
@@ -47,11 +64,11 @@ def _line(row) -> bytes:
     return json.dumps([bindable(v) for v in row], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def _dump_rows(cur, t: str, cols: list[str], after: int = -1) -> list[tuple[int, bytes]]:
-    """``rowid > after`` 的行：[(rowid, JSON 行)]。"""
+def _iter_rows(cur, t: str, cols: list[str], after: int = -1):
+    """逐页读 ``rowid > after`` 的行，逐行给 (rowid, JSON 行)。一页回包太大就减半（不在内存里攒整表）。"""
     sel = ", ".join(f'"{c}"' for c in cols)
     from .d1conn import OperationalError
-    out, last, n = [], after, (20 if t in ("files", "imports") else PAGE_ROWS)    # 这两张表单行可上 MB
+    last, n = after, (20 if t in ("files", "imports") else PAGE_ROWS)    # 这两张表单行可上 MB
     while True:
         try:
             cur.execute(f'SELECT rowid, {sel} FROM "{t}" WHERE rowid > %s ORDER BY rowid LIMIT %s', (last, n))
@@ -67,13 +84,80 @@ def _dump_rows(cur, t: str, cols: list[str], after: int = -1) -> list[tuple[int,
         for r in rows:
             b = _line(r[1:])
             size += len(b)
-            out.append((r[0], b))
+            yield r[0], b
         last = rows[-1][0]
         if size > PAGE_BYTES and n > 1:
             n = max(1, n // 2)
         if len(rows) < n:
             break
-    return out
+
+
+def _dump_rows(cur, t: str, cols: list[str], after: int = -1) -> list[tuple[int, bytes]]:
+    """``rowid > after`` 的行：[(rowid, JSON 行)]（整表进内存，只给小表和测试用；导出走 ``_TableFile``）。"""
+    return list(_iter_rows(cur, t, cols, after))
+
+
+def _h(line: bytes) -> int:
+    return int.from_bytes(hashlib.sha256(line).digest(), "big")
+
+
+class _TableFile:
+    """一张表的导出：行写进临时文件，行数与哈希（格式 3）逐行累加。``track``（只追加的表）另记每行的 rowid 与文件偏移，
+    补导时从某 rowid 起截掉尾巴（减掉那几行的哈希）再接着写。"""
+
+    def __init__(self, path: Path, track: bool):
+        self.path, self.track = path, track
+        self.f = open(path, "w+b")  # noqa: SIM115  跨多轮补导一直开着，drop／finish 里关
+        self.n, self.acc = 0, 0
+        self.rowids, self.offs = array("q"), array("q")
+
+    def add(self, rowid: int, line: bytes) -> None:
+        if self.track:
+            self.rowids.append(rowid)
+            self.offs.append(self.f.tell())
+        self.f.write(line + b"\n")
+        self.n += 1
+        self.acc = (self.acc + _h(line)) % _MOD
+
+    def last_rowid(self) -> int:
+        return self.rowids[-1] if self.rowids else -1
+
+    def truncate_after(self, keep: int) -> None:
+        """只留 rowid ≤ keep 的行。"""
+        i = bisect.bisect_right(self.rowids, keep)
+        if i >= len(self.rowids):
+            return
+        off = self.offs[i]
+        self.f.flush()
+        self.f.seek(off)
+        for line in self.f:
+            self.n -= 1
+            self.acc = (self.acc - _h(line.rstrip(b"\n"))) % _MOD
+        self.f.truncate(off)
+        self.f.seek(0, 2)
+        del self.rowids[i:]
+        del self.offs[i:]
+
+    def fill(self, cur, t: str, cols: list[str], after: int = -1) -> None:
+        for rowid, b in _iter_rows(cur, t, cols, after):
+            self.add(rowid, b)
+
+    def drop(self) -> None:
+        self.f.close()
+        self.path.unlink(missing_ok=True)
+
+    def finish(self, gz_path: Path) -> int:
+        """流式压成 gz，删掉明文；回明文字节数。"""
+        self.f.flush()
+        size = self.f.tell()
+        self.f.seek(0)
+        with gzip.GzipFile(gz_path, "wb", compresslevel=6, mtime=0) as gz:
+            shutil.copyfileobj(self.f, gz, 1 << 20)
+        self.drop()
+        return size
+
+    def digest(self) -> str:
+        return f"{self.acc:064x}"
 
 
 def _join(rows: list[tuple[int, bytes]]) -> bytes:
@@ -85,11 +169,21 @@ def _dump_table(cur, t: str, cols: list[str]) -> bytes:
 
 
 def _digest(data: bytes) -> tuple[int, str]:
+    """格式 2 的口径（各行排序后整体 sha256），只给旧备份核对用。"""
     lines = data.split(b"\n")
     if lines and lines[-1] == b"":
         lines.pop()
     lines.sort()
     return len(lines), hashlib.sha256(b"\n".join(lines)).hexdigest()
+
+
+def _digest_rows(lines) -> tuple[int, str]:
+    """格式 3 的口径：行数、各行 sha256 之和（模 2^256）。``lines`` 可以是生成器，不进内存。"""
+    n, acc = 0, 0
+    for b in lines:
+        n += 1
+        acc = (acc + _h(b)) % _MOD
+    return n, f"{acc:064x}"
 
 
 #: 只追加的表（主键即 rowid）：重导时只补新行。imports 里还没收尾的那条会被 UPDATE，从上一轮库版本的 import_id 起重读
@@ -103,51 +197,87 @@ def _first_open(cur, rows) -> int:
     return r[0] if r and r[0] is not None else 1 << 62
 
 
-def dump(conn) -> tuple[dict[str, bytes], dict]:
-    """{文件名: gz 字节}, 清单。"""
+def dump(conn, workdir: Path | None = None) -> tuple[dict[str, Path], dict]:
+    """{文件名: 本机 gz 文件路径}, 清单。文件在 ``workdir``（缺省新建临时目录），上传完由调用方删（``cleanup``）。"""
     cur = conn.cursor()
+    work = Path(workdir or tempfile.mkdtemp(prefix="guji-backup-"))
+    work.mkdir(parents=True, exist_ok=True)
     todo = _tables(cur)
-    rev = conn.heads()
-    got: dict[str, list[tuple[int, bytes]]] = {}
+    rev = start = conn.heads()
+    got: dict[str, _TableFile] = {}
     cols: dict[str, list[str]] = {}
-    for _ in range(8):
+    consistent, rounds = False, 0
+    while rounds < MAX_ROUNDS:
+        rounds += 1
         for t in todo:
             cols[t] = _columns(cur, t)
-            if t in got and t in APPEND_ONLY:
-                keep = rev[0] if t == "changes" else min(rev[1], _first_open(cur, got[t])) - 1
-                old = [x for x in got[t] if x[0] <= keep]
-                got[t] = old + _dump_rows(cur, t, cols[t], old[-1][0] if old else -1)
+            tf = got.get(t)
+            if tf is not None and t in APPEND_ONLY:
+                keep = rev[0] if t == "changes" else min(rev[1], _first_open(cur, None)) - 1
+                tf.truncate_after(keep)
+                tf.fill(cur, t, cols[t], tf.last_rowid())
             else:
-                got[t] = _dump_rows(cur, t, cols[t])
-            print(f"  {t}: {len(got[t])} 行", file=sys.stderr, flush=True)
+                if tf is not None:
+                    tf.drop()
+                tf = got[t] = _TableFile(work / f"{t}.jsonl", track=t in APPEND_ONLY)
+                tf.fill(cur, t, cols[t])
+            print(f"  {t}: {tf.n} 行", file=sys.stderr, flush=True)
         now = conn.heads()
         if now == rev:
+            consistent = True
             break
         # 导的过程中有人写了（D1 没有快照读）：只重导这段时间 changes 记到的表；changes、imports 只补新行
         cur.execute("SELECT DISTINCT tbl FROM changes WHERE rev > %s", (rev[0],))
         touched = {r[0] for r in cur.fetchall()} | APPEND_ONLY
         todo = [t for t in _tables(cur) if t in touched]
         rev = now
-    else:
-        raise SystemExit("导出期间库一直在被写，导不出一致的备份；稍后再试")
-    files: dict[str, bytes] = {}
+    if not consistent:
+        print(f"  ⚠ 导了 {MAX_ROUNDS} 轮库还在被写，照样收尾：各表是 rev {start[0]}–{rev[0]} 之间不同时刻的样子"
+              "（清单记 consistent: false；要逐时刻一致靠 D1 Time Travel）", file=sys.stderr, flush=True)
+    files: dict[str, Path] = {}
     tables = {}
-    for t, rows in got.items():
-        data = _join(rows)
-        n, h = _digest(data)
+    for t, tf in got.items():
         name = f"{t}.jsonl.gz"
-        files[name] = gzip.compress(data, compresslevel=6, mtime=0)
-        tables[t] = {"file": name, "columns": cols[t], "rows": n, "sha256": h, "bytes": len(data)}
+        n, h = tf.n, tf.digest()
+        size = tf.finish(work / name)
+        files[name] = work / name
+        tables[t] = {"file": name, "columns": cols[t], "rows": n, "sha256": h, "bytes": size}
     man = {"format": FORMAT, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "rev": rev[0], "import_id": rev[1], "tables": tables}
+           "rev": rev[0], "import_id": rev[1], "rev_start": start[0], "rounds": rounds,
+           "consistent": consistent, "tables": tables}
     return files, man
+
+
+def cleanup(files: dict) -> None:
+    """删掉 ``dump`` 留在本机的临时文件（与它们所在的临时目录，若已空）。"""
+    dirs = set()
+    for v in files.values():
+        if isinstance(v, Path):
+            dirs.add(v.parent)
+            v.unlink(missing_ok=True)
+    for d in dirs:
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+
+
+def _gz_lines(data):
+    """gz 字节或文件 → 逐行（不含换行、跳过空行），流式解压。"""
+    import io
+    src = open(data, "rb") if isinstance(data, Path) else io.BytesIO(data)  # noqa: SIM115  下面 with 关
+    with src, gzip.GzipFile(fileobj=src) as gz:
+        for x in gz:
+            x = x.rstrip(b"\n")
+            if x:
+                yield x
 
 
 def restore(conn, files: dict[str, bytes], man: dict) -> None:
     """清掉目标库里清单上的表，逐表分批灌回。清单外的表不碰。目标库须已建表（实验分支开出来就有）。"""
     from .d1conn import insert_rows
-    if man.get("format") != FORMAT:
-        raise SystemExit(f"不认识的备份格式 {man.get('format')}（D1 起是 {FORMAT}）")
+    if man.get("format") not in FORMATS:
+        raise SystemExit(f"不认识的备份格式 {man.get('format')}（认得 {FORMATS}）")
     cur = conn.cursor()
     have = set(_tables(cur))
     missing = sorted(set(man["tables"]) - have)
@@ -161,10 +291,17 @@ def restore(conn, files: dict[str, bytes], man: dict) -> None:
             conn.execute(f'DELETE FROM "{t}"')
     for t in order:
         spec = man["tables"][t]
-        rows = [json.loads(x) for x in gzip.decompress(files[spec["file"]]).split(b"\n") if x]
-        for i in range(0, len(rows), 2000):
+        cols = [f'"{c}"' for c in spec["columns"]]
+        batch = []
+        for x in _gz_lines(files[spec["file"]]):
+            batch.append(json.loads(x))
+            if len(batch) >= 2000:
+                with conn.transaction(guard=False):
+                    insert_rows(conn, f'"{t}"', cols, batch)
+                batch = []
+        if batch:
             with conn.transaction(guard=False):
-                insert_rows(conn, f'"{t}"', [f'"{c}"' for c in spec["columns"]], rows[i:i + 2000])
+                insert_rows(conn, f'"{t}"', cols, batch)
 
 
 def check(conn, man: dict) -> dict:
@@ -172,7 +309,10 @@ def check(conn, man: dict) -> dict:
     out = {"ok": True, "tables": {}}
     cur = conn.cursor()
     for t, spec in sorted(man["tables"].items()):
-        n, h = _digest(_dump_table(cur, t, spec["columns"]))
+        if man.get("format") == FORMAT_V2:
+            n, h = _digest(_dump_table(cur, t, spec["columns"]))
+        else:
+            n, h = _digest_rows(b for _, b in _iter_rows(cur, t, spec["columns"]))
         same = n == spec["rows"] and h == spec["sha256"]
         out["tables"][t] = {"rows": n, "ok": same}
         out["ok"] &= same
@@ -197,19 +337,36 @@ def _put(src, day: str, name: str, data: bytes, ct: str, sleep=None) -> None:
             (sleep or time.sleep)(5 * a)   # 用时再取：默认参数定义时绑定，测试打 time.sleep 补丁会打不到
 
 
-def upload(src, day: str, files: dict[str, bytes], man: dict, *, part_bytes: int = PART_BYTES) -> dict:
-    """上传各表文件；超过 ``part_bytes`` 的切成 ``<文件名>.partNNN`` 多片，清单里该表记 ``parts``（按序）。"""
+def _chunks(data, size: int):
+    """字节或本机文件，按 ``size`` 切片（文件按片读，不整个进内存）。"""
+    if isinstance(data, Path):
+        with open(data, "rb") as f:
+            while True:
+                b = f.read(size)
+                if not b:
+                    return
+                yield b
+    else:
+        for i in range(0, len(data), size):
+            yield data[i:i + size]
+
+
+def upload(src, day: str, files: dict, man: dict, *, part_bytes: int = PART_BYTES) -> dict:
+    """上传各表文件（值是字节或 ``dump`` 给的本机文件路径）；超过 ``part_bytes`` 的切成 ``<文件名>.partNNN`` 多片，
+    清单里该表记 ``parts``（按序）。"""
     man = json.loads(json.dumps(man))                     # 不改调用方的清单
-    n_files = 1
+    n_files, total = 1, 0
     for name, data in sorted(files.items()):
-        if len(data) <= part_bytes:
-            _put(src, day, name, data, "application/gzip")
+        size = data.stat().st_size if isinstance(data, Path) else len(data)
+        total += size
+        if size <= part_bytes:
+            _put(src, day, name, data.read_bytes() if isinstance(data, Path) else data, "application/gzip")
             n_files += 1
             continue
         parts = []
-        for i in range(0, len(data), part_bytes):
-            pn = f"{name}.part{i // part_bytes:03d}"
-            _put(src, day, pn, data[i:i + part_bytes], "application/octet-stream")
+        for i, chunk in enumerate(_chunks(data, part_bytes)):
+            pn = f"{name}.part{i:03d}"
+            _put(src, day, pn, chunk, "application/octet-stream")
             parts.append(pn)
         n_files += len(parts)
         for spec in man["tables"].values():
@@ -217,7 +374,7 @@ def upload(src, day: str, files: dict[str, bytes], man: dict, *, part_bytes: int
                 spec["parts"] = parts
     body = json.dumps(man, ensure_ascii=False, indent=1).encode("utf-8")
     _put(src, day, MANIFEST, body, "application/json")    # 清单最后传：有清单才算完整
-    return {"date": day, "files": n_files, "bytes": sum(map(len, files.values())) + len(body)}
+    return {"date": day, "files": n_files, "bytes": total + len(body)}
 
 
 def complete_dates(src) -> list[str]:
