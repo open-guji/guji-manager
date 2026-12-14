@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.7.158] - 2026-12-14
+- PATCH（12-14，CV2）：`guji seg pin --whole` 把夹注 a/b 半格对并回整格（格数不变）（dev 4d0921e）。
+- PATCH（12-14）：`guji decision consumed-sweep/consumed-audit` 只扫册名原样的行，库里 book 写成补零的（'03' 对册名 '3'，99k3i35yww 约 1.7 千行）一直扫不到、永远等落；改为按册名别名一并取并把 book 统一成册名（`decision_consume.vol_rows`，+测试）。
+
 ## [0.7.157] - 2026-12-13
 - PATCH（12-14，GM2）：自动重算认页接 text_decision——单字人裁 12-12 起不在 events、不记 changes，`recompute/triggers.py` 新增 `decision_hits`（Worker `since_ingested`，时间窗＝游标 rev 的入库时刻往前退 6 小时，Hit.rev 记本趟 upto，`dec:<id>` 记进重算账 event_ids 去重，读不到 Worker 整趟抛错、游标不动）；只在 `GUJI_RECOMPUTE_KINDS` 含人裁（all）时读。+测试。
 - PATCH（12-13，QTW）：`guji db push/sync` 推 `decisions/pending` 时，cv 写的行 `ws` 是空串，`setdefault` 不覆盖，Worker 报「ws 无效」；改为空串也补成当前工作区（+测试）。
