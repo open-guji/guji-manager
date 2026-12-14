@@ -159,7 +159,8 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
         try:
             inputs = []
             for r in rows:
-                r.setdefault("ws", ws)
+                if not r.get("ws"):  # cv 写 pending 行时 ws 是空串（events.py 写死 ws=""），setdefault 不覆盖空串
+                    r["ws"] = ws
                 inputs.append(decision_submit_input(r))
             check_keys(inputs)
             res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"])

@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.7.157] - 2026-12-13
+- PATCH（12-14，GM2）：自动重算认页接 text_decision——单字人裁 12-12 起不在 events、不记 changes，`recompute/triggers.py` 新增 `decision_hits`（Worker `since_ingested`，时间窗＝游标 rev 的入库时刻往前退 6 小时，Hit.rev 记本趟 upto，`dec:<id>` 记进重算账 event_ids 去重，读不到 Worker 整趟抛错、游标不动）；只在 `GUJI_RECOMPUTE_KINDS` 含人裁（all）时读。+测试。
+- PATCH（12-13，QTW）：`guji db push/sync` 推 `decisions/pending` 时，cv 写的行 `ws` 是空串，`setdefault` 不覆盖，Worker 报「ws 无效」；改为空串也补成当前工作区（+测试）。
+- MINOR（12-13，QTW）：新增 `guji text wenyi-batch prep／gate／finish`（小批文意判字一条龙：出盲判材料、汇总两路、写裁定＋confirm＋ai_notes）；`ctx-ruling write --wenyi-2lu`：第二路是文意时不再提示「只有一路判断」，裁定记 ev=[wenyi]。
+
 ## [0.7.156] - 2026-12-13
 - PATCH（12-13，Web，Sheldon 令）：**consumed 开始用起来**。①`land-web`：管理员以上的网站票核过后**确认那一票本身**（`POST /v1/decision/confirm-many`，confirmed_by＝投票人会员号），不再另写一行 human 人裁（老 web_inbox 票没有 text_decision 行的，仍另写）；落完 book-text 当场给这些决定标 `consumed`（改字的格要这册推成功才标，本来就一致的直接标，认不出／破损等不改文本的记 `no-text`，1.x 的 PR 没合不标）。②新增 `guji decision consumed-sweep <书ID> [--apply] [--vols] [--legacy]`：待落地（consumed=0）的决定逐格同 book-text 比，一致标 consumed，被更新人裁盖掉的记 `superseded`，云端 land-web 每轮跑通后顺手跑（`LAND_WEB_SWEEP=0` 关）。③新增兜底 `guji decision consumed-audit <书ID> [--reset]`：核标了 consumed 的格 book-text 里是不是真是那个字，不是就报（`--reset` 撤回标记），偶尔跑一次。需 Worker≥v0.1.38。
 - PATCH（12-13，Web，Sheldon 令「把旧的流程停掉」）：`guji db push／sync` 拒收库里还没有的单字人裁行（`feedback/events/*.jsonl` 里 `kind=confirm`，闸 `datastore/confirm_gate.py`，库里已有的老行照留；应急 `GUJI_ALLOW_EVENTS_CONFIRM=1`）：单字决定 12-12 起存 text_decision，写进 events 读口看不见，12-13 当天仍有汉书、三国志的 AI 确认文件这样推进库里 400 多条。新增 `guji decision from-events <工作区> <事件文件…>`（`decisions_sync.divert_event_files`）：把文件里这些行交 text_decision（同 id 幂等），成功后才从文件拿掉，别的行逐字节不动；push 拒收的提示里写的就是它。

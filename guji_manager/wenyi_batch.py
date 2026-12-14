@@ -1,0 +1,206 @@
+"""`guji text wenyi-batch`：小批待审格按文意判字（3a，书线自判）的一条龙（QTW 12-13 试跑后补，Sheldon 令）。
+
+两个动作，AI 盲判那一步仍由对话里的两个子会话做（本命令不调模型）：
+
+  prep    <目录> --cells cells.json --book-text <书目录> --cand 己已巳
+          cells.json＝[{"vol","cell","u","machine","ref"}]（u 用 `guji uid show <册> --cell <格> --json`）；
+          出 ctx.json、blindA.txt（原序）、blindB.txt（打乱序）。两路材料里没有机器字、整理本字。
+  gate    <目录> [--cand 己已巳]
+          读 outA.json／outB.json（子会话写的 JSON 数组：idx、char、conf、both、isname、why），汇总成 gate.json；
+          同字、都 high、都不是「两读皆通」「人名」才算过闸。
+  finish  <目录> --batch <批名> --subclass A --model <名> --products <产物根>
+          读 gate.json：①过闸格写 ctx_ruling（两路文意，--wenyi-2lu）②写 confirm（单字决定，落 decisions/pending）
+          ③全部格写 ai_notes（放行与不放行都写）。缺省只演练；`--apply` 才写；`--sync` 写完 `guji db sync --only`（要 GUJI_DATA_TOKEN 写令牌）。
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import csv
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CM = {"high": "高", "mid": "中", "low": "低"}
+
+
+def _prompt(cand: str, n: int) -> str:
+    return (f"任务：古籍整理。下面每条是一处文字，该处原字辨认不清，只可能是「{'」「'.join(cand)}」之一（另可答「無字」）。"
+            f"已把该处遮成【？】，前后各 {n} 字为上下文。\n\n"
+            "请只依据上下文文意（词义、语法、对句、干支、典故、固定搭配），独立判断该处是哪个字。要求：\n"
+            "- 不联网、不看别的文件、不猜测别人怎么判；每条独立判断。\n"
+            "- 在人名、字号、地名、书名里，isname 记 1；两读都说得通，both 记 1。\n"
+            "- conf：high（文意几乎唯一）／mid／low。why：一句白话，必须引用上下文里的原词。\n\n"
+            '只输出 JSON 数组，每项 {"idx":编号,"char":"字|無字","conf":"high|mid|low","both":0或1,"isname":0或1,"why":"…"}，不要别的文字。\n\n')
+
+
+def prep(a) -> int:
+    d = Path(a.dir); d.mkdir(parents=True, exist_ok=True)
+    bt = Path(a.book_text)
+    cells = json.loads(Path(a.cells).read_text(encoding="utf-8"))
+    cache, res = {}, []
+    for c in cells:
+        v = c["vol"]
+        if v not in cache:
+            doc = json.loads((bt / f"{v}.char.json").read_text(encoding="utf-8"))
+            cache[v] = [ce for p in doc["pages"] for col in p["columns"] for ce in col["cells"]]
+        seq = cache[v]
+        i = [k for k, x in enumerate(seq) if x["u"] == c["u"]]
+        if not i:
+            print("MISSING", c, file=sys.stderr); continue
+        i = i[0]
+        c["cur"] = seq[i]["c"]
+        c["L"] = "".join(x["c"] for x in seq[max(0, i - a.width):i]); c["R"] = "".join(x["c"] for x in seq[i + 1:i + a.width + 1])
+        res.append(c)
+    (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
+    blk = lambda it: _prompt(a.cand, a.width) + "\n".join(f"{k}\t{o['L']}【？】{o['R']}" for k, o in it)
+    idx = list(enumerate(res)); (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
+    r = idx[:]; random.Random(7).shuffle(r); (d / "blindB.txt").write_text(blk(r), encoding="utf-8")
+    print(f"{len(res)} 格 → {d}。下一步：两个独立子会话各只读 blindA.txt／blindB.txt，各写 outA.json／outB.json，再 `guji text wenyi-batch gate {d}`")
+    return 0
+
+
+def gate(a) -> int:
+    d = Path(a.dir)
+    L = json.loads((d / "ctx.json").read_text(encoding="utf-8"))
+    A = {x["idx"]: x for x in json.loads((d / "outA.json").read_text(encoding="utf-8"))}
+    B = {x["idx"]: x for x in json.loads((d / "outB.json").read_text(encoding="utf-8"))}
+    miss = [k for k in range(len(L)) if k not in A or k not in B]
+    if miss:
+        print(f"✗ 两路结果缺 idx {miss[:10]}…（共 {len(miss)}）：串位或漏判的格重跑", file=sys.stderr); return 2
+    rows = []
+    for k, c in enumerate(L):
+        x, y = A[k], B[k]
+        same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
+                and (not a.cand or x["char"] in a.cand))
+        rows.append(dict(k=k, vol=c["vol"], cell=c["cell"], u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], same=same, a=x, b=y))
+    (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    print(f"过闸 {sum(r['same'] for r in rows)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}")
+    return 0
+
+
+def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
+    by = collections.defaultdict(list)
+    for g in rows:
+        x, y = g["a"], g["b"]
+        if g["same"]:
+            st, s, det = "released", f"两次文意都判{x['char']}，把握高：{x['why'][:20]}", f"两次独立文意判断都判「{x['char']}」，把握都高。{x['why']}；已放行。"
+        else:
+            st = "pending" if x["char"] == y["char"] else "unsure"
+            why = [t for t, f in (("两读皆通", x["both"] or y["both"]), ("把握不够高", x["conf"] != "high" or y["conf"] != "high"),
+                                  ("两次判断不一致", x["char"] != y["char"]), ("疑为人名地名", x["isname"] or y["isname"])) if f]
+            s = f"倾向{x['char'] if st == 'pending' else '难定'}；未放行：{'、'.join(why)}"[:40]
+            det = (f"第一次判「{x['char']}」（把握{CM[x['conf']]}），第二次判「{y['char']}」（把握{CM[y['conf']]}）。"
+                   f"未放行原因：{'、'.join(why) or '无'}。留网站待审，人审时看上下文。")
+        by[g["vol"]].append({"册": g["vol"], "u": g["u"], "格号": g["cell"], "AI判": x["char"] if st != "unsure" else "",
+                             "置信": "high" if g["same"] else ("mid" if st == "pending" else "low"), "状态": st, "一句话": s, "详情": det,
+                             "检索": "", "出处": ""})
+    return by
+
+
+def _load_write_notes():
+    import importlib.util
+    p = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "write_notes.py"
+    if not p.is_file():
+        raise SystemExit(f"✗ 找不到 {p}（wheel 安装没带 tools/；用检出安装）")
+    spec = importlib.util.spec_from_file_location("write_notes", p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+
+
+def finish(a) -> int:
+    d = Path(a.dir)
+    rows = json.loads((d / "gate.json").read_text(encoding="utf-8"))
+    rel = [r for r in rows if r["same"]]
+    print(f"gate.json {len(rows)} 格，放行 {len(rel)}，留审 {len(rows) - len(rel)}；批 {a.batch}；{'真写' if a.apply else '演练（加 --apply 才写）'}")
+    if a.workspace:
+        os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
+    from ._cv import EventLog, EventTarget, feedback_root, make_event
+    from .feedback.majority import STEP
+    from .feedback.web_votes import latest_human
+    files = []
+    # ① ctx_ruling（只写放行格）
+    if rel:
+        tsv = d / "rel.tsv"
+        tsv.write_text("".join(f"{r['cell']}\t{r['ai']}\thigh\t文意两路\t{r['b']['char']}\t{r['b']['conf']}\n" for r in rel), encoding="utf-8")
+        from . import ctx_ruling
+        ns = argparse.Namespace(cells=str(tsv), products=a.products, fetch=a.fetch, label=None, jobs=4, batch=a.batch, subclass=a.subclass,
+                                model=a.model, human_by=None, require_second=False, wenyi_2lu=True, coord=None, no_auto_coord=False,
+                                nochar=False, dry_run=not a.apply, workspace=a.workspace, ruling_dir=None)
+        rc = ctx_ruling.cmd(ns)
+        if rc:
+            return rc
+        files.append(f"feedback/rulings/{a.batch}.jsonl")
+        # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
+        log = EventLog(feedback_root()); held = latest_human(log.iter_all()); gt = log._rev_gate()
+        evs, seq = [], 0
+        for r in rel:
+            if r["cell"] in held:
+                print("SKIP 有人裁", r["cell"]); continue
+            seq += 1
+            anchor = {"u": r["u"], "v": 1}
+            sr = gt.rev(r["vol"])
+            if sr is not None:
+                anchor["source_rev"] = sr
+            payload = {"v": "confirm", "shape": r["ai"], "level": "ai", "by": a.by, "channel": "llm", "u": r["u"],
+                       "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握"}
+            evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
+                                  payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+        print(f"confirm {len(evs)} 条")
+        if a.apply and evs:
+            from .u_stamp import stamp_strict
+            stamp_strict(evs); log.append(evs)
+    # ③ ai_notes（全部格）
+    wn = _load_write_notes()
+    by = _note_rows(rows)
+    nroot = Path(feedback_root()) / "notes"
+    for v, R in sorted(by.items()):
+        if a.apply:
+            nroot.mkdir(parents=True, exist_ok=True)
+            with open(nroot / f"{v}.jsonl", "a", encoding="utf-8") as o:
+                for r in R:
+                    o.write(json.dumps(wn.row_to_note({k: str(x) for k, x in r.items()}, "L2", a.model, a.batch, a.batch + "-confirm"), ensure_ascii=False) + "\n")
+            files.append(f"feedback/notes/{v}.jsonl")
+    print(f"notes {sum(map(len, by.values()))} 条／{len(by)} 册")
+    if a.apply and a.sync:
+        cmd = ["guji", "db", "sync", "--only", *files]
+        print("→", " ".join(cmd)); return subprocess.call(cmd)
+    if a.apply:
+        print("下一步：GUJI_DATA_TOKEN=$GUJI_DATA_TOKEN_PROD guji db sync --dry-run --only " + " ".join(files) + "（看 local_changes、remote_changes 空，再去掉 --dry-run）")
+    return 0
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("wenyi-batch", help="小批待审格按文意判字一条龙：prep 出盲判材料／gate 汇总两路／finish 写裁定、confirm、ai_notes")
+    p.add_argument("action", choices=["prep", "gate", "finish"])
+    p.add_argument("dir", help="工作目录（放 ctx.json、blindA/B.txt、outA/B.json、gate.json）")
+    p.add_argument("--cells", help="prep：cells.json")
+    p.add_argument("--book-text", dest="book_text", help="prep：book-text 书目录（含 <册>.char.json，如 Book/v/k/0/<书id>/default）")
+    p.add_argument("--cand", default="", help="候选字，如 己已巳")
+    p.add_argument("--width", type=int, default=25, help="prep：前后各取几字")
+    p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
+    p.add_argument("--by", default="AI文意", help="confirm 的 by")
+    p.add_argument("--products", help="finish：产物根（缺省 --fetch 到 <目录>/prod）")
+    p.add_argument("--fetch", action="store_true", help="finish：先取各册 main 包的 seed_admit、align_ref")
+    p.add_argument("-w", "--workspace", default=None)
+    p.add_argument("--apply", action="store_true", help="finish：真写（缺省只演练 ctx_ruling）")
+    p.add_argument("--sync", action="store_true", help="finish --apply 后接 `guji db sync --only`")
+
+
+def _cmd(a) -> None:
+    if a.action == "prep":
+        if not (a.cells and a.book_text and a.cand):
+            raise SystemExit("✗ prep 要 --cells --book-text --cand")
+        sys.exit(prep(a))
+    if a.action == "gate":
+        sys.exit(gate(a))
+    if not (a.batch and a.products is not None or a.fetch):
+        raise SystemExit("✗ finish 要 --batch 和 --products（或 --fetch）")
+    a.products = a.products or str(Path(a.dir) / "prod")
+    sys.exit(finish(a))
+
+
+COMMANDS = {"wenyi-batch": (add_parser, _cmd)}

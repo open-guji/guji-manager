@@ -16,7 +16,7 @@ from guji_manager.recompute.model import PlannedJob, Recipe, Trigger
 def conn(monkeypatch):
     c = _Conn()
     L.create_tables(c)
-    for name in ("cursor_get", "cursor_set", "excluded", "busy", "runs_in", "new_run", "advance", "ensure"):
+    for name in ("cursor_get", "cursor_set", "cursor_updated_at", "decision_ids_seen", "excluded", "busy", "runs_in", "new_run", "advance", "ensure"):
         f = getattr(L, name)
         if name == "ensure":
             monkeypatch.setattr(L, name, lambda conn=None, _f=f: _f(c))
@@ -216,3 +216,19 @@ def test_old_cv_uses_old_decide_step_name():
     j = PlannedJob("qtw", "057", [13], "char_decide", True, old, [], 1, 2)
     a = plan.submit_argv(j)
     assert a[a.index("--from") + 1] == "seed_admit" and plan.spec(j)["steps"]["from"] == "seed_admit"
+
+
+def test_decision_ids_seen_and_since(conn, monkeypatch):
+    """text_decision 触发记 ``dec:<id>`` 进账；游标不动时按它去重；时间窗起点＝游标 rev 的入库时刻，查不到退到游标行 updated_at。"""
+    rid = L.new_run(ws="qtw", book="qtw", vol="001", pages=[1], from_step="char_decide", level="B", rev_from=1, rev_to=2,
+                    event_ids=["dec:a", "e5"], conn=conn)
+    L.new_run(ws="qtw", book="qtw", vol="002", pages=[1], from_step="char_decide", level="B", rev_from=1, rev_to=2,
+              event_ids=["e6"], conn=conn)
+    assert L.decision_ids_seen("qtw", conn=conn) == frozenset({"dec:a"})
+    assert L.decision_ids_seen("other", conn=conn) == frozenset()
+    assert L.decision_ids_seen("qtw", since="2999-01-01T00:00:00Z", conn=conn) == frozenset()   # 窗外的老单不看
+    assert rid
+    monkeypatch.setattr(triggers, "rev_times", lambda c, ws, revs: {5: "2026-12-02T12:00:00.000Z"})
+    assert loop._decision_since(None, "qtw", 5) == "2026-12-02T12:00:00.000Z"
+    L.cursor_set("qtw", 9, conn=conn)
+    assert loop._decision_since(None, "qtw", 9) == L.cursor_updated_at("qtw", conn=conn)

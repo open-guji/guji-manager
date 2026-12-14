@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 
 from . import cli_page_edges, cli_pagekinds_detect, cli_pins_sample, cli_book_check, cli_book_effective, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
-from . import pin_state, cli_launch, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, human_conflicts, land, round_check, ruling_hits, swap
+from . import pin_state, cli_launch, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, human_conflicts, land, round_check, ruling_hits, swap
 from . import cli_cellvotes, cli_decision, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, land_web
 from .jobs import cli as _jobs_cli
 from .bench import cli as _bench_cli
@@ -63,6 +63,7 @@ COMMANDS: dict = {
     **collect.COMMANDS,        # collect（收单快路：人裁直接落 book-text，不重放，A31 11-19）
     **land.COMMANDS,           # land（出包后收尾：待审条目对账，GM4 11-24）
     **ctx_ruling.COMMANDS,     # ctx-ruling（按格号＋字写终审文意裁定，原 ZM 会话脚本，A31 11-21）
+    **wenyi_batch.COMMANDS,    # wenyi-batch（小批文意判字一条龙：prep／gate／finish，QTW 12-13）
     **human_conflicts.COMMANDS,  # human-conflicts（推库前跨批次人裁冲突，SJ 11-21）
     **ruling_hits.COMMANDS,    # rulings-hits（AI 文意裁定命中核对，A31 11-20）
     **round_check.COMMANDS,    # round-check（收轮检查：seg check×2→gate→premain→待审归层，A31 11-20）
