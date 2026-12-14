@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.8.5] - 2026-12-14
+
+> 发版说明（CV0）：PATCH，配 cv ≥0.10.73 不变；只改 seg gate／round-check（非正文页不挡），不碰 pipeline 产物。
+- PATCH（12-14，CV0，三国志 10:91、15:163 卷首题名页声明 roster 后仍被切分闸挡）：`guji seg gate` 新增 `--nonbody-yaml <册 yaml…>`，册配置 `page_kinds` 声明为 roster／table／cover 的页上的结构列不算回退、不算页级错，gate.md 单列「非正文页（不挡）」、`切分未定.tsv` 回退列标「非正文」、gate.json 加 `n_nonbody`／`nonbody_pages`；`guji round-check` 自动带工作区（或 `--body` 给的）册 yaml。没声明的页、正文页照旧挡；premain 不变（仍按 `--allow` 放行）。
+
 ## [0.8.4] - 2026-12-14
 - PATCH（12-14，GM2）：字格身份账入口按册 yaml 规整册名（`advance`／`init`／`sync` 的旧名 `01` → 现名 `1`），不再写出 `1:`／`01:` 两种键并存、同主键两行（朱楓林集册 1，87 页）；新增 `guji uid normalize <册> [--write]`：键统一成现名、同页相邻完全相同的行留后一行（先备份），不同的行都留、重复 id 照旧加 `-r<n>`。
 - PATCH（12-14，GM4）：清扫册也读 AI 裁定库（rulings 流，RulingStore）：高把握且（看图路）admit_ok 的 AI 裁定所在册并入全量档（`collect.sweep_books`；12-10 版只读了 EventLog，AI 文意／看图裁定在 rulings 流里，汉书 115 格 admit_ok 的格因此没被挑中）。中低把握、admit_ok=0 的不拉册。
