@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.7.157] - 测试中
+## [0.7.157] - 2026-12-13
 - PATCH（12-14，GM2）：自动重算认页接 text_decision——单字人裁 12-12 起不在 events、不记 changes，`recompute/triggers.py` 新增 `decision_hits`（Worker `since_ingested`，时间窗＝游标 rev 的入库时刻往前退 6 小时，Hit.rev 记本趟 upto，`dec:<id>` 记进重算账 event_ids 去重，读不到 Worker 整趟抛错、游标不动）；只在 `GUJI_RECOMPUTE_KINDS` 含人裁（all）时读。+测试。
 - PATCH（12-13，QTW）：`guji db push/sync` 推 `decisions/pending` 时，cv 写的行 `ws` 是空串，`setdefault` 不覆盖，Worker 报「ws 无效」；改为空串也补成当前工作区（+测试）。
 - MINOR（12-13，QTW）：新增 `guji text wenyi-batch prep／gate／finish`（小批文意判字一条龙：出盲判材料、汇总两路、写裁定＋confirm＋ai_notes）；`ctx-ruling write --wenyi-2lu`：第二路是文意时不再提示「只有一路判断」，裁定记 ev=[wenyi]。
