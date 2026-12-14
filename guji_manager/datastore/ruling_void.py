@@ -354,11 +354,13 @@ def main(argv=None) -> None:
         if args.apply and not rep.get("refused"):
             rep["refused"] = bulk
     dcl = None
-    if args.kind == "confirm" and id_set is None and all_drop and not rep.get("refused"):
-        # text_decision 的撤销先演练：演练失败就整体不动（真删仍在 events import 之后）
+    void_ids = sorted(id_set) if id_set is not None else [r["id"] for r in all_drop]
+    if args.kind == "confirm" and void_ids and not rep.get("refused"):
+        # text_decision 的撤销先演练：演练失败就整体不动（真删仍在 events import 之后）。
+        # --ids-file 按给的 id 直接撤新表（events 一侧已先撤掉也行：events 没有的 id 只在新表里找）
         from ..decisions_client import DecisionsClient
         dcl = DecisionsClient()
-        dry = dcl.void(ws, ids=[r["id"] for r in all_drop], dry_run=True)
+        dry = dcl.void(ws, ids=void_ids[:5000], dry_run=True)
         rep["decision_void"] = {"matched": dry.get("matched"), "dry_run": True}
     if all_drop and not rep.get("refused"):
         aud = audit_files(files, all_drop, by=args.by, reason=args.reason,
@@ -386,15 +388,15 @@ def main(argv=None) -> None:
             rep["import"] = {k: ir.as_dict()[k] for k in ("import_id", "rev_from", "rev_to", "per_table")}
             if not src.changes_since(ws, rev, limit=1):
                 raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
-        if dcl is not None and args.apply:
-            # events 里同 id 的行上面已随 import 删了（免得补填又搬回来）；这里撤 text_decision 里的行（Worker 硬删）
-            ids = [r["id"] for r in all_drop]
-            done = {"matched": 0, "deleted": 0}
-            for i in range(0, len(ids), 5000):
-                j = dcl.void(ws, ids=ids[i:i + 5000], dry_run=False)
-                done["matched"] += j.get("matched", 0); done["deleted"] += j.get("deleted", 0)
-            rep["decision_void"] = done
-    rep["applied"] = bool(args.apply and all_drop and not rep.get("refused"))
+    if dcl is not None and args.apply:
+        # events 里同 id 的行上面已随 import 删了（免得补填又搬回来）；这里撤 text_decision 里的行（Worker 硬删）
+        done = {"matched": 0, "deleted": 0}
+        for i in range(0, len(void_ids), 5000):
+            j = dcl.void(ws, ids=void_ids[i:i + 5000], dry_run=False)
+            done["matched"] += j.get("matched", 0); done["deleted"] += j.get("deleted", 0)
+        rep["decision_void"] = done
+        rep["提醒"] = "text_decision 已撤；各机本地 decisions/ 缓存要跑 `guji decision pull <ws> --full` 才会剔掉旧行（增量 pull 剔不掉）"
+    rep["applied"] = bool(args.apply and (all_drop or void_ids) and not rep.get("refused"))
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)
     print()
     if args.apply and rep.get("refused"):
