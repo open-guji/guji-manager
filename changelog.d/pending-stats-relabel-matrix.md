@@ -1,1 +1,0 @@
-- `pending-stats --relabel-from <旧 cells.tsv>`：与旧一份按格（册＋u）对照，另写 relabel-matrix.md／.json（旧码→新码格数；分改标／未变／真减少／新增，行和＝旧总数）。待办 #42。

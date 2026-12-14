@@ -1,1 +1,0 @@
-- 第三步：新增 `tools/dianjiao/residue_list.py`，生成 3→4 残留清单（待审格按网站 /api/pending、专名 new_candidate／ambiguous、汇总 md），汉书册 32、35 实跑通过（GM3 12-14）。

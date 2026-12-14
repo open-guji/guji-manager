@@ -1,1 +1,0 @@
-- 第三步：冷启动种子（source=cold_start_char_card）不再被 AI 放行当成「有人裁」：`latest_human(..., include_seed=False)`，`wenyi-batch finish`、`ctx_ruling` 判无字、`majority` 三处 AI 写入入口用它；待审扣除等其余读口保持原样（GM3 12-14，待办 #23 的 manager 部分）。
