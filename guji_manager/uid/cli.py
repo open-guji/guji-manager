@@ -253,7 +253,8 @@ def cmd_dedup_ids(a) -> None:
 
 def cmd_normalize(a) -> None:
     """账里册名两种写法并存／同一入账记了两次：键册段统一成现名、相邻完全相同的行留后一行（先备份）；只改本地，推库另跑。"""
-    from .ledger import Ledger, canon_book, normalize_ledger, verify, write_ledger
+    from .ledger import Ledger, normalize_ledger, verify, write_ledger
+    from .names import canon_book
     _ws(a)
     led = Ledger.load(a.book)
     if not led.exists:

@@ -695,7 +695,7 @@ def _books(monkeypatch, table):
 
 
 def test_canon_book_follows_books_yaml(fb, monkeypatch):
-    from guji_manager.uid.ledger import canon_book
+    from guji_manager.uid.names import canon_book
     _books(monkeypatch, [("1", ["01", "001"]), ("2", ["02"])])
     assert canon_book("01") == "1" and canon_book("001") == "1" and canon_book("1") == "1"
     assert canon_book("02") == "2"

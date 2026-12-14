@@ -13,7 +13,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 
-from .ledger import Ledger, UidMissing, canon_book, ledger_path, make_line, parse_cell, verify  # noqa: F401
+from .ledger import Ledger, UidMissing, ledger_path, make_line, parse_cell, verify  # noqa: F401
+from .names import canon_book  # noqa: F401
 from .match import Cell, PageMatch, fresh, match_page, xywh_to_box  # noqa: F401
 from .source import PageCut
 
