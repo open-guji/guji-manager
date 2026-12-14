@@ -398,8 +398,8 @@ def reason_counts(products: Path, book: str, ids: list[str], got: dict | None = 
 
 #: 逐格表的列，与 `guji feedback pending-stats` 的 cells.tsv 同名同义（GM1 G1 方案，Book 12-04 定），
 #: `guji start suggest --cells` 可以直接吃包口径。
-CELL_COLS = ["vol", "cell", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top",
-             "tok", "detail"]
+CELL_COLS = ["vol", "cell", "u", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top",
+             "tok", "detail", "reason_kind"]
 
 
 def cell_rows(book: str, facts: dict[str, dict], got: dict | None, lib: Counter | None = None,

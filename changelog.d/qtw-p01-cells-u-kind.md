@@ -1,0 +1,1 @@
+- PATCH（12-14，QTW P01）：`pending-stats` 的 cells.tsv 加 `u`（字格永久编号）与 `reason_kind`（pending_reason_kind 细分：P01 no_top／shift／codepoint／near／other，R02 ref_unaligned／ref_absent，R01 box／dropped／pua）两列，`round-check` 逐格表同列；4a 按 kind 分路与按 u 写事件不用再自己查（QTW 4a 试跑 P01 清单 #5／#6）。

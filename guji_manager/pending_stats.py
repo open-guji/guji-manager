@@ -394,10 +394,11 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
         for c in cells:
             pos = cell_pos(c["cell"]) or ("?", "?")
             v = classify(c, occ_page_n=occ_page[pos[0]], decided=decided, group_of=_group_of, lib_n=lib_n)
-            rows.append({"vol": vol, "cell": c["cell"], "big": v.big, "sub": v.sub, "key": v.key, "owner": v.owner,
+            rows.append({"vol": vol, "cell": c["cell"], "u": c.get("u") if c.get("u") is not None else "", "big": v.big, "sub": v.sub, "key": v.key, "owner": v.owner,
                          "fix": v.fix, "conc": conc_tag(page_n[pos[0]], col_n[pos[1]]), "cause": cause_of(c) or "",
                          "pending_reason": _reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
                          "detail": str(c.get("pending_reason_detail") or ""),
+                         "reason_kind": str(c.get("pending_reason_kind") or ""),      # 细分型（P01 near/shift/codepoint/no_top/other，R02 ref_unaligned/ref_absent，R01 box/dropped/pua）；旧标签没有就空
                          "src": _tag_of(c),
                          "seg_resid": seg_residue(_reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
                                                   str(c.get("pending_reason_detail") or ""), cause_of(c) or ""),
@@ -703,7 +704,7 @@ def main(argv=None) -> int:
     (a.out / "report.md").write_text(render(s, prev, a.top, diagnose.render(body_rows, lib_n)), encoding="utf-8")
     s["signals"] = diagnose.signals(body_rows, lib_n)
     (a.out / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-    cols = ["vol", "cell", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "wenyi"]
+    cols = ["vol", "cell", "u", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "reason_kind", "wenyi"]
     (a.out / "cells.tsv").write_text("\n".join(["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]) + "\n", encoding="utf-8")
     print(f"待审 {s['n']} 格（其中文意待审 {s['n_wenyi']}；另非正文 {s['n_nonbody']} 格；文意多数票已落定 "
           f"{'—' if s['n_majority'] is None else s['n_majority']} 格；ai 级无字已结案 "
