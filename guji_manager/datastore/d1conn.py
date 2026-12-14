@@ -162,6 +162,42 @@ def _backoff(i: int) -> float:
     return min(60.0, 3.0 * 2 ** i)
 
 
+_SRC_CTX: list[str] = []
+
+
+def query_src() -> str:
+    """这条查询的来源标签（12-14 用量排查）：Worker 把它写进 SQL 注释 `/* src=… */`，D1 用量按它分组。
+    优先级：with query_source("vol_rows") 里的名字 → 环境变量 GUJI_SRC → 命令行（`guji db pull` → `guji.db.pull`）。
+    只留 [A-Za-z0-9_.:/-]、≤48 字符，Worker 那边会再清一遍。"""
+    import re
+    import sys
+    parts = []
+    if _SRC_CTX:
+        parts.append(_SRC_CTX[-1])
+    base = os.environ.get("GUJI_SRC")
+    if not base:
+        argv = [a for a in sys.argv[:3] if a]
+        words = [os.path.basename(argv[0]).replace(".py", "")] if argv else []
+        words += [a for a in argv[1:3] if not a.startswith("-")]
+        base = ".".join(words) or "manager"
+    parts.insert(0, base)
+    return re.sub(r"[^A-Za-z0-9_.:/-]", "_", ":".join(parts))[:48] or "manager"
+
+
+class query_source:
+    """`with query_source("vol_rows"):` 里发的查询带这个名字（来源标签后半段）。"""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def __enter__(self):
+        _SRC_CTX.append(self.name)
+        return self
+
+    def __exit__(self, *exc):
+        _SRC_CTX.pop()
+
+
 class HttpBackend:
     """经 guji-data Worker ``POST /v1/sql?branch=``。"""
 
@@ -189,7 +225,7 @@ class HttpBackend:
         data = json.dumps(body, ensure_ascii=False).encode()
         url = f"{self.base}/v1/sql?branch={urllib.parse.quote(self.branch, safe='')}"
         hdr = {"authorization": f"Bearer {self.token}", "content-type": "application/json",
-               "user-agent": "guji-manager-d1"}
+               "user-agent": "guji-manager-d1", "x-guji-src": query_src()}
         tries = RETRY_TRIES if retry else 1   # 写不在这里重试（401 换令牌除外：401 时什么都没写）；带守卫的写由 batch 核版本后重试
         i = 0
         while i < tries:
