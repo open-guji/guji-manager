@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.8.3] - 测试中
+## [0.8.3] - 2026-12-14
 - PATCH（12-14，CV0，GM2 报 12-14 周备份 OOM）：`datastore backup` 改流式导出——每张表边读边写本机临时文件、哈希逐行累加、收尾流式 gzip、上传按片读文件，内存与表大小无关；导出期间库一直在写时最多导 `MAX_ROUNDS`=4 轮，仍没停就照样收尾、清单记 `consistent: false`、`rev_start`／`rounds`（原来 8 轮后整个失败）。备份格式升 `guji-data-backup/3`（哈希改为各行 sha256 之和模 2^256，不用排序存行）；格式 2 的旧备份照样 fetch／restore／check。
 - 库文一致核对（lib_text_check）挂的复审单现在带 pending_reason=recheck（原来只写 recheck:true，待审取数里 raw 缺原因码；GUJI-788，CV4 12-14）。
 - PATCH（12-14，GM2）：`guji job submit` 等写操作署名（GUJI_JOBS_WHO）不是花名册能登记的名字（中文等）时在 stderr 提醒，完成通知会被中转站跳过。
