@@ -1,0 +1,1 @@
+- PATCH（12-14，QTW Z 类线）：`guji text wenyi-batch prep` 的 cells.json 里 cell 只有「页:列:格」时自动补「册:页:列:格」（pending-stats 的 cells.tsv 就是这种），否则 finish 写 rel.tsv 报「第 1 行要格号<TAB>字」；`tools/dianjiao/context_pairs/全唐文.tsv` 加 汩汨（纯文意，汨只用于汨罗）。

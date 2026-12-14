@@ -47,6 +47,12 @@ def prep(a) -> int:
     cache, res = {}, []
     for c in cells:
         v = c["vol"]
+        # cell 要「册:页:列:格」（pending-stats 的 cells.tsv 只有「页:列:格」，2026-12-14 全唐文汩汨试跑踩坑）
+        n_colon = str(c["cell"]).count(":")
+        if n_colon == 2:
+            c["cell"] = f"{v}:{c['cell']}"
+        elif n_colon != 3:
+            raise SystemExit(f"cell {c['cell']!r} 不是「页:列:格」或「册:页:列:格」")
         if v not in cache:
             doc = json.loads((bt / f"{v}.char.json").read_text(encoding="utf-8"))
             cache[v] = [ce for p in doc["pages"] for col in p["columns"] for ce in col["cells"]]
