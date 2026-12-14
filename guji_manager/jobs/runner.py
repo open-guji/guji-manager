@@ -2210,11 +2210,20 @@ _ML_PKGS = ("torch", "transformers", "anthropic", "zstandard", "onnxruntime", "s
 # scikit-learn 钉版本：影子模型（HistGradientBoosting 等）是 1.9.1 训练的，装 1.10.0 会 ShadowModelError 整册 char_decide 全败
 # （12-10 SGW #23625 在 cc-B-33 176/176 页败）。自检发现版本不符就重装钉版本；GUJI_JOBS_SKLEARN_PIN 可改，设成空串＝不钉。
 SKLEARN_PIN = os.environ.get("GUJI_JOBS_SKLEARN_PIN", "1.9.1")
+_ML_IMPORT = {"scikit-learn": "sklearn"}      # 包名（pip／元数据）与 import 名不同的：find_spec 要用 import 名，版本才用包名（0.8.0 用 find_spec("scikit-learn") 永远判缺，每轮重装）
 _ml_ok_at = 0.0
 _ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d」；没跑过／跳过为空
 _ml_fail: tuple[float, str] | None = None     # (时间, 原因)：失败后 10 分钟内不再重试，直接复用这条原因，免得每个轮询周期都重跑安装
 ML_INSTALL_TIMEOUT_S = 600
 ML_RETRY_S = 600
+
+
+def _ml_probe_src() -> str:
+    """管线 venv 里跑的探测脚本：缺的只印包名，有的印「包名=版本」（读包元数据，不 import torch）。"""
+    return ("import importlib.util as u,importlib.metadata as md\n"
+            "def v(m):\n try: return md.version(m)\n except Exception: return '?'\n"
+            "I=%r\n"
+            "print(' '.join(m if u.find_spec(I.get(m, m)) is None else m+'='+v(m) for m in %r))" % (_ML_IMPORT, _ML_PKGS))
 
 
 def _run_bounded(cmd: list[str], timeout: int, env: dict | None = None) -> tuple[int, str]:
@@ -2258,9 +2267,7 @@ def _ml_env_gate(say=print) -> str | None:
 
     py = str(VENV / "bin" / "python")
     # 缺的只印名字，有的印「名=版本」（读包元数据，不 import torch）；版本进能力串
-    probe = ("import importlib.util as u,importlib.metadata as md\n"
-             "def v(m):\n try: return md.version(m)\n except Exception: return '?'\n"
-             "print(' '.join(m if u.find_spec(m) is None else m+'='+v(m) for m in %r))" % (_ML_PKGS,))
+    probe = _ml_probe_src()
     rc, out = _run_bounded([py, "-c", probe], 60)
     if rc:
         return fail(f"管线 venv 的 python 跑不了（{VENV}）：{out}")
