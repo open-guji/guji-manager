@@ -761,7 +761,8 @@ def auto_corpus_global(ws: Path, dh: Path, vols, pins_by_vol: dict) -> tuple[int
         return None, "有册没钉 corpus"
     try:
         with env(GUJI_WORKSPACE=ws, GUJI_DATA_HOME=dh):
-            from open_guji_cv.core.corpus_pin import base_manifest_path, base_versions, check_files, load_manifest
+            from .._cv import base_manifest_path, base_versions, check_files
+            from .._cv import core_corpus_pin_load_manifest as load_manifest
             bad: set[str] = set()
             for v, n in ns.items():
                 r = check_files(ws, load_manifest(ws, n, v))
