@@ -60,6 +60,24 @@ def ledger_path(book: str, root: Path | str | None = None) -> Path:
     return Path(root) / f"{book}.jsonl" if root else default_root() / f"{book}.jsonl"
 
 
+def canon_book(book: str, root: Path | str | None = None) -> str:
+    """册名按册 yaml（``books/*.yaml`` 的现名与 ``aliases``，认法同 ``jobs.book_check.resolve_name``）规整成现行写法。
+
+    账文件名、行里的 ``book``、格号的册段、行 id 都由册名拼出；传进来的是旧名（``01`` 而现名 ``1``）会写出两种写法并存的账
+    （朱楓林集册 1，12-06 advance／12-07 promote：同一页入了两行，键 ``01:`` 与 ``1:`` 混写，推库撞同主键）。
+    所以 advance／init／sync 入口都先过这里。找不到册 yaml、认不出（含非数字册名）一律原样返回。"""
+    book = str(book)
+    try:
+        from ..jobs.book_check import resolve_name
+        from ..u_migrate import books_table
+        fb = (Path(root).parent if root else default_root().parent)
+        table = books_table(fb)
+        name = resolve_name(book, table)[0] if table else None
+    except Exception:  # noqa: BLE001 —— 认不了就原样，不挡入账
+        return book
+    return name or book
+
+
 def line_id(book: str, page: int, cells_sha: str | None, umap: dict) -> str:
     h = hashlib.sha256(json.dumps([cells_sha, umap], ensure_ascii=False, sort_keys=False).encode()).hexdigest()[:12]
     return f"uid-{book}-p{page:04d}-{h}"
@@ -107,6 +125,92 @@ def fix_dup_ids(book: str, root: Path | str | None = None, *, write: bool = True
         tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
         tmp.replace(led.path)
     return fixed
+
+
+def _canon_keys(d: dict, book: str, prefix: dict[str, str]) -> bool:
+    """行里 map／boxes／chars 的键册段、``book``、``target.book`` 换成现名 ``book``（``prefix``：册段 → 现名）。改了返回 True。"""
+    changed = False
+    for f in ("map", "boxes", "chars"):
+        old = d.get(f)
+        if not old:
+            continue
+        new = {}
+        for k, v in old.items():
+            seg, sep, rest = k.partition(":")
+            nk = f"{prefix.get(seg, seg)}:{rest}" if sep else k
+            new[nk] = v
+        if list(new) != list(old):
+            d[f] = new
+            changed = True
+    if d.get("book") not in (None, book):
+        d["book"] = book
+        changed = True
+    t = d.get("target")
+    if isinstance(t, dict) and t.get("book") not in (None, book):
+        t["book"] = book
+        changed = True
+    return changed
+
+
+def _same_row(a: dict, b: dict) -> bool:
+    """两行是同一页同一份切分入的同一份结果（只有 ts／by／src 不同）。"""
+    keys = ("id", "page", "cells_sha", "map", "boxes", "chars", "lineage", "view", "for_sha")
+    return all(a.get(k) == b.get(k) for k in keys)
+
+
+def normalize_ledger(led: Ledger, *, book: str | None = None, aliases: Iterable[str] = ()) -> dict:
+    """账里册名两种写法并存、同一入账被记了两次的修法（朱楓林集册 1：键 ``1:``／``01:`` 混写，87 页各两行；MBJ 12-14）。
+
+    1. map／boxes／chars 的键册段、``book`` 都换成现名（``book``，缺省账名）；``aliases`` 是要并掉的旧册段（缺省认数值相等的写法）；
+    2. 换完后**同一页相邻**两行内容完全相同（id、cells_sha、map、框、字、谱系都同，只差 ts／by）→ 只留后一行；
+    3. 剩下 id 仍重复的（内容不同）交给 ``dedup_ids`` 加 ``-r<n>``，不丢行。
+    只改内存里的 ``led.lines``，写盘用 ``write_ledger``。→ {"keys_renamed": 行数, "dropped": [被删行 id…], "renamed": [...]}"""
+    book = book or led.book
+    olds = {str(a) for a in aliases}
+    for d in led.lines:                  # 键里出现、与现名数值相等的册段都并进来（``01``／``001``／``vol01``）
+        for k in (d.get("map") or {}):
+            seg = k.partition(":")[0]
+            if seg != book and re.fullmatch(r"(?:vol|v)?0*(\d+)", seg) and re.fullmatch(r"(?:vol|v)?0*(\d+)", book) \
+                    and int(re.sub(r"\D", "", seg)) == int(re.sub(r"\D", "", book)):
+                olds.add(seg)
+    prefix = {a: book for a in olds}
+    n_keys = sum(_canon_keys(d, book, prefix) for d in led.lines)
+    out: list[dict] = []
+    last_by_page: dict[int, dict] = {}
+    dropped: list[str] = []
+    for d in led.lines:
+        pg = int(d["page"])
+        prev = last_by_page.get(pg)
+        if prev is not None and not is_view(d) and not is_view(prev) and _same_row(prev, d):
+            out.remove(prev)             # 留后者（Book 口径）
+            dropped.append(prev["id"])
+        out.append(d)
+        if not is_view(d):
+            last_by_page[pg] = d
+    led.lines = out
+    return {"keys_renamed": n_keys, "dropped": dropped, "renamed": dedup_ids(led.lines)}
+
+
+def write_ledger(led: Ledger, *, backup: bool = True) -> Path | None:
+    """整本账写回（先备份成 ``<账>.jsonl.bak-<时间>``）；非账行（别的 kind）原样保留在原位置之后。→ 备份路径。"""
+    bak = None
+    raw = [r for r in led.path.read_text(encoding="utf-8").splitlines() if r.strip()] if led.path.exists() else []
+    if backup and led.path.exists():
+        bak = led.path.with_name(led.path.name + ".bak-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+        bak.write_text("\n".join(raw) + "\n", encoding="utf-8")
+    others = []
+    for r in raw:
+        try:
+            if json.loads(r).get("kind") == KIND:
+                continue
+        except ValueError:
+            pass
+        others.append(r)
+    body = others + [json.dumps(d, ensure_ascii=False, separators=(",", ":")) for d in led.lines]
+    tmp = led.path.with_suffix(".jsonl.tmp")
+    tmp.write_text("\n".join(body) + "\n", encoding="utf-8")
+    tmp.replace(led.path)
+    return bak
 
 
 def default_by() -> str:

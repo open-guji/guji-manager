@@ -251,6 +251,26 @@ def cmd_dedup_ids(a) -> None:
             sys.exit(1)
 
 
+def cmd_normalize(a) -> None:
+    """账里册名两种写法并存／同一入账记了两次：键册段统一成现名、相邻完全相同的行留后一行（先备份）；只改本地，推库另跑。"""
+    from .ledger import Ledger, canon_book, normalize_ledger, verify, write_ledger
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    n0 = len(led.lines)
+    r = normalize_ledger(led, book=canon_book(a.book), aliases=a.alias or ())
+    errs = verify(led)
+    print(json.dumps({"行数": [n0, len(led.lines)], "改键行": r["keys_renamed"], "删重复行": len(r["dropped"]),
+                      "id改名": len(r["renamed"]), "verify": errs[:5]}, ensure_ascii=False))
+    if not a.write:
+        print("（干跑；加 --write 真写，会先备份）")
+    elif errs:
+        sys.exit("✗ verify 不过，没写")
+    else:
+        print(f"备份：{write_ledger(led)}")
+
+
 def cmd_show(a) -> None:
     from .ledger import Ledger
     _ws(a)
@@ -364,6 +384,12 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q = s.add_parser("dedup-ids", help="本地账里 id 重复的行改名加 -r<n>（切回旧切分时旧版本入账写出的重复 id，推库被拦时用；缺省只报）")
     q.add_argument("book", help="cv 册（如 031）")
     q.add_argument("--write", action="store_true", help="真写本地账；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("normalize", help="账里册名两种写法并存（1:／01: 混写）、同一入账记了两次：键统一成现名、相邻完全相同的行留后一行（缺省只报；--write 先备份）")
+    q.add_argument("book", help="册现名（如 1）")
+    q.add_argument("--alias", action="append", help="要并掉的旧册段（缺省并数值相等的写法），可多次")
+    q.add_argument("--write", action="store_true", help="真写本地账（先备份）；推库另跑 db push --only feedback/uid/<册>.jsonl")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("revive", help="复活：已作废（gone）的 u 回到原格（新切分漏切了这格、看图确认后人工补回；缺省只报）")
@@ -995,7 +1021,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

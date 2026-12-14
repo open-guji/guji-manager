@@ -686,3 +686,57 @@ def test_mark_synced_ids_never_collide_across_writers(tmp_path, monkeypatch):
     import json
     ids = [json.loads(l)["id"] for p in (tmp_path, other) for l in (p / "27.jsonl").read_text().splitlines() if l.strip()]
     assert len(ids) == 2 and len(set(ids)) == 2
+
+
+# ───────────────────────── 册名规整（朱楓林集册 1，12-14） ─────────────────────────
+
+def _books(monkeypatch, table):
+    monkeypatch.setattr("guji_manager.u_migrate.books_table", lambda fb: table)
+
+
+def test_canon_book_follows_books_yaml(fb, monkeypatch):
+    from guji_manager.uid.ledger import canon_book
+    _books(monkeypatch, [("1", ["01", "001"]), ("2", ["02"])])
+    assert canon_book("01") == "1" and canon_book("001") == "1" and canon_book("1") == "1"
+    assert canon_book("02") == "2"
+    _books(monkeypatch, [("01", ["vol01"])])                 # 史記／殿本现名带 0：不能一刀切去掉前导 0
+    assert canon_book("vol01") == "01" and canon_book("01") == "01"
+    _books(monkeypatch, [])
+    assert canon_book("01") == "01"                           # 没有册 yaml：原样
+
+
+def test_init_and_advance_use_current_name(fb, monkeypatch):
+    _books(monkeypatch, [("1", ["01"])])
+    char, cord = _char_cord({1: col(1, 1, "天地")})
+    char = {"pages": [{"page": 1, "columns": [{"cells": [{"a": "1:1:1", "c": "天"}, {"a": "1:1:2", "c": "地"}]}]}]}
+    r = uid.init_from_book_text("01", char, cord)
+    assert r["path"].endswith("/1.jsonl") and not (fb / "01.jsonl").exists()
+    assert list(Ledger.load("1").u_map(full=True)) == ["1:1:1:1", "1:1:1:2"] or all(k.startswith("1:") for k in Ledger.load("1").u_map(full=True))
+    assert all(d["book"] == "1" and d["id"].startswith("uid-1-") for d in Ledger.load("1").lines)
+
+
+def test_normalize_ledger_merges_mixed_keys_and_dups(fb):
+    from guji_manager.uid.ledger import normalize_ledger, write_ledger
+    a = make_line("1", 113, "sha", {"1:113:1:1": 7}, ts="2026-12-06T00:00:00Z", by="m1")
+    b = make_line("1", 113, "sha", {"01:113:1:1": 7}, ts="2026-12-07T00:00:00Z", by="m2")   # 键写成旧册段
+    b["id"] = a["id"]                                          # 同 id（旧名行的 id 来自旧键）
+    c = make_line("1", 114, "sha2", {"1:114:1:1": 8})
+    led = Ledger("1", fb / "1.jsonl", [a, b, c])
+    led.path.parent.mkdir(parents=True, exist_ok=True)
+    led.path.write_text("\n".join(json.dumps(d) for d in led.lines) + "\n", encoding="utf-8")
+    r = normalize_ledger(led)
+    assert r["keys_renamed"] == 1 and r["dropped"] == [a["id"]] and not r["renamed"]
+    assert [d["page"] for d in led.lines] == [113, 114]
+    assert led.lines[0]["ts"] == "2026-12-07T00:00:00Z"      # 留后者
+    assert led.lines[0]["map"] == {"1:113:1:1": 7}
+    bak = write_ledger(led)
+    assert bak and bak.exists() and len(Ledger.load("1").lines) == 2
+
+
+def test_normalize_keeps_different_rows(fb):
+    from guji_manager.uid.ledger import normalize_ledger
+    a = make_line("1", 5, "s1", {"1:5:1:1": 1})
+    b = make_line("1", 5, "s2", {"01:5:1:1": 1})               # cells_sha 不同＝真换过切分：都留
+    led = Ledger("1", fb / "1.jsonl", [a, b])
+    r = normalize_ledger(led)
+    assert len(led.lines) == 2 and not r["dropped"] and led.lines[1]["map"] == {"1:5:1:1": 1}
