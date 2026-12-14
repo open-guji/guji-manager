@@ -24,6 +24,11 @@
 roster／table／cover 的页（`--nonbody-yaml` 给册 yaml，round-check 自动读工作区册 yaml），这些页上的结构列**不算回退、不算页级错**，
 单列「非正文页（不挡）」，照样进 `切分未定.tsv`（处置后标「非正文」）。当前只优化正文页，非正文页的格位不按正文版式量，结构旗多是版式本来就不同。
 
+换图页（2026-12-14，后汉书 21／22／28 重拆 18 页）：候选包这页的原图（包里 `_raw_index.json` 的 sha）与对照包不同——
+页图重拆／换图源后，旧包的列几何对不上新图，列图再生不出来（StaleRenderError），旧包这页也没有可比的「原来没毛病」。
+round-check 对照包那份 seg check 不查这些页，闸收 `--resourced 册:页 …`：这些页上的结构列**不算回退**，单列「换图页（无基线）」，
+照样进 `切分未定.tsv`（处置后标「换图」）；**页级错照挡**（重拆就是为了修整页错列，重拆后还整页坏要挡）。
+
 比的是列（册:页:列），不比格号；两份 seg check 要用同样的页范围和检查开关跑，否则差异里会混进开关差。
 """
 from __future__ import annotations
@@ -140,13 +145,16 @@ def _bad_pages(rows: dict, struct: dict, page_cols: int) -> set[tuple[str, int]]
 
 def gate(new: dict, base: dict, ledger: list[dict], page_cols: int = 4,
          new_geo: dict | None = None, base_geo: dict | None = None,
-         nonbody: set[tuple[str, int]] | None = None) -> dict:
-    """`nonbody`：{(册, 页)} 非正文页（册配置 page_kinds 声明的 roster／table／cover）——上面的结构列不挡，单列 `nonbody`。"""
+         nonbody: set[tuple[str, int]] | None = None, resourced: set[tuple[str, int]] | None = None) -> dict:
+    """`nonbody`：{(册, 页)} 非正文页（册配置 page_kinds 声明的 roster／table／cover）——上面的结构列不挡，单列 `nonbody`。
+    `resourced`：{(册, 页)} 换图页（候选包原图与对照包不同，无可比基线）——结构列不算回退，单列 `resourced`；页级错照算。"""
     ns, bs = _struct(new), _struct(base)
     new_geo, base_geo = new_geo or {}, base_geo or {}
     nb = {(_norm_book(b), int(p)) for b, p in (nonbody or ())}
+    rs = {(_norm_book(b), int(p)) for b, p in (resourced or ())} - nb
     on_nb = sorted(k for k in ns if k[:2] in nb)
-    cand = sorted(k for k in ns if k not in bs and k[:2] not in nb)
+    on_rs = sorted(k for k in ns if k[:2] in rs)
+    cand = sorted(k for k in ns if k not in bs and k[:2] not in nb and k[:2] not in rs)
     geo_same = [k for k in cand if geometry_same(new_geo.get(k), base_geo.get(k))]
     regress = [k for k in cand if k not in set(geo_same)]
     new_bad_pages = {k for k in _bad_pages(new, ns, page_cols) - _bad_pages(base, bs, page_cols) if k not in nb}
@@ -155,7 +163,7 @@ def gate(new: dict, base: dict, ledger: list[dict], page_cols: int = 4,
     hit = {k: ledger_hit(ledger, k) for k in ns}
     unreg = [k for k in known if not hit[k]]
     return {"regress": regress, "geo_same": geo_same, "bad_pages": sorted(new_bad_pages), "known": known, "fixed": fixed,
-            "unregistered": unreg, "ledger": hit, "struct": ns, "nonbody": on_nb,
+            "unregistered": unreg, "ledger": hit, "struct": ns, "nonbody": on_nb, "resourced": on_rs,
             "blocked": bool(regress or new_bad_pages)}
 
 
@@ -173,25 +181,38 @@ def read_nonbody(yaml_paths: list[Path] | None) -> set[tuple[str, int]]:
     return out
 
 
+def parse_resourced(items: list[str] | None) -> set[tuple[str, int]]:
+    """`["21:56", "21:57-58"]`（也可逗号连写）→ {(册, 页)}。"""
+    out: set[tuple[str, int]] = set()
+    for it in items or ():
+        for part in filter(None, (x.strip() for x in str(it).split(","))):
+            b, _, ps = part.rpartition(":")
+            if not b:
+                raise SystemExit(f"❌ --resourced 要写 册:页 或 册:起-止，给了 {part!r}")
+            a, _, z = ps.partition("-")
+            out |= {(_norm_book(b), p) for p in range(int(a), int(z or a) + 1)}
+    return out
+
+
 def run(new_dir: Path, base_dir: Path, out: Path, *, ledger_path: Path | None = None, page_cols: int = 4,
         new_label: str = "", base_label: str = "", book: str = "",
-        nonbody: set[tuple[str, int]] | None = None) -> tuple[str, int]:
+        nonbody: set[tuple[str, int]] | None = None, resourced: set[tuple[str, int]] | None = None) -> tuple[str, int]:
     new, base = read_check(new_dir), read_check(base_dir)
     if ledger_path and not book:
         raise SystemExit("❌ 给了 --ledger 就要给 --book（台账里的书名，如 殿本／史記／全唐文），各书册号会撞")
     ledger = read_ledger(ledger_path, book)
     new_geo, base_geo = read_geometry(new_dir), read_geometry(base_dir)
-    g = gate(new, base, ledger, page_cols, new_geo, base_geo, nonbody)
+    g = gate(new, base, ledger, page_cols, new_geo, base_geo, nonbody, resourced)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "切分未定.tsv", "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh, delimiter="\t")
         w.writerow(["册", "页", "列", "处置", "回退", "根因号", "例格"])
-        reg, same, onb = set(g["regress"]), set(g["geo_same"]), set(g["nonbody"])
+        reg, same, onb, ors = set(g["regress"]), set(g["geo_same"]), set(g["nonbody"]), set(g["resourced"])
         for k in sorted(g["struct"]):
             r = g["struct"][k]
             w.writerow([k[0], k[1], k[2], r.get("处置", ""),
-                        "是" if k in reg else "几何没变" if k in same else "非正文" if k in onb else "",
+                        "是" if k in reg else "几何没变" if k in same else "非正文" if k in onb else "换图" if k in ors else "",
                         g["ledger"].get(k, ""), r.get("例格", "")[:200]])
     meta = {"new": str(new_dir), "base": str(base_dir), "new_label": new_label, "base_label": base_label,
             "ledger": str(ledger_path or ""), "book": book, "page_cols": page_cols, "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -199,6 +220,8 @@ def run(new_dir: Path, base_dir: Path, out: Path, *, ledger_path: Path | None = 
             "geometry": bool(new_geo and base_geo), "n_bad_pages": len(g["bad_pages"]),
             "n_known": len(g["known"]), "n_fixed": len(g["fixed"]), "n_unregistered": len(g["unregistered"]),
             "n_nonbody": len(g["nonbody"]), "nonbody_pages": sorted({f"{b}:{p}" for b, p, _ in g["nonbody"]}),
+            "n_resourced": len(g["resourced"]),
+            "resourced_pages": sorted(f"{b}:{p}" for b, p in {(_norm_book(b), int(p)) for b, p in (resourced or ())}),
             "ledger_used": bool(ledger_path)}
     (out / "gate.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     by_root = collections.Counter(v or "（未登记）" for k, v in g["ledger"].items())
@@ -224,6 +247,10 @@ def run(new_dir: Path, base_dir: Path, out: Path, *, ledger_path: Path | None = 
     if g["nonbody"]:
         lines += ["", "## 非正文页（册配置 page_kinds 声明 roster／table／cover，不挡）", ""]
         lines += [f"- {_fmt(k)} {new[k]['处置']}" for k in g["nonbody"][:200]]
+    if resourced:
+        lines += ["", "## 换图页（候选包原图与对照包不同、无可比基线；结构列不算回退，页级错照挡）", "",
+                  "- 换图页：" + "，".join(f"{b}:{p}" for b, p in sorted({(_norm_book(b), int(p)) for b, p in resourced}))]
+        lines += [f"- {_fmt(k)} {new[k]['处置']}" for k in g["resourced"][:200]]
     lines += ["", "## 已知未清、未挂台账（不挡，请登记根因或钉住）", ""]
     lines += [f"- {_fmt(k)} {new[k]['处置']}" for k in g["unregistered"][:200]] or ["- 无"]
     text = "\n".join(lines) + "\n"
