@@ -50,7 +50,8 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     ``reconfirm``：包已对过账也再记一笔带时间的「已对过」（见 ``mark_synced``）。"""
     if ws:
         os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
-    from . import advance, book_enabled, enabled, mark_synced
+    from . import advance, book_enabled, canon_book, enabled, mark_synced
+    book = canon_book(book)             # 旧册名按册 yaml 规整成现名（账路径、拉推的文件名都用现名）
     env = _env()
     push = push and bool(ws) and os.environ.get("GUJI_UID_AUTO_PUSH", "1") != "0"
     if not (enabled(book) or book_enabled()):

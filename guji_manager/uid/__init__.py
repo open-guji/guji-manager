@@ -14,6 +14,7 @@ from collections import Counter
 from collections.abc import Iterable
 
 from .ledger import Ledger, UidMissing, ledger_path, make_line, parse_cell, verify  # noqa: F401
+from .names import canon_book  # noqa: F401
 from .match import Cell, PageMatch, fresh, match_page, xywh_to_box  # noqa: F401
 from .source import PageCut
 
@@ -194,6 +195,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     from . import booktext as BT
     from . import source
     from .ledger import line_id
+    book = canon_book(book, root)      # 旧册名（01）按册 yaml 规整成现名（1），不然账里键与 id 两种写法并存
     led = Ledger.load(book, root)
     bt = BT.load(book) if booktext == "auto" else booktext
     if booktext == "auto" and bt is None and BT.required(led):
@@ -261,6 +263,7 @@ def init_from_book_text(book: str, char: dict, cord: dict | None, *, root=None, 
     没带就按读序 1..N 发号。``store`` 给了且该页现行产物切分与 char 同（格号集合一致）时记上 cells_sha，
     否则 cells_sha 为 null（之后 ``advance`` 按框对照接上）。账里已有行 → 拒绝（不覆盖）。"""
     from . import source
+    book = canon_book(book, root)
     led = Ledger.load(book, root)
     if led.exists:
         raise SystemExit(f"{led.path} 已有 {len(led.lines)} 行，init 只给没账的册用（要接着入账用 advance）")

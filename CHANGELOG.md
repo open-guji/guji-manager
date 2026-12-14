@@ -4,6 +4,10 @@
 
 ## [未发版]
 
+## [0.8.4] - 2026-12-14
+- PATCH（12-14，GM2）：字格身份账入口按册 yaml 规整册名（`advance`／`init`／`sync` 的旧名 `01` → 现名 `1`），不再写出 `1:`／`01:` 两种键并存、同主键两行（朱楓林集册 1，87 页）；新增 `guji uid normalize <册> [--write]`：键统一成现名、同页相邻完全相同的行留后一行（先备份），不同的行都留、重复 id 照旧加 `-r<n>`。
+- PATCH（12-14，GM4）：清扫册也读 AI 裁定库（rulings 流，RulingStore）：高把握且（看图路）admit_ok 的 AI 裁定所在册并入全量档（`collect.sweep_books`；12-10 版只读了 EventLog，AI 文意／看图裁定在 rulings 流里，汉书 115 格 admit_ok 的格因此没被挑中）。中低把握、admit_ok=0 的不拉册。
+
 ## [0.8.3] - 2026-12-14
 - PATCH（12-14，CV0，GM2 报 12-14 周备份 OOM）：`datastore backup` 改流式导出——每张表边读边写本机临时文件、哈希逐行累加、收尾流式 gzip、上传按片读文件，内存与表大小无关；导出期间库一直在写时最多导 `MAX_ROUNDS`=4 轮，仍没停就照样收尾、清单记 `consistent: false`、`rev_start`／`rounds`（原来 8 轮后整个失败）。备份格式升 `guji-data-backup/3`（哈希改为各行 sha256 之和模 2^256，不用排序存行）；格式 2 的旧备份照样 fetch／restore／check。
 - 库文一致核对（lib_text_check）挂的复审单现在带 pending_reason=recheck（原来只写 recheck:true，待审取数里 raw 缺原因码；GUJI-788，CV4 12-14）。

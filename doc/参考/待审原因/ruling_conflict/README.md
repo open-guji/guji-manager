@@ -8,6 +8,7 @@
 
 - 大类：复审与其他（X）；判定顺序 priority 5（小的先判，第一条命中即主原因）。
 - 判定依据：doubt=src_code_conflict（cv#938、cv#1187）；现在只剩「一码多字的码、放行字落族外」；人裁的机器不能降，只计 n_code_mismatch
+- 另一来源：doubt=seed_wenyi_conflict（cv 9eee540，12-14）：冷启动种子字（provenance=seed，不算人裁）与 AI 文意高置信判字不同，种子格降审、不放行；manager 只透传原因，不需另写判定
 - 去向：一定人审（route `human`）；最终谁看：人；网页卡片 `pick`。
 - 负责改算法／数据：A24（2026-11-06 sheldon 经 A31 定，原 A31）。整条流程、参数、benchmark 见 [流程与benchmark.md](流程与benchmark.md)。
 
