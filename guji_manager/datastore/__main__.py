@@ -83,8 +83,11 @@ def main(argv=None) -> int:
             day = args.date or datetime.now(timezone.utc).date().isoformat()
             with connect() as conn:
                 files, man = B.dump(conn)
-            out = B.upload(src, day, files, man)
-            out.update(rev=man["rev"], tables=len(man["tables"]),
+            try:
+                out = B.upload(src, day, files, man)
+            finally:
+                B.cleanup(files)
+            out.update(rev=man["rev"], consistent=man["consistent"], rounds=man["rounds"], tables=len(man["tables"]),
                        rows=sum(t["rows"] for t in man["tables"].values()),
                        pruned=B.prune(src, args.keep_days))
             _print(out)
