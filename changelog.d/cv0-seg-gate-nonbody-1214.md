@@ -1,1 +1,0 @@
-- PATCH（12-14，CV0，三国志 10:91、15:163 卷首题名页声明 roster 后仍被切分闸挡）：`guji seg gate` 新增 `--nonbody-yaml <册 yaml…>`，册配置 `page_kinds` 声明为 roster／table／cover 的页上的结构列不算回退、不算页级错，gate.md 单列「非正文页（不挡）」、`切分未定.tsv` 回退列标「非正文」、gate.json 加 `n_nonbody`／`nonbody_pages`；`guji round-check` 自动带工作区（或 `--body` 给的）册 yaml。没声明的页、正文页照旧挡；premain 不变（仍按 `--allow` 放行）。
