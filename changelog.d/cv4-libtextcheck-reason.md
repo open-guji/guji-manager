@@ -1,1 +1,0 @@
-- 库文一致核对（lib_text_check）挂的复审单现在带 pending_reason=recheck（原来只写 recheck:true，待审取数里 raw 缺原因码；GUJI-788，CV4 12-14）。
