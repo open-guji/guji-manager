@@ -77,6 +77,7 @@ def test_vol_rows_merges_zero_padded_book_spellings():
     import guji_manager.land_web as LW
     orig = LW.q
     LW.q = lambda db, sql, params=(): [{"book": "03"}, {"book": "3"}]
+    DC._BOOKS.clear()
     try:
         rows = DC.vol_rows(None, FakeDC(), "ws", ["1", "2", "3"], "3", confirmed=True)
     finally:
@@ -97,8 +98,27 @@ def test_vol_rows_maps_book_field_that_is_ws_id_by_cell_key_prefix():
     import guji_manager.land_web as LW
     orig = LW.q
     LW.q = lambda db, sql, params=(): [{"book": "WS"}]
+    DC._BOOKS.clear()
     try:
         rows = DC.vol_rows(None, FakeDC(), "WS", ["011", "012"], "011", confirmed=True)
     finally:
         LW.q = orig
     assert [(r["id"], r["book"]) for r in rows] == [("a", "011")]
+
+
+def test_ws_books_uses_skip_scan_once_per_process():
+    """book 列表用跳读 CTE（不扫整个工作区），同一库同一工作区只查一次。"""
+    from guji_manager import decision_consume as DC
+    import guji_manager.land_web as LW
+    calls = []
+    orig = LW.q
+    LW.q = lambda db, sql, params=(): (calls.append((sql, list(params))), [{"book": "001"}, {"book": "002"}])[1]
+    DC._BOOKS.clear()
+    try:
+        db = object()
+        assert DC.ws_books(db, "w") == ["001", "002"]
+        assert DC.ws_books(db, "w") == ["001", "002"]
+    finally:
+        LW.q = orig
+        DC._BOOKS.clear()
+    assert len(calls) == 1 and "RECURSIVE" in calls[0][0] and "DISTINCT" not in calls[0][0] and calls[0][1] == ["w", "w"]

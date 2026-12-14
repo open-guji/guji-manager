@@ -1,0 +1,1 @@
+- PATCH（12-14，Web，Sheldon 发现 D1 读数大头，向后兼容）：`decision_consume.vol_rows` 里 `SELECT DISTINCT book FROM text_decision WHERE ws = ?`（每册调 2 次、每次扫整个工作区）改成跳读递归 CTE（每册只读约 2 行，借 `(ws, book, u)` 索引），并在进程内按 (库, 工作区) 缓存、合并成一次查询；`consumed-sweep`／`consumed-audit` 受益。线上实测结果与 DISTINCT 逐项相同（四库总目 198 册、全唐文 121 册）。
