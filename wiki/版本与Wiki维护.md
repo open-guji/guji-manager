@@ -36,4 +36,5 @@
 
 | 日期 | 对应版本 | 改了什么 |
 |---|---|---|
+| 2026-12-14 | v0.8（0.8.0，与 cv v0.11.0 同期） | 对照 0.7.99→0.8.0 全部 PATCH 整体重改：首页加「v0.8 有什么不一样」；单字决定搬 text_decision、land-web 按角色落字与 consumed（线上待审单与投票、收单、中心库与产物包、数据库表一览、系统全景、第四步）；待审原因新码 C01／X05／X06／R04、pending_reason_kind、每码下一步、pending-stats 新口径（待审原因与新书体检）；submit-round、manager_pin、整册单自动收尾、执行机退避与清盘（任务库与重跑、收轮检查单、第二步）；seg check 的闸、hardgate、夹注嵌套子列（切分检查与优化）；wenyi-batch、punct／entity 抽样、ctx-ruling 新字段、书层字对（第三步）；pagekinds-detect、pins-sample、book-check、book-effective（第一步）；册名唯一与书 id 校验（字格永久编号 u）；写库窗口缺省关；安装页版本搭配。截图未重截（界面未变）。 |
 | 2026-12-05 | v0.7（0.7.99，用户要求按新流程重写） | 第四步按 4a–4f 新编号；删掉已归档、已迁 guji-agent 的指针页与案例画廊；重画「五步」「第四步循环」图；Home、侧栏、全景、各步总览去掉旧写法。更早的改版记录见 git 历史。 |

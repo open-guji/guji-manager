@@ -145,3 +145,18 @@ def test_push_pending_fills_empty_ws(env):
     r = ds.push_pending(home, "w1", client=dc)
     assert r["failed"] == [] and r["inserted"] == 1
     assert CALLS[0]["body"]["decisions"][0]["ws"] == "w1"
+
+
+def test_full_pull_prunes_rows_deleted_in_central(env):
+    """中心库里撤掉（删除）的决定：增量 pull 剔不掉本机旧行，full pull 要剔掉（整册没了的文件也删）。"""
+    dc, home = env
+    TABLE.extend([_row(1), _row(2, book="02"), _row(3)])
+    ds.pull(home, "w1", client=dc)
+    root = home / "main" / "w1" / "feedback" / "decisions"
+    del TABLE[2]                                   # 撤掉 e3
+    del TABLE[1]                                   # 撤掉 e2（02 册没了）
+    ds.pull(home, "w1", client=dc)
+    assert [x["id"] for x in _lines(root / "01.jsonl")] == ["e1", "e3"]      # 增量：旧行还在
+    r = ds.pull(home, "w1", client=dc, full=True)
+    assert r["pruned"] == 2
+    assert [x["id"] for x in _lines(root / "01.jsonl")] == ["e1"] and not (root / "02.jsonl").exists()

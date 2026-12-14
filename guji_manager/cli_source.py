@@ -617,10 +617,12 @@ def _book_cfg(table: dict) -> dict:
         from ._cv import books_dir, workspace_root, book_config_effective
         ws = workspace_root()
         if not ws or not table.get("book"):
+            print("  ⚠ 找不到工作区或页表没有 book，书级 cos_iou_min／src_w 按缺省；可用 --iou-min 显式给", file=sys.stderr)
             return {}
         p = Path(books_dir(ws)) / f"{table['book']}.yaml"
         return book_config_effective(p) if p.exists() else {}
-    except Exception:  # noqa: BLE001 —— 读不到书配置就按缺省宽度
+    except Exception as e:  # noqa: BLE001 —— 读不到书配置就按缺省宽度，但要说一声（cos_iou_min 等会因此回落缺省）
+        print(f"  ⚠ 读不到书配置（{type(e).__name__}: {e}），书级 cos_iou_min／src_w 按缺省；可用 --iou-min 显式给", file=sys.stderr)
         return {}
 
 

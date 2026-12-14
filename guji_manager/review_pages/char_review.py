@@ -71,7 +71,7 @@ def _key(i: str):
 
 
 #: 快审第一层永远不上的字（形近难辨，靠文意或看上下文；见 wiki/自动化流程/字形快速入库.md 分层规则）
-NEVER_QUICK = frozenset("一二三己已巳日曰")
+NEVER_QUICK = frozenset("一二三己已巳日曰戍戌千干")   # 12-13 起戍戌、千干也是混用字组（按文意，归 3a），不上快审页
 
 
 def quick_ok(cid: str, ch: str, cov: float, a) -> bool:

@@ -143,3 +143,15 @@ def test_no_reference_book_needs_m2_m3(tmp_path):
     assert bc._no_reference_exit(f, bc._split_sections(f.read_text(encoding="utf-8"))) == []
     f.write_text("## 二、参校本与页表对位\n整理本 12 万字\n", encoding="utf-8")
     assert bc._no_reference_exit(f, bc._split_sections(f.read_text(encoding="utf-8"))) == []
+
+
+def test_page_edges_coverage_notes(tmp_path):
+    ws = _ws(tmp_path)
+    p = ws / "开书进度.yaml"
+    t = p.read_text(encoding="utf-8")
+    base = t.replace("corpus_pins: {status: pending", "corpus_pins: {status: done") if "corpus_pins: {status: pending" in t else t
+    for cov, want in ((None, "没写 coverage"), (0.5, "覆盖不足")):
+        txt = base.replace("page_edges: {status: pending, coverage: null", f"page_edges: {{status: done, coverage: {'null' if cov is None else cov}")
+        p.write_text(txt, encoding="utf-8")
+        _, notes = bc.run_check(ws)
+        assert any(want in n for n in notes), (cov, notes)

@@ -98,7 +98,10 @@ def _save_state(root: Path, st: dict) -> None:
 
 
 def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None, full: bool = False) -> dict:
-    """中心库 → 本机 decisions/。增量：记 seq（text_decision 的 rowid），每次只取之后新落库的；再整刷未确认的读者票。"""
+    """中心库 → 本机 decisions/。增量：记 seq（text_decision 的 rowid），每次只取之后新落库的；再整刷未确认的读者票。
+
+    **增量取不到「被撤掉的行」**（rowid 只增不减）：中心库里 void／删掉的决定，本机 decisions/ 里的旧行会一直留着，cv 还会照读。
+    撤过决定（ruling_void、Web 删行）之后每台机器要跑一次 ``full=True``（``guji decision pull <ws> --full``）：整表重取，并剔掉中心库已没有的行。"""
     from ._cv import workspace_id
     ws = ws or workspace_id(ws_dir)
     client = client or DecisionsClient(branch=branch)
@@ -108,11 +111,14 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
     buf: dict[str, list[dict]] = defaultdict(list)
     buffered = 0
     seq = int(st["seq"])
+    alive: dict[str, set] = defaultdict(set)      # full：中心库现有的 (册 → id)，末了用它剔本机多出来的旧行
     while True:
         rows, nxt, more = client.rows_page(ws, since_seq=seq)
         for r in rows:
             r.pop("seq", None)             # rowid 只在本次取数里有意义，不落盘（各分支的 rowid 不同）
             buf[r["book"]].append(r)
+            if full:
+                alive[r["book"]].add(r["id"])
         new += len(rows)
         buffered += len(rows)
         seq = nxt
@@ -137,7 +143,25 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
         if not more:
             break
     files += _merge_into_files(root, readers)
-    return {"ws": ws, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq}
+    pruned = _prune_local(root, alive) if full else 0
+    return {"ws": ws, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq, "pruned": pruned}
+
+
+def _prune_local(root: Path, alive: dict[str, set]) -> int:
+    """full 拉完后：本机 decisions/<册>.jsonl 里中心库已没有的行（被撤、被删）剔掉；整册都没了的文件删除。pending/ 不动。返回剔了几行。"""
+    by_file = {f"{_safe_book(b)}.jsonl": ids for b, ids in alive.items()}
+    n = 0
+    for path in sorted(root.glob("*.jsonl")):
+        have = _read_lines(path)
+        keep_ids = by_file.get(path.name, set())
+        keep = [r for r in have if r.get("id") in keep_ids]
+        if len(keep) != len(have):
+            n += len(have) - len(keep)
+            if keep:
+                _write_rows(path, keep)
+            else:
+                path.unlink()
+    return n
 
 
 def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None,
