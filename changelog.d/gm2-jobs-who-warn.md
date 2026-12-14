@@ -1,0 +1,1 @@
+- PATCH（12-14，GM2）：`guji job submit` 等写操作署名（GUJI_JOBS_WHO）不是花名册能登记的名字（中文等）时在 stderr 提醒，完成通知会被中转站跳过。
