@@ -146,8 +146,9 @@ def only_workspace(action: str, ws_dir: Path, only, *, dry_run: bool = False, fo
     from ._cv import BlobCache, WorkerSource, upload_files
     from .datastore import workcopy_only as wo
     branch = _branch()
-    # 单字决定（text_decision）跟着「feedback/events」走：--only 碰到事件目录（或没限定）就一并拉／推决定
-    with_dec = (not only) or any(str(o).startswith(("feedback/events", "feedback/")) or str(o) in ("feedback", "feedback/") for o in only) or bool(vol)
+    # 单字决定（text_decision）跟着「feedback/events」走：--only 碰到事件目录、decisions 目录（或没限定）就一并拉／推决定；
+    # 只碰 feedback/uid/、feedback/rulings/ 这类别的子目录不拉（12-14：身份账压缩时每次白读 ws 全部决定行，读量收费）
+    with_dec = (not only) or any(str(o).startswith(("feedback/events", "feedback/decisions")) or str(o) in ("feedback", "feedback/") for o in only) or bool(vol)
     if action == "pull":
         if vol:
             res = wo.pull_vol(src or WorkerSource(branch=branch), ws_dir, vol, only or (), cache=BlobCache(),
