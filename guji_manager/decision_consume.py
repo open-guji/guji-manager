@@ -130,6 +130,25 @@ def _winners(db, ws: str, rows: list[dict], names) -> dict[tuple, str]:
     return {k: v["id"] for k, v in LW.human_by_book_u(db, ws, us, names).items()} if us else {}
 
 
+def vol_rows(db, dc, ws: str, names, vol: str, **kw) -> list[dict]:
+    """某册的决定行。库里 book 字段有补零、别名写法（'03' 对册名 '3'），按册名别名一并取，``book`` 统一成册名
+    （否则 sweep 只扫册名原样的行，补零册的约 1.7 千行永远等落；12-14 查出）。"""
+    from .u_migrate import book_of_prefix
+    from . import land_web as LW
+    spellings = {vol}
+    for r in LW.q(db, "SELECT DISTINCT book FROM text_decision WHERE ws = ?", [ws]):
+        b = str(r.get("book") or "")
+        if b and b != vol and book_of_prefix(b, list(names)) == vol:
+            spellings.add(b)
+    out: list[dict] = []
+    for b in sorted(spellings):
+        for r in dc.iter(ws, book=b, **kw):
+            if b != vol:
+                r = {**r, "book": vol}
+            out.append(r)
+    return out
+
+
 def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: set[str] | None = None, legacy: bool = False,
           book: Book | None = None, client=None, book_text_url: str | None = None) -> dict:
     """待落地（consumed=0）的决定逐格同 book-text 比，一致的标 consumed。``legacy``：存量（consumed 空）也比、也标。"""
@@ -143,7 +162,7 @@ def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: 
     for vol in sorted(bk.names):
         if vols and vol not in vols:
             continue
-        rows = list(dc.iter(ws, book=vol, confirmed=True)) if legacy else dc.to_land(ws, vol)
+        rows = vol_rows(db, dc, ws, bk.names, vol, confirmed=True) if legacy else dc.to_land(ws, vol)
         rows = [r for r in rows if r.get("level") in ("human", "reader") and r.get("unit", "cell") == "cell"
                 and (not legacy or r.get("consumed") is None)]
         if not rows:
@@ -177,7 +196,7 @@ def audit(text_id: str, *, reset: bool = False, root: Path | None = None, vols: 
     for vol in sorted(bk.names):
         if vols and vol not in vols:
             continue
-        rows = [r for r in dc.iter(ws, book=vol, consumed=True, confirmed=True) if r.get("level") in ("human", "reader")]
+        rows = [r for r in vol_rows(db, dc, ws, bk.names, vol, consumed=True, confirmed=True) if r.get("level") in ("human", "reader")]
         out["checked"] += len(rows)
         if not rows:
             continue
