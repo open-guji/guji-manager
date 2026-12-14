@@ -58,7 +58,7 @@ def chapter_names(ch: str) -> list[str]:
 def required(led) -> bool:
     """这册的账是从 book-text 建的（有 ``src: init`` 的页行）：book-text 里有这册、它的改字工具会自己发号，
     入账必须参考它，找不到就不能静默跳过（否则新号可能撞上 book-text 已发的号）。"""
-    return any(d.get("src") == "init" and int(d.get("page") or 0) > 0 for d in led.lines)
+    return any((d.get("src") == "init" and int(d.get("page") or 0) > 0) or d.get("src_init") for d in led.lines)
 
 
 #: 本机没有 book-text 仓时，从 GitHub raw 取（仓公开，默认分支 main）；``GUJI_BOOK_TEXT_RAW`` 可改
