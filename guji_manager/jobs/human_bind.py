@@ -15,22 +15,13 @@ STEP_DIRS = ("char_decide", "seed_admit")
 
 def _human_events(events_dir: Path, book: str) -> int:
     """事件目录里本册 level=human 的 confirm 类事件行数（不去重，只看读到多少）。"""
+    from .._cv import iter_event_records       # 经 cv 的读口：并 decisions/（text_decision），events/ 里 confirm 旧镜像不采信
     n = 0
-    if not events_dir.is_dir():
-        return 0
-    for f in events_dir.glob("*.jsonl"):
-        with open(f, encoding="utf-8") as fh:
-            for line in fh:
-                if '"human"' not in line:
-                    continue
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                pl = r.get("payload") or {}
-                tg = r.get("target") or {}
-                if pl.get("level") == "human" and str(tg.get("book", book)) == str(book):
-                    n += 1
+    for _f, r in iter_event_records(events_dir, gate=False):
+        pl = r.get("payload") or {}
+        tg = r.get("target") or {}
+        if pl.get("level") == "human" and str(tg.get("book", book)) == str(book):
+            n += 1
     return n
 
 
