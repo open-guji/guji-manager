@@ -1,0 +1,1 @@
+- PATCH（12-14，QTW 试跑 4a）：`guji text wenyi-batch` 支持开放填字（prep 不给 `--cand`＝参校缺字 R01／R02 的格没有固定字组）；`gate --require-machine`（两路文意字还须＝机器首选才放；看图抽 28 格 AI字≠机器首选约三成错）；prep／gate 把页:列:格补成 册:页:列:格（待审单格号不带册，原样写裁定会报「要格号」）；gate 报「过闸格里 AI字＝机器首选／整理本字」几格。`pending-stats` 的 cells.tsv 加 `u`、`rkind`（pending_reason_kind，重标前为空）两列。
