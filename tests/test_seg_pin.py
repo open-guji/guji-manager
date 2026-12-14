@@ -131,6 +131,20 @@ def test_ys_half_relayout_one_side():
             sp.apply_edit(cells, ("ys-half", bad), CX)
 
 
+def test_whole_merges_ab_pairs_back_to_char():
+    """汉书 23 p5–7：正文大字被表按夹注拆成 a/b 半格，--whole 并回整格，格数、格号不变。"""
+    cells = _col((0, 100)) + _jz(2, 100, 150) + _jz(3, 152, 200)
+    out = sp.apply_edit(cells, ("whole", "2-3"), CX)
+    assert [c["slot"] for c in out] == [1, 2, 3]
+    assert all(c["kind"] == "char" and c["sub"] is None for c in out)
+    assert (out[1]["y0"], out[1]["y1"]) == (100.0, 150.0) and (out[2]["y0"], out[2]["y1"]) == (152.0, 200.0)
+    assert out[1]["x0"] == min(c["x0"] for c in cells if c["slot"] == 2) and out[1]["x1"] == max(c["x1"] for c in cells if c["slot"] == 2)
+    assert sp.lint_cells(out)[0] == []
+    for bad in ("1", "2a", "2-9", "3-2"):      # 已是正文格、带半边、没有该格、范围反
+        with pytest.raises(sp.PinError):
+            sp.apply_edit(cells, ("whole", bad), CX)
+
+
 def test_parse_slot_ref():
     assert sp.parse_slot_ref("7") == (7, 7, None)
     assert sp.parse_slot_ref("7a") == (7, 7, "a")

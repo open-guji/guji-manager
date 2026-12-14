@@ -18,6 +18,7 @@
     --insert-after 4@380:455   第 4 格后插一格，y 从 380 到 455（--insert-after 0@… 插在最前）
     --delete 9             删掉第 9 格
     --ys 12,140,268,…      整列按这些格线重排成 len-1 个正文格（覆盖起稿）
+    --whole 10-21          第 10 到 21 槽的夹注 a/b 半格对并回整格（正文大字被误切成夹注半格，格数不变；汉书 23 p5–7）
     --ys-half 7-21a=y0,y1,…   只重排夹注一半：第 7 到 21 格的 a 半（右行）按这些格线重定 y（格数不变，要 n+1 条线），
                            b 半、x、格号、格种类都不动（夹注半列整体错位，如汉书 02 p180:8 a 半并格＋列尾劈开；
                            split／merge 只认整槽，半边改不了）
@@ -161,6 +162,24 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
                     hit += 1
         if sub is not None and not hit:
             raise PinError(f"--move {arg}：第 {s[:-1]} 格里没有夹注 {sub} 半（正文格不分 a／b）")
+    elif op == "whole":
+        # 夹注 a/b 半格对并回整格：格数不变，每个夹注槽的 a、b 合成一个正文格（x、y 取并集）。
+        # 起因：汉书 23 p5–7 正文大字被格位表按夹注拆成 a/b 半格（原先 --kind 只能改回 jiazhu、--merge 只认整槽）。
+        lo, hi, sub = parse_slot_ref(arg)
+        if sub is not None:
+            raise PinError(f"--whole {arg}：只写格范围（如 10-21），不带半边")
+        hit = 0
+        for i in [_find(groups, n) for n in range(lo, hi + 1)]:
+            g = groups[i]
+            if len(g) == 1:
+                continue
+            if len(g) != 2 or any((c.get("sub") or "") not in ("a", "b") for c in g):
+                raise PinError(f"--whole {arg}：第 {g[0]['slot']} 格不是 a／b 一对夹注半格")
+            groups[i] = [dict(g[0], y0=min(c["y0"] for c in g), y1=max(c["y1"] for c in g),
+                              x0=min(c["x0"] for c in g), x1=max(c["x1"] for c in g), kind="char", sub=None)]
+            hit += 1
+        if not hit:
+            raise PinError(f"--whole {arg}：范围内没有夹注 a／b 半格对（已经都是正文格）")
     elif op == "ys-half":
         s, eq, ys_s = arg.partition("=")
         if not eq:
