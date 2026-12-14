@@ -5,7 +5,8 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
 
   1. 取对照包（`--main`，缺省 ★main）、候选包（`--pack`）各到 <out>/_m、<out>/_c（`pack fetch --to`，不动工作区产物）
   2. 两份各 `guji seg check`（同页范围、同开关；缺省 `--no-defect`，书级可开）→ seg-main/、seg-new/
-  3. `guji seg gate seg-new --base seg-main [--ledger 台账 --book 书名]` → seg-gate/（gate.md、gate.json、切分未定.tsv）
+  3. `guji seg gate seg-new --base seg-main [--ledger 台账 --book 书名] [--nonbody-yaml 册 yaml]` → seg-gate/（gate.md、gate.json、切分未定.tsv）；
+     册配置 page_kinds 声明的非正文页（roster／table／cover）上的结构列不挡（12-14）
   4. `guji products diff`（候选对 main）→ diff/（report.md、summary.json 里的翻转数）
   5. `guji seg premain <册> --products <候选>` [--allow 放行.tsv] → premain.tsv
   6. 候选包待审格（seed_admit `admit` 假且 `channel` 不是 excluded，同 QTW tot.py）：
@@ -328,6 +329,19 @@ def layer_rows(facts: dict[str, dict], cfg: LayerConfig, lib: Counter, sets=None
                      "cov": round(f["cov"], 3), "5b前三": "".join(f["r5"]),
                      "库例数": lib[(f["r5"][0] if f["r5"] else "") or f["ref"]], "疑问": f["doubts"][:80]})
     return rows
+
+
+def _book_yaml(book: str, yaml_path: Path | None = None) -> Path | None:
+    """册 yaml 路径（缺省工作区 `books/<册>.yaml`）；找不到返回 None（gate 就不扣非正文页）。"""
+    if yaml_path is not None:
+        return yaml_path if Path(yaml_path).exists() else None
+    try:
+        from ._cv import books_dir
+        bd = books_dir()
+    except Exception:  # noqa: BLE001 —— 读不到工作区就不扣
+        return None
+    f = Path(bd) / f"{book}.yaml" if bd is not None else None
+    return f if f is not None and f.exists() else None
 
 
 # ── 正文口径（--body）──
@@ -654,6 +668,9 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
             "--new-label", s["pack_got"], "--base-label", s["main"]]
     if ledger:
         gate += ["--ledger", str(ledger), "--book", ledger_book]
+    yml = _book_yaml(book, None if body in (None, "auto") else Path(body))
+    if yml is not None:                 # 册配置声明的非正文页（roster／table／cover）上的结构列不挡（seg_gate 模块头，12-14）
+        gate += ["--nonbody-yaml", str(yml)]
     _sh(gate, ok=(0, 3))
     g = json.loads((out / "seg-gate" / "gate.json").read_text(encoding="utf-8"))
     s["gate"] = {k: g.get(k) for k in ("blocked", "n_regress", "n_geo_same", "n_bad_pages", "n_known", "n_fixed",

@@ -123,6 +123,8 @@ def add_parser(sub) -> None:
     gt.add_argument("--new-label", default="", help="候选包标签，写进报告")
     gt.add_argument("--base-label", default="", help="现役 main 包标签，写进报告")
     gt.add_argument("--out", default="seg-gate", help="输出目录（gate.md、gate.json、切分未定.tsv）")
+    gt.add_argument("--nonbody-yaml", nargs="*", default=[], help="册 yaml（文件名＝册号，如 books/10.yaml）：里面 page_kinds "
+                    "声明的 roster／table／cover 页上的结构列不挡，单列「非正文页」（round-check 自动带）")
 
 
 def cmd_seg(args) -> None:
@@ -402,7 +404,8 @@ def _cmd_gate(args) -> None:
     from . import seg_gate
     text, code = seg_gate.run(Path(args.new), Path(args.base), Path(args.out),
                               ledger_path=Path(args.ledger) if args.ledger else None, page_cols=args.page_cols,
-                              new_label=args.new_label, base_label=args.base_label, book=args.book)
+                              new_label=args.new_label, base_label=args.base_label, book=args.book,
+                              nonbody=seg_gate.read_nonbody([Path(f) for f in args.nonbody_yaml]))
     print(text)
     raise SystemExit(code)
 
