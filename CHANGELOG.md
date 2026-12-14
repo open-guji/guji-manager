@@ -1,13 +1,6 @@
 # Changelog
 
-版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
-
-## [0.8.0] - 2026-12-14
-
-> 发版说明（Web，Sheldon 令「cv manager 都升一次 minor」）：MINOR，**与 cv v0.11.0 同期**（册名统一）。从 dev 切；含 `datastore` 读口／进度看板／人裁绑定统计改读 text_decision（#2248）、consumed-sweep 认册修复（#2247）等。
-> 0.7 线的各节已原样挪进 [doc/changelog/0.7.md](doc/changelog/0.7.md)。
-
-`，再改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
+版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]`，再改成 `## [X.Y.Z] - 测试中`，发版时改成日期。
 
 ## [未发版]
 - PATCH（12-14）：`guji decision consumed-sweep/consumed-audit` 扫不到 book 字段不是册名的行（全唐文 268 行 book＝书 ID，events 原样）；这类行的册改按 cell_key 的册段认（`decision_consume.vol_rows`，+测试）。
@@ -18,6 +11,11 @@
 - PATCH（12-14，QTW P01）：`pending-stats` 的 cells.tsv 加 `u`（字格永久编号）与 `reason_kind`（pending_reason_kind 细分：P01 no_top／shift／codepoint／near／other，R02 ref_unaligned／ref_absent，R01 box／dropped／pua）两列，`round-check` 逐格表同列；4a 按 kind 分路与按 u 写事件不用再自己查（QTW 4a 试跑 P01 清单 #5／#6）。
 - PATCH（12-14，GM2）：`DecisionsClient.iter_since_ingested` 一整页都落在回退窗口内（批量入库）时不再抛 no_progress，改按页尾时刻前进；起因：自动重算放开人裁类触发、回放 6 天窗口时整趟崩。+测试。
 - PATCH（12-14，QTW Z 类线）：`guji text wenyi-batch prep` 的 cells.json 里 cell 只有「页:列:格」时自动补「册:页:列:格」（pending-stats 的 cells.tsv 就是这种），否则 finish 写 rel.tsv 报「第 1 行要格号<TAB>字」；`tools/dianjiao/context_pairs/全唐文.tsv` 加 汩汨（纯文意，汨只用于汨罗）。
+
+## [0.8.0] - 2026-12-14
+
+> 发版说明（Web，Sheldon 令「cv manager 都升一次 minor」）：MINOR，**与 cv v0.11.0 同期**（册名统一）。从 dev 切；含 `datastore` 读口／进度看板／人裁绑定统计改读 text_decision（#2248）、consumed-sweep 认册修复（#2247）等。
+> 0.7 线的各节已原样挪进 [doc/changelog/0.7.md](doc/changelog/0.7.md)。
 
 ## 更早的版本
 

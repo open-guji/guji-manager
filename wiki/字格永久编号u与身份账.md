@@ -98,6 +98,16 @@ book-text 改字工具自己发过的号，入账时会被认领，不会撞号�
 18:2:5:5  18:2:5:6  子   子   改号 0.681  u35
 ```
 
+### 册名只有一个（v0.8，与 cv v0.11.0 同期）
+
+u 只在册内唯一，所以册名必须只有一个写法（GUJI-789）。册名认法只在 cv `core.volume_alias` 一份，manager 的 `resolve_name`／`books_table`／`volkey.resolve` 全委托它。
+
+- `guji uid check-vol`：同书两册 yaml 数值相同又互无 aliases、事件册段对不上册 yaml、manager 与 cv 认作不同册、账名无册 yaml，有就退出 1。交单前 `guji job precheck` 也查「册名并存」。
+- 改册名：`python -m guji_manager.ops.rename_volume … --events` 把 feedback/events 里的旧册名（格号册段、book 字段、`册:页` 这类 key）一次改写成新名，id、batch 不动。用户 12-12 定不再向后兼容旧册名。
+- `uid anchor-fill`、`uid migrate-plan` 按册 yaml 把别名册（01→1）归到现册名。
+- 书 id 只认 10 位小写字母数字，`land`／`collect`／`land-web`／`swap run`／`freeze`／`uid init` 等的 `--text-id` 一律硬校验；`land-web` 要求 u 必须在本册身份账里，账读不到也不放行。
+- `guji uid nochar-list [册] -o tsv`：列判无字格，分开标来源（ai_nochar／human_ack／ai_other）。
+
 ## u 写在哪里
 
 | 东西 | 字段 | 谁读 |
