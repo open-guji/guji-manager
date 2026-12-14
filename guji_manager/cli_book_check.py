@@ -116,6 +116,16 @@ def run_check(ws: Path) -> tuple[list[str], list[str]]:
             msg = ("1d 页钉位已完成但折口闸没过：跑 `guji start page-edges`（只读），有候选先修再扫，"
                    "0 候选或逐个看图判过后把 steps.1d.page_edges 记 done（没有整理本等写 skipped 并说明）")
             (missing if pe_st == "pending" else notes).append(msg)     # 老进度表没有这一项只提示，新表写着 pending 就拦
+        if pe_st == "done":
+            cov = (pe or {}).get("coverage")
+            try:
+                covf = float(cov) if cov not in (None, "") else None
+            except (TypeError, ValueError):
+                covf = None
+            if covf is None:
+                notes.append("steps.1d.page_edges 记 done 但没写 coverage（page-edges 报的「扫页÷钉过页」，0–1）：0 候选不等于全对，请补上")
+            elif covf < 0.9:
+                notes.append(f"page-edges 覆盖 {covf:.0%} <90%：覆盖不足，不能写「无错位」；小注页、无产物页要另想办法或写明跳过原因")
     if prog:
         wsrepo = str(prog.get("ws_repo") or "")
         if not wsrepo or "待填" in wsrepo:

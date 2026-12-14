@@ -1,0 +1,1 @@
+- PATCH（12-14，GM1）：`guji start book-check` 对 `steps.1d.page_edges` 记 done 的册，没写 `coverage`（0–1）提示补，<0.9 提示「覆盖不足」；`guji start new` 生成的进度表加 `coverage` 字段。
