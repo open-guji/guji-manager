@@ -147,6 +147,7 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
         if not str(cpin).isdigit():
             raise R.Missing("corpus", f"--arg corpus_global 要是底库号（整数）：{cpin!r}")
         cpin = int(cpin)
+    cauto = args.pop("corpus_auto", "1") != "0"            # 老册钉底库与本机 cv 不符时自动副本改钉（缺省开）
     cbook = args.pop("corpus_book", None)                  # 副本同时换书层（Book 12-05：全唐文 004–008 书库 v89 的语料文件也变了）
     if cbook is not None:
         if not str(cbook).isdigit():
@@ -195,6 +196,11 @@ def prepare(spec, book: str, a, work: Path, params: str | None = None):
             if ren:
                 env["vol_alias"] = ren
         pv = R.pins(ws, dh, list(plan)) if plan else {}
+        if pv and cpin is None and cbook is None and not a.ws and cauto:
+            # 老册钉的底库与本机 cv 引擎文件不符时自动副本改钉（CV0 12-14；`--arg corpus_auto=0` 关）
+            cpin, why = R.auto_corpus_global(ws, dh, list(plan), pv)
+            if cpin is not None:
+                env["corpus_global_auto"] = {"global": cpin, "why": why}
         if pv and (cpin is not None or cbook is not None):
             if a.ws:
                 raise R.Missing("corpus", "副本改钉只在 bench 缓存副本上做；给了 --ws（本机工作区）不改它的钉")
