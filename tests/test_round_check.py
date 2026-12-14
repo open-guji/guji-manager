@@ -439,3 +439,25 @@ def test_preflight_group_files_named_by_config_and_pair_mount(tmp_path):
     (ws / "config" / "groups" / "l2model" / "jys.json").write_text("{}", encoding="utf-8")
     (ws / "config" / "b.yaml").write_text("x: config/groups/l2model/jys.json\nstages:\n  pair: {model: config/groups/pair_clf.json}\n", encoding="utf-8")
     assert RC.preflight(ws, cv) == []
+
+
+def test_exit_4a_counts():
+    rows = [{"码": "S04", "pending_reason": "seg_defect", "格数": 5},
+            {"码": "C01", "pending_reason": "stage_missing", "格数": 3},
+            {"码": "X99", "pending_reason": "unknown", "格数": 2}]
+    x = RC.exit_4a(rows)
+    assert (x["c01"], x["unknown"], x["pass"]) == (3, 2, False)
+    assert RC.exit_4a(rows[:1])["pass"] is True
+    assert RC.exit_4a(None) is None
+
+
+def test_verdict_and_summary_show_4a_and_land_stale():
+    s = _summary()
+    s["exit_4a"] = {"c01": 3, "unknown": 0, "no_landing": 0, "no_landing_codes": [], "pass": False}
+    s["pass_2e"] = False
+    s["land_stale"] = {"landed": "046-r10", "main": "046-r11"}
+    v = RC.verdict_line(s)
+    assert "C01 3" in v and "2e 不算过" in v and "待审单落后" in v and "046-r10" in v
+    row = RC.summary_row({"id": 1, "book": "046", "status": "succeeded"}, s)
+    assert row["C01"] == 3 and row["2e"] == "不过" and row["待审单落后"] == "046-r10→046-r11"
+    assert "待审单落后" not in RC.verdict_line(_summary())
