@@ -450,7 +450,7 @@ def _to_review(rows: list[dict]) -> int:
             note = (f"字形库这一格记的是「{r['lib']}」（{'人裁' if r['lib_prov'] in HUMAN else '机器'}），"
                     f"文本是「{r.get('text', '')}」，请看图定")
             try:
-                store.add(cell, {"recheck": True, "note": note}, by=by, why="库文一致", src="script:lib_text_check")
+                store.add(cell, {"recheck": True, "pending_reason": "recheck", "note": note}, by=by, why="库文一致", src="script:lib_text_check")
                 n += 1
             except (KeyError, ValueError):
                 continue
