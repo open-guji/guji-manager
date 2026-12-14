@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.8.7] - 测试中
+## [0.8.7] - 2026-12-14
 
 > 发版说明（GM2，应 CV0 要求）：PATCH，配 cv ≥0.10.73 不变；只改 bench 取资源（老册钉底库自动副本改钉），不碰 pipeline 产物。
 - PATCH（12-14，CV0）：bench 老册钉的底库只因引擎仓文件（如 variants.pairkind.tsv）与本机 cv 不符时，自动在缓存副本改钉到相符的最新底库（`--arg corpus_auto=0` 关）；护栏交单不用再手加 `--arg corpus_global=`。有册没钉 corpus、钉子干净、书仓语料也不符、没有相符底库时不自动改；结果 env 记 `corpus_global_auto`（v0.11.0 护栏 decide 系与 align-ref 成批 CorpusDrift 的修法，manager #edf761a；发版时顺手修 resources.py 直接 import cv 内部致 test_cv_surface 红，改走 `_cv`）。
