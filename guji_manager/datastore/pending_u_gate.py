@@ -154,8 +154,12 @@ def central_ledger(cur, ws: str, rel: str) -> list[dict]:
 
 
 def central_ledger_rels(cur, ws: str) -> set[str]:
-    cur.execute("SELECT DISTINCT src_path FROM events WHERE ws = %s AND stream = 'uid'", (ws,))
-    return {str(r[0]) for r in cur.fetchall()}
+    out: set[str] = set()
+    for sql in ("SELECT DISTINCT src_path FROM uid_ledger WHERE ws = %s",
+                "SELECT DISTINCT src_path FROM events WHERE ws = %s AND stream = 'uid'"):   # 12-14 起账在 uid_ledger；events 里是搬家前／残留
+        cur.execute(sql, (ws,))
+        out |= {str(r[0]) for r in cur.fetchall()}
+    return out
 
 
 def check_push(cur, ws: str, pending_rows: list, pending_new_keys: set, event_rows: list) -> list[dict]:

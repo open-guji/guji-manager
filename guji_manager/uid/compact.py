@@ -47,8 +47,9 @@ def _summary(book: str, lines: list[dict], kept: list[dict]) -> dict:
     return d
 
 
-def compact_lines(book: str, lines: list[dict]) -> tuple[list[dict], dict]:
-    """→ (压缩后的账行, 报告)。不改入参。"""
+def compact_lines(book: str, lines: list[dict], *, slim: bool = False) -> tuple[list[dict], dict]:
+    """→ (压缩后的账行, 报告)。不改入参。``slim``：保留行再去掉 ``chars``（约 18%）与 ``lineage``（拆并来历，``lineage`` 留空列表；
+    作废号已先并进册级汇总）。代价：下次重切对照时旧格没有字，第 2 档「中心距」按「同格号」才配，配不上的发新号会多一些。"""
     last: dict[int, int] = {}                  # 页 → 最后一个主行的下标
     for i, d in enumerate(lines):
         if int(d.get("page") or 0) > 0 and not is_view(d):
@@ -60,15 +61,18 @@ def compact_lines(book: str, lines: list[dict]) -> tuple[list[dict], dict]:
             if j is not None and d.get("for_sha") and d["for_sha"] == lines[j].get("cells_sha"):
                 keep_idx.add(i)
     kept = [lines[i] for i in sorted(keep_idx)]
-    out = kept + [_summary(book, lines, kept)]
+    summ = _summary(book, lines, kept)
+    if slim:
+        kept = [{k: ([] if k == "lineage" else v) for k, v in d.items() if k != "chars"} for d in kept]
+    out = kept + [summ]
     return out, {"rows": [len(lines), len(out)], "pages": len(last), "views_kept": sum(1 for d in kept if is_view(d)),
                  "u_max": out[-1]["u_max"], "retired": len(out[-1]["lineage"])}
 
 
-def compact(led: Ledger) -> dict:
+def compact(led: Ledger, *, slim: bool = False) -> dict:
     """就地压缩 ``led.lines``；返回报告（含前后字节数）。"""
     before = sum(len(json.dumps(d, ensure_ascii=False, separators=(",", ":"))) + 1 for d in led.lines)
-    new, rep = compact_lines(led.book, led.lines)
+    new, rep = compact_lines(led.book, led.lines, slim=slim)
     led.lines = new
     rep["bytes"] = [before, sum(len(json.dumps(d, ensure_ascii=False, separators=(",", ":"))) + 1 for d in new)]
     return rep

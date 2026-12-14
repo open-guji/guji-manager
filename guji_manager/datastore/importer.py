@@ -220,6 +220,8 @@ def load_existing(cur, tbl: str, ws: str, paths: set[str] | None = None) -> dict
     if paths is not None:
         where += " AND src_path = ANY(%s)"
         args.append(sorted(paths))
+    if tbl == "events":     # 12-14：身份账搬进 uid_ledger 后，events 里残留的旧 uid 行（之后一次清）不参与差分，免得被当成「本地少了的行」
+        where += " AND stream <> 'uid'"
     cur.execute(f"SELECT {sel}row_sha, src_line FROM {tbl} WHERE {where}", args)
     n = len(keys)
     return {tuple(r[:n]): (r[n], r[n + 1]) for r in cur.fetchall()}
