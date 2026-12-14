@@ -121,7 +121,7 @@ def main(argv=None) -> int:
     from .._cv import EventLog, feedback_root
     from .web_votes import latest_human
     log = EventLog(feedback_root())
-    held = latest_human(log.iter_all())
+    held = latest_human(log.iter_all(), include_seed=False)
     gs = {g: GROUPS[g] for g in a.groups.split(",") if g in GROUPS}
     bad = [g for g in a.groups.split(",") if g not in GROUPS]
     if bad:

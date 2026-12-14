@@ -149,7 +149,7 @@ def finish(a) -> int:
             return rc
         files.append(f"feedback/rulings/{a.batch}.jsonl")
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
-        log = EventLog(feedback_root()); held = latest_human(log.iter_all()); gt = log._rev_gate()
+        log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
         evs, seq = [], 0
         for r in rel:
             if r["cell"] in held:
