@@ -1,0 +1,1 @@
+- PATCH（12-14）：`guji decision consumed-sweep/consumed-audit` 扫不到 book 字段不是册名的行（全唐文 268 行 book＝书 ID，events 原样）；这类行的册改按 cell_key 的册段认（`decision_consume.vol_rows`，+测试）。

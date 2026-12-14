@@ -82,3 +82,23 @@ def test_vol_rows_merges_zero_padded_book_spellings():
     finally:
         LW.q = orig
     assert sorted((r["id"], r["book"]) for r in rows) == [("a", "3"), ("b", "3")]
+
+
+def test_vol_rows_maps_book_field_that_is_ws_id_by_cell_key_prefix():
+    """全唐文有 268 行 book 字段是书 ID（events 原样），册要认 cell_key 的册段。"""
+    from guji_manager import decision_consume as DC
+
+    class FakeDC:
+        _all = [{"id": "a", "book": "WS", "cellKey": "011:1:9:4"}, {"id": "b", "book": "WS", "cellKey": "012:1:1:1"}]
+
+        def iter(self, ws, book=None, **kw):
+            return iter(self._all if book == "WS" else [])
+
+    import guji_manager.land_web as LW
+    orig = LW.q
+    LW.q = lambda db, sql, params=(): [{"book": "WS"}]
+    try:
+        rows = DC.vol_rows(None, FakeDC(), "WS", ["011", "012"], "011", confirmed=True)
+    finally:
+        LW.q = orig
+    assert [(r["id"], r["book"]) for r in rows] == [("a", "011")]
