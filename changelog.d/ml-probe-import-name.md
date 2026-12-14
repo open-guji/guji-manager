@@ -1,1 +1,0 @@
-- PATCH（12-14，GM2）：执行方领单前的管线环境探测改按 import 名找包（scikit-learn→sklearn）。0.8.0 起用 find_spec("scikit-learn") 永远判缺，每轮 worker.log「缺 scikit-learn，补装中→补装完成」重装一遍、拖慢领单。+测试。
