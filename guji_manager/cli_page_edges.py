@@ -235,6 +235,15 @@ def scan(prod, data, books, vols=None, big=5):
     return rows, stat
 
 
+COVERAGE_MIN = 0.9   # 扫到的页占钉过页的比例低于它，报「覆盖不足」
+
+
+def coverage(s: dict) -> float:
+    """扫到的页 ÷（扫到＋无产物＋跳过）；一页都没有记 0。"""
+    tot = s["scanned"] + s["no_product"] + s["skipped"]
+    return s["scanned"] / tot if tot else 0.0
+
+
 def cmd_page_edges(args) -> int:
     rows, stat = scan(args.prod, args.data, args.books, args.vols or None, args.big)
     w = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
@@ -246,8 +255,10 @@ def cmd_page_edges(args) -> int:
     cnt = collections.Counter(r[5].split(":")[0] for r in rows)
     print(f"扫 {sum(s['scanned'] for s in stat.values())} 页，候选 {len(rows)}：" + "，".join(f"{k} {v}" for k, v in sorted(cnt.items())), file=sys.stderr)
     for v, s in stat.items():
-        if s["big"] or s["fold"]:
-            print(f"  {v}: 扫{s['scanned']} 大{s['big']} 折口{s['fold']} 无产物{s['no_product']} 跳过{s['skipped']} 含小注列{s['note_cols']}（已比）", file=sys.stderr)
+        cov = coverage(s)
+        low = "  ⚠ 覆盖不足（<%d%%）：0 候选不等于全对，不得写「无错位」" % round(COVERAGE_MIN * 100) if cov < COVERAGE_MIN else ""
+        if s["big"] or s["fold"] or low:
+            print(f"  {v}: 扫{s['scanned']}/{s['scanned'] + s['no_product'] + s['skipped']}（覆盖 {cov:.0%}） 大{s['big']} 折口{s['fold']} 无产物{s['no_product']} 跳过{s['skipped']} 含小注列{s['note_cols']}（已比）{low}", file=sys.stderr)
     return 1 if rows else 0
 
 

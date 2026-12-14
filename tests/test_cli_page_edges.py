@@ -121,3 +121,9 @@ def test_note_columns_compared(tmp_path):
     rows, stat = pe.scan(str(prod), str(data), str(books))
     assert stat["001"]["scanned"] == 2 and stat["001"]["note_cols"] == 2
     assert [(r[1], r[5].split(":")[0]) for r in rows] == [(2, "折口候选")]
+
+
+def test_coverage():
+    assert pe.coverage(dict(scanned=9, no_product=0, skipped=1)) == 0.9
+    assert pe.coverage(dict(scanned=3, no_product=0, skipped=7)) < pe.COVERAGE_MIN
+    assert pe.coverage(dict(scanned=0, no_product=0, skipped=0)) == 0.0
