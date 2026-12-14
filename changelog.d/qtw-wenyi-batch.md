@@ -1,1 +1,0 @@
-- MINOR（12-13，QTW）：新增 `guji text wenyi-batch prep／gate／finish`（小批文意判字一条龙：出盲判材料、汇总两路、写裁定＋confirm＋ai_notes）；`ctx-ruling write --wenyi-2lu`：第二路是文意时不再提示「只有一路判断」，裁定记 ev=[wenyi]。

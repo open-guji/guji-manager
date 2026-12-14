@@ -1,1 +1,0 @@
-- PATCH（12-13，QTW）：`guji db push/sync` 推 `decisions/pending` 时，cv 写的行 `ws` 是空串，`setdefault` 不覆盖，Worker 报「ws 无效」；改为空串也补成当前工作区（+测试）。
