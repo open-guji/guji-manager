@@ -130,14 +130,32 @@ def _winners(db, ws: str, rows: list[dict], names) -> dict[tuple, str]:
     return {k: v["id"] for k, v in LW.human_by_book_u(db, ws, us, names).items()} if us else {}
 
 
+_BOOKS: dict = {}
+
+# 跳读：每册先取 min(book)，再取 book > 上一册的 min，借 (ws, book, u) 索引每册只读约 2 行；
+# 原先 SELECT DISTINCT book 要扫整个工作区（十万量级行，每册调 2 次），D1 读数大头（12-14 Sheldon 发现）。
+_BOOKS_SQL = ("WITH RECURSIVE b(book) AS (SELECT min(book) FROM text_decision WHERE ws = ? "
+              "UNION ALL SELECT (SELECT min(book) FROM text_decision WHERE ws = ? AND book > b.book) FROM b WHERE b.book IS NOT NULL) "
+              "SELECT book FROM b WHERE book IS NOT NULL")
+
+
+def ws_books(db, ws: str) -> list[str]:
+    """工作区在 text_decision 里出现过的 book 写法（跳读；同一进程同一库只查一次——册写法几乎不变）。"""
+    from . import land_web as LW
+    key = (id(db), ws)
+    if key not in _BOOKS:
+        _BOOKS[key] = [str(r.get("book")) for r in LW.q(db, _BOOKS_SQL, [ws, ws]) if r.get("book") is not None]
+    return _BOOKS[key]
+
+
 def vol_rows(db, dc, ws: str, names, vol: str, **kw) -> list[dict]:
     """某册的决定行。库里 book 字段有补零、别名写法（'03' 对册名 '3'），按册名别名一并取，``book`` 统一成册名
     （否则 sweep 只扫册名原样的行，补零册的约 1.7 千行永远等落；12-14 查出）。"""
     from .u_migrate import book_of_prefix
     from . import land_web as LW
     spellings = {vol}
-    for r in LW.q(db, "SELECT DISTINCT book FROM text_decision WHERE ws = ?", [ws]):
-        b = str(r.get("book") or "")
+    books = ws_books(db, ws)
+    for b in books:
         if b and b != vol and book_of_prefix(b, list(names)) == vol:
             spellings.add(b)
     out: list[dict] = []
@@ -148,8 +166,7 @@ def vol_rows(db, dc, ws: str, names, vol: str, **kw) -> list[dict]:
             out.append(r)
     # book 字段不是册名（全唐文有 275 行 book＝书 ID，events 原样）：册改认 cell_key 的册段
     namelist = list(names)
-    for r0 in LW.q(db, "SELECT DISTINCT book FROM text_decision WHERE ws = ?", [ws]):
-        b = str(r0.get("book") or "")
+    for b in books:
         if not b or b in spellings or book_of_prefix(b, namelist) in namelist:
             continue
         for r in _odd_book_rows(dc, ws, b, kw):
