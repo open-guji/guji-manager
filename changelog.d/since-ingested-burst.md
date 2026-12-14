@@ -1,0 +1,1 @@
+- PATCH（12-14，GM2）：`DecisionsClient.iter_since_ingested` 一整页都落在回退窗口内（批量入库）时不再抛 no_progress，改按页尾时刻前进；起因：自动重算放开人裁类触发、回放 6 天窗口时整趟崩。+测试。

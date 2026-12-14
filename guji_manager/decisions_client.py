@@ -120,7 +120,11 @@ class DecisionsClient:
             t = datetime.fromisoformat(str(nxt).replace("Z", "+00:00")) - timedelta(milliseconds=backoff_ms)
             new = t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
             if new <= cur:
-                raise DecisionError(0, "no_progress", f"since_ingested 翻页不前进（{cur}）")
+                # 一整页都落在回退窗口内（批量导入同一两秒入库很多行）：回退会原地踏步，改按页尾时刻本身往前走；
+                # 页尾那一毫秒若还有没取完的行会漏，只在这种批量页发生，且比整趟抛错好（12-14 全唐文回放 6 天窗口实测撞到）
+                new = str(nxt)
+                if new <= cur:
+                    raise DecisionError(0, "no_progress", f"since_ingested 翻页不前进（{cur}）")
             cur = new
 
     def iter_ballots(self, ws: str, since_seq: int = 0) -> Iterator[dict]:
