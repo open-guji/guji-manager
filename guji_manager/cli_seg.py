@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-_EDITS = ("split", "merge", "move", "kind", "insert-after", "delete", "ys", "ys-half")
+_EDITS = ("split", "merge", "move", "kind", "insert-after", "delete", "ys", "ys-half", "whole")
 
 
 def add_parser(sub) -> None:
@@ -31,6 +31,7 @@ def add_parser(sub) -> None:
                                "kind": "格=char|blank|jiazhu|solo：改格的种类，如 5=blank、7-9=blank、7a=blank（改回夹注半边写 jiazhu）、8=solo（單行小注）",
                                "insert-after": "格@y0:y1：在该格后插一格（0 插最前）", "delete": "格：删",
                                "ys": "y0,y1,…：整列按格线重排",
+                               "whole": "格范围：夹注 a/b 半格对并回整格（正文大字被误切成夹注半格），如 10-21；格数不变",
                                "ys-half": "格范围半边=y0,y1,…：只重排夹注一半的 y（格数不变），如 7-21a=1228,1320,…"}[op])
     pin.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")
     pin.add_argument("--out", default="", help="草稿、叠框图、对照表的输出目录（缺省 ./seg-pin/<册>-<页>-<列>）")
