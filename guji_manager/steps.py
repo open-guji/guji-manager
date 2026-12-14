@@ -40,7 +40,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "groups", "promote", "pair-attr", "model", "font", "recompute", "family",
     )),
     "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
-        "final-review", "rulings-hits", "ctx-ruling", "crops", "punct", "entity",
+        "final-review", "rulings-hits", "ctx-ruling", "wenyi-batch", "crops", "punct", "entity",
     )),
     "feedback": ("第四步 反馈迭代", "4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制", (
         "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "pick2", "refvotes", "land-web", "decision", "closeout", "launch", "publish-batch", "live-check", "recut-precheck", "rekey-cells",

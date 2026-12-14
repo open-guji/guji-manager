@@ -78,7 +78,7 @@ def read_cells(path: Path) -> list[dict]:
 
 def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, model: str, seq0: int = 0,
                  ts: str | None = None, anchors: dict[str, dict] | None = None,
-                 human_by: str | None = None, require_second: bool = False) -> tuple[list, list[str]]:
+                 human_by: str | None = None, require_second: bool = False, wenyi_2lu: bool = False) -> tuple[list, list[str]]:
     """→ (事件, 提示)。取不到窗口的格不写。
 
     ``human_by``（2026-12-01，CV0／GM2 定，同 cv #2412 `RulingStore.put(human_by=)`）：这批字其实是**人**判的
@@ -102,7 +102,11 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
             notes.append(f"{r['id']} 越过整理本（{ref}→{r['char']}）：管线只在两字同属 ruling_override_groups 白名单字组时放")
         why_gate = None
         second = {}
-        if r.get("vis"):       # 独立看图路（第二路）：两路都记进裁定，放行闸按两路核
+        if wenyi_2lu and not other:
+            # 12-13 新口径（AI 不看图）：两路都是文意判断。tsv 第 5、6 列＝第二路文意字与把握（缺省同第一路，表示已由 gate 汇总过两路一致）
+            c2, k2 = r.get("vis") or r["char"], r.get("vis_conf") or r["conf"]
+            second = {"ab": [r["char"], c2], "conf_ab": [r["conf"], k2], "ev": ["wenyi"]}
+        elif r.get("vis"):       # 独立看图路（第二路）：两路都记进裁定，放行闸按两路核
             second = {"ab": [r["char"], r["vis"]], "conf_ab": [r["conf"], r["vis_conf"]], "ev": ["vision"],
                       # 看图结果统一字段（GM3 12-13）：reads＝各路看图读出的字与把握，c／conf＝首路，img_sha＝所看页图；
                       # `collect.vision_dissent` 读它，与 crops 出的图（items.tsv 页图sha）对得上
@@ -286,7 +290,8 @@ def cmd(a) -> int:
         print(f"（没带格锚点：{type(e).__name__}: {str(e)[:100]}）", file=sys.stderr)
         anchors = {}
     evs, notes = build_events(rows, win, batch=a.batch, subclass=a.subclass, model=a.model, seq0=seq0, anchors=anchors,
-                             human_by=getattr(a, "human_by", None), require_second=getattr(a, "require_second", False))
+                             human_by=getattr(a, "human_by", None), require_second=getattr(a, "require_second", False),
+                             wenyi_2lu=getattr(a, "wenyi_2lu", False))
     for n in notes:
         print("  " + n, file=sys.stderr)
     bad = check_events(evs, log)
@@ -312,6 +317,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                    help="tsv：格号<TAB>字[<TAB>把握[<TAB>依据[<TAB>看图字[<TAB>看图把握]]]]，把握缺省 high；看图字＝独立看图路（盲看）读出的字")
     p.add_argument("--require-second", action="store_true",
                    help="没有第二路（看图字）的行一律 admit_ok=false（gate 记「缺第二路」）；ref_ocr_diff、推翻机器首选的批次建议都加")
+    p.add_argument("--wenyi-2lu", action="store_true",
+                   help="两路都是文意盲判（3a 新口径，AI 不看图）：第 5、6 列＝第二路文意字与把握（缺省同第一路）；不再提示「只有一路」，裁定记 ev=[wenyi]")
     p.add_argument("--coord", default=None, metavar="TSV",
                    help="K 档（规则文档第 17 节）：格号<TAB>coord整理本字<TAB>邻格佐证k<TAB>邻格数n；不给则写入器自算（产物里 align_ref 坐标对位＋前后各 2 格）；n=4 且 k≥3 才放")
     p.add_argument("--no-auto-coord", action="store_true", help="不自算 K 档 coord_agree（缺省由写入器按 align_ref 坐标对位与前后各 2 格自算；--coord 给的行优先）")
