@@ -14,14 +14,14 @@ def _r(i, ch, conf="high", both=0, isname=0):
 
 def test_gate(tmp_path):
     _mk(tmp_path, [_r(0, "己"), _r(1, "已")], [_r(0, "己"), _r(1, "已", both=1)])
-    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="己已巳")) == 0
+    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="己已巳", require_machine=False)) == 0
     g = json.loads((tmp_path / "gate.json").read_text())
     assert [x["same"] for x in g] == [True, False]
 
 
 def test_gate_missing_idx(tmp_path):
     _mk(tmp_path, [_r(0, "己")], [_r(0, "己"), _r(1, "已")])
-    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="")) == 2
+    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="", require_machine=False)) == 2
 
 
 def test_wenyi_2lu_no_one_path_note():
