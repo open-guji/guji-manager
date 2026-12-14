@@ -106,3 +106,38 @@ def test_copy_pin_restore_skips_when_copy_cleaned(monkeypatch, tmp_path):
     shutil.rmtree(pins)
     R.copy_pin_restore(cache, "bk")                         # 不抛
     assert not (cache / R.COPY_PIN_DIR / "bk.json").exists()
+
+
+def _fake_corpus(monkeypatch, tmp_path, pinned_bad, bases):
+    """pinned_bad：钉子清单对出的不符条目；bases：{底库号: 对出的不符条目}。"""
+    import open_guji_cv.core.corpus_pin as CP
+    for b in bases:
+        p = tmp_path / "base" / f"b{b}" / "manifest.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"items": [{"base": b}]}), encoding="utf-8")
+    monkeypatch.setattr(CP, "load_manifest", lambda ws, n, v: {"items": [{"pin": n}]})
+    monkeypatch.setattr(CP, "base_versions", lambda ws: sorted(bases))
+    monkeypatch.setattr(CP, "base_manifest_path", lambda ws, b: tmp_path / "base" / f"b{b}" / "manifest.json")
+
+    def check(ws, man):
+        it = (man["items"] or [{}])[0]
+        bad = pinned_bad if "pin" in it else bases[it["base"]]
+        return {"changed": list(bad), "missing": [], "extra": []}
+    monkeypatch.setattr(CP, "check_files", check)
+
+
+def test_auto_corpus_global_picks_newest_matching_base(monkeypatch, tmp_path):
+    """v0.11.0 护栏：书钉的底库里 pairkind 是旧版，自动挑与本机 cv 相符的最新底库（CV0 12-14）。"""
+    _fake_corpus(monkeypatch, tmp_path, ["repo:config/dicts/variants.pairkind.tsv"],
+                 {38: ["repo:x"], 40: [], 41: ["repo:y"]})
+    b, why = R.auto_corpus_global(tmp_path, tmp_path, ["1"], {"1": {"corpus": [3, "册 yaml"]}})
+    assert b == 40 and "b40" in why
+
+
+def test_auto_corpus_global_leaves_clean_unpinned_and_ws_drift(monkeypatch, tmp_path):
+    _fake_corpus(monkeypatch, tmp_path, [], {40: []})
+    assert R.auto_corpus_global(tmp_path, tmp_path, ["1"], {"1": {"corpus": [3, ""]}})[0] is None
+    assert R.auto_corpus_global(tmp_path, tmp_path, ["1"], {"1": {"corpus": [None, ""]}})[0] is None
+    _fake_corpus(monkeypatch, tmp_path, ["ws:corpus/a.txt", "repo:b"], {40: []})
+    b, why = R.auto_corpus_global(tmp_path, tmp_path, ["1"], {"1": {"corpus": [3, ""]}})
+    assert b is None and "corpus_book" in why

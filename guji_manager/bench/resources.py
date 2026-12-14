@@ -747,6 +747,40 @@ def copy_pin_restore(cache: Path, book: str) -> list[str]:
     return back
 
 
+def auto_corpus_global(ws: Path, dh: Path, vols, pins_by_vol: dict) -> tuple[int | None, str]:
+    """老册钉的语料只因**引擎仓文件**（`repo:` 条目，底库那层）与本机 cv 不符而会撞 CorpusDrift 时，挑本机已拉到的、
+    与本机 cv 引擎文件逐个相符的最新底库号，给 `copy_pin` 用（CV0 12-14，v0.11.0 护栏 decide 系成批崩：书钉的底库里
+    pairkind 是 v0.10.61 前的旧版）。返回 (底库号或 None, 说明)。
+
+    不自动改的情况（返回 None）：有册没钉 corpus（`copy_pin` 无从改起）；钉子干净；不符的有书仓文件（`ws:`，
+    要 `corpus_book` 人定）；没有相符的底库。"""
+    import json as _json
+    vols = list(vols)
+    ns = {v: (pins_by_vol.get(v) or {}).get("corpus", [None])[0] for v in vols}
+    if not vols or not all(isinstance(n, int) for n in ns.values()):
+        return None, "有册没钉 corpus"
+    try:
+        with env(GUJI_WORKSPACE=ws, GUJI_DATA_HOME=dh):
+            from .._cv import base_manifest_path, base_versions, check_files
+            from .._cv import core_corpus_pin_load_manifest as load_manifest
+            bad: set[str] = set()
+            for v, n in ns.items():
+                r = check_files(ws, load_manifest(ws, n, v))
+                bad.update(r["changed"] + r["missing"])
+            if not bad:
+                return None, "钉子干净"
+            if any(not b.startswith("repo:") for b in bad):
+                return None, f"书仓语料也不符（{sorted(b for b in bad if not b.startswith('repo:'))[:3]}），要人给 corpus_book"
+            for b in reversed(base_versions(ws)):
+                man = _json.loads(base_manifest_path(ws, b).read_text(encoding="utf-8"))
+                r = check_files(ws, {"items": man.get("items") or []})
+                if not (r["changed"] or r["missing"]):
+                    return b, f"引擎仓文件不符 {sorted(bad)[:3]}，改钉底库 b{b}"
+            return None, "本机没有与当前 cv 引擎文件相符的底库"
+    except Exception as e:                        # noqa: BLE001 —— 判不了就不自动改，照旧跑（撞了照报）
+        return None, f"判不了：{type(e).__name__}: {e}"
+
+
 def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int | None, pins_by_vol: dict,
              book_ver: int | None = None) -> dict:
     """bench 副本改钉（CV0 12-02）：老册钉的语料（如全唐文 corpus 82、脉经 corpus 1）里引擎仓文件是旧版，cv 新版改了它们
