@@ -2273,8 +2273,7 @@ def sweep_books(ws: Path, text_id: str, have: set[str], stem_of) -> list[str]:
             if getattr(t, "unit", None) != "cell":
                 continue
             human = e.kind == "confirm" and e.id not in voided and is_human_shape_event(e)
-            ai_ctx = e.kind == "ctx_ruling"
-            if not (human or ai_ctx):
+            if not human:
                 continue
             anc = getattr(t, "anchor", None)
             u = anc.get("u") if isinstance(anc, dict) else None
@@ -2283,6 +2282,25 @@ def sweep_books(ws: Path, text_id: str, have: set[str], stem_of) -> list[str]:
             vol = str(getattr(t, "key", "") or "").split(":")[0]
             if isinstance(u, int) and vol:
                 have_u.add((_vn(vol), u))
+        try:                                   # AI 文意／看图裁定在 rulings 流（RulingStore），不在 EventLog 里：只算高把握且（看图路）admit_ok 的，中低把握有意留人审，不拉册
+            from ._cv import RulingStore, RULING_KIND
+            for e in RulingStore().log.iter_all(raw=True):
+                if e.kind != RULING_KIND:
+                    continue
+                p_ = e.payload or {}
+                if p_.get("conf") != "high" or p_.get("other") or not p_.get("char"):
+                    continue
+                if p_.get("group") == "O" and not p_.get("admit_ok"):
+                    continue
+                u = p_.get("u")
+                if u is None:
+                    anc = getattr(getattr(e, "target", None), "anchor", None)
+                    u = anc.get("u") if isinstance(anc, dict) else None
+                cell = str(p_.get("cell") or getattr(getattr(e, "target", None), "key", "") or "")
+                if isinstance(u, int) and cell:
+                    have_u.add((_vn(cell.split(":")[0]), u))
+        except Exception as e:  # noqa: BLE001
+            print(f"  ⓘ 清扫册读不了 AI 裁定库（{type(e).__name__}: {str(e)[:100]}）")
         data = data_dir(ws)
         out = []
         for stem in sorted(have):
