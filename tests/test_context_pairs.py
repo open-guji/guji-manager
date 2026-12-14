@@ -11,7 +11,9 @@ def test_load_and_symmetry():
     cp = CP.load(book="全唐文")
     assert CP.is_context(cp, "已", "巳") and CP.is_context(cp, "巳", "已") and CP.is_context(cp, "日", "曰")
     assert not CP.is_context(cp, "日", "目")
-    assert CP.load(book="史記") == CP.load(book="全唐文") == CP.load()   # 所有书并缺省表（Sheldon 12-01）
+    assert CP.load(book="史記") == CP.load()                            # 所有书并缺省表（Sheldon 12-01）；没有书表的书＝缺省表
+    assert CP.is_context(cp, "汩", "汨") and not CP.is_context(CP.load(), "汩", "汨")   # 书表（全唐文.tsv）只加不减
+    assert all(CP.is_context(cp, a, b) for a, bs in CP.load().items() for b in bs)
     assert CP.is_context(CP.load(book="史記"), "己", "巳")
 
 

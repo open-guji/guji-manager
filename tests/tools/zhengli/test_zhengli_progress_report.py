@@ -92,33 +92,37 @@ class _SqliteConn:
         return self.db.execute(sql.replace("%s", "?"), params)
 
 
-def test_load_db_reads_raw_not_doc_and_splits_book_query():
+def test_load_db_reads_raw_not_doc_and_decisions_from_text_decision(monkeypatch):
+    """待审单读 files.raw；单字人裁读 text_decision（不读 events 表里的 confirm 旧行）。"""
     import json
     import sqlite3
     db = sqlite3.connect(":memory:")
     db.executescript("""
         CREATE TABLE files(ws, src_path, raw, body_r2 DEFAULT 0, sha256, doc);
-        CREATE TABLE events(ws, id, book, kind, raw, payload GENERATED ALWAYS AS (raw->'$.payload') VIRTUAL,
-                            target GENERATED ALWAYS AS (raw->'$.target') VIRTUAL, ts);
         CREATE TABLE books(ws, book, doc);
-        CREATE INDEX events_ws_book ON events(ws, book);
     """)
     sheet = {"rev": "r1", "cells": []}
     db.execute("INSERT INTO files(ws, src_path, raw, sha256) VALUES('w','feedback/lists/proofing/t/001.pending.json',?,'x')",
                (json.dumps(sheet),))
-    for i, (book, key) in enumerate([("v1", "v1:1:1:1"), (None, "v1:2:2:2"), (None, "v2:3:3:3"), ("v2", "v2:4:4:4")]):
-        raw = json.dumps({"kind": "confirm", "target": {"key": key}, "payload": {"v": "confirm"}})
-        db.execute("INSERT INTO events(ws, id, book, kind, raw, ts) VALUES('w',?,?,?,?,'t')", (f"e{i}", book, "confirm", raw))
-    db.execute("INSERT INTO events(ws, id, book, kind, raw, ts) VALUES('w','c','v1','comment','{}','t')")
     db.execute("INSERT INTO books VALUES('w','v1','{}')")
     conn = _SqliteConn(db)
     orig = conn.execute
 
     def ex(sql, params=()):
+        assert "FROM events" not in sql
         if "FROM progress.volume" in sql:
             return db.execute("SELECT NULL WHERE 0")
         return orig(sql, params)
     conn.execute = ex
+
+    class FakeClient:
+        def iter(self, ws, **filters):
+            assert (ws, filters) == ("w", {"book": "v1"})
+            yield {"id": "w_1", "book": "v1", "unit": "cell", "u": 5, "cell_key": "v1:1:1:1", "kind": "confirm", "value": "之",
+                   "level": "human", "confirmed": 1, "submitted_by": "m", "source": "console", "batch": "b", "ts": "2026-12-12T00:00:00Z",
+                   "note": "", "extra": "{}"}
+    monkeypatch.setattr("guji_manager.decisions_client.DecisionsClient", FakeClient)
     got, evs, _, _ = pr.load_db(conn, "w", "v1", "t", "001")
     assert got == sheet
-    assert sorted(json.loads(e["target"])["key"] for e in evs) == ["v1:1:1:1", "v1:2:2:2"]    # 本册带 book 的＋book 为空但键属于本册的
+    assert [e["target"].key if hasattr(e["target"], "key") else e["target"]["key"] for e in evs] == ["v1:1:1:1"]
+    assert pr.judged_cells(evs, "v1") == {"1:1:1"}

@@ -398,8 +398,35 @@ def reason_counts(products: Path, book: str, ids: list[str], got: dict | None = 
 
 #: 逐格表的列，与 `guji feedback pending-stats` 的 cells.tsv 同名同义（GM1 G1 方案，Book 12-04 定），
 #: `guji start suggest --cells` 可以直接吃包口径。
-CELL_COLS = ["vol", "cell", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top",
-             "tok", "detail"]
+CELL_COLS = ["vol", "cell", "u", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top",
+             "tok", "detail", "reason_kind"]
+
+
+def exit_4a(by_reason: list[dict] | None) -> dict | None:
+    """4a 完成三数（用户 12-13 定：C01 与 unknown 清零、每码有落点）：C01 格数、unknown 格数、无落点码的格数。
+    无落点＝该码在 pending_reasons.yaml 的 `next` 为空或已停用。`by_reason`＝`reason_counts` 的行；没算成（None）→ None。"""
+    if by_reason is None:
+        return None
+    from .review.pending_reason import PendingReason, specs
+    sp = specs()
+    c01 = unk = nolanding = 0
+    codes: list[str] = []
+    for r in by_reason:
+        try:
+            reason = PendingReason(r["pending_reason"])
+        except ValueError:
+            reason = PendingReason.UNKNOWN
+        n = int(r["格数"])
+        if reason == PendingReason.STAGE_MISSING:
+            c01 += n
+        if reason == PendingReason.UNKNOWN:
+            unk += n
+        nx = (sp[reason].next or "").strip() if reason in sp else ""
+        if not nx or nx.startswith("已停用"):
+            nolanding += n
+            codes.append(str(r["码"]))
+    return {"c01": c01, "unknown": unk, "no_landing": nolanding, "no_landing_codes": codes,
+            "pass": not (c01 or unk or nolanding)}
 
 
 def cell_rows(book: str, facts: dict[str, dict], got: dict | None, lib: Counter | None = None,
@@ -699,6 +726,17 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
         s["cells_error"] = f"{type(e).__name__}: {e}"[:300]
     s["pending"] = {"cells": n_cells, "total": len(rows), "by_layer": {k: by_layer.get(k, 0) for k in LAYERS},
                     "by_reason": by_reason}
+    try:
+        s["exit_4a"] = exit_4a(by_reason)
+    except Exception as e:  # noqa: BLE001 —— 附带检查，算不出不挡别的
+        s["exit_4a"] = None
+        s["exit_4a_error"] = f"{type(e).__name__}: {e}"[:300]
+    try:      # 线上待审单基于哪个包（land 记的包）≠ 现 main → 余项提示（只报不挡；补跑出包后常忘重新 land）
+        from .online_lists import landed_pack
+        lp = landed_pack(book, ws)
+        s["land_stale"] = {"landed": lp, "main": s["main"]} if lp and s["main"] and lp != s["main"] else None
+    except Exception:  # noqa: BLE001
+        s["land_stale"] = None
     if body:
         try:
             nb, src = nonbody_pages(book, None if body == "auto" else Path(body))
@@ -707,6 +745,8 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
             s["pending_body"] = {"error": f"{type(e).__name__}: {e}"[:300]}
     s["pass"] = (not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
                  and not s.get("unchanged"))   # 候选与 main 一字不差＝空跑换名，不许标 main
+    # 2e 判停：4a 三数非 0 不算过（单独一项，不改 pass＝能不能标 main）
+    s["pass_2e"] = bool(s["pass"] and (s.get("exit_4a") or {}).get("pass"))
     s["secs"] = round(time.time() - t0, 1)
     if not keep_packs:
         for d in (pm_dir, pc_dir):
@@ -748,13 +788,17 @@ def verdict_line(s: dict) -> str:
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")
-            + (f"｜改字可疑 {s['admit_changed']['suspect']}" if (s.get("admit_changed") or {}).get("suspect") else ""))
+            + (f"｜改字可疑 {s['admit_changed']['suspect']}" if (s.get("admit_changed") or {}).get("suspect") else "")
+            + ((f"｜4a 未完：C01 {x['c01']}、unknown {x['unknown']}、无落点 {x['no_landing']}（2e 不算过）")
+               if (x := s.get("exit_4a")) and not x["pass"] else "")
+            + ((f"｜待审单落后：线上基于 {ls['landed']}，现 main {ls['main']}，补跑出包后要重新 land")
+               if (ls := s.get("land_stale")) else ""))
 
 
 # ── 收一批：把任务库里多条 roundcheck 单的结果合成一份 ──
 SUMMARY_COLS = ["册", "任务", "状态", "候选包", "main", "结论", "gate", "回退列", "新页级错", "已知未清", "未挂台账",
                 "premain命中", "premain列", "全册格", "待审", *LAYERS, "main待审", "放行字变", "admit→review", "review→admit",
-                "人裁翻转", "人裁掉格", "空跑", "改字可疑", "中心库rev", "字形库指纹", "正文格", "正文待审"]
+                "人裁翻转", "人裁掉格", "空跑", "改字可疑", "中心库rev", "字形库指纹", "正文格", "正文待审", "C01", "unknown", "无落点", "2e", "待审单落后"]
 
 
 def summary_row(job: dict, s: dict | None) -> dict:
@@ -772,6 +816,11 @@ def summary_row(job: dict, s: dict | None) -> dict:
                 "review→admit": fl.get("review→admit", 0), "人裁翻转": fl.get("admit→human", 0) + fl.get("review→human", 0),
                 "人裁掉格": s.get("human_lost"), "空跑": "是" if s.get("unchanged") else "", "改字可疑": (s.get("admit_changed") or {}).get("suspect"),
                 "中心库rev": s.get("central_rev"), "字形库指纹": (s.get("glyph_lib") or {}).get("sha")})
+    if (x := s.get("exit_4a")):
+        row.update({"C01": x["c01"], "unknown": x["unknown"], "无落点": x["no_landing"],
+                    "2e": "过" if s.get("pass_2e") else "不过"})
+    if (ls := s.get("land_stale")):
+        row["待审单落后"] = f"{ls['landed']}→{ls['main']}"
     if (pb := s.get("pending_body")) and "cells" in pb:      # 跑了 --body 才有；没跑留空
         row.update({"正文格": pb["cells"], "正文待审": pb["total"]})
     return row

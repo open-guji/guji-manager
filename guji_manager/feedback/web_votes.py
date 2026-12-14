@@ -159,14 +159,19 @@ def payload_of(choice: str, char: str = "", alt: str = "", unk: str = "") -> dic
     return None
 
 
-def latest_human(events) -> dict[str, object]:
+def latest_human(events, *, include_seed: bool = True) -> dict[str, object]:
     """每格最后一条算钉的 confirm（`feedback.levels.counts_as_pin`：人裁＋AI 钉），key → Event。``events`` 是 Event 的可迭代。
     带 `target.anchor.u` 且册有字格身份账的（T2）：key 用这个 u **现在**的格号（重切、补删字后格号变了也跟着走）；
-    u 已作废的不算任何一格的人裁。"""
+    u 已作废的不算任何一格的人裁。
+    ``include_seed=False``：不算冷启动种子（source=cold_start_char_card，`levels.is_seed_event`）。AI 放行写裁定前查「有没有人裁」时用，
+    种子不算对该格上下文的人裁、不压 AI 文意判字（GM4 12-06、用户 12-10 定）；待审扣除、统计等其余读口保持缺省 True。"""
     from ..u_stamp import current_cell
+    from .levels import is_seed_event
     last: dict[str, object] = {}
     for e in events:
         t = e.target
+        if not include_seed and is_seed_event(e):
+            continue
         if not settles_cell(e):   # confirm＋格＋v∈HUMAN_VS＋算钉，口径在 levels 一处
             continue
         key = current_cell({"cell": t.key, "u": (t.anchor or {}).get("u")})

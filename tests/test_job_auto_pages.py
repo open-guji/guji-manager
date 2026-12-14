@@ -135,3 +135,15 @@ def test_iter_since_ingested_dedupes_and_backs_off(monkeypatch):
     monkeypatch.setattr(dc, "_call", lambda m, p, query=None, **k: calls.append(query["since_ingested"]) or pages[len(calls) - 1])
     assert [r["id"] for r in dc.iter_since_ingested("w", "2026-12-01T00:00:00.000Z")] == ["a", "b", "c"]
     assert calls == ["2026-12-01T00:00:00.000Z", "2026-12-01T00:00:03.000Z"]
+
+
+def test_iter_since_ingested_burst_page_does_not_stall(monkeypatch):
+    """整页都在回退窗口内（批量入库）时按页尾时刻前进，不抛 no_progress。"""
+    from guji_manager.decisions_client import DecisionsClient
+    dc = DecisionsClient(base="http://x", token="t")
+    pages = [{"decisions": [{"id": "a"}, {"id": "b"}], "next_ingested": "2026-12-01T00:00:01.000Z", "more": True},
+             {"decisions": [{"id": "c"}], "more": False}]
+    calls = []
+    monkeypatch.setattr(dc, "_call", lambda m, p, query=None, **k: calls.append(query["since_ingested"]) or pages[len(calls) - 1])
+    assert [r["id"] for r in dc.iter_since_ingested("w", "2026-12-01T00:00:00.500Z")] == ["a", "b", "c"]
+    assert calls == ["2026-12-01T00:00:00.500Z", "2026-12-01T00:00:01.000Z"]

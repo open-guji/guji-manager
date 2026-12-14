@@ -218,7 +218,7 @@ def cmd_nochar(a) -> int:
     from .collect import _notes_index
     from .feedback.web_votes import latest_human
     log = EventLog(Path(a.ruling_dir).parent if a.ruling_dir and Path(a.ruling_dir).name == "rulings" else (Path(a.ruling_dir) if a.ruling_dir else feedback_root()))
-    held = latest_human(log.iter_all())
+    held = latest_human(log.iter_all(), include_seed=False)
     store = type("S", (), {"log": log})()
     notes_idx = {b: _notes_index(store, b) for b in {r["id"].split(":")[0] for r in rows}}
     ok, skipped = plan_nochar(rows, held, notes_idx)

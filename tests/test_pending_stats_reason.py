@@ -21,7 +21,7 @@ def test_reason_counts_and_report(tmp_path):
     rep = (out / "report.md").read_text(encoding="utf-8")
     assert "零、按待审原因" in rep and "`hard_pair`" in rep and "`unknown`" in rep
     head = (out / "cells.tsv").read_text(encoding="utf-8").splitlines()[0].split("\t")
-    assert head[2] == "pending_reason"
+    assert head[:3] == ["vol", "cell", "u"] and "pending_reason" in head and "reason_kind" in head      # P01 清单 #5／#6：带 u 与细分型
 
 
 def test_src_selfcheck_counted(tmp_path):

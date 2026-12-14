@@ -146,7 +146,27 @@ def vol_rows(db, dc, ws: str, names, vol: str, **kw) -> list[dict]:
             if b != vol:
                 r = {**r, "book": vol}
             out.append(r)
+    # book 字段不是册名（全唐文有 275 行 book＝书 ID，events 原样）：册改认 cell_key 的册段
+    namelist = list(names)
+    for r0 in LW.q(db, "SELECT DISTINCT book FROM text_decision WHERE ws = ?", [ws]):
+        b = str(r0.get("book") or "")
+        if not b or b in spellings or book_of_prefix(b, namelist) in namelist:
+            continue
+        for r in _odd_book_rows(dc, ws, b, kw):
+            seg = str(r.get("cellKey") or r.get("cell_key") or "").split(":", 1)[0]
+            if seg and book_of_prefix(seg, namelist) == vol:
+                out.append({**r, "book": vol})
     return out
+
+
+_ODD: dict = {}
+
+
+def _odd_book_rows(dc, ws: str, book: str, kw: dict) -> list[dict]:
+    key = (id(dc), ws, book, tuple(sorted(kw.items())))
+    if key not in _ODD:
+        _ODD[key] = list(dc.iter(ws, book=book, **kw))
+    return _ODD[key]
 
 
 def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: set[str] | None = None, legacy: bool = False,

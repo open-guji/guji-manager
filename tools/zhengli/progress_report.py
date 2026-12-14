@@ -164,16 +164,22 @@ def _json_of_file(conn, row) -> dict | None:
         return None
 
 
+def _decision_events(ws: str, book: str) -> list[dict]:
+    """本册 text_decision 的行还原成事件 dict（kind、target、payload、ts），给 `judged_cells` 用。"""
+    from open_guji_cv.core.decision_rows import row_to_event_dict
+    from guji_manager.decisions_client import DecisionsClient
+    out = []
+    for r in DecisionsClient().iter(ws, book=book):
+        e = row_to_event_dict(r)
+        out.append({"kind": e["kind"], "target": e["target"], "payload": e["payload"], "ts": e["ts"]})
+    return out
+
+
 def load_db(conn, ws: str, book: str, text_id: str, chapter: str) -> tuple[dict | None, list[dict], dict | None, dict]:
     row = conn.execute("SELECT raw, body_r2, sha256 FROM files WHERE ws = %s AND src_path = %s",
                        (ws, f"feedback/lists/proofing/{text_id}/{chapter}.pending.json")).fetchone()
     sheet = _json_of_file(conn, row)
-    # 两条分开查：book = ? 走 events_ws_book；book 为空的另查（OR 写法会退成整个 ws 扫，11-24 读量复查：每次 7.9 万行）
-    evs = [{"kind": k, "target": t, "payload": p, "ts": ts} for k, t, p, ts in conn.execute(
-        "SELECT kind, target, payload, ts FROM events WHERE ws = %s AND book = %s AND kind = 'confirm' "
-        "UNION ALL "
-        "SELECT kind, target, payload, ts FROM events WHERE ws = %s AND book IS NULL AND kind = 'confirm' "
-        "AND target->>'key' LIKE %s", (ws, book, ws, f"{book}:%")).fetchall()]
+    evs = _decision_events(ws, book)        # 单字人裁 12-12 起在 text_decision，events 表的 confirm 旧行不再读（会读到已删的行、读不到新的）
     row = conn.execute("SELECT doc FROM books WHERE ws = %s AND book = %s", (ws, book)).fetchone()
     book_doc = row[0] if row else None
     row = conn.execute("SELECT extra FROM progress.volume WHERE book_id = %s AND vol = %s", (text_id, chapter)).fetchone()

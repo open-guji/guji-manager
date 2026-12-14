@@ -29,7 +29,9 @@ CM = {"high": "高", "mid": "中", "low": "低"}
 
 
 def _prompt(cand: str, n: int) -> str:
-    return (f"任务：古籍整理。下面每条是一处文字，该处原字辨认不清，只可能是「{'」「'.join(cand)}」之一（另可答「無字」）。"
+    # cand 为空＝开放填字（参校缺字 R01／R02 的格，没有固定字组）：只依文意答最可能的一个字
+    what = (f"只可能是「{'」「'.join(cand)}」之一（另可答「無字」）" if cand else "请依文意填出最可能的一个字（实在看不出可答「無字」）")
+    return (f"任务：古籍整理。下面每条是一处文字，该处原字辨认不清，{what}。"
             f"已把该处遮成【？】，前后各 {n} 字为上下文。\n\n"
             "请只依据上下文文意（词义、语法、对句、干支、典故、固定搭配），独立判断该处是哪个字。要求：\n"
             "- 不联网、不看别的文件、不猜测别人怎么判；每条独立判断。\n"
@@ -45,6 +47,12 @@ def prep(a) -> int:
     cache, res = {}, []
     for c in cells:
         v = c["vol"]
+        # cell 要「册:页:列:格」（pending-stats 的 cells.tsv 只有「页:列:格」，2026-12-14 全唐文汩汨试跑踩坑）
+        n_colon = str(c["cell"]).count(":")
+        if n_colon == 2:
+            c["cell"] = f"{v}:{c['cell']}"
+        elif n_colon != 3:
+            raise SystemExit(f"cell {c['cell']!r} 不是「页:列:格」或「册:页:列:格」")
         if v not in cache:
             doc = json.loads((bt / f"{v}.char.json").read_text(encoding="utf-8"))
             cache[v] = [ce for p in doc["pages"] for col in p["columns"] for ce in col["cells"]]
@@ -53,6 +61,8 @@ def prep(a) -> int:
         if not i:
             print("MISSING", c, file=sys.stderr); continue
         i = i[0]
+        if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
+            c["cell"] = f"{v}:{c['cell']}"
         c["cur"] = seq[i]["c"]
         c["L"] = "".join(x["c"] for x in seq[max(0, i - a.width):i]); c["R"] = "".join(x["c"] for x in seq[i + 1:i + a.width + 1])
         res.append(c)
@@ -76,10 +86,14 @@ def gate(a) -> int:
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
-                and (not a.cand or x["char"] in a.cand))
-        rows.append(dict(k=k, vol=c["vol"], cell=c["cell"], u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], same=same, a=x, b=y))
+                and (not a.cand or x["char"] in a.cand) and len(x["char"]) == 1
+                and (not a.require_machine or x["char"] == c.get("machine")))
+        cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
+        rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], same=same, a=x, b=y))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    print(f"过闸 {sum(r['same'] for r in rows)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}")
+    ok = [r for r in rows if r["same"]]
+    print(f"过闸 {len(ok)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}；"
+          f"过闸格里 AI字＝机器首选 {sum(r['ai'] == r['machine'] for r in ok)}、＝整理本字 {sum(r['ai'] == r['ref'] for r in ok)}（后两项只报数，不是放行条件）")
     return 0
 
 
@@ -135,7 +149,7 @@ def finish(a) -> int:
             return rc
         files.append(f"feedback/rulings/{a.batch}.jsonl")
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
-        log = EventLog(feedback_root()); held = latest_human(log.iter_all()); gt = log._rev_gate()
+        log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
         evs, seq = [], 0
         for r in rel:
             if r["cell"] in held:
@@ -180,6 +194,7 @@ def add_parser(sub) -> None:
     p.add_argument("--cells", help="prep：cells.json")
     p.add_argument("--book-text", dest="book_text", help="prep：book-text 书目录（含 <册>.char.json，如 Book/v/k/0/<书id>/default）")
     p.add_argument("--cand", default="", help="候选字，如 己已巳")
+    p.add_argument("--require-machine", action="store_true", help="gate：两路文意字还须等于机器首选才放（开放填字的参校缺字格用：QTW 12-14 看图抽 28 格，AI字≠机器首选的错约三成，机器读的是刻形、文意给的是通行字）")
     p.add_argument("--width", type=int, default=25, help="prep：前后各取几字")
     p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
     p.add_argument("--by", default="AI文意", help="confirm 的 by")
@@ -192,8 +207,8 @@ def add_parser(sub) -> None:
 
 def _cmd(a) -> None:
     if a.action == "prep":
-        if not (a.cells and a.book_text and a.cand):
-            raise SystemExit("✗ prep 要 --cells --book-text --cand")
+        if not (a.cells and a.book_text):
+            raise SystemExit("✗ prep 要 --cells --book-text（--cand 可省：省了就是开放填字，参校缺字格用）")
         sys.exit(prep(a))
     if a.action == "gate":
         sys.exit(gate(a))

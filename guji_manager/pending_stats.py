@@ -394,10 +394,11 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
         for c in cells:
             pos = cell_pos(c["cell"]) or ("?", "?")
             v = classify(c, occ_page_n=occ_page[pos[0]], decided=decided, group_of=_group_of, lib_n=lib_n)
-            rows.append({"vol": vol, "cell": c["cell"], "big": v.big, "sub": v.sub, "key": v.key, "owner": v.owner,
+            rows.append({"vol": vol, "cell": c["cell"], "u": c.get("u") if c.get("u") is not None else "", "big": v.big, "sub": v.sub, "key": v.key, "owner": v.owner,
                          "fix": v.fix, "conc": conc_tag(page_n[pos[0]], col_n[pos[1]]), "cause": cause_of(c) or "",
                          "pending_reason": _reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
                          "detail": str(c.get("pending_reason_detail") or ""),
+                         "reason_kind": str(c.get("pending_reason_kind") or ""),      # 细分型（P01 near/shift/codepoint/no_top/other，R02 ref_unaligned/ref_absent，R01 box/dropped/pua）；旧标签没有就空
                          "src": _tag_of(c),
                          "seg_resid": seg_residue(_reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
                                                   str(c.get("pending_reason_detail") or ""), cause_of(c) or ""),
@@ -628,6 +629,45 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
     return "\n".join(out) + "\n"
 
 
+def relabel_matrix(old_rows: list[dict], new_rows: list[dict]) -> dict:
+    """新旧两份 cells.tsv 对照：同一格（册＋u，无 u 用册＋格号）按待审原因码旧→新数矩阵。
+    改标＝两边都在、码变；未变＝两边都在、码同；真减少＝旧有新无（放行／落定）；新增＝新有旧无（对账：新出的待审格）。
+    行和＝旧总数，列和＝新总数，净变化＝新增−真减少（改标和未变不改总数）。"""
+    def key(r):
+        u = (r.get("u") or "").strip()
+        return (r["vol"], "u" + u) if u not in ("", "None") else (r["vol"], "c" + str(r["cell"]))
+    old = {key(r): r["pending_reason"] for r in old_rows if r.get("kind", "body") == "body"}
+    new = {key(r): r["pending_reason"] for r in new_rows if r.get("kind", "body") == "body"}
+    mat: Counter = Counter()
+    for k, o in old.items():
+        mat[(o, new.get(k, "(已无)"))] += 1
+    for k, n in new.items():
+        if k not in old:
+            mat[("(新增)", n)] += 1
+    kept = sum(c for (o, n), c in mat.items() if o not in ("(新增)",) and n != "(已无)")
+    changed = sum(c for (o, n), c in mat.items() if o != "(新增)" and n != "(已无)" and o != n)
+    gone = sum(c for (o, n), c in mat.items() if n == "(已无)")
+    added = sum(c for (o, n), c in mat.items() if o == "(新增)")
+    return {"n_old": len(old), "n_new": len(new), "relabeled": changed, "unchanged": kept - changed,
+            "gone": gone, "added": added, "net": len(new) - len(old),
+            "matrix": {f"{o}→{n}": c for (o, n), c in sorted(mat.items(), key=lambda x: -x[1])}}
+
+
+def render_relabel(m: dict) -> str:
+    L = [f"# 改标矩阵（旧 {m['n_old']} 格 → 新 {m['n_new']} 格，净变化 {m['net']:+d}）", "",
+         f"- 改标（同格码变）{m['relabeled']}；未变 {m['unchanged']}；真减少（旧有新无）{m['gone']}；新增（新有旧无）{m['added']}",
+         f"- 核对：改标＋未变＋真减少＝旧总数 {m['relabeled'] + m['unchanged'] + m['gone']}；净变化＝新增−真减少＝{m['added'] - m['gone']:+d}", "",
+         "| 旧码→新码 | 格数 |", "|---|---|"]
+    L += [f"| {k} | {v} |" for k, v in m["matrix"].items()]
+    return "\n".join(L) + "\n"
+
+
+def read_cells_tsv(path: Path) -> list[dict]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    cols = lines[0].split("\t")
+    return [dict(zip(cols, ln.split("\t"))) for ln in lines[1:] if ln.strip()]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--ws", default=None, help="中心库工作区 id（书 ID；殿本是 siku-zongmu）。连库时必给：缺省不再默认殿本")
@@ -639,6 +679,7 @@ def main(argv=None) -> int:
     ap.add_argument("--extra-codepoints", type=Path, help="再叠一份 {另一码位: 本书码位} 的 yaml（还没推库的码位）")
     ap.add_argument("--prev", type=Path, help="上一份 summary.json，报告里写增减")
     ap.add_argument("--glyph-db", type=Path, help="字形库 db（<工作区>/output/glyph-gN.db）：给了就把「整理本字库样本≤2」的成因 I 单列成 L4 库样本过少")
+    ap.add_argument("--relabel-from", type=Path, help="旧的 cells.tsv：本次与它按格（册＋u）对照，另写 relabel-matrix.md／.json（改标／未变／真减少／新增）")
     ap.add_argument("--top", type=int, default=15)
     ap.add_argument("--no-block", action="store_true", help="「文意 L3 未运行」「书层字对不一致」只警告不阻断（缺省退出码 2，书线跑 3a 前必须先清掉）")
     ap.add_argument("--nonbody-dir", type=Path, help="离线：册 yaml 所在目录（判非正文页）；连库时缺省读中心库 books 表")
@@ -703,8 +744,13 @@ def main(argv=None) -> int:
     (a.out / "report.md").write_text(render(s, prev, a.top, diagnose.render(body_rows, lib_n)), encoding="utf-8")
     s["signals"] = diagnose.signals(body_rows, lib_n)
     (a.out / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-    cols = ["vol", "cell", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "wenyi"]
+    cols = ["vol", "cell", "u", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "reason_kind", "wenyi"]
     (a.out / "cells.tsv").write_text("\n".join(["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]) + "\n", encoding="utf-8")
+    if a.relabel_from:
+        m = relabel_matrix(read_cells_tsv(a.relabel_from), rows)
+        (a.out / "relabel-matrix.md").write_text(render_relabel(m), encoding="utf-8")
+        (a.out / "relabel-matrix.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"改标矩阵：改标 {m['relabeled']}、真减少 {m['gone']}、新增 {m['added']} → {a.out}/relabel-matrix.md")
     print(f"待审 {s['n']} 格（其中文意待审 {s['n_wenyi']}；另非正文 {s['n_nonbody']} 格；文意多数票已落定 "
           f"{'—' if s['n_majority'] is None else s['n_majority']} 格；ai 级无字已结案 "
           f"{'—' if s.get('n_ai_nochar') is None else s['n_ai_nochar']} 格），{len(lists)} 册 → {a.out}/report.md、cells.tsv、summary.json")

@@ -130,6 +130,17 @@ def legacy_event_level(e) -> str | None:
     return "human" if b in HUMAN_MODEL_BATCHES else "ai"
 
 
+#: 字形库冷启动种子（字形卡页人点，source=cold_start_char_card，GM4 12-06 口径、用户 12-10 定）：对字形库仍算人，
+#: 但**不算对该格上下文的人裁**——AI 放行（文意判字、majority）不让它压住；待审扣除、统计里单列「种子」。
+SEED_SOURCES = frozenset({"cold_start_char_card"})
+
+
+def is_seed_event(e) -> bool:
+    """事件是不是冷启动种子（`payload.source` 属 `SEED_SOURCES`）。`e` 可以是 Event 或事件 dict。"""
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    return (g("payload") or {}).get("source") in SEED_SOURCES
+
+
 def counts_as_pin(e) -> bool:
     return event_level(e) is not None
 

@@ -221,6 +221,15 @@ def run(argv: list[str]) -> int:
     # 拼图：每格缩放进同一尺寸的格子里，按清单顺序铺；序号见 items.tsv「拼图序」
     npage = 0
     if made:
+        # 每格缩进 TILE×TILE（保持比例，只缩不放）：否则一张超大裁图（印章列、整页条带）会把全部格撑到几千像素，拼图大片空白
+        TILE = 280
+        scaled = []
+        for x, c in made:
+            sc = min(1.0, TILE / max(c.shape[0], c.shape[1]))
+            if sc < 1.0:
+                c = cv2.resize(c, (max(1, int(c.shape[1] * sc)), max(1, int(c.shape[0] * sc))), interpolation=cv2.INTER_AREA)
+            scaled.append((x, c))
+        made = scaled
         th = max(c.shape[0] for _, c in made)
         tw = max(c.shape[1] for _, c in made)
         cols = max(1, a.cols)
