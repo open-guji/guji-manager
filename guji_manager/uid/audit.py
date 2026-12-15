@@ -48,13 +48,8 @@ def mains(src, ws: str) -> dict[str, tuple[str, str]]:
 def ledger_state(conn, ws: str) -> dict[str, str]:
     """册 → 这册账最晚一行的入账时间（2026-11-25T07:10:00Z；用 events.ts 列，不解 raw）。"""
     cur = conn.cursor()
-    out: dict[str, str] = {}
-    for sql in ("SELECT book, max(ts) FROM uid_ledger WHERE ws = ? GROUP BY book",                  # 12-14 起账在 uid_ledger
-                "SELECT book, max(ts) FROM events WHERE ws = ? AND stream = 'uid' GROUP BY book"):  # 搬家前／残留的旧行
-        cur.execute(sql, (ws,))
-        for b, ts in cur.fetchall():
-            out[b] = max(out.get(b, ""), ts or "")
-    return out
+    cur.execute("SELECT book, max(ts) FROM uid_ledger WHERE ws = ? GROUP BY book", (ws,))
+    return {b: (ts or "") for b, ts in cur.fetchall()}
 
 
 def _ptr_ts_iso(ts: str) -> str:
@@ -130,8 +125,7 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "uid-audit", s
     src = _client()
     cur = conn.cursor()
     # 每个 ws 只探一行（走 events_ws_stream_book 索引），不再 DISTINCT 扫全部 uid 事件（12-09 D1 读量排查）
-    cur.execute("SELECT ws FROM workspaces w WHERE EXISTS (SELECT 1 FROM uid_ledger e WHERE e.ws = w.ws) "
-                "OR EXISTS (SELECT 1 FROM events e WHERE e.ws = w.ws AND e.stream = 'uid')")
+    cur.execute("SELECT ws FROM workspaces w WHERE EXISTS (SELECT 1 FROM uid_ledger e WHERE e.ws = w.ws)")
     wss = sorted(r[0] for r in cur.fetchall())
     gaps = []
     for ws in wss:

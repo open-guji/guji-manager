@@ -149,22 +149,14 @@ def central_ledger(cur, ws: str, rel: str) -> list[dict]:
     head = ("SELECT json_object('kind', json_extract(raw, '$.kind'), 'page', json_extract(raw, '$.page'), "
             "'view', json_extract(raw, '$.view'), 'map', json(coalesce(json_extract(raw, '$.map'), '{}')), "
             "'lineage', json(coalesce(json_extract(raw, '$.lineage'), '[]'))) ")
-    rows = []
-    for tbl in ("uid_ledger", "events"):         # 12-14 起账在 uid_ledger；没有再回退搬家前的 events
-        cur.execute(head + f"FROM {tbl} WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, rel))
-        rows = cur.fetchall()
-        if rows:
-            break
+    cur.execute(head + "FROM uid_ledger WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, rel))
+    rows = cur.fetchall()
     return parse_ledger(str(r[0]) for r in rows)
 
 
 def central_ledger_rels(cur, ws: str) -> set[str]:
-    out: set[str] = set()
-    for sql in ("SELECT DISTINCT src_path FROM uid_ledger WHERE ws = %s",
-                "SELECT DISTINCT src_path FROM events WHERE ws = %s AND stream = 'uid'"):   # 12-14 起账在 uid_ledger；events 里是搬家前／残留
-        cur.execute(sql, (ws,))
-        out |= {str(r[0]) for r in cur.fetchall()}
-    return out
+    cur.execute("SELECT DISTINCT src_path FROM uid_ledger WHERE ws = %s", (ws,))
+    return {str(r[0]) for r in cur.fetchall()}
 
 
 def check_push(cur, ws: str, pending_rows: list, pending_new_keys: set, event_rows: list) -> list[dict]:
