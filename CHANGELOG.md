@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.8.16] - 测试中
+## [0.8.16] - 2026-12-15
 
 > 发版说明（GM2）：PATCH，配 cv 不变；Windows 上 `guji db pull` 重建 glyph.db 末步换名遇文件被占用（WinError 32）改为先 gc 再有限重试（CV3 报史記 743MB 库）。
 - PATCH（12-15，Web）：清旧路径：importer 差分不再排除 events 里的 rulings（旧行已清）；字格身份账、裁定相关的注释与文档改指 uid_ledger／ctx_ruling。
