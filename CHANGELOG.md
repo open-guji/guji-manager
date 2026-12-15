@@ -2,6 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.9] - 2026-12-15
+
+> 发版说明（Web）：PATCH，配 cv 不变；清掉 events 里的旧 uid 账与读口回退，只认 uid_ledger（v0.8.8 起）。
+
+
 ## [0.8.8] - 2026-12-15
 
 > 发版说明（Web，Sheldon 定）：PATCH，配 cv 不变；字格身份账独立成中央库 uid_ledger 表，**升到本版才能推拉 feedback/uid/**。
@@ -10,6 +15,7 @@
 ## [未发版]
 - MINOR（12-14，Web，Sheldon 定「统一压缩归档方案」）：身份账压缩与归档。①`guji uid compact [册] [--write] [--archive]`：每页只留最后一行＋指向它的别名行，老行（含原册级记号）并成一行册级汇总（page=0、`src: compact`，带 `u_max`、全部作废号、原账最晚 `ts`、`src_init`），压缩前后读者看到的（u_max、作废号、每页现行行、(页, cells_sha)→map）逐项核对，不一致不写；②`guji uid archive [册] [--list]`／`restore <册> --name`：账整本 gzip 存进私有 R2（Worker v0.1.47 `/v1/archive/uid`，按书 ID 分目录，只增不改）；③`booktext.required` 认 `src_init`（压缩后 init 行没了，仍要参考 book-text 的 u_max 与作废号）；④`guji db pull/push --only feedback/uid/`（及 rulings 等非 events 子目录）不再顺带拉／推单字决定（原来每次白读该工作区全部决定行）。实测 99k3i35yww 2,814→834 行、40→10 MB。
 字格身份账（feedback/uid/<册>.jsonl）从中央库 events 表（stream=uid）拆成独立表 uid_ledger（Worker v0.1.48 已建）：scope 分类、推拉、audit/pending_u_gate/u_web_backfill/land_web 的读口都改读新表（搬家前的册回退读 events）。importer 差分忽略 events 里残留的旧 uid 行。新增 `guji uid compact --slim`（去保留行的 chars 与 lineage）。**升级到本版前，别推 feedback/uid/。**
+PATCH（12-15，Web）：字格身份账旧行已从 events 表清掉，读口不再回退读 events（audit／推库闸门／u_web_backfill／land_web／importer 只认 uid_ledger）；**需 v0.8.8 以上**。
 
 ## [0.8.7] - 2026-12-14
 
