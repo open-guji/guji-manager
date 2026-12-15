@@ -81,3 +81,18 @@ def test_unk_desc_votes_from_inbox_and_update_desc(monkeypatch):
     same = SimpleNamespace(id="e2", payload={"v": "figure", "unk": "左王右旦"}, ts=1)
     t2 = W.triage([{**out[0], "_by_u": True}], "9", {"9:3:2:1": same})
     assert not t2.drafts and t2.skipped
+
+
+def test_worn_flag_no_glyph_lib():
+    """网站「磨损、污渍」勾选（12-15）：定字类带 no_glyph_lib，其余档不带；没勾不带。"""
+    assert W.payload_of("char", "天", no_glyph_lib=True) == {"v": "confirm", "shape": "天", "no_glyph_lib": True}
+    assert W.payload_of("char", "天") == {"v": "confirm", "shape": "天"}
+    assert W.payload_of("cut", "日", no_glyph_lib=True)["no_glyph_lib"] is True
+    assert W.payload_of("damaged", "日", no_glyph_lib=True)["no_glyph_lib"] is True
+    assert "no_glyph_lib" not in W.payload_of("figure", no_glyph_lib=True)
+    assert "no_glyph_lib" not in W.payload_of("unrec", no_glyph_lib=True)
+    assert W.payload_of("ai_confirm_none", no_glyph_lib=True) == {"v": "nochar_ack", "note": "ai_confirm"}
+    assert W.vote_worn({"no_glyph_lib": True}) and not W.vote_worn({}) and not W.vote_worn({"no_glyph_lib": "true"})
+    # 已有同字人裁没标、新票勾了：不算一致，要补写；反过来不撤旧标记
+    assert not W.same_verdict({"v": "confirm", "shape": "天"}, {"v": "confirm", "shape": "天", "no_glyph_lib": True})
+    assert W.same_verdict({"v": "confirm", "shape": "天", "no_glyph_lib": True}, {"v": "confirm", "shape": "天"})

@@ -53,6 +53,8 @@
 
 令牌：网站边缘（webinbox 令牌）只能 `POST /v1/web/vote`；web 令牌可 `submit`／`confirm`（只报会员／匿名身份）；main 令牌（manager）才能 `submit-many`、`consumed`、`void`、`to-land`、批量回填。所有写只落 main 分支，且要 main 开着写。
 
+**「磨损、污渍」勾选（12-15）**：精校页字框图下的可选复选框＝票里 `no_glyph_lib: true`（整张票在 `extra._vote`）。`land-web`／`cellvotes` 落人裁事件时写进 `payload.no_glyph_lib`（只对 confirm／seg_defect／damaged；figure、unrec、nochar_ack 本来不进库不写），随 `extra` 原样进 text_decision。字形库消费者（`glyphdb_admit`、cv `book_lib_sync`、重放）认它：照常算已裁、不进字形库；book-text 里的字照常。已有同字人裁没标、新票勾了，算不同票、补写一条带标记的人裁；新票没勾不撤旧标记。
+
 会员票规则（Sheldon 12-12）：匿名与 reader 的票**不自动落字**；reviewer／editor／admin 的票自动落——「自动」由 manager `land-web` 核完再做（见下），不是网站写入时直接当人裁。
 
 ## 五、落地流程（票 → 文本）

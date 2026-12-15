@@ -204,3 +204,13 @@ def test_human_by_book_u_public_all_and_default_names(monkeypatch):
     assert "u IS NOT NULL" in seen[0]
     assert out[("02", 5)]["id"] == "c" and out[("85", 5)]["id"] == "b" and len(out) == 2
     assert L.human_by_u is L.human_by_book_u
+
+
+def test_event_rows_worn_flag():
+    """网站「磨损、污渍」勾选 → 事件 payload.no_glyph_lib（字形库消费者认它）；没勾不带。"""
+    (e,) = L.event_rows([_v(_vol="1", no_glyph_lib=True)], "b", "r", "t")
+    assert e["payload"]["no_glyph_lib"] is True and e["payload"]["shape"] == "天"
+    (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t")
+    assert "no_glyph_lib" not in e["payload"]
+    assert not L.same_ruling({"shape": "天"}, _v(no_glyph_lib=True))
+    assert L.same_ruling({"shape": "天", "no_glyph_lib": True}, _v())
