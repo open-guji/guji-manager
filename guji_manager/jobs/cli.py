@@ -116,7 +116,10 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--no-base-check", action="store_true", help="不核 base 包在不在（缺省交单前查 R2，查到没有就拒）")
     s.add_argument("--no-book-check", action="store_true",
                    help="不核册名（缺省交单前查中心库：没有这册就拒；是改名前的旧名或按数值相等就换成现名）")
-    s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交")
+    s.add_argument("--no-precheck", action="store_true",
+                   help="不做对版预检（缺省交单前按中心库核：册的语料钉与本单 cv 的语料文件对版、配置引用的模型文件本单 cv 取得到、"
+                        "用本单 cv 解析各步参数不报错；不过就拒交，免得整批到执行机 prep 才失败，见 jobs/submit_gate.py）")
+    s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交（对版预检照做）")
 
     s = js.add_parser("ls", help="列任务")
     s.add_argument("--book", default=None)
@@ -186,6 +189,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--code", default=None, help="本轮要钉的书级代码号（3 或 k3）")
     s.add_argument("--glyph-pin", default=None, help="本轮要钉的字形库号（24 或 g24）")
     s.add_argument("--corpus", default=None, help="本轮要钉的语料号（27 或 b27 写数字）")
+    s.add_argument("--book-id", default=None,
+                   help="给了就改按中心库做交单同款的对版预检（要 --cv）：不读本机工作区，逐册核语料钉、配置引用文件、用该 cv 解析参数")
 
     s = js.add_parser("submit-round", help="一轮整册交单一条命令：逐册拼好 job submit（缺省干跑，--go 才交；--pin 钉死 manager 版本）")
     from . import round_submit as _rs
@@ -562,6 +567,14 @@ def cmd_job(a) -> None:
             bad = _base_missing(spec) or _base_cv_mismatch(spec)
             if bad:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
+        if not getattr(a, "no_precheck", False):
+            from . import submit_gate as SG
+            g = SG.check(spec)
+            text = SG.render(g, str(spec.get("book") or ""))
+            if g.problems:          # 细节随退出信息走（submit-round 逐册收的是退出信息）
+                sys.exit(f"{text}\n✗ 对版预检不过，没交（修好再交；确定要交加 --no-precheck）")
+            if text:
+                print(text, file=sys.stderr)
         if spec.get("params") and spec.get("book"):
             # 单子 params 覆盖了书层没写的键：交单时提示（不拦，CV0 12-01）；交单机读不到书层就不提示，执行方会再核、记进结果
             from . import params_note as PN
@@ -605,6 +618,9 @@ def cmd_job(a) -> None:
             fill(p)
             cmd_job(p.parse_args(["submit", *argv]))
         sys.exit(_rs.main(a, run_one=_one))
+    if act == "precheck" and getattr(a, "book_id", None):     # 按中心库做交单同款对版预检（不读本机工作区）
+        from .submit_gate import main_central
+        sys.exit(main_central(a))
     if act == "precheck":
         from .precheck import main as _precheck
         sys.exit(_precheck(a))

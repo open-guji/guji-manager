@@ -34,7 +34,7 @@ def test_exact_codepoints_not_folded():
 def test_plan_skips_human_and_ai_pin_and_other_groups():
     human = NS(payload={"level": "human", "v": "confirm"}, kind="confirm", actor="user", batch="H-x")
     ai = NS(payload={"level": "ai", "v": "confirm"}, kind="confirm", actor="model", batch="zm-ai")
-    rows = [row("28:1:1:1", 1), row("28:1:1:2", 2), row("28:1:1:3", 3), row("28:1:1:4", 4, group="ry"),
+    rows = [row("28:1:1:1", 1), row("28:1:1:2", 2), row("28:1:1:3", 3), row("28:1:1:4", 4, group="zzz"),
             row("28:1:1:5", 5, trials=T("己", "已")), row("28:1:1:6", 6, trials=T("日", "日", "日")), row("28:1:1:7", 7),
             row("28:1:1:7", 7)]
     ok, sk = M.plan(rows, {"28:1:1:2": human, "28:1:1:3": ai})
@@ -65,7 +65,7 @@ def test_release_gate_majority_tier():
     assert "不足" in g("己", votes={"己": 2})                       # 2 次
     assert "2/3" in g("己", votes={"己": 2, "已": 1, "巳": 1})        # 2/4
     assert "独占" in g("己", votes={"己": 2, "已": 2})
-    assert "授权" in C.release_gate("日", "", "", {"release": "majority", "group": "ry", "votes": {"日": 3}}, {}, None, {}, {})
+    assert "授权" in C.release_gate("日", "", "", {"release": "majority", "group": "zzz", "votes": {"日": 3}}, {}, None, {}, {})
     assert "不在组" in g("日", votes={"日": 3})
     assert g("己", votes={"己": 3}, n_trials=3) is None
     assert "搭配矛盾" in g("己", votes={"己": 3}, ctx={"left": "辛卯癸", "right": ""})

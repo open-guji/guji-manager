@@ -1,0 +1,660 @@
+# -*- coding: utf-8 -*-
+"""交单前对版预检：册的语料钉、组配置与本单 cv 对不对得上（CV0 12-15，WYG 规划线问「怎么提前避免整批失败」）。
+
+## 为什么要有
+
+12-14/15 文渊阁组配置升到 @19（``glyph_match.stages.pair`` 指组共用分类器 ``models/pair_clf_wyg/pair_clf.json``，
+cv 要 ≥ 含模型表 ``pair_clf_wyg`` 的版本），各线拿旧 cv 标签整批交单；后汉书册 yaml 还钉语料总号 4（底库 b40），
+而新 cv 的 ``config/variants/confusable_human.json``、``config/dicts/variants.pairkind.tsv`` 已改（b41 才收）。
+两类错都要到执行机 prep 才报（``glyph_match.stages.pair.model 找不到``／``CorpusDrift``），32 册白排队白失败。
+
+这两类错交单时就能看出来：册配置、组配置、钉子账、语料清单都在中心库，目标 cv 是一个 git 提交。
+``guji job submit``（含 ``--dry-run``、``submit-round``）在入库前按**本单的册、本单的 cv 提交**核三件事，
+有一件不过就拒交（``--no-precheck`` 跳过）：
+
+1. **语料钉对版**：册生效的 ``corpus: N``（单子 ``--corpus``／override ＞ 册 yaml ＞ 基础配置）按钉子账解成
+   底库 ``b<M>``＋书库 ``v<K>``＋册层；底库清单里随 cv 仓走的条目（``root: repo``）按 sha256 对**目标 cv 提交**里的同名文件，
+   工作区条目对中心库 ``corpus_files``——就是执行机 ``require_pin_clean`` 的口径，改了／缺了即 ``CorpusDrift``。
+   钉子账里没有这个总号也拒（prep 一样会停）。``corpus_dev: true`` 的册不核（cv 也跳过）。
+2. **配置引用的仓内文件**：组层、基础配置、册 yaml、单子 params 里写的 ``models/…``、``config/…``、``corpus/…`` 路径，
+   在目标 cv 提交的树里、它的模型登记表／语料登记表里（执行机准备时按登记从 R2 取回）、或中心库这部书／这个组／底库的
+   数据目录里，至少有一处；都没有＝执行机取不回，开跑报「找不到」（@19 的 pair_clf_wyg 配 v0.10.73 就是这条）。
+3. **用目标 cv 解析参数**：在本机 cv 仓按目标提交建一份工作树（缓存在 ``~/.cache/guji/cv-trees/``），子进程只 import 那份代码，
+   把各层 params 按 cv 自己的 ``book_config.merge``＋``rehome_params`` 合好，逐步构造参数类（``GlyphMatchParams`` 等）。
+   构造报错（不认识的键、没注册的字组、已删的开关写 true……）＝拒；报「找不到某文件」而该文件第 2 条已核到登记的，只提示
+   （本机没取回，执行机会取回）。目标 cv 不认的参数键（pydantic 静默丢掉）只提示，不拦。
+
+核不成（连不上中心库、本机没有 cv 仓或取不到目标提交、子进程起不来）只提示、放过，与册名、base 包预检同一口径。
+不核书仓 ``code/defaults.yaml``（套书缺省在书仓 git 里、不在中心库；书级代码另由 ``code_hash`` 拒跑）。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+#: 要核的单子种类：这几种会按册配置在执行机上跑 cv（bench／roundcheck／uidsync 不读册的语料与参数）
+GATE_KINDS = frozenset({"rerun", "ab", "eval", "command"})
+
+#: 配置里像仓内／数据目录相对路径的字符串（只认这三个根，免得把页码、字头之类误当路径）
+_PATH_RE = re.compile(r"^(models|config|corpus)/[^\s:*?\"<>|]+$")
+
+TREES_DIR = Path(os.environ.get("GUJI_CV_TREES") or (Path.home() / ".cache" / "guji" / "cv-trees"))
+
+
+@dataclass
+class GateResult:
+    problems: list[str] = field(default_factory=list)     # 拒交
+    warnings: list[str] = field(default_factory=list)     # 只提示
+    checked: list[str] = field(default_factory=list)      # 核过哪几项（打一行让人知道核了）
+
+    def ok(self) -> bool:
+        return not self.problems
+
+
+# ---------------------------------------------------------------- 中心库读法
+
+
+def _rows(cur, sql: str, args) -> list:
+    cur.execute(sql, list(args))
+    return cur.fetchall()
+
+
+class CentralView:
+    """一部书在中心库里的配置视图（只读，按需取、进程内缓存）。``cur`` 是 d1conn 游标（``?`` 占位）。"""
+
+    def __init__(self, cur, ws: str):
+        self.cur, self.ws = cur, ws
+        self._files: dict[tuple[str, str], str | None] = {}
+        self._lists: dict[tuple[str, str], set[str]] = {}
+
+    def raw(self, ws: str, path: str) -> str | None:
+        k = (ws, path)
+        if k not in self._files:
+            r = _rows(self.cur, "SELECT raw FROM files WHERE ws = ? AND src_path = ?", (ws, path))
+            self._files[k] = r[0][0] if r else None
+        return self._files[k]
+
+    def has(self, ws: str, path: str) -> bool:
+        """中心库 ``ws`` 里有没有这个文件，或以它为目录前缀的文件（模型目录写法）。"""
+        if self.raw(ws, path) is not None:
+            return True
+        k = (ws, path.rstrip("/"))
+        if k not in self._lists:              # 整理本等语料在 corpus_files 表；目录写法按前缀认
+            got: set[str] = set()
+            for tbl in ("files", "corpus_files"):
+                r = _rows(self.cur, f"SELECT src_path FROM {tbl} WHERE ws = ? AND (src_path = ? OR src_path LIKE ?) LIMIT 1",
+                          (ws, k[1], k[1] + "/%"))
+                got |= {x[0] for x in r}
+                if got:
+                    break
+            self._lists[k] = got
+        return bool(self._lists[k])
+
+    def vol_yaml(self, vol: str) -> dict | None:
+        import yaml
+        r = _rows(self.cur, "SELECT raw FROM books WHERE ws = ? AND book = ?", (self.ws, vol))
+        if not r:
+            return None
+        d = yaml.safe_load(r[0][0]) or {}
+        return d if isinstance(d, dict) else {}
+
+    def yaml_file(self, ws: str, path: str) -> dict | None:
+        import yaml
+        raw = self.raw(ws, path)
+        if raw is None:
+            return None
+        d = yaml.safe_load(raw) or {}
+        return d if isinstance(d, dict) else {}
+
+    def json_file(self, ws: str, path: str) -> dict | None:
+        raw = self.raw(ws, path)
+        return json.loads(raw) if raw else None
+
+    def corpus_files(self) -> dict[str, str]:
+        if not hasattr(self, "_cf"):
+            self._cf = dict(_rows(self.cur, "SELECT src_path, sha256 FROM corpus_files WHERE ws = ?", (self.ws,)))
+        return self._cf
+
+
+def config_layers(view: CentralView, vol: str) -> tuple[list[tuple[str, dict]], str | None, list[str]]:
+    """中心库里这册的配置层（低 → 高）：[(层名, 整层字典)]、组 ws（没有组为 None）、读不到的说明。
+    同 cv ``book_config.layers`` 的次序：组 < 基础配置 < 册 yaml（套书缺省 code/defaults.yaml 在书仓，不在这里）。"""
+    notes: list[str] = []
+    base = view.yaml_file(view.ws, "config/book_defaults.yaml") or {}
+    vy = view.vol_yaml(vol)
+    if vy is None:
+        notes.append(f"中心库 {view.ws} 没有册 {vol} 的 yaml")
+        vy = {}
+    layers: list[tuple[str, dict]] = []
+    gws = None
+    g = ((base.get("groups") or {}) if isinstance(base.get("groups"), dict) else {}).get("config")
+    if g:
+        name, _, ver = str(g).partition("@")
+        gws = f"group-{name}"
+        gy = view.yaml_file(gws, f"config/group/v{ver.lstrip('v')}.yaml")
+        if gy is None:
+            notes.append(f"读不到配置组 {g}（中心库 {gws} 的 config/group/v{ver.lstrip('v')}.yaml）：执行机拉库同样拉不到")
+        else:
+            layers.append((f"组 {g}", gy))
+    layers.append(("基础配置", base))
+    layers.append(("册 yaml", vy))
+    return layers, gws, notes
+
+
+def effective(layers: list[tuple[str, dict]], key: str, overrides: dict | None = None):
+    """顶层键的生效值与来源层（单子 book_overrides 最高）。"""
+    v, src = None, ""
+    for name, ly in layers:
+        if isinstance(ly, dict) and key in ly:
+            v, src = ly[key], name
+    if overrides and key in overrides:
+        v, src = overrides[key], "单子 override"
+    return v, src
+
+
+def _int(v):
+    try:
+        return int(str(v).lstrip("bvck")) if v is not None and not isinstance(v, bool) else None
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- 目标 cv 提交
+
+
+class CvTree:
+    """本机 cv 仓里的某个提交：列文件、读文件 sha、读登记表（不检出）。"""
+
+    def __init__(self, repo: Path, commit: str):
+        self.repo, self.commit = Path(repo), commit
+
+    def _git(self, *args, data: bytes | None = None) -> bytes | None:
+        from ..util import vcs
+        try:
+            r = vcs.git(self.repo, *args, check=False, text=False, input=data, timeout=300)
+        except Exception:  # noqa: BLE001
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    @property
+    def paths(self) -> set[str]:
+        if not hasattr(self, "_paths"):
+            out = self._git("ls-tree", "-r", "--name-only", "--full-tree", self.commit)
+            self._paths = set(out.decode("utf-8", "surrogateescape").splitlines()) if out else set()
+        return self._paths
+
+    def has(self, path: str) -> bool:
+        p = path.rstrip("/")
+        return p in self.paths or any(x.startswith(p + "/") for x in self.paths)
+
+    def blob(self, path: str) -> bytes | None:
+        return self._git("cat-file", "blob", f"{self.commit}:{path}")
+
+    def registry_paths(self) -> set[str]:
+        """模型登记表与语料登记表里的路径（执行机准备时按登记从 R2 取回）。"""
+        if not hasattr(self, "_reg"):
+            out: set[str] = set()
+            for rel in ("config/model-registry.json", "config/corpus-registry.json"):
+                raw = self.blob(rel)
+                try:
+                    items = json.loads(raw).get("items", []) if raw else []
+                except ValueError:
+                    items = []
+                out |= {str(it["path"]) for it in items if isinstance(it, dict) and it.get("path")}
+            self._reg = out
+        return self._reg
+
+    def registered(self, path: str) -> bool:
+        p = path.rstrip("/")
+        return any(r == p or r.startswith(p + "/") for r in self.registry_paths())
+
+    def corpus_files(self) -> dict[str, str]:
+        from ..ops.corpus_repo_drift import _ref_files
+        if not hasattr(self, "_cf"):
+            self._cf = _ref_files(self.repo, self.commit)
+        return self._cf
+
+
+@lru_cache(maxsize=8)
+def _tree(repo: str, commit: str) -> CvTree:
+    """同一进程（submit-round 逐册交）同一提交只列一次树、读一次语料文件。"""
+    return CvTree(Path(repo), commit)
+
+
+def local_cv_repo() -> Path | None:
+    try:
+        from .._cv import core_corpus_pin_REPO_ROOT as root
+    except Exception:  # noqa: BLE001
+        return None
+    root = Path(root)
+    return root if (root / ".git").exists() else None
+
+
+@lru_cache(maxsize=8)
+def ensure_commit(repo: str, commit: str) -> bool:
+    """本机 cv 仓有这个提交；没有就按提交号浅取一次（GitHub 认按 sha 取）。"""
+    from ..util import vcs
+
+    def have() -> bool:
+        r = vcs.git(repo, "cat-file", "-e", f"{commit}^{{commit}}", check=False, timeout=60)
+        return r.returncode == 0
+    if have():
+        return True
+    vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", commit, check=False, timeout=600)
+    return have()
+
+
+# ---------------------------------------------------------------- 1. 语料钉
+
+
+def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: dict, res: GateResult) -> None:
+    n_raw, src = effective(layers, "corpus", overrides)
+    dev, _ = effective(layers, "corpus_dev", overrides)
+    n = _int(n_raw)
+    if n is None:
+        return
+    if dev:
+        res.warnings.append(f"{vol}：corpus_dev: true，语料钉不核（cv 同样跳过校验）")
+        return
+    res.checked.append(f"语料 corpus {n}（{src}）")
+    led = view.json_file(view.ws, f"config/corpus-pack/pins/{vol}.json")
+    rows = (led or {}).get("rows") or []
+    if rows:
+        row = next((r for r in rows if _int(r.get("n")) == n), None)
+        if row is None:
+            res.problems.append(f"{vol}：钉子账里没有总号 {n}（有 {[r.get('n') for r in rows]}）：先 guji corpus pin --vol {vol} 登上并推库")
+            return
+        g, b, v = _int(row.get("global")), _int(row.get("book")), _int(row.get("vol"))
+    else:                                       # 没有钉子账：旧做法，N 就是书库版本、底库取它清单里写的 base
+        b, v = n, None
+        bm = view.json_file(view.ws, f"config/corpus-pack/v{n}/manifest.json")
+        g = _int((bm or {}).get("base"))
+    from .._cv import _not_corpus
+    # 底库：随 cv 仓走的条目对目标 cv 提交
+    if g is not None:
+        man = view.json_file("corpus-base", f"config/corpus-base/b{g}/manifest.json")
+        if man is None:
+            res.problems.append(f"{vol}：语料总号 {n} 指底库 b{g}，中心库 corpus-base 里没有它的清单")
+        else:
+            want = {it["path"]: it["sha256"] for it in man.get("items", [])
+                    if it.get("root") == "repo" and not _not_corpus("repo", it["path"])}
+            have = tree.corpus_files()
+            if want and not have:
+                res.warnings.append(f"{vol}：读不出目标 cv {tree.commit[:10]} 的仓内语料文件，底库 b{g} 没核")
+            else:
+                changed = sorted(p for p, s in want.items() if p in have and have[p] != s)
+                missing = sorted(p for p in want if p not in have)
+                if changed or missing:
+                    bad = changed + missing
+                    res.problems.append(
+                        f"{vol}：语料总号 {n}（底库 b{g}）与目标 cv {tree.commit[:10]} 的仓内语料文件对不上"
+                        f"（改了 {len(changed)}、缺 {len(missing)}：{'、'.join(bad[:6])}{' …' if len(bad) > 6 else ''}），"
+                        f"执行机起跑必撞 CorpusDrift。先 guji db pull --force 拿到与这版 cv 对应的新底库，"
+                        f"guji corpus pin --vol {vol} --global-ver <新底库号> 并改册 yaml corpus、推库；或换一个与 b{g} 对版的 cv")
+    # 书库／册层：工作区条目对中心库现行文件
+    cur = view.corpus_files()
+    mans = []
+    if b is not None:
+        mans.append(f"config/corpus-pack/v{b}/manifest.json")
+    if v is not None:
+        mans.append(f"config/corpus-pack/vol/{vol}/v{v}/manifest.json")
+    bad = []
+    for mp in mans:
+        m = view.json_file(view.ws, mp)
+        if m is None:
+            bad.append(f"读不到 {mp}")
+            continue
+        for it in m.get("items") or []:
+            if it.get("root", "ws") != "ws":
+                continue
+            c = cur.get(it.get("path"))
+            if c is None:
+                bad.append(f"{it.get('path')} 中心库里没有")
+            elif c != it.get("sha256"):
+                bad.append(f"{it.get('path')} 已改")
+    if bad:
+        res.problems.append(f"{vol}：语料总号 {n} 的书库／册层清单与中心库现行文件不符（{'；'.join(bad[:5])}{' …' if len(bad) > 5 else ''}）："
+                            f"要书线 guji corpus build 出新版本、pin 改钉后推库")
+
+
+# ---------------------------------------------------------------- 2. 配置引用的文件
+
+
+def iter_paths(obj, where: str = ""):
+    """配置里所有像相对路径的字符串：(位置, 路径)。"""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from iter_paths(v, f"{where}.{k}" if where else str(k))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            yield from iter_paths(v, f"{where}[{i}]")
+    elif isinstance(obj, str) and _PATH_RE.match(obj.strip()):
+        yield where, obj.strip()
+
+
+def resolvable(path: str, tree: CvTree, view: CentralView, gws: str | None) -> str | None:
+    """能在哪儿找到：仓内／登记表／中心库数据目录；都没有回 None。"""
+    if tree.has(path):
+        return "cv 仓内"
+    if tree.registered(path):
+        return "cv 登记表（执行机从 R2 取回）"
+    for ws in (view.ws, gws, "corpus-base"):
+        if ws and view.has(ws, path):
+            return f"中心库 {ws}"
+    return None
+
+
+def refs_check(view: CentralView, tree: CvTree, gws: str | None, vol: str, layers, extra: list[tuple[str, dict]],
+               res: GateResult) -> dict[str, str]:
+    """返回 {路径: 找到的地方}（探针分类用）。"""
+    found: dict[str, str] = {}
+    seen: set[str] = set()
+    n = 0
+    for name, ly in [*layers, *extra]:
+        for where, p in iter_paths((ly or {}).get("params") if name != "单子 params" else ly):
+            n += 1
+            if p in seen:
+                continue
+            seen.add(p)
+            at = resolvable(p, tree, view, gws)
+            if at:
+                found[p] = at
+            elif p.startswith("models/"):         # 模型只随 cv 走（仓内或登记表）：目标 cv 没有就一定取不回
+                res.problems.append(f"{vol}：{name} 的 {where} 引用 {p}，目标 cv {tree.commit[:10]} 的仓内、模型登记表里都没有："
+                                    f"执行机准备时取不回，开跑报找不到（组配置要求更高 cv 时多半是这条，换满足组要求的 cv 正式版）")
+            else:                                 # config/、corpus/ 也可能在书仓 git 里（中心库之外），只提示
+                res.warnings.append(f"{vol}：{name} 的 {where} 引用 {p}，目标 cv 仓内／登记表、中心库数据目录都没找到"
+                                    f"（若在书仓 git 里可忽略；否则开跑会报找不到）")
+    if n:
+        res.checked.append(f"配置引用文件 {len(seen)} 个")
+    return found
+
+
+# ---------------------------------------------------------------- 3. 用目标 cv 解析参数
+
+PROBE = r'''
+import json, os, sys
+inp = json.load(sys.stdin)
+import open_guji_cv
+out = {"cv_file": open_guji_cv.__file__, "errors": {}, "unknown_steps": [], "unknown_keys": {}, "n": 0}
+try:
+    from open_guji_cv.core.book_config import merge
+    from open_guji_cv.core.pipeline import rehome_params
+    from open_guji_cv.core.step import STEPS
+    import open_guji_cv.steps  # noqa: F401  注册各步
+except Exception as e:
+    out["fatal"] = f"{type(e).__name__}: {e}"
+    print("@@PROBE@@" + json.dumps(out, ensure_ascii=False)); sys.exit(0)
+eff = {}
+for name, ly in inp["layers"]:
+    eff = merge(eff, {"params": ly or {}})
+try:
+    params = rehome_params(eff.get("params") or {})
+    for sid, kv in rehome_params(inp.get("overrides") or {}).items():
+        tgt = params.setdefault(sid, {})
+        for k, v in kv.items():
+            if v is None: tgt.pop(k, None)
+            else: tgt[k] = v
+except Exception as e:
+    out["errors"]["(合层)"] = f"{type(e).__name__}: {e}"
+    params = {}
+for sid, kv in params.items():
+    if sid not in STEPS:
+        out["unknown_steps"].append(sid); continue
+    cls = STEPS[sid].spec.params
+    if cls is None or not isinstance(kv, dict):
+        continue
+    kv = {k: v for k, v in kv.items() if v is not None}
+    unk = sorted(set(kv) - set(getattr(cls, "model_fields", {})))
+    if unk:
+        out["unknown_keys"][sid] = unk
+    out["n"] += 1
+    try:
+        cls(**kv)
+    except Exception as e:
+        out["errors"][sid] = f"{type(e).__name__}: {str(e)[:600]}"
+print("@@PROBE@@" + json.dumps(out, ensure_ascii=False))
+'''
+
+
+_PLACEHOLDERS = ".guji-gate-placeholders"
+
+
+def _link_data(tree_dir: Path, src_root: Path) -> None:
+    """工作树没有的模型、字体、外部语料（不进 git、按登记从 R2 取回）：本机装的 cv 已取回的，逐项软链过来。
+    上次留的占位空文件先清掉（本机后来取回了就换成真的）。"""
+    ph = tree_dir / _PLACEHOLDERS
+    if ph.is_file():
+        for rel in ph.read_text(encoding="utf-8").splitlines():
+            f = tree_dir / rel
+            if rel and f.is_file() and not f.is_symlink() and f.stat().st_size == 0:
+                f.unlink()
+        ph.unlink()
+    for sub in ("models", "fonts", "corpus/external"):
+        s = src_root / sub
+        if not s.is_dir():
+            continue
+        d = tree_dir / sub
+        d.mkdir(parents=True, exist_ok=True)
+        for item in s.iterdir():
+            t = d / item.name
+            if not t.exists() and not t.is_symlink():
+                try:
+                    t.symlink_to(item)
+                except OSError:
+                    pass
+
+
+def placeholders(tree_dir: Path, paths: list[str]) -> None:
+    """已核到在目标 cv 登记表、本机却没取回的文件：在工作树里放空文件占位，让参数类往下构造、核到后面的键
+    （sim_model 缺权重时 stages 一个键都核不到）。只放在工作树自己的目录里，软链进来的（本机 cv 的）目录不碰。"""
+    done = []
+    root = tree_dir.resolve()
+    for rel in paths:
+        f = tree_dir / rel
+        if f.exists() or f.is_symlink():
+            continue
+        par, ok = f.parent, True
+        while par != tree_dir and par != par.parent:
+            if par.is_symlink():
+                ok = False
+                break
+            par = par.parent
+        if not ok or root not in f.parent.resolve().parents and f.parent.resolve() != root:
+            continue
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
+        done.append(rel)
+    if done:
+        with open(tree_dir / _PLACEHOLDERS, "a", encoding="utf-8") as fh:
+            fh.write("".join(x + "\n" for x in done))
+
+
+def worktree(repo: Path, commit: str) -> Path | None:
+    """目标提交的工作树（按提交号缓存，多次交单复用）。"""
+    from ..util import vcs
+    d = TREES_DIR / commit[:12]
+    if (d / "open_guji_cv").is_dir():
+        r = vcs.git(d, "rev-parse", "HEAD", check=False, timeout=60)
+        if r.returncode == 0 and r.stdout.strip() == commit:
+            _link_data(d, repo)
+            return d
+        vcs.git(repo, "worktree", "remove", "--force", str(d), check=False, timeout=120)
+    TREES_DIR.mkdir(parents=True, exist_ok=True)
+    vcs.git(repo, "worktree", "prune", check=False, timeout=60)
+    r = vcs.git(repo, "worktree", "add", "--detach", "-f", str(d), commit, check=False, timeout=600)
+    if r.returncode != 0 or not (d / "open_guji_cv").is_dir():
+        return None
+    _link_data(d, repo)
+    return d
+
+
+_PROBE_CACHE: dict[str, dict] = {}
+
+
+def run_probe(tree_dir: Path, layers: list[list], overrides: dict) -> dict:
+    key = hashlib.sha256(json.dumps([str(tree_dir), layers, overrides], sort_keys=True, ensure_ascii=False,
+                                    default=str).encode()).hexdigest()
+    if key in _PROBE_CACHE:
+        return _PROBE_CACHE[key]
+    import tempfile
+    env = {**os.environ, "PYTHONPATH": str(tree_dir) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+           "GUJI_CV_ROOT": str(tree_dir), "GUJI_GLYPH_DB": str(Path(tempfile.gettempdir()) / "guji-gate-none" / "glyph.db"),
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("GUJI_BOOK_OVERRIDE", None)
+    with tempfile.TemporaryDirectory() as ws:      # 空工作区：书自己的文件不在本机，由第 2 条按中心库核
+        env["GUJI_WORKSPACE"] = ws
+        try:
+            r = subprocess.run([sys.executable, "-c", PROBE], input=json.dumps({"layers": layers, "overrides": overrides},
+                               ensure_ascii=False, default=str), capture_output=True, text=True, env=env, timeout=900,
+                               cwd=ws)
+        except Exception as e:  # noqa: BLE001
+            out = {"fatal": f"{type(e).__name__}: {e}"}
+            _PROBE_CACHE[key] = out
+            return out
+    line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("@@PROBE@@")), None)
+    out = json.loads(line[len("@@PROBE@@"):]) if line else {"fatal": (r.stderr or r.stdout).strip()[-600:] or f"退出码 {r.returncode}"}
+    _PROBE_CACHE[key] = out
+    return out
+
+
+_ERR_PATH_RE = re.compile(r"((?:models|config|corpus)/[^\s'\"，。；：（）()]+)")
+
+
+def probe_check(tree_dir: Path, vol: str, layers, overrides: dict, found: dict[str, str], res: GateResult, ref: str) -> None:
+    lys = [[name, (ly or {}).get("params") or {}] for name, ly in layers]
+    placeholders(tree_dir, [p for p, at in found.items() if at.startswith("cv 登记表")])
+    out = run_probe(tree_dir, lys, overrides)
+    if out.get("fatal"):
+        res.warnings.append(f"{vol}：用目标 cv {ref} 解析参数没跑成（{out['fatal'][:300]}），这项没核")
+        return
+    if not str(out.get("cv_file", "")).startswith(str(tree_dir)):
+        res.warnings.append(f"{vol}：解析参数时 import 到的不是目标 cv 工作树（{out.get('cv_file')}），这项没核")
+        return
+    res.checked.append(f"目标 cv 解析参数 {out.get('n', 0)} 步")
+    for sid, err in (out.get("errors") or {}).items():
+        paths = [p.rstrip(".,") for p in _ERR_PATH_RE.findall(err)]
+        # 「找不到」的是已核到登记／中心库的文件（本机没取回、探针用空工作区）：不算目标 cv 的问题
+        if paths and all(any(p.endswith(f) or f.endswith(p) for f in found) for p in paths):
+            # 读的是已核到登记／中心库的文件（本机没取回只放了空占位、探针用空工作区）：不算目标 cv 的问题
+            res.warnings.append(f"{vol}：{sid} 参数要读 {'、'.join(paths)}，本机没有真文件（已核到在 {found.get(paths[0]) or '登记'}，"
+                                f"执行机会取回），这步参数没核到底（{err[:160]}）")
+            continue
+        short = re.sub(r"\s*\[type=.*?\]|\s*For further information visit \S+", "", err)
+        res.problems.append(f"{vol}：目标 cv {ref} 构造 {sid} 参数报错——{' '.join(short.split())[:400]}")
+    if out.get("unknown_steps"):
+        res.warnings.append(f"{vol}：配置里写了目标 cv {ref} 没有的步骤 {out['unknown_steps']}（不生效）")
+    for sid, keys in (out.get("unknown_keys") or {}).items():
+        res.warnings.append(f"{vol}：目标 cv {ref} 的 {sid} 不认这些键，会被静默忽略：{'、'.join(keys)}（组配置要求更高 cv 时多半是这条）")
+
+
+# ---------------------------------------------------------------- 入口
+
+
+def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
+    """按单子（``SP.normalize`` 之后：``cv`` 是 40 位提交、``cv_ref`` 原文）核这一册。"""
+    from .book_check import find_ws
+    from . import spec as SP
+    res = GateResult()
+    vol, commit, ref = spec.get("book"), str(spec.get("cv") or ""), str(spec.get("cv_ref") or spec.get("cv") or "")
+    if spec.get("kind") not in GATE_KINDS or not vol or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return res
+    repo = local_cv_repo()
+    if repo is None:
+        res.warnings.append("本机没有 cv 仓检出（核目标 cv 要用），对版预检没做")
+        return res
+    if not ensure_commit(str(repo), commit):
+        res.warnings.append(f"本机 cv 仓取不到目标提交 {ref}（{commit[:10]}），对版预检没做")
+        return res
+    tree = _tree(str(repo), commit)
+    glob = spec.get("ws_glob") or SP.DEFAULT_WS_GLOB
+    own = conn is None
+    try:
+        if own:
+            from ..datastore.connect import connect
+            conn = connect()
+        cur = conn.cursor()
+        cur.execute("SELECT ws, dir FROM workspaces")
+        ws = find_ws([(r[0], r[1]) for r in cur.fetchall()], glob)
+        if ws is None:
+            res.warnings.append(f"中心库认不出 {glob} 的工作区，对版预检没做")
+            return res
+        view = CentralView(cur, ws)
+        layers, gws, notes = config_layers(view, vol)
+        res.problems += [f"{vol}：{x}" for x in notes]
+        ov = dict(spec.get("book_overrides") or {})
+        corpus_check(view, tree, vol, layers, ov, res)
+        extra = []
+        if isinstance(ov.get("params"), dict):
+            extra.append(("单子 override", {"params": ov["params"]}))
+        if isinstance(spec.get("params"), dict):
+            extra.append(("单子 params", spec["params"]))
+        found = refs_check(view, tree, gws, vol, layers, extra, res)
+    except BaseException as e:  # noqa: BLE001 —— 没配连库（SystemExit）也接住
+        res.warnings.append(f"连不上中心库或读配置出错（{type(e).__name__}: {str(e)[:200]}），对版预检没做完")
+        return res
+    finally:
+        if own and conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    if probe and os.environ.get("GUJI_SUBMIT_PROBE", "1") != "0":
+        td = worktree(repo, commit)
+        if td is None:
+            res.warnings.append(f"建不了目标 cv {ref} 的工作树，参数解析没核")
+        else:
+            overrides = {}
+            for _n, ly in extra:
+                p = ly.get("params") if _n == "单子 override" else ly
+                for sid, kv in (p or {}).items():
+                    if isinstance(kv, dict):
+                        overrides.setdefault(sid, {}).update(kv)
+            probe_check(td, vol, layers, overrides, found, res, ref)
+    return res
+
+
+def render(res: GateResult, vol: str) -> str:
+    L = []
+    if res.checked:
+        L.append(f"对版预检 {vol}：" + "，".join(res.checked))
+    L += [f"⚠ {w}" for w in res.warnings]
+    if res.problems:
+        L.append(f"✗ 对版预检 {len(res.problems)} 处不过，执行机 prep 会失败：")
+        L += [f"  - {p}" for p in res.problems]
+    return "\n".join(L)
+
+
+def main_central(a) -> int:
+    """`--book-id` 模式：不读本机工作区，按中心库逐册做交单同款的对版预检（`jobs/submit_gate.py`）。"""
+    from . import spec as SP
+    from .book_check import fetch_books
+    from .precheck import parse_books
+    if not a.cv:
+        raise SystemExit("--book-id 模式要给 --cv（本轮要交的 cv 标签／提交）")
+    commit = SP.resolve_cv(str(a.cv))
+    glob = f"{a.book_id}-*"
+    from ..datastore.connect import connect
+    with connect() as conn:
+        got = fetch_books(conn.cursor(), glob)
+        if got is None:
+            raise SystemExit(f"中心库认不出书 {a.book_id}")
+        books = parse_books(a.books, sorted(n for n, _ in got[1]))
+        if not books:
+            raise SystemExit("--books 没解出册")
+        bad = 0
+        for b in books:
+            ov = {"corpus": int(str(a.corpus).lstrip("bv"))} if a.corpus else {}
+            spec = {"kind": "rerun", "book": b, "cv": commit, "cv_ref": a.cv, "ws_glob": glob, "book_overrides": ov}
+            g = check(spec, conn=conn)
+            print(render(g, b) or f"对版预检 {b}：没核（见上）")
+            bad += bool(g.problems)
+    print(f"\n{'✗' if bad else '✓'} {len(books)} 册对版预检，{bad} 册不过" + ("（交单会被拒）" if bad else ""))
+    return 1 if bad else 0

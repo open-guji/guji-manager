@@ -184,3 +184,14 @@ def test_plan_exact_ids_keeps_later_same_cell():
     assert [r["id"] for r in p["drop"]] == ["e1"] and p["unmatched"] == ["nope"]
     left = [json.loads(x)["id"] for x in p["changed"]["feedback/events/bA.jsonl"].decode().split("\n") if x.strip()]
     assert left == ["e1~u", "e2"]
+
+
+def test_u_matches_anchor_u_when_payload_lacks_it():
+    """text_decision 还原的 confirm 行 u 只在 target.anchor.u：--u 要能撤中（12-15 史記）。"""
+    import json
+    from guji_manager.datastore.ruling_void import plan
+    ev = {"id": "evt_x_1", "kind": "confirm", "batch": "B", "payload": {"shape": "先", "v": "confirm", "level": "ai"},
+          "target": {"key": "37:120:8:21", "anchor": {"u": 24197}}}
+    files = {"feedback/events/B.jsonl": (json.dumps(ev, ensure_ascii=False) + "\n").encode()}
+    p = plan(files, us=[("37", 24197)], char="先", kind="confirm", batch="B")
+    assert [r["id"] for r in p["drop"]] == ["evt_x_1"] and p["unmatched"] == []

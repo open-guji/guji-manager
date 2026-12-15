@@ -116,8 +116,17 @@ def _hit(d: dict, keys: set, us: set) -> bool:
     p = d.get("payload") or {}
     if (d.get("target") or {}).get("key") in keys or p.get("cell") in keys:
         return True
-    u = p.get("u")
+    u = _u(d)
     return isinstance(u, int) and not isinstance(u, bool) and (_vol(_cell(d)) or p.get("book"), u) in us
+
+
+def _u(d: dict):
+    """格的 u：payload.u，没有就看 target.anchor.u（text_decision 还原的行只有后者，12-15 史記 --u 撤不中）。"""
+    p = d.get("payload") or {}
+    u = p.get("u")
+    if u is None:
+        u = ((d.get("target") or {}).get("anchor") or {}).get("u")
+    return u
 
 
 def fingerprint(ws: str, rows: list[dict]) -> str:
@@ -160,7 +169,7 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind:
     take = [x for x in parsed if _base(x[2]["id"]) in bases
             and (char is None or _ch(x[2]) == char)]
     found_k = {k for _, _, d in take for k in keys if k in ((d.get("target") or {}).get("key"), (d.get("payload") or {}).get("cell"))}
-    found_u = {(_vol(_cell(d)) or (d.get("payload") or {}).get("book"), (d.get("payload") or {}).get("u")) for _, _, d in take}
+    found_u = {(_vol(_cell(d)) or (d.get("payload") or {}).get("book"), _u(d)) for _, _, d in take}
     unmatched = sorted(k for k in keys if k not in found_k) + sorted(f"{v}:{n}" for v, n in us if (v, n) not in found_u)
     return _plan_rows(files, take, unmatched,
                       [{"id": d["id"], "key": _cell(d), "char": _ch(d)} for _, _, d in wrong])
@@ -326,7 +335,7 @@ def main(argv=None) -> None:
     if id_set is None:
         vols = {k.split(":", 1)[0] for k in args.key if ":" in k} | {v for v, _ in us}
     with tempfile.TemporaryDirectory() as tmp:
-        if paths:
+        if paths or (args.kind == "confirm" and id_set is None):   # 只命中 text_decision 时也要 workspace.yaml 与 u_void 留档（12-15 KeyError）
             materialize(src, ws, tmp, prefixes=("workspace.yaml", *paths, *(f"{U_VOID}{v}.jsonl" for v in sorted(vols))),
                         with_images=False)
         root = Path(tmp)

@@ -84,6 +84,11 @@ CODE_STRING_SITES = {
     ("swap/doctor.py", "open_guji_cv.core"),                    # from open_guji_cv.core import model_pack
     ("swap/doctor.py", "open_guji_cv.ops.model_blobs"),
     ("online_lists.py", "open_guji_cv.cli_v2"),
+    # 12-15 CV0 审：交单对版预检要用**目标 cv 提交**的代码构造参数（本机装的 cv 是另一版），只能在指向目标工作树的子进程里跑
+    ("jobs/submit_gate.py", "open_guji_cv"),
+    ("jobs/submit_gate.py", "open_guji_cv.core.book_config"),
+    ("jobs/submit_gate.py", "open_guji_cv.core.pipeline"),
+    ("jobs/submit_gate.py", "open_guji_cv.core.step"),
 }
 
 #: _cv._FALLBACK 里指向 cv 私有名（模块或属性以 `_` 开头）的目标，"模块:属性"。cv 改名不会经 manager_api 的测试报出来

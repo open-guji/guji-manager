@@ -2,6 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.10] - 2026-12-15
+
+> 发版说明（CV0）：PATCH，配 cv 不变；交单前对版预检（语料钉×目标 cv、组配置引用模型、用目标 cv 构造参数）不过即拒交，`--no-precheck` 跳过；另带 GM3 专名机检与 ref_gap 推翻硬拦。不碰 pipeline 产物。
+- PATCH（12-15，CV0，后汉书／汉书／三国志 @19 整批 prep 失败）：`guji job submit`（含 `--dry-run`、`submit-round`）交单前做**对版预检**（`jobs/submit_gate.py`）：按中心库组／书／册配置与本单 cv 提交核语料钉（底库仓内文件 sha 对目标 cv、书库／册层对中心库，钉子账缺号）、配置引用的 `models/…` 在目标 cv 仓内或模型登记表、用目标 cv 工作树子进程构造各步参数（ValidationError 即拒）；不过就拒交，`--no-precheck` 跳过；核不成只提示。`guji job precheck --book-id <书> --books … --cv …` 不交单只核（不用本机工作区）。不碰 pipeline 产物。
+- PATCH（12-15，GM3）：新增 `tools/dianjiao/entity_lint.py`，机检专名线两条口径：书名号内不识别非书名专名（R1）、机构名不算官名（R2）；只读，输出清单。
+- PATCH（12-15，GM3）：`release_gate` 加硬拦：整理本无字（ref_gap）且 AI 字推翻机器首选不放（混用字组 A 档、K 档 coord 佐证除外）。依据：全唐文 241 格人裁回放，两路高置信同字放 33 格，AI＝机器首选 27 格 0 错、推翻 6 格全错（dataset decide-bench/ref-gap/replay-3a-1215）；待办 #46 错数 >2 触发。
+- PATCH（12-15，GM3）：ref_gap 推翻机器首选硬拦按书例外：史記不套（SJ 看图抽样 AI 对 17、机器首选 0 对），`GUJI_REF_GAP_OVERTURN_OK_BOOKS` 可追加书 id；`ctx_ruling` 路径用 `GUJI_WENYI_BOOK=史記` 识别。
+
 ## [0.8.9] - 2026-12-15
 
 > 发版说明（Web）：PATCH，配 cv 不变；清掉 events 里的旧 uid 账与读口回退，只认 uid_ledger（v0.8.8 起）。
