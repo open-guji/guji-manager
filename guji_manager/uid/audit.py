@@ -86,7 +86,12 @@ def promoted_by(src, ws: str, m: dict) -> str | None:
 _LABEL_CV = re.compile(r"^cv(\d+\.\d+\.\d+)\b")
 
 
-def cv_for(label: str, fallback: str = "main", resolve=None, pinned: str | None = None) -> str:
+#: 文渊阁组三书（后汉书 988g25ri0x、三国志 988g44mdch、汉书 988g89tszv）：group wenyuange@19 起引用 pair_clf_wyg，cv v0.11.5 才登记；
+#: 册钉的 cv 更早，uidsync 单 prep 的 status 段就 GlyphMatchParams 校验失败（12-14）。uidsync 只把 main 包入账，不重算，cv 取不低于这个下限
+CV_FLOOR_BY_WS = {"988g25ri0x": "0.11.5", "988g44mdch": "0.11.5", "988g89tszv": "0.11.5"}
+
+
+def cv_for(label: str, fallback: str = "main", resolve=None, pinned: str | None = None, ws: str | None = None) -> str:
     """uidsync 单用哪版 cv，依次：册 yaml 声明的 ``cv_version``（``pinned``，册配置钉版本的老办法）→ 产出这个 main 包
     的那版（标签开头的 cv 版本）→ ``fallback``。前两样都取 tag ``v<版本>``，解析不出（tag 不在、连不上）就往下退。
     为什么不一律 main：各书 patch 线的册 yaml 可能用了 cv main 还不认的写法（全唐文 052／054 的
@@ -94,9 +99,12 @@ def cv_for(label: str, fallback: str = "main", resolve=None, pinned: str | None 
     if resolve is None:
         from ..jobs.spec import resolve_cv as resolve
     m = _LABEL_CV.match(label or "")
+    floor = CV_FLOOR_BY_WS.get(ws or "")
     for v in (pinned, m.group(1) if m else None):
         if not v:
             continue
+        if floor and (_ver(str(v).strip().lstrip("v")) or (0, 0, 0)) < _ver(floor):
+            v = floor
         tag = "v" + str(v).strip().lstrip("v")
         try:
             resolve(tag)
@@ -190,7 +198,7 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "uid-audit
                 say(f"跳过 {m['ws']}/{m['book']}：不知道书 ID")
                 continue
             spec = SP.normalize({"kind": "uidsync", "book": m["book"], "cv": cv or cv_for(m["label"], resolve=resolve,
-                                                                        pinned=m.get("pinned_cv")),
+                                                                        pinned=m.get("pinned_cv"), ws=m["ws"]),
                                  "base": m["label"],
                                  "ws_glob": f"{bid}-*", "why": "字格身份账自检：main 包没入账"})
             h = SP.spec_hash(spec)
