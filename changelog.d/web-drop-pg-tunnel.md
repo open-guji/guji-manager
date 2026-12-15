@@ -1,0 +1,1 @@
+- PATCH（12-15，Web，清理）：去掉已退役的 `pg-tunnel`（美国机 Postgres 经 wss 桥）连库 driver；databases.toml、文档与测试同步。目录库 `postgres` 登记保留。

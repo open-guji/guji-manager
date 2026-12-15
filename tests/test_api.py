@@ -534,9 +534,9 @@ def test_bad_config_file(run, monkeypatch, tmp_path):
     assert code == 5 and body["error"]["code"] == "config_error" and "secret-dir" not in json.dumps(body) + err
 
 
-def test_pg_jobs_unsupported(run, monkeypatch, tmp_path):
+def test_non_d1_jobs_unsupported(run, monkeypatch, tmp_path):
     cfg = tmp_path / "pg.toml"
-    cfg.write_text('[jobs]\ndriver = "pg-tunnel"\n', encoding="utf-8")
+    cfg.write_text('[jobs]\ndriver = "postgres"\n', encoding="utf-8")
     monkeypatch.setenv("GUJI_DB_CONFIG", str(cfg))
     _tokens(monkeypatch)
     assert run("job_list")[1]["error"]["code"] == "unsupported_backend"

@@ -7,7 +7,6 @@
 # driver：
 #   d1-worker   经 guji-data Worker 的 /v1/sql（url + db + token）
 #   sqlite      本机 SQLite 文件（path；测试、核对用）
-#   pg-tunnel   美国机 Postgres，经 wss 桥（url + token + password；任务库切 D1 前用）
 #   postgres    直连 Postgres（dsn_env 指的环境变量里放 DSN）
 
 [central]                       # 中心库：册配置、人裁事件、字形库账、进度看板
