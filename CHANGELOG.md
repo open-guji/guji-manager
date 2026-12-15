@@ -2,6 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.11] - 2026-12-15
+
+> 发版说明（GM2）：PATCH，配 cv 不变；只改字格身份账自检（失败单不再循环重交），不碰 pipeline 产物。
+- PATCH（12-14，GM2）：字格身份账自检不再循环重交失败单——同一张 uidsync 单（指纹相同）6 小时内已失败 ≥2 次就跳过并打一行「先查原因再手交」（`GUJI_UID_AUDIT_FAIL_N`／`_H` 可调，N=0 关）。起因：失败单不算 duplicate，29 台执行方的自检轮流重交，三国志 11（cv 缺 pair_clf_wyg）和后汉书（events 残留旧 uid 行）每 7 分钟一张。
+
 ## [0.8.10] - 2026-12-15
 
 > 发版说明（CV0）：PATCH，配 cv 不变；交单前对版预检（语料钉×目标 cv、组配置引用模型、用目标 cv 构造参数）不过即拒交，`--no-precheck` 跳过；另带 GM3 专名机检与 ref_gap 推翻硬拦。不碰 pipeline 产物。
