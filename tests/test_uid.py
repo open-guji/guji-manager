@@ -217,9 +217,9 @@ def test_verify_catches_lost_u(fb):
 
 
 def test_ledger_line_is_central_db_event(fb):
-    """账文件归中心库 events 表：每行有 id，target 不带 page（不被页表 rev 闸拦）。"""
+    """账文件归中心库 uid_ledger 表（12-14 起；原在 events）：每行有 id，target 不带 page（不被页表 rev 闸拦）。"""
     from guji_manager.datastore.scope import classify
-    assert classify("feedback/uid/vol31.jsonl") == "events"
+    assert classify("feedback/uid/vol31.jsonl") == "uid_ledger"
     d = make_line(B, 3, "s", {f"{B}:3:1:1": 1})
     assert d["id"].startswith("uid-vol31-p0003-") and d["target"] == {"book": B}
     json.dumps(d, ensure_ascii=False)

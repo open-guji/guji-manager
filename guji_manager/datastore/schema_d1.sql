@@ -617,3 +617,23 @@ CREATE INDEX IF NOT EXISTS text_decision_to_confirm ON text_decision (ws, book, 
 CREATE INDEX IF NOT EXISTS text_decision_cell ON text_decision (ws, book, u);
 CREATE INDEX IF NOT EXISTS text_decision_item ON text_decision (ws, item) WHERE item IS NOT NULL;
 CREATE INDEX IF NOT EXISTS text_decision_by ON text_decision (submitted_by, ts);
+
+-- 12-14 字格身份账独立表（与 Worker d1/schema.sql 一致）
+CREATE TABLE IF NOT EXISTS uid_ledger (
+  "ws" TEXT NOT NULL,
+  "src_path" TEXT NOT NULL,
+  "id" TEXT NOT NULL,
+  "book" TEXT,
+  "ts" TEXT,
+  "src_line" INTEGER NOT NULL,
+  "raw" TEXT NOT NULL,
+  "rev" INTEGER NOT NULL,
+  "ingested_at" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  "row_sha" TEXT,
+  -- 字格身份账（feedback/uid/<册>.jsonl）一页一次切分一行；以下由 raw 现算，manager 别写这几列
+  "page" INTEGER GENERATED ALWAYS AS (CASE WHEN json_type(raw, '$.page') = 'integer' THEN json_extract(raw, '$.page') END) VIRTUAL,
+  "cells_sha" TEXT GENERATED ALWAYS AS (json_extract(raw, '$.cells_sha')) VIRTUAL,
+  PRIMARY KEY ("ws", "src_path", "id"),
+  FOREIGN KEY (ws) REFERENCES workspaces(ws)
+);
+CREATE INDEX IF NOT EXISTS uid_ledger_book_ts ON uid_ledger (ws, book, ts);

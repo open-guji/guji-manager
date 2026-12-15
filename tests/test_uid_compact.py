@@ -74,3 +74,14 @@ def test_equivalence_check_catches_lost_retired():
     for d in new.lines:
         d["lineage"] = []
     assert any("作废号" in e for e in C.check_equivalent(old, new))
+
+
+def test_slim_drops_chars_and_lineage_keeps_retired():
+    old = build()
+    for d in old.lines:
+        d["chars"] = {k: "字" for k in d["map"]}
+    new = Ledger(B, None, [dict(d) for d in old.lines])   # type: ignore[arg-type]
+    C.compact(new, slim=True)
+    assert C.check_equivalent(old, new) == [] and verify(new) == []
+    assert all("chars" not in d for d in new.lines) and set(new.retired()) == {4}
+    assert all(d["lineage"] == [] for d in new.lines[:-1])

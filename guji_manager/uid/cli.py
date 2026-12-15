@@ -286,7 +286,7 @@ def cmd_compact(a) -> None:
             print(f"{b}：没有账，跳过", file=sys.stderr)
             continue
         new = Ledger.load(b)
-        rep = compact(new)
+        rep = compact(new, slim=a.slim)
         pre = set(verify(old))                  # 压缩前就有的问题不算压缩的错（报出来、不挡）
         errs = check_equivalent(old, new) + [e for e in verify(new) if e not in pre]
         print(json.dumps({"book": b, **rep, "check": errs[:3]}, ensure_ascii=False))
@@ -470,6 +470,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("book", nargs="?", help="册；不给＝本地 feedback/uid/ 下全部册")
     q.add_argument("--write", action="store_true", help="真写本地账（先备份）；推库另跑 db push --only feedback/uid/ --allow-delete")
     q.add_argument("--no-backup", action="store_true", help="不留 .bak（推库前已另备份时用）")
+    q.add_argument("--slim", action="store_true", help="保留行再去掉 chars 与 lineage（作废号先并进汇总）；代价：下次重切旧格没有字、只能按同格号配")
     q.add_argument("--archive", action="store_true", help="--write 时先把原账整本 gzip 存进私有 R2（Worker /v1/archive/uid，按书 ID 分目录，需 main 令牌）；存不成不压")
     q.add_argument("-w", "--workspace", default=None)
 
