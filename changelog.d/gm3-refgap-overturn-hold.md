@@ -1,0 +1,1 @@
+- PATCH（12-15，GM3）：`release_gate` 加硬拦：整理本无字（ref_gap）且 AI 字推翻机器首选不放（混用字组 A 档、K 档 coord 佐证除外）。依据：全唐文 241 格人裁回放，两路高置信同字放 33 格，AI＝机器首选 27 格 0 错、推翻 6 格全错（dataset decide-bench/ref-gap/replay-3a-1215）；待办 #46 错数 >2 触发。

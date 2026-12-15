@@ -603,6 +603,11 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     # diff_hold（机器≠参校的盲二选一）任何置信度都拦（用户 12-13 晚定）；只有参校质量档放宽（AI 字＝机器首选、参校本 high／mid）可过
     if tier == "B" and diff_hold and ref_diff_blind(machine, ref, same, pairs, groups) and not _tier_relaxed(ch, machine, same, ref_tier):
         return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)
+    # ref_gap 推翻机器首选一律不放（GM3 12-15）：全唐文 241 格人裁回放，两路高置信同字放 33 格，AI＝机器首选 27 格 0 错，
+    # 推翻机器首选 6 格全错（刻形字对、文意给通行字）；混用字组（A 档）按文意判，不在此限
+    if tier != "A" and not ref and machine and not same(ch, machine) \
+            and not (ref_coord and same(ch, ref_coord) and coord_agree and coord_agree[1] >= 4 and coord_agree[0] >= 3):   # K 档（coord 整理本字有邻格佐证）不在此限
+        return (f"整理本无字且 AI 字「{ch}」推翻机器首选「{machine}」（ref_gap 回放 6/6 错，12-15），留人审")
     if high:
         return None
     if relax:
