@@ -1,1 +1,0 @@
-- PATCH（12-15，GM2）：`guji db pull` 重建 glyph.db 末步换名遇 Windows WinError 32/33/5（文件被占用）时，先 gc 回收遗留 sqlite 连接再有限重试（0.5s 起指数退避、最多 8 次）；其他错误照旧抛出。

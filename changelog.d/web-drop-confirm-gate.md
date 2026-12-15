@@ -1,1 +1,0 @@
-- PATCH（12-15，Web）：删 `confirm_gate`（push 时拒收新的 events 单字人裁）：Worker v0.1.50／0.1.55 已在服务端硬拦（400 `confirm_moved`），events 里 confirm 已全删。`guji decision from-events` 出口保留，测试挪到 `tests/test_divert_event_files.py`。
