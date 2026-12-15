@@ -156,16 +156,26 @@ def read_histories(path: Path) -> dict[str, list[dict]]:
     return h
 
 
-def pending_files(data: Path) -> list[Path]:
+def pending_files(data: Path, skipped: list | None = None) -> list[Path]:
+    """条目文件。目录名不是书 id 的（旧 bug 留下的 `pending/siku-zongmu/` 之类）跳过，不让整个工作区对账停摆；
+    传 `skipped` 就把被跳过的目录名收进去（12-15 殿本 collect-all 对账连续失败：`ItemStore.open` 对工作区 id 目录抛 ValueError）。"""
+    from ..textid import is_text_id
     root = Path(data) / "feedback" / "lists" / "pending"
-    return sorted(root.glob("*/*.items.jsonl")) if root.is_dir() else []
+    out = []
+    for f in sorted(root.glob("*/*.items.jsonl")) if root.is_dir() else []:
+        if is_text_id(f.parent.name):
+            out.append(f)
+        elif skipped is not None and f.parent.name not in skipped:
+            skipped.append(f.parent.name)
+    return out
 
 
 def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY) -> dict:
     """扫一个工作区数据目录的全部条目文件，对账。返回 `{files, open, resolved, recheck_kept, rows: [...]}`；
     `apply` 才追加版本（`ItemStore.resolve`），不重导整张单（网站按现算藏掉已落定的格，整张单不必动）。"""
     stores = []
-    for f in pending_files(data):
+    skipped: list[str] = []
+    for f in pending_files(data, skipped):
         text_id, chapter = f.parent.name, f.name.split(".", 1)[0]
         s = P.ItemStore.open(data, text_id, chapter)
         stores.append((s, read_histories(f), chapter))
@@ -173,7 +183,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
                  if r.get("state") == "open" and r.get("u") is not None})
     events = load_events(conn, ws, us) if us else []
     aliases = alias_map_for(data)
-    res = {"files": len(stores), "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "rows": []}
+    res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "rows": []}
     for s, hist, chapter in stores:
         opens = [dict(r, _vol=chapter) for r in s.items.values() if r.get("state") == "open"]
         res["open"] += len(opens)
