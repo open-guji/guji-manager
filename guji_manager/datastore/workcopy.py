@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from .._cv import _CENTRAL_NAME, CENTRAL_MARKER, borrowed_root, central_data_dir, central_marker, resolve_borrow
-from .scope import BLOB_TABLES, GS, TABLES, classify, sha256
+from .scope import BLOB_TABLES, EVENT_TABLES, GS, TABLES, classify, known_event_ids, sha256
 
 SCOPE = ("books/", "feedback/", "review/", "config/", "corpus/", GS)
 STATE = ".central-state.json"
@@ -185,7 +185,7 @@ def write_state(data: Path, **kw) -> None:
 #: 增量推（只扫、只比改了的文件）适用的表：主键里带 src_path，或一个文件就对应一组固定的主键（consumed 一个消费者一个文件、
 #: books 一册一个 yaml、workspaces）。字形库各表主键是实例 id 等、行会在文件间挪，照旧全量比。
 INCREMENTAL_TABLES = frozenset({"workspaces", "source_files", "books", "events", "consumed", "anchors",
-                                "verdicts", "pending_items", "list_rows", "ai_notes", "file_chunks", "files", "uid_ledger", *BLOB_TABLES})
+                                "verdicts", "pending_items", "list_rows", "ai_notes", "file_chunks", "files", "uid_ledger", "ctx_ruling", *BLOB_TABLES})
 FULL_SCAN_ENV = "GUJI_DB_FULL_SCAN"
 
 
@@ -1310,7 +1310,7 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
     from .._cv import RevGate
     rgate = RevGate(books_dir=data / "books")
     stale_ev = {r.key[1]: r.src_path for r in sc.rows
-                if r.tbl == "events" and not rgate.admits(r.cols.get("kind"), r.cols.get("target") or {})}
+                if r.tbl in EVENT_TABLES and not rgate.admits(r.cols.get("kind"), r.cols.get("target") or {})}
     from ..u_stamp import NO_U_ENV, no_u_message, no_u_rows
     no_u = {} if os.environ.get(NO_U_ENV) == "1" else no_u_rows(sc.rows, data)   # 册有账却没带 u 的新事件拒收
     from . import confirm_gate
@@ -1342,14 +1342,12 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
         if cur.fetchone():
             raise StaleBase(f"工作区 {sc.ws} 在 rev {base} 之后已有别人写入；先 guji db pull 再推")
         if no_u:                                               # 库里已有的照留（存量走 uid migrate-plan），只拦这次新推的
-            cur.execute("SELECT id FROM events WHERE ws = %s AND id = ANY(%s)", (sc.ws, list(no_u)))
-            new_nu = sorted(set(no_u) - {r[0] for r in cur.fetchall()})
+            new_nu = sorted(set(no_u) - known_event_ids(cur, sc.ws, no_u))
             if new_nu:
                 raise SystemExit(no_u_message(new_nu, no_u))
         confirm_gate.check(cur, sc.ws, new_confirm)
         if stale_ev:                                           # 库里已有的旧事件照留，只拦这次新推的
-            cur.execute("SELECT id FROM events WHERE ws = %s AND id = ANY(%s)", (sc.ws, list(stale_ev)))
-            new = sorted(set(stale_ev) - {r[0] for r in cur.fetchall()})
+            new = sorted(set(stale_ev) - known_event_ids(cur, sc.ws, stale_ev))
             if new:
                 raise SystemExit(f"{len(new)} 条新事件指向已换图源的册，锚里页表 rev 与册 yaml 的 source_rev 不符，"
                                  f"中心库拒收（{rgate.note()}）。如 {new[:3]}（{stale_ev[new[0]]}）。"
@@ -1698,7 +1696,7 @@ def _apply_renames(renamed: dict[str, str], *, merged: dict[str, bytes], local_o
         return []
     touched = []
     for rel, b in list(merged.items()):
-        if classify(rel) == "events" or rel not in remote:
+        if classify(rel) in EVENT_TABLES or rel not in remote:
             continue
         head, tail_r, tail_l = _split_append(b, remote[rel])
         nl = [_rename_ids(x, renamed) for x in tail_l]
@@ -1706,7 +1704,7 @@ def _apply_renames(renamed: dict[str, str], *, merged: dict[str, bytes], local_o
             merged[rel] = _join(head + tail_r + nl)
             touched.append(rel)
     for rel, path in local_only.items():
-        if classify(rel) == "events" or not path.exists() or path.suffix not in (".jsonl", ".json"):
+        if classify(rel) in EVENT_TABLES or not path.exists() or path.suffix not in (".jsonl", ".json"):
             continue
         t = path.read_text(encoding="utf-8")
         nt = _rename_ids(t, renamed)
@@ -1731,7 +1729,7 @@ def _local_new_event_ids(data: Path, tmp: Path, merged: dict[str, bytes], mine: 
     """本地有、库里没有的人裁事件 id（合并后的本地文件对库里那份）。"""
     ids: set[str] = set()
     for rel in sorted(mine):
-        if classify(rel) != "events":
+        if classify(rel) not in EVENT_TABLES:
             continue
         b = merged.get(rel)
         if b is None:
@@ -1839,7 +1837,7 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
         rp = tmp / rel
         if local.get(rel) == remote.get(rel):
             continue                                       # 两边改成一样
-        if classify(rel) == "events" and lp.exists() and rp.exists():
+        if classify(rel) in EVENT_TABLES and lp.exists() and rp.exists():
             merged[rel], ren = _merge_events(lp.read_bytes(), rp.read_bytes())
             renamed.update(ren)
             continue

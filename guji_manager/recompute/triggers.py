@@ -371,18 +371,23 @@ def scan(conn, ws: str, after: int, upto: int | None = None, *, books=None, excl
         streams = (["pin_state"] if KIND_PIN_STATE in kinds else []) + \
                   (list(RULING_STREAMS) if kinds & {KIND_RULING, KIND_CTX} else [])
         ph = ",".join(["%s"] * len(streams))
-        for r in _rows(conn, f"SELECT id, stream, kind, book, u, rev, raw FROM events WHERE ws = %s AND rev > %s "
-                             f"AND rev <= %s AND stream IN ({ph}) ORDER BY rev", (ws, after, upto, *streams)):
-            h = event_hit(r, u_page=u_page)
-            if h is None:
-                continue
-            if isinstance(h, Exception):
-                b = str(r.get("book") or "")
-                if not b or keep(b):
-                    sc.leftovers.append(str(h))
-                continue
-            if h.kind in kinds and keep(h.book):
-                hits.append(h)
+        qs = [(f"SELECT id, stream, kind, book, u, rev, raw FROM events WHERE ws = %s AND rev > %s "
+               f"AND rev <= %s AND stream IN ({ph}) ORDER BY rev", (ws, after, upto, *streams))]
+        if kinds & {KIND_RULING, KIND_CTX}:    # 大模型裁定 12-15 起在 ctx_ruling 表（没有 stream、kind 列，整张表都是 ctx_ruling）
+            qs.append(("SELECT id, 'rulings' AS stream, 'ctx_ruling' AS kind, book, u, rev, raw FROM ctx_ruling "
+                       "WHERE ws = %s AND rev > %s AND rev <= %s ORDER BY rev", (ws, after, upto)))
+        for sql, params in qs:
+            for r in _rows(conn, sql, params):
+                h = event_hit(r, u_page=u_page)
+                if h is None:
+                    continue
+                if isinstance(h, Exception):
+                    b = str(r.get("book") or "")
+                    if not b or keep(b):
+                        sc.leftovers.append(str(h))
+                    continue
+                if h.kind in kinds and keep(h.book):
+                    hits.append(h)
 
     if decision_since and KIND_RULING in kinds:
         dh, dleft = decision_hits(ws, decision_since, upto, seen=decision_seen, client=decision_client, keep=keep)

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from . import gitsource
 from .d1conn import JSON_COLS, Rollback, insert_stmts
 from .d1sql import NOW
-from .scope import BLOB_TABLES, TABLES, Row, ScanResult, fingerprint, scan_files, sha256
+from .scope import BLOB_TABLES, EVENT_TABLES, TABLES, Row, ScanResult, fingerprint, scan_files, sha256
 
 SCHEMA_FILE = "schema_d1.sql"
 #: files 一行 raw＋doc 到这么大就把原文放 R2（D1 一行上限 2 MB；与 Worker files.ts ROW_BUDGET 同口径）
@@ -220,6 +220,8 @@ def load_existing(cur, tbl: str, ws: str, paths: set[str] | None = None) -> dict
     if paths is not None:
         where += " AND src_path = ANY(%s)"
         args.append(sorted(paths))
+    if tbl == "events":     # 12-15：裁定搬进 ctx_ruling 后，events 里残留的旧 rulings 行（清旧行前）不参与差分，免得被当成「本地少了的行」
+        where += " AND stream <> 'rulings'"
     cur.execute(f"SELECT {sel}row_sha, src_line FROM {tbl} WHERE {where}", args)
     n = len(keys)
     return {tuple(r[:n]): (r[n], r[n + 1]) for r in cur.fetchall()}
@@ -414,7 +416,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                                                        {r.key for r in plan.inserts + plan.updates},
                                                        by_tbl.get("uid_ledger", []))
         from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
-        bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl == "events" for r in plan.inserts + plan.updates)
+        bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl in EVENT_TABLES for r in plan.inserts + plan.updates)
         if bad_ev:
             rep.invalid_events = [b.show() for b in bad_ev]
             if os.environ.get(ALLOW_INVALID_ENV) != "1":
