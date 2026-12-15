@@ -2,6 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.12] - 2026-12-15
+
+> 发版说明（GM2）：PATCH，配 cv 不变；只改字格身份账自检交单用的 cv，不碰 pipeline 产物。
+- PATCH（12-14，GM2）：字格身份账自检给文渊阁组三书（后汉书／三国志／汉书）交 uidsync 单时，cv 不低于 v0.11.5（`audit.CV_FLOOR_BY_WS`）。册钉的 cv 更早（0.10.62／0.11.4）会在 prep 的 status 段 GlyphMatchParams 校验失败（pair_clf_wyg 到 v0.11.5 才登记），失败单每台执行方轮流重交。uidsync 只把 main 包入账不重算，不改各书钉子。
+
 ## [0.8.11] - 2026-12-15
 
 > 发版说明（GM2）：PATCH，配 cv 不变；只改字格身份账自检（失败单不再循环重交），不碰 pipeline 产物。
