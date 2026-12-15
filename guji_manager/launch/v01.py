@@ -34,6 +34,11 @@ ALGO = {"seg_defect", "seg_col_unaligned", "seg_page_unaligned", "col_width_out_
 SOFT_MAX = 3
 
 
+def first_entry_rows(rows: list) -> list:
+    """第一次进库的字：lib_missing 且本书库 0 例（detail 以 all_zero 开头）。2c 判停要求清零（12-15 复盘）。"""
+    return [x for x in rows if x["reason"] == "lib_missing" and str(x.get("detail", "")).startswith("all_zero")]
+
+
 def lib_count_fn(ws: Path, text_id: str):
     """本书刻例数：优先中心库导出的 glyph_store/exemplars.jsonl（不含借库），没有再读 glyph.db。"""
     home = Path(os.environ.get("GUJI_DATA_HOME", Path.home() / ".guji-data"))
@@ -82,7 +87,9 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
     for x in algo:
         by_page[int(x["cell"].split(":")[1])].append(x)
     summ = {"book": book, "n": len(rows), "by_reason": dict(Counter(x["reason"] for x in rows).most_common()),
-            "algo": len(algo), "algo_pages": {p: [f'{x["cell"]} {x["reason"]} {x["char"]}' for x in v] for p, v in sorted(by_page.items())},
+            "algo": len(algo), "first_entry": len(first_entry_rows(rows)),
+            "first_entry_chars": sorted({x["ref"] for x in first_entry_rows(rows) if x["ref"]}),
+            "algo_pages": {p: [f'{x["cell"]} {x["reason"]} {x["char"]}' for x in v] for p, v in sorted(by_page.items())},
             "lib_counts_from": str(src) if src else None}
     (out / "summary.json").write_text(json.dumps(summ, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"rows": rows, "summary": summ}
@@ -269,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
                     "套书（workspace.yaml text_layout.mode=vol-collection-juan）必给「shang:12-16,qin:1」")
     ap.add_argument("--gate-only", action="store_true", help="只判停、出收口清单")
     ap.add_argument("--force", action="store_true", help="有算法再处理也往下走（只在人定放行时用）")
+    ap.add_argument("--allow-first-entry", action="store_true",
+                    help="本书库 0 例的新字（lib_missing/all_zero）还有剩也往下走（2c 没做完时的人定放行，须在收口单写明）")
     ap.add_argument("--promote", metavar="WHY", help="顺手把包标 main（写令牌），WHY 是 dev cv 包进 main 的理由")
     ap.add_argument("--chapter", help="book-text 章号（三位，如 001）；不给按册配置 volume 推，推不出时取册号数字补成三位")
     ap.add_argument("--no-fetch", action="store_true", help="沙箱里已有该包，不重取")
@@ -302,6 +311,12 @@ def main(argv: list[str] | None = None) -> int:
         for x in g["rows"]:              # 人看过、定为修不了也不值得再跑的（如空页墨点）：转留人审，交接单单列
             if x["fate"] == "算法再处理":
                 x["fate"] = "留人审（切分残留，--force）"
+    if s["first_entry"]:
+        chars = "".join(s["first_entry_chars"])
+        print(f"✗ 第一次进库的新字还有 {s['first_entry']} 格（{len(s['first_entry_chars'])} 字：{chars[:60]}），2c 没做完：先出新字快审页入库再出 v0.1"
+              f"（guji-agent「lib_missing 新字快审」；清单 {out}/cells.tsv 里 detail=all_zero:*）")
+        if not a.allow_first_entry:
+            return 2
     if a.gate_only:
         return 0
     if not (a.book_text and a.title):
