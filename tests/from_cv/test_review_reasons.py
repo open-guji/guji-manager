@@ -603,8 +603,8 @@ def test_variant_pair_narrowed():
         Cell(id="v:1:1:2", char="甲", ref="職", cands=[["甲", .9], ["軄", .8]]),         # 边只在陪衬候选 → 不算
         Cell(id="v:1:1:3", char="晝", ref="畫", cands=[["晝", .9]]),                     # T3 → 不算
     ]
-    ctx = build_context(cells, lib_n=lambda ch: 50, are_variants=var, edge_tier=et, near_pairs=frozenset())
-    assert [classify(c, ctx) for c in cells] == [R.VARIANT_PAIR, R.REF_FINAL_DIFF, R.REF_FINAL_DIFF]
+    ctx = build_context(cells, lib_n=lambda ch: 50, are_variants=var, edge_tier=et)
+    assert [classify(c, ctx) for c in cells] == [R.VARIANT_PAIR, R.REF_FINAL_DIFF, R.NEAR_FORM_GUARD]  # 畫晝已登记形近对（12-15 起全登记对归形近字）
     # 不给分型（旧 cv）：T3 也照旧算
     ctx2 = build_context(cells, lib_n=lambda ch: 50, are_variants=var)
     assert classify(cells[2], ctx2) is R.VARIANT_PAIR
