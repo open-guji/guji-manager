@@ -515,11 +515,24 @@ def _tier_relaxed(ch: str, machine: str, same, ref_tier: str) -> bool:
     return ref_tier in ("high", "mid") and bool(machine) and same(ch, machine)
 
 
+# 机器首选质量差、ref_gap 里 AI 推翻机器首选多半是对的书：不套 ref_gap 推翻硬拦（SJ 12-15：史記 24 格看图抽样 AI 对 17、机器首选 0 对；
+# 全唐文人裁回放则 6/6 错，所以不能一刀切）。暂定史記；用环境变量 GUJI_REF_GAP_OVERTURN_OK_BOOKS（逗号分隔书 id）追加
+REF_GAP_OVERTURN_OK_BOOKS = {"988g3f0wsu", "史記"}
+
+
+def ref_gap_overturn_hold_for(book: str | None) -> bool:
+    import os
+    ok = REF_GAP_OVERTURN_OK_BOOKS | {x.strip() for x in os.environ.get("GUJI_REF_GAP_OVERTURN_OK_BOOKS", "").split(",") if x.strip()}
+    name = _wenyi_scope(book, None)[0]      # 环境变量 GUJI_WENYI_BOOK（书名）也认，ctx_ruling 路径没传 book 时靠它
+    return (book or "") not in ok and (name or "") not in ok
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
                  ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
                  lib1: tuple[str, float, float] | None = None, diff_hold: bool = False, ref_tier: str = "very_high",
+                 ref_gap_overturn_hold: bool = True,
                  zi: tuple[str, float, float] | None = None, strict: bool = False) -> str | None:
     """AI 放行闸（用户 12-13 改口径：**高置信即放，不要第二证据**；中置信要 ≥1 个其他证据；低置信不放；硬拦项不论置信度都拦。
     各档定义见 guji-agent ``3a放行规则-各档定义.md``。``strict=True`` 走 12-03 旧口径（G 档须看图／检索、C 组外不放、A 须同组、B 受 diff_hold 约束），
@@ -605,7 +618,7 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         return _DIFF_HOLD_MSG.format(ch=ch, machine=machine, ref=ref)
     # ref_gap 推翻机器首选一律不放（GM3 12-15）：全唐文 241 格人裁回放，两路高置信同字放 33 格，AI＝机器首选 27 格 0 错，
     # 推翻机器首选 6 格全错（刻形字对、文意给通行字）；混用字组（A 档）按文意判，不在此限
-    if tier != "A" and not ref and machine and not same(ch, machine) \
+    if ref_gap_overturn_hold and tier != "A" and not ref and machine and not same(ch, machine) \
             and not (ref_coord and same(ch, ref_coord) and coord_agree and coord_agree[1] >= 4 and coord_agree[0] >= 3):   # K 档（coord 整理本字有邻格佐证）不在此限
         return (f"整理本无字且 AI 字「{ch}」推翻机器首选「{machine}」（ref_gap 回放 6/6 错，12-15），留人审")
     if high:
@@ -714,7 +727,8 @@ def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
     return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
-                        ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True, ref_tier=ref_tier)
+                        ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True, ref_tier=ref_tier,
+                        ref_gap_overturn_hold=ref_gap_overturn_hold_for(book))
 
 
 def _notes_index(store, book: str) -> dict | None:
