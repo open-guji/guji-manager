@@ -194,8 +194,8 @@ def main(argv=None) -> int:
     ap.add_argument("--book", help="册（行里没有 book 时用）")
     ap.add_argument("--groups", default="jys", help="授权多数票的组，逗号分隔（缺省 jys）")
     ap.add_argument("--batch", help="事件批次名（--apply 必给，如 M-qtw-jys-1204）")
-    ap.add_argument("--release", action="store_true", help="按普通 AI 放行 confirm 写（用户 12-14 PST 令：多数票都放行）；缺省仍写低置信 M 档")
-    ap.add_argument("--upgrade-batch", default="", help="--release 时：这些批次（逗号分隔）写过的 AI 钉不算「已有钉」，重写成放行")
+    ap.add_argument("--low-conf", action="store_true", help="写低置信 M 档（旧口径，12-04 v3 10.2；用户 12-14 PST 令起缺省按放行写）")
+    ap.add_argument("--upgrade-batch", default="", help="这些批次（逗号分隔）写过的 AI 钉不算「已有钉」，重写成放行")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -226,7 +226,7 @@ def main(argv=None) -> int:
         raise SystemExit("✗ --apply 要给 --batch")
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     gate = log._rev_gate()
-    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=a.release) for i, (r, ch, v) in enumerate(ok, 1)]
+    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf) for i, (r, ch, v) in enumerate(ok, 1)]
     from ..u_stamp import stamp_strict
     stamp_strict(evs)
     n = log.append(evs)
