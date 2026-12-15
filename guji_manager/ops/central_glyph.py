@@ -4,6 +4,7 @@ datastore 在第 1 层，不 import 聚类；这里（第 4 层）把聚类层�
 ``close-check`` 共用（原先的 ``guji store`` 0.6.0 已删）。"""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 
@@ -25,7 +26,6 @@ def rebuild_db(ws_dir: Path, store: Path, db_path: Path, extras: list[Path] | No
     wcfg = yaml.safe_load((Path(ws_dir) / "workspace.yaml").read_text(encoding="utf-8")) or {}
     if extras is None and ((wcfg.get("glyph_lib") or {}).get("borrow")):
         raise SystemExit("workspace.yaml 配了 glyph_lib.borrow（借库），这条路径没解析借库；请用 guji db pull")
-    import os
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # 派生表示按 CPU 数多进程算，同 `glyph-db rebuild` 缺省（库内容与单进程逐行相同；新机器 `db pull`
     # 里这一步原是单进程，殿本约 160 s）
@@ -46,9 +46,35 @@ def rebuild_db(ws_dir: Path, store: Path, db_path: Path, extras: list[Path] | No
         _drop_sqlite_files(part)
         raise
     _drop_sqlite_files(db_path, main=False)   # 旧库留下的回滚日志不能挂到新库上（会被当热日志回滚进去）
-    os.replace(part, db_path)
+    replace_with_retry(part, db_path)
     _drop_sqlite_files(part, main=False)
     return summary
+
+
+def _is_busy_error(e: OSError) -> bool:
+    """Windows 上文件被占用：WinError 32（共享冲突）、33（锁冲突）、5（拒绝访问，常是杀毒/索引刚扫过）。"""
+    return isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32, 33)
+
+
+def replace_with_retry(src, dst, *, tries: int = 8, delay: float = 0.5, sleep=None) -> None:
+    """``os.replace``，遇 Windows 文件被占用（WinError 32 等）时先回收遗留 sqlite 连接、再有限重试。
+
+    史記 743MB 库在 Windows 上 db pull 末步换名报 WinError 32（12-15 CV3）：自检连接对象还没被回收、
+    或杀毒/索引正扫新文件。换名前 gc 一次让没关的 sqlite3 连接析构，之后按 0.5s 起指数退避最多试 ``tries`` 次
+    （总等待约 1 分钟）；其他错误、或重试用尽，原样抛出。"""
+    import gc
+    import time
+    sleep = sleep or time.sleep
+    gc.collect()
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as e:
+            if not _is_busy_error(e) or i == tries - 1:
+                raise
+            gc.collect()
+            sleep(min(delay * (2 ** i), 10.0))
 
 
 def _drop_sqlite_files(db_path: Path, *, main: bool = True) -> None:

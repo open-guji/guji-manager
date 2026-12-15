@@ -1,6 +1,6 @@
 """字格身份账自检：有账的书，每册现行 main 包入过账没有（11-25 主线程：标 main 钩子靠不住，要兜底）。
 
-判断（只读，便宜）：中心库 ``events``（stream=uid）里这册最晚一行的入账时间晚于 main 指针时间，就算入过
+判断（只读，便宜）：中心库 ``uid_ledger`` 表里这册最晚一行的入账时间晚于 main 指针时间，就算入过
 （``sync`` 入了页行；包的切分没变时也写一笔 page 0「已对过」记号，带 ``label``）；否则算缺。main 指针一律从 R2 ``main-ptr`` 读（键名带时间）。缺的册看指针里有没有 ``manager_version``
 （0.6.16 起标 main 时记），没有或低于 ``MIN_MANAGER``，就是旧 manager 标的（钩子不在），一并报出来。
 
@@ -133,7 +133,7 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "uid-audit", s
     conn = d1conn.connect()
     src = _client()
     cur = conn.cursor()
-    # 每个 ws 只探一行（走 events_ws_stream_book 索引），不再 DISTINCT 扫全部 uid 事件（12-09 D1 读量排查）
+    # 每个 ws 只探一行（走 uid_ledger 的主键前缀），不 DISTINCT 扫全表（12-09 D1 读量排查）
     cur.execute("SELECT ws FROM workspaces w WHERE EXISTS (SELECT 1 FROM uid_ledger e WHERE e.ws = w.ws)")
     wss = sorted(r[0] for r in cur.fetchall())
     gaps = []

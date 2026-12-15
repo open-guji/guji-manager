@@ -52,6 +52,21 @@ _GARBLE = {"ctx_garble_shape", "shadow_veto", "ctx_garble_rare"}
 _VARIANT = {"ref_lib_variant", "variant_indirect", "replace_form", "channel_off"}
 
 
+def _same_sem(a: str | None, b: str | None) -> bool:
+    """两字相同或同语义（码位异体：宫/宮、彝/彞、淸/清）；变体表读不到时退回字面相等。"""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    try:
+        from ..output.same_char import _variant_map
+        vm = _variant_map()
+        return vm.semantic(a) == vm.semantic(b)
+    except Exception:
+        return False
+
+
+
 def ref_missing(ch: str | None) -> bool:
     """整理本这位是〓（私用码未定字）、□（Kanripo 阙字占位，2026-12-11 起算缺字：此前把 □ 当真参校字，全唐文约 140 格被误标 lib_missing／near_form_guard／ref_final_diff）、▣（以图代字，2026-11-16 起与〓分开，见 cv `utils/gap.py`）、缅甸文占位或私用码（没码位的生僻字）。私用码（U+E000–F8FF、15／16 平面）11-07 起也算（A24 R01 核实，
     sheldon 同意）：史記整理本直接带私用码，不是殿本那套缅文占位；原先它们落 P02／L01。"""
@@ -87,7 +102,7 @@ class Cell:
     bleed: bool = False                                # cell_shrink 给这格打了 boundary_ink 旗（框线／邻字墨溢进格框，A22 11-08 L04 残片判据第 2 条）；没读到就是 False
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
     wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
-    evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`，行可为 页:列:行 或整列 页:列）里的格：evict_review 码、机器判的 seg_defect 不再算（T27；12-14 扩到整列与机器 seg_defect）
+    evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`，行可为 页:列:行 或整列 页:列）里的格：evict_review 码、机器判的 seg_defect、整页/整列对不上（S01/S02，12-15 框已看图核对、真因是整理本对不上）不再算（T27；12-14 扩到整列与机器 seg_defect）
     stage_gap: str = ""                                # 本格所在页／列的管线缺件（C01 detail）：ref_corpus（整理本配了读不到）／alt_cols（备选切分列键对不上）；空＝无
     frag: bool = False                                 # 格框明显小于本页同类格（半截字、墨点、框角），见 `FRAG_REL`；没读到 cell_shrink 就是 False
 
@@ -115,8 +130,18 @@ class Cell:
     def strong_agree(self) -> bool:
         """机器字＝整理本字＝库首位，库首位分 ≥ STRONG_AGREE_COV。"""
         try:
-            return (self.has_ref and bool(self.char) and self.char == self.ref and self.top == self.ref
+            return (self.has_ref and bool(self.char) and _same_sem(self.char, self.ref) and _same_sem(self.top, self.ref)
                     and float(self.cands[0][1]) >= STRONG_AGREE_COV)
+        except (TypeError, ValueError, IndexError):
+            return False
+
+    @property
+    def top_clear(self) -> bool:
+        """机器字＝库首位且分 ≥ STRONG_AGREE_COV（不看整理本）。并格嫌疑（宽高比）遇到它不成立：
+        全唐文 12-15 回测 65 册 1,941,953 格，宽高比判据命中 13,859 格，其中 13,810 格库首位分≥0.95，
+        看图都是旦／且／之／王／人／入 这类本来就扁的单字（真并格的字块认不出高分）。"""
+        try:
+            return bool(self.char) and self.char == self.top and float(self.cands[0][1]) >= STRONG_AGREE_COV
         except (TypeError, ValueError, IndexError):
             return False
 
@@ -124,7 +149,7 @@ class Cell:
     def seg_evidence(self) -> bool:
         """切坏的硬证据（并格嫌疑、碎片、夹注不均、人标/自检标）：有它的格不因机器＝参校而豁免 seg_defect。"""
         return (self.cls == "seg_defect" or self.src == SELFCHECK_SRC or JIAZHU_UNEVEN in self.codes
-                or (self.wide and not self.strong_agree) or (self.frag and not self.ref))
+                or (self.wide and not self.strong_agree and not self.top_clear) or (self.frag and not self.ref))
 
 
 @dataclass
@@ -423,18 +448,18 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
         or (not c.evict_verified and (
             (bool(c.codes & {"seg_defect"}) and not c.strong_agree) or JIAZHU_UNEVEN in c.codes
-            or (c.wide and not c.strong_agree)
+            or (c.wide and not c.strong_agree and not c.top_clear)
             or (c.frag and not c.ref and not is_symbol_cell(c)))),
     # X06：撤库重审闸退回的格（原挂 seg_defect 名下，12-11 拆出）；有切坏硬证据的先归 S04（上一行优先级更小）
     R.EVICT_RECHECK: lambda c, x: EVICT_REVIEW in c.codes and not c.evict_verified,
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
-    R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and (
+    R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and not c.evict_verified and (
         (not c.has_ref and not ref_missing(c.ref) and x.page_noref[_page(c.id)] >= PAGE_MIN)
         or (c.has_ref and c.char != c.ref and not c.group and (c.col_agree is None or c.col_agree < COL_AGREE_MAX)
             and x.page_weak[_page(c.id)] >= PAGE_MIN)),
-    R.SEG_COL_UNALIGNED: lambda c, x: not c.ref and not c.ref_by_design and x.col_noref[_col(c.id)] >= COL_MIN,
+    R.SEG_COL_UNALIGNED: lambda c, x: not c.ref and not c.ref_by_design and not c.evict_verified and x.col_noref[_col(c.id)] >= COL_MIN,
     R.HARD_PAIR: _hard_pair,
     R.GROUP_ABSTAIN: lambda c, x: _group_kind(c, x) is R.GROUP_ABSTAIN,
     R.GROUP_CONFLICT: lambda c, x: _group_kind(c, x) is R.GROUP_CONFLICT,
@@ -497,7 +522,7 @@ def seg_kind_of(c: Cell) -> str:
         return JIAZHU_UNEVEN
     if EVICT_REVIEW in c.codes and not c.evict_verified and c.seg_evidence:
         return EVICT_REVIEW
-    if c.wide:
+    if c.wide and not c.top_clear:
         return "merged"
     if c.bleed:
         return "bleed"

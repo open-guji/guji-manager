@@ -43,8 +43,11 @@ def test_strong_agree_not_seg_defect():
     assert classify(_strong(doubts=["seg_defect"]), Context()) is not R.SEG_DEFECT
     # 分不够高、或机器≠参校：照旧归 S04
     assert classify(_cell(wide=True), Context()) is R.SEG_DEFECT
+    assert classify(_cell(wide=True, cands=[["人", 0.8]]), Context()) is R.SEG_DEFECT
     assert classify(_cell(doubts=["seg_defect"]), Context()) is R.SEG_DEFECT
-    assert classify(_strong(ref="入", wide=True), Context()) is R.SEG_DEFECT
+    # 12-15：机器字＝库首位且≥0.95 时宽高比不算并格证据（旦/且、之 这类扁字，参校不同也不归切分）
+    assert classify(_strong(ref="入", wide=True), Context()) is not R.SEG_DEFECT
+    assert classify(_strong(doubts=["seg_defect"], ref="入"), Context()) is R.SEG_DEFECT
     # 人标切坏、自检标的格不豁免
     assert classify(_strong(cls="seg_defect"), Context()) is R.SEG_DEFECT
 
@@ -105,6 +108,19 @@ def test_verified_column_suppresses_machine_seg_defect(tmp_path):
     (tmp_path / "seg-verified.txt").write_text("17:3  # 整列\n", encoding="utf-8")
     assert _verified_cells(tmp_path) == {"17:3"}
     assert classify(_cell(wide=True), Context()) is R.SEG_DEFECT
+    assert classify(_cell(wide=True, cands=[["人", 0.8]]), Context()) is R.SEG_DEFECT
     assert classify(_cell(wide=True, evict_verified=True), Context()) is not R.SEG_DEFECT
     assert classify(_cell(doubts=["seg_defect"], evict_verified=True), Context()) is not R.SEG_DEFECT
     assert classify(_cell(cls="seg_defect", evict_verified=True), Context()) is R.SEG_DEFECT
+
+
+def test_verified_cells_not_unaligned():
+    """12-15：切分线核过框无误的列，整页/整列对不上不再归 S01/S02（真因是整理本缺这半叶，落到参校类）。"""
+    from guji_manager.review.reasons import _col, _page
+    ctx = Context()
+    c = _cell(ref="")
+    ctx.col_noref[_col(c.id)] = 9
+    ctx.page_noref[_page(c.id)] = 20
+    assert classify(c, ctx) in (R.SEG_PAGE_UNALIGNED, R.SEG_COL_UNALIGNED)
+    cv = _cell(ref="", evict_verified=True)
+    assert classify(cv, ctx) not in (R.SEG_PAGE_UNALIGNED, R.SEG_COL_UNALIGNED)

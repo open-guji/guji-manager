@@ -34,7 +34,7 @@ A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]{0,2})$")
 
 
 def ledger_from_raws(book: str, raws) -> Ledger:
-    """中心库 events（stream=uid）的 raw 列（按 src_line 排好）→ Ledger（不落盘）。"""
+    """中心库 uid_ledger 表的 raw 列（按 src_line 排好）→ Ledger（不落盘）。"""
     lines = []
     for r in raws:
         d = json.loads(r) if isinstance(r, str) else r

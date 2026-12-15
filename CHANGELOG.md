@@ -4,6 +4,13 @@
 
 ## [未发版]
 
+## [0.8.16] - 2026-12-15
+
+> 发版说明（GM2）：PATCH，配 cv 不变；Windows 上 `guji db pull` 重建 glyph.db 末步换名遇文件被占用（WinError 32）改为先 gc 再有限重试（CV3 报史記 743MB 库）。
+- PATCH（12-15，Web）：清旧路径：importer 差分不再排除 events 里的 rulings（旧行已清）；字格身份账、裁定相关的注释与文档改指 uid_ledger／ctx_ruling。
+- PATCH（12-15，Web）：删 `confirm_gate`（push 时拒收新的 events 单字人裁）：Worker v0.1.50／0.1.55 已在服务端硬拦（400 `confirm_moved`），events 里 confirm 已全删。`guji decision from-events` 出口保留，测试挪到 `tests/test_divert_event_files.py`。
+- PATCH（12-15，GM2）：`guji db pull` 重建 glyph.db 末步换名遇 Windows WinError 32/33/5（文件被占用）时，先 gc 回收遗留 sqlite 连接再有限重试（0.5s 起指数退避、最多 8 次）；其他错误照旧抛出。
+
 ## [0.8.15] - 2026-12-15
 
 > 发版说明（GM4）：PATCH，配 cv 不变；网站「磨损、污渍」勾选 no_glyph_lib 贯通 land-web／cellvotes（另带 Web 的 uid archive-ready）。不碰 pipeline 产物。
