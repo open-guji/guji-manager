@@ -637,3 +637,28 @@ CREATE TABLE IF NOT EXISTS uid_ledger (
   FOREIGN KEY (ws) REFERENCES workspaces(ws)
 );
 CREATE INDEX IF NOT EXISTS uid_ledger_book_ts ON uid_ledger (ws, book, ts);
+
+-- 12-15 大模型文意裁定独立表（与 Worker d1/schema.sql 一致）
+CREATE TABLE IF NOT EXISTS ctx_ruling (
+  "ws" TEXT NOT NULL,
+  "src_path" TEXT NOT NULL,
+  "id" TEXT NOT NULL,
+  "book" TEXT,
+  "ts" TEXT,
+  "src_line" INTEGER NOT NULL,
+  "raw" TEXT NOT NULL,
+  "rev" INTEGER NOT NULL,
+  "ingested_at" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  "row_sha" TEXT,
+  -- 大模型文意裁定（feedback/rulings/<批次>.jsonl）；以下由 raw 现算，manager 别写这几列
+  "cell" TEXT GENERATED ALWAYS AS (json_extract(raw, '$.payload.cell')) VIRTUAL,
+  "u" INTEGER GENERATED ALWAYS AS (CASE WHEN json_type(raw, '$.payload.u') = 'integer' THEN json_extract(raw, '$.payload.u') END) VIRTUAL,
+  "grp" TEXT GENERATED ALWAYS AS (json_extract(raw, '$.payload.group')) VIRTUAL,
+  "prompt_ver" TEXT GENERATED ALWAYS AS (json_extract(raw, '$.payload.prompt_ver')) VIRTUAL,
+  "ctx_hash" TEXT GENERATED ALWAYS AS (json_extract(raw, '$.payload.ctx.hash')) VIRTUAL,
+  PRIMARY KEY ("ws", "src_path", "id"),
+  FOREIGN KEY (ws) REFERENCES workspaces(ws)
+);
+CREATE INDEX IF NOT EXISTS ctx_ruling_book_ts ON ctx_ruling (ws, book, ts);
+CREATE INDEX IF NOT EXISTS ctx_ruling_hash ON ctx_ruling (ws, ctx_hash);
+CREATE INDEX IF NOT EXISTS ctx_ruling_u ON ctx_ruling (ws, u) WHERE u IS NOT NULL;

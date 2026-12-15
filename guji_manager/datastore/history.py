@@ -18,7 +18,7 @@ import json
 DEFAULT_TABLES = ("files", "source_files")
 #: 允许查的表：pk 第一列是 src_path 的（events、consumed 等逐行表的 pk 是 [src_path, id]，可按文件查）
 PATH_TABLES = {"files", "source_files", "events", "consumed", "anchors", "anchor_patches_meta", "verdicts",
-               "list_rows", "pending_items", "ai_notes", "corpus_files", "file_chunks", "uid_ledger"}
+               "list_rows", "pending_items", "ai_notes", "corpus_files", "file_chunks", "uid_ledger", "ctx_ruling"}
 
 
 def _rows(cur, sql: str, params) -> list[tuple]:

@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from .scope import BLOB_TABLES, GS, classify, scan_files, sha256
+from .scope import BLOB_TABLES, EVENT_TABLES, GS, classify, known_event_ids, scan_files, sha256
 from .workcopy import (
     APPEND_ONLY,
     STATE,
@@ -397,7 +397,7 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
     from .._cv import RevGate
     rgate = RevGate(books_dir=data / "books")
     stale_ev = {r.key[1]: r.src_path for r in sc.rows
-                if r.tbl == "events" and not rgate.admits(r.cols.get("kind"), r.cols.get("target") or {})}
+                if r.tbl in EVENT_TABLES and not rgate.admits(r.cols.get("kind"), r.cols.get("target") or {})}
     from ..u_stamp import NO_U_ENV, no_u_message, no_u_rows
     no_u = {} if os.environ.get(NO_U_ENV) == "1" else no_u_rows(sc.rows, data)   # 册有账却没带 u 的新事件拒收
     from . import confirm_gate
@@ -428,14 +428,12 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
         cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (ws, g))
         others["any"] = cur.fetchone() is not None
         if no_u:                                               # 库里已有的照留（存量走 uid migrate-plan），只拦这次新推的
-            cur.execute("SELECT id FROM events WHERE ws = %s AND id = ANY(%s)", (ws, list(no_u)))
-            new_nu = sorted(set(no_u) - {r[0] for r in cur.fetchall()})
+            new_nu = sorted(set(no_u) - known_event_ids(cur, ws, no_u))
             if new_nu:
                 raise SystemExit(no_u_message(new_nu, no_u))
         confirm_gate.check(cur, ws, new_confirm)
         if stale_ev:
-            cur.execute("SELECT id FROM events WHERE ws = %s AND id = ANY(%s)", (ws, list(stale_ev)))
-            new = sorted(set(stale_ev) - {r[0] for r in cur.fetchall()})
+            new = sorted(set(stale_ev) - known_event_ids(cur, ws, stale_ev))
             if new:
                 raise SystemExit(f"{len(new)} 条新事件指向已换图源的册、页表 rev 不符，中心库拒收（如 {new[:3]}）")
 
@@ -513,7 +511,7 @@ def sync_only(src, conn, ws_dir: Path, only, *, actor: str | None, cache=None, b
         if rel not in texts or not lp.exists():
             conflicts.append(rel)
             continue
-        if classify(rel) == "events":
+        if classify(rel) in EVENT_TABLES:
             b, ren = _merge_events(lp.read_bytes(), texts[rel])
             if ren:
                 raise SyncConflict(f"{rel} 两边新事件撞号要重编（{list(ren)[:3]}），重编会改到范围外的引用；请整体 guji db sync")

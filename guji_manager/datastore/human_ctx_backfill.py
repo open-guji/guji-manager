@@ -80,7 +80,7 @@ def check_import(ir: dict, n_rows: int, n_files: int) -> None:
     bad = []
     for tbl, c in (ir.get("per_table") or {}).items():
         ins, upd, dele = c.get("insert", 0), c.get("update", 0), c.get("delete", 0)
-        if tbl == "events":
+        if tbl == "ctx_ruling":           # 12-15 起裁定在 ctx_ruling 表
             if ins or dele or upd != n_rows:
                 bad.append(f"{tbl} {c}（应只改 {n_rows} 行）")
         elif tbl == "source_files":
@@ -94,9 +94,9 @@ def check_import(ir: dict, n_rows: int, n_files: int) -> None:
 
 def _ws_with_hits(cur) -> dict[str, list[str]]:
     ms, bs = sorted(_models()), sorted(_batches())
-    cur.execute("SELECT ws, src_path FROM events WHERE kind = 'ctx_ruling' AND json_extract(raw, '$.payload.level') IS NULL AND ("
+    cur.execute("SELECT ws, src_path FROM ctx_ruling WHERE json_extract(raw, '$.payload.level') IS NULL AND ("
                 "json_extract(raw, '$.payload.model') IN (" + ", ".join(["%s"] * len(ms)) + ") OR "
-                "(CASE WHEN instr(batch, '~') > 0 THEN substr(batch, 1, instr(batch, '~') - 1) ELSE batch END) IN ("
+                "(CASE WHEN instr(json_extract(raw, '$.batch'), '~') > 0 THEN substr(json_extract(raw, '$.batch'), 1, instr(json_extract(raw, '$.batch'), '~') - 1) ELSE json_extract(raw, '$.batch') END) IN ("
                 + ", ".join(["%s"] * len(bs)) + ")) GROUP BY ws, src_path ORDER BY ws, src_path", ms + bs)
     out: dict[str, list[str]] = {}
     for ws, p in cur.fetchall():

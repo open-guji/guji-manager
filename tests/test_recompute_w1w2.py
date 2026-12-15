@@ -45,6 +45,7 @@ class _Conn:
             CREATE TABLE changes (rev INTEGER PRIMARY KEY, at TEXT, tbl TEXT, op TEXT, ws TEXT, pk TEXT);
             CREATE TABLE events (ws TEXT, src_path TEXT, id TEXT, stream TEXT, kind TEXT, book TEXT, u INTEGER,
                                  rev INTEGER, raw TEXT);
+            CREATE TABLE ctx_ruling (ws TEXT, src_path TEXT, id TEXT, book TEXT, u INTEGER, rev INTEGER, raw TEXT);
             CREATE TABLE books (ws TEXT, book TEXT, raw TEXT, rev INTEGER);
             CREATE TABLE files (ws TEXT, src_path TEXT, raw TEXT);
             CREATE TABLE corpus_files (ws TEXT, src_path TEXT, sha256 TEXT);
