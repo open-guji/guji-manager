@@ -400,8 +400,6 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
                 if r.tbl in EVENT_TABLES and not rgate.admits(r.cols.get("kind"), r.cols.get("target") or {})}
     from ..u_stamp import NO_U_ENV, no_u_message, no_u_rows
     no_u = {} if os.environ.get(NO_U_ENV) == "1" else no_u_rows(sc.rows, data)   # 册有账却没带 u 的新事件拒收
-    from . import confirm_gate
-    new_confirm = confirm_gate.confirm_rows(sc.rows)                              # 单字人裁不再进 events（12-13）
     if any(c.startswith(("books/", "corpus/", "config/")) for c in changed):
         from .._cv import push_problems
         problems = push_problems(ws_dir)
@@ -431,7 +429,6 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
             new_nu = sorted(set(no_u) - known_event_ids(cur, ws, no_u))
             if new_nu:
                 raise SystemExit(no_u_message(new_nu, no_u))
-        confirm_gate.check(cur, ws, new_confirm)
         if stale_ev:
             new = sorted(set(stale_ev) - known_event_ids(cur, ws, stale_ev))
             if new:
