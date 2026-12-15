@@ -220,7 +220,7 @@ class Access:
             base = _url(spec)
             tok = self._token(JOBS_TOKEN_ENV, JOBS_ROLE, base)
             backend = jobs_d1._HttpBackend(base, [tok])
-        else:       # pg-tunnel：Postgres 另要口令和角色名，没有同样的核对办法
+        else:       # 其余（postgres 等）没有同样的核对办法
             raise ApiError("unsupported_backend", database="jobs")
         conn = jobs_d1.JobsConn(ReadOnlyBackend(backend))
         self._open.append(conn)

@@ -23,7 +23,7 @@ except ModuleNotFoundError:             # 3.10：没有 tomllib，用极简解�
 USER_FILE = Path("~/.config/guji/databases.toml")
 #: 单项环境变量盖哪个键：env_url → url、env_db → db、env_path → path（driver 随之改 sqlite）、env_user → user
 _ENV_KEYS = {"env_url": "url", "env_db": "db", "env_path": "path", "env_user": "user"}
-DRIVERS = ("d1-worker", "sqlite", "pg-tunnel", "postgres")
+DRIVERS = ("d1-worker", "sqlite", "postgres")
 
 
 def _parse_min(text: str) -> dict:
