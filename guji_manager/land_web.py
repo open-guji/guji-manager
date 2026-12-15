@@ -81,7 +81,10 @@ def ledger_u_sets(db, ws: str, vols) -> dict[str, set[int]]:
     out: dict[str, set[int]] = {}
     for vol in sorted({v for v in vols if v}):
         allu: set[int] = set()
-        for r in q(db, "SELECT raw FROM events WHERE ws = ? AND src_path = ?", [ws, f"feedback/uid/{vol}.jsonl"]):
+        path = f"feedback/uid/{vol}.jsonl"
+        rows = q(db, "SELECT raw FROM uid_ledger WHERE ws = ? AND src_path = ?", [ws, path]) \
+            or q(db, "SELECT raw FROM events WHERE ws = ? AND src_path = ?", [ws, path])   # 搬家前的册还在 events
+        for r in rows:
             try:
                 d = _json.loads(r["raw"])
             except (ValueError, TypeError):

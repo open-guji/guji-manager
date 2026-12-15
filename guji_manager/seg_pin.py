@@ -36,6 +36,7 @@
     --kind 5=blank         第 5 格改成空位钉（blank）；改回正文用 --kind 5=char
     --kind 7-9=blank       第 7 到 9 格一起改
     --kind 7a=blank        只改夹注右行（a）那半；改回用 --kind 7a=jiazhu（按半边写成 jiazhu_a／jiazhu_b）
+    --kind 7=jiazhu        整格（含被切成整格的夹注行）按列宽对半拆成 a／b 两半（格数不变，y 照旧；半宽可再 --move 7a.x0=… 微调）
     --kind 8=solo          第 8 格改成單行小注（jiazhu_solo，sub 空；框宽照旧，要收窄另用 --move 8.x1=…）；改回正文用 --kind 8=char
 
 正文格（不带 a／b，含單行小注）只认 char、blank、solo；夹注半边只认 jiazhu、blank。夹注整组（不写半边）改 blank 两半一起改。
@@ -212,12 +213,22 @@ def apply_edit(cells: list[dict], edit: tuple[str, str], content_x: tuple[float,
         lo, hi, sub = parse_slot_ref(s)
         hit = 0
         for i in [_find(groups, n) for n in range(lo, hi + 1)]:
-            for c in groups[i]:
+            g = groups[i]
+            if want == "jiazhu" and sub is None and len(g) == 1 and not g[0].get("sub"):
+                # 整格改夹注：正文格（含被切成整格的夹注行）按列宽对半拆成 a（右，x 大）、b（左，x 小）两半，
+                # 格数不变、y 照旧；半边宽之后可用 --move 7a.x0=… 微调。起因：汉书 12:4:8、15:121:1 夹注行被切成整格。
+                c = g[0]
+                xm = (c["x0"] + c["x1"]) / 2.0
+                groups[i] = [dict(c, sub="a", kind="jiazhu_a", x0=xm),
+                             dict(c, sub="b", kind="jiazhu_b", x1=xm)]
+                hit += 1
+                continue
+            for c in g:
                 half = c.get("sub") or None
                 if sub is not None and half != sub:
                     continue
                 if half is None and want == "jiazhu":
-                    raise PinError(f"--kind {arg}：第 {c['slot']} 格是正文格，不能改成夹注（改夹注用 --ys 或手写）")
+                    raise PinError(f"--kind {arg}：第 {c['slot']} 格不是单一正文格，不能改成夹注")
                 if half is not None and want == "char":
                     raise PinError(f"--kind {arg}：第 {c['slot']}{half} 是夹注半边，改回写 jiazhu（不是 char）")
                 if half is not None and want == "solo":

@@ -37,7 +37,7 @@ def fingerprint(row: Row) -> str:
 
 #: 文件从别的表改归到这些表（待审条目 files → pending_items，GM4 11-26）：source_files 的指纹带上表名，
 #: 文件内容没变也会把 source_files.tbl 改过来（还原按它找表）。只对这些表加，别的 source_files 行指纹不变、不必重推
-RECLASSIFIED = frozenset({"pending_items", "list_rows", "ai_notes", "file_chunks"})
+RECLASSIFIED = frozenset({"pending_items", "list_rows", "ai_notes", "file_chunks", "uid_ledger"})
 
 
 def r2_key(sha: str, ext: str = "png") -> str:
@@ -78,6 +78,8 @@ TABLES: dict[str, TableSpec] = {t.name: t for t in (
     TableSpec("source_files", ("src_path",), has_doc=False),
     TableSpec("books", ("book",)),
     TableSpec("events", ("src_path", "id"), append_only=True, has_doc=False),
+    # 字格身份账 feedback/uid/<册>.jsonl（12-14 从 events stream=uid 拆出，Sheldon 定）；主键同 events，page、cells_sha 是虚拟列
+    TableSpec("uid_ledger", ("src_path", "id"), append_only=True, has_doc=False),
     TableSpec("consumed", ("consumer", "src_line"), append_only=True, has_doc=False),
     TableSpec("anchors", ("src_path", "event", "key"), append_only=True),
     TableSpec("anchor_patches_meta", ("src_path",), has_doc=False),
@@ -154,7 +156,9 @@ def classify(rel: str) -> str | None:
     if len(parts) == 2 and parts[0] == "books" and p.suffix == ".yaml":
         return "books"
     if parts[0] == "feedback":
-        if len(parts) == 3 and parts[1] in ("events", "vision", "rulings", "uid", "vis_glyph", "wenyi") and p.suffix == ".jsonl":
+        if len(parts) == 3 and parts[1] == "uid" and p.suffix == ".jsonl":
+            return "uid_ledger"            # 字格身份账（每行一页一次切分入账，只追加，CV0 11-24）；12-14 起独立成表（原归 events，stream=uid）
+        if len(parts) == 3 and parts[1] in ("events", "vision", "rulings", "vis_glyph", "wenyi") and p.suffix == ".jsonl":
             return "events"                # uid：字格身份账（每行一页一次切分入账，只追加，CV0 11-24）；vis_glyph：cv 第三步看图缓存（CV3 11-28，单开目录，旧 cv 扫 rulings/ 不会碰到）；wenyi：文意判字证据缓存（CV3 11-30，cv #2319 第八节；GM3 另登记 lint/levels，不进 rulings/）
         if len(parts) == 3 and parts[1] == "pins" and p.name.endswith(".state.jsonl"):
             return "events"                # 钉状态流（删钉／过期，GM4 11-26）：事件形状，stream=pin_state
@@ -277,6 +281,12 @@ def _events(rec, rel, line):
     return (rel, rec["id"]), cols
 
 
+def _uid_ledger(rec, rel, line):
+    # book 取 target.book（同 events 的 book 列），ts 取行里的入账时间；page、cells_sha 是虚拟列，不写
+    tgt = rec.get("target") if isinstance(rec.get("target"), dict) else None
+    return (rel, rec["id"]), {"book": _event_book(tgt), "ts": _str(rec.get("ts"))}
+
+
 def _pending(rec, rel, line):
     p = PurePosixPath(rel)
     doc = rec.get("doc") if isinstance(rec.get("doc"), dict) else {}
@@ -339,6 +349,7 @@ _INT = {"cols_per_page": _int, "chars_per_col": _int, "col": _int, "idx": _int,
 
 LINE_PARSERS: dict[str, Callable] = {
     "events": _events,
+    "uid_ledger": _uid_ledger,
     "consumed": _consumed,
     "anchors": _anchors,
     "verdicts": _verdicts,

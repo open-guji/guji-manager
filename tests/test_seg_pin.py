@@ -226,7 +226,7 @@ def test_kind_edit():
     out = sp.apply_edit(cells, ("kind", "4=blank"), CX)
     assert [c["kind"] for c in out if c["slot"] == 4] == ["blank", "blank"]
     assert out[3]["sub"] == "a"                                  # 半边照留
-    for bad in ("2=jiazhu", "4a=char", "1a=blank", "2=foo", "2", "9=blank", "4a=solo", "4=solo"):
+    for bad in ("4a=char", "1a=blank", "2=foo", "2", "9=blank", "4a=solo", "4=solo"):
         with pytest.raises(sp.PinError):
             sp.apply_edit(cells, ("kind", bad), CX)
 
@@ -303,3 +303,14 @@ def test_lint_cells_nested_note():
     # 旧的临时字段 nested、三层子列都报错
     assert any("临时字段 nested" in p for p in sp.lint_cells([dict(cells[0], nested="a")])[0])
     assert any("0–2 个" in p for p in sp.lint_cells([dict(cells[0], sub="aba")])[0])
+
+
+def test_kind_whole_cell_to_jiazhu_halves():
+    cells = _col((0, 100), (100, 200), (200, 300))
+    out = sp.apply_edit(cells, ("kind", "2=jiazhu"), CX)
+    two = [c for c in out if c["slot"] == 2]
+    assert [(c["sub"], c["kind"]) for c in two] == [("a", "jiazhu_a"), ("b", "jiazhu_b")]
+    a, b = two
+    assert a["x0"] == b["x1"] and a["x1"] > a["x0"] > b["x0"]
+    assert (a["y0"], a["y1"]) == (100, 200) == (b["y0"], b["y1"])
+    assert len(out) == len(cells) + 1

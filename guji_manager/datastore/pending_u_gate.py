@@ -146,16 +146,25 @@ def allowed() -> bool:
 
 def central_ledger(cur, ws: str, rel: str) -> list[dict]:
     # 只取判法要的键（不拉 boxes／chars，殿本一册账几 MB 大半是框）
-    cur.execute("SELECT json_object('kind', json_extract(raw, '$.kind'), 'page', json_extract(raw, '$.page'), "
-                "'view', json_extract(raw, '$.view'), 'map', json(coalesce(json_extract(raw, '$.map'), '{}')), "
-                "'lineage', json(coalesce(json_extract(raw, '$.lineage'), '[]'))) "
-                "FROM events WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, rel))
-    return parse_ledger(str(r[0]) for r in cur.fetchall())
+    head = ("SELECT json_object('kind', json_extract(raw, '$.kind'), 'page', json_extract(raw, '$.page'), "
+            "'view', json_extract(raw, '$.view'), 'map', json(coalesce(json_extract(raw, '$.map'), '{}')), "
+            "'lineage', json(coalesce(json_extract(raw, '$.lineage'), '[]'))) ")
+    rows = []
+    for tbl in ("uid_ledger", "events"):         # 12-14 起账在 uid_ledger；没有再回退搬家前的 events
+        cur.execute(head + f"FROM {tbl} WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, rel))
+        rows = cur.fetchall()
+        if rows:
+            break
+    return parse_ledger(str(r[0]) for r in rows)
 
 
 def central_ledger_rels(cur, ws: str) -> set[str]:
-    cur.execute("SELECT DISTINCT src_path FROM events WHERE ws = %s AND stream = 'uid'", (ws,))
-    return {str(r[0]) for r in cur.fetchall()}
+    out: set[str] = set()
+    for sql in ("SELECT DISTINCT src_path FROM uid_ledger WHERE ws = %s",
+                "SELECT DISTINCT src_path FROM events WHERE ws = %s AND stream = 'uid'"):   # 12-14 起账在 uid_ledger；events 里是搬家前／残留
+        cur.execute(sql, (ws,))
+        out |= {str(r[0]) for r in cur.fetchall()}
+    return out
 
 
 def check_push(cur, ws: str, pending_rows: list, pending_new_keys: set, event_rows: list) -> list[dict]:

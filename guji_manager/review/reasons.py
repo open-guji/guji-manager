@@ -87,7 +87,7 @@ class Cell:
     bleed: bool = False                                # cell_shrink 给这格打了 boundary_ink 旗（框线／邻字墨溢进格框，A22 11-08 L04 残片判据第 2 条）；没读到就是 False
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
     wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
-    evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`）里的格：evict_review 码不再算 seg_defect（T27）
+    evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`，行可为 页:列:行 或整列 页:列）里的格：evict_review 码、机器判的 seg_defect 不再算（T27；12-14 扩到整列与机器 seg_defect）
     stage_gap: str = ""                                # 本格所在页／列的管线缺件（C01 detail）：ref_corpus（整理本配了读不到）／alt_cols（备选切分列键对不上）；空＝无
     frag: bool = False                                 # 格框明显小于本页同类格（半截字、墨点、框角），见 `FRAG_REL`；没读到 cell_shrink 就是 False
 
@@ -418,10 +418,13 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.MACHINE_CHANGED: lambda c, x: c.recheck and c.note.startswith(MACHINE_CHANGED_NOTE) and MACHINE_OVERRULE_MARK in c.note,
     R.RECHECK: lambda c, x: c.recheck,
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
+    # 切分线「已核」清单（seg-verified.txt）里的格：机器判出的切坏（codes 的 seg_defect、夹注不匀、宽扁、碎格）不再算；
+    # 人裁来源（cls、自检单）不受影响（12-14 后汉书册08 AI 级旗列全看：看图切线在字缝上的列）。
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
-        or (bool(c.codes & {"seg_defect"}) and not c.strong_agree) or JIAZHU_UNEVEN in c.codes
-        or (c.wide and not c.strong_agree)
-        or (c.frag and not c.ref and not is_symbol_cell(c)),
+        or (not c.evict_verified and (
+            (bool(c.codes & {"seg_defect"}) and not c.strong_agree) or JIAZHU_UNEVEN in c.codes
+            or (c.wide and not c.strong_agree)
+            or (c.frag and not c.ref and not is_symbol_cell(c)))),
     # X06：撤库重审闸退回的格（原挂 seg_defect 名下，12-11 拆出）；有切坏硬证据的先归 S04（上一行优先级更小）
     R.EVICT_RECHECK: lambda c, x: EVICT_REVIEW in c.codes and not c.evict_verified,
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
@@ -830,7 +833,7 @@ def _wide_ids(root: Path, name: str) -> set[str]:
 
 
 def _verified_cells(root: Path) -> set[str]:
-    """切分线核无误清单 `<产物根>/<册>/seg-verified.txt`：每行一个格号 `页:列:行`（同 book_cells 的键，不带册前缀），`#` 开头为注释。没有文件＝空集。"""
+    """切分线核无误清单 `<产物根>/<册>/seg-verified.txt`：每行一个格号 `页:列:行`（同 book_cells 的键，不带册前缀）或整列 `页:列`，`#` 开头为注释。没有文件＝空集。"""
     p = root / "seg-verified.txt"
     if not p.is_file():
         return set()
@@ -888,7 +891,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
                                                  col_agree=agree, page_kind=kind,
                                                  ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
-                                                 evict_verified=cid.split(":", 1)[1] in verified,
+                                                 evict_verified=cid.split(":", 1)[1] in verified or cid.split(":", 1)[1].rsplit(":", 1)[0] in verified,
                                                  stage_gap="ref_corpus" if unreadable and not r else ("alt_cols" if int(col.get("col", -1)) in alt_gap else ""))
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
                     i = at[cid]

@@ -272,6 +272,79 @@ def cmd_normalize(a) -> None:
         print(f"备份：{write_ledger(led)}")
 
 
+def cmd_compact(a) -> None:
+    """压缩账：每页只留最后一行＋别名行，老行并成一行册级汇总（作废号、u_max 不丢）。只改本地，推库另跑 db push --only … --allow-delete。"""
+    from .compact import check_equivalent, compact
+    from .ledger import Ledger, default_root, verify, write_ledger
+    _ws(a)
+    books = [a.book] if a.book else sorted(p.stem for p in default_root().glob("*.jsonl"))
+    tot = [0, 0, 0, 0]
+    bad = 0
+    for b in books:
+        old = Ledger.load(b)
+        if not old.exists:
+            print(f"{b}：没有账，跳过", file=sys.stderr)
+            continue
+        new = Ledger.load(b)
+        rep = compact(new, slim=a.slim)
+        pre = set(verify(old))                  # 压缩前就有的问题不算压缩的错（报出来、不挡）
+        errs = check_equivalent(old, new) + [e for e in verify(new) if e not in pre]
+        print(json.dumps({"book": b, **rep, "check": errs[:3]}, ensure_ascii=False))
+        if errs:
+            bad += 1
+            continue
+        tot[0] += rep["rows"][0]; tot[1] += rep["rows"][1]; tot[2] += rep["bytes"][0]; tot[3] += rep["bytes"][1]
+        if a.write and rep["rows"][0] != rep["rows"][1]:
+            if a.archive:                       # 压缩前先把原账整本存进私有 R2（存不成就不压）
+                from . import archive
+                arch = archive.put(archive.ws_id(), b, old.path, "pre-compact")
+                print(json.dumps({"book": b, "archived": arch}, ensure_ascii=False))
+            write_ledger(new, backup=not a.no_backup)
+    print(json.dumps({"册数": len(books), "行": tot[:2], "字节": tot[2:], "不过的册": bad}, ensure_ascii=False))
+    if not a.write:
+        print("（干跑；加 --write 真写本地账（先备份 .bak-…）；推库：guji db push -w <工作区> --only feedback/uid/ --allow-delete）")
+    if bad:
+        sys.exit(1)
+
+
+def cmd_archive(a) -> None:
+    """把本地账整本存进私有 R2（按书 ID 分目录）；--list 看已有的。"""
+    from . import archive
+    from .ledger import Ledger, default_root
+    _ws(a)
+    ws = archive.ws_id()
+    if a.list:
+        _print({"ws": ws, "book_id": archive.book_id(ws), "files": archive.listing(ws)})
+        return
+    books = [a.book] if a.book else sorted(p.stem for p in default_root().glob("*.jsonl"))
+    for b in books:
+        led = Ledger.load(b)
+        if not led.exists:
+            print(f"{b}：没有账，跳过", file=sys.stderr)
+            continue
+        _print({"book": b, "rows": len(led.lines), **archive.put(ws, b, led.path, a.label)})
+
+
+def cmd_restore(a) -> None:
+    """从私有 R2 取回账（--name 给文件名）：缺省只报行数，--write 写回本地账（先备份）；推库另跑 db push --only … --allow-delete。"""
+    from . import archive
+    from .ledger import Ledger, ledger_path
+    _ws(a)
+    raw = archive.get(archive.ws_id(), a.name)
+    n = sum(1 for x in raw.splitlines() if x.strip())
+    print(json.dumps({"book": a.book, "name": a.name, "rows": n, "bytes": len(raw)}, ensure_ascii=False))
+    if not a.write:
+        print("（只看；加 --write 写回本地账，先备份成 .bak-…）")
+        return
+    p = ledger_path(a.book)
+    if p.exists():
+        import datetime as dt
+        p.with_name(p.name + ".bak-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S")).write_bytes(p.read_bytes())
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(raw)
+    print(f"已写 {p}")
+
+
 def cmd_show(a) -> None:
     from .ledger import Ledger
     _ws(a)
@@ -391,6 +464,26 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("book", help="册现名（如 1）")
     q.add_argument("--alias", action="append", help="要并掉的旧册段（缺省并数值相等的写法），可多次")
     q.add_argument("--write", action="store_true", help="真写本地账（先备份）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("compact", help="压缩账：每页只留最后一行＋别名行，老行并成一行册级汇总（作废号、u_max 不丢；缺省只报）")
+    q.add_argument("book", nargs="?", help="册；不给＝本地 feedback/uid/ 下全部册")
+    q.add_argument("--write", action="store_true", help="真写本地账（先备份）；推库另跑 db push --only feedback/uid/ --allow-delete")
+    q.add_argument("--no-backup", action="store_true", help="不留 .bak（推库前已另备份时用）")
+    q.add_argument("--slim", action="store_true", help="保留行再去掉 chars 与 lineage（作废号先并进汇总）；代价：下次重切旧格没有字、只能按同格号配")
+    q.add_argument("--archive", action="store_true", help="--write 时先把原账整本 gzip 存进私有 R2（Worker /v1/archive/uid，按书 ID 分目录，需 main 令牌）；存不成不压")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("archive", help="把本地账整本存进私有 R2（按书 ID 分目录，Worker /v1/archive/uid，需 main 令牌）；--list 看已有的")
+    q.add_argument("book", nargs="?", help="册；不给＝本地 feedback/uid/ 下全部册")
+    q.add_argument("--label", default="manual", help="文件名里的标签（缺省 manual；压缩前的是 pre-compact，整理完冷存用 released）")
+    q.add_argument("--list", action="store_true", help="只列这本书已有的归档文件")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("restore", help="从私有 R2 取回账（--name 给文件名；缺省只看行数，--write 写回本地账）")
+    q.add_argument("book", help="册")
+    q.add_argument("--name", required=True, help="归档文件名（guji uid archive --list 看）")
+    q.add_argument("--write", action="store_true")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("revive", help="复活：已作废（gone）的 u 回到原格（新切分漏切了这格、看图确认后人工补回；缺省只报）")
@@ -1022,7 +1115,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 
