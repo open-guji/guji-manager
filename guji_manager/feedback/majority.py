@@ -52,6 +52,11 @@ GROUPS.update({
     "ci": "刺剌",
     "zh": "㑹曾會",
     "em": "而面",
+    "yh": "遺還",
+    "dt": "大太",
+    "tsh": "塡填愼慎",
+    "js": "甲申",
+    "kou": "固國圍園圓圖圜",
 })
 MIN_TRIALS = 3
 MIN_FRAC = 2 / 3
