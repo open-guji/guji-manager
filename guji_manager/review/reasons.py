@@ -231,7 +231,7 @@ VARIANT_TIERS = frozenset({"T1", "T2"})
 #: 字典里有异体边、实为形近或通用的不同字（ZM 11-21 殿本 variant_pair 里挑出；兩/雨 是 twedu 的边，玉/王 hydzd＋twedu，
 #: 住/往 twedu 且 cv 自动语义表也并成一个字）。这些对不算 V 类异体，落回形近等后面的规则（AI 文意判可以管）。
 #: cv `config/variants/never_group.json` 同时登记（dev，随下一底库生效）；这里另写一份，装旧 cv 的机器也照此分类。
-NOT_VARIANT_PAIRS = frozenset(frozenset(p) for p in ("兩雨", "味未", "玉王", "傅傳", "箸著", "住往", "奕弈", "寥𡚶"))
+NOT_VARIANT_PAIRS = frozenset(frozenset(p) for p in ("兩雨", "味未", "玉王", "傅傳", "箸著", "住往", "奕弈", "寥𡚶", "虯蚪"))
 
 
 def _denied(c: Cell) -> bool:
