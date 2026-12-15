@@ -1,0 +1,199 @@
+"""交单前对版预检（jobs/submit_gate.py，CV0 12-15）：语料钉 × 目标 cv、配置引用文件、用目标 cv 解析参数。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+import guji_manager._cv as CV
+from guji_manager.jobs import submit_gate as G
+
+WS = "988g25ri0x"
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def _git(repo, *a):
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", *a],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def cv_repo(tmp_path, monkeypatch):
+    """假 cv 仓：提交 A（老）只有 glyph_sim 登记；提交 B 改了异体文件、登记 pair_clf_wyg，还带一份极简 open_guji_cv（探针用）。"""
+    repo = tmp_path / "cv"
+    (repo / "config" / "dicts").mkdir(parents=True)
+    (repo / "config" / "dicts" / "variants.tsv").write_bytes(b"a\tb\n")
+    reg = {"items": [{"kind": "glyph_sim_wyg", "path": "models/glyph_sim_wyg/model.pt", "sha256": "0" * 64}]}
+    (repo / "config" / "model-registry.json").write_text(json.dumps(reg))
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "A")
+    a = _git(repo, "rev-parse", "HEAD")
+    (repo / "config" / "dicts" / "variants.tsv").write_bytes(b"a\tb\nc\td\n")
+    reg["items"].append({"kind": "pair_clf_wyg", "path": "models/pair_clf_wyg/pair_clf.json", "sha256": "1" * 64})
+    (repo / "config" / "model-registry.json").write_text(json.dumps(reg))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "B")
+    b = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.setattr(CV, "core_corpus_pin_REPO_ROOT", repo, raising=False)
+    return types.SimpleNamespace(repo=repo, a=a, b=b)
+
+
+@pytest.fixture
+def db():
+    c = sqlite3.connect(":memory:")
+    c.executescript("""
+        CREATE TABLE files (ws TEXT, src_path TEXT, raw TEXT);
+        CREATE TABLE corpus_files (ws TEXT, src_path TEXT, sha256 TEXT);
+        CREATE TABLE books (ws TEXT, book TEXT, raw TEXT);
+        CREATE TABLE workspaces (ws TEXT, dir TEXT);
+    """)
+    put = lambda ws, p, raw: c.execute("INSERT INTO files VALUES (?,?,?)", (ws, p, raw if isinstance(raw, str) else json.dumps(raw)))  # noqa: E731
+    c.execute("INSERT INTO workspaces VALUES (?, ?)", (WS, f"{WS}-hou-han-shu"))
+    put(WS, "config/book_defaults.yaml", "groups: {config: wenyuange@19}\nparams:\n  row_segment: {layout_prior: corpus/daizhige/layout_slots.jsonl}\n")
+    put("group-wenyuange", "config/group/v19.yaml",
+        "params:\n  glyph_match:\n    sim_model: {path: models/glyph_sim_wyg/model.pt}\n"
+        "    stages: {pair: {model: models/pair_clf_wyg/pair_clf.json, final: true}}\n")
+    c.execute("INSERT INTO books VALUES (?,?,?)", (WS, "01", "id: '01'\ncorpus: 4\n"))
+    c.execute("INSERT INTO books VALUES (?,?,?)", (WS, "05", "id: '05'\ncorpus: 5\n"))
+    for v in ("01", "05"):
+        put(WS, f"config/corpus-pack/pins/{v}.json", {"rows": [{"n": 4, "global": 40, "book": 1, "vol": None},
+                                                             {"n": 5, "global": 41, "book": 1, "vol": None}]})
+    put(WS, "config/corpus-pack/v1/manifest.json", {"items": [{"root": "ws", "path": "corpus/hhs.txt", "sha256": _sha(b"t")}]})
+    c.execute("INSERT INTO corpus_files VALUES (?,?,?)", (WS, "corpus/hhs.txt", _sha(b"t")))
+    c.execute("INSERT INTO corpus_files VALUES (?,?,?)", (WS, "corpus/daizhige/layout_slots.jsonl", "x"))
+    put("corpus-base", "config/corpus-base/b40/manifest.json",
+        {"items": [{"root": "repo", "path": "config/dicts/variants.tsv", "sha256": _sha(b"a\tb\n")}]})
+    put("corpus-base", "config/corpus-base/b41/manifest.json",
+        {"items": [{"root": "repo", "path": "config/dicts/variants.tsv", "sha256": _sha(b"a\tb\nc\td\n")}]})
+    return c
+
+
+def _spec(vol, commit, **kw):
+    return {"kind": "rerun", "book": vol, "cv": commit, "cv_ref": "vX", "ws_glob": f"{WS}-*", **kw}
+
+
+def test_old_cv_group_model_missing(cv_repo, db):
+    """@19 引 pair_clf_wyg，老 cv（A）的仓内与登记表都没有 → 拒；b41 的异体文件也比 A 新 → CorpusDrift 拒。"""
+    r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)
+    txt = "\n".join(r.problems)
+    assert "models/pair_clf_wyg/pair_clf.json" in txt and "组 wenyuange@19" in txt
+    assert "底库 b41" in txt and "config/dicts/variants.tsv" in txt and "CorpusDrift" in txt
+    assert not any("glyph_sim_wyg" in p for p in r.problems)          # 登记了的模型不算
+
+
+def test_new_cv_stale_corpus_pin(cv_repo, db):
+    """后汉书 01 钉 corpus 4（b40）配新 cv（B）：异体文件改了 → 拒；05 钉 b41 → 过。"""
+    r = G.check(_spec("01", cv_repo.b), conn=db, probe=False)
+    assert len(r.problems) == 1 and "底库 b40" in r.problems[0] and "改了 1" in r.problems[0]
+    r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
+    assert r.problems == [] and any("语料 corpus 5" in c for c in r.checked)
+
+
+def test_override_corpus_wins(cv_repo, db):
+    r = G.check(_spec("01", cv_repo.b, book_overrides={"corpus": 5}), conn=db, probe=False)
+    assert r.problems == [] and any("单子 override" in c for c in r.checked)
+
+
+def test_pin_missing_in_ledger(cv_repo, db):
+    r = G.check(_spec("01", cv_repo.b, book_overrides={"corpus": 9}), conn=db, probe=False)
+    assert any("钉子账里没有总号 9" in p for p in r.problems)
+
+
+def test_ws_corpus_changed(cv_repo, db):
+    db.execute("UPDATE corpus_files SET sha256 = 'zz' WHERE src_path = 'corpus/hhs.txt'")
+    r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
+    assert any("corpus/hhs.txt 已改" in p for p in r.problems)
+
+
+def test_corpus_dev_skipped(cv_repo, db):
+    db.execute("UPDATE books SET raw = ? WHERE book = '01'", ("id: '01'\ncorpus: 4\ncorpus_dev: true\n",))
+    r = G.check(_spec("01", cv_repo.b), conn=db, probe=False)
+    assert r.problems == [] and any("corpus_dev" in w for w in r.warnings)
+
+
+def test_book_file_not_found_only_warns(cv_repo, db):
+    """config/、corpus/ 找不到只提示（可能在书仓 git 里）；models/ 才拒。"""
+    db.execute("DELETE FROM corpus_files WHERE src_path = 'corpus/daizhige/layout_slots.jsonl'")
+    r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
+    assert r.problems == [] and any("layout_slots.jsonl" in w for w in r.warnings)
+
+
+def test_spec_params_model_checked(cv_repo, db):
+    r = G.check(_spec("05", cv_repo.b, params={"glyph_match": {"sim_model": {"path": "models/nope/m.pt"}}}), conn=db, probe=False)
+    assert any("单子 params" in p and "models/nope/m.pt" in p for p in r.problems)
+
+
+def test_skips_other_kinds_and_unresolved(cv_repo, db):
+    assert G.check({**_spec("01", cv_repo.b), "kind": "bench"}, conn=db).problems == []
+    assert G.check(_spec("01", "dev"), conn=db).problems == []
+
+
+def test_unknown_commit_warns(cv_repo, db, monkeypatch):
+    G.ensure_commit.cache_clear()
+    r = G.check(_spec("01", "f" * 40), conn=db, probe=False)
+    assert r.problems == [] and any("取不到目标提交" in w for w in r.warnings)
+    G.ensure_commit.cache_clear()
+
+
+def test_iter_paths():
+    got = dict(G.iter_paths({"a": {"b": "models/x/y.pt", "c": ["config/z.json", "不是路径", "models x"]}, "d": 3}))
+    assert got == {"a.b": "models/x/y.pt", "a.c[0]": "config/z.json"}
+
+
+def test_probe_classifies(tmp_path, monkeypatch):
+    """探针：构造报错算问题；报的是已核到登记的文件只提示；不认识的键只提示。"""
+    td = tmp_path / "tree"
+    td.mkdir()
+    monkeypatch.setattr(G, "run_probe", lambda d, ly, ov: {
+        "cv_file": str(td / "open_guji_cv" / "__init__.py"), "n": 2,
+        "errors": {"glyph_match": "ValidationError: glyph_match.stages.pair.model 找不到：models/pair_clf_wyg/pair_clf.json",
+                   "cut_gate": "ValidationError: x [type=value_error, input_value={}]"},
+        "unknown_keys": {"cell_shrink": ["new_key"]}, "unknown_steps": ["future_step"]})
+    res = G.GateResult()
+    G.probe_check(td, "01", [("组 x@1", {"params": {}})], {}, {"models/pair_clf_wyg/pair_clf.json": "cv 登记表（执行机从 R2 取回）"}, res, "v1")
+    assert len(res.problems) == 1 and "cut_gate" in res.problems[0] and "type=" not in res.problems[0]
+    assert any("pair_clf.json" in w for w in res.warnings)
+    assert any("new_key" in w for w in res.warnings) and any("future_step" in w for w in res.warnings)
+
+
+def test_probe_real_tree(tmp_path):
+    """真跑一次探针子进程：极简 open_guji_cv（merge／rehome_params／STEPS），坏值报错、好值过。"""
+    td = tmp_path / "tree"
+    pkg = td / "open_guji_cv"
+    (pkg / "core").mkdir(parents=True)
+    (pkg / "steps").mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "steps" / "__init__.py").write_text("")
+    (pkg / "core" / "__init__.py").write_text("")
+    (pkg / "core" / "book_config.py").write_text(
+        "def merge(b, o, _in_params=False):\n"
+        "    out = dict(b)\n"
+        "    for k, v in o.items():\n"
+        "        if isinstance(v, dict) and isinstance(out.get(k), dict):\n"
+        "            out[k] = merge(out[k], v, True)\n"
+        "        elif v is None and _in_params: out.pop(k, None)\n"
+        "        else: out[k] = v\n"
+        "    return out\n")
+    (pkg / "core" / "pipeline.py").write_text("def rehome_params(x):\n    return {k: dict(v) for k, v in x.items()}\n")
+    (pkg / "core" / "step.py").write_text(
+        "from pydantic import BaseModel\n"
+        "class P(BaseModel):\n    knn_k: int = 15\n"
+        "class S:\n    class spec:\n        params = P\n"
+        "STEPS = {'glyph_match': S}\n")
+    G._PROBE_CACHE.clear()
+    out = G.run_probe(td, [["组", {"glyph_match": {"knn_k": "x", "zz": 1}}], ["册", {"other": {}}]], {})
+    assert out["cv_file"].startswith(str(td)), out
+    assert "glyph_match" in out["errors"] and out["unknown_keys"] == {"glyph_match": ["zz"]} and out["unknown_steps"] == ["other"]
+    G._PROBE_CACHE.clear()
+    out = G.run_probe(td, [["组", {"glyph_match": {"knn_k": 3}}]], {"glyph_match": {"knn_k": None}})
+    assert out["errors"] == {} and out["n"] == 1
