@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 
 #: 标 main 自动入账（post_promote uid_ledger）从这个 manager 版本起才有
@@ -144,6 +145,37 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "uid-audit", s
     return {"workspaces": wss, "missing": gaps, "submitted": sub}
 
 
+#: 同一张 uidsync 单（指纹相同）在这个时间窗内失败达到这个次数，自检就不再交（12-14：三国志 11 的 cv 缺模型、后汉书 events 残留，
+#: 失败的单不算 duplicate，每台执行方的自检轮流重交，7 分钟一张，循环失败）。0 关
+FAIL_COOLDOWN_N = int(os.environ.get("GUJI_UID_AUDIT_FAIL_N") or 2)
+FAIL_COOLDOWN_H = int(os.environ.get("GUJI_UID_AUDIT_FAIL_H") or 6)
+
+
+def _recent_failures(S, conn, book_id: str, book: str, h: str) -> int:
+    if FAIL_COOLDOWN_N <= 0:
+        return 0
+    from datetime import datetime, timedelta, timezone
+    since = datetime.now(timezone.utc) - timedelta(hours=FAIL_COOLDOWN_H)
+    try:
+        rows = S.list_jobs(conn, status=["failed"], book=book, book_id=book_id, limit=200)
+    except Exception:  # noqa: BLE001 —— 查不到就照旧交，不拦自检
+        return 0
+    n = 0
+    for r in rows:
+        if r.get("spec_hash") != h:
+            continue
+        t = str(r.get("finished_at") or r.get("updated_at") or "")
+        try:
+            ts = datetime.fromisoformat(t.replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if ts >= since:
+            n += 1
+    return n
+
+
 def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "uid-audit", say=print,
                 resolve=None) -> list[dict]:
     """给缺账的册交 uidsync 单。``cv`` 不给就按册用产出 main 包的那版（``cv_for``），给了就一律用它。"""
@@ -161,7 +193,12 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "uid-audit
                                                                         pinned=m.get("pinned_cv")),
                                  "base": m["label"],
                                  "ws_glob": f"{bid}-*", "why": "字格身份账自检：main 包没入账"})
-            row = S.submit(conn, spec, SP.spec_hash(spec), by=by, why=spec.get("why"), priority=50)
+            h = SP.spec_hash(spec)
+            n_fail = _recent_failures(S, conn, bid, m["book"], h)
+            if n_fail >= FAIL_COOLDOWN_N:
+                say(f"跳过 {m['ws']}/{m['book']} {m['label']}：同单 {FAIL_COOLDOWN_H} 小时内已失败 {n_fail} 次，先查原因再手交（不循环重交）")
+                continue
+            row = S.submit(conn, spec, h, by=by, why=spec.get("why"), priority=50)
             out.append({"book": m["book"], "ws": m["ws"], "job": row["id"], "dup": row.get("dup_status")})
             say(f"交单 #{row['id']} uidsync {m['ws']}/{m['book']} {m['label']}" + ("（已有同单）" if row.get("dup_status") else ""))
     finally:
