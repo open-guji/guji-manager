@@ -294,7 +294,7 @@ def cmd_compact(a) -> None:
             bad += 1
             continue
         tot[0] += rep["rows"][0]; tot[1] += rep["rows"][1]; tot[2] += rep["bytes"][0]; tot[3] += rep["bytes"][1]
-        if a.write and rep["rows"][0] != rep["rows"][1]:
+        if a.write and rep["bytes"][0] != rep["bytes"][1]:
             if a.archive:                       # 压缩前先把原账整本存进私有 R2（存不成就不压）
                 from . import archive
                 arch = archive.put(archive.ws_id(), b, old.path, "pre-compact")
