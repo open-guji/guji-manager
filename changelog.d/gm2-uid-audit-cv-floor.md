@@ -1,0 +1,1 @@
+- PATCH（12-14，GM2）：字格身份账自检给文渊阁组三书（后汉书／三国志／汉书）交 uidsync 单时，cv 不低于 v0.11.5（`audit.CV_FLOOR_BY_WS`）。册钉的 cv 更早（0.10.62／0.11.4）会在 prep 的 status 段 GlyphMatchParams 校验失败（pair_clf_wyg 到 v0.11.5 才登记），失败单每台执行方轮流重交。uidsync 只把 main 包入账不重算，不改各书钉子。
