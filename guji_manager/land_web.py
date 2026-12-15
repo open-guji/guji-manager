@@ -182,13 +182,16 @@ def latest_votes(rows: list[dict]) -> list[dict]:
 
 def vote_payload(v: dict) -> dict:
     from .feedback.web_votes import payload_of
-    return payload_of(v.get("choice") or "char", v.get("char") or "", v.get("alt") or "", v.get("unk") or "") or {}
+    from .feedback.web_votes import vote_worn
+    return payload_of(v.get("choice") or "char", v.get("char") or "", v.get("alt") or "", v.get("unk") or "", vote_worn(v)) or {}
 
 
 def same_ruling(prior: dict, v: dict) -> bool:
     """库里人裁与这张票裁的是同一回事：给字的比字（shape），不给字的比 v。"""
     if v.get("choice") in NOCHAR_CHOICES:
         return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
+    if v.get("no_glyph_lib") is True and not prior.get("no_glyph_lib"):    # 新票勾了「磨损、污渍」，已有人裁没标：不算同一回事，要补写
+        return False
     return prior.get("shape") == v.get("char")
 
 
