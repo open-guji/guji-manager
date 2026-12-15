@@ -1,1 +1,0 @@
-- PATCH（12-15，GM2）：`guji pending-settle` 遇到 `pending/<非书 id>/`（如殿本旧 bug 留下的 `pending/siku-zongmu/`）不再整个工作区报错，跳过并在结果里列 `skipped_dirs`、打一行 warning。起因：殿本 collect-all 待审对账 12-14 12:16Z 起连续失败（check_text_id 对工作区 id 抛 ValueError）。
