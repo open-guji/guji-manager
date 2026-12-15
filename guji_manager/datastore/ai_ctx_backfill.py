@@ -102,8 +102,8 @@ def plan_files(files: dict[str, bytes], basis: str = BASIS, revert: bool = False
 
 def _ws_paths(cur, revert: bool) -> dict[str, list[str]]:
     cond = ("json_extract(raw, '$.payload.level_backfill') = %s" if revert
-            else "json_extract(raw, '$.payload.level') IS NULL AND actor IS NOT 'user'")
-    cur.execute("SELECT ws, src_path FROM events WHERE kind = 'ctx_ruling' AND " + cond + " GROUP BY ws, src_path ORDER BY ws, src_path",
+            else "json_extract(raw, '$.payload.level') IS NULL AND json_extract(raw, '$.actor') IS NOT 'user'")
+    cur.execute("SELECT ws, src_path FROM ctx_ruling WHERE " + cond + " GROUP BY ws, src_path ORDER BY ws, src_path",
                 (BASIS,) if revert else ())
     out: dict[str, list[str]] = {}
     for ws, p in cur.fetchall():
@@ -118,7 +118,7 @@ def _file_bytes(src, ws: str, path: str) -> tuple[bytes, bool]:
 
     from . import materialize as M
     reg = list(M._rows(src, "source_files", ws, ("src_path", "sha256", "n_lines", "final_newline"), src_path=[path]))
-    rows = M._rows(src, "events", ws, ("src_path", "src_line", "raw"), src_path=[path])
+    rows = M._rows(src, "ctx_ruling", ws, ("src_path", "src_line", "raw"), src_path=[path])
     lines = {int(r["src_line"]): r["raw"] for r in rows if r["src_path"] == path}
     n = max(lines) + 1 if lines else 0
     if sorted(lines) != list(range(n)):
@@ -197,7 +197,7 @@ def main(argv=None) -> None:
                 ir = import_scans(conn, [sc], label=label, actor="ai_ctx_backfill", dry_run=False, source="migrate", guard=guard,
                                   only_paths={path})
                 d = ir.as_dict()
-                w["imports"].append({"path": path, "import_id": d["import_id"], "events": d["per_table"]["events"]["update"],
+                w["imports"].append({"path": path, "import_id": d["import_id"], "events": d["per_table"]["ctx_ruling"]["update"],
                                      "rebuilt": rebuilt})
         for k in ("by_level", "by_model", "by_batch"):
             w[k] = dict(w[k].most_common())

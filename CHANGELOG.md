@@ -2,6 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.13] - 2026-12-15
+
+> 发版说明（Web）：PATCH，配 cv 不变；大模型文意裁定独立成 ctx_ruling 表，需先在库里建表（Worker v0.1.57 已发、正式库已建）。
+- PATCH（12-15，Web，Sheldon 定，向后兼容）：大模型文意裁定 `feedback/rulings/<批次>.jsonl` 独立成 `ctx_ruling` 表（原归 events，stream=rulings；同 12-14 的 uid_ledger）。`scope.py` 加 TableSpec／`classify`／`EVENT_TABLES`；推库三道闸（册有账缺 u、换图源页表 rev、事件形状）和拉库的同 id 改号合并改按 `EVENT_TABLES` 认表，闸里「库里已有」的查询改 `known_event_ids`（events＋ctx_ruling 都查）；`ruling_void`、`human_ctx_backfill`、`ai_ctx_backfill`、`recompute/triggers` 改读新表；`importer.load_existing` 暂不把 events 里旧 rulings 行当「本地少了的行」（旧行清掉后再去掉）。文件布局不变，cv 读本机 jsonl 不用改。**发版前要先在正式库建表**（Worker `d1/migrations/2026-12-15-ctx-ruling.sql`）。
+
 ## [0.8.12] - 2026-12-15
 
 > 发版说明（GM2）：PATCH，配 cv 不变；只改字格身份账自检交单用的 cv，不碰 pipeline 产物。
