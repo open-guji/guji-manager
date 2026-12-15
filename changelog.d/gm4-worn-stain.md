@@ -1,1 +1,0 @@
-- PATCH（12-15，GM4，Sheldon 定）：网站精校卡「磨损、污渍」可选勾选 → 票里 `no_glyph_lib: true`；`web_votes.payload_of(..., no_glyph_lib)`／`land_web.vote_payload` 写进人裁事件 `payload.no_glyph_lib`（只对 confirm／seg_defect／damaged），字形库消费者（`glyphdb_admit`、cv `book_lib_sync`）早已认：照常算已裁、不进字形库。`same_verdict`／`same_ruling`：已有同字人裁没标而新票勾了算不同，补写；新票没勾不撤旧标记。配网站 kaiyuanguji-web #1284。

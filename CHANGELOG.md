@@ -2,6 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
+## [0.8.15] - 2026-12-15
+
+> 发版说明（GM4）：PATCH，配 cv 不变；网站「磨损、污渍」勾选 no_glyph_lib 贯通 land-web／cellvotes（另带 Web 的 uid archive-ready）。不碰 pipeline 产物。
+- PATCH（12-15，GM4，Sheldon 定）：网站精校卡「磨损、污渍」可选勾选 → 票里 `no_glyph_lib: true`；`web_votes.payload_of(..., no_glyph_lib)`／`land_web.vote_payload` 写进人裁事件 `payload.no_glyph_lib`（只对 confirm／seg_defect／damaged），字形库消费者（`glyphdb_admit`、cv `book_lib_sync`）早已认：照常算已裁、不进字形库。`same_verdict`／`same_ruling`：已有同字人裁没标而新票勾了算不同，补写；新票没勾不撤旧标记。配网站 kaiyuanguji-web #1284。
+- PATCH（12-15，Web）：新增 `guji uid archive-ready`：按「整理完」五条（冻结、无待办、与 book-text 对得上、无在途任务、静置 30 天）报哪些册可归档的字格身份账；只报告，不归档、不删。
+
 ## [0.8.14] - 2026-12-15
 
 > 发版说明（GM2）：PATCH，配 cv 不变；seg_gate 对位串错回退但旧包已降级的列不挡（单列计数不静默），另 pending-settle 跳过非书 id 目录。不碰 pipeline 产物。
