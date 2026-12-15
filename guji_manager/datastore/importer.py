@@ -413,7 +413,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     dangling += [f"{sc.ws}/{i}" for i in _dangling_after(cur, sc.ws, by_tbl, plan, only_paths)]
                 elif tbl == "pending_items" and (plan.inserts or plan.updates):
                     pending_u += _pending_u.check_push(cur, sc.ws, by_tbl[tbl],
-                                                       {r.key for r in plan.inserts + plan.updates}, by_tbl["events"])
+                                                       {r.key for r in plan.inserts + plan.updates},
+                                                       by_tbl.get("uid_ledger", []) + by_tbl.get("events", []))
         from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
         bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl == "events" for r in plan.inserts + plan.updates)
         if bad_ev:
