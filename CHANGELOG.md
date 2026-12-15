@@ -2,7 +2,7 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
-## [0.8.10] - 测试中
+## [0.8.10] - 2026-12-15
 
 > 发版说明（CV0）：PATCH，配 cv 不变；交单前对版预检（语料钉×目标 cv、组配置引用模型、用目标 cv 构造参数）不过即拒交，`--no-precheck` 跳过；另带 GM3 专名机检与 ref_gap 推翻硬拦。不碰 pipeline 产物。
 - PATCH（12-15，CV0，后汉书／汉书／三国志 @19 整批 prep 失败）：`guji job submit`（含 `--dry-run`、`submit-round`）交单前做**对版预检**（`jobs/submit_gate.py`）：按中心库组／书／册配置与本单 cv 提交核语料钉（底库仓内文件 sha 对目标 cv、书库／册层对中心库，钉子账缺号）、配置引用的 `models/…` 在目标 cv 仓内或模型登记表、用目标 cv 工作树子进程构造各步参数（ValidationError 即拒）；不过就拒交，`--no-precheck` 跳过；核不成只提示。`guji job precheck --book-id <书> --books … --cv …` 不交单只核（不用本机工作区）。不碰 pipeline 产物。
