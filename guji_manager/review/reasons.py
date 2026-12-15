@@ -390,7 +390,8 @@ def _near_pairs() -> frozenset[tuple[str, str]]:
 def _hand_pairs_from_cv() -> frozenset[tuple[str, str]]:
     from .. import _cv
     try:
-        pairs = _cv.near_registry_pairs("hand")
+        # 12-15 Sheldon：只要登记了的形近对（不限 hand）待审原因都归形近字
+        pairs = _cv.near_registry_pairs("hand", "human", "shape", "near_groups", "font")
     except AttributeError:                 # cv 早于登记表第二期：没有 near_registry_pairs／registry_pairs
         pairs = _cv.NEVER_MATCH_FAMILIES
     return frozenset(tuple(sorted(p)) for p in pairs if len(p) == 2)
