@@ -14,7 +14,7 @@
                                      # items.jsonl、清单.tsv、守恒.json（T2，口径见 guji_manager/u_migrate.py）
     guji uid web-backfill vol28 --ws siku-zongmu --site-book 96mid1ogzk --site-vol 028 -o <目录> [--write]
                                      # 中心库 web_inbox 里没带 u 的网站旧票（精校票、改字意见）按账补 u（只补字段、换新 seq）；
-                                     # 账读中心库 events（stream=uid）。口径见 guji_manager/u_web_backfill.py
+                                     # 账读中心库 uid_ledger 表。口径见 guji_manager/u_web_backfill.py
 
 `guji pipeline` 跑完、该册已有账时自动 advance（`hooks.finished`），一般不用手跑。
 写账只写本地数据目录 `<feedback>/uid/`；推中心库另跑 `guji db sync`。

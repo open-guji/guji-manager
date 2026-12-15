@@ -1,0 +1,1 @@
+- PATCH（12-15，Web）：清旧路径：importer 差分不再排除 events 里的 rulings（旧行已清）；字格身份账、裁定相关的注释与文档改指 uid_ledger／ctx_ruling。

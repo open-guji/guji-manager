@@ -220,8 +220,6 @@ def load_existing(cur, tbl: str, ws: str, paths: set[str] | None = None) -> dict
     if paths is not None:
         where += " AND src_path = ANY(%s)"
         args.append(sorted(paths))
-    if tbl == "events":     # 12-15：裁定搬进 ctx_ruling 后，events 里残留的旧 rulings 行（清旧行前）不参与差分，免得被当成「本地少了的行」
-        where += " AND stream <> 'rulings'"
     cur.execute(f"SELECT {sel}row_sha, src_line FROM {tbl} WHERE {where}", args)
     n = len(keys)
     return {tuple(r[:n]): (r[n], r[n + 1]) for r in cur.fetchall()}
