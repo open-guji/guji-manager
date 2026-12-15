@@ -474,6 +474,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--archive", action="store_true", help="--write 时先把原账整本 gzip 存进私有 R2（Worker /v1/archive/uid，按书 ID 分目录，需 main 令牌）；存不成不压")
     q.add_argument("-w", "--workspace", default=None)
 
+    q = s.add_parser("archive-ready", help="哪些册满足「整理完」五条（冻结、无待办、与 book-text 对得上、无在途任务、静置 30 天）；只报告，不归档")
+    q.add_argument("--days", type=int, default=30, help="静置天数（缺省 30）")
+    q.add_argument("--ws", default=None, help="只看这个工作区")
+
     q = s.add_parser("archive", help="把本地账整本存进私有 R2（按书 ID 分目录，Worker /v1/archive/uid，需 main 令牌）；--list 看已有的")
     q.add_argument("book", nargs="?", help="册；不给＝本地 feedback/uid/ 下全部册")
     q.add_argument("--label", default="manual", help="文件名里的标签（缺省 manual；压缩前的是 pre-compact，整理完冷存用 released）")
@@ -1115,7 +1119,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 
