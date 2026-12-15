@@ -213,9 +213,6 @@ def plan_rows(res: Resolver, rows: list[dict], events: dict | None = None) -> di
 def load_ledger(conn, ws: str, book: str) -> Ledger:
     rows = conn.execute("SELECT raw FROM uid_ledger WHERE ws = %s AND src_path = %s ORDER BY src_line",
                         [ws, f"feedback/uid/{book}.jsonl"]).fetchall()
-    if not rows:            # 搬家前的册还在 events（stream=uid）
-        rows = conn.execute("SELECT raw FROM events WHERE ws = %s AND stream = 'uid' AND src_path = %s ORDER BY src_line",
-                            [ws, f"feedback/uid/{book}.jsonl"]).fetchall()
     return ledger_from_raws(book, [r[0] for r in rows])
 
 
