@@ -1,0 +1,1 @@
+- MINOR（12-15，Agent）：新增 `guji seg reconcile <册> --check <seg check 目录> [--pending <待审 json>]`：待审切分类条目与 seg check 列清单按列对账，出盲区（待审标切分、seg check 没报）／放行漏（seg check 报结构、该列无待审）／别的原因压着三张表；只读。切分检测梯子 L2，见 guji-agent 特殊情况《切分问题检测》。

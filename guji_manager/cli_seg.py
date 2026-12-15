@@ -91,6 +91,13 @@ def add_parser(sub) -> None:
     pm.add_argument("--pages", default="", help="只查这些页")
     pm.add_argument("--out", default="", help="命中清单 TSV 输出（缺省不写）")
 
+    rc = ss.add_parser("reconcile", help="待审切分类 ↔ seg check 列清单按列对账：盲区（待审标切分、seg check 没报）、放行漏（seg check 报了、该列无待审）、别的原因压着；只读")
+    rc.add_argument("book", help="册 id")
+    rc.add_argument("--check", required=True, help="guji seg check 的输出目录（里面要有列清单.tsv）")
+    rc.add_argument("--pending", default="", help="guji pending ls <册> --json --state open 的输出文件（缺省现取，要 -w）")
+    rc.add_argument("-w", "--workspace", default=None)
+    rc.add_argument("--out", default="", help="对账表输出目录（缺省写进 --check 目录）")
+
     ag = ss.add_parser("align-gate", help="2b 出口的整页／整列对不上闸：命中 S01／S02 的页列再看切分证据，分「对位缺·切分无恙」和「疑切分」；缺省只报告，--block 才对疑切分退出 3")
     ag.add_argument("books", nargs="+", help="册 id")
     ag.add_argument("--products", default="", help="已取好的产物根（给了就直接读，不取包）")
@@ -142,6 +149,8 @@ def cmd_seg(args) -> None:
         _cmd_premain(args)
     elif args.seg_cmd == "align-gate":
         _cmd_align_gate(args)
+    elif args.seg_cmd == "reconcile":
+        _cmd_reconcile(args)
     elif args.seg_cmd == "pins-stale":
         _cmd_pins_stale(args)
     elif args.seg_cmd == "pins-backfill-geom":
@@ -331,6 +340,24 @@ def _cmd_pins_recheck(args) -> None:
           + ("；不过的用 guji pipeline seg pin <册:页:列> 重钉" if n["fail"] else ""), file=sys.stderr)
     if n["fail"]:
         raise SystemExit(3)
+
+
+def _cmd_reconcile(args) -> None:
+    import argparse
+    import contextlib
+    import io
+    from . import cli_pending, seg_reconcile
+    pj = args.pending
+    if not pj:
+        ns = argparse.Namespace(book=args.book, workspace=args.workspace, data=None, text_id=None, chapter=None,
+                                action="ls", state="open", json=True, by="", refs=[])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cli_pending.cmd_pending(ns)
+        tmp = Path(args.check) / "_pending_open.json"
+        tmp.write_text(buf.getvalue(), encoding="utf-8")
+        pj = str(tmp)
+    print(seg_reconcile.run(args.book, pj, args.check, args.out or None))
 
 
 def _cmd_premain(args) -> None:
