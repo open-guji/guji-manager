@@ -29,6 +29,11 @@ roster／table／cover 的页（`--nonbody-yaml` 给册 yaml，round-check 自�
 round-check 对照包那份 seg check 不查这些页，闸收 `--resourced 册:页 …`：这些页上的结构列**不算回退**，单列「换图页（无基线）」，
 照样进 `切分未定.tsv`（处置后标「换图」）；**页级错照挡**（重拆就是为了修整页错列，重拆后还整页坏要挡）。
 
+对位串错回退（2026-12-15，全上古文 cv0.11.3 轮检 597 列回退，CV2 判读）：新包冒出来的结构列若**只因对位串错（pair，seg check 的 ALIGN 旗，结构分＝3×ALIGN）**，且
+旧包本列已经带对位串错（处置「对位串错·整页」「…无逐列参校」或例格带「对位串错」），或旧包同页 ≥ `PAIR_PAGE_DOWN`（3）列带对位串错（整页被页级降级成提示、没进闸）——
+新包 pair 少了，每页剩 1–2 列、低于页级降级门槛，反成结构列，闸误判回退（pair 越少回退越多）。pair 只看放行与参校对位，不看切线。这类列记「已知（旧包同页降级）」，
+**不算回退、不挡**，报告和 gate.json 单列计数并逐列列出（不静默），照样进 `切分未定.tsv`（回退列标「旧包已降级」）。页级错的判定不动。
+
 比的是列（册:页:列），不比格号；两份 seg check 要用同样的页范围和检查开关跑，否则差异里会混进开关差。
 """
 from __future__ import annotations
@@ -45,6 +50,9 @@ STRUCT_ACTS = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "�
 #: QTW 看图「切分没变」73 列：0 挪 45 列，≤0.05 共 53 列，≤0.1 共 57 列。取 0.05：低于 seg check 劈字检查的最小挪动 CUT_MOVE 0.07，
 #: 挪线修劈字的列不会被当成「没变」。史記 42 册 k10→k11 量过：动过的 69 列都挪 >0.3 格高；殿本 vol12 cv0.6.29→0.7.17 1,368 列全同。
 GEO_SAME_TOL = 0.05
+#: 旧包同页带对位串错的列 ≥ 这么多，算旧包这页被页级降级（seg check 同页 ≥3 列 pair 降成提示）
+PAIR_PAGE_DOWN = 3
+PAIR_ACTS = ("对位串错·整页", "对位串错·无逐列参校")
 LEDGER_COLS = ("根因号", "书", "层", "根因", "涉及", "状态", "归谁", "来源", "更新")
 
 
@@ -133,6 +141,32 @@ def ledger_hit(ledger: list[dict], key: tuple[str, int, int]) -> str:
     return ""
 
 
+def _has_pair(r: dict) -> bool:
+    """这一列（任何处置）带对位串错旗：处置是对位串错提示，或例格里写了「对位串错」。"""
+    return r.get("处置") in PAIR_ACTS or "对位串错" in str(r.get("例格", ""))
+
+
+def _pair_only(r: dict) -> bool:
+    """新包结构列只因对位串错：各项里有 ALIGN，且结构分＝3×ALIGN（没有别的结构旗）。读不出各项就不算。"""
+    try:
+        n = int(json.loads(r.get("各项") or "{}").get("ALIGN", 0))
+        return n > 0 and int(float(r.get("结构分", -1))) == n * 3
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def pair_known(k: tuple[str, int, int], new_row: dict, base: dict) -> str:
+    """新包结构列 k 是不是「对位串错回退但旧包已降级」：返回原因（「旧包本列已是 pair」「旧包同页降级」），不是就空串。"""
+    if not _pair_only(new_row):
+        return ""
+    old = base.get(k)
+    if old is not None and _has_pair(old):
+        return "旧包本列已是 pair"
+    if sum(1 for (b, p, _), r in base.items() if (b, p) == k[:2] and _has_pair(r)) >= PAIR_PAGE_DOWN:
+        return "旧包同页降级"
+    return ""
+
+
 def _struct(rows: dict) -> dict:
     return {k: r for k, r in rows.items() if r.get("处置") in STRUCT_ACTS}
 
@@ -155,8 +189,9 @@ def gate(new: dict, base: dict, ledger: list[dict], page_cols: int = 4,
     on_nb = sorted(k for k in ns if k[:2] in nb)
     on_rs = sorted(k for k in ns if k[:2] in rs)
     cand = sorted(k for k in ns if k not in bs and k[:2] not in nb and k[:2] not in rs)
-    geo_same = [k for k in cand if geometry_same(new_geo.get(k), base_geo.get(k))]
-    regress = [k for k in cand if k not in set(geo_same)]
+    pair_why = {k: w for k in cand if (w := pair_known(k, ns[k], base))}
+    geo_same = [k for k in cand if k not in pair_why and geometry_same(new_geo.get(k), base_geo.get(k))]
+    regress = [k for k in cand if k not in pair_why and k not in set(geo_same)]
     new_bad_pages = {k for k in _bad_pages(new, ns, page_cols) - _bad_pages(base, bs, page_cols) if k not in nb}
     known = sorted(k for k in ns if k in bs)
     fixed = sorted(k for k in bs if k not in ns)
@@ -164,7 +199,7 @@ def gate(new: dict, base: dict, ledger: list[dict], page_cols: int = 4,
     unreg = [k for k in known if not hit[k]]
     return {"regress": regress, "geo_same": geo_same, "bad_pages": sorted(new_bad_pages), "known": known, "fixed": fixed,
             "unregistered": unreg, "ledger": hit, "struct": ns, "nonbody": on_nb, "resourced": on_rs,
-            "blocked": bool(regress or new_bad_pages)}
+            "pair_known": pair_why, "blocked": bool(regress or new_bad_pages)}
 
 
 def _fmt(k) -> str:
@@ -209,14 +244,16 @@ def run(new_dir: Path, base_dir: Path, out: Path, *, ledger_path: Path | None = 
         w = csv.writer(fh, delimiter="\t")
         w.writerow(["册", "页", "列", "处置", "回退", "根因号", "例格"])
         reg, same, onb, ors = set(g["regress"]), set(g["geo_same"]), set(g["nonbody"]), set(g["resourced"])
+        pk = g["pair_known"]
         for k in sorted(g["struct"]):
             r = g["struct"][k]
             w.writerow([k[0], k[1], k[2], r.get("处置", ""),
-                        "是" if k in reg else "几何没变" if k in same else "非正文" if k in onb else "换图" if k in ors else "",
+                        "是" if k in reg else "几何没变" if k in same else "旧包已降级" if k in pk else "非正文" if k in onb else "换图" if k in ors else "",
                         g["ledger"].get(k, ""), r.get("例格", "")[:200]])
     meta = {"new": str(new_dir), "base": str(base_dir), "new_label": new_label, "base_label": base_label,
             "ledger": str(ledger_path or ""), "book": book, "page_cols": page_cols, "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "blocked": g["blocked"], "n_regress": len(g["regress"]), "n_geo_same": len(g["geo_same"]),
+            "n_pair_known": len(g["pair_known"]), "pair_known": {_fmt(k): w for k, w in sorted(g["pair_known"].items())},
             "geometry": bool(new_geo and base_geo), "n_bad_pages": len(g["bad_pages"]),
             "n_known": len(g["known"]), "n_fixed": len(g["fixed"]), "n_unregistered": len(g["unregistered"]),
             "n_nonbody": len(g["nonbody"]), "nonbody_pages": sorted({f"{b}:{p}" for b, p, _ in g["nonbody"]}),
@@ -230,6 +267,9 @@ def run(new_dir: Path, base_dir: Path, out: Path, *, ledger_path: Path | None = 
              f"（回退 {len(g['regress'])} 列、新页级错 {len(g['bad_pages'])} 页）",
              f"- 格几何没变、不算回退 {len(g['geo_same'])} 列" + ("" if new_geo and base_geo else
                                                               "（有一份 seg check 没出 格几何.tsv，没比几何：两份都用新版 seg check 重出）"),
+             f"- 对位串错回退但旧包已降级（已知，不挡）{len(g['pair_known'])} 列：本列旧包已是 pair "
+             f"{sum(1 for w in g['pair_known'].values() if w == '旧包本列已是 pair')}、旧包同页降级 "
+             f"{sum(1 for w in g['pair_known'].values() if w == '旧包同页降级')}",
              f"- 已知未清（旧包就有）{len(g['known'])} 列，" + (f"其中未挂台账 {len(g['unregistered'])} 列" if ledger_path else
                  "没带台账、没比根因（要比加 --ledger <台账> --book <书名>；台账只影响登记，不影响挡不挡）")
              + f"；本包修好 {len(g['fixed'])} 列",
@@ -242,6 +282,8 @@ def run(new_dir: Path, base_dir: Path, out: Path, *, ledger_path: Path | None = 
                       "先按钉子重跑出新包再比，不算算法回退。）"]
     lines += ["", "## 格几何没变（新冒出的结构列，但格子与旧包一样：对位／放行／参校本变了，不挡）", ""]
     lines += [f"- {_fmt(k)} {new[k]['处置']}" for k in g["geo_same"][:200]] or ["- 无"]
+    lines += ["", f"## 已知（旧包同页降级）：对位串错回退，旧包本列已是 pair 或同页 ≥{PAIR_PAGE_DOWN} 列被降成提示，不挡", ""]
+    lines += [f"- {_fmt(k)} {w}：{new[k].get('例格', '')[:80]}" for k, w in sorted(g["pair_known"].items())] or ["- 无"]
     lines += ["", f"## 新页级错（一页 ≥{page_cols} 列且过半是结构列，挡）", ""]
     lines += [f"- {_fmt(k)}" for k in g["bad_pages"]] or ["- 无"]
     if g["nonbody"]:
