@@ -124,7 +124,8 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
     return ch, dict(votes), None
 
 
-def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY):
+def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
+                release: bool = False):
     from .._cv import EventTarget, make_event
     book, u = row["book"], row["u"]
     anchor = {"u": u, "v": 1}
@@ -135,6 +136,10 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
     payload = {"v": "confirm", "shape": ch, "level": "ai", "by": by, "channel": "llm", "u": u,
                "release": "majority", "admit_ok": False, "low_conf": True, "group": row.get("group"),
                "votes": votes, "note": note}
+    if release:        # 用户 12-14 PST 令「都放行」：多数票按普通 AI 放行 confirm 写（无 release／admit_ok／low_conf 键），留 basis／votes 可追溯
+        payload = {"v": "confirm", "shape": ch, "level": "ai", "by": "AI文意多数放行", "channel": "llm", "u": u,
+                   "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
+                   "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
     tgt = EventTarget(step=STEP, unit="cell", key=row["cell"], book=book, anchor=anchor)
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 
@@ -189,6 +194,8 @@ def main(argv=None) -> int:
     ap.add_argument("--book", help="册（行里没有 book 时用）")
     ap.add_argument("--groups", default="jys", help="授权多数票的组，逗号分隔（缺省 jys）")
     ap.add_argument("--batch", help="事件批次名（--apply 必给，如 M-qtw-jys-1204）")
+    ap.add_argument("--release", action="store_true", help="按普通 AI 放行 confirm 写（用户 12-14 PST 令：多数票都放行）；缺省仍写低置信 M 档")
+    ap.add_argument("--upgrade-batch", default="", help="--release 时：这些批次（逗号分隔）写过的 AI 钉不算「已有钉」，重写成放行")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -197,6 +204,9 @@ def main(argv=None) -> int:
     from .web_votes import latest_human
     log = EventLog(feedback_root())
     held = latest_human(log.iter_all(), include_seed=False)
+    if a.upgrade_batch:
+        ub = set(a.upgrade_batch.split(","))
+        held = {k: e for k, e in held.items() if getattr(e, "batch", None) not in ub}
     gs = {g: GROUPS[g] for g in a.groups.split(",") if g in GROUPS}
     bad = [g for g in a.groups.split(",") if g not in GROUPS]
     if bad:
@@ -216,7 +226,7 @@ def main(argv=None) -> int:
         raise SystemExit("✗ --apply 要给 --batch")
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     gate = log._rev_gate()
-    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts) for i, (r, ch, v) in enumerate(ok, 1)]
+    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=a.release) for i, (r, ch, v) in enumerate(ok, 1)]
     from ..u_stamp import stamp_strict
     stamp_strict(evs)
     n = log.append(evs)
