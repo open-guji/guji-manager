@@ -1,1 +1,0 @@
-字格身份账（feedback/uid/<册>.jsonl）从中央库 events 表（stream=uid）拆成独立表 uid_ledger（Worker v0.1.48 已建）：scope 分类、推拉、audit/pending_u_gate/u_web_backfill/land_web 的读口都改读新表（搬家前的册回退读 events）。importer 差分忽略 events 里残留的旧 uid 行。新增 `guji uid compact --slim`（去保留行的 chars 与 lineage）。**升级到本版前，别推 feedback/uid/。**
