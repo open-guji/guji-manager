@@ -92,8 +92,8 @@ def test_db_roundtrip():
         be.db.execute("INSERT INTO web_inbox (kind, key, book, value, ts, seq, actor) VALUES (?,?,?,?,?,?,?)",
                       [x["kind"], x["key"], "b", x["value"], 100 + i, i + 1, "edge"])
     for i, ln in enumerate(_lines()):
-        be.db.execute("INSERT INTO events (ws, src_path, id, stream, book, src_line, raw, rev) VALUES (?,?,?,?,?,?,?,?)",
-                      ["w", f"feedback/uid/{V}.jsonl", ln["id"], "uid", V, i, json.dumps(ln, ensure_ascii=False), 1])
+        be.db.execute("INSERT INTO uid_ledger (ws, src_path, id, book, src_line, raw, rev) VALUES (?,?,?,?,?,?,?)",
+                      ["w", f"feedback/uid/{V}.jsonl", ln["id"], V, i, json.dumps(ln, ensure_ascii=False), 1])
     conn = Conn(be)
     led = B.load_ledger(conn, "w", V)
     assert len(led.lines) == 3
