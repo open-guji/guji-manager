@@ -231,6 +231,7 @@ def lacks_u(kind, target: dict | None, payload: dict | None, has_ledger) -> str 
 def no_u_rows(rows, data) -> dict[str, tuple[str, str]]:
     """扫描出的行里「册有账却没带 u」的事件：``{事件 id: (文件, 格号)}``。账看 ``<数据目录>/feedback/uid/<册>.jsonl`` 在不在。"""
     from pathlib import Path
+    from .datastore.scope import EVENT_TABLES
     root = Path(data) / "feedback" / "uid"
     cache: dict[str, bool] = {}
 
@@ -240,7 +241,7 @@ def no_u_rows(rows, data) -> dict[str, tuple[str, str]]:
         return cache[book]
     out = {}
     for r in rows:
-        if r.tbl != "events":
+        if r.tbl not in EVENT_TABLES:
             continue
         cell = lacks_u(r.cols.get("kind"), r.cols.get("target"), r.cols.get("payload"), has)
         if cell:

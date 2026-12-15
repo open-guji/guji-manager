@@ -111,7 +111,8 @@ def bad_rows(rows) -> list[BadEvent]:
     """``scope.Row`` 里事件形状的行逐条校验，返回不合规的。"""
     out: list[BadEvent] = []
     for r in rows:
-        if r.tbl != "events" or (r.cols or {}).get("stream") not in EVENT_STREAMS:
+        stream = "rulings" if r.tbl == "ctx_ruling" else (r.cols or {}).get("stream")   # ctx_ruling 表没有 stream 列（12-15 拆出）
+        if r.tbl not in ("events", "ctx_ruling") or stream not in EVENT_STREAMS:
             continue
         why = check_event(r.doc if isinstance(r.doc, dict) else r.raw)
         if why:

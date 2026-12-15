@@ -210,14 +210,19 @@ def audit_files(files: dict[str, bytes], rows: list[dict], *, by: str, reason: s
     return out
 
 
-def check_import(ir: dict, n_drop: int, n_files: int, n_audit: int | None = None) -> None:
-    """差分只许：events 删 n_drop 行（加行号挪动），list_rows 增 n_drop 行，source_files 只动这几个文件；别的表不动。"""
+def kind_table(kind: str) -> str:
+    """作废的事件行在哪张表：ctx_ruling 12-15 起在 ctx_ruling 表，confirm 在 events。"""
+    return "ctx_ruling" if kind == "ctx_ruling" else "events"
+
+
+def check_import(ir: dict, n_drop: int, n_files: int, n_audit: int | None = None, table: str = "events") -> None:
+    """差分只许：table（events 或 ctx_ruling）删 n_drop 行（加行号挪动），list_rows 增 n_drop 行，source_files 只动这几个文件；别的表不动。"""
     bad = []
     pt = ir.get("per_table") or {}
     n_audit = n_drop if n_audit is None else n_audit        # 留档行数可以多于 events 删行数（text_decision 里的行不在 events）
     for tbl, c in pt.items():
         ins, upd, dele = c.get("insert", 0), c.get("update", 0), c.get("delete", 0)
-        if tbl == "events":
+        if tbl == table:
             if ins or upd or dele != n_drop:
                 bad.append(f"{tbl} {c}（应只删 {n_drop} 行）")
         elif tbl == "list_rows":
@@ -228,7 +233,7 @@ def check_import(ir: dict, n_drop: int, n_files: int, n_audit: int | None = None
                 bad.append(f"{tbl} {c}")
         elif ins or upd or dele:
             bad.append(f"{tbl} {c}")
-    for tbl in (("events", "list_rows") if n_drop else ("list_rows",)):
+    for tbl in ((table, "list_rows") if n_drop else ("list_rows",)):
         if tbl not in pt:
             bad.append(f"差分里没有 {tbl}")
     if bad:
@@ -245,13 +250,17 @@ def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]], k
     if us:
         conds.append("json_extract(raw, '$.payload.u') IN (" + ", ".join(["%s"] * len(us)) + ")")
         args += [n for _, n in us]
+    tbl = kind_table(kind)
+    # ctx_ruling 表没有 kind、batch 列（整张表都是 ctx_ruling）：批名取 raw 里的 batch
+    bcol = "batch" if tbl == "events" else "json_extract(raw, '$.batch')"
+    ksql = " AND kind = %s" if tbl == "events" else ""
     bsql = ""
     if batch is not None:
-        bsql = " AND (batch = %s OR batch LIKE %s)"
-        args = [ws, kind] + args[1:] + [batch, batch + "~%"]
+        bsql = f" AND ({bcol} = %s OR {bcol} LIKE %s)"
+        args = [ws] + ([kind] if ksql else []) + args[1:] + [batch, batch + "~%"]
     else:
-        args = [ws, kind] + args[1:]
-    cur.execute("SELECT DISTINCT src_path FROM events WHERE ws = %s AND kind = %s AND (" + " OR ".join(conds) + ")"
+        args = [ws] + ([kind] if ksql else []) + args[1:]
+    cur.execute(f"SELECT DISTINCT src_path FROM {tbl} WHERE ws = %s{ksql} AND (" + " OR ".join(conds) + ")"
                 + bsql + " ORDER BY src_path", args)
     paths = [r[0] for r in cur.fetchall()]
     # 同源件（<批>.jsonl 与 <批>~u.jsonl）一起取，删的时候成对删
@@ -389,7 +398,7 @@ def main(argv=None) -> None:
         dry = import_scans(conn, [sc], label=f"ruling_void:{ws}@{rev}", actor="ruling_void", dry_run=True,
                            source="migrate", guard=guard, allow_delete=True, only_paths=mine)
         rep["import_plan"] = {k: dry.as_dict().get(k) for k in ("per_table", "voids")}
-        check_import(rep["import_plan"], len(p["drop"]), len(mine), len(all_drop))
+        check_import(rep["import_plan"], len(p["drop"]), len(mine), len(all_drop), kind_table(args.kind))
         if args.apply:
             conn.commit()
             ir = import_scans(conn, [sc], label=f"ruling_void:{ws}@{rev}", actor="ruling_void", dry_run=False,
