@@ -1,1 +1,0 @@
-- PATCH（12-15，CV0，后汉书／汉书／三国志 @19 整批 prep 失败）：`guji job submit`（含 `--dry-run`、`submit-round`）交单前做**对版预检**（`jobs/submit_gate.py`）：按中心库组／书／册配置与本单 cv 提交核语料钉（底库仓内文件 sha 对目标 cv、书库／册层对中心库，钉子账缺号）、配置引用的 `models/…` 在目标 cv 仓内或模型登记表、用目标 cv 工作树子进程构造各步参数（ValidationError 即拒）；不过就拒交，`--no-precheck` 跳过；核不成只提示。`guji job precheck --book-id <书> --books … --cv …` 不交单只核（不用本机工作区）。不碰 pipeline 产物。

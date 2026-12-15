@@ -1,2 +1,0 @@
-- PATCH（12-15，GM3）：`release_gate` 加硬拦：整理本无字（ref_gap）且 AI 字推翻机器首选不放（混用字组 A 档、K 档 coord 佐证除外）。依据：全唐文 241 格人裁回放，两路高置信同字放 33 格，AI＝机器首选 27 格 0 错、推翻 6 格全错（dataset decide-bench/ref-gap/replay-3a-1215）；待办 #46 错数 >2 触发。
-- PATCH（12-15，GM3）：ref_gap 推翻机器首选硬拦按书例外：史記不套（SJ 看图抽样 AI 对 17、机器首选 0 对），`GUJI_REF_GAP_OVERTURN_OK_BOOKS` 可追加书 id；`ctx_ruling` 路径用 `GUJI_WENYI_BOOK=史記` 识别。
