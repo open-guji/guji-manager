@@ -24,7 +24,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-GROUPS = {"jys": "己已巳"}          # 允许多数票的组（v3 10.1：只有己已巳；别的组要用户另点名）
+GROUPS = {"jys": "己已巳", "ry": "日曰", "zy": "于千子干", "mb": "木本", "rr": "人入八"}   # 允许多数票的组（jys：v3 10.1；ry 用户 12-14 PST 批、zy mb rr 12-14 PST 点名按文意区分；别的组要用户另点名）
 MIN_TRIALS = 3
 MIN_FRAC = 2 / 3
 BY = "AI文意多数"
@@ -125,7 +125,7 @@ def main(argv=None) -> int:
     gs = {g: GROUPS[g] for g in a.groups.split(",") if g in GROUPS}
     bad = [g for g in a.groups.split(",") if g not in GROUPS]
     if bad:
-        raise SystemExit(f"✗ 组 {bad} 没有授权多数票（v3 10.1：只有 {list(GROUPS)}）；要加先让用户点名并改 GROUPS")
+        raise SystemExit(f"✗ 组 {bad} 没有授权多数票（v3 10.1：授权组 {list(GROUPS)}）；要加先让用户点名并改 GROUPS")
     ok, skipped = plan(rows, held, groups=gs, book=a.book)
     print(f"输入 {len(rows)} 格：可写 {len(ok)}，跳过 {len(skipped)}")
     for why, n in Counter(w for _, w in skipped).most_common():
