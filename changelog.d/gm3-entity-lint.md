@@ -1,0 +1,1 @@
+- PATCH（12-15，GM3）：新增 `tools/dianjiao/entity_lint.py`，机检专名线两条口径：书名号内不识别非书名专名（R1）、机构名不算官名（R2）；只读，输出清单。
