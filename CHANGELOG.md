@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.14] - 2026-12-15
+
+> 发版说明（GM2）：PATCH，配 cv 不变；seg_gate 对位串错回退但旧包已降级的列不挡（单列计数不静默），另 pending-settle 跳过非书 id 目录。不碰 pipeline 产物。
+- PATCH（12-15，GM2，CV2 判读 SGW 全上古文 cv0.11.3 轮检）：`guji seg gate`（含 round-check 的 seg_gate 步）对「对位串错回退」放行：新包新冒出的结构列若只因对位串错（pair，结构分＝3×ALIGN），且旧包本列已带对位串错、或旧包同页 ≥3 列带对位串错（整页被页级降级成提示、没进闸），记「已知（旧包同页降级）」，不算回退、不挡；gate.md 单列一节逐列列出、gate.json 加 `n_pair_known`／`pair_known`（列→原因）、`切分未定.tsv` 回退列标「旧包已降级」，不静默。新包除对位串错还带别的结构旗的列、旧包无 pair 的列照挡；页级错判定不动。起因：新包 pair 少 73%，每页剩 1–2 列低于降级门槛，反成结构列，12 册 597 列回退里 pair 320 列 94% 是这种假回退。
+- PATCH（12-15，GM2）：`guji pending-settle` 遇到 `pending/<非书 id>/`（如殿本旧 bug 留下的 `pending/siku-zongmu/`）不再整个工作区报错，跳过并在结果里列 `skipped_dirs`、打一行 warning。起因：殿本 collect-all 待审对账 12-14 12:16Z 起连续失败（check_text_id 对工作区 id 抛 ValueError）。
+
 ## [0.8.13] - 2026-12-15
 
 > 发版说明（Web）：PATCH，配 cv 不变；大模型文意裁定独立成 ctx_ruling 表，需先在库里建表（Worker v0.1.57 已发、正式库已建）。

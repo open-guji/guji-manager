@@ -52,6 +52,53 @@ GROUPS.update({
     "ci": "刺剌",
     "zh": "㑹曾會",
     "em": "而面",
+    "yh": "遺還",
+    "dt": "大太",
+    "tsh": "塡填愼慎",
+    "js": "甲申",
+    "kou": "固國圍園圓圖圜",
+    # 12-15 前漢書组外字对（用户 12-14 PST：235 格异义对交文意，新组十千 尸户 祁邛等同批）
+    "p:公分": "公分",
+    "p:睢雎": "睢雎",
+    "p:主王": "主王",
+    "p:尸戸": "尸戸",
+    "p:十千": "十千",
+    "p:十干": "十干",
+    "p:卽郎": "卽郎",
+    "p:今令": "今令",
+    "p:觧鮮": "觧鮮",
+    "p:天夭": "天夭",
+    "p:六大": "六大",
+    "p:持特": "持特",
+    "p:中申": "中申",
+    "p:章韋": "章韋",
+    "p:七匕": "七匕",
+    "p:即郎": "即郎",
+    "p:鐡鐵": "鐡鐵",
+    "p:祁邛": "祁邛",
+    "p:几凡": "几凡",
+    "xz": "彖象𧰼",
+    "p:字宇": "字宇",
+    "p:祁邱": "祁邱",
+    "zw": "丈文",
+    "p:祁邘": "祁邘",
+    "p:買賈": "買賈",
+    "p:尸户": "尸户",
+    "p:其具": "其具",
+    "p:祁邦": "祁邦",
+    "p:未禾": "未禾",
+    "p:且旦": "且旦",
+    "p:庚庾": "庚庾",
+    "p:卻郤": "卻郤",
+    "p:卬祁": "卬祁",
+    "p:司同": "司同",
+    "p:與輿": "與輿",
+    "p:烏鳥": "烏鳥",
+    "p:斑班": "斑班",
+    "p:籍藉": "籍藉",
+    "p:書畫": "書畫",
+    "p:復複": "復複",
+    "p:帥師": "帥師",
 })
 MIN_TRIALS = 3
 MIN_FRAC = 2 / 3
@@ -77,7 +124,8 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
     return ch, dict(votes), None
 
 
-def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY):
+def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
+                release: bool = False):
     from .._cv import EventTarget, make_event
     book, u = row["book"], row["u"]
     anchor = {"u": u, "v": 1}
@@ -88,6 +136,10 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
     payload = {"v": "confirm", "shape": ch, "level": "ai", "by": by, "channel": "llm", "u": u,
                "release": "majority", "admit_ok": False, "low_conf": True, "group": row.get("group"),
                "votes": votes, "note": note}
+    if release:        # 用户 12-14 PST 令「都放行」：多数票按普通 AI 放行 confirm 写（无 release／admit_ok／low_conf 键），留 basis／votes 可追溯
+        payload = {"v": "confirm", "shape": ch, "level": "ai", "by": "AI文意多数放行", "channel": "llm", "u": u,
+                   "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
+                   "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
     tgt = EventTarget(step=STEP, unit="cell", key=row["cell"], book=book, anchor=anchor)
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 
@@ -142,6 +194,8 @@ def main(argv=None) -> int:
     ap.add_argument("--book", help="册（行里没有 book 时用）")
     ap.add_argument("--groups", default="jys", help="授权多数票的组，逗号分隔（缺省 jys）")
     ap.add_argument("--batch", help="事件批次名（--apply 必给，如 M-qtw-jys-1204）")
+    ap.add_argument("--low-conf", action="store_true", help="写低置信 M 档（旧口径，12-04 v3 10.2；用户 12-14 PST 令起缺省按放行写）")
+    ap.add_argument("--upgrade-batch", default="", help="这些批次（逗号分隔）写过的 AI 钉不算「已有钉」，重写成放行")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -150,6 +204,9 @@ def main(argv=None) -> int:
     from .web_votes import latest_human
     log = EventLog(feedback_root())
     held = latest_human(log.iter_all(), include_seed=False)
+    if a.upgrade_batch:
+        ub = set(a.upgrade_batch.split(","))
+        held = {k: e for k, e in held.items() if getattr(e, "batch", None) not in ub}
     gs = {g: GROUPS[g] for g in a.groups.split(",") if g in GROUPS}
     bad = [g for g in a.groups.split(",") if g not in GROUPS]
     if bad:
@@ -169,7 +226,7 @@ def main(argv=None) -> int:
         raise SystemExit("✗ --apply 要给 --batch")
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     gate = log._rev_gate()
-    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts) for i, (r, ch, v) in enumerate(ok, 1)]
+    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf) for i, (r, ch, v) in enumerate(ok, 1)]
     from ..u_stamp import stamp_strict
     stamp_strict(evs)
     n = log.append(evs)

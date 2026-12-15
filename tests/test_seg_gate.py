@@ -150,3 +150,41 @@ def test_resourced_pages_not_regress_but_bad_page_blocks(tmp_path):
     bad = _write(tmp_path / "bad", [(f"21:56:{c}", "版式不符") for c in range(1, 7)])
     assert sg.gate(sg.read_check(bad), sg.read_check(base), [], resourced=rs)["bad_pages"] == [("21", 56)]
     assert sg.gate(sg.read_check(new), sg.read_check(base), [])["blocked"]        # 不给换图页照旧算回退
+
+
+def _write2(d, rows):
+    """rows: (列, 处置, 各项, 结构分, 例格)"""
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "列清单.tsv", "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS, delimiter="\t")
+        w.writeheader()
+        for col, act, items, sc, ex in rows:
+            w.writerow({"列": col, "类": "结构" if act in sg.STRUCT_ACTS else "提示", "处置": act,
+                        "结构分": sc, "装饰分": 0, "各项": json.dumps(items), "例格": ex})
+    return d
+
+
+def test_pair_only_regress_known_when_old_downgraded(tmp_path):
+    pair = ("需钉子", {"ALIGN": 1}, 3, "对位串错(pair) 3:4")
+    # 7:1 旧包本列是 ALIGN_PAGE；8:1 旧包同页 3 列被降级（本列旧包无旗）；9:1 旧包无 pair；10:1 新包除 pair 还有别的结构旗
+    base = _write2(tmp_path / "base", [
+        ("01:7:1", "对位串错·整页", {"ALIGN_PAGE": 1}, 0, ""),
+        ("01:8:2", "对位串错·整页", {"ALIGN_PAGE": 1}, 0, ""), ("01:8:3", "对位串错·整页", {"ALIGN_PAGE": 1}, 0, ""),
+        ("01:8:4", "对位串错·整页", {"ALIGN_PAGE": 1}, 0, ""), ("01:8:1", "公用清格", {}, 0, ""),
+        ("01:9:1", "公用清格", {}, 0, ""), ("01:10:1", "公用清格", {}, 0, "")])
+    new = _write2(tmp_path / "new", [("01:7:1", *pair), ("01:8:1", *pair), ("01:9:1", *pair),
+                                     ("01:10:1", "需钉子", {"ALIGN": 1, "TALL": 1}, 6, "对位串错(pair) TALL")])
+    text, code = sg.run(new, base, tmp_path / "out")
+    meta = json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))
+    assert meta["n_pair_known"] == 2 and meta["pair_known"] == {"01:7:1": "旧包本列已是 pair", "01:8:1": "旧包同页降级"}
+    assert meta["n_regress"] == 2 and code == 3          # 9:1、10:1 照挡
+    assert "已知（旧包同页降级）" in text and "01:7:1 旧包本列已是 pair" in text
+    rows = {(r["页"], r["列"]): r["回退"] for r in csv.DictReader(open(tmp_path / "out" / "切分未定.tsv", encoding="utf-8"), delimiter="\t")}
+    assert rows[("7", "1")] == "旧包已降级" and rows[("9", "1")] == "是"
+
+
+def test_pair_only_all_known_passes(tmp_path):
+    base = _write2(tmp_path / "base", [("01:7:1", "对位串错·整页", {"ALIGN_PAGE": 1}, 0, "")])
+    new = _write2(tmp_path / "new", [("01:7:1", "需钉子", {"ALIGN": 2}, 6, "对位串错(pair) 1:2")])
+    _, code = sg.run(new, base, tmp_path / "out")
+    assert code == 0

@@ -48,6 +48,8 @@ def _one(ws_dir: Path, a, conn) -> dict:
         check(ws, what="pending-settle --apply", force=getattr(a, "force_window", False))
     res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY)
     res["ws"] = ws
+    if res.get("skipped_dirs"):
+        print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)
     if a.apply and a.sync and db_only(ws_dir, "sync", [PEND]):
         raise SystemExit(f"✗ {ws_dir}：db sync --only {PEND} 失败（条目已写到本机，重跑 --sync 即可）")
     return res

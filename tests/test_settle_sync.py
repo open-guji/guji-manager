@@ -96,6 +96,18 @@ def test_sync_workspace_apply_resolves_and_records_event(tmp_path):
     assert S.sync_workspace(conn, "ws", tmp_path, apply=True)["resolved"] == 0    # 幂等
 
 
+def test_sync_workspace_skips_non_book_id_dirs(tmp_path):
+    """12-15：pending/siku-zongmu/（工作区 id 目录，旧 bug 遗留）不能让整个工作区对账停摆。"""
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    s.add("1:1:1", {}, by="t", src="script:x", u=7)
+    s.save()
+    bad = tmp_path / "feedback" / "lists" / "pending" / "siku-zongmu"
+    bad.mkdir(parents=True)
+    (bad / "01.items.jsonl").write_text("{}\n", encoding="utf-8")
+    res = S.sync_workspace(_Conn([]), "ws", tmp_path, apply=False)
+    assert res["files"] == 1 and res["skipped_dirs"] == ["siku-zongmu"] and res["open"] == 1
+
+
 def test_key_is_cell_honours_book_aliases():
     # 北行改册号 bxgb→1（11-28）：9 月人裁格键带旧册段
     assert not S.key_is_cell("bxgb:16:16:3", "1", "16:16:3")
