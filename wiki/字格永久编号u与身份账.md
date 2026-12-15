@@ -25,7 +25,7 @@
 
 ## 身份账
 
-每册一份 `feedback/uid/<册>.jsonl`，**只追加**，推进中心库 events 表（`stream=uid`）。一页每份切分一行，记这一页当时的「格号→u」、字、框和变化来历：
+每册一份 `feedback/uid/<册>.jsonl`，**只追加**，推进中心库 `uid_ledger` 表（12-14 起；原在 events 表，已清）。一页每份切分一行，记这一页当时的「格号→u」、字、框和变化来历：
 
 ```json
 {"kind": "uid_ledger", "src": "promote", "by": "worker-46", "label": "cv0.7.105-c24-g24-m3-u-on",

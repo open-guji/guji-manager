@@ -53,18 +53,6 @@ def test_import_lands_in_ctx_ruling_with_virtual_columns(repo, conn):  # noqa: F
     assert again.per_table["ctx_ruling"] == {**again.per_table["ctx_ruling"], "insert": 0, "update": 0, "delete": 0}
 
 
-def test_old_events_rulings_rows_do_not_count_as_deleted(repo, conn):  # noqa: F811
-    """搬家前后：库里 events 还留着旧 rulings 行时，新版推库不把它们当成「本地少了的行」去中止。"""
-    from guji_manager.datastore.importer import import_commit, load_existing
-    conn.execute("INSERT INTO workspaces (ws, dir, src_path, src_line, raw, rev) VALUES ('tws', 'W', 'workspace.yaml', 0, 'id: tws', 1)")
-    conn.execute("INSERT INTO events (ws, src_path, id, stream, kind, src_line, raw, rev) VALUES "
-                 "('tws', 'feedback/rulings/old.jsonl', 'e1', 'rulings', 'ctx_ruling', 0, '{}', 1)")
-    conn.commit()
-    assert load_existing(conn.cursor(), "events", "tws") == {}
-    c = _commit(repo, _files([_ruling(1)]), "c1")
-    assert import_commit(conn, repo, c).per_table["ctx_ruling"]["insert"] == 1
-
-
 def test_invalid_ruling_rows_refused(repo, conn):  # noqa: F811
     from guji_manager.datastore.event_check import InvalidEventRefused
     from guji_manager.datastore.importer import import_commit

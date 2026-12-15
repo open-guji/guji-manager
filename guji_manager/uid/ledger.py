@@ -16,7 +16,7 @@
 读法：一页的现行状态＝该页**最后一行**；cv 按「本页当前 cells_sha」找行，同 (page, cells_sha) 多行取最后一行，
 ``cells_sha`` 为 null 的行 cv 不用。全册 ``u_max``＝发过的最大号（含作废的）；作废号＝各行 lineage 里的 into／gone。
 
-进中心库：``feedback/uid/*.jsonl`` 归 events 表（只追加，主键 (src_path, id)，stream=uid），每行一页、不会超行长上限。
+进中心库：``feedback/uid/*.jsonl`` 归 uid_ledger 表（12-14 起；只追加，主键 (src_path, id)），每行一页、不会超行长上限。
 """
 from __future__ import annotations
 
