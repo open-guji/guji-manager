@@ -46,7 +46,7 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "判 照维基改／我方是／手改（填目标文本）／看不清；没判的不能翻页；结果 `punct-judge-apply` 出判定 tsv，"
              "并按 ZM apply.py 的 dec_book／dec_pt 格式各出一份（见 punct_judge.py）",
              options=("wiki", "ours", "edit", "unclear"), doc_prefix="review_punct"),
-    PageType("seg_cause", "切分归因看图", "seg_cause.tpl.html", "1.2.0",
+    PageType("seg_cause", "切分归因看图", "seg_cause.tpl.html", "1.3.0",
              "S01–S04；按页成卡，列该页待审格，定切分错/切对了不是切分/特殊页型/看不出；输入来自 review/seg_causes.py（切分归因）",
              options=("切分错", "切对了不是切分", "特殊页型", "看不出"), doc_prefix="review_seg"),
     PageType("seg_cut", "人裁切线（小字被并成一格，点哪里该切开）", "seg_cut.tpl.html", "1.1.0",
