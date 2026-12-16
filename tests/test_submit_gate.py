@@ -217,3 +217,23 @@ def test_seg_fix_unknown_commit_only_warns(cv_repo, db, monkeypatch):
     r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
     assert not any("切分修复" in p for p in r.problems)
     assert any("deadbee" in w for w in r.warnings)
+
+
+def test_seg_fix_waive(cv_repo, db, monkeypatch):
+    monkeypatch.setattr(G, "SEG_FIXES", [(cv_repo.b, "测试修复", "wenyuange")])
+    monkeypatch.setenv("GUJI_SEG_FIX_WAIVE", "1")
+    r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)
+    assert not any("切分修复" in p for p in r.problems)
+    assert any("已豁免" in w for w in r.warnings)
+
+
+def test_seg_fix_min_tag_covers_cherry_pick(cv_repo, db, monkeypatch):
+    """修复发版时是 cherry-pick（哈希不同）：目标 cv 含最早含修复的版本 tag 就算齐（12-16 v0.11.16 误报）。"""
+    _git(cv_repo.repo, "tag", "v0.11.15", cv_repo.a)
+    monkeypatch.setattr(G, "SEG_FIXES", [("deadbee", "cherry-pick 前的哈希", "wenyuange")])
+    monkeypatch.setattr(G, "SEG_MIN_TAG", {"wenyuange": "v0.11.15"})
+    r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)          # b 在 v0.11.15（=a）之后
+    assert not any("切分修复" in p for p in r.problems) and not any("deadbee" in w for w in r.warnings)
+    _git(cv_repo.repo, "tag", "-f", "v0.11.15", cv_repo.b)
+    r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)          # a 在 tag 之前
+    assert any("切分修复" in w for w in r.warnings) or any("切分修复" in p for p in r.problems)

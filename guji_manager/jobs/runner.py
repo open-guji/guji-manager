@@ -190,6 +190,14 @@ class Job:
         self.lease_lost = False           # 心跳发现租约已被收回（失联后单已退回排队），不是有人叫停
 
     # ── 心跳 ──
+    def _res_report(self) -> None:
+        """记一条本机资源现状（盘剩余、可用内存、cgroup 内存用量／上限）进事件，失联后在任务库读得到最后一次值（12-16，Ops 要）。"""
+        try:
+            d = _resources()
+            self.ev("资源 " + "，".join(f"{k} {v}" for k, v in d.items()), data=d)
+        except Exception as e:  # noqa: BLE001 —— 只是观测
+            self._w(f"[资源] 读取失败（忽略）：{e}")
+
     def _beat(self) -> None:
         db = S.DB(self.db.factory)
         n = 0
@@ -202,6 +210,8 @@ class Job:
                          seen={"name": S.who(), "state": "busy", "job_id": self.id})   # 续租＋报到（D1 上一次请求）
                 if why != "lost":
                     BOARD.publish(db)
+                    if n == 1 or n % RES_EVERY == 0:
+                        self._res_report()
                 if REAP_EVERY > 0 and n % REAP_EVERY == 0 and why != "lost":
                     try:
                         for jid, st in db(S.reap):
@@ -640,6 +650,23 @@ class Job:
         msg, warn = HB.message(st)
         self.ev(msg, level="warn" if warn else "info")
 
+    def _cap_cache_dir(self) -> None:
+        """缺省持久缓存目录超 GUJI_JOBS_CACHE_CAP_GB（缺省 8）就整个清掉再冷启动（12-16，SGW 006/007/012 反复失联查因：
+        缓存只增不清 3.5→18 GB，疑盘满/内存被回收）。单上或环境自设的 GUJI_CACHE_DIR 不动；设 0 关。"""
+        if (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR"):
+            return
+        try:
+            cap = float(os.environ.get("GUJI_JOBS_CACHE_CAP_GB") or 8)
+            p = _DOTCACHE / "guji-jobs-cache"
+            if cap <= 0 or not p.is_dir() or p.is_symlink():
+                return
+            gb = _du(p) / 2**30
+            if gb > cap:
+                self.ev(f"缓存目录 {p} 已 {gb:.1f} GB，超上限 {cap:g} GB，清空后冷启动", level="warn")
+                shutil.rmtree(p, ignore_errors=True)
+        except Exception as e:  # noqa: BLE001 —— 清缓存失败不碍跑
+            self.ev(f"缓存上限检查出错（忽略）：{e}", level="warn")
+
     def _log_cache_dir(self) -> None:
         """开跑记一行持久缓存目录现状（有无、几项、多大），读回「GUJI_CACHE_DIR 是否持久」不必上机器 ls（T2，12-09）。"""
         d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(_DOTCACHE / "guji-jobs-cache")
@@ -657,6 +684,7 @@ class Job:
     def run_pipeline(self) -> None:
         sp = self.spec
         self._allow_no_events_if_missing()
+        self._cap_cache_dir()
         self._log_cache_dir()
         self._migrate_decide_name()
         frm, to = sp["steps"]["from"], sp["steps"]["to"]
@@ -1792,6 +1820,36 @@ _CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data",
 #: 上面清完还不够时，`~/.cache` 下其余的（pip、huggingface、torch 等，都能重下）逐个清（11-29 worker-7：清了 bench-cache 剩 4.8G，
 #: ~/.cache 占 3.0G 不领单）。书仓目录（含未跟踪的 experiments/、perf/）与 `.guji-data` 中心库副本不在这里，绝不整个删
 _DOTCACHE = Path.home() / ".cache"
+
+
+RES_EVERY = int(os.environ.get("GUJI_JOBS_RES_EVERY") or 3)    # 每几拍心跳记一次资源事件
+
+
+def _resources() -> dict:
+    """盘剩余 GB、MemAvailable MB、cgroup 内存用量／上限 MB（读不到的键省略）。"""
+    d: dict = {}
+    try:
+        d["disk_free_gb"] = round(_free_gb(), 1)
+    except OSError:
+        d["disk_free_gb"] = round(shutil.disk_usage(Path.home()).free / 2**30, 1)
+    try:
+        for ln in open("/proc/meminfo"):
+            if ln.startswith("MemAvailable:"):
+                d["mem_avail_mb"] = int(ln.split()[1]) // 1024
+                break
+    except OSError:
+        pass
+    for base in ("/sys/fs/cgroup", "/sys/fs/cgroup/memory"):
+        try:
+            cur = Path(base, "memory.current" if base.endswith("cgroup") else "memory.usage_in_bytes").read_text().strip()
+            lim = Path(base, "memory.max" if base.endswith("cgroup") else "memory.limit_in_bytes").read_text().strip()
+            d["cg_mem_mb"] = int(cur) // 1048576
+            if lim.isdigit() and int(lim) < 2**50:
+                d["cg_limit_mb"] = int(lim) // 1048576
+            break
+        except (OSError, ValueError):
+            continue
+    return d
 
 
 def _du(p: Path) -> int:
