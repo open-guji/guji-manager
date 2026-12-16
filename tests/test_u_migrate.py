@@ -342,3 +342,16 @@ def test_boxless_ai_pins():
            ev("f", None)]
     got = M.boxless_ai_pins(evs, {"d"}, lambda e: True)
     assert [e.id for e in got] == ["a"]
+
+
+def test_stamp_ai_bbox():
+    from types import SimpleNamespace as NS
+    from guji_manager import u_stamp as S
+
+    def ev(lvl, key="1:3:1:2", bbox=None):
+        return NS(kind="confirm", payload={"level": lvl}, target=NS(unit="cell", key=key, anchor={"u": 4, **({"bbox": bbox} if bbox else {})}))
+    idx = lambda b, p: {(1, 2, ""): ([10, 20, 30, 40], "char")}
+    a, h, k = ev("ai"), ev("human"), ev("ai", bbox=[1, 2, 3, 4])
+    assert S.stamp_ai_bbox([a, h, k], idx) == 1
+    assert a.target.anchor["bbox"] == [10.0, 20.0, 30.0, 40.0] and "bbox" not in h.target.anchor and k.target.anchor["bbox"] == [1, 2, 3, 4]
+    assert S.stamp_ai_bbox([ev("ai", key="1:3:9:9")], idx) == 0      # 现行切分里没这格：不补、不报错
