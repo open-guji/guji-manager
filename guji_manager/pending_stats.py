@@ -352,11 +352,16 @@ CUT_QUALITY_PREFIX = "cut_quality:"
 
 def seg_residue(pending_reason: str, detail: str, cause: str) -> str:
     """seg_defect 残留（QTW 12-10 随机看图，guji-agent 2b6b866／8cfc19f）：evict_review 闸降下来的（人已核过图）记 `evict_review`；
-    机器字＝参校字（成因 H）的格（多是 bleed 闸降级，字框都对）记 `ref_agree`；其余真待切分线看的记空串。先判 evict_review。"""
+    机器字＝参校字（成因 H）的格（多是 bleed 闸降级，字框都对）记 `ref_agree`；
+    成因 G（对齐改字层，整理本这位是 replace 段）的格记 `ref_replace`：成因判据里几何类（A1／A6 字形像框线／墨点等）排在 G 前面，走到 G
+    说明几何上没有问题，这格是整理本改字、不是切分（GUJI-792 第 4 项，汉书 32:1:7 lane_witness3 框是对的，Agent 12-15）；
+    其余真待切分线看的记空串。先判 evict_review。"""
     if pending_reason != "seg_defect":
         return ""
     if str(detail or "").split(" | ")[0].strip().startswith("evict_review"):
         return "evict_review"
+    if cause == "G":
+        return "ref_replace"
     return "ref_agree" if cause == "H" else ""
 
 
@@ -490,7 +495,8 @@ def render_reasons(s: dict, prev: dict | None) -> list[str]:
     if g:
         rs = s.get("seg_defect_resid") or {}
         out += ["", f"切分工作量口径：seg_defect {g} 格，扣掉残留 evict_review {rs.get('evict_review', 0)}（人已核图）、"
-                    f"机器字＝参校字 {rs.get('ref_agree', 0)}（多为 bleed 闸降级、字框无误），净 **{s.get('seg_defect_net', g)}** 格才是切分线要看的。"]
+                    f"机器字＝参校字 {rs.get('ref_agree', 0)}（多为 bleed 闸降级、字框无误）、整理本改字段 {rs.get('ref_replace', 0)}（成因 G，几何无问题），"
+                    f"净 **{s.get('seg_defect_net', g)}** 格才是切分线要看的。"]
     if sp:
         out += ["", "按去向：" + "；".join(f"{r} {k}（{k / n:.0%}）" for r, k in route_n.most_common())]
     return out + [""]
