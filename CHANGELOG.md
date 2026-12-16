@@ -4,6 +4,13 @@
 
 ## [未发版]
 
+## [0.8.17] - 2026-12-16
+- MINOR（12-15，Agent）：新增 `guji seg reconcile <册> --check <seg check 目录> [--pending <待审 json>]`：待审切分类条目与 seg check 列清单按列对账，出盲区（待审标切分、seg check 没报）／放行漏（seg check 报结构、该列无待审）／别的原因压着三张表；只读。切分检测梯子 L2，见 guji-agent 特殊情况《切分问题检测》。
+- PATCH（12-16，Sheldon 定）：取消任务库「连续失联退避」（`lost_backoff`）与云机重型分级（`heavy_tier_ok`）；领单不再看 machine.pool 轻重，所有在线机器都能领任何单（`machine_heavy` 恒真）。machine 表的 pool 字段保留但领单不用。
+- PATCH：待审分类 V01 的 `NOT_VARIANT_PAIRS` 加 虯蚪（科蚪与龙不同义，字典异体边错带入；Sheldon 12-15 定移出异体、按异义组走文意；QTW）。与 cv `char_decide_reasons.NOT_VARIANT_PAIRS` 同步。
+- PATCH（12-15，QTW 切分/乱码类待审看图）：①并格嫌疑（宽高比）遇到「机器字＝库首位且分≥0.95」不再成立（65 册回测：宽高比命中 13,859 格，13,810 格库首位≥0.95，看图都是旦/且/之/王/人/入等扁字）；②`strong_agree` 按码位异体等价比较（宫/宮、彝/彞、淸/清）；③seg-verified.txt 核过的格不再归整页/整列对不上（S01/S02）。
+- PATCH（12-15，Web，清理）：去掉已退役的 `pg-tunnel`（美国机 Postgres 经 wss 桥）连库 driver；databases.toml、文档与测试同步。目录库 `postgres` 登记保留。
+
 ## [0.8.16] - 2026-12-15
 
 > 发版说明（GM2）：PATCH，配 cv 不变；Windows 上 `guji db pull` 重建 glyph.db 末步换名遇文件被占用（WinError 32）改为先 gc 再有限重试（CV3 报史記 743MB 库）。

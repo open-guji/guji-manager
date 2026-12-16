@@ -604,7 +604,7 @@ def test_variant_pair_narrowed():
         Cell(id="v:1:1:3", char="晝", ref="畫", cands=[["晝", .9]]),                     # T3 → 不算
     ]
     ctx = build_context(cells, lib_n=lambda ch: 50, are_variants=var, edge_tier=et)
-    assert [classify(c, ctx) for c in cells] == [R.VARIANT_PAIR, R.REF_FINAL_DIFF, R.REF_FINAL_DIFF]
+    assert [classify(c, ctx) for c in cells] == [R.VARIANT_PAIR, R.REF_FINAL_DIFF, R.NEAR_FORM_GUARD]  # 畫晝已登记形近对（12-15 起全登记对归形近字）
     # 不给分型（旧 cv）：T3 也照旧算
     ctx2 = build_context(cells, lib_n=lambda ch: 50, are_variants=var)
     assert classify(cells[2], ctx2) is R.VARIANT_PAIR
@@ -753,7 +753,9 @@ def test_near_pairs_from_registry_equals_never_match():
     except AttributeError:
         pytest.skip("装的 cv 早于登记表第二期，只走 NEVER_MATCH_FAMILIES 兜底")
     old = frozenset(tuple(sorted(p)) for p in _cv.NEVER_MATCH_FAMILIES)
-    assert rs._hand_pairs_from_cv() == frozenset(map(tuple, reg)) == old
+    allreg = frozenset(tuple(sorted(p)) for p in _cv.near_registry_pairs("hand", "human", "shape", "near_groups", "font"))
+    assert rs._hand_pairs_from_cv() == allreg      # 12-15：待审原因认全部登记对
+    assert frozenset(tuple(sorted(p)) for p in reg) == old <= allreg
     assert len(old) >= 20                  # cv v0.10.60（31f47a77）起 13 对禁配并入，共 33；manager 无副本，_never_match_hash 读 cv 现值
 
 

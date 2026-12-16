@@ -49,7 +49,7 @@ stdout 只有**一个** JSON 对象（一行，纯 ASCII，中文是 `\uXXXX`）
 | 4 | `not_found` | 没有这条任务、这个包，或这册没有 main |
 | 5 | `config_error` | 连库配置有问题（含地址不是 https、SQLite 文件打不开） |
 | 5 | `dependency_missing` | 这个操作要装 open-guji-cv |
-| 5 | `unsupported_backend` | 当前 driver 不支持（任务库 `pg-tunnel`；产物包非 Worker） |
+| 5 | `unsupported_backend` | 当前 driver 不支持（任务库非 d1-worker／sqlite；产物包非 Worker） |
 | 6 | `upstream_unavailable` | 连不上、429、5xx，可稍后重试 |
 | 6 | `upstream_error` | 数据服务回了别的错误，或问不出令牌角色 |
 

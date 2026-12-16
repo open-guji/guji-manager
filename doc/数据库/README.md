@@ -46,13 +46,12 @@ guji-manager 用到四个库。每个库「怎么连」只写在连库配置 `da
 
 | 键 | 含义 |
 |---|---|
-| `driver` | `d1-worker`（经 Worker）、`sqlite`（本机文件，测试用）、`pg-tunnel`（美国机 Postgres 经 wss 桥）、`postgres`（直连） |
+| `driver` | `d1-worker`（经 Worker）、`sqlite`（本机文件，测试用）、`postgres`（直连，目录库登记用） |
 | `url` | Worker 或桥的地址 |
 | `db` | Worker 上的库名：中心库 `main` 或实验分支 `exp/GUJI-…` |
 | `path` | `sqlite` 的文件 |
 | `token`、`password` | 依次试的**环境变量名**（令牌值不进配置文件）；某把 401 换下一把 |
 | `exp_token` | 连实验分支时插在第一把之后的令牌变量 |
-| `user` | `pg-tunnel` 的 Postgres 角色 |
 | `dsn_env` | `postgres` 的 DSN 放在哪个环境变量 |
 | `inherit` | 沿用另一个库的全部键，再盖自己的（`webinbox` 继承 `central`） |
 | `env_url`、`env_db`、`env_path`、`env_user` | 哪个环境变量能单项盖 `url`／`db`／`path`／`user`（设了 `env_path` 指的变量就改连 SQLite） |

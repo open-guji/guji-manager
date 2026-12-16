@@ -634,7 +634,7 @@ def relabel_matrix(old_rows: list[dict], new_rows: list[dict]) -> dict:
     改标＝两边都在、码变；未变＝两边都在、码同；真减少＝旧有新无（放行／落定）；新增＝新有旧无（对账：新出的待审格）。
     行和＝旧总数，列和＝新总数，净变化＝新增−真减少（改标和未变不改总数）。"""
     def key(r):
-        u = (r.get("u") or "").strip()
+        u = str(r.get("u") or "").strip()
         return (r["vol"], "u" + u) if u not in ("", "None") else (r["vol"], "c" + str(r["cell"]))
     old = {key(r): r["pending_reason"] for r in old_rows if r.get("kind", "body") == "body"}
     new = {key(r): r["pending_reason"] for r in new_rows if r.get("kind", "body") == "body"}
