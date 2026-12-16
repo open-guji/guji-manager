@@ -2,7 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.22] - 测试中
+
+> 发版说明（GM2）：PATCH，配 cv 不变；执行机 prep 人裁>0 而 events 目录缺时退回重排。
+
 ## [未发版]
+- PATCH（12-16，GM2，Ops #27278）：执行机 prep 报「人裁 N：按编号」（N>0）而 db-pull 后 `feedback/events` 目录不存在、`decisions/` 也没有时，不再「当空事件照跑」，改记环境类失败（env=True）退回重排；目录缺且人裁 0／未报才照旧放行。另在 run 开头记一行「人裁目录 db-pull 后」：events／decisions 文件数、准备段报的人裁条数（结果 data：events_dir、events_files、decisions_files、prep_human）。prep 复用时人裁数取自 prepped.json 的 human_n。
 
 ## [0.8.21] - 2026-12-16
 

@@ -1,1 +1,0 @@
-- PATCH（12-16，GM2，Ops #27278）：执行机 prep 报「人裁 N：按编号」（N>0）而 db-pull 后 `feedback/events` 目录不存在、`decisions/` 也没有时，不再「当空事件照跑」，改记环境类失败（env=True）退回重排；目录缺且人裁 0／未报才照旧放行。另在 run 开头记一行「人裁目录 db-pull 后」：events／decisions 文件数、准备段报的人裁条数（结果 data：events_dir、events_files、decisions_files、prep_human）。prep 复用时人裁数取自 prepped.json 的 human_n。
