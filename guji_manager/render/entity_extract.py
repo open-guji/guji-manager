@@ -21,7 +21,7 @@ from .punct_extract import PunctAnnotation
 @dataclass
 class EntityAnnotation:
     id: str
-    type: str                       # "work" | "people" | "place" | "office" | "dynasty" | "other"
+    type: str                       # "work" | "people" | "place" | "office" | "collective" | "dynasty" | "other"
     text: str                       # 实体原文
     anchor_start: str               # 起始格位 <页>:<列>:<格>[子列]
     anchor_end: str                 # 结束格位
@@ -333,7 +333,7 @@ class BookIndexMatcher:
                     "canonical_name": text,
                     "href": f"book-index://Work/{wid}"
                 }
-        elif ent_type in ("people", "place", "office", "dynasty"):
+        elif ent_type in ("people", "place", "office", "collective", "dynasty"):
             # 优先从具体类型的实体库匹配
             if ent_type in self.entities_by_type and text in self.entities_by_type[ent_type]:
                 eid = self.entities_by_type[ent_type][text]

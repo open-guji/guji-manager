@@ -1,0 +1,1 @@
+- PATCH（12-16，GM4）：专名 type 认 `collective`（集体；官署由 office 改此值，GUJI-793）：entity_extract 实体库匹配、siku_extract 候选清单、punct_autojudge 实体类型、entity_lint R2 注释；schema 见 guji-format fc6f47e。
