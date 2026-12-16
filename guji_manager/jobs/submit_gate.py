@@ -301,9 +301,11 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
             res.warnings.append(f"本机认不出切分修复提交 {fix}（{desc}），没核目标 cv {ref} 含不含")
         elif not r:
             missing.append(f"{fix} {desc}")
-    if missing:
+    if missing and os.environ.get("GUJI_SEG_FIX_WAIVE") == "1":
+        res.warnings.append(f"{vol}：目标 cv {ref} 不含 {group} 组的切分修复（已豁免 --waive-seg-fix）：" + "；".join(missing))
+    elif missing:
         res.problems.append(f"{vol}：目标 cv {ref} 不含 {group} 组已知的切分修复，从 row_segment 起重跑切分仍带这些问题：" + "；".join(missing)
-                            + "（换含修复的 cv 版，如 ≥ v0.11.15；确定要交加 --no-precheck）")
+                            + "（换含修复的 cv 版，如 ≥ v0.11.15；新修复带来别的回退、确要用旧 cv 交加 --waive-seg-fix；其余预检也不要加 --no-precheck）")
     else:
         res.checked.append("切分修复齐")
 

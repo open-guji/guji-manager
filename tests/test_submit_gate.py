@@ -217,3 +217,11 @@ def test_seg_fix_unknown_commit_only_warns(cv_repo, db, monkeypatch):
     r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
     assert not any("切分修复" in p for p in r.problems)
     assert any("deadbee" in w for w in r.warnings)
+
+
+def test_seg_fix_waive(cv_repo, db, monkeypatch):
+    monkeypatch.setattr(G, "SEG_FIXES", [(cv_repo.b, "测试修复", "wenyuange")])
+    monkeypatch.setenv("GUJI_SEG_FIX_WAIVE", "1")
+    r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)
+    assert not any("切分修复" in p for p in r.problems)
+    assert any("已豁免" in w for w in r.warnings)

@@ -119,6 +119,9 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--no-precheck", action="store_true",
                    help="不做对版预检（缺省交单前按中心库核：册的语料钉与本单 cv 的语料文件对版、配置引用的模型文件本单 cv 取得到、"
                         "用本单 cv 解析各步参数不报错；不过就拒交，免得整批到执行机 prep 才失败，见 jobs/submit_gate.py）")
+    s.add_argument("--waive-seg-fix", action="store_true",
+                   help="豁免对版预检里的「切分修复版本下限」（文渊阁组 cv 低于 v0.11.15 也放行，只提示；其余对版项照核。"
+                        "用于新修复带来别的回退、整批升不了的书；也可设环境变量 GUJI_SEG_FIX_WAIVE=1）")
     s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交（对版预检照做）")
 
     s = js.add_parser("ls", help="列任务")
@@ -569,6 +572,8 @@ def cmd_job(a) -> None:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
         if not getattr(a, "no_precheck", False):
             from . import submit_gate as SG
+            if getattr(a, "waive_seg_fix", False):
+                os.environ["GUJI_SEG_FIX_WAIVE"] = "1"
             g = SG.check(spec)
             text = SG.render(g, str(spec.get("book") or ""))
             if g.problems:          # 细节随退出信息走（submit-round 逐册收的是退出信息）
