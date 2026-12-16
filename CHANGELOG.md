@@ -4,6 +4,14 @@
 
 ## [未发版]
 
+## [0.8.21] - 2026-12-16
+
+> 发版说明（GM2）：PATCH，配 cv 不变；换包落 book-text 提交信息补出处（拒无出处落库），并带 QTW 码位页字段、seg_cause 整页大图。
+- review-pages seg_cause 1.3.0：卡里的格带 `big: true` 时按整页大图显示（单列、宽至 900px），用于「整页要不要按页声明」这类页级一问（原来格图只有 72px 高，整页缩略图看不清）。
+- PATCH（12-16，GM2）：换包落 book-text（`guji swap book-text`／`guji land --text-apply`）的提交信息「版本记录:」行补出处：新加 `--provenance GUJI-n|evt_…|op_…|r 号`（缺省取环境变量 GUJI_PROVENANCE，或说明里已有的标记），没带标记的版本记录行补 `| <出处>`；换包没有出处就拒落库（blocked）。collect／land-web 路径缺出处只告警。原因：提交标题「NNN：换包增删格…」的版本记录行缺出处，book-text check_cell_provenance 判缺，全唐文 38 章卡住每日合并。
+- PATCH（12-16，QTW）：码位页 `codepoint` 加 items 字段 `ctx`（待审格上下文图）、`sem`（同义/异义标签）、`no_unify`（不给「统一作／合并到别的字」，默认只分开）；分开两项改名「分开·互认（同义）」「分开·不同字（异义）」。
+- PATCH（12-16，QTW）：码位页 `codepoint` 加关系模式（items `mode: "rel"`）：每对只选 异义／异体·区分开／异体·暂归一到某字／混用字；`codepoint.apply` 返回里多 near、variant_split、mixed 三项。
+
 ## [0.8.20] - 2026-12-15
 
 > 发版说明（GM2）：PATCH，配 cv 不变；执行机缓存超 8GB 清空＋心跳记资源事件；交单对版预检的切分修复版本下限可用 --waive-seg-fix 豁免。
