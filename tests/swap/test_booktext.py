@@ -574,3 +574,34 @@ def test_human_already_in_text_not_ledger_problem(tmp_path, monkeypatch):
     assert any("人裁已在文本里 1 格" in n for n in r["notes"])
     assert "苞" in (vdir / "001.char.json").read_text(encoding="utf-8")
     # 现行文本不是人裁字（人裁没进 protected）时不受影响；人裁与现行不同的冲突照旧拦——由 protected_cells 只收现行＝人裁的格保证
+
+
+def test_resolve_provenance_needs_marker(monkeypatch):
+    monkeypatch.delenv("GUJI_PROVENANCE", raising=False)
+    assert bt.resolve_provenance(None, "换包", None) is None
+    assert bt.resolve_provenance("随便写点", "换包") is None            # 显式值没有标记不算
+    assert bt.resolve_provenance("GUJI-1234", None) == "GUJI-1234"
+    assert bt.resolve_provenance(None, "说明里带 evt_abc123") == "evt_abc123"
+    monkeypatch.setenv("GUJI_PROVENANCE", "GUJI-99")
+    assert bt.resolve_provenance(None, "换包") == "GUJI-99"
+
+
+def test_stamp_records_adds_marker_only_where_missing():
+    rec = ["版本记录: 995ejelvk0/038 | 文本 | 0.1.0→0.1.1 | 换包", "版本记录: 995ejelvk0/038 | 标点 | 0.1.0→0.1.1 | GUJI-5"]
+    out = bt.stamp_records(rec, "GUJI-1234")
+    assert out[0].endswith("| GUJI-1234") and out[1] == rec[1]
+    assert bt.stamp_records(rec, None) == rec
+    # 与 book-text check_cell_provenance 的判法一致：该章一行带书/章 + 标记
+    assert all(bt.PROVENANCE_RE.search(x) for x in out)
+
+
+def test_do_book_swap_refuses_without_provenance(tmp_path, monkeypatch):
+    monkeypatch.delenv("GUJI_PROVENANCE", raising=False)
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / "x").write_text("x")
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    subprocess.run(["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"], check=True)
+    r = bt.do_book(wt, tmp_path, "vol38", "995ejelvk0", tmp_path / "exp", note="换包", push=False, pending={}, out_dir=tmp_path / "o")
+    assert r["status"] == "blocked" and "出处" in r["why"]

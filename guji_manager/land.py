@@ -592,6 +592,11 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
         cells, _ = _E.apply_seg(cells, rows, kinds, set(added))
     _gdb = ws / "output" / "glyph.db"
     _gdb = _gdb if _gdb.is_file() and _gdb.stat().st_size > 0 else None   # 待审原因也要库刻例数：只给 cause_db 时 lib_own=None，P01 被误标 C01 stage_missing（脉经 12-11 41 格）
+    if _gdb is None and getattr(a, "apply", False) and os.environ.get("GUJI_LAND_ALLOW_NO_GLYPHDB") != "1":
+        # 没有本机字形库就 land：lib_own=None，所有 P01 等字类格会被默默标成 C01 stage_missing（脉经 12-11 41 格；全唐文 12-16 16→29 格）。
+        # 写条目前拒落；只出计划（不加 --apply）照旧。真要无库 land（册本无字形库）设 GUJI_LAND_ALLOW_NO_GLYPHDB=1。
+        raise SystemExit(f"✗ {book}：{ws / 'output' / 'glyph.db'} 不存在或为空，land --apply 会把字类待审误标成 C01 stage_missing。"
+                         f"先 `guji db pull -w <书仓>`（带 glyph.db）再 land；确无字形库才设 GUJI_LAND_ALLOW_NO_GLYPHDB=1。")
     cells = _E.add_causes(cells, products, book, glyph_db=_gdb, cv_reasons=cv_reasons, cause_db=ws / "output" / "glyph.db", cfg_dirs=[ws])
     if cv_reasons:                      # 过渡期对账：cv 直写的原因与 manager 反推的差异表（一两轮后切读产物）
         stat = _E.write_reason_diff(out_dir / "pending-reason-diff.tsv", book, cells, cv_reasons)
@@ -621,6 +626,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--text", action="store_true", help="对账后算 book-text 计划：包放行字与 book-text dev 逐格比（只读，出 reports/<册>/_land/text-plan.tsv）")
     p.add_argument("--text-apply", action="store_true", help="计划里有字要改的册写回 book-text（独立 worktree、local_check、推 dev；1.x 开 PR）；隐含 --text")
     p.add_argument("--book-text", help="book-text 仓目录（--text 用）")
+    p.add_argument("--provenance", default=None, help="--text-apply 落 book-text 的提交信息出处（GUJI 卡号／evt_／op_／r 号，缺省取 GUJI_PROVENANCE；换包没有就拒落库）")
     p.add_argument("--only-pages", help="--text／--text-apply 只看这几页或这几列（如 176、47,80、10-12；页:列 如 12:12,54:6、12:3-5；一次一册）：范围外的页和列按 book-text 现行，包与文本的其余差异不落")
     p.add_argument("--clean-products", action="store_true", help="每册收完连 products/<册>（取来的包产物）也清；只在确认包已存 R2（★main）时用")
     p.add_argument("--disk-report", action="store_true", help="只列工作区／数据目录／book-text 各项占多大、哪些能删，不动任何东西")
@@ -682,7 +688,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)
         if a.text_apply and (plan.get("n") or plan.get("structure")):
-            res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages,
+            res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages, provenance=getattr(a, "provenance", None),
                                note=f"{b} land：包放行字写回文本（{plan['counts']}）")
             r["text"]["apply"] = res
             print(f"  {b} book-text 落文本：{res.get('status')} {res.get('why', '')} {res.get('commit', '')}")

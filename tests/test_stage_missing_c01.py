@@ -94,3 +94,10 @@ def test_alt_gap_cols():
     now = {"chars": [{"id": "书:1:3:1", "align_char": "地"}]}          # 第 2 列换成备选对位后一个字都没了
     assert _alt_gap_cols(seed, raw, now) == {2}
     assert _alt_gap_cols({}, raw, now) == set()
+
+
+def test_ref_gap_kind_by_cause():
+    from guji_manager.review.reasons import ref_gap_kind_by_cause as f
+    assert f("ref_absent", "A3") == "ref_unaligned" and f("", "A4") == "ref_unaligned" and f("", "A1") == "ref_unaligned"
+    assert f("ref_unaligned", "A9") == "ref_absent" and f("", "A9") == "ref_absent"
+    assert f("ref_absent", "A6") == "ref_absent" and f("", "C") == ""

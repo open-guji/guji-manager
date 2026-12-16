@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-CHOICES = ("unify", "other", "split_follow", "split_distinct")
+CHOICES = ("unify", "other", "split_follow", "split_distinct", "near", "variant_split", "variant_fold", "mixed")  # 后四个＝关系页（mode=rel）：异义／异体区分开／异体暂归一／混用字
 
 
 def parse_pick(pick: str | None) -> tuple[str | None, str | None]:
@@ -32,7 +32,7 @@ def parse_pick(pick: str | None) -> tuple[str | None, str | None]:
     kind, _, target = str(pick).partition(":")
     if kind not in CHOICES:
         raise ValueError(f"不认得的选择：{pick}")
-    if kind in ("unify", "other") and not target:
+    if kind in ("unify", "other", "variant_fold") and not target:
         raise ValueError(f"{kind} 要带目标字：{pick}")
     return kind, (target or None)
 
@@ -67,12 +67,15 @@ def apply(decisions: list[dict]) -> dict:
     cps: dict[str, str] = {}
     fr: list[str] = []
     distinct, undecided = [], []
+    rel: dict[str, list] = {"near": [], "variant_split": [], "mixed": []}   # 关系页（mode=rel）的三类去向
     for d in decisions:
         chars = list(d.get("chars") or [])
         kind, target = parse_pick(d.get("pick"))
         if kind is None:
             undecided.append(chars); continue
-        if kind in ("unify", "other"):
+        if kind in rel:
+            rel[kind].append(chars); continue
+        if kind in ("unify", "other", "variant_fold"):
             for c in chars:
                 if c == target:
                     continue
@@ -83,7 +86,7 @@ def apply(decisions: list[dict]) -> dict:
             fr += [f"{x}={y}" for x in chars for y in chars if x != y]
         else:
             distinct.append(chars)
-    return {"codepoints": cps, "follow_ref": list(dict.fromkeys(fr)), "distinct": distinct, "undecided": undecided}
+    return {"codepoints": cps, "follow_ref": list(dict.fromkeys(fr)), "distinct": distinct, "undecided": undecided, **rel}
 
 
 def decisions_from_docs(docs: list[dict]) -> list[dict]:

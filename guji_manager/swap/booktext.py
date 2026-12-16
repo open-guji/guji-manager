@@ -1345,12 +1345,46 @@ def _copy_cord(src: Path, dst: Path, cv: Path | None) -> str | None:
     return None
 
 
+#: 同 book-text scripts/check_cell_provenance.py 的 PROVENANCE：版本记录行要带的出处标记（意见 op_、人裁事件 evt_、精校 r 号、GUJI 卡号）
+PROVENANCE_RE = re.compile(r"\bop_[a-z0-9-]+_[0-9a-f]{10}\b|\bevt_[\w-]+\b|(?:vol\d+|\d{3})-r\d+|GUJI-\d+")
+
+
+def resolve_provenance(explicit: str | None, *texts: str | None) -> str | None:
+    """提交信息「版本记录」行要带的出处：显式参数 → 环境变量 GUJI_PROVENANCE → 说明／标题里已有的标记；都没有返回 None（调用方拒落库）。
+    显式给的值必须自己带标记（GUJI-n／evt_／op_／r 号），否则当没给——不让「随便写点什么」蒙混过 check_cell_provenance（12-16 全唐文 38 章缺出处，book-text 每日合并卡 2 天）。"""
+    for v in (explicit, os.environ.get("GUJI_PROVENANCE")):
+        v = (v or "").strip()
+        if v and PROVENANCE_RE.search(v):
+            return v
+    for t in texts:
+        m = PROVENANCE_RE.search(t or "")
+        if m:
+            return m.group(0)
+    return None
+
+
+def stamp_records(records: list[str], prov: str | None) -> list[str]:
+    """给没带出处标记的「版本记录:」行补一段 ``| <出处>``（bump_original 打印的行只有 书/章 | 线 | 版本 | 说明）。"""
+    if not prov:
+        return records
+    return [r if PROVENANCE_RE.search(r) else f"{r} | {prov}" for r in records]
+
+
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
             pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
             cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
-            detail: list[str] | None = None, fill_pages: dict | None = None) -> dict:
-    """``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
+            detail: list[str] | None = None, fill_pages: dict | None = None, provenance: str | None = None) -> dict:
+    """``provenance``：版本记录行的出处（GUJI-n／evt_／op_／r 号；缺省取 GUJI_PROVENANCE 或说明里已有的标记）。
+    换包（merge=True）没有出处就拒落库；collect／land-web（merge=False）只告警。
+    ``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
     不逐块图判字（导出的 char 就是要落的字），不往 lineage 存恒等对照表，提交标题另给。"""
+    prov = resolve_provenance(provenance, note, title, *(detail or []))
+    if not prov:
+        why = (f"{book}：提交信息缺出处——版本记录行要带「GUJI-n／evt_／op_／r 号」，book-text check_cell_provenance 才放行（每日合并会卡）；"
+               f"给 --provenance GUJI-n（或设 GUJI_PROVENANCE）再落")
+        if merge:
+            return {"status": "blocked", "why": why}
+        print(f"  ⚠ {why}（collect／land-web 路径只告警）", file=sys.stderr)
     vdir = _bt_dir(wt, text_id) / "default"
     ch = _chapter(book)
     from ..formats.guji_char_cord import dumps
@@ -1436,6 +1470,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             _git(wt, "clean", "-fdq", "--", "Book")
             return {"status": "blocked", "why": f"bump {ln} 失败：{(p.stdout + p.stderr).strip()[-300:]}", **r}
         records += [x.strip() for x in p.stdout.splitlines() if x.startswith("版本记录:")]
+    records = stamp_records(records, prov)
     sync_headings_keep_unreadable(wt, vdir)
     ar = Path(wt) / "scripts" / "book-text"
     if str(ar) not in sys.path:
@@ -1611,7 +1646,8 @@ def cmd_book_text(a, books: list[str]) -> int:
         r = do_book(wt, ws, b, a.text_id, export, note=a.note or f"{b} 换包（{export.parent.name}），增删格按格级对照表落 book-text",
                     push=a.push, pending=pending_cells_of(ws, a.text_id, ch), out_dir=out_root / b,
                     glyph_db=Path(a.glyph_db) if getattr(a, "glyph_db", None) else None, open_pr_=not getattr(a, "no_pr", False),
-                    cv=Path(a.cv) if getattr(a, "cv", None) else None)
+                    cv=Path(a.cv) if getattr(a, "cv", None) else None,
+                    provenance=getattr(a, "provenance", None))
         res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}
         print(f"{b}\t{r['status']}\t{r.get('why', '')}", file=sys.stderr)
     print(json.dumps(res, ensure_ascii=False, indent=1))

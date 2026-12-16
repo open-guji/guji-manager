@@ -2,6 +2,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>/*COMMON_CSS*/
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin:8px 0}
+.tiles.bigpage{grid-template-columns:minmax(0,900px);justify-content:center}.tile.big .img{height:auto;max-height:none}.tile.big img{max-height:none;width:100%;height:auto}
 .opts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.opts label{border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
 .opts label.sel{border-color:var(--accent);background:var(--accent);color:var(--accent-fg)}.opts input[type=radio]{margin-right:4px}
 .gk{font:600 18px/1.3 var(--font-ui)}.adv{color:var(--muted);font-size:13px;margin:2px 0}
@@ -19,7 +20,7 @@ makePager({key:"segcause",prefix:"s",legacy:[["segcause-"+D.book+"-1.0.0",o=>({v
     const hd=document.createElement("div");hd.className="gk";hd.textContent=`册 ${g.vol} 第 ${g.page} 页 · ${g.cause_name||g.cause||""} · ${g.cells.length} 格`;
     const ad=document.createElement("div");ad.className="adv";ad.textContent=[g.advice&&"先怎么办："+g.advice,g.detail,g.flags&&"旗："+g.flags].filter(Boolean).join("　");
     const tl=document.createElement("div");tl.className="tiles";
-    for(const c of g.cells){const t=document.createElement("div");t.className="tile";t.style.cursor="default";t.title=c.id;const w=document.createElement("div");w.className="img";
+    for(const c of g.cells){const t=document.createElement("div");t.className="tile"+(c.big?" big":"");if(c.big)tl.classList.add("bigpage");t.style.cursor="default";t.title=c.id;const w=document.createElement("div");w.className="img";
       if(c.img){const im=document.createElement("img");im.src=c.img;im.alt=c.id;w.appendChild(im)}const m=document.createElement("div");m.className="m";m.textContent=(c.reason||"")+" "+c.id.split(":").slice(2).join(":");t.append(w,m);tl.appendChild(t)}
     const op=document.createElement("div");op.className="opts";
     for(const o of D.options){const lb=document.createElement("label");const r=document.createElement("input");r.type="radio";r.name="s_"+g.key;r.checked=pick()===o;lb.className=r.checked?"sel":"";lb.append(r,o);
