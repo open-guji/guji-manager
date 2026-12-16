@@ -35,7 +35,8 @@ function glyphOf(g,ch){return (g.glyphs||{})[ch]||((g.rows||{})[ch]||{}).img||""
 function gly(g,ch,cls){const u=glyphOf(g,ch);if(!u)return document.createTextNode(ch);
   const i=new Image();i.src=u;i.alt=cpHex(ch);i.title=cpHex(ch);i.className="gi"+(cls?" "+cls:"");return i}
 function label(v){if(!v)return"";if(v.startsWith("unify:"))return"统一作 "+v.slice(6);if(v.startsWith("other:"))return"合并到 "+v.slice(6);
-  return v==="split_follow"?"分开·互认":v==="split_distinct"?"分开·不同字":v}
+  if(v.startsWith("variant_fold:"))return"异体·暂归一到 "+v.slice(13);
+  return {near:"异义",variant_split:"异体·区分开",mixed:"混用字"}[v]||(v==="split_follow"?"分开·互认":v==="split_distinct"?"分开·不同字":v)}
 // 2.1：点一下就存、重开读回；预选的选项带虚线标，手填框不预填；没翻页的组不算确认。
 makePager({key:"cp",prefix:"cp",all:D.groups.map(g=>Object.assign({id:g.key},g)),per:D.per_page,
   hintText:D.hint||"每组看各字的原书字块，选一项：统一作某字（刻法一样）／分开·互认（两种刻法都记，整理本作另一形也照刻形放）／分开·不同字（不是一个字，照刻形，不互认）／合并到别的字（填组外字）。有预选的已选好，不同意就改；红框是还没选的。每点一下就存。",
@@ -80,13 +81,18 @@ makePager({key:"cp",prefix:"cp",all:D.groups.map(g=>Object.assign({id:g.key},g))
       for(const [cap,img] of g.ctx){const im=new Image();im.src=img;im.alt=cap;im.title=cap;im.loading="lazy";t.append(im)}
       row.append(lab,t);box.append(row)}
     const op=document.createElement("div");op.className="opts";
+    if(g.mode==="rel"){
+      op.append(opt("near","异义（不是一个字，按文意分）"),opt("variant_split","异体·区分开（照刻形各记各的）"));
+      for(const ch of g.chars)op.append(opt("variant_fold:"+ch,"异体·暂归一到 ",ch,ch));
+      op.append(opt("mixed","混用字（刻形分不开，只按文意）"));
+    }else{
     if(!g.no_unify)for(const ch of g.chars)op.append(opt("unify:"+ch,"统一作 ",ch,ch));
-    op.append(opt("split_follow","分开·互认（同义）"),opt("split_distinct","分开·不同字（异义）"));
+    op.append(opt("split_follow","分开·互认（同义）"),opt("split_distinct","分开·不同字（异义）"));}
     const w=document.createElement("label");const isOther=vv&&vv.startsWith("other:");w.className="other"+(isOther?" on":"");
     w.append("合并到别的字");const inp=document.createElement("input");inp.type="text";inp.maxLength=2;inp.setAttribute("aria-label","合并到的字");
     if(isOther)inp.value=vv.slice(6);
     inp.onchange=()=>{const c=[...inp.value.trim()][0];if(c)setPick((g.chars.includes(c)?"unify:":"other:")+c)};
-    w.append(inp);if(!g.no_unify)op.append(w);
+    w.append(inp);if(!g.no_unify&&g.mode!=="rel")op.append(w);
     const nt=document.createElement("input");nt.type="text";nt.placeholder="备注";nt.value=v.note||"";
     nt.oninput=()=>{v.note=nt.value;save()};op.append(nt);
     box.append(op);
