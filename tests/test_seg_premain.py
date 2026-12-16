@@ -86,3 +86,15 @@ def test_cli_premain_prints_read_and_hits(tmp_path, capsys):
         cli_seg._cmd_premain(a)
     assert e.value.code == 0
     assert "读了" in capsys.readouterr().out
+
+
+def test_short_row_cell_grown_back():
+    """GUJI-792 第6项（汉书 32:131:2）：行线落在字里，格高 63（0.54×中位）、收缩后字块高 107——TALL 看不见，SHORT 要报；光矮不报。"""
+    chars = [_c(i, 116) for i in range(1, 9)] + [_c(9, 107)]
+    rs = {"cells": {"columns": [{"col": 1, "cells": [{"slot": i, "kind": "char", "y0": 0, "y1": 116} for i in range(1, 9)]
+                                + [{"slot": 9, "kind": "char", "y0": 1000, "y1": 1063}]}]}}
+    hits = sp.scan_page(_col(chars), None, rs)
+    assert [h[1] for h in hits] == ["SHORT"] and "格9" in hits[0][2]
+    assert sp.scan_page(_col(chars), None) == []            # 没给 row_segment 不查
+    chars2 = chars[:-1] + [_c(9, 66)]                       # 字块没长回来＝本来就矮（一、列尾残格）
+    assert sp.scan_page(_col(chars2), None, rs) == []

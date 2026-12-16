@@ -1,0 +1,1 @@
+- seg premain 加第 4 条 SHORT（GUJI-792 第6项，CV2）：row_segment 格高 ≤ 0.6×本列中位、cell_shrink 后字块长回 ≥ 1.5×格高（行线落在字里、字压进邻格）报命中；TALL 只看收缩后字块高查不到这类。读 `<册>/row_segment/pNNNN.json`，缺了就不查。汉书 32 全册 2 条（32:131:2、181:5），三国志 13 旧包 44 页 7 条。
