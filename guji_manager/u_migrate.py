@@ -436,6 +436,19 @@ def boxless_copies(copies, patched: set[str]) -> list:
             and e.id not in patched]
 
 
+def boxless_ai_pins(evs, patched: set[str], counts_as_pin) -> list:
+    """AI 钉（level=ai 的 confirm，带 `anchor.u`）既没框也没补锚档：切分类升版整册重切后 cv 按时间戳掉绑（unanchored，
+    GM2 WYG 12-16：33 格）。cv 绑定对 AI 钉不按 u 认格（CV0 12-02 口径不动），改在重切后用身份账补一行锚（`uid anchor-fill --ai`）。"""
+    out = []
+    for e in evs:
+        t, p, a = e.target, e.payload or {}, e.target.anchor or {}
+        if (e.kind == "confirm" and t.unit == "cell" and not a.get("bbox") and e.id not in patched
+                and isinstance(a.get("u"), int) and not isinstance(a.get("u"), bool)
+                and str(p.get("level") or "") == "ai" and counts_as_pin(e)):
+            out.append(e)
+    return out
+
+
 ANCHOR_SPACE = "raw_page_px@top-right"     # 同 cv feedback.anchor.SPACE（Step3 quad_page 的外接框）
 
 
