@@ -341,7 +341,8 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
                     for c, r in (g.get("rows") or {}).items()}
             gl = {c: embed(u) for c, u in (g.get("glyphs") or {}).items()}
             rows = {c: (dict(r, img=embed(r["img"])) if r.get("img") else r) for c, r in rows.items()}
-            gs.append(dict(g, rows=rows, **({"glyphs": gl} if gl else {})))
+            ctx = [[t[0], embed(t[1])] for t in g.get("ctx", [])]   # 待审格上下文图（红框带上下字）
+            gs.append(dict(g, rows=rows, **({"glyphs": gl} if gl else {}), **({"ctx": ctx} if ctx else {})))
         data = {"book": book, "per_page": pp, "groups": gs, "hint": hint}
         stat = {"groups": len(gs), "pages": -(-len(gs) // pp),
                 "tiles": sum(len(r["tiles"]) for g in gs for r in g["rows"].values())}
