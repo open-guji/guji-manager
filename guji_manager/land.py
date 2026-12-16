@@ -626,6 +626,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--text", action="store_true", help="对账后算 book-text 计划：包放行字与 book-text dev 逐格比（只读，出 reports/<册>/_land/text-plan.tsv）")
     p.add_argument("--text-apply", action="store_true", help="计划里有字要改的册写回 book-text（独立 worktree、local_check、推 dev；1.x 开 PR）；隐含 --text")
     p.add_argument("--book-text", help="book-text 仓目录（--text 用）")
+    p.add_argument("--provenance", default=None, help="--text-apply 落 book-text 的提交信息出处（GUJI 卡号／evt_／op_／r 号，缺省取 GUJI_PROVENANCE；换包没有就拒落库）")
     p.add_argument("--only-pages", help="--text／--text-apply 只看这几页或这几列（如 176、47,80、10-12；页:列 如 12:12,54:6、12:3-5；一次一册）：范围外的页和列按 book-text 现行，包与文本的其余差异不落")
     p.add_argument("--clean-products", action="store_true", help="每册收完连 products/<册>（取来的包产物）也清；只在确认包已存 R2（★main）时用")
     p.add_argument("--disk-report", action="store_true", help="只列工作区／数据目录／book-text 各项占多大、哪些能删，不动任何东西")
@@ -687,7 +688,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)
         if a.text_apply and (plan.get("n") or plan.get("structure")):
-            res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages,
+            res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages, provenance=getattr(a, "provenance", None),
                                note=f"{b} land：包放行字写回文本（{plan['counts']}）")
             r["text"]["apply"] = res
             print(f"  {b} book-text 落文本：{res.get('status')} {res.get('why', '')} {res.get('commit', '')}")

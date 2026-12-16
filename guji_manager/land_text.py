@@ -402,12 +402,12 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
 
 
 def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, note: str,
-               fill_pages: dict | None = None) -> dict:
+               fill_pages: dict | None = None, provenance: str | None = None) -> dict:
     """落文本：独立 worktree 里走 swap 的 ``do_book``（人裁最高、bump、local_check、推 dev；1.x 册开 PR）。"""
     from .swap import booktext as B
     src = Path(book_text).resolve()
     sp = (B._bt_dir(Path("."), text_id).as_posix().lstrip("./"),)
     wt = B._worktree(src, Path(str(src) + "-swap").resolve(), sparse=sp)
     out_dir = ws / "reports" / "_swap" / "book-text" / book
-    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir, fill_pages=fill_pages)
+    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir, fill_pages=fill_pages, provenance=provenance)
     return {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}
