@@ -96,7 +96,7 @@ def test_defect_and_uniform_rows():
             "page_pitch": [("b", 4, 1, 0.85, " 本页格高 100px")],
             "half_width": [("b", 4, 2, 1, "6ab 差0.6 本册半格宽 50px")]}
     agg = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
-    assert agg == {"b:3:1": "需钉子", "b:3:2": "带框线·看图", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
+    assert agg == {"b:3:1": "单旗CLIP·看图", "b:3:2": "带框线·看图", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
 
 
 def test_cut_through_is_structural():
@@ -249,9 +249,9 @@ def test_clip_end_low_only_demotes_when_switched_on():
                        ("b", 5, 3, "clipped", "1 同字墨高 0.78 宽 0.98（参照 16 个） 边线压墨 0.00 端首")],
         "edge_ink": [], "edge_frame_only": [],
     }
-    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_only_look=False)}
     assert off == {"b:5:1": "需钉子", "b:5:2": "需钉子", "b:5:3": "需钉子"}
-    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_end_low=True)}
+    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_end_low=True, clip_only_look=False)}
     assert on == {"b:5:1": "末格切笔·边线无墨", "b:5:2": "需钉子", "b:5:3": "需钉子"}
 
 
@@ -369,3 +369,13 @@ def test_mark_nonbody_and_page_suspects():
     assert rows[5]["处置"] == sc.NONBODY_ACT and rows[5]["原处置"] == "公用清格"
     assert rows[3]["处置"] == "需钉子" and rows[4]["处置"] == "公用清格"
     assert sc.page_suspects(rows) == []                    # 非正文页不再算结构列
+
+
+def test_clip_only_column_is_downgraded_to_look():
+    """只带 CLIP 的列降成「单旗CLIP·看图」（汉书35 人核 7/7 好）；CLIP＋任何几何类旗仍是需钉子；关了开关回到需钉子。"""
+    rows = {"seg_defect": [("b", 6, 1, "clipped", "21 同字墨高 0.77"),
+                           ("b", 6, 2, "clipped", "21 同字墨高 0.77"), ("b", 6, 2, "merged", "3 同字墨高 1.6")]}
+    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert on == {"b:6:1": "单旗CLIP·看图", "b:6:2": "需钉子"}
+    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_only_look=False)}
+    assert off == {"b:6:1": "需钉子", "b:6:2": "需钉子"}
