@@ -261,6 +261,9 @@ SEG_FIXES: list[tuple[str, str, str]] = [
     ("db0a0ff", "列尾版框带成末格的补修（v0.11.15 起）", "wenyuange"),
     ("9fd4508a", "夹注列 ALIGN 误报（seg check；v0.11.15 前后）", "wenyuange"),
 ]
+#: 各组切分修复的「含这些修复的最早 cv 版本 tag」：发版时修复常是 cherry-pick（哈希不同、内容等价，12-16 v0.11.16 误报），
+#: 目标 cv 含该 tag 即视为修复齐；不含才逐个按提交哈希核（没发版的 dev 提交）。
+SEG_MIN_TAG = {"wenyuange": "v0.11.15"}
 _PRE_SEG_STEPS = ("border_detect", "border_detect_gate", "column_gate", "cell_shrink", "row_segment")
 
 
@@ -275,14 +278,22 @@ def _spans_row_segment(spec: dict) -> bool:
 
 
 def _is_ancestor(repo: Path, fix: str, commit: str) -> bool | None:
-    """fix 是 commit 的祖先？None＝本机认不出 fix 这个提交（只提示）。"""
+    """fix（提交号或 tag）是 commit 的祖先？None＝本机认不出 fix，或本机是浅克隆、历史不够判（只提示，不拦）。"""
     from ..util import vcs
     try:
-        if vcs.git(repo, "cat-file", "-e", f"{fix}^{{commit}}", check=False, timeout=60).returncode != 0:
-            vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", fix, check=False, timeout=600)
-            if vcs.git(repo, "cat-file", "-e", f"{fix}^{{commit}}", check=False, timeout=60).returncode != 0:
+        def have() -> bool:
+            return vcs.git(repo, "cat-file", "-e", f"{fix}^{{commit}}", check=False, timeout=60).returncode == 0
+        if not have():
+            if re.fullmatch(r"v\d+(\.\d+)*", fix):
+                vcs.git(repo, "fetch", "-q", "origin", f"refs/tags/{fix}:refs/tags/{fix}", check=False, timeout=600)
+            else:
+                vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", fix, check=False, timeout=600)
+            if not have():
                 return None
-        return vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0
+        if vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0:
+            return True
+        shallow = vcs.git(repo, "rev-parse", "--is-shallow-repository", check=False, timeout=60).stdout.strip() == "true"
+        return None if shallow else False
     except Exception:  # noqa: BLE001
         return None
 
@@ -293,6 +304,10 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
     group = gws.removeprefix("group-")
     todo = [f for f in SEG_FIXES if f[2] == group]
     if not todo:
+        return
+    tag = SEG_MIN_TAG.get(group)
+    if tag and _is_ancestor(repo, tag, commit):
+        res.checked.append(f"切分修复齐（含 cv {tag}）")
         return
     missing = []
     for fix, desc, _g in todo:

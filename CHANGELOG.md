@@ -10,6 +10,7 @@
 - PATCH（12-16，GM2）：执行机开跑前缺省持久缓存 ~/.cache/guji-jobs-cache 超 8 GB（GUJI_JOBS_CACHE_CAP_GB，0 关）就清空冷启动；SGW 006/007/012 整册重跑反复失联（缓存只增不清 3.5→18 GB）。单上 --env GUJI_CACHE_DIR=… 可强制冷启动目录。
 - PATCH（12-16，GM2）：执行机每 3 拍心跳记一条「资源」事件（盘剩余、MemAvailable、cgroup 内存用量／上限），失联后可在任务库读最后一次值（Ops 要；GUJI_JOBS_RES_EVERY 调频率）。
 - PATCH（12-16，GM2）：交单对版预检的「切分修复版本下限」加豁免口：`guji job submit --waive-seg-fix`（或 GUJI_SEG_FIX_WAIVE=1）改为只提示，其余对版项照核。
+- PATCH（12-16，GM2）：修切分修复版本下限误报：修复发版是 cherry-pick（哈希不同），v0.11.16 被报不含 db0a0ff；改为目标 cv 含 `SEG_MIN_TAG`（wenyuange：v0.11.15）即齐，不含才逐个按提交哈希核；本机浅克隆判不了只提示。
 
 ## [0.8.19] - 2026-12-15
 
