@@ -1,0 +1,1 @@
+- PATCH（12-16，GM3）：专名 type 对齐 book-index 分类，官署改称 collective（集体，GUJI-793）：新增 tools/dianjiao/type_align.py；entity_lint 加 R3（type 与 target subtype 不一致）；doc/3-文意与知识/专名类型对照.md。
