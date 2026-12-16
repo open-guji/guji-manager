@@ -1,1 +1,0 @@
-- PATCH：待审分类 V01 的 `NOT_VARIANT_PAIRS` 加 虯蚪（科蚪与龙不同义，字典异体边错带入；Sheldon 12-15 定移出异体、按异义组走文意；QTW）。与 cv `char_decide_reasons.NOT_VARIANT_PAIRS` 同步。

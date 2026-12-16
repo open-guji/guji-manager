@@ -328,46 +328,15 @@ def test_reclaim_own_on_restart(conn):
     assert S.reclaim_own(conn, "w1", session="s1") == []
 
 
-def test_claim_heavy_row_segment_only_w2_pool(conn, monkeypatch):
-    """含 row_segment 的 rerun/ab 单只派 w2- 池；不含的、非 rerun 的照旧谁都领（12-08）。"""
+def test_claim_heavy_anyone_any_pool(conn, monkeypatch):
+    """12-16 Sheldon 定：不分轻重单，含 row_segment／glyph_match 的 rerun/ab，bench／roundcheck 任何机器都能领。"""
     monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
-    cases = {  # 书 → steps
-        "h1": {"from": None, "to": None},                       # 整条
-        "h2": {"from": "border_detect", "to": "row_segment"},
-        "h3": {"from": "column_band", "to": "cell_shrink"},
-        "h4": {"from": "glyph_match", "to": None},              # 12-08 全唐文 glyph_match→尾：旧池白跑，也算重型
-    }
     ids = {}
-    for i, (h, st) in enumerate(cases.items()):
-        ids[h] = S.submit(conn, _spec(f"b{i}", steps=st), h, by="A20", why="测")["id"]
-    light = {"from": "cell_traits", "to": None}
-    ids["l"] = S.submit(conn, _spec("b9", steps=light), "hl", by="A20", why="测")["id"]
-    got = S.claim(conn, "worker-7")                                   # 旧池：只能领不含 row_segment 的
-    assert got[0]["id"] == ids["l"]
-    assert S.claim(conn, "worker-8") is None
-    j, _ = S.claim(conn, "w2-3")
-    assert j["id"] == ids["h1"]
-    monkeypatch.setenv("GUJI_JOBS_HEAVY_POOL", "")                    # 空串＝本机什么都领
-    assert S.claim(conn, "worker-8")[0]["id"] == ids["h2"]
-    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL")
-    assert S.claim(conn, "worker-8") is None
-    assert S.claim(conn, "w2-4")[0]["id"] == ids["h3"]
-    assert S.claim(conn, "w2-5")[0]["id"] == ids["h4"]
-
-
-def test_claim_bench_roundcheck_only_w2_pool(conn, monkeypatch):
-    """bench／roundcheck 单整单算重型，只派 w2- 池（12-08 Book 第 7 轮）；其余 kind 照旧。"""
-    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
-    light = {"from": "cell_traits", "to": None}
-    ids = {}
-    for i, k in enumerate(("bench", "roundcheck", "eval")):
-        j = S.submit(conn, _spec(f"b{i}", steps=light), f"hk{i}", by="A20", why="测")
-        _set(conn, "UPDATE job SET kind = ?1 WHERE id = ?2", k, j["id"])   # 绕过各 kind 的 spec 校验，只测领单过滤
-        ids[k] = j["id"]
-    assert S.claim(conn, "worker-7")[0]["id"] == ids["eval"]          # 旧池只能领非重型
-    assert S.claim(conn, "worker-7") is None
-    got = {S.claim(conn, "w2-1")[0]["id"], S.claim(conn, "w2-2")[0]["id"]}
-    assert got == {ids["bench"], ids["roundcheck"]}
+    for i, st in enumerate([{"from": None, "to": None}, {"from": "border_detect", "to": "row_segment"},
+                            {"from": "glyph_match", "to": None}]):
+        ids[i] = S.submit(conn, _spec(f"h{i}", steps=st), f"h{i}", by="A20", why="测")["id"]
+    got = [S.claim(conn, "worker-7")[0]["id"], S.claim(conn, "worker-8")[0]["id"], S.claim(conn, "cc-B-1")[0]["id"]]
+    assert sorted(got) == sorted(ids.values())
 
 
 def _subb(conn, h, batch, book="vol01", by="A20"):
@@ -445,59 +414,11 @@ def _lose(conn, worker, n, hours_ago=0.1):
          f"-{int(hours_ago * 3600)} seconds", worker)
 
 
-def test_lost_streak_backoff(conn, monkeypatch):
-    """连续失联 3 次的机器退避：不领新单、看板写明；退避过了放一单探路；成功清零（12-11 cc- 云机冻结白跑）。"""
-    store_d1._BACKOFF.clear()
+def test_no_backoff_after_lost_streak(conn):
+    """12-16 Sheldon 定：取消连续失联退避。连续失联 3 次照样领单；重型单也领。"""
     _lose(conn, "cc-X-1", 3, hours_ago=0.1)
     _sub(conn, "later", book="lb-new")
-    store_d1._BACKOFF.clear()
-    assert S.claim(conn, "cc-X-1", seen={"session": None, "done": 0}) is None
-    w = [w for w in S.workers(conn) if w["name"] == "cc-X-1"][0]
-    assert "连续失联 3 次" in (w["note"] or "")
-    assert S.claim(conn, "cc-X-2") is not None                      # 别的机器不受影响
-    store_d1._BACKOFF.clear()
-    assert S.claim(conn, "cc-X-1", only=None) is None
-    # 退避时长按 1 小时算（封顶 4 小时），失联在 5 小时前 → 放一单探路
-    _set(conn, "UPDATE attempt SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 hours') WHERE worker = 'cc-X-1'")
-    store_d1._BACKOFF.clear()
-    _sub(conn, "probe", book="lb-probe")
     assert S.claim(conn, "cc-X-1") is not None
-
-
-def test_lost_streak_reset_by_success_and_off_switch(conn, monkeypatch):
-    store_d1._BACKOFF.clear()
-    _lose(conn, "cc-Y-1", 2)
-    _sub(conn, "ok1", book="ok-b")
-    j, att = S.claim(conn, "cc-Y-1")                                # 只失联 2 次：还能领
-    S.finish(conn, j["id"], att["id"], "succeeded")
-    _lose(conn, "cc-Y-1", 2)
-    store_d1._BACKOFF.clear()
-    _sub(conn, "ok2", book="ok-c")
-    assert S.claim(conn, "cc-Y-1") is not None                      # 成功后只失联 2 次，不算连续 3
-    _lose(conn, "cc-Z-1", 3)
-    _sub(conn, "ok3", book="ok-d")
-    store_d1._BACKOFF.clear()
-    monkeypatch.setattr(store_d1, "LOST_STREAK", 0)                 # 关闭开关
-    assert S.claim(conn, "cc-Z-1") is not None
-
-
-
-
-def test_cloud_heavy_tier(conn, monkeypatch):
-    """云机（provider=anthropic）刚失联过、近 2h 没成功：不领重型单；成一单轻单后再放（12-11）。"""
-    store_d1._BACKOFF.clear()
-    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
-    conn.batch([("INSERT INTO machine (id, name, machine_uuid, env_kind, provider, caps, pool, enabled) VALUES ('cc-T-1','cc-T-1','u','claude-cloud','anthropic','[\"heavy\"]','heavy',1)", [])])
-    _lose(conn, "cc-T-1", 1)                                             # 近 2h 一次失联、无成功
-    _set(conn, "UPDATE job SET status = 'cancelled' WHERE status = 'queued'")   # 失联退回的那条先撤掉
-    store_d1._BACKOFF.clear()
-    S.submit(conn, _spec("hb", steps={"from": None, "to": None}), "hv", by="A20", why="测")
-    assert S.claim(conn, "cc-T-1") is None                                # 重型不给
-    S.submit(conn, _spec("lb", steps={"from": "cell_traits", "to": None}), "lt", by="A20", why="测")
-    j, att = S.claim(conn, "cc-T-1")                                      # 轻单给
-    S.finish(conn, j["id"], att["id"], "succeeded")
-    store_d1._BACKOFF.clear()
-    assert S.claim(conn, "cc-T-1") is not None                            # 成功后放重型
 
 
 def test_succeeded_notified_without_waiting_for_queue(conn, monkeypatch):

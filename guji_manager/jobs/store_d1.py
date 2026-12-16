@@ -287,15 +287,8 @@ def machine_policy(conn, worker: str) -> dict | None:
 
 
 def machine_heavy(pol: dict | None, worker: str) -> bool:
-    """这台机器能不能领重型单。没登记（pol 为 None）退回旧规则：名字前缀（GUJI_JOBS_HEAVY_POOL，缺省 w2-）。"""
-    if pol is None:
-        return worker.startswith(os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT))
-    if pol["pool"] == "heavy":
-        return True
-    if pol["pool"] == "auto":
-        caps = json.loads(pol.get("caps") or "[]")
-        return pol.get("provider") in MACHINE_HEAVY_PROVIDERS and "heavy" in caps
-    return False
+    """所有在线机器都能领任何单（12-16 Sheldon 定：以后不分轻重单）。pool 字段保留，但领单不再看它。"""
+    return True
 
 
 def _heavy_args(worker: str, heavy: bool | None = None) -> list:
@@ -353,67 +346,8 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_book
     ]
 
 
-#: 连续失联退避（12-11 GM2：近 24h 失联 591 次／白跑 171h，全在 cc- 云机；约 49 台领单后 3–6 分钟整机冻结、24h 一单没成，
-#: 每次被唤醒又领一单再冻）。某台最近连续 LOST_STREAK 次领单都失联（中间成功才断连）→ 退避：
-#: 退避时长 = min(BASE × 2^(连续次数−LOST_STREAK), CAP) 小时，从最近一次失联起算；期间不领新单，过了放一单探路，成功即清零。
-#: GUJI_JOBS_LOST_STREAK=0 关闭；指定单号（only）的领法不受限。
-#: 12-11 放宽：退避基数 4→1 小时、封顶 24→4 小时；撤销 0718aad 的「半冻结」规则（近 12 次失联 ≥5 且 ≥2×成功也退避），
-#: 那条把偶尔成功的机器也长期压住，致 cc- 空闲机大量不领单。
-LOST_STREAK = int(os.environ.get("GUJI_JOBS_LOST_STREAK", "3"))
-LOST_BACKOFF_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_H", "1"))   # 12-11 由 4 降为 1（空闲机大量退避、排队 37 单不领）
-LOST_BACKOFF_CAP_H = float(os.environ.get("GUJI_JOBS_LOST_BACKOFF_CAP_H", "4"))    # 12-11 由 24 降为 4
-_BACKOFF = {}   # worker -> (查询时刻 time.time(), 退避到的时刻 or 0)；同机 2 分钟内不重复查任务库（冻结醒来后墙钟已过，会重查）
-_BACKOFF_TTL_S = 120
-#: 云机（provider=anthropic）领重型单要「近 HEAVY_RECENT_H 小时有成功，或这段时间一次失联也没有」：刚失联过又没成功过的机器（多半刚被冻过）只给轻单，
-#: 成一单轻的再放重的（12-11 Book：云机失联率仍约 30%，按近期成功分级）。GUJI_JOBS_HEAVY_RECENT_H=0 关闭。
-HEAVY_RECENT_H = float(os.environ.get("GUJI_JOBS_HEAVY_RECENT_H", "2"))
-
-
-def heavy_tier_ok(conn, worker: str, pol: dict | None) -> bool:
-    """云机这会儿能不能领重型单（见 HEAVY_RECENT_H）。非云机、开关关、查不到都算能。"""
-    if HEAVY_RECENT_H <= 0 or not pol or pol.get("provider") != "anthropic":
-        return True
-    lost_backoff(conn, worker)                  # 顺手刷新缓存
-    hit = _BACKOFF.get(worker)
-    return True if not hit or len(hit) < 4 else bool(hit[3])
-
-
-def lost_backoff(conn, worker: str) -> tuple[int, float] | None:
-    """这台最近连续失联且仍在退避期：返回 (连续次数, 还要退避的小时数)；否则 None。"""
-    import time
-    if LOST_STREAK <= 0:
-        return None
-    now = time.time()
-    hit = _BACKOFF.get(worker)
-    if hit and hit[1] > now:
-        return hit[2], (hit[1] - now) / 3600
-    if hit and now - hit[0] < _BACKOFF_TTL_S and hit[1] == 0:
-        return None
-    rows = conn.q(
-        "SELECT outcome, (julianday('now') - julianday(coalesce(finished_at, lease_until))) * 24 AS age_h"
-        " FROM attempt WHERE worker = ?1 AND (finished_at IS NOT NULL OR lease_until < " + NOW + ")"
-        " ORDER BY id DESC LIMIT 12", [worker])
-    n, newest, streak_open = 0, None, True
-    recent_ok = recent_lost = 0                 # 近 HEAVY_RECENT_H 小时内的成功／失联数（云机重型单分级用）
-    for r in rows:
-        o = r["outcome"]
-        young = r["age_h"] is not None and r["age_h"] < HEAVY_RECENT_H
-        if o == "succeeded":
-            streak_open = False
-            recent_ok += young
-        elif o in (None, "lost"):
-            recent_lost += young
-            if streak_open:
-                n += 1
-            newest = r["age_h"] if newest is None else newest
-    until, left = 0.0, None
-    if n >= LOST_STREAK and newest is not None:
-        wait_h = min(LOST_BACKOFF_H * 2 ** (n - LOST_STREAK), LOST_BACKOFF_CAP_H)
-        if newest < wait_h:
-            left = wait_h - newest
-            until = now + left * 3600
-    _BACKOFF[worker] = (now, until, n, recent_ok > 0 or recent_lost == 0)
-    return (n, left) if left else None
+#: 连续失联退避已取消（12-16 Sheldon 定）：不再因连续失联而不领单，失联历史不限制领单。
+#: 重型／轻型也不再区分（同日 Sheldon 定「以后不分轻重单」），见 machine_heavy。
 
 
 def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=None,
@@ -429,23 +363,11 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
         if seen is not None:
             conn.batch([_seen_stmt(worker, **{"state": "idle", **{k: v for k, v in seen.items() if k != "job_id"}})])
         return None
-    if only is None:
-        bo = lost_backoff(conn, worker)
-        if bo is not None:
-            # 连续失联的机器（多半是会话冻结）：不领新单，别再白占一单；照常报到，看板写明
-            note = f"连续失联 {bo[0]} 次无成功，退避中（还约 {bo[1]:.1f} 小时）"
-            stmts = ([] if not reap_too else _reap_stmts(_tag(), LOST_FREE))
-            if seen is not None:
-                stmts.append(_seen_stmt(worker, **{"state": "idle", "note": note,
-                                                   **{k: v for k, v in seen.items() if k not in ("job_id", "note")}}))
-            if stmts:
-                conn.batch(stmts)
-            return None
     t = _tag()
     stmts = _reap_stmts(_tag(), LOST_FREE) if reap_too else []
     off = len(stmts)
     stmts += _claim_stmts(t, worker, session, affinity, kinds, only, LEASE_MIN, skip_books,
-                          heavy=machine_heavy(pol, worker) and heavy_tier_ok(conn, worker, pol))
+                          heavy=machine_heavy(pol, worker))
     if seen is not None:
         stmts.append(_seen_stmt(worker, mark=t, **{"state": "idle", **{k: v for k, v in seen.items()
                                                                        if k != "job_id"}}))

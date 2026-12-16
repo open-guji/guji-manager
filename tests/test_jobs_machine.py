@@ -64,19 +64,12 @@ def test_bad_id_rejected(conn):
 
 
 def test_heavy_rules(conn):
+    """12-16 Sheldon 定：不分轻重单，任何机器都能领重型单（不论 pool）。"""
     SD.machine_register(conn, _m())
-    pol = lambda: SD.machine_policy(conn, "srv-gcp-1")
-    assert SD.machine_heavy(pol(), "srv-gcp-1") is True                 # heavy
-    SD.machine_set(conn, "srv-gcp-1", pool="auto")
-    assert SD.machine_heavy(pol(), "srv-gcp-1") is True                 # auto + gcp + caps heavy
+    assert SD.machine_heavy(SD.machine_policy(conn, "srv-gcp-1"), "srv-gcp-1") is True
     SD.machine_set(conn, "srv-gcp-1", pool="light")
-    assert SD.machine_heavy(pol(), "srv-gcp-1") is False
-    SD.machine_register(conn, _m(id="cc-A-1", uuid="u-cc", provider="anthropic", pool_default="light",
-                                 env_kind="claude-cloud", caps=["torch", "heavy"]))
-    SD.machine_set(conn, "cc-A-1", pool="auto")
-    assert SD.machine_heavy(SD.machine_policy(conn, "cc-A-1"), "cc-A-1") is False   # 云端不是 gcp／home
-    assert SD.machine_heavy(None, "w2-old") is True                     # 未登记：退回前缀
-    assert SD.machine_heavy(None, "worker-1") is False
+    assert SD.machine_heavy(SD.machine_policy(conn, "srv-gcp-1"), "srv-gcp-1") is True
+    assert SD.machine_heavy(None, "worker-1") is True
 
 
 def test_drained_machine_claims_nothing(conn):
