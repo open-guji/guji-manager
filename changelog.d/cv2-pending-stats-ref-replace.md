@@ -1,0 +1,1 @@
+- PATCH（12-16，CV2，GUJI-792 第 4 项）：`pending-stats` 的 seg_defect 残留口径加 `ref_replace`——成因 G（对齐改字层，整理本这位是 replace 段）的 seg_defect 格单列、从切分净工作量里扣（成因判据里几何类排在 G 前，走到 G 说明几何无问题；汉书 32:1:7 lane_witness3 框是对的）。只改统计口径，不动待审标签与产物。
