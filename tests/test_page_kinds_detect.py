@@ -154,3 +154,19 @@ def test_zhiming_class_when_cv_has_it(monkeypatch):
     res = PKD.suggest({"rows": {p: {"class": "zhiming" if 3 <= p <= 5 else "body", "why": ""} for p in range(1, 9)},
                        "missing": [], "declared": {}})
     assert res["page_kinds"] == {"roster": ["3-5"]} and res["confident_pages"] == {}   # 职名页建议 roster，但不自动写
+
+
+GATE_SPREAD = {"reject": [], "n_cols": 8, "expected_cols": 8,
+               "flags": ["page_size_odd：双叶横拼(1×2)，本页 2556×2692，册中位 1786×2696（宽1.43×/高1.00×）"]}
+
+
+def test_spread_page_is_cover_suggestion():
+    """册中间的双叶横拼页（汉书 32 p120：书名页＋校官职名页）物理尺寸判据，建议 cover（GUJI-792 第2项）。"""
+    assert PKD.page_class(_feat(), GATE_SPREAD)[0] == "spread"
+    assert PKD.page_class(_feat(), {"flags": ["page_size_odd：宽高比异常"]})[0] == "body"      # 不是双叶的页尺寸异常不算
+    rows = {1: {"class": "body"}, 120: {"class": "spread"}, 121: {"class": "body"}}
+    sug = PKD.suggest({"rows": rows, "missing": [], "declared": {}})
+    assert sug["page_kinds"] == {"cover": [120]}
+    assert sug["confident_pages"] == {"cover": [120]}
+    named = PKD.suggest({"rows": rows, "missing": [], "declared": {"cover": [120]}})     # 已点名的不重复建议
+    assert named["page_kinds"] == {}

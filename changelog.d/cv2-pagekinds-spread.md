@@ -1,0 +1,1 @@
+- PATCH（12-16，CV2，GUJI-792 第2项）：`guji pagekinds-detect` 新增 `spread` 类——页闸旗 `page_size_odd：双叶横拼` 的页（册中间出现的书名叶＋校官职名叶拼页，汉书 32 p120；每册 p1 同式早已声明 cover）建议写进 `page_kinds.cover`，高信心（物理尺寸判据）。此前这类页版心列数对不上、按几何切必碎，seg check 报需钉子、premain 报 INK_BLANK。已点名的页不重复建议。
