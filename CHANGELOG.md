@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.8.17] - 测试中
+## [0.8.17] - 2026-12-16
 - MINOR（12-15，Agent）：新增 `guji seg reconcile <册> --check <seg check 目录> [--pending <待审 json>]`：待审切分类条目与 seg check 列清单按列对账，出盲区（待审标切分、seg check 没报）／放行漏（seg check 报结构、该列无待审）／别的原因压着三张表；只读。切分检测梯子 L2，见 guji-agent 特殊情况《切分问题检测》。
 - PATCH（12-16，Sheldon 定）：取消任务库「连续失联退避」（`lost_backoff`）与云机重型分级（`heavy_tier_ok`）；领单不再看 machine.pool 轻重，所有在线机器都能领任何单（`machine_heavy` 恒真）。machine 表的 pool 字段保留但领单不用。
 - PATCH：待审分类 V01 的 `NOT_VARIANT_PAIRS` 加 虯蚪（科蚪与龙不同义，字典异体边错带入；Sheldon 12-15 定移出异体、按异义组走文意；QTW）。与 cv `char_decide_reasons.NOT_VARIANT_PAIRS` 同步。
