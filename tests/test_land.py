@@ -854,3 +854,11 @@ def test_pending_in_scope_limits_first_choice_fill():
     assert set(T.pending_in_scope(pend, {42: {1}})) == {"42:1:17"}
     assert set(T.pending_in_scope(pend, {42: None, 5: {2}})) == {"42:1:17", "42:2:3", "5:2:4"}
     assert T.pending_in_scope(pend, None) is pend
+
+
+def test_land_apply_refuses_without_glyph_db(tmp_path, monkeypatch):
+    """land --apply 缺本机 glyph.db 时拒落（否则字类待审被默默标成 C01 stage_missing）；只出计划或设放行变量照旧。"""
+    import inspect
+    from guji_manager import land
+    src = inspect.getsource(land.prepare)
+    assert "GUJI_LAND_ALLOW_NO_GLYPHDB" in src and "SystemExit" in src

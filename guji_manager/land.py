@@ -592,6 +592,11 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
         cells, _ = _E.apply_seg(cells, rows, kinds, set(added))
     _gdb = ws / "output" / "glyph.db"
     _gdb = _gdb if _gdb.is_file() and _gdb.stat().st_size > 0 else None   # 待审原因也要库刻例数：只给 cause_db 时 lib_own=None，P01 被误标 C01 stage_missing（脉经 12-11 41 格）
+    if _gdb is None and getattr(a, "apply", False) and os.environ.get("GUJI_LAND_ALLOW_NO_GLYPHDB") != "1":
+        # 没有本机字形库就 land：lib_own=None，所有 P01 等字类格会被默默标成 C01 stage_missing（脉经 12-11 41 格；全唐文 12-16 16→29 格）。
+        # 写条目前拒落；只出计划（不加 --apply）照旧。真要无库 land（册本无字形库）设 GUJI_LAND_ALLOW_NO_GLYPHDB=1。
+        raise SystemExit(f"✗ {book}：{ws / 'output' / 'glyph.db'} 不存在或为空，land --apply 会把字类待审误标成 C01 stage_missing。"
+                         f"先 `guji db pull -w <书仓>`（带 glyph.db）再 land；确无字形库才设 GUJI_LAND_ALLOW_NO_GLYPHDB=1。")
     cells = _E.add_causes(cells, products, book, glyph_db=_gdb, cv_reasons=cv_reasons, cause_db=ws / "output" / "glyph.db", cfg_dirs=[ws])
     if cv_reasons:                      # 过渡期对账：cv 直写的原因与 manager 反推的差异表（一两轮后切读产物）
         stat = _E.write_reason_diff(out_dir / "pending-reason-diff.tsv", book, cells, cv_reasons)
