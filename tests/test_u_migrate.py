@@ -329,3 +329,29 @@ def test_old_name_gate_keeps_only_same_char():
     assert M.old_name_gate(led, res, hum_ev, ["02"]) == 2
     assert [x["id"] for x in res["human"]] == ["a", "d"]                    # 非老册名的 d 不受影响
     assert res["守恒"]["human"] == {"迁前": 4, "迁出": 2, "没迁": 2} and len(res["清单"]) == 2
+
+
+def test_boxless_ai_pins():
+    """切分类升版后 AI 钉掉绑（GM2 WYG 12-16）：只挑 level=ai、带 u、无框无档的 confirm 格钉。"""
+    from types import SimpleNamespace as NS
+
+    def ev(i, u, lvl="ai", bbox=None, kind="confirm"):
+        return NS(id=i, kind=kind, target=NS(unit="cell", key="1:3:1:2", anchor={"u": u, **({"bbox": bbox} if bbox else {})}),
+                  payload={"level": lvl, "shape": "黃"})
+    evs = [ev("a", 4), ev("b", 5, lvl="human"), ev("c", 6, bbox=[1, 2, 3, 4]), ev("d", 7), ev("e", 8, kind="note"),
+           ev("f", None)]
+    got = M.boxless_ai_pins(evs, {"d"}, lambda e: True)
+    assert [e.id for e in got] == ["a"]
+
+
+def test_stamp_ai_bbox():
+    from types import SimpleNamespace as NS
+    from guji_manager import u_stamp as S
+
+    def ev(lvl, key="1:3:1:2", bbox=None):
+        return NS(kind="confirm", payload={"level": lvl}, target=NS(unit="cell", key=key, anchor={"u": 4, **({"bbox": bbox} if bbox else {})}))
+    idx = lambda b, p: {(1, 2, ""): ([10, 20, 30, 40], "char")}
+    a, h, k = ev("ai"), ev("human"), ev("ai", bbox=[1, 2, 3, 4])
+    assert S.stamp_ai_bbox([a, h, k], idx) == 1
+    assert a.target.anchor["bbox"] == [10.0, 20.0, 30.0, 40.0] and "bbox" not in h.target.anchor and k.target.anchor["bbox"] == [1, 2, 3, 4]
+    assert S.stamp_ai_bbox([ev("ai", key="1:3:9:9")], idx) == 0      # 现行切分里没这格：不补、不报错

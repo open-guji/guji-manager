@@ -13,6 +13,10 @@ cv v0.10.36 已有逐页判据（`detectors/special_page.py`，CV1 12-04，汉�
 - `short`（校官职名／卷题短列页，也写进 `page_kinds.roster`，但**必须看图**）：页闸 `border_detect_gate` 因「探出列数远少于版式列数」（≤70%）
   拒收（`reject: column_count`）、页上有墨、又不是表页或目录页。晋书册 01 的 p2、p100 手工声明的就是这类。
 
+- `spread`（双叶横拼页，建议写进 `page_kinds.cover`，GUJI-792 第2项，12-16）：页图宽是册中位的 ~1.4 倍（页闸旗 `page_size_odd：双叶横拼`），
+  版心列数对不上整页（汉书 32 p120：书名页＋校官职名页拼一张图）。每册 p1 的封面＋校官名拼页同式、早已声明 cover；册中间出现的同式页
+  （卷首书名＋职名叶）按几何切必碎，seg check 报需钉子、premain 报 INK_BLANK，与 p1 一样不当正文。物理尺寸判据，不看墨形。
+
 再按册内连续段平滑：同类相邻（中间隔 ≤ `GAP` 页、隔着的页自己判成正文）并成一段，补进去的页单列出来（`filled`），
 人声明范围时也是整段写。孤页（单页成段）标低信心。
 
@@ -52,12 +56,19 @@ def _special():
     return special_page_mod
 
 
+def is_spread(gate: dict | None) -> bool:
+    """页闸旗里有「page_size_odd：双叶横拼」（页图宽高比册中位异常，两叶拼一张）。"""
+    return any("page_size_odd" in str(f) and "双叶" in str(f) for f in ((gate or {}).get("flags") or []))
+
+
 def page_class(feat: dict | None, gate: dict | None, ink: float = 0.0) -> tuple[str, str]:
     """一页的特征（cv `page_features` 输出）＋页闸 manifest＋整页墨比例 → (类, 依据)。类：table／toc／short／body。
 
     `feat` 为 None（版框不足 3 条竖线或框高 <500px，校官职名页常如此）时 table／toc 判不了，只剩 short 这一条看页闸。
     """
     sp = _special()
+    if is_spread(gate):
+        return "spread", "页闸旗 page_size_odd：双叶横拼（两叶拼一张，版心列数对不上）"
     n_cols = int((feat or {}).get("n_cols") or 0)
     got = sp.classify_special(feat)
     if got == "table" and n_cols >= MIN_COLS:
@@ -204,6 +215,10 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
         keep = [a for a, b in to_ranges(core) if b - a + 1 >= MIN_RUN for a in range(a, b + 1)]
         if keep:
             confident.setdefault(KIND_OF[k], []).extend(keep)
+    spread = sorted(p for p, c in classes.items() if c == "spread" and p not in named)
+    if spread:
+        page_kinds["cover"] = sorted(set(page_kinds.get("cover", [])) | set(spread))
+        confident["cover"] = spread                   # 物理尺寸判据，高信心
     confident = {k: sorted(v) for k, v in confident.items()}
     res = dict(res, declared=declared)
     return {
@@ -264,6 +279,8 @@ def print_report(res: dict, *, show: int = 40) -> None:
     names = {"table": "表页（建议 page_kinds.table）", "toc": "卷首目录页（建议 page_kinds.roster）",
              "short": "校官职名／卷题短列页（建议 page_kinds.roster，**必须看图**）",
              "zhiming": "疏字职名页（建议 page_kinds.roster，**必须看图**；SGW 封面可能误报）"}
+    if res["page_kinds"].get("cover"):
+        print(f"\n双叶横拼页（建议 page_kinds.cover）：{len(res['page_kinds']['cover'])} 页 {fmt_ranges(res['page_kinds']['cover'])}")
     for k in ("table", "toc", "short", "zhiming"):
         d = res["detail"][k]
         if not d["pages"]:

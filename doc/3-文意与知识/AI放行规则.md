@@ -40,6 +40,9 @@ AI 文意与前两项合起来才有两票。
 ## 4. 永远不由 AI 放行的类（不进上面的算法）
 异体对（variant_pair／variant_form_open）、`ref_ocr_diff`（必须看图）、字库缺字或不识（lib_missing／lib_unrecognized／lib_sparse_dissent）、乱码与切分类（garble_gate、ref_gap、ref_lacuna、occluded_no_ref）、两读皆通、中低置信、两次不一致、索引页数字（走「序列定字」另一路，见 wiki）、**人名、号、地名、书名里的混用字（己已巳、日曰、未末、戍戌、千干，见第 15 节）**。
 
+
+> 注（2026-12-16）：`ref_gap`／`ref_lacuna` 另有一条**机器规则**（不是 AI 放行）：字史通道 `match_char_track`——参校本此位无可用字、库首位字在本书人裁字史里机器＝人裁 ≥5 次且 0 次被推翻、分 ≥0.95 才放。字史表由 `python -m guji_manager.char_track build --ws <书 id>` 生成，对所有书开放，无表即不运行。规格见 open-guji-cv `doc/4-定字/字史放行.md`。
+
 ## 5. 为什么这样划
 12-01～12-03 的数据（殿本）：
 - B：AI 字等于机器首选或整理本字，12-01 抽样 42 格 0 错。

@@ -177,7 +177,10 @@ def query_src() -> str:
     base = os.environ.get("GUJI_SRC")
     if not base:
         argv = [a for a in sys.argv[:3] if a]
-        words = [os.path.basename(argv[0]).replace(".py", "")] if argv else []
+        name = os.path.basename(argv[0]).replace(".py", "") if argv else ""
+        if name in ("", "-", "-c", "-m"):   # python - / -c 没有脚本名：标 stdin/inline＋当前目录名，用量里才能反查
+            name = ("inline" if name == "-c" else "stdin") + "." + (os.path.basename(os.getcwd()) or "root")
+        words = [name] if name else []
         words += [a for a in argv[1:3] if not a.startswith("-")]
         base = ".".join(words) or "manager"
     parts.insert(0, base)

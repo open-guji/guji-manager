@@ -356,3 +356,15 @@ def test_run_refuses_when_cut_through_off(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as e:
         sc.run(["b"], tmp_path / "o", defect=False, ws=tmp_path)
     assert "cut_through" in str(e.value)
+
+
+def test_mark_nonbody_and_page_suspects():
+    from guji_manager import seg_check as sc
+    rows = [{"列": "32:120:1", "处置": "需钉子"}, {"列": "32:120:2", "处置": "版式不符"}, {"列": "32:120:3", "处置": "需钉子"},
+            {"列": "32:121:1", "处置": "需钉子"}, {"列": "32:5:1", "处置": "公用清格"}]
+    sus = sc.page_suspects(rows)
+    assert sus == [("32", 120, 3, ["1", "2", "3"])]       # 同页 3 列结构类才算整页型
+    assert sc.mark_nonbody(rows, {("32", 120)}) == 3
+    assert [r["处置"] for r in rows[:3]] == [sc.NONBODY_ACT] * 3 and rows[0]["原处置"] == "需钉子"
+    assert rows[3]["处置"] == "需钉子" and rows[4]["处置"] == "公用清格"
+    assert sc.page_suspects(rows) == []                    # 非正文页不再算结构列

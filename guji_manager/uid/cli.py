@@ -570,6 +570,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("books", nargs="*", help="册（缺省：有 ~u 抄件的全部册）")
     q.add_argument("--write", action="store_true", help="真写 feedback/anchors/<册>.jsonl（只追加）")
     q.add_argument("-o", "--out", default=None, help="补不了的清单（jsonl）")
+    q.add_argument("--ai", action="store_true", help="另补 AI 钉（level=ai 的 confirm、带 u、无框无档）：切分类升版整册重切后用，防按时间戳掉绑")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("check-u-report", help="本机各工作区跑 check-u，非 0 通知 CV0 和该书项目（只报不改；执行方定时用）")
@@ -1050,7 +1051,12 @@ def cmd_anchor_fill(a) -> None:
         mine = [e for e in raw if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
         if a.write:
             M.copy_anchor_patches(log, [(e.id[:-len(M.SUFFIX)], e.id, b) for e in mine if str(e.id).endswith(M.SUFFIX)])
-        todo = M.boxless_copies(mine, M.anchor_patch_ids(fb, b))
+        patched = M.anchor_patch_ids(fb, b)
+        todo = M.boxless_copies(mine, patched)
+        if getattr(a, "ai", False):
+            aipins = [e for e in log.iter_all(raw=True)
+                      if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
+            todo += M.boxless_ai_pins(aipins, patched, counts_as_pin)
         if not todo:
             continue
         lines, bad = M.u_anchor_fill(b, todo, Ledger.load(b), store)

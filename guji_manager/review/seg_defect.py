@@ -98,6 +98,20 @@ SELFCHECK_BOOKS: dict[str, dict] = {
     "988g3f0wsu": {"enabled": False, "clip_edge_ink": 0.2, "frame": False,     # 史記（文淵閣本）
                    "review_kinds": ["clipped"]},
 }
+#: 文淵閣本其余写本册同用史記口径（Agent 12-15：不登记时 seg check 退回殿本口径，写本长笔伸出格全报成 CLIP；
+#: 史記 r58 台账 R012 同一坑，15 册殿本口径 clipped 54 列、史記口径 2 列）。只补 seg check 的书级阈值，
+#: enabled 仍 False（出单自检不开），frame 关＝带框判据不开，与「认不出书就不开」一致。
+for _bid in ("988g89tszv",   # 漢書
+             "988g25ri0x",   # 後漢書
+             "988g44mdch",   # 三國志
+             "988g0zxp8q",   # 元史
+             "988g08gtg1",   # 遼史
+             "988g2xjmdl",   # 新唐書
+             "988g37ugas",   # 南史
+             "988g847j7k",   # 金史
+             "988g4wehor",   # 舊唐書
+             "988g7bsxsc"):  # 舊五代史
+    SELFCHECK_BOOKS.setdefault(_bid, {"enabled": False, "clip_edge_ink": 0.2, "frame": False, "review_kinds": ["clipped"]})
 
 FIELDS = ("格号", "seg_kind", "特征", "放行", "通道", "机器字", "整理本字", "字块键", "程度")
 

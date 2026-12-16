@@ -54,6 +54,7 @@ makePager({key:"cp",prefix:"cp",all:D.groups.map(g=>Object.assign({id:g.key},g))
     const pt=document.createElement("span");pt.className="pt";
     g.chars.forEach((c,i)=>{if(i){const s=document.createElement("span");s.textContent="／";pt.append(s)}pt.append(gly(g,c))});
     ph.append(pt);
+    if(g.sem){const s=document.createElement("span");s.className="sug";s.textContent="【"+g.sem+"】";ph.append(s)}
     if(g.pre||g.hint){const s=document.createElement("span");s.className="sug";s.textContent=(g.pre?"预选："+label(g.pre):"")+(g.hint?(g.pre?"　":"")+g.hint:"");ph.append(s)}
     box.append(ph);
     for(const ch of g.chars){
@@ -72,14 +73,20 @@ makePager({key:"cp",prefix:"cp",all:D.groups.map(g=>Object.assign({id:g.key},g))
       if(!(r.tiles||[]).length){const e=document.createElement("span");e.className="empty";e.textContent="本书没有认成这个字的格";t.append(e)}
       row.append(lab,t);box.append(row);
     }
+    if((g.ctx||[]).length){const row=document.createElement("div");row.className="row";
+      const lab=document.createElement("div");lab.className="lab";lab.append("待审格");
+      const nn=document.createElement("span");nn.className="n";nn.append(document.createElement("br"),"红框，带上下字");lab.append(nn);
+      const t=document.createElement("div");t.className="thumbs";
+      for(const [cap,img] of g.ctx){const im=new Image();im.src=img;im.alt=cap;im.title=cap;im.loading="lazy";t.append(im)}
+      row.append(lab,t);box.append(row)}
     const op=document.createElement("div");op.className="opts";
-    for(const ch of g.chars)op.append(opt("unify:"+ch,"统一作 ",ch,ch));
-    op.append(opt("split_follow","分开·互认"),opt("split_distinct","分开·不同字"));
+    if(!g.no_unify)for(const ch of g.chars)op.append(opt("unify:"+ch,"统一作 ",ch,ch));
+    op.append(opt("split_follow","分开·互认（同义）"),opt("split_distinct","分开·不同字（异义）"));
     const w=document.createElement("label");const isOther=vv&&vv.startsWith("other:");w.className="other"+(isOther?" on":"");
     w.append("合并到别的字");const inp=document.createElement("input");inp.type="text";inp.maxLength=2;inp.setAttribute("aria-label","合并到的字");
     if(isOther)inp.value=vv.slice(6);
     inp.onchange=()=>{const c=[...inp.value.trim()][0];if(c)setPick((g.chars.includes(c)?"unify:":"other:")+c)};
-    w.append(inp);op.append(w);
+    w.append(inp);if(!g.no_unify)op.append(w);
     const nt=document.createElement("input");nt.type="text";nt.placeholder="备注";nt.value=v.note||"";
     nt.oninput=()=>{v.note=nt.value;save()};op.append(nt);
     box.append(op);

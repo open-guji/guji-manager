@@ -161,6 +161,40 @@ def stamp_human(evs: list, ref: Callable[[str], object] | None = None) -> int:
     return n
 
 
+def stamp_ai_bbox(evs: list, index_of: Callable[[str, int], dict] | None = None) -> int:
+    """level=ai 的 confirm（unit=cell）补 `target.anchor.bbox`（现行切分里这一格的框），作按 u 认格之外的第二证据
+    （CV0 12-16：切分类升版整册重切后 AI 钉不靠时间戳掉绑）。尽力而为：取不到现行产物就不补，绝不挡写入；已有框的不动。
+    `index_of(册, 页)` → cv `_cell_index` 形的 {(列,格,子格): (bbox, kind)}。→ 补了几条。"""
+    n = 0
+    memo: dict = {}
+    for e in evs:
+        t = getattr(e, "target", None)
+        p = getattr(e, "payload", None) or {}
+        if (t is None or getattr(e, "kind", None) != "confirm" or t.unit != "cell" or str(p.get("level") or "") != "ai"
+                or (t.anchor or {}).get("bbox") or not is_full_cell(t.key)):
+            continue
+        try:
+            book, page, col, rest = str(t.key).split(":")
+            sl = rest.rstrip("ab")
+            sub = rest[len(sl):]
+            if (book, page) not in memo:
+                if index_of is not None:
+                    memo[(book, page)] = index_of(book, int(page))
+                else:
+                    from ._cv import ProductStore, _cell_index, _cells_versions
+                    vs = _cells_versions(book, int(page), ProductStore())
+                    cur = vs[-1] if vs and vs[-1][0] == "current" else None
+                    memo[(book, page)] = _cell_index(cur[3]) if cur else {}
+            hit = memo[(book, page)].get((int(col), int(sl), sub))
+            if hit:
+                t.anchor = {**(t.anchor or {}), "v": 1, "space": "raw_page_px@top-right",
+                            "bbox": [round(float(x), 2) for x in hit[0]], "source": "write_ai_bbox"}
+                n += 1
+        except Exception:
+            continue
+    return n
+
+
 # ---- 写入一律以 u 为准（11-25 Sheldon「不要双写太久了，激进一点」）----
 # manager 里所有 `from ._cv import EventLog／RulingLog` 都拿到下面两个子类（`_cv._LOCAL` 登记）：
 # append 前先盖 u；册有字格身份账而写不出 u 的（格号不全、账上没这一格）整批报错，不再静默只写格号。
@@ -271,6 +305,7 @@ def _stamp_all(evs: list) -> list:
     stamp_rulings([e for e in evs if getattr(e, "kind", None) == "ctx_ruling"], ref)
     stamp_human([e for e in evs if getattr(e, "kind", None) not in ("ctx_ruling", *U_EXEMPT_KINDS)], ref)
     require_u(evs)
+    stamp_ai_bbox(evs)
     return evs
 
 
