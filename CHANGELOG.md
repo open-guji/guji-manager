@@ -2,6 +2,9 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.20] - 2026-12-15
+
+> 发版说明（GM2）：PATCH，配 cv 不变；切分修复版本下限可用 --waive-seg-fix 豁免。
 ## [0.8.20] - 测试中
 
 > 发版说明（GM2）：PATCH，配 cv 不变；执行机缓存超 8GB 清空＋心跳资源事件（SGW 006/007/012 失联）。
@@ -9,6 +12,7 @@
 ## [未发版]
 - PATCH（12-16，GM2）：执行机开跑前缺省持久缓存 ~/.cache/guji-jobs-cache 超 8 GB（GUJI_JOBS_CACHE_CAP_GB，0 关）就清空冷启动；SGW 006/007/012 整册重跑反复失联（缓存只增不清 3.5→18 GB）。单上 --env GUJI_CACHE_DIR=… 可强制冷启动目录。
 - PATCH（12-16，GM2）：执行机每 3 拍心跳记一条「资源」事件（盘剩余、MemAvailable、cgroup 内存用量／上限），失联后可在任务库读最后一次值（Ops 要；GUJI_JOBS_RES_EVERY 调频率）。
+- PATCH（12-16，GM2）：交单对版预检的「切分修复版本下限」加豁免口：`guji job submit --waive-seg-fix`（或 GUJI_SEG_FIX_WAIVE=1）改为只提示，其余对版项照核。
 
 ## [0.8.19] - 2026-12-15
 

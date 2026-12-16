@@ -1,1 +1,0 @@
-- PATCH（12-16，GM2）：交单对版预检的「切分修复版本下限」加豁免口：`guji job submit --waive-seg-fix`（或 GUJI_SEG_FIX_WAIVE=1）改为只提示，其余对版项照核。
