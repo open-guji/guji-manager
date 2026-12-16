@@ -1,1 +1,0 @@
-- PATCH（12-16，GM2）：换包落 book-text（`guji swap book-text`／`guji land --text-apply`）的提交信息「版本记录:」行补出处：新加 `--provenance GUJI-n|evt_…|op_…|r 号`（缺省取环境变量 GUJI_PROVENANCE，或说明里已有的标记），没带标记的版本记录行补 `| <出处>`；换包没有出处就拒落库（blocked）。collect／land-web 路径缺出处只告警。原因：提交标题「NNN：换包增删格…」的版本记录行缺出处，book-text check_cell_provenance 判缺，全唐文 38 章卡住每日合并。
