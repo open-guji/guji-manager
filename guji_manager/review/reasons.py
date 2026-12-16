@@ -624,6 +624,20 @@ def ref_lacuna_kind(c: "Cell") -> str:
     return "pua" if r else ""
 
 
+#: 成因判 R02 细分（12-16 全唐文 ref_gap 397 格实测：成因 A3/A4/A1 的对位类 299 格里 137 格被邻字启发式判成 ref_absent，真脱字 A9 只有 59 格）。
+#: 成因码比邻字启发式准：A1 假空格、A3 列对位失败、A4 与现役对位冲突、A5 整页锚不上＝对位类；A9＝整理本这位真没字；其余成因（A6 等）不改。
+REF_GAP_UNALIGNED_CAUSES = frozenset({"A1", "A3", "A4", "A5"})
+
+
+def ref_gap_kind_by_cause(kind: str, cause: str | None) -> str:
+    """R02 的 kind 按成因修正：对位类成因→ref_unaligned，A9→ref_absent，其余保持 `kind`。"""
+    if cause in REF_GAP_UNALIGNED_CAUSES:
+        return "ref_unaligned"
+    if cause == "A9":
+        return "ref_absent"
+    return kind
+
+
 def kind_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     """细分型，写 `pending_reason_kind`（不动 detail，卡片与 pending-stats 在读 detail；Agent 12-11）。P01：no_top／shift／codepoint／near／other；R02：ref_unaligned／ref_absent；R01：box／dropped／pua。"""
     if reason is R.REF_OCR_DIFF:

@@ -172,6 +172,11 @@ def add_causes(cells: list[dict], products: Path, book: str, glyph_db: Path | No
         c.pop("cause", None)
         c.pop("cause_detail", None)
         c["pending_reason_cause"] = r["cause"]
+        if c.get("pending_reason") == "ref_gap":     # R02 细分按成因判（对位类 vs 真脱字），邻字启发式只作缺成因时的后备
+            from .review.reasons import ref_gap_kind_by_cause
+            kd = ref_gap_kind_by_cause(c.get("pending_reason_kind") or "", r["cause"])
+            if kd:
+                c["pending_reason_kind"] = kd
         if r.get("detail"):
             c["pending_reason_cause_detail"] = r["detail"]
         for k in ("grp", "refc"):
