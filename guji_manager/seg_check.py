@@ -92,10 +92,12 @@ NONBODY_ACT = "非正文页（不处理）"
 def mark_nonbody(rows: list[dict], nonbody: set[tuple[str, int]]) -> int:
     """册配置 `page_kinds` 声明的非正文页（roster／table／cover）上的列：处置改「非正文页（不处理）」，不进需看图、不算结构列
     （Agent 12-15：汉书 32:120 职名页被 seg check 报需钉子；`seg gate` 早就按 page_kinds 不挡，seg check 自己却没认）。
-    `nonbody`＝{(册, 页)}。只动处置为结构类／看图类的行，改前的处置记进「各项」之外的 `原处置` 字段。返回改了几列。"""
+    `nonbody`＝{(册, 页)}。只动处置为结构类／看图类、以及「公用清格」（只有装饰旗 Lh／Lv／FOR 等：表格页的表线、职名页的格线
+    必然落进格框，是整页型误报，不再逐列标；Agent／GM1-B 12-16，新唐书 12 补声明 table 页）的行，改前的处置记进 `原处置` 字段。
+    返回改了几列。"""
     n = 0
     for r in rows:
-        if r["处置"] not in LOOK:
+        if r["处置"] not in LOOK and r["处置"] != "公用清格":
             continue
         b, pg, _ = str(r["列"]).split(":")
         if (b.lstrip("0") or b, int(pg)) in nonbody or (b, int(pg)) in nonbody:

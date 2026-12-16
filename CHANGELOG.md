@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+- PATCH（12-16，CV2，GM1-B／Agent 新唐书 12 补声明 table 页）：`seg check` 对 `page_kinds` 声明的非正文页（roster／table／cover），处置「公用清格」（只有 Lh／Lv／FOR 等装饰旗：表线、职名页格线落进格框）的列也改「非正文页（不处理）」，不再逐列标；原先只改结构类／看图类。**指纹变更：无**（只动 seg check 报告）。
+
 ## [未发版]
 
 ## [0.8.22] - 2026-12-16
