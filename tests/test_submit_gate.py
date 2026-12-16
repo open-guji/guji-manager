@@ -197,3 +197,23 @@ def test_probe_real_tree(tmp_path):
     G._PROBE_CACHE.clear()
     out = G.run_probe(td, [["组", {"glyph_match": {"knn_k": 3}}]], {"glyph_match": {"knn_k": None}})
     assert out["errors"] == {} and out["n"] == 1
+
+
+def test_seg_fix_floor(cv_repo, db, monkeypatch):
+    """文渊阁组从 row_segment 起重跑：目标 cv 不含已知切分修复 → 拒；含 → 过；起步在 row_segment 之后 → 不核。"""
+    monkeypatch.setattr(G, "SEG_FIXES", [(cv_repo.b, "测试修复", "wenyuange")])
+    r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)
+    assert any("不含 wenyuange 组已知的切分修复" in p and "测试修复" in p for p in r.problems)
+    r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
+    assert not any("切分修复" in p for p in r.problems) and "切分修复齐" in r.checked
+    r = G.check(_spec("05", cv_repo.a, steps={"from": "glyph_match", "to": None}), conn=db, probe=False)
+    assert not any("切分修复" in p for p in r.problems)
+    r = G.check(_spec("05", cv_repo.a, steps={"from": "row_segment", "to": None}), conn=db, probe=False)
+    assert any("切分修复" in p for p in r.problems)
+
+
+def test_seg_fix_unknown_commit_only_warns(cv_repo, db, monkeypatch):
+    monkeypatch.setattr(G, "SEG_FIXES", [("deadbee", "不存在", "wenyuange")])
+    r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
+    assert not any("切分修复" in p for p in r.problems)
+    assert any("deadbee" in w for w in r.warnings)

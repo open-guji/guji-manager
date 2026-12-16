@@ -251,6 +251,63 @@ def ensure_commit(repo: str, commit: str) -> bool:
     return have()
 
 
+# ---------------------------------------------------------------- 0. 切分修复版本下限
+
+#: 重跑要含的切分修复（GM2 12-16，GUJI-793「文渊阁重跑单交单前切分预检」）：(提交前缀, 说明, 适用配置组)。
+#: 单子 steps 区间含 row_segment 且册在适用组里，目标 cv 提交必须以这些提交为祖先，否则重跑出的切分仍带已知问题——
+#: 整批白跑、待审切分类不降（CV2 GUJI-792；总计划 A2.1 / A2.3 / A2.5）。新修复发版后往这里加一行。
+SEG_FIXES: list[tuple[str, str, str]] = [
+    ("4cb9af5", "列尾版框带被当成末格（row_segment 的 frame_edge 开臂；v0.11.15 起）", "wenyuange"),
+    ("db0a0ff", "列尾版框带成末格的补修（v0.11.15 起）", "wenyuange"),
+    ("9fd4508a", "夹注列 ALIGN 误报（seg check；v0.11.15 前后）", "wenyuange"),
+]
+_PRE_SEG_STEPS = ("border_detect", "border_detect_gate", "column_gate", "cell_shrink", "row_segment")
+
+
+def _spans_row_segment(spec: dict) -> bool:
+    st = spec.get("steps") or {}
+    frm, to = st.get("from"), st.get("to")
+    if frm and frm not in _PRE_SEG_STEPS:
+        return False
+    if to and to in _PRE_SEG_STEPS and _PRE_SEG_STEPS.index(to) < _PRE_SEG_STEPS.index("row_segment"):
+        return False
+    return True
+
+
+def _is_ancestor(repo: Path, fix: str, commit: str) -> bool | None:
+    """fix 是 commit 的祖先？None＝本机认不出 fix 这个提交（只提示）。"""
+    from ..util import vcs
+    try:
+        if vcs.git(repo, "cat-file", "-e", f"{fix}^{{commit}}", check=False, timeout=60).returncode != 0:
+            vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", fix, check=False, timeout=600)
+            if vcs.git(repo, "cat-file", "-e", f"{fix}^{{commit}}", check=False, timeout=60).returncode != 0:
+                return None
+        return vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, spec: dict, res: GateResult) -> None:
+    if not gws or not _spans_row_segment(spec):
+        return
+    group = gws.removeprefix("group-")
+    todo = [f for f in SEG_FIXES if f[2] == group]
+    if not todo:
+        return
+    missing = []
+    for fix, desc, _g in todo:
+        r = _is_ancestor(repo, fix, commit)
+        if r is None:
+            res.warnings.append(f"本机认不出切分修复提交 {fix}（{desc}），没核目标 cv {ref} 含不含")
+        elif not r:
+            missing.append(f"{fix} {desc}")
+    if missing:
+        res.problems.append(f"{vol}：目标 cv {ref} 不含 {group} 组已知的切分修复，从 row_segment 起重跑切分仍带这些问题：" + "；".join(missing)
+                            + "（换含修复的 cv 版，如 ≥ v0.11.15；确定要交加 --no-precheck）")
+    else:
+        res.checked.append("切分修复齐")
+
+
 # ---------------------------------------------------------------- 1. 语料钉
 
 
@@ -591,6 +648,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         res.problems += [f"{vol}：{x}" for x in notes]
         ov = dict(spec.get("book_overrides") or {})
         corpus_check(view, tree, vol, layers, ov, res)
+        seg_fix_check(repo, commit, ref, vol, gws, spec, res)
         extra = []
         if isinstance(ov.get("params"), dict):
             extra.append(("单子 override", {"params": ov["params"]}))

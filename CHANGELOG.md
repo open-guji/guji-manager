@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.8.19] - 2026-12-15
+
+> 发版说明（GM2）：PATCH，配 cv 不变；交单前对版预检加切分修复版本下限（文渊阁组，GUJI-793）。
+- PATCH（12-16，GM2）：交单前对版预检（submit_gate）加切分修复版本下限：文渊阁组 steps 含 row_segment 的重跑单，目标 cv 不含 4cb9af5／db0a0ff／9fd4508a 即拒（--no-precheck 跳过）；guji job precheck --book-id 同口径。GUJI-793。
+
 ## [0.8.18] - 2026-12-15
 - MINOR（12-15，Agent）：`guji seg check` 认册配置 `page_kinds`（roster／table／cover）：声明的非正文页上的结构类／看图类列改处置「非正文页（不处理）」（原处置留在列清单外字段，不进需看图和退出码）；报告新增「整页型嫌疑」节与 `整页型嫌疑.tsv`（同页 ≥3 列结构类处置，单列钉治不了，先查页型声明、整页版框、列网）。此前只有 `seg gate` 认 page_kinds。
 - PATCH（12-15，Agent）：`SELFCHECK_BOOKS` 补登记文淵閣本其余写本册（漢書、後漢書、三國志、元史、遼史、新唐書、南史、金史、舊唐書、舊五代史），用史記口径（clip_edge_ink 0.2、不查带框，enabled 仍 False）。此前 seg check 对它们退回殿本口径：三国志13 的 32 页 FRAME 22→8、FRAME重 12→0、带框线·看图 25→9。只影响 seg check 与带框判据开关，不动产物指纹。
