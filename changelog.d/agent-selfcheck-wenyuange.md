@@ -1,1 +1,0 @@
-- PATCH（12-15，Agent）：`SELFCHECK_BOOKS` 补登记文淵閣本其余写本册（漢書、後漢書、三國志、元史、遼史、新唐書、南史、金史、舊唐書、舊五代史），用史記口径（clip_edge_ink 0.2、不查带框，enabled 仍 False）。此前 seg check 对它们退回殿本口径：三国志13 的 32 页 FRAME 22→8、FRAME重 12→0、带框线·看图 25→9。只影响 seg check 与带框判据开关，不动产物指纹。
