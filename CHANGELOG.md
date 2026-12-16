@@ -4,7 +4,7 @@
 
 ## [未发版]
 
-## [0.8.18] - 测试中
+## [0.8.18] - 2026-12-15
 - MINOR（12-15，Agent）：`guji seg check` 认册配置 `page_kinds`（roster／table／cover）：声明的非正文页上的结构类／看图类列改处置「非正文页（不处理）」（原处置留在列清单外字段，不进需看图和退出码）；报告新增「整页型嫌疑」节与 `整页型嫌疑.tsv`（同页 ≥3 列结构类处置，单列钉治不了，先查页型声明、整页版框、列网）。此前只有 `seg gate` 认 page_kinds。
 - PATCH（12-15，Agent）：`SELFCHECK_BOOKS` 补登记文淵閣本其余写本册（漢書、後漢書、三國志、元史、遼史、新唐書、南史、金史、舊唐書、舊五代史），用史記口径（clip_edge_ink 0.2、不查带框，enabled 仍 False）。此前 seg check 对它们退回殿本口径：三国志13 的 32 页 FRAME 22→8、FRAME重 12→0、带框线·看图 25→9。只影响 seg check 与带框判据开关，不动产物指纹。
 - PATCH（12-16，CV2，GUJI-792 第2项）：`guji pagekinds-detect` 新增 `spread` 类——页闸旗 `page_size_odd：双叶横拼` 的页（册中间出现的书名叶＋校官职名叶拼页，汉书 32 p120；每册 p1 同式早已声明 cover）建议写进 `page_kinds.cover`，高信心（物理尺寸判据）。此前这类页版心列数对不上、按几何切必碎，seg check 报需钉子、premain 报 INK_BLANK。已点名的页不重复建议。
