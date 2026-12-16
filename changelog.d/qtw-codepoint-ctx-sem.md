@@ -1,0 +1,2 @@
+- PATCH（12-16，QTW）：码位页 `codepoint` 加 items 字段 `ctx`（待审格上下文图）、`sem`（同义/异义标签）、`no_unify`（不给「统一作／合并到别的字」，默认只分开）；分开两项改名「分开·互认（同义）」「分开·不同字（异义）」。
+- PATCH（12-16，QTW）：码位页 `codepoint` 加关系模式（items `mode: "rel"`）：每对只选 异义／异体·区分开／异体·暂归一到某字／混用字；`codepoint.apply` 返回里多 near、variant_split、mixed 三项。
