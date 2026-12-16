@@ -1,0 +1,1 @@
+- PATCH（12-16，GM2）：交单前对版预检（submit_gate）加切分修复版本下限：文渊阁组 steps 含 row_segment 的重跑单，目标 cv 不含 4cb9af5／db0a0ff／9fd4508a 即拒（--no-precheck 跳过）；guji job precheck --book-id 同口径。GUJI-793。
