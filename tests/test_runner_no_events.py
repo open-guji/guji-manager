@@ -17,7 +17,7 @@ def test_missing_events_dir_allows_and_warns(tmp_path, monkeypatch):
     monkeypatch.delenv("GUJI_ALLOW_NO_EVENTS", raising=False)
     j = _job(tmp_path)
     j._allow_no_events_if_missing()
-    assert j.allow_no_events and j.evs[0][1].get("level") == "warn"
+    assert j.allow_no_events and any(kw.get("level") == "warn" for _m, kw in j.evs)
 
 
 def test_events_dir_present_not_allowed(tmp_path, monkeypatch):
@@ -25,7 +25,8 @@ def test_events_dir_present_not_allowed(tmp_path, monkeypatch):
     (tmp_path / "feedback" / "events").mkdir(parents=True)
     j = _job(tmp_path)
     j._allow_no_events_if_missing()
-    assert not getattr(j, "allow_no_events", False) and not j.evs
+    assert not getattr(j, "allow_no_events", False)
+    assert all(kw.get("level") != "warn" for _m, kw in j.evs)
 
 
 def test_spec_env_not_trusted(tmp_path, monkeypatch):
@@ -35,7 +36,57 @@ def test_spec_env_not_trusted(tmp_path, monkeypatch):
     j = _job(tmp_path, {"GUJI_ALLOW_NO_EVENTS": "1"})
     j._allow_no_events_if_missing()
     assert not getattr(j, "allow_no_events", False)
-    assert j.evs and j.evs[0][1].get("level") == "warn"       # 提示「不再认」
+    assert any(kw.get("level") == "warn" for _m, kw in j.evs)  # 提示「不再认」
     j2 = _job(tmp_path / "y", {"GUJI_ALLOW_NO_EVENTS": "1"})  # 目录缺：执行机自己判放行
     j2._allow_no_events_if_missing()
     assert j2.allow_no_events
+
+
+def test_missing_events_dir_with_prep_humans_fails_for_requeue(tmp_path, monkeypatch):
+    """12-16 #27278：准备段报人裁 73 条而 events 目录没落下来 → 环境类失败退回重排，不当空事件照跑。"""
+    import pytest
+    monkeypatch.delenv("GUJI_ALLOW_NO_EVENTS", raising=False)
+    j = _job(tmp_path)
+    j.prep_human_n = 73
+    with pytest.raises(R.StageError) as ei:
+        j._allow_no_events_if_missing()
+    assert ei.value.outcome == "failed" and ei.value.env is True and "73" in str(ei.value)
+    assert not getattr(j, "allow_no_events", False)
+
+
+def test_prep_humans_zero_or_unknown_still_runs_empty(tmp_path, monkeypatch):
+    monkeypatch.delenv("GUJI_ALLOW_NO_EVENTS", raising=False)
+    for n in (0, None):
+        j = _job(tmp_path)
+        j.prep_human_n = n
+        j._allow_no_events_if_missing()
+        assert j.allow_no_events
+
+
+def test_missing_events_dir_but_decisions_present_runs(tmp_path, monkeypatch):
+    monkeypatch.delenv("GUJI_ALLOW_NO_EVENTS", raising=False)
+    (tmp_path / "feedback" / "decisions" / "pending").mkdir(parents=True)
+    (tmp_path / "feedback" / "decisions" / "pending" / "a.jsonl").write_text("{}\n")
+    j = _job(tmp_path)
+    j.prep_human_n = 5
+    j._allow_no_events_if_missing()
+    assert j.allow_no_events
+
+
+def test_report_events_file_count(tmp_path, monkeypatch):
+    monkeypatch.delenv("GUJI_ALLOW_NO_EVENTS", raising=False)
+    d = tmp_path / "feedback" / "events"
+    d.mkdir(parents=True)
+    (d / "a.jsonl").write_text("{}\n")
+    (d / "b.jsonl").write_text("{}\n")
+    j = _job(tmp_path)
+    j.prep_human_n = 3
+    j._allow_no_events_if_missing()
+    data = [kw["data"] for _m, kw in j.evs if kw.get("data")][0]
+    assert data["events_files"] == 2 and data["events_dir"] is True and data["prep_human"] == 3
+
+
+def test_prep_human_count():
+    out = "x\n人裁 08：按编号 73\n人裁 09：按编号 7\n"
+    assert R.prep_human_count(out) == 80
+    assert R.prep_human_count("没有") is None

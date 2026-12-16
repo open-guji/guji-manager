@@ -361,6 +361,7 @@ class Job:
                 and Path(last["ws"]).is_dir() and _has_source_images(last["ws"], sp["book"]):
             self.ws = last["ws"]
             self.prep_override = last.get("override") or {}
+            self.prep_human_n = last.get("human_n")
             self.ev(f"本会话已按同一配置备过（{sp['book']} cv {sp['cv'][:7]}），跳过准备")
             return
         if not sp.get("book"):          # eval／command 不带册：只切 cv
@@ -413,10 +414,12 @@ class Job:
         human = re.search(r"人裁 \S+：.*", out)
         if human:
             self.ev(human.group(0)[:500])
+        self.prep_human_n = prep_human_count(out)
         parts = prep_parts(out)
         if parts:            # 准备分段耗时进任务库（`guji perf top --remote` 拆 prep 用；prep 占执行机时约三成，11-25）
             self.ev("准备分段：" + "，".join(f"{k} {v}s" for k, v in parts.items()), data={"prep_parts": parts})
-        mark.write_text(json.dumps({"sig": sig, "ws": self.ws, "override": self.prep_override, "at": time.time()},
+        mark.write_text(json.dumps({"sig": sig, "ws": self.ws, "override": self.prep_override, "human_n": self.prep_human_n,
+                                    "at": time.time()},
                                    ensure_ascii=False), encoding="utf-8")
 
     def pin_book_code(self) -> None:
@@ -627,8 +630,20 @@ class Job:
         if "GUJI_ALLOW_NO_EVENTS" in sp_env:
             self.ev("单上的 GUJI_ALLOW_NO_EVENTS 不再认（执行机按拉库后 events 目录有无自己判）", level="warn")
         _prod, fb = self._cv_roots()
-        if (Path(fb) / "events").is_dir():
+        ev_dir = Path(fb) / "events"
+        n_ev, n_dec = _count_files(ev_dir), _count_files(Path(fb) / "decisions")
+        self.ev(f"人裁目录 db-pull 后：{ev_dir} {'有 ' + str(n_ev) + ' 个文件' if ev_dir.is_dir() else '不存在'}，"
+                f"decisions/ {n_dec} 个文件；准备段报人裁 {getattr(self, 'prep_human_n', None)} 条",
+                data={"events_dir": ev_dir.is_dir(), "events_files": n_ev, "decisions_files": n_dec,
+                      "prep_human": getattr(self, "prep_human_n", None)})
+        if ev_dir.is_dir():
             return
+        n = getattr(self, "prep_human_n", None)
+        if n and not n_dec:
+            # 准备段说读到了人裁，目录却没落下来＝db-pull 半截（#27278，12-16）：当空事件照跑会让框位移、结果与对照单不一致。
+            # 记成环境类失败，换个会话重排（env=True）
+            raise StageError("failed", f"准备段报人裁 {n} 条，但 {ev_dir} 不存在（decisions/ 也没有）：多半 db-pull 没落完整，"
+                                       f"不当空事件照跑，退回重排", env=True)
         self.allow_no_events = True
         self.ev(f"人裁事件目录不存在（{fb}/events）：当空事件照跑（新书／新册无人裁；若本该有人裁，先 guji db pull）", level="warn")
 
@@ -1123,6 +1138,20 @@ _RUNNER_PATHS = ("scripts/rerun_prep.sh", "scripts/guji_jobs.sh")
 
 #: 准备脚本的副本目录（rerun_prep.sh 与它调用的 ensure_manager.sh 一起放这里）
 PREP_DIR = HOME / "prep"
+
+
+def prep_human_count(out: str) -> int | None:
+    """准备脚本输出里「人裁 <册>：按编号 N」各行的 N 之和；没有这种行回 None（12-16，#27278）。"""
+    ns = [int(n) for n in re.findall(r"人裁 \S+：按编号 (\d+)", out)]
+    return sum(ns) if ns else None
+
+
+def _count_files(d: Path) -> int:
+    """目录下的普通文件数（递归）；目录不存在回 0。"""
+    try:
+        return sum(1 for f in d.rglob("*") if f.is_file()) if d.is_dir() else 0
+    except OSError:
+        return 0
 
 
 def prep_parts(out: str) -> dict[str, int]:
