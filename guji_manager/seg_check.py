@@ -82,7 +82,67 @@ RULER_SHARDS = {
 }
 LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "带框线·看图")
 ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "带框线·看图": 1.9, "已钉·复核": 2, "对位（○）": 3,
-         "公用清格": 4, "格高·参校证实": 4.5, "对位串错·整页": 4.6, "对位串错·无逐列参校": 4.65, "劈字弱·笔画相触": 4.7, "书级提示": 4.8, "已钉": 5}
+         "公用清格": 4, "格高·参校证实": 4.5, "非正文页（不处理）": 4.55, "对位串错·整页": 4.6, "对位串错·无逐列参校": 4.65, "劈字弱·笔画相触": 4.7, "书级提示": 4.8, "已钉": 5}
+
+
+STRUCT_ACTS = ("需钉子", "格号不符", "版式不符", "钉子未生效", "cv丢笔")
+NONBODY_ACT = "非正文页（不处理）"
+
+
+def mark_nonbody(rows: list[dict], nonbody: set[tuple[str, int]]) -> int:
+    """册配置 `page_kinds` 声明的非正文页（roster／table／cover）上的列：处置改「非正文页（不处理）」，不进需看图、不算结构列
+    （Agent 12-15：汉书 32:120 职名页被 seg check 报需钉子；`seg gate` 早就按 page_kinds 不挡，seg check 自己却没认）。
+    `nonbody`＝{(册, 页)}。只动处置为结构类／看图类的行，改前的处置记进「各项」之外的 `原处置` 字段。返回改了几列。"""
+    n = 0
+    for r in rows:
+        if r["处置"] not in LOOK:
+            continue
+        b, pg, _ = str(r["列"]).split(":")
+        if (b.lstrip("0") or b, int(pg)) in nonbody or (b, int(pg)) in nonbody:
+            r["原处置"] = r["处置"]
+            r["处置"] = NONBODY_ACT
+            n += 1
+    return n
+
+
+def page_suspects(rows: list[dict], min_cols: int = 3) -> list[tuple[str, int, int, list[str]]]:
+    """整页型嫌疑：同一页有 ≥min_cols 列结构类处置（需钉子、格号不符、版式不符、钉子未生效、cv丢笔）。
+    单列钉治不了的整页型问题（页型没声明、整页版框偏、列网错一列）会在这里扎堆；返回 [(册, 页, 列数, 列号…)]，列数多的在前。"""
+    by: dict = collections.defaultdict(list)
+    for r in rows:
+        if r["处置"] in STRUCT_ACTS:
+            b, pg, col = str(r["列"]).split(":")
+            by[(b, int(pg))].append(col)
+    out = [(b, pg, len(cols), sorted(cols, key=int)) for (b, pg), cols in by.items() if len(cols) >= min_cols]
+    out.sort(key=lambda t: (-t[2], t[0], t[1]))
+    return out
+
+
+def read_nonbody_for(books: list[str], ws: Path | None) -> set[tuple[str, int]]:
+    """读册 yaml 的 page_kinds（数据目录 books/<册>.yaml，再找工作区 books/）→ {(册, 页)}。读不到就空集。"""
+    from .pending_stats import nonbody_of_yaml
+    roots: list[Path] = []
+    try:
+        from ._cv import data_root
+        if ws:
+            roots.append(Path(data_root(ws) or ws) / "books")
+    except Exception:  # noqa: BLE001
+        pass
+    if ws:
+        roots.append(Path(ws) / "books")
+    out: set[tuple[str, int]] = set()
+    for b in books:
+        for root in roots:
+            hit = [f for f in (root / f"{b}.yaml", root / f"{b.zfill(2)}.yaml", root / f"{b.zfill(3)}.yaml") if f.exists()]
+            if hit:
+                try:
+                    for pg in nonbody_of_yaml(hit[0].read_text(encoding="utf-8")):
+                        out.add((b, int(pg)))
+                except Exception:  # noqa: BLE001
+                    pass
+                break
+    return out
+
 
 
 # ── 书配置 ──────────────────────────────────────────────────────────────────
@@ -845,10 +905,11 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
         pinned = {k for k in pinned_all[b] if (not pages or k[0] in pages) and k not in stale}
         allrows += aggregate(b, rows, pinned, cz, _skip_for(b, skip), head_pages, hint, noref_all.get(b, set()),
                              clip_end_low=bool(book_config(ws).get("clip_end_low")))
+    n_nb = mark_nonbody(allrows, read_nonbody_for(books, ws))
     allrows.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
     fields = ["列", "类", "处置", "结构分", "装饰分", "各项", "例格"]
     with open(out / "列清单.tsv", "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields, delimiter="\t")
+        w = csv.DictWriter(f, fieldnames=fields, delimiter="\t", extrasaction="ignore")
         w.writeheader()
         w.writerows(allrows)
     write_col_geometry(books, pages, out / "格几何.tsv")
@@ -877,6 +938,15 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
                   "- 各检查：" + ("，".join(f"{k} {v}" for k, v in sorted(rc["per_check"].items(), key=lambda t: -t[1]) if v)
                                  or "无"),
                   f"- 漏掉的列：{' '.join(rc['missed'][:40]) or '无'}", ""]
+    if n_nb:
+        lines += [f"- 非正文页（册配置 page_kinds 声明 roster／table／cover）上的 {n_nb} 列不处理（处置「{NONBODY_ACT}」）", ""]
+    sus = page_suspects(allrows)
+    if sus:
+        (out / "整页型嫌疑.tsv").write_text("册\t页\t结构列数\t列\n" + "".join(
+            f"{b}\t{pg}\t{n}\t{','.join(cols)}\n" for b, pg, n, cols in sus), encoding="utf-8")
+        lines += ["## 整页型嫌疑（同页 ≥3 列结构类处置；单列钉治不了，先查页型声明、整页版框、列网，见 `整页型嫌疑.tsv`）", ""]
+        lines += [f"- {b}:{pg}：{n} 列（{','.join(cols[:12])}{'…' if len(cols) > 12 else ''}）" for b, pg, n, cols in sus[:40]]
+        lines += [""]
     lines += ["## 钉子未生效／格号不符／版式不符／需钉子／已钉复核／原因码看图", ""]
     lines += [f"- {r['列']} {r['处置']}：{r['例格']}" for r in look] or ["- 无"]
     dp_lines = []
