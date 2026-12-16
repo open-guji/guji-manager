@@ -1,0 +1,1 @@
+- PATCH（12-16，GM2）：执行机每 3 拍心跳记一条「资源」事件（盘剩余、MemAvailable、cgroup 内存用量／上限），失联后可在任务库读最后一次值（Ops 要；GUJI_JOBS_RES_EVERY 调频率）。

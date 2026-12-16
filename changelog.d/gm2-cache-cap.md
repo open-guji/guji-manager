@@ -1,0 +1,1 @@
+- PATCH（12-16，GM2）：执行机开跑前缺省持久缓存 ~/.cache/guji-jobs-cache 超 8 GB（GUJI_JOBS_CACHE_CAP_GB，0 关）就清空冷启动；SGW 006/007/012 整册重跑反复失联（缓存只增不清 3.5→18 GB）。单上 --env GUJI_CACHE_DIR=… 可强制冷启动目录。
