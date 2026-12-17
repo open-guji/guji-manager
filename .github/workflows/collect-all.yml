@@ -126,11 +126,11 @@ jobs:
       # 跨轮缓存（GM4 12-02 提速）：工作区（含 collect 进度 state.json、读票游标 reports/_collect/inbox_cursor）、
       # 中心库本地副本 ~/.guji-data（之后 db pull 只增量）、book-text 检出（之后只 fetch dev）。每轮存一份新的（键带 run_id），
       # 只在整轮成功时存；恢复取最近一份。缓存半截／没有：游标读不到回全量、数据目录没有就整拉、book-text 没有就整检出。
-      # 12-17 GM2 定：①史記（988g3f0wsu，一份约 6.2 GB）不存跨轮缓存，不然一份就占掉仓库 10 GB 上限的大半、各书缓存每轮互相挤掉；
-      # ②其余书拆成 restore（轮首恢复最近一份）＋save（轮末整轮成功才存，存完删该书旧键，每书只留一份）。
+      # 12-17 GM2 定：各书缓存合计要压在仓库 10 GB 上限内（目标 9 GB，脉经一份就 6.4 GB），不然每轮互相挤掉；
+      # 拆成 restore（轮首恢复最近一份）＋save（轮末整轮成功才存，存完删该书旧键，每书只留一份）。
       - name: 恢复跨轮缓存
         id: cache
-        if: steps.gate.outputs.skip != 'true' && matrix.book != '988g3f0wsu'
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -247,7 +247,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
       - name: 存跨轮缓存
-        if: success() && steps.gate.outputs.skip != 'true' && matrix.book != '988g3f0wsu'
+        if: success() && steps.gate.outputs.skip != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -256,7 +256,7 @@ jobs:
             book-text
           key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
       - name: 删该书旧缓存（只留本轮这份）
-        if: success() && steps.gate.outputs.skip != 'true' && matrix.book != '988g3f0wsu'
+        if: success() && steps.gate.outputs.skip != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
