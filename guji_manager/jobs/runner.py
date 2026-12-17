@@ -25,6 +25,7 @@ from . import board as BOARD
 from . import items as bench_items
 from . import book_repo as BR
 from . import exit_trace as XT
+from . import guard as GD
 from . import safe_checkout as SC
 from .._cv import jobs_spec as SP
 from .._cv import jobs_store as S
@@ -188,6 +189,36 @@ class Job:
         self.prep_override: dict = {}     # 准备脚本记进运行覆盖的改值（corpus／glyph_pin／cv_version；旧 tag 改本机册 yaml 时为空）
         self._stop = threading.Event()
         self.lease_lost = False           # 心跳发现租约已被收回（失联后单已退回排队），不是有人叫停
+        self._resume_lock = threading.Lock()
+        self.resumed = 0                  # 冻结醒来后重新领回、接着跑的次数
+
+    def _try_resume(self, db) -> bool:
+        """租约过期（整机冻结醒来）但单还在排队、没被别的执行方领走：本机按单号重新领回，换成新的领单号接着跑，
+        不杀正在跑的子进程、不从准备段从头来（12-17 CV0，EXE2 报 cc-C 每轮冻结、单子反复从头跑到失联次数用完）。
+        已被别处领走、已记失败或取消、领不回 → False（照旧停手）。`GUJI_JOBS_NO_RESUME=1` 关。"""
+        lock = getattr(self, "_resume_lock", None)
+        if lock is None or getattr(self, "dry", False) or os.environ.get("GUJI_JOBS_NO_RESUME") == "1":
+            return False
+        with lock:
+            try:
+                if db(S.heartbeat, self.aid, stage=self.stage, progress=self.progress) != "lost":
+                    return True             # 另一条线程刚续上
+                got = db(S.claim, S.who(), session=os.environ.get("CLAUDE_CODE_SESSION_ID"), only=self.id)
+            except Exception as e:  # noqa: BLE001 —— 领不回就照旧停手
+                self._w(f"[续跑] 重新领回 #{self.id} 失败：{e}")
+                return False
+            if not (isinstance(got, (tuple, list)) and len(got) == 2):
+                return False
+            _job, att = got
+            old = self.att.get("n")
+            self.att, self.aid = att, att["id"]
+            self.resumed += 1
+            try:
+                self.ev(f"整机冻结醒来：上次领单（第 {old} 次）租约已过期，单还在排队、没人领走，本机重新领回（第 {att['n']} 次）"
+                        f"接着跑，不从头来", level="warn", data={"resumed_from": old, "attempt": att["n"]})
+            except Exception:       # noqa: BLE001
+                pass
+            return True
 
     # ── 心跳 ──
     def _res_report(self) -> None:
@@ -218,6 +249,8 @@ class Job:
                             self._w(f"[心跳] 顺手收回过期领单 #{jid} → {st}")
                     except Exception as e:      # noqa: BLE001 —— 收回失败不影响本单
                         self._w(f"[心跳] 收回过期领单失败：{e}")
+                if why == "lost" and self._try_resume(db):
+                    continue
                 if why:
                     self.lease_lost = self.lease_lost or why == "lost"
                     self.cancel.set()
@@ -313,6 +346,8 @@ class Job:
         try:
             why = self.db(S.heartbeat, self.aid, stage=name, progress=None)
         except Exception:               # noqa: BLE001
+            why = ""
+        if why == "lost" and self._try_resume(self.db):
             why = ""
         if why:
             # 租约已被收回（整机暂停后醒来，单已退回排队或在别的执行方上重跑）或有人叫停：这一步不再开跑，
@@ -477,6 +512,7 @@ class Job:
             raise Cancelled()
         self._w(f"$ safe_checkout {SEED} {cv}")
         try:
+            SC.clean_tracked(SEED, say=lambda m: self.ev(m[:500], level="warn"))   # 上次切到一半留下的改动（12-17）
             SC.checkout(SEED, cv, say=lambda m: self.ev(m[:500]))
         except SC.CheckoutError as e:
             raise StageError("failed", f"git checkout {cv} 失败：{redact(str(e))[-500:]}") from None
@@ -619,11 +655,29 @@ class Job:
                     data={"book": sp["book"], "keys": miss})
             self.ev(PN.message(sp["book"], miss), level="warn")
 
+    def _central_events_rows(self) -> int | None:
+        """中心库里本工作区 events 表有没有行（只取 1 行；按本单环境的分支）：1／0，问不到 None。
+        db pull 会把有行的工作区落成 ``feedback/events/``；本机目录缺而库里有＝没拉全（12-17 EXE2）。"""
+        try:
+            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        try:
+            from .._cv import WorkerSource
+            e = self.env()
+            src = WorkerSource(token=e.get("GUJI_DATA_TOKEN"), branch=e.get("GUJI_DATA_BRANCH") or None)
+            r = src._call("GET", "/v1/tables/events", query=src._q(ws=str(ws_id), limit=1, cols="src_path"))
+            return len((r or {}).get("rows") or [])
+        except Exception:  # noqa: BLE001 —— 问不到按 None（调用方退回重排）
+            return None
+
     def _allow_no_events_if_missing(self) -> None:
-        """新书／新册中心库没有 feedback/events 目录：当「没人裁过」照跑，只记警告（cv char_decide 的 _require_events_dir
-        会整步失败，WYG 14 单、KX #23267 都中；Book 12-09）。**由这里按目录有无判，不看单上／环境里的 GUJI_ALLOW_NO_EVENTS**
-        （12-10 改：单上带了它等于关掉「读不到人裁就停」的保险，KX #23479；env() 会把它剔掉）。
-        该册其实有人裁而目录没拉到时，先 guji db pull。"""
+        """本机没有 feedback/events 目录时，先问中心库这个工作区到底有没有事件，再决定（12-17 CV0，EXE2 报后汉书／三国志）：
+        - 库里有事件而本机没落下 → 先 ``guji db pull`` 补拉一次；还没有就记环境类失败、退回重排，**不空跑**；
+        - 库里确实没有（新书／新册；或 12-12 起人裁全在 decisions/、events 表本来就空）→ 照跑，`GUJI_ALLOW_NO_EVENTS=1`
+          只在这时由执行方自己放（单上／环境里带的一律不认，12-10 KX #23479；env() 会剔掉）；
+        - 问不到中心库 → 环境类失败退回重排（宁可换个会话再试，也不赌「没有」）。
+        原有的「准备段报人裁 N 条却连 decisions/ 也没有」照旧退回重排（#27278，12-16）。"""
         if self.dry:
             return
         sp_env = (self.spec.get("env") or {})
@@ -644,8 +698,28 @@ class Job:
             # 记成环境类失败，换个会话重排（env=True）
             raise StageError("failed", f"准备段报人裁 {n} 条，但 {ev_dir} 不存在（decisions/ 也没有）：多半 db-pull 没落完整，"
                                        f"不当空事件照跑，退回重排", env=True)
+        rows = self._central_events_rows()
+        if rows:
+            if not self.ws:
+                raise StageError("failed", f"中心库这个工作区有事件，本机却没有 {ev_dir}，又没有工作区可补拉：退回重排", env=True)
+            self.ev(f"中心库这个工作区有事件，本机却没有 {ev_dir}：先补拉一次（guji db pull）", level="warn")
+            try:
+                self.guji("db", "pull", "-w", self.ws, outcome="failed")
+            except StageError as e:
+                raise StageError("failed", f"中心库有事件而本机没有 events 目录，补拉失败：{e}；不空跑，退回重排",
+                                 env=True) from None
+            if ev_dir.is_dir():
+                self.ev(f"补拉后 {ev_dir} 有 {_count_files(ev_dir)} 个文件，照常跑")
+                return
+            raise StageError("failed", f"中心库这个工作区有事件，补拉后本机仍没有 {ev_dir}：不空跑，退回重排", env=True)
+        if rows is None:
+            raise StageError("failed", f"本机没有 {ev_dir}，又问不到中心库这个工作区有没有事件：不赌「没有」，退回重排",
+                             env=True)
         self.allow_no_events = True
-        self.ev(f"人裁事件目录不存在（{fb}/events）：当空事件照跑（新书／新册无人裁；若本该有人裁，先 guji db pull）", level="warn")
+        if n_dec:
+            self.ev(f"中心库这个工作区没有事件表行（本机无 events/ 属正常）；人裁在 decisions/（{n_dec} 个文件）照常读")
+        else:
+            self.ev(f"中心库这个工作区没有任何事件、本机也没有 decisions/：按新书／新册无人裁照跑", level="warn")
 
     def _report_human_bind(self) -> None:
         """跑完读回：人裁事件读到几条、char_decide 里绑上几格、没绑上的按状态数（12-10，KX #23479：479 条全 unanchored、
@@ -1516,6 +1590,10 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 else:
                     warned_pre = None
                 bad = _ml_env_gate(say) or _font_gate(say) or _disk_gate(say)
+                if not bad and not (once or only or dry):
+                    # 用过 guard 的机器：会话没在守着（本轮快结束、马上冻结）就不领新单（12-17，EXE2 cc-C 领单后中位 5 分钟失联）
+                    g_ok, g_why = GD.guard_ok()
+                    bad = None if g_ok else g_why
                 if bad:
                     # 本会话缺东西（多半是没挂 guji-workspace 私仓）：不领单，免得把每条单的重试次数在几秒内耗光
                     if bad != warned:
@@ -1918,10 +1996,17 @@ def _free_gb() -> float:
 
 
 def _clean_job_dirs() -> None:
-    """删本机所有 job 工作目录（每台机同时只一个执行方，不在跑的都是旧的）。"""
+    """删本机所有 job 工作目录（每台机同时只一个执行方，不在跑的都是旧的）；checkout-bak 里超过 14 天的备份一并删。"""
     for d in HOME.glob("job*-a*"):
         if d.is_dir():
             shutil.rmtree(d, ignore_errors=True)
+    cut = time.time() - 14 * 86400
+    for d in (HOME / "checkout-bak").glob("*"):
+        try:
+            if d.is_dir() and not d.is_symlink() and d.stat().st_mtime < cut:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _glyph_pin_dbs() -> list[tuple[Path, Path, int]]:

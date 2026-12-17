@@ -1,0 +1,151 @@
+"""执行方守护：执行方没在跑就起一个（自动恢复），会话醒着时才领新单（CV0 12-17，EXE2 报 cc-C 频繁失联）。
+
+云端执行会话（cc-<账号>-N）一轮对话结束后约 3 分钟整机冻结，后台执行方跟着停：心跳断、租约过期、单退回排队，
+下一台再从准备段从头来（12-16 后汉书 #27871 失联 7 次后记失败，#27891/#27902/#27904 取消）。
+领单后中位约 5 分钟就断，多是「刚被唤醒→领单→本轮结束→冻结」。这里补三件：
+
+1. ``ensure``：本机没有执行方（``~/.guji-jobs/worker.lock`` 没人持有）就按常驻参数起一个（setsid、脱离会话、日志接
+   ``worker.log``）；有就不动。会话被唤醒后跑一次即可恢复，不用人记启动命令。
+2. ``guard``：前台守着（缺省 9.5 分钟，留在单次命令 10 分钟上限内），每 20 秒刷新 ``guard.stamp``、每分钟查一次执行方，
+   死了就重起，并把 worker.log 新增的要紧行打出来。会话每轮唤醒都跑它，等于「本轮不结束、机器不冻结」。
+3. 「有人守才领新单」：本机用过 ``guard``（``guard.stamp`` 在）以后，执行方只在 stamp 新鲜（缺省 120 秒内）时领新单。
+   本轮守护结束 → stamp 变旧 → 不再领新单，免得领了就被冻结；手上的单照跑（冻结醒来续跑见 runner ``Job._try_resume``）。
+   没用过 guard 的机器不受影响。不想要了：删 ``~/.guji-jobs/guard.stamp``，或设 ``GUJI_JOBS_REQUIRE_GUARD=0``。
+
+命令：``guji_jobs guard [--minutes 9.5] [--idle 1440]``；``guji_jobs guard --ensure-only``（只起不守，立即返回）。
+"""
+from __future__ import annotations
+
+import fcntl
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+#: guard.stamp 多久以内算「有人守着」
+GUARD_FRESH_S = int(os.environ.get("GUJI_JOBS_GUARD_FRESH_S") or 120)
+STAMP_EVERY_S = 20
+CHECK_EVERY_S = 60
+#: worker.log 里这些字样的新行在守护时打出来（领单、结果、失联、续跑、不领单原因）
+_KEYS = ("领到 #", " → ", "续跑", "不领", "上线", "退出", "失联", "收回", "暂停", "出错", "Traceback")
+
+
+def home() -> Path:
+    return Path(os.environ.get("GUJI_JOBS_HOME", str(Path.home() / ".guji-jobs")))
+
+
+def stamp_path() -> Path:
+    return home() / "guard.stamp"
+
+
+def touch_stamp() -> None:
+    p = stamp_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{time.time():.0f} pid {os.getpid()}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def guard_ok(now: float | None = None) -> tuple[bool, str]:
+    """能不能领新单：没用过 guard（没有 stamp）或关了要求 → 能；stamp 新鲜 → 能；否则不能，带原因。"""
+    if (os.environ.get("GUJI_JOBS_REQUIRE_GUARD") or "").strip().lower() in ("0", "false", "no", "off"):
+        return True, ""
+    p = stamp_path()
+    try:
+        age = (now or time.time()) - p.stat().st_mtime
+    except FileNotFoundError:
+        return True, ""
+    except OSError:
+        return True, ""
+    if age <= GUARD_FRESH_S:
+        return True, ""
+    return False, (f"会话没在守着（guard 已停 {age / 60:.0f} 分钟），不领新单，免得领了就被冻结；"
+                   f"会话醒来跑 guji_jobs guard 即恢复（不要这条规矩：删 {p}）")
+
+
+def worker_alive() -> bool:
+    """本机有没有执行方：worker.lock 被别的进程持有＝有。"""
+    lock = home() / "worker.lock"
+    if not lock.exists():
+        return False
+    try:
+        with lock.open("a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            fcntl.flock(f, fcntl.LOCK_UN)
+            return False
+    except OSError:
+        return False
+
+
+def worker_argv(idle_minutes: float) -> list[str]:
+    return [sys.executable, "-m", "guji_manager.jobs", "work", "--idle", f"{idle_minutes:g}"]
+
+
+def ensure(idle_minutes: float = 1440, say=print) -> str:
+    """没有执行方就起一个，返回 started／running。环境（令牌、GUJI_JOBS_WHO）沿用调用方的。"""
+    if worker_alive():
+        return "running"
+    if not os.environ.get("GUJI_JOBS_WHO"):
+        raise SystemExit("缺 GUJI_JOBS_WHO（执行方名字，如 cc-C-7）：先按执行机手册载入环境再起")
+    h = home()
+    h.mkdir(parents=True, exist_ok=True)
+    log = (h / "worker.log").open("a", encoding="utf-8")
+    log.write(f"[guard] {time.strftime('%Y-%m-%d %H:%M:%S %Z')} 本机没有执行方，自动起一个：{' '.join(worker_argv(idle_minutes))}\n")
+    log.flush()
+    subprocess.Popen(worker_argv(idle_minutes), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                     cwd=str(Path.home()), start_new_session=True, close_fds=True)
+    log.close()
+    for _ in range(30):                     # 等它拿到锁（导入要几秒）
+        time.sleep(1)
+        if worker_alive():
+            break
+    say("执行方没在跑，已自动起一个" + ("" if worker_alive() else "（30 秒内还没拿到锁，看 worker.log）"))
+    return "started"
+
+
+def _tail_new(path: Path, pos: int) -> tuple[list[str], int]:
+    try:
+        with path.open("rb") as f:
+            f.seek(0, 2)
+            end = f.tell()
+            if end < pos:                   # 被截断（日志轮转）
+                pos = 0
+            f.seek(pos)
+            data = f.read(min(end - pos, 2_000_000))
+            return data.decode("utf-8", "replace").splitlines(), pos + len(data)
+    except OSError:
+        return [], pos
+
+
+def guard(minutes: float = 9.5, idle_minutes: float = 1440, say=print) -> int:
+    """前台守护 ``minutes`` 分钟：刷新 stamp、执行方死了就重起、打出 worker.log 要紧的新行。返回重起次数。"""
+    touch_stamp()
+    restarts = 1 if ensure(idle_minutes, say) == "started" else 0
+    log = home() / "worker.log"
+    try:
+        pos = log.stat().st_size
+    except OSError:
+        pos = 0
+    end = time.time() + minutes * 60
+    last_check = time.time()
+    while time.time() < end:
+        time.sleep(min(STAMP_EVERY_S, max(0.0, end - time.time())))
+        touch_stamp()
+        lines, pos = _tail_new(log, pos)
+        for ln in lines:
+            if any(k in ln for k in _KEYS):
+                say(ln[:300])
+        if time.time() - last_check >= CHECK_EVERY_S:
+            last_check = time.time()
+            if not worker_alive():
+                say("执行方没了，重起")
+                if ensure(idle_minutes, say) == "started":
+                    restarts += 1
+    say(f"守护 {minutes:g} 分钟结束（执行方{'在' if worker_alive() else '不在'}，重起 {restarts} 次）；"
+        f"下一轮唤醒再跑 guji_jobs guard")
+    return restarts

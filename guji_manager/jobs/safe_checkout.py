@@ -30,6 +30,10 @@ from ..util import vcs
 #: git 的说法：文件挡路（overwritten）、目录里的未跟踪文件会被删（removed）；checkout 和 merge（runner 自更新的 ff）各一套
 _HEADS = tuple(f"untracked working tree files would be {how} by {op}"
                for op in ("checkout", "merge") for how in ("overwritten", "removed"))
+#: 已跟踪文件有本地改动挡路（12-17 EXE2：#27864 等 char_decide_reasons.py 冲突中断准备）。执行机检出里的改动多是
+#: 上一次切版本被整机冻结／杀掉切到一半留下的，不是有人要留的东西：备份（文件＋diff）后还原成 HEAD 再切
+_DIRTY_HEADS = tuple(f"your local changes to the following files would be overwritten by {op}"
+                     for op in ("checkout", "merge"))
 
 
 def backup_root() -> Path:
@@ -41,13 +45,13 @@ def backup_root() -> Path:
     return home / "checkout-bak"
 
 
-def conflict_paths(err: str) -> list[str]:
+def conflict_paths(err: str, heads: tuple[str, ...] = _HEADS) -> list[str]:
     """从 checkout 报错里取「未跟踪文件会被覆盖／删除」那几条路径（git 用 tab 缩进逐行列出）。没有这类报错回空。"""
     out: list[str] = []
     grab = False
     for line in err.splitlines():
         low = line.lower()
-        if any(h in low for h in _HEADS):
+        if any(h in low for h in heads):
             grab = True
             continue
         if grab:
@@ -84,6 +88,50 @@ class CheckoutError(RuntimeError):
     pass
 
 
+def _bak_dir(repo: Path) -> Path:
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-{os.getpid()}"
+    d = backup_root() / stamp / repo.resolve().name
+    if d.resolve().is_relative_to(repo.resolve()):
+        raise CheckoutError(f"备份目录 {d} 在仓 {repo} 里面，不处理")
+    return d
+
+
+def _restore_dirty(repo: Path, rels: list[str], say=print) -> Path:
+    """git 报出的那几个**已跟踪且有本地改动**的文件：复制原样＋整仓 diff 备份到工作区外，再把这几个还原成 HEAD。
+    清单里有仓外、未跟踪或怪路径 → 一个都不动，抛错。返回备份目录。"""
+    bad = [x for x in rels if not _safe_rel(repo, x) or not _is_tracked(repo, x)]
+    if bad:
+        raise CheckoutError(f"本地改动冲突里有不能自动处理的路径 {bad[:5]}，未动任何文件")
+    dest = _bak_dir(repo)
+    dest.mkdir(parents=True, exist_ok=True)
+    diff = _git(repo, "diff", "HEAD", "--", *rels)
+    (dest / "local-changes.diff").write_text(diff.stdout or "", encoding="utf-8")
+    for rel in rels:
+        dst = dest / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if (repo / rel).is_file():
+            shutil.copy2(str(repo / rel), str(dst))
+    r = _git(repo, "checkout", "-q", "HEAD", "--", *rels)
+    if r.returncode != 0:
+        raise CheckoutError(f"还原本地改动失败（备份在 {dest}）：" + ((r.stderr or "") + (r.stdout or "")).strip()[-400:])
+    say(f"[safe_checkout] {repo} 有 {len(rels)} 个已跟踪文件带本地改动挡路（多是上次切版本被打断留下的），"
+        f"已备份到 {dest}（含 local-changes.diff）并还原：" + "，".join(rels[:10]) + ("…" if len(rels) > 10 else ""))
+    return dest
+
+
+def clean_tracked(repo: str | Path, *, say=print) -> Path | None:
+    """检出里已跟踪文件有任何本地改动（不含未跟踪文件）→ 备份后整体还原成 HEAD；干净回 None。
+    切完版本再调一次：切到一半被打断留下的半新半旧文件，checkout 不一定报冲突（HEAD 已是目标、只是文件没写完）。"""
+    repo = Path(repo)
+    r = _git(repo, "diff", "--name-only", "HEAD")
+    if r.returncode != 0:
+        return None
+    rels = [x for x in (r.stdout or "").splitlines() if x.strip()]
+    if not rels:
+        return None
+    return _restore_dirty(repo, rels, say)
+
+
 def run(repo: str | Path, args: list[str] | tuple[str, ...], *, label: str | None = None, say=print,
         timeout: int = 600) -> list[Path]:
     """git <args>（checkout 或 merge）；遇未跟踪文件冲突时备份、移走报出的那几个文件后重试一次。
@@ -95,6 +143,13 @@ def run(repo: str | Path, args: list[str] | tuple[str, ...], *, label: str | Non
     if r.returncode == 0:
         return []
     err = (r.stderr or "") + (r.stdout or "")
+    dirty = conflict_paths(err, _DIRTY_HEADS)
+    if dirty:
+        _restore_dirty(repo, dirty, say)
+        r = _git(repo, *args, timeout=timeout)
+        if r.returncode == 0:
+            return []
+        err = (r.stderr or "") + (r.stdout or "")
     rels = conflict_paths(err)
     if not rels:
         raise CheckoutError(err.strip()[-800:])

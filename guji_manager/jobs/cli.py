@@ -9,6 +9,7 @@
     guji job wait <号>                       # 等到它结束（成功退出码 0）
     guji job cancel <号> | bump <号> [--priority 10] | retry <号>
     guji job work [--once] [--idle 分钟]     # 执行方：领单跑单（只在云端执行会话里用）
+    guji job guard [--minutes 9.5]          # 执行会话每轮唤醒跑：没执行方就起、前台守着（守着时才领新单）
     guji job init                            # 建表（幂等）
 
 连库：美国机任务库（JOBSDB_TOKEN＋JOBSDB_PASSWORD，guji_jobs 会自动载入）。提交人名字取 GUJI_JOBS_WHO（如 A24）。
@@ -157,6 +158,11 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--idle", type=float, default=0, help="队列空了再等几分钟有没有新单")
     s.add_argument("--kinds", default=None, help="只接这些 kind，逗号分隔")
     s.add_argument("--dry-run", action="store_true", help="只打印要跑的命令（仍会领单、记库，测试分支上用）")
+
+    s = js.add_parser("guard", help="执行方守护：没执行方就起一个，前台守着（会话每轮唤醒跑一次；守着时才领新单）")
+    s.add_argument("--minutes", type=float, default=9.5, help="前台守多久（缺省 9.5，留在单次命令 10 分钟内）")
+    s.add_argument("--idle", type=float, default=1440, help="自动起的执行方空闲几分钟退出（缺省 1440）")
+    s.add_argument("--ensure-only", action="store_true", help="只确保执行方在跑，立即返回")
 
     s = js.add_parser("board", help="把任务整理成表写进后台「重跑任务」栏（progress.metric）；--dry-run 只打印")
     s.add_argument("--dry-run", action="store_true")
@@ -764,6 +770,13 @@ def cmd_job(a) -> None:
             sys.exit(f"✗ #{a.id} 的 bench.dataset 是缩写 sha {ds!r}，执行方取不到，重排也会再 blocked："
                      "git rev-parse 展开成 40 位后重新 submit")
         print("已重新排队" if db(S.retry, a.id, _actor()) else "✗ 只有失败、拦下、取消的能重排")
+    elif act == "guard":
+        from . import guard as GD
+        say = lambda m: print(m, flush=True)  # noqa: E731
+        if a.ensure_only:
+            print("执行方" + ("已在跑" if GD.ensure(a.idle, say) == "running" else "已起"))
+        else:
+            GD.guard(a.minutes, a.idle, say)
     elif act == "work":
         from .runner import work
         work(once=a.once, only=a.id, idle_minutes=a.idle, kinds=a.kinds.split(",") if a.kinds else None,

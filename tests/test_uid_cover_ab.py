@@ -40,6 +40,7 @@ def _job(tmp_path, plan, fail_first=False):
     led.parent.mkdir(parents=True)
     led.write_text("orig\n")
     j._migrate_decide_name = lambda: None
+    j._central_events_rows = lambda: 0          # 中心库这工作区没有事件（不走网络）
     j._uid_split = lambda frm, to: (*plan, led) if plan else None
     j.db = lambda *a, **k: None
     j.ev = lambda msg, **k: j.events.append(msg)

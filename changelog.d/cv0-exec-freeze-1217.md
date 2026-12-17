@@ -1,0 +1,5 @@
+- PATCH（12-17，CV0，EXE2 报 cc-C 失联／空跑／prep 冲突）：
+  - 失联续跑：整机冻结醒来时租约已过期、但单还在排队没人领走，本机按单号重新领回、换新领单号接着跑，不再从准备段从头来（`Job._try_resume`；`GUJI_JOBS_NO_RESUME=1` 关）。失联免计次数 5→10（`GUJI_JOBS_LOST_FREE`）。
+  - 新命令 `guji_jobs guard [--minutes 9.5]`：本机没执行方就自动起（setsid、日志接 worker.log），前台守护、死了重起；用过 guard 的机器只在有人守着（`guard.stamp` 120 秒内）时领新单，免得领了就被冻结。`--ensure-only` 只起不守。删 `~/.guji-jobs/guard.stamp` 或 `GUJI_JOBS_REQUIRE_GUARD=0` 退回旧行为。
+  - 本机没有 `feedback/events/` 时先问中心库这工作区有没有事件：有就补拉一次（`guji db pull`），还没有或问不到就环境类失败退回重排，不空跑；库里确实没有（12-12 起人裁在 decisions/）才照跑，提示改成如实说明。
+  - `safe_checkout`：已跟踪文件有本地改动（上次切版本被打断留下的）挡住切换时，备份（原文件＋local-changes.diff）到 `~/.guji-jobs/checkout-bak/` 后还原再切；非书单切 cv 前也先清；checkout-bak 超 14 天自动删。
