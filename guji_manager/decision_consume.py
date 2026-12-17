@@ -60,6 +60,22 @@ def judge(rows: list[dict], winners: dict[tuple, str], lookup, same_for) -> tupl
     return mark, wait
 
 
+def orphan_superseded(rows: list[dict], winners: dict[tuple, str]) -> list[dict]:
+    """标了 ``superseded`` 却找不到「更新的人裁」的行（12-17 脉经 實×2：标 superseded 时的赢家后来没了，字没落、也没人再管）。
+
+    ``superseded`` 是「这格后来有别的人裁，这条不用落」；现在这格现行人裁（``winners``）若不存在、或就是这条自己，
+    说明标记过时，该撤回重判（``audit --reset``）；不撤的话 sweep／land-web／audit 都跳过它，字永远对不上。"""
+    bad = []
+    for r in rows:
+        if r.get("kind") not in LANDABLE or r.get("consumedVer") != SUPERSEDED or r.get("u") is None:
+            continue
+        vol, u = str(r.get("book") or ""), int(r["u"])
+        win = winners.get((vol, u))
+        if not win or win == r["id"]:
+            bad.append({"id": r["id"], "book": vol, "u": u, "value": r.get("value"), "why": "标了 superseded 但这格没有更新的人裁"})
+    return bad
+
+
 def audit_rows(rows: list[dict], winners: dict[tuple, str], lookup, same_for) -> list[dict]:
     """标了 consumed 的行里，book-text 里其实不是这个字的（只核现行那条；已被更新人裁盖掉的、不改文本的跳过）。"""
     bad = []
@@ -176,6 +192,17 @@ def vol_rows(db, dc, ws: str, names, vol: str, **kw) -> list[dict]:
     return out
 
 
+def to_land_rows(db, dc, ws: str, names, vol: str) -> list[dict]:
+    """待落地（consumed=0）的决定行，补零／别名写法的 book 一并取（同 ``vol_rows``）：原先只查 ``to_land(ws, 册名)``，
+    book 写成 '02' 的行（脉經 12-17 查出）永远不在待落地里，sweep 看不见。"""
+    from .u_migrate import book_of_prefix
+    spellings = {vol} | {b for b in ws_books(db, ws) if b and b != vol and book_of_prefix(b, list(names)) == vol}
+    out: list[dict] = []
+    for b in sorted(spellings):
+        out += [{**r, "book": vol} for r in dc.to_land(ws, b)]
+    return out
+
+
 _ODD: dict = {}
 
 
@@ -199,7 +226,7 @@ def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: 
     for vol in sorted(bk.names):
         if vols and vol not in vols:
             continue
-        rows = vol_rows(db, dc, ws, bk.names, vol, confirmed=True) if legacy else dc.to_land(ws, vol)
+        rows = vol_rows(db, dc, ws, bk.names, vol, confirmed=True) if legacy else to_land_rows(db, dc, ws, bk.names, vol)
         rows = [r for r in rows if r.get("level") in ("human", "reader") and r.get("unit", "cell") == "cell"
                 and (not legacy or r.get("consumed") is None)]
         if not rows:
@@ -237,7 +264,8 @@ def audit(text_id: str, *, reset: bool = False, root: Path | None = None, vols: 
         out["checked"] += len(rows)
         if not rows:
             continue
-        bad = audit_rows(rows, _winners(db, ws, rows, bk.names), bk.lookup, bk.same)
+        win = _winners(db, ws, rows, bk.names)
+        bad = audit_rows(rows, win, bk.lookup, bk.same) + orphan_superseded(rows, win)
         out["bad"] += bad
         if reset and bad:
             out["reset"] += dc.reset_consumed(ws, [b["id"] for b in bad])

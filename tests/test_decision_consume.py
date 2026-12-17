@@ -122,3 +122,31 @@ def test_ws_books_uses_skip_scan_once_per_process():
         LW.q = orig
         DC._BOOKS.clear()
     assert len(calls) == 1 and "RECURSIVE" in calls[0][0] and "DISTINCT" not in calls[0][0] and calls[0][1] == ["w", "w"]
+
+
+def test_orphan_superseded_flags_stale_marks():
+    """12-17 脉經 實×2：标了 superseded，这格现行人裁却是自己（赢家后来没了），字没人落。"""
+    rows = [
+        {"id": "a", "book": "02", "u": 1, "kind": "confirm", "value": "實", "consumedVer": DC.SUPERSEDED},   # 现行就是自己 → 过时
+        {"id": "b", "book": "02", "u": 2, "kind": "confirm", "value": "實", "consumedVer": DC.SUPERSEDED},   # 真有更新人裁 → 正常
+        {"id": "c", "book": "02", "u": 3, "kind": "confirm", "value": "實", "consumedVer": DC.SUPERSEDED},   # 这格没有现行人裁 → 过时
+        {"id": "d", "book": "02", "u": 4, "kind": "confirm", "value": "實", "consumedVer": "0.1.1"},         # 不是 superseded
+    ]
+    bad = DC.orphan_superseded(rows, {("02", 1): "a", ("02", 2): "b2", ("02", 4): "d"})
+    assert [b["id"] for b in bad] == ["a", "c"]
+
+
+def test_to_land_rows_includes_zero_padded_book_spellings():
+    class FakeDC:
+        def to_land(self, ws, book):
+            return {"02": [{"id": "a", "book": "02"}], "2": [{"id": "b", "book": "2"}]}.get(book, [])
+
+    import guji_manager.land_web as LW
+    orig = LW.q
+    LW.q = lambda db, sql, params=(): [{"book": "02"}, {"book": "2"}]
+    DC._BOOKS.clear()
+    try:
+        rows = DC.to_land_rows(None, FakeDC(), "ws", ["1", "2", "3"], "2")
+    finally:
+        LW.q = orig
+    assert sorted((r["id"], r["book"]) for r in rows) == [("a", "2"), ("b", "2")]
