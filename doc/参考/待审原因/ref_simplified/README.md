@@ -14,9 +14,8 @@ cv 第四步 `char_decide` 的 `seed_admit.ref_simplified_veto`（缺省开）�
 
 | 库的情况 | 处理 |
 |---|---|
-| 库判 same 且首位就是它（图证认它；刻形本就是简俗写，如脉经 4:8:2:1 粮、4:72:6:17 热） | 不动 |
 | 库首位是它的繁体（`simp_pairs` 或 variants 语义正字），库没判 diff | 换成库首位繁体、**保持放行**，`evidence.ref_simplified.via=lib_swap` |
-| 其余（库没有繁体候选、库判 diff、库首位就是它自己但没判 same——字形库被回填污染） | **退回待审**，疑问码 `ref_simplified`，`evidence.ref_simplified={char, lib_top, via: list｜lib_diff}` |
+| 其余（库没有繁体候选、库判 diff、库首位就是它自己，不论判 same 与否——字形库被 auto_backfill 回填污染，same 靠不住，12-17 汉书 奂、惨；刻形本就是简俗写的脉经粮、热也送审看图） | **退回待审**，疑问码 `ref_simplified`，`evidence.ref_simplified={char, lib_top, via: list｜lib_diff}` |
 
 判法见 `reasons.py` `RULES[R.REF_SIMPLIFIED] = "ref_simplified" in c.codes`，priority **54**（R02 之后、V01 之前）。`pending_reason_detail`＝「简体字/库首位」，如 `实/實`。
 
