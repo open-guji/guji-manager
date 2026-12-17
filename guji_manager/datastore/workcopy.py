@@ -1139,8 +1139,25 @@ def _partial_guard(st: dict | None, what: str) -> None:
                          f"先不带 --exclude／{PULL_EXCLUDE_ENV} 整拉一次（guji db pull），再{what}")
 
 
+def _set_src_ctx(val: str | None) -> None:
+    """给这一阵发给 Worker 的查询加来源细分（`guji.db.pull:<ws>.<拉法>`），用量页就能看出哪个工作区、整拉还是增量。"""
+    if val:
+        os.environ["GUJI_SRC_CTX"] = val[:30]
+    else:
+        os.environ.pop("GUJI_SRC_CTX", None)
+
+
 def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = False,
          glyph: GlyphHooks | None = None, exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> dict:
+    try:
+        return _pull(src, ws_dir, cache=cache, bucket=bucket, force=force, glyph=glyph, exclude=exclude,
+                     repair_gaps=repair_gaps)
+    finally:
+        _set_src_ctx(None)
+
+
+def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = False,
+          glyph: GlyphHooks | None = None, exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> dict:
     """中心库 → 数据目录。本地有未推的改动就拒绝（``force`` 丢掉）。
 
     ``exclude``（路径前缀）下的文件不拉、本机已有的删掉，状态里记下，之后 push／sync 拒绝（见 ``RUN_EXCLUDE``）。"""
@@ -1171,9 +1188,14 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
         here = reuse
         reuse = lambda rel: here(rel) or ((seed / rel) if (seed / rel).is_file() else None)  # noqa: E731
     delta = None
+    why = ("new" if st is None else "force" if force else "excl" if (exclude or st.get("exclude"))
+           else "gap" if repair_gaps else "seed" if seed_rev is not None else "d")
+    _set_src_ctx(f"{ws}.{why}")
     if st is not None and not force and not exclude and not st.get("exclude") and not repair_gaps and seed_rev is None:
         # 本机和基准一致（上面查过没有未推改动）：只取库里改了的文件换上去（11-18）
         delta = _materialize_delta(src, ws, tmp, cache, bucket, old_base, int(st["rev"]), reuse=reuse)
+    if delta is None and why == "d":
+        _set_src_ctx(f"{ws}.fb")                    # 增量没成（改动太多／整批导入／旧数据源），退回整拉
     if delta is not None:
         rev, base, stats = delta
         written, removed = _install_delta(tmp, ws_dir, data, set(_diff(old_base, base)))
