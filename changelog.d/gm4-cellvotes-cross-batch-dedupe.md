@@ -1,1 +1,0 @@
-- PATCH（12-17，GM4）：`guji cellvotes write` 跨批去重：不改文本的票（seg_defect／破损等非 confirm）中心库已有同格同类同字的网站票就不再写。成因：collect 每趟批名带分钟，cv write_events 只在同批内认 request_id，脉經第2册 20 格切坏票 12-14 起每约 7 小时重写一批（221 行）。读不到中心库时不去重（宁可重写不漏写）。

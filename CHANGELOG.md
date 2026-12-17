@@ -2,9 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.25] - 测试中
+
+> 发版说明（GM4）：PATCH，配 cv 不变；cellvotes write 跨批去重（脉經 H-web-2 重复切坏票），collect 要用。
+
 - PATCH（12-16，CV2，GM1-B／Agent 新唐书 12 补声明 table 页）：`seg check` 对 `page_kinds` 声明的非正文页（roster／table／cover），处置「公用清格」（只有 Lh／Lv／FOR 等装饰旗：表线、职名页格线落进格框）的列也改「非正文页（不处理）」，不再逐列标；原先只改结构类／看图类。**指纹变更：无**（只动 seg check 报告）。
 
 ## [未发版]
+- PATCH（12-17，GM4）：`guji cellvotes write` 跨批去重：不改文本的票（seg_defect／破损等非 confirm）中心库已有同格同类同字的网站票就不再写。成因：collect 每趟批名带分钟，cv write_events 只在同批内认 request_id，脉經第2册 20 格切坏票 12-14 起每约 7 小时重写一批（221 行）。读不到中心库时不去重（宁可重写不漏写）。
 
 ## [0.8.24] - 2026-12-17
 
