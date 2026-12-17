@@ -125,3 +125,21 @@ def load_norm(book: str | None = None, extra: Mapping[str, str] | None = None) -
             pass
     m.update(extra or {})
     return CharNorm(m)
+
+
+def simplified_to_trad(ch: str | None, cand: str | None) -> bool:
+    """``ch`` 是强简体字、``cand`` 是它的繁体（cv variants 语义正字，如 实→實）？待审格取首选字时用：参校本简体字不抄，取库首位繁体
+    （CV4 2026-12-17，R05 ref_simplified）。cv 读不到时 False＝行为同旧代码。"""
+    if not ch or not cand or ch == cand or ch not in strong_simplified():
+        return False
+    try:
+        from ._cv import simp_pairs      # (繁, 简) 对：edges.tsv relation=simp 且 ≥2 个来源（与 cv 闸同一判法）
+        if (cand, ch) in simp_pairs():
+            return True
+    except Exception:
+        pass
+    try:
+        from ._cv import VariantMap
+        return VariantMap.load().semantic(ch) == cand
+    except Exception:
+        return False

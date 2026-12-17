@@ -936,9 +936,13 @@ def first_choice(cell: dict) -> tuple[str | None, str]:
     → 字形库 `lib_top[0]` → 相似字 `alt[0]` → 上下文 `ctx.c`。只认单字，□〓▣ 占位字都不算（12-02 QTW 全唐文 30 格裸〓）：遇到就往下取，都没有就 (None, "none")，保持 □。"""
     def one(x):
         return x if isinstance(x, str) and len(x) == 1 and x not in PLACEHOLDER_CHARS else None
+    from ..charnorm import simplified_to_trad
+    lib1 = next((x["c"] for x in cell.get("lib_top") or [] if one((x or {}).get("c"))), None)
     for src, v in (("stale", (cell.get("stale") or {}).get("c")), ("ref", (cell.get("ref") or {}).get("c")),
                    ("ref", cell.get("refc"))):
         if one(v):
+            if src == "ref" and lib1 and simplified_to_trad(v, lib1):
+                return lib1, "lib_top"          # R05（CV4 12-17）：参校本是强简体字、库首位是它的繁体：不抄简体，取繁体（还待审，人看图定）
             return v, src
     for src in ("lib_top", "alt"):
         for x in cell.get(src) or []:
@@ -975,12 +979,14 @@ def apply_pending(char: dict, pending: dict, current: dict[str, str] | None = No
     - 单上的格、现字是 □：写首选字（`first_choice`），去 `lacuna`／`guess_c`（`lacuna` 只给审过定阙的格）；
       一个候选都没有的保持 □（计 `no_choice`）；现字已是字的不动（计 `kept`）；图片格不动。
     - `$schema` 按实际用到的写法取最低版（`char_schema_for`），原是 v0.4 的降下来。
+    - 例外（R05，CV4 12-17）：现字是强简体字（参校本抄来）、首选字是它的繁体时改成繁体（计 `simp_fixed`），不受下面「文本不动」约束。
     - `current`（可选，{格位: book-text 现行字}）：单上的格（review≠human）现行已是字、而导出里的字不同（含 □）时，**文本不动**，
       写回现行字（计 `held_current`），等人裁定了确是另一字再改（sheldon 11-10 定，少改 book-text 提交）；现行是 □／缺格才写首选字。
     分行稿随字变（待审格不再写 `[[]]`）。计数里 `stamped` 等于 `filled`，留给旧调用方打印。"""
     # 只因标点／专名要重挂而挂着的格（字没问题，11-13 ZM）不是待审字：不钉现字、不填首选字（新单它们在 anchor_cells[]，老单混在 cells[] 里）
     want = {x["cell"]: x for x in pending.get("cells", [])
             if x.get("src") != "closeout_anchor"}
+    from ..charnorm import simplified_to_trad
     n = {"filled": 0, "no_choice": 0, "kept": 0, "lacuna_dropped": 0, "fig_skipped": 0, "unk_skipped": 0, "missing": 0,
          "reason_dropped": 0, "held_current": 0, "by_src": {}}
     seen = set()
@@ -1001,6 +1007,13 @@ def apply_pending(char: dict, pending: dict, current: dict[str, str] | None = No
                     continue
                 cur = (current or {}).get(c["a"])
                 if cur and cur != LACUNA_CHAR and x.get("review") != "human":
+                    fc = first_choice(x)[0]
+                    if fc and fc != cur and c["c"] == cur and simplified_to_trad(cur, fc):
+                        c["c"] = fc                      # R05（CV4 12-17）：现字是参校本抄来的强简体字、首选字是它的繁体：改成繁体（脉经 实→實）
+                        c.pop("lacuna", None)
+                        c.pop("guess_c", None)
+                        n["simp_fixed"] = n.get("simp_fixed", 0) + 1
+                        continue
                     if not (same or (lambda p, q: p == q))(c["c"], cur):
                         c["c"] = cur
                         c.pop("lacuna", None)

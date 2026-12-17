@@ -787,3 +787,19 @@ def test_none_cols_cells_by_design(tmp_path):
         (root / step / "p0018.json").write_text(json.dumps({step: layer}), encoding="utf-8")
     cells = book_cells(tmp_path, "02")
     assert cells["18:8:1"].ref_by_design and not cells["18:7:1"].ref_by_design
+
+
+def test_first_choice_skips_simplified_ref_for_library_traditional():
+    """R05（CV4 12-17）：待审格首选字——参校本是强简体字、库首位是它的繁体：取繁体不抄简体；库首位不是繁体仍取参校本。"""
+    from guji_manager.formats.guji_char_cord import first_choice
+    assert first_choice({"ref": {"c": "实"}, "lib_top": [{"c": "實"}]}) == ("實", "lib_top")
+    assert first_choice({"ref": {"c": "实"}, "lib_top": [{"c": "別"}]}) == ("实", "ref")
+    assert first_choice({"ref": {"c": "黄"}, "lib_top": [{"c": "黃"}]}) == ("黄", "ref")      # 不在强简体清单
+
+
+def test_apply_pending_fixes_held_simplified_current():
+    from guji_manager.formats.guji_char_cord import apply_pending
+    char = {"pages": [{"page": 2, "columns": [{"col": 29, "cells": [{"a": "2:29:2:13a", "c": "实"}]}]}]}
+    pending = {"cells": [{"cell": "2:29:2:13a", "ref": {"c": "实"}, "lib_top": [{"c": "實"}], "review": "pending"}]}
+    n = apply_pending(char, pending, current={"2:29:2:13a": "实"})
+    assert char["pages"][0]["columns"][0]["cells"][0]["c"] == "實" and n["simp_fixed"] == 1
