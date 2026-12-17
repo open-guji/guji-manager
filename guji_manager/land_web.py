@@ -148,10 +148,13 @@ def ws_of(db, text_id: str) -> str:
     return WS_ALIAS.get(text_id, text_id)
 
 
-def event_votes(db, ws: str, batches: list[str]) -> list[dict]:
+def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> list[dict]:
     """``--from-batch``：已在库的人裁事件（confirm、level=human、带 u、有 shape）当作「已落事件的票」，只核 book-text 补落字。"""
+    cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
+    ids = [b for b in batches if b.startswith("w_")]                          # w_… 是决定 id：按 id 落单条
+    bts = [b for b in batches if not b.startswith("w_")]
     rows = q(db, "SELECT id, book, u, ts, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
-                 f"FROM text_decision WHERE ws = ? AND {HUMAN_COND} AND batch IN ({','.join('?' * len(batches))})", [ws, *batches])
+                 f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
     for r in rows:
         if r["u"] is None or not r["shape"]:
@@ -466,7 +469,7 @@ def merge_1x_pr(url: str) -> tuple[bool, str]:
 def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
         ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
-        merge_1x: bool = False,
+        merge_1x: bool = False, include_ai: bool = False,
         skip_vols: set[str] | None = None) -> dict:
     from .feedback import web_inbox
     from .textid import require_text_id
@@ -482,7 +485,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     db = _d1()
     ws = ws or ws_of(db, text_id)                # 中心库工作区：多数书＝书 ID；殿本是 siku-zongmu
     if from_batches:
-        rows = votes = event_votes(db, ws, from_batches)
+        rows = votes = event_votes(db, ws, from_batches, include_ai)
     else:
         rows, _ = web_inbox.fetch("cellreview", book=text_id)
         votes = latest_votes(rows)
@@ -736,6 +739,7 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
+    p.add_argument("--include-ai", action="store_true", help="配 --from-batch：AI 级（level=ai）confirm 也补落字（缺省只落人裁）")
     p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",
                    help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）；"
                         "后面跟册名就只落这些册，不跟＝所有 1.x 册。上一个 swap/<册>-1x PR 没合的册这轮跳过")
@@ -751,7 +755,7 @@ def add_parser(sub) -> None:
 def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
               reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches,
-              allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x,
+              allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x, include_ai=a.include_ai,
               skip_vols=set(a.skip_vols) if a.skip_vols else None)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))

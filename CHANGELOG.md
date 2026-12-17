@@ -6,6 +6,16 @@
 
 ## [未发版]
 
+## [0.8.28] - 2026-12-17
+
+> 发版说明（CV0）：PATCH，配 cv 不变；执行机冻结醒来续跑、`guji_jobs guard` 守护、缺 events 先问中心库、checkout 不怕本地改动；另带 GM2 promote 拦混版本包。
+- PATCH（12-17，CV0，EXE2 报 cc-C 失联／空跑／prep 冲突）：
+  - 失联续跑：整机冻结醒来时租约已过期、但单还在排队没人领走，本机按单号重新领回、换新领单号接着跑，不再从准备段从头来（`Job._try_resume`；`GUJI_JOBS_NO_RESUME=1` 关）。失联免计次数 5→10（`GUJI_JOBS_LOST_FREE`）。
+  - 新命令 `guji_jobs guard [--minutes 9.5]`：本机没执行方就自动起（setsid、日志接 worker.log），前台守护、死了重起；用过 guard 的机器只在有人守着（`guard.stamp` 120 秒内）时领新单，免得领了就被冻结。`--ensure-only` 只起不守。删 `~/.guji-jobs/guard.stamp` 或 `GUJI_JOBS_REQUIRE_GUARD=0` 退回旧行为。
+  - 本机没有 `feedback/events/` 时先问中心库这工作区有没有事件：有就补拉一次（`guji db pull`），还没有或问不到就环境类失败退回重排，不空跑；库里确实没有（12-12 起人裁在 decisions/）才照跑，提示改成如实说明。
+  - `safe_checkout`：已跟踪文件有本地改动（上次切版本被打断留下的）挡住切换时，备份（原文件＋local-changes.diff）到 `~/.guji-jobs/checkout-bak/` 后还原再切；非书单切 cv 前也先清；checkout-bak 超 14 天自动删。
+- PATCH（12-17，GM2）：`pack promote` 拦存包时记了代码混版本（`purity.code_mixed` 非空）的包，确要标加 `--why`（CV0 经 GUJI-792：文渊阁批 D 按页重放，新旧页并存的包不得落库）；图源不一致仍只记不拦；冻结基线内部调用放过。
+
 ## [0.8.27] - 2026-12-17
 
 > 发版说明（GM4）：PATCH，无代码改动。v0.8.26 的 tag 误打在 v0.8.25 的合并提交上（打 tag 时取了过期的 origin/main），tag 不改不删，故发 v0.8.27 作为含「收单坏事件跳过保留 decisions/」修复的正确版本；v0.8.26 的内容以 main 上标题「发 v0.8.26」的合并提交（fae1411）为准，用 v0.8.27 即可。

@@ -17,7 +17,8 @@ from .spec import book_id as _book_id
 
 LEASE_MIN = int(os.environ.get("GUJI_JOBS_LEASE_MIN", "4"))
 #: 执行机整机暂停导致的失联（租约过期）不是任务的错：每条单最多这么多次失联不占重试额度，超过的才占。0＝恢复旧行为。
-LOST_FREE = int(os.environ.get("GUJI_JOBS_LOST_FREE", "5"))
+#: 12-17 由 5 提到 10（后汉书 #27871 失联 7 次＋1 次 prep 失败就记失败；冻结醒来能续跑后失联本该更少）。
+LOST_FREE = int(os.environ.get("GUJI_JOBS_LOST_FREE", "10"))
 
 
 def lost_exhausted(attempts: int, max_attempts: int, lost: int, free: int | None = None) -> bool:

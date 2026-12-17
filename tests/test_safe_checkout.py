@@ -157,3 +157,50 @@ def test_runner_checkout_uses_safe_checkout(repo: Path, tmp_path: Path, monkeypa
     assert _g(repo, "rev-parse", "HEAD") == _g(repo, "rev-parse", "B")
     assert events and str(tmp_path / "bak") in events[0]
     assert (repo / "scratch.log").exists()
+
+
+@pytest.fixture
+def repo2(tmp_path: Path) -> Path:
+    """提交 A、B 都跟踪 s.py，内容不同；停在 A，s.py 有本地改动（上次切版本被打断留下的半截）。"""
+    r = tmp_path / "seed2"
+    r.mkdir()
+    _g(r, "init", "-q", "-b", "main")
+    _g(r, "config", "user.email", "t@t")
+    _g(r, "config", "user.name", "t")
+    (r / "s.py").write_text("A\n")
+    (r / "keep.py").write_text("k\n")
+    _g(r, "add", ".")
+    _g(r, "commit", "-qm", "A")
+    _g(r, "tag", "A")
+    (r / "s.py").write_text("B\n")
+    _g(r, "commit", "-qam", "B")
+    _g(r, "tag", "B")
+    _g(r, "checkout", "-q", "A")
+    (r / "s.py").write_text("half\n")
+    return r
+
+
+def test_dirty_tracked_backed_up_and_restored(repo2: Path, tmp_path: Path, monkeypatch):
+    """12-17 #27864：已跟踪文件有本地改动挡住切版本 → 备份（文件＋diff）后还原再切，不再整张单准备失败。"""
+    monkeypatch.setenv("GUJI_CHECKOUT_BAK", str(tmp_path / "bak"))
+    said = []
+    SC.checkout(repo2, "B", say=said.append)
+    assert (repo2 / "s.py").read_text() == "B\n"
+    assert _g(repo2, "rev-parse", "HEAD") == _g(repo2, "rev-parse", "B")
+    bak = list((tmp_path / "bak").rglob("s.py"))
+    assert bak and bak[0].read_text() == "half\n"
+    diffs = list((tmp_path / "bak").rglob("local-changes.diff"))
+    assert diffs and "+half" in diffs[0].read_text()
+    assert said and "已跟踪文件带本地改动" in said[0]
+
+
+def test_clean_tracked_after_interrupted_checkout(repo2: Path, tmp_path: Path, monkeypatch):
+    """HEAD 已是目标但文件没写完（checkout 不会报冲突）：clean_tracked 备份后整体还原；干净时什么都不做。"""
+    monkeypatch.setenv("GUJI_CHECKOUT_BAK", str(tmp_path / "bak"))
+    (repo2 / "keep.py").write_text("partial\n")
+    (repo2 / "untracked.txt").write_text("u\n")
+    d = SC.clean_tracked(repo2, say=lambda m: None)
+    assert d is not None and (d / "keep.py").read_text() == "partial\n"
+    assert (repo2 / "keep.py").read_text() == "k\n" and (repo2 / "s.py").read_text() == "A\n"
+    assert (repo2 / "untracked.txt").exists()          # 未跟踪的不动
+    assert SC.clean_tracked(repo2, say=lambda m: None) is None

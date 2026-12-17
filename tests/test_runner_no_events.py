@@ -4,9 +4,11 @@ import os
 from guji_manager.jobs import runner as R
 
 
-def _job(tmp_path, env=None):
+def _job(tmp_path, env=None, rows=0):
     j = object.__new__(R.Job)
     j.dry, j.spec = False, {"env": env or {}}
+    j.ws = str(tmp_path / "ws")
+    j._central_events_rows = lambda: rows
     j._cv_roots = lambda: (str(tmp_path / "products"), str(tmp_path / "feedback"))
     j.evs = []
     j.ev = lambda msg, **kw: j.evs.append((msg, kw))
@@ -90,3 +92,38 @@ def test_prep_human_count():
     out = "x\n人裁 08：按编号 73\n人裁 09：按编号 7\n"
     assert R.prep_human_count(out) == 80
     assert R.prep_human_count("没有") is None
+
+
+def test_central_has_events_pulls_then_runs(tmp_path, monkeypatch):
+    """12-17 EXE2：本机没 events/ 而中心库有事件 → 先补拉，拉到了照常跑、不放 GUJI_ALLOW_NO_EVENTS。"""
+    monkeypatch.delenv("GUJI_ALLOW_NO_EVENTS", raising=False)
+    j = _job(tmp_path, rows=1)
+    calls = []
+
+    def guji(*a, **kw):
+        calls.append(a)
+        (tmp_path / "feedback" / "events").mkdir(parents=True)
+        return ""
+    j.guji = guji
+    j._allow_no_events_if_missing()
+    assert calls and calls[0][:2] == ("db", "pull")
+    assert not getattr(j, "allow_no_events", False)
+
+
+def test_central_has_events_pull_still_missing_requeues(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.delenv("GUJI_ALLOW_NO_EVENTS", raising=False)
+    j = _job(tmp_path, rows=1)
+    j.guji = lambda *a, **kw: ""
+    with pytest.raises(R.StageError) as ei:
+        j._allow_no_events_if_missing()
+    assert ei.value.env is True and not getattr(j, "allow_no_events", False)
+
+
+def test_central_unknown_requeues(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.delenv("GUJI_ALLOW_NO_EVENTS", raising=False)
+    j = _job(tmp_path, rows=None)
+    with pytest.raises(R.StageError) as ei:
+        j._allow_no_events_if_missing()
+    assert ei.value.env is True

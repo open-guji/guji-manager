@@ -69,3 +69,19 @@ def test_promote_records_impure_pack(tmp_path, monkeypatch):
     mix = next(p for k, p in ptr.items() if k.endswith("-mix.json"))
     old = next(p for k, p in ptr.items() if k.endswith("-old.json"))
     assert mix["impure_why"].startswith("A31") and "cell_shrink 98 页" in mix["impure"] and "impure" not in old
+
+
+def test_promote_blocks_code_mixed(tmp_path, monkeypatch):
+    import pytest
+    from guji_manager.datastore import packs as PK
+    monkeypatch.setattr(PK, "_ws_name", lambda: "ws-x")
+    root = tmp_path / "products"
+    (root / "vol07" / "seed_admit").mkdir(parents=True)
+    (root / "vol07" / "seed_admit" / "p0001.json").write_text("A")
+    src = FakeSrc()
+    vers = {"cv": "0.5.17", "cv_commit": "c" * 40, "corpus": None, "glyph_pin": None, "human_fp": None}
+    bad = {"pure": False, "code_mixed": {"cell_shrink": 98}, "source": {"status": "ok"}}
+    PK.push_products("vol07", root, label="mix", src=src, vers=vers, purity=bad)
+    with pytest.raises(ValueError, match="代码混版本"):
+        PK.promote("vol07", "mix", src=src)
+    PK.promote("vol07", "mix", src=src, allow_mixed=True)                              # 内部调用放过
