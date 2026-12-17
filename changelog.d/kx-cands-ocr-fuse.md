@@ -1,0 +1,1 @@
+- PATCH（12-17，KX，用户令「康熙字典候选太差」；不碰产物指纹）：`guji pending cands`／`audit cands`／`land --audit-cands` 现算 cands/1 改按本书 3c 配置（`glyph_candidate.ocr_fuse`／`font_rerank*`／`topk`）：`ocr_fuse`＞0 时每格再过 3f 单字识别并进 3c 候选，融合分（余弦＋λ·ln 识别分）也带进 4b 重排，识别名次进 `src.glyph_ocr`，`by` 带 `ocr=…/λ`；缺省（书配置没写）行为不变。康熙字典第 3 册 395 个人裁格含 4b 现算：首位 64.5%→80.7%、前 10 89.4%→96.5%（取得到图的格；旧 3b 首位 66.8%）。

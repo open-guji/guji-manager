@@ -74,7 +74,7 @@ def _src_of(fc: dict | None, rk: list | None, ref: bool) -> dict:
 
 def _img(fc: dict | None) -> float:
     ev = (fc or {}).get("evidence") or {}
-    v = [float(ev[k]["sim"]) for k in ("a", "c") if k in ev and ev[k].get("sim") is not None]
+    v = [float(ev[k].get("img", ev[k]["sim"])) for k in ("a", "c") if k in ev and ev[k].get("sim") is not None]
     return max(v) if v else float("-inf")
 
 

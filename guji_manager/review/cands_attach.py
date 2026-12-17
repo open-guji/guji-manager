@@ -19,8 +19,12 @@ from .cands_field import build_cands
 CAND_K = 10          # 3c 前几个并进池（同收尾 `glyph_analyzer` 的 cand_k）
 
 
-def final_of(card: dict, cand50: list[list], fam_of: dict[str, str]) -> dict:
-    """卡上 3a 候选＋3c 候选 → 收尾 `FinalRec` 形的 dict（只带 a／c 两路证据）。"""
+def final_of(card: dict, cand50: list[list], fam_of: dict[str, str], ocr: dict | None = None) -> dict:
+    """卡上 3a 候选＋3c 候选 → 收尾 `FinalRec` 形的 dict（只带 a／c 两路证据）。
+
+    `ocr`（可选，12-17）：3c 已并进 3f 单字识别后的 `{字: {"img": 融合分, "rank": 识别名次, "s": 识别分}}`（`ocr_view`）。
+    有的字 c 证据多带 `img`（图像分改用融合分排序，`pool_of`／`cands_field` 读它）与 `ocr`（名次与把握，进 `src.glyph_ocr`）；
+    `c.sim` 仍是原余弦，显示不变。"""
     cands: dict[str, dict] = {}
     for x in (card.get("db") or {}).get("candidates") or []:
         c, s = x[0], x[1]
@@ -28,23 +32,29 @@ def final_of(card: dict, cand50: list[list], fam_of: dict[str, str]) -> dict:
     for c, s in cand50[:CAND_K]:
         ev = cands.setdefault(c, {"char": c, "p": None, "evidence": {}})["evidence"]
         ev["c"] = {"sim": round(float(s), 4), **({"fam_of": fam_of[c]} if c in fam_of else {})}
+    for c, o in (ocr or {}).items():
+        ev = (cands.get(c) or {}).get("evidence")
+        if ev is not None and "c" in ev:
+            ev["c"]["img"] = o["img"]
+            if o.get("rank") is not None:
+                ev["glyph_ocr"] = {"rank": o["rank"], "s": o["s"]}
     return {"cands": list(cands.values())}
 
 
 def pool_of(final: dict) -> list[tuple[str, float]]:
-    """池：[(字, 图像分)]，图像分取 a／c 的大者（与 cv `context_rank.pool_of` 同口径）。"""
+    """池：[(字, 图像分)]，图像分取 a／c 的大者（与 cv `context_rank.pool_of` 同口径）；c 带 `img`（并了 3f 识别的融合分）时用它。"""
     out = []
     for fc in final["cands"]:
-        v = [float(fc["evidence"][k]["sim"]) for k in ("a", "c") if k in fc["evidence"]]
+        v = [float(fc["evidence"][k].get("img", fc["evidence"][k]["sim"])) for k in ("a", "c") if k in fc["evidence"]]
         if v:
             out.append((fc["char"], max(v)))
     return out
 
 
 def cands_for_cells(card: dict, cand50: list[list], fam_of: dict[str, str], left: str, right: str, *,
-                    lm=None, fuse=None, w: float = 0.005, topk: int = 10, by: str = "") -> dict | None:
+                    lm=None, fuse=None, w: float = 0.005, topk: int = 10, by: str = "", ocr: dict | None = None) -> dict | None:
     """一格：（3c 结果、前后文）→ `cands/1`。`lm`＝填空模型（`ctx_fill.shared()`，None＝只出图像序），`fuse`＝`ctx_fill.fuse`。"""
-    final = final_of(card, cand50, fam_of)
+    final = final_of(card, cand50, fam_of, ocr)
     rank = None
     pool = pool_of(final)
     if lm is not None and fuse is not None and len(pool) >= 2 and (left or right):
@@ -57,16 +67,60 @@ def cands_for_cells(card: dict, cand50: list[list], fam_of: dict[str, str], left
     return build_cands(final, rank, ref, by=by)
 
 
+def gc_params(ctx) -> dict:
+    """本书 3c 的参数（`glyph_candidate`：`ocr_fuse`／`font_rerank*`／`topk` 等），现算候选与产线同口径。
+    读不到（旧 cv、没有引擎）时给缺省：不并 OCR、不字体重排。"""
+    from .._cv import glyph_candidate_mod as GC
+    try:
+        p = ctx.params_for(GC.GlyphCandidateStep())
+        return {k: getattr(p, k) for k in ("topk", "fam_top", "fam_after", "ocr_fuse", "font_rerank", "font_rerank_k",
+                                            "font_rerank_fonts") if hasattr(p, k)}
+    except Exception:  # noqa: BLE001 — 取不到参数就按缺省
+        return {}
+
+
+def ocr_view(cands: list[list], ocr: list[list], sims, index: dict, lam: float, ocr_k: int = 20,
+             floor: float = 1e-6) -> dict[str, dict]:
+    """3f 识别并进 3c 后的每字融合分（与 cv `uni_ocr.fuse` 同式：余弦＋lam·ln 识别分），供 4b 重排时保留识别的影响。
+
+    返回 `{字: {"img": 融合分, "rank": 识别名次（前 ocr_k 内才有）, "s": 识别分}}`；识别没出时为空。"""
+    import math
+    head = ocr[:ocr_k]
+    if lam <= 0 or not head:
+        return {}
+    us = {str(c): float(x) for c, x in head}
+    rk = {str(c): i + 1 for i, (c, _) in enumerate(head)}
+    miss = max(min(us.values()) * 0.5, floor)
+    out = {}
+    for c, cos in cands:
+        u = us.get(c)
+        out[c] = {"img": round(float(cos) + lam * math.log(max(u if u is not None else miss, floor)), 4),
+                  "rank": rk.get(c), "s": None if u is None else round(u, 4)}
+    return out
+
+
 def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
-                    image_cache=None, log: Callable[[str], None] | None = None) -> dict[str, dict]:
-    """一批卡 → `{卡 id: cands/1}`。取不到字块图的卡不出（键缺席）。`ctx`＝引擎 `RunContext`（取本页产物、现切字块图）。"""
+                    image_cache=None, log: Callable[[str], None] | None = None,
+                    ocr_fuse: float | None = None) -> dict[str, dict]:
+    """一批卡 → `{卡 id: cands/1}`。取不到字块图的卡不出（键缺席）。`ctx`＝引擎 `RunContext`（取本页产物、现切字块图）。
+
+    3c 参数按本书配置（`gc_params`）：`ocr_fuse`＞0 时每格再过 3f 单字识别（要 onnxruntime 与 `guji model fetch`），
+    并进 3c 候选、融合分也进 4b 重排（`ocr_fuse` 入参可覆盖书配置）；`font_rerank: max` 时前 `font_rerank_k` 名按各字体取大重排。"""
     from .._cv import (context_rank_mod as CR, ctx_fill_mod as CF, glyph_candidate_mod as GC,
                        normalize_patch, rare_patch, resolve_patch_key)
     import numpy as np
 
     L = GC._load()
+    gp = gc_params(ctx)
+    lam = float(gp.get("ocr_fuse") or 0.0) if ocr_fuse is None else float(ocr_fuse)
+    rerank = gp.get("font_rerank") == "max"
+    files = GC.font_files(gp.get("font_rerank_fonts") or "") if rerank else []
+    uni = None
+    if lam > 0:
+        from .._cv import uni_ocr_mod as uni
     lm = CF.shared()
-    by = f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
+    by = (f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
+          + (f" ocr={uni.model_version()}/{lam:g}" if uni else "") + (f" font=max(k{gp.get('font_rerank_k', 60)})" if files else ""))
     out: dict[str, dict] = {}
     texts: dict[int, dict] = {}
     no_img = 0
@@ -92,10 +146,23 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                 texts[page] = CR.neighbor_texts(ctx.product("glyph_match", page), dec)
             except Exception:  # noqa: BLE001 — 本页没有 3a 产物：这页的卡只出图像序
                 texts[page] = {}
-        s = np.asarray((L["cnn"].embed([normalize_patch(img)]) @ L["mat"].T)[0])
-        cand50, fam_of = GC.rank_cell(s, L["chars"], L["index"], L["family"])
+        q = L["cnn"].embed([normalize_patch(img)])
+        s = np.asarray((q @ L["mat"].T)[0])
+        s_rank = GC.font_rerank_sims(L, q[0], s, int(gp.get("font_rerank_k") or 60), files) if files else s
+        cand50, fam_of = GC.rank_cell(s_rank, L["chars"], L["index"], L["family"], int(gp.get("topk") or 50),
+                                      int(gp.get("fam_top") or 5), int(gp.get("fam_after") or 10))
+        ocr_by = None
+        if uni:
+            try:
+                o = uni.recognize([img], 50)[0]
+                cand50 = uni.fuse(cand50, o, np.asarray(s_rank), L["index"], lam, topk=int(gp.get("topk") or 50))
+                fam_of = {k: v for k, v in fam_of.items() if any(x == k for x, _ in cand50)}
+                ocr_by = ocr_view(cand50, o, np.asarray(s_rank), L["index"], lam)
+            except Exception as e:  # noqa: BLE001 — 识别失败只丢这一路，候选照出
+                if log:
+                    log(f"cands：{c['id']} 3f 识别失败（{type(e).__name__}），这格不并 OCR")
         left, right = texts[page].get(c["id"], ("", ""))
-        res = cands_for_cells(c, cand50, fam_of, left, right, lm=lm, fuse=CF.fuse, w=w, by=by)
+        res = cands_for_cells(c, cand50, fam_of, left, right, lm=lm, fuse=CF.fuse, w=w, by=by, ocr=ocr_by)
         if res:
             out[c["id"]] = res
         if log and (i + 1) % 100 == 0:

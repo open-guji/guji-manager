@@ -52,3 +52,16 @@ def test_attach_sets_cands_on_matching_cards_only():
     cards = [{"id": "b:1:1:2"}, {"id": "b:1:1:3"}]
     assert ca.attach(cards, {"b:1:1:2": {"v": "cands/1", "list": [{"c": "甲"}]}}) == 1
     assert cards[0]["cands"]["v"] == "cands/1" and "cands" not in cards[1]
+
+
+def test_ocr_view_and_fused_score_keeps_ocr_order_through_context():
+    """3f 识别并进 3c 后：融合分 img 进池（4b 重排不丢识别次序），识别名次进 src.glyph_ocr，c.sim 仍是余弦。"""
+    cands = [["鶴", 0.86], ["鴶", 0.85], ["鶼", 0.80]]
+    ocr = [["鴶", 0.9], ["鶼", 0.5]]
+    v = ca.ocr_view(cands, ocr, None, {}, 0.01)
+    assert v["鴶"]["rank"] == 1 and v["鶼"]["rank"] == 2 and v["鶴"]["rank"] is None and v["鶴"]["s"] is None
+    assert v["鴶"]["img"] > v["鶴"]["img"]                                       # 余弦只差 0.01，识别分差 0.01·ln(0.9/0.25) 把它反超
+    assert ca.ocr_view(cands, [], None, {}, 0.01) == {} and ca.ocr_view(cands, ocr, None, {}, 0) == {}
+    c = ca.cands_for_cells({"id": "b:1:1:2", "db": {"candidates": []}, "ref": None}, cands, {}, "", "", ocr=v, by="t")
+    d = {x["c"]: x["src"] for x in c["list"]}
+    assert d["鴶"]["glyph_ocr"] == {"rank": 1, "s": 0.9} and d["鴶"]["c"] == 0.85 and "glyph_ocr" not in d["鶴"]
