@@ -356,7 +356,8 @@ def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
     return cur if m2.get("digest") == d else None
 
 
-def promote(book: str, label: str, note: str = "", src=None, why: str | None = None) -> str:
+def promote(book: str, label: str, note: str = "", src=None, why: str | None = None,
+            allow_mixed: bool = False) -> str:
     """把已存的 `<册>/<标签>` 标成 main（追加一条指针，不动包本身）。
 
     main 是正式结果，只收正式版 cv 出的包（2026-10-23 起）：正式库里包的 `cv_version` 不是三段数字
@@ -364,7 +365,10 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     确要标给 `why`（记进指针）。实验桶里的包不查。
 
     存包时记了纯净性（`purity`，`ops/pack_purity`）且不纯（混版本、图源对不上）的，先照标、在指针里记一笔
-    `impure`（2026-10-30 起，A32 精校前移 A2）。没有改成拦：实测册 007 近期的 main 候选包（A24 全册重放）
+    `impure`（2026-10-30 起，A32 精校前移 A2）。
+    **12-17 起：代码混版本（`purity.code_mixed` 非空）的包拦**（CV0 经 GUJI-792 提、GM2 定，文渊阁批 D 按页定点重放，
+    包里旧版页与新版页并存，不能落库）；确要标给 `why`，冻结基线等内部调用传 `allow_mixed=True`。
+    图源对不上、没查成仍只记不拦。以下是 10-30 当时没拦的理由：实测册 007 近期的 main 候选包（A24 全册重放）
     切分步、5-b 都是旧代码跑的，严格口径下全部「不纯」，拦就等于改了现行重跑做法，要用户先定（见 ops/pack_purity）。"""
     from .._cv import is_formal
     src = src or _client()
@@ -385,6 +389,11 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
         raise ValueError(f"包 {label} 的产物摘要与现 main {same_as} 一字不差（存包前本册一页都没重跑，"
                          f"多半是执行方空跑 0 页、旧包换了名），不能标 main：重跑后再存；确要标加 --why \"<理由>\"")
     pur = man.get("purity")
+    mixed = (pur or {}).get("code_mixed") or {}
+    if mixed and not allow_mixed and not (why or "").strip() and _bucket(src) == "main":
+        bits = "、".join(f"{s} {n} 页" for s, n in list(mixed.items())[:6])
+        raise ValueError(f"包 {label} 存包时记了代码混版本（{bits} 的产物不是存包那版 cv 跑的），不能标 main："
+                         f"整册（或这些页从头）用同一版 cv 重跑后再存；确要标加 --why \"<理由>\"")
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     from .. import __version__ as mgr_ver
     rec = {"book": book, "label": label, "at": ts, "note": note, "manager_version": mgr_ver}   # 自检凭它认出旧 manager 标的
