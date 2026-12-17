@@ -1,0 +1,1 @@
+- PATCH（12-17，CV4，QTW 全唐文 063 预检报「glyph_match.stages.pair.model 找不到 config/groups/pair_clf.json」）：`jobs/submit_gate` 的 `refs_check` 只扫配置里写出来的路径，看不到 cv 代码缺省引用的文件；中心库这部书／组里 `config/`、`models/` 下已有的文件（`CentralView.config_paths`）现在都登记进「已核到」，探针报「找不到」时降为提示（执行机会取回），不再拒单。用真中心库＋cv v0.11.20 跑 063 验证：problems 为空。测试 `test_config_paths_lists_central_config_and_models`。

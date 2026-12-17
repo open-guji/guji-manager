@@ -97,6 +97,17 @@ class CentralView:
             self._lists[k] = got
         return bool(self._lists[k])
 
+    def config_paths(self, ws: str) -> set[str]:
+        """中心库 ``ws`` 里 config／models 下的全部文件路径（探针报「找不到」时认「配置里没写、cv 代码缺省引用」的文件，如 glyph_match.stages.pair 缺省的
+        config/groups/pair_clf.json；refs_check 只扫配置里写出来的路径，看不到这类）。"""
+        k = (ws, "\0config_paths")
+        if k not in self._lists:
+            got: set[str] = set()
+            for pre in ("config/", "models/"):
+                got |= {x[0] for x in _rows(self.cur, "SELECT src_path FROM files WHERE ws = ? AND src_path LIKE ? LIMIT 20000", (ws, pre + "%"))}
+            self._lists[k] = got
+        return self._lists[k]
+
     def vol_yaml(self, vol: str) -> dict | None:
         import yaml
         r = _rows(self.cur, "SELECT raw FROM books WHERE ws = ? AND book = ?", (self.ws, vol))
@@ -693,6 +704,11 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         if isinstance(spec.get("params"), dict):
             extra.append(("单子 params", spec["params"]))
         found = refs_check(view, tree, gws, vol, layers, extra, res)
+        # 配置里没写、cv 代码缺省引用的文件（探针构造参数时才报「找不到」）：中心库这部书／组里有就算已核到
+        for _ws in (view.ws, gws):
+            if _ws:
+                for _p in view.config_paths(_ws):
+                    found.setdefault(_p, f"中心库 {_ws}")
     except BaseException as e:  # noqa: BLE001 —— 没配连库（SystemExit）也接住
         res.warnings.append(f"连不上中心库或读配置出错（{type(e).__name__}: {str(e)[:200]}），对版预检没做完")
         return res

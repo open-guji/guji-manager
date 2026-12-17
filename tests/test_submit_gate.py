@@ -298,3 +298,13 @@ def test_probe_folds_admit_keys_per_layer(tmp_path):
     G._PROBE_CACHE.clear()
     out = G.run_probe(td, [["册 yaml", {"seed_admit": {"a": 2}, "char_decide": {"b": 3}}]], {})
     assert "(合层)" in out["errors"], out
+
+
+def test_config_paths_lists_central_config_and_models(db):
+    """探针报「找不到」的文件若配置里没写、是 cv 代码缺省引用（pair_clf.json），中心库有就算已核到（QTW 063，2026-12-17）。"""
+    c = db.cursor()
+    c.execute("INSERT INTO files VALUES (?,?,?)", (WS, "config/groups/pair_clf.json", "{}"))
+    c.execute("INSERT INTO files VALUES (?,?,?)", (WS, "feedback/x.json", "{}"))
+    v = G.CentralView(c, WS)
+    got = v.config_paths(WS)
+    assert "config/groups/pair_clf.json" in got and "config/book_defaults.yaml" in got and "feedback/x.json" not in got
