@@ -1,1 +1,0 @@
-- PATCH（12-17，GM2）：`guji seg check` 多出 `受影响页.jsonl`（页级开关表同格式：book／step=seg_check／pages／set／why）与报告里一行计数；检测器 `clip_geom`＝CLIP＋几何类旗（TALL／CTALL／SHORT／PITCH／HALF／JZW／JZN／JZFLAT／CUT／BLOCK）同列的页，按页报、排除点名跳过／卷首页／非正文页（GUJI-792，Agent 12-17）。

@@ -1,1 +1,0 @@
-- PATCH（12-17，CV0，三国志线交 cv v0.11.26 被交单预检拒「不含 wenyuange 组切分修复 4cb9af5/db0a0ff/9fd4508a」，其实三个都是 v0.11.26 的祖先）：`jobs/submit_gate.ensure_commit` 本机 cv 仓没有目标提交时，全量克隆改为连祖先一起取（原来 `--depth 1` 会把整个仓标成浅克隆，merge-base 在目标提交处断掉，修复都判「不含」，或只提示没核）；`_is_ancestor` 遇浅克隆先 `fetch --unshallow` 补全历史再判。新增测试 `test_seg_fix_target_fetched_with_history`。
