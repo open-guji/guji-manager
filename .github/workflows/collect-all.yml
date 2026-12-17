@@ -127,6 +127,7 @@ jobs:
       # 中心库本地副本 ~/.guji-data（之后 db pull 只增量）、book-text 检出（之后只 fetch dev）。每轮存一份新的（键带 run_id），
       # 只在整轮成功时存；恢复取最近一份。缓存半截／没有：游标读不到回全量、数据目录没有就整拉、book-text 没有就整检出。
       # 12-17 GM2 定：各书缓存合计要压在仓库 10 GB 上限内（目标 9 GB，脉经一份就 6.4 GB），不然每轮互相挤掉；
+      # 12-17 实测一轮 Cache 体积：全唐文 7.0GB、脉经 6.5GB、殿本 6.0GB，合计远超 10GB；book-text 不再进缓存（每轮 checkout 重取，走 GitHub 不打 blob）。
       # 拆成 restore（轮首恢复最近一份）＋save（轮末整轮成功才存，存完删该书旧键，每书只留一份）。
       - name: 恢复跨轮缓存
         id: cache
@@ -136,7 +137,6 @@ jobs:
           path: |
             ~/ws
             ~/.guji-data
-            book-text
           key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
           restore-keys: collect-all-v2-${{ matrix.book }}-
       - name: book-text 有缓存就只取 dev
@@ -253,7 +253,6 @@ jobs:
           path: |
             ~/ws
             ~/.guji-data
-            book-text
           key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
       - name: 删该书旧缓存（只留本轮这份）
         if: success() && steps.gate.outputs.skip != 'true'
