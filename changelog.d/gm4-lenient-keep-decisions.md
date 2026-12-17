@@ -1,1 +1,0 @@
-- PATCH（12-17，GM4）：收单「坏事件跳过」（`GUJI_EVENTS_SKIP_INVALID`，collect 默认开）改成只换 cv `EventLog._read_file`（读 events 文件）这一层，不再整个换掉 `EventLog.read`。原来换掉后 `read` 不并 `decisions/`（text_decision 的人裁），collect 的 cellvotes draft 看不见上一趟写的网站票，该册有新票时把所有开着条目的票当新票重写（脉經第2册 12-14 起 11 批 H-web-2、每批 18–20 格同字，不改文本）。本机复现：设该变量时可写 63、不设写 0，修后写 0。
