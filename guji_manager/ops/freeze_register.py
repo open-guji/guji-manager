@@ -131,7 +131,7 @@ def execute(p: dict, *, products_root: Path, yaml_path: Path, vers: dict, tag_vi
     src = src or PK._client()
     PK._call(src, "PUT", f"{man['name']}/baseline.json", data=json.dumps(base, ensure_ascii=False).encode("utf-8"),
              content_type="application/json", tries=3)
-    PK.promote(book, label, note="冻结基线", src=src, allow_mixed=True)
+    PK.promote(book, label, note="冻结基线", src=src)
     reg = registry_path(book)
     reg.parent.mkdir(parents=True, exist_ok=True)
     with open(reg, "a", encoding="utf-8") as f:

@@ -367,7 +367,7 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     存包时记了纯净性（`purity`，`ops/pack_purity`）且不纯（混版本、图源对不上）的，先照标、在指针里记一笔
     `impure`（2026-10-30 起，A32 精校前移 A2）。
     **12-17 起：代码混版本（`purity.code_mixed` 非空）的包拦**（CV0 经 GUJI-792 提、GM2 定，文渊阁批 D 按页定点重放，
-    包里旧版页与新版页并存，不能落库）；确要标给 `why`，冻结基线等内部调用传 `allow_mixed=True`。
+    包里旧版页与新版页并存，不能落库）；确要标给 `why`。
     图源对不上、没查成仍只记不拦。以下是 10-30 当时没拦的理由：实测册 007 近期的 main 候选包（A24 全册重放）
     切分步、5-b 都是旧代码跑的，严格口径下全部「不纯」，拦就等于改了现行重跑做法，要用户先定（见 ops/pack_purity）。"""
     from .._cv import is_formal
