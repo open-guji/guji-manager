@@ -6,7 +6,7 @@
 
 ## [未发版]
 
-## [0.8.24] - 测试中
+## [0.8.24] - 2026-12-17
 
 > 发版说明（CV4）：PATCH，配 cv v0.11.22；R05 放行闸先按书层码位折叠（殿本 删→刪），GM4 consumed 扫描补零册名。
 - PATCH（12-17，CV4，CV3／ZM 殿本 删→刪）：R05 放行闸硬拦 `ref_simplified_hold` 加 `same`：库首位与 AI 字经书层 codepoints 同字时不拦（与 cv `ref_simplified_veto` 先按码位折叠一致）。
