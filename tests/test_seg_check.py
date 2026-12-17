@@ -379,3 +379,21 @@ def test_clip_only_column_is_downgraded_to_look():
     assert on == {"b:6:1": "单旗CLIP·看图", "b:6:2": "需钉子"}
     off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_only_look=False)}
     assert off == {"b:6:1": "需钉子", "b:6:2": "需钉子"}
+
+
+def test_affected_pages_clip_geom():
+    import json as _j
+    rows = [
+        {"列": "b:5:1", "处置": "需钉子", "各项": _j.dumps({"CLIP": 1, "PITCH": 1})},
+        {"列": "b:6:2", "处置": "单旗CLIP·看图", "各项": _j.dumps({"CLIP": 1, "FOR": 1})},      # 单旗：不算
+        {"列": "b:7:3", "处置": "需钉子", "各项": _j.dumps({"HALF": 1})},                      # 无 CLIP：不算
+        {"列": "b:8:1", "处置": "需钉子", "各项": _j.dumps({"CLIP": 1, "TALL": 1})},
+        {"列": "b:9:1", "处置": "需钉子", "各项": _j.dumps({"CLIP": 1, "TALL": 1})},
+        {"列": "b:10:1", "处置": "需钉子", "各项": _j.dumps({"CLIP": 1, "CUT": 1})},
+        {"列": "b:11:1", "处置": "卷首页", "各项": _j.dumps({"CLIP": 1, "TALL": 1})},            # 卷首页排除
+    ]
+    found = sc.affected_pages(rows)
+    assert found == {"clip_geom": {"b": {5, 8, 9, 10}}}
+    lines = [_j.loads(x) for x in sc.affected_jsonl_lines(found)]
+    assert lines == [{"book": "b", "step": "seg_check", "pages": [5, "8-10"], "set": {"detector": "clip_geom"},
+                      "why": "clip_geom 检测器 seg check"}]

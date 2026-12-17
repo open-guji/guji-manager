@@ -430,6 +430,64 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
     return out
 
 
+# ── 受影响页检测器（GUJI-792，批 D 定点重放；Agent 12-17 提）────────────────────────
+#: 几何类旗：格高／格宽／字块／夹注半格宽类，与 CLIP（切笔，同字对照）区分；`aggregate` 里「CLIP＋任何几何类旗仍走需钉子」的「几何类」就是这批
+GEOM_FLAGS = ("TALL", "CTALL", "SHORT", "PITCH", "HALF", "JZW", "JZN", "JZFLAT", "CUT", "BLOCK")
+#: 检测器名 → 谓词（输入：列清单行的「各项」计数字典）。要加新检测器往这里加
+AFFECTED_DETECTORS = {
+    "clip_geom": lambda cn: bool(cn.get("CLIP")) and any(cn.get(f) for f in GEOM_FLAGS),
+}
+
+
+def _compress_pages(pages) -> list:
+    """升序页号 → `[3, "10-14", 20]`（连续 ≥3 页写区间；同 cv scripts/affected_pages._compress）。"""
+    ps = sorted(set(pages))
+    out, i = [], 0
+    while i < len(ps):
+        j = i
+        while j + 1 < len(ps) and ps[j + 1] == ps[j] + 1:
+            j += 1
+        if j - i >= 2:
+            out.append(f"{ps[i]}-{ps[j]}")
+        else:
+            out.extend(ps[i:j + 1])
+        i = j + 1
+    return out
+
+
+def affected_pages(allrows: list[dict], detectors=None) -> dict[str, dict[str, set[int]]]:
+    """列清单行（`aggregate` 输出）→ {检测器: {册: {页}}}。**按列判、按页报**：该页任一列命中就报整页（超集，同 cv affected_pages）。
+    不含点名跳过／卷首页／非正文页的列（处置是这些的列 `各项` 仍有旗，但这些页不重放，故排除）。"""
+    dets = {k: AFFECTED_DETECTORS[k] for k in (detectors or AFFECTED_DETECTORS)}
+    skip_acts = {"点名跳过", "卷首页", NONBODY_ACT}
+    out: dict[str, dict[str, set[int]]] = {k: {} for k in dets}
+    for r in allrows:
+        if r.get("处置") in skip_acts:
+            continue
+        try:
+            cn = json.loads(r.get("各项") or "{}")
+            book, pg, _col = str(r["列"]).rsplit(":", 2)
+            pg = int(pg)
+        except (ValueError, KeyError):
+            continue
+        for name, pred in dets.items():
+            if pred(cn):
+                out[name].setdefault(book, set()).add(pg)
+    return out
+
+
+def affected_jsonl_lines(found: dict[str, dict[str, set[int]]], why: str = "seg check") -> list[str]:
+    """`affected_pages` 的结果 → 页级开关表同格式的 jsonl 行（cv `core/page_switch.py`：{"book","step","pages","set","why"}）。
+    step 固定 `seg_check`（不是流水线步骤，只表示由 seg check 检出）；`set` 写 `{"detector": 名}`，转页级开关时由用的人按修复项改写。"""
+    lines = []
+    for name, books in found.items():
+        for b, pages in sorted(books.items()):
+            if pages:
+                lines.append(json.dumps({"book": b, "step": "seg_check", "pages": _compress_pages(pages),
+                                         "set": {"detector": name}, "why": f"{name} 检测器 {why}"}, ensure_ascii=False))
+    return lines
+
+
 def montage(rows: list[dict], out: Path, limit: int = 60) -> int:
     """需看图的列：列图上画 cell_shrink 字框（红＝字、绿＝空），12 列一张。"""
     from PIL import Image, ImageDraw
@@ -920,6 +978,8 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
         w.writeheader()
         w.writerows(allrows)
     write_col_geometry(books, pages, out / "格几何.tsv")
+    found = affected_pages(allrows)
+    (out / "受影响页.jsonl").write_text("\n".join(affected_jsonl_lines(found)) + ("\n" if any(v for d in found.values() for v in d.values()) else ""), encoding="utf-8")
     look = [r for r in allrows if r["处置"] in LOOK]
     n_img = montage(look, out, montage_limit) if look else 0
     cnt = collections.Counter(r["处置"] for r in allrows)
@@ -932,6 +992,7 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
              "- 处置计数（按列）：" + ("，".join(f"{k} {v}" for k, v in cnt.most_common()) or "无"),
              "- 逐格 flags：" + ("，".join(f"{k} {v}" for k, v in flags.most_common()) or "无"),
              f"- 版式格数同、编号不同（判过）：{same} 列",
+             "- 受影响页（`受影响页.jsonl`，页级开关表格式）：" + ("，".join(f"{n} {sum(len(p) for p in d.values())} 页" for n, d in found.items()) or "无"),
              f"- 需看图列缩略图 {n_img} 列：`需看图_*.png`；各项检查原表在 `筛查/`", ""]
     if ruler_tsv:
         rl = list(csv.DictReader(open(ruler_tsv, encoding="utf-8"), delimiter="\t"))
