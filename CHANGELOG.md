@@ -2,9 +2,18 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
+## [0.8.29] - 测试中
+
 - PATCH（12-16，CV2，GM1-B／Agent 新唐书 12 补声明 table 页）：`seg check` 对 `page_kinds` 声明的非正文页（roster／table／cover），处置「公用清格」（只有 Lh／Lv／FOR 等装饰旗：表线、职名页格线落进格框）的列也改「非正文页（不处理）」，不再逐列标；原先只改结构类／看图类。**指纹变更：无**（只动 seg check 报告）。
 
-## [未发版]
+- PATCH（12-17，CV0，三国志线交 cv v0.11.26 被交单预检拒「不含 wenyuange 组切分修复 4cb9af5/db0a0ff/9fd4508a」，其实三个都是 v0.11.26 的祖先）：`jobs/submit_gate.ensure_commit` 本机 cv 仓没有目标提交时，全量克隆改为连祖先一起取（原来 `--depth 1` 会把整个仓标成浅克隆，merge-base 在目标提交处断掉，修复都判「不含」，或只提示没核）；`_is_ancestor` 遇浅克隆先 `fetch --unshallow` 补全历史再判。新增测试 `test_seg_fix_target_fetched_with_history`。
+- PATCH（12-17，CV4，QTW 全唐文 063 预检报「glyph_match.stages.pair.model 找不到 config/groups/pair_clf.json」）：`jobs/submit_gate` 的 `refs_check` 只扫配置里写出来的路径，看不到 cv 代码缺省引用的文件；中心库这部书／组里 `config/`、`models/` 下已有的文件（`CentralView.config_paths`）现在都登记进「已核到」，探针报「找不到」时降为提示（执行机会取回），不再拒单。用真中心库＋cv v0.11.20 跑 063 验证：problems 为空。测试 `test_config_paths_lists_central_config_and_models`。
+- PATCH（12-17，CV4，QTW 全唐文 063 job 预检报「char_decide: 与 seed_admit: 同时写了」）：`jobs/submit_gate` 的参数探针（PROBE）合层时每层先用目标 cv 的 `fold_admit_params` 把收尾步新旧键并成 `char_decide` 再叠（同 cv 自己合层 `book_config._fold_admit_layer`），原先基础配置写 `seed_admit`、册层写 `char_decide` 会叠成同一层两个键、被误拒。老 cv 没有这个函数就不折叠；同一层自己两个键都写仍报错。已用真 cv v0.11.20 工作树复现并验证。测试 `tests/test_submit_gate.py::test_probe_folds_admit_keys_per_layer`。
+- PATCH（12-17，GM2）：字形身份账 `Ledger` 的 `current`／`cell_of`／`page`／`latest` 按账行记住结果（原来每次查都排序、合并整册的账）。起因：12-17 04:42 的 `lenient_events` 修好后 collect 的 draft 看得见 `decisions/` 的人裁（事件约 6 倍），`latest_human` 对每条事件查一次 `cell_of`，每次扫全册，殿本册 01 一趟 draft 约 3 分钟里 90 秒耗在这；殿本整趟收单（-j 1、--max-books 6）由 26 分钟变成超 55 分钟被 `collect_all.py` 的 3300 秒上限杀（09:16、10:16 两轮 TimeoutExpired）。本机同册干跑：修前 draft 178 秒，修后 101 秒。
+- PATCH（12-17，GM2）：`guji seg check` 多出 `受影响页.jsonl`（页级开关表同格式：book／step=seg_check／pages／set／why）与报告里一行计数；检测器 `clip_geom`＝CLIP＋几何类旗（TALL／CTALL／SHORT／PITCH／HALF／JZW／JZN／JZFLAT／CUT／BLOCK）同列的页，按页报、排除点名跳过／卷首页／非正文页（GUJI-792，Agent 12-17）。
+- PATCH（12-17，KX，用户令「康熙字典候选太差」；不碰产物指纹）：`guji pending cands`／`audit cands`／`land --audit-cands` 现算 cands/1 改按本书 3c 配置（`glyph_candidate.ocr_fuse`／`font_rerank*`／`topk`）：`ocr_fuse`＞0 时每格再过 3f 单字识别并进 3c 候选，融合分（余弦＋λ·ln 识别分）也带进 4b 重排，识别名次进 `src.glyph_ocr`，`by` 带 `ocr=…/λ`；缺省（书配置没写）行为不变。康熙字典第 3 册 395 个人裁格含 4b 现算：首位 64.5%→80.7%、前 10 89.4%→96.5%（取得到图的格；旧 3b 首位 66.8%）。
 
 ## [0.8.28] - 2026-12-17
 

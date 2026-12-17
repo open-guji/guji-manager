@@ -32,6 +32,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "frozen_pack_mod": ("eval.frozen_pack", None),   # 按步冻结包（cv #2379，12-01）：bench 起跑前取包、has_step
     "context_rank_mod": ("steps.context_rank", None),
     "ctx_fill_mod": ("clustering.ctx_fill", None),
+    "uni_ocr_mod": ("clustering.uni_ocr", None),   # 3f 单字 OCR（cands 现算并进 ocr_fuse，12-17）
     "groups_of": ("groups.registry", "groups_of"),
     "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups
     "wenyi_no_human_groups": ("groups.wenyi", "no_human_groups"),   # 拿不准也不出人工页的组（cv #2291，11-30，己已巳）

@@ -97,6 +97,17 @@ class CentralView:
             self._lists[k] = got
         return bool(self._lists[k])
 
+    def config_paths(self, ws: str) -> set[str]:
+        """中心库 ``ws`` 里 config／models 下的全部文件路径（探针报「找不到」时认「配置里没写、cv 代码缺省引用」的文件，如 glyph_match.stages.pair 缺省的
+        config/groups/pair_clf.json；refs_check 只扫配置里写出来的路径，看不到这类）。"""
+        k = (ws, "\0config_paths")
+        if k not in self._lists:
+            got: set[str] = set()
+            for pre in ("config/", "models/"):
+                got |= {x[0] for x in _rows(self.cur, "SELECT src_path FROM files WHERE ws = ? AND src_path LIKE ? LIMIT 20000", (ws, pre + "%"))}
+            self._lists[k] = got
+        return self._lists[k]
+
     def vol_yaml(self, vol: str) -> dict | None:
         import yaml
         r = _rows(self.cur, "SELECT raw FROM books WHERE ws = ? AND book = ?", (self.ws, vol))
@@ -247,8 +258,18 @@ def ensure_commit(repo: str, commit: str) -> bool:
         return r.returncode == 0
     if have():
         return True
-    vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", commit, check=False, timeout=600)
+    # 全量克隆按 sha 取要连祖先一起取：--depth 1 会把整个仓标成浅克隆，之后 seg_fix_check 的 merge-base 在目标提交处断掉，
+    # 修复明明是祖先也判「不含」（12-17 三国志线交 v0.11.26 被拒：4cb9af5/db0a0ff/9fd4508a 都在 v0.11.26 祖先里；CV0）
+    if _shallow(repo):
+        vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", commit, check=False, timeout=600)
+    else:
+        vcs.git(repo, "fetch", "-q", "origin", commit, check=False, timeout=600)
     return have()
+
+
+def _shallow(repo) -> bool:
+    from ..util import vcs
+    return vcs.git(repo, "rev-parse", "--is-shallow-repository", check=False, timeout=60).stdout.strip() == "true"
 
 
 # ---------------------------------------------------------------- 0. 切分修复版本下限
@@ -290,10 +311,17 @@ def _is_ancestor(repo: Path, fix: str, commit: str) -> bool | None:
                 vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", fix, check=False, timeout=600)
             if not have():
                 return None
-        if vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0:
+        def anc() -> bool:
+            return vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0
+        if anc():
             return True
-        shallow = vcs.git(repo, "rev-parse", "--is-shallow-repository", check=False, timeout=60).stdout.strip() == "true"
-        return None if shallow else False
+        if _shallow(repo):
+            # 浅克隆（多半是旧版 ensure_commit 按 --depth 1 取过目标提交）：补全历史再判一次，补不全才只提示（CV0 12-17）
+            vcs.git(repo, "fetch", "-q", "--unshallow", "origin", check=False, timeout=900)
+            if anc():
+                return True
+            return None if _shallow(repo) else False
+        return False
     except Exception:  # noqa: BLE001
         return None
 
@@ -466,12 +494,16 @@ try:
 except Exception as e:
     out["fatal"] = f"{type(e).__name__}: {e}"
     print("@@PROBE@@" + json.dumps(out, ensure_ascii=False)); sys.exit(0)
+try:    # 收尾步新旧键（seed_admit／char_decide）每层先各自并成现在生效的名字再叠，同 cv 自己合层（book_config._fold_admit_layer）；老 cv 没有这个函数就不折叠
+    from open_guji_cv.core.decide_names import fold_admit_params
+except Exception:
+    fold_admit_params = lambda p: p
 eff = {}
-for name, ly in inp["layers"]:
-    eff = merge(eff, {"params": ly or {}})
 try:
+    for name, ly in inp["layers"]:
+        eff = merge(eff, {"params": fold_admit_params(ly or {})})
     params = rehome_params(eff.get("params") or {})
-    for sid, kv in rehome_params(inp.get("overrides") or {}).items():
+    for sid, kv in rehome_params(fold_admit_params(inp.get("overrides") or {})).items():
         tgt = params.setdefault(sid, {})
         for k, v in kv.items():
             if v is None: tgt.pop(k, None)
@@ -672,6 +704,11 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         if isinstance(spec.get("params"), dict):
             extra.append(("单子 params", spec["params"]))
         found = refs_check(view, tree, gws, vol, layers, extra, res)
+        # 配置里没写、cv 代码缺省引用的文件（探针构造参数时才报「找不到」）：中心库这部书／组里有就算已核到
+        for _ws in (view.ws, gws):
+            if _ws:
+                for _p in view.config_paths(_ws):
+                    found.setdefault(_p, f"中心库 {_ws}")
     except BaseException as e:  # noqa: BLE001 —— 没配连库（SystemExit）也接住
         res.warnings.append(f"连不上中心库或读配置出错（{type(e).__name__}: {str(e)[:200]}），对版预检没做完")
         return res

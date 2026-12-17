@@ -76,6 +76,7 @@ DYNAMIC_IMPORT_SITES = {
 #: (文件, cv 模块) —— 写在字符串里、交给 `python -c` 子进程跑的
 CODE_STRING_SITES = {
     ("jobs/runner.py", "open_guji_cv.core.decide_names"),
+    ("jobs/submit_gate.py", "open_guji_cv.core.decide_names"),    # 探针子进程里取 fold_admit_params（老 cv 没有就不折叠；CV4 b290fcc2）
     ("jobs/runner.py", "open_guji_cv.core.cv_version"),
     ("jobs/runner.py", "open_guji_cv.core.workspace"),
     ("jobs/runner.py", "open_guji_cv.feedback.lookup"),

@@ -82,6 +82,9 @@ jobs:
       group: collect-all-${{ matrix.book }}${{ inputs.collect_dry && format('-dry-{0}', inputs.cv_tag) || '' }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    permissions:
+      actions: write      # 删旧缓存用 gh cache delete
+      contents: read
     timeout-minutes: 330
     steps:
       - name: 腾磁盘
@@ -123,15 +126,17 @@ jobs:
       # 跨轮缓存（GM4 12-02 提速）：工作区（含 collect 进度 state.json、读票游标 reports/_collect/inbox_cursor）、
       # 中心库本地副本 ~/.guji-data（之后 db pull 只增量）、book-text 检出（之后只 fetch dev）。每轮存一份新的（键带 run_id），
       # 只在整轮成功时存；恢复取最近一份。缓存半截／没有：游标读不到回全量、数据目录没有就整拉、book-text 没有就整检出。
+      # 12-17 GM2 定：各书缓存合计要压在仓库 10 GB 上限内（目标 9 GB，脉经一份就 6.4 GB），不然每轮互相挤掉；
+      # 12-17 实测一轮 Cache 体积：全唐文 7.0GB、脉经 6.5GB、殿本 6.0GB，合计远超 10GB；book-text 不再进缓存（每轮 checkout 重取，走 GitHub 不打 blob）。
+      # 拆成 restore（轮首恢复最近一份）＋save（轮末整轮成功才存，存完删该书旧键，每书只留一份）。
       - name: 恢复跨轮缓存
         id: cache
         if: steps.gate.outputs.skip != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/ws
             ~/.guji-data
-            book-text
           key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
           restore-keys: collect-all-v2-${{ matrix.book }}-
       - name: book-text 有缓存就只取 dev
@@ -241,3 +246,30 @@ jobs:
           include-hidden-files: true
           retention-days: 7
           if-no-files-found: ignore
+      - name: 量缓存各目录体积（诊断）
+        if: success() && steps.gate.outputs.skip != 'true'
+        continue-on-error: true
+        run: |
+          du -sm ~/ws ~/.guji-data 2>/dev/null | sed "s/^/[缓存体积 ${{ matrix.book }}] /"
+          du -sm ~/ws/* 2>/dev/null | sort -rn | head -5 | sed "s/^/[缓存体积 ws ${{ matrix.book }}] /"
+          du -sm ~/.guji-data/*/* 2>/dev/null | sort -rn | head -5 | sed "s/^/[缓存体积 data ${{ matrix.book }}] /"
+      - name: 存跨轮缓存
+        if: success() && steps.gate.outputs.skip != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/ws
+            ~/.guji-data
+          key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
+      - name: 删该书旧缓存（只留本轮这份）
+        if: success() && steps.gate.outputs.skip != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          keep="collect-all-v2-${{ matrix.book }}-${{ github.run_id }}"
+          gh cache list --key "collect-all-v2-${{ matrix.book }}-" --limit 100 --json key --jq '.[].key' | while read -r k; do
+            [ "$k" = "$keep" ] && continue
+            gh cache delete "$k" || echo "删不动 $k（忽略）"
+          done

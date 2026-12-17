@@ -1,5 +1,6 @@
 """字格身份账（字格永久编号 u，CV0 T1）：对照、账、init／advance、cell_ref。"""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -740,3 +741,18 @@ def test_normalize_keeps_different_rows(fb):
     led = Ledger("1", fb / "1.jsonl", [a, b])
     r = normalize_ledger(led)
     assert len(led.lines) == 2 and not r["dropped"] and led.lines[1]["map"] == {"1:5:1:1": 1}
+
+
+def test_ledger_memo_follows_append_and_matches_scan():
+    """12-17：账的 current／cell_of／page 记住表（收单 draft 每条事件查一次，原来每次扫全册）；账行有增就得跟着变。"""
+    led = Ledger(B, Path("/nonexistent/uid.jsonl"), [])
+    l1 = make_line(B, 1, "sha1", {f"{B}:1:1:1": 10, f"{B}:1:1:2": 11}, ts="t1")
+    led.lines.append(l1)
+    assert led.cell_of(10) == f"{B}:1:1:1" and led.cell_of(99) is None
+    assert led.page(1) is l1 and led.current() == {f"{B}:1:1:1": 10, f"{B}:1:1:2": 11}
+    l2 = make_line(B, 1, "sha2", {f"{B}:1:1:1": 10, f"{B}:1:1:3": 12}, ts="t2")        # 同页换了切分：末行说了算
+    led.lines.append(l2)
+    assert led.cell_of(11) is None and led.cell_of(12) == f"{B}:1:1:3" and led.page(1) is l2
+    cur = led.current()
+    cur["x"] = 1                                                                      # 返回的是副本，改它不污染记住的表
+    assert "x" not in led.current() and "x" not in led.latest().get(1, {}).get("map", {})

@@ -237,3 +237,74 @@ def test_seg_fix_min_tag_covers_cherry_pick(cv_repo, db, monkeypatch):
     _git(cv_repo.repo, "tag", "-f", "v0.11.15", cv_repo.b)
     r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)          # a 在 tag 之前
     assert any("切分修复" in w for w in r.warnings) or any("切分修复" in p for p in r.problems)
+
+
+def test_seg_fix_target_fetched_with_history(cv_repo, db, monkeypatch, tmp_path):
+    """本机 cv 仓没有目标提交、要现取：须连祖先一起取，不能 --depth 1 把仓变浅，否则修复明明是祖先也判「不含」
+    （12-17 三国志线交 v0.11.26 被拒，CV0）。"""
+    _git(cv_repo.repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+    local = tmp_path / "local"
+    _git(tmp_path, "clone", "-q", str(cv_repo.repo), str(local))
+    (cv_repo.repo / "c.txt").write_text("c")
+    _git(cv_repo.repo, "add", "-A")
+    _git(cv_repo.repo, "commit", "-qm", "C")
+    c = _git(cv_repo.repo, "rev-parse", "HEAD")
+    _git(cv_repo.repo, "checkout", "-q", "--detach", cv_repo.b)
+    _git(cv_repo.repo, "branch", "-qf", "side", c)
+    monkeypatch.setattr(CV, "core_corpus_pin_REPO_ROOT", local, raising=False)
+    monkeypatch.setattr(G, "SEG_FIXES", [(cv_repo.a[:7], "测试修复", "wenyuange")])
+    monkeypatch.setattr(G, "SEG_MIN_TAG", {})
+    G.ensure_commit.cache_clear()
+    r = G.check(_spec("05", c), conn=db, probe=False)
+    G.ensure_commit.cache_clear()
+    assert not any("切分修复" in p for p in r.problems), r.problems
+    assert "切分修复齐" in r.checked, (r.checked, r.warnings)
+    assert _git(local, "rev-parse", "--is-shallow-repository") == "false"
+
+
+def test_probe_folds_admit_keys_per_layer(tmp_path):
+    """基础层写旧键 seed_admit、册层写新键 char_decide：探针每层先折叠再叠，不报「同时写了」（QTW 全唐文 063，2026-12-17）。
+    同一层两个键都写仍报错。"""
+    td = tmp_path / "tree"
+    pkg = td / "open_guji_cv"
+    (pkg / "core").mkdir(parents=True)
+    (pkg / "steps").mkdir()
+    for f in (pkg / "__init__.py", pkg / "steps" / "__init__.py", pkg / "core" / "__init__.py"):
+        f.write_text("")
+    (pkg / "core" / "book_config.py").write_text(
+        "def merge(b, o, _in_params=False):\n"
+        "    out = dict(b)\n"
+        "    for k, v in o.items():\n"
+        "        if isinstance(v, dict) and isinstance(out.get(k), dict):\n"
+        "            out[k] = merge(out[k], v, True)\n"
+        "        else: out[k] = v\n"
+        "    return out\n")
+    (pkg / "core" / "decide_names.py").write_text(
+        "def fold_admit_params(p):\n"
+        "    if 'seed_admit' in p and 'char_decide' in p: raise ValueError('同时写了')\n"
+        "    return {('char_decide' if k == 'seed_admit' else k): v for k, v in p.items()}\n")
+    (pkg / "core" / "pipeline.py").write_text(
+        "def rehome_params(x):\n"
+        "    if 'seed_admit' in x and 'char_decide' in x: raise ValueError('同时写了')\n"
+        "    return {k: dict(v) for k, v in x.items()}\n")
+    (pkg / "core" / "step.py").write_text(
+        "from pydantic import BaseModel\n"
+        "class P(BaseModel):\n    a: int = 1\n    b: int = 1\n"
+        "class S:\n    class spec:\n        params = P\n"
+        "STEPS = {'char_decide': S}\n")
+    G._PROBE_CACHE.clear()
+    out = G.run_probe(td, [["基础配置", {"seed_admit": {"a": 2}}], ["册 yaml", {"char_decide": {"b": 3}}]], {})
+    assert out["errors"] == {} and out["n"] == 1, out
+    G._PROBE_CACHE.clear()
+    out = G.run_probe(td, [["册 yaml", {"seed_admit": {"a": 2}, "char_decide": {"b": 3}}]], {})
+    assert "(合层)" in out["errors"], out
+
+
+def test_config_paths_lists_central_config_and_models(db):
+    """探针报「找不到」的文件若配置里没写、是 cv 代码缺省引用（pair_clf.json），中心库有就算已核到（QTW 063，2026-12-17）。"""
+    c = db.cursor()
+    c.execute("INSERT INTO files VALUES (?,?,?)", (WS, "config/groups/pair_clf.json", "{}"))
+    c.execute("INSERT INTO files VALUES (?,?,?)", (WS, "feedback/x.json", "{}"))
+    v = G.CentralView(c, WS)
+    got = v.config_paths(WS)
+    assert "config/groups/pair_clf.json" in got and "config/book_defaults.yaml" in got and "feedback/x.json" not in got
