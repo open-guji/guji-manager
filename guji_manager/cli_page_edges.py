@@ -125,11 +125,12 @@ def edge(rec, ref_text, end, pad=6):
 
 
 
-def shifted_leaf(path, head, leaf, k):
-    """钉位 `row_offset=k`：半叶 `head` 的行区间整体挪 k 行（可跨邻半叶，空行不算行）；k=0 或挪出范围＝原样。"""
-    if not k or path not in LINES or head not in START.get(path, {}):
+def shifted_leaf(path, head, leaf, k, first=0):
+    """钉位 `row_offset=k`：半叶 `head` 的行区间整体挪 k 行（可跨邻半叶，空行不算行）；k=0 或挪出范围＝原样。
+    `first`：页上第一个有字列的列序（0 起，前面是空列）：第 c 列对半叶头后第 c−1+k 行，所以窗口从 k+first 行起。"""
+    if not (k or first) or path not in LINES or head not in START.get(path, {}):
         return leaf
-    a = START[path][head] + k
+    a = START[path][head] + k + first
     ls = LINES[path]
     out = ls[max(0, a):max(0, a + len(leaf))]
     return out or leaf
@@ -200,7 +201,8 @@ def scan(prod, data, books, vols=None, big=5):
             n += 1
             # row_offset≠0：整理本这半叶的行区间整体挪 roff 行；窗口长按页上有字的列数（空列不占参照行，
             # 汉书23 p5 页上 7 列有字＋1 空列，整理本该半叶 8 行，挪 1 行后不能把下一半叶首行也圈进末窗）
-            hl = shifted_leaf(gpath, head, G[head][:len(cols)] if roff else G[head], roff)
+            first = next((i for i, c in enumerate(raw) if len(c[0]) >= 1), 0)
+            hl = shifted_leaf(gpath, head, G[head][:len(cols)] if roff else G[head], roff, first if roff else 0)
             ref = "".join(hl)
             r1, r2 = cols[0], cols[-1]
             e1, e2 = edge(r1, ref, "head"), edge(r2, ref, "tail")
@@ -226,7 +228,10 @@ def scan(prod, data, books, vols=None, big=5):
                     base = "折口(短列)"
                 else:
                     base = "待看(一头≥5另一头3-4)"
-                cat = base + ("" if sh is None else f":偏{sh}行")
+                # 偏N行＝首个有字列对应整理本半叶头后第 N 行；页首有空列（首个有字列的列序 first>0）时要填的
+                # row_offset ＝ N − first（第 c 列对半叶头后第 c−1+row_offset 行，空列也占一行）
+                first = next((i for i, c in enumerate(raw) if len(c[0]) >= 1), 0)
+                cat = base + ("" if sh is None else f":偏{sh}行" + (f"(首列空，row_offset={sh - first})" if first else ""))
                 nbig += 1
             else:
                 def kind(e):
