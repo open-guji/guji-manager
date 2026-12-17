@@ -270,3 +270,26 @@ def audit(text_id: str, *, reset: bool = False, root: Path | None = None, vols: 
         if reset and bad:
             out["reset"] += dc.reset_consumed(ws, [b["id"] for b in bad])
     return out
+
+
+def _cell_tail(k: str) -> str:
+    """格号取「页:列:格」（去掉册前缀，vol02:29:2:13a／02:29:2:13a／29:2:13a 都归一）。"""
+    return ":".join(str(k or "").split(":")[-3:])
+
+
+def drop_already_written(book: str, rows: list[dict], existing: list[dict]) -> tuple[list[dict], list[str]]:
+    """跨批去重（GM4 12-17）：不改文本的票（切坏 seg_defect、破损等，``v`` 不是 confirm）条目一直开着，collect 每趟用新批名重写，
+    而 cv write_events 只在同一批内认 request_id，脉經第2册 20 格因此 12-14 起每约 7 小时重写一批（221 行）。
+    ``existing``＝中心库该册现有决定行：同格、同类（kind=v）、同字（value=shape）、同来源（web_vote）已有就不再写。
+    confirm 不在此列（定字人裁的幂等归 draft 的「与已有人裁一致」）。返回 (留下的行, 丢掉的格号)。"""
+    have = {(_cell_tail(d.get("cellKey")), d.get("kind"), d.get("value") or "")
+            for d in existing if d.get("source") == "web_vote"}
+    kept, dropped = [], []
+    for r in rows:
+        v = r.get("v") or (r.get("payload") or {}).get("v")
+        shape = r.get("shape") or (r.get("payload") or {}).get("shape") or ""
+        if v and v != "confirm" and (_cell_tail(r.get("id")), v, shape) in have:
+            dropped.append(str(r.get("id")))
+        else:
+            kept.append(r)
+    return kept, dropped
