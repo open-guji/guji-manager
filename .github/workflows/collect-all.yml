@@ -246,6 +246,13 @@ jobs:
           include-hidden-files: true
           retention-days: 7
           if-no-files-found: ignore
+      - name: 量缓存各目录体积（诊断）
+        if: success() && steps.gate.outputs.skip != 'true'
+        continue-on-error: true
+        run: |
+          du -sm ~/ws ~/.guji-data 2>/dev/null | sed "s/^/[缓存体积 ${{ matrix.book }}] /"
+          du -sm ~/ws/* 2>/dev/null | sort -rn | head -5 | sed "s/^/[缓存体积 ws ${{ matrix.book }}] /"
+          du -sm ~/.guji-data/*/* 2>/dev/null | sort -rn | head -5 | sed "s/^/[缓存体积 data ${{ matrix.book }}] /"
       - name: 存跨轮缓存
         if: success() && steps.gate.outputs.skip != 'true'
         uses: actions/cache/save@v4
