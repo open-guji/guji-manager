@@ -198,7 +198,9 @@ def scan(prod, data, books, vols=None, big=5):
                 nnote += 1   # 含小注列：按「先右行后左行」排序后照常比，只计数
             cols = [c[0] for c in cols]
             n += 1
-            hl = shifted_leaf(gpath, head, G[head], roff)    # row_offset≠0：整理本这半叶的行区间整体挪 roff 行
+            # row_offset≠0：整理本这半叶的行区间整体挪 roff 行；窗口长按页上有字的列数（空列不占参照行，
+            # 汉书23 p5 页上 7 列有字＋1 空列，整理本该半叶 8 行，挪 1 行后不能把下一半叶首行也圈进末窗）
+            hl = shifted_leaf(gpath, head, G[head][:len(cols)] if roff else G[head], roff)
             ref = "".join(hl)
             r1, r2 = cols[0], cols[-1]
             e1, e2 = edge(r1, ref, "head"), edge(r2, ref, "tail")
