@@ -483,12 +483,16 @@ try:
 except Exception as e:
     out["fatal"] = f"{type(e).__name__}: {e}"
     print("@@PROBE@@" + json.dumps(out, ensure_ascii=False)); sys.exit(0)
+try:    # 收尾步新旧键（seed_admit／char_decide）每层先各自并成现在生效的名字再叠，同 cv 自己合层（book_config._fold_admit_layer）；老 cv 没有这个函数就不折叠
+    from open_guji_cv.core.decide_names import fold_admit_params
+except Exception:
+    fold_admit_params = lambda p: p
 eff = {}
-for name, ly in inp["layers"]:
-    eff = merge(eff, {"params": ly or {}})
 try:
+    for name, ly in inp["layers"]:
+        eff = merge(eff, {"params": fold_admit_params(ly or {})})
     params = rehome_params(eff.get("params") or {})
-    for sid, kv in rehome_params(inp.get("overrides") or {}).items():
+    for sid, kv in rehome_params(fold_admit_params(inp.get("overrides") or {})).items():
         tgt = params.setdefault(sid, {})
         for k, v in kv.items():
             if v is None: tgt.pop(k, None)

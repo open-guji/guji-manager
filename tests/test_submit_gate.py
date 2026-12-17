@@ -260,3 +260,41 @@ def test_seg_fix_target_fetched_with_history(cv_repo, db, monkeypatch, tmp_path)
     assert not any("切分修复" in p for p in r.problems), r.problems
     assert "切分修复齐" in r.checked, (r.checked, r.warnings)
     assert _git(local, "rev-parse", "--is-shallow-repository") == "false"
+
+
+def test_probe_folds_admit_keys_per_layer(tmp_path):
+    """基础层写旧键 seed_admit、册层写新键 char_decide：探针每层先折叠再叠，不报「同时写了」（QTW 全唐文 063，2026-12-17）。
+    同一层两个键都写仍报错。"""
+    td = tmp_path / "tree"
+    pkg = td / "open_guji_cv"
+    (pkg / "core").mkdir(parents=True)
+    (pkg / "steps").mkdir()
+    for f in (pkg / "__init__.py", pkg / "steps" / "__init__.py", pkg / "core" / "__init__.py"):
+        f.write_text("")
+    (pkg / "core" / "book_config.py").write_text(
+        "def merge(b, o, _in_params=False):\n"
+        "    out = dict(b)\n"
+        "    for k, v in o.items():\n"
+        "        if isinstance(v, dict) and isinstance(out.get(k), dict):\n"
+        "            out[k] = merge(out[k], v, True)\n"
+        "        else: out[k] = v\n"
+        "    return out\n")
+    (pkg / "core" / "decide_names.py").write_text(
+        "def fold_admit_params(p):\n"
+        "    if 'seed_admit' in p and 'char_decide' in p: raise ValueError('同时写了')\n"
+        "    return {('char_decide' if k == 'seed_admit' else k): v for k, v in p.items()}\n")
+    (pkg / "core" / "pipeline.py").write_text(
+        "def rehome_params(x):\n"
+        "    if 'seed_admit' in x and 'char_decide' in x: raise ValueError('同时写了')\n"
+        "    return {k: dict(v) for k, v in x.items()}\n")
+    (pkg / "core" / "step.py").write_text(
+        "from pydantic import BaseModel\n"
+        "class P(BaseModel):\n    a: int = 1\n    b: int = 1\n"
+        "class S:\n    class spec:\n        params = P\n"
+        "STEPS = {'char_decide': S}\n")
+    G._PROBE_CACHE.clear()
+    out = G.run_probe(td, [["基础配置", {"seed_admit": {"a": 2}}], ["册 yaml", {"char_decide": {"b": 3}}]], {})
+    assert out["errors"] == {} and out["n"] == 1, out
+    G._PROBE_CACHE.clear()
+    out = G.run_probe(td, [["册 yaml", {"seed_admit": {"a": 2}, "char_decide": {"b": 3}}]], {})
+    assert "(合层)" in out["errors"], out
