@@ -1,0 +1,1 @@
+- PATCH（12-17，CV4，CV3／ZM 殿本 删→刪）：R05 放行闸硬拦 `ref_simplified_hold` 加 `same`：库首位与 AI 字经书层 codepoints 同字时不拦（与 cv `ref_simplified_veto` 先按码位折叠一致）。
