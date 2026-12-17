@@ -1,1 +1,0 @@
-- `seg check`：只带 CLIP 一种结构旗的列，处置由「需钉子」降成「单旗CLIP·看图」（汉书35 人核 7/7 好，CV2 同意只降不删；CLIP＋任何几何类旗仍走需钉子）。缺省开，册配置 `seg_check.clip_only_look: false` 关。不改 cv 产物与待审标签。

@@ -6,6 +6,17 @@
 
 ## [未发版]
 
+## [0.8.23] - 测试中
+
+> 发版说明（CV4）：PATCH，配 cv 不变；新待审原因 R05 ref_simplified（网站要读到），其余为各线 PATCH。
+- `seg check`：只带 CLIP 一种结构旗的列，处置由「需钉子」降成「单旗CLIP·看图」（汉书35 人核 7/7 好，CV2 同意只降不删；CLIP＋任何几何类旗仍走需钉子）。缺省开，册配置 `seg_check.clip_only_look: false` 关。不改 cv 产物与待审标签。
+- PATCH（12-16，CV2，GUJI-792 第 4 项）：`pending-stats` 的 seg_defect 残留口径加 `ref_replace`——成因 G（对齐改字层，整理本这位是 replace 段）的 seg_defect 格单列、从切分净工作量里扣（成因判据里几何类排在 G 前，走到 G 说明几何无问题；汉书 32:1:7 lane_witness3 框是对的）。只改统计口径，不动待审标签与产物。
+- PATCH（12-17，CV4）：新待审原因 R05 `ref_simplified`（参校本简体字，priority 54，route human）：`pending_reason.py` 枚举、`pending_reasons.yaml`、`reasons.py` RULES＋detail（简体字/库首位）、文档 `ref_simplified/README.md`；`collect.release_gate` 开头加简繁硬拦（`charnorm.ref_simplified_hold`，与 cv `seed_admit.ref_simplified_veto` 同一份清单 `config/dicts/simplified_strong.txt`、同一判法）。网站待审卡原因标签表要加一行（Web）。
+- PATCH（12-17，CV4，同上 R05）：待审格写 book-text 首选字时（`guji_char_cord.first_choice`／`apply_pending`）：参校本字是强简体字、库首位是它的繁体 → 取繁体不抄简体；`apply_pending` 现字是强简体字（参校本抄来）而首选字是它的繁体、且格不是人裁 → 改成繁体（计 `simp_fixed`，不受「held_current 文本不动」约束），脉经 2:29:2:13a／4:36:11:4b 的「实」这类落地靠它。库首位不是繁体的格仍保持参校字（待审，人看图）。
+- PATCH（12-16，GM3）：专名 type 对齐 book-index 分类，官署改称 collective（集体，GUJI-793）：新增 tools/dianjiao/type_align.py；entity_lint 加 R3（type 与 target subtype 不一致）；doc/3-文意与知识/专名类型对照.md。
+- PATCH（12-16，GM4）：专名 type 认 `collective`（集体；官署由 office 改此值，GUJI-793）：entity_extract 实体库匹配、siku_extract 候选清单、punct_autojudge 实体类型、entity_lint R2 注释；schema 见 guji-format fc6f47e。
+- PATCH: feedback.majority 授权组加入 12-16 码位口径页判为异义的 26 个字对（Sheldon 点选，QTW 全唐文）
+
 ## [0.8.22] - 2026-12-16
 
 > 发版说明（GM2）：PATCH，配 cv 不变；执行机 prep 人裁>0 而 events 目录缺时退回重排。

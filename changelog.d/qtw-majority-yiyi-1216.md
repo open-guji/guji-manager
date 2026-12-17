@@ -1,1 +1,0 @@
-- PATCH: feedback.majority 授权组加入 12-16 码位口径页判为异义的 26 个字对（Sheldon 点选，QTW 全唐文）
