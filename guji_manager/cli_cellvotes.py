@@ -580,6 +580,26 @@ def ai_voter_gate(meta: dict, rows: list[dict]) -> list[str]:
     return bad
 
 
+from .decision_consume import drop_already_written  # noqa: E402
+
+
+def _existing_decisions(book: str) -> list[dict]:
+    """中心库该册的决定行（读失败返回空＝不去重，宁可重写不漏写）。"""
+    try:
+        from pathlib import Path as _P
+        from ._cv import workspace_id
+        from .decisions_client import DecisionsClient
+        ws = workspace_id(_P(os.environ.get("GUJI_WORKSPACE") or "."))
+        dc = DecisionsClient()
+        out = []
+        for b in {book, book.lstrip("0") or book, book.zfill(2)}:
+            out += [d for d in dc.iter(ws, book=b) if d.get("kind") != "confirm"]
+        return out
+    except BaseException as e:  # noqa: BLE001
+        _print(f"⚠ 跨批去重读不到中心库决定（{type(e).__name__}）：不去重")
+        return []
+
+
 def cmd_write(args) -> None:
     from ._cv import batches_root, feedback_root, verdicts_root
     from ._cv import EventLog
@@ -604,6 +624,13 @@ def cmd_write(args) -> None:
     if not rows:
         _print("没有可写的格")
         return
+    if any((r.get("v") or (r.get("payload") or {}).get("v")) not in (None, "confirm") for r in rows):
+        rows, dup = drop_already_written(args.book, rows, _existing_decisions(args.book))
+        if dup:
+            _print(f"（跨批去重：{len(dup)} 格的同类同字票中心库已有，不重写：{'、'.join(dup[:6])}{'…' if len(dup) > 6 else ''}）")
+        if not rows:
+            _print("没有可写的格（都已在库）")
+            return
     bad = ai_voter_gate(meta, rows)
     if bad and not os.environ.get(ALLOW_HUMAN_FILE_ENV):
         raise SystemExit(f"AI 会话从票文件写票，{len(bad)} 格的投票人名不带 -AI（会被记成人裁）：{'、'.join(bad[:10])}"

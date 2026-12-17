@@ -150,3 +150,15 @@ def test_to_land_rows_includes_zero_padded_book_spellings():
     finally:
         LW.q = orig
     assert sorted((r["id"], r["book"]) for r in rows) == [("a", "2"), ("b", "2")]
+
+
+def test_cellvotes_write_drops_cross_batch_duplicates():
+    from guji_manager.decision_consume import drop_already_written
+    existing = [{"cellKey": "2:29:2:13a", "kind": "seg_defect", "value": "死", "source": "web_vote"},
+                {"cellKey": "2:30:1:1", "kind": "seg_defect", "value": "死", "source": "console"}]
+    rows = [{"id": "vol02:29:2:13a", "v": "seg_defect", "shape": "死"},      # 已有 → 丢
+            {"id": "02:29:2:13a", "v": "seg_defect", "shape": "生"},         # 字不同 → 留
+            {"id": "02:30:1:1", "v": "seg_defect", "shape": "死"},           # 来源不是网站票 → 留
+            {"id": "02:29:2:13a", "v": "confirm", "shape": "死"}]            # confirm 不在此列 → 留
+    kept, dropped = drop_already_written("02", rows, existing)
+    assert dropped == ["vol02:29:2:13a"] and len(kept) == 3

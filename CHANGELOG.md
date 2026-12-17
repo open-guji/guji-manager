@@ -6,6 +6,11 @@
 
 ## [未发版]
 
+## [0.8.25] - 2026-12-17
+
+> 发版说明（GM4）：PATCH，配 cv 不变；cellvotes write 跨批去重（脉經 H-web-2 重复切坏票），collect 要用。
+- PATCH（12-17，GM4）：`guji cellvotes write` 跨批去重：不改文本的票（seg_defect／破损等非 confirm）中心库已有同格同类同字的网站票就不再写。成因：collect 每趟批名带分钟，cv write_events 只在同批内认 request_id，脉經第2册 20 格切坏票 12-14 起每约 7 小时重写一批（221 行）。读不到中心库时不去重（宁可重写不漏写）。
+
 ## [0.8.24] - 2026-12-17
 
 > 发版说明（CV4）：PATCH，配 cv v0.11.22；R05 放行闸先按书层码位折叠（殿本 删→刪），GM4 consumed 扫描补零册名。
