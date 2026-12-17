@@ -237,3 +237,26 @@ def test_seg_fix_min_tag_covers_cherry_pick(cv_repo, db, monkeypatch):
     _git(cv_repo.repo, "tag", "-f", "v0.11.15", cv_repo.b)
     r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)          # a 在 tag 之前
     assert any("切分修复" in w for w in r.warnings) or any("切分修复" in p for p in r.problems)
+
+
+def test_seg_fix_target_fetched_with_history(cv_repo, db, monkeypatch, tmp_path):
+    """本机 cv 仓没有目标提交、要现取：须连祖先一起取，不能 --depth 1 把仓变浅，否则修复明明是祖先也判「不含」
+    （12-17 三国志线交 v0.11.26 被拒，CV0）。"""
+    _git(cv_repo.repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+    local = tmp_path / "local"
+    _git(tmp_path, "clone", "-q", str(cv_repo.repo), str(local))
+    (cv_repo.repo / "c.txt").write_text("c")
+    _git(cv_repo.repo, "add", "-A")
+    _git(cv_repo.repo, "commit", "-qm", "C")
+    c = _git(cv_repo.repo, "rev-parse", "HEAD")
+    _git(cv_repo.repo, "checkout", "-q", "--detach", cv_repo.b)
+    _git(cv_repo.repo, "branch", "-qf", "side", c)
+    monkeypatch.setattr(CV, "core_corpus_pin_REPO_ROOT", local, raising=False)
+    monkeypatch.setattr(G, "SEG_FIXES", [(cv_repo.a[:7], "测试修复", "wenyuange")])
+    monkeypatch.setattr(G, "SEG_MIN_TAG", {})
+    G.ensure_commit.cache_clear()
+    r = G.check(_spec("05", c), conn=db, probe=False)
+    G.ensure_commit.cache_clear()
+    assert not any("切分修复" in p for p in r.problems), r.problems
+    assert "切分修复齐" in r.checked, (r.checked, r.warnings)
+    assert _git(local, "rev-parse", "--is-shallow-repository") == "false"

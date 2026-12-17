@@ -247,8 +247,18 @@ def ensure_commit(repo: str, commit: str) -> bool:
         return r.returncode == 0
     if have():
         return True
-    vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", commit, check=False, timeout=600)
+    # 全量克隆按 sha 取要连祖先一起取：--depth 1 会把整个仓标成浅克隆，之后 seg_fix_check 的 merge-base 在目标提交处断掉，
+    # 修复明明是祖先也判「不含」（12-17 三国志线交 v0.11.26 被拒：4cb9af5/db0a0ff/9fd4508a 都在 v0.11.26 祖先里；CV0）
+    if _shallow(repo):
+        vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", commit, check=False, timeout=600)
+    else:
+        vcs.git(repo, "fetch", "-q", "origin", commit, check=False, timeout=600)
     return have()
+
+
+def _shallow(repo) -> bool:
+    from ..util import vcs
+    return vcs.git(repo, "rev-parse", "--is-shallow-repository", check=False, timeout=60).stdout.strip() == "true"
 
 
 # ---------------------------------------------------------------- 0. 切分修复版本下限
@@ -290,10 +300,17 @@ def _is_ancestor(repo: Path, fix: str, commit: str) -> bool | None:
                 vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", fix, check=False, timeout=600)
             if not have():
                 return None
-        if vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0:
+        def anc() -> bool:
+            return vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0
+        if anc():
             return True
-        shallow = vcs.git(repo, "rev-parse", "--is-shallow-repository", check=False, timeout=60).stdout.strip() == "true"
-        return None if shallow else False
+        if _shallow(repo):
+            # 浅克隆（多半是旧版 ensure_commit 按 --depth 1 取过目标提交）：补全历史再判一次，补不全才只提示（CV0 12-17）
+            vcs.git(repo, "fetch", "-q", "--unshallow", "origin", check=False, timeout=900)
+            if anc():
+                return True
+            return None if _shallow(repo) else False
+        return False
     except Exception:  # noqa: BLE001
         return None
 
