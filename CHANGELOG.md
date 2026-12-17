@@ -2,11 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
 ## [0.8.29] - 测试中
 
 - PATCH（12-16，CV2，GM1-B／Agent 新唐书 12 补声明 table 页）：`seg check` 对 `page_kinds` 声明的非正文页（roster／table／cover），处置「公用清格」（只有 Lh／Lv／FOR 等装饰旗：表线、职名页格线落进格框）的列也改「非正文页（不处理）」，不再逐列标；原先只改结构类／看图类。**指纹变更：无**（只动 seg check 报告）。
 
-## [未发版]
 - PATCH（12-17，CV0，三国志线交 cv v0.11.26 被交单预检拒「不含 wenyuange 组切分修复 4cb9af5/db0a0ff/9fd4508a」，其实三个都是 v0.11.26 的祖先）：`jobs/submit_gate.ensure_commit` 本机 cv 仓没有目标提交时，全量克隆改为连祖先一起取（原来 `--depth 1` 会把整个仓标成浅克隆，merge-base 在目标提交处断掉，修复都判「不含」，或只提示没核）；`_is_ancestor` 遇浅克隆先 `fetch --unshallow` 补全历史再判。新增测试 `test_seg_fix_target_fetched_with_history`。
 - PATCH（12-17，CV4，QTW 全唐文 063 预检报「glyph_match.stages.pair.model 找不到 config/groups/pair_clf.json」）：`jobs/submit_gate` 的 `refs_check` 只扫配置里写出来的路径，看不到 cv 代码缺省引用的文件；中心库这部书／组里 `config/`、`models/` 下已有的文件（`CentralView.config_paths`）现在都登记进「已核到」，探针报「找不到」时降为提示（执行机会取回），不再拒单。用真中心库＋cv v0.11.20 跑 063 验证：problems 为空。测试 `test_config_paths_lists_central_config_and_models`。
 - PATCH（12-17，CV4，QTW 全唐文 063 job 预检报「char_decide: 与 seed_admit: 同时写了」）：`jobs/submit_gate` 的参数探针（PROBE）合层时每层先用目标 cv 的 `fold_admit_params` 把收尾步新旧键并成 `char_decide` 再叠（同 cv 自己合层 `book_config._fold_admit_layer`），原先基础配置写 `seed_admit`、册层写 `char_decide` 会叠成同一层两个键、被误拒。老 cv 没有这个函数就不折叠；同一层自己两个键都写仍报错。已用真 cv v0.11.20 工作树复现并验证。测试 `tests/test_submit_gate.py::test_probe_folds_admit_keys_per_layer`。
