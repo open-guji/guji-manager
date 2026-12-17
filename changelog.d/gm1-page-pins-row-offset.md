@@ -1,0 +1,1 @@
+- PATCH（12-17，GM1，规划线汉书23 p5/p6/p7 错行）：页钉位 `page_pins.jsonl` 每行新增可选整数 `row_offset`（缺省 0，正负行；cv ≥ 本改动发版）：第 c 列对整理本「半叶头后第 c−1+offset 行」。`guji start page-edges` 认它（整理本半叶行区间整体挪 offset 行再比首末列）；`page-edges` 的「整行偏移:偏N行」里的 N 就是该填的 `row_offset`。**指纹变更：无**（只动 page-edges 只读检查）。

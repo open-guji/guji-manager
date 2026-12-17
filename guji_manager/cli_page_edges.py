@@ -125,6 +125,16 @@ def edge(rec, ref_text, end, pad=6):
 
 
 
+def shifted_leaf(path, head, leaf, k):
+    """钉位 `row_offset=k`：半叶 `head` 的行区间整体挪 k 行（可跨邻半叶，空行不算行）；k=0 或挪出范围＝原样。"""
+    if not k or path not in LINES or head not in START.get(path, {}):
+        return leaf
+    a = START[path][head] + k
+    ls = LINES[path]
+    out = ls[max(0, a):max(0, a + len(leaf))]
+    return out or leaf
+
+
 def _default_grid(data):
     """册 yaml 没写 references 时：先读数据目录的 config/book_defaults.yaml（汉书等把 references 放在书默认里），再退到 corpus 下唯一的 .txt，最后才是全唐文的老名。"""
     bd = Path(data).parent / "config" / "book_defaults.yaml"
@@ -149,7 +159,8 @@ def scan(prod, data, books, vols=None, big=5):
     pins = collections.defaultdict(list)
     for l in open(f"{data}/page_pins.jsonl", encoding="utf-8"):
         d = json.loads(l)
-        pins[str(d["book"])].append((int(d["page"]), d["head"]))
+        off = d.get("row_offset", 0)         # 页钉位可选整数 row_offset（cv 12-17）：第 c 列对半叶头后第 c−1+offset 行
+        pins[str(d["book"])].append((int(d["page"]), d["head"], off if isinstance(off, int) and not isinstance(off, bool) else 0))
     vols = vols or sorted(v for v in os.listdir(prod) if os.path.isdir(f"{prod}/{v}"))
     grids, rows, stat = {}, [], {}
     for v in vols:
@@ -166,7 +177,7 @@ def scan(prod, data, books, vols=None, big=5):
         G = grids[gpath]
         n = nbig = nfold = nmiss = nskip = nnote = 0
         pages_of = {f.name: f for f in decide_pages(prod, v)}   # 新旧目录并存按页并认
-        for page, head in sorted(_pins_of(pins, v)):
+        for page, head, roff in sorted(_pins_of(pins, v)):
             if head not in G or not G[head] or head.startswith("QTW_TOC"):
                 nskip += 1
                 continue
@@ -187,14 +198,15 @@ def scan(prod, data, books, vols=None, big=5):
                 nnote += 1   # 含小注列：按「先右行后左行」排序后照常比，只计数
             cols = [c[0] for c in cols]
             n += 1
-            ref = "".join(G[head])
+            hl = shifted_leaf(gpath, head, G[head], roff)    # row_offset≠0：整理本这半叶的行区间整体挪 roff 行
+            ref = "".join(hl)
             r1, r2 = cols[0], cols[-1]
             e1, e2 = edge(r1, ref, "head"), edge(r2, ref, "tail")
             # 识别串的首／末列恰好等于整理本该半叶的首／末整行：这一列本来就是短列（如考證末行「十家」），不是折口。
             # （只看窗口会把整理本前一行的字也算成「多出」，史記 24 册 p162 假报末差 6）
-            if e1 is not None and len(r1) >= 2 and r1 == G[head][0]:
+            if e1 is not None and len(r1) >= 2 and r1 == hl[0]:
                 e1 = (0, 0, 0, 0)
-            if e2 is not None and len(r2) >= 2 and r2 == G[head][-1]:
+            if e2 is not None and len(r2) >= 2 and r2 == hl[-1]:
                 e2 = (0, 0, 0, 0)
             if e1 is None or e2 is None:
                 n -= 1
