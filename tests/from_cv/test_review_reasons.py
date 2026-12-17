@@ -803,3 +803,12 @@ def test_apply_pending_fixes_held_simplified_current():
     pending = {"cells": [{"cell": "2:29:2:13a", "ref": {"c": "实"}, "lib_top": [{"c": "實"}], "review": "pending"}]}
     n = apply_pending(char, pending, current={"2:29:2:13a": "实"})
     assert char["pages"][0]["columns"][0]["cells"][0]["c"] == "實" and n["simp_fixed"] == 1
+
+
+def test_strong_simplified_list_loaded_and_has_no_polysemous_chars():
+    """GM4 12-17 评审：cv 装着时强简体清单必须读得到（否则 R05 的闸与首选字取繁体静默失效），且不含有传统用法的多义字。"""
+    from guji_manager.charnorm import strong_simplified
+    s = strong_simplified()
+    assert s, "读不到 cv config/dicts/simplified_strong.txt"
+    assert {"实", "为", "说", "数"} <= s
+    assert not (set("后干发松于里出并云台面范周御向咸卷才采须制复系同升泄咽秘脉弦横将虚宫况强决冲种") & s)

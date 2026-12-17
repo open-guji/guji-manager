@@ -14,9 +14,8 @@ cv 第四步 `char_decide` 的 `seed_admit.ref_simplified_veto`（缺省开）�
 
 | 库的情况 | 处理 |
 |---|---|
-| 库判 same 且首位就是它（图证认它；刻形本就是简俗写，如脉经 4:8:2:1 粮、4:72:6:17 热） | 不动 |
 | 库首位是它的繁体（`simp_pairs` 或 variants 语义正字），库没判 diff | 换成库首位繁体、**保持放行**，`evidence.ref_simplified.via=lib_swap` |
-| 其余（库没有繁体候选、库判 diff、库首位就是它自己但没判 same——字形库被回填污染） | **退回待审**，疑问码 `ref_simplified`，`evidence.ref_simplified={char, lib_top, via: list｜lib_diff}` |
+| 其余（库没有繁体候选、库判 diff、库首位就是它自己，不论判 same 与否——字形库被 auto_backfill 回填污染，same 靠不住，12-17 汉书 奂、惨；刻形本就是简俗写的脉经粮、热也送审看图） | **退回待审**，疑问码 `ref_simplified`，`evidence.ref_simplified={char, lib_top, via: list｜lib_diff}` |
 
 判法见 `reasons.py` `RULES[R.REF_SIMPLIFIED] = "ref_simplified" in c.codes`，priority **54**（R02 之后、V01 之前）。`pending_reason_detail`＝「简体字/库首位」，如 `实/實`。
 
@@ -29,3 +28,11 @@ cv 第四步 `char_decide` 的 `seed_admit.ref_simplified_veto`（缺省开）�
 ## 四、出单后怎么办
 
 看图：刻本是繁体就选繁体；刻形本就是简俗写就认简体；拿不准留着。不要照参校本抄简体。
+
+## 五、刻本俗写与简体同形时（Book 12-17 定，史記 30 格）
+
+刻本里的俗写（単／劲／删／净／渗／装／屡／趋 等）恰与简体字同形时，**按正字录**（如 経→經），不因同形就当参校本带入而挂回待审，也不照简体录。做法：书线两路盲读（看图）确认刻形是俗写、不是参校本带入，写 `level=ai`（basis=看图，注明「刻本俗写」），逐格过 `release_gate`（R05 硬拦），被拦的挂回待审。两路盲读不一致的格不写 ai，挂待审。
+
+与上节「刻形本就是简俗写就认简体」的区别：那是该册该字刻本字形没有对应通行正字写法、书线判定照刻形（脉经 粮／热，MJ 口径）；本节是书线判定刻形只是正字的俗写。两者由书线看图判，口径各书线按本书惯例，不在闸里统一。
+不同字形的异体（嵗／歲、冡／冢，Sheldon 12-04/12-08）仍按刻形不归一，不适用本节。
+

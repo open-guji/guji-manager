@@ -61,3 +61,12 @@ def test_ref_simplified_hold_release_gate():
     assert release_gate("粮", "粮", "粮", {**rl, "prompt_ver": "vis-o1"}, {}) is None      # 刻形本就是简俗写：看图认
     rh = {"conf": "high", "ab": ["黄", "黄"], "conf_ab": ["high", "high"]}
     assert release_gate("黄", "黃", "黄", rh, {}) is None                                 # 不在强简体清单
+
+
+def test_ref_simplified_hold_folds_book_codepoints():
+    """CV3／ZM 12-17：殿本书层 codepoints 删→刪，AI 字＝整理本 删、库首位 刪 经码位表同字 → 不拦。"""
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.collect import release_gate
+    r = {"conf": "high", "ab": ["删", "删"], "conf_ab": ["high", "high"]}
+    assert "参校本简体字" in (release_gate("删", "刪", "删", r, {}) or "")
+    assert release_gate("删", "刪", "删", r, {}, CharNorm({"删": "刪"}).same) is None

@@ -6,6 +6,12 @@
 
 ## [未发版]
 
+## [0.8.24] - 2026-12-17
+
+> 发版说明（CV4）：PATCH，配 cv v0.11.22；R05 放行闸先按书层码位折叠（殿本 删→刪），GM4 consumed 扫描补零册名。
+- PATCH（12-17，CV4，CV3／ZM 殿本 删→刪）：R05 放行闸硬拦 `ref_simplified_hold` 加 `same`：库首位与 AI 字经书层 codepoints 同字时不拦（与 cv `ref_simplified_veto` 先按码位折叠一致）。
+- PATCH（12-17，GM4）：`guji decision consumed-sweep` 的待落地行补零／别名写法的 book（'02' 对册名 '2'）一并取（原只查册名原样，补零册的待落行 sweep 看不见）；`consumed-audit` 增查「标了 superseded 但这格已没有更新人裁」的过时标记（`--reset` 撤回重判）。脉經 實×2（02:29:2:13a、04:36:11:4b）因此补标。
+
 ## [0.8.23] - 2026-12-17
 
 > 发版说明（CV4）：PATCH，配 cv 不变；新待审原因 R05 ref_simplified（网站要读到），其余为各线 PATCH。

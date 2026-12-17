@@ -68,7 +68,7 @@ def strong_simplified() -> frozenset[str]:
     return _STRONG_SIMP
 
 
-def ref_simplified_hold(ch: str | None, ref: str | None, machine: str | None = None, vision: bool = False) -> str | None:
+def ref_simplified_hold(ch: str | None, ref: str | None, machine: str | None = None, vision: bool = False, same=None) -> str | None:
     """放行闸的简繁硬拦：放行字 ``ch`` 就是整理本（参校本）字 ``ref``、它是强简体字、且库首位（机器首选）``machine`` 是别的字（多半是对应繁体）
     → 返回不放的原因，否则 None。
 
@@ -77,6 +77,8 @@ def ref_simplified_hold(ch: str | None, ref: str | None, machine: str | None = N
     if not ch or ch != ref or ch not in strong_simplified():
         return None
     if machine and machine != ch:
+        if same is not None and same(ch, machine):
+            return None                      # 书层 codepoints 已把这对字统一（殿本 删→刪，CV3／ZM 12-17）：书级已定，不拦
         return f"参校本简体字「{ref}」，库首位繁体「{machine}」，不照抄简体，留人看图"
     if not vision:
         return f"参校本简体字「{ref}」，库首位也是它（库可能被回填污染），没有看图路，留人看图"
