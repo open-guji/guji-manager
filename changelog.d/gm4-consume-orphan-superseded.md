@@ -1,1 +1,0 @@
-- PATCH（12-17，GM4）：`guji decision consumed-sweep` 的待落地行补零／别名写法的 book（'02' 对册名 '2'）一并取（原只查册名原样，补零册的待落行 sweep 看不见）；`consumed-audit` 增查「标了 superseded 但这格已没有更新人裁」的过时标记（`--reset` 撤回重判）。脉經 實×2（02:29:2:13a、04:36:11:4b）因此补标。
