@@ -6,7 +6,7 @@
 
 ## [未发版]
 
-## [0.8.28] - 测试中
+## [0.8.28] - 2026-12-17
 
 > 发版说明（CV0）：PATCH，配 cv 不变；执行机冻结醒来续跑、`guji_jobs guard` 守护、缺 events 先问中心库、checkout 不怕本地改动；另带 GM2 promote 拦混版本包。
 - PATCH（12-17，CV0，EXE2 报 cc-C 失联／空跑／prep 冲突）：
