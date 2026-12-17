@@ -6,6 +6,11 @@
 
 ## [未发版]
 
+## [0.8.26] - 2026-12-17
+
+> 发版说明（GM4）：PATCH，配 cv 不变；收单坏事件跳过不再丢 decisions/ 人裁（collect 每趟重写网站票的根因）。
+- PATCH（12-17，GM4）：收单「坏事件跳过」（`GUJI_EVENTS_SKIP_INVALID`，collect 默认开）改成只换 cv `EventLog._read_file`（读 events 文件）这一层，不再整个换掉 `EventLog.read`。原来换掉后 `read` 不并 `decisions/`（text_decision 的人裁），collect 的 cellvotes draft 看不见上一趟写的网站票，该册有新票时把所有开着条目的票当新票重写（脉經第2册 12-14 起 11 批 H-web-2、每批 18–20 格同字，不改文本）。本机复现：设该变量时可写 63、不设写 0，修后写 0。
+
 ## [0.8.25] - 2026-12-17
 
 > 发版说明（GM4）：PATCH，配 cv 不变；cellvotes write 跨批去重（脉經 H-web-2 重复切坏票），collect 要用。

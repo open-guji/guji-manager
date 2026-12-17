@@ -70,10 +70,7 @@ def install() -> bool:
         return False
     seen: set[tuple[str, int]] = set()
 
-    def read(self, batch: str, raw: bool = False):
-        path = self.batch_path(batch)
-        if not path.exists():
-            return []
+    def _parse(path: Path):
         out = []
         with open(path, encoding="utf-8") as f:
             for n, line in enumerate(f, 1):
@@ -88,10 +85,28 @@ def install() -> bool:
                         seen.add(k)
                         _report(_record(path, n, line, exc))
         out.sort(key=lambda e: e.order)
-        return out if raw else self._gate(batch, out)
+        return out
 
-    read.__doc__ = "（guji_manager.feedback.lenient_events 换上的）跳过不合 Event 模型的行，其余同 cv 原版。"
-    EventLog.read = read
+    if hasattr(EventLog, "_read_file"):
+        # cv 的 read＝_read_ungated（events 文件＋decisions/ 表行）＋换图源闸；只换「读 events 文件」这一层，
+        # decisions/ 的合并、闸照 cv 原样。12-17 查出：原来整个换掉 read，collect 的 draft 看不见 decisions/ 里的人裁，
+        # 网站票每趟都当新票重写（脉經第2册 H-web-2 重复批，12-14 起 11 批）。
+        def _read_file(self, batch: str):
+            path = self.batch_path(batch)
+            return _parse(path) if path.exists() else []
+
+        _read_file.__doc__ = "（guji_manager.feedback.lenient_events 换上的）跳过不合 Event 模型的行，其余同 cv 原版。"
+        EventLog._read_file = _read_file
+    else:                                           # 旧 cv（没有 _read_file）：退回整个换 read（不并 decisions/）
+        def read(self, batch: str, raw: bool = False):
+            path = self.batch_path(batch)
+            if not path.exists():
+                return []
+            out = _parse(path)
+            return out if raw else self._gate(batch, out)
+
+        read.__doc__ = "（guji_manager.feedback.lenient_events 换上的）跳过不合 Event 模型的行，其余同 cv 原版。"
+        EventLog.read = read
     _INSTALLED = True
     return True
 
