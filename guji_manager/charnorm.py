@@ -48,6 +48,41 @@ class CharNorm:
 IDENT = CharNorm()      # 不归一：same 即 ==
 
 
+_STRONG_SIMP: frozenset[str] | None = None
+
+
+def strong_simplified() -> frozenset[str]:
+    """「强简体字」清单（现代简体字，古籍刻本不刻这个形）：读 cv 的 `config/dicts/simplified_strong.txt`，**与 cv 第四步
+    `seed_admit.ref_simplified_veto` 共用同一份清单、同一个判法**（CV4 2026-12-17，GM3 评审：简繁判定单一处，改一边必须同改另一边）。
+    读不到（没装 cv／文件不在）返回空集＝闸不起作用，行为同旧代码。"""
+    global _STRONG_SIMP
+    if _STRONG_SIMP is None:
+        try:
+            from ._cv import cv_repo
+            f = cv_repo() / "config" / "dicts" / "simplified_strong.txt"
+            _STRONG_SIMP = frozenset(
+                ln.split("\t")[0].strip() for ln in f.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.startswith("#"))
+        except Exception:
+            _STRONG_SIMP = frozenset()
+    return _STRONG_SIMP
+
+
+def ref_simplified_hold(ch: str | None, ref: str | None, machine: str | None = None, vision: bool = False) -> str | None:
+    """放行闸的简繁硬拦：放行字 ``ch`` 就是整理本（参校本）字 ``ref``、它是强简体字、且库首位（机器首选）``machine`` 是别的字（多半是对应繁体）
+    → 返回不放的原因，否则 None。
+
+    只拦「照抄参校本简体」：AI 字≠整理本字、或整理本字不在强简体清单，都不管。机器首选也是这个简体字本身（字形库被回填污染）时，
+    只有这一格有看图路（``vision``）才放——刻形本就是简俗写（脉经粮、热）要看图认，不能靠「AI 同意参校本」放。"""
+    if not ch or ch != ref or ch not in strong_simplified():
+        return None
+    if machine and machine != ch:
+        return f"参校本简体字「{ref}」，库首位繁体「{machine}」，不照抄简体，留人看图"
+    if not vision:
+        return f"参校本简体字「{ref}」，库首位也是它（库可能被回填污染），没有看图路，留人看图"
+    return None
+
+
 def codepoints_of(data_dir, book: str | None = None) -> dict[str, str]:
     """直接读数据目录里的码位表：``config/codepoints.yaml`` < ``book_defaults.yaml`` 的 codepoints < 册 yaml（同 cv
     ``core.book`` 与 cv ``proof_cycle.codepoint_map`` 的优先级）。不靠 cv 找工作区——``load_book`` 找不到册时会静默
@@ -90,3 +125,21 @@ def load_norm(book: str | None = None, extra: Mapping[str, str] | None = None) -
             pass
     m.update(extra or {})
     return CharNorm(m)
+
+
+def simplified_to_trad(ch: str | None, cand: str | None) -> bool:
+    """``ch`` 是强简体字、``cand`` 是它的繁体（cv variants 语义正字，如 实→實）？待审格取首选字时用：参校本简体字不抄，取库首位繁体
+    （CV4 2026-12-17，R05 ref_simplified）。cv 读不到时 False＝行为同旧代码。"""
+    if not ch or not cand or ch == cand or ch not in strong_simplified():
+        return False
+    try:
+        from ._cv import simp_pairs      # (繁, 简) 对：edges.tsv relation=simp 且 ≥2 个来源（与 cv 闸同一判法）
+        if (cand, ch) in simp_pairs():
+            return True
+    except Exception:
+        pass
+    try:
+        from ._cv import VariantMap
+        return VariantMap.load().semantic(ch) == cand
+    except Exception:
+        return False

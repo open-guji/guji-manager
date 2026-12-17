@@ -475,6 +475,7 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     # 要有整理本字才算 L05（A24 L05 深挖 11-06，sheldon 同意）：无对位的糊格（框线碎片、并格、圈点）不是「库首位错」，落到后面的 R02
     R.GARBLE_GATE: lambda c, x: bool(c.codes & _GARBLE) and c.has_ref,
     R.REF_GAP: lambda c, x: not c.ref and not c.ref_by_design,
+    R.REF_SIMPLIFIED: lambda c, x: "ref_simplified" in c.codes,           # R05 12-17：cv seed_admit.ref_simplified_veto 的疑问码；priority 54（R02 之后、V01 之前）
     R.REF_NONE_SOLO: lambda c, x: c.ref_by_design and not c.has_ref and lib_unrecognized_kind(c, x) != "human_unbound",
     R.VARIANT_PAIR: _variant_with_ref,
     R.NEAR_FORM_GUARD: _near_form,
@@ -679,6 +680,9 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
         return f"{lib_unrecognized_kind(c, ctx)}:{c.ref or ''}"
     if reason is R.REF_NONE_SOLO:
         return c.char or ""
+    if reason is R.REF_SIMPLIFIED:
+        ev = (c.evidence or {}).get("ref_simplified") or {}
+        return f"{ev.get('char') or c.ref or c.char or ''}/{ev.get('lib_top') or c.top or ''}"
     if reason is R.LIB_SPARSE_AGREE:
         return c.ref or ""
     if reason is R.REF_LACUNA and c.ref and any(0xE000 <= ord(x) <= 0xF8FF or ord(x) >= 0xF0000 for x in c.ref):

@@ -65,6 +65,7 @@
 | R01 | [`ref_lacuna`](ref_lacuna/README.md) | 参校本缺字 | 先改算法，改完剩下的并入 llm | CV4 | 287 | 12 | 2 |
 | R02 | [`ref_gap`](ref_gap/README.md) | 参校本这里没字 | 大模型统一过一遍 | CV4 | 145 | 76 | 9 |
 | R03 | [`glyph_pending`](glyph_pending/README.md) | 待收字 | 留到标点、专名阶段 | CV4 | 0 | 0 | 0 |
+| R05 | [`ref_simplified`](ref_simplified/README.md) | 参校本简体字（12-17 新增） | 一定人审 | CV4 | — | — | — |
 | S01 | [`seg_page_unaligned`](seg_page_unaligned/README.md) | 整页对不上 | 先改算法，改完剩下的并入 llm | CV2 | 341 | 0 | 0 |
 | S02 | [`seg_col_unaligned`](seg_col_unaligned/README.md) | 整列对不上 | 先改算法，改完剩下的并入 llm | CV2 | 43 | 14 | 0 |
 | S03 | [`col_width_out_of_band`](col_width_out_of_band/README.md) | 列宽异常 | 先改算法，改完剩下的并入 llm | CV2 | 0 | 0 | 0 |

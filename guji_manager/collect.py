@@ -569,6 +569,11 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if not ref and not machine and lib1 and same(ch, lib1[0]) and lib1[1] >= 0.99 and lib1[2] >= 0.05 \
             and not (carve and carve.get(ch, set()) & {x for x in (ref_coord,) if x}):
         return None      # L 档（Sheldon 12-10）：整理本缺位、机器首选空、库首位 cov≥0.99 且领先≥0.05，字形库一路就够，不要求 AI 高把握（人名、目录页判不了文意）
+    # 简繁硬拦（R05 ref_simplified，CV4 12-17，GM3 评审）：与 cv seed_admit.ref_simplified_veto 同一份清单同一个判法（charnorm），改一边必须同改另一边
+    from .charnorm import ref_simplified_hold
+    why = ref_simplified_hold(ch, ref, machine, vision=bool(r.get("prompt_ver") in AI_VISION_VERS or "vision" in ([r.get("ev")] if isinstance(r.get("ev"), str) else list(r.get("ev") or r.get("evidence") or []))))
+    if why:
+        return why
     relax = mid_relax_ok(ch, machine, ref, r, pairs, same, groups)      # 中档放宽只放宽「都 high」，其余闸照过
     conf = r.get("conf")
     if conf not in ("high", "mid", "low") and not relax:

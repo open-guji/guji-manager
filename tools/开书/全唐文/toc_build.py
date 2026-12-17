@@ -31,7 +31,11 @@ for pg,cols in sorted(m.items(),key=lambda x:int(x[0])):
         cov=sum(b.size for b in difflib.SequenceMatcher(None,s,t).get_matching_blocks())/max(1,len(t))
         if best is None or len(s)<=2 or (r<0.4 and cov<0.6 and not (len(t)==len(s) and r>=0.3)): lines.append(''); stat['skip']+=1; continue
         if len(t)>len(s)+2:
-            lines.append(t[:len(s)]); pend=t[len(s):]; stat['split']+=1
+            # 句内片段留空（12-16，CV4 查 22 格目录页参校行错）：配到的是正文里含篇题的整句（如 072:37「兆遂為田獲三狐賦余因應云」），
+            # 篇题不在句首（识别串开头两字出现在 t 的 ≥2 位）就不是长题跨列，写进去参校行必错：留空，不设 pend（该格按无参校走）。
+            k=t.find(s[:2])
+            if k<0 or k>1: lines.append(''); stat['frag']=stat.get('frag',0)+1; continue
+            lines.append(t[k:k+len(s)]); pend=t[k+len(s):]; stat['split']+=1
         else: lines.append(t); stat['title']+=1
     head=f'QTW_TOC_{VOL}_p{pg:04d}'
     sec.append(f'#@ {head}\n'+''.join(l+'\n' for l in lines if l))

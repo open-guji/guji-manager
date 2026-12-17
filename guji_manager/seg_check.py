@@ -80,8 +80,8 @@ RULER_SHARDS = {
     "touching-cuts": "char-segmentation/touching-cuts",
     "solo-notes": "char-segmentation/solo-notes",
 }
-LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "带框线·看图")
-ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "带框线·看图": 1.9, "已钉·复核": 2, "对位（○）": 3,
+LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "单旗CLIP·看图", "带框线·看图")
+ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "单旗CLIP·看图": 1.8, "带框线·看图": 1.9, "已钉·复核": 2, "对位（○）": 3,
          "公用清格": 4, "格高·参校证实": 4.5, "非正文页（不处理）": 4.55, "对位串错·整页": 4.6, "对位串错·无逐列参校": 4.65, "劈字弱·笔画相触": 4.7, "书级提示": 4.8, "已钉": 5}
 
 
@@ -92,10 +92,12 @@ NONBODY_ACT = "非正文页（不处理）"
 def mark_nonbody(rows: list[dict], nonbody: set[tuple[str, int]]) -> int:
     """册配置 `page_kinds` 声明的非正文页（roster／table／cover）上的列：处置改「非正文页（不处理）」，不进需看图、不算结构列
     （Agent 12-15：汉书 32:120 职名页被 seg check 报需钉子；`seg gate` 早就按 page_kinds 不挡，seg check 自己却没认）。
-    `nonbody`＝{(册, 页)}。只动处置为结构类／看图类的行，改前的处置记进「各项」之外的 `原处置` 字段。返回改了几列。"""
+    `nonbody`＝{(册, 页)}。只动处置为结构类／看图类、以及「公用清格」（只有装饰旗 Lh／Lv／FOR 等：表格页的表线、职名页的格线
+    必然落进格框，是整页型误报，不再逐列标；Agent／GM1-B 12-16，新唐书 12 补声明 table 页）的行，改前的处置记进 `原处置` 字段。
+    返回改了几列。"""
     n = 0
     for r in rows:
-        if r["处置"] not in LOOK:
+        if r["处置"] not in LOOK and r["处置"] != "公用清格":
             continue
         b, pg, _ = str(r["列"]).split(":")
         if (b.lstrip("0") or b, int(pg)) in nonbody or (b, int(pg)) in nonbody:
@@ -237,11 +239,12 @@ def seg_causes(products_dir: Path, book: str) -> dict[tuple[int, int], list[tupl
 
 def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], causes: dict, skip: set[int],
               head_pages: int = 0, hint_flags: tuple[str, ...] = (), noref_pages: set[int] | frozenset = frozenset(),
-              clip_end_low: bool = False) -> list[dict]:
+              clip_end_low: bool = False, clip_only_look: bool = True) -> list[dict]:
     """cv 筛查的各张表＋原因码 → 按列一行（列、类、处置、结构分、装饰分、各项、例格）。
     `hint_flags`：这本书只当提示的旗（书级口径，`book_hint_flags`），计数改记 `<旗>_HINT`、不算结构分。
     `clip_end_low`（`seg_check.clip_end_low`，缺省关）：末格 CLIP 且边线压墨为 0 的记 CLIP_LOW、只当提示（殿本 85 册 12 处末格 CLIP 看图全误报；
     真切笔在殿本多不穿墨、边线压墨门槛量过会掉召回，所以不删旗，只降档，CV0 12-02 定）。
+    `clip_only_look`（缺省开，`seg_check.clip_only_look: false` 关）：只有 CLIP（无任何其他结构旗）的列处置改「单旗CLIP·看图」，不排进需钉子（汉书35 人核 7/7 好）。
     `noref_pages`：册配置声明没有逐列参校的页（`noref_pages`），这些页上只有 pair 的对位串错记 ALIGN_NOREF、只当提示。"""
     col: dict = collections.defaultdict(collections.Counter)
     ex: dict = collections.defaultdict(list)
@@ -392,6 +395,9 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "结构", "cv丢笔"
         elif struct and k in pinned:
             cls, act = "结构", "已钉·复核"
+        elif clip_only_look and cn["CLIP"] and struct - cause_n * 2 - cn["CLIP"] * 2 <= 0:
+            # 只带 CLIP（可带 FOR 等装饰旗）的列降档：汉书35 人核 7/7 好（Agent 12-16，CV2 同意只降档不删；CLIP＋任何几何类旗仍走需钉子）
+            cls, act = "结构", "单旗CLIP·看图"
         elif struct - cause_n * 2 > 0:
             cls, act = "结构", "需钉子"
         elif struct:
@@ -904,7 +910,8 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
         stale = {(int(r[1]), int(r[2])) for r in rows.get("pin_stale", []) if r[0] == b}
         pinned = {k for k in pinned_all[b] if (not pages or k[0] in pages) and k not in stale}
         allrows += aggregate(b, rows, pinned, cz, _skip_for(b, skip), head_pages, hint, noref_all.get(b, set()),
-                             clip_end_low=bool(book_config(ws).get("clip_end_low")))
+                             clip_end_low=bool(book_config(ws).get("clip_end_low")),
+                             clip_only_look=book_config(ws).get("clip_only_look", True) is not False)
     n_nb = mark_nonbody(allrows, read_nonbody_for(books, ws))
     allrows.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
     fields = ["列", "类", "处置", "结构分", "装饰分", "各项", "例格"]
