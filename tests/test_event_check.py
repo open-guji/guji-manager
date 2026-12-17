@@ -86,6 +86,8 @@ def lenient(monkeypatch, tmp_path):
     from guji_manager._cv import EventLog
     from guji_manager.feedback import lenient_events as LE
     monkeypatch.setattr(EventLog, "read", EventLog.read)          # 测完还原 cv 原版
+    if hasattr(EventLog, "_read_file"):
+        monkeypatch.setattr(EventLog, "_read_file", EventLog._read_file)
     monkeypatch.setattr(LE, "_INSTALLED", False)
     rp = tmp_path / "runs" / "x.skipped_events.jsonl"
     monkeypatch.setenv(LE.SKIP_ENV, "1")
@@ -189,3 +191,15 @@ def test_admit_candidate_verdict_needs_level():
     d2 = json.loads(_ev(2, nolevel=True, kind="admit_candidate"))
     d2["payload"]["v"] = "note"
     assert check_event(d2) is None
+
+
+def test_lenient_keeps_cv_read_so_decisions_still_merge(lenient):
+    """12-17：整个换掉 EventLog.read 会丢 decisions/（text_decision）的人裁，collect 的 draft 看不见上一趟写的网站票、每趟重写
+    （脉經第2册 H-web-2 重复批）。cv 有 _read_file 时只换「读 events 文件」这一层，read 仍是 cv 原版。"""
+    from guji_manager._cv import EventLog
+    from guji_manager.feedback import lenient_events as LE
+    if not hasattr(EventLog, "_read_file"):
+        pytest.skip("旧 cv 没有 _read_file")
+    orig_read = EventLog.read
+    assert LE.install() is True
+    assert EventLog.read is orig_read
