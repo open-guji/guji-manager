@@ -55,6 +55,7 @@ class PendingReason(str, Enum):
     GLYPH_PENDING = "glyph_pending"
     REF_LACUNA = "ref_lacuna"
     REF_GAP = "ref_gap"
+    REF_SIMPLIFIED = "ref_simplified"    # R05 2026-12-17：放行字是参校本的现代简体字（强简体清单），库首位不是对应繁体，退回待审（seed_admit.ref_simplified_veto）
     REF_NONE_SOLO = "ref_none_solo"      # R04 2026-12-10：本页／列没配参校本、机器字单证据（原落 lib_unrecognized 细分 no_ref）
     REF_OCR_DIFF = "ref_ocr_diff"        # P01 Step6 对位时识别字（字形库首位）就≠参校字（replace 段）；旧名 ref_replaced
     REF_FINAL_DIFF = "ref_final_diff"    # P02 文本对位没给标签、整理本字只来自坐标对位，机器字≠参校字；旧名 ref_mismatch

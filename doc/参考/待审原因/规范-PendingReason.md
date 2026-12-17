@@ -42,6 +42,7 @@
 | R03 | `glyph_pending` | 待收字 | 参校本缺位 | deferred | none | CV4 |
 | R01 | `ref_lacuna` | 参校本缺字 | 参校本缺位 | algo | llm_then_human | CV4 |
 | R02 | `ref_gap` | 参校本这里没字 | 参校本缺位 | llm | llm_then_human | CV4 |
+| R05 | `ref_simplified` | 参校本简体字 | 参校本缺位 | human | human | CV4 |
 | S01 | `seg_page_unaligned` | 整页对不上 | 切分位置 | algo | human | CV2 |
 | S02 | `seg_col_unaligned` | 整列对不上 | 切分位置 | algo | human | CV2 |
 | S03 | `col_width_out_of_band` | 列宽异常 | 切分位置 | algo | human | CV2 |

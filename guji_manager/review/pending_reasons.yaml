@@ -419,6 +419,19 @@ reasons:
     detect: 整理本这位没字，且不成片（不属 S01/S02）
     legacy: {cause: [A9, A1], v2: "R 整理本这位没字·上下文不足"}
     next: "GM4：先判对位没接上还是真无参校；没接上→页级补位重标，真无→人审（库首位分高也不放）"
+  ref_simplified:
+    code: R05
+    category: reference
+    route: human
+    owner: CV4
+    reviewer: human
+    priority: 54
+    label: 参校本简体字
+    hint: 参校本这里是简体字，刻本应是繁体（或刻形本就是简俗写），请看图定字
+    ui: pick
+    detect: cv 第四步放行闸 seed_admit.ref_simplified_veto（缺省开，CV4 12-17）：放行字就是整理本（参校本）字、它在强简体字清单（cv config/dicts/simplified_strong.txt）里，而库首位不是对应繁体（库没认出、库判 diff、或库首位就是它自己且没判 same）→ 退回待审，疑问码 ref_simplified，detail 写「简体字/库首位」如 实/實。库首位是对应繁体且没判 diff 的格不进待审，直接换成繁体放行（evidence.ref_simplified.via=lib_swap）。起因：脉经 2:29:2:13a、4:36:11:4b 参校简体「实」被写进文本，GM2 12-17 全库扫出 186 格现代简体（史汉后三国参校本是殆知阁简体语料）
+    legacy: {}
+    next: "书线／网站待审：看图——刻本是繁体就选繁体；刻形本就是简俗写（脉经粮、热）就认简体；拿不准留着，不要照参校本抄简体"
   ref_none_solo:
     code: R04
     category: reference

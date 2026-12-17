@@ -1,0 +1,1 @@
+- PATCH（12-17，CV4）：新待审原因 R05 `ref_simplified`（参校本简体字，priority 54，route human）：`pending_reason.py` 枚举、`pending_reasons.yaml`、`reasons.py` RULES＋detail（简体字/库首位）、文档 `ref_simplified/README.md`；`collect.release_gate` 开头加简繁硬拦（`charnorm.ref_simplified_hold`，与 cv `seed_admit.ref_simplified_veto` 同一份清单 `config/dicts/simplified_strong.txt`、同一判法）。网站待审卡原因标签表要加一行（Web）。
