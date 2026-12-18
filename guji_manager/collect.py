@@ -1150,6 +1150,10 @@ def _run(cmd: list, env: dict, tries: int = 1) -> int:
     return rc
 
 
+#: 只追加台账：本机有未推改动时要推上去，不能 --force 丢
+LEDGER_PREFIXES = ("feedback/consumed/", "feedback/events/")
+
+
 def _pull(ws: str, env: dict, tries: int = 3) -> int:
     """``guji db pull``。被本机未推的改动挡住、而且**只有 ``output/glyph_store/`` 下的文件**不一致时（字形库以中心库为准；
     缺省不推字形库，本机这些改动是 sync 消费 glyph 事件的副产物，11-30 殿本服务器 v2.jsonl／vol01.jsonl 被挡），
@@ -1162,7 +1166,19 @@ def _pull(ws: str, env: dict, tries: int = 3) -> int:
         from .datastore.workcopy import data_dir, local_changes
         from .datastore.scope import GS
         changed = list(local_changes(_P(ws)))
-        if not changed or any(not str(c).replace("\\", "/").startswith(GS) for c in changed):
+        norm = [str(c).replace("\\", "/") for c in changed]
+        if not norm:
+            return rc
+        ledgers = [c for c in norm if c.startswith(LEDGER_PREFIXES)]
+        if ledgers and all(c.startswith(GS) or c.startswith(LEDGER_PREFIXES) for c in norm):
+            # 12-18 脉经收单连挂：上一趟在 consumed／events 写了台账没推（半途断了），随缓存带进下一轮。
+            # 追加台账是事实记录、不能丢：先 db sync（只追加台账按共同前缀＋库里新行＋本地新行合），再重拉。
+            print(f"  ⚠ db pull 被本机未推台账挡住（{len(ledgers)} 个，如 {ledgers[:3]}）：先 guji db sync 推上去再拉", flush=True)
+            if _run([*GUJI, "db", "sync", "-w", ws], env, 2) == 0:
+                return _run([*GUJI, "db", "pull", "-w", ws], env, 1)
+            print("  ⚠ 补推台账没成，按原失败返回（本机台账原样保留，没有 --force）", flush=True)
+            return rc
+        if any(not c.startswith(GS) for c in norm):
             return rc
         data = data_dir(_P(ws))
         bak = data.parent / f"glyph-bak-{data.name}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d-%H%M%S')}"
