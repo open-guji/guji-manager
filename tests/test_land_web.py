@@ -214,3 +214,14 @@ def test_event_rows_worn_flag():
     assert "no_glyph_lib" not in e["payload"]
     assert not L.same_ruling({"shape": "天"}, _v(no_glyph_lib=True))
     assert L.same_ruling({"shape": "天", "no_glyph_lib": True}, _v())
+
+
+def test_stacked_cell_vote_lands_by_own_u():
+    """叠格（char v0.8，圈十五＝.1 十、.2 五）：每个叠格各有 u、各是一条票；格号带 .n 照收，写事件 key 带 .n、slot 取整格号。"""
+    item = {"ver": 3, "state": "open", "u": 20}
+    assert L.classify(_v(a="27:7:5.2", u=20, char="五"), "1", {"1"}, item, None) is None
+    assert "格号格式不对" in L.classify(_v(a="27:7:5.0", u=20), "1", {"1"}, item, None)
+    assert "格号格式不对" in L.classify(_v(a="27:7:5.10", u=20), "1", {"1"}, item, None)
+    ev = L.event_rows([dict(_v(a="27:7:5.2", u=20, char="五"), _vol="001")], "b1", "r", "2026-12-18T00:00:00Z")[0]
+    t = ev["target"]
+    assert (t["page"], t["col"], t["slot"], t["key"], t["anchor"]["u"]) == (27, 7, 5, "001:27:7:5.2", 20)

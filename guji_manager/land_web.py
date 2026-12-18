@@ -32,7 +32,7 @@ from .u_migrate import book_of_prefix
 from .util import vcs
 from .voter import is_member, may_land, voter_by, voter_tag
 
-A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})$")
+A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
 # 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
 OWNER_ANON = {"010088dcf43c462b": "sheldon"}
 # 不给字的档（GM4 12-05 第三期）：只写人裁事件（网站待审即消失）；图片格（figure 不带 unk）同 collect 落 □，
@@ -319,7 +319,7 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
                                                    ensure_ascii=False).encode()).hexdigest()[:16]
     out = []
     for i, v in enumerate(votes, 1):
-        page, col, slot, _ab = A_RE.match(v["a"]).groups()
+        page, col, slot = A_RE.match(v["a"]).groups()[:3]   # 叠格 .n 与同格号的整格共用 slot，key 里带 .n 区分
         p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or voter_by(v),
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
