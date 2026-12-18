@@ -173,14 +173,24 @@ def iso(ms) -> str:
     return dt.datetime.fromtimestamp(int(ms) / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _landable_voter(v: dict) -> bool:
+    voter = str(v.get("voter") or "")
+    return is_member(voter) or voter in OWNER_ANON
+
+
 def latest_votes(rows: list[dict]) -> list[dict]:
-    last: dict[str, dict] = {}
+    """每条目取最新一张票；但后到的匿名票（不落）不盖住先到的成员／本人票：有成员／本人票就取其中最新的（GM4 12-18，脉经 2 册 5:2:7）。"""
+    by_item: dict[str, list[dict]] = {}
     for r in rows:
         v = r.get("value") or {}
-        k = v.get("item")
-        if k and (k not in last or int(v.get("ts") or 0) >= int(last[k].get("ts") or 0)):
-            last[k] = v
-    return list(last.values())
+        if v.get("item"):
+            by_item.setdefault(v["item"], []).append(v)
+    out = []
+    for vs in by_item.values():
+        vs.sort(key=lambda x: int(x.get("ts") or 0))
+        mine = [x for x in vs if _landable_voter(x)]
+        out.append((mine or vs)[-1])
+    return out
 
 
 def vote_payload(v: dict) -> dict:
