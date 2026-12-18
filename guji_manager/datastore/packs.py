@@ -69,8 +69,8 @@ def _ws_name() -> str:
                      "也没有 workspace.yaml 的 id")
 
 
-#: R2 里的产物包键还按改名前的工作区名存（12-18 中心库殿本工作区 siku-zongmu→96mid1ogzk 时没搬 R2 对象），读写都折回旧键
-R2_WS = {"96mid1ogzk": "siku-zongmu"}
+#: 产物包键 12-18 已随中心库工作区改名搬到 products/96mid1ogzk/（旧键已删），不再折回旧名
+R2_WS: dict[str, str] = {}
 
 
 def _prefix(ws: str, book: str) -> str:
