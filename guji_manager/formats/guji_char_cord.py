@@ -68,8 +68,11 @@ CHAR_SCHEMA_URL_V05 = "https://open-guji.org/schema/char/v0.5.json"     # 有无
 CHAR_SCHEMA_URL_V06 = "https://open-guji.org/schema/char/v0.6.json"
 CHAR_SCHEMA_URL_V07 = "https://open-guji.org/schema/char/v0.7.json"     # 有两字母子列（夹注里再夹双行小注，6ba）才写这一版     # 带字格永久编号 u（u_max、u_retired）才写这一版
 NORM_SCHEMA_URL_V03 = "https://open-guji.org/schema/norm/v0.3.json"     # 带 u 的 norm（顶层改 $schema）
+CHAR_SCHEMA_URL_V08 = "https://open-guji.org/schema/char/v0.8.json"     # 有叠格（一格里上下叠写两字，key 带 .1/.2）才写这一版
+ANNOTATION_SCHEMA_URL = "https://open-guji.org/schema/annotation/v0.1.json"
 CORD_SCHEMA_URL = "https://open-guji.org/schema/cord/v0.1.json"
 CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"
+CORD_SCHEMA_URL_V04 = "https://open-guji.org/schema/cord/v0.4.json"     # 有叠格才写这一版（同 char v0.8）
 CORD_SCHEMA_URL_V03 = "https://open-guji.org/schema/cord/v0.3.json"     # 有两字母子列才写这一版（同 char v0.7）     # 有插图块（marks.figure）才写这一版
 FIG_SCHEMA_URL = "https://open-guji.org/schema/fig/v0.1.json"
 FIG_DEFAULT_ALT = "图形符号"           # 人定是图时没写说明（spec 09 §3.2）
@@ -90,16 +93,19 @@ CHAR_SCHEMA_FILES = {CHAR_SCHEMA_URL: SCHEMA_PATHS["char"], CHAR_SCHEMA_URL_V02:
                      # v0.6 与 norm v0.3 也随 manager 带（guji-format#34 的副本，字格永久编号 u）
                      CHAR_SCHEMA_URL_V06: Path(__file__).with_name("guji_char_v0.6.schema.json"),
                      # v0.7、cord v0.3 随 manager 带（guji-format 215281fb 的副本，两字母子列）
-                     CHAR_SCHEMA_URL_V07: Path(__file__).with_name("guji_char_v0.7.schema.json")}
+                     CHAR_SCHEMA_URL_V07: Path(__file__).with_name("guji_char_v0.7.schema.json"),
+                     CHAR_SCHEMA_URL_V08: Path(__file__).with_name("guji_char_v0.8.schema.json")}
+ANNOTATION_SCHEMA_FILES = {ANNOTATION_SCHEMA_URL: Path(__file__).with_name("guji_annotation_v0.1.schema.json")}
 NORM_SCHEMA_FILES = {NORM_SCHEMA_URL_V03: Path(__file__).with_name("guji_norm_v0.3.schema.json")}
 CORD_SCHEMA_FILES = {CORD_SCHEMA_URL: SCHEMA_PATHS["cord"], CORD_SCHEMA_URL_V02: _FORMATS / "guji_cord_v0.2.schema.json",
-                     CORD_SCHEMA_URL_V03: Path(__file__).with_name("guji_cord_v0.3.schema.json")}
+                     CORD_SCHEMA_URL_V03: Path(__file__).with_name("guji_cord_v0.3.schema.json"),
+                     CORD_SCHEMA_URL_V04: Path(__file__).with_name("guji_cord_v0.4.schema.json")}
 KEYS = ("cv", "lines")
 
 _REGION_KINDS = ("body", "banxin", "margin")
 _MARK_KINDS = ("blank", "seal", "excluded")      # pages.json 里认的；`figure` 由 regions 另加
 _JZ_SUFFIX = {"jz_r": "a", "jz_l": "b"}
-_KEY_RE = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]{0,2})$")
+_KEY_RE = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]{0,2})(?:\.([1-9]))?$")
 
 
 def parse_key(a: str) -> tuple[int, int, int, str]:
@@ -107,6 +113,12 @@ def parse_key(a: str) -> tuple[int, int, int, str]:
     if not m:
         raise ValueError(f"格位 key 不对：{a!r}")
     return int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+
+
+def stack_of(a: str) -> int | None:
+    """格位 key 末尾的叠格序号（`27:7:5.2` → 2；没有叠格后缀 → None）。"""
+    m = _KEY_RE.match(a or "")
+    return int(m.group(5)) if m and m.group(5) else None
 
 
 def _col_no(col: Any) -> int | None:
@@ -670,7 +682,10 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
     has_guess_c = any("guess_c" in c for p in char_pages for col in p["columns"] for c in col["cells"])
     has_unk = any("unk" in c for p in char_pages for col in p["columns"] for c in col["cells"])
     has_nest = any(len(parse_key(c["a"])[3]) > 1 for p in char_pages for col in p["columns"] for c in col["cells"])
-    char = {"$schema": (CHAR_SCHEMA_URL_V07 if has_nest else CHAR_SCHEMA_URL_V06 if uids is not None else CHAR_SCHEMA_URL_V05 if has_unk
+    has_stack = any(stack_of(c["a"]) for p in char_pages for col in p["columns"] for c in col["cells"])
+    if has_stack and uids is None:
+        raise ValueError("有叠格（key 带 .1/.2）：char v0.8 要字格身份账 u——册先 guji uid advance，别带 --no-uid")
+    char = {"$schema": (CHAR_SCHEMA_URL_V08 if has_stack else CHAR_SCHEMA_URL_V07 if has_nest else CHAR_SCHEMA_URL_V06 if uids is not None else CHAR_SCHEMA_URL_V05 if has_unk
                         else CHAR_SCHEMA_URL_V03 if has_fig else CHAR_SCHEMA_URL_V02 if has_guess_c else CHAR_SCHEMA_URL),
             "version": version, **head}
     if uids is not None:
@@ -705,7 +720,7 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
         rep["u_revived"] = revived
     char["pages"] = char_pages
     has_block = any(m["kind"] == "figure" for p in cord_pages for m in p.get("marks", []))
-    cord = {"$schema": CORD_SCHEMA_URL_V03 if has_nest else CORD_SCHEMA_URL_V02 if has_block else CORD_SCHEMA_URL, **head, "pages": cord_pages}
+    cord = {"$schema": CORD_SCHEMA_URL_V04 if has_stack else CORD_SCHEMA_URL_V03 if has_nest else CORD_SCHEMA_URL_V02 if has_block else CORD_SCHEMA_URL, **head, "pages": cord_pages}
     norm_out = ({"$schema": NORM_SCHEMA_URL_V03} if uids is not None else {"schema": NORM_SCHEMA}) | {
         **head, "table": (norm or {}).get("table"), "items": norm_items}
     out = {f"{chapter}.char.json": char, f"{chapter}.cord.json": cord, f"{chapter}.norm.json": norm_out}
@@ -956,6 +971,8 @@ def first_choice(cell: dict) -> tuple[str | None, str]:
 def char_schema_for(char: dict) -> str:
     """按 char 里实际用到的写法取最低的 `$schema`：带 u v0.6，无法识别字 v0.5，图片格／图列 v0.3，阙文推测字 v0.2，否则 v0.1（不再写 v0.4）。"""
     cells = [c for p in char.get("pages") or [] for col in p.get("columns") or [] for c in col.get("cells") or []]
+    if any(stack_of(c.get("a") or "") for c in cells):
+        return CHAR_SCHEMA_URL_V08                          # 叠格（key 带 .1/.2）只有 v0.8 认
     if any(len(parse_key(c.get("a") or "")[3]) > 1 for c in cells if _KEY_RE.match(c.get("a") or "")):
         return CHAR_SCHEMA_URL_V07                          # 两字母子列（嵌套小注）只有 v0.7 认
     if "u_max" in char or any("u" in c for c in cells):     # 带 u 的 char 只能是 v0.6（以前降成 v0.1，book-text 升版拦）
@@ -1118,8 +1135,9 @@ def validate(obj: dict, kind: str) -> list[str]:
     """按 guji-format 的 JSON Schema 校验（`kind` = char / cord / fig）。char、cord 按它自己的 `$schema` 取版本
     （char v0.1–v0.4，cord v0.1／v0.2），认不出的按 v0.1。"""
     import jsonschema
-    files = {"char": CHAR_SCHEMA_FILES, "cord": CORD_SCHEMA_FILES, "norm": NORM_SCHEMA_FILES}.get(kind, {})
-    path = files.get(obj.get("$schema"), SCHEMA_PATHS.get(kind) or NORM_SCHEMA_FILES[NORM_SCHEMA_URL_V03])
+    files = {"char": CHAR_SCHEMA_FILES, "cord": CORD_SCHEMA_FILES, "norm": NORM_SCHEMA_FILES,
+             "annotation": ANNOTATION_SCHEMA_FILES}.get(kind, {})
+    path = files.get(obj.get("$schema"), SCHEMA_PATHS.get(kind) or NORM_SCHEMA_FILES.get(obj.get("$schema")) or NORM_SCHEMA_FILES[NORM_SCHEMA_URL_V03])
     schema = json.loads(path.read_text(encoding="utf-8"))
     v = jsonschema.Draft202012Validator(schema)
     return [f"{'/'.join(map(str, e.path))}: {e.message}" for e in v.iter_errors(obj)]

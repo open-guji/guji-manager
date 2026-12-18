@@ -141,6 +141,8 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
     admit_raw = read_decide(store, book, key)
     admit_by_id = {r.id: r for c in admit_raw.columns for r in c.chars} if admit_raw else {}
     cands = _candidates(store, book, key)
+    from ..stacked import stacks_of           # 叠格：圈内读出叠写（十五）的格导成 .1/.2 两个字；没开圈内读字时表恒空
+    stacks = stacks_of(chars, W) if chars is not None else {}
 
     # ── 图像与来历 ──
     rows = {s: _manifest_row(store, book, s, key) for s in STEPS}
@@ -232,6 +234,27 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             # 人钉整列把夹注格 kind 写成裸 jiazhu（带 sub a/b）时按 sub 认回（全唐文 115 p113，同 render_page）
             kind = f"jiazhu_{s.sub[-1]}" if s.kind == "jiazhu" and s.sub and s.sub[-1] in ("a", "b") else s.kind   # 两字母子列（嵌套小注）按最里一层
             lane = LANE_OF_KIND.get(kind, "main")
+            st = stacks.get(s.id)
+            if st is not None and not s.human:        # 人已给字的格不动（人裁优先）
+                for kid, kb, kg in zip(st.ids(), st.boxes(), st.glyphs):
+                    i = len(text)
+                    text.append(kg)
+                    runs = col["runs"]
+                    if runs and runs[-1]["lane"] == lane and runs[-1]["text"][1] == i:
+                        runs[-1]["text"][1] = i + 1
+                    else:
+                        runs.append({"lane": lane, "text": [i, i + 1]})
+                    gk = {"id": mint_id("g", page_id, kid, cells_sha), "text": [i, i + 1],
+                          "box": kb, "col": cid, "lane": lane, "slot": s.slot,
+                          "cv_id": kid, "glyph_id": glyph_ids.get(kid),
+                          "by": {"box": "cv" if kb else None, "text": "cv"},
+                          "method": "cv:ring_read", "review": "pending", "conf": None, "channel": "ring_read",
+                          "flags": ["ring_read"] + (["ring_unsure"] if st.unsure else []),
+                          "ext": {"cv": {"channel": "ring_read", "doubts": [],
+                                         "ring": {"text": "".join(st.glyphs), "score": st.score, "margin": st.margin,
+                                                  "alts": [list(a) for a in st.alts]}}}}
+                    glyphs.append(gk)
+                continue
             i = len(text)
             if s.char is None:                 # 不知道原字：v0.2 写可见的「□」并记进页上 lacuna
                 text.append(LACUNA_CHAR)
