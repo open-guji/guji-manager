@@ -77,6 +77,7 @@ def stacks_of(chars, W: int | None) -> dict[str, Stack]:
 
 def page_stacks(store, book: str, page: int, W: int | None = None) -> dict[str, Stack]:
     """一页的叠写表；没有字块产物、或没开圈内读字 → 空。"""
+    import open_guji_cv.steps  # noqa: F401 —— 注册各步的产物种类（读 char_index 视图要用）
     from ._cv import Borders, page_key, read_view
     key = page_key(page)
     chars = read_view(store, book, "cell_shrink", key, "char_index")
