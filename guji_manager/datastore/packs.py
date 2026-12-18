@@ -69,8 +69,12 @@ def _ws_name() -> str:
                      "也没有 workspace.yaml 的 id")
 
 
+#: R2 里的产物包键还按改名前的工作区名存（12-18 中心库殿本工作区 siku-zongmu→96mid1ogzk 时没搬 R2 对象），读写都折回旧键
+R2_WS = {"96mid1ogzk": "siku-zongmu"}
+
+
 def _prefix(ws: str, book: str) -> str:
-    return f"products/{ws}/{book}"
+    return f"products/{R2_WS.get(ws, ws)}/{book}"
 
 
 def _call(src, method: str, key: str, bucket: str | None = None, **kw):
@@ -275,7 +279,7 @@ def _after_push(book: str, label: str, root, steps) -> None:
 def list_packs(book: str | None = None, src=None) -> list[dict]:
     src = src or _client()
     ws = _ws_name()
-    pre = _prefix(ws, book) + "/" if book else f"products/{ws}/"
+    pre = _prefix(ws, book) + "/" if book else f"products/{R2_WS.get(ws, ws)}/"
     rows = src._call("GET", "/v1/packs", query={"bucket": _bucket(src), "prefix": pre})["packs"]
     out = []
     for r in rows:

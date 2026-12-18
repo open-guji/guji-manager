@@ -48,7 +48,7 @@ from . import diagnose
 from .volkey import label_key
 from .taxonomy import BIG, FIX, SUBS, _c, _grp_id, _ref, _tok, cause_of, cell_pos, classify, conc_tag
 
-DEFAULT_WS, DEFAULT_TEXT = "siku-zongmu", "96mid1ogzk"
+DEFAULT_WS, DEFAULT_TEXT = "96mid1ogzk", "96mid1ogzk"
 
 
 def parse_vols(spec: str | None) -> set[int] | None:

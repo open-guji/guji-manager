@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 DIAN, QTW = "96mid1ogzk", "995ejelvk0"
-WS_BOOK = {"siku-zongmu": DIAN, DIAN: DIAN, QTW: QTW}
+WS_BOOK = {"siku-zongmu": DIAN, DIAN: DIAN, QTW: QTW}  # siku-zongmu 是 12-18 前的旧工作区名
 
 
 def enabled() -> bool:

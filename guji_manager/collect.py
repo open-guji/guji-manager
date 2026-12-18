@@ -2417,7 +2417,7 @@ def default_text_id(ws: Path) -> str:
         wid = str((cfg or {}).get("id") or "")
     except Exception:  # noqa: BLE001
         pass
-    if wid == "siku-zongmu" or "siku" in Path(ws).name:
+    if wid in ("siku-zongmu", DIANBEN_ID) or "siku" in Path(ws).name:
         return DIANBEN_ID
     raise SystemExit(f"✗ 工作区 {Path(ws).name} 取不到书 ID（workspace.yaml 没有 text_id，目录名也不带书 id，也不是殿本）：请给 --text-id")
 
