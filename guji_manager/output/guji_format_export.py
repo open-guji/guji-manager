@@ -229,6 +229,16 @@ def main(argv=None) -> int:
             print(f"   ⚠ 旧版已作废、本次又出现在格里的 u {len(rv)} 个（账与 book-text 不一致，请报 CV0）："
                   + "、".join(map(str, rv[:20])))
         cc.write_files(new, a.out)
+        if uids is not None:        # 标注层（圈、书名框；没开框检测的册没有 in_frame，不出文件）
+            from . import annotation_export as ae
+            from .._cv import ProductStore
+            char_doc = new[f"{a.chapter}.char.json"]
+            ann = ae.build(char_doc, ae.read_frames(ProductStore(products) if products else ProductStore(), a.book,
+                                                    [p["page"] for p in char_doc["pages"]]))
+            wrote = ae.write(Path(a.out) / f"{a.chapter}.annotation.json", ann)
+            if wrote:
+                print(f"   标注层：{len(ann['annotations'])} 条（圈 {sum(x['kind'] == 'circle' for x in ann['annotations'])}、"
+                      f"书名框 {sum(x['kind'] == 'shuming' for x in ann['annotations'])}）→ {a.chapter}.annotation.json")
         _write_gaps(a, plist)
         st = cc.stats(new[f"{a.chapter}.char.json"], new[f"{a.chapter}.cord.json"])
         fr = rep["figures"]

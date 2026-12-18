@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-guji.org/schema/annotation/v0.1.json",
+  "title": "GujiAnnotation",
+  "description": "标注层 (guji-annotation v0.1，草案)：外挂在一段字上的标记（现登记 type=frame：圈、书名框、方框），book-text original 每章一份（有标注的章才有）；字本身写在 char，标注只记锚点（字格永久编号 u）与校验字 text",
+  "type": "object",
+  "required": [
+    "$schema",
+    "book_id",
+    "volume",
+    "annotations"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "book_id": {
+      "type": "string"
+    },
+    "volume": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "annotations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "kind",
+          "text",
+          "anchor",
+          "u_start",
+          "u_end"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^n\\d{5}$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "frame"
+            ],
+            "description": "大类，白名单；新类型先登记到规范再加"
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "description": "该大类下的形态，取值随 type"
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "description": "用意，取值随 type＋kind"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "校验字：anchor 起止之间各格的 c 按读序拼接"
+          },
+          "anchor": {
+            "type": "object",
+            "required": [
+              "start",
+              "end"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "pattern": "^\\d+:\\d+:-?[1-9]\\d*(?:[ab]{1,2})?(?:\\.[1-9])?$"
+              },
+              "end": {
+                "type": "string",
+                "pattern": "^\\d+:\\d+:-?[1-9]\\d*(?:[ab]{1,2})?(?:\\.[1-9])?$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "u_start": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "u_end": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "source": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "frame"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "circle",
+                    "shuming",
+                    "square",
+                    "other"
+                  ]
+                },
+                "role": {
+                  "enum": [
+                    "stroke_count",
+                    "zeng"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "role"
+              ]
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "const": "circle"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "other"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "required": [
+                "note"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": false
+}
