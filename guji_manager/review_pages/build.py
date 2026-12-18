@@ -176,8 +176,66 @@ def font_subset_css(data: dict, fonts: list[str]) -> tuple[str, list[str]]:
     if fam:
         # 字体顺序（Sheldon 11-10 定）：先用系统原字体（大陆标准字形：Noto Serif SC／Songti SC／SimSun），
         # 内嵌的全字库子集（Jigmo、I.Ming，非大陆标准字形）只排在后面，给系统字体没有的冷僻字兜底
-        css.append(":root{--font-glyph:\"Noto Serif SC\",\"Songti SC\",\"SimSun\",%s,serif}" % ",".join(fam))
+        css.append(":root{--font-glyph:\"Noto Serif SC\",\"Songti SC\",\"SimSun\",\"SimSun-ExtB\",\"MingLiU-ExtB\",\"HanaMinB\",\"Jigmo\",%s,serif}" % ",".join(fam))
     return "".join(css), sorted(c for c in left if is_rare(c))
+
+
+def _jigmo_extra() -> list[str]:
+    """NOF 字渲 PNG 兜底用的 Jigmo／Jigmo2／Jigmo3（CC0）：GUJI_FONT_DIR、cv 旁 fonts/（jigmo/ 子目录或平铺）。找不到返回空表。"""
+    import os
+    import importlib.util
+    cands = [os.environ.get("GUJI_FONT_DIR")]
+    spec = importlib.util.find_spec("open_guji_cv")
+    if spec and spec.origin:
+        cands.append(str(Path(spec.origin).resolve().parent.parent / "fonts"))
+    out: list[str] = []
+    for d in cands:
+        if d and Path(d).is_dir():
+            for sub in ("jigmo", ""):
+                for n in ("Jigmo.ttf", "Jigmo2.ttf", "Jigmo3.ttf"):
+                    p = Path(d) / sub / n
+                    if p.exists() and str(p) not in out:
+                        out.append(str(p))
+    return out
+
+
+def nofont_pngs(nofont: list[str], fonts: list[str] | None, size: int = 56) -> dict[str, str]:
+    """NOF（内嵌字体都没有的生僻字）用 Jigmo 等字体渲成小 PNG（data URI），页上显示图、U+ 码留作小字（用户 12-17）。
+    先试本页已给的字体，再试 Jigmo／Jigmo2／Jigmo3；谁都没有的字不在返回里（页上仍只显码位）。没有 PIL 返回空。"""
+    if not nofont:
+        return {}
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return {}
+    import base64, io
+    paths = list(dict.fromkeys([*(fonts or []), *_jigmo_extra()]))
+    out: dict[str, str] = {}
+    left = list(nofont)
+    for fp in paths:
+        if not left:
+            break
+        try:
+            ft = ImageFont.truetype(fp, size)
+            try:
+                from fontTools.ttLib import TTFont
+                cm = TTFont(fp, lazy=True).getBestCmap()
+            except Exception:
+                cm = None          # 没 fonttools：只看渲出来有没有墨
+        except Exception:
+            continue
+        nxt = []
+        for ch in left:
+            if cm is not None and ord(ch) not in cm:
+                nxt.append(ch); continue
+            im = Image.new("L", (size + 8, size + 8), 255)
+            ImageDraw.Draw(im).text((4, 4), ch, font=ft, fill=0)
+            if im.getbbox() is None or im.point(lambda v: 255 - v).getbbox() is None:
+                nxt.append(ch); continue
+            buf = io.BytesIO(); im.save(buf, "PNG")
+            out[ch] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+        left = nxt
+    return out
 
 
 def font_warn(n_chars: int, nofont: list[str], fonts: list[str] | None) -> str | None:
@@ -329,7 +387,10 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         if fonts:   # 页上字（字头）子集化内嵌；字体都没有的字页上显示码位
             font_css, nofont = font_subset_css({"chars": sorted(chars)}, fonts)
             data["font_css"], data["nofont"] = font_css, nofont
-            data["font_warn"] = font_warn(len(chars), nofont, fonts)
+            pngs = nofont_pngs(nofont, fonts)
+            if pngs:    # 缺字体的字用 Jigmo 渲成小图内嵌，页上显示图＋小字码位
+                data["nofont_png"] = pngs
+            data["font_warn"] = font_warn(len(chars), [c for c in nofont if c not in pngs], fonts)
         stat = {"tiles": len(tiles), "chars": len(chars), "pages": -(-len(tiles) // pp)}
     elif page_type == "codepoint":
         pp = per_page or 8

@@ -6,7 +6,7 @@
   --bg:#f5f4f0; --panel:#ffffff; --fg:#1d1f1c; --muted:#6d716a; --line:#dcdad2; --tile:#ffffff;
   --accent:#2f5d50; --accent-fg:#ffffff; --ok:#2f7d4f; --bad:#b3372c; --bad-bg:#f8e1de;
   --font-ui:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-  --font-glyph:"Noto Serif SC","Songti SC","SimSun",serif;
+  --font-glyph:"Noto Serif SC","Songti SC","SimSun","SimSun-ExtB","MingLiU-ExtB","HanaMinB","Jigmo",serif;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#171a18; --panel:#202421; --fg:#e7e9e4; --muted:#9aa096; --line:#333832; --tile:#262b27;
@@ -44,6 +44,7 @@ dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);c
 dialog::backdrop{background:rgba(0,0,0,.4)}
 /*FONT_CSS*/
 .nofont{font:600 10px/1.2 var(--font-ui);color:var(--muted)}
+.nofimg{display:flex;flex-direction:column;align-items:center;gap:1px}.nofimg img{height:30px;width:30px;background:#fff;border-radius:3px}
 </style>
 <header>
   <div><h1>字形快审表</h1><div class="sub" id="sub"></div></div>
@@ -78,7 +79,7 @@ function render(){
   for(const [id,ch,cov,src] of D.tiles.slice(st.page*P,(st.page+1)*P)){
     const b=document.createElement("button");b.className="tile"+(isBad(id)?" bad":"");b.title=id;b.setAttribute("aria-label",`${ch} ${id}`);
     const w=document.createElement("div");w.className="img";const im=document.createElement("img");im.src=src;im.alt=ch;w.appendChild(im);
-    const c=document.createElement("div");c.className="c";if(NOF.has(ch)){c.textContent="U+"+ch.codePointAt(0).toString(16).toUpperCase();c.classList.add("nofont")}else c.textContent=ch;
+    const c=document.createElement("div");c.className="c";if(NOF.has(ch)){const u="U+"+ch.codePointAt(0).toString(16).toUpperCase(),pg=(D.nofont_png||{})[ch];if(pg){c.classList.add("nofimg");const gi=document.createElement("img");gi.src=pg;gi.alt=ch;const us=document.createElement("span");us.className="nofont";us.textContent=u;c.append(gi,us)}else{c.textContent=u;c.classList.add("nofont")}}else c.textContent=ch;
     const m=document.createElement("div");m.className="m";m.textContent=cov.toFixed(2);
     b.append(w,c,m);b.onclick=()=>{const bad=!isBad(id);S.set(id,{bad:bad?1:0},"click");b.classList.toggle("bad",bad);stat()};
     frag.appendChild(b);

@@ -1,0 +1,1 @@
+- PATCH（12-18，GM2，用户反馈 GUJI-793）：字形快审表（char_grid）里本机字体都没有的生僻字（如 𫑮 U+2B46E、𨚫 U+286AB、𧿶 U+27FF6）不再只显码位：出页时用 Jigmo／Jigmo2／Jigmo3（CC0，GUJI_FONT_DIR 或 cv 旁 fonts/，缺了先 `guji font fetch`）渲成小 PNG 内嵌，码位留作小字；CSS 字体栈补 SimSun-ExtB／MingLiU-ExtB／HanaMinB／Jigmo 兜底（`_common.css`、char_grid、review_grid 同步）。字体都没有的字仍显码位、红条只计这类。**指纹变更：无**。

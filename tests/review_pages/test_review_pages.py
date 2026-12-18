@@ -903,3 +903,21 @@ def test_char_card_writes_u(tmp_path, monkeypatch):
     assert '"u_of"' in h and "uOf(c,s)!=null?{u:uOf(c,s)}:{}" in h and "{u_of:c.u_of}" in h
     cs = json.loads(out.with_suffix(".cards.json").read_text(encoding="utf-8"))
     assert cs[0]["u_of"]["vol01:1:1:1"] == 11
+
+
+def test_nofont_png_fallback(tmp_path, monkeypatch):
+    """用户 12-17：NOF 字有 Jigmo 就渲成小 PNG 内嵌（页上显图＋U+ 小字），没有字体的字仍显码位。"""
+    import pytest
+    pytest.importorskip("PIL")
+    from guji_manager.review_pages import build as b
+    fs = b._bundled_fonts()
+    if not fs:
+        pytest.skip("no bundled font")
+    j3 = "\U00031350"          # 扩展 G，自带 Jigmo3 有
+    r = b.nofont_pngs([j3, "\U0010FFFD"], fs)
+    assert list(r) == [j3] and r[j3].startswith("data:image/png;base64,")
+    monkeypatch.setattr(b, "font_subset_css", lambda data, fonts: ("", [j3]))
+    out = tmp_path / "g.html"
+    b.build("char_grid", [{"id": "001:1:1:1", "pre": j3, "cov": .9, "img": None, "n": 1}], "b", out, fonts=fs)
+    html = out.read_text(encoding="utf-8")
+    assert '"nofont_png"' in html and "nofimg" in html and "SimSun-ExtB" in html
