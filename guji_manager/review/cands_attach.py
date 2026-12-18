@@ -64,7 +64,7 @@ def cands_for_cells(card: dict, cand50: list[list], fam_of: dict[str, str], left
             rank = {"ran": True, "ranked": [[c, round(f, 4), round(sims[c], 4), None if lp is None else round(lp, 3)]
                                             for c, f, lp in fuse(pool, sem, w)[:topk]]}
     ref = (card.get("ref") or {}).get("char")
-    return build_cands(final, rank, ref, by=by)
+    return build_cands(final, rank, ref, by=by, hint=card.get("refh"))
 
 
 def gc_params(ctx) -> dict:
@@ -201,5 +201,6 @@ def cards_of_items(book: str, items: list[dict]) -> list[dict]:
         cand = [[x["c"], x["s"]] for x in (d.get("lib_top") or []) if isinstance(x, dict) and x.get("c") and x.get("s") is not None]
         out.append({"id": f"{book}:{r['cell']}", "page": int(m[1]), "col": int(m[2]), "slot": int(m[3]), "sub": m[4],
                     "u": r.get("u"), "ref": {"char": ref} if isinstance(ref, str) and len(ref) == 1 else None,
+                    "refh": d.get("refh"),
                     "db": {"candidates": cand}})
     return out

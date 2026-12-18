@@ -94,3 +94,14 @@ def test_book_causes_reads_glyph_db_for_f0(tmp_path):
     con.close()
     assert {k: v["cause"] for k, v in book_causes(tmp_path, "v").items()} == {"1:1:1": "F", "1:1:2": "F"}
     assert {k: v["cause"] for k, v in book_causes(tmp_path, "v", glyph_db=db).items()} == {"1:1:1": "F0", "1:1:2": "F"}
+
+
+def test_page_facts_gives_fill_hint_only_when_no_ref_char():
+    """补缺本读法（align_ref.ref_hint）进 `refh`，只给候选字；有整理本字（refc）的格不给。"""
+    from guji_manager.review.causes import page_facts
+    seed = {"columns": [{"chars": [
+        {"id": "v:1:1:1", "admit": False}, {"id": "v:1:1:2", "admit": False}, {"id": "v:1:1:3", "admit": False}]}]}
+    align = {"chars": [{"id": "v:1:1:1", "align_char": "乙"}], "coord": [],
+             "ref_hint": {"v:1:1:1": "丙", "v:1:1:2": "𠃑", "v:1:1:3": "ab"}}
+    f = page_facts(seed, align)
+    assert f["v:1:1:1"] == {"refc": "乙"} and f["v:1:1:2"] == {"refh": "𠃑"} and f["v:1:1:3"] == {}
