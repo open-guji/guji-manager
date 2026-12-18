@@ -334,14 +334,11 @@ def publish_batch(books: list[str], text_id: str, retries: int = 2) -> str:
     return concl
 
 
-def progress_script(cv: Path | None) -> Path | None:
-    """progress_report.py 在哪：先找本仓 `tools/zhengli/`（2026-12-04 从 cv `scripts/zhengli/` 搬来），
-    没有（manager 不是源码检出）再退回旧 cv 路径；过渡期两边都能跑。"""
-    for p in (Path(__file__).resolve().parents[2] / "tools" / "zhengli" / "progress_report.py",
-              cv / "scripts" / "zhengli" / "progress_report.py" if cv else None):
-        if p is not None and p.exists():
-            return p
-    return None
+def progress_script(cv: Path | None = None) -> Path | None:
+    """progress_report.py 在哪：本仓 `tools/zhengli/`（2026-12-04 从 cv `scripts/zhengli/` 搬来；
+    cv 旧路径转发壳 12-18 起不再回退）。manager 不是源码检出时找不到，返回 None。"""
+    p = Path(__file__).resolve().parents[2] / "tools" / "zhengli" / "progress_report.py"
+    return p if p.exists() else None
 
 
 def refresh_progress(books: list[str], text_id: str, cv: Path | None, state: dict) -> None:
