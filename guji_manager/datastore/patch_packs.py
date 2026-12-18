@@ -39,7 +39,7 @@ KEY_RE = re.compile(r"^derived/patch/(?P<ws>[^/]+)/(?P<book>[^/]+)/(?P<page>p\d{
 _NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.~+-]*\.png$")
 
 
-_R2_WS = {"96mid1ogzk": "siku-zongmu"}  # R2 键沿用改名前的工作区名（见 packs.R2_WS）
+_R2_WS: dict[str, str] = {}  # 12-18 补丁包键已搬到 derived/patch/96mid1ogzk/，不再折回旧名
 
 
 def _pk(page: int) -> str:
