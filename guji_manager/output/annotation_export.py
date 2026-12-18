@@ -106,6 +106,7 @@ def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "c
 
 def read_frames(store, book: str, pages) -> dict[int, list[dict]]:
     """各页产物里的框（cell_shrink 字块的 in_frame；没开框检测的册恒空）。"""
+    from .._cv import steps as _steps  # noqa: F401 —— 注册各步的产物种类（读 char_index 视图要用），单独调本函数时也要
     from .._cv import page_key, read_view
     out: dict[int, list[dict]] = {}
     for p in pages:
