@@ -307,7 +307,7 @@ def test_char_card_cands(tmp_path):
     items = [dict(id="005:142:7:3", pre="邯", ctx="西歸【□】鄘風", cands=[["邯", "字体"], ["邸", "Paddle"], ["⿰甘阝", "IDS"]])]
     st = build("char_card", items, "995ejelvk0", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert st["tpl_version"] == "1.6.9" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
+    assert st["tpl_version"] == "1.6.10" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
 
 
 def test_char_card_ref_img(tmp_path):
@@ -330,7 +330,7 @@ def test_char_card_font_subset(tmp_path):
     items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
     st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, fonts=[])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert "GujiSub" not in html and st["tpl_version"] == "1.6.9"
+    assert "GujiSub" not in html and st["tpl_version"] == "1.6.10"
     css, left = font_subset_css({"c": "卿"}, [])
     assert css == "" and left == []          # 常用字内嵌没有也不标码位（交给看页机器的系统字体）
     css, left = font_subset_css({"c": "卿\U00020001\u3401"}, [])
@@ -921,3 +921,16 @@ def test_nofont_png_fallback(tmp_path, monkeypatch):
     b.build("char_grid", [{"id": "001:1:1:1", "pre": j3, "cov": .9, "img": None, "n": 1}], "b", out, fonts=fs)
     html = out.read_text(encoding="utf-8")
     assert '"nofont_png"' in html and "nofimg" in html and "SimSun-ExtB" in html
+
+
+def test_char_card_next_ok_flag(tmp_path):
+    """1.6.10：--next-ok 只在难认字页（rest_ok=False）生效；点下一页时没点过的格记对。"""
+    from guji_manager.review_pages.build import build
+    items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
+    st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, next_ok=True, fonts=[])
+    html = (tmp_path / "p.html").read_text(encoding="utf-8")
+    assert '"next_ok": true' in html or '"next_ok":true' in html
+    assert "markRestOk" in html
+    st2 = build("char_card", items, "b", tmp_path / "q.html", rest_ok=True, next_ok=True, fonts=[])
+    h2 = (tmp_path / "q.html").read_text(encoding="utf-8")
+    assert '"next_ok": false' in h2 or '"next_ok":false' in h2

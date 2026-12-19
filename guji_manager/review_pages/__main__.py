@@ -73,6 +73,7 @@ def main(argv=None):
     p.add_argument("--mode", choices=["check"], help="gold_sample：check＝核对模式（显示机器答案，只点对/错填字/看不清）")
     p.add_argument("--exclude", nargs="*", default=[], help="已录入格号文件（json 列表/jsonl/每行一个）")
     p.add_argument("--no-rest-ok", action="store_true", help="char_card：不要「本页其余都对」，没点的格不算对（难认字页）")
+    p.add_argument("--next-ok", action="store_true", help="char_card 难认字页（配 --no-rest-ok）：点「下一页」时本页没点过的格算对（1.6.10，用户 12-19 定）")
     p.add_argument("--skip-seg-gate", default="", metavar="理由",
                    help="char_card／char_grid：越过出页前切分硬闸（要写理由，记进工作区 seg-hardgate/skipped.log）；硬闸见 guji pipeline seg hardgate")
     p.add_argument("--allow-missing-u", action="store_true",
@@ -188,7 +189,7 @@ def main(argv=None):
             print(f"按文意判字组撤掉 {n_wenyi} 项（--skip-groups {a.skip_groups}）", file=sys.stderr)
         print(json.dumps(build_mod.build(a.type, items, a.book, a.out,
                                          a.per_page, a.per_card, a.hint,
-                                         build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok,
+                                         build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok, next_ok=a.next_ok,
                                          fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None),
                                          ink_fit=a.ink_fit, allow_missing_u=a.allow_missing_u),
                          ensure_ascii=False))

@@ -322,7 +322,7 @@ def trad_table() -> dict[str, list[str]]:
 
 def build(page_type: str, items: list[dict], book: str, out, per_page: int | None = None, k: int = 5,
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
-          include_labeled: bool = False, box: int | None = None, rest_ok: bool = True,
+          include_labeled: bool = False, box: int | None = None, rest_ok: bool = True, next_ok: bool = False,
           fonts: list[str] | None = None, ink_fit: bool | None = None, allow_missing_u: bool = False) -> dict:
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
     rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。
@@ -367,7 +367,7 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         rows = [_row(r) for r in items]
         cs = cards_mod.build_cards(rows, k, solo=not rest_ok)
         pp = per_page or (24 if not rest_ok else 8)
-        data = {"book": book, "per_page": pp, "cards": cs, "n_cells": sum(c["n"] for c in cs), "rest_ok": rest_ok,
+        data = {"book": book, "per_page": pp, "cards": cs, "n_cells": sum(c["n"] for c in cs), "rest_ok": rest_ok, "next_ok": bool(next_ok and not rest_ok),
                 "n_excluded": n0 - len(items)}
         if fonts:   # 本页用到的字子集化内嵌（1.5.1）；字体都没有的字页上显示码位，不留空白
             font_css, nofont = font_subset_css({"cards": cs}, fonts)
