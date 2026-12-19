@@ -201,3 +201,21 @@ def copy_workspaces(src, dst, wss: list[str], *, with_changes: bool = False, reu
                              before=_imports_for)
     stats.setdefault("imports", 0)
     return stats
+
+
+#: 远程实验分支复制超过这个行数（估算，不含 changes 历史）要显式 --yes-cost：D1 每写 1 行计费，二级索引更贵
+REMOTE_COPY_MAX_ROWS = 2_000_000
+
+
+def estimate_copy_rows(src, wss: list[str], *, with_changes: bool = False) -> dict[str, int]:
+    """复制这些工作区会写多少行（按 main 上各表该工作区的行数数，每张表一次 count，读量约等于行数）。"""
+    cur = src.cursor()
+    out: dict[str, int] = {}
+    for t, cols in _tables(cur):
+        if "ws" not in cols or t in ("imports",) or (t == "changes" and not with_changes):
+            continue
+        cur.execute(f'SELECT count(*) FROM "{t}" WHERE ws = ANY(%s)', (wss,))
+        n = int(cur.fetchone()[0])
+        if n:
+            out[t] = n
+    return out

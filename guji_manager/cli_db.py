@@ -462,6 +462,24 @@ def cmd_db(args) -> None:
         op = args.args[0] if args.args else "list"
         if op == "list":
             _print(src.branches())
+        elif op == "local-copy":
+            # 把工作区从 main 复制进「本机节点」（worker/local/serve.mjs 起的本机 Worker＋SQLite，写入不计费）
+            wss = list(args.ws or [])
+            if ws_dir is not None:
+                from ._cv import workspace_id
+                wss.append(workspace_id(ws_dir))
+            if not wss:
+                raise SystemExit("用法：guji db branch local-copy --ws <工作区 id>…（或 -w 工作区；还要带上它依赖的 corpus-base、group-*、字形库）")
+            import os as _os
+            from .datastore.branchcopy import copy_workspaces
+            from .datastore.d1conn import Conn, HttpBackend
+            url = _os.environ.get("GUJI_LOCAL_URL", "http://127.0.0.1:8787")
+            tok = _os.environ.get("GUJI_LOCAL_TOKEN")
+            if not tok:
+                raise SystemExit("要设 GUJI_LOCAL_TOKEN（和 serve.mjs 用的是同一串）")
+            with _pg_conn("main") as main:
+                dst = Conn(HttpBackend("main", base=url, token=tok), "main")
+                _print({"local": url, "copied": copy_workspaces(main, dst, sorted(set(wss)), with_changes=args.with_changes)})
         elif op == "create" and len(args.args) == 2:
             from .datastore.branchcopy import check_branch_name
             check_branch_name(args.args[1])
@@ -482,6 +500,17 @@ def cmd_db(args) -> None:
             if ws_dir is not None:
                 from ._cv import workspace_id
                 wss.append(workspace_id(ws_dir))
+            if wss and not args.yes_cost:
+                # 12-19：实验写入一律优先本机（guji db branch local-copy）；远程分支复制要写这么多行，超线先停
+                from .datastore.branchcopy import REMOTE_COPY_MAX_ROWS, estimate_copy_rows
+                with _pg_conn("main") as _m:
+                    est = estimate_copy_rows(_m, sorted(set(wss)), with_changes=args.with_changes)
+                total = sum(est.values())
+                print(f"预计复制 {total} 行到远程实验库（D1 每写 1 行计费，约 ${total / 1e6:.2f}，索引另算）；"
+                      "实验请优先用本机节点：guji db branch local-copy（见 doc/数据库/本机节点.md）", file=sys.stderr)
+                if total > REMOTE_COPY_MAX_ROWS:
+                    raise SystemExit(f"超过 {REMOTE_COPY_MAX_ROWS} 行，拒绝建远程实验库；确认要花这笔写入费请加 --yes-cost，"
+                                     "或改用本机节点。各表行数：" + json.dumps(est, ensure_ascii=False))
             # 要复制数据：建库带 indexes:false（新 Worker 只建表不建二级索引），灌完再一次补建（D1 写入计费，CV0 12-06）；
             # 旧 Worker 忽略这个字段、返回里没有 indexes，就当没这回事
             body = {"name": args.args[1], **({"from_rev": int(args.from_rev)} if args.from_rev is not None else {}),
@@ -580,6 +609,8 @@ def add_parser(sub) -> None:
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
     p.add_argument("--with-changes", action="store_true",
                    help="branch create：连 changes 历史一起复制（缺省不带：D1 写入计费，殿本约 26 万行；本机副本遇占位记录会整拉）")
+    p.add_argument("--yes-cost", action="store_true",
+                   help="branch create：要复制的行数超过 200 万时必须加（远程实验库每写 1 行计费；实验请优先用本机节点，见 branch local-copy）")
     p.add_argument("--with-indexes", action="store_true",
                    help="branch create 灌完后补建全部二级索引（缺省不建：索引写入贵，按需经 /v1/sql 建单条）")
     p.add_argument("--reuse", action="store_true",
