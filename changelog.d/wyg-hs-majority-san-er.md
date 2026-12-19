@@ -1,0 +1,1 @@
+- `feedback.majority` 授权组加 `p:三二`（用户 12-19 PST 点名，汉书线）。
