@@ -37,10 +37,11 @@ def test_ballots_become_inbox_rows_latest_per_key():
     assert fc.calls == [(BOOK, 0)]
 
 
-def test_after_cursor_and_siku_alias():
-    fc = FakeClient([row(5, f"cr:i:96mid1ogzk:pi_aaaaaaaaaaaa:KPMPK8HK", 1, "甲", ws="siku-zongmu"), row(9, f"cr:i:96mid1ogzk:pi_bbbbbbbbbbbb:KPMPK8HK", 2, "乙", ws="siku-zongmu")])
+def test_after_cursor_and_dianben_ws_is_book_id():
+    """12-18 殿本中心库工作区改名为书 ID：读票直接用 96mid1ogzk，不再折回 siku-zongmu；旧名 siku-zongmu 折成新名。"""
+    fc = FakeClient([row(5, f"cr:i:96mid1ogzk:pi_aaaaaaaaaaaa:KPMPK8HK", 1, "甲", ws="96mid1ogzk"), row(9, f"cr:i:96mid1ogzk:pi_bbbbbbbbbbbb:KPMPK8HK", 2, "乙", ws="96mid1ogzk")])
     rows, top = WI.fetch_ballots("96mid1ogzk", after=WI.BALLOT_SEQ_BASE + 5, client=fc)
-    assert fc.calls == [("siku-zongmu", 5)] and [r["value"]["char"] for r in rows] == ["乙"] and top == WI.BALLOT_SEQ_BASE + 9
+    assert fc.calls == [("96mid1ogzk", 5)] and [r["value"]["char"] for r in rows] == ["乙"] and top == WI.BALLOT_SEQ_BASE + 9
 
 
 def test_fetch_cellreview_merges_inbox_and_ballots_newest_wins(monkeypatch):
@@ -58,9 +59,9 @@ def test_fetch_cellreview_merges_inbox_and_ballots_newest_wins(monkeypatch):
     assert top == WI.BALLOT_SEQ_BASE + 10
 
 
-def test_ballot_tops_maps_ws_back_to_site_book_and_uses_seq_base():
+def test_ballot_tops_keys_by_ws_book_id_and_uses_seq_base():
     from guji_manager.feedback import web_inbox as W
-    got = W.ballot_tops([("siku-zongmu", 120), ("995ejelvk0", 7), ("", 9), ("x", None)])
+    got = W.ballot_tops([("96mid1ogzk", 120), ("995ejelvk0", 7), ("", 9), ("x", None)])
     assert got == {"96mid1ogzk": W.BALLOT_SEQ_BASE + 120, "995ejelvk0": W.BALLOT_SEQ_BASE + 7, "x": W.BALLOT_SEQ_BASE}
 
 
@@ -75,10 +76,16 @@ def test_land_web_cursors_merge_web_inbox_and_ballots(monkeypatch):
     class DB:
         def read(self, sql, params):
             if "text_decision" in sql:
-                return ["ws", "m"], [("siku-zongmu", 5), ("newbook001", 2)]
+                return ["ws", "m"], [("96mid1ogzk", 5), ("newbook001", 2)]
             return ["book", "s"], [("96mid1ogzk", 100), ("995ejelvk0", 50)]
     monkeypatch.setattr(LW, "_d1", lambda: DB())
     cur = L.cursors()
     assert cur["96mid1ogzk"] == W.BALLOT_SEQ_BASE + 5      # 同书取大：票在 text_decision 的盖过 web_inbox 旧号
     assert cur["995ejelvk0"] == 50                          # 只在 web_inbox
     assert cur["newbook001"] == W.BALLOT_SEQ_BASE + 2       # 新书只在 text_decision 也要纳入
+
+
+def test_old_ws_name_folds_to_book_id():
+    fc = FakeClient([])
+    WI.fetch_ballots("siku-zongmu", client=fc)
+    assert fc.calls == [("96mid1ogzk", 0)]

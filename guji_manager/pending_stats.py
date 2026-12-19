@@ -676,7 +676,7 @@ def read_cells_tsv(path: Path) -> list[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--ws", default=None, help="中心库工作区 id（书 ID；殿本是 siku-zongmu）。连库时必给：缺省不再默认殿本")
+    ap.add_argument("--ws", default=None, help="中心库工作区 id（书 ID；殿本 96mid1ogzk，12-18 起不再叫 siku-zongmu）。连库时必给：缺省不再默认殿本")
     ap.add_argument("--text", default=None, help="文本号（线上单目录名；殿本 96mid1ogzk）。连库时必给")
     ap.add_argument("--vols", help="册号范围，如 20-50,56；缺省全部")
     ap.add_argument("--from-dir", type=Path, help="离线：读目录里的 <册号>.pending.json（`{\"cells\":[…]}`，可直接存网站 /api/pending?book=&vol= 的返回），不连库")
