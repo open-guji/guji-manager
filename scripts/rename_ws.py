@@ -4,6 +4,7 @@
 先在 workspaces 里放一行新名（复制旧行，raw/doc 里的 id 换新名，row_sha 重算），所以子表外键全程成立。
 用法： python rename_ws.py OLD NEW            # 只数行
        python rename_ws.py OLD NEW --apply    # 真改（要写 main 的令牌）
+       总行数超过 MAX_ROWS（100 万）时 --apply 会拒绝，须再加 --yes-cost（D1 每写 1 行计费：943 万行≈$9.4，且 changes 表占一半以上）。
 不改：edition_tag（早就是书 id）、changes.pk（里面的 siku-zongmu 是 pk 的 edition 位，不是 ws）、R2 键。
 """
 from __future__ import annotations
@@ -19,6 +20,8 @@ glyph_admissions glyph_approx_clears glyph_approx_labels glyph_evictions glyph_e
 glyph_meta glyph_sources glyphs source_files pending_items list_rows ai_notes uid_ledger ctx_ruling
 file_chunks verdicts text_decision""".split()
 CHUNK = 20000
+MAX_ROWS = 1_000_000  # 12-18 殿本改名一次写了 943 万行；超过这个数要显式确认
+SKIP_TABLES = {"changes"} if "--skip-changes" in sys.argv else set()  # changes.ws 只是历史记录，可不改
 
 
 def main() -> int:
@@ -41,10 +44,18 @@ def main() -> int:
             cur.execute("INSERT INTO workspaces (ws, dir, src_path, src_line, raw, doc, rev, ingested_at, row_sha) VALUES (?,?,?,?,?,?,?,?,?)",
                         (new, d, sp, sl, raw2, json.dumps(doc2, ensure_ascii=False), rev, ing, sha))
             conn.commit()
-    for t in TABLES:
+    tables = [t for t in TABLES if t not in SKIP_TABLES]
+    counts = {}
+    for t in tables:
         cur.execute(f"SELECT count(*) FROM {t} WHERE ws = ?", (old,))
-        n = cur.fetchone()[0]
-        print(f"{t}: {n}", flush=True)
+        counts[t] = cur.fetchone()[0]
+        print(f"{t}: {counts[t]}", flush=True)
+    total = sum(counts.values())
+    print(f"合计 {total} 行（D1 写入约 {total / 1e6:.1f} 百万行 ≈ ${total / 1e6:.1f}，索引多的表实际更多）")
+    if apply and total > MAX_ROWS and "--yes-cost" not in sys.argv:
+        raise SystemExit(f"超过 {MAX_ROWS} 行，拒绝执行；确认要花这笔写入费就加 --yes-cost（changes 可用 --skip-changes 跳过）")
+    for t in tables:
+        n = counts[t]
         if not apply:
             continue
         while n > 0:
