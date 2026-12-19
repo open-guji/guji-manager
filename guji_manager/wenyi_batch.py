@@ -46,11 +46,35 @@ def _cell_cand(c: dict, default: str) -> str:
     return "".join(dict.fromkeys(c.get("cand") or default or ""))
 
 
+def _load_groups(a) -> list[str]:
+    """登记的文意字组（cv wenyi.json 真源，读口 review_pages.wenyi.groups；--wenyi-json 可直接指文件）。返回各组成员字串。"""
+    p = getattr(a, "wenyi_json", None)
+    if p:
+        gs = json.loads(Path(p).read_text(encoding="utf-8")).get("groups", {})
+        return ["".join(dict.fromkeys(g["chars"])) for g in gs.values()]
+    from .review_pages import wenyi as _w
+    return ["".join(g) for g in _w.groups().values()]
+
+
+def _auto_cand(c: dict, groups: list[str]) -> str:
+    """cells.json 没给候选时：看该格机器首选／参校字／现字落在哪个登记字组，候选＝该组。不在任何组＝空（不判）。"""
+    for k in ("machine", "ref"):
+        ch = c.get(k)
+        hit = [g for g in groups if ch and ch in g]
+        if len(hit) == 1:
+            return hit[0]
+    return ""
+
+
 def prep(a) -> int:
     d = Path(a.dir); d.mkdir(parents=True, exist_ok=True)
     bt = Path(a.book_text)
     cells = json.loads(Path(a.cells).read_text(encoding="utf-8"))
     cache, res = {}, []
+    try:
+        groups = _load_groups(a)
+    except Exception as e:  # cv 读口／文件读不到：只认显式 cand
+        print(f"⚠ 读不到登记字组（{e}），只认 cells.json／--cand 给的候选", file=sys.stderr); groups = []
     for c in cells:
         v = c["vol"]
         # cell 要「册:页:列:格」（pending-stats 的 cells.tsv 只有「页:列:格」，2026-12-14 全唐文汩汨试跑踩坑）
@@ -69,7 +93,7 @@ def prep(a) -> int:
         i = i[0]
         if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
             c["cell"] = f"{v}:{c['cell']}"
-        c["cand"] = _cell_cand(c, a.cand)
+        c["cand"] = _cell_cand(c, a.cand) or _auto_cand(c, groups)
         if len(c["cand"]) < 2:
             print("SKIP 不在登记的形近组里（无候选字），不交 AI 判，留网站人审：", c["u"], c["cell"], file=sys.stderr); continue
         c["cur"] = seq[i]["c"]
@@ -203,6 +227,7 @@ def add_parser(sub) -> None:
     p.add_argument("--cells", help="prep：cells.json")
     p.add_argument("--book-text", dest="book_text", help="prep：book-text 书目录（含 <册>.char.json，如 Book/v/k/0/<书id>/default）")
     p.add_argument("--cand", default="", help="缺省候选字（该批全是同一形近组时用），如 己已巳；也可在 cells.json 每格带 cand。无候选的格不判（12-19：AI 只在形近组里选，不开放填字）")
+    p.add_argument("--wenyi-json", dest="wenyi_json", default=None, help="prep：cv 的 near_groups/wenyi.json 路径（缺省走 cv 读口）。cells.json 没给 cand 时按机器首选／参校字自动找所属字组")
     p.add_argument("--require-machine", action="store_true", help="gate：两路文意字还须等于机器首选才放（开放填字的参校缺字格用：QTW 12-14 看图抽 28 格，AI字≠机器首选的错约三成，机器读的是刻形、文意给的是通行字）")
     p.add_argument("--width", type=int, default=25, help="prep：前后各取几字")
     p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
@@ -217,7 +242,7 @@ def add_parser(sub) -> None:
 def _cmd(a) -> None:
     if a.action == "prep":
         if not (a.cells and a.book_text):
-            raise SystemExit("✗ prep 要 --cells --book-text（候选字走 --cand 或 cells.json 每格的 cand；没有候选的格不判）")
+            raise SystemExit("✗ prep 要 --cells --book-text（候选字走 --cand 或 cells.json 每格的 cand；没有候选的格不判；缺省按机器首选／参校字自动取登记字组）")
         sys.exit(prep(a))
     if a.action == "gate":
         sys.exit(gate(a))

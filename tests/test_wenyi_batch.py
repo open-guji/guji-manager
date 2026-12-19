@@ -68,3 +68,17 @@ def test_prep_skips_cells_without_cand(tmp_path):
     assert wenyi_batch.prep(a) == 0
     ctx = json.loads((d / "ctx.json").read_text())
     assert [c["u"] for c in ctx] == [4] and "候选:己已巳" in (d / "blindA.txt").read_text()
+
+
+def test_prep_auto_cand_from_wenyi_json(tmp_path):
+    bt = tmp_path / "bt"; bt.mkdir()
+    cells = [{"a": f"1:1:{i}", "c": "己", "u": i} for i in range(1, 6)]
+    (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}))
+    wj = tmp_path / "wenyi.json"; wj.write_text(json.dumps({"groups": {"jys": {"chars": ["己", "已", "巳"]}}}))
+    cj = tmp_path / "cells.json"
+    cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3, "machine": "已"}, {"vol": "065", "cell": "1:1:4", "u": 4, "machine": "椿"}]))
+    d = tmp_path / "run"
+    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=2, wenyi_json=str(wj))
+    assert wenyi_batch.prep(a) == 0
+    ctx = json.loads((d / "ctx.json").read_text())
+    assert [(c["u"], c["cand"]) for c in ctx] == [(3, "己已巳")]
