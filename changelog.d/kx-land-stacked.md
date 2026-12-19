@@ -1,0 +1,1 @@
+- PATCH（12-19，KX，叠格 land；**指纹变更：无**）落站待审单认叠格：`feedback/pending_cells.expand_stacks` 把 cv 的叠写大格（`in_frame.ring` 两字）一条待审拆成 `.1/.2` 各一条（同送审原因，带 `stack` 说明），字块图仍共用整格那张；`_CELL` 认 `.n` 后缀。此前 `guji land` 在有叠写圈的册上因整格号不在身份账里报 UidMissing。

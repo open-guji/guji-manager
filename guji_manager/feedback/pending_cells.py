@@ -28,7 +28,7 @@ from ..products_io import DECIDE_STEPS, active_step, layer_strict
 
 SCHEMA = "guji-pending-cells/0.1"
 PATCH_KIND = "char_patch"
-_CELL = re.compile(r"(\d+):(\d+):(-?\d+)([ab]{0,2})")
+_CELL = re.compile(r"(\d+):(\d+):(-?\d+)([ab]{0,2})(?:\.[1-9])?")
 
 
 def _human_settled_excluded(ch: dict) -> bool:
@@ -130,7 +130,7 @@ def patch_reader(book: str, products: Path | None = None, *, render: bool = True
         return state["ctx"]
 
     def read(cell: str) -> Path | None:
-        m = _CELL.fullmatch(cell)
+        m = _CELL.fullmatch(cell)           # 叠格 `…:5.1` 与整格共用一张字块图（后缀不进图键）
         if not m:
             return None
         key = _resolved(book, patch_key(int(m[1]), int(m[2]), int(m[3]), m[4]))
@@ -142,6 +142,36 @@ def patch_reader(book: str, products: Path | None = None, *, render: bool = True
                 return None
         return cache.get(book, PATCH_KIND, key)
     return read
+
+
+def expand_stacks(cells: list[dict], store, book: str) -> list[dict]:
+    """叠写格（cv 一个大格、圈内读出两字，`stacked.page_stacks`）：一条待审行拆成 `.1/.2` 各一行（同送审原因），
+    与导出、身份账的叠格一致——站上待审单按叠格号对 u。没开圈内读字（产物无 `in_frame.ring`）→ 原样返回。"""
+    from ..stacked import page_stacks
+    by_page: dict[int, dict] = {}
+    out: list[dict] = []
+    for c in cells:
+        m = _CELL.fullmatch(c["cell"])
+        if not m:
+            out.append(c)
+            continue
+        page = int(m[1])
+        if page not in by_page:
+            try:
+                by_page[page] = page_stacks(store, book, page)
+            except Exception:  # noqa: BLE001 — 页上读不出字块：当没有叠写
+                by_page[page] = {}
+        st = by_page[page].get(f"{book}:{c['cell']}")
+        if st is None:
+            out.append(c)
+            continue
+        for k, g in enumerate(st.glyphs, 1):
+            row = dict(c)
+            row["cell"] = f"{c['cell']}.{k}"
+            row["stack"] = {"of": c["cell"], "n": len(st.glyphs), "k": k, "ring_char": g,
+                            "ring_unsure": st.unsure}
+            out.append(row)
+    return out
 
 
 def digest_of(cells: Iterable[dict], fps: dict[str, str]) -> str:
@@ -191,6 +221,7 @@ def pending_cells(products: Path, book: str, *, extra: Iterable[str] = (), image
                 continue
         have.add(cell)
         cells.append(_pending_row(cell))
+    cells = expand_stacks(cells, ProductStore(products), book)
     cells.sort(key=lambda c: cell_sort_key(c["cell"]))
     fps: dict[str, str] = {}
     no_image: list[str] = []

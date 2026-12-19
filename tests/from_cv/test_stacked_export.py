@@ -178,3 +178,20 @@ def test_annotation_none_without_frames(store):
 def test_stroke_value(t, v):
     from guji_manager.output.annotation_export import stroke_value
     assert stroke_value(t) == v
+
+
+def test_pending_cells_expand_stack(store):
+    """待审单：叠写格一条拆成 .1/.2 两条（同送审原因，带 stack 说明）；不是叠写的格、没开圈内读字的册原样。"""
+    from guji_manager.feedback.pending_cells import expand_stacks
+    r = _mark_ring(store)
+    cell = f"{r.id}".split(":", 1)[1]
+    rows = [{"cell": cell, "review": "pending", "pending_reason": "x"}, {"cell": "1:1:1", "review": "pending"}]
+    out = expand_stacks(rows, store, BOOK)
+    assert [x["cell"] for x in out] == [f"{cell}.1", f"{cell}.2", "1:1:1"]
+    assert out[0]["pending_reason"] == "x" and out[1]["stack"] == {"of": cell, "n": 2, "k": 2, "ring_char": "五", "ring_unsure": False}
+    assert expand_stacks(rows[:1], ProductStore(store.root / "none"), BOOK) == rows[:1]
+
+
+def test_patch_reader_cell_regex_accepts_stack():
+    from guji_manager.feedback.pending_cells import _CELL
+    assert _CELL.fullmatch("27:7:5.2") and _CELL.fullmatch("27:7:5a.1") and not _CELL.fullmatch("27:7:5.0")
