@@ -24,6 +24,23 @@ MAX_ROWS = 1_000_000  # 12-18 殿本改名一次写了 943 万行；超过这个
 SKIP_TABLES = {"changes"} if "--skip-changes" in sys.argv else set()  # changes.ws 只是历史记录，可不改
 
 
+def _fix_yaml_registration(cur, ws: str, apply: bool) -> None:
+    cur.execute("SELECT raw FROM workspaces WHERE ws = ?", (ws,))
+    r = cur.fetchone()
+    if not r:
+        return
+    b = r[0].encode("utf-8")
+    sha = hashlib.sha256(b).hexdigest()
+    cur.execute("SELECT sha256 FROM source_files WHERE ws = ? AND src_path = 'workspace.yaml'", (ws,))
+    s = cur.fetchone()
+    if s and s[0] != sha:
+        print(f"workspace.yaml 登记 sha 过时：{s[0][:8]} → {sha[:8]}")
+        if apply:
+            cur.execute("UPDATE source_files SET sha256 = ?, bytes = ?, raw = ?, row_sha = ? "
+                        "WHERE ws = ? AND src_path = 'workspace.yaml'",
+                        (sha, len(b), sha, hashlib.sha256(sha.encode("utf-8")).hexdigest(), ws))
+
+
 def main() -> int:
     old, new = sys.argv[1], sys.argv[2]
     apply = "--apply" in sys.argv
@@ -43,6 +60,12 @@ def main() -> int:
         if apply:
             cur.execute("INSERT INTO workspaces (ws, dir, src_path, src_line, raw, doc, rev, ingested_at, row_sha) VALUES (?,?,?,?,?,?,?,?,?)",
                         (new, d, sp, sl, raw2, json.dumps(doc2, ensure_ascii=False), rev, ing, sha))
+            conn.commit()
+    if new in rows or apply:
+        # workspace.yaml 的 source_files 登记（sha256/bytes/raw/row_sha）跟着新 raw 重算：否则 db pull 还原 workspace.yaml 时
+        # sha 对不上（12-18 殿本改名后 pull 失败，GM2 12-19 补）。旧行没了就跳过。
+        _fix_yaml_registration(cur, new, apply)
+        if apply:
             conn.commit()
     tables = [t for t in TABLES if t not in SKIP_TABLES]
     counts = {}
