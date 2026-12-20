@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2，CV2 回复②）：`cv_guard_auto tick --dataset <dataset 检出>`：自动升基线后，把升成功单里 primary.dir=min 的主指标写进 dataset `guards/primary.yaml`（{bench, ws, metric, dir:min, baseline, margin 0.05（cut-2d 0.02）, since}，同 bench+ws+metric 一行覆盖）并 commit 推；`promote-out` 的 promoted 项带 primary{name,value,dir}。「未对照」判法＝primary.dir 有值且 against 为空。

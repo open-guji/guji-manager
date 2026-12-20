@@ -300,6 +300,47 @@ def append_verdict(table: Path, v: dict, prev_ver: str | None, stale: list | Non
         f.write("\n".join(L) + "\n")
 
 
+PRIMARY_YAML = "guards/primary.yaml"
+PRIMARY_HEAD = """# 主指标绝对下限护栏（GM2 cv_guard_auto 升基线时写，CV2 12-20）：下限＝baseline−margin（比例类 margin 缺省 0.05）。
+# 同 bench+ws+metric 一行，升基线覆盖。不手改；要改在 cv_guard_auto 升基线或 PR 里写理由。
+guards:
+"""
+
+
+def write_primary_guards(ds: Path, promoted: list[dict], ver: str, dry: bool) -> int:
+    """自动升基线成功的单里，主指标有方向 min 的，把 {bench, ws, metric, dir: min, baseline, margin} 写进 dataset guards/primary.yaml，
+    commit 并推（dataset 直接 commit，先 pull --rebase）。返回写／改的行数。"""
+    import yaml
+    rows: dict[tuple, dict] = {}
+    f = ds / PRIMARY_YAML
+    if f.exists():
+        for g in (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("guards") or []:
+            rows[(g["bench"], g["ws"], g["metric"])] = g
+    n = 0
+    for x in promoted:
+        pv = x.get("primary") or {}
+        if pv.get("dir") != "min" or not pv.get("name") or not isinstance(pv.get("value"), (int, float)):
+            continue
+        k = (x["bench"], x["book"], pv["name"])
+        new = {"bench": x["bench"], "ws": x["book"], "metric": pv["name"], "dir": "min", "baseline": pv["value"],
+               "margin": 0.02 if x["bench"] == "cut-2d" else 0.05, "since": f"{now()[:10]} cv v{ver}"}
+        if rows.get(k) != new:
+            rows[k] = new
+            n += 1
+    if not n or dry:
+        return n
+    body = PRIMARY_HEAD + "".join("  - " + json.dumps(g, ensure_ascii=False) + "\n"
+                                  for _, g in sorted(rows.items()))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(body, encoding="utf-8")
+    run(["git", "-C", str(ds), "add", PRIMARY_YAML])
+    run(["git", "-C", str(ds), "-c", "user.email=lisdpku@gmail.com", "-c", "user.name=sheldon-B", "commit", "-qm",
+         f"guards/primary.yaml：cv v{ver} 升基线写主指标下限 {n} 行（cv_guard_auto）\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"])
+    run(["git", "-C", str(ds), "pull", "-q", "--rebase", "origin", "main"])
+    run(["git", "-C", str(ds), "push", "-q", "origin", "HEAD"])
+    return n
+
+
 def promote(state: State, ver: str, r: dict, tag_sha: str, a) -> None:
     cv = Path(a.cv)
     t_tag, t_head = tree_of(cv, tag_sha), tree_of(cv, r["head"])
@@ -329,6 +370,11 @@ def promote(state: State, ver: str, r: dict, tag_sha: str, a) -> None:
         print(f"[只看] 会升 {len(p['promoted'])}、留卡 {len(p['held'])}")
         return
     r["promote"] = {"at": now(), "promoted": len(p["promoted"]), "held": len(p["held"]), "file": str(out.relative_to(state.root))}
+    if getattr(a, "dataset", None):
+        try:
+            r["promote"]["primary_guard_rows"] = write_primary_guards(Path(a.dataset), p["promoted"], ver, a.dry_run)
+        except Exception as e:  # noqa: BLE001 —— 写不上不挡升基线，下轮升基线时覆盖补写
+            r["promote"]["primary_guard_error"] = f"{type(e).__name__}: {str(e)[:200]}"
     msg = f"【自动护栏】cv v{ver} 已发：自动升基线 {len(p['promoted'])} 张（持平或变好）"
     if p["held"]:
         ids = " ".join(str(h["id"]) for h in p["held"])
@@ -460,6 +506,7 @@ def main(argv=None) -> int:
     t = sub.add_parser("tick", help="看一轮：交单／收单／升基线")
     t.add_argument("--state", required=True, help="状态目录（guard-auto 分支检出）")
     t.add_argument("--cv", required=True, help="cv 仓检出（会切到 rc 头并 pip install -e）")
+    t.add_argument("--dataset", default=None, help="open-guji-dataset 检出：自动升基线后把主指标下限写进 guards/primary.yaml 并推（不给就不写）")
     t.add_argument("--manager", default=str(Path(__file__).resolve().parents[1]), help="manager 检出（跑全套）")
     t.add_argument("--work", default=os.path.expanduser("~/guard-auto-work"))
     t.add_argument("--since", default=os.environ.get("GUARD_AUTO_SINCE", "0.10.14"), help="只管 ≥ 这版")

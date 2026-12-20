@@ -1100,7 +1100,8 @@ def no_against(d: dict | None) -> bool:
     """主指标登记了方向（cv primary.dir＝min/max，主指标退步护栏 primary_drop 要靠它判）、结果却没带 --against 对照：
     primary_drop／flip_worse 没判，总表标「未对照」，不当作过（CV2 12-20）。护栏单目前不带 --against，所以这类单都会标。"""
     pv = (d or {}).get("primary") or {}
-    return bool(pv.get("name")) and pv.get("dir") in ("min", "max") and not (d or {}).get("against")
+    ag = (d or {}).get("against")
+    return bool(pv.get("name")) and pv.get("dir") in ("min", "max") and (not ag or (isinstance(ag, dict) and not ag))
 
 
 def collect_guard(a, poll: int = 60) -> int:
@@ -1313,10 +1314,13 @@ def _promote(a) -> None:
         got = P.promote_many([(d, jid) for d, jid, _ in todo], ver, tag_tree=tag_tree,
                              batch=getattr(a, "promote_batch", None), accept_regressed=acc)
         by = {jid: x for _, jid, x in todo}
+        by_d = {jid: d for d, jid, _ in todo}
         for jid, rid, how in got:
             x = by[jid]
             print(f"✓ #{jid} {x['bench']} · {x['book']} → v{ver} 基线（{how} {rid}）")
-            done.append({"id": jid, "bench": x["bench"], "book": x["book"], "run_id": rid})
+            pv = by_d[jid].get("primary") or {}
+            done.append({"id": jid, "bench": x["bench"], "book": x["book"], "run_id": rid,
+                         "primary": {"name": pv.get("name"), "value": pv.get("value"), "dir": pv.get("dir")}})
     for w in skipped:
         print(f"- {w}")
     print(f"{'（只看）' if a.dry_run else ''}升 {n_ok} 张、不升 {len(skipped)} 张"
