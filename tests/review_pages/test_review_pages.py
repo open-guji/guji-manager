@@ -362,6 +362,7 @@ def test_font_warn_banner(tmp_path, monkeypatch):
     assert "20/100" in b.font_warn(100, ["x"] * 20, ["/a/Jigmo3-20250912.ttf"])
     rare = [chr(0x20000 + i) for i in range(6)]
     monkeypatch.setattr(b, "font_subset_css", lambda data, fonts: ("", rare))
+    monkeypatch.setattr(b, "nofont_pngs", lambda nofont, fonts, size=56: {})   # 本机有 Jigmo 时会渲成 PNG 而不报红条，测试与机器字体无关
     items = [{"id": f"001:1:1:{i}", "pre": ch, "cov": .9, "img": None, "n": 1} for i, ch in enumerate(rare + ["之"])]
     out = tmp_path / "g.html"
     b.build("char_grid", items, "b", out, fonts=["/x/Jigmo3-20250912.ttf"])
