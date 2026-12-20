@@ -25,7 +25,7 @@
 清进度表旧行（12-20）
 --------------------
 ``--progress`` 连中心库（``GUJI_DATA_TOKEN``；``--branch`` 缺省 main）：本书 ``progress_volume`` 里册号为纯数字、但位数≠新位数的行：
-- 新号行已存在 → 把旧行里新行没有的 extra 键、为空的字段并给新行，再删旧行（旧行整行存进回滚清单）；
+- 新号行已存在 → 直接删旧行（旧行是 11-26 前的旧值，不拷进新行，新行由现行写入方重算；旧行整行先备份）；
 - 新号行不存在 → 旧行改名成新号；
 ``progress_metric`` 里同一册号的行同样处理（撞键就删旧的）。缺省干跑，``--apply`` 才动；``--apply`` 时先把被改/删的旧行
 写进 ``--manifest`` 同名 ``.progress.json`` 备份。可单独跑（不给 ``--book-text``／``--data-dir``）。
@@ -165,20 +165,6 @@ def plan_data_dir(data_dir: Path, text_id: str, width: int, plan: Plan) -> None:
     plan.notes.append("已发待审单的 rev（如 001-r3）不改写；新单按新章号起名")
 
 
-_VOL_COLS = ("book_title", "vol_title", "vol_order", "ws", "cv_book", "stage", "text_version", "punct_version",
-             "entity_version", "proofing", "frozen_version", "cv_version", "corpus", "glyph_pin", "cells_total",
-             "pending_review", "human_judged", "pending_at", "punct_status", "note")
-
-
-def _js(v) -> dict:
-    if isinstance(v, str):
-        try:
-            v = json.loads(v)
-        except ValueError:
-            return {}
-    return dict(v) if isinstance(v, dict) else {}
-
-
 def plan_progress(conn, text_id: str, width: int) -> dict:
     """出进度表旧行清理清单（只读）。返回 ``{"volume": [...], "metric": [...]}``，每项 ``{"old", "new", "action"}``。"""
     out: dict = {"volume": [], "metric": []}
@@ -188,7 +174,7 @@ def plan_progress(conn, text_id: str, width: int) -> dict:
             continue
         new = new_label(vol, width)
         if new != vol:
-            out["volume"].append({"old": vol, "new": new, "action": "merge-delete" if new in have else "rename"})
+            out["volume"].append({"old": vol, "new": new, "action": "delete" if new in have else "rename"})
     mhave = {tuple(r) for r in conn.execute("SELECT vol, section, key FROM progress_metric WHERE book_id = %s", (text_id,)).fetchall()}
     for vol, sec, key in sorted(mhave):
         if not _DIGITS.fullmatch(vol):
@@ -223,18 +209,6 @@ def apply_progress(conn, text_id: str, width: int, backup: Path | None = None) -
             if it["action"] == "rename":
                 conn.execute("UPDATE progress_volume SET vol = %s WHERE book_id = %s AND vol = %s", (new, text_id, old))
                 continue
-            o = next(x for x in saved["volume"] if x.get("vol") == old)
-            n = conn.execute(f"SELECT extra, {', '.join(_VOL_COLS)} FROM progress_volume WHERE book_id = %s AND vol = %s",
-                             (text_id, new)).fetchone()
-            nx = _js(n[0])
-            for k, v in _js(o.get("extra")).items():
-                nx.setdefault(k, v)
-            sets, args = ["extra = %s"], [json.dumps(nx, ensure_ascii=False)]
-            for c, cur_v in zip(_VOL_COLS, n[1:]):
-                if cur_v is None and o.get(c) is not None:
-                    sets.append(f"{c} = %s")
-                    args.append(o[c])
-            conn.execute(f"UPDATE progress_volume SET {', '.join(sets)} WHERE book_id = %s AND vol = %s", (*args, text_id, new))
             conn.execute("DELETE FROM progress_volume WHERE book_id = %s AND vol = %s", (text_id, old))
         for it in plan["metric"]:
             where = ("book_id = %s AND vol = %s AND section = %s AND key = %s", (text_id, it["old"], it["section"], it["key"]))

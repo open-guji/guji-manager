@@ -99,12 +99,12 @@ def test_progress_purge_old_rows():
     put_metric(c, "b", "01", "review", "m", "m", 2, None, "x")
     put_metric(c, "b", "002", "review", "m", "m", 3, None, "x")
     plan = R.plan_progress(c, "b", 2)
-    assert [(i["old"], i["action"]) for i in plan["volume"]] == [("001", "merge-delete"), ("002", "rename")]
+    assert [(i["old"], i["action"]) for i in plan["volume"]] == [("001", "delete"), ("002", "rename")]
     assert c.execute("SELECT count(*) FROM progress_volume").fetchone()[0] == 5      # 干跑没动
     R.apply_progress(c, "b", 2)
     assert sorted(r[0] for r in c.execute("SELECT vol FROM progress_volume WHERE book_id = 'b'").fetchall()) == ["01", "02", "03"]
     row = c.execute("SELECT stage, note, extra FROM progress_volume WHERE book_id = 'b' AND vol = '01'").fetchone()
-    assert row[0] == "rough" and row[1] == "旧" and row[2] == {"k1": 1, "both": "new"}   # 新行的值优先，旧行只补缺
+    assert row[0] is None and row[1] is None and row[2] == {"both": "new"}   # 新行原样保留，旧值不拷进来
     assert c.execute("SELECT count(*) FROM progress_volume WHERE book_id = 'other' AND vol = '001'").fetchone()[0] == 1
     m = dict(c.execute("SELECT vol, value FROM progress_metric WHERE book_id = 'b'").fetchall())
     assert m == {"01": 2.0, "02": 3.0}
