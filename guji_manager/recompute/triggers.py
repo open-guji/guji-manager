@@ -495,7 +495,8 @@ def glyph_hits(conn, ws: str, after: int, upto: int, *, keep=lambda b: True) -> 
     if not chars:
         return []
     hits = []
-    for r in _rows(conn, "SELECT vol, cell, raw FROM pending_current WHERE ws = %s AND state = 'open'", (ws,)):
+    from ..review.pending_items import live_table
+    for r in _rows(conn, f"SELECT vol, cell, raw FROM {live_table(conn)} WHERE ws = %s AND state = 'open'", (ws,)):
         b = str(r.get("vol") or "")
         pg = _page_of_key(r.get("cell"), b)
         if not b or pg is None:

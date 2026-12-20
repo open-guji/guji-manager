@@ -17,8 +17,9 @@ PAGE = 1000
 
 
 def _tables(cur) -> list[tuple[str, list[str]]]:
+    """要复制的表。`pending_live`（12-20）由 pending_items 上的触发器维护、没有 rowid，不复制：目标库写 pending_items 时自己长出来。"""
     cur.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%%' "
-                "AND name NOT LIKE '_cf_%%' AND name <> '_guard' ORDER BY name")
+                "AND name NOT LIKE '_cf_%%' AND name <> '_guard' AND name NOT IN ('pending_live') ORDER BY name")
     out = []
     for (t,) in cur.fetchall():
         cur.execute("SELECT name FROM pragma_table_info(%s) ORDER BY cid", (t,))

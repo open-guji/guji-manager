@@ -59,6 +59,19 @@ def _numeric_twin(p: Path, chapter: str, suffix: str) -> Path:
     return p
 
 
+def live_table(conn) -> str:
+    """读「开着的条目」用哪张表：中心库 12-20 起有 `pending_live`（每条一行，只放最后一版是 open／resolved 的，触发器维护，
+    guji-workspace-data d1/migrations/2026-12-20-pending-live.sql）；老的实验分支库、本机旧库没有它，退回视图 `pending_current`
+    （每次扫全部历史）。两者在 state ∈ {open, resolved} 上逐行一致。"""
+    try:
+        cur = conn.cursor() if hasattr(conn, "cursor") else conn
+        cur.execute("SELECT 1 FROM pending_live LIMIT 0")
+        cur.fetchall()
+        return "pending_live"
+    except Exception:  # noqa: BLE001 —— 没有这张表（各后端报错类型不同）
+        return "pending_current"
+
+
 def text_id_of_ws(ws: Path | str) -> str:
     """工作区对应的 book-text 书 id（待审条目文件目录名）：先认 workspace.yaml 的 id，没有再取目录名 `<id>-<书名>` 的 id。
 

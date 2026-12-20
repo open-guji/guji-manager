@@ -32,7 +32,8 @@ def compare(db_open: dict[tuple[str, str], int], site: dict[tuple[str, str], int
 
 
 def db_open_counts(conn, books: list[str] | None = None) -> dict[tuple[str, str], int]:
-    sql = "SELECT book, vol, count(*) FROM pending_current WHERE state = 'open'"
+    from .review.pending_items import live_table
+    sql = f"SELECT book, vol, count(*) FROM {live_table(conn)} WHERE state = 'open'"
     params: list = []
     if books:
         sql += " AND book IN (" + ",".join("?" * len(books)) + ")"

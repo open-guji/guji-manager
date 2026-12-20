@@ -154,7 +154,7 @@ def _recheck_histories(conn, ws: str, ids: list) -> dict[str, list[dict]]:
 
 
 def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, conn=None) -> dict:
-    """待审条目表（`pending_current`，state=open）→ {册号三位: {"cells": [卡片…]}}。11-28 整张单撤后的现行取数口。
+    """待审条目表（`pending_live`，没有时退回视图 `pending_current`；state=open）→ {册号三位: {"cells": [卡片…]}}。11-28 整张单撤后的现行取数口。
 
     卡片＝条目 `raw.doc`（网站卡片字段：pending_reason、ref、lib_top、ctx…）＋ `cell`、`u`、`id`；
     `settled`（缺省开）按 `guji pending-settle` 同口径扣掉已有落定事件的格——＝网站 `/api/pending` 的 `cells`。关掉＝库里全部 open 条目。
@@ -164,7 +164,8 @@ def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, 
         from .datastore.connect import connect
         dbconfig.apply_env()
         conn = connect()
-    rows = conn.execute("SELECT item_id, ver, vol, cell, state, at, raw FROM pending_current "
+    from .review.pending_items import live_table
+    rows = conn.execute(f"SELECT item_id, ver, vol, cell, state, at, raw FROM {live_table(conn)} "
                         "WHERE ws = ? AND book = ? AND state = 'open'", (ws, text)).fetchall()
     items = []
     for iid, ver, vol, cell, state, at, raw in rows:
