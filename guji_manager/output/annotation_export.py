@@ -49,6 +49,8 @@ def frames_of(chars) -> list[dict]:
             fr = getattr(ch, "in_frame", None)
             if not isinstance(fr, dict) or "kind" not in fr:
                 continue
+            if fr.get("weak"):                 # cv `frame_detect.recall` 二遍放宽才找到的框（误报率高）：只用来抹框线、进 cord fr，不进标注层
+                continue
             groups.setdefault((fr["kind"], int(fr.get("group", 0)), col.col), []).append((int(fr.get("pos", 0)), ch.id))
     out = []
     for (kind, gi, colno), mem in groups.items():
