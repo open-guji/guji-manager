@@ -2,11 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
 ## [0.8.33] - 2026-12-20
 
 > 发版说明（GM2）：PATCH。空借库补建空 admissions.jsonl。
-
-## [未发版]
 - PATCH（12-20，GM2）：空借库（被借库中心库无字形库文件）补建空 `admissions.jsonl`，scope=human 的借库不再报「没有 admissions.jsonl」（全上古文 roundcheck #29208／#29213）。
 
 ## [0.8.32] - 2026-12-20
