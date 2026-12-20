@@ -2,10 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
 ## [0.8.37] - 测试中
 
 > 发版说明（GM2）：PATCH。待审条目表 pending_live：整库备份与分支复制跳过该派生表（修每周备份读它报错中断）；land-web 手改守卫；progress-sync 写令牌。
-## [未发版]
 - PATCH（12-20，Admin，待审条目表瘦身第 1 步）：中心库 12-20 起有 `pending_live`（每个开着的条目一行，pending_items 上触发器维护，guji-workspace-data d1/migrations/2026-12-20-pending-live.sql）。读开着条目的 `pending_stats.load_items`、`cli_parity.db_open_counts`、`recompute/triggers.glyph_hits` 改读它（新 `review.pending_items.live_table(conn)`，旧库没有这张表时退回视图 `pending_current`）；`schema_d1.sql` 同步建表与触发器。整库备份 `datastore backup` 与实验分支复制 `branchcopy` 跳过 `pending_live`（WITHOUT ROWID，按 rowid 分页会失败；恢复写回 pending_items 时触发器自动重建）。**指纹变更：无**。
 - PATCH（12-20，GM4）：`guji land-web` 加手改守卫 `manual_edit_since`：旧网站票落字前查 book-text dev 在票之后有没有非自动提交把这格改成别的字，有就留给人、不回落（史記 30 册 2:7:10 被 12-05 旧票「第」覆盖 SJ 手改「十」）。
 - PATCH（12-20，GM4）：`progress-sync --fix` 包口径补写不再把子进程的 GUJI_DATA_TOKEN 换成 GUJI_DATA_TOKEN_READ（云端同时设了 READ 时写看板全报 403「令牌 read 不能写分支 main」）。
