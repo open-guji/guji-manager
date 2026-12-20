@@ -2,6 +2,9 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.35] - 2026-12-20
+
+> 发版说明（GM2）：PATCH。bench 开工前清本书旧中间文件（MJ 执行机磁盘满）；guard 不跑 context-guard。
 ## [0.8.34] - 2026-12-20
 
 > 发版说明（GM2）：PATCH。看板册号按册号位数写、局部页包不写看板；补缺本第二意见；majority 新字组；cord 页内 frames 表；定期基准脚本等 dev 合入。
@@ -13,6 +16,7 @@
 - PATCH（12-20，CV0，中心库巡检）：看板 `progress.volume` 写入点（存包 `pack_stats.record`、标 main `online_lists.record_main`／`_promote_from_packs`）册号改按全书册号位数（`VolumeId.label`，史記 01–42），不再用 book-text 章号（曾为 001–042，同册两行并存）；新 `online_lists.board_ident`。`cv.packs`／`cv.pack` 的 `cells` 口径定为**全册格数**：局部页包（定字页数＜`_raw_index.json` 原图页数）不写看板。旧三位行由 SJ-batch 清理。
 - PATCH（12-20，GM2，SCADA）：新增 `scripts/periodic_bench.py`：跨书定期基准自查（各书 cut-gate、cut-2d，有金标的加 decide-guards），最新 bench_runs 的 cv 比当前最新正式版落后一个 MINOR 以上或没有就交 bench 单（`--publish`，不标基线），同 bench 已排队/在跑不重交，`--max` 限每次张数。只加脚本，**指纹变更：无**。
 - 文意多数票授权组增 `p:採棌` `p:闔闥` `p:删剛` `p:公分`（用户 12-20 PST：新增字组不用再问，按形近字处理；汉书01线）。
+- PATCH（12-20，GM2，MJ 磁盘满）：bench 任务库单／guard 开工前清这本书在 `bench-cache/work/*/<书>/` 下所有 bench 已结束的旧中间文件（目录 mtime 老于 30 分钟，`fetch` 不动），不再等 `evict`（它不动当前这本书）。脉经 99k3i35yww 四台执行机复制借库 glyph_store／data_full 时 Errno 28，满的是这本书自己上次失败留下的 pred 副本。**指纹变更：无**。
 
 ## [0.8.33] - 2026-12-20
 
