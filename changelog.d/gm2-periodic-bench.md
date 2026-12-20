@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2，SCADA）：新增 `scripts/periodic_bench.py`：跨书定期基准自查（各书 cut-gate、cut-2d，有金标的加 decide-guards），最新 bench_runs 的 cv 比当前最新正式版落后一个 MINOR 以上或没有就交 bench 单（`--publish`，不标基线），同 bench 已排队/在跑不重交，`--max` 限每次张数。只加脚本，**指纹变更：无**。
