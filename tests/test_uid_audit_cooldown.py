@@ -32,7 +32,7 @@ def test_recent_failures_query_error_does_not_block():
 def test_cv_for_floor_for_wenyuange_books():
     ok = lambda tag: tag  # noqa: E731
     f = audit.cv_for
-    assert f("cv0.10.73-c4-x", pinned="0.10.62", ws="988g25ri0x", resolve=ok) == "v0.11.5"
-    assert f("cv0.11.5-c5-x", pinned="0.11.4", ws="988g44mdch", resolve=ok) == "v0.11.5"
-    assert f("cv0.11.7-c5-x", pinned=None, ws="988g89tszv", resolve=ok) == "v0.11.7"
+    assert f("cv0.10.73-c4-x", pinned="0.10.62", ws="988g25ri0x", resolve=ok) == "v0.11.29"
+    assert f("cv0.11.5-c5-x", pinned="0.11.4", ws="988g44mdch", resolve=ok) == "v0.11.29"
+    assert f("cv0.11.7-c5-x", pinned=None, ws="988g89tszv", resolve=ok) == "v0.11.29"
     assert f("cv0.10.73-c4-x", pinned="0.10.62", ws="995ejelvk0", resolve=ok) == "v0.10.62"   # 别的书不动
