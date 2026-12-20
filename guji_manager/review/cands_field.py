@@ -84,8 +84,9 @@ def build_cands(final: dict | None, rank: dict | None, ref: str | None = None, *
                 by: str = "", top: int = TOP, max_list: int = MAX_LIST, hint: str | None = None) -> dict | None:
     """一格的 cv 记录 → `cands/1`。什么候选都没有时返回 None（不写这个键，网站退回旧字段）。
 
-    `hint`：补缺本（第二参校本，精度中）的读法，只在没有整理本对位字（`ref`）时用；不排第一（补缺本约四分之一与图不符），
-    插在第二位，`src.ref_fill=1`。"""
+    `hint`：补缺本（第二参校本，精度中）的读法——没有整理本对位字（`ref`）时补缺，有 `ref` 但读法不同时投第二意见
+    （cv `align_ref.fill_second_opinion`，12-20）；与 `ref` 相同的不重复给。不排第一（补缺本约四分之一与图不符），
+    插在第二位（`ref` 在时紧随其后），`src.ref_fill=1`。"""
     fcs = {fc["char"]: fc for fc in (final or {}).get("cands") or [] if fc.get("char")}
     rks = {r[0]: r for r in (rank or {}).get("ranked") or [] if rank and rank.get("ran", True) and r}
     ref = ref if isinstance(ref, str) and len(ref) == 1 else None
@@ -99,7 +100,7 @@ def build_cands(final: dict | None, rank: dict | None, ref: str | None = None, *
     order = withp + [c for c in rest if c not in withp]
     if ref:
         order = [ref] + [c for c in order if c != ref]
-    hint = hint if isinstance(hint, str) and len(hint) == 1 and not ref else None
+    hint = hint if isinstance(hint, str) and len(hint) == 1 and hint != ref else None
     if hint:
         order = [c for c in order if c != hint]
         order.insert(min(1, len(order)), hint)

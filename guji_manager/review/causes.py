@@ -154,8 +154,17 @@ def page_facts(seed: dict, align: dict | None) -> dict[str, dict]:
                 f["grp"] = g
             if (r := (by_id.get(cid) or {}).get("align_char") or (by_coord.get(cid) or {}).get("ref_char")):
                 f["refc"] = r
-            elif isinstance((h := (align.get("ref_hint") or {}).get(cid)), str) and len(h) == 1:
-                f["refh"] = h       # 补缺本读法（page_fill: 3，与机器字不等的位）：只给候选字用，不当整理本字、不进分类
+            # 补缺本读法，只给候选字用，不当整理本字、不进分类：
+            #  没有整理本字：page_fill: 3 的 ref_hint（与机器字不等的位）；
+            #  有整理本字：align_ref.fill_second_opinion 写的 ref_fill（第二意见，读法与整理本字不同才给）
+            if not r:
+                h = (align.get("ref_hint") or {}).get(cid)
+            else:
+                rf = (align.get("ref_fill") or {}).get(cid)
+                h = rf.get("char") if isinstance(rf, dict) else None
+                h = h if h != r else None
+            if isinstance(h, str) and len(h) == 1:
+                f["refh"] = h
             out[cid] = f
     return out
 
