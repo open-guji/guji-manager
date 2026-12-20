@@ -216,6 +216,7 @@ def test_classify_five_kinds():
 def test_guard_skip_list():
     assert cli.guard_skip("seal-box", "99k3i35yww")
     assert cli.guard_skip("cut-2e-denoise", "99k3i35yww")
+    assert cli.guard_skip("context-guard", "1")   # A/B 工具不进护栏整轮（12-20）
     assert cli.guard_skip("read-final", "siku-zongmu")
     assert cli.guard_skip("seal-box", "siku-zongmu") is None
     assert cli.guard_skip("read-final", "96mid1ogzk") is None

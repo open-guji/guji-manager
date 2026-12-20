@@ -643,10 +643,16 @@ GUARD_SKIP = {
 }
 
 
+#: 只当 A/B 工具手动跑、不进发版护栏整轮的 bench（要基线／变体两份产物当参数，护栏交单没有这些参数必失败）。CV0 12-20，MJ 报
+AB_ONLY = {"context-guard": "A/B 工具（要 base／variant 两份产物），不进发版护栏整轮"}
+
+
 def guard_skip(bench: str, book: str) -> str | None:
     """护栏清单里不跑这张的原因；None＝要跑。"""
     if (bench, book) in GUARD_SKIP:
         return GUARD_SKIP[(bench, book)]
+    if bench in AB_ONLY:
+        return AB_ONLY[bench]
     if book == "siku-zongmu" and bench not in PAGE_BENCHES:
         return "与 96mid1ogzk 重复（殿本非页面类 bench 只跑书 id）"
     return None
