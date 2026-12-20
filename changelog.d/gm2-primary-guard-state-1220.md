@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2）：cv_guard_auto 没给 --dataset（GitHub Actions 推不了 dataset 仓，cv-guard-auto.yml 目前也只手动触发）时，升基线的主指标下限行写到状态目录 `primary-guards/guards/primary.yaml`，由 GM2 搬进 dataset；去掉脚本里写死的个人 git 邮箱。
