@@ -2,11 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
 ## [0.8.30] - 测试中
 
 > 发版说明（汉书01线，WYG）：PATCH。带 char_card 1.6.10 `--next-ok`、majority 授权组 p:冇有／p:三二、uid.audit 文渊阁三书 uidsync cv 下限 0.11.29，以及 dev 上其余线的合入。
 
-## [未发版]
 - PATCH（12-17，GM1，规划线汉书23 p5/p6/p7 错行）：页钉位 `page_pins.jsonl` 每行新增可选整数 `row_offset`（缺省 0，正负行；cv ≥ 本改动发版）：第 c 列对整理本「半叶头后第 c−1+offset 行」。`guji start page-edges` 认它（整理本半叶行区间整体挪 offset 行再比首末列）；`page-edges` 的「整行偏移:偏N行」里的 N 就是该填的 `row_offset`。**指纹变更：无**（只动 page-edges 只读检查）。
 - PATCH（12-18，GM2）：collect 的 `db pull` 被本机未推的 `feedback/consumed`／`feedback/events` 台账挡住（上一趟半途断了留下的，脉经 12-18 连挂）时，先 `guji db sync` 把台账推上去（只追加台账自动合）再拉，不 `--force` 丢；sync 没成原样失败。
 - PATCH（12-18，GM2，用户反馈 GUJI-793）：字形快审表（char_grid）里本机字体都没有的生僻字（如 𫑮 U+2B46E、𨚫 U+286AB、𧿶 U+27FF6）不再只显码位：出页时用 Jigmo／Jigmo2／Jigmo3（CC0，GUJI_FONT_DIR 或 cv 旁 fonts/，缺了先 `guji font fetch`）渲成小 PNG 内嵌，码位留作小字；CSS 字体栈补 SimSun-ExtB／MingLiU-ExtB／HanaMinB／Jigmo 兜底（`_common.css`、char_grid、review_grid 同步）。字体都没有的字仍显码位、红条只计这类。**指纹变更：无**。
