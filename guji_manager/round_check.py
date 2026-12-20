@@ -913,6 +913,36 @@ def _data(r: dict) -> dict:
     return json.loads(d) if isinstance(d, str) else d
 
 
+#: 分段合并时求和的数值列（各段页范围不交叠时，合计就是整册的数）
+_SUM_COLS = ["回退列", "新页级错", "已知未清", "未挂台账", "premain命中", "premain列", "全册格", "待审", *LAYERS, "放行字变",
+             "admit→review", "review→admit", "人裁翻转", "人裁掉格", "正文格", "正文待审", "C01", "unknown", "无落点"]
+
+
+def merge_segments(rows: list[dict], say=print) -> list[dict]:
+    """同一册交了多张 roundcheck 单（`--pages` 分段交，SGW 12-20）→ 每册追加一行「合并」：数值列求和，
+    结论＝所有段都成功且都「通过」才「通过」，否则「不能标main」。段与段页范围别交叠（交叠的页会重复计）。"""
+    by: dict = {}
+    for r in rows:
+        by.setdefault(r["册"], []).append(r)
+    out = []
+    for book, rs in by.items():
+        if len(rs) < 2:
+            continue
+        m: dict = {"册": book, "任务": "+".join(str(r["任务"]) for r in rs), "状态": "合并" + str(len(rs)) + "段"}
+        for c in _SUM_COLS:
+            vals = [r[c] for r in rs if isinstance(r.get(c), (int, float))]
+            if vals:
+                m[c] = sum(vals)
+        ok = all(r.get("状态") == "succeeded" and r.get("结论") == "通过" for r in rs)
+        m["结论"] = "通过" if ok else "不能标main"
+        m["gate"] = "过" if all(r.get("gate") == "过" for r in rs) else "挡"
+        m["候选包"] = "、".join(sorted({str(r.get("候选包")) for r in rs if r.get("候选包")}))
+        m["main"] = "、".join(sorted({str(r.get("main")) for r in rs if r.get("main")}))
+        out.append(m)
+        say(f"册 {book} 分 {len(rs)} 段：合并结论 {m['结论']}（回退列 {m.get('回退列', 0)}，人裁掉格 {m.get('人裁掉格', 0)}，待审 {m.get('待审', 0)}）")
+    return out
+
+
 def collect(db, ids: list[int], out: Path, say=print) -> int:
     """任务库里这些 roundcheck 单的结果 → out/汇总.tsv、待审按原因-合计.tsv，各册 gate.md／切分未定.tsv／premain.tsv／pending_by_reason.tsv。"""
     from .jobs import store as S
@@ -940,6 +970,7 @@ def collect(db, ids: list[int], out: Path, say=print) -> int:
                 (d / fn).write_text(t, encoding="utf-8")
         for r in (s["pending"].get("by_reason") or []):
             reason_tot[(r["码"], r["pending_reason"])] += r["格数"]
+    rows = rows + merge_segments(rows, say)
     _write_tsv(out / "汇总.tsv", SUMMARY_COLS, rows)
     _write_tsv(out / "待审按原因-合计.tsv", ["码", "pending_reason", "格数"],
                [{"码": c, "pending_reason": p, "格数": n} for (c, p), n in sorted(reason_tot.items())])
