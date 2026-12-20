@@ -1,1 +1,0 @@
-- PATCH（12-20，CV0，中心库巡检）：看板 `progress.volume` 写入点（存包 `pack_stats.record`、标 main `online_lists.record_main`／`_promote_from_packs`）册号改按全书册号位数（`VolumeId.label`，史記 01–42），不再用 book-text 章号（曾为 001–042，同册两行并存）；新 `online_lists.board_ident`。`cv.packs`／`cv.pack` 的 `cells` 口径定为**全册格数**：局部页包（定字页数＜`_raw_index.json` 原图页数）不写看板。旧三位行由 SJ-batch 清理。
