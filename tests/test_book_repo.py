@@ -118,3 +118,27 @@ def test_check_fresh_asks_session_git_proxy_too(up, tmp_path, monkeypatch):
     with pytest.raises(BR.RepoError, match="落后远端 main"):
         BR.check_fresh(d, "a" * 40)
     assert asked and asked[0].startswith("http://local_proxy@")
+
+
+def test_clear_stale_locks_removes_old_lock_when_no_git(tmp_path, monkeypatch):
+    import os, time
+    g = tmp_path / ".git"
+    g.mkdir()
+    old, new = g / "shallow.lock", g / "index.lock"
+    old.write_text(""); new.write_text("")
+    t = time.time() - 3600
+    os.utime(old, (t, t))
+    monkeypatch.setattr(BR, "_git_busy", lambda d: False)
+    assert BR.clear_stale_locks(tmp_path) == ["shallow.lock"]
+    assert not old.exists() and new.exists()          # 太新的锁不动
+
+
+def test_clear_stale_locks_keeps_lock_when_git_busy(tmp_path, monkeypatch):
+    import os, time
+    g = tmp_path / ".git"
+    g.mkdir()
+    lk = g / "shallow.lock"
+    lk.write_text("")
+    os.utime(lk, (time.time() - 3600,) * 2)
+    monkeypatch.setattr(BR, "_git_busy", lambda d: True)
+    assert BR.clear_stale_locks(tmp_path) == [] and lk.exists()

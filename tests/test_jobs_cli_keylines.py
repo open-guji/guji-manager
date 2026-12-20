@@ -87,3 +87,14 @@ def test_is_short_sha():
     assert is_short_sha("09c4a593c")
     assert not is_short_sha("09c4a593ccc566fa7830291992a1ca95ecffc63d")
     assert not is_short_sha("main")
+
+
+def test_base_main_without_main_pack_rejected(monkeypatch):
+    from guji_manager.jobs import cli
+    from guji_manager.datastore import packs as P
+    monkeypatch.setattr(P, "main_label", lambda book, *a, **k: None)
+    spec = {"base": "main", "book": "43", "steps": {"from": "border_detect"}}
+    assert "没有 main 包" in cli._base_missing(spec)
+    monkeypatch.setattr(P, "main_label", lambda book, *a, **k: "c1")
+    assert cli._base_missing(spec) is None
+    assert cli._base_missing({"base": "main", "book": "43", "steps": {"from": None}}) is None

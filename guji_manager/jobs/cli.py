@@ -411,6 +411,17 @@ def _base_missing(spec: dict) -> str | None:
     """base 写了具体包标签的，交单前查 R2 有没有这个包；没有就拒（殿本 #5278 base 写成 c35、实为 c36，
     到执行机才 404 一直冷却重试，11-20 痛点 D13）。main／没给 base、查不了（本机没工作区、连不上）都放过，只提示。"""
     base, book = spec.get("base"), spec.get("book")
+    if base == "main" and book and (spec.get("steps") or {}).get("from"):
+        # main 没标过（新册首跑探测、从没出过包）：从中间步起要铺底却无底可铺，到执行机 prep 才 FileNotFoundError「R2 里没有产物包」
+        # 然后被取消（12-19 汉书 43–51 首跑探测 #28964–#28975）。交单时就拦；首跑要从头跑（--from 留空）或 base 写具体包标签
+        try:
+            from ..datastore.packs import main_label
+            if main_label(book) is None:
+                return (f"这册 {book} 的 R2 里还没有 main 包，--from {spec['steps']['from']} 没有底可铺：首跑请从头跑"
+                        f"（不给 --from，也不给 base），或 --base 写已存在的包标签")
+        except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+            print(f"提示：没核 {book} 有没有 main 包（{str(e)[:120]}）", file=sys.stderr)
+        return None
     if not base or base == "main" or not book:
         return None
     try:

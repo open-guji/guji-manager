@@ -628,7 +628,8 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
                 continue
             # 有字格身份账（char 带 u）时 cord 不再写 CV 格 id：格的身份是 char 的 u（book-text fa159dfb 起 cord 已删 cells[].id）
             cells.append({"a": keymap[c.get("a")], "box": c["box"],
-                          **({"id": c["id"]} if c.get("id") and uids is None else {})})
+                          **({"id": c["id"]} if c.get("id") and uids is None else {}),
+                          **({"fr": c["fr"]} if c.get("fr") else {})})      # 框几何（cv frame_detect）：校对页裁图时据此抹框线
             rep["boxed"] += 1
         marks = []
         for m in pjp.get("marks", []):
