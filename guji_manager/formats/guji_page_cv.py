@@ -44,6 +44,20 @@ class UnkDesc(str):
     cv 的导出脚本只认 ``figure_alts`` 这一个参数，用子类就不用改它。"""
 
 
+
+def frame_geom(in_frame, width: int) -> dict | None:
+    """cv `in_frame`（kind＝shuming 带 `poly` 八点／circle 带 `circ`＝[圆心x, 圆心y, 半径]，右上原点）→ cord `fr`：
+    `{"k": "s", "p": [x1,y1,…x8,y8]}`／`{"k": "c", "p": [cx, cy, r]}`，左上原点 canvas 坐标（x_tl＝(W-1)-x_tr，同 `tr_bbox_to_xywh`），一位小数。
+    产物里没有几何（没开框检测、旧产物）→ None。"""
+    if not isinstance(in_frame, dict):
+        return None
+    poly, circ = in_frame.get("poly"), in_frame.get("circ")
+    if in_frame.get("kind") == "shuming" and isinstance(poly, list) and len(poly) == 8:
+        return {"k": "s", "p": [round(v, 1) for x, y in poly for v in ((width - 1) - float(x), float(y))]}
+    if in_frame.get("kind") == "circle" and isinstance(circ, list) and len(circ) == 3:
+        return {"k": "c", "p": [round((width - 1) - float(circ[0]), 1), round(float(circ[1]), 1), round(float(circ[2]), 1)]}
+    return None
+
 def _candidates(store: ProductStore, book: str, key: str) -> dict[str, dict[str, str]]:
     """字位 id → `{lib, rare, ref}` 各路首位字（只读已有产物，缺件留空）。"""
     out: dict[str, dict[str, str]] = {}
@@ -178,6 +192,13 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             for ch in col.chars:
                 if ch.bbox_page is not None and ch.cell_type != "empty":
                     box_by_id[ch.id] = tr_bbox_to_xywh(ch.bbox_page, W)
+    fr_by_id: dict[str, dict] = {}              # 框几何（cv frame_detect 的 in_frame.poly／circ，右上原点）→ 左上原点 canvas 坐标，进 cord cells[].fr
+    if chars is not None:
+        for col in chars.columns:
+            for ch in col.chars:
+                fg = frame_geom(getattr(ch, "in_frame", None), W)
+                if fg:
+                    fr_by_id[ch.id] = fg
     quad_by_key: dict[tuple[int, int, str], list] = {}
     for col in cells.columns:
         for c in col.cells:
@@ -284,6 +305,8 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                  "cv_id": s.id, "glyph_id": glyph_ids.get(s.id),
                  "by": {"box": "cv" if box else None, "text": "cv"},
                  "method": method, "review": review, "conf": None, "channel": s.channel}
+            if s.id in fr_by_id:
+                g["fr"] = fr_by_id[s.id]
             if cands.get(s.id):
                 g["cand"] = {k: cands[s.id][k] for k in ("lib", "ocr", "rare", "ref") if k in cands[s.id]}
             if box and s.id not in box_by_id:
