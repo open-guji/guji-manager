@@ -2104,7 +2104,7 @@ def _prune_glyph_dbs(say=print, keep_recent: int | None = None) -> int:
 
 
 #: 领单前空间低于这么多 GB 时，扫掉各工作区里所有册的 cache／products／data_full（缺省 8；0＝不扫）
-SWEEP_FREE_GB = float(os.environ.get("GUJI_JOBS_SWEEP_GB") or 8)
+SWEEP_FREE_GB = float(os.environ.get("GUJI_JOBS_SWEEP_GB") or 10)   # 12-20 由 8 提到 10：cc-C 机跑 roundcheck 时盘余掉到 5.8–6.8G（Ops，#29735/#29778）
 #: 扫一遍后（不论清出多少）这么多秒内不再扫；空闲执行方每个轮询周期都过 _disk_gate
 SWEEP_COOLDOWN_S = int(os.environ.get("GUJI_JOBS_SWEEP_COOLDOWN_S") or 600)
 _sweep_at = 0.0
@@ -2173,6 +2173,8 @@ def _central_unsaved(ws: Path) -> str | None:
 
 #: 书仓检出超过这么多天没被领单／取资源用到，空间紧时可删（能从远端原样重克隆、本机没有未推内容的才删）
 REPO_STALE_DAYS = float(os.environ.get("GUJI_JOBS_REPO_STALE_DAYS") or 14)
+#: 盘余仍低于门槛时第二轮清书仓检出的年龄下限（天）：只清这么久没用的，仍须没有未推内容
+REPO_STALE_DAYS_TIGHT = float(os.environ.get("GUJI_JOBS_REPO_STALE_DAYS_TIGHT") or 2)
 
 
 def _repo_unsaved(d: Path) -> str | None:
@@ -2218,7 +2220,7 @@ def _book_repo_clones() -> list[Path]:
     return out
 
 
-def _prune_stale_repos(say=print, target_gb: float | None = None) -> int:
+def _prune_stale_repos(say=print, target_gb: float | None = None, min_days: float | None = None) -> int:
     """空间不够时，按最近使用时间从旧往新删长期不用的书仓检出（``~/<仓名>``），到 ``target_gb`` 为止；返回删了几个。
     只删 ``REPO_STALE_DAYS`` 天以上没用到、且 `_repo_unsaved` 判定没有未推内容的。下一张用到这本书的单准备时会重新浅克隆。
     领单前才跑，本机没有在跑的单，不会删到在用的检出。"""
@@ -2227,7 +2229,7 @@ def _prune_stale_repos(say=print, target_gb: float | None = None) -> int:
     cands = []
     for d in _book_repo_clones():
         used = BR.last_used(d)
-        if now - used >= REPO_STALE_DAYS * 86400:
+        if now - used >= (REPO_STALE_DAYS if min_days is None else min_days) * 86400:
             cands.append((used, d))
     n = 0
     for used, d in sorted(cands):
@@ -2342,6 +2344,8 @@ def _disk_gate(say=print) -> str | None:
         if _free_gb() < SWEEP_FREE_GB:
             try:
                 _prune_stale_repos(say, SWEEP_FREE_GB)      # 长期不用、无未推内容的书仓检出：可重克隆，先于 bench 缓存清
+                if _free_gb() < SWEEP_FREE_GB:              # 还不够：放宽到 2 天没用的（别的书的检出，下次用到再浅克隆）
+                    _prune_stale_repos(say, SWEEP_FREE_GB, min_days=REPO_STALE_DAYS_TIGHT)
             except Exception as e:  # noqa: BLE001
                 say(f"清长期不用的书仓检出出错（忽略）：{e}")
         if _free_gb() < SWEEP_FREE_GB:
