@@ -141,3 +141,16 @@ def test_rotate_worker_log_small_file_untouched(home):
     log.write_text("short\n")
     assert R._rotate_worker_log(lambda _m: None) == 0
     assert log.read_text() == "short\n"
+
+
+def test_tight_round_prunes_two_day_old_clean_clone(home, monkeypatch):
+    mid = _book_clone(home, "midage")
+    _git(mid, "remote", "set-url", "origin", ORIGIN)
+    _age(mid, 3)
+    new = _book_clone(home, "newer")
+    _git(new, "remote", "set-url", "origin", ORIGIN)
+    _age(new, 1)
+    monkeypatch.setattr(R, "_free_gb", lambda: 1.0)
+    assert R._prune_stale_repos(print, target_gb=10) == 0                     # 14 天口径：都不到
+    assert R._prune_stale_repos(print, target_gb=10, min_days=R.REPO_STALE_DAYS_TIGHT) == 1
+    assert not mid.exists() and new.exists()
