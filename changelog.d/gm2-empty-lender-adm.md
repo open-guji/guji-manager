@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2）：空借库（被借库中心库无字形库文件）补建空 `admissions.jsonl`，scope=human 的借库不再报「没有 admissions.jsonl」（全上古文 roundcheck #29208／#29213）。

@@ -1014,6 +1014,7 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
                     # 不拦整单 prep（全上古文 003 #29184，2026-12-19）。目录建空，签名带 ``@empty``，库里有了再变。
                     print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理：{ex}", file=sys.stderr)
                     d.mkdir(parents=True, exist_ok=True)
+                    (d / "admissions.jsonl").touch()     # scope=human／human+auto 的借库 cv 要求有这个文件（SGW roundcheck #29208）
                     rev = "empty"
                 sig.append(f"{e}@{rev}")
         else:
