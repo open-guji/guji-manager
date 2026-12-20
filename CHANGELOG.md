@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.8.33] - 2026-12-20
+
+> 发版说明（GM2）：PATCH。空借库补建空 admissions.jsonl。
+- PATCH（12-20，GM2）：空借库（被借库中心库无字形库文件）补建空 `admissions.jsonl`，scope=human 的借库不再报「没有 admissions.jsonl」（全上古文 roundcheck #29208／#29213）。
+
 ## [0.8.32] - 2026-12-20
 
 > 发版说明（GM2）：PATCH。uid audit 不重交在跑单；取书仓前清陈旧 git 锁。

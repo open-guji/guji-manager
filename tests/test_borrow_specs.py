@@ -260,4 +260,4 @@ def test_borrow_stores_empty_lender_is_skipped(tmp_path):
         dirs, sig = wc.borrow_stores(object(), ws)
     finally:
         wc.readonly_copy = orig
-    assert sig == ["lend@empty"] and dirs[0].is_dir() and not any(dirs[0].iterdir())
+    assert sig == ["lend@empty"] and dirs[0].is_dir() and [x.name for x in dirs[0].iterdir()] == ["admissions.jsonl"]
