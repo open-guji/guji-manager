@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2，SGW 问）：新增 `guji seg unpin <册:页:列>…`：停用整列钉（manual-cells 条目 status active→retired，history 记 retired＋理由，cv 只采信 active）；缺省只列，`--write --why "…"` 才写，写后 `guji db pull --force` → `guji db sync` 推库。用于列窗纠偏（vline_overrides）后旧钉抛 ManualPinOffWindow。**指纹变更：无**。
