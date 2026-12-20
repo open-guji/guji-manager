@@ -86,6 +86,20 @@ def ident(book: str, ws: str | None = None) -> tuple[str | None, str | None]:
         return (None, None)
 
 
+def board_ident(book: str, ws: str | None = None) -> tuple[str | None, str | None]:
+    """看板（中心库 progress.volume）用的 (书 id, 册号)：册号按全书册号位数（`VolumeId.label`，如史記 01–42），
+    不用 book-text 章号——12-20 巡检：章号曾是三位（001），看板同册两行并存。"""
+    bid, ch = ident(book, ws)
+    if not (bid and ch):
+        return bid, ch
+    try:
+        from ._cv import volume_of
+        lab = volume_of(book).label
+        return bid, (lab or ch)
+    except Exception:  # noqa: BLE001
+        return bid, ch
+
+
 def book_text_dir(book_text: str, book_id: str) -> str:
     """book-text 条目目录：Book/<id 倒数第三>/<倒数第二>/<末字>/<id>。"""
     return f"{book_text}/Book/{book_id[-3]}/{book_id[-2]}/{book_id[-1]}/{book_id}"
@@ -95,7 +109,7 @@ def record_main(book: str, label: str, ws: str | None = None) -> None:
     """把「这册现在的 ★ main 标签」记到后台看板（progress.volume.extra 的 a31.main），页面据此标出线上单有没有追上 main。
     只写看板、永远不抛；连不上库（没有 GUJI_DATA_TOKEN／没装 cv）就静默跳过。"""
     try:
-        bid, ch = ident(book, ws)
+        bid, ch = board_ident(book, ws)
         if not (bid and ch):
             return
         if not (os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_SQLITE")):
@@ -152,7 +166,7 @@ def push_pack_rate(book: str, ws: str | None, label: str | None = None) -> None:
             return
         if label:
             _note_round(bid, label)   # 先占位：后面的统计跑不成，看板也看得到这一轮
-            if _promote_from_packs(bid, ch, label):
+            if _promote_from_packs(bid, board_ident(book, ws)[1] or ch, label):
                 return                # 存包时已随包算好待审数：直接用，不用再下包重算（也不再依赖 ai-team 检出）
         from .progress_sync import RUN_PY, ensure_ai_team
         team = ensure_ai_team()     # 没有检出就自己浅克隆一份；以前这里缺检出静默跳过，看板包口径就此停住（11-08）
