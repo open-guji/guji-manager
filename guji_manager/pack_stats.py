@@ -82,7 +82,21 @@ def count(root: Path | str, book: str, ruled: set[str] | None = None) -> dict | 
                 cells += 1
                 if is_pending(c) and not (ruled and c.get("id") in ruled):
                     review += 1
-    return {"cells": cells, "review": review}
+    return {"cells": cells, "review": review, "pages": len(files)}
+
+
+def raw_pages(root: Path | str, book: str) -> int | None:
+    """这册原图页数（`_raw_index.json` 条目数）；没有就 None（认不出全册页数，不判局部）。"""
+    try:
+        d = json.loads((Path(root) / book / "_raw_index.json").read_text(encoding="utf-8"))
+        return len(d) if isinstance(d, (dict, list)) and d else None
+    except (OSError, ValueError):
+        return None
+
+
+def partial(stat: dict, total: int | None) -> bool:
+    """局部页包：定字页数少于原图页数（12-20 巡检：8 册局部包把局部格数写成全册口径）。"""
+    return bool(total) and int(stat.get("pages") or 0) < int(total)
 
 
 def merged(old: dict | None, label: str, stat: dict, at: str) -> dict:
@@ -106,8 +120,12 @@ def record(book: str, label: str, root: Path | str, steps: list[str] | None = No
         stat = count(root, book, human_ruled_keys(book))
         if not stat or not stat["cells"]:
             return False
-        from .online_lists import ident
-        bid, ch = ident(book, os.environ.get("GUJI_WORKSPACE"))
+        total = raw_pages(root, book)
+        if partial(stat, total):    # 口径（CV0 12-20）：cv.packs／cv.pack 的 cells 一律是全册格数，局部页包不写
+            print(f"  ⓘ {book} {label} 是局部页包（定字 {stat['pages']}／原图 {total} 页），人审率不写看板")
+            return False
+        from .online_lists import board_ident
+        bid, ch = board_ident(book, os.environ.get("GUJI_WORKSPACE"))
         if not (bid and ch):
             return False
         from ._cv import connect

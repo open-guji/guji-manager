@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""定期基准自查（GM2，12-20 SCADA 要：跨书 bench_runs 断档）。
+
+每书取几项轻量 bench（cut-gate、cut-2d，有金标的加 decide-guards），看中心库里最新一条 bench_runs 的 cv 版本：
+落后当前最新正式 cv 一个 MINOR 以上（或根本没有）就交一张 bench 单（--publish，不标 --baseline；标基线仍走发版 promote）。
+同一 bench+书已有排队／在跑的单不重交。跟 GM2 约每小时自查的节奏一起跑，不必一次全补：每次最多交 --max 张。
+
+    python3 scripts/periodic_bench.py            # 只列要补哪些
+    python3 scripts/periodic_bench.py --submit   # 交单
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+
+#: 书 id → (说明, 代表册 [空＝bench 缺省取], 额外 bench)
+BOOKS = {
+    "988g89tszv": ("前漢書", ["01", "02", "26"], []),
+    "988g25ri0x": ("後漢書", [], []),
+    "988g44mdch": ("三國志", [], []),
+    "995ejelvk0": ("全唐文", [], ["decide-guards"]),
+    "988g3f0wsu": ("史記", [], ["decide-guards"]),
+    "96mid1ogzk": ("四庫總目", [], ["decide-guards"]),
+    "98y6h42f41": ("朱楓林集", [], []),
+}
+BASE_BENCHES = ["cut-gate", "cut-2d"]
+CV_REPO = "https://github.com/open-guji/open-guji-cv"
+_VER = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+
+def latest_cv() -> tuple[int, int, int]:
+    out = subprocess.run(["git", "ls-remote", "--tags", CV_REPO], capture_output=True, text=True, timeout=120).stdout
+    vs = [tuple(map(int, m.groups())) for ln in out.splitlines() if (m := _VER.match(ln.split("refs/tags/")[-1].strip()))]
+    if not vs:
+        sys.exit("查不到 cv 的正式版 tag")
+    return max(vs)
+
+
+def last_cv(bench: str, book: str) -> tuple[int, int, int] | None:
+    r = subprocess.run(["guji", "bench", "show", bench, "--central", "--book", book, "--all-status"],
+                       capture_output=True, text=True, timeout=300)
+    for ln in r.stdout.splitlines():
+        m = re.search(r"cv=(\d+)\.(\d+)\.(\d+)\s", ln + " ")
+        if m:
+            return tuple(map(int, m.groups()))     # 第一条＝最新（dev+g… 这类非正式版号不匹配，跳过）
+    return None
+
+
+def busy(bench: str, book: str) -> bool:
+    r = subprocess.run(["guji_jobs", "ls", "--status", "queued,running", "--book-id", book, "--limit", "200"], capture_output=True, text=True, timeout=300)
+    return any(f"bench {bench} " in ln for ln in r.stdout.splitlines())
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--submit", action="store_true")
+    ap.add_argument("--max", type=int, default=6)
+    a = ap.parse_args()
+    top = latest_cv()
+    tag = "v%d.%d.%d" % top
+    todo = []
+    for book, (name, vols, extra) in BOOKS.items():
+        for b in BASE_BENCHES + extra:
+            have = last_cv(b, book)
+            if have is None or have[:2] < top[:2]:
+                todo.append((book, name, vols, b, have))
+    print(f"当前最新正式 cv {tag}；要补 {len(todo)} 项")
+    n = 0
+    for book, name, vols, b, have in todo:
+        shown = "无记录" if have is None else "cv %d.%d.%d" % have
+        print(f"  {name} {book} {b}：最新 {shown}")
+        if a.submit and n < a.max and not busy(b, book):
+            cmd = ["guji", "bench", "run", b, "--book", book, "--job", "--cv", tag, "--publish",
+                   "--why", f"定期基准自查：{name} {b} 最新 {shown} 落后 {tag}"]
+            if vols:
+                cmd += ["--vol", ",".join(vols)]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            print("    ", (r.stdout + r.stderr).strip().splitlines()[-1:] or r.returncode)
+            n += 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -105,3 +105,19 @@ def test_page_facts_gives_fill_hint_only_when_no_ref_char():
              "ref_hint": {"v:1:1:1": "丙", "v:1:1:2": "𠃑", "v:1:1:3": "ab"}}
     f = page_facts(seed, align)
     assert f["v:1:1:1"] == {"refc": "乙"} and f["v:1:1:2"] == {"refh": "𠃑"} and f["v:1:1:3"] == {}
+
+
+def test_page_facts_gives_second_opinion_from_ref_fill_when_ref_char_exists():
+    """有整理本字（refc）的格，ref_fill（补缺本第二意见）读法不同才进 `refh`；相同、非单字、没有的不给；refc 不变。"""
+    from guji_manager.review.causes import page_facts
+    ids = [f"v:1:1:{i}" for i in range(1, 6)]
+    seed = {"columns": [{"chars": [{"id": i, "admit": False} for i in ids]}]}
+    align = {"chars": [{"id": i, "align_char": "乙"} for i in ids[:4]], "coord": [],
+             "ref_fill": {ids[0]: {"char": "丙", "src": "光盘", "match": 5, "ctx": 6},
+                          ids[1]: {"char": "乙", "src": "光盘", "match": 5, "ctx": 6},
+                          ids[2]: {"char": "ab", "src": "光盘", "match": 5, "ctx": 6},
+                          ids[4]: {"char": "丁", "src": "光盘", "match": 5, "ctx": 6}}}
+    f = page_facts(seed, align)
+    assert f[ids[0]] == {"refc": "乙", "refh": "丙"} and f[ids[1]] == {"refc": "乙"}
+    assert f[ids[2]] == {"refc": "乙"} and f[ids[3]] == {"refc": "乙"}
+    assert f[ids[4]] == {}     # 没有整理本字：补缺走 ref_hint，ref_fill 不当 refh（补缺本自己补的字已是对位字）

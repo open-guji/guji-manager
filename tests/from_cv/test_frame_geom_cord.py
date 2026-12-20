@@ -1,4 +1,4 @@
-"""框几何导出：cv frame_detect 的 in_frame.poly／circ（右上原点）→ guji-page 字框 `fr` → cord `cells[].fr`（左上原点 canvas）。
+"""框几何导出：cv frame_detect 的 in_frame.poly／circ（右上原点）→ guji-page 字框 `fr` → cord 页 `frames` 表＋`cells[].fr` 下标（左上原点 canvas）。
 
 没带几何的格（没开 geometry、旧产物）一字不变；weak 框不进标注层。"""
 from __future__ import annotations
@@ -64,7 +64,8 @@ def test_fr_reaches_cord_cell(store):
                                 uids={"map": {f"{BOOK}:{k}": v for k, v in umap.items()}, "u_max": len(umap), "u_retired": []})
     cord = new["001.cord.json"]
     cells = {c["a"]: c for p in cord["pages"] for c in p["cells"]}
-    assert cells[f"{PAGE}:2:5"]["fr"] == g["fr"]
+    pg = next(p for p in cord["pages"] if p["page"] == PAGE)
+    assert pg["frames"] == [g["fr"]] and cells[f"{PAGE}:2:5"]["fr"] == 0     # 页内框几何表＋格上写下标
     assert sum("fr" in c for c in cells.values()) == 1                 # 只框里的格有
     assert cc.validate(cord, "cord") == []
 
