@@ -123,6 +123,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--waive-seg-fix", action="store_true",
                    help="豁免对版预检里的「切分修复版本下限」（文渊阁组 cv 低于 v0.11.15 也放行，只提示；其余对版项照核。"
                         "用于新修复带来别的回退、整批升不了的书；也可设环境变量 GUJI_SEG_FIX_WAIVE=1）")
+    s.add_argument("--waive-old-cv", action="store_true",
+                   help="豁免交单预检「已出 v0.1 的册拦 cv < 0.11」（旧 cv 只读 events、会丢 text_decision 里的人裁；确要用旧 cv 重放老册才加）")
     s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交（对版预检照做）")
 
     s = js.add_parser("ls", help="列任务")
@@ -539,7 +541,7 @@ def _cmd_machine_inner(a, db, MS, MachineConflict, MachineUnknown) -> None:
             print(json.dumps(m, ensure_ascii=False, default=str, indent=2))
         else:
             for k in ("id", "env_kind", "provider", "pool", "enabled", "cpu_cores", "mem_gb", "disk_gb", "disk_free_gb",
-                      "gpu", "os", "python_ver", "torch_ver", "cv_version", "manager_version", "bootstrap_ver", "caps",
+                      "gpu", "os", "python_ver", "torch_ver", "sklearn_ver", "ml_deps", "cv_version", "manager_version", "bootstrap_ver", "caps",
                       "registered_at", "seen_at", "note"):
                 print(f"{k:<16} {m.get(k)}")
             print(f"{'收尾结果':<16} {m.get('attempts') or '（无）'}")
@@ -599,6 +601,13 @@ def cmd_job(a) -> None:
                 sys.exit(f"{text}\n✗ 对版预检不过，没交（修好再交；确定要交加 --no-precheck）")
             if text:
                 print(text, file=sys.stderr)
+            from . import submit_light as SL
+            _lp, _ln = SL.check(spec, waive_old_cv=getattr(a, "waive_old_cv", False))
+            for _n in _ln:
+                print(f"⚠ {_n}", file=sys.stderr)
+            if _lp:
+                sys.exit("✗ 交单预检不过，没交：\n" + "\n".join(f"  - {x}" for x in _lp)
+                         + "\n（确定要交加 --no-precheck）")
         if spec.get("params") and spec.get("book"):
             # 单子 params 覆盖了书层没写的键：交单时提示（不拦，CV0 12-01）；交单机读不到书层就不提示，执行方会再核、记进结果
             from . import params_note as PN
