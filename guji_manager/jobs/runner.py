@@ -937,6 +937,10 @@ class Job:
         self.db(S.add_result, self.id, self.aid, "output", "pending_layers", data={"text": text(out / "layers.tsv", 400_000)})
         if (out / "cells.tsv").is_file():                  # 逐格待审表（同 pending-stats cells.tsv，suggest --cells 用）
             self.db(S.add_result, self.id, self.aid, "output", "pending_cells", data={"text": text(out / "cells.tsv", 800_000)})
+        # 逐列清单与人裁掉格明细也写回结果（原来只有汇总，清单留在执行机本地取不回，SGW 12-20 要逐列核）
+        for name, rel in (("columns_tsv", "diff/columns.tsv"), ("human_lost", "人裁掉格.tsv")):
+            if (out / rel).is_file():
+                self.db(S.add_result, self.id, self.aid, "output", name, data={"text": text(out / rel, 800_000)})
         line = verdict_line(s)
         self.db(S.add_result, self.id, self.aid, "output", "roundcheck", data={"summary": s, "line": line})
         self.ev(line)

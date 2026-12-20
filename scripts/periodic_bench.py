@@ -15,15 +15,16 @@ import re
 import subprocess
 import sys
 
-#: 书 id → (说明, 代表册 [空＝bench 缺省取], 额外 bench)
+#: 书 id → (说明, 代表册, 额外 bench)。代表册取金标里页数少的一两册：不给 --vol 会整书金标册全跑，一单 >15 分钟，执行会话
+#: 租约过期反复失联（12-20 三國志 #29465 失联 13 次）
 BOOKS = {
     "988g89tszv": ("前漢書", ["01", "02", "26"], []),
-    "988g25ri0x": ("後漢書", [], []),
-    "988g44mdch": ("三國志", [], []),
-    "995ejelvk0": ("全唐文", [], ["decide-guards"]),
-    "988g3f0wsu": ("史記", [], ["decide-guards"]),
-    "96mid1ogzk": ("四庫總目", [], ["decide-guards"]),
-    "98y6h42f41": ("朱楓林集", [], []),
+    "988g25ri0x": ("後漢書", ["01"], []),
+    "988g44mdch": ("三國志", ["03"], []),
+    "995ejelvk0": ("全唐文", ["053"], ["decide-guards"]),
+    "988g3f0wsu": ("史記", ["42"], ["decide-guards"]),
+    "96mid1ogzk": ("四庫總目", ["01"], ["decide-guards"]),
+    "98y6h42f41": ("朱楓林集", ["1"], []),
 }
 BASE_BENCHES = ["cut-gate", "cut-2d"]
 CV_REPO = "https://github.com/open-guji/open-guji-cv"
