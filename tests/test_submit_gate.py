@@ -54,6 +54,7 @@ def db():
     c.executescript("""
         CREATE TABLE files (ws TEXT, src_path TEXT, raw TEXT);
         CREATE TABLE corpus_files (ws TEXT, src_path TEXT, sha256 TEXT);
+        CREATE TABLE source_files (ws TEXT, src_path TEXT, sha256 TEXT);
         CREATE TABLE books (ws TEXT, book TEXT, raw TEXT);
         CREATE TABLE workspaces (ws TEXT, dir TEXT);
     """)
