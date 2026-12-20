@@ -212,7 +212,7 @@ def parse_juan(spec: str | None, title: str, mode: str | None = None) -> list | 
 
 def bt_add_chapter(bt: Path, text_id: str, chapter: str, export: Path, title: str, note: str, juan: list | None = None,
                    text_layout: dict | None = None) -> None:
-    """book-text 条目加一章（已有同章则换文本、版本不动由调用方定）：拷文件（有 NNN.gaps.json 一并拷、写 gaps_file）、改 index／manifest 章数；版本记录打印出来，调用方写进提交信息（book-text 不再有 CHANGES.md）。"""
+    """book-text 条目加一章（已有同章则换文本、版本不动由调用方定）：拷文件（有 NNN.gaps.json 一并拷、写 gaps_file；有 NNN.annotation.json 同理、写 annotation_file）、改 index／manifest 章数；版本记录打印出来，调用方写进提交信息（book-text 不再有 CHANGES.md）。"""
     d = bt_dir(bt, text_id)
     dd = d / "default"
     for kind in ("char", "cord", "norm"):
@@ -225,6 +225,11 @@ def bt_add_chapter(bt: Path, text_id: str, chapter: str, export: Path, title: st
         shutil.copyfile(gaps, dd / gaps.name)
     else:
         (dd / gaps.name).unlink(missing_ok=True)    # 重出时缺页已撤：删掉旧文件，条目也不写 gaps_file
+    ann = export / f"{chapter}.annotation.json"      # 标注层（圈、书名框；导出时有 in_frame 才有，guji-annotation/0.1，spec 07 §3.3）
+    if ann.exists():
+        shutil.copyfile(ann, dd / ann.name)
+    else:
+        (dd / ann.name).unlink(missing_ok=True)     # 重出时标注已撤：删旧文件，条目也不写 annotation_file
     cord = json.loads((export / f"{chapter}.cord.json").read_text(encoding="utf-8"))
     pages = sorted({int(p.get("page", 0)) for p in cord.get("pages", []) if isinstance(p, dict) and p.get("page")})
     char = json.loads((export / f"{chapter}.char.json").read_text(encoding="utf-8"))
@@ -236,6 +241,8 @@ def bt_add_chapter(bt: Path, text_id: str, chapter: str, export: Path, title: st
            "pages": f"{pages[0]}-{pages[-1]}" if pages else "", "text_version": tv, "proofing": True}
     if gaps.exists():
         ent["gaps_file"] = gaps.name                 # 网站／阅读包按它读缺页（Web 11-23 要），与 cord_file 同级
+    if ann.exists():
+        ent["annotation_file"] = ann.name            # 标注层文件名；book-text 校验 F-OV-21 按它核
     if juan:
         ent["juan"] = juan
     if text_layout:
