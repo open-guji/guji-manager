@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2，MJ 磁盘满）：bench 任务库单／guard 开工前清这本书在 `bench-cache/work/*/<书>/` 下所有 bench 已结束的旧中间文件（目录 mtime 老于 30 分钟，`fetch` 不动），不再等 `evict`（它不动当前这本书）。脉经 99k3i35yww 四台执行机复制借库 glyph_store／data_full 时 Errno 28，满的是这本书自己上次失败留下的 pred 副本。**指纹变更：无**。

@@ -283,6 +283,8 @@ def run_one(spec, book: str, a, params: str | None = None, against: Path | None 
     stamp = time.strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     out = _results_root(a) / spec.id / book / stamp
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp
+    if getattr(a, "drop_work", False):                     # 任务库单／guard：这本书别的 bench 留下的旧中间文件也清（12-20 脉经磁盘满）
+        R.prune_stale_work(R.cache_root(a.cache), book)
     R.prune_work(work.parent)                              # 同 bench 同书只留最近几次的中间文件（原来不设上限，#18391）
     work.mkdir(parents=True, exist_ok=True)
     with R.in_use(R.cache_root(a.cache), book):           # 跑完之前同机别的单淘汰缓存时不动这本书
