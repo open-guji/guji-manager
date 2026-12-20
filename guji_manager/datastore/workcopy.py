@@ -990,6 +990,7 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
     （``pinned_lender_copy``，读那一版、不随被借库更新），签名是 ``名@gN:digest``。返回的目录是
     ``BorrowedStore``（带 scope、tag，给 ``rebuild_from_store``）；缺省借法时与旧版同样是普通路径、同样的签名。"""
     from .._cv import borrowed_store
+    from .materialize import MaterializeError
     ws_dir = Path(ws_dir)
     m = central_marker(ws_dir) or {}
     own, branch = str(m.get("ws") or ""), str(m.get("branch") or "main")
@@ -1006,7 +1007,14 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
                 tag = pinned_lender_copy(src, e, b.pin, branch, cache=cache, bucket=bucket)
                 sig.append(f"{b.dir_name}:{tag}")
             else:
-                rev, _ = readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)
+                try:
+                    rev, _ = readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)
+                except MaterializeError as ex:
+                    # 被借库在中心库里还没有字形库文件（工作区未登记／还没推过字形库，如 siku-zongmu）：当空借库，
+                    # 不拦整单 prep（全上古文 003 #29184，2026-12-19）。目录建空，签名带 ``@empty``，库里有了再变。
+                    print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理：{ex}", file=sys.stderr)
+                    d.mkdir(parents=True, exist_ok=True)
+                    rev = "empty"
                 sig.append(f"{e}@{rev}")
         else:
             if b.pin:

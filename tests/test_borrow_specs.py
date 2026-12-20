@@ -244,3 +244,20 @@ def test_borrow_stores_pin_on_path_entry_refused(tmp_path):
     (ws / "workspace.yaml").write_text("id: x\nglyph_lib:\n  borrow:\n    - {from: lend, pin: 2}\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="钉号"):
         wc.borrow_stores({"manifests": {}}, ws)
+
+
+def test_borrow_stores_empty_lender_is_skipped(tmp_path):
+    """被借库在中心库里没有字形库文件（如 siku-zongmu）：当空借库，不拦 prep（全上古文 003 #29184）。"""
+    from guji_manager.datastore.materialize import MaterializeError
+    ws = _ws(tmp_path, ["lend"])
+
+    def boom(*a, **k):
+        raise MaterializeError("库里工作区 lend 没有 output/glyph_store/ 下的文件")
+
+    orig = wc.readonly_copy
+    wc.readonly_copy = boom
+    try:
+        dirs, sig = wc.borrow_stores(object(), ws)
+    finally:
+        wc.readonly_copy = orig
+    assert sig == ["lend@empty"] and dirs[0].is_dir() and not any(dirs[0].iterdir())
