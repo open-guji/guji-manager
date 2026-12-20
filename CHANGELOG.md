@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.8.40] - 2026-12-20
+
+> 发版说明（GM2）：PATCH。cv_guard_auto 去掉脚本里写死的个人 git 邮箱；无 --dataset 时下限行落状态目录。
+- PATCH（12-20，GM2）：cv_guard_auto 没给 --dataset（GitHub Actions 推不了 dataset 仓，cv-guard-auto.yml 目前也只手动触发）时，升基线的主指标下限行写到状态目录 `primary-guards/guards/primary.yaml`，由 GM2 搬进 dataset；去掉脚本里写死的个人 git 邮箱。
+
 ## [0.8.39] - 2026-12-20
 
 > 发版说明（GM2）：PATCH。护栏总表标「未对照」；升基线写主指标下限行 guards/primary.yaml。
