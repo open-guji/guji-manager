@@ -4,6 +4,13 @@
 
 ## [未发版]
 
+## [0.8.39] - 2026-12-20
+
+> 发版说明（GM2）：PATCH。护栏总表标「未对照」；升基线写主指标下限行 guards/primary.yaml。
+- PATCH（12-20，GM2，CV2 回复③）：发版护栏总表对「主指标有方向（cv primary.dir）却没带 --against」的单标「未对照」（判定 JSON 加 no_against，autoguard.verdict 出 unchecked，cv_guard_auto 总表与通知列出），不当作过；护栏单目前不带 --against，所以都会标，等补对照跑法。
+- PATCH（12-20，GM2，CV2 回复②）：`cv_guard_auto tick --dataset <dataset 检出>`：自动升基线后，把升成功单里 primary.dir=min 的主指标写进 dataset `guards/primary.yaml`（{bench, ws, metric, dir:min, baseline, margin 0.05（cut-2d 0.02）, since}，同 bench+ws+metric 一行覆盖）并 commit 推；`promote-out` 的 promoted 项带 primary{name,value,dir}。「未对照」判法＝primary.dir 有值且 against 为空。
+- PATCH（12-20，GM2，SGW 问）：新增 `guji seg unpin <册:页:列>…`：停用整列钉（manual-cells 条目 status active→retired，history 记 retired＋理由，cv 只采信 active）；缺省只列，`--write --why "…"` 才写，写后 `guji db pull --force` → `guji db sync` 推库。用于列窗纠偏（vline_overrides）后旧钉抛 ManualPinOffWindow。**指纹变更：无**。
+
 ## [0.8.38] - 2026-12-20
 
 > 发版说明（GM2）：PATCH。SCADA 12-20 复盘：交单预检（已出 v0.1 拦旧 cv、同层双写收尾步、超 120 页提示）、心跳 ml_deps／sklearn_ver、禁脚本／AI 写 source=human、定期基准纳入四本书。
