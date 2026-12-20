@@ -319,6 +319,40 @@ def u_index(char: dict) -> dict[int, dict]:
     return out
 
 
+AUTO_COMMIT_RE = re.compile(r"land-web|网站票快道|网站人裁定字|collect|收单|swap|换包|重放|replay|merge", re.I)
+
+
+def manual_edit_since(wt: Path, rel: str, u: int, since_iso: str, to_char: str, *, max_commits: int = 40) -> dict | None:
+    """**手改守卫**（SJ 12-20：史記 30 册 2:7:10 被 12-05 的旧网站票回落成「第」，覆盖了 SJ 后来手改对的「十」）：
+    旧票（``since_iso`` 投的）落字前查 book-text dev 在这之后有没有人改过这一格（按 u）。有一个不是自动流程（land-web／收单／换包／重放）
+    的提交把这格改成了别的字（≠票字），就返回 ``{commit, subject, old, new}``，调用方把这票留给人（不落）。
+    查不动（取不到历史、提交太多）返回 None＝不拦（守卫失效不能卡住快道）。只看提交粒度的改格：逐提交比这格的 c。"""
+    try:
+        _git(wt, "fetch", "-q", f"--shallow-since={since_iso}", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+        _git(wt, "fetch", "-q", "--deepen=1", "origin", "+refs/heads/dev:refs/remotes/origin/dev")      # 最早那个提交要有父，才比得出它改没改这格
+        out = _git(wt, "log", "--reverse", f"--since={since_iso}", "--format=%H\t%s", "refs/remotes/origin/dev", "--", rel).strip()
+    except Exception:  # noqa: BLE001
+        return None
+    rows = [r.split("\t", 1) for r in out.splitlines() if r.strip()]
+    if not rows or len(rows) > max_commits:
+        return None
+
+    def cell_c(rev: str) -> str | None:
+        try:
+            doc = json.loads(_git(wt, "show", f"{rev}:{rel}"))
+        except Exception:  # noqa: BLE001
+            return None
+        cell = u_index(doc).get(int(u))
+        return None if cell is None else (cell.get("c") or "")
+    for h, subj in rows:
+        new, old = cell_c(h), cell_c(h + "~1")
+        if new is None or old is None or new == old:
+            continue
+        if new != to_char and not AUTO_COMMIT_RE.search(subj):
+            return {"commit": h[:10], "subject": subj[:60], "old": old, "new": new}
+    return None
+
+
 # ── 写事件 ──────────────────────────────────────────────────────────────────────
 
 def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None) -> list[dict]:
@@ -647,6 +681,13 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             if v.get("_no_event") and not changed:
                 skipped["已有同字人裁（已落）"] += 1
                 continue
+            if changed and not v.get("_from_event") and not v.get("_no_event") and ch not in NOCHAR_CHOICES and ch != "figure":
+                me = manual_edit_since(wt, f"{bt_dir(text_id)}/{s}.char.json", int(v["u"]), iso(v["ts"]), v["char"])
+                if me:                           # 票之后有人手改过这格：旧票不回落手改（要回落，人先写一条更晚的人裁）
+                    why = f"票之后 book-text 手改过（{me['commit']} {me['subject']}：{me['old']}→{me['new']}），旧票不回落"
+                    slow[why.split("（")[0]] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why))
+                    continue
             v["_changed"] = bool(changed)
             ready.append(v)
             if changed:
