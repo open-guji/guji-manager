@@ -5,6 +5,7 @@
 用法： python rename_ws.py OLD NEW            # 只数行
        python rename_ws.py OLD NEW --apply    # 真改（要写 main 的令牌）
        总行数超过 MAX_ROWS（100 万）时 --apply 会拒绝，须再加 --yes-cost（D1 每写 1 行计费：943 万行≈$9.4，且 changes 表占一半以上）。
+R2 注意：改名后还要把 source/by-ws/<旧名>/*.json 复制到 source/by-ws/<新名>/（rec.ws 改新名；12-18 殿本漏了，12-20 补 198 个），否则执行机 prep 取不到原图登记。
 不改：edition_tag（早就是书 id）、changes.pk（里面的 siku-zongmu 是 pk 的 edition 位，不是 ws）、R2 键。
 """
 from __future__ import annotations
