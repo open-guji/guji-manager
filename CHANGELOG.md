@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.38] - 测试中
+
+> 发版说明（GM2）：PATCH。SCADA 12-20 复盘：交单预检（已出 v0.1 拦旧 cv、同层双写收尾步、超 120 页提示）、心跳 ml_deps／sklearn_ver、禁脚本／AI 写 source=human、定期基准纳入四本书。
+- PATCH（12-20，GM2，SCADA 复盘）：①执行机心跳可选字段 `ml_deps`（torch／paddleocr 等版本）、`sklearn_ver`（machine 表加两列，`init` 补列，补之前心跳照常、只是不写这两项；`guji job machine show` 可看）；②`job submit` 交单预检加三条：已出 v0.1（进度表 stage≥rough）的册拦 cv<0.11（`--waive-old-cv` 豁免）、同层同写 char_decide 与 seed_admit 拦、整册 rerun／roundcheck 超约 120 页提示按 `--pages` 拆；③`decisions_client` 脚本／AI 写 text_decision 禁填 `source=human`（带 `level=human` 的人裁代落除外）。
+- PATCH（12-20，GM2，SCADA）：`scripts/periodic_bench.py` 纳入零基准活跃书 98y4ks162q（取册 01）、988mhdsvsz、988g2xjmdl、988g7bsxsc。只改脚本。
+
 ## [未发版]
 
 ## [0.8.37] - 2026-12-20
