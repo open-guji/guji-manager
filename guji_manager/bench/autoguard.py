@@ -129,6 +129,7 @@ def verdict(rows: list[dict], known: dict[tuple, str]) -> dict:
         else:
             new_bad.append(r)
     return {"new_bad": new_bad, "known_bad": known_bad, "total": len(rows),
+            "unchecked": [r for r in rows if r.get("no_against") and not r.get("bad")],
             "ok": sum(1 for r in rows if not r.get("bad"))}
 
 

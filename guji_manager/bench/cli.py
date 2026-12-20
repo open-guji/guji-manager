@@ -941,6 +941,12 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
               "| 单 | bench · 书 | 判定 | 跳过页 |", "|---|---|---|---|"]
         L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['skip']} |" for r in skipped]
         L.append("")
+    na = [r for r in rows if r.get("no_against") and not r.get("bad")]
+    if na:
+        L += [f"## 未对照（{len(na)}）", "", "> 主指标有方向（min/max）但护栏没带 --against 上一份基线结果：主指标退步护栏 primary_drop／flip_worse 没判，"
+              "上面「过」只表示没越绝对下限，不代表没退步；升基线前要补对照。", ""]
+        L += [f"- {r['id']} {r['bench']} · {r['book']}：{r['pv']}" for r in na]
+        L.append("")
     trans = [r for r in rows if r["cmp"] and (r["cmp"].get("baseline") or {}).get("kind") == "transition"]
     if trans:
         L += [f"比的是{BL.TRANSITION}的 {len(trans)} 张：" + "、".join(f"{r['bench']}·{r['book']}" for r in trans), ""]
@@ -950,7 +956,7 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
 def _write_judged(path: Path, rows: list[dict]) -> None:
     """逐单判定写成 JSON（自动化编排读：判新回归、下一轮认「同前已知」）。"""
     from . import autoguard as AG
-    keep = ("id", "bench", "book", "status", "cls", "bad", "why", "reason", "pv", "skip", "drift", "joblayer", "src")
+    keep = ("id", "bench", "book", "status", "cls", "bad", "why", "reason", "pv", "skip", "drift", "joblayer", "src", "no_against")
     out = []
     for r in rows:
         x = {k: r.get(k) for k in keep}
@@ -1090,6 +1096,13 @@ def _job_params(db, S, jid: int) -> dict:
     return sp.get("params") or {}
 
 
+def no_against(d: dict | None) -> bool:
+    """主指标登记了方向（cv primary.dir＝min/max，主指标退步护栏 primary_drop 要靠它判）、结果却没带 --against 对照：
+    primary_drop／flip_worse 没判，总表标「未对照」，不当作过（CV2 12-20）。护栏单目前不带 --against，所以这类单都会标。"""
+    pv = (d or {}).get("primary") or {}
+    return bool(pv.get("name")) and pv.get("dir") in ("min", "max") and not (d or {}).get("against")
+
+
 def collect_guard(a, poll: int = 60) -> int:
     """读 --collect 清单，逐单取结果按护栏口径判；退出码 0 过、1 不过、2 还有没跑完的（没给 --wait）。"""
     from . import baseline as BL
@@ -1141,7 +1154,8 @@ def collect_guard(a, poll: int = 60) -> int:
                   + _base_note(j["cmp"]))
         bad += j["bad"]
         table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d),
-                      "src": upstream_src(d), "status": (d or {}).get("status") or st, **j})
+                      "src": upstream_src(d), "status": (d or {}).get("status") or st,
+                      "no_against": no_against(d), **j})
     print(f"共 {len(rows)} 张：不过 {bad}、没跑完 {pend}、过 {len(rows) - bad - pend}")
     if not pend and table:
         f = Path(a.collect).expanduser()

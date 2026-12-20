@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2，CV2 回复③）：发版护栏总表对「主指标有方向（cv primary.dir）却没带 --against」的单标「未对照」（判定 JSON 加 no_against，autoguard.verdict 出 unchecked，cv_guard_auto 总表与通知列出），不当作过；护栏单目前不带 --against，所以都会标，等补对照跑法。

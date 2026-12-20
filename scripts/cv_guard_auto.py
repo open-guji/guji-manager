@@ -273,6 +273,9 @@ def finish_verdict(state: State, ver: str, r: dict, rows: list[dict], table: Pat
         msg = (f"{head}有 {len(v['new_bad'])} 张新不过，请看是不是 cv 引起的、要不要下一个 PATCH 修：\n" + "\n".join(lines)
                + (f"\n另 manager 真全套红：{'、'.join(suite.get('failed_names') or [])[:400]}" if suite_red else "")
                + f"\n已知不过 {len(v['known_bad'])} 张。{st}。总表：{web(state, table)}")
+    if v.get("unchecked"):
+        msg += (f"\n其中 {len(v['unchecked'])} 张主指标护栏没带 --against 对照（primary_drop／flip_worse 未判，不当过）："
+                + "、".join(f"{x['bench']}·{x['book']}" for x in v["unchecked"][:12]))
     notify("CV0", msg, a.dry_run)
     r["notified_at"] = now()
 
@@ -281,6 +284,9 @@ def append_verdict(table: Path, v: dict, prev_ver: str | None, stale: list | Non
     L = ["", "## 自动判定（cv_guard_auto）", "",
          f"比对上一轮：{('v' + prev_ver) if prev_ver else '无（首轮，只认 known.json）'}；「同前已知」＝同 bench＋书＋状态＋五类＋原因类（CV0 12-01）。", "",
          f"- 新不过 {len(v['new_bad'])} 张" + ("：" + "、".join(f"{x['id']} {x['bench']}·{x['book']}" for x in v["new_bad"]) if v["new_bad"] else "")]
+    na = [r for r in (v.get("unchecked") or [])]
+    if na:
+        L += [f"- 未对照 {len(na)} 张（主指标有方向、没带 --against，primary_drop 没判，不当过）：" + "、".join(f"{x['id']} {x['bench']}·{x['book']}" for x in na)]
     if v["known_bad"]:
         L += [f"- 已知不过 {len(v['known_bad'])} 张：", ""]
         L += [f"  - {x['id']} {x['bench']}·{x['book']} {x['status']}【{x['cls']}】{x.get('rcls') or ''}：{why}"

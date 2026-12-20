@@ -63,3 +63,13 @@ def test_heartbeat_old_table_and_migrate(conn):
     SD.machine_report(conn, {"id": "cc-C-2", "uuid": "u", "disk_free_gb": 9.0, "ml_deps": "x", "sklearn_ver": "1"})   # 老表：只少报，不报错
     assert SD.machine_add_ml_columns(conn) == ["sklearn_ver", "ml_deps"]
     assert SD.machine_add_ml_columns(conn) == []
+
+
+def test_guard_no_against_marked():
+    from guji_manager.bench import autoguard as AG
+    from guji_manager.bench.cli import no_against
+    assert no_against({"primary": {"name": "line_ok_rate", "dir": "min", "value": 0.78}})
+    assert not no_against({"primary": {"name": "line_ok_rate", "dir": "min"}, "against": {"better": 1}})
+    assert not no_against({"primary": {"name": "x", "value": 1}})
+    v = AG.verdict([{"id": "#1", "bench": "layout", "book": "b", "no_against": True, "bad": False}], {})
+    assert len(v["unchecked"]) == 1
