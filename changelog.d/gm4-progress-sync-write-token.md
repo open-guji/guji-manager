@@ -1,1 +1,0 @@
-- PATCH（12-20，GM4）：`progress-sync --fix` 包口径补写不再把子进程的 GUJI_DATA_TOKEN 换成 GUJI_DATA_TOKEN_READ（云端同时设了 READ 时写看板全报 403「令牌 read 不能写分支 main」）。

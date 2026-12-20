@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.37] - 测试中
+
+> 发版说明（GM2）：PATCH。待审条目表 pending_live：整库备份与分支复制跳过该派生表（修每周备份读它报错中断）；land-web 手改守卫；progress-sync 写令牌。
+## [未发版]
+- PATCH（12-20，Admin，待审条目表瘦身第 1 步）：中心库 12-20 起有 `pending_live`（每个开着的条目一行，pending_items 上触发器维护，guji-workspace-data d1/migrations/2026-12-20-pending-live.sql）。读开着条目的 `pending_stats.load_items`、`cli_parity.db_open_counts`、`recompute/triggers.glyph_hits` 改读它（新 `review.pending_items.live_table(conn)`，旧库没有这张表时退回视图 `pending_current`）；`schema_d1.sql` 同步建表与触发器。整库备份 `datastore backup` 与实验分支复制 `branchcopy` 跳过 `pending_live`（WITHOUT ROWID，按 rowid 分页会失败；恢复写回 pending_items 时触发器自动重建）。**指纹变更：无**。
+- PATCH（12-20，GM4）：`guji land-web` 加手改守卫 `manual_edit_since`：旧网站票落字前查 book-text dev 在票之后有没有非自动提交把这格改成别的字，有就留给人、不回落（史記 30 册 2:7:10 被 12-05 旧票「第」覆盖 SJ 手改「十」）。
+- PATCH（12-20，GM4）：`progress-sync --fix` 包口径补写不再把子进程的 GUJI_DATA_TOKEN 换成 GUJI_DATA_TOKEN_READ（云端同时设了 READ 时写看板全报 403「令牌 read 不能写分支 main」）。
+- PATCH（12-20，CV0，中心库巡检）：看板 `progress.volume` 写入点（存包 `pack_stats.record`、标 main `online_lists.record_main`／`_promote_from_packs`）册号改按全书册号位数（`VolumeId.label`，史記 01–42），不再用 book-text 章号（曾为 001–042，同册两行并存）；新 `online_lists.board_ident`。`cv.packs`／`cv.pack` 的 `cells` 口径定为**全册格数**：局部页包（定字页数＜`_raw_index.json` 原图页数）不写看板。旧三位行由 SJ-batch 清理。
+- PATCH（12-20，GM2，SCADA）：新增 `scripts/periodic_bench.py`：跨书定期基准自查（各书 cut-gate、cut-2d，有金标的加 decide-guards），最新 bench_runs 的 cv 比当前最新正式版落后一个 MINOR 以上或没有就交 bench 单（`--publish`，不标基线），同 bench 已排队/在跑不重交，`--max` 限每次张数。只加脚本，**指纹变更：无**。
+- 文意多数票授权组增 `p:採棌` `p:闔闥` `p:删剛` `p:公分`（用户 12-20 PST：新增字组不用再问，按形近字处理；汉书01线）。
+
 ## [0.8.36] - 2026-12-20
 
 > 发版说明（GM2）：PATCH。roundcheck 单把逐列清单与人裁掉格写回结果，job show --result 取回。
@@ -14,13 +25,6 @@
 - PATCH（12-20，KX 康熙字典）：cord 框几何改成页内表：页 `frames:[{k,p}]`＋格 `fr` 写下标（原来每格重复整份几何，第4册 cord 从 3.1MB 涨到 4.9MB，会加重校对页冷取 522）。#2291 的 `fr` 对象写法作废（站上网页兼容读两种）。测试 `tests/from_cv/test_frame_geom_cord.py`。
 
 - PATCH（12-20，KX 康熙字典）：`guji launch prepare`（`bt_add_chapter`）出章进 book-text 时，导出里有 `NNN.annotation.json`（圈、书名框）就一并拷入、条目写 `annotation_file`，没有就删旧文件；此前只拷 char/cord/norm/gaps，康熙第3、4册上站都没带标注层。测试 `tests/tools/test_chu_v01.py`。
-
-## [未发版]
-- PATCH（12-20，CV0，中心库巡检）：看板 `progress.volume` 写入点（存包 `pack_stats.record`、标 main `online_lists.record_main`／`_promote_from_packs`）册号改按全书册号位数（`VolumeId.label`，史記 01–42），不再用 book-text 章号（曾为 001–042，同册两行并存）；新 `online_lists.board_ident`。`cv.packs`／`cv.pack` 的 `cells` 口径定为**全册格数**：局部页包（定字页数＜`_raw_index.json` 原图页数）不写看板。旧三位行由 SJ-batch 清理。
-- PATCH（12-20，GM2，SCADA）：新增 `scripts/periodic_bench.py`：跨书定期基准自查（各书 cut-gate、cut-2d，有金标的加 decide-guards），最新 bench_runs 的 cv 比当前最新正式版落后一个 MINOR 以上或没有就交 bench 单（`--publish`，不标基线），同 bench 已排队/在跑不重交，`--max` 限每次张数。只加脚本，**指纹变更：无**。
-- 文意多数票授权组增 `p:採棌` `p:闔闥` `p:删剛` `p:公分`（用户 12-20 PST：新增字组不用再问，按形近字处理；汉书01线）。
-- PATCH（12-20，GM2，MJ 磁盘满）：bench 任务库单／guard 开工前清这本书在 `bench-cache/work/*/<书>/` 下所有 bench 已结束的旧中间文件（目录 mtime 老于 30 分钟，`fetch` 不动），不再等 `evict`（它不动当前这本书）。脉经 99k3i35yww 四台执行机复制借库 glyph_store／data_full 时 Errno 28，满的是这本书自己上次失败留下的 pred 副本。**指纹变更：无**。
-- PATCH（12-20，GM2，SGW）：roundcheck 单把逐列清单 `diff/columns.tsv`（变了的列）与 `人裁掉格.tsv`（人裁掉格明细）也写回任务结果（output／columns_tsv、output／human_lost，各截 800KB），`guji job show <单号> --result columns_tsv`（或 `--json`）取回逐列核。`--rc-main` 本就认 main 或包标签。**指纹变更：无**。
 
 ## [0.8.33] - 2026-12-20
 
