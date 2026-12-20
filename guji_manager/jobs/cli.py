@@ -138,6 +138,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("id", type=int)
     s.add_argument("--json", action="store_true")
     s.add_argument("--log", action="store_true", help="带最后一次的日志尾巴")
+    s.add_argument("--result", metavar="名字", default=None,
+                   help="把名叫这个的结果的 text 原样打出来（如 roundcheck 单的 columns_tsv、human_lost、pending_cells）")
     s.add_argument("--items", metavar="文件", default=None,
                    help="bench 单：把逐条结果（items.jsonl 全量）写到这个文件（- 为标准输出）；多份结果按顺序接在一起")
 
@@ -674,6 +676,12 @@ def cmd_job(a) -> None:
         j = db(S.detail, a.id)
         if j is None:
             sys.exit(f"✗ 没有 #{a.id}")
+        if getattr(a, "result", None):
+            hit = [r for r in j["results"] if r["name"] == a.result and (r.get("data") or {}).get("text") is not None]
+            if not hit:
+                sys.exit(f"✗ #{a.id} 没有带 text 的结果「{a.result}」（有：{'、'.join(sorted({r['name'] for r in j['results']}))}）")
+            sys.stdout.write(hit[-1]["data"]["text"])
+            return
         if a.items:
             from . import items as bench_items
             parts, partial = [], []

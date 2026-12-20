@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2，SGW）：roundcheck 单把逐列清单 `diff/columns.tsv`（变了的列）与 `人裁掉格.tsv`（人裁掉格明细）也写回任务结果（output／columns_tsv、output／human_lost，各截 800KB），`guji job show <单号> --result columns_tsv`（或 `--json`）取回逐列核。`--rc-main` 本就认 main 或包标签。**指纹变更：无**。
