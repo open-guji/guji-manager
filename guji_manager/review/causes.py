@@ -154,6 +154,8 @@ def page_facts(seed: dict, align: dict | None) -> dict[str, dict]:
                 f["grp"] = g
             if (r := (by_id.get(cid) or {}).get("align_char") or (by_coord.get(cid) or {}).get("ref_char")):
                 f["refc"] = r
+            elif isinstance((h := (align.get("ref_hint") or {}).get(cid)), str) and len(h) == 1:
+                f["refh"] = h       # 补缺本读法（page_fill: 3，与机器字不等的位）：只给候选字用，不当整理本字、不进分类
             out[cid] = f
     return out
 

@@ -179,13 +179,15 @@ function render(){
   $("hint").textContent="每张卡是同一个建议字的几个样例。点格子循环：1 切分有问题 → 2 改字（在格下填这格是什么字）→ 3 看不清 → 4 对 → 再点取消。每点一下就存后台。点「本页其余都对」时没点的样例记对；整卡都不是这个字就在卡头框里改字。样例有不对的卡，其余跟随格不放，退回逐格审。";
   for(const id of ["prev","prev2"])$(id).disabled=st.page===0;
   if(D.rest_ok===false){
-    for(const id of ["next","next2"])$(id).textContent=st.page===NP-1?"保存已改的格":"保存已改，下一页";
-    $("hint").textContent="难认字页：一格一张卡，没点的格不算对。点候选＝改成该字，或在格下框里填字；也可点「页上字对／切分有问题／不是字／看不清／认不出」，认不出可填能看出的部件（如 亻火又）。每点一下就存后台，页顶显示「已存后台」即可；按钮只是再存一遍、翻页。";
+    for(const id of ["next","next2"])$(id).textContent=D.next_ok?(st.page===NP-1?"没点的都算对，完成":"没点的都算对，下一页"):(st.page===NP-1?"保存已改的格":"保存已改，下一页");
+    $("hint").textContent="难认字页：一格一张卡，"+(D.next_ok?"点「下一页／完成」时本页没点过的格算对（整理本字）。":"没点的格不算对。")+"点候选＝改成该字，或在格下框里填字；也可点「页上字对／切分有问题／不是字／看不清／认不出」，认不出可填能看出的部件（如 亻火又）。每点一下就存后台，页顶显示「已存后台」即可；按钮只是再存一遍、翻页。";
     const done=D.cards.reduce((a,c)=>a+c.samples.filter(s=>st.v[s.id]).length,0);$("stat").textContent=`已标 ${done}/${D.n_cells} 格`;$("bar").style.width=(done/Math.max(1,D.n_cells)*100)+"%";
   }else for(const id of ["next","next2"])$(id).textContent=st.page===NP-1?"本页其余都对，完成":"本页其余都对，下一页";
   lsSet(KEY,st);
 }
-function next(){if(D.rest_ok===false){clearTimeout(timer);flush();st.seen=Math.max(st.seen,st.page+1);if(st.page<NP-1)st.page++;render();scrollTo(0,0);return}saveDoc("c_b"+D.book+"_p"+st.page,pageDoc(st.page));st.seen=Math.max(st.seen,st.page+1);if(st.page<NP-1)st.page++;else showOut({book:D.book,pages_seen:st.seen,pick:st.pick,cells:st.v});render();scrollTo(0,0)}
+// 1.6.10：难认字页加 next_ok（--next-ok）时，点「下一页／完成」＝本页没点过的格记对（pick:建议字），已点的不动；用户 12-19 定
+function markRestOk(){for(const c of D.cards.slice(st.page*P,(st.page+1)*P))for(const s of c.samples)if(!st.v[s.id])st.v[s.id]={v:"ok",pk:"",t:Date.now()};lsSet(KEY,st)}
+function next(){if(D.rest_ok===false){if(D.next_ok)markRestOk();clearTimeout(timer);flush();st.seen=Math.max(st.seen,st.page+1);if(st.page<NP-1)st.page++;render();scrollTo(0,0);return}saveDoc("c_b"+D.book+"_p"+st.page,pageDoc(st.page));st.seen=Math.max(st.seen,st.page+1);if(st.page<NP-1)st.page++;else showOut({book:D.book,pages_seen:st.seen,pick:st.pick,cells:st.v});render();scrollTo(0,0)}
 for(const id of ["next","next2"])$(id).onclick=next;
 for(const id of ["prev","prev2"])$(id).onclick=()=>{st.page--;render();scrollTo(0,0)};
 $("export").onclick=()=>showOut({book:D.book,pages_seen:st.seen,pick:st.pick,cells:st.v});

@@ -111,9 +111,18 @@ def from_products(store, book: str, page: int, *, with_chars: bool = True) -> Pa
     blank = chars_idx is not None and bool(chars)
     out: list[Cell] = []
     boxes: dict[str, list] = {}
+    from ..stacked import stacks_of           # 叠格：圈内读出叠写的格拆成 .1/.2（没开圈内读字时表恒空，行为不变）
+    stacks = stacks_of(chars_idx, W) if chars_idx is not None else {}
     for col in sorted(cells.columns, key=lambda c: c.col):
         for c in sorted(col.cells, key=lambda c: c.order):
             cid = f"{book}:{page}:{col.col}:{c.slot}{c.sub or ''}"
+            st = stacks.get(cid)
+            if st is not None:
+                for kid, kb, kg in zip(st.ids(), st.boxes(), st.glyphs):
+                    if kb:
+                        boxes[kid] = kb
+                    out.append(Cell(kid, xywh_to_box(kb), kg))
+                continue
             b = ink.get(cid) or (tr_bbox_to_xywh(quad_bounds(c.quad_page), W) if (c.quad_page and W) else None)
             if b:
                 boxes[cid] = b

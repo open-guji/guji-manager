@@ -5,7 +5,7 @@
   prep    <目录> --cells cells.json --book-text <书目录> --cand 己已巳
           cells.json＝[{"vol","cell","u","machine","ref"}]（u 用 `guji uid show <册> --cell <格> --json`）；
           出 ctx.json、blindA.txt（原序）、blindB.txt（打乱序）。两路材料里没有机器字、整理本字。
-  gate    <目录> [--cand 己已巳]
+  gate    <目录>
           读 outA.json／outB.json（子会话写的 JSON 数组：idx、char、conf、both、isname、why），汇总成 gate.json；
           同字、都 high、都不是「两读皆通」「人名」才算过闸。
   finish  <目录> --batch <批名> --subclass A --model <名> --products <产物根>
@@ -28,16 +28,42 @@ from pathlib import Path
 CM = {"high": "高", "mid": "中", "low": "低"}
 
 
-def _prompt(cand: str, n: int) -> str:
-    # cand 为空＝开放填字（参校缺字 R01／R02 的格，没有固定字组）：只依文意答最可能的一个字
-    what = (f"只可能是「{'」「'.join(cand)}」之一（另可答「無字」）" if cand else "请依文意填出最可能的一个字（实在看不出可答「無字」）")
-    return (f"任务：古籍整理。下面每条是一处文字，该处原字辨认不清，{what}。"
+def _prompt(n: int) -> str:
+    # 12-19 Sheldon 令：AI 判字只在「形近组」里选，不再开放填字。每条自带候选字（该格所属混用字组），只能在其中选；
+    # 不在任何登记字组里的格（如字形库缺字、参校缺字）一律不判，留网站人审。
+    return (f"任务：古籍整理。下面每条是一处文字，该处原字辨认不清。每条在「候选」列给出该处只可能的几个字（形近字组）。"
             f"已把该处遮成【？】，前后各 {n} 字为上下文。\n\n"
-            "请只依据上下文文意（词义、语法、对句、干支、典故、固定搭配），独立判断该处是哪个字。要求：\n"
+            "请只依据上下文文意（词义、语法、对句、干支、典故、固定搭配），独立判断该处是候选中的哪一个字。要求：\n"
+            "- char 只能是该条候选里的字，或「無字」（候选都说不通时）；绝不可答候选以外的字，即使你认为文意上另有更通顺的字。\n"
             "- 不联网、不看别的文件、不猜测别人怎么判；每条独立判断。\n"
             "- 在人名、字号、地名、书名里，isname 记 1；两读都说得通，both 记 1。\n"
             "- conf：high（文意几乎唯一）／mid／low。why：一句白话，必须引用上下文里的原词。\n\n"
-            '只输出 JSON 数组，每项 {"idx":编号,"char":"字|無字","conf":"high|mid|low","both":0或1,"isname":0或1,"why":"…"}，不要别的文字。\n\n')
+            '只输出 JSON 数组，每项 {"idx":编号,"char":"候选字|無字","conf":"high|mid|low","both":0或1,"isname":0或1,"why":"…"}，不要别的文字。\n\n')
+
+
+def _cell_cand(c: dict, default: str) -> str:
+    """该格的候选字串：cells.json 里每格可带 cand（所属混用字组），缺省用 --cand。都没有＝不是形近组里的格，不判。"""
+    return "".join(dict.fromkeys(c.get("cand") or default or ""))
+
+
+def _load_groups(a) -> list[str]:
+    """登记的文意字组（cv wenyi.json 真源，读口 review_pages.wenyi.groups；--wenyi-json 可直接指文件）。返回各组成员字串。"""
+    p = getattr(a, "wenyi_json", None)
+    if p:
+        gs = json.loads(Path(p).read_text(encoding="utf-8")).get("groups", {})
+        return ["".join(dict.fromkeys(g["chars"])) for g in gs.values()]
+    from .review_pages import wenyi as _w
+    return ["".join(g) for g in _w.groups().values()]
+
+
+def _auto_cand(c: dict, groups: list[str]) -> str:
+    """cells.json 没给候选时：看该格机器首选／参校字／现字落在哪个登记字组，候选＝该组。不在任何组＝空（不判）。"""
+    for k in ("machine", "ref"):
+        ch = c.get(k)
+        hit = [g for g in groups if ch and ch in g]
+        if len(hit) == 1:
+            return hit[0]
+    return ""
 
 
 def prep(a) -> int:
@@ -45,6 +71,10 @@ def prep(a) -> int:
     bt = Path(a.book_text)
     cells = json.loads(Path(a.cells).read_text(encoding="utf-8"))
     cache, res = {}, []
+    try:
+        groups = _load_groups(a)
+    except Exception as e:  # cv 读口／文件读不到：只认显式 cand
+        print(f"⚠ 读不到登记字组（{e}），只认 cells.json／--cand 给的候选", file=sys.stderr); groups = []
     for c in cells:
         v = c["vol"]
         # cell 要「册:页:列:格」（pending-stats 的 cells.tsv 只有「页:列:格」，2026-12-14 全唐文汩汨试跑踩坑）
@@ -63,18 +93,21 @@ def prep(a) -> int:
         i = i[0]
         if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
             c["cell"] = f"{v}:{c['cell']}"
+        c["cand"] = _cell_cand(c, a.cand) or _auto_cand(c, groups)
+        if len(c["cand"]) < 2:
+            print("SKIP 不在登记的形近组里（无候选字），不交 AI 判，留网站人审：", c["u"], c["cell"], file=sys.stderr); continue
         c["cur"] = seq[i]["c"]
         c["L"] = "".join(x["c"] for x in seq[max(0, i - a.width):i]); c["R"] = "".join(x["c"] for x in seq[i + 1:i + a.width + 1])
         res.append(c)
     (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
-    blk = lambda it: _prompt(a.cand, a.width) + "\n".join(f"{k}\t{o['L']}【？】{o['R']}" for k, o in it)
+    blk = lambda it: _prompt(a.width) + "\n".join(f"{k}\t候选:{o['cand']}\t{o['L']}【？】{o['R']}" for k, o in it)
     idx = list(enumerate(res)); (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
     r = idx[:]; random.Random(7).shuffle(r); (d / "blindB.txt").write_text(blk(r), encoding="utf-8")
     print(f"{len(res)} 格 → {d}。下一步：两个独立子会话各只读 blindA.txt／blindB.txt，各写 outA.json／outB.json，再 `guji text wenyi-batch gate {d}`")
     return 0
 
 
-def gate(a) -> int:
+def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 cand）
     d = Path(a.dir)
     L = json.loads((d / "ctx.json").read_text(encoding="utf-8"))
     A = {x["idx"]: x for x in json.loads((d / "outA.json").read_text(encoding="utf-8"))}
@@ -86,10 +119,10 @@ def gate(a) -> int:
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
-                and (not a.cand or x["char"] in a.cand) and len(x["char"]) == 1
+                and len(x["char"]) == 1 and x["char"] in c.get("cand", "")   # 必须在该格形近组候选内（无候选＝不放）
                 and (not a.require_machine or x["char"] == c.get("machine")))
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
-        rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], same=same, a=x, b=y))
+        rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
     print(f"过闸 {len(ok)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}；"
@@ -104,7 +137,7 @@ def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
         if g["same"]:
             st, s, det = "released", f"两次文意都判{x['char']}，把握高：{x['why'][:20]}", f"两次独立文意判断都判「{x['char']}」，把握都高。{x['why']}；已放行。"
         else:
-            st = "pending" if x["char"] == y["char"] else "unsure"
+            st = "pending" if (x["char"] == y["char"] and x["char"] in g.get("cand", "")) else "unsure"   # 候选外的字（含無字）不给倾向
             why = [t for t, f in (("两读皆通", x["both"] or y["both"]), ("把握不够高", x["conf"] != "high" or y["conf"] != "high"),
                                   ("两次判断不一致", x["char"] != y["char"]), ("疑为人名地名", x["isname"] or y["isname"])) if f]
             s = f"倾向{x['char'] if st == 'pending' else '难定'}；未放行：{'、'.join(why)}"[:40]
@@ -193,7 +226,8 @@ def add_parser(sub) -> None:
     p.add_argument("dir", help="工作目录（放 ctx.json、blindA/B.txt、outA/B.json、gate.json）")
     p.add_argument("--cells", help="prep：cells.json")
     p.add_argument("--book-text", dest="book_text", help="prep：book-text 书目录（含 <册>.char.json，如 Book/v/k/0/<书id>/default）")
-    p.add_argument("--cand", default="", help="候选字，如 己已巳")
+    p.add_argument("--cand", default="", help="缺省候选字（该批全是同一形近组时用），如 己已巳；也可在 cells.json 每格带 cand。无候选的格不判（12-19：AI 只在形近组里选，不开放填字）")
+    p.add_argument("--wenyi-json", dest="wenyi_json", default=None, help="prep：cv 的 near_groups/wenyi.json 路径（缺省走 cv 读口）。cells.json 没给 cand 时按机器首选／参校字自动找所属字组")
     p.add_argument("--require-machine", action="store_true", help="gate：两路文意字还须等于机器首选才放（开放填字的参校缺字格用：QTW 12-14 看图抽 28 格，AI字≠机器首选的错约三成，机器读的是刻形、文意给的是通行字）")
     p.add_argument("--width", type=int, default=25, help="prep：前后各取几字")
     p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
@@ -208,7 +242,7 @@ def add_parser(sub) -> None:
 def _cmd(a) -> None:
     if a.action == "prep":
         if not (a.cells and a.book_text):
-            raise SystemExit("✗ prep 要 --cells --book-text（--cand 可省：省了就是开放填字，参校缺字格用）")
+            raise SystemExit("✗ prep 要 --cells --book-text（候选字走 --cand 或 cells.json 每格的 cand；没有候选的格不判；缺省按机器首选／参校字自动取登记字组）")
         sys.exit(prep(a))
     if a.action == "gate":
         sys.exit(gate(a))

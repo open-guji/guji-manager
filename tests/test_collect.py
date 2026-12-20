@@ -942,3 +942,13 @@ def test_release_gate_1213_confidence_tiers():
     Hw = {"conf": "high", "ab": ["戍", "戍"], "conf_ab": ["high", "high"]}
     assert C.release_gate("戍", "戊", "戊", Hw, pairs, groups={}, carve={}) is None
     assert C.release_gate("戍", "戊", "戊", {**Hw, "in_name": True}, pairs, groups={}, carve={})
+
+
+def test_release_gate_no_ref_seg_1218():
+    """无参校段（Sheldon 12-18）：整理本字不当 E1，高置信另要机器首选一致或看图。"""
+    pairs = {}
+    hi = {"conf": "high", "ab": ["末", "末"], "conf_ab": ["high", "high"]}
+    assert C.release_gate("末", "末", "", hi, pairs, groups={}) is None            # 有参校本口径：ref_gap 且 AI＝机器首选，高置信放
+    assert C.release_gate("末", "未", "末", hi, pairs, groups={}, no_ref_seg=True)   # 无参校段：整理本字不算，AI≠机器首选，不放
+    assert C.release_gate("末", "末", "", hi, pairs, groups={}, no_ref_seg=True) is None  # AI＝机器首选（E1′）放
+    assert C.release_gate("末", "末", "朱", hi, pairs, groups={}, no_ref_seg=True) is None  # 坐标猜的参校字被丢弃

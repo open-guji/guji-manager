@@ -96,3 +96,10 @@ def test_worn_flag_no_glyph_lib():
     # 已有同字人裁没标、新票勾了：不算一致，要补写；反过来不撤旧标记
     assert not W.same_verdict({"v": "confirm", "shape": "天"}, {"v": "confirm", "shape": "天", "no_glyph_lib": True})
     assert W.same_verdict({"v": "confirm", "shape": "天", "no_glyph_lib": True}, {"v": "confirm", "shape": "天"})
+
+
+def test_stacked_cell_votes_sort_after_whole_cell_and_in_order():
+    """叠格票（a 带 .n）合法；同格号下按 .1、.2 排，整格排在同格号叠格之前。"""
+    from guji_manager.feedback import web_votes as W
+    assert W.A_RE.match("27:7:5.1") and W.A_RE.match("27:7:5a.2") and not W.A_RE.match("27:7:5.0") and not W.A_RE.match("27:7:5.")
+    assert sorted(["27:7:6", "27:7:5.2", "27:7:5.1", "27:7:5"], key=W.cell_order) == ["27:7:5", "27:7:5.1", "27:7:5.2", "27:7:6"]

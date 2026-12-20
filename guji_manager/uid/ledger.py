@@ -31,7 +31,7 @@ from pathlib import Path
 
 KIND = "uid_ledger"
 VERSION = 1
-_CELL = re.compile(r"^(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+)(?P<sub>[a-z]*)$")
+_CELL = re.compile(r"^(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+)(?P<sub>[a-z]*)(?:\.(?P<stack>[1-9]))?$")
 
 
 class UidMissing(KeyError):

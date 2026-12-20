@@ -88,7 +88,8 @@ _LABEL_CV = re.compile(r"^cv(\d+\.\d+\.\d+)\b")
 
 #: 文渊阁组三书（后汉书 988g25ri0x、三国志 988g44mdch、汉书 988g89tszv）：group wenyuange@19 起引用 pair_clf_wyg，cv v0.11.5 才登记；
 #: 册钉的 cv 更早，uidsync 单 prep 的 status 段就 GlyphMatchParams 校验失败（12-14）。uidsync 只把 main 包入账，不重算，cv 取不低于这个下限
-CV_FLOOR_BY_WS = {"988g25ri0x": "0.11.5", "988g44mdch": "0.11.5", "988g89tszv": "0.11.5"}
+#: 12-20：汉书书层 book_defaults 写了 period_prior（12-17，cv ≥0.11.26 才许写在书层），v0.11.5 的单 prep 报 BookConfigError（#29161）→ 三书下限抬到 0.11.29
+CV_FLOOR_BY_WS = {"988g25ri0x": "0.11.29", "988g44mdch": "0.11.29", "988g89tszv": "0.11.29"}
 
 
 def cv_for(label: str, fallback: str = "main", resolve=None, pinned: str | None = None, ws: str | None = None) -> str:

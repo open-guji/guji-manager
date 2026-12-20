@@ -69,7 +69,7 @@ from .levels import SETTLED_VS, event_level, is_ai_by, settles_cell
 CHOICES = ("char", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged", "ai_confirm_none", "released_unsure")
 #: 已停用的取值（Book 12-04 定：网站不再发 choice=none，它会删格；判无字改发 ai_confirm_none）。读到的票一律不收、计数。
 RETIRED_CHOICES = ("none",)
-A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]{0,2})$")
+A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8：圈十五＝.1 十、.2 五），第 5 组
 #: 人裁里算「定了这一格」的 payload.v
 HUMAN_VS = SETTLED_VS  # 口径只在 feedback/levels.py 定义一处（清理计划 1.8）
 BOX_TOL = 8.0
@@ -96,7 +96,7 @@ def load_votes(path: Path) -> list[dict]:
 
 def cell_order(a: str) -> tuple:
     m = A_RE.match(a)
-    return (int(m[1]), int(m[2]), int(m[3]), m[4]) if m else (10**9, 0, 0, a)
+    return (int(m[1]), int(m[2]), int(m[3]), m[4], int(m[5] or 0)) if m else (10**9, 0, 0, a, 0)
 
 
 def vote_u(v: dict) -> int | None:

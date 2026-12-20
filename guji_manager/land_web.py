@@ -32,9 +32,14 @@ from .u_migrate import book_of_prefix
 from .util import vcs
 from .voter import is_member, may_land, voter_by, voter_tag
 
-A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})$")
+A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
 # 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
 OWNER_ANON = {"010088dcf43c462b": "sheldon"}
+
+
+def is_anon_hex(voter) -> bool:
+    """网站匿名读者号（16 位小写十六进制）。用户 12-19 定：匿名号的票与库里人裁不冲突就落（按 sheldon 人裁，source 留匿名号）。"""
+    return bool(re.fullmatch(r"[0-9a-f]{16}", str(voter or "")))
 # 不给字的档（GM4 12-05 第三期）：只写人裁事件（网站待审即消失）；图片格（figure 不带 unk）同 collect 落 □，
 # 认不出（unrec＝figure＋unk）、破损阙字（damaged）、确认 AI 判无字（ai_confirm_none→nochar_ack）文本不动，等重放
 NOCHAR_CHOICES = ("figure", "unrec", "damaged", "ai_confirm_none")
@@ -139,7 +144,7 @@ human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
 
 # ── 读票、分流 ──────────────────────────────────────────────────────────────────
 
-WS_ALIAS = {"96mid1ogzk": "siku-zongmu"}       # 网站书 ID → 中心库工作区（不同名的）
+WS_ALIAS = {"siku-zongmu": "96mid1ogzk"}       # 旧工作区名 → 书 ID（12-18 中心库殿本工作区改名为书 ID，旧名折成新名）
 
 
 def ws_of(db, text_id: str) -> str:
@@ -173,14 +178,24 @@ def iso(ms) -> str:
     return dt.datetime.fromtimestamp(int(ms) / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _landable_voter(v: dict) -> bool:
+    voter = str(v.get("voter") or "")
+    return is_member(voter) or voter in OWNER_ANON or is_anon_hex(voter)
+
+
 def latest_votes(rows: list[dict]) -> list[dict]:
-    last: dict[str, dict] = {}
+    """每条目取最新一张票；但后到的匿名票（不落）不盖住先到的成员／本人票：有成员／本人票就取其中最新的（GM4 12-18，脉经 2 册 5:2:7）。"""
+    by_item: dict[str, list[dict]] = {}
     for r in rows:
         v = r.get("value") or {}
-        k = v.get("item")
-        if k and (k not in last or int(v.get("ts") or 0) >= int(last[k].get("ts") or 0)):
-            last[k] = v
-    return list(last.values())
+        if v.get("item"):
+            by_item.setdefault(v["item"], []).append(v)
+    out = []
+    for vs in by_item.values():
+        vs.sort(key=lambda x: int(x.get("ts") or 0))
+        mine = [x for x in vs if _landable_voter(x)]
+        out.append((mine or vs)[-1])
+    return out
 
 
 def vote_payload(v: dict) -> dict:
@@ -221,8 +236,11 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return "票上没有一个字"
     if not may_land(v):
         return f"读者票（role={v.get('role')}，不自动落字，等 editor 确认）"
-    if not is_member(str(v.get("voter") or "")) and str(v.get("voter") or "") not in OWNER_ANON:
+    voter = str(v.get("voter") or "")
+    if not is_member(voter) and voter not in OWNER_ANON and not is_anon_hex(voter):
         return "匿名票（cv 不按 u 钉 anon 人裁）"
+    if voter not in OWNER_ANON and is_anon_hex(voter) and prior and not same_ruling(prior, v):
+        return f"匿名票与已有人裁 {prior['id']} 不一致，不覆盖"
     if not isinstance(v.get("u"), int):
         return "票没带 u"
     if not A_RE.match(str(v.get("a") or "")):
@@ -309,8 +327,8 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
                                                    ensure_ascii=False).encode()).hexdigest()[:16]
     out = []
     for i, v in enumerate(votes, 1):
-        page, col, slot, _ab = A_RE.match(v["a"]).groups()
-        p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or voter_by(v),
+        page, col, slot = A_RE.match(v["a"]).groups()[:3]   # 叠格 .n 与同格号的整格共用 slot，key 里带 .n 区分
+        p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or ("sheldon" if is_anon_hex(v.get("voter")) else voter_by(v)),
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}

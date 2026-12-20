@@ -69,8 +69,12 @@ def _ws_name() -> str:
                      "也没有 workspace.yaml 的 id")
 
 
+#: 产物包键 12-18 已随中心库工作区改名搬到 products/96mid1ogzk/（旧键已删），不再折回旧名
+R2_WS: dict[str, str] = {}
+
+
 def _prefix(ws: str, book: str) -> str:
-    return f"products/{ws}/{book}"
+    return f"products/{R2_WS.get(ws, ws)}/{book}"
 
 
 def _call(src, method: str, key: str, bucket: str | None = None, **kw):
@@ -275,7 +279,7 @@ def _after_push(book: str, label: str, root, steps) -> None:
 def list_packs(book: str | None = None, src=None) -> list[dict]:
     src = src or _client()
     ws = _ws_name()
-    pre = _prefix(ws, book) + "/" if book else f"products/{ws}/"
+    pre = _prefix(ws, book) + "/" if book else f"products/{R2_WS.get(ws, ws)}/"
     rows = src._call("GET", "/v1/packs", query={"bucket": _bucket(src), "prefix": pre})["packs"]
     out = []
     for r in rows:

@@ -20,7 +20,7 @@ class PageType:
 
 
 PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
-    PageType("char_card", "一字一卡（第一次进库字确认）", "char_card.tpl.html", "1.6.9",
+    PageType("char_card", "一字一卡（第一次进库字确认）", "char_card.tpl.html", "1.6.10",
              "L01、L03 冷启动；同字头一张卡，看 3–5 个样例，其余跟随；逐格点选（切分/改字/看不清/对），每点即存"),
     PageType("char_grid", "字形快审表（全对点错）", "char_grid.tpl.html", "1.4.3",
              "参校字＝库首位的格；默认全对只点不对（史记冷启动 GUJI-750）"),
@@ -65,7 +65,7 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "cv 2e 框形态识别与去框的评测集（CV2 12-08）：每格一张字块图，标形状、四边、位置、连字；有「去框后」图再标 干净／残框／伤字；"
              "结果 `doc` 字段 shape/sides/role/touch/after，收回后进 dataset cut-frame-shape",
              options=("shape", "sides", "role", "touch", "after"), doc_prefix="review_frameshape"),
-    PageType("near_pair", "形近字对比卡（两字各摆库刻例，待审格居中）", "near_pair.tpl.html", "1.1.1",
+    PageType("near_pair", "形近字对比卡（两字各摆库刻例，待审格居中）", "near_pair.tpl.html", "1.2.0",
              "L4 同字聚合后的形近对（畫/書、全/今、文/又…）；选 A/B/都不是/看不清/切分有问题，点即存；"
              "可带 near_shape 差异区高亮；结果经 `pair_audit` 出 relabel/confirm 事件",
              options=("a", "b", "neither", "unclear", "seg"), doc_prefix="review_np"),

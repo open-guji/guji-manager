@@ -184,6 +184,8 @@ def query_src() -> str:
         words += [a for a in argv[1:3] if not a.startswith("-")]
         base = ".".join(words) or "manager"
     parts.insert(0, base)
+    if os.environ.get("GUJI_SRC_CTX"):     # 同 cv client：调用方临时补的细分（guji db pull 的「工作区.拉法」）
+        parts.append(os.environ["GUJI_SRC_CTX"])
     return re.sub(r"[^A-Za-z0-9_.:/-]", "_", ":".join(parts))[:48] or "manager"
 
 

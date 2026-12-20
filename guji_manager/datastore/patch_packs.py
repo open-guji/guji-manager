@@ -39,6 +39,9 @@ KEY_RE = re.compile(r"^derived/patch/(?P<ws>[^/]+)/(?P<book>[^/]+)/(?P<page>p\d{
 _NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.~+-]*\.png$")
 
 
+_R2_WS: dict[str, str] = {}  # 12-18 补丁包键已搬到 derived/patch/96mid1ogzk/，不再折回旧名
+
+
 def _pk(page: int) -> str:
     from .._cv import page_key
     return page_key(page)
@@ -46,7 +49,7 @@ def _pk(page: int) -> str:
 
 def object_key(ws: str, book: str, page: int, fp: str, day: str | None = None) -> str:
     day = day or time.strftime("%Y%m%d", time.gmtime())
-    return f"{PREFIX}/{ws}/{book}/{_pk(page)}.{fp}.{day}.tar"
+    return f"{PREFIX}/{_R2_WS.get(ws, ws)}/{book}/{_pk(page)}.{fp}.{day}.tar"
 
 
 @dataclass
@@ -162,7 +165,7 @@ def _src(write: bool = False):
 
 
 def list_objects(src, ws: str | None = None, book: str | None = None) -> list[Obj]:
-    pre = f"{PREFIX}/" + (f"{ws}/" if ws else "") + (f"{book}/" if ws and book else "")
+    pre = f"{PREFIX}/" + (f"{_R2_WS.get(ws, ws)}/" if ws else "") + (f"{book}/" if ws and book else "")
     rows = src._call("GET", "/v1/packs", query={"bucket": "main", "prefix": pre})["packs"]
     return [o for o in (parse_key(r["key"], r.get("bytes", 0)) for r in rows) if o is not None]
 

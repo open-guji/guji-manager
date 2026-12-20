@@ -307,7 +307,7 @@ def test_char_card_cands(tmp_path):
     items = [dict(id="005:142:7:3", pre="邯", ctx="西歸【□】鄘風", cands=[["邯", "字体"], ["邸", "Paddle"], ["⿰甘阝", "IDS"]])]
     st = build("char_card", items, "995ejelvk0", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert st["tpl_version"] == "1.6.9" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
+    assert st["tpl_version"] == "1.6.10" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
 
 
 def test_char_card_ref_img(tmp_path):
@@ -330,7 +330,7 @@ def test_char_card_font_subset(tmp_path):
     items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
     st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, fonts=[])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert "GujiSub" not in html and st["tpl_version"] == "1.6.9"
+    assert "GujiSub" not in html and st["tpl_version"] == "1.6.10"
     css, left = font_subset_css({"c": "卿"}, [])
     assert css == "" and left == []          # 常用字内嵌没有也不标码位（交给看页机器的系统字体）
     css, left = font_subset_css({"c": "卿\U00020001\u3401"}, [])
@@ -362,6 +362,7 @@ def test_font_warn_banner(tmp_path, monkeypatch):
     assert "20/100" in b.font_warn(100, ["x"] * 20, ["/a/Jigmo3-20250912.ttf"])
     rare = [chr(0x20000 + i) for i in range(6)]
     monkeypatch.setattr(b, "font_subset_css", lambda data, fonts: ("", rare))
+    monkeypatch.setattr(b, "nofont_pngs", lambda nofont, fonts, size=56: {})   # 本机有 Jigmo 时会渲成 PNG 而不报红条，测试与机器字体无关
     items = [{"id": f"001:1:1:{i}", "pre": ch, "cov": .9, "img": None, "n": 1} for i, ch in enumerate(rare + ["之"])]
     out = tmp_path / "g.html"
     b.build("char_grid", items, "b", out, fonts=["/x/Jigmo3-20250912.ttf"])
@@ -903,3 +904,34 @@ def test_char_card_writes_u(tmp_path, monkeypatch):
     assert '"u_of"' in h and "uOf(c,s)!=null?{u:uOf(c,s)}:{}" in h and "{u_of:c.u_of}" in h
     cs = json.loads(out.with_suffix(".cards.json").read_text(encoding="utf-8"))
     assert cs[0]["u_of"]["vol01:1:1:1"] == 11
+
+
+def test_nofont_png_fallback(tmp_path, monkeypatch):
+    """用户 12-17：NOF 字有 Jigmo 就渲成小 PNG 内嵌（页上显图＋U+ 小字），没有字体的字仍显码位。"""
+    import pytest
+    pytest.importorskip("PIL")
+    from guji_manager.review_pages import build as b
+    fs = b._bundled_fonts()
+    if not fs:
+        pytest.skip("no bundled font")
+    j3 = "\U00031350"          # 扩展 G，自带 Jigmo3 有
+    r = b.nofont_pngs([j3, "\U0010FFFD"], fs)
+    assert list(r) == [j3] and r[j3].startswith("data:image/png;base64,")
+    monkeypatch.setattr(b, "font_subset_css", lambda data, fonts: ("", [j3]))
+    out = tmp_path / "g.html"
+    b.build("char_grid", [{"id": "001:1:1:1", "pre": j3, "cov": .9, "img": None, "n": 1}], "b", out, fonts=fs)
+    html = out.read_text(encoding="utf-8")
+    assert '"nofont_png"' in html and "nofimg" in html and "SimSun-ExtB" in html
+
+
+def test_char_card_next_ok_flag(tmp_path):
+    """1.6.10：--next-ok 只在难认字页（rest_ok=False）生效；点下一页时没点过的格记对。"""
+    from guji_manager.review_pages.build import build
+    items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
+    st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, next_ok=True, fonts=[])
+    html = (tmp_path / "p.html").read_text(encoding="utf-8")
+    assert '"next_ok": true' in html or '"next_ok":true' in html
+    assert "markRestOk" in html
+    st2 = build("char_card", items, "b", tmp_path / "q.html", rest_ok=True, next_ok=True, fonts=[])
+    h2 = (tmp_path / "q.html").read_text(encoding="utf-8")
+    assert '"next_ok": false' in h2 or '"next_ok":false' in h2

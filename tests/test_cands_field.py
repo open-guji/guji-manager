@@ -35,6 +35,17 @@ def test_ref_char_goes_first_and_is_marked_even_when_not_in_pool():
     assert c2["list"][0]["c"] == "鴻" and c2["list"][0]["src"] == {"ref": 1}
 
 
+def test_fill_hint_goes_second_marked_and_ignored_when_ref_present():
+    """补缺本读法（hint）：没有整理本字时插第二位、src.ref_fill=1，不排第一；有 ref 时不用；不在池里也进表。"""
+    c = cf.build_cands(FINAL, RANK, hint="鷂")
+    assert [x["c"] for x in c["list"]][:3] == ["鶼", "鷂", "鶴"] and c["list"][1]["src"]["ref_fill"] == 1
+    c2 = cf.build_cands(FINAL, RANK, hint="鴻")
+    assert c2["list"][1]["c"] == "鴻" and c2["list"][1]["src"] == {"ref_fill": 1}
+    c3 = cf.build_cands(FINAL, RANK, ref="鷂", hint="鴻")
+    assert "鴻" not in [x["c"] for x in c3["list"]] and c3["list"][0]["src"]["ref"] == 1
+    assert "ref_fill" not in cf.build_cands(FINAL, RANK)["list"][0]["src"]
+
+
 def test_without_context_rank_falls_back_to_image_sim():
     c = cf.build_cands(FINAL, None)
     assert [x["c"] for x in c["list"]][:3] == ["鶴", "鶼", "鴶"]

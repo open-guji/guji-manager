@@ -40,7 +40,9 @@ def test_classify():
     assert L.classify(_v(), "1", {"1"}, item, None) is None
     assert L.classify(_v(), "1", {"1"}, {**item, "state": "resolved"}, None) is None      # AI 等结案的照收（人裁高于 AI）
     assert "closed" in L.classify(_v(), "1", {"1"}, {**item, "state": "closed"}, None)
-    assert "匿名" in L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None)
+    assert L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None) is None       # 匿名号无人裁就落（用户 12-19）
+    assert "匿名" in L.classify(_v(voter="not-a-voter"), "1", {"1"}, item, None)
+    assert "不覆盖" in L.classify(_v(voter="0123456789abcdef", ts=9), "1", {"1"}, item, {"id": "x", "ts": "1970-01-01T00:00:00Z", "shape": "別"})
     assert L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
     (e,) = L.event_rows([_v(_vol="1", voter="010088dcf43c462b")], "b", "r", "t")
     assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
@@ -214,3 +216,14 @@ def test_event_rows_worn_flag():
     assert "no_glyph_lib" not in e["payload"]
     assert not L.same_ruling({"shape": "天"}, _v(no_glyph_lib=True))
     assert L.same_ruling({"shape": "天", "no_glyph_lib": True}, _v())
+
+
+def test_stacked_cell_vote_lands_by_own_u():
+    """叠格（char v0.8，圈十五＝.1 十、.2 五）：每个叠格各有 u、各是一条票；格号带 .n 照收，写事件 key 带 .n、slot 取整格号。"""
+    item = {"ver": 3, "state": "open", "u": 20}
+    assert L.classify(_v(a="27:7:5.2", u=20, char="五"), "1", {"1"}, item, None) is None
+    assert "格号格式不对" in L.classify(_v(a="27:7:5.0", u=20), "1", {"1"}, item, None)
+    assert "格号格式不对" in L.classify(_v(a="27:7:5.10", u=20), "1", {"1"}, item, None)
+    ev = L.event_rows([dict(_v(a="27:7:5.2", u=20, char="五"), _vol="001")], "b1", "r", "2026-12-18T00:00:00Z")[0]
+    t = ev["target"]
+    assert (t["page"], t["col"], t["slot"], t["key"], t["anchor"]["u"]) == (27, 7, 5, "001:27:7:5.2", 20)

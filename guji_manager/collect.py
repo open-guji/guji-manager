@@ -533,7 +533,7 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
                  ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
                  lib1: tuple[str, float, float] | None = None, diff_hold: bool = False, ref_tier: str = "very_high",
                  ref_gap_overturn_hold: bool = True,
-                 zi: tuple[str, float, float] | None = None, strict: bool = False) -> str | None:
+                 zi: tuple[str, float, float] | None = None, strict: bool = False, no_ref_seg: bool = False) -> str | None:
     """AI 放行闸（用户 12-13 改口径：**高置信即放，不要第二证据**；中置信要 ≥1 个其他证据；低置信不放；硬拦项不论置信度都拦。
     各档定义见 guji-agent ``3a放行规则-各档定义.md``。``strict=True`` 走 12-03 旧口径（G 档须看图／检索、C 组外不放、A 须同组、B 受 diff_hold 约束），
     给字形库改字（``ops/glyph_audit_ai``）这类不是 3a 文意判字的路径用，那里没有改口径。下面 docstring 是 12-03 旧口径的细节，K／L／zi 旁路仍有效。）
@@ -560,6 +560,11 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         return "二选一盲读的答案按构造在机器首选／整理本之中，不算第二个独立证据，留人审（二选一卡）"
     if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
         return majority_gate(ch, r, ctx)
+    # 无参校段（Sheldon 12-18，AI放行规则第 24 节）：参校本源缺叶或未声明的成片无文本锚（R04，或同段成片 R02/P02）按没有参校本来：
+    # 坐标猜的参校字不是证据，整理本字不认 E1、K 档 coord 邻格不认、ref_gap 高置信也放不适用；高置信另要 E1′（AI 字＝机器首选）或 E2（看图）
+    nrs = bool(no_ref_seg or r.get("no_ref_seg")) and not strict
+    if nrs:
+        ref, ref_coord, coord_agree = "", "", None
     if ctx is None and isinstance(r.get("ctx"), dict):
         ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
     if ctx is not None:
@@ -626,6 +631,11 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if ref_gap_overturn_hold and tier != "A" and not ref and machine and not same(ch, machine) \
             and not (ref_coord and same(ch, ref_coord) and coord_agree and coord_agree[1] >= 4 and coord_agree[0] >= 3):   # K 档（coord 整理本字有邻格佐证）不在此限
         return (f"整理本无字且 AI 字「{ch}」推翻机器首选「{machine}」（ref_gap 回放 6/6 错，12-15），留人审")
+    if nrs and tier != "A":
+        evs0 = release_evidence(ch, machine, "", r, tier, pairs, same, groups, carve, "", None, lib1, zi, diff_hold, ref_tier)
+        if high and not ({"E1机器首选或整理本一致", "E2看图路"} & set(evs0)):
+            return (f"无参校段（Sheldon 12-18）：高置信也要 AI 字＝机器首选「{machine or '空'}」（E1′）或看图路（E2）一项，"
+                    f"整理本字／坐标猜的参校字不算证据，留人审")
     if high:
         return None
     if relax:
@@ -726,14 +736,14 @@ def coord_agree_of(neigh: list[tuple[str, str]], same=None) -> tuple[int, int]:
 
 def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, book: str | None = None,
                ref_coord: str = "", coord_agree: tuple[int, int] | None = None,
-               ref_tier: str = "very_high") -> str | None:
+               ref_tier: str = "very_high", no_ref_seg: bool = False) -> str | None:
     """写裁定事件时给 ``admit_ok`` 用的闸（用户 12-03 定：所有写放行标记的路径都过同一个闸）。
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
     return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
                         ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True, ref_tier=ref_tier,
-                        ref_gap_overturn_hold=ref_gap_overturn_hold_for(book))
+                        ref_gap_overturn_hold=ref_gap_overturn_hold_for(book), no_ref_seg=no_ref_seg)
 
 
 def _notes_index(store, book: str) -> dict | None:
@@ -1140,6 +1150,10 @@ def _run(cmd: list, env: dict, tries: int = 1) -> int:
     return rc
 
 
+#: 只追加台账：本机有未推改动时要推上去，不能 --force 丢
+LEDGER_PREFIXES = ("feedback/consumed/", "feedback/events/")
+
+
 def _pull(ws: str, env: dict, tries: int = 3) -> int:
     """``guji db pull``。被本机未推的改动挡住、而且**只有 ``output/glyph_store/`` 下的文件**不一致时（字形库以中心库为准；
     缺省不推字形库，本机这些改动是 sync 消费 glyph 事件的副产物，11-30 殿本服务器 v2.jsonl／vol01.jsonl 被挡），
@@ -1152,7 +1166,19 @@ def _pull(ws: str, env: dict, tries: int = 3) -> int:
         from .datastore.workcopy import data_dir, local_changes
         from .datastore.scope import GS
         changed = list(local_changes(_P(ws)))
-        if not changed or any(not str(c).replace("\\", "/").startswith(GS) for c in changed):
+        norm = [str(c).replace("\\", "/") for c in changed]
+        if not norm:
+            return rc
+        ledgers = [c for c in norm if c.startswith(LEDGER_PREFIXES)]
+        if ledgers and all(c.startswith(GS) or c.startswith(LEDGER_PREFIXES) for c in norm):
+            # 12-18 脉经收单连挂：上一趟在 consumed／events 写了台账没推（半途断了），随缓存带进下一轮。
+            # 追加台账是事实记录、不能丢：先 db sync（只追加台账按共同前缀＋库里新行＋本地新行合），再重拉。
+            print(f"  ⚠ db pull 被本机未推台账挡住（{len(ledgers)} 个，如 {ledgers[:3]}）：先 guji db sync 推上去再拉", flush=True)
+            if _run([*GUJI, "db", "sync", "-w", ws], env, 2) == 0:
+                return _run([*GUJI, "db", "pull", "-w", ws], env, 1)
+            print("  ⚠ 补推台账没成，按原失败返回（本机台账原样保留，没有 --force）", flush=True)
+            return rc
+        if any(not c.startswith(GS) for c in norm):
             return rc
         data = data_dir(_P(ws))
         bak = data.parent / f"glyph-bak-{data.name}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d-%H%M%S')}"
@@ -2407,7 +2433,7 @@ def default_text_id(ws: Path) -> str:
         wid = str((cfg or {}).get("id") or "")
     except Exception:  # noqa: BLE001
         pass
-    if wid == "siku-zongmu" or "siku" in Path(ws).name:
+    if wid in ("siku-zongmu", DIANBEN_ID) or "siku" in Path(ws).name:
         return DIANBEN_ID
     raise SystemExit(f"✗ 工作区 {Path(ws).name} 取不到书 ID（workspace.yaml 没有 text_id，目录名也不带书 id，也不是殿本）：请给 --text-id")
 
