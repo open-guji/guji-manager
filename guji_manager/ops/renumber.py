@@ -18,9 +18,17 @@
 --------
 - 已发出的待审单 rev（``001-r3`` 这类）是不透明的单号，网站本机已回应记录、票都挂在上面，**不改写**；之后新出的单按新章号起名。
 - cv 内部册名（中心库事件、钉子账的主键）、R2 页表：不在本工具范围。
-- 进度表 ``progress_volume``（D1 表）：清单里列出提醒，另行处理。
+- 进度表 ``progress_volume`` / ``progress_metric``（D1 表）：``--progress`` 清旧行（见下）；不给就只在清单里提醒。
 
 新旧同时存在（例如同一册既有 ``001`` 又有 ``01`` 的待审条目）算冲突，整书不动，清单里列出，要先人工合并。
+
+清进度表旧行（12-20）
+--------------------
+``--progress`` 连中心库（``GUJI_DATA_TOKEN``；``--branch`` 缺省 main）：本书 ``progress_volume`` 里册号为纯数字、但位数≠新位数的行：
+- 新号行已存在 → 把旧行里新行没有的 extra 键、为空的字段并给新行，再删旧行（旧行整行存进回滚清单）；
+- 新号行不存在 → 旧行改名成新号；
+``progress_metric`` 里同一册号的行同样处理（撞键就删旧的）。缺省干跑，``--apply`` 才动；``--apply`` 时先把被改/删的旧行
+写进 ``--manifest`` 同名 ``.progress.json`` 备份。可单独跑（不给 ``--book-text``／``--data-dir``）。
 
 用法::
 
@@ -153,8 +161,88 @@ def plan_data_dir(data_dir: Path, text_id: str, width: int, plan: Plan) -> None:
         t2 = re.sub(r"(?m)^chapter_width:.*\n", "", t2)
         if t2 != t:
             plan.edits.append({"path": str(cfg), "before": t, "after": t2})
-    plan.notes.append("进度表 progress_volume（D1）里本书的册行另行改号、清重复行")
+    plan.notes.append("进度表 progress_volume（D1）里本书的册行：加 --progress 清旧行（改号、并重复行）")
     plan.notes.append("已发待审单的 rev（如 001-r3）不改写；新单按新章号起名")
+
+
+_VOL_COLS = ("book_title", "vol_title", "vol_order", "ws", "cv_book", "stage", "text_version", "punct_version",
+             "entity_version", "proofing", "frozen_version", "cv_version", "corpus", "glyph_pin", "cells_total",
+             "pending_review", "human_judged", "pending_at", "punct_status", "note")
+
+
+def _js(v) -> dict:
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return {}
+    return dict(v) if isinstance(v, dict) else {}
+
+
+def plan_progress(conn, text_id: str, width: int) -> dict:
+    """出进度表旧行清理清单（只读）。返回 ``{"volume": [...], "metric": [...]}``，每项 ``{"old", "new", "action"}``。"""
+    out: dict = {"volume": [], "metric": []}
+    have = {r[0] for r in conn.execute("SELECT vol FROM progress_volume WHERE book_id = %s", (text_id,)).fetchall()}
+    for (vol,) in sorted(conn.execute("SELECT vol FROM progress_volume WHERE book_id = %s", (text_id,)).fetchall()):
+        if not _DIGITS.fullmatch(vol):
+            continue
+        new = new_label(vol, width)
+        if new != vol:
+            out["volume"].append({"old": vol, "new": new, "action": "merge-delete" if new in have else "rename"})
+    mhave = {tuple(r) for r in conn.execute("SELECT vol, section, key FROM progress_metric WHERE book_id = %s", (text_id,)).fetchall()}
+    for vol, sec, key in sorted(mhave):
+        if not _DIGITS.fullmatch(vol):
+            continue
+        new = new_label(vol, width)
+        if new != vol:
+            out["metric"].append({"old": vol, "new": new, "section": sec, "key": key,
+                                  "action": "delete" if (new, sec, key) in mhave else "rename"})
+    return out
+
+
+def apply_progress(conn, text_id: str, width: int, backup: Path | None = None) -> dict:
+    """按 ``plan_progress`` 动手；先把被动的旧行整行备份到 ``backup``（JSON）。"""
+    plan = plan_progress(conn, text_id, width)
+    saved: dict = {"book_id": text_id, "volume": [], "metric": []}
+    for it in plan["volume"]:
+        cur = conn.execute("SELECT * FROM progress_volume WHERE book_id = %s AND vol = %s", (text_id, it["old"]))
+        names = [d[0] for d in cur.description]
+        r = cur.fetchone()
+        saved["volume"].append(dict(zip(names, r)) if r else {"vol": it["old"]})
+    for it in plan["metric"]:
+        cur = conn.execute("SELECT * FROM progress_metric WHERE book_id = %s AND vol = %s AND section = %s AND key = %s",
+                           (text_id, it["old"], it["section"], it["key"]))
+        names = [d[0] for d in cur.description]
+        r = cur.fetchone()
+        saved["metric"].append(dict(zip(names, r)) if r else {"vol": it["old"]})
+    if backup:
+        backup.write_text(json.dumps(saved, ensure_ascii=False, default=str), encoding="utf-8")
+    with conn.transaction(guard=False):
+        for it in plan["volume"]:
+            old, new = it["old"], it["new"]
+            if it["action"] == "rename":
+                conn.execute("UPDATE progress_volume SET vol = %s WHERE book_id = %s AND vol = %s", (new, text_id, old))
+                continue
+            o = next(x for x in saved["volume"] if x.get("vol") == old)
+            n = conn.execute(f"SELECT extra, {', '.join(_VOL_COLS)} FROM progress_volume WHERE book_id = %s AND vol = %s",
+                             (text_id, new)).fetchone()
+            nx = _js(n[0])
+            for k, v in _js(o.get("extra")).items():
+                nx.setdefault(k, v)
+            sets, args = ["extra = %s"], [json.dumps(nx, ensure_ascii=False)]
+            for c, cur_v in zip(_VOL_COLS, n[1:]):
+                if cur_v is None and o.get(c) is not None:
+                    sets.append(f"{c} = %s")
+                    args.append(o[c])
+            conn.execute(f"UPDATE progress_volume SET {', '.join(sets)} WHERE book_id = %s AND vol = %s", (*args, text_id, new))
+            conn.execute("DELETE FROM progress_volume WHERE book_id = %s AND vol = %s", (text_id, old))
+        for it in plan["metric"]:
+            where = ("book_id = %s AND vol = %s AND section = %s AND key = %s", (text_id, it["old"], it["section"], it["key"]))
+            if it["action"] == "rename":
+                conn.execute(f"UPDATE progress_metric SET vol = %s WHERE {where[0]}", (it["new"], *where[1]))
+            else:
+                conn.execute(f"DELETE FROM progress_metric WHERE {where[0]}", where[1])
+    return plan
 
 
 def apply(plan: Plan) -> None:
@@ -210,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--to-width", type=int, help="新位数（按全书册数：1–9 册 1、10–99 册 2、100 起 3）")
     ap.add_argument("--book-text", type=Path, help="book-text 仓根")
     ap.add_argument("--data-dir", type=Path, help="本工作区数据目录（guji db pull 后的 ~/.guji-data/main/<ws>）")
+    ap.add_argument("--progress", action="store_true", help="清中心库进度表（progress_volume/metric）里本书位数不对的旧册号行")
+    ap.add_argument("--branch", help="--progress 连的中心库分支（缺省 main）")
     ap.add_argument("--versions", nargs="*", help="只改这些版本目录（缺省所有 cv 出的版本）")
     ap.add_argument("--apply", action="store_true", help="动手（缺省只出清单）")
     ap.add_argument("--manifest", type=Path, help="--apply 时写回滚清单到这里（缺省 renumber-<书>.json）")
@@ -224,8 +314,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not (a.text and a.to_width):
         ap.error("要 --text 与 --to-width")
-    if not (a.book_text or a.data_dir):
-        ap.error("--book-text、--data-dir 至少给一个")
+    if not (a.book_text or a.data_dir or a.progress):
+        ap.error("--book-text、--data-dir、--progress 至少给一个")
+    if a.progress:
+        from ..datastore.connect import branch_conn
+        with branch_conn(a.branch) as conn:
+            pp = plan_progress(conn, a.text, a.to_width)
+            print(json.dumps({"progress": pp}, ensure_ascii=False, indent=2))
+            if a.apply:
+                bk = Path(f"renumber-{a.text}.progress.json") if not a.manifest else a.manifest.with_suffix(".progress.json")
+                apply_progress(conn, a.text, a.to_width, bk)
+                print(f"进度表旧行已清（{len(pp['volume'])} 册行、{len(pp['metric'])} 指标行）；旧行备份 {bk}", file=sys.stderr)
+        if not (a.book_text or a.data_dir):
+            return 0
     plan = Plan()
     if a.book_text:
         plan_book_text(a.book_text, a.text, a.to_width, plan, a.versions)
