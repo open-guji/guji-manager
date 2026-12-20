@@ -25,6 +25,11 @@ BOOKS = {
     "988g3f0wsu": ("史記", ["42"], ["decide-guards"]),
     "96mid1ogzk": ("四庫總目", ["01"], ["decide-guards"]),
     "98y6h42f41": ("朱楓林集", ["1"], []),
+    # 12-20 SCADA 报零基准的活跃书：上古（24 册，只取 01 防整书超租约）、康熙字典／988g2xjmdl／988g7bsxsc（各 3 册，不给 --vol 全跑）
+    "98y4ks162q": ("上古", ["01"], []),
+    "988mhdsvsz": ("康熙字典", [], []),
+    "988g2xjmdl": ("988g2xjmdl", [], []),
+    "988g7bsxsc": ("988g7bsxsc", [], []),
 }
 BASE_BENCHES = ["cut-gate", "cut-2d"]
 CV_REPO = "https://github.com/open-guji/open-guji-cv"

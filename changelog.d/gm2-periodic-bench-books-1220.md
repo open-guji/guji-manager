@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2，SCADA）：`scripts/periodic_bench.py` 纳入零基准活跃书 98y4ks162q（取册 01）、988mhdsvsz、988g2xjmdl、988g7bsxsc。只改脚本。
