@@ -119,6 +119,24 @@ def prune_work(d: Path, keep: int | None = None) -> int:
     return len(old)
 
 
+def prune_stale_work(cache: Path, book: str, min_age_s: float = 1800) -> int:
+    """开工前清这本书在 `work/*/<书>/` 下所有 bench 已结束的旧中间文件（目录 mtime 老于 `min_age_s`，缺省 30 分钟，免得动同机
+    正在跑的别的 bench）。任务库单失败／regressed 留下的 work 不再等 `evict`（它不动当前这本书）：12-20 脉经 99k3i35yww 四台执行机
+    复制借库 glyph_store／data_full 时 Errno 28，满的正是这本书自己上次失败留下的 pred 副本。`fetch` 不动。返回删掉几个。"""
+    import time
+    n = 0
+    now = time.time()
+    for d in (cache / "work").glob(f"*/{book}"):
+        for p in d.iterdir() if d.is_dir() else ():
+            try:
+                if p.is_dir() and p.name != "fetch" and now - p.stat().st_mtime >= min_age_s:
+                    shutil.rmtree(p, ignore_errors=True)
+                    n += 1
+            except OSError:
+                continue
+    return n
+
+
 #: bench-cache 自己占的空间上限（GB）：缺省按盘大小取 35%（14G 小盘约 5G、40G 盘 14G），与「盘剩余」两条哪条不满足都淘汰
 CACHE_MAX_GB = os.environ.get("GUJI_BENCH_CACHE_MAX_GB")
 CACHE_MAX_FRAC = 0.35

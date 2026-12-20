@@ -195,3 +195,18 @@ def test_manager_pin_sets_min_and_max_not_hashed(monkeypatch):
     assert b["manager_min_n"] == b["manager_max_n"] == 7015 and b["manager_min"] == "0.7.15"
     assert SP.spec_hash(a) == SP.spec_hash(b)
     assert "钉 manager==0.7.15" in SP.summary(b)
+
+
+def test_prune_stale_work_only_old_runs(tmp_path):
+    import os, time
+    from guji_manager.bench import resources as R
+    old = tmp_path / "work" / "decide" / "99k" / "20261219-1"
+    new = tmp_path / "work" / "cut-2d" / "99k" / "20261220-1"
+    fetch = tmp_path / "work" / "cut-2d" / "99k" / "fetch"
+    other = tmp_path / "work" / "decide" / "other" / "x"
+    for d in (old, new, fetch, other):
+        d.mkdir(parents=True)
+    t = time.time() - 7200
+    os.utime(old, (t, t)); os.utime(other, (t, t))
+    assert R.prune_stale_work(tmp_path, "99k") == 1
+    assert not old.exists() and new.exists() and fetch.exists() and other.exists()

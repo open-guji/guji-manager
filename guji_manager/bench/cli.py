@@ -283,6 +283,8 @@ def run_one(spec, book: str, a, params: str | None = None, against: Path | None 
     stamp = time.strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     out = _results_root(a) / spec.id / book / stamp
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp
+    if getattr(a, "drop_work", False):                     # 任务库单／guard：这本书别的 bench 留下的旧中间文件也清（12-20 脉经磁盘满）
+        R.prune_stale_work(R.cache_root(a.cache), book)
     R.prune_work(work.parent)                              # 同 bench 同书只留最近几次的中间文件（原来不设上限，#18391）
     work.mkdir(parents=True, exist_ok=True)
     with R.in_use(R.cache_root(a.cache), book):           # 跑完之前同机别的单淘汰缓存时不动这本书
@@ -643,10 +645,16 @@ GUARD_SKIP = {
 }
 
 
+#: 只当 A/B 工具手动跑、不进发版护栏整轮的 bench（要基线／变体两份产物当参数，护栏交单没有这些参数必失败）。CV0 12-20，MJ 报
+AB_ONLY = {"context-guard": "A/B 工具（要 base／variant 两份产物），不进发版护栏整轮"}
+
+
 def guard_skip(bench: str, book: str) -> str | None:
     """护栏清单里不跑这张的原因；None＝要跑。"""
     if (bench, book) in GUARD_SKIP:
         return GUARD_SKIP[(bench, book)]
+    if bench in AB_ONLY:
+        return AB_ONLY[bench]
     if book == "siku-zongmu" and bench not in PAGE_BENCHES:
         return "与 96mid1ogzk 重复（殿本非页面类 bench 只跑书 id）"
     return None
