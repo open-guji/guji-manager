@@ -1492,7 +1492,7 @@ def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
     if not force and now < _machine_beat_next:
         return
     _machine_beat_next = now + MACHINE_BEAT_S
-    if S.backend() != "d1" or not re.fullmatch(r"(srv|wsl|cc)-[A-Za-z0-9]+-[0-9]+", worker or ""):
+    if S.backend() != "d1" or not re.fullmatch(r"(srv|wsl|cc|gemini)-[A-Za-z0-9]+-[0-9]+", worker or ""):
         return
     uid = _machine_uuid()
     if not uid:

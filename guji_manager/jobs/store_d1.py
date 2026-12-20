@@ -588,7 +588,7 @@ def machine_register(conn, m: dict) -> str:
     _need_machine_table(conn)
     import re
     row = _machine_row(m)
-    if not re.fullmatch(r"(srv|wsl|cc)-[A-Za-z0-9]+-[0-9]+", row["id"] or ""):
+    if not re.fullmatch(r"(srv|wsl|cc|gemini)-[A-Za-z0-9]+-[0-9]+", row["id"] or ""):
         raise ValueError(f"机器 id 格式不对：{row['id']!r}")
     if not row["machine_uuid"]:
         raise ValueError("缺 uuid")
