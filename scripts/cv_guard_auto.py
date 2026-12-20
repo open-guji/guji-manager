@@ -307,7 +307,7 @@ guards:
 """
 
 
-def write_primary_guards(ds: Path, promoted: list[dict], ver: str, dry: bool) -> int:
+def write_primary_guards(ds: Path, promoted: list[dict], ver: str, dry: bool, push: bool = True) -> int:
     """自动升基线成功的单里，主指标有方向 min 的，把 {bench, ws, metric, dir: min, baseline, margin} 写进 dataset guards/primary.yaml，
     commit 并推（dataset 直接 commit，先 pull --rebase）。返回写／改的行数。"""
     import yaml
@@ -333,8 +333,10 @@ def write_primary_guards(ds: Path, promoted: list[dict], ver: str, dry: bool) ->
                                   for _, g in sorted(rows.items()))
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(body, encoding="utf-8")
+    if not push:
+        return n
     run(["git", "-C", str(ds), "add", PRIMARY_YAML])
-    run(["git", "-C", str(ds), "-c", "user.email=lisdpku@gmail.com", "-c", "user.name=sheldon-B", "commit", "-qm",
+    run(["git", "-C", str(ds), "commit", "-qm",
          f"guards/primary.yaml：cv v{ver} 升基线写主指标下限 {n} 行（cv_guard_auto）\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"])
     run(["git", "-C", str(ds), "pull", "-q", "--rebase", "origin", "main"])
     run(["git", "-C", str(ds), "push", "-q", "origin", "HEAD"])
@@ -370,9 +372,10 @@ def promote(state: State, ver: str, r: dict, tag_sha: str, a) -> None:
         print(f"[只看] 会升 {len(p['promoted'])}、留卡 {len(p['held'])}")
         return
     r["promote"] = {"at": now(), "promoted": len(p["promoted"]), "held": len(p["held"]), "file": str(out.relative_to(state.root))}
-    if getattr(a, "dataset", None):
+    if True:   # 没给 --dataset（Actions 里推不了 dataset 仓）：写到状态目录 primary-guards/guards/primary.yaml，GM2 再搬进 dataset
         try:
-            r["promote"]["primary_guard_rows"] = write_primary_guards(Path(a.dataset), p["promoted"], ver, a.dry_run)
+            ds, push = (Path(a.dataset), True) if getattr(a, "dataset", None) else (state.root / "primary-guards", False)
+            r["promote"]["primary_guard_rows"] = write_primary_guards(ds, p["promoted"], ver, a.dry_run, push)
         except Exception as e:  # noqa: BLE001 —— 写不上不挡升基线，下轮升基线时覆盖补写
             r["promote"]["primary_guard_error"] = f"{type(e).__name__}: {str(e)[:200]}"
     msg = f"【自动护栏】cv v{ver} 已发：自动升基线 {len(p['promoted'])} 张（持平或变好）"
