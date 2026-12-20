@@ -63,3 +63,29 @@ def test_heartbeat_old_table_and_migrate(conn):
     SD.machine_report(conn, {"id": "cc-C-2", "uuid": "u", "disk_free_gb": 9.0, "ml_deps": "x", "sklearn_ver": "1"})   # 老表：只少报，不报错
     assert SD.machine_add_ml_columns(conn) == ["sklearn_ver", "ml_deps"]
     assert SD.machine_add_ml_columns(conn) == []
+
+
+def test_guard_no_against_marked():
+    from guji_manager.bench import autoguard as AG
+    from guji_manager.bench.cli import no_against
+    assert no_against({"primary": {"name": "line_ok_rate", "dir": "min", "value": 0.78}})
+    assert not no_against({"primary": {"name": "line_ok_rate", "dir": "min"}, "against": {"better": 1}})
+    assert not no_against({"primary": {"name": "x", "value": 1}})
+    v = AG.verdict([{"id": "#1", "bench": "layout", "book": "b", "no_against": True, "bad": False}], {})
+    assert len(v["unchecked"]) == 1
+
+
+def test_primary_guard_rows(tmp_path, monkeypatch):
+    import importlib.util, subprocess, yaml, pathlib
+    spec = importlib.util.spec_from_file_location("cga", pathlib.Path(__file__).parents[1] / "scripts" / "cv_guard_auto.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    ds = tmp_path / "ds"; ds.mkdir()
+    subprocess.run(["git", "init", "-q", str(ds)], check=True)
+    monkeypatch.setattr(m, "run", lambda cmd, **k: None)          # 不真提交推送
+    pr = [{"bench": "layout", "book": "99k3i35yww", "primary": {"name": "line_ok_rate", "value": 0.859, "dir": "min"}},
+          {"bench": "cut-2d", "book": "988g44mdch", "primary": {"name": "col_exact", "value": 0.98, "dir": "min"}},
+          {"bench": "decide", "book": "x", "primary": {"name": "wrong_admit", "value": 1, "dir": "max"}}]
+    assert m.write_primary_guards(ds, pr, "0.11.34", False) == 2
+    g = yaml.safe_load((ds / "guards" / "primary.yaml").read_text(encoding="utf-8"))["guards"]
+    assert {x["metric"]: x["margin"] for x in g} == {"line_ok_rate": 0.05, "col_exact": 0.02}
+    assert m.write_primary_guards(ds, pr, "0.11.34", False) == 0     # 幂等（since 同日同版）

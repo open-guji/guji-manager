@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 _EDITS = ("split", "merge", "move", "kind", "insert-after", "delete", "ys", "ys-half", "whole")
@@ -38,6 +39,11 @@ def add_parser(sub) -> None:
     pin.add_argument("--write", action="store_true", help="写进本机数据目录的 manual-cells 分片（同 id 原地替换）")
     pin.set_defaults(edits=[])
 
+    up = ss.add_parser("unpin", help="停用整列钉（manual-cells）：status 置 retired（cv 不再采信、历史留着），可一次给多列；缺省只列，--write 才写；列窗纠偏（vline_overrides）后钉子错位抛 ManualPinOffWindow 时用")
+    up.add_argument("targets", nargs="+", help="册:页:列，可多个，如 003:52:4 003:52:12 004:28:3")
+    up.add_argument("-w", "--workspace", default=None, help="书的工作区（同 guji 其他命令）")
+    up.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")
+    up.add_argument("--write", action="store_true", help="写进本机数据目录的 manual-cells 分片；之后 guji db pull --force 再 guji db sync 推库")
     ln = ss.add_parser("pins-lint", help="查钉子（manual-cells）格表：格式（cv check_manual_cells）＋夹注 a 在 b 右、格号自上而下、格框叠上（提示）；手改 items.jsonl 后、db sync 前跑；有错退出 3")
     ln.add_argument("targets", nargs="*", help="只查这些册或列（册、册:页:列；缺省全部 active）")
     ln.add_argument("-w", "--workspace", default=None)
@@ -159,6 +165,8 @@ def cmd_seg(args) -> None:
         _cmd_pins_recheck(args)
     elif args.seg_cmd == "pins-lint":
         _cmd_pins_lint(args)
+    elif args.seg_cmd == "unpin":
+        _cmd_unpin(args)
     elif args.seg_cmd == "hardgate":
         _cmd_hardgate(args)
 
@@ -485,6 +493,40 @@ def _cmd_ruler(args) -> None:
     import collections
     cnt = collections.Counter(r["source"] for r in rows)
     print(f"{args.out}：{len(rows)} 列（" + "，".join(f"{k} {v}" for k, v in cnt.most_common()) + "）")
+
+
+def _cmd_unpin(args) -> None:
+    import os
+
+    from . import seg_pin as sp
+    if args.workspace:
+        os.environ["GUJI_WORKSPACE"] = str(Path(args.workspace).resolve())
+    if args.write and not args.why.strip():
+        print("❌ --write 要给 --why（写进 history）", file=sys.stderr)
+        raise SystemExit(2)
+    path = sp.items_path()
+    rows = sp.read_items(path)
+    try:
+        ids = [f"{b}:{p}:{c}" for b, p, c in (sp.parse_target(t) for t in args.targets)]
+    except sp.PinError as e:
+        print(f"❌ {e}", file=sys.stderr)
+        raise SystemExit(2)
+    done = 0
+    for i in ids:
+        row = next((r for r in rows if r.get("id") == i), None)
+        if row is None:
+            print(f"{i}\t没有这条钉子")
+        elif row.get("status") != "active":
+            print(f"{i}\t已是 {row.get('status')}，不动")
+        else:
+            done += 1
+            print(f"{i}\t停用（active → retired）")
+            if args.write:
+                ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                hist = list(row.get("history") or []) + [{"ts": ts, "change": "retired", "why": args.why}]
+                sp.write_item(path, {**row, "status": "retired", "history": hist})
+    print(f"共 {len(ids)} 条，可停用 {done} 条" + ("，已写回。下一步：guji db pull --force 后 GUJI_ACTOR=<你> guji db sync，推完读回；再按新列号 guji seg pin 重钉、重跑该页 row_segment"
+                                              if args.write and done else ("；加 --write --why \"…\" 写回" if done else "")), file=sys.stderr)
 
 
 def _cmd_pin(args) -> None:
