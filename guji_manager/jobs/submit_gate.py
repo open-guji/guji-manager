@@ -707,6 +707,12 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
             extra.append(("单子 override", {"params": ov["params"]}))
         if isinstance(spec.get("params"), dict):
             extra.append(("单子 params", spec["params"]))
+        from . import submit_light as SL        # 同层并写 char_decide／seed_admit（SCADA 12-20）
+        _bad = SL.dual_decide([(n, (ly or {}).get("params")) for n, ly in layers]
+                              + [(n, (ly.get("params") if n == "单子 override" else ly)) for n, ly in extra])
+        if _bad:
+            res.problems.append(f"{vol}：{'、'.join(_bad)} 同时写了 char_decide 和 seed_admit（同一收尾步的新旧名，cv #2033 改名）："
+                                f"合层时以谁为准看 cv 版本，会静默丢一边的参数；只留 char_decide 一份再交")
         found = refs_check(view, tree, gws, vol, layers, extra, res)
         # 配置里没写、cv 代码缺省引用的文件（探针构造参数时才报「找不到」）：中心库这部书／组里有就算已核到
         for _ws in (view.ws, gws):

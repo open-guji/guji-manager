@@ -1,0 +1,138 @@
+# -*- coding: utf-8 -*-
+"""交单轻量预检（SCADA 12-20 复盘，GM2 做）：三条不连 cv 工作树、只看单子本身的拦截／提示。
+
+1. **已出 v0.1 的册拦 cv < 0.11**（拦）：v0.11 前的 cv 只读 events、不读 text_decision（12-12 起单字人裁搬进该表），
+   重放会把已落的人裁丢掉。册在进度表里 ``stage`` 已是 rough／fine／released＝出过 v0.1。
+   适用 rerun／ab；``--waive-old-cv`` 豁免（确要用旧 cv 重放老册，例如全书钉在旧线上的患者）。
+2. **同一层同时写 char_decide 和 seed_admit**（拦；实现在 submit_gate.check，调这里的 dual_decide）：两个名字是同一个收尾步（cv #2033 改名），
+   同层并写 cv 折叠时以哪个为准取决于版本，交单侧直接拦。层＝册 yaml／单子 params／单子 override 各自一层。
+3. **整册 rerun／roundcheck 超约 120 页**（只提示）：单页 ~7 秒、整册超 15 分钟租约容易失联循环（12-11 白跑 171h），
+   提示改按 ``--pages`` 拆几单。页数取自 ``--pages`` 显式范围；``all`` 时取 main 包清单的页数（取不到就不提示）。
+"""
+from __future__ import annotations
+
+import re
+
+PAGE_LIMIT = 120
+_V01_STAGES = ("rough", "fine", "released")
+_DECIDE_NAMES = ("char_decide", "seed_admit")
+LIGHT_KINDS = ("rerun", "ab")
+
+
+def cv_tuple(ref: str | None) -> tuple[int, int, int] | None:
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+.\w]*)?", str(ref or "").strip())
+    return (int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+def old_cv_on_v01(spec: dict, stage: str | None, cv_tag: str | None) -> str | None:
+    """已出 v0.1 的册交 < 0.11 的 cv：返回拒绝理由，否则 None。``cv_tag`` 是本单 cv 解出的版本号（标签，或提交往前最近的 tag）。"""
+    if spec.get("kind") not in LIGHT_KINDS or stage not in _V01_STAGES:
+        return None
+    t = cv_tuple(cv_tag)
+    if t is None or t >= (0, 11, 0):
+        return None
+    return (f"册 {spec.get('book')} 已出 v0.1（进度表 stage={stage}），本单 cv {cv_tag} < 0.11：v0.11 前的 cv 只读 events、"
+            f"不读 text_decision，重放会丢掉已落的人裁。换 cv ≥ 0.11（最好 ≥ 0.11.29）；确要用旧 cv 交加 --waive-old-cv")
+
+
+def dual_decide(layers: list[tuple[str, dict]]) -> list[str]:
+    """每层 params 里 char_decide 与 seed_admit 同时出现的层名。layers: [(层名, params 字典)]。"""
+    out = []
+    for name, p in layers:
+        if isinstance(p, dict) and all(k in p for k in _DECIDE_NAMES):
+            out.append(name)
+    return out
+
+
+def page_span(pages: str | None) -> int | None:
+    """``3-6,9`` → 5；``all``／auto／dev_set → None。"""
+    if not pages or not re.fullmatch(r"[0-9][0-9,\-]*", str(pages)):
+        return None
+    n = 0
+    for part in str(pages).split(","):
+        a, _, b = part.partition("-")
+        n += (int(b) - int(a) + 1) if b else 1
+    return n
+
+
+def big_run_hint(spec: dict, n_all: int | None) -> str | None:
+    """整册（或页数很多）的 rerun／roundcheck：超 PAGE_LIMIT 页时提示拆单。``n_all``＝整册页数（取不到为 None）。"""
+    if spec.get("kind") not in ("rerun", "roundcheck"):
+        return None
+    pages = str(spec.get("pages") or "all")
+    n = page_span(pages) if pages != "all" else n_all
+    if n is None or n <= PAGE_LIMIT:
+        return None
+    return (f"册 {spec.get('book')} 本单约 {n} 页（> {PAGE_LIMIT}）：整册一单超过 15 分钟租约时容易失联后循环重领（白跑）；"
+            f"建议按 --pages 拆成几单（每单 ≤ {PAGE_LIMIT} 页），或确认执行机续约正常再交")
+
+
+def _stage_of(spec: dict) -> str | None:
+    """进度表里这册的 stage；查不到（连不上、没登记）→ None。"""
+    try:
+        from ..datastore.connect import connect
+        from .book_check import find_ws
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        with connect() as conn:
+            cur = conn.cursor()
+            vol = str(spec.get("book") or "")
+            glob = spec.get("ws_glob") or ""
+            cur.execute("SELECT ws, dir FROM workspaces")
+            ws = find_ws([(r[0], r[1]) for r in cur.fetchall()], glob) if glob else None
+            if ws is None:
+                return None
+            cur.execute("SELECT stage FROM progress_volume WHERE ws = ? AND (vol = ? OR cv_book = ?)", (ws, vol, vol))
+            row = cur.fetchone()
+            return row[0] if row else None
+    except BaseException:  # noqa: BLE001
+        return None
+
+
+def _cv_tag(ref: str | None, commit: str | None) -> str | None:
+    if cv_tuple(ref):
+        return str(ref)
+    if not commit:
+        return None
+    try:
+        from pathlib import Path
+        from .._cv import core_corpus_pin_REPO_ROOT as root
+        from ..util import vcs
+        repo = Path(root)
+        if not (repo / ".git").exists():
+            return None
+        r = vcs.git(repo, "describe", "--tags", "--abbrev=0", commit, check=False, timeout=60)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _n_pages_all(spec: dict) -> int | None:
+    try:
+        from ..datastore import packs as P
+        label = P.main_label(spec["book"])
+        man = P.pack_manifest(spec["book"], label) if label else {}
+        n = man.get("n_pages") or (len(man["pages"]) if isinstance(man.get("pages"), list) else None)
+        return int(n) if n else None
+    except BaseException:  # noqa: BLE001
+        return None
+
+
+def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
+          cv_tag: str | None = None, n_all: int | None = None) -> tuple[list[str], list[str]]:
+    """返回 (拦, 提示)。``stage``／``cv_tag``／``n_all`` 不给就现取（取不到＝不判）。"""
+    problems, notes = [], []
+    if spec.get("kind") in LIGHT_KINDS and not waive_old_cv:
+        st = stage if stage is not None else _stage_of(spec)
+        if st in _V01_STAGES:
+            p = old_cv_on_v01(spec, st, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
+            if p:
+                problems.append(p)
+    pg = str(spec.get("pages") or "all")
+    if spec.get("kind") in ("rerun", "roundcheck"):
+        n = n_all if n_all is not None else (_n_pages_all(spec) if pg == "all" else None)
+        h = big_run_hint(spec, n)
+        if h:
+            notes.append(h)
+    return problems, notes

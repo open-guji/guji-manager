@@ -1,0 +1,65 @@
+"""交单轻量预检（SCADA 12-20）：已出 v0.1 拦旧 cv、同层 char_decide+seed_admit、超 120 页提示；source=human 禁填；心跳可选字段。"""
+import pytest
+
+from guji_manager import decisions_client as DC
+from guji_manager.jobs import d1, store_d1 as SD, submit_light as L
+
+
+def test_old_cv_blocked_only_after_v01():
+    sp = {"kind": "rerun", "book": "01"}
+    assert L.old_cv_on_v01(sp, "released", "v0.10.73") and "text_decision" in L.old_cv_on_v01(sp, "fine", "0.10.9")
+    assert L.old_cv_on_v01(sp, "pipeline", "v0.10.73") is None       # 没出 v0.1
+    assert L.old_cv_on_v01(sp, "released", "v0.11.0") is None
+    assert L.old_cv_on_v01(sp, "released", None) is None             # 认不出版本不拦
+    assert L.old_cv_on_v01({"kind": "bench", "book": "01"}, "released", "v0.9.0") is None
+
+
+def test_check_waive_and_hint():
+    sp = {"kind": "rerun", "book": "01", "cv_ref": "v0.10.1", "pages": "1-300"}
+    p, n = L.check(sp, stage="released")
+    assert p and n and "300" in n[0]
+    p, _ = L.check(sp, waive_old_cv=True, stage="released")
+    assert not p
+    assert L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30"}, stage="fine", n_all=121)[1]
+    assert not L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30"}, stage="fine", n_all=120)[1]
+    assert L.page_span("3-6,9") == 5 and L.page_span("all") is None
+
+
+def test_dual_decide():
+    assert L.dual_decide([("a", {"char_decide": {}, "seed_admit": {}}), ("b", {"char_decide": {}})]) == ["a"]
+
+
+def test_no_fake_human():
+    with pytest.raises(ValueError):
+        DC.check_no_fake_human({"id": "x", "source": "human"}, "script")
+    with pytest.raises(ValueError):
+        DC.check_no_fake_human({"id": "x", "source": "Human", "level": "ai"}, "model")
+    DC.check_no_fake_human({"id": "x", "source": "human", "level": "human"}, "script")   # 人裁代落
+    DC.check_no_fake_human({"id": "x", "source": "land-web"}, "script")
+
+
+@pytest.fixture()
+def conn():
+    SD._MACHINE_TABLE.update(ok=False, no_until=0.0)
+    SD._OPT_COLS_OK.clear()
+    c = d1.connect({"driver": "sqlite", "path": ":memory:"})
+    text = open(SD.__file__.replace("store_d1.py", "schema_d1.sql"), encoding="utf-8").read()
+    c.batch([(s.strip(), []) for s in text.split(";\n") if s.strip() and not s.strip().startswith("--")])
+    yield c
+    c.close()
+
+
+def test_heartbeat_optional_cols(conn):
+    SD.machine_register(conn, {"id": "cc-C-1", "uuid": "u", "env_kind": "claude-cloud"})
+    SD.machine_report(conn, {"id": "cc-C-1", "uuid": "u", "disk_free_gb": 9.0, "ml_deps": "torch=2.5.1,paddleocr=-", "sklearn_ver": "1.9.1"})
+    r = conn.q("SELECT ml_deps, sklearn_ver FROM machine WHERE id = 'cc-C-1'")[0]
+    assert r["sklearn_ver"] == "1.9.1" and "paddleocr=-" in r["ml_deps"]
+
+
+def test_heartbeat_old_table_and_migrate(conn):
+    conn.batch([("ALTER TABLE machine DROP COLUMN ml_deps", []), ("ALTER TABLE machine DROP COLUMN sklearn_ver", [])])
+    SD._OPT_COLS_OK.clear()
+    SD.machine_register(conn, {"id": "cc-C-2", "uuid": "u", "env_kind": "claude-cloud"})
+    SD.machine_report(conn, {"id": "cc-C-2", "uuid": "u", "disk_free_gb": 9.0, "ml_deps": "x", "sklearn_ver": "1"})   # 老表：只少报，不报错
+    assert SD.machine_add_ml_columns(conn) == ["sklearn_ver", "ml_deps"]
+    assert SD.machine_add_ml_columns(conn) == []

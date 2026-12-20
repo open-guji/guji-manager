@@ -37,6 +37,19 @@ class DecisionError(RuntimeError):
         self.status, self.code = status, code
 
 
+def check_no_fake_human(d: dict, caller_kind: str = "script") -> None:
+    """AI／脚本写的决定禁填 ``source=human``（SCADA 12-20：source 是「谁判的」的自述，填 human 会让下游把机器裁定当人裁读）。
+    ``level`` 显式是 human（人裁，经 main 令牌代落）不在此限；其余（没带 level 时按 caller_kind：script→machine、model→ai；
+    或 level 为 ai／machine／model）带 source=human 一律拒。"""
+    if str(d.get("source") or "").strip().lower() != "human":
+        return
+    lv = d.get("level")
+    if lv == "human" or (lv is None and caller_kind == "human"):
+        return
+    raise ValueError(f"决定 id={d.get('id')!r} 的 source=human 但写入者是 {lv or caller_kind}（脚本／AI）：机器写的 text_decision 不能自称 human；"
+                     f"人裁请带 level=human 由人确认后代落，机器的 source 写脚本名（如 land-web、claude-xxx）")
+
+
 class DecisionsClient:
     def __init__(self, branch: str = "main", base: str | None = None, token: str | None = None):
         from . import dbconfig
@@ -164,6 +177,7 @@ class DecisionsClient:
         ``id``／``ts`` 只给搬迁与重放用（沿用原事件 id 与时间）；带 id 重发幂等。
         ``level``（human／ai／machine／model／reader）、``confirmed``、``confirmed_by`` 只有 main 令牌能带：人裁、落字等不由身份推出的写法用它；
         不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
+        check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
         body = {"caller": {"kind": caller_kind, "id": by}, "ws": ws, "book": book, "unit": unit, "u": u, "kind": kind, "value": value,
                 "u2": u2, "sub": sub, "cellKey": cell_key, "item": item, "note": note, "source": source, "batch": batch,
                 "extra": extra or {}, "id": id, "ts": ts, "level": level, "confirmed": confirmed, "confirmedBy": confirmed_by}
@@ -176,6 +190,8 @@ class DecisionsClient:
         """批量写（每批 ≤500，自动切）。``decisions`` 每项同 Worker 入参（ws、book、unit、u、kind、value、cellKey、extra、id、ts、level、confirmed、by…）；
         带 id 同 id 幂等，可放心重发。返回 {submitted, inserted}。"""
         tot = {"submitted": 0, "inserted": 0}
+        for d in decisions:
+            check_no_fake_human(d, caller_kind)
         for i in range(0, len(decisions), 500):
             r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},
                            retry=all(d.get("id") for d in decisions[i:i + 500]))

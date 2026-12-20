@@ -1488,6 +1488,28 @@ def _machine_uuid() -> str | None:
     return None
 
 
+_ML_REPORT_PKGS = ("torch", "paddleocr", "paddlepaddle", "onnxruntime", "transformers")
+
+
+def _ml_report() -> dict:
+    """心跳可选字段（SCADA 12-20）：ml_deps（torch／paddleocr 等版本，没装记 -）、sklearn_ver。读包元数据、不 import 重库；
+    派单侧据此避开缺依赖或旧版本的机器。任何一步出错都只少报，不影响心跳。"""
+    from importlib import metadata as md
+
+    def ver(pkg: str) -> str | None:
+        try:
+            return md.version(pkg)
+        except md.PackageNotFoundError:
+            return None
+        except Exception:  # noqa: BLE001
+            return "?"
+    try:
+        deps = ",".join(f"{p}={ver(p) or '-'}" for p in _ML_REPORT_PKGS)
+        return {"ml_deps": deps, "sklearn_ver": ver("scikit-learn")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
     """机器表心跳：刷新 machine.manager_version（＋磁盘），让机器表始终跟本机实际运行的版本一致。
     只在 D1 任务库、执行方名是机器 id（srv-／wsl-／cc-N）且本机已有 uuid 时报；未登记或报不上只记一行，下一轮再报。"""
@@ -1507,7 +1529,7 @@ def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
     except OSError:
         free = None
     try:
-        db(S.machine_report, {"id": worker, "uuid": uid, "manager_version": mver, "disk_free_gb": free})
+        db(S.machine_report, {"id": worker, "uuid": uid, "manager_version": mver, "disk_free_gb": free, **_ml_report()})
     except Exception as e:  # noqa: BLE001 —— 心跳失败不影响领单
         say(f"机器表心跳没成（{type(e).__name__}），下一轮再报")
 

@@ -44,6 +44,34 @@ def init(conn) -> None:
     text = resources.files(__package__).joinpath("schema_d1.sql").read_text(encoding="utf-8")
     stmts = [s.strip() for s in text.split(";\n") if s.strip() and not s.strip().startswith("--")]
     conn.batch([(s, []) for s in stmts])
+    machine_add_ml_columns(conn)
+
+
+#: 心跳可选字段（SCADA 12-20）：老库 machine 表没有这两列，init 补；没补之前心跳不写它们（不报错）
+_MACHINE_OPT_COLS = ("sklearn_ver", "ml_deps")
+
+
+def machine_add_ml_columns(conn) -> list[str]:
+    """machine 表缺 sklearn_ver／ml_deps 就 ALTER ADD COLUMN（幂等）；表还没建就不动。返回新加的列。生产表：只由 init 调，init 须用户点头。"""
+    if not conn.q("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'machine'"):
+        return []
+    have = {r["name"] for r in conn.q("SELECT name FROM pragma_table_info('machine')")}
+    add = [c for c in _MACHINE_OPT_COLS if c not in have]
+    for c in add:
+        conn.batch([(f"ALTER TABLE machine ADD COLUMN {c} TEXT", [])])
+    _OPT_COLS_OK.clear()
+    return add
+
+
+_OPT_COLS_OK: dict[int, bool] = {}
+
+
+def _has_opt_cols(conn) -> bool:
+    k = id(conn)
+    if k not in _OPT_COLS_OK:
+        have = {r["name"] for r in conn.q("SELECT name FROM pragma_table_info('machine')")}
+        _OPT_COLS_OK[k] = all(c in have for c in _MACHINE_OPT_COLS)
+    return _OPT_COLS_OK[k]
 
 
 def _now(conn):
@@ -624,6 +652,9 @@ def machine_report(conn, m: dict) -> None:
          m.get("bootstrap_ver"), uid])])[0]
     if not got:
         raise MachineUnknown(m.get("id"))
+    if (m.get("ml_deps") is not None or m.get("sklearn_ver") is not None) and _has_opt_cols(conn):
+        conn.batch([(f"UPDATE machine SET ml_deps = coalesce(?2, ml_deps), sklearn_ver = coalesce(?3, sklearn_ver)"
+                     f" WHERE id = ?1 AND machine_uuid = ?4", [m.get("id"), m.get("ml_deps"), m.get("sklearn_ver"), uid])])
 
 
 def machine_ls(conn, minutes: int = 5) -> list[dict]:
