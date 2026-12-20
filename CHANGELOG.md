@@ -2,7 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.41] - 2026-12-20
+
+> 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
+- PATCH（12-20，GM2，Ops/SGW 建议）：执行机领单前清盘更积极：`GUJI_JOBS_SWEEP_GB` 缺省 8→10（盘余低于它先清各册 cache／products／data_full、长期不用的书仓检出、bench-cache 等）；14 天口径清完仍不够时，再清 2 天没用且无未推内容的别的书仓检出（`GUJI_JOBS_REPO_STALE_DAYS_TIGHT`，下次用到再浅克隆）。cc-C 机跑 roundcheck 时盘余掉到 5.8–6.8G，逼近 5G 门槛。**指纹变更：无**。
 
 ## [0.8.40] - 2026-12-20
 

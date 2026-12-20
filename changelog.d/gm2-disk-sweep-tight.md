@@ -1,1 +1,0 @@
-- PATCH（12-20，GM2，Ops/SGW 建议）：执行机领单前清盘更积极：`GUJI_JOBS_SWEEP_GB` 缺省 8→10（盘余低于它先清各册 cache／products／data_full、长期不用的书仓检出、bench-cache 等）；14 天口径清完仍不够时，再清 2 天没用且无未推内容的别的书仓检出（`GUJI_JOBS_REPO_STALE_DAYS_TIGHT`，下次用到再浅克隆）。cc-C 机跑 roundcheck 时盘余掉到 5.8–6.8G，逼近 5G 门槛。**指纹变更：无**。
