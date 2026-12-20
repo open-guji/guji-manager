@@ -130,7 +130,11 @@ class CentralView:
 
     def corpus_files(self) -> dict[str, str]:
         if not hasattr(self, "_cf"):
-            self._cf = dict(_rows(self.cur, "SELECT src_path, sha256 FROM corpus_files WHERE ws = ?", (self.ws,)))
+            # 书库／册层清单的 ws 条目有两处：整理本等在 corpus_files；config/groups/*.json 等小文件在 files（sha 记在 source_files）。
+            # 只查前者会把 groups 条目都报「中心库里没有」（殿本 12-20 重落 28 p5 交单预检误拦）
+            sf = _rows(self.cur, "SELECT src_path, sha256 FROM source_files WHERE ws = ? AND src_path LIKE 'config/%'", (self.ws,))
+            self._cf = dict(sf)
+            self._cf.update(_rows(self.cur, "SELECT src_path, sha256 FROM corpus_files WHERE ws = ?", (self.ws,)))
         return self._cf
 
 

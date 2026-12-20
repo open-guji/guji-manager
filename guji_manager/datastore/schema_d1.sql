@@ -518,6 +518,84 @@ CREATE VIEW IF NOT EXISTS pending_current AS SELECT p.* FROM pending_items p
 CREATE VIEW IF NOT EXISTS lists AS SELECT * FROM files WHERE kind = 'list';
 CREATE VIEW IF NOT EXISTS batches AS SELECT * FROM files WHERE kind = 'batch';
 
+-- 待审条目「开着的」一条一行（12-20，Sheldon 定方案 D 第 1 步）：pending_items 每个条目最后一个版本、且 state 是 open 或 resolved 的，
+-- 由 pending_items 上的触发器维护（写入方不用改）。网站、后台读当前状态一律读它，不再走视图 pending_current（那个视图每次扫全部历史）。
+-- recheck_since＝复审开出时刻（最近一段连续「open 且 recheck」的第一行的 at），写入时算好，同 worker pendinglive.ts RECHECK_SINCE。
+-- 方案：项目共享目录 reports/pending-tables-plan-1220.md
+CREATE TABLE IF NOT EXISTS pending_live (
+  "ws" TEXT NOT NULL,
+  "src_path" TEXT NOT NULL,
+  "item_id" TEXT NOT NULL,
+  "src_line" INTEGER NOT NULL,
+  "ver" INTEGER,
+  "book" TEXT NOT NULL,
+  "vol" TEXT NOT NULL,
+  "cell" TEXT,
+  "state" TEXT NOT NULL,
+  "op" TEXT,
+  "src" TEXT,
+  "actor" TEXT,
+  "at" TEXT,
+  "why" TEXT,
+  "recheck" INTEGER NOT NULL DEFAULT 0,
+  "recheck_since" TEXT,
+  "raw" TEXT NOT NULL,
+  "rev" INTEGER NOT NULL,
+  "u" INTEGER GENERATED ALWAYS AS (CASE WHEN json_type(raw, '$.u') = 'integer' THEN json_extract(raw, '$.u') END) VIRTUAL,
+  "reason" TEXT GENERATED ALWAYS AS (CASE WHEN json_type(raw, '$.doc.pending_reason') = 'text' THEN json_extract(raw, '$.doc.pending_reason') END) VIRTUAL,
+  PRIMARY KEY ("ws", "src_path", "item_id")
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS pending_live_book ON pending_live (book, state, vol);
+-- 新版本进来：只有它是该条目当前最后一行才动（乱序补进的旧版本不覆盖）；open／resolved 就写进来，别的状态就删掉
+CREATE TRIGGER IF NOT EXISTS pending_live_ins AFTER INSERT ON pending_items
+WHEN NEW.item_id IS NOT NULL
+ AND NEW.src_line = (SELECT max(q.src_line) FROM pending_items q WHERE q.ws = NEW.ws AND q.src_path = NEW.src_path AND q.item_id = NEW.item_id)
+BEGIN
+  DELETE FROM pending_live WHERE ws = NEW.ws AND src_path = NEW.src_path AND item_id = NEW.item_id AND NEW.state NOT IN ('open', 'resolved');
+  INSERT INTO pending_live (ws, src_path, item_id, src_line, ver, book, vol, cell, state, op, src, actor, at, why, recheck, recheck_since, raw, rev)
+  SELECT NEW.ws, NEW.src_path, NEW.item_id, NEW.src_line, NEW.ver, NEW.book, NEW.vol, NEW.cell, NEW.state, NEW.op, NEW.src, NEW.actor, NEW.at, NEW.why, NEW.recheck,
+         CASE WHEN NEW.state = 'open' AND NEW.recheck = 1 THEN COALESCE(
+           (SELECT l.recheck_since FROM pending_live l WHERE l.ws = NEW.ws AND l.src_path = NEW.src_path AND l.item_id = NEW.item_id AND l.state = 'open' AND l.recheck = 1),
+           NEW.at) END,
+         NEW.raw, NEW.rev
+   WHERE NEW.state IN ('open', 'resolved')
+  ON CONFLICT (ws, src_path, item_id) DO UPDATE SET src_line = excluded.src_line, ver = excluded.ver, book = excluded.book, vol = excluded.vol,
+     cell = excluded.cell, state = excluded.state, op = excluded.op, src = excluded.src, actor = excluded.actor, at = excluded.at, why = excluded.why,
+     recheck = excluded.recheck, recheck_since = excluded.recheck_since, raw = excluded.raw, rev = excluded.rev;
+END;
+-- 改行、删行（整文件重导、工作区改名、归档）少见：按历史重算这一条（同视图 pending_current＋RECHECK_SINCE 的口径）
+CREATE TRIGGER IF NOT EXISTS pending_live_del AFTER DELETE ON pending_items
+WHEN OLD.item_id IS NOT NULL
+BEGIN
+  DELETE FROM pending_live WHERE ws = OLD.ws AND src_path = OLD.src_path AND item_id = OLD.item_id;
+  INSERT INTO pending_live (ws, src_path, item_id, src_line, ver, book, vol, cell, state, op, src, actor, at, why, recheck, recheck_since, raw, rev)
+  SELECT p.ws, p.src_path, p.item_id, p.src_line, p.ver, p.book, p.vol, p.cell, p.state, p.op, p.src, p.actor, p.at, p.why, p.recheck,
+         CASE WHEN p.state = 'open' AND p.recheck = 1 THEN COALESCE((SELECT min(h.at) FROM pending_items h
+           WHERE h.ws = p.ws AND h.src_path = p.src_path AND h.item_id = p.item_id
+             AND h.src_line > COALESCE((SELECT max(g.src_line) FROM pending_items g WHERE g.ws = p.ws AND g.src_path = p.src_path AND g.item_id = p.item_id
+                                          AND NOT (g.state = 'open' AND g.recheck = 1)), 0)), p.at) END,
+         p.raw, p.rev
+    FROM pending_items p
+   WHERE p.ws = OLD.ws AND p.src_path = OLD.src_path AND p.item_id = OLD.item_id AND p.state IN ('open', 'resolved')
+     AND p.src_line = (SELECT max(q.src_line) FROM pending_items q WHERE q.ws = OLD.ws AND q.src_path = OLD.src_path AND q.item_id = OLD.item_id);
+END;
+CREATE TRIGGER IF NOT EXISTS pending_live_upd AFTER UPDATE ON pending_items
+BEGIN
+  DELETE FROM pending_live WHERE ws = OLD.ws AND src_path = OLD.src_path AND item_id = OLD.item_id;
+  DELETE FROM pending_live WHERE ws = NEW.ws AND src_path = NEW.src_path AND item_id = NEW.item_id;
+  INSERT INTO pending_live (ws, src_path, item_id, src_line, ver, book, vol, cell, state, op, src, actor, at, why, recheck, recheck_since, raw, rev)
+  SELECT p.ws, p.src_path, p.item_id, p.src_line, p.ver, p.book, p.vol, p.cell, p.state, p.op, p.src, p.actor, p.at, p.why, p.recheck,
+         CASE WHEN p.state = 'open' AND p.recheck = 1 THEN COALESCE((SELECT min(h.at) FROM pending_items h
+           WHERE h.ws = p.ws AND h.src_path = p.src_path AND h.item_id = p.item_id
+             AND h.src_line > COALESCE((SELECT max(g.src_line) FROM pending_items g WHERE g.ws = p.ws AND g.src_path = p.src_path AND g.item_id = p.item_id
+                                          AND NOT (g.state = 'open' AND g.recheck = 1)), 0)), p.at) END,
+         p.raw, p.rev
+    FROM pending_items p
+   WHERE p.item_id IS NOT NULL AND p.state IN ('open', 'resolved')
+     AND ((p.ws = OLD.ws AND p.src_path = OLD.src_path AND p.item_id = OLD.item_id) OR (p.ws = NEW.ws AND p.src_path = NEW.src_path AND p.item_id = NEW.item_id))
+     AND p.src_line = (SELECT max(q.src_line) FROM pending_items q WHERE q.ws = p.ws AND q.src_path = p.src_path AND q.item_id = p.item_id);
+END;
+
 -- 提交守卫（见 worker/src/db.ts guardStmt）：批里写 0 就 CHECK 失败、整批回滚
 CREATE TABLE IF NOT EXISTS _guard (ok INTEGER NOT NULL CHECK (ok = 1));
 

@@ -227,3 +227,25 @@ def test_stacked_cell_vote_lands_by_own_u():
     ev = L.event_rows([dict(_v(a="27:7:5.2", u=20, char="五"), _vol="001")], "b1", "r", "2026-12-18T00:00:00Z")[0]
     t = ev["target"]
     assert (t["page"], t["col"], t["slot"], t["key"], t["anchor"]["u"]) == (27, 7, 5, "001:27:7:5.2", 20)
+
+
+def test_manual_edit_since(tmp_path):
+    """手改守卫：票之后有人手改过这格（非自动提交）→ 返回提交；票在手改之后 → None。"""
+    import json, os, subprocess
+
+    def run(*a, cwd, env=None):
+        subprocess.run(a, cwd=cwd, check=True, capture_output=True, env=env)
+    o = tmp_path / "o"
+    o.mkdir()
+    run("git", "init", "-q", "-b", "dev", cwd=o)
+    run("git", "config", "user.email", "a@b", cwd=o)
+    run("git", "config", "user.name", "n", cwd=o)
+    for c, msg, d in (("盱", "init", "2026-12-01T00:00:00Z"), ("十", "SJ 手改", "2026-12-10T00:00:00Z")):
+        (o / "30.char.json").write_text(json.dumps({"pages": [{"columns": [{"cells": [{"u": 70, "c": c}]}]}]}), encoding="utf-8")
+        run("git", "add", "-A", cwd=o)
+        run("git", "commit", "-qm", msg, cwd=o, env=dict(os.environ, GIT_COMMITTER_DATE=d, GIT_AUTHOR_DATE=d))
+    c = tmp_path / "c"
+    run("git", "clone", "-q", "--depth", "1", "file://" + str(o), str(c), cwd=tmp_path)
+    r = L.manual_edit_since(c, "30.char.json", 70, "2026-12-05T00:00:00Z", "第")
+    assert r and r["new"] == "十" and r["old"] == "盱"
+    assert L.manual_edit_since(c, "30.char.json", 70, "2026-12-12T00:00:00Z", "第") is None
