@@ -4,6 +4,11 @@
 
 ## [未发版]
 
+## [0.8.31] - 测试中
+
+> 发版说明（GM2）：PATCH。借库字形库为空的工作区不再拦 prep。
+- PATCH（12-20，GM2）：`borrow_stores` 被借库在中心库里没有字形库文件（如 siku-zongmu）时按空借库处理并警告，不再 MaterializeError 拦整单 prep（全上古文 003 #29184）；签名带 `@empty`。
+
 ## [0.8.30] - 2026-12-20
 
 > 发版说明（汉书01线，WYG）：PATCH。带 char_card 1.6.10 `--next-ok`、majority 授权组 p:冇有／p:三二、uid.audit 文渊阁三书 uidsync cv 下限 0.11.29，以及 dev 上其余线的合入。

@@ -1,1 +1,0 @@
-- PATCH（12-20，GM2）：`borrow_stores` 被借库在中心库里没有字形库文件（如 siku-zongmu）时按空借库处理并警告，不再 MaterializeError 拦整单 prep（全上古文 003 #29184）；签名带 `@empty`。
