@@ -225,8 +225,7 @@ def fix_packs(stale: list[dict]) -> dict[str, str]:
         groups.setdefault((s["book"], s["ws"]), []).append(s["vol"])
     from .online_lists import _guji_cmd
     env = {**os.environ, "PATH": os.path.dirname(_guji_cmd()[0]) + os.pathsep + os.environ.get("PATH", "")}
-    if os.environ.get("GUJI_DATA_TOKEN_READ"):
-        env["GUJI_DATA_TOKEN"] = os.environ["GUJI_DATA_TOKEN_READ"]
+    # 不再把 GUJI_DATA_TOKEN 换成只读令牌：下面 run.py 带 --push-progress 要写看板，换成 READ 会 403「令牌 read 不能写分支 main」（12-20 全唐文 032/078）
     with tempfile.TemporaryDirectory(prefix="progress_sync_") as tmp:
         for (book, ws_id), vols in groups.items():
             books_tab = _ws_books(ws_id)
