@@ -1,0 +1,1 @@
+- PATCH（12-20，GM2，SCADA 巡检）：①`uid audit` 交单前先看同指纹 uidsync 单是否正排队／在跑，有就跳过，不再每台执行机自检各塞一条 duplicate 行（#29176–#29179 67 秒内重交）。②取书仓（`jobs/book_repo.fetch_main`）前清陈旧 `.git` 锁（shallow／index／HEAD／config／packed-refs .lock）：本仓没有 git 进程且锁老于 120 秒才删；fetch 报「.lock: File exists」时再清一次重试（cc-C-29 前漢書 shallow.lock 自 12-16 起 20 单失败）。**指纹变更：无**。

@@ -185,6 +185,18 @@ def _recent_failures(S, conn, book_id: str, book: str, h: str) -> int:
     return n
 
 
+def _inflight(S, conn, book_id: str, book: str, h: str) -> dict | None:
+    """同指纹的 uidsync 单正排队／在跑就返回它（不再交，免得每台执行机自检各塞一条 duplicate 行，12-20 #29176–#29179 67 秒内重交）。"""
+    try:
+        rows = S.list_jobs(conn, status=["queued", "running"], book=book, book_id=book_id, limit=200)
+    except Exception:  # noqa: BLE001 —— 查不到就照旧交（submit 自带 duplicate 兜底）
+        return None
+    for r in rows:
+        if r.get("spec_hash") == h:
+            return r
+    return None
+
+
 def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "uid-audit", say=print,
                 resolve=None) -> list[dict]:
     """给缺账的册交 uidsync 单。``cv`` 不给就按册用产出 main 包的那版（``cv_for``），给了就一律用它。"""
@@ -206,6 +218,10 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "uid-audit
             n_fail = _recent_failures(S, conn, bid, m["book"], h)
             if n_fail >= FAIL_COOLDOWN_N:
                 say(f"跳过 {m['ws']}/{m['book']} {m['label']}：同单 {FAIL_COOLDOWN_H} 小时内已失败 {n_fail} 次，先查原因再手交（不循环重交）")
+                continue
+            live = _inflight(S, conn, bid, m["book"], h)
+            if live:
+                say(f"跳过 {m['ws']}/{m['book']} {m['label']}：同单 #{live['id']}（{live['status']}）还没跑完，不重交")
                 continue
             row = S.submit(conn, spec, h, by=by, why=spec.get("why"), priority=50)
             out.append({"book": m["book"], "ws": m["ws"], "job": row["id"], "dup": row.get("dup_status")})

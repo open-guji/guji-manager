@@ -66,18 +66,67 @@ def remote_main(url: str) -> str | None:
     return out[0] if r.returncode == 0 and out else None
 
 
+#: 陈旧锁的最小年龄（秒）：太新的锁可能是刚起的 git，不动
+STALE_LOCK_AGE = 120
+_LOCK_NAMES = ("shallow.lock", "index.lock", "HEAD.lock", "config.lock", "packed-refs.lock")
+
+
+def _git_busy(d: Path) -> bool:
+    """本机有没有 git 进程在这个仓里干活（扫 /proc，cwd 在仓内或命令行带仓路径）。读不了 /proc 按「在忙」算，不删锁。"""
+    root = os.fspath(d.resolve())
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return True
+    for p in proc.iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            comm = (p / "comm").read_text().strip()
+            if not comm.startswith("git"):
+                continue
+            cwd = os.readlink(p / "cwd")
+            cmd = (p / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if cwd == root or cwd.startswith(root + os.sep) or root in cmd:
+            return True
+    return False
+
+
+def clear_stale_locks(d: Path, min_age: float = STALE_LOCK_AGE) -> list[str]:
+    """清 `.git` 下陈旧的锁文件（上次 git 被杀留下的 shallow.lock／index.lock 等，12-20 cc-C-29 前漢書自 12-16 起每单
+    「File exists」）：没有 git 进程在这个仓里、锁又老于 ``min_age`` 秒才删。返回删掉的锁文件名。"""
+    g = d / ".git"
+    locks = [g / n for n in _LOCK_NAMES if (g / n).exists()]
+    if not locks or _git_busy(d):
+        return []
+    import time
+    gone = []
+    for f in locks:
+        try:
+            if time.time() - f.stat().st_mtime >= min_age:
+                f.unlink()
+                gone.append(f.name)
+        except OSError:
+            continue
+    return gone
+
+
 def fetch_main(d: Path) -> str:
     """按显式引用取 `d` 的远端 main，返回 `refs/remotes/origin/main` 的提交；取不到抛 RepoError。
     浅克隆的仓照样浅取（`--depth 1`），不把整段历史拉下来。"""
     shallow = (d / ".git" / "shallow").exists()
     argv = ["git", "fetch", "-q"] + (["--depth", "1"] if shallow else []) + ["origin", MAIN_REFSPEC]
     err = ""
+    clear_stale_locks(d)
     for _ in range(3):                                   # 网络抖动重试（同准备脚本 ws_fetch）；缺凭据不重试
         r = _run(argv, d)
         if r.returncode == 0:
             err = ""
             break
         err = (r.stderr or r.stdout).strip()
+        if re.search(r"\.lock'?: File exists", err) and clear_stale_locks(d, min_age=0):
+            continue                                     # 陈旧锁清掉后立刻重试
         if kind_of(err) == "auth":
             break
     if err:
