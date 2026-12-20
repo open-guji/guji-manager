@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+- PATCH（12-20，KX 康熙字典）：cord 框几何改成页内表：页 `frames:[{k,p}]`＋格 `fr` 写下标（原来每格重复整份几何，第4册 cord 从 3.1MB 涨到 4.9MB，会加重校对页冷取 522）。#2291 的 `fr` 对象写法作废（站上网页兼容读两种）。测试 `tests/from_cv/test_frame_geom_cord.py`。
+
 - PATCH（12-20，KX 康熙字典）：`guji launch prepare`（`bt_add_chapter`）出章进 book-text 时，导出里有 `NNN.annotation.json`（圈、书名框）就一并拷入、条目写 `annotation_file`，没有就删旧文件；此前只拷 char/cord/norm/gaps，康熙第3、4册上站都没带标注层。测试 `tests/tools/test_chu_v01.py`。
 
 ## [未发版]

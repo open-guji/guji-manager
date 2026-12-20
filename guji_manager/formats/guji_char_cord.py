@@ -621,15 +621,24 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
                 continue
             columns.append({"col": n, **({"kind": col["kind"]} if col.get("kind") else {}), "box": col["box"]})
         cells = []
+        frames: list[dict] = []                      # 本页框几何表：同一个框内的格共用一项（cells[].fr 写下标），不在每格重复
+        frame_ix: dict[str, int] = {}
         for c in cv_cells:
             rep["cells"] += 1
             if not _box_ok(c.get("box")):
                 rep["dropped"]["cells"] += 1
                 continue
+            fr_ix = None
+            if c.get("fr"):
+                fk = json.dumps(c["fr"], sort_keys=True, separators=(",", ":"))
+                if fk not in frame_ix:
+                    frame_ix[fk] = len(frames)
+                    frames.append(c["fr"])
+                fr_ix = frame_ix[fk]
             # 有字格身份账（char 带 u）时 cord 不再写 CV 格 id：格的身份是 char 的 u（book-text fa159dfb 起 cord 已删 cells[].id）
             cells.append({"a": keymap[c.get("a")], "box": c["box"],
                           **({"id": c["id"]} if c.get("id") and uids is None else {}),
-                          **({"fr": c["fr"]} if c.get("fr") else {})})      # 框几何（cv frame_detect）：校对页裁图时据此抹框线
+                          **({"fr": fr_ix} if fr_ix is not None else {})})      # 框几何下标（见本页 frames，cv frame_detect）：校对页裁图时据此抹框线
             rep["boxed"] += 1
         marks = []
         for m in pjp.get("marks", []):
@@ -658,6 +667,8 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
         if columns:
             kp["columns"] = columns
         kp["cells"] = cells
+        if frames:
+            kp["frames"] = frames                            # 页内框几何表：[{k:"s",p:[16数]}｜{k:"c",p:[cx,cy,r]}]，canvas 左上原点
         if marks:
             kp["marks"] = marks
         cord_pages.append(kp)
