@@ -1,1 +1,0 @@
-- PATCH（12-18，GM2）：collect 的 `db pull` 被本机未推的 `feedback/consumed`／`feedback/events` 台账挡住（上一趟半途断了留下的，脉经 12-18 连挂）时，先 `guji db sync` 把台账推上去（只追加台账自动合）再拉，不 `--force` 丢；sync 没成原样失败。

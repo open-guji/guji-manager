@@ -1,1 +1,0 @@
-- PATCH（12-18，KX）：修 dev 上 4 条原本就红的测试（tests/test_pending_stats_items.py::test_db_mode_requires_ws_and_text、tests/test_web_ballots.py 三条）：#1b6d266 殿本中心库工作区改名 siku-zongmu→96mid1ogzk 后代码已对（读票直接用书 ID、旧名折成新名），测试仍按旧名断言，改测试；pending-stats `--ws` 帮助文字同步。仅测试与帮助文字，**指纹变更：无**。

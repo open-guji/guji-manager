@@ -2,7 +2,25 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.30] - 测试中
+
+> 发版说明（汉书01线，WYG）：PATCH。带 char_card 1.6.10 `--next-ok`、majority 授权组 p:冇有／p:三二、uid.audit 文渊阁三书 uidsync cv 下限 0.11.29，以及 dev 上其余线的合入。
+
 ## [未发版]
+- PATCH（12-17，GM1，规划线汉书23 p5/p6/p7 错行）：页钉位 `page_pins.jsonl` 每行新增可选整数 `row_offset`（缺省 0，正负行；cv ≥ 本改动发版）：第 c 列对整理本「半叶头后第 c−1+offset 行」。`guji start page-edges` 认它（整理本半叶行区间整体挪 offset 行再比首末列）；`page-edges` 的「整行偏移:偏N行」里的 N 就是该填的 `row_offset`。**指纹变更：无**（只动 page-edges 只读检查）。
+- PATCH（12-18，GM2）：collect 的 `db pull` 被本机未推的 `feedback/consumed`／`feedback/events` 台账挡住（上一趟半途断了留下的，脉经 12-18 连挂）时，先 `guji db sync` 把台账推上去（只追加台账自动合）再拉，不 `--force` 丢；sync 没成原样失败。
+- PATCH（12-18，GM2，用户反馈 GUJI-793）：字形快审表（char_grid）里本机字体都没有的生僻字（如 𫑮 U+2B46E、𨚫 U+286AB、𧿶 U+27FF6）不再只显码位：出页时用 Jigmo／Jigmo2／Jigmo3（CC0，GUJI_FONT_DIR 或 cv 旁 fonts/，缺了先 `guji font fetch`）渲成小 PNG 内嵌，码位留作小字；CSS 字体栈补 SimSun-ExtB／MingLiU-ExtB／HanaMinB／Jigmo 兜底（`_common.css`、char_grid、review_grid 同步）。字体都没有的字仍显码位、红条只计这类。**指纹变更：无**。
+- PATCH（12-18，GM2，接 CV0 删 cv scripts/zhengli 转发壳）：`swap.progress_script` 去掉回退 cv `scripts/zhengli/progress_report.py` 的一段，只认本仓 `tools/zhengli/`（执行机 manager 都是源码可编辑安装，已查）。**指纹变更：无**。
+- PATCH（12-19，GM4，land-web）：匿名读者号（16 位十六进制）的票，与库里已有人裁不冲突（无人裁或同字）就走快道落字，按 sheldon 人裁（用户 12-19 定），source 留匿名号；与已有人裁不一致的不覆盖。**指纹变更：无**。
+- PATCH（12-18，GM4，land-web）：`latest_votes` 不再让后到的匿名票盖住先到的成员／本人票（同条目有成员／本人票就取其中最新的）；脉经 2 册 5:2:7 的「祿」票因此一直没落。**指纹变更：无**。
+- PATCH（12-18，KX）：修 dev 上 4 条原本就红的测试（tests/test_pending_stats_items.py::test_db_mode_requires_ws_and_text、tests/test_web_ballots.py 三条）：#1b6d266 殿本中心库工作区改名 siku-zongmu→96mid1ogzk 后代码已对（读票直接用书 ID、旧名折成新名），测试仍按旧名断言，改测试；pending-stats `--ws` 帮助文字同步。仅测试与帮助文字，**指纹变更：无**。
+- PATCH（12-19，KX，叠格 land；**指纹变更：无**）落站待审单认叠格：`feedback/pending_cells.expand_stacks` 把 cv 的叠写大格（`in_frame.ring` 两字）一条待审拆成 `.1/.2` 各一条（同送审原因，带 `stack` 说明），字块图仍共用整格那张；`_CELL` 认 `.n` 后缀。此前 `guji land` 在有叠写圈的册上因整格号不在身份账里报 UidMissing。
+- PATCH（12-18，KX，换参校本）：待审卡候选字 `cands/1` 接入补缺本读法：`review/causes.page_facts` 把 align_ref 的 `ref_hint`（page_fill: 3，与机器字不等的位）写成条目 doc 键 `refh`（只在没有整理本字 `refc` 时给，不进成因分类）；`cands_field.build_cands(hint=)` 把它插在第二位（不排第一，补缺本约四分之一与图不符），`src.ref_fill=1`。已开着条目要 `guji pending cands` 重算才出。**指纹变更：无**。
+- PATCH（12-18，KX，叠格 char v0.8）：网站票的格号认叠格后缀 `.1`–`.9`（圈十五＝`27:7:5.1` 十、`27:7:5.2` 五）：`feedback/web_votes.A_RE`／`cell_order`（同格号下整格在前、叠格按 .1、.2 排）、`land_web.A_RE`（写事件 key 带 `.n`、slot 取整格号）、`u_web_backfill.A_RE`。每个叠格各有 u、各是一条票，落地仍按 u；没有叠格的票行为不变。**指纹变更：无**（只放宽票的格号校验）。
+- PATCH（12-18，KX，叠格 char v0.8；**指纹变更：无**，manager 不影响产物指纹）叠格导出（配 guji-format#40 与 cv PR #2828）：cv 圈内读字（`frame_detect.ring_read`，缺省关）读出两字叠写的圈（圈十五）→ 导出 guji-page 时拆成 `…:5.1`／`…:5.2` 两个字（review=pending、flags `ring_read`，读数把握低再加 `ring_unsure`；人已给字的格不动），身份账入账也按 `.n` 拆格（旧整圈 u 由 match 的「拆」让一半继承），char v0.8／cord v0.4（带 `.n` 却没有身份账直接拒绝）。新增 `guji_manager/stacked.py`（三处共用）与 `output/annotation_export.py`：char-cord 带 u 时另写 `NNN.annotation.json`（圈 kind=circle、role=stroke_count／zeng；书名框 kind=shuming），text 取自已导出 char。没开圈内读字的册产物里没有 ring，行为不变。
+- `feedback.majority` 授权组加 `p:冇有`（用户 12-19 PST 点名：冇、有按异形近字文意判；后汉书 22 格三路全判有）。
+- `feedback.majority` 授权组加 `p:三二`（用户 12-19 PST 点名，汉书线）。
+- `uid.audit` 文渊阁三书 uidsync 的 cv 下限 0.11.5 → 0.11.29（汉书书层 period_prior，v0.11.5 prep 报 BookConfigError，#29161）。
 
 ## [0.8.29] - 测试中
 

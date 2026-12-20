@@ -1,1 +1,0 @@
-- PATCH（12-18，KX，换参校本）：待审卡候选字 `cands/1` 接入补缺本读法：`review/causes.page_facts` 把 align_ref 的 `ref_hint`（page_fill: 3，与机器字不等的位）写成条目 doc 键 `refh`（只在没有整理本字 `refc` 时给，不进成因分类）；`cands_field.build_cands(hint=)` 把它插在第二位（不排第一，补缺本约四分之一与图不符），`src.ref_fill=1`。已开着条目要 `guji pending cands` 重算才出。**指纹变更：无**。

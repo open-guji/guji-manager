@@ -1,1 +1,0 @@
-- PATCH（12-18，GM2，接 CV0 删 cv scripts/zhengli 转发壳）：`swap.progress_script` 去掉回退 cv `scripts/zhengli/progress_report.py` 的一段，只认本仓 `tools/zhengli/`（执行机 manager 都是源码可编辑安装，已查）。**指纹变更：无**。
