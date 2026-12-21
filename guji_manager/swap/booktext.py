@@ -580,6 +580,22 @@ def _shifted_into(rows: list[dict], a: str, c: str) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
+    """旧格 a（人裁字 c）被判「删」、也没有相邻改号接住时：同页「新增」格里字同为 c、行号同（列变）的唯一一个＝重切把这个字
+    挪到了别的列（全唐文 036:142:3:15a「說」→142:5:15，身份账已记 into）。只认唯一候选。"""
+    m = _CELL_RE.match(a)
+    if not m:
+        return None
+    hits = []
+    for r in rows:
+        if r.get("kind") != "新增" or not r.get("new") or r.get("nc") != c:
+            continue
+        mb = _CELL_RE.match(r["new"])
+        if mb and mb[1] == m[1] and int(mb[3]) == int(m[3]):
+            hits.append(r["new"])
+    return hits[0] if len(hits) == 1 else None
+
+
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
     """受保护的旧格经对照表换新格号；账不平的列成问题：旧格被「删」（新包里这块图没了）、落字≠人裁／手改字。
     返回 ({新格号: 字}, 问题)。落字在 merge 之后再核一遍（``ledger_check``）。"""
@@ -596,6 +612,8 @@ def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> 
             out[a] = c
         elif a in gone and (nb := _shifted_into(rows, a, c)):
             out[nb] = c      # 重切把这个字的框换到了相邻旧格的位置（旧格「删」、邻格「改号」并换成人裁字）：人裁跟字走，不停
+        elif a in gone and (nb := _readded_same_char(rows, a, c)) and nb not in claimed:
+            out[nb] = c      # 重切把这个字挪到同页别列的新增格（同字同行）：人裁跟字走
         elif a in gone or a not in o2n:
             probs.append(f"{a}「{c}」（人裁／手改）在新包里没有对应格")
         else:

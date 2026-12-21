@@ -629,3 +629,10 @@ def test_ledger_human_char_follows_shifted_box():
     rows[2]["nc"] = "七"
     pn, probs = bt.human_ledger(rows, {"1:1:2": "十"}, new_c)
     assert pn == {} and len(probs) == 1
+
+
+def test_ledger_human_char_follows_readded_cell_other_column():
+    rows = [{"old": "142:3:15a", "new": None, "kind": "删", "nc": None},
+            {"old": None, "new": "142:5:15", "kind": "新增", "nc": "說"}]
+    out, probs = bt.human_ledger(rows, {"142:3:15a": "說"}, {"pages": []})
+    assert out == {"142:5:15": "說"} and not probs
