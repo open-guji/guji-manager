@@ -19,6 +19,13 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.59] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。派单模式补 `guji job update`／`--detach` 脱离 PATH 里的 guji；一并带上 KX 线书名框跨小行合并（#2333，seam_open）与 d5dc45f 测试。
+- PATCH（12-21，GM2）：新增 `guji job update`（受管检出落后 origin/main 或 runner 落后 origin/dev 才更新，已最新不动）；`run-one --detach` 起子进程前自动先更新，补上派单模式没有空闲轮询自更新的缺口。
+- PATCH（12-21，GM2）：`run-one --detach` 一律用 `sys.executable -m guji_manager.jobs` 起后台进程，不再依赖 PATH 里的 guji（cc-B-53 等机没有该命令；原回退指向无入口的 guji_manager.cli，也起不来）。
+- PATCH（12-21，KX）：标注层导出 `annotation_export.frames_of` 认 cv `frame_detect.seam_open` 的书名框续框：同 `in_frame.fid` 的各片（跨小行、跨列）合成一个标注，格按 `part`／`pos` 排；没有 `fid`（seam_open 关、圈）行为不变。
+
 ## [0.8.58] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。run-one --detach 起后核实进程活着、失败换法重试并非零退出。
