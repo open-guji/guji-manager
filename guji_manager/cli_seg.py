@@ -145,7 +145,7 @@ def add_parser(sub) -> None:
     hg.add_argument("--cq-scanned", type=int, default=0, help="（--record-detectors）cut-gate 扫描的格数")
     hg.add_argument("--cq-min", type=float, default=0.3, help="（--record-detectors）cut-gate 扫描下限（缺省 0.3，要 ≤0.5）")
     hg.add_argument("--cq-hits", type=int, default=None, help="（--record-detectors）cut-gate≥0.5 的格数")
-    hg.add_argument("--detector", action="append", default=[], metavar="名=扫了的列数/命中/已处置",
+    hg.add_argument("--detector", action="append", default=[], metavar="名=扫了的列数或all/命中/已处置",
                     help="（--record-detectors）其余检测函数，可重复，如 tail_overrun=1800/68/68；扫了的数写 0＝没扫（不过）")
     hg.add_argument("--open-hits", type=int, default=0, help="（--record-detectors）命中而未处置的列数（要 0）")
     hg.add_argument("--look-note", default="", help="（--record-detectors）命中列的看图结论")
@@ -207,9 +207,11 @@ def _cmd_hardgate(args) -> None:
         for x in args.detector:
             name, _, v = x.partition("=")
             try:
-                sc, hits, handled = (int(t) for t in v.split("/"))
+                a_, b_, c_ = v.split("/")
+                sc = True if a_ == "all" else int(a_)      # all＝整册都扫了（不知道确切列数时写，别编数字）
+                hits, handled = int(b_), int(c_)
             except ValueError:
-                raise SystemExit(f"❌ --detector 要 名=扫了/命中/已处置：{x!r}")
+                raise SystemExit(f"❌ --detector 要 名=扫了(数字或 all)/命中/已处置：{x!r}")
             dets.append({"name": name, "scanned": sc, "hits": hits, "handled": handled})
         hg.record_detectors(ws, args.book, pack=args.pack, cq_scanned_cells=args.cq_scanned, cq_min=args.cq_min, cq_hits=args.cq_hits,
                             detectors=dets, open_hits=args.open_hits, look_note=args.look_note, by=args.by)
