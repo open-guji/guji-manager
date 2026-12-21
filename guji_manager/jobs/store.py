@@ -218,6 +218,12 @@ def list_jobs(conn, *, status: list[str] | None = None, book: str | None = None,
 
 
 @_routed
+def why_unclaimable(conn, job_id: int) -> list[str]:
+    """指定单号领不到时，逐条说没过的条件（旧 Postgres 库已删，这里不实现）。"""
+    return []
+
+
+@_routed
 def get(conn, job_id: int) -> dict | None:
     return _one(conn.execute("SELECT * FROM jobs.job WHERE id=%s", (job_id,)))
 

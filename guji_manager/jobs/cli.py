@@ -819,7 +819,17 @@ def cmd_job(a) -> None:
         from .runner import work
         n = work(once=True, only=a.id, token=a.token, say=lambda m: print(m, flush=True))
         if not n:
-            print(f"#{a.id} 没领到（已被占、已结束、版本/条件不符或本机自检不过）", flush=True)
+            why = []
+            try:
+                why = S.DB()(S.why_unclaimable, a.id)
+            except (Exception, SystemExit) as e:  # noqa: BLE001 —— 查不到原因（含连不上库）也要退出码 3
+                why = [f"（查原因失败：{type(e).__name__}）"]
+            why = why or ["库里条件都满足但没领到：多半是本机自检没过（缺 ML 依赖／字体／磁盘），见上面的『不领 #…』一行"]
+            print(f"#{a.id} 没领到：" + "；".join(why), flush=True)
+            try:
+                S.DB()(S.event, a.id, None, "dispatch", f"派单 run-one 没领到（{S.who()}）：" + "；".join(why), level="warn")
+            except (Exception, SystemExit):  # noqa: BLE001
+                pass
             sys.exit(3)
     elif act == "work":
         from .runner import work

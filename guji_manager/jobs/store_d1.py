@@ -391,6 +391,43 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_book
 #: 重型／轻型也不再区分（同日 Sheldon 定「以后不分轻重单」），见 machine_heavy。
 
 
+def why_unclaimable(conn, job_id: int) -> list[str]:
+    """指定单号（派单 run-one）领不到时，逐条列出没过的条件，让派单服务据此换机或跳过。
+    条件与 `_PICK` 对应：状态、依赖、同册互斥、manager 版本上下限；排空与 run_after 对指定单号不挡。"""
+    from .spec import version_n
+    from .. import __version__
+    why: list[str] = []
+    rows = conn.q("SELECT status, book, book_id, depends_on, spec, priority FROM job WHERE id = ?", [job_id])
+    if not rows:
+        return [f"#{job_id} 不存在"]
+    j = rows[0]
+    if j["status"] != "queued":
+        why.append(f"状态是 {j['status']}，不是 queued（已被领走或已结束）")
+        return why
+    try:
+        deps = j["depends_on"] if isinstance(j["depends_on"], list) else json.loads(j["depends_on"] or "[]")
+    except ValueError:
+        deps = []
+    if deps:
+        bad = conn.q("SELECT id, status FROM job WHERE id IN (SELECT value FROM json_each(?)) AND status <> 'succeeded'",
+                     [json.dumps(deps)])
+        if bad:
+            why.append("依赖没成功：" + "、".join(f"#{b['id']}({b['status']})" for b in bad))
+    if j["book"] is not None:
+        run = conn.q("SELECT id, kind FROM job WHERE status = 'running' AND book = ? AND coalesce(book_id, '') = coalesce(?, '')"
+                     " AND id <> ?", [j["book"], j["book_id"], job_id])
+        if run:
+            why.append("同册互斥：同书同册已有在跑的单 " + "、".join(f"#{r['id']}({r['kind']})" for r in run))
+    spec = j["spec"] if isinstance(j["spec"], dict) else json.loads(j["spec"] or "{}")
+    mine = version_n(__version__)
+    lo, hi = spec.get("manager_min_n") or 0, spec.get("manager_max_n") or 999999999999
+    if lo > mine:
+        why.append(f"本机 manager {__version__} 低于单要求（需 ≥{spec.get('manager_min')}）")
+    if hi < mine:
+        why.append(f"本机 manager {__version__} 高于单允许的上限")
+    return why
+
+
 def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=None,
           seen: dict | None = None, reap_too: bool = False, skip_books: list[str] | None = None) -> tuple[dict, dict] | None:
     """领一条可跑的单，返回 (job, attempt)；没有就 None。
