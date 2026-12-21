@@ -29,13 +29,13 @@ def ctx_lm_hint() -> str:
     except Exception as e:  # noqa: BLE001
         return f"没装 transformers（{type(e).__name__}）→ uv pip install transformers"
     try:
-        from open_guji_cv.cv_root import cv_root
+        from .._cv import cv_root_dir as cv_root
         d = cv_root() / "models" / "ctx_siku_v1"
         if not (d / "config.json").exists() or not list(d.glob("model.safetensors.part*")):
             return f"权重分片不在（{d}）→ guji model fetch（取回 ctx_siku_v1 的 safetensors 分片；缺它会退回官方 .bin，新 torch 读不了）"
     except Exception:  # noqa: BLE001
         pass
-    return "transformers 和分片都在但仍加载失败：看上面的 cv 警告；用 python -c \"from open_guji_cv.clustering import ctx_fill; ctx_fill.CtxLM()\" 复现看完整报错"
+    return "transformers 和分片都在但仍加载失败：看上面的 cv 警告（现算候选时 4b 填空模型加载报的完整错误）"
 
 
 def final_of(card: dict, cand50: list[list], fam_of: dict[str, str], ocr: dict | None = None) -> dict:

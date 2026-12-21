@@ -1,0 +1,1 @@
+- PATCH（12-21，GM2）：①`review/cands_attach.py` 改走 `_cv` 门面（`cv_root_dir`），去掉代码串里的 cv 内部 import（修 test_cv_surface 两条守卫，CV0 提）；②`book_repo.ensure`：fetch 成功但 origin/main 仍落后远端（12-21 cc-B-53 #30146 偶发）时隔几秒重取，最多 3 轮，3 轮都落后才报 stale。
