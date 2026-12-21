@@ -1,1 +1,0 @@
-- PATCH（12-21，GM2）：bench 拉库标记（.pulling-*）老过 45 分钟（`GUJI_BENCH_PULL_MARK_STALE_MIN`）就当死标记清，不管 pid 还在不在：会话失联后留下的孤儿进程让同机后来的单被「正被另一个 bench 进程拉取」拦下（12-21 #30139）。

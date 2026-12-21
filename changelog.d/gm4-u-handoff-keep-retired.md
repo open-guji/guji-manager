@@ -1,1 +1,0 @@
-- PATCH（12-21，GM4）：`swap book-text` 的 `u_handoff`：book-text 已登记的 `u_retired` 记录与新包写法不同时以旧记录为准（作废记录只增不改）。原因：全唐文 118 册新包把 u7818 写成 into 7817，book-text 里是 gone，换包被 u 连续性检查拦下。

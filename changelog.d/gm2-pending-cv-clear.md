@@ -1,1 +1,0 @@
-- PATCH（12-21，GM2）：`test_code_deps_coverage`：cv v0.12.5 已发（带 `utils.ref_script`），删掉 PENDING_CV 里 `align_ref→ref_script` 的登记，回到普通 NOT_IN_FP。

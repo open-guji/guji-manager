@@ -19,6 +19,20 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.55] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。run-one 领不到时打印具体原因；书仓 fetch 落后重取；cands_attach 走 _cv 门面；并入 dev 上 CV2/CV3/GM4 等已合片段。
+- PATCH（12-21，GM2）：bench 拉库标记（.pulling-*）老过 45 分钟（`GUJI_BENCH_PULL_MARK_STALE_MIN`）就当死标记清，不管 pid 还在不在：会话失联后留下的孤儿进程让同机后来的单被「正被另一个 bench 进程拉取」拦下（12-21 #30139）。
+`guji config lint` 新增 L5：`period_prior` 开着且 `period_prior_tol_kinds` 含 body 时，读本机主包 `cut_gate` 找页级周期估值偏离先验超 10% 的页，要求都在册 yaml `page_kinds.juanshou` 点名（否则整册重放会把卷末考證页／职名标题页周期拉回先验，列首多出 blank 槽、槽号整体后移一位；后汉书 20 册 P1 试点，12-21）。没取主包记「没扫」，不当零命中。
+- PATCH（12-21，CV2，只改测试）：`tests/from_cv/test_code_deps_coverage.py` 改成薄壳，检查与登记表搬回 cv `tests/guards/test_code_deps_coverage.py`＋`code_deps_registry.py`（cv 482c1d97），这里读 cv 检出里那份再跑；配旧 cv（没有该文件）时跳过。新登记写 cv 那份，不再改 manager。
+- PATCH（12-21，CV2，GM4 提）：新增 `guji decision exclusions <ws> [--apply] [--add] [--by-key]`（`ops/exclusion_reconcile.py`）：排除名单与人裁**状态式对账**，同一格以最新的人裁为准——较新的字裁（level=human 或被 editor 确认的读者票，单个汉字）撤掉较早的 figure／unrec／not_a_char／damaged 排除行（挪进 `crop_exclusions_retired.jsonl`，`retired_by=reconcile:latest_human`），较新的 figure 压过较早的字裁（名单行保留）；AI／模型事件、`actor=model`、非白名单 `anon:` 不参与；按 u 匹配（来源事件无 u 只能按格号的只列待核，`--by-key` 才撤）；缺省只演练。起因：12-12 后单字人裁走 `text_decision`、字裁不再触发 `crop_exclude` 的 lift，史記 04:10:2:18a／19a、40:97:5:2b 字裁（垣垣迅）压不过 11-16/17 的 figure，导出 □＋unk、换包报人裁账不平。不改 `crop_exclude`、不动任何事件（+11 测试）。
+- PATCH（12-21，CV2，协调者定）：`guji db sync` 结束时只演练一遍上述对账，发现「更新的人裁字被旧图片格排除压着」就打一行提醒（含要跑的命令）并记进返回的 `exclusion_reconcile`，**不自动改名单**（改名单会让整个工作区 seed_admit 过期，由书线定何时撤）；读库失败静默跳过。
+- `guji decision exclusions`：排除行的来源事件不在决定表里（网页读者票转成的 `evt_H-web-…`）时，改用同一格号、同一天的不是字类决定（读者 unrec 票）当来源去比时间；结果标 `src_fallback`。全唐文 001:80:6:3 因此可撤，其余没有更新人裁的仍保留。
+- PATCH（12-21，CV3）：填空模型没加载的告警区分原因：没装 transformers／权重分片 `models/ctx_siku_v1/model.safetensors.part*` 不在（→ `guji model fetch`；缺它会退回官方 .bin，新 torch 读不了）／两者都在仍失败。不要改 weights_only=False。
+- PATCH（12-21，GM2）：①`review/cands_attach.py` 改走 `_cv` 门面（`cv_root_dir`），去掉代码串里的 cv 内部 import（修 test_cv_surface 两条守卫，CV0 提）；②`book_repo.ensure`：fetch 成功但 origin/main 仍落后远端（12-21 cc-B-53 #30146 偶发）时隔几秒重取，最多 3 轮，3 轮都落后才报 stale。
+- PATCH（12-21，GM2）：`jobs run-one` 领不到时（退出码 3）逐条打印没过的条件——状态不是 queued、依赖没成功、同册互斥（列出在跑的单号）、manager 版本不符——并写进该单事件（stage=dispatch），派单服务据此换机或跳过；查不到原因也照退出 3。
+- PATCH（12-21，GM4）：`swap book-text` 的 `u_handoff`：book-text 已登记的 `u_retired` 记录与新包写法不同时以旧记录为准（作废记录只增不改）。原因：全唐文 118 册新包把 u7818 写成 into 7817，book-text 里是 gone，换包被 u 连续性检查拦下。
+
 ## [0.8.54] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。`guji job reap`（派单模式下收回过期领单）；code_deps 测试登记同步（cv v0.12.5 已发，border_detect→ink_center 登 NOT_IN_FP）。

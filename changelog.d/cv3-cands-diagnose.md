@@ -1,1 +1,0 @@
-- PATCH（12-21，CV3）：填空模型没加载的告警区分原因：没装 transformers／权重分片 `models/ctx_siku_v1/model.safetensors.part*` 不在（→ `guji model fetch`；缺它会退回官方 .bin，新 torch 读不了）／两者都在仍失败。不要改 weights_only=False。
