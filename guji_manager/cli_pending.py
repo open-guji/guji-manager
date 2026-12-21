@@ -346,6 +346,8 @@ def cmd_pending(a) -> int:
             eng = cli_v2._engine(a.book, a.pipeline or cli_v2.DEFAULT_PIPELINE, quiet=True)
             cards = cards_of_items(a.book, store.by_state("open"))
             attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
+            from .review.cands_attach import ring_cards
+            cards += ring_cards(a.book, store.by_state("open"))      # 叠格卡：圈内读字作候选
         res = merge_cands(store, cards, by=by or "script:cands-merge",
                           why=a.why or "补候选字 cands/1（CV3）")
         print(f"{a.book} {text_id}/{chapter}：" + "、".join(f"{k} {v}" for k, v in res.items()))

@@ -46,6 +46,8 @@ def check_push(ws: str, pending_rows: list, pending_new_keys: set) -> list[dict]
         for iid, (line, d) in last.items():
             if (rel, first[iid]) not in pending_new_keys or d.get("state") != "open":
                 continue
+            if "." in str(d.get("cell") or "") and not ((d.get("doc") or {}).get("stack") or {}).get("ring_char"):
+                continue      # 叠格卡（.1/.2）圈内没读出字：没有字块图也没有读数，出不了候选，不拦
             cands = (d.get("doc") or {}).get("cands")
             if isinstance(cands, dict) and cands.get("list"):
                 continue

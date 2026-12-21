@@ -20,6 +20,7 @@
 ## [0.8.50] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。worker.session 改写云端会话号（派单要用）；顺带收 dev 上别线已合的片段（CV3 推库闸与候选、CV4 seg gate --allow／旧包无格、GM4 fmt-land／main-audit、WYG 3a 组）；code_deps 测试已登记，v0.8.48／49 带的红测随之消失。
+- PATCH（12-21，CV3）：叠格卡（`.1/.2`，康熙字典字头圈）的候选：`guji pending cands` 把 `doc.stack.ring_char`（cv 圈内读字）作为一个候选并入（`by=ring_read@stack`，`src.ring=1`）；叠格没有独立字块图，3c 按图比对做不了。推库 cands 闸对「叠格且圈内没读出字」的卡不拦。
 - PATCH（12-21，GM2）：AI 判「不是字／破损／图形」不再当人裁——`feedback/consumers.py` 的 crop_exclude、glyphdb_admit 撤票、gold_add 一律只认非 AI 票。
 - PATCH（12-21，CV3）：手挂／复审待审卡也带候选字 cands/1。①`guji pending add` 新开卡后自动现算并并入 cands（前置条件 CNN 权重＋全字表向量包缺了、或算出错只告警不拦；`--no-cands` 关）。②`land` 的手加格补候选：开着且缺 cands（原只看缺 alt）的手加／复审格也并进 extra，由 `ensure_cands` 现算。起因：12-21 查中心库 open 待审 15,746 格，493 格无 cands，其中 recheck 卡 256 格（只补了 alt）。
 - PATCH（12-21，CV3）：推库闸——新开的待审卡必须带候选字 cands/1。`db push`／`db sync` 里，这次新开（条目第一行是本次新增）、最后一版 open、`doc.cands.list` 为空的条目整批拒推（`datastore/pending_cands_gate.py`，同 `pending_u_gate` 位置；老条目追加新版本不翻旧账；`--dry-run` 只报 `ImportReport.pending_no_cands`）。补法：`guji cache pull-rare-index`＋`guji pending cands <册> -w <工作区>`；应急放行 `GUJI_ALLOW_PENDING_NO_CANDS=1`。tests/conftest.py 缺省放行（既有夹具不带 cands）。
