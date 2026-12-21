@@ -1,1 +1,0 @@
-- PATCH（12-21，CV3）：推库闸——新开的待审卡必须带候选字 cands/1。`db push`／`db sync` 里，这次新开（条目第一行是本次新增）、最后一版 open、`doc.cands.list` 为空的条目整批拒推（`datastore/pending_cands_gate.py`，同 `pending_u_gate` 位置；老条目追加新版本不翻旧账；`--dry-run` 只报 `ImportReport.pending_no_cands`）。补法：`guji cache pull-rare-index`＋`guji pending cands <册> -w <工作区>`；应急放行 `GUJI_ALLOW_PENDING_NO_CANDS=1`。tests/conftest.py 缺省放行（既有夹具不带 cands）。

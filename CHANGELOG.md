@@ -17,6 +17,23 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.50] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。worker.session 改写云端会话号（派单要用）；顺带收 dev 上别线已合的片段（CV3 推库闸与候选、CV4 seg gate --allow／旧包无格、GM4 fmt-land／main-audit、WYG 3a 组）；code_deps 测试已登记，v0.8.48／49 带的红测随之消失。
+- PATCH（12-21，CV3）：叠格卡（`.1/.2`，康熙字典字头圈）的候选：`guji pending cands` 把 `doc.stack.ring_char`（cv 圈内读字）作为一个候选并入（`by=ring_read@stack`，`src.ring=1`）；叠格没有独立字块图，3c 按图比对做不了。推库 cands 闸对「叠格且圈内没读出字」的卡不拦。
+- PATCH（12-21，GM2）：AI 判「不是字／破损／图形」不再当人裁——`feedback/consumers.py` 的 crop_exclude、glyphdb_admit 撤票、gold_add 一律只认非 AI 票。
+- PATCH（12-21，CV3）：手挂／复审待审卡也带候选字 cands/1。①`guji pending add` 新开卡后自动现算并并入 cands（前置条件 CNN 权重＋全字表向量包缺了、或算出错只告警不拦；`--no-cands` 关）。②`land` 的手加格补候选：开着且缺 cands（原只看缺 alt）的手加／复审格也并进 extra，由 `ensure_cands` 现算。起因：12-21 查中心库 open 待审 15,746 格，493 格无 cands，其中 recheck 卡 256 格（只补了 alt）。
+- PATCH（12-21，CV3）：推库闸——新开的待审卡必须带候选字 cands/1。`db push`／`db sync` 里，这次新开（条目第一行是本次新增）、最后一版 open、`doc.cands.list` 为空的条目整批拒推（`datastore/pending_cands_gate.py`，同 `pending_u_gate` 位置；老条目追加新版本不翻旧账；`--dry-run` 只报 `ImportReport.pending_no_cands`）。补法：`guji cache pull-rare-index`＋`guji pending cands <册> -w <工作区>`；应急放行 `GUJI_ALLOW_PENDING_NO_CANDS=1`。tests/conftest.py 缺省放行（既有夹具不带 cands）。
+- PATCH（12-21，CV4，全上古文 SGW 011:110:1）：`guji seg gate --allow 放行.tsv`——**看图放行**回退列。清单与 `seg premain --allow` 是同一份（`册<TAB>页<TAB>列[<TAB>原因]`），闸只认册、页、列都写死的行（页或列写 `*` 的行忽略并在 gate.json `allow_wildcard_ignored` 计数）：回退列在清单里就不算回退，gate.md 单列「看图放行」（带原因），gate.json 记 `n_allowed`／`allowed`，切分未定.tsv 该列「回退」标「看图放行」（仍在表里，不当作已修好）；页级错不受清单影响。`round-check --allow`／任务库 `--rc-allow` 的同一份清单现在也传给闸，不用多交一个文件。不给清单行为不变。此前闸没有任何放行记法（台账只登记、不影响挡不挡）。
+- PATCH（12-21，CV4，同上，用户要「每个修复对所有书生效」）：`seg gate` 新包冒出来的结构列，若旧包**同页查过**（`格几何.tsv` 有该页记录）而**这一列旧包一格也没有**（整列丢了、新包切出来了），不再算回退，单列「旧包无格」（gate.md 一节、gate.json `n_base_empty`／`base_empty`，切分未定.tsv 回退栏标「旧包无格」，仍在表里）。所有书统一生效，不用清单。没有 `格几何.tsv`、或旧包这页整页无记录时照旧算回退。统计：任务库 1034 张收轮检查单（后汉书／汉书／三国志／全上古文，12-15 起）里这类回退只有 2 列（全上古文 010:96:13、011:110:1），其余三书 0。
+- PATCH（12-21，GM2）：执行方写进 worker.session 的会话号改取云端会话号：`GUJI_SESSION_ID`，其次 `CLAUDE_CODE_REMOTE_SESSION_ID`（`cse_…` 换成 `session_…`），都没有才退到本地 UUID（Ops 派单 `--cloud` 只认 `session_…`；v0.8.49 写的是本地 UUID，发不了消息）。
+- MINOR（12-20，GM4）：网站判字卡「字外的框」（票带 `fmt`：圈／八角书名框／方框／其他／无，独立于 choice）落进 book-text 标注层。新增 `guji fmt-land <书ID> [--apply]`（按 u 找格、人＞cv、选「无」撤 cv 误检、叠格圈框整组、text 随 char 现字重算、过 book-text F-OV-21 后只提交标注文件推 dev，不升 text_version）；`guji land-web --apply` 落完字顺带跑一次。新增 `output/annotation_merge.py`；`annotation_export.build` 加 `old_doc`／`decisions`，重导时 `source=human:*` 的条目带回、压过重叠的 cv 条目，`guji_format_export` 读输出目录里已有的标注层。**指纹变更：无**。
+- MINOR（12-21，GM4）：根治「现行 main 包没落进 book-text」（SJ 史記 30 册 12-20 事故）。①新 `guji swap main-audit -w .. --book-text .. --books 01-42`：只读逐页比 book-text cord 的页产物 sha 与 ★main 包（列不一致册／页／格数，写 `reports/_main_audit.tsv`）；`--fix-text` 对不一致的 0.x 册自动 `land --text` 出导出＋`swap book-text --push`，1.x 只报。②标 main 后钩子（`online_lists.follow_main`）land 对账后自动做同一件事（`GUJI_AUTO_SWAP_TEXT=0` 关）；换不了的写 `reports/<册>/_land/text_gap.json`、打 ⚠、退出码 5。条目已对到 main 也照核 book-text。③`land-web`：票的 u 已在身份账退役、或切分档票所见格号≠book-text 现行格号（旧包的单）不落，转人审。④`swap book-text` 守卫：被删的受保护旧格若字落在相邻旧格改号来的新格上（重切挪框）人裁跟字走不停；after 标点跟字落到新增格（锚不变、u 刷成新增格）。
+- PATCH（12-21，GM4）：`swap book-text` 标点跟字再加两条（挪框后断段）：被删格的 after 断段，若同页同列有同字的新增格（朱楓林集册1 9:6:14b 書→新 9:6:6b）或同列前一活格（25:2:6→新 25:2:1）则跟过去；`main-audit --fix-text`／标 main 钩子的出处缺省 `GUJI-637`（可用 `GUJI_PROVENANCE` 改）。
+- feedback/majority：GROUPS 增 18 个异义字对（曰目、富當、水氷、閣閤、束東、畏長、夫失、全金、交父、穀縠、與興、泰秦、綱網、志忘、奏秦、因困、徒徙、大犬），12-21 后汉书线三书 3a 扫描里新见，各线自判不同字义（用户 12-19 定新增形近字组不用问）；异体对隷𨽻、専專、第苐不收。
+- PATCH（12-21，CV3）：`guji pending cands` 起跑前先查前置条件，缺什么（CNN 权重／torch／字体／全字表向量包、cv 版本无对应包）和怎么修直接报，不再等到 3c 抛笼统 RuntimeError；取不到字块图的格列出格号并提示 remap／source pull（cv 同日 9b689cd 让前置检查认 emb_pack）。
+- PATCH（12-21，CV3）：现算候选字时 4b 填空模型没加载（缺 transformers）会大声告警，说明这批 cands 只有图像序（by 带 noctx）。
+
 ## [0.8.49] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。派单用 `jobs run-one`；仅此一项（dev 上别线的 MINOR 等片段不在本版）。
