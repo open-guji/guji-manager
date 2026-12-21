@@ -82,3 +82,16 @@ def test_prep_auto_cand_from_wenyi_json(tmp_path):
     assert wenyi_batch.prep(a) == 0
     ctx = json.loads((d / "ctx.json").read_text())
     assert [(c["u"], c["cand"]) for c in ctx] == [(3, "己已巳")]
+
+
+def test_resolve_vol_pads_or_strips(tmp_path):
+    """cells.json 写 `8` 而书文本是 `08.char.json`（P0-F）：补零找到；反过来 `065`／`65` 也认。"""
+    import pytest
+    (tmp_path / "08.char.json").write_text("{}")
+    (tmp_path / "065.char.json").write_text("{}")
+    assert wenyi_batch._resolve_vol(tmp_path, "8") == "08"
+    assert wenyi_batch._resolve_vol(tmp_path, "08") == "08"
+    assert wenyi_batch._resolve_vol(tmp_path, "65") == "065"
+    assert wenyi_batch._resolve_vol(tmp_path, "vol8") == "08"
+    with pytest.raises(SystemExit):
+        wenyi_batch._resolve_vol(tmp_path, "9")

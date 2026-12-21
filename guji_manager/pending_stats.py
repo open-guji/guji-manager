@@ -45,6 +45,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import diagnose
+from . import volkey
 from .volkey import label_key
 from .taxonomy import BIG, FIX, SUBS, _c, _grp_id, _ref, _tok, cause_of, cell_pos, classify, conc_tag
 
@@ -52,12 +53,12 @@ DEFAULT_WS, DEFAULT_TEXT = "96mid1ogzk", "96mid1ogzk"
 
 
 def parse_vols(spec: str | None) -> set[int] | None:
+    """`--vols 20-50,56`：认 `vol08`、`08`、`8`、`01-09`、全角逗号（走 `volkey`，不再 `int()` 直转）。"""
     if not spec:
         return None
     out: set[int] = set()
-    for part in spec.split(","):
-        a, _, b = part.partition("-")
-        out.update(range(int(a), int(b or a) + 1))
+    for key in volkey.parse_vol_spec(spec):
+        out.add(int(volkey.label_key(key)))
     return out
 
 

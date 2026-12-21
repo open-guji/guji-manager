@@ -17,7 +17,7 @@ SNAPSHOT = {
     "pending-parity", "pending-settle", "pending-stats", "perf", "pins-ingest", "pins-sample", "pinstate", "product",
     "products", "progress", "progress-sync", "promote", "pua-table", "punct", "publish-batch", "recheck", "recompute",
     "recut-precheck", "refvotes", "rekey-cells", "rerun", "review-pages", "round-check", "rulings-hits", "seg", "snap",
-    "source", "start", "suggest", "swap", "text", "triage", "uid", "wenyi-batch",
+    "source", "start", "suggest", "swap", "text", "triage", "uid", "vol-key", "wenyi-batch",
 }
 
 

@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.46] - 2026-12-21
+
+> 发版说明（GM2）：PATCH，无代码改动，只补版本号。v0.8.45 的 tag 误指到 v0.8.44 的合并提交（9a441f8f），作废；0.8.45 的内容（guji bench merge、jobs --cv 认短提交）在 main 里，以 v0.8.46 tag 为准。
+- PATCH（12-21，WYG 后汉书线 P0-F）：册号入口统一走 `volkey`——新增 `volkey.parse_vol_spec`／`only_arg` 与命令 `guji vol-key 8,10-12 --book-id <书ID>`（个位册自动补零，打印发站 inputs[only]）；`pending-stats --vols`、`final-review --vols` 认 `vol08`／`8`／全角逗号；`wenyi-batch prep` 的 cells.json 册号写 8／08／065 都能找到 `<册>.char.json`。指纹不变（只动 manager 命令）。
+- PATCH（12-20，WYG 复盘 P0-3）：`guji db pull --force` 丢掉本地未推改动之前，先把这些文件原样备份到数据目录旁 `.<名>.pull-backup-<UTC 时间>/`，并在 stderr 报清单与找回办法（拷回数据目录再 `guji db sync`）。force 语义不变；状态损坏（本来就是要 force 重建）或无未推改动时不备份、不挡。起因：后汉书线 12-19、汉书02线 12-20 各被 `pull --force` 冲掉过未推的 seg pin。
+
+
 ## [0.8.42] - 2026-12-20
 
 > 发版说明（GM2）：PATCH。round-check --collect 同册分段单追加合并行。
