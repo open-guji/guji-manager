@@ -17,6 +17,11 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.51] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。派单模式机器可排空而照接派单。
+- PATCH（12-21，GM2）：派单模式的机器可「排空」（`machine` 表 enabled=0）＝不自领，只接派来的单：`claim` 对指定单号（`jobs run-one`／`job work --id`）不再因排空返回空，自领仍不领。
+
 ## [0.8.50] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。worker.session 改写云端会话号（派单要用）；顺带收 dev 上别线已合的片段（CV3 推库闸与候选、CV4 seg gate --allow／旧包无格、GM4 fmt-land／main-audit、WYG 3a 组）；code_deps 测试已登记，v0.8.48／49 带的红测随之消失。
