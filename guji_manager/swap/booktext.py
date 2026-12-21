@@ -596,6 +596,37 @@ def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+_NOT_TEXT = set("□〓▣ 　")
+
+
+def lost_chars(rows: list[dict], new_char: dict) -> list[str]:
+    """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
+    挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
+    拦下的册记进清单、旧文本不动。``GUJI_SWAP_ALLOW_CHAR_DELETE=1`` 放行。返回问题行。"""
+    cur = {}
+    for a, x in _chars(new_char):
+        m = _CELL_RE.match(a)
+        if m:
+            cur.setdefault(m[1], []).append((int(m[2]), int(m[3]), x.get("c")))
+    out = []
+    for r in rows:
+        if r.get("kind") != "删" or not r.get("old"):
+            continue
+        oc = r.get("oc")
+        if not oc or all(ch in _NOT_TEXT for ch in oc):
+            continue
+        m = _CELL_RE.match(r["old"])
+        if not m:
+            continue
+        if m[1] not in cur:        # 新包没有这一页：整页不换（旧文本留着，换包按页跳过），不算删字
+            continue
+        col, row = int(m[2]), int(m[3])
+        near = [c for cc, rr, c in cur.get(m[1], []) if abs(cc - col) <= 1 and abs(rr - row) <= 3]
+        if oc not in near:
+            out.append(f"{r['old']}「{oc}」")
+    return out
+
+
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
     """受保护的旧格经对照表换新格号；账不平的列成问题：旧格被「删」（新包里这块图没了）、落字≠人裁／手改字。
     返回 ({新格号: 字}, 问题)。落字在 merge 之后再核一遍（``ledger_check``）。"""
@@ -987,6 +1018,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         # 列出来交项目看图／看前后文确认（用户 11-23：要看图或前后文的不由总管定，反馈给项目；按规则写程序）
         needs_review, ledger_probs = ledger_probs, []
         notes.append(f"人裁账不平 {len(needs_review)} 格，不拦本次收单，交项目确认")
+    if (lost := lost_chars(rows, new_char)) and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        problems.append(f"正文字被删 {len(lost)} 格（新包相邻格找不到这个字，多半新包少切；旧文本不动）：" + "；".join(lost[:8]))
     if ledger_probs:
         problems.append(f"人裁账不平 {len(ledger_probs)} 格：" + "；".join(ledger_probs[:8]))
     review = [r for r in res["report"] if r[0] == "entity-复核"]

@@ -636,3 +636,11 @@ def test_ledger_human_char_follows_readded_cell_other_column():
             {"old": None, "new": "142:5:15", "kind": "新增", "nc": "說"}]
     out, probs = bt.human_ledger(rows, {"142:3:15a": "說"}, {"pages": []})
     assert out == {"142:5:15": "說"} and not probs
+
+
+def test_lost_chars_blocks_unfound_and_allows_merged():
+    nc = {"pages": [{"columns": [{"cells": [{"a": "5:2:3", "c": "乙"}]}]}]}
+    rows = [{"old": "5:2:4", "new": None, "kind": "删", "oc": "乙", "nc": None},
+            {"old": "5:2:9", "new": None, "kind": "删", "oc": "甲", "nc": None},
+            {"old": "5:2:5", "new": None, "kind": "删", "oc": "□", "nc": None}]
+    assert bt.lost_chars(rows, nc) == ["5:2:9「甲」"]
