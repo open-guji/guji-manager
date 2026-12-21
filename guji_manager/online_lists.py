@@ -286,6 +286,44 @@ def landed_pack(vol: str, ws: str) -> str | None:
     return (read_json(Path(ws) / "reports" / vol / "_land" / "landed.json", {}) or {}).get("pack")
 
 
+def _text_follow(vol: str, ws: str, bid: str, label: str, c: dict, read_env: dict, write_env: dict, *, fetch: bool, rc: int) -> int:
+    """根治 12-20 史記 30 册：条目对账（land）不碰 book-text 的 cord，标 main 后 book-text 一直停在旧包的框、没人发现。
+    这里补上：book-text 与 ★main 包不是同一切分就自动换包（0.x 推 dev，1.x 只报）；换不了的写 reports/<册>/_land/text_gap.json 并打 ⚠，返回 5。
+    ``GUJI_AUTO_SWAP_TEXT=0`` 关闭。永远不抛。"""
+    if os.environ.get("GUJI_AUTO_SWAP_TEXT", "1") == "0" or not os.path.isdir(c["book_text"]):
+        return rc
+    try:
+        from .snap.importer import products_root_for
+        from .swap.main_audit import sync_text
+        if fetch:
+            pj = products_root_for(Path(ws)) / vol / ".pack.json"
+            have = None
+            try:
+                have = json.loads(pj.read_text(encoding="utf-8")).get("label")
+            except (OSError, ValueError):
+                pass
+            if have != label:
+                subprocess.run([*GUJI, "products", "pack", "fetch", vol, "--label", label, "-w", ws, "--force"], env=read_env, capture_output=True)
+        res = sync_text(vol, ws, bid, Path(c["book_text"]), label, write_env, guji=GUJI, ident=ident)
+    except Exception as e:  # noqa: BLE001
+        res = {"status": "blocked", "why": f"对账换包异常：{e}"}
+    print(f"{vol}: book-text 对账 {res['status']} {res['why']}".rstrip())
+    gp = Path(ws) / "reports" / vol / "_land" / "text_gap.json"
+    if res["status"] in ("ok", "synced"):
+        try:
+            gp.unlink()
+        except OSError:
+            pass
+        return rc
+    print(f"⚠ {vol}: book-text 没跟上 main 包 {label}（{res['status']}）：{res['why']}；手动 `guji swap main-audit --fix-text` 或按 guji-agent 经验页处理")
+    try:
+        gp.parent.mkdir(parents=True, exist_ok=True)
+        gp.write_text(json.dumps({"label": label, **res}, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    return rc or 5
+
+
 def follow_main(vol: str, ws: str) -> int:
     """前台跑完整流程；返回 0＝已对账或无需对账，非 0＝该人工处理（原因已打印）。
     ★ main 包已对过 → 跳过；否则补原图、取 main 包、`guji land --apply`（对账＋推库＋发站，没变的册不发）。"""
@@ -305,7 +343,8 @@ def follow_main(vol: str, ws: str) -> int:
         print(f"{vol}: 没有 ★ main 包"); return 1
     done = landed_pack(vol, ws)
     if done == star["label"]:
-        print(f"{vol}: 条目已对到 main 包 {star['label']}"); return 0
+        print(f"{vol}: 条目已对到 main 包 {star['label']}")
+        return _text_follow(vol, ws, bid, star["label"], c, read_env, write_env, fetch=True, rc=0)
     print(f"{vol}: 条目上次对到 {done or '（没对过）'}，main 是 {star['label']}，走 guji land 对账")
     subprocess.run([*GUJI, "source", "pull", vol, "-w", ws], env=read_env, capture_output=True)
     rc = subprocess.run([*GUJI, "products", "pack", "fetch", vol, "--label", star["label"], "-w", ws, "--force"], env=read_env).returncode
@@ -319,8 +358,11 @@ def follow_main(vol: str, ws: str) -> int:
         if rc in (0, 3, 4):
             break
         time.sleep(60)
+    if rc in (0, 3):
+        rc = _text_follow(vol, ws, bid, star["label"], c, read_env, write_env, fetch=False, rc=rc)
     print(f"{vol}: land 退出码 {rc}" + {3: "（发站没成或线上格数对不上，见上面日志；修好后手动触发 proofing-sync only=…）",
-                                      4: "（land 拒绝：挪格且章上还有按旧 rev 记的票，先 guji collect 落票）"}.get(rc, ""))
+                                      4: "（land 拒绝：挪格且章上还有按旧 rev 记的票，先 guji collect 落票）",
+                                      5: "（land 成了，但 book-text 没跟上 main 包，见上面 ⚠）"}.get(rc, ""))
     return rc
 
 

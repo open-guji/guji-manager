@@ -556,6 +556,27 @@ def drop_on_pages(punct: dict | None, entity: dict | None, old_char: dict, pages
     return out
 
 
+_CELL_RE = re.compile(r"^(\d+):(\d+):(\d+)(\D*)$")
+
+
+def _shifted_into(rows: list[dict], a: str, c: str) -> str | None:
+    """受保护的旧格 a（人裁字 c）被对照表判「删」时：同页同列、行号相邻（±1）的旧格 b 若经「改号」落到新格 n，
+    且新字正是 c，则认为重切只把这个字的框挪到了 b 的位置（SJ 史記 30:2:7:10「十」：旧框是被截断的碎框，
+    新包里 2:7:10 才是完整的「十」，旧 2:7:11 的框＝新 2:7:10），返回 n；认不出返回 None。只认唯一候选。"""
+    m = _CELL_RE.match(a)
+    if not m:
+        return None
+    pg, col, row = m[1], m[2], int(m[3])
+    hits = []
+    for r in rows:
+        if not (r["old"] and r["new"]) or r.get("kind") != "改号":
+            continue
+        mb = _CELL_RE.match(r["old"])
+        if mb and mb[1] == pg and mb[2] == col and abs(int(mb[3]) - row) == 1 and r.get("nc") == c:
+            hits.append(r["new"])
+    return hits[0] if len(hits) == 1 else None
+
+
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
     """受保护的旧格经对照表换新格号；账不平的列成问题：旧格被「删」（新包里这块图没了）、落字≠人裁／手改字。
     返回 ({新格号: 字}, 问题)。落字在 merge 之后再核一遍（``ledger_check``）。"""
@@ -570,6 +591,8 @@ def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> 
         # （ZM 11-12：殿本 vol02 125:8:7 於、98:4:17 此）。其余仍只走对照表，不按格号比。
         if a not in seen_old and a in new_keys and a not in claimed:
             out[a] = c
+        elif a in gone and (nb := _shifted_into(rows, a, c)):
+            out[nb] = c      # 重切把这个字的框换到了相邻旧格的位置（旧格「删」、邻格「改号」并换成人裁字）：人裁跟字走，不停
         elif a in gone or a not in o2n:
             probs.append(f"{a}「{c}」（人裁／手改）在新包里没有对应格")
         else:
@@ -961,6 +984,13 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, m.group(1)
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, m.group(1), "□识出字")); continue
+        if "ANCHOR_MISS" in why and new and rows and slots.get(old) == p.get("pre_char") and p.get("pos") == "after" \
+                and any(r["kind"] == "新增" and r["new"] == old and r.get("nc") == p.get("pre_char") for r in rows):
+            # ⑪ 重切后旧格框（按 u）挪到邻格号上，旧格号上换成了「新增」格，字正是标点的校验字（SJ 史記 30:2:7 第十六：
+            #    旧 2:7:11 六 的框＝新 2:7:10 十，新 2:7:11 六 是新增格）：标点跟字走，锚点不变，u 刷成新增格的
+            p["anchor"], p["pre_char"] = old, slots[old]
+            restamp_punct(p, a2u)
+            done.append((layer, ent, old, old, slots[old], "重切后字落在新增格，标点跟字")); continue
         if "ANCHOR_MISS" in why and new and new in slots and old not in slots and old[-1:] in ("a", "b") and old[:-1] == new:
             # ⑧ 旧格是劈开的 NNa／NNb、新包合回一格 NN，对照表（按 u）已给出新锚 NN，只是校验字变了（申→神）：
             #    标点挂到 NN，校验字刷成新格的字（读序不变；12-03 全唐文 039 #704 21:3:14a 申＋才→神）

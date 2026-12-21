@@ -132,6 +132,7 @@ def _follow_env(monkeypatch, tmp_path, rows, landed=None):
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r"); monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
     monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path)); monkeypatch.setenv("GUJI_CV_REPO", str(tmp_path))
     monkeypatch.delenv("GUJI_AUTO_LAND_TEXT", raising=False)
+    monkeypatch.setenv("GUJI_AUTO_SWAP_TEXT", "0")     # 这组测只看条目对账；book-text 跟包另有专测
     monkeypatch.setattr(OL, "ident", lambda v, w=None: ("bid0000000", "005"))
     monkeypatch.setattr(OL, "_packs", lambda *a: rows)
     monkeypatch.setattr(OL, "landed_pack", lambda v, w: landed)
@@ -191,3 +192,22 @@ def test_landed_pack_same_path_as_land(tmp_path):
     assert OL.landed_pack("vol13", str(tmp_path)) == "p1"
     f.write_text("", encoding="utf-8")                  # 0 字节当没落过
     assert OL.landed_pack("vol13", str(tmp_path)) is None
+
+
+def test_follow_main_swaps_text_and_reports_gap(capsys, monkeypatch, tmp_path):
+    """标 main 后 book-text 没跟上：自动换包；换不了就打 ⚠、写 text_gap.json、退出码 5（12-20 史記 30 册）。"""
+    import json as _json
+    from guji_manager.swap import main_audit as MA
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    calls = _follow_env(monkeypatch, tmp_path, [{"star": True, "label": "L2", "size": 2}], landed="L2")
+    monkeypatch.setenv("GUJI_AUTO_SWAP_TEXT", "1")
+    monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "synced", "why": "pushed；1 页 100 格"})
+    assert OL.follow_main("005", str(ws)) == 0 and "对账 synced" in capsys.readouterr().out
+    monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "blocked", "why": "guard-stop"})
+    assert OL.follow_main("005", str(ws)) == 5
+    out = capsys.readouterr().out
+    assert "⚠ 005: book-text 没跟上 main 包 L2" in out
+    assert _json.loads((ws / "reports" / "005" / "_land" / "text_gap.json").read_text())["status"] == "blocked"
+    monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "ok", "why": ""})
+    assert OL.follow_main("005", str(ws)) == 0 and not (ws / "reports" / "005" / "_land" / "text_gap.json").exists()

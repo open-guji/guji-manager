@@ -249,3 +249,13 @@ def test_manual_edit_since(tmp_path):
     r = L.manual_edit_since(c, "30.char.json", 70, "2026-12-05T00:00:00Z", "第")
     assert r and r["new"] == "十" and r["old"] == "盱"
     assert L.manual_edit_since(c, "30.char.json", 70, "2026-12-12T00:00:00Z", "第") is None
+
+
+def test_stale_sheet_retired_u_and_seg_address():
+    """重切换包后旧单上的票不落（SJ 史記 30:2:7:10「第第六」，12-20）。"""
+    assert "已在身份账退役" in L.stale_sheet(_v(u=70, a="2:7:10"), "2:7:10", {70})
+    assert L.stale_sheet(_v(u=70, a="2:7:10"), "2:7:10", {71}) is None
+    assert "切分档票所见格号" in L.stale_sheet(_v(choice="cut", a="2:7:11"), "2:7:10", set())
+    assert L.stale_sheet(_v(choice="cut", a="2:7:10"), "2:7:10", set()) is None
+    assert L.stale_sheet(_v(choice="char", a="2:7:11"), "2:7:10", set()) is None      # 字档按 u 认格，同框改号不拦
+    assert L.stale_sheet(_v(u=70, _from_event=True), "2:7:10", {70}) is None          # 已在库的人裁事件不走这道

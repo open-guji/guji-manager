@@ -243,3 +243,13 @@ def test_deleted_cell_key_reused_by_unrelated_cell_kept():
     punct = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": "乂", "anchor": "2:5:5", "u": 137}]}
     rest, done = _retarget_left_punct(punct, char, [list(_MERGE_LEFT)], rows)
     assert rest == [list(_MERGE_LEFT)] and not done
+
+
+def test_punct_follows_char_into_added_cell():
+    """SJ 史記 30:2:7：旧 2:7:11 六 的框＝新 2:7:10 十；新 2:7:11 六 是新增格。after 断段跟字，锚点不变。"""
+    char = {"pages": [{"columns": [{"cells": [{"a": "2:7:10", "c": "十", "u": 71}, {"a": "2:7:11", "c": "六", "u": 35391}]}]}]}
+    p = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "anchor": "2:7:11", "pre_char": "六", "u": 71}]}
+    rows = [dict(old="2:7:11", new="2:7:10", kind="改号", oc="六", nc="十"), dict(old="", new="2:7:11", kind="新增", oc="", nc="六")]
+    left, done = _retarget_left_punct(p, char, [("punct", "#0", "2:7:11", "2:7:10", "\n\n", "ANCHOR_MISS｜校验字变了：六→十")], rows)
+    assert not left and done[0][5] == "重切后字落在新增格，标点跟字"
+    assert p["punctuations"][0]["anchor"] == "2:7:11" and p["punctuations"][0]["u"] == 35391

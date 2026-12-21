@@ -100,6 +100,41 @@ def ledger_u_sets(db, ws: str, vols) -> dict[str, set[int]]:
     return out
 
 
+def ledger_retired_sets(db, ws: str, vols) -> dict[str, set[int]]:
+    """各册身份账里已退役（并入别格 into／没了 gone）且现行 map 里不在的 u。重切换包后旧单上的格会进这里：
+    票若投在这种 u 上，投票人看到的是旧包的框（SJ 史記 30:2:7:10，12-05 截断图上的票 12-20 才被落进 book-text）。读不到账的册不进结果。"""
+    import json as _json
+    out: dict[str, set[int]] = {}
+    for vol in sorted({v for v in vols if v}):
+        live: set[int] = set()
+        gone: set[int] = set()
+        rows = q(db, "SELECT raw FROM uid_ledger WHERE ws = ? AND src_path = ?", [ws, f"feedback/uid/{vol}.jsonl"])
+        for r in rows:
+            try:
+                d = _json.loads(r["raw"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger":
+                live |= {int(x) for x in (d.get("map") or {}).values()}
+                gone |= {int(x["u"]) for x in d.get("lineage") or [] if isinstance(x, dict) and "u" in x and ("into" in x or x.get("gone"))}
+        out[vol] = gone - live
+    return out
+
+
+def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | None:
+    """票所见的单是不是旧包的（不是现行 main 包／book-text 现行切分）：是就返回理由，票不落、转人审。
+    ① 票的 u 已在身份账退役（重切后格没了或并进别格）——任何档都拦；
+    ② 切分档（cut／jiazhu／main）：票上格号 ≠ book-text 现行这个 u 的格号——切分判断依赖框，格号变了说明框变了。
+    字档（char）u 认格，格号变（同框改号）不拦。"""
+    if v.get("_from_event"):
+        return None
+    if retired and isinstance(v.get("u"), int) and int(v["u"]) in retired:
+        return f"票的 u {v['u']} 已在身份账退役（重切换包后格没了或并入别格，票所见是旧包的单）"
+    if v.get("choice") in ("cut", "jiazhu", "main") and bt_a and v.get("a") and str(v["a"]) != str(bt_a):
+        return f"切分档票所见格号 {v['a']} ≠ book-text 现行 {bt_a}（旧包的单，框已变）"
+    return None
+
+
 def current_items(db, ws: str, ids) -> dict[str, dict]:
     """条目现行版本：同 item_id 取 rev 最大、同 rev 取行号最大的一行。"""
     out: dict[str, dict] = {}
@@ -572,6 +607,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         if not isinstance(v.get("u"), int) and it and it.get("u") is not None:
             v["u"], v["_u_from_item"] = int(it["u"]), True
     led_u = ledger_u_sets(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("u"), int)} & leds)
+    retired_u = ledger_retired_sets(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("u"), int)} & leds)
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
@@ -665,6 +701,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 slow["以图代字格"] += 1
                 continue
             v["_bt_a"] = cell["a"]
+            why_stale = stale_sheet(v, cell["a"], retired_u.get(vol))
+            if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
+                slow["票所见是旧包的单（重切后格变了）"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_stale))
+                continue
             ch = v.get("choice")
             if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动
                 to = "□"

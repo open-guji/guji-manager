@@ -605,3 +605,18 @@ def test_do_book_swap_refuses_without_provenance(tmp_path, monkeypatch):
     subprocess.run(["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"], check=True)
     r = bt.do_book(wt, tmp_path, "vol38", "995ejelvk0", tmp_path / "exp", note="换包", push=False, pending={}, out_dir=tmp_path / "o")
     assert r["status"] == "blocked" and "出处" in r["why"]
+
+
+def test_ledger_human_char_follows_shifted_box():
+    """SJ 史記 30:2:7:10「十」：重切后旧框（删）的字落在邻格改号来的新格上，人裁跟字走，不算账不平。"""
+    new_c = _char({1: "第十六"})
+    rows = [dict(old="1:1:1", new="1:1:1", kind="同格", oc="第", nc="第"),
+            dict(old="1:1:2", new="", kind="删", oc="十", nc=""),
+            dict(old="1:1:3", new="1:1:2", kind="改号", oc="六", nc="十"),
+            dict(old="", new="1:1:3", kind="新增", oc="", nc="六")]
+    pn, probs = bt.human_ledger(rows, {"1:1:2": "十"}, new_c)
+    assert pn == {"1:1:2": "十"} and probs == []
+    # 邻格新字不是人裁字：仍报
+    rows[2]["nc"] = "七"
+    pn, probs = bt.human_ledger(rows, {"1:1:2": "十"}, new_c)
+    assert pn == {} and len(probs) == 1
