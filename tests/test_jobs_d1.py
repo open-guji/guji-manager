@@ -454,3 +454,11 @@ def test_drained_machine_self_claim_blocked_but_dispatch_ok(conn):
     assert S.claim(conn, "wd") is None
     got = S.claim(conn, "wd", only=a["id"])
     assert got is not None and got[0]["id"] == a["id"]
+
+
+def test_priority_1000_is_dispatch_only(conn):
+    """优先级 ≥1000 的单自领领不到，指定单号（派单 run-one）才领得到。"""
+    a = S.submit(conn, _spec("vol01"), "hx", by="A20", why="测", priority=1000)
+    assert S.claim(conn, "w1") is None
+    got = S.claim(conn, "w1", only=a["id"])
+    assert got is not None and got[0]["id"] == a["id"]
