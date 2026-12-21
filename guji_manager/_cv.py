@@ -16,6 +16,7 @@ from typing import Any
 #: 名字 → (cv 内模块, 属性名；None 表示模块本身)。cv 有 `manager_api` 时先查它；不在 `manager_api` 里的名字
 #: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
+    "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测（cv 12-21），eval/read_progress 用
     # 册名按数值认的唯一实现（cv #2700，v0.10.35）：manager 不再自己猜 02≡2
     "resolve_volume": ("core.volume_alias", "resolve_volume"),
     "same_number": ("core.volume_alias", "same_number"),

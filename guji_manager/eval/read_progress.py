@@ -69,7 +69,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pages", help="只算这些页，逗号分隔（冒烟）")
     ap.add_argument("--write", action="store_true", help="真写中心库（缺省只打印）")
     a = ap.parse_args(argv)
-    from open_guji_cv.eval.read_stats import read_stats
+    from .._cv import eval_read_stats
+    read_stats = eval_read_stats.read_stats
     pages = [int(x) for x in a.pages.split(",")] if a.pages else None
     rs = rows(read_stats(a.vol_dir, pages), a.book, a.vol)
     if not a.write:
