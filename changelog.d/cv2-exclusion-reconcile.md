@@ -1,4 +1,0 @@
-- PATCH（12-21，CV2，GM4 提）：新增 `guji decision exclusions <ws> [--apply] [--add] [--by-key]`（`ops/exclusion_reconcile.py`）：排除名单与人裁**状态式对账**，同一格以最新的人裁为准——较新的字裁（level=human 或被 editor 确认的读者票，单个汉字）撤掉较早的 figure／unrec／not_a_char／damaged 排除行（挪进 `crop_exclusions_retired.jsonl`，`retired_by=reconcile:latest_human`），较新的 figure 压过较早的字裁（名单行保留）；AI／模型事件、`actor=model`、非白名单 `anon:` 不参与；按 u 匹配（来源事件无 u 只能按格号的只列待核，`--by-key` 才撤）；缺省只演练。起因：12-12 后单字人裁走 `text_decision`、字裁不再触发 `crop_exclude` 的 lift，史記 04:10:2:18a／19a、40:97:5:2b 字裁（垣垣迅）压不过 11-16/17 的 figure，导出 □＋unk、换包报人裁账不平。不改 `crop_exclude`、不动任何事件（+11 测试）。
-- PATCH（12-21，CV2，协调者定）：`guji db sync` 结束时只演练一遍上述对账，发现「更新的人裁字被旧图片格排除压着」就打一行提醒（含要跑的命令）并记进返回的 `exclusion_reconcile`，**不自动改名单**（改名单会让整个工作区 seed_admit 过期，由书线定何时撤）；读库失败静默跳过。
-
-- `guji decision exclusions`：排除行的来源事件不在决定表里（网页读者票转成的 `evt_H-web-…`）时，改用同一格号、同一天的不是字类决定（读者 unrec 票）当来源去比时间；结果标 `src_fallback`。全唐文 001:80:6:3 因此可撤，其余没有更新人裁的仍保留。

@@ -1,1 +1,0 @@
-- PATCH（12-21，GM2）：`test_code_deps_coverage`：`align_ref→utils.ref_script` 的 NOT_IN_FP 登记同时挂进 PENDING_CV（cv 发版前该模块不存在时跳过并打提示），manager 配已发布 cv 不再假红。

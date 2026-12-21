@@ -1,1 +1,0 @@
-`guji config lint` 新增 L5：`period_prior` 开着且 `period_prior_tol_kinds` 含 body 时，读本机主包 `cut_gate` 找页级周期估值偏离先验超 10% 的页，要求都在册 yaml `page_kinds.juanshou` 点名（否则整册重放会把卷末考證页／职名标题页周期拉回先验，列首多出 blank 槽、槽号整体后移一位；后汉书 20 册 P1 试点，12-21）。没取主包记「没扫」，不当零命中。
