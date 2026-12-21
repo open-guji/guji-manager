@@ -39,6 +39,7 @@ PIECE_BYTES = 1_200_000
 
 
 from . import pending_u_gate as _pending_u
+from . import pending_cands_gate as _pending_cands
 from .pending_u_gate import PendingUidRefused  # noqa: F401  （调用方从 importer 取）
 
 
@@ -347,6 +348,8 @@ class ImportReport:
     voids: dict | None = None
     #: 这次新推的开着的待审条目里 u 不在身份账／格号与 u 错位的（``pending_u_gate``）；演练只报不拦
     pending_u: list | None = None
+    #: 这次新开的待审卡里没带候选字 cands/1 的（``pending_cands_gate``）；演练只报不拦
+    pending_no_cands: list | None = None
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
@@ -386,6 +389,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         voids: list[dict] = []
         dangling: list[str] = []
         pending_u: list[dict] = []
+        pending_nc: list[dict] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
             by_tbl: dict[str, list[Row]] = {t: [] for t in TABLES}
@@ -413,6 +417,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     pending_u += _pending_u.check_push(cur, sc.ws, by_tbl[tbl],
                                                        {r.key for r in plan.inserts + plan.updates},
                                                        by_tbl.get("uid_ledger", []))
+                    pending_nc += _pending_cands.check_push(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts + plan.updates})
         from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
         bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl in EVENT_TABLES for r in plan.inserts + plan.updates)
         if bad_ev:
@@ -423,6 +428,10 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             raise DanglingExemplarRefused(
                 f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："
                 f"{dangling[:10]}。撤例请走 evict_instance（同时删范本、记撤例）；确属要删，先修本地账本再推。")
+        if pending_nc:
+            rep.pending_no_cands = pending_nc
+            if not dry_run and not _pending_cands.allowed():
+                raise _pending_cands.PendingCandsRefused(_pending_cands.message(pending_nc))
         if pending_u:
             rep.pending_u = pending_u
             if not dry_run and not _pending_u.allowed():

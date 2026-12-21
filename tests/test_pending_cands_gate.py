@@ -1,0 +1,34 @@
+import json
+from types import SimpleNamespace as R
+
+from guji_manager.datastore import pending_cands_gate as G
+
+REL = "ws/feedback/lists/pending/b/01.items.jsonl"
+
+
+def row(line, **d):
+    return R(src_path=REL, src_line=line, raw=json.dumps(d, ensure_ascii=False))
+
+
+def test_new_open_without_cands_refused():
+    rows = [row(1, id="a", state="open", cell="1:1:1", doc={"pending_reason": "recheck"})]
+    bad = G.check_push("ws", rows, {(REL, 1)})
+    assert [b["id"] for b in bad] == ["a"]
+
+
+def test_with_cands_or_not_open_ok():
+    rows = [row(1, id="a", state="open", doc={"cands": {"list": [{"c": "x"}]}}),
+            row(2, id="b", state="withdrawn", doc={})]
+    assert G.check_push("ws", rows, {(REL, 1), (REL, 2)}) == []
+
+
+def test_old_item_new_version_not_judged():
+    rows = [row(1, id="a", state="open", doc={}), row(2, id="a", state="open", doc={"note": "x"})]
+    assert G.check_push("ws", rows, {(REL, 2)}) == []
+
+
+def test_allowed_env(monkeypatch):
+    monkeypatch.delenv(G.ALLOW_ENV)
+    assert not G.allowed()
+    monkeypatch.setenv(G.ALLOW_ENV, "1")
+    assert G.allowed()
