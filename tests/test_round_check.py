@@ -475,3 +475,15 @@ def test_resourced_pages_from_raw_index(tmp_path):
     assert RC.resourced_pages(tmp_path / "m", tmp_path / "c", "21") == [56]
     assert RC.resourced_pages(tmp_path / "m", tmp_path / "x", "21") == []
     assert RC._ranges([1, 2, 3, 5, 7, 8]) == "1-3,5,7-8"
+
+
+def test_warp_changed_pages_by_warped_size(tmp_path):
+    """列几何变页（@25 head_extend 等换了 column_warp 尺寸）：对照包这些页列图再生对不上，按换图页处理（三国志 14／13，12-21）。"""
+    import json
+    for side, sizes in (("m", {1: [214, 2415], 2: [200, 2400]}), ("c", {1: [214, 2415], 2: [200, 2520]})):
+        d = tmp_path / side / "13" / "column_warp"
+        d.mkdir(parents=True)
+        for p, wh in sizes.items():
+            (d / f"p{p:04d}.json").write_text(json.dumps({"column_warp": {"columns": [{"col": 1, "warped_size": wh}]}}), encoding="utf-8")
+    assert RC.warp_changed_pages(tmp_path / "m", tmp_path / "c", "13") == [2]
+    assert RC.warp_changed_pages(tmp_path / "m", tmp_path / "nope", "13") == []
