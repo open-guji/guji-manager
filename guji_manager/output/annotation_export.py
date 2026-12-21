@@ -28,8 +28,11 @@ def _cv_key(cell_id: str) -> str:
 
 
 def frames_of(chars) -> list[dict]:
-    """cell_shrink 的 char_index 视图 → 本页的框：[{kind, group, cells:[CV 格 id…]}]，按组内位置排，页内读序（列号、首格）。"""
-    groups: dict[tuple[str, int, int], list] = {}
+    """cell_shrink 的 char_index 视图 → 本页的框：[{kind, group, cells:[CV 格 id…]}]，按组内位置排，页内读序（列号、首格）。
+
+    跨小行／跨列续框（cv `frame_detect.seam_open`，书名框 `in_frame` 带 `fid`／`part`）：同 `fid` 的各片合成一个框，
+    格按片序（`part`）、片内按 `pos` 排；没带 `fid` 的（关着 seam_open、圈）仍按 (kind, group, 列) 归。"""
+    groups: dict[tuple, list] = {}
     for col in chars.columns:
         for ch in col.chars:
             fr = getattr(ch, "in_frame", None)
@@ -37,11 +40,18 @@ def frames_of(chars) -> list[dict]:
                 continue
             if fr.get("weak"):                 # cv `frame_detect.recall` 二遍放宽才找到的框（误报率高）：只用来抹框线、进 cord fr，不进标注层
                 continue
-            groups.setdefault((fr["kind"], int(fr.get("group", 0)), col.col), []).append((int(fr.get("pos", 0)), ch.id))
+            if fr.get("fid") is not None:
+                key = (fr["kind"], "fid", int(fr["fid"]))
+                order = (int(fr.get("part", 0)), int(fr.get("pos", 0)))
+            else:
+                key = (fr["kind"], int(fr.get("group", 0)), col.col)
+                order = (0, int(fr.get("pos", 0)))
+            groups.setdefault(key, []).append((order, col.col, ch.id))
     out = []
-    for (kind, gi, colno), mem in groups.items():
+    for key, mem in groups.items():
         mem.sort()
-        out.append({"kind": kind, "group": gi, "col": colno, "cells": [i for _, i in mem]})
+        kind = key[0]
+        out.append({"kind": kind, "group": 0 if key[1] == "fid" else key[1], "col": mem[0][1], "cells": [i for _, _, i in mem]})
     return out
 
 

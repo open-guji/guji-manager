@@ -89,3 +89,26 @@ def test_weak_frames_skip_annotation():
     weak = {"kind": "shuming", "group": 1, "pos": 0, "n": 1, "weak": True}
     got = ae.frames_of(V([Col([Ch("b:1:1:1a", strong), Ch("b:1:1:2a", weak)])]))
     assert [g["cells"] for g in got] == [["b:1:1:1a"]]
+
+
+def test_continued_frame_pieces_merge_by_fid():
+    """cv seam_open：跨小行／跨列续框，同 fid 的各片合成一个框（按 part、pos 排）；无 fid 的仍按 (kind, group, 列)。"""
+    class Ch:
+        def __init__(self, i, fr):
+            self.id, self.in_frame = i, fr
+
+    class Col:
+        def __init__(self, col, chars):
+            self.col, self.chars = col, chars
+
+    class V:
+        def __init__(self, cols):
+            self.columns = cols
+
+    p0 = {"kind": "shuming", "group": 0, "pos": 0, "n": 1, "fid": 3, "part": 0, "parts": 2, "cont": "next"}
+    p1 = [{"kind": "shuming", "group": 0, "pos": i, "n": 2, "fid": 3, "part": 1, "parts": 2} for i in (0, 1)]
+    other = {"kind": "shuming", "group": 1, "pos": 0, "n": 1}
+    got = ae.frames_of(V([Col(2, [Ch("b:1:2:24b", p0), Ch("b:1:2:23b", other)]),
+                          Col(3, [Ch("b:1:3:1a", p1[0]), Ch("b:1:3:2a", p1[1])])]))
+    cells = sorted(g["cells"] for g in got)
+    assert cells == [["b:1:2:23b"], ["b:1:2:24b", "b:1:3:1a", "b:1:3:2a"]]

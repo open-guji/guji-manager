@@ -1,0 +1,1 @@
+- PATCH（12-21，KX）：标注层导出 `annotation_export.frames_of` 认 cv `frame_detect.seam_open` 的书名框续框：同 `in_frame.fid` 的各片（跨小行、跨列）合成一个标注，格按 `part`／`pos` 排；没有 `fid`（seam_open 关、圈）行为不变。
