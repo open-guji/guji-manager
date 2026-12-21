@@ -1,0 +1,5 @@
+- MINOR（12-21，WYG 后汉书线 P0-E）：少见字／形近字出页工具链按 12-20 复盘补齐，**不动 cv 产物指纹**。
+  ① `review-pages build char_card|char_grid` 默认排除 cut-gate≥0.5 的格（P-SEG／P-MISS；读工作区 `seg-hardgate/cq/<册>.tsv`，即 cv `cellq_scan.py --min 0.3` 的输出；manual 非空的人钉格不排除；缺扫描文件的册大声提示、不静默放过；`--no-cq-exclude`／`--cq-min`），新模块 `review_pages/cq_exclude.py`。
+  ② char_card 模板 1.6.11：每按一次「下一页／完成」写页完成文档 `fin_<册>_p<页>`；难认字页（next_ok）未点格数在统计行提示「按页底完成才记对」；新命令 `review-pages char pull-card <db 导出> --cards X.cards.json --book 45 --out result.json`，把 c_／k_／fin_ 文档合成 ingest 吃的 result.json，**没按「完成」的页单列 unfinished_pages，不当全对**（12-20 汉书少见字第 4 页读回为空的根因：没点任何格直接走人、也没按完成）。
+  ③ 新命令 `review-pages rare-merge`（多本书 pending-stats cells.tsv → 全套少见字合并表＋页池，≥5 格的字归「库问题」不上页）与 `rare-items`（页池 → cell_shrink 紧框裁图 pad 0、排除 cut-gate 高分格、每页 ≤80 格的 items_pN.jsonl，跨书的字先出），原 ai-team merge_rare.py 与书线各自的外扩裁图脚本不再用。
+  ④ `seg_hardgate` 增检测函数口径证据（`guji pipeline seg hardgate <册> --record-detectors --pack … --cq-scanned N --detector 名=扫了/命中/已处置 --look-note …`）：用户 12-18「不随机抽，用检测函数筛可疑列」；要求 cut-gate 全册扫描文件真在 `seg-hardgate/cq/<册>.tsv`、各检测函数写明 scanned／hits／handled、open_hits=0；旧 col_exact／pinned_exact 口径仍可用。

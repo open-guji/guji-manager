@@ -124,7 +124,16 @@ def add_parser(sub) -> None:
     hg.add_argument("--allow", default="", help="（--record）放行清单 TSV，同 seg premain")
     hg.add_argument("--zoom", type=float, default=None, help="（--record）放大复核倍率（要 ≥1）")
     hg.add_argument("--zoom-note", default="", help="（--record）逐格复核证据一句话（哪几页哪几格、看了什么）")
-    hg.add_argument("--by", default="", help="（--record）谁复核的")
+    hg.add_argument("--by", default="", help="（--record／--record-detectors）谁复核的")
+    hg.add_argument("--record-detectors", action="store_true",
+                    help="记检测函数口径证据（用户 12-18：不随机抽，用检测函数筛可疑列；要工作区 seg-hardgate/cq/<册>.tsv 的 cut-gate 全册扫描）")
+    hg.add_argument("--cq-scanned", type=int, default=0, help="（--record-detectors）cut-gate 扫描的格数")
+    hg.add_argument("--cq-min", type=float, default=0.3, help="（--record-detectors）cut-gate 扫描下限（缺省 0.3，要 ≤0.5）")
+    hg.add_argument("--cq-hits", type=int, default=None, help="（--record-detectors）cut-gate≥0.5 的格数")
+    hg.add_argument("--detector", action="append", default=[], metavar="名=扫了的列数/命中/已处置",
+                    help="（--record-detectors）其余检测函数，可重复，如 tail_overrun=1800/68/68；扫了的数写 0＝没扫（不过）")
+    hg.add_argument("--open-hits", type=int, default=0, help="（--record-detectors）命中而未处置的列数（要 0）")
+    hg.add_argument("--look-note", default="", help="（--record-detectors）命中列的看图结论")
     hg.add_argument("-w", "--workspace", default="", help="工作区（缺省 GUJI_WORKSPACE）")
 
     gt = ss.add_parser("gate", help="标 main 前的切分不回退闸：比新旧两份 seg check，回退或新页级错退出 3，出切分未定清单")
@@ -176,7 +185,18 @@ def _cmd_hardgate(args) -> None:
     ws = _use_ws(args)
     if not ws:
         raise SystemExit("❌ 要工作区：-w 或 GUJI_WORKSPACE")
-    if args.record:
+    if args.record_detectors:
+        dets = []
+        for x in args.detector:
+            name, _, v = x.partition("=")
+            try:
+                sc, hits, handled = (int(t) for t in v.split("/"))
+            except ValueError:
+                raise SystemExit(f"❌ --detector 要 名=扫了/命中/已处置：{x!r}")
+            dets.append({"name": name, "scanned": sc, "hits": hits, "handled": handled})
+        hg.record_detectors(ws, args.book, pack=args.pack, cq_scanned_cells=args.cq_scanned, cq_min=args.cq_min, cq_hits=args.cq_hits,
+                            detectors=dets, open_hits=args.open_hits, look_note=args.look_note, by=args.by)
+    elif args.record:
         hg.record(ws, args.book, pack=args.pack, col_exact=args.col_exact, pinned_exact=args.pinned_exact,
                   seg_check_dir=args.seg_check or None, allow=seg_premain.load_allow(args.allow or None),
                   zoom=args.zoom, zoom_note=args.zoom_note, by=args.by)

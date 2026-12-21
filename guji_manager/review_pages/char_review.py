@@ -8,6 +8,7 @@ char_review_sheet.py（只留 --grid 全对点错模式）、pull_char_review.py
           cov 限在 [cov-min, cov-max]（≥.95 框线碎片混入，对率反降；0 关上限／下限）。
           只读产物（glyph_match/align_ref/seed_admit）和 cache/<册>/char_patch，不写库。
   pull    rows.json out.json    把后台 review 集合导出的文档合成 ingest 吃的 JSON
+  pull-card dump --cards X.cards.json --book 45 --out result.json   char_card 难认字页：c_/k_/fin_ 文档合成 result.json，没按「完成」的页单列
   ingest  result.json --reviewer 账号 [--batch NAME] [--dry-run]
           ok 格写 confirm(v=confirm, shape=字) 事件（actor=user、source=char_review）并跑 glyphdb_admit；
           需要 GUJI_WORKSPACE；只写本机 feedback/events 和 glyph.db，不推中心库。
@@ -235,6 +236,94 @@ def cmd_ingest(a) -> None:
     print(json.dumps(route_and_consume(log, batch=a.batch), ensure_ascii=False)[:1500])
 
 
+def read_dump(path) -> list[dict]:
+    """db_list 的结果文件（每行一份文档，行首可带提示语，JSON 里 `data`＋`id`）或 `{docs:[…]}` JSON → 文档列表
+    （data 展开，文档 id 记在 `_doc`）。"""
+    txt = Path(path).read_text(encoding="utf-8")
+    try:
+        j = json.loads(txt)
+        raw = j.get("docs", j) if isinstance(j, dict) else j
+    except ValueError:
+        raw = []
+        for ln in txt.splitlines():
+            i = ln.find("{")
+            if i < 0:
+                continue
+            try:
+                raw.append(json.loads(ln[i:]))
+            except ValueError:
+                continue
+    out = []
+    for r in raw:
+        d = dict(r.get("data", r))
+        d["_doc"] = r.get("id")
+        out.append(d)
+    return out
+
+
+def pull_card(docs: list[dict], cards: list[dict], per_page: int = 24) -> dict:
+    """char_card（难认字页，--no-rest-ok --next-ok）后台文档 → ingest 吃的 result.json（P0-E，12-21）。
+
+    - `c_` 逐格文档：`v` 以 `pick:` 开头＝字（点候选／改字／没点而按了「下一页／完成」），记 ok；`unknown*`、`seg`、`notchar`、
+      `unclear`、`other` 等记 other/bad，不入库。
+    - 页完成文档 `fin_`（模板 1.6.11 起，kind=fin）：本页按过「下一页／完成」＝本页没点的格按预选字（卡头改字 `k_` 优先）记 ok。
+      旧模板没有 fin 文档：本页只要有任何逐格文档就当本页已翻过（旧习惯），都没有则判未完成。
+    - 返回里 `unfinished_pages`＝没有 fin 文档、也没有任何逐格文档的页（页下标从 0 起）：**不要当「全对」**，叫用户按页底「完成」。"""
+    cell: dict[str, dict] = {}
+    pickk: dict[str, str] = {}
+    fin: set[int] = set()
+    for d in docs:
+        doc = str(d.get("_doc") or "")
+        if d.get("kind") == "fin" and "page" in d:
+            fin.add(int(d["page"]))
+        elif doc.startswith("k_") or ("pick" in d and "card" in d and "id" not in d):
+            if d.get("pick"):
+                pickk[d["card"]] = d["pick"]
+        elif d.get("id") and "v" in d and d.get("v") is not None:
+            if d["id"] not in cell or (d.get("t") or 0) >= (cell[d["id"]].get("t") or 0):
+                cell[d["id"]] = d
+    page_of, card_of = {}, {}
+    for ci, c in enumerate(cards):
+        for s_ in c["samples"]:
+            page_of[s_["id"]] = ci // per_page
+            card_of[s_["id"]] = c["char"]
+    touched = {page_of[i] for i in cell if i in page_of}
+    n_pages = -(-len(cards) // per_page)
+    # 模板 ≥1.6.11 才写 fin 文档：那时「点过但没按完成」的页不算翻过（没点的格不记对）；旧模板按旧习惯，点过就算
+    vers = [tuple(int(x) for x in str(d["tpl_version"]).split(".") if x.isdigit()) for d in docs if d.get("tpl_version")]
+    strict = bool(vers) and min(vers) >= (1, 6, 11)
+    done = fin if strict else (fin | touched)
+    unfinished = [pg for pg in range(n_pages) if pg not in done]
+    ok, other, seg = {}, {}, []
+    for cid, d in cell.items():
+        v = str(d["v"])
+        if v.startswith("pick:"):
+            ok[cid] = v[5:]
+        elif v == "seg":
+            seg.append(cid)
+        else:
+            other[cid] = v
+    for cid, pg in page_of.items():
+        if cid in cell or pg not in done:
+            continue
+        ok[cid] = pickk.get(card_of[cid]) or card_of[cid]
+    book = next((d.get("book") for d in docs if d.get("book")), "")
+    return {"ok": [[k, v] for k, v in sorted(ok.items())], "bad": sorted(seg), "other": other,
+            "unfinished_pages": unfinished, "pages_seen": n_pages - len(unfinished), "n_pages": n_pages, "db_book": book}
+
+
+def cmd_pull_card(a) -> None:
+    docs = read_dump(a.dump)
+    cards = json.loads(Path(a.cards).read_text(encoding="utf-8"))
+    res = pull_card(docs, cards, a.per_page)
+    res["book"] = a.book
+    Path(a.out).write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+    msg = f"册{a.book}: {res['pages_seen']}/{res['n_pages']} 页已翻，ok {len(res['ok'])}，切分有问题 {len(res['bad'])}，其它 {len(res['other'])} → {a.out}"
+    if res["unfinished_pages"]:
+        msg += f"\n⚠ 第 {[p + 1 for p in res['unfinished_pages']]} 页没有任何点击也没有「完成」记录：别当全对；请用户翻到页底按「下一页／完成」再读（最后一页必须按完成）"
+    print(msg)
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="guji-manager review-pages char", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -247,10 +336,13 @@ def main(argv=None) -> None:
     p.add_argument("--with-jiazhu", action="store_true", help="含双行小注格（缺省不含）")
     p.add_argument("--unadmitted", action="store_true", help="只出还没放行、但整理本有对应字的格（第二轮）")
     p = sub.add_parser("pull"); p.add_argument("rows"); p.add_argument("out")
+    p = sub.add_parser("pull-card", help="char_card 难认字页：后台文档（db_list 导出）＋ .cards.json → result.json（含未完成页提示）")
+    p.add_argument("dump"); p.add_argument("--cards", required=True, help="build 同名的 <out>.cards.json"); p.add_argument("--book", required=True, help="册号（如 45，不是书 ID）")
+    p.add_argument("--per-page", type=int, default=24); p.add_argument("--out", required=True)
     p = sub.add_parser("ingest"); p.add_argument("result"); p.add_argument("--batch", default="char-review-grid")
     p.add_argument("--reviewer", help="审查人账号（写 payload.by；必填）")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--level", choices=["human", "ai"], default="human", help="ai＝AI 按 1 倍图＋上下文预判（--reviewer 写 AI 名，如 claude-KX）；12-04 规矩：人标页前先 AI 预判")
     p.add_argument("--allow-no-box", action="store_true", help="本机产物里找不到格框也照写（不推荐：重切后判 unanchored）")
     a = ap.parse_args(argv)
-    {"sheet": cmd_sheet, "pull": cmd_pull, "ingest": cmd_ingest}[a.cmd](a)
+    {"sheet": cmd_sheet, "pull": cmd_pull, "pull-card": cmd_pull_card, "ingest": cmd_ingest}[a.cmd](a)
