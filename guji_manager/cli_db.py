@@ -247,7 +247,7 @@ def _exclusion_hint(ws_dir: Path) -> str:
         from .ops import exclusion_reconcile as XR
         ws = workspace_id(ws_dir)
         n = len(XR.run(ws, exclusions_path())["plan"]["retire"])
-    except Exception:                      # noqa: BLE001
+    except (Exception, SystemExit):        # noqa: BLE001 —— workspace_id 不是工作区时抛 SystemExit
         return ""
     return (f"⚠ 排除名单里有 {n} 格被旧的图片格／非字／破损排除压着，而同格有更新的人裁字（导出会是 □）；"
             f"先演练看清单：guji decision exclusions {ws} -w {ws_dir}；书线定好时机再加 --apply 并 guji db push"
