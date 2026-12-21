@@ -1225,6 +1225,13 @@ def cmd_merge(a) -> None:
     out = root / "merged"
     merge_results(dirs, out)
     d = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    first = json.loads((dirs[0] / "result.json").read_text(encoding="utf-8")).get("env") or {}
+    env = d.setdefault("env", {})
+    for k in ("cv", "cv_git", "manager", "dataset", "central", "gold_tree", "params"):    # cv 的合并只留来源与评分版本，版本信息取首段
+        if env.get(k) is None and first.get(k) is not None:
+            env[k] = first[k]
+    env["merged_from"] = [f"job{x}" for x in a.bench]
+    (out / "result.json").write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"合并 {len(dirs)} 段 → {out}：{d['bench']} {d['book']} status={d['status']} "
           f"{d['primary']['name']}={d['primary']['value']} n={d.get('n')}")
     if a.publish:
