@@ -217,6 +217,8 @@ def test_existing_gaps_only_shrink():
 
 #: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
 PENDING_CV: dict[tuple[str, str], str] = {
+    ("open_guji_cv.steps.align_ref", "open_guji_cv.utils.ref_script"):
+        "cv dev b4c5c261（整理本简体≥2.5% 自动转繁）已合 dev、尚未发版；cv 发版后从这里删掉",
 }
 
 
@@ -224,5 +226,6 @@ def test_not_in_fp_entries_are_live():
     for (m, i), why in NOT_IN_FP.items():
         assert why.strip()
         if (m, i) in PENDING_CV and i not in _imports(m):
+            print(f"⚠ 跳过 {m} → {i}：登在 PENDING_CV（{PENDING_CV[(m, i)]}），当前 cv 里还没有；cv 发版后请删这条登记")
             continue
         assert i in _imports(m), f"{m} 已不 import {i}，删掉这条 NOT_IN_FP"
