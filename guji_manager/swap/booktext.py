@@ -194,6 +194,9 @@ def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[
                 f"带账重导（导出会打印「字格永久编号：账上 N 格」）再换包，别按格号对照表落"), []
     live = {int(x["u"]) for _, x in nc}
     ret = list(new_char.get("u_retired") or [])
+    # 本机补丁（GM4）：作废记录只增不改——book-text 已登记的 u，新包写法不同时以旧记录为准
+    _old_ret = {int(r["u"]): r for r in (old_char.get("u_retired") or []) if isinstance(r, dict) and "u" in r}
+    ret = [dict(_old_ret[int(r["u"])]) if isinstance(r, dict) and "u" in r and int(r["u"]) in _old_ret else r for r in ret]
     have = {int(r["u"]) for r in ret if isinstance(r, dict) and "u" in r}
     for r in old_char.get("u_retired") or []:          # book-text 已作废的照留
         if isinstance(r, dict) and "u" in r and int(r["u"]) not in have and int(r["u"]) not in live:
@@ -577,6 +580,22 @@ def _shifted_into(rows: list[dict], a: str, c: str) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
+    """旧格 a（人裁字 c）被判「删」、也没有相邻改号接住时：同页「新增」格里字同为 c、行号同（列变）的唯一一个＝重切把这个字
+    挪到了别的列（全唐文 036:142:3:15a「說」→142:5:15，身份账已记 into）。只认唯一候选。"""
+    m = _CELL_RE.match(a)
+    if not m:
+        return None
+    hits = []
+    for r in rows:
+        if r.get("kind") != "新增" or not r.get("new") or r.get("nc") != c:
+            continue
+        mb = _CELL_RE.match(r["new"])
+        if mb and mb[1] == m[1] and int(mb[3]) == int(m[3]):
+            hits.append(r["new"])
+    return hits[0] if len(hits) == 1 else None
+
+
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
     """受保护的旧格经对照表换新格号；账不平的列成问题：旧格被「删」（新包里这块图没了）、落字≠人裁／手改字。
     返回 ({新格号: 字}, 问题)。落字在 merge 之后再核一遍（``ledger_check``）。"""
@@ -593,6 +612,8 @@ def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> 
             out[a] = c
         elif a in gone and (nb := _shifted_into(rows, a, c)):
             out[nb] = c      # 重切把这个字的框换到了相邻旧格的位置（旧格「删」、邻格「改号」并换成人裁字）：人裁跟字走，不停
+        elif a in gone and (nb := _readded_same_char(rows, a, c)) and nb not in claimed:
+            out[nb] = c      # 重切把这个字挪到同页别列的新增格（同字同行）：人裁跟字走
         elif a in gone or a not in o2n:
             probs.append(f"{a}「{c}」（人裁／手改）在新包里没有对应格")
         else:
@@ -794,6 +815,51 @@ def declare_fig_file(vdir: Path, ch: str) -> bool:
             idx.write_text(t.replace(anc, f"{anc}, {decl}"), encoding="utf-8", newline="\n")
             return True
     return False
+
+
+def declare_annotation_file(vdir: Path, ch: str, present: bool) -> bool:
+    """index.json 本章条目的 ``annotation_file``：本章有 NNN.annotation.json 就写、没有就删（spec 07 §3.3；校验器 F-OV-21）。
+    返回是否改了 index。找不到本章条目不改（local_check 会报）。"""
+    idx = Path(vdir) / "index.json"
+    doc = _load(idx)
+    if not doc:
+        return False
+    ent = next((c for c in doc.get("chapters") or [] if c.get("file") == ch), None)
+    if ent is None:
+        return False
+    want = f"{ch}.annotation.json" if present else None
+    if ent.get("annotation_file") == want:
+        return False
+    if want:
+        ent["annotation_file"] = want
+    else:
+        ent.pop("annotation_file", None)
+    idx.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return True
+
+
+def sync_annotation(vdir: Path, ch: str, book: str) -> int | None:
+    """标注层（圈、书名框）跟着本章**终稿 char**（换包、写回文字之后）从本机产物的框重建：anchor／text 都取终稿，
+    人加的条目（source=human:*）保留（``annotation_export.build(old_doc=…)``）。没有框也没有旧文件就什么都不做。
+    返回条目数；没有标注返回 0；本机读不到框（产物缺）返回 None，不动现有文件。"""
+    from ..output import annotation_export as ae
+    ann_p = Path(vdir) / f"{ch}.annotation.json"
+    char = _load(Path(vdir) / f"{ch}.char.json")
+    if not char:
+        return None
+    try:
+        from .._cv import ProductStore
+        frames = ae.read_frames(ProductStore(), book, [p["page"] for p in char.get("pages") or []])
+    except Exception as e:  # noqa: BLE001 —— 读不到产物不拦落字：标注层留原样
+        print(f"   标注层没重建（读不到 {book} 的框：{type(e).__name__}: {e}）", file=sys.stderr)
+        return None
+    old = _load(ann_p) if ann_p.exists() else None
+    if not frames and old is None:
+        return 0
+    doc = ae.build(char, frames, old_doc=old)
+    wrote = ae.write(ann_p, doc)
+    declare_annotation_file(Path(vdir), ch, wrote)
+    return len(doc["annotations"]) if wrote else 0
 
 
 def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", pending: set[str] | frozenset[str] = frozenset(),
@@ -1521,6 +1587,9 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
         return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
+    n_ann = sync_annotation(vdir, ch, book)
+    if n_ann:
+        print(f"   标注层：{n_ann} 条（按终稿 char 重建）", file=sys.stderr)
     records = []
     lines = [("text", note)] + [(ln, f"{book} 换包格号变动：按格级对照表挪锚（挪 {r['remap']['moved']}，留待重标 {len(r['left'])}，复核 {len(r['review'])}）"
                                  if merge else f"{book} 人裁改字，校验字跟改（复核 {len(r['review'])}）")

@@ -19,6 +19,25 @@ from .cands_field import build_cands
 CAND_K = 10          # 3c 前几个并进池（同收尾 `glyph_analyzer` 的 cand_k）
 
 
+def ctx_lm_hint() -> str:
+    """4b 填空模型（SikuRoBERTa）没加载时，区分是哪一环（CV3 12-21，QTW／WYG：缺 transformers、读不了官方 .bin）。
+
+    cv 的 ctx_fill 优先读 `models/ctx_siku_v1/` 的 safetensors 分片；分片不在就退回联网取官方仓，官方仓只有旧 pytorch_model.bin，
+    新 torch（≥2.6 默认 weights_only）读不了。所以正解是取回分片，**不要**改 weights_only=False（会执行权重文件里的代码）。"""
+    try:
+        import transformers  # noqa: F401
+    except Exception as e:  # noqa: BLE001
+        return f"没装 transformers（{type(e).__name__}）→ uv pip install transformers"
+    try:
+        from .._cv import cv_root_dir as cv_root
+        d = cv_root() / "models" / "ctx_siku_v1"
+        if not (d / "config.json").exists() or not list(d.glob("model.safetensors.part*")):
+            return f"权重分片不在（{d}）→ guji model fetch（取回 ctx_siku_v1 的 safetensors 分片；缺它会退回官方 .bin，新 torch 读不了）"
+    except Exception:  # noqa: BLE001
+        pass
+    return "transformers 和分片都在但仍加载失败：看上面的 cv 警告（现算候选时 4b 填空模型加载报的完整错误）"
+
+
 def final_of(card: dict, cand50: list[list], fam_of: dict[str, str], ocr: dict | None = None) -> dict:
     """卡上 3a 候选＋3c 候选 → 收尾 `FinalRec` 形的 dict（只带 a／c 两路证据）。
 
@@ -67,6 +86,10 @@ def cands_for_cells(card: dict, cand50: list[list], fam_of: dict[str, str], left
     return build_cands(final, rank, ref, by=by, hint=card.get("refh"))
 
 
+class NoCtxModel(RuntimeError):
+    """4b 填空模型加载不了：不许悄悄只出图像序候选（见 `cands_for_cards`）。"""
+
+
 def gc_params(ctx) -> dict:
     """本书 3c 的参数（`glyph_candidate`：`ocr_fuse`／`font_rerank*`／`topk` 等），现算候选与产线同口径。
     读不到（旧 cv、没有引擎）时给缺省：不并 OCR、不字体重排。"""
@@ -110,6 +133,18 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                        normalize_patch, rare_patch, resolve_patch_key)
     import numpy as np
 
+    lm = CF.shared()
+    if lm is None:
+        # 缺依赖直接报错停下，不再悄悄出「只有图像序、by 带 noctx」的候选（2026-12-21 用户定、CV4 做；汉书／后汉书／三国志／
+        # 康熙字典／全唐文／脉经约 4.4 万条待审候选因云端缺 transformers 而没有上下文排序，无人察觉）。
+        # 确要在没有填空模型的机器上出图像序候选，设 GUJI_ALLOW_NO_CTX_LM=1（只提醒，by 照旧带 noctx）。
+        import os
+        why = (f"4b 填空模型没加载：{ctx_lm_hint()}。候选没有上下文排序（by 会带 noctx）；"
+               "修好后重跑；确要出只有图像序的候选设 GUJI_ALLOW_NO_CTX_LM=1")
+        if os.environ.get("GUJI_ALLOW_NO_CTX_LM") != "1":
+            raise NoCtxModel(why)
+        if log:
+            log(f"⚠ {why}（已放行：这批 cands 只有图像序，by 带 noctx）")
     L = GC._load()
     gp = gc_params(ctx)
     lam = float(gp.get("ocr_fuse") or 0.0) if ocr_fuse is None else float(ocr_fuse)
@@ -118,10 +153,6 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     uni = None
     if lam > 0:
         from .._cv import uni_ocr_mod as uni
-    lm = CF.shared()
-    if lm is None and log:
-        log("⚠ 4b 填空模型没加载（缺 transformers／torch 或权重拉不到）：这批 cands 只有图像序、没有上下文排序（by 带 noctx）；"
-            "装上 transformers 后重跑 guji pending cands 会追加新版本")
     by = (f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
           + (f" ocr={uni.model_version()}/{lam:g}" if uni else "") + (f" font=max(k{gp.get('font_rerank_k', 60)})" if files else ""))
     out: dict[str, dict] = {}

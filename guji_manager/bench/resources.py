@@ -16,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -652,6 +653,10 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     return bd
 
 
+#: 拉库标记超过这么多分钟没动就当死了（全唐文冷拉实测几分钟；会话被暂停后进程可能“活着”却永远拉不完）
+PULL_MARK_STALE_MIN = int(os.environ.get("GUJI_BENCH_PULL_MARK_STALE_MIN", "45") or 45)
+
+
 def _mark_text() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 
@@ -668,6 +673,11 @@ def _mark_state(mark: Path) -> str:
     if host and host != socket.gethostname():
         return "foreign"
     if pid == os.getpid():
+        return "dead"
+    try:                                                    # 标记老于 PULL_MARK_STALE_MIN 分钟：拉库不该这么久，主人多半被暂停／失联后成了孤儿（12-21 #30139），当死标记清
+        if time.time() - mark.stat().st_mtime > PULL_MARK_STALE_MIN * 60:
+            return "dead"
+    except OSError:
         return "dead"
     try:
         os.kill(pid, 0)

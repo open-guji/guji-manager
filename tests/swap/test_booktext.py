@@ -411,6 +411,15 @@ def test_u_handoff_retires_unexported_old_u():
     assert [r["kind"] for r in rows] == ["同格", "删", "改号"]
 
 
+def test_u_handoff_keeps_old_retired_record():
+    """作废记录只增不改（全唐文 118，12-21 GM4）：book-text 已登记 gone 的 u，新包写成 into 时以旧记录为准。"""
+    old = _uchar([{"a": "1:1:1", "u": 1, "c": "欽"}], u_retired=[{"u": 7, "gone": True}], u_max=7)
+    new = _uchar([{"a": "1:1:1", "u": 1, "c": "欽"}], u_retired=[{"u": 7, "into": 1}], u_max=7)
+    why, gone = bt.u_handoff(old, new)
+    assert why is None and gone == []
+    assert new["u_retired"] == [{"u": 7, "gone": True}]
+
+
 def test_fill_pending_blanks_never_writes_placeholders():
     new_c = _char({1: "□□"})
     pending = {"1:1:1": {"lib_top": [{"c": "〓"}], "alt": [{"c": "▣"}]},
@@ -620,3 +629,10 @@ def test_ledger_human_char_follows_shifted_box():
     rows[2]["nc"] = "七"
     pn, probs = bt.human_ledger(rows, {"1:1:2": "十"}, new_c)
     assert pn == {} and len(probs) == 1
+
+
+def test_ledger_human_char_follows_readded_cell_other_column():
+    rows = [{"old": "142:3:15a", "new": None, "kind": "删", "nc": None},
+            {"old": None, "new": "142:5:15", "kind": "新增", "nc": "說"}]
+    out, probs = bt.human_ledger(rows, {"142:3:15a": "說"}, {"pages": []})
+    assert out == {"142:5:15": "說"} and not probs

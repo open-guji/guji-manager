@@ -136,3 +136,23 @@ def test_new_book_borrow_unknown_is_skip():
     assert cs["借库已定"].status == "skip"
     assert {c.name: c for c in cl.new_book_checks(layers, ws_borrow=[])}["借库已定"].status == "fail"
     assert {c.name: c for c in cl.new_book_checks(layers, ws_borrow=[{"from": "glyphlib-wyg-v1"}])}["借库已定"].status == "pass"
+
+
+def test_l5_period_prior_juanshou():
+    base = {"period_prior": 118, "params": {"column_geometry": {"period_prior_tol_kinds": ["body"]}}}
+    r = cl.rule_l5("20", base, [60, 132])
+    assert r.status == "hit" and r.n == 2
+    ok = {**base, "page_kinds": {"juanshou": [60, 132]}}
+    assert cl.rule_l5("20", ok, [60, 132]).status == "ok"
+    assert cl.rule_l5("20", ok, None).status == "skip"            # 没取主包＝没扫，不是零命中
+    assert cl.rule_l5("20", {"period_prior": 118}, [60]).status == "na"   # tol_kinds 没开：不回拉
+    assert cl.rule_l5("20", {}, [60]).status == "na"
+
+
+def test_scan_period_deviation(tmp_path):
+    import json as _j
+    d = tmp_path / "20" / "cut_gate"; d.mkdir(parents=True)
+    for p, per, fp in ((60, 95.5, False), (61, 117.0, False), (2, 118.0, True), (132, 70.0, False)):
+        (d / f"p{p:04d}.json").write_text(_j.dumps({"gate_manifest": {"period": per, "period_from_prior": fp}}), encoding="utf-8")
+    assert cl.scan_period_deviation(tmp_path / "20", 118.0) == [60, 132]
+    assert cl.scan_period_deviation(tmp_path / "nope", 118.0) is None

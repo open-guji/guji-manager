@@ -230,7 +230,28 @@ def sync_workspace(ws_dir: Path, *, dry_run: bool = False, src=None, admit: bool
         res["glyph_admit"] = _admit_pending(ws_dir, dry_run)
         if not dry_run and auto_admit.touched(res["glyph_admit"]):
             res["after_admit"] = once()
+    if not dry_run:
+        note = _exclusion_hint(ws_dir)
+        if note:
+            res["exclusion_reconcile"] = note
+            print(note, file=sys.stderr)
     return res
+
+
+def _exclusion_hint(ws_dir: Path) -> str:
+    """只演练：有「更新的人裁字被旧图片格排除压着」的格就提醒一行和要跑的命令，**不改名单**（改名单会让整个工作区 seed_admit 过期，由书线定何时撤）。
+    读库失败不影响同步，返回空串。"""
+    try:
+        os.environ["GUJI_WORKSPACE"] = str(ws_dir)
+        from ._cv import exclusions_path, workspace_id
+        from .ops import exclusion_reconcile as XR
+        ws = workspace_id(ws_dir)
+        n = len(XR.run(ws, exclusions_path())["plan"]["retire"])
+    except (Exception, SystemExit):        # noqa: BLE001 —— workspace_id 不是工作区时抛 SystemExit
+        return ""
+    return (f"⚠ 排除名单里有 {n} 格被旧的图片格／非字／破损排除压着，而同格有更新的人裁字（导出会是 □）；"
+            f"先演练看清单：guji decision exclusions {ws} -w {ws_dir}；书线定好时机再加 --apply 并 guji db push"
+            f"（名单一变本工作区各册 seed_admit 会过期）") if n else ""
 
 
 # 漏消费报告挪到了 feedback/unconsumed.py（12-07 拆反指边：collect 不再 import CLI 模块）；旧名留着

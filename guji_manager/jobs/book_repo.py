@@ -15,8 +15,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
+STALE_TRIES = 3
+STALE_WAIT_S = 5
 MAIN_REFSPEC = "+refs/heads/main:refs/remotes/origin/main"
 
 #: git 报这些＝读不了这个仓（私有仓没凭据、或没这个仓），换会话重试也一样
@@ -173,8 +176,17 @@ def ensure(ws_repo: str, d: Path | None = None) -> tuple[Path, str]:
     origin/main 是远端最新。返回 (目录, 是 'cloned' 还是 'fetched')。失败抛 RepoError。"""
     d = d or home_dir(ws_repo)
     if (d / ".git").exists():
-        want = fetch_main(d)
-        check_fresh(d, want)
+        # fetch 返回成功但 origin/main 仍落后远端（12-21 cc-B-53 #30146 取汉书书仓一次性出现，手动再 fetch 即好）：
+        # 隔几秒重取再对一次，最多 3 轮；网络／凭据错照旧在 fetch_main 里抛，不在这里重试
+        for i in range(STALE_TRIES):
+            want = fetch_main(d)
+            try:
+                check_fresh(d, want)
+                break
+            except RepoError as e:
+                if e.kind != "stale" or i == STALE_TRIES - 1:
+                    raise
+                time.sleep(STALE_WAIT_S * (i + 1))
         touch_used(d)
         return d, "fetched"
     if d.exists() and any(d.iterdir()):

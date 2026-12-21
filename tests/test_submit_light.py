@@ -167,3 +167,23 @@ def test_job_reap_cli(monkeypatch, capsys):
     cli.cmd_job(p.parse_args(["reap"]))
     out = capsys.readouterr().out
     assert "收回 #7 → queued" in out and "共收回 1 条" in out and calls == [S.reap]
+
+
+def test_ensure_retries_stale_origin_main(monkeypatch, tmp_path):
+    """fetch 成功但 origin/main 仍落后远端：隔几秒重取，第 2 轮追平就过；3 轮都落后才报 stale。"""
+    from guji_manager.jobs import book_repo as BR
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(BR, "STALE_WAIT_S", 0)
+    monkeypatch.setattr(BR, "fetch_main", lambda d: "aaa")
+    calls = []
+
+    def fresh(d, want):
+        calls.append(want)
+        if len(calls) < 2:
+            raise BR.RepoError("stale", "落后")
+    monkeypatch.setattr(BR, "check_fresh", fresh)
+    assert BR.ensure("o/r", tmp_path) == (tmp_path, "fetched") and len(calls) == 2
+    calls.clear()
+    monkeypatch.setattr(BR, "check_fresh", lambda d, w: (_ for _ in ()).throw(BR.RepoError("stale", "落后")))
+    with pytest.raises(BR.RepoError):
+        BR.ensure("o/r", tmp_path)

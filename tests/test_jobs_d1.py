@@ -462,3 +462,15 @@ def test_priority_1000_is_dispatch_only(conn):
     assert S.claim(conn, "w1") is None
     got = S.claim(conn, "w1", only=a["id"])
     assert got is not None and got[0]["id"] == a["id"]
+
+
+def test_why_unclaimable_same_book_and_status(conn):
+    """run-one 领不到时能说出具体条件：同册互斥（哪张在跑）、状态不是 queued。"""
+    a = _sub(conn, "h1")
+    b = S.submit(conn, _spec("vol01", kind="roundcheck"), "h2", by="A20", why="测")
+    S.claim(conn, "w1", only=a["id"])
+    why = S.why_unclaimable(conn, b["id"])
+    assert any("同册互斥" in x and f"#{a['id']}" in x for x in why), why
+    why2 = S.why_unclaimable(conn, a["id"])
+    assert any("不是 queued" in x for x in why2), why2
+    assert S.why_unclaimable(conn, 99999) == ["#99999 不存在"]
