@@ -7,7 +7,7 @@
 
 本命令不信任何一步：每次对一遍中心库里的事实，落后的就补：
 
-  1. 待审数：中心库 `pending_current`（每条目最新版本）里该册 open 条目数 ≠ progress.volume.pending_review，
+  1. 待审数：中心库 `pending_live`＋`pending_vol_at`（旧库退回视图 `pending_current`）里该册 open 条目数 ≠ progress.volume.pending_review，
      或最后一次条目变更时间 ≠ pending_at → 直接写这两个数（11-27 起，待审清理计划 2.7：没有 rev／批次，
      看板不再比线上单 rev，也不再调 cv `progress_report.py`）。
   2. `a31.main` 的标签 ≠ `cv.pack` 的标签（标 main 后包口径没跟上）
@@ -62,7 +62,7 @@ vol_key = number_key
 
 def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
     """vols：progress.volume 行 {book, vol, ws, pending_review, pending_at, extra}；
-    lists：{(book, vol_key): {"open": open 条目数, "at": 最后变更时间}}（`pending_current` 现算）；
+    lists：{(book, vol_key): {"open": open 条目数, "at": 最后变更时间}}（`vol_pending` 现算）；
     rounds：{(book, key): {"rate": 人审率或 None, "verdict": 结论或 None}}。
     返回 {"lists": [...], "packs": [...], "rounds": [...]}，每项是能直接交给补的函数的一条记录。"""
     out: dict = {"lists": [], "packs": [], "rounds": [], "fill": []}
@@ -102,6 +102,24 @@ def vol_match(vol: str, want: list[str] | None) -> bool:
     return not want or vol_key(vol) in {vol_key(w) for w in want}
 
 
+def vol_pending(conn) -> list[tuple]:
+    """每册 (book, vol, open 条目数, 最后变更时间)。最后变更时间＝该册全部条目当前版本的 max(at)（含已关的）。
+    中心库 12-21 起有 `pending_vol_at`（每册一行，触发器维护）＋`pending_live`：读两张小表；没有时（旧库）扫视图
+    `pending_current`（每次读全部历史，12-20 一次约 45 万行）。两种口径 12-21 线上 377 册逐册核过相等。"""
+    from .review.pending_items import has_table
+    if has_table(conn, "pending_vol_at") and has_table(conn, "pending_live"):
+        n_open: dict = {}
+        for book, vol, n in conn.execute(
+                "SELECT book, vol, count(*) FROM pending_live WHERE state = 'open' GROUP BY book, vol").fetchall():
+            n_open[(book, vol)] = int(n or 0)
+        at: dict = {}
+        for book, vol, a in conn.execute("SELECT book, vol, max(at) FROM pending_vol_at GROUP BY book, vol").fetchall():
+            at[(book, vol)] = a
+        return [(b, v, n_open.get((b, v), 0), at.get((b, v))) for b, v in sorted(set(at) | set(n_open))]
+    return conn.execute("SELECT book, vol, sum(CASE WHEN state = 'open' THEN 1 ELSE 0 END), max(at) FROM pending_current "
+                        "GROUP BY book, vol").fetchall()
+
+
 def load(conn, books: list[str] | None = None, vols_want: list[str] | None = None) -> tuple[list[dict], dict, dict]:
     """从中心库取三份事实。vols_want 只留这几册的看板行（其余行不报不补）。"""
     vols = [dict(zip(("book", "vol", "ws", "pending_review", "pending_at", "extra", "cells_total", "human_judged", "stage",
@@ -109,9 +127,7 @@ def load(conn, books: list[str] | None = None, vols_want: list[str] | None = Non
         "SELECT book_id, vol, ws, pending_review, pending_at, extra, cells_total, human_judged, stage, frozen_version "
         "FROM progress.volume").fetchall()]
     lists: dict = {}
-    for book, vol, n_open, at in conn.execute(
-            "SELECT book, vol, sum(CASE WHEN state = 'open' THEN 1 ELSE 0 END), max(at) FROM pending_current "
-            "GROUP BY book, vol").fetchall():
+    for book, vol, n_open, at in vol_pending(conn):
         k = (book, vol_key(vol))
         cur = lists.get(k)
         if cur:   # 同一册两种写法的条目文件（001／01）并存时合并

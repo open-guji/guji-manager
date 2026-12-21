@@ -49,10 +49,10 @@ PAGE_BYTES = 16_000_000
 
 
 def _tables(cur) -> list[str]:
-    """要导出的表。`pending_live`（12-20）是 pending_items 触发器维护的派生表（WITHOUT ROWID，没法按 rowid 分页），
+    """要导出的表。`pending_live`（12-20）、`pending_vol_at`（12-21）是 pending_items 触发器维护的派生表（WITHOUT ROWID，没法按 rowid 分页），
     不导出：恢复时写回 pending_items，触发器自动重建。"""
     cur.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%%' "
-                "AND name NOT LIKE '_cf_%%' AND name <> '_guard' AND name NOT IN ('pending_live') ORDER BY name")
+                "AND name NOT LIKE '_cf_%%' AND name <> '_guard' AND name NOT IN ('pending_live', 'pending_vol_at') ORDER BY name")
     return [r[0] for r in cur.fetchall()]
 
 

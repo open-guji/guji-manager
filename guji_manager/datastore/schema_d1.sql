@@ -596,6 +596,24 @@ BEGIN
      AND p.src_line = (SELECT max(q.src_line) FROM pending_items q WHERE q.ws = p.ws AND q.src_path = p.src_path AND q.item_id = p.item_id);
 END;
 
+-- 每册待审条目「最后变更时间」（12-21，Sheldon 定 progress-sync 也改）：每个 (ws, book, vol) 一行，at＝该册全部条目历史行里最大的 at
+-- （12-21 线上 377 册核对：与视图 pending_current 每册 max(at) 逐册相等）。pending_items 每插一行触发器 upsert 一次（多 1 行写）；
+-- 删除、改行不回退（归档删历史行后仍保留最后变更时间）。book／vol 为 NULL 的记成 ''。manager progress-sync 用它＋pending_live 代替扫视图。
+CREATE TABLE IF NOT EXISTS pending_vol_at (
+  "ws" TEXT NOT NULL,
+  "book" TEXT NOT NULL,
+  "vol" TEXT NOT NULL,
+  "at" TEXT,
+  PRIMARY KEY ("ws", "book", "vol")
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS pending_vol_at_ins AFTER INSERT ON pending_items
+WHEN NEW.item_id IS NOT NULL
+BEGIN
+  INSERT INTO pending_vol_at (ws, book, vol, at) VALUES (NEW.ws, COALESCE(NEW.book, ''), COALESCE(NEW.vol, ''), NEW.at)
+  ON CONFLICT (ws, book, vol) DO UPDATE SET at = excluded.at
+  WHERE excluded.at IS NOT NULL AND (pending_vol_at.at IS NULL OR excluded.at > pending_vol_at.at);
+END;
+
 -- 提交守卫（见 worker/src/db.ts guardStmt）：批里写 0 就 CHECK 失败、整批回滚
 CREATE TABLE IF NOT EXISTS _guard (ok INTEGER NOT NULL CHECK (ok = 1));
 

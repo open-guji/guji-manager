@@ -17,6 +17,11 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.48] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。Admin 急件：progress-sync 改读 pending_live＋pending_vol_at（无表退回视图），备份与分支复制跳过 pending_vol_at。
+- PATCH（12-21，Admin，待审条目表瘦身）：`guji progress-sync`（`progress_sync.load`）每册待审数与最后变更时间改读中心库小表 `pending_live`＋`pending_vol_at`（新 `progress_sync.vol_pending`；没有这两张表的旧库退回视图 `pending_current`，12-20 每次约 45 万行读）；`schema_d1.sql` 同步 `pending_vol_at` 与触发器；整库备份与实验分支复制也跳过 `pending_vol_at`（WITHOUT ROWID）。**中心库迁移 2026-12-21-pending-vol-at.sql 要等本版发出后再执行。** 测试 `tests/test_progress_sync_vol_pending.py`。**指纹变更：无**。
+
 ## [0.8.47] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。reaper 收回过期领单时置 worker stopped；并带上 dev 上已合的 GM4、WYG 片段。
