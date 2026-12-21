@@ -398,8 +398,8 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
     执行方空闲轮询一次只发一个请求（D1 按请求和读行计费）。"""
     from .store import LEASE_MIN, LOST_FREE
     pol = machine_policy(conn, worker)
-    if pol is not None and not pol["enabled"]:
-        # 排空中的机器：不领新单，但照常报到（看板上显示在线、没领）
+    if pol is not None and not pol["enabled"] and only is None:
+        # 排空中的机器：不领新单（指定单号的派单 run-one 例外：派单模式的机器排空＝不自领，只接派来的单），但照常报到（看板上显示在线、没领）
         if seen is not None:
             conn.batch([_seen_stmt(worker, **{"state": "idle", **{k: v for k, v in seen.items() if k != "job_id"}})])
         return None

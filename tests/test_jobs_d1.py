@@ -445,3 +445,12 @@ def test_manager_pin_only_exact_version_claims(conn, monkeypatch):
     _set(conn, "INSERT INTO worker (name, runner) VALUES (?, ?)", "w-eq", "b7a637c7 m9.0.0")
     j, _ = S.claim(conn, "w-eq")
     assert j["id"] == pin["id"]
+
+
+def test_drained_machine_self_claim_blocked_but_dispatch_ok(conn):
+    """排空（enabled=0）的机器不自领，但指定单号（派单 run-one）照领。"""
+    a = _sub(conn, "h1")
+    _set(conn, "INSERT INTO machine (id, name, machine_uuid, env_kind, enabled, pool) VALUES ('wd', 'wd', 'u', 'wsl', 0, 'heavy')")
+    assert S.claim(conn, "wd") is None
+    got = S.claim(conn, "wd", only=a["id"])
+    assert got is not None and got[0]["id"] == a["id"]
