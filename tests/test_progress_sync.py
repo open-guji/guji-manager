@@ -117,3 +117,27 @@ def test_find_stale_ignores_vols_without_pack_rate():
     vols = [v("005", "005-r1", "v0119k", None)]     # 文本层册：没有包口径，不替它开
     st = PS.find_stale(vols, {("bk", "5"): live()}, {})
     assert st["packs"] == []
+
+
+def test_find_stale_fill_top_columns():
+    """12-21：★main 包有统计，看板顶层列 cells_total／human_judged／stage 空着就补；stage 已有（人定的 rough）不覆盖。"""
+    ex = {"a31.main": {"label": "L"}, "cv.packs": {"L": {"cells": 1000, "review": 3, "judged": 40}}}
+    vols = [{"book": "bk", "vol": "01", "ws": None, "pending_review": 0, "pending_at": T0, "extra": ex,
+             "cells_total": None, "human_judged": None, "stage": None, "frozen_version": None},
+            {"book": "bk", "vol": "02", "ws": None, "pending_review": 0, "pending_at": T0, "extra": ex,
+             "cells_total": 1000, "human_judged": 40, "stage": "rough", "frozen_version": None},
+            {"book": "bk", "vol": "03", "ws": None, "pending_review": 0, "pending_at": T0, "extra": ex,
+             "cells_total": 900, "human_judged": 40, "stage": "fine", "frozen_version": "1.0.0"}]
+    st = PS.find_stale(vols, {}, {})
+    by = {x["vol"]: x["fields"] for x in st["fill"]}
+    assert by["01"] == {"cells_total": 1000, "human_judged": 40, "stage": "pipeline"}
+    assert "02" not in by
+    assert by["03"] == {"cells_total": 1000}
+
+
+def test_board_fields_released_and_no_judged():
+    from guji_manager.pack_stats import board_fields, mixed_decide
+    ex = {"cv.packs": {"L": {"cells": 50, "review": 1}}}
+    assert board_fields(ex, "L", {"frozen_version": "1.0.0"}) == {"cells_total": 50, "stage": "released"}   # 包没记 judged：不写
+    assert board_fields(ex, "X") == {}
+    assert mixed_decide({"steps": {"seed_admit": 232, "char_decide": 8}}) and not mixed_decide({"steps": {"seed_admit": 232}})

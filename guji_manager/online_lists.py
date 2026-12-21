@@ -140,13 +140,17 @@ def _promote_from_packs(bid: str, ch: str, label: str) -> bool:
         from .iterate.progress_rounds import auto_round
         from .pack_stats import pack_of
         with connect() as conn:
-            row = conn.execute("SELECT extra FROM progress.volume WHERE book_id = %s AND vol = %s", (bid, ch)).fetchone()
+            row = conn.execute("SELECT extra, cells_total, human_judged, stage, frozen_version FROM progress.volume "
+                               "WHERE book_id = %s AND vol = %s", (bid, ch)).fetchone()
             st = pack_of((row[0] if row else None), label)
             if not st:
                 return False
+            from .pack_stats import board_fields
+            cur = dict(zip(("cells_total", "human_judged", "stage", "frozen_version"), row[1:])) if row else {}
             pack = {"label": label, "cells": st["cells"], "review": st["review"], "rate": round(st["review"] / st["cells"], 5),
                     "pick": "main", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-            conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)", (bid, ch, json.dumps({"extra": {"cv.pack": pack}}, ensure_ascii=False), "A31"))
+            conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)",
+                         (bid, ch, json.dumps({"extra": {"cv.pack": pack}, **board_fields(row[0], label, cur)}, ensure_ascii=False), "A31"))
         auto_round(bid, label)
         print(f"包口径人审率取自存包时的统计：{label} 待审 {st['review']} / {st['cells']} 格，已写看板并收轮")
         return True

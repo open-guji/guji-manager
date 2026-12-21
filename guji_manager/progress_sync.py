@@ -15,6 +15,12 @@
   3. 某一轮的所有标 main 的册包口径都到了，但「迭代轮次」里这一轮还是占位（没有人审率）
      → `auto_round` 汇总写回。
 
+  4. 看板顶层列补写（12-21 SCADA 巡检，算人审率要分母）：★main 包有统计、但 `cells_total`（全册格数）／`human_judged`（现文里人裁过的格数）
+     没写或与包不符 → 补；`stage` 只在空着时补（有 frozen_version 记 released，其余有 main 包记 pipeline，rough／fine 人定不覆盖）。
+  5. 局部页包（12-21）：★main 包里 `seed_admit/`、`char_decide/` 并存（老册局部重跑几页），旧版统计只数其中一个目录，cv.pack.cells 偏小
+     （史記 03／04／15／22／32／33／38）→ 下包（只解这两步）按「新旧并页」整册口径重数，写回 cv.packs／cv.pack／顶层列。
+     检查过没问题的记 `cv.pack_checked`，不重复读包清单。`--recount` 不管有没有疑点，按给的 --book／--vol 全部重数（补 human_judged 用）。
+
 幂等：没有落后的册什么都不做。可以每小时跑，也可以标 main 之后跑。
 
   guji-manager progress-sync                    # 只报告哪里落后（退出码 1＝有落后）
@@ -22,6 +28,7 @@
   guji-manager progress-sync --fix --book 96mid1ogzk --no-packs
   guji-manager progress-sync --fix --pending-only   # 只刷待审数（执行方在待审条目对账后定时跑）
   guji-manager progress-sync --fix --book 96mid1ogzk --vol 86 --vol 96   # 只补这几册（不收迭代轮次，那是整书的）
+  guji-manager progress-sync --fix --recount --book 988g3f0wsu          # 整书下包重数全册格数／待审／人裁格（慢，一本一次）
 
 看板册号 → cv 册名：查中心库 `books` 表（这册的现名与 yaml `aliases`，按数值认），不再写死殿本 `volNN`
 （11-30 殿本 99 册改名 01–99，旧名留在 aliases）。
@@ -40,7 +47,7 @@ import tempfile
 from pathlib import Path
 
 from .iterate.progress_rounds import SECTION, round_key, round_of
-from .pack_stats import pack_of
+from .pack_stats import board_fields, count, human_ruled_keys, mixed_decide, merged, pack_of, partial, raw_pages
 from .volkey import number_key
 
 AITEAM_URL = "https://github.com/open-guji-core/ai-team"
@@ -58,7 +65,7 @@ def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
     lists：{(book, vol_key): {"open": open 条目数, "at": 最后变更时间}}（`pending_current` 现算）；
     rounds：{(book, key): {"rate": 人审率或 None, "verdict": 结论或 None}}。
     返回 {"lists": [...], "packs": [...], "rounds": [...]}，每项是能直接交给补的函数的一条记录。"""
-    out: dict = {"lists": [], "packs": [], "rounds": []}
+    out: dict = {"lists": [], "packs": [], "rounds": [], "fill": []}
     by_round: dict = {}
     for v in vols:
         book, vol, ex = v["book"], v["vol"], v.get("extra") or {}
@@ -69,6 +76,9 @@ def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
         main = (ex.get("a31.main") or {}).get("label")
         if not main:
             continue
+        fields = board_fields(ex, main, v)
+        if fields:
+            out["fill"].append({"book": book, "vol": vol, "fields": fields})
         pack = ((ex.get("cv.pack") or {}).get("label"))
         pack_ok = pack == main or not pack      # 没有包口径的册（文本层、1.x 修订册）走线上单口径，不替它们开包口径
         if not pack_ok:
@@ -94,8 +104,10 @@ def vol_match(vol: str, want: list[str] | None) -> bool:
 
 def load(conn, books: list[str] | None = None, vols_want: list[str] | None = None) -> tuple[list[dict], dict, dict]:
     """从中心库取三份事实。vols_want 只留这几册的看板行（其余行不报不补）。"""
-    vols = [dict(zip(("book", "vol", "ws", "pending_review", "pending_at", "extra"), r)) for r in conn.execute(
-        "SELECT book_id, vol, ws, pending_review, pending_at, extra FROM progress.volume").fetchall()]
+    vols = [dict(zip(("book", "vol", "ws", "pending_review", "pending_at", "extra", "cells_total", "human_judged", "stage",
+                      "frozen_version"), r)) for r in conn.execute(
+        "SELECT book_id, vol, ws, pending_review, pending_at, extra, cells_total, human_judged, stage, frozen_version "
+        "FROM progress.volume").fetchall()]
     lists: dict = {}
     for book, vol, n_open, at in conn.execute(
             "SELECT book, vol, sum(CASE WHEN state = 'open' THEN 1 ELSE 0 END), max(at) FROM pending_current "
@@ -195,14 +207,17 @@ def fix_packs_from_stats(stale: list[dict]) -> dict[str, str]:
     with connect() as conn:
         for s in stale:
             k = f"{s['book']}/{s['vol']}"
-            row = conn.execute("SELECT extra FROM progress.volume WHERE book_id = %s AND vol = %s", (s["book"], s["vol"])).fetchone()
+            row = conn.execute("SELECT extra, cells_total, human_judged, stage, frozen_version FROM progress.volume "
+                               "WHERE book_id = %s AND vol = %s", (s["book"], s["vol"])).fetchone()
             st = pack_of(row[0] if row else None, s["main"])
             if not st:
                 res[k] = "fail: cv.packs 里没有这个标签"
                 continue
             pack = {"label": s["main"], "cells": st["cells"], "review": st["review"], "rate": round(st["review"] / st["cells"], 5),
                     "pick": "main", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-            conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)", (s["book"], s["vol"], json.dumps({"extra": {"cv.pack": pack}}, ensure_ascii=False), "A31"))
+            cur = dict(zip(("cells_total", "human_judged", "stage", "frozen_version"), row[1:]))
+            conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)",
+                         (s["book"], s["vol"], json.dumps({"extra": {"cv.pack": pack}, **board_fields(row[0], s["main"], cur)}, ensure_ascii=False), "A31"))
             res[k] = "ok"
     return res
 
@@ -241,6 +256,120 @@ def fix_packs(stale: list[dict]) -> dict[str, str]:
     return res
 
 
+def fix_fill(stale: list[dict]) -> dict[str, str]:
+    """顶层列（cells_total／human_judged／stage）按 ★main 包的统计补写。"""
+    from ._cv import connect
+    res: dict[str, str] = {}
+    with connect() as conn:
+        for s in stale:
+            k = f"{s['book']}/{s['vol']}"
+            try:
+                conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)",
+                             (s["book"], s["vol"], json.dumps(s["fields"], ensure_ascii=False), "progress-sync"))
+                res[k] = "ok " + ",".join(f"{a}={b}" for a, b in s["fields"].items())
+            except Exception as e:  # noqa: BLE001
+                res[k] = f"fail: {e}"
+    return res
+
+
+def find_recount(vols: list[dict], force: bool = False) -> tuple[list[dict], list[dict]]:
+    """要下包重数的册。→ (recount, checked)。
+    force（--recount）：给定范围内有 ★main 包的册全重数。否则只查「包统计没有页数标记、也没检查过」的册：读它 main 包的清单
+    （只几 KB），seed_admit／char_decide 并存的是局部页包留下的旧数（口径见 `pack_stats.mixed_decide`）→ recount；
+    并存不了的（单目录，旧版也数对了）→ checked，记 `cv.pack_checked` 免得下次再读清单。"""
+    from .datastore import packs as P
+    rec, chk = [], []
+    for v in vols:
+        ex = v.get("extra") or {}
+        main = (ex.get("a31.main") or {}).get("label")
+        st = pack_of(ex, main)
+        if not (main and st):
+            continue
+        item = {"book": v["book"], "vol": v["vol"], "ws": v.get("ws") or v["book"], "main": main}
+        if force:
+            rec.append({**item, "why": "--recount"})
+            continue
+        if st.get("pages") is not None or ex.get("cv.pack_checked") == main:
+            continue
+        try:
+            man = P.pack_manifest(_cv_name(v["vol"], _ws_books(item["ws"])), main, ws=item["ws"])
+        except Exception as e:  # noqa: BLE001 —— 读不到清单不挡别的册
+            print(f"提示：{v['book']}/{v['vol']} 没读到 main 包清单（{str(e)[:80]}），这次不查", file=sys.stderr)
+            continue
+        (rec if mixed_decide(man) else chk).append({**item, "why": "seed_admit／char_decide 并存"})
+    return rec, chk
+
+
+def fix_checked(items: list[dict]) -> dict[str, str]:
+    from ._cv import connect
+    res: dict[str, str] = {}
+    with connect() as conn:
+        for s in items:
+            conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)",
+                         (s["book"], s["vol"], json.dumps({"extra": {"cv.pack_checked": s["main"]}}, ensure_ascii=False), "progress-sync"))
+            res[f"{s['book']}/{s['vol']}"] = "ok（单目录，旧数没错）"
+    return res
+
+
+def fix_recount(items: list[dict]) -> dict[str, str]:
+    """下 ★main 包（只解 seed_admit／char_decide），按「新旧并页」整册重数，写回 cv.packs／cv.pack／顶层列。"""
+    import shutil
+    import time
+    from ._cv import connect
+    from .datastore import packs as P
+    res: dict[str, str] = {}
+    names = {(s["book"], s["vol"]): _cv_name(s["vol"], _ws_books(s["ws"])) for s in items}
+    ruled_by: dict[str, tuple] = {}
+    for ws_id in sorted({s["ws"] for s in items}):           # 每个工作区一趟查完；查不到就不写 human_judged、待审也不扣
+        nm = sorted({names[(s["book"], s["vol"])] for s in items if s["ws"] == ws_id})
+        ruled_by[ws_id] = (human_ruled_keys(nm, ws=ws_id), human_ruled_keys(nm, human_only=True, ws=ws_id))
+    old_ws = os.environ.get("GUJI_WORKSPACE")
+    with tempfile.TemporaryDirectory(prefix="progress_recount_") as tmp:
+        try:
+            for s in items:
+                k, name = f"{s['book']}/{s['vol']}", names[(s["book"], s["vol"])]
+                ruled, human = ruled_by[s["ws"]]
+                os.environ["GUJI_WORKSPACE"] = str(_skeleton(s["ws"], Path(tmp) / "ws"))
+                dest = Path(tmp) / "p" / f"{s['book']}-{s['vol']}"
+                try:
+                    P.fetch_products(name, dest, label=s["main"], steps=["seed_admit", "char_decide"])
+                    stat = count(dest, name, ruled, human)
+                    if not stat or not stat["cells"]:
+                        res[k] = "fail: 包里没有 seed_admit／char_decide 的页"
+                        continue
+                    if human is None:
+                        stat.pop("judged", None)
+                    total = raw_pages(dest, name)
+                    if partial(stat, total):
+                        res[k] = f"fail: 仍是局部页包（定字 {stat['pages']}／原图 {total} 页），不写"
+                        continue
+                    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    with connect() as conn:
+                        row = conn.execute("SELECT extra, cells_total, human_judged, stage, frozen_version FROM progress.volume "
+                                           "WHERE book_id = %s AND vol = %s", (s["book"], s["vol"])).fetchone()
+                        ex = (row[0] if row else None) or {}
+                        packs = merged(ex.get("cv.packs"), s["main"], stat, at)
+                        pack = {"label": s["main"], "cells": stat["cells"], "review": stat["review"],
+                                "rate": round(stat["review"] / stat["cells"], 5), "pick": "main", "at": at}
+                        cur = dict(zip(("cells_total", "human_judged", "stage", "frozen_version"), row[1:])) if row else {}
+                        payload = {"extra": {"cv.packs": packs, "cv.pack": pack, "cv.pack_checked": s["main"]},
+                                   **board_fields({"cv.packs": packs}, s["main"], cur)}
+                        conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)",
+                                     (s["book"], s["vol"], json.dumps(payload, ensure_ascii=False), "progress-sync"))
+                    was = (ex.get("cv.pack") or {}).get("cells")
+                    res[k] = f"ok 全册 {stat['cells']} 格（旧 {was}）待审 {stat['review']} 人裁 {stat.get('judged')} 页 {stat['pages']}"
+                except Exception as e:  # noqa: BLE001
+                    res[k] = f"fail: {str(e)[:200]}"
+                finally:
+                    shutil.rmtree(dest, ignore_errors=True)
+        finally:
+            if old_ws is None:
+                os.environ.pop("GUJI_WORKSPACE", None)
+            else:
+                os.environ["GUJI_WORKSPACE"] = old_ws
+    return res
+
+
 def fix_rounds(stale: list[dict]) -> dict[str, str]:
     """包口径都到齐的轮次，汇总写「迭代轮次」。包口径没到齐的等下一轮对账（先补包口径）。"""
     from .iterate.progress_rounds import auto_round
@@ -256,28 +385,48 @@ def fix_rounds(stale: list[dict]) -> dict[str, str]:
 
 
 def run(books: list[str] | None, fix: bool, packs: bool = True, pending_only: bool = False,
-        vols: list[str] | None = None) -> int:
+        vols: list[str] | None = None, recount: bool = False) -> int:
     from ._cv import connect
     with connect() as conn:
-        stale = find_stale(*load(conn, books, vols))
+        loaded = load(conn, books, vols)
+        stale = find_stale(*loaded)
+    recs: list[dict] = []
+    checked: list[dict] = []
+    if not pending_only and packs:
+        if recount and not books:
+            print("--recount 要和 --book 一起给（整库下包太慢）", file=sys.stderr)
+            return 2
+        recs, checked = find_recount(loaded[0], force=recount)
     if pending_only:
-        stale = {"lists": stale["lists"], "packs": [], "rounds": []}
+        stale = {"lists": stale["lists"], "packs": [], "rounds": [], "fill": []}
     if vols and stale["rounds"]:
         # 迭代轮次是整书汇总，只看几册会误判「本轮到齐」；按册补时不收，等不带 --vol 的定时对账
         print(f"（给了 --vol：迭代轮次 {len(stale['rounds'])} 轮是整书汇总，这次不收）")
         stale = {**stale, "rounds": []}
-    n = sum(len(v) for v in stale.values())
-    print(f"落后：线上单 {len(stale['lists'])} 册、包口径 {len(stale['packs'])} 册、迭代轮次 {len(stale['rounds'])} 轮")
-    for kind in ("lists", "packs", "rounds"):
+    n = sum(len(v) for v in stale.values()) + len(recs) + len(checked)
+    print(f"落后：线上单 {len(stale['lists'])} 册、包口径 {len(stale['packs'])} 册、迭代轮次 {len(stale['rounds'])} 轮、"
+          f"顶层列 {len(stale['fill'])} 册、局部页包重数 {len(recs)} 册（查过无事 {len(checked)} 册）")
+    for kind in ("lists", "packs", "rounds", "fill"):
         for s in stale[kind][:30]:
             print(f"  [{kind}] {json.dumps(s, ensure_ascii=False)}")
+    for s in recs[:30]:
+        print(f"  [recount] {json.dumps(s, ensure_ascii=False)}")
     if not fix or not n:
-        return 1 if n else 0
+        return 1 if n - len(checked) else 0
     results: dict[str, dict] = {}
     if stale["lists"]:
         results["lists"] = fix_lists(stale["lists"])
     if stale["packs"] and packs:
         results["packs"] = fix_packs(stale["packs"])
+    if recs:
+        results["recount"] = fix_recount(recs)       # 先重数：它会把顶层列一并写对，下面的 fill 再对一遍
+    if checked:
+        results["checked"] = fix_checked(checked)
+    if stale["fill"] or recs or stale["packs"]:
+        with connect() as conn:
+            again = find_stale(*load(conn, books, vols))
+        if again["fill"]:
+            results["fill"] = fix_fill(again["fill"])
     if stale["rounds"]:
         # 包口径刚补完就重新对一次，这样同一次运行里轮次也能收
         with connect() as conn:
@@ -299,10 +448,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fix", action="store_true", help="补落后的；不给只报告")
     ap.add_argument("--no-packs", action="store_true", help="不重算包口径（慢，要下包）")
     ap.add_argument("--pending-only", action="store_true", help="只对待审数（open 条目数＋最后变更时间），执行方定时对账后顺手跑")
+    ap.add_argument("--recount", action="store_true", help="给定 --book（可加 --vol）范围内有 main 包的册全部下包重数（全册格数／待审／人裁格）")
     a = ap.parse_args(argv)
     if a.vol and not a.book:
         ap.error("--vol 要和 --book 一起给（不同书的册号会撞）")
-    return run(a.book, a.fix, not a.no_packs, a.pending_only, a.vol)
+    return run(a.book, a.fix, not a.no_packs, a.pending_only, a.vol, a.recount)
 
 
 if __name__ == "__main__":

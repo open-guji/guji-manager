@@ -14,7 +14,7 @@ def mk(root, book, pages):
 
 def test_count(tmp_path):
     mk(tmp_path, "vol1", [[True, True, False], [False, True]])
-    assert PS.count(tmp_path, "vol1") == {"cells": 5, "review": 2, "pages": 2}
+    assert PS.count(tmp_path, "vol1") == {"cells": 5, "review": 2, "judged": 0, "pages": 2}
     assert PS.count(tmp_path, "nope") is None
     (tmp_path / "vol1" / "seed_admit" / "p009.json").write_text("{坏", encoding="utf-8")
     assert PS.count(tmp_path, "vol1") is None       # 有一页读不了，数不准就不写
@@ -90,7 +90,7 @@ def test_partial_page_pack_not_written(tmp_path, monkeypatch):
     st = PS.count(tmp_path, "vol1")
     assert PS.partial(st, 3) and not PS.partial(st, 1) and not PS.partial(st, None)
     monkeypatch.setenv("GUJI_DATA_SQLITE", "x")
-    monkeypatch.setattr(PS, "human_ruled_keys", lambda b: set())
+    monkeypatch.setattr(PS, "human_ruled_keys", lambda b, **k: set())
     called = []
     import guji_manager.online_lists as OL
     monkeypatch.setattr(OL, "board_ident", lambda *a, **k: called.append(1) or ("b", "01"))
