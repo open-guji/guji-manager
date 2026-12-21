@@ -97,6 +97,21 @@ def add_parser(sub) -> None:
     pm.add_argument("--pages", default="", help="只查这些页")
     pm.add_argument("--out", default="", help="命中清单 TSV 输出（缺省不写）")
 
+    au = ss.add_parser("audit", help="首跑出口自检（标 main 前）：列首尾截字、all_cut 并格、wide_col、seam、T3、premain、cut-gate≥0.8 一次跑完，出分档报告＋叠框图；"
+                       "有 P0 命中报「不建议标 main」（不硬拦，--strict 才退出 3）；零命中与没扫分开写（P0-G）")
+    au.add_argument("books", nargs="+", help="册 id")
+    au.add_argument("-w", "--workspace", default="", help="书的工作区（缺省取 GUJI_WORKSPACE）")
+    au.add_argument("--products", default="", help="产物根（缺省取 GUJI 的 products 根；候选包先 guji products pack fetch --to <根>）")
+    au.add_argument("--images", default="", help="原图根（<根>/<册>/<页>.png；缺省 <工作区>/data_full）")
+    au.add_argument("--pages", default="", help="只查这些页")
+    au.add_argument("--scanners", default="", help="逗号分隔，缺省全部：tail_overrun,all_cut,wide_col,seam,t3,premain,cellq")
+    au.add_argument("--allow", default="", help="premain 放行清单 TSV（同 seg premain --allow）")
+    au.add_argument("--out", default="", help="报告目录（缺省 <工作区>/seg-audit/<UTC 时间>）：report.md、hits.tsv、summary.json、overlay/")
+    au.add_argument("--overlays", type=int, default=40, help="最多出几张叠框图（P0 优先；0＝不出）")
+    au.add_argument("--cv-root", default="", help="cv 仓根（要 scripts/cellq_scan.py；缺省找 GUJI_CV_ROOT、已装 cv、/opt/guji-cv-seed）")
+    au.add_argument("--cells-tsv", default="", help="pending-stats 的 cells.tsv：给了就按本次 cellq 算待审里的切分类占比（P-SEG／P-MISS）")
+    au.add_argument("--strict", action="store_true", help="有 P0 命中退出 3（缺省只报告，退出 0；一页都没读到永远退出 2）")
+
     rc = ss.add_parser("reconcile", help="待审切分类 ↔ seg check 列清单按列对账：盲区（待审标切分、seg check 没报）、放行漏（seg check 报了、该列无待审）、别的原因压着；只读")
     rc.add_argument("book", help="册 id")
     rc.add_argument("--check", required=True, help="guji seg check 的输出目录（里面要有列清单.tsv）")
@@ -178,6 +193,8 @@ def cmd_seg(args) -> None:
         _cmd_unpin(args)
     elif args.seg_cmd == "hardgate":
         _cmd_hardgate(args)
+    elif args.seg_cmd == "audit":
+        _cmd_audit(args)
 
 
 def _cmd_hardgate(args) -> None:
@@ -411,6 +428,53 @@ def _cmd_premain(args) -> None:
     n = len({(r[0], r[1], r[2]) for r in rows})
     print(f"seg premain：{'、'.join(args.books)} 命中 {len(rows)} 条（{n} 列）" + ("，不许标 main；看图确认无害的列写进 --allow 清单" if rows else "，通过"))
     raise SystemExit(3 if rows else 0)
+
+
+def _cmd_audit(args) -> None:
+    import datetime
+    from . import seg_audit as SA, seg_check, seg_premain
+    ws = _use_ws(args) or Path(".").resolve()
+    if args.products:
+        root = Path(args.products)
+    else:
+        from ._cv import products_root
+        root = Path(products_root())
+    scanners = tuple(x for x in args.scanners.split(",") if x) or SA.SCANNERS
+    bad = [x for x in scanners if x not in SA.SCANNERS]
+    if bad:
+        raise SystemExit(f"❌ seg audit：不认识的扫描器 {bad}（有：{','.join(SA.SCANNERS)}）")
+    out = Path(args.out) if args.out else ws / "seg-audit" / datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out.mkdir(parents=True, exist_ok=True)
+    images = Path(args.images) if args.images else ws / "data_full"
+    pages = seg_check.parse_pages(args.pages) if args.pages else None
+    res = SA.audit(args.books, root, ws, images=images, scanners=scanners, pages=pages, allow=seg_premain.load_allow(args.allow or None),
+                   cv_root=args.cv_root or None, workdir=out, cq_pages=args.pages)
+    empty = [v for v in args.books if all(c["status"] == "skipped" for c in res["coverage"][v].values())]
+    if empty:
+        print(f"❌ seg audit：{'、'.join(empty)} 的扫描器全部没扫成（读错包根 {root}、册名对不上或包没取下来）——不能算通过", file=sys.stderr)
+        for v in empty:
+            for s_, c in res["coverage"][v].items():
+                print(f"   {v} {s_}：{c['why']}", file=sys.stderr)
+        raise SystemExit(2)
+    split = None
+    if args.cells_tsv:
+        from . import pending_stats as PS
+        rows = PS.read_cells_tsv(Path(args.cells_tsv))
+        PS.attach_cq(rows, PS.load_cq(out, args.books))
+        split = PS.seg_split([r for r in rows if PS.vol_key(r["vol"]) in {PS.vol_key(v) for v in args.books}])
+    overlays = SA.render_overlays(res, root, images, out, limit=args.overlays) if args.overlays else []
+    SA.write_outputs(res, args.books, out, overlays, split)
+    p0 = [h for h in res["hits"] if h.tier == SA.P0]
+    p1 = [h for h in res["hits"] if h.tier == SA.P1]
+    skipped = sorted({f"{v}:{s_}" for v, d in res["coverage"].items() for s_, c in d.items() if c["status"] == "skipped"})
+    print(f"seg audit：{'、'.join(args.books)}：P0 {len(p0)} 条（{len({(h.vol, h.page, h.col) for h in p0})} 列）、P1 {len(p1)} 条 → {out}/report.md")
+    if skipped:
+        print(f"⚠ 没扫（不是零命中）：{'、'.join(skipped)}（原因见报告「覆盖」表）")
+    if p0:
+        print("✗ 不建议标 main：P0 命中见报告；看图确认后钉子／修算法，无害的 premain 列写进 --allow")
+    else:
+        print("✓ 无 P0 命中" + ("（但有没扫的项，不能当全过）" if skipped else ""))
+    raise SystemExit(3 if (p0 and args.strict) else 0)
 
 
 def _cmd_align_gate(args) -> None:
