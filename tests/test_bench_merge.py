@@ -1,7 +1,5 @@
 """guji bench merge：页段单合成一条整册结果（cv 的 merge_results 用假的）。"""
 import json
-import sys
-import types
 from argparse import Namespace
 
 import pytest
@@ -23,13 +21,12 @@ def _setup(monkeypatch, jobs):
         def __call__(self, fn, jid, *a):
             return jobs.get(jid)
     monkeypatch.setattr(JS, "DB", DB)
-    mod = types.ModuleType("open_guji_cv.eval.benches.cut")
+    from guji_manager import _cv
 
     def merge_results(dirs, out):
         out.mkdir(parents=True, exist_ok=True)
         (out / "result.json").write_text(json.dumps(_job(0)["results"][0]["data"]["result"]), encoding="utf-8")
-    mod.merge_results = merge_results
-    monkeypatch.setitem(sys.modules, "open_guji_cv.eval.benches.cut", mod)
+    monkeypatch.setattr(_cv, "cut_merge_results", merge_results, raising=False)
 
 
 def test_merge_ok(monkeypatch, tmp_path, capsys):

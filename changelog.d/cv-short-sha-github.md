@@ -1,1 +1,0 @@
-- PATCH（12-20，GM2）：`guji_jobs submit --cv` 认短提交——本机没有 cv 仓（云端会话）时用 GitHub API 展开成 40 位（带环境里的 GH_TOKEN／GITHUB_TOKEN）；仍查不到才报找不到。

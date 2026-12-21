@@ -28,6 +28,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "decision_submit_input": ("datastore.client", "decision_submit_input"),
     # 候选字线（CV3 2026-11-28）：`guji audit cands`
     "glyph_candidate_mod": ("steps.glyph_candidate", None),
+    "cut_merge_results": ("eval.benches.cut", "merge_results"),   # cut-2d 页段结果合并（cv 5884d81b／v0.11.41 起）：guji bench merge
     "bench_mod": ("eval.bench", None),   # benchmark 统一接口（cv #2083，`guji bench`）
     "frozen_pack_mod": ("eval.frozen_pack", None),   # 按步冻结包（cv #2379，12-01）：bench 起跑前取包、has_step
     "context_rank_mod": ("steps.context_rank", None),
