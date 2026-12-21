@@ -630,8 +630,23 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False):
             out.append((m[1], m[2], f"{r['old']}「{oc}」"))
             cols[(m[1], m[2])] += 1
             pages[m[1]] += 1
-    hard = [t for pg, cl, t in out if cols[(pg, cl)] >= 3 or pages[pg] >= 4]
-    soft = [t for pg, cl, t in out if not (cols[(pg, cl)] >= 3 or pages[pg] >= 4)]
+    # 整页净少 ≥3 格才算真丢：旧列整列被重读成另一行字（汉书 01 页 37 第 8 列「曰敘飼岡考曰奴祖」→「前漢書敘例考證」）格数持平，不拦
+    old_n, new_n = collections.Counter(), collections.Counter()
+    for r in rows:
+        if r.get("old"):
+            mo = _CELL_RE.match(r["old"])
+            if mo:
+                old_n[mo[1]] += 1
+    for a, _x in _chars(new_char):
+        mn = _CELL_RE.match(a)
+        if mn:
+            new_n[mn[1]] += 1
+    def _is_hard(pg, cl):
+        if cols[(pg, cl)] >= 8:      # 一列里一口气没了 8 格以上：整列丢（全唐文 040 第 93 页 21 格），不看页净数（新包可能多出别的列）
+            return True
+        return (cols[(pg, cl)] >= 3 or pages[pg] >= 4) and old_n[pg] - new_n[pg] >= 3
+    hard = [t for pg, cl, t in out if _is_hard(pg, cl)]
+    soft = [t for pg, cl, t in out if not _is_hard(pg, cl)]
     return (hard, soft) if split else hard
 
 

@@ -646,5 +646,13 @@ def test_lost_chars_blocks_unfound_and_allows_merged():
     assert bt.lost_chars(rows, nc) == []                       # 零星一格：放行
     hard, soft = bt.lost_chars(rows, nc, split=True)
     assert soft == ["5:2:9「甲」"] and not hard
-    col = [{"old": f"5:2:{i}", "new": None, "kind": "删", "oc": "甲", "nc": None} for i in (9, 10, 11)]
-    assert len(bt.lost_chars(col, nc)) == 3                    # 同列 3 格：拦
+    col = [{"old": f"5:2:{i}", "new": None, "kind": "删", "oc": "甲", "nc": None} for i in (9, 10, 11, 12)]
+    assert len(bt.lost_chars(col, nc)) == 4                    # 同列 3 格且整页净少 ≥3：拦
+    nc2 = {"pages": [{"columns": [{"cells": [{"a": f"5:3:{i}", "c": "丁"} for i in range(1, 6)]}]}]}
+    assert bt.lost_chars(col, nc2) == []                       # 整页格数持平（旧列被重读成别的字）：放行
+
+
+def test_lost_chars_whole_column_blocks_even_if_page_count_equal():
+    nc = {"pages": [{"columns": [{"cells": [{"a": f"5:3:{i}", "c": "丁"} for i in range(1, 30)]}]}]}
+    rows = [{"old": f"5:2:{i}", "new": None, "kind": "删", "oc": "甲", "nc": None} for i in range(1, 10)]
+    assert len(bt.lost_chars(rows, nc)) == 9
