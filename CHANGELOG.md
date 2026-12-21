@@ -9,6 +9,13 @@
 
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
+
+## [0.8.43] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。心跳可选列定时重查（补列后能自己写上）；char ingest AI 级「不对」出 not_a_char 事件。
+- PATCH（12-21，GM2，CV2/CV4）：`review-pages char ingest --level ai` 对点了「不对」的格不再静默剔除，各出一条 confirm＋payload.v=not_a_char（actor=model、level=ai、channel=llm、shape＝被否的字，带格框）；放行闸读到 level=ai 的 not_a_char 退回待审归 CV4。human 级行为不变。
+- PATCH（12-21，GM2）：machine 心跳的可选列（ml_deps／sklearn_ver）缓存「没有列」时隔 120 秒重查：12-20 生产补列后，已在跑的执行方进程一直缓存「无列」，心跳没写这两项。
+
 - PATCH（12-20，GM2，Ops/SGW 建议）：执行机领单前清盘更积极：`GUJI_JOBS_SWEEP_GB` 缺省 8→10（盘余低于它先清各册 cache／products／data_full、长期不用的书仓检出、bench-cache 等）；14 天口径清完仍不够时，再清 2 天没用且无未推内容的别的书仓检出（`GUJI_JOBS_REPO_STALE_DAYS_TIGHT`，下次用到再浅克隆）。cc-C 机跑 roundcheck 时盘余掉到 5.8–6.8G，逼近 5G 门槛。**指纹变更：无**。
 - PATCH（12-20，GM2，SGW）：`guji round-check --collect` 同一册有多张 roundcheck 单（`--pages` 分段交）时，汇总.tsv 每册追加一行「合并」：数值列（回退列、新页级错、人裁掉格、待审、正文待审等）求和，结论＝所有段都成功且都「通过」才「通过」。分段页范围别交叠。**指纹变更：无**。
 

@@ -1,1 +1,0 @@
-- PATCH（12-21，GM2，CV2/CV4）：`review-pages char ingest --level ai` 对点了「不对」的格不再静默剔除，各出一条 confirm＋payload.v=not_a_char（actor=model、level=ai、channel=llm、shape＝被否的字，带格框）；放行闸读到 level=ai 的 not_a_char 退回待审归 CV4。human 级行为不变。
