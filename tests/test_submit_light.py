@@ -103,3 +103,16 @@ def test_opt_cols_recheck_after_added(conn, monkeypatch):
     t0 = time.time()
     monkeypatch.setattr(time, "time", lambda: t0 + SD._OPT_COLS_RECHECK_S + 1)
     assert SD._has_opt_cols(conn) is True
+
+
+def test_reap_stops_zombie_workers(conn):
+    """reaper 收回过期领单时，把挂着该单的 busy worker 置 stopped；无进行中领单、24h 没报到的僵尸行一并清（SCADA 12-21）。"""
+    conn.batch([
+        ("INSERT INTO job (id, kind, book, spec, spec_hash, status, attempts, max_attempts, submitted_by) VALUES (1,'rerun','b','{}','h','running',1,3,'t')", []),
+        ("INSERT INTO worker (name, state, job_id) VALUES ('w-lost','busy',1),('w-ok','idle',NULL),('w-old','busy',NULL)", []),
+        ("UPDATE worker SET seen_at = '2020-01-01T00:00:00.000Z' WHERE name = 'w-old'", []),
+        ("INSERT INTO attempt (job_id, n, worker, session, lease_until) VALUES (1,1,'w-lost','s','2020-01-01T00:00:00.000Z')", []),
+    ])
+    SD.reap(conn)
+    st = {r["name"]: (r["state"], r["job_id"]) for r in conn.q("SELECT name, state, job_id FROM worker")}
+    assert st == {"w-lost": ("stopped", None), "w-ok": ("idle", None), "w-old": ("stopped", None)}

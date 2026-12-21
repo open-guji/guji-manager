@@ -238,6 +238,15 @@ def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
          " RETURNING id", [t]),
         (_ev("id", "NULL", "reap", "warn", "'依赖的任务没成功，不跑'", "FROM job WHERE mark = ?1 AND status = 'blocked'"),
          [t]),
+        # 收回过期领单的同时，把那台执行方（还显示 busy、挂着已收回单的）置 stopped、清 job_id；没有进行中领单、24 小时没报到的僵尸行一并清
+        # （SCADA 12-21：63 行 >24h 无租约的 worker 行手工置 stopped；它们醒来再报到时 worker_seen 会改回 idle/busy，不会误杀活机）。
+        # 必须放在最后：claim 批按 len(stmts) 取偏移，reap 返回值读的是 0..4 号
+        ("UPDATE worker SET state = 'stopped', job_id = NULL,"
+         " note = coalesce(note, '') || CASE WHEN note IS NULL OR note = '' THEN '' ELSE '；' END || '租约过期收回，自动置 stopped'"
+         " WHERE state <> 'stopped'"
+         " AND NOT EXISTS (SELECT 1 FROM attempt x WHERE x.worker = worker.name AND x.finished_at IS NULL)"
+         " AND (name IN (SELECT worker FROM attempt WHERE mark = ?1)"
+         f"      OR seen_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')) RETURNING name", [t]),
     ]
 
 
