@@ -10,6 +10,12 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.45] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。guji bench merge 合并页段 bench 单（脉经 cut-2d）；jobs --cv 认短提交。
+- PATCH（12-21，GM2）：`guji bench merge <单号> <单号>… [--publish [--baseline]] [--out 目录]`：页段分开跑的 bench 单（如脉经 cut-2d `--arg pages=…`）取各段 result 与逐条明细，调 cv 的 `cut.merge_results` 合成一条整册结果并可发布（标基线仍只收正式版 cv）。要 cv 5884d81b 起。
+- PATCH（12-21，GM2）：`guji_jobs submit --cv` 认短提交——本机没有 cv 仓（云端会话）时用 GitHub API 展开成 40 位（带环境里的 GH_TOKEN／GITHUB_TOKEN）；仍查不到才报找不到。
+
 ## [0.8.44] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。uid verify 加页末行时间自检。
