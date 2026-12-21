@@ -1190,14 +1190,12 @@ def cmd_show(a) -> None:
 def cmd_merge(a) -> None:
     """页段分开跑的 bench 单（如 cut-2d `--arg pages=…`）合成一条整册结果：取各段单的 result 与逐条明细，
     调 cv 的 `cut.merge_results`；`--publish` 写进 bench_runs（`--baseline` 另要正式版 cv）。要求各段 cv 带合并入口（cv 5884d81b 起）。"""
-    import importlib
     from ..jobs import items as bench_items
     from .._cv import jobs_store as JS
     try:
-        cut = importlib.import_module("open_guji_cv.eval.benches.cut")
-        merge_results = cut.merge_results
+        from .._cv import cut_merge_results as merge_results
     except (ImportError, AttributeError):
-        sys.exit("✗ 本机 cv 没有 cut.merge_results（cv 5884d81b 起才有）：换新 cv 再合")
+        sys.exit("✗ 本机 cv 没有 cut.merge_results（v0.11.41 起才有）：换新 cv 再合")
     db = JS.DB()
     root = Path(a.out or "bench-results") / "merge" / time.strftime("%Y%m%dT%H%M%S")
     dirs = []
