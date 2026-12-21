@@ -56,7 +56,7 @@ STEP_OF: dict[str, str] = {c: s for s, (_, _, cs) in STEPS.items() for c in cs}
 
 #: 不属于哪一步的公共命令：直接 `guji <命令>`，不加步前缀。
 PUBLIC: tuple[str, ...] = (
-    "db", "version", "archive", "snap", "central-gc", "datastore", "console",
+    "db", "version", "vol-key", "archive", "snap", "central-gc", "datastore", "console",
     "uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold",     # sheldon 12-03 17:35 从第二步挪出
 )
 

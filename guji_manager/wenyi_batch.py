@@ -66,6 +66,28 @@ def _auto_cand(c: dict, groups: list[str]) -> str:
     return ""
 
 
+def _resolve_vol(bt: Path, v) -> str:
+    """cells.json 的册号写 `8` 而书文本是 `08.char.json`（或反过来）：按 volkey 的口径找到真实文件名，找不到抛 SystemExit。
+
+    先试原样，再试补零的册键，最后按数值比（`vol8`／`08`／`008`）扫目录——不再因 `/8` 找不到文件。"""
+    from . import volkey
+    v = str(v)
+    if (bt / f"{v}.char.json").exists():
+        return v
+    try:
+        cands = [volkey.r2_key(v), volkey.r2_key(v, 3)]
+    except ValueError:
+        cands = []
+    for c in cands:
+        if (bt / f"{c}.char.json").exists():
+            return c
+    for f in sorted(bt.glob("*.char.json")):
+        stem = f.name[:-len(".char.json")]
+        if volkey.label_key(stem) == volkey.label_key(v):
+            return stem
+    raise SystemExit(f"书文本里找不到册 {v!r} 的 {v}.char.json（试过 {cands}）")
+
+
 def prep(a) -> int:
     d = Path(a.dir); d.mkdir(parents=True, exist_ok=True)
     bt = Path(a.book_text)
@@ -76,7 +98,7 @@ def prep(a) -> int:
     except Exception as e:  # cv 读口／文件读不到：只认显式 cand
         print(f"⚠ 读不到登记字组（{e}），只认 cells.json／--cand 给的候选", file=sys.stderr); groups = []
     for c in cells:
-        v = c["vol"]
+        v = c["vol"] = _resolve_vol(bt, c["vol"])
         # cell 要「册:页:列:格」（pending-stats 的 cells.tsv 只有「页:列:格」，2026-12-14 全唐文汩汨试跑踩坑）
         n_colon = str(c["cell"]).count(":")
         if n_colon == 2:

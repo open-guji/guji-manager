@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
-__all__ = ["display", "label_key", "number_key", "r2_key", "resolve", "same_volume"]
+__all__ = ["display", "label_key", "number_key", "only_arg", "parse_vol_spec", "r2_key", "resolve", "same_volume"]
 
 
 # ---------------------------------------------------------------- 1. 比较键
@@ -82,3 +82,63 @@ def display(vol, books: Mapping | Iterable | None = None) -> str:
         if hit is not None:
             return hit
     return str(vol)
+
+
+# ---------------------------------------------------------------- 4. 册号入口（命令行／发站统一用这里补零）
+
+def parse_vol_spec(spec, width: int | None = None) -> list[str]:
+    """命令行册号写法 → R2 册键列表（去重、按数值排序）。
+
+    认 `8`、`08`、`vol8`、`1-9`、`01-09`、`1,3,20-22`、全角逗号／顿号／空格分隔；个位册自动补零
+    （`/8` 报「一章都没有」的老坑，WYG 12-17 实测，12-20 P0-F 起所有入口走这里）。
+    `width` 给全书册数的位数（全唐文 248 册传 3）；没给时 `r2_key` 的口径（已补零的原样，别的补两位）。
+    认不出数字抛 ValueError。"""
+    out: dict[int, str] = {}
+    toks = [t for t in re.split(r"[,，、;；\s]+", str(spec or "")) if t]
+    for t in toks:
+        m = re.fullmatch(r"(?:vol)?0*(\d+)\s*[-~－—]\s*(?:vol)?0*(\d+)", t, flags=re.I)
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            if a > b:
+                raise ValueError(f"册范围倒了：{t!r}")
+            for n in range(a, b + 1):
+                out[n] = r2_key(str(n), width)
+            continue
+        key = r2_key(t, width)
+        out[int(label_key(t))] = key
+    return [out[n] for n in sorted(out)]
+
+
+def only_arg(book_id: str, vols, width: int | None = None) -> str:
+    """发站 workflow `inputs[only]` 的值：`<书ID>/<两位册号>,…`（册号一律补零，同一时刻多册合并成一条）。
+
+    `vols` 可以是 `parse_vol_spec` 认的字符串，也可以是册号列表；也可以是 `{书ID: 册串}` 多书合并。"""
+    if isinstance(vols, Mapping):
+        return ",".join(only_arg(b, v, width) for b, v in vols.items())
+    seq = parse_vol_spec(",".join(map(str, vols)) if not isinstance(vols, str) else vols, width)
+    return ",".join(f"{book_id}/{v}" for v in seq)
+
+
+# ---------------------------------------------------------------- 5. 命令 `guji vol-key`
+
+def add_parser(sub):
+    p = sub.add_parser("vol-key", help="册号写法 → 两位册键；给 --book-id 就同时打印发站 inputs[only] 的值（个位册自动补零）")
+    p.add_argument("spec", help="如 8,10-12 或 vol8（个位册自动补零）")
+    p.add_argument("--book-id", help="书 ID；给了就打印 only 参数 `<书ID>/<册键>,…`")
+    p.add_argument("--width", type=int, help="全书册数的位数（全唐文 3）；缺省两位")
+    return p
+
+
+def _cmd(a) -> int:
+    try:
+        keys = parse_vol_spec(a.spec, a.width)
+    except ValueError as e:
+        print(f"❌ vol-key：{e}")
+        return 2
+    print(",".join(keys))
+    if a.book_id:
+        print(only_arg(a.book_id, keys, a.width))
+    return 0
+
+
+COMMANDS = {"vol-key": (add_parser, _cmd)}

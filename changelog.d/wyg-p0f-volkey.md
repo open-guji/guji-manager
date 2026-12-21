@@ -1,0 +1,1 @@
+- PATCH（12-21，WYG 后汉书线 P0-F）：册号入口统一走 `volkey`——新增 `volkey.parse_vol_spec`／`only_arg` 与命令 `guji vol-key 8,10-12 --book-id <书ID>`（个位册自动补零，打印发站 inputs[only]）；`pending-stats --vols`、`final-review --vols` 认 `vol08`／`8`／全角逗号；`wenyi-batch prep` 的 cells.json 册号写 8／08／065 都能找到 `<册>.char.json`。指纹不变（只动 manager 命令）。
