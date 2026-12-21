@@ -417,4 +417,9 @@ def verify(led: Ledger) -> list[str]:
             lost = sorted({int(v) for v in a["map"].values()} - keep - gone)
             if lost:
                 errs.append(f"第 {pg} 页 {a['id']} → {b['id']}：{len(lost)} 个 u 没有去处 {lost[:5]}")
+    for pg, ds in by_page.items():       # 末行必须是同页 ts 最大的：旧行被合并追加到文件尾会让账错取旧切分（MBJ 册1 p113，12-16）
+        newest = max(d.get("ts") or "" for d in ds)
+        if (ds[-1].get("ts") or "") < newest:
+            errs.append(f"第 {pg} 页末行 {ds[-1]['id']}（ts {ds[-1].get('ts')}）比同页更晚的行（ts {newest}）早："
+                        f"旧行排在文件尾，现行被错取；按 ts 稳定排序后重压缩（见 memory uid-ledger-tail-order）")
     return errs
