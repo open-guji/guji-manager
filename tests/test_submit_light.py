@@ -213,3 +213,21 @@ def test_run_one_detach_and_wait(monkeypatch, tmp_path):
     g.write_text('#!/bin/sh\necho "#9 没领到：同册互斥"\nexit 3\n')
     assert cli._run_one_detach(9, None) == 0
     assert cli._run_one_wait(9, 0.5) == 3
+
+
+def test_run_one_detach_reports_failure_when_child_dies(monkeypatch, tmp_path, capsys):
+    """后台进程一起来就死、日志为空：--detach 不能装作成功，要返回非零并把日志末尾和改用前台的办法打出来。"""
+    import os
+    import stat
+    from guji_manager.jobs import cli, runner
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    g = bin_ / "guji"
+    g.write_text("#!/bin/sh\nexit 0\n")
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("GUJI_RUNONE_START_WAIT_S", "2")
+    monkeypatch.setattr(runner, "HOME", tmp_path / "home")
+    assert cli._run_one_detach(55, None) == 1
+    out = capsys.readouterr().out
+    assert "后台起不来" in out and "改用前台" in out
