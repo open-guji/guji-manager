@@ -98,3 +98,20 @@ def test_short_row_cell_grown_back():
     assert sp.scan_page(_col(chars), None) == []            # 没给 row_segment 不查
     chars2 = chars[:-1] + [_c(9, 66)]                       # 字块没长回来＝本来就矮（一、列尾残格）
     assert sp.scan_page(_col(chars2), None, rs) == []
+
+
+def test_short_flat_glyph_yi_not_reported():
+    """P0-C（12-21）：一横的字（「一」，字块宽／高 ≥ 2）行线格矮、字块也矮，不报 SHORT（汉书 12:67:8、39:2:2、42:36:2 一类，实扫 54 条里 49 条）；
+    真 SHORT（32:131:2「侯」字块 107×123，宽高比 1.15）照报。"""
+    chars = [_c(i, 116, width=120) for i in range(1, 9)] + [_c(9, 39, width=122)]     # 「一」：格高 21，块 39×122
+    rs = {"cells": {"columns": [{"col": 1, "cells": [{"slot": i, "kind": "char", "y0": 0, "y1": 116} for i in range(1, 9)]
+                                + [{"slot": 9, "kind": "char", "y0": 1000, "y1": 1021}]}]}}
+    assert sp.scan_page(_col(chars), None, rs) == []
+    chars_real = chars[:-1] + [_c(9, 107, width=123)]
+    rs_real = {"cells": {"columns": [{"col": 1, "cells": rs["cells"]["columns"][0]["cells"][:-1]
+                                      + [{"slot": 9, "kind": "char", "y0": 1000, "y1": 1063}]}]}}
+    hits = sp.scan_page(_col(chars_real), None, rs_real)
+    assert [h[1] for h in hits] == ["SHORT"]
+    # 没有宽度数据时不放过：照旧按高度判
+    chars_nowidth = chars[:-1] + [_c(9, 107)]
+    assert [h[1] for h in sp.scan_page(_col(chars_nowidth), None, rs_real)] == ["SHORT"]

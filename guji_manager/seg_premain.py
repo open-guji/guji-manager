@@ -8,6 +8,9 @@
 3. INK_BLANK 判空的正文格墨比 ≥ 0.10（有墨被判空：贴框的「二」、叠连字被并进邻格后留的空格）。
 4. SHORT   row_segment 格高 ≤ 0.6 × 本列正文格高中位、cell_shrink 之后字块却长回 ≥ 1.5 × 格高（行线落在字里面、字压进邻格；
    TALL 只看收缩后的字块高，这类格收缩后高度正常，TALL 查不到。GUJI-792 第6项，汉书 32:131:2 第9格「侯」格高 63px、字块 107px）。
+   **扁块不报**（12-21 WYG P0-C）：字块宽／高 ≥ `SHORT_FLAT_ASPECT`（2.0）是一横的字（「一」「二」、断句横），字身本来就矮，
+   行线格矮是对的；汉书 53 册实扫 54 条 SHORT 命中里 49 条是这类（宽高比 2.7–3.8、块高 0.3–0.5× 中位），真 SHORT（32:131:2、32:181:5、52:127:8、53:6:3）
+   字块长回近整字、宽高比 1.0–1.3。
 
 放行清单 TSV：每行 `册<TAB>页<TAB>列[<TAB>原因]`（页或列写 * 通配），已看图确认无害的列放这里。
 为什么是绝对检查：`guji seg gate` 只拦回退，main 里已有的老错、新增而不更坏的错它都不报，格高异常因此一直漏。
@@ -24,6 +27,7 @@ SLIVER_RATIO = 0.4   # INK_BLANK 只查高度够得上一个字的空格；框�
 MIN_CELLS = 4
 SHORT_RATIO = 0.6    # SHORT：row_segment 格高 ≤ 本列中位 × 此值
 SHORT_GROW = 1.5     # SHORT：cell_shrink 字块高 ≥ 格高 × 此值（光是矮不报：列尾残格、「一」字格本来就矮）
+SHORT_FLAT_ASPECT = 2.0   # SHORT：字块宽／高 ≥ 此值＝一横的字（「一」「二」），不报
 
 
 def load_allow(path: str | Path | None) -> set[tuple[str, str, str]]:
@@ -45,6 +49,12 @@ def _body(y: dict) -> bool:
     # 字头大字并格（cv row_segment big_head，字典类刻本）本来占 2 格高：不进「正文格高中位」、不报 TALL
     return (y.get("slot", 0) > 0 and not y.get("sub") and y.get("step3_kind") != "jiazhu"
             and "big_head" not in (y.get("flags") or []))
+
+
+def _flat(y: dict) -> bool:
+    """字块扁（宽／高 ≥ SHORT_FLAT_ASPECT）：一横的字（「一」「二」），字身本来就矮。没有宽度数据当不扁。"""
+    h, w = y.get("height") or 0, y.get("width") or 0
+    return h > 0 and w / h >= SHORT_FLAT_ASPECT
 
 
 def _raw_heights(row_segment: dict | None) -> dict[tuple[int, int], float]:
@@ -74,7 +84,8 @@ def scan_page(cell_shrink: dict, align_ref: dict | None, row_segment: dict | Non
                 hits.append((c["col"], "TALL", f"格{y['slot']} 高 {y['height']:.0f}＝{y['height'] / med:.2f}×中位 {med:.0f}"))
             elif (y.get("cell_type") != "empty" and (c["col"], y.get("slot")) in raw
                   and raw[(c["col"], y["slot"])] <= SHORT_RATIO * med
-                  and y.get("height", 0) >= SHORT_GROW * raw[(c["col"], y["slot"])]):
+                  and y.get("height", 0) >= SHORT_GROW * raw[(c["col"], y["slot"])]
+                  and not _flat(y)):
                 hits.append((c["col"], "SHORT", f"格{y['slot']} 行线格高 {raw[(c['col'], y['slot'])]:.0f}"
                              f"＝{raw[(c['col'], y['slot'])] / med:.2f}×中位 {med:.0f}，收缩后字块高 {y['height']:.0f}"))
             elif (y.get("cell_type") == "empty" and (y.get("ink_ratio") or 0) >= INK_BLANK
