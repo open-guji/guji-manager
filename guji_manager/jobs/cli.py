@@ -105,7 +105,7 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="收轮检查：台账来源，缺省 auto＝交单时从 ai-team main 取最新（本机要有 ai-team 克隆或 gh）；也可给本地 TSV；none 不带")
     s.add_argument("--rc-set", action="append", default=None, metavar="KEY=VAL",
                    help="收轮检查：盖过执行机 workspace.yaml 的 round_check 段（可多次）：seg_defect=true、order=seg,group,lib、cov_min=0.9、lib_min=5")
-    s.add_argument("--rc-allow", default=None, help="收轮检查：seg premain 放行清单 TSV（本地文件，随单带上）")
+    s.add_argument("--rc-allow", default=None, help="收轮检查：放行清单 TSV（本地文件，随单带上；seg premain 与 seg gate 共用，闸只认册页列写死的行）")
     s.add_argument("--rc-body", action="store_true", default=None,
                    help="收轮检查：另出正文口径（按执行机 cv 册 YAML 的 page_kinds 扣非正文页，summary 多 pending_body）；缺省口径不变")
     s.add_argument("--batch", default=None,

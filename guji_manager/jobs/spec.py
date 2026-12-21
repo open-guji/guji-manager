@@ -28,7 +28,7 @@
                     缺省 steps.from=glyph_match、force=false（定字层增量跟进，A32 精校前移 A4，2026-10-30）
 
     roundcheck      kind=roundcheck 用：{"pack": 候选包标签（必给）, "main": "main"｜包标签, "ledger_book": 台账书名,
-                    "ledger": 台账 TSV 全文（交单时从 ai-team main 取、只留本书行）, "ledger_src": 来源, "allow": premain 放行清单 TSV 全文,
+                    "ledger": 台账 TSV 全文（交单时从 ai-team main 取、只留本书行）, "ledger_src": 来源, "allow": 放行清单 TSV 全文（premain 与 seg gate 共用）,
                     "config": 分层配置覆盖 {order, cov_min, lib_min, seg_defect}（盖过执行机 workspace.yaml 的 round_check 段；
                     执行机的 workspace.yaml 是 db pull 落的中心库版本，不是书仓检出的）}。
                     执行方：取 main 包 seg check → 取候选包 seg check → seg gate → seg premain → 待审按 pending_reason 计数归四层，

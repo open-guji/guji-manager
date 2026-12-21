@@ -188,3 +188,36 @@ def test_pair_only_all_known_passes(tmp_path):
     new = _write2(tmp_path / "new", [("01:7:1", "需钉子", {"ALIGN": 2}, 6, "对位串错(pair) 1:2")])
     _, code = sg.run(new, base, tmp_path / "out")
     assert code == 0
+
+
+def test_allow_list_clears_regress_but_only_exact_cols(tmp_path):
+    """看图放行（全上古文 011:110:1，12-21）：旧包整列无格、新包切出后被标 cv丢笔，1× 看图无真错——`--allow`（同 premain 放行清单）
+    写死册页列的行把这一列从回退里拿掉，单列「看图放行」、仍进切分未定；通配行不认；没写的回退照挡；页级错不动。"""
+    base = _write(tmp_path / "base", [("011:5:1", "公用清格")])
+    new = _write(tmp_path / "new", [("011:110:1", "cv丢笔"), ("011:111:2", "需钉子")])
+    allow = tmp_path / "allow.tsv"
+    allow.write_text("# 放行\n册\t页\t列\t原因\n011\t110\t1\t1×看图：夹注双行小注，字框完整\n011\t*\t2\t通配不认\n", encoding="utf-8")
+    d, skipped = sg.read_allow(allow)
+    assert d == {("011", 110, 1): "1×看图：夹注双行小注，字框完整"} and skipped == 1
+    g = sg.gate(sg.read_check(new), sg.read_check(base), [], allow=d)
+    assert g["regress"] == [("011", 111, 2)] and list(g["allowed"]) == [("011", 110, 1)] and g["blocked"]
+    text, code = sg.run(new, base, tmp_path / "out", allow_path=allow)
+    assert code == 3 and "看图放行" in text and "夹注双行小注" in text and "通配不认" not in text
+    meta = json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))
+    assert meta["n_regress"] == 1 and meta["n_allowed"] == 1 and meta["allowed"] == {"011:110:1": "1×看图：夹注双行小注，字框完整"}
+    assert meta["allow_wildcard_ignored"] == 1
+    rows = {(r["页"], r["列"]): r["回退"] for r in csv.DictReader(open(tmp_path / "out" / "切分未定.tsv", encoding="utf-8"), delimiter="\t")}
+    assert rows[("110", "1")] == "看图放行" and rows[("111", "2")] == "是"
+    # 只剩放行列时过
+    ok = _write(tmp_path / "ok", [("011:110:1", "cv丢笔")])
+    assert sg.run(ok, base, tmp_path / "out2", allow_path=allow)[1] == 0
+    assert sg.run(ok, base, tmp_path / "out3")[1] == 3          # 不给清单照旧挡
+
+
+def test_allow_does_not_touch_page_level_error(tmp_path):
+    base = _write(tmp_path / "base", [("01:7:1", "公用清格")])
+    new = _write(tmp_path / "new", [(f"01:7:{c}", "需钉子") for c in range(1, 6)])
+    allow = tmp_path / "allow.tsv"
+    allow.write_text("".join(f"01\t7\t{c}\t看过\n" for c in range(1, 6)), encoding="utf-8")
+    g = sg.gate(sg.read_check(new), sg.read_check(base), [], allow=sg.read_allow(allow)[0])
+    assert g["regress"] == [] and g["bad_pages"] == [("01", 7)] and g["blocked"]
