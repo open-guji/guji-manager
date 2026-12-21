@@ -63,15 +63,18 @@ def machine_add_ml_columns(conn) -> list[str]:
     return add
 
 
-_OPT_COLS_OK: dict[int, bool] = {}
+_OPT_COLS_OK: dict[int, tuple[bool, float]] = {}
+_OPT_COLS_RECHECK_S = 120      # 没有列时隔这么久再查一次（常驻执行方进程里，列后来才补上要能自己发现，12-20 补列后心跳没写的教训）
 
 
 def _has_opt_cols(conn) -> bool:
+    import time
     k = id(conn)
-    if k not in _OPT_COLS_OK:
+    hit = _OPT_COLS_OK.get(k)
+    if hit is None or (not hit[0] and time.time() - hit[1] > _OPT_COLS_RECHECK_S):
         have = {r["name"] for r in conn.q("SELECT name FROM pragma_table_info('machine')")}
-        _OPT_COLS_OK[k] = all(c in have for c in _MACHINE_OPT_COLS)
-    return _OPT_COLS_OK[k]
+        hit = _OPT_COLS_OK[k] = (all(c in have for c in _MACHINE_OPT_COLS), time.time())
+    return hit[0]
 
 
 def _now(conn):

@@ -89,3 +89,17 @@ def test_primary_guard_rows(tmp_path, monkeypatch):
     g = yaml.safe_load((ds / "guards" / "primary.yaml").read_text(encoding="utf-8"))["guards"]
     assert {x["metric"]: x["margin"] for x in g} == {"line_ok_rate": 0.05, "col_exact": 0.02}
     assert m.write_primary_guards(ds, pr, "0.11.34", False) == 0     # 幂等（since 同日同版）
+
+
+def test_opt_cols_recheck_after_added(conn, monkeypatch):
+    """执行方进程里先发现没列、后来列补上了：隔 _OPT_COLS_RECHECK_S 后要能自己发现（12-20 补列后心跳没写）。"""
+    conn.batch([("ALTER TABLE machine DROP COLUMN ml_deps", []), ("ALTER TABLE machine DROP COLUMN sklearn_ver", [])])
+    SD._OPT_COLS_OK.clear()
+    assert SD._has_opt_cols(conn) is False
+    for c in SD._MACHINE_OPT_COLS:
+        conn.batch([(f"ALTER TABLE machine ADD COLUMN {c} TEXT", [])])
+    assert SD._has_opt_cols(conn) is False                      # 还在缓存期
+    import time
+    t0 = time.time()
+    monkeypatch.setattr(time, "time", lambda: t0 + SD._OPT_COLS_RECHECK_S + 1)
+    assert SD._has_opt_cols(conn) is True
