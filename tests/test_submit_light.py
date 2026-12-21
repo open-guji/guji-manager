@@ -149,3 +149,21 @@ def test_cloud_session_id(monkeypatch):
     assert f() == "session_01ABC"
     monkeypatch.setenv("GUJI_SESSION_ID", "session_01XYZ")
     assert f() == "session_01XYZ"
+
+
+def test_job_reap_cli(monkeypatch, capsys):
+    """guji job reap：派单服务定时调用，收回过期领单（派单模式下没有自领机顺带做）。"""
+    import argparse
+    from guji_manager.jobs import cli, store as S
+    calls = []
+
+    class FakeDB:
+        def __call__(self, fn, *a, **k):
+            calls.append(fn)
+            return [(7, "queued")]
+    monkeypatch.setattr(S, "DB", FakeDB)
+    p = argparse.ArgumentParser()
+    cli.fill(p)
+    cli.cmd_job(p.parse_args(["reap"]))
+    out = capsys.readouterr().out
+    assert "收回 #7 → queued" in out and "共收回 1 条" in out and calls == [S.reap]

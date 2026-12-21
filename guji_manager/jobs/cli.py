@@ -174,6 +174,7 @@ def fill(p: argparse.ArgumentParser) -> None:
 
     s = js.add_parser("board", help="把任务整理成表写进后台「重跑任务」栏（progress.metric）；--dry-run 只打印")
     s.add_argument("--dry-run", action="store_true")
+    js.add_parser("reap", help="收回租约过期的领单（失联的单回队列、改写 worker 为 stopped）；派单模式下没有自领机器顺带做，由派单服务定时跑")
     s = js.add_parser("workers", help="列执行方：谁在线、空闲还是在跑哪条")
     s.add_argument("--all", action="store_true", help="连已离线的也列")
 
@@ -771,6 +772,11 @@ def cmd_job(a) -> None:
             for r in t["rows"]:
                 print(f"#{r['id']:<4} {r['status']:<4} {r['bookid']:<10} {r['book']:<6} {r['elapsed']:<8} {r['eta']:<14} {r['config']}")
         print(f"{'（只看，没写）' if a.dry_run else '已写入 progress.metric jobs/board'}：共 {len(t['rows'])} 行")
+    elif act == "reap":
+        done = db(S.reap)
+        for jid, st in done:
+            print(f"收回 #{jid} → {st}")
+        print(f"共收回 {len(done)} 条")
     elif act == "workers":
         rows = db(S.workers)
         for w in rows:
