@@ -1,1 +1,0 @@
-- PATCH（12-21，GM2）：派单模式的机器可「排空」（`machine` 表 enabled=0）＝不自领，只接派来的单：`claim` 对指定单号（`jobs run-one`／`job work --id`）不再因排空返回空，自领仍不领。
