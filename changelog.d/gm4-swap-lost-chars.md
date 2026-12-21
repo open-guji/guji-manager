@@ -1,1 +1,0 @@
-- [PATCH 12-21 GM4] swap book-text：换包删格里的正文字在新包同页相邻格找不到时拦下（「正文字被删」，旧文本不动）；GUJI_SWAP_ALLOW_CHAR_DELETE=1 放行；人裁账：旧格被删、同页同行同字新增格唯一时人裁跟字走；scripts/swap_regress_check.py 换包回退核查

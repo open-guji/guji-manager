@@ -19,6 +19,12 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.57] - 2026-12-21
+
+> 发版说明（WYG 复盘线）：PATCH。带上 round-check 对列几何变页的处理（P1 整册重放轮检不再报「N 列没有列图」）与 swap 正文字被删拦截。
+- [PATCH 12-21 GM4] swap book-text：换包删格里的正文字在新包同页相邻格找不到时拦下（「正文字被删」，旧文本不动）；GUJI_SWAP_ALLOW_CHAR_DELETE=1 放行；人裁账：旧格被删、同页同行同字新增格唯一时人裁跟字走；scripts/swap_regress_check.py 换包回退核查
+- round-check：对照包与候选包 `column_warp` 的 `warped_size` 不同的页（组配置换了切列参数，如 wenyuange@25 的 `column_warp.head_extend`）按换图页处理——对照包这些页不查、闸里结构列不算回退、页级错照挡。原因：对照包列图要按现行配置再生，尺寸对不上（cv StaleRenderError），`seg check` 报「N 列没有列图」拒跑（三国志 14 #30118 3 列、13 #30167 10 列，P1 整册重放，12-21）。
+
 ## [0.8.56] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。run-one --detach／run-one-wait（派单脱离前台时限）；并入 dev 上别线已合片段。
