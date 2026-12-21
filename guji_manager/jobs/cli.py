@@ -874,15 +874,58 @@ def _run_one_detach(jid: int, token: str | None) -> int:
                 return 0
         except ValueError:
             pass
-    argv = [sys.executable, "-m", "guji_manager.cli", "job", "run-one", str(jid)] + (["--token", token] if token else [])
     from shutil import which
+    import shlex
+    import time
     g = which("guji")
     if g:
         argv = [g, "job", "run-one", str(jid)] + (["--token", token] if token else [])
+    else:
+        argv = [sys.executable, "-m", "guji_manager.cli", "job", "run-one", str(jid)] + (["--token", token] if token else [])
+    wait_s = float(os.environ.get("GUJI_RUNONE_START_WAIT_S") or 25)
+
+    def started() -> bool:
+        """进程活着且日志里已有执行方上线（或已打出领不到的结论）才算起来了。"""
+        t_end = time.time() + wait_s
+        while time.time() < t_end:
+            txt = log.read_text(errors="replace") if log.exists() else ""
+            if pidf.exists():
+                try:
+                    alive = _alive(int(pidf.read_text().strip()))
+                except ValueError:
+                    alive = False
+            else:
+                alive = False
+            if alive and ("上线" in txt or "领到" in txt):
+                return True
+            if "没领到" in txt:                      # 已经有结论（领不到）：进程退出也算起来过，交给 wait 报 3
+                return True
+            if pidf.exists() and not alive and txt:
+                return False
+            time.sleep(0.5)
+        return False
+    # 第一招：Popen 新会话组；第二招：setsid -f ＋ nohup（脱离更彻底，防会话收尾时按进程树清理）
     with log.open("w") as f:
         p = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     pidf.write_text(str(p.pid))
-    print(f"#{jid} run-one 已在后台起（pid {p.pid}，日志 {log}）。接着循环调 guji job run-one-wait {jid}，退出码 10 就再调，其余退出码才是结果", flush=True)
+    ok = started()
+    how = "Popen 新会话组"
+    if not ok and which("setsid"):
+        how = "setsid -f ＋ nohup"
+        pidf.unlink(missing_ok=True)
+        cmd = f"echo $$ > {shlex.quote(str(pidf))}; exec nohup {shlex.join(argv)} >> {shlex.quote(str(log))} 2>&1 < /dev/null"
+        with log.open("a") as f:
+            f.write("\n--- 第一招起不来，改 setsid -f ＋ nohup 重起 ---\n")
+        subprocess.run(["setsid", "-f", "sh", "-c", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=20)
+        ok = started()
+    if not ok:
+        txt = log.read_text(errors="replace")[-800:] if log.exists() else ""
+        print(f"#{jid} run-one 后台起不来（两种方式都试了）。日志 {log} 末尾：\n{txt or '（空）'}\n"
+              f"→ 请改用前台：guji job run-one {jid} --token …（会占前台，注意 400 秒时限），并把本条原样报给 GM2", flush=True)
+        return 1
+    pid = pidf.read_text().strip() if pidf.exists() else "?"
+    print(f"#{jid} run-one 已在后台起（{how}，pid {pid}，日志 {log}）。接着循环调 guji job run-one-wait {jid}，退出码 10 就再调，其余退出码才是结果", flush=True)
     return 0
 
 
