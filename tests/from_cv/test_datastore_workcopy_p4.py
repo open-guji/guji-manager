@@ -284,3 +284,28 @@ class _WithSnapshots(_Counting):
         return {}
 
 
+
+
+def test_pull_force_backs_up_unpushed_files(repo, conn, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """WYG 12-20 复盘：pull --force 照旧丢本地未推改动，但先原样备份到数据目录旁，并在 stderr 报清单（seg pin 曾因此丢过两次）。"""
+    from guji_manager.datastore.workcopy import data_dir, pull
+    src, files, cache, c1 = _setup(repo, conn, tmp_path)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    da = data_dir(a)
+    (da / "books" / "pin_unpushed.yaml").write_bytes(b"id: pinned\n")
+    pull(src, a, cache=cache, force=True)
+    assert not (da / "books" / "pin_unpushed.yaml").exists()                     # force 语义不变：本地改动被丢
+    err = capsys.readouterr().err
+    assert "pull --force 丢掉本地" in err and "已备份 1 个" in err
+    bk = [d for d in da.parent.iterdir() if ".pull-backup-" in d.name]
+    assert len(bk) == 1 and (bk[0] / "books" / "pin_unpushed.yaml").read_bytes() == b"id: pinned\n"
+
+
+def test_pull_force_clean_makes_no_backup(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    from guji_manager.datastore.workcopy import data_dir, pull
+    src, files, cache, c1 = _setup(repo, conn, tmp_path)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    pull(src, a, cache=cache, force=True)
+    assert not [d for d in data_dir(a).parent.iterdir() if ".pull-backup-" in d.name]

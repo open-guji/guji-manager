@@ -1165,6 +1165,38 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
         _set_src_ctx(None)
 
 
+def _backup_unpushed(ws_dir: Path, data: Path) -> Path | None:
+    """``pull --force`` 丢本地没推的改动之前，把它们原样备份到 ``<数据目录旁>/.<名>.pull-backup-<时间>/``，并在 stderr 报清单。
+
+    WYG 12-20 复盘：后汉书线 12-19、汉书02线 12-20 各被 ``db pull --force`` 冲掉过一次未推的 seg pin（manual-cells）。
+    force 的语义（丢掉本地改动）不变，只是不再丢了就找不回；备份失败不挡 pull。glyph.db 不导出（不碰库指纹）。"""
+    try:
+        dirty = local_changes(ws_dir, None)
+    except SystemExit:
+        return None                                   # 状态坏了、正是要 force 重建的场合：没法比，不挡
+    except Exception:                                  # noqa: BLE001
+        return None
+    if not dirty:
+        return None
+    home = _local(ws_dir, data)
+    dst = data.parent / f".{data.name}.pull-backup-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    kept = []
+    for rel in dirty:
+        f = home(rel)
+        if f is None:
+            continue                                   # 本地删掉的文件没有东西可备份
+        t = dst / rel
+        try:
+            t.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, t)
+            kept.append(rel)
+        except OSError:
+            pass
+    print(f"⚠️  pull --force 丢掉本地 {len(dirty)} 个未推文件（如 {dirty[:3]}）；已备份 {len(kept)} 个到 {dst}"
+          f"（要找回：把里面的文件拷回数据目录再 guji db sync）", file=sys.stderr)
+    return dst if kept else None
+
+
 def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = False,
           glyph: GlyphHooks | None = None, exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> dict:
     """中心库 → 数据目录。本地有未推的改动就拒绝（``force`` 丢掉）。
@@ -1182,6 +1214,8 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         if dirty:
             raise SystemExit(f"本地有 {len(dirty)} 个文件改了还没推（如 {dirty[:3]}）；"
                              f"先 guji db push，或加 --force 丢掉本地改动")
+    if st is not None and force:
+        _backup_unpushed(ws_dir, data)
     old_base = (st or {}).get("base", {})
     tmp = data.parent / f".{data.name}.pull.tmp"
     if tmp.exists():

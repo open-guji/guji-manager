@@ -1,0 +1,1 @@
+- PATCH（12-20，WYG 复盘 P0-3）：`guji db pull --force` 丢掉本地未推改动之前，先把这些文件原样备份到数据目录旁 `.<名>.pull-backup-<UTC 时间>/`，并在 stderr 报清单与找回办法（拷回数据目录再 `guji db sync`）。force 语义不变；状态损坏（本来就是要 force 重建）或无未推改动时不备份、不挡。起因：后汉书线 12-19、汉书02线 12-20 各被 `pull --force` 冲掉过未推的 seg pin。
