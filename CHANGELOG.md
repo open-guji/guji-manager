@@ -17,6 +17,21 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.47] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。reaper 收回过期领单时置 worker stopped；并带上 dev 上已合的 GM4、WYG 片段。
+- PATCH（12-21，GM2，SCADA）：reaper 收回过期领单时（`store_d1._reap_stmts`），把挂着该单、还显示 busy 的 worker 行置 stopped 并清 job_id；顺带清「无进行中领单、24 小时没报到」的僵尸行（SCADA 12-21 手工清了 63 行）。执行方再报到时 worker_seen 会改回 idle/busy，不会误杀活机。
+- MINOR（12-21，GM4，SCADA 巡检）：`guji-manager progress-sync` 补看板人审率的分母分子——①顶层列 `cells_total`（全册格数）、`human_judged`（现文里人裁过的格数）按 ★main 包统计补写，`stage` 空着时补（有 frozen_version 记 released，其余有 main 包记 pipeline，rough／fine 不覆盖）；标 main（`_promote_from_packs`）和包口径转写时也一并写。②局部页包重数：★main 包里 `seed_admit/`、`char_decide/` 并存（老册局部重跑几页）时，旧版 cv.pack.cells 只数了其中一个目录（史記 03／04／15／22／32／33／38 偏小）→ 自动下包（只解这两步）按并页整册口径重数；新 `--recount --book <书>` 整书强制重数。③`pack_stats.human_ruled_keys` 改读 `text_decision`（12-16 confirm 已切表，读事件日志是空，存包时人裁格全被算成待审）；cv.packs 条目多记 `judged`、`pages`。
+- MINOR（12-20，WYG 复盘 P0-H，用户「P0、P1 都要开，修复永久生效」）：新命令 `guji config lint [<册>…]`（公共命令，只读）逐册查配置**静默无效／冗余**——L1 页开关行已进 `corpus/page_switches.jsonl` 而册配置没写 `page_switches:`（开关一行没生效）、L2 页型缺配套参数（`page_kinds.roster_cols` 缺 `params.row_segment.roster_em`；写了 `period_prior` 缺 `params.column_geometry.period_prior_tol_kinds`）、L3 与下层同值的键（册／基础层抄了组层的值，组升版时旧值压回新值）、L4 册 `cv_version` 低于组配置里写的「要 cv≥X」；L3b（册／基础层压了组层不同值，仅信息）。**每条规则每册都出一行：零命中／命中 n／没扫（写原因，如组副本没拉、没读到页开关表）／不适用**；同样内容的命中合并成「册 01–53」一条；`--rules L1,L4`、`--out 另存 JSON`；退出 1＝有错误级命中、2＝一册都没读到。新命令 `guji start new-book check [<册>…] [--group-min wenyuange@24] [--cv-min 0.11.28]`：开书／首跑清单——组配置已钉且 ≥最低版本、cv_version ≥最低、有参校本时 `params.align_ref.page_pins` 已声明且文件在、借库已定（`groups.glyph` ＋ `glyph_pin`／`glyph_lib.borrow`）、page_switches 声明、config lint 无错误；有未通过项退出 1（skip 不算）。实现在 `guji_manager/config_lint.py`（纯函数，入参是 cv `book_config.layers` 的低→高层列表）与 `cli_config_lint.py`；`_cv` 登记 `group_config_path`。不改任何产物指纹。
+- PATCH（12-21，WYG 汉书02线 P0-C）：`seg premain` 的 SHORT 判据加「扁块不报」——字块宽／高 ≥ 2.0（一横的字「一」「二」，字身本来就矮）不报。汉书 01–53 册实扫 54 条 SHORT 命中，49 条是这类（宽高比 2.7–3.8、块高 0.3–0.5×中位），真 SHORT（32:131:2、32:181:5、52:127:8、53:6:3）宽高比 1.0–1.3，照报。此后「一」字行线格不再进放行单。指纹不变（只动 manager 命令）。
+- MINOR（12-21，WYG 后汉书线 P0-E）：少见字／形近字出页工具链按 12-20 复盘补齐，**不动 cv 产物指纹**。
+  ① `review-pages build char_card|char_grid` 默认排除 cut-gate≥0.5 的格（P-SEG／P-MISS；读工作区 `seg-hardgate/cq/<册>.tsv`，即 cv `cellq_scan.py --min 0.3` 的输出；manual 非空的人钉格不排除；缺扫描文件的册大声提示、不静默放过；`--no-cq-exclude`／`--cq-min`），新模块 `review_pages/cq_exclude.py`。
+  ② char_card 模板 1.6.11：每按一次「下一页／完成」写页完成文档 `fin_<册>_p<页>`；难认字页（next_ok）未点格数在统计行提示「按页底完成才记对」；新命令 `review-pages char pull-card <db 导出> --cards X.cards.json --book 45 --out result.json`，把 c_／k_／fin_ 文档合成 ingest 吃的 result.json，**没按「完成」的页单列 unfinished_pages，不当全对**（12-20 汉书少见字第 4 页读回为空的根因：没点任何格直接走人、也没按完成）。
+  ③ 新命令 `review-pages rare-merge`（多本书 pending-stats cells.tsv → 全套少见字合并表＋页池，≥5 格的字归「库问题」不上页）与 `rare-items`（页池 → cell_shrink 紧框裁图 pad 0、排除 cut-gate 高分格、每页 ≤80 格的 items_pN.jsonl，跨书的字先出），原 ai-team merge_rare.py 与书线各自的外扩裁图脚本不再用。
+  ④ `seg_hardgate` 增检测函数口径证据（`guji pipeline seg hardgate <册> --record-detectors --pack … --cq-scanned N --detector 名=扫了/命中/已处置 --look-note …`）：用户 12-18「不随机抽，用检测函数筛可疑列」；要求 cut-gate 全册扫描文件真在 `seg-hardgate/cq/<册>.tsv`、各检测函数写明 scanned／hits／handled、open_hits=0；旧 col_exact／pinned_exact 口径仍可用。
+- MINOR（12-20，WYG 复盘 P0-G，用户「P0、P1 都要开，修复永久生效」）：新命令 `guji pipeline seg audit <册…> [--products 根] [--images 根] [--scanners …] [--allow 放行.tsv] [--cells-tsv pending-stats 的 cells.tsv] [--strict]`——首跑出包后、`promote --main` 前的出口自检：把三书书仓里的扫描器统一接进 manager（`guji_manager/seg_audit.py`）：列首尾截字 tail_overrun（框外连续墨 e≥0.18 格高打旗 P1、≥0.4 要修 P0）、all_cut 疑切开/疑并格、wide_col（>1.6×中位列宽，P0）、seam（拼缝双横线）、T3 夹注/大字交界 R1、premain（TALL/FEWER/INK_BLANK/SHORT，P0）、cut-gate≥0.8（cv scripts/cellq_scan.py；≥0.99 P0）。出 `report.md`／`hits.tsv`／`summary.json`／叠框图（W−x，P0 优先）；有 P0 报「不建议标 main」（不硬拦，`--strict` 才退出 3）；**零命中与没扫分开写**（缺原图、缺 cv 脚本、torch 权重缺都记「没扫」，一页没读到退出 2）；无列的非正文页不扫。`guji pending-stats --cq-dir <目录>`：cells.tsv 加 `cq` 列（该格 cut-gate 最大分），报告加「切分类占比」＝P-SEG（原因 seg_*）＋P-MISS（cut-gate≥0.5 且原因非 seg_*）、「全册已跑」覆盖行（没有 cellq 结果的册点名，不当 0）。不改任何产物指纹。
+- MINOR（12-21，WYG P1 对照指标，规划线通知）：`seg audit` 加 `--common3`（另跑 seg check）／`--common3-from <列清单.tsv>`：报告与 summary.json 出「共性病三项」列数——字块过高（CTALL）、格高离群（TALL／SHORT）、对位串错（ALIGN；整页／无逐列参校的提示另列），分册＋合计，P1 前后各量一次对照。不改产物指纹。
+
 ## [0.8.45] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。guji bench merge 合并页段 bench 单（脉经 cut-2d）；jobs --cv 认短提交。

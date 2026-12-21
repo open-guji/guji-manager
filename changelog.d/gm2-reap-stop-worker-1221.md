@@ -1,1 +1,0 @@
-- PATCH（12-21，GM2，SCADA）：reaper 收回过期领单时（`store_d1._reap_stmts`），把挂着该单、还显示 busy 的 worker 行置 stopped 并清 job_id；顺带清「无进行中领单、24 小时没报到」的僵尸行（SCADA 12-21 手工清了 63 行）。执行方再报到时 worker_seen 会改回 idle/busy，不会误杀活机。
