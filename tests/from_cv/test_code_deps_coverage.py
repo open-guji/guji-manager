@@ -104,6 +104,11 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
         "列图映射算式在 seg.warp（已在 row_segment code_deps）（CV1 11-26）",
     ("open_guji_cv.steps.row_segment", "open_guji_cv.steps.context_decide"):
         "只借 corpus_fingerprint 算整理本文件指纹（roster_ref_fingerprint 进参数指纹），不影响切分",
+    ("open_guji_cv.steps.align_ref", "open_guji_cv.utils.ref_script"):
+        "只决定读哪份整理本文件：简体占比≥2.5% 的整理本转繁后读临时副本，否则原路径原样返回（cv b4c5c261，CV4 12-21，用户令各书统一转繁）。"
+        "转繁的结果经语料指纹进指纹（params_hooks._with_witness_fingerprint／_refs_key 取的就是 reference_path 解出的文件内容 sha），"
+        "改映射表、阈值、保留字都会让转出的副本内容变、超阈的册判过期；繁体本路径与内容不变，指纹不动。"
+        "补进 code_deps 会让各书 align_ref 整体过期（新模块要走 SPLITS 合回），而代码本身不决定产物、产物只随读到的文本变，不列",
 }
 
 #: 存量缺口（2026-10-23 普查）：搭车补，只减不加。
