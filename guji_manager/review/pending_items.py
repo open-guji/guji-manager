@@ -59,17 +59,22 @@ def _numeric_twin(p: Path, chapter: str, suffix: str) -> Path:
     return p
 
 
+def has_table(conn, name: str) -> bool:
+    """库里有没有这张表（各后端「没有这张表」的报错类型不同，一律当没有）。"""
+    try:
+        cur = conn.cursor() if hasattr(conn, "cursor") else conn
+        cur.execute(f'SELECT 1 FROM "{name}" LIMIT 0')
+        cur.fetchall()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def live_table(conn) -> str:
     """读「开着的条目」用哪张表：中心库 12-20 起有 `pending_live`（每条一行，只放最后一版是 open／resolved 的，触发器维护，
     guji-workspace-data d1/migrations/2026-12-20-pending-live.sql）；老的实验分支库、本机旧库没有它，退回视图 `pending_current`
     （每次扫全部历史）。两者在 state ∈ {open, resolved} 上逐行一致。"""
-    try:
-        cur = conn.cursor() if hasattr(conn, "cursor") else conn
-        cur.execute("SELECT 1 FROM pending_live LIMIT 0")
-        cur.fetchall()
-        return "pending_live"
-    except Exception:  # noqa: BLE001 —— 没有这张表（各后端报错类型不同）
-        return "pending_current"
+    return "pending_live" if has_table(conn, "pending_live") else "pending_current"
 
 
 def text_id_of_ws(ws: Path | str) -> str:
