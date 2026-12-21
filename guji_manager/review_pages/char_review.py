@@ -208,6 +208,25 @@ def cmd_ingest(a) -> None:
                               {"v": "confirm", "shape": ch, "source": "char_review",
                                **provenance(a.level, a.reviewer, "console" if a.level == "human" else "vision")},
                               reviewer=a.reviewer))
+    if a.level == "ai":
+        # AI 预判点「不对」：出一条 not_a_char 否决事件（CV2 12-21：不新增 kind，用 confirm＋payload.v=not_a_char；
+        # actor=model、level=ai、channel=llm，shape＝被否的字）。放行闸读到 level=ai 的 not_a_char 就退回待审，不当人裁（CV4 读法）
+        ch = {c: x for c, x in res["ok"]}
+        nb = [c for c in sorted(bad) if c in ch]
+        k0 = len(evs)
+        bboxes, _nb = _review_boxes(book, nb) if nb else ({}, [])
+        for j, cid in enumerate(nb):
+            _b, page, col, slot = cid.split(":")
+            m = re.fullmatch(r"(-?\d+)([ab]{0,2})", slot)
+            evs.append(make_event(a.batch, base + k0 + j, "confirm",
+                                  EventTarget(step=RULING_STEP, unit="cell", key=cid, book=book,
+                                              page=int(page), col=int(col), slot=int(m.group(1)),
+                                              anchor={**anchor, **bboxes.get(cid, {})}),
+                                  {"v": "not_a_char", "shape": ch[cid], "source": "char_review",
+                                   **provenance("ai", a.reviewer, "llm")},
+                                  actor="model", reviewer=a.reviewer))
+        if nb:
+            print(f"AI 级不对 {len(nb)} 格：各出一条 not_a_char（level=ai，不当人裁）")
     print(f"确认 {len(evs)} 格，剔除 {len(bad & {x[0] for x in res['ok']})} 格，不对 {len(bad)} 格")
     if a.dry_run:
         print("dry-run：不写事件、不落库")
