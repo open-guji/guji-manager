@@ -531,7 +531,32 @@ def resolve_cv(ref: str, repo: str = CV_REPO, local: str | None = "/opt/guji-cv-
                 break
             if r.returncode == 0 and _HEX40.match(r.stdout.strip()):
                 return r.stdout.strip()
-    raise SpecError(f"cv {ref!r} 在 {repo} 找不到（tag、分支名，或已推上去的提交）")
+    if re.match(r"^[0-9a-f]{7,39}$", ref):          # 本机没有 cv 仓（云端会话）：问 GitHub 把短提交展开成 40 位
+        full = _expand_short_sha(repo, ref)
+        if full:
+            return full
+    raise SpecError(f"cv {ref!r} 在 {repo} 找不到（tag、分支名，或已推上去的提交；短提交要在 cv 仓里能查到）")
+
+
+def _expand_short_sha(repo: str, ref: str) -> str | None:
+    """GitHub API 展开短提交；用环境里的 GH_TOKEN／GITHUB_TOKEN（有就带）。查不到或没网返回 None。"""
+    import json as _json
+    import os
+    import urllib.request
+    m = re.match(r"^https://github\.com/([^/]+/[^/]+?)(?:\.git)?/?$", repo)
+    if not m:
+        return None
+    req = urllib.request.Request(f"https://api.github.com/repos/{m.group(1)}/commits/{ref}",
+                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "guji-manager"})
+    tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if tok:
+        req.add_header("Authorization", f"Bearer {tok}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            sha = str(_json.load(r).get("sha") or "")
+    except Exception:  # noqa: BLE001  网络、404、限流都当查不到
+        return None
+    return sha if _HEX40.match(sha) else None
 
 
 def summary(spec: dict) -> str:
