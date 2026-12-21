@@ -17,23 +17,9 @@ import json
 import re
 from pathlib import Path
 
-_DIGIT = {c: i + 1 for i, c in enumerate("一二三四五六七八九")} | {"十": 10}
+from .annotation_merge import apply_decisions, human_entries_as_decisions, stroke_value  # noqa: F401 —— stroke_value 在 merge 里定义（避免 export↔merge 成环），这里原名转出
+
 _KEY = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]{0,2})(?:\.([1-9]))?$")
-
-
-def stroke_value(text: str) -> int | None:
-    """圈内数字字 → 笔画数：十＝10，十＋x＝10＋x，x＋十＝10x，单字＝本身；解不成 1–60 返回 None。同 cv `seg.ring_read.text_value`。"""
-    if not text or any(c not in _DIGIT for c in text):
-        return None
-    if len(text) == 1:
-        v = _DIGIT[text]
-    elif len(text) == 2 and text[0] == "十" and text[1] != "十":
-        v = 10 + _DIGIT[text[1]]
-    elif len(text) == 2 and text[1] == "十":
-        v = 10 * _DIGIT[text[0]]
-    else:
-        return None
-    return v if 1 <= v <= 60 else None
 
 
 def _cv_key(cell_id: str) -> str:
@@ -68,7 +54,6 @@ def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "c
     doc = _build_cv(char, frames_by_page, source=source)
     if old_doc is None and not decisions:
         return doc
-    from .annotation_merge import apply_decisions, human_entries_as_decisions
     ds = human_entries_as_decisions(old_doc, char) + list(decisions or [])
     return apply_decisions(doc, char, ds)[0] if ds else doc
 

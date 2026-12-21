@@ -12,7 +12,7 @@ SNAPSHOT = {
     "archive", "audit", "bench", "book-check", "book-effective", "cache", "cellvotes", "pick2", "central-gc", "char-diff", "check", "close-check",
     "closeout", "code", "collate", "collation-report", "collect", "config", "config-group", "corpus", "crops", "ctx-ruling",
     "datastore", "db", "entity", "eval", "events", "exit-check", "exp", "export", "family", "feedback", "final-review", "font",
-    "freeze", "glyph-db", "glyphlib", "gold", "groups", "human-conflicts", "iterate", "job", "land", "land-web", "decision", "launch",
+    "freeze", "glyph-db", "glyphlib", "gold", "groups", "human-conflicts", "iterate", "job", "land", "land-web", "fmt-land", "decision", "launch",
     "live-check", "model", "new", "new-book", "online-lists", "opinions", "output", "page-edges", "pagekinds-detect", "pagekinds", "pair-attr", "pending",
     "pending-parity", "pending-settle", "pending-stats", "perf", "pins-ingest", "pins-sample", "pinstate", "product",
     "products", "progress", "progress-sync", "promote", "pua-table", "punct", "publish-batch", "recheck", "recompute",

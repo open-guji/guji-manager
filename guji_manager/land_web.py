@@ -861,7 +861,8 @@ def cmd_land_web(a) -> int:
     print(json.dumps(show, ensure_ascii=False, indent=1))
     if a.apply and not a.from_batches:        # 字落完顺带把票上「字外的框」（fmt）落进标注层：识字与识格式各落各的（GM4 12-20）
         try:
-            from . import fmt_land
+            import importlib
+            fmt_land = importlib.import_module("guji_manager.fmt_land")     # 晚绑定：fmt_land 要用本模块的读票／部分克隆，静态 import 会成环
             fr = fmt_land.run(a.text_id, apply=True, vols=set(a.vols) if a.vols else None, root=Path(a.root), ws=a.ws)
             if fr.get("fmt_votes"):
                 print("fmt-land：" + json.dumps({k: v for k, v in fr.items() if k != "skipped" or v}, ensure_ascii=False, default=str))

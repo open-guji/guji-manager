@@ -14,7 +14,23 @@ from __future__ import annotations
 
 import re
 
-from .annotation_export import stroke_value
+_DIGIT = {c: i + 1 for i, c in enumerate("一二三四五六七八九")} | {"十": 10}
+
+
+def stroke_value(text: str) -> int | None:
+    """圈内数字字 → 笔画数：十＝10，十＋x＝10＋x，x＋十＝10x，单字＝本身；解不成 1–60 返回 None。同 cv `seg.ring_read.text_value`。"""
+    if not text or any(c not in _DIGIT for c in text):
+        return None
+    if len(text) == 1:
+        v = _DIGIT[text]
+    elif len(text) == 2 and text[0] == "十" and text[1] != "十":
+        v = 10 + _DIGIT[text[1]]
+    elif len(text) == 2 and text[1] == "十":
+        v = 10 * _DIGIT[text[0]]
+    else:
+        return None
+    return v if 1 <= v <= 60 else None
+
 
 KINDS = ("circle", "shuming", "square", "other")
 ROLES = ("stroke_count", "zeng")
