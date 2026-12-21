@@ -199,7 +199,9 @@ def test_run_one_detach_and_wait(monkeypatch, tmp_path):
     g = bin_ / "guji"
     g.write_text('#!/bin/sh\necho "领到 #77"\nsleep ${FAKE_SLEEP:-2}\necho "#77 → done"\n')
     g.chmod(g.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    # 不再依赖 PATH 里的 guji：后台进程用 sys.executable -m guji_manager.jobs 起，这里用假解释器代替
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(cli.sys, "executable", str(g))
     monkeypatch.setattr(runner, "HOME", tmp_path / "home")
 
     class FakeDB:
@@ -225,7 +227,9 @@ def test_run_one_detach_reports_failure_when_child_dies(monkeypatch, tmp_path, c
     g = bin_ / "guji"
     g.write_text("#!/bin/sh\nexit 0\n")
     g.chmod(g.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    # 不再依赖 PATH 里的 guji：后台进程用 sys.executable -m guji_manager.jobs 起，这里用假解释器代替
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(cli.sys, "executable", str(g))
     monkeypatch.setenv("GUJI_RUNONE_START_WAIT_S", "2")
     monkeypatch.setattr(runner, "HOME", tmp_path / "home")
     assert cli._run_one_detach(55, None) == 1

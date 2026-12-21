@@ -914,11 +914,8 @@ def _run_one_detach(jid: int, token: str | None) -> int:
     from shutil import which
     import shlex
     import time
-    g = which("guji")
-    if g:
-        argv = [g, "job", "run-one", str(jid)] + (["--token", token] if token else [])
-    else:
-        argv = [sys.executable, "-m", "guji_manager.cli", "job", "run-one", str(jid)] + (["--token", token] if token else [])
+    # 不依赖 PATH 里的 guji（cc-B-53 等机没有这个命令，只能 python -m）：一律用当前解释器起 guji_manager.jobs
+    argv = [sys.executable, "-m", "guji_manager.jobs", "run-one", str(jid)] + (["--token", token] if token else [])
     wait_s = float(os.environ.get("GUJI_RUNONE_START_WAIT_S") or 25)
 
     def started() -> bool:
