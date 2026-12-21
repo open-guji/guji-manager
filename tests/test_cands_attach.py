@@ -65,3 +65,13 @@ def test_ocr_view_and_fused_score_keeps_ocr_order_through_context():
     c = ca.cands_for_cells({"id": "b:1:1:2", "db": {"candidates": []}, "ref": None}, cands, {}, "", "", ocr=v, by="t")
     d = {x["c"]: x["src"] for x in c["list"]}
     assert d["鴶"]["glyph_ocr"] == {"rank": 1, "s": 0.9} and d["鴶"]["c"] == 0.85 and "glyph_ocr" not in d["鶴"]
+
+
+def test_cands_for_cards_without_lm_stops_loudly(monkeypatch):
+    """4b 填空模型缺 → 报错停下，不悄悄出 noctx 候选（CV4 12-21）；GUJI_ALLOW_NO_CTX_LM=1 才放行。"""
+    import pytest
+    from open_guji_cv.clustering import ctx_fill
+    monkeypatch.setattr(ctx_fill, "shared", lambda: None)
+    monkeypatch.delenv("GUJI_ALLOW_NO_CTX_LM", raising=False)
+    with pytest.raises(ca.NoCtxModel, match="4b 填空模型没加载"):
+        ca.cands_for_cards("b", [CARD], ctx=None)

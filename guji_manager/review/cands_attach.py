@@ -86,6 +86,10 @@ def cands_for_cells(card: dict, cand50: list[list], fam_of: dict[str, str], left
     return build_cands(final, rank, ref, by=by, hint=card.get("refh"))
 
 
+class NoCtxModel(RuntimeError):
+    """4b 填空模型加载不了：不许悄悄只出图像序候选（见 `cands_for_cards`）。"""
+
+
 def gc_params(ctx) -> dict:
     """本书 3c 的参数（`glyph_candidate`：`ocr_fuse`／`font_rerank*`／`topk` 等），现算候选与产线同口径。
     读不到（旧 cv、没有引擎）时给缺省：不并 OCR、不字体重排。"""
@@ -129,6 +133,18 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                        normalize_patch, rare_patch, resolve_patch_key)
     import numpy as np
 
+    lm = CF.shared()
+    if lm is None:
+        # 缺依赖直接报错停下，不再悄悄出「只有图像序、by 带 noctx」的候选（2026-12-21 用户定、CV4 做；汉书／后汉书／三国志／
+        # 康熙字典／全唐文／脉经约 4.4 万条待审候选因云端缺 transformers 而没有上下文排序，无人察觉）。
+        # 确要在没有填空模型的机器上出图像序候选，设 GUJI_ALLOW_NO_CTX_LM=1（只提醒，by 照旧带 noctx）。
+        import os
+        why = (f"4b 填空模型没加载：{ctx_lm_hint()}。候选没有上下文排序（by 会带 noctx）；"
+               "修好后重跑；确要出只有图像序的候选设 GUJI_ALLOW_NO_CTX_LM=1")
+        if os.environ.get("GUJI_ALLOW_NO_CTX_LM") != "1":
+            raise NoCtxModel(why)
+        if log:
+            log(f"⚠ {why}（已放行：这批 cands 只有图像序，by 带 noctx）")
     L = GC._load()
     gp = gc_params(ctx)
     lam = float(gp.get("ocr_fuse") or 0.0) if ocr_fuse is None else float(ocr_fuse)
@@ -137,9 +153,6 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     uni = None
     if lam > 0:
         from .._cv import uni_ocr_mod as uni
-    lm = CF.shared()
-    if lm is None and log:
-        log(f"⚠ 4b 填空模型没加载：{ctx_lm_hint()}。这批 cands 只有图像序、没有上下文排序（by 带 noctx）；修好后重跑 guji pending cands 会追加新版本")
     by = (f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
           + (f" ocr={uni.model_version()}/{lam:g}" if uni else "") + (f" font=max(k{gp.get('font_rerank_k', 60)})" if files else ""))
     out: dict[str, dict] = {}
