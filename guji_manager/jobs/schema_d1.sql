@@ -45,9 +45,10 @@ CREATE INDEX IF NOT EXISTS job_active_by ON job (submitted_by) WHERE status IN (
 CREATE INDEX IF NOT EXISTS job_unnotified ON job (submitted_by)
   WHERE notified_at IS NULL AND status IN ('succeeded', 'failed', 'blocked', 'cancelled');
 CREATE INDEX IF NOT EXISTS job_waiting_deps ON job (id) WHERE status = 'queued' AND depends_on <> '[]';
--- 同一册同时只跑一条（锁的是（书 ID，册号））
+-- 同一册同时只跑一条（锁的是（书 ID，册号））；收轮检查只读、各写本单目录，同册分段可并行（SGW 12-21），不在此限。
+-- 生产库要把旧索引换成这条：DROP INDEX job_one_running_per_book 再 CREATE（见 changelog）。
 CREATE UNIQUE INDEX IF NOT EXISTS job_one_running_per_book ON job (coalesce(book_id, ''), book)
-  WHERE status = 'running' AND book IS NOT NULL;
+  WHERE status = 'running' AND book IS NOT NULL AND kind <> 'roundcheck';
 
 CREATE TABLE IF NOT EXISTS attempt (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,

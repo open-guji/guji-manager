@@ -349,7 +349,8 @@ SELECT j.id FROM job j
 WHERE j.status = 'queued'
   AND NOT EXISTS (SELECT 1 FROM job d WHERE d.id IN (SELECT value FROM json_each(j.depends_on)) AND d.status <> 'succeeded')
   AND (j.book IS NULL OR NOT EXISTS (SELECT 1 FROM job r WHERE r.status = 'running' AND r.book = j.book
-       AND coalesce(r.book_id, '') = coalesce(j.book_id, '')))
+       AND coalesce(r.book_id, '') = coalesce(j.book_id, '')
+       AND NOT (j.kind = 'roundcheck' AND r.kind = 'roundcheck')))   -- 收轮检查只读、各写本单目录：同册分段可并行（SGW 12-21）
   AND (?3 IS NULL OR j.kind IN (SELECT value FROM json_each(?3)))
   AND (?4 IS NULL OR j.id = ?4)
   AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))

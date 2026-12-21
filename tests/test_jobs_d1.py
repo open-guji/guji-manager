@@ -57,6 +57,18 @@ def test_claim_one_per_book_and_seen(conn):
     assert S.queue_depth(conn) == 1
 
 
+def test_claim_roundcheck_parallel_same_book(conn):
+    """同册收轮检查（只读、各写本单目录）可并行，rerun 与之仍互斥（SGW 12-21）。"""
+    def sub(h, kind):
+        return S.submit(conn, _spec("vol01", kind=kind, pages=h), h, by="A20", why="测")
+    a, b = sub("1-60", "roundcheck"), sub("61-120", "roundcheck")
+    r = sub("121-176", "rerun")
+    j1, _ = S.claim(conn, "w1")
+    j2, _ = S.claim(conn, "w2")
+    assert {j1["id"], j2["id"]} == {a["id"], b["id"]}
+    assert S.claim(conn, "w3") is None                 # rerun 等 roundcheck 跑完
+
+
 def test_heartbeat_cancel_finish_notify(conn):
     a = _sub(conn, "h1")
     j, att = S.claim(conn, "w1")
