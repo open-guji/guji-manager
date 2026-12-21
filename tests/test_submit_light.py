@@ -187,3 +187,29 @@ def test_ensure_retries_stale_origin_main(monkeypatch, tmp_path):
     monkeypatch.setattr(BR, "check_fresh", lambda d, w: (_ for _ in ()).throw(BR.RepoError("stale", "落后")))
     with pytest.raises(BR.RepoError):
         BR.ensure("o/r", tmp_path)
+
+
+def test_run_one_detach_and_wait(monkeypatch, tmp_path):
+    """run-one --detach 后台起、run-one-wait 分段守：到时仍在跑返回 10，跑完按单状态返回 0；没领到返回 3。"""
+    import os
+    import stat
+    from guji_manager.jobs import cli, runner, store as S
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    g = bin_ / "guji"
+    g.write_text('#!/bin/sh\necho "领到 #77"\nsleep ${FAKE_SLEEP:-2}\necho "#77 → done"\n')
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setattr(runner, "HOME", tmp_path / "home")
+
+    class FakeDB:
+        def __call__(self, fn, *a, **k):
+            return {"status": "succeeded"}
+    monkeypatch.setattr(S, "DB", FakeDB)
+    assert cli._run_one_wait(77, 0.1) == 11                       # 还没起过
+    assert cli._run_one_detach(77, "tok") == 0
+    assert cli._run_one_wait(77, 0.02) == 10                      # 1 秒到时，脚本还在 sleep
+    assert cli._run_one_wait(77, 0.5) == 0                        # 跑完，单 succeeded
+    g.write_text('#!/bin/sh\necho "#9 没领到：同册互斥"\nexit 3\n')
+    assert cli._run_one_detach(9, None) == 0
+    assert cli._run_one_wait(9, 0.5) == 3

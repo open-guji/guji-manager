@@ -166,6 +166,11 @@ def fill(p: argparse.ArgumentParser) -> None:
     s = js.add_parser("run-one", help="派单：前台只认领并跑指定一单，跑完写回退出；领不到退出码 3（给中转站派单用）")
     s.add_argument("id", type=int)
     s.add_argument("--token", default=None, help="派单一次性确认码，领到后写进事件与 worker.note")
+    s.add_argument("--detach", action="store_true",
+                   help="脱离前台：后台起进程（新会话组、不受前台命令时限影响），立刻返回；之后用 run-one-wait 守到结束")
+    s = js.add_parser("run-one-wait", help="守 run-one --detach 起的单：最多等 --minutes 分钟；退出码 10＝还在跑（再调一次），0＝单成功，1＝单没成功，3＝没领到，11＝没找到这次 run-one")
+    s.add_argument("id", type=int)
+    s.add_argument("--minutes", type=float, default=6.0, help="最多等几分钟（缺省 6，留在前台命令时限内）")
 
     s = js.add_parser("guard", help="执行方守护：没执行方就起一个，前台守着（会话每轮唤醒跑一次；守着时才领新单）")
     s.add_argument("--minutes", type=float, default=9.5, help="前台守多久（缺省 9.5，留在单次命令 10 分钟内）")
@@ -815,6 +820,10 @@ def cmd_job(a) -> None:
             print("执行方" + ("已在跑" if GD.ensure(a.idle, say) == "running" else "已起"))
         else:
             GD.guard(a.minutes, a.idle, say)
+    elif act == "run-one-wait":
+        sys.exit(_run_one_wait(a.id, a.minutes))
+    elif act == "run-one" and a.detach:
+        sys.exit(_run_one_detach(a.id, a.token))
     elif act == "run-one":
         from .runner import work
         n = work(once=True, only=a.id, token=a.token, say=lambda m: print(m, flush=True))
@@ -835,6 +844,80 @@ def cmd_job(a) -> None:
         from .runner import work
         work(once=a.once, only=a.id, idle_minutes=a.idle, kinds=a.kinds.split(",") if a.kinds else None,
              dry=a.dry_run, say=lambda m: print(m, flush=True))
+
+
+def _run_one_files(jid: int):
+    from .runner import HOME
+    HOME.mkdir(parents=True, exist_ok=True)
+    return HOME / f"run-one-{jid}.log", HOME / f"run-one-{jid}.pid"
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:                                   # 僵尸进程（已退出未被收）不算活
+        return Path(f"/proc/{pid}/stat").read_text().split(") ")[-1][0] != "Z"
+    except OSError:
+        return True
+
+
+def _run_one_detach(jid: int, token: str | None) -> int:
+    """后台起 `guji job run-one`（新会话组、输出进日志），立刻返回；前台命令超时被杀也不会带走它。"""
+    import subprocess
+    log, pidf = _run_one_files(jid)
+    if pidf.exists():
+        try:
+            if _alive(int(pidf.read_text().strip())):
+                print(f"#{jid} 的 run-one 已在后台跑（pid {pidf.read_text().strip()}），用 run-one-wait 守", flush=True)
+                return 0
+        except ValueError:
+            pass
+    argv = [sys.executable, "-m", "guji_manager.cli", "job", "run-one", str(jid)] + (["--token", token] if token else [])
+    from shutil import which
+    g = which("guji")
+    if g:
+        argv = [g, "job", "run-one", str(jid)] + (["--token", token] if token else [])
+    with log.open("w") as f:
+        p = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    pidf.write_text(str(p.pid))
+    print(f"#{jid} run-one 已在后台起（pid {p.pid}，日志 {log}）。接着循环调 guji job run-one-wait {jid}，退出码 10 就再调，其余退出码才是结果", flush=True)
+    return 0
+
+
+def _run_one_wait(jid: int, minutes: float) -> int:
+    """守到 run-one 退出或到时。10＝还在跑（再调一次）；0／1＝单成功／没成功；3＝没领到；11＝没找到这次 run-one。"""
+    import time
+    log, pidf = _run_one_files(jid)
+    if not pidf.exists():
+        print(f"没找到 #{jid} 的 run-one（先 guji job run-one {jid} --detach）", flush=True)
+        return 11
+    try:
+        pid = int(pidf.read_text().strip())
+    except ValueError:
+        return 11
+    t_end = time.time() + max(1.0, minutes * 60)
+    while _alive(pid) and time.time() < t_end:
+        time.sleep(max(0.05, min(2.0, t_end - time.time())))
+    tail = ""
+    if log.exists():
+        lines = log.read_text(errors="replace").splitlines()
+        tail = "\n".join(lines[-4:])
+    if _alive(pid):
+        print(f"#{jid} 还在跑（run-one pid {pid}）。最近日志：\n{tail}\n→ 再调一次 guji job run-one-wait {jid}", flush=True)
+        return 10
+    print(f"#{jid} run-one 已退出。最近日志：\n{tail}", flush=True)
+    if "没领到" in tail:
+        return 3
+    from . import store as S
+    try:
+        j = S.DB()(S.get, jid)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return 1
+    st = (j or {}).get("status")
+    print(f"#{jid} 状态：{st}", flush=True)
+    return 0 if st == "succeeded" else 1
 
 
 def main(argv=None) -> None:
