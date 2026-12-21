@@ -859,6 +859,14 @@ def cmd_land_web(a) -> int:
               skip_vols=set(a.skip_vols) if a.skip_vols else None)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
+    if a.apply and not a.from_batches:        # 字落完顺带把票上「字外的框」（fmt）落进标注层：识字与识格式各落各的（GM4 12-20）
+        try:
+            from . import fmt_land
+            fr = fmt_land.run(a.text_id, apply=True, vols=set(a.vols) if a.vols else None, root=Path(a.root), ws=a.ws)
+            if fr.get("fmt_votes"):
+                print("fmt-land：" + json.dumps({k: v for k, v in fr.items() if k != "skipped" or v}, ensure_ascii=False, default=str))
+        except Exception as e:  # noqa: BLE001 —— 格式落地失败不影响已落的字；单独跑 `guji fmt-land` 补
+            print(f"fmt-land 失败（不影响字的落定，可单独跑 guji fmt-land {a.text_id} --apply）：{e}")
     for vol, xs in sorted((res.get("plan") or {}).items()):
         print(f"  {vol}：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in xs[:12]) + ("…" if len(xs) > 12 else ""))
     bad = [v for v in (res.get("book_text") or {}).values() if v.get("status") not in ("pushed", "committed", "merged")]

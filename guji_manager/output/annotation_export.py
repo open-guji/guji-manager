@@ -59,8 +59,21 @@ def frames_of(chars) -> list[dict]:
     return out
 
 
-def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect") -> dict | None:
-    """char（已导出的 char.json dict，每格有 u）＋各页的框 → annotation.json dict；一条都没有 → None。"""
+def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect",
+          old_doc: dict | None = None, decisions: list[dict] | None = None) -> dict | None:
+    """char（已导出的 char.json dict，每格有 u）＋各页的框 → annotation.json dict；一条都没有 → None。
+
+    人＞cv（用户 12-20）：``old_doc``（book-text 里现有的标注层）里 `source=human:*` 的条目、``decisions``（网站票的格式决定，
+    `annotation_merge.decisions_from_votes`）都压过重叠的 cv 条目，重导不丢。"""
+    doc = _build_cv(char, frames_by_page, source=source)
+    if old_doc is None and not decisions:
+        return doc
+    from .annotation_merge import apply_decisions, human_entries_as_decisions
+    ds = human_entries_as_decisions(old_doc, char) + list(decisions or [])
+    return apply_decisions(doc, char, ds)[0] if ds else doc
+
+
+def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect") -> dict | None:
     items: list[dict] = []
     for pg in char.get("pages") or []:
         pn = pg["page"]
