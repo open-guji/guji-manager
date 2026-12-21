@@ -28,6 +28,7 @@ RULES = {
     "L3": ("与下层同值的键（冗余，下层升版时会压回旧值）", "error"),
     "L3b": ("册层／基础层压了组层不同值的键", "info"),
     "L4": ("cv_version 低于组配置要求", "error"),
+    "L5": ("period_prior 页级回拉会改到的页（主包估值偏离先验 >10%）没在 page_kinds.juanshou 点名", "error"),
 }
 
 #: 页型 → 必要参数：(页型所在的 page_kinds 键, 必须同写的 params 路径, 说明)。表可扩展。
@@ -218,6 +219,53 @@ def rule_l4(vol: str, eff: dict, group_cv: dict[str, str | None | bool]) -> Row:
     return Row(vol, "L4", "ok", note=f"cv_version {pinned} 满足 " + "、".join(f"{n}≥{v}" for n, v in need.items()))
 
 
+def scan_period_deviation(products_vol: Path, prior: float, tol: float = 0.10) -> list[int] | None:
+    """读本机主包 `<产物根>/<册>/cut_gate/p*.json`：页级周期估值（非先验兜底）偏离先验超 tol 的页号。没有 cut_gate 目录返回 None。"""
+    d = products_vol / "cut_gate"
+    if not d.is_dir():
+        return None
+    out: list[int] = []
+    for f in sorted(d.glob("p*.json")):
+        try:
+            t = json.dumps(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+        m = re.search(r'"period": ([0-9.]+)', t)
+        fp = re.search(r'"period_from_prior": (\w+)', t)
+        if not m or (fp and fp.group(1) == "true"):
+            continue
+        if abs(float(m.group(1)) / prior - 1) > tol:
+            try:
+                out.append(int(f.stem[1:]))
+            except ValueError:
+                pass
+    return out
+
+
+def rule_l5(vol: str, eff: dict, deviating: list[int] | None) -> Row:
+    """L5：`period_prior` 开着且 `period_prior_tol_kinds` 含 body 时，主包里页级周期估值偏离先验超 10% 的页会被回拉到先验
+    （cut_gate period_from_prior）：卷末考證页／职名标题页因此槽号整体后移（后汉书 20 册 12-21）。这些页须在册 yaml
+    `page_kinds.juanshou` 点名（cv period_tol_applies 对 juanshou 页不回拉），否则 P1 整册重放前就该拦住。
+
+    `deviating`：本机主包扫出的偏离页；None＝没取主包（没扫，不当零命中）。"""
+    prior = eff.get("period_prior")
+    tol_kinds = _get(eff, ("params", "column_geometry", "period_prior_tol_kinds"))
+    if not prior or not tol_kinds or "body" not in tol_kinds:
+        return Row(vol, "L5", "na", note="没开 period_prior 回拉（或 tol_kinds 不含 body）")
+    if deviating is None:
+        return Row(vol, "L5", "skip", note="没扫：本机没有该册主包 cut_gate（先 `guji products pack fetch <册>`，再 lint）")
+    named = set()
+    for x in (_get(eff, ("page_kinds", "juanshou")) or []):
+        try:
+            named.add(int(x))
+        except (TypeError, ValueError):
+            pass
+    miss = [p for p in deviating if p not in named]
+    if miss:
+        return Row(vol, "L5", "hit", len(miss), f"主包估值偏离先验 {prior:g} 超 10% 的页未点名 juanshou：{miss}", [str(p) for p in miss])
+    return Row(vol, "L5", "ok", note=f"偏离页 {len(deviating)} 个，均已在 juanshou 点名")
+
+
 def parse_allow(text: str) -> set[tuple[str, str]]:
     """`L1:02,L1:04-05,L3:*` 或每行一条（# 注释）→ {(规则, 册)}；册写 `*` 为该规则全册放行，`a-b` 为区间（数字册）。"""
     out: set[tuple[str, str]] = set()
@@ -242,11 +290,12 @@ def apply_allow(rows: list[Row], allow: set[tuple[str, str]]) -> None:
 
 
 def lint_vol(vol: str, layers: list[tuple[str, dict]], *, switch_rows: int | None = None,
-             switch_file_ok: bool | None = None, group_cv: dict | None = None) -> list[Row]:
+             switch_file_ok: bool | None = None, group_cv: dict | None = None,
+             deviating: list[int] | None = None) -> list[Row]:
     eff = merged(layers)
     r3, r3b = rule_l3(vol, layers)
     return [rule_l1(vol, eff, switch_rows, switch_file_ok), rule_l2(vol, layers), r3, r3b,
-            rule_l4(vol, eff, group_cv or {})]
+            rule_l4(vol, eff, group_cv or {}), rule_l5(vol, eff, deviating)]
 
 
 # ───────────────────────── 读文件 ─────────────────────────
@@ -337,7 +386,11 @@ def run_lint(ws: Path | None, vols: list[str] | None = None) -> tuple[list[Row],
                 rows.append(Row(v, r, "skip", note=f"没扫：配置读不到（{err[:80]}）"))
             continue
         seen.append(v)
-        rows += lint_vol(v, layers, switch_rows=n, switch_file_ok=fok, group_cv=gc)
+        dev = None
+        prior = merged(layers).get("period_prior")
+        if prior and ws is not None:
+            dev = scan_period_deviation(Path(ws) / "products" / v, float(prior))
+        rows += lint_vol(v, layers, switch_rows=n, switch_file_ok=fok, group_cv=gc, deviating=dev)
     return rows, seen, bad
 
 
