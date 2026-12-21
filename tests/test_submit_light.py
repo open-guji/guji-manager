@@ -136,3 +136,16 @@ def test_run_one_exit_code_and_token(monkeypatch):
     assert e.value.code == 3 and seen["only"] == 123 and seen["once"] and seen["token"] == "ab12cd34"
     monkeypatch.setattr(runner, "work", lambda **kw: 1)
     cli.cmd_job(a)                                   # 领到并跑完：正常返回
+
+
+def test_cloud_session_id(monkeypatch):
+    from guji_manager.jobs.runner import cloud_session_id as f
+    for k in ("GUJI_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"):
+        monkeypatch.delenv(k, raising=False)
+    assert f() is None
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "uuid-local")
+    assert f() == "uuid-local"
+    monkeypatch.setenv("CLAUDE_CODE_REMOTE_SESSION_ID", "cse_01ABC")
+    assert f() == "session_01ABC"
+    monkeypatch.setenv("GUJI_SESSION_ID", "session_01XYZ")
+    assert f() == "session_01XYZ"
