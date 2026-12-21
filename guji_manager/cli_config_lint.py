@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """`guji config lint`、`guji start new-book check`（WYG 12-20 复盘 P0-H，细则见 `config_lint.py` 模块头）。
 
-    guji config lint [<册>…] [-w <工作区>] [--rules L1,L2,…] [--out lint.json]
+    guji config lint [<册>…] [-w <工作区>] [--rules L1,L2,…] [--allow L1:02,L3:*|放行清单] [--out lint.json]
         逐册查配置静默无效／冗余：L1 页开关行未声明、L2 页型缺必要参数、L3 与下层同值的键、L4 cv_version 低于组要求
         （L3b 册层压组层不同值，仅信息）。每条规则每册都出一行：零命中／命中／没扫（写原因）／不适用。
         退出 0＝无错误；1＝有错误；2＝一册都没读到。
@@ -29,6 +29,9 @@ def _cmd_lint(args) -> int:
     from . import config_lint as cl
     ws = _ws(args)
     rows, seen, bad = cl.run_lint(ws, args.vols or None)
+    if args.allow:
+        a = Path(args.allow)
+        cl.apply_allow(rows, cl.parse_allow(a.read_text(encoding="utf-8") if a.is_file() else args.allow))
     if args.rules:
         want = {r.strip() for r in args.rules.split(",")}
         rows = [r for r in rows if r.rule in want]
@@ -39,7 +42,7 @@ def _cmd_lint(args) -> int:
     if args.out:
         Path(args.out).write_text(json.dumps(
             {"vols": seen, "unreadable": bad,
-             "rows": [dict(vol=r.vol, rule=r.rule, status=r.status, n=r.n, note=r.note, items=r.items) for r in rows]},
+             "rows": [dict(vol=r.vol, rule=r.rule, status=r.status, allowed=r.allowed, n=r.n, note=r.note, items=r.items) for r in rows]},
             ensure_ascii=False, indent=1), encoding="utf-8")
     return 1 if any(r.is_error for r in rows) else 0
 
@@ -91,6 +94,7 @@ def add_config_parser(sub) -> None:
     lp.add_argument("vols", nargs="*", help="册号（缺省全部）")
     lp.add_argument("-w", "--workspace", default=None)
     lp.add_argument("--rules", default="", help="只看这些规则，如 L1,L4（缺省全部）")
+    lp.add_argument("--allow", default="", help="人看过、明确放行的命中：`L1:02,L1:04-05,L3:*` 或放行清单文件（每项 规则:册；册写 * 为全册）；仍列出，不计错误")
     lp.add_argument("--out", default="", help="另存 JSON")
 
 

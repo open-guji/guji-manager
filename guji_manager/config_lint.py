@@ -54,6 +54,7 @@ class Row:
     n: int = 0
     note: str = ""
     items: list[str] = field(default_factory=list)
+    allowed: bool = False          # 人看过、明确放行（--allow 清单）：仍列出，不计错误
 
     @property
     def level(self) -> str:
@@ -61,7 +62,7 @@ class Row:
 
     @property
     def is_error(self) -> bool:
-        return self.status == "hit" and self.level == "error"
+        return self.status == "hit" and self.level == "error" and not self.allowed
 
 
 def ver_tuple(v) -> tuple:
@@ -217,6 +218,29 @@ def rule_l4(vol: str, eff: dict, group_cv: dict[str, str | None | bool]) -> Row:
     return Row(vol, "L4", "ok", note=f"cv_version {pinned} 满足 " + "、".join(f"{n}≥{v}" for n, v in need.items()))
 
 
+def parse_allow(text: str) -> set[tuple[str, str]]:
+    """`L1:02,L1:04-05,L3:*` 或每行一条（# 注释）→ {(规则, 册)}；册写 `*` 为该规则全册放行，`a-b` 为区间（数字册）。"""
+    out: set[tuple[str, str]] = set()
+    for tok in re.split(r"[,\s]+", re.sub(r"#.*", "", text or "")):
+        if ":" not in tok:
+            continue
+        rule, _, v = tok.partition(":")
+        rule = rule.strip().upper().replace("L3B", "L3b")
+        if re.fullmatch(r"\d+-\d+", v):
+            a, b = v.split("-")
+            w = len(a)
+            out |= {(rule, f"{n:0{w}d}") for n in range(int(a), int(b) + 1)}
+        elif v:
+            out.add((rule, v))
+    return out
+
+
+def apply_allow(rows: list[Row], allow: set[tuple[str, str]]) -> None:
+    for r in rows:
+        if r.status == "hit" and ((r.rule, r.vol) in allow or (r.rule, "*") in allow):
+            r.allowed = True
+
+
 def lint_vol(vol: str, layers: list[tuple[str, dict]], *, switch_rows: int | None = None,
              switch_file_ok: bool | None = None, group_cv: dict | None = None) -> list[Row]:
     eff = merged(layers)
@@ -363,7 +387,7 @@ def new_book_checks(layers: list[tuple[str, dict]], *, group_min: str = DEFAULT_
         if not pp:
             out.append(Check("参校本逐页钉位 page_pins", "fail", "有 references 但没声明 params.align_ref.page_pins（对位错行主因，汉书 7078 个半叶头钉法）"))
         elif pins_file_exists is False:
-            out.append(Check("参校本逐页钉位 page_pins", "fail", f"声明了 {pp}，corpus 下没有该文件"))
+            out.append(Check("参校本逐页钉位 page_pins", "fail", f"声明了 {pp}，corpus 下没有该文件（没拉的话先 guji db pull）"))
         else:
             out.append(Check("参校本逐页钉位 page_pins", "pass" if pins_file_exists else "skip",
                              f"{pp}" + ("" if pins_file_exists else "（没读到 corpus 目录，文件在不在没查）")))
@@ -371,7 +395,9 @@ def new_book_checks(layers: list[tuple[str, dict]], *, group_min: str = DEFAULT_
     if gl:
         pinned = bool(eff.get("glyph_pin") or eff.get("pin"))
         borrow = bool(ws_borrow)
-        if pinned or borrow:
+        if not pinned and ws_borrow is None:
+            out.append(Check("借库已定", "skip", f"groups.glyph={gl}；没读到 workspace.yaml（-w 指书仓），glyph_pin 也没钉，借库没法核对"))
+        elif pinned or borrow:
             out.append(Check("借库已定", "pass", f"groups.glyph={gl}" + ("，glyph_pin 已钉" if pinned else "，workspace.yaml 写了 glyph_lib.borrow")))
         else:
             out.append(Check("借库已定", "fail", f"groups.glyph={gl}，但没钉 glyph_pin／没写 glyph_lib.borrow（借库一变 glyph_match 整步过期，首跑前定死）"))
@@ -420,10 +446,11 @@ def render_lint(rows: list[Row], seen: list[str], bad: list[str]) -> str:
     groups: dict[tuple, list[Row]] = {}
     for x in rows:
         if x.status in ("hit", "skip"):
-            groups.setdefault((x.rule, x.status, x.note if x.status == "skip" else "", tuple(x.items)), []).append(x)
-    for (rule, status, _, items), xs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[1][0].vol)):
+            groups.setdefault((x.rule, x.status, x.note if x.status == "skip" else "", tuple(x.items), x.allowed), []).append(x)
+    for (rule, status, _, items, _al), xs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[1][0].vol)):
         vols = _vol_span([x.vol for x in xs])
-        out.append(f"- {rule} {_MARK[status]}（册 {vols}）：{xs[0].note}")
+        tag = "，已放行" if all(x.allowed for x in xs) else ""
+        out.append(f"- {rule} {_MARK[status]}{tag}（册 {vols}）：{xs[0].note}")
         if status == "hit":
             for it in items[:6]:
                 out.append(f"    · {it}")

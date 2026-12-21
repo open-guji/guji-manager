@@ -96,7 +96,7 @@ def test_new_book_checks_pass_and_fail():
     assert all(c.status == "pass" for c in cs.values()), {k: (c.status, c.note) for k, c in cs.items()}
     bad = [("基础配置", {"groups": {"config": "wenyuange@23", "glyph": ["wyg"]}, "cv_version": "0.11.20",
                       "references": [{"file": "x.txt"}]}), ("册 yaml", {"id": "01"})]
-    cs = {c.name: c for c in cl.new_book_checks(bad, lint_errors=3)}
+    cs = {c.name: c for c in cl.new_book_checks(bad, lint_errors=3, ws_borrow=[])}
     assert cs["组配置已钉"].status == "fail" and cs["cv_version 已钉"].status == "fail"
     assert cs["参校本逐页钉位 page_pins"].status == "fail" and cs["借库已定"].status == "fail"
     assert cs["config lint 无错误"].status == "fail"
@@ -118,3 +118,21 @@ def test_run_lint_on_dir(tmp_path, monkeypatch):
     (tmp_path / "corpus" / "page_switches.jsonl").unlink()
     rows, _, _ = cl.run_lint(None)
     assert row(rows, "L1").status == "skip"
+
+
+def test_allow_marks_but_keeps_listing():
+    layers = [GROUP, BASE, ("册 yaml", {"id": "07"})]
+    rows = cl.lint_vol("07", layers, switch_rows=2) + cl.lint_vol("08", layers, switch_rows=1)
+    cl.apply_allow(rows, cl.parse_allow("L1:07  # 三国志线刻意不声明旧行\nL3:*"))
+    l1 = {r.vol: r for r in rows if r.rule == "L1"}
+    assert l1["07"].allowed and not l1["07"].is_error and l1["08"].is_error
+    assert "已放行" in cl.render_lint([l1["07"]], ["07"], [])
+    assert cl.parse_allow("L1:04-06") == {("L1", "04"), ("L1", "05"), ("L1", "06")}
+
+
+def test_new_book_borrow_unknown_is_skip():
+    layers = [("基础配置", {"groups": {"config": "wenyuange@24", "glyph": ["wyg"]}, "cv_version": "0.11.29"}), ("册 yaml", {"id": "01"})]
+    cs = {c.name: c for c in cl.new_book_checks(layers, ws_borrow=None)}
+    assert cs["借库已定"].status == "skip"
+    assert {c.name: c for c in cl.new_book_checks(layers, ws_borrow=[])}["借库已定"].status == "fail"
+    assert {c.name: c for c in cl.new_book_checks(layers, ws_borrow=[{"from": "glyphlib-wyg-v1"}])}["借库已定"].status == "pass"
