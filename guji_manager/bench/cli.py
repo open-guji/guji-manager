@@ -1187,6 +1187,53 @@ def cmd_show(a) -> None:
     print((runs[-1] / "report.md").read_text(encoding="utf-8"))
 
 
+def cmd_merge(a) -> None:
+    """页段分开跑的 bench 单（如 cut-2d `--arg pages=…`）合成一条整册结果：取各段单的 result 与逐条明细，
+    调 cv 的 `cut.merge_results`；`--publish` 写进 bench_runs（`--baseline` 另要正式版 cv）。要求各段 cv 带合并入口（cv 5884d81b 起）。"""
+    import importlib
+    from ..jobs import items as bench_items
+    from .._cv import jobs_store as JS
+    try:
+        cut = importlib.import_module("open_guji_cv.eval.benches.cut")
+        merge_results = cut.merge_results
+    except (ImportError, AttributeError):
+        sys.exit("✗ 本机 cv 没有 cut.merge_results（cv 5884d81b 起才有）：换新 cv 再合")
+    db = JS.DB()
+    root = Path(a.out or "bench-results") / "merge" / time.strftime("%Y%m%dT%H%M%S")
+    dirs = []
+    for sid in a.bench:
+        jid = int(sid)
+        j = db(JS.detail, jid)
+        if not j:
+            sys.exit(f"✗ 没有 #{jid}")
+        if j["status"] != "succeeded":
+            sys.exit(f"✗ #{jid} 状态 {j['status']}，要都成功才能合")
+        res = next((r for r in j["results"] if str(r.get("name") or "").startswith("bench ")), None)
+        data = (res or {}).get("data") or {}
+        if isinstance(data, str):
+            data = json.loads(data)
+        if not data.get("result"):
+            sys.exit(f"✗ #{jid} 没有 bench 结果")
+        txt, full = bench_items.unpack(data)
+        if not full:
+            sys.exit(f"✗ #{jid} 的逐条明细不全（只存了开头），没法合")
+        d = root / f"job{jid}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "result.json").write_text(json.dumps(data["result"], ensure_ascii=False, indent=1), encoding="utf-8")
+        (d / "items.jsonl").write_text(txt, encoding="utf-8")
+        dirs.append(d)
+    out = root / "merged"
+    merge_results(dirs, out)
+    d = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    print(f"合并 {len(dirs)} 段 → {out}：{d['bench']} {d['book']} status={d['status']} "
+          f"{d['primary']['name']}={d['primary']['value']} n={d.get('n')}")
+    if a.publish:
+        from . import publish as P
+        note = (a.note or "") + f" [合并自任务单 {','.join(str(x) for x in a.bench)}]"
+        rid = P.publish(out, baseline=bool(a.baseline), note=note.strip())
+        print(f"已发布 {rid}" + ("（基线）" if a.baseline else ""))
+
+
 def cmd_void(a) -> None:
     """作废中心库 bench_runs 里的结果（不删行，status 改 void、去基线）。"""
     from . import publish as P
@@ -1363,13 +1410,13 @@ def cmd_release_sample(a) -> None:
 
 
 def cmd_bench(a) -> None:
-    {"release-sample": cmd_release_sample, "baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show, "rebaseline": cmd_rebaseline}[a.action](a)
+    {"merge": cmd_merge, "release-sample": cmd_release_sample, "baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show, "rebaseline": cmd_rebaseline}[a.action](a)
 
 
 def add_parser(sub) -> None:
     p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void | rebaseline | release-sample count|sample|summary（形近字放行抽样查准率）")
-    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void", "rebaseline", "release-sample"])
-    p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id")
+    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void", "rebaseline", "release-sample", "merge"])
+    p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id；merge：各段任务单号")
     p.add_argument("--book", dest="books", action="append", default=None, help="书 id（工作区 id），可多给")
     p.add_argument("--vol", action="append", default=None, help="只跑这几册（逗号分隔或多给）")
     p.add_argument("--params", default=None, help="运行覆盖 JSON（ab：B 组参数）")
@@ -1438,6 +1485,10 @@ def add_parser(sub) -> None:
 
 def _fix(a):
     if a.action in ("baseline", "release-sample"):
+        return a
+    if a.action == "merge":
+        if len(a.bench or []) < 2:
+            sys.exit("guji bench merge <单号> <单号>… [--out 目录] [--publish [--baseline]]：至少两段")
         return a
     if a.action == "void":
         if not a.bench or not a.note:

@@ -1,0 +1,1 @@
+- MINOR（12-20，GM2）：`guji bench merge <单号> <单号>… [--publish [--baseline]] [--out 目录]`：页段分开跑的 bench 单（如脉经 cut-2d `--arg pages=…`）取各段 result 与逐条明细，调 cv 的 `cut.merge_results` 合成一条整册结果并可发布（标基线仍只收正式版 cv）。要 cv 5884d81b 起。
