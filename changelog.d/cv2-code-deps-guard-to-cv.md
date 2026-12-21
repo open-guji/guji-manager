@@ -1,0 +1,1 @@
+- PATCH（12-21，CV2，只改测试）：`tests/from_cv/test_code_deps_coverage.py` 改成薄壳，检查与登记表搬回 cv `tests/guards/test_code_deps_coverage.py`＋`code_deps_registry.py`（cv 482c1d97），这里读 cv 检出里那份再跑；配旧 cv（没有该文件）时跳过。新登记写 cv 那份，不再改 manager。
