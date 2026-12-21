@@ -115,7 +115,10 @@ def plan(rows: list[dict], decisions: list[dict], *, add: bool = False, by_key: 
         by_id[str(d.get("id"))] = d
     cells_u: dict[tuple, list[dict]] = {}
     cells_k: dict[tuple, list[dict]] = {}
+    neg_by_key: dict[str, list[dict]] = {}          # 找不到来源事件时的退路：同格号、同一天的「不是字」类决定（含读者票）
     for d in decisions:
+        if d.get("kind") in NEGATIVE_KINDS:
+            neg_by_key.setdefault(_target_key(d), []).append(d)
         if not is_human(d):
             continue
         kind = d.get("kind")
@@ -132,6 +135,12 @@ def plan(rows: list[dict], decisions: list[dict], *, add: bool = False, by_key: 
             continue
         iid = str(r.get("instance_id") or "")
         src = by_id.get(str(r.get("source_event") or "")) or by_id.get(_id_base(r.get("source_event")))
+        fallback = False
+        if src is None:
+            # 来源事件是网站读者票转的 `evt_H-web-…`，不在决定表里：按名单行的格号＋日期找同天的「不是字」决定当来源（取最晚一条）
+            cands = [d for d in neg_by_key.get(iid, []) if str(d.get("ts") or "")[:10] == str(r.get("date") or "")]
+            if cands:
+                src, fallback = max(cands, key=_order), True
         if src is None:
             out["skipped"].append({"row": r, "why": "来源事件不在给定的决定里（按格号也无从比较时间）"})
             continue
@@ -145,7 +154,7 @@ def plan(rows: list[dict], decisions: list[dict], *, add: bool = False, by_key: 
         win = max(hist, key=_order)
         src_ts = str(src.get("ts") or "")
         if win.get("kind") == "confirm" and str(win.get("ts") or "") > src_ts:
-            item = {"row": r, "winner": win, "source": src, "by": "u" if ident else "key"}
+            item = {"row": r, "winner": win, "source": src, "by": "u" if ident else "key", "src_fallback": fallback}
             out["retire" if (ident or by_key) else "review"].append(item)
         else:
             out["keep"].append({"row": r, "winner": win})
@@ -212,13 +221,19 @@ def fetch_decisions(db, ws: str, rows: list[dict]) -> list[dict]:
         for d in q(db, f"SELECT {_COLS} FROM text_decision WHERE ws = ? AND u IN ({','.join('?' * len(ch))})", [ws, *ch]):
             if (str(d["book"] or ""), int(d["u"])) in pairs:
                 out[d["id"]] = d
-    # 没有 u 的来源事件按格号比：把同格号的人裁也取来
+    # 没有 u 的来源事件、或来源事件不在决定表里（网站读者票转的事件）：按格号把同格的决定也取来（plan 里再按日期认来源）
+    found = {s["id"]: s for s in srcs}
     keys = sorted({str(r.get("instance_id")) for r in rows
                    if r.get("origin") == "human" and r.get("reason") in LIFTABLE_REASONS and r.get("source_event")
-                   and (next((s for s in srcs if s["id"] == r["source_event"]), {}) or {}).get("u") is None})
+                   and (found.get(r["source_event"]) or {}).get("u") is None})
     for ch in chunks(keys):
         for d in q(db, f"SELECT {_COLS} FROM text_decision WHERE ws = ? AND cell_key IN ({','.join('?' * len(ch))})", [ws, *ch]):
             out[d["id"]] = d
+    more = {(str(d["book"] or ""), int(d["u"])) for d in out.values() if d.get("u") is not None} - pairs
+    for ch in chunks(sorted({u for _b, u in more})):          # 按格号取来的行带 u：再按 u 把这些格的全部决定取全
+        for d in q(db, f"SELECT {_COLS} FROM text_decision WHERE ws = ? AND u IN ({','.join('?' * len(ch))})", [ws, *ch]):
+            if (str(d["book"] or ""), int(d["u"])) in more:
+                out[d["id"]] = d
     return list(out.values())
 
 
