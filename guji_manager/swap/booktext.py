@@ -950,6 +950,28 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
 _LACUNA_RE = re.compile(r"□→(.)")
 
 
+def _prev_in_column_mapped(rows: list, old: str, slots: dict) -> str | None:
+    """⑫ 的判定：old 之前同页同列、行号最大的旧格里，最近一个在新版有对应格的；它与 old 之间的旧格须全是被删的。返回它在新版的格号（新文本里要有）。"""
+    ko = _cell_key(old)
+    if not ko:
+        return None
+    cand = []
+    for r in rows:
+        k = _cell_key(r.get("old") or "")
+        if k and k[:2] == ko[:2] and k < ko:
+            cand.append((k, r))
+    if not cand:
+        return None
+    cand.sort(key=lambda t: t[0])
+    k, r = cand[-1]
+    for k2, r2 in reversed(cand):          # 从近到远：全是删的就往前找，遇到有对应格的停
+        if r2.get("new"):
+            return r2["new"] if r2["new"] in slots else None
+        if r2.get("kind") != "删":
+            return None
+    return None
+
+
 def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: list | None = None) -> tuple[list, list]:
     """remap 挪不了的标点里，两种情形可以确定地迁到新锚，不必整册卡住（bump punct 要锚点全对得上才升版）：
     ① 旧校验字是 □、新包识出了字（原因码 ANCHOR_MISS｜校验字变了…□→X）：锚点不变（表里有新锚就用新锚），校验字改成 X；
@@ -1057,6 +1079,18 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, slots[a]
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, slots[a], "删格后断段挂前一真格")); continue
+        if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and rows:
+            ko = _cell_key(old)
+            adds = [r["new"] for r in rows if r.get("kind") == "新增" and r.get("new") in slots and slots[r["new"]] == p.get("pre_char")
+                    and (kn := _cell_key(r["new"])) and ko and kn[:2] == ko[:2]]
+            a = adds[0] if len(adds) == 1 else _prev_in_column_mapped(rows, old, slots)   # 旧格的字在同页同列以新增格重现（9:6:14b 書→新 9:6:6b 書）：断段跟字
+            if a:                      # ⑫ 同列里整列改号（框重切后列内编号全变）：被删格之前同列最近的活格（其间旧格全被删）在新版的格，断段挂它之后
+                if any(x.get("kind") == "break" and x.get("pos") == "after" and x.get("anchor") == a for j, x in enumerate(ps) if j != i):
+                    drop_idx.add(i)
+                    done.append((layer, ent, old, "", "", "删格后断段重复去掉（同列）")); continue
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "删格后断段挂同列前一活格")); continue
         rest.append(row)
     if drop_idx:
         punct["punctuations"] = [x for j, x in enumerate(ps) if j not in drop_idx]

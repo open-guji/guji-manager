@@ -270,3 +270,18 @@ def test_punct_not_moved_when_old_key_char_differs():
     row = ("punct", "#0", "43:4:10", "43:4:9", "，", "ANCHOR_MISS｜校验字变了：及→商")
     left, done = _retarget_left_punct(p, char, [row], [])
     assert left == [row] and not done
+
+
+def test_break_after_deleted_cell_goes_to_previous_live_cell_in_column():
+    """朱楓林集册1 25:2:6：同列改号（旧 2:4→新 2:1），其后 5、6 被删；断段挂到新 25:2:1 之后。"""
+    char = {"pages": [{"columns": [{"cells": [{"a": "25:2:1", "c": "其", "u": 7}]}]}]}
+    p = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "anchor": "25:2:6", "pre_char": "二", "u": 1456}]}
+    rows = [dict(old="25:2:4", new="25:2:1", kind="改号"), dict(old="25:2:5", new="", kind="删"), dict(old="25:2:6", new="", kind="删")]
+    left, done = _retarget_left_punct(p, char, [("punct", "#0", "25:2:6", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）")], rows)
+    assert not left and p["punctuations"][0]["anchor"] == "25:2:1" and p["punctuations"][0]["pre_char"] == "其"
+    # 中间有活格（改号来的别的新格）→ 不动
+    rows2 = [dict(old="25:2:4", new="25:2:1", kind="改号"), dict(old="25:2:5", new="25:2:2", kind="改号"), dict(old="25:2:6", new="", kind="删")]
+    p2 = {"punctuations": [{"mark": "\n\n", "kind": "break", "pos": "after", "anchor": "25:2:6", "pre_char": "二", "u": 1456}]}
+    char2 = {"pages": [{"columns": [{"cells": [{"a": "25:2:1", "c": "其"}, {"a": "25:2:2", "c": "云"}]}]}]}
+    left, done = _retarget_left_punct(p2, char2, [("punct", "#0", "25:2:6", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）")], rows2)
+    assert p2["punctuations"][0]["anchor"] == "25:2:2"      # 最近的活格是 25:2:2（读序上就在它后面）

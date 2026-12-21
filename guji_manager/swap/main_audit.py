@@ -105,7 +105,7 @@ def sync_text(vol: str, ws: str, text_id: str, book_text: Path, label: str, env:
         if not (exp / f"{ch}.char.json").exists():
             return {"status": "blocked", "why": f"land --text 没出导出（退出码 {r.returncode}）：{(r.stdout + r.stderr).strip()[-160:]}"}
         cmd = [*guji, "swap", "book-text", "--books", vol, "-w", ws, "--book-text", str(book_text), "--text-id", text_id,
-               "--export", str(exp), "--provenance", f"main:{label}", "--note", f"{vol} 换到 main 包 {label}（自动对账）"]
+               "--export", str(exp), "--provenance", os.environ.get("GUJI_PROVENANCE") or "GUJI-637", "--note", f"{vol} 换到 main 包 {label}（自动对账）"]
         if push:
             cmd.append("--push")
         r = subprocess.run(cmd, env=env, capture_output=True, text=True)
