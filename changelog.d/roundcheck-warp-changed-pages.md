@@ -1,0 +1,1 @@
+- round-check：对照包与候选包 `column_warp` 的 `warped_size` 不同的页（组配置换了切列参数，如 wenyuange@25 的 `column_warp.head_extend`）按换图页处理——对照包这些页不查、闸里结构列不算回退、页级错照挡。原因：对照包列图要按现行配置再生，尺寸对不上（cv StaleRenderError），`seg check` 报「N 列没有列图」拒跑（三国志 14 #30118 3 列、13 #30167 10 列，P1 整册重放，12-21）。

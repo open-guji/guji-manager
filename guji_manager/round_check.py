@@ -581,6 +581,31 @@ def resourced_pages(pm: Path, pc: Path, book: str) -> list[int]:
     return sorted(p for p in a.keys() & b.keys() if a[p] != b[p])
 
 
+def _warp_sizes(vol_dir: Path) -> dict[int, list]:
+    out: dict[int, list] = {}
+    d = vol_dir / "column_warp"
+    if not d.is_dir():
+        return out
+    for f in d.glob("p*.json"):
+        m = re.match(r"p(\d+)$", f.stem)
+        if not m:
+            continue
+        try:
+            out[int(m.group(1))] = re.findall(r'"warped_size":\s*\[(\d+),\s*(\d+)\]', f.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+    return out
+
+
+def warp_changed_pages(pm: Path, pc: Path, book: str) -> list[int]:
+    """列几何变页：两包 column_warp 的 warped_size 不同的页（组配置换了 column_warp 参数，如 @25 head_extend；P1 整册重放常见）。
+    对照包这些页的列图要按**现行**配置再生，尺寸对不上（cv StaleRenderError），seg check 报「N 列没有列图」拒跑
+    （三国志 14 #30118 3 列、13 #30167 10 列，12-21）。同换图页处理：对照包这些页不查，闸里结构列不算回退、页级错照挡。
+    只比尺寸，宁多不漏（多出的页只是对照包少查几页）。"""
+    a, b = _warp_sizes(pm / book), _warp_sizes(pc / book)
+    return sorted(p for p in a.keys() & b.keys() if a[p] != b[p])
+
+
 def _ranges(pages: list[int]) -> str:
     out, i = [], 0
     while i < len(pages):
@@ -707,14 +732,14 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     s["main"] = _fetch(book, main, ws, pm_dir)
     s["pack_got"] = _fetch(book, pack, ws, pc_dir)
     s["unchanged"] = unchanged_vs_main(pm_dir, pc_dir, book, s["main"], s["pack_got"])
-    rs = resourced_pages(pm_dir, pc_dir, book)
+    rs = sorted(set(resourced_pages(pm_dir, pc_dir, book)) | set(warp_changed_pages(pm_dir, pc_dir, book)))
     if pages and rs:
         from .seg_check import parse_pages
         want = parse_pages(pages)
         rs = [p for p in rs if p in want]
     s["resourced_pages"] = rs
     if rs:
-        print(f"ℹ️ {book}：{len(rs)} 页候选包原图与对照包不同（换图／重拆）：{_ranges(rs)}——对照包这些页不查，闸里结构列不算回退、页级错照挡",
+        print(f"ℹ️ {book}：{len(rs)} 页候选包与对照包的原图或列几何（column_warp 尺寸）不同（换图／重拆／组配置换了切列参数）：{_ranges(rs)}——对照包这些页不查，闸里结构列不算回退、页级错照挡",
               file=sys.stderr)
         base_pages = sorted(set(parse_pages_or_all(pages, pm_dir / book)) - set(rs))
         if base_pages:
