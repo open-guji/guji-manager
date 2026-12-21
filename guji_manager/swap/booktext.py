@@ -796,6 +796,51 @@ def declare_fig_file(vdir: Path, ch: str) -> bool:
     return False
 
 
+def declare_annotation_file(vdir: Path, ch: str, present: bool) -> bool:
+    """index.json 本章条目的 ``annotation_file``：本章有 NNN.annotation.json 就写、没有就删（spec 07 §3.3；校验器 F-OV-21）。
+    返回是否改了 index。找不到本章条目不改（local_check 会报）。"""
+    idx = Path(vdir) / "index.json"
+    doc = _load(idx)
+    if not doc:
+        return False
+    ent = next((c for c in doc.get("chapters") or [] if c.get("file") == ch), None)
+    if ent is None:
+        return False
+    want = f"{ch}.annotation.json" if present else None
+    if ent.get("annotation_file") == want:
+        return False
+    if want:
+        ent["annotation_file"] = want
+    else:
+        ent.pop("annotation_file", None)
+    idx.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return True
+
+
+def sync_annotation(vdir: Path, ch: str, book: str) -> int | None:
+    """标注层（圈、书名框）跟着本章**终稿 char**（换包、写回文字之后）从本机产物的框重建：anchor／text 都取终稿，
+    人加的条目（source=human:*）保留（``annotation_export.build(old_doc=…)``）。没有框也没有旧文件就什么都不做。
+    返回条目数；没有标注返回 0；本机读不到框（产物缺）返回 None，不动现有文件。"""
+    from ..output import annotation_export as ae
+    ann_p = Path(vdir) / f"{ch}.annotation.json"
+    char = _load(Path(vdir) / f"{ch}.char.json")
+    if not char:
+        return None
+    try:
+        from .._cv import ProductStore
+        frames = ae.read_frames(ProductStore(), book, [p["page"] for p in char.get("pages") or []])
+    except Exception as e:  # noqa: BLE001 —— 读不到产物不拦落字：标注层留原样
+        print(f"   标注层没重建（读不到 {book} 的框：{type(e).__name__}: {e}）", file=sys.stderr)
+        return None
+    old = _load(ann_p) if ann_p.exists() else None
+    if not frames and old is None:
+        return 0
+    doc = ae.build(char, frames, old_doc=old)
+    wrote = ae.write(ann_p, doc)
+    declare_annotation_file(Path(vdir), ch, wrote)
+    return len(doc["annotations"]) if wrote else 0
+
+
 def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", pending: set[str] | frozenset[str] = frozenset(),
                   out_dir: Path | None = None, merge: bool = True, human: dict[str, str] | None = None,
                   book: str | None = None, require_human: bool = False, ws: Path | None = None,
@@ -1521,6 +1566,9 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
         return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
+    n_ann = sync_annotation(vdir, ch, book)
+    if n_ann:
+        print(f"   标注层：{n_ann} 条（按终稿 char 重建）", file=sys.stderr)
     records = []
     lines = [("text", note)] + [(ln, f"{book} 换包格号变动：按格级对照表挪锚（挪 {r['remap']['moved']}，留待重标 {len(r['left'])}，复核 {len(r['review'])}）"
                                  if merge else f"{book} 人裁改字，校验字跟改（复核 {len(r['review'])}）")

@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+- PATCH（12-21，KX 康熙字典）：`guji land --text-apply`（swap `do_book`）落文本时，标注层（圈、书名框，`NNN.annotation.json`）按**终稿 char**从本机产物的框重建（人加的条目保留），并同步章条目 `annotation_file`；此前只有首发出章（#2294）带标注，换包落文本不带，要手补。读不到本机产物时不动现有文件。测试 `tests/swap/test_sync_annotation.py`。
+
 ## [0.8.46] - 2026-12-21
 
 > 发版说明（GM2）：PATCH，无代码改动，只补版本号。v0.8.45 的 tag 误指到 v0.8.44 的合并提交（9a441f8f），作废；0.8.45 的内容（guji bench merge、jobs --cv 认短提交）在 main 里，以 v0.8.46 tag 为准。
