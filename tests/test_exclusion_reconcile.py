@@ -103,3 +103,20 @@ def test_apply_moves_row_to_retired_and_is_idempotent(tmp_path):
     ret = X.read_rows(tmp_path / "crop_exclusions_retired.jsonl")
     assert ret[0]["retired_by"] == "reconcile:latest_human" and ret[0]["retired_event"] == "c1" and ret[0]["source_event"] == "fig1"
     assert not X.plan(X.read_rows(ex), decs)["retire"]          # 再跑一遍：名单里已没有那行
+
+
+def test_sync_hint_is_dry_run_only(tmp_path, monkeypatch):
+    from guji_manager import cli_db
+    from guji_manager.ops import exclusion_reconcile as XR
+    ex = tmp_path / "crop_exclusions.jsonl"
+    ex.write_text(json.dumps(R()) + "\n", encoding="utf-8")
+    before = ex.read_text(encoding="utf-8")
+    monkeypatch.setattr("guji_manager._cv.exclusions_path", lambda: ex, raising=False)
+    monkeypatch.setattr("guji_manager._cv.workspace_id", lambda d: "ws1", raising=False)
+    monkeypatch.setattr(XR, "run", lambda ws, p, **k: {"plan": {"retire": [1, 2]}})
+    msg = cli_db._exclusion_hint(tmp_path)
+    assert "2 格" in msg and "guji decision exclusions ws1" in msg and ex.read_text(encoding="utf-8") == before
+    monkeypatch.setattr(XR, "run", lambda ws, p, **k: {"plan": {"retire": []}})
+    assert cli_db._exclusion_hint(tmp_path) == ""
+    monkeypatch.setattr(XR, "run", lambda ws, p, **k: 1 / 0)
+    assert cli_db._exclusion_hint(tmp_path) == ""
