@@ -16,6 +16,10 @@
 
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
+
+## [0.8.53] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。guji job reap（派单模式下收回过期领单）；code_deps 测试临时登记已删（cv v0.12.5 已发）；并入 CV2/config lint 等已合片段。
 `guji config lint` 新增 L5：`period_prior` 开着且 `period_prior_tol_kinds` 含 body 时，读本机主包 `cut_gate` 找页级周期估值偏离先验超 10% 的页，要求都在册 yaml `page_kinds.juanshou` 点名（否则整册重放会把卷末考證页／职名标题页周期拉回先验，列首多出 blank 槽、槽号整体后移一位；后汉书 20 册 P1 试点，12-21）。没取主包记「没扫」，不当零命中。
 - PATCH（12-21，CV2，GM4 提）：新增 `guji decision exclusions <ws> [--apply] [--add] [--by-key]`（`ops/exclusion_reconcile.py`）：排除名单与人裁**状态式对账**，同一格以最新的人裁为准——较新的字裁（level=human 或被 editor 确认的读者票，单个汉字）撤掉较早的 figure／unrec／not_a_char／damaged 排除行（挪进 `crop_exclusions_retired.jsonl`，`retired_by=reconcile:latest_human`），较新的 figure 压过较早的字裁（名单行保留）；AI／模型事件、`actor=model`、非白名单 `anon:` 不参与；按 u 匹配（来源事件无 u 只能按格号的只列待核，`--by-key` 才撤）；缺省只演练。起因：12-12 后单字人裁走 `text_decision`、字裁不再触发 `crop_exclude` 的 lift，史記 04:10:2:18a／19a、40:97:5:2b 字裁（垣垣迅）压不过 11-16/17 的 figure，导出 □＋unk、换包报人裁账不平。不改 `crop_exclude`、不动任何事件（+11 测试）。
 - PATCH（12-21，GM2）：新增 `guji job reap`：收回租约过期的领单（失联的单回队列、worker 置 stopped）。派单模式下机器不再自领，没有人顺带做收回，由派单服务定时调用（要任务库写令牌）。
