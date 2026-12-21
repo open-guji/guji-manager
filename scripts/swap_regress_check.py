@@ -42,11 +42,14 @@ def main():
             except Exception:
                 continue
             dec = {}
+            nonchar = set()     # 人裁为「无法识别／图」等非字判定的 u：新包出 □ 属正确，不算「有字变□」
             for ws in Path(a.data).iterdir():
                 p = ws / "feedback/decisions" / f"{vol}.jsonl"
                 if ws.name == tid and p.exists():
                     for ln in open(p, encoding="utf-8"):
                         r = json.loads(ln)
+                        if r.get("level") == "human" and r.get("u") is not None and r.get("kind") in ("figure", "unrec", "none", "nochar_ack"):
+                            nonchar.add(r["u"])
                         if r.get("kind") == "confirm" and r.get("level") == "human" and r.get("u") is not None and r.get("value"):
                             if r["u"] not in dec or r["ts"] >= dec[r["u"]][1]:
                                 dec[r["u"]] = (r["value"], r["ts"])
@@ -55,7 +58,7 @@ def main():
                 oc = old.get(u, (None, None))[1]
                 if u in dec and c != dec[u][0] and oc == dec[u][0]:
                     hum += 1; rows.append((h[:10], tid, vol, u, addr, oc, c, dec[u][0], "人裁被退回"))
-                elif oc and oc != "□" and c == "□":
+                elif oc and oc != "□" and c == "□" and u not in nonchar:
                     lost += 1; rows.append((h[:10], tid, vol, u, addr, oc, c, "", "有字变□"))
             summary.append((tid, vol, h[:10], len(new), hum, lost))
     with open(a.out, "w", encoding="utf-8") as fo:
