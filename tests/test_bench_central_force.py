@@ -157,3 +157,16 @@ def test_mark_state_oserror_mapping(monkeypatch, tmp_path):
 def test_mark_state_dead_real_pid(tmp_path):
     import socket
     assert R._mark_state(_w(tmp_path, f"{socket.gethostname()}:{_dead_pid()}")) == "dead"
+
+
+def test_old_alive_marker_treated_as_dead(tmp_path):
+    """标记老过 PULL_MARK_STALE_MIN 分钟：就算 pid 还活着也当死（失联后孤儿进程，12-21 #30139）。"""
+    import os
+    import socket
+    import time
+    m = tmp_path / ".pulling-main-x"
+    m.write_text(f"{socket.gethostname()}:{os.getppid()}")      # 父进程一定活着
+    assert R._mark_state(m) == "alive"
+    old = time.time() - (R.PULL_MARK_STALE_MIN + 5) * 60
+    os.utime(m, (old, old))
+    assert R._mark_state(m) == "dead"
