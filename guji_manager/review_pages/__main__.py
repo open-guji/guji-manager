@@ -6,6 +6,9 @@
   seg-cards  --per-page 逐页.tsv --per-cell 逐格.tsv --out items.json   review/seg_causes.py 的输出 → 切分归因卡片
   build ... --exclude landed.json            撤掉已录入的格（点过即录入、不再上页；可给多个文件）
   expand     --cards page.cards.json --results DIR  把卡片页结果展开成逐格决定（ok/pick/seg/unclear/bad/follow/audit）
+  rare-merge --src 书名=cells.tsv…（多本书）--out DIR                       少见字全套合并（合并表＋页池；≥5 格的字归库问题）
+  rare-items --pool pool.jsonl --book 书名 --shrink-dir D --pages-dir D --out DIR   页池→cell_shrink 紧框裁图、排除 cut-gate≥0.5、每页≤80 格 items_pN.jsonl
+  char pull-card dump --cards X.cards.json --book 45 --out result.json         char_card 难认字页读回（未按「完成」的页单列）
   crop       --cells ids.txt --shrink-dir D --pages-dir D --out DIR [--pack-dir '<包>/{vol}'] [--white]   按 cell_shrink 字框裁审页图（认备选切法列）
   char sheet|pull|ingest ...                冷启动快审页的生成与落库（char_grid；原 ai-team 冷启动快审流程模板）
   ledger     add|summary                    用时与改判台账（--from-results DIR 从结果文档入账）
@@ -74,6 +77,8 @@ def main(argv=None):
     p.add_argument("--exclude", nargs="*", default=[], help="已录入格号文件（json 列表/jsonl/每行一个）")
     p.add_argument("--no-rest-ok", action="store_true", help="char_card：不要「本页其余都对」，没点的格不算对（难认字页）")
     p.add_argument("--next-ok", action="store_true", help="char_card 难认字页（配 --no-rest-ok）：点「下一页」时本页没点过的格算对（1.6.10，用户 12-19 定）")
+    p.add_argument("--no-cq-exclude", action="store_true", help="char_card／char_grid：不排除 cut-gate 高分格（缺省排除 seg-hardgate/cq/<册>.tsv 里 max≥--cq-min 的格）")
+    p.add_argument("--cq-min", type=float, default=0.5, help="char_card／char_grid：cut-gate 最大分 ≥ 此值的格不上页（缺省 0.5）")
     p.add_argument("--skip-seg-gate", default="", metavar="理由",
                    help="char_card／char_grid：越过出页前切分硬闸（要写理由，记进工作区 seg-hardgate/skipped.log）；硬闸见 guji pipeline seg hardgate")
     p.add_argument("--allow-missing-u", action="store_true",
@@ -93,6 +98,8 @@ def main(argv=None):
     p.add_argument("--per-cell", required=True, help="seg_causes 逐格.tsv"); p.add_argument("--out", required=True)
     p = sub.add_parser("expand"); p.add_argument("--cards", required=True); p.add_argument("--results", required=True)
     p.add_argument("--out", required=True)
+    from . import rare_merge
+    rare_merge.add_parsers(sub)
     p = sub.add_parser("crop"); p.add_argument("--cells", required=True, help="格号文件（每行一个，或 jsonl 带 id）")
     p.add_argument("--shrink-dir", required=True, help="cell_shrink 目录（pNNNN.json）；多册用 {vol} 占位")
     p.add_argument("--pages-dir", required=True, help="原页图目录；文件名用 --page-name 定")
@@ -185,6 +192,9 @@ def main(argv=None):
         from .. import seg_hardgate
         seg_hardgate.enforce(a.type, a.book, seg_hardgate.ws_from_env(), a.skip_seg_gate, say=lambda m: print(m, file=sys.stderr))
         items, n_wenyi = wenyi.drop_items(a.type, build_mod.read_items(a.items), wenyi.resolve(a.skip_groups, a.book, a.series))
+        if a.type in ("char_card", "char_grid") and not a.no_cq_exclude:   # P0-E：默认排除 cut-gate≥0.5 的 P-SEG／P-MISS 格
+            from . import cq_exclude
+            items, _cq = cq_exclude.exclude_items(items, seg_hardgate.ws_from_env(), a.cq_min, say=lambda m: print(m, file=sys.stderr))
         if n_wenyi:
             print(f"按文意判字组撤掉 {n_wenyi} 项（--skip-groups {a.skip_groups}）", file=sys.stderr)
         print(json.dumps(build_mod.build(a.type, items, a.book, a.out,
@@ -193,6 +203,8 @@ def main(argv=None):
                                          fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None),
                                          ink_fit=a.ink_fit, allow_missing_u=a.allow_missing_u),
                          ensure_ascii=False))
+    elif a.cmd in ("rare-merge", "rare-items"):
+        return rare_merge.run(a)
     elif a.cmd == "cold-items":
         from . import cold_start
         rows = cold_start._read_rows(a.cells)

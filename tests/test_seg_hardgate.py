@@ -77,3 +77,48 @@ def test_build_cli_refuses_without_evidence(tmp_path, monkeypatch):
     assert not (tmp_path / "p.html").exists()
     main(["build", "char_card", "--items", str(items), "--book", "1", "--out", str(tmp_path / "p.html"), "--skip-seg-gate", "测试"])
     assert (tmp_path / "p.html").exists()
+
+
+# ---- P0-E（WYG 12-21）：检测函数口径证据 ----
+DET = dict(method="detectors", pack="main-0.11.29", cq={"scanned_cells": 20000, "min": 0.3, "hits_ge_0_5": 40},
+           detectors=[{"name": "tail_overrun", "scanned": 1800, "hits": 5, "handled": 5}], open_hits=0, look_note="命中 5 列看过，3 列已钉、2 列是破损页")
+
+
+def _ws_with_cq(tmp_path, vol="26"):
+    d = tmp_path / "seg-hardgate" / "cq"
+    d.mkdir(parents=True)
+    (d / f"{vol}.tsv").write_text("page\tcol\tslot\tsub\tforeign\ttrunc\tmerge\tsplit\tmax\tmanual\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_detector_evidence_passes_with_cq_file(tmp_path):
+    ws = _ws_with_cq(tmp_path)
+    assert H.judge(DET, ws, "26") == []
+
+
+@pytest.mark.parametrize("k,v,frag", [
+    ("pack", "", "最终产物包"), ("open_hits", 2, "2 处命中未处置"), ("open_hits", None, "缺 open_hits"),
+    ("look_note", " ", "look_note"), ("detectors", [], "检测函数清单"),
+    ("detectors", [{"name": "seam", "scanned": 0, "hits": 0, "handled": 0}], "没扫"),
+    ("cq", {"scanned_cells": 0}, "缺 cut-gate 全册扫描"), ("cq", {"scanned_cells": 9, "min": 0.8}, "漏掉"),
+])
+def test_detector_evidence_blocks(tmp_path, k, v, frag):
+    ws = _ws_with_cq(tmp_path)
+    assert any(frag in b for b in H.judge(dict(DET, **{k: v}), ws, "26"))
+
+
+def test_detector_evidence_needs_real_cq_file(tmp_path):
+    assert any("seg-hardgate/cq/26.tsv" in b for b in H.judge(DET, tmp_path, "26"))
+
+
+def test_record_detectors_roundtrip_and_check(tmp_path):
+    ws = _ws_with_cq(tmp_path, "08")
+    H.record_detectors(ws, "08", pack="p", cq_scanned_cells=100, cq_hits=3,
+                       detectors=[{"name": "edge", "scanned": 5, "hits": 0, "handled": 0}], look_note="零命中", by="t")
+    ok, lines = H.check(ws, "08")
+    assert ok, lines
+    # 出页前硬闸：检测函数证据也放行；没证据照旧拒
+    H.enforce("char_card", "08", ws)
+    import pytest as _p
+    with _p.raises(SystemExit):
+        H.enforce("char_card", "09", ws)

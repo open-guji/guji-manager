@@ -46,10 +46,49 @@ def open_cols(seg_check_dir, allow=None) -> list[str]:
     return out
 
 
-def judge(ev: dict | None) -> list[str]:
+def judge_detectors(ev: dict, ws=None, book: str | None = None) -> list[str]:
+    """检测函数口径的证据（method="detectors"，用户 12-18「切分验收不要随机抽，用检测函数筛可疑列」，WYG P0-E 12-21 起）。
+
+    不要求 cut-2d 金标 col_exact（三书没有逐册金标）；要求：
+    1. 写了最终产物包 pack；
+    2. cut-gate 全册扫描（cv `cellq_scan.py`，`--min` ≤0.5）已跑：`cq.scanned_cells>0`，扫描结果文件 `seg-hardgate/cq/<册>.tsv` 真在工作区里
+       （出页时按它排除 cut-gate≥0.5 的 P-SEG／P-MISS 格，见 review_pages/cq_exclude）；
+    3. 其余检测函数（列首尾截字、T3 夹注交界、wide_col、seam、all_cut 并格、premain…）每个写明 scanned／hits／handled，`open_hits`（命中而未处置的列）=0；
+    4. look_note：对命中的看图结论一句话（不是随机抽样）。"""
+    bad = []
+    if not ev.get("pack"):
+        bad.append("没写最终产物包（pack 标签）")
+    cq = ev.get("cq") or {}
+    if not cq.get("scanned_cells"):
+        bad.append("缺 cut-gate 全册扫描（cq.scanned_cells；cv scripts/cellq_scan.py --min 0.3，结果放 seg-hardgate/cq/<册>.tsv）")
+    elif cq.get("min", 1.0) > 0.5:
+        bad.append(f"cut-gate 扫描下限 {cq.get('min')} > 0.5，漏掉 0.5–{cq.get('min')} 段")
+    if ws and book is not None:
+        from .review_pages import cq_exclude
+        if not cq_exclude._vol_files(ws, book):
+            bad.append(f"工作区里没有 cut-gate 扫描文件 seg-hardgate/cq/{book}.tsv（出页排除靠它）")
+    dets = ev.get("detectors") or []
+    if not dets:
+        bad.append("没写检测函数清单（detectors：name／scanned／hits／handled）")
+    for d in dets:
+        if not d.get("scanned"):
+            bad.append(f"检测函数 {d.get('name')} 没扫（scanned 为空）——分清「零命中」和「没扫」")
+    if ev.get("open_hits") is None:
+        bad.append("缺 open_hits（命中而未处置的列数）")
+    elif ev["open_hits"]:
+        bad.append(f"检测函数还有 {ev['open_hits']} 处命中未处置")
+    if not str(ev.get("look_note", "")).strip():
+        bad.append("缺看图结论 look_note（命中列看过什么、怎么处置）")
+    return bad
+
+
+def judge(ev: dict | None, ws=None, book: str | None = None) -> list[str]:
     """证据 → 未过的项（空＝过）。缺哪项就报缺哪项（缺＝未证明，不放行）。"""
     if not ev:
-        return ["没有切分硬闸证据（要按最终产物量 col_exact／pinned_exact、跑 seg check 后用 guji pipeline seg hardgate <册> --record … 记下）"]
+        return ["没有切分硬闸证据（要按最终产物量 col_exact／pinned_exact、跑 seg check 后用 guji pipeline seg hardgate <册> --record … 记下；"
+                "或检测函数口径 --record-detectors）"]
+    if ev.get("method") == "detectors":
+        return judge_detectors(ev, ws, book)
     bad = []
     ce, pe = ev.get("col_exact"), ev.get("pinned_exact")
     if ce is None:
@@ -89,12 +128,25 @@ def record(ws, book: str, *, pack: str, col_exact, pinned_exact, seg_check_dir=N
     return ev
 
 
+def record_detectors(ws, book: str, *, pack: str, cq_scanned_cells: int, cq_min: float = 0.3, cq_hits: int | None = None,
+                     detectors: list[dict] | None = None, open_hits: int = 0, look_note: str = "", by: str = "") -> dict:
+    """记检测函数口径证据（见 judge_detectors）。`detectors` 每项 {name, scanned, hits, handled}。"""
+    ev = {"book": book, "method": "detectors", "pack": pack,
+          "cq": {"scanned_cells": int(cq_scanned_cells), "min": cq_min, **({"hits_ge_0_5": cq_hits} if cq_hits is not None else {})},
+          "detectors": detectors or [], "open_hits": int(open_hits), "look_note": look_note, "by": by,
+          "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    p = evidence_path(ws, book)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(ev, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return ev
+
+
 def check(ws, book: str) -> tuple[bool, list[str]]:
     """→ (过没过, 说明行)；第一行写「读了什么」。"""
     p = evidence_path(ws, book)
     ev = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
     head = f"读了：{p}" + (f"（包 {ev.get('pack')}，记于 {ev.get('at')}）" if ev else "（不存在）")
-    bad = judge(ev)
+    bad = judge(ev, ws, book)
     return (not bad), [head] + [f"  ✗ {x}" for x in bad]
 
 

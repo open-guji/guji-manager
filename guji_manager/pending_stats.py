@@ -37,12 +37,14 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 import sys
 from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
+from typing import Iterable
 
 from . import diagnose
 from . import volkey
@@ -367,6 +369,48 @@ def seg_residue(pending_reason: str, detail: str, cause: str) -> str:
     return "ref_agree" if cause == "H" else ""
 
 
+CQ_MISS = 0.5   # P-MISS 门槛：cut-gate（cellq）最大分 ≥0.5 且待审原因不是 seg_*（切分坏格没被标成切分类、混在别的原因里）
+
+
+def load_cq(cq_dir: Path, vols: Iterable[str]) -> dict[str, dict[str, float]]:
+    """读 `seg audit` 的 cellq-<册>.tsv（或 <册>.tsv，cv scripts/cellq_scan.py 的输出）→ {册键: {页:列:格: 最大分}}。
+    没有这个 tsv 的册不在返回里（＝「没扫」，和「扫了零命中」分开）。manual（人钉）格记 0。"""
+    out: dict[str, dict[str, float]] = {}
+    for v in vols:
+        k = vol_key(v)
+        for name in (f"cellq-{v}.tsv", f"{v}.tsv", f"cellq-{k.zfill(2)}.tsv", f"{k.zfill(2)}.tsv", f"cellq-{k.zfill(3)}.tsv", f"{k.zfill(3)}.tsv"):
+            f = Path(cq_dir) / name
+            if f.exists():
+                d: dict[str, float] = {}
+                with f.open(encoding="utf-8", newline="") as fh:
+                    for r in csv.DictReader(fh, delimiter="\t"):
+                        mx = 0.0 if str(r.get("manual") or "0") == "1" else float(r["max"])
+                        d[f"{r['page']}:{r['col']}:{r['slot']}{r.get('sub') or ''}"] = mx
+                out[k] = d
+                break
+    return out
+
+
+def attach_cq(rows: list[dict], cq: dict[str, dict[str, float]]) -> None:
+    """每行加 `cq`：该格 cut-gate 最大分（扫了但没进 tsv＝低于扫描下限，记 0；整册没扫＝空串）。"""
+    for r in rows:
+        d = cq.get(vol_key(r["vol"]))
+        r["cq"] = "" if d is None else d.get(str(r["cell"]).split(":", 1)[-1] if str(r["cell"]).count(":") == 3 else str(r["cell"]), 0.0)
+
+
+def seg_split(rows: list[dict]) -> dict:
+    """待审里的切分类占比（用户 12-20：阶段 A 口径不能只数 seg_defect）。
+    P-SEG＝待审原因 seg_*；P-MISS＝cut-gate≥0.5 且原因非 seg_*（切分坏格混在别的原因里，看板原本数不到）。只算正文格。
+    `cq_missing_vols`＝没有 cellq 扫描结果的册（这些册的 P-MISS 数不可信，不能当 0）。"""
+    body = [r for r in rows if r.get("kind", "body") == "body"]
+    p_seg = [r for r in body if str(r["pending_reason"]).startswith("seg_")]
+    p_miss = [r for r in body if not str(r["pending_reason"]).startswith("seg_") and r.get("cq") not in ("", None) and float(r["cq"]) >= CQ_MISS]
+    missing = sorted({r["vol"] for r in body if r.get("cq") in ("", None)}, key=lambda v: vol_key(v).zfill(4))
+    n = len(body)
+    return {"n": n, "p_seg": len(p_seg), "p_miss": len(p_miss), "share": (len(p_seg) + len(p_miss)) / n if n else 0.0,
+            "cq_missing_vols": missing}
+
+
 def _tag_of(c: dict) -> str:
     if c.get("src"):
         return str(c["src"])
@@ -569,6 +613,19 @@ def render_gaps(s: dict) -> list[str]:
         f"{k} {v}（{GAP_NAMES.get(k, k)}）" for k, v in sorted(by.items(), key=lambda kv: -kv[1])), ""]
 
 
+def render_seg_split(s: dict) -> list[str]:
+    """阶段 A 报告里写死的两个数：切分类占比、「全册已跑」覆盖行（没扫的册要点名，不能当 0）。"""
+    sp = s.get("seg_split")
+    if not sp:
+        return ["## 切分类占比", "", "没给 `--cq-dir`（cellq 扫描结果）：**P-SEG／P-MISS 没算**，阶段 A 报告不能用这份当切分口径。", ""]
+    nv = len(s["vols"])
+    miss = sp["cq_missing_vols"]
+    return ["## 切分类占比（阶段 A 口径，不能只数 seg_defect）", "",
+            f"- P-SEG（待审原因 seg_*）**{sp['p_seg']}**；P-MISS（cut-gate≥{CQ_MISS} 且原因非 seg_*）**{sp['p_miss']}**；"
+            f"待审正文 {sp['n']} 格，**切分类占比 {sp['share']:.1%}**。",
+            f"- 全册已跑覆盖：cellq 扫描结果覆盖 **{nv - len(miss)}/{nv} 册**" + (f"，**没扫：{'、'.join(miss)}**（这些册的 P-MISS 不可信，补扫后再报数）" if miss else "（全册已跑）"), ""]
+
+
 def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) -> str:
     n = s["n"]
     ps = (prev or {}).get("by_sub", {})
@@ -582,6 +639,7 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
            + "。分类规则 `guji_manager/taxonomy.py`；跟进方见 guji-manager `doc/参考/待审原因/待审分类规范.md`。"
            + ("括号里是比上一份的增减。" if prev else ""), "",
            *render_calibers(s),
+           *render_seg_split(s),
            *render_reasons(s, prev),
            *render_wenyi(s, prev),
            *render_ai_nochar(s, prev),
@@ -688,6 +746,8 @@ def main(argv=None) -> int:
     ap.add_argument("--prev", type=Path, help="上一份 summary.json，报告里写增减")
     ap.add_argument("--glyph-db", type=Path, help="字形库 db（<工作区>/output/glyph-gN.db）：给了就把「整理本字库样本≤2」的成因 I 单列成 L4 库样本过少")
     ap.add_argument("--relabel-from", type=Path, help="旧的 cells.tsv：本次与它按格（册＋u）对照，另写 relabel-matrix.md／.json（改标／未变／真减少／新增）")
+    ap.add_argument("--cq-dir", type=Path, help="cellq 扫描结果目录（`guji pipeline seg audit` 写的 cellq-<册>.tsv，或 cv scripts/cellq_scan.py 的 <册>.tsv）："
+                    "给了就在 cells.tsv 加 cq 列（该格 cut-gate 最大分），报告加「切分类占比」（P-SEG＋P-MISS）；没有 tsv 的册单列为「没扫」，不当 0")
     ap.add_argument("--top", type=int, default=15)
     ap.add_argument("--no-block", action="store_true", help="「文意 L3 未运行」「书层字对不一致」只警告不阻断（缺省退出码 2，书线跑 3a 前必须先清掉）")
     ap.add_argument("--nonbody-dir", type=Path, help="离线：册 yaml 所在目录（判非正文页）；连库时缺省读中心库 books 表")
@@ -730,8 +790,10 @@ def main(argv=None) -> int:
     elif not a.from_dir:
         nonbody = load_nonbody(a.ws)
     rows = analyse(lists, cp, extra, lib_n, nonbody, wenyi_groups(a.book, a.series))
+    attach_cq(rows, load_cq(a.cq_dir, lists) if a.cq_dir else {})
     s = summarize(rows, lists, total, None if a.from_dir else load_majority(a.ws, vols),
                   None if a.from_dir else load_ai_nochar(a.ws, vols))
+    s["seg_split"] = seg_split(rows) if a.cq_dir else None
     if not a.from_dir and not a.legacy_files and not a.all_open:
         lists_all, _t, _c = load_db(a.ws, a.text, vols, False, False)       # 同一批条目不扣落定：并列第二种口径
         cnt = lambda ls: sum(len((d or {}).get("cells") or []) for d in ls.values())   # noqa: E731
@@ -752,7 +814,7 @@ def main(argv=None) -> int:
     (a.out / "report.md").write_text(render(s, prev, a.top, diagnose.render(body_rows, lib_n)), encoding="utf-8")
     s["signals"] = diagnose.signals(body_rows, lib_n)
     (a.out / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-    cols = ["vol", "cell", "u", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "reason_kind", "wenyi"]
+    cols = ["vol", "cell", "u", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "reason_kind", "wenyi", "cq"]
     (a.out / "cells.tsv").write_text("\n".join(["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]) + "\n", encoding="utf-8")
     if a.relabel_from:
         m = relabel_matrix(read_cells_tsv(a.relabel_from), rows)
