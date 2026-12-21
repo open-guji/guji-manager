@@ -325,8 +325,8 @@ def cv_scripts_root(explicit: str | None = None) -> Path | None:
         if c and (Path(c) / "scripts" / "cellq_scan.py").exists():
             return Path(c)
     try:
-        import open_guji_cv
-        p = Path(open_guji_cv.__file__).resolve().parents[1]
+        from ._cv import cv_repo
+        p = cv_repo()
         if (p / "scripts" / "cellq_scan.py").exists():
             return p
     except Exception:       # noqa: BLE001

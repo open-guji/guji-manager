@@ -132,6 +132,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     # 配置组层（CV0 2026-11-28，cv #2064）：书级生效配置、解析 groups:、组配置禁写检查
     "effective_defaults": ("core.book_config", "effective_defaults"),
     "check_group_layer": ("core.book_config", "check_group_layer"),
+    "group_config_path": ("core.book_config", "group_config_path"),   # config lint：读组配置里写的 cv 要求（WYG 12-20 P0-H）
     "lib_pins_expand": ("core.lib_pins", "expand_layer"),
     "core_font_files": ("core.font_files", None),
     "groups_registry": ("groups.registry", None),
