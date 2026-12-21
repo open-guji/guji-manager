@@ -1,0 +1,1 @@
+- PATCH（12-21，GM2）：优先级 ≥1000 的单＝只接派单：自领（`job work`）领不到，指定单号（`jobs run-one`／`job work --id`）才领；派单试单用（交单加 `--priority 1000`）。

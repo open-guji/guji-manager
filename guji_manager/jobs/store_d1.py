@@ -352,6 +352,7 @@ WHERE j.status = 'queued'
        AND coalesce(r.book_id, '') = coalesce(j.book_id, '')))
   AND (?3 IS NULL OR j.kind IN (SELECT value FROM json_each(?3)))
   AND (?4 IS NULL OR j.id = ?4)
+  AND (j.priority < 1000 OR ?4 IS NOT NULL)   -- 优先级 ≥1000＝只接派单（run-one 指定单号）：自领的不领
   AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
