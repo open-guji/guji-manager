@@ -163,6 +163,10 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--kinds", default=None, help="只接这些 kind，逗号分隔")
     s.add_argument("--dry-run", action="store_true", help="只打印要跑的命令（仍会领单、记库，测试分支上用）")
 
+    s = js.add_parser("run-one", help="派单：前台只认领并跑指定一单，跑完写回退出；领不到退出码 3（给中转站派单用）")
+    s.add_argument("id", type=int)
+    s.add_argument("--token", default=None, help="派单一次性确认码，领到后写进事件与 worker.note")
+
     s = js.add_parser("guard", help="执行方守护：没执行方就起一个，前台守着（会话每轮唤醒跑一次；守着时才领新单）")
     s.add_argument("--minutes", type=float, default=9.5, help="前台守多久（缺省 9.5，留在单次命令 10 分钟内）")
     s.add_argument("--idle", type=float, default=1440, help="自动起的执行方空闲几分钟退出（缺省 1440）")
@@ -805,6 +809,12 @@ def cmd_job(a) -> None:
             print("执行方" + ("已在跑" if GD.ensure(a.idle, say) == "running" else "已起"))
         else:
             GD.guard(a.minutes, a.idle, say)
+    elif act == "run-one":
+        from .runner import work
+        n = work(once=True, only=a.id, token=a.token, say=lambda m: print(m, flush=True))
+        if not n:
+            print(f"#{a.id} 没领到（已被占、已结束、版本/条件不符或本机自检不过）", flush=True)
+            sys.exit(3)
     elif act == "work":
         from .runner import work
         work(once=a.once, only=a.id, idle_minutes=a.idle, kinds=a.kinds.split(",") if a.kinds else None,

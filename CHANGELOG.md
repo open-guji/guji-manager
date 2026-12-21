@@ -17,6 +17,11 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.49] - 2026-12-21
+
+> 发版说明（GM2）：PATCH。派单用 `jobs run-one`；仅此一项（dev 上别线的 MINOR 等片段不在本版）。
+- PATCH（12-21，GM2）：`guji job run-one <单号> [--token 码]`：派单用，前台只认领并跑指定一单，跑完写回退出；领不到（已被占／已结束／版本不符／本机自检不过）退出码 3，不空等。每约 9 分钟打一行进度（`GUJI_RUNONE_TICK_S` 可调）。领到后写事件「派单确认 token=…」与 worker.note，供中转站确认；会话号取环境变量 `GUJI_SESSION_ID`（缺省仍用 `CLAUDE_CODE_SESSION_ID`）写入 worker.session。自领模式（`job work`）不变。
+
 ## [0.8.48] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。Admin 急件：progress-sync 改读 pending_live＋pending_vol_at（无表退回视图），备份与分支复制跳过 pending_vol_at。

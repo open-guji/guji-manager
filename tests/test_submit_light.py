@@ -116,3 +116,23 @@ def test_reap_stops_zombie_workers(conn):
     SD.reap(conn)
     st = {r["name"]: (r["state"], r["job_id"]) for r in conn.q("SELECT name, state, job_id FROM worker")}
     assert st == {"w-lost": ("stopped", None), "w-ok": ("idle", None), "w-old": ("stopped", None)}
+
+
+def test_run_one_exit_code_and_token(monkeypatch):
+    """派单 jobs run-one：只认领指定单；领不到退出码 3；token 原样交给 work。"""
+    import argparse
+    from guji_manager.jobs import cli, runner
+    seen = {}
+
+    def fake(**kw):
+        seen.update(kw)
+        return seen.pop("_ret", 0)
+    monkeypatch.setattr(runner, "work", lambda **kw: fake(**kw, _ret=0))
+    p = argparse.ArgumentParser()
+    cli.fill(p)
+    a = p.parse_args(["run-one", "123", "--token", "ab12cd34"])
+    with pytest.raises(SystemExit) as e:
+        cli.cmd_job(a)
+    assert e.value.code == 3 and seen["only"] == 123 and seen["once"] and seen["token"] == "ab12cd34"
+    monkeypatch.setattr(runner, "work", lambda **kw: 1)
+    cli.cmd_job(a)                                   # 领到并跑完：正常返回
