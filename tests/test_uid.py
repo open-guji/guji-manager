@@ -756,3 +756,13 @@ def test_ledger_memo_follows_append_and_matches_scan():
     cur = led.current()
     cur["x"] = 1                                                                      # 返回的是副本，改它不污染记住的表
     assert "x" not in led.current() and "x" not in led.latest().get(1, {}).get("map", {})
+
+
+def test_verify_catches_stale_tail_row(fb):
+    """旧行（ts 更早）被追加到文件尾，会盖过同页较新的行：verify 要报（MBJ 册1 p113，12-16）。"""
+    led = Ledger.load(B)
+    new = make_line(B, 1, "s2", {f"{B}:1:1:1": 1})
+    old = make_line(B, 1, "s1", {f"{B}:1:1:1": 1})
+    new["ts"], old["ts"] = "2026-12-07T19:25:28Z", "2026-11-27T19:43:17Z"
+    led.append([new, old])
+    assert any("比同页更晚的行" in e for e in verify(Ledger.load(B)))
