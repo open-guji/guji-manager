@@ -253,3 +253,20 @@ def test_punct_follows_char_into_added_cell():
     left, done = _retarget_left_punct(p, char, [("punct", "#0", "2:7:11", "2:7:10", "\n\n", "ANCHOR_MISS｜校验字变了：六→十")], rows)
     assert not left and done[0][5] == "重切后字落在新增格，标点跟字"
     assert p["punctuations"][0]["anchor"] == "2:7:11" and p["punctuations"][0]["u"] == 35391
+
+
+def test_punct_follows_char_when_column_boxes_shift_by_one():
+    """史記 42:43:4：整列框平移一格（商及旦 的框各挪一号），文本读序不变，after 标点校验字 及 仍在原格号上。"""
+    char = {"pages": [{"columns": [{"cells": [{"a": "43:4:9", "c": "商", "u": 8827}, {"a": "43:4:10", "c": "及", "u": 8828},
+                                             {"a": "43:4:11", "c": "旦", "u": 28230}]}]}]}
+    p = {"punctuations": [{"mark": "，", "kind": "point", "pos": "after", "anchor": "43:4:10", "pre_char": "及", "u": 8827}]}
+    left, done = _retarget_left_punct(p, char, [("punct", "#0", "43:4:10", "43:4:9", "，", "ANCHOR_MISS｜校验字变了：及→商")], [])
+    assert not left and p["punctuations"][0]["anchor"] == "43:4:10" and p["punctuations"][0]["u"] == 8828
+
+
+def test_punct_not_moved_when_old_key_char_differs():
+    char = {"pages": [{"columns": [{"cells": [{"a": "43:4:9", "c": "商", "u": 1}, {"a": "43:4:10", "c": "旦", "u": 2}]}]}]}
+    p = {"punctuations": [{"mark": "，", "kind": "point", "pos": "after", "anchor": "43:4:10", "pre_char": "及", "u": 8827}]}
+    row = ("punct", "#0", "43:4:10", "43:4:9", "，", "ANCHOR_MISS｜校验字变了：及→商")
+    left, done = _retarget_left_punct(p, char, [row], [])
+    assert left == [row] and not done

@@ -984,10 +984,10 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, m.group(1)
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, m.group(1), "□识出字")); continue
-        if "ANCHOR_MISS" in why and new and rows and slots.get(old) == p.get("pre_char") and p.get("pos") == "after" \
-                and any(r["kind"] == "新增" and r["new"] == old and r.get("nc") == p.get("pre_char") for r in rows):
-            # ⑪ 重切后旧格框（按 u）挪到邻格号上，旧格号上换成了「新增」格，字正是标点的校验字（SJ 史記 30:2:7 第十六：
-            #    旧 2:7:11 六 的框＝新 2:7:10 十，新 2:7:11 六 是新增格）：标点跟字走，锚点不变，u 刷成新增格的
+        if "ANCHOR_MISS" in why and new and new != old and slots.get(old) == p.get("pre_char") and p.get("pos") == "after":
+            # ⑪ 重切后这格的框（按 u）挪到了邻格号上（整列框平移一格，末尾多出「新增」格），旧格号上现在的字正是标点的校验字
+            #    （文本读序没变，只是框换了号；SJ 史記 30:2:7 第十六：旧 2:7:11 六 的框＝新 2:7:10 十，新 2:7:11 六 是新增格；
+            #    42:43:4:10 及 同理）：标点跟字走，锚点不变，u 刷成旧格号上现行格的
             p["anchor"], p["pre_char"] = old, slots[old]
             restamp_punct(p, a2u)
             done.append((layer, ent, old, old, slots[old], "重切后字落在新增格，标点跟字")); continue
