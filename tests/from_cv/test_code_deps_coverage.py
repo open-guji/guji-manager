@@ -73,6 +73,12 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
     ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.lattice"):
         "只在 lattice 开时出逐线候选影子键 ColumnCells.lattice／lattice_n_hint（cv#2387，CV2 Q5 续，缺省 False＝关，参数不进 dump、键不落盘，"
         "故关时产物逐字节不变，已登 code_equiv）；开着时参数 dump 带 lattice_rev（seg.lattice.LATTICE_REV），改候选出法须升这个号才让开了的书判过期",
+    ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.end_absorb"):
+        "只在 end_ink_absorb 开时把列首尾格框外紧邻连续墨并进格／框外整字打列旗（cv e85be10／ae3122a，WYG 汉书02线 P0-B，缺省 False＝关，参数缺省不进 dump，"
+        "故关时产物逐字节不变，已登 code_equiv）；开着时参数 dump 带 end_ink_absorb_rev（seg.end_absorb.END_ABSORB_REV），改吸收判据须升这个号才让开了的书判过期",
+    ("open_guji_cv.steps.column_warp", "open_guji_cv.seg.head_extend"):
+        "只在 head_extend>0 时把抬头列窗口上界再上提（cv ae3122a，WYG 汉书02线 P0-B，缺省 0＝关，参数缺省被 pop 出 dump，故关时产物逐字节不变，已登 code_equiv）；"
+        "开着时参数 dump 带 head_extend_rev（seg.head_extend.HEAD_EXTEND_REV，cv d114f75），改上提判据须升这个号才让开了的书判过期",
     ("open_guji_cv.steps.seed_admit_shapes", "open_guji_cv.groups.stroke_veto"):   # cv #1911 起判官各遍搬进 seed_admit_shapes
         "只在 stroke_veto 开时跑笔画反向护栏（cv#1487，缺省空串＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "册开 stroke_veto 之前要把本模块并入该册指纹（随启用的 PR 补）",
@@ -98,6 +104,11 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
         "列图映射算式在 seg.warp（已在 row_segment code_deps）（CV1 11-26）",
     ("open_guji_cv.steps.row_segment", "open_guji_cv.steps.context_decide"):
         "只借 corpus_fingerprint 算整理本文件指纹（roster_ref_fingerprint 进参数指纹），不影响切分",
+    ("open_guji_cv.steps.align_ref", "open_guji_cv.utils.ref_script"):
+        "只决定读哪份整理本文件：简体占比≥2.5% 的整理本转繁后读临时副本，否则原路径原样返回（cv b4c5c261，CV4 12-21，用户令各书统一转繁）。"
+        "转繁的结果经语料指纹进指纹（params_hooks._with_witness_fingerprint／_refs_key 取的就是 reference_path 解出的文件内容 sha），"
+        "改映射表、阈值、保留字都会让转出的副本内容变、超阈的册判过期；繁体本路径与内容不变，指纹不动。"
+        "补进 code_deps 会让各书 align_ref 整体过期（新模块要走 SPLITS 合回），而代码本身不决定产物、产物只随读到的文本变，不列",
 }
 
 #: 存量缺口（2026-10-23 普查）：搭车补，只减不加。

@@ -10,7 +10,7 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
      换图页（两包 `_raw_index.json` 原图 sha 不同：重拆页／换图源）对照包不查（旧几何对新图再生不出列图），
      闸收 `--resourced`：结构列不算回退、页级错照挡（12-14，后汉书 21／22／28 重拆页）
   4. `guji products diff`（候选对 main）→ diff/（report.md、summary.json 里的翻转数）
-  5. `guji seg premain <册> --products <候选>` [--allow 放行.tsv] → premain.tsv
+  5. `guji seg premain <册> --products <候选>` [--allow 放行.tsv] → premain.tsv（同一份放行清单也给第 3 步的闸：册页列写死的回退列算「看图放行」）
   6. 候选包待审格（seed_admit `admit` 假且 `channel` 不是 excluded，同 QTW tot.py）：
        - 按四层分层（同 QTW cls36.py，判序与阈值书级可配，见 `LayerConfig`）→ layers.tsv（逐格）
        - 按 `pending_reason` 计数（同出单判法 `review/reasons`）→ pending_by_reason.tsv
@@ -734,6 +734,8 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     yml = _book_yaml(book, None if body in (None, "auto") else Path(body))
     if yml is not None:                 # 册配置声明的非正文页（roster／table／cover）上的结构列不挡（seg_gate 模块头，12-14）
         gate += ["--nonbody-yaml", str(yml)]
+    if allow:                           # 同一份放行清单：premain 与闸都读（闸只认册页列写死的行，12-21）
+        gate += ["--allow", str(allow)]
     if rs:
         gate += ["--resourced", *(f"{book}:{r}" for r in _ranges(rs).split(","))]
     _sh(gate, ok=(0, 3))
@@ -989,7 +991,7 @@ def add_parser(sub) -> None:
     p.add_argument("--main", default="main", help="对照包：main（缺省，取 ★main）或包标签")
     p.add_argument("--ledger", default="", help="切分根因台账 TSV；写 auto 从 ai-team main 取最新")
     p.add_argument("--ledger-book", default="", help="台账里的书名（殿本／史記／全唐文），给了 --ledger 必给")
-    p.add_argument("--allow", default="", help="seg premain 的放行清单 TSV")
+    p.add_argument("--allow", default="", help="放行清单 TSV（册\\t页\\t列[\\t原因]）：seg premain 与 seg gate 共用；闸只认册页列写死的行")
     p.add_argument("--pages", default="", help="只查这些页（各步同范围）")
     p.add_argument("--out", default="", help="输出目录（缺省 ./round-check/<册>）")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VAL",

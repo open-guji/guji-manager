@@ -119,11 +119,15 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     if lam > 0:
         from .._cv import uni_ocr_mod as uni
     lm = CF.shared()
+    if lm is None and log:
+        log("⚠ 4b 填空模型没加载（缺 transformers／torch 或权重拉不到）：这批 cands 只有图像序、没有上下文排序（by 带 noctx）；"
+            "装上 transformers 后重跑 guji pending cands 会追加新版本")
     by = (f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
           + (f" ocr={uni.model_version()}/{lam:g}" if uni else "") + (f" font=max(k{gp.get('font_rerank_k', 60)})" if files else ""))
     out: dict[str, dict] = {}
     texts: dict[int, dict] = {}
     no_img = 0
+    no_img_ids: list[str] = []
     for i, c in enumerate(cards):
         page = int(c["page"])
         img = rare_patch(book, page, int(c["col"]), int(c["slot"]), c.get("sub") or "", image_cache)
@@ -135,6 +139,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                 img = None
         if img is None:
             no_img += 1
+            no_img_ids.append(str(c.get('id') or f"{page}:{c['col']}:{c['slot']}"))
             continue
         if page not in texts:
             try:
@@ -168,7 +173,8 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")
     if log and no_img:
-        log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选")
+        log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选：{' '.join(no_img_ids[:12])}{' …' if len(no_img_ids) > 12 else ''}"
+            "（多半是格号已漂移——先 guji pending remap <册> --apply；或缺原图／产物——guji source pull、guji products pack fetch）")
     return out
 
 
@@ -203,4 +209,21 @@ def cards_of_items(book: str, items: list[dict]) -> list[dict]:
                     "u": r.get("u"), "ref": {"char": ref} if isinstance(ref, str) and len(ref) == 1 else None,
                     "refh": d.get("refh"),
                     "db": {"candidates": cand}})
+    return out
+
+
+def ring_cards(book: str, items: list[dict]) -> list[dict]:
+    """叠格卡（`.1/.2`，殿本《康熙字典》字头圈里叠写的两字）的候选：cv 圈内读字（ring_read）读出的字（CV3 12-21）。
+
+    叠格没有独立字块图（格是圈的上下半），3c 按图比对做不了；`doc.stack.ring_char` 就是 CV 对这一格读出的字，
+    放成一个候选，`src.ring=1`，网站照 `cands` 显示。读不出（没有 `stack`／`ring_char`）的叠格不出卡。"""
+    out = []
+    for r in items:
+        d = r.get("doc") or {}
+        ch = (d.get("stack") or {}).get("ring_char")
+        if not (isinstance(ch, str) and len(ch) == 1) or "." not in str(r.get("cell") or ""):
+            continue
+        out.append({"id": f"{book}:{r['cell']}", "u": r.get("u"),
+                    "cands": {"v": "cands/1", "by": "ring_read@stack", "top": 1, "p_other": None,
+                              "list": [{"c": ch, "p": None, "fam": ch, "src": {"ring": 1}}]}})
     return out

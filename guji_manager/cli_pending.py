@@ -52,6 +52,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--by", default=None, help="谁改的（缺省 GUJI_ACTOR）")
     p.add_argument("--note", default=None, help="add：卡片头说明")
     p.add_argument("--recheck", action="store_true", help="add：标复审格")
+    p.add_argument("--no-cands", action="store_true", help="add：不给新开的卡现算候选字 cands/1（缺省自动：前置条件齐了才算，缺了跳过并说明）")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown）")
     p.add_argument("--field", action="append", default=[], help="set：键=JSON 值")
@@ -179,6 +180,30 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
+
+
+def _attach_cands_to_added(a, store, done: list[dict], by) -> None:
+    """手挂／复审卡也带候选字 cands/1（CV3 12-21：复审卡只补 alt、没 cands，网站上没有图像候选）。
+
+    只算这次新开的条目；前置条件（CNN 权重、全字表向量包）缺了或现算出错都只告警、不拦 add（同 land 的自动口径）。"""
+    if not getattr(a, "book", None) or not done:
+        return
+    try:
+        from ._cv import cands_prereq_missing, cli_v2
+        why = cands_prereq_missing()
+        if why:
+            print(f"ⓘ 不现算候选字 cands/1：{why}；之后可 guji pending cands {a.book}", file=sys.stderr)
+            return
+        from .review.cands_attach import attach, cands_for_cards, cards_of_items
+        from .review.cands_merge import merge_cands
+        eng = cli_v2._engine(a.book, getattr(a, "pipeline", None) or cli_v2.DEFAULT_PIPELINE, quiet=True)
+        items = [r for r in store.by_state("open") if r["id"] in {d["id"] for d in done}]
+        cards = cards_of_items(a.book, items)
+        attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
+        res = merge_cands(store, cards, by=by or "script:cands-merge", why="新开卡并入候选字 cands/1（CV3）")
+        print("ⓘ 候选字 cands/1：" + "、".join(f"{k} {v}" for k, v in res.items() if v))
+    except Exception as e:                      # 候选是附加信息：算不出不拦开卡
+        print(f"⚠ 没并入候选字 cands/1（{type(e).__name__}: {e}）；之后可 guji pending cands {a.book}", file=sys.stderr)
 
 
 def _add_us(a) -> dict[str, int]:
@@ -311,10 +336,18 @@ def cmd_pending(a) -> int:
         else:
             # 缺省：对本章开着的条目现算（要工作区、该册 main 包、r5 全字表向量包：guji cache pull-rare-index）
             from .review.cands_attach import attach, cands_for_cards, cards_of_items
-            from ._cv import cli_v2
+            from ._cv import cands_prereq_missing, cli_v2
+            try:
+                why_missing = cands_prereq_missing()
+            except Exception:  # noqa: BLE001 —— 旧 cv 没这个名字：不预查，照旧往下走
+                why_missing = None
+            if why_missing:
+                sys.exit(f"✗ 现算候选字的前置条件不齐：{why_missing}")
             eng = cli_v2._engine(a.book, a.pipeline or cli_v2.DEFAULT_PIPELINE, quiet=True)
             cards = cards_of_items(a.book, store.by_state("open"))
             attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
+            from .review.cands_attach import ring_cards
+            cards += ring_cards(a.book, store.by_state("open"))      # 叠格卡：圈内读字作候选
         res = merge_cands(store, cards, by=by or "script:cands-merge",
                           why=a.why or "补候选字 cands/1（CV3）")
         print(f"{a.book} {text_id}/{chapter}：" + "、".join(f"{k} {v}" for k, v in res.items()))
@@ -367,6 +400,8 @@ def cmd_pending(a) -> int:
             if no_alt:
                 print(f"⚠ {' '.join(no_alt[:5])}{' …' if len(no_alt) > 5 else ''} 没出 alt（本机没有 products/{a.book}/glyph_match 这页）：卡上只有现字，"
                       f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
+            if not getattr(a, "no_cands", False) and not a.dry_run:
+                _attach_cands_to_added(a, store, done, by)
             for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开
                 if r["id"] in was_out:
                     print(f"ℹ {r['cell']} 原有已撤条目 {r['id']}，已重开（沿用旧 id）")

@@ -188,3 +188,66 @@ def test_pair_only_all_known_passes(tmp_path):
     new = _write2(tmp_path / "new", [("01:7:1", "需钉子", {"ALIGN": 2}, 6, "对位串错(pair) 1:2")])
     _, code = sg.run(new, base, tmp_path / "out")
     assert code == 0
+
+
+def test_allow_list_clears_regress_but_only_exact_cols(tmp_path):
+    """看图放行（全上古文 011:110:1，12-21）：旧包整列无格、新包切出后被标 cv丢笔，1× 看图无真错——`--allow`（同 premain 放行清单）
+    写死册页列的行把这一列从回退里拿掉，单列「看图放行」、仍进切分未定；通配行不认；没写的回退照挡；页级错不动。"""
+    base = _write(tmp_path / "base", [("011:5:1", "公用清格")])
+    new = _write(tmp_path / "new", [("011:110:1", "cv丢笔"), ("011:111:2", "需钉子")])
+    allow = tmp_path / "allow.tsv"
+    allow.write_text("# 放行\n册\t页\t列\t原因\n011\t110\t1\t1×看图：夹注双行小注，字框完整\n011\t*\t2\t通配不认\n", encoding="utf-8")
+    d, skipped = sg.read_allow(allow)
+    assert d == {("011", 110, 1): "1×看图：夹注双行小注，字框完整"} and skipped == 1
+    g = sg.gate(sg.read_check(new), sg.read_check(base), [], allow=d)
+    assert g["regress"] == [("011", 111, 2)] and list(g["allowed"]) == [("011", 110, 1)] and g["blocked"]
+    text, code = sg.run(new, base, tmp_path / "out", allow_path=allow)
+    assert code == 3 and "看图放行" in text and "夹注双行小注" in text and "通配不认" not in text
+    meta = json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))
+    assert meta["n_regress"] == 1 and meta["n_allowed"] == 1 and meta["allowed"] == {"011:110:1": "1×看图：夹注双行小注，字框完整"}
+    assert meta["allow_wildcard_ignored"] == 1
+    rows = {(r["页"], r["列"]): r["回退"] for r in csv.DictReader(open(tmp_path / "out" / "切分未定.tsv", encoding="utf-8"), delimiter="\t")}
+    assert rows[("110", "1")] == "看图放行" and rows[("111", "2")] == "是"
+    # 只剩放行列时过
+    ok = _write(tmp_path / "ok", [("011:110:1", "cv丢笔")])
+    assert sg.run(ok, base, tmp_path / "out2", allow_path=allow)[1] == 0
+    assert sg.run(ok, base, tmp_path / "out3")[1] == 3          # 不给清单照旧挡
+
+
+def test_allow_does_not_touch_page_level_error(tmp_path):
+    base = _write(tmp_path / "base", [("01:7:1", "公用清格")])
+    new = _write(tmp_path / "new", [(f"01:7:{c}", "需钉子") for c in range(1, 6)])
+    allow = tmp_path / "allow.tsv"
+    allow.write_text("".join(f"01\t7\t{c}\t看过\n" for c in range(1, 6)), encoding="utf-8")
+    g = sg.gate(sg.read_check(new), sg.read_check(base), [], allow=sg.read_allow(allow)[0])
+    assert g["regress"] == [] and g["bad_pages"] == [("01", 7)] and g["blocked"]
+
+
+def _geo(d, cols):
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "格几何.tsv", "w", encoding="utf-8") as f:
+        f.write("列\t格几何\n" + "".join(f"{c}\t1:0,0,10,10;2:0,10,10,20#1:0,0,10,10\n" for c in cols))
+
+
+def test_base_empty_column_is_not_regress(tmp_path):
+    """旧包无格（全上古文 011:110:1，12-21）：旧包同页查过、这一列一格也没有，新包切出被标结构旗——无可回退，不挡、单列；
+    旧包有格的列、旧包这页没记录的列、缺 格几何.tsv 时照旧算回退。"""
+    base = _write(tmp_path / "base", [("011:5:1", "公用清格")])
+    new = _write(tmp_path / "new", [("011:110:1", "cv丢笔"), ("011:110:2", "需钉子"), ("011:111:3", "需钉子")])
+    _geo(tmp_path / "base", ["011:110:2", "011:110:5"])      # 110 页旧包查过，2 列有格、1 列没有；111 页旧包没记录
+    _geo(tmp_path / "new", ["011:110:1", "011:111:3"])
+    (tmp_path / "new" / "格几何.tsv").open("a", encoding="utf-8").write("011:110:2\t1:0,0,10,10;2:0,50,10,60#1:0,0,10,10\n")   # 110:2 格线挪了，真回退
+    g = sg.gate(sg.read_check(new), sg.read_check(base), [], new_geo=sg.read_geometry(new), base_geo=sg.read_geometry(tmp_path / "base"))
+    assert g["base_empty"] == [("011", 110, 1)]
+    assert g["regress"] == [("011", 110, 2), ("011", 111, 3)] and g["blocked"]
+    text, code = sg.run(new, base, tmp_path / "out")
+    assert code == 3 and "旧包无格" in text
+    meta = json.loads((tmp_path / "out" / "gate.json").read_text(encoding="utf-8"))
+    assert meta["n_base_empty"] == 1 and meta["base_empty"] == ["011:110:1"] and meta["n_regress"] == 2
+    rows = {(r["页"], r["列"]): r["回退"] for r in csv.DictReader(open(tmp_path / "out" / "切分未定.tsv", encoding="utf-8"), delimiter="\t")}
+    assert rows[("110", "1")] == "旧包无格" and rows[("110", "2")] == "是"
+    only = _write(tmp_path / "only", [("011:110:1", "cv丢笔")])
+    _geo(tmp_path / "only", ["011:110:1"])
+    assert sg.run(only, tmp_path / "base", tmp_path / "out2")[1] == 0
+    (tmp_path / "base" / "格几何.tsv").unlink()           # 没几何就没法说「旧包无格」，照旧挡
+    assert sg.run(only, tmp_path / "base", tmp_path / "out3")[1] == 3

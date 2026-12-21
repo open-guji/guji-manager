@@ -26,7 +26,22 @@ def db_id_for(db, key: str) -> str:
 from .._cv import GoldStore
 from .._cv import is_symbol
 from .._cv import Event, EventLog, replay_key
-from .levels import counts_as_pin
+from .levels import counts_as_pin, event_level
+
+#: 「这格不是字／原图破损／图形」类负向判定的 `payload.v`（`kind=not_a_char` 事件本身也算）。
+_NEGATIVE_VS = ("not_a_char", "damaged", "figure", "unrec")
+
+
+def is_ai_negative(e) -> bool:
+    """AI／机器写的「不是字／破损／图形」判定：不是人裁，不得进排除名单、不得撤字形库人裁刻例、不得落 instances 金标。
+
+    CV4 12-21 定：AI 判「不对」（kind=confirm、v=not_a_char、level=ai、source=char_review）只供 cv seed_admit 后处理读，
+    manager 的这几个消费者一律只认 human。判据：`event_level` 为 ai，或 `payload.level` 为 machine／ai。
+    没写 level 的老事件按旧口径照常（库内已全回填，缺 level 的只剩人授意批）。"""
+    p = getattr(e, "payload", None) or {}
+    if not (e.kind == "not_a_char" or (e.kind == "confirm" and p.get("v") in _NEGATIVE_VS)):
+        return False
+    return event_level(e) == "ai" or p.get("level") in ("ai", "machine")
 from .routes import Destination, RouteTable
 from .._cv import imread as cv_imread
 
@@ -234,6 +249,9 @@ def gold_add(events: list[tuple[Event, Destination]], store: GoldStore | None = 
     by_shard: dict[str, list[GoldItem]] = {}
     cutline_ids: dict[str, set[str]] = {}       # shard → 本批由切线事件产生的 item id
     for e, d in events:
+        if is_ai_negative(e):           # AI 判「不对」不是人裁，不进 instances 金标（CV4 12-21）
+            res.skipped += 1
+            continue
         # `confirm` 事件同时路由给 glyphdb_admit 与这里：定字那部分归前者，
         # 切分缺陷那部分归这里。不分流的话，每条定字都会往 instances 金标里
         # 塞一条没有 quality 的空条目。
@@ -416,7 +434,7 @@ def glyphdb_admit(events, db_path: str | None = None,
     # 撤票（2026-10-26）：同一格人裁过几次以最后一次为准——后来判切坏／非字／破损的，库里更早的人裁刻例要撤。
     withdraws = [(e, d) for e, d in events
                  if (e.kind == "not_a_char" or (e.kind == "confirm" and e.payload.get("v") in _WITHDRAW_V))
-                 and counts_as_pin(e)]
+                 and counts_as_pin(e) and not is_ai_negative(e)]
     # 看图结论（`source="vision"`，overview#428）不进库：字形库只收人定的字，模型判错一个就钉死
     # 一个错范本。口径见 `feedback.levels.counts_as_pin`（码位统一／乱码还原这类人裁的机械更正照旧进）。
     admits = [(e, d) for e, d in events
@@ -980,6 +998,8 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
     lifts = []          # 后来的有字裁定：撤掉同格的排除行（只对 figure／damaged／not_a_char 那几档人裁排除）
     for e, _d in events:
         p = e.payload or {}
+        if is_ai_negative(e):           # AI 判「不对」不进排除名单（否则格直接消失、不再进待审；CV4 12-21）
+            continue
         if e.kind == "confirm" and p.get("v") == "confirm" and p.get("shape"):
             # 「有字裁定」要真是字：□〓▣○ 等占位／符号不是字（SJ 12-09：04:10:2:19b 的「无法识别」排除被 □ 撤掉），不撤排除
             if _is_real_char(p.get("shape")):

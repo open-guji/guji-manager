@@ -203,7 +203,7 @@ class Job:
             try:
                 if db(S.heartbeat, self.aid, stage=self.stage, progress=self.progress) != "lost":
                     return True             # 另一条线程刚续上
-                got = db(S.claim, S.who(), session=os.environ.get("CLAUDE_CODE_SESSION_ID"), only=self.id)
+                got = db(S.claim, S.who(), session=cloud_session_id(), only=self.id)
             except Exception as e:  # noqa: BLE001 —— 领不回就照旧停手
                 self._w(f"[续跑] 重新领回 #{self.id} 失败：{e}")
                 return False
@@ -1554,7 +1554,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
         say("本机已有一个执行方在跑（~/.guji-jobs/worker.lock），不另起")
         return 0
     worker = S.who()
-    session = os.environ.get("GUJI_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID")   # 派单用：会话号写进 worker.session
+    session = cloud_session_id()                      # 派单用：云端会话号（session_…）写进 worker.session
     db = S.DB()
     d1 = S.backend() == "d1"
     if poll_s is None:
@@ -1704,6 +1704,17 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
             BOARD.publish(db, force=True)
         except Exception:       # noqa: BLE001 —— 断网时退出就不报了，过几分钟自然算离线
             pass
+
+
+def cloud_session_id() -> str | None:
+    """本会话在云端的会话号（`session_…`，中转站 `--cloud` 只认这个）。
+    优先 GUJI_SESSION_ID；云端容器里取 CLAUDE_CODE_REMOTE_SESSION_ID（`cse_…`，与 `session_…` 同号只换前缀）；
+    都没有才退到本地会话号 CLAUDE_CODE_SESSION_ID（UUID，发不了消息，只作标识）。"""
+    e = os.environ
+    v = e.get("GUJI_SESSION_ID") or e.get("CLAUDE_CODE_REMOTE_SESSION_ID")
+    if v:
+        return "session_" + v[4:] if v.startswith("cse_") else v
+    return e.get("CLAUDE_CODE_SESSION_ID")
 
 
 PROGRESS_TICK_S = int(os.environ.get("GUJI_RUNONE_TICK_S") or 540)

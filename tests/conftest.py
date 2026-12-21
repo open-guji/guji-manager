@@ -120,3 +120,9 @@ def pytest_collection_modifyitems(config, items):
     for it in items:
         if "local_state" in it.keywords:
             it.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _allow_pending_no_cands(monkeypatch):
+    """推库的 cands 闸（pending_cands_gate）：既有测试的待审条目夹具不带候选字，缺省放行；闸自己的测试用 delenv 关掉它。"""
+    monkeypatch.setenv("GUJI_ALLOW_PENDING_NO_CANDS", "1")
