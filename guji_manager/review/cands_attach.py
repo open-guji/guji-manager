@@ -210,3 +210,20 @@ def cards_of_items(book: str, items: list[dict]) -> list[dict]:
                     "refh": d.get("refh"),
                     "db": {"candidates": cand}})
     return out
+
+
+def ring_cards(book: str, items: list[dict]) -> list[dict]:
+    """叠格卡（`.1/.2`，殿本《康熙字典》字头圈里叠写的两字）的候选：cv 圈内读字（ring_read）读出的字（CV3 12-21）。
+
+    叠格没有独立字块图（格是圈的上下半），3c 按图比对做不了；`doc.stack.ring_char` 就是 CV 对这一格读出的字，
+    放成一个候选，`src.ring=1`，网站照 `cands` 显示。读不出（没有 `stack`／`ring_char`）的叠格不出卡。"""
+    out = []
+    for r in items:
+        d = r.get("doc") or {}
+        ch = (d.get("stack") or {}).get("ring_char")
+        if not (isinstance(ch, str) and len(ch) == 1) or "." not in str(r.get("cell") or ""):
+            continue
+        out.append({"id": f"{book}:{r['cell']}", "u": r.get("u"),
+                    "cands": {"v": "cands/1", "by": "ring_read@stack", "top": 1, "p_other": None,
+                              "list": [{"c": ch, "p": None, "fam": ch, "src": {"ring": 1}}]}})
+    return out
