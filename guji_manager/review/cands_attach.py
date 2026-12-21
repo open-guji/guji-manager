@@ -124,6 +124,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     out: dict[str, dict] = {}
     texts: dict[int, dict] = {}
     no_img = 0
+    no_img_ids: list[str] = []
     for i, c in enumerate(cards):
         page = int(c["page"])
         img = rare_patch(book, page, int(c["col"]), int(c["slot"]), c.get("sub") or "", image_cache)
@@ -135,6 +136,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                 img = None
         if img is None:
             no_img += 1
+            no_img_ids.append(str(c.get('id') or f"{page}:{c['col']}:{c['slot']}"))
             continue
         if page not in texts:
             try:
@@ -168,7 +170,8 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")
     if log and no_img:
-        log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选")
+        log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选：{' '.join(no_img_ids[:12])}{' …' if len(no_img_ids) > 12 else ''}"
+            "（多半是格号已漂移——先 guji pending remap <册> --apply；或缺原图／产物——guji source pull、guji products pack fetch）")
     return out
 
 
