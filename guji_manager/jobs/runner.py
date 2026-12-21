@@ -1535,7 +1535,8 @@ def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
 
 
 def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 0, poll_s: int | None = None,
-         only: int | None = None, kinds: list[str] | None = None, dry: bool = False, say=print) -> int:
+         only: int | None = None, kinds: list[str] | None = None, dry: bool = False, say=print,
+         token: str | None = None) -> int:
     """领单跑单。缺省跑到队列空就退出；`idle_minutes` 给了就空闲这么久才退（常驻执行方用，见 doc 第「执行方」节）。
 
     每个执行方一个名字（GUJI_JOBS_WHO），在 jobs.worker 登记：空闲时每次轮询报到一次，领到单记 busy 和单号，
@@ -1553,7 +1554,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
         say("本机已有一个执行方在跑（~/.guji-jobs/worker.lock），不另起")
         return 0
     worker = S.who()
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    session = os.environ.get("GUJI_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID")   # 派单用：会话号写进 worker.session
     db = S.DB()
     d1 = S.backend() == "d1"
     if poll_s is None:
@@ -1620,6 +1621,9 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     # 用过 guard 的机器：会话没在守着（本轮快结束、马上冻结）就不领新单（12-17，EXE2 cc-C 领单后中位 5 分钟失联）
                     g_ok, g_why = GD.guard_ok()
                     bad = None if g_ok else g_why
+                if bad and only:
+                    say(f"不领 #{only}：{bad}")       # 派单（run-one）不空等：立刻退出让中转站改派
+                    return done
                 if bad:
                     # 本会话缺东西（多半是没挂 guji-workspace 私仓）：不领单，免得把每条单的重试次数在几秒内耗光
                     if bad != warned:
@@ -1638,7 +1642,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     shown_caps = _ml_caps
                 _machine_beat(db, worker, say)              # 每 MACHINE_BEAT_S 秒一次，平时不发请求
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
-                         seen={"session": session, "done": done, "note": pre[1] if pre else ""},
+                         seen={"session": session, "done": done, "note": f"token={token}" if token else (pre[1] if pre else "")},
                          reap_too=d1 and slow_tick, skip_books=skip_books)
                 if got is None:
                     _maybe_uid_audit(say)
@@ -1655,6 +1659,10 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     continue
                 job, att = got                  # 领单那次已报到 busy＋单号
                 say(f"领到 #{job['id']} {job['kind']} {job['book'] or ''}：{SP.summary(job['spec'])}")
+                if token:                       # 派单确认：中转站读这条事件（或 worker.note）确认执行机真的接了单
+                    db(S.event, job["id"], att["id"], "claim", f"派单确认 token={token}")
+                if only:
+                    _progress_ticker(db, job["id"], say)
                 BOARD.publish(db, force=True)
                 jobrun = Job(job, att, db, dry=dry)
                 outcome = jobrun.run()
@@ -1696,6 +1704,27 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
             BOARD.publish(db, force=True)
         except Exception:       # noqa: BLE001 —— 断网时退出就不报了，过几分钟自然算离线
             pass
+
+
+PROGRESS_TICK_S = int(os.environ.get("GUJI_RUNONE_TICK_S") or 540)
+
+
+def _progress_ticker(db, job_id: int, say) -> None:
+    """派单跑单（run-one）时每约 9 分钟在前台打一行进度，让执行机会话看得到、保持本轮不结束。"""
+    import threading
+
+    def loop():
+        t0 = time.time()
+        while True:
+            time.sleep(PROGRESS_TICK_S)
+            try:
+                j = db(S.get, job_id)
+                if not j or j.get("status") != "running":
+                    return
+                say(f"#{job_id} 进行中 {int((time.time() - t0) / 60)} 分钟：{j.get('stage') or ''} {j.get('progress') or ''}")
+            except Exception:       # noqa: BLE001 —— 读不到就下一轮再打
+                pass
+    threading.Thread(target=loop, daemon=True).start()
 
 
 #: 空闲执行方几秒做一次字格身份账自检（``guji uid audit --submit``：有账书的 main 包没入账就交 uidsync 单）；0 关

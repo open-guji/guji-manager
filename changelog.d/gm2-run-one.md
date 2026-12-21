@@ -1,0 +1,1 @@
+- PATCH（12-21，GM2）：`guji job run-one <单号> [--token 码]`：派单用，前台只认领并跑指定一单，跑完写回退出；领不到（已被占／已结束／版本不符／本机自检不过）退出码 3，不空等。每约 9 分钟打一行进度（`GUJI_RUNONE_TICK_S` 可调）。领到后写事件「派单确认 token=…」与 worker.note，供中转站确认；会话号取环境变量 `GUJI_SESSION_ID`（缺省仍用 `CLAUDE_CODE_SESSION_ID`）写入 worker.session。自领模式（`job work`）不变。
