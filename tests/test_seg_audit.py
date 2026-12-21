@@ -162,3 +162,18 @@ def test_report_and_overlay(tmp_path):
     assert "不建议标 main" in rep and "零命中" in rep and ov and (out / ov[0]).exists()
     assert json.loads((out / "summary.json").read_text(encoding="utf-8"))["n_p0"] >= 1
     assert (out / "hits.tsv").read_text(encoding="utf-8").startswith("册\t页")
+
+
+def test_common3_counts_and_report():
+    import json
+    from guji_manager import seg_audit as SA
+    rows = [
+        {"列": "10:5:3", "各项": json.dumps({"CTALL": 2, "TALL": 1})},
+        {"列": "10:6:1", "各项": json.dumps({"ALIGN": 1})},
+        {"列": "10:7:2", "各项": json.dumps({"ALIGN_PAGE": 1})},
+        {"列": "11:1:1", "各项": json.dumps({"SHORT": 1, "CTALL": 1})},
+    ]
+    c = SA.common3_counts(rows)
+    assert c["all"] == {"字块过高": 2, "格高离群": 2, "对位串错": 1, "对位串错·提示": 1}
+    assert c["by_vol"]["11"]["格高离群"] == 1 and c["total"] == 4
+    assert "**合计**" in "\n".join(SA.render_common3(c))

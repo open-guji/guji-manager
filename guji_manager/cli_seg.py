@@ -110,6 +110,8 @@ def add_parser(sub) -> None:
     au.add_argument("--overlays", type=int, default=40, help="最多出几张叠框图（P0 优先；0＝不出）")
     au.add_argument("--cv-root", default="", help="cv 仓根（要 scripts/cellq_scan.py；缺省找 GUJI_CV_ROOT、已装 cv、/opt/guji-cv-seed）")
     au.add_argument("--cells-tsv", default="", help="pending-stats 的 cells.tsv：给了就按本次 cellq 算待审里的切分类占比（P-SEG／P-MISS）")
+    au.add_argument("--common3", action="store_true", help="另跑 seg check，出共性病三项列数（字块过高／格高离群／对位串错，P1 前后对照）；要原图与 cv 筛查依赖")
+    au.add_argument("--common3-from", default="", help="不重跑，直接读已有 seg check 的 列清单.tsv 算共性病三项")
     au.add_argument("--strict", action="store_true", help="有 P0 命中退出 3（缺省只报告，退出 0；一页都没读到永远退出 2）")
 
     rc = ss.add_parser("reconcile", help="待审切分类 ↔ seg check 列清单按列对账：盲区（待审标切分、seg check 没报）、放行漏（seg check 报了、该列无待审）、别的原因压着；只读")
@@ -464,6 +466,12 @@ def _cmd_audit(args) -> None:
         rows = PS.read_cells_tsv(Path(args.cells_tsv))
         PS.attach_cq(rows, PS.load_cq(out, args.books))
         split = PS.seg_split([r for r in rows if PS.vol_key(r["vol"]) in {PS.vol_key(v) for v in args.books}])
+    if args.common3_from or args.common3:
+        lst = Path(args.common3_from) if args.common3_from else None
+        if lst is None:
+            seg_check.run(args.books, out / "common3", pages=pages, causes=False, defect=False, ws=ws, allow_incomplete=True)
+            lst = out / "common3" / "列清单.tsv"
+        res["common3"] = SA.common3_counts(SA.read_col_list(lst))
     overlays = SA.render_overlays(res, root, images, out, limit=args.overlays) if args.overlays else []
     SA.write_outputs(res, args.books, out, overlays, split)
     p0 = [h for h in res["hits"] if h.tier == SA.P0]

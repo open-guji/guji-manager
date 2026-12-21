@@ -530,6 +530,49 @@ def render_overlays(res: dict, products: Path, images: Path, out: Path, limit: i
     return written
 
 
+#: 共性病三项（P1 验收对照，SCADA 12-21：字块过高约 865 列、格高离群约 295 列、对位串错约 272 列）：从 `seg check` 的 列清单.tsv「各项」旗计列数。
+#: 字块过高＝CTALL（cell_shrink 字块高 ≥ 本列正文字块中位×1.6，即 premain TALL）；格高离群＝TALL／SHORT（cell_size，并格／拆格）；
+#: 对位串错＝ALIGN（cv align_drift；整页提示 ALIGN_PAGE、无逐列参校 ALIGN_NOREF 另列，不进主数）。一列带几种旗各算一次。
+COMMON3 = (("字块过高", ("CTALL",)), ("格高离群", ("TALL", "SHORT")), ("对位串错", ("ALIGN",)))
+COMMON3_HINT = ("ALIGN_PAGE", "ALIGN_NOREF")
+
+
+def common3_counts(rows: list[dict]) -> dict:
+    """列清单行（列「册:页:列」＋「各项」JSON）→ {"total": 列数, "by_vol": {册: {项: 列数}}, "all": {项: 列数}}。"""
+    allc: dict[str, int] = {n: 0 for n, _ in COMMON3}
+    allc["对位串错·提示"] = 0
+    by: dict[str, dict[str, int]] = {}
+    for r in rows:
+        vol = str(r.get("列", "")).split(":")[0]
+        try:
+            cn = json.loads(r.get("各项") or "{}")
+        except ValueError:
+            continue
+        d = by.setdefault(vol, {k: 0 for k in allc})
+        for name, flags in COMMON3:
+            if any(cn.get(f) for f in flags):
+                d[name] += 1
+                allc[name] += 1
+        if any(cn.get(f) for f in COMMON3_HINT):
+            d["对位串错·提示"] += 1
+            allc["对位串错·提示"] += 1
+    return {"total": len(rows), "all": allc, "by_vol": by}
+
+
+def read_col_list(path: Path) -> list[dict]:
+    with Path(path).open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f, delimiter="\t"))
+
+
+def render_common3(c3: dict) -> list[str]:
+    L = ["## 共性病三项（P1 前后对照；口径见 seg_audit.COMMON3）", "", "| 册 | " + " | ".join(list(c3["all"])) + " |", "|---|" + "---|" * len(c3["all"])]
+    for v, d in sorted(c3["by_vol"].items()):
+        L.append(f"| {v} | " + " | ".join(str(d[k]) for k in c3["all"]) + " |")
+    L.append("| **合计** | " + " | ".join(f"**{c3['all'][k]}**" for k in c3["all"]) + " |")
+    L += ["", f"（列清单共 {c3['total']} 列；一列带几种旗各算一次；「对位串错·提示」＝整页对不上或无逐列参校，不进主数。）", ""]
+    return L
+
+
 def render_report(res: dict, vols: list[str], overlays: list[str], cells_split: dict | None = None) -> str:
     hits: list[Hit] = res["hits"]
     p0 = [h for h in hits if h.tier == P0]
@@ -580,6 +623,8 @@ def render_report(res: dict, vols: list[str], overlays: list[str], cells_split: 
             if len(hs) > 40:
                 L.append(f"| …另 {len(hs) - 40} 条见 hits.tsv | | |")
             L.append("")
+    if res.get("common3"):
+        L += render_common3(res["common3"])
     if overlays:
         L += ["## 叠框图", ""] + [f"- {o}" for o in overlays]
     return "\n".join(L) + "\n"
@@ -594,7 +639,7 @@ def write_outputs(res: dict, vols: list[str], out: Path, overlays: list[str], ce
         for h in sorted(hits, key=lambda h: (h.tier, h.vol, h.page, h.col)):
             w.writerow([h.vol, h.page, h.col, h.slot, h.scanner, h.tier, h.score, h.note])
     summary = {"vols": vols, "n_p0": sum(h.tier == P0 for h in hits), "n_p1": sum(h.tier == P1 for h in hits),
-               "coverage": res["coverage"], "totals": res["totals"], "cq": res["cq"], "pending_split": cells_split,
+               "coverage": res["coverage"], "totals": res["totals"], "cq": res["cq"], "pending_split": cells_split, "common3": res.get("common3"),
                "skipped": sorted({f"{v}:{s}" for v, d in res["coverage"].items() for s, c in d.items() if c["status"] == "skipped"})}
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "report.md").write_text(render_report(res, vols, overlays, cells_split), encoding="utf-8")
