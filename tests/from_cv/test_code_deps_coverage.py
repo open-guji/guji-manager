@@ -73,6 +73,12 @@ NOT_IN_FP: dict[tuple[str, str], str] = {
     ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.lattice"):
         "只在 lattice 开时出逐线候选影子键 ColumnCells.lattice／lattice_n_hint（cv#2387，CV2 Q5 续，缺省 False＝关，参数不进 dump、键不落盘，"
         "故关时产物逐字节不变，已登 code_equiv）；开着时参数 dump 带 lattice_rev（seg.lattice.LATTICE_REV），改候选出法须升这个号才让开了的书判过期",
+    ("open_guji_cv.steps.row_segment", "open_guji_cv.seg.end_absorb"):
+        "只在 end_ink_absorb 开时把列首尾格框外紧邻连续墨并进格／框外整字打列旗（cv e85be10／ae3122a，WYG 汉书02线 P0-B，缺省 False＝关，参数缺省不进 dump，"
+        "故关时产物逐字节不变，已登 code_equiv）；开着时参数 dump 带 end_ink_absorb_rev（seg.end_absorb.END_ABSORB_REV），改吸收判据须升这个号才让开了的书判过期",
+    ("open_guji_cv.steps.column_warp", "open_guji_cv.seg.head_extend"):
+        "只在 head_extend>0 时把抬头列窗口上界再上提（cv ae3122a，WYG 汉书02线 P0-B，缺省 0＝关，参数缺省被 pop 出 dump，故关时产物逐字节不变，已登 code_equiv）；"
+        "开着时 head_extend 的值进参数 dump，但 seg.head_extend 没有修订号：改上提判据要手动判开着的书过期，或随下次本来就要变 column_warp code_hash 的 PR 补 HEAD_EXTEND_REV／进 code_deps",
     ("open_guji_cv.steps.seed_admit_shapes", "open_guji_cv.groups.stroke_veto"):   # cv #1911 起判官各遍搬进 seed_admit_shapes
         "只在 stroke_veto 开时跑笔画反向护栏（cv#1487，缺省空串＝关，参数缺省不进 dump，故关时产物逐字节不变，code_equiv 已证）；"
         "册开 stroke_veto 之前要把本模块并入该册指纹（随启用的 PR 补）",
