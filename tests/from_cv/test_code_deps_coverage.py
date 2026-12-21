@@ -217,8 +217,6 @@ def test_existing_gaps_only_shrink():
 
 #: 先登记、cv 那边还没合的条目：cv 未合前不查「还 import 着」，合进 cv dev 后从这里删掉（删了就照常查）
 PENDING_CV: dict[tuple[str, str], str] = {
-    ("open_guji_cv.steps.align_ref", "open_guji_cv.utils.ref_script"):
-        "cv dev b4c5c261（整理本简体≥2.5% 自动转繁）已合 dev、尚未发版；cv 发版后从这里删掉",
 }
 
 
