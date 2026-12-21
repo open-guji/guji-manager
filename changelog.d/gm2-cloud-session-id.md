@@ -1,1 +1,0 @@
-- PATCH（12-21，GM2）：执行方写进 worker.session 的会话号改取云端会话号：`GUJI_SESSION_ID`，其次 `CLAUDE_CODE_REMOTE_SESSION_ID`（`cse_…` 换成 `session_…`），都没有才退到本地 UUID（Ops 派单 `--cloud` 只认 `session_…`；v0.8.49 写的是本地 UUID，发不了消息）。

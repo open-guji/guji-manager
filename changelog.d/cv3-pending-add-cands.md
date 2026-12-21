@@ -1,1 +1,0 @@
-- PATCH（12-21，CV3）：手挂／复审待审卡也带候选字 cands/1。①`guji pending add` 新开卡后自动现算并并入 cands（前置条件 CNN 权重＋全字表向量包缺了、或算出错只告警不拦；`--no-cands` 关）。②`land` 的手加格补候选：开着且缺 cands（原只看缺 alt）的手加／复审格也并进 extra，由 `ensure_cands` 现算。起因：12-21 查中心库 open 待审 15,746 格，493 格无 cands，其中 recheck 卡 256 格（只补了 alt）。
