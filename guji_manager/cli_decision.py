@@ -9,6 +9,7 @@
     guji decision consumed-sweep <书ID> [--apply] [--vols 册,册] [--legacy]   # 待落地的决定同 book-text 现文本逐格比，一致的标 consumed（land-web 落完字自己会标，这是补标）
     guji decision consumed-audit <书ID> [--reset] [--vols 册,册]            # 兜底核对：标了 consumed 的格 book-text 里是不是真是那个字（--reset 撤回对不上的标记）
     guji decision from-events <ws> <事件文件…> [--dry-run]   # 旧写法的出口：feedback/events/*.jsonl 里的 confirm 行交 text_decision 并从文件拿掉（db push 因此拒收时跑）
+    guji decision exclusions <ws> [--apply] [--add] [--by-key]   # 排除名单对账：同格最新人裁字裁撤掉较早的图片格／非字／破损排除行（缺省只演练）
     guji decision submit <ws> <book> --u N --kind confirm --value 字 --cell-key 册:页:列:行 --by 名 [--model]   # 脚本写一条
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit", "exclusions"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--book")
@@ -40,12 +41,16 @@ def add_parser(sub):
     p.add_argument("--reset", action="store_true", help="consumed-audit：把对不上的 consumed 标记撤回")
     p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标")
     p.add_argument("--vols", help="consumed-sweep／audit：只看这些册（逗号分隔）")
+    p.add_argument("--add", action="store_true", help="exclusions：也报告「最新人裁是图片格／非字／破损，名单里却没有行」的格（只报告）")
+    p.add_argument("--by-key", action="store_true", help="exclusions：来源事件没有 u、只能按格号对的也撤（缺省只列待核）")
     return p
 
 
 def cmd_decision(args) -> int:
     dc = DecisionsClient(branch=args.branch)
     a = args.args
+    if args.action == "exclusions":
+        return _exclusions(args, a[0])
     if args.action == "list":
         n = 0
         for d in dc.iter(a[0], book=args.book, u=args.u, level=args.level, confirmed=False if args.unconfirmed else None):
@@ -82,6 +87,28 @@ def cmd_decision(args) -> int:
     else:
         d = dc.submit(a[0], a[1], u=args.u, kind=args.kind, value=args.value, cell_key=args.cell_key, by=args.by, caller_kind="model" if args.model else "script")
         print(json.dumps(d, ensure_ascii=False))
+    return 0
+
+
+def _exclusions(args, ws: str) -> int:
+    """排除名单对账（``ops/exclusion_reconcile``）：名单取当前工作区（``-w`` 或 ``GUJI_WORKSPACE``）的 ``config/crop_exclusions.jsonl``。"""
+    from ._cv import exclusions_path
+    from .ops import exclusion_reconcile as XR
+    ex = exclusions_path()
+    res = XR.run(ws, ex, apply_=args.apply, add=args.add, by_key=args.by_key)
+    pl = res.pop("plan")
+    print(f"{ws} 排除名单 {res['rows']} 行（{ex}）：撤 {res['retire']}、待核（按格号）{res['review']}、保留 {res['keep']}、"
+          f"无法比较 {res['skipped']}" + (f"、缺行 {res['missing']}" if args.add else ""))
+    for k, tag in (("retire", "撤"), ("review", "待核")):
+        for p in pl[k]:
+            print(f"  {tag} {XR.brief(p)}")
+    for p in pl["missing"]:
+        w = p["winner"]
+        print(f"  缺行 {w.get('book')} u{w.get('u')} {w.get('cell_key')} 最新人裁 {w.get('kind')}（{w.get('id')} {w.get('ts')}）")
+    if args.apply:
+        print(f"已改本机名单（撤到 crop_exclusions_retired.jsonl）：{res.get('retired', 0)} 行；之后 guji db push 推回中心库，名单一变各册 seed_admit 会按指纹过期")
+    elif res["retire"]:
+        print("（只是演练；加 --apply 才改）")
     return 0
 
 
