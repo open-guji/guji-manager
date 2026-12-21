@@ -203,13 +203,23 @@ def apply(plan_: dict, ex_path: Path, today: str | None = None) -> dict:
 
 # ── 读中心库 ────────────────────────────────────────────────────────────────────
 
+def q(db, sql: str, params=()) -> list[dict]:
+    cols, rows = db.read(sql, list(params))
+    return [dict(zip(cols, r)) for r in rows]
+
+
+def chunks(xs, n=90):
+    xs = list(xs)
+    for i in range(0, len(xs), n):
+        yield xs[i:i + n]
+
+
 _COLS = "id, book, u, cell_key, kind, value, level, confirmed, submitted_by, batch, ts, extra"
 
 
 def fetch_decisions(db, ws: str, rows: list[dict]) -> list[dict]:
     """名单行涉及的那些格的决定：先按 source_event 取来源行得 (册, u)，再按 u 取这些格全部决定。
     u 只在一册内唯一：返回前按册过滤，不把别册同号的串进来（land_web #1896 的坑）。"""
-    from ..land_web import chunks, q
     src_ids = sorted({str(r.get("source_event")) for r in rows
                       if r.get("origin") == "human" and r.get("reason") in LIFTABLE_REASONS and r.get("source_event")})
     srcs: list[dict] = []
@@ -246,8 +256,9 @@ def read_rows(ex_path: Path) -> list[dict]:
 
 def run(ws: str, ex_path: Path, *, db=None, apply_: bool = False, add: bool = False, by_key: bool = False) -> dict:
     """一个工作区：读名单与中心库决定 → 计划（`apply_` 才改名单）。返回计划与条数，retire 项压成可读的一行。"""
-    from ..land_web import _d1
-    db = db or _d1()
+    if db is None:
+        from ..datastore.d1conn import HttpBackend     # 不经 land_web：它在 import 环里（test_import_cycles）
+        db = HttpBackend()
     rows = read_rows(ex_path)
     decs = fetch_decisions(db, ws, rows)
     pl = plan(rows, decs, add=add, by_key=by_key)
