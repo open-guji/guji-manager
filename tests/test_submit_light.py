@@ -231,3 +231,18 @@ def test_run_one_detach_reports_failure_when_child_dies(monkeypatch, tmp_path, c
     assert cli._run_one_detach(55, None) == 1
     out = capsys.readouterr().out
     assert "后台起不来" in out and "改用前台" in out
+
+
+def test_update_cli_noop_when_fresh_and_updates_when_outdated(monkeypatch, capsys):
+    """guji job update：已最新什么都不做；过期才调 _refresh_runner，成功退出 0、拉不动退出 1。"""
+    from guji_manager.jobs import cli, runner as R
+    monkeypatch.setattr(R, "_runner_outdated", lambda: False)
+    monkeypatch.setattr(R, "_manager_outdated", lambda: False)
+    monkeypatch.setattr(R, "_refresh_runner", lambda: (_ for _ in ()).throw(AssertionError("不该更新")))
+    assert cli._update_self() == 0 and "已是最新" in capsys.readouterr().out
+    monkeypatch.setattr(R, "_manager_outdated", lambda: True)
+    monkeypatch.setattr(R, "_refresh_runner", lambda: True)
+    monkeypatch.setattr(cli, "_managed_version", lambda: "9.9.9")
+    assert cli._update_self() == 0 and "更新成功" in capsys.readouterr().out
+    monkeypatch.setattr(R, "_refresh_runner", lambda: False)
+    assert cli._update_self() == 1 and "拉不动" in capsys.readouterr().out

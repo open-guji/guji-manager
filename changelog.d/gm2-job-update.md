@@ -1,0 +1,1 @@
+- PATCH（12-21，GM2）：新增 `guji job update`（受管检出落后 origin/main 或 runner 落后 origin/dev 才更新，已最新不动）；`run-one --detach` 起子进程前自动先更新，补上派单模式没有空闲轮询自更新的缺口。

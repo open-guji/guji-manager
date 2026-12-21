@@ -179,6 +179,7 @@ def fill(p: argparse.ArgumentParser) -> None:
 
     s = js.add_parser("board", help="把任务整理成表写进后台「重跑任务」栏（progress.metric）；--dry-run 只打印")
     s.add_argument("--dry-run", action="store_true")
+    js.add_parser("update", help="把本机 manager／runner 检出更新到最新（受管检出才动；派单模式没有空闲轮询自更新，靠它或 run-one --detach 起前自动更新）")
     js.add_parser("reap", help="收回租约过期的领单（失联的单回队列、改写 worker 为 stopped）；派单模式下没有自领机器顺带做，由派单服务定时跑")
     s = js.add_parser("workers", help="列执行方：谁在线、空闲还是在跑哪条")
     s.add_argument("--all", action="store_true", help="连已离线的也列")
@@ -777,6 +778,8 @@ def cmd_job(a) -> None:
             for r in t["rows"]:
                 print(f"#{r['id']:<4} {r['status']:<4} {r['bookid']:<10} {r['book']:<6} {r['elapsed']:<8} {r['eta']:<14} {r['config']}")
         print(f"{'（只看，没写）' if a.dry_run else '已写入 progress.metric jobs/board'}：共 {len(t['rows'])} 行")
+    elif act == "update":
+        sys.exit(_update_self())
     elif act == "reap":
         done = db(S.reap)
         for jid, st in done:
@@ -846,6 +849,39 @@ def cmd_job(a) -> None:
              dry=a.dry_run, say=lambda m: print(m, flush=True))
 
 
+def _managed_version() -> str:
+    """磁盘上那份 manager 现在是哪个版本（新起一个进程读，当前进程载入的是旧代码）。"""
+    import subprocess
+    try:
+        r = subprocess.run([sys.executable, "-c", "import guji_manager;print(guji_manager.__version__)"],
+                           capture_output=True, text=True, timeout=60)
+        return r.stdout.strip() or "?"
+    except (OSError, subprocess.SubprocessError):
+        return "?"
+
+
+def _update_self(quiet: bool = False) -> int:
+    """派单模式的执行机不跑空闲轮询，没人自更新：这里补上。受管检出（ensure_manager 那份）落后 origin/main 或 runner 落后
+    origin/dev 才动；已是最新就什么都不做。返回 0＝已最新或更新成功，1＝想更新但拉不动。"""
+    from . import runner as R
+    from .. import __version__ as cur
+    try:
+        outdated = R._runner_outdated() if R.RUNNER_ROOT.joinpath(".git").exists() else R._manager_outdated()
+        if not outdated and R.RUNNER_ROOT.joinpath(".git").exists():
+            outdated = R._manager_outdated()
+    except Exception as e:  # noqa: BLE001 —— 判不了就不更新，不拦派单
+        print(f"判过期失败（{type(e).__name__}），不更新", flush=True)
+        return 0
+    if not outdated:
+        if not quiet:
+            print(f"已是最新（本进程 manager {cur}）", flush=True)
+        return 0
+    ok = R._refresh_runner()
+    new = _managed_version()
+    print(f"更新{'成功' if ok else '失败（拉不动，保持原样）'}：manager {cur} → 磁盘上现在是 {new}", flush=True)
+    return 0 if ok else 1
+
+
 def _run_one_files(jid: int):
     from .runner import HOME
     HOME.mkdir(parents=True, exist_ok=True)
@@ -867,6 +903,7 @@ def _run_one_detach(jid: int, token: str | None) -> int:
     """后台起 `guji job run-one`（新会话组、输出进日志），立刻返回；前台命令超时被杀也不会带走它。"""
     import subprocess
     log, pidf = _run_one_files(jid)
+    _update_self(quiet=True)                 # 起前先更新到最新：派单模式没有空闲轮询自更新（子进程是更新后才起的，载入新代码）
     if pidf.exists():
         try:
             if _alive(int(pidf.read_text().strip())):
