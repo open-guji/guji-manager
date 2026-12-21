@@ -90,8 +90,15 @@ def sync_text(vol: str, ws: str, text_id: str, book_text: Path, label: str, env:
             return {"status": "blocked", "why": "book-text 无此册 cord"}
         from ..snap.importer import products_root_for
         root = products_root_for(Path(ws))
+        have = None
+        try:
+            have = json.loads((root / vol / ".pack.json").read_text(encoding="utf-8")).get("label")
+        except (OSError, ValueError):
+            pass
+        if have != label:      # 本机没有这个标签的整包（main-audit 只取了三步）：取整包
+            subprocess.run([*guji, "products", "pack", "fetch", vol, "--label", label, "-w", ws, "--force"], env=env, capture_output=True)
         if not (root / vol).is_dir():
-            return {"status": "blocked", "why": "本机没有取下来的 main 包（products/<册>）"}
+            return {"status": "blocked", "why": "取不到 main 包（products/<册>）"}
         cmp = compare_cord(json.loads(cp.read_text(encoding="utf-8")), root / vol)
         if not cmp["bad_pages"]:
             return {"status": "ok", "why": ""}
