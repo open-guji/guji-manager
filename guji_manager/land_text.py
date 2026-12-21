@@ -37,10 +37,15 @@ def export_meta(book: str, out_dir: Path) -> Path | None:
     if f is not None and f.exists():
         return f
     m = re.fullmatch(r"vol(\d+)", book)
+    if not m and re.fullmatch(r"\d+", book) and f"vol{int(book)}" in (_book_dict(book).get("aliases") or []):
+        m = re.fullmatch(r"(\d+)", book)      # 12-20 殿本册号统一两位：册 yaml 带别名 volNN 的按殿本模板（cv_book 仍用 volNN）
+        book_cv = f"vol{int(book)}"
+    else:
+        book_cv = book
     if m:
         n = int(m.group(1))
         meta = {"defaults": {"book": {"id": "96mid1ogzk", "edition": "siku-zongmu", "title": "欽定四庫全書總目（武英殿刻本）"},
-                             "volume": {"index": n, "cv_book": book},
+                             "volume": {"index": n, "cv_book": book_cv},
                              "snapshot": f"guji-workspace 96mid1ogzk-欽定四庫全書總目武英殿刻本 本地产物（{book}）"}}
     else:
         from ._cv import volume_of
