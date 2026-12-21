@@ -19,6 +19,25 @@ from .cands_field import build_cands
 CAND_K = 10          # 3c 前几个并进池（同收尾 `glyph_analyzer` 的 cand_k）
 
 
+def ctx_lm_hint() -> str:
+    """4b 填空模型（SikuRoBERTa）没加载时，区分是哪一环（CV3 12-21，QTW／WYG：缺 transformers、读不了官方 .bin）。
+
+    cv 的 ctx_fill 优先读 `models/ctx_siku_v1/` 的 safetensors 分片；分片不在就退回联网取官方仓，官方仓只有旧 pytorch_model.bin，
+    新 torch（≥2.6 默认 weights_only）读不了。所以正解是取回分片，**不要**改 weights_only=False（会执行权重文件里的代码）。"""
+    try:
+        import transformers  # noqa: F401
+    except Exception as e:  # noqa: BLE001
+        return f"没装 transformers（{type(e).__name__}）→ uv pip install transformers"
+    try:
+        from open_guji_cv.cv_root import cv_root
+        d = cv_root() / "models" / "ctx_siku_v1"
+        if not (d / "config.json").exists() or not list(d.glob("model.safetensors.part*")):
+            return f"权重分片不在（{d}）→ guji model fetch（取回 ctx_siku_v1 的 safetensors 分片；缺它会退回官方 .bin，新 torch 读不了）"
+    except Exception:  # noqa: BLE001
+        pass
+    return "transformers 和分片都在但仍加载失败：看上面的 cv 警告；用 python -c \"from open_guji_cv.clustering import ctx_fill; ctx_fill.CtxLM()\" 复现看完整报错"
+
+
 def final_of(card: dict, cand50: list[list], fam_of: dict[str, str], ocr: dict | None = None) -> dict:
     """卡上 3a 候选＋3c 候选 → 收尾 `FinalRec` 形的 dict（只带 a／c 两路证据）。
 
@@ -120,8 +139,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         from .._cv import uni_ocr_mod as uni
     lm = CF.shared()
     if lm is None and log:
-        log("⚠ 4b 填空模型没加载（缺 transformers／torch 或权重拉不到）：这批 cands 只有图像序、没有上下文排序（by 带 noctx）；"
-            "装上 transformers 后重跑 guji pending cands 会追加新版本")
+        log(f"⚠ 4b 填空模型没加载：{ctx_lm_hint()}。这批 cands 只有图像序、没有上下文排序（by 带 noctx）；修好后重跑 guji pending cands 会追加新版本")
     by = (f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
           + (f" ocr={uni.model_version()}/{lam:g}" if uni else "") + (f" font=max(k{gp.get('font_rerank_k', 60)})" if files else ""))
     out: dict[str, dict] = {}
