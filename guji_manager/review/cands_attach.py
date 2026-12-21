@@ -119,6 +119,9 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     if lam > 0:
         from .._cv import uni_ocr_mod as uni
     lm = CF.shared()
+    if lm is None and log:
+        log("⚠ 4b 填空模型没加载（缺 transformers／torch 或权重拉不到）：这批 cands 只有图像序、没有上下文排序（by 带 noctx）；"
+            "装上 transformers 后重跑 guji pending cands 会追加新版本")
     by = (f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
           + (f" ocr={uni.model_version()}/{lam:g}" if uni else "") + (f" font=max(k{gp.get('font_rerank_k', 60)})" if files else ""))
     out: dict[str, dict] = {}

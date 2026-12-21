@@ -1,1 +1,2 @@
 - PATCH（12-21，CV3）：`guji pending cands` 起跑前先查前置条件，缺什么（CNN 权重／torch／字体／全字表向量包、cv 版本无对应包）和怎么修直接报，不再等到 3c 抛笼统 RuntimeError；取不到字块图的格列出格号并提示 remap／source pull（cv 同日 9b689cd 让前置检查认 emb_pack）。
+- PATCH（12-21，CV3）：现算候选字时 4b 填空模型没加载（缺 transformers）会大声告警，说明这批 cands 只有图像序（by 带 noctx）。
