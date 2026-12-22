@@ -1,0 +1,1 @@
+- PATCH（12-21，GM2）：`run-one-wait` 缺省等 5 分钟，`--minutes` 超过 8 分钟按 8 算（环境变量 GUJI_RUNONE_WAIT_MAX_MIN 可改），免得单次等待顶到云会话前台命令时限（实测 ~400 s 被杀、600 s 转后台）而让会话误结束本轮。
