@@ -581,23 +581,12 @@ def test_reap_writes_lost_reason(conn):
 
 # ── 12-22：缺省走派单＋排满 N 分钟没派出去放给自领 ───────────────────────────────
 
-def _pick_with_fallback():
-    """_PICK 在导入时按缺省（0＝关）拼好；测兜底要用 10 分钟重新拼。"""
-    return store_d1._PICK.replace("OR 0)   --", "OR " + store_d1._fallback_cond() + ")   --")
-
-
-def test_default_wait_is_off():
-    assert store_d1.DISPATCH_WAIT_MIN == 0 and store_d1._fallback_cond() == "0"
-
-
 def _age(conn, jid, minutes):
     _set(conn, "UPDATE job SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' minutes') WHERE id = ?",
          minutes, jid)
 
 
-def test_p1000_falls_back_to_self_claim_after_wait(conn, monkeypatch):
-    monkeypatch.setattr(store_d1, "DISPATCH_WAIT_MIN", 10)
-    monkeypatch.setattr(store_d1, "_PICK", _pick_with_fallback())
+def test_p1000_falls_back_to_self_claim_after_wait(conn):
     a = S.submit(conn, _spec("vol01"), "fa", by="A20", why="测", priority=1000)
     assert S.claim(conn, "w1") is None                  # 刚交：只接派单
     _age(conn, a["id"], 5)
@@ -607,9 +596,7 @@ def test_p1000_falls_back_to_self_claim_after_wait(conn, monkeypatch):
     assert got is not None and got[0]["id"] == a["id"]  # 排满 10 分钟没派出去，自领可领
 
 
-def test_p1000_dispatched_recently_not_stolen(conn, monkeypatch):
-    monkeypatch.setattr(store_d1, "DISPATCH_WAIT_MIN", 10)
-    monkeypatch.setattr(store_d1, "_PICK", _pick_with_fallback())
+def test_p1000_dispatched_recently_not_stolen(conn):
     a = S.submit(conn, _spec("vol01"), "fb", by="A20", why="测", priority=1000)
     _age(conn, a["id"], 30)
     _set(conn, "INSERT INTO event (job_id, stage, level, msg) VALUES (?, 'dispatch', 'info', '派单 → cc-B-1')", a["id"])
