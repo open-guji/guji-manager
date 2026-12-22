@@ -1024,3 +1024,19 @@ def test_killed_pull_real_local_edit_still_detected(repo, conn, tmp_path, monkey
     wc.pull(src, a, cache=cache, force=True)
     bk = [d for d in da.parent.iterdir() if ".pull-backup-" in d.name]
     assert len(bk) == 1 and (bk[0] / other).read_bytes() == b"my real edit\n"
+
+
+def test_pull_reports_why_it_was_full(repo, conn, tmp_path):  # noqa: F811
+    """执行机 prep 事件要写「增量还是整拉、为什么整拉」：新副本 new；排除前缀变了 excl；同前缀增量没有 pull_why。"""
+    from guji_manager.datastore.workcopy import data_dir, pull
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    d = tmp_path / "w"
+    d.mkdir()
+    (d / "workspace.yaml").write_bytes(files["W/workspace.yaml"])
+    (d / ".central.json").write_text('{"ws": "tws", "branch": "main"}')
+    first = pull(src, d, cache=cache)
+    assert first["scan"] == "full" and first["pull_why"] == "new"
+    again = pull(src, d, cache=cache)
+    assert again["scan"] == "incremental" and "pull_why" not in again
+    other = pull(src, d, cache=cache, exclude=("run/",))
+    assert other["scan"] == "full" and other["pull_why"] == "excl"

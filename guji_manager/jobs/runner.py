@@ -556,6 +556,11 @@ class Job:
         parts = prep_parts(out)
         if parts:            # 准备分段耗时进任务库（`guji perf top --remote` 拆 prep 用；prep 占执行机时约三成，11-25）
             self.ev("准备分段：" + "，".join(f"{k} {v}s" for k, v in parts.items()), data={"prep_parts": parts})
+        pi = prep_pull_info(out)
+        if pi:
+            self.ev("拉库：" + ("增量" if pi.get("scan") == "incremental" else f"整拉（{pi.get('pull_why') or '?'}）")
+                    + (f"，取了 {pi['fetched']} 个文件" if "fetched" in pi else "")
+                    + (f"，改动 {pi['changed_files']} 个" if "changed_files" in pi else ""), data={"prep_pull": pi})
         mark.write_text(json.dumps({"sig": sig, "ws": self.ws, "override": self.prep_override, "human_n": self.prep_human_n,
                                     "at": time.time()},
                                    ensure_ascii=False), encoding="utf-8")
@@ -1587,6 +1592,27 @@ def _count_files(d: Path) -> int:
         return sum(1 for f in d.rglob("*") if f.is_file()) if d.is_dir() else 0
     except OSError:
         return 0
+
+
+def prep_pull_info(out: str) -> dict:
+    """准备脚本输出里「== db-pull」段 `guji db pull` 打的报告：增量还是整拉（scan）、整拉的原因（pull_why）、取了多少文件
+    （fetched）、库里改了多少个（changed_files）。没有就回空表。12-22 读回 db-pull 段时 98y4ks162q 看不出为什么没走增量。"""
+    i = out.find("== db-pull")
+    if i < 0:
+        return {}
+    seg = out[i:]
+    j = seg.find("\n== ", 3)
+    seg = seg[:j] if j > 0 else seg
+    got: dict = {}
+    for key in ("scan", "pull_why"):
+        m = re.search(rf'"{key}":\s*"([^"]*)"', seg)
+        if m:
+            got[key] = m.group(1)
+    for key in ("fetched", "changed_files", "patched", "reused"):
+        m = re.search(rf'"{key}":\s*(\d+)', seg)
+        if m:
+            got[key] = int(m.group(1))
+    return got if "scan" in got else {}
 
 
 def prep_parts(out: str) -> dict[str, int]:
