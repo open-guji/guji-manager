@@ -294,3 +294,14 @@ def test_selfcheck_cli_reports(monkeypatch, capsys):
     assert "ml:torch2.5.1" in out and "通过" in out
     monkeypatch.setattr(R, "_ml_env_gate", lambda say=print: "缺 torch")
     assert cli._selfcheck() == 1
+
+
+def test_old_cv_with_central_human_decisions_refused():
+    """12-22 QTW #30306：cv < 0.10.68 读不到决定表，中心库该册有人裁就拒交；新 cv／没人裁／豁免／问不到都放。"""
+    spec = {"kind": "rerun", "book": "040", "cv_ref": "v0.10.57"}
+    p, _ = L.check(spec, stage="rough", cv_tag="v0.10.57", n_human=168, waive_old_cv=True)
+    assert p and "0.10.68" in p[0] and "--waive-old-decisions" in p[0]
+    assert not L.check(spec, cv_tag="v0.10.68", n_human=168, stage="none")[0]
+    assert not L.check(spec, cv_tag="v0.10.57", n_human=0, stage="none")[0]
+    assert not L.check(spec, cv_tag="v0.10.57", n_human=168, stage="none", waive_old_decisions=True)[0]
+    assert not L.check({**spec, "kind": "roundcheck"}, cv_tag="v0.10.57", n_human=168, stage="none")[0]
