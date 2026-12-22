@@ -1,1 +1,2 @@
 - PATCH（12-22，CV2）：`guji job precheck` 加「格位表与页钉位是否对得上」（`jobs/layout_pins_check.py`）：册配置开了 `row_segment.layout_prior`、语料里有 `page_pins.jsonl` 时，按该册页钉位**内容指纹**（不比时间戳）对表旁的 `layout_slots.meta.json`（cv `scripts/shiji_dzg_layout.py` 生成表时写）：不一致 → 拦交单（钉位改了、表没重生成，汉书 23 p5–7 `row_offset` 事故）；老表没有这份记录 → 只警告，并列出 `row_offset≠0` 且表与按钉位重生成不一致的页。重生成并推新表（带 meta）后才硬拦。
+  **只查真读表的册**：册生效配置 `row_segment.page_map` 不是 off（loose／strict／pins，文渊阁组 wenyuange@25 是 pins）时，cv 把 `layout_prior` 置空、不算指纹，表没人读（`row_offset` 由 row_segment 运行时现算），预检跳过；只有 page_map=off 且写了 layout_prior 的册（如殿本）才查（CV0 12-22 更正）。

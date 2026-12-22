@@ -45,14 +45,25 @@ def pins_sha(vol: str, pins: Path) -> str:
 
 
 def _layout_prior(book: str) -> str:
-    """册生效配置里的 `params.row_segment.layout_prior`（空＝没开）。"""
+    """册生效配置里 row_segment 真会读的格位表路径（空＝不读）。
+
+    `page_map` 不是 off（loose／strict／pins，文渊阁组 wenyuange@25 是 pins）时，cv 的
+    `RowSegmentParams._fill_layout_fingerprint` 把 layout_prior 置空、不算指纹：表没人读，
+    钉位的 row_offset 由 row_segment 运行时现算（steps/row_segment_pagemap），表过期无关紧要。
+    只有 page_map=off 且写了 layout_prior 的册（如殿本）才真读这张表。"""
     from .._cv import book_config_layers as layers
     from .._cv import book_yaml_path
     val = ""
+    page_map = "off"
     for _name, ly in layers(book_yaml_path(book)):
         rs = ((ly or {}).get("params") or {}).get("row_segment") if isinstance(ly, dict) else None
-        if isinstance(rs, dict) and "layout_prior" in rs:
-            val = rs["layout_prior"] or ""
+        if isinstance(rs, dict):
+            if "layout_prior" in rs:
+                val = rs["layout_prior"] or ""
+            if "page_map" in rs:
+                page_map = str(rs["page_map"] or "off")
+    if page_map != "off":
+        return ""
     return val if isinstance(val, str) else ""
 
 

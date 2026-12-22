@@ -126,3 +126,15 @@ def test_source_files_read_only_for_offset_pages(env, monkeypatch):
     problems, warnings = L.check_book("23", ws)
     assert problems == [] and warnings and "p5" in warnings[0]
     assert sorted(seen) == ["0100.jsonl", "0250.jsonl", "0300.jsonl"]
+
+
+def test_page_map_not_off_means_table_unread_so_no_check(env, monkeypatch):
+    """page_map≠off（文渊阁组 wenyuange@25 是 pins）时 cv 把 layout_prior 置空、表没人读：预检不警告不拦。"""
+    ws, cd = env
+    meta = {"pins_sha": {"23": "0000000000000000"}}                   # 故意对不上
+    (cd / "daizhige" / L.META_NAME).write_text(json.dumps(meta), encoding="utf-8")
+    assert L.check_book("23", ws)[0] != []                            # page_map=off：会拦
+    monkeypatch.setattr(CV, "book_config_layers", lambda p: [
+        ("组 wenyuange@25", {"params": {"row_segment": {"page_map": "pins", "page_map_pins": "page_pins.jsonl"}}}),
+        ("册 yaml", {"params": {"row_segment": {"layout_prior": "corpus/daizhige/layout_slots.jsonl"}}})], raising=False)
+    assert L.check_book("23", ws) == ([], [])                         # page_map=pins：表不读，不查
