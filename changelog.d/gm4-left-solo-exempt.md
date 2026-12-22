@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4）：新增 `scripts/withdraw_left_solo_pending.py`：左行单行小注换包落账（uid advance 真退役）之后、发站之前，对账里 why=jiazhu_left_solo 的退役 u 撤下开着的待审条目（缺省 dry-run）。
