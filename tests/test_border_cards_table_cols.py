@@ -13,3 +13,8 @@ def test_body_windows_body_page_unchanged(monkeypatch):
     wins = [NS(col=c) for c in range(1, 22)]
     monkeypatch.setattr(bc, "page_column_windows", lambda res: wins)
     assert bc.body_windows(None) == wins
+
+
+def test_is_table_col_fallback_and_reasons_by_design():
+    from guji_manager.table_cols import is_table_col
+    assert is_table_col(100000) and is_table_col(120305) and not is_table_col(21) and not is_table_col(99999)

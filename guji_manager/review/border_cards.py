@@ -48,6 +48,7 @@ from .._cv import ProductStore
 from .._cv import strip_column_rules
 from .._cv import column_row_profile, column_text_band, denoise_column
 from .._cv import page_column_windows
+from ..table_cols import is_table_col
 from .._cv import effective_raw_path
 from ..colview import read_gate
 from .._cv import imread as cv_imread
@@ -57,12 +58,9 @@ STRIP_W, STRIP_PAD = 480, 42
 CROP_ROWS = 220
 
 
-TABLE_COL_MIN = 100000      # 表格页大列号（col≥100000，CV1 table_cells.md）：表格格不出边框卡
-
-
 def body_windows(res) -> list:
-    """`page_column_windows` 去掉表格格（col≥TABLE_COL_MIN）；正文页结果不变。"""
-    return [w for w in page_column_windows(res) if w.col < TABLE_COL_MIN]
+    """`page_column_windows` 去掉表格格（表格列）；正文页结果不变。"""
+    return [w for w in page_column_windows(res) if not is_table_col(w.col)]
 
 
 def _borders(store: ProductStore, book: str, page: int):
