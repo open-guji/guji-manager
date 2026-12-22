@@ -46,3 +46,10 @@ def test_keep_list_parser(tmp_path):
     assert [(r.u, r.action, r.keep_human) for r in rows] == [(10, "keep_cur", False), (11, "keep_cur", True), (12, "put_char", False),
                                                             (13, "keep_cur", False), (14, "to_pending", False), (15, "keep_cur", False)]
     assert rows[2].char == "歳" and len(errs) == 2
+
+
+def test_real_to_blank_flags_manual_commit():
+    old = _c({"1:1:1": "毌", "1:1:2": "字", "1:1:3": "□"})
+    new = _c({"1:1:1": "□", "1:1:2": "字", "1:1:3": "□"})
+    rows = lg.land_gate("b", "手工", old, new, strong=frozenset(), waivers={})
+    assert [r["cells"] for r in rows if r["gate"] == "real_to_blank"] == [["1:1:1"]]

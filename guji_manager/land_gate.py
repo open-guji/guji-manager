@@ -113,6 +113,13 @@ def check_simplified(old: dict[str, str], new: dict[str, str], pages, strong: fr
     return [_row("simplified_in_text", "review", hit, "strong_simplified", f"强简体字入正文 {len(hit)} 格")] if hit else []
 
 
+def check_real_to_blank(old: dict[str, str], new: dict[str, str], pages) -> list[dict]:
+    """旧文本有真字、同格号现在是占位符（□〓▣）：少字，规格总原则要有依据（原图／参校本／新包同位有字）才放。
+    shadow 期不判依据，只列出（12-22 脉经 12 处「看不清恢复 □」手工提交就是这一类）。格号不变才比；换包格号变动由其它检查管。"""
+    hit = [a for a, c in new.items() if _in(pages, a) and c in NOT_TEXT and old.get(a) and old[a] not in NOT_TEXT]
+    return [_row("real_to_blank", "review", hit, "real_char_to_blank", f"真字变占位符 {len(hit)} 格（无依据不放，转待审保旧字）")] if hit else []
+
+
 def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | None, *, text_id: str = "",
               pages: set[int] | frozenset[int] | None = None, problems=(), notes=(), out_dir: Path | str | None = None,
               waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None) -> list[dict]:
@@ -138,6 +145,7 @@ def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | No
             rows.append(_row("keep_list", "note", [], "keep_list_rows", f"保留清单 {len(krows)} 行：{cnt}；keep_human {sum(k.keep_human for k in krows)}"))
             rows += [_row("keep_list", "review", [], "keep_list_parse", e) for e in kerrs]
         rows += check_pack_vs_text(old, new, pages)
+        rows += check_real_to_blank(old, new, pages)
         if strong is None:
             try:
                 from .charnorm import strong_simplified
