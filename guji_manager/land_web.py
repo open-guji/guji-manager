@@ -474,6 +474,41 @@ def ensure_decisions(ws_dir: Path, vols=()) -> None:
         print(f"[land-web] 补人裁账失败（册 {','.join(sorted(vols))}）：{str(e)[:300]}；守卫仍会拦", flush=True)
 
 
+HUMAN_READ_FLOOR = 0.4      # 读到的人裁格数 / 中心库人裁格数 的下限：低于它按「没读全」拦（12-22 殿本 01 册实测读到约 0.56：改了切分的旧格按 source_rev 不采信，属正常）
+
+
+def center_human_cells(data: Path, vol: str) -> set[str]:
+    """中心库（本机刚拉的决定表）该册定字人裁（level=human、kind=confirm、值是单字）涉及的格号集合。"""
+    f = Path(data) / "feedback" / "decisions" / f"{vol}.jsonl"
+    out: set[str] = set()
+    if not f.exists():
+        return out
+    for line in f.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        v = r.get("value")
+        if r.get("kind") == "confirm" and r.get("level") == "human" and isinstance(v, str) and len(v) == 1 and r.get("cell_key"):
+            out.add(str(r["cell_key"]))
+    return out
+
+
+def human_ledger_problem(vol: str, center: set[str], read: dict | None, floor: float = HUMAN_READ_FLOOR) -> str | None:
+    """1.x 落字前核人裁账读全了没有；有问题返回原因（含册号与两边条数），没问题 None。
+    读不到、中心库有人裁而读到 0、读到的比中心库的少过 ``floor``、读到的格中心库里没有的占多数，一律拦。"""
+    if read is None:
+        return f"册 {vol}：读不到人裁账（没装 cv 或没有决定表）"
+    n_c, n_r = len(center), len(read)
+    if n_c and n_r == 0:
+        return f"册 {vol}：中心库有定字人裁 {n_c} 格，守卫读到 0 格"
+    if n_c and n_r < n_c * floor:
+        return f"册 {vol}：中心库定字人裁 {n_c} 格，守卫只读到 {n_r} 格（低于 {int(floor * 100)}%）"
+    stray = [a for a in read if f"{vol}:{a}" not in center]
+    if n_r and len(stray) > n_r * 0.5:
+        return f"册 {vol}：读到的 {n_r} 格里 {len(stray)} 格中心库没有（决定表没拉齐？）"
+    return None
+
+
 def _guji(args: list[str], env=None) -> str:
     p = subprocess.run([*GUJI, *args], capture_output=True, text=True, env={**os.environ, **(env or {})})
     if p.returncode:
@@ -794,6 +829,16 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     if apply and any(v in one_x_vols for v in plan):
         ensure_decisions(ws_dir, [v for v in plan if v in one_x_vols])
     for vol, edits in sorted(plan.items()):
+        if vol in one_x_vols and apply:
+            from .swap.booktext import load_human
+            os.environ["GUJI_WORKSPACE"] = str(ws_dir)
+            hm = load_human(vol)
+            center = center_human_cells(data, vol)
+            bad = human_ledger_problem(vol, center, hm)
+            print(f"[land-web] 1.x 册 {vol} 人裁账：中心库 {len(center)} 格，守卫读到 {None if hm is None else len(hm)} 格" + (f"；拦：{bad}" if bad else "；通过"), flush=True)
+            if bad:
+                landed[vol] = {"status": "guard-stop", "why": bad, "commit": None, "n": len(edits)}
+                continue
         s = stems[vol]
         vdir = wt / bt_dir(text_id)
         char = json.loads((vdir / f"{s}.char.json").read_text(encoding="utf-8"))

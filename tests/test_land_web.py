@@ -273,3 +273,56 @@ def test_ensure_decisions_pulls_events(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(L, "_guji", boom)
     L.ensure_decisions(tmp_path, ["03", "01"])
     assert "册 01,03" in capsys.readouterr().out
+
+
+def test_human_ledger_problem_blocks_zero_read():
+    """12-22：中心库有定字人裁而守卫读到 0，一律拦，报册号和两边条数；读不到也拦。"""
+    center = {f"01:{i}:1:1" for i in range(10)}
+    why = L.human_ledger_problem("01", center, {})
+    assert why and "册 01" in why and "10 格" in why and "读到 0" in why
+    assert "读不到" in L.human_ledger_problem("01", center, None)
+    assert L.human_ledger_problem("01", set(), {}) is None            # 真没有人裁的册：不拦
+    ok = {f"{i}:1:1": "字" for i in range(6)}
+    assert L.human_ledger_problem("01", center, ok) is None
+    low = {"0:1:1": "字"}
+    assert "只读到 1 格" in L.human_ledger_problem("01", center, low)  # 读到 10%：没读全，拦
+    stray = {f"9{i}:1:1": "字" for i in range(6)}                      # 读到的格全不在中心库：决定表没拉齐，拦
+    assert "中心库没有" in L.human_ledger_problem("01", center, stray)
+
+
+def test_center_human_cells_reads_decisions(tmp_path):
+    import json
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    rows = [{"kind": "confirm", "level": "human", "value": "總", "cell_key": "01:88:6:6b"},
+            {"kind": "confirm", "level": "reader", "value": "務", "cell_key": "01:88:6:6b"},
+            {"kind": "confirm", "level": "human", "value": "nochar_ack", "cell_key": "01:1:1:1"},
+            {"kind": "seg_defect", "level": "human", "value": "x", "cell_key": "01:2:2:2"}]
+    (d / "01.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    assert L.center_human_cells(tmp_path, "01") == {"01:88:6:6b"}
+    assert L.center_human_cells(tmp_path, "02") == set()
+
+
+def test_decision_table_human_read_and_blocks_overwrite(tmp_path, monkeypatch):
+    """决定表里的人裁真的被 load_human 读到（不再 0），并让会改掉它的落字过不了账（ledger_check）。"""
+    import json
+    from guji_manager.swap import booktext as B
+    fb = tmp_path / "fb"
+    (fb / "decisions").mkdir(parents=True)
+    row = {"ws": "w", "id": "evt_t_000001", "book": "01", "unit": "cell", "u": 7, "cell_key": "01:1:1:1", "kind": "confirm",
+           "value": "總", "level": "human", "submitted_by": "sheldon", "source": "web_vote", "batch": "t", "ts": "2026-12-05T06:54:07Z",
+           "note": "", "extra": {"_ev": {"actor": "user", "seq": 1, "reviewer": "sheldon", "source_format": "server",
+                                         "target": {"anchor": {"u": 7, "source_rev": 5}, "book": "01", "col": 1, "key": "01:1:1:1", "page": 1, "slot": 1,
+                                                    "step": "char_decide", "unit": "cell"},
+                                         "p": {"v": "confirm", "shape": "總", "level": "human", "channel": "web_vote", "by": "sheldon"}}},
+           "confirmed": 1, "consumed": 0}
+    (fb / "decisions" / "01.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_FEEDBACK_DIR", str(fb))
+    monkeypatch.setenv("GUJI_WORKSPACE", str(tmp_path))
+    h = B.load_human("01")
+    assert h and h.get("1:1:1") == "總"                                   # 决定表里的人裁读到了
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "u": 7, "c": "總"}]}]}]}
+    new = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "u": 7, "c": "務"}]}]}]}
+    prot, _ = B.protected_cells(old, h, [])
+    assert prot == {"1:1:1": "總"}
+    assert B.ledger_check(new, prot)                                       # 落字改成務：账不平，被挡
