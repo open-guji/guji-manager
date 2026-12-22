@@ -39,8 +39,14 @@ def check_min_manager(man: dict, what: str = "") -> None:
     if not need:
         return
     from .. import __version__
-    from ..jobs.spec import version_n
-    if version_n(__version__) < version_n(need):
+    import re      # 不用 jobs.spec.version_n：它会把 jobs.* 拉进 import 环主环（test_import_cycles）
+
+    def vt(v):
+        m = re.match(r"^(\d+)\.(\d+)\.(\d+)", str(v or "").strip())
+        if not m:
+            raise SystemExit(f"manager 版本要写 X.Y.Z，不是 {v!r}")
+        return tuple(int(x) for x in m.groups())
+    if vt(__version__) < vt(need):
         raise SystemExit(f"{what or '这份字形库清单'}要 manager≥{need}（清单里的排除名单等新键旧版不认，会建出没摘除的库），"
                          f"本机是 {__version__}；先升级 manager")
 

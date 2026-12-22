@@ -1,0 +1,1 @@
+- 修：ops/glyph_snapshot 的 min_manager 比较不再引 jobs.spec（它把 jobs.* 拉进 import 环主环，test_import_cycles 红）。
