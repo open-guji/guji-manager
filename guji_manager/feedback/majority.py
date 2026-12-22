@@ -290,7 +290,8 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
 # 须看图、待用户定的字对：多数票／near-wenyi 都不自动放（GM3 12-22；用户在卡上定核法前保持）。丈文、太大：GM3 说可走多数票、CV3 说要看图；
 # 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
 NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # 不判的字对（near-wenyi 与多数票共用一条规则，GM3 12-22）：未末按口径先看字组模型、分不清才走文意；刺剌 按刻形
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("太大", "候𠉀", "専專", "偏徧", "問間"))   # 12-22 用户卡上选「直接放行，事后回放」：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
+USER_DIRECT_PAIRS = frozenset(frozenset(x) for x in ("太大", "問間"))   # 12-22 10:57Z 用户在卡上选「全部直接放」：太/大、問/間 AI 按上下文判的字直接放行；也不适用「机器首选＝整理本≠文意字」那道拦。只管这两对
+IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 
 
 def final_hold(carve_of, variants, vision_reads=None, book=None):
@@ -403,7 +404,7 @@ def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, var
         return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图"
     # 机器首选与整理本一致、文意却读成另一字（GM3 12-22，release_bench：殿本 95:74:2:5、92:48:9:6 大太，二者都是太、文意读大，用户点选太）：
     # 文意与刻形几乎总一致，二者一致而文意不同是最可疑的信号 → 留人看图。纯文意混用字组（己已巳等，``pure``＝context_pairs）不适用。
-    if machine and ref and machine == ref and ch != machine and ch not in (pure or {}).get(machine, ()):
+    if machine and ref and machine == ref and ch != machine and ch not in (pure or {}).get(machine, ()) and frozenset((ch, machine)) not in USER_DIRECT_PAIRS:
         return f"机器首选与整理本一致（都是「{machine}」），文意读成「{ch}」，须看图"
     return None
 
