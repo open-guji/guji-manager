@@ -280,7 +280,7 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
 
 # 须看图、待用户定的字对：多数票／near-wenyi 都不自动放（GM3 12-22；用户在卡上定核法前保持）。丈文、太大：GM3 说可走多数票、CV3 说要看图；
 # 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "太大", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳", "祇祗", "専專", "偏徧", "問間"))   # 問間：release_bench 殿本 76:13:7:6 放間、图上刻問（CV3 复看，12-22）：暂拦，等 CV4 重放与用户定
+IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("太大", "候𠉀", "専專", "偏徧", "問間"))   # 12-22 用户卡上选「直接放行，事后回放」：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 
 
 def ruling_vis_chars(p: dict) -> list[str]:

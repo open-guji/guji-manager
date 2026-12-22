@@ -219,10 +219,10 @@ def test_gate_rows_uses_cell_pair_for_big_cand():
 
 def test_plan_skips_image_only_pairs():
     from guji_manager.feedback import majority as M
-    tr = [{"char": "傅"}] * 3
-    gs = {"fc": "傅傳", "jys": "己已巳"}
-    rows = [{"book": "28", "group": "fc", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "傅傳"},          # 傅傳 暂不自动放
-            {"book": "28", "group": "fc", "cell": "28:1:1:2", "u": 2, "trials": tr},                          # 无字段但组内含该对：同样不放
+    tr = [{"char": "太"}] * 3
+    gs = {"dt": "太大", "jys": "己已巳"}
+    rows = [{"book": "28", "group": "dt", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "太大"},          # 太大 暂拦（用户答复前）
+            {"book": "28", "group": "dt", "cell": "28:1:1:2", "u": 2, "trials": tr},                          # 无字段但组内含该对：同样不放
             {"book": "28", "group": "jys", "cell": "28:1:1:3", "u": 3, "trials": [{"char": "己"}] * 3, "cand": "己已"}]
     ok, sk = M.plan(rows, {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
     assert [r["u"] for r, _, _ in ok] == [3] and all("须看图" in w for _, w in sk)
