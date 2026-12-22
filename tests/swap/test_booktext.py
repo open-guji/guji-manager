@@ -1081,6 +1081,33 @@ def test_kangxi_03_protected_cases_from_kx():
     assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == ["會", "盟", "𧋍", "歳", "□"]
 
 
+def test_merge_pipeline_auto_ai_is_not_evidence_for_change():
+    """汉书01线通则 2：管线自动放行的 AI 级（llm-ai-confirm 批）不算换字的依据；单格看图的 AI 确认（kx-packok）算。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "ai" and book == "12":
+                return [{"kind": "confirm", "unit": "cell", "u": 1, "value": "宮", "batch": "llm-ai-confirm-20261213-HS1", "ts": "1", "id": "x1"},
+                        {"kind": "confirm", "unit": "cell", "u": 2, "value": "亞", "batch": "kx-packok-03-1222", "ts": "1", "id": "x2"}], 0, False
+            return [], 0, False
+    old_c = _char({1: "宫盟"}); new_c = _char({1: "宮亞"})
+    for c in (old_c, new_c):
+        for i, cl in enumerate(c["pages"][0]["columns"][0]["cells"], 1):
+            cl["u"] = i
+    rep: dict = {}
+    hold = bt.load_ai_hold("ws", "12", old_c, client=FakeDC(), report=rep)
+    rows = bt.cell_table(old_c, _cord({1: "宫盟"}), new_c, _cord({1: "宮亞"}))
+    bt.merge_chars(old_c, new_c, rows, ai_hold=hold, hold_auto=rep["auto"])
+    assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == ["宫", "亞"]
+
+
+def test_swap_change_gate_adds_counted_separately():
+    old_c = _char({1: "清"}); new_c = _char({1: "清"})
+    rows = [dict(old="", new=f"1:2:{i}", oc="", nc="字", kind="新增", iou=0.0, note="") for i in range(1, 700)]
+    g = bt.swap_change_gate(rows, old_c, new_c, None, True)
+    assert g["stats"]["total"] == 0 and g["stats"]["added"] == 699
+    assert any(t.startswith("[新增格]") for t in g["stops"]) and not any("总改动" in t for t in g["stops"])
+
+
 def test_load_ai_hold_wrong_book_human_beats_reader():
     """康熙 03:25:5:22a：读者票「歲」、用户人裁「歳」（人裁的 book 误写成书 ID）：按键首段认册，人裁赢；别册的错 book 行不收。"""
     class FakeDC:

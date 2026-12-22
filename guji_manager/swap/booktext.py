@@ -438,7 +438,8 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
 
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
-                norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False) -> dict:
+                norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
+                hold_auto: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -527,6 +528,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             rep["ai_hold"].append((a, cur, new, cur))
             continue
         rule = (ai_hold or {}).get(old_by_new[a])
+        if old_by_new[a] in hold_auto:
+            rule = None            # 管线自动放行的 AI 级：不算换字／落字的依据
         eq_ = same or (lambda p_, q_: p_ == q_)
         if (keep_text and rule and len(rule) == 1 and rule not in PLACEHOLDER_SET and a not in prot and x.get("fig") is None and x.get("unk") is None):
             if cur in (None, BLANK, PLACEHOLDER):
@@ -542,7 +545,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                     x.pop("guess_c", None)
                     rep["ruling_land"].append((a, cur, new, rule))
                 continue
-            if rule is not None and not eq_(cur, rule) and new and new != BLANK and eq_(new, rule):
+            if rule is not None and old_by_new[a] not in hold_auto and not eq_(cur, rule) and new and new != BLANK and eq_(new, rule):
                 # 包字就是裁定字、书文不是：照包字落（待审格也落）
                 x["c"] = new
                 x.pop("lacuna", None)
@@ -687,6 +690,10 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
             if b is None or rank[name] > rank[b["level"]] or (rank[name] == rank[b["level"]] and str(r.get("ts")) > str(b.get("ts"))):
                 best[u] = {**r, "level": name}
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
+    if report is not None:
+        # 管线自动放行的 AI 级（llm-ai-confirm 批）：能护已落字，但不算「换字的依据」（汉书01线通则 2，总管 12-22）
+        report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
+                          and "llm-ai-confirm" in f'{r.get("batch")} {r.get("id")}'}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
@@ -1139,7 +1146,8 @@ def pack_ref_chars(export: Path, ws: Path | None, book: str) -> dict[str, str]:
 SINGLE_STROKE = set("一二三十丁乙丨丶丿")
 CHANGE_REVIEW_MIN = 10      # 字变字（两边都是真字、不同、非人裁）≥10 要人看；GM4 回放：已知问题 11 册命中 8 册
 CHANGE_STOP_MIN = 50        # ≥50 直接停换（回放里已知问题册最大 25，只有全唐文 059 一册约 200 远超）
-TOTAL_STOP_MIN = 600        # 单提交总改动格（字变＋□变字＋删＋新增）≥600 停换（回放最大约 340）
+TOTAL_STOP_MIN = 600        # 单提交总改动格（字变＋□变字＋删；新增格 12-22 起单独算，见 ADD_STOP_MIN）≥600 停换（回放最大约 340）
+ADD_STOP_MIN = 600          # 新增格单独计数的停换线（总管 12-22）：超了要有「整页字序＝包、且图上确有这些字」的核对记录（GUJI_SWAP_ADD_WAIVE=<核对记录>）才放行
 SINGLE_DEL_MIN = 3          # 无耦合删单画字同册 ≥3 要人看（后汉书 32、05 的 110:8 题名列）
 PAIR_SHARE = 0.3            # 同一（旧字→新字）占字变字 30% 以上且字变字≥10：码位归一漏了
 
@@ -1177,7 +1185,7 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
                   and (m := _CELL_RE.match(r["old"])) and m[1] in new_pages]
     n_del = sum(1 for r in rows if r.get("kind") == "删")
     n_add = sum(1 for r in rows if r.get("kind") == "新增")
-    total = len(changed) + blank_to_char + n_del + n_add
+    total = len(changed) + blank_to_char + n_del       # 新增格不进总改（单独的停换线）
     stats = {"changed": len(changed), "blank_to_char": blank_to_char, "deleted": n_del, "added": n_add, "total": total,
              "human_touched": human_touched, "single_stroke_deleted": len(single_del), "published": published}
     problems, stops, notes, human = [], [], [], []
@@ -1195,7 +1203,9 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
             problems.append(f"字变字 {len(changed)} 格≥{CHANGE_REVIEW_MIN}：要人看（清单见 swap_char_changes.tsv）："
                             + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
         if total >= TOTAL_STOP_MIN:
-            stops.append(f"单提交总改动 {total} 格≥{TOTAL_STOP_MIN}：直接停换")
+            stops.append(f"单提交总改动 {total} 格≥{TOTAL_STOP_MIN}（字变＋□变字＋删，新增格另算）：直接停换")
+        if n_add >= ADD_STOP_MIN:
+            stops.append(f"[新增格] 单提交新增 {n_add} 格≥{ADD_STOP_MIN}：停换（放行要有「整页字序＝包、且图上确有这些字」的核对记录）")
         if len(single_del) >= SINGLE_DEL_MIN:
             problems.append(f"删单画字 {len(single_del)} 格≥{SINGLE_DEL_MIN}（单画字被削的典型）：" + "；".join(single_del[:6]))
     elif len(changed) >= CHANGE_REVIEW_MIN:
@@ -1576,7 +1586,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     strict = swap_keep_text(bk, ws_id)          # 康熙：书文 □ 也不拿包字／待审首选字填
     notes.append("换包：书文有实字就不改，除非该格有生效逐格裁定（人裁／读者票／AI 确认）且包字＝裁定字"
                  + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict) if merge else {}
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset()) if merge else {}
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
@@ -1670,9 +1680,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     ref_chars = pack_ref_chars(export, ws, bk) if (export and ws and merge) else {}
     col_ref_len = pack_col_ref_len(export, ws, bk) if (export and ws and merge) else {}
     lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars, col_ref_len=col_ref_len)
-    if lost_soft and merge and strict and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
-        # 康熙（总管 12-22）：删掉有字的格一律硬拦，不看零星档
-        lost = list(lost) + [f"{t}（康熙：有字格被删一律拦）" for t in lost_soft]
+    if lost_soft and merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
+        lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
         lost_soft = []
     if lost_soft and merge and not ref_chars and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         # v0.8.78（总管 12-22）：读不到整理本对位数据时，有删格就拦、记待对账（没有整理本的书另记这个原因，交人看）；放行要写 GUJI_SWAP_ALLOW_CHAR_DELETE=1＋理由
@@ -1703,8 +1713,14 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 notes.append(f"换包量闸（按理由放行：{_cw}）：{t}")
             else:
                 problems.append(f"换包量闸：{t}；旧文本不动，逐个看图后设 GUJI_SWAP_CHANGE_WAIVE=<理由> 再换")
+        _aw = os.environ.get("GUJI_SWAP_ADD_WAIVE", "").strip()
         for t in gate["stops"]:
-            if _mw:
+            if t.startswith("[新增格]"):
+                if _aw:
+                    notes.append(f"换包量闸新增格停换线（按核对记录放行：{_aw}）：{t}")
+                else:
+                    problems.append(f"换包量闸停换线：{t}；旧文本不动，放行设 GUJI_SWAP_ADD_WAIVE=<整页字序＝包且图上确有的核对记录>（不被 MASS_WAIVE 带过）")
+            elif _mw:
                 notes.append(f"换包量闸停换线（按理由放行：{_mw}）：{t}")
             else:
                 problems.append(f"换包量闸停换线：{t}；旧文本不动，要强换设 GUJI_SWAP_MASS_WAIVE=<理由>")
