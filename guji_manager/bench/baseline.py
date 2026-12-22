@@ -55,6 +55,14 @@ def _env_of(row: dict) -> dict:
     return _result_of(row).get("env") or {}
 
 
+#: 来历没说清、暂不当基线的行（不改库不删行，只在取基线时跳过；CV0 12-22）。查清后从这里撤。
+SKIP_RUNS = frozenset({
+    "read-final/96mid1ogzk/20261222-075227-1a9e6a45",
+    "read-final/995ejelvk0/20261222-075355-9e3c2005",
+    "read-3c-cands/995ejelvk0/20261222-075731-46c87f44",
+})
+
+
 def rows(bench: str, book: str, conn=None) -> list[dict]:
     """同 bench＋书所有未作废的基线行（新的在前）。"""
     from .publish import TABLE
@@ -71,7 +79,7 @@ def rows(bench: str, book: str, conn=None) -> list[dict]:
     out = []
     for t in got:
         d = dict(zip(keys, t))
-        if d.get("cv") in partial:
+        if d.get("cv") in partial or d.get("run_id") in SKIP_RUNS:
             continue
         d["gold_tree"] = _env_of(d).get("gold_tree")
         res = _result_of(d)
