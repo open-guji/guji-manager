@@ -487,3 +487,21 @@ def test_warp_changed_pages_by_warped_size(tmp_path):
             (d / f"p{p:04d}.json").write_text(json.dumps({"column_warp": {"columns": [{"col": 1, "warped_size": wh}]}}), encoding="utf-8")
     assert RC.warp_changed_pages(tmp_path / "m", tmp_path / "c", "13") == [2]
     assert RC.warp_changed_pages(tmp_path / "m", tmp_path / "nope", "13") == []
+
+
+def test_cover_lost_reports_cover_page_with_admitted_cells_but_zero_in_candidate(tmp_path):
+    def mk(root, pages):
+        d = root / "046" / "seed_admit"
+        d.mkdir(parents=True)
+        for pg, chars in pages.items():
+            cs = [{"id": f"046:{pg}:1:{i}", "char": ch, "admit": a} for i, (ch, a) in enumerate(chars, 1)]
+            (d / f"p{pg:04d}.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": cs}]}}, ensure_ascii=False),
+                                              encoding="utf-8")
+    mk(tmp_path / "m", {1: [("書", True), ("衣", False)], 2: [("官", True)], 3: [("人", True)]})
+    mk(tmp_path / "c", {2: [("官", True)], 3: [("人", True)]})
+    nb = {"1": "cover", "2": "roster", "3": "cover"}
+    got = RC.cover_lost(tmp_path / "m", tmp_path / "c", "046", nb)
+    assert got == [{"页": 1, "main格": 2, "main放行": 1, "候选格": 0}]      # p3 候选有格不报；p2 是 roster 不看
+    assert RC.cover_lost(tmp_path / "m", tmp_path / "c", "046", {"2": "roster"}) == []
+    mk(tmp_path / "m2", {1: [("書", False)]})
+    assert RC.cover_lost(tmp_path / "m2", tmp_path / "c", "046", {"1": "cover"}) == []   # main 没放行字不报

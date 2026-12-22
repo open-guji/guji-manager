@@ -1,0 +1,1 @@
+- 收轮检查 round-check：册配置 page_kinds.cover 名单页，若 main 包该页有放行字而候选包该页 0 格，summary.json 记 cover_lost，收轮结论行加「⚠cover 页丢格」列页号与格数（只报不挡，落册前必须看图；有正文字就移出 cover 名单重放）。（WYG 汉书01线，三国志 P1 12-22 提）

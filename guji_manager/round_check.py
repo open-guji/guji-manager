@@ -385,6 +385,30 @@ def body_counts(products: Path, book: str, nonbody: dict[str, str]) -> dict:
             "nonbody_pages": sorted(pages, key=int)}
 
 
+def cover_lost(pm: Path, pc: Path, book: str, nonbody: dict[str, str]) -> list[dict]:
+    """册配置 cover 名单页（书衣）：main 包里该页有放行字、候选新包该页 0 格＝新包把正文页当书衣丢了（三国志 P1 12-22）。
+    返回 [{页, main格, main放行, 候选格}]，空表＝没有。只看 cover（roster／table 本来就是另一套切法，格数不同不奇怪）。"""
+    pages = {k for k, v in nonbody.items() if v == "cover"}
+    if not pages:
+        return []
+
+    def count(root: Path) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for sa in _layer(Path(root) / book, "seed_admit"):
+            for col in sa.get("columns") or []:
+                for c in col.get("chars") or []:
+                    parts = str(c.get("id", "")).split(":")
+                    pg = str(int(parts[1])) if len(parts) > 1 and parts[1].isdigit() else None
+                    if pg in pages:
+                        n = out.setdefault(pg, [0, 0])
+                        n[0] += 1
+                        n[1] += bool(c.get("admit"))
+        return out
+    m, c = count(pm), count(pc)
+    return [{"页": int(pg), "main格": m[pg][0], "main放行": m[pg][1], "候选格": c.get(pg, [0, 0])[0]}
+            for pg in sorted(m, key=int) if m[pg][1] and not c.get(pg, [0, 0])[0]]
+
+
 # ── pending_reason 计数 ──
 def reason_map(products: Path, book: str, ids: list[str]) -> dict[str, tuple]:
     """这些待审格按出单判法（`review/reasons.reasons_for_pending`，带本机字形库算刻例数）→ {带册号的格号: (原因, 细节)}。"""
@@ -852,6 +876,11 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
             s["pending_body"] = {**body_counts(pc_dir, book, nb), "page_kinds_src": src}
         except Exception as e:  # noqa: BLE001 —— 正文口径是附带的，算不出不挡收轮
             s["pending_body"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+    try:      # cover 页在 main 有放行字、候选 0 格：只报不挡（落册前必须看图：有正文字→移出 cover 名单重放）
+        s["cover_lost"] = cover_lost(pm_dir, pc_dir, book, nonbody_pages(book)[0])
+    except Exception as e:  # noqa: BLE001 —— 附带检查，读不到册配置不挡
+        s["cover_lost"] = None
+        s["cover_lost_error"] = f"{type(e).__name__}: {e}"[:200]
     s["pass"] = (not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
                  and not s.get("unchanged"))   # 候选与 main 一字不差＝空跑换名，不许标 main
     # 2e 判停：4a 三数非 0 不算过（单独一项，不改 pass＝能不能标 main）
@@ -894,6 +923,9 @@ def verdict_line(s: dict) -> str:
             + (f"｜放行字变 {fl.get('放行字变', 0)}、admit→review {fl.get('admit→review', 0)}、review→admit {fl.get('review→admit', 0)}"
                if df else "")
             + (f"｜人裁掉格 {s['human_lost']}" if s.get("human_lost") else "")
+            + ((f"｜⚠cover 页丢格：" + "、".join(f"p{x['页']}（main {x['main格']} 格含放行 {x['main放行']}，候选 0 格）" for x in cl)
+                + "——落册前必须看图，有正文字就移出 page_kinds.cover 重放")
+               if (cl := s.get("cover_lost")) else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")
