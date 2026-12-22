@@ -275,6 +275,8 @@ def test_params_vs_book():
 def test_corpus_problem_drift():
     led = {"rows": [{"n": 82}, {"n": 83}]}
     assert "配方漂移" in R.corpus_problem("010", 82, led) and "main=82 账=83" in R.corpus_problem("010", 82, led)
+    assert "账领先 main" in R.corpus_problem("010", 82, led)          # 账 83 > main 82
+    assert "账落后 main" in R.corpus_problem("010", 84, {"rows": [{"n": 84}, {"n": 83}]})   # 账末行 83 < main 84（回钉过）
     assert R.corpus_problem("010", 83, led) is None
     assert "没有总号" in R.corpus_problem("010", 70, led)
     assert R.corpus_problem("010", None, led) is None
@@ -428,3 +430,11 @@ def test_scan_text_decision_only_when_ruling_kind_and_since(db):
     assert dc.since is None                                                       # 缺省 kinds 不含人裁：不读
     T.scan(db, WS, 99, 107, kinds={T.KIND_RULING}, decision_client=dc)
     assert dc.since is None                                                       # 不给 since 不读
+
+
+def test_drift_gate():
+    ahead = R.corpus_problem("010", 82, {"rows": [{"n": 82}, {"n": 83}]})
+    behind = R.corpus_problem("010", 84, {"rows": [{"n": 84}, {"n": 83}]})
+    assert R.drift_gate([ahead]) == "recipe_ledger_ahead"
+    assert R.drift_gate(["x", behind]) == "recipe_ledger_behind"
+    assert R.drift_gate(["配方漂移"]) == "recipe" and R.drift_gate([]) == "recipe"

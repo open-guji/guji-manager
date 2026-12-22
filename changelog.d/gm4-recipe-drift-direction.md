@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4）：自动重算「配方漂移」按方向分：账（钉子账末行）领先 main → `stop_gate=recipe_ledger_ahead`，账落后 → `recipe_ledger_behind`，其余配方问题仍 `recipe`；stop_reason 文本带「账领先 main／账落后 main」。数据：recompute_runs 59 条全停、30 条停在此闸且全是账领先（全书换包暂缓，main 号追不上），分开后能单独统计与告警。
