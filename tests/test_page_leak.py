@@ -1,0 +1,79 @@
+"""整页／半页漏切自检（汉书 14:141，12-22）。"""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+from guji_manager import page_leak as PL
+from guji_manager import round_check as RC
+
+
+def _blank(h=400, w=300):
+    a = np.full((h, w), 255, np.uint8)
+    for x in range(30, w - 20, 60):        # 界行线（细竖线）
+        a[20:h - 20, x:x + 1] = 0
+    return a
+
+
+def _text(h=400, w=300, frac=0.15, seed=0):
+    a = _blank(h, w)
+    rng = np.random.default_rng(seed)
+    body = a[int(h * .1):int(h * .9), int(w * .1):int(w * .9)]
+    body[rng.random(body.shape) < frac] = 0
+    return a
+
+
+def _table(h=400, w=300):
+    a = _text(h, w, 0.05)
+    for y in (100, 160, 220, 280):          # 内部贯穿横线
+        a[y:y + 3, 10:w - 10] = 0
+    return a
+
+
+def test_whole_page_leak_blocks_only_real_text_pages():
+    imgs = {1: _text(seed=1), 2: _text(seed=2), 3: _text(seed=3), 4: _text(seed=4),   # 正常页有格
+            5: _text(seed=5),            # 满页正文而 0 格 → 挡
+            6: _blank(),                 # 空白页 0 格 → 不报
+            7: _table(),                 # 表页 0 格 → 不报
+            8: _text(seed=8)}            # 在非正文名单里 → 不报
+    counts = {1: 160, 2: 170, 3: 150, 4: 165, 5: 0, 6: 0, 7: 0, 8: 0}
+    got = PL.find_page_leaks(counts, imgs.get, {"8": "cover"})
+    assert [x["页"] for x in got["block"]] == [5]
+    assert got["warn"] == []
+    assert got["median_cells"] == 162.5
+
+
+def test_half_page_leak_warns_but_does_not_block():
+    imgs = {p: _text(seed=p) for p in range(1, 7)}
+    counts = {1: 160, 2: 170, 3: 150, 4: 165, 5: 20, 6: 160}      # p5 只切出 20 格而墨量与别页一样
+    got = PL.find_page_leaks(counts, imgs.get)
+    assert got["block"] == []
+    assert [x["页"] for x in got["warn"]] == [5]
+    # 同样少格但墨量低（章末短页）不报
+    imgs[5] = _text(seed=5, frac=0.04)
+    got = PL.find_page_leaks(counts, imgs.get)
+    assert got["warn"] == []
+
+
+def test_missing_raw_image_is_not_judged():
+    got = PL.find_page_leaks({1: 0, 2: 100}, lambda p: None)
+    assert got == {"block": [], "warn": [], "median_cells": 0, "checked": 0}
+
+
+def test_page_cell_counts_reads_decide_layer_including_zero_pages(tmp_path):
+    d = tmp_path / "046" / "char_decide"
+    d.mkdir(parents=True)
+    ch = [{"id": "046:1:1:1", "char": "書", "admit": True}, {"id": "046:1:1:2", "channel": "excluded"}]
+    (d / "p0001.json").write_text(json.dumps({"char_decide": {"columns": [{"chars": ch}]}}), encoding="utf-8")
+    (d / "p0002.json").write_text(json.dumps({"char_decide": {"columns": [{"chars": []}]}}), encoding="utf-8")
+    assert PL.page_cell_counts(tmp_path / "046") == {1: 1, 2: 0}
+
+
+def test_verdict_line_reports_page_leak_and_blocks_pass():
+    s = {"book": "14", "pack_got": "P", "main": "M", "pass": False,
+         "gate": {"blocked": False, "n_regress": 0, "n_bad_pages": 0, "n_known": 0},
+         "premain": {"hits": 0, "cols": 0, "pass": True}, "pending": {"total": 0, "cells": 10, "by_layer": {}},
+         "page_leak": {"block": [{"页": 141, "格": 0, "墨": 0.14}], "warn": [{"页": 9, "格": 5, "中位格": 160, "墨": 0.1, "中位墨": 0.12}]}}
+    line = RC.verdict_line(s)
+    assert "整页漏切：p141" in line and "半页漏切候选：p9" in line

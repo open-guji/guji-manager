@@ -1,0 +1,114 @@
+"""整页／半页漏切自检（汉书 14:141，12-22：满页正文 8 列线上 0 格，换包前后都是 0，轮检过了没人发现）。
+
+  - **整页漏切（挡）**：候选包某页 0 格，而原图正文区有墨、且不是表页、不在册配置的非正文页（cover／roster／table）里
+    → 这页的正文整页丢了（界行探不出、版面闸未过、页型判错…）。round-check 判不通过，不许标 main。
+  - **半页漏切（告警）**：候选包某页格数不到本册正文页中位数的 30%，而该页墨量又不低于中位墨量的一半 → 列出，落册前看图。
+
+墨量只取正文区（四边各让 10%，去掉版框），暗像素占比；表页靠「内部长横线条数」排除（表页内部有 ≥3 条贯穿大半页宽的横线，
+正文页只有版框的上下线）。纯函数、不依赖 cv；原图缺了就不判（返回空）。
+"""
+from __future__ import annotations
+
+import json
+import statistics
+from pathlib import Path
+from typing import Callable
+
+INK_MIN = 0.06           # 正文区暗像素占比≥此值才算「有正文」（空白页只剩界行线，约 0.02；满页正文约 0.15）
+HALF_RATIO = 0.30        # 格数 < 同册中位 × 此值 → 半页漏切候选
+HALF_INK_RATIO = 0.5     # 同时墨量 ≥ 同册中位墨量 × 此值
+TABLE_HLINES = 3         # 内部长横线 ≥ 此条数 → 表页
+DARK = 110
+
+
+def page_cell_counts(vol_dir: Path) -> dict[int, int]:
+    """候选包每页的格数（decide 层，非 excluded）；``vol_dir``＝包里本册目录（含 char_decide／seed_admit）。
+    有页文件但 0 格的页也在表里（值 0）。"""
+    from .products_io import decide_pages, layer_strict  # 同 round_check._layer 的口径
+    import re
+    out: dict[int, int] = {}
+    for f in decide_pages(vol_dir):
+        m = re.match(r"p(\d+)", f.stem)
+        if not m:
+            continue
+        try:
+            lay = layer_strict(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError, KeyError):
+            continue
+        n = 0
+        for col in lay.get("columns") or []:
+            n += sum(1 for c in col.get("chars") or [] if c.get("channel") != "excluded")
+        out[int(m.group(1))] = n
+    return out
+
+
+def page_ink(img) -> tuple[float, int]:
+    """(正文区暗像素占比, 内部长横线条数)。`img` 是 PIL.Image 或 numpy 灰度数组。"""
+    import numpy as np
+    a = np.asarray(img.convert("L") if hasattr(img, "convert") else img)
+    h, w = a.shape[:2]
+    y0, y1, x0, x1 = int(h * 0.10), int(h * 0.90), int(w * 0.10), int(w * 0.90)
+    dark = a[y0:y1, x0:x1] < DARK
+    ink = float(dark.mean()) if dark.size else 0.0
+    # 内部长横线：行内暗像素超过正文区宽 60% 的行，相邻行并成一条
+    rows = dark.mean(axis=1) > 0.60
+    n, prev = 0, False
+    for r in rows:
+        if r and not prev:
+            n += 1
+        prev = bool(r)
+    return ink, n
+
+
+def raw_image_fn(ws: str | Path, book_yaml: Path | None) -> Callable[[int], object | None]:
+    """按册 yaml 的 raw_dir／raw_pattern 取原图；读不到返回 None。"""
+    import yaml
+    from PIL import Image
+    cfg = yaml.safe_load(Path(book_yaml).read_text(encoding="utf-8")) if book_yaml and Path(book_yaml).exists() else {}
+    rd, pat = cfg.get("raw_dir"), cfg.get("raw_pattern") or "{page}.png"
+
+    def get(page: int):
+        if not rd:
+            return None
+        f = Path(ws) / rd / pat.format(page=page)
+        if not f.exists():
+            return None
+        try:
+            return Image.open(f)
+        except OSError:
+            return None
+    return get
+
+
+def find_page_leaks(counts: dict[int, int], get_image: Callable[[int], object | None], nonbody: dict[str, str] | None = None,
+                    ink_fn: Callable[[object], tuple[float, int]] = page_ink) -> dict:
+    """返回 {"block": [{页, 格, 墨}], "warn": [{页, 格, 中位格, 墨, 中位墨}], "median_cells": .., "checked": n}。
+
+    ``counts``：{页: 候选包格数}；``get_image(页)``：原图（PIL／数组），缺了返回 None（该页不判）；
+    ``nonbody``：册配置非正文页 {页号字符串: 页型}。
+    """
+    nonbody = nonbody or {}
+    inks: dict[int, tuple[float, int]] = {}
+    for p in counts:
+        if str(p) in nonbody:
+            continue
+        im = get_image(p)
+        if im is None:
+            continue
+        inks[p] = ink_fn(im)
+    body = {p: counts[p] for p in inks if inks[p][1] < TABLE_HLINES}          # 表页不进中位数也不判
+    full = [(counts[p], inks[p][0]) for p in body if counts[p] > 0 and inks[p][0] >= INK_MIN]
+    med_cells = statistics.median(n for n, _ in full) if full else 0
+    med_ink = statistics.median(i for _, i in full) if full else 0.0
+    block, warn = [], []
+    for p in sorted(body):
+        n, (ink, _h) = counts[p], inks[p]
+        if n == 0 and ink >= INK_MIN:
+            block.append({"页": p, "格": 0, "墨": round(ink, 3)})
+        elif n > 0 and med_cells and n < med_cells * HALF_RATIO and ink >= med_ink * HALF_INK_RATIO:
+            warn.append({"页": p, "格": n, "中位格": med_cells, "墨": round(ink, 3), "中位墨": round(med_ink, 3)})
+    return {"block": block, "warn": warn, "median_cells": med_cells, "checked": len(body)}
+
+
+def check_pack(vol_dir: Path, ws: str | Path, book_yaml: Path | None, nonbody: dict[str, str] | None) -> dict:
+    return find_page_leaks(page_cell_counts(vol_dir), raw_image_fn(ws, book_yaml), nonbody)

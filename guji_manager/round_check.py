@@ -881,8 +881,21 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     except Exception as e:  # noqa: BLE001 —— 附带检查，读不到册配置不挡
         s["cover_lost"] = None
         s["cover_lost_error"] = f"{type(e).__name__}: {e}"[:200]
+    try:      # 整页漏切（0 格而原图有正文）挡标 main；半页漏切（格数<同册中位 30% 而墨量正常）只告警（汉书 14:141，12-22）
+        from . import page_leak as PL
+        nb_pages = nonbody_pages(book)[0]
+        s["page_leak"] = PL.check_pack(pc_dir / book, ws, _book_yaml(book), nb_pages)
+        if pages:                # 只查了部分页（页级重放）：只报这些页
+            from .seg_check import parse_pages
+            want = {str(x) for x in parse_pages(pages)}
+            for k in ("block", "warn"):
+                s["page_leak"][k] = [x for x in s["page_leak"][k] if str(x["页"]) in want]
+    except Exception as e:  # noqa: BLE001 —— 附带检查，读不到原图／册配置不挡
+        s["page_leak"] = None
+        s["page_leak_error"] = f"{type(e).__name__}: {e}"[:200]
     s["pass"] = (not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
-                 and not s.get("unchanged"))   # 候选与 main 一字不差＝空跑换名，不许标 main
+                 and not s.get("unchanged")   # 候选与 main 一字不差＝空跑换名，不许标 main
+                 and not (s.get("page_leak") or {}).get("block"))   # 整页漏切不许标 main
     # 2e 判停：4a 三数非 0 不算过（单独一项，不改 pass＝能不能标 main）
     s["pass_2e"] = bool(s["pass"] and (s.get("exit_4a") or {}).get("pass"))
     s["secs"] = round(time.time() - t0, 1)
@@ -926,6 +939,12 @@ def verdict_line(s: dict) -> str:
             + ((f"｜⚠cover 页丢格：" + "、".join(f"p{x['页']}（main {x['main格']} 格含放行 {x['main放行']}，候选 0 格）" for x in cl)
                 + "——落册前必须看图，有正文字就移出 page_kinds.cover 重放")
                if (cl := s.get("cover_lost")) else "")
+            + ((f"｜⛔整页漏切：" + "、".join(f"p{x['页']}" for x in pl["block"])
+                + "（0 格而原图有正文，不是表页／非正文页）——看叠框图查断在哪一步，修好前不许标 main")
+               if (pl := s.get("page_leak")) and pl.get("block") else "")
+            + ((f"｜⚠半页漏切候选：" + "、".join(f"p{x['页']}（{x['格']} 格，同册中位 {x['中位格']}）" for x in pl["warn"][:12])
+                + ("…" if len(pl["warn"]) > 12 else "") + "——落册前看图")
+               if (pl := s.get("page_leak")) and pl.get("warn") else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")
