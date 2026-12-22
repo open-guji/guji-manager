@@ -884,3 +884,67 @@ def test_retire_remaining_only_listed_u_pass(tmp_path):
     assert not any(ok.values())
     bad = P.retire_remaining({"gone_u": [5, 8], "into_u": [[9, 1]], "reverted_pages": [3]}, allowed)
     assert bad["gone_u"] == [8] and bad["into_u"] == [[9, 1]] and bad["reverted_pages"] == [3]
+
+
+# ── 12-22 作废号不许复活：账里写 revived 之前查 book-text 的 u_retired（后汉书 03:127 的 12 格、04:120 的 u39616 撞过）──
+
+def _revive_scenario(fb, monkeypatch):
+    """账：旧切分（C0）入「天地玄」（1..3），换成新切分（C1）的一行少了「地」（u2 记 gone，同后汉书 adopt 退役后留下的行）；
+    同一份切分（C1）字块戳变了、cv 又切出「地」→ 以 C0 为底，advance 把 u2 配回来，记 revived。"""
+    cells3 = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地"),
+              Cell(f"{B}:1:1:3", (1000, 200, 1040, 250), "玄")]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {c.id: i + 1 for i, c in enumerate(cells3)}, boxes=bx(cells3)),
+                make_line(B, 1, "C1+p2", {cells3[0].id: 1, cells3[2].id: 3},
+                          boxes=bx([cells3[0], cells3[2]]), lineage=[{"u": 2, "gone": True}])])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p3")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p3", cells3, bx(cells3)))
+    return led
+
+
+def _bt(retired):
+    from guji_manager.uid import booktext as BT
+    return BT.BookTextState(path="fake", u_max=3, retired=set(retired))
+
+
+def test_advance_revive_refused_when_in_book_text_retired(fb, monkeypatch):
+    """后汉书 03:127：要复活的号在书文 u_retired 里 → 拒写（账一行不加），提示发新号。"""
+    from guji_manager.uid.booktext import ReviveInRetired
+    led = _revive_scenario(fb, monkeypatch)
+    n = len(led.lines)
+    for dry in (True, False):
+        with pytest.raises(ReviveInRetired, match="u_retired"):
+            uid.advance(B, FakeStore(), booktext=_bt({2}), dry_run=dry)
+    assert len(Ledger.load(B).lines) == n
+
+
+def test_advance_revive_passes_when_not_retired_in_book_text(fb, monkeypatch):
+    """康熙 03 的正常复活：书文没作废这个号 → 照常记 revived。"""
+    _revive_scenario(fb, monkeypatch)
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    assert r["entered"] == 1 and r["via"].get("revived") == 1
+    led = Ledger.load(B)
+    assert led.page(1)["map"][f"{B}:1:1:2"] == 2 and {"u": 2, "revived": True} in led.page(1)["lineage"]
+    assert verify(led) == []
+
+
+def test_advance_revive_stops_when_book_text_unreadable(fb, monkeypatch):
+    from guji_manager.uid.booktext import ReviveInRetired
+    led = _revive_scenario(fb, monkeypatch)
+    n = len(led.lines)
+    with pytest.raises(ReviveInRetired, match="读不到 book-text"):
+        uid.advance(B, FakeStore(), booktext=None)
+    assert len(Ledger.load(B).lines) == n
+    monkeypatch.setenv("GUJI_UID_SKIP_RETIRED_CHECK", "1")        # 逃生口
+    assert uid.advance(B, FakeStore(), booktext=None)["entered"] == 1
+
+
+def test_check_revive_unit():
+    from guji_manager.uid.booktext import ReviveInRetired, check_revive
+    check_revive("x", [], None)                                   # 没有要复活的：不查
+    check_revive("x", [5], _bt({6}))
+    with pytest.raises(ReviveInRetired, match="发新号"):
+        check_revive("x", [5, 6], _bt({6}))

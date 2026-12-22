@@ -68,7 +68,11 @@ def cmd_advance(a) -> None:
         bt = booktext.load(a.book, repo=a.book_text)
         if bt is None:
             sys.exit(f"✗ {a.book_text} 里找不到 {a.book} 的 char.json（书 id／章号按册配置）")
-    r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt)
+    from .booktext import ReviveInRetired
+    try:
+        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt)
+    except ReviveInRetired as e:
+        sys.exit(f"✗ {e}")
     _print(r)
     from .retired_hang import report as _hang
     h = _hang(r["book"], r.get("gone_u") or [])
@@ -310,6 +314,11 @@ def cmd_revive(a) -> None:
         box = [int(x) for x in a.box.split(",")] if a.box else None
     except ValueError:
         sys.exit("✗ 参数写成 u:页:列:格，如 37207:229:1:1；--box 写 x,y,w,h")
+    from . import booktext as _BT
+    try:
+        _BT.check_revive(led.book, [u], _BT.load(a.book, repo=getattr(a, "book_text", None)))
+    except (_BT.ReviveInRetired, _BT.BookTextUnreadable) as e:
+        sys.exit(f"✗ {e}")
     d, probs = revive_line(led, u, cell, box=box, char=a.char, why=a.why)
     for p in probs:
         print(f"⚠ {p}", file=sys.stderr)
@@ -613,6 +622,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--box", default=None, help="这格的框 x,y,w,h（cord 空间，可取旧 cord）")
     q.add_argument("--char", default=None, help="这格的字（记进账行 chars，字序列兜底用）")
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
+    q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（核复活的号不在 u_retired 里；缺省按册配置找）")
     q.add_argument("--write", action="store_true", help="真写（追加该页一行）；推库另跑 db push --only feedback/uid/<册>.jsonl")
     q.add_argument("-w", "--workspace", default=None)
 

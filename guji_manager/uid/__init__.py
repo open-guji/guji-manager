@@ -307,6 +307,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             new.append(v)
             led.lines.append(v)
             views += 1
+    BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)

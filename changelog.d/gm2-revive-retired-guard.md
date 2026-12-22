@@ -1,0 +1,1 @@
+- 字格身份账：写 `revived`（作废号复活）之前先查 book-text 的 `u_retired`（含 dev 上的；`advance`／`promote`／`sync` 都经 `advance`，`guji uid revive` 也查）：号在名单里就拒写、一行不加，提示发新号；读不到 book-text 也停。逃生口 `GUJI_UID_SKIP_RETIRED_CHECK=1`。起因：后汉书 03:127 的 12 个号、04:120 的 u39616 复活后会和 book-text 校验（作废号不许复活）冲突。
