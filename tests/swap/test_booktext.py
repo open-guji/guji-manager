@@ -890,3 +890,41 @@ def test_load_ai_hold_latest_ai_and_skips_human_covered():
     class Boom:
         def rows_page(self, *a, **k): raise OSError("x")
     assert bt.load_ai_hold("ws", "42", old_c, client=Boom()) is None
+
+
+def _mini_repo(tmp_path, monkeypatch):
+    import subprocess
+    repo = tmp_path / "bt"
+    vdir = repo / "Book" / "default"
+    vdir.mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "original_version.py").write_text(
+        "import json\ndef dump_json(p, d):\n    open(p, 'w', encoding='utf-8').write(json.dumps(d, ensure_ascii=False))\n", encoding="utf-8")
+    for t, x in (("char", _char({1: "清淨"})), ("cord", _cord({1: "清淨"})), ("punct", {"punctuations": []}), ("entity", {"entities": []})):
+        (vdir / f"001.{t}.json").write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+    g = ["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(g + ["add", "-A"], check=True)
+    subprocess.run(g + ["commit", "-qm", "x"], check=True)
+    (vdir / "001.char.json").write_text(json.dumps(_char({1: "清净"}), ensure_ascii=False), encoding="utf-8")
+    (vdir / "001.cord.json").write_text(json.dumps(_cord({1: "清净"}), ensure_ascii=False), encoding="utf-8")
+
+    class _RA:
+        def load_cells(self, p):
+            return p
+    from guji_manager.closeout import remap_lib
+    monkeypatch.setattr(remap_lib, "load_ra", lambda repo: _RA())
+    monkeypatch.setattr(remap_lib, "run", lambda ra, ch, nc, p, e, cells: {"punct": p, "entity": e, "report": [], "moved": 0, "left": 0})
+    return repo, vdir
+
+
+def test_swap_stops_when_ai_rulings_unreadable(tmp_path, monkeypatch):
+    """AI 级裁定读不到：该册不换（problems 拦下、文本不写）；写了理由才强行换并留痕。"""
+    repo, vdir = _mini_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "load_ai_hold", lambda *a, **k: None)
+    monkeypatch.delenv("GUJI_SWAP_NO_AI_HOLD_REASON", raising=False)
+    r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
+    assert not r["ok"] and any("AI 级定字裁定读不到" in p for p in r["problems"])
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "中心库维护，已核无 AI 裁定")
+    r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
+    assert r["ok"] and any("按理由强行换包" in n for n in r["notes"])

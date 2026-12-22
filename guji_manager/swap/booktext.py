@@ -1220,9 +1220,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
     seats = blank_seat_cells(new_cord)
     ai_hold = load_ai_hold(ws_id, bk, old["char"]) if (merge and ws_id) else {}
-    if ai_hold is None:
-        notes.append("AI 级定字裁定没读到（中心库不可达）：这次换包没做「AI 已落字不被旧包改回」的保护")
+    ai_hold_missing = ai_hold is None
+    if ai_hold_missing:
         ai_hold = {}
+        _why = os.environ.get("GUJI_SWAP_NO_AI_HOLD_REASON", "").strip()
+        if _why:      # 强行换：必须写理由，进 notes 留痕
+            notes.append(f"AI 级定字裁定没读到，按理由强行换包（没做「AI 已落字不被旧包改回」的保护）：{_why}")
+            ai_hold_missing = False
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold) if merge else {}
     if merge:
         from ..land_text import pending_in_scope
@@ -1289,6 +1293,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     restamp_moved(punct, res["punct"], "punct", a2u)
     restamp_moved(entity, res["entity"], "entity", a2u)
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
+    if ai_hold_missing:
+        problems.append("AI 级定字裁定读不到（中心库不可达或读失败）：该册不换、旧文本保持，待对账；"
+                        "那样换会把已落的 AI 字悄悄改回旧包的字（史記 42 u2874）。恢复后重换；要强行换设 GUJI_SWAP_NO_AI_HOLD_REASON=<理由>")
     if human_missing and require_human:
         problems.append("1.x 册要核人裁账，但取不到人裁事件（没装 cv 或没有事件目录）")
     needs_review: list[str] = []
