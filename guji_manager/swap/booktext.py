@@ -599,16 +599,20 @@ def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
 _NOT_TEXT = set("□〓▣ 　")
 
 
-def lost_chars(rows: list[dict], new_char: dict) -> list[str]:
+def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
-    拦下的册记进清单、旧文本不动。``GUJI_SWAP_ALLOW_CHAR_DELETE=1`` 放行。返回问题行。"""
+    拦下的册记进清单、旧文本不动。``GUJI_SWAP_ALLOW_CHAR_DELETE=1`` 放行。
+
+    分档（12-21 用户线协调者定，旧包噪点格被去掉很常见，全拦推不动）：零星几格（同列＜3、同页＜4）放行，记进清单交书线看图；
+    同一列≥3 格、或同一页≥4 格没了（像全唐文 040 第 93 页整列丢）才拦。``split=True`` 返回 (拦下的, 放行的) 两个列表，
+    缺省只返回拦下的。人裁格被删由 human_ledger 另拦。"""
     cur = {}
     for a, x in _chars(new_char):
         m = _CELL_RE.match(a)
         if m:
             cur.setdefault(m[1], []).append((int(m[2]), int(m[3]), x.get("c")))
-    out = []
+    out, cols, pages = [], collections.Counter(), collections.Counter()
     for r in rows:
         if r.get("kind") != "删" or not r.get("old"):
             continue
@@ -623,8 +627,27 @@ def lost_chars(rows: list[dict], new_char: dict) -> list[str]:
         col, row = int(m[2]), int(m[3])
         near = [c for cc, rr, c in cur.get(m[1], []) if abs(cc - col) <= 1 and abs(rr - row) <= 3]
         if oc not in near:
-            out.append(f"{r['old']}「{oc}」")
-    return out
+            out.append((m[1], m[2], f"{r['old']}「{oc}」"))
+            cols[(m[1], m[2])] += 1
+            pages[m[1]] += 1
+    # 整页净少 ≥3 格才算真丢：旧列整列被重读成另一行字（汉书 01 页 37 第 8 列「曰敘飼岡考曰奴祖」→「前漢書敘例考證」）格数持平，不拦
+    old_n, new_n = collections.Counter(), collections.Counter()
+    for r in rows:
+        if r.get("old"):
+            mo = _CELL_RE.match(r["old"])
+            if mo:
+                old_n[mo[1]] += 1
+    for a, _x in _chars(new_char):
+        mn = _CELL_RE.match(a)
+        if mn:
+            new_n[mn[1]] += 1
+    def _is_hard(pg, cl):
+        if cols[(pg, cl)] >= 8:      # 一列里一口气没了 8 格以上：整列丢（全唐文 040 第 93 页 21 格），不看页净数（新包可能多出别的列）
+            return True
+        return (cols[(pg, cl)] >= 3 or pages[pg] >= 4) and old_n[pg] - new_n[pg] >= 3
+    hard = [t for pg, cl, t in out if _is_hard(pg, cl)]
+    soft = [t for pg, cl, t in out if not _is_hard(pg, cl)]
+    return (hard, soft) if split else hard
 
 
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
@@ -1018,8 +1041,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         # 列出来交项目看图／看前后文确认（用户 11-23：要看图或前后文的不由总管定，反馈给项目；按规则写程序）
         needs_review, ledger_probs = ledger_probs, []
         notes.append(f"人裁账不平 {len(needs_review)} 格，不拦本次收单，交项目确认")
-    if (lost := lost_chars(rows, new_char)) and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
-        problems.append(f"正文字被删 {len(lost)} 格（新包相邻格找不到这个字，多半新包少切；旧文本不动）：" + "；".join(lost[:8]))
+    lost, lost_soft = lost_chars(rows, new_char, split=True)
+    if lost_soft:
+        notes.append(f"换包删了 {len(lost_soft)} 个零星旧格上的字（多为旧包噪点格；交书线看图确认没丢正文）：" + "；".join(lost_soft[:12]))
+    if lost and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        problems.append(f"正文字被删 {len(lost)} 格（同列≥3 或同页≥4 格没了，多半新包少切；旧文本不动）：" + "；".join(lost[:8]))
     if ledger_probs:
         problems.append(f"人裁账不平 {len(ledger_probs)} 格：" + "；".join(ledger_probs[:8]))
     review = [r for r in res["report"] if r[0] == "entity-复核"]

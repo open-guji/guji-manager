@@ -97,3 +97,12 @@ def test_src_glyph_ocr_passthrough():
     assert by["甲"]["src"]["glyph_ocr"] == {"rank": 1, "s": 0.97}
     assert "glyph_ocr" not in by["乙"]["src"]
 
+
+
+def test_sparse_3c_final_without_c_evidence():
+    """cv 按需 3c（只给未放行＋弱通道的格算）：没触发的格收尾 evidence 没有 c，候选只有 3a 来源，照常出表、不崩。"""
+    final = {"cands": [{"char": "鶴", "p": None, "evidence": {"a": {"sim": 0.9}}},
+                       {"char": "鸖", "p": None, "evidence": {"a": {"sim": 0.8}}}]}
+    out = cf.build_cands(final, None, "鶴", by="t")
+    assert [x["c"] for x in out["list"]] == ["鶴", "鸖"]
+    assert all("c" not in x["src"] for x in out["list"]) and out["list"][1]["src"]["a"] == 0.8

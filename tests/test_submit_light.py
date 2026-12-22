@@ -199,7 +199,9 @@ def test_run_one_detach_and_wait(monkeypatch, tmp_path):
     g = bin_ / "guji"
     g.write_text('#!/bin/sh\necho "领到 #77"\nsleep ${FAKE_SLEEP:-2}\necho "#77 → done"\n')
     g.chmod(g.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    # 不再依赖 PATH 里的 guji：后台进程用 sys.executable -m guji_manager.jobs 起，这里用假解释器代替
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(cli.sys, "executable", str(g))
     monkeypatch.setattr(runner, "HOME", tmp_path / "home")
 
     class FakeDB:
@@ -211,7 +213,7 @@ def test_run_one_detach_and_wait(monkeypatch, tmp_path):
     assert cli._run_one_wait(77, 0.02) == 10                      # 1 秒到时，脚本还在 sleep
     assert cli._run_one_wait(77, 0.5) == 0                        # 跑完，单 succeeded
     g.write_text('#!/bin/sh\necho "#9 没领到：同册互斥"\nexit 3\n')
-    assert cli._run_one_detach(9, None) == 0
+    assert cli._run_one_detach(9, None) == 3                      # 很快以 3 退出：detach 直接带回原因
     assert cli._run_one_wait(9, 0.5) == 3
 
 
@@ -225,9 +227,40 @@ def test_run_one_detach_reports_failure_when_child_dies(monkeypatch, tmp_path, c
     g = bin_ / "guji"
     g.write_text("#!/bin/sh\nexit 0\n")
     g.chmod(g.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    # 不再依赖 PATH 里的 guji：后台进程用 sys.executable -m guji_manager.jobs 起，这里用假解释器代替
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(cli.sys, "executable", str(g))
     monkeypatch.setenv("GUJI_RUNONE_START_WAIT_S", "2")
     monkeypatch.setattr(runner, "HOME", tmp_path / "home")
     assert cli._run_one_detach(55, None) == 1
     out = capsys.readouterr().out
     assert "后台起不来" in out and "改用前台" in out
+
+
+def test_run_one_detach_passes_through_not_claimed(monkeypatch, tmp_path, capsys):
+    """子进程很快以 3 退出（没领到）：--detach 把原因带回并返回 3，不当成起不来。"""
+    import stat
+    from guji_manager.jobs import cli, runner
+    g = tmp_path / "py"
+    g.write_text('#!/bin/sh\necho "#9 没领到：同册互斥（#30066 在跑）"\nexit 3\n')
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(cli.sys, "executable", str(g))
+    monkeypatch.setattr(runner, "HOME", tmp_path / "home")
+    assert cli._run_one_detach(9, None) == 3
+    out = capsys.readouterr().out
+    assert "同册互斥" in out and "起不来" not in out
+
+
+def test_update_cli_noop_when_fresh_and_updates_when_outdated(monkeypatch, capsys):
+    """guji job update：已最新什么都不做；过期才调 _refresh_runner，成功退出 0、拉不动退出 1。"""
+    from guji_manager.jobs import cli, runner as R
+    monkeypatch.setattr(R, "_runner_outdated", lambda: False)
+    monkeypatch.setattr(R, "_manager_outdated", lambda: False)
+    monkeypatch.setattr(R, "_refresh_runner", lambda: (_ for _ in ()).throw(AssertionError("不该更新")))
+    assert cli._update_self() == 0 and "已是最新" in capsys.readouterr().out
+    monkeypatch.setattr(R, "_manager_outdated", lambda: True)
+    monkeypatch.setattr(R, "_refresh_runner", lambda: True)
+    monkeypatch.setattr(cli, "_managed_version", lambda: "9.9.9")
+    assert cli._update_self() == 0 and "更新成功" in capsys.readouterr().out
+    monkeypatch.setattr(R, "_refresh_runner", lambda: False)
+    assert cli._update_self() == 1 and "拉不动" in capsys.readouterr().out
