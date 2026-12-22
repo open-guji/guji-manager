@@ -2,6 +2,19 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.97] - 2026-12-22
+
+> 发版说明（GM2）：换包「旧页有真字、新包整页没了就保旧页」（一册最多保 2 页旧页，超过整册拦；页上的号在账里已作废就拦）；认用户本人票的名单改从环境变量 GUJI_OWNER_IDS 读，没设时退回内置名单并告警（内置名单这一版不删——**开工先导出密钥**，看到「用内置名单」的警告请回 GM2）；提交里写依据的解析（只记不拦）；三方差脚本（只读）；settle_sync 对切坏／认不出票的处理；collect 记 ai_stats。
+
+- 提交信息「依据」行（GM4 定，GM2 实现，land_gate shadow）：新增 guji_manager/evidence.py，写法 `依据: 类型｜格号,格号｜位置`，类型五种（图／参校／同位／事件／点选）；写用户字只认事件、点选，少字放行只认图、参校、同位；解析时核真有（图路径在、事件 id 查得到——需调用方给 event_exists 回调，默认只核形状、checked=format；同位核邻格在新包同页且同字）；位置带会员号／邮箱／令牌依据作废（同 ai-team pre_push_check 规则）。land_gate 的 real_to_blank 遇有成立依据的格记 note（waived_by=提交依据），否则仍是 review。只记不拦。
+  补：「事件」依据可真查中心库（evidence.make_event_check，只按 (ws, book, u) 走已有索引 text_decision_cell，不 LIKE、不整表扫）：事件在这格 u 上、用户级（human，或 reader 且已确认）、值＝要写的字、之后没被别的人裁／已确定裁定盖掉；读不到库按没依据。land_gate 记「依据核对层数」，只核了形状（format）的单独计数。do_book 的 shadow 调用暂不传回调（要有中心库 ws 与读令牌），转强制前必须接上。
+- 换包：旧页有真字、新包这页不存在或没有任何真字（页缺、全空），不再拦整册，改成**保旧页、其余页照换**（do_book 里先把旧页的格与 cord 框原样放回新包，写 kept_old_pages.tsv、打一行提示，要看图确认）。一个真字也不许随整页消失。只有占位格的旧页缺失仍按原闸拦；GUJI_SWAP_PAGE_WAIVE／GUJI_ALLOW_PAGE_DROP 设了仍是真删页（行为同前）。近一周 159 个换包提交回放：只命中 11 页（全唐文 5、汉书 4、后汉书 2），都是真字页，没有误碰正常空白页（GM2 12-22，总管令）。
+  补：一册保旧页最多 KEEP_PAGE_MAX=2 页（依据：159 个换包提交里一册最多 2 页），超过仍整册拦；保旧页后查编号账，页上 u 账里已作废（包里这页 0 格被记 gone）就拦、要先查包再 uid revive；新包完全没有这页时账不动、书账一致。保留页写进提交信息正文（⚠ 保留旧页）和 do_book 返回的 kept_pages，land_gate 记 note。
+- PATCH（12-22，GM2）：用户本人的网站身份名单改由 `guji_manager/owner_ids.py` 统一读取（环境变量 `GUJI_OWNER_IDS`（JSON `{"member":[…],"anon":[…]}`）或 `GUJI_OWNER_IDS_FILE`，随密钥导出下发）；`voter.is_owner_by`、`land_web`、`decision_ai_gap.is_real_human`、`ops/exclusion_reconcile` 四处共用同一份。名单读不到／坏／空会报 `OwnerIdsMissing` 停下，不当空名单。过渡期没设环境时退回内置旧名单并在 stderr 告警（`GUJI_OWNER_IDS_LEGACY_OK=0` 可关）；后续版本去掉内置名单。测试与文档里的号全换成假号。判级无变化（史記、全唐文共 18.9 万行决定逐行新旧对照一致）。
+- 新增只读脚本 `python -m guji_manager.ops.uid_book_diff`：按册对比中心编号账与 book-text 书文（u 搬家、作废号被复用、账有书无、页被清空），输出 TVQ jsonl 与明细 tsv，不写任何库。
+收单留证：ledger.json 加 ai_stats（AI 候选、人裁已覆盖、被人跳过挡下、晚于人跳过放行、排除名单、放行闸挡下文意路/看图路）。
+切坏／认不出／残坏票结案口径：settle_sync.plan 加可选 text_of，书文该格仍是普通实字时不结案并记 note 前缀（GUJI_SETTLE_KEEP=1＋GUJI_BOOK_TEXT_ROOT 才在 sync_workspace 里开，默认关；Web 过滤上线后开）。
+
 ## [0.8.96] - 2026-12-22
 
 > 发版说明（GM2）：防撞号——发号读不到书文就停、发号与换包的最大号走同一入口；--from 缺上游产物拒交、册钉字形库却无文件时准备段报错（只有单元测试，第一批单请留意误拦，有就先撤）；换包保留清单（keep_human、唯一解析函数）、「用户最新裁定不是字」时包字不落（GUJI_SWAP_NONCHAR_HOLD，缺省关）；land_gate 统一书文写入检查入口（只记不拦）；表格格原因码 T01、表格页 --hint-only；prep 事件记拉库方式。
