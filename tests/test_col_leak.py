@@ -388,3 +388,12 @@ def test_seg_defect_runs_flags_split_char_cluster():
     nodef = [ok(i) for i in range(1, 15)] + [bad(15), bad(16)]
     assert CL.seg_defect_runs([{"col": 8, "chars": nodef}], thr) == []
     assert CL.seg_defect_runs([{"col": 8, "chars": [ok(1), bad(2, ["seg_defect"]), bad(3)]}], thr) == []
+
+
+def test_seg_defect_runs_ignores_head_run():
+    """列头的连续未放行（空头格）不报。"""
+    thr = CL.load_thresholds()
+    ok = lambda s: {"slot": s, "admit": True, "doubts": []}
+    bad = lambda s, d=(): {"slot": s, "admit": False, "doubts": list(d)}
+    chars = [bad(1), bad(2, ["seg_defect"])] + [ok(i) for i in range(3, 14)]
+    assert CL.seg_defect_runs([{"col": 2, "chars": chars}], thr) == []

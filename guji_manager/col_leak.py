@@ -420,7 +420,7 @@ def blank_page_check(cols: list[dict], geom: dict[int, dict], wins: dict[int, di
 
 def seg_defect_runs(cols: list[dict], thr: dict) -> list[dict]:
     """多切／错位簇：列内多数格已放行，却有一串连续未放行的格、其中有 `seg_defect` 疑点（后汉书 08:105 第 8 列「六萬」三格切成两字）。
-    只看定字层，不看图；阈值 seg_defect.{min_cells,admit_frac,min_run}。12-22 后汉书 32 册扫 79 列／73 页，抽样 10 列约一半真多切，其余是空头格／框带，只告警。"""
+    只看定字层，不看图；阈值 seg_defect.{min_cells,admit_frac,min_run}。12-22 后汉书 32 册扫 79 列（去列头串后约 65）；看图 30 列里 13 真多切、17 误报（读不出但格对、空头格），精度约五成，不够登记，只记录。"""
     t = thr.get("seg_defect") or {}
     out = []
     for c in cols:
@@ -434,9 +434,13 @@ def seg_defect_runs(cols: list[dict], thr: dict) -> list[dict]:
         sd = sorted({x["slot"] for x in ch if any("seg_defect" in str(q) for q in x.get("doubts") or [])})
         if not sd:
             continue
+        first_ok = min((sl for sl in slots if sl not in bad), default=None)
         run = best = 0
         prev = None
         for sl in slots:
+            if first_ok is not None and sl < first_ok:     # 列头的未放行串（空头格、抬头）不算多切
+                prev = sl
+                continue
             run = run + 1 if (sl in bad and prev in bad) else (1 if sl in bad else 0)
             best = max(best, run)
             prev = sl
