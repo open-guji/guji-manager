@@ -87,7 +87,9 @@ def fetch_char(ws: str, vol: str, branch: str) -> dict | None:
     for c in BT.chapter_names(vol):
         raw = BT._fetch(f"{d}/{c}.char.json", base=base, strict=True)
         if raw is not None:
-            return json.loads(raw)
+            ch = json.loads(raw)
+            ch["_path"] = f"{d}/{c}.char.json"
+            return ch
     return None
 
 
@@ -157,6 +159,61 @@ def diff_vol(led: Ledger, char: dict) -> dict:
             "n_book": len(book_a2u) + len(book_no_u), "n_ledger": len(led_a2u)}
 
 
+def book_commit_ts(path: str, branch: str) -> str:
+    """book-text 该册 char.json 在分支上最近一次提交时间（谁新谁旧的参照）。读本机克隆（环境变量 BOOK_TEXT_REPO，
+    缺省 ~/open-guji/book-text，要有够深的历史）；取不到返回空串，「谁新」就留空，不猜。"""
+    repo = os.environ.get("BOOK_TEXT_REPO") or os.path.expanduser("~/open-guji/book-text")
+    if not path or not os.path.isdir(repo):
+        return ""
+    r = subprocess.run(["git", "-C", repo, "log", "-1", "--format=%cI", f"origin/{branch}", "--", path], capture_output=True, text=True)
+    t = r.stdout.strip() if r.returncode == 0 else ""
+    if not t:
+        return ""
+    return dt.datetime.fromisoformat(t).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def page_slices(led: Ledger, char: dict, book_ts: str) -> list[dict]:
+    """逐页比账与书的格键集合：键集合相同＝同一次切分；不同则列出各差几格、谁新谁旧。
+    谁新：账该页最新行的 ts 与书该册最近提交时间比（只是参照，不是定论）。"""
+    n = len(led.book) + 1
+    last: dict[int, dict] = {}
+    for d in led.lines:
+        if d.get("page") is not None:
+            last[int(d["page"])] = d
+    book_keys: dict[int, set] = {}
+    for pg in char.get("pages") or []:
+        ks = {x["a"] for col in pg.get("columns") or [] for x in col.get("cells") or [] if x.get("a")}
+        book_keys[int(pg["page"])] = ks
+    out = []
+    for pg in sorted(set(last) | set(book_keys)):
+        d = last.get(pg)
+        lk = {k[n:] for k in (d.get("map") or {})} if d else set()
+        bk = book_keys.get(pg, set())
+        if lk == bk:
+            continue
+        only_l, only_b = len(lk - bk), len(bk - lk)
+        lts = (d or {}).get("ts", "")
+        if not lk:
+            kind = "LEDGER_PAGE_EMPTY_BOOK_HAS"           # 账最新行 0 格、书有格：补回页没登账之类
+        elif len(bk) < len(lk) * 0.5:
+            kind = "BOOK_PAGE_SHORT"
+        else:
+            kind = "SLICE_DIFF"
+            ch = d.get("chars")
+            if only_b == 0 and ch is not None:             # 账有、书没有的格全是包里没认出字的空格＝书文不收空格，口径差
+                miss = [k for k in (d.get("map") or {}) if k[n:] in lk - bk]
+                if all(not ch.get(k) for k in miss):
+                    kind = "SLICE_BLANK_ONLY"
+            elif only_b == 0:
+                kind = "SLICE_DIFF_NO_CHARS"                # 旧账行没存字，分不出空格，单列
+        # 谁新：书文 char 里没有切分包版本记录，文件提交时间又是最近一次任何改动（不是该页切分的时间），
+        # 所以不下结论，留给人按「账最新行时间／包标签」判。只有书该册最近提交早于账该页行才能肯定账更新。
+        newer = "账新" if (lts and book_ts and lts > book_ts) else ""
+        out.append({"page": pg, "kind": kind, "n_ledger": len(lk), "n_book": len(bk), "only_ledger": only_l, "only_book": only_b,
+                    "ledger_ts": lts, "ledger_src": (d or {}).get("src", ""), "ledger_label": (d or {}).get("label", ""), "newer": newer})
+    return out
+
+
 def tvq(ws: str, vol: str, res: dict, ts: str, branch: str) -> list[dict]:
     c = res["counts"]
     real = sum(c.get(k, 0) for k in ("U_RETIRED_REUSED", "BOOK_U_UNLEDGERED", "U_MOVED", "CELL_U_DIFF", "LEDGER_ONLY_CELL", "BOOK_ONLY_CELL", "BOOK_NO_U"))
@@ -174,6 +231,9 @@ def tvq(ws: str, vol: str, res: dict, ts: str, branch: str) -> list[dict]:
                     ("U_MOVED", "U_MOVED_CELLS"), ("CELL_U_DIFF", "CELL_U_DIFF_CELLS"), ("LEDGER_ONLY_CELL", "LEDGER_ONLY_CELLS"),
                     ("BOOK_ONLY_CELL", "BOOK_ONLY_CELLS"), ("BOOK_NO_U", "BOOK_NO_U_CELLS"), ("PAGE_BOOK_SHORT_CELL", "PAGE_BOOK_SHORT_CELLS"), ("FORM_ONLY", "FORM_ONLY_CELLS")):
         out.append(one(name, c.get(k, 0)))
+    sl = res.get("slices") or []
+    for kind, name in (("SLICE_DIFF", "SLICE_DIFF_PAGES"), ("SLICE_BLANK_ONLY", "SLICE_BLANK_ONLY_PAGES"), ("SLICE_DIFF_NO_CHARS", "SLICE_DIFF_NO_CHARS_PAGES"), ("LEDGER_PAGE_EMPTY_BOOK_HAS", "LEDGER_EMPTY_BOOK_HAS_PAGES"), ("BOOK_PAGE_SHORT", "BOOK_PAGE_SHORT_PAGES")):
+        out.append(one(name, sum(1 for x in sl if x["kind"] == kind), "pages", pages=[x["page"] for x in sl if x["kind"] == kind][:60]))
     out.append(one("PAGES_BOOK_SHORT", len(res["pages_book_short"]), "pages", pages=res["pages_book_short"][:60]))
     out.append(one("UMAX_BOOK_OVER_LEDGER", res["u_max_book"] - res["u_max_ledger"], "count",
                    u_max_book=res["u_max_book"], u_max_ledger=res["u_max_ledger"]))
@@ -218,6 +278,11 @@ def main(argv=None) -> int:
             print(f"{vol}：book-text {a.branch} 没有这册，跳过", file=sys.stderr)
             continue
         res = diff_vol(led, char)
+        res["slices"] = page_slices(led, char, book_commit_ts(char.get("_path", ""), a.branch))
+        with open(out / f"{a.ws}-{vol}-{a.branch}-slices.tsv", "w", encoding="utf-8") as f:
+            f.write("页\t类\t账格数\t书格数\t仅账\t仅书\t账最新行ts\t来源\t包标签\t谁新\n")
+            for x in res["slices"]:
+                f.write("\t".join(str(x[k]) for k in ("page", "kind", "n_ledger", "n_book", "only_ledger", "only_book", "ledger_ts", "ledger_src", "ledger_label", "newer")) + "\n")
         allrec += tvq(a.ws, vol, res, ts, a.branch)
         with open(out / f"{a.ws}-{vol}-{a.branch}.tsv", "w", encoding="utf-8") as f:
             f.write("类\t格\t账u\t书u\n")
