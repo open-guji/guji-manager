@@ -41,6 +41,9 @@ def hold_reason(d: dict, base: dict | None, cmp: dict | None, drift: str = "") -
     from .baseline import effective_status
     if effective_status(d) != "ok":
         return f"状态 {effective_status(d)}"
+    _c = d.get("comparable")
+    if isinstance(_c, dict) and _c.get("state") == "不可比":
+        return f"不可比（{_c.get('reason')}）"
     trust = d.get("trust") or {}
     if trust and not trust.get("ok", True):
         return f"可信门没过（{trust.get('reason') or ''}）"

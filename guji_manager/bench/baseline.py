@@ -62,7 +62,7 @@ def rows(bench: str, book: str, conn=None) -> list[dict]:
         from ..datastore import d1conn
         conn = d1conn.connect()
     cur = conn.cursor()
-    keys = ("run_id", "status", "primary_name", "primary_value", "n", "cv", "cv_git", "dataset", "by", "ran_at", "result")
+    keys = ("run_id", "status", "primary_name", "primary_value", "n", "vols", "cv", "cv_git", "dataset", "by", "ran_at", "result")
     cur.execute(f'SELECT {", ".join(chr(34) + k + chr(34) for k in keys)} FROM {TABLE} '
                 f"WHERE bench = %s AND book = %s AND baseline = 1 AND status <> 'void' ORDER BY ran_at DESC", (bench, book))
     got = cur.fetchall()
@@ -256,6 +256,40 @@ def score_rev_change(d: dict, base: dict) -> tuple[int, int] | None:
     return (a, b) if a != b else None
 
 
+N_TOL = 0.10        # 同一评测×书对基线，n 相差超过这个比例＝不可比
+
+
+def _vol_set(x) -> list[str]:
+    if isinstance(x, str):
+        x = [v for v in x.split(",") if v]
+    return sorted(str(v) for v in (x or []))
+
+
+def comparability(d: dict, base: dict | None) -> dict:
+    """本次结果对基线可不可比（CV0 12-22，由 manager 判、cv 的 status 不动；写进 result.comparable）。
+    `ok` 为 True＝可比；为 False 时 `state` 是「无基线」（还没有对照）或「不可比」（册集合不同／n 相差超 10%），
+    带两侧 n 与册集。下游一律只认 status∈{ok,regressed} 且 comparable.ok≠False。"""
+    n, vols = d.get("n"), _vol_set(d.get("vols"))
+    if base is None:
+        return {"ok": False, "state": "无基线", "reason": "没有对照基线，不记 ok", "n": n, "vols": vols}
+    nb, vb = base.get("n"), _vol_set(base.get("vols"))
+    out = {"ok": True, "n": n, "n_base": nb, "vols": vols, "vols_base": vb}
+    why = []
+    if vb and vols and vb != vols:
+        why.append(f"册集合不同（本次 {','.join(vols)}，基线 {','.join(vb)}）")
+    if isinstance(n, (int, float)) and isinstance(nb, (int, float)) and nb and abs(n - nb) / max(abs(nb), 1) > N_TOL:
+        why.append(f"n 相差超过 {int(N_TOL * 100)}%（本次 {n}，基线 {nb}）")
+    if why:
+        out.update(ok=False, state="不可比", reason="；".join(why))
+    return out
+
+
+def incomparable(d: dict | None) -> bool:
+    """结果带了 comparable 且 ok 为 False（含「无基线」）。旧结果没有这个字段＝按可比。"""
+    c = (d or {}).get("comparable")
+    return isinstance(c, dict) and c.get("ok") is False
+
+
 def compare(d: dict, base: dict | None, ds: Path | None = None) -> dict:
     """一份结果（result.json 的 dict）对基线：{baseline: 简要, gold_changed, delta, value_changed, by_vol}。
     结果按册分报（`metrics.by_vol`）时 `by_vol` 给各册对基线同册的差（基线没分册的册记 base None），任一册差 >1% 也算数值变了。"""
@@ -267,6 +301,7 @@ def compare(d: dict, base: dict | None, ds: Path | None = None) -> dict:
     return {"baseline": {k: base.get(k) for k in ("run_id", "cv", "kind", "dataset", "primary_value", "n", "ran_at")},
             "gold_changed": gold_changed(d.get("env") or {}, base, ds), "delta": dl,
             "score_rev": score_rev_change(d, base),
+            "comparable": comparability(d, base),
             "value_changed": (dl is not None and dl > 0.01) or pv in (None, 0)
             or any((x.get("delta") or 0) > 0.01 for x in vc.values()),
             "by_vol": vc}
@@ -274,7 +309,8 @@ def compare(d: dict, base: dict | None, ds: Path | None = None) -> dict:
 
 # ------------------------------------------------------------------ 护栏五类（CV0 规范第四节）
 OK, REGRESSED, UNTRUSTED, CRASHED, NOGOLD = "ok", "regressed", "failed·不可信", "failed·跑崩", "no_gold／金标变化"
-CLASSES = (OK, REGRESSED, UNTRUSTED, CRASHED, NOGOLD)
+INCOMPARABLE = "不可比"      # 12-22 CV2 提、CV0 定：册集合不同或 n 相差超 10%，不记 ok 也不记退步（#30540 脉经只跑册 1，n 680 对 1131）
+CLASSES = (OK, REGRESSED, UNTRUSTED, CRASHED, NOGOLD, INCOMPARABLE)
 _CRASH = re.compile(r"^\s*([A-Za-z_][\w.]*(Error|Exception|Interrupt)|Traceback|管线.*退出|exit(ed)? \d)")
 
 
@@ -293,6 +329,11 @@ def classify(d: dict | None, cmp: dict | None = None) -> tuple[str, str]:
     if st in ("ok", "regressed") and cmp and cmp.get("score_rev"):
         # 计分口径换代：数值不可与基线直比，不判 ok／regressed（CV0 12-06：护栏只比同书、同 bench、同 score_rev、同金标版本）
         return NOGOLD, f"计分口径变化（score_rev {cmp['score_rev'][0]}→{cmp['score_rev'][1]}），待重标"
+    c = d.get("comparable")
+    if not isinstance(c, dict) and cmp and isinstance(cmp.get("comparable"), dict):
+        c = cmp["comparable"]                                      # 护栏单还没发布，结果里没有；现算的（compare）
+    if st in ("ok", "regressed") and isinstance(c, dict) and c.get("state") == "不可比":
+        return INCOMPARABLE, str(c.get("reason") or "不可比")      # 无基线的首发结果仍按 ok／regressed 走（没有对照可比，也是首个基线候选）
     if st == "ok":
         return OK, (why if vb is not None and d.get("status") != "ok" else "")
     if st == "regressed":
