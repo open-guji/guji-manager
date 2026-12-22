@@ -183,7 +183,8 @@ def run(argv: list[str]) -> int:
         bb = chars[i]["bbox_page"]
         nb = [chars[k]["bbox_page"] for k in (i - 1, i + 1) if 0 <= k < len(chars) and chars[k].get("bbox_page")]
         gm, al = load(d, "glyph_match", pg), load(d, "align_ref", pg)
-        for c in (gm or {}).get("glyph_match", {}).get("columns", []):
+        from .alt_cut import glyph_match_columns
+        for c in glyph_match_columns(gm, d, pg) if gm else []:
             for ch in c["chars"]:
                 if ch["id"] == key and ch["candidates"]:
                     x["机器首选"] = f"{ch['candidates'][0][0]}({ch['candidates'][0][1]})"

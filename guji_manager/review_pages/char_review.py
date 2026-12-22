@@ -32,7 +32,8 @@ from pathlib import Path
 def load(prod: Path):
     gm, ar, sa = {}, {}, {}
     for f in glob.glob(str(prod / "glyph_match/p*.json")):
-        for c in json.load(open(f, encoding="utf-8"))["glyph_match"]["columns"]:
+        from ..alt_cut import glyph_match_columns
+        for c in glyph_match_columns(json.load(open(f, encoding="utf-8")), prod, int(os.path.basename(f)[1:5])):
             for r in c["chars"]:
                 gm[r["id"]] = r
     for f in glob.glob(str(prod / "align_ref/p*.json")):
