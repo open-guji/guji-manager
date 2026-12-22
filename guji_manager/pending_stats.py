@@ -234,10 +234,13 @@ def load_dir(path: Path, vols: set[int] | None):
 #: 文意多数票事件的认法（混用字组 v3 第 10 节；GM4 写，字段名与 GM4 对过再改这里）
 MAJORITY_KEY, MAJORITY_VAL = "release", "majority"
 
+# 12-22 GM4：加 level='ai' 走 text_decision_ws_level 索引（原来只用 ws，每次读该 ws 的整张表；全唐文／汉书的多数票行都在 ai 级，
+# 汉书 994／全唐文 198 行改前改后集合逐行一致，其余书 0 行）。多数票是 AI 级放行，不会出现在别的级别。
 # 12-12 起读 text_decision（老 events 的 confirm 已回填）：payload 里没搬进专列的键（release、group、basis…）在 extra 顶层
 _MAJ_SQL = f"""SELECT e.u, COALESCE(json_extract(e.extra, '$._ev.target.key'), e.cell_key) AS k, json_extract(e.extra, '$.group') AS g
   FROM text_decision e
  WHERE e.ws = ? AND e.unit = 'cell'
+   AND e.level = 'ai'
    AND json_extract(e.extra, '$.{MAJORITY_KEY}') = ?"""
 
 

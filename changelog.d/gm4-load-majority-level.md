@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4，读量治理）：`pending_stats.load_majority` 的 SQL 加 `level = 'ai'`，走 text_decision_ws_level 索引，不再每次读该 ws 的整张表；汉书 994 行、全唐文 198 行改前改后集合逐行一致，其余书 0 行，多数票只在 AI 级。
