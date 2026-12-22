@@ -172,3 +172,39 @@ def test_gate_asks_central_when_local_decisions_missing(tmp_path):
     j3._central_human_decisions = lambda book: None                                     # 问不到：只警告
     j3._gate_old_cv_decisions()
     assert any(kw.get("level") == "warn" for _m, kw in j3.evs)
+
+
+def test_verify_decisions_complete(tmp_path):
+    """12-22 #30289 补：本机人裁行数少于中心库（只漏一部分）→ 整刷一次并退回重排；够了／问不到不拦。"""
+    import json
+    import pytest
+    human = [{"level": "human", "kind": "confirm", "id": str(i)} for i in range(3)]
+    j = _old_cv_job(tmp_path / "a", human, n=3)
+    j.ws = str(tmp_path / "a")
+    (tmp_path / "a" / ".central.json").write_text(json.dumps({"ws": "w1"}), encoding="utf-8")
+    calls = []
+    j.guji = lambda *a, **k: calls.append(a) or ""
+    j._central_human_all = lambda book: 3
+    j._verify_decisions_complete()                                   # 够了
+    assert not calls
+    j._central_human_all = lambda book: None
+    j._verify_decisions_complete()                                   # 问不到：不拦
+    j._central_human_all = lambda book: 5
+    with pytest.raises(R.StageError) as ei:
+        j._verify_decisions_complete()
+    assert ei.value.env and calls and calls[0][:3] == ("decision", "pull", "w1") and "--full" in calls[0]
+
+
+def test_decisions_pull_failure_is_fatal_in_strict_mode(monkeypatch, tmp_path):
+    """GUJI_DECISIONS_STRICT=1（执行机）：拉决定失败＝失败；缺省仍只警告。"""
+    import pytest
+    from guji_manager import cli_db, decisions_sync
+
+    def boom(*a, **k):
+        raise RuntimeError("500")
+    monkeypatch.setattr(decisions_sync, "pull", boom)
+    monkeypatch.delenv("GUJI_DECISIONS_STRICT", raising=False)
+    assert "error" in cli_db._decisions_pull(tmp_path, "main")
+    monkeypatch.setenv("GUJI_DECISIONS_STRICT", "1")
+    with pytest.raises(SystemExit):
+        cli_db._decisions_pull(tmp_path, "main")
