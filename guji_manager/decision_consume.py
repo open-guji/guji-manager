@@ -214,8 +214,9 @@ def _odd_book_rows(dc, ws: str, book: str, kw: dict) -> list[dict]:
 
 
 def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: set[str] | None = None, legacy: bool = False,
-          book: Book | None = None, client=None, book_text_url: str | None = None) -> dict:
-    """待落地（consumed=0）的决定逐格同 book-text 比，一致的标 consumed。``legacy``：存量（consumed 空）也比、也标。"""
+          book: Book | None = None, client=None, book_text_url: str | None = None, levels: tuple = ("human", "reader")) -> dict:
+    """待落地（consumed=0）的决定逐格同 book-text 比，一致的标 consumed。``legacy``：存量（consumed 空）也比、也标。
+    ``levels`` 加 "ai"＝AI 级放行也查（只用于只读提醒：AI 级 confirm 推库后没落进 book-text 就是「写了没落」，GM2 12-22；落字走 land-web --include-ai）。"""
     from . import land_web as LW
     from .decisions_client import DecisionsClient
     db = LW._d1()
@@ -227,7 +228,7 @@ def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: 
         if vols and vol not in vols:
             continue
         rows = vol_rows(db, dc, ws, bk.names, vol, confirmed=True) if legacy else to_land_rows(db, dc, ws, bk.names, vol)
-        rows = [r for r in rows if r.get("level") in ("human", "reader") and r.get("unit", "cell") == "cell"
+        rows = [r for r in rows if r.get("level") in levels and r.get("unit", "cell") == "cell"
                 and (not legacy or r.get("consumed") is None)]
         if not rows:
             continue

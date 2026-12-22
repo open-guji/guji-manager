@@ -32,6 +32,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "glyph_candidate_late_mod": ("steps.glyph_candidate_late", None),   # 按需 3c（CV3 12-22，定字后只给未放行＋弱通道格算；cv 带它的版本才有）
     "glyph_analyzer_mod": ("steps.glyph_analyzer", None),               # 收尾（现算读它的 cand_src／carve 参数，12-22）
     "carve_pairs_table": ("groups.release_gate", "carve_pairs"),        # 刻形字对表 {字: 伙伴集合}（cv config/carve_pairs/<名>.tsv）
+    "SHAPE_GROUPS": ("groups.registry", "SHAPE_GROUPS"),               # 拆判字组表（codepoint_canon 的豁免判定读它；CV4 12-22：名字待登记进 cv manager_api，先走兜底）
     "near_registry_mod": ("groups.near_registry", None),                # 形近字组登记表读口（异体型字对，near-wenyi／多数票的「异体形不同」拦读它）
     "glyph_final_mod": ("steps.glyph_final", None),                     # 并进收尾（产物同 glyph_analyzer 的 FinalRec）
     "cut_merge_results": ("eval.benches.cut", "merge_results"),   # cut-2d 页段结果合并（cv 5884d81b／v0.11.41 起）：guji bench merge

@@ -54,8 +54,10 @@ KIND_RULING = "ruling"
 KIND_CTX = "ctx_ruling"
 KIND_YAML = "book_yaml_page_key"
 KIND_GLYPH = "glyph_lib"
-#: 要 force 的事件类：切分钉（重切）、钉状态（不进指纹）、字形库（库指纹算法各 cv 版不一，宁可强跑）
-FORCE_KINDS = frozenset({"manual_cells", "pin_state", "glyph_lib"})
+#: 要 force 的事件类：切分钉（重切）、钉状态（不进指纹）、字形库（库指纹算法各 cv 版不一，宁可强跑）；
+#: 人裁／AI 裁定（ruling）与文意裁定（ctx_ruling）12-22 起也要：新裁定不进定字收尾各步的指纹，不带 force 会全部「新鲜，跳过」、
+#: 包与上一版一字不差而单子 succeeded（CV2：#29125 康熙 03，带 force 的 #29983 才吃进去）
+FORCE_KINDS = frozenset({"manual_cells", "pin_state", "glyph_lib", "ruling", "ctx_ruling"})
 ALL_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_RULING, KIND_CTX, KIND_YAML, KIND_GLYPH})
 DEFAULT_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_YAML, KIND_GLYPH})
 #: 字形库改动看这两张表（glyph_instances／admissions 是每趟放行都会大量增的实例，不认）

@@ -204,3 +204,29 @@ def test_image_only_pairs_include_tightened_ones():
 def test_recheck_cells_flags_char_not_in_candidates():
     hits = N.recheck_cells([("57:1:1:1", "榮"), ("57:1:1:2", "末")], {"57:1:1:1": {"末", "未"}, "57:1:1:2": {"末", "未"}}, {}, lambda v: {}, frozenset())
     assert [h[0] for h in hits] == ["57:1:1:1"] and "不在本格候选" in hits[0][3]
+
+
+def test_readback_cells(tmp_path):
+    cells = [{"a": "1:1:1", "c": "日", "u": 1}, {"a": "1:1:2", "c": "□", "u": 2, "lacuna": True}, {"a": "1:1:3", "c": "曰", "u": 3}]
+    (tmp_path / "01.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}), encoding="utf-8")
+    rows = [{"vol": "01", "cell": "01:1:1:1", "u": 1, "same": True, "ai": "日"}, {"vol": "01", "cell": "01:1:1:2", "u": 2, "maj": True, "major": "曰", "ai": "曰"},
+            {"vol": "01", "cell": "01:1:1:3", "u": 3, "same": True, "ai": "日"}, {"vol": "01", "cell": "01:1:1:4", "u": 4, "same": False}, {"vol": "09", "cell": "09:1:1:1", "u": 1, "same": True, "ai": "日"}]
+    bad, st = N.readback_cells(rows, tmp_path)
+    assert st["已落"] == 1 and st["没落"] == 2 and st["册缺（book-text 里没这册）"] == 1
+    assert [b[0] for b in bad] == ["01:1:1:2", "01:1:1:3"] and "待审占位" in bad[0][3] and "不同" in bad[1][3]
+
+
+def test_classify_skips_cells_without_u():
+    v2 = {"ry": {"chars": ["日", "曰"], "type": "near"}}
+    doc = {"cells": [{"cell": "1:1:1", "pending_reason": "x", "lib_top": ["日"], "refc": "曰"},
+                     {"cell": "1:1:2", "u": 5, "pending_reason": "x", "lib_top": ["日"], "refc": "曰"}]}
+    cells, st = N.classify("01", doc, v2)
+    assert [c["u"] for c in cells] == [5] and st["待审总数"] == 2
+
+
+def test_readback_accepts_canon_char(tmp_path):
+    cells = [{"a": "1:1:1", "c": "𠋫", "u": 1}]
+    (tmp_path / "01.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}), encoding="utf-8")
+    rows = [{"vol": "01", "cell": "01:1:1:1", "u": 1, "same": True, "ai": "候"}]
+    assert N.readback_cells(rows, tmp_path)[1]["没落"] == 1                                    # 不给 canon：放行字候≠现字𠋫
+    assert N.readback_cells(rows, tmp_path, lambda ch, vol: "𠋫")[1]["已落"] == 1                # 给 canon（本书码位表候→𠋫）：算已落

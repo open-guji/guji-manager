@@ -50,3 +50,20 @@ def test_unrec_same_as_box():
     n = CharNorm({"戶": "戸"})
     assert n.same("unrec", "□") and n.same("unk", "□") and n.same("戶", "戸")
     assert not n.same("unrec", "戸")
+
+
+def test_codepoints_strict_distinguishes_no_table_from_read_failure(tmp_path):
+    import pytest
+    from guji_manager.charnorm import CodepointTableError, codepoints_strict, load_norm_strict
+    assert codepoints_strict(tmp_path, "01") == {}                      # 三张表都不存在＝这本书没有码位表，可继续
+    with pytest.raises(CodepointTableError, match="没有给工作区"):
+        codepoints_strict(None, "01")                                   # 没给工作区：不能判「没有表」
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "codepoints.yaml").write_text("codepoints: {候: 𠋫}\n", encoding="utf-8")
+    assert codepoints_strict(tmp_path, "01") == {"候": "𠋫"} and load_norm_strict(tmp_path, "01").map == {"候": "𠋫"}
+    (tmp_path / "config" / "book_defaults.yaml").write_text("codepoints: [1, 2\n", encoding="utf-8")
+    with pytest.raises(CodepointTableError, match="有表但读失败"):
+        codepoints_strict(tmp_path, "01")                               # 有表但 YAML 坏：中止，不当空表
+    (tmp_path / "config" / "book_defaults.yaml").write_text("codepoints: 5\n", encoding="utf-8")
+    with pytest.raises(CodepointTableError, match="不是映射"):
+        codepoints_strict(tmp_path, "01")

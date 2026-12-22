@@ -1,0 +1,2 @@
+- **跑完回报改认 cv 的 `[stale_rulings]` 警告（GM2，接 CV2 38a7b453）**：cv 在页被判新鲜跳过、本机有晚于该页产物的定字裁定且产物里没吃进时打 `⚠ [stale_rulings] <步> pN:`（正式接口是报告的 stale_rulings／stale_ruling_pages；跑批不开 --json，认同关键字的日志行）。有它就按它的页清单写 warn 事件和结果 check/decide_noop；旧 cv 没有这行，仍按「定字收尾几步全跳过＋中心库该册有新裁定」兜底。
+- 跑完回报再认 cv 的两种情况（接 CV2 8983814c，v0.12.14 起）：警告行里只有「另有 N 条…未判」（格号对不上产物，报告键 stale_rulings_unjudged）→ warn「有 N 条判不了，需人看」，不算空跑；`[stale_rulings] 读裁定失败` → 注明警告不可用并退回「定字收尾全跳过＋中心库有新裁定」的兜底判据。

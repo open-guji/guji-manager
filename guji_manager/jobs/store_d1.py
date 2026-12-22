@@ -229,6 +229,8 @@ def retry(conn, job_id: int, by: str) -> bool:
 # ── 执行方 ────────────────────────────────────────────────────────────────
 
 #: 同一次收回里过期的领单数达到这个数，多半是任务库卡了（心跳写不进去），不是机器同时死：再缓这么多秒收。MASS_REAP_N=0 关
+#: 失联一次的单转只派单（优先级 1000）；设 GUJI_JOBS_LOST_TO_DISPATCH=0 关
+LOST_TO_DISPATCH = os.environ.get("GUJI_JOBS_LOST_TO_DISPATCH", "1") != "0"
 MASS_REAP_N = int(os.environ.get("GUJI_JOBS_MASS_REAP_N") or 5) or 10**9
 MASS_REAP_GRACE_S = int(os.environ.get("GUJI_JOBS_MASS_REAP_GRACE_S") or 180)
 
@@ -247,12 +249,14 @@ def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
          " RETURNING id, job_id, worker", [t]),
         # 已有人要求停下（cancel_requested）的单失联：记 cancelled，不退回排队（11-26 全唐文撤单后又被领走）
         (f"UPDATE job SET status = CASE WHEN cancel_requested THEN 'cancelled' WHEN {exhausted} THEN 'failed' ELSE 'queued' END,"
+         # 失联一次的单转「只派单」（优先级 1000）：自领会话（cc-C）跑 8 分钟以上的长单必丢（12-22 一小时丢约 47 次、cc-B 派单 0 次）
+         f" priority = CASE WHEN ?3 = 1 AND NOT cancel_requested AND NOT {exhausted} AND priority < 1000 THEN 1000 ELSE priority END,"
          f" finished_at = CASE WHEN cancel_requested OR {exhausted} THEN {NOW} ELSE finished_at END,"
          f" error = CASE WHEN cancel_requested THEN '有人要求停下（执行会话失联，租约过期后记取消）'"
          f" WHEN {exhausted} THEN '执行会话失联 ' || attempts || ' 次（租约过期）' ELSE error END,"
          f" stage = CASE WHEN cancel_requested OR {exhausted} THEN stage ELSE NULL END, updated_at = {NOW}, mark = ?1"
          " WHERE status = 'running' AND id IN (SELECT job_id FROM attempt WHERE mark = ?1)"
-         " RETURNING id, status", [t, free]),
+         " RETURNING id, status", [t, free, 1 if LOST_TO_DISPATCH else 0]),
         (_ev("a.job_id", "a.id", "reap", "warn",
              "a.worker || CASE WHEN j.status = 'queued' THEN ' 失联，租约过期，退回排队'"
              " WHEN j.status = 'cancelled' THEN ' 失联，已有人要求停下，记取消' ELSE ' 失联，次数用完' END",

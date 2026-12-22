@@ -255,9 +255,12 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
 
 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
-                release: bool = False):
+                release: bool = False, norm=None):
     from .._cv import EventTarget, make_event
     book, u = row["book"], row["u"]
+    if norm is not None:        # 12-22 GM3：写入前按本书码位表落规范字（AI 级；人裁不动；拆判字组豁免），与 cv 收尾同口径
+        from ..codepoint_canon import canon_release
+        ch = canon_release(ch, norm, level="ai") or ch
     anchor = {"u": u, "v": 1}
     if source_rev is not None:
         anchor["source_rev"] = source_rev
@@ -417,7 +420,10 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
         elif ch not in groups[g]:
             skipped.append((r, f"多数字 {ch} 不在 {g} 组（{groups[g]}）内"))
         else:
-            others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
+            cand = r.get("cand") or ""
+            if len(cand) > 3 and (r.get("machine") or r.get("ref")):
+                cand = ""          # cand 长度>3＝整组并集（旧 prep 的写法，祇祗放揚就是这么来的）：有本格字对就只认 machine／ref（GM3 12-22）
+            others = set(cand) | {r.get("machine"), r.get("ref")}
             # 写串防线（QTW／GM3 12-22：057 判末写榮、093:22:1:1 祇祗放揚）：「放行字在组内」不等于「属本格候选」。
             # 所有字组：行里有 cand／machine／ref 时，放行字须在三者合集里（cand 必须是本格自己的候选，不是整组）；
             # 都没有时：组字数>6 一律不放；≤6 退回「在组内」（上面已核）。
@@ -457,6 +463,7 @@ def main(argv=None) -> int:
     ap.add_argument("--batch", help="事件批次名（--apply 必给，如 M-qtw-jys-1204）")
     ap.add_argument("--low-conf", action="store_true", help="写低置信 M 档（旧口径，12-04 v3 10.2；用户 12-14 PST 令起缺省按放行写）")
     ap.add_argument("--upgrade-batch", default="", help="这些批次（逗号分隔）写过的 AI 钉不算「已有钉」，重写成放行")
+    ap.add_argument("-w", "--workspace", dest="workspace", help="工作区目录（--apply 读本书码位表做 canon；缺省取环境变量 GUJI_WORKSPACE；读不到就中止）")
     ap.add_argument("--book-name", dest="book_name", help="书名（全唐文／史記／脉经：读 tools/dianjiao/carve_pairs/<书名>.tsv 的刻形字对）")
     ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
@@ -494,7 +501,10 @@ def main(argv=None) -> int:
         raise SystemExit("✗ --apply 要给 --batch")
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     gate = log._rev_gate()
-    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf) for i, (r, ch, v) in enumerate(ok, 1)]
+    from ..charnorm import load_norm_strict
+    import os as _os
+    norm = load_norm_strict(a.workspace or _os.environ.get("GUJI_WORKSPACE"), a.book_name or a.book)     # 读失败/没给工作区＝抛错中止，不当空表写旧码位（CV4/协调者 12-22）
+    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf, norm=norm) for i, (r, ch, v) in enumerate(ok, 1)]
     if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
         for e in evs:
             e.payload["note"] = (e.payload.get("note") or "") + "；无书层刻形字对配置（--no-carve-config），刻形守卫未生效"

@@ -121,6 +121,41 @@ def ledger_retired_sets(db, ws: str, vols) -> dict[str, set[int]]:
     return out
 
 
+def ledger_cells(db, ws: str, vols) -> dict[str, dict[int, str]]:
+    """各册身份账现行的 u → 格号（页:列:格，不带册前缀）：每页取最后一行（不算别名行），同 ``Ledger.current``。
+    12-22 后汉书 01 撤回换包后账与 book-text 有 12 格键位错位：u 同、格号不同，票按哪边认格都可能错位（GM4/GM2）。读不到账的册不进结果。"""
+    import json as _json
+    out: dict[str, dict[int, str]] = {}
+    for vol in sorted({v for v in vols if v}):
+        last: dict[int, dict] = {}
+        rows = q(db, "SELECT raw FROM uid_ledger WHERE ws = ? AND src_path = ? ORDER BY src_line", [ws, f"feedback/uid/{vol}.jsonl"])
+        for r in rows:
+            try:
+                d = _json.loads(r["raw"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger" and not d.get("view") and int(d.get("page") or 0) > 0:
+                last[int(d["page"])] = d
+        cells: dict[int, str] = {}
+        for _, d in sorted(last.items()):
+            for k, u in (d.get("map") or {}).items():
+                cells.setdefault(int(u), k.split(":", 1)[1] if ":" in k else k)
+        out[vol] = cells
+    return out
+
+
+def ledger_cell_mismatch(v: dict, bt_a: str | None, cells: dict[int, str] | None) -> str | None:
+    """身份账里这个 u 现行的格号 ≠ book-text 里这个 u 的格号：不落（任何档），列进报告交人看。
+    账与文本两边对同一个 u 指的不是同一格（换包撤回、重切后账没跟上等），按 u 落字会落到错的位置或让票的所见对不上。
+    账里没这个 u（已退役）由 ``stale_sheet`` 管；读不到账不核。"""
+    if v.get("_from_event") or not cells or not bt_a or not isinstance(v.get("u"), int):
+        return None
+    la = cells.get(int(v["u"]))
+    if la is not None and la != bt_a:
+        return f"身份账里 u {v['u']} 在 {la}，book-text 里在 {bt_a}（账与文本格号不一致，不落，等对齐）"
+    return None
+
+
 def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | None:
     """票所见的单是不是旧包的（不是现行 main 包／book-text 现行切分）：是就返回理由，票不落、转人审。
     ① 票的 u 已在身份账退役（重切后格没了或并进别格）——任何档都拦；
@@ -193,7 +228,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith("w_")]                          # w_… 是决定 id：按 id 落单条
     bts = [b for b in batches if not b.startswith("w_")]
-    rows = q(db, "SELECT id, book, u, ts, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
+    rows = q(db, "SELECT id, book, u, ts, level, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
     for r in rows:
@@ -203,7 +238,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             continue
         key = str(r.get("k") or "")
-        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"],
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
                     "choice": "char", "_from_event": True, "_no_event": True,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
@@ -692,6 +727,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             except BaseException:  # noqa: BLE001
                 _norm[vol] = lambda a_, b_: a_ == b_
         return _norm[vol](p_, q_)
+    from .codepoint_canon import canon_release          # 12-22 GM3：AI 级事件票落字前按本书码位表落规范字（人裁/表外/暂不归一/拆判字组不动）
+    for v in votes:
+        if v.get("_from_event") and v.get("_level") == "ai" and v.get("char") and v.get("_vol"):
+            from .charnorm import load_norm_strict
+            v["char"] = canon_release(v["char"], load_norm_strict(data, v["_vol"]), level="ai") or v["char"]     # 读表失败抛错中止，不落旧码位
     cur = current_items(db, ws, {v["item"] for v in votes if not v.get("_from_event")})
     for v in votes:                              # 旧票没带 u：用它投的条目的 u（条目已按账补过 u；票与条目一一对应）
         it = cur.get(v.get("item")) if not v.get("_from_event") else None
@@ -748,6 +788,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     idx = json.loads((wt / bt_dir(text_id) / "index.json").read_text(encoding="utf-8")) if (wt / bt_dir(text_id) / "index.json").exists() else {}
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
+    led_cells_all: dict[str, dict[int, str]] = {}
     ready: list[dict] = []
     tvs: dict[str, str] = {}
     one_x_vols: set[str] = set()
@@ -782,6 +823,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             one_x_vols.add(vol)
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
         ui = u_index(char)
+        if vol not in led_cells_all:
+            led_cells_all.update(ledger_cells(db, ws, {vol}))
         for v in vs:
             cell = ui.get(int(v["u"]))
             if cell is None:
@@ -796,6 +839,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
                 slow["票所见是旧包的单（重切后格变了）"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_stale))
+                continue
+            why_led = ledger_cell_mismatch(v, cell["a"], led_cells_all.get(vol))
+            if why_led:                           # 账与文本对这个 u 指的格号不同：不落，进报告（12-22 后汉书 01）
+                slow["身份账与 book-text 格号不一致"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))
                 continue
             ch = v.get("choice")
             if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动

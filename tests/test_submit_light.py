@@ -122,6 +122,7 @@ def test_run_one_exit_code_and_token(monkeypatch):
     """派单 jobs run-one：只认领指定单；领不到退出码 3；token 原样交给 work。"""
     import argparse
     from guji_manager.jobs import cli, runner
+    monkeypatch.setenv("GUJI_JOBS_WHO", "cc-T-1")
     seen = {}
 
     def fake(**kw):
@@ -136,6 +137,36 @@ def test_run_one_exit_code_and_token(monkeypatch):
     assert e.value.code == 3 and seen["only"] == 123 and seen["once"] and seen["token"] == "ab12cd34"
     monkeypatch.setattr(runner, "work", lambda **kw: 1)
     cli.cmd_job(a)                                   # 领到并跑完：正常返回
+
+
+def test_run_one_requires_worker_name(monkeypatch, capsys):
+    """12-22 cc-B-9 起 run-one 没带名字，worker 记成「vm」：没明确执行方名就在领单前退出码 4，不碰任务库；
+    detach 也一样；GUJI_ALLOW_DEFAULT_WHO=1 可放行；自领的 work 不受影响。"""
+    import argparse
+    from guji_manager.jobs import cli, runner
+    called = []
+    monkeypatch.setattr(runner, "work", lambda **kw: called.append(kw) or 1)
+    monkeypatch.setattr(cli, "_run_one_detach", lambda jid, token: called.append("detach") or 0)
+    monkeypatch.delenv("GUJI_ALLOW_DEFAULT_WHO", raising=False)
+    p = argparse.ArgumentParser()
+    cli.fill(p)
+    for who in (None, "vm", "localhost", "  "):
+        if who is None:
+            monkeypatch.delenv("GUJI_JOBS_WHO", raising=False)
+        else:
+            monkeypatch.setenv("GUJI_JOBS_WHO", who)
+        for argv in (["run-one", "5"], ["run-one", "5", "--detach"]):
+            with pytest.raises(SystemExit) as e:
+                cli.cmd_job(p.parse_args(argv))
+            assert e.value.code == 4
+    assert called == [] and "GUJI_JOBS_WHO" in capsys.readouterr().err
+    monkeypatch.setenv("GUJI_JOBS_WHO", "cc-B-9")
+    cli.cmd_job(p.parse_args(["run-one", "5"]))
+    assert called and called[0]["only"] == 5
+    monkeypatch.setenv("GUJI_JOBS_WHO", "vm")
+    monkeypatch.setenv("GUJI_ALLOW_DEFAULT_WHO", "1")
+    cli.cmd_job(p.parse_args(["run-one", "6"]))
+    assert called[-1]["only"] == 6
 
 
 def test_cloud_session_id(monkeypatch):
@@ -414,3 +445,57 @@ def test_d1_400_cpu_limit_is_retryable_operational_error(monkeypatch):
         urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO(body2))))
     with pytest.raises(d1.ProgrammingError):
         b.post({"query": {"sql": "select 1", "params": []}}, retry=False)
+
+
+# ── 12-22 CV2：从 char_decide 起重放没带 force 会空跑（#29125 康熙 03） ──────────────────────────
+
+def _replay_spec(**kw):
+    s = {"kind": "rerun", "book": "03", "ws_glob": "x-*", "steps": {"from": "char_decide", "to": None}, "force": False}
+    s.update(kw)
+    return s
+
+
+def test_replay_no_force_blocks_when_new_decisions():
+    from guji_manager.jobs import submit_light as SL
+    p, n = SL.check(_replay_spec(), n_all=10, stage="draft", n_new_decisions=3)
+    assert any("没带 force" in x and "新裁定" in x for x in p)
+    # 理由放行：不拦、给提示
+    p, n = SL.check(_replay_spec(), n_all=10, stage="draft", n_new_decisions=3, allow_noforce_replay="只想复核旧包")
+    assert not p and any("放行" in x for x in n)
+    # 带 force／没新裁定／取不到／起步不在定字收尾／整册重切：都不拦
+    for kw, nn in (({"force": True}, 3), ({}, 0), ({}, None),
+                   ({"steps": {"from": "border_detect", "to": None}}, 3), ({"steps": {"from": None, "to": None}}, 3)):
+        assert not SL.check(_replay_spec(**kw), n_all=10, stage="draft", n_new_decisions=nn)[0]
+    # 别的起步名（文意 context_decide、cell_state）同样算定字收尾重放
+    for f in ("seed_admit", "context_decide", "cell_state", "group_decision", "decide_gate"):
+        assert SL.check(_replay_spec(steps={"from": f, "to": None}), n_all=10, stage="draft", n_new_decisions=1)[0]
+
+
+def test_decide_all_skipped_parses_pipeline_out():
+    from guji_manager.jobs.runner import _decide_all_skipped as f
+    skip = "\n".join(f"[{i}/4] {i * 25}% {s} p{i}: 新鲜，跳过" for i, s in enumerate(("cell_state", "group_decision", "char_decide", "decide_gate"), 1))
+    assert f(skip) == ["cell_state", "char_decide", "decide_gate", "group_decision"]
+    assert f(skip + "\n[5/5] 100% char_decide p9: 完成 3.2s") == []        # 有一页真跑了
+    assert f("[1/2] 50% row_segment p1: 新鲜，跳过") == []                   # 没出现定字收尾几步
+    assert f("") == []
+
+
+def test_ruling_triggers_force():
+    from guji_manager.recompute import triggers as T
+    assert {"ruling", "ctx_ruling", "manual_cells", "pin_state", "glyph_lib"} <= T.FORCE_KINDS
+
+
+def test_stale_rulings_marker_from_cv():
+    from guji_manager.jobs.runner import _stale_rulings as f
+    out = ("  ⚠ [stale_rulings] char_decide p12: 1 条晚于这页产物的定字裁定没进产物\n"
+           "  ⚠ [stale_rulings] char_decide p12: 1 条晚于这页产物的定字裁定没进产物\n  ⚠ [stale_rulings] cell_state p3: 2 条晚于这页产物的定字裁定没进产物\n[1/2] 50% char_decide p9: 完成 1s")
+    assert f(out) == {"char_decide": [12], "cell_state": [3]} and f("") == {}
+
+
+def test_stale_rulings_unjudged_and_read_fail():
+    from guji_manager.jobs.runner import _stale_rulings as f, _stale_unjudged as u, _stale_read_failed as rf
+    hit = "  ⚠ [stale_rulings] char_decide p12: 1 条晚于这页产物的定字裁定没进产物；另有 2 条格号对不上、未判；跳过照旧，要吃进请 --force"
+    only_unj = "  ⚠ [stale_rulings] char_decide p7: 另有 3 条格号对不上产物、未判"
+    assert f(hit + "\n" + only_unj) == {"char_decide": [12]}               # 未判行不算空跑
+    assert u(hit + "\n" + only_unj) == 5
+    assert rf("  ⚠ [stale_rulings] 读裁定失败，本册警告不可用：RuntimeError") and not rf(hit)

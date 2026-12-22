@@ -388,13 +388,14 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
         extra = codepoints_of(data_dir(ws), book)          # 同 remap_in_repo：直接读数据目录的码位表，别退成字面比
     except SystemExit:
         extra = {}
-    same = load_norm(book, extra).same
+    norm = load_norm(book, extra)
+    same = norm.same
     edits = (_show_dev(src, f"{rel}/{ch}.char-edits.json") or {}).get("edits") or []
     prot_old, _pre = B.protected_cells(old, hum, edits, same)
     prot_new, _probs = B.human_ledger(rows, prot_old, new_c)      # 人裁／手改按对照表换到新格号（同 remap_in_repo）
     seats = B.blank_seat_cells(new_cord)
-    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats)
-    filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats)
+    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats, norm)
+    filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats, norm)
     if filled:
         chars["pending_first_choice"] = filled
     old_of = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}

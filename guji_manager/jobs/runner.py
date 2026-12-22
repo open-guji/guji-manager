@@ -795,6 +795,44 @@ class Job:
         else:
             self.ev(f"中心库这个工作区没有任何事件、本机也没有 decisions/：按新书／新册无人裁照跑", level="warn")
 
+    def _report_decide_noop(self, out: str) -> None:
+        """定字收尾几步全是「新鲜，跳过」、而该册在现行 main 包之后有新裁定 → warn 并记结果 decide_noop：这一单没有吃进新裁定
+        （新裁定不进指纹，没带 force 的重放会空跑，包与上一版一字不差，12-22 康熙 03 #29125）。只报告，不挡单。"""
+        if self.dry:
+            return
+        try:
+            hit = _stale_rulings(out)
+            unj = _stale_unjudged(out)
+            failed = _stale_read_failed(out)
+            if hit:                               # cv 自己认出的：页清单直接取它
+                pages = {k: sorted(v) for k, v in hit.items()}
+                self.db(S.add_result, self.id, self.aid, "check", "decide_noop",
+                        data={"stale_rulings": sum(len(v) for v in pages.values()), "stale_ruling_pages": pages,
+                              "stale_rulings_unjudged": unj, "force": bool(self.spec.get("force")), "source": "cv"})
+                self.ev("没有吃进新裁定（cv 报）：" + "；".join(f"{k} 页 {compress_pages(v)}" for k, v in pages.items())
+                        + " 判新鲜跳过，而本机有晚于这些页产物的定字裁定；重放要带 force（交单别用 --no-force）"
+                        + (f"；另有 {unj} 条判不了，需人看" if unj else ""), level="warn")
+                return
+            if unj:                               # 只有判不了的：不算空跑，也不能不报
+                self.db(S.add_result, self.id, self.aid, "check", "decide_noop",
+                        data={"stale_rulings": 0, "stale_rulings_unjudged": unj, "force": bool(self.spec.get("force")), "source": "cv"})
+                self.ev(f"有 {unj} 条晚于产物的定字裁定判不了是否吃进（格号对不上产物，重切或按 u 绑），需人看；不算空跑", level="warn")
+                return
+            if failed:
+                self.ev("cv 读裁定失败、本册跳过警告不可用，退回按「定字收尾全跳过＋中心库有新裁定」判", level="warn")
+            steps = _decide_all_skipped(out)           # 旧 cv 没有这条警告：按「定字收尾全跳过＋中心库该册有新裁定」兜底
+            if not steps:
+                return
+            from . import submit_light as SL
+            n = SL._new_decisions_since_main(self.spec)
+            if not n:
+                return
+            self.db(S.add_result, self.id, self.aid, "check", "decide_noop", data={"steps": steps, "force": bool(self.spec.get("force"))})
+            self.ev("没有吃进新裁定：" + "、".join(steps) + " 全部「新鲜，跳过」，而该册在现行 main 包之后有新裁定；"
+                    "包与上一版一字不差，不能只当成功看。重放要带 force（交单别用 --no-force）", level="warn")
+        except Exception as e:  # noqa: BLE001 —— 只是读回
+            self.ev(f"新裁定空跑检查失败（忽略）：{e}", level="warn")
+
     def _report_human_bind(self) -> None:
         """跑完读回：人裁事件读到几条、char_decide 里绑上几格、没绑上的按状态数（12-10，KX #23479：479 条全 unanchored、
         0 格放行，单子却 succeeded、没人看得出）。读到人裁而一格都没绑上 → warn 并记结果 human_bind.warn。只报告，不挡单。"""
@@ -988,6 +1026,7 @@ class Job:
                     uid_ledger_put_back(ledger, backup)
         self._check_pipeline_out(out)
         self._report_human_bind()
+        self._report_decide_noop(out)
 
     def _uid_split(self, frm, to):
         """→ None（照旧一次跑完）或 (收尾前一步, 要不要拆两段, 账文件)。册没启用 u、这段不含收尾、问不到 cv 都是 None。"""
@@ -1526,6 +1565,27 @@ def _remember_loaded_manager() -> None:
         _LOADED_MANAGER_TREE = _tree_of("HEAD")
 
 
+def _fetch_release(env: dict) -> None:
+    """把最新正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
+
+    12-22：manager v0.8.73 合 main 到打 tag 之间，执行机跟 main 的 HEAD 不在任何 tag 上，cv 的 ensure_manager.sh 里
+    `git describe --exact-match` 退出 128（四台准备「cv」段失败）。现在只认已打的正式 tag，发版合并到打 tag 的空档里
+    执行机停在上一版。显式取这个 tag（种子仓平时不跟着拉 tag，本机最新 tag 常停在很旧的版本）。
+    失败抛 CalledProcessError／OSError，由调用方当作拉不到。"""
+    r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "ls-remote", "--tags", "origin", "refs/tags/v*"],
+                       capture_output=True, text=True, timeout=120, env=env, check=True)
+    best, best_key = None, ()
+    for ln in r.stdout.splitlines():
+        m = re.search(r"refs/tags/(v(\d+)\.(\d+)\.(\d+))$", ln.strip())
+        if m:
+            key = tuple(int(x) for x in m.groups()[1:])
+            if key > best_key:
+                best, best_key = m.group(1), key
+    ref = f"refs/tags/{best}" if best else "main"
+    subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", ref],
+                   capture_output=True, timeout=120, env=env, check=True)
+
+
 def _manager_outdated() -> bool:
     """本进程载入的 manager 代码落后 origin/main 没有（ensure_manager 可编辑安装的那份；别的装法如开发机检出、wheel 不管）。
 
@@ -1534,8 +1594,7 @@ def _manager_outdated() -> bool:
         return False
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "main"],
-                       capture_output=True, timeout=120, env=env, check=True)
+        _fetch_release(env)
     except (OSError, subprocess.SubprocessError):
         return False
     cur = _LOADED_MANAGER_TREE or _tree_of("HEAD")
@@ -1570,8 +1629,7 @@ def _refresh_manager() -> bool:
         return True
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "main"],
-                       capture_output=True, timeout=120, env=env, check=True)
+        _fetch_release(env)
         r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "checkout", "-q", "--detach", "FETCH_HEAD"],
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
@@ -2099,6 +2157,55 @@ def _say_clean(msg: str) -> None:
 
 
 _STEP_PAGES = re.compile(r"^== \S+ .*?：(\d+) 页", re.MULTILINE)
+_STEP_PAGE_LINE = re.compile(r"^\[\d+/\d+\]\s+\d+%\s+(\S+) p\d+: (.*)$", re.MULTILINE)
+def compress_pages(pages) -> str:
+    from .auto_pages import compress
+    return compress(pages)
+
+
+_STALE_RULINGS = re.compile(r"\[stale_rulings\]\s+(\S+)\s+p(\d+)")     # cv（CV2 38a7b453）新鲜跳过时的警告行首关键字
+_DECIDE_STEP_IDS = ("char_decide", "seed_admit", "context_decide", "cell_state", "group_decision", "decide_gate")
+
+
+def _stale_rulings(out: str) -> dict[str, list[int]]:
+    """cv 的 `[stale_rulings] <步> pN: … 条晚于这页产物的定字裁定没进产物` 警告行 → {步: [页…]}（页被判新鲜跳过、本机有晚于产物的裁定、
+    产物里没吃进才报）。只数「判出没吃进」的行；只有「另有 N 条…未判」的行不算（见 _stale_unjudged）。
+    正式接口是 cv 报告的 stale_rulings／stale_ruling_pages，但 pipeline 跑批不开 --json（会改收尾钩子），这里认同关键字的日志行。"""
+    got: dict[str, list[int]] = {}
+    for ln in out.splitlines():
+        m = _STALE_RULINGS.search(ln)
+        if m and "晚于这页产物" in ln:
+            got.setdefault(m.group(1), [])
+            if int(m.group(2)) not in got[m.group(1)]:
+                got[m.group(1)].append(int(m.group(2)))
+    return got
+
+
+def _stale_unjudged(out: str) -> int:
+    """cv 警告行里「另有 N 条…未判」（格号对不上产物、判不了是否吃进的裁定）的条数合计。"""
+    n = 0
+    for ln in out.splitlines():
+        if "[stale_rulings]" in ln and "未判" in ln:
+            m = re.search(r"另有\s*(\d+)\s*条", ln)
+            n += int(m.group(1)) if m else 0
+    return n
+
+
+def _stale_read_failed(out: str) -> bool:
+    """cv 读裁定出错、本册警告不可用（`[stale_rulings] 读裁定失败，本册警告不可用`）。"""
+    return "[stale_rulings] 读裁定失败" in out
+
+
+def _decide_all_skipped(out: str) -> list[str]:
+    """pipeline 输出里定字收尾那几步（char_decide／cell_state／group_decision／decide_gate…）的页行：
+    出现过、且全是「新鲜，跳过」→ 返回这些步名（排序）；有一页真跑过、或没出现这几步 → []。"""
+    seen: dict[str, bool] = {}
+    for sid, rest in _STEP_PAGE_LINE.findall(out):
+        if sid in _DECIDE_STEP_IDS:
+            seen[sid] = seen.get(sid, True) and ("新鲜，跳过" in rest)
+    return sorted(seen) if seen and all(seen.values()) else []
+
+
 _PAGE_FAIL = re.compile(r"^(?:\[\d+/\d+\]\s+\d+%\s+)?(\S+) (p\d+): ((?:失败|阻塞|✗|出错|报错).*)$")
 
 

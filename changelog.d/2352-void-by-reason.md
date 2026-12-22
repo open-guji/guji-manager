@@ -1,0 +1,1 @@
+- PATCH（12-22，Web，GM3 请，**随 Worker 撤销留档版一起发，Worker 未合并前别发**）：`DecisionsClient.void` 加 `by`／`reason`（随请求送给 Worker，记进撤销留档 decision_void_log）；新增 `void_log()`（查留档）与 `restore()`（放回，缺省演练）；`ruling_void` 真删时把 `--by`／`--reason` 带上，报告里带 Worker 返回的 `void_batch`（`--ids-file` 撤只在 text_decision 里的行时，Worker 留档是唯一底）。旧 Worker 忽略这两个字段，向后兼容。

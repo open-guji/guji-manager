@@ -94,8 +94,10 @@ def _is_human(cell: dict) -> bool:
 
 
 def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
-             page_at: dict[int, str] | None = None) -> list[dict]:
-    """逐例分类。纯函数。`cells`：格键 → `seed_admit` 格记录；`page_at`：页 → 这一页产物写出时刻（UTC ISO）。"""
+             page_at: dict[int, str] | None = None, ai_pins: frozenset[str] | None = None) -> list[dict]:
+    """逐例分类。纯函数。`cells`：格键 → `seed_admit` 格记录；`page_at`：页 → 这一页产物写出时刻（UTC ISO）。
+    `ai_pins`（``pin_level.ai_pin_keys``）：产物标 human 的格里属于 AI 钉的不算人裁（按机器格分类）；没给＝分不出，
+    标 human 的格照旧归 follow_human，但行里加 ``human_unsplit=True``（可能含 AI 钉）。"""
     canon = canon or (lambda c: c)
     page_at = page_at or {}
     rows = []
@@ -120,8 +122,10 @@ def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
             row["cat"] = "pending"
         elif any(canon((cells.get(n) or {}).get("char") or "") == canon(r["label"]) for n in _neighbors(k)):
             row["cat"] = "shifted"      # 库标正是上下邻格的字：库图是旧切分的字块，格号整体挪过
-        elif _is_human(cell):
+        elif _is_human(cell) and not (ai_pins is not None and k in ai_pins):
             row["cat"] = "follow_human"
+            if ai_pins is None:
+                row["human_unsplit"] = True
         elif r["provenance"] in HUMAN:
             row["cat"] = "human_unapplied"
         else:
