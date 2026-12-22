@@ -822,7 +822,7 @@ def _qtw_norm():
 def _swap_cells(txt_new, protected=None, norm=None):
     old_c, new_c = _char({1: "□" * len(txt_new)}), _char({1: txt_new})
     rows = bt.cell_table(old_c, _cord({1: "□" * len(txt_new)}), new_c, _cord({1: txt_new}))
-    bt.merge_chars(old_c, new_c, rows, protected=protected, norm=norm or _qtw_norm())
+    bt.merge_chars(old_c, new_c, rows, protected=protected, norm=_qtw_norm() if norm is None else norm)
     return "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"])
 
 
@@ -847,10 +847,17 @@ def test_swap_canon_without_cv_raises(monkeypatch):
     from guji_manager.codepoint_canon import CanonUnavailable
     real = builtins.__import__
 
-    def fake(name, *a, **k):
-        if name.startswith("open_guji_cv"):
+    def fake(name, globals=None, locals=None, fromlist=(), level=0):
+        if name.startswith("open_guji_cv") or (level == 1 and name == "_cv"):
             raise ImportError("no cv")
-        return real(name, *a, **k)
+        return real(name, globals, locals, fromlist, level)
     monkeypatch.setattr(builtins, "__import__", fake)
     with pytest.raises(CanonUnavailable):
         _swap_cells("戶")
+
+
+def test_swap_canon_book_without_mapping_untouched():
+    """史記等码位表没有这些映射的书：canon 不触发，字原样（含 嵗、陰）。"""
+    from guji_manager.charnorm import CharNorm
+    assert _swap_cells("嵗陰候戶", norm=CharNorm({"別": "別"})) == "嵗陰候戶"
+    assert _swap_cells("嵗陰", norm=CharNorm({})) == "嵗陰"
