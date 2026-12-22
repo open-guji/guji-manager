@@ -148,6 +148,11 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
     for n in sorted({v for v in values["code"] if isinstance(v, int)}):
         problems += code_problems(n, ws)
     problems += vol_coexist_problems(ws)
+    from .layout_pins_check import check_book as _layout_pins     # 页钉位改了而格位表没重生成（CV2 12-22）
+    for b in books:
+        pr, wn = _layout_pins(b, ws)
+        problems += pr
+        warnings += [w for w in wn if w not in warnings]
     try:                                                 # 钉的语料号早于所钉 cv 的仓内语料文件：只提示不拦（GM2 11-30，CV0 要）
         from ..ops.corpus_repo_drift import check_books
         warnings += check_books(rows, ws, expect.get("cv_version"))
