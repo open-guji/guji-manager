@@ -2,6 +2,16 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.93] - 2026-12-22
+
+> 发版说明（GM2）：**重跑、对照单不再推中心账**，中心账只由标 main、uidsync 单和人工 advance 写；遇到旧包会弄没号或并掉叠格，整个对账停下，人工核过才加 --allow-retire。另：夹注格对账不误关卡、入库来源按 level 写、执行机开跑一律 GUJI_CV_L2_STRICT=1、强简体候选过滤（缺省关）。不含康熙 -b、-c。
+
+- 增（12-22，CV2）：整列漏切自检 `check_pack` 多记 `outer_strip_pages`（边外字）：border_detect 最外竖线到页图边的条带里有整条字列（字形块≥15、下半页大块≥8、竖向跨度≥0.6 页高、横向≥0.55 列距），版心占一窗、首末列不空的页 `edge_strip` 抓不到；按版心在哪侧标「对侧／同侧（邻叶，不算漏）／待看」。判据同 ai-team A22/整列漏切…/边外字扫描-1222.md，阈值见 `config/cut_conservation.json` 的 `outer_strip`；三国志 02/03/13 册对其扫描页逐页相同。发指标 `CUT.OUTER_STRIP_PAGES`（value＝对侧＋待看的页数，不含同侧，对侧／待看分开计数；没 opencv／没原图 MISSING），不进 close_check／round_check。需要 cv2（opencv），没有就不算。
+- 字形库入库（glyphdb_admit）来源按事件 level 写：level=ai→provenance=auto、evidence 记 level；其余（human、会员票、user、来源不明）仍 human；AI 级不覆盖库里已有人裁刻例（ConsumeResult.ai_skip_human）；ConsumeResult 新增 ai_auto／no_level 计数。只管新入库，旧刻例不动（GM2 12-22，CV3 草稿）。
+- PATCH（12-22，GM2，CV0）：执行机单子进程环境一律带 `GUJI_CV_L2_STRICT=1`（不再依赖自检探针结果；单上 env 写 0 可关）：文意 L2 编码器加载不了时 cv 抛 `EncoderUnavailable` 报错，不再悄悄弃权（cv<0.12.12 和 0.12.13／0.12.14 没有开跑前检查，探针通过之后 torch 被升级就会静默少一路文意）。没配 L2 小头的书不会走到这里，不受影响。严格报错（或 weights_only 读不了）记成环境类失败、换会话重排，并清掉自检的 30 分钟通过缓存让下一轮领单前立刻重探编码器。
+- pending-settle：夹注格（a/b）AI 放行暂停期间不算落定、不关卡（settle_sync.load_events，settle_step／land_web_loop／pending_stats 都走它）；开关与 land-web 夹注格 AI 暂停共用 ai_hold.jiazhu_ai_paused()（tools/dianjiao/ai_hold/夹注格AI暂停.txt，缺省暂停，写 off 恢复）。人裁／读者票不受影响（GM2，WYG 12-22）。
+- 字格身份账防旧包盖新账（12-22 康熙 03：A20 对照单 base=main，执行机准备段 uid_sync 用旧 main 包把 KX 补好的 8 页盖回并推中心库）。①`guji uid sync` 入账前先干跑，包要让账里已有的号合并（into）／消失（gone）、把某页退回账里早入过的旧切分、或把叠格（.1/.2）并回整格（叠格保护），就停下（status=blocked_retire，不写不推，命令退出码 1），人工核过加 `--allow-retire`（或 GUJI_UID_SYNC_ALLOW_RETIRE=1）放行；②rerun／ab 的准备段 uid_sync 只入本机账（--no-push），中心账只由标 main、uidsync 单、人工 advance 写；`advance` 返回多了 into_u／reverted_pages／stack_pages。
+
 ## [0.8.92] - 2026-12-22
 
 > 发版说明（GM2）：**修 0.8.91 的隐患**：settle_sync 配原始点票时会跨册撞号（9e15956d、b71fe974）；用 0.8.91 且有复审单开着的册，对账请等 0.8.92 再跑。另带 alt_pivots 留痕、review-pages 新页型 line_check 等。不含康熙换包修复分支。

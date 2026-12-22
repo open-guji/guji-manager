@@ -64,6 +64,9 @@ class ConsumeResult:
     superseded: int = 0        # glyphdb_admit：库里这一格已是更晚的人裁，旧票不再覆盖（非错误）
     withdrawn: int = 0         # glyphdb_admit：更晚的人裁判切坏／非字／破损，撤掉库里旧的人裁刻例
     borrowed_clash: int = 0    # glyphdb_admit／回库重放：格号与借来的别书刻例同号（如两书都有 01 册），不取图、不进库（GM2 11-28）
+    ai_auto: int = 0           # glyphdb_admit：level=ai 的裁决按 provenance=auto 进库（GM2 12-22，脉经「十」记成「干」那类）
+    ai_skip_human: int = 0     # 其中被拦下的：库里这格已有人裁刻例，AI 级不覆盖（也计入 skipped）
+    no_level: int = 0          # 事件 payload 没写 level、靠批次表认成 human 的（照人裁进库，单列计数不静默）
     table_hold: int = 0        # glyphdb_admit：表格格（col≥100000）人裁挂起，不进字形库（书文照常落；事件原样在库，要补入库时重放）
     table_hold_keys: list[str] = None   # type: ignore[assignment]
     alt_cut: int = 0           # glyphdb_admit：临时闸（GM2 12-22）——备选切法的列，裁决不进字形库（照常落书文），计数
@@ -91,6 +94,7 @@ class ConsumeResult:
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
                 "updated": self.updated, "skipped": self.skipped, "no_lib": self.no_lib,
+                "ai_auto": self.ai_auto, "ai_skip_human": self.ai_skip_human, "no_level": self.no_level,
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
                 "table_hold": self.table_hold, "table_hold_keys": self.table_hold_keys, "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
@@ -837,6 +841,19 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         if _lib_newer(db, db_id, e, ts_of):
             res.superseded += 1
             continue
+        # 来源按事件 level 写（GM2 12-22，接 CV3 草稿；脉经 v2:6:40:9:14「十」被 AI 看图标成「干」却记成 human 的根因）：
+        # level=ai → provenance=auto（同 glyph_audit 改标路径）；其余（human、会员票、`user`、来源不明）一律仍按 human，不降级。
+        # AI 级不覆盖库里已有的人裁刻例（同字不动、异字不改判），记 ai_skip_human。只管新入库，旧刻例不动。
+        # `counts_as_pin` 已保证 level 非 None；payload 没写 level 靠批次表认成 human 的单列计 no_level。
+        lv = event_level(e)
+        prov = "auto" if lv == "ai" else "human"
+        if prov == "human" and (e.payload or {}).get("level") not in ("human", "ai"):
+            res.no_level += 1
+        if prov == "auto":
+            if prev is not None and str(prev[0] or "").startswith("human"):
+                res.skipped += 1
+                res.ai_skip_human += 1
+                continue
         # 机器播种的刻例只有 exemplars、没有 admissions 行（库里 9 成刻例如此），`prev` 以 admissions 起头看不见它：
         # 人裁改判成别的字时，旧字头下的刻例留着，同一张图同时算两个字的刻例（史記 70 例：史／經、告／竣 等 cov 并列、
         # 上下文 margin = 0，放行全卡住，2026-11-03）。所以另按 exemplars 查一遍字头不同的旧刻例。
@@ -846,7 +863,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # 同字的机器刻例要升成人裁（GUJI-764，2026-11-09）：库里已有 provenance 非 human 的同字记录时，
         # admit_instance 的主键幂等闸会把人裁挡掉（记 skipped），库里仍是 auto。所以同字也撤旧再进；
         # 但这是「升级」不是「撤库」，撤例审计行要删掉，否则后面 glyph_store_sync 把它当成这一格被撤过。
-        upgrade = (prev is not None and not stale and prev[1] == shape and prev[2] == shape
+        upgrade = (prov == "human" and prev is not None and not stale and prev[1] == shape and prev[2] == shape
                    and not str(prev[0] or "").startswith("human"))
         if stale or upgrade or (prev is not None and (prev[2] != shape or prev[1] != shape)):
             from .._cv import evict_instance
@@ -874,14 +891,16 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.updated += 1
         ok = db.admit_instance(
             db_id, shape, cv2.imencode(".png", img)[1].tobytes(),
-            provenance="human", shape=shape,
+            provenance=prov, shape=shape,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
-                      "shape": shape},
+                      "shape": shape, "level": lv},
             page=str(e.target.page or ""), col=int(e.target.col or 0),
             idx=int(e.target.slot or 0))
         if ok:
             res.added += 1
+            if prov == "auto":
+                res.ai_auto += 1
             # v1 来源（四庫 vol01）的同一格在 idx = slot − 1 上，形状对得上才认（2026-09-25：
             # 四庫 177 格两份并存，其中 37 格 v1 标的字是错的）。机器那份撤掉，人裁的不动。
             # v1 重键后没对上现格的留在 `v1:<book>:p:c:idx`，重键前是裸的 `<book>:p:c:idx`；按来源认

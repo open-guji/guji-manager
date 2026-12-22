@@ -232,6 +232,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     if carve:
         by += f" carve={carve_name}"
     out: dict[str, dict] = {}
+    votes: dict | None = None           # 该格已有的票字（强简体过滤的保留集），用到才读
     texts: dict[int, dict] = {}
     no_img = 0
     no_img_ids: list[str] = []
@@ -285,6 +286,14 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         left, right = texts[page].get(c["id"], ("", ""))
         res = cands_for_cells(c, cand50, fam_of, left, right, lm=lm, fuse=CF.fuse, w=w, by=by, ocr=ocr_by,
                              carve=carve, carve_topk=carve_k)
+        if res and res.get("list"):
+            # 给人看的这份过强简体过滤（同 alt，cv hanzi.strong_simp；不碰 3c 产物、指纹、bench；CV0 12-22）
+            from .alt_cands import filter_on, keep_of, scrub_alt, vote_chars
+            if votes is None:
+                votes = vote_chars(book) if filter_on() else {}
+            lst = scrub_alt(res["list"], book, keep_of(c, votes.get(c["id"], ())))
+            if lst != res["list"]:       # 没变（开关关着、没有强简体）就原样，输出逐条不变
+                res = {**res, "list": lst, "top": min(int(res.get("top") or 0), len(lst))}
         out[c["id"]] = res or empty_cands(WHY_NONE, by)
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")

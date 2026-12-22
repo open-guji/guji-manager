@@ -158,7 +158,7 @@ def _item_us(a, doc: dict) -> dict[str, int] | None:
     return us or None
 
 
-def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | None:
+def _alt_from_products(ws, book: str, cell: str, k: int = 10, votes: dict | None = None) -> list[dict] | None:
     """手挂的卡补 `alt`（相似字候选；网站读 alt、不读 cands，GM4 12-06）：取本机产物包里这一格 3a（glyph_match）的候选。
 
     没有产物包／没有这一格返回 None（调用方提示先 `guji products pack fetch <册>`）。只排 3a 候选，不现算字块图相似度
@@ -179,7 +179,9 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
                     if not cand:
                         return None
                     top = cand[0][0]
-                    return [{"c": c, "s": s, "p": "" if i == 0 else top, "src": "near"} for i, (c, s) in enumerate(cand[:k])]
+                    from .review.alt_cands import scrub_alt
+                    return scrub_alt([{"c": c, "s": s, "p": "" if i == 0 else top, "src": "near"} for i, (c, s) in enumerate(cand[:k])],
+                                     book, keep=(ch.get("char"), top, *(votes or {}).get(cid, ())))   # 机器字、该格已有票字照留（重开旧格）
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
@@ -432,9 +434,13 @@ def cmd_pending(a) -> int:
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             done = []
             no_alt = []
+            votes = None
+            if getattr(a, "book", None) and ws:
+                from .review import alt_cands as _AC
+                votes = _AC.vote_chars(a.book) if _AC.filter_on() else {}
             for r in a.refs:
                 d = dict(doc)
-                alt = _alt_from_products(ws, a.book, r) if getattr(a, "book", None) and ws else None
+                alt = _alt_from_products(ws, a.book, r, votes=votes) if getattr(a, "book", None) and ws else None
                 if alt:
                     d["alt"] = alt
                 else:
