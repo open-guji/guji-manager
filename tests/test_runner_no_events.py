@@ -261,3 +261,58 @@ def test_tail_event_records_last_lines():
     evs.clear()
     cls._tail_event(Stub(), "输出尾", "", 40)
     assert not evs
+
+
+def _gate_obj(tmp_path, spec, rows, cv_ver="0.12.13.dev1+gabc"):
+    from guji_manager.jobs import runner as R
+    cls = [v for k, v in vars(R).items() if isinstance(v, type) and hasattr(v, "gate_no_geom")][0]
+    evs = []
+
+    class Stub:
+        dry = False
+
+        def ev(self, msg, level="info", **kw):
+            evs.append((level, msg))
+
+        def _cv_roots(self):
+            return str(tmp_path / "p"), str(tmp_path / "fb")
+    s = Stub()
+    s.spec, s.cv_ver = spec, cv_ver
+    f = tmp_path / "fb" / "verdicts/char-segmentation/manual-cells/items.jsonl"
+    f.parent.mkdir(parents=True)
+    f.write_text("\n".join(__import__("json").dumps(r) for r in rows), encoding="utf-8")
+    return cls, s, evs
+
+
+def _pin(page, geom=False):
+    r = {"status": "active", "anchor": {"book": "1", "page": page, "col": 6}, "input": {"column_basis": {}}}
+    if geom:
+        r["input"]["column_basis"]["geom"] = {"x": 1}
+    return r
+
+
+def test_gate_no_geom_blocks_and_allows(tmp_path):
+    import pytest
+    from guji_manager.jobs.runner import StageError
+    spec = {"kind": "rerun", "book": "1", "pages": "3,4,47", "steps": {"from": "border_detect", "to": "row_segment"}, "params": None}
+    cls, s, _ = _gate_obj(tmp_path, spec, [_pin(47), _pin(5)])
+    with pytest.raises(StageError) as e:
+        cls.gate_no_geom(s)
+    assert "1:47:6" in str(e.value) and "1:5:6" not in str(e.value) and "submitted_with" in str(e.value)
+    # allow 放行；有 geom 放行；waiver 放行
+    s.spec = {**spec, "params": {"row_segment": {"manual_nogeom": "allow"}}}
+    cls.gate_no_geom(s)
+    s.spec = {**spec, "waivers": {"no_geom": {"why": "x"}}}
+    cls.gate_no_geom(s)
+    cls2, s2, _ = _gate_obj(tmp_path / "b", spec, [_pin(47, geom=True)])
+    cls2.gate_no_geom(s2)
+
+
+def test_gate_no_geom_old_cv_and_errors(tmp_path):
+    spec = {"kind": "rerun", "book": "1", "pages": "47", "steps": {"from": "border_detect", "to": "row_segment"}}
+    cls, s, _ = _gate_obj(tmp_path, spec, [_pin(47)], cv_ver="0.10.35")
+    cls.gate_no_geom(s)                      # cv < 0.11 不拦
+    cls2, s2, evs = _gate_obj(tmp_path / "c", spec, [_pin(47)])
+    s2._cv_roots = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+    cls2.gate_no_geom(s2)                    # 检查自己出错只告警
+    assert evs and evs[0][0] == "warn"
