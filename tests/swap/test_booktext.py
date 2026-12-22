@@ -1427,3 +1427,20 @@ def test_graft_kept_pages_keeps_old_page_rest_swapped():
     assert bt.emptied_real_pages(old, new) == {}
     old2 = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": "3:1:1", "c": "□", "u": 3}]}]}]}
     assert bt.emptied_real_pages(old2, {"pages": []}) == {}          # 正常空白页（只有占位格）不进这条
+
+
+def test_keep_actions_put_char_and_to_pending(tmp_path, monkeypatch):
+    old_c = _char({1: "之正書"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = 100 + i
+    f = tmp_path / "k.tsv"
+    f.write_text("u\t新格键\t理由\tkeep_human\taction\t依据\n"
+                 "101\t\t保\t\tkeep_cur\t\n"
+                 "102\t\t落止\t\tput_char:止\tevt_x1\n"
+                 "103\t\t缺依据\t\tput_char:書\t\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_SWAP_KEEP_LIST", str(f))
+    cells = [a for a, _x in bt._chars(old_c)]
+    put, pend = bt.keep_actions(old_c)
+    assert put == {cells[1]: ("止", "evt_x1", False)} and not pend       # 缺依据的 put_char 退回 keep_cur
+    kl, us = bt.load_keep_list(old_c)
+    assert set(kl) == {cells[0], cells[2]} and cells[1] not in kl          # 有效 put_char 不算「保留」

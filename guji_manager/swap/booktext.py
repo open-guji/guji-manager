@@ -1066,12 +1066,43 @@ def load_keep_list(old_char: dict, path: str | None = None, with_human: bool = F
     us: set[int] = set()
     kh: set[str] = set()
     for r in parse_keep_list(path)[0]:
+        if r.action == "put_char":
+            continue                 # 落指定字的行不是「保留」，见 keep_actions
         us.add(r.u)
         if r.u in by_u:
             out[by_u[r.u]] = r.reason or "保留清单"
             if r.keep_human:
                 kh.add(by_u[r.u])
     return (out, us, kh) if with_human else (out, us)
+
+
+def keep_actions(old_char: dict, path: str | None = None) -> tuple[dict[str, tuple[str, str, bool]], dict[str, str]]:
+    """保留清单第 5、6 列的执行表（GM4 land_gate 规格）：返回 ({旧格号: (字, 依据, keep_human)}, {旧格号: 理由})。
+    ``put_char:<字>``＋依据（事件／点选）＝换包后这格落这个字（当作有依据的字变字进签认表；人裁字优先，除非该行 keep_human）；
+    ``to_pending``＝保站上现字（□ 留 □，不填也不清空有字格），换包记录里单列，待审单由书线／收单线挂。"""
+    path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
+    if not path:
+        return {}, {}
+    from ..keep_list import parse_keep_list
+    by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
+    put: dict[str, tuple[str, str, bool]] = {}
+    pend: dict[str, str] = {}
+    for r in parse_keep_list(path)[0]:
+        a = by_u.get(r.u)
+        if a is None:
+            continue
+        if r.action == "put_char":
+            put[a] = (r.char, r.evidence, r.keep_human)
+        elif r.action == "to_pending":
+            pend[a] = r.reason or "to_pending"
+    return put, pend
+
+
+def _och_get(old_char: dict, addr: str):
+    for a, x in _chars(old_char):
+        if a == addr:
+            return x.get("c")
+    return None
 
 
 def delete_allow() -> dict[str, str]:
@@ -1755,12 +1786,37 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         if _why:      # 强行换：必须写理由，进 notes 留痕
             notes.append(f"AI 级定字裁定没读到，按理由强行换包（没做「AI 已落字不被旧包改回」的保护）：{_why}")
             ai_hold_missing = False
+    _put, _pend = keep_actions(old["char"]) if merge else ({}, {})
+    if _put:
+        ai_hold = ai_hold if ai_hold is not None else {}
+        for a, (ch, ev, _kh) in _put.items():
+            ai_hold[a] = ch              # 当作有依据的裁定字：落字规则里同人裁以下的逐格裁定，签认表也会列出
+            hold_report.setdefault("auto", set())
+            hold_report["auto"] = set(hold_report["auto"]) - {a}
+        notes.append(f"保留清单 put_char {len(_put)} 格（依据：" + "；".join(f"{a}「{c}」{e}" for a, (c, e, _k) in list(_put.items())[:6]) + "）")
+    if _pend:
+        notes.append(f"保留清单 to_pending {len(_pend)} 格：保站上现字不动，待审单由书线挂：" + "、".join(sorted(_pend)[:12]))
+        hold_report["to_pending"] = sorted(_pend)
     keep_text = True
     strict = swap_keep_text(bk, ws_id)          # 康熙：书文 □ 也不拿包字／待审首选字填
     notes.append("换包：书文有实字就不改，除非该格有生效逐格裁定（人裁／读者票／AI 确认）且包字＝裁定字"
                  + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset()) if merge else {}
+    if merge and _put:
+        _n2cell = {a: x for a, x in _chars(new_char)}
+        for r in rows:
+            o, n = r.get("old"), r.get("new")
+            if o in _put and n in _n2cell:
+                ch, ev, kh_ = _put[o]
+                if n in prot_new and not kh_ and prot_new[n] != ch:
+                    notes.append(f"保留清单 put_char {o}→{n}「{ch}」与人裁「{prot_new[n]}」不同：人裁优先，没落")
+                    continue
+                if _n2cell[n].get("c") != ch:
+                    _n2cell[n]["c"] = ch
+                    _n2cell[n].pop("lacuna", None)
+                    _n2cell[n].pop("guess_c", None)
+                    chars.setdefault("put_char", []).append((n, _och_get(old["char"], o), ch, ch))
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
