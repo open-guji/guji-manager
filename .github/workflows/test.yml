@@ -10,6 +10,11 @@ on:
     - cron: "17 13 * * *"   # 每天 UTC 13:17（洛杉矶早上 5–6 点）
   workflow_dispatch:
 
+env:
+  # 本版 manager 声明配套的 cv 正式版（CV0 12-22 同意）：rc/** 分支和对 main 的 PR 钉它，发版不被 cv dev 的日常变动卡住；
+  # 日常推 dev、定时任务仍跟 cv dev（早发现 cv 改了 manager 用到的内部）。升配套 cv 版本时只改这一处。
+  CV_PIN: v0.12.15
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -20,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: open-guji/open-guji-cv
-          ref: dev
+          ref: ${{ (startsWith(github.ref_name, 'rc/') || github.base_ref == 'main') && env.CV_PIN || 'dev' }}
           path: _cv
           lfs: false
       - uses: actions/setup-python@v5
