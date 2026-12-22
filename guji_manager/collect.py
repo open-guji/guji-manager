@@ -1003,6 +1003,12 @@ CELL_RULING_NEAR = 2
 CELL_RULING_RATIO = 0.8
 
 
+def ai_blocked_by_skip(cell: str, hc_skip: dict | None) -> bool:
+    """12-22：这格现行人裁是人跳过（v=skip，人看过、判旧字不对又给不出字）→ AI 字不能落回去（ZM 殿本01册 p88：只靠 skip 撤 AI 字）。
+    ``hc_skip`` 是 ``current_human(skipped=…)`` 记下的 {现格号（无册前缀）: {...}}。"""
+    return bool(hc_skip) and cell in hc_skip
+
+
 def ai_ruling_chars(products_root, book: str, *a, norm=None, **kw):
     """同 ``_ai_ruling_chars_raw``，但落文本的字先按本书码位表规范化（GM3 12-22，GM4 同意：AI 级写入点归一，人裁不动；
     表外字、拆判字组原样）。放行闸（gated）仍用原字判，只改最终写出的字。"""
@@ -1897,6 +1903,9 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 skip_ai = ai_exclude_cells(book)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
+                        continue
+                    if ai_blocked_by_skip(k, hc_skip):
+                        notes.append(f"AI 裁定 {k} 这格现行人裁是人跳过（v=skip），AI 字不落，等重放退回待审")
                         continue
                     if k in skip_ai:
                         notes.append(f"AI 裁定 {k} 在排除名单（GUJI_AI_EXCLUDE），不落")
