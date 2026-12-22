@@ -32,3 +32,10 @@ def test_majority_build_event_canon():
     assert e.payload["shape"] == "侣"
     e = build_event(row, "侶", {"侶": 3}, batch="b", seq=1, source_rev=None, release=True)
     assert e.payload["shape"] == "侶"
+
+
+def test_collect_ai_ruling_chars_canon(monkeypatch):
+    import guji_manager.collect as C
+    monkeypatch.setattr(C, "_ai_ruling_chars_raw", lambda *a, **k: ({"1:1:1": ("侶", "AI文意/g"), "1:1:2": ("簡", "x")}, ["n"]))
+    out, notes = C.ai_ruling_chars("r", "035", norm=N)
+    assert out["1:1:1"] == ("侣", "AI文意/g") and out["1:1:2"] == ("簡", "x") and notes == ["n"]
