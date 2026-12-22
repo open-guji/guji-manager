@@ -921,16 +921,19 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
             refs.setdefault((mr[1], int(mr[2])), []).append((int(mr[3]), rc, x.get("c")))
     def _ref_hit(pg, cl, rw, oc):
         return any(abs(rr - rw) <= 1 and rc == oc and cur_c != oc for rr, rc, cur_c in refs.get((pg, cl), []))
-    # 列首缺格：新包这一列第 1 格没了、第 2 格在（格号按整理本位次给，缺的 1 号＝整理本在列首有字却没切出格），旧包列首格被删＝
-    # 列首字被削掉（后汉书 05:187:1:1、02:8:8:1「一」，CV2 A 类 cv 6acb30c 之前的状态）：不看零星档、不看整理本数据，硬拦。
-    # 只看整格（不含 a/b 夹注半格）；汉书 13/23 旧列切乱的 C 类删格都在列中／尾或半格，实测不命中
-    def _head_hole(pg, cl, t):
-        return bool(re.match(r"^\d+:\d+:1「", t)) and {1, 2} & set(rows_by_col.get((pg, cl), ())) == {2}
+    # 列中／列首缺格（v0.8.79）：旧包整格（非 a/b 夹注半格）被删，新包这一列在这个行号上没有格、而后面还有格＝格号按整理本位次给，
+    # 缺的号＝整理本在这个位置有字却没切出格（后汉书 05:187:1:1、02:8:8:1 列首「一」被削，CV2 A 类，cv 6acb30c 之前的状态）：
+    # 不看零星档、不依赖整理本数据，硬拦。列尾缺格（后面没有格）看不出整理本在不在，仍走零星档（缺口，见 CHANGELOG）。
+    # 实测（GM4 _land＋CV2 139 条）：汉书 13/23 旧列切乱的 C 类删格都是半格，不命中；汉书 23:5:5:5「而」、31:138:2:1「若」命中，交看图
     rows_by_col = {}
     for a, _x in _chars(new_char):
         mh = _CELL_RE.match(a)
         if mh and not mh[4]:
             rows_by_col.setdefault((mh[1], mh[2]), set()).add(int(mh[3]))
+    def _hole(pg, cl, t):
+        mt = re.match(r"^\d+:\d+:(\d+)「", t)       # 半格（行号后带 a/b）的 t 是「…14b「元」」，不匹配
+        rs = rows_by_col.get((pg, cl))
+        return bool(mt and rs and int(mt[1]) not in rs and max(rs) > int(mt[1]))
     hard, soft = [], []
     for pg, cl, t in out:
         m2 = re.match(r"^(\d+):(\d+):(\d+)", t)
@@ -938,7 +941,7 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
         mo2 = re.search(r"「(.)」$", t)
         oc2 = mo2[1] if mo2 else ""
         (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw) or _ref_hit(pg, int(cl), rw, oc2)
-                  or _head_hole(pg, cl, t)) else soft).append(t)
+                  or _hole(pg, cl, t)) else soft).append(t)
     return (hard, soft) if split else hard
 
 

@@ -980,13 +980,21 @@ def test_pack_ref_chars_unreadable_is_empty(tmp_path):
     assert bt.pack_ref_chars(tmp_path / "export", tmp_path, "b") == {}
 
 
-def test_lost_chars_blocks_column_head_hole():
-    """v0.8.79：新包这一列第 1 格没了、第 2 格在，旧包列首整格被删＝列首字被削（后汉书 05:187:1:1「一」）：零星也硬拦；列中／半格不算。"""
+def test_lost_chars_blocks_column_hole_but_not_tail_or_half():
+    """v0.8.79：旧包整格被删、新包这一列在这个行号没有格而后面还有格＝整理本有字没切出格（列首「一」被削、列中缺格）：零星也硬拦；
+    列尾缺格（后面没有格）看不出整理本在不在，仍零星放行（已知缺口）；夹注半格不算。"""
     nc = {"pages": [{"columns": [{"cells": [{"a": "187:1:2", "c": "術"}, {"a": "187:1:3", "c": "以"}]},
                                  {"cells": [{"a": "187:2:1", "c": "天"}, {"a": "187:2:3", "c": "地"}]}]}]}
-    head = [{"old": "187:1:1", "new": None, "kind": "删", "oc": "一", "nc": None}]
-    assert bt.lost_chars(head, nc, split=True)[0] == ["187:1:1「一」"]
-    mid = [{"old": "187:2:2", "new": None, "kind": "删", "oc": "一", "nc": None}]       # 列中缺格：零星放行
-    assert bt.lost_chars(mid, nc, split=True) == ([], ["187:2:2「一」"])
-    half = [{"old": "187:1:1a", "new": None, "kind": "删", "oc": "一", "nc": None}]       # 夹注半格不算列首洞
-    assert bt.lost_chars(half, nc, split=True)[0] == []
+    def rows(old):
+        return [{"old": old, "new": None, "kind": "删", "oc": "一", "nc": None}]
+    assert bt.lost_chars(rows("187:1:1"), nc, split=True)[0] == ["187:1:1「一」"]       # 列首缺格
+    assert bt.lost_chars(rows("187:2:2"), nc, split=True)[0] == ["187:2:2「一」"]       # 列中缺格
+    assert bt.lost_chars(rows("187:2:4"), nc, split=True) == ([], ["187:2:4「一」"])    # 列尾缺格：缺口，仍零星放行
+    assert bt.lost_chars(rows("187:1:1a"), nc, split=True)[0] == []                    # 夹注半格不算
+
+
+def test_emptied_columns_flags_whole_column_gone():
+    old = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": f"3:1:{i}", "c": c} for i, c in enumerate("天地玄黃宇宙洪荒", 1)]},
+                                              {"col": 2, "cells": [{"a": f"3:2:{i}", "c": c} for i, c in enumerate("日月盈昃辰宿列張", 1)]}]}]}
+    new = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": f"3:1:{i}", "c": c} for i, c in enumerate("天地玄黃宇宙洪荒", 1)]}]}]}
+    assert bt.emptied_columns(old, new)
