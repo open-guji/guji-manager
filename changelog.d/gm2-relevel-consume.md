@@ -1,0 +1,1 @@
+- 新行认旧号：带 payload.relevel_of 的新事件，旧号各消费者已记账的，新号替它记（note「relevel_of 承接」）；events route、db sync 导回、漏消费报告都认。史記改记 AI 的 138 行不会被重复消费（GM2）
