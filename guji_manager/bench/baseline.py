@@ -57,7 +57,6 @@ def _env_of(row: dict) -> dict:
 
 #: 来历没说清、暂不当基线的行（不改库不删行，只在取基线时跳过；CV0 12-22）。查清后从这里撤。
 SKIP_RUNS = frozenset({
-    "read-final/96mid1ogzk/20261222-075227-1a9e6a45",
 })
 
 
