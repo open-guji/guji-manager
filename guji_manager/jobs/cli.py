@@ -170,7 +170,7 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="脱离前台：后台起进程（新会话组、不受前台命令时限影响），立刻返回；之后用 run-one-wait 守到结束")
     s = js.add_parser("run-one-wait", help="守 run-one --detach 起的单：最多等 --minutes 分钟；退出码 10＝还在跑（再调一次），0＝单成功，1＝单没成功，3＝没领到，11＝没找到这次 run-one")
     s.add_argument("id", type=int)
-    s.add_argument("--minutes", type=float, default=6.0, help="最多等几分钟（缺省 6，留在前台命令时限内）")
+    s.add_argument("--minutes", type=float, default=5.0, help="最多等几分钟（缺省 5；超过 8 分钟按 8 算，留在会话前台命令时限内，环境变量 GUJI_RUNONE_WAIT_MAX_MIN 可改上限）")
 
     s = js.add_parser("guard", help="执行方守护：没执行方就起一个，前台守着（会话每轮唤醒跑一次；守着时才领新单）")
     s.add_argument("--minutes", type=float, default=9.5, help="前台守多久（缺省 9.5，留在单次命令 10 分钟内）")
@@ -979,6 +979,10 @@ def _run_one_wait(jid: int, minutes: float) -> int:
         pid = int(pidf.read_text().strip())
     except ValueError:
         return 11
+    cap = float(os.environ.get("GUJI_RUNONE_WAIT_MAX_MIN") or 8)       # 云会话前台命令有时限（实测 ~400 s 被杀、600 s 转后台），单次等待不许顶到
+    if minutes > cap:
+        print(f"--minutes {minutes:g} 超过上限 {cap:g}，按 {cap:g} 分钟算（单次不顶会话前台时限；到时返回 10 再调即可）", flush=True)
+        minutes = cap
     t_end = time.time() + max(1.0, minutes * 60)
     while _alive(pid) and time.time() < t_end:
         time.sleep(max(0.05, min(2.0, t_end - time.time())))

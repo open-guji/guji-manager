@@ -599,6 +599,28 @@ def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
 _NOT_TEXT = set("□〓▣ 　")
 
 
+def drop_punct_on_emptied_pages(punct: dict | None, new_char: dict, old_char: dict | None = None) -> list[tuple]:
+    """新包这一页已经没有任何格（旧包把空白页／噪点页切出一堆杂格，新包切成空页）：旧杂格上挂的标点随格作废。
+    只删锚点所在页在新 char 里存在、但一格也没有、且锚点格不存在的条目；返回 [(条目号, 锚点, 校验字)]。就地改。"""
+    if not punct or not punct.get("punctuations"):
+        return []
+    empty = {str(pg.get("page")) for pg in new_char.get("pages", []) if not any(c.get("cells") for c in pg.get("columns", []))}
+    if not empty:
+        return []
+    slots = _slots_any(new_char)
+    out, keep = [], []
+    for i, p in enumerate(punct["punctuations"]):
+        a = p.get("anchor") or ""
+        m = _CELL_RE.match(a)
+        if m and m[1] in empty and a not in slots:
+            out.append((i, a, p.get("pre_char")))
+        else:
+            keep.append(p)
+    if out:
+        punct["punctuations"] = keep
+    return out
+
+
 def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
     """兜底：标点自带的 u 在新 char 里是另一个格号（同页）时，锚点按 u 跟过去（remap_anchors --by-u 同口径）。
     劈开的 NNa／NNb 合回、框挪位、格号换了的都归这一类（汉书 21 #800：15:1:18a→15:1:17，殿本 94 #65：3:8:1→3:8:-1）。
@@ -1079,6 +1101,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     review += grown
     done = {(g[1], g[2]) for g in grown}
     left = [r for r in res["report"] if r[0] in ("punct", "entity") and (r[1], r[2]) not in done]
+    dropped_empty = drop_punct_on_emptied_pages(res["punct"], new_char)
+    if dropped_empty:
+        notes.append(f"新包把这些页切成空页，旧杂格上的标点 {len(dropped_empty)} 处随格作废：" + "；".join(f"{a}「{c}」" for _, a, c in dropped_empty[:8]))
     followed = follow_u_punct(res["punct"], new_char)
     if followed:
         notes.append(f"标点按 u 跟到新格号 {len(followed)} 处（交书线看图确认）：" + "；".join(f"#{i} {a}→{b}「{c}」" for i, a, b, c in followed[:8]))

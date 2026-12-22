@@ -251,6 +251,22 @@ def test_run_one_detach_passes_through_not_claimed(monkeypatch, tmp_path, capsys
     assert "同册互斥" in out and "起不来" not in out
 
 
+def test_run_one_wait_caps_minutes(monkeypatch, tmp_path, capsys):
+    """run-one-wait 单次最长等 8 分钟：--minutes 10 被压到上限并提示（避免顶到会话 600 秒前台上限）。"""
+    from guji_manager.jobs import cli, runner
+    monkeypatch.setattr(runner, "HOME", tmp_path / "home")
+    log, pidf = cli._run_one_files(5)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("x\n")
+    pidf.write_text("999999999")                       # 不存在的进程：立即视为已退出
+    monkeypatch.setattr("guji_manager.jobs.store.DB", lambda: (_ for _ in ()).throw(SystemExit(0)), raising=False)
+    try:
+        cli._run_one_wait(5, 10)
+    except SystemExit:
+        pass
+    assert "超过上限" in capsys.readouterr().out
+
+
 def test_update_cli_noop_when_fresh_and_updates_when_outdated(monkeypatch, capsys):
     """guji job update：已最新什么都不做；过期才调 _refresh_runner，成功退出 0、拉不动退出 1。"""
     from guji_manager.jobs import cli, runner as R
