@@ -135,3 +135,9 @@ def test_majority_event_carries_page_sha():
     e = build_event(row, "一", {"一": 3}, batch="b", seq=1, source_rev=None, page_sha=lambda c: "S+P")
     assert e.target.anchor["page_sha"] == "S+P"
     assert "page_sha" not in build_event(row, "一", {"一": 3}, batch="b", seq=1, source_rev=None).target.anchor
+
+
+def test_same_segment_different_patch_part_accepted(led):
+    assert C.cell_ref("hh:222:7:18b", cells_sha="aaaa1111+别的字块戳") == 34302     # 切分段同、字块段不同：认
+    with pytest.raises(UidMissing):
+        C.cell_ref("hh:222:7:18b", cells_sha="bbbb2222+m1")                         # 切分段不同：仍拒
