@@ -845,6 +845,12 @@ class Job:
                 self.ev(f"本机没有 {f}，也问不到中心库决定表有没有人裁（准备段报 0 条）：不拦，请人核", level="warn")
                 return
             n, where = c, "中心库决定表"
+            if n:
+                # 本机没有这册的决定文件而库里有人裁＝这次 db pull 没把决定拉下来（`cli_db._decisions_pull` 失败只警告：
+                # 12-22 03:3x 中心库 CPU 超限，#30289 康熙 04：同册 01:51 那次拉到 6 个文件、人裁 953）。不是旧 cv 的毛病：
+                # 记成环境类失败换个会话重排（重排会重做准备段），不要当配置错误等人看
+                raise StageError("failed", f"准备段读到人裁 0 条，本机没有 {f}，而中心库决定表里有人裁：多半这次 db pull 没把决定拉下来"
+                                           f"（拉决定失败只警告），退回重排；若重排后文件在、仍读 0 条才按旧 cv 拦", env=True)
         if n:
             raise StageError("failed", f"准备段读到人裁 0 条，但 {book} 的{where if where.startswith('中心库') else '决定表（' + where + '）'}里有人裁"
                                        f"（{n}{'+' if where.startswith('中心库') else ''} 条）：这版 cv（{str(sp.get('cv'))[:12]}）"
