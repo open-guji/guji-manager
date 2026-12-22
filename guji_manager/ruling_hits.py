@@ -138,7 +138,8 @@ def _diff(ctx: dict | None, left: str, right: str) -> str:
 
 def vis_reason(v: dict, rec, left: str, right: str, ref_now: str, subs: frozenset,
                override: tuple | None = None, store=None, anchored: bool = True, ts: str | None = None,
-               cp_targets: frozenset = frozenset(), old_win: tuple | None = None) -> tuple[str, bool]:
+               cp_targets: frozenset = frozenset(), old_win: tuple | None = None,
+               ai_pins: frozenset[str] | None = None) -> tuple[str, bool]:
     """终审看图裁定没放行的原因（按 seed_admit 判的次序）→ (原因, 能不能按产物窗口补键)。
     `store` 给了就核裁定库按这个窗口键实际取到的是不是这一条；`anchored`＝这页 align_ref 锚定了（没锚定管线不认整理本字）。"""
     from ._cv import ruling_ctx_hash
@@ -148,6 +149,11 @@ def vis_reason(v: dict, rec, left: str, right: str, ref_now: str, subs: frozense
         return "算不出产物窗口（读不了这页 seed_admit）", False
     ds = {d for d in (rec.doubts or []) if isinstance(d, str)}
     if rec.provenance == "human" or rec.channel == "human":
+        lv = (getattr(rec, "evidence", None) or {}).get("pin_level")
+        if lv is None and ai_pins is None:
+            return "这格已有人裁或 AI 钉（产物分不出，没回查中心库；已有钉优先）", False
+        if lv == "ai" or (lv is None and getattr(rec, "id", None) in ai_pins):
+            return "这格已有 AI 钉（level=ai，已有钉优先）", False
         return "这格已有人裁（人裁优先）", False
     if ds & {"occluded", "excluded", "glyph_timeout"} or (rec.evidence or {}).get("occluded"):
         return "格带遮挡／超时疑点，终审不放", False

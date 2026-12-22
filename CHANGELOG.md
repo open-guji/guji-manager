@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.78] - 2026-12-22
+
+> 发版说明（GM2）：换包丢字事故后续：整理本对得上字就拦；dev 上 0.8.77 之后各线的小改动一并带上。仍不解除全书换包暂缓。
+
+- 换包「整理本对得上字就一律拦」（GM2，换包丢单画字事故）：`lost_chars` 新增——被删旧格的字正是新包同列相邻格（行差≤1）的整理本对位字、而那格现读成别的字，不看零星档一律硬拦；整理本字取自导出旁 plan.json 指明的产物包 align_ref（`pack_ref_chars`），读不到时旧口径不变。
+- 换包读不到整理本对位数据（没有整理本或产物包不可读）时，有删格就拦、记待对账（问题里单列原因）；放行写 GUJI_SWAP_ALLOW_CHAR_DELETE=1＋理由。
+- **失联一次的单转「只派单」（优先级 1000）（GM2，协调者 12-22）**：cc-C 自领会话跑 8 分钟以上的长单必丢（一小时约 47 次租约过期，#30385 一单丢 5 次；同一时段 cc-B 派单 0 次）。回收租约时单子退回排队的同时优先级升到 1000（已是 1000 的、取消中的、次数用完的不动），自领领不到，只有 Ops 派单机领。原优先级不保留（要插队用 `guji job bump`）；`GUJI_JOBS_LOST_TO_DISPATCH=0` 关。
+- PATCH（12-22，GM2）：cv 形近字组登记表（`config/near_groups/`，cv v0.12.16 起）进底库清单后，precheck／交单预检（`corpus_repo_drift`、`submit_gate`）只有登记表对不上时加一句「钉的底库与这版 cv 登记表版本不配，按 cv 报错里的底库号改钉或换 cv」；旧底库遇新 cv 的登记表文件仍只算新增、不报。其余读口、`guji corpus build-base`（经 cv `collect` 自动收登记表）不用改。
+- **跑完回报改认 cv 的 `[stale_rulings]` 警告（GM2，接 CV2 38a7b453）**：cv 在页被判新鲜跳过、本机有晚于该页产物的定字裁定且产物里没吃进时打 `⚠ [stale_rulings] <步> pN:`（正式接口是报告的 stale_rulings／stale_ruling_pages；跑批不开 --json，认同关键字的日志行）。有它就按它的页清单写 warn 事件和结果 check/decide_noop；旧 cv 没有这行，仍按「定字收尾几步全跳过＋中心库该册有新裁定」兜底。
+- 跑完回报再认 cv 的两种情况（接 CV2 8983814c，v0.12.14 起）：警告行里只有「另有 N 条…未判」（格号对不上产物，报告键 stale_rulings_unjudged）→ warn「有 N 条判不了，需人看」，不算空跑；`[stale_rulings] 读裁定失败` → 注明警告不可用并退回「定字收尾全跳过＋中心库有新裁定」的兜底判据。
+
 ## [0.8.77] - 2026-12-22
 
 > 发版说明（GM2）：MINOR 之前的 PATCH 合集，从 dev 切（0.8.76 之后 dev 上各线已做完、CI 全绿的提交）。全书换包暂缓照旧（GUJI_SWAP_HOLD 缺省 *），本版不解除。主要：落地统一用字 canon_release（GM3，书码位表优先于拆判字组豁免，读不到 cv 即停）；换包 ai_hold（已落 AI 定字不被旧包改回，读不到中心库 AI 裁定该册不换并记待对账）；run-one 要有明确执行方名；page_leak 整页／半页漏切自检；uid adopt-book-text；land-web 暂停名单与格号一致性闸；没带 force 的重放遇新裁定拦下；其余见下。

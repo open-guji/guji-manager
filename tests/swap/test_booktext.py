@@ -928,3 +928,25 @@ def test_swap_stops_when_ai_rulings_unreadable(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "中心库维护，已核无 AI 裁定")
     r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
     assert r["ok"] and any("按理由强行换包" in n for n in r["notes"])
+
+
+def test_lost_chars_blocks_when_reference_text_aligns_with_deleted_char():
+    """v0.8.78：被删旧格的字正是新包相邻格的整理本对位字、而那格读成了别的字：零星也硬拦（CV2 A 类：后汉书列首「一」）。"""
+    def nc(ref):
+        return {"pages": [{"columns": [{"cells": [
+            {"a": "5:1:1", "c": "各", "ref": {"c": "各"}}, {"a": "5:1:2", "c": "等", "ref": {"c": ref}},
+            {"a": "5:1:3", "c": "三", "ref": {"c": "三"}}]}]}]}
+    rows = [{"old": "5:1:2", "new": None, "kind": "删", "oc": "一", "nc": None}]
+    hard, soft = bt.lost_chars(rows, nc("一"), split=True)
+    assert hard == ["5:1:2「一」"] and not soft
+    # 整理本在这一位不是「一」（表格线噪点、旧列重切）：不误拦，仍是零星放行
+    hard2, soft2 = bt.lost_chars(rows, nc("等"), split=True)
+    assert soft2 == ["5:1:2「一」"] and not hard2
+    # 导出里没有整理本字：旧口径不变
+    nc3 = {"pages": [{"columns": [{"cells": [{"a": "5:1:1", "c": "各"}, {"a": "5:1:2", "c": "等"}]}]}]}
+    hard3, soft3 = bt.lost_chars(rows, nc3, split=True)
+    assert soft3 == ["5:1:2「一」"] and not hard3
+
+
+def test_pack_ref_chars_unreadable_is_empty(tmp_path):
+    assert bt.pack_ref_chars(tmp_path / "export", tmp_path, "b") == {}

@@ -135,7 +135,9 @@ def test_stale_finish_after_reap_only_logs(conn):
     assert g["status"] == "queued"
     ev = S.detail(conn, a["id"])["events"]
     assert "已被收回（lost）" in ev[-1]["msg"] and "失联，租约过期" in ev[-2]["msg"]
-    j2, att2 = S.claim(conn, "w2")
+    assert S.claim(conn, "w2") is None                  # 失联一次转只派单（优先级 1000）：自领领不到
+    assert S.get(conn, a["id"])["priority"] == 1000
+    j2, att2 = S.claim(conn, "w2", only=a["id"])
     assert att2["n"] == 2 and j2["attempts"] == 2
 
 
@@ -154,7 +156,7 @@ def test_reap_cancel_requested_becomes_cancelled(conn):
 def test_reap_exhausts_after_free_lost(conn):
     a = _sub(conn, "h1")
     for i in range(4):
-        _, att = S.claim(conn, f"w{i}")
+        _, att = S.claim(conn, f"w{i}", only=a["id"])
         _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
         out = store_d1.reap(conn, free=1)
         if i < 3:
@@ -519,3 +521,21 @@ def test_reap_defers_when_many_leases_expire_at_once(conn):
     _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", ids[0][1])
     out = S.reap(conn)                                       # 过期很久的那条照收
     assert out == [(ids[0][0], "queued")]
+
+
+def test_lost_job_becomes_dispatch_only(conn, monkeypatch):
+    """12-22：cc-C 自领 8 分钟以上的长单必丢（一小时约 47 次，cc-B 派单 0 次）：失联一次的单转优先级 1000（只派单）；
+    取消中的单不改；已是 1000 的不动；GUJI_JOBS_LOST_TO_DISPATCH=0 关。"""
+    a = _sub(conn, "h1", book="vol01")
+    b = _sub(conn, "h2", book="vol02")
+    for _ in (a, b):
+        j, att = S.claim(conn, "w1")
+        _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+        S.reap(conn)
+    assert S.get(conn, a["id"])["priority"] == 1000 and S.get(conn, b["id"])["priority"] == 1000
+    monkeypatch.setattr(store_d1, "LOST_TO_DISPATCH", False)
+    c = _sub(conn, "h3", book="vol03")
+    j, att = S.claim(conn, "w2", only=c["id"])
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+    S.reap(conn)
+    assert S.get(conn, c["id"])["priority"] == 100
