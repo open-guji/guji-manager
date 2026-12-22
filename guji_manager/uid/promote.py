@@ -103,10 +103,12 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     if label is None or (push and not allow_nm):        # 钩子（allow_non_main）且给了标签：不必再查 main 指针
         try:
             main = main_label(book)
-        except (Exception, SystemExit) as e:             # 读不到 main 指针：不因此挡入账（闸放行，打一行提示）
-            if label is None:
-                raise
-            print(f"⚠ 读不到现行 main 包（{type(e).__name__}），没法核 {label} 是不是 main，闸放行", file=sys.stderr)
+        except (Exception, SystemExit) as e:
+            if label is None or push:                    # 要推中心库（或没给标签）：读不到 main 指针就停，库一抖动闸不能失效
+                if label is None:
+                    raise
+                return {"status": "blocked_main_unreadable", "entered": 0, "label": label,
+                        "msg": f"读不到现行 main 包（{type(e).__name__}），没法核 {label} 是不是 main，没写没推；稍后重试，或核过后显式加 --allow-non-main"}
     non_main = bool(label) and bool(main) and label != main
     if non_main and push and not allow_nm:
         # 12-22 汉书 07：备选包（a5）按 src=promote 进了账，书还是旧切分，第 2 页账书各一套格位、5643–5655 撞号。

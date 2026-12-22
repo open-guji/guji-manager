@@ -1244,7 +1244,7 @@ def cmd_sync(a) -> None:
              reconfirm=a.reconfirm, allow_retire=a.allow_retire, retire_list=getattr(a, 'retire_list', None),
              allow_non_main=getattr(a, "allow_non_main", False))
     _print(r)
-    if r["status"] in ("pull_failed", "push_failed", "blocked_retire", "blocked_non_main"):
+    if r["status"] in ("pull_failed", "push_failed", "blocked_retire", "blocked_non_main", "blocked_main_unreadable"):
         sys.exit(1)
 
 

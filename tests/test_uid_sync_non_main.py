@@ -36,3 +36,19 @@ def test_allow_non_main_passes_guard(monkeypatch, tmp_path):
         P.sync("07", "alt-a5", str(tmp_path), push=True, allow_non_main=True)
     except RuntimeError as e:
         assert "reached fetch" in str(e)
+
+
+def test_main_unreadable_blocks_when_pushing_but_not_local(monkeypatch, tmp_path):
+    _patch(monkeypatch, "main-A")
+    import guji_manager.datastore.packs as PK
+
+    def boom(*a, **k):
+        raise SystemExit("缺环境变量 GUJI_DATA_TOKEN")
+    monkeypatch.setattr(PK, "main_label", boom)
+    r = P.sync("07", "L1", str(tmp_path), push=True)
+    assert r["status"] == "blocked_main_unreadable"
+    monkeypatch.setattr(PK, "fetch_products", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("reached fetch")))
+    try:
+        P.sync("07", "L1", None, push=False)                      # 不推库的试验路径照旧
+    except RuntimeError as e:
+        assert "reached fetch" in str(e)
