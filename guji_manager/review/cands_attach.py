@@ -80,10 +80,46 @@ def pool_of(final: dict) -> list[tuple[str, float]]:
     return out
 
 
+def add_carve_partners(final: dict, card: dict, cand50: list[list], carve: dict[str, set[str]], topk: int = 5) -> int:
+    """并刻形伙伴（与 cv 收尾 `cand_src`／`carve` 同口径，CV3 12-22 补缺口）：种子＝卡上 3a 候选前 `topk`（`glyph_analyzer.topk`，缺省 5）
+    ＋3c 首位；种子在 `carve`（按刻形记的字对表）里的伙伴并进 cands，不在时才加，`p` 为 None、没有 a／c 证据（不进池、不改已有候选的次序与分），
+    排在最后。**3c 一个候选都没有（cand50 空）时不并**：那多半是权重／向量包／字体有问题，不许让伙伴把故障顶成「有候选」（GM4 12-22）。
+    返回并进几个。"""
+    if not carve or not cand50:
+        return 0
+    seeds = [str(x[0]) for x in (card.get("db") or {}).get("candidates") or []][:topk] + [str(cand50[0][0])]
+    have = {fc["char"] for fc in final["cands"]}
+    n = 0
+    for c in dict.fromkeys(seeds):
+        for q in sorted(carve.get(c, ())):
+            if q not in have:
+                final["cands"].append({"char": q, "p": None, "evidence": {}})
+                have.add(q)
+                n += 1
+    return n
+
+
+def carve_of(ctx) -> tuple[str, dict[str, set[str]], int]:
+    """本书收尾 `glyph_analyzer` 的刻形伙伴配置：`(carve 表名, 字对表, 3a 候选取几个)`。`cand_src` 没开或 `carve` 为空＝`("", {}, 5)`
+    （产线没并，现算也不并）。读不到参数（旧 cv、没有引擎）同样不并。"""
+    try:
+        from .._cv import carve_pairs_table, glyph_analyzer_mod as GA
+        p = ctx.params_for(GA.GlyphAnalyzerStep())
+        name = str(getattr(p, "carve", "") or "")
+        if not (getattr(p, "cand_src", False) and name):
+            return "", {}, 5
+        return name, carve_pairs_table(name), int(getattr(p, "topk", 5) or 5)
+    except Exception:  # noqa: BLE001 — 取不到就不并
+        return "", {}, 5
+
+
 def cands_for_cells(card: dict, cand50: list[list], fam_of: dict[str, str], left: str, right: str, *,
-                    lm=None, fuse=None, w: float = 0.005, topk: int = 10, by: str = "", ocr: dict | None = None) -> dict | None:
-    """一格：（3c 结果、前后文）→ `cands/1`。`lm`＝填空模型（`ctx_fill.shared()`，None＝只出图像序），`fuse`＝`ctx_fill.fuse`。"""
+                    lm=None, fuse=None, w: float = 0.005, topk: int = 10, by: str = "", ocr: dict | None = None,
+                    carve: dict[str, set[str]] | None = None, carve_topk: int = 5) -> dict | None:
+    """一格：（3c 结果、前后文）→ `cands/1`。`lm`＝填空模型（`ctx_fill.shared()`，None＝只出图像序），`fuse`＝`ctx_fill.fuse`。
+    `carve`＝刻形字对表（书配置 `glyph_analyzer.carve`，空＝不并），见 `add_carve_partners`。"""
     final = final_of(card, cand50, fam_of, ocr)
+    add_carve_partners(final, card, cand50, carve or {}, carve_topk)
     rank = None
     pool = pool_of(final)
     if lm is not None and fuse is not None and len(pool) >= 2 and (left or right):
@@ -165,6 +201,9 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         from .._cv import uni_ocr_mod as uni
     by = (f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
           + (f" ocr={uni.model_version()}/{lam:g}" if uni else "") + (f" font=max(k{gp.get('font_rerank_k', 60)})" if files else ""))
+    carve_name, carve, carve_k = carve_of(ctx)
+    if carve:
+        by += f" carve={carve_name}"
     out: dict[str, dict] = {}
     texts: dict[int, dict] = {}
     no_img = 0
@@ -210,7 +249,8 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                 if log:
                     log(f"cands：{c['id']} 3f 识别失败（{type(e).__name__}），这格不并 OCR")
         left, right = texts[page].get(c["id"], ("", ""))
-        res = cands_for_cells(c, cand50, fam_of, left, right, lm=lm, fuse=CF.fuse, w=w, by=by, ocr=ocr_by)
+        res = cands_for_cells(c, cand50, fam_of, left, right, lm=lm, fuse=CF.fuse, w=w, by=by, ocr=ocr_by,
+                             carve=carve, carve_topk=carve_k)
         out[c["id"]] = res or empty_cands(WHY_NONE, by)
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")
