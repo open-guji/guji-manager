@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2）：执行方领单前每小时查一次本机密钥仓（guji-dev-secret）落后 origin/main 几天，超过 1 天就在日志里警告，`guji job selfcheck` 也报；判不了（没克隆、取不到 main）同样告警。直接 `fetch origin main` 比提交时间，不依赖分支上游；只报天数，不读不打印任何值，也不拦单。起因：执行机的密钥仓克隆在会话分支、没设上游，`git pull --rebase` 一直失败而报错被丢掉，机器长期用旧密钥。

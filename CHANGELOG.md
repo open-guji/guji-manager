@@ -2,6 +2,20 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.98] - 2026-12-22
+
+> 发版说明（GM2）：执行机每单结束清掉不在用的临时目录（一台机器约多出 27G，用户点名要的）；保留清单第 5、6 列执行、不认识的值报错；书文已作废的号不许复活；product_invalidate 标过期页的闸（出过 v0.1 的册不标、单次超 200 页停）；密钥仓落后告警。史記在「新行认旧号」（0.8.99）发出前继续不跑消费步骤。
+
+- 提交信息「依据」行（接上条）：do_book 的 shadow 调用已接事件真查（evidence.lazy_event_check：有「事件」依据才连库，工作区 id 取 workspace.yaml；读不到按没依据）；land_gate 记「依据核对层数」，只核形状的（`类型:format`）单独计数，12-29 回放可看有多少没真查。
+- 字格身份账：写 `revived`（作废号复活）之前先查 book-text 的 `u_retired`（含 dev 上的；`advance`／`promote`／`sync` 都经 `advance`，`guji uid revive` 也查）：号在名单里就拒写、一行不加，提示发新号；读不到 book-text 也停。逃生口 `GUJI_UID_SKIP_RETIRED_CHECK=1`。起因：后汉书 03:127 的 12 个号、04:120 的 u39616 复活后会和 book-text 校验（作废号不许复活）冲突。
+- PATCH（12-22，GM2）：执行方领单前每小时查一次本机密钥仓（guji-dev-secret）落后 origin/main 几天，超过 1 天就在日志里警告，`guji job selfcheck` 也报；判不了（没克隆、取不到 main）同样告警。直接 `fetch origin main` 比提交时间，不依赖分支上游；只报天数，不读不打印任何值，也不拦单。起因：执行机的密钥仓克隆在会话分支、没设上游，`git pull --rebase` 一直失败而报错被丢掉，机器长期用旧密钥。
+- pending_stats：doc.settle_hold（seg_defect/unrec/damaged）的卡单列（n_hold／by_hold），不算进待审数；旧数据没有该字段结果不变（GM2 12-22，配合 GM4 结案口径）。
+- 每单结束和下一单开头，清本机所有不在用的临时目录：`guji-cold-*` 不分单成败、不看有没有 `.guji-job` 标记，只要没有进程在用（扫 /proc 的命令行、环境、工作目录、打开文件）、对应单不在排队／在跑、超过 2 分钟宽限就删，顶层 json／log 先拷到 ~/guji-cold-keep；登记过的其余临时目录（`cold_dirs.TEMP_PREFIXES`：guji-snap-、guji-idx-、guji-backup- 等）超 6 小时且没人用也清。原先要有标记且单已成功才清，旧目录、非 pipeline 单留下的都不清（12-22 cc-C-22 一单跑完 /tmp/guji-cold-* 27G 没动）。新建这类临时目录要把前缀登记进 TEMP_PREFIXES。
+- PATCH（12-22，GM4）：`product_invalidate` 加两道闸，防「一次真跑 events route 把整册旧裁定的页全标过期、再被 rerun --stale 整册重跑」（史記 dry-run 5,466 页）：
+  A 闸——出过 v0.1 的册不标（事件照记账）：名单取 progress_volume（stage 为 rough／fine／released 或登记了 text_version）、环境变量 `GUJI_INVALIDATE_FREEZE`（逗号册号，ALL＝整个工作区）、工作区 `config/product_invalidate_freeze.txt`（一行一册）；进度表 stage 不一定记着出过 v0.1（史記各册还是 pipeline），要手工补；
+  B 闸——一次要标的页数超过 `GUJI_INVALIDATE_MAX`（缺省 200）整次停下，不标、不记账，errors 里写涉及哪些册各多少页；确认后设 `GUJI_INVALIDATE_ALLOW=1`。
+  dry-run 同样报闸。测试见 `tests/from_cv/test_product_invalidate_key_fallback.py`。
+
 ## [0.8.97] - 2026-12-22
 
 > 发版说明（GM2）：换包「旧页有真字、新包整页没了就保旧页」（一册最多保 2 页旧页，超过整册拦；页上的号在账里已作废就拦）；认用户本人票的名单改从环境变量 GUJI_OWNER_IDS 读，没设时退回内置名单并告警（内置名单这一版不删——**开工先导出密钥**，看到「用内置名单」的警告请回 GM2）；提交里写依据的解析（只记不拦）；三方差脚本（只读）；settle_sync 对切坏／认不出票的处理；collect 记 ai_stats。

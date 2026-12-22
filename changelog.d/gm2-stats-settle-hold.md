@@ -1,1 +1,0 @@
-- pending_stats：doc.settle_hold（seg_defect/unrec/damaged）的卡单列（n_hold／by_hold），不算进待审数；旧数据没有该字段结果不变（GM2 12-22，配合 GM4 结案口径）。
