@@ -75,8 +75,8 @@ def test_release_gate_majority_tier():
 def test_plan_applies_collocation_when_ctx_given():
     from guji_manager.feedback import majority as M
     tr = [{"char": "己"}] * 3
-    rows = [{"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": tr, "ctx": {"left": "癸", "right": ""}},
-            {"book": "28", "cell": "28:1:1:2", "u": 2, "group": "jys", "trials": tr, "ctx": {"left": "自", "right": ""}},
+    rows = [{"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": tr, "ctx": {"left": "前文前文癸", "right": "后文后文"}},
+            {"book": "28", "cell": "28:1:1:2", "u": 2, "group": "jys", "trials": tr, "ctx": {"left": "前文前文自", "right": "后文后文"}},
             {"book": "28", "cell": "28:1:1:3", "u": 3, "group": "jys", "trials": tr}]
     ok, skipped = M.plan(rows, {})
     assert [r["u"] for r, _, _ in ok] == [2, 3] and "搭配矛盾" in skipped[0][1]
