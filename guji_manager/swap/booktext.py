@@ -707,6 +707,17 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
                           and str(r.get("source") or "").strip().lower() != "vision"}
+    if report is not None:
+        # 裁定行的格键（写裁定时的格号）与 u 现在落的旧格号对不上：u 可能绑错格（康熙 03:51:3:22b 之 的确认 u 却是隔壁 23b 正，KX 12-22 查出）。
+        # AI 级的这类行不算依据（只护已落字），记进 report["key_u_mismatch"] 交人核
+        mism = []
+        for u, r in best.items():
+            a = by_u.get(u)
+            m = _CELL_RE.match(str(r.get("cell_key") or "").split(":", 1)[-1]) if a else None
+            if a and m and (a.split(":", 1)[-1] if a.count(":") > 3 else a) != str(r.get("cell_key")).split(":", 1)[-1]:
+                mism.append((r["level"], r.get("cell_key"), a, r.get("value"), r.get("batch")))
+        report["key_u_mismatch"] = mism
+        report["auto"] = set(report.get("auto", set())) | {a for lv_, ck, a, v, b_ in mism if lv_ == "ai" and v}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
@@ -1006,6 +1017,20 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
         if pg in pages_new and (pg, cn) not in n and len(cs) >= 5 and len(real) >= 3:
             out.append(f"{pg}:{cn}（旧 {len(cs)} 格含 {len(real)} 字）")
     return out
+
+
+def delete_allow() -> dict[str, str]:
+    """单格放行删有字格：env GUJI_SWAP_DELETE_OK="18:8:23a=KX 看图确认…;格=依据"。依据必填；只放行点名的格，不等于整体放开删字。"""
+    out: dict[str, str] = {}
+    for part in os.environ.get("GUJI_SWAP_DELETE_OK", "").split(";"):
+        cell, _, why = part.partition("=")
+        if cell.strip() and why.strip():
+            out[cell.strip()] = why.strip()
+    return out
+
+
+def _drop_allowed(items: list[str], allow: dict[str, str]) -> list[str]:
+    return [t for t in items if not any(t.startswith(c) for c in allow)]
 
 
 def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: dict | None = None) -> list[str]:
@@ -1631,7 +1656,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             ochars = {a: x for a, x in _chars(old["char"])}
             for r in rows:
                 o, n = r.get("old"), r.get("new")
-                if o and n and n not in prot_new and ochars.get(o, {}).get("u") in st_u:
+                if o and n and n not in prot_new and ochars.get(o, {}).get("u") in st_u and not re.search(r"\.\d+$", n):
                     prot_new[n] = ochars[o].get("c")
                     stacked_kept.append(f"{o}「{ochars[o].get('c')}」(u{ochars[o].get('u')})")
         if stacked_kept:
@@ -1748,9 +1773,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     ref_chars = pack_ref_chars(export, ws, bk) if (export and ws and merge) else {}
     col_ref_len = pack_col_ref_len(export, ws, bk) if (export and ws and merge) else {}
     lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars, col_ref_len=col_ref_len)
+    _allow = delete_allow()
+    if _allow and merge:
+        lost, lost_soft = _drop_allowed(list(lost), _allow), _drop_allowed(list(lost_soft), _allow)
+        notes.append("单格放行删有字格（依据）：" + "；".join(f"{c}＝{w}" for c, w in _allow.items()))
     if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         _seen = {t.split("（")[0] for t in list(lost) + list(lost_soft)}
-        _orph = [t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen]
+        _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
         if _orph:
             lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
     if lost_soft and merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":

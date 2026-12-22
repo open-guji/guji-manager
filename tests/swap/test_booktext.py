@@ -1357,3 +1357,26 @@ def test_kangxi_04_112_2_23a_final_wen_by_vision_lands_over_book_text_zhang():
     cells = [a for a, _x in bt._chars(old_c)]
     assert hold[cells[0]] == "文" and cells[0] not in rep["auto"]       # 有依据：算
     assert cells[1] in rep["auto"]                                       # 文意放行：不算
+
+
+def test_ai_confirm_with_key_u_mismatch_is_not_evidence():
+    """康熙 03:51:3:22b「之」的看图确认 u 绑到了隔壁 23b（正）：格键与 u 的旧格号对不上，AI 级不算依据（只护已落字），并记 key_u_mismatch。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "ai" and book == "03":
+                return [dict(kind="confirm", unit="cell", u=2, value="之", batch="kx-packok", source="vision",
+                             cell_key="03:1:1:1", ts="1", id="x")], 0, False
+            return [], 0, False
+    old_c = _char({1: "之正"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = i
+    rep: dict = {}
+    bt.load_ai_hold("ws", "03", old_c, client=FakeDC(), report=rep)
+    cells = [a for a, _x in bt._chars(old_c)]
+    assert len(rep["key_u_mismatch"]) == 1 and cells[1] in rep["auto"]
+
+
+def test_delete_allow_parses_cell_and_reason(monkeypatch):
+    monkeypatch.setenv("GUJI_SWAP_DELETE_OK", "18:8:23a=KX 看图确认;bad=;x")
+    assert bt.delete_allow() == {"18:8:23a": "KX 看图确认"}
+    assert bt._drop_allowed(["18:8:23a「丁」", "1:1:1「人」"], bt.delete_allow()) == ["1:1:1「人」"]
