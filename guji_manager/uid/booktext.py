@@ -26,15 +26,21 @@ class BookTextState:
     retired: set[int] = field(default_factory=set)
     # 页 → [(u, box x0y0x1y1 或 None, 字)]
     cells: dict[int, list[tuple[int, tuple | None, str | None]]] = field(default_factory=dict)
+    #: 从 GitHub 取（本机没有仓）时，dev 分支这一章的发号下限；dev 上已发的号 main 里还没有，只看 main 会发出同一个号
+    dev_floor: int = 0
 
     def floor(self) -> int:
         top = max((u for cs in self.cells.values() for u, _, _ in cs), default=0)
-        return max(self.u_max, top, max(self.retired, default=0))
+        return max(self.u_max, top, max(self.retired, default=0), self.dev_floor)
+
+
+class BookTextUnreadable(RuntimeError):
+    """book-text 的 main 或 dev 有一边取不到：发号下限不全，停下，不悄悄只用账或只用一边。"""
 
 
 def from_char(char: dict, cord: dict | None, path: str = "") -> BookTextState:
     box_of = {x["a"]: x["box"] for pg in (cord or {}).get("pages") or [] for x in pg.get("cells") or [] if x.get("box")}
-    st = BookTextState(path=path, u_max=int(char.get("u_max") or 0),
+    st = BookTextState(path=path, u_max=int(char.get("u_max") or 0), dev_floor=int(char.get("_dev_floor") or 0),
                        retired={int(x["u"] if isinstance(x, dict) else x) for x in char.get("u_retired") or []})
     for pg in char.get("pages") or []:
         out = []
@@ -69,12 +75,14 @@ def _cache_dir() -> Path:
     return Path(os.environ.get("GUJI_BOOK_TEXT_CACHE") or Path.home() / ".cache" / "guji" / "book-text")
 
 
-def _fetch(rel: str, timeout: float = 30) -> bytes | None:
-    """取 ``<RAW>/<rel>``：每次先上网取（u_max 要新），成功写缓存；404 → None；网络失败退回缓存（没有也 None）。"""
+def _fetch(rel: str, timeout: float = 30, *, base: str | None = None, strict: bool = False) -> bytes | None:
+    """取 ``<RAW>/<rel>``：每次先上网取（u_max 要新），成功写缓存；404 → None；网络失败退回缓存（没有也 None）。
+
+    ``strict``：网络失败不退缓存，抛 ``BookTextUnreadable``（取 dev 下限用，取不到不能悄悄少一边）。"""
     import urllib.error
     import urllib.request
-    cache = _cache_dir() / rel
-    url = f"{os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{rel}"
+    cache = _cache_dir() / (f"{base.rsplit('/', 1)[-1]}/{rel}" if base else rel)
+    url = f"{base or os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{rel}"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "guji-manager"}), timeout=timeout) as r:
             data = r.read()
@@ -85,12 +93,26 @@ def _fetch(rel: str, timeout: float = 30) -> bytes | None:
     except (urllib.error.URLError, OSError):
         data = None
     if data is None:
+        if strict:
+            raise BookTextUnreadable(f"取不到 {url}（网络失败）：发号下限要同时取 dev 和 main，缺一边就停")
         return cache.read_bytes() if cache.exists() else None
     cache.parent.mkdir(parents=True, exist_ok=True)
     tmp = cache.with_suffix(cache.suffix + ".tmp")
     tmp.write_bytes(data)
     tmp.replace(cache)
     return data
+
+
+def _dev_floor(rel: str) -> int:
+    """同一章在 dev 分支的发号下限（顶层 u_max、最大 u、u_retired 最大）。dev 没有这章返回 0；取不到抛 ``BookTextUnreadable``。
+    ``GUJI_BOOK_TEXT_RAW`` 改了源（测试／镜像）时不另取。"""
+    if os.environ.get("GUJI_BOOK_TEXT_RAW"):
+        return 0
+    base = RAW_BASE.rsplit("/", 1)[0] + "/dev"
+    raw = _fetch(rel, base=base, strict=True)
+    if raw is None:
+        return 0
+    return from_char(json.loads(raw)).floor()
 
 
 def _remote(bid: str, ch: str, edition: str) -> tuple[dict, dict | None, str] | None:
@@ -101,7 +123,9 @@ def _remote(bid: str, ch: str, edition: str) -> tuple[dict, dict | None, str] | 
         if raw is None:
             continue
         kraw = _fetch(f"{d}/{c}.cord.json")
-        return json.loads(raw), (json.loads(kraw) if kraw else None), f"{os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{d}/{c}.char.json"
+        char = json.loads(raw)
+        char["_dev_floor"] = _dev_floor(f"{d}/{c}.char.json")
+        return char, (json.loads(kraw) if kraw else None), f"{os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{d}/{c}.char.json"
     return None
 
 
@@ -125,6 +149,8 @@ def load_raw(book: str, ws: str | None = None, repo: str | None = None,
         kp = d / f"{ch}.cord.json"
         cord = json.loads(kp.read_text(encoding="utf-8")) if kp.exists() else None
         return char, cord, str(cp)
+    except BookTextUnreadable:
+        raise
     except Exception:  # noqa: BLE001 —— 参考不到就照旧只看账（账从 book-text 建的册由 advance 报错）
         return None
 
