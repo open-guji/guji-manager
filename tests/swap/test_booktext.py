@@ -1304,3 +1304,22 @@ def test_orphan_cells_lists_all_16_hs12_real_char_deletes():
     rows += [dict(old="12:5:16b", new="", oc="□", nc="", kind="删", u=999)]
     got = bt.orphan_cells(rows)
     assert len(got) == 16 and all(f"{a}「{c}」" in got for a, c in cells) and not any("□" in g for g in got)
+
+
+def test_later_human_char_beats_earlier_figure_ruling():
+    """殿本 20:76 四格：11-18 ZM 批判 figure，11-19 人裁批写了字——同级取最新 ts，字裁定盖过较早的 figure，不被「figure 保书文」挡住；
+    反过来较晚的 figure 仍盖过较早的字。"""
+    class FakeDC:
+        def __init__(self, fig_ts, char_ts):
+            self.fig_ts, self.char_ts = fig_ts, char_ts
+
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "human" and book == "20":
+                return [dict(kind="figure", unit="cell", u=1, value=None, batch="H-fig", ts=self.fig_ts, id="f1"),
+                        dict(kind="confirm", unit="cell", u=1, value="𧬘", batch="H-web-vol20-020-r12-2026-11-19", ts=self.char_ts, id="c1")], 0, False
+            return [], 0, False
+    old_c = _char({1: "□"})
+    old_c["pages"][0]["columns"][0]["cells"][0]["u"] = 1
+    cell = next(a for a, _x in bt._chars(old_c))
+    assert bt.load_ai_hold("ws", "20", old_c, client=FakeDC("2026-11-18", "2026-11-19")).get(cell) == "𧬘"
+    assert cell not in bt.load_ai_hold("ws", "20", old_c, client=FakeDC("2026-11-20", "2026-11-19"))
