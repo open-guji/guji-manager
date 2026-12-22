@@ -844,7 +844,7 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
 
 
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None,
-               ref_chars: dict[str, str] | None = None):
+               ref_chars: dict[str, str] | None = None, col_ref_len: dict[str, dict] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
     拦下的册记进清单、旧文本不动。``GUJI_SWAP_ALLOW_CHAR_DELETE=1`` 放行。
@@ -933,7 +933,23 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
     def _hole(pg, cl, t):
         mt = re.match(r"^\d+:\d+:(\d+)「", t)       # 半格（行号后带 a/b）的 t 是「…14b「元」」，不匹配
         rs = rows_by_col.get((pg, cl))
-        return bool(mt and rs and int(mt[1]) not in rs)      # 列尾缺格（后面没有格）也算：判不出整理本在不在，宁可误拦（总管 12-22）
+        if not (mt and rs and int(mt[1]) not in rs):          # 列尾缺格（后面没有格）也算：判不出整理本在不在，宁可误拦（总管 12-22）
+            return False
+        return not _col_complete(pg, cl)
+
+    def _col_complete(pg, cl):
+        """收窄放行（CV4 align_ref.col_ref_len）：整理本这一列有整数 n，新包该列格数（含 a/b 半格）≥ n，且该列每个带整理本字的格
+        读字都等于整理本字（□／〓 占位不算不符）——两条都满足才算「整理本该有的字都在」。只看格数会误放：真丢一字、别处多切一格，
+        格数照样够 n。n 为 null、没这页这列的键、没有字段＝判不出，返回 False（仍拦）。"""
+        e = (col_ref_len or {}).get(f"{pg}:{cl}")
+        n = e.get("n") if isinstance(e, dict) else None
+        if not isinstance(n, int) or isinstance(n, bool):
+            return False
+        cells = [(a, x.get("c")) for a, x in _chars(new_char) if (mm := _CELL_RE.match(a)) and mm[1] == pg and mm[2] == cl]
+        if len(cells) < n:
+            return False
+        refs_ = ref_chars or {}
+        return all(rc == c or c in ("□", "〓", "▣") for a, c in cells if (rc := refs_.get(a)))
     hard, soft = [], []
     for pg, cl, t in out:
         m2 = re.match(r"^(\d+):(\d+):(\d+)", t)
@@ -943,6 +959,21 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
         (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw) or _ref_hit(pg, int(cl), rw, oc2)
                   or _hole(pg, cl, t)) else soft).append(t)
     return (hard, soft) if split else hard
+
+
+def pack_col_ref_len(export: Path, ws: Path | None, book: str) -> dict[str, dict]:
+    """产物包 align_ref 页里的 ``col_ref_len``（整理本每列字数，cv 新版才有）：``{"页:列": {n, ...}}``；没有这个键＝空（仍保守拦）。"""
+    out: dict[str, dict] = {}
+    try:
+        plan = json.loads((Path(export).parent / "plan.json").read_text(encoding="utf-8"))
+        d = Path(ws) / "_packs" / plan["pack"] / book / "align_ref"
+        for f in sorted(d.glob("p*.json")):
+            ar = (json.loads(f.read_text(encoding="utf-8")) or {}).get("align_ref") or {}
+            for cl, e in (ar.get("col_ref_len") or {}).items():
+                out[f"{int(ar.get('page', f.stem[1:]))}:{cl}"] = e
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
 
 
 def pack_ref_chars(export: Path, ws: Path | None, book: str) -> dict[str, str]:
@@ -1372,7 +1403,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     except Exception:  # noqa: BLE001 —— 读不到账＝不豁免（照旧拦）
         pass
     ref_chars = pack_ref_chars(export, ws, bk) if (export and ws and merge) else {}
-    lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars)
+    col_ref_len = pack_col_ref_len(export, ws, bk) if (export and ws and merge) else {}
+    lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars, col_ref_len=col_ref_len)
     if lost_soft and merge and not ref_chars and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         # v0.8.78（总管 12-22）：读不到整理本对位数据时，有删格就拦、记待对账（没有整理本的书另记这个原因，交人看）；放行要写 GUJI_SWAP_ALLOW_CHAR_DELETE=1＋理由
         problems.append(f"换包删了 {len(lost_soft)} 个旧格上的字，且读不到整理本对位数据（没有整理本或产物包不可读），核不了是否丢正文；旧文本不动，交人看：" + "；".join(lost_soft[:8]))

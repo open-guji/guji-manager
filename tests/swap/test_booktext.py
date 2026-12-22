@@ -998,3 +998,19 @@ def test_emptied_columns_flags_whole_column_gone():
                                               {"col": 2, "cells": [{"a": f"3:2:{i}", "c": c} for i, c in enumerate("日月盈昃辰宿列張", 1)]}]}]}
     new = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": f"3:1:{i}", "c": c} for i, c in enumerate("天地玄黃宇宙洪荒", 1)]}]}]}
     assert bt.emptied_columns(old, new)
+
+
+def test_lost_chars_col_ref_len_narrows_only_when_count_and_text_match():
+    """CV4 col_ref_len 收窄：n 为整数、新包该列格数≥n、且每格读字＝整理本字才放行；格数够但有格读成别的字（真丢一字、别处多切一格）仍拦；null／没键仍拦。"""
+    def nc(texts):
+        return {"pages": [{"columns": [{"cells": [{"a": f"9:1:{i}", "c": c} for i, c in texts]}]}]}
+    rows = [{"old": "9:1:1", "new": None, "kind": "删", "oc": "一", "nc": None}]
+    new = nc([(2, "術"), (3, "以")])           # 列首缺格（第 1 格没了）
+    ref = {"9:1:2": "術", "9:1:3": "以"}
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref)[0] == ["9:1:1「一」"]                                     # 没字段：拦
+    ok = {"9:1": {"n": 2}}
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len=ok) == ([], ["9:1:1「一」"])               # 够数且字对得上：放行（降到零星）
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len={"9:1": {"n": None}})[0] == ["9:1:1「一」"]   # null：拦
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len={"9:1": {"n": 3}})[0] == ["9:1:1「一」"]      # 格数＜n：拦
+    bad = nc([(2, "術"), (3, "術")])           # 格数够 n，但第 3 格读成了别的字（复制邻字）：仍拦
+    assert bt.lost_chars(rows, bad, split=True, ref_chars=ref, col_ref_len=ok)[0] == ["9:1:1「一」"]
