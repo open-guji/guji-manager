@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.75] - 2026-12-22
+
+> 发版说明（GM2）：PATCH 紧急止血，只带换包暂缓这一项（从 v0.8.74 切，不带 dev 上别的改动）。发版规矩：合 main 后立刻打 tag；tag 读回前不把新版本号当最低版本告诉 Ops。
+
+- 修（紧急，12-22 后汉书「一」格事故）：换包暂缓缺省全书（`GUJI_SWAP_HOLD` 缺省 `*`，设空串＝不暂缓；`书ID:册`、`书ID:*` 照旧）。判断收进 `swap/hold.py`，三条换包落 book-text 的路都拦：标 main 后自动跟进、`guji swap book-text`／`swap run`、`guji land --text-apply`（含 `GUJI_AUTO_LAND_TEXT=1`），统一在 `swap.booktext.do_book` 的换包分支（collect／land-web 落人裁定字不受影响）。拦下时写明原因并记 `<工作区>/reports/_swap_held.tsv`（待对账，`swap main-audit` 也会列出）；手动放行 `guji swap book-text --waive-hold <理由>` 或 `GUJI_SWAP_HOLD_WAIVE=理由`（理由必填）。测试夹具缺省放开暂缓；加 `tests/swap/test_swap_hold.py`。
+
 ## [0.8.74] - 2026-12-22
 
 > 发版说明（GM2）：PATCH 热修，只带自更新跟正式 tag 一项（从 v0.8.73 切）。发版规矩：合 main 后立刻打 tag；tag 读回前不把新版本号当最低版本告诉 Ops。
