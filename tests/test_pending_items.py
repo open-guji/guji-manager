@@ -213,3 +213,29 @@ def test_cli_add_requires_reason(tmp_path):
         run(["pending", "add", "vol04", "1:1:9", "--reason", "不存在", *base])
     run(["pending", "add", "vol04", "1:1:9", "--note", "x", "--reason", "ref_ocr_diff", *base])
     run(["pending", "add", "vol04", "1:1:8", "--note", "x", "--allow-unknown", *base])
+
+
+def test_reconcile_stamps_page_sha_top_level_without_rewriting(tmp_path):
+    """出卡时的页状态戳 `page_sha`（2026-12-22）：新条目带、写在顶层不进 doc；已有条目单为补戳不重写；卡变了（挪格）才换戳。"""
+    s = _store(tmp_path)
+    P.reconcile(s, _cells(("1:1:1", "a"), ("1:1:2", "b")), src="r1", fps={"1:1:1": "f1", "1:1:2": "f2"})   # 老卡：没戳
+    old = {x["cell"]: dict(x) for x in s.items.values()}
+    assert all("page_sha" not in x for x in old.values())
+    st = {"1:1:1": "S1+P", "1:1:2": "S1+P", "1:1:3": "S2@alt3+P"}
+    r = P.reconcile(s, _cells(("1:1:1", "a"), ("1:1:2", "b"), ("1:1:3", "c")), src="r2",
+                    fps={"1:1:1": "f1", "1:1:2": "f2", "1:1:3": "f3"}, stamps=st)
+    assert r["开"] == ["1:1:3"] and r["不变"] == 2 and r["改"] == []          # 老卡没被重写
+    by = {x["cell"]: x for x in s.items.values()}
+    assert by["1:1:1"]["ver"] == 1 and "page_sha" not in by["1:1:1"]
+    assert by["1:1:3"]["page_sha"] == "S2@alt3+P" and "page_sha" not in by["1:1:3"]["doc"]
+    # 卡挪了格（同图 f1 → 1:1:7）：这次本来就要写，戳换成这次的
+    r = P.reconcile(s, _cells(("1:1:7", "a"), ("1:1:2", "b"), ("1:1:3", "c")), src="r3",
+                    fps={"1:1:7": "f1", "1:1:2": "f2", "1:1:3": "f3"}, stamps={**st, "1:1:7": "S3+P"})
+    by = {x["cell"]: x for x in s.items.values()}
+    assert by["1:1:7"]["page_sha"] == "S3+P" and by["1:1:7"]["ver"] == 2
+    # 不给戳：什么都不写；导出单带出戳
+    s2 = _store(tmp_path)
+    P.reconcile(s2, _cells(("2:1:1", "a")), src="r1", fps={"2:1:1": "g"})
+    assert "page_sha" not in next(x for x in s2.items.values() if x["cell"] == "2:1:1")
+    cells = P.export_sheet(s)["cells"]
+    assert {c["cell"]: c.get("page_sha") for c in cells}["1:1:3"] == "S2@alt3+P"

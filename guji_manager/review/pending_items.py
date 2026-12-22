@@ -371,7 +371,8 @@ def _keep_resolved(r: dict, doc: dict, fp: str, fp_reopen: bool = True) -> bool:
 
 def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[str, str] | None = None,
               by: str = "", at: str | None = None, close_missing: bool = True,
-              keep_src: tuple[str, ...] = (), fp_reopen: bool = True, us: dict[str, int] | None = None) -> dict:
+              keep_src: tuple[str, ...] = (), fp_reopen: bool = True, us: dict[str, int] | None = None,
+              stamps: dict[str, str] | None = None) -> dict:
     """机器跑完一轮（或导入旧单）：新单上的每一格对到条目，只动有变化的。
 
     - `us`：{格号: u}（`u_stamp.u_map`，册有字格身份账才给）。给了就**最先按 u 认**（重切、补删字后格号变了也认得上），
@@ -383,6 +384,9 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
     - `close_missing`：开着的条目在新单上没有了 → `closed`（机器放行或不再要人看）。撤下、已裁的不动。
     - `fp_reopen`：False 时已裁条目只因指纹变不重开（指纹只记，换包收尾用：判定信息变不算图变）。
     - `keep_src`：来源以这些前缀开头的条目（如 `human:`、`script:`，人工加的格、手加格）不被机器关掉。
+    - `stamps`：{格号: 出卡时的页状态戳}（`pending_cells` 的 `stamps`，2026-12-22）。写成条目**顶层**键 `page_sha`（同 `u`／`fp`，
+      **不进 doc**、不影响键、去重、指纹）：开新条目时带上；已有条目只在这次本来就要动（挪格、图变、重开）时换成新戳，
+      单为补戳不重写任何条目（已有卡没戳＝投票不带戳，走无戳的老路）。没给戳的格什么都不写。
     返回各项计数与明细。"""
     at = at or now()
     fps = fps or {}
@@ -426,7 +430,8 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
             r = cands[0] if cands else None
         if r is None:
             new = store.put(None, op="open", by=by, at=at, id=new_id(store.text_id, store.chapter, cell, at, src),
-                            cell=cell, fp=fp, state=want, doc=doc, src=src, **({"u": u} if u is not None else {}))
+                            cell=cell, fp=fp, state=want, doc=doc, src=src, **({"u": u} if u is not None else {}),
+                            **({"page_sha": stamps[c.get("cell") or ""]} if stamps and stamps.get(c.get("cell") or "") else {}))
             seen.add(new["id"])
             out["开"].append(cell)
             continue
@@ -484,6 +489,9 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                     if r.get("event"):
                         d2.setdefault("prior", {"id": r["event"]})
                     upd["doc"] = d2
+        if upd and stamps and stamps.get(c.get("cell") or "") and any(o in ops for o in ("move", "fp", "reopen")) \
+                and r.get("page_sha") != stamps[c.get("cell") or ""]:
+            upd["page_sha"] = stamps[c.get("cell") or ""]       # 卡本身变了（挪格／图变／重开）：戳换成这次出卡的；单为补戳不写
         if not upd:
             out["不变"] += 1
             continue
@@ -549,6 +557,8 @@ def export_sheet(store: ItemStore, head: dict | None = None) -> dict:
         c = {"cell": r["cell"], **(r.get("doc") or {}), "id": r["id"], "ver": r["ver"]}
         if r.get("u") is not None:
             c["u"] = r["u"]
+        if r.get("page_sha"):
+            c["page_sha"] = r["page_sha"]
         c.setdefault("review", "human" if r["state"] == "resolved" else "pending")
         cells.append(c)
     doc["cells"] = cells

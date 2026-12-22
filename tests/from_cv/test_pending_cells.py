@@ -125,3 +125,28 @@ def test_head_drift_still_stops_when_page_total_wrong(tmp_path):
 def test_head_drift_empty_when_consistent(tmp_path):
     r = PC.pending_cells(make_products(tmp_path), "vol01", read_patch=patches(tmp_path, {"1:1:2": 10, "1:2:1a": 200}))
     assert r["head_drift"] == []
+
+
+def test_page_stamps_only_when_product_fresh_and_alt_state_matches(tmp_path, monkeypatch):
+    """页状态戳（2026-12-22）：产物新鲜、产物里的 alt_cols 与现行页状态一致才给；否则不给、不报错。"""
+    from guji_manager.uid import source as U
+    prod = make_products(tmp_path)
+    p1 = prod / "vol01" / "seed_admit" / "p0001.json"
+    d = json.loads(p1.read_text(encoding="utf-8"))
+    d["seed_admit"]["alt_cols"] = [2]
+    p1.write_text(json.dumps(d), encoding="utf-8")
+    fresh = {"v": True}
+    sha = {"v": "abc@alt2+pp"}
+    monkeypatch.setattr(U, "chars_fresh", lambda store, book, key: fresh["v"])
+    monkeypatch.setattr(U, "page_cells_sha", lambda book, page, store: sha["v"])
+    assert PC.page_stamps(prod, "vol01", [1]) == {1: "abc@alt2+pp"}
+    sha["v"] = "abc+pp"                                   # 现行页状态不再是备选列：产物按备选列跑的 → 不给
+    assert PC.page_stamps(prod, "vol01", [1]) == {}
+    sha["v"] = "abc@alt2+pp"
+    fresh["v"] = False                                    # 字块不新鲜 → 不给
+    assert PC.page_stamps(prod, "vol01", [1]) == {}
+    fresh["v"] = True
+    assert PC.page_stamps(prod, "vol01", [9]) == {}       # 没有这页产物 → 不给
+    r = PC.pending_cells(prod, "vol01", read_patch=patches(tmp_path, {"1:1:2": 10, "1:2:1a": 200}))
+    assert r["stamps"] == {"1:1:2": "abc@alt2+pp", "1:2:1a": "abc@alt2+pp"}
+    assert all("page_sha" not in c for c in r["cells"])    # 格行不带（进 doc 会让已有卡全被重写）
