@@ -57,6 +57,14 @@ STRIP_W, STRIP_PAD = 480, 42
 CROP_ROWS = 220
 
 
+TABLE_COL_MIN = 100000      # 表格页大列号（col≥100000，CV1 table_cells.md）：表格格不出边框卡
+
+
+def body_windows(res) -> list:
+    """`page_column_windows` 去掉表格格（col≥TABLE_COL_MIN）；正文页结果不变。"""
+    return [w for w in page_column_windows(res) if w.col < TABLE_COL_MIN]
+
+
 def _borders(store: ProductStore, book: str, page: int):
     d = store.read(book, "border_detect", page_key(page), "borders")
     return d.to_result() if d else None
@@ -204,7 +212,7 @@ def headcol_cards(store: ProductStore, book: str, pages: list[int]) -> list[dict
         gcols = {c.col: c for c in (gate.columns if gate else [])}
         ccols = {c.col: c for c in (cells.columns if cells else [])}
         gray = _read_gray(book, pg)     # 量「内边框上方字墨行数」用，一页读一次
-        for win in page_column_windows(res):
+        for win in body_windows(res):
             gc, cc = gcols.get(win.col), ccols.get(win.col)
             # 首字是什么：给人一个「这列第一个字」的参照，好判断有没有被切掉
             first = None
@@ -275,7 +283,7 @@ def colborder_cards(store: ProductStore, book: str, pages: list[int]) -> list[di
         res = _borders(store, book, pg)
         if res is None:
             continue
-        for win in page_column_windows(res):
+        for win in body_windows(res):
             for end in ("top", "bot"):
                 out.append(dict(
                     id=f"colborder:{book}:{pg}:{win.col}:{end}", kind="colborder",
