@@ -450,16 +450,84 @@ def cmd_apply(a) -> int:
     return rc
 
 
+def recheck_cells(cells: list[tuple[str, str]], info: dict[str, set[str]], reads: dict, carve_of, variants) -> list[tuple]:
+    """已放行的多数票／文意格回查（只读）：cells＝[(格号, 放行字)]，info＝{格号: 该格库首位／整理本字／机器字}，用 `majority.hold_reason`
+    的三道拦（看图读法相反、刻形字对、异体形不同）过一遍，→ [(格号, 放行字, 另一字们, 原因)]（只列被拦的）。"""
+    from .feedback.majority import hold_reason
+    out = []
+    for cell, ch in cells:
+        oth = {x for x in info.get(cell, ()) if x and x != ch}
+        why = hold_reason(cell, cell.split(":")[0], ch, oth, reads, carve_of, variants)
+        if why:
+            out.append((cell, ch, "".join(sorted(oth)), why))
+    return out
+
+
+def cmd_recheck(a) -> int:
+    """`near-wenyi recheck <书id> --products <产物根>/<书id> --out <tsv> [--basis wenyi_majority,wenyi_2lu]`（只读）：
+    取中心库里这本书 AI 级文意放行的格（`text_decision` extra.basis），用产物里的库首位（glyph_match 第一候选）、整理本字（align_ref）、
+    机器字（seed_admit）补齐，再过三道拦，列出现在会被拦的格。不写库、不改事件；有人裁覆盖的格跳过。需先 `guji products pack fetch`。"""
+    from .datastore.d1conn import connect
+    from .feedback.majority import existing_vision_reads, registry_variant_pairs
+    from .final_review import pack
+    from .collect import carve_pairs_env
+    if not (a.bookid and a.products and a.out):
+        raise SystemExit("✗ recheck 要 <书id> --products <产物根>/<书id> --out <tsv>")
+    basis = [b for b in (a.basis or "wenyi_majority,wenyi_2lu").split(",") if b]
+    human: set[str] = set()
+    if a.cells:                                    # 本机还没推库的放行格：--cells <tsv>（格号\t放行字）代替查中心库
+        cells = [tuple(x.split("\t")[:2]) for x in Path(a.cells).read_text(encoding="utf-8").splitlines() if x.count("\t") >= 1 and x.split("\t")[0].count(":") == 3]
+        return _recheck_run(a, cells, human)
+    c = connect()
+    like = " or ".join("extra like ?" for _ in basis)
+    rows = c.execute(f"select cell_key, value, ts from text_decision where ws=? and kind='confirm' and level='ai' and ({like})", (a.bookid, *[f"%{b}%" for b in basis])).fetchall()
+    human = {r[0] for r in c.execute("select cell_key from text_decision where ws=? and kind='confirm' and level='human'", (a.bookid,)).fetchall()}
+    latest: dict[str, tuple] = {}
+    for cell, val, ts in rows:
+        if cell not in human and (cell not in latest or ts > latest[cell][1]):
+            latest[cell] = (val, ts)
+    return _recheck_run(a, [(k, v[0]) for k, v in sorted(latest.items())], human)
+
+
+def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
+    from .feedback.majority import existing_vision_reads, registry_variant_pairs
+    from .final_review import pack
+    from .collect import carve_pairs_env
+    info: dict[str, set[str]] = {}
+    byvol: dict[str, list[str]] = collections.defaultdict(list)
+    for cell, _ in cells:
+        byvol[cell.split(":")[0]].append(cell)
+    for vol, ids in sorted(byvol.items()):
+        try:
+            seed, align, _, gm = pack._load_steps(a.products, vol)
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠ {vol} 册产物读不了（{type(e).__name__}），这册 {len(ids)} 格没核（先 guji products pack fetch）", file=sys.stderr)
+            continue
+        smap = {x["id"]: x for pg in seed.values() for col in pg["columns"] for x in col.get("chars", [])}
+        for cell in ids:
+            g = gm.get(cell) or {}
+            cand = [(x.get("char") if isinstance(x, dict) else x[0]) for x in (g.get("candidates") or [])[:1]]
+            info[cell] = {*(cand), (align.get(cell) or {}).get("align_char") or "", (smap.get(cell) or {}).get("char") or ""} - {""}
+    miss = [k for k, _ in cells if not info.get(k)]
+    reads = existing_vision_reads(set(byvol))
+    cc: dict = {}
+    carve_of = lambda v: cc.setdefault(v, carve_pairs_env(book=a.book_name or a.bookid, vol=v))
+    hits = recheck_cells(cells, info, reads, carve_of, registry_variant_pairs())
+    Path(a.out).write_text("格号\t放行字\t另一字们（库首位／整理本／机器）\t原因\n" + "".join("\t".join(h) + "\n" for h in hits), encoding="utf-8")
+    print(f"{a.bookid}：AI 级文意放行 {len(cells)} 格（已剔人裁覆盖 {len(human & {k for k, _ in cells})}），产物里查不到库首位／整理本 {len(miss)} 格，现在会被拦 {len(hits)} 格 → {a.out}（只读，没改任何东西）")
+    return 0
+
+
 def add_parser(sub) -> None:
     p = sub.add_parser("near-wenyi", help="退回待审的形近易混对／文意组格：scan→prep→(三路盲判)→agg→apply 一条龙")
-    p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate"])
+    p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate", "recheck"])
     p.add_argument("bookid", nargs="?", help="scan：书 id")
     p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
-    p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text")
+    p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text")
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
-    p.add_argument("--sync", action="store_true"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
+    p.add_argument("--sync", action="store_true"); p.add_argument("--basis", help="recheck：extra.basis，逗号分隔（缺省 wenyi_majority,wenyi_2lu）"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 
 
 def _cmd(a) -> None:
@@ -467,6 +535,8 @@ def _cmd(a) -> None:
         if not (a.bookid and a.vols and a.vol_width and a.cv and a.out):
             raise SystemExit("✗ scan 要 <书id> --vols --vol-width --cv <cv 仓> --out <目录>")
         sys.exit(cmd_scan(a))
+    if a.action == "recheck":
+        sys.exit(cmd_recheck(a))
     if not a.dir:
         raise SystemExit("✗ 要 --dir <scan 的输出目录>")
     if a.action == "prep":

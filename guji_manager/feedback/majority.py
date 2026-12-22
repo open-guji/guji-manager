@@ -270,6 +270,7 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
         payload = {"v": "confirm", "shape": ch, "level": "ai", "by": "AI文意多数放行", "channel": "llm", "u": u,
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
                    "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
+    payload.update({k: row[k] for k in ("machine", "ref", "cand") if row.get(k)})     # 12-22：带上机器首选／整理本／候选，事后回查刻形、异体形不用再猜（GM3 要求评估，加性字段）
     tgt = EventTarget(step=STEP, unit="cell", key=row["cell"], book=book, anchor=anchor)
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 

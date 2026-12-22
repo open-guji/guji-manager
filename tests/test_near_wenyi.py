@@ -176,3 +176,14 @@ def test_first_apply_of_reads_ledger(tmp_path):
 
 def test_no_apply_books_listed():
     assert {"988g25ri0x", "988g44mdch", "988g89tszv"} == set(N.NO_APPLY_UNTIL_CARVE_CONFIRMED)
+
+
+def test_recheck_cells_lists_variant_carve_and_vision():
+    from guji_manager.feedback import majority as M
+    v = M.registry_variant_pairs()
+    cells = [("04:50:2:6a", "户"), ("04:1:1:1", "户"), ("04:1:1:2", "夫"), ("04:1:1:3", "己")]
+    info = {"04:50:2:6a": {"戸", "尸"}, "04:1:1:1": {"户"}, "04:1:1:2": {"失"}, "04:1:1:3": {"已"}}
+    hits = N.recheck_cells(cells, info, {"04:1:1:3": {"已"}}, lambda vol: {"夫": {"失"}, "失": {"夫"}}, v)
+    got = {h[0]: h[3] for h in hits}
+    assert set(got) == {"04:50:2:6a", "04:1:1:2", "04:1:1:3"}           # 户 与库首位 戸 互为异体；夫失 刻形；己 已有看图读已
+    assert "异体" in got["04:50:2:6a"] and "刻形" in got["04:1:1:2"] and "看图" in got["04:1:1:3"]

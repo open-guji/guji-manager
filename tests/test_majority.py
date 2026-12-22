@@ -165,3 +165,16 @@ def test_release_gate_majority_tier_variant_form(monkeypatch):
     monkeypatch.setattr("guji_manager.feedback.majority.registry_variant_pairs", lambda *a, **k: frozenset({frozenset("己已")}))
     assert "互为异体" in release_gate("己", "已", "", base, {}, carve={})       # 多数字与机器首选互为异体而字形不同 → 不放
     assert release_gate("己", "己", "", base, {}, carve={}) is None              # 同一字形才放
+
+
+def test_variant_pairs_cover_ao_shen_and_event_carries_machine_ref():
+    from guji_manager.feedback import majority as M
+    v = M.registry_variant_pairs()
+    for pair in ("奥奧", "慎愼", "户戸", "户戶"):
+        assert frozenset(pair) in v, pair
+    nocarve = lambda vol: {}
+    for ch, oth in (("奥", {"奧"}), ("慎", {"愼"})):                     # 三国志 07 册慎愼、奥奧：互为异体形不同，须看图
+        assert "互为异体" in M.hold_reason("07:1:1:1", "07", ch, oth, {}, nocarve, v)
+    ev = M.build_event({"book": "04", "cell": "04:1:1:1", "u": 1, "group": "jys", "machine": "戸", "ref": "尸", "cand": "户尸"}, "户", {"户": 3},
+                       batch="B", seq=1, source_rev=None, release=True)
+    assert ev.payload["machine"] == "戸" and ev.payload["ref"] == "尸" and ev.payload["cand"] == "户尸"
