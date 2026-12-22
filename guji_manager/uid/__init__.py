@@ -236,12 +236,21 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     from .ledger import line_id
     book = canon_book(book, root)      # 旧册名（01）按册 yaml 规整成现名（1），不然账里键与 id 两种写法并存
     led = Ledger.load(book, root)
-    bt = BT.load(book) if booktext == "auto" else booktext
-    if booktext == "auto" and bt is None and BT.required(led):
-        raise SystemExit(f"✗ {book} 的账是从 book-text 建的，但找不到这册的 char.json（GUJI_BOOK_TEXT、书 id／章号按册配置，"
-                         "章号两位三位都试过）；不参考 book-text 入账可能发出它已用过的号。设好 GUJI_BOOK_TEXT 或 --book-text <仓> 再跑，"
-                         "确认不要参考就加 --no-book-text")
-    nxt = _Counter(max(led.u_max(), bt.floor() if bt else 0))
+    try:
+        bt = BT.load(book) if booktext == "auto" else booktext
+    except BT.BookTextUnreadable as e:                 # 读不到（网络、5xx、文件坏）≠ 没有这章：停，不发号（12-22 总管令）
+        raise SystemExit(f"✗ {book}：{e}")
+    if booktext == "auto" and bt is None:
+        if BT.required(led):
+            raise SystemExit(f"✗ {book} 的账是从 book-text 建的，但找不到这册的 char.json（GUJI_BOOK_TEXT、书 id／章号按册配置，"
+                             "章号两位三位都试过）；不参考 book-text 入账可能发出它已用过的号。设好 GUJI_BOOK_TEXT 或 --book-text <仓> 再跑，"
+                             "确认不要参考就加 --no-book-text")
+        import sys as _sys
+        print(f"ⓘ {book}：book-text 的 main、dev 都确认没有这册（没出过书文的新书），只看账发号", file=_sys.stderr)
+    elif booktext is None:
+        import sys as _sys
+        print(f"⚠ {book}：--no-book-text／booktext=None，只看账发号（人为跳过 book-text 下限）", file=_sys.stderr)
+    nxt = _Counter(BT.issue_floor(led, bt))
     known = _known_u(led) if bt else set()
     adopted = 0
     todo = sorted(set(pages)) if pages is not None else source.product_pages(store, book)
