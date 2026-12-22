@@ -90,3 +90,39 @@ def test_precheck_check_wires_it_in(env, monkeypatch):
     p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     res = P.check(["23"], {"cv_version": None, "code": None, "glyph_pin": None, "corpus": None}, ws)
     assert any("page_pins 与生成格位表时不一致" in x for x in res["problems"])
+
+
+def test_pins_parsed_once_per_batch_and_no_source_read_without_row_offset(env, monkeypatch):
+    ws, cd = env
+    (ws / "books" / "25.yaml").write_text(
+        "id: '25'\nraw_dir: raw/25\nparams:\n  row_segment:\n    layout_prior: corpus/daizhige/layout_slots.jsonl\n", encoding="utf-8")
+    p = cd / "page_pins.jsonl"
+    p.write_text(p.read_text(encoding="utf-8") + json.dumps({"book": "25", "page": 5, "head": "0250-0008 250-2a h0"}) + "\n",
+                 encoding="utf-8")
+
+    def boom(*a, **k):
+        raise AssertionError("没有 row_offset≠0 的册不该读 daizhige 源")
+    monkeypatch.setattr(L, "_records", boom)
+    L._pins_by_vol.cache_clear()
+    for b in ("23", "24", "25", "23", "25"):
+        problems, warnings = L.check_book(b, ws)
+        assert problems == [] and warnings == []
+    assert L._pins_by_vol.cache_info().misses == 1          # 整批只解析一遍钉位表
+
+
+def test_source_files_read_only_for_offset_pages(env, monkeypatch):
+    ws, cd = env
+    p = cd / "page_pins.jsonl"
+    rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+    rows[0]["row_offset"] = 1
+    p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    for n in ("0100", "0300"):                                                       # 次序上紧邻的前后文件：会读
+        (cd / "daizhige" / f"{n}.jsonl").write_text(json.dumps({"id": f"{n}-0001", "cols": []}) + "\n", encoding="utf-8")
+    for n in ("0001", "0999"):                                                       # 不相邻的无关文件：读了会炸
+        (cd / "daizhige" / f"{n}.jsonl").write_text("this is not json\n", encoding="utf-8")
+    seen = []
+    orig = L._records
+    monkeypatch.setattr(L, "_records", lambda path, mt: (seen.append(Path(path).name), orig(path, mt))[1])
+    problems, warnings = L.check_book("23", ws)
+    assert problems == [] and warnings and "p5" in warnings[0]
+    assert sorted(seen) == ["0100.jsonl", "0250.jsonl", "0300.jsonl"]

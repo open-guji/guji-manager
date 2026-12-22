@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
@@ -22,10 +23,24 @@ from pathlib import Path
 META_NAME = "layout_slots.meta.json"
 
 
+def _mt(path: Path) -> int:
+    return Path(path).stat().st_mtime_ns
+
+
+@functools.lru_cache(maxsize=8)
+def _pins_by_vol(path: str, mtime: int) -> dict[str, list[dict]]:
+    """page_pins.jsonl 只读一遍：{册: [钉位行…]}（按 (路径, mtime) 缓存，整批交单每册不再各读各的）。"""
+    out: dict[str, list[dict]] = {}
+    for ln in Path(path).read_text(encoding="utf-8").splitlines():
+        if ln.strip():
+            p = json.loads(ln)
+            out.setdefault(p.get("book"), []).append(p)
+    return out
+
+
 def pins_sha(vol: str, pins: Path) -> str:
-    lines = sorted(json.dumps(json.loads(ln), ensure_ascii=False, sort_keys=True)
-                   for ln in Path(pins).read_text(encoding="utf-8").splitlines()
-                   if ln.strip() and json.loads(ln).get("book") == vol)
+    rows = _pins_by_vol(str(pins), _mt(pins)).get(vol, [])
+    lines = sorted(json.dumps(p, ensure_ascii=False, sort_keys=True) for p in rows)
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:16]
 
 
@@ -41,39 +56,57 @@ def _layout_prior(book: str) -> str:
     return val if isinstance(val, str) else ""
 
 
+@functools.lru_cache(maxsize=16)
+def _records(path: str, mtime: int) -> list[dict]:
+    from open_guji_cv.utils.daizhige import load_records
+    return list(load_records(Path(path)))
+
+
+@functools.lru_cache(maxsize=4)
+def _table_by_page(path: str, mtime: int) -> dict[tuple, dict[int, dict]]:
+    """格位表按 (册, 页) 归好：{(vol, page): {col: 行}}（按 (路径, mtime) 缓存，大表只解析一遍）。"""
+    out: dict[tuple, dict[int, dict]] = {}
+    for ln in Path(path).read_text(encoding="utf-8").splitlines():
+        if ln.strip():
+            r = json.loads(ln)
+            out.setdefault((r.get("vol"), r.get("page")), {})[r["col"]] = r
+    return out
+
+
 def _stale_offset_pages(vol: str, table: Path, pins: Path) -> list[int] | None:
-    """没有生成记录时的补查：`row_offset≠0` 的页，表里的行与按钉位重生成的不一样的页号；算不出给 None。"""
+    """没有生成记录时的补查：`row_offset≠0` 的页，表里的行与按钉位重生成的不一样的页号；算不出给 None。
+    只读 row_offset≠0 钉位 head 涉及的 daizhige 文件（rid 前缀即文件名）＋文件次序上紧邻的前后各一个
+    （`shifted_pin_rows` 要跨记录取邻页的列）；没有 row_offset≠0 的册什么源文件都不读。"""
+    offs = [p for p in _pins_by_vol(str(pins), _mt(pins)).get(vol, [])
+            if isinstance(p.get("row_offset"), int) and not isinstance(p.get("row_offset"), bool) and p["row_offset"]]
+    if not offs:
+        return []
     try:
         from open_guji_cv.steps.row_segment_pagemap import shifted_pin_rows
-        from open_guji_cv.utils.daizhige import load_records
     except Exception:                                    # noqa: BLE001 —— 老 cv／缺依赖
         return None
     dz = table.parent
+    files = sorted(dz.glob("[0-9][0-9][0-9][0-9].jsonl"))
+    names = [f.stem for f in files]
+    need: set[int] = set()
+    for p in offs:
+        stem = p["head"].split()[0].split("-")[0]
+        if stem not in names:
+            return None
+        k = names.index(stem)
+        need |= {k - 1, k, k + 1}
     recs: dict = {}
-    for f in sorted(dz.glob("[0-9][0-9][0-9][0-9].jsonl")):
-        for r in load_records(f):
+    for k in sorted(n for n in need if 0 <= n < len(files)):
+        for r in _records(str(files[k]), _mt(files[k])):
             recs[r["id"]] = r
-    if not recs:
-        return None
-    want: dict = {}
-    for ln in pins.read_text(encoding="utf-8").splitlines():
-        if not ln.strip():
-            continue
-        p = json.loads(ln)
-        k = p.get("row_offset", 0)
-        if p.get("book") != vol or not isinstance(k, int) or isinstance(k, bool) or not k:
-            continue
+    tab = _table_by_page(str(table), _mt(table))
+    stale = []
+    for p in offs:
         rid, _leaf, side = p["head"].split()
-        want[p["page"]] = {r["col"]: r for r in shifted_pin_rows(recs, rid, int(side[1:]), k, vol, p["page"], 8)}
-    if not want:
-        return []
-    have: dict = {}
-    for ln in table.read_text(encoding="utf-8").splitlines():
-        if ln.strip():
-            r = json.loads(ln)
-            if r.get("vol") == vol and r.get("page") in want:
-                have.setdefault(r["page"], {})[r["col"]] = r
-    return sorted(pg for pg, w in want.items() if have.get(pg, {}) != w)
+        want = {r["col"]: r for r in shifted_pin_rows(recs, rid, int(side[1:]), p["row_offset"], vol, p["page"], 8)}
+        if tab.get((vol, p["page"]), {}) != want:
+            stale.append(p["page"])
+    return sorted(stale)
 
 
 def check_book(book: str, ws: Path | None = None) -> tuple[list[str], list[str]]:
@@ -91,7 +124,7 @@ def check_book(book: str, ws: Path | None = None) -> tuple[list[str], list[str]]
         pins = cdir / "page_pins.jsonl"
         if not table.exists() or not pins.exists():
             return [], []
-        have_vols = {json.loads(ln).get("book") for ln in pins.read_text(encoding="utf-8").splitlines() if ln.strip()}
+        have_vols = set(_pins_by_vol(str(pins), _mt(pins)))
         vol = next((c for c in (book, re.sub(r"^vol", "", book)) if c in have_vols), None)
         if vol is None:                                  # 钉位表里没有本册：不查
             return [], []
