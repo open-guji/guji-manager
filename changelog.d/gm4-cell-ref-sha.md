@@ -1,1 +1,0 @@
-- 新（GM4）：`cell_ref(cell_id, cells_sha=None)`：给了 cells_sha 就只认现行行或账里同页同 sha 的行，对不上报 UidMissing、不回退同号（没入账的备选切法重放包会借到同号主格的 u，后汉书 05:222:7:18b）；不传行为不变，每进程每册提示一次。
