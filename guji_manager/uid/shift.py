@@ -16,7 +16,10 @@ from .match import IOU_MIN, Cell, iou
 
 
 def load_shift_table(path: str | Path, vol: str, book_name: str | None = None) -> dict[int, tuple[float, float]]:
-    out: dict[int, dict] = {}
+    """读平移表 → {页: (dx, dy)}。**一页只许一行**：同页先后换过几次裁切框（如汉书 13:0482b）时，调用方要把平移量合成一行
+    （最早那版旧框左边 − 最新那版新框左边），出现第二行就报错退出，不自动相加也不取最后一行（CV0 12-22）。"""
+    out: dict[int, tuple[float, float]] = {}
+    seen: dict[int, list] = {}
     with open(path, encoding="utf-8") as f:
         rows = [r for r in csv.reader((ln for ln in f if ln.strip() and not ln.startswith("#")), delimiter="\t")]
     if not rows:
@@ -29,23 +32,33 @@ def load_shift_table(path: str | Path, vol: str, book_name: str | None = None) -
         if book_name and "书" in d and d["书"] != book_name:
             continue
         p = int(d.get("页") or d.get("页号"))
-        if "dx" in d and "dy" in d:
-            out[p] = {"dx": float(d["dx"]), "dy": float(d["dy"])}
-            continue
         col = next((k for k in d if k.startswith("左上平移dx,dy")), None)
-        if col and d[col].strip():                 # CV0 已换页-全部-57半叶.tsv：现成的「dx,dy」列
+        if "dx" in d and "dy" in d:
+            v = (float(d["dx"]), float(d["dy"]))
+            old_new = None
+        elif col and d[col].strip():                 # CV0 已换页-全部-57半叶.tsv：现成的「dx,dy」列
             a, b = d[col].split(",")
-            out[p] = {"dx": float(a), "dy": float(b)}
-            continue
-        oc, nc = json.loads(d["旧crop"]), json.loads(d["新crop"])
-        if p in out and "old" in out[p]:
-            out[p]["new"] = nc
+            v = (float(a), float(b))
+            old_new = None
         else:
-            out[p] = {"old": oc, "new": nc}
-    res: dict[int, tuple[float, float]] = {}
-    for p, d in out.items():
-        res[p] = (d["dx"], d["dy"]) if "dx" in d else (float(d["old"][0] - d["new"][0]), float(d["old"][1] - d["new"][1]))
-    return res
+            oc, nc = json.loads(d["旧crop"]), json.loads(d["新crop"])
+            v = (float(oc[0] - nc[0]), float(oc[1] - nc[1]))
+            old_new = (oc, nc)
+        seen.setdefault(p, []).append((v, old_new))
+    dup = {p: x for p, x in seen.items() if len(x) > 1}
+    if dup:
+        msg = []
+        for p, x in sorted(dup.items()):
+            hint = ""
+            if all(o for _, o in x):                  # 有新旧 crop：给出合成值（最早旧左 − 最新新左），让人核过再写成一行
+                oc0, nc1 = x[0][1][0], x[-1][1][1]
+                hint = f"（合成：dx={oc0[0] - nc1[0]:g} dy={oc0[1] - nc1[1]:g}，请核过再合成一行）"
+            msg.append(f"第 {p} 页 {len(x)} 行{hint}")
+        raise SystemExit(f"✗ 平移表 {path} 里册 {vol} 有页出现多行：{'；'.join(msg)}。一页只许一行：同页多次换裁切框要合成 "
+                         "（最早那版旧框左边 − 最新那版新框左边）一行再给，不自动相加、不取最后一行")
+    for p, x in seen.items():
+        out[p] = x[0][0]
+    return out
 
 
 def shifted(prev: list[Cell], dx: float, dy: float) -> list[Cell]:

@@ -1011,3 +1011,27 @@ def test_load_shift_table_both_formats(tmp_path):
                  "汉书\t13\tr1\t2\t0002a\t中缝\t[300, 10, 1, 1]\t[194, 10, 1, 1]\tx\ty\n"
                  "新唐书\t13\tr1\t2\t0002a\t中缝\t[1, 1, 1, 1]\t[2, 2, 1, 1]\tx\ty\n", encoding="utf-8")
     assert load_shift_table(b, "13", "汉书") == {2: (106.0, 0.0)}
+
+
+def test_load_shift_table_duplicate_page_errors(tmp_path):
+    """同页先后换过几次裁切框（汉书 13:0482b）：一页只许一行，出现第二行报错，并给出合成值供核对。"""
+    from guji_manager.uid.shift import load_shift_table
+    f = tmp_path / "c.tsv"
+    f.write_text("书\t册\t页\t旧crop\t新crop\n汉书\t13\t3\t[300, 10, 1, 1]\t[202, 10, 1, 1]\n汉书\t13\t3\t[202, 10, 1, 1]\t[66, 10, 1, 1]\n",
+                 encoding="utf-8")
+    with pytest.raises(SystemExit, match="一页只许一行") as e:
+        load_shift_table(f, "13", "汉书")
+    assert "dx=234" in str(e.value)
+    g = tmp_path / "d.tsv"
+    g.write_text("册\t页\tdx\tdy\n13\t3\t98\t0\n13\t3\t136\t0\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="第 3 页 2 行"):
+        load_shift_table(g, "13")
+
+
+def test_advance_shift_that_does_not_align_errors(fb, monkeypatch):
+    """平移量没让旧框对上新切分（如只给了最后一次的 98、真实是 234）：停，账一行不加。"""
+    led = _shift_scenario(monkeypatch, dx=106.0)
+    n = len(led.lines)
+    with pytest.raises(SystemExit, match="没让旧框对上"):
+        uid.advance(B, FakeStore(), booktext=None, shift={1: (-30.0, 0.0)})
+    assert len(Ledger.load(B).lines) == n

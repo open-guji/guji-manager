@@ -1,0 +1,2 @@
+- `central-gc`：线上单、冻结记录改读 `list_rows`（dataset=proofing／freeze；超 2 MB 的旧整文件仍读 `files`），按 ws＋索引／主键范围分段读，不再 `files LIKE` 整表扫（12-22 中心库防扫表会拒）；新增第 8 条保留规则：book-text 各册 `cord.json` 的 `producers.cv.snapshot` 点名的包、`rev` 对得上的最新包要留，本册没有 cord 的整册留；任何一类引用（线上单、冻结、cord、任务库、bench）读不到 `--apply` 整体拒删。加 `--book-text`。（GM2 12-22，CV0 提的漏保护）
+- `guji uid advance --shift` 平移表一页只许一行（同页多次换框须合成一行，报错时给合成值），平移后旧框反而更对不上新切分时停。

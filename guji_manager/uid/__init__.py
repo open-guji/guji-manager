@@ -287,6 +287,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
     views = 0
     shift_suspect: dict[int, tuple[float, float]] = {}
+    shift_bad: dict[int, tuple] = {}
     for pg in todo:
         if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
             sha = source.cells_sha(store, book, pg)
@@ -312,6 +313,13 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         if not force and (pg, cut.cells_sha) in seen_sha:
             reverted.append(pg)          # 这份切分账里这页早入过、后来又换了新的：现在是在把账退回旧切分（12-22 康熙 03）
         sh = (shift or {}).get(int(pg))
+        if sh and (sh[0] or sh[1]) and _last and not force:
+            from .shift import _matched_frac, shifted as _sft
+            _pv, _ = _prev_cells(_last)
+            f0, f1 = _matched_frac(_pv, cut.cells), _matched_frac(_sft(_pv, *sh), cut.cells)
+            if f1 < 0.5 and f1 <= f0:
+                shift_bad[int(pg)] = (sh, f0, f1)
+                continue
         if sh is None and not force and _last and os.environ.get("GUJI_UID_SKIP_SHIFT_CHECK") != "1":
             from .shift import suspect_shift
             _prev, _ = _prev_cells(_last)
@@ -340,6 +348,10 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             new.append(v)
             led.lines.append(v)
             views += 1
+    if shift_bad:
+        lst = "；".join(f"第 {p} 页 dx={sh[0]:g} dy={sh[1]:g}（平移前配上 {f0:.0%}，平移后 {f1:.0%}）" for p, (sh, f0, f1) in sorted(shift_bad.items())[:12])
+        raise SystemExit(f"✗ {book}：平移表给的平移量没让旧框对上新切分：{lst}。平移的起点要对应账里现行那一版切分（旧 crop＝账里该页切分所用的框），"
+                         "核对是不是同页多次换框没合成、或账里已经是换框后的版本")
     if shift_suspect:
         raise ShiftSuspect(book, shift_suspect)
     BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
