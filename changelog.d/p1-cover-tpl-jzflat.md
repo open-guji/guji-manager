@@ -1,0 +1,1 @@
+- PATCH（12-22，汉书02线）：`seg_check.jz_geo_rows` 卷首题列（row_segment 列 flags 含 `cover_tpl`）不查 JZFLAT：cover_tpl_dp 一字一格，字块被印章噪点连宽不是夹注并格；整册 P1 轮检误挡汉书38:2:2。同页非题列照查（测试 test_jz_geo_rows_skips_cover_tpl_column）。
