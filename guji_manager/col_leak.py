@@ -301,8 +301,8 @@ def rev_has_wide_flag(rev: str | None, thr: dict) -> bool:
         ok = False
         try:
             import subprocess
-            import open_guji_cv
-            root = Path(open_guji_cv.__file__).resolve().parent.parent
+            from ._cv import cv_repo          # 只走 cv 对外接口（_cv 门面），不直接 import open_guji_cv
+            root = cv_repo()
             ok = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", fc, rev], capture_output=True, timeout=20).returncode == 0
         except Exception:      # noqa: BLE001 —— 没有 cv 仓／浅克隆：判不出
             ok = False
