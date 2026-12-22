@@ -228,8 +228,8 @@ def ai_may_override(r: dict) -> bool:
     if r.get("ovr") in (1, True, "1", "true"):
         return True
     try:
-        from open_guji_cv.feedback.events import AI_OVERRIDE_BATCH_PREFIXES
-    except ImportError:
+        from ._cv import AI_OVERRIDE_BATCH_PREFIXES
+    except (ImportError, AttributeError):
         return False
     base = str(r.get("batch") or "").split("~", 1)[0]
     return base.startswith(tuple(AI_OVERRIDE_BATCH_PREFIXES)) or "-codepoint-unify-" in base
