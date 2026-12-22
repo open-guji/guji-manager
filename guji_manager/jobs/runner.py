@@ -1878,7 +1878,8 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                         warned_pre = pre[1]
                 else:
                     warned_pre = None
-                bad = _ml_env_gate(say) or _font_gate(say) or _disk_gate(say, lambda i: db(S.get, i))
+                _cold_lookup[0] = lambda i: db(S.get, i)        # 冷启动缓存清理按单号问任务库
+                bad = _ml_env_gate(say) or _font_gate(say) or _disk_gate(say)
                 if not bad and not (once or only or dry):
                     # 用过 guard 的机器：会话没在守着（本轮快结束、马上冻结）就不领新单（12-17，EXE2 cc-C 领单后中位 5 分钟失联）
                     g_ok, g_why = GD.guard_ok()
@@ -2682,11 +2683,14 @@ def _clean_cold(say, lookup) -> None:
         say(f"清冷启动缓存出错（忽略）：{e}")
 
 
-def _disk_gate(say=print, lookup=None) -> str | None:
+_cold_lookup: list = [None]      # work() 每轮放进来的 单号→job 行 查询（测试里不设＝不清冷启动缓存）
+
+
+def _disk_gate(say=print) -> str | None:
     """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data、bench-cache 缓存，再清 ~/.cache 其余
     可重下的（大的先）；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
-    _clean_cold(say, lookup)
+    _clean_cold(say, _cold_lookup[0])
     try:
         _rotate_worker_log(say)
     except OSError as e:        # noqa: BLE001 —— 截日志失败不碍领单
