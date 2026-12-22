@@ -127,7 +127,9 @@ def reason_of(error: str | None, kind: str | None, src: str | None) -> str:
     if kind == "split":
         return "split"
     if kind == "banxin" and src == "cut":
-        return "banxin_by_cut"
+        # 切字兜底判版心：「版心并进了这一列」＝窗口把版心和旁边的正文列并成一列（三国志 13:105，列宽 1.63 倍），正文被丢，算真漏；
+        # 其余是纯版心列（窗口只有版心），外面没有本页的字
+        return "banxin_merged" if "并进" in e else "banxin_by_cut"
     if "弹性 DP 无解" in e:
         return "dp_fail"
     if "未过交接闸" in e:
@@ -177,6 +179,9 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
         if is_exempt(kind, src):
             continue
         row = {"列": k, "原因": reason_of(err[k], kind, src), "类型": f"{kind or '-'}/{src or '-'}"}
+        inner = k + 1 if k == min(nch) else (k - 1 if k == max(nch) else None)       # 最外列的内侧邻列
+        if row["原因"] != "banxin_merged" and inner in geom and (geom[inner].get("col_kind") == "banxin"):
+            row["原因"] = "neighbor_leaf"          # 版心外侧的列是相邻半叶漏进页图的字，不是本页的列（汉书 13:17、三国志 10:6）
         left_text = sum(1 for j in text_cols if j > k)
         if err[k] and left_text:
             interior.append({**row, "左侧正文列": left_text})
@@ -291,7 +296,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
         if r["uncovered"] and r["n_text_cols"] == 0:
             out["zero_cell_ink_pages"].append(pg)           # 整页没有一个正文列，而原图有正文量级的墨（14:141 型）
         for x in r["uncovered"]:
-            if x["原因"] == "banxin_by_cut":
+            if x["原因"] in ("banxin_by_cut", "neighbor_leaf"):
                 out["banxin_by_cut"].append({"页": pg, **x})
     return out
 
@@ -312,13 +317,13 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{name}", "value": value, "n": n, "window": "vol", "unit": "count",
                 "quality": q, "src": src, "detail": detail}
 
-    body_unc = [x for x in res["uncovered_cols"] if x["原因"] != "banxin_by_cut"]
+    body_unc = [x for x in res["uncovered_cols"] if x["原因"] not in ("banxin_by_cut", "neighbor_leaf")]
 
     def keys(rows, cap=20):
         return {"cols": [f"{x['页']}:{x['列']}" for x in rows[:cap]], "reasons": sorted({x["原因"] for x in rows})}
 
     return [
-        # 切字兜底判成版心的列（banxin_by_cut）单独计在 BANXIN_BY_CUT_COLS：三国志版心「欽定四庫全書」列墨很浓，混进来会冲掉真漏列的信号
+        # 切字兜底判成纯版心的列（banxin_by_cut）、版心外侧相邻半叶的字（neighbor_leaf）单独计在 BANXIN_BY_CUT_COLS；并进正文的版心窗口（banxin_merged）算真漏留在本指标：三国志版心「欽定四庫全書」列墨很浓，混进来会冲掉真漏列的信号
         line("UNCOVERED_INK_COLS", len(body_unc), keys(body_unc), True),
         line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, True),
         line("INTERIOR_ZERO_COLS", len(res["interior_zero_cols"]), keys(res["interior_zero_cols"])),

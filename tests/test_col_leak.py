@@ -194,3 +194,25 @@ def test_edge_strip_metric_line(tmp_path):
     r = CL.check_pack(d, _img(_strip_canvas({2, 3, 4, 5, 6, 7, 8})))
     ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z")}
     assert ln["EDGE_STRIP_PAGES"]["value"] == 1 and ln["EDGE_STRIP_PAGES"]["detail"]["pages"] == ["1左"]
+
+
+def test_banxin_merged_is_true_miss_pure_banxin_and_neighbor_leaf_are_not(tmp_path):
+    """三国志 13:105：切字兜底判版心，「版心并进了这一列」＝正文被并进版心窗口丢了（真漏）；纯版心列与版心外侧相邻半叶的字不算。"""
+    banxin = ("banxin", "cut")
+    pure = "未过交接闸: non_body_column：…列宽 130px 是本页中位 194px 的 0.67 倍、列图里有鱼尾，这一列是版心"
+    merged = "未过交接闸: non_body_column：…列宽 323px 是本页中位 198px 的 1.63 倍、列图里有鱼尾，版心并进了这一列"
+    cv = _text_canvas({1, 2, 3, 4, 5, 6, 7, 8})          # 8 列都有墨
+    d = _pack(tmp_path, {c: 20 for c in range(1, 8)}, {8: merged}, {8: banxin}, name="m")
+    r = CL.check_pack(d, _img(cv))
+    assert [(x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(8, "banxin_merged")]
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z")}
+    assert ln["UNCOVERED_INK_COLS"]["value"] == 1 and ln["BANXIN_BY_CUT_COLS"]["value"] == 0
+    d = _pack(tmp_path, {c: 20 for c in range(1, 8)}, {8: pure}, {8: banxin}, name="p")
+    r = CL.check_pack(d, _img(cv))
+    assert [(x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(8, "banxin_by_cut")]
+    # 最外列（col 1）0 格、内侧邻列（col 2）是版心：版心外侧是邻叶的字
+    d = _pack(tmp_path, {c: 20 for c in range(3, 9)}, {1: "未过交接闸: x"}, {2: ("banxin", "layout")}, name="n")
+    r = CL.check_pack(d, _img(cv))
+    assert [(x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(1, "neighbor_leaf")]
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z")}
+    assert ln["UNCOVERED_INK_COLS"]["value"] == 0 and ln["BANXIN_BY_CUT_COLS"]["value"] == 1
