@@ -240,8 +240,9 @@ def main(argv=None) -> int:
             char_doc = new[f"{a.chapter}.char.json"]
             ann_path = Path(a.out) / f"{a.chapter}.annotation.json"
             old_ann = json.loads(ann_path.read_text(encoding="utf-8")) if ann_path.exists() else None    # 输出目录里已有的标注层：人写的条目（source=human:*）重导不丢
+            ruled = {k.rsplit(".", 1)[0] for k in srul}      # 叠格上有确认的整格 id：圈读数分低也进标注层
             ann = ae.build(char_doc, ae.read_frames(ProductStore(products) if products else ProductStore(), a.book,
-                                                    [p["page"] for p in char_doc["pages"]]), old_doc=old_ann)
+                                                    [p["page"] for p in char_doc["pages"]], ruled), old_doc=old_ann)
             wrote = ae.write(Path(a.out) / f"{a.chapter}.annotation.json", ann)
             if wrote:
                 print(f"   标注层：{len(ann['annotations'])} 条（圈 {sum(x['kind'] == 'circle' for x in ann['annotations'])}、"

@@ -230,3 +230,13 @@ def test_char_review_slot_regex_accepts_stack():
     from guji_manager.review_pages import char_review
     src = inspect.getsource(char_review.cmd_ingest)
     assert src.count("(?:\\.[1-9])?") >= 2        # 确认与「不对」两处都认 .n
+
+
+def test_low_score_circle_enters_annotation_only_when_confirmed(store):
+    """圈读数分低于 0.6 不进标注层；该圈（叠格）已有人／看图确认的，进。"""
+    from guji_manager._cv import page_key, read_view
+    from guji_manager.output.annotation_export import frames_of
+    r = _mark_ring(store, {**RING, "score": 0.55})
+    chars = read_view(store, BOOK, "cell_shrink", page_key(PAGE), "char_index")
+    assert not any(f["kind"] == "circle" for f in frames_of(chars))
+    assert any(f["kind"] == "circle" and r.id in f["cells"] for f in frames_of(chars, {r.id}))
