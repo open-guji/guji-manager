@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4）：备选切法（alt_cut）列读备选那份：待审卡现算候选的左右文（`cands_attach` 邻字）、gold v2_align、collation_report、eval/quality、glyph_diff/vis_queue 的字框、cell_image 的 char 框，原先按格 id 读主切法，备选列里同号不是同一格（脉经 4 的 35 列、三国志 01 的 5 列）；新增 `alt_cut.alt_product`。

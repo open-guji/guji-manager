@@ -192,7 +192,8 @@ def crop_cell_by_key(key: str, page_img: np.ndarray, *, store=None, ctx: int = 0
     store = store or ProductStore()
     if box == "char":
         from .._cv import chars_PageChars as PageChars  # noqa: F401
-        chars = store.read(book, "cell_shrink", page_key(page), "char_index")
+        from .._cv import read_view as _read_view      # alt_cut：备选列读备选那份（CV4 12-22）
+        chars = _read_view(store, book, "cell_shrink", page_key(page), "char_index")
         if chars is None:
             return None
         own, near = char_boxes(chars, key, ctx)

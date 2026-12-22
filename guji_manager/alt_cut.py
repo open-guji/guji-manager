@@ -155,3 +155,16 @@ def align_for_seed(seed: dict, align: dict | None) -> dict | None:
                    [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
                     if ids.get(col_of(c["id"])) == aid]
     return out
+
+
+def alt_product(book: str, ctx, kind_id: str, page: int):
+    """本页产物，改用备选切法（alt_cut）的列换成备选那份：``ctx.product`` 给的是主切法，备选列里同号的 alt 格和主切法格不是同一格
+    （脉经 4 有 35 列序列不同，三国志 01 有 5 列），按格 id 取邻字会取到别格的（CV4 12-22）。列号读收尾产物（char_decide／seed_admit 的
+    ``alt_cols``，退回 align_ref），不是 ``AltView`` 那样只看 align_ref（``alt_select=admit`` 的册 align_ref 里没有）。"""
+    from ._cv import alt_cols_of, alt_ids_of, alt_view_view
+    obj = ctx.product(kind_id, page)
+    try:
+        cols = alt_cols_of(book, page, getattr(ctx, "store", None))
+    except Exception:  # noqa: BLE001 —— 读不到收尾产物＝没有备选列（同没换列的页）
+        cols = ()
+    return alt_view_view(obj, kind_id, cols, alt_ids_of(cols)) if cols and obj is not None else obj

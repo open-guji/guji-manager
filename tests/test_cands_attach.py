@@ -141,3 +141,18 @@ def test_iron_near_pair_without_ref_or_guard_and_by_demoted_from():
     assert RS.classify(c2, RS.Context()) == R.NEAR_FORM_GUARD                                   # 疑问码缺失，靠 demoted_from.by
     c3 = RS.Cell(id="b:1:1:1", char="甲", ref=None, doubts=[], evidence={"demoted_from": {"by": "witness3"}})
     assert RS.classify(c3, RS.Context()) != R.NEAR_FORM_GUARD
+
+
+def test_alt_product_applies_alt_view_for_alt_cols(monkeypatch):
+    """备选列（char_decide.alt_cols）的 glyph_match／context_decision 读备选那份；没有备选列原样。"""
+    import guji_manager._cv as cvm
+    from guji_manager import alt_cut
+    seen = []
+    class Ctx:
+        store = "S"
+        def product(self, kind, page): return f"{kind}@{page}"
+    monkeypatch.setattr(cvm, "alt_cols_of", lambda book, page, store=None: {10} if page == 4 else frozenset(), raising=False)
+    monkeypatch.setattr(cvm, "alt_ids_of", lambda cols: {c: "a1" for c in cols}, raising=False)
+    monkeypatch.setattr(cvm, "alt_view_view", lambda obj, kind, cols, ids: seen.append((obj, kind, set(cols), ids)) or f"view({obj})", raising=False)
+    assert alt_cut.alt_product("b", Ctx(), "glyph_match", 4) == "view(glyph_match@4)" and seen[0][2] == {10}
+    assert alt_cut.alt_product("b", Ctx(), "glyph_match", 5) == "glyph_match@5"

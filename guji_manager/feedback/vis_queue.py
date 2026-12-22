@@ -124,7 +124,8 @@ def collect(ctx_pages: Iterable[tuple[object, Iterable[int] | None]], store=None
                     continue
                 if crec is None:
                     try:
-                        chars = ctx.product("char_index", page)
+                        from ..alt_cut import alt_product
+                        chars = alt_product(ctx.book.id, ctx, "char_index", page)      # 备选列读备选那份（CV4 12-22）
                         crec = {r.id: r for cc in chars.columns for r in cc.chars}
                         raw = ctx.raw_page(page) if p.patch == "raw" else None
                     except Exception:  # noqa: BLE001 —— 这页字框／原图读不到：各格记 patch_missing，不挡别页
