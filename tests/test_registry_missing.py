@@ -33,3 +33,26 @@ def test_drop_missing_passed_and_old_cv_still_runs():
         rewrite_registry(lambda: {}, argparse.Namespace(drop_missing=True))
     with pytest.raises(RuntimeError):                       # 别的 RuntimeError 不吞
         rewrite_registry(lambda **k: (_ for _ in ()).throw(RuntimeError("别的")), argparse.Namespace(drop_missing=False))
+
+
+def test_rulings_dir_missing_is_not_zero(tmp_path, monkeypatch, capsys):
+    """文意裁定在中心库 ctx_ruling 表，本机 feedback/rulings 没拉下来而库里这册有裁定：不能当 0 条放行（12-22）。"""
+    from types import SimpleNamespace
+    from guji_manager import collect as C
+    d = tmp_path / "main" / "99k3i35yww" / "feedback" / "rulings"
+    st = SimpleNamespace(log=SimpleNamespace(events_dir=d))
+    monkeypatch.setattr(C, "_central_ruling_rows", lambda ws, book: 1)
+    with pytest.raises(SystemExit, match="没有文意裁定文件"):
+        C._rulings_dir_check(st, "4")
+    monkeypatch.setattr(C, "_central_ruling_rows", lambda ws, book: 0)          # 库里确实没有：照常
+    C._rulings_dir_check(st, "4")
+    monkeypatch.setattr(C, "_central_ruling_rows", lambda ws, book: None)       # 问不到：只警告
+    C._rulings_dir_check(st, "4")
+    assert "按 0 条算" in capsys.readouterr().err
+    monkeypatch.setenv("GUJI_RULINGS_OPTIONAL", "1")
+    monkeypatch.setattr(C, "_central_ruling_rows", lambda ws, book: 1)
+    C._rulings_dir_check(st, "4")
+    d.mkdir(parents=True)
+    (d / "x.jsonl").write_text("{}\n")
+    monkeypatch.delenv("GUJI_RULINGS_OPTIONAL")
+    C._rulings_dir_check(st, "4")                                                # 目录有文件：不查库
