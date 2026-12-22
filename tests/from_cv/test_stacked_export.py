@@ -240,3 +240,16 @@ def test_low_score_circle_enters_annotation_only_when_confirmed(store):
     chars = read_view(store, BOOK, "cell_shrink", page_key(PAGE), "char_index")
     assert not any(f["kind"] == "circle" for f in frames_of(chars))
     assert any(f["kind"] == "circle" and r.id in f["cells"] for f in frames_of(chars, {r.id}))
+
+
+def test_pending_cells_skip_ruled_stack_layers(store):
+    from guji_manager.feedback.pending_cells import expand_stacks
+    from guji_manager.stacked import StackRuling
+    r = _mark_ring(store)
+    cell = r.id.split(":", 1)[1]
+    rows = [{"cell": cell, "review": "pending"}]
+    ruled = lambda k: StackRuling("x", "ai", "vision", "t", "b")        # noqa: E731
+    half = expand_stacks(rows, store, BOOK, {f"{BOOK}:{cell}.1": ruled(1)})
+    assert [x["cell"] for x in half] == [f"{cell}.2"]
+    full = expand_stacks(rows, store, BOOK, {f"{BOOK}:{cell}.1": ruled(1), f"{BOOK}:{cell}.2": ruled(2)})
+    assert full == []
