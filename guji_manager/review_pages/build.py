@@ -323,9 +323,11 @@ def trad_table() -> dict[str, list[str]]:
 def build(page_type: str, items: list[dict], book: str, out, per_page: int | None = None, k: int = 5,
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
           include_labeled: bool = False, box: int | None = None, rest_ok: bool = True, next_ok: bool = False,
-          fonts: list[str] | None = None, ink_fit: bool | None = None, allow_missing_u: bool = False) -> dict:
+          fonts: list[str] | None = None, ink_fit: bool | None = None, allow_missing_u: bool = False, need_click: bool = False) -> dict:
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
     rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。
+    need_click（char_card，1.7.0）：没点的卡不算回答，页头显示还剩几张卡、按钮改「保存」、不写「其余记对」的页文档；
+    与 rest_ok=False（难认字页）同时给时以难认字页为准（那边一格一卡、本来就没点不算）。
     allow_missing_u（char_card）：册有字格身份账而有格查不到 u 时照出页（缺 u 的格点选不带 u）；缺省拒出页，见 stamp_u。
     ink_fit：256×256 的字形库存图显示时按墨迹外框放大撑满并标原始比例（_common.js inkFit）；None 按页型缺省（INK_FIT_PAGES）。"""
     pt = get(page_type)
@@ -365,9 +367,9 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
                 x["nb_imgs"] = [dict(n, img=embed(n["img"])) for n in r["nb_imgs"] if n.get("img")]
             return x
         rows = [_row(r) for r in items]
-        cs = cards_mod.build_cards(rows, k, solo=not rest_ok)
+        cs = cards_mod.build_cards(rows, k, solo=not rest_ok, need_click=bool(need_click and rest_ok))
         pp = per_page or (24 if not rest_ok else 8)
-        data = {"book": book, "per_page": pp, "cards": cs, "n_cells": sum(c["n"] for c in cs), "rest_ok": rest_ok, "next_ok": bool(next_ok and not rest_ok),
+        data = {"book": book, "per_page": pp, "cards": cs, "n_cells": sum(c["n"] for c in cs), "rest_ok": rest_ok, "need_click": bool(need_click and rest_ok), "next_ok": bool(next_ok and not rest_ok),
                 "n_excluded": n0 - len(items)}
         if fonts:   # 本页用到的字子集化内嵌（1.5.1）；字体都没有的字页上显示码位，不留空白
             font_css, nofont = font_subset_css({"cards": cs}, fonts)

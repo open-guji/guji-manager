@@ -23,7 +23,7 @@ from pathlib import Path
 from .land_web import (_d1, _git, _landable_voter, bt_dir, book_names, current_items, latest_votes, partial_clone, sparse_vols,
                        u_index, vol_stem, ws_of)
 from .output import annotation_export as ae
-from .output.annotation_merge import apply_decisions, decisions_from_votes
+from .output.annotation_merge import apply_decisions, decisions_from_votes, flat_cells, preserve_human
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .voter import voter_by
@@ -140,6 +140,51 @@ def run(text_id: str, *, apply: bool = False, vols: set[str] | None = None, root
     return res
 
 
+def import_export(text_id: str, vol: str, export_dir: Path, *, apply: bool = False,
+                  root: Path = Path.home() / "land-web", book_text_url: str | None = None) -> dict:
+    """cv 重新找框后的标注层（导出目录里的 NNN.annotation.json）→ book-text 标注层。人写的条目带回（人＞cv）。
+    只在导出的 char 与 book-text 现行 char 同格同 u 时用（字格没变，只补标注）；格号变了的走 swap。"""
+    from .textid import require_text_id
+    text_id = require_text_id(text_id, what="书 ID")
+    wt = partial_clone(root / "book-text", book_text_url or "https://github.com/open-guji/book-text")
+    d = bt_dir(text_id)
+    all_names = [Path(n).name[:-len(".char.json")] for n in _git(wt, "ls-tree", "--name-only", "HEAD", d + "/").split() if n.endswith(".char.json")]
+    s = vol_stem(all_names, vol)
+    if not s:
+        return {"status": "book-text 没有这一册"}
+    sparse_vols(wt, text_id, [], [s])
+    char = json.loads((wt / d / f"{s}.char.json").read_text(encoding="utf-8"))
+    ann_p = wt / d / f"{s}.annotation.json"
+    old = json.loads(ann_p.read_text(encoding="utf-8")) if ann_p.exists() else None
+    exp_ann = json.loads(next(Path(export_dir).glob("*.annotation.json")).read_text(encoding="utf-8"))
+    exp_char = json.loads(next(Path(export_dir).glob("*.char.json")).read_text(encoding="utf-8"))
+    ku = lambda c: [(x.get("a"), x.get("u")) for x in flat_cells(c)]
+    if ku(char) != ku(exp_char):
+        return {"status": "字格与导出不同（要走 swap 换格）", "book_text_cells": len(ku(char)), "export_cells": len(ku(exp_char))}
+    new, rep = preserve_human(exp_ann, old, char)
+    res = {"vol": vol, "old_entries": len((old or {}).get("annotations", [])) if old else 0,
+           "new_entries": len((new or {}).get("annotations", [])) if new else 0, **rep}
+    if new == old:
+        return {**res, "status": "无变化"}
+    check = _bt_check(wt)
+    if new is not None and check:
+        bad = check(char, new)
+        if bad:
+            return {**res, "status": "F-OV-21 不过，不写", "problems": [str(x) for x in bad[:5]]}
+    if not apply:
+        return {**res, "status": "待写"}
+    ae.write(ann_p, new)
+    idx_p = wt / d / "index.json"
+    idx = json.loads(idx_p.read_text(encoding="utf-8"))
+    for c in idx.get("chapters", []):
+        if str(c.get("file")) == s:
+            c["annotation_file"] = ann_p.name
+    idx_p.write_text(json.dumps(idx, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    res["pushed"] = commit_push(wt, [str(idx_p.relative_to(wt)), str(ann_p.relative_to(wt))],
+                                f"{text_id} {vol} 标注层：cv 重新识别圈／书名框（只补标注，字格不变）")
+    return {**res, "status": "已写"}
+
+
 def add_parser(sub) -> None:
     p = sub.add_parser("fmt-land", help="网站判字卡「字外的框」票 → book-text 标注层（人＞cv；缺省干跑）")
     p.add_argument("text_id", help="书 ID（如 988mhdsvsz）")
@@ -147,9 +192,16 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名）")
     p.add_argument("--ws", default=None, help="中心库工作区（缺省＝书 ID）")
     p.add_argument("--root", default=str(Path.home() / "land-web"), help="book-text 部分克隆放哪（与 land-web 共用）")
+    p.add_argument("--from-export", default=None, help="导入 cv 导出目录里的标注层（需同时给 --vols 一个册；字格须与 book-text 一致）")
 
 
 def cmd_fmt_land(a) -> int:
+    if getattr(a, "from_export", None):
+        if not a.vols or len(a.vols) != 1:
+            raise SystemExit("--from-export 要配 --vols <一个册>")
+        res = import_export(a.text_id, a.vols[0], Path(a.from_export), apply=a.apply, root=Path(a.root))
+        print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
+        return 1 if str(res.get("status", "")).startswith("F-OV") else 0
     res = run(a.text_id, apply=a.apply, vols=set(a.vols) if a.vols else None, root=Path(a.root), ws=a.ws)
     print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
     bad = [v for v in res.get("vols", {}).values() if str(v.get("status", "")).startswith("F-OV")]

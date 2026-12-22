@@ -13,8 +13,9 @@
 输出（-o 目录）：
   crops/<册>-u<u>.png   单字图：目标字框 +ext 画红框，同列上下各一邻格框（有则带），页图原图 1 倍
   拼图.png              全部单字图按清单顺序铺成网格（--cols 列），序号对 items.tsv 的「拼图序」；--per-sheet N 则分成 拼图-01.png…（items.tsv「拼图页」列）
+  clean/<册>-u<u>.png   干净单字图：只裁字框内（不外扩、不画框、不带邻格），给 `guji text cluster` 嵌 r5 向量用
   items.tsv             清单各列＋ key、页、机器首选（glyph_match 首选）、ref（align_ref 的 align_char）、页图sha、
-                        bbox、裁图、拼图序、字框外墨、自检、备注
+                        bbox、裁图、净图、拼图序、字框外墨、自检、备注
 
 需要：/opt/guji-venv（guji_manager、open_guji_cv、cv2）、GUJI 数据令牌与 NEON_DATABASE_URL（gsecrets 导出）、
 -w／GUJI_WORKSPACE 指向含 workspace.yaml 的目录（取产物包用；都不给就按 --ws 临时造一个）。产物包缓存在 GM3_CACHE（缺省 /tmp/gm3_cache）下按 --ws 分目录。
@@ -126,6 +127,7 @@ def run(argv: list[str]) -> int:
         os.environ["GUJI_WORKSPACE"] = str(tmp)
     cv2, np, cli_source, S, packs, crop_cell, to_tl_box = _env()
     (outd / "crops").mkdir(parents=True, exist_ok=True)
+    (outd / "clean").mkdir(parents=True, exist_ok=True)
     cache = Path(os.environ.get("GM3_CACHE", "/tmp/gm3_cache"))
     (cache / "pages").mkdir(parents=True, exist_ok=True)
     src = cli_source._src()
@@ -155,7 +157,7 @@ def run(argv: list[str]) -> int:
     for x in items:
         note = [x["_note"]] if x.get("_note") else []
         x.update({"key": x.get("_key", ""), "页": "", "机器首选": "", "ref": "", "页图sha": "", "bbox": "",
-                  "裁图": "", "拼图序": "", "拼图页": "", "字框外墨(上下左右)": "", "自检": ""})
+                  "裁图": "", "净图": "", "拼图序": "", "拼图页": "", "字框外墨(上下左右)": "", "自检": ""})
         key = x.get("_key")
         if not key:
             x["备注"] = "；".join(note)
@@ -211,7 +213,9 @@ def run(argv: list[str]) -> int:
         ink = g < 110
         ring = [ink[max(0, b0 - 3):b0, a0:a1].mean() if b0 > 0 else 0, ink[b1:b1 + 3, a0:a1].mean(),
                 ink[b0:b1, max(0, a0 - 3):a0].mean() if a0 > 0 else 0, ink[b0:b1, a1:a1 + 3].mean()]
-        x.update({"页图sha": sha, "bbox": str(bb), "裁图": fn,
+        fc = f"clean/{x['_vol']}-u{x['_u']}.png"
+        cv2.imwrite(str(outd / fc), im[max(0, b0):b1, max(0, a0):a1])
+        x.update({"页图sha": sha, "bbox": str(bb), "裁图": fn, "净图": fc,
                   "字框外墨(上下左右)": str([round(float(v), 2) for v in ring]),
                   "自检": "疑被框切" if max(ring) > 0.15 else "待目视"})
         x["备注"] = "；".join(note)
@@ -248,7 +252,7 @@ def run(argv: list[str]) -> int:
             cv2.imwrite(str(outd / (chunk[0][0]["拼图页"])), sheet)
 
     base = [h for h in hdr]
-    extra = ["key", "页", "机器首选", "ref", "页图sha", "bbox", "裁图", "拼图序", "拼图页", "字框外墨(上下左右)", "自检", "备注"]
+    extra = ["key", "页", "机器首选", "ref", "页图sha", "bbox", "裁图", "净图", "拼图序", "拼图页", "字框外墨(上下左右)", "自检", "备注"]
     cols_ = list(dict.fromkeys(base + extra))
     with open(outd / "items.tsv", "w", encoding="utf-8") as fo:
         fo.write("\t".join(cols_) + "\n")

@@ -535,6 +535,8 @@ def _catch_up(src, ws: str, tmp: Path, cache, bucket: str, rev: int, extra: set[
 
 #: 增量拉（只取基准 rev 之后库里改了的文件，11-18）：设 1 退回整拉（每次都读整个工作区的清单和文件）
 FULL_PULL_ENV = "GUJI_DB_FULL_PULL"
+#: 设 1：``--force`` 也整拉（缺省 ``--force`` 在排除前缀不变时只还原本机改了的文件＋取 rev 之后的改动）
+FORCE_FULL_ENV = "GUJI_DB_FORCE_FULL"
 #: 变更记录超过这么多条、或要取的文件超过这么多个，就整拉（按路径分批取省不了多少）
 INCR_MAX_CHANGES = 20000
 INCR_MAX_FILES = 400
@@ -651,18 +653,24 @@ def _patch_lines(src, ws: str, need: dict[str, dict], base: dict[str, str], keys
 
 def _materialize_delta(src, ws: str, tmp: Path, cache, bucket: str, base: dict[str, str], rev: int, *,
                        reuse=None, extra: set[str] = frozenset(), want_patch=lambda name: True,
-                       retries: int = 3):
+                       retries: int = 3, exclude: tuple[str, ...] = ()):
     """``_materialize`` 的增量版：只把基准 ``rev`` 之后库里改了的文件（加上 ``extra``，库里现在的版本）还原到 ``tmp``，
     库里清单由 ``base`` 加这些改动算出。返回 (rev, 库里清单, 统计)；不能增量就回 None（调用方整拉）。"""
     from .materialize import MaterializeError, _rows, _safe, _texts
     prefixes = (WS_YAML,) + SCOPE
     sel = lambda p: p.startswith(prefixes)          # noqa: E731
+    if exclude and any(x.startswith(GS) or GS.startswith(x) or x.startswith(WS_YAML) for x in exclude):
+        return None                                   # 排除前缀碰到字形库／工作区配置：刻例图改动不按路径分，整拉
+    skip = (lambda p: p.startswith(exclude)) if exclude else (lambda p: False)   # noqa: E731
     for _ in range(retries):
         r0 = src.status()
         d = _remote_delta(src, ws, rev, extra)
         if d is None:
             return None
         changed, inst, more, keys = d
+        if exclude:                                   # 排除前缀下的改动不取（本机本来就没有这些文件，基准里也没有）
+            changed = {p for p in changed if not skip(p)}
+            more = {p for p in more if not skip(p)}
         want = sorted(changed | more)
         if len(want) > INCR_MAX_FILES or len(inst) > INCR_MAX_CHANGES:
             return None
@@ -1231,18 +1239,48 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         here = reuse
         reuse = lambda rel: here(rel) or ((seed / rel) if (seed / rel).is_file() else None)  # noqa: E731
     delta = None
-    why = ("new" if st is None else "force" if force else "excl" if (exclude or st.get("exclude"))
+    why = ("new" if st is None else "force" if force else "excl" if (tuple(sorted(exclude)) != tuple(sorted(st.get("exclude") or [])))
            else "gap" if repair_gaps else "seed" if seed_rev is not None else "d")
     _set_src_ctx(f"{ws}.{why}")
-    if st is not None and not force and not exclude and not st.get("exclude") and not repair_gaps and seed_rev is None:
+    # 排除前缀和上次拉库时一样（含都没有）才能增量：基准清单与这次要的范围一致。执行机每单都带 run 排除，
+    # 原先 exclude 非空一律整拉＝同册每张小单重复整拉（CV0 12-21：近 4 天 db-pull 94h）
+    same_excl = tuple(sorted(exclude)) == tuple(sorted((st or {}).get("exclude") or []))
+    restore: set[str] = set()                    # --force 增量：本机改了的文件（库里现在的版本重取）
+    added: set[str] = set()                      # --force 增量：本机新加、库里没有的文件（删掉）
+    force_delta = (st is not None and force and same_excl and not repair_gaps and seed_rev is None
+                   and os.environ.get(FORCE_FULL_ENV) != "1")
+    if force_delta:
+        # 执行机同册连跑：准备脚本在第二张单起带 --reset（= --force）还原上一单改过的册 yaml、钉子账，原先每次整拉整册
+        # （12-21 CV0：近 4 天 db-pull 94h）。本机与基准的差异就是要还原的文件，加上库里 rev 之后的改动，其余不动。
+        try:
+            for rel in _diff(old_base, manifest(ws_dir, data)):
+                if any(rel.startswith(x) for x in exclude):
+                    continue
+                (restore if rel in old_base else added).add(rel)
+        except Exception:                          # noqa: BLE001 —— 本机清单算不出：整拉
+            force_delta = False
+    if st is not None and (force_delta or (not force and same_excl and not repair_gaps and seed_rev is None)):
         # 本机和基准一致（上面查过没有未推改动）：只取库里改了的文件换上去（11-18）
-        delta = _materialize_delta(src, ws, tmp, cache, bucket, old_base, int(st["rev"]), reuse=reuse)
+        delta = _materialize_delta(src, ws, tmp, cache, bucket, old_base, int(st["rev"]), reuse=reuse,
+                                   exclude=exclude, extra=restore)
     if delta is None and why == "d":
         _set_src_ctx(f"{ws}.fb")                    # 增量没成（改动太多／整批导入／旧数据源），退回整拉
     if delta is not None:
         rev, base, stats = delta
         written, removed = _install_delta(tmp, ws_dir, data, set(_diff(old_base, base)))
-    else:
+        if force_delta:
+            for rel in sorted(added):               # 本机新加的文件：整拉会按镜像删掉
+                f = (Path(ws_dir) if rel == WS_YAML else data) / rel
+                if f.is_file() and classify(rel) != "patch":
+                    f.unlink()
+                    removed += 1
+            left = [r for r in _diff(base, manifest(ws_dir, data)) if not any(r.startswith(x) for x in exclude)]
+            if left:                                # 还原后与库里清单仍不一致：不信增量，整拉
+                print(f"⚠️  --force 增量还原后仍有 {len(left)} 个文件与库不一致（如 {left[:3]}），改整拉", file=sys.stderr)
+                delta = None
+                force_delta = False
+                shutil.rmtree(tmp, ignore_errors=True)
+    if delta is None:
         try:
             rev, stats = _materialize(src, ws, tmp, cache, bucket, reuse=reuse, exclude=exclude,
                                       repair_gaps=repair_gaps)
@@ -1275,7 +1313,10 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         extras, bsig = borrow_stores(src, ws_dir, cache=cache, bucket=bucket)
         if extras:
             out["borrow"] = bsig
-        if store_changed or not Path(glyph.db_path).exists() or force or bsig != (st or {}).get("borrow", []):
+        # --force 增量：账本没变、glyph.db 指纹还是上次记的、借库没变就不重建（原先 force 一律重建约 2 分钟）
+        keep_db = (force_delta and not store_changed and Path(glyph.db_path).exists()
+                   and bsig == (st or {}).get("borrow", []) and bool(fp) and glyph.fingerprint(glyph.db_path) == fp)
+        if store_changed or not Path(glyph.db_path).exists() or (force and not keep_db) or bsig != (st or {}).get("borrow", []):
             out["glyph_db"] = glyph.rebuild(ws_dir, data / GS.rstrip("/"), glyph.db_path, extras)
             fp = glyph.fingerprint(glyph.db_path)
             stale = False

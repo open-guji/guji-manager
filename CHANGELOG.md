@@ -19,6 +19,12 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.60] - 2026-12-22
+
+> 发版说明（GM2）：PATCH。少见字头待审新流程固化（char_card --need-click、按字图簇成卡、guji text cluster，QTW 12-21）；db pull --force 增量还原，省同册小单重复拉库。
+- PATCH（12-22，GM2，CV0 来信「省重复拉库」）：`guji db pull` 在排除前缀（`--exclude`／`GUJI_PULL_EXCLUDE`，执行机 rerun_prep 每单都带 `run`）与上次拉库记的一致时走增量，rev 没变不取任何文件（原先 exclude 非空一律整拉）；`--force`（rerun_prep 在同会话第二张单起带 `--reset`）排除前缀不变时也只还原：本机改了的文件换回库里版本、本机新加的删掉、再取 rev 之后的改动，glyph.db 指纹与账本都没变就不重建；还原后本机清单与库不一致则整拉。排除前缀变了、排除前缀碰到字形库／工作区配置、状态损坏仍整拉；`GUJI_DB_FULL_PULL=1`／`GUJI_DB_FORCE_FULL=1` 可强制整拉。原因：CV0 12-17～21 查任务库，近 4 天 prep 里 db-pull 共 94h（WYG 1,220 单）。真实册（纳兰词 988g6pbuo3，带 run 排除）核过：增量拉后数据目录、状态 base／rev／glyph_db_fp 与整拉逐项一致；同册复拉 4 s，改了册 yaml 再 `--force` 5 s 还原（整拉 34 s，冷拉 6 分 26 s）。测试 `tests/from_cv/test_datastore_workcopy_p5.py` 新增两条，改一条（force 不再整拉）。
+- PATCH（12-22，GM2，QTW 12-21 少见字头待审新流程）：①`review-pages build char_card --need-click`（模板 1.7.0）：没点的卡不算回答——页头显示还剩几张卡、按钮改「保存」、不写「其余记对」的页文档；`review-pages expand` 对 need_click 卡只认 c_／k_ 文档、忽略页文档，跟随格仅在样例全点后才放，未点卡张数提示；缺省关，现有页行为不变。②char_card 支持按字图簇成卡：格带 `cluster` 时按（建议字，簇）成卡，卡带 `key`（`字~簇号`）／`cluster`，同字头不同刻形各一张卡。③新命令 `guji text cluster`（crops 之后）：按字图层次聚类＋簇心对库刻例，出簇表与 char_card 清单；`guji text crops` 另出干净单字图 `clean/` 与 items.tsv「净图」列。
+
 ## [0.8.59] - 2026-12-21
 
 > 发版说明（GM2）：PATCH。派单模式补 `guji job update`／`--detach` 脱离 PATH 里的 guji；一并带上 KX 线书名框跨小行合并（#2333，seam_open）与 d5dc45f 测试。

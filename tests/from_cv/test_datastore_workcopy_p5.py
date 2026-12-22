@@ -689,7 +689,8 @@ def test_pull_fetches_only_changed_files(repo, conn, tmp_path):  # noqa: F811
 
     cs = _Counting(src)
     out = pull(cs, a, cache=cache, force=True)
-    assert out["fetched"] == 2 and out["reused"] >= 1
+    # --force 在排除前缀不变时增量还原（本机改坏的 other 重取、库里新改的 rel 补行），不再整拉
+    assert out["scan"] == "incremental" and out["fetched"] + out["patched"] == 2
     assert (da / rel).read_bytes() == files2["W/" + rel]
     assert (da / other).read_bytes() == good                               # 改坏的照样从库里取回
     line_calls = [c for c in cs.calls if c[1] == LINE_COLS]
@@ -884,3 +885,71 @@ def test_incremental_pull_falls_back_on_bulk_changes(repo, conn, tmp_path, monke
     assert workcopy._remote_delta(src, "tws", int(st["rev"])) is None
     monkeypatch.setattr(workcopy, "_change_rows", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("old worker")))
     assert workcopy._remote_delta(src, "tws", int(st["rev"])) is None
+
+
+def test_incremental_pull_with_same_exclude_matches_full_exclude_pull(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """执行机每单都带 run 排除：排除前缀与上次一样时也走增量（原先 exclude 非空一律整拉），结果与整拉逐字节同；
+    排除前缀变了仍整拉；排除前缀下的改动不取。"""
+    from guji_manager.datastore.workcopy import data_dir, pull, push, read_state
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    ex = ("books/",)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    pull(src, a, cache=cache, force=True, exclude=ex)
+    da = data_dir(a)
+    assert not any(p.startswith("books/") for p in _data_files(da))
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-b"))
+    b = _fresh(files, tmp_path / "b", src, cache)
+    db_ = data_dir(b)
+    rel = "feedback/events/b.jsonl"
+    (db_ / rel).write_bytes((db_ / rel).read_bytes() + (_line(id="evt_x_7", batch="b", seq=7) + "\n").encode())
+    (db_ / "books" / "vol09.yaml").write_bytes(b"id: vol09\n")
+    push(conn, b, actor="b")
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    out = pull(src, a, cache=cache, exclude=ex)
+    assert out["scan"] == "incremental" and out["changed_files"] == 1
+    assert not (da / "books" / "vol09.yaml").exists()
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-c"))
+    c = _fresh(files, tmp_path / "c", src, cache)
+    pull(src, c, cache=cache, force=True, exclude=ex)
+    assert _data_files(da) == _data_files(data_dir(c))
+    assert read_state(da)["base"] == read_state(data_dir(c))["base"]
+    out2 = pull(src, a, cache=cache, exclude=ex)           # rev 没变：不取任何文件
+    assert out2["scan"] == "incremental" and out2["changed_files"] == 0 and out2["fetched"] == 0
+    out3 = pull(src, a, cache=cache, exclude=("books/", "feedback/lists/"))   # 前缀变了：整拉
+    assert out3["scan"] == "full"
+
+
+def test_force_pull_restores_only_local_changes_and_matches_full(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """``--force``（执行机准备脚本的 --reset）排除前缀不变时增量还原：本机改的文件换回库里版本、本机新加的删掉、
+    库里 rev 之后的改动取下来；结果与整拉逐字节同；GUJI_DB_FORCE_FULL=1 退回整拉。"""
+    from guji_manager.datastore.workcopy import data_dir, local_changes, pull, push, read_state
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    ex = ("books/",)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    pull(src, a, cache=cache, force=True, exclude=ex)
+    da = data_dir(a)
+    rel = "feedback/events/b.jsonl"
+    orig = (da / rel).read_bytes()
+    (da / rel).write_bytes(orig + (_line(id="evt_local_1", batch="b", seq=99) + "\n").encode())   # 本机改（准备脚本改钉子账之类）
+    (da / "config").mkdir(exist_ok=True)
+    (da / "config" / "local_only.yaml").write_bytes(b"x: 1\n")                                      # 本机新加
+    assert local_changes(a) != []
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-b"))
+    b = _fresh(files, tmp_path / "b", src, cache)
+    db_ = data_dir(b)
+    (db_ / rel).write_bytes((db_ / rel).read_bytes() + (_line(id="evt_remote_7", batch="b", seq=7) + "\n").encode())
+    push(conn, b, actor="b")                                                                         # 库里 rev 之后也有改动
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    out = pull(src, a, cache=cache, force=True, exclude=ex)
+    assert out["scan"] == "incremental"
+    assert not (da / "config" / "local_only.yaml").exists() and local_changes(a) == []
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-c"))
+    c = _fresh(files, tmp_path / "c", src, cache)
+    pull(src, c, cache=cache, force=True, exclude=ex)
+    assert _data_files(da) == _data_files(data_dir(c))
+    assert read_state(da)["base"] == read_state(data_dir(c))["base"]
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    monkeypatch.setenv("GUJI_DB_FORCE_FULL", "1")
+    assert pull(src, a, cache=cache, force=True, exclude=ex)["scan"] == "full"
