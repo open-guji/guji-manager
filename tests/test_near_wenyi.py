@@ -187,3 +187,9 @@ def test_recheck_cells_lists_variant_carve_and_vision():
     got = {h[0]: h[3] for h in hits}
     assert set(got) == {"04:50:2:6a", "04:1:1:2", "04:1:1:3"}           # 户 与库首位 戸 互为异体；夫失 刻形；己 已有看图读已
     assert "异体" in got["04:50:2:6a"] and "刻形" in got["04:1:1:2"] and "看图" in got["04:1:1:3"]
+
+
+def test_image_only_pairs_include_tightened_ones():
+    for p in ("祇祗", "専專", "偏徧", "傅傳", "太大"):
+        assert frozenset(p) in N.IMAGE_ONLY_PAIRS, p
+    assert frozenset("冇有") not in N.IMAGE_ONLY_PAIRS            # 冇有 是用户点名按文意的形近字，不收紧
