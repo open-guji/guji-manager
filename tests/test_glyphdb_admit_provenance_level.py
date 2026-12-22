@@ -1,0 +1,120 @@
+"""字形库入库按事件 level 写来源（CV3 12-22）：level=human→provenance=human；level=ai→auto 且 evidence 记 level；
+没有 level 且批次表也认不出的事件不进库（不当人裁）；批次表认成 human 的单列计 no_level；AI 级不覆盖库里已有的人裁刻例。
+根因：脉经 v2:6:40:9:14（图是十）被 MJ 的 AI 看图事件标成「干」，进库却被记成 human。"""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import cv2
+import numpy as np
+import pytest
+
+import open_guji_cv.steps  # noqa: F401
+from open_guji_cv.clustering.glyph_db import GlyphDB
+from open_guji_cv.feedback.events import EventTarget
+from guji_manager.feedback.consumers import glyphdb_admit
+
+from helpers import make_event_h as make_event
+
+BOOK = "abook"
+KEY = f"{BOOK}:1:1:1"
+
+
+def _png() -> bytes:
+    img = np.full((80, 80), 255, np.uint8)
+    cv2.rectangle(img, (6, 10), (70, 70), 0, 4)
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+def _ev(payload, ts="2026-12-22T00:00:00Z", batch="b"):
+    return make_event(batch, 1, "confirm", EventTarget(step="seed_admit", unit="cell", key=KEY, book=BOOK,
+                                                       page=1, col=1, slot=1), {"v": "confirm", **payload}, ts=ts)
+
+
+@pytest.fixture
+def lib(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("GUJI_FEEDBACK_DIR", str(tmp_path / "feedback"))
+    p = tmp_path / "g.db"
+    g = GlyphDB(p)
+    g.set_book_edition(BOOK)
+    g.conn.commit()
+    g.close()
+    return p
+
+
+def _row(p):
+    c = sqlite3.connect(p)
+    try:
+        r = c.execute("SELECT char, provenance, evidence FROM admissions WHERE instance_id=?", (f"v2:{KEY}",)).fetchone()
+        return (r[0], r[1], json.loads(r[2] or 'null') or {}) if r else None
+    finally:
+        c.close()
+
+
+def _seed(p, char="之", prov="human"):
+    g = GlyphDB(p)
+    assert g.admit_instance(f"v2:{KEY}", char, _png(), provenance=prov, page="1", col=1, idx=1, edition_tag="b")
+    g.conn.commit()
+    g.close()
+
+
+def test_human_level_admits_as_human(lib):
+    _seed(lib, "之", "auto")
+    glyphdb_admit([(_ev({"shape": "十", "level": "human", "by": "someone@x.org"}), None)], db_path=str(lib))
+    r = _row(lib)
+    assert r and r[0] == "十" and r[1] == "human" and r[2]["level"] == "human"
+
+
+def test_ai_level_admits_as_auto_with_level(lib):
+    _seed(lib, "之", "auto")
+    glyphdb_admit([(_ev({"shape": "十", "level": "ai", "by": "claude-mj", "channel": "llm"}, batch="V-mj-img-x"), None)],
+                  db_path=str(lib))
+    r = _row(lib)
+    assert r and r[0] == "十" and r[1] == "auto" and r[2]["level"] == "ai" and r[2]["batch"] == "V-mj-img-x"
+
+
+def test_no_level_not_admitted(lib):
+    e = _ev({"shape": "十"})
+    e.payload.pop("level", None)
+    glyphdb_admit([(e, None)], db_path=str(lib))
+    assert _row(lib) is None
+
+
+def test_ai_does_not_override_human(lib):
+    _seed(lib, "十", "human")
+    r = glyphdb_admit([(_ev({"shape": "干", "level": "ai", "by": "claude-mj", "channel": "llm"},
+                            ts="2026-12-23T00:00:00Z"), None)], db_path=str(lib))
+    row = _row(lib)
+    assert row[0] == "十" and row[1] == "human" and r.skipped >= 1 and r.ai_skip_human == 1 and r.ai_auto == 0
+
+
+def test_ai_replaces_auto_and_counts(lib):
+    _seed(lib, "之", "auto")
+    r = glyphdb_admit([(_ev({"shape": "十", "level": "ai", "by": "claude-mj", "channel": "llm"}), None)], db_path=str(lib))
+    assert _row(lib)[:2] == ("十", "auto") and r.ai_auto == 1
+
+
+def test_unknown_source_stays_human(lib):
+    """会员票、`user`、来源不明（level=human，by 不是 AI 名）仍按人裁，不降成 auto。"""
+    for by in ("member:KPMPK8HK", "user", "local-dev@127.0.0.1"):
+        _seed(lib, "之", "auto") if _row(lib) is None else None
+        glyphdb_admit([(_ev({"shape": "十", "level": "human", "by": by}), None)], db_path=str(lib))
+        assert _row(lib)[1] == "human"
+
+
+def test_replay_idempotent(lib):
+    ev = _ev({"shape": "十", "level": "ai", "by": "claude-mj", "channel": "llm"})
+    glyphdb_admit([(ev, None)], db_path=str(lib))
+    first = _row(lib)
+    glyphdb_admit([(ev, None)], db_path=str(lib))
+    assert _row(lib) == first
+
+
+def test_human_overrides_ai(lib):
+    _seed(lib, "干", "auto")
+    glyphdb_admit([(_ev({"shape": "十", "level": "human", "by": "someone@x.org"}, ts="2026-12-23T00:00:00Z"), None)],
+                  db_path=str(lib))
+    row = _row(lib)
+    assert row[0] == "十" and row[1] == "human"
