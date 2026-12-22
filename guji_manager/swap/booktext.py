@@ -154,6 +154,21 @@ def dropped_pages(old_char: dict, new_char: dict, skip: set[int] | frozenset = f
     return sorted(pages(old_char or {}) - pages(new_char or {}) - set(skip))
 
 
+def emptied_real_pages(old_char: dict, new_char: dict, skip: set[int] | frozenset = frozenset()) -> dict[int, list[tuple[str, str]]]:
+    """现行（book-text）该页有真字（□〓▣ 不算，1 个就算）、换包后写出的正文里这页没有任何真字（页缺或全空）：{页: [(格号, 字)]}。
+    以最终写出的正文（新包）为准，不看包里有没有这一页——「整页不换」不是漏口（GM4 12-22，后汉书 32 的 110:8）。"""
+    def real(ch: dict) -> dict[int, list[tuple[str, str]]]:
+        out: dict[int, list[tuple[str, str]]] = {}
+        for a, x in _chars(ch or {"pages": []}):
+            c = x.get("c")
+            m = _CELL_RE.match(a)
+            if m and c and c not in _NOT_TEXT:
+                out.setdefault(int(m[1]), []).append((a, c))
+        return out
+    o, n = real(old_char), real(new_char)
+    return {pg: cs for pg, cs in o.items() if pg not in n and pg not in skip}
+
+
 def page_drop_block(old_char: dict, new_char: dict, book: str | None = None) -> str | None:
     """新包整页缺 ≥ ``PAGE_DROP_BLOCK`` 页 → 拦截原因（导出不全：产物目录读漏、缺页没跑等）；否则 None（缺 1–2 页打提示）。
     不拦就会把这些页的旧 u 全补记 gone（退役不复用）、人裁账对不上。"""
@@ -166,6 +181,17 @@ def page_drop_block(old_char: dict, new_char: dict, book: str | None = None) -> 
             raise
         except Exception:  # noqa: BLE001 —— 读不到册配置：没有可跳的页
             skip = set()
+    real = emptied_real_pages(old_char, new_char, skip)
+    if real:
+        waive = os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip()
+        listing = "；".join(f"第 {pg} 页（{len(chars)} 个真字：{''.join(c for _a, c in chars[:8])}{'…' if len(chars) > 8 else ''}，首格 {chars[0][0]}）"
+                           for pg, chars in sorted(real.items())[:6])
+        if waive:
+            print(f"   ⚠ 换包整页真字没了，按理由放行：{waive}｜{listing}", file=sys.stderr)
+        else:
+            return (f"换包后 {len(real)} 页正文没有真字了（现行该页有真字，新包这页缺或全空）：{listing}——正是 12-22 后汉书 32 的 110:8 题名列"
+                    f"（f4edf816e3 补的那列）被切成空页删掉的样子；一字也不许随整页消失。整页确实该删（如表格页横线）要逐页看图，"
+                    f"再设 GUJI_SWAP_PAGE_WAIVE=<理由> 放行；旧文本不动")
     miss = dropped_pages(old_char, new_char, skip)
     if not miss:
         return None

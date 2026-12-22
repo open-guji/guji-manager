@@ -537,22 +537,39 @@ def _pages_char(n, u0=1):
 
 
 def test_u_handoff_blocks_whole_pages_missing(monkeypatch):
-    """史記 15 册（12-05）：导出只出 7/247 页，落文本把其余页的旧 u 全补记 gone——整页缺 ≥3 页拦下。"""
+    """史記 15 册（12-05）：导出只出 7/247 页，落文本把其余页的旧 u 全补记 gone——整页缺 ≥3 页拦下。
+    v0.8.81（GM4 12-22，后汉书 32 的 110:8）：现行该页有真字、换包后这页没有真字，1 页也拦；放行要 GUJI_SWAP_PAGE_WAIVE=<理由>。"""
     monkeypatch.delenv("GUJI_ALLOW_PAGE_DROP", raising=False)
+    monkeypatch.delenv("GUJI_SWAP_PAGE_WAIVE", raising=False)
     old = _pages_char(10)
     new = {"u_max": 10, "pages": old["pages"][:5]}
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
-    assert why and "整页缺 5 页" in why and gone == []
+    assert why and "5 页正文没有真字" in why and gone == []
     assert bt.dropped_pages(old, new) == [6, 7, 8, 9, 10]
     assert bt.dropped_pages(old, new, {6, 7, 8}) == [9, 10]      # text_skip_pages 不算
-    # 缺 1–2 页只提示，照旧补记 gone
+    # 缺 1–2 页：现行有真字也拦（不设 N），原先只提示
     new2 = {"u_max": 10, "pages": old["pages"][:8]}
     why, gone = bt.u_handoff(old, new2)
+    assert why and "2 页正文没有真字" in why and gone == []
+    # 写明理由的单独放行口：放行后回到旧口径（缺 1–2 页只提示、补记 gone；≥3 页另按 GUJI_ALLOW_PAGE_DROP）
+    monkeypatch.setenv("GUJI_SWAP_PAGE_WAIVE", "表格页整页删，已看图")
+    why, gone = bt.u_handoff(old, json.loads(json.dumps(new2)))
     assert why is None and gone == [9, 10]
-    # 应急放行
+    why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
+    assert why and "整页缺 5 页" in why
     monkeypatch.setenv("GUJI_ALLOW_PAGE_DROP", "1")
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
     assert why is None and gone == [6, 7, 8, 9, 10]
+
+
+def test_emptied_real_pages_catches_empty_page_with_one_real_char():
+    """后汉书 32：110:8 题名列「書卷一百二十考」被新包切成空页——页在、没有格；只有 1 个真字也拦；□ 不算真字。"""
+    old = {"pages": [{"page": 110, "columns": [{"col": 8, "cells": [{"a": "110:8:1", "c": "書"}, {"a": "110:8:2", "c": "□"}]}]},
+                     {"page": 111, "columns": [{"col": 1, "cells": [{"a": "111:1:1", "c": "□"}]}]}]}
+    new = {"pages": [{"page": 110, "columns": []}, {"page": 111, "columns": []}]}
+    assert bt.emptied_real_pages(old, new) == {110: [("110:8:1", "書")]}        # 111 页只有 □：不算
+    assert bt.emptied_real_pages(old, new, {110}) == {}                           # text_skip_pages 本就不出正文
+    assert bt.emptied_real_pages(old, old) == {}
 
 
 def test_human_already_in_text_not_ledger_problem(tmp_path, monkeypatch):
