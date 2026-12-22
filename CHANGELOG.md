@@ -19,7 +19,7 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
-## [0.8.67] - 测试中
+## [0.8.67] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。按需 3c 配合（cv 新步 glyph_candidate_late／glyph_final，manager 先于 cv 发；带按需 3c 的 cv 要求 manager ≥ 0.8.67）；并带 guji job selfcheck。
 - PATCH（12-22，GM2，CV3 按需 3c 配合）：认 cv 新步 `glyph_candidate_late`（定字后只给未放行＋弱通道格算 3c）／`glyph_final`：`_cv` 门面登记 `glyph_candidate_late_mod`／`glyph_final_mod`；`hooks.prepare` 跑 `glyph_candidate_late` 时同样先拉全字表向量包；recompute 兜底步序已含两步。manager 里没有读 3c 页产物或收尾产物判缺的地方（`cands_attach`／`guji audit cands` 候选是按图现算，非触发格不受影响），旧包行为不变。要带按需 3c 的 cv（claude/project-thread-ydo7ps 合 dev 后的版本），manager 最低版本＝含本条的版本。
