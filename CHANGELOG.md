@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.89] - 2026-12-22
+
+> 发版说明（GM2）：页状态戳——裁定盖 u 先认 `target.anchor.page_sha`（兼容 payload.page_sha、旧 cells_sha，两处不同按不一致整批拒）；`guji refvotes`／`guji pick2 votes` 加 `--products` 写页状态戳；`push_pending` 报无戳行数。
+
+- 增（12-22，CV2，试验）：整列漏切自检 `check_pack` 多记 `edge_wide_text`：layout 判 edge 的 0 格列，窗宽≥1.5 倍正文列且墨≥页正文中位 0.7 倍（三国志 10:165:1／13:82:1／14:27:7、汉书 23:6:1 型：Step1 把最右或最左正文列判成页缘）。另登指标 `CUT.UNCOVERED_EDGE_COLS`（不并进 UNCOVERED_INK_COLS，CV0 12-22 定），不进 close_check／round_check 判定，阈值见 `config/cut_conservation.json` 的 `edge_wide`；三书 main 包全册只命中这 4 处，全是真漏。
+- border_cards：headcol／colborder 出卡入口过滤表格格大列号（col≥100000），正文页结果不变（GM2，CV3 来信）。
+- 命令失败时把输出尾 20 行、退出信号（负码／128+N，如 SIGKILL）和当时的资源（盘、内存、cgroup）记进单子 warn 事件（12-22 #30599 全唐文 001 row_segment 被 OOM 杀，只剩一行「返回码 1」，查不出原因）。
+- 自拼人裁事件补页状态戳（GM2，Web 12-22 核出的绕开处）：`guji refvotes`、`guji pick2 votes` 加 `--products <产物根>`，给了就在每条事件 `target.anchor.page_sha` 写 `page_cells_sha`，取不到戳的照旧不带并报「没补上几条」，不拦人裁；没给 `--products` 提示一句。`push_pending` 的返回新增 `no_page_sha`（推库时没带页状态戳的行数），只报不拦；`cli_decision` 手工提交、`divert_event_files` 原样，不动。
+- 裁定事件盖 u 的页状态戳读法（GM2，GM3／CV4 12-22）：`stamp_rulings` 先认 `target.anchor.page_sha`（GM3 写出的位置），再兼容 `payload.page_sha`、旧的 `payload.cells_sha`；anchor 与载荷两处都有却不同，按「不一致」逐格报、整批拒；对不上账的格仍逐格收齐、一次报全、整批拒，不跳过单格。
+- PATCH（12-22，KX，叠格确认；**指纹变更：无**）叠格 `.n` 上的看图确认／人裁能用了：`review-pages char ingest` 认 `.n` 格号（框取整格）；`stacked.stack_rulings` 读决定表里 `.n` 的 confirm（人／读者票高于 AI 看图），导出叠格 glyph 时优先于圈读数（确认过的不再标 ring_unsure；整格已有人字但 `.n` 有确认时也按叠格出）；glyphdb_admit 消费者对叠格键直接跳过（图块是整圈，不入字形库）；`u_stamp.is_full_cell` 认 `.n`。
+
 ## [0.8.88] - 2026-12-22
 
 > 发版说明（GM2）：自动重算对已出 v0.1 的册一律跳过并记原因（适用所有书；读不到 book-text 时这趟报错、不建单、不动游标）；uid 发号下限同时取 book-text 的 dev 和 main，取不到 dev 就停；基线缺模型闸。
