@@ -757,7 +757,7 @@ def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, 
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
-    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, carve_pairs_env(book=book), None,
                         ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True, ref_tier=ref_tier,
                         ref_gap_overturn_hold=ref_gap_overturn_hold_for(book), no_ref_seg=no_ref_seg)
 
@@ -860,7 +860,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         except (OSError, ValueError):
             continue
     pairs = context_pairs(book)
-    carve, groups = carve_pairs_env(), near_group_mates()      # 每次调用只算一次，不在每格里重读
+    carve, groups = carve_pairs_env(book=book), near_group_mates()      # 每次调用只算一次，不在每格里重读
     if same is None:
         from .charnorm import load_norm
         same = load_norm(book).same

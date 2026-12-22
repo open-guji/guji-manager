@@ -1,0 +1,1 @@
+- 修：`admit_gate`、收单 `ai_ruling_chars`、`glyph_audit_ai.gate_check` 调 `carve_pairs_env` 时传书（书名 TSV 并集才在放行闸里生效）；加测试。
