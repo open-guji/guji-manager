@@ -7,11 +7,12 @@
 
 用法：
     guji text cluster <crops 的 items.tsv> -o 输出目录 --db <glyph.db> [--thr 0.10] [--margin 0.02] [--per-card 3]
-        [--group-col 机器首选] [--all-in-one]
+        [--by-head [--group-col 机器首选]]
 
 输入：``guji text crops`` 的 items.tsv（要有「净图」「裁图」两列；净图是只裁字框内的干净单字图，嵌向量用它，不带邻字）。
-聚类：组内（缺省按「机器首选」的首字分组；--all-in-one 不分组）对 r5 向量做层次聚类（average、余弦，距离阈值 --thr 缺省 0.10），
-  不看机器字；同字头里混着不同刻形的会被拆开。
+聚类：**缺省不分组、全部格一起**对 r5 向量做层次聚类（average、余弦，距离阈值 --thr 缺省 0.10），不看机器字——机器会整类认错，
+  按机器字分组会把同一真字拆进不同组（QTW 79 格：不分组 23 簇，与 QTW 手工聚类逐簇一致；按机器首选分组 37 簇）；
+  同字头里混着不同刻形的照样被拆开。要先按机器首选字分组再组内聚，加 --by-head。
 对库刻例：候选字＝机器首选字头∪参校字（ref）∪簇心对全字表的前 --pool（缺省 15）名；每个候选字取库里该字的刻例（人标的排前、至多 --max-ex 个），
   算簇心对它们的最大余弦。**建议字**＝最大余弦最高的候选字；与第二名差 ≥ --margin（缺省 .02）且该字有人标刻例才标 high，
   否则 low（页上不预选，只给候选）。库里一个刻例都没有的候选字不参评；全无刻例时建议字取全字表首位，标 low、note「库无刻例」。
@@ -129,7 +130,8 @@ def run(argv: list[str]) -> int:
     ap.add_argument("--max-ex", type=int, default=12, help="每个候选字最多取几个库刻例（人标优先，缺省 12）")
     ap.add_argument("--pool", type=int, default=15, help="候选字取簇心对全字表的前几名（缺省 15；真字常在 3c 前 15 之内但不在前 8）")
     ap.add_argument("--group-col", default="机器首选", help="分组列（取首字；缺省「机器首选」）")
-    ap.add_argument("--all-in-one", action="store_true", help="不分组，全体一起聚")
+    ap.add_argument("--by-head", action="store_true", help="先按分组列（缺省「机器首选」首字）分组再组内聚类；缺省不分组、全体一起聚（机器会整类认错，按机器字分组会把同一真字拆开）")
+    ap.add_argument("--all-in-one", action="store_true", help="（兼容旧用法，现为缺省）不分组，全体一起聚")
     a = ap.parse_args(argv)
 
     import csv
@@ -155,7 +157,7 @@ def run(argv: list[str]) -> int:
     if E.shape[0] != len(rows):
         raise SystemExit("✗ 嵌出的向量行数不对：r5 权重不可用（先 guji model fetch）")
     E /= np.linalg.norm(E, axis=1, keepdims=True) + 1e-9
-    groups = ["*" if a.all_in_one else head_char(r.get(a.group_col, "")) for r in rows]
+    groups = [head_char(r.get(a.group_col, "")) if a.by_head and not a.all_in_one else "*" for r in rows]
     lab = cluster_vectors(E, groups, a.thr)
     conn = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
     cache: dict = {}
