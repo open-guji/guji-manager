@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.90] - 2026-12-22
+
+> 发版说明（GM2）：字形库入库按判字当时的切法取图（止住备选切法列错图入库）；交单预检拦缺 geom 的整列钉。
+
+- glyphdb_admit 备选切法列取图（GM2，CV0 12-22）：按裁决 anchor.page_sha 的 @alt 列还原判字当时的切法，与现行一致才取图；不一致或旧裁定无戳且本列现用备选 → 不进字形库、书文照常，计 alt_cut 并列 alt_cut_keys；主切法列不变；GUJI_GLYPH_ALT_GATE=0 关。
+- 交单预检：rerun／ab 的起跑步含 row_segment（缺省整条管线也算）、cv ≥ 0.11（含 #2696）或解不出版本、本册（和 --pages 范围）有缺 geom 的 active 整列钉 → 拦（12-22 #30596 史記 01 24 页、#30605 脉经 1 5 页：row_segment 拒切，后面九步全报「上游缺失」，36 分钟白跑）。单子 params／book_overrides 写 row_segment.manual_nogeom: allow、或 `--waive-no-geom "理由"`（记进 waivers）放行；问不到中心库只提示。钉从中心库 verdicts 表按 ws＋manual-cells 路径取。
+
 ## [0.8.89] - 2026-12-22
 
 > 发版说明（GM2）：页状态戳——裁定盖 u 先认 `target.anchor.page_sha`（兼容 payload.page_sha、旧 cells_sha，两处不同按不一致整批拒）；`guji refvotes`／`guji pick2 votes` 加 `--products` 写页状态戳；`push_pending` 报无戳行数。

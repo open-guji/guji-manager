@@ -1,1 +1,0 @@
-- glyphdb_admit 备选切法列取图（GM2，CV0 12-22）：按裁决 anchor.page_sha 的 @alt 列还原判字当时的切法，与现行一致才取图；不一致或旧裁定无戳且本列现用备选 → 不进字形库、书文照常，计 alt_cut 并列 alt_cut_keys；主切法列不变；GUJI_GLYPH_ALT_GATE=0 关。
