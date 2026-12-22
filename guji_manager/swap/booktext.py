@@ -439,7 +439,7 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
                 norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
-                hold_auto: set[str] | frozenset[str] = frozenset()) -> dict:
+                hold_auto: set[str] | frozenset[str] = frozenset(), nonchar: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -518,6 +518,12 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 x.pop("lacuna", None)
                 x.pop("guess_c", None)
             rep["ai_held"].append((a, cur, new, x["c"]))
+            continue
+        if (nonchar and old_by_new[a] in nonchar and cur in (None, BLANK) and a not in prot and x.get("fig") is None
+                and x.get("unk") is None and new and new != BLANK and new != PLACEHOLDER):
+            # 用户最新裁定「不是字」：包字（含放行成字的）不落，书文 □ 留 □
+            rep["nonchar_keep"].append((a, cur, new, BLANK))
+            x["c"] = BLANK
             continue
         hold = (ai_hold or {}).get(old_by_new[a])
         if (hold and a not in prot and cur and cur != BLANK and new and new != BLANK and cur != new
@@ -704,6 +710,8 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     if report is not None:
         report["levels"] = {by_u[u]: r["level"] for u, r in best.items() if u in by_u}
+        # 用户（人裁／读者票）最新裁定「不是字」（切坏／无法识别／图形等）的格：包字不能把它放行成字，书文是 □ 就留 □（所有书，GM2 12-22）
+        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS and r["level"] in ("human", "reader")}
         # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
@@ -1721,7 +1729,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     strict = swap_keep_text(bk, ws_id)          # 康熙：书文 □ 也不拿包字／待审首选字填
     notes.append("换包：书文有实字就不改，除非该格有生效逐格裁定（人裁／读者票／AI 确认）且包字＝裁定字"
                  + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset()) if merge else {}
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(), hold_report.get("nonchar") or frozenset()) if merge else {}
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
