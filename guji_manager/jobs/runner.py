@@ -771,9 +771,65 @@ class Job:
         except Exception as e:  # noqa: BLE001 —— 只是读回，出错不碍跑
             self.ev(f"缓存目录 {d} 读不了（忽略）：{e}", level="warn")
 
+    def _central_human_decisions(self, book: str) -> int | None:
+        """中心库决定表里这一册 level=human 的行数（只问有没有：取 1 行，有就报 1）；问不到回 None。"""
+        try:
+            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+            from ..decisions_client import DecisionsClient
+            e = self.env()
+            rows, _nxt, _more = DecisionsClient(branch=e.get("GUJI_DATA_BRANCH") or "main",
+                                                token=e.get("GUJI_DATA_TOKEN")).rows_page(str(ws_id), level="human",
+                                                                                           book=book, limit=1)
+            return len(rows)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _gate_old_cv_decisions(self) -> None:
+        """准备段读到 0 条人裁、决定表里却有人裁就不许跑（12-22，QTW 全唐文 040/037/051 钉 cv v0.10.57：#30306 准备段
+        「人裁 0 条」，decisions/040.jsonl 有 168 条 human confirm——12-12 起单字人裁搬进 text_decision，cv ≤0.10.67 只读
+        events/，人判的格回成机器字，单子还 succeeded）。
+
+        按实际读到的条数判，不看 cv 版本（CV0 12-22：中间版本没核全）：准备段报 0，且本机 ``decisions/<册>.jsonl`` 有
+        level=human 的 confirm 行；本机没有这个文件（拉决定失败或执行机 manager 太旧没拉，#30179/#30222 decisions/ 0 个文件）
+        就问中心库有没有。拦住记成配置类失败。豁免：单上 ``env.GUJI_ALLOW_OLD_CV_DECISIONS=1``（确认这些人裁与本单无关）。"""
+        if self.dry:
+            return
+        sp = self.spec
+        book = sp.get("book")
+        if not book or str(((sp.get("env") or {}).get("GUJI_ALLOW_OLD_CV_DECISIONS")) or "") == "1":
+            return
+        if getattr(self, "prep_human_n", None) != 0:      # None＝没读到数；非 0＝cv 读得到人裁
+            return
+        _prod, fb = self._cv_roots()
+        f = Path(fb) / "decisions" / f"{book}.jsonl"
+        n = 0
+        where = str(f)
+        if f.is_file():
+            with f.open(encoding="utf-8") as fh:
+                for ln in fh:
+                    if '"human"' in ln and '"confirm"' in ln:
+                        try:
+                            r = json.loads(ln)
+                        except ValueError:
+                            continue
+                        if r.get("level") == "human" and r.get("kind") == "confirm":
+                            n += 1
+        else:
+            c = self._central_human_decisions(str(book))
+            if c is None:
+                self.ev(f"本机没有 {f}，也问不到中心库决定表有没有人裁（准备段报 0 条）：不拦，请人核", level="warn")
+                return
+            n, where = c, "中心库决定表"
+        if n:
+            raise StageError("failed", f"准备段读到人裁 0 条，但 {book} 的{where if where.startswith('中心库') else '决定表（' + where + '）'}里有人裁"
+                                       f"（{n}{'+' if where.startswith('中心库') else ''} 条）：这版 cv（{str(sp.get('cv'))[:12]}）"
+                                       f"多半不认决定表（cv ≤0.10.67 只读 events/），会把人判过的格当没人裁。换认决定表的 cv 重跑"
+                                       f"（等 CV0 定哪个版本）；确认与本单无关再在单上加 env.GUJI_ALLOW_OLD_CV_DECISIONS=1")
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._allow_no_events_if_missing()
+        self._gate_old_cv_decisions()
         self._cap_cache_dir()
         self._log_cache_dir()
         self._migrate_decide_name()

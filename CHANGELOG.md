@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.69] - 2026-12-22
+
+> 发版说明（GM2）：PATCH，热修，从 v0.8.67 切，只带这一件。
+- PATCH（12-22，QTW／CV0，全唐文 040 p93 #30306）：旧 cv（< 0.10.68）读不到决定表（text_decision）里的人裁——单字人裁 12-12 起搬出 events、12-14/15 全唐文旧事件转进决定表，cv ≤ 0.10.67 只读 `events/`，准备段「人裁 0 条」照跑，人判过的格回成机器字，单子还 succeeded。加两道闸：① 执行机：准备段读到人裁 0 条而本机 `decisions/<册>.jsonl`（没有该文件就问中心库）有 level=human 的 confirm 行，不许跑（配置类失败，不重试）；单上 `env.GUJI_ALLOW_OLD_CV_DECISIONS=1` 豁免；② 交单预检（`guji job submit`，自动重算同走）：rerun／ab 的 cv < 0.10.68 且中心库该册决定表有人裁就拒交；`--waive-old-decisions` 豁免（`--waive-old-cv` 不再顺带豁免它）。兼容写出（把决定表人裁临时写成旧 cv 读得到的本机 events）另发下一版。
+
+
 - PATCH（12-21，KX 康熙字典）：`guji land --text-apply`（swap `do_book`）落文本时，标注层（圈、书名框，`NNN.annotation.json`）按**终稿 char**从本机产物的框重建（人加的条目保留），并同步章条目 `annotation_file`；此前只有首发出章（#2294）带标注，换包落文本不带，要手补。读不到本机产物时不动现有文件。测试 `tests/swap/test_sync_annotation.py`。
 
 ## [0.8.46] - 2026-12-21
