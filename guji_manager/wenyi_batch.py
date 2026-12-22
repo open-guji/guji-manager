@@ -180,6 +180,18 @@ def _load_write_notes():
     return m
 
 
+def norm_for_write(workspace, vol: str, *, apply: bool):
+    """写 AI 级 confirm 前取本书码位表。真写（apply）：没给工作区／有表但读失败 → 抛 ``CodepointTableError`` 中止（不当「没有表」继续，
+    否则非规范字形照样落进文本）；三张表都不存在＝这本书没有码位表，空表可继续。干跑只是看看：读不到就用空表。"""
+    from .charnorm import load_norm, load_norm_strict
+    try:
+        return load_norm_strict(workspace, vol)
+    except Exception:
+        if apply:
+            raise
+        return load_norm(None)
+
+
 def finish(a) -> int:
     d = Path(a.dir)
     rows = json.loads((d / "gate.json").read_text(encoding="utf-8"))
@@ -206,16 +218,12 @@ def finish(a) -> int:
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
         log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
         evs, seq = [], 0
-        from .charnorm import codepoints_of, load_norm
         from .codepoint_canon import canon_release
         _norms: dict = {}
 
-        def _norm_of(vol):      # 12-22 GM3：写 confirm 前按本书码位表落规范字（AI 级；人裁在 held 已跳过）；读不到表就不归一
+        def _norm_of(vol):      # 12-22 GM3：写 confirm 前按本书码位表落规范字（AI 级；人裁在 held 已跳过）
             if vol not in _norms:
-                try:
-                    _norms[vol] = load_norm(None, codepoints_of(a.workspace, vol)) if a.workspace else load_norm(None)
-                except BaseException:  # noqa: BLE001
-                    _norms[vol] = load_norm(None)
+                _norms[vol] = norm_for_write(a.workspace, vol, apply=a.apply)
             return _norms[vol]
         for r in rel:
             if r["cell"] in held:

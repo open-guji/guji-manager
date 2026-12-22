@@ -107,6 +107,43 @@ def codepoints_of(data_dir, book: str | None = None) -> dict[str, str]:
     return out
 
 
+class CodepointTableError(RuntimeError):
+    """写 AI 级放行前读本书码位表失败（有表但读不出来／没给工作区）：不能当「没有表」继续写，否则非规范字形照样落进文本（GM3／协调者 12-22）。"""
+
+
+def codepoints_strict(data_dir, book: str | None = None) -> dict[str, str]:
+    """同 ``codepoints_of``，但**区分「没有表」和「有表读失败」**：文件不存在＝没有这张表（跳过）；文件在而读不出／YAML 坏／codepoints 不是映射＝抛
+    ``CodepointTableError``。三张表都不存在返回空（这本书确实没有码位表，可继续）。"""
+    from pathlib import Path
+    import yaml
+    if data_dir is None or not str(data_dir):
+        raise CodepointTableError("没有给工作区／数据目录，读不到本书码位表（写 AI 级放行要 -w <工作区>）")
+    d = Path(data_dir)
+    out: dict[str, str] = {}
+    files = [d / "config" / "codepoints.yaml", d / "config" / "book_defaults.yaml"]
+    if book:
+        files.append(d / "books" / f"{book}.yaml")
+    for f in files:
+        if not f.exists():
+            continue
+        try:
+            y = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as e:
+            raise CodepointTableError(f"码位表 {f} 读不出（{type(e).__name__}: {e}）：有表但读失败，不能当没有表继续写") from e
+        cps = y.get("codepoints") if isinstance(y, dict) else None
+        if cps is None:
+            continue
+        if not isinstance(cps, Mapping):
+            raise CodepointTableError(f"码位表 {f} 的 codepoints 不是映射（{type(cps).__name__}）")
+        out.update({str(k): str(v) for k, v in cps.items()})
+    return out
+
+
+def load_norm_strict(data_dir, book: str | None = None) -> CharNorm:
+    """写 AI 级放行前取本书归一表：只认数据目录里的码位表（``codepoints_strict``），读失败抛 ``CodepointTableError``。"""
+    return CharNorm(codepoints_strict(data_dir, book))
+
+
 def load_norm(book: str | None = None, extra: Mapping[str, str] | None = None) -> CharNorm:
     """取本书的归一表。cv 读不到时只用 ``extra``（永不抛错：归一是增强，拿不到就按字面比，和旧行为一致）。"""
     m: dict[str, str] = {}
