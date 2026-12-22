@@ -1247,7 +1247,8 @@ def _product_book(st, book: str, cache: dict) -> str:
     return out
 
 
-def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) -> ConsumeResult:
+def product_invalidate(events, product_store=None, dry_run: bool = False, frozen_vols=None, max_pages: int | None = None,
+                       allow_many: bool = False, **kw) -> ConsumeResult:
     """人裁落定 → 该页的某步产物显式失效（`ManifestEntry.invalidated`），引擎据此
     标 stale、下次跑批重算，下游沿 DAG 跟着过期。
 
@@ -1270,6 +1271,14 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
     res = ConsumeResult("product_invalidate", n_events=len(events))
     done: dict[tuple[str, str, str], dict] = {}
     book_dirs: dict[str, str] = {}
+    # 两道闸（GM4 12-22，史記 5,466 页事故预防）：这个消费者按设计不追溯，旧事件从没记过账，一次真跑会把整册旧裁定的页全标过期，
+    # 之后谁跑 `guji rerun --stale`／pipeline 就是整册重跑；出过 v0.1 的册不许重跑。
+    # A 闸：出过 v0.1 的册不标（事件照记账，只是不对这册的页下手）；B 闸：一次要标的页数超过上限就整次停下、不标不记账，
+    # 报涉及哪些册、各多少页，确认后加环境变量 GUJI_INVALIDATE_ALLOW=1 或传 allow_many=True。
+    frozen = _invalidate_frozen_vols() if frozen_vols is None else {_vol_norm(v) for v in frozen_vols}
+    limit = INVALIDATE_MAX if max_pages is None else max_pages
+    frozen_n: dict[str, int] = {}
+    todo: list[tuple[dict, str, str, str]] = []        # 通过闸、等着真标的 (row, book, step, key页)
     for e, d in events:
         step = (d.extra or {}).get("step")
         t = e.target
@@ -1290,6 +1299,10 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
             res.errors.append(f"{e.id}: 路由没给 extra.step，或事件没 book/page 且 key {t.key!r} 反解不出")
             continue
         book = _product_book(st, str(book), book_dirs)   # 册名前导零归一到产物库实际目录（02↔2）
+        if "*" in frozen or _vol_norm(book) in frozen:  # A 闸：出过 v0.1 的册不标，事件照记账
+            frozen_n[book] = frozen_n.get(book, 0) + 1
+            res.skipped += 1
+            continue
         # 定字步 seed_admit／char_decide 两名并认：同时失效两名（没跑过的名不算错），一页只计一次
         key = (book, DECIDE_NEW if is_decide_step(step) else step, page_key(page))
         u = (e.payload or {}).get("u") if isinstance(e.payload, dict) else None
@@ -1309,20 +1322,80 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, **kw) 
         row["has_product"] = [s for s, en in ents.items() if en is not None]          # 本机 manifest 有这页条目的步名
         row["already_invalidated"] = any(en is not None and en.invalidated and en.recheck is None
                                          for en in ents.values())
+        todo.append((row, book, step, key[2], f"人裁 {e.kind} {e.id}"))
+    if frozen_n:
+        res.details.append({"frozen": True, "reason": "出过 v0.1 的册不标过期（A 闸）", "by_book": dict(frozen_n)})
+    # B 闸：一次要标的页数超限 → 整次停下，不标也不记账（errors 非空，route_and_consume 不记账）
+    allow = allow_many or os.environ.get("GUJI_INVALIDATE_ALLOW") == "1"
+    if limit is not None and not allow and len(todo) > limit:
+        per: dict[str, int] = {}
+        for row, book, *_ in todo:
+            per[book] = per.get(book, 0) + 1
+        top = "、".join(f"{b}册 {n} 页" for b, n in sorted(per.items(), key=lambda t: -t[1])[:12])
+        res.errors.append(f"product_invalidate 一次要标 {len(todo)} 页过期，超过上限 {limit}（涉及 {len(per)} 册：{top}"
+                          f"{'…' if len(per) > 12 else ''}）；多半是旧事件首次对这个消费者记账。确认要标再设 GUJI_INVALIDATE_ALLOW=1。本次没标也没记账")
+        return res
+    for row, book, step, page, reason in todo:
         if dry_run:
             res.added += 1
             continue
-        reason = f"人裁 {e.kind} {e.id}"
         if is_decide_step(step):
-            hit = invalidate_decide(st, book, key[2], reason)
+            hit = invalidate_decide(st, book, page, reason)
         else:
-            hit = bool(st.manifest(book, step).invalidate(key[2], reason))
+            hit = bool(st.manifest(book, step).invalidate(page, reason))
         row["marked"] = bool(hit)
         if hit:
             res.added += 1
         else:
             res.skipped += 1
     return res
+
+
+#: B 闸缺省上限（页）；环境变量 GUJI_INVALIDATE_MAX 可改
+INVALIDATE_MAX = int(os.environ.get("GUJI_INVALIDATE_MAX", "200") or 200)
+
+
+def _vol_norm(v) -> str:
+    return str(v).strip().lstrip("0") or "0"
+
+
+def _invalidate_frozen_vols() -> set[str]:
+    """A 闸名单：本工作区里「出过 v0.1」的册（归一去前导零）。来源三处合并，读不到的忽略（B 闸兜底）：
+    ①中心库 progress_volume：stage 为 rough／fine／released，或登记了 text_version；
+    ②环境变量 GUJI_INVALIDATE_FREEZE（逗号分隔册号，ALL＝整个工作区都不标）；
+    ③工作区 ``config/product_invalidate_freeze.txt``（一行一册号，# 起注释）。
+    进度表 stage 不一定记着出过 v0.1（史記各册还是 pipeline），所以②③是手工补充。"""
+    out: set[str] = set()
+    envv = os.environ.get("GUJI_INVALIDATE_FREEZE", "").strip()
+    if envv.upper() == "ALL":
+        return {"*"}
+    out |= {_vol_norm(x) for x in envv.split(",") if x.strip()}
+    try:
+        from .._cv import workspace_root
+        root = Path(workspace_root())
+        fz = root / "config" / "product_invalidate_freeze.txt"
+        if fz.is_file():
+            for ln in fz.read_text(encoding="utf-8").splitlines():
+                ln = ln.split("#", 1)[0].strip()
+                if ln:
+                    out.add(_vol_norm(ln))
+        ws = root.name
+        y = root / "workspace.yaml"
+        if y.is_file():
+            for ln in y.read_text(encoding="utf-8").splitlines():
+                if ln.startswith("id:"):
+                    ws = ln.split(":", 1)[1].strip()
+        from ..datastore.d1conn import connect
+        db = connect("main")
+        for vol, cvb, stage, tv in db.execute(
+                "SELECT vol, cv_book, stage, text_version FROM progress_volume WHERE book_id = ? OR ws = ?", (ws, ws)).fetchall():
+            if stage in ("rough", "fine", "released") or tv:
+                out.add(_vol_norm(vol))
+                if cvb:
+                    out.add(_vol_norm(cvb))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 CONSUMERS = {

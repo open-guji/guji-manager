@@ -460,6 +460,7 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
                          "ref": _ref(c) or "", "top": next((_c(x) for x in c.get("lib_top") or []), "") or "",
                          "tok": ",".join(sorted(_tok(c))),
                          "wenyi": wenyi_of(c, wgroups or {}),
+                         "hold": str(c.get("settle_hold") or ""),       # 结案口径（GM4 12-22）：seg_defect／unrec／damaged＝用户已判、书文仍有字、不结案；不再摆给用户
                          "slim": not any(k in c for k in ("ref", "ctx", "lib", "lib_top"))})   # 瘦单只有成因码（cls 11-04 起不出单，不能再拿它判）
     return rows
 
@@ -471,6 +472,8 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
     `majority` 为 None（离线）时这两项记 None。ai 级无字（`load_ai_nochar`）同理另记 n_ai_nochar，不进 n、n_net。"""
     nonbody = Counter(r["vol"] for r in rows if r.get("kind", "body") != "body")
     rows = [r for r in rows if r.get("kind", "body") == "body"]
+    held = Counter(r["hold"] for r in rows if r.get("hold"))      # 用户已判但书文仍有字、保持 open 的卡：单列，不算「等用户看」（旧数据没有 settle_hold 字段＝空，结果不变）
+    rows = [r for r in rows if not r.get("hold")]
     by_sub, by_vol, keys, conc = Counter(), defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     by_reason = Counter(r["pending_reason"] for r in rows)
     gaps = Counter((r.get("detail") or "").split(":")[0] or "?" for r in rows if r["pending_reason"] == "stage_missing")   # 缺什么（detail 冒号前）
@@ -497,7 +500,7 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
                    "slim": sum(1 for r in rows if r["vol"] == v and r["slim"]), "n_nonbody": nonbody[v],
                    "n_wenyi": wv[v], "n_majority": None if majority is None else sum((majority.get(v) or {}).values()),
                    "n_ai_nochar": None if ai_nochar is None else int(ai_nochar.get(v) or 0)}
-    return {"n": len(rows), "n_nonbody": sum(nonbody.values()),
+    return {"n": len(rows), "n_nonbody": sum(nonbody.values()), "n_hold": sum(held.values()), "by_hold": dict(held),
             "n_wenyi": sum(by_wenyi.values()), "by_wenyi": dict(by_wenyi),
             "n_ai_nochar": None if ai_nochar is None else sum(ai_nochar.values()),
             "n_majority": None if majority is None else sum(by_maj.values()), "n_net": None if majority is None else len(rows) + sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "stage_missing_by": dict(gaps), "seg_defect_gross": n_seg, "seg_defect_resid": dict(seg_resid),
@@ -629,6 +632,9 @@ def render_seg_split(s: dict) -> list[str]:
             f"- 全册已跑覆盖：cellq 扫描结果覆盖 **{nv - len(miss)}/{nv} 册**" + (f"，**没扫：{'、'.join(miss)}**（这些册的 P-MISS 不可信，补扫后再报数）" if miss else "（全册已跑）"), ""]
 
 
+HOLD_NAMES = {"seg_defect": "切坏·待切分修", "unrec": "认不出·待识字补候选", "damaged": "残坏·书文未改"}
+
+
 def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) -> str:
     n = s["n"]
     ps = (prev or {}).get("by_sub", {})
@@ -641,6 +647,7 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
            + (f"；另有非正文页（职名、表格）待审 {s['n_nonbody']} 格，单列、不计入" if s.get("n_nonbody") else "")
            + "。分类规则 `guji_manager/taxonomy.py`；跟进方见 guji-manager `doc/参考/待审原因/待审分类规范.md`。"
            + ("括号里是比上一份的增减。" if prev else ""), "",
+           *([f"另有用户已判、书文仍有字而保持开着的卡 {s['n_hold']} 格（" + "；".join(f"{HOLD_NAMES.get(k, k)} {v}" for k, v in sorted(s["by_hold"].items())) + "），单列、不计入待审", ""] if s.get("n_hold") else []),
            *render_calibers(s),
            *render_seg_split(s),
            *render_reasons(s, prev),

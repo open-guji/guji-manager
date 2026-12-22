@@ -203,3 +203,45 @@ def test_prune_data_home_keep_recent_skips_unsaved(tmp_path, monkeypatch):
     left = sorted(p.name for p in (tmp_path / "data").iterdir())
     assert left == ["w1", "w2", "w4"] and n == 1                  # w4 最新留、w2 受保护留、w1 有未推改动留、w3 删
     assert any("w1" in m and "不清" in m for m in out)
+
+
+def test_sweep_all_in_use_fresh_and_unmarked(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    import time
+    from guji_manager.jobs import cold_dirs as C
+    monkeypatch.setattr(C, "roots", lambda: [tmp_path])
+    monkeypatch.setattr(C, "FRESH_S", 60)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    def mk(name, age=600, marker=None, size=100):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "f.bin").write_bytes(b"0" * size)
+        (d / "r.json").write_text("{}")
+        if marker is not None:
+            C.mark(d, marker, 1)
+        t = time.time() - age
+        os.utime(d, (t, t))
+        return d
+    unmarked = mk("guji-cold-old")                      # 没标记的旧目录：也清
+    done = mk("guji-cold-done", marker=1)
+    fresh = mk("guji-cold-fresh", age=5)                # 刚建：宽限期内不清
+    busy = mk("guji-cold-busy")
+    running = mk("guji-cold-running", marker=2)
+    junk = mk("guji-snap-x", age=7 * 3600)              # 登记的其余临时目录：超龄且没人用才清
+    young = mk("guji-snap-y", age=3600)
+    other = mk("unrelated-dir")                         # 没登记的前缀不碰
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], env={**os.environ, "GUJI_CACHE_DIR": str(busy)})
+    try:
+        time.sleep(0.3)
+        out = []
+        C.sweep_all(out.append, lambda i: {"status": "running" if i == 2 else "succeeded"})
+    finally:
+        p.kill()
+        p.wait()
+    gone = {d.name for d in (unmarked, done, fresh, busy, running, junk, young, other) if not d.exists()}
+    assert gone == {"guji-cold-old", "guji-cold-done", "guji-snap-x"}
+    assert any("有进程在用" in m and "busy" in m for m in out)
+    assert (tmp_path / "home" / "guji-cold-keep" / "guji-cold-old" / "r.json").exists()    # json 先拷出去

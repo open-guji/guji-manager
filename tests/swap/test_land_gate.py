@@ -112,3 +112,16 @@ def test_event_check_against_decisions():
     assert e.ok and e.checked == "format"                   # 没给回调：只核形状，单独标出
     bad = ev.verify(ev.parse("依据: 事件｜1:1:1｜evt_2abcdef")[0], new_char=new2, event_check=lambda *a: (_ for _ in ()).throw(OSError("db down")))
     assert not bad.ok and "查中心库失败" in bad.why         # 查不到库按没依据
+
+
+def test_lazy_event_check_does_not_touch_db_without_event_evidence(monkeypatch):
+    from guji_manager import evidence as ev
+    called = []
+    monkeypatch.setattr(ev, "make_event_check", lambda *a, **k: called.append(a) or (lambda *x: (True, "")))
+    chk = ev.lazy_event_check("/nonexistent", "23")
+    old = _c({"1:1:1": "毌"})
+    new = _c({"1:1:1": "□"})
+    rows = lg.land_gate("b", "swap", old, new, strong=frozenset(), waivers={}, commit_message="依据: 图｜1:1:1｜0123456789abcdef", event_check=chk)
+    assert not called and any(r["reason_code"] == "real_char_to_blank_with_evidence" for r in rows)
+    ck = [r for r in rows if r["reason_code"] == "evidence_checked"]
+    assert ck and "图:format" in ck[0]["reason"]            # 只核形状的单独计数

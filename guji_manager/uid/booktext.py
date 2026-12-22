@@ -34,6 +34,29 @@ class BookTextState:
         return max(self.u_max, top, max(self.retired, default=0), self.dev_floor)
 
 
+class ReviveInRetired(RuntimeError):
+    """要在账里复活的号在 book-text 的 u_retired 里（book-text 校验 check_u_continuity：作废号不许复活）。拒写，要发新号。"""
+
+
+def check_revive(book: str, us, bt: "BookTextState | None", *, where: str = "") -> None:
+    """账里写 revived（作废号复活）之前必须过这一关（advance／uid revive／sync 经 advance）。
+
+    - 复活的号在 book-text（main 的 ``u_retired``，取远程时并上 dev 的）里 → 抛 ``ReviveInRetired``，提示发新号；
+    - 读不到 book-text（``bt is None``）而又要复活 → 一样停（同发号：不知道书文作废了谁，不悄悄放行）。
+    逃生口：``GUJI_UID_SKIP_RETIRED_CHECK=1``（只在确认这册没有书文时用）。"""
+    us = {int(u) for u in us}
+    if not us or os.environ.get("GUJI_UID_SKIP_RETIRED_CHECK", "").strip() in ("1", "true", "yes"):
+        return
+    tag = f"{book}{where}"
+    if bt is None:
+        raise ReviveInRetired(f"{tag}：要复活 {sorted(us)[:8]}，但读不到 book-text，没法确认它们不在 u_retired 里（作废号不许复活）：停下；"
+                              "读到书文再跑，确认这册没有书文才设 GUJI_UID_SKIP_RETIRED_CHECK=1")
+    bad = sorted(us & bt.retired)
+    if bad:
+        raise ReviveInRetired(f"{tag}：这 {len(bad)} 个号在 book-text 的 u_retired 里（作废号不许复活）：{bad[:12]}{'…' if len(bad) > 12 else ''}；"
+                              "这些格要发新号（发号下限取账、dev、main 的最大值），不要复活")
+
+
 class BookTextUnreadable(RuntimeError):
     """book-text 的 main 或 dev 有一边取不到：发号下限不全，停下，不悄悄只用账或只用一边。"""
 
@@ -41,7 +64,8 @@ class BookTextUnreadable(RuntimeError):
 def from_char(char: dict, cord: dict | None, path: str = "") -> BookTextState:
     box_of = {x["a"]: x["box"] for pg in (cord or {}).get("pages") or [] for x in pg.get("cells") or [] if x.get("box")}
     st = BookTextState(path=path, u_max=int(char.get("u_max") or 0), dev_floor=int(char.get("_dev_floor") or 0),
-                       retired={int(x["u"] if isinstance(x, dict) else x) for x in char.get("u_retired") or []})
+                       retired={int(x["u"] if isinstance(x, dict) else x) for x in char.get("u_retired") or []}
+                       | {int(u) for u in char.get("_dev_retired") or []})
     for pg in char.get("pages") or []:
         out = []
         for col in pg.get("columns") or []:
@@ -103,6 +127,18 @@ def _fetch(rel: str, timeout: float = 30, *, base: str | None = None, strict: bo
     return data
 
 
+def _dev_state(rel: str) -> tuple[int, list[int]]:
+    """同 ``_dev_floor``，另给 dev 上 u_retired 的号（复活检查要并上 dev 的作废名单）。"""
+    if os.environ.get("GUJI_BOOK_TEXT_RAW"):
+        return 0, []
+    base = RAW_BASE.rsplit("/", 1)[0] + "/dev"
+    raw = _fetch(rel, base=base, strict=True)
+    if raw is None:
+        return 0, []
+    c = json.loads(raw)
+    return from_char(c, None).floor(), sorted(from_char(c, None).retired)
+
+
 def _dev_floor(rel: str) -> int:
     """同一章在 dev 分支的发号下限（顶层 u_max、最大 u、u_retired 最大）。dev 没有这章返回 0；取不到抛 ``BookTextUnreadable``。
     ``GUJI_BOOK_TEXT_RAW`` 改了源（测试／镜像）时不另取。"""
@@ -127,7 +163,7 @@ def _remote(bid: str, ch: str, edition: str) -> tuple[dict, dict | None, str] | 
             continue
         kraw = _fetch(f"{d}/{c}.cord.json", strict=strict)
         char = json.loads(raw)
-        char["_dev_floor"] = _dev_floor(f"{d}/{c}.char.json")
+        char["_dev_floor"], char["_dev_retired"] = _dev_state(f"{d}/{c}.char.json")
         return char, (json.loads(kraw) if kraw else None), f"{os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{d}/{c}.char.json"
     if strict:                                          # main 没有：dev 上有（还没合进 main）也要当下限，不能当「没书文」
         dev_base = RAW_BASE.rsplit("/", 1)[0] + "/dev"

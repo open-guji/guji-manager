@@ -194,3 +194,20 @@ def make_event_check(ws: str, book: str, dc=None):
         return True, ""
 
     return check
+
+
+def lazy_event_check(ws_dir, book: str):
+    """给 do_book／CI 用：第一次真有「事件」依据要核时才连中心库（没有事件依据就不碰库）。工作区 id 取 workspace.yaml 的 id。
+    读不到工作区／库时返回的回调抛异常，verify 按没依据处理。"""
+    box: dict = {}
+
+    def check(eid: str, u: int, char: str):
+        if "f" not in box:
+            from .datastore.pull import workspace_id
+            try:
+                box["f"] = make_event_check(workspace_id(ws_dir), str(book))
+            except SystemExit as e:           # workspace_id 读不到工作区会 SystemExit：不许带着整个进程退出
+                raise RuntimeError(f"读不到工作区：{e}") from None
+        return box["f"](eid, u, char)
+
+    return check
