@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.93] - 2026-12-22
+
+> 发版说明（GM2）：**防旧包盖新账**（康熙 03 12-22）：`guji uid sync`（执行机底为 main 的 rerun/ab、标 main 钩子、uidsync 单都走它）入账前先干跑，包要让账里已有的号合并／消失、或把某页退回早入过的旧切分，就停下不写不推（blocked_retire），人工核过加 `--allow-retire`。装了才有保护，执行机最低版本建议 0.8.93。
+
+- 字格身份账 `guji uid sync`（执行机 rerun/ab 底为 main 时自动跑、标 main 钩子、uidsync 单都走它）加防回退：入账前先干跑，这份包要让账里已有的号合并（into）或消失（gone），就停下（status=blocked_retire，不写不推、命令退出码 1），防旧 main 包盖较新切分（康熙 03 叠圈页被 nei-pin-1220 并回单格，12-22）；人工核过加 `--allow-retire`（或 GUJI_UID_SYNC_ALLOW_RETIRE=1）放行。
+
 ## [0.8.92] - 2026-12-22
 
 > 发版说明（GM2）：**修 0.8.91 的隐患**：settle_sync 配原始点票时会跨册撞号（9e15956d、b71fe974）；用 0.8.91 且有复审单开着的册，对账请等 0.8.92 再跑。另带 alt_pivots 留痕、review-pages 新页型 line_check 等。不含康熙换包修复分支。

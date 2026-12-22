@@ -1,1 +1,0 @@
-- 字格身份账 `guji uid sync`（执行机 rerun/ab 底为 main 时自动跑、标 main 钩子、uidsync 单都走它）加防回退：入账前先干跑，这份包要让账里已有的号合并（into）或消失（gone），就停下（status=blocked_retire，不写不推、命令退出码 1），防旧 main 包盖较新切分（康熙 03 叠圈页被 nei-pin-1220 并回单格，12-22）；人工核过加 `--allow-retire`（或 GUJI_UID_SYNC_ALLOW_RETIRE=1）放行。
