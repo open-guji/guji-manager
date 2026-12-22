@@ -1214,6 +1214,12 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
         layer, ent, old, new, _content, why = (list(row) + [""] * 6)[:6]
         i = int(ent.lstrip("#")) if layer == "punct" and ent.lstrip("#").isdigit() else None
         p = ps[i] if i is not None and i < len(ps) else None
+        if (p is None or p.get("anchor") != old) and i is not None:
+            # 报告里的 #序号 是 remap 之前的；remap 删过标点后序号错位（后汉书 04：差 2），按（锚点＋标点）唯一找回
+            cand = [j for j, q in enumerate(ps) if q.get("anchor") == old and (q.get("mark") == row[4] or repr(q.get("mark"))[1:-1] == row[4])]
+            if len(cand) == 1:
+                i = cand[0]
+                p = ps[i]
         if p is None or p.get("anchor") != old:
             rest.append(row); continue
         m = _LACUNA_RE.search(why)
@@ -1223,6 +1229,11 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, m.group(1)
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, m.group(1), "□识出字")); continue
+        if "ANCHOR_MISS" in why and (not new or new == old) and old in slots and p.get("u") is not None and a2u.get(old) == p.get("u") \
+                and slots[old] != p.get("pre_char"):
+            # ⑭ 同一格（u 没变、格号没变）新包改读了字（戍→戌，后汉书 04）：标点跟着格走，校验字刷成新字（交书线看图）
+            p["pre_char"] = slots[old]
+            done.append((layer, ent, old, old, slots[old], "同格改读，校验字刷新")); continue
         if "ANCHOR_MISS" in why and new and new != old and slots.get(old) == p.get("pre_char") and p.get("pos") == "after":
             # ⑪ 重切后这格的框（按 u）挪到了邻格号上（整列框平移一格，末尾多出「新增」格），旧格号上现在的字正是标点的校验字
             #    （文本读序没变，只是框换了号；SJ 史記 30:2:7 第十六：旧 2:7:11 六 的框＝新 2:7:10 十，新 2:7:11 六 是新增格；
