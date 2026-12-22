@@ -1,0 +1,1 @@
+- 提交信息「依据」行（GM4 定，GM2 实现，land_gate shadow）：新增 guji_manager/evidence.py，写法 `依据: 类型｜格号,格号｜位置`，类型五种（图／参校／同位／事件／点选）；写用户字只认事件、点选，少字放行只认图、参校、同位；解析时核真有（图路径在、事件 id 查得到——需调用方给 event_exists 回调，默认只核形状、checked=format；同位核邻格在新包同页且同字）；位置带会员号／邮箱／令牌依据作废（同 ai-team pre_push_check 规则）。land_gate 的 real_to_blank 遇有成立依据的格记 note（waived_by=提交依据），否则仍是 review。只记不拦。

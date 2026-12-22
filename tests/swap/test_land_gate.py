@@ -53,3 +53,28 @@ def test_real_to_blank_flags_manual_commit():
     new = _c({"1:1:1": "□", "1:1:2": "字", "1:1:3": "□"})
     rows = lg.land_gate("b", "手工", old, new, strong=frozenset(), waivers={})
     assert [r["cells"] for r in rows if r["gate"] == "real_to_blank"] == [["1:1:1"]]
+
+
+def test_evidence_parse_verify_and_waive(tmp_path):
+    from guji_manager import evidence as ev
+    img = tmp_path / "p.jpg"
+    img.write_bytes(b"x")
+    msg = f"标题\n\n依据: 图｜1:1:1｜{img}\n依据: 事件｜1:1:2｜evt_abc12345\n依据: 图｜1:1:3｜nofile.jpg\n依据: 乱写｜1:1:4｜x\n依据: 图｜1:1:5\n依据: 图｜1:1:6｜user_0123456789abcdefABC\n"
+    es = [ev.verify(e, roots=[tmp_path], event_exists=lambda i: i == "evt_abc12345") for e in ev.parse(msg)]
+    assert [e.ok for e in es] == [True, True, False, False, False, False]
+    assert ev.covers(es, "1:1:1", ev.FOR_RELEASE_LOSS) and not ev.covers(es, "1:1:2", ev.FOR_RELEASE_LOSS)   # 事件不能放行少字
+    assert ev.covers(es, "1:1:2", ev.FOR_PUT_CHAR) and not ev.covers(es, "1:1:1", ev.FOR_PUT_CHAR)
+    old = _c({"1:1:1": "毌", "1:1:2": "字"})
+    new = _c({"1:1:1": "□", "1:1:2": "□"})
+    rows = lg.land_gate("b", "手工", old, new, strong=frozenset(), waivers={}, commit_message=f"x\n依据: 图｜1:1:1｜{img}")
+    byc = {r["reason_code"]: r["cells"] for r in rows if r["gate"] == "real_to_blank"}
+    assert byc == {"real_char_to_blank": ["1:1:2"], "real_char_to_blank_with_evidence": ["1:1:1"]}
+
+
+def test_evidence_same_position():
+    from guji_manager import evidence as ev
+    new = _c({"1:1:1": "□", "1:1:2": "毌"})
+    e = ev.verify(ev.parse("依据: 同位｜1:1:1｜1:1:2")[0], new_char=new, old_chars={"1:1:1": "毌"})
+    assert e.ok and e.checked == "neighbor"
+    e2 = ev.verify(ev.parse("依据: 同位｜1:1:1｜1:1:2")[0], new_char=new, old_chars={"1:1:1": "字"})
+    assert not e2.ok

@@ -2599,7 +2599,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     try:        # 统一检查入口：shadow 只记不拦（GM4 规格，12-31 前转强制）；import 或调用出任何错都只记一行，不影响落库
         from ..land_gate import land_gate as _land_gate
         _land_gate(book, source or ("swap" if merge else "collect"), old_char, new_char, text_id=text_id,
-                   problems=r.get("problems") or [], notes=(r.get("notes") or []) + ([f"保留旧页 {kept_pages}（新包整页缺或没有真字）"] if kept_pages else []), out_dir=out_dir)
+                   problems=r.get("problems") or [], notes=(r.get("notes") or []) + ([f"保留旧页 {kept_pages}（新包整页缺或没有真字）"] if kept_pages else []), out_dir=out_dir,
+                   commit_message="\n".join([note or "", title or "", *(detail or [])]))
     except Exception as _e:  # noqa: BLE001
         print(f"  ⚠ land_gate（shadow）跳过：{type(_e).__name__}: {_e}", file=sys.stderr)
     if not r["ok"]:
