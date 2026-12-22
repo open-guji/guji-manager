@@ -324,3 +324,26 @@ def test_prep_pull_info_parses_scan_and_reason():
     full = '== db-pull\n{\n "scan": "full",\n "pull_why": "fallback",\n "fetched": 900\n}\n== x\n "scan": "incremental"\n'
     assert R.prep_pull_info(full) == {"scan": "full", "pull_why": "fallback", "fetched": 900}
     assert R.prep_pull_info("== cv\n没有拉库段\n") == {}
+
+
+def test_gate_glyph_store(tmp_path):
+    import pytest
+    from guji_manager.jobs import runner as R
+
+    class Stub:
+        dry = False
+        ws = str(tmp_path)
+
+        def ev(self, *a, **k):
+            pass
+    s = Stub()
+    s.spec = {"kind": "rerun", "book": "bk", "book_overrides": {"glyph_pin": 13}}
+    with pytest.raises(R.StageError) as e:
+        R.Job.gate_glyph_store(s)
+    assert "glyph-g13.db" in str(e.value) and "db pull" in str(e.value)
+    (tmp_path / "output").mkdir()
+    (tmp_path / "output" / "glyph-g13.db").write_bytes(b"x")
+    R.Job.gate_glyph_store(s)                                              # 有库放行
+    s.spec = {"kind": "rerun", "book": "bk", "book_overrides": {}}
+    s.ws = str(tmp_path / "nowhere")
+    R.Job.gate_glyph_store(s)                                              # 没钉且读不到钉子：只告警不拦（新书）
