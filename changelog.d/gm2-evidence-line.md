@@ -1,2 +1,3 @@
 - 提交信息「依据」行（GM4 定，GM2 实现，land_gate shadow）：新增 guji_manager/evidence.py，写法 `依据: 类型｜格号,格号｜位置`，类型五种（图／参校／同位／事件／点选）；写用户字只认事件、点选，少字放行只认图、参校、同位；解析时核真有（图路径在、事件 id 查得到——需调用方给 event_exists 回调，默认只核形状、checked=format；同位核邻格在新包同页且同字）；位置带会员号／邮箱／令牌依据作废（同 ai-team pre_push_check 规则）。land_gate 的 real_to_blank 遇有成立依据的格记 note（waived_by=提交依据），否则仍是 review。只记不拦。
   补：「事件」依据可真查中心库（evidence.make_event_check，只按 (ws, book, u) 走已有索引 text_decision_cell，不 LIKE、不整表扫）：事件在这格 u 上、用户级（human，或 reader 且已确认）、值＝要写的字、之后没被别的人裁／已确定裁定盖掉；读不到库按没依据。land_gate 记「依据核对层数」，只核了形状（format）的单独计数。do_book 的 shadow 调用暂不传回调（要有中心库 ws 与读令牌），转强制前必须接上。
+  再补：do_book 的 shadow 调用已接事件真查（evidence.lazy_event_check：有「事件」依据才连库，工作区 id 取 workspace.yaml；读不到按没依据）；land_gate 记「依据核对层数」，只核形状的（`类型:format`）单独计数，12-29 回放可看有多少没真查。

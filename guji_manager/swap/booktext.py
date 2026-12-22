@@ -2600,7 +2600,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         from ..land_gate import land_gate as _land_gate
         _land_gate(book, source or ("swap" if merge else "collect"), old_char, new_char, text_id=text_id,
                    problems=r.get("problems") or [], notes=(r.get("notes") or []) + ([f"保留旧页 {kept_pages}（新包整页缺或没有真字）"] if kept_pages else []), out_dir=out_dir,
-                   commit_message="\n".join([note or "", title or "", *(detail or [])]))
+                   commit_message="\n".join([note or "", title or "", *(detail or [])]),
+                   event_check=(__import__("guji_manager.evidence", fromlist=["x"]).lazy_event_check(ws, book) if ws else None))
     except Exception as _e:  # noqa: BLE001
         print(f"  ⚠ land_gate（shadow）跳过：{type(_e).__name__}: {_e}", file=sys.stderr)
     if not r["ok"]:
