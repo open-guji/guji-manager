@@ -175,3 +175,13 @@ def test_ci_must_have_cv():
     import os
     if os.environ.get("CI"):
         assert HAS_CV, "CI 里没装 open-guji-cv，3a-cand-guard 负例套件的 cv 用例全被跳过"
+
+
+def test_trad_simp_fold_only_for_candidate_check(monkeypatch):
+    """机器首选是简体（单）、AI 录繁体正字（單）：候选内比对按繁简折叠，不误拒；写入的字不变；真候选外仍拒。"""
+    import guji_manager.charnorm as C
+    monkeypatch.setattr(C, "_T2S", lambda c: {"單": "单"}.get(c, c))
+    assert check_event(ev("c:1:1:1", "單", cand="单"), norm=CharNorm({}), exempt=NO_EXEMPT) is None
+    assert check_event(ev("c:1:1:1", "揚", cand="祗祇"), norm=CharNorm({}), exempt=NO_EXEMPT) is not None
+    ok, bad = guard([ev("c:1:1:1", "單", cand="单")], norm=CharNorm({}), exempt=NO_EXEMPT)
+    assert ok[0].payload["shape"] == "單"        # 写入的字不变

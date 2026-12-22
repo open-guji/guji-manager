@@ -48,19 +48,17 @@ def _ctx_chars(r: dict) -> set[str]:
     return out
 
 
-_T2S = None
-
-
 def _fold(c: str) -> str:
-    """繁→简折叠（只用来判「放行字是不是本格某候选的繁体写法」：机器首选常是简体、AI 录正字，如 单→單，不算候选外）。"""
-    global _T2S
-    if _T2S is None:
+    """繁→简折叠：与写入一致闸共用 ``guji_manager.charnorm.fold_trad_simp``；脚本单独拷出去用时退回本地 opencc。"""
+    try:
+        from guji_manager.charnorm import fold_trad_simp
+        return fold_trad_simp(c)
+    except Exception:  # noqa: BLE001
         try:
             from opencc import OpenCC
-            _T2S = OpenCC("t2s").convert
-        except Exception:
-            _T2S = lambda x: x  # noqa: E731
-    return _T2S(c)
+            return OpenCC("t2s").convert(c)
+        except Exception:  # noqa: BLE001
+            return c
 
 
 def _in_ctx(v: str, ctx: set[str]) -> bool:

@@ -54,7 +54,9 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     wrote = ch
     # ① 候选内（写入的字可能已过 canon，候选与规范字两边都认）
     if fields:
-        ok = wrote in fields or any(canon_release(f, norm, level="ai", exempt=lambda a, b: False) == wrote for f in fields)
+        from .charnorm import fold_trad_simp
+        ok = (wrote in fields or any(canon_release(f, norm, level="ai", exempt=lambda a, b: False) == wrote for f in fields)
+              or fold_trad_simp(wrote) in {fold_trad_simp(f) for f in fields})      # 只这一项折叠繁简：机器首选简体、AI 录正字（单→單）不算候选外
         if not ok:
             return f"放行字「{wrote}」不在本格候选内（{''.join(sorted(fields))}），疑写串"
     # ② u 与格号
