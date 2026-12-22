@@ -940,10 +940,42 @@ def test_load_ai_hold_latest_ai_and_skips_human_covered():
                     "human": [{"kind": "confirm", "unit": "cell", "u": 8, "value": "丁", "ts": "3"}], "reader": []}[level]
             return rows, 0, False
     old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "x", "u": 7}, {"a": "1:1:2", "c": "y", "u": 8}]}]}]}
-    assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "乙"}
+    assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "乙", "1:1:2": "丁"}   # 人裁也进 hold（级别最高，用来护已落字）
     class Boom:
         def rows_page(self, *a, **k): raise OSError("x")
     assert bt.load_ai_hold("ws", "42", old_c, client=Boom()) is None
+
+
+def test_load_ai_hold_reader_beats_ai_but_not_human():
+    """B 项（12-22）：读者票（确认与否）级别高于 AI、低于人裁；册段 03／003 都读，按 u 认。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if book == "042":
+                return [], 0, False
+            rows = {"ai": [{"kind": "confirm", "unit": "cell", "u": 7, "value": "乙", "ts": "9"},
+                           {"kind": "confirm", "unit": "cell", "u": 9, "value": "戊", "ts": "1"}],
+                    "reader": [{"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "ts": "1", "confirmed": True},
+                               {"kind": "confirm", "unit": "cell", "u": 8, "value": "丙", "ts": "1", "confirmed": False},
+                               {"kind": "seg_defect", "unit": "cell", "u": 9, "value": "", "ts": "5"}],
+                    "human": [{"kind": "confirm", "unit": "cell", "u": 8, "value": "丁", "ts": "3"}]}[level]
+            return rows, 0, False
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "x", "u": 7}, {"a": "1:1:2", "c": "y", "u": 8}, {"a": "1:1:3", "c": "z", "u": 9}]}]}]}
+    assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "甲", "1:1:2": "丁", "1:1:3": "戊"}
+
+
+def test_load_ai_hold_wrong_book_human_beats_reader():
+    """康熙 03:25:5:22a：读者票「歲」、用户人裁「歳」（人裁的 book 误写成书 ID）：按键首段认册，人裁赢；别册的错 book 行不收。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "reader" and book == "003":
+                return [{"kind": "confirm", "unit": "cell", "u": 5238, "value": "歲", "ts": "1", "confirmed": True, "cell_key": "003:25:5:22a"}], 0, False
+            if level == "human" and book == "ws":
+                return [{"kind": "confirm", "unit": "cell", "u": 5238, "value": "歳", "ts": "2", "cell_key": "03:25:5:22a", "book": "ws"},
+                        {"kind": "confirm", "unit": "cell", "u": 5239, "value": "乗", "ts": "2", "cell_key": "04:1:1:1", "book": "ws"}], 0, False
+            return [], 0, False
+    old_c = {"pages": [{"page": 25, "columns": [{"col": 5, "cells": [{"a": "25:5:22a", "c": "歲", "u": 5238}, {"a": "25:5:23", "c": "x", "u": 5239}]}]}]}
+    assert bt.load_ai_hold("ws", "03", old_c, client=FakeDC()) == {"25:5:22a": "歳"}
 
 
 def _mini_repo(tmp_path, monkeypatch):
