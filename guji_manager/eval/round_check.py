@@ -214,6 +214,27 @@ def accuracy(book: str, pages: list[int], store=None) -> dict:
             "self_evident": ng - ni, "errors": errors[:10]}
 
 
+LEFT_SOLO_FLAG = "jiazhu_left_solo"   # cv 列旗（CV2 方案 A）：这一列的夹注只有左行（b），右半本来就空
+
+
+def _left_solo_cols(st, book: str, pk: str) -> set[int]:
+    """这一页带 `jiazhu_left_solo` 列旗的列号。读不到切分产物、旧 cv 没有这面旗都返回空集（照旧按 a／b 格数差查）。"""
+    try:
+        cells = st.read(book, "row_segment", pk, "cells")
+    except Exception:  # noqa: BLE001
+        return set()
+    out: set[int] = set()
+    for c in (getattr(cells, "columns", None) or []):
+        if LEFT_SOLO_FLAG in (getattr(c, "flags", None) or []):
+            out.add(c.col)
+    return out
+
+
+def is_left_solo_seg(col_flagged: bool, na: int, nb: int) -> bool:
+    """真的只有左行的段：列带旗、右行一格都没有、左行有格。右行本该有却整段丢了的（没旗）仍按丢字报。"""
+    return col_flagged and na == 0 and nb > 0
+
+
 def jiazhu_rates(book: str, pages: list[int], store=None) -> dict:
     """夹注（雙行小注）两把尺子：**人审率**与**丢字率**。
 
@@ -260,6 +281,7 @@ def jiazhu_rates(book: str, pages: list[int], store=None) -> dict:
         a = read_decide(st, book, page_key(pg))
         if a is None:
             continue
+        left_solo = _left_solo_cols(st, book, page_key(pg))
         for cc in a.columns:
             jz = [r for r in cc.chars if r.sub]
             if not jz:
@@ -286,6 +308,8 @@ def jiazhu_rates(book: str, pages: list[int], store=None) -> dict:
                     # a/b 两半的格数差 >1 = 漏了半格（正常奇数字尾差 1）
                     na = sum(1 for r in rs if r.sub == "a")
                     nb = sum(1 for r in rs if r.sub == "b")
+                    if is_left_solo_seg(cc.col in left_solo, na, nb):     # 左行单行小注：cv 标了列旗，右半本来就空，不是漏半格
+                        continue
                     if abs(na - nb) > 1:
                         n_lost += 1
                         lost.append({"page": pg, "col": cc.col,

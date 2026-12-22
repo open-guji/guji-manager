@@ -70,6 +70,11 @@ def cmd_advance(a) -> None:
             sys.exit(f"✗ {a.book_text} 里找不到 {a.book} 的 char.json（书 id／章号按册配置）")
     r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt)
     _print(r)
+    from .retired_hang import report as _hang
+    h = _hang(r["book"], r.get("gone_u") or [])
+    if h and h["gone"]:
+        print(f"ⓘ 这次退役 {h['gone']} 个 u；其上还挂着 人裁 {h['human']} 条、人钉 {h['pin']} 条、待审条目 {h['pending']} 条"
+              "（只报不改：按 u 绑的人裁人钉已不绑格，待审条目指向已不存在的格；要不要作废／转待审由书线看清单定）", file=sys.stderr)
 
 
 def cmd_init(a) -> None:

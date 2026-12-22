@@ -252,7 +252,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
-    return {"book": book, "pages": len(todo), "entered": len(new) - views, "unchanged": skipped,
+    from .retired_hang import gone_us
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "alt_views": views, "u_max": nxt.n, "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run}
 
