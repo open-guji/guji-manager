@@ -280,6 +280,17 @@ def _admit_pending(ws_dir: Path, dry_run: bool) -> dict:
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+def _carry_relevel(log) -> None:
+    """新行认旧号（``payload.relevel_of``）：旧号各消费者已记账的，新号替它记，不重复消费（12-22 史記改记 AI）。"""
+    try:
+        from .feedback.relevel_consume import carry
+        n = carry(log)
+        if n:
+            print(f"relevel_of 承接记账：{n}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001      承接失败不挡 sync，报出来
+        print(f"⚠️ relevel_of 承接记账失败：{type(e).__name__}: {e}", file=sys.stderr)
+
+
 def _reconsume(ws_dir: Path, ids: set[str]) -> dict:
     """sync 取了库里的字形库后，本地新人裁事件在它上面重新过一遍消费者（只有字形库消费者的记账被删了，别的跳过）。"""
     from ._cv import feedback_root, verdicts_root
@@ -289,6 +300,7 @@ def _reconsume(ws_dir: Path, ids: set[str]) -> dict:
     from ._cv import GoldStore
     os.environ["GUJI_WORKSPACE"] = str(ws_dir)          # 消费者（glyph.db、排除名单）都按工作区找路径
     log = EventLog(feedback_root())
+    _carry_relevel(log)
     out = route_and_consume(log, table=RouteTable.load(log.root / "routes.yaml"), store=GoldStore(verdicts_root()),
                             event_ids=ids)
     return {"events": len(ids), "results": [str(r) for r in out["results"]], "unrouted": len(out["unrouted"])}
@@ -309,6 +321,7 @@ def route_imported(ws_dir: Path, ids: set[str], *, branch: str) -> dict:
     pulled = sync_workspace(ws_dir, admit=False)     # 这几条下面连同别的消费者一起跑
     os.environ["GUJI_WORKSPACE"] = str(ws_dir)          # 消费者（glyph.db、排除名单）都按工作区找路径
     log = EventLog(feedback_root())
+    _carry_relevel(log)
     out = route_and_consume(log, table=RouteTable.load(log.root / "routes.yaml"), store=GoldStore(verdicts_root()),
                             event_ids=ids)
     pushed = sync_workspace(ws_dir)

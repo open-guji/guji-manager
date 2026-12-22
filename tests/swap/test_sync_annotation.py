@@ -119,3 +119,42 @@ def test_frameless_pack_keeps_old_annotation_by_u(tmp_path, monkeypatch):
     assert n == 1
     got = json.loads((d / "04.annotation.json").read_text(encoding="utf-8"))["annotations"]
     assert got[0]["text"] == "乙丙" and got[0]["anchor"] == {"start": "3:1:2", "end": "3:1:3"} and got[0]["id"] == "n00001"
+
+
+def test_text_only_landing_cannot_shrink_annotations(tmp_path, monkeypatch):
+    """只改字的落定（shrink_ok=False）：新标注条数比旧的少就不写、保留旧文件；换包（shrink_ok=True）照旧可以减。"""
+    d = _vdir(tmp_path, "甲乙丙丁")
+    _frames(monkeypatch, FR)
+    assert B.sync_annotation(d, "04", "04") == 1
+    before = (d / "04.annotation.json").read_text(encoding="utf-8")
+    _frames(monkeypatch, {3: []})                      # 框全没了（产物缺或没开框识别）
+    monkeypatch.setattr(ae, "refresh_by_u", lambda old, char: {**old, "annotations": []})
+    assert B.sync_annotation(d, "04", "04", shrink_ok=False) is None
+    assert (d / "04.annotation.json").read_text(encoding="utf-8") == before
+    # 换包路径允许缩
+    assert B.sync_annotation(d, "04", "04", shrink_ok=True) is not None
+
+
+def test_no_frames_keeps_old_annotations_by_u():
+    """康熙 03 回放（fd41afed）：新包没框时 refresh_by_u 保住旧标注；旧 build(frames={}) 会清成 1 条。"""
+    import os
+    old_p, char_p = "/tmp/ann03_old.json", "/tmp/char03_new.json"
+    if not (os.path.exists(old_p) and os.path.exists(char_p)):
+        import pytest
+        pytest.skip("康熙 03 回放素材不在本机")
+    old, char = json.load(open(old_p, encoding="utf-8")), json.load(open(char_p, encoding="utf-8"))
+    assert len(ae.refresh_by_u(old, char)["annotations"]) == len(old["annotations"]) == 100
+
+
+def test_frameless_pack_keeps_human_and_cv_entries_together(tmp_path, monkeypatch):
+    """12-21 康熙 03：99 条 cv:frame＋1 条 human 圈，没框的包经 land-web 落字后旧版只剩 1 条人加的；现在 100 条都留（只按 u 刷新）。"""
+    chars = "".join(chr(0x4E00 + i) for i in range(120))
+    d = _vdir(tmp_path, chars)
+    ann = [{"id": f"n{i:05d}", "type": "frame", "kind": "circle", "text": "x", "anchor": {"start": "3:1:1", "end": "3:1:1"},
+            "u_start": 100 + i, "u_end": 100 + i, "source": "cv:frame_detect"} for i in range(99)]
+    ann.append({"id": "n00099", "type": "frame", "kind": "circle", "text": "x", "anchor": {"start": "3:1:1", "end": "3:1:1"},
+                "u_start": 110, "u_end": 110, "source": "human:member:K"})
+    (d / "04.annotation.json").write_text(json.dumps({"$schema": "https://open-guji.org/schema/annotation/v0.1.json", "book_id": "988mhdsvsz", "volume": 4, "annotations": ann}, ensure_ascii=False), encoding="utf-8")
+    _frames(monkeypatch, {})
+    assert B.sync_annotation(d, "04", "988mhdsvsz") == 100
+    assert len(json.loads((d / "04.annotation.json").read_text(encoding="utf-8"))["annotations"]) == 100

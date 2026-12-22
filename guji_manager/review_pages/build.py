@@ -327,7 +327,8 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
           include_labeled: bool = False, box: int | None = None, rest_ok: bool = True, next_ok: bool = False,
           fonts: list[str] | None = None, ink_fit: bool | None = None, allow_missing_u: bool = False, need_click: bool = False,
-          sections: list | None = None, big: bool = False, hint_only: bool = False) -> dict:
+          sections: list | None = None, big: bool = False, hint_only: bool = False,
+          marks: list | None = None, no_bulk: bool = False, tile: int | None = None) -> dict:
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
     rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。
     need_click（char_card，1.7.0）：没点的卡不算回答，页头显示还剩几张卡、按钮改「保存」、不写「其余记对」的页文档；
@@ -424,13 +425,23 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         data = {"book": book, "per_page": pp, "groups": gs, "hint": hint}
         stat = {"groups": len(gs), "pages": -(-len(gs) // pp),
                 "tiles": sum(len(r["tiles"]) for g in gs for r in g["rows"].values())}
-    elif page_type in ("pair_whitelist", "seg_cause", "variant_compare"):
-        pp = per_page or 6
+    elif page_type in ("pair_whitelist", "seg_cause", "variant_compare", "class_pick"):
+        pp = per_page or (10 if page_type == "class_pick" else 6)      # class_pick 缺省：每页 10 组、小图（tile 118）、少滚动（用户 12-22 15:02 PST）
+        if page_type == "class_pick" and not tile:
+            tile = 118
         gs = [dict(g, tiles=[[t[0], embed(t[1]), *t[2:]] for t in g.get("tiles", [])],
                    **({"cells": [dict(c, img=embed(c.get("img"))) for c in g["cells"]]} if "cells" in g else {})) for g in items]
         data = {"book": book, "per_page": pp, "groups": gs, "options": list(pt.options), "hint": hint}
-        if page_type == "variant_compare":   # 逐格标记改成 终稿对／另本对／都可／看不清（模板据此换按钮与统计）
-            data["marks"] = [["fin", "终稿对"], ["alt", "另本对"], ["both", "都可以"], ["unclear", "看不清"]]
+        if page_type == "class_pick":   # 一组（一类）先选「这一类是哪个字」(g.options／g.pre)，再把个别不同的格点成例外；id 以 ref: 开头的格是对照字形，不点
+            marks = marks or [["exc", "例外"], ["unclear", "看不清"]]
+            no_bulk = True
+        if page_type in ("variant_compare", "class_pick"):   # 逐格标记改成 终稿对／另本对／都可／看不清（模板据此换按钮与统计）
+            data["marks"] = [[m[0], m[1], *([embed(m[2])] if len(m) > 2 and m[2] else [])] for m in marks] if marks else [["fin", "终稿对"], ["alt", "另本对"], ["both", "都可以"], ["unclear", "看不清"]]
+            if marks:       # 自定义逐格选项（如 會／㑹／看不清）：不要整组选项和一键全标；g["ref"]=True 的组是对照图，不点
+                data["options"] = []
+                data["no_bulk"] = bool(no_bulk)
+                data["big"] = bool(big)
+                if tile: data["tile"] = int(tile)
         stat = {"groups": len(gs), "pages": -(-len(gs) // pp)}
     elif page_type == "near_pair":
         pp = per_page or 4

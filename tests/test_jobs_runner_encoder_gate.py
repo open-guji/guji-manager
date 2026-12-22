@@ -36,6 +36,17 @@ def test_probe_ok(tmp_path):
     assert _run(tmp_path) == (0, "OK")
 
 
+def test_probe_ok_with_shards_reports_dir(tmp_path):
+    """官方权重能加载、本机也有分片：报 OK_DIR，让所有单子进程共用这份已拼好的目录（免得多进程首次并发拼分片踩踏，12-22 #30842／#30844）。"""
+    _fake_cv(tmp_path, official_ok=True, shard_ok=True)
+    assert _run(tmp_path) == (0, "OK_DIR /shards/siku")
+
+
+def test_probe_ok_when_shard_dir_bad_stays_ok(tmp_path):
+    _fake_cv(tmp_path, official_ok=True, shard_ok=False)
+    assert _run(tmp_path) == (0, "OK")
+
+
 def test_probe_old_cv_without_module_skips(tmp_path):
     _fake_cv(tmp_path, official_ok=True, with_module=False)
     assert _run(tmp_path) == (0, "SKIP")

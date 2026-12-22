@@ -32,3 +32,23 @@ def test_bound_ok_and_no_events_none(tmp_path):
     st = HB.stats(pb, ev, "03")                              # 没给 AI 钉名单：标 human 的不当人裁计，单列、写明分不出
     assert st["human"] == 0 and st["human_unsplit"] == 3 and "分不出 AI 钉" in HB.message(st)[0] and HB.message(st)[1] is False
     assert HB.stats(pb, tmp_path / "nonexistent", "03") is None
+
+
+def test_gate_dropped_counts_human_without_source_rev(tmp_path):
+    """12-22 康熙 03 #30778：册 yaml 写了 source_rev，网站票锚只有 u → 被页表修订闸丢，要报出来。"""
+    (tmp_path / "books").mkdir()
+    (tmp_path / "books" / "03.yaml").write_text("id: '03'\nsource_rev: 1\n", encoding="utf-8")
+    ev = tmp_path / "feedback" / "events"
+    ev.mkdir(parents=True)
+    rows = [
+        {"kind": "confirm", "payload": {"level": "human"}, "target": {"book": "03", "page": 5, "anchor": {"u": 7}}},
+        {"kind": "confirm", "payload": {"level": "human"}, "target": {"book": "03", "page": 6, "anchor": {"u": 8}}},
+        {"kind": "confirm", "payload": {"level": "human"}, "target": {"book": "03", "page": 7, "anchor": {"source_rev": 1, "u": 9}}},
+        {"kind": "confirm", "payload": {"level": "ai"}, "target": {"book": "03", "page": 8}},
+    ]
+    (ev / "b.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    g = HB.gate_dropped(ev, "03")
+    assert g == {"human": 2, "all": 3, "no_rev": 2, "with_u": 2}
+    assert "需核对" in HB.gate_message(g)
+    (tmp_path / "books" / "03.yaml").write_text("id: '03'\n", encoding="utf-8")     # 没写 source_rev：闸不设判据
+    assert HB.gate_dropped(ev, "03") is None

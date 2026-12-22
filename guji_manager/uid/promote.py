@@ -73,7 +73,7 @@ def load_retire_list(path: str | Path) -> set[int]:
 
 def sync(book: str, label: str | None = None, ws: str | None = None, *, products: str | Path | None = None,
          src: str = "sync", push: bool = True, reconfirm: bool = False, allow_retire: bool = False,
-         retire_list: str | Path | None = None) -> dict:
+         retire_list: str | Path | None = None, allow_non_main: bool = False) -> dict:
     """把这册 main 包（``label``，缺省现行 main）的切分入账并推中心库；标 main 钩子、执行机开跑前、定时自检共用。
 
     ``products`` 给了就用那份产物（执行机刚铺的底），否则取回 ``label`` 包到临时目录。返回
@@ -98,9 +98,28 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
             return {"status": "pull_failed", "entered": 0, "label": label, "msg": msg}
     from .._cv import ProductStore
     from ..datastore.packs import fetch_products, main_label
-    label = label or main_label(book)
+    allow_nm = allow_non_main or os.environ.get("GUJI_UID_SYNC_ALLOW_NON_MAIN") == "1"
+    main = None
+    if label is None or (push and not allow_nm):        # 钩子（allow_non_main）且给了标签：不必再查 main 指针
+        try:
+            main = main_label(book)
+        except (Exception, SystemExit) as e:
+            if label is None or push:                    # 要推中心库（或没给标签）：读不到 main 指针就停，库一抖动闸不能失效
+                if label is None:
+                    raise
+                return {"status": "blocked_main_unreadable", "entered": 0, "label": label,
+                        "msg": f"读不到现行 main 包（{type(e).__name__}），没法核 {label} 是不是 main，没写没推；稍后重试，或核过后显式加 --allow-non-main"}
+    non_main = bool(label) and bool(main) and label != main
+    if non_main and push and not allow_nm:
+        # 12-22 汉书 07：备选包（a5）按 src=promote 进了账，书还是旧切分，第 2 页账书各一套格位、5643–5655 撞号。
+        # 账只跟现行 main 包走；确要用别的包（备选方案入账）人工核过再加 --allow-non-main，行的 src 会带 +non-main 留记录。
+        return {"status": "blocked_non_main", "entered": 0, "label": label, "main": main,
+                "msg": f"要入账的包 {label} 不是现行 main 包 {main}，没写没推；账只跟 main 包走。确要这样入账（备选包／对照）核过再加 --allow-non-main"}
+    label = label or main
     if not label:
         return {"status": "disabled", "entered": 0, "label": None, "msg": "这册没有 main 包"}
+    if non_main and push:
+        src = f"{src}+non-main"
     allow = allow_retire or os.environ.get("GUJI_UID_SYNC_ALLOW_RETIRE") == "1"
     allowed = load_retire_list(retire_list) if retire_list else None
 
@@ -154,7 +173,7 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
     try:
         if os.environ.get("GUJI_UID_ON_PROMOTE", "1") == "0":
             return
-        r = sync(book, label, ws, src="promote", reconfirm=True)
+        r = sync(book, label, ws, src="promote", reconfirm=True, allow_non_main=True)
         if r["status"] == "pull_failed":
             print(f"⚠ 字格身份账：拉中心库 {book} 的账失败，没入账（{r.get('msg')}）；手跑：{manual}", file=sys.stderr)
         elif r["status"] == "push_failed":

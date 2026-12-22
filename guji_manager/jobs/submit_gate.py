@@ -362,6 +362,68 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
         res.checked.append("切分修复齐")
 
 
+# ---------------------------------------------------------------- 0b. 网站票补锚（页表修订闸）
+
+#: 补锚修复提交（cv dev）；目标 cv 以它们为祖先（发版后含它们的 tag 自然满足）即放开
+REV_ANCHOR_FIXES = ("950eeaf8", "1919a79a")
+
+
+_BEFORE_DECIDE = _PRE_SEG_STEPS + ("column_warp", "column_band", "column_end", "column_geometry", "page_survey", "invert_detect",
+                                   "seal_detect", "glyph_match")
+
+
+def _reaches_decide(spec: dict) -> bool:
+    """单子的步区间含定字收尾（char_decide）：从更早的步起跑也算（#30778 是 border_detect→尾）；只跑到更早的步为止才不算。"""
+    to = (spec.get("steps") or {}).get("to")
+    return not (to and to in _BEFORE_DECIDE)
+
+
+def central_no_rev_n(ws: str, vol: str) -> int | None:
+    """中心库决定表里该册人裁行中，锚里（extra._ev.target.anchor）没有 source_rev 的条数；按 ws＋册分页读（索引），问不到 → None。"""
+    try:
+        from ..decisions_client import DecisionsClient
+        dc, n, seq = DecisionsClient(), 0, 0
+        while True:
+            rows, seq, more = dc.rows_page(str(ws), since_seq=seq, level="human", book=str(vol))
+            for r in rows:
+                an = ((((r.get("extra") or {}).get("_ev") or {}).get("target") or {}).get("anchor") or {})
+                if an.get("source_rev") is None:
+                    n += 1
+            if not more:
+                return n
+    except BaseException:  # noqa: BLE001
+        return None
+
+
+def rev_anchor_check(repo: Path, commit: str, ref: str, vol: str, spec: dict, res: GateResult,
+                     view: CentralView | None = None, vol_yaml: dict | None = None) -> None:
+    """册 yaml 写了 source_rev、本册有锚里没 source_rev 的人裁（网站票），而目标 cv 不含补锚修复 → 拒。交单时现查，对所有书生效；
+    查不到只警告不拦。补锚版发出后含修复的 cv 自动放开（按提交祖先判）。"""
+    if view is None or not _reaches_decide(spec) or (vol_yaml or {}).get("source_rev") is None:
+        return
+    miss = []
+    for fix in REV_ANCHOR_FIXES:
+        r = _is_ancestor(repo, fix, commit)
+        if r is None:
+            res.warnings.append(f"本机认不出补锚修复提交 {fix}，没核目标 cv {ref} 含不含（{vol} 册网站票可能被页表修订闸丢）")
+        elif not r:
+            miss.append(fix)
+    if not miss:
+        res.checked.append("网站票补锚修复齐")
+        return
+    n = central_no_rev_n(view.ws, vol)
+    if n is None:
+        res.warnings.append(f"{vol}：册 yaml 写了 source_rev，目标 cv {ref} 不含补锚修复，问不到中心库有几条人裁没带 source_rev（没核，不拦）")
+    elif n == 0:
+        res.checked.append("本册人裁都带 source_rev，补锚不影响")
+    elif os.environ.get("GUJI_REV_ANCHOR_WAIVE") == "1":
+        res.warnings.append(f"{vol}：目标 cv {ref} 不含补锚修复 {'、'.join(miss)}，本册 {n} 条人裁会被页表修订闸丢（已豁免 GUJI_REV_ANCHOR_WAIVE=1）")
+    else:
+        res.problems.append(f"{vol}：目标 cv {ref} 不含网站票补锚修复（{'、'.join(miss)}）：本册有 {n} 条人裁锚里没 source_rev，会被页表修订闸整批丢，"
+                            "单子成功但人裁不生效（12-22 康熙 03 #30766／#30778 各丢 178／185 条）。换含修复的 cv（发版后含它们的版本自动放开）；"
+                            "确要先跑（不看人裁结果）设 GUJI_REV_ANCHOR_WAIVE=1")
+
+
 # ---------------------------------------------------------------- 1. 语料钉
 
 
@@ -707,6 +769,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         ov = dict(spec.get("book_overrides") or {})
         corpus_check(view, tree, vol, layers, ov, res)
         seg_fix_check(repo, commit, ref, vol, gws, spec, res)
+        rev_anchor_check(repo, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
         extra = []
         if isinstance(ov.get("params"), dict):
             extra.append(("单子 override", {"params": ov["params"]}))

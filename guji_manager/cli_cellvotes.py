@@ -777,6 +777,45 @@ def cmd_migrate(args) -> None:
            f"票 {res.n_votes_in} → 迁出 {len(res.votes)}、没迁 {sum(res.reasons('票').values())}  → {args.out}/report.md")
 
 
+def cmd_ledger(args) -> None:
+    """换图页人裁出账：新旧两版页表里图变了的页，其上每条人裁都要有去处（迁到／回待审／作废），合计须等于原条数；对不上 exit 1。
+    只读。先 `cellvotes migrate --out <目录>`，再 `cellvotes ledger vol04 --book-id <书> --old-rev A --source-rev B --report <目录>`。"""
+    import re
+    from ._cv import feedback_root
+    from ._cv import EventLog
+    from .datastore import sources as S
+    from .feedback import page_ledger as L
+    miss = [k for k in ("book_id", "old_rev", "source_rev") if not getattr(args, k)]
+    if miss:
+        raise SystemExit("ledger 要 " + "、".join("--" + k.replace("_", "-") for k in miss))
+    m = re.fullmatch(r"vol(\d+)", args.book)
+    if not m:
+        raise SystemExit(f"ledger 的册 id 要像 vol05：{args.book}")
+    vol, src = S.norm_vol(m[1]), S._client()
+    old = S.read_table(src, args.book_id, vol, int(args.old_rev))
+    new = S.read_table(src, args.book_id, vol, int(args.source_rev))
+    changed = L.changed_pages(old, new)
+    if args.events:
+        events = [json.loads(line) for f in args.events for line in Path(f).read_text(encoding="utf-8").splitlines() if line.strip()]
+    else:
+        events = [e.model_dump(mode="json") for e in EventLog(feedback_root()).iter_all(raw=True)]
+    hits = L.human_on_changed(events, args.book, changed)
+    moved, pend = L.read_report(Path(args.report)) if args.report else (None, None)
+    led = L.account(hits, moved, pend)
+    msg = L.message(args.book, changed, led, bool(args.report))
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        with open(out / "ledger.tsv", "w", encoding="utf-8") as f:
+            f.write("事件id\t旧格键\t页\t去处\t锚特征\t理由\n")
+            for r in led["rows"]:
+                f.write(f"{r['id']}\t{r['key']}\t{r['page']}\t{r['dest']}\t{r['锚特征']}\t{r['理由']}\n")
+        (out / "changed_pages.json").write_text(json.dumps(changed, ensure_ascii=False, indent=1), encoding="utf-8")
+    _print(msg)
+    if led["total"] and (not args.report or not led["ok"]):
+        raise SystemExit(1)
+
+
 def cmd_rebase(args) -> None:
     """换图源（页号格号不变）后的人裁事件换算提案（逻辑在 `feedback/source_rebase.py`）。只读：不写事件、不写库。"""
     import re
@@ -824,7 +863,7 @@ def cmd_rebase(args) -> None:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("cellvotes", help="网站精校页投票 → 人裁事件：draft（只读出草稿）| write（写入并消费）| migrate（换图源迁票提案，只读）| rebase（页号不变的换图源：人裁锚换算提案，只读）")
-    p.add_argument("action", choices=["draft", "write", "migrate", "rebase"])
+    p.add_argument("action", choices=["draft", "write", "migrate", "rebase", "ledger"])
     p.add_argument("book", help="cv 册 id，如 vol04")
     p.add_argument("dir", nargs="?", default=None, help="write：draft 的输出目录")
     p.add_argument("--site-book", help="draft：网站书 id，如 96mid1ogzk")
@@ -863,6 +902,8 @@ def add_parser(sub) -> None:
     p.add_argument("--min-iou", type=float, default=0.5, help="migrate：IoU 门槛，低于它的不迁（缺省 0.5）")
     p.add_argument("--new-rev", default=None, help="migrate：迁出的票改写成这个待审单 rev（缺省不改）")
     p.add_argument("--book-id", default=None, help="rebase：网站书 id（页表在 R2 的 <书>/<册>/r<rev>.json），如 96mid1ogzk")
+    p.add_argument("--old-rev", default=None, help="ledger：旧页表 rev（新的用 --source-rev）")
+    p.add_argument("--report", default=None, help="ledger：migrate --out 的输出目录（读 id_map.tsv、pending.tsv）；不给＝还没迁，有人裁就停")
     p.add_argument("--no-consume", action="store_true", help="write：只写不消费")
     p.add_argument("--no-cache-check", action="store_true",
                    help="write：不核本地字块缓存（缺省对草稿涉及的页跑 cache verify --fix，缓存与产物根对不上就拒写）")
@@ -882,6 +923,8 @@ def cmd_cellvotes(args) -> None:
         cmd_migrate(args)
     elif args.action == "rebase":
         cmd_rebase(args)
+    elif args.action == "ledger":
+        cmd_ledger(args)
     else:
         if not args.dir or not args.batch or not args.reviewer:
             _print("错误：write 要 <目录> --batch --reviewer（缺：" + "、".join(

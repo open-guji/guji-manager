@@ -30,24 +30,55 @@ def _cv_key(cell_id: str) -> str:
 RING_MIN_SCORE = 0.6          # 圈内读字分数下限：低于它的圈不进 cv 标注层
 
 
-def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset()) -> list[dict]:
+def options(ws=None) -> dict:
+    """按书的标注层开关（工作区 `workspace.yaml` 的 `annotation:`；ws 缺省取环境变量 GUJI_WORKSPACE；读不到＝全缺省）：
+
+    - `keep_all_frames: true`：**只给人看过图的册开**（康熙 04 等）。cv 找到的框一律进标注层——
+      ①recall 二遍放宽的 weak 框也进（抽看是真框）；②圈不看圈内读字分数；③圈内字没认成笔画数／增的也标圈（不写 role，text＝书文现字，
+      圈内数字另走圈内数字识别线）；④书名框跨 a→b 小行的续框（读序里 u 不连续）收进 parts。
+    - `not_frames: ["04:109:6:24b", …]`：看图判定不是框（假圈）的 CV 格 id，开了 keep_all_frames 也不标。
+    - `weak_frames_ok: ["04:12:2:24a", …]`：写了它（哪怕是空表），weak 书名框只标含其中某格的（人逐个看过图确认是真框的）；
+      不写＝weak 框全标。圈不受它管。
+    缺省（没写）＝旧口径，别的书一字不变。返回 {"keep_all": bool, "exclude": frozenset[str], "weak_ok": frozenset[str] | None}。"""
+    import os
+    root = ws if ws is not None else os.environ.get("GUJI_WORKSPACE")
+    out = {"keep_all": False, "exclude": frozenset(), "weak_ok": None}
+    try:
+        f = Path(root) / "workspace.yaml" if root else None
+        if f is None or not f.exists():
+            return out
+        import yaml
+        d = (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("annotation") or {}
+        out["keep_all"] = bool(d.get("keep_all_frames"))
+        out["exclude"] = frozenset(str(x) for x in d.get("not_frames") or [])
+        if "weak_frames_ok" in d:
+            out["weak_ok"] = frozenset(str(x) for x in d.get("weak_frames_ok") or [])
+    except Exception:  # noqa: BLE001 —— 配置读不到就按旧口径
+        pass
+    return out
+
+
+def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset(), *, keep_all: bool = False) -> list[dict]:
     """cell_shrink 的 char_index 视图 → 本页的框：[{kind, group, cells:[CV 格 id…]}]，按组内位置排，页内读序（列号、首格）。
 
     跨小行／跨列续框（cv `frame_detect.seam_open`，书名框 `in_frame` 带 `fid`／`part`）：同 `fid` 的各片合成一个框，
     格按片序（`part`）、片内按 `pos` 排；没带 `fid` 的（关着 seam_open、圈）仍按 (kind, group, 列) 归。
     框带 `pgedge`（'prev'｜'next'，框接上一页／下一页）的，框 dict 也带 `pgedge`，跨页配对在 `_build_cv`。
-    `confirmed`：圈内字已有人／看图确认的 CV 格 id（叠格：`.1/.2` 的确认折回整格 id）；这些圈即使读数分低于 `RING_MIN_SCORE` 也进标注层。"""
+    `confirmed`：圈内字已有人／看图确认的 CV 格 id（叠格：`.1/.2` 的确认折回整格 id）；这些圈即使读数分低于 `RING_MIN_SCORE` 也进标注层。
+    `keep_all`（`options()` 的按书开关）：weak 框、低分圈也留。"""
     groups: dict[tuple, list] = {}
     edges: dict[tuple, set] = {}
+    strong: dict[tuple, bool] = {}
+    opens: dict[tuple, dict] = {}
     for col in chars.columns:
         for ch in col.chars:
             fr = getattr(ch, "in_frame", None)
             if not isinstance(fr, dict) or "kind" not in fr:
                 continue
-            if fr.get("weak"):                 # cv `frame_detect.recall` 二遍放宽才找到的框（误报率高）：只用来抹框线、进 cord fr，不进标注层
+            if fr.get("weak") and not keep_all:  # cv `frame_detect.recall` 二遍放宽才找到的框（误报率高）：只用来抹框线、进 cord fr，不进标注层
                 continue
             rg = fr.get("ring")
-            if fr["kind"] == "circle" and isinstance(rg, dict) and float(rg.get("score") or 0) < RING_MIN_SCORE and ch.id not in confirmed:
+            if fr["kind"] == "circle" and isinstance(rg, dict) and float(rg.get("score") or 0) < RING_MIN_SCORE and ch.id not in confirmed and not keep_all:
                 continue                       # 圈内读字分数低（<0.6）：不自动放进标注层，留给判字卡预选＋读者确认（CV0 12-22）
             if fr.get("fid") is not None:
                 key = (fr["kind"], "fid", int(fr["fid"]))
@@ -56,6 +87,8 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset()) -> list
                 key = (fr["kind"], int(fr.get("group", 0)), col.col)
                 order = (0, int(fr.get("pos", 0)))
             groups.setdefault(key, []).append((order, col.col, ch.id))
+            strong[key] = strong.get(key, False) or not fr.get("weak")
+            opens.setdefault(key, []).append((order, bool(fr.get("top_open") or fr.get("cont") == "prev"), bool(fr.get("bottom_open") or fr.get("cont") == "next")))
             if fr.get("pgedge") in ("prev", "next"):          # cv 12-22：开口片在本页第一行头（prev）／最后一行尾（next），框接邻页
                 edges.setdefault(key, set()).add(fr["pgedge"])
     out = []
@@ -63,6 +96,16 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset()) -> list
         mem.sort()
         kind = key[0]
         g = {"kind": kind, "group": 0 if key[1] == "fid" else key[1], "col": mem[0][1], "cells": [i for _, _, i in mem]}
+        if keep_all and not strong.get(key):
+            g["weak"] = True           # 整框都是 recall 二遍放宽找到的（`weak_frames_ok` 要逐个核）
+        if keep_all:
+            o = sorted(opens.get(key, []))
+            if o and o[0][1]:
+                g["open_head"] = True      # 框首片在片首开口（框接上一小行／上一列）
+            if o and o[-1][2]:
+                g["open_tail"] = True      # 框末片在片尾开口（框接下一小行／下一列）
+        if keep_all and key[1] == "fid":
+            g["fid"] = key[2]          # 带 fid 的框，_page_found 才会把跨行／跨列续框的各片收成 parts（缺省口径不带，行为不变）
         if len(edges.get(key, ())) == 1:                  # 同一框两头都开到邻页（prev＋next 都有）的不配，宁缺
             g["pgedge"] = next(iter(edges[key]))
         out.append(g)
@@ -70,12 +113,14 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset()) -> list
 
 
 def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect",
-          old_doc: dict | None = None, decisions: list[dict] | None = None) -> dict | None:
+          old_doc: dict | None = None, decisions: list[dict] | None = None,
+          keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset(),
+          weak_ok: frozenset[str] | set[str] | None = None) -> dict | None:
     """char（已导出的 char.json dict，每格有 u）＋各页的框 → annotation.json dict；一条都没有 → None。
 
     人＞cv（用户 12-20）：``old_doc``（book-text 里现有的标注层）里 `source=human:*` 的条目、``decisions``（网站票的格式决定，
     `annotation_merge.decisions_from_votes`）都压过重叠的 cv 条目，重导不丢。"""
-    doc = _build_cv(char, frames_by_page, source=source)
+    doc = _build_cv(char, frames_by_page, source=source, keep_all=keep_all, exclude=exclude, weak_ok=weak_ok)
     if old_doc is None and not decisions:
         return doc
     ds = human_entries_as_decisions(old_doc, char) + list(decisions or [])
@@ -113,7 +158,8 @@ def refresh_by_u(old_doc: dict | None, char: dict) -> dict | None:
     return {**old_doc, "annotations": out}
 
 
-def _page_found(pg: dict, frames: list[dict]) -> tuple[list[dict], list[dict]]:
+def _page_found(pg: dict, frames: list[dict], *, keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset(),
+                weak_ok: frozenset[str] | set[str] | None = None) -> tuple[list[dict], list[dict]]:
     """一页的框 → (本页 flat 格表, [{i0, i1, fr, span}])；框内格不连续、缺 u、含 □〓的不要（不冒险标）。"""
     flat = [c for col in pg["columns"] for c in col["cells"]]
     idx = {c["a"]: i for i, c in enumerate(flat)}
@@ -121,6 +167,10 @@ def _page_found(pg: dict, frames: list[dict]) -> tuple[list[dict], list[dict]]:
     for fr in frames:
         if fr["kind"] not in ("circle", "shuming"):
             continue
+        if exclude and any(cid in exclude for cid in fr["cells"]):
+            continue                                         # 看图判定不是框的格（假圈）
+        if weak_ok is not None and fr.get("weak") and fr["kind"] == "shuming" and not any(cid in weak_ok for cid in fr["cells"]):
+            continue                                         # weak 框只标人看过图确认的（workspace.yaml annotation.weak_frames_ok）
         keys = []
         for cid in fr["cells"]:
             k = _cv_key(cid)
@@ -138,11 +188,17 @@ def _page_found(pg: dict, frames: list[dict]) -> tuple[list[dict], list[dict]]:
         for k in keys[1:]:
             if idx[k] == idx[runs[-1][-1]] + 1:
                 runs[-1].append(k)
-            elif idx[k] > idx[runs[-1][-1]] and fr["kind"] == "shuming" and fr.get("fid") is not None:
+            elif fr["kind"] == "shuming" and fr.get("fid") is not None and (idx[k] > idx[runs[-1][-1]] or keep_all):
+                # keep_all：a 行末→b 行首的续框，读序里 b 行首格在 a 行末格之前（u 不连续、格序倒着），框的片序（part）才是读序，照片序收
                 runs.append([k])
             else:
                 ok = False
                 break
+        if ok and len(runs) > 1:
+            seen = [idx[x] for r in runs for x in r]
+            ok = len(seen) == len(set(seen))                 # 各片不能重叠
+            if ok and keep_all:
+                runs.sort(key=lambda r: idx[r[0]])           # 标注的 anchor／parts 须按 char 读序（u）递增（book-text F-OV-21）；text 随 char 的字序
         if not ok:
             continue                                         # 框内格不连续（有格没导出）：不冒险标
         spans = [flat[idx[r[0]]:idx[r[-1]] + 1] for r in runs]
@@ -152,7 +208,35 @@ def _page_found(pg: dict, frames: list[dict]) -> tuple[list[dict], list[dict]]:
             continue
         span = spans[0]
         found.append({"i0": idx[runs[0][0]], "i1": idx[runs[0][-1]], "fr": fr, "span": span, "parts": spans[1:]})
+    if keep_all:
+        found = _join_open_pieces(found, flat)
     return flat, found
+
+
+def _join_open_pieces(found: list[dict], flat: list[dict]) -> list[dict]:
+    """同一页里读序紧挨着的两条书名框，前一条末片开口（open_tail）或后一条首片开口（open_head），就是 cv 把一个跨小行／跨列的框
+    切成了两个 fid（seam_open 没配上）：合成一条（只在 keep_all；框的两头都没开口的紧挨框仍分开，可能真是两个书名）。
+    还要真在接缝上：换列（前一条末格在上一列、后一条首格在下一列），或同一列里从 a 行底（格号大）接到 b 行顶（格号落差 ≥ 3）；
+    同列里格号相近的 a／b 两行并排各有各的框（《廣韻》《渠玉》），不是一个框。"""
+    def seam(a: dict, b: dict) -> bool:
+        pa, pb = flat[a["i1"]]["a"].split(":"), flat[b["i0"]]["a"].split(":")
+        if pa[:2] != pb[:2]:
+            return True                                       # 换列（或换页）
+        ra, rb = int(re.match(r"\d+", pa[2]).group()), int(re.match(r"\d+", pb[2]).group())
+        return ra - rb >= 3
+    found = sorted(found, key=lambda f: f["i0"])
+    out: list[dict] = []
+    for f in found:
+        p = out[-1] if out else None
+        if (p and p["fr"]["kind"] == "shuming" and f["fr"]["kind"] == "shuming" and not p.get("parts") and not f.get("parts")
+                and not p["fr"].get("pgedge") and not f["fr"].get("pgedge")
+                and f["i0"] == p["i1"] + 1 and (p["fr"].get("open_tail") or f["fr"].get("open_head")) and seam(p, f)):
+            p["span"] = p["span"] + f["span"]
+            p["i1"] = f["i1"]
+            p["fr"] = {**p["fr"], "open_tail": f["fr"].get("open_tail")}
+            continue
+        out.append(f)
+    return out
 
 
 def _join_pages(pages: list[tuple[int, list[dict], list[dict]]]) -> None:
@@ -168,15 +252,18 @@ def _join_pages(pages: list[tuple[int, list[dict], list[dict]]]) -> None:
             continue
         t, h = tails[0], heads[0]
         t["span"] = t["span"] + h["span"]
+        t["parts"] = list(t.get("parts") or []) + list(h.get("parts") or [])     # 头片自己还有跨列／a→b 的后续片（只在 keep_all 才有 parts）
         t["fr"] = {**t["fr"], "pgedge": None}
         fb.remove(h)
 
 
-def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect") -> dict | None:
+def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect",
+              keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset(),
+              weak_ok: frozenset[str] | set[str] | None = None) -> dict | None:
     items: list[dict] = []
     pages = []
     for pg in char.get("pages") or []:
-        flat, found = _page_found(pg, frames_by_page.get(pg["page"]) or [])
+        flat, found = _page_found(pg, frames_by_page.get(pg["page"]) or [], keep_all=keep_all, exclude=exclude, weak_ok=weak_ok)
         pages.append((pg["page"], flat, found))
     _join_pages(pages)
     for pn, flat, found in pages:
@@ -189,8 +276,9 @@ def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str 
                     it["role"] = "zeng"
                 elif stroke_value(text) is not None:
                     it["role"] = "stroke_count"
-                elif text != "増":
+                elif text != "増" and not (keep_all and len({c["a"].split(".")[0] for c in span}) == 1):
                     continue                   # 圈里既不是笔画数也不是「增」：多半是把字形偏圆处误认成圈，不自动标
+                    #                          （keep_all＝这册人看过图确认是真圈：照标，不写 role，圈内数字认错另走圈内数字线）
             if f.get("parts"):
                 text += "".join(c["c"] for sp in f["parts"] for c in sp)
             it.update({"text": text, "anchor": {"start": span[0]["a"], "end": span[-1]["a"]},
@@ -205,7 +293,7 @@ def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str 
     return {"$schema": ANNOTATION_SCHEMA_URL, "book_id": char["book_id"], "volume": char["volume"], "annotations": items}
 
 
-def read_frames(store, book: str, pages, confirmed: frozenset[str] | set[str] = frozenset()) -> dict[int, list[dict]]:
+def read_frames(store, book: str, pages, confirmed: frozenset[str] | set[str] = frozenset(), *, keep_all: bool = False) -> dict[int, list[dict]]:
     """各页产物里的框（cell_shrink 字块的 in_frame；没开框检测的册恒空）。"""
     from .._cv import steps as _steps  # noqa: F401 —— 注册各步的产物种类（读 char_index 视图要用），单独调本函数时也要
     from .._cv import page_key, read_view
@@ -213,7 +301,7 @@ def read_frames(store, book: str, pages, confirmed: frozenset[str] | set[str] = 
     for p in pages:
         chars = read_view(store, book, "cell_shrink", page_key(int(p)), "char_index")
         if chars is not None:
-            fr = frames_of(chars, confirmed)
+            fr = frames_of(chars, confirmed, keep_all=keep_all)
             if fr:
                 out[int(p)] = fr
     return out

@@ -124,6 +124,20 @@ def test_env_failure_requeues_with_backoff(conn):
     assert S.claim(conn, "w1", only=a["id"]) is not None   # 指名领不受退避
 
 
+def test_same_env_error_twice_stops_requeue(conn):
+    """12-22 #30776：同一张单在两台机器报一字不差的环境错，不再自动退回再派，落 failed 通知提交方；不同的错仍退回。"""
+    a = _sub(conn, "h1")
+    j, att = S.claim(conn, "w1")
+    S.finish(conn, j["id"], att["id"], "failed", error="环境：run：本机决定 501 条")
+    assert S.get(conn, a["id"])["status"] == "queued"
+    j, att = S.claim(conn, "w2", only=a["id"])
+    S.finish(conn, j["id"], att["id"], "failed", error="环境：别的错")
+    assert S.get(conn, a["id"])["status"] == "queued"
+    j, att = S.claim(conn, "w3", only=a["id"])
+    S.finish(conn, j["id"], att["id"], "failed", error="环境：别的错")
+    assert S.get(conn, a["id"])["status"] == "failed"
+
+
 def test_stale_finish_after_reap_only_logs(conn):
     a = _sub(conn, "h1")
     j, att = S.claim(conn, "w1")

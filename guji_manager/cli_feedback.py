@@ -46,6 +46,10 @@ def cmd_events(args) -> None:
             print("（未给批次名：只演练，列出会被路由的全部批次；要真路由请给批次名，或确要全部时加 --all-batches）", file=sys.stderr)
             args.dry_run = True
         table = RouteTable.load(log.root / "routes.yaml")
+        from .feedback.relevel_consume import carry
+        carried = carry(log, dry_run=args.dry_run)      # 新行认旧号：旧号已消费的不再重复消费（payload.relevel_of）
+        if carried:
+            print(f"relevel_of 承接{'（演练，未写）' if args.dry_run else ''}：{carried}", file=sys.stderr)
         out = route_and_consume(log, args.batch, table, verdict_store(), dry_run=args.dry_run)
         print(json.dumps(out, ensure_ascii=False, indent=1))
     elif args.action == "verdicts":

@@ -458,6 +458,7 @@ def test_sync_marks_unchanged_pack_and_labels_lines(fb, monkeypatch):
     from guji_manager.uid import promote
     monkeypatch.setenv("GUJI_WORKSPACE", str(fb))
     calls = []
+    monkeypatch.setattr("guji_manager.datastore.packs.main_label", lambda book, *a, **k: "L1")   # 12-22 起推库的 sync 要核标签＝现行 main 包
     monkeypatch.setattr(promote, "_db", lambda op, book, ws, env: (calls.append(op), (True, ""))[1])
     uid.init_from_book_text(B, *_char_cord({1: [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天")]}))
     import guji_manager.uid as U
@@ -814,7 +815,9 @@ def test_sync_blocks_pack_that_retires_existing_u(fb, monkeypatch):
     from guji_manager.uid import promote
     monkeypatch.setenv("GUJI_WORKSPACE", str(fb))
     monkeypatch.delenv("GUJI_UID_SYNC_ALLOW_RETIRE", raising=False)
+    MAINL = {"v": "Lnew"}
     calls = []
+    monkeypatch.setattr("guji_manager.datastore.packs.main_label", lambda book, *a, **k: MAINL["v"])   # 12-22 起推库的 sync 要核标签＝现行 main 包：新旧两个包各自当 main 时轮流设
     monkeypatch.setattr(promote, "_db", lambda op, book, ws, env: (calls.append(op), (True, ""))[1])
     import guji_manager._cv as _cv
     monkeypatch.setattr(_cv, "ProductStore", lambda *a, **k: FakeStore())
@@ -837,9 +840,11 @@ def test_sync_blocks_pack_that_retires_existing_u(fb, monkeypatch):
     before = len(uid.Ledger.load(B).lines)
     calls.clear()
     state.update(cells=two, sha="shaOld+p1")                           # 旧包：把拆开的并回单格
+    MAINL["v"] = "Lold"
     r = promote.sync(B, "Lold", str(fb), products="local")
     assert r["status"] == "blocked_retire" and (r["gone_u"] or r["into_u"])
     assert len(uid.Ledger.load(B).lines) == before and calls == ["pull"]          # 没写账、没推
+    MAINL["v"] = "Lold"
     r = promote.sync(B, "Lold", str(fb), products="local", allow_retire=True)     # 人工放行
     assert r["status"] == "entered" and len(uid.Ledger.load(B).lines) == before + 1
 
