@@ -923,7 +923,7 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
         return any(abs(rr - rw) <= 1 and rc == oc and cur_c != oc for rr, rc, cur_c in refs.get((pg, cl), []))
     # 列中／列首缺格（v0.8.79）：旧包整格（非 a/b 夹注半格）被删，新包这一列在这个行号上没有格、而后面还有格＝格号按整理本位次给，
     # 缺的号＝整理本在这个位置有字却没切出格（后汉书 05:187:1:1、02:8:8:1 列首「一」被削，CV2 A 类，cv 6acb30c 之前的状态）：
-    # 不看零星档、不依赖整理本数据，硬拦。列尾缺格（后面没有格）看不出整理本在不在，仍走零星档（缺口，见 CHANGELOG）。
+    # 不看零星档、不依赖整理本数据，硬拦。列尾缺格（后面没有格）看不出整理本在不在，判不出就拦（拿到每列整理本字数前的权宜，误拦几格可接受）。
     # 实测（GM4 _land＋CV2 139 条）：汉书 13/23 旧列切乱的 C 类删格都是半格，不命中；汉书 23:5:5:5「而」、31:138:2:1「若」命中，交看图
     rows_by_col = {}
     for a, _x in _chars(new_char):
@@ -933,7 +933,7 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
     def _hole(pg, cl, t):
         mt = re.match(r"^\d+:\d+:(\d+)「", t)       # 半格（行号后带 a/b）的 t 是「…14b「元」」，不匹配
         rs = rows_by_col.get((pg, cl))
-        return bool(mt and rs and int(mt[1]) not in rs and max(rs) > int(mt[1]))
+        return bool(mt and rs and int(mt[1]) not in rs)      # 列尾缺格（后面没有格）也算：判不出整理本在不在，宁可误拦（总管 12-22）
     hard, soft = [], []
     for pg, cl, t in out:
         m2 = re.match(r"^(\d+):(\d+):(\d+)", t)
