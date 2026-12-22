@@ -297,3 +297,32 @@ def test_wide_unsplit_flag_and_metric(tmp_path):
     cover = _pack(tmp_path / "d", {c: 20 for c in range(1, 9)}, page_type="cover")
     _bd(cover, "29e47169")
     assert CL.check_pack(cover, lambda p: None)["col_wide_unsplit"] == []
+
+
+def _strip_page(banxin_col=None, with_text=True):
+    """原图方向的 1000×1400 页：竖线 x=200..800 每 100 一条（9 条），左缘条带 x<186 里竖排 18 个 60×40 字块。"""
+    a = np.full((1400, 1000), 255, np.uint8)
+    if with_text:
+        for i in range(18):
+            y = 160 + i * 65
+            a[y:y + 40, 90:150] = 0
+    bd = {"borders": {"width": 1000, "height": 1400, "verticals": [{"x_at_top": 1000 - 1 - x} for x in range(200, 900, 100)]}}
+    geom = {c: {"col_kind": "body", "band_width": 100} for c in range(1, 9)}
+    if banxin_col:
+        geom[banxin_col]["col_kind"] = "banxin"
+    return bd, a, geom
+
+
+def test_outer_strip_sides_and_negative():
+    """最外线外条带有整条字：版心在对侧（列号最小＝页右）→ 左缘「对侧」；版心同侧（列号最大＝页左）→「同侧」（邻叶不算漏）；判不出→「待看」；没字不报。"""
+    thr = CL.load_thresholds()
+    bd, a, geom = _strip_page(banxin_col=1)
+    r = CL.outer_strip(bd, a, geom, thr)
+    assert [(x["缘"], x["侧"]) for x in r] == [("L", "对侧")]
+    bd, a, geom = _strip_page(banxin_col=8)
+    assert [(x["缘"], x["侧"]) for x in CL.outer_strip(bd, a, geom, thr)] == [("L", "同侧")]
+    bd, a, geom = _strip_page()
+    assert [(x["缘"], x["侧"]) for x in CL.outer_strip(bd, a, geom, thr)] == [("L", "待看")]
+    bd, a, geom = _strip_page(with_text=False)
+    assert CL.outer_strip(bd, a, geom, thr) == []
+    assert CL.outer_strip(None, a, geom, thr) is None
