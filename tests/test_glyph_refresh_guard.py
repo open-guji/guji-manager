@@ -81,3 +81,21 @@ def test_dry_run_default_and_apply_keeps_old(dbp, tmp_path):
 def test_apply_needs_out_dir(dbp):
     with pytest.raises(ValueError):
         GR.run(dbp, _rows(_png("box", 2)), cell_of_u=_cell_of, apply=True)
+
+
+def test_stable_excludes_1206_batches_and_ref_png(dbp):
+    import sqlite3
+    c = sqlite3.connect(dbp)
+    c.execute("UPDATE instances SET updated_at='2026-12-06T11:25:17+00:00' WHERE instance_id='v2:b:1:1:1'")
+    c.commit()
+    assert len(GR.stable_pngs(c, "v2:b:2:1:1", "口")) == 2
+    assert len(GR.stable_pngs(c, "v2:b:2:1:1", "口", exclude_prefixes=())) == 3
+    snap = {"v2:b:1:2:1": _png("cross")}          # 钉住快照里只有一个实例有原图，且图与库里现图不同
+    got = GR.stable_pngs(c, "v2:b:2:1:1", "口", ref_png=snap.get)
+    assert got == [_png("cross")]
+
+
+def test_compare_blocks_worse_and_passes_better():
+    st = [_png("box", 0), _png("box", 1)]
+    assert GR.compare(_png("box", 3), _png("cross"), st, lambda x: x)[2] == "worse"
+    assert GR.compare(_png("cross"), _png("box", 3), st, lambda x: x)[2] == "ok"
