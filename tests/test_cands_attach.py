@@ -129,3 +129,15 @@ def test_iron_near_pair_adds_char_partner_ref_and_classifies_near_form_guard():
     assert [x["char"] for x in f["cands"][-3:]] == new
     c = RS.Cell(id="b:1:1:1", char="甲", ref="乙", doubts=["iron_near_pair"], evidence={"iron_near_pair": {"partner": "丙", "ref": "乙"}})
     assert RS.classify(c, RS.Context()) == R.NEAR_FORM_GUARD
+
+
+def test_iron_near_pair_without_ref_or_guard_and_by_demoted_from():
+    from guji_manager.review import reasons as RS
+    from guji_manager.review.pending_reason import PendingReason as R
+    ev = {"guard": None, "iron_near_pair": {"partner": "丙", "gap": 0.1, "ref": None}}
+    c = RS.Cell(id="b:39:5:9a", char="甲", ref=None, doubts=["iron_near_pair"], evidence=ev)      # 无参校本、guard 空
+    assert RS.classify(c, RS.Context()) == R.NEAR_FORM_GUARD
+    c2 = RS.Cell(id="b:51:2:6b", char="甲", ref=None, doubts=[], evidence={"guard": None, "demoted_from": {"by": "iron_near_pair"}})
+    assert RS.classify(c2, RS.Context()) == R.NEAR_FORM_GUARD                                   # 疑问码缺失，靠 demoted_from.by
+    c3 = RS.Cell(id="b:1:1:1", char="甲", ref=None, doubts=[], evidence={"demoted_from": {"by": "witness3"}})
+    assert RS.classify(c3, RS.Context()) != R.NEAR_FORM_GUARD

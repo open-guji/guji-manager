@@ -405,11 +405,21 @@ _NEAR_PAIRS: frozenset[tuple[str, str]] | None = None
 LIB_GUARDS = ("conflict", "never_match", "open_set")
 
 
+_IRON_OVER = frozenset({R.REF_LACUNA, R.LIB_MISSING, R.GARBLE_GATE, R.REF_GAP, R.REF_SIMPLIFIED, R.VARIANT_PAIR})
+
+
+def _iron_near(c: Cell) -> bool:
+    """铁形近对降级：疑问码 iron_near_pair，或码缺失但 ``evidence.demoted_from.by == "iron_near_pair"``（cv v0.12.16）。
+    不看参校本、不看 guard（39:5:9a 这类格 guard 为空、也没有参校字）。"""
+    d = (c.evidence or {}).get("demoted_from")
+    return "iron_near_pair" in c.codes or (isinstance(d, dict) and d.get("by") == "iron_near_pair")
+
+
 def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    if c.evidence.get("guard") in LIB_GUARDS or "iron_near_pair" in c.codes:      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）
+    if c.evidence.get("guard") in LIB_GUARDS or _iron_near(c):      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）
         return True
     if not c.has_ref:
         return False
@@ -732,6 +742,8 @@ def classify(c: Cell, ctx: Context) -> R:
         rule = RULES.get(r)
         if not (rule and rule(c, ctx)):
             continue
+        if r in _IRON_OVER and _iron_near(c):
+            return R.NEAR_FORM_GUARD      # 铁形近对降级（cv v0.12.16）：根因是形近对，不归参校缺件／库缺字／异体等排在它前面的后落原因
         if r is R.LIB_SPARSE_DISSENT and _first_entry(c, ctx):
             if _equiv_in_lib(c, ctx):
                 continue                                      # 同字异码位库里有刻例：不是第一次进库，往后落（V01／P01 codepoint）
