@@ -266,7 +266,15 @@ def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | No
               " WHERE finished_at IS NULL AND worker = ?1 AND (?2 IS NULL OR session = ?2)"
               " RETURNING id", [worker, session])
     res = conn.batch([expire] + _reap_stmts(t, LOST_FREE if free is None else free))
-    return [(r["id"], r["status"]) for r in res[2]]
+    return own_reaped(res, worker)
+
+
+def own_reaped(res: list, worker: str) -> list[tuple[int, str]]:
+    """reclaim_own 那批的返回里只留**本执行方自己**的单。收回语句顺带把全库所有过期租约一起收了（别家冻结醒来前被收的也在内），
+    res[1] 是被收的领单（id, job_id, worker），res[2] 是对应的单（id, status）；以前整个 res[2] 都报成「本执行方上个进程的」，
+    12-22 cc-B-13 上线时把 srv-gcp-1 的 #30328 报成自己的（日志误导，库里没误收：那条租约确实过期了）。"""
+    mine = {r["job_id"] for r in res[1] if r.get("worker") == worker}
+    return [(r["id"], r["status"]) for r in res[2] if r["id"] in mine]
 
 #: 重型整册单（含 row_segment／glyph_match 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
 #: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment 或 glyph_match（12-08 全唐文 glyph_match→尾 的单在旧池失联 30／成功 8，row_segment 一条没有，原判定漏了）；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，
