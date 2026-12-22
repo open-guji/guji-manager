@@ -222,3 +222,11 @@ def test_classify_skips_cells_without_u():
                      {"cell": "1:1:2", "u": 5, "pending_reason": "x", "lib_top": ["日"], "refc": "曰"}]}
     cells, st = N.classify("01", doc, v2)
     assert [c["u"] for c in cells] == [5] and st["待审总数"] == 2
+
+
+def test_readback_accepts_canon_char(tmp_path):
+    cells = [{"a": "1:1:1", "c": "𠋫", "u": 1}]
+    (tmp_path / "01.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}), encoding="utf-8")
+    rows = [{"vol": "01", "cell": "01:1:1:1", "u": 1, "same": True, "ai": "候"}]
+    assert N.readback_cells(rows, tmp_path)[1]["没落"] == 1                                    # 不给 canon：放行字候≠现字𠋫
+    assert N.readback_cells(rows, tmp_path, lambda ch, vol: "𠋫")[1]["已落"] == 1                # 给 canon（本书码位表候→𠋫）：算已落

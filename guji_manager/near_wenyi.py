@@ -548,7 +548,7 @@ def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
     return 0
 
 
-def readback_cells(rows: list[dict], book_text: Path) -> tuple[list[tuple], collections.Counter]:
+def readback_cells(rows: list[dict], book_text: Path, canon=None) -> tuple[list[tuple], collections.Counter]:
     """写后读回（只读）：放行格（gate 行：vol／cell／u／放行字）对 book-text 现字。→ (没落的 [(格号, 放行字, 现字, 原因)], 计数)。
     AI 级 confirm 不会自己进 book-text：要 `guji feedback land-web --include-ai --from-batch <批>`（或 collect）落字；
     book-text 里仍是 □＋lacuna＝待审占位没动（12-22 三史／全唐文 12-15 批大量没落，脉经 11 格同因）。"""
@@ -569,7 +569,7 @@ def readback_cells(rows: list[dict], book_text: Path) -> tuple[list[tuple], coll
         x = m.get(r.get("u"))
         if x is None:
             st["u 不在 book-text"] += 1
-        elif x.get("c") == ch and not x.get("lacuna"):
+        elif not x.get("lacuna") and x.get("c") in {ch, (canon(ch, vol) if canon else ch)}:      # 写前按本书码位表落规范字（canon_release），读回也认规范字
             st["已落"] += 1
         else:
             st["没落"] += 1
@@ -581,7 +581,18 @@ def cmd_readback(a) -> int:
     """写后读回（只读）：本批放行格在 book-text 里是不是真是放行字。没落的格列出，并提示补落命令。"""
     d = Path(a.dir)
     gp = _agg_path(d) if _agg_path(d).exists() else d / "run" / "gate.json"
-    bad, st = readback_cells(json.loads(gp.read_text(encoding="utf-8")), Path(a.book_text))
+    from .charnorm import codepoints_of, load_norm
+    from .codepoint_canon import canon_release
+    norms: dict = {}
+
+    def canon(ch, vol):
+        if vol not in norms:
+            try:
+                norms[vol] = load_norm(None, codepoints_of(a.workspace, vol)) if a.workspace else load_norm(None)
+            except Exception:  # noqa: BLE001      读不到本书码位表：同 wenyi_batch，退回不带书表的归一
+                norms[vol] = load_norm(None)
+        return canon_release(ch, norms[vol], level="ai") or ch
+    bad, st = readback_cells(json.loads(gp.read_text(encoding="utf-8")), Path(a.book_text), canon)
     print("  ".join(f"{k}：{v}" for k, v in st.items()))
     if a.out:
         Path(a.out).write_text("格号\t放行字\t现字\t原因\n" + "".join("\t".join(b) + "\n" for b in bad), encoding="utf-8")
