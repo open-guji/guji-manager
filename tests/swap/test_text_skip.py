@@ -133,6 +133,7 @@ def test_drop_on_pages_punct_entity():
 
 
 def test_remap_in_repo_drops_layers_on_skip_pages(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
     import subprocess
     from guji_manager.closeout import remap_lib
     from guji_manager.swap import booktext as B
