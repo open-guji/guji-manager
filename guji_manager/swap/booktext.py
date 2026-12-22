@@ -29,6 +29,7 @@ def _chapter(book: str) -> str:
     return chapter_of(book)
 
 import collections
+import datetime
 import json
 import os
 import random
@@ -928,11 +929,11 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
     rows_by_col = {}
     for a, _x in _chars(new_char):
         mh = _CELL_RE.match(a)
-        if mh and not mh[4]:
-            rows_by_col.setdefault((mh[1], mh[2]), set()).add(int(mh[3]))
+        if mh:
+            rows_by_col.setdefault((mh[1], mh[2], mh[4]), set()).add(int(mh[3]))      # 整格 ""、夹注半格 a／b 各自一条序列
     def _hole(pg, cl, t):
-        mt = re.match(r"^\d+:\d+:(\d+)「", t)       # 半格（行号后带 a/b）的 t 是「…14b「元」」，不匹配
-        rs = rows_by_col.get((pg, cl))
+        mt = re.match(r"^\d+:\d+:(\d+)([ab]?)「", t)
+        rs = rows_by_col.get((pg, cl, mt[2])) if mt else None
         if not (mt and rs and int(mt[1]) not in rs):          # 列尾缺格（后面没有格）也算：判不出整理本在不在，宁可误拦（总管 12-22）
             return False
         return not _col_complete(pg, cl)
@@ -987,6 +988,103 @@ def pack_ref_chars(export: Path, ws: Path | None, book: str) -> dict[str, str]:
         return {k: v["ref"] for k, v in pack_signals(pack_dir, book).items() if v.get("ref")}
     except Exception:  # noqa: BLE001
         return {}
+
+
+#: 换包量闸（v0.8.81，CV0 四处保护＋GM4 回放 12-22）：已出 v0.1 的册才拦；人看线／停换线阈值见 swap_change_gate
+SINGLE_STROKE = set("一二三十丁乙丨丶丿")
+CHANGE_REVIEW_MIN = 10      # 字变字（两边都是真字、不同、非人裁）≥10 要人看；GM4 回放：已知问题 11 册命中 8 册
+CHANGE_STOP_MIN = 50        # ≥50 直接停换（回放里已知问题册最大 25，只有全唐文 059 一册约 200 远超）
+TOTAL_STOP_MIN = 600        # 单提交总改动格（字变＋□变字＋删＋新增）≥600 停换（回放最大约 340）
+SINGLE_DEL_MIN = 3          # 无耦合删单画字同册 ≥3 要人看（后汉书 32、05 的 110:8 题名列）
+PAIR_SHARE = 0.3            # 同一（旧字→新字）占字变字 30% 以上且字变字≥10：码位归一漏了
+
+
+def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new: dict[str, str] | None,
+                     published: bool, human_touched: int = 0) -> dict:
+    """换包前后量化＋闸：返回 {stats, problems（要人看）, stops（停换线）, listing（字变清单行）}。
+
+    只改字不删格也要量：已出 v0.1 的册，非人裁格换字（旧字、新字）逐个列清单；≥10 人看、≥50 停换；人裁格被改>0、
+    无耦合删单画字≥3、同一字对占 30% 以上、总改动≥600 同样拦。放行口：``GUJI_SWAP_CHANGE_WAIVE=<理由>``（人看线）、
+    ``GUJI_SWAP_MASS_WAIVE=<理由>``（停换线）。未出版的册只记量、不拦。"""
+    och = {a: x.get("c") for a, x in _chars(old_char)}
+    nch = {a: x.get("c") for a, x in _chars(new_char)}
+    prot = set(prot_new or ())
+    changed, blank_to_char, listing = [], 0, []
+    pairs = collections.Counter()
+    for r in rows:
+        if not (r.get("old") and r.get("new")):
+            continue
+        o, n = och.get(r["old"]), nch.get(r["new"])
+        if o == n or r["new"] in prot:
+            continue
+        if o in (None, "") or o in _NOT_TEXT:
+            if n and n not in _NOT_TEXT:
+                blank_to_char += 1
+            continue
+        if n and n not in _NOT_TEXT:
+            changed.append((r["old"], o, n))
+            pairs[(o, n)] += 1
+            listing.append((r["old"], r["new"], o, n))
+    new_pages = {m[1] for a in nch if (m := _CELL_RE.match(a))}
+    # 新包没有这一页＝整页不换／表格页整页删（汉书 05/07/11 一串「一」横线），不是单画字被削，不计
+    single_del = [r["old"] for r in rows if r.get("kind") == "删" and r.get("oc") in SINGLE_STROKE
+                  and (m := _CELL_RE.match(r["old"])) and m[1] in new_pages]
+    n_del = sum(1 for r in rows if r.get("kind") == "删")
+    n_add = sum(1 for r in rows if r.get("kind") == "新增")
+    total = len(changed) + blank_to_char + n_del + n_add
+    stats = {"changed": len(changed), "blank_to_char": blank_to_char, "deleted": n_del, "added": n_add, "total": total,
+             "human_touched": human_touched, "single_stroke_deleted": len(single_del), "published": published}
+    problems, stops = [], []
+    if published:
+        if len(changed) >= CHANGE_STOP_MIN:
+            stops.append(f"字变字 {len(changed)} 格≥{CHANGE_STOP_MIN}：直接停换")
+        elif len(changed) >= CHANGE_REVIEW_MIN:
+            problems.append(f"字变字 {len(changed)} 格≥{CHANGE_REVIEW_MIN}：要人看（清单见 swap_char_changes.tsv）："
+                            + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
+        if total >= TOTAL_STOP_MIN:
+            stops.append(f"单提交总改动 {total} 格≥{TOTAL_STOP_MIN}：直接停换")
+        if human_touched > 0:
+            problems.append(f"人裁／手改格被改 {human_touched} 格（>0 即拦）")
+        if len(single_del) >= SINGLE_DEL_MIN:
+            problems.append(f"删单画字 {len(single_del)} 格≥{SINGLE_DEL_MIN}（单画字被削的典型）：" + "；".join(single_del[:6]))
+        if len(changed) >= 10:
+            (op, np_), c = pairs.most_common(1)[0]
+            if c / len(changed) >= PAIR_SHARE:
+                problems.append(f"同一字对「{op}→{np_}」占字变字 {c}/{len(changed)}（≥{int(PAIR_SHARE * 100)}%）：码位归一漏了？")
+    return {"stats": stats, "problems": problems, "stops": stops, "listing": listing}
+
+
+def write_swap_record(ws: Path | None, text_id: str, book: str, commit: str, gate: dict | None) -> str | None:
+    """每次换包写一行结构化记录进 ``<ws>/reports/<book>/_swap_records.jsonl``（给 SCADA 读；字段同 CV0 数据驱动报告 4.4 ⑥
+    ``booktext.swap_diff/1``：commit、book_id、vol、changed、deleted、human_touched、single_stroke_deleted、published；另带 added、total、blank_to_char）。
+    写不了返回 None（不挡换包）。"""
+    if not ws or not gate:
+        return None
+    try:
+        rec = {"schema": "booktext.swap_diff/1", "commit": commit, "book_id": text_id, "vol": book, "changed": gate["changed"],
+               "deleted": gate["deleted"], "human_touched": gate["human_touched"], "single_stroke_deleted": gate["single_stroke_deleted"],
+               "published": gate["published"], "added": gate["added"], "total": gate["total"], "blank_to_char": gate["blank_to_char"],
+               "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        d = Path(ws) / "reports" / str(book)
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / "_swap_records.jsonl"
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return str(f)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _published(vdir: Path, chapter: str) -> bool:
+    """这章的 text_version ≥ 0.1（已出 v0.1）；读不到按已出版（宁严）。"""
+    try:
+        idx = json.loads((Path(vdir) / "index.json").read_text(encoding="utf-8"))
+        tv = next((c.get("text_version") for c in idx.get("chapters", [])
+                   if f"{c.get('n', 0):03d}" == chapter or str(c.get("file", "")).startswith(chapter)), None) or idx.get("text_version") or "0"
+        parts = [int(x) for x in str(tv).split(".")[:2] if x.isdigit()]
+        return tuple(parts + [0] * (2 - len(parts))) >= (0, 1)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
@@ -1419,6 +1517,22 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         problems.append(f"正文字被删 {len(lost)} 格（同列≥3 或同页≥4 格没了，多半新包少切；旧文本不动）：" + "；".join(lost[:8]))
     if ledger_probs:
         problems.append(f"人裁账不平 {len(ledger_probs)} 格：" + "；".join(ledger_probs[:8]))
+    gate = None
+    if merge:
+        gate = swap_change_gate(rows, old["char"], new_char, prot_new, _published(vdir, chapter), human_touched=len(ledger_probs))
+        (out_dir / "swap_char_changes.tsv").write_text(
+            "旧格\t新格\t旧字\t新字\n" + "".join("\t".join(x) + "\n" for x in gate["listing"]), encoding="utf-8")
+        _cw, _mw = os.environ.get("GUJI_SWAP_CHANGE_WAIVE", "").strip(), os.environ.get("GUJI_SWAP_MASS_WAIVE", "").strip()
+        for t in gate["problems"]:
+            if _cw:
+                notes.append(f"换包量闸（按理由放行：{_cw}）：{t}")
+            else:
+                problems.append(f"换包量闸：{t}；旧文本不动，逐个看图后设 GUJI_SWAP_CHANGE_WAIVE=<理由> 再换")
+        for t in gate["stops"]:
+            if _mw:
+                notes.append(f"换包量闸停换线（按理由放行：{_mw}）：{t}")
+            else:
+                problems.append(f"换包量闸停换线：{t}；旧文本不动，要强换设 GUJI_SWAP_MASS_WAIVE=<理由>")
     review = [r for r in res["report"] if r[0] == "entity-复核"]
     grown = _grow_spans(res["entity"], new_char, rows, res["report"])
     moved_breaks = _breaks_follow_headings(res["punct"], new_char, rows)
@@ -1449,7 +1563,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
             "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated,
-            "text_skip_dropped": skip_dropped}
+            "text_skip_dropped": skip_dropped, "gate": (gate or {}).get("stats")}
 
 
 _LACUNA_RE = re.compile(r"□→(.)")
@@ -2158,6 +2272,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 pass
             return {"status": "push-fail", "why": (f"rebase：{rb_err} ｜ " if rb_err else "") + p.stderr.strip()[-200:] + diag, **r}
         out = {"status": "pr-needed" if one_x else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), **r}
+        if merge:
+            out["swap_record"] = write_swap_record(ws, text_id, book, out["commit"], r.get("gate"))
         if one_x and open_pr_:
             out["pr"] = open_pr(wt, dest, f"{book} 换包（1.x）：格号变动按格级对照表落 book-text（patch）", "\n".join(body) + "\n\n" + "\n".join(records))
             if not out["pr"].startswith("failed"):

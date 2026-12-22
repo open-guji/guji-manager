@@ -1025,3 +1025,43 @@ def test_lost_chars_col_ref_len_does_not_release_a_class_columns():
     crl = {"168:7": {"n": 3}}                                         # n＝新包格数，只看格数会放
     assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len=crl)[0] == ["168:7:2「一」"]
     assert bt.lost_chars(rows, new, split=True, ref_chars={}, col_ref_len=crl)[0] == ["168:7:2「一」"]   # 没整理本字可比：不放
+
+
+def _gate_chars(pairs, page=1):
+    return {"pages": [{"page": page, "columns": [{"col": 1, "cells": [{"a": f"{page}:1:{i}", "c": c} for i, c in enumerate(pairs, 1)]}]}]}
+
+
+def test_swap_change_gate_review_stop_pair_and_single_stroke():
+    old_s = "".join(chr(0x4e00 + i) for i in range(60))
+    new_s = "".join(chr(0x5e00 + i) for i in range(60))
+    old, new = _gate_chars(old_s), _gate_chars(new_s)
+    rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in range(1, 61)]
+    g = bt.swap_change_gate(rows, old, new, None, True)
+    assert g["stats"]["changed"] == 60 and g["stops"] and not g["problems"][:0]
+    g2 = bt.swap_change_gate(rows[:12], old, new, None, True)                 # 12 格字变：人看，不停
+    assert g2["stats"]["changed"] == 12 and g2["problems"] and not g2["stops"]
+    g3 = bt.swap_change_gate(rows[:12], old, new, None, False)                # 未出版：只记量
+    assert g3["stats"]["changed"] == 12 and not g3["problems"] and not g3["stops"]
+    prot = {f"1:1:{i}" for i in range(1, 13)}
+    g4 = bt.swap_change_gate(rows[:12], old, new, prot, True)                 # 人裁格不算字变
+    assert g4["stats"]["changed"] == 0
+    # 同一字对占 30% 以上（字变字≥10）
+    old2 = _gate_chars("愼" * 4 + "".join(chr(0x4e00 + i) for i in range(8)))
+    new2 = _gate_chars("慎" * 4 + "".join(chr(0x5e00 + i) for i in range(8)))
+    rows2 = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in range(1, 13)]
+    assert any("码位归一" in t for t in bt.swap_change_gate(rows2, old2, new2, None, True)["problems"])
+    # 删单画字≥3 要人看；新包没有这一页（表格页整页删）不计
+    dels = [{"old": f"1:2:{i}", "new": None, "kind": "删", "oc": "一", "nc": None} for i in (1, 2, 3)]
+    assert any("删单画字" in t for t in bt.swap_change_gate(dels, old, new, None, True)["problems"])
+    page9 = [{"old": f"9:1:{i}", "new": None, "kind": "删", "oc": "一", "nc": None} for i in (1, 2, 3)]
+    assert not bt.swap_change_gate(page9, old, new, None, True)["problems"]
+    # 人裁格被改>0 即拦
+    assert any("人裁" in t for t in bt.swap_change_gate([], old, new, None, True, human_touched=1)["problems"])
+
+
+def test_write_swap_record(tmp_path):
+    f = bt.write_swap_record(tmp_path, "tid", "01", "abc123", {"changed": 1, "deleted": 2, "human_touched": 0, "single_stroke_deleted": 0,
+                                                              "published": True, "added": 3, "total": 6, "blank_to_char": 0})
+    rec = json.loads(open(f, encoding="utf-8").read().splitlines()[-1])
+    assert rec["schema"] == "booktext.swap_diff/1" and rec["commit"] == "abc123" and rec["changed"] == 1 and rec["published"] is True
+    assert bt.write_swap_record(None, "t", "01", "x", {}) is None
