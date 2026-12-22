@@ -4,11 +4,15 @@
 
 ## [0.8.83] - 2026-12-22
 
-> 发版说明（GM2）：备选切法列读取修正（CV3、GM4、CV4）。
+> 发版说明（GM2）：备选切法列读取修正（CV3、GM4、CV4）；评测可比性与断档只读 CV0 判定；registry 缺文件报错。
 
 - PATCH（12-22，CV4）：`crop_cell_by_key` 的 `box='cell'` 也读备选切法（GM4 02c3a82e 只改了 `'char'`）；新增参数 `alt`（缺省开），切分复核要看主切法时 `alt=False`；加备选列用例。
 - 备选切法列读取：final_review.pack._load_steps 读 glyph_match 补读 alt_columns（CV3），crop_cell_by_key 的 box='cell' 读备选切法，待审候选邻字等改读备选那份（GM4、CV4）。
 - PATCH（12-22，GM4）：备选切法（alt_cut）列读备选那份：待审卡现算候选的左右文（`cands_attach` 邻字）、gold v2_align、collation_report、eval/quality、glyph_diff/vis_queue 的字框、cell_image 的 char 框，原先按格 id 读主切法，备选列里同号不是同一格（脉经 4 的 35 列、三国志 01 的 5 列）；新增 `alt_cut.alt_product`。
+- **评测结果判「可比性」：不可比／无基线不再记 ok（GM2，CV2 提、CV0 12-22 定由 manager 判，cv 的 status 不动）**：发布到 bench_runs 前（`publish.insert`，`--publish`／`--job`／`periodic_bench` 都走它）对现行最新正式基线现算 `result.comparable`：`{ok, state, reason, n, n_base, vols, vols_base}`。**册集合不同或 n 相差超 10%＝「不可比」**（带两侧 n 与册集）；**没有基线＝「无基线」**；基线行自己记「基线」；status 列仍是 cv 写的 ok／regressed，**下游一律只认 status∈{ok,regressed} 且 comparable.ok≠False**。起因 #30540：脉经只跑册 1（n 680 对 1131）看着掉 10 个点却记 ok。同一版带齐读法：`classify` 加类「不可比」（护栏不拦、不算 ok 也不算退步）、`compare()` 现算 comparable（护栏单未发布时）、autoguard 不自动升不可比、`promote` 拒升不可比（无基线可升＝首个基线）、`bench show --central` 在行尾标【不可比】／【无基线】、`history()` 多回 comparable、`periodic_bench` 判落后时不把不可比的行算「跑过」。旧行不回改。没改 `tools/gm4_monitor.py`：`max(ran_at)` 要按 comparable 过滤得读 result 大字段，D1 上是全表读，等有列再改（要加列＝生产库 DDL，需用户点头）。
+- **评测陈旧只认 CV0 的判定（GM2，CV0／协调者 12-22）**：新增 `bench/stale_feed.py` 读 ai-team `domain/CV/CV0/metrics/` 最新一天的 `BOOK.<册>.ALL.BENCH.<族>_STALE`（0 ok／1 黄／2 红，无基线＝未知）。`scripts/periodic_bench.py` 判落后改按它（该书该族 0 不补，1／2 补；读不到退回按 cv 版本落后，并打印来源）；`tools/gm4_monitor.py` 停用按 bench_runs `max(ran_at)` 判断档，改读同一份，读不到输出「未知」。
+- **`guji corpus|model|font registry` 接住 cv 的 RegistryMissingFiles（GM2，CV0 12-22，cv dev 35fd48508 起）**：旧表登记的文件本机缺了，cv 保留旧条目并抛异常；这里打一行 `✗` 列出缺的文件、退出码非零（表已原样写好、没删）；`--drop-missing` 才真从表里删这些条目（传 `drop_missing=True`）。旧 cv 没有这个异常类也没有该参数，照旧能跑（按类名认异常）。
+- PATCH（12-22，GM3）：`gm3_metrics` 放行字与对照字（候选／机器首选／整理本）先按本书码位表归一再比（`--norm-dir`，`charnorm.codepoints_of`；每晚入口随书层配置一并拉 config/codepoints.yaml），再折繁简；三国志「别→別」这类书级归一不算候选外。
 
 ## [0.8.82] - 2026-12-22
 

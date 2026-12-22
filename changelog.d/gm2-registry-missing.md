@@ -1,1 +1,0 @@
-- **`guji corpus|model|font registry` 接住 cv 的 RegistryMissingFiles（GM2，CV0 12-22，cv dev 35fd48508 起）**：旧表登记的文件本机缺了，cv 保留旧条目并抛异常；这里打一行 `✗` 列出缺的文件、退出码非零（表已原样写好、没删）；`--drop-missing` 才真从表里删这些条目（传 `drop_missing=True`）。旧 cv 没有这个异常类也没有该参数，照旧能跑（按类名认异常）。

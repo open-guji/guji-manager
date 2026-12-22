@@ -1,1 +1,0 @@
-- **评测陈旧只认 CV0 的判定（GM2，CV0／协调者 12-22）**：新增 `bench/stale_feed.py` 读 ai-team `domain/CV/CV0/metrics/` 最新一天的 `BOOK.<册>.ALL.BENCH.<族>_STALE`（0 ok／1 黄／2 红，无基线＝未知）。`scripts/periodic_bench.py` 判落后改按它（该书该族 0 不补，1／2 补；读不到退回按 cv 版本落后，并打印来源）；`tools/gm4_monitor.py` 停用按 bench_runs `max(ran_at)` 判断档，改读同一份，读不到输出「未知」。
