@@ -732,7 +732,9 @@ def finish(conn, job_id, attempt_id, outcome, *, error=None, exit_code=None, log
     transient = 1 if (error or "").startswith(TRANSIENT) else 0
     delay = TRANSIENT_DELAY_S[0] + int(random.random() * (TRANSIENT_DELAY_S[1] - TRANSIENT_DELAY_S[0]))
     tail = (log_tail or "")[-8000:] or None
-    st = "CASE WHEN ?3 = 'failed' AND attempts < max_attempts AND ?4 = 1 THEN 'queued' ELSE ?3 END"
+    # 同一条单连续两次报同一个环境错（error 与上次一字不差，瞬时超时除外）＝不是机器的毛病：停派，落 failed 通知提交方（12-22 #30776 在两台机器上报同样的错、又自动退回再派）
+    st = ("CASE WHEN ?3 = 'failed' AND attempts < max_attempts AND ?4 = 1 AND (?7 = 1 OR error IS NOT ?5)"
+          " THEN 'queued' ELSE ?3 END")
     conn.batch([
         # 已被收回：只记事件
         (_ev("?1", "a.id", "finish", "warn",

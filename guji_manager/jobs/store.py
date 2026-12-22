@@ -493,9 +493,10 @@ def finish(conn, job_id: int, attempt_id: int, outcome: str, *, error: str | Non
             return
         conn.execute("UPDATE jobs.attempt SET finished_at=now(), outcome=%s, exit_code=%s, log_tail=%s"
                      " WHERE id=%s", (outcome, exit_code, (log_tail or "")[-8000:] or None, attempt_id))
-        j = _one(conn.execute("SELECT attempts, max_attempts FROM jobs.job WHERE id=%s FOR UPDATE", (job_id,)))
+        j = _one(conn.execute("SELECT attempts, max_attempts, error FROM jobs.job WHERE id=%s FOR UPDATE", (job_id,)))
         status = outcome
-        if outcome == "failed" and j and j["attempts"] < j["max_attempts"] and (error or "").startswith(("环境：", TRANSIENT)):
+        same_env = bool(j) and (error or "").startswith("环境：") and j.get("error") == error   # 连续两次同一环境错：停派（12-22 #30776）
+        if outcome == "failed" and j and j["attempts"] < j["max_attempts"] and not same_env and (error or "").startswith(("环境：", TRANSIENT)):
             status = "queued"      # 环境类故障（断网、库连不上、拉库超时）换个会话再试；配置或代码错不重试
         transient = bool(error) and error.startswith(TRANSIENT)
         # 退回排队的：普通环境类隔 5×已领次数 分钟再领；瞬时超时随机隔一段，错峰不一起撞回去。都优先让别的执行方领（见 _CLAIM 排序）
