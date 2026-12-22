@@ -283,6 +283,18 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
 IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("太大", "候𠉀", "専專", "偏徧", "問間"))   # 12-22 用户卡上选「直接放行，事后回放」：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 
 
+def final_hold(carve_of, variants, vision_reads=None):
+    """写入一致闸（``release_write_guard``）用的硬拦复核：→ hold(事件, 放行字, 其他候选, machine, ref)。复用 ``hold_reason`` 与 ``IMAGE_ONLY_PAIRS``，不另写一套。"""
+    def hold(e, ch, others, machine, ref):
+        t = getattr(e, "target", None)
+        cell = getattr(t, "key", "") or ""
+        vol = str(getattr(t, "book", "") or cell.split(":")[0])
+        if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in others):
+            return "须看图，待用户定（该字对暂不自动放）"
+        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants)
+    return hold
+
+
 def ruling_vis_chars(p: dict) -> list[str]:
     """一条旧文意裁定里的看图读法字（`vis`＝{c／reads} 或字，`vis_c`／`vision_c`）。wenyi_2lu 写的第二路是文意，没有 vis 键，不会混进来。"""
     out: list[str] = []
@@ -515,8 +527,18 @@ def main(argv=None) -> int:
     if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
         for e in evs:
             e.payload["note"] = (e.payload.get("note") or "") + "；无书层刻形字对配置（--no-carve-config），刻形守卫未生效"
-    from ..u_stamp import stamp_strict
+    from ..u_stamp import stamp_strict, u_of as _u_of
     stamp_strict(evs)
+    from ..release_write_guard import guard
+    from ..collect import carve_pairs_env
+    _cc: dict = {}
+    evs, refused = guard(evs, norm=norm, u_of=_u_of,
+                         hold=final_hold(lambda v: _cc.setdefault(v, carve_pairs_env(book=a.book_name, vol=v)), registry_variant_pairs(),
+                                           existing_vision_reads({str(r.get('book') or a.book) for r in rows if r.get('book') or a.book})))
+    for e, why in refused:         # 写入一致闸（ILK-14）：不过的不写，原因记下
+        print(f"  ✗ 拒写 {getattr(e.target, 'key', '')}「{e.payload.get('shape')}」：{why}")
+    if refused and a.out:
+        Path(str(a.out) + ".refused.tsv").write_text("".join(f"{getattr(e.target, 'key', '')}\t{e.payload.get('shape')}\t{why}\n" for e, why in refused), encoding="utf-8")
     n = log.append(evs)
     print(f"写了 {n} 条 → {log.batch_path(a.batch)}（推库：guji db sync --only feedback/events/{a.batch}.jsonl，不带 --sync）")
     return 0

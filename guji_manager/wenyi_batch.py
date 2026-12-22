@@ -239,8 +239,21 @@ def finish(a) -> int:
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
         print(f"confirm {len(evs)} 条")
         if a.apply and evs:
-            from .u_stamp import stamp_strict
-            stamp_strict(evs); log.append(evs)
+            from .u_stamp import stamp_strict, u_of as _u_of
+            stamp_strict(evs)
+            from .release_write_guard import guard
+            from .feedback.majority import final_hold, registry_variant_pairs
+            from .collect import carve_pairs_env
+            _cc: dict = {}
+            _hold = final_hold(lambda v: _cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs())
+            _ok, refused = [], []
+            for _vol in dict.fromkeys(str(e.target.book) for e in evs):        # 码位表按册取，分册过闸
+                _o, _r = guard([e for e in evs if str(e.target.book) == _vol], norm=_norm_of(_vol), u_of=_u_of, hold=_hold)
+                _ok += _o; refused += _r
+            evs = _ok
+            for e, why in refused:      # 写入一致闸（ILK-14）：不过的不写
+                print(f"  ✗ 拒写 {e.target.key}「{e.payload.get('shape')}」：{why}")
+            log.append(evs)
     # ③ ai_notes（全部格）
     wn = _load_write_notes()
     by = _note_rows(rows)

@@ -1,0 +1,170 @@
+"""3a-cand-guard 负例套件（GM3 12-22，数据驱动报告 4.1）：本周真错例整理成负例，改坏任一道拦就红。
+每类 ≥3～10 条；写入一致闸（release_write_guard）、hold_reason、IMAGE_ONLY_PAIRS、canon、码位表严格读、variant_tie 都在。"""
+from types import SimpleNamespace as NS
+
+import pytest
+
+from guji_manager.charnorm import CharNorm, CodepointTableError, codepoints_strict, load_norm_strict
+from guji_manager.codepoint_canon import canon_release
+from guji_manager.release_write_guard import BatchInconsistent, check_batch, check_event, guard
+
+NO_EXEMPT = lambda a, b: False  # noqa: E731
+try:
+    import open_guji_cv  # noqa: F401
+    HAS_CV = True
+except ImportError:
+    HAS_CV = False
+needs_cv = needs_cv_early = pytest.mark.skipif(not HAS_CV, reason="没装 open-guji-cv")
+
+
+def ev(cell, shape, *, u=1, book="095", **fields):
+    return NS(target=NS(key=cell, book=book, anchor={"u": u}), payload={"v": "confirm", "level": "ai", "shape": shape, "u": u, **fields})
+
+
+# ① 候选外写串：真例 093:22:1:1 祇祗放揚、057 判末写榮，加 8 条同型
+WRITE_CROSS = [
+    ("093:22:1:1", "揚", "祗祇"), ("057:87:2:10", "榮", "末未"), ("065:43:5:20", "子", "于於"), ("069:35:9:1", "于", "子予"),
+    ("070:148:3:17", "人", "入八"), ("112:39:7:15", "一", "二三"), ("073:79:7:21", "俟", "候侯"), ("103:122:2:15", "俟", "候侯"),
+    ("063:98:9:2", "閶", "閭閻"), ("03:16:8:11b", "而", "面雨"),
+]
+
+
+@pytest.mark.parametrize("cell,ch,cand", WRITE_CROSS)
+def test_write_cross_candidate_blocked(cell, ch, cand):
+    assert "不在本格候选" in (check_event(ev(cell, ch, cand=cand), norm=CharNorm({}), hold=None) or "")
+
+
+def test_write_cross_via_machine_ref():
+    assert check_event(ev("a:1:1:1", "榮", machine="末", ref="未"), norm=CharNorm({})) is not None
+    assert check_event(ev("a:1:1:1", "末", machine="末", ref="未"), norm=CharNorm({})) is None
+
+
+# ② u 与格号串
+@pytest.mark.parametrize("u,real", [(1, 2), (100, 101), (8428, 8429)])
+def test_u_cell_mismatch_blocked(u, real):
+    assert "不符" in (check_event(ev("065:43:5:20", "子", u=u, cand="子于"), norm=CharNorm({}), u_of=lambda k: real) or "")
+
+
+# ③ 码位未归一
+@pytest.mark.parametrize("old,new", [("侶", "侣"), ("戶", "戸"), ("陰", "隂"), ("巿", "市"), ("鎮", "鎭")])
+def test_not_canon_blocked(old, new):
+    n = CharNorm({old: new})
+    assert "未按本书码位表归一" in (check_event(ev("c:1:1:1", old, cand=old + new), norm=n, hold=None, exempt=NO_EXEMPT) or "")
+    assert check_event(ev("c:1:1:1", new, cand=old + new), norm=n, exempt=NO_EXEMPT) is None
+
+
+# ④ 批级串
+def test_batch_same_u_two_chars():
+    with pytest.raises(BatchInconsistent):
+        check_batch([ev("a:1:1:1", "子", u=5), ev("a:1:1:1", "于", u=5)])
+
+
+def test_batch_cell_two_u_and_dup_cell():
+    with pytest.raises(BatchInconsistent):
+        check_batch([ev("a:1:1:1", "子", u=5), ev("a:1:1:1", "子", u=6)])
+    with pytest.raises(BatchInconsistent):
+        check_batch([ev("a:1:1:1", "子", u=5), ev("a:1:1:1", "子", u=5)])
+
+
+def test_guard_returns_refused_with_reason():
+    ok, bad = guard([ev("a:1:1:1", "揚", u=1, cand="祗祇"), ev("a:1:1:2", "祗", u=2, cand="祗祇")], norm=CharNorm({}))
+    assert len(ok) == 1 and len(bad) == 1 and "疑写串" in bad[0][1]
+
+
+# ⑤ 码位表读失败：不能当空表
+def test_codepoint_table_read_failure(tmp_path):
+    with pytest.raises(CodepointTableError):
+        codepoints_strict(None)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "codepoints.yaml").write_text("codepoints: [1, 2\n", encoding="utf-8")       # 坏 YAML
+    with pytest.raises(CodepointTableError):
+        load_norm_strict(tmp_path, "x")
+    (tmp_path / "config" / "codepoints.yaml").write_text("codepoints: abc\n", encoding="utf-8")         # 不是映射
+    with pytest.raises(CodepointTableError):
+        load_norm_strict(tmp_path, "x")
+
+
+# ⑥ 候→𠋫 暂不归一；人裁不动；读不到 cv 抛错
+def test_canon_hold_hou():
+    assert canon_release("候", CharNorm({"候": "𠋫"}), exempt=NO_EXEMPT) == "候"
+    assert canon_release("戶", CharNorm({"戶": "戸"}), level="human", exempt=NO_EXEMPT) == "戶"
+
+
+# ⑦ variant_tie 当硬拦不挑
+@needs_cv_early
+def test_variant_tie_skip_reason():
+    from guji_manager import near_wenyi as N
+    assert "variant_tie".startswith(N.SKIP_REASONS)
+
+
+# ── 以下要装 cv（hold_reason 读登记表）──
+def _M():
+    from guji_manager.feedback import majority
+    return majority
+
+
+def _hold(carve=None, variants=None):
+    M = _M()
+    return M.final_hold(lambda v: carve or {}, variants if variants is not None else M.registry_variant_pairs())
+
+
+# 户/戸 异体形：康熙 04:50:2:6a、04:122:6:14b
+@pytest.mark.parametrize("cell,ch,others", [
+    ("04:50:2:6a", "户", {"戸", "尸"}), ("04:122:6:14b", "户", {"戸"}), ("04:1:1:1", "户", {"戶"}), ("04:1:1:2", "戶", {"户"}),
+])
+@needs_cv
+def test_variant_form_blocked(cell, ch, others):
+    assert _hold()(ev(cell, ch, cand="".join(others | {ch})), ch, others, None, None)
+
+
+# 刻形字对（全唐文表）：榮滎 刺剌 嗚鳴 等 ≥10 对
+CARVE = [("榮", "滎"), ("剌", "刺"), ("嗚", "鳴"), ("疎", "踈"), ("攢", "攅"), ("淸", "清"), ("靑", "青"), ("侯", "候"), ("日", "目"), ("木", "本"), ("奥", "奧")]
+
+
+@pytest.mark.parametrize("a,b", CARVE)
+@needs_cv
+def test_carve_pair_blocked(a, b):
+    carve = {a: {b}, b: {a}}
+    assert _hold(carve)(ev("115:12:2:16a", a, cand=a + b, book="115"), a, {b}, None, None)
+
+
+# 须看图字对：太大 問間 候𠉀 専專 偏徧
+@pytest.mark.parametrize("pair", ["太大", "問間", "候𠉀", "専專", "偏徧"])
+@needs_cv
+def test_image_only_pairs_blocked(pair):
+    a, b = pair
+    assert _hold()(ev("95:74:2:5", a, cand=pair, book="95"), a, {b}, None, None)
+
+
+# 大抵 的 太：机器首选与整理本一致、文意读成另一字（殿本 95:74:2:5、92:48:9:6）
+@pytest.mark.parametrize("cell", ["95:74:2:5", "92:48:9:6", "01:1:1:1"])
+@needs_cv
+def test_machine_ref_agree_blocks_meaning_flip(cell):
+    M = _M()
+    assert M.hold_reason(cell, cell.split(":")[0], "大", {"大", "太"}, {}, lambda v: {}, frozenset(), machine="太", ref="太", pure={})
+
+
+# 本周 release_bench 里 v1213 放错的真错例（CV4 12-22 复算：金标 105 格里真错 9）：现有拦（hold_reason／IMAGE_ONLY）按 cell 复核。
+# 「已知漏」＝机器首选非空、整理本空、字对不在须看图名单，现有规则本来就拦不住（口径：机器、整理本都空/不一致的格维持原口径，
+# 用户未改；见 重放-八对与六格-1222/README），用 xfail 记下来，不算红；将来补拦后会转 XPASS 提醒去掉标记。
+REAL_ERRORS = [
+    ("82:65:8:7", "呂", "吕", "吕", "㠯", False), ("95:74:2:5", "大", "太", "太", "太", False), ("92:48:9:6", "大", "太", "太", "太", False),
+    ("60:114:6:9", "子", "于", "于", "于", False), ("22:139:2:9", "太", "大", "大", "", False), ("76:13:7:6", "間", "問", "", "", False),
+    ("21:95:8:5", "入", "八", "八", "", True), ("87:41:6:3", "未", "末", "末", "", True), ("38:94:1:14", "出", "山", "山", "", True),
+    ("18:115:3:20", "面", "而", "而", "", True),
+]
+
+
+@needs_cv
+@pytest.mark.parametrize("cell,ai,truth,machine,ref,known_leak", REAL_ERRORS,
+                         ids=[x[0] for x in REAL_ERRORS])
+def test_real_bench_errors_blocked(cell, ai, truth, machine, ref, known_leak):
+    M = _M()
+    if known_leak:
+        pytest.xfail("已知漏：机器首选≠文意字、整理本空、字对不在须看图名单，现行口径不拦（总管/CV4 12-22 定）")
+    others = {c for c in (machine, ref, truth) if c} - {ai}
+    e = ev(cell, ai, book=cell.split(":")[0], machine=machine, ref=ref, cand=ai + truth)
+    why = M.final_hold(lambda v: {}, M.registry_variant_pairs())(e, ai, others, machine or None, ref or None) \
+        or M.hold_reason(cell, cell.split(":")[0], ai, others | {machine, ref} - {""}, {}, lambda v: {}, M.registry_variant_pairs(),
+                         machine=machine or None, ref=ref or None, pure={})
+    assert why, f"{cell} {ai}（金标 {truth}）应被拦"
