@@ -903,13 +903,24 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
             refs.setdefault((mr[1], int(mr[2])), []).append((int(mr[3]), rc, x.get("c")))
     def _ref_hit(pg, cl, rw, oc):
         return any(abs(rr - rw) <= 1 and rc == oc and cur_c != oc for rr, rc, cur_c in refs.get((pg, cl), []))
+    # 列首缺格：新包这一列第 1 格没了、第 2 格在（格号按整理本位次给，缺的 1 号＝整理本在列首有字却没切出格），旧包列首格被删＝
+    # 列首字被削掉（后汉书 05:187:1:1、02:8:8:1「一」，CV2 A 类 cv 6acb30c 之前的状态）：不看零星档、不看整理本数据，硬拦。
+    # 只看整格（不含 a/b 夹注半格）；汉书 13/23 旧列切乱的 C 类删格都在列中／尾或半格，实测不命中
+    def _head_hole(pg, cl, t):
+        return bool(re.match(r"^\d+:\d+:1「", t)) and {1, 2} & set(rows_by_col.get((pg, cl), ())) == {2}
+    rows_by_col = {}
+    for a, _x in _chars(new_char):
+        mh = _CELL_RE.match(a)
+        if mh and not mh[4]:
+            rows_by_col.setdefault((mh[1], mh[2]), set()).add(int(mh[3]))
     hard, soft = [], []
     for pg, cl, t in out:
         m2 = re.match(r"^(\d+):(\d+):(\d+)", t)
         rw = int(m2[3]) if m2 else -99
         mo2 = re.search(r"「(.)」$", t)
         oc2 = mo2[1] if mo2 else ""
-        (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw) or _ref_hit(pg, int(cl), rw, oc2)) else soft).append(t)
+        (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw) or _ref_hit(pg, int(cl), rw, oc2)
+                  or _head_hole(pg, cl, t)) else soft).append(t)
     return (hard, soft) if split else hard
 
 
