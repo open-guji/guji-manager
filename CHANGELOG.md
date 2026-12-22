@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.91] - 2026-12-22
+
+> 发版说明（Web 代发，GM4 的两条修复；dev 上其余提交进下一版）：收单自动结案不再关复审单；cellvotes write 的 confirm 兜底去重。
+
+- PATCH（12-22，GM4）：收单自动结案（早先人裁已落文本）和对账自动关都不再关复审单（doc.recheck／pending_reason=recheck）；程序结案的 by 写「收单程序」，不再记成 sheldon（SJ 史記 01 u6904；12-22 又有 28 张复审单被误关，清单见 ai-team domain/GM/GM4/收单误关复审-1222/）。
+- PATCH（12-22，GM4）：cellvotes write：confirm 兜底去重——同格中心库最新人裁已是同字就不再写（脉經 1 册 u969 等 8 格 541 行重复；`GUJI_CELLVOTES_REWRITE_CONFIRM=1` 可关）。
+
 ## [0.8.90] - 2026-12-22
 
 > 发版说明（GM2）：字形库入库按判字当时的切法取图（止住备选切法列错图入库）；交单预检拦缺 geom 的整列钉。
