@@ -131,4 +131,4 @@ def test_frames_of_carries_pgedge():
 
     got = ae.frames_of(V([Col([Ch("b:1:1:9a", {"kind": "shuming", "group": 0, "pos": 0, "fid": 1, "part": 0, "pgedge": "next"}),
                                Ch("b:1:1:2a", {"kind": "shuming", "group": 1, "pos": 0})])]))
-    assert sorted((g.get("pgedge"), g["cells"][0]) for g in got) == [(None, "b:1:1:2a"), ("next", "b:1:1:9a")]
+    assert sorted(((g.get("pgedge") or "", g["cells"][0]) for g in got)) == [("", "b:1:1:2a"), ("next", "b:1:1:9a")]
