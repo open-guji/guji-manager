@@ -344,3 +344,40 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
             res["total"].setdefault("why", {})[k] = res["total"].get("why", {}).get(k, 0) + n
     res["human_cells"] = res["total"].get("human_cells", 0)
     return res
+
+
+def ab_ai_census(text_id: str, *, root: Path | None = None, client=None) -> list[dict]:
+    """只读：level=ai 放行、格号带 a/b 的裁定（每（册,u）取现行＝无人裁时最新 AI）对 book-text 现字（GM3 12-22 夹注格空上下文放行普查）。
+    每行：册、u、格号、放行字、批次、现文字、按原格号找不找得到（cell_key 尾＝格 a）、是否有人裁盖。"""
+    import re
+    from . import land_web as LW
+    from .decisions_client import DecisionsClient
+    db = LW._d1()
+    ws = LW.ws_of(db, text_id)
+    dc = client or DecisionsClient()
+    bk = Book(text_id, ws, db, root or Path.home() / "land-web", None)
+    ai = [r for r in _pull(dc, ws, "ai") if re.search(r"[ab]$", str(r.get("cell_key") or ""))]
+    hum = {}
+    for r in _pull(dc, ws, "human") + _pull(dc, ws, "reader"):
+        if r.get("level") == "human" or r.get("confirmed"):
+            v = _vol_of(r.get("book"), bk.names)
+            if v is not None:
+                hum[(v, int(r["u"]))] = r
+    cur: dict[tuple, dict] = {}
+    for r in ai:
+        v = _vol_of(r.get("book"), bk.names)
+        if v is None or not r.get("value"):
+            continue
+        k = (v, int(r["u"]))
+        if k not in cur or str(r.get("ts")) > str(cur[k].get("ts")):
+            cur[k] = r
+    out = []
+    for (v, u), r in sorted(cur.items()):
+        cell = bk.lookup(v, u)
+        key = r.get("cell_key")
+        row = {"vol": v, "u": u, "cell_key": key, "ai": r["value"], "batch": r.get("batch"), "id": r.get("id"), "ts": r.get("ts"),
+               "has_human": (v, u) in hum, "text": None if cell is None else cell.get("c"), "text_a": None if cell is None else cell.get("a")}
+        row["cell_found"] = bool(cell is not None and cell.get("a") == _tail(key))
+        row["same"] = bool(cell is not None and cell_matches(cell, r, bk.same(v)))
+        out.append(row)
+    return out
