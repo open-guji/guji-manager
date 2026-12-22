@@ -60,11 +60,22 @@ def behind_days(repo: Path | None = None) -> tuple[float | None, str]:
     return days, f"落后 origin/main {days:.1f} 天{note}"
 
 
+def hook_warn() -> str | None:
+    """/etc/guji_secrets.sh 更新失败时写的 ~/.guji_secrets.warn 最后一行（只有时间和原因，没有值）。"""
+    try:
+        lines = (Path("~/.guji_secrets.warn").expanduser().read_text(encoding="utf-8").strip().splitlines())
+    except OSError:
+        return None
+    return lines[-1][:200] if lines else None
+
+
 def warning(repo: Path | None = None) -> str | None:
     """要告警才返回一句话；没问题返回 None。判不了也告警（说明里写原因），因为「静默」正是出事的原因。"""
     days, why = behind_days(repo)
+    hw = hook_warn()
+    tail = f"；钩子上次警告：{hw}" if hw else ""
     if days is None:
-        return f"密钥仓状态判不了：{why}"
+        return f"密钥仓状态判不了：{why}{tail}"
     if days > WARN_DAYS:
-        return f"密钥仓落后：{why}（执行机可能在用旧令牌）"
+        return f"密钥仓落后：{why}（执行机可能在用旧令牌）{tail}"
     return None
