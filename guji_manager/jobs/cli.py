@@ -959,6 +959,11 @@ def _run_one_detach(jid: int, token: str | None) -> int:
               f"→ 请改用前台：guji job run-one {jid} --token …（会占前台，注意 400 秒时限），并把本条原样报给 GM2", flush=True)
         return 1
     pid = pidf.read_text().strip() if pidf.exists() else "?"
+    txt = log.read_text(errors="replace") if log.exists() else ""
+    if "没领到" in txt and not _alive(int(pid) if pid.isdigit() else -1):
+        # 子进程很快以 3 退出＝这单领不到（别的机器占着、同册互斥、条件不符）：把原因原样带回、退出码 3，不报「起不来」
+        print("\n".join(txt.strip().splitlines()[-4:]), flush=True)
+        return 3
     print(f"#{jid} run-one 已在后台起（{how}，pid {pid}，日志 {log}）。接着循环调 guji job run-one-wait {jid}，退出码 10 就再调，其余退出码才是结果", flush=True)
     return 0
 
