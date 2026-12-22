@@ -917,6 +917,36 @@ def test_merge_ai_hold_keeps_landed_ai_char_against_older_pack():
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
 
 
+def test_merge_keep_text_kangxi_rules():
+    """康熙（keep_text，总管 12-22）：书文有字不改、除非有生效逐格裁定且包字＝裁定字；书文 □ 无裁定留 □、有裁定落裁定字；
+    人裁保护格照旧；待审格同样；规整改字（間→閒）、包字不同都保书文。"""
+    def run(old, new, **kw):
+        old_c, new_c = _char({1: old}), _char({1: new})
+        rows = bt.cell_table(old_c, _cord({1: old}), new_c, _cord({1: new}))
+        rep = bt.merge_chars(old_c, new_c, rows, keep_text=True, **kw)
+        return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]], rep
+    assert run("清間", "清閒")[0] == ["清", "間"]                                          # 规整改字：保书文
+    out, rep = run("清間", "清閒")
+    assert rep["keep_text"]
+    assert run("清間", "清閒", ai_hold={"1:1:2": "閒"})[0] == ["清", "閒"]                 # 有生效裁定、包字＝裁定：落
+    assert run("清間", "清閒", ai_hold={"1:1:2": "閑"})[0] == ["清", "間"]                 # 包字≠裁定：保书文
+    assert run("清□", "清下")[0] == ["清", "□"]                                            # 书文 □、无裁定：留 □
+    assert run("清□", "清下", ai_hold={"1:1:2": "上"})[0] == ["清", "上"]                  # 书文 □、有裁定：落裁定字
+    assert run("清□", "清□", ai_hold={"1:1:2": "上"})[0] == ["清", "上"]                   # 包字 □ 也落（人裁／确认在先）
+    assert run("清戸", "清尸", pending={"1:1:2"})[0] == ["清", "戸"]                        # 04:122:6:14b：待审候选「尸」不落
+    assert run("清□", "清尸", pending={"1:1:2"})[0] == ["清", "□"]                         # 待审、书文 □：留 □
+    assert run("清戸", "清户", protected={"1:1:2": "戸"})[0] == ["清", "戸"]               # 人裁保护格：人裁赢
+    old_c, new_c = _char({1: "清間"}), _char({1: "清閒"})
+    rows = bt.cell_table(old_c, _cord({1: "清間"}), new_c, _cord({1: "清閒"}))
+    bt.merge_chars(old_c, new_c, rows)                                                   # 非康熙：照旧放行机器改字
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "閒"
+
+
+def test_merge_chars_signature_keep_text_default_false():
+    import inspect
+    assert inspect.signature(bt.merge_chars).parameters["keep_text"].default is False
+
+
 def test_merge_block_new_keeps_current_for_retracted_ai_char():
     """GM2 12-22：已撤放行的旧字（或暂不落批次的 AI 字）不许从新包写回；人裁保护格照收；不在名单的字照旧采纳。"""
     def cells(c):
@@ -976,6 +1006,19 @@ def test_load_ai_hold_reader_beats_ai_but_not_human():
     old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
         {"a": "1:1:1", "c": "x", "u": 7}, {"a": "1:1:2", "c": "y", "u": 8}, {"a": "1:1:3", "c": "z", "u": 9}]}]}]}
     assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "甲", "1:1:2": "丁", "1:1:3": "戊"}
+
+
+def test_load_ai_hold_reports_rows_without_u():
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "human" and book == "03":
+                return [{"kind": "confirm", "unit": "cell", "u": None, "value": "歳", "cell_key": "03:25:5:22a"},
+                        {"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "cell_key": "03:1:1:1"}], 0, False
+            return [], 0, False
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "x", "u": 7}]}]}]}
+    rep: dict = {}
+    assert bt.load_ai_hold("ws", "03", old_c, client=FakeDC(), report=rep) == {"1:1:1": "甲"}
+    assert rep["no_u"] == [("human", "03:25:5:22a", "歳")]
 
 
 def test_load_ai_hold_wrong_book_human_beats_reader():
