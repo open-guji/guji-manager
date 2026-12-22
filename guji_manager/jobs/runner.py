@@ -1630,7 +1630,11 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     if bad != warned:
                         say(f"不领单：{bad}")
                         warned = bad
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=bad)
+                    # 自检已过、只是被 guard 等挡着时也把能力串报上去（cc-C-6 12-22：guard 停了，caps 一直空，看上去像没自检）
+                    caps_kw = {"runner": f"{rc} {_ml_caps}"} if _ml_caps and _ml_caps != shown_caps else {}
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=bad, **caps_kw)
+                    if caps_kw:
+                        shown_caps = _ml_caps
                     time.sleep(poll_s)
                     continue
                 if warned:
@@ -2465,7 +2469,7 @@ ML_RETRY_S = 600
 def _ml_probe_src() -> str:
     """管线 venv 里跑的探测脚本：缺的只印包名，有的印「包名=版本」（读包元数据，不 import torch）。"""
     return ("import importlib.util as u,importlib.metadata as md\n"
-            "def v(m):\n try: return md.version(m)\n except Exception: return '?'\n"
+            "def v(m):\n try: return md.version(m) or '?'\n except Exception: return '?'\n"
             "I=%r\n"
             "print(' '.join(m if u.find_spec(I.get(m, m)) is None else m+'='+v(m) for m in %r))" % (_ML_IMPORT, _ML_PKGS))
 
