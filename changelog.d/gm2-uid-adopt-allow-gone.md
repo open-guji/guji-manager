@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2）：`guji uid adopt-book-text` 加 `--allow-gone u,u`：被顶掉的旧号在 book-text 里没去处也没记作废（账与 book-text 对同一格各发了号）、人看图确认后可退役；缺省仍拒绝。
