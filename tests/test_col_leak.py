@@ -216,3 +216,14 @@ def test_banxin_merged_is_true_miss_pure_banxin_and_neighbor_leaf_are_not(tmp_pa
     assert [(x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(1, "neighbor_leaf")]
     ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z")}
     assert ln["UNCOVERED_INK_COLS"]["value"] == 0 and ln["BANXIN_BY_CUT_COLS"]["value"] == 1
+
+
+def test_counts_for_summary_match_metric_口径(tmp_path):
+    d = _pack(tmp_path, {1: 0, **{c: 20 for c in range(2, 9)}})
+    r = CL.check_pack(d, _img(_strip_canvas({2, 3, 4, 5, 6, 7, 8})))
+    c = CL.counts(r)
+    assert c["EDGE_STRIP_PAGES"] == 1 and c["UNCOVERED_INK_COLS"] == 0 and c["mode"] == "warn"
+    d = _pack(tmp_path, {c: 20 for c in range(1, 9)}, name="noimg")
+    c = CL.counts(CL.check_pack(d, lambda p: None))
+    assert c["UNCOVERED_INK_COLS"] is None and c["INTERIOR_ZERO_COLS"] == 0        # 没图：图像侧 null，不写 0
+    assert CL.counts({"checked_pages": 0}) is None

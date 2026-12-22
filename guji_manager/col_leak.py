@@ -301,6 +301,20 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     return out
 
 
+def counts(res: dict | None) -> dict | None:
+    """summary.json 用的计数：与 metric_lines 的 CUT.* 指标同口径（UNCOVERED_INK_COLS 不含 banxin_by_cut／neighbor_leaf）。没读到定字层返回 None。"""
+    if not res or not res.get("checked_pages"):
+        return None
+    unc = res["uncovered_cols"]
+    have_img = res.get("ink_pages", 0) > 0
+    return {"mode": res.get("mode"), "checked_pages": res["checked_pages"], "ink_pages": res.get("ink_pages", 0),
+            "UNCOVERED_INK_COLS": sum(1 for x in unc if x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) if have_img else None,
+            "BANXIN_BY_CUT_COLS": len(res.get("banxin_by_cut", [])) if have_img else None,
+            "ZERO_CELL_INK_PAGES": len(res.get("zero_cell_ink_pages", [])) if have_img else None,
+            "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
+            "INTERIOR_ZERO_COLS": len(res.get("interior_zero_cols", []))}
+
+
 # ── 指标推送（GM3 §5.2 TVQ jsonl；缺输入发 null＋MISSING，不写 0）────────────────────────────────
 
 def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_leak@v1") -> list[dict]:

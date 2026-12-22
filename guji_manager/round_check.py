@@ -893,6 +893,8 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
             for k in ("uncovered_cols", "interior_zero_cols", "banxin_by_cut", "zero_cell_ink_pages", "edge_strip_pages"):
                 if (s["page_leak"].get("col_leak") or {}).get(k):
                     s["page_leak"]["col_leak"][k] = [x for x in s["page_leak"]["col_leak"][k] if str(x["页"] if isinstance(x, dict) else x) in want]
+        from . import col_leak as _CL
+        s["col_leak_counts"] = _CL.counts((s["page_leak"] or {}).get("col_leak"))       # 指标口径的计数（SCADA／回归闸读这个；没读到原图的图像侧项是 null，不是 0）
     except Exception as e:  # noqa: BLE001 —— 附带检查，读不到原图／册配置不挡
         s["page_leak"] = None
         s["page_leak_error"] = f"{type(e).__name__}: {e}"[:200]
