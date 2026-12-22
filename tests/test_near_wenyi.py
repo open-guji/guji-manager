@@ -214,3 +214,11 @@ def test_readback_cells(tmp_path):
     bad, st = N.readback_cells(rows, tmp_path)
     assert st["已落"] == 1 and st["没落"] == 2 and st["册缺（book-text 里没这册）"] == 1
     assert [b[0] for b in bad] == ["01:1:1:2", "01:1:1:3"] and "待审占位" in bad[0][3] and "不同" in bad[1][3]
+
+
+def test_classify_skips_cells_without_u():
+    v2 = {"ry": {"chars": ["日", "曰"], "type": "near"}}
+    doc = {"cells": [{"cell": "1:1:1", "pending_reason": "x", "lib_top": ["日"], "refc": "曰"},
+                     {"cell": "1:1:2", "u": 5, "pending_reason": "x", "lib_top": ["日"], "refc": "曰"}]}
+    cells, st = N.classify("01", doc, v2)
+    assert [c["u"] for c in cells] == [5] and st["待审总数"] == 2

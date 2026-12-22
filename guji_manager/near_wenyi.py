@@ -78,6 +78,9 @@ def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Cou
     cells, stat = [], collections.Counter()
     for c in (doc or {}).get("cells", []):
         stat["待审总数"] += 1
+        if c.get("u") is None:
+            stat["待审单没有 u（不挑，三国志有这种单）"] += 1
+            continue
         r = c.get("pending_reason") or "?"
         g = c.get("grp")
         g = g.get("id") if isinstance(g, dict) else g
