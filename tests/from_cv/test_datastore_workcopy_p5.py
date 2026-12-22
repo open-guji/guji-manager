@@ -979,20 +979,22 @@ def test_killed_pull_does_not_look_unpushed(repo, conn, tmp_path, monkeypatch, p
     from guji_manager.datastore import workcopy as wc
     src, cache, a, da, rel, new = _interrupted_world(repo, conn, tmp_path, monkeypatch)
     old = (da / rel).read_bytes()
-    if point == "before_install":
-        monkeypatch.setattr(wc, "_install_delta", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
-    elif point == "mid_install":
-        real = wc._move
+    # 只撤本测试自己打的补丁：不能用 monkeypatch.undo()——它连 autouse 夹具（_event_stub_files 的 GUJI_ALLOW_INVALID_EVENTS）
+    # 一起撤，夹具收尾时状态乱了，同进程后面的测试读到残留的放行开关（12-22 test_ctx_ruling_table 在 CI 里 DID NOT RAISE）
+    with monkeypatch.context() as m:
+        if point == "before_install":
+            m.setattr(wc, "_install_delta", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+        elif point == "mid_install":
+            real = wc._move
 
-        def move(src_, dst):
-            real(src_, dst)
-            raise _Killed()                                           # 第一个文件装上就被杀
-        monkeypatch.setattr(wc, "_move", move)
-    else:
-        monkeypatch.setattr(wc, "refresh_corpus_base", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
-    with pytest.raises(_Killed):
-        wc.pull(src, a, cache=cache)
-    monkeypatch.undo()
+            def move(src_, dst):
+                real(src_, dst)
+                raise _Killed()                                       # 第一个文件装上就被杀
+            m.setattr(wc, "_move", move)
+        else:
+            m.setattr(wc, "refresh_corpus_base", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+        with pytest.raises(_Killed):
+            wc.pull(src, a, cache=cache)
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
     st = wc.read_state(da)
     assert st.get(wc.PENDING_PULL)                                    # 标记在、正式基准没动
@@ -1010,10 +1012,10 @@ def test_killed_pull_does_not_look_unpushed(repo, conn, tmp_path, monkeypatch, p
 def test_killed_pull_real_local_edit_still_detected(repo, conn, tmp_path, monkeypatch):  # noqa: F811
     from guji_manager.datastore import workcopy as wc
     src, cache, a, da, rel, new = _interrupted_world(repo, conn, tmp_path, monkeypatch)
-    monkeypatch.setattr(wc, "refresh_corpus_base", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
-    with pytest.raises(_Killed):
-        wc.pull(src, a, cache=cache)
-    monkeypatch.undo()
+    with monkeypatch.context() as m:
+        m.setattr(wc, "refresh_corpus_base", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+        with pytest.raises(_Killed):
+            wc.pull(src, a, cache=cache)
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
     other = next(p for p in _data_files(da) if p.endswith(".jsonl") and p != rel)
     (da / other).write_bytes(b"my real edit\n")                        # 与旧基准、待生效基准都不等：真改动
