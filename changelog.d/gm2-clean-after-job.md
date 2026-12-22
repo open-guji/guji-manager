@@ -1,1 +1,0 @@
-- 执行机每张单结束就清大头（用户 12-22：跑完一张单应删掉大部分内容）：本单冷启动缓存目录（/tmp/guji-cold-*，原先要等下一轮领单才清、失败单不清）、该册 cache／products／data_full（原先只在成功且存包时清）、bench 中间目录 work/<bench>/<书>（原先只有 ok 才删）、图缓存修剪到留量（原先只在存包后）。结果已落库、都是可重建的；不动工作区仓、册 yaml、feedback、output 与 ~/.guji-data 中心库副本。GUJI_JOBS_KEEP_ARTIFACTS=1 不清。

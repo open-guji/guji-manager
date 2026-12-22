@@ -1,1 +1,0 @@
-- `review_pages/char_review.py cmd_ingest`：`--level ai` 时 confirm 事件写 `actor=model`（原先缺省写 user，字貫等 AI 预判被记成 actor=user，CV0 12-22）；`--level human` 仍写 user。盘过 manager 里其它写事件的口：ctx_ruling／wenyi_batch／lib_backfill／vis_review／final_review 本来就写 model，land_web／cli_pick2／cli_refvotes／review_pages 审查页写的都是人点的 level=human，无需改。旧数据不动。
