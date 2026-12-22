@@ -1,1 +1,0 @@
-- 换图守卫 `ops/glyph_refresh`：同字稳定刻例默认排除殿本 12-06 两批刷过的实例（updated_at 前缀 2026-12-06T11／T21），可用 `ref_png` 改取 g24 钉住快照里的原图；拆出 `compare()`。`glyph_restore_patch` 的参照同样排除这两批。

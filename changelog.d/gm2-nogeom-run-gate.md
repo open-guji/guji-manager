@@ -1,1 +1,0 @@
-- 执行机准备段后、铺底包前新增「无 geom 钉」检查（`gate_no_geom`）：按单子页范围核同一套判据，缺 geom 的整列钉马上失败并写明钉、两种处理办法和「交单方 manager 旧于 0.8.87 或没写 submitted_with，请升级」；manual_nogeom: allow／waivers.no_geom 放行，检查自己出错只告警（12-22 #30712 旧版 manager 交单没预检，白跑到 row_segment）。
