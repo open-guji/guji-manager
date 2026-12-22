@@ -352,6 +352,9 @@ class Job:
             e["GUJI_CACHE_DIR"] = str(_DOTCACHE / "guji-jobs-cache")
         if getattr(self, "allow_no_events", False):   # 新册中心库无 events 目录：当空事件照跑（12-09，Book 要）
             e["GUJI_ALLOW_NO_EVENTS"] = "1"
+        # 文意 L2 编码器加载不了时一律报错、不悄悄弃权（12-22 CV0：不依赖自检探针的结果——探针过了之后 torch 被升级、cv<0.12.12／0.12.13–14 没有开跑前检查，
+        # 都会静默少一路文意，且弃权后否决放行通道失效、可能误放）。只在真走到 L2 小头判字时才会抛，没配 L2 的书不受影响；单上 env 写 0 可显式关
+        e["GUJI_CV_L2_STRICT"] = "1"
         e.update(_ctx_env)                    # 文意 L2 编码器自检的结果（GUJI_CTX_ENCODER_DIR／GUJI_CV_L2_STRICT），单上 env 在下面可覆盖
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
         e["GUJI_DECISIONS_STRICT"] = "1"      # db pull 拉决定失败按失败算（cli_db._decisions_pull），不许只警告（12-22 #30289）
@@ -1487,6 +1490,10 @@ class Job:
                                          else self._cancel_reason())
         except StageError as e:
             outcome, err, code = e.outcome, f"{self.stage}：{e}", e.code
+            if _is_encoder_failure(str(e)):
+                # 文意 L2 编码器在本机加载不了（严格模式抛的）：本会话的毛病，换个会话重排；并让下一轮自检立刻重试探针、不等 30 分钟缓存
+                e.env = True
+                _forget_ml_ok()
             if e.env or (self.stage in ("base", "push") and e.outcome == "failed"):
                 # 取包、存包、拉库多是网络／库的毛病，换个会话再试；读超时是中心库一时慢，另记瞬时，不计入连续环境失败
                 err = (S.TRANSIENT if _is_transient_timeout(str(e)) else "环境：") + err
@@ -2859,6 +2866,19 @@ _ctx_env: dict[str, str] = {}                 # 自检得出、要加进每个�
 _ml_fail: tuple[float, str] | None = None     # (时间, 原因)：失败后 10 分钟内不再重试，直接复用这条原因，免得每个轮询周期都重跑安装
 ML_INSTALL_TIMEOUT_S = 600
 ML_RETRY_S = 600
+
+
+ENCODER_FAIL_MARKS = ("EncoderUnavailable", "GUJI_CV_L2_STRICT 已开", "文意 L2 编码器不可用", "Cannot use weights_only=True")
+
+
+def _is_encoder_failure(text: str) -> bool:
+    return any(m in text for m in ENCODER_FAIL_MARKS)
+
+
+def _forget_ml_ok() -> None:
+    """让下一轮领单前自检重新探测（清掉 30 分钟通过缓存和失败退避）。"""
+    global _ml_ok_at, _ml_fail
+    _ml_ok_at, _ml_fail = 0.0, None
 
 
 def _ml_probe_src() -> str:
