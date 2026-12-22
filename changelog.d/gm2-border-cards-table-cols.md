@@ -1,1 +1,0 @@
-- border_cards：headcol／colborder 出卡入口过滤表格格大列号（col≥100000），正文页结果不变（GM2，CV3 来信）。

@@ -1,1 +1,0 @@
-- 增（12-22，CV2，试验）：整列漏切自检 `check_pack` 多记 `edge_wide_text`：layout 判 edge 的 0 格列，窗宽≥1.5 倍正文列且墨≥页正文中位 0.7 倍（三国志 10:165:1／13:82:1／14:27:7、汉书 23:6:1 型：Step1 把最右或最左正文列判成页缘）。另登指标 `CUT.UNCOVERED_EDGE_COLS`（不并进 UNCOVERED_INK_COLS，CV0 12-22 定），不进 close_check／round_check 判定，阈值见 `config/cut_conservation.json` 的 `edge_wide`；三书 main 包全册只命中这 4 处，全是真漏。

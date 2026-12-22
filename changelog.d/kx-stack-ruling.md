@@ -1,1 +1,0 @@
-- PATCH（12-22，KX，叠格确认；**指纹变更：无**）叠格 `.n` 上的看图确认／人裁能用了：`review-pages char ingest` 认 `.n` 格号（框取整格）；`stacked.stack_rulings` 读决定表里 `.n` 的 confirm（人／读者票高于 AI 看图），导出叠格 glyph 时优先于圈读数（确认过的不再标 ring_unsure；整格已有人字但 `.n` 有确认时也按叠格出）；glyphdb_admit 消费者对叠格键直接跳过（图块是整圈，不入字形库）；`u_stamp.is_full_cell` 认 `.n`。
