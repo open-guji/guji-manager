@@ -19,7 +19,7 @@ def test_remote_floor_takes_max_of_dev_and_main(monkeypatch):
         return _char(30713 if base else 30594)
     monkeypatch.setattr(BT, "_fetch", fake)
     char, _, _ = BT._remote("988g89tszv", "031", "default")
-    assert BT.from_char(char).floor() == 30713
+    assert BT.from_char(char, None).floor() == 30713
 
 
 def test_remote_dev_unreadable_raises(monkeypatch):

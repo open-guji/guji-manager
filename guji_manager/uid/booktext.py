@@ -112,7 +112,7 @@ def _dev_floor(rel: str) -> int:
     raw = _fetch(rel, base=base, strict=True)
     if raw is None:
         return 0
-    return from_char(json.loads(raw)).floor()
+    return from_char(json.loads(raw), None).floor()
 
 
 def _remote(bid: str, ch: str, edition: str) -> tuple[dict, dict | None, str] | None:
