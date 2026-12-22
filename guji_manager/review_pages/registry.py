@@ -57,6 +57,11 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "切字 benchmark 银标抽查、整列验收；各列从右到左叠格框，点并字/劈字/框歪的格标红，整列没问题翻页记全对；"
              "结果用 colcheck-apply 导出（见 col_check.py）",
              options=("ok", "bad", "unsure"), doc_prefix="review_colcheck"),
+    PageType("line_check", "按行判（整列原图画格框，整行对／逐格改字）", "line_check.tpl.html", "1.0.0",
+             "一行一条：整列原图叠各格框，旁边写这一行该读的整句（如全上古文卷首署名行「烏程嚴可均校輯」）；点「整行对」给每格各记一条人裁，"
+             "哪格不对点那格填字、看不清点看不清；改字行置前并标「原字→新字」；每格结果带 ws/vol/page/u(或原因)/bbox_page/页表 rev/原图 sha256；"
+             "结果用 linecheck-apply 导出（见 line_check.py）",
+             options=("ok", "wrong", "unclear"), doc_prefix="review_linecheck"),
     PageType("cut_check", "逐格切线审查（一格一图带上下半格，点不准的切线）", "cut_check.tpl.html", "1.5.0",
              "切字 benchmark L2 层：字与字之间的切点；一屏原书一列，每格上下各带半个邻格、画上下切线，点图上半/下半标那条切线不准，"
              "列首尾与边框之间、左右宽窄不审；结果用 cutcheck-apply 导出（见 cut_check.py）",

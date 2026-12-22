@@ -105,6 +105,8 @@ def test_every_template_builds(t, tmp_path):
                                                                    dict(key="on", sha="bb", img=str(img))])],
         "col_check": [dict(id="053:76:3", vol="053", page=76, col=3, img=str(img),
                            cells=[dict(key="053:76:3:1", kind="char", box=[0, 0, 1, 1])])],
+        "line_check": [dict(id="w:1:2:1", ws="w", vol="1", page=2, col=1, img=str(img), phrase="烏", page_rev=3, src_sha256="ab" * 32,
+                            cells=[dict(key="w:1:2:1:1", box=[0, 0, 1, 1], ref="烏", old="鳥", u_why="未建账", bbox_page=[0, 0, 1, 1])])],
         "cut_check": [dict(id="053:76:3:2", vol="053", page=76, col=3, img=str(img), top=0.2, bottom=0.8)],
         "seg_cut": [dict(id="06:26:2:-1", column_image=str(img), expect_chars=["東", "雍"],
                          grids={"main": [dict(id="06:26:2:-1", slot=-1, sub=None, bbox_col=[0, 0, 1, 1], bbox_page=[10, 20, 11, 21])]})],
@@ -937,3 +939,37 @@ def test_char_card_next_ok_flag(tmp_path):
     st2 = build("char_card", items, "b", tmp_path / "q.html", rest_ok=True, next_ok=True, fonts=[])
     h2 = (tmp_path / "q.html").read_text(encoding="utf-8")
     assert '"next_ok": false' in h2 or '"next_ok":false' in h2
+
+
+def _line_item(img, **kw):
+    cells = [dict(key=f"w:1:2:{i}", box=[0, 10 * i, 10, 10 * i + 10], ref=ch, old=old, u=None, u_why="未建账",
+                  bbox_page=[1, 2, 3, 4]) for i, (ch, old) in enumerate(zip("烏程嚴", "鳥程嚴"), 1)]
+    return dict(id="w:1:2:1", ws="w", vol="1", page=2, col=1, img=str(img), phrase="烏程嚴", page_rev=7, src_sha256="ab" * 32, cells=cells, **kw)
+
+
+def test_line_check_normalize_changed_first_and_required(tmp_path):
+    from guji_manager.review_pages import line_check as lc
+    img = tmp_path / "a.png"; img.write_bytes(PNG)
+    plain = _line_item(img); plain["id"] = "w:1:3:1"
+    for c in plain["cells"]:
+        c["old"] = c["ref"]
+    rows = lc.normalize([plain, _line_item(img)])
+    assert [r["id"] for r in rows] == ["w:1:2:1", "w:1:3:1"] and [r["n_changed"] for r in rows] == [1, 0]
+    assert [c["changed"] for c in rows[0]["cells"]] == [True, False, False]
+    assert rows[0]["cells"][0]["u_why"] == "未建账" and rows[0]["cells"][0]["u"] is None and rows[0]["cells"][0]["bbox_page"] == [1.0, 2.0, 3.0, 4.0]
+    bad = _line_item(img); bad["cells"][0].pop("bbox_page"); bad["cells"][1].pop("u_why"); bad.pop("page_rev")
+    with pytest.raises(SystemExit) as e:
+        lc.normalize([bad])
+    msg = str(e.value)
+    assert "page_rev" in msg and "bbox_page" in msg and "u_why" in msg
+
+
+def test_line_check_labels(tmp_path):
+    from guji_manager.review_pages import line_check as lc
+    docs = [dict(page_type="line_check", cell="a", label="wrong", ch="", how="click", t=1),        # 不对没填字：不算确认
+            dict(page_type="line_check", cell="b", label="wrong", ch="均", how="click", t=1, ref="昀"),
+            dict(page_type="line_check", cell="c", label="ok", how="click", t=1, via="line_ok"),
+            dict(page_type="line_check", cell="c", label="unclear", how="click", t=2),
+            dict(page_type="line_check", cell="d", label="ok", how="page_ok", t=1)]            # 本页型不认 page_ok
+    out = lc.label_rows(lc.labels_from_docs(docs))
+    assert [(r["cell"], r["label"], r["ch"]) for r in out] == [("b", "wrong", "均"), ("c", "unclear", None)]

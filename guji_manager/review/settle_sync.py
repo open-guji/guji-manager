@@ -86,7 +86,7 @@ def _ev_rank(e: dict):
 
 
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
-         aliases: dict[str, str] | None = None) -> list[dict]:
+         aliases: dict[str, str] | None = None, stats: dict | None = None) -> list[dict]:
     """要标 resolved 的条目。
 
     items：条目当前版本（`ItemStore.items.values()`，要有 id、u、cell、state、doc；`vol` 取 `item["vol"]`，缺则看调用方塞的 `_vol`）；
@@ -110,6 +110,11 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
         rc = bool((it.get("doc") or {}).get("recheck"))
         if rc:
             since = recheck_since((histories or {}).get(it["id"]) or [it]) or it.get("at") or ""
+            if ev.get("voter") and not ev.get("voted_ts"):
+                # 网站票（有投票人）却找不到原始读者票：不能证明是重挂后的新票，复审单保持开着并计数（Web 12-22，不静默退回写入时间）
+                if stats is not None:
+                    stats["no_ballot_kept"] = stats.get("no_ballot_kept", 0) + 1
+                continue
             if str(ev.get("voted_ts") or ev.get("ts") or "") <= since:       # 裁定没有晚于复审开出：这条复审还要人看（旧票补落按原始点票时间）
                 continue
         out.append({"item": it, "event": ev, "recheck": rc,
@@ -158,23 +163,27 @@ def _ms_iso(ms) -> str:
 def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
     """给事件补 ``voted_ts``＝用户点票的原始时间（GM4 12-22）。事件的 ``ts`` 是写入决定表的时刻：旧票（认不出等）事后补落，
     ts 会晚于复审重挂，冒充「重挂后的新票」把复审单关掉（史記 38 u26833）。原始点票在读者票行（level=reader，extra._vote.ts 毫秒）：
-    取同册同 u、同一投票人、不晚于事件写入时刻的最晚一张；找不到就不补（回退用 ts）。"""
+    取**同册（册号归一，038＝38）**同 u、同一投票人、不晚于事件写入时刻的最晚一张；找不到就不补（plan 对复审单保持开着并计数）。
+    u 是每册各自编号，跨册会撞（汉书 01 册与 25 册都有 u11927）：不比册号会配到别册的票。"""
     us = sorted({e["u"] for e in events if e.get("u") is not None and e.get("voter")})
     if not us:
         return
     ball: dict[tuple, list[str]] = {}
     for i in range(0, len(us), 1500):
         try:
-            rows = conn.execute("""SELECT e.u, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts')
+            rows = conn.execute("""SELECT e.u, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol')
   FROM text_decision e WHERE e.ws = ? AND e.level = 'reader' AND e.u IN (SELECT value FROM json_each(?))""",
                                 (ws, json.dumps(us[i:i + 1500]))).fetchall()
         except Exception:  # noqa: BLE001  （读不到读者票就退回写入时刻）
             return
-        for u, voter, ms in rows:
-            if voter and ms:
-                ball.setdefault((int(u), str(voter)), []).append(_ms_iso(ms))
+        for u, voter, ms, bvol in rows:
+            if voter and ms and bvol is not None:
+                ball.setdefault((norm_vol(str(bvol)), int(u), str(voter)), []).append(_ms_iso(ms))
     for e in events:
-        ts = [t for t in ball.get((int(e["u"]), str(e.get("voter"))), []) if t <= str(e.get("ts") or "")] if e.get("u") is not None else []
+        parts = str(e.get("key") or "").split(":")
+        evol = norm_vol(parts[0]) if len(parts) >= 4 else None            # 事件格键的册段（缺册段的格键配不了票：保持开着）
+        ts = ([t for t in ball.get((evol, int(e["u"]), str(e.get("voter"))), []) if t <= str(e.get("ts") or "")]
+              if e.get("u") is not None and evol is not None else [])
         if ts:
             e["voted_ts"] = max(ts)
 
@@ -216,11 +225,13 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
                  if r.get("state") == "open" and r.get("u") is not None})
     events = load_events(conn, ws, us) if us else []
     aliases = alias_map_for(data)
-    res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "rows": []}
+    res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0, "rows": []}
     for s, hist, chapter in stores:
         opens = [dict(r, _vol=chapter) for r in s.items.values() if r.get("state") == "open"]
         res["open"] += len(opens)
-        todo = plan(opens, events, hist, aliases)
+        st: dict = {}
+        todo = plan(opens, events, hist, aliases, stats=st)
+        res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         res["recheck_kept"] += sum(1 for r in opens if (r.get("doc") or {}).get("recheck")
                                    and r["id"] not in {t["item"]["id"] for t in todo}
                                    and r.get("u") is not None

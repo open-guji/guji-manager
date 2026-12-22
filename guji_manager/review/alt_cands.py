@@ -50,33 +50,40 @@ def ensure_members(ranked: list[dict], members: list[str], q, vectors) -> list[d
     return out
 
 
-def pivots_of(card: dict, extra: Iterable[str] = ()) -> list[str]:
-    """卡 → 近似字列表（去重保序）。"""
-    out: list[str] = []
+def pivots_traced(card: dict, extra: Iterable[str] = ()) -> list[tuple[str, str]]:
+    """卡 → [(近似字, 来源)]（去重保序，同一字只记第一个来源）。来源：ref／ref_form／ctx／ctx_llm／db／form／jys／occluded／char／member／extra。"""
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
 
-    def put(c) -> None:
-        if isinstance(c, str) and len(c) == 1 and c not in out:
-            out.append(c)
+    def put(c, src: str) -> None:
+        if isinstance(c, str) and len(c) == 1 and c not in seen:
+            seen.add(c)
+            out.append((c, src))
 
     ref = card.get("ref") or {}
-    put(ref.get("char"))
-    put(ref.get("form"))
+    put(ref.get("char"), "ref")
+    put(ref.get("form"), "ref_form")
     ctx = card.get("ctx") or {}
-    put(ctx.get("char"))
-    put(ctx.get("llm_suggestion"))
+    put(ctx.get("char"), "ctx")
+    put(ctx.get("llm_suggestion"), "ctx_llm")
     for cand in ((card.get("db") or {}).get("candidates") or [])[:3]:
-        put(cand[0] if isinstance(cand, (list, tuple)) else (cand or {}).get("c"))
+        put(cand[0] if isinstance(cand, (list, tuple)) else (cand or {}).get("c"), "db")
     for f in ((card.get("form") or {}).get("forms") or []):
-        put(f if isinstance(f, str) else (f or {}).get("char"))
+        put(f if isinstance(f, str) else (f or {}).get("char"), "form")
     jys = card.get("jys")
-    put(jys.get("char") if isinstance(jys, dict) else jys)
-    put((card.get("occluded") or {}).get("char"))
-    put(card.get("char"))
+    put(jys.get("char") if isinstance(jys, dict) else jys, "jys")
+    put((card.get("occluded") or {}).get("char"), "occluded")
+    put(card.get("char"), "char")
     for c in members_of(card):
-        put(c)
+        put(c, "member")
     for c in extra:
-        put(c)
+        put(c, "extra")
     return out
+
+
+def pivots_of(card: dict, extra: Iterable[str] = ()) -> list[str]:
+    """卡 → 近似字列表（去重保序）。"""
+    return [c for c, _ in pivots_traced(card, extra)]
 
 
 class TemplateBank:
@@ -186,7 +193,8 @@ def shared_bank() -> TemplateBank:
 
 def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank: TemplateBank | None = None,
                   extra_pivots: dict[str, list[str]] | None = None, image_cache=None, ctx=None,
-                  log: Callable[[str], None] | None = None) -> dict[str, list[dict]]:
+                  log: Callable[[str], None] | None = None,
+                  pivots_out: dict[str, list] | None = None) -> dict[str, list[dict]]:
     """一批卡 → `{卡 id: alt 列表}`。取不到字块图、或 CNN 不可用的卡不出（键缺席）。
 
     给了 ``ctx``（`RunContext`）时，缓存里没有的字块图从原图＋cell_shrink 现切（`ctx.image`）：
@@ -218,7 +226,10 @@ def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank
             if members_of(c):           # 排不了序也要有组内字的按钮（分数空，按组内顺序）
                 out[c["id"]] = ensure_members([], members_of(c), None, None)
             continue
-        piv = pivots_of(c, (extra_pivots or {}).get(c["id"], ()))
+        traced = pivots_traced(c, (extra_pivots or {}).get(c["id"], ()))
+        piv = [x for x, _ in traced]
+        if pivots_out is not None:       # 原始 pivots 留痕（CV4 12-22）：[[字, 来源], …]，只作统计，不进排序、不影响网站读
+            pivots_out[c["id"]] = [[x, s_] for x, s_ in traced][:24]
         ranked = ensure_members(_with_symbols(q, piv, bank, zi, k), members_of(c), q, bank.vectors)
         if ranked:
             out[c["id"]] = ranked
@@ -229,13 +240,16 @@ def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank
     return out
 
 
-def attach(cards: list[dict], alt: dict[str, list[dict]]) -> int:
-    """把 alt 挂到卡上（`card["alt"]`），返回挂了几张。"""
+def attach(cards: list[dict], alt: dict[str, list[dict]], pivots: dict[str, list] | None = None) -> int:
+    """把 alt 挂到卡上（`card["alt"]`），返回挂了几张。给了 `pivots`（`alt_for_cards(pivots_out=)`）就同时写
+    `card["alt_pivots"]`＝[[字, 来源], …]（≤24 条，只作统计；没挂 alt 的卡不写）。"""
     n = 0
     for c in cards:
         a = alt.get(c.get("id"))
         if a:
             c["alt"] = a
+            if pivots and pivots.get(c["id"]):
+                c["alt_pivots"] = pivots[c["id"]]
             n += 1
     return n
 

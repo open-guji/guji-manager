@@ -2,6 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.92] - 2026-12-22
+
+> 发版说明（GM2）：**修 0.8.91 的隐患**：settle_sync 配原始点票时会跨册撞号（9e15956d、b71fe974）；用 0.8.91 且有复审单开着的册，对账请等 0.8.92 再跑。另带 alt_pivots 留痕、review-pages 新页型 line_check 等。不含康熙换包修复分支。
+
+- alt_cands：alt_for_cards(pivots_out=) 与 attach(..., pivots) 把 pivots_of 的结果带来源（pivots_traced）写进 card.alt_pivots=[[字,来源],…]（≤24 条），只作统计；pivots_of 结果不变；close 出单带上（GM2，CV4 12-22）。
+对账：有投票人却找不到原始读者票的复审单保持开着并计数（no_ballot_kept）；收单落字的版本记录补出处号（手写人裁批名前加 evt_）。
+settle_sync 配原始点票时间按（书、归一册号、u、投票人）全一致才算同一张票，跨册同 u 不再配错（汉书 u11927）。
+
 ## [0.8.91] - 2026-12-22
 
 > 发版说明（GM2）：执行机准备段核缺 geom 的整列钉（旧版 manager 交的单也拦）；表格格人裁不进字形库、落书文遇到就拦；换图守卫与刻例图恢复脚本；收单自动结案不碰复审单；旧票补落按原始点票时间算；bench 失败留痕。不含康熙换包修复分支。
