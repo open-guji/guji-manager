@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.80] - 2026-12-22
+
+> 发版说明（GM2）：**cv≥0.12.13 要 manager≥0.8.80。**从 v0.8.79 切，只挑 2e963f42（异体平票 variant_tie 归 V01；cv v0.12.13 已在用这个码，旧版 manager 会落成 unknown）。
+
+- PATCH（12-22，GM4）：cv v0.12.16 异体平票退待审：疑问码 `variant_tie` 归 variant_pair（V01，不再落 unknown）；卡带 `variant_tie`（evidence.variant_tie），候选 cands/1 并入 char 与 lib_top（`cands_attach.add_tie_partners`，无任何候选时不并）。
+
 ## [0.8.79] - 2026-12-22
 
 > 发版说明（GM2）：换包丢字事故后续：列中／列首／列尾缺格硬拦（139 条回归过）、补落 AI 放行漏写的字的拦、撤回换包后字格编号补登、land-web 点名落字补出处等 dev 合集。仍不解除全书换包暂缓。

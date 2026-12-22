@@ -100,3 +100,20 @@ def test_carve_partners_appended_last_without_scores_and_only_when_3c_nonempty()
     c2 = ca.cands_for_cells(d, [["乙", 0.8]], {}, "", "", lm=None, carve={"乙": {"丙"}, "甲": {"丁"}})
     assert [x["c"] for x in c2["list"]] == ["甲", "乙", "丁", "丙"]      # 图像分序在前；伙伴按种子顺序（3a 候选先、3c 首位后）排最后
     assert c2["list"][-1]["p"] is None and c2["list"][-1]["src"] == {}
+
+
+def test_variant_tie_chars_join_cands_without_touching_pool():
+    f = ca.final_of(CARD, CAND50, FAM)
+    n0, pool0 = len(f["cands"]), ca.pool_of(f)
+    assert ca.add_tie_partners(f, {"variant_tie": {"char": "鶴", "lib_top": "𪇗"}}) == 1     # 鶴 已在，只并 𪇗
+    assert f["cands"][-1] == {"char": "𪇗", "p": None, "evidence": {}} and len(f["cands"]) == n0 + 1
+    assert ca.pool_of(f) == pool0
+    assert ca.add_tie_partners(f, {}) == 0
+    assert ca.add_tie_partners({"cands": []}, {"variant_tie": {"char": "甲", "lib_top": "乙"}}) == 0   # 没有任何候选＝故障，不顶替
+
+
+def test_variant_tie_doubt_classifies_as_variant_pair_not_unknown():
+    from guji_manager.review import reasons as RS
+    from guji_manager.review.pending_reason import PendingReason as R
+    c = RS.Cell(id="b:1:1:1", char="甲", ref="乙", doubts=["variant_tie"], evidence={"variant_tie": {"char": "甲", "lib_top": "乙"}})
+    assert RS.classify(c, RS.Context()) == R.VARIANT_PAIR

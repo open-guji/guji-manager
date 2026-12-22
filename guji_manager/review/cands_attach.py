@@ -99,6 +99,22 @@ def add_carve_partners(final: dict, card: dict, cand50: list[list], carve: dict[
     return n
 
 
+def add_tie_partners(final: dict, card: dict) -> int:
+    """异体平票退待审（cv v0.12.16 ``evidence.variant_tie={char, lib_top, …}``）：平票的两个字都并进 cands（不在才加，``p`` 为 None、
+    没有 a／c 证据、不进池、不改已有候选的次序与分，排在最后），免得人看不到该在两者里挑。返回并进几个。"""
+    vt = card.get("variant_tie")
+    if not isinstance(vt, dict) or not final["cands"]:      # 一个候选都没有＝多半是权重／向量包故障，不让平票字把它顶成「有候选」
+        return 0
+    have = {fc["char"] for fc in final["cands"]}
+    n = 0
+    for c in (vt.get("char"), vt.get("lib_top")):
+        if isinstance(c, str) and c and c not in have:
+            final["cands"].append({"char": c, "p": None, "evidence": {}})
+            have.add(c)
+            n += 1
+    return n
+
+
 def carve_of(ctx) -> tuple[str, dict[str, set[str]], int]:
     """本书收尾 `glyph_analyzer` 的刻形伙伴配置：`(carve 表名, 字对表, 3a 候选取几个)`。`cand_src` 没开或 `carve` 为空＝`("", {}, 5)`
     （产线没并，现算也不并）。读不到参数（旧 cv、没有引擎）同样不并。"""
@@ -120,6 +136,7 @@ def cands_for_cells(card: dict, cand50: list[list], fam_of: dict[str, str], left
     `carve`＝刻形字对表（书配置 `glyph_analyzer.carve`，空＝不并），见 `add_carve_partners`。"""
     final = final_of(card, cand50, fam_of, ocr)
     add_carve_partners(final, card, cand50, carve or {}, carve_topk)
+    add_tie_partners(final, card)
     rank = None
     pool = pool_of(final)
     if lm is not None and fuse is not None and len(pool) >= 2 and (left or right):
