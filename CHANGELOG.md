@@ -2,6 +2,26 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.86] - 2026-12-22
+
+> 发版说明（GM2）：盖 u 的页状态戳核对扩面。事件带新产物戳而账未入时会整批报 UidMissing，先 `guji uid advance <册>` 再写。land-web 对 AI 事件遇人裁一律不落，除非带 override_human。
+
+- MINOR（12-22，CV2）：页缘外侧漏切半列检查 `col_leak.edge_strip`（指标 `CUT.EDGE_STRIP_PAGES`，四层守恒监控 P1 `page_uncovered_strip`）：一侧最外列是空的（外框边距被当成整列）、另一侧最外竖线之外到页图边的条带里墨量≥页正文 0.7 倍、宽≥0.45 列宽才报；最外列是版心、对侧最外列有字的不报（邻叶漏进的字）。三国志 02/03/06/07/13 五册对 38 行核对表：16/16 真漏召回（窄缺口 13:148/186 召回不到）。接进 close_check 2f 与 round-check 判词，阈值在 `config/cut_conservation.json` 的 `edge_strip`，缺省只告警。
+- 更正 0.8.85 发版说明里的对照口径（GM2，协调者追问）：「史記 42 册 145 页中 140 页有备选列、3968 格变化」里的「有备选列」是产物文件里存着 `alt_columns`，**不是定字步真用了备选**：按 `page_alt_cols`（char_decide.alt_cols）算，史記 42 册 0 页真用备选、脉经 1 册 33 页真用。新取列在没真用备选的页上与主 `columns` 一格不差；变化的格是**旧写法**（递归扫整个 glyph_match 文件，同号格主列、备选列后者覆盖前者）取到了没被采用的备选列候选，新写法才是对的，等于修了放行闸用错候选的老毛病。
+land-web：AI 级夹注格（a/b）暂停落字，人裁不受影响（GM3 12-22，等 GM3 修好通知再放开）。
+- `cell_ref(cell_id, cells_sha=None)` 可核对切分戳（GM2，CV4 建议）：给了 `cells_sha`就只认账里同页同 sha 的行（现行或历史行），账里没有该 sha 或该行没有这一格 → `UidMissing`，不回退同号格；不给则行为不变，但每进程每册日志提示一次。裁定盖 u（`stamp_rulings`，读 `payload.cells_sha`）和人裁盖 u（`stamp_human`，读 `anchor.cells_sha`）带了 sha 就核：没入账的重放包（备选切法）不再借同号主格的 u（真例后汉书 05:222:7:18b）。没带 sha 的旧数据照旧。紧急逃生口 `GUJI_UID_SKIP_SHA_CHECK=1`。
+land-web：AI 级事件票遇到已有不同的人裁一律不落（人裁优先，不论时间先后）。
+land-web：AI 事件带 override_human（或 cv 放行名单批次）可盖人裁，报告 override_human 列出；其余 AI 遇人裁仍拦。
+- **文意裁定读不到时不再静默当 0 条（GM2，协调者 12-22）**：大模型文意裁定 12-15 起在中心库 `ctx_ruling` 表，本机 `<feedback>/rulings/*.jsonl` 靠 `db pull` 落出来；`collect._ai_ruling_chars_raw`（AI 放行落字）开头新加检查：本机该目录没有文件而中心库这个工作区这一册有裁定→报错退出（先 `guji db pull --only feedback/rulings/ --vol <册>`），问不到中心库→也报错退出（定时收单没人看警告），库里确实没有→照常；`GUJI_RULINGS_OPTIONAL=1` 跳过。读取路径本来没错：放行闸读的是本机 rulings 目录（不是 events/），db pull 已按 ctx_ruling 表落出文件（脉经 4 册 27 条核过）。
+- 盖 u 的页状态戳核对扩面（GM2，CV4 12-22）：`stamp_human` 优先读 `anchor.page_sha`（cv `cell_anchor` 新增，含 @alt 状态），其次字符串形 `cells_sha`；`stamp_rulings` 读 `payload.cells_sha`。对不上账的格逐格收集，一次报全再整批拒（报错末尾写明先 `guji uid advance <册>`），不做「只跳过几格」。写入方：`wenyi_batch finish` 的 confirm 与 `ctx_ruling --nochar`（给了 --products 时）在 anchor 带 `page_sha`＝`page_cells_sha(册, 页, 本批用的产物根)`，老 cv／取不到不带不报错；ctx_ruling 裁定原来就带 `payload.cells_sha`。控制台、web_vote 写入口不在 manager（另请 Web 写 anchor.page_sha）。
+- 补充（GM2，GM4 复核后）：①没带戳的格也 `UidMissing` 逐格收齐一次报全；②预置了 u 又带戳的事件，核「这个 u 在该戳那版里是不是这一格」，对不上逐格报；③`feedback/majority`（多数票放行）加 `--products`：给了就在 confirm 的 anchor 写 `page_sha`；④没带戳的旧事件不拦，进程内只提示一次计数；⑤`page_sha_of` 只接「旧 cv 没有该函数／产物缺失」并打一行警告，其他异常照抛。
+- 补充（GM2，康熙 04 回放）：`cell_ref(cells_sha=)` 精确戳对不上时，认「切分段（含 @alt）相同、字块段不同」且含该格的账行（格身份由切分定，字块重渲染不改身份）；切分段不同仍拒。
+- PATCH（12-22，GM3）：`gm3_metrics_nightly` 拉书层配置改进程内调 `cli_db.only_workspace`，不再起 `guji` 子进程（systemd 环境 PATH 里没有 guji，12-22 10:30Z 首次定时因此全书失败）。
+- PATCH（12-22，GM3）：`gm3_metrics` 不再出 `BENCH.*`（bench 陈旧由 CV0 一处推）；只留 `GM3A.READ3A_GATE_AGE_D`（scada 门禁 read-3a* 类年龄）。
+- PATCH（12-22，GM3）：release_bench 进 CI：新增 `tests/test_release_bench_gate.py` 与 `tools/dianjiao/release_bench/baseline.json`（v1213 放 69 错 5）；放错数比基线多就红，放行数少一成以上也红。登记表已写。
+- PATCH（12-22，GM3）：release_bench 加规则 `v1213h`（v1213 放行后叠今天已进代码的全部拦，不带金标字；放 56 错 1），CI 量两条基线（v1213 旧口径对照放 69 错 5；v1213h 真实路径），案例表可带 `cand` 列。
+- 新（GM4）：`cell_ref(cell_id, cells_sha=None)`：给了 cells_sha 就只认现行行或账里同页同 sha 的行，对不上报 UidMissing、不回退同号（没入账的备选切法重放包会借到同号主格的 u，后汉书 05:222:7:18b）；不传行为不变，每进程每册提示一次。
+
 ## [0.8.85] - 2026-12-22
 
 > 发版说明（GM2）：备选切法（alt_cut）列取列统一（GM3、GM4，CV3 12-22）：库首位/候选/手挂卡/放行闸/待审原因/复核卡等处都经 `alt_cut.glyph_match_columns` 取列，备选列页不再互相覆盖。**备选列页上放行与待审原因分类可能与旧版不同**（旧版扫整个 glyph_match 文件、同号格取到哪份看遍历顺序；现在只取现行一份）。发版前按真包对了候选集：全唐文 004（无备选列）33185 格一格不变；脉经 1 册 68 页中 60 页有备选列、2624 格候选集变化、全在备选列页；史記 42 册 145 页中 140 页有备选列、3968 格变化、全在备选列页。
