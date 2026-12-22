@@ -7,6 +7,8 @@
   1 产物新鲜（status；册配置登记了冻结基线 `freeze:` 时改比快照产物 sha，见 ops/freeze.py）＋ 缓存不错位（cache verify，只读）
   1c 模型在场：本机装了 torch、两份权重都在（不然 1a 的新鲜度是拿「没模型」比「没模型」，不可信），
      且 Step5-b 产物里有字的页都出过 embedding 候选（没 torch 跑出来的产物指纹照样新鲜，只能看产物）
+  1d 文意依赖在场：读册产物根下的 `_deps.json`（cv 12-22 起每次跑写，随产物包走；4b 填空模型与各 L2 小头的加载状态）。
+     有 `unavailable:…`＝那次跑 L2／4b 没加载上（ctx_l2 悄悄弃权、否决放行通道失效），判未过；没有该文件（旧包）记 skip，不算坏账。12-22 GM2 加
   2 待审清零（待审卡片按类计数；`--tier rough` 粗校档只报数、不计，终校档 `final`（缺省）才计）
   2b 收尾闸 closure_gaps = 0（有定字裁决却没出字）
   2c □ 有去向：导出文本里每个阙文格在公众待审单或重切清单上（给了 --export-dir 才查）；待审单缺省读中心库
@@ -191,6 +193,28 @@ def _glyph_store_missing(ws: Path) -> str | None:
                         or (gs / "events").is_dir()):
         return None
     return f"{out} 下没有 glyph.db，glyph_store 也缺或是空目录"
+
+
+def _deps(book: str, store) -> dict:
+    """1d：读 `<产物根>/<册>/_deps.json`（cv 预检写，`open_guji_cv.preflight.deps_status`）。有 unavailable 判 fail，没有文件（旧包）skip。"""
+    name = "文意依赖在场"
+    try:
+        f = Path(store.root) / book / "_deps.json"
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return _item("1d", name, SKIP, "产物里没有 _deps.json（cv 12-22 前跑的包，不记录依赖状态）")
+    except (OSError, ValueError) as e:
+        return _item("1d", name, ERROR, f"_deps.json 读不了：{e}")
+    bad = {}
+    if str(d.get("ctx_lm") or "").startswith("unavailable"):
+        bad["ctx_lm"] = d["ctx_lm"]
+    for g, v in (d.get("l2") or {}).items():
+        if str(v).startswith("unavailable"):
+            bad[f"l2.{g}"] = v
+    if bad:
+        return _item("1d", name, FAIL, "最近一次跑时文意依赖没加载上：" + "；".join(f"{k}={v}" for k, v in sorted(bad.items()))
+                     + "（L2 没跑的格可能被放行，需对相关页重跑 char_decide，出过 v0.1 的册改走复核）", d)
+    return _item("1d", name, PASS, f"l2 {len(d.get('l2') or {})} 个头、ctx_lm={d.get('ctx_lm')}、torch {d.get('torch')}", d)
 
 
 def _queue(book: str, store, ws: Path | None = None, tier: str = "final") -> dict:
@@ -425,6 +449,7 @@ def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | Non
         ("1a", "产物新鲜", lambda: [_fresh_or_frozen(eng, pages, ws, strict_cv)]),
         ("1b", "缓存不错位", lambda: [_cache(eng, pages)]),
         ("1c", "模型在场", lambda: [_models(eng, pages)]),
+        ("1d", "文意依赖在场", lambda: [_deps(book, eng.store)]),
         ("2", "待审清零", lambda: [_queue(book, eng.store, ws, tier)]),
         ("2b", "收尾闸", lambda: [_closure(book, pages, eng.store, ws)]),
         ("2c", "□ 有去向", lambda: [_lacuna(book, export_dir, chapter, pending)] if export_dir else
@@ -446,7 +471,7 @@ def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | Non
         except Exception as e:  # noqa: BLE001 —— 一项算不出来不拖垮整张体检表
             items.append(_item(no, name, ERROR, f"{type(e).__name__}: {e}"))
     items.extend(_item(no, txt, MANUAL) for no, txt in MANUAL_ITEMS)
-    order = {s: i for i, s in enumerate(["1a", "1b", "1c", "2", "2b", "2c", "2d", "2e", "3", "4", "5", "6", "7", "8", "8b", "9",
+    order = {s: i for i, s in enumerate(["1a", "1b", "1c", "1d", "2", "2b", "2c", "2d", "2e", "3", "4", "5", "6", "7", "8", "8b", "9",
                                          "10", "11", "12", "13", "14", "15"])}
     items.sort(key=lambda it: order.get(it["no"], 99))
     machine = [it for it in items if it["status"] not in (MANUAL, SKIP)]

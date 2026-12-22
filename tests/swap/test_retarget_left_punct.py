@@ -178,20 +178,21 @@ def test_point_after_fragment_kept_when_split_half_still_live():
             ["punct", "#1", "140:8:11b", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）"]]
     rest, done = _retarget_left_punct(punct, char, left, rows)
     assert all(d[-1] != "残片并入前一格，句读跟过去" for d in done)
-    assert punct["punctuations"][0]["anchor"] == "140:8:11b"
+    # ⑬：被删格后的句读挂前一真格（11a），不是「并入」那条
+    assert punct["punctuations"][0]["anchor"] == "140:8:11a"
     # 断段 ⑦ 现在找到的前一真格是 11a（不越过它）
     assert punct["punctuations"][1]["anchor"] == "140:8:11a"
 
 
 def test_point_after_deleted_not_merged_kept():
-    """被删格的 u 只是 gone（没并进前一格）：句读仍留人工。"""
+    """被删格的 u 只是 gone（没并进前一格）：⑬ 句读挂前一真格（交书线看图），不再整册卡住。"""
     char = _p140([("10", "麄", 27661)])
     rows = [dict(old="140:8:10", new="140:8:10", kind="同格", note="按u"),
             dict(old="140:8:11b", new="", kind="删", note="u27663 删掉")]
     punct = {"punctuations": [{"mark": "。", "kind": "point", "pos": "after", "pre_char": "一", "anchor": "140:8:11b", "u": 27663}]}
     left = [["punct", "#0", "140:8:11b", "", "。", "ADD_DEL｜旧格无对应（删除格）"]]
     rest, done = _retarget_left_punct(punct, char, left, rows)
-    assert rest == left and not done
+    assert rest == [] and punct["punctuations"][0]["anchor"] == "140:8:10" and done[0][-1].startswith("删格后句读挂前一真格")
 
 
 def _p2(cells):

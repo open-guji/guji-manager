@@ -241,6 +241,24 @@ def _merge_cols(kind: str, old_pg: dict | None, new_pg: dict | None, cols: set[i
     return base
 
 
+def cord_box_changes(export: Path, *, book_text: Path, text_id: str, chapter: str) -> int:
+    """导出 cord 与 book-text dev 现行 cord 比，格框（cells[].box，按格号 a）变了的格数。
+    只改框、字不变（钉子修切分）时计划的改字数是 0，没有这一项框就一直落不到 book-text（网站画的是 cord）。MJ 12-22。"""
+    from .swap import booktext as B
+    src = Path(book_text).resolve()
+    rel = B._bt_dir(src, text_id).relative_to(src).as_posix() + "/default"
+    old = _show_dev(src, f"{rel}/{chapter}.cord.json")
+    new = B._load(Path(export) / f"{chapter}.cord.json")
+    if not old or not new:
+        return 0
+
+    def boxes(doc):
+        return {c.get("a"): c.get("box") for pg in doc.get("pages", []) for c in pg.get("cells", []) if c.get("a")}
+
+    bo, bn = boxes(old), boxes(new)
+    return sum(1 for a, b in bn.items() if a in bo and bo[a] != b)
+
+
 def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str,
                     pages: set[int] | dict[int, set[int] | None]) -> Path:
     """只落这几页／这几列（GM2 12-03 全唐文对齐 main 切分；12-04 加「页:列」，脉经局部落钉）：另出一份导出，

@@ -670,3 +670,18 @@ def test_drop_punct_on_emptied_pages():
     nc = {"pages": [{"page": 116, "columns": []}, {"page": 5, "columns": [{"cells": [{"a": "5:1:1", "c": "甲", "u": 1}]}]}]}
     pj = {"punctuations": [{"anchor": "116:1:13", "pre_char": "□", "u": 9}, {"anchor": "5:1:1", "pre_char": "甲", "u": 1}]}
     assert bt.drop_punct_on_emptied_pages(pj, nc) == [(0, "116:1:13", "□")] and len(pj["punctuations"]) == 1
+
+
+def test_ledger_human_char_follows_readded_cell_same_column_adjacent_row():
+    rows = [{"old": "2:4:2", "new": None, "kind": "删", "nc": None},
+            {"old": None, "new": "2:4:1", "kind": "新增", "nc": "唐"}]
+    out, probs = bt.human_ledger(rows, {"2:4:2": "唐"}, {"pages": []})
+    assert out == {"2:4:1": "唐"} and not probs
+
+
+def test_refresh_entity_placeholders():
+    nc = {"pages": [{"page": 1, "columns": [{"cells": [{"a": f"1:1:{i}", "c": c} for i, c in enumerate("宜春芥苑", 1)]}]}]}
+    ej = {"entities": [{"id": "e1", "text": "宜□□苑", "anchor": {"start": "1:1:1", "end": "1:1:4"}}]}
+    assert bt.refresh_entity_placeholders(ej, nc) == [("e1", "宜□□苑", "宜春芥苑")] and ej["entities"][0]["text"] == "宜春芥苑"
+    ej2 = {"entities": [{"id": "e2", "text": "宜X□苑", "anchor": {"start": "1:1:1", "end": "1:1:4"}}]}
+    assert bt.refresh_entity_placeholders(ej2, nc) == []
