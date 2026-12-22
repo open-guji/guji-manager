@@ -883,6 +883,14 @@ class Job:
         except Exception as e:  # noqa: BLE001 —— 只是读回
             self.ev(f"人裁绑定读回失败（忽略）：{e}", level="warn")
             return
+        try:
+            gd = HB.gate_dropped(Path(fb) / "events", self.spec["book"])
+        except Exception as e:  # noqa: BLE001 —— 只是读回
+            gd = None
+            self.ev(f"页表修订闸丢人裁读回失败（忽略）：{e}", level="warn")
+        if gd:
+            self.db(S.add_result, self.id, self.aid, "check", "rev_gate_dropped", data=gd)
+            self.ev(HB.gate_message(gd), level="warn")
         if st is None:
             return
         self.db(S.add_result, self.id, self.aid, "check", "human_bind", data=st)

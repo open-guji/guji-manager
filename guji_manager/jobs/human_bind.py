@@ -25,6 +25,37 @@ def _human_events(events_dir: Path, book: str) -> int:
     return n
 
 
+def gate_dropped(events_dir: Path, book: str) -> dict | None:
+    """页表修订闸（RevGate）丢掉的本册人裁：→ {"human": level=human 条数, "all": 全部被丢条数, "no_rev": 其中锚里没 source_rev 的人裁条数, "with_u": 其中带 u 的}；
+    册 yaml 没写 source_rev（闸不设判据）或没丢人裁 → None。12-22 康熙 03 #30778：185 条网站票锚没 source_rev 被闸丢，单子仍 succeeded。"""
+    from .._cv import RevGate, iter_event_records, sibling_books_dir
+    g = RevGate(sibling_books_dir(Path(events_dir)))
+    if g.rev(book) is None:
+        return None
+    n_h = n_all = n_norev = n_u = 0
+    for _f, r in iter_event_records(events_dir, gate=False):
+        tg = r.get("target") or {}
+        if str(tg.get("book", book)) != str(book) or g.admits_dict(r):
+            continue
+        n_all += 1
+        pl = r.get("payload") or {}
+        if pl.get("level") != "human":
+            continue
+        n_h += 1
+        an = tg.get("anchor") or {}
+        if an.get("source_rev") is None:
+            n_norev += 1
+            if an.get("u") is not None:
+                n_u += 1
+    return {"human": n_h, "all": n_all, "no_rev": n_norev, "with_u": n_u} if n_h else None
+
+
+def gate_message(g: dict) -> str:
+    return (f"需核对：页表修订闸丢掉本册 {g['human']} 条人裁（锚里没 source_rev {g['no_rev']} 条、其中带 u {g['with_u']} 条），"
+            "这些人裁没进本次结果，单子成功不代表人裁生效。核清前别标 main、别换包；"
+            "多半是网站票只带 u 没带 source_rev，要等 cv 带「补锚」（950eeaf8 起）的版本，或补 source_rev 后重跑")
+
+
 def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] | None = None) -> dict | None:
     """→ {events, human, ai_pin, human_unsplit, unbound:{状态:数}, unbound_events}；本册没有 char_decide 产物或没人裁事件 → None。
 
