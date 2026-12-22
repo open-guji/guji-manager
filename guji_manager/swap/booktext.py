@@ -1185,8 +1185,11 @@ PAIR_SHARE = 0.3            # 同一（旧字→新字）占字变字 30% 以上
 
 
 def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new: dict[str, str] | None,
-                     published: bool, human_touched: int = 0, human_cells: list[str] | None = None) -> dict:
-    """换包前后量化＋闸：返回 {stats, problems（要人看）, stops（停换线）, listing（字变清单行）}。
+                     published: bool, human_touched: int = 0, human_cells: list[str] | None = None,
+                     backed: dict[str, str] | None = None, zero_unbacked: bool = False) -> dict:
+    """``backed``：{旧格号: 依据字}（人裁／读者票／source=vision 的逐格看图确认，同字对得上）——有依据的字变字单列、不进人看线／停换线，
+    清单交书线签认（``GUJI_SWAP_BACKED_SIGNOFF=<签认记录>`` 才放行）；无依据的照旧计数，``zero_unbacked=True``（康熙）时 1 格就停（总管 12-22）。
+    换包前后量化＋闸：返回 {stats, problems（要人看）, stops（停换线）, listing（字变清单行）}。
 
     只改字不删格也要量：已出 v0.1 的册，非人裁格换字（旧字、新字）逐个列清单；≥10 人看、≥50 停换；人裁格被改>0、
     无耦合删单画字≥3、总改动≥600 同样拦；人裁格被改>0、同一字对占 30% 以上对所有册生效（不看出没出 v0.1）；未出 v0.1 的册字变字≥10 只列清单。
@@ -1211,6 +1214,10 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
             changed.append((r["old"], o, n))
             pairs[(o, n)] += 1
             listing.append((r["old"], r["new"], o, n))
+    backed = backed or {}
+    backed_ch = [(a, o, n) for a, o, n in changed if backed.get(a) == n]
+    if backed_ch:
+        changed = [x for x in changed if x not in backed_ch]
     new_pages = {m[1] for a in nch if (m := _CELL_RE.match(a))}
     # 新包没有这一页＝整页不换／表格页整页删（汉书 05/07/11 一串「一」横线），不是单画字被削，不计
     single_del = [r["old"] for r in rows if r.get("kind") == "删" and r.get("oc") in SINGLE_STROKE
@@ -1218,7 +1225,7 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
     n_del = sum(1 for r in rows if r.get("kind") == "删")
     n_add = sum(1 for r in rows if r.get("kind") == "新增")
     total = len(changed) + blank_to_char + n_del       # 新增格不进总改（单独的停换线）
-    stats = {"changed": len(changed), "blank_to_char": blank_to_char, "deleted": n_del, "added": n_add, "total": total,
+    stats = {"changed": len(changed), "backed_changed": len(backed_ch), "blank_to_char": blank_to_char, "deleted": n_del, "added": n_add, "total": total,
              "human_touched": human_touched, "single_stroke_deleted": len(single_del), "published": published}
     problems, stops, notes, human = [], [], [], []
     # 人裁／手改格被改、同一字对占比（码位归一漏）：所有书都拦（只要 book-text 里有正文），不看有没有出 v0.1
@@ -1228,6 +1235,14 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
         (op, np_), c = pairs.most_common(1)[0]
         if c / len(changed) >= PAIR_SHARE:
             problems.append(f"同一字对「{op}→{np_}」占字变字 {c}/{len(changed)}（≥{int(PAIR_SHARE * 100)}%）：码位归一漏了？")
+    if backed_ch:
+        notes.append(f"有依据的字变字 {len(backed_ch)} 格（人裁／读者票／看图确认），不进人看线和停换线，清单见 swap_char_changes.tsv（带「有依据」列）；要书线签认："
+                     + "；".join(f"{a}「{o}→{n}」" for a, o, n in backed_ch[:6]))
+        human_signoff = True
+    else:
+        human_signoff = False
+    if zero_unbacked and changed:
+        stops.append(f"无依据的字变字 {len(changed)} 格（应为 0，1 格就停）：" + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
     if published:
         if len(changed) >= CHANGE_STOP_MIN:
             stops.append(f"字变字 {len(changed)} 格≥{CHANGE_STOP_MIN}：直接停换")
@@ -1243,7 +1258,9 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
     elif len(changed) >= CHANGE_REVIEW_MIN:
         notes.append(f"字变字 {len(changed)} 格≥{CHANGE_REVIEW_MIN}（未出 v0.1 的册不拦，清单见 swap_char_changes.tsv，请人看）："
                      + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
-    return {"stats": stats, "problems": problems, "stops": stops, "human": human, "notes": notes, "listing": listing}
+    listing = [x + ("有依据" if backed.get(x[0]) == x[3] else "",) for x in listing]
+    return {"stats": stats, "problems": problems, "stops": stops, "human": human, "notes": notes, "listing": listing,
+            "backed": backed_ch, "need_signoff": human_signoff}
 
 
 def write_swap_record(ws: Path | None, text_id: str, book: str, commit: str, gate: dict | None) -> str | None:
@@ -1758,9 +1775,18 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     gate = None
     if merge:
         _hc = [re.match(r"^[0-9:ab]+", x)[0] for x in ledger_probs if re.match(r"^[0-9:ab]+", x)]
-        gate = swap_change_gate(rows, old["char"], new_char, prot_new, _published(vdir, chapter), human_touched=len(ledger_probs), human_cells=_hc)
+        _backed = {a: r for a, r in (ai_hold or {}).items() if a not in (hold_report.get("auto") or ())}
+        gate = swap_change_gate(rows, old["char"], new_char, prot_new, _published(vdir, chapter), human_touched=len(ledger_probs), human_cells=_hc,
+                                backed=_backed, zero_unbacked=bool(strict))
+        if gate["need_signoff"]:
+            _so = os.environ.get("GUJI_SWAP_BACKED_SIGNOFF", "").strip()
+            if _so:
+                notes.append(f"有依据字变字 {len(gate['backed'])} 格，按签认放行：{_so}")
+            else:
+                problems.append(f"换包量闸：有依据（人裁／读者票／看图确认）的字变字 {len(gate['backed'])} 格要书线签认整表（swap_char_changes.tsv）；"
+                                f"旧文本不动，签认后设 GUJI_SWAP_BACKED_SIGNOFF=<签认记录>")
         (out_dir / "swap_char_changes.tsv").write_text(
-            "旧格\t新格\t旧字\t新字\n" + "".join("\t".join(x) + "\n" for x in gate["listing"]), encoding="utf-8")
+            "旧格\t新格\t旧字\t新字\t依据\n" + "".join("\t".join(x) + "\n" for x in gate["listing"]), encoding="utf-8")
         _cw, _mw = os.environ.get("GUJI_SWAP_CHANGE_WAIVE", "").strip(), os.environ.get("GUJI_SWAP_MASS_WAIVE", "").strip()
         _hw = os.environ.get("GUJI_SWAP_HUMAN_WAIVE", "").strip()
         notes.extend(f"换包量闸：{t}" for t in gate["notes"])

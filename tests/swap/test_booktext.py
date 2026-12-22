@@ -1323,3 +1323,18 @@ def test_later_human_char_beats_earlier_figure_ruling():
     cell = next(a for a, _x in bt._chars(old_c))
     assert bt.load_ai_hold("ws", "20", old_c, client=FakeDC("2026-11-18", "2026-11-19")).get(cell) == "𧬘"
     assert cell not in bt.load_ai_hold("ws", "20", old_c, client=FakeDC("2026-11-20", "2026-11-19"))
+
+
+def test_swap_change_gate_backed_changes_listed_apart_and_unbacked_zero_stops():
+    """总管 12-22（康熙 04）：有依据（人裁／读者票／vision）的字变字单列、不进 ≥50 停换线；无依据应为 0，康熙 1 格就停。"""
+    n = 100
+    old_c = _char({1: "間" * n}); new_c = _char({1: "閒" * n})
+    rows = bt.cell_table(old_c, _cord({1: "間" * n}), new_c, _cord({1: "閒" * n}))
+    olds = [r["old"] for r in rows if r.get("old")]
+    g = bt.swap_change_gate(rows, old_c, new_c, None, True, backed={a: "閒" for a in olds}, zero_unbacked=True)
+    assert g["stats"]["backed_changed"] == 100 and g["stats"]["changed"] == 0 and not g["stops"] and g["need_signoff"]
+    assert all(x[-1] == "有依据" for x in g["listing"])
+    g2 = bt.swap_change_gate(rows, old_c, new_c, None, True, backed={a: "閒" for a in olds[:99]}, zero_unbacked=True)
+    assert g2["stats"]["changed"] == 1 and any("无依据" in t for t in g2["stops"])
+    g3 = bt.swap_change_gate(rows, old_c, new_c, None, True)
+    assert g3["stats"]["changed"] == 100 and any("≥50" in t for t in g3["stops"])
