@@ -1,0 +1,1 @@
+- glyphdb_admit 临时闸：备选切法列（resolve_patch_key 换了键）的人裁不进字形库、书文照常落，计 alt_cut 并列 alt_cut_keys；GUJI_GLYPH_ALT_GATE=0 关（GM2，CV0 12-22）。正式修法上线后去掉。
