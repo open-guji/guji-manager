@@ -38,8 +38,10 @@ LIFTABLE_REASONS = ("figure", "damaged", "not_a_char", "not_text")
 #: 「这格不是字／认不出」类决定的 kind（`text_decision.kind`）；`unrec` 是无法识别字（12-06 拆出），对 cv 同图片格
 NEGATIVE_KINDS = ("figure", "unrec", "not_a_char", "damaged")
 _NEG_REASON = {"figure": "figure", "unrec": "figure", "not_a_char": "not_a_char", "damaged": "damaged"}
-#: 网站匿名号里用户本人的（`land_web.OWNER_ANON` 的键），`anon:` 白名单取不到 cv 的 U_BIND_ANON_ALLOW 时的兜底
-_ANON_OWN = ("anon:sheldon", "anon:010088dcf43c462b")
+def _anon_own() -> tuple[str, ...]:
+    """网站匿名号里用户本人的（名单在仓外，见 owner_ids），`anon:` 白名单取不到 cv 的 U_BIND_ANON_ALLOW 时的兜底"""
+    from ..owner_ids import anon_ids
+    return ("anon:sheldon", *(f"anon:{a}" for a in sorted(anon_ids())))
 
 
 def _anon_allow() -> tuple[str, ...]:
@@ -47,7 +49,7 @@ def _anon_allow() -> tuple[str, ...]:
         from .._cv import U_BIND_ANON_ALLOW
         return tuple(U_BIND_ANON_ALLOW)
     except Exception:                                  # noqa: BLE001 —— 旧 cv 没有这个名字：退回本人号
-        return _ANON_OWN
+        return _anon_own()
 
 
 def is_real_char(shape) -> bool:

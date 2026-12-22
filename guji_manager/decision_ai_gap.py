@@ -269,15 +269,17 @@ def sweep_ai(text_id: str, *, apply: bool = False, vols: set[str] | None = None,
 
 # ── 人裁普查（12-22，总管令：人裁有字、正文不同或仍是 □ 的数，按书／原因）──────────────────────────────
 
-_REAL_BY = {"sheldon", "Sheldon", "sheldon-B", "member:KPMPK8HK", "anon:010088dcf43c462b"}
+_REAL_BY_NAMES = {"sheldon", "Sheldon", "sheldon-B"}      # 账号名；本人会员号／匿名号见 owner_ids
 
 
 def is_real_human(r: dict) -> bool:
-    """是不是真人点的：提交人是用户本人的账号（sheldon／Sheldon／sheldon-B／member:KPMPK8HK／其匿名号），或来源匿名号是用户号。
+    """是不是真人点的：提交人是用户本人的账号（sheldon／Sheldon／sheldon-B／本人会员号／其匿名号），或来源匿名号是用户号。
     model、user（脚本记的）、anon:<线名>、各线脚本名 都不算。局限：别线脚本借用户名转写的行认不出来。"""
     by = str(r.get("submitted_by") or "")
     src = str(((r.get("extra") or {}).get("source")) or "")
-    return by in _REAL_BY or any(a in src for a in ("010088dcf43c462b",)) and by != "model"
+    from .owner_ids import anon_ids, member_codes
+    real = by in _REAL_BY_NAMES or by in {f"member:{c}" for c in member_codes()} | {f"anon:{a}" for a in anon_ids()}
+    return real or any(a in src for a in anon_ids()) and by != "model"
 
 
 def human_tier(r: dict) -> str:

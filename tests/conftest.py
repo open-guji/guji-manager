@@ -9,6 +9,17 @@ if str(_P(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(_P(__file__).resolve().parent))
 
 @pytest.fixture(autouse=True)
+def _fake_owner_ids(monkeypatch):
+    """本人名单一律用假号（真名单不进仓，见 owner_ids）。"""
+    from guji_manager import owner_ids
+    monkeypatch.setenv("GUJI_OWNER_IDS", '{"member": ["FAKEMAAJ"], "anon": ["ab12cd34ef56ab78"]}')
+    monkeypatch.delenv("GUJI_OWNER_IDS_FILE", raising=False)
+    owner_ids.reset()
+    yield
+    owner_ids.reset()
+
+
+@pytest.fixture(autouse=True)
 def _guji_env_restore():
     """每个测试收尾把 ``GUJI_*`` 环境变量还原成开跑前的样子（排在最前：最先建、最后拆）。
 

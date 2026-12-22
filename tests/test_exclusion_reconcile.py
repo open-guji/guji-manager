@@ -126,7 +126,7 @@ def test_source_not_in_table_falls_back_to_same_day_negative_decision():
     """来源事件是读者票转的 evt_H-web-…、不在决定表里：按格号＋同一天的不是字类决定认来源（全唐文 001:80:6:3）。"""
     rows = [R(src="evt_H-web-gone", iid="001:80:6:3")]
     rows[0]["date"] = "2026-11-18"
-    reader = D("cr:1", "unrec", ts="2026-11-18T06:40:27Z", level="reader", by="anon:010088dcf43c462b", u=5669, book="001", key="001:80:6:3")
+    reader = D("cr:1", "unrec", ts="2026-11-18T06:40:27Z", level="reader", by="anon:ab12cd34ef56ab78", u=5669, book="001", key="001:80:6:3")
     reader["confirmed"] = 0
     old = D("c0", "confirm", "偁", ts="2026-11-28T04:40:56Z", by="旧人裁", u=5669, book="001", key="001:80:6:3")
     pl = X.plan(rows, [reader, old])

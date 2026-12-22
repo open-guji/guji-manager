@@ -98,7 +98,7 @@ def test_ai_replaces_auto_and_counts(lib):
 
 def test_unknown_source_stays_human(lib):
     """会员票、`user`、来源不明（level=human，by 不是 AI 名）仍按人裁，不降成 auto。"""
-    for by in ("member:KPMPK8HK", "user", "local-dev@127.0.0.1"):
+    for by in ("member:FAKEMAAJ", "user", "local-dev@127.0.0.1"):
         _seed(lib, "之", "auto") if _row(lib) is None else None
         glyphdb_admit([(_ev({"shape": "十", "level": "human", "by": by}), None)], db_path=str(lib))
         assert _row(lib)[1] == "human"

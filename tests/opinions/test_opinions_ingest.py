@@ -26,7 +26,7 @@ def _fixes() -> list[dict]:
 def _votes() -> list[dict]:
     return [
         {"v": 1, "book": BOOK, "vol": "001", "a": "9:7:17", "rev": "001-r2", "choice": "char", "char": "臼", "note": "",
-         "shown": "□", "voter": "dd04f7895bf5d5d8", "ts": T0 - 200000000},
+         "shown": "□", "voter": "c1c1d2d2e3e3f4f4", "ts": T0 - 200000000},
         {"v": 1, "book": BOOK, "vol": "001", "a": "9:7:17", "rev": "001-r2", "choice": "char", "char": "臼", "note": "",
          "shown": "", "voter": "827b7158c22cb788", "ts": T0 - 100000000},
         {"v": 1, "book": BOOK, "vol": "vol01", "a": "9:7:17", "rev": "001-r2", "choice": "char", "char": "曾",
@@ -143,7 +143,7 @@ def test_figure_from_three_paths():
     plain = I.from_fix_record({**r, "figure": None, "alt": None, "new_char": "○"}, BOOK).op
     assert plain.category == "wrong" and plain.proposal == {"text": "○"}
     v = {"v": 1, "book": BOOK, "vol": "005", "a": "148:2:14", "rev": "005-r1", "choice": "figure", "alt": "圈点",
-         "note": "", "shown": "〇", "voter": "dd04f7895bf5d5d8", "ts": T0}
+         "note": "", "shown": "〇", "voter": "c1c1d2d2e3e3f4f4", "ts": T0}
     op3 = I.from_cellreview(v, BOOK).op
     assert op3.category == "figure" and op3.proposal == {"choice": "figure", "alt": "圈点"}
 
