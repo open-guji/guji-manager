@@ -395,7 +395,7 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
 
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
-                norm=None) -> dict:
+                norm=None, ai_hold: dict[str, str] | None = None) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
     protected：{新格号: 字}，有效人裁与 char-edits 手改经对照表换到新格后的字（人裁最高，`resolve` 的 human）。
     blank_seats：新包钉成空位的格（``blank_seat_cells``）：新包 □、无人裁／手改、没有开着的待审 → 文本回 □
@@ -404,6 +404,10 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     norm：本书码位表（``charnorm.CharNorm``）。给了，则**新包原字直接写进 char.json 的格**（新增格、采纳新包字的格、待审首选字）
     过 ``codepoint_canon.canon_release``（level=ai）：表里有的单字映射换成本书码位；人裁保护格、现行字原样保留不动
     （GM3/GM4 12-22：漏改 戶→戸 49 格、侶→侣 10 格、陰→隂 1 格）。
+
+    ai_hold：{旧格号: 字}，该格最新的 AI 级（level=ai）定字裁定（``load_ai_hold``）。现行文本字正是裁定字、新包字不同且非 □、
+    没有人裁／手改保护时，文本保持现字（报告 ``ai_hold``），免得比裁定更早的包把已落的 AI 字改回（史記 42 u2874 淨→净，12-21）。
+    AI 级不是人裁，只在换包比「包字」与「裁定字」时让裁定字赢；人裁仍最高。
 
     返回报告 {kind: [(新格, 现行字, 新包字, 落字)]}，另有 ``dup_new``：新增格与邻格同字（疑似重复切，只报不改）。"""
     old_by_new = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
@@ -453,6 +457,14 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             # 新包落 □（定阙／待审），旧文本只是占位 〓：照新包，不走 RETURN_TO_BLANK 留 〓
             rep["placeholder_to_blank"].append((a, cur, new, BLANK))
             continue
+        hold = (ai_hold or {}).get(old_by_new[a])
+        if (hold and a not in prot and cur and cur != BLANK and new and new != BLANK and cur != new
+                and (same or (lambda p_, q_: p_ == q_))(cur, hold) and not (same or (lambda p_, q_: p_ == q_))(new, cur)):
+            x["c"] = cur
+            x.pop("lacuna", None)
+            x.pop("guess_c", None)
+            rep["ai_hold"].append((a, cur, new, cur))
+            continue
         d = resolve(cur, new, (protected or {}).get(a), flaw=i in flaws, new_pending=a in pending,
                     new_lacuna=bool(x.get("lacuna")), same=same)
         if d.result != new and d.result is not None:
@@ -499,6 +511,36 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
 
 
 # ───────────────────────── 人裁与手改（受保护的格） ─────────────────────────
+
+def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None) -> dict[str, str] | None:
+    """本册每格最新的 AI 级定字裁定 {旧格号: 字}（中心库 text_decision，level=ai、confirm、cell 单位；同 u 取最新 ts；
+    按 u 对到旧 char 的格）。同格有人裁（human／确认的 reader）的不收（人裁走 protected）。读不到返回 None（调用方在 notes 里说明）。"""
+    try:
+        from ..decisions_client import DecisionsClient
+        dc = client or DecisionsClient()
+        names = {book, book.zfill(3)} if book.isdigit() else {book}
+
+        def pull(level):
+            out = []
+            for b in names:
+                cur = 0
+                while True:
+                    rows, cur, more = dc.rows_page(ws_id, since_seq=cur, level=level, book=b)
+                    out += [r for r in rows if r.get("kind") == "confirm" and r.get("unit", "cell") == "cell" and r.get("u") is not None]
+                    if not more:
+                        break
+            return out
+        ai = pull("ai")
+        hum = {int(r["u"]) for lv in ("human", "reader") for r in pull(lv) if lv == "human" or r.get("confirmed")}
+    except Exception:  # noqa: BLE001
+        return None
+    best: dict[int, dict] = {}
+    for r in ai:
+        if r.get("value") and int(r["u"]) not in hum and (int(r["u"]) not in best or str(r.get("ts")) > str(best[int(r["u"])].get("ts"))):
+            best[int(r["u"])] = r
+    by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
+    return {by_u[u]: r["value"] for u, r in best.items() if u in by_u}
+
 
 def load_human(book: str) -> dict[str, str] | None:
     """事件里的定字人裁 {裁时格号: 字}（不过绑定表：云端没有产物算不了绑定）。取不到（没装 cv、没有事件目录）返回 None。
@@ -1130,7 +1172,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                   out_dir: Path | None = None, merge: bool = True, human: dict[str, str] | None = None,
                   book: str | None = None, require_human: bool = False, ws: Path | None = None,
                   soft_ledger: bool = False, migrate_rulings: dict | None = None,
-                  fill_pages: dict | None = None) -> dict:
+                  fill_pages: dict | None = None, ws_id: str | None = None) -> dict:
     """book-text 工作树里，NNN.char/cord 已换成新包的（未提交）；对照 ``base`` 提交里的旧版：
     出对照表 → 逐块图判字（写回 char）→ 按表挪标点专名 → 守卫。通过才写 punct／entity。不升版、不提交。
 
@@ -1177,7 +1219,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"不出正文的页上人裁／手改 {len(skip)} 格随页离开文本（人裁事件不动）：{sorted(skip)[:8]}")
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
     seats = blank_seat_cells(new_cord)
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm) if merge else {}
+    ai_hold = load_ai_hold(ws_id, bk, old["char"]) if (merge and ws_id) else {}
+    if ai_hold is None:
+        notes.append("AI 级定字裁定没读到（中心库不可达）：这次换包没做「AI 已落字不被旧包改回」的保护")
+        ai_hold = {}
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold) if merge else {}
     if merge:
         from ..land_text import pending_in_scope
         filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm)
@@ -1894,7 +1940,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             if not t.exists() or t.read_bytes() != f.read_bytes():
                 shutil.copyfile(f, t)
     one_x = str(tv).split(".")[0] not in ("0", "")
-    r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws,
+    r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws, ws_id=text_id,
                       merge=merge, soft_ledger=not merge, fill_pages=fill_pages)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")

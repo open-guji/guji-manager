@@ -861,3 +861,32 @@ def test_swap_canon_book_without_mapping_untouched():
     from guji_manager.charnorm import CharNorm
     assert _swap_cells("嵗陰候戶", norm=CharNorm({"別": "別"})) == "嵗陰候戶"
     assert _swap_cells("嵗陰", norm=CharNorm({})) == "嵗陰"
+
+
+def test_merge_ai_hold_keeps_landed_ai_char_against_older_pack():
+    """史記 42 u2874：AI 裁定「淨」已落，12-21 换包用比裁定更早的包（净）改回去。ai_hold 命中时现字保持；人裁仍最高；无裁定照旧采纳。"""
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    rows = bt.cell_table(old_c, _cord({1: "清淨"}), new_c, _cord({1: "清净"}))
+    rep = bt.merge_chars(old_c, new_c, rows, ai_hold={"1:1:2": "淨"})
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "淨" and rep["ai_hold"]
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    bt.merge_chars(old_c, new_c, rows)                                   # 没有裁定：机器改字照旧放行
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "净"}, ai_hold={"1:1:2": "淨"})   # 人裁（保护格）最高
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
+
+
+def test_load_ai_hold_latest_ai_and_skips_human_covered():
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            rows = {"ai": [{"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "ts": "1"},
+                           {"kind": "confirm", "unit": "cell", "u": 7, "value": "乙", "ts": "2"},
+                           {"kind": "confirm", "unit": "cell", "u": 8, "value": "丙", "ts": "1"}],
+                    "human": [{"kind": "confirm", "unit": "cell", "u": 8, "value": "丁", "ts": "3"}], "reader": []}[level]
+            return rows, 0, False
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "x", "u": 7}, {"a": "1:1:2", "c": "y", "u": 8}]}]}]}
+    assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "乙"}
+    class Boom:
+        def rows_page(self, *a, **k): raise OSError("x")
+    assert bt.load_ai_hold("ws", "42", old_c, client=Boom()) is None
