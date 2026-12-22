@@ -244,3 +244,20 @@ def test_fail_tail_records_signal_and_tail():
     evs.clear()
     cls._fail_tail(Stub(), ["/x/guji", "a"], 1, ["boom\n"])
     assert "信号" not in evs[0][1] and "boom" in evs[0][1]
+
+
+def test_tail_event_records_last_lines():
+    from guji_manager.jobs import runner as R
+    evs = []
+
+    class Stub:
+        def ev(self, msg, level="info", **kw):
+            evs.append((level, msg))
+
+    cls = [v for k, v in vars(R).items() if isinstance(v, type) and hasattr(v, "_tail_event")][0]
+    cls._tail_event(Stub(), "输出尾", "\n".join(f"l{i}" for i in range(100)), 40)
+    lvl, msg = evs[0]
+    assert lvl == "warn" and "l99" in msg and "l60" in msg and "l59" not in msg
+    evs.clear()
+    cls._tail_event(Stub(), "输出尾", "", 40)
+    assert not evs

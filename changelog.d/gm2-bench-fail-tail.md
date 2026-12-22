@@ -1,0 +1,1 @@
+- bench 子进程崩（result.status=failed）时，把 `guji bench run` 输出末尾 40 行记进单子 warn 事件（12-22 #30663／#30666 全唐文 004 decide small：result 的 reason 只剩一句 CalledProcessError，真错看不到）。

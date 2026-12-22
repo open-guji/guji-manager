@@ -407,6 +407,14 @@ class Job:
         except Exception:  # noqa: BLE001 —— 记不上不碍失败流程
             pass
 
+    def _tail_event(self, title: str, text: str, n: int = 40) -> None:
+        try:
+            tail = [ln.rstrip() for ln in (text or "").splitlines() if ln.strip()][-n:]
+            if tail:
+                self.ev(f"{title}（共 {len(tail)} 行）：\n" + redact("\n".join(tail))[-4000:], level="warn")
+        except Exception:  # noqa: BLE001
+            pass
+
     def guji(self, *args: str, **kw) -> str:
         return self.sh([str(VENV / "bin" / "guji"), *args], **kw)
 
@@ -1230,7 +1238,7 @@ class Job:
         退出码 0＝ok／no_gold／skipped，1＝regressed 或跑崩：两者都先把结果写回，再按 result.json 的 status 定单的结局——
         ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。"""
         b = self.spec["bench"]
-        self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+        out = self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
         if self.dry:
             return
         root = self.dir / "bench-results"
@@ -1256,6 +1264,8 @@ class Job:
         if worst["status"] == "skipped":
             raise StageError("blocked", f"缺资源，没跑：{worst.get('reason', '')[:500]}（结果已写回；补齐后 guji job retry）")
         if worst["status"] == "failed":
+            # bench 子进程崩了：result 里的 reason 只剩一句 CalledProcessError（#30663／#30666 看不到真错），把 guji bench run 输出末尾 40 行记进事件
+            self._tail_event("guji bench run 输出尾 40 行", out, 40)
             raise StageError("failed", f"bench 跑崩：{worst.get('reason', '')[:500]}")
 
     def _compare_label(self) -> str:
