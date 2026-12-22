@@ -191,15 +191,16 @@ def stamp_rulings(evs: list, ref: Callable[[str], object] | None = None, errs: l
         if not hasattr(e, "payload"):
             continue
         p = e.payload if e.payload is not None else {}
+        sha = _sha_str(p.get("page_sha")) or _sha_str(p.get("cells_sha"))   # 裁定载荷里也认 page_sha（GM3/CV4 12-22），优先于 cells_sha
         if "u" in p:                             # 预置 u：有戳就核这个 u 在该戳那版里是不是这一格
-            _check_preset(p.get("cell"), p.get("u"), _sha_str(p.get("cells_sha")), ref, errs, f"裁定 {e.id}")
+            _check_preset(p.get("cell"), p.get("u"), sha, ref, errs, f"裁定 {e.id}")
             continue
         try:
-            u = u_of(p.get("cell"), ref, _sha_str(p.get("cells_sha")))
+            u = u_of(p.get("cell"), ref, sha)
         except UidMissing as ex:
             errs.append(f"{p.get('cell')}（裁定 {e.id}）：{ex}")
             continue
-        if not _sha_str(p.get("cells_sha")):
+        if not sha:
             _NOSHA[0] += 1
         if u is not None:
             p["u"] = u

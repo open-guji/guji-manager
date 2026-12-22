@@ -1,0 +1,1 @@
+- 裁定事件盖 u 也认载荷里的 `page_sha`（GM2，GM3／CV4 12-22）：`stamp_rulings` 先看 `payload.page_sha`，其次 `cells_sha`，对不上账的仍逐格收齐、一次报全、整批拒（不放宽成跳过单格）。

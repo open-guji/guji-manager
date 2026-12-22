@@ -141,3 +141,14 @@ def test_same_segment_different_patch_part_accepted(led):
     assert C.cell_ref("hh:222:7:18b", cells_sha="aaaa1111+别的字块戳") == 34302     # 切分段同、字块段不同：认
     with pytest.raises(UidMissing):
         C.cell_ref("hh:222:7:18b", cells_sha="bbbb2222+m1")                         # 切分段不同：仍拒
+
+
+def test_stamp_rulings_prefers_payload_page_sha(led):
+    from guji_manager._cv import RULING_KIND, EventTarget, make_event
+    def ev(**sha):
+        p = {"group": "O", "prompt_ver": "x", "cell": "hh:222:7:18b", "char": "一", **sha}
+        return make_event("b", 1, RULING_KIND, EventTarget(step="s", unit="cell", key="hh:222:7:18b", book="hh"), p, actor="model")
+    good = ev(page_sha=MAIN, cells_sha=ALT)      # page_sha 优先于 cells_sha
+    assert U.stamp_rulings([good]) == 1 and good.payload["u"] == 34302
+    with pytest.raises(UidMissing):
+        U.stamp_rulings([ev(page_sha=ALT)])
