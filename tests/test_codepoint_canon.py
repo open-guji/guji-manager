@@ -47,7 +47,7 @@ def test_collect_ai_ruling_chars_canon(monkeypatch):
 
 def test_hold_list():
     from guji_manager.codepoint_canon import hold_pairs
-    assert hold_pairs() == {("候", "𠋫")}
+    assert hold_pairs() == {("候", "𠋫"), ("嵗", "歲")}
     n = CharNorm({"候": "𠋫", "迴": "𮞉", "侶": "侣"})
     assert canon_release("候", n, exempt=no) == "候" and canon_release("迴", n, exempt=no) == "𮞉"
     assert canon_release("侶", n, exempt=no) == "侣"
@@ -71,15 +71,15 @@ def test_real_cv_hold_hou():
 
 
 def test_no_cv_raises(monkeypatch):
-    import builtins, pytest
+    import importlib, pytest
     from guji_manager.codepoint_canon import CanonUnavailable
-    real = builtins.__import__
+    real = importlib.import_module
 
     def fake(name, *a, **k):
-        if name.startswith("open_guji_cv"):
+        if str(name).startswith("open_guji_cv"):
             raise ImportError("no cv")
         return real(name, *a, **k)
-    monkeypatch.setattr(builtins, "__import__", fake)
+    monkeypatch.setattr(importlib, "import_module", fake)
     with pytest.raises(CanonUnavailable):
         canon_release("侶", CharNorm({"侶": "侣"}))
     assert canon_release("侶", CharNorm({"侶": "侣"}), level="human") == "侶"    # 人裁不进豁免判定
@@ -88,7 +88,7 @@ def test_no_cv_raises(monkeypatch):
 
 def test_force_pairs_override_shape_exempt():
     from guji_manager.codepoint_canon import force_pairs
-    assert {("陰", "隂"), ("冑", "胄"), ("嵗", "歲")} <= force_pairs()
+    assert {("陰", "隂"), ("冑", "胄")} <= force_pairs() and ("嵗", "歲") not in force_pairs()
     n = CharNorm({"陰": "隂", "冑": "胄", "變": "𠮓"})
     always = lambda a, b: True            # 字组豁免恒真：force 对仍归一，非 force 对不归一
     assert canon_release("陰", n, exempt=always) == "隂" and canon_release("冑", n, exempt=always) == "胄"
@@ -99,4 +99,4 @@ def test_real_cv_yinv_forced():
     import pytest
     pytest.importorskip("open_guji_cv.groups.registry")
     n = CharNorm({"陰": "隂", "嵗": "歲", "候": "𠋫"})
-    assert canon_release("陰", n) == "隂" and canon_release("嵗", n) == "歲" and canon_release("候", n) == "候"
+    assert canon_release("陰", n) == "隂" and canon_release("嵗", n) == "嵗" and canon_release("候", n) == "候"

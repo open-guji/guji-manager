@@ -26,7 +26,7 @@ def _cv_shape_exempt(ch: str, target: str) -> bool:
     """拆判字组（cv `groups.registry.SHAPE_GROUPS`）里两字不同族 → 豁免（口径同 cv `steps.seed_admit_pick._shape_split`）。
     读不到 cv 就抛 ``CanonUnavailable``，不静默放行也不静默归一；只落人裁的路径不进这里（人裁与表外字在此之前就返回了）。"""
     try:
-        from open_guji_cv.groups.registry import SHAPE_GROUPS
+        from ._cv import SHAPE_GROUPS
     except Exception as e:  # noqa: BLE001
         raise CanonUnavailable(f"读不到 cv 的 SHAPE_GROUPS（{type(e).__name__}: {e}），无法判拆判字组豁免；"
                                "装 open-guji-cv（PYTHONPATH 或 pip install）后再写 AI 级字") from e

@@ -463,6 +463,7 @@ def main(argv=None) -> int:
     ap.add_argument("--batch", help="事件批次名（--apply 必给，如 M-qtw-jys-1204）")
     ap.add_argument("--low-conf", action="store_true", help="写低置信 M 档（旧口径，12-04 v3 10.2；用户 12-14 PST 令起缺省按放行写）")
     ap.add_argument("--upgrade-batch", default="", help="这些批次（逗号分隔）写过的 AI 钉不算「已有钉」，重写成放行")
+    ap.add_argument("-w", "--workspace", dest="workspace", help="工作区目录（--apply 读本书码位表做 canon；缺省取环境变量 GUJI_WORKSPACE；读不到就中止）")
     ap.add_argument("--book-name", dest="book_name", help="书名（全唐文／史記／脉经：读 tools/dianjiao/carve_pairs/<书名>.tsv 的刻形字对）")
     ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
@@ -500,8 +501,9 @@ def main(argv=None) -> int:
         raise SystemExit("✗ --apply 要给 --batch")
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     gate = log._rev_gate()
-    from ..charnorm import load_norm
-    norm = load_norm(a.book_name or a.book)
+    from ..charnorm import load_norm_strict
+    import os as _os
+    norm = load_norm_strict(a.workspace or _os.environ.get("GUJI_WORKSPACE"), a.book_name or a.book)     # 读失败/没给工作区＝抛错中止，不当空表写旧码位（CV4/协调者 12-22）
     evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf, norm=norm) for i, (r, ch, v) in enumerate(ok, 1)]
     if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
         for e in evs:

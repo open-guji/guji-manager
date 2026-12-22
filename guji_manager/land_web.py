@@ -695,10 +695,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     from .codepoint_canon import canon_release          # 12-22 GM3：AI 级事件票落字前按本书码位表落规范字（人裁/表外/暂不归一/拆判字组不动）
     for v in votes:
         if v.get("_from_event") and v.get("_level") == "ai" and v.get("char") and v.get("_vol"):
-            try:
-                v["char"] = canon_release(v["char"], load_norm(None, codepoints_of(data, v["_vol"])), level="ai") or v["char"]
-            except BaseException:  # noqa: BLE001
-                pass
+            from .charnorm import load_norm_strict
+            v["char"] = canon_release(v["char"], load_norm_strict(data, v["_vol"]), level="ai") or v["char"]     # 读表失败抛错中止，不落旧码位
     cur = current_items(db, ws, {v["item"] for v in votes if not v.get("_from_event")})
     for v in votes:                              # 旧票没带 u：用它投的条目的 u（条目已按账补过 u；票与条目一一对应）
         it = cur.get(v.get("item")) if not v.get("_from_event") else None

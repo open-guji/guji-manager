@@ -1841,12 +1841,14 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 notes.append("没有出单版产物根，AI 裁定这次不落")
             else:
                 try:
-                    from .charnorm import codepoints_of as _cpo, load_norm as _lno
+                    from .charnorm import load_norm_strict as _lns
                     try:
-                        _norm_ai = _lno(book, _cpo(data_dir(ws), book))
-                        _same_ai = _norm_ai.same
-                    except BaseException:  # noqa: BLE001  （codepoints_of 读不到工作区会 SystemExit）
-                        _norm_ai, _same_ai = None, None
+                        _dd = data_dir(ws)
+                    except SystemExit as _e:      # 读不到工作区会 SystemExit：改成可被下面 except 接住的错
+                        from .charnorm import CodepointTableError as _CTE
+                        raise _CTE(f"读不到工作区数据目录（{_e}）") from _e
+                    _norm_ai = _lns(_dd, book)      # 读失败抛 CodepointTableError：下面 except 记「AI 裁定这次不落」，不当空表落旧码位（12-22）
+                    _same_ai = _norm_ai.same
                     ai, ai_notes = ai_ruling_chars(pr, book, rekey=rk, same=_same_ai, norm=_norm_ai)
                 except Exception as e:  # noqa: BLE001
                     ai, ai_notes = {}, [f"AI 裁定读不出来（{type(e).__name__}: {str(e)[:200]}），这次不落"]
