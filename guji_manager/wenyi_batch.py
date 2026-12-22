@@ -215,7 +215,7 @@ def finish(a) -> int:
             if sr is not None:
                 anchor["source_rev"] = sr
             payload = {"v": "confirm", "shape": r["ai"], "level": "ai", "by": a.by, "channel": "llm", "u": r["u"],
-                       "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握"}
+                       "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + (getattr(a, "note_extra", "") or "")}
             evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
         print(f"confirm {len(evs)} 条")

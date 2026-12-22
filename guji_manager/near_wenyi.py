@@ -262,59 +262,30 @@ def mark_held(rows: list[dict], held: dict, variant_groups=frozenset()) -> colle
 
 
 def _ruling_vis_chars(p: dict) -> list[str]:
-    """一条旧文意裁定里的看图读法字（`vis`＝{c／reads} 或字，`vis_c`／`vision_c`）。wenyi_2lu 写的第二路是文意，没有 vis 键，不会混进来。"""
-    out: list[str] = []
-    v = p.get("vis")
-    if isinstance(v, dict):
-        out += [x.get("c") for x in (v.get("reads") or []) if isinstance(x, dict) and x.get("c")]
-        out += [v.get("c") or v.get("char") or ""]
-    elif isinstance(v, str):
-        out.append(v)
-    out += [p.get("vis_c") or "", p.get("vision_c") or ""]
-    return [c for c in dict.fromkeys(out) if c]
+    from .feedback.majority import ruling_vis_chars
+    return ruling_vis_chars(p)
 
 
 def existing_vision_reads(vols) -> dict[str, set[str]]:
-    """格号 → 这格**已有**的看图读法字（GM3 12-22 护栏）。来源：①旧文意裁定里的看图路（vis-o1／src-1 等，`ruling_hits._rulings_by_cell_all`）；
-    ②看图结论 `feedback/vision/`（`vision_check`：判 wrong 取 char，判 ok 取 shown，unsure 不算）。
-    不含本命令写的读法（Sonnet 文意盲判不是看图）；人看图的人裁在 `mark_held`（latest_human）里挡，这里不管。"""
-    from .feedback.vision import vision_checks
-    from .ruling_hits import _rulings_by_cell_all
-    from ._cv import RulingStore
-    out: dict[str, set[str]] = collections.defaultdict(set)
-    for cell, p in _rulings_by_cell_all(RulingStore()).items():
-        out[cell].update(_ruling_vis_chars(p))
-    for vol in sorted(set(vols)):
-        for cell, c in vision_checks(vol).items():
-            ch = c.get("char") if c.get("v") == "wrong" else (c.get("shown") if c.get("v") == "ok" else "")
-            if ch:
-                out[cell].add(ch)
-    return out
+    from .feedback.majority import existing_vision_reads as f
+    return f(vols)
 
 
 def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) -> collections.Counter:
-    """放行／多数票前再关两道（GM3 12-22，M 档 majority_gate 提前返回不查这两样）：
-    ①这格已有看图读法与要放的字不同 → 不放，留待审，写备注；
-    ②要放的字与该格另一候选／机器首选／整理本字是按刻形记的字对（`carve_pairs_env`，书层 ref_carved_pairs）→ 不放。
-    `carve_of(vol)` → {字: 伙伴集合}。只把 same／maj 压成 False，原因记在 `hold`（备注读它）。"""
+    """strict 档（same）与多数票档（maj）落放行前的两道拦，判法同 `feedback.majority.hold_reason`（多数票档在 `majority.plan` 里也会再拦一次）：
+    ①这格已有看图读法与要放的字不同 → 不放；②要放的字与该格另一候选／机器首选／整理本字是按刻形记的字对 → 不放。
+    只把 same／maj 压成 False，原因记在 `hold`（备注读它）。"""
+    from .feedback.majority import hold_reason
     stat: collections.Counter = collections.Counter()
     for r in rows:
         if not (r["same"] or r.get("maj")):
             continue
         ch = r.get("major") if r.get("maj") else r["ai"]
-        seen = {x for x in reads.get(r["cell"], ()) if x}
-        diff = sorted(x for x in seen if x != ch)
-        other = {x for x in (list(r.get("cand") or "") + [r.get("machine"), r.get("ref")]) if x and x != ch}
-        why = None
-        if diff:
-            why = f"已有看图读法「{'、'.join(diff)}」与文意字「{ch}」相反"
-            stat["已有看图读法与文意相反，不放"] += 1
-        elif carve_of(r["vol"]).get(ch, set()) & other:
-            why = f"「{ch}」与「{'、'.join(sorted(carve_of(r['vol']).get(ch, set()) & other))}」是按刻形记的字对"
-            stat["刻形字对，不放"] += 1
+        others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
+        why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of)
         if why:
-            r["same"] = False
-            r["maj"] = False
+            stat["已有看图读法与文意相反，不放" if why.startswith("已有看图") else "刻形字对，不放"] += 1
+            r["same"] = r["maj"] = False
             r["hold"] = why
     return stat
 
@@ -411,8 +382,15 @@ def cmd_apply(a) -> int:
         if r.get("maj") and r["cell"] in held:
             r["maj"] = False
     from .collect import carve_pairs_env
+    from .feedback.majority import carve_config_problems
+    bad_cfg = carve_config_problems({r["vol"] for r in rows if r["same"] or r.get("maj")}, a.book_name)
+    if bad_cfg and not a.no_carve_config:
+        raise SystemExit("✗ 刻形字对配置查不到，刻形守卫会无声放过：\n  " + "\n  ".join(bad_cfg) + "\n  补配置（书层 ref_carved_pairs、GUJI_CARVE_PAIRS、--book-name），或明知如此加 --no-carve-config")
+    if bad_cfg:
+        (d / "no_carve_config.txt").write_text("\n".join(bad_cfg) + "\n", encoding="utf-8")
+        a.batch_note = "；无书层刻形字对配置（--no-carve-config）"
     carve_cache: dict[str, dict] = {}
-    carve_of = lambda v: carve_cache.setdefault(v, carve_pairs_env(vol=v))
+    carve_of = lambda v: carve_cache.setdefault(v, carve_pairs_env(book=a.book_name, vol=v))
     st2 = vision_carve_hold(rows, existing_vision_reads({r["vol"] for r in rows if r["same"] or r.get("maj")}), carve_of)
     if st2:
         print(f"写前再核（看图读法／刻形字对）：{dict(st2)}")
@@ -420,7 +398,7 @@ def cmd_apply(a) -> int:
     if st:
         print(f"写前再核：{dict(st)}")
     ns = argparse.Namespace(dir=str(d / "run"), batch=a.batch, subclass="A", model="claude-session", by="AI文意", products=a.products,
-                            fetch=a.fetch, workspace=a.workspace, apply=a.apply, sync=a.sync)
+                            fetch=a.fetch, workspace=a.workspace, apply=a.apply, sync=a.sync, note_extra=getattr(a, "batch_note", ""))
     rc = wenyi_batch.finish(ns)
     maj = [r for r in rows if r.get("maj")]
     if maj:
@@ -429,6 +407,10 @@ def cmd_apply(a) -> int:
                                             "trials": [{"char": q["char"], "conf": q["conf"]} for q in (r["a"], r["b"], r["c"])]}, ensure_ascii=False)
                                 for r in maj) + "\n", encoding="utf-8")
         argv = [str(mi), "--groups", ",".join(sorted({r["group"] for r in maj} & set(majority.GROUPS))), "--batch", a.batch + "-maj", "--out", str(d / "dry-maj.tsv")]
+        if a.book_name:
+            argv += ["--book-name", a.book_name]
+        if bad_cfg:
+            argv.append("--no-carve-config")
         if a.apply:
             argv.append("--apply")
         rc = majority.main(argv) or rc
@@ -444,7 +426,7 @@ def add_parser(sub) -> None:
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
-    p.add_argument("--sync", action="store_true"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
+    p.add_argument("--sync", action="store_true"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 
 
 def _cmd(a) -> None:
