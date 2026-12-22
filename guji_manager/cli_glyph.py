@@ -179,7 +179,8 @@ def cmd_corpus(args) -> None:
         from ._cv import ops_model_blobs as mb
         if args.action == "registry":
             from ._cv import core_corpus_files as cf
-            cli_v2._out(cf.build_registry())
+            from .cli_model import rewrite_registry
+            cli_v2._out(rewrite_registry(cf.build_registry, args))
         elif args.action == "upload":
             from .ops import model_upload
             try:
@@ -451,6 +452,7 @@ def add_parser(sub) -> None:
                                       "build-base 出底库／init 新书钉最新底库／pin 追加册的钉子账（分层版本）")
     p.add_argument("action", choices=["build", "verify", "list", "build-base", "init", "pin", "release", "upload", "fetch",
                                       "registry"])
+    p.add_argument("--drop-missing", action="store_true", help="registry：真要从表里删本机缺的已登记条目才加（缺省保留旧条目并报错）")
     p.add_argument("--version", type=int, default=None, help="build：指定版本号（缺省最大号+1）；verify：缺省最新")
     p.add_argument("--note", default="", help="build／build-base：写进清单的备注")
     p.add_argument("--base", default=None,
