@@ -150,3 +150,16 @@ def test_stamp_voted_uses_latest_ballot_not_after_event():
     evs = [{"id": "e", "u": 9, "ts": "2026-12-22T12:20:43Z", "voter": "K"}, {"id": "f", "u": 9, "ts": "2026-12-22T12:20:43Z", "voter": "Z"}]
     S._stamp_voted(c, "w", evs)
     assert evs[0]["voted_ts"] == "2026-12-05T01:41:22Z" and "voted_ts" not in evs[1]
+
+
+def test_recheck_kept_open_when_original_ballot_not_found_and_counted():
+    it = _it("r", 9, "5:1:1", recheck=True, at="2026-12-22T11:20:00Z")
+    st = {}
+    ev = {**_ev("web", 9, "046:5:1:1", "2026-12-22T12:20:43Z"), "voter": "K"}          # 有投票人、没找到原始读者票：不能证明是新票
+    assert S.plan([it], [ev], stats=st) == [] and st["no_ballot_kept"] == 1
+    assert S.plan([_it("r2", 9, "5:1:1", recheck=False)], [ev])                          # 非复审单照关
+
+
+def test_stamp_voted_ignores_volume_spelling_038_vs_38():
+    """配票按 (u, 投票人)，册号写法（读者票 038／落字行 38）不参与比较；key 里的册段只在 key_is_cell 里归一。"""
+    assert S.key_is_cell("38:113:6:8", "038", "113:6:8") and S.key_is_cell("038:113:6:8", "38", "113:6:8")
