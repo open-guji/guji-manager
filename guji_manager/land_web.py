@@ -33,6 +33,7 @@ from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
 from .voter import is_member, is_owner_by, may_land, voter_by, voter_tag
+from .feedback.web_votes import vote_char
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
 # 本人匿名号 → 人裁 by：名单在仓外，见 owner_ids
@@ -342,8 +343,9 @@ def latest_votes(rows: list[dict]) -> list[dict]:
 
 def vote_payload(v: dict) -> dict:
     from .feedback.web_votes import payload_of
+    from .feedback.web_votes import vote_char
     from .feedback.web_votes import vote_worn
-    return payload_of(v.get("choice") or "char", v.get("char") or "", v.get("alt") or "", v.get("unk") or "", vote_worn(v)) or {}
+    return payload_of(v.get("choice") or "char", vote_char(v), v.get("alt") or "", v.get("unk") or "", vote_worn(v)) or {}
 
 
 def is_reader_vote(v: dict) -> bool:
@@ -395,7 +397,7 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
     （u 只在册内唯一，票的册段与 u 对不上＝跨册串号，GM2 12-06 总结可提升②）；该册没读到账的不核。"""
     if v.get("choice") not in FAST_CHOICES + NOCHAR_CHOICES:
         return f"档 {v.get('choice')}（快道不收）"
-    if v.get("choice") in FAST_CHOICES and len(v.get("char") or "") != 1:
+    if v.get("choice") in FAST_CHOICES and len(vote_char(v)) != 1:
         return "票上没有一个字"
     if not may_land(v):
         return f"读者票（role={v.get('role')}，不自动落字，等 editor 确认）"

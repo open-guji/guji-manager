@@ -530,3 +530,18 @@ def test_reader_vote_by_owner_himself_still_lands():
     assert L.reader_vs_owner({**base, "voter": "someone", "_by": "member:" + next(iter(OWNER_MEMBER_CODES))}, owner) is None
     assert L.reader_vs_owner({**base, "voter": "someone", "_by": "sheldon"}, owner) is None
     assert L.reader_vs_owner({**base, "voter": "KPMPK8HX"}, owner)                      # 别的会员的读者票照拦
+
+
+def test_machine_picked_cut_vote_char_not_counted():
+    """CV0 12-22：切坏档带 pick_src=machine 的票只当切坏，字（页面机器字）不算；cand／alt／custom 照旧落字。"""
+    from guji_manager.feedback.web_votes import vote_char
+    from guji_manager.land_web import classify, vote_payload
+    base = {"choice": "cut", "char": "古", "pick_src": "machine"}
+    assert vote_char(base) == ""
+    assert vote_payload(base) == {"v": "seg_defect", "quality": "truncated"}
+    assert classify(base, "03", set(), None, None) == "票上没有一个字"
+    for src in ("cand", "alt", "custom", None):
+        v = {"choice": "cut", "char": "古", "pick_src": src}
+        assert vote_char(v) == "古"
+        assert vote_payload(v)["shape"] == "古"
+    assert vote_char({"choice": "char", "char": "古", "pick_src": "machine"}) == "古"     # 选字档不受影响
