@@ -1,0 +1,1 @@
+- pair-events／char_review ingest：unit=cell 事件的 book 取格键首段（刻例 id 的 v2: 前缀不算）；命令行 --book（或 result.book）与键首段不一致整批报错、一次列全，提示该填册号而不是书 ID（CV0 12-22：康熙线传了书 ID 988mhdsvsz，写出 36 行 book 与 cellKey 首段不一致；Worker 将加同口径校验 guji-workspace-data#261）。新增 guji_manager/book_key.py。其余写事件入口（glyph_audit_ai、keep_human、ctx_ruling、majority、ruling_anchor、swap/rulings_migrate）本来就取键首段或行内 book，没有照抄命令行 --book。

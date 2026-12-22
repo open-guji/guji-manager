@@ -15,7 +15,7 @@
   cp-items   --groups groups.json --cache DIR --out items.jsonl   按组看图的 groups.json → 码位定夺页 items
   unconfirmed --items items.jsonl --results DIR   列出还没确认的项（逐项文档里没有、也没翻过去的）
   closeout-sum --results DIR                  收口单：各去向的格数合计
-  pair-events TYPE --items X.items.json --results DIR --book B --out events.jsonl [--apply --batch 批名 --reviewer 名]
+  pair-events TYPE --items X.items.json --results DIR --book 册号（不是书 ID；与键首段不一致会报错）--out events.jsonl [--apply --batch 批名 --reviewer 名]
                                             形近字对比卡（near_pair）/库内刻例审阅卡（lib_audit）结果 → relabel/evict/near_form/ok/confirm 事件；
                                             lib_audit 翻过的页上没点的刻例出 ok（--no-ok 关）；撤库保留字（evict_keep）单列
                                             <out>.keep_human.jsonl，--apply 时自动跑 keep-human（人裁不作废；--no-keep-human 关）；

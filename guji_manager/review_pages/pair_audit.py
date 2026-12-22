@@ -92,6 +92,8 @@ def lib_audit_decisions(items: list[dict], docs: list[dict], *, with_ok: bool = 
 def to_specs(decisions: list[dict], book: str, source: str) -> list[dict]:
     """逐格决定 → 事件说明（kind/key/book/payload），不依赖 cv，可直接写 jsonl 复核。
     定的字等于库里现标的字：不出事件（只是认同）。"""
+    from ..book_key import check_books
+    check_books([r.get("id") for r in decisions], book)       # --book 与键首段不一致：整批报错（book 取键首段，不收书 ID）
     specs = []
     for r in decisions:
         st = r["status"]
