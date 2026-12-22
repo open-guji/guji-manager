@@ -67,9 +67,20 @@ def test_withdraw_rate_and_ai_gap_adapter():
     arc = [{"level": "ai", "kind": "confirm", "extra": {"batch": "Q"}}] * 70
     r = M.withdraw_rate("w", rows, arc, TS)[0]
     assert r["n"] == 76 and round(r["value"], 3) == round(70 / 76, 3)
-    gap = {"88": {"vols": {"1": {"gaps": [{"batch": "B"}] * 3, "landed_ids": ["evt_B_000001", "evt_B_000002"]}}}}
-    a = M.ai_gap_adapter(gap, TS)
+    gap = {"88": {"vols": {"1": {"gaps": [{"batch": "B", "late": False, "ts": "2026-12-10T00:00:00Z"}] * 3, "landed_ids": ["evt_B_000001", "evt_B_000002"]}}}}
+    a = M.ai_gap_adapter(gap, TS, NOW)
     assert a[0]["value"] == 0.6 and a[0]["window"] == "batch:B"
+
+
+def test_pending_vs_real_gap_and_hold():
+    gaps = [{"batch": "K", "late": True, "ts": "2026-12-21T12:00:00Z"}] * 6 + [{"batch": "K", "late": True, "ts": "2026-12-10T12:00:00Z"}] * 2 + [{"batch": "K", "late": False, "ts": "2026-12-10T12:00:00Z"}]
+    d = {"988mhdsvsz": {"vols": {"4": {"gaps": gaps, "landed_ids": ["evt_K_000001"] * 1}}}}
+    out = M.ai_gap_adapter(d, TS, NOW)
+    tag = lambda sfx: [r for r in out if r["tag"].endswith(sfx) and r["window"] == "all"][0]
+    assert tag("LAND_GAP_RATE")["detail"]["real_gap"] == 1 and tag("LAND_GAP_RATE")["value"] == 0.1      # 1/10：待落 8 不算漏
+    assert tag("LAND_PENDING_COUNT")["value"] == 8 and tag("LAND_PENDING_STALE")["value"] == 2      # 超 3 天的 2 格
+    held = M.ai_gap_adapter(d, TS, NOW, hold_ws={"988mhdsvsz"})
+    assert not [r for r in held if r["tag"].endswith(".LAND_GAP_RATE")] and [r for r in held if r["tag"].endswith("LAND_GAP_RATE_HELD")]
 
 
 def test_bench_age_mixed_formats_and_missing_book():

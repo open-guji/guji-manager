@@ -8,7 +8,7 @@ STATION：GM3A 放行质量、GM3L 落地、GM3W 撤回、GM3C 配置、BENCH �
 - RELEASE_OUT_OF_CAND_RATE：AI 放行字不在（本格候选∪机器首选∪整理本）的格 ÷ 带候选信息的 AI 放行格（行里没 cand/machine/ref 的不计，数进 detail.no_ctx）
 - CARVE_PAIR_HIT_RATE：放行字与（候选/机器首选/整理本里另一字）互为刻形字对的格 ÷ 同分母
 - AI_CONSUMED_NULL：level=ai、kind=confirm 且 consumed 为空、入库超过 1 小时的行数
-- LAND_GAP_RATE：已放行但 book-text 现字≠放行字、且无更高优先级裁定覆盖的格 ÷ 放行格（需 --landed 索引；可跳过已登记「暂缓落册」的批）
+- LAND_GAP_RATE：真漏（放行早于该册上次按包落字、book-text 现字≠放行字、无更高优先级裁定覆盖）÷ 放行格；晚于上次落字的是「待落」，另报 LAND_PENDING_COUNT／LAND_PENDING_STALE（超 3 天）；暂缓批改报 *_HELD（需 --landed 或 --ai-gap）
 - WITHDRAW_RATE：撤回档案里的行 ÷（现存放行行＋撤回档案行），按批；需 --void-archive
 - BENCH.AGE_DAYS：门禁结果年龄（scada gates.json），分 3a／decide／cut 类，按书给最新一次年龄
 """
@@ -162,27 +162,55 @@ def withdraw_rate(ws: str, rows: list[dict], archived: list[dict], ts: str) -> l
     return out
 
 
-def ai_gap_adapter(ai_gap: dict, ts: str) -> list[dict]:
-    """GM2 ai-gap all.json（按册 gaps 明细）→ 各书、各批落地漏落率。gap 明细带 batch；landed_ids 的批名从事件 id 解析。"""
+def ai_gap_adapter(ai_gap: dict, ts: str, now: datetime | None = None, hold_ws: set[str] = frozenset(),
+                   hold_batches: set[str] = frozenset(), pending_days: float = 3.0) -> list[dict]:
+    """GM2 ai-gap all.json（按册 gaps 明细）→ 各书、各批落地漏落。
+
+    gap 明细的 late 标记：late=True＝放行事件晚于该册上次按包落字（swap_ts）＝**待落**（正常等待，下次落字会带上），
+    late=False＝放行在上次落字之前仍没进 book-text＝**真漏**。
+    - LAND_GAP_RATE（告警只看它）＝真漏 ÷（已落＋真漏＋待落）
+    - LAND_PENDING_COUNT＝待落格数；LAND_PENDING_STALE＝待落且放行已超过 pending_days 天的格数（等太久，也告警）
+    暂缓（hold_ws 整本／hold_batches 批名）的行改写 LAND_GAP_RATE_HELD，不进告警。整本暂缓是临时豁免（三史 12-22，等 WYG 给批名清单）。
+    """
     import re
     out = []
     for ws, x in ai_gap.items():
-        gap = collections.Counter()
+        real, pend, stale = collections.Counter(), collections.Counter(), collections.Counter()
         landed = collections.Counter()
         for y in x["vols"].values():
             for g in y.get("gaps", []):
-                gap[g.get("batch", "")] += 1
+                b = g.get("batch", "")
+                if g.get("late"):
+                    pend[b] += 1
+                    try:
+                        age = ((now or datetime.now(timezone.utc)) - datetime.fromisoformat(str(g["ts"]).replace("Z", "+00:00"))).total_seconds() / 86400
+                    except (KeyError, ValueError):
+                        age = 0
+                    if age > pending_days:
+                        stale[b] += 1
+                else:
+                    real[b] += 1
             for i in y.get("landed_ids", []):
                 m = re.match(r"evt_(.+)_\d+(~u)?$", i)
                 landed[m.group(1) if m else i] += 1
-        tg = sum(gap.values())
-        tn = tg + sum(landed.values())
-        for b in sorted(set(gap) | set(landed)):
-            n = gap[b] + landed[b]
-            if gap[b]:
-                out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", round(gap[b] / n, 4), n, f"batch:{b}", "ratio", {"batch": b, "gap": gap[b]}, src=SRC + "+gm2_ai_gap"))
-        if tn:
-            out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", round(tg / tn, 4), tn, "all", "ratio", {"gap": tg}, src=SRC + "+gm2_ai_gap"))
+        src = SRC + "+gm2_ai_gap"
+
+        def sig(b, base):
+            return base + "_HELD" if (ws in hold_ws or b in hold_batches) else base
+
+        tot = collections.Counter()
+        for b in sorted(set(real) | set(pend) | set(landed)):
+            n = real[b] + pend[b] + landed[b]
+            held = ws in hold_ws or b in hold_batches
+            if real[b] or pend[b]:
+                out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.{sig(b, 'LAND_GAP_RATE')}", round(real[b] / n, 4), n, f"batch:{b}", "ratio",
+                                {"batch": b, "real_gap": real[b], "pending": pend[b], "pending_stale": stale[b], "hold": held}, src=src))
+            if not held:
+                tot.update(real=real[b], pend=pend[b], stale=stale[b], n=n)
+        if tot["n"]:
+            out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", round(tot["real"] / tot["n"], 4), tot["n"], "all", "ratio", {"real_gap": tot["real"], "pending": tot["pend"]}, src=src))
+            out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_PENDING_COUNT", tot["pend"], tot["n"], "all", "count", {}, src=src))
+            out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_PENDING_STALE", tot["stale"], tot["n"], "all", "count", {"days": pending_days}, src=src))
     return out
 
 
@@ -222,6 +250,7 @@ def main(argv=None) -> int:
     ap.add_argument("--carve-tsv", help="刻形字对表 tsv（列 a、b）；缺省不出刻形行，只出 CARVE_TABLE_ROWS=-1")
     ap.add_argument("--landed", help="落地索引 json：{\"<册>|<u>\": 现字}")
     ap.add_argument("--hold-batch", action="append", default=[], help="登记暂缓落册的批名，不算漏落（可多次）")
+    ap.add_argument("--hold-ws", action="append", default=[], help="整本暂缓落册（临时豁免；批名清单到手后改用 --hold-batch）")
     ap.add_argument("--void-archive", help="撤回档案 jsonl")
     ap.add_argument("--ai-gap", help="GM2 ai-gap all.json（按册漏落明细）")
     ap.add_argument("--gates", help="scada gates.json")
@@ -251,7 +280,7 @@ def main(argv=None) -> int:
             arc = [json.loads(x) for x in Path(a.void_archive).read_text(encoding="utf-8").splitlines() if x.strip()]
             out += withdraw_rate(a.ws, rows, arc, ts)
     if a.ai_gap:
-        out += ai_gap_adapter(json.loads(Path(a.ai_gap).read_text(encoding="utf-8")), ts)
+        out += ai_gap_adapter(json.loads(Path(a.ai_gap).read_text(encoding="utf-8")), ts, now, set(a.hold_ws), set(a.hold_batch))
     if a.gates:
         act = {x for x in (a.active or "").split(",") if x}
         out += bench_age(json.loads(Path(a.gates).read_text(encoding="utf-8")), now, ts, act or None)
