@@ -64,6 +64,8 @@ class ConsumeResult:
     superseded: int = 0        # glyphdb_admit：库里这一格已是更晚的人裁，旧票不再覆盖（非错误）
     withdrawn: int = 0         # glyphdb_admit：更晚的人裁判切坏／非字／破损，撤掉库里旧的人裁刻例
     borrowed_clash: int = 0    # glyphdb_admit／回库重放：格号与借来的别书刻例同号（如两书都有 01 册），不取图、不进库（GM2 11-28）
+    table_hold: int = 0        # glyphdb_admit：表格格（col≥100000）人裁挂起，不进字形库（书文照常落；事件原样在库，要补入库时重放）
+    table_hold_keys: list[str] = None   # type: ignore[assignment]
     alt_cut: int = 0           # glyphdb_admit：临时闸（GM2 12-22）——备选切法的列，裁决不进字形库（照常落书文），计数
     alt_cut_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键（清单）
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
@@ -75,6 +77,8 @@ class ConsumeResult:
     def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
+        if self.table_hold_keys is None:
+            self.table_hold_keys = []
         if self.alt_cut_keys is None:
             self.alt_cut_keys = []
         if self.frame_heavy_keys is None:
@@ -89,7 +93,7 @@ class ConsumeResult:
                 "updated": self.updated, "skipped": self.skipped, "no_lib": self.no_lib,
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
-                "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
+                "table_hold": self.table_hold, "table_hold_keys": self.table_hold_keys, "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
@@ -748,6 +752,14 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         except Exception as exc:
             res.errors.append(f"{e.target.key}: 键解析不了（{exc}）")
             res.skipped += 1
+            continue
+        from ..table_cols import is_table_col
+        if is_table_col(int(col)):
+            # 表格格（col≥100000）人裁先不进字形库（CV4/GM2 12-22）：表格格的字形库用法没定（线残段、一两笔字易错配），
+            # 人裁照常落书文、事件原样留在库里，定了出路后重放（glyph-db rebuild／重消费）即可补入库
+            res.table_hold += 1
+            res.no_lib += 1
+            res.table_hold_keys.append(e.target.key)
             continue
         from .._cv import resolve_patch_key
         rkey = resolve_patch_key(book, ckey)
