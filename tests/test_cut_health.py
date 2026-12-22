@@ -147,3 +147,23 @@ def test_flip_head_in_catches_clipped_first_cell(tmp_path):
     new = _vol(tmp_path, "n", [(168, [newc], 120.0)])
     r = CH.flip_vol(old, new)
     assert "HEAD_IN" in r["rows"][0]["tags"] and r["rows"][0]["tier"] == "A"
+
+
+def test_merge_suspects(tmp_path):
+    def col_with(k, n, tall_at=None, r=2.0):
+        cells, y = [], 0.0
+        for i in range(n):
+            h = 100.0 * (r if i == tall_at else 1.0)
+            cells.append(_cell(i + 1, y, y + h))
+            y += h
+        return {"col": k, "period": 100.0, "cells": cells, "error": None, "flags": []}
+    cols = [col_with(1, 20, tall_at=5), col_with(2, 20, tall_at=7, r=1.5), col_with(3, 12, tall_at=3), col_with(4, 20)]
+    v = _vol(tmp_path, "01", [(1, cols, 100.0)])
+    sc = CH.scan_vol(v)
+    ms = sc["detail"]["merge_suspects"]
+    assert [(x["col"], x["slot"], x["tier"]) for x in ms] == [(1, 6, "STRONG"), (2, 8, "WEAK")]   # 12 格短列不看
+    assert sc["metrics"]["MERGE_SUSPECT_STRONG"] == 1 and sc["metrics"]["MERGE_SUSPECT_CELLS"] == 2
+    ls = {x["tag"].split(".")[-1]: x for x in CH.metric_lines("B", "01", sc, "2026-12-22T00:00:00Z")}
+    assert ls["MERGE_SUSPECT_STRONG"]["detail"]["cells"] == ["1:1:6@2.0"] and ls["MERGE_SUSPECT_STRONG"]["detail"]["status"] == "UNCERTAIN"
+    miss = CH.scan_vol(tmp_path / "nope")
+    assert miss["metrics"]["MERGE_SUSPECT_STRONG"] is None

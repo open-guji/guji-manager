@@ -45,13 +45,15 @@ def _run(args) -> int:
         return 2 if (s["new_nocols_pages"] or s["new_err_cols"] or s["char_lost"]) else (1 if s["flip_cols"] else 0)
     declared = {int(x) for x in args.declared.split(",")} if args.declared else set()
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    worst, lines = 0, []
+    worst, lines, tsv = 0, [], ["册\t页\t列\t格\tr\t档\t列内字格"]
     for d in args.dirs:
         vd = Path(d)
         sc = CH.scan_vol(vd, declared)
         if not sc["metrics"]["N_PAGES"]:
             print(f"✗ {vd}：没有 row_segment 产物（目录不对或没取包）", file=sys.stderr)
             return 3
+        tsv += [f"{vd.name}\t{x['page']}\t{x['col']}\t{x['slot']}\t{x['r']}\t{x['tier']}\t{x['n_cells']}"
+               for x in sorted(sc["detail"]["merge_suspects"], key=lambda x: -x["r"])]
         ev = CH.evaluate(sc["metrics"])
         bad = {k: v for k, v in ev.items() if v in ("WARN", "BLOCK", "MISSING")}
         print(f"{vd}: {sc['metrics']['N_PAGES']} 页 {sc['metrics']['N_COLS']} 列  " +
@@ -61,6 +63,8 @@ def _run(args) -> int:
         elif bad:
             worst = max(worst, 1)
         lines += CH.metric_lines(args.book_id or vd.parent.name, vd.name, sc, ts, window=args.window or "vol")
+    if args.tsv:        # 扫描模式的 --tsv：并格嫌疑格清单（逐格看图用）
+        Path(args.tsv).write_text("\n".join(tsv) + "\n", encoding="utf-8")
     if args.jsonl:
         Path(args.jsonl).write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
     return worst
@@ -75,7 +79,7 @@ def add_parser(sub) -> None:
     p.add_argument("--book-id", help="metrics tag 里的 book_id（缺省取册目录的上一级名）")
     p.add_argument("--declared", help="册配置 page_kinds 声明过的页，逗号分隔（不进 P 低／无列页统计）")
     p.add_argument("--jsonl", help="写 GM3 §5.2 格式 metrics jsonl")
-    p.add_argument("--tsv", help="--flip：写翻转明细")
+    p.add_argument("--tsv", help="--flip：写翻转明细；扫描模式写并格嫌疑格清单")
     p.add_argument("--window", help="--jsonl：window 字段，契约写法 pack:<包标签>（缺省 vol）")
     p.add_argument("--old-tag", help="--flip --jsonl：旧版本标签（window 用），缺省取旧包上级目录名")
     p.add_argument("--new-tag", help="--flip --jsonl：新版本标签")

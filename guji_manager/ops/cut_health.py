@@ -22,6 +22,10 @@ END_IN = 0.15   # 暂定：后汉书01 2 例真事故＋脉经 1716 列里 17 �
 LOW_RATIO = 0.92        # P < 册中位×0.92 为低周期页
 BODY_MIN = 5            # ZERO_CELL_COLS：同页别处至少 5 个字才算「有正文」
 MIN_N = 20              # 样本数小于它的册置 UNCERTAIN
+# 并格（两字切进一格）：字格高 ÷ 同列字格高中位。只看 kind=char；列内字格 <13 的列不看（短列／大字列误报：≤12 格查准 0.15）。
+MERGE_R_WEAK = 1.38     # 暂定：脉经 6 册金标孤立并格 51 个，r≥1.38 召回 0.55–0.69／查准 0.46–0.59
+MERGE_R_STRONG = 1.8    # 暂定：SGW／三国志／后汉书／汉书 349 个高格逐格标签，r≥1.8 查准 0.83–0.90
+MERGE_MIN_CELLS = 13
 
 # (WARN, BLOCK)；None＝不设。依据：报告 §4.3／§5g（103 册的册间 p90／p95）；「暂定」＝没有用事故回放过
 THRESHOLDS = {
@@ -39,6 +43,9 @@ THRESHOLDS = {
     "TALL_COL_RATE":     (0.04, 0.07),
     "SHORT_COL_RATE":    (0.022, 0.026),    # 暂定（册间 p90=2.33%、p95=3.28%，现线偏紧，要回放）
     "TAIL_TALL_RATE":    (0.0125, 0.023),
+    # 并格：STRONG 每个都值得看图（查准 0.8+），WARN＝有一个就提醒；CELLS 只报数不设线（查准随书页型差异大：脉经 0.5、后汉书律曆志大字页 0.2）
+    "MERGE_SUSPECT_STRONG": (1, None),
+    "MERGE_SUSPECT_CELLS": (None, None),
 }
 
 
@@ -85,6 +92,28 @@ def _cells_of(j: dict, col) -> list:
         if c.get("col") == col:
             return c.get("cells") or []
     return []
+
+
+def merge_suspects(pages: dict[int, dict], t_weak: float = MERGE_R_WEAK, t_strong: float = MERGE_R_STRONG,
+                   min_cells: int = MERGE_MIN_CELLS) -> list[dict]:
+    """并格嫌疑格：字格高 ÷ 同列字格高中位 ≥ t_weak，列内字格 ≥ min_cells。只用包里的 y0/y1，不看图。
+    整列都偏高（列周期错）的列会中位数同步抬高，不在这里抓（归周期／TALL_COL_RATE）。"""
+    out = []
+    for p, j in sorted(pages.items()):
+        for c in _cols(j):
+            ch = [x for x in (c.get("cells") or []) if x.get("kind") == "char" and x.get("sub") is None]
+            if len(ch) < min_cells:
+                continue
+            hs = [x["y1"] - x["y0"] for x in ch]
+            med = statistics.median(hs)
+            if med <= 0:
+                continue
+            for x, h in zip(ch, hs):
+                r = h / med
+                if r >= t_weak:
+                    out.append({"page": p, "col": c.get("col"), "slot": x.get("slot"), "r": round(r, 2),
+                                "tier": "STRONG" if r >= t_strong else "WEAK", "n_cells": len(ch)})
+    return out
 
 
 def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
@@ -146,6 +175,7 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
                   [len(_cells_of(pages[p], k)) for k in ps["n_by_col"]]) and ps["ptype"] in (None, "body", "standard")]
     missing = [] if gates else ["border_detect_gate"]     # 没有闸文件就不知道页型：ZERO_CELL_PAGES 记缺失
     ncols = len(rows)
+    msus = merge_suspects(pages)
     m = {
         "N_PAGES": len(pages), "N_COLS": ncols,
         "PAGE_P_FLOOR": len(floor_pages),
@@ -158,10 +188,12 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
         "SHORT_COL_RATE": (sum(1 for r in rows if r["n_short"]) / ncols) if ncols else None,
         "TAIL_TALL_RATE": (sum(1 for r in rows if r["tail_tall"]) / ncols) if ncols else None,
         "UGRID_REPAIR_RATE": (sum(1 for r in rows if r["uniform_grid"]) / ncols) if ncols else None,
+        "MERGE_SUSPECT_STRONG": sum(1 for x in msus if x["tier"] == "STRONG"),
+        "MERGE_SUSPECT_CELLS": len(msus),
     }
     detail = {"zero_cell_pages": zero_pages, "floor_pages": floor_pages, "low_pages": low_pages, "nocols_pages": nocols,
               "dpfail": [(r["page"], r["col"]) for r in dpf], "dpfail_pages3": dpf3,
-              "zero_cell_cols": zero_cols}
+              "zero_cell_cols": zero_cols, "merge_suspects": msus}
     return {"cols": rows, "metrics": m, "detail": detail, "median_period": med, "missing": missing}
 
 
@@ -202,8 +234,18 @@ def metric_lines(book_id: str, vol: str, scan: dict, ts: str, src: str = "cut-he
             continue
         out.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{k}", "value": round(v, 5) if isinstance(v, float) else v,
                     "n": n, "window": window, "unit": unit, "quality": "UNCERTAIN" if n < MIN_N else "GOOD",
-                    "src": src, "detail": {"status": ev.get(k)}})
+                    "src": src, "detail": _detail(k, ev, scan)})
     return out
+
+
+def _detail(k: str, ev: dict, scan: dict) -> dict:
+    d = {"status": ev.get(k)}
+    if k.startswith("MERGE_SUSPECT"):    # 给 SCADA 工单直接带位置：<页>:<列>:<格>（最多 20 个，按 r 大到小）
+        ms = (scan.get("detail") or {}).get("merge_suspects") or []
+        if k.endswith("STRONG"):
+            ms = [x for x in ms if x["tier"] == "STRONG"]
+        d["cells"] = [f"{x['page']}:{x['col']}:{x['slot']}@{x['r']}" for x in sorted(ms, key=lambda x: -x["r"])[:20]]
+    return d
 
 
 def missing_line(book_id: str, vol: str, ts: str, why: str, src: str = "cut-health", window: str = "vol") -> dict:
