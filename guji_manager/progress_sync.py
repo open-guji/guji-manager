@@ -101,6 +101,29 @@ def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
     return out
 
 
+ALERT_REL, ALERT_ABS = 0.10, 50
+
+
+def pending_alerts(stale_lists: list[dict], rel: float = ALERT_REL, absn: int = ALERT_ABS) -> list[dict]:
+    """看板待审数与条目表现算 open 数对不上的册：差 > absn 格且差 > rel×较大者才算（只告警，不写）。"""
+    out = []
+    for s in stale_lists:
+        a, b = int(s.get("board") or 0), int(s.get("open") or 0)
+        d = abs(a - b)
+        if d > absn and d > rel * max(a, b):
+            out.append({"book": s["book"], "vol": s["vol"], "board": a, "live": b, "diff": d, "board_at": s.get("board_at")})
+    return sorted(out, key=lambda x: -x["diff"])
+
+
+def board_refreshed_at(conn) -> str | None:
+    """看板待审数最后一次被写的时间（field_meta.pending_review.at 的最大值）；读不到 None。"""
+    try:
+        r = conn.execute("SELECT max(json_extract(field_meta, '$.pending_review.at')) FROM progress.volume").fetchone()
+        return str(r[0]) if r and r[0] else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def vol_match(vol: str, want: list[str] | None) -> bool:
     """--vol 过滤：按数值认（`--vol 86` 对看板 `86`／`086`），非数字册号原样比。"""
     return not want or vol_key(vol) in {vol_key(w) for w in want}
@@ -426,6 +449,15 @@ def run(books: list[str] | None, fix: bool, packs: bool = True, pending_only: bo
     n = sum(len(v) for v in stale.values()) + len(recs) + len(checked)
     print(f"落后：线上单 {len(stale['lists'])} 册、包口径 {len(stale['packs'])} 册、迭代轮次 {len(stale['rounds'])} 轮、"
           f"顶层列 {len(stale['fill'])} 册、局部页包重数 {len(recs)} 册（查过无事 {len(checked)} 册）")
+    full_lists = stale["lists"]
+    alerts = pending_alerts(full_lists)
+    if alerts:
+        with connect() as _c:
+            ref = board_refreshed_at(_c)
+        print(f"WARN 看板待审数与现算对不上的 {len(alerts)} 册（差 >{ALERT_ABS} 格且 >{int(ALERT_REL * 100)}%），"
+              f"看板待审数最后刷新 {ref or '（读不到）'}；只告警，不改数据（刷新：progress-sync --fix --pending-only）")
+        for a in alerts[:15]:
+            print(f"  WARN {a['book']}/{a['vol']} 看板 {a['board']} 现算 {a['live']} 差 {a['diff']}（看板条目时间 {a['board_at']}）")
     for kind in ("lists", "packs", "rounds", "fill"):
         for s in stale[kind][:30]:
             print(f"  [{kind}] {json.dumps(s, ensure_ascii=False)}")
