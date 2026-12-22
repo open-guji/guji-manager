@@ -19,6 +19,12 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.63] - 测试中
+
+> 发版说明（GM2）：PATCH。WYG 要的 seg check 卷首题列不查 JZFLAT（291cac5）；并带上 dev 上的标注层 parts（b96d18a，spec 11 方案 A：不连续的 fid 框写成一条带 parts，schema 同步，无 changelog 片段，此处补记）。
+- PATCH（12-22，标注层）：标注层导出把不连续的 fid 框写成一条带 `parts` 的标注（guji-format spec 11 方案 A，schema 副本同步 parts），合并按各片算覆盖。
+- PATCH（12-22，汉书02线）：`seg_check.jz_geo_rows` 卷首题列（row_segment 列 flags 含 `cover_tpl`）不查 JZFLAT：cover_tpl_dp 一字一格，字块被印章噪点连宽不是夹注并格；整册 P1 轮检误挡汉书38:2:2。同页非题列照查（测试 test_jz_geo_rows_skips_cover_tpl_column）。
+
 ## [0.8.62] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。标注层导出认 cv `in_frame.pgedge`，把跨页续框合成一个标注（cv ≥ v0.12.9）。
