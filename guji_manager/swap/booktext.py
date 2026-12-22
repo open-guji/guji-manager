@@ -1600,6 +1600,25 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         prot_old = {a: c for a, c in prot_old.items() if a not in skip}
         notes.append(f"不出正文的页上人裁／手改 {len(skip)} 格随页离开文本（人裁事件不动）：{sorted(skip)[:8]}")
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
+    stacked_kept: list[str] = []
+    if merge:
+        # 叠格（账里 .1/.2 上下叠两字，KX 12-22 康熙 03:35:3:14）：新包在这格丢了叠格、并成一格，包字不落，保书文并列清单（不让整册停）
+        try:
+            from ..cell_ref import _ledger
+            _led = _ledger(bk)
+            st_u = {u for lab, u in (_led.current().items() if _led is not None and _led.exists else ())
+                    if re.search(r"\.\d+$", lab)}
+        except Exception:  # noqa: BLE001
+            st_u = set()
+        if st_u:
+            ochars = {a: x for a, x in _chars(old["char"])}
+            for r in rows:
+                o, n = r.get("old"), r.get("new")
+                if o and n and n not in prot_new and ochars.get(o, {}).get("u") in st_u:
+                    prot_new[n] = ochars[o].get("c")
+                    stacked_kept.append(f"{o}「{ochars[o].get('c')}」(u{ochars[o].get('u')})")
+        if stacked_kept:
+            notes.append(f"叠格（账里 .1/.2）在新包是一格：包字不落，保书文 {len(stacked_kept)} 格，请 CV0／CV2 查切分原因：" + "；".join(stacked_kept[:12]))
     seats = blank_seat_cells(new_cord)
     hold_report: dict = {}
     # 没给书 ID（ws_id）读不了逐格裁定＝没有保护：同「读不到」一样不换（12-22 总管：版本里没有这套保护就不实换）
