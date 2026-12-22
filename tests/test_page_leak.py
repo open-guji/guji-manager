@@ -95,3 +95,14 @@ def test_table_page_misjudged_body_by_gate_is_excluded_by_hlines():
     imgs = {1: _text(seed=1), 2: _text(seed=2), 3: _text(seed=3), 4: _table()}
     got = PL.find_page_leaks({1: 150, 2: 160, 3: 155, 4: 0}, imgs.get, ptypes={1: "body", 2: "body", 3: "body", 4: "body"})
     assert got["block"] == []
+
+
+def test_rejected_columns_reports_zero_cell_columns_with_gate_error_on_busy_pages(tmp_path):
+    d = tmp_path / "13" / "char_decide"
+    d.mkdir(parents=True)
+    busy = [{"chars": [{"id": f"13:24:{c}:{i}", "char": "字", "admit": True} for i in range(1, 22)], "col": c} for c in (1, 2, 5, 6)]
+    bad = [{"chars": [], "col": c, "error": "未过交接闸: non_body_column：假竖线劈开的半列"} for c in (3, 4)]
+    (d / "p0024.json").write_text(json.dumps({"char_decide": {"columns": busy + bad}}), encoding="utf-8")
+    (d / "p0025.json").write_text(json.dumps({"char_decide": {"columns": bad}}), encoding="utf-8")    # 整页都是拒列：归整页那一路，不在这里报
+    got = PL.rejected_columns(tmp_path / "13")
+    assert [(x["页"], x["列"]) for x in got] == [(24, 3), (24, 4)]

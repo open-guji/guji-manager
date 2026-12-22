@@ -61,6 +61,30 @@ def page_ink(img) -> tuple[float, int]:
     return ink, n
 
 
+def rejected_columns(vol_dir: Path, min_page_cells: int = 60) -> list[dict]:
+    """整列被闸拒：decide 层某列 0 格且带 error（如 `non_body_column`「假竖线劈开的半列」），而该页别的列有格（≥ min_page_cells）。
+    汉书 13 册 24/26/32 页（律历志夹注页）就是这样整列丢字（12-22）；页级 0 格自检看不到，这里按列报。返回 [{页, 列, error}]。"""
+    from .products_io import decide_pages, layer_strict
+    import re
+    out: list[dict] = []
+    for f in decide_pages(vol_dir):
+        m = re.match(r"p(\d+)", f.stem)
+        if not m:
+            continue
+        try:
+            lay = layer_strict(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError, KeyError):
+            continue
+        cols = lay.get("columns") or []
+        total = sum(len(c.get("chars") or []) for c in cols)
+        if total < min_page_cells:
+            continue
+        for c in cols:
+            if not (c.get("chars") or []) and c.get("error") and "版心" not in str(c["error"]):   # 版心（书口）列本来就不切
+                out.append({"页": int(m.group(1)), "列": c.get("col"), "error": str(c["error"])[:60]})
+    return out
+
+
 def page_types(vol_dir: Path) -> dict[int, str]:
     """包里 border_detect_gate 的页型 {页: body／table／cover／roster…}；没有这层返回空表。"""
     import re
@@ -129,4 +153,6 @@ def find_page_leaks(counts: dict[int, int], get_image: Callable[[int], object | 
 
 
 def check_pack(vol_dir: Path, ws: str | Path, book_yaml: Path | None, nonbody: dict[str, str] | None) -> dict:
-    return find_page_leaks(page_cell_counts(vol_dir), raw_image_fn(ws, book_yaml), nonbody, ptypes=page_types(vol_dir))
+    r = find_page_leaks(page_cell_counts(vol_dir), raw_image_fn(ws, book_yaml), nonbody, ptypes=page_types(vol_dir))
+    r["rejected_cols"] = rejected_columns(vol_dir)
+    return r

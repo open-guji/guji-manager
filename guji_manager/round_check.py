@@ -945,6 +945,9 @@ def verdict_line(s: dict) -> str:
             + ((f"｜⚠半页漏切候选：" + "、".join(f"p{x['页']}（{x['格']} 格，同册中位 {x['中位格']}）" for x in pl["warn"][:12])
                 + ("…" if len(pl["warn"]) > 12 else "") + "——落册前看图")
                if (pl := s.get("page_leak")) and pl.get("warn") else "")
+            + ((f"｜⚠整列被闸拒 {len(rc)} 列（页:列 " + "、".join(f"{x['页']}:{x['列']}" for x in rc[:10]) + ("…" if len(rc) > 10 else "")
+                + "，含 non_body_column 假竖线劈列）——该列字整列没进文本，落册前看图")
+               if (rc := (s.get("page_leak") or {}).get("rejected_cols")) else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")
