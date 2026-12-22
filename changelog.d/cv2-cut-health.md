@@ -1,1 +1,0 @@
-- PATCH（12-22，CV2）：新增 `guji cut-health <包里的册目录…>`（只读 row_segment／border_detect_gate，不看图、不要 torch）：页周期贴搜索下界 70、P 低于册中位 8%、弹性 DP 无解列、无列页、n_cells＝0 的中间空洞列、高／矮格列率、列尾高格率，按 WARN／BLOCK 阈值判，`--jsonl` 出 GM3 §5.2 格式 metrics（tag `BOOK.<id>.<册>.CUT.<指标>`，n<20 → UNCERTAIN）；`--flip 旧 新`：新旧两份包逐页逐列逐格纵向 IoU（缺省 0.85）、字格数变、新增无列页、新增 0 格列。依据与样本数见 ai-team domain/CV/A22/数据驱动报告-2026-12-22.md §4.3。

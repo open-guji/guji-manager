@@ -1,7 +1,0 @@
-- PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics.py`（只读、不连库）：放行字不在候选率、刻形字对命中率、AI 行 consumed 为空数、book-text 落地漏落率、撤回率、基准年龄，输出 guji-scada 的 TVQ jsonl（tag 五段式，STATION=GM3A/GM3L/GM3W/GM3C/BENCH）。输入是本机文件（事件行用 `DecisionsClient.rows_page` 串行拉到本机；也认 GM2 ai-gap all.json、scada gates.json）；`tests/test_gm3_metrics.py` 用 057 榮／末写串、康熙户戸、脉经漏落、全唐文撤回等真例回测。说明见 ai-team domain/GM/GM3/数据驱动报告-2026-12-22.md 第五节。
-- PATCH（12-22，GM3）：`gm3_metrics.py` 的落地漏落把「待落」（放行晚于该册上次按包落字）与「真漏」分开：告警只看 LAND_GAP_RATE（真漏）和 LAND_PENDING_STALE（待落超 3 天）；`--hold-ws`／`--hold-batch` 暂缓批改报 *_HELD。
-- PATCH（12-22，GM3）：`gm3_metrics.py` 加 `--hold-file`（读 ai-team metrics/hold-batches.txt，批名可带 *）与 `--hold-since`；暂缓满 7 天报 HOLD_AGE_DAYS overdue，防止豁免变永久。
-- PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics_nightly.py` （由 Ops 服务器 systemd 每天 UTC 10:30 跑并推 ai-team；不用 GitHub workflow）：按 seq 增量串行拉各书 AI 放行事件，出当天指标 jsonl；总写文件、第一行 RUN_STATUS，失败退出码 1，不静默。`gm3_metrics` 的放行字不在候选率先按繁→简折叠比对（机器首选常是简体、AI 录正字，如 单→單 不算候选外）。
-- PATCH（12-22，GM3）：`gm3_metrics_nightly.py`：`--carve-tsv` 改为每书一张（`WS=路径`，不带 WS 的路径只给全唐文），没有表的书出 CARVE_TABLE_ROWS=−1、不出刻形命中率；同一天已有成功文件时，失败的重跑另存 `.failed.jsonl`、不覆盖；`--snapshot` 自动取活跃书。
-- PATCH（12-22，GM3）：`gm3_metrics` 刻形字对改和放行闸同一来源（`--carve-from-config`＝`collect.carve_pairs_env(book=ws)`：书层 ref_carved_pairs ∪ 书名 TSV）；`gm3_metrics_nightly` 每书先只读拉 config/book_defaults.yaml＋books/（约 4 秒）。读不到书层配置又没书名 TSV 才写无表。
-- PATCH（12-22，GM3）：`gm3_metrics` 对齐 CV0《接入契约》：读不到／无表／无门禁写 `value:null`（+`detail.nodata/nobase`，quality=UNCERTAIN），不再用 −1；基准年龄标签改 `BENCH.<READ|DEC|CUT>_AGE_D`（无门禁书 `BENCH.ANY_AGE_D`＝null）。
