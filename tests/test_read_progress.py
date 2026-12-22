@@ -16,3 +16,10 @@ def test_rows_keys_valid_and_sorted():
         assert r[0] == "96mid1ogzk" and r[1] == "01"
     assert [r[2] for r in rs] == ["read_3a", "read_3b", "read_final"]
     assert rs[1][4] == "触发格占比·jys"
+
+
+def test_rows_skip_unmeasured():
+    """分母为 0、缺产物的键（value 空、无文字）不写空行（CV3 12-22）。"""
+    stats = {("read_3a", "ref_disagree_rate"): S(value=None, unit="rate", text="", detail=None),
+             ("read_3a", "same_rate"): S(value=0.5, unit="rate", text="", detail=None)}
+    assert [r[3] for r in rows(stats, "99k3i35yww", "4")] == ["same_rate"]
