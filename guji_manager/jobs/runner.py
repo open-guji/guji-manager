@@ -298,6 +298,7 @@ class Job:
             e["GUJI_CACHE_DIR"] = str(_DOTCACHE / "guji-jobs-cache")
         if getattr(self, "allow_no_events", False):   # 新册中心库无 events 目录：当空事件照跑（12-09，Book 要）
             e["GUJI_ALLOW_NO_EVENTS"] = "1"
+        e.update(_ctx_env)                    # 文意 L2 编码器自检的结果（GUJI_CTX_ENCODER_DIR／GUJI_CV_L2_STRICT），单上 env 在下面可覆盖
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
         e.update(self.spec.get("env") or {})
         # GUJI_ALLOW_NO_EVENTS 只由执行方按「拉库后 events 目录真没有」自己放行（_allow_no_events_if_missing），
@@ -2455,6 +2456,7 @@ SKLEARN_PIN = os.environ.get("GUJI_JOBS_SKLEARN_PIN", "1.9.1")
 _ML_IMPORT = {"scikit-learn": "sklearn"}      # 包名（pip／元数据）与 import 名不同的：find_spec 要用 import 名，版本才用包名（0.8.0 用 find_spec("scikit-learn") 永远判缺，每轮重装）
 _ml_ok_at = 0.0
 _ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d」；没跑过／跳过为空
+_ctx_env: dict[str, str] = {}                 # 自检得出、要加进每个单子进程的环境变量（见 _encoder_gate）
 _ml_fail: tuple[float, str] | None = None     # (时间, 原因)：失败后 10 分钟内不再重试，直接复用这条原因，免得每个轮询周期都重跑安装
 ML_INSTALL_TIMEOUT_S = 600
 ML_RETRY_S = 600
@@ -2489,6 +2491,68 @@ def _run_bounded(cmd: list[str], timeout: int, env: dict | None = None) -> tuple
 
 def _find_uv() -> str | None:
     return shutil.which("uv") or next((str(x) for x in (Path.home() / ".local/bin/uv", Path("/usr/local/bin/uv")) if x.exists()), None)
+
+
+def _encoder_probe_src(name: str, rev: str, fix: bool) -> str:
+    """管线 venv 里试构造文意 L2 编码器（`open_guji_cv.groups.ctx_l2.Encoder`，ctx_l2 实际用的就是它）。
+    印最后一行：SKIP（这版 cv 没有该模块，不算失败）／OK／OK_DIR <目录>（fix 时：官方权重加载失败，改用 R2 safetensors 分片目录才行）／FAIL <原因>。
+    背景（12-22 CV0）：官方仓只有旧 .bin，torch≥2.6 默认 weights_only 读不了，ctx_l2 会整批悄悄弃权 abstain:no_encoder，
+    弃权后「否决放行」的通道也不起作用，文意组里本该拦的字可能被放；HF 缓存里有权重不等于能加载，所以自检要真构造一次。"""
+    return (
+        "import sys\n"
+        "try:\n"
+        " from open_guji_cv.groups import ctx_l2 as M\n"
+        "except Exception:\n"
+        " print('SKIP'); sys.exit(0)\n"
+        "NAME, REV, FIX = %r, %r, %r\n"
+        "def t(d=None):\n"
+        " try:\n"
+        "  M.Encoder(NAME, REV, local_dir=d) if d else M.Encoder(NAME, REV)\n"
+        "  return None\n"
+        " except Exception as e:\n"
+        "  return type(e).__name__ + ': ' + ' '.join(str(e).split())[:160]\n"
+        "e = t()\n"
+        "if e is None:\n"
+        " print('OK'); sys.exit(0)\n"
+        "if FIX:\n"
+        " d = None\n"
+        " try:\n"
+        "  from open_guji_cv.clustering import ctx_fill\n"
+        "  d = ctx_fill._local_dir()\n"
+        " except Exception as x:\n"
+        "  e += ' | 取分片失败 ' + type(x).__name__ + ': ' + ' '.join(str(x).split())[:80]\n"
+        " if d:\n"
+        "  e2 = t(str(d))\n"
+        "  if e2 is None:\n"
+        "   print('OK_DIR ' + str(d)); sys.exit(0)\n"
+        "  e += ' | 分片也不行 ' + e2\n"
+        "print('FAIL ' + e)\n" % (name, rev, fix))
+
+
+def _encoder_gate(py: str, say, tok: str | None) -> str:
+    """试构造文意 L2 编码器，补好／记下要传给单子进程的环境变量。返回能力串后缀（空＝没问题或这版 cv 没有该模块）。
+    官方权重加载不了但 R2 分片可以：自动设 GUJI_CTX_ENCODER_DIR（权重逐位相同，不改判定）；
+    都不行：设 GUJI_CV_L2_STRICT=1——用到文意 L2 的书整步报错而不是悄悄弃权（可能误放），不用 L2 的书不受影响。
+    永不挡领单。"""
+    global _ctx_env
+    name, rev = CTX_ENCODER
+    env = {"GUJI_DATA_TOKEN": tok} if tok else {}
+    if os.environ.get("GUJI_CTX_ENCODER_DIR"):
+        env["GUJI_CTX_ENCODER_DIR"] = os.environ["GUJI_CTX_ENCODER_DIR"]
+    rc, out = _run_bounded([py, "-c", _encoder_probe_src(name, rev, True)], ML_INSTALL_TIMEOUT_S, env)
+    last = (out.strip().splitlines() or [""])[-1]
+    if rc == 0 and last in ("OK", "SKIP"):
+        _ctx_env = {}
+        return ""
+    if rc == 0 and last.startswith("OK_DIR "):
+        d = last[len("OK_DIR "):].strip()
+        _ctx_env = {"GUJI_CTX_ENCODER_DIR": d}
+        say(f"文意 L2 编码器官方权重加载不了，已改用 R2 分片目录 {d}（GUJI_CTX_ENCODER_DIR 随单传给 pipeline）")
+        return "+dir"
+    _ctx_env = {"GUJI_CV_L2_STRICT": "1"}
+    why = last[len("FAIL "):] if last.startswith("FAIL ") else f"rc {rc} {out[-160:]}"
+    say(f"文意 L2 编码器加载不了：{why}；用到 L2 的单会报错（GUJI_CV_L2_STRICT=1），不再悄悄弃权")
+    return "!noload"
 
 
 def _ml_env_gate(say=print) -> str | None:
@@ -2542,14 +2606,14 @@ def _ml_env_gate(say=print) -> str | None:
         r2 = "from guji_manager.datastore.packs import fetch_hf_model as f;raise SystemExit(0 if f(%r, %r) else 1)" % (name, rev)
         rc, out = _run_bounded([py, "-c", r2], ML_INSTALL_TIMEOUT_S, {"GUJI_DATA_TOKEN": tok, "PYTHONPATH": str(_cv.cv_repo())})
         if not rc:
-            _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
+            _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev) + _encoder_gate(py, say, tok)
             return None
         say(f"R2 上没取到 {name} 权重镜像（rc {rc}）{out}，改走 huggingface.co")
     dl = "from huggingface_hub import snapshot_download as d;print(d(%r, revision=%r))" % (name, rev)
     rc, out = _run_bounded([py, "-c", dl], ML_INSTALL_TIMEOUT_S, {"HF_HUB_DOWNLOAD_TIMEOUT": "60", "HF_HUB_ETAG_TIMEOUT": "30"})
     if rc:
         return fail(f"拉不到文意 L2 权重 {name}（rc {rc}，查网络 huggingface.co）：{out}")
-    _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
+    _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev) + _encoder_gate(py, say, tok)
     return None
 
 

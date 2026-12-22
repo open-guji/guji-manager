@@ -15,6 +15,7 @@ def _setup(monkeypatch, results):
     monkeypatch.setattr(R, "_ml_fail", None)
     monkeypatch.setattr(R, "SKLEARN_PIN", "")                  # 缺省测试不管 scikit-learn；钉版本单独测
     monkeypatch.setattr(R, "_find_uv", lambda: "uv")
+    monkeypatch.setattr(R, "_encoder_gate", lambda *a, **k: "")        # 编码器真构造另在 test_jobs_runner_encoder_gate 测
     monkeypatch.setattr(R, "_run_bounded", lambda cmd, timeout, env=None: (calls.append(cmd), next(it))[1])
     return calls
 

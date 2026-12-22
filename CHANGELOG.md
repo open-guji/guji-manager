@@ -19,6 +19,11 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.64] - 2026-12-22
+
+> 发版说明（GM2）：PATCH。执行机自检真构造文意 L2 编码器：官方权重读不了就自动换 R2 分片并传 GUJI_CTX_ENCODER_DIR，再不行给单设 GUJI_CV_L2_STRICT=1（用到 L2 的书整步报错、不再悄悄弃权）。
+- PATCH（12-22，GM2，CV0 查）：执行机领单前自检（`_ml_env_gate`）新增「文意 L2 编码器真构造一次」（`open_guji_cv.groups.ctx_l2.Encoder`，之前只查权重进了 HF 缓存，不代表加载得上）。官方仓只有旧 .bin、torch≥2.6 读不了时 ctx_l2 会整批悄悄弃权（`abstain:no_encoder`），弃权后否决放行的通道也不起作用，文意组本该拦的字可能被放。现在：官方权重加载失败 → 自动取回 R2 safetensors 分片（`ctx_fill._local_dir()`，权重逐位相同）并把 `GUJI_CTX_ENCODER_DIR` 传给每个单子进程；仍失败 → 给单子进程设 `GUJI_CV_L2_STRICT=1`，用到文意 L2 的书整步报错、不再悄悄弃权，不用 L2 的书不受影响；永不挡领单。结果进能力串：`enc:bb25260d`（正常）／`+dir`（走分片）／`!noload`（加载不了），`guji job workers` 可见。cv 没有该模块的旧版跳过、不算失败。
+
 ## [0.8.63] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。WYG 要的 seg check 卷首题列不查 JZFLAT（291cac5）；并带上 dev 上的标注层 parts（b96d18a，spec 11 方案 A：不连续的 fid 框写成一条带 parts，schema 同步，无 changelog 片段，此处补记）。

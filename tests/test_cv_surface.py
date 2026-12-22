@@ -80,6 +80,9 @@ CODE_STRING_SITES = {
     ("jobs/runner.py", "open_guji_cv.core.cv_version"),
     ("jobs/runner.py", "open_guji_cv.core.workspace"),
     ("jobs/runner.py", "open_guji_cv.feedback.lookup"),
+    # 12-22 CV0 定的判法：执行机自检在管线 venv 子进程里真构造文意 L2 编码器，官方权重读不了就取 R2 分片（旧 cv 没有该模块就跳过）
+    ("jobs/runner.py", "open_guji_cv.groups"),
+    ("jobs/runner.py", "open_guji_cv.clustering"),
     ("jobs/params_note.py", "open_guji_cv.core.book"),          # 取的是私有 _book_yaml_path
     ("jobs/params_note.py", "open_guji_cv.core.book_config"),
     ("swap/doctor.py", "open_guji_cv.core"),                    # from open_guji_cv.core import model_pack
