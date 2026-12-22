@@ -50,6 +50,7 @@ GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
 #: 「这条是人裁」：level=human，或会员读者票被 editor 确认过（level=reader 且 confirmed=1，按 human 算）。text_decision 的口径在 Worker service/decision.ts
 HUMAN_COND = "(level = 'human' OR (level = 'reader' AND confirmed = 1))"
+OWNER_COND = "level = 'human'"          # 本人人裁（不含读者被 editor 确认的行）
 
 
 # ── 中心库读 ────────────────────────────────────────────────────────────────────
@@ -220,7 +221,7 @@ def current_items(db, ws: str, ids) -> dict[str, dict]:
     return out
 
 
-def human_by_book_u(db, ws: str, us=None, names=None) -> dict[tuple, dict]:
+def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) -> dict[tuple, dict]:
     """**公共函数**：读中心库人裁，每个（册, u）取最新一条 confirm（level=human，ts 最大）。键＝（册名, u）。
 
     u 只在一册内唯一，**只按 u 联接会把别册同号的人裁配上**（GM3/GM4/SJ 都踩过，#1896）：各线统计、核对人裁一律调这个，不要自写联接。
@@ -230,8 +231,8 @@ def human_by_book_u(db, ws: str, us=None, names=None) -> dict[tuple, dict]:
     if names is None:
         names = book_names(db, ws)
     # 12-12 起读 text_decision（老 events 的 confirm 已回填）；k 取原事件的格号（_ev.target.key，没补零），没有（网站新写）才用 cell_key
-    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v "
-           f"FROM text_decision WHERE ws = ? AND {HUMAN_COND}")
+    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_ "
+           f"FROM text_decision WHERE ws = ? AND {OWNER_COND if only_owner else HUMAN_COND}")
     if us is None:
         batches = [(f"{sel} AND u IS NOT NULL", [ws])]
     else:
@@ -342,6 +343,20 @@ def vote_payload(v: dict) -> dict:
     from .feedback.web_votes import payload_of
     from .feedback.web_votes import vote_worn
     return payload_of(v.get("choice") or "char", v.get("char") or "", v.get("alt") or "", v.get("unk") or "", vote_worn(v)) or {}
+
+
+def is_reader_vote(v: dict) -> bool:
+    """这张票是读者票（text_decision 里 level=reader 被 editor 确认的行，或票上 role=reader／_td 是 reader 级）。"""
+    td = v.get("_td") if isinstance(v.get("_td"), dict) else {}
+    return v.get("_level") == "reader" or v.get("role") == "reader" or td.get("level") == "reader"
+
+
+def reader_vs_owner(v: dict, prior: dict | None) -> str | None:
+    """读者票遇到不同的 Sheldon 本人人裁（库里 level=human，不是读者确认行）：不落，进待核清单并报出来（殿本 01:88:6:6b，12-22）。
+    不论谁早谁晚——读者票不能盖本人人裁。字相同（同一回事）不算冲突。"""
+    if prior and is_reader_vote(v) and prior.get("level") == "human" and not same_ruling(prior, v):
+        return f"读者票与 Sheldon 本人人裁 {prior.get('id')}（{prior.get('shape') or prior.get('v')}）不同，不落，待核"
+    return None
 
 
 def same_ruling(prior: dict, v: dict) -> bool:
@@ -854,6 +869,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     retired_u = ledger_retired_sets(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("u"), int)} & leds)
     led_sha = ledger_sha_maps(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("page_sha"), str) and v.get("page_sha")} & leds)
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
+    owner_prior = (human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int) and is_reader_vote(v)}, names, only_owner=True)
+                   if any(is_reader_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
     override_log: list[dict] = []
@@ -866,6 +883,9 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             elif (why_u := u_not_in_book(v["_vol"], v["u"], led_u)):
                 slow[why_u] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_u))
+            elif (why_r := reader_vs_owner(v, owner_prior.get((v["_vol"], int(v["u"]))))):
+                slow[why_r.split("（")[0] if "（" in why_r else why_r] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
             elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"]:
                 slow["有更晚的别的人裁"] += 1
             elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"] and not v.get("_override_human"):   # 人裁优先：AI 级就算比人裁晚也不盖，除非事件明确带 override_human（GM2 12-22）
@@ -877,6 +897,10 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 fast.append(v)
             continue
         pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None
+        if isinstance(v.get("u"), int) and v["_vol"] and (why_r := reader_vs_owner(v, owner_prior.get((v["_vol"], int(v["u"]))))):
+            slow[why_r.split(" ")[0]] += 1
+            slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
+            continue
         landed_ev = bool(pr and v.get("choice") in FAST_CHOICES + NOCHAR_CHOICES and same_ruling(pr, v)
                          and (pr.get("ts") or "") >= iso(v["ts"]))
         why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr, led_u, led_sha)
@@ -1001,6 +1025,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     sha_miss = [r for r in slow_rows if "页状态账里" in str(r[5])]
     wd_votes = [r for r in slow_rows if "已撤回（withdrawn）" in str(r[5])]
     res["page_sha_miss"] = [{"vol": r[0], "cell": r[1], "item": r[2], "why": r[5]} for r in sha_miss]
+    res["reader_vs_owner"] = [{"vol": r[0], "cell": r[1], "item": r[2], "why": r[5]} for r in slow_rows if "读者票与 Sheldon 本人人裁" in str(r[5])]
     res["withdrawn_votes"] = [{"vol": r[0], "cell": r[1], "item": r[2]} for r in wd_votes]
     res["page_sha_alarm"] = sha_miss_streak(root, text_id, {str(r[2]) for r in sha_miss}) if apply else []
     if res["page_sha_alarm"]:

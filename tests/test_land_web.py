@@ -494,3 +494,26 @@ def test_ledger_sha_maps_reads_all_history_rows(monkeypatch):
     monkeypatch.setattr(L, "q", lambda db, sql, params=None: rows)
     got = L.ledger_sha_maps(None, "ws", {"1"})
     assert got == {"1": {2: {"a": {5}, "b": {6}}}}
+
+
+def test_reader_vote_vs_owner_human_not_landed():
+    """读者票遇到不同的 Sheldon 本人人裁（level=human）：不落、待核，不论先后（殿本 01:88:6:6b 人裁「總」、读者票「務」）。"""
+    owner = {"id": "w_1", "shape": "總", "level": "human", "ts": "2026-12-20T00:00:00Z"}
+    reader = _v(u=5, a="88:6:6b", char="務", _level="reader")
+    why = L.reader_vs_owner(reader, owner)
+    assert why and "待核" in why and "總" in why
+    assert L.reader_vs_owner({**reader, "char": "總"}, owner) is None                     # 字相同：同一回事
+    assert L.reader_vs_owner(reader, {**owner, "level": "reader"}) is None                # 对方不是本人人裁（读者确认行）
+    assert L.reader_vs_owner(_v(u=5, char="務"), owner) is None                           # 不是读者票
+    assert L.reader_vs_owner(reader, None) is None
+    assert L.reader_vs_owner(_v(u=5, char="務", role="reader"), owner)                    # 票带 role=reader 也算
+    assert L.reader_vs_owner(_v(u=5, char="務", _td={"level": "reader"}), owner)           # _td 读者级也算
+
+
+def test_human_by_book_u_only_owner_sql(monkeypatch):
+    seen = []
+    monkeypatch.setattr(L, "q", lambda db, sql, params=None: seen.append(sql) or [])
+    L.human_by_book_u(None, "ws", {1}, names={}, only_owner=True)
+    L.human_by_book_u(None, "ws", {1}, names={})
+    assert "level = 'human'" in seen[0] and "level = 'reader'" not in seen[0]
+    assert "level = 'reader'" in seen[1]
