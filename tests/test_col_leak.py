@@ -270,16 +270,30 @@ def test_edge_wide_text_experimental(tmp_path):
     assert r2["edge_wide_text"] == []
 
 
-def test_wide_unsplit_flag_read_from_border_detect(tmp_path):
-    """cv 的 border_detect 页旗 col_wide_unsplit（body 列窗宽>1.8 倍中位）→ check_pack 记 col_wide_unsplit；旧包没有旗不记；gate 非 body 的页不记。"""
-    d = _pack(tmp_path / "a", {c: 20 for c in range(1, 9)})
-    (d / "border_detect").mkdir()
-    flag = "col_wide_unsplit：列窗宽 405px 是本页中位 202px 的 2.0 倍，疑漏界行并窗"
-    (d / "border_detect" / "p0001.json").write_text(json.dumps({"border_detect": {"line_index": {"lines": [{"col": 1, "flags": [flag]}, {"col": 2, "flags": []}]}}}))
-    r = CL.check_pack(d, lambda p: None)
-    assert r["col_wide_unsplit"] == [{"页": 1, "列": 1, "倍数": 2.0}]
-    assert CL.check_pack(_pack(tmp_path / "b", {c: 20 for c in range(1, 9)}), lambda p: None)["col_wide_unsplit"] == []
-    d3 = _pack(tmp_path / "c", {c: 20 for c in range(1, 9)}, page_type="cover")
-    (d3 / "border_detect").mkdir()
-    (d3 / "border_detect" / "p0001.json").write_text(json.dumps({"line_index": {"lines": [{"col": 1, "flags": [flag]}]}}))
-    assert CL.check_pack(d3, lambda p: None)["col_wide_unsplit"] == []
+def _bd(d, rev, flag=True, page_json=True):
+    (d / "border_detect").mkdir(exist_ok=True)
+    (d / "border_detect" / "_manifest.jsonl").write_text(json.dumps({"key": "p0001", "code_rev": rev, "status": "ok"}) + "\n")
+    f = "col_wide_unsplit：列窗宽 405px 是本页中位 202px 的 2.0 倍，疑漏界行并窗"
+    (d / "border_detect" / "p0001.json").write_text(json.dumps({"border_detect": {"line_index": {"lines": [{"col": 1, "flags": [f] if flag else []}, {"col": 2, "flags": []}]}}}))
+
+
+def test_wide_unsplit_flag_and_metric(tmp_path):
+    """cv 的 border_detect 页旗 col_wide_unsplit（body 列窗宽>1.8 倍中位）：带旗的 cv 出的页才算，命中→value=命中页数；旧包（code_rev 早于旗）→ MISSING／null，不报 0；gate 非 body 的页不记。"""
+    new = _pack(tmp_path / "a", {c: 20 for c in range(1, 9)})
+    _bd(new, "29e47169")
+    r = CL.check_pack(new, lambda p: None)
+    assert r["col_wide_unsplit"] == [{"页": 1, "列": 1, "倍数": 2.0}] and r["wide_flag_pages"] == 1
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z", pack_label="main")}
+    w = ln["COL_WIDE_UNSPLIT_PAGES"]
+    assert w["value"] == 1 and w["unit"] == "pages" and w["window"] == "pack:main" and w["detail"]["pages"] == ["1:1×2.0"] and w["quality"] == "UNCERTAIN"
+    old = _pack(tmp_path / "b", {c: 20 for c in range(1, 9)})
+    _bd(old, "64c0b9fc", flag=False)
+    r2 = CL.check_pack(old, lambda p: None)
+    w2 = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r2, "2026-12-22T00:00:00Z")}["COL_WIDE_UNSPLIT_PAGES"]
+    assert r2["col_wide_unsplit"] == [] and w2["value"] is None and w2["quality"] == "MISSING"        # 旧包没旗，不能报 0
+    nomf = _pack(tmp_path / "c", {c: 20 for c in range(1, 9)})
+    w3 = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", CL.check_pack(nomf, lambda p: None), "2026-12-22T00:00:00Z")}["COL_WIDE_UNSPLIT_PAGES"]
+    assert w3["value"] is None and w3["quality"] == "MISSING"
+    cover = _pack(tmp_path / "d", {c: 20 for c in range(1, 9)}, page_type="cover")
+    _bd(cover, "29e47169")
+    assert CL.check_pack(cover, lambda p: None)["col_wide_unsplit"] == []

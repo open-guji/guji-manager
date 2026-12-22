@@ -33,5 +33,12 @@
     "min_ratio": 1.5,
     "ink_rel": 0.7,
     "_说明": "试验（12-22）：layout 判 edge 的 0 格列，窗宽≥1.5 倍正文列中位、墨≥页正文中位 0.7 倍，疑为被判成页缘的整列正文（三国志 10:165:1、13:82:1，汉书 23:6:1）。只写 check_pack 的 edge_wide_text，不进指标。"
+  },
+  "col_wide_unsplit": {
+    "flag_commit": "29e47169",
+    "capable_revs": [
+      "29e47169"
+    ],
+    "_说明": "cv border_detect 页旗 col_wide_unsplit（body 列窗宽>1.8 倍本页中位）自该提交起有；产物页 border_detect/_manifest.jsonl 的 code_rev 含它才算带旗，旧包一律 MISSING，不报 0（CV0 12-22）。"
   }
 }
