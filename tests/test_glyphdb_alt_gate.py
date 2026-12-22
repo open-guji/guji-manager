@@ -96,3 +96,40 @@ def test_stamp_main_same_as_now_not_skipped(db, monkeypatch):
 def test_stamp_alt_cols():
     from guji_manager.feedback.consumers import stamp_alt_cols
     assert stamp_alt_cols("a@alt10,11+b") == {10, 11} and stamp_alt_cols("a+b") == set() and stamp_alt_cols(None) is None
+
+
+def test_cells_drift_skipped_without_binding(db, monkeypatch):
+    import guji_manager._cv as cv
+    _resolver(monkeypatch, False)
+    monkeypatch.setattr(cv, "ProductStore", lambda *a, **k: object(), raising=False)
+    monkeypatch.setattr(cv, "page_state", lambda b, p, st: ("NEWSHA", "x"), raising=False)
+    r = glyphdb_admit([(_ev(stamp="OLDSHA+def"), None)], db_path=str(db))
+    assert r.alt_cut == 1 and "切分已换版" in r.alt_cut_keys[0]
+
+
+def test_cells_same_sha_not_skipped(db, monkeypatch):
+    import guji_manager._cv as cv
+    _resolver(monkeypatch, False)
+    monkeypatch.setattr(cv, "ProductStore", lambda *a, **k: object(), raising=False)
+    monkeypatch.setattr(cv, "page_state", lambda b, p, st: ("SAME", "x"), raising=False)
+    assert glyphdb_admit([(_ev(stamp="SAME+def"), None)], db_path=str(db)).alt_cut == 0
+
+
+def test_cells_drift_but_bound_not_skipped():
+    from guji_manager.feedback import consumers as c
+    e = _ev(stamp="OLD+def")
+    assert c._cells_drift(e, BOOK, 1, True) is None
+    assert c.stamp_cells_sha("a@alt1,2+b") == "a" and c.stamp_cells_sha(None) is None
+
+
+def test_table_col_held_not_in_lib(db, monkeypatch):
+    _resolver(monkeypatch, False)
+    key = f"{BOOK}:1:100101:1"
+    e = make_event("b", 1, "confirm", EventTarget(step="seed_admit", unit="cell", key=key, book=BOOK,
+                                                  page=1, col=100101, slot=1),
+                   {"v": "confirm", "shape": "第"}, ts="2026-12-22T00:00:00Z")
+    r = glyphdb_admit([(e, None)], db_path=str(db))
+    assert r.table_hold == 1 and r.table_hold_keys == [key] and r.no_lib == 1 and _n(db) == 0
+    assert r.to_dict()["table_hold"] == 1
+    # 正文列不受影响（不计挂起）
+    assert glyphdb_admit([(_ev(), None)], db_path=str(db)).table_hold == 0

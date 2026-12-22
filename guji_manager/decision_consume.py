@@ -294,3 +294,29 @@ def drop_already_written(book: str, rows: list[dict], existing: list[dict]) -> t
         else:
             kept.append(r)
     return kept, dropped
+
+
+def drop_unchanged_confirms(rows: list[dict], existing: list[dict]) -> tuple[list[dict], list[str]]:
+    """confirm 兜底去重（GM4 12-22）：脉經第 1 册 u969 等 8 格因 request_id 按草稿内容哈希、批名带分钟，每趟当新票重写，
+    12-07 前累计 541 行。同格中心库**最新**的人裁（source=web_vote、level=human）字与本票字相同就不再写；
+    最新的字不同（后来改判过）仍写，这样 A→B→A 的来回不会被吞。返回 (留下的行, 丢掉的格号)。"""
+    last: dict[str, tuple[str, str]] = {}
+    for d in existing:
+        if d.get("kind") != "confirm" or d.get("level") != "human":
+            continue
+        t = str(d.get("ts") or d.get("ingestedAt") or d.get("id") or "")
+        k = _cell_tail(d.get("cellKey") or d.get("cell_key"))
+        if k not in last or t >= last[k][0]:
+            last[k] = (t, d.get("value") or "")
+    kept, dropped = [], []
+    for r in rows:
+        pl = r.get("payload") or {}
+        v = r.get("v") or pl.get("v")
+        shape = r.get("shape") or pl.get("shape") or ""
+        lvl = r.get("level") or pl.get("level")
+        k = _cell_tail(r.get("id"))
+        if v == "confirm" and lvl == "human" and k in last and shape and last[k][1] == shape:
+            dropped.append(str(r.get("id")))
+        else:
+            kept.append(r)
+    return kept, dropped

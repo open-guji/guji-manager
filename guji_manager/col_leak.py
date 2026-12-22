@@ -260,6 +260,56 @@ def _read(path: Path):
         return None
 
 
+def wide_unsplit_flags(bd: dict | None) -> list[dict]:
+    """border_detect 产物里 cv 的页旗 `col_wide_unsplit：…`（body 列窗宽>1.8 倍本页中位，疑漏界行并窗；cv dev 29e47169，CV1 12-22）。
+    →[{"列", "倍数"}]。旧包没有这个旗，返回空。"""
+    out: list[dict] = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("lines"), list):
+                for ln in o["lines"]:
+                    for fl in (ln.get("flags") or []) if isinstance(ln, dict) else []:
+                        if isinstance(fl, str) and fl.startswith("col_wide_unsplit"):
+                            m = re.search(r"的 ([\d.]+) 倍", fl)
+                            out.append({"列": ln.get("col"), "倍数": float(m.group(1)) if m else None})
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(bd or {})
+    return out
+
+
+_REV_OK: dict[str, bool] = {}
+
+
+def rev_has_wide_flag(rev: str | None, thr: dict) -> bool:
+    """产物页的 ``code_rev``（cv 提交）是否带有 col_wide_unsplit 旗：在阈值表 ``col_wide_unsplit.capable_revs`` 里，或（本机有 cv 仓且能判）含 ``flag_commit`` 这个提交。
+    判不出就当没有——没有旗的包不能报 0，指标发 MISSING（CV0 12-22）。"""
+    cfg = thr.get("col_wide_unsplit") or {}
+    if not rev:
+        return False
+    if any(rev.startswith(r) or r.startswith(rev) for r in cfg.get("capable_revs", [])):
+        return True
+    fc = cfg.get("flag_commit")
+    if not fc:
+        return False
+    if rev not in _REV_OK:
+        ok = False
+        try:
+            import subprocess
+            from ._cv import cv_repo          # 只走 cv 对外接口（_cv 门面），不直接 import open_guji_cv
+            root = cv_repo()
+            ok = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", fc, rev], capture_output=True, timeout=20).returncode == 0
+        except Exception:      # noqa: BLE001 —— 没有 cv 仓／浅克隆：判不出
+            ok = False
+        _REV_OK[rev] = ok
+    return _REV_OK[rev]
+
+
 def blank_page_check(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], gray, seals, thr: dict) -> list[dict]:
     """闸判 blank 的页：逐列看有没有一小段字墨（单字／两三字列，整列占比被稀释，所以只看长 ``local_len``×列宽的最浓一段）。
     blank 页本应整页无字，真有字就是闸或页型判错（三国志 10:11「辨耶」、后汉书 16:55「上」、21:88「誤」）。
@@ -292,8 +342,15 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
+    bd_rev: dict[str, str] = {}
+    for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
+        try:
+            r0 = json.loads(ln)
+            bd_rev[r0["key"]] = r0.get("code_rev")
+        except (ValueError, KeyError):
+            continue
     for f in decide_pages(vol_dir):
         m = re.match(r"p(\d+)", f.stem)
         if not m:
@@ -325,6 +382,11 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
                 out["blank_page_ink"].append({"页": pg, "列": [x["列"] for x in hit], "墨": max(x["墨"] for x in hit), "最浓段": max(x["最浓段"] for x in hit)})
             continue
         r = check_page(cols, geom, wins, gray, seals, thr)
+        out["wide_flag_body_pages"] += 1
+        if rev_has_wide_flag(bd_rev.get(f.stem), thr):          # 页的 border_detect 是带旗的代码出的才算；旧包没有旗，不能当「没命中」
+            out["wide_flag_pages"] += 1
+            for x in wide_unsplit_flags(_read(vol_dir / "border_detect" / f.name)):      # 页旗，不看图；只在 gate 判 body 的页（题叶／封面按页型排除）
+                out["col_wide_unsplit"].append({"页": pg, **x})
         out["checked_pages"] += 1
         out["ink_pages"] += gray is not None
         for k in ("interior", "uncovered"):
@@ -390,6 +452,15 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         return {"cols": [f"{x['页']}:{x['列']}" for x in rows[:cap]], "reasons": sorted({x["原因"] for x in rows})}
 
     blank = res.get("blank_page_ink", [])
+    wf, wb = res.get("wide_flag_pages", 0), res.get("wide_flag_body_pages", 0)
+    wpages = sorted({x["页"] for x in res.get("col_wide_unsplit", [])})
+    wdetail = {"pages": [f"{x['页']}:{x['列']}×{x['倍数']}" for x in res.get("col_wide_unsplit", [])[:20]], "flag_pages": wf, "body_pages": wb}
+    if n == 0 or wf == 0:
+        wl = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_WIDE_UNSPLIT_PAGES", "value": None, "n": n, "window": window, "unit": "pages", "src": src,
+              "quality": "MISSING", "detail": {"missing": "没取到定字层" if n == 0 else "包里 border_detect 早于带 col_wide_unsplit 旗的 cv（旧包没旗，不报 0）", "flag_pages": wf, "body_pages": wb}}
+    else:
+        wl = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_WIDE_UNSPLIT_PAGES", "value": len(wpages), "n": wf, "window": window, "unit": "pages", "src": src,
+              "quality": "UNCERTAIN" if (wf < 20 or wf < wb) else "GOOD", "detail": {**wdetail, **({"partial": True} if wf < wb else {})}}
     out = [
         line("UNCOVERED_INK_COLS", len(body_unc), keys(body_unc), "cols"),
         line("UNCOVERED_INK_COLS_MARGIN", len(marg), keys(marg), "cols"),
@@ -402,4 +473,4 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
     bl = line("BLANK_PAGE_INK_PAGES", len(blank), {"pages": [f"{x['页']}:{','.join(map(str, x['列']))}" for x in blank[:20]], "blank_pages": res.get("blank_pages", 0)}, "pages")
     if res.get("blank_pages", 0) > 0 and res.get("blank_ink_pages", 0) == 0 and bl["quality"] != "MISSING":     # 本册没有 blank 页＝0；有 blank 页但没读到原图＝算不出
         bl = {**bl, "value": None, "quality": "MISSING", "detail": {"missing": "没读到原图"}}
-    return out + [bl]
+    return out + [bl, wl]

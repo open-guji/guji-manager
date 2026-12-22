@@ -64,6 +64,8 @@ class ConsumeResult:
     superseded: int = 0        # glyphdb_admit：库里这一格已是更晚的人裁，旧票不再覆盖（非错误）
     withdrawn: int = 0         # glyphdb_admit：更晚的人裁判切坏／非字／破损，撤掉库里旧的人裁刻例
     borrowed_clash: int = 0    # glyphdb_admit／回库重放：格号与借来的别书刻例同号（如两书都有 01 册），不取图、不进库（GM2 11-28）
+    table_hold: int = 0        # glyphdb_admit：表格格（col≥100000）人裁挂起，不进字形库（书文照常落；事件原样在库，要补入库时重放）
+    table_hold_keys: list[str] = None   # type: ignore[assignment]
     alt_cut: int = 0           # glyphdb_admit：临时闸（GM2 12-22）——备选切法的列，裁决不进字形库（照常落书文），计数
     alt_cut_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键（清单）
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
@@ -75,6 +77,8 @@ class ConsumeResult:
     def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
+        if self.table_hold_keys is None:
+            self.table_hold_keys = []
         if self.alt_cut_keys is None:
             self.alt_cut_keys = []
         if self.frame_heavy_keys is None:
@@ -89,7 +93,7 @@ class ConsumeResult:
                 "updated": self.updated, "skipped": self.skipped, "no_lib": self.no_lib,
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
-                "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
+                "table_hold": self.table_hold, "table_hold_keys": self.table_hold_keys, "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
@@ -655,6 +659,31 @@ def _alt_skip(e: Event, book: str, page: int, col: int, ckey: str, rkey: str) ->
     return None
 
 
+def stamp_cells_sha(sha) -> str | None:
+    """页状态戳里的 Step3 切分 sha（去掉 @alt 后缀与「+字块sha」）；不是戳 → None。"""
+    if not isinstance(sha, str) or not sha.strip():
+        return None
+    return re.split(r"@alt|\+", sha, 1)[0] or None
+
+
+def _cells_drift(e: Event, book: str, page: int, bound: bool) -> str | None:
+    """判字后整页切分换了版（戳里的切分 sha ≠ 现行）而这条裁决又没有按 u／绑定对回现行格 → 按格号取图会取到别格，不进库。
+    切分 sha 是整页的：换了版不等于这一格变了，所以**有可用绑定（按 u 对回现行格、框与图对得上）的照常入库**；无戳的旧裁定无从比对，不在此判。"""
+    a = e.target.anchor
+    old = stamp_cells_sha(a.get("page_sha") if isinstance(a, dict) else None)
+    if old is None or bound:
+        return None
+    try:
+        from .._cv import ProductStore, page_state
+        now = page_state(book, page, ProductStore())[0]
+    except Exception:
+        return None
+    now = stamp_cells_sha(now)
+    if now and now != old:
+        return "判字后整页切分已换版、无按 u 对回现行格的绑定，按格号取图会取到别格"
+    return None
+
+
 def _alt_gate_on() -> bool:
     """临时闸开关：默认开；GUJI_GLYPH_ALT_GATE=0 关（只给正式修法的只读干跑用）。"""
     return os.environ.get("GUJI_GLYPH_ALT_GATE", "1") != "0"
@@ -724,9 +753,18 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.errors.append(f"{e.target.key}: 键解析不了（{exc}）")
             res.skipped += 1
             continue
+        from ..table_cols import is_table_col
+        if is_table_col(int(col)):
+            # 表格格（col≥100000）人裁先不进字形库（CV4/GM2 12-22）：表格格的字形库用法没定（线残段、一两笔字易错配），
+            # 人裁照常落书文、事件原样留在库里，定了出路后重放（glyph-db rebuild／重消费）即可补入库
+            res.table_hold += 1
+            res.no_lib += 1
+            res.table_hold_keys.append(e.target.key)
+            continue
         from .._cv import resolve_patch_key
         rkey = resolve_patch_key(book, ckey)
-        skip = _alt_skip(e, book, int(pg), int(col), ckey, rkey)
+        skip = _alt_skip(e, book, int(pg), int(col), ckey, rkey) or _cells_drift(
+            e, book, int(pg), _has_binding(e, book, bind_of, bind_memo))
         if skip:
             # 备选切法列取图（GM2 12-22，CV0）：用户判字时看的那份切法，不一定是现行产物这份，按现行键取图会错配
             # （「第」的刻例图是「虚」）。裁决带页状态戳（anchor.page_sha，含 @alt 列）→ 判字当时这一列用的切法与现在一致才取图；
@@ -939,6 +977,21 @@ def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
     if row is None:
         return e.target.key
     return usable(row)
+
+
+def _has_binding(e: Event, book: str, bindings_of, memo: dict) -> bool:
+    """这条裁决在现行切分上有可用的绑定行（按 u／指纹对回了现行格）。"""
+    parts = (e.target.key or "").split(":")
+    if len(parts) != 4 or not parts[1].isdigit():
+        return False
+    binds = memo.get((book or parts[0], int(parts[1])))
+    if not binds or binds is NO_BINDINGS:
+        return False
+    row = binds.get(e.id)
+    if row is None:
+        return False
+    from .._cv import bindings_usable as usable
+    return usable(row) is not None
 
 
 def _is_occluded(e: Event, book: str, occluded_of, memo: dict) -> bool:

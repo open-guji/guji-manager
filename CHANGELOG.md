@@ -2,6 +2,27 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.91] - 2026-12-22
+
+> 发版说明（GM2）：执行机准备段核缺 geom 的整列钉（旧版 manager 交的单也拦）；表格格人裁不进字形库、落书文遇到就拦；换图守卫与刻例图恢复脚本；收单自动结案不碰复审单；旧票补落按原始点票时间算；bench 失败留痕。不含康熙换包修复分支。
+
+- 增（12-22，CV2）：整列漏切自检读 border_detect 产物里 cv 的页旗 `col_wide_unsplit`（body 列窗宽>1.8 倍本页中位，疑漏界行并窗，汉书 23:4／23:6 型），发指标 `CUT.COL_WIDE_UNSPLIT_PAGES`（pages，detail 写「页:列×倍数」，window=pack:<标签>，只告警，不并进 UNCOVERED_INK_COLS，不进 close_check）。只算 gate 判 body 的页；页的 `border_detect/_manifest.jsonl` 的 `code_rev` 不含旗所在提交（阈值表 `col_wide_unsplit`）的旧包一律 value null＋MISSING，不报 0；部分页带旗时 quality=UNCERTAIN＋`partial`。`col_leak_daily.py` 取包时多取 `border_detect`。
+- PATCH（12-22，CV4，**与 cv dev 同批，全书生效**）：cv `align_ref.gap_hint` 命中的格（`cell_ref_kind=gap`：两侧 ≥4 字 equal 锚、格数＝参校字数，字只作点校候选）不再报 S01／S02，落 R02：`Cell.gap_fill`（`reasons._gap_ok_ids`，与 cv `char_decide_reasons` 同口径）。认的条件：本格不是夹注半格、列内前后各一格也不是夹注、本格与前后格没有半截／宽扁／溢墨旗、本列没有切分疑问（seg_defect／jiazhu_uneven／seg_kind）；备选切法列（`align_for_seed`）不认。不新增原因码，不动放行。001 38 页 S01/S02 里 41 格改落 R02（看图切分对约 40/41），放行与字 0 变。
+- bench 子进程崩（result.status=failed）时，把 `guji bench run` 输出末尾 40 行记进单子 warn 事件（12-22 #30663／#30666 全唐文 004 decide small：result 的 reason 只剩一句 CalledProcessError，真错看不到）。
+- ops/glyph_refresh：刻例换图守卫（按 u 取格、新图与同字稳定刻例 NCC 不低于旧图才换、无稳定刻例不换、旧图存档、缺省干跑；GM2 12-22，殿本 125 刻例被换错的根因）。换图一律走它，不再直接调 refresh_instance_patch。
+- 新增 `guji_manager.ops.glyph_restore_patch`：按清单把殿本刻例图从钉住的字形库快照（如 g24）恢复回库，默认只干跑出计划；真写要 `--apply --confirm <清单sha前12位>`，记 restore_log.jsonl。
+- 交单预检 `guji job precheck` 加警告（不拦单）：字形库实例号 `v2:<册>:…` 的册段对不上现行册名（册 yaml 现名／aliases／唯一数值都认不到）时报「旧册名自己匹配自己」；按数值能对上的也报（匹配排除自身只认现名与 aliases）；`ops/glyph_book_names` 只读本机 glyph.db，按册段汇总。
+- glyphdb_admit：带页状态戳的裁决，戳里切分 sha 与现行不同且没有按 u 对回现行格的可用绑定 → 不进字形库并列清单；有绑定的照常入库（GM2，CV4 12-22）。
+- 换图守卫 `ops/glyph_refresh`：同字稳定刻例默认排除殿本 12-06 两批刷过的实例（updated_at 前缀 2026-12-06T11／T21），可用 `ref_png` 改取 g24 钉住快照里的原图；拆出 `compare()`。`glyph_restore_patch` 的参照同样排除这两批。
+- 执行机准备段后、铺底包前新增「无 geom 钉」检查（`gate_no_geom`）：按单子页范围核同一套判据，缺 geom 的整列钉马上失败并写明钉、两种处理办法和「交单方 manager 旧于 0.8.87 或没写 submitted_with，请升级」；manual_nogeom: allow／waivers.no_geom 放行，检查自己出错只告警（12-22 #30712 旧版 manager 交单没预检，白跑到 row_segment）。
+- review/reasons：表格列（cv core/table_cols.is_table_col，旧 cv 回退 col≥100000）按无参照页（ref_by_design）判；border_cards 同口径（GM2，CV4 12-22）。正文格不变。
+- land：表格格（col≥100000）整类挂起，不出待审、不进网站队列，挂起格数单列（result.table_held）；正文格不变（GM2，CV4/CV0 12-22）。
+- glyphdb_admit：表格格（col≥100000）人裁挂起不进字形库，书文照常落，事件原样留库可重放补入库；计 table_hold／table_hold_keys（GM2，CV4 12-22）。
+- land_text.text_plan：导出里有表格格（col≥100000）就拦（blocked），表格格暂不落书文（GM2，CV0 12-22）。
+cellvotes write：confirm 兜底去重——同格中心库最新人裁已是同字就不再写（脉經 1 册 u969 等 8 格 541 行重复；GUJI_CELLVOTES_REWRITE_CONFIRM=1 可关）。
+收单自动结案（早先人裁已落文本）和对账自动关都不再关复审单（doc.recheck／pending_reason=recheck）；程序结案的 by 写「收单程序」，不再记成 sheldon（SJ 史記 01 u6904）。
+settle_sync 对账判「复审重挂之后的新票」改用用户点票的原始时间（读者票 _vote.ts），旧票事后补落不再冒充新票关掉复审单（史記 38 u26833）。
+
 ## [0.8.90] - 2026-12-22
 
 > 发版说明（GM2）：字形库入库按判字当时的切法取图（止住备选切法列错图入库）；交单预检拦缺 geom 的整列钉。

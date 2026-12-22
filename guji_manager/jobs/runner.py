@@ -407,6 +407,14 @@ class Job:
         except Exception:  # noqa: BLE001 —— 记不上不碍失败流程
             pass
 
+    def _tail_event(self, title: str, text: str, n: int = 40) -> None:
+        try:
+            tail = [ln.rstrip() for ln in (text or "").splitlines() if ln.strip()][-n:]
+            if tail:
+                self.ev(f"{title}（共 {len(tail)} 行）：\n" + redact("\n".join(tail))[-4000:], level="warn")
+        except Exception:  # noqa: BLE001
+            pass
+
     def guji(self, *args: str, **kw) -> str:
         return self.sh([str(VENV / "bin" / "guji"), *args], **kw)
 
@@ -618,6 +626,7 @@ class Job:
         ver = subprocess.run([str(VENV / "bin" / "python"), "-c",
                               "from open_guji_cv.core.cv_version import describe;print(describe()[0] or '')"],
                              capture_output=True, text=True, env=self.env(), cwd=str(self.dir)).stdout.strip()
+        self.cv_ver = ver
         self.ev(f"cv {head[:12]}（{ver or '版本未知'}）", data={"commit": head, "version": ver})
 
     def base(self) -> None:
@@ -1028,6 +1037,41 @@ class Job:
         raise StageError("failed", f"本机决定文件人裁 {n} 条、中心库 {central} 条（{book}）：db pull 没把决定拉全，"
                                    f"已整刷一次，退回重排（重排会重做准备段）", env=True)
 
+    def gate_no_geom(self) -> None:
+        """准备段之后、铺底包之前：按单子的页范围核「缺 geom 的整列钉」，有就马上失败，不白跑前面各步（12-22 #30712：脉经 p47 两条钉
+        没 geom，旧版 manager 交单没预检）。判据同交单预检 ``submit_light.nogeom_check``；带 manual_nogeom: allow／waivers.no_geom 的放行；
+        检查自己出错（读不到钉文件、问不到中心库）只告警不拦。"""
+        if self.dry:
+            return
+        sp = self.spec
+        try:
+            from . import submit_light as SL
+            if not SL.replay_hits_row_segment(sp) or SL.allows_nogeom(sp) or (sp.get("waivers") or {}).get("no_geom"):
+                return
+            rows = None
+            _prod, fb = self._cv_roots()
+            f = Path(fb) / SL.MANUAL_CELLS_PATH.split("feedback/", 1)[-1]
+            if f.is_file():
+                rows = []
+                for ln in f.read_text(encoding="utf-8").splitlines():
+                    if ln.strip():
+                        try:
+                            rows.append(json.loads(ln))
+                        except ValueError:
+                            continue
+            else:
+                rows = SL._central_manual_cells(sp)
+            if rows is None:
+                self.ev("无 geom 钉检查没做：本机没有 manual-cells 文件、也问不到中心库", level="warn")
+                return
+            msg = SL.nogeom_check(sp, getattr(self, "cv_ver", None) or str(sp.get("cv_ref") or ""), rows, None)
+        except Exception as e:  # noqa: BLE001 —— 检查自己出错只告警
+            self.ev(f"无 geom 钉检查出错（不拦）：{type(e).__name__}: {e}", level="warn")
+            return
+        if msg:
+            raise StageError("failed", msg + "。（本单交单时没拦住：交单方 manager 旧于 0.8.87 或没写 submitted_with，请升级 manager 再交；"
+                                              "补 geom 或带 manual_nogeom: allow 重交）")
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._allow_no_events_if_missing()
@@ -1230,7 +1274,7 @@ class Job:
         退出码 0＝ok／no_gold／skipped，1＝regressed 或跑崩：两者都先把结果写回，再按 result.json 的 status 定单的结局——
         ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。"""
         b = self.spec["bench"]
-        self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+        out = self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
         if self.dry:
             return
         root = self.dir / "bench-results"
@@ -1256,6 +1300,8 @@ class Job:
         if worst["status"] == "skipped":
             raise StageError("blocked", f"缺资源，没跑：{worst.get('reason', '')[:500]}（结果已写回；补齐后 guji job retry）")
         if worst["status"] == "failed":
+            # bench 子进程崩了：result 里的 reason 只剩一句 CalledProcessError（#30663／#30666 看不到真错），把 guji bench run 输出末尾 40 行记进事件
+            self._tail_event("guji bench run 输出尾 40 行", out, 40)
             raise StageError("failed", f"bench 跑崩：{worst.get('reason', '')[:500]}")
 
     def _compare_label(self) -> str:
@@ -1404,6 +1450,7 @@ class Job:
                 self.step("base", self.base)
                 self.step("uid", lambda: self.uid_sync(strict=True))
             elif sp["kind"] in ("rerun", "ab"):
+                self.step("nogeom", self.gate_no_geom)
                 if sp.get("book_code"):
                     self.step("code", self.pin_book_code)
                 if sp["base"]:

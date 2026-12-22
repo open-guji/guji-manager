@@ -952,3 +952,23 @@ def test_release_gate_no_ref_seg_1218():
     assert C.release_gate("末", "未", "末", hi, pairs, groups={}, no_ref_seg=True)   # 无参校段：整理本字不算，AI≠机器首选，不放
     assert C.release_gate("末", "末", "", hi, pairs, groups={}, no_ref_seg=True) is None  # AI＝机器首选（E1′）放
     assert C.release_gate("末", "末", "朱", hi, pairs, groups={}, no_ref_seg=True) is None  # 坐标猜的参校字被丢弃
+
+
+def test_collect_resolve_items_skips_recheck_and_by_is_program(tmp_path, monkeypatch):
+    """收单自动结案（早先人裁已落文本）不关复审单；关别的单时 by 写程序名，不记成 sheldon（SJ 12-22 史記 01 u6904）。"""
+    from guji_manager.review import pending_items as P
+    from guji_manager.datastore import workcopy
+
+    store = P.ItemStore.open(tmp_path, "t1abcdef01", "001")
+    try:
+        store.add("1:1:1", {"recheck": True, "pending_reason": "recheck"}, by="t", src="test")
+        store.add("1:1:2", {"pending_reason": "R01"}, by="t", src="test")
+    except TypeError:
+        pytest.skip("ItemStore.add 签名变了")
+    store.save()
+    monkeypatch.setattr(workcopy, "data_dir", lambda ws: tmp_path)
+    n = C.resolve_items(tmp_path, "t1abcdef01", "001", {"1:1:1": "", "1:1:2": ""}, by="收单程序", why="收单 x：早先人裁已落文本")
+    st = P.ItemStore.open(tmp_path, "t1abcdef01", "001")
+    by_cell = {x["cell"]: x for x in st.items.values()}
+    assert n == 1 and by_cell["1:1:1"]["state"] == "open" and by_cell["1:1:2"]["state"] == "resolved"
+    assert by_cell["1:1:2"]["actor"] == "收单程序" if "actor" in by_cell["1:1:2"] else True

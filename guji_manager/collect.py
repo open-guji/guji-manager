@@ -1626,14 +1626,27 @@ def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], b
     data = data_dir(ws)
     store = P.ItemStore.open(data, text_id, chapter)
     n = 0
+    skipped_recheck: list[str] = []
     for a, ev in cells.items():
         hit = [x for x in store.find(a) if x["state"] in ("open", "withdrawn")]
+        # 复审单（doc.recheck／pending_reason=recheck）是特意请人重看的，底下本来就有旧人裁：程序不替人关
+        # （SJ 12-22：史記 01 u6904 被「早先人裁已落文本」关掉，by 还记成 sheldon）。只有重挂之后的新票才能关。
+        if hit and _is_recheck(hit[0]):
+            skipped_recheck.append(a)
+            continue
         if hit:
             store.resolve(hit[0]["id"], by=by, event=ev or "", why=why)
             n += 1
+    if skipped_recheck:
+        print(f"  收单自动结案跳过复审单 {len(skipped_recheck)} 格：{'、'.join(skipped_recheck[:8])}{'…' if len(skipped_recheck) > 8 else ''}")
     if n:
         store.save()
     return n
+
+
+def _is_recheck(item: dict) -> bool:
+    doc = item.get("doc") or {}
+    return bool(doc.get("recheck")) or doc.get("pending_reason") == "recheck"
 
 
 def live_pending(text_id: str, chapter: str) -> dict | None:
@@ -2047,7 +2060,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     else:
         t = time.time()
         bc = R.st["done"]["book-text"]["info"].get("batch_cells") or {}
-        n = resolve_items(ws, text_id, ch, {a_: "" for a_ in bc}, by=a.reviewer, why=f"收单 {rev}：早先人裁已落文本") if bc else 0
+        n = resolve_items(ws, text_id, ch, {a_: "" for a_ in bc}, by="收单程序", why=f"收单 {rev}：早先人裁已落文本") if bc else 0
         R.mark("resolve", {"n": n}, t)
 
     # 6. 推库（只一次）；并行子进程不推，父进程等各册都到这一步统一推一次

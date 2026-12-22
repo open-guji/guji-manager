@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from guji_manager import col_leak as CL  # noqa: E402
 from guji_manager.ops import cut_health as CH  # noqa: E402
 
-STEPS = "border_detect_gate,column_warp,column_crop,column_geometry,char_decide,seed_admit,seal_detect"
+STEPS = "border_detect,border_detect_gate,column_warp,column_crop,column_geometry,char_decide,seed_admit,seal_detect"
 
 
 def main() -> int:

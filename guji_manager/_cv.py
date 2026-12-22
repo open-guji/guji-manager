@@ -213,6 +213,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "read_view": ("products.alt_view", "read_view"),
     "alt_override": ("products.alt_view", "alt_override"),
     "alt_cols_of": ("products.alt_view", "alt_cols_of"),
+    "is_table_col": ("core.table_cols", "is_table_col"),         # 表格页大列号（旧 cv 没有，manager.table_cols 回退 col≥100000）
     "alt_patch_key": ("products.alt_view", "alt_patch_key"),
     "with_alt_ref": ("products.alt_view", "with_alt_ref"),
     "alt_ids_of": ("products.alt_id", "alt_ids_of"),
