@@ -516,3 +516,51 @@ def test_unresolvable_cv_fails_closed():
         finally:
             SL._cv_tag = orig
         assert p and "解不出" in p[0]
+
+
+# ── 无 geom 整列钉（12-22 #30596／#30605）─────────────────────────────────────
+
+def _pin(book, page, col, geom=True, status="active"):
+    r = {"status": status, "anchor": {"book": book, "page": page, "col": col}, "input": {"column_basis": {}}}
+    if geom:
+        r["input"]["column_basis"]["geom"] = {"w": 1}
+    return r
+
+
+def _spec(**kw):
+    return {"kind": "rerun", "book": "01", "steps": {"from": "column_warp", "to": None}, "pages": "all", **kw}
+
+
+def test_nogeom_blocks_when_row_segment_in_range():
+    from guji_manager.jobs import submit_light as SL
+    rows = [_pin("01", 44, 6, geom=False), _pin("01", 2, 1), _pin("02", 5, 1, geom=False), _pin("01", 9, 2, geom=False, status="void")]
+    p, n = SL.check(_spec(), cv_tag="v0.12.12", stage="todo", n_all=10, n_human=0, n_new_decisions=0, manual_cells=rows)
+    assert len(p) == 1 and "01:44:6" in p[0] and "02:5" not in p[0]
+
+
+def test_nogeom_numeric_vol_and_pages_filter():
+    from guji_manager.jobs import submit_light as SL
+    rows = [_pin("1", 47, 6, geom=False), _pin("1", 13, 2, geom=False)]
+    s = _spec(book="1", pages="40-50")
+    assert "1:47:6" in SL.nogeom_check(s, "v0.12.12", rows) and "1:13:2" not in SL.nogeom_check(s, "v0.12.12", rows)
+
+
+def test_nogeom_allow_waive_and_range_skip():
+    from guji_manager.jobs import submit_light as SL
+    rows = [_pin("01", 44, 6, geom=False)]
+    assert SL.nogeom_check(_spec(params={"row_segment": {"manual_nogeom": "allow"}}), "v0.12.12", rows) is None
+    assert SL.nogeom_check(_spec(book_overrides={"row_segment": {"manual_nogeom": "allow"}}), "v0.12.12", rows) is None
+    assert SL.nogeom_check(_spec(), "v0.12.12", rows, waive="已补 geom") is None
+    assert SL.nogeom_check(_spec(steps={"from": "glyph_match", "to": None}), "v0.12.12", rows) is None   # 起跑在 row_segment 之后
+    assert SL.nogeom_check(_spec(), "v0.10.5", rows) is None                                                # 旧 cv 不拒切
+    assert SL.nogeom_check({**_spec(), "kind": "bench"}, "v0.12.12", rows) is None
+
+
+def test_nogeom_unknown_central_not_block():
+    from guji_manager.jobs import submit_light as SL
+    SL._central_manual_cells, old = (lambda spec: None), SL._central_manual_cells
+    try:
+        p, n = SL.check(_spec(), cv_tag="v0.12.12", stage="todo", n_all=10, n_human=0, n_new_decisions=0)
+    finally:
+        SL._central_manual_cells = old
+    assert not p and not any("整列钉" in x for x in n)

@@ -1,0 +1,1 @@
+- 交单预检：rerun／ab 的起跑步含 row_segment（缺省整条管线也算）、cv ≥ 0.11（含 #2696）或解不出版本、本册（和 --pages 范围）有缺 geom 的 active 整列钉 → 拦（12-22 #30596 史記 01 24 页、#30605 脉经 1 5 页：row_segment 拒切，后面九步全报「上游缺失」，36 分钟白跑）。单子 params／book_overrides 写 row_segment.manual_nogeom: allow、或 `--waive-no-geom "理由"`（记进 waivers）放行；问不到中心库只提示。钉从中心库 verdicts 表按 ws＋manual-cells 路径取。

@@ -165,6 +165,8 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="豁免交单预检「已出 v0.1 的册拦 cv < 0.11」（旧 cv 只读 events、会丢 text_decision 里的人裁；确要用旧 cv 重放老册才加）")
     s.add_argument("--waive-old-decisions", nargs="?", const="（没写理由）", default=None, metavar="理由",
                    help="豁免交单预检「cv < 0.10.68 且中心库该册决定表有人裁」（旧 cv 读不到决定表、人判过的格回成机器字；确认这些人裁与本单无关才加；请写理由，记进单子的 waivers）")
+    s.add_argument("--waive-no-geom", default=None, metavar="理由",
+                   help="放行交单预检「起跑步含 row_segment、本册有缺 geom 的整列钉」（row_segment 缺省拒切这些页）：已在册配置写 manual_nogeom: allow 或已补 geom 才用；请写理由，记进单子 waivers")
     s.add_argument("--allow-noforce-replay", default=None, metavar="理由",
                    help="放行交单预检「从 char_decide 起重放、没带 force、而该册在现行 main 后有新裁定」：新裁定不进指纹、"
                         "定字收尾几步会整步跳过、包一字不差；确实不需要吃新裁定才写明理由放行")
@@ -686,7 +688,10 @@ def cmd_job(a) -> None:
                                       "session": os.environ.get("GUJI_SESSION_ID") or os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID") or None}
             if getattr(a, "waive_old_decisions", None):      # 谁、什么理由豁免，记进单子（协调者 12-22：以后查得到）
                 spec.setdefault("waivers", {})["old_decisions"] = {"by": _actor(), "why": str(a.waive_old_decisions)}
+            if getattr(a, "waive_no_geom", None):
+                spec.setdefault("waivers", {})["no_geom"] = {"by": _actor(), "why": str(a.waive_no_geom)}
             _lp, _ln = SL.check(spec, waive_old_cv=getattr(a, "waive_old_cv", False),
+                                      waive_no_geom=getattr(a, "waive_no_geom", None),
                                       waive_old_decisions=getattr(a, "waive_old_decisions", False),
                                       allow_noforce_replay=getattr(a, "allow_noforce_replay", None))
             for _n in _ln:
