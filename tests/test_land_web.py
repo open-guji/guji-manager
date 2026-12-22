@@ -425,3 +425,9 @@ def test_cell_votes_need_provenance(tmp_path, monkeypatch):
     assert LW._read_cells(str(f))[0]["prov"] == "GUJI-792"
     from guji_manager.swap.booktext import resolve_provenance
     assert resolve_provenance(None, "23 网站票快道落定：1 格；出处 evt_abc_000001") == "evt_abc_000001"
+
+
+def test_ai_may_override():
+    assert L.ai_may_override({"ovr": 1, "batch": "x"})
+    assert not L.ai_may_override({"ovr": None, "batch": "SJ-歲暫歸一-1125"})
+    assert not L.ai_may_override({})
