@@ -273,14 +273,28 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
         payload = {"v": "confirm", "shape": ch, "level": "ai", "by": "AI文意多数放行", "channel": "llm", "u": u,
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
                    "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
-    payload.update({k: row[k] for k in ("machine", "ref", "cand") if row.get(k)})     # 12-22：带上机器首选／整理本／候选，事后回查刻形、异体形不用再猜（GM3 要求评估，加性字段）
+    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})     # 12-22：带上机器首选／整理本／候选，事后回查刻形、异体形不用再猜（GM3 要求评估，加性字段）
     tgt = EventTarget(step=STEP, unit="cell", key=row["cell"], book=book, anchor=anchor)
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 
 
 # 须看图、待用户定的字对：多数票／near-wenyi 都不自动放（GM3 12-22；用户在卡上定核法前保持）。丈文、太大：GM3 说可走多数票、CV3 说要看图；
 # 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "太大", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳", "祇祗", "専專", "偏徧"))
+NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # 不判的字对（near-wenyi 与多数票共用一条规则，GM3 12-22）：未末按口径先看字组模型、分不清才走文意；刺剌 按刻形
+IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("太大", "候𠉀", "専專", "偏徧", "問間"))   # 12-22 用户卡上选「直接放行，事后回放」：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
+
+
+def final_hold(carve_of, variants, vision_reads=None, book=None):
+    """写入一致闸（``release_write_guard``）用的硬拦复核：→ hold(事件, 放行字, 其他候选, machine, ref)。复用 ``hold_reason`` 与 ``IMAGE_ONLY_PAIRS``，不另写一套。"""
+    def hold(e, ch, others, machine, ref):
+        t = getattr(e, "target", None)
+        cell = getattr(t, "key", "") or ""
+        vol = str(getattr(t, "book", "") or cell.split(":")[0])
+        if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in others):
+            return "须看图，待用户定（该字对暂不自动放）"
+        from ..collect import context_pairs
+        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref, pure=context_pairs(book))       # 纯文意混用字组（己已巳等）不适用「机器=整理本≠文意」（全唐文回核 12 格误拦）
+    return hold
 
 
 def ruling_vis_chars(p: dict) -> list[str]:
@@ -360,7 +374,8 @@ def registry_variant_pairs(path=None) -> frozenset:
     return frozenset(frozenset(p) for cs in chars for p in itertools.combinations(cs, 2))
 
 
-def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset()) -> str | None:
+def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
+                machine: str | None = None, ref: str | None = None, pure: dict | None = None) -> str | None:
     """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
     返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
     diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
@@ -371,9 +386,16 @@ def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, var
         return f"「{ch}」与「{'、'.join(hit)}」是按刻形记的字对"
     # 异体形不同（GM3 12-22，康熙字典 04:50:2:6a、04:122:6:14b：库首位和图上是戸，文意判在 尸户 对里选了户）：要放的字与库首位／机器首选／整理本字互为异体
     # （登记表 variant 组）而字形不同 → 不放。放行字与库首位同一字形才放。
-    vh = sorted(x for x in others if x and x != ch and frozenset((ch, x)) in variants)
+    # 候选很长（卡片 cands／alt 是库里排序的几十个字，MJ 12-22：脉经 3:35:6:15 刺 机器首选剌、整理本刺，却被排在第 4 的「㓨」判成异体）时，
+    # 争点只有机器首选和整理本：异体拦只比这两个；候选短（≤3 个其他字，即形近字组本身）才把候选一并算进去。
+    vset = {x for x in (machine, ref) if x} if len(others) > 3 and (machine or ref) else others
+    vh = sorted(x for x in vset if x and x != ch and frozenset((ch, x)) in variants)
     if vh:
         return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图"
+    # 机器首选与整理本一致、文意却读成另一字（GM3 12-22，release_bench：殿本 95:74:2:5、92:48:9:6 大太，二者都是太、文意读大，用户点选太）：
+    # 文意与刻形几乎总一致，二者一致而文意不同是最可疑的信号 → 留人看图。纯文意混用字组（己已巳等，``pure``＝context_pairs）不适用。
+    if machine and ref and machine == ref and ch != machine and ch not in (pure or {}).get(machine, ()):
+        return f"机器首选与整理本一致（都是「{machine}」），文意读成「{ch}」，须看图"
     return None
 
 
@@ -406,6 +428,9 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             skipped.append((r, "同一格重复"))
             continue
         seen.add(ident)
+        if r.get("hold_flag"):
+            skipped.append((r, f"带 {r['hold_flag']} 标记（异体平票／铁形近对），按口径不凭上下文放"))
+            continue
         g = r.get("group")
         if g not in groups:
             skipped.append((r, f"组 {g!r} 不在多数票授权组内"))
@@ -431,6 +456,9 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             if fields and ch not in fields:
                 skipped.append((r, "放行字不在本格候选内"))
                 continue
+            if any(frozenset((ch, x)) in NOT_JUDGED_PAIRS for x in fields - {ch}):
+                skipped.append((r, "不判的字对（未末、刺剌）：先看字组模型／刻形，不凭文意放"))
+                continue
             if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in fields - {ch}) or (not fields and any(ch in p and p <= set(groups[g]) for p in IMAGE_ONLY_PAIRS)):
                 skipped.append((r, "须看图，待用户定（该字对暂不自动放）"))
                 continue
@@ -440,7 +468,9 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             if not any(others - {None, ""}) and (carve_of(r["book"]).get(ch) or any(ch in p and len(p) == 2 for p in variants)):
                 skipped.append((r, "行里缺 cand／machine／ref，刻形字对／异体形核不了（只核了看图读法），不放"))
                 continue
-            why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants)
+            from ..collect import context_pairs
+            why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants,
+                              machine=r.get("machine"), ref=r.get("ref"), pure=context_pairs(carve_book or r["book"]))
             if why:
                 skipped.append((r, why))
                 continue
@@ -508,8 +538,18 @@ def main(argv=None) -> int:
     if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
         for e in evs:
             e.payload["note"] = (e.payload.get("note") or "") + "；无书层刻形字对配置（--no-carve-config），刻形守卫未生效"
-    from ..u_stamp import stamp_strict
+    from ..u_stamp import stamp_strict, u_of as _u_of
     stamp_strict(evs)
+    from ..release_write_guard import guard
+    from ..collect import carve_pairs_env
+    _cc: dict = {}
+    evs, refused = guard(evs, norm=norm, u_of=_u_of,
+                         hold=final_hold(lambda v: _cc.setdefault(v, carve_pairs_env(book=a.book_name, vol=v)), registry_variant_pairs(),
+                                           existing_vision_reads({str(r.get('book') or a.book) for r in rows if r.get('book') or a.book})))
+    for e, why in refused:         # 写入一致闸（ILK-14）：不过的不写，原因记下
+        print(f"  ✗ 拒写 {getattr(e.target, 'key', '')}「{e.payload.get('shape')}」：{why}")
+    if refused and a.out:
+        Path(str(a.out) + ".refused.tsv").write_text("".join(f"{getattr(e.target, 'key', '')}\t{e.payload.get('shape')}\t{why}\n" for e, why in refused), encoding="utf-8")
     n = log.append(evs)
     print(f"写了 {n} 条 → {log.batch_path(a.batch)}（推库：guji db sync --only feedback/events/{a.batch}.jsonl，不带 --sync）")
     return 0

@@ -2,11 +2,40 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.81] - 2026-12-22
+
+> 发版说明（GM2）：换包丢字事故的保护补齐（CV0 四处＋GM4 回放）：夹注半格缺格拦、列中／列首／列尾缺格拦（col_ref_len 接口，没字段仍拦）、整页真字没了拦、字变量闸、人裁格被改单独放行口、结构化记录；干跑不受暂缓；另带 dev 合集（执行机心跳与交单预检、AI 钉分辨、progress-sync 等）。仍不解除全书换包暂缓。
+
+- PATCH（12-22，CV2）：新增 `guji cut-health <包里的册目录…>`（只读 row_segment／border_detect_gate，不看图、不要 torch）：页周期贴搜索下界 70、P 低于册中位 8%、弹性 DP 无解列、无列页、n_cells＝0 的中间空洞列、高／矮格列率、列尾高格率，按 WARN／BLOCK 阈值判，`--jsonl` 出 GM3 §5.2 格式 metrics（tag `BOOK.<id>.<册>.CUT.<指标>`，n<20 → UNCERTAIN）；`--flip 旧 新`：新旧两份包逐页逐列逐格纵向 IoU（缺省 0.85）、字格数变、新增无列页、新增 0 格列。依据与样本数见 ai-team domain/CV/A22/数据驱动报告-2026-12-22.md §4.3。
+- PATCH（12-22，CV2）：`guji job precheck` 加「格位表与页钉位是否对得上」（`jobs/layout_pins_check.py`）：册配置开了 `row_segment.layout_prior`、语料里有 `page_pins.jsonl` 时，按该册页钉位**内容指纹**（不比时间戳）对表旁的 `layout_slots.meta.json`（cv `scripts/shiji_dzg_layout.py` 生成表时写）：不一致 → 拦交单（钉位改了、表没重生成，汉书 23 p5–7 `row_offset` 事故）；老表没有这份记录 → 只警告，并列出 `row_offset≠0` 且表与按钉位重生成不一致的页。重生成并推新表（带 meta）后才硬拦。
+  **只查真读表的册**：册生效配置 `row_segment.page_map` 不是 off（loose／strict／pins，文渊阁组 wenyuange@25 是 pins）时，cv 把 `layout_prior` 置空、不算指纹，表没人读（`row_offset` 由 row_segment 运行时现算），预检跳过；只有 page_map=off 且写了 layout_prior 的册（如殿本）才查（CV0 12-22 更正）。
+- 换包缺格拦接 align_ref.col_ref_len（CV4，整理本每列字数；cv 带该字段的版本发出、册升钉后才有）：n 为整数、新包该列格数（含 a/b 半格）≥ n、且该列每个带整理本字的格读字都等于整理本字，才把列中／列首／列尾缺格从硬拦降到零星档；n 为 null、没这页这列的键、没有字段一律仍拦。复制邻字、整理本对位字两条硬拦不变。`pack_col_ref_len` 读产物包页文件。
+- **layout_pins_check 经 cv 门面取 cv 内部（GM2）**：`utils.daizhige`、`steps.row_segment_pagemap` 登记进 `_cv._FALLBACK`，不再直接 import（守卫 test_cv_surface 原来红）。
+- **失联写原因（GM2，CV0 12-22，不加列）**：收回租约的那条语句现在把失联原因写进 `attempt.log_tail`（JSON `{"lost": {code: LEASE_LOST, stage, progress, last_heartbeat, silent_s, ran_s, worker, session, mode: dispatch|self, turn_ended: unknown}}`；丢掉的机器自己写不了，所以由收回方写；mode＝优先级 ≥1000 算派单、否则自领），`reap` 事件在原句后加「（派单/自领，阶段 X，跑了 N 秒后没了心跳）」。会话回合是否结束库里查不到，先填 unknown。
+- **跑单时顺手刷新机器表（GM2，12-22）**：派单机不走空闲轮询，机器表的磁盘值只在 `work()` 起来时报一次，所以 Ops 看到的空闲磁盘是旧的（#30500 白派到只剩 12 GB 的 cc-B-48）。现在 Job 心跳里也调机器表心跳（10 分钟一次），派单机跑单期间磁盘／版本照常刷新；run-one 起头与收尾仍会再报一次。
+- **旧 cv 单准备段不再因缺 `core.decision_rows` 白败（GM2，EXE1 12-22 #30517）**：钉 cv <0.10.68（没有决定表读口）的单，准备段 db-pull 在 `GUJI_DECISIONS_STRICT=1` 下会因 `No module named 'open_guji_cv.core.decision_rows'` 当拉库失败、退回重排两次。现在 `cli_db._decisions_pull` 认出「cv 太旧」就跳过拉决定、打一句人话；没人裁的册照常跑（原来是误伤）；有人裁的册由准备段的闸直接判配置类失败（不重排），理由写「cv 太旧、读不到人裁，请升到 ≥0.10.68」。
+- **旧 cv 单的人裁核对失败时不放行；豁免要记人记理由（GM2，协调者 12-22）**：旧 cv 跳过拉决定后，中心库问不到「这册有没有人裁」按环境类失败重排，不当 0 条照跑；`--waive-old-decisions` 现在可带理由（`--waive-old-decisions "理由"`），谁、什么理由记进单子 `waivers.old_decisions`。
+- 换包整页真字没了硬拦（GM2，GM4 12-22 后汉书 32 的 110:8）：现行该页有真字（1 个就算，不设 N；□〓▣ 不算）、换包后写出的正文这页缺或全空，一律拦并列出页、字数、首格；以最终写出的正文为准，不看包里有没有这一页（「整页不换」不是漏口）。放行口 `GUJI_SWAP_PAGE_WAIVE=<理由>`（逐页看图后），与 `GUJI_ALLOW_PAGE_DROP`（≥3 页导出不全那道）分开。回放：后汉书 32 的 110（7 字）拦住；汉书 05 p12（50 字）、07 p116（11 字）、11 p38／p52（28／22 字）表格页也会拦，要逐页看图后写理由放行。
+- 换包量闸＋半格缺格硬拦＋结构化记录（GM2，CV0 四处保护＋GM4 回放 12-22）：①`lost_chars` 夹注 a/b 半格缺格同整格一样硬拦（a、b 各自按顺序看）；②`swap_change_gate`（已出 v0.1 的册）：字变字（两边真字、不同、非人裁）≥10 要人看、≥50 停换；人裁／手改格被改>0 拦；无耦合删单画字同册≥3 拦（新包没有这一页＝表格页整页删不计）；同一字对占字变字 30% 以上（字变字≥10）报码位归一漏了；单提交总改动≥600 停换。清单写 out_dir/swap_char_changes.tsv。放行口 `GUJI_SWAP_CHANGE_WAIVE=<理由>`（人看线）、`GUJI_SWAP_MASS_WAIVE=<理由>`（停换线）；③每次换包提交写一行 `booktext.swap_diff/1` 到 `<ws>/reports/<册>/_swap_records.jsonl`（commit、book_id、vol、changed、deleted、human_touched、single_stroke_deleted、published）。阈值来自 GM4 对 121 个换包提交的回放（已知问题册字变字最大 25）。
+- 换包干跑（`swap book-text` 不带 `--push`）不受暂缓限制，只在 stderr 提示；真推才拦、才记「待对账」（总管／GM4 12-22）。读不到整理本对位数据时，零星删格并进同一张「正文字被删」清单一次列全（不再另起一条被截断，168:7:1 因此漏列）。
+- 换包量闸：人裁／手改格被改>0 与「同一字对占 30%」对所有册生效，人裁格被改有单独放行口 `GUJI_SWAP_HUMAN_WAIVE=<格号,格号=理由>`（须点名每一格，不被其它放行口带过）；未出 v0.1 的册字变字≥10 只列清单。
+- progress-sync 补 0（GM4 d2f09790）加护栏：条目表里至少有这部书别的册的行才补 0，整部书都没行（可能还没同步）不清零。
+- PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics.py`（只读、不连库）：放行字不在候选率、刻形字对命中率、AI 行 consumed 为空数、book-text 落地漏落率、撤回率、基准年龄，输出 guji-scada 的 TVQ jsonl（tag 五段式，STATION=GM3A/GM3L/GM3W/GM3C/BENCH）。输入是本机文件（事件行用 `DecisionsClient.rows_page` 串行拉到本机；也认 GM2 ai-gap all.json、scada gates.json）；`tests/test_gm3_metrics.py` 用 057 榮／末写串、康熙户戸、脉经漏落、全唐文撤回等真例回测。说明见 ai-team domain/GM/GM3/数据驱动报告-2026-12-22.md 第五节。
+- PATCH（12-22，GM3）：`gm3_metrics.py` 的落地漏落把「待落」（放行晚于该册上次按包落字）与「真漏」分开：告警只看 LAND_GAP_RATE（真漏）和 LAND_PENDING_STALE（待落超 3 天）；`--hold-ws`／`--hold-batch` 暂缓批改报 *_HELD。
+- PATCH（12-22，GM3）：`gm3_metrics.py` 加 `--hold-file`（读 ai-team metrics/hold-batches.txt，批名可带 *）与 `--hold-since`；暂缓满 7 天报 HOLD_AGE_DAYS overdue，防止豁免变永久。
+- PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics_nightly.py` （由 Ops 服务器 systemd 每天 UTC 10:30 跑并推 ai-team；不用 GitHub workflow）：按 seq 增量串行拉各书 AI 放行事件，出当天指标 jsonl；总写文件、第一行 RUN_STATUS，失败退出码 1，不静默。`gm3_metrics` 的放行字不在候选率先按繁→简折叠比对（机器首选常是简体、AI 录正字，如 单→單 不算候选外）。
+- PATCH（12-22，GM3）：`gm3_metrics_nightly.py`：`--carve-tsv` 改为每书一张（`WS=路径`，不带 WS 的路径只给全唐文），没有表的书出 CARVE_TABLE_ROWS=−1、不出刻形命中率；同一天已有成功文件时，失败的重跑另存 `.failed.jsonl`、不覆盖；`--snapshot` 自动取活跃书。
+- PATCH（12-22，GM3）：`gm3_metrics` 刻形字对改和放行闸同一来源（`--carve-from-config`＝`collect.carve_pairs_env(book=ws)`：书层 ref_carved_pairs ∪ 书名 TSV）；`gm3_metrics_nightly` 每书先只读拉 config/book_defaults.yaml＋books/（约 4 秒）。读不到书层配置又没书名 TSV 才写无表。
+- PATCH（12-22，GM3）：`gm3_metrics` 对齐 CV0《接入契约》：读不到／无表／无门禁写 `value:null`（+`detail.nodata/nobase`，quality=UNCERTAIN），不再用 −1；基准年龄标签改 `BENCH.<READ|DEC|CUT>_AGE_D`（无门禁书 `BENCH.ANY_AGE_D`＝null）。
+- PATCH（12-22，GM4）：cv v0.12.16 铁形近对降级：疑问码 `iron_near_pair` 归 near_form_guard（N01，不再落 unknown）；卡带 `iron_near_pair`，候选 cands/1 并入放行字、partner、ref（`cands_attach.add_tie_partners`）。
+- PATCH（12-22，GM4）：新增 `tools/gm4_monitor.py`（只读、只报告）：看板待审对现算、看板陈旧册、open 无 u、自动重算成功率与同册重复停、bench 陈旧、未落地人裁与真漏候选（`--book-text`）、账有页而 book-text 无格页（排除 page 0 与 page_kinds 登记页）。每行一条指标 JSON，格式见 ai-team domain/GM/GM4/数据驱动报告-2026-12-22.md 第五节；阈值先只告警不拦流程。
+- PATCH（12-22，GM4）：`progress-sync` 的待审数对账补上「条目表没有这册任何行、看板却有待审数」的册（康熙第 20 册 5,920），原先因没有 live 行被跳过、永远刷不掉；现按 0 补。
+- PATCH（12-22，GM4）：自动重算「配方漂移」按方向分：账（钉子账末行）领先 main → `stop_gate=recipe_ledger_ahead`，账落后 → `recipe_ledger_behind`，其余配方问题仍 `recipe`；stop_reason 文本带「账领先 main／账落后 main」。数据：recompute_runs 59 条全停、30 条停在此闸且全是账领先（全书换包暂缓，main 号追不上），分开后能单独统计与告警。
+
 ## [0.8.80] - 2026-12-22
 
 > 发版说明（GM2）：**cv≥0.12.13 要 manager≥0.8.80。**从 v0.8.79 切，只挑 2e963f42（异体平票 variant_tie 归 V01；cv v0.12.13 已在用这个码，旧版 manager 会落成 unknown）。
 
-- PATCH（12-22，GM4）：cv v0.12.16 异体平票退待审：疑问码 `variant_tie` 归 variant_pair（V01，不再落 unknown）；卡带 `variant_tie`（evidence.variant_tie），候选 cands/1 并入 char 与 lib_top（`cands_attach.add_tie_partners`，无任何候选时不并）。
 
 ## [0.8.79] - 2026-12-22
 
@@ -521,6 +550,7 @@ round-check 新增整页／半页漏切自检（汉书 14:141 满页正文线上
 - MINOR（12-14，Web，Sheldon 定「统一压缩归档方案」）：身份账压缩与归档。①`guji uid compact [册] [--write] [--archive]`：每页只留最后一行＋指向它的别名行，老行（含原册级记号）并成一行册级汇总（page=0、`src: compact`，带 `u_max`、全部作废号、原账最晚 `ts`、`src_init`），压缩前后读者看到的（u_max、作废号、每页现行行、(页, cells_sha)→map）逐项核对，不一致不写；②`guji uid archive [册] [--list]`／`restore <册> --name`：账整本 gzip 存进私有 R2（Worker v0.1.47 `/v1/archive/uid`，按书 ID 分目录，只增不改）；③`booktext.required` 认 `src_init`（压缩后 init 行没了，仍要参考 book-text 的 u_max 与作废号）；④`guji db pull/push --only feedback/uid/`（及 rulings 等非 events 子目录）不再顺带拉／推单字决定（原来每次白读该工作区全部决定行）。实测 99k3i35yww 2,814→834 行、40→10 MB。
 字格身份账（feedback/uid/<册>.jsonl）从中央库 events 表（stream=uid）拆成独立表 uid_ledger（Worker v0.1.48 已建）：scope 分类、推拉、audit/pending_u_gate/u_web_backfill/land_web 的读口都改读新表（搬家前的册回退读 events）。importer 差分忽略 events 里残留的旧 uid 行。新增 `guji uid compact --slim`（去保留行的 chars 与 lineage）。**升级到本版前，别推 feedback/uid/。**
 PATCH（12-15，Web）：字格身份账旧行已从 events 表清掉，读口不再回退读 events（audit／推库闸门／u_web_backfill／land_web／importer 只认 uid_ledger）；**需 v0.8.8 以上**。
+- PATCH（12-22，GM4）：cv v0.12.16 异体平票退待审：疑问码 `variant_tie` 归 variant_pair（V01，不再落 unknown）；卡带 `variant_tie`（evidence.variant_tie），候选 cands/1 并入 char 与 lib_top（`cands_attach.add_tie_partners`，无任何候选时不并）。
 
 ## [0.8.7] - 2026-12-14
 

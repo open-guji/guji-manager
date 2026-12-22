@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""GM4 数据驱动监控（只读）。每趟输出若干行 TVQ jsonl（ts,tag,value,n,window,unit,quality,src,detail；格式见报告第五节，n<20→UNCERTAIN），阈值另放 --thresholds 文件。
+用法：GUJI_DATA_TOKEN_READ=… python3 gm4_monitor.py [--book-text /path/to/book-text] [--since 2026-12-08]
+规则：一次一个查询、间隔 0.6s；按 ws 分段；不 LIKE 扫、不按 cell_key 逐格。只读，不写任何库。"""
+import argparse, ast, collections, re, datetime as dt, glob, json, os, sys, time, urllib.request
+
+URL = "https://data.open-guji.com/v1/sql"
+WS_ALL = ["995ejelvk0", "96mid1ogzk", "988g3f0wsu", "988g89tszv", "988g25ri0x", "99k3i35yww",
+          "98y6h42f41", "988mhdsvsz", "988g44mdch", "98y4ks162q"]
+NOW = dt.datetime.now(dt.timezone.utc)
+
+
+def q(sql):
+    req = urllib.request.Request(URL, data=json.dumps({"query": {"sql": sql, "params": []}}).encode(),
+                                 headers={"Authorization": "Bearer " + os.environ["GUJI_DATA_TOKEN_READ"],
+                                          "User-Agent": "gm4-monitor", "content-type": "application/json"})
+    d = json.load(urllib.request.urlopen(req, timeout=180))
+    time.sleep(0.6)
+    return [dict(zip(d["columns"], r)) for r in d["rows"]]
+
+
+# 标签字典：name → (STATION, SIGNAL)。TVQ 五段式 SCOPE.BOOK_ID.VOL.STATION.SIGNAL（GM3 报告 5.2）。
+TAGS = {
+    "board_vs_live_pending_rel_diff": ("GM4B", "BOARD_VS_LIVE_REL_DIFF"),
+    "board_pending_stale_vols": ("GM4B", "BOARD_STALE_VOLS"),
+    "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
+    "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
+    "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
+    "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
+    "bench_types_stale_14d": ("GM4N", "BENCH_STALE_14D"),
+    "human_decision_unconsumed": ("GM4L", "HUMAN_UNCONSUMED"),
+    "human_decision_true_leak_candidates": ("GM4L", "TRUE_LEAK_CAND"),
+    "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
+    "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
+}
+THR = {}  # tag → {warn, alarm, dir}；阈值不随行上报，--thresholds 单独输出阈值表
+
+
+def emit(name, value, unit="", dim=None, n=None, total=None, warn=None, alarm=None, direction="gt", query=""):
+    dim = dict(dim or {})
+    st, sig = TAGS[name]
+    ws = dim.pop("ws", None) or dim.pop("book_id", None) or "ALL"
+    vol = str(dim.pop("vol", "ALL"))
+    tag = f"BOOK.{ws}.{vol}.{st}.{sig}"
+    THR[f"BOOK.*.*.{st}.{sig}"] = {"warn": warn, "alarm": alarm, "dir": direction}
+    cnt = n if n is not None else total
+    q_ = "UNCERTAIN" if (value is None or cnt is None or cnt < 20) else "GOOD"
+    det = dim
+    if total is not None:
+        det["total"] = total
+    if query:
+        det["query"] = query
+    print(json.dumps({"ts": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "tag": tag, "value": value, "n": cnt,
+                      "window": "snapshot", "unit": unit, "quality": q_, "src": "gm4_monitor@v1", "detail": det},
+                     ensure_ascii=False))
+
+
+def pdt(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def board_vs_live():
+    live = {r["ws"]: r["n"] for r in q("select ws, count(*) n from pending_live where state='open' group by ws")}
+    board = q("select book_id, sum(pending_review) pend, sum(pending_at < '%s') old, sum(pending_review is null) nulls, count(*) vols "
+              "from progress_volume group by book_id" % (NOW - dt.timedelta(days=7)).strftime("%Y-%m-%d"))
+    for b in board:
+        lv = live.get(b["book_id"])
+        if lv is None or b["pend"] is None:
+            continue
+        rel = abs(b["pend"] - lv) / max(1, b["pend"], lv)
+        emit("board_vs_live_pending_rel_diff", round(rel, 3), dim={"ws": b["book_id"]}, n=b["pend"], total=lv,
+             warn=0.1, alarm=0.3, query="progress_volume.pending_review vs pending_live open")
+    # 册级：看板 pending_review ≠ pending_live open 数（含「看板>0 而 live 无行」，康熙第 20 册 5,920 即此类）。
+    # 注意：pending_at 是「该册待审最后一次变更」，不是刷新时间，没变动的册 pending_at 老是正常的（史記 41、北行 12-22 核过），不能拿它当陈旧信号。
+    lv = {(r["book"], r["vol"].lstrip("0") or "0"): r["n"] for r in
+          q("select book, vol, count(*) n from pending_live where state='open' group by book, vol")}
+    bad = collections.Counter()
+    for r in q("select book_id, vol, pending_review pr from progress_volume where pending_review>0"):
+        if lv.get((r["book_id"], r["vol"].lstrip("0") or "0"), 0) != r["pr"]:
+            bad[r["book_id"]] += 1
+    for ws_, n_ in bad.items():
+        emit("board_pending_stale_vols", n_, dim={"ws": ws_}, warn=1, alarm=5,
+             query="progress_volume.pending_review 与 pending_live open 逐册不等的册数")
+
+
+def open_no_u():
+    for r in q("select ws, sum(u is null) nu, count(*) n from pending_live where state='open' group by ws"):
+        emit("pending_open_without_u", r["nu"], dim={"ws": r["ws"]}, n=r["nu"], total=r["n"], warn=0, alarm=None,
+             query="pending_live open and u is null")
+
+
+def recompute_health():
+    r = q("select state, stop_gate, count(*) n from recompute_runs group by 1,2")
+    tot = sum(x["n"] for x in r)
+    ok = sum(x["n"] for x in r if x["state"] in ("promoted", "landed", "verified"))
+    emit("recompute_success_rate", round(ok / tot, 3) if tot else None, n=ok, total=tot, warn=0.5, alarm=0.0, direction="lt",
+         query="recompute_runs state in promoted/landed/verified")
+    for x in r:
+        if tot and x["n"] / tot > 0.4:
+            emit("recompute_single_gate_share", round(x["n"] / tot, 3), dim={"gate": x["stop_gate"]}, n=x["n"], total=tot, warn=0.4)
+    for x in q("select vol, stop_gate, count(*) n from recompute_runs where state='stopped' group by 1,2 having count(*)>=2"):
+        emit("recompute_repeat_stop", x["n"], dim={"vol": x["vol"], "gate": x["stop_gate"]}, warn=2)
+
+
+def bench_stale():
+    old = 0
+    rows = q("select bench, max(ran_at) last from bench_runs group by bench")
+    for r in rows:
+        s = r["last"]
+        try:
+            d = dt.datetime.strptime(s, "%Y%m%d-%H%M%S") if "T" not in s else pdt(s).replace(tzinfo=None)
+        except Exception:
+            continue
+        if (NOW.replace(tzinfo=None) - d).days > 14:
+            old += 1
+    emit("bench_types_stale_14d", old, n=old, total=len(rows), warn=1)
+
+
+def unlanded(since, bt):
+    """已确认人裁 consumed≠1 的条数、真漏数（要 book-text 检出）与最老年龄。"""
+    for ws in WS_ALL:
+        rows = q(f"select u, book, cell_key, value, ts, kind from text_decision where ws='{ws}' and ts>='{since}' and level='human' "
+                 "and confirmed=1 and (consumed is null or consumed=0)")
+        if not rows:
+            continue
+        oldest = min(pdt(r["ts"]) for r in rows)
+        emit("human_decision_unconsumed", len(rows), dim={"ws": ws, "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1)},
+             n=len(rows), warn=None, query="text_decision human confirmed consumed in (null,0)")
+        if not bt:
+            continue
+        cache, leak, nofile = {}, 0, 0
+        for r in rows:
+            if r["kind"] != "confirm" or r["u"] is None:
+                continue
+            vol = r["book"] if ws != "988mhdsvsz" else (r["cell_key"] or "?").split(":")[0]
+            if (ws, vol) not in cache:
+                fs = glob.glob(f"{bt}/Book/*/*/*/{ws}/default/{vol}.char.json")
+                m = None
+                if fs:
+                    d = json.load(open(fs[0]))
+                    m = {c["u"]: c.get("c") for pg in d["pages"] for col in pg["columns"] for c in col["cells"]}
+                cache[(ws, vol)] = m
+            m = cache[(ws, vol)]
+            if m is None:
+                nofile += 1
+            elif r["u"] in m and m[r["u"]] != r["value"]:
+                leak += 1
+        emit("human_decision_true_leak_candidates", leak, dim={"ws": ws, "vol_not_in_book_text": nofile}, n=leak, total=len(rows),
+             warn=1, alarm=None, query="未落地人裁字 ≠ book-text 现字（未扣更晚裁定与暂停名单，需人看）")
+
+
+def _pages_of(spec):
+    out = set()
+    for x in spec if isinstance(spec, list) else []:
+        if isinstance(x, int):
+            out.add(x)
+        else:
+            m = re.match(r"^(\d+)(?:-(\d+))?$", str(x))
+            if m:
+                out.update(range(int(m[1]), int(m[2] or m[1]) + 1))
+    return out
+
+
+def page_coverage(bt):
+    """账有页而 book-text 无格：排除 page 0（compact 行）与册 yaml page_kinds 登记的 cover/roster/table/juanshou 页（SJ/WYG 12-22）。
+    阈值：每册未登记缺页 ≥5 且 ≥ 同书中位数×3 才预警（空白页常态 1–4 页）；册不在 book-text 单独报。"""
+    import statistics
+    for ws in WS_ALL:
+        pk = {}
+        for r in q(f"select book, json_extract(doc,'$.page_kinds') pk from books where ws='{ws}'"):
+            v = r["pk"]
+            if v:
+                try:
+                    pk[r["book"]] = ast.literal_eval(v) if isinstance(v, str) else v
+                except Exception:
+                    pk[r["book"]] = {}
+        led = collections.defaultdict(set)
+        for r in q(f"select book, page from uid_ledger where ws='{ws}' group by book, page"):
+            led[r["book"]].add(r["page"])
+        miss, nofile = {}, []
+        for b, pages in led.items():
+            pages = {p for p in pages if p and p > 0}
+            fs = (glob.glob(f"{bt}/Book/*/*/*/{ws}/default/{b}.char.json")
+                  + (glob.glob(f"{bt}/Book/*/*/*/{ws}/default/{int(b):02d}.char.json")
+                     + glob.glob(f"{bt}/Book/*/*/*/{ws}/default/{int(b):03d}.char.json") if b.isdigit() else []))
+            if not fs:
+                nofile.append(b)
+                continue
+            d = json.load(open(fs[0]))
+            bp = {pg["page"] for pg in d["pages"] if any(c["cells"] for c in pg["columns"])}
+            kinds = pk.get(b) or pk.get(b.zfill(2)) or {}
+            ex = set()
+            for k, v in kinds.items():
+                if k in ("cover", "roster", "table", "juanshou", "blank", "sign"):
+                    ex |= _pages_of(v)
+            miss[b] = len(pages - bp - ex)
+        if nofile:
+            emit("vol_not_in_book_text", len(nofile), dim={"ws": ws, "vols": sorted(nofile)[:30]}, warn=1)
+        if miss:
+            med = statistics.median(miss.values())
+            for b, n in miss.items():
+                if n >= 5 and n >= med * 3:
+                    emit("vol_unregistered_pages_without_cells", n, dim={"ws": ws, "vol": b, "ws_median": med}, warn=5,
+                         query="uid_ledger pages − book-text 有格页 − page0 − page_kinds 登记页")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--book-text")
+    ap.add_argument("--since", default="2026-12-08")
+    ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
+    a = ap.parse_args()
+    board_vs_live(); open_no_u(); recompute_health(); bench_stale()
+    unlanded(a.since, a.book_text)
+    if a.book_text:
+        page_coverage(a.book_text)
+    if a.thresholds:
+        json.dump(THR, open(a.thresholds, "w"), ensure_ascii=False, indent=1)
+
+
+if __name__ == "__main__":
+    main()

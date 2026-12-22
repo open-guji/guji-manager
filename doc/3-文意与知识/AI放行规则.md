@@ -213,3 +213,12 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 
 ## 重放吃新裁定必须 force（12-22，CV2 查实）
 新写的 AI／人裁定要进新包，重放 `char_decide` 必须 `--force`（任务单 `"force": true`）；裁定不进指纹，不带 force 会四步「新鲜，跳过」空跑。落字前看日志无「跳过」并抽核包里的字真的变了。包里 provenance=human 只表示这格有钉字，**不等于人裁**，判人裁看事件 level。详见 guji-agent `4-反馈迭代/特殊情况/重放char_decide吃新裁定必须force.md`。
+
+## 放行写入一致闸（ILK-14，GM3 12-22）
+`guji_manager/release_write_guard.py`：AI 放行事件**写入那一刻**的最后一道核。事件级：①放行字在本格候选（cand／machine／ref）内；②事件 u 与格号在册账里的 u 一致；③写出的字已按本书码位表归一（`codepoint_canon.canon_release`，读表失败由 `load_norm_strict` 抛错中止）；④硬拦复核（`majority.final_hold`：刻形字对、异体形、看图相反、`IMAGE_ONLY_PAIRS`）。批级：同 (册,u) 不同字、同格号多个 u、同格号重复 → 整批不写（`BatchInconsistent`）。不过的事件不写，打印原因。复用 `hold_reason`／`IMAGE_ONLY_PAIRS`／`canon_release`，不另写一套。
+
+**走闸的写入口**：`feedback/majority.py --apply`（多数票，near-wenyi 的多数票经它）、`wenyi_batch finish`（两路文意 confirm，分册过闸）。
+**只做 canon、没走完整闸的**：`collect.ai_ruling_chars`（落文本，有自己的 release_gate）、`land_web --include-ai`（AI 级事件票落字）、`swap/booktext.merge_chars`（换包落地，GM2）。
+**还没接的**：`ops/glyph_audit_ai`（字形库改字，另一口径）、`ctx_ruling.build_events`（写 ruling，不落字，落字时过 collect）、`cli_decision` 手写 decision（走 land_web 落字时 canon）。
+负例套件：`tests/test_cand_guard_negative.py`（写串、u 串格、未归一、批串、码位表读失败、候→𠋫、variant_tie、户/戸、刻形字对、须看图字对、机器=整理本≠文意、release_bench 真错例；已知漏用 xfail 标明）。
+

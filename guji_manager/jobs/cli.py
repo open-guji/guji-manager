@@ -158,8 +158,8 @@ def fill(p: argparse.ArgumentParser) -> None:
                         "用于新修复带来别的回退、整批升不了的书；也可设环境变量 GUJI_SEG_FIX_WAIVE=1）")
     s.add_argument("--waive-old-cv", action="store_true",
                    help="豁免交单预检「已出 v0.1 的册拦 cv < 0.11」（旧 cv 只读 events、会丢 text_decision 里的人裁；确要用旧 cv 重放老册才加）")
-    s.add_argument("--waive-old-decisions", action="store_true",
-                   help="豁免交单预检「cv < 0.10.68 且中心库该册决定表有人裁」（旧 cv 读不到决定表、人判过的格回成机器字；确认这些人裁与本单无关才加）")
+    s.add_argument("--waive-old-decisions", nargs="?", const="（没写理由）", default=None, metavar="理由",
+                   help="豁免交单预检「cv < 0.10.68 且中心库该册决定表有人裁」（旧 cv 读不到决定表、人判过的格回成机器字；确认这些人裁与本单无关才加；请写理由，记进单子的 waivers）")
     s.add_argument("--allow-noforce-replay", default=None, metavar="理由",
                    help="放行交单预检「从 char_decide 起重放、没带 force、而该册在现行 main 后有新裁定」：新裁定不进指纹、"
                         "定字收尾几步会整步跳过、包一字不差；确实不需要吃新裁定才写明理由放行")
@@ -632,6 +632,8 @@ def cmd_job(a) -> None:
                     sys.exit(f"✗ {bad}（确定要交加 --no-book-check）")
             from .pin_min import raise_manager_min as _pin_min
             _pin_min(raw)               # 钉的字形库清单带排除名单（min_manager）→ 抬 manager_min，旧执行机不领（GM2 12-22）
+            from .cv_manager_min import raise_for_cv as _cv_min
+            _cv_min(raw)                # 钉的 cv 版本要求更高的 manager（如 cv≥0.12.13 要 manager≥0.8.80，表在 cv_manager_min.py）
             from .auto_pages import resolve as _auto_pages
             _auto_pages(raw)            # 缺省只重放受影响的页（用户 11-20 定）；--pages all 整册
             if raw.get("db_rev") is None:
@@ -656,6 +658,8 @@ def cmd_job(a) -> None:
             if text:
                 print(text, file=sys.stderr)
             from . import submit_light as SL
+            if getattr(a, "waive_old_decisions", None):      # 谁、什么理由豁免，记进单子（协调者 12-22：以后查得到）
+                spec.setdefault("waivers", {})["old_decisions"] = {"by": _actor(), "why": str(a.waive_old_decisions)}
             _lp, _ln = SL.check(spec, waive_old_cv=getattr(a, "waive_old_cv", False),
                                       waive_old_decisions=getattr(a, "waive_old_decisions", False),
                                       allow_noforce_replay=getattr(a, "allow_noforce_replay", None))

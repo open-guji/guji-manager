@@ -144,12 +144,25 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                 and len(x["char"]) == 1 and x["char"] in c.get("cand", "")   # 必须在该格形近组候选内（无候选＝不放）
                 and (not a.require_machine or x["char"] == c.get("machine")))
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
-        rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y))
+        rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
+                         pending_reason=c.get("reason") or c.get("pending_reason") or "", hold_flag=c.get("hold_flag") or ""))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
     print(f"过闸 {len(ok)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}；"
           f"过闸格里 AI字＝机器首选 {sum(r['ai'] == r['machine'] for r in ok)}、＝整理本字 {sum(r['ai'] == r['ref'] for r in ok)}（后两项只报数，不是放行条件）")
     return 0
+
+
+def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
+    """finish 写 confirm 事件的 payload（单独成函数供测试走整条路径）：写出的字过 canon；带 machine／ref／cand／pending_reason，
+    一致闸的候选核对、刻形、异体、须看图与待审原因拦才不空转（12-22，CV4 审出）。"""
+    from .codepoint_canon import canon_release
+    payload = {"v": "confirm", "shape": canon_release(r["ai"], norm, level="ai") or r["ai"], "level": "ai", "by": by, "channel": "llm", "u": r["u"],
+               "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + note_extra}
+    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag") if r.get(k)})
+    if r.get("pending_reason"):
+        payload["pending_reason"] = r["pending_reason"]
+    return payload
 
 
 def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
@@ -233,14 +246,26 @@ def finish(a) -> int:
             sr = gt.rev(r["vol"])
             if sr is not None:
                 anchor["source_rev"] = sr
-            payload = {"v": "confirm", "shape": canon_release(r["ai"], _norm_of(r["vol"]), level="ai") or r["ai"], "level": "ai", "by": a.by, "channel": "llm", "u": r["u"],
-                       "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + (getattr(a, "note_extra", "") or "")}
+            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "")
             evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
         print(f"confirm {len(evs)} 条")
         if a.apply and evs:
-            from .u_stamp import stamp_strict
-            stamp_strict(evs); log.append(evs)
+            from .u_stamp import stamp_strict, u_of as _u_of
+            stamp_strict(evs)
+            from .release_write_guard import guard
+            from .feedback.majority import final_hold, registry_variant_pairs
+            from .collect import carve_pairs_env
+            _cc: dict = {}
+            _hold = final_hold(lambda v: _cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs())
+            _ok, refused = [], []
+            for _vol in dict.fromkeys(str(e.target.book) for e in evs):        # 码位表按册取，分册过闸
+                _o, _r = guard([e for e in evs if str(e.target.book) == _vol], norm=_norm_of(_vol), u_of=_u_of, hold=_hold)
+                _ok += _o; refused += _r
+            evs = _ok
+            for e, why in refused:      # 写入一致闸（ILK-14）：不过的不写
+                print(f"  ✗ 拒写 {e.target.key}「{e.payload.get('shape')}」：{why}")
+            log.append(evs)
     # ③ ai_notes（全部格）
     wn = _load_write_notes()
     by = _note_rows(rows)

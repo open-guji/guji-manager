@@ -479,6 +479,8 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
                     "approx": (r.evidence or {}).get("approx"),
                     # 异体平票退待审（cv v0.12.16 evidence.variant_tie={char,lib_top,channel,gap,side}）：候选要带这两个字；没有就不带这个键
                     **({"variant_tie": r.evidence["variant_tie"]} if (r.evidence or {}).get("variant_tie") else {}),
+                    # 铁形近对降级（cv v0.12.16 evidence.iron_near_pair={partner,gap,ref}）：候选要带放行字、partner、ref；没有就不带这个键
+                    **({"iron_near_pair": r.evidence["iron_near_pair"]} if (r.evidence or {}).get("iron_near_pair") else {}),
                     # 失效老裁决（overview#403 缺口 A）：当时裁的（定字台裁决形状）+ 时间/批次/绑定状态，
                     # 前端当预勾；人确认后写出带现行锚点的新事件。没有就是 None。
                     "stale_verdict": stale.get(r.id),

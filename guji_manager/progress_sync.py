@@ -66,10 +66,14 @@ def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
     rounds：{(book, key): {"rate": 人审率或 None, "verdict": 结论或 None}}。
     返回 {"lists": [...], "packs": [...], "rounds": [...]}，每项是能直接交给补的函数的一条记录。"""
     out: dict = {"lists": [], "packs": [], "rounds": [], "fill": []}
+    books_with_lists = {b for b, _ in lists}      # 条目表里至少有这部书的别的册＝这部书的条目表读到了；整部书都没行不补 0（可能是还没同步）
     by_round: dict = {}
     for v in vols:
         book, vol, ex = v["book"], v["vol"], v.get("extra") or {}
         live = lists.get((book, vol_key(vol)))
+        if live is None and v.get("pending_review") and book in books_with_lists:
+            # 条目表里没这册任何行（从没开过待审单），看板却写着待审数＝旧口径残留（康熙第 20 册 5,920，12-22 查出）；现算口径就是 0
+            live = {"open": 0, "at": None}
         if live and (live["open"] != v.get("pending_review") or live["at"] != v.get("pending_at")):
             out["lists"].append({"book": book, "vol": vol, "open": live["open"], "at": live["at"],
                                  "board": v.get("pending_review"), "board_at": v.get("pending_at")})

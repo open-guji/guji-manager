@@ -135,6 +135,12 @@ def _decisions_pull(ws_dir: Path, branch: str) -> dict:
     try:
         return decisions_sync.pull(ws_dir, branch=branch)
     except (Exception, SystemExit) as e:  # noqa: BLE001
+        if isinstance(e, ImportError) or "decision_rows" in str(e):
+            # 本单钉的 cv 太旧（< 单字决定表那版，没有 core.decision_rows）：它本来就读不到 text_decision，拉了也没用。
+            # 不当「拉库失败」：没人裁的册照跑；有人裁的册由执行机准备段的闸（runner._gate_old_cv_decisions：读到 0 条人裁而
+            # 决定表里有）拦下并给人话理由，不在这里露出缺模块（12-22 #30517 钉 cv v0.10.57，白白重试两次）
+            print("⚠️  本单钉的 cv 太旧，读不到单字人裁（决定表）：跳过拉决定；这册若有人裁，请升 cv 钉到 ≥0.10.68 再交", file=sys.stderr)
+            return {"error": "cv_too_old", "skipped": True}
         print(f"⚠️  拉决定失败（cv 读不到最新的单字决定）：{e}", file=sys.stderr)
         if os.environ.get("GUJI_DECISIONS_STRICT") == "1":
             # 执行机（runner 的 env 带它）：拉决定失败＝拉库失败，不许只警告，否则 cv 少读人裁还照跑

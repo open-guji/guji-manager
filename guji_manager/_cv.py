@@ -17,6 +17,11 @@ from typing import Any
 #: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
     "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测（cv 12-21），eval/read_progress 用
+    # 读口／数据契约切换登记表（CV0 12-22，cv config/data_cutovers.yaml）：cv 版本→最低 manager，交单预检与执行机准备段读它
+    "daizhige_mod": ("utils.daizhige", None),                   # 殿本语料读取（layout_pins_check 按页钉对账用，CV2 12-22）
+    "row_segment_pagemap_mod": ("steps.row_segment_pagemap", None),   # shifted_pin_rows（同上）
+    "data_cutovers_min_manager": ("core.data_cutovers", "min_manager"),
+    "data_cutovers_violations": ("core.data_cutovers", "violations"),
     # 册名按数值认的唯一实现（cv #2700，v0.10.35）：manager 不再自己猜 02≡2
     "resolve_volume": ("core.volume_alias", "resolve_volume"),
     "same_number": ("core.volume_alias", "same_number"),

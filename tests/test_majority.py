@@ -219,12 +219,26 @@ def test_gate_rows_uses_cell_pair_for_big_cand():
 
 def test_plan_skips_image_only_pairs():
     from guji_manager.feedback import majority as M
-    tr = [{"char": "傅"}] * 3
-    gs = {"fc": "傅傳", "jys": "己已巳"}
-    rows = [{"book": "28", "group": "fc", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "傅傳"},          # 傅傳 暂不自动放
-            {"book": "28", "group": "fc", "cell": "28:1:1:2", "u": 2, "trials": tr},                          # 无字段但组内含该对：同样不放
+    tr = [{"char": "太"}] * 3
+    gs = {"dt": "太大", "jys": "己已巳"}
+    rows = [{"book": "28", "group": "dt", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "太大"},          # 太大 暂拦（用户答复前）
+            {"book": "28", "group": "dt", "cell": "28:1:1:2", "u": 2, "trials": tr},                          # 无字段但组内含该对：同样不放
             {"book": "28", "group": "jys", "cell": "28:1:1:3", "u": 3, "trials": [{"char": "己"}] * 3, "cand": "己已"}]
     ok, sk = M.plan(rows, {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
     assert [r["u"] for r, _, _ in ok] == [3] and all("须看图" in w for _, w in sk)
     from guji_manager import near_wenyi as N
     assert N.IMAGE_ONLY_PAIRS is M.IMAGE_ONLY_PAIRS
+
+
+def test_hold_reason_machine_ref_agree_but_meaning_differs():
+    """release_bench 殿本 95:74:2:5、92:48:9:6：机器首选与整理本都是太，文意读大 → 留人看图（GM3 12-22）。"""
+    nocarve = lambda v: {}
+    w = M.hold_reason("95:74:2:5", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="太", pure={})
+    assert w and "机器首选与整理本一致" in w
+    # 机器与整理本不一致、或放的就是它们的字：不拦
+    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="大", pure={}) is None
+    assert M.hold_reason("c", "95", "太", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="太", pure={}) is None
+    # 纯文意混用字组（己已巳）：不适用
+    assert M.hold_reason("c", "95", "已", {"己", "已"}, {}, nocarve, frozenset(), machine="己", ref="己", pure={"己": {"已", "巳"}}) is None
+    # 旧调用方不给 machine/ref：行为不变
+    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset()) is None

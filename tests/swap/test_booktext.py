@@ -537,22 +537,39 @@ def _pages_char(n, u0=1):
 
 
 def test_u_handoff_blocks_whole_pages_missing(monkeypatch):
-    """史記 15 册（12-05）：导出只出 7/247 页，落文本把其余页的旧 u 全补记 gone——整页缺 ≥3 页拦下。"""
+    """史記 15 册（12-05）：导出只出 7/247 页，落文本把其余页的旧 u 全补记 gone——整页缺 ≥3 页拦下。
+    v0.8.81（GM4 12-22，后汉书 32 的 110:8）：现行该页有真字、换包后这页没有真字，1 页也拦；放行要 GUJI_SWAP_PAGE_WAIVE=<理由>。"""
     monkeypatch.delenv("GUJI_ALLOW_PAGE_DROP", raising=False)
+    monkeypatch.delenv("GUJI_SWAP_PAGE_WAIVE", raising=False)
     old = _pages_char(10)
     new = {"u_max": 10, "pages": old["pages"][:5]}
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
-    assert why and "整页缺 5 页" in why and gone == []
+    assert why and "5 页正文没有真字" in why and gone == []
     assert bt.dropped_pages(old, new) == [6, 7, 8, 9, 10]
     assert bt.dropped_pages(old, new, {6, 7, 8}) == [9, 10]      # text_skip_pages 不算
-    # 缺 1–2 页只提示，照旧补记 gone
+    # 缺 1–2 页：现行有真字也拦（不设 N），原先只提示
     new2 = {"u_max": 10, "pages": old["pages"][:8]}
     why, gone = bt.u_handoff(old, new2)
+    assert why and "2 页正文没有真字" in why and gone == []
+    # 写明理由的单独放行口：放行后回到旧口径（缺 1–2 页只提示、补记 gone；≥3 页另按 GUJI_ALLOW_PAGE_DROP）
+    monkeypatch.setenv("GUJI_SWAP_PAGE_WAIVE", "表格页整页删，已看图")
+    why, gone = bt.u_handoff(old, json.loads(json.dumps(new2)))
     assert why is None and gone == [9, 10]
-    # 应急放行
+    why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
+    assert why and "整页缺 5 页" in why
     monkeypatch.setenv("GUJI_ALLOW_PAGE_DROP", "1")
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
     assert why is None and gone == [6, 7, 8, 9, 10]
+
+
+def test_emptied_real_pages_catches_empty_page_with_one_real_char():
+    """后汉书 32：110:8 题名列「書卷一百二十考」被新包切成空页——页在、没有格；只有 1 个真字也拦；□ 不算真字。"""
+    old = {"pages": [{"page": 110, "columns": [{"col": 8, "cells": [{"a": "110:8:1", "c": "書"}, {"a": "110:8:2", "c": "□"}]}]},
+                     {"page": 111, "columns": [{"col": 1, "cells": [{"a": "111:1:1", "c": "□"}]}]}]}
+    new = {"pages": [{"page": 110, "columns": []}, {"page": 111, "columns": []}]}
+    assert bt.emptied_real_pages(old, new) == {110: [("110:8:1", "書")]}        # 111 页只有 □：不算
+    assert bt.emptied_real_pages(old, new, {110}) == {}                           # text_skip_pages 本就不出正文
+    assert bt.emptied_real_pages(old, old) == {}
 
 
 def test_human_already_in_text_not_ledger_problem(tmp_path, monkeypatch):
@@ -998,3 +1015,80 @@ def test_emptied_columns_flags_whole_column_gone():
                                               {"col": 2, "cells": [{"a": f"3:2:{i}", "c": c} for i, c in enumerate("日月盈昃辰宿列張", 1)]}]}]}
     new = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": f"3:1:{i}", "c": c} for i, c in enumerate("天地玄黃宇宙洪荒", 1)]}]}]}
     assert bt.emptied_columns(old, new)
+
+
+def test_lost_chars_col_ref_len_narrows_only_when_count_and_text_match():
+    """CV4 col_ref_len 收窄：n 为整数、新包该列格数≥n、且每格读字＝整理本字才放行；格数够但有格读成别的字（真丢一字、别处多切一格）仍拦；null／没键仍拦。"""
+    def nc(texts):
+        return {"pages": [{"columns": [{"cells": [{"a": f"9:1:{i}", "c": c} for i, c in texts]}]}]}
+    rows = [{"old": "9:1:1", "new": None, "kind": "删", "oc": "一", "nc": None}]
+    new = nc([(2, "術"), (3, "以")])           # 列首缺格（第 1 格没了）
+    ref = {"9:1:2": "術", "9:1:3": "以"}
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref)[0] == ["9:1:1「一」"]                                     # 没字段：拦
+    ok = {"9:1": {"n": 2}}
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len=ok) == ([], ["9:1:1「一」"])               # 够数且字对得上：放行（降到零星）
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len={"9:1": {"n": None}})[0] == ["9:1:1「一」"]   # null：拦
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len={"9:1": {"n": 3}})[0] == ["9:1:1「一」"]      # 格数＜n：拦
+    bad = nc([(2, "術"), (3, "術")])           # 格数够 n，但第 3 格读成了别的字（复制邻字）：仍拦
+    assert bt.lost_chars(rows, bad, split=True, ref_chars=ref, col_ref_len=ok)[0] == ["9:1:1「一」"]
+
+
+def test_lost_chars_col_ref_len_does_not_release_a_class_columns():
+    """后汉书 01:168:7「各一等」→「各等等」：现包 n＝格数（35、21），只看格数会放行真丢字；带 col_ref_len 后仍须硬拦（固定用例，总管 12-22）。"""
+    new = {"pages": [{"columns": [{"cells": [{"a": "168:7:1", "c": "各"}, {"a": "168:7:3", "c": "等"}, {"a": "168:7:4", "c": "等"}]}]}]}
+    ref = {"168:7:1": "各", "168:7:3": "一", "168:7:4": "等"}      # 整理本「各一等」，第 3 格读成了「等」
+    rows = [{"old": "168:7:2", "new": None, "kind": "删", "oc": "一", "nc": None},
+            {"old": None, "new": "168:7:4", "kind": "新增", "oc": None, "nc": "等"}]
+    crl = {"168:7": {"n": 3}}                                         # n＝新包格数，只看格数会放
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len=crl)[0] == ["168:7:2「一」"]
+    assert bt.lost_chars(rows, new, split=True, ref_chars={}, col_ref_len=crl)[0] == ["168:7:2「一」"]   # 没整理本字可比：不放
+
+
+def _gate_chars(pairs, page=1):
+    return {"pages": [{"page": page, "columns": [{"col": 1, "cells": [{"a": f"{page}:1:{i}", "c": c} for i, c in enumerate(pairs, 1)]}]}]}
+
+
+def test_swap_change_gate_review_stop_pair_and_single_stroke():
+    old_s = "".join(chr(0x4e00 + i) for i in range(60))
+    new_s = "".join(chr(0x5e00 + i) for i in range(60))
+    old, new = _gate_chars(old_s), _gate_chars(new_s)
+    rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in range(1, 61)]
+    g = bt.swap_change_gate(rows, old, new, None, True)
+    assert g["stats"]["changed"] == 60 and g["stops"] and not g["problems"][:0]
+    g2 = bt.swap_change_gate(rows[:12], old, new, None, True)                 # 12 格字变：人看，不停
+    assert g2["stats"]["changed"] == 12 and g2["problems"] and not g2["stops"]
+    g3 = bt.swap_change_gate(rows[:12], old, new, None, False)                # 未出版：只记量
+    assert g3["stats"]["changed"] == 12 and not g3["problems"] and not g3["stops"]
+    prot = {f"1:1:{i}" for i in range(1, 13)}
+    g4 = bt.swap_change_gate(rows[:12], old, new, prot, True)                 # 人裁格不算字变
+    assert g4["stats"]["changed"] == 0
+    # 同一字对占 30% 以上（字变字≥10）
+    old2 = _gate_chars("愼" * 4 + "".join(chr(0x4e00 + i) for i in range(8)))
+    new2 = _gate_chars("慎" * 4 + "".join(chr(0x5e00 + i) for i in range(8)))
+    rows2 = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in range(1, 13)]
+    assert any("码位归一" in t for t in bt.swap_change_gate(rows2, old2, new2, None, True)["problems"])
+    # 删单画字≥3 要人看；新包没有这一页（表格页整页删）不计
+    dels = [{"old": f"1:2:{i}", "new": None, "kind": "删", "oc": "一", "nc": None} for i in (1, 2, 3)]
+    assert any("删单画字" in t for t in bt.swap_change_gate(dels, old, new, None, True)["problems"])
+    page9 = [{"old": f"9:1:{i}", "new": None, "kind": "删", "oc": "一", "nc": None} for i in (1, 2, 3)]
+    assert not bt.swap_change_gate(page9, old, new, None, True)["problems"]
+    # 人裁格被改>0 即拦
+    assert any("人裁" in t for t in bt.swap_change_gate([], old, new, None, True, human_touched=1)["human"])
+
+
+def test_write_swap_record(tmp_path):
+    f = bt.write_swap_record(tmp_path, "tid", "01", "abc123", {"changed": 1, "deleted": 2, "human_touched": 0, "single_stroke_deleted": 0,
+                                                              "published": True, "added": 3, "total": 6, "blank_to_char": 0})
+    rec = json.loads(open(f, encoding="utf-8").read().splitlines()[-1])
+    assert rec["schema"] == "booktext.swap_diff/1" and rec["commit"] == "abc123" and rec["changed"] == 1 and rec["published"] is True
+    assert bt.write_swap_record(None, "t", "01", "x", {}) is None
+
+
+def test_swap_change_gate_human_and_pair_apply_to_unpublished_and_review_list():
+    old = _gate_chars("愼" * 4 + "".join(chr(0x4e00 + i) for i in range(8)))
+    new = _gate_chars("慎" * 4 + "".join(chr(0x5e00 + i) for i in range(8)))
+    rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in range(1, 13)]
+    g = bt.swap_change_gate(rows, old, new, None, False, human_touched=2, human_cells=["1:1:3", "1:1:4"])
+    assert g["human"] and "1:1:3" in g["human"][0]                      # 人裁格被改：未出版册也拦（单独放行口）
+    assert any("码位归一" in t for t in g["problems"])                  # 码位归一报警：未出版册也报
+    assert g["notes"] and not g["stops"]                                # 未出版册字变字≥10：只列清单

@@ -48,8 +48,8 @@ def test_not_released_cases():
     assert _gate(cj, [_out(cj)] * 3)[0][0]["same"] is False                              # 夹注半格只判不放
     ci = _ctx(cand="太大", group="ry")
     assert _gate(ci, [_out(ci, ch="太")] * 3)[0][0]["same"] is False                     # 太大：GM3 说可走文意、CV3 说要看图，定之前不自动放
-    cw = _ctx(cand="丈文", group="ry")
-    assert _gate(cw, [_out(cw, ch="丈")] * 3)[0][0]["same"] is False                     # 判同也不放的字对
+    cw = _ctx(cand="問間", group="ry")
+    assert _gate(cw, [_out(cw, ch="問")] * 3)[0][0]["same"] is False                     # 判同也不放的字对
     cu = _ctx(group="zz")
     assert _gate(cu, [_out(cu)] * 3)[0][0]["same"] is False                              # 字组不在授权组
 
@@ -196,8 +196,10 @@ def test_recheck_cells_lists_variant_carve_and_vision():
 
 
 def test_image_only_pairs_include_tightened_ones():
-    for p in ("祇祗", "専專", "偏徧", "傅傳", "太大"):
+    for p in ("専專", "偏徧", "問間", "太大", "候𠉀"):
         assert frozenset(p) in N.IMAGE_ONLY_PAIRS, p
+    for p in ("祇祗", "傅傳", "丈文", "睢雎", "艮良", "其具", "且旦", "侯𠉀"):
+        assert frozenset(p) not in N.IMAGE_ONLY_PAIRS, p          # 12-22 用户选「直接放行」/ 12-14 组级授权，已移出
     assert frozenset("冇有") not in N.IMAGE_ONLY_PAIRS            # 冇有 是用户点名按文意的形近字，不收紧
 
 
@@ -230,3 +232,30 @@ def test_readback_accepts_canon_char(tmp_path):
     rows = [{"vol": "01", "cell": "01:1:1:1", "u": 1, "same": True, "ai": "候"}]
     assert N.readback_cells(rows, tmp_path)[1]["没落"] == 1                                    # 不给 canon：放行字候≠现字𠋫
     assert N.readback_cells(rows, tmp_path, lambda ch, vol: "𠋫")[1]["已落"] == 1                # 给 canon（本书码位表候→𠋫）：算已落
+
+
+def test_variant_tie_is_skipped_reason():
+    from guji_manager import near_wenyi as N
+    assert "variant_tie".startswith(N.SKIP_REASONS) and "variant_tie_x".startswith(N.SKIP_REASONS)
+
+
+# 真实 /api/pending 卡片：variant_tie 归进 pending_reason=variant_pair，iron_near_pair 归进 near_form_guard，原码不会出现；
+# 只有 cards.py 带出的 variant_tie／iron_near_pair 键（evidence 标记）能认出（复审 12-22）
+def test_classify_blocks_by_evidence_flags_not_raw_reason():
+    doc = {"cells": [{**_cell("1:1:1", reason="variant_pair"), "variant_tie": {"char": "夫", "lib_top": "失", "gap": 0.01}},
+                     {**_cell("1:1:2", reason="near_form_guard"), "iron_near_pair": {"partner": "失", "gap": 0.0, "ref": "失"}},
+                     _cell("1:1:3", reason="near_form_guard"),          # 无标记的 near_form_guard 照常送判
+                     {**_cell("1:1:4", reason="near_form_guard"), "evidence": {"demoted_from": {"by": "iron_near_pair"}}}]}
+    cells, stat = N.classify("01", doc, V2)
+    assert [c["cell"] for c in cells] == ["01:1:1:3"]
+    assert any("variant_tie标记" in k for k in stat) and any("iron_near_pair标记" in k for k in stat)
+
+
+def test_majority_plan_skips_hold_flag_rows_and_gate_rejects():
+    from types import SimpleNamespace as NS
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.release_write_guard import check_event
+    e = NS(target=NS(key="01:1:1:1", book="01", anchor={}), payload={"v": "confirm", "level": "ai", "shape": "夫", "cand": "夫失", "hold_flag": "iron_near_pair"})
+    assert "iron_near_pair" in (check_event(e, norm=CharNorm({})) or "")
+    e.payload.pop("hold_flag")
+    assert check_event(e, norm=CharNorm({})) is None

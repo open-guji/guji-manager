@@ -180,9 +180,22 @@ def corpus_problem(book: str, n: int | None, ledger: dict | None) -> str | None:
         return f"{book}：语料钉子账里没有总号 {n}（要书线补钉）"
     last = _int(rows[-1].get("n"))
     if last is not None and last != n:
-        return (f"{book}：配方漂移：语料换号 main={n} 账={last}（钉子账末行与现行 main 不同＝换配方，"
+        # 方向分开写（GM4 12-22 数据驱动报告）：账领先＝书线已钉新语料号、main 包还没换到（全书换包暂缓时 15 册长期这样），
+        # 属「等换包／等书线定」；账落后＝main 比账新，才是真漂移。两种都停，但 stop_gate 分开，好统计、好告警。
+        kind = "账领先 main" if last > n else "账落后 main"
+        return (f"{book}：配方漂移（{kind}）：语料换号 main={n} 账={last}（钉子账末行与现行 main 不同＝换配方，"
                 "不在自动范围，交书线人定；不改用新总号）")
     return None
+
+
+def drift_gate(problems: list[str]) -> str:
+    """配方问题清单 → stop_gate：含「账领先 main」→ recipe_ledger_ahead；含「账落后 main」→ recipe_ledger_behind；其余 recipe。"""
+    t = "；".join(problems or [])
+    if "账领先 main" in t:
+        return "recipe_ledger_ahead"
+    if "账落后 main" in t:
+        return "recipe_ledger_behind"
+    return "recipe"
 
 
 def precheck(r: Recipe, *, layers: list | None = None, corpus_ledger: dict | None = None,
