@@ -194,8 +194,8 @@ def simp_scope() -> tuple[str | None, str | None]:
 def _strong_mod():
     """cv `hanzi.strong_simp`（≥88e9931d0）；旧 cv 没有、或字表缺 → None，并告警一次（照旧出候选，不过滤）。"""
     try:
-        from open_guji_cv.hanzi import strong_simp as S
-    except ImportError:
+        from .._cv import strong_simp_mod as S
+    except (ImportError, AttributeError):
         S = None
     miss = ["hanzi/strong_simp.py"] if S is None else (S.missing_tables() if hasattr(S, "missing_tables") else ["missing_tables（cv 太旧）"])
     if miss and "warn" not in _WARNED:
@@ -268,7 +268,7 @@ def vote_chars(book: str, feedback_root=None, *, strict: bool = False, max_age_h
     try:
         from .._cv import decision_rows as DR
         if feedback_root is None:
-            from open_guji_cv.feedback.events import default_feedback_root
+            from .._cv import default_feedback_root
             feedback_root = default_feedback_root()
         root = Path(feedback_root)
         if not (root / "decisions").is_dir():
