@@ -1,1 +1,2 @@
 - MINOR（12-22，CV2）：页缘外侧漏切半列检查 `col_leak.edge_strip`（指标 `CUT.EDGE_STRIP_PAGES`，四层守恒监控 P1 `page_uncovered_strip`）：一侧最外列是空的（外框边距被当成整列）、另一侧最外竖线之外到页图边的条带里墨量≥页正文 0.7 倍、宽≥0.45 列宽才报；最外列是版心、对侧最外列有字的不报（邻叶漏进的字）。三国志 02/03/06/07/13 五册对 38 行核对表：16/16 真漏召回（窄缺口 13:148/186 召回不到）。接进 close_check 2f 与 round-check 判词，阈值在 `config/cut_conservation.json` 的 `edge_strip`，缺省只告警。
+- 修（12-22，CV2）：`CUT.UNCOVERED_INK_COLS` 不再含切字兜底判成版心的列（`banxin_by_cut`，另计 `CUT.BANXIN_BY_CUT_COLS`）：三国志版心「欽定四庫全書」列墨浓，12 个命中多半是版心，会冲掉真漏列信号。
