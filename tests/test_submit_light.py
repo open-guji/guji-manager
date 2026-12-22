@@ -282,15 +282,19 @@ def test_update_cli_noop_when_fresh_and_updates_when_outdated(monkeypatch, capsy
     assert cli._update_self() == 1 and "拉不动" in capsys.readouterr().out
 
 
-def test_selfcheck_cli_reports(monkeypatch, capsys):
-    """guji job selfcheck：打印版本、ML 环境／能力串、盘闸；ML 未过退出码 1。"""
+def test_selfcheck_is_read_only(monkeypatch, capsys):
+    """guji job selfcheck 只读：不调 _disk_gate（会清盘）、不调 _ml_env_gate（会补装／下权重）；没过退出码 1。"""
     from guji_manager.jobs import cli, runner as R
-    monkeypatch.setattr(R, "_ml_env_gate", lambda say=print: None)
-    monkeypatch.setattr(R, "_ml_caps", "ml:torch2.5.1,enc:abc")
-    monkeypatch.setattr(R, "_disk_gate", lambda say=print: None)
+    def boom(*a, **k):
+        raise AssertionError("selfcheck 不许调会改动本机的闸")
+    monkeypatch.setattr(R, "_disk_gate", boom)
+    monkeypatch.setattr(R, "_ml_env_gate", boom)
+    monkeypatch.setattr(R, "_encoder_gate", boom)
     monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
+    outs = iter([(0, "torch=2.5.1 transformers=4.46"), (0, "OK")])
+    monkeypatch.setattr(R, "_run_bounded", lambda *a, **k: next(outs))
     assert cli._selfcheck() == 0
-    out = capsys.readouterr().out
-    assert "ml:torch2.5.1" in out and "通过" in out
-    monkeypatch.setattr(R, "_ml_env_gate", lambda say=print: "缺 torch")
+    assert "全部通过" in capsys.readouterr().out
+    outs = iter([(0, "torch=2.5.1 anthropic"), (0, "FAIL x")])
     assert cli._selfcheck() == 1
+    assert "没过" in capsys.readouterr().out
