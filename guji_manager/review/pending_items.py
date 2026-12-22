@@ -504,7 +504,8 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
             out["改"].append(cell)
     if close_missing:
         for r in list(store.items.values()):
-            if r["id"] not in seen and r["state"] == "open" and not (keep_src and str(r.get("src") or "").startswith(keep_src)):
+            if (r["id"] not in seen and r["state"] == "open" and not (keep_src and str(r.get("src") or "").startswith(keep_src))
+                    and not ((r.get("doc") or {}).get("recheck") or (r.get("doc") or {}).get("pending_reason") == "recheck")):   # 复审单程序不替人关
                 store.put(r, op="close", by=by, at=at, why=src, state="closed")
                 out["关"].append(r["cell"])
     return out
