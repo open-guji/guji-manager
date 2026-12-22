@@ -64,7 +64,7 @@ def _light(v: float | None, green: float, yellow: float) -> str:
 
 
 def load_verdicts(book: str, root: Path | None = None) -> dict[str, str]:
-    """用户 confirm 事件 → {字位: 字形}，后裁覆盖先裁。
+    """人裁 confirm 事件（按 level 认，`levels.is_human_truth`）→ {字位: 字形}，后裁覆盖先裁。
 
     ⚠️ **按事件 `ts` 排，不按文件名**（2026-09-07 修）。批次文件名是
     `<book>-<页段>-decide.jsonl`，字典序里数字排在字母前：
@@ -85,6 +85,7 @@ def load_verdicts(book: str, root: Path | None = None) -> dict[str, str]:
     也要说清楚是**哪个目录**空的，不能悄悄回一个空字典让人当成「零人审」。
     """
     import sys as _sys
+    from ..feedback.levels import is_human_truth
     if root is not None:
         d, src = root / "feedback" / "events", str(root / "feedback" / "events")
     else:
@@ -109,7 +110,7 @@ def load_verdicts(book: str, root: Path | None = None) -> dict[str, str]:
         key = ((e.get("target") or {}).get("key") or "")
         if not (key[3:] if key.startswith("v2:") else key).startswith(prefix):
             continue
-        if e.get("actor") == "user" and e.get("kind") == "confirm"                     and pl.get("v") == "confirm" and pl.get("shape"):
+        if is_human_truth(e) and e.get("kind") == "confirm" and pl.get("v") == "confirm" and pl.get("shape"):   # 按 level 认人裁（12-22）
             evs.append((e.get("ts") or "", e.get("batch") or "",
                         e.get("seq") or 0, key, pl["shape"]))
     out: dict[str, str] = {}

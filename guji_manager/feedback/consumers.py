@@ -241,10 +241,12 @@ from ..gold.atomic import CUTLINE_KEYS, merge_expected  # noqa: E402
 
 def label_origin_of(e: Event) -> str:
     """金标来源：看图结论（`payload.source="vision"`，overview#428）→ `vision`，评测按来源分层报；
-    其余照旧 user→human、align→align、model→model。"""
+    其余按 level 认人裁（`levels.is_human_truth`：level=ai 的 actor=user 事件不再算 human，没写 level 的老事件仍按旧口径当人裁），
+    align→align，其余 model。"""
     if (e.payload or {}).get("source") == "vision":
         return "vision"
-    if e.actor == "user":
+    from .levels import is_human_truth
+    if is_human_truth(e):
         return "human"
     return "align" if e.actor == "align" else "model"
 
@@ -929,6 +931,11 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
     return res
 
 
+def _is_human_truth(e) -> bool:
+    from .levels import is_human_truth
+    return is_human_truth(e)
+
+
 def _apply_approx(db, db_id: str, shape: str, e: Event) -> None:
     """近似字侧表（overview#276）：`payload.approx` → `approx_labels` 一行（`ids`/`note` 可空）。
 
@@ -944,7 +951,7 @@ def _apply_approx(db, db_id: str, shape: str, e: Event) -> None:
         db.set_approx(db_id, shape, ids=(p.get("ids") or "").strip() or None,
                       note=(p.get("note") or "").strip() or None,
                       reviewer=e.reviewer, at=e.ts)
-    elif e.actor == "user":
+    elif _is_human_truth(e):
         db.clear_approx(db_id, at=e.ts)
 
 
