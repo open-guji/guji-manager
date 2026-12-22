@@ -158,7 +158,23 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
         warnings += check_books(rows, ws, expect.get("cv_version"))
     except Exception as e:                               # noqa: BLE001 —— 提示项算不出来不挡交单
         warnings.append(f"语料号与 cv 仓内语料文件没核成（{type(e).__name__}: {e}）")
+    try:                                                 # 字形库实例号里册名对不上现名又没 aliases：只提示不拦（CV4 12-22）
+        warnings += _glyph_book_name_warnings(ws)
+    except Exception as e:                               # noqa: BLE001 —— 提示项算不出来不挡交单
+        warnings.append(f"字形库实例号册名没核成（{type(e).__name__}: {e}）")
     return {"rows": rows, "problems": problems, "values": values, "warnings": warnings}
+
+
+def _glyph_book_name_warnings(ws: Path | None) -> list[str]:
+    from .._cv import glyph_db_path
+    from ..ops.glyph_book_names import warnings_for
+    from ..u_migrate import books_table
+    from ..uid.ledger import default_root
+    db = Path(glyph_db_path())
+    if not db.exists():
+        return []
+    fb = (Path(ws) / "feedback") if ws else default_root().parent
+    return warnings_for(db, books_table(fb))
 
 
 def _span(bs: list[str]) -> str:
