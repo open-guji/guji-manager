@@ -83,3 +83,51 @@ def test_checked_throttle(env):
 def test_mark_only_for_cold_dirs(tmp_path):
     assert C.mark(tmp_path / "x", 1) is False
     assert C.mark(tmp_path / "guji-cold-z", 1) is True and (tmp_path / "guji-cold-z" / C.MARK).exists()
+
+
+def test_drop_own_only_marked_own_dir(tmp_path, monkeypatch):
+    from guji_manager.jobs import cold_dirs as C
+    monkeypatch.setenv("HOME", str(tmp_path))
+    d = tmp_path / "guji-cold-x-1"
+    d.mkdir()
+    (d / "big.bin").write_bytes(b"0" * 1000)
+    (d / "r.json").write_text("{}")
+    C.mark(d, 5, 1)
+    assert C.drop_own(d, 6, lambda m: None) == 0 and d.exists()          # 别的单的标记不删
+    assert C.drop_own(d, 5, lambda m: None) > 0 and not d.exists()
+    e = tmp_path / "guji-cold-nomark"
+    e.mkdir()
+    assert C.drop_own(e, 5, lambda m: None) == 0 and e.exists()           # 没标记不碰
+    f = tmp_path / "other"
+    f.mkdir()
+    (f / ".guji-job").write_text('{"job": 5}')
+    assert C.drop_own(f, 5, lambda m: None) == 0 and f.exists()           # 非 guji-cold- 前缀不碰
+    assert C.drop_own(None, 5) == 0
+
+
+def test_clean_after_job_cleans_cold_book_bench(tmp_path, monkeypatch):
+    from guji_manager.jobs import runner as R, cold_dirs as C
+    monkeypatch.delenv("GUJI_JOBS_KEEP_ARTIFACTS", raising=False)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "dh"))
+    monkeypatch.setenv("GUJI_DATA_CACHE", str(tmp_path / "none"))
+    cold = tmp_path / "guji-cold-t-9"
+    cold.mkdir()
+    (cold / "a").write_bytes(b"1" * 10)
+    C.mark(cold, 9, 1)
+    ws = tmp_path / "ws"
+    for rel in ("cache", "products", "data_full"):
+        (ws / rel / "01").mkdir(parents=True)
+        (ws / rel / "01" / "x").write_text("x")
+    (ws / "cache" / "_judge").mkdir()
+    work = tmp_path / "dh" / "bench-cache" / "work" / "decide" / "bk"
+    (work / "20260101").mkdir(parents=True)
+    (work / "20260101" / "f").write_text("x")
+
+    class Stub:
+        id = 9
+        ws = str(tmp_path / "ws")
+        spec = {"kind": "bench", "book": "01", "env": {"GUJI_CACHE_DIR": str(cold)}, "bench": {"id": "decide", "book": "bk"}}
+    R.Job._clean_after_job(Stub(), "failed")
+    assert not cold.exists() and not work.exists()
+    assert not (ws / "cache" / "01").exists() and not (ws / "products" / "01").exists()
+    assert (ws / "cache" / "_judge").exists()                              # 非册号目录不动

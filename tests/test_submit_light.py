@@ -566,3 +566,49 @@ def test_nogeom_unknown_central_not_block():
     finally:
         SL._central_manual_cells = old
     assert not p and not any("整列钉" in x for x in n)
+
+
+def _selfcheck_fetch_env(monkeypatch, tmp_path, probes):
+    """selfcheck 的 L2 一步：probes 依次是两次探针的最后一行；记录 guji model fetch 调了几次。"""
+    from guji_manager.jobs import cli, runner as R
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "bin" / "guji").write_text("")
+    monkeypatch.setattr(R, "VENV", tmp_path)
+    monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
+    calls = {"fetch": 0, "probe": 0}
+    pr = iter(probes)
+
+    def run(cmd, *a, **k):
+        if cmd[0].endswith("/guji"):
+            calls["fetch"] += 1
+            return 0, "fetched"
+        if len(cmd) > 2 and "Encoder" in cmd[2]:
+            calls["probe"] += 1
+            return 0, next(pr)
+        return 0, "torch=2.16.0 transformers=5.27.1"
+    monkeypatch.setattr(R, "_run_bounded", run)
+    return cli, calls
+
+
+def test_selfcheck_fetches_shards_then_retries(monkeypatch, tmp_path, capsys):
+    """新容器无分片：先 guji model fetch 再试，第二次 OK_DIR 就算过。"""
+    cli, calls = _selfcheck_fetch_env(monkeypatch, tmp_path, ["FAIL X | 无分片", "OK_DIR /d"])
+    assert cli._selfcheck() == 0
+    assert calls == {"fetch": 1, "probe": 2}
+    assert "全部通过" in capsys.readouterr().out
+
+
+def test_selfcheck_fetch_failure_still_red(monkeypatch, tmp_path, capsys):
+    """取了还是没有分片：照样报红，不误报 OK。"""
+    cli, calls = _selfcheck_fetch_env(monkeypatch, tmp_path, ["FAIL X | 无分片", "FAIL X | 无分片"])
+    assert cli._selfcheck() == 1
+    out = capsys.readouterr().out
+    assert calls["fetch"] == 1 and "没过" in out and "L2" in out
+
+
+def test_selfcheck_no_fetch_when_shards_present(monkeypatch, tmp_path):
+    """已有分片（OK／OK_DIR）或失败原因不是无分片：不取。"""
+    for first in ("OK", "OK_DIR /d", "FAIL X | 分片也不行 bad"):
+        cli, calls = _selfcheck_fetch_env(monkeypatch, tmp_path, [first])
+        cli._selfcheck()
+        assert calls == {"fetch": 0, "probe": 1}, first
