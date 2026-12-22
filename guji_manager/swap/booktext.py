@@ -1649,10 +1649,12 @@ def declare_annotation_file(vdir: Path, ch: str, present: bool) -> bool:
     return True
 
 
-def sync_annotation(vdir: Path, ch: str, book: str, ws: Path | None = None) -> int | None:
+def sync_annotation(vdir: Path, ch: str, book: str, ws: Path | None = None, *, shrink_ok: bool = True) -> int | None:
     """标注层（圈、书名框）跟着本章**终稿 char**（换包、写回文字之后）从本机产物的框重建：anchor／text 都取终稿，
     人加的条目（source=human:*）保留（``annotation_export.build(old_doc=…)``）。没有框也没有旧文件就什么都不做。
-    返回条目数；没有标注返回 0；本机读不到框（产物缺）返回 None，不动现有文件。"""
+    返回条目数；没有标注返回 0；本机读不到框（产物缺）返回 None，不动现有文件。
+    ``shrink_ok=False``（只改字的落定：land-web／收单人裁，不换包）：新标注条数比旧的少就不写、保留旧文件并报一行
+    （康熙 03：land-web 12-21 22:47Z 把 100 条清成 1 条，KX 12-22；标注层只能因换包／人裁真去掉格而减少，别的路径不许缩）。"""
     from ..output import annotation_export as ae
     ann_p = Path(vdir) / f"{ch}.annotation.json"
     char = _load(Path(vdir) / f"{ch}.char.json")
@@ -1673,6 +1675,9 @@ def sync_annotation(vdir: Path, ch: str, book: str, ws: Path | None = None) -> i
         doc = ae.refresh_by_u(old, char)
     else:
         doc = ae.build(char, frames, old_doc=old, keep_all=opt["keep_all"], exclude=opt["exclude"])
+    if not shrink_ok and old is not None and len((doc or {}).get("annotations") or []) < len(old.get("annotations") or []):
+        print(f"   ⚠ 标注层没改：只改字的落定不许减条目（旧 {len(old.get('annotations') or [])} → 新 {len((doc or {}).get('annotations') or [])}），保留旧文件", file=sys.stderr)
+        return None
     wrote = ae.write(ann_p, doc)
     declare_annotation_file(Path(vdir), ch, wrote)
     return len(doc["annotations"]) if wrote else 0
@@ -2665,7 +2670,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
         return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
-    n_ann = sync_annotation(vdir, ch, book, ws)
+    n_ann = sync_annotation(vdir, ch, book, ws, shrink_ok=bool(merge))
     if n_ann:
         print(f"   标注层：{n_ann} 条（按终稿 char 重建）", file=sys.stderr)
     records = []
