@@ -751,3 +751,9 @@ def test_lost_chars_exempt_from_real_uid_advance_ledger_line():
     rows = bt.cell_table_by_u(old_char, new_char)
     assert len(bt.lost_chars(rows, new_char, split=True)[0]) == 4              # 没豁免：同列 4 个假 a、页净少 4＝硬拦
     assert bt.lost_chars(rows, new_char, split=True, exempt_us=ex) == ([], [])
+
+
+def test_follow_u_punct_char_shifted_one_row():
+    nc = {"pages": [{"page": 1, "columns": [{"cells": [{"a": "1:7:2a", "c": "爾", "u": 5}, {"a": "1:7:3a", "c": "雅", "u": 6}]}]}]}
+    pj = {"punctuations": [{"mark": "《", "kind": "point", "pos": "before", "pre_char": "爾", "anchor": "1:7:3a", "u": 4}]}
+    assert bt.follow_u_punct(pj, nc) == [(0, "1:7:3a", "1:7:2a", "爾")] and pj["punctuations"][0]["anchor"] == "1:7:2a"

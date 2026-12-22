@@ -713,6 +713,21 @@ def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
         if len(cand) == 1 and cand[0] != a:
             p["anchor"], p["pre_char"] = cand[0], slots[cand[0]]
             out.append((i, a, cand[0], slots[cand[0]]))
+            continue
+        if u not in u2a and pc not in ("□", "〓", "▣") and not cand:
+            # u 整个没了（新包整列字序平移一格，字还在邻格；后汉书 17 #5938 125:7:3a 爾→2a）：同页同列、行差≤1 且字＝校验字、唯一 → 挂过去
+            m = re.match(r"(-?\d+):(-?\d+):(-?\d+)", a)
+            if m:
+                near = []
+                for x, ch in slots.items():
+                    mx = re.match(r"(-?\d+):(-?\d+):(-?\d+)", x)
+                    if ch == pc and mx and mx.group(1) == m.group(1) and mx.group(2) == m.group(2) \
+                            and abs(int(mx.group(3)) - int(m.group(3))) <= 1:
+                        near.append(x)
+                if len(near) == 1 and near[0] != a:
+                    p["anchor"] = near[0]
+                    p["u"] = a2u_map.get(near[0], p.get("u"))
+                    out.append((i, a, near[0], pc))
     return out
 
 
