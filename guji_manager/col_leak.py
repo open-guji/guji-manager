@@ -155,6 +155,9 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
     nch = {c["col"]: len(c.get("chars") or []) for c in cols}
     err = {c["col"]: c.get("error") for c in cols}
     text_cols = [k for k, n in nch.items() if n >= it["min_text_chars"]]
+    if gray is not None:      # seal_detect 偶尔给出盖住大半页的「印」（后汉书 11:165 的框 1625×1624），照掩会把整列掩没；真印宽高不会同时超过页宽／页高的 35%
+        gh, gw = gray.shape[:2]
+        seals = [b for b in seals if not ((b[2] - b[0]) > 0.35 * gw and (b[3] - b[1]) > 0.35 * gh)]
     ink: dict[int, float | None] = {}
     loc: dict[int, float | None] = {}
     if gray is not None:
@@ -251,6 +254,28 @@ def _read(path: Path):
         return None
 
 
+def blank_page_check(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], gray, seals, thr: dict) -> list[dict]:
+    """闸判 blank 的页：逐列看有没有一小段字墨（单字／两三字列，整列占比被稀释，所以只看长 ``local_len``×列宽的最浓一段）。
+    blank 页本应整页无字，真有字就是闸或页型判错（三国志 10:11「辨耶」、后汉书 16:55「上」、21:88「誤」）。
+    阈值 blank.local_abs 在 6 个 blank 页上有字列 0.085–0.14、空列 ≤0.004，中间隔了一个数量级。"""
+    if gray is None:
+        return []
+    ut, bt = thr["uncovered"], thr.get("blank") or {}
+    gh, gw = gray.shape[:2]
+    seals = [b for b in seals if not ((b[2] - b[0]) > 0.35 * gw and (b[3] - b[1]) > 0.35 * gh)]
+    out = []
+    for c in cols:
+        k = c["col"]
+        g = geom.get(k) or {}
+        if c.get("chars") or k not in wins or is_exempt(g.get("col_kind"), g.get("col_kind_src")):
+            continue
+        glo, loc, _w = window_ink(gray, wins[k], seals, inset=ut["inset"], vtrim=ut["vtrim"], seal_min_keep=ut["seal_min_keep"],
+                                  line_frac=ut.get("line_frac", 0.0), local_len=bt.get("local_len", 0.8), seal_pad=ut.get("seal_pad", 0.0))
+        if loc is not None and loc >= bt.get("local_abs", 0.05):
+            out.append({"列": k, "墨": round(glo or 0.0, 4), "最浓段": round(loc, 4)})
+    return out
+
+
 def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody: dict[str, str] | None = None,
                thr: dict | None = None, pages: set[int] | None = None) -> dict:
     """整册扫：返回
@@ -261,7 +286,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     for f in decide_pages(vol_dir):
         m = re.match(r"p(\d+)", f.stem)
@@ -271,8 +296,10 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
         if (pages is not None and pg not in pages) or str(pg) in nonbody:
             continue
         gate = (_read(vol_dir / "border_detect_gate" / f.name) or {}).get("border_detect_gate_manifest") or {}
-        if gate.get("page_type", "body") != "body":
+        ptype = gate.get("page_type", "body")
+        if ptype not in ("body", "blank"):
             continue
+        is_blank = ptype == "blank"          # 闸判「空白页」：有字也要报（三国志 10:11「辨耶」），单独计，不混进正文列指标
         try:
             cols = layer_strict(json.loads(f.read_text(encoding="utf-8"))).get("columns") or []
         except (OSError, ValueError, KeyError):
@@ -284,6 +311,13 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
         seals = [tuple(s["bbox"]) for s in ((_read(vol_dir / "seal_detect" / f.name) or {}).get("seals") or {}).get("seals") or []]
         img = get_image(pg) if wins else None
         gray = canonical_gray(img) if img is not None else None
+        if is_blank:
+            out["blank_pages"] += 1
+            out["blank_ink_pages"] += gray is not None
+            hit = blank_page_check(cols, geom, wins, gray, seals, thr)
+            if hit:
+                out["blank_page_ink"].append({"页": pg, "列": [x["列"] for x in hit], "墨": max(x["墨"] for x in hit), "最浓段": max(x["最浓段"] for x in hit)})
+            continue
         r = check_page(cols, geom, wins, gray, seals, thr)
         out["checked_pages"] += 1
         out["ink_pages"] += gray is not None
@@ -312,7 +346,9 @@ def counts(res: dict | None) -> dict | None:
             "BANXIN_BY_CUT_COLS": len(res.get("banxin_by_cut", [])) if have_img else None,
             "ZERO_CELL_INK_PAGES": len(res.get("zero_cell_ink_pages", [])) if have_img else None,
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
-            "INTERIOR_ZERO_COLS": len(res.get("interior_zero_cols", []))}
+            "INTERIOR_ZERO_COLS": len(res.get("interior_zero_cols", [])),
+            "BLANK_PAGE_INK_PAGES": len(res.get("blank_page_ink", [])) if res.get("blank_ink_pages", 0) > 0 else None,
+            "blank_pages": res.get("blank_pages", 0)}
 
 
 # ── 指标推送（GM3 §5.2 TVQ jsonl；缺输入发 null＋MISSING，不写 0）────────────────────────────────

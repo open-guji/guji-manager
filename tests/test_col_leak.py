@@ -227,3 +227,15 @@ def test_counts_for_summary_match_metric_口径(tmp_path):
     c = CL.counts(CL.check_pack(d, lambda p: None))
     assert c["UNCOVERED_INK_COLS"] is None and c["INTERIOR_ZERO_COLS"] == 0        # 没图：图像侧 null，不写 0
     assert CL.counts({"checked_pages": 0}) is None
+
+
+def test_blank_page_with_short_text_column_is_reported(tmp_path):
+    """闸判 blank 的页：只有一两个字的短列（三国志 10:11「辨耶」、后汉书 16:55「上」）单独报，不进正文列指标；纯空页（含界行）不报。"""
+    canvas = _text_canvas(set())
+    blob = canvas[60:60 + 90, X0 + 15:X0 + CW - 15]          # 列 1 顶部 90px（≈0.9 列宽）一小段字
+    blob[np.random.default_rng(5).random(blob.shape) < 0.16] = 0
+    r = CL.check_pack(_pack(tmp_path / "a", {}, page_type="blank"), _img(canvas))
+    assert [x["列"] for x in r["blank_page_ink"]] == [[1]]
+    assert r["blank_pages"] == 1 and r["uncovered_cols"] == [] and r["checked_pages"] == 0
+    r2 = CL.check_pack(_pack(tmp_path / "b", {}, page_type="blank"), _img(_text_canvas(set())))
+    assert r2["blank_page_ink"] == [] and r2["blank_pages"] == 1
