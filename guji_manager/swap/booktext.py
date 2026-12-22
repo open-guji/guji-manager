@@ -71,9 +71,10 @@ def _boxes(cord: dict) -> dict[int, list[tuple[str, tuple]]]:
 _iou = iou_xyxy   # 框是 (x0, y0, x1, y1)；xywh 口径的是下面的 `_iou_xywh`
 
 
-def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
+def cell_table_by_u(old_char: dict, new_char: dict, same=None) -> list[dict] | None:
     """新旧两版 char 每格都带字格永久编号 u（char v0.6）→ 按 u 对上出表（T2，不再跑框 IoU）；任一版有格没 u → None。
-    同一个 u＝同一格；旧 u 不在新版：删（新版 `u_retired` 里有就写并进哪个 u／删掉）；新 u 不在旧版：新增。"""
+    同一个 u＝同一格；旧 u 不在新版：删（新版 `u_retired` 里有就写并进哪个 u／删掉）；新 u 不在旧版：新增。
+    并进别格（`into`）但旧字≠新格字（旧格有真字）的，不当同格：旧格删（行带 ``merge_conflict``）、新格新增。``same``：同字判定 ``same(a, b)``（缺省字面相等；别／別这类只差码位的不算不同）。"""
     oc, nc = _chars(old_char), _chars(new_char)
     if not oc or not nc or any("u" not in x for _, x in oc) or any("u" not in x for _, x in nc):
         return None
@@ -88,6 +89,13 @@ def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
         if hit is None and "into" in r and r["into"] in new_by_u and r["into"] not in old_us:
             # 并账（guji uid retire-into）：旧 u 并进新包里的一格＝同一格换了号（标点、专名、人裁跟过去）
             b, y = new_by_u[r["into"]]
+            oc_, nc_ = x.get("c", ""), y.get("c", "")
+            if oc_ not in _NOT_TEXT and oc_ != nc_ and not (same and same(oc_, nc_)):
+                # 并号字不同（12-22 汉书 29 欽定四庫全書、15 26:1:12）：旧格有真字、并进的新格是别的字或空：不当同格，旧格走删（进 problems），
+                # 新格走新增；旧字是不是丢了交 lost_chars／书线看图。□／□ 并号、旧□并进有字格照旧。
+                rows.append(dict(old=a, new="", oc=oc_, nc="", kind="删", iou=0.0, u=x["u"], merge_conflict=True,
+                                 note=f"u{x['u']} 并号字不同（旧「{oc_}」并入 u{r['into']}「{nc_}」）"))
+                continue
             taken.add(r["into"])
             rows.append(dict(old=a, new=b, oc=x.get("c", ""), nc=y.get("c", ""), kind="同格" if a == b else "改号", iou=1.0,
                              note=f"u{x['u']} 并入 u{r['into']}" + ("；改字" if x.get("c") != y.get("c") else "")))
@@ -247,10 +255,10 @@ def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[
     return None, gone
 
 
-def cell_table(old_char: dict, old_cord: dict, new_char: dict, new_cord: dict, thr: float = IOU_MIN) -> list[dict]:
+def cell_table(old_char: dict, old_cord: dict, new_char: dict, new_cord: dict, thr: float = IOU_MIN, same=None) -> list[dict]:
     """旧格→新格。每行 {old, new, oc, nc, kind, iou, note}；kind ∈ 同格／改号／删／新增；格号不带册前缀。
     新旧两版都带 u（char v0.6）时直接按 u 对（`cell_table_by_u`），不跑框配对。"""
-    by_u = cell_table_by_u(old_char, new_char)
+    by_u = cell_table_by_u(old_char, new_char, same)
     if by_u is not None:
         return by_u
     och = {a: x.get("c") for a, x in _chars(old_char)}
@@ -475,6 +483,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             _canon_new(a, x)
             continue
         cur, new = cur_seq[i], new_seq[i]
+        if i in flaws and new and new != BLANK and new != cur and cur is not None:
+            rep["dup_matched"].append((a, cur, new, new))     # 配上的旧格被改成与邻格同字（汉书 15 26:1:12 土/土），只报
         if x.get("fig") is not None and x.get("c") == BLANK:
             # 以图代字格（char 带 fig）：c 必须是 □（校验器 V2 HARD），旧文本的 〓／字（含人裁字）不回填；字的说明在 fig 里
             if cur != BLANK:
@@ -1419,7 +1429,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         raise SystemExit(f"{base} 上没有 {rel}/{chapter}.char/cord.json")
     cf = vdir / f"{chapter}.char.json"
     new_char, new_cord = _load(cf), _load(vdir / f"{chapter}.cord.json")
-    rows = cell_table(old["char"], old["cord"], new_char, new_cord)
+    rows = None
     notes, human_missing = [], False
     if human is None:
         human = load_human(book or f"vol{int(chapter):02d}")
@@ -1438,6 +1448,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             extra = codepoints_of(Path(ws), bk)
     norm = load_norm(bk, extra)
     same = norm.same     # 同字判定（别／別 不算冲突）；只差码位的格文本留现行字
+    rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
     if not norm:
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
     prot_old, human_pre = protected_cells(old["char"], human, edits, same)
@@ -1521,6 +1532,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     restamp_moved(punct, res["punct"], "punct", a2u)
     restamp_moved(entity, res["entity"], "entity", a2u)
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
+    mc = [r for r in rows if r.get("merge_conflict")]
+    if mc:       # 并号字不同（旧格有真字、并进别字／空格，12-22 汉书 29/15）：旧格按删算；这里列出来，进待核清单，别当同格悄悄换掉
+        problems.append(f"并号字不同 {len(mc)} 格（旧格有字、并进的新格是别的字或空，旧字会丢）：" + "；".join(f"{r['old']}{r['oc']}（{r['note']}）" for r in mc[:8]))
     if ai_hold_missing:
         problems.append("AI 级定字裁定读不到（中心库不可达或读失败）：该册不换、旧文本保持，待对账；"
                         "那样换会把已落的 AI 字悄悄改回旧包的字（史記 42 u2874）。恢复后重换；要强行换设 GUJI_SWAP_NO_AI_HOLD_REASON=<理由>")

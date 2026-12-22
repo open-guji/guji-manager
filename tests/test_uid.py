@@ -96,11 +96,46 @@ def test_split_half_cells_first_read_keeps_u():
 
 
 def test_merge_keeps_smaller_u():
-    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "小"),
+    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "注"),
            Cell(f"{B}:2:3:5b", (1000, 100, 1020, 150), "注")]
     new = [Cell(f"{B}:2:3:5", (1000, 100, 1040, 150), "注")]
     m = match_page(old, {old[0].id: 12, old[1].id: 8}, new, Ctr(20))
     assert m.map == {f"{B}:2:3:5": 8}
+    assert m.lineage == [{"u": 12, "into": 8}] and not m.merge_conflicts
+
+
+def test_merge_blank_blank_still_into():
+    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "□"), Cell(f"{B}:2:3:5b", (1000, 100, 1020, 150), "□")]
+    new = [Cell(f"{B}:2:3:5", (1000, 100, 1040, 150), "□")]
+    m = match_page(old, {old[0].id: 12, old[1].id: 8}, new, Ctr(20))
+    assert m.lineage == [{"u": 12, "into": 8}] and not m.merge_conflicts
+
+
+def test_merge_different_char_is_gone_and_reported():
+    """旧格有字、并进去的新格字不同：不记 into，记 gone，报出来（换包丢字，汉书 29 欽定四庫全書）。"""
+    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "定"),
+           Cell(f"{B}:2:3:5b", (1000, 100, 1020, 150), "欽")]
+    new = [Cell(f"{B}:2:3:5", (1000, 100, 1040, 150), "欽")]
+    m = match_page(old, {old[0].id: 12, old[1].id: 8}, new, Ctr(20))
+    assert m.map == {f"{B}:2:3:5": 8}
+    assert m.lineage == [{"u": 12, "gone": True}]
+    assert m.merge_conflicts == [{"old": old[0].id, "char": "定", "into": f"{B}:2:3:5", "new_char": "欽", "u": 12}]
+
+
+def test_merge_ruling_on_blank_book_text_counts_as_char():
+    """书文 □ 但裁定有字（汉书 15 26:1:12：旧 11a「土」、11b「加」）：并成大字格，新字与某旧格裁定不同的那格不并。"""
+    old = [Cell(f"{B}:26:1:11a", (1020, 100, 1040, 150), "□", "土"),
+           Cell(f"{B}:26:1:11b", (1000, 100, 1020, 150), "□", "加")]
+    new = [Cell(f"{B}:26:1:12", (1000, 100, 1040, 150), "土")]
+    m = match_page(old, {old[0].id: 5267, old[1].id: 5278}, new, Ctr(20))
+    assert m.map == {f"{B}:26:1:12": 5267}
+    assert [x["u"] for x in m.merge_conflicts] == [5278] and m.merge_conflicts[0]["char"] == "加"
+
+
+def test_merge_unknown_new_char_not_judged():
+    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "定"), Cell(f"{B}:2:3:5b", (1000, 100, 1020, 150), "欽")]
+    new = [Cell(f"{B}:2:3:5", (1000, 100, 1040, 150), None)]
+    m = match_page(old, {old[0].id: 12, old[1].id: 8}, new, Ctr(20))
     assert m.lineage == [{"u": 12, "into": 8}]
 
 
@@ -522,9 +557,13 @@ def test_retire_into_maps_old_cell(tmp_path):
     old = ch([{"a": "164:3:1", "c": "三", "u": 1}, {"a": "164:3:2", "c": "經", "u": 2}])
     new = {**ch([{"a": "164:3:1", "c": "一", "u": 3}, {"a": "164:3:2", "c": "經", "u": 2}]),
            "u_retired": [{"u": 1, "into": 3}]}
+    # 12-22 起：并进去的旧格有真字、新格是别的字（三→一）不再当同格悄悄改字，旧格删并带 merge_conflict，新格新增
     t = cell_table_by_u(old, new)
     r = [x for x in t if x["old"] == "164:3:1"][0]
-    assert r["new"] == "164:3:1" and r["kind"] == "同格" and not [x for x in t if x["kind"] == "新增"]
+    assert r["kind"] == "删" and r["merge_conflict"] and [x for x in t if x["kind"] == "新增"]
+    # 字相同（或 same 判同字）照旧并成同格
+    new2 = {**ch([{"a": "164:3:1", "c": "叁", "u": 3}, {"a": "164:3:2", "c": "經", "u": 2}]), "u_retired": [{"u": 1, "into": 3}]}
+    assert [x for x in cell_table_by_u(old, new2, lambda a, b: {a, b} == {"三", "叁"}) if x["old"] == "164:3:1"][0]["kind"] == "同格"
     assert retire_into_line(led, [(1, 3)])[0] is None             # 重记不重复
 
 
