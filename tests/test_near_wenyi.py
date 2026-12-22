@@ -232,3 +232,13 @@ def test_readback_accepts_canon_char(tmp_path):
     rows = [{"vol": "01", "cell": "01:1:1:1", "u": 1, "same": True, "ai": "候"}]
     assert N.readback_cells(rows, tmp_path)[1]["没落"] == 1                                    # 不给 canon：放行字候≠现字𠋫
     assert N.readback_cells(rows, tmp_path, lambda ch, vol: "𠋫")[1]["已落"] == 1                # 给 canon（本书码位表候→𠋫）：算已落
+
+
+def test_pair_report_flags_released_pairs(capsys):
+    cells = [("1:1:1:1", "丈"), ("1:1:1:2", "丈"), ("1:1:1:3", "日")]
+    info = {"1:1:1:1": {"丈", "文"}, "1:1:1:2": {"丈", "文"}, "1:1:1:3": {"日", "曰"}}
+    hits = [("1:1:1:2", "丈", "文", "刻形字对")]
+    got = N.pair_report(cells, info, hits)
+    assert got == {"丈文": 1}                                      # 放开的字对出现被拦格 → 停该对
+    assert "丈文\t2\t1" in capsys.readouterr().out
+    assert N.pair_report(cells, info, [("1:1:1:3", "日", "曰", "x")]) == {}      # 日曰 不在放开的字对里，只报不停

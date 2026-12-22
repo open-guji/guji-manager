@@ -481,6 +481,24 @@ def recheck_cells(cells: list[tuple[str, str]], info: dict[str, set[str]], reads
     return out
 
 
+#: 12-22 用户卡 B「直接放行，事后回放」放开的字对：每次规则改动（或放行后）跑 `recheck`，这些对只要有一格被现规则拦，就停该对（GM3／协调者 12-22）。
+RELEASED_PAIRS = tuple(frozenset(x) for x in ("丈文", "太大", "且旦", "睢雎", "艮良", "其具", "傅傳"))
+
+
+def pair_report(cells: list[tuple[str, str]], info: dict[str, set[str]], hits: list[tuple]) -> dict[str, int]:
+    """按字对数放行格与被拦格，打印一张表（只读）；→ {字对: 被拦格数}，只含 RELEASED_PAIRS 里有被拦格的对。"""
+    def pair(cell: str, ch: str) -> str:
+        oth = {x for x in info.get(cell, ()) if x} - {ch}
+        return "".join(sorted({ch} | (oth if len(oth) == 1 else set())))
+    tot = collections.Counter(pair(c, ch) for c, ch in cells)
+    bad = collections.Counter(pair(h[0], h[1]) for h in hits)
+    print("字对\t放行格\t被现规则拦")
+    for k, v in sorted(tot.items(), key=lambda x: -x[1])[:25]:
+        print(f"{k}\t{v}\t{bad.get(k, 0)}")
+    rel = {"".join(sorted(p)) for p in RELEASED_PAIRS}
+    return {k: v for k, v in bad.items() if k in rel}
+
+
 def cmd_recheck(a) -> int:
     """`near-wenyi recheck <书id> --products <产物根>/<书id> --out <tsv> [--basis wenyi_majority,wenyi_2lu]`（只读）：
     取中心库里这本书 AI 级文意放行的格（`text_decision` extra.basis），用产物里的库首位（glyph_match 第一候选）、整理本字（align_ref）、
@@ -545,6 +563,10 @@ def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
     hits = recheck_cells(cells, info, reads, carve_of, registry_variant_pairs())
     Path(a.out).write_text("格号\t放行字\t另一字们（库首位／整理本／机器）\t原因\n" + "".join("\t".join(h) + "\n" for h in hits), encoding="utf-8")
     print(f"{a.bookid}：AI 级文意放行 {len(cells)} 格（已剔人裁覆盖 {len(human & {k for k, _ in cells})}），产物里查不到库首位／整理本 {len(miss)} 格，现在会被拦 {len(hits)} 格 → {a.out}（只读，没改任何东西）")
+    watch = pair_report(cells, info, hits)
+    if watch:
+        print("✗ 「直接放行，事后回放」的字对出现被拦格（现在的规则会拦＝当时放错或规则变了）：" + "、".join(f"{k} {v} 格" for k, v in watch.items()) + "。停该对：把它加回 majority.IMAGE_ONLY_PAIRS，报 GM3，按批（批名 R-<书>-near-wenyi-<月日>，事件 payload 带 machine／ref／cand）撤回待审。")
+        return 1
     return 0
 
 
