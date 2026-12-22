@@ -252,7 +252,11 @@ def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[
         ret.sort(key=lambda r: int(r["u"]))
         new_char["u_retired"] = ret
     if "u_max" in new_char:
-        new_char["u_max"] = max(int(new_char["u_max"]), int(old_char.get("u_max") or 0), max(live | have, default=0))
+        floor = 0
+        if book:                                          # 与发号同一个下限入口：账 u_max 也算进来，书里 u_max 不低于账（12-22 总管令）
+            from ..uid.booktext import ledger_u_max
+            floor = ledger_u_max(book)
+        new_char["u_max"] = max(int(new_char["u_max"]), int(old_char.get("u_max") or 0), max(live | have, default=0), floor)
     return None, gone
 
 

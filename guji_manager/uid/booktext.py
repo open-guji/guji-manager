@@ -118,14 +118,26 @@ def _dev_floor(rel: str) -> int:
 def _remote(bid: str, ch: str, edition: str) -> tuple[dict, dict | None, str] | None:
     from ..online_lists import book_text_dir
     d = f"{book_text_dir('', bid).lstrip('/')}/{edition}"
+    # 网络失败（含 5xx）一律抛 BookTextUnreadable：取不到不等于「没有这章」，不能悄悄只看账发号（12-22 总管令，17 格撞号同类）。
+    # 只有 404（main 和 dev 都没有这章）才算确认没出过书文。GUJI_BOOK_TEXT_RAW 改了源（测试／镜像）时沿用旧行为。
+    strict = not os.environ.get("GUJI_BOOK_TEXT_RAW")
     for c in chapter_names(ch):
-        raw = _fetch(f"{d}/{c}.char.json")
+        raw = _fetch(f"{d}/{c}.char.json", strict=strict)
         if raw is None:
             continue
-        kraw = _fetch(f"{d}/{c}.cord.json")
+        kraw = _fetch(f"{d}/{c}.cord.json", strict=strict)
         char = json.loads(raw)
         char["_dev_floor"] = _dev_floor(f"{d}/{c}.char.json")
         return char, (json.loads(kraw) if kraw else None), f"{os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{d}/{c}.char.json"
+    if strict:                                          # main 没有：dev 上有（还没合进 main）也要当下限，不能当「没书文」
+        dev_base = RAW_BASE.rsplit("/", 1)[0] + "/dev"
+        for c in chapter_names(ch):
+            raw = _fetch(f"{d}/{c}.char.json", base=dev_base, strict=True)
+            if raw is None:
+                continue
+            kraw = _fetch(f"{d}/{c}.cord.json", base=dev_base, strict=True)
+            char = json.loads(raw)
+            return char, (json.loads(kraw) if kraw else None), f"{dev_base}/{d}/{c}.char.json"
     return None
 
 
@@ -151,8 +163,9 @@ def load_raw(book: str, ws: str | None = None, repo: str | None = None,
         return char, cord, str(cp)
     except BookTextUnreadable:
         raise
-    except Exception:  # noqa: BLE001 —— 参考不到就照旧只看账（账从 book-text 建的册由 advance 报错）
-        return None
+    except Exception as e:  # noqa: BLE001 —— 读不到不等于没有：不再悄悄返回 None 让调用方只看账发号（12-22 总管令）
+        raise BookTextUnreadable(f"{book} 的 book-text 读不到（{type(e).__name__}：{e}）：发号下限不全，停下；"
+                                 "确认这册没出过书文才可以 --no-book-text") from e
 
 
 def load(book: str, ws: str | None = None, repo: str | None = None, edition: str = "default") -> BookTextState | None:
@@ -163,6 +176,22 @@ def load(book: str, ws: str | None = None, repo: str | None = None, edition: str
     这样标 main 的机器不用另配 book-text（主线程 11-25）。"""
     r = load_raw(book, ws, repo, edition)
     return from_char(*r) if r else None
+
+
+def issue_floor(led, bt: "BookTextState | None") -> int:
+    """发号下限的唯一入口：账 u_max 与 book-text（main＋dev）下限取大。advance 发号、换包／落书文写 char 顶层 u_max 都走它，
+    各处不再各算各的（17 格撞号：书侧只看书、账侧只看账）。"""
+    return max(led.u_max(), bt.floor() if bt else 0)
+
+
+def ledger_u_max(book: str, root=None) -> int:
+    """这册账的 u_max；本机没有账（或读不出）返回 0（不挡，只是不帮着抬）。换包／落书文用它抬 char 顶层 u_max。"""
+    try:
+        from .ledger import Ledger
+        led = Ledger.load(book, root)
+        return led.u_max() if led.exists else 0
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def adopt(line: dict, cut, bt: BookTextState, known: set[int]) -> int:
