@@ -268,10 +268,21 @@ def score_rev_change(d: dict, base: dict) -> tuple[int, int] | None:
 N_TOL = 0.10        # 同一评测×书对基线，n 相差超过这个比例＝不可比
 
 
+def _norm_vol(v) -> str:
+    """比册集合前先规范册号：去 `vol` 前缀、数字部分去前导零（`vol02`／`02`／`002`／`2` 同一册）。
+    不用 volkey.label_key：它只取第一段数字，会把 `1a`／`1-2`／`03_2` 并成 `1`／`3`，真不同的册会被并掉；
+    这里只动开头的数字，后缀（字母、分段）原样保留。"""
+    s = str(v).strip().lower()
+    if s.startswith("vol"):
+        s = s[3:].lstrip("-_ ")
+    m = re.match(r"(\d+)(.*)$", s)
+    return f"{int(m.group(1))}{m.group(2)}" if m else s
+
+
 def _vol_set(x) -> list[str]:
     if isinstance(x, str):
         x = [v for v in x.split(",") if v]
-    return sorted(str(v) for v in (x or []))
+    return sorted({_norm_vol(v) for v in (x or [])})
 
 
 def comparability(d: dict, base: dict | None) -> dict:
