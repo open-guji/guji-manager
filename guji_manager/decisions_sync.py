@@ -164,6 +164,12 @@ def _prune_local(root: Path, alive: dict[str, set]) -> int:
     return n
 
 
+def _row_has_page_sha(r: dict) -> bool:
+    """pending 行／事件里有没有页状态戳（anchor.page_sha 或字符串形 cells_sha）。只用来在推库时报「无戳」的数，不拦。"""
+    a = ((r.get("target") or {}).get("anchor")) or r.get("anchor") or {}
+    return isinstance(a, dict) and bool(a.get("page_sha") or isinstance(a.get("cells_sha"), str) and a.get("cells_sha"))
+
+
 def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None,
                  dry_run: bool = False) -> dict:
     """本机 pending → 中心库。同 id 幂等，失败的文件原样留着，重跑即可。成功的行并进 decisions/<册>.jsonl（立刻可读），pending 文件删掉。"""
@@ -171,13 +177,14 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
     ws = ws or workspace_id(ws_dir)
     root, pend = _dirs(ws_dir, ws, branch)
     files = sorted(pend.glob("*.jsonl")) if pend.is_dir() else []
-    out = {"ws": ws, "files": len(files), "rows": 0, "inserted": 0, "failed": []}
+    out = {"ws": ws, "files": len(files), "rows": 0, "inserted": 0, "failed": [], "no_page_sha": 0}
     if not files:
         return out
     client = client or DecisionsClient(branch=branch)
     for f in files:
         rows = _read_lines(f)
         out["rows"] += len(rows)
+        out["no_page_sha"] += sum(1 for r in rows if isinstance(r, dict) and not _row_has_page_sha(r))
         if dry_run or not rows:
             continue
         try:

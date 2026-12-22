@@ -19,6 +19,7 @@ from __future__ import annotations
 import csv
 import glob
 import json
+import sys
 import re
 from pathlib import Path
 
@@ -149,6 +150,12 @@ def cmd_pick2(args) -> None:
         print("没有 pick2 票")
         return
     ev = build_events(votes, args.batch, args.by, args.books_dir)
+    if getattr(args, "products", None):
+        from .ruling_anchor import stamp_page_sha
+        got, miss = stamp_page_sha(ev, args.products)
+        print(f"页状态戳 anchor.page_sha：补 {got} 条，没补上 {miss} 条（老 cv 或产物缺失，照旧不带）")
+    elif ev:
+        print("（没给 --products：事件里没有页状态戳 anchor.page_sha，盖 u 时按现行账取；换包后易盖错格，请带 --products <产物根>）", file=sys.stderr)
     n_fix = sum(1 for e in ev if e["payload"]["v"] == "confirm")
     print(f"读到 {len(votes)} 票，去重后 {len(ev)} 格：定字 confirm {n_fix}、放回待审 {len(ev) - n_fix}")
     if args.dry_run:
@@ -183,6 +190,7 @@ def add_parser(sub) -> None:
     v.add_argument("--books-dir", default=None)
     v.add_argument("--out", default=None)
     v.add_argument("--ws", default=None, help="工作区 id：直接交 text_decision（单字人裁不再写 events，不用 --out）")
+    v.add_argument("--products", default=None, help="本批用的产物根：给了就在每条事件 anchor 写 page_sha（页状态戳）")
     v.add_argument("--dry-run", action="store_true")
 
 

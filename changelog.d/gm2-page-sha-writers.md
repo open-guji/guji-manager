@@ -1,0 +1,1 @@
+- 自拼人裁事件补页状态戳（GM2，Web 12-22 核出的绕开处）：`guji refvotes`、`guji pick2 votes` 加 `--products <产物根>`，给了就在每条事件 `target.anchor.page_sha` 写 `page_cells_sha`，取不到戳的照旧不带并报「没补上几条」，不拦人裁；没给 `--products` 提示一句。`push_pending` 的返回新增 `no_page_sha`（推库时没带页状态戳的行数），只报不拦；`cli_decision` 手工提交、`divert_event_files` 原样，不动。
