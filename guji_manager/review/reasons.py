@@ -103,6 +103,7 @@ class Cell:
     bleed: bool = False                                # cell_shrink 给这格打了 boundary_ink 旗（框线／邻字墨溢进格框，A22 11-08 L04 残片判据第 2 条）；没读到就是 False
     gap_fill: bool = False                             # 参校本这一位有字、只是没对进链（cv align_ref gap_hint：两侧实锚、格数＝参校字数，cell_ref_kind=gap），且本列没有夹注格／切分疑问信号：不是整页／整列没对上，不判 S01／S02，落 R02；字只作候选
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
+    table_cell: bool = False                           # 格在表格列（col≥100000，table_cols.is_table_col）：T01 表格格未审，排在所有原因之前
     wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
     evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`，行可为 页:列:行 或整列 页:列）里的格：evict_review 码、机器判的 seg_defect、整页/整列对不上（S01/S02，12-15 框已看图核对、真因是整理本对不上）不再算（T27；12-14 扩到整列与机器 seg_defect）
     stage_gap: str = ""                                # 本格所在页／列的管线缺件（C01 detail）：ref_corpus（整理本配了读不到）／alt_cols（备选切分列键对不上）；空＝无
@@ -464,6 +465,7 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
             or (c.wide and not c.strong_agree and not c.top_clear)
             or (c.frag and not c.ref and not is_symbol_cell(c)))),
     # X06：撤库重审闸退回的格（原挂 seg_defect 名下，12-11 拆出）；有切坏硬证据的先归 S04（上一行优先级更小）
+    R.TABLE_UNREVIEWED: lambda c, x: c.table_cell,
     R.EVICT_RECHECK: lambda c, x: EVICT_REVIEW in c.codes and not c.evict_verified,
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
@@ -951,7 +953,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                                                  doubts=list(ch.get("doubts") or []) + ([PIN_REMAPPED_DOUBT] if remap else []), evidence=dict(ch.get("evidence") or {}),
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
                                                  col_agree=agree, page_kind=kind,
-                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols or is_table_col(int(col.get("col", -1))), gap_fill=cid in gap_ok and not r, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
+                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols or is_table_col(int(col.get("col", -1))), table_cell=is_table_col(int(col.get("col", -1))), gap_fill=cid in gap_ok and not r, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
                                                  evict_verified=cid.split(":", 1)[1] in verified or cid.split(":", 1)[1].rsplit(":", 1)[0] in verified,
                                                  stage_gap="ref_corpus" if unreadable and not r else ("alt_cols" if int(col.get("col", -1)) in alt_gap else ""))
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文

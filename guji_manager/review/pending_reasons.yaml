@@ -44,6 +44,7 @@ categories:
   review:       {code: X, label: 复审与其他}
   anchor:       {code: A, label: 标点专名重挂}
   stage:        {code: C, label: 管线缺件}
+  table:        {code: T, label: 表格格}
 
 routes:
   human:    {label: 一定人审}
@@ -445,6 +446,21 @@ reasons:
     detect: 本页／本列没配参校本或参校本读不到（ref_by_design，align_ref ref_kind none／note「未配置整理本」「整理本读不到」、none_cols）、没有参校字，且不是旧人裁绑丢（human_unbound 仍归 X01）。原落 L04 lib_unrecognized 细分 no_ref（全唐文 12-10 看图 6/7 机器字清楚且对，不是库认不出）；放行靠看图第二路（12-10 Sheldon 口径：机器≥0.95＋图清楚＋另一模型盲读同字，先剔切分嫌疑格）
     legacy: {cause: [A5], v2: "R 无参校本·单证据"}
     next: "书线：找第二文字证人（别的本子）；没有就人审，预填库首选"
+
+  # ── T 表格格 ───────────────────────────────────────────
+  table_unreviewed:
+    code: T01
+    category: table
+    route: human
+    owner: CV3
+    reviewer: human
+    priority: 3
+    label: 表格格·未审
+    hint: 表格页（声明为 table 的页，列号≥100000）上的格：机器只识字、不放行；有「机器较有把握」标记的是预填字，不默认选中，点了才算人裁
+    ui: page
+    detect: 格所在列 col≥100000（is_table_col）。排在所有原因之前：表格格没有参校本对位、没有 u 账，借 ref_none_solo／lib_unrecognized 会混进正文待审统计（GM2 12-22，CV4 问）。预填字（cv table_pre 的 pass_v3／候选字／置信度）是独立产物，不进原因表；审页读它做预填，不放行、不写书文
+    legacy: {cause: [], v2: "T 表格格未审"}
+    next: "审页整页看：人点字（预填字只作提示）；CV3 的身份方案定、CV0 放开前，表格格不进 u 账、不落书文、不推网站待审"
 
   # ── P 与整理本不一致 ──────────────────────────────────
   # P01 与 P02 的区别在「哪一步和参校本不同」：
