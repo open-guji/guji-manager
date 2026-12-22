@@ -46,7 +46,14 @@ THRESHOLDS = {
     # 并格：STRONG 每个都值得看图（查准 0.8+），WARN＝有一个就提醒；CELLS 只报数不设线（查准随书页型差异大：脉经 0.5、后汉书律曆志大字页 0.2）
     "MERGE_SUSPECT_STRONG": (1, None),
     "MERGE_SUSPECT_CELLS": (None, None),
+    # 格线表（layout cuts，目前只全唐文用）配了却没套上：列旗 layout_cuts_stale。没套上就退回 DP，格数可能少一格（全唐文 001 p51:5 丢列首「聖」）。
+    # 只 WARN；APPLIED 是分母（0＝这册不用格线表，不是故障）。「格数是否变少」要对比新旧包：见 flip 的 LAYOUT_STALE
+    "LAYOUT_CUTS_STALE_COLS": (1, None),
+    "LAYOUT_CUTS_STALE_PAGES": (1, None),
+    "LAYOUT_CUTS_APPLIED_COLS": (None, None),
 }
+LAYOUT_STALE_FLAG = "layout_cuts_stale"
+LAYOUT_APPLIED_FLAG = "layout_cuts："
 
 
 def _pno(f: Path) -> int | None:
@@ -92,6 +99,23 @@ def _cells_of(j: dict, col) -> list:
         if c.get("col") == col:
             return c.get("cells") or []
     return []
+
+
+def _has_flag(c: dict, key: str) -> bool:
+    return any(isinstance(f, str) and f.startswith(key) for f in (c.get("flags") or []))
+
+
+def layout_cuts_cols(pages: dict[int, dict]) -> dict:
+    """格线表套用情况：applied＝套上的列，stale＝配了表却没套上的列（旗 layout_cuts_stale），逐列记 (页, 列, 字格数)。"""
+    out = {"applied": [], "stale": []}
+    for p, j in sorted(pages.items()):
+        for c in _cols(j):
+            n = sum(1 for x in (c.get("cells") or []) if x.get("kind") != "blank")
+            if _has_flag(c, LAYOUT_STALE_FLAG):
+                out["stale"].append((p, c.get("col"), n))
+            elif _has_flag(c, LAYOUT_APPLIED_FLAG):
+                out["applied"].append((p, c.get("col"), n))
+    return out
 
 
 def merge_suspects(pages: dict[int, dict], t_weak: float = MERGE_R_WEAK, t_strong: float = MERGE_R_STRONG,
@@ -176,6 +200,7 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
     missing = [] if gates else ["border_detect_gate"]     # 没有闸文件就不知道页型：ZERO_CELL_PAGES 记缺失
     ncols = len(rows)
     msus = merge_suspects(pages)
+    lay = layout_cuts_cols(pages)
     m = {
         "N_PAGES": len(pages), "N_COLS": ncols,
         "PAGE_P_FLOOR": len(floor_pages),
@@ -190,10 +215,13 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
         "UGRID_REPAIR_RATE": (sum(1 for r in rows if r["uniform_grid"]) / ncols) if ncols else None,
         "MERGE_SUSPECT_STRONG": sum(1 for x in msus if x["tier"] == "STRONG"),
         "MERGE_SUSPECT_CELLS": len(msus),
+        "LAYOUT_CUTS_STALE_COLS": len(lay["stale"]),
+        "LAYOUT_CUTS_STALE_PAGES": len({p for p, _, _ in lay["stale"]}),
+        "LAYOUT_CUTS_APPLIED_COLS": len(lay["applied"]),
     }
     detail = {"zero_cell_pages": zero_pages, "floor_pages": floor_pages, "low_pages": low_pages, "nocols_pages": nocols,
               "dpfail": [(r["page"], r["col"]) for r in dpf], "dpfail_pages3": dpf3,
-              "zero_cell_cols": zero_cols, "merge_suspects": msus}
+              "zero_cell_cols": zero_cols, "merge_suspects": msus, "layout_stale": lay["stale"]}
     return {"cols": rows, "metrics": m, "detail": detail, "median_period": med, "missing": missing}
 
 
@@ -245,6 +273,8 @@ def _detail(k: str, ev: dict, scan: dict) -> dict:
         if k.endswith("STRONG"):
             ms = [x for x in ms if x["tier"] == "STRONG"]
         d["cells"] = [f"{x['page']}:{x['col']}:{x['slot']}@{x['r']}" for x in sorted(ms, key=lambda x: -x["r"])[:20]]
+    if k == "LAYOUT_CUTS_STALE_COLS":
+        d["cols"] = [f"{p}:{c}@{n}" for p, c, n in ((scan.get("detail") or {}).get("layout_stale") or [])[:20]]
     return d
 
 
@@ -268,7 +298,8 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
     O, N = load_pages(old_dir), load_pages(new_dir)
     rows, S = [], dict(pages=0, cols=0, cells=0, flip_cells=0, flip_cols=0, new_nocols_pages=0,
                        new_err_cols=0, new_tall_cols=0, new_short_cols=0, count_changed_cols=0, char_lost=0, char_gain=0,
-                       tier_a_cols=0, tier_b_cols=0, tier_c_cols=0, end_in_cols=0)
+                       tier_a_cols=0, tier_b_cols=0, tier_c_cols=0, end_in_cols=0,
+                       layout_stale_cols=0, layout_stale_short_cols=0)
     for p in sorted(set(O) & set(N)):
         if pages and p not in pages:
             continue
@@ -325,6 +356,12 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
                 if ba[-1]["y1"] - bb[-1]["y1"] > END_IN * P:
                     tags.append("TAIL_IN")
                     S["end_in_cols"] += 1
+            # 格线表：旧包套上、新包没套上（旗 layout_cuts_stale）；格数少了另记 SHORT（全唐文 001 p51:5：23→22，丢「聖」）
+            if _has_flag(b, LAYOUT_STALE_FLAG) and not _has_flag(a, LAYOUT_STALE_FLAG):
+                tags.append(f"LAYOUT_STALE {ca}->{cb}")
+                S["layout_stale_cols"] += 1
+                if cb < ca:
+                    S["layout_stale_short_cols"] += 1
             if nt:
                 tags.append(f"NEW_TALL×{nt}")
                 S["new_tall_cols"] += 1
@@ -335,7 +372,7 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
                 S["flip_cols"] += 1
                 # A 档＝字格数变／新高格／新矮格／新报错：必须逐列看图；B＝最差 IoU<0.75；C＝其余（只抽查）。
                 # 脉经 bc75523→6d788f3 看图：A 档 33 列 变好 21／变坏 6／两可 6，A 档是「必看」不是「坏」。
-                tier = "A" if (ca != cb or nt or ns or "NEW_ERR" in tags or "HEAD_IN" in tags or "TAIL_IN" in tags) else ("B" if worst < 0.75 else "C")
+                tier = "A" if (ca != cb or nt or ns or "NEW_ERR" in tags or any(t.startswith("LAYOUT_STALE") for t in tags) or "HEAD_IN" in tags or "TAIL_IN" in tags) else ("B" if worst < 0.75 else "C")
                 S["tier_" + tier.lower() + "_cols"] += 1
                 rows.append({"page": p, "col": k, "tags": tags, "n_old": ca, "n_new": cb,
                              "worst_iou": round(worst, 2), "flips": fl[:3], "tier": tier})
@@ -349,6 +386,7 @@ def flip_metric_lines(book_id: str, vol: str, summary: dict, ts: str, old_tag: s
     win = f"flip:{old_tag}..{new_tag}"
     m = {"FLIP_A_COLS": ("tier_a_cols", "cols"), "FLIP_B_COLS": ("tier_b_cols", "cols"), "FLIP_C_COLS": ("tier_c_cols", "cols"),
          "FLIP_NEW_NOCOLS_PAGES": ("new_nocols_pages", "pages"), "FLIP_NEW_ERR_COLS": ("new_err_cols", "cols"),
-         "FLIP_CHAR_LOST": ("char_lost", "cells")}
+         "FLIP_CHAR_LOST": ("char_lost", "cells"),
+         "FLIP_LAYOUT_STALE_COLS": ("layout_stale_cols", "cols"), "FLIP_LAYOUT_STALE_SHORT_COLS": ("layout_stale_short_cols", "cols")}
     return [{"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{k}", "value": summary[f], "n": n, "window": win, "unit": u,
              "quality": q, "src": src, "detail": {"pages": summary["pages"]}} for k, (f, u) in m.items()]
