@@ -45,8 +45,10 @@ FLIP_KEYS = ("admit_to_review", "review_to_admit", "char_changed", "right_to_wro
 def cell_state(r: dict, ai_pins: frozenset[str] | None = None) -> str:
     """格状态。产物把 AI 钉也标 human；``ai_pins``（``pin_level.ai_pin_keys``）给了，名单里的格不算人裁、按放行／送审算
     （不再被排出错率）。没给＝分不出 AI 钉，标 human 的格仍记 human（``load_cells`` 另标 ``human_unsplit``）。"""
-    if (r.get("provenance") == "human" or r.get("channel") == "human") and not (ai_pins is not None and r.get("id") in ai_pins):
-        return "human"
+    if r.get("provenance") == "human" or r.get("channel") == "human":
+        lv = (r.get("evidence") or {}).get("pin_level")          # 产物自带（cv pin_level）优先；旧产物没有才查名单
+        if not (lv == "ai" or (lv is None and ai_pins is not None and r.get("id") in ai_pins)):
+            return "human"
     if r.get("admit"):
         return "admit"
     if "excluded" in (r.get("doubts") or []) and not r.get("char"):
@@ -66,7 +68,7 @@ def load_cells(vroot: Path, book: str, step: str | None = None, ai_pins: frozens
         for col in sa.get("columns") or []:
             for r in col.get("chars") or []:
                 out[r["id"]] = {"page": page, "book": book, "state": cell_state(r, ai_pins), "char": r.get("char") or "",
-                                "human_unsplit": ai_pins is None and cell_state(r) == "human",
+                                "human_unsplit": ai_pins is None and cell_state(r) == "human" and (r.get("evidence") or {}).get("pin_level") is None,
                                 "channel": r.get("channel") or "", "doubts": list(r.get("doubts") or []),
                                 "alts": _alts(r)}
     return out

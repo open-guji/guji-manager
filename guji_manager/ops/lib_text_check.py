@@ -93,6 +93,11 @@ def _is_human(cell: dict) -> bool:
     return cell.get("channel") == "human" or cell.get("provenance") == "human"
 
 
+def _is_ai_pin(cell: dict, key: str, ai_pins) -> bool:
+    lv = (cell.get("evidence") or {}).get("pin_level")      # 产物自带（cv pin_level）优先；旧产物没有才查名单
+    return lv == "ai" or (lv is None and ai_pins is not None and key in ai_pins)
+
+
 def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
              page_at: dict[int, str] | None = None, ai_pins: frozenset[str] | None = None) -> list[dict]:
     """逐例分类。纯函数。`cells`：格键 → `seed_admit` 格记录；`page_at`：页 → 这一页产物写出时刻（UTC ISO）。
@@ -122,9 +127,9 @@ def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
             row["cat"] = "pending"
         elif any(canon((cells.get(n) or {}).get("char") or "") == canon(r["label"]) for n in _neighbors(k)):
             row["cat"] = "shifted"      # 库标正是上下邻格的字：库图是旧切分的字块，格号整体挪过
-        elif _is_human(cell) and not (ai_pins is not None and k in ai_pins):
+        elif _is_human(cell) and not _is_ai_pin(cell, k, ai_pins):
             row["cat"] = "follow_human"
-            if ai_pins is None:
+            if ai_pins is None and (cell.get("evidence") or {}).get("pin_level") is None:
                 row["human_unsplit"] = True
         elif r["provenance"] in HUMAN:
             row["cat"] = "human_unapplied"
@@ -320,6 +325,8 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
     skipped: list[str] = []
     pk_map = _probe_key_map(probe_keys, books)
     probe: dict[str, float | None] = {}      # probe_keys 里的格：不管哪一类，都量一下库图与现格字块的 drift_iou（只量不改类，校阈值用）
+    from ..pin_level import workspace_ai_pins
+    ai_pins = workspace_ai_pins()           # 产物标 human 的格里哪些是 AI 钉；取不到＝None＝分不出（行里标 human_unsplit）
     for b in books:
         cells, page_at = _seed(root, b)
         if not cells:
@@ -331,7 +338,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
         except Exception as e:      # noqa: BLE001 —— 取不到现格图就不查键漂（和旧行为一样），报在日志里
             say(f"  {b}: 现格字块取不到，不查键漂（{type(e).__name__}: {e}）")
             get_img = None
-        rows = classify(lib_rows(dbp, b), cells, canon, page_at)
+        rows = classify(lib_rows(dbp, b), cells, canon, page_at, ai_pins)
         for r in rows:
             stat[r["cat"]] += 1
             if pk_map and r["key"] in pk_map:
