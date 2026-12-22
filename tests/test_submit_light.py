@@ -298,3 +298,19 @@ def test_selfcheck_is_read_only(monkeypatch, capsys):
     outs = iter([(0, "torch=2.5.1 anthropic"), (0, "FAIL x")])
     assert cli._selfcheck() == 1
     assert "没过" in capsys.readouterr().out
+
+
+def test_notify_maps_renamed_project(monkeypatch):
+    """提交人写的是旧 Project 名（A21）：通知按现名（CV1）发，花名册里才找得到。"""
+    import json
+    from guji_manager.jobs import notify
+    sent = {}
+
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(notify, "_token", lambda: "t")
+    monkeypatch.setattr(notify.urllib.request, "urlopen",
+                        lambda req, timeout=0: (sent.update(json.loads(req.data)), R())[1])
+    assert notify._send("A21", "x") == "ok" and sent["to"] == "CV1"
+    assert notify._send("GM2", "x") == "ok" and sent["to"] == "GM2"
