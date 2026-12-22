@@ -474,7 +474,9 @@ def test_sync_marks_unchanged_pack_and_labels_lines(fb, monkeypatch):
     r = promote.sync(B, "L1", str(fb), products="local", reconfirm=True)
     assert r["status"] == "synced" and calls == ["pull", "push"]
     d2 = uid.Ledger.load(B).lines[-1]
-    assert d2["id"].startswith(d["id"] + "-") and d2["label"] == "L1" and d2["ts"] >= d["ts"]
+    # id＝uid-<册>-sync-<label 哈希>-<时间到秒>-<写者尾巴>[-<序号>]：同一秒才会多出序号，跨秒时间戳不同，所以只比到 label 哈希为止
+    base = d["id"].rsplit("-", 2)[0]
+    assert d2["id"].startswith(base + "-") and d2["id"] != d["id"] and d2["label"] == "L1" and d2["ts"] >= d["ts"]
     assert uid.verify(uid.Ledger.load(B)) == []
     assert promote.sync("volZ", "L1", None, products="local")["status"] in ("synced", "disabled")
 
