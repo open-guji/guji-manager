@@ -46,6 +46,7 @@ def is_full_cell(cid: object) -> bool:
     if not isinstance(cid, str) or cid.count(":") != 3:
         return False
     _, p, c, s = cid.split(":")
+    s = s.split(".")[0] if s.count(".") == 1 and s.rsplit(".", 1)[1] in "123456789" else s     # 叠格 `…:14.1`（char v0.8）按整格的形状认
     s = s[:-1] if s[-1:] in ("a", "b") else s
     return all(x.lstrip("-").isdigit() for x in (p, c, s))
 
@@ -190,15 +191,21 @@ def stamp_rulings(evs: list, ref: Callable[[str], object] | None = None, errs: l
         if not hasattr(e, "payload"):
             continue
         p = e.payload if e.payload is not None else {}
+        a_sha = anchor_sha(getattr(getattr(e, "target", None), "anchor", None))      # 先认 target.anchor.page_sha（GM3 写的位置）
+        p_sha = _sha_str(p.get("page_sha")) or _sha_str(p.get("cells_sha"))          # 兼容 payload.page_sha、旧的 payload.cells_sha
+        if a_sha and p_sha and a_sha != p_sha:
+            errs.append(f"{p.get('cell')}（裁定 {e.id}）：anchor 的页状态戳与 payload 的不一致（{a_sha[:16]}… ≠ {p_sha[:16]}…）")
+            continue
+        sha = a_sha or p_sha
         if "u" in p:                             # 预置 u：有戳就核这个 u 在该戳那版里是不是这一格
-            _check_preset(p.get("cell"), p.get("u"), _sha_str(p.get("cells_sha")), ref, errs, f"裁定 {e.id}")
+            _check_preset(p.get("cell"), p.get("u"), sha, ref, errs, f"裁定 {e.id}")
             continue
         try:
-            u = u_of(p.get("cell"), ref, _sha_str(p.get("cells_sha")))
+            u = u_of(p.get("cell"), ref, sha)
         except UidMissing as ex:
             errs.append(f"{p.get('cell')}（裁定 {e.id}）：{ex}")
             continue
-        if not _sha_str(p.get("cells_sha")):
+        if not sha:
             _NOSHA[0] += 1
         if u is not None:
             p["u"] = u

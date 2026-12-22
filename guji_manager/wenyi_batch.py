@@ -257,6 +257,13 @@ def finish(a) -> int:
             payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "")
             evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+        if getattr(a, "products", None):      # 12-22 CV4：给了产物根却取不到本页状态戳的 AI 级写入不写；超过 20% 整批停
+            nops = [e for e in evs if not (e.target.anchor or {}).get("page_sha")]
+            if nops:
+                print(f"✗ {len(nops)}/{len(evs)} 条取不到本页状态戳 page_sha（产物缺失或 cv 太旧），这些不写：" + "、".join(e.target.key for e in nops[:8]))
+                if len(nops) * 5 > len(evs):
+                    raise SystemExit("✗ 超过 20% 取不到页状态戳，整批不写：先查 --products 产物根和 cv 版本（要含 page_sha 函数）")
+                evs = [e for e in evs if (e.target.anchor or {}).get("page_sha")]
         print(f"confirm {len(evs)} 条")
         if a.apply and evs:
             from .u_stamp import stamp_strict, u_of as _u_of

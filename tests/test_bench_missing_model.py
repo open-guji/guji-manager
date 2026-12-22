@@ -37,5 +37,5 @@ def test_publish_baseline_allows_clean_and_non_baseline():
     publish._check_baseline_trust(_row({"metrics": {"missing_model": 3}}, baseline_flag=False))   # 非基线发布不拦
 
 
-def test_skip_runs_only_dian():
-    assert baseline.SKIP_RUNS == {"read-final/96mid1ogzk/20261222-075227-1a9e6a45"}
+def test_skip_runs_empty():
+    assert not baseline.SKIP_RUNS      # 殿本那条已被 CV3 作废（void），不再需要跳过

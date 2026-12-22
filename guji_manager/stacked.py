@@ -87,3 +87,44 @@ def page_stacks(store, book: str, page: int, W: int | None = None) -> dict[str, 
         bd = store.read_raw(book, "border_detect", key)
         W = Borders.model_validate(bd["borders"]).width if bd else None
     return stacks_of(chars, W)
+
+
+_KID = __import__("re").compile(r"^\d+:\d+:\d+:\d+(?:[ab]{1,2})?\.[1-9]$")
+
+
+@dataclass(frozen=True)
+class StackRuling:
+    char: str          # 这一层确认的字（单字）
+    level: str         # human／ai／reader …（决定表 level 列）
+    source: str        # vision／console／web_vote …
+    ts: str
+    batch: str
+
+
+def _rank(r: "StackRuling") -> int:
+    return 1 if r.level in ("human", "reader") else 0
+
+
+def stack_rulings(book: str, feedback_root=None, files=None) -> dict[str, StackRuling]:
+    """决定表里落在叠格号（`册:页:列:格.n`）上的最终 confirm：`{叠格 cv_id: StackRuling}`，后到覆盖（按 ts）。
+
+    cv 的包里只有整格，没有 `.n` 格，所以 `.n` 的人裁／看图确认 cv 不认；导出叠格时由这里补读，
+    有就用它的字、不再用圈读数（圈读数可能错，如十九读成十八）。没有 `.n` 行 → 空表，导出行为不变。
+    只认单字 confirm（`value` 一个字）；`not_a_char` 等否决不算。"""
+    from ._cv import decision_rows as D
+    from ._cv import feedback_root as _fr
+    root = feedback_root or _fr()
+    out: dict[str, StackRuling] = {}
+    for f in (D.decision_files(root) if files is None else files):
+        for r in D._read_rows(f):
+            k = r.get("cell_key") or ""
+            if r.get("book") != book or r.get("kind") != "confirm" or not _KID.match(k):
+                continue
+            v = str(r.get("value") or "")
+            if len(v) != 1:      # 单字（含增补平面一个码位）
+                continue
+            old = out.get(k)
+            cur = StackRuling(v, str(r.get("level") or ""), str(r.get("source") or ""), str(r.get("ts") or ""), str(r.get("batch") or ""))
+            if old is None or (_rank(cur), cur.ts) >= (_rank(old), old.ts):     # 人（含网站读者票＝用户本人）高于 AI 看图；同级后到覆盖
+                out[k] = cur
+    return out

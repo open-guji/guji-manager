@@ -388,9 +388,24 @@ class Job:
             raise Cancelled()
         out = "".join(buf)
         if code not in ok:
+            self._fail_tail(argv, code, buf)
             raise StageError(outcome, f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}：{_why(buf)}",
                              code)
         return out
+
+    def _fail_tail(self, argv: list[str], code: int, buf: list[str]) -> None:
+        """命令失败时把输出尾部（最后 20 行非空）和退出信号记进单子事件（12-22 #30599 OOM 只剩一行「返回码 1」，查不出）。
+        负的退出码＝被信号杀（-9＝SIGKILL，OOM 常见）；128+N 也提示。完整日志仍只在执行方机器上。"""
+        try:
+            import signal as _sig
+            sig = -code if code < 0 else (code - 128 if 128 < code < 160 else None)
+            name = _sig.Signals(sig).name if sig else None
+            tail = [ln.rstrip() for ln in buf if ln.strip()][-20:]
+            head = f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}" + (f"（被信号 {name} 杀，常见是内存不够）" if name else "")
+            res = _resources()
+            self.ev(head + f"；资源 {res}；输出尾 20 行：\n" + redact("\n".join(tail))[-3500:], level="warn")
+        except Exception:  # noqa: BLE001 —— 记不上不碍失败流程
+            pass
 
     def guji(self, *args: str, **kw) -> str:
         return self.sh([str(VENV / "bin" / "guji"), *args], **kw)

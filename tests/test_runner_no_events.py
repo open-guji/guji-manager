@@ -226,3 +226,21 @@ def test_decisions_pull_failure_is_fatal_in_strict_mode(monkeypatch, tmp_path):
     monkeypatch.setenv("GUJI_DECISIONS_STRICT", "1")
     with pytest.raises(SystemExit):
         cli_db._decisions_pull(tmp_path, "main")
+
+
+def test_fail_tail_records_signal_and_tail():
+    """命令失败：输出尾 20 行和信号名进事件（12-22 #30599 OOM 只剩一行返回码 1）。"""
+    from guji_manager.jobs import runner as R
+    evs = []
+
+    class Stub:
+        def ev(self, msg, level="info", **kw):
+            evs.append((level, msg))
+
+    cls = [v for k, v in vars(R).items() if isinstance(v, type) and hasattr(v, "_fail_tail")][0]
+    cls._fail_tail(Stub(), ["/x/guji", "pipeline", "guji_default"], -9, [f"line {i}\n" for i in range(30)])
+    lvl, msg = evs[0]
+    assert lvl == "warn" and "SIGKILL" in msg and "line 29" in msg and "line 9\n" not in msg and "line 10" in msg
+    evs.clear()
+    cls._fail_tail(Stub(), ["/x/guji", "a"], 1, ["boom\n"])
+    assert "信号" not in evs[0][1] and "boom" in evs[0][1]

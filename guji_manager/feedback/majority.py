@@ -557,6 +557,13 @@ def main(argv=None) -> int:
         from ..ruling_anchor import page_sha_of
         _ps = lambda cell: page_sha_of(a.products, cell, _psc)  # noqa: E731
     evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf, norm=norm, page_sha=_ps) for i, (r, ch, v) in enumerate(ok, 1)]
+    if _ps is not None:        # 12-22 CV4：给了产物根却取不到本页状态戳的 AI 级写入不写（老 cv 没有函数／产物缺失），免得 u 绑到别页状态；多了先停下
+        nops = [e for e in evs if not (e.target.anchor or {}).get("page_sha")]
+        if nops:
+            print(f"  ✗ {len(nops)}/{len(evs)} 条取不到本页状态戳 page_sha（产物缺失或 cv 太旧），这些不写：" + "、".join(e.target.key for e in nops[:8]) + ("…" if len(nops) > 8 else ""))
+            if len(nops) * 5 > len(evs):
+                raise SystemExit("✗ 超过 20% 取不到页状态戳，整批不写：先查 --products 产物根和 cv 版本（要含 page_sha 函数）")
+            evs = [e for e in evs if (e.target.anchor or {}).get("page_sha")]
     if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
         for e in evs:
             e.payload["note"] = (e.payload.get("note") or "") + "；无书层刻形字对配置（--no-carve-config），刻形守卫未生效"
