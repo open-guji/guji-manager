@@ -2,6 +2,20 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.96] - 2026-12-22
+
+> 发版说明（GM2）：防撞号——发号读不到书文就停、发号与换包的最大号走同一入口；--from 缺上游产物拒交、册钉字形库却无文件时准备段报错（只有单元测试，第一批单请留意误拦，有就先撤）；换包保留清单（keep_human、唯一解析函数）、「用户最新裁定不是字」时包字不落（GUJI_SWAP_NONCHAR_HOLD，缺省关）；land_gate 统一书文写入检查入口（只记不拦）；表格格原因码 T01、表格页 --hint-only；prep 事件记拉库方式。
+
+- 交单预检（所有书）：①`--from` 某步起跑时，铺底包缺本书 main 包里有的上游步产物就拒（`base_steps_check`）；上游步（`open_guji_cv/steps/<步>.py`）自铺底包的 cv 提交到本单 cv 之间改过则提示「产物沿用旧代码结果，要生效请把 --from 提前」，只提示不拒（`stale_upstream_steps`；全上古文 #30572 实测提示 border_detect 改了 8 个提交）。②执行机准备段后核工作区字形库：册钉了 glyph_pin 却没有 output/glyph-g<N>.db 就马上失败并写清补法，没钉字形库的新书不拦。另清理 submit_light.py 里 4bcb5a9f 误留的重复代码块。
+- PATCH（12-22，GM2，总管令，**17 格撞号同类**）：发号读不到 book-text 就停，不再悄悄只看账。①`uid.booktext._remote` 取 main 的网络失败（含 5xx）改抛 `BookTextUnreadable`（原来无缓存时返回 None，被当成「没有这章」）；main 没有而 dev 有（还没合进 main）也取 dev 当下限；②`load_raw` 不再吞异常（原来任何异常都返回 None）；③`advance` 遇 `BookTextUnreadable` 报错停下，确认 main、dev 都没有这册（没出过书文的新书）才只看账发号并在日志写明，`--no-book-text` 也打警告；④发号与换包共用下限入口：`booktext.issue_floor`（账 u_max 与书文 main＋dev 取大），`swap.u_handoff` 写 char 顶层 u_max 时不低于账（`ledger_u_max`）。`GUJI_BOOK_TEXT_RAW` 改了源时沿用旧行为。真实册验证：汉书 31（988g89tszv，下限 30713）、后汉书 04（988g25ri0x，下限 39632）取到真值，断网时停下。
+- review-pages char_grid 新增 hint_only（命令行 --hint-only）：预填字只提示、不默认选中、点了才算人裁，翻页不自动放行；缺省行为不变，只给表格页用（GM2 12-22）。
+- land_gate（写 book-text 的统一检查入口，shadow 只记不拦，GM2 12-22）：新增 guji_manager/land_gate.py，换包／land-web／collect／land --text 四条路都经 do_book 调一次，把旧闸这次结论按规格检查名归类写 land_gate.jsonl（出到各路 out_dir），并行记 pack_vs_text、simplified_in_text；旧闸一条不变。入参按页集合（pages，缺省整册）。jiazhu_ai_ctx／multi_ruling_latest／book_id_u_check／codepoint_table_read／保留清单 action 列还没实现，列在记录头 pending_checks。12-31 前由 GM4 回放后转强制。
+- PATCH（12-22，GM2）：执行机 prep 事件新增一条「拉库：增量／整拉（原因），取了 N 个文件，改动 M 个」（数据在 `data.prep_pull`），读自准备脚本 db-pull 段 `guji db pull` 的报告；`guji db pull` 报告里整拉时带 `pull_why`（new 新副本／force／excl 排除前缀变了／gap／seed／fallback 增量没成退回整拉）。起因：12-22 读回同册拉库耗时，98y4ks162q 的第二单起没走增量却看不出为什么。
+- 待审原因新增 X07 ai_pin_alone（夹注半格 AI 级钉无第二证据，退待审；doubt 码 ai_pin_alone）。cv 侧精简副本需重导。旧 manager 读到未见过的原因值：parse() 给 unknown，不报错（启动时 yaml 与枚举不一致才报，仅同版本内）。（GM2 12-22，CV4 问）
+- 待审原因新增 T01 table_unreviewed（category table）：表格格（col≥100000）排在所有原因之前，不再借 ref_none_solo／lib_unrecognized；cv 侧精简副本 ops/pending_reasons.json 需按 `python -m guji_manager.review.pending_reason --json` 重导（CV0）。预填字仍走 cv table_pre，不进原因表（GM2 12-22，CV4 问）。
+- 直连中心库 /v1/sql 的 char_track、bench/release_sample、jobs/d1 补请求头 x-guji-src（复用 d1conn.query_src；20:40Z 起共享只读令牌必带）。其余读 pending 的地方已走 pending_live／按 item_id 取（GM2 12-22）
+- PATCH（12-22，GM4，读量治理）：`pending_stats.load_majority` 的 SQL 加 `level = 'ai'`，走 text_decision_ws_level 索引，不再每次读该 ws 的整张表；汉书 994 行、全唐文 198 行改前改后集合逐行一致，其余书 0 行，多数票只在 AI 级。
+
 ## [0.8.95] - 2026-12-22
 
 > 发版说明（GM2）：执行机清理第二部分——中心库副本只留最近两份，产物没存成的单留 24 小时给重试（0.8.94 里这类单会马上被清、重试只能从头跑），日志留存设上限。另带 dev 上已合的 char_grid 分段、并格嫌疑格、majority 近文意修正。
