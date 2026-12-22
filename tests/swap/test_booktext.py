@@ -1083,7 +1083,7 @@ def test_kangxi_03_protected_cases_from_kx():
 
 def test_merge_ai_evidence_whitelist_source_vision_only():
     """总管 12-22：level=ai 只有 source=vision 才算换字依据；source=llm 文意放行（批 R-988mhdsvsz-3a-0304-1221）、缺失来源一律不算。
-    康熙 04 的 112:2:23a、138:8:22b、112:3:23a、115:1:15b 四格就是文意放行认错字，必须保书文。"""
+    康熙 04 的 138:8:22b、112:3:23a、115:1:15b 等格是文意放行认错字，必须保书文（112:2:23a 原也在此列，KX 12-22 看图终判「文」，见下一条测试）。"""
     names = {1: "112:2:23a", 2: "138:8:22b", 3: "112:3:23a", 4: "115:1:15b", 5: "9:1:1"}
 
     class FakeDC:
@@ -1338,3 +1338,22 @@ def test_swap_change_gate_backed_changes_listed_apart_and_unbacked_zero_stops():
     assert g2["stats"]["changed"] == 1 and any("无依据" in t for t in g2["stops"])
     g3 = bt.swap_change_gate(rows, old_c, new_c, None, True)
     assert g3["stats"]["changed"] == 100 and any("≥50" in t for t in g3["stops"])
+
+
+def test_kangxi_04_112_2_23a_final_wen_by_vision_lands_over_book_text_zhang():
+    """KX 12-22 终判：04:112:2:23a 在八角书名框里是「說文」的「文」，上午判「丈」是被框线带偏；撤回「丈」，「文」在批 kx-wen-1222（source=vision）。
+    书文现为「丈」，换包应改成「文」；同册文意放行（source=llm）的别的格仍不算依据。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "ai" and book == "04":
+                return [dict(kind="confirm", unit="cell", u=1, value="文", batch="kx-wen-1222", source="vision", ts="2", id="w1"),
+                        dict(kind="confirm", unit="cell", u=2, value="X", batch="R-988mhdsvsz-3a-0304-1221", source="llm", ts="2", id="l2")], 0, False
+            return [], 0, False
+    old_c = _char({1: "丈丈"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = i
+    rep: dict = {}
+    hold = bt.load_ai_hold("ws", "04", old_c, client=FakeDC(), report=rep)
+    cells = [a for a, _x in bt._chars(old_c)]
+    assert hold[cells[0]] == "文" and cells[0] not in rep["auto"]       # 有依据：算
+    assert cells[1] in rep["auto"]                                       # 文意放行：不算
