@@ -1,0 +1,1 @@
+- PATCH（12-22，GM2 审 CV4 near-wenyi）：`feedback.majority.GROUPS` 撤下 4 个可能含通假的新增字对 p:辦辨、p:簿薄、p:嚴巖、p:括栝（古书里互通，不算稳妥异义对；这些对的格仍留待审），其余 22 对保留。
