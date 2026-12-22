@@ -1,3 +1,4 @@
+import pytest
 """换包落 book-text（格号变动按格级对照表）：对照表、逐块图判字、专名两端对上的伸长、守卫。"""
 import json
 
@@ -811,3 +812,45 @@ def test_canon_new_then_entity_text_follows():
     out = bt.refresh_entity_placeholders(ent, new_c)
     assert out == [("e1", "宜□", "宜戸")]
     assert ent["entities"][0]["text"] == "宜戸" and [t["part"] for t in ent["entities"][0]["target"]["targets"]] == ["宜", "戸"]
+
+
+def _qtw_norm():
+    from guji_manager.charnorm import CharNorm
+    return CharNorm({"候": "𠋫", "迥": "𮞉", "迴": "𮞉", "戶": "戸", "侶": "侣", "鎮": "鎭", "鄕": "鄉", "賔": "賓", "嵗": "歲", "陰": "隂", "疏": "䟽", "冑": "胄"})
+
+
+def _swap_cells(txt_new, protected=None, norm=None):
+    old_c, new_c = _char({1: "□" * len(txt_new)}), _char({1: txt_new})
+    rows = bt.cell_table(old_c, _cord({1: "□" * len(txt_new)}), new_c, _cord({1: txt_new}))
+    bt.merge_chars(old_c, new_c, rows, protected=protected, norm=norm or _qtw_norm())
+    return "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"])
+
+
+def test_swap_canon_real_cv_qtw():
+    """真 cv 配置（不打桩）：候 不变（暂不归一清单）；迥／迴→𮞉；戶→戸；侶→侣；人裁不动。"""
+    pytest.importorskip("open_guji_cv.groups.registry")
+    assert _swap_cells("候迥迴戶侶") == "候𮞉𮞉戸侣"
+    assert _swap_cells("迥戶", protected={"1:1:1": "迥", "1:1:2": "戶"}) == "迥戶"
+
+
+def test_swap_canon_yin_book_table_first():
+    """书码位表优先于拆判字组豁免的 7 对（GM3 12-22，tools/dianjiao/canon_hold/书码位优先于拆判豁免.tsv）：换包落地照码位表归一；人裁不动。"""
+    pytest.importorskip("open_guji_cv.groups.registry")
+    for a, b in "鎮鎭 鄕鄉 賔賓 嵗歲 陰隂 疏䟽 冑胄".split():
+        assert _swap_cells(a) == b, (a, b)
+        assert _swap_cells(a, protected={"1:1:1": a}) == a, a
+
+
+def test_swap_canon_without_cv_raises(monkeypatch):
+    """读不到 cv：merge_chars 抛 CanonUnavailable，不吞、不写字。"""
+    import builtins
+    from guji_manager.codepoint_canon import CanonUnavailable
+    real = builtins.__import__
+
+    def fake(name, *a, **k):
+        if name.startswith("open_guji_cv"):
+            raise ImportError("no cv")
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", fake)
+    with pytest.raises(CanonUnavailable):
+        _swap_cells("戶")
