@@ -256,7 +256,7 @@ def main(argv=None) -> int:
             opt = ae.options()      # 按书开关（workspace.yaml annotation:，缺省＝旧口径）
             ann = ae.build(char_doc, ae.read_frames(ProductStore(products) if products else ProductStore(), a.book,
                                                     [p["page"] for p in char_doc["pages"]], ruled, keep_all=opt["keep_all"]),
-                           old_doc=old_ann, keep_all=opt["keep_all"], exclude=opt["exclude"])
+                           old_doc=old_ann, keep_all=opt["keep_all"], exclude=opt["exclude"], weak_ok=opt["weak_ok"])
             wrote = ae.write(Path(a.out) / f"{a.chapter}.annotation.json", ann)
             if wrote:
                 print(f"   标注层：{len(ann['annotations'])} 条（圈 {sum(x['kind'] == 'circle' for x in ann['annotations'])}、"
