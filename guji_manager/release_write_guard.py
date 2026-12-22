@@ -16,6 +16,10 @@ from typing import Callable, Iterable
 from .codepoint_canon import canon_release
 
 
+NO_RELEASE_REASONS = ("variant_tie", "iron_near_pair")
+NO_CAND_OK_BASIS = frozenset({"ai_nochar", "nochar_ack"})
+
+
 class BatchInconsistent(RuntimeError):
     """同批里字／格／u 串了：整批不写。"""
 
@@ -52,6 +56,13 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         return None
     fields = {x for x in (p.get("cand") or "") if x} | {x for x in (p.get("machine"), p.get("ref")) if x}
     wrote = ch
+    # ⓪ 待审原因：variant_tie（异体两可）、iron_near_pair（cv 铁近对）不凭上下文放（near_form_guard 只收紧，不拦）
+    pr = str(p.get("pending_reason") or "")
+    if pr.startswith(NO_RELEASE_REASONS):
+        return f"待审原因 {pr}：按口径不能凭上下文放行，留人审"
+    # ⓪' 三项候选全缺：候选核对、刻形、异体、须看图全空转 → 拒写（-nochar、ref_gap 等本来就可能没有候选的正常写入用 basis／no_cand_ok 豁免）
+    if not fields and not (p.get("no_cand_ok") or str(p.get("basis") or "") in NO_CAND_OK_BASIS or "ref_gap" in str(p.get("basis") or "")):
+        return "事件缺 machine／ref／cand，候选与硬拦核不了，拒写（确属无候选的写入请带 no_cand_ok）"
     # ① 候选内（写入的字可能已过 canon，候选与规范字两边都认）
     if fields:
         from .charnorm import fold_trad_simp

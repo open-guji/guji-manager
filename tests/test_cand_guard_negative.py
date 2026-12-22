@@ -145,6 +145,7 @@ def test_machine_ref_agree_blocks_meaning_flip(cell):
 
 
 # 本周 release_bench 里 v1213 放错的真错例（CV4 12-22 复算：金标 105 格里真错 9）：现有拦（hold_reason／IMAGE_ONLY）按 cell 复核。
+# 出山（38:94:1:14）没有授权组，现在写不进去（majority/near-wenyi 都按授权组放），列在这里只记真错例；入八、面而 各只有 1 格错例，不加暂拦（总管 12-22），靠监控积累再议。
 # 「已知漏」＝机器首选非空、整理本空、字对不在须看图名单，现有规则本来就拦不住（口径：机器、整理本都空/不一致的格维持原口径，
 # 用户未改；见 重放-八对与六格-1222/README），用 xfail 记下来，不算红；将来补拦后会转 XPASS 提醒去掉标记。
 REAL_ERRORS = [
@@ -185,3 +186,51 @@ def test_trad_simp_fold_only_for_candidate_check(monkeypatch):
     assert check_event(ev("c:1:1:1", "揚", cand="祗祇"), norm=CharNorm({}), exempt=NO_EXEMPT) is not None
     ok, bad = guard([ev("c:1:1:1", "單", cand="单")], norm=CharNorm({}), exempt=NO_EXEMPT)
     assert ok[0].payload["shape"] == "單"        # 写入的字不变
+
+
+# ── near-wenyi「三路全同」走 wenyi_batch.finish 的整条路径（CV4 审出：自拼 payload 不带候选，闸空转）──
+def _finish_event(r):
+    from guji_manager.wenyi_batch import confirm_payload
+    p = confirm_payload(r, CharNorm({}), "claude-x")
+    return NS(target=NS(key=r["cell"], book=r["vol"], anchor={"u": r["u"]}), payload=p)
+
+
+def test_finish_payload_carries_candidates():
+    e = _finish_event(dict(vol="04", cell="04:50:2:6a", u=1, ai="户", machine="戸", ref="", cand="尸户", pending_reason=""))
+    assert e.payload["machine"] == "戸" and e.payload["cand"] == "尸户" and "pending_reason" not in e.payload
+
+
+@pytest.mark.parametrize("pending_reason", ["variant_tie", "iron_near_pair", "variant_tie_x"])
+def test_finish_path_variant_tie_refused(pending_reason):
+    e = _finish_event(dict(vol="04", cell="04:1:1:1", u=1, ai="户", machine="户", ref="", cand="户戸", pending_reason=pending_reason))
+    ok, bad = guard([e], norm=CharNorm({}), exempt=NO_EXEMPT)
+    assert not ok and "不能凭上下文放行" in bad[0][1]
+
+
+def test_finish_path_no_candidates_refused_but_nochar_ok():
+    e = _finish_event(dict(vol="04", cell="04:1:1:1", u=1, ai="户"))          # 三项全缺
+    ok, bad = guard([e], norm=CharNorm({}), exempt=NO_EXEMPT)
+    assert not ok and "缺 machine" in bad[0][1]
+    e2 = NS(target=e.target, payload={**e.payload, "basis": "ai_nochar"})      # -nochar 等豁免
+    assert guard([e2], norm=CharNorm({}), exempt=NO_EXEMPT)[0]
+    e3 = NS(target=e.target, payload={**e.payload, "no_cand_ok": True})
+    assert guard([e3], norm=CharNorm({}), exempt=NO_EXEMPT)[0]
+
+
+@needs_cv
+@pytest.mark.parametrize("ai,machine,cand", [("户", "戸", "尸户"), ("大", "太", "太大"), ("間", "問", "問間")])
+def test_finish_path_hard_blocks_apply(ai, machine, cand):
+    """整条路径：带了 machine／cand，户戸异体、太大、問間 须看图都被一致闸拦住。"""
+    e = _finish_event(dict(vol="04", cell="04:1:1:1", u=1, ai=ai, machine=machine, cand=cand))
+    ok, bad = guard([e], norm=CharNorm({}), hold=_hold(), exempt=NO_EXEMPT)
+    assert not ok and bad
+
+
+@needs_cv
+def test_not_judged_pairs_shared_by_majority_and_near_wenyi():
+    from guji_manager import near_wenyi as N
+    M = _M()
+    assert N.NOT_JUDGED_PAIRS is M.NOT_JUDGED_PAIRS and frozenset("未末") in M.NOT_JUDGED_PAIRS
+    ok, sk = M.plan([{"book": "28", "group": "wm", "cell": "28:1:1:1", "u": 1, "trials": [{"char": "末"}] * 3, "cand": "末未"}],
+                    {}, groups={"wm": "未末"}, vision_reads={}, carve_of=lambda v: {})
+    assert not ok and "不判的字对" in sk[0][1]

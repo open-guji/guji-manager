@@ -29,7 +29,7 @@ from pathlib import Path
 API = "https://www.openguji.com/api/pending?book={book}&vol={vol}"
 #: 这些待审原因不是形近字问题（切分、缺字、符号、乱码、复查），不挑（同 majority_pipeline.SKIP_REASONS）
 #: variant_tie＝cv v0.12.16 异体平票退待审：异体两可，按口径不能凭上下文放，当硬拦留人审（GM3 12-22，CV4 通知）
-SKIP_REASONS = ("seg_", "symbol_cell", "garble_gate", "manual_cells_remapped", "recheck", "ref_lacuna", "lib_missing", "occluded_no_ref", "variant_tie")
+SKIP_REASONS = ("seg_", "symbol_cell", "garble_gate", "manual_cells_remapped", "recheck", "ref_lacuna", "lib_missing", "occluded_no_ref", "variant_tie", "iron_near_pair")
 USD_PER_CELL = 0.0037     # 12-22 实测：2,738 格三路文意盲判（Sonnet 子会话，含读写）约 10 美元
 BUDGET_USD = 30.0         # 单项 30 美元以内不用再问（用户 11-30）
 CHUNK = 250
@@ -38,7 +38,7 @@ ROUTES = (("A", None), ("B", 7), ("C", 23))
 #: （CV3 12-22 02:36Z；太大 另有看图 16＋人点 11 全对，已在 cv 豁免常量里，不在此列）。判出结果只写备注，不写 confirm。
 from .feedback.majority import IMAGE_ONLY_PAIRS   # 常量搬到 feedback/majority.py，plan 与本命令同一份（GM3 12-22）
 #: 不判的字对：未末（GM3 12-22 02:39Z「先不判」）；刻形有区别的剌刺类一律不放（GM3 护栏）
-NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌", "刺剌"))
+from .feedback.majority import NOT_JUDGED_PAIRS   # 搬到 majority，两边同一份
 
 
 def is_jiazhu(cell: str) -> bool:

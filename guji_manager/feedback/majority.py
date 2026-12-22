@@ -280,6 +280,7 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
 
 # 须看图、待用户定的字对：多数票／near-wenyi 都不自动放（GM3 12-22；用户在卡上定核法前保持）。丈文、太大：GM3 说可走多数票、CV3 说要看图；
 # 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
+NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # 不判的字对（near-wenyi 与多数票共用一条规则，GM3 12-22）：未末按口径先看字组模型、分不清才走文意；刺剌 按刻形
 IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("太大", "候𠉀", "専專", "偏徧", "問間"))   # 12-22 用户卡上选「直接放行，事后回放」：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 
 
@@ -447,6 +448,9 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             fields = others - {None, ""}
             if fields and ch not in fields:
                 skipped.append((r, "放行字不在本格候选内"))
+                continue
+            if any(frozenset((ch, x)) in NOT_JUDGED_PAIRS for x in fields - {ch}):
+                skipped.append((r, "不判的字对（未末、刺剌）：先看字组模型／刻形，不凭文意放"))
                 continue
             if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in fields - {ch}) or (not fields and any(ch in p and p <= set(groups[g]) for p in IMAGE_ONLY_PAIRS)):
                 skipped.append((r, "须看图，待用户定（该字对暂不自动放）"))
