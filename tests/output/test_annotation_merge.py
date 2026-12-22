@@ -98,3 +98,13 @@ def test_none_on_a_part_cell_removes_whole_frame():
          "u_start": 1, "u_end": 2, "parts": [{"anchor": {"start": "27:8:1a", "end": "27:8:1a"}, "u_start": 4, "u_end": 4}], "source": "cv:frame_detect"}]}
     out, rep = apply_decisions(doc, PCHAR, [dec(4, kind="none")])
     assert out is None and rep["removed"] == 1
+
+
+def test_export_skips_circle_on_non_numeral_non_zeng_text():
+    """圈里既不是笔画数也不是「增」（乃、冊…）多半是误检圈，cv 标注层不自动标（CV0 12-22）。"""
+    from guji_manager.output.annotation_export import _build_cv
+    char = {"book_id": "988mhdsvsz", "volume": 3, "pages": [{"page": 27, "columns": [{"col": 7, "cells": [
+        {"a": "27:7:1", "c": "乃", "u": 1}, {"a": "27:7:2", "c": "二", "u": 2}, {"a": "27:7:3", "c": "增", "u": 3}]}]}]}
+    fr = [{"kind": "circle", "group": i, "col": 7, "cells": [f"03:27:7:{i + 1}"]} for i in range(3)]
+    doc = _build_cv(char, {27: fr})
+    assert [(e["text"], e.get("role")) for e in doc["annotations"]] == [("二", "stroke_count"), ("增", "zeng")]

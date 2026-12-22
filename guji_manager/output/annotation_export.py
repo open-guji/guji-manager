@@ -27,6 +27,9 @@ def _cv_key(cell_id: str) -> str:
     return ":".join(cell_id.split(":")[1:])
 
 
+RING_MIN_SCORE = 0.6          # 圈内读字分数下限：低于它的圈不进 cv 标注层
+
+
 def frames_of(chars) -> list[dict]:
     """cell_shrink 的 char_index 视图 → 本页的框：[{kind, group, cells:[CV 格 id…]}]，按组内位置排，页内读序（列号、首格）。
 
@@ -42,6 +45,9 @@ def frames_of(chars) -> list[dict]:
                 continue
             if fr.get("weak"):                 # cv `frame_detect.recall` 二遍放宽才找到的框（误报率高）：只用来抹框线、进 cord fr，不进标注层
                 continue
+            rg = fr.get("ring")
+            if fr["kind"] == "circle" and isinstance(rg, dict) and float(rg.get("score") or 0) < RING_MIN_SCORE:
+                continue                       # 圈内读字分数低（<0.6）：不自动放进标注层，留给判字卡预选＋读者确认（CV0 12-22）
             if fr.get("fid") is not None:
                 key = (fr["kind"], "fid", int(fr["fid"]))
                 order = (int(fr.get("part", 0)), int(fr.get("pos", 0)))
@@ -151,6 +157,8 @@ def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str 
                     it["role"] = "zeng"
                 elif stroke_value(text) is not None:
                     it["role"] = "stroke_count"
+                elif text != "増":
+                    continue                   # 圈里既不是笔画数也不是「增」：多半是把字形偏圆处误认成圈，不自动标
             if f.get("parts"):
                 text += "".join(c["c"] for sp in f["parts"] for c in sp)
             it.update({"text": text, "anchor": {"start": span[0]["a"], "end": span[-1]["a"]},
