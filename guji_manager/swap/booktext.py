@@ -685,6 +685,31 @@ def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
 LEFT_SOLO_WHY = "jiazhu_left_solo"   # 身份账 lineage 里 {u, gone:true, why} 的原因码：左行单行小注列退役的假 a（cv 方案 A，12-22）
 
 
+def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
+    """旧文本某页某列有 ≥3 个真字（共 ≥5 格），新包这页还在、这列整列没了：多半是版式声明把正文题名列当版心（后汉书 04 p48、06 p172，汉书 27/32/35）。
+    返回 ["页:列（旧 N 格含 M 字）"]。新包没有这一页的不算（页缺失另有门）。"""
+    if not old_char:
+        return []
+    def cols(c):
+        d = {}
+        for pg in c.get("pages", []):
+            for col in pg.get("columns", []):
+                cs = col.get("cells", [])
+                if cs:
+                    m = re.match(r"(-?\d+):(-?\d+):", cs[0]["a"])
+                    if m:
+                        d[(int(m.group(1)), int(m.group(2)))] = [x.get("c") for x in cs]
+        return d
+    o, n = cols(old_char), cols(new_char)
+    pages_new = {pg for pg, _ in n}
+    out = []
+    for (pg, cn), cs in sorted(o.items()):
+        real = [c for c in cs if c and c not in ("□", "〓", "▣")]
+        if pg in pages_new and (pg, cn) not in n and len(cs) >= 5 and len(real) >= 3:
+            out.append(f"{pg}:{cn}（旧 {len(cs)} 格含 {len(real)} 字）")
+    return out
+
+
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
@@ -1143,6 +1168,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us)
     if lost_soft:
         notes.append(f"换包删了 {len(lost_soft)} 个零星旧格上的字（多为旧包噪点格；交书线看图确认没丢正文）：" + "；".join(lost_soft[:12]))
+    emptied = emptied_columns(old["char"], new_char)
+    if emptied and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        problems.append(f"整列被切没了 {len(emptied)} 列（多半是版式把正文题名列当版心；旧文本不动）：" + "；".join(emptied[:8]))
     if lost and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         problems.append(f"正文字被删 {len(lost)} 格（同列≥3 或同页≥4 格没了，多半新包少切；旧文本不动）：" + "；".join(lost[:8]))
     if ledger_probs:

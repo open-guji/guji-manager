@@ -715,3 +715,12 @@ def test_refresh_entity_placeholders():
     assert bt.refresh_entity_placeholders(ej, nc) == [("e1", "宜□□苑", "宜春芥苑")] and ej["entities"][0]["text"] == "宜春芥苑"
     ej2 = {"entities": [{"id": "e2", "text": "宜X□苑", "anchor": {"start": "1:1:1", "end": "1:1:4"}}]}
     assert bt.refresh_entity_placeholders(ej2, nc) == []
+
+
+def test_emptied_columns():
+    def ch(cols):
+        return {"pages": [{"page": 3, "columns": [{"cells": [{"a": f"3:{c}:{i}", "c": x} for i, x in enumerate(cs, 1)]} for c, cs in cols.items()]}]}
+    old = ch({1: "一二三四五六", 8: "後漢書卷十"})
+    assert bt.emptied_columns(old, ch({1: "一二三四五六"})) == ["3:8（旧 5 格含 5 字）"]
+    assert bt.emptied_columns(old, ch({1: "一二三四五六", 8: "後漢書卷十"})) == []
+    assert bt.emptied_columns(ch({1: "一二三", 8: "□□□□□"}), ch({1: "一二三"})) == []
