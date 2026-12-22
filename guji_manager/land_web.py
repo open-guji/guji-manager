@@ -121,6 +121,41 @@ def ledger_retired_sets(db, ws: str, vols) -> dict[str, set[int]]:
     return out
 
 
+def ledger_cells(db, ws: str, vols) -> dict[str, dict[int, str]]:
+    """各册身份账现行的 u → 格号（页:列:格，不带册前缀）：每页取最后一行（不算别名行），同 ``Ledger.current``。
+    12-22 后汉书 01 撤回换包后账与 book-text 有 12 格键位错位：u 同、格号不同，票按哪边认格都可能错位（GM4/GM2）。读不到账的册不进结果。"""
+    import json as _json
+    out: dict[str, dict[int, str]] = {}
+    for vol in sorted({v for v in vols if v}):
+        last: dict[int, dict] = {}
+        rows = q(db, "SELECT raw FROM uid_ledger WHERE ws = ? AND src_path = ? ORDER BY src_line", [ws, f"feedback/uid/{vol}.jsonl"])
+        for r in rows:
+            try:
+                d = _json.loads(r["raw"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger" and not d.get("view") and int(d.get("page") or 0) > 0:
+                last[int(d["page"])] = d
+        cells: dict[int, str] = {}
+        for _, d in sorted(last.items()):
+            for k, u in (d.get("map") or {}).items():
+                cells.setdefault(int(u), k.split(":", 1)[1] if ":" in k else k)
+        out[vol] = cells
+    return out
+
+
+def ledger_cell_mismatch(v: dict, bt_a: str | None, cells: dict[int, str] | None) -> str | None:
+    """身份账里这个 u 现行的格号 ≠ book-text 里这个 u 的格号：不落（任何档），列进报告交人看。
+    账与文本两边对同一个 u 指的不是同一格（换包撤回、重切后账没跟上等），按 u 落字会落到错的位置或让票的所见对不上。
+    账里没这个 u（已退役）由 ``stale_sheet`` 管；读不到账不核。"""
+    if v.get("_from_event") or not cells or not bt_a or not isinstance(v.get("u"), int):
+        return None
+    la = cells.get(int(v["u"]))
+    if la is not None and la != bt_a:
+        return f"身份账里 u {v['u']} 在 {la}，book-text 里在 {bt_a}（账与文本格号不一致，不落，等对齐）"
+    return None
+
+
 def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | None:
     """票所见的单是不是旧包的（不是现行 main 包／book-text 现行切分）：是就返回理由，票不落、转人审。
     ① 票的 u 已在身份账退役（重切后格没了或并进别格）——任何档都拦；
@@ -753,6 +788,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     idx = json.loads((wt / bt_dir(text_id) / "index.json").read_text(encoding="utf-8")) if (wt / bt_dir(text_id) / "index.json").exists() else {}
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
+    led_cells_all: dict[str, dict[int, str]] = {}
     ready: list[dict] = []
     tvs: dict[str, str] = {}
     one_x_vols: set[str] = set()
@@ -787,6 +823,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             one_x_vols.add(vol)
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
         ui = u_index(char)
+        if vol not in led_cells_all:
+            led_cells_all.update(ledger_cells(db, ws, {vol}))
         for v in vs:
             cell = ui.get(int(v["u"]))
             if cell is None:
@@ -801,6 +839,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
                 slow["票所见是旧包的单（重切后格变了）"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_stale))
+                continue
+            why_led = ledger_cell_mismatch(v, cell["a"], led_cells_all.get(vol))
+            if why_led:                           # 账与文本对这个 u 指的格号不同：不落，进报告（12-22 后汉书 01）
+                slow["身份账与 book-text 格号不一致"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))
                 continue
             ch = v.get("choice")
             if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动

@@ -381,3 +381,30 @@ def test_human_u_follow_reading_of_ji_yi_si(tmp_path):
     doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "u": 5, "c": "已"}]}]}]}
     got = L.human_u_follow(tmp_path, "01", doc)
     assert got["follow"] == {"1:1:1": "已"} and got["diff"] == []
+
+
+def test_ledger_cells_and_mismatch_block():
+    """12-22 后汉书 01：账里 u 3293 在 62:4:7（换包切分），book-text 里在 62:4:7a：账与文本不一致不落；一致、账没读到、事件票不拦。"""
+    import json as _j
+
+    rows = [
+        {"page": 62, "view": None, "map": {"01:62:4:7a": 3293, "01:62:4:8a": 3294}},
+        {"page": 62, "map": {"01:62:4:7": 3293, "01:62:4:8a": 3294}},              # 末行为准
+        {"page": 62, "view": True, "map": {"01:62:4:7z": 3293}},                    # 别名行不算
+        {"page": 0, "map": {}, "lineage": []},                                       # 册级行不算
+    ]
+
+    class Db:
+        def read(self, sql, params):
+            assert "ORDER BY src_line" in sql
+            return ["raw"], [[_j.dumps({"kind": "uid_ledger", **r})] for r in rows]
+
+    cells = L.ledger_cells(Db(), "ws", {"01", None})
+    assert cells == {"01": {3293: "62:4:7", 3294: "62:4:8a"}}
+    v = _v(u=3293, a="62:4:7a", choice="cut")
+    assert "账与文本格号不一致" in L.ledger_cell_mismatch(v, "62:4:7a", cells["01"])
+    assert "账与文本格号不一致" in L.ledger_cell_mismatch(_v(u=3293, a="62:4:7a", choice="char"), "62:4:7a", cells["01"])
+    assert L.ledger_cell_mismatch(_v(u=3294, a="62:4:8a"), "62:4:8a", cells["01"]) is None
+    assert L.ledger_cell_mismatch(v, "62:4:7a", None) is None and L.ledger_cell_mismatch(v, "62:4:7a", {}) is None
+    assert L.ledger_cell_mismatch(_v(u=3293, _from_event=True), "62:4:7a", cells["01"]) is None
+    assert L.ledger_cell_mismatch(_v(u=9999), "62:4:7a", cells["01"]) is None        # 账里没有的 u 由 stale_sheet 管
