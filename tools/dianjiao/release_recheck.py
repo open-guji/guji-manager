@@ -72,7 +72,7 @@ def category(why: str) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", required=True); ap.add_argument("--cards", nargs="*", default=[])
-    ap.add_argument("--out"); ap.add_argument("--vol", help="只核这一册（缺省全清单）"); ap.add_argument("--ws", help="只核清单里这个 ws 的行")
+    ap.add_argument("--out"); ap.add_argument("--vol", help="只核这一册（缺省全清单）"); ap.add_argument("--ws", help="只核清单里这个 ws 的行"); ap.add_argument("--book", help="书名（全唐文／脉经…）：纯文意字组按本书加减，缺省只按全书通用组")
     ap.add_argument("--items-dir", nargs="*", default=[], help="待审条目文件目录（<册>.items.jsonl），见头注释")
     a = ap.parse_args(argv)
     from guji_manager.charnorm import CharNorm
@@ -104,7 +104,7 @@ def main(argv=None) -> int:
             for u, c in by.items():
                 cards.setdefault((vol, u), c)
     cc: dict = {}
-    hold = final_hold(lambda v: cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs())
+    hold = final_hold(lambda v: cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs(), book=a.book)
     rows = list(csv.DictReader(open(a.list, encoding="utf8"), delimiter="\t"))
     out = []
     n = {"被拦": 0, "过": 0, "无候选": 0, "对不上": 0}

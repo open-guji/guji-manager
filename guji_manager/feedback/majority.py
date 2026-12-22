@@ -284,7 +284,7 @@ NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # �
 IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("太大", "候𠉀", "専專", "偏徧", "問間"))   # 12-22 用户卡上选「直接放行，事后回放」：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 
 
-def final_hold(carve_of, variants, vision_reads=None):
+def final_hold(carve_of, variants, vision_reads=None, book=None):
     """写入一致闸（``release_write_guard``）用的硬拦复核：→ hold(事件, 放行字, 其他候选, machine, ref)。复用 ``hold_reason`` 与 ``IMAGE_ONLY_PAIRS``，不另写一套。"""
     def hold(e, ch, others, machine, ref):
         t = getattr(e, "target", None)
@@ -292,7 +292,8 @@ def final_hold(carve_of, variants, vision_reads=None):
         vol = str(getattr(t, "book", "") or cell.split(":")[0])
         if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in others):
             return "须看图，待用户定（该字对暂不自动放）"
-        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref)
+        from ..collect import context_pairs
+        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref, pure=context_pairs(book))       # 纯文意混用字组（己已巳等）不适用「机器=整理本≠文意」（全唐文回核 12 格误拦）
     return hold
 
 
