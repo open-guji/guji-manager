@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+- 加（12-22，CV4，殿本 g27）：`guji glyph-db snapshot --exclude-list FILE [--exclude-batch 批次,…]`——「不参与匹配」名单进快照清单（`exclude`：实例号、入库批次名、名单文件 sha，并入 digest），建钉版库时只在 `glyph-g<N>.db` 里摘这些刻例（字头计数与状态跟着减，空字头删），实例、准入台账、人裁、真源与中心库都不动，下一版可放回；`pin-build` 按清单重放。名单里有库里没有的实例号、批次名一条都对不上时拒出。测试 `tests/test_glyph_snapshot_exclude.py`。
+
 ## [未发版]
 
 ## [0.8.72] - 2026-12-22
