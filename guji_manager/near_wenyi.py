@@ -195,11 +195,12 @@ def cmd_prep(a) -> int:
             continue
         rows.append({k: x[k] for k in ("vol", "cell", "u", "machine", "ref")} | {"cand": cand, "group": x["group"]})
     (d / "cells_prep.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    r = subprocess.run([sys.executable, "-m", "guji_manager.cli", "text", "wenyi-batch", "prep", str(d / "run"), "--cells", str(d / "cells_prep.json"),
-                        "--book-text", a.book_text], capture_output=True, text=True)
-    if r.returncode:
-        print(r.stdout, r.stderr, file=sys.stderr)
-        return r.returncode
+    import argparse
+    from . import wenyi_batch as _wb
+    rc = _wb.prep(argparse.Namespace(dir=str(d / "run"), cells=str(d / "cells_prep.json"), book_text=a.book_text, cand="",
+                                     wenyi_json=None, width=a.width))
+    if rc:
+        return rc
     ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
     spent = a.spent_so_far
     if spent + len(ctx) * USD_PER_CELL > BUDGET_USD and not a.over_budget:
