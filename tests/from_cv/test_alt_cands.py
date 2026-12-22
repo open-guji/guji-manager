@@ -174,3 +174,47 @@ def test_vote_chars_reads_web_votes_and_picks(tmp_path):
     (d / "01.jsonl").write_text("\n".join(_j.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
     got = vote_chars("01", tmp_path)
     assert got == {"01:3:4:5": frozenset("删"), "01:3:4:6": frozenset("尽")}
+
+
+def test_keep_of_shown_false_for_recompute_old_cards():
+    """重算旧卡（shown=False）：不读旧 alt／cands.list；没人投过的简体换掉，有票的留，读者提的留（CV3 12-22）。"""
+    from guji_manager.review.alt_cands import keep_of
+    card = {"char": "盡", "alt": [{"c": "尽"}, {"c": "热"}], "cands": {"list": [{"c": "万"}]},
+            "reader": [{"c": "删", "n": 1}]}
+    k = keep_of(card, extra=("热",), shown=False)
+    assert "尽" not in k and "万" not in k          # 没人投过：不保，会被换掉
+    assert "热" in k                                 # 有票：留
+    assert "删" in k and "盡" in k                   # 读者提的、机器字：留
+    assert {"尽", "万"} <= keep_of(card)            # 新出卡缺省 shown=True：显示过的都留
+
+
+def test_vote_chars_warns_or_raises_when_decisions_missing_or_stale(tmp_path, capsys):
+    """读不到本机 decisions/（没目录、没文件、太旧）告警；strict（重算旧卡）拒跑；读到了打印「N 格有票字进保留集」。"""
+    import json as _j
+    import os
+    import pytest
+    from guji_manager.review.alt_cands import StaleVotes, vote_chars
+    assert vote_chars("01", tmp_path) == {}
+    assert "本机没有" in capsys.readouterr().err
+    with pytest.raises(StaleVotes):
+        vote_chars("01", tmp_path, strict=True)
+    d = tmp_path / "decisions"
+    d.mkdir()
+    assert vote_chars("01", tmp_path) == {} and "没有决定文件" in capsys.readouterr().err
+    f = d / "01.jsonl"
+    f.write_text(_j.dumps({"cell_key": "01:3:4:5", "value": "删", "source": "web_vote"}, ensure_ascii=False), encoding="utf-8")
+    assert vote_chars("01", tmp_path) == {"01:3:4:5": frozenset("删")}
+    assert "1 格有票字进保留集" in capsys.readouterr().err
+    old = f.stat().st_mtime - 3 * 86400
+    os.utime(f, (old, old))
+    assert vote_chars("01", tmp_path) == {"01:3:4:5": frozenset("删")}     # 太旧：告警，但照用
+    assert "小时没更新" in capsys.readouterr().err
+    with pytest.raises(StaleVotes):
+        vote_chars("01", tmp_path, strict=True)
+
+
+def test_filter_off_reads_no_votes(monkeypatch, capsys):
+    """开关关着：不读票字、不告警（输出逐条不变）。"""
+    monkeypatch.setenv("GUJI_STRONG_SIMP_FILTER", "off")
+    from guji_manager.review.alt_cands import filter_on
+    assert filter_on() is False

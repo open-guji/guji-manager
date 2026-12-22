@@ -206,10 +206,19 @@ def _strong_mod():
     return S
 
 
-def keep_of(card: dict | None, extra: Iterable[str] = ()) -> frozenset[str]:
+def filter_on() -> bool:
+    """强简体过滤开着（cv 有表且 GUJI_STRONG_SIMP_FILTER／DEFAULT_ON 开）。关着时不读票字、不告警，输出逐条不变。"""
+    S = _strong_mod()
+    return S is not None and bool(S.enabled())
+
+
+def keep_of(card: dict | None, extra: Iterable[str] = (), shown: bool = True) -> frozenset[str]:
     """保留集（不滤不换，协调者/GM2 12-22 定）：卡上机器字（现字 `char`）、人裁选中的字（`human`／`evidence.human_char`）、
     读者已投的字（`votes`／`readers`、读者改字意见 `reader`）、卡上已显示过的候选（旧 `alt`、旧 `cands.list`），
-    加调用方给的 ``extra``（该格已有票字，`vote_chars`）。**不含整理本字**：整理本照录简体正是要换掉的。"""
+    加调用方给的 ``extra``（该格已有票字，`vote_chars`）。**不含整理本字**：整理本照录简体正是要换掉的。
+
+    ``shown=False``（重算旧卡用，CV3 12-22）：不读旧 `alt`／`cands.list`，只留机器字、人裁字、reader、votes／readers 与票字，
+    旧卡里没人投过的简体候选才换得掉。新出卡用缺省 True。"""
     out = {c for c in extra if isinstance(c, str)}
     card = card or {}
     for c in (card.get("char"), card.get("human"), (card.get("evidence") or {}).get("human_char")):
@@ -221,7 +230,7 @@ def keep_of(card: dict | None, extra: Iterable[str] = ()) -> frozenset[str]:
             out.add(c)
     # 卡上已显示过的候选（旧 alt、旧 cands/1 含读者并进来的 src.reader）一律保留（GM2、CV3 12-22）：用户可能已照着点过；
     # 旧卡里没人投过的简体候选另由重算一步换（先干跑数卡数）
-    for x in [*(card.get("alt") or ()), *((card.get("cands") or {}).get("list") or ())]:
+    for x in ([*(card.get("alt") or ()), *((card.get("cands") or {}).get("list") or ())] if shown else ()):
         c = x.get("c") if isinstance(x, dict) else None
         if isinstance(c, str) and len(c) == 1:
             out.add(c)
@@ -238,18 +247,49 @@ def keep_of(card: dict | None, extra: Iterable[str] = ()) -> frozenset[str]:
 VOTE_SOURCES = ("web_vote", "web_ballot", "pick", "pick2", "reader")
 
 
-def vote_chars(book: str, feedback_root=None) -> dict[str, frozenset[str]]:
+class StaleVotes(RuntimeError):
+    """本机票字读不全（没有 decisions/、没有决定文件或太旧）：重算旧卡拒跑（--allow-stale-votes 放行）。"""
+
+
+#: 本机决定文件最新一份比这更旧就算「太旧」（没 guji db sync），小时
+VOTES_MAX_AGE_H = 24.0
+
+
+def vote_chars(book: str, feedback_root=None, *, strict: bool = False, max_age_h: float = VOTES_MAX_AGE_H,
+               report: bool = True) -> dict[str, frozenset[str]]:
     """本册每格已有的票字 `{"册:页:列:格": {字}}`（本机 decisions/ 里网站点票、二选一、读者票、人裁级决定，含已被盖掉的旧票）：进保留集，
-    有人投过或点过的字不滤（CV3 12-22）。读不到返回空表。册名按数值认（001／01 同）。"""
+    有人投过或点过的字不滤（CV3 12-22）。册名按数值认（001／01 同）。
+
+    读不全（目录不存在、没有决定文件、最新一份比 ``max_age_h`` 旧）：告警；``strict``（重算旧卡）时抛 `StaleVotes`。
+    ``report`` 时打印「N 格有票字进保留集」。"""
     import json
+    import time
+    files, why = [], ""
     try:
         from .._cv import decision_rows as DR
         if feedback_root is None:
             from open_guji_cv.feedback.events import default_feedback_root
             feedback_root = default_feedback_root()
-        files = DR.decision_files(Path(feedback_root))
-    except Exception:  # noqa: BLE001
-        return {}
+        root = Path(feedback_root)
+        if not (root / "decisions").is_dir():
+            why = f"本机没有 {root / 'decisions'}"
+        else:
+            files = list(DR.decision_files(root))
+            if not files:
+                why = f"{root / 'decisions'} 里没有决定文件"
+            else:
+                age = (time.time() - max(f.stat().st_mtime for f in files)) / 3600
+                if age > max_age_h:
+                    why = f"本机决定文件最新一份已 {age:.0f} 小时没更新"
+    except Exception as e:  # noqa: BLE001
+        why = f"读不了本机决定（{type(e).__name__}: {e}）"
+    if why:
+        msg = f"⚠ 强简体过滤：{why}，该格已有票字可能没进保留集（先 guji db sync）"
+        if strict:
+            raise StaleVotes(msg + "；重算旧卡拒跑，确认要跑加 --allow-stale-votes")
+        print(msg, file=sys.stderr)
+        if not files:
+            return {}
 
     def vnum(v: str):
         try:
@@ -278,6 +318,8 @@ def vote_chars(book: str, feedback_root=None) -> dict[str, frozenset[str]]:
             if vnum(vol) != want:
                 continue
             out.setdefault(f"{book}:{rest}", set()).add(val)
+    if report:
+        print(f"强简体过滤：{book} 有 {len(out)} 格有票字进保留集", file=sys.stderr)
     return {k: frozenset(v) for k, v in out.items()}
 
 
@@ -358,7 +400,7 @@ def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank
         return {}
     ns = _book_norm_stroke(book)
     if keep_extra is None:
-        keep_extra = vote_chars(book)           # 该格已有的票字进保留集
+        keep_extra = vote_chars(book) if filter_on() else {}     # 该格已有的票字进保留集
     out: dict[str, list[dict]] = {}
     no_img = 0
     for i, c in enumerate(cards):
