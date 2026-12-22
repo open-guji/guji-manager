@@ -1,0 +1,1 @@
+- PATCH（12-22，GM3）：`gm3_metrics` 放行字与对照字（候选／机器首选／整理本）先按本书码位表归一再比（`--norm-dir`，`charnorm.codepoints_of`；每晚入口随书层配置一并拉 config/codepoints.yaml），再折繁简；三国志「别→別」这类书级归一不算候选外。

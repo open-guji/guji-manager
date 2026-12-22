@@ -65,7 +65,7 @@ def fetch_book_config(ws: str, state: Path) -> str | None:
     wsd = state / "ws" / ws
     wsd.mkdir(parents=True, exist_ok=True)
     (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
-    r = subprocess.run(["guji", "db", "pull", "-w", str(wsd), "--only", "config/book_defaults.yaml", "books/"],
+    r = subprocess.run(["guji", "db", "pull", "-w", str(wsd), "--only", "config/book_defaults.yaml", "config/codepoints.yaml", "books/"],
                        capture_output=True, text=True, timeout=300)
     if r.returncode != 0:
         raise RuntimeError(f"拉书层配置失败 rc={r.returncode}: {(r.stderr or r.stdout)[-200:]}")
@@ -109,7 +109,7 @@ def run(a, client=None) -> int:
                 if a.book_config and not a.no_pull:
                     cd = fetch_book_config(ws, state)
                     if cd:
-                        argv += ["--carve-from-config", cd]
+                        argv += ["--carve-from-config", cd, "--norm-dir", cd]
                 else:
                     tsv = carve_for(a.carve_tsv, ws)
                     if tsv:
