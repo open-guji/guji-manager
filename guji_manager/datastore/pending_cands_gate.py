@@ -17,8 +17,9 @@ import os
 from pathlib import PurePosixPath
 
 ALLOW_ENV = "GUJI_ALLOW_PENDING_NO_CANDS"
-#: `doc.cands.why` 里算正常的空（CV3 12-22）。`none`＝算过却没候选，多半是权重／向量包／字体有问题，不放行。
-OK_WHY = ("no_patch", "not_triggered")
+# 空表（list 为空）一律拒推，不论 doc.cands.why（CV3 12-22 更正）：唯一例外是叠格且无读字（上面已跳过）。
+# why=none（算过没候选）多半是权重／向量包／字体有问题；no_patch 多半是格号漂移，先 pending remap；
+# not_triggered（cv 按需 3c 没算）进待审前 manager 必须现算补上（guji pending cands）。别的正当情形要逐类列明再加。
 
 
 class PendingCandsRefused(RuntimeError):
@@ -26,7 +27,7 @@ class PendingCandsRefused(RuntimeError):
 
 
 FIX = ("先 guji cache pull-rare-index，再 guji pending cands <册> -w <工作区> 补候选字，然后重推；"
-       "若卡上 cands.why=none（算过没候选），先查 r5 权重（guji model fetch）、全字表向量包（guji cache pull-rare-index）、字体（guji font fetch）")
+       "空表看 cands.why：none（算过没候选）先查 r5 权重（guji model fetch）、全字表向量包（guji cache pull-rare-index）、字体（guji font fetch）；no_patch（没字块图）多半是格号漂移，先 guji pending remap <册> --apply；not_triggered（cv 按需 3c 没算）要 guji pending cands 现算补上")
 
 
 def allowed() -> bool:
@@ -56,8 +57,6 @@ def check_push(ws: str, pending_rows: list, pending_new_keys: set) -> list[dict]
             cands = (d.get("doc") or {}).get("cands")
             if isinstance(cands, dict) and cands.get("list"):
                 continue
-            if isinstance(cands, dict) and cands.get("why") in OK_WHY:
-                continue      # 正常的空表：没有字块图（no_patch）、cv 按需 3c 没算（not_triggered）；none（算过没候选）不在内
             bad.append({"where": f"{ws}/{PurePosixPath(rel).parts[3] if len(PurePosixPath(rel).parts) > 3 else ''}/"
                                  f"{PurePosixPath(rel).name[: -len('.items.jsonl')]}",
                         "cell": d.get("cell"), "id": iid,

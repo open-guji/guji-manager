@@ -51,11 +51,11 @@ def test_ring_cards_and_merge():
     assert norm_cell(cards[0]["id"]) == norm_cell("58:6:19.2")
 
 
-def test_empty_cands_why_none_refused_no_patch_ok():
-    """CV3 12-22：no_patch／not_triggered 是正常的空表；none（算过没候选）多半环境有问题，拒推并提示先查。"""
-    rows = [row(1, id="a", state="open", cell="1:1:1", doc={"cands": {"list": [], "why": "none"}}),
-            row(2, id="b", state="open", cell="1:1:2", doc={"cands": {"list": [], "why": "no_patch"}}),
-            row(3, id="c", state="open", cell="1:1:3", doc={"cands": {"list": [], "why": "not_triggered"}})]
+def test_empty_cands_refused_whatever_the_why():
+    """CV3 12-22 更正：空表一律拒推（none／no_patch／not_triggered 都拦），提示按 why 说明怎么补。"""
+    rows = [row(i, id=w, state="open", cell=f"1:1:{i}", doc={"cands": {"list": [], "why": w}})
+            for i, w in enumerate(("none", "no_patch", "not_triggered"), 1)]
     bad = G.check_push("ws", rows, {(REL, 1), (REL, 2), (REL, 3)})
-    assert [b["id"] for b in bad] == ["a"]
-    assert "guji model fetch" in G.message(bad)
+    assert sorted(b["id"] for b in bad) == ["no_patch", "none", "not_triggered"]
+    m = G.message(bad)
+    assert "guji model fetch" in m and "pending remap" in m and "guji pending cands" in m
