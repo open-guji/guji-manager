@@ -37,11 +37,11 @@ def test_floor_dpfail_interior_nocols(tmp_path):
     sc = CH.scan_vol(v)
     m = sc["metrics"]
     assert m["PAGE_P_FLOOR"] == 1 and sc["detail"]["floor_pages"] == [30]
-    assert m["DP_FAIL_COLS"] == 3 and m["DP_FAIL_PAGES3"] == 1
-    assert m["INTERIOR_ZERO_COLS"] == 3                      # 0 格列的大列号一侧都有字
+    assert m["DP_NOSOL_COLS"] == 3 and m["DP_NOSOL_PAGES3"] == 1
+    assert m["ZERO_CELL_COLS"] == 3                      # 0 格列的大列号一侧都有字
     assert m["NOCOLS_UNDECLARED"] == 1
     ev = CH.evaluate(m)
-    assert ev["PAGE_P_FLOOR"] == "WARN" and ev["DP_FAIL_PAGES3"] == "WARN"
+    assert ev["PAGE_P_FLOOR"] == "WARN" and ev["DP_NOSOL_PAGES3"] == "WARN"
     # 声明过的页不计
     sc2 = CH.scan_vol(v, declared_pages={30, 31})
     assert sc2["metrics"]["PAGE_P_FLOOR"] == 0 and sc2["metrics"]["NOCOLS_UNDECLARED"] == 0
@@ -50,7 +50,7 @@ def test_floor_dpfail_interior_nocols(tmp_path):
 def test_all_blank_column_is_not_interior_zero(tmp_path):
     blank = {"col": 2, "period": 120.0, "cells": [_cell(i + 1, i * 120, (i + 1) * 120, "blank") for i in range(10)], "error": None, "flags": []}
     v = _vol(tmp_path, "02", [(i, [_col(1), blank, _col(3)], 120.0) for i in range(1, 30)])
-    assert CH.scan_vol(v)["metrics"]["INTERIOR_ZERO_COLS"] == 0
+    assert CH.scan_vol(v)["metrics"]["ZERO_CELL_COLS"] == 0
 
 
 def test_uncertain_small_n(tmp_path):
