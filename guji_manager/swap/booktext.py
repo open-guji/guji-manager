@@ -949,7 +949,8 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
         if len(cells) < n:
             return False
         refs_ = ref_chars or {}
-        return all(rc == c or c in ("□", "〓", "▣") for a, c in cells if (rc := refs_.get(a)))
+        # 每格都要有整理本字可比（没有整理本字＝对不上文字，不放）；占位格 □〓▣ 不算不符
+        return all(c in ("□", "〓", "▣") or refs_.get(a) == c for a, c in cells)
     hard, soft = [], []
     for pg, cl, t in out:
         m2 = re.match(r"^(\d+):(\d+):(\d+)", t)

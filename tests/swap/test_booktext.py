@@ -1014,3 +1014,14 @@ def test_lost_chars_col_ref_len_narrows_only_when_count_and_text_match():
     assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len={"9:1": {"n": 3}})[0] == ["9:1:1「一」"]      # 格数＜n：拦
     bad = nc([(2, "術"), (3, "術")])           # 格数够 n，但第 3 格读成了别的字（复制邻字）：仍拦
     assert bt.lost_chars(rows, bad, split=True, ref_chars=ref, col_ref_len=ok)[0] == ["9:1:1「一」"]
+
+
+def test_lost_chars_col_ref_len_does_not_release_a_class_columns():
+    """后汉书 01:168:7「各一等」→「各等等」：现包 n＝格数（35、21），只看格数会放行真丢字；带 col_ref_len 后仍须硬拦（固定用例，总管 12-22）。"""
+    new = {"pages": [{"columns": [{"cells": [{"a": "168:7:1", "c": "各"}, {"a": "168:7:3", "c": "等"}, {"a": "168:7:4", "c": "等"}]}]}]}
+    ref = {"168:7:1": "各", "168:7:3": "一", "168:7:4": "等"}      # 整理本「各一等」，第 3 格读成了「等」
+    rows = [{"old": "168:7:2", "new": None, "kind": "删", "oc": "一", "nc": None},
+            {"old": None, "new": "168:7:4", "kind": "新增", "oc": None, "nc": "等"}]
+    crl = {"168:7": {"n": 3}}                                         # n＝新包格数，只看格数会放
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len=crl)[0] == ["168:7:2「一」"]
+    assert bt.lost_chars(rows, new, split=True, ref_chars={}, col_ref_len=crl)[0] == ["168:7:2「一」"]   # 没整理本字可比：不放
