@@ -46,7 +46,7 @@ def test_not_released_cases():
     cj = _ctx(cell="1:1:1:4a")
     assert _gate(cj, [_out(cj)] * 3)[0][0]["same"] is False                              # 夹注半格只判不放
     ci = _ctx(cand="太大", group="ry")
-    assert _gate(ci, [_out(ci, ch="太")] * 3)[0][0]["same"] is True                      # 太大 不在 IMAGE_ONLY（看图已证，可按文意放）
+    assert _gate(ci, [_out(ci, ch="太")] * 3)[0][0]["same"] is False                     # 太大：GM3 说可走文意、CV3 说要看图，定之前不自动放
     cw = _ctx(cand="丈文", group="ry")
     assert _gate(cw, [_out(cw, ch="丈")] * 3)[0][0]["same"] is False                     # 判同也不放的字对
     cu = _ctx(group="zz")
@@ -82,3 +82,21 @@ def test_make_chunks_routes_and_idx():
     assert sorted(f) == ["A00.txt", "A01.txt", "A02.txt", "B00.txt", "B01.txt", "B02.txt", "C00.txt", "C01.txt", "C02.txt"]
     assert f["A00.txt"].splitlines()[1].split("\t")[0] == "0"
     assert f["A00.txt"].splitlines()[1].split("\t")[1] == N.ctx_hash(ctx[0])
+
+
+def test_majority_tier_and_guards():
+    c = _ctx(cand="夫失", group="ry", cell="1:1:1:7")
+    rows, _ = _gate(c, [_out(c, "夫"), _out(c, "夫", conf="mid"), _out(c, "失")])
+    assert rows[0]["same"] is False and rows[0]["maj"] is True and rows[0]["major"] == "夫"      # 2/3 独占第一 → 多数票档
+    rows, _ = _gate(c, [_out(c, "夫"), _out(c, "失"), _out(c, "無字")])
+    assert rows[0]["maj"] is False                                                                  # 三路各不同
+    cj = _ctx(cand="夫失", group="ry", cell="1:1:1:7a")
+    rows, _ = _gate(cj, [_out(cj, "夫"), _out(cj, "夫", conf="mid"), _out(cj, "失")])
+    assert rows[0]["maj"] is False                                                                  # 夹注半格不进多数票档
+
+
+def test_not_judged_pairs_skipped_in_classify():
+    v2 = {"g": {"type": "near", "chars": ["未", "末"]}}
+    doc = {"cells": [_cell("1:1:1", lt=("未", "末"), refc="末")]}
+    cells, stat = N.classify("01", doc, v2)
+    assert cells == [] and stat["不判的字对（未末、刺剌）"] == 1

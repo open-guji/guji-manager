@@ -9,7 +9,8 @@
   scan  <书 id> --vols 1-32 --vol-width 2 --cv <cv 仓> --out <目录>    取现网待审单（只读，无需令牌），挑出该走文意的格 → cells.json
   prep  --dir <目录> --book-text <书目录> [--chunk 250]               出 ctx.json＋三路盲判材料 chunks/{A,B,C}NN.txt（候选只有该格两个字）
   agg   --dir <目录>                                                  读 out/{A,B,C}NN.json → run/gate.json，打印放行／不放统计
-  apply --dir <目录> --batch R-<书>-near-wenyi-<月日> [--apply]        wenyi_batch.finish（缺省干跑；--apply 才写）
+  sample --dir <目录>                                                 抽 30 格放行／多数票格交看原图（0 错才写，有 1 错就停）
+  apply --dir <目录> --batch R-<书>-near-wenyi-<月日> [--apply --sample-ok]   三路全同全 high→wenyi_batch.finish；≥2/3 独占第一→feedback.majority（缺省干跑）
   estimate --dir <目录>                                               按格数估费用（约 0.0037 美元/格，三路含读写）
 
 盲判一步：每个 chunks/XNN.txt 交一个独立子会话（只读该文件、写 out/XNN.json，不读别路），A 路原序、B／C 路乱序。
@@ -33,7 +34,9 @@ CHUNK = 250
 ROUTES = (("A", None), ("B", 7), ("C", 23))
 #: 「判同也不放」的字对：文意判同不是独立证据（上下文取自整理本，两字都读得通时偏向整理本），这些对刻形有区别，必须看图
 #: （CV3 12-22 02:36Z；太大 另有看图 16＋人点 11 全对，已在 cv 豁免常量里，不在此列）。判出结果只写备注，不写 confirm。
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳"))
+IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "太大", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳"))   # 丈文、太大：GM3 说可走多数票、CV3 说要看图，GM3 定之前不自动放
+#: 不判的字对：未末（GM3 12-22 02:39Z「先不判」）；刻形有区别的剌刺类一律不放（GM3 护栏）
+NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌", "刺剌"))
 
 
 def is_jiazhu(cell: str) -> bool:
@@ -81,6 +84,9 @@ def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Cou
             if v2.get(g, {}).get("type") == "variant":
                 stat["带组·异体型（不挑）"] += 1
                 continue
+            if frozenset(rec["machine"] + rec["ref"]) in NOT_JUDGED_PAIRS:
+                stat["不判的字对（未末、刺剌）"] += 1
+                continue
             cells.append({**rec, "group": g, "src": "grp"})
             stat["带组·异义型"] += 1
             continue
@@ -89,6 +95,9 @@ def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Cou
         other = [rec["ref"]] if rec["ref"] and rec["ref"] != lt[0] else lt[1:2]
         for b in other:
             hs = sorted(x for x in in_group[lt[0]] & in_group[b] if v2[x]["type"] == "near")
+            if hs and frozenset(lt[0] + b) in NOT_JUDGED_PAIRS:
+                stat["不判的字对（未末、刺剌）"] += 1
+                break
             if hs:
                 cells.append({**rec, "group": hs[0], "pair": lt[0] + b, "src": "反查"})
                 stat["不带组·反查命中异义字对"] += 1
@@ -225,21 +234,28 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         if any(q.get("h") != ctx_hash(c) for q in t):
             stat["哈希不符（判字代理串行，不放不写）"] += 1
             continue
-        same = (x["char"] == y["char"] == z["char"] and len(x["char"]) == 1 and x["char"] in c.get("cand", "")
-                and all(q["conf"] == "high" and not (q.get("both") or q.get("isname")) for q in t))
-        if same and not authorized(c.get("group")):
-            same = False
-            stat["字组不在多数票授权组（留待审）"] += 1
-        if same and frozenset(c.get("cand", "")) in IMAGE_ONLY_PAIRS:
-            same = False
-            stat["字对判同也不放（须看图，留待审）"] += 1
-        if same and is_jiazhu(c["cell"]):
-            same = False
-            stat["夹注半格只判不放（读序未核）"] += 1
+        strict = (x["char"] == y["char"] == z["char"] and len(x["char"]) == 1 and x["char"] in c.get("cand", "")
+                  and all(q["conf"] == "high" and not (q.get("both") or q.get("isname")) for q in t))
+        votes = collections.Counter(q["char"] for q in t)
+        top, k = votes.most_common(1)[0]
+        unique_top = list(votes.values()).count(k) == 1
+        maj = (not strict and k >= 2 and unique_top and len(top) == 1 and top in c.get("cand", "")
+               and not any(q.get("isname") for q in t))
+        same = strict
+        why = None
+        if (strict or maj) and not authorized(c.get("group")):
+            why = "字组不在多数票授权组（留待审）"
+        elif (strict or maj) and frozenset(c.get("cand", "")) in IMAGE_ONLY_PAIRS:
+            why = "字对判同也不放（须看图，留待审）"
+        elif (strict or maj) and is_jiazhu(c["cell"]):
+            why = "夹注半格只判不放（读序未核）"
+        if why:
+            strict = maj = same = False
+            stat[why] += 1
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
         rows.append(dict(k=i, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""),
-                         same=same, a=x, b=y, c=z, group=c.get("group")))
-        stat["放行（三路同字、都高、授权组内）" if same else "不放（只写备注，留待审）"] += 1
+                         same=same, maj=maj, major=top if maj else None, a=x, b=y, c=z, group=c.get("group")))
+        stat["放行（三路同字且都 high，授权组内）" if same else ("多数票（≥2/3 且独占第一，授权组内）" if maj else "不放（只写备注，留待审）")] += 1
     return rows, stat
 
 
@@ -275,35 +291,66 @@ def cmd_agg(a) -> int:
     return 0
 
 
+def cmd_sample(a) -> int:
+    """落放行前抽 30 格交看原图（GM3 12-22：0 错才写，有 1 错就停）。从放行／多数票格里随机抽，写 sample.tsv（册、格号、放行字）。"""
+    rows = json.loads((Path(a.dir) / "run" / "gate.json").read_text(encoding="utf-8"))
+    pool = [r for r in rows if r["same"] or r.get("maj")]
+    random.Random(1).shuffle(pool)
+    with open(Path(a.dir) / "sample.tsv", "w", encoding="utf-8") as f:
+        for r in pool[:30]:
+            f.write(f"{r['cell']}\t放{r['major'] or r['ai']}（候选{r['cand']}）\n")
+    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {a.dir}/sample.tsv；看原图 0 错才加 --sample-ok 写入")
+    return 0
+
+
 def cmd_apply(a) -> int:
-    """写入交给 `wenyi_batch.finish`：放行格写 ctx_ruling＋AI 级 confirm（有人裁的跳过，不盖），全部格写 ai_notes；缺省干跑。"""
+    """三路全同且全 high → `wenyi_batch.finish`（ctx_ruling＋AI 级 confirm＋ai_notes）；否则 ≥2/3 同字且独占第一 → `feedback.majority`（授权组内）。
+    缺省干跑；`--apply` 要先抽 30 格看原图 0 错并加 `--sample-ok`。有人裁、已有 AI 钉的格两条路都不盖。"""
     from . import wenyi_batch
-    gp = Path(a.dir) / "run" / "gate.json"
+    from .feedback import majority
+    if not a.batch:
+        raise SystemExit("✗ apply 要 --batch（如 R-<书>-near-wenyi-<月日>）")
+    if a.apply and not a.sample_ok:
+        raise SystemExit("✗ 写入前要抽 30 格看原图（`near-wenyi sample`），0 错再加 --sample-ok；有 1 错就停，报 GM3")
+    d = Path(a.dir)
+    gp = d / "run" / "gate.json"
     rows = json.loads(gp.read_text(encoding="utf-8"))
     from ._cv import EventLog, feedback_root
     from .feedback.web_votes import latest_human
     held = latest_human(EventLog(feedback_root()).iter_all(), include_seed=False)
     st = mark_held(rows, held)
+    for r in rows:                                   # maj 档同样不盖已有钉
+        if r.get("maj") and r["cell"] in held:
+            r["maj"] = False
     gp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     if st:
         print(f"写前再核：{dict(st)}")
-    ns = argparse.Namespace(dir=str(Path(a.dir) / "run"), batch=a.batch, subclass="A", model="claude-session", by="AI文意", products=a.products,
+    ns = argparse.Namespace(dir=str(d / "run"), batch=a.batch, subclass="A", model="claude-session", by="AI文意", products=a.products,
                             fetch=a.fetch, workspace=a.workspace, apply=a.apply, sync=a.sync)
-    if not a.batch:
-        raise SystemExit("✗ apply 要 --batch（如 R-<书>-near-wenyi-<月日>）")
-    return wenyi_batch.finish(ns)
+    rc = wenyi_batch.finish(ns)
+    maj = [r for r in rows if r.get("maj")]
+    if maj:
+        mi = d / "majority_in.jsonl"
+        mi.write_text("\n".join(json.dumps({"book": r["vol"], "cell": r["cell"], "u": r["u"], "group": r["group"],
+                                            "trials": [{"char": q["char"], "conf": q["conf"]} for q in (r["a"], r["b"], r["c"])]}, ensure_ascii=False)
+                                for r in maj) + "\n", encoding="utf-8")
+        argv = [str(mi), "--groups", ",".join(sorted({r["group"] for r in maj} & set(majority.GROUPS))), "--batch", a.batch + "-maj", "--out", str(d / "dry-maj.tsv")]
+        if a.apply:
+            argv.append("--apply")
+        rc = majority.main(argv) or rc
+    return rc
 
 
 def add_parser(sub) -> None:
     p = sub.add_parser("near-wenyi", help="退回待审的形近易混对／文意组格：scan→prep→(三路盲判)→agg→apply 一条龙")
-    p.add_argument("action", choices=["scan", "prep", "agg", "apply", "estimate"])
+    p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate"])
     p.add_argument("bookid", nargs="?", help="scan：书 id")
     p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
     p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text")
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
-    p.add_argument("--sync", action="store_true"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
+    p.add_argument("--sync", action="store_true"); p.add_argument("--sample-ok", action="store_true", dest="sample_ok", help="apply --apply：已抽 30 格看原图、0 错"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 
 
 def _cmd(a) -> None:
@@ -317,7 +364,7 @@ def _cmd(a) -> None:
         if not a.book_text:
             raise SystemExit("✗ prep 要 --book-text <书目录，含 <册>.char.json>")
         sys.exit(cmd_prep(a))
-    sys.exit({"agg": cmd_agg, "apply": cmd_apply, "estimate": cmd_estimate}[a.action](a))
+    sys.exit({"agg": cmd_agg, "sample": cmd_sample, "apply": cmd_apply, "estimate": cmd_estimate}[a.action](a))
 
 
 COMMANDS = {"near-wenyi": (add_parser, _cmd)}
