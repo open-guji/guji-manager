@@ -2670,9 +2670,21 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
         return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
+    _ann_p = Path(vdir) / f"{ch}.annotation.json"
+    try:
+        _ann_old = len((_load(_ann_p) or {}).get("annotations") or []) if _ann_p.exists() else 0
+    except Exception:  # noqa: BLE001
+        _ann_old = None
     n_ann = sync_annotation(vdir, ch, book, ws, shrink_ok=bool(merge))
     if n_ann:
         print(f"   标注层：{n_ann} 条（按终稿 char 重建）", file=sys.stderr)
+    try:        # 标注条数骤减只记不拦（land_gate shadow）；读不到产物（n_ann=None）不查
+        from ..land_gate import land_gate_annotation
+        _rows = land_gate_annotation(book, source or ("swap" if merge else "collect"), _ann_old, n_ann, out_dir=out_dir)
+        if _rows:
+            print(f"  ⚠ {_rows[0]['reason']}（{book} {ch}；只记不拦，查旧标注层是否被清）", file=sys.stderr)
+    except Exception:  # noqa: BLE001
+        pass
     records = []
     lines = [("text", note)] + [(ln, f"{book} 换包格号变动：按格级对照表挪锚（挪 {r['remap']['moved']}，留待重标 {len(r['left'])}，复核 {len(r['review'])}）"
                                  if merge else f"{book} 人裁改字，校验字跟改（复核 {len(r['review'])}）")

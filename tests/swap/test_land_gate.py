@@ -125,3 +125,14 @@ def test_lazy_event_check_does_not_touch_db_without_event_evidence(monkeypatch):
     assert not called and any(r["reason_code"] == "real_char_to_blank_with_evidence" for r in rows)
     ck = [r for r in rows if r["reason_code"] == "evidence_checked"]
     assert ck and "图:format" in ck[0]["reason"]            # 只核形状的单独计数
+
+
+def test_annotation_drop_is_recorded_not_blocking(tmp_path):
+    from guji_manager.land_gate import check_annotation_drop, land_gate_annotation
+    assert check_annotation_drop(100, 1)[0]["gate"] == "annotation_drop"
+    assert check_annotation_drop(3766, 0)               # 文件没了
+    assert not check_annotation_drop(100, 99)
+    assert not check_annotation_drop(3, 0)              # 旧的太少不查
+    assert not check_annotation_drop(100, None)         # 读不到产物不查
+    rows = land_gate_annotation("03", "land-web", 100, 1, out_dir=tmp_path)
+    assert rows and (tmp_path / "land_gate.jsonl").read_text(encoding="utf-8").count("annotation_drop") >= 1

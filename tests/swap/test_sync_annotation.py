@@ -144,3 +144,17 @@ def test_no_frames_keeps_old_annotations_by_u():
         pytest.skip("康熙 03 回放素材不在本机")
     old, char = json.load(open(old_p, encoding="utf-8")), json.load(open(char_p, encoding="utf-8"))
     assert len(ae.refresh_by_u(old, char)["annotations"]) == len(old["annotations"]) == 100
+
+
+def test_frameless_pack_keeps_human_and_cv_entries_together(tmp_path, monkeypatch):
+    """12-21 康熙 03：99 条 cv:frame＋1 条 human 圈，没框的包经 land-web 落字后旧版只剩 1 条人加的；现在 100 条都留（只按 u 刷新）。"""
+    chars = "".join(chr(0x4E00 + i) for i in range(120))
+    d = _vdir(tmp_path, chars)
+    ann = [{"id": f"n{i:05d}", "type": "frame", "kind": "circle", "text": "x", "anchor": {"start": "3:1:1", "end": "3:1:1"},
+            "u_start": 100 + i, "u_end": 100 + i, "source": "cv:frame_detect"} for i in range(99)]
+    ann.append({"id": "n00099", "type": "frame", "kind": "circle", "text": "x", "anchor": {"start": "3:1:1", "end": "3:1:1"},
+                "u_start": 110, "u_end": 110, "source": "human:member:K"})
+    (d / "04.annotation.json").write_text(json.dumps({"$schema": "https://open-guji.org/schema/annotation/v0.1.json", "book_id": "988mhdsvsz", "volume": 4, "annotations": ann}, ensure_ascii=False), encoding="utf-8")
+    _frames(monkeypatch, {})
+    assert B.sync_annotation(d, "04", "988mhdsvsz") == 100
+    assert len(json.loads((d / "04.annotation.json").read_text(encoding="utf-8"))["annotations"]) == 100

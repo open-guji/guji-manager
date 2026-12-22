@@ -133,6 +133,36 @@ def check_real_to_blank(old: dict[str, str], new: dict[str, str], pages, evidenc
     return out
 
 
+ANN_DROP_MIN_OLD = 5      # 旧标注层少于这个条数不查
+ANN_DROP_RATIO = 0.5      # 新条数低于旧条数的一半记 review
+
+
+def check_annotation_drop(old_n: int | None, new_n: int | None) -> list[dict]:
+    """标注条数骤减（12-21 康熙 03 100→1、04 3766→无文件）：旧≥5 条且新＜旧一半，或旧有而新无文件，记一行 review。新旧任一未知不查。"""
+    if old_n is None or new_n is None or old_n < ANN_DROP_MIN_OLD:
+        return []
+    if new_n < old_n * ANN_DROP_RATIO:
+        return [_row("annotation_drop", "review", [], "annotation_drop", f"标注层条数骤减：{old_n} → {new_n}")]
+    return []
+
+
+def land_gate_annotation(book: str, source: str, old_n: int | None, new_n: int | None, *, out_dir: Path | str | None = None) -> list[dict]:
+    """shadow：do_book 在标注层重建后调；只记不拦、永不抛。有 out_dir 时追加写 land_gate.jsonl（一行 check，不写 run 头）。"""
+    try:
+        rows = check_annotation_drop(old_n, new_n)
+        if out_dir and rows:
+            p = Path(out_dir) / "land_gate.jsonl"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with p.open("a", encoding="utf-8") as f:
+                for r in rows:
+                    f.write(json.dumps({"kind": "check", "book": book, "source": source, **r}, ensure_ascii=False) + "\n")
+        return rows
+    except Exception as e:  # noqa: BLE001
+        import sys
+        print(f"  ⚠ land_gate 标注检查跳过：{type(e).__name__}: {e}", file=sys.stderr)
+        return []
+
+
 def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | None, *, text_id: str = "",
               pages: set[int] | frozenset[int] | None = None, problems=(), notes=(), out_dir: Path | str | None = None,
               waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None,
