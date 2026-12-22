@@ -178,3 +178,29 @@ def test_stamp_voted_same_u_different_volume_not_matched():
            {"id": "c", "u": 9, "key": "25:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"}]
     S._stamp_voted(c, "w", evs)
     assert "voted_ts" not in evs[0] and "voted_ts" in evs[1] and "voted_ts" in evs[2]
+
+
+def test_load_events_jiazhu_ai_paused_not_settle(monkeypatch, tmp_path):
+    """夹注格（a/b）AI 放行暂停期间不算落定（WYG 12-22：后汉书 123 张被 AI 文意放行误关）；人裁／非夹注格照常；开关关了恢复。"""
+    from guji_manager import ai_hold
+    flag = tmp_path / "flag.txt"
+    flag.write_text("on\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_J", flag)
+    rows = [("ai_ab", 1, "t", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:4a", "cell", "confirm", None, "ai"),
+            ("ai_plain", 2, "t", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:5", "cell", "confirm", None, "ai"),
+            ("human_ab", 3, "t", "confirm", "user", "H-x", "human", "46:1:1:6b", "cell", "confirm", None, "human"),
+            ("click_ab", 4, "t", "confirm", "user", "SJ-ai2", "human", "46:1:1:7a", "cell", "confirm", None, "human")]
+    assert {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3, 4])} == {"ai_plain", "human_ab", "click_ab"}
+    flag.write_text("off\n", encoding="utf-8")
+    assert {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3, 4])} == {"ai_ab", "ai_plain", "human_ab", "click_ab"}
+
+
+def test_jiazhu_switch_default_paused_and_shared(monkeypatch, tmp_path):
+    from guji_manager import ai_hold
+    monkeypatch.setattr(ai_hold, "_J", tmp_path / "none.txt")
+    assert ai_hold.jiazhu_ai_paused() is True                       # 没文件＝暂停（同原先写死的行为）
+    f = tmp_path / "j.txt"
+    f.write_text("# x\n解除\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_J", f)
+    assert ai_hold.jiazhu_ai_paused() is False
+    assert ai_hold.is_jiazhu_key("1:2:3:4a") and not ai_hold.is_jiazhu_key("1:2:3:4")
