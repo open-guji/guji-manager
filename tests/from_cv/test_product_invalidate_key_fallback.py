@@ -114,3 +114,32 @@ def test_no_merge_for_letters_or_other_numbers(tmp_path):
     assert _product_book(st, "7", {}) == "7", "原名目录在就用原名"
     assert _product_book(st, "007", {}) == "007", "7 与 07 并存，不猜"
     assert _product_book(st, "05", {}) == "05", "没有对得上的目录照原名"
+
+
+# ── 两道闸（GM4 12-22）：出过 v0.1 的册不标；一次要标的页数超限整次停下 ──────────────
+
+def test_gate_a_frozen_vol_not_marked_but_counted_skipped():
+    res = product_invalidate(_pairs(_ev("bxgb:10:11:1"), _ev("other:3:1:1", seq=2)), dry_run=True, frozen_vols=["bxgb"])
+    assert res.added == 1 and res.skipped == 1 and not res.errors
+    assert any(d.get("frozen") and d["by_book"] == {"bxgb": 1} for d in res.to_dict()["details"])
+
+
+def test_gate_a_vol_names_ignore_leading_zero():
+    res = product_invalidate(_pairs(_ev("02:10:11:1")), dry_run=True, frozen_vols=["2"])
+    assert res.added == 0 and res.skipped == 1
+
+
+def test_gate_b_stops_whole_run_and_names_vols(tmp_path):
+    from open_guji_cv.products.store import ProductStore
+    evs = [_ev(f"bxgb:{p}:1:1", seq=p) for p in range(1, 6)] + [_ev("zz:1:1:1", seq=9)]
+    st = ProductStore(tmp_path)
+    res = product_invalidate(_pairs(*evs), product_store=st, dry_run=False, frozen_vols=[], max_pages=3)
+    assert res.errors and "超过上限 3" in res.errors[0] and "bxgb册 5 页" in res.errors[0] and "zz册 1 页" in res.errors[0]
+    assert res.added == 0
+    assert not (tmp_path / "bxgb").exists(), "闸停下时不能标任何页"
+
+
+def test_gate_b_allow_many_passes():
+    evs = [_ev(f"bxgb:{p}:1:1", seq=p) for p in range(1, 6)]
+    res = product_invalidate(_pairs(*evs), dry_run=True, frozen_vols=[], max_pages=3, allow_many=True)
+    assert res.added == 5 and not res.errors
