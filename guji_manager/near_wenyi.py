@@ -545,9 +545,54 @@ def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
     return 0
 
 
+def readback_cells(rows: list[dict], book_text: Path) -> tuple[list[tuple], collections.Counter]:
+    """写后读回（只读）：放行格（gate 行：vol／cell／u／放行字）对 book-text 现字。→ (没落的 [(格号, 放行字, 现字, 原因)], 计数)。
+    AI 级 confirm 不会自己进 book-text：要 `guji feedback land-web --include-ai --from-batch <批>`（或 collect）落字；
+    book-text 里仍是 □＋lacuna＝待审占位没动（12-22 三史／全唐文 12-15 批大量没落，脉经 11 格同因）。"""
+    cache: dict[str, dict | None] = {}
+    bad, st = [], collections.Counter()
+    for r in rows:
+        if not (r.get("same") or r.get("maj")):
+            continue
+        ch = r.get("major") or r.get("ai")
+        vol = str(r["vol"])
+        if vol not in cache:
+            fn = book_text / f"{vol}.char.json"
+            cache[vol] = None if not fn.exists() else {x["u"]: x for pg in json.loads(fn.read_text(encoding="utf-8"))["pages"] for col in pg["columns"] for x in col["cells"]}
+        m = cache[vol]
+        if m is None:
+            st["册缺（book-text 里没这册）"] += 1
+            continue
+        x = m.get(r.get("u"))
+        if x is None:
+            st["u 不在 book-text"] += 1
+        elif x.get("c") == ch and not x.get("lacuna"):
+            st["已落"] += 1
+        else:
+            st["没落"] += 1
+            bad.append((r["cell"], ch, x.get("c") or "", "待审占位 □（lacuna），AI 级决定还没落字" if x.get("lacuna") else "现字与放行字不同（后来被别的裁定改过？）"))
+    return bad, st
+
+
+def cmd_readback(a) -> int:
+    """写后读回（只读）：本批放行格在 book-text 里是不是真是放行字。没落的格列出，并提示补落命令。"""
+    d = Path(a.dir)
+    gp = _agg_path(d) if _agg_path(d).exists() else d / "run" / "gate.json"
+    bad, st = readback_cells(json.loads(gp.read_text(encoding="utf-8")), Path(a.book_text))
+    print("  ".join(f"{k}：{v}" for k, v in st.items()))
+    if a.out:
+        Path(a.out).write_text("格号\t放行字\t现字\t原因\n" + "".join("\t".join(b) + "\n" for b in bad), encoding="utf-8")
+    if bad:
+        print(f"✗ {len(bad)} 格没落进 book-text（{a.out or '加 --out 看清单'}）。补落：`guji feedback land-web --include-ai --from-batch <批名> --apply`（先不带 --apply 干跑），再读回一遍；"
+              "写了没落等于没写")
+        return 1
+    print("✓ 全部已落")
+    return 0
+
+
 def add_parser(sub) -> None:
     p = sub.add_parser("near-wenyi", help="退回待审的形近易混对／文意组格：scan→prep→(三路盲判)→agg→apply 一条龙")
-    p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate", "recheck"])
+    p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate", "recheck", "readback"])
     p.add_argument("bookid", nargs="?", help="scan：书 id")
     p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
     p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text")
@@ -564,6 +609,10 @@ def _cmd(a) -> None:
         sys.exit(cmd_scan(a))
     if a.action == "recheck":
         sys.exit(cmd_recheck(a))
+    if a.action == "readback":
+        if not (a.dir and a.book_text):
+            raise SystemExit("✗ readback 要 --dir <本批目录> --book-text <书目录>")
+        sys.exit(cmd_readback(a))
     if not a.dir:
         raise SystemExit("✗ 要 --dir <scan 的输出目录>")
     if a.action == "prep":
