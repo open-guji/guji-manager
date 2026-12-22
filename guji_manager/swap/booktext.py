@@ -810,8 +810,25 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
         if cols[(pg, cl)] >= 8:      # 一列里一口气没了 8 格以上：整列丢（全唐文 040 第 93 页 21 格），不看页净数（新包可能多出别的列）
             return True
         return (cols[(pg, cl)] >= 3 or pages[pg] >= 4) and old_n[pg] - new_n[pg] >= 3
-    hard = [t for pg, cl, t in out if _is_hard(pg, cl)]
-    soft = [t for pg, cl, t in out if not _is_hard(pg, cl)]
+    # 12-22 后汉书「各一等」→「各等等」：单画字（一、二…）的格被删、同位新增一格复制邻字——零星一两格不够列／页档，
+    # 却是新包把整个格位重切错的特征（删一格＋同位新增与邻格同字的格）：不看档，一律算硬拦（修好前宁可误拦）
+    added = {}
+    for r in rows:
+        if r.get("kind") == "新增" and r.get("new"):
+            mn = _CELL_RE.match(r["new"])
+            if mn and r.get("nc"):
+                added[(mn[1], int(mn[2]), int(mn[3]))] = r["nc"]
+    def _dup_replaced(pg, cl, rw):
+        for (apg, acl, arw), ach in added.items():
+            if apg == pg and acl == cl and abs(arw - rw) <= 1:
+                if any(c == ach for cc, rr, c in cur.get(pg, []) if cc == cl and abs(rr - arw) == 1):
+                    return True
+        return False
+    hard, soft = [], []
+    for pg, cl, t in out:
+        m2 = re.match(r"^(\d+):(\d+):(\d+)", t)
+        rw = int(m2[3]) if m2 else -99
+        (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw)) else soft).append(t)
     return (hard, soft) if split else hard
 
 
