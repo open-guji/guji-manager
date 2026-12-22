@@ -17,11 +17,17 @@ import os
 from pathlib import PurePosixPath
 
 ALLOW_ENV = "GUJI_ALLOW_PENDING_NO_CANDS"
+# 空表（list 为空）一律拒推，不论 doc.cands.why（CV3 12-22 更正）：唯一例外是叠格且无读字（上面已跳过）。
+# why=none（算过没候选）多半是权重／向量包／字体有问题；no_patch 多半是格号漂移，先 pending remap；
+# not_triggered（cv 按需 3c 没算）进待审前 manager 必须现算补上（guji pending cands）。别的正当情形要逐类列明再加。
+
+
 class PendingCandsRefused(RuntimeError):
     """新开的待审卡没带候选字 cands/1。"""
 
 
-FIX = "先 guji cache pull-rare-index，再 guji pending cands <册> -w <工作区> 补候选字，然后重推"
+FIX = ("先 guji cache pull-rare-index，再 guji pending cands <册> -w <工作区> 补候选字，然后重推；"
+       "空表看 cands.why：none（算过没候选）先查 r5 权重（guji model fetch）、全字表向量包（guji cache pull-rare-index）、字体（guji font fetch）；no_patch（没字块图）多半是格号漂移，先 guji pending remap <册> --apply；not_triggered（cv 按需 3c 没算）要 guji pending cands 现算补上")
 
 
 def allowed() -> bool:

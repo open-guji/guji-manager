@@ -43,3 +43,30 @@ def test_cards_of_items():
     c = cards_of_items("004", [it, {"id": "pi_y", "cell": "bad", "doc": {}}])
     assert len(c) == 1 and c[0]["id"] == "004:36:4:4b" and (c[0]["page"], c[0]["col"], c[0]["slot"], c[0]["sub"]) == (36, 4, 4, "b")
     assert c[0]["ref"] == {"char": "棘"} and c[0]["db"]["candidates"][0] == ["𣗥", 0.99] and c[0]["u"] == 7
+
+
+def test_merge_records_why_for_empty_and_real_cands_replace_it(tmp_path):
+    from guji_manager.review.cands_attach import empty_cands
+    s = _store(tmp_path)
+    cards = [{"id": "vol04:1:1:1", "u": 11, "cands": empty_cands("none", "t")},
+             {"id": "vol04:1:1:2", "u": 12, "cands": _cands()}]
+    assert merge_cands(s, cards, by="t")["记原因"] == 1
+    s.save()
+    s = P.ItemStore.open(tmp_path, "995ejelvk0", "004")
+    assert s.find("1:1:1")[0]["doc"]["cands"]["why"] == "none"
+    assert merge_cands(s, cards, by="t")["已有"] >= 1                        # 幂等
+    # 真候选来了替掉空表；空表不能盖掉已有的真候选
+    cards[0]["cands"] = _cands()
+    assert merge_cands(s, cards, by="t")["追加"] == 1
+    cards[0]["cands"] = empty_cands("no_patch")
+    r = merge_cands(s, cards, by="t")
+    assert r["记原因"] == 0 and s.find("1:1:1")[0]["doc"]["cands"]["list"]
+
+
+def test_cands_missing_cells_after_add(tmp_path):
+    """pending add 开卡后仍没候选的格要能点名，供命令行大声告警。"""
+    from guji_manager.cli_pending import cands_missing_cells
+    s = _store(tmp_path)
+    s.add("2:1:1", {"cands": _cands()}, by="t", src="script:t", u=21)
+    done = [s.find(c)[0] for c in ("1:1:1", "2:1:1")]
+    assert cands_missing_cells(s, done) == ["1:1:1"]

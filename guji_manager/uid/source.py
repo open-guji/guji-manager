@@ -8,10 +8,24 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .match import Cell, xywh_to_box
+
+
+LEFT_SOLO_FLAG = "jiazhu_left_solo"   # cv 列旗（CV2 方案 A）："jiazhu_left_solo:<首格>-<末格>"，格号＝slot，闭区间，几段写几条
+
+
+def parse_left_solo(flags) -> list[tuple[int, int]]:
+    """列旗字符串表 → 只左行的格段 [(首, 末)]；格式不对的条忽略。"""
+    out: list[tuple[int, int]] = []
+    for f in flags or []:
+        m = re.fullmatch(rf"{LEFT_SOLO_FLAG}:(\d+)-(\d+)", str(f))
+        if m and int(m[1]) <= int(m[2]):
+            out.append((int(m[1]), int(m[2])))
+    return out
 
 
 @dataclass
@@ -21,6 +35,7 @@ class PageCut:
     cells: list[Cell]            # 读序
     boxes: dict[str, list]       # 格号 → [x, y, w, h]（cord 空间）
     stale: str | None = None     # 不能入账的原因（如字块没在现行切分上重跑），advance 跳过这页
+    left_solo: dict[int, list[tuple[int, int]]] = field(default_factory=dict)   # 列号 → 只左行的格段（cv 列旗）
 
 
 # ───────────────────────── cv 产物 ─────────────────────────
@@ -127,7 +142,8 @@ def from_products(store, book: str, page: int, *, with_chars: bool = True) -> Pa
             if b:
                 boxes[cid] = b
             out.append(Cell(cid, xywh_to_box(b), "" if blank and cid not in inked and not chars.get(cid) else chars.get(cid)))
-    return PageCut(page, sha, out, boxes)
+    left_solo = {c.col: rs for c in cells.columns if (rs := parse_left_solo(getattr(c, "flags", None)))}
+    return PageCut(page, sha, out, boxes, left_solo=left_solo)
 
 
 # ───────────────────────── book-text ─────────────────────────

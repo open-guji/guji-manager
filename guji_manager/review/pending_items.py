@@ -348,7 +348,10 @@ def _backfill(old_doc: dict, c: dict, new_doc: dict) -> dict:
         v = c.get(k) or new_doc.get(k)
         if not v:
             continue
-        if old_doc.get(k) in (None, [], (), "", {}) or (k in AI_REFRESH_KEYS and old_doc.get(k) != v):
+        old = old_doc.get(k)
+        if k == "cands" and isinstance(old, dict) and not old.get("list"):
+            old = None                  # 只有 why 没有候选的空表（none／no_patch）不算「已有」，真候选来了要补上
+        if old in (None, [], (), "", {}) or (k in AI_REFRESH_KEYS and old_doc.get(k) != v):
             add[k] = v
     return {**old_doc, **add} if add else old_doc
 

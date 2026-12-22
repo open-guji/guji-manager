@@ -652,6 +652,36 @@ def test_lost_chars_blocks_unfound_and_allows_merged():
     assert bt.lost_chars(col, nc2) == []                       # 整页格数持平（旧列被重读成别的字）：放行
 
 
+def test_lost_chars_exempts_retired_fake_a_by_ledger_why():
+    """左行单行列：旧包每个 slot 都有假 a（读成怪字），新包只有 b；对照表按 u 出表，豁免读账 why 而不是 char 列旗。"""
+    from guji_manager.formats import guji_char_cord as cc
+    def pj(with_a):
+        cells = []
+        for i in range(1, 7):
+            if with_a:
+                cells.append({"id": f"a{i}", "a": f"7:2:{i}a", "o": 2 * i, "c": "丶", "box": [10, 10 * i, 9, 9], "lane": "jz_r"})
+            cells.append({"id": f"b{i}", "a": f"7:2:{i}b", "o": 2 * i + 1, "c": "乙", "box": [10, 10 * i, 9, 9], "lane": "jz_l"})
+        n = len(cells)
+        return {"pages": [{"page": 7, "cells": cells, "regions": [], "columns": [
+            {"id": "c2", "n": 2, "kind": "body", "box": [800, 0, 90, 900], "raised": 0, "lead_blank": 0,
+             "runs": [{"lane": "jz_r", "o": [2, 2 * 7]}, {"lane": "jz_l", "o": [2, 2 * 7]}] if with_a else []}]}]}
+    old_c = _old = None
+    keys = [f"7:2:{i}{s}" for i in range(1, 7) for s in "ab"]
+    old_u = {k: 10 + j for j, k in enumerate(keys)}
+    new_u = {k: u for k, u in old_u.items() if k.endswith("b")}
+    ret = [{"u": u, "gone": True} for k, u in old_u.items() if k.endswith("a")]
+    old_char = {"pages": [{"page": 7, "columns": [{"col": 2, "cells": [{"a": k, "c": "丶" if k.endswith("a") else "乙", "u": u} for k, u in old_u.items()]}]}]}
+    new_char = {"pages": [{"page": 7, "columns": [{"col": 2, "cells": [{"a": k, "c": "乙", "u": u} for k, u in new_u.items()]}]}], "u_retired": ret}
+    rows = bt.cell_table_by_u(old_char, new_char)
+    dels = [r for r in rows if r["kind"] == "删"]
+    assert len(dels) == 6 and all(r["u"] in {x["u"] for x in ret} for r in dels)
+    assert len(bt.lost_chars(rows, new_char)) == 6                        # 账里没 why：照旧拦
+    ex = {x["u"] for x in ret}
+    assert bt.lost_chars(rows, new_char, exempt_us=ex) == []
+    assert bt.lost_chars(rows, new_char, split=True, exempt_us=ex) == ([], [])
+    assert bt.lost_chars(rows, new_char, exempt_us=set(list(ex)[:2]))     # 只豁免部分：剩下的照拦
+
+
 def test_lost_chars_whole_column_blocks_even_if_page_count_equal():
     nc = {"pages": [{"columns": [{"cells": [{"a": f"5:3:{i}", "c": "丁"} for i in range(1, 30)]}]}]}
     rows = [{"old": f"5:2:{i}", "new": None, "kind": "删", "oc": "甲", "nc": None} for i in range(1, 10)]
@@ -685,3 +715,12 @@ def test_refresh_entity_placeholders():
     assert bt.refresh_entity_placeholders(ej, nc) == [("e1", "宜□□苑", "宜春芥苑")] and ej["entities"][0]["text"] == "宜春芥苑"
     ej2 = {"entities": [{"id": "e2", "text": "宜X□苑", "anchor": {"start": "1:1:1", "end": "1:1:4"}}]}
     assert bt.refresh_entity_placeholders(ej2, nc) == []
+
+
+def test_emptied_columns():
+    def ch(cols):
+        return {"pages": [{"page": 3, "columns": [{"cells": [{"a": f"3:{c}:{i}", "c": x} for i, x in enumerate(cs, 1)]} for c, cs in cols.items()]}]}
+    old = ch({1: "一二三四五六", 8: "後漢書卷十"})
+    assert bt.emptied_columns(old, ch({1: "一二三四五六"})) == ["3:8（旧 5 格含 5 字）"]
+    assert bt.emptied_columns(old, ch({1: "一二三四五六", 8: "後漢書卷十"})) == []
+    assert bt.emptied_columns(ch({1: "一二三", 8: "□□□□□"}), ch({1: "一二三"})) == []

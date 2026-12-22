@@ -85,8 +85,12 @@ def render_column(slots: list[SlotRec], n_raised: int, n_lead_blank: int,
                 i += 1
             if a_chars and b_chars:
                 out.append("<" + "".join(a_chars) + "|" + "".join(b_chars) + ">")
-            elif a_chars or b_chars:
-                out.append("<" + "".join(a_chars) + "".join(b_chars) + ">")
+            elif b_chars:
+                # 只有左行（sub=b，如左行单行小注）：写 <|字>，读回才是 jz_l、锚点是 b（`<字>` 无竖线读回记右行 a，锚点对不上格；
+                # CV0 12-22 定，spec 03 §三·4／syntax §1）。
+                out.append("<|" + "".join(b_chars) + ">")
+            elif a_chars:
+                out.append("<" + "".join(a_chars) + ">")
             # a、b 都空（整段夹注全被排除）——整段不输出，连 <> 都不留
             continue
 

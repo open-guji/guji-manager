@@ -199,7 +199,9 @@ def column_line(col: dict, *, guess_c_as_qz: bool = False, alts: dict | None = N
             if ln == "jz_r" and k + 1 < len(runs) and runs[k + 1][0] == "jz_l":
                 left = "".join(map(tok, runs[k + 1][1]))
                 k += 1
-            out.append(f"<{right}|{left}>" if right and left else f"<{right}{left}>")
+            # 只有左行写 <|字>（读回是 jz_l、锚点 b；<字> 读回记右行 a，锚点对不上格。CV0 12-22）；只有右行仍写 <字>。
+            # 核 9.1 往返（guess_c_as_qz）要与 cv 的 lines.md 逐字相同，cv 那边还写 <字>，所以这个模式不改
+            out.append(f"<{right}|{left}>" if right and left else (f"<|{left}>" if left and not guess_c_as_qz else f"<{right}{left}>"))
         elif ln == "solo":
             out.append(":jz[" + "".join(tok(c, in_solo=True) for c in cs) + "]{type=单行}")
         else:
@@ -1167,6 +1169,8 @@ def half_jz_lacuna_runs(char: dict) -> list[tuple[str, list[str]]]:
     out: list[tuple[str, list[str]]] = []
     for p in char["pages"]:
         for col in p["columns"]:
+            if "jiazhu_left_solo" in (col.get("flags") or []):
+                continue          # 左行单行小注列（cv 列旗）：整段只有 b 是版式本身，阙文不降待审（方案 A，GM4 12-22）
             runs = _runs(col.get("cells") or [])
             k = 0
             while k < len(runs):

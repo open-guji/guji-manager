@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import statistics
+import os
 import time
 from zoneinfo import ZoneInfo
 
@@ -211,6 +212,16 @@ def _table(conn, S, jobs, done_rows, now) -> dict:
                     "已结束的任务这一列显示结束时间。每次领单、收尾和执行方心跳时更新，网站再按同步节奏搬过来。" % RECENT}
 
 
+BOARD_TRIES = 3                                   # 看板写入遇 D1 overloaded 最多试几次
+BOARD_BACKOFF_S = float(os.environ.get("GUJI_BOARD_BACKOFF_S") or 4)
+_fails = 0                                        # 本进程看板写失败累计（写进 worker note，guji job workers 能看到，统计过载次数用）
+
+
+def _overloaded(e: Exception) -> bool:
+    t = str(e).lower()
+    return "overloaded" in t or "too many resources" in t or "503" in t or "429" in t
+
+
 def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None = None) -> dict | None:
     """整理并写进 progress.metric。`db` 是 `store.DB`；失败只返回 None，不影响跑单。
     `min_gap` 覆盖节流秒数（空闲执行方用长一点，省中心库流量）。"""
@@ -229,10 +240,21 @@ def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None
         if _central is None:
             from .._cv import jobs_store as S
             _central = S.DB(S.connect_central)
-        _central(_put, table, f"在跑 {running}、排队 {queued}")
+        for i in range(BOARD_TRIES):
+            try:
+                _central(_put, table, f"在跑 {running}、排队 {queued}")
+                break
+            except Exception as e:      # noqa: BLE001
+                # D1 一时 overloaded（12-22 #30286：整批已回滚）：退避重试几次再放弃；看板是快照，下一拍还会重写
+                if i + 1 >= BOARD_TRIES or not _overloaded(e):
+                    raise
+                time.sleep(BOARD_BACKOFF_S * (i + 1))
         return table
     except Exception as e:      # noqa: BLE001 —— 看板写不上不能拖垮执行方；进展以任务库为准，但原因要留下来
-        _report(db, f"看板写不上：{type(e).__name__}: {str(e)[:150]}")
+        global _fails
+        _fails += 1
+        _last = 0.0            # 没写成就不吃节流：下一拍马上再试
+        _report(db, f"看板写不上（本进程累计 {_fails} 次）：{type(e).__name__}: {str(e)[:150]}")
         return None
 
 

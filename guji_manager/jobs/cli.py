@@ -856,27 +856,36 @@ def cmd_job(a) -> None:
 
 
 def _selfcheck() -> int:
-    """给「重新启用的机器」核现状用：库里 worker 的能力串可能是旧的，这里现场跑一遍领单前的几道闸（只检查、不领单）。"""
+    """给「重新启用的机器」核现状用，**只读**：不清盘、不补装依赖、不下权重（领单前的闸会做这些，这里一概不碰）。
+    查：manager 版本、管线 venv 的依赖版本（缺什么）、文意 L2 编码器能否加载、盘余对 MIN_FREE_GB、可用内存。"""
     from . import runner as R
     from .. import __version__ as ver
-    os.environ.pop("GUJI_JOBS_SKIP_ML_CHECK", None)
     bad = []
     print(f"manager {ver}  python {sys.executable}", flush=True)
-    r = R._ml_env_gate(print)
-    print(f"ML 环境／L2 编码器：{'未过：' + r if r else '通过'}；能力串：{R._ml_caps or '（空）'}", flush=True)
-    if r:
-        bad.append("ml")
-    try:
-        free = R._free_gb()
-        print(f"盘余 {free:.1f} GB", flush=True)
-    except OSError as e:
-        print(f"盘余读不到：{e}", flush=True)
-    d = R._disk_gate(print)
-    print(f"盘闸：{'未过：' + d if d else '通过'}", flush=True)
-    if d:
-        bad.append("disk")
-    m = R._resources().get("mem_avail_mb")
-    print(f"可用内存 {m} MB", flush=True)
+    py = str(R.VENV / "bin" / "python")
+    rc, out = R._run_bounded([py, "-c", R._ml_probe_src()], 60)
+    if rc:
+        print(f"管线 venv 的 python 跑不了（{R.VENV}）：{out[-200:]}", flush=True)
+        bad.append("venv")
+    else:
+        vers = dict(t.split("=", 1) for t in out.split() if "=" in t)
+        miss = [t for t in out.split() if "=" not in t]
+        print(f"依赖：{' '.join(f'{k}={v}' for k, v in vers.items()) or '（无）'}；缺：{' '.join(miss) or '无'}", flush=True)
+        if miss:
+            bad.append("缺依赖")
+        name, rev = R.CTX_ENCODER
+        rc, out = R._run_bounded([py, "-c", R._encoder_probe_src(name, rev, True)], R.ML_INSTALL_TIMEOUT_S)
+        last = (out.strip().splitlines() or [""])[-1]
+        ok = rc == 0 and (last in ("OK", "SKIP") or last.startswith("OK_DIR "))
+        print(f"文意 L2 编码器 {name}：{last or f'rc {rc}'}（{'可加载' if ok else '加载不了'}）", flush=True)
+        if not ok:
+            bad.append("L2")
+    free = R._free_gb()
+    print(f"盘余 {free:.1f} GB（下限 {R.MIN_FREE_GB:g}）", flush=True)
+    if free < R.MIN_FREE_GB:
+        bad.append("盘")
+    print(f"可用内存 {R._resources().get('mem_avail_mb')} MB", flush=True)
+    print("自检：" + ("全部通过" if not bad else "没过：" + "、".join(bad)), flush=True)
     return 1 if bad else 0
 
 

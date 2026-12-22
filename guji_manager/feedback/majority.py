@@ -101,7 +101,7 @@ GROUPS.update({
     "xz": "彖象𧰼",
     "p:字宇": "字宇",
     "p:祁邱": "祁邱",
-    "zw": "丈文",
+    "zw": "丈文",   # near-wenyi 命令不放（IMAGE_ONLY_PAIRS），待 GM3/CV3 定
     "p:祁邘": "祁邘",
     "p:買賈": "買賈",
     "p:尸户": "尸户",
@@ -206,6 +206,29 @@ GROUPS.update({
     "p:因困": "因困",
     "p:徒徙": "徒徙",
     "p:大犬": "大犬",
+    # 12-22 CV4：witness3 补判里已放行格涉及的异义字对（自判「不同字义」，用户 12-19 22:46 PST 定新增形近字组不用问；异体对 専專、并幷、隷𨽻、第苐、禕褘、祫袷、茶荼、箸著、遙遥、晞睎 不收）
+    "p:草革": "草革",
+    "p:季李": "季李",
+    "p:白臼": "白臼",
+    "p:埋理": "埋理",
+    "p:氷永": "氷永",
+    "p:訢訴": "訢訴",
+    "p:實貫": "實貫",
+    "p:乂人": "乂人",
+    "p:卯卵": "卯卵",
+    "p:簫蕭": "簫蕭",
+    "p:北比": "北比",
+    "p:壺壼": "壺壼",
+    "p:析柝": "析柝",
+    "p:壞壤": "壞壤",
+    "p:早旱": "早旱",
+    "p:箕萁": "箕萁",
+    "p:丙内": "丙内",
+    "p:圻坼": "圻坼",
+    "p:嬴贏": "嬴贏",
+    "p:東柬": "東柬",
+    "p:㝢寓": "㝢寓",
+    "p:詔諂": "詔諂",
 })
 MIN_TRIALS = 3
 MIN_FRAC = 2 / 3
@@ -251,15 +274,89 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 
 
+def ruling_vis_chars(p: dict) -> list[str]:
+    """一条旧文意裁定里的看图读法字（`vis`＝{c／reads} 或字，`vis_c`／`vision_c`）。wenyi_2lu 写的第二路是文意，没有 vis 键，不会混进来。"""
+    out: list[str] = []
+    v = p.get("vis")
+    if isinstance(v, dict):
+        out += [x.get("c") for x in (v.get("reads") or []) if isinstance(x, dict) and x.get("c")]
+        out += [v.get("c") or v.get("char") or ""]
+    elif isinstance(v, str):
+        out.append(v)
+    out += [p.get("vis_c") or "", p.get("vision_c") or ""]
+    return [c for c in dict.fromkeys(out) if c]
+
+
+def existing_vision_reads(vols) -> dict[str, set[str]]:
+    """格号 → 这格**已有**的看图读法字（GM3 12-22 护栏）。来源：①旧文意裁定里的看图路（vis-o1／src-1 等，`ruling_hits._rulings_by_cell_all`）；
+    ②看图结论 `feedback/vision/`（`vision_check`：判 wrong 取 char，判 ok 取 shown，unsure 不算）。
+    不含本流程写的读法（Sonnet 文意盲判不是看图）；人看图的人裁由 `latest_human`（held）挡，这里不管。"""
+    from .._cv import RulingStore
+    from ..ruling_hits import _rulings_by_cell_all
+    from .vision import vision_checks
+    out: dict[str, set[str]] = {}
+    for cell, p in _rulings_by_cell_all(RulingStore()).items():
+        out.setdefault(cell, set()).update(ruling_vis_chars(p))
+    for vol in sorted(set(vols)):
+        for cell, c in vision_checks(vol).items():
+            ch = c.get("char") if c.get("v") == "wrong" else (c.get("shown") if c.get("v") == "ok" else "")
+            if ch:
+                out.setdefault(cell, set()).add(ch)
+    return out
+
+
+def carve_config_problems(vols, carve_book: str | None = None) -> list[str]:
+    """每册的刻形字对配置查得到吗：书层 `book_pairs.load(vol=…)` 找不到文件或读出错，又没有 `GUJI_CARVE_PAIRS`、也没有
+    `tools/dianjiao/carve_pairs/<书名>.tsv`（`carve_book` 给书名，全唐文／史記／脉经走这条）→ 返回该册的问题。空表＝都查得到。
+    没有配置时刻形守卫会无声放过，所以调用方要大声停下（GM3 12-22）。"""
+    import os
+    from .. import book_pairs as BP
+    from ..collect import WENYI_BOOK_NAMES
+    name = (WENYI_BOOK_NAMES.get(carve_book or "") or carve_book) if carve_book else None
+    tsv = Path(__file__).resolve().parents[2] / "tools" / "dianjiao" / "carve_pairs" / f"{name}.tsv" if name else None
+    has_alt = bool(os.environ.get("GUJI_CARVE_PAIRS")) or bool(tsv and tsv.is_file())
+    out = []
+    for v in sorted(set(vols)):
+        bl = BP.load(vol=v)
+        if has_alt:
+            continue
+        if not bl.found:
+            out.append(f"{v}：找不到书层配置（book_defaults.yaml／册 yaml），也没有刻形字对 TSV")
+        elif bl.errors:
+            out.append(f"{v}：书层配置读出错 {bl.errors[:2]}")
+    return out
+
+
+def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of) -> str | None:
+    """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
+    返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
+    diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
+    if diff:
+        return f"已有看图读法「{'、'.join(diff)}」与文意字「{ch}」相反"
+    hit = sorted(carve_of(vol).get(ch, set()) & {x for x in others if x and x != ch})
+    if hit:
+        return f"「{ch}」与「{'、'.join(hit)}」是按刻形记的字对"
+    return None
+
+
 def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, book: str | None = None,
-         min_trials: int = MIN_TRIALS, min_frac: float = MIN_FRAC):
+         min_trials: int = MIN_TRIALS, min_frac: float = MIN_FRAC, vision_reads: dict | None = None, carve_of=None,
+         carve_book: str | None = None):
     """→ (可写 [(row, 字, votes)], 跳过 [(row, 原因)])。
 
-    ``held``：key（册:页:列:格，已按 u 取现格号）→ 这格现有的落定钉事件（`web_votes.latest_human` 的结果，人裁＋AI 钉）。"""
+    ``held``：key（册:页:列:格，已按 u 取现格号）→ 这格现有的落定钉事件（`web_votes.latest_human` 的结果，人裁＋AI 钉）。
+    ``vision_reads``／``carve_of``：已有看图读法、刻形字对表，不给就现读（`existing_vision_reads`、`collect.carve_pairs_env(book=carve_book, vol=…)`）。
+    行里带 ``cand``／``machine``／``ref`` 才能核刻形字对；都没有而该字有刻形伙伴时，核不了就不放（skipped 写明降级）。"""
     from .levels import event_level
     groups = GROUPS if groups is None else groups
     ok, skipped = [], []
     seen: set = set()
+    if vision_reads is None:
+        vision_reads = existing_vision_reads({str(r.get("book") or book) for r in rows if r.get("book") or book})
+    if carve_of is None:
+        from ..collect import carve_pairs_env
+        _cc: dict = {}
+        carve_of = lambda v: _cc.setdefault(v, carve_pairs_env(book=carve_book, vol=v))
     for r in rows:
         r = {**r, "book": r.get("book") or book}
         if not r.get("cell") or not isinstance(r.get("u"), int) or isinstance(r.get("u"), bool) or not r["book"]:
@@ -284,6 +381,14 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
         elif ch not in groups[g]:
             skipped.append((r, f"多数字 {ch} 不在 {g} 组（{groups[g]}）内"))
         else:
+            others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
+            if not any(others - {None, ""}) and carve_of(r["book"]).get(ch):
+                skipped.append((r, "行里缺 cand／machine／ref，刻形字对核不了（只核了看图读法），不放"))
+                continue
+            why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of)
+            if why:
+                skipped.append((r, why))
+                continue
             from ..collect import release_gate
             ctx = r.get("ctx") or {}      # 行里带前后文（left／right）就过 release_gate 的 M 档（含搭配硬检查）
             why = release_gate(ch, "", "", {"release": "majority", "group": g, "votes": votes, "n_trials": len(r.get("trials") or []),
@@ -303,6 +408,8 @@ def main(argv=None) -> int:
     ap.add_argument("--batch", help="事件批次名（--apply 必给，如 M-qtw-jys-1204）")
     ap.add_argument("--low-conf", action="store_true", help="写低置信 M 档（旧口径，12-04 v3 10.2；用户 12-14 PST 令起缺省按放行写）")
     ap.add_argument("--upgrade-batch", default="", help="这些批次（逗号分隔）写过的 AI 钉不算「已有钉」，重写成放行")
+    ap.add_argument("--book-name", dest="book_name", help="书名（全唐文／史記／脉经：读 tools/dianjiao/carve_pairs/<书名>.tsv 的刻形字对）")
+    ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -318,7 +425,10 @@ def main(argv=None) -> int:
     bad = [g for g in a.groups.split(",") if g not in GROUPS]
     if bad:
         raise SystemExit(f"✗ 组 {bad} 没有授权多数票（v3 10.1：授权组 {list(GROUPS)}）；要加先让用户点名并改 GROUPS")
-    ok, skipped = plan(rows, held, groups=gs, book=a.book)
+    bad_cfg = carve_config_problems({str(r.get("book") or a.book) for r in rows}, a.book_name)
+    if bad_cfg and not a.no_carve_config:
+        raise SystemExit("✗ 刻形字对配置查不到，刻形守卫会无声放过：\n  " + "\n  ".join(bad_cfg) + "\n  补配置（书层 ref_carved_pairs、GUJI_CARVE_PAIRS、--book-name），或明知如此加 --no-carve-config")
+    ok, skipped = plan(rows, held, groups=gs, book=a.book, carve_book=a.book_name)
     print(f"输入 {len(rows)} 格：可写 {len(ok)}，跳过 {len(skipped)}")
     for why, n in Counter(w for _, w in skipped).most_common():
         print(f"  跳过 {n}：{why}")
@@ -334,6 +444,9 @@ def main(argv=None) -> int:
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     gate = log._rev_gate()
     evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf) for i, (r, ch, v) in enumerate(ok, 1)]
+    if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
+        for e in evs:
+            e.payload["note"] = (e.payload.get("note") or "") + "；无书层刻形字对配置（--no-carve-config），刻形守卫未生效"
     from ..u_stamp import stamp_strict
     stamp_strict(evs)
     n = log.append(evs)

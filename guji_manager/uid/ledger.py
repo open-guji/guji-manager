@@ -306,6 +306,21 @@ class Ledger:
                     out[int(x["u"])] = {"u": int(x["u"]), "gone": True}
         return out
 
+    def retired_why(self) -> dict[int, str]:
+        """作废号的可选原因码：u → why（lineage 行 ``{u, gone:true, why}``，取最后一次记的；后来复活／改记无 why 的不算）。
+        不进 ``retired()``（它直接写进 char 的 u_retired，char 不许加字段）。旧账没有 why → 空。"""
+        out: dict[int, str] = {}
+        for d in self.lines:
+            for x in d.get("lineage") or []:
+                if x.get("revived") or "into" in x:
+                    out.pop(int(x["u"]), None)
+                elif x.get("gone"):
+                    if x.get("why"):
+                        out[int(x["u"])] = str(x["why"])
+                    else:
+                        out.pop(int(x["u"]), None)
+        return out
+
     def current(self) -> dict[str, int]:
         """全册现行 格号 → u（各页最后一行合起来）。"""
         return dict(self._memo()["current"])

@@ -357,13 +357,23 @@ WHERE j.status = 'queued'
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
   AND coalesce(json_extract(j.spec, '$.manager_max_n'), 999999999999) >= ?6
+  AND coalesce(json_extract(j.spec, '$.disk_min_gb'), 0) <= ?{free}   -- 单要的磁盘下限（GB）：本机现有空闲不够就不领（#30311 整库嵌入写满盘）
   AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab', 'bench', 'roundcheck')
        OR (j.kind IN ('rerun', 'ab') AND NOT ({heavy})))
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
   (j.book IS ?5) DESC, j.created_at, j.id
-LIMIT 1""".format(now=NOW, heavy=_heavy_cond())
+LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS))
+
+
+def _local_free_gb() -> float:
+    """本机家目录所在盘现有空闲 GB（领单闸比 spec.disk_min_gb 用）；量不出就当无限，不拦。"""
+    try:
+        import shutil
+        return shutil.disk_usage(os.path.expanduser("~")).free / 2**30
+    except OSError:
+        return 1e9
 
 
 def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None,
@@ -372,7 +382,8 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_book
     from .. import __version__
     from .spec import book_id
     pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__),
-                 json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker, heavy)]
+                 json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker, heavy),
+                 _local_free_gb()]
     return [
         (f"UPDATE job SET status = 'running', attempts = attempts + 1, started_at = coalesce(started_at, {NOW}),"
          f" stage = 'claimed', progress = NULL, error = NULL, run_after = NULL, updated_at = {NOW}, mark = ?1"
@@ -425,6 +436,9 @@ def why_unclaimable(conn, job_id: int) -> list[str]:
         why.append(f"本机 manager {__version__} 低于单要求（需 ≥{spec.get('manager_min')}）")
     if hi < mine:
         why.append(f"本机 manager {__version__} 高于单允许的上限")
+    need = spec.get("disk_min_gb") or 0
+    if need and _local_free_gb() < need:
+        why.append(f"本机磁盘空闲 {_local_free_gb():.1f} GB，低于单要求（需 ≥{need:g} GB）")
     return why
 
 

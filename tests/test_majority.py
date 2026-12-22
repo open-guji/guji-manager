@@ -80,3 +80,36 @@ def test_plan_applies_collocation_when_ctx_given():
             {"book": "28", "cell": "28:1:1:3", "u": 3, "group": "jys", "trials": tr}]
     ok, skipped = M.plan(rows, {})
     assert [r["u"] for r, _, _ in ok] == [2, 3] and "搭配矛盾" in skipped[0][1]
+
+
+def test_plan_holds_existing_vision_reading_and_carve_pair():
+    from guji_manager.feedback import majority as M
+    tr = [{"char": "己"}] * 3
+    base = {"book": "28", "group": "jys", "trials": tr, "cand": "己已", "machine": "已", "ref": "己"}
+    rows = [{**base, "cell": "28:1:1:1", "u": 1}, {**base, "cell": "28:1:1:2", "u": 2}, {**base, "cell": "28:1:1:3", "u": 3}]
+    reads = {"28:1:1:1": {"已"}, "28:1:1:2": {"己"}}                       # 1 号格已有看图读已，与文意己相反；2 号一致
+    ok, sk = M.plan(rows, {}, vision_reads=reads, carve_of=lambda v: {})
+    assert [r["u"] for r, _, _ in ok] == [2, 3] and "已有看图读法「已」" in sk[0][1]
+    ok, sk = M.plan(rows, {}, vision_reads={}, carve_of=lambda v: {"己": {"已"}, "已": {"己"}})
+    assert ok == [] and all("刻形" in w for _, w in sk)                    # 己已按刻形记：三格都不放
+
+
+def test_plan_carve_degrades_when_row_lacks_candidates():
+    from guji_manager.feedback import majority as M
+    row = {"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": [{"char": "己"}] * 3}
+    ok, sk = M.plan([row], {}, vision_reads={}, carve_of=lambda v: {"己": {"已"}})
+    assert ok == [] and "缺 cand" in sk[0][1]                                 # 核不了就不放
+    ok, _ = M.plan([row], {}, vision_reads={}, carve_of=lambda v: {})        # 该字没有刻形伙伴：无需核
+    assert len(ok) == 1
+
+
+def test_carve_config_problems(tmp_path, monkeypatch):
+    from guji_manager.feedback import majority as M
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path))
+    monkeypatch.delenv("GUJI_CARVE_PAIRS", raising=False)
+    monkeypatch.setattr("guji_manager.book_pairs.config_dir", lambda: None)
+    assert M.carve_config_problems(["28"]) and "找不到书层配置" in M.carve_config_problems(["28"])[0]
+    monkeypatch.setenv("GUJI_CARVE_PAIRS", str(tmp_path / "x.tsv"))
+    assert M.carve_config_problems(["28"]) == []                            # 环境变量给了刻形表就认
+    monkeypatch.delenv("GUJI_CARVE_PAIRS")
+    assert M.carve_config_problems(["28"], "史記") == []                     # 书名 TSV（tools/dianjiao/carve_pairs/史記.tsv）也认

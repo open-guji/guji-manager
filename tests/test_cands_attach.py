@@ -75,3 +75,28 @@ def test_cands_for_cards_without_lm_stops_loudly(monkeypatch):
     monkeypatch.delenv("GUJI_ALLOW_NO_CTX_LM", raising=False)
     with pytest.raises(ca.NoCtxModel, match="4b 填空模型没加载"):
         ca.cands_for_cards("b", [CARD], ctx=None)
+
+
+def test_empty_cands_why_and_attach_count():
+    """CV3 12-22：现算后表为空要写原因（none／no_patch）；attach 只数有真候选的。"""
+    e = ca.empty_cands(ca.WHY_NO_PATCH, "by1")
+    assert e["why"] == "no_patch" and e["list"] == [] and e["v"] == "cands/1"
+    cards = [{"id": "b:1:1:2"}, {"id": "b:1:1:3"}]
+    assert ca.attach(cards, {"b:1:1:2": {"v": "cands/1", "list": [{"c": "甲"}]}, "b:1:1:3": ca.empty_cands("none")}) == 1
+    assert cards[1]["cands"]["why"] == "none"
+
+
+def test_carve_partners_appended_last_without_scores_and_only_when_3c_nonempty():
+    carve = {"鶴": {"鷂"}, "鴶": {"鵠"}, "鶼": {"鶴"}}                  # 鶼／鶴 已在候选里：不重复并
+    c = ca.cands_for_cells(CARD, CAND50, FAM, "", "", lm=None, carve=carve, by="t")
+    lst = [x["c"] for x in c["list"]]
+    base = [x["c"] for x in ca.cands_for_cells(CARD, CAND50, FAM, "", "", lm=None)["list"]]
+    assert lst[:len(base)] == base                                        # 已有候选的次序不动
+    assert "鷂" == lst[0]                                                 # 整理本字仍第一（伙伴 鷂 就是 ref，不重复）
+    assert lst.count("鷂") == 1
+    assert (ca.cands_for_cells(CARD, [], {}, "", "", lm=None, carve=carve)
+            == ca.cands_for_cells(CARD, [], {}, "", "", lm=None))        # 3c 空：不并伙伴（3c 为空多半是环境故障，不掩盖）
+    d = {"id": "b:1:1:2", "db": {"candidates": [["甲", 0.9]]}}
+    c2 = ca.cands_for_cells(d, [["乙", 0.8]], {}, "", "", lm=None, carve={"乙": {"丙"}, "甲": {"丁"}})
+    assert [x["c"] for x in c2["list"]] == ["甲", "乙", "丁", "丙"]      # 图像分序在前；伙伴按种子顺序（3a 候选先、3c 首位后）排最后
+    assert c2["list"][-1]["p"] is None and c2["list"][-1]["src"] == {}

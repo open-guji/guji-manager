@@ -282,18 +282,59 @@ def test_update_cli_noop_when_fresh_and_updates_when_outdated(monkeypatch, capsy
     assert cli._update_self() == 1 and "拉不动" in capsys.readouterr().out
 
 
-def test_selfcheck_cli_reports(monkeypatch, capsys):
-    """guji job selfcheck：打印版本、ML 环境／能力串、盘闸；ML 未过退出码 1。"""
+def test_selfcheck_is_read_only(monkeypatch, capsys):
+    """guji job selfcheck 只读：不调 _disk_gate（会清盘）、不调 _ml_env_gate（会补装／下权重）；没过退出码 1。"""
     from guji_manager.jobs import cli, runner as R
-    monkeypatch.setattr(R, "_ml_env_gate", lambda say=print: None)
-    monkeypatch.setattr(R, "_ml_caps", "ml:torch2.5.1,enc:abc")
-    monkeypatch.setattr(R, "_disk_gate", lambda say=print: None)
+    def boom(*a, **k):
+        raise AssertionError("selfcheck 不许调会改动本机的闸")
+    monkeypatch.setattr(R, "_disk_gate", boom)
+    monkeypatch.setattr(R, "_ml_env_gate", boom)
+    monkeypatch.setattr(R, "_encoder_gate", boom)
     monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
+    outs = iter([(0, "torch=2.5.1 transformers=4.46"), (0, "OK")])
+    monkeypatch.setattr(R, "_run_bounded", lambda *a, **k: next(outs))
     assert cli._selfcheck() == 0
-    out = capsys.readouterr().out
-    assert "ml:torch2.5.1" in out and "通过" in out
-    monkeypatch.setattr(R, "_ml_env_gate", lambda say=print: "缺 torch")
+    assert "全部通过" in capsys.readouterr().out
+    outs = iter([(0, "torch=2.5.1 anthropic"), (0, "FAIL x")])
     assert cli._selfcheck() == 1
+    assert "没过" in capsys.readouterr().out
+
+
+def test_notify_maps_renamed_project(monkeypatch):
+    """提交人写的是旧 Project 名（A21）：通知按现名（CV1）发，花名册里才找得到。"""
+    import json
+    from guji_manager.jobs import notify
+    sent = {}
+
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(notify, "_token", lambda: "t")
+    monkeypatch.setattr(notify.urllib.request, "urlopen",
+                        lambda req, timeout=0: (sent.update(json.loads(req.data)), R())[1])
+    assert notify._send("A21", "x") == "ok" and sent["to"] == "CV1"
+    assert notify._send("GM2", "x") == "ok" and sent["to"] == "GM2"
+
+
+def test_board_publish_retries_when_d1_overloaded(monkeypatch):
+    """看板写入遇 D1 overloaded：退避重试，第 3 次成功就算成功；不是过载的错不重试；失败后不吃节流。"""
+    from guji_manager.jobs import board
+    monkeypatch.setattr(board, "BOARD_BACKOFF_S", 0)
+    monkeypatch.setattr(board, "_last", 0.0)
+    calls = {"n": 0}
+
+    def central(fn, table, text):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise RuntimeError("D1_ERROR: D1 DB is overloaded. Too many resources")
+    monkeypatch.setattr(board, "_central", central)
+    table = {"rows": [{"status": "在跑"}, {"status": "排队"}]}
+    db = lambda fn, *a, **k: table if fn is board.build else None       # noqa: E731
+    assert board.publish(db, force=True) == table and calls["n"] == 3
+    calls["n"] = -10                                                   # 一直过载：试满 BOARD_TRIES 次后放弃，节流清零
+    monkeypatch.setattr(board, "_report", lambda *a, **k: None)
+    assert board.publish(db, force=True) is None and board._last == 0.0
+
 
 
 def test_old_cv_with_central_human_decisions_refused():

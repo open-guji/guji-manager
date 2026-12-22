@@ -286,3 +286,15 @@ def test_break_after_deleted_cell_goes_to_previous_live_cell_in_column():
     char2 = {"pages": [{"columns": [{"cells": [{"a": "25:2:1", "c": "其"}, {"a": "25:2:2", "c": "云"}]}]}]}
     left, done = _retarget_left_punct(p2, char2, [("punct", "#0", "25:2:6", "", "\n\n", "ADD_DEL｜旧格无对应（删除格）")], rows2)
     assert p2["punctuations"][0]["anchor"] == "25:2:2"      # 最近的活格是 25:2:2（读序上就在它后面）
+
+
+def test_retarget_finds_punct_when_index_shifted():
+    """报告序号在 remap 删标点后错位：按（锚点＋标点）唯一找回，仍能迁（后汉书 04）。"""
+    char = _p140([("10", "麄", 27661)])
+    rows = [dict(old="140:8:10", new="140:8:10", kind="同格", note="按u"),
+            dict(old="140:8:11b", new="", kind="删", note="u27663 删掉")]
+    punct = {"punctuations": [{"mark": "#", "kind": "heading", "pos": "before", "anchor": "140:8:10", "u": 27661},
+                              {"mark": "。", "kind": "point", "pos": "after", "pre_char": "一", "anchor": "140:8:11b", "u": 27663}]}
+    left = [["punct", "#5", "140:8:11b", "", "。", "ADD_DEL｜旧格无对应（删除格）"]]
+    rest, done = _retarget_left_punct(punct, char, left, rows)
+    assert rest == [] and len(done) == 1

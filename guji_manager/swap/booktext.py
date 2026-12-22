@@ -92,7 +92,7 @@ def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
             continue
         if hit is None:
             note = f"u{x['u']} " + (f"并入 u{r['into']}" if "into" in r else "删掉" if r.get("gone") else "新版没有")
-            rows.append(dict(old=a, new="", oc=x.get("c", ""), nc="", kind="删", iou=0.0, note=note))
+            rows.append(dict(old=a, new="", oc=x.get("c", ""), nc="", kind="删", iou=0.0, note=note, u=x["u"]))
             continue
         b, y = hit
         rows.append(dict(old=a, new=b, oc=x.get("c", ""), nc=y.get("c", ""), kind="同格" if a == b else "改号",
@@ -682,14 +682,44 @@ def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
     return out
 
 
-def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False):
+LEFT_SOLO_WHY = "jiazhu_left_solo"   # 身份账 lineage 里 {u, gone:true, why} 的原因码：左行单行小注列退役的假 a（cv 方案 A，12-22）
+
+
+def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
+    """旧文本某页某列有 ≥3 个真字（共 ≥5 格），新包这页还在、这列整列没了：多半是版式声明把正文题名列当版心（后汉书 04 p48、06 p172，汉书 27/32/35）。
+    返回 ["页:列（旧 N 格含 M 字）"]。新包没有这一页的不算（页缺失另有门）。"""
+    if not old_char:
+        return []
+    def cols(c):
+        d = {}
+        for pg in c.get("pages", []):
+            for col in pg.get("columns", []):
+                cs = col.get("cells", [])
+                if cs:
+                    m = re.match(r"(-?\d+):(-?\d+):", cs[0]["a"])
+                    if m:
+                        d[(int(m.group(1)), int(m.group(2)))] = [x.get("c") for x in cs]
+        return d
+    o, n = cols(old_char), cols(new_char)
+    pages_new = {pg for pg, _ in n}
+    out = []
+    for (pg, cn), cs in sorted(o.items()):
+        real = [c for c in cs if c and c not in ("□", "〓", "▣")]
+        if pg in pages_new and (pg, cn) not in n and len(cs) >= 5 and len(real) >= 3:
+            out.append(f"{pg}:{cn}（旧 {len(cs)} 格含 {len(real)} 字）")
+    return out
+
+
+def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
     拦下的册记进清单、旧文本不动。``GUJI_SWAP_ALLOW_CHAR_DELETE=1`` 放行。
 
     分档（12-21 用户线协调者定，旧包噪点格被去掉很常见，全拦推不动）：零星几格（同列＜3、同页＜4）放行，记进清单交书线看图；
     同一列≥3 格、或同一页≥4 格没了（像全唐文 040 第 93 页整列丢）才拦。``split=True`` 返回 (拦下的, 放行的) 两个列表，
-    缺省只返回拦下的。人裁格被删由 human_ledger 另拦。"""
+    缺省只返回拦下的。人裁格被删由 human_ledger 另拦。
+    ``exempt_us``：身份账里 why=jiazhu_left_solo 的退役 u（左行单行小注列的假 a，``uid.ledger.Ledger.retired_why``）；
+    对照表「删」行带 u 且旧格是 a 半格的，不是丢正文，不计入列／页档。"""
     cur = {}
     for a, x in _chars(new_char):
         m = _CELL_RE.match(a)
@@ -699,6 +729,9 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False):
     for r in rows:
         if r.get("kind") != "删" or not r.get("old"):
             continue
+        mo = _CELL_RE.match(r["old"])
+        if exempt_us and mo and mo[4] == "a" and r.get("u") in exempt_us:
+            continue      # 左行单行列退役的假 a（账 why=jiazhu_left_solo）：不是丢字，不计入列／页档（方案 A，GM4 12-22）
         oc = r.get("oc")
         if not oc or all(ch in _NOT_TEXT for ch in oc):
             continue
@@ -1124,9 +1157,20 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         # 列出来交项目看图／看前后文确认（用户 11-23：要看图或前后文的不由总管定，反馈给项目；按规则写程序）
         needs_review, ledger_probs = ledger_probs, []
         notes.append(f"人裁账不平 {len(needs_review)} 格，不拦本次收单，交项目确认")
-    lost, lost_soft = lost_chars(rows, new_char, split=True)
+    exempt_us: set[int] = set()
+    try:
+        from ..cell_ref import _ledger
+        led_ = _ledger(bk)
+        if led_ is not None and led_.exists:
+            exempt_us = {u for u, w in led_.retired_why().items() if w == LEFT_SOLO_WHY}
+    except Exception:  # noqa: BLE001 —— 读不到账＝不豁免（照旧拦）
+        pass
+    lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us)
     if lost_soft:
         notes.append(f"换包删了 {len(lost_soft)} 个零星旧格上的字（多为旧包噪点格；交书线看图确认没丢正文）：" + "；".join(lost_soft[:12]))
+    emptied = emptied_columns(old["char"], new_char)
+    if emptied and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        problems.append(f"整列被切没了 {len(emptied)} 列（多半是版式把正文题名列当版心；旧文本不动）：" + "；".join(emptied[:8]))
     if lost and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         problems.append(f"正文字被删 {len(lost)} 格（同列≥3 或同页≥4 格没了，多半新包少切；旧文本不动）：" + "；".join(lost[:8]))
     if ledger_probs:
@@ -1214,6 +1258,12 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
         layer, ent, old, new, _content, why = (list(row) + [""] * 6)[:6]
         i = int(ent.lstrip("#")) if layer == "punct" and ent.lstrip("#").isdigit() else None
         p = ps[i] if i is not None and i < len(ps) else None
+        if (p is None or p.get("anchor") != old) and i is not None:
+            # 报告里的 #序号 是 remap 之前的；remap 删过标点后序号错位（后汉书 04：差 2），按（锚点＋标点）唯一找回
+            cand = [j for j, q in enumerate(ps) if q.get("anchor") == old and (q.get("mark") == row[4] or repr(q.get("mark"))[1:-1] == row[4])]
+            if len(cand) == 1:
+                i = cand[0]
+                p = ps[i]
         if p is None or p.get("anchor") != old:
             rest.append(row); continue
         m = _LACUNA_RE.search(why)
@@ -1223,6 +1273,11 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, m.group(1)
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, m.group(1), "□识出字")); continue
+        if "ANCHOR_MISS" in why and (not new or new == old) and old in slots and p.get("u") is not None and a2u.get(old) == p.get("u") \
+                and slots[old] != p.get("pre_char"):
+            # ⑭ 同一格（u 没变、格号没变）新包改读了字（戍→戌，后汉书 04）：标点跟着格走，校验字刷成新字（交书线看图）
+            p["pre_char"] = slots[old]
+            done.append((layer, ent, old, old, slots[old], "同格改读，校验字刷新")); continue
         if "ANCHOR_MISS" in why and new and new != old and slots.get(old) == p.get("pre_char") and p.get("pos") == "after":
             # ⑪ 重切后这格的框（按 u）挪到了邻格号上（整列框平移一格，末尾多出「新增」格），旧格号上现在的字正是标点的校验字
             #    （文本读序没变，只是框换了号；SJ 史記 30:2:7 第十六：旧 2:7:11 六 的框＝新 2:7:10 十，新 2:7:11 六 是新增格；
