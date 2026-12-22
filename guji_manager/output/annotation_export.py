@@ -69,6 +69,7 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset(), *, keep
     groups: dict[tuple, list] = {}
     edges: dict[tuple, set] = {}
     strong: dict[tuple, bool] = {}
+    opens: dict[tuple, dict] = {}
     for col in chars.columns:
         for ch in col.chars:
             fr = getattr(ch, "in_frame", None)
@@ -87,6 +88,7 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset(), *, keep
                 order = (0, int(fr.get("pos", 0)))
             groups.setdefault(key, []).append((order, col.col, ch.id))
             strong[key] = strong.get(key, False) or not fr.get("weak")
+            opens.setdefault(key, []).append((order, bool(fr.get("top_open") or fr.get("cont") == "prev"), bool(fr.get("bottom_open") or fr.get("cont") == "next")))
             if fr.get("pgedge") in ("prev", "next"):          # cv 12-22：开口片在本页第一行头（prev）／最后一行尾（next），框接邻页
                 edges.setdefault(key, set()).add(fr["pgedge"])
     out = []
@@ -96,6 +98,12 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset(), *, keep
         g = {"kind": kind, "group": 0 if key[1] == "fid" else key[1], "col": mem[0][1], "cells": [i for _, _, i in mem]}
         if keep_all and not strong.get(key):
             g["weak"] = True           # 整框都是 recall 二遍放宽找到的（`weak_frames_ok` 要逐个核）
+        if keep_all:
+            o = sorted(opens.get(key, []))
+            if o and o[0][1]:
+                g["open_head"] = True      # 框首片在片首开口（框接上一小行／上一列）
+            if o and o[-1][2]:
+                g["open_tail"] = True      # 框末片在片尾开口（框接下一小行／下一列）
         if keep_all and key[1] == "fid":
             g["fid"] = key[2]          # 带 fid 的框，_page_found 才会把跨行／跨列续框的各片收成 parts（缺省口径不带，行为不变）
         if len(edges.get(key, ())) == 1:                  # 同一框两头都开到邻页（prev＋next 都有）的不配，宁缺
@@ -200,7 +208,35 @@ def _page_found(pg: dict, frames: list[dict], *, keep_all: bool = False, exclude
             continue
         span = spans[0]
         found.append({"i0": idx[runs[0][0]], "i1": idx[runs[0][-1]], "fr": fr, "span": span, "parts": spans[1:]})
+    if keep_all:
+        found = _join_open_pieces(found, flat)
     return flat, found
+
+
+def _join_open_pieces(found: list[dict], flat: list[dict]) -> list[dict]:
+    """同一页里读序紧挨着的两条书名框，前一条末片开口（open_tail）或后一条首片开口（open_head），就是 cv 把一个跨小行／跨列的框
+    切成了两个 fid（seam_open 没配上）：合成一条（只在 keep_all；框的两头都没开口的紧挨框仍分开，可能真是两个书名）。
+    还要真在接缝上：换列（前一条末格在上一列、后一条首格在下一列），或同一列里从 a 行底（格号大）接到 b 行顶（格号落差 ≥ 3）；
+    同列里格号相近的 a／b 两行并排各有各的框（《廣韻》《渠玉》），不是一个框。"""
+    def seam(a: dict, b: dict) -> bool:
+        pa, pb = flat[a["i1"]]["a"].split(":"), flat[b["i0"]]["a"].split(":")
+        if pa[:2] != pb[:2]:
+            return True                                       # 换列（或换页）
+        ra, rb = int(re.match(r"\d+", pa[2]).group()), int(re.match(r"\d+", pb[2]).group())
+        return ra - rb >= 3
+    found = sorted(found, key=lambda f: f["i0"])
+    out: list[dict] = []
+    for f in found:
+        p = out[-1] if out else None
+        if (p and p["fr"]["kind"] == "shuming" and f["fr"]["kind"] == "shuming" and not p.get("parts") and not f.get("parts")
+                and not p["fr"].get("pgedge") and not f["fr"].get("pgedge")
+                and f["i0"] == p["i1"] + 1 and (p["fr"].get("open_tail") or f["fr"].get("open_head")) and seam(p, f)):
+            p["span"] = p["span"] + f["span"]
+            p["i1"] = f["i1"]
+            p["fr"] = {**p["fr"], "open_tail": f["fr"].get("open_tail")}
+            continue
+        out.append(f)
+    return out
 
 
 def _join_pages(pages: list[tuple[int, list[dict], list[dict]]]) -> None:
