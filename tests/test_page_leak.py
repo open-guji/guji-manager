@@ -89,3 +89,9 @@ def test_page_types_from_border_gate_exclude_table_pages_even_without_long_hline
     imgs = {1: _text(seed=1), 2: _text(seed=2), 3: _text(seed=3)}          # p3 是栏线表：没有长横线，靠页型排除
     got = PL.find_page_leaks({1: 0, 2: 150, 3: 0}, imgs.get, ptypes=pt)
     assert [x["页"] for x in got["block"]] == [1]
+
+
+def test_table_page_misjudged_body_by_gate_is_excluded_by_hlines():
+    imgs = {1: _text(seed=1), 2: _text(seed=2), 3: _text(seed=3), 4: _table()}
+    got = PL.find_page_leaks({1: 150, 2: 160, 3: 155, 4: 0}, imgs.get, ptypes={1: "body", 2: "body", 3: "body", 4: "body"})
+    assert got["block"] == []

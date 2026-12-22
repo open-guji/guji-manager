@@ -5,8 +5,8 @@
   - **半页漏切（告警）**：候选包某页格数不到本册正文页中位数的 30%，而该页墨量又不低于中位墨量的一半 → 列出，落册前看图。
 
 墨量只取正文区（四边各让 10%，去掉版框），暗像素占比。表页：优先用包里 `border_detect_gate` 的页型（只判 body；
-汉书 11 册 169 页 table、11 页 body），没有页型表时才用「内部长横线条数」兜底（表页内部有 ≥3 条贯穿大半页宽的横线）——
-兜底对汉书表册（无长横线的栏线表）不灵，所以页型表是主路。纯函数、不依赖 cv；原图缺了就不判（返回空）。
+汉书 11 册 169 页 table、11 页 body），再叠一层「内部横线条数」（≥2 条行内暗像素过 45% 页宽→表页）：汉书 05/07/09 的表页版面闸判成 body、格数本来就是 0，
+只靠页型会误挡。纯函数、不依赖 cv；原图缺了就不判（返回空）。
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from typing import Callable
 INK_MIN = 0.06           # 正文区暗像素占比≥此值才算「有正文」（空白页只剩界行线，约 0.02；满页正文约 0.15）
 HALF_RATIO = 0.30        # 格数 < 同册中位 × 此值 → 半页漏切候选
 HALF_INK_RATIO = 0.5     # 同时墨量 ≥ 同册中位墨量 × 此值
-TABLE_HLINES = 3         # 内部长横线 ≥ 此条数 → 表页
+TABLE_HLINES = 2         # 内部横线（行内暗像素>45% 页宽）≥ 此条数 → 表页（汉书表页 2–19 条，正文页 0 条，12-22 实测）
 DARK = 110
 
 
@@ -51,8 +51,8 @@ def page_ink(img) -> tuple[float, int]:
     y0, y1, x0, x1 = int(h * 0.10), int(h * 0.90), int(w * 0.10), int(w * 0.90)
     dark = a[y0:y1, x0:x1] < DARK
     ink = float(dark.mean()) if dark.size else 0.0
-    # 内部长横线：行内暗像素超过正文区宽 60% 的行，相邻行并成一条
-    rows = dark.mean(axis=1) > 0.60
+    # 内部横线：行内暗像素超过正文区宽 45% 的行，相邻行并成一条
+    rows = dark.mean(axis=1) > 0.45
     n, prev = 0, False
     for r in rows:
         if r and not prev:
@@ -114,7 +114,7 @@ def find_page_leaks(counts: dict[int, int], get_image: Callable[[int], object | 
         if im is None:
             continue
         inks[p] = ink_fn(im)
-    body = {p: counts[p] for p in inks if ptypes or inks[p][1] < TABLE_HLINES}   # 表页不进中位数也不判（有页型表就只信页型）
+    body = {p: counts[p] for p in inks if inks[p][1] < TABLE_HLINES}          # 表页（页型表判的已先筛掉；版面闸把汉书表页误判 body 的靠横线再筛）
     full = [(counts[p], inks[p][0]) for p in body if counts[p] > 0 and inks[p][0] >= INK_MIN]
     med_cells = statistics.median(n for n, _ in full) if full else 0
     med_ink = statistics.median(i for _, i in full) if full else 0.0
