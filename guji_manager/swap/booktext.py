@@ -1759,6 +1759,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     换包（merge=True）没有出处就拒落库；collect／land-web（merge=False）只告警。
     ``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
     不逐块图判字（导出的 char 就是要落的字），不往 lineage 存恒等对照表，提交标题另给。"""
+    if merge:       # 换包（collect／land-web 的 merge=False 只落人裁定字，不受暂缓）
+        from .hold import check as _hold_check
+        _hold = _hold_check(text_id, book, ws, via="do_book")
+        if _hold:
+            print(f"✗ {_hold}", file=sys.stderr)
+            return {"status": "blocked", "why": _hold}
     prov = resolve_provenance(provenance, note, title, *(detail or []))
     if not prov:
         why = (f"{book}：提交信息缺出处——版本记录行要带「GUJI-n／evt_／op_／r 号」，book-text check_cell_provenance 才放行（每日合并会卡）；"
