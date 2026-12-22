@@ -26,9 +26,9 @@ def _text_canvas(text_cols: set[int], frac=0.16, seed=0):
 
 
 def _pack(tmp_path, chars: dict[int, int], errors: dict[int, str] | None = None, kinds: dict[int, tuple] | None = None,
-          seals=None, page_type="body", page=1):
+          seals=None, page_type="body", page=1, name="v"):
     errors, kinds = errors or {}, kinds or {}
-    d = tmp_path / "v"
+    d = tmp_path / name
     for s in ("char_decide", "column_warp", "column_geometry", "border_detect_gate", "seal_detect"):
         (d / s).mkdir(parents=True, exist_ok=True)
     f = f"p{page:04d}.json"
@@ -122,3 +122,36 @@ def test_metric_lines_missing_is_null_not_zero(tmp_path):
     by = {x["tag"].rsplit(".", 1)[1]: x for x in lines}
     assert by["UNCOVERED_INK_COLS"]["value"] is None and by["UNCOVERED_INK_COLS"]["quality"] == "MISSING"   # 没原图：算不出，不写 0
     assert by["INTERIOR_ZERO_COLS"]["value"] == 1
+
+
+def test_short_column_of_two_chars_is_caught_by_densest_segment(tmp_path):
+    """18:86 第 4 列「飛也」型：只有两三个字的短列，全列墨占比被稀释到 0.02，看最浓一段才分得出；真空列仍不报。"""
+    canvas = _text_canvas({1, 2, 3, 5, 6, 7, 8})
+    blk = canvas[30:130, X0 + 3 * CW + 15:X0 + 4 * CW - 15]            # 列 4 只在上端 100 行有字（占列高 1/6）
+    blk[np.random.default_rng(5).random(blk.shape) < 0.16] = 0
+    chars = {c: 20 for c in (1, 2, 3, 5, 6, 7, 8)}
+    r = CL.check_pack(_pack(tmp_path, chars, {4: "弹性 DP 无解"}), _img(canvas))
+    assert [(x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(4, "dp_fail")] and r["uncovered_cols"][0]["最浓段"] >= 0.07
+    # 同样的页，列 4 真空：不报
+    r2 = CL.check_pack(_pack(tmp_path / "b", chars, {4: "弹性 DP 无解"}), _img(_text_canvas({1, 2, 3, 5, 6, 7, 8})))
+    assert r2["uncovered_cols"] == []
+
+
+def test_close_check_item_2f_warns_only_by_default(tmp_path, monkeypatch):
+    """close-check 2f：缺省只告警（status pass、detail 带 ⚠），mode＝block 才 fail；读不到原图 skip（不当没问题）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import page_leak as PL
+    from guji_manager import round_check as RC
+    from guji_manager.ops import close_check as CC
+    _pack(tmp_path / "root", {c: 20 for c in range(1, 9)} | {3: 0}, {3: "未过交接闸: non_body_column：假竖线劈列"}, {3: ("split", "cut")}, name="bk")
+    monkeypatch.setattr(RC, "nonbody_pages", lambda b: ({}, "x"))
+    monkeypatch.setattr(RC, "_book_yaml", lambda b: None)
+    monkeypatch.setattr(PL, "raw_image_fn", lambda ws, y: _img(_text_canvas(set(range(1, 9)))))
+    store = NS(root=tmp_path / "root")
+    it = CC._col_leak("bk", [1], store, tmp_path)
+    assert it["status"] == "pass" and "⚠只告警：1 列" in it["detail"] and it["data"]["uncovered_cols"][0]["原因"] == "split"
+    monkeypatch.setattr(CL, "load_thresholds", lambda p=None: {**json.loads(CL.THRESHOLD_FILE.read_text(encoding="utf-8")),
+                                                               "uncovered": {**json.loads(CL.THRESHOLD_FILE.read_text(encoding="utf-8"))["uncovered"], "mode": "block"}})
+    assert CC._col_leak("bk", [1], store, tmp_path)["status"] == "fail"
+    monkeypatch.setattr(PL, "raw_image_fn", lambda ws, y: (lambda p: None))
+    assert CC._col_leak("bk", [1], store, tmp_path)["status"] == "skip"

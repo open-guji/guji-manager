@@ -51,22 +51,23 @@ def _xat(line: dict, y):
     return np.where(y <= y1, x0 + k1 * y, np.where(y <= y2, xa + line["k2"] * (y - y1), xb + line["k3"] * (y - y2)))
 
 
-def window_ink(gray, win: dict, seals=(), *, inset: float, vtrim: float, seal_min_keep: float, line_frac: float = 0.0) -> tuple[float | None, float]:
+def window_ink(gray, win: dict, seals=(), *, inset: float, vtrim: float, seal_min_keep: float, line_frac: float = 0.0, local_len: float = 0.0, seal_pad: float = 0.0) -> tuple[float | None, float | None, float]:
     """列窗口内的暗像素占比。``gray``：规范空间灰度（原图左右镜像，见 `canonical_gray`）；``win``：column_windows 的一列；
     ``seals``：[(x0,y0,x1,y1)]（规范空间，seal_detect）。窗口左右各让 ``inset`` 倍列宽（去界行）、上下各让 ``vtrim`` 倍列高；
-    印压掉的部分不计，剩下不到 ``seal_min_keep`` 就不判（返回 None）；``line_frac``>0 时再去掉窗口内暗像素占比≥此值的整条竖线／横线。返回 (占比 or None, 列宽均值 px)。"""
+    印压掉的部分不计，剩下不到 ``seal_min_keep`` 就不判（返回 None）；``line_frac``>0 时再去掉窗口内暗像素占比≥此值的整条竖线／横线。``seal_pad``：印框按列宽的这个倍数外扩；``local_len``>0 时再算「最浓的一段」：长 ``local_len``×列宽的滑窗里暗像素占比的最大值（只有两三个字的短列，全列占比被稀释到 0.02，看最浓一段才分得出）。
+    返回 (全列占比 or None, 最浓段占比 or None, 列宽均值 px)。"""
     import numpy as np
     h, w = gray.shape[:2]
     t, b = max(0, int(win["top_y"])), min(h, int(win["bottom_y"]))
     if b - t < 50 or "left_line" not in win or "right_line" not in win:
-        return None, 0.0
+        return None, None, 0.0
     ys = np.arange(t, b).astype(float)
     xa, xb = _xat(win["right_line"], ys), _xat(win["left_line"], ys)
     lo, hi = np.minimum(xa, xb), np.maximum(xa, xb)
     wid = hi - lo
     xmin, xmax = max(int(lo.min()), 0), min(int(hi.max()) + 2, w)           # 只在窗口外接框里算（整页宽的掩膜慢 10 倍）
     if xmax - xmin < 5:
-        return None, float(wid.mean())
+        return None, None, float(wid.mean())
     xs = np.arange(xmin, xmax)[None, :]
     m = (xs >= (lo + wid * inset)[:, None]) & (xs <= (hi - wid * inset)[:, None])
     k = int((b - t) * vtrim)
@@ -74,14 +75,15 @@ def window_ink(gray, win: dict, seals=(), *, inset: float, vtrim: float, seal_mi
         m[:k] = False
         m[len(ys) - k:] = False
     n0 = int(m.sum())
+    pad = int(seal_pad * float(wid.mean()))          # 印的框比印迹略小，边缘残墨会被当成字：外扩一点
     for x0, y0, x1, y1 in seals:
-        a0, a1 = max(int(y0) - t, 0), min(int(y1) - t, len(ys))
-        c0, c1 = max(int(x0) - xmin, 0), max(int(x1) - xmin, -1) + 1
+        a0, a1 = max(int(y0) - pad - t, 0), min(int(y1) + pad - t, len(ys))
+        c0, c1 = max(int(x0) - pad - xmin, 0), max(int(x1) + pad - xmin, -1) + 1
         if a1 > a0 and c1 > c0:
             m[a0:a1, c0:c1] = False
     n = int(m.sum())
     if not n0 or n / n0 < seal_min_keep:
-        return None, float(wid.mean())
+        return None, None, float(wid.mean())
     dark = (gray[t:b, xmin:xmax] < DARK) & m
     if line_frac:          # 去贯穿窗口的长竖线（版框粗边）、长横线（卷题叶表线）：它们不是字
         ms, ds = m.sum(axis=0), dark.sum(axis=0)
@@ -96,8 +98,18 @@ def window_ink(gray, win: dict, seals=(), *, inset: float, vtrim: float, seal_mi
             m &= ~hy[:, None]
         n = int(m.sum())
         if n / n0 < seal_min_keep:
-            return None, float(wid.mean())
-    return float((dark & m).sum() / n), float(wid.mean())
+            return None, None, float(wid.mean())
+    dm = dark & m
+    local = None
+    if local_len:
+        rm, rd = m.sum(axis=1), dm.sum(axis=1)
+        L = max(int(local_len * float(wid.mean())), 20)
+        if len(rm) > L:
+            cm, cd = np.concatenate([[0], np.cumsum(rm)]), np.concatenate([[0], np.cumsum(rd)])
+            cc, dd = cm[L:] - cm[:-L], cd[L:] - cd[:-L]
+            ok = cc >= 0.5 * L * max(int(rm.max()), 1)
+            local = float((dd[ok] / cc[ok]).max()) if ok.any() else None
+    return float(dm.sum() / n), local, float(wid.mean())
 
 
 def canonical_gray(img):
@@ -142,15 +154,20 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
     err = {c["col"]: c.get("error") for c in cols}
     text_cols = [k for k, n in nch.items() if n >= it["min_text_chars"]]
     ink: dict[int, float | None] = {}
+    loc: dict[int, float | None] = {}
     if gray is not None:
         ref = text_cols[::max(1, len(text_cols) // 3)][:3]      # 页正文墨基准只量 3 列（够稳，省 2/3 时间）
         for k, n in nch.items():
             if k in wins and (n == 0 or k in ref):
-                ink[k], _w = window_ink(gray, wins[k], seals, inset=ut["inset"], vtrim=ut["vtrim"], seal_min_keep=ut["seal_min_keep"], line_frac=ut.get("line_frac", 0.0))
+                ink[k], loc[k], _w = window_ink(gray, wins[k], seals, inset=ut["inset"], vtrim=ut["vtrim"], seal_min_keep=ut["seal_min_keep"],
+                                                line_frac=ut.get("line_frac", 0.0), local_len=ut.get("local_len", 0.0), seal_pad=ut.get("seal_pad", 0.0))
     txt = [ink[k] for k in ink if nch[k] and ink.get(k) is not None]
     med = statistics.median(txt) if txt else None
     # 整页没有正文列可比时（整页 0 格／空白页）用更高的绝对线：空白页的粗版框、窗口擦到框线也有 0.05 的墨
     floor = max(ut["ink_abs"], ut["ink_rel"] * med) if med else ut.get("ink_abs_nopage", ut["ink_abs"])
+    lref = [loc[k] for k in loc if nch[k] and loc.get(k) is not None]
+    lmed = statistics.median(lref) if lref else None
+    lfloor = max(ut.get("local_abs", 1.0), ut.get("local_rel", 0.0) * lmed) if lmed else ut.get("local_abs_nopage", ut.get("local_abs", 1.0))
     interior, uncovered = [], []
     for k in sorted(nch):
         if nch[k]:
@@ -163,9 +180,11 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
         left_text = sum(1 for j in text_cols if j > k)
         if err[k] and left_text:
             interior.append({**row, "左侧正文列": left_text})
-        v = ink.get(k)
+        v, lv = ink.get(k), loc.get(k)
         if v is not None and v >= floor:
             uncovered.append({**row, "墨": round(v, 3)})
+        elif lv is not None and lv >= lfloor:                 # 全列占比不够，但有一段墨像正文（两三个字的短列，18:86 第 4 列「飛也」）
+            uncovered.append({**row, "墨": round(v or 0.0, 3), "最浓段": round(lv, 3)})
     return {"interior": interior, "uncovered": uncovered, "text_ink": None if med is None else round(med, 3),
             "n_text_cols": len(text_cols)}
 

@@ -330,6 +330,36 @@ def _decide_gate(book: str, pages, store, tier: str = "final", eng=None) -> dict
     return _item("2e", name, FAIL if nf else PASS, describe(s), data)
 
 
+def _col_leak(book: str, pages, store, ws: Path) -> dict:
+    """2f 整列漏切自检（四层守恒监控 P0，CV2 12-22）：定字层某列 0 字而原图列窗口内有正文量级的墨（扣印、框线）。
+    汉书 14:141、13:24/26/32 型整列没切、字没进文本，原有各项全绿。阈值 `config/cut_conservation.json`；缺省只告警
+    （status 仍 pass，detail 带 ⚠），`uncovered.mode: block` 才记 fail。读不到原图就 skip，不当没问题。"""
+    from .. import col_leak as CL
+    from .. import page_leak as PL
+    from ..round_check import _book_yaml, nonbody_pages
+    name = "整列漏切自检"
+    try:
+        nb = nonbody_pages(book)[0]
+    except Exception:  # noqa: BLE001 —— 读不到册配置就不扣非正文页（报得多，不是少）
+        nb = {}
+    want = {int(p) for p in pages} if pages else None
+    res = CL.check_pack(Path(store.root) / book, PL.raw_image_fn(ws, _book_yaml(book)), nb, pages=want)
+    if not res["checked_pages"]:
+        return _item("2f", name, SKIP, "没有可查的页（没有定字层／页型不是 body／都是声明的非正文页）")
+    if not res["ink_pages"]:
+        return _item("2f", name, SKIP, f"{res['checked_pages']} 页都没读到原图或列窗口，只剩拓扑侧：中间空洞列 {len(res['interior_zero_cols'])} 列",
+                     {"interior_zero_cols": res["interior_zero_cols"][:100]} if res["interior_zero_cols"] else None)
+    uc = res["uncovered_cols"]
+    if not uc:
+        return _item("2f", name, PASS, f"{res['ink_pages']} 页读图，没有「0 格而原图有字」的列")
+    head = "、".join(f"{x['页']}:{x['列']}" for x in uc[:12]) + ("…" if len(uc) > 12 else "")
+    why = "、".join(sorted({x["原因"] for x in uc}))
+    blocking = res["mode"] == "block"
+    detail = (f"{'' if blocking else '⚠只告警：'}{len(uc)} 列 0 格而原图有字（页:列 {head}；原因 {why}）——整列没进文本，看图核；"
+              f"中间空洞列 {len(res['interior_zero_cols'])} 列")
+    return _item("2f", name, FAIL if blocking else PASS, detail, {"uncovered_cols": uc[:200], "interior_zero_cols": res["interior_zero_cols"][:200]})
+
+
 def _store_committed(ws: Path) -> dict:
     from .._cv import central_marker
     if central_marker(Path(ws)):
@@ -456,6 +486,7 @@ def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | Non
          [_item("2c", "□ 有去向", SKIP, "没给 --export-dir")]),
         ("2d", "整理本对不上的列有交代", lambda: [_fallback(book, pages, eng.store)]),
         ("2e", "第四步出口检查", lambda: [_decide_gate(book, pages, eng.store, tier, eng)]),
+        ("2f", "整列漏切自检", lambda: [_col_leak(book, pages, eng.store, ws)]),
         ("8", "字形库与人裁已推进中心库", lambda: [_store_committed(ws)]),
         ("8b", "字形库 edition 是书 ID", lambda: [_glyph_edition(ws)]),
         ("10", "lines.md／pages.json", lambda: _export(export_dir, chapter) if export_dir else
@@ -471,7 +502,7 @@ def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | Non
         except Exception as e:  # noqa: BLE001 —— 一项算不出来不拖垮整张体检表
             items.append(_item(no, name, ERROR, f"{type(e).__name__}: {e}"))
     items.extend(_item(no, txt, MANUAL) for no, txt in MANUAL_ITEMS)
-    order = {s: i for i, s in enumerate(["1a", "1b", "1c", "1d", "2", "2b", "2c", "2d", "2e", "3", "4", "5", "6", "7", "8", "8b", "9",
+    order = {s: i for i, s in enumerate(["1a", "1b", "1c", "1d", "2", "2b", "2c", "2d", "2e", "2f", "3", "4", "5", "6", "7", "8", "8b", "9",
                                          "10", "11", "12", "13", "14", "15"])}
     items.sort(key=lambda it: order.get(it["no"], 99))
     machine = [it for it in items if it["status"] not in (MANUAL, SKIP)]
