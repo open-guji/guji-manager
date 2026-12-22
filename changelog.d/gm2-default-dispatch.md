@@ -1,2 +1,3 @@
 - 交单缺省走派单：`guji job submit` 不给 `--priority` 时优先级 1000（只接派单），明给的（插队 10 等）照旧；要自领立刻领加 `--self-claim`（＝100）；钉了 dispatch.TARGET 的单加 `--dispatch-only`（排再久也不降）。总开关：环境变量 `GUJI_JOBS_DEFAULT_PRIORITY=100` 改回。
 - 优先级 1000 的单排满 10 分钟（按入队／重排时间）还没有 dispatch 事件，就放给自领机领（领单这侧判断，派单器停了单子也不会卡死）；`GUJI_JOBS_DISPATCH_WAIT_MIN=0` 关。
+- 暂缓（hold）约定：排队中的单 bump 到优先级 2000 就永远不会被放给自领机（兜底只认 1000）；解除 bump 回 1000。

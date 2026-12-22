@@ -697,3 +697,11 @@ def test_backoff_counts_restart_after_release():
     old = [_row(now, 300, "lost"), _row(now, 310, "lost"), _row(now, 320, "lost")]    # 退避早已结束
     assert store_d1.backoff_decide(old, now) is None
     assert store_d1.backoff_decide(old + [_row(now, 5, "lost")], now) is None          # 放出来后新失联 1 次，从头算
+
+
+def test_p2000_hold_never_falls_back(conn):
+    """暂缓（hold）＝优先级 2000：领单兜底只放 1000，2000 排再久自领也不领；lost 转 1000 不降它。"""
+    a = S.submit(conn, _spec("vol01"), "hd", by="A20", why="测", priority=2000)
+    _age(conn, a["id"], 600)
+    assert S.claim(conn, "w1") is None
+    assert S.get(conn, a["id"])["priority"] == 2000

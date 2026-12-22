@@ -407,6 +407,7 @@ def _heavy_args(worker: str, heavy: bool | None = None) -> list:
 #: 还没被派出去（没有 dispatch 事件），就放给自领机领——由领单这侧按排队时间判断，派单器停了单子也不会卡死。
 #: 单上 spec.dispatch_only＝真的只要派单（钉了 dispatch.TARGET 的机器）：不降。0＝关闭降级（回到纯 1000＝只派单）。
 #: 总开关：GUJI_JOBS_DISPATCH_WAIT_MIN（领单侧）与 jobs/cli.py 的 DEFAULT_PRIORITY（交单侧，GUJI_JOBS_DEFAULT_PRIORITY 可改回 100）。
+#: 暂缓（hold，如换包暂缓的册）＝把排队中的单 bump 到优先级 2000：兜底条件只认 =1000，2000 永远不放给自领；解除 bump 回 1000。GUJI_JOBS_DISPATCH_WAIT_MIN=0＝不放给自领（纯派单），不是立即可领。
 DISPATCH_WAIT_MIN = float(os.environ.get("GUJI_JOBS_DISPATCH_WAIT_MIN") or 10)
 
 
