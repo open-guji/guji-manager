@@ -445,3 +445,41 @@ def test_d1_400_cpu_limit_is_retryable_operational_error(monkeypatch):
         urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO(body2))))
     with pytest.raises(d1.ProgrammingError):
         b.post({"query": {"sql": "select 1", "params": []}}, retry=False)
+
+
+# ── 12-22 CV2：从 char_decide 起重放没带 force 会空跑（#29125 康熙 03） ──────────────────────────
+
+def _replay_spec(**kw):
+    s = {"kind": "rerun", "book": "03", "ws_glob": "x-*", "steps": {"from": "char_decide", "to": None}, "force": False}
+    s.update(kw)
+    return s
+
+
+def test_replay_no_force_blocks_when_new_decisions():
+    from guji_manager.jobs import submit_light as SL
+    p, n = SL.check(_replay_spec(), n_all=10, stage="draft", n_new_decisions=3)
+    assert any("没带 force" in x and "新裁定" in x for x in p)
+    # 理由放行：不拦、给提示
+    p, n = SL.check(_replay_spec(), n_all=10, stage="draft", n_new_decisions=3, allow_noforce_replay="只想复核旧包")
+    assert not p and any("放行" in x for x in n)
+    # 带 force／没新裁定／取不到／起步不在定字收尾／整册重切：都不拦
+    for kw, nn in (({"force": True}, 3), ({}, 0), ({}, None),
+                   ({"steps": {"from": "border_detect", "to": None}}, 3), ({"steps": {"from": None, "to": None}}, 3)):
+        assert not SL.check(_replay_spec(**kw), n_all=10, stage="draft", n_new_decisions=nn)[0]
+    # 别的起步名（文意 context_decide、cell_state）同样算定字收尾重放
+    for f in ("seed_admit", "context_decide", "cell_state", "group_decision", "decide_gate"):
+        assert SL.check(_replay_spec(steps={"from": f, "to": None}), n_all=10, stage="draft", n_new_decisions=1)[0]
+
+
+def test_decide_all_skipped_parses_pipeline_out():
+    from guji_manager.jobs.runner import _decide_all_skipped as f
+    skip = "\n".join(f"[{i}/4] {i * 25}% {s} p{i}: 新鲜，跳过" for i, s in enumerate(("cell_state", "group_decision", "char_decide", "decide_gate"), 1))
+    assert f(skip) == ["cell_state", "char_decide", "decide_gate", "group_decision"]
+    assert f(skip + "\n[5/5] 100% char_decide p9: 完成 3.2s") == []        # 有一页真跑了
+    assert f("[1/2] 50% row_segment p1: 新鲜，跳过") == []                   # 没出现定字收尾几步
+    assert f("") == []
+
+
+def test_ruling_triggers_force():
+    from guji_manager.recompute import triggers as T
+    assert {"ruling", "ctx_ruling", "manual_cells", "pin_state", "glyph_lib"} <= T.FORCE_KINDS

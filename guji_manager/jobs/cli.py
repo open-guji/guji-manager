@@ -160,6 +160,9 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="豁免交单预检「已出 v0.1 的册拦 cv < 0.11」（旧 cv 只读 events、会丢 text_decision 里的人裁；确要用旧 cv 重放老册才加）")
     s.add_argument("--waive-old-decisions", action="store_true",
                    help="豁免交单预检「cv < 0.10.68 且中心库该册决定表有人裁」（旧 cv 读不到决定表、人判过的格回成机器字；确认这些人裁与本单无关才加）")
+    s.add_argument("--allow-noforce-replay", default=None, metavar="理由",
+                   help="放行交单预检「从 char_decide 起重放、没带 force、而该册在现行 main 后有新裁定」：新裁定不进指纹、"
+                        "定字收尾几步会整步跳过、包一字不差；确实不需要吃新裁定才写明理由放行")
     s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交（对版预检照做）")
 
     s = js.add_parser("ls", help="列任务")
@@ -654,7 +657,8 @@ def cmd_job(a) -> None:
                 print(text, file=sys.stderr)
             from . import submit_light as SL
             _lp, _ln = SL.check(spec, waive_old_cv=getattr(a, "waive_old_cv", False),
-                                      waive_old_decisions=getattr(a, "waive_old_decisions", False))
+                                      waive_old_decisions=getattr(a, "waive_old_decisions", False),
+                                      allow_noforce_replay=getattr(a, "allow_noforce_replay", None))
             for _n in _ln:
                 print(f"⚠ {_n}", file=sys.stderr)
             if _lp:

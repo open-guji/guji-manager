@@ -51,6 +51,58 @@ def old_cv_decisions(spec: dict, cv_tag: str | None, n_human: int | None) -> str
             f"会把人判过的格当没人裁、结果回成机器字。换 cv ≥ 0.10.68（以 CV0 定的版本为准）；确认这些人裁与本单无关再加 --waive-old-decisions")
 
 
+#: 起步在这些步（含）之后的重放：新裁定不进前面各步的指纹，不带 force 时下面这几步全报「新鲜，跳过」、包一字不差
+_REPLAY_STEPS = ("context_decide", "char_decide", "seed_admit", "cell_state", "group_decision", "decide_gate")
+
+
+def replays_decide(spec: dict) -> bool:
+    """单子从定字收尾那几步起重放（steps.from 是 char_decide／seed_admit／context_decide／cell_state／group_decision／decide_gate）。"""
+    return (spec.get("steps") or {}).get("from") in _REPLAY_STEPS
+
+
+def replay_no_force(spec: dict, n_new: int | None, waive: str | None = None) -> str | None:
+    """从 char_decide 起重放、没带 force，而该册在现行 main 包之后有新裁定（``n_new``＝条数，取不到 None＝不判）→ 拦下理由。
+    12-22 CV2：#29125（康熙 03）没带 force，新裁定不进指纹，cell_state／group_decision／char_decide／decide_gate 四步全「新鲜，跳过」，
+    包与上一版一字不差、单子却显示成功；带 force 的 #29983 才吃进去。``waive``＝写明的理由（--allow-noforce-replay），给了就放行（改成提示）。"""
+    if spec.get("kind") not in LIGHT_KINDS + ("roundcheck",) or spec.get("force") or not replays_decide(spec) or not n_new:
+        return None
+    if waive and waive.strip():
+        return None
+    return (f"册 {spec.get('book')} 在现行 main 包之后有新裁定（至少 {n_new} 条），而本单从 {spec['steps']['from']} 起重放、没带 force："
+            f"新裁定不进指纹，定字收尾几步会全部「新鲜，跳过」，包与上一版一字不差、单子还显示成功。去掉 --no-force（默认就是 force）；"
+            f"确实不需要吃新裁定的写明理由放行：--allow-noforce-replay \"理由\"")
+
+
+def _new_decisions_since_main(spec: dict) -> int | None:
+    """中心库该册晚于现行 main 指针时刻入库的裁定条数（只数到 1 页内、最多取 200；取不到 None）。按册、限量，不扫全表。"""
+    try:
+        import datetime as dt
+        from ..datastore.connect import connect
+        from ..decisions_client import DecisionsClient
+        from ..recompute import recipe as RC
+        from .book_check import find_ws
+        glob = spec.get("ws_glob") or ""
+        with connect() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT ws, dir FROM workspaces")
+            ws = find_ws([(r[0], r[1]) for r in cur.fetchall()], glob) if glob else None
+        if ws is None:
+            return None
+        hist = RC.main_history(str(spec.get("book") or ""), ws=str(ws))
+        m = RC.main_at(hist)
+        if m is None:
+            return None
+        t = dt.datetime.strptime(m[0], "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+        since = t.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        n = 0
+        for _r in DecisionsClient().iter_since_ingested(str(ws), since, limit=200, book=str(spec.get("book") or "")):
+            n += 1
+            break                                  # 只问有没有：见到 1 条就够，不翻页
+        return n
+    except BaseException:  # noqa: BLE001
+        return None
+
+
 def _central_human_n(spec: dict) -> int | None:
     """中心库决定表里该册 level=human 的行数（只问有没有：取 1 行）；解不出工作区或问不到 → None。"""
     try:
@@ -156,7 +208,8 @@ def _n_pages_all(spec: dict) -> int | None:
 
 def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
           cv_tag: str | None = None, n_all: int | None = None, waive_old_decisions: bool = False,
-          n_human: int | None = None) -> tuple[list[str], list[str]]:
+          n_human: int | None = None, allow_noforce_replay: str | None = None,
+          n_new_decisions: int | None = None) -> tuple[list[str], list[str]]:
     """返回 (拦, 提示)。``stage``／``cv_tag``／``n_all`` 不给就现取（取不到＝不判）。"""
     problems, notes = [], []
     if spec.get("kind") in LIGHT_KINDS and not waive_old_cv:
@@ -172,6 +225,13 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
             p = old_cv_decisions(spec, tag, n_human if n_human is not None else _central_human_n(spec))
             if p:
                 problems.append(p)
+    if spec.get("kind") in LIGHT_KINDS + ("roundcheck",) and not spec.get("force") and replays_decide(spec):
+        nn = n_new_decisions if n_new_decisions is not None else _new_decisions_since_main(spec)
+        p = replay_no_force(spec, nn, allow_noforce_replay)
+        if p:
+            problems.append(p)
+        elif nn and allow_noforce_replay:
+            notes.append(f"册 {spec.get('book')} 在现行 main 后有新裁定，本单没带 force、按理由「{allow_noforce_replay}」放行")
     pg = str(spec.get("pages") or "all")
     if spec.get("kind") in ("rerun", "roundcheck"):
         n = n_all if n_all is not None else (_n_pages_all(spec) if pg == "all" else None)

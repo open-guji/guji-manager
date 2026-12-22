@@ -795,6 +795,25 @@ class Job:
         else:
             self.ev(f"中心库这个工作区没有任何事件、本机也没有 decisions/：按新书／新册无人裁照跑", level="warn")
 
+    def _report_decide_noop(self, out: str) -> None:
+        """定字收尾几步全是「新鲜，跳过」、而该册在现行 main 包之后有新裁定 → warn 并记结果 decide_noop：这一单没有吃进新裁定
+        （新裁定不进指纹，没带 force 的重放会空跑，包与上一版一字不差，12-22 康熙 03 #29125）。只报告，不挡单。"""
+        if self.dry:
+            return
+        try:
+            steps = _decide_all_skipped(out)
+            if not steps:
+                return
+            from . import submit_light as SL
+            n = SL._new_decisions_since_main(self.spec)
+            if not n:
+                return
+            self.db(S.add_result, self.id, self.aid, "check", "decide_noop", data={"steps": steps, "force": bool(self.spec.get("force"))})
+            self.ev("没有吃进新裁定：" + "、".join(steps) + " 全部「新鲜，跳过」，而该册在现行 main 包之后有新裁定；"
+                    "包与上一版一字不差，不能只当成功看。重放要带 force（交单别用 --no-force）", level="warn")
+        except Exception as e:  # noqa: BLE001 —— 只是读回
+            self.ev(f"新裁定空跑检查失败（忽略）：{e}", level="warn")
+
     def _report_human_bind(self) -> None:
         """跑完读回：人裁事件读到几条、char_decide 里绑上几格、没绑上的按状态数（12-10，KX #23479：479 条全 unanchored、
         0 格放行，单子却 succeeded、没人看得出）。读到人裁而一格都没绑上 → warn 并记结果 human_bind.warn。只报告，不挡单。"""
@@ -988,6 +1007,7 @@ class Job:
                     uid_ledger_put_back(ledger, backup)
         self._check_pipeline_out(out)
         self._report_human_bind()
+        self._report_decide_noop(out)
 
     def _uid_split(self, frm, to):
         """→ None（照旧一次跑完）或 (收尾前一步, 要不要拆两段, 账文件)。册没启用 u、这段不含收尾、问不到 cv 都是 None。"""
@@ -2118,6 +2138,20 @@ def _say_clean(msg: str) -> None:
 
 
 _STEP_PAGES = re.compile(r"^== \S+ .*?：(\d+) 页", re.MULTILINE)
+_STEP_PAGE_LINE = re.compile(r"^\[\d+/\d+\]\s+\d+%\s+(\S+) p\d+: (.*)$", re.MULTILINE)
+_DECIDE_STEP_IDS = ("char_decide", "seed_admit", "context_decide", "cell_state", "group_decision", "decide_gate")
+
+
+def _decide_all_skipped(out: str) -> list[str]:
+    """pipeline 输出里定字收尾那几步（char_decide／cell_state／group_decision／decide_gate…）的页行：
+    出现过、且全是「新鲜，跳过」→ 返回这些步名（排序）；有一页真跑过、或没出现这几步 → []。"""
+    seen: dict[str, bool] = {}
+    for sid, rest in _STEP_PAGE_LINE.findall(out):
+        if sid in _DECIDE_STEP_IDS:
+            seen[sid] = seen.get(sid, True) and ("新鲜，跳过" in rest)
+    return sorted(seen) if seen and all(seen.values()) else []
+
+
 _PAGE_FAIL = re.compile(r"^(?:\[\d+/\d+\]\s+\d+%\s+)?(\S+) (p\d+): ((?:失败|阻塞|✗|出错|报错).*)$")
 
 
