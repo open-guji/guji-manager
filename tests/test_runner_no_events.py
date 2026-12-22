@@ -127,3 +127,48 @@ def test_central_unknown_requeues(tmp_path, monkeypatch):
     with pytest.raises(R.StageError) as ei:
         j._allow_no_events_if_missing()
     assert ei.value.env is True
+
+
+def _old_cv_job(tmp_path, rows, env=None, n=0, write=True):
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    if write:
+        (d / "040.jsonl").write_text("".join(__import__("json").dumps(r) + "\n" for r in rows), encoding="utf-8")
+    j = _job(tmp_path, env)
+    j.spec.update(book="040", cv="347b9586698da5ce3064b6a9b4d4f85a7fb0a784")
+    j.prep_human_n = n
+    return j
+
+
+def test_zero_read_with_human_decisions_is_refused(tmp_path):
+    """12-22 QTW #30306：准备段读到 0 条而决定表里有人裁 → 不许跑。"""
+    import pytest
+    rows = [{"level": "human", "kind": "confirm"}, {"level": "machine", "kind": "confirm"}]
+    j = _old_cv_job(tmp_path, rows)
+    with pytest.raises(R.StageError) as ei:
+        j._gate_old_cv_decisions()
+    assert ei.value.outcome == "failed" and not ei.value.env and "1 条" in str(ei.value)
+
+
+def test_gate_passes_when_read_nonzero_or_no_human_or_waived(tmp_path):
+    human = [{"level": "human", "kind": "confirm"}]
+    _old_cv_job(tmp_path / "a", human, n=86)._gate_old_cv_decisions()                  # cv 读得到
+    _old_cv_job(tmp_path / "b", [{"level": "ai", "kind": "confirm"}])._gate_old_cv_decisions()
+    _old_cv_job(tmp_path / "c", human, {"GUJI_ALLOW_OLD_CV_DECISIONS": "1"})._gate_old_cv_decisions()
+    _old_cv_job(tmp_path / "d", human, n=None)._gate_old_cv_decisions()                # 没读到数：不拦
+
+
+def test_gate_asks_central_when_local_decisions_missing(tmp_path):
+    import pytest
+    j = _old_cv_job(tmp_path / "a", [], write=False)
+    j._central_human_decisions = lambda book: 1
+    with pytest.raises(R.StageError) as ei:
+        j._gate_old_cv_decisions()
+    assert "中心库" in str(ei.value)
+    j2 = _old_cv_job(tmp_path / "b", [], write=False)
+    j2._central_human_decisions = lambda book: 0
+    j2._gate_old_cv_decisions()
+    j3 = _old_cv_job(tmp_path / "c", [], write=False)
+    j3._central_human_decisions = lambda book: None                                     # 问不到：只警告
+    j3._gate_old_cv_decisions()
+    assert any(kw.get("level") == "warn" for _m, kw in j3.evs)
