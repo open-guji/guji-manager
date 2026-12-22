@@ -265,3 +265,82 @@ def sweep_ai(text_id: str, *, apply: bool = False, vols: set[str] | None = None,
         if apply and o["landed_ids"]:
             marked += dc.mark_consumed(r["ws"], o["landed_ids"], bk.text_version(v))
     return {"book": text_id, "ws": r["ws"], "total": r["total"], "to_mark": to_mark, "marked": marked, "fill_ids": fill}
+
+
+# ── 人裁普查（12-22，总管令：人裁有字、正文不同或仍是 □ 的数，按书／原因）──────────────────────────────
+
+def human_census(text_id: str, *, vols=None, root: Path | None = None, client=None, book: Book | None = None) -> dict:
+    """只读：中心库该书全部人裁（level=human，或 reader 且 confirmed=1；每（册,u）取最新 ts）对 book-text 现字。
+    分类：ok／ok_by_norm（码位归一同字）／blank（正文是 □ 空位）／diff（正文是别的字）／no_cell（vol_missing／u_retired／u_missing）／
+    non_char（人裁值不是单个字，如待审标记，不比）。diff、blank 再分 pos_mismatch（u 现在指别的格）、
+    later_ai（有晚于人裁的 AI 裁定且正文等于它）、older_human（正文等于同格较早的人裁）、other。"""
+    from . import land_web as LW
+    from .decisions_client import DecisionsClient
+    db = LW._d1()
+    ws = LW.ws_of(db, text_id)
+    dc = client or DecisionsClient()
+    bk = book or Book(text_id, ws, db, root or Path.home() / "land-web", None)
+    rows = _pull(dc, ws, "human") + _pull(dc, ws, "reader")
+    ai = _pull(dc, ws, "ai")
+    hum: dict[tuple, list] = {}
+    for r in rows:
+        if not (r.get("level") == "human" or (r.get("level") == "reader" and r.get("confirmed"))):
+            continue
+        v = _vol_of(r.get("book"), bk.names)
+        if v is not None and (not vols or v in vols):
+            hum.setdefault((v, int(r["u"])), []).append(r)
+    aiby: dict[tuple, list] = {}
+    for r in ai:
+        v = _vol_of(r.get("book"), bk.names)
+        if v is not None and r.get("value"):
+            aiby.setdefault((v, int(r["u"])), []).append(r)
+    retired = {}
+    for v in bk.names:
+        bk.lookup(v, 0)
+        f = bk.wt / LW.bt_dir(text_id) / f"{bk.stems.get(v)}.char.json"
+        if bk.stems.get(v) and f.exists():
+            retired[v] = {x["u"] for x in json.loads(f.read_text(encoding="utf-8")).get("u_retired", []) if isinstance(x, dict) and "u" in x}
+    res = {"book": text_id, "ws": ws, "human_cells": 0, "vols": {}, "total": {}}
+    for (v, u), rs in sorted(hum.items()):
+        r = max(rs, key=lambda x: str(x.get("ts")))
+        o = res["vols"].setdefault(v, {"human_cells": 0, "ok": 0, "ok_by_norm": 0, "non_char": 0, "no_cell": 0, "vol_missing": 0, "u_retired": 0,
+                                       "u_missing": 0, "blank": 0, "diff": 0, "why": {}, "gaps": []})
+        o["human_cells"] += 1
+        val = r.get("value") or ""
+        if len(val) != 1 and not (len(val) == 2 and ord(val[0]) > 0xFFFF):
+            o["non_char"] += 1
+            continue
+        cell = bk.lookup(v, u)
+        if cell is None:
+            o["no_cell"] += 1
+            o["vol_missing" if not bk.stems.get(v) else "u_retired" if u in retired.get(v, ()) else "u_missing"] += 1
+            continue
+        if cell_matches(cell, r, bk.same(v)):
+            o["ok"] += 1
+            o["ok_by_norm"] += cell.get("c") != val
+            continue
+        blank = cell.get("c") in (None, "", "□", "〓", "▣") or bool(cell.get("lacuna"))
+        o["blank" if blank else "diff"] += 1
+        key = r.get("cell_key")
+        later_ai = [x for x in aiby.get((v, u), []) if str(x.get("ts")) > str(r.get("ts")) and x["value"] == cell.get("c")]
+        older_h = [x for x in rs if x is not r and x.get("value") == cell.get("c")]
+        if cell.get("a") and _tail(key) and cell["a"] != _tail(key):
+            why = "pos_mismatch"
+        elif later_ai:
+            why = "later_ai"
+        elif older_h:
+            why = "older_human"
+        else:
+            why = "other"
+        k2 = ("blank_" if blank else "diff_") + why
+        o["why"][k2] = o["why"].get(k2, 0) + 1
+        o["gaps"].append({"u": u, "cell_key": key, "cell_a": cell.get("a"), "human": val, "text": cell.get("c"), "why": k2, "id": r.get("id"),
+                          "by": r.get("submitted_by"), "ts": r.get("ts"), "batch": r.get("batch")})
+    for o in res["vols"].values():
+        for k, n in o.items():
+            if isinstance(n, int):
+                res["total"][k] = res["total"].get(k, 0) + n
+        for k, n in o["why"].items():
+            res["total"].setdefault("why", {})[k] = res["total"].get("why", {}).get(k, 0) + n
+    res["human_cells"] = res["total"].get("human_cells", 0)
+    return res
