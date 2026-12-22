@@ -10,7 +10,7 @@ STATION：GM3A 放行质量、GM3L 落地、GM3W 撤回、GM3C 配置、BENCH �
 - AI_CONSUMED_NULL：level=ai、kind=confirm 且 consumed 为空、入库超过 1 小时的行数
 - LAND_GAP_RATE：真漏（放行早于该册上次按包落字、book-text 现字≠放行字、无更高优先级裁定覆盖）÷ 放行格；晚于上次落字的是「待落」，另报 LAND_PENDING_COUNT／LAND_PENDING_STALE（超 3 天）；暂缓批改报 *_HELD（需 --landed 或 --ai-gap）
 - WITHDRAW_RATE：撤回档案里的行 ÷（现存放行行＋撤回档案行），按批；需 --void-archive
-- BENCH.AGE_DAYS：门禁结果年龄（scada gates.json），分 3a／decide／cut 类，按书给最新一次年龄
+- BENCH.<族>_AGE_D：门禁结果年龄（scada gates.json），族＝READ（3a）／DEC／CUT，按书给最新一次年龄；陈旧规则归 CV0（接入契约 §4），这里只出数
 """
 from __future__ import annotations
 
@@ -134,9 +134,9 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
     if tot["known"]:
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(tot["oc"] / tot["known"], 4), tot["known"], "all", "ratio",
                         {"no_ctx": tot["rows"] - tot["known"]}))
-    cr = _row(ts, f"BOOK.{ws}.ALL.GM3C.CARVE_TABLE_ROWS", len(carve) if carve is not None else -1, 1, "all", "count",
-              {"source": "loaded" if carve is not None else "none"})
-    cr["quality"] = "GOOD"  # 配置类状态值，不是比值；n=1 不应被小样本保护判成 UNCERTAIN（−1＝无表，不是坏数据）
+    cr = _row(ts, f"BOOK.{ws}.ALL.GM3C.CARVE_TABLE_ROWS", len(carve) if carve is not None else None, 1, "all", "count",
+              {"source": "loaded" if carve is not None else "none"} if carve is not None else {"source": "none", "nodata": True})
+    cr["quality"] = "GOOD" if carve is not None else "UNCERTAIN"  # 配置类状态值，不是比值，n=1 不套小样本保护；读不到表＝null（接入契约 §2），不写 −1／0
     out.append(cr)
     return out
 
@@ -269,8 +269,12 @@ def ai_gap_adapter(ai_gap: dict, ts: str, now: datetime | None = None, hold_ws: 
     return out
 
 
+#: scada 门禁类 → 接入契约的 bench 族（CV0 §4：LAY/CUT/READ/DEC）；other 不进（归哪族由 CV0 定）
+FAM = {"read3a": "READ", "decide": "DEC", "cut": "CUT"}
+
+
 def bench_age(gates: dict, now: datetime, ts: str, active: set[str] | None = None) -> list[dict]:
-    """scada gates.json → 每书每类最新一次门禁的年龄（天）；ran_at 两种格式（ISO／紧凑 20261128-111115）都认；没有任何门禁的活跃书出 -1。"""
+    """scada gates.json → 每书每类最新一次门禁的年龄（天）；ran_at 两种格式（ISO／紧凑 20261128-111115）都认；没有任何门禁的活跃书出 value=null＋detail.nobase。"""
     def parse(s: str):
         for f in ("%Y-%m-%dT%H:%M:%SZ", "%Y%m%d-%H%M%S"):
             try:
@@ -291,10 +295,12 @@ def bench_age(gates: dict, now: datetime, ts: str, active: set[str] | None = Non
         k = (r["book_id"], cls(r["bench"]))
         if k not in latest or t > latest[k][0]:
             latest[k] = (t, r.get("cv_version", ""))
-    out = [_row(ts, f"BOOK.{b}.ALL.BENCH.AGE_DAYS_{c.upper()}", round((now - t).total_seconds() / 86400, 1), 20, "latest", "day", {"cv": cv}, src=SRC)
-           for (b, c), (t, cv) in sorted(latest.items())]
+    out = [_row(ts, f"BOOK.{b}.ALL.BENCH.{FAM[c]}_AGE_D", round((now - t).total_seconds() / 86400, 1), 20, "latest", "day", {"cv": cv, "gate_class": c}, src=SRC)
+           for (b, c), (t, cv) in sorted(latest.items()) if c in FAM]
     for b in sorted((active or set()) - {k[0] for k in latest}):
-        out.append(_row(ts, f"BOOK.{b}.ALL.BENCH.AGE_DAYS_ANY", -1, 20, "latest", "day", {"note": "no gate result"}))
+        r = _row(ts, f"BOOK.{b}.ALL.BENCH.ANY_AGE_D", None, 20, "latest", "day", {"note": "no gate result", "nobase": True})
+        r["quality"] = "UNCERTAIN"
+        out.append(r)
     return out
 
 
@@ -302,7 +308,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="GM3 每日只读指标 → scada TVQ jsonl（不连库）")
     ap.add_argument("--ws", help="书库名（配 --events）")
     ap.add_argument("--events", help="本机事件行 jsonl（DecisionsClient.rows_page 串行拉到本机后存的行，每行一个 dict）")
-    ap.add_argument("--carve-tsv", help="刻形字对表 tsv（列 a、b）；缺省不出刻形行，只出 CARVE_TABLE_ROWS=-1")
+    ap.add_argument("--carve-tsv", help="刻形字对表 tsv（列 a、b）；缺省不出刻形行，只出 CARVE_TABLE_ROWS=null")
     ap.add_argument("--carve-from-config", metavar="数据目录",
                     help="刻形字对和放行闸同一来源：该书数据目录（含 config/book_defaults.yaml、books/*.yaml）的书层 ref_carved_pairs ∪ tools 下书名 TSV，"
                          "即调 collect.carve_pairs_env(book=ws)；读不到书层配置且没有书名 TSV 才算「无表」(−1)。优先于 --carve-tsv")

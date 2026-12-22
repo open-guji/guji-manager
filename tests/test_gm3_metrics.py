@@ -39,7 +39,7 @@ def test_carve_hit_and_missing_table_status():
     assert pick(out, "CARVE_PAIR_HIT_RATE", "batch:B1")[0]["value"] == 1.0
     miss = M.release_quality("w", rows, None, TS)                  # 刻形表读不到：不出刻形行，状态行=-1，不能当空表
     assert not pick(miss, "CARVE_PAIR_HIT_RATE", "batch:B1")
-    assert [r for r in miss if r["tag"].endswith("CARVE_TABLE_ROWS")][0]["value"] == -1
+    assert [r for r in miss if r["tag"].endswith("CARVE_TABLE_ROWS")][0]["value"] is None
 
 
 def test_human_cell_excluded_from_ai():
@@ -87,9 +87,10 @@ def test_bench_age_mixed_formats_and_missing_book():
     gates = {"results": [{"book_id": "A", "bench": "read-3a-vol", "ran_at": "2026-12-02T10:00:00Z", "cv_version": "0.10.14"},
                          {"book_id": "A", "bench": "read-3a-e2e", "ran_at": "20261128-111115", "cv_version": "0.10.14"}]}
     out = M.bench_age(gates, NOW, TS, {"A", "B"})
-    a = [r for r in out if r["tag"].endswith("AGE_DAYS_READ3A")][0]
+    a = [r for r in out if r["tag"].endswith("READ_AGE_D")][0]
     assert 19 < a["value"] < 21                      # 取最新的 ISO 那条，紧凑格式也能解析而不是被字符串排序排到最前
-    assert [r for r in out if r["tag"] == "BOOK.B.ALL.BENCH.AGE_DAYS_ANY"][0]["value"] == -1
+    nb = [r for r in out if r["tag"] == "BOOK.B.ALL.BENCH.ANY_AGE_D"][0]
+    assert nb["value"] is None and nb["detail"]["nobase"] and nb["quality"] == "UNCERTAIN"
 
 
 def test_hold_file_glob_and_overdue(tmp_path):
@@ -157,7 +158,7 @@ def test_carve_table_only_for_its_book():
     rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", "machine": "乙"}} for i in range(25)]
     out = M.release_quality("w", rows, None, "2026-12-22T00:00:00Z")
     assert not [r for r in out if r["tag"].endswith("CARVE_PAIR_HIT_RATE")]
-    assert [r for r in out if r["tag"].endswith("CARVE_TABLE_ROWS")][0]["value"] == -1
+    assert [r for r in out if r["tag"].endswith("CARVE_TABLE_ROWS")][0]["value"] is None
 
 
 def test_failed_rerun_does_not_overwrite_good_file(tmp_path):
