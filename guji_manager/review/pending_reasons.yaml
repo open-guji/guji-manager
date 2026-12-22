@@ -521,6 +521,19 @@ reasons:
     detect: vision_check v=wrong 捞回（doubt vision_flag）
     legacy: {}
     next: "网站人审：看图定字"
+  ai_pin_alone:
+    code: X07
+    category: review
+    route: human
+    owner: CV4
+    reviewer: human
+    priority: 100
+    label: AI钉无第二证据
+    hint: 夹注半格只有 AI 级钉、没有第二个独立证据（用户 12-10「C 全放开」口径），退待审，请人看图定字
+    ui: pick
+    detect: doubt ai_pin_alone（CV4 写；evidence.ai_pin_alone、pin_basis 供审页显示）
+    legacy: {}
+    next: "网站人审：看图定字"
   machine_changed:
     code: X03
     category: review
