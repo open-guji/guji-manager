@@ -1526,6 +1526,27 @@ def _remember_loaded_manager() -> None:
         _LOADED_MANAGER_TREE = _tree_of("HEAD")
 
 
+def _fetch_release(env: dict) -> None:
+    """把最新正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
+
+    12-22：manager v0.8.73 合 main 到打 tag 之间，执行机跟 main 的 HEAD 不在任何 tag 上，cv 的 ensure_manager.sh 里
+    `git describe --exact-match` 退出 128（四台准备「cv」段失败）。现在只认已打的正式 tag，发版合并到打 tag 的空档里
+    执行机停在上一版。显式取这个 tag（种子仓平时不跟着拉 tag，本机最新 tag 常停在很旧的版本）。
+    失败抛 CalledProcessError／OSError，由调用方当作拉不到。"""
+    r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "ls-remote", "--tags", "origin", "refs/tags/v*"],
+                       capture_output=True, text=True, timeout=120, env=env, check=True)
+    best, best_key = None, ()
+    for ln in r.stdout.splitlines():
+        m = re.search(r"refs/tags/(v(\d+)\.(\d+)\.(\d+))$", ln.strip())
+        if m:
+            key = tuple(int(x) for x in m.groups()[1:])
+            if key > best_key:
+                best, best_key = m.group(1), key
+    ref = f"refs/tags/{best}" if best else "main"
+    subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", ref],
+                   capture_output=True, timeout=120, env=env, check=True)
+
+
 def _manager_outdated() -> bool:
     """本进程载入的 manager 代码落后 origin/main 没有（ensure_manager 可编辑安装的那份；别的装法如开发机检出、wheel 不管）。
 
@@ -1534,8 +1555,7 @@ def _manager_outdated() -> bool:
         return False
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "main"],
-                       capture_output=True, timeout=120, env=env, check=True)
+        _fetch_release(env)
     except (OSError, subprocess.SubprocessError):
         return False
     cur = _LOADED_MANAGER_TREE or _tree_of("HEAD")
@@ -1570,8 +1590,7 @@ def _refresh_manager() -> bool:
         return True
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "main"],
-                       capture_output=True, timeout=120, env=env, check=True)
+        _fetch_release(env)
         r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "checkout", "-q", "--detach", "FETCH_HEAD"],
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:

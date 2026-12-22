@@ -2,6 +2,10 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.74] - 2026-12-22
+
+> 发版说明（GM2）：PATCH 热修，只带自更新跟正式 tag 一项（从 v0.8.73 切）。发版规矩：合 main 后立刻打 tag；tag 读回前不把新版本号当最低版本告诉 Ops。
+
 ## [0.8.73] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。执行机拉决定失败按失败算；开跑前核对本机人裁行数不少于中心库；land-web 落 1.x 册前核人裁账；load_human 读三位册段人裁。
@@ -12,6 +16,7 @@
 - PATCH（12-22，GM2，#30289）：①执行机（runner 的环境带 `GUJI_DECISIONS_STRICT=1`，单上可覆盖）上 `guji db pull` 拉决定（text_decision→decisions/）失败按**失败**算，退出码非 0，准备段失败、单子退回重排；其它场合仍只警告；②开跑前核对：本机 `decisions/<册>.jsonl` 的人裁行数少于中心库该册的（只漏一部分，「读 0 条」闸挡不住），先 `guji decision pull <ws> --full` 整刷再记环境类失败退回重排；问不到中心库只警告不拦。
 - 修：land-web 落 1.x 册前核人裁账（12-22）：补拉决定表后，守卫读到的人裁格数与中心库该册定字人裁格数对比，读不到、中心库有人而读到 0、读到不足 40%、读到的多数中心库没有，一律 guard-stop，报册号与两边条数；每次落 1.x 都打印两边条数；加测试。1.x 放行名单（workflow LAND_WEB_ALLOW_1X）仍暂空，待 ZM 01 册票验证后放开。
 - 修：`swap.booktext.load_human` 同时读两位册段（`01:…`）和三位册段（`001:…`，12-13 起会员确认的网站票）的人裁，同格不同字取时间新的；此前只读两位，会漏掉网站确认的人裁（殿本 01 册 88:6:6b 務）。land-web 1.x 放行名单已放开（守卫在）。
+- PATCH（12-22，GM2，#30289/#30330 等执行机准备「cv」段退出码 128）：执行机自更新（`_manager_outdated`／`_refresh_manager`）改跟**最新正式 tag**（vX.Y.Z，不含 rc；远端一个都没有才退回 main），并显式取该 tag。根因：v0.8.73 合 main 与打 tag 间有空档，种子仓 HEAD 在 main、不在任何 tag 上，cv `ensure_manager.sh` 的 `git describe --exact-match` 退出 128，`set -e` 整个准备脚本退出（cv ae473549 已加兜底与测试）。**发版规矩：合 main 后立刻打 tag，中间不插别的事；tag 读回（ls-remote）之前，不把新版本号告诉 Ops 当最低版本。**
 
 ## [0.8.72] - 2026-12-22
 
