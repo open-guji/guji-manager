@@ -381,6 +381,7 @@ def cmd_apply(a) -> int:
     from .feedback import majority
     if not a.batch:
         raise SystemExit("✗ apply 要 --batch（如 R-<书>-near-wenyi-<月日>）")
+    a.book_name = a.book_name or a.bookid          # 给了书 id 就认书名（carve_pairs_env 按 WENYI_BOOK_NAMES 映射），免得没传 --book-name 时书名 TSV 不读
     if not a.cv:
         raise SystemExit("✗ apply 要 --cv <cv 仓>（读 v2.json 里的异体型组，异体对不判字）")
     d = Path(a.dir)
