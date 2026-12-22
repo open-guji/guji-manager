@@ -237,3 +237,25 @@ def test_readback_accepts_canon_char(tmp_path):
 def test_variant_tie_is_skipped_reason():
     from guji_manager import near_wenyi as N
     assert "variant_tie".startswith(N.SKIP_REASONS) and "variant_tie_x".startswith(N.SKIP_REASONS)
+
+
+# 真实 /api/pending 卡片：variant_tie 归进 pending_reason=variant_pair，iron_near_pair 归进 near_form_guard，原码不会出现；
+# 只有 cards.py 带出的 variant_tie／iron_near_pair 键（evidence 标记）能认出（复审 12-22）
+def test_classify_blocks_by_evidence_flags_not_raw_reason():
+    doc = {"cells": [{**_cell("1:1:1", reason="variant_pair"), "variant_tie": {"char": "夫", "lib_top": "失", "gap": 0.01}},
+                     {**_cell("1:1:2", reason="near_form_guard"), "iron_near_pair": {"partner": "失", "gap": 0.0, "ref": "失"}},
+                     _cell("1:1:3", reason="near_form_guard"),          # 无标记的 near_form_guard 照常送判
+                     {**_cell("1:1:4", reason="near_form_guard"), "evidence": {"demoted_from": {"by": "iron_near_pair"}}}]}
+    cells, stat = N.classify("01", doc, V2)
+    assert [c["cell"] for c in cells] == ["01:1:1:3"]
+    assert any("variant_tie标记" in k for k in stat) and any("iron_near_pair标记" in k for k in stat)
+
+
+def test_majority_plan_skips_hold_flag_rows_and_gate_rejects():
+    from types import SimpleNamespace as NS
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.release_write_guard import check_event
+    e = NS(target=NS(key="01:1:1:1", book="01", anchor={}), payload={"v": "confirm", "level": "ai", "shape": "夫", "cand": "夫失", "hold_flag": "iron_near_pair"})
+    assert "iron_near_pair" in (check_event(e, norm=CharNorm({})) or "")
+    e.payload.pop("hold_flag")
+    assert check_event(e, norm=CharNorm({})) is None

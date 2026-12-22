@@ -57,6 +57,8 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     fields = {x for x in (p.get("cand") or "") if x} | {x for x in (p.get("machine"), p.get("ref")) if x}
     wrote = ch
     # ⓪ 待审原因：variant_tie（异体两可）、iron_near_pair（cv 铁近对）不凭上下文放（near_form_guard 只收紧，不拦）
+    if p.get("hold_flag"):        # 真实卡片的 variant_tie／iron_near_pair 是 evidence 标记，扫描时转成 hold_flag 带进来（pending_reason 里只有归类后的名字）
+        return f"带 {p['hold_flag']} 标记：按口径不能凭上下文放行，留人审"
     pr = str(p.get("pending_reason") or "")
     if pr.startswith(NO_RELEASE_REASONS):
         return f"待审原因 {pr}：按口径不能凭上下文放行，留人审"

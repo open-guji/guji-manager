@@ -145,7 +145,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                 and (not a.require_machine or x["char"] == c.get("machine")))
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
-                         pending_reason=c.get("reason") or c.get("pending_reason") or ""))
+                         pending_reason=c.get("reason") or c.get("pending_reason") or "", hold_flag=c.get("hold_flag") or ""))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
     print(f"过闸 {len(ok)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}；"
@@ -159,7 +159,7 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
     from .codepoint_canon import canon_release
     payload = {"v": "confirm", "shape": canon_release(r["ai"], norm, level="ai") or r["ai"], "level": "ai", "by": by, "channel": "llm", "u": r["u"],
                "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + note_extra}
-    payload.update({k: r[k] for k in ("machine", "ref", "cand") if r.get(k)})
+    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag") if r.get(k)})
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
     return payload

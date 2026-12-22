@@ -63,6 +63,19 @@ def _lib_top(c: dict) -> list[str]:
     return [x["c"] if isinstance(x, dict) else x[0] for x in (c.get("lib_top") or [])]
 
 
+def hold_flag_of(c: dict) -> str:
+    """卡片上 cv 异体平票／铁形近对降级的 evidence 标记（cards.py 带出 variant_tie／iron_near_pair 键；也认 evidence 里和 pending_reason 原码）。
+    命中＝硬拦，不送判；返回标记名，没有返回空。near_form_guard 整类不拦，只拦带这两个标记的格。"""
+    ev = c.get("evidence") if isinstance(c.get("evidence"), dict) else {}
+    for k in ("variant_tie", "iron_near_pair"):
+        if c.get(k) or ev.get(k) or str(c.get("pending_reason") or "").startswith(k):
+            return k
+    d = c.get("demoted_from") or ev.get("demoted_from")
+    if isinstance(d, dict) and d.get("by") == "iron_near_pair":
+        return "iron_near_pair"
+    return ""
+
+
 def _variant_pairs_of(v2: dict) -> set:
     import itertools
     return {frozenset(p) for g in v2.values() if g.get("type") == "variant" for p in itertools.combinations(g["chars"], 2)}
@@ -88,6 +101,10 @@ def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Cou
         lt = _lib_top(c)
         rec = {"vol": vol, "cell": f"{vol}:{c['cell']}", "u": c["u"], "machine": lt[0] if lt else "", "ref": c.get("refc") or "",
                "cur": "", "reason": r, "ai": "", "lt": lt}
+        flag = hold_flag_of(c)       # 真实卡片只带 evidence 标记（网站把原码归进 variant_pair／near_form_guard，原码不会出现在 pending_reason）
+        if flag:
+            stat[f"带{flag}标记（硬拦，不送判）"] += 1
+            continue
         if lt and rec["ref"] and frozenset((lt[0], rec["ref"])) in vpairs:
             stat["库首位与整理本互为异体形（单列，不当文意判同，不送判）"] += 1
             continue
