@@ -30,13 +30,15 @@ def merge_cands(store: ItemStore, cards: list[dict], *, by: str, why: str = WHY,
 
     `stamps`／`us_now`（2026-12-22，page_sha）：{格号: 这次现算候选那一刻的页状态戳}、{格号: 现行账里这一格的 u}。给了才动戳：
     条目**已经有** `page_sha`（旧卡不补戳）、且新戳不同时，只在条目有 u 且＝现行账里这格的 u（确认还是同一格）才把条目顶层
-    `page_sha` 换成新戳（戳要和读者看到的图一致）；确认不了的不刷，格号进返回的 `戳未刷`（列表）。"""
+    `page_sha` 换成新戳（戳要和读者看到的图一致）；确认不了的不刷，格号进返回的 `戳未刷`（列表）；但本轮给这格追加了候选（候选已按新状态现算）而新戳给不出／对不上同一格时，
+    旧戳配新候选不对，把条目 `page_sha` 清成 None，格号进 `戳已清`（GM2 12-22；不给 stamps 的老调用只有「追加了候选」才会清）。"""
     by_cell: dict[str, dict] = {}
     for c in cards:
         cid = str(c.get("id") or "")
         if cid:
             by_cell[norm_cell(cid)] = c
     n = {"open": 0, "追加": 0, "已有": 0, "无卡": 0, "无候选": 0, "记原因": 0, "u 不符": 0}
+    touched: set[str] = set()                   # 本轮改了候选的条目 id
     for r in store.by_state("open"):
         n["open"] += 1
         c = by_cell.get(norm_cell(r["cell"]))
@@ -57,6 +59,7 @@ def merge_cands(store: ItemStore, cards: list[dict], *, by: str, why: str = WHY,
                 n["已有"] += 1
             else:
                 store.set_fields(r["id"], {"cands": cands}, by=by, why=why, op=OP)
+                touched.add(r["id"])
                 n["记原因"] += 1
             continue
         if not cands or not cands.get("list"):
@@ -66,19 +69,29 @@ def merge_cands(store: ItemStore, cards: list[dict], *, by: str, why: str = WHY,
             n["已有"] += 1
             continue
         store.set_fields(r["id"], {"cands": cands}, by=by, why=why, op=OP)
+        touched.add(r["id"])
         n["追加"] += 1
-    if stamps:
+    if stamps is not None or touched:
         n["戳刷新"] = 0
         n["戳未刷"] = []
-        for r in list(store.by_state("open")):
+        n["戳已清"] = []
+        for r0 in list(store.by_state("open")):
+            r = store.items[r0["id"]]               # 取最新版（上面追加候选后 ver 已变）
+            if not r.get("page_sha"):
+                continue                            # 旧卡不补戳
             cell = norm_cell(r["cell"])
-            new = stamps.get(cell) or stamps.get(r["cell"])
-            if not r.get("page_sha") or not new or r["page_sha"] == new:
+            new = (stamps or {}).get(cell) or (stamps or {}).get(r["cell"])
+            if new == r["page_sha"]:
                 continue
             u_now = (us_now or {}).get(cell, (us_now or {}).get(r["cell"]))
-            if r.get("u") is not None and u_now is not None and int(r["u"]) == int(u_now):
+            same_cell = r.get("u") is not None and u_now is not None and int(r["u"]) == int(u_now)
+            if new and same_cell:
                 store.put(r, op="stamp", by=by, why="页状态戳换成这次出卡的（同一格，u 对得上）", page_sha=new)
                 n["戳刷新"] += 1
-            else:
+            elif r["id"] in touched:
+                # 候选已按这次的状态现算追加了，戳却给不出新的／确认不了是同一格：旧戳配新候选，清掉
+                store.put(r, op="stamp", by=by, why="候选已重算但给不出新戳或对不上同一格：清掉旧页状态戳", page_sha=None)
+                n["戳已清"].append(r["cell"])
+            elif new:
                 n["戳未刷"].append(r["cell"])
     return n
