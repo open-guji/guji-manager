@@ -58,7 +58,8 @@ def test_uncertain_small_n(tmp_path):
     ev = CH.evaluate(CH.scan_vol(v)["metrics"])
     assert ev.pop("ZERO_CELL_PAGES") == "MISSING" and set(ev.values()) == {"UNCERTAIN"}      # 没有闸文件 → 缺失
     lines = CH.metric_lines("bk", "03", CH.scan_vol(v), "2026-12-22T00:00:00Z")
-    assert all(x["quality"] == "UNCERTAIN" and x["tag"].startswith("BOOK.bk.03.CUT.") for x in lines)
+    assert all(x["quality"] in ("UNCERTAIN", "MISSING") and x["tag"].startswith("BOOK.bk.03.CUT.") for x in lines)
+    assert all(x["value"] is None for x in lines if x["quality"] == "MISSING")
 
 
 def test_flip_thin_cell_shift_caught_at_085_not_075(tmp_path):
