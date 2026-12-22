@@ -138,3 +138,14 @@ def test_page_map_not_off_means_table_unread_so_no_check(env, monkeypatch):
         ("组 wenyuange@25", {"params": {"row_segment": {"page_map": "pins", "page_map_pins": "page_pins.jsonl"}}}),
         ("册 yaml", {"params": {"row_segment": {"layout_prior": "corpus/daizhige/layout_slots.jsonl"}}})], raising=False)
     assert L.check_book("23", ws) == ([], [])                         # page_map=pins：表不读，不查
+
+
+def test_old_cv_without_new_names_skips_stale_listing(env, monkeypatch):
+    """装的 cv 没有 shifted_pin_rows／daizhige_load_records 登记（旧 cv）：老表补查跳过，只给警告，不报错挡交单。"""
+    ws, cd = env
+    p = cd / "page_pins.jsonl"
+    p.write_text(json.dumps({"book": "23", "page": 5, "head": "0250-0008 250-2a h0", "row_offset": 1}) + "\n", encoding="utf-8")
+    monkeypatch.setitem(CV._FALLBACK, "row_segment_pagemap_mod", ("steps.no_such_module_in_old_cv", None))
+    problems, warns = L.check_book("23", ws)
+    assert problems == []
+    assert not any("读不了" in w or "没做成" in w for w in warns), warns
