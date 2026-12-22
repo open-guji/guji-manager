@@ -278,6 +278,15 @@ def bump(conn, job_id: int, priority: int, by: str) -> bool:
 
 
 @_routed
+def set_manager_min(conn, job_id: int, ver: str, n: int, by: str) -> bool:
+    """改排队单的最低 manager 版本（只有 D1 路径）。"""
+    if _d1(conn):
+        from . import store_d1
+        return store_d1.set_manager_min(conn, job_id, ver, n, by)
+    raise SystemExit("任务库已在 D1，旧 Postgres 路径不支持改最低版本")
+
+
+@_routed
 def retry(conn, job_id: int, by: str) -> bool:
     """失败／blocked／取消的单重新排队（同一条，attempts 清零）。"""
     with conn.transaction():
