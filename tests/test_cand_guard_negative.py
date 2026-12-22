@@ -191,7 +191,7 @@ def test_trad_simp_fold_only_for_candidate_check(monkeypatch):
 # ── near-wenyi「三路全同」走 wenyi_batch.finish 的整条路径（CV4 审出：自拼 payload 不带候选，闸空转）──
 def _finish_event(r):
     from guji_manager.wenyi_batch import confirm_payload
-    p = confirm_payload(r, CharNorm({}), "claude-x")
+    p = confirm_payload({"L": "前文前文", "R": "后文后文", **r}, CharNorm({}), "claude-x")
     return NS(target=NS(key=r["cell"], book=r["vol"], anchor={"u": r["u"]}), payload=p)
 
 
@@ -255,3 +255,20 @@ def test_variant_block_still_catches_machine_or_ref_and_short_cand():
     assert "互为异体" in (check_event(ev("a:1:1:1", "刺", cand=LONG, machine="㓨", ref="刺"), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")
     assert "互为异体" in (check_event(ev("a:1:1:2", "吕", cand="吕呂", machine="呂", ref=""), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")
     assert "互为异体" in (check_event(ev("a:1:1:3", "吕", cand=LONG, machine="呂", ref="吕"), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")
+
+
+# QTW 12-22 真例：086:21:9:4a（夹注格，全唐文书文格号不带 a／b，按格号取空上下文）三票只凭先验投「已」被放行，应为「紀」
+def test_real_case_086_21_9_4a_empty_context_refused():
+    e = _finish_event(dict(vol="086", cell="086:21:9:4a", u=4185, ai="已", machine="紀", ref="紀", cand="已己巳", L="", R=""))
+    ok, bad = guard([e], norm=CharNorm({}), exempt=NO_EXEMPT)
+    assert not ok and "上下文" in bad[0][1]
+
+
+def test_majority_event_without_context_refused_and_with_context_passes():
+    from guji_manager.feedback import majority as M
+    row = {"book": "086", "cell": "086:21:9:4a", "u": 4185, "group": "jys", "cand": "已己巳", "machine": "已", "ref": "已", "ctx": {"left": "", "right": ""}}
+    ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True)
+    assert "上下文" in (check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) or "")
+    row["ctx"] = {"left": "暴者言", "right": "困久得申"}
+    ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True)
+    assert check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) is None

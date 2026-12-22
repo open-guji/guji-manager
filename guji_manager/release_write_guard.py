@@ -62,6 +62,13 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     pr = str(p.get("pending_reason") or "")
     if pr.startswith(NO_RELEASE_REASONS):
         return f"待审原因 {pr}：按口径不能凭上下文放行，留人审"
+    # ⓪'' 文意放行（wenyi_*）必须带非空上下文：空上下文下三票只凭先验投票也会「一致」（QTW 12-22，086:21:9:4a 应为紀却放了已）
+    if str(p.get("basis") or "").startswith("wenyi"):
+        from .ctx_window import MIN_CTX
+        cx = p.get("ctx") or {}
+        n = sum(1 for ch in (str(cx.get("L") or "") + str(cx.get("R") or "")) if ch not in "□〓▣")
+        if n < MIN_CTX:
+            return f"文意放行没带足够上下文（左右合计 {n} 字 < {MIN_CTX}），不能放，退回待审"
     # ⓪' 三项候选全缺：候选核对、刻形、异体、须看图全空转 → 拒写（-nochar、ref_gap 等本来就可能没有候选的正常写入用 basis／no_cand_ok 豁免）
     if not fields and not (p.get("no_cand_ok") or str(p.get("basis") or "") in NO_CAND_OK_BASIS or "ref_gap" in str(p.get("basis") or "")):
         return "事件缺 machine／ref／cand，候选与硬拦核不了，拒写（确属无候选的写入请带 no_cand_ok）"

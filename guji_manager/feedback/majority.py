@@ -273,7 +273,9 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
         payload = {"v": "confirm", "shape": ch, "level": "ai", "by": "AI文意多数放行", "channel": "llm", "u": u,
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
                    "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
-    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})     # 12-22：带上机器首选／整理本／候选，事后回查刻形、异体形不用再猜（GM3 要求评估，加性字段）
+    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})
+    c0 = row.get("ctx") or {}
+    payload["ctx"] = {"L": c0.get("left") or "", "R": c0.get("right") or ""}        # 判时的前后文：事后可查，闸拒空上下文放行     # 12-22：带上机器首选／整理本／候选，事后回查刻形、异体形不用再猜（GM3 要求评估，加性字段）
     tgt = EventTarget(step=STEP, unit="cell", key=row["cell"], book=book, anchor=anchor)
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 
@@ -428,6 +430,12 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             skipped.append((r, "同一格重复"))
             continue
         seen.add(ident)
+        if "ctx" in r:       # 带了上下文的行：空／太少不投票不放（QTW 12-22，夹注格按格号取空上下文）；没带 ctx 键的旧行不在此拦（写入闸另核）
+            from ..ctx_window import MIN_CTX
+            _c = r.get("ctx") or {}
+            if sum(1 for ch in (str(_c.get("left") or "") + str(_c.get("right") or "")) if ch not in "□〓▣") < MIN_CTX:
+                skipped.append((r, f"上下文为空或太少（<{MIN_CTX} 字），不放，退回待审"))
+                continue
         if r.get("hold_flag"):
             skipped.append((r, f"带 {r['hold_flag']} 标记（异体平票／铁形近对），按口径不凭上下文放"))
             continue
