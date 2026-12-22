@@ -224,7 +224,7 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
     iou 缺省 0.85：脉经 1:53:10 事故框与金标 IoU＝0.76，0.75 线抓不住（报告 §发现 6）。"""
     O, N = load_pages(old_dir), load_pages(new_dir)
     rows, S = [], dict(pages=0, cols=0, cells=0, flip_cells=0, flip_cols=0, new_nocols_pages=0,
-                       new_err_cols=0, new_tall_cols=0, count_changed_cols=0, char_lost=0, char_gain=0)
+                       new_err_cols=0, new_tall_cols=0, new_short_cols=0, count_changed_cols=0, char_lost=0, char_gain=0)
     for p in sorted(set(O) & set(N)):
         if pages and p not in pages:
             continue
@@ -263,11 +263,20 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
             if (a.get("cells") and not b.get("cells")) or (not a.get("error") and b.get("error")):
                 tags.append("NEW_ERR")
                 S["new_err_cols"] += 1
-            ta = sum(1 for x in a.get("cells", []) if (x["y1"] - x["y0"]) > TALL * P)
-            tb = sum(1 for x in b.get("cells", []) if (x["y1"] - x["y0"]) > TALL * P)
-            if tb and not ta:
-                tags.append("NEW_TALL")
+            # 逐格：某格由「不高」变成 >1.35P、或由「不矮」变成 <0.70P（脉经 1:53:10：格 2 变 1.64P、格 3 变 0.43P）
+            nt = ns = 0
+            for key in set(ma) & set(mb):
+                if ma[key].get("kind") == "blank" or mb[key].get("kind") == "blank":
+                    continue
+                ha, hb = (ma[key]["y1"] - ma[key]["y0"]) / P, (mb[key]["y1"] - mb[key]["y0"]) / P
+                nt += 1 if (hb > TALL and ha <= TALL) else 0
+                ns += 1 if (hb < SHORT and ha >= SHORT) else 0
+            if nt:
+                tags.append(f"NEW_TALL×{nt}")
                 S["new_tall_cols"] += 1
+            if ns:
+                tags.append(f"NEW_SHORT×{ns}")
+                S["new_short_cols"] += 1
             if tags:
                 S["flip_cols"] += 1
                 rows.append({"page": p, "col": k, "tags": tags, "n_old": ca, "n_new": cb,

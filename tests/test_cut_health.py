@@ -109,3 +109,18 @@ def test_missing_is_not_zero(tmp_path):
     assert sc2["metrics"]["PAGE_P_FLOOR"] == 0
     assert CH.evaluate(sc2["metrics"])["ZERO_CELL_PAGES"] == "MISSING"
     assert CH.missing_line("bk", "05", "t", "x")["quality"] == "MISSING"
+
+
+def test_flip_new_tall_and_short_cells_even_if_column_already_has_tall(tmp_path):
+    """脉经 1:53:10：该列本来就有一个 1.38P 的高格，格 2 又被吃成 1.64P、格 3 变 0.43P——列级「有无高格」看不出，逐格要抓到。"""
+    oldc = _col(10, n=12, P=155.0)
+    oldc["cells"][6] = _cell(7, 1000, 1000 + 214)                  # 已有的高格 1.38P
+    newc = _col(10, n=12, P=155.0)
+    newc["cells"][6] = _cell(7, 1000, 1000 + 214)
+    newc["cells"][1] = _cell(2, 155, 155 + 254)                   # 格 2：1.0P → 1.64P
+    newc["cells"][2] = _cell(3, 155 + 254, 155 + 254 + 66)        # 格 3：1.0P → 0.43P
+    old = _vol(tmp_path, "o", [(53, [oldc], 155.0)])
+    new = _vol(tmp_path, "n", [(53, [newc], 155.0)])
+    r = CH.flip_vol(old, new)
+    tags = r["rows"][0]["tags"]
+    assert any(t.startswith("NEW_TALL") for t in tags) and any(t.startswith("NEW_SHORT") for t in tags)
