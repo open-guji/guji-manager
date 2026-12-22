@@ -1,1 +1,0 @@
-- 发号下限同时取 book-text 的 dev 和 main（GM2，Book 12-22 核发号代码）：本机没有 book-text 仓、从 GitHub raw 取书文时，原来只看 main，dev 上已发出但还没合进 main 的号会被再发一次（12-22 汉书 31／后汉书 04 撤回换包的 17 格就是这样撞的）。现在另取同一章 dev 分支的 u_max／最大 u／u_retired，发号下限取两边最大；dev 取不到（网络失败不退缓存）抛 `BookTextUnreadable` 停下，不悄悄只用一边或只用账。本机有仓的不变。
