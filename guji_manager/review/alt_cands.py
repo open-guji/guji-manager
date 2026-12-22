@@ -191,6 +191,25 @@ def simp_scope() -> tuple[str | None, str | None]:
     return _SCOPE[w]
 
 
+_CFG: dict[str, str | None] = {}
+
+
+def _simp_kw(S) -> dict:
+    """传给 cv 过滤的书仓配置目录（读本书码位表 codepoints.yaml 的目标字，不当简体过滤；CV4/协调者 12-22）。
+    cv 没有 `codepoint_targets`（<714f03294）就不传。"""
+    if not hasattr(S, "codepoint_targets"):
+        return {}
+    w = os.environ.get("GUJI_WORKSPACE") or ""
+    if w not in _CFG:
+        try:
+            from open_guji_cv.core.workspace import ws_config_dir
+            d = ws_config_dir(Path(w)) if w else ws_config_dir()
+            _CFG[w] = str(d) if d is not None else None
+        except Exception:  # noqa: BLE001
+            _CFG[w] = None
+    return {"config_dir": _CFG[w]} if _CFG[w] else {}
+
+
 def _strong_mod():
     """cv `hanzi.strong_simp`（≥88e9931d0）；旧 cv 没有、或字表缺 → None，并告警一次（照旧出候选，不过滤）。"""
     try:
@@ -330,7 +349,7 @@ def scrub_pool(pool: dict[str, dict], book: str | None = None, keep: Iterable[st
     if S is None:
         return pool
     bid, db = simp_scope()
-    return S.scrub_pool(pool, bid, keep=frozenset(keep), glyph_db=db)
+    return S.scrub_pool(pool, bid, keep=frozenset(keep), glyph_db=db, **_simp_kw(S))
 
 
 def scrub_alt(alt: list[dict], book: str | None = None, keep: Iterable[str] = ()) -> list[dict]:
@@ -339,7 +358,7 @@ def scrub_alt(alt: list[dict], book: str | None = None, keep: Iterable[str] = ()
     if S is None:
         return alt
     bid, db = simp_scope()
-    return S.scrub_alt(alt, bid, keep=frozenset(keep), glyph_db=db)
+    return S.scrub_alt(alt, bid, keep=frozenset(keep), glyph_db=db, **_simp_kw(S))
 
 
 def _with_symbols(q, pivots: list[str], bank, zi, k: int, book: str | None = None, keep: Iterable[str] = ()) -> list[dict]:

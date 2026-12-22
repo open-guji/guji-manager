@@ -218,3 +218,20 @@ def test_filter_off_reads_no_votes(monkeypatch, capsys):
     monkeypatch.setenv("GUJI_STRONG_SIMP_FILTER", "off")
     from guji_manager.review.alt_cands import filter_on
     assert filter_on() is False
+
+
+def test_scrub_passes_codepoint_config_dir(monkeypatch, tmp_path):
+    """manager 把书仓配置目录传给 cv：本书码位表目标字（全唐文 侶→侣）不当简体过滤。"""
+    from guji_manager.review import alt_cands as AC
+    (tmp_path / "codepoints.yaml").write_text("codepoints:\n  侶: 侣\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_STRONG_SIMP_FILTER", "on")
+    monkeypatch.setattr(AC, "simp_scope", lambda: ("995ejelvk0x", None))
+    monkeypatch.setitem(AC._CFG, "", str(tmp_path))
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    S = AC._strong_mod()
+    if S is None or not hasattr(S, "codepoint_targets"):
+        import pytest
+        pytest.skip("cv 太旧")
+    assert [a["c"] for a in AC.scrub_alt([{"c": "侣", "s": 1.0}])] == ["侣"]
+    monkeypatch.setitem(AC._CFG, "", None)
+    assert [a["c"] for a in AC.scrub_alt([{"c": "侣", "s": 1.0}])] == ["侶"]
