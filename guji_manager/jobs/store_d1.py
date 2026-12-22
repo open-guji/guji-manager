@@ -424,7 +424,7 @@ LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS))
 
 
 def _local_free_gb() -> float:
-    """本机家目录所在盘现有空闲 GB（领单闸比 spec.disk_min_gb 用）；量不出就当无限，不拦。"""
+    """本机家目录所在盘现有空闲 GiB（=字节/2^30；名字里的「gb」都是这个口径，机器表 disk_free_gb、单上 disk_min_gb、本闸一致；领单闸比 spec.disk_min_gb 用）；量不出就当无限，不拦。"""
     try:
         import shutil
         return shutil.disk_usage(os.path.expanduser("~")).free / 2**30

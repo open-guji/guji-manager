@@ -361,7 +361,7 @@ def normalize(raw: dict, *, resolve=None) -> dict:
         try:
             s["disk_min_gb"] = float(s["disk_min_gb"])
         except (TypeError, ValueError):
-            raise SpecError(f"disk_min_gb 要写数字（GB）：{s['disk_min_gb']!r}")
+            raise SpecError(f"disk_min_gb 要写数字（GiB＝2^30 字节，与 machine.disk_free_gb、领单闸同一口径）：{s['disk_min_gb']!r}")
     s.pop("manager_min_n", None)              # 由 manager_min 推，不收手填
     s.pop("manager_max_n", None)              # 由 manager_pin 推
     if s.get("manager_pin"):                  # 钉死执行方 manager 版本：只有恰好这一版的执行方才领（下限、上限都是它）
