@@ -1,0 +1,1 @@
+- 修（12-22，CV2）：`CUT.UNCOVERED_INK_COLS` 不再含切字兜底判成版心的列（`banxin_by_cut`，另计 `CUT.BANXIN_BY_CUT_COLS`）：三国志版心「欽定四庫全書」列墨浓，12 个命中多半是版心，会冲掉真漏列信号。

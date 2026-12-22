@@ -312,11 +312,14 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{name}", "value": value, "n": n, "window": "vol", "unit": "count",
                 "quality": q, "src": src, "detail": detail}
 
+    body_unc = [x for x in res["uncovered_cols"] if x["原因"] != "banxin_by_cut"]
+
     def keys(rows, cap=20):
         return {"cols": [f"{x['页']}:{x['列']}" for x in rows[:cap]], "reasons": sorted({x["原因"] for x in rows})}
 
     return [
-        line("UNCOVERED_INK_COLS", len(res["uncovered_cols"]), keys(res["uncovered_cols"]), True),
+        # 切字兜底判成版心的列（banxin_by_cut）单独计在 BANXIN_BY_CUT_COLS：三国志版心「欽定四庫全書」列墨很浓，混进来会冲掉真漏列的信号
+        line("UNCOVERED_INK_COLS", len(body_unc), keys(body_unc), True),
         line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, True),
         line("INTERIOR_ZERO_COLS", len(res["interior_zero_cols"]), keys(res["interior_zero_cols"])),
         line("BANXIN_BY_CUT_COLS", len(res["banxin_by_cut"]), keys(res["banxin_by_cut"]), True),
