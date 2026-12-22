@@ -28,7 +28,8 @@ from pathlib import Path
 
 API = "https://www.openguji.com/api/pending?book={book}&vol={vol}"
 #: 这些待审原因不是形近字问题（切分、缺字、符号、乱码、复查），不挑（同 majority_pipeline.SKIP_REASONS）
-SKIP_REASONS = ("seg_", "symbol_cell", "garble_gate", "manual_cells_remapped", "recheck", "ref_lacuna", "lib_missing", "occluded_no_ref")
+#: variant_tie＝cv v0.12.16 异体平票退待审：异体两可，按口径不能凭上下文放，当硬拦留人审（GM3 12-22，CV4 通知）
+SKIP_REASONS = ("seg_", "symbol_cell", "garble_gate", "manual_cells_remapped", "recheck", "ref_lacuna", "lib_missing", "occluded_no_ref", "variant_tie")
 USD_PER_CELL = 0.0037     # 12-22 实测：2,738 格三路文意盲判（Sonnet 子会话，含读写）约 10 美元
 BUDGET_USD = 30.0         # 单项 30 美元以内不用再问（用户 11-30）
 CHUNK = 250

@@ -230,3 +230,8 @@ def test_readback_accepts_canon_char(tmp_path):
     rows = [{"vol": "01", "cell": "01:1:1:1", "u": 1, "same": True, "ai": "候"}]
     assert N.readback_cells(rows, tmp_path)[1]["没落"] == 1                                    # 不给 canon：放行字候≠现字𠋫
     assert N.readback_cells(rows, tmp_path, lambda ch, vol: "𠋫")[1]["已落"] == 1                # 给 canon（本书码位表候→𠋫）：算已落
+
+
+def test_variant_tie_is_skipped_reason():
+    from guji_manager import near_wenyi as N
+    assert "variant_tie".startswith(N.SKIP_REASONS) and "variant_tie_x".startswith(N.SKIP_REASONS)
