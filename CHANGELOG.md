@@ -19,6 +19,11 @@
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
 
+## [0.8.61] - 2026-12-22
+
+> 发版说明（GM2）：PATCH。guji text cluster 缺省不按机器首选字分组（QTW 79 格 23 簇与手工聚类一致）。
+- PATCH（12-22，GM2，QTW 来信）：`guji text cluster` 缺省改为不按机器首选字分组、全部格一起聚类（机器会整类认错，分组会拆开同一真字）；原分组做法加 `--by-head`，`--all-in-one` 留作兼容。QTW 79 格：23 簇，与 QTW 手工聚类逐簇一致（原分组做法 37 簇）；簇内格机器字不同的 7 簇照样能出 char_card 页（`build --need-click` 23 卡）。
+
 ## [0.8.60] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。少见字头待审新流程固化（char_card --need-click、按字图簇成卡、guji text cluster，QTW 12-21）；db pull --force 增量还原，省同册小单重复拉库。

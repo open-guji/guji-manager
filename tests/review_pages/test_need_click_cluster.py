@@ -106,3 +106,8 @@ def test_rank_lib_margin_and_human():
 def test_text_cluster_registered():
     out = subprocess.run([sys.executable, "-m", "guji_manager.text_cluster", "-h"], capture_output=True, text=True)
     assert out.returncode == 0 and "每簇一卡" in out.stdout
+
+
+def test_text_cluster_default_is_all_in_one():
+    out = subprocess.run([sys.executable, "-m", "guji_manager.text_cluster", "-h"], capture_output=True, text=True).stdout
+    assert "--by-head" in out and "缺省不分组" in out
