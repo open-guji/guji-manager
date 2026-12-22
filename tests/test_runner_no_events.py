@@ -367,3 +367,20 @@ def test_verify_decisions_complete_after_full_pull_ok(tmp_path):
     j.guji = full_pull
     j._central_human_all = lambda book: 5
     j._verify_decisions_complete()                                   # 整刷后 5≥5：不拦
+
+
+def test_res_sample_peaks_and_warn_rate_limited(tmp_path, monkeypatch):
+    """心跳每拍采资源：记最低可用内存／最高 cgroup 内存／最低盘余，低于阈值写 warn，10 分钟内不重复（12-22 脉经 6 #30810 整机重启查不出原因）。"""
+    j = _job(tmp_path)
+    seq = iter([{"mem_avail_mb": 9000, "disk_free_gb": 20.0, "cg_mem_mb": 4000},
+                {"mem_avail_mb": 800, "disk_free_gb": 19.0, "cg_mem_mb": 11000},
+                {"mem_avail_mb": 700, "disk_free_gb": 18.0, "cg_mem_mb": 12000},
+                {"mem_avail_mb": 900, "disk_free_gb": 18.0, "cg_mem_mb": 9000}])
+    monkeypatch.setattr(R, "_resources", lambda: next(seq))
+    for _ in range(3):
+        j._res_sample()
+    assert j._res_peak == {"mem_avail_mb": 700, "disk_free_gb": 18.0, "cg_mem_mb": 12000}
+    warns = [m for m, kw in j.evs if kw.get("level") == "warn"]
+    assert len(warns) == 1 and "资源告警" in warns[0] and "800" in warns[0]
+    j._res_report()
+    assert "min_mem_avail_mb 700" in j.evs[-1][0]

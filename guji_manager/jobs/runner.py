@@ -273,10 +273,36 @@ class Job:
             return True
 
     # ── 心跳 ──
+    def _res_sample(self) -> None:
+        """每拍心跳读一次资源，记峰值（可用内存最低、cgroup 内存最高、盘余最低）；低于阈值写 warn（每 10 分钟最多一条）。
+        12-22 脉经 6 #30810 在派单机上整机重启、日志停在「进行中 27 分钟」查不出原因：原来每 3 拍才采一次，尖峰落在两次采样之间。"""
+        try:
+            d = _resources()
+        except Exception:  # noqa: BLE001 —— 只是观测
+            return
+        pk = self.__dict__.setdefault("_res_peak", {})
+        for k, f in (("mem_avail_mb", min), ("disk_free_gb", min), ("cg_mem_mb", max)):
+            if k in d:
+                pk[k] = f(pk[k], d[k]) if k in pk else d[k]
+        low = []
+        if "mem_avail_mb" in d and d["mem_avail_mb"] < RES_WARN_MEM_MB:
+            low.append(f"可用内存 {d['mem_avail_mb']} MB（低于 {RES_WARN_MEM_MB}）")
+        if "disk_free_gb" in d and d["disk_free_gb"] < RES_WARN_DISK_GB:
+            low.append(f"盘余 {d['disk_free_gb']} GB（低于 {RES_WARN_DISK_GB:g}）")
+        now = time.monotonic()
+        if low and now - self.__dict__.get("_res_warn_at", -1e9) > 600:
+            self._res_warn_at = now
+            self.ev("资源告警：" + "；".join(low) + f"；本单至今峰值 {pk}", level="warn", data={**d, "peak": dict(pk)})
+
     def _res_report(self) -> None:
         """记一条本机资源现状（盘剩余、可用内存、cgroup 内存用量／上限）进事件，失联后在任务库读得到最后一次值（12-16，Ops 要）。"""
         try:
             d = _resources()
+            pk = self.__dict__.get("_res_peak") or {}
+            if pk:
+                d = {**d, "min_mem_avail_mb": pk.get("mem_avail_mb"), "min_disk_free_gb": pk.get("disk_free_gb"),
+                     "peak_cg_mem_mb": pk.get("cg_mem_mb")}
+                d = {k: v for k, v in d.items() if v is not None}
             self.ev("资源 " + "，".join(f"{k} {v}" for k, v in d.items()), data=d)
         except Exception as e:  # noqa: BLE001 —— 只是观测
             self._w(f"[资源] 读取失败（忽略）：{e}")
@@ -293,6 +319,7 @@ class Job:
                          seen={"name": S.who(), "state": "busy", "job_id": self.id})   # 续租＋报到（D1 上一次请求）
                 if why != "lost":
                     BOARD.publish(db)
+                    self._res_sample()
                     if n == 1 or n % RES_EVERY == 0:
                         self._res_report()
                     # 派单机没有空闲轮询（work() 里的机器表心跳不跑），在跑单时顺手刷新机器表的磁盘／版本（本身每 10 分钟才发一次）
@@ -2589,6 +2616,8 @@ _CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data",
 _DOTCACHE = Path.home() / ".cache"
 
 
+RES_WARN_MEM_MB = int(os.environ.get("GUJI_JOBS_WARN_MEM_MB") or 1500)       # 可用内存低于它写资源告警
+RES_WARN_DISK_GB = float(os.environ.get("GUJI_JOBS_WARN_DISK_GB") or 3)      # 盘余低于它写资源告警
 RES_EVERY = int(os.environ.get("GUJI_JOBS_RES_EVERY") or 3)    # 每几拍心跳记一次资源事件
 
 
