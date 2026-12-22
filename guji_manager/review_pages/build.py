@@ -426,7 +426,9 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         stat = {"groups": len(gs), "pages": -(-len(gs) // pp),
                 "tiles": sum(len(r["tiles"]) for g in gs for r in g["rows"].values())}
     elif page_type in ("pair_whitelist", "seg_cause", "variant_compare", "class_pick"):
-        pp = per_page or 6
+        pp = per_page or (10 if page_type == "class_pick" else 6)      # class_pick 缺省：每页 10 组、小图（tile 118）、少滚动（用户 12-22 15:02 PST）
+        if page_type == "class_pick" and not tile:
+            tile = 118
         gs = [dict(g, tiles=[[t[0], embed(t[1]), *t[2:]] for t in g.get("tiles", [])],
                    **({"cells": [dict(c, img=embed(c.get("img"))) for c in g["cells"]]} if "cells" in g else {})) for g in items]
         data = {"book": book, "per_page": pp, "groups": gs, "options": list(pt.options), "hint": hint}
