@@ -1042,6 +1042,19 @@ def test_lost_chars_col_ref_len_narrows_only_when_count_and_text_match():
     assert bt.lost_chars(rows, bad, split=True, ref_chars=ref, col_ref_len=ok)[0] == ["9:1:1「一」"]
 
 
+def test_lost_chars_col_ref_len_col_empty_never_releases():
+    """CV4 12-22：整列一格都没有的列也写 col_ref_len（src="col_empty"，整理本空列 n=null）。col_empty、n≤0、新格数 0 都不得用来收窄放行
+    （空列上「每格都对得上字」是空条件恒真）：n>0、n=null、n=0 三种 col_empty 都仍拦；整列 0 格另由 emptied_columns 拦。"""
+    def nc(texts):
+        return {"pages": [{"columns": [{"cells": [{"a": f"9:1:{i}", "c": c} for i, c in texts]}]}]}
+    rows = [{"old": "9:1:1", "new": None, "kind": "删", "oc": "一", "nc": None}]
+    new = nc([(2, "術"), (3, "以")])
+    ref = {"9:1:2": "術", "9:1:3": "以"}
+    assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len={"9:1": {"n": 2}}) == ([], ["9:1:1「一」"])       # 对照：普通键仍放行
+    for e in ({"n": 2, "src": "col_empty"}, {"n": None, "src": "col_empty"}, {"n": 0, "src": "col_empty"}, {"n": 0}):
+        assert bt.lost_chars(rows, new, split=True, ref_chars=ref, col_ref_len={"9:1": e})[0] == ["9:1:1「一」"], e
+
+
 def test_lost_chars_col_ref_len_does_not_release_a_class_columns():
     """后汉书 01:168:7「各一等」→「各等等」：现包 n＝格数（35、21），只看格数会放行真丢字；带 col_ref_len 后仍须硬拦（固定用例，总管 12-22）。"""
     new = {"pages": [{"columns": [{"cells": [{"a": "168:7:1", "c": "各"}, {"a": "168:7:3", "c": "等"}, {"a": "168:7:4", "c": "等"}]}]}]}

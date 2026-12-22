@@ -977,10 +977,11 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
         格数照样够 n。n 为 null、没这页这列的键、没有字段＝判不出，返回 False（仍拦）。"""
         e = (col_ref_len or {}).get(f"{pg}:{cl}")
         n = e.get("n") if isinstance(e, dict) else None
-        if not isinstance(n, int) or isinstance(n, bool):
+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
             return False
         cells = [(a, x.get("c")) for a, x in _chars(new_char) if (mm := _CELL_RE.match(a)) and mm[1] == pg and mm[2] == cl]
-        if len(cells) < n:
+        # 新格数为 0 一律不放（CV4 12-22：整列没格的列也写 col_ref_len，src="col_empty"；空列上「每格都对得上字」是空条件恒真，会误放）
+        if not cells or e.get("src") == "col_empty" or len(cells) < n:
             return False
         refs_ = ref_chars or {}
         # 每格都要有整理本字可比（没有整理本字＝对不上文字，不放）；占位格 □〓▣ 不算不符
