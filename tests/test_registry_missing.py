@@ -46,9 +46,9 @@ def test_rulings_dir_missing_is_not_zero(tmp_path, monkeypatch, capsys):
         C._rulings_dir_check(st, "4")
     monkeypatch.setattr(C, "_central_ruling_rows", lambda ws, book: 0)          # 库里确实没有：照常
     C._rulings_dir_check(st, "4")
-    monkeypatch.setattr(C, "_central_ruling_rows", lambda ws, book: None)       # 问不到：只警告
-    C._rulings_dir_check(st, "4")
-    assert "按 0 条算" in capsys.readouterr().err
+    monkeypatch.setattr(C, "_central_ruling_rows", lambda ws, book: None)       # 问不到：也报错，不当 0 条
+    with pytest.raises(SystemExit, match="不能当 0 条裁定放行"):
+        C._rulings_dir_check(st, "4")
     monkeypatch.setenv("GUJI_RULINGS_OPTIONAL", "1")
     monkeypatch.setattr(C, "_central_ruling_rows", lambda ws, book: 1)
     C._rulings_dir_check(st, "4")

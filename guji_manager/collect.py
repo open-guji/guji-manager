@@ -806,7 +806,7 @@ def _central_ruling_rows(ws: str, book: str) -> int | None:
 def _rulings_dir_check(store, book: str) -> None:
     """文意裁定（大模型 ctx_ruling）12-15 起在中心库 ``ctx_ruling`` 表，本机 ``<feedback>/rulings/*.jsonl`` 靠 ``db pull`` 落出来；
     本机目录不在而库里这一册有裁定＝没拉下来，不能当「0 条裁定」往下放行（和人裁读 0 同一类，协调者 12-22）。
-    读不到中心库时只警告（不能确认）；确实没有裁定的册（库里 0 行）照常。``GUJI_RULINGS_OPTIONAL=1`` 跳过本检查。"""
+    读不到中心库也报错退出（不能确认，定时收单没人看警告）；确实没有裁定的册（库里 0 行）照常。``GUJI_RULINGS_OPTIONAL=1`` 跳过本检查。"""
     import os
     if os.environ.get("GUJI_RULINGS_OPTIONAL") == "1":
         return
@@ -822,7 +822,9 @@ def _rulings_dir_check(store, book: str) -> None:
         raise SystemExit(f"✗ 本机没有文意裁定文件（{d}），而中心库 ctx_ruling 里 {ws} 册 {book} 有裁定：这次 db pull 没把它拉下来，"
                          "不能当 0 条裁定放行。先 `guji db pull --only feedback/rulings/ --vol <册>`；确认册确实没有裁定可设 GUJI_RULINGS_OPTIONAL=1")
     if n is None:
-        print(f"⚠ 本机没有文意裁定文件（{d}），也问不到中心库有没有（{ws} 册 {book}）：AI 文意裁定按 0 条算，请人核", file=sys.stderr)
+        # 定时收单里没人看警告，和人裁读 0 那次一样：问不到也报错退出（协调者 12-22）。确要离线跑设 GUJI_RULINGS_OPTIONAL=1
+        raise SystemExit(f"✗ 本机没有文意裁定文件（{d}），也问不到中心库有没有（{ws} 册 {book}）：不能当 0 条裁定放行。"
+                         "查网络／令牌后重试，或先 `guji db pull --only feedback/rulings/ --vol <册>`；确要离线跑设 GUJI_RULINGS_OPTIONAL=1")
 
 
 def _ai_ruling_chars_raw(products_root, book: str, store=None, members=None,
