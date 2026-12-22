@@ -42,9 +42,10 @@ def test_runner_uid_sync_after_main_base():
     R.Job.uid_sync(f)
     (args, kw), = calls
     assert args[:3] == ("uid", "sync", "vol01") and "--local" in args and "--label" not in args and kw["write"] is True
+    assert "--no-push" in args                                       # 试验单（rerun／ab）只在本机对账，不推中心库（12-22 康熙 03）
     f, ev, calls = _fake("L9")
     R.Job.uid_sync(f, strict=True)
-    assert calls[0][0][-3:] == ("--label", "L9", "--reconfirm")     # uidsync 单：已对过也记一笔（重标 main）
+    assert calls[0][0][-3:] == ("--label", "L9", "--reconfirm") and "--no-push" not in calls[0][0]   # uidsync 单：已对过也记一笔（重标 main），入账后推库
     f, ev, calls = _fake("main", fail=True)
     R.Job.uid_sync(f)                                   # rerun 里失败只记一笔
     assert ev and ev[-1][1].get("level") == "warn"

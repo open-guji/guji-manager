@@ -665,10 +665,13 @@ class Job:
 
     def uid_sync(self, strict: bool = False) -> None:
         """刚铺的底是 main 包：这册字格身份账要是没入过这份切分，就入账并推中心库（标 main 钩子会漏，11-25）。
-        rerun／ab 里失败只记一笔、不挡；uidsync 单（``strict``）失败即单失败。"""
+        rerun／ab 里失败只记一笔、不挡，**只入本机账、不推中心库**；uidsync 单（``strict``）失败即单失败，入账后推库。"""
         label = self.spec["base"] if self.spec["base"] != "main" else None
         args = (["uid", "sync", self.spec["book"], "-w", self.ws or "", "--local"] + (["--label", label] if label else [])
-                + (["--reconfirm"] if strict else []))      # uidsync 单：包已对过也记一笔，自检才不重复交单
+                + (["--reconfirm"] if strict else [])       # uidsync 单：包已对过也记一笔，自检才不重复交单
+                # 试验单（rerun／ab）只在本机对账、不拉不推中心库：中心账只由标 main、uidsync 单、人工 advance 写
+                # （12-22 康熙 03：A20 的对照单 base=main，用旧 main 包把 KX 补好的 8 页盖回去）
+                + ([] if strict else ["--no-push"]))
         try:
             out = self.guji(*args, write=True)
         except StageError as e:

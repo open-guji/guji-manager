@@ -817,3 +817,19 @@ def test_advance_reports_reverted_pages(fb, monkeypatch):
     assert uid.advance(B, FakeStore(), booktext=None)["reverted_pages"] == []
     st["sha"] = "shaA+p1"
     assert uid.advance(B, FakeStore(), booktext=None, dry_run=True)["reverted_pages"] == [1]
+
+
+def test_advance_reports_stack_cells_merged_back(fb, monkeypatch):
+    """叠格保护：账里现行是叠格（.1/.2），包里是整格 → stack_pages 报出（sync 据此停下），不并回。"""
+    stacked = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2.1", (1000, 150, 1040, 175), "地"),
+               Cell(f"{B}:1:1:2.2", (1000, 175, 1040, 200), "玄")]
+    whole = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地")]
+    st = {"cells": stacked, "sha": "shaS+p1"}
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: st["sha"])
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(
+        pg, st["sha"], st["cells"], {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in st["cells"]}))
+    uid.init_from_book_text(B, *_char_cord({1: stacked}))
+    assert uid.advance(B, FakeStore(), booktext=None)["stack_pages"] == []
+    st.update(cells=whole, sha="shaW+p1")
+    assert uid.advance(B, FakeStore(), booktext=None, dry_run=True)["stack_pages"] == [1]
