@@ -474,3 +474,48 @@ def test_why_unclaimable_same_book_and_status(conn):
     why2 = S.why_unclaimable(conn, a["id"])
     assert any("不是 queued" in x for x in why2), why2
     assert S.why_unclaimable(conn, 99999) == ["#99999 不存在"]
+
+
+def test_list_jobs_order_and_limit_without_full_sort(conn):
+    """12-22 list_jobs 改成按段取号再取整行：在跑在前、排队按优先级再号、其余号倒序；limit、过滤照旧。"""
+    ids = []
+    for i in range(6):
+        ids.append(_sub(conn, f"h{i}", book=f"v{i}", priority=100 if i % 2 else 50)["id"])
+    _set(conn, "UPDATE job SET status='succeeded' WHERE id = ?", ids[0])
+    _set(conn, "UPDATE job SET status='running' WHERE id = ?", ids[1])
+    got = [j["id"] for j in S.list_jobs(conn, limit=10)]
+    assert got == [ids[1], ids[2], ids[4], ids[3], ids[5], ids[0]]   # 在跑；排队（优先级 50 先，再 100，各按号）；其余
+    assert len(S.list_jobs(conn, limit=2)) == 2
+    assert [j["id"] for j in S.list_jobs(conn, status=["succeeded"])] == [ids[0]]
+    assert [j["id"] for j in S.list_jobs(conn, book="v3")] == [ids[3]]
+
+
+def test_slow_log_records_head_without_params(tmp_path, monkeypatch):
+    """12-22 慢语句本地记录：超阈值只记语句头（空白合并）、条数、耗时、Worker 回报的 meta，不记参数。"""
+    import json as _json
+    log = tmp_path / "slow.log"
+    monkeypatch.setenv("GUJI_JOBS_SLOW_LOG", str(log))
+    monkeypatch.setattr(d1, "SLOW_S", 3.0)
+    monkeypatch.setattr(d1, "SLOW_ROWS", 20000)
+    d1._slow_log("read", ["SELECT  *\n FROM job WHERE token = 'secret'"], 0.2, None)        # 不够慢、没 meta：不记
+    assert not log.exists()
+    d1._slow_log("read", ["SELECT  a\n FROM job"], 0.2, {"rows_read": 50000, "duration": 1.5})
+    d1._slow_log("batch-fail", ["UPDATE job SET x = 1", "INSERT INTO event VALUES (1)"], 9.0, None)
+    rows = [_json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["stmts"] == ["SELECT a FROM job"] and rows[0]["rows_read"] == 50000
+    assert rows[1]["kind"] == "batch-fail" and rows[1]["n"] == 2 and rows[1]["secs"] == 9.0
+
+
+def test_reap_defers_when_many_leases_expire_at_once(conn):
+    """同一次有 ≥5 条领单刚过期：多半是任务库卡了，缓 3 分钟再收（心跳续上就不判失联）；过期很久的照收；少量过期立即收。"""
+    ids = []
+    for i in range(6):
+        a = _sub(conn, f"hm{i}", book=f"vol1{i}")
+        _, att = S.claim(conn, f"w{i}")
+        ids.append((a["id"], att["id"]))
+    for _, aid in ids:      # 刚过期 10 秒
+        _set(conn, "UPDATE attempt SET lease_until = strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 seconds') WHERE id = ?", aid)
+    assert S.reap(conn) == []                                # 6 条同时过期、都没过 3 分钟：缓一轮
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", ids[0][1])
+    out = S.reap(conn)                                       # 过期很久的那条照收
+    assert out == [(ids[0][0], "queued")]

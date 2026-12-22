@@ -122,26 +122,44 @@ def merge_pages(conn, job_id: int, old_hash: str, spec: dict, new_hash: str, by:
 
 
 def list_jobs(conn, *, status=None, book=None, limit=30, mine=None, book_id=None) -> list[dict]:
-    q = ["SELECT j.*, (SELECT a.worker FROM attempt a WHERE a.job_id = j.id ORDER BY a.n DESC LIMIT 1) AS worker"
-         " FROM job j WHERE 1"]
-    a: list = []
+    """列任务：在跑的在前、排队的（按优先级、号）次之、其余按号倒序，至多 limit 条。
+
+    12-22 任务库 D1 CPU 超限（CV0：这条每次读约 5.9 万行、3–6 秒）：原写法 ORDER BY 里用 (status='running') 等表达式，
+    要把全表（含每行的大 spec）读出来排序，j.* 和相关子查询也跟着对全表算。改成：先按三段各取至多 limit 个号（只碰
+    status／priority 索引或主键倒序，不读 spec），合并取前 limit 个，再按号取整行。顺序与原来一致。"""
+    flt, a = [], []
     if status:
-        q.append("AND j.status IN (SELECT value FROM json_each(?))")
+        flt.append("AND j.status IN (SELECT value FROM json_each(?))")
         a.append(json.dumps(list(status)))
     if book:
-        q.append("AND j.book = ?")
+        flt.append("AND j.book = ?")
         a.append(book)
     if book_id:
-        q.append("AND j.book_id = ?")
+        flt.append("AND j.book_id = ?")
         a.append(book_id)
     if mine:
-        q.append("AND j.submitted_by = ?")
+        flt.append("AND j.submitted_by = ?")
         a.append(mine)
-    q.append("ORDER BY (j.status = 'running') DESC, (j.status = 'queued') DESC,"
-             " CASE WHEN j.status = 'queued' THEN j.priority END, CASE WHEN j.status = 'queued' THEN j.id END,"
-             " j.id DESC LIMIT ?")
-    a.append(limit)
-    return conn.q(" ".join(q), a)
+    f = " ".join(flt)
+    seg = lambda cond, g, k, ordr: (   # noqa: E731
+        f"SELECT * FROM (SELECT j.id AS id, {g} AS g, {k} AS k FROM job j WHERE {cond} {f} ORDER BY {ordr} LIMIT ?)")
+    ids_sql = (" UNION ALL ".join([
+        seg("j.status = 'running'", 0, "-j.id", "j.id DESC"),
+        seg("j.status = 'queued'", 1, "j.priority * 1000000000 + j.id", "j.priority, j.id"),
+        seg("j.status NOT IN ('running', 'queued')", 2, "-j.id", "j.id DESC"),
+    ]) + " ORDER BY g, k LIMIT ?")
+    # 参数顺序：三段各一份过滤参数加自己的 limit，最后总 limit
+    args = []
+    for _ in range(3):
+        args += a + [limit]
+    args.append(limit)
+    ids = [r["id"] for r in conn.q(ids_sql, args)]
+    if not ids:
+        return []
+    rows = conn.q("SELECT j.*, (SELECT a.worker FROM attempt a WHERE a.job_id = j.id ORDER BY a.n DESC LIMIT 1) AS worker"
+                  " FROM job j WHERE j.id IN (SELECT value FROM json_each(?))", [json.dumps(ids)])
+    by = {r["id"]: r for r in rows}
+    return [by[i] for i in ids if i in by]
 
 
 def get(conn, job_id: int) -> dict | None:
@@ -210,13 +228,23 @@ def retry(conn, job_id: int, by: str) -> bool:
 
 # ── 执行方 ────────────────────────────────────────────────────────────────
 
+#: 同一次收回里过期的领单数达到这个数，多半是任务库卡了（心跳写不进去），不是机器同时死：再缓这么多秒收。MASS_REAP_N=0 关
+MASS_REAP_N = int(os.environ.get("GUJI_JOBS_MASS_REAP_N") or 5) or 10**9
+MASS_REAP_GRACE_S = int(os.environ.get("GUJI_JOBS_MASS_REAP_GRACE_S") or 180)
+
+
 def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
     """收回过期领单＋依赖失败拦下，一批语句（单独调或并进领单那一批）。"""
     lost_n = "(SELECT count(*) FROM attempt l WHERE l.job_id = job.id AND l.outcome = 'lost')"
     exhausted = f"(attempts - min(max({lost_n}, 0), ?2) >= max_attempts)"
     return [
+        # 大批同时过期（≥ MASS_REAP_N 条）多半是任务库自己卡了、心跳写不进去，不是这么多机器同时死：缓 MASS_REAP_GRACE_S 秒
+        # 再收，期间机器的心跳续上就不会被判失联（12-22 03:19 大查询那几分钟，#30334 在好端端的机器上被收回）
         (f"UPDATE attempt SET finished_at = {NOW}, outcome = 'lost', mark = ?1"
-         f" WHERE finished_at IS NULL AND lease_until < {NOW} RETURNING id, job_id, worker", [t]),
+         f" WHERE finished_at IS NULL AND lease_until < strftime('%Y-%m-%dT%H:%M:%fZ','now',"
+         f" CASE WHEN (SELECT count(*) FROM attempt x WHERE x.finished_at IS NULL AND x.lease_until < {NOW}) >= {MASS_REAP_N}"
+         f" THEN '-{MASS_REAP_GRACE_S} seconds' ELSE '+0 seconds' END)"
+         " RETURNING id, job_id, worker", [t]),
         # 已有人要求停下（cancel_requested）的单失联：记 cancelled，不退回排队（11-26 全唐文撤单后又被领走）
         (f"UPDATE job SET status = CASE WHEN cancel_requested THEN 'cancelled' WHEN {exhausted} THEN 'failed' ELSE 'queued' END,"
          f" finished_at = CASE WHEN cancel_requested OR {exhausted} THEN {NOW} ELSE finished_at END,"
@@ -266,7 +294,15 @@ def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | No
               " WHERE finished_at IS NULL AND worker = ?1 AND (?2 IS NULL OR session = ?2)"
               " RETURNING id", [worker, session])
     res = conn.batch([expire] + _reap_stmts(t, LOST_FREE if free is None else free))
-    return [(r["id"], r["status"]) for r in res[2]]
+    return own_reaped(res, worker)
+
+
+def own_reaped(res: list, worker: str) -> list[tuple[int, str]]:
+    """reclaim_own 那批的返回里只留**本执行方自己**的单。收回语句顺带把全库所有过期租约一起收了（别家冻结醒来前被收的也在内），
+    res[1] 是被收的领单（id, job_id, worker），res[2] 是对应的单（id, status）；以前整个 res[2] 都报成「本执行方上个进程的」，
+    12-22 cc-B-13 上线时把 srv-gcp-1 的 #30328 报成自己的（日志误导，库里没误收：那条租约确实过期了）。"""
+    mine = {r["job_id"] for r in res[1] if r.get("worker") == worker}
+    return [(r["id"], r["status"]) for r in res[2] if r["id"] in mine]
 
 #: 重型整册单（含 row_segment／glyph_match 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
 #: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment 或 glyph_match（12-08 全唐文 glyph_match→尾 的单在旧池失联 30／成功 8，row_segment 一条没有，原判定漏了）；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，

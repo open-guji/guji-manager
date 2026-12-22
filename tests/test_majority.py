@@ -113,3 +113,68 @@ def test_carve_config_problems(tmp_path, monkeypatch):
     assert M.carve_config_problems(["28"]) == []                            # 环境变量给了刻形表就认
     monkeypatch.delenv("GUJI_CARVE_PAIRS")
     assert M.carve_config_problems(["28"], "史記") == []                     # 书名 TSV（tools/dianjiao/carve_pairs/史記.tsv）也认
+
+
+def test_release_gate_majority_tier_vision_and_carve():
+    from guji_manager.collect import release_gate
+    base = {"release": "majority", "group": "jys", "votes": {"己": 3}, "n_trials": 3}
+    assert release_gate("己", "", "", base, {}, carve={}) is None
+    assert "看图读" in release_gate("己", "", "", {**base, "vis": {"c": "已", "reads": [{"c": "已"}]}}, {}, carve={})   # 已有看图读法相反
+    assert release_gate("己", "", "", {**base, "vis_c": "己"}, {}, carve={}) is None                                    # 看图读法一致不拦
+    why = release_gate("己", "已", "己", base, {}, carve={"己": {"已"}, "已": {"己"}})
+    assert why and "刻形" in why                                                                                          # 刻形字对
+    assert "刻形" in release_gate("己", "", "", {**base, "cand": "己已"}, {}, carve={"己": {"已"}})                       # 另一候选来自 cand
+
+
+def test_carve_empty_notes(monkeypatch):
+    from guji_manager.feedback import majority as M
+    class BL:  # 书层配置在、刻形表空
+        found = True; errors = []; carve = {}
+    monkeypatch.delenv("GUJI_CARVE_PAIRS", raising=False)
+    monkeypatch.setattr("guji_manager.book_pairs.load", lambda **k: BL())
+    monkeypatch.setattr("guji_manager.collect.carve_pairs_env", lambda **k: {})
+    assert "刻形字对表是空的" in M.carve_empty_notes(["28"])[0]
+    monkeypatch.setattr("guji_manager.collect.carve_pairs_env", lambda **k: {"己": {"已"}})
+    assert M.carve_empty_notes(["28"]) == []
+
+
+def test_registry_variant_pairs_has_hu_family():
+    from guji_manager.feedback import majority as M
+    v = M.registry_variant_pairs()
+    assert frozenset("户戸") in v and frozenset("戶户") in v and frozenset("戶戸") in v
+    assert frozenset("尸户") not in v                           # 尸户 是异义对，不是异体
+
+
+def test_hold_reason_variant_form_differs_needs_image():
+    from guji_manager.feedback import majority as M
+    v = M.registry_variant_pairs()
+    nocarve = lambda vol: {}
+    # KX 04:50:2:6a 型：库首位／机器首选＝戸，文意在 尸户 对里选了 户 → 不放
+    w = M.hold_reason("04:50:2:6a", "04", "户", {"戸", "尸"}, {}, nocarve, v)
+    assert w and "互为异体" in w and "戸" in w
+    # 户 vs 戶 同理
+    assert "互为异体" in M.hold_reason("04:1:1:1", "04", "户", {"戶", "尸"}, {}, nocarve, v)
+    # 放行字与库首位同一字形 → 放；异义对 尸户 本身不拦
+    assert M.hold_reason("04:1:1:2", "04", "户", {"户", "尸"}, {}, nocarve, v) is None
+    assert M.hold_reason("04:1:1:3", "04", "尸", {"户"}, {}, nocarve, v) is None
+
+
+def test_release_gate_majority_tier_variant_form(monkeypatch):
+    from guji_manager.collect import release_gate
+    base = {"release": "majority", "group": "jys", "votes": {"己": 3}, "n_trials": 3}
+    monkeypatch.setattr("guji_manager.feedback.majority.registry_variant_pairs", lambda *a, **k: frozenset({frozenset("己已")}))
+    assert "互为异体" in release_gate("己", "已", "", base, {}, carve={})       # 多数字与机器首选互为异体而字形不同 → 不放
+    assert release_gate("己", "己", "", base, {}, carve={}) is None              # 同一字形才放
+
+
+def test_variant_pairs_cover_ao_shen_and_event_carries_machine_ref():
+    from guji_manager.feedback import majority as M
+    v = M.registry_variant_pairs()
+    for pair in ("奥奧", "慎愼", "户戸", "户戶"):
+        assert frozenset(pair) in v, pair
+    nocarve = lambda vol: {}
+    for ch, oth in (("奥", {"奧"}), ("慎", {"愼"})):                     # 三国志 07 册慎愼、奥奧：互为异体形不同，须看图
+        assert "互为异体" in M.hold_reason("07:1:1:1", "07", ch, oth, {}, nocarve, v)
+    ev = M.build_event({"book": "04", "cell": "04:1:1:1", "u": 1, "group": "jys", "machine": "戸", "ref": "尸", "cand": "户尸"}, "户", {"户": 3},
+                       batch="B", seq=1, source_rev=None, release=True)
+    assert ev.payload["machine"] == "戸" and ev.payload["ref"] == "尸" and ev.payload["cand"] == "户尸"

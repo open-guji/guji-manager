@@ -464,6 +464,16 @@ def skeleton(ws: str, ws_dir: Path, db) -> Path:
     return data
 
 
+def ensure_decisions(ws_dir: Path, vols=()) -> None:
+    """1.x 册落字前补齐人裁账（text_decision → 数据目录 feedback/decisions）。骨架只拉 books/，不带决定表；
+    swap.booktext 的 1.x 守卫（require_human）读不到人裁就拦（殿本 01 册 12-22：云端一直 guard-stop）。
+    守卫本身保留：拉了仍读不到时照拦，这里只在拉失败时报出册号。"""
+    try:
+        _guji(["db", "pull", "--force", "-w", str(ws_dir), "--only", "feedback/events"])
+    except RuntimeError as e:
+        print(f"[land-web] 补人裁账失败（册 {','.join(sorted(vols))}）：{str(e)[:300]}；守卫仍会拦", flush=True)
+
+
 def _guji(args: list[str], env=None) -> str:
     p = subprocess.run([*GUJI, *args], capture_output=True, text=True, env={**os.environ, **(env or {})})
     if p.returncode:
@@ -781,6 +791,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     from .formats.guji_char_cord import dumps
     from .swap.booktext import do_book
     landed = {}
+    if apply and any(v in one_x_vols for v in plan):
+        ensure_decisions(ws_dir, [v for v in plan if v in one_x_vols])
     for vol, edits in sorted(plan.items()):
         s = stems[vol]
         vdir = wt / bt_dir(text_id)

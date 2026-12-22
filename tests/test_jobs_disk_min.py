@@ -30,3 +30,13 @@ def test_pick_sql_has_floor_param_after_heavy_args():
     assert f"disk_min_gb'), 0) <= ?{n}" in store_d1._PICK
     stmts = store_d1._claim_stmts("t", "w", None, None, None, None, 5)
     assert len(stmts[0][1]) == n    # 参数个数＝最大占位号
+
+
+def test_reclaim_own_reports_only_own_jobs():
+    """12-22 cc-B-13 上线把 srv-gcp-1 的 #30328 报成「本执行方上个进程没收尾的」：只报 worker 相同的。"""
+    from guji_manager.jobs.store_d1 import own_reaped
+    res = [None,
+           [{"id": 1, "job_id": 30328, "worker": "srv-gcp-1"}, {"id": 2, "job_id": 30400, "worker": "cc-B-13"}],
+           [{"id": 30328, "status": "queued"}, {"id": 30400, "status": "queued"}]]
+    assert own_reaped(res, "cc-B-13") == [(30400, "queued")]
+    assert own_reaped(res, "cc-C-1") == []

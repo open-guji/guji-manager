@@ -560,7 +560,22 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         # 但它不是独立于二者的证据——不得走放行，一律留网站二选一卡人审
         return "二选一盲读的答案按构造在机器首选／整理本之中，不算第二个独立证据，留人审（二选一卡）"
     if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
-        return majority_gate(ch, r, ctx)
+        why = majority_gate(ch, r, ctx)
+        if why:
+            return why
+        # M 档提前返回不走下面的看图相反／刻形字对，这里补上（GM3 12-22）：裁定带的看图读法与多数字相反、或多数字与机器首选／整理本字／该格另一候选是按刻形记的字对，都不放
+        why = vision_dissent(ch, r, same)
+        if why:
+            return why
+        others = {x for x in (machine, ref, *(r.get("cand") or "")) if x and not same(x, ch)}
+        if carve.get(ch, set()) & others:
+            return f"「{ch}」与「{'、'.join(sorted(carve[ch] & others))}」是按刻形记的字对，不放（留人看图）"
+        from .feedback.majority import registry_variant_pairs
+        vp = registry_variant_pairs()
+        vh = sorted(x for x in others if frozenset((ch, x)) in vp)
+        if vh:
+            return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图，不放"
+        return None
     # 无参校段（Sheldon 12-18，AI放行规则第 24 节）：参校本源缺叶或未声明的成片无文本锚（R04，或同段成片 R02/P02）按没有参校本来：
     # 坐标猜的参校字不是证据，整理本字不认 E1、K 档 coord 邻格不认、ref_gap 高置信也放不适用；高置信另要 E1′（AI 字＝机器首选）或 E2（看图）
     nrs = bool(no_ref_seg or r.get("no_ref_seg")) and not strict
@@ -742,7 +757,7 @@ def admit_gate(ch: str, machine: str, ref: str, ruling: dict | None, same=None, 
 
     返回不放的原因（该写 ``admit_ok=false``、``gate`` 记原因），放行返回 None。包装 ``release_gate``，
     纯文意组、刻形字对、近形字组都按落库端同一份读法取；夹注半格（格号以 a/b 结尾）这里不管，由落库端按序列定字处理。"""
-    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, None, None,
+    return release_gate(ch, machine or "", ref or "", ruling, context_pairs(book), same, carve_pairs_env(book=book), None,
                         ref_coord=ref_coord, coord_agree=coord_agree, diff_hold=True, ref_tier=ref_tier,
                         ref_gap_overturn_hold=ref_gap_overturn_hold_for(book), no_ref_seg=no_ref_seg)
 
@@ -845,7 +860,7 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
         except (OSError, ValueError):
             continue
     pairs = context_pairs(book)
-    carve, groups = carve_pairs_env(), near_group_mates()      # 每次调用只算一次，不在每格里重读
+    carve, groups = carve_pairs_env(book=book), near_group_mates()      # 每次调用只算一次，不在每格里重读
     if same is None:
         from .charnorm import load_norm
         same = load_norm(book).same

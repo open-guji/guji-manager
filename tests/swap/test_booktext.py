@@ -724,3 +724,30 @@ def test_emptied_columns():
     assert bt.emptied_columns(old, ch({1: "一二三四五六"})) == ["3:8（旧 5 格含 5 字）"]
     assert bt.emptied_columns(old, ch({1: "一二三四五六", 8: "後漢書卷十"})) == []
     assert bt.emptied_columns(ch({1: "一二三", 8: "□□□□□"}), ch({1: "一二三"})) == []
+
+
+def test_lost_chars_exempt_from_real_uid_advance_ledger_line():
+    """GM2 的 uid advance（旗标段内假 a 先退役、记 why）写出的账行 → Ledger.retired_why → 换包拦截豁免，两边对得上。"""
+    from guji_manager.uid import enter_page
+    from guji_manager.uid.ledger import Ledger, make_line
+    from guji_manager.uid.match import Cell
+    from guji_manager.uid.source import PageCut, parse_left_solo
+    led = Ledger.__new__(Ledger)
+    led.book, led.lines, led.root, led.path = "b", [], None, None
+    prev = {f"b:5:3:{i}{s}": 10 * i + j for i in range(9, 13) for j, s in enumerate("ab")}
+    led.lines.append(make_line("b", 5, "s0", prev, boxes={k: [n * 60, 0, 50, 50] for n, k in enumerate(prev)},
+                               chars={k: "丶" if k.endswith("a") else "乙" for k in prev}, lineage=[], via={}, src="t"))
+    led.page = lambda pg: led.lines[-1]
+    new = [Cell(f"b:5:3:{i}b", (n * 60 + 60 * 0, 0, n * 60 + 50, 50), "乙") for n, i in enumerate(range(9, 13))]
+    cut = PageCut(5, "s1", new, {c.id: [0, 0, 1, 1] for c in new}, left_solo={3: parse_left_solo(["jiazhu_left_solo:9-12"])})
+    ctr = iter(range(100, 200))
+    led.lines.append(enter_page(led, cut, lambda: next(ctr), src="t"))
+    ex = {u for u, w in led.retired_why().items() if w == "jiazhu_left_solo"}
+    fake = {u for k, u in prev.items() if k.endswith("a")}
+    assert ex == fake
+    old_char = {"pages": [{"columns": [{"cells": [{"a": k[2:], "c": "丶" if k.endswith("a") else "乙", "u": u} for k, u in prev.items()]}]}]}
+    new_char = {"pages": [{"columns": [{"cells": [{"a": c.id[2:], "c": "乙", "u": led.lines[-1]["map"][c.id]} for c in new]}]}],
+                "u_retired": list(led.retired().values())}
+    rows = bt.cell_table_by_u(old_char, new_char)
+    assert len(bt.lost_chars(rows, new_char, split=True)[0]) == 4              # 没豁免：同列 4 个假 a、页净少 4＝硬拦
+    assert bt.lost_chars(rows, new_char, split=True, exempt_us=ex) == ([], [])

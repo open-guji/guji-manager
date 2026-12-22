@@ -346,3 +346,71 @@ def test_old_cv_with_central_human_decisions_refused():
     assert not L.check(spec, cv_tag="v0.10.57", n_human=0, stage="none")[0]
     assert not L.check(spec, cv_tag="v0.10.57", n_human=168, stage="none", waive_old_decisions=True)[0]
     assert not L.check({**spec, "kind": "roundcheck"}, cv_tag="v0.10.57", n_human=168, stage="none")[0]
+
+
+def test_prep_retries_db_pull_on_d1_overload(monkeypatch, tmp_path):
+    """准备 db-pull 段遇 D1 过载：本机退避重试（写 warn 事件），好了就接着跑；别的段失败或次数用完照常抛。"""
+    from guji_manager.jobs import runner as R
+    monkeypatch.setattr(R, "PREP_OVERLOAD_WAIT_S", 0)
+    monkeypatch.setattr(R.time, "sleep", lambda s: None)
+    (tmp_path / "run.log").write_text("== cv\n== db-pull\nD1 DB is overloaded. Too many resources\n")
+
+    class J:
+        dir = tmp_path
+        evs = []
+        calls = 0
+        def ev(self, m, **k): self.evs.append(m)
+        def sh(self, argv, outcome=None):
+            J.calls += 1
+            if J.calls < 3:
+                raise R.StageError("failed", "rc 1")
+            return "WS=/x"
+    j = J()
+    assert R.Job._prep_sh(j, ["x"]) == "WS=/x" and J.calls == 3 and len(j.evs) == 2
+    # 别的段失败不重试
+    (tmp_path / "run.log").write_text("== 取原图\n503\n")
+    J.calls = -99
+    import pytest
+    with pytest.raises(R.StageError):
+        R.Job._prep_sh(j, ["x"])
+
+
+def test_run_one_detach_slow_start_does_not_spawn_twice(monkeypatch, tmp_path, capsys):
+    """启动检查比窗口慢（日志暂时没「上线」）：进程还活着就算起来了，不能再起第二个（同一张单两个进程）。"""
+    import stat
+    import time
+    from guji_manager.jobs import cli, runner
+    g = tmp_path / "py"
+    marker = tmp_path / "starts"
+    g.write_text(f'#!/bin/sh\necho x >> {marker}\nsleep 6\n')            # 6 秒内不打任何日志
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(cli.sys, "executable", str(g))
+    monkeypatch.setenv("GUJI_RUNONE_START_WAIT_S", "2")
+    monkeypatch.setattr(runner, "HOME", tmp_path / "home")
+    assert cli._run_one_detach(61, None) == 0
+    time.sleep(0.5)
+    assert marker.read_text().count("x") == 1                            # 只起了一个
+
+
+def test_d1_400_cpu_limit_is_retryable_operational_error(monkeypatch):
+    """D1 把「过载／CPU 超时被重置」以 400 sql_error 回来：当作可重试的瞬时错（OperationalError），不是 ProgrammingError。"""
+    import io
+    import json
+    import urllib.error
+    import pytest
+    from guji_manager.jobs import d1
+    monkeypatch.setattr(d1.time, "sleep", lambda s: None)
+    body = json.dumps({"error": "sql_error", "message": "D1_ERROR: D1 DB exceeded its CPU time limit and was reset"}).encode()
+
+    def boom(req, context=None, timeout=0):
+        raise urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO(body))
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    b = d1._HttpBackend("https://x", ["t"])
+    with pytest.raises(d1.OperationalError):
+        b.post({"query": {"sql": "select 1", "params": []}}, retry=False)
+    # 真正的语句错仍是 ProgrammingError
+    body2 = json.dumps({"error": "sql_error", "message": "no such table: foo"}).encode()
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, context=None, timeout=0: (_ for _ in ()).throw(
+        urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO(body2))))
+    with pytest.raises(d1.ProgrammingError):
+        b.post({"query": {"sql": "select 1", "params": []}}, retry=False)
