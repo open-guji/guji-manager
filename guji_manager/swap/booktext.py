@@ -1287,6 +1287,13 @@ def _retarget_left_punct(punct: dict | None, new_char: dict, left: list, rows: l
                 p["anchor"], p["pre_char"] = a, slots[a]
                 restamp_punct(p, a2u)
                 done.append((layer, ent, old, a, slots[a], "残片并入前一格，句读跟过去")); continue
+        if not new and old not in slots and p.get("kind") == "point" and p.get("pos") == "after" and rows:
+            a = _prev_over_deleted(rows, old, slots)
+            if a and not any(x.get("kind") == "point" and x.get("pos") == "after" and x.get("anchor") == a for x in ps):
+                # ⑬ 被删格上的句读（新包把这格删了，字另由 lost_chars 把关），前一真格后还没有句读：挂到前一真格之后（汉书 24 #19 2:7:12a 也）
+                p["anchor"], p["pre_char"] = a, slots[a]
+                restamp_punct(p, a2u)
+                done.append((layer, ent, old, a, slots[a], "删格后句读挂前一真格（交书线看图）")); continue
         if not new and old not in slots and p.get("kind") == "break" and p.get("pos") == "after" and _prev_has_break(ps, old, slots):
             drop_idx.add(i)            # ⑤ 被删的格（如版框认成字）后的断段，前一个真格后已有断段：重复，去掉（12-03 全唐文 040:86:9:1）
             done.append((layer, ent, old, "", "", "删格后断段重复去掉")); continue
