@@ -707,17 +707,6 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
                           and str(r.get("source") or "").strip().lower() != "vision"}
-    if report is not None:
-        # 裁定行的格键（写裁定时的格号）与 u 现在落的旧格号对不上：u 可能绑错格（康熙 03:51:3:22b 之 的确认 u 却是隔壁 23b 正，KX 12-22 查出）。
-        # AI 级的这类行不算依据（只护已落字），记进 report["key_u_mismatch"] 交人核
-        mism = []
-        for u, r in best.items():
-            a = by_u.get(u)
-            m = _CELL_RE.match(str(r.get("cell_key") or "").split(":", 1)[-1]) if a else None
-            if a and m and (a.split(":", 1)[-1] if a.count(":") > 3 else a) != str(r.get("cell_key")).split(":", 1)[-1]:
-                mism.append((r["level"], r.get("cell_key"), a, r.get("value"), r.get("batch")))
-        report["key_u_mismatch"] = mism
-        report["auto"] = set(report.get("auto", set())) | {a for lv_, ck, a, v, b_ in mism if lv_ == "ai" and v}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
@@ -1754,6 +1743,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if ai_hold_missing:
         problems.append("AI 级定字裁定读不到（中心库不可达或读失败）：该册不换、旧文本保持，待对账；"
                         "那样换会把已落的 AI 字悄悄改回旧包的字（史記 42 u2874）。恢复后重换；要强行换设 GUJI_SWAP_NO_AI_HOLD_REASON=<理由>")
+    if merge and not norm and not os.environ.get("GUJI_SWAP_NO_NORM_REASON", "").strip():
+        problems.append("本书码位归一表读不到（config/codepoints.yaml、book_defaults.yaml、books/<册>.yaml 都没有 codepoints）：不换，免得 别／別 这类只差码位的格被当成改字或落成非规范字形（康熙 03:61:4:15b，GM2 12-22）。"
+                        "确认本书确实没有码位表再设 GUJI_SWAP_NO_NORM_REASON=<理由>")
     if human_missing and require_human:
         problems.append("1.x 册要核人裁账，但取不到人裁事件（没装 cv 或没有事件目录）")
     needs_review: list[str] = []

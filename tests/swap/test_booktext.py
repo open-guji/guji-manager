@@ -1359,21 +1359,21 @@ def test_kangxi_04_112_2_23a_final_wen_by_vision_lands_over_book_text_zhang():
     assert cells[1] in rep["auto"]                                       # 文意放行：不算
 
 
-def test_ai_confirm_with_key_u_mismatch_is_not_evidence():
-    """康熙 03:51:3:22b「之」的看图确认 u 绑到了隔壁 23b（正）：格键与 u 的旧格号对不上，AI 级不算依据（只护已落字），并记 key_u_mismatch。"""
+def test_ai_confirm_keyed_by_new_pack_address_still_counts():
+    """裁定行的格键常是新包号（KX 按新包页写的 51:5:16a），u 才是真源；格键与旧格号对不上不得让裁定失效（-c e49fd893 误加的校验已撤）。"""
     class FakeDC:
         def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
             if level == "ai" and book == "03":
-                return [dict(kind="confirm", unit="cell", u=2, value="之", batch="kx-packok", source="vision",
+                return [dict(kind="confirm", unit="cell", u=2, value="三", batch="kx-A2", source="vision",
                              cell_key="03:1:1:1", ts="1", id="x")], 0, False
             return [], 0, False
-    old_c = _char({1: "之正"})
+    old_c = _char({1: "□□"})
     for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
         cl["u"] = i
     rep: dict = {}
-    bt.load_ai_hold("ws", "03", old_c, client=FakeDC(), report=rep)
+    hold = bt.load_ai_hold("ws", "03", old_c, client=FakeDC(), report=rep)
     cells = [a for a, _x in bt._chars(old_c)]
-    assert len(rep["key_u_mismatch"]) == 1 and cells[1] in rep["auto"]
+    assert hold[cells[1]] == "三" and cells[1] not in rep["auto"]
 
 
 def test_delete_allow_parses_cell_and_reason(monkeypatch):
