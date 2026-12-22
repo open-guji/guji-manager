@@ -2,6 +2,9 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.66] - 2026-12-22
+
+> 发版说明（GM2）：PATCH。执行机文意 L2 编码器自检补「没有分片先 guji model fetch」（0.8.64 实测 cc-C-16／cc-C-20 因无分片仍 !noload）；close-check 新增 1d 读 `_deps.json`；带上 dev 上的 MJ 落框线。
 - PATCH（12-21，KX 康熙字典）：`guji land --text-apply`（swap `do_book`）落文本时，标注层（圈、书名框，`NNN.annotation.json`）按**终稿 char**从本机产物的框重建（人加的条目保留），并同步章条目 `annotation_file`；此前只有首发出章（#2294）带标注，换包落文本不带，要手补。读不到本机产物时不动现有文件。测试 `tests/swap/test_sync_annotation.py`。
 
 ## [0.8.46] - 2026-12-21
@@ -18,6 +21,9 @@
 
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
 ## [未发版]
+- PATCH（12-22，GM2，CV4 cv 57db6efc）：`guji close-check` 新增 1d「文意依赖在场」：读册产物根下 `_deps.json`（cv 预检每次跑写，4b 填空模型与各 L2 小头的加载状态；册级文件，`pack push` 本来就随包带走、不进产物摘要）。有 `unavailable:…` 判未过（那次跑 L2／4b 没加载上，ctx_l2 悄悄弃权、否决放行通道失效）；旧包没有该文件记 skip。
+- PATCH（12-22，GM2）：文意 L2 编码器自检补一步：本机没有 `models/ctx_siku_v1` 的 safetensors 分片（`ctx_fill._local_dir()` 返回 None）时，先按 cv 模型表 `guji model fetch` 取回再试，避免官方 .bin 读不了时无分片可换（v0.8.64 实测 cc-C-16、cc-C-20 能力串 `!noload` 的原因）。
+- land 文本一步：字没变、只格框变（钉子修切分后重算）时也落 cord（`land_text.cord_box_changes`）。此前计划改字数为 0 就不调 text_apply，网站框一直是旧的（MJ 12-22 脉经 4:9:3 钉后重算发现）。
 
 ## [0.8.65] - 2026-12-22
 

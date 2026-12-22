@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2，CV4 cv 57db6efc）：`guji close-check` 新增 1d「文意依赖在场」：读册产物根下 `_deps.json`（cv 预检每次跑写，4b 填空模型与各 L2 小头的加载状态；册级文件，`pack push` 本来就随包带走、不进产物摘要）。有 `unavailable:…` 判未过（那次跑 L2／4b 没加载上，ctx_l2 悄悄弃权、否决放行通道失效）；旧包没有该文件记 skip。

@@ -1,1 +1,0 @@
-- land 文本一步：字没变、只格框变（钉子修切分后重算）时也落 cord（`land_text.cord_box_changes`）。此前计划改字数为 0 就不调 text_apply，网站框一直是旧的（MJ 12-22 脉经 4:9:3 钉后重算发现）。
