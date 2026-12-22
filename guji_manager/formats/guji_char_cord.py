@@ -1169,8 +1169,6 @@ def half_jz_lacuna_runs(char: dict) -> list[tuple[str, list[str]]]:
     out: list[tuple[str, list[str]]] = []
     for p in char["pages"]:
         for col in p["columns"]:
-            if "jiazhu_left_solo" in (col.get("flags") or []):
-                continue          # 左行单行小注列（cv 列旗）：整段只有 b 是版式本身，阙文不降待审（方案 A，GM4 12-22）
             runs = _runs(col.get("cells") or [])
             k = 0
             while k < len(runs):
