@@ -50,3 +50,9 @@ def test_alt_columns_drop_gap_kinds():
           "cell_ref_kind": {"书:3:1:1": "gap", "书:3:2:1": "gap"}}
     out = align_for_seed({"alt_cols": [2]}, al)
     assert out["cell_ref_kind"] == {"书:3:1:1": "gap"}
+
+
+def test_near_agree_conflict_code_lands_on_near_form_guard():
+    """cv seed_admit.near_agree_veto（12-22）退回待审的格带疑问码 near_agree_conflict → 形近护栏 R.NEAR_FORM_GUARD，不落 unknown。"""
+    c = Cell(id="书:3:1:7", char="土", ref="土", doubts=["near_agree_conflict"])
+    assert classify(c, build_context([c])) == R.NEAR_FORM_GUARD

@@ -421,7 +421,7 @@ def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    if c.evidence.get("guard") in LIB_GUARDS or _iron_near(c):      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）
+    if c.evidence.get("guard") in LIB_GUARDS or _iron_near(c) or "near_agree_conflict" in c.codes:      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）；near_agree_conflict：3b 近字组结论冲突闸（CV4 12-22）
         return True
     if not c.has_ref:
         return False
