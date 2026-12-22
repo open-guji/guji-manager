@@ -53,7 +53,8 @@ def quality(book: str = "vol01", pages: str = "dev_set",
     n_total = 0
     for pg in pgs:
         a = read_decide(store, book, page_key(pg))
-        d = store.read(book, "context_decide", page_key(pg), "context_decision")
+        from .._cv import read_view as _read_view      # alt_cut：备选列的 id 与主切法同号不同格（CV4 12-22）
+        d = _read_view(store, book, "context_decide", page_key(pg), "context_decision")
         if a is None:
             continue
         dd = {r.id: r for cc in (d.columns if d else []) for r in cc.chars}

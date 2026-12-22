@@ -35,10 +35,30 @@ def _out(obj, as_json: bool) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=1 if as_json else None))
 
 
+def rewrite_registry(build, args):
+    """`guji model|font|corpus registry`：重写 cv 自带的路径→sha 表。旧表登记的文件本机缺了，cv（35fd48508 起）保留旧条目并抛
+    ``RegistryMissingFiles``：这里打一行 ✗ 列出缺的文件、退出码 1（表已原样写好、没删条目）；`--drop-missing` 才真删条目。
+    旧 cv 没有这个异常类也没有 drop_missing 参数，照旧能跑（按类名认异常，不 import）。"""
+    kw = {"drop_missing": True} if getattr(args, "drop_missing", False) else {}
+    try:
+        return build(**kw)
+    except TypeError:
+        if not kw:
+            raise
+        sys.exit("✗ 装的 cv 太旧，没有 --drop-missing（build_registry 不认 drop_missing）：先升级 cv")
+    except RuntimeError as e:
+        if type(e).__name__ != "RegistryMissingFiles":
+            raise
+        kept = list(getattr(e, "kept", []) or [])
+        shown = "、".join(kept[:20]) + (f" 等 {len(kept)} 个" if len(kept) > 20 else "")
+        sys.exit(f"✗ {getattr(e, 'registry', '表')}：本机缺 {shown or '已登记的文件'}；旧条目已原样保留、没有删。"
+                 "先取回（guji corpus/model/font fetch）再重写；真要从表里删这些条目：加 --drop-missing")
+
+
 def cmd_model(args) -> None:
     from ._cv import core_model_pack as mp
     if args.model_cmd == "registry":
-        _out(mp.build_registry(), True)
+        _out(rewrite_registry(mp.build_registry, args), True)
         return
     if args.model_cmd == "upload" and not args.workspace:
         from .ops import model_upload
@@ -133,7 +153,8 @@ def add_parser(sub) -> None:
     up.add_argument("--execute", action="store_true", help="真传（要 GUJI_DATA_TOKEN 正式令牌）")
     fe = ps.add_parser("fetch", help="本机缺的模型文件从 R2 取回（已有但内容不同的不覆盖；不给 -w 按 cv 的模型表补 models/）")
     fe.add_argument("--version", type=int, default=None, help="缺省最新")
-    ps.add_parser("registry", help="按当前 models/ 重写 cv 自带的模型表 config/model-registry.json")
+    rg = ps.add_parser("registry", help="按当前 models/ 重写 cv 自带的模型表 config/model-registry.json（本机缺已登记文件时保留旧条目并报错）")
+    rg.add_argument("--drop-missing", action="store_true", help="真要从表里删本机缺的已登记条目才加")
     for q in (ls_, b, v, li, up, fe):
         q.add_argument("-w", "--workspace", default=None, help="工作区（清单落在数据目录 config/model-pack/m<N>/）")
         q.add_argument("--json", action="store_true")
@@ -145,7 +166,7 @@ def cmd_font(args) -> None:
     from ._cv import ops_model_blobs as mb
     from .ops import model_upload
     if args.font_cmd == "registry":
-        _out(fp.build_registry(), True)
+        _out(rewrite_registry(fp.build_registry, args), True)
     elif args.font_cmd == "upload":
         try:
             _out(model_upload.upload_registry(execute=args.execute, kind="font"), True)
@@ -161,7 +182,8 @@ def cmd_font(args) -> None:
 def add_font_parser(sub) -> None:
     p = sub.add_parser("font", help="[v2] 字体档按 sha 进出 R2：registry 重写表／upload 传／fetch 补齐 fonts/（商业字体不上 R2）")
     ps = p.add_subparsers(dest="font_cmd", required=True)
-    ps.add_parser("registry", help="按当前 fonts/ 重写 config/font-registry.json")
+    rg = ps.add_parser("registry", help="按当前 fonts/ 重写 config/font-registry.json（本机缺已登记文件时保留旧条目并报错）")
+    rg.add_argument("--drop-missing", action="store_true", help="真要从表里删本机缺的已登记条目才加")
     up = ps.add_parser("upload", help="表里的字体传进 R2（缺省演练）")
     up.add_argument("--execute", action="store_true")
     ps.add_parser("fetch", help="本机缺的字体从 R2 取回 fonts/")

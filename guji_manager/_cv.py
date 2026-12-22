@@ -214,6 +214,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "alt_cols_of": ("products.alt_view", "alt_cols_of"),
     "with_alt_ref": ("products.alt_view", "with_alt_ref"),
     "alt_ids_of": ("products.alt_id", "alt_ids_of"),
+    "alt_view_view": ("products.alt_view", "view"),
     "page_slots": ("report.slots", "page_slots"),
     "Borders": ("products.kinds.borders", "Borders"),
     "GoldItem": ("gold.item", "GoldItem"),

@@ -183,3 +183,13 @@ def test_carve_from_book_config_same_source_as_gate(tmp_path):
     c = M.carve_from_config("某书", str(d))
     assert frozenset(("嵗", "歲")) in c            # 书层的刻形对，史記型
     assert M.carve_from_config("某书", str(tmp_path / "没有")) is None   # 读不到书层配置、又没书名 TSV → 无表，不是 0
+
+
+def test_out_of_cand_uses_book_codepoint_norm():
+    from guji_manager.charnorm import CharNorm
+    cn = CharNorm({"别": "別"})  # 三国志：书级码位归一，别→別
+    rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"1:{i}:1:1", "value": "別", "extra": {"batch": "b", "machine": "别"}} for i in range(25)]
+    raw = M.release_quality("w", rows, set(), "2026-12-22T00:00:00Z")
+    nrm = M.release_quality("w", rows, set(), "2026-12-22T00:00:00Z", cn.canon)
+    f = lambda o: [r for r in o if r["tag"].endswith("RELEASE_OUT_OF_CAND_RATE") and r["window"] == "all"][0]["value"]
+    assert f(nrm) == 0.0

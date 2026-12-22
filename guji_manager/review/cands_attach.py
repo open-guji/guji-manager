@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from ..alt_cut import alt_product      # noqa: F401  备选切法视图（脉经 4 备选列，CV4 12-22）
 from .cands_field import build_cands
 
 CAND_K = 10          # 3c 前几个并进池（同收尾 `glyph_analyzer` 的 cand_k）
@@ -253,10 +254,10 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
             try:
                 dec = None
                 try:
-                    dec = ctx.product("context_decision", page)
+                    dec = alt_product(book, ctx, "context_decision", page)
                 except Exception:  # noqa: BLE001 — 没有定字产物就用 3a 第一候选当邻字
                     pass
-                texts[page] = CR.neighbor_texts(ctx.product("glyph_match", page), dec)
+                texts[page] = CR.neighbor_texts(alt_product(book, ctx, "glyph_match", page), dec)
             except Exception:  # noqa: BLE001 — 本页没有 3a 产物：这页的卡只出图像序
                 texts[page] = {}
         q = L["cnn"].embed([normalize_patch(img)])

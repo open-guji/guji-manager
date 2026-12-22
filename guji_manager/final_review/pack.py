@@ -36,8 +36,12 @@ def _load_steps(pkg, vol):
         for c in ar.get("chars", []):
             align[c["id"]] = c
     gm = {}
+    from ..alt_cut import page_alt_cols, pick_columns
     for f in glob.glob(f"{pkg}/{vol}/glyph_match/p*.json"):
-        for col in json.load(open(f, encoding="utf-8"))["glyph_match"]["columns"]:
+        ci = json.load(open(f, encoding="utf-8"))["glyph_match"]
+        # 定字步换用备选切法的列，库首位要读 glyph_match.alt_columns 同列（按 alt_id，缺省 a1）；只读 columns 会取到别格的首选（CV3 12-22，cv c8bbbda2b）
+        cols = pick_columns(ci, page_alt_cols(f"{pkg}/{vol}", _pageno(f)))
+        for col in cols:
             for c in col.get("chars", []):
                 gm[c["id"]] = c
     return seed, align, anchored, gm

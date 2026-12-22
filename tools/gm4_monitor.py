@@ -102,18 +102,34 @@ def recompute_health():
         emit("recompute_repeat_stop", x["n"], dim={"vol": x["vol"], "gate": x["stop_gate"]}, warn=2)
 
 
-def bench_stale():
-    old = 0
-    rows = q("select bench, max(ran_at) last from bench_runs group by bench")
-    for r in rows:
-        s = r["last"]
+def _cv0_stale_feed():
+    """评测断档只认 CV0 推的陈旧判定（接入契约第 4 节，12-22 协调者／CV0 定）：ai-team domain/CV/CV0/metrics 里最新一天的
+    BOOK.<册>.ALL.BENCH.<族>_STALE（0 ok／1 黄／2 红）。读不到→None（未知）。不再按 bench_runs max(ran_at) 自己算。"""
+    base = os.path.join(os.environ.get("GUJI_AI_TEAM_DIR") or "/home/user/ai-team", "domain", "CV", "CV0", "metrics")
+    fs = sorted(glob.glob(os.path.join(base, "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl")))
+    if not fs:
+        return None
+    out = {}
+    for ln in open(fs[-1], encoding="utf-8"):
         try:
-            d = dt.datetime.strptime(s, "%Y%m%d-%H%M%S") if "T" not in s else pdt(s).replace(tzinfo=None)
-        except Exception:
+            r = json.loads(ln)
+        except ValueError:
             continue
-        if (NOW.replace(tzinfo=None) - d).days > 14:
-            old += 1
-    emit("bench_types_stale_14d", old, n=old, total=len(rows), warn=1)
+        m = re.fullmatch(r"BOOK\.([^.]+)\.ALL\.BENCH\.([A-Z]+)_STALE", str(r.get("tag") or ""))
+        if m:
+            v = r.get("value")
+            out[(m.group(1), m.group(2))] = int(v) if isinstance(v, (int, float)) else None
+    return out
+
+
+def bench_stale():
+    feed = _cv0_stale_feed()
+    if feed is None:
+        emit("bench_types_stale_14d", None, n=None, warn=1, query="未知：读不到 CV0 的 metrics（domain/CV/CV0/metrics）")
+        return
+    known = {k: v for k, v in feed.items() if v is not None}
+    old = sum(1 for v in known.values() if v >= 1)
+    emit("bench_types_stale_14d", old, n=old, total=len(known), warn=1, query="CV0 陈旧判定 _STALE≥1 的册×族数（契约第 4 节）")
 
 
 def unlanded(since, bt):

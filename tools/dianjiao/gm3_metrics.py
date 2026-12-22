@@ -61,7 +61,10 @@ def _fold(c: str) -> str:
             return c
 
 
-def _in_ctx(v: str, ctx: set[str]) -> bool:
+def _in_ctx(v: str, ctx: set[str], norm=None) -> bool:
+    """放行字是否在本格对照字里。先按本书码位表归一两边（norm＝CharNorm.canon；书级码位归一不算候选外，如三国志 别→別），再折繁简。"""
+    if norm is not None:
+        v, ctx = norm(v) or v, {norm(c) or c for c in ctx}
     return v in ctx or _fold(v) in {_fold(c) for c in ctx}
 
 
@@ -101,7 +104,7 @@ def carve_from_config(ws: str, data_dir: str):
     return {frozenset((a, b)) for a, bs in m.items() for b in bs}
 
 
-def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts: str) -> list[dict]:
+def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts: str, norm=None) -> list[dict]:
     """放行字不在候选率、刻形字对命中率（按批 + 全书）。carve=None 表示刻形表读不到：不出刻形行，改出 CARVE_TABLE 状态行。"""
     by_batch: dict[str, list[dict]] = collections.defaultdict(list)
     for r in ai_confirms(rows):
@@ -117,10 +120,10 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 continue
             known += 1
             v = r.get("value")
-            if not _in_ctx(v, ctx):
+            if not _in_ctx(v, ctx, norm):
                 oc += 1
                 oc_cells.append([r.get("cell_key"), r.get("u"), v])
-            if carve and any(frozenset((v, c)) in carve for c in ctx if c != v):
+            if carve and any(frozenset((v, c)) in carve for c in ctx if c != v and (norm is None or (norm(c) or c) != (norm(v) or v))):
                 ch += 1
                 ch_cells.append([r.get("cell_key"), r.get("u"), v])
         tot.update(known=known, oc=oc, ch=ch, rows=len(rs))
@@ -312,6 +315,7 @@ def main(argv=None) -> int:
     ap.add_argument("--carve-from-config", metavar="数据目录",
                     help="刻形字对和放行闸同一来源：该书数据目录（含 config/book_defaults.yaml、books/*.yaml）的书层 ref_carved_pairs ∪ tools 下书名 TSV，"
                          "即调 collect.carve_pairs_env(book=ws)；读不到书层配置且没有书名 TSV 才算「无表」(−1)。优先于 --carve-tsv")
+    ap.add_argument("--norm-dir", metavar="数据目录", help="本书码位表（config/codepoints.yaml＋book_defaults.yaml 的 codepoints，charnorm.codepoints_of）：放行字与对照字先按它归一再比")
     ap.add_argument("--landed", help="落地索引 json：{\"<册>|<u>\": 现字}")
     ap.add_argument("--hold-batch", action="append", default=[], help="登记暂缓落册的批名，不算漏落（可多次）")
     ap.add_argument("--hold-file", help="暂缓批名清单（ai-team domain/GM/GM3/metrics/hold-batches.txt；一行一批，可带 *）")
@@ -340,7 +344,12 @@ def main(argv=None) -> int:
                 p = ln.split("\t")
                 if len(p) >= 2 and p[0] and p[1]:
                     carve.add(frozenset((p[0], p[1])))
-        out += release_quality(a.ws, rows, carve, ts)
+        norm = None
+        if a.norm_dir:
+            from guji_manager.charnorm import CharNorm, codepoints_of
+            cn = CharNorm(codepoints_of(a.norm_dir))
+            norm = cn.canon if cn else None
+        out += release_quality(a.ws, rows, carve, ts, norm)
         out += consumed_null(a.ws, rows, now, ts)
         if a.landed:
             out += land_gap(a.ws, rows, json.loads(Path(a.landed).read_text(encoding="utf-8")), ts, set(a.hold_batch))
