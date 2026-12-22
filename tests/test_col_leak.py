@@ -268,3 +268,18 @@ def test_edge_wide_text_experimental(tmp_path):
     d2 = _pack(tmp_path / "n", {c: 20 for c in range(2, 9)}, {1: "x"}, {1: ("edge", "layout")})
     r2 = CL.check_pack(d2, _img(canvas))
     assert r2["edge_wide_text"] == []
+
+
+def test_wide_unsplit_flag_read_from_border_detect(tmp_path):
+    """cv 的 border_detect 页旗 col_wide_unsplit（body 列窗宽>1.8 倍中位）→ check_pack 记 col_wide_unsplit；旧包没有旗不记；gate 非 body 的页不记。"""
+    d = _pack(tmp_path / "a", {c: 20 for c in range(1, 9)})
+    (d / "border_detect").mkdir()
+    flag = "col_wide_unsplit：列窗宽 405px 是本页中位 202px 的 2.0 倍，疑漏界行并窗"
+    (d / "border_detect" / "p0001.json").write_text(json.dumps({"border_detect": {"line_index": {"lines": [{"col": 1, "flags": [flag]}, {"col": 2, "flags": []}]}}}))
+    r = CL.check_pack(d, lambda p: None)
+    assert r["col_wide_unsplit"] == [{"页": 1, "列": 1, "倍数": 2.0}]
+    assert CL.check_pack(_pack(tmp_path / "b", {c: 20 for c in range(1, 9)}), lambda p: None)["col_wide_unsplit"] == []
+    d3 = _pack(tmp_path / "c", {c: 20 for c in range(1, 9)}, page_type="cover")
+    (d3 / "border_detect").mkdir()
+    (d3 / "border_detect" / "p0001.json").write_text(json.dumps({"line_index": {"lines": [{"col": 1, "flags": [flag]}]}}))
+    assert CL.check_pack(d3, lambda p: None)["col_wide_unsplit"] == []

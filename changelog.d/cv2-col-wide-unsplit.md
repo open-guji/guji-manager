@@ -1,0 +1,1 @@
+- 增（12-22，CV2）：整列漏切自检 `check_pack` 读 border_detect 产物里 cv 的页旗 `col_wide_unsplit`（body 列窗宽>1.8 倍本页中位，疑漏界行并窗，汉书 23:6／23:4 型），记 `col_wide_unsplit`（页、列、倍数）；只在 gate 判 body 的页记，旧包没有这个旗不记。暂不发指标（等 CV0／GM2 定名），不进 close_check／round_check 判定。`col_leak_daily.py` 取包时多取 `border_detect`。

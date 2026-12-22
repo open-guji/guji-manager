@@ -260,6 +260,29 @@ def _read(path: Path):
         return None
 
 
+def wide_unsplit_flags(bd: dict | None) -> list[dict]:
+    """border_detect 产物里 cv 的页旗 `col_wide_unsplit：…`（body 列窗宽>1.8 倍本页中位，疑漏界行并窗；cv dev 29e47169，CV1 12-22）。
+    →[{"列", "倍数"}]。旧包没有这个旗，返回空。"""
+    out: list[dict] = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("lines"), list):
+                for ln in o["lines"]:
+                    for fl in (ln.get("flags") or []) if isinstance(ln, dict) else []:
+                        if isinstance(fl, str) and fl.startswith("col_wide_unsplit"):
+                            m = re.search(r"的 ([\d.]+) 倍", fl)
+                            out.append({"列": ln.get("col"), "倍数": float(m.group(1)) if m else None})
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(bd or {})
+    return out
+
+
 def blank_page_check(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], gray, seals, thr: dict) -> list[dict]:
     """闸判 blank 的页：逐列看有没有一小段字墨（单字／两三字列，整列占比被稀释，所以只看长 ``local_len``×列宽的最浓一段）。
     blank 页本应整页无字，真有字就是闸或页型判错（三国志 10:11「辨耶」、后汉书 16:55「上」、21:88「誤」）。
@@ -292,7 +315,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     for f in decide_pages(vol_dir):
         m = re.match(r"p(\d+)", f.stem)
@@ -325,6 +348,8 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
                 out["blank_page_ink"].append({"页": pg, "列": [x["列"] for x in hit], "墨": max(x["墨"] for x in hit), "最浓段": max(x["最浓段"] for x in hit)})
             continue
         r = check_page(cols, geom, wins, gray, seals, thr)
+        for x in wide_unsplit_flags(_read(vol_dir / "border_detect" / f.name)):      # 页旗，不看图；只在 gate 判 body 的页（题叶／封面按页型排除）
+            out["col_wide_unsplit"].append({"页": pg, **x})
         out["checked_pages"] += 1
         out["ink_pages"] += gray is not None
         for k in ("interior", "uncovered"):
