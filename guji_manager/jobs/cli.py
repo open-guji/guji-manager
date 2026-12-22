@@ -973,6 +973,9 @@ def _selfcheck() -> int:
     if free < R.MIN_FREE_GB:
         bad.append("盘")
     print(f"可用内存 {R._resources().get('mem_avail_mb')} MB", flush=True)
+    from .secrets_age import warning as _sec_warn
+    w = _sec_warn()
+    print(f"密钥仓：{w or '不落后（≤1 天）'}", flush=True)          # 只告警，不算没过
     print("自检：" + ("全部通过" if not bad else "没过：" + "、".join(bad)), flush=True)
     return 1 if bad else 0
 

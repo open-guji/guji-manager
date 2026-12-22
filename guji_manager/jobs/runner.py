@@ -1999,6 +1999,8 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
     warned_pre = None
+    warned_sec = None
+    secrets_chk = 0.0
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
     db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
@@ -2038,6 +2040,16 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     else:
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
+                if time.time() - secrets_chk >= 3600:         # 密钥仓落后检查（只告警不拦单，只报天数不碰值）：每小时一次
+                    secrets_chk = time.time()
+                    try:
+                        from .secrets_age import warning as _sec_warn
+                        w = _sec_warn()
+                        if w and w != warned_sec:
+                            say(f"⚠️ {w}")
+                        warned_sec = w
+                    except Exception as e:  # noqa: BLE001 —— 检查本身出错不影响领单
+                        say(f"密钥仓落后检查没跑成（{type(e).__name__}）")
                 skip_books = None
                 pre = _preflight()                  # 读不了缺省书私仓：只不领那部书的单，别的书照领（12-06 w2-2/4/15 空转 11 小时）
                 if pre:
