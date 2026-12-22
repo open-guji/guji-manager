@@ -61,9 +61,12 @@ def page_ink(img) -> tuple[float, int]:
     return ink, n
 
 
-def rejected_columns(vol_dir: Path, min_page_cells: int = 60) -> list[dict]:
-    """整列被闸拒：decide 层某列 0 格且带 error（如 `non_body_column`「假竖线劈开的半列」），而该页别的列有格（≥ min_page_cells）。
-    汉书 13 册 24/26/32 页（律历志夹注页）就是这样整列丢字（12-22）；页级 0 格自检看不到，这里按列报。返回 [{页, 列, error}]。"""
+def rejected_columns(vol_dir: Path, min_page_cells: int = 0, nonbody: dict[str, str] | None = None) -> list[dict]:
+    """整列被闸拒：decide 层某列 0 格且带 error（如 `non_body_column`「假竖线劈开的半列」），而该页别的列有格（≥ min_page_cells，缺省 0＝只要有字）。
+    汉书 13 册 24/26/32 页（律历志夹注页）就是这样整列丢字（12-22）；页级 0 格自检看不到，这里按列报。返回 [{页, 列, error}]。
+    这是只看拒因的**拓扑侧**自检（不看图，会含真空列）；看原图墨量的见 `col_leak.check_pack`。
+    豁免：册配置声明的非正文页；第一步（layout）判的版心列。**切字兜底判的版心不豁免**（拒因「第一步没判出类型，切字兜底判定本列位是版心」——
+    兜底会把粗笔画正文列判成版心，朱楓林集 12-09），原来按「版心」二字一刀切全豁免，正文边列被误判版心就静默丢字。"""
     from .products_io import decide_pages, layer_strict
     import re
     out: list[dict] = []
@@ -77,11 +80,15 @@ def rejected_columns(vol_dir: Path, min_page_cells: int = 60) -> list[dict]:
             continue
         cols = lay.get("columns") or []
         total = sum(len(c.get("chars") or []) for c in cols)
-        if total < min_page_cells:
+        if total < max(min_page_cells, 1) or str(int(m.group(1))) in (nonbody or {}):
             continue
         for c in cols:
-            if not (c.get("chars") or []) and c.get("error") and "版心" not in str(c["error"]):   # 版心（书口）列本来就不切
-                out.append({"页": int(m.group(1)), "列": c.get("col"), "error": str(c["error"])[:60]})
+            e = str(c.get("error") or "")
+            if (c.get("chars") or []) or not e:
+                continue
+            if "版心" in e and "没判出类型" not in e:        # 第一步判的版心（书口）列本来就不切
+                continue
+            out.append({"页": int(m.group(1)), "列": c.get("col"), "error": e[:60]})
     return out
 
 
@@ -153,6 +160,13 @@ def find_page_leaks(counts: dict[int, int], get_image: Callable[[int], object | 
 
 
 def check_pack(vol_dir: Path, ws: str | Path, book_yaml: Path | None, nonbody: dict[str, str] | None) -> dict:
-    r = find_page_leaks(page_cell_counts(vol_dir), raw_image_fn(ws, book_yaml), nonbody, ptypes=page_types(vol_dir))
-    r["rejected_cols"] = rejected_columns(vol_dir)
+    get = raw_image_fn(ws, book_yaml)
+    r = find_page_leaks(page_cell_counts(vol_dir), get, nonbody, ptypes=page_types(vol_dir))
+    r["rejected_cols"] = rejected_columns(vol_dir, nonbody=nonbody)
+    try:      # 有墨 0 格列（看原图墨量）＋中间空洞列（四层守恒监控 P0）；读不到列窗口／原图就只剩拓扑侧
+        from . import col_leak as CL
+        r["col_leak"] = CL.check_pack(vol_dir, get, nonbody)
+    except Exception as e:  # noqa: BLE001 —— 附带检查，不拖垮整页漏切自检
+        r["col_leak"] = None
+        r["col_leak_error"] = f"{type(e).__name__}: {e}"[:200]
     return r

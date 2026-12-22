@@ -231,6 +231,8 @@ def retry(conn, job_id: int, by: str) -> bool:
 #: 同一次收回里过期的领单数达到这个数，多半是任务库卡了（心跳写不进去），不是机器同时死：再缓这么多秒收。MASS_REAP_N=0 关
 #: 失联一次的单转只派单（优先级 1000）；设 GUJI_JOBS_LOST_TO_DISPATCH=0 关
 LOST_TO_DISPATCH = os.environ.get("GUJI_JOBS_LOST_TO_DISPATCH", "1") != "0"
+#: 失联满这么多次就停下报人（12-22 数据回放：失联满 8 次的 161 张单只有 49% 最后跑成，3 次的 82% 会跑成，所以不早停，只在 8 次收口）；0＝不设
+LOST_STOP_N = int(os.environ.get("GUJI_JOBS_LOST_STOP_N") or 8)
 MASS_REAP_N = int(os.environ.get("GUJI_JOBS_MASS_REAP_N") or 5) or 10**9
 MASS_REAP_GRACE_S = int(os.environ.get("GUJI_JOBS_MASS_REAP_GRACE_S") or 180)
 
@@ -238,7 +240,8 @@ MASS_REAP_GRACE_S = int(os.environ.get("GUJI_JOBS_MASS_REAP_GRACE_S") or 180)
 def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
     """收回过期领单＋依赖失败拦下，一批语句（单独调或并进领单那一批）。"""
     lost_n = "(SELECT count(*) FROM attempt l WHERE l.job_id = job.id AND l.outcome = 'lost')"
-    exhausted = f"(attempts - min(max({lost_n}, 0), ?2) >= max_attempts)"
+    exhausted = (f"(attempts - min(max({lost_n}, 0), ?2) >= max_attempts"
+                 + (f" OR {lost_n} >= {int(LOST_STOP_N)}" if LOST_STOP_N > 0 else "") + ")")
     return [
         # 失联原因（阶段、最后心跳、静默秒数、派单还是自领）写进 attempt.log_tail 的 JSON {"lost": {...}}，不加列（CV0 12-22）。
         # 大批同时过期（≥ MASS_REAP_N 条）多半是任务库自己卡了、心跳写不进去，不是这么多机器同时死：缓 MASS_REAP_GRACE_S 秒
@@ -421,7 +424,7 @@ LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS))
 
 
 def _local_free_gb() -> float:
-    """本机家目录所在盘现有空闲 GB（领单闸比 spec.disk_min_gb 用）；量不出就当无限，不拦。"""
+    """本机家目录所在盘现有空闲 GiB（=字节/2^30；名字里的「gb」都是这个口径，机器表 disk_free_gb、单上 disk_min_gb、本闸一致；领单闸比 spec.disk_min_gb 用）；量不出就当无限，不拦。"""
     try:
         import shutil
         return shutil.disk_usage(os.path.expanduser("~")).free / 2**30

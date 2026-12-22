@@ -165,6 +165,20 @@ def test_reap_exhausts_after_free_lost(conn):
     assert "失联 4 次" in S.get(conn, a["id"])["error"]
 
 
+def test_reap_stops_after_8_lost_even_if_free(conn):
+    """12-22 数据回放：失联满 8 次不再无限重排，停下报人（免费失联额度再大也一样）。"""
+    a = _sub(conn, "h8")
+    out = None
+    for i in range(8):
+        _, att = S.claim(conn, f"w{i}", only=a["id"])
+        _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+        out = store_d1.reap(conn, free=100)
+        if i < 7:
+            assert out == [(a["id"], "queued")]
+    assert out == [(a["id"], "failed")]
+    assert "失联 8 次" in S.get(conn, a["id"])["error"]
+
+
 def test_blocked_by_failed_dependency(conn):
     a = _sub(conn, "h1")
     b = _sub(conn, "h2", book="vol02", depends_on=[a["id"]])

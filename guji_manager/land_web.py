@@ -238,6 +238,10 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         from .ai_hold import held
         if held(ws, r.get("batch"), r.get("level")):                  # 暂不落的 AI 批次（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
             continue
+        if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落
+            from .ai_hold import retracted
+            if r["shape"] in retracted(ws, str(r["book"])).get(int(r["u"]), ()):
+                continue
         if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             continue
         key = str(r.get("k") or "")

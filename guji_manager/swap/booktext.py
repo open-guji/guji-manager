@@ -195,9 +195,16 @@ def page_drop_block(old_char: dict, new_char: dict, book: str | None = None) -> 
     miss = dropped_pages(old_char, new_char, skip)
     if not miss:
         return None
-    if len(miss) < PAGE_DROP_BLOCK or os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1":
-        print(f"   ⚠ 新包整页没有格、现行有：{len(miss)} 页 {miss[:10]}（这些页的旧 u 补记 gone）", file=sys.stderr)
+    waive = os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip()
+    if os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1" or (waive and len(miss) < PAGE_DROP_BLOCK):
+        print(f"   ⚠ 新包整页没有格、现行有：{len(miss)} 页 {miss[:10]}（这些页的旧 u 补记 gone）"
+              + (f"｜按理由放行：{waive}" if waive else ""), file=sys.stderr)
         return None
+    if len(miss) < PAGE_DROP_BLOCK:
+        # 12-22 总管令：旧页有格而新包该页 0 格就拦，不只看真字（后汉书 12:176、16:168、18:2 这类有占位格、新包 0 格的页）。
+        # 页上格都是 □〓▣ 时多半是真表格页／拆叶，也要人看图确认；放行 GUJI_SWAP_PAGE_WAIVE=<理由>（0.8.83 起可「该页保留旧文、其余照换」）
+        return (f"新包整页 0 格、现行该页有格（含占位格）：{len(miss)} 页 {miss[:10]}——汉书 05 p12/07 p116 就是这样被清成 0 格的；"
+                f"逐页看图确认（真字页不许放行），确是空页／拆叶再设 GUJI_SWAP_PAGE_WAIVE=<理由>；旧文本不动")
     return (f"新包整页缺 {len(miss)} 页（现行有格、新包这页一格都没有：{miss[:10]}{'…' if len(miss) > 10 else ''}）——"
             f"导出不全，多半是产物读漏（char_decide/ 与 seed_admit/ 并存要 manager ≥ 本版按页并认）或缺页没跑；"
             f"落了会把这些页的旧 u 全补记 gone、人裁账对不上。查清再落；确要删页设 GUJI_ALLOW_PAGE_DROP=1")

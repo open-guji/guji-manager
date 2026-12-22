@@ -1,0 +1,11 @@
+# 已复核的 AI 放行批（定时收单／land-web 只对名单内的批带 --include-ai；不在名单的 AI 批一律不落）。
+# 列：ws<TAB>批次（精确名，不用通配）<TAB>复核人<TAB>复核日期<TAB>备注。加批必须写明谁复核过。
+# 人裁优先、已撤放行 47 格（撤放行格.tsv）、暂不落名单（暂不落AI批次.tsv）照拦，不受本名单影响。
+995ejelvk0	R-qtw-jys-1215	QTW	2026-12-22	jys 整批读文意＋抽核，退回的已撤
+995ejelvk0	R-qtw-ry-zy-mb-rr-1215	QTW	2026-12-22	ry-zy 整批看图读文意，退回的已撤
+995ejelvk0	R-qtw-yiyi-1216	QTW	2026-12-22	其余批整批读，退回的已撤
+995ejelvk0	R-995ejelvk0-wenyi-1216	QTW	2026-12-22	其余批整批读，退回的已撤
+995ejelvk0	R-qtw-near-1216	QTW	2026-12-22	near 四批之一
+995ejelvk0	R-qtw-near2-1216	QTW	2026-12-22	near 四批之一
+995ejelvk0	R-qtw-near3-1216	QTW	2026-12-22	near 四批之一
+995ejelvk0	R-qtw-near4-1216	QTW	2026-12-22	near 四批之一

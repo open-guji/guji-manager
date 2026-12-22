@@ -28,3 +28,12 @@ def test_ai_hold(monkeypatch):
 def test_ai_hold_file_empty_now():
     from guji_manager import ai_hold
     assert ai_hold.hold_rules() == []        # 12-22 QTW 抽查报完，名单撤空
+
+
+def test_reviewed_batches_file():
+    from guji_manager import ai_hold
+    r = ai_hold.reviewed_batches("995ejelvk0")
+    assert r.get("R-qtw-jys-1215") == "QTW" and "R-qtw-near4-1216" in r
+    assert ai_hold.is_reviewed("995ejelvk0", "R-qtw-yiyi-1216") and not ai_hold.is_reviewed("995ejelvk0", "M-qtw-yiyi-1215")
+    assert not ai_hold.is_reviewed("99k3i35yww", "R-qtw-jys-1215")
+    assert "02" in ai_hold.held_vols("988g25ri0x") and "34" in ai_hold.held_vols("988g89tszv")

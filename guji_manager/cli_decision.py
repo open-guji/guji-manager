@@ -42,6 +42,7 @@ def add_parser(sub):
     p.add_argument("--ai", action="store_true", help="consumed-sweep：连 AI 级放行一起查，只读提醒（强制不标；看 waiting＝推库后没落进 book-text 的 AI 放行，补落走 land-web --include-ai）")
     p.add_argument("--out", help="ai-gap：完整结果（含漏落明细）写到这个 json")
     p.add_argument("--fill-ids", help="ai-gap：空位可补的决定行 id 写到这个文件")
+    p.add_argument("--reviewed-list", help="ai-gap：已复核批干跑清单（tsv）")
     p.add_argument("--skip-vols", help="ai-gap／consumed-sweep --ai：跳过这些册（暂缓册，逗号分隔）")
     p.add_argument("--revoked-dir", action="append", default=[], help="ai-gap／consumed-sweep --ai：已撤放行存档目录")
     p.add_argument("--reset", action="store_true", help="consumed-audit：把对不上的 consumed 标记撤回")
@@ -78,6 +79,7 @@ def cmd_decision(args) -> int:
         from . import decision_ai_gap as G
         return G.main(list(a) + (["--vols", args.vols] if args.vols else []) + (["--out", args.out] if getattr(args, "out", None) else [])
                       + (["--fill-ids", args.fill_ids] if args.fill_ids else []) + (["--skip-vols", args.skip_vols] if args.skip_vols else [])
+                      + (["--reviewed-list", args.reviewed_list] if args.reviewed_list else [])
                       + [x for d in args.revoked_dir for x in ("--revoked-dir", d)])
     elif args.action in ("consumed-sweep", "consumed-audit"):
         from . import decision_consume as DC

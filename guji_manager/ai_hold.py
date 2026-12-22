@@ -78,3 +78,37 @@ def block_new(ws: str, book: str, client=None) -> dict[int, frozenset]:
         except Exception:  # noqa: BLE001 —— 读不到库：只用已撤清单
             pass
     return {u: frozenset(v) for u, v in out.items()}
+
+
+_REV = _F.with_name("已复核批.tsv")
+_HOLDV = _F.with_name("暂缓册.tsv")
+
+
+def reviewed_batches(ws: str) -> dict[str, str]:
+    """已复核的 AI 放行批 {批名: 复核人}（``已复核批.tsv``，精确批名）。定时收单只对这些批带 --include-ai。"""
+    out = {}
+    try:
+        for ln in _REV.read_text(encoding="utf-8").splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 3 and c[0] == ws:
+                out[c[1]] = c[2]
+    except OSError:
+        pass
+    return out
+
+
+def is_reviewed(ws: str, batch: str | None) -> bool:
+    return bool(batch) and batch in reviewed_batches(ws)
+
+
+def held_vols(ws: str) -> dict[str, str]:
+    """暂缓册 {册: 原因}（``暂缓册.tsv``）。"""
+    out = {}
+    try:
+        for ln in _HOLDV.read_text(encoding="utf-8").splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 2 and c[0] == ws:
+                out[c[1]] = c[2] if len(c) > 2 else "暂缓"
+    except OSError:
+        pass
+    return out
