@@ -120,13 +120,13 @@ def consumed_null(ws: str, rows: list[dict], now: datetime, ts: str, grace_h: fl
     return [_row(ts, f"BOOK.{ws}.ALL.GM3L.AI_CONSUMED_NULL", n_null, n_ai, "all", "count", {"top_batches": by_batch.most_common(10)})]
 
 
-def land_gap(ws: str, rows: list[dict], landed: dict[str, str], ts: str, hold_batches: set[str] = frozenset()) -> list[dict]:
+def land_gap(ws: str, rows: list[dict], landed: dict[str, str], ts: str, hold_batches=frozenset()) -> list[dict]:
     """landed：{"<册>|<u>": book-text 现字}。放行行 vol 取 row['vol']（缺则取 cell_key 冒号前）。"""
     per: dict[str, list[int]] = collections.defaultdict(lambda: [0, 0])
     gap_cells: dict[str, list] = collections.defaultdict(list)
     for r in ai_confirms(rows):
         b = str(_extra(r).get("batch") or "")
-        if b in hold_batches:
+        if is_held(b, hold_batches):
             continue
         vol = str(r.get("vol") or str(r.get("cell_key", "")).split(":")[0])
         cur = landed.get(f"{vol}|{r.get('u')}")
@@ -162,8 +162,24 @@ def withdraw_rate(ws: str, rows: list[dict], archived: list[dict], ts: str) -> l
     return out
 
 
+def load_hold_file(path: str) -> list[str]:
+    """暂缓批名清单：一行一个批名（可带 * 通配）；# 开头是注释。"""
+    return [ln.strip() for ln in Path(path).read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+
+
+def is_held(batch: str, patterns) -> bool:
+    import fnmatch
+    return any(fnmatch.fnmatchcase(batch, p) for p in patterns)
+
+
+def hold_age(since: str, now: datetime, ts: str, limit_days: float = 7.0) -> list[dict]:
+    """暂缓满 limit_days 天仍没恢复就报：HOLD_AGE_DAYS 超限时 detail.overdue=true（豁免不能变永久）。"""
+    age = (now - datetime.fromisoformat(since + "T00:00:00+00:00")).total_seconds() / 86400
+    return [_row(ts, "FLEET.ALL.ALL.GM3L.HOLD_AGE_DAYS", round(age, 1), 20, "hold", "day", {"since": since, "limit_days": limit_days, "overdue": age > limit_days})]
+
+
 def ai_gap_adapter(ai_gap: dict, ts: str, now: datetime | None = None, hold_ws: set[str] = frozenset(),
-                   hold_batches: set[str] = frozenset(), pending_days: float = 3.0) -> list[dict]:
+                   hold_batches=frozenset(), pending_days: float = 3.0) -> list[dict]:
     """GM2 ai-gap all.json（按册 gaps 明细）→ 各书、各批落地漏落。
 
     gap 明细的 late 标记：late=True＝放行事件晚于该册上次按包落字（swap_ts）＝**待落**（正常等待，下次落字会带上），
@@ -196,12 +212,12 @@ def ai_gap_adapter(ai_gap: dict, ts: str, now: datetime | None = None, hold_ws: 
         src = SRC + "+gm2_ai_gap"
 
         def sig(b, base):
-            return base + "_HELD" if (ws in hold_ws or b in hold_batches) else base
+            return base + "_HELD" if (ws in hold_ws or is_held(b, hold_batches)) else base
 
         tot = collections.Counter()
         for b in sorted(set(real) | set(pend) | set(landed)):
             n = real[b] + pend[b] + landed[b]
-            held = ws in hold_ws or b in hold_batches
+            held = ws in hold_ws or is_held(b, hold_batches)
             if real[b] or pend[b]:
                 out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.{sig(b, 'LAND_GAP_RATE')}", round(real[b] / n, 4), n, f"batch:{b}", "ratio",
                                 {"batch": b, "real_gap": real[b], "pending": pend[b], "pending_stale": stale[b], "hold": held}, src=src))
@@ -250,6 +266,8 @@ def main(argv=None) -> int:
     ap.add_argument("--carve-tsv", help="刻形字对表 tsv（列 a、b）；缺省不出刻形行，只出 CARVE_TABLE_ROWS=-1")
     ap.add_argument("--landed", help="落地索引 json：{\"<册>|<u>\": 现字}")
     ap.add_argument("--hold-batch", action="append", default=[], help="登记暂缓落册的批名，不算漏落（可多次）")
+    ap.add_argument("--hold-file", help="暂缓批名清单（ai-team domain/GM/GM3/metrics/hold-batches.txt；一行一批，可带 *）")
+    ap.add_argument("--hold-since", default="2026-12-21", help="暂缓起始日（清单没有恢复日；满 7 天报一次）")
     ap.add_argument("--hold-ws", action="append", default=[], help="整本暂缓落册（临时豁免；批名清单到手后改用 --hold-batch）")
     ap.add_argument("--void-archive", help="撤回档案 jsonl")
     ap.add_argument("--ai-gap", help="GM2 ai-gap all.json（按册漏落明细）")
@@ -280,7 +298,9 @@ def main(argv=None) -> int:
             arc = [json.loads(x) for x in Path(a.void_archive).read_text(encoding="utf-8").splitlines() if x.strip()]
             out += withdraw_rate(a.ws, rows, arc, ts)
     if a.ai_gap:
-        out += ai_gap_adapter(json.loads(Path(a.ai_gap).read_text(encoding="utf-8")), ts, now, set(a.hold_ws), set(a.hold_batch))
+        out += ai_gap_adapter(json.loads(Path(a.ai_gap).read_text(encoding="utf-8")), ts, now, set(a.hold_ws), list(a.hold_batch) + (load_hold_file(a.hold_file) if a.hold_file else []))
+        if a.hold_file or a.hold_batch or a.hold_ws:
+            out += hold_age(a.hold_since, now, ts)
     if a.gates:
         act = {x for x in (a.active or "").split(",") if x}
         out += bench_age(json.loads(Path(a.gates).read_text(encoding="utf-8")), now, ts, act or None)

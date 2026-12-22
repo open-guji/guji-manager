@@ -90,3 +90,18 @@ def test_bench_age_mixed_formats_and_missing_book():
     a = [r for r in out if r["tag"].endswith("AGE_DAYS_READ3A")][0]
     assert 19 < a["value"] < 21                      # 取最新的 ISO 那条，紧凑格式也能解析而不是被字符串排序排到最前
     assert [r for r in out if r["tag"] == "BOOK.B.ALL.BENCH.AGE_DAYS_ANY"][0]["value"] == -1
+
+
+def test_hold_file_glob_and_overdue(tmp_path):
+    f = tmp_path / "h.txt"
+    f.write_text("# 注释\nR-hs-yiyi-1215\nllm-ai-confirm-2026121*-HS1-*\n", encoding="utf-8")
+    pats = M.load_hold_file(str(f))
+    assert pats == ["R-hs-yiyi-1215", "llm-ai-confirm-2026121*-HS1-*"]
+    assert M.is_held("llm-ai-confirm-20261213-HS1-3a-v11-20", pats) and not M.is_held("R-hs-near-majority-1219", pats)
+    d = {"988g89tszv": {"vols": {"1": {"gaps": [{"batch": "R-hs-yiyi-1215", "late": False, "ts": "2026-12-15T00:00:00Z"},
+                                                {"batch": "R-hs-near-majority-1219", "late": False, "ts": "2026-12-19T00:00:00Z"}], "landed_ids": []}}}}
+    out = M.ai_gap_adapter(d, TS, NOW, hold_batches=pats)
+    assert any(r["tag"].endswith("LAND_GAP_RATE_HELD") and r["window"] == "batch:R-hs-yiyi-1215" for r in out)
+    assert any(r["tag"].endswith("LAND_GAP_RATE") and r["window"] == "batch:R-hs-near-majority-1219" for r in out)   # 清单外的批照报
+    assert M.hold_age("2026-12-21", NOW, TS)[0]["detail"]["overdue"] is False
+    assert M.hold_age("2026-12-10", NOW, TS)[0]["detail"]["overdue"] is True
