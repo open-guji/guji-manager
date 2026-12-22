@@ -1380,3 +1380,15 @@ def test_delete_allow_parses_cell_and_reason(monkeypatch):
     monkeypatch.setenv("GUJI_SWAP_DELETE_OK", "18:8:23a=KX 看图确认;bad=;x")
     assert bt.delete_allow() == {"18:8:23a": "KX 看图确认"}
     assert bt._drop_allowed(["18:8:23a「丁」", "1:1:1「人」"], bt.delete_allow()) == ["1:1:1「人」"]
+
+
+def test_keep_list_parse_and_levels(tmp_path, monkeypatch):
+    old_c = _char({1: "之正"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = 100 + i
+    f = tmp_path / "keep.tsv"
+    f.write_text("u\t新格键\t理由\n# c\n102\t1:1:2\t夹注半格仅 AI\nx\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_SWAP_KEEP_LIST", str(f))
+    cells = [a for a, _x in bt._chars(old_c)]
+    kl, us = bt.load_keep_list(old_c)
+    assert kl == {cells[1]: "夹注半格仅 AI"} and us == {102}

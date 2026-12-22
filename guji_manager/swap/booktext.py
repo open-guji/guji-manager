@@ -703,6 +703,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
                 best[u] = {**r, "level": name}
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     if report is not None:
+        report["levels"] = {by_u[u]: r["level"] for u, r in best.items() if u in by_u}
         # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
@@ -1006,6 +1007,29 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
         if pg in pages_new and (pg, cn) not in n and len(cs) >= 5 and len(real) >= 3:
             out.append(f"{pg}:{cn}（旧 {len(cs)} 格含 {len(real)} 字）")
     return out
+
+
+def load_keep_list(old_char: dict, path: str | None = None) -> tuple[dict[str, str], set[int]]:
+    """保留清单（KX 12-22 康熙两册：只靠 AI 看图确认的夹注半格／第二证据没核过的叠圈，先保站上现字、挂待审，不签不改）。
+    ``GUJI_SWAP_KEEP_LIST`` 指向 TSV：每行 ``u<TAB>新格键<TAB>理由``（新格键可空，只作核对用，认格靠 u；``#`` 开头和表头行跳过）。
+    返回 ({旧格号: 理由}, {u})。保留的格不进 ai_hold（不算依据、不进「有依据字变字」签认表）；人裁、读者票照旧最高，不受清单影响。"""
+    path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
+    if not path:
+        return {}, set()
+    by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
+    out: dict[str, str] = {}
+    us: set[int] = set()
+    for ln in Path(path).read_text(encoding="utf-8").splitlines():
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        cols = ln.split("\t")
+        if not cols[0].strip().isdigit():
+            continue                       # 表头
+        u = int(cols[0])
+        us.add(u)
+        if u in by_u:
+            out[by_u[u]] = (cols[2].strip() if len(cols) > 2 else "") or "保留清单"
+    return out, us
 
 
 def delete_allow() -> dict[str, str]:
@@ -1641,11 +1665,12 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                     if re.search(r"\.\d+$", lab)}
         except Exception:  # noqa: BLE001
             st_u = set()
+        _kl_cells, _kl_us = load_keep_list(old["char"])
         if st_u:
             ochars = {a: x for a, x in _chars(old["char"])}
             for r in rows:
                 o, n = r.get("old"), r.get("new")
-                if o and n and n not in prot_new and ochars.get(o, {}).get("u") in st_u and not re.search(r"\.\d+$", n):
+                if o and n and n not in prot_new and ochars.get(o, {}).get("u") in st_u and (not re.search(r"\.\d+$", n) or ochars.get(o, {}).get("u") in _kl_us):
                     prot_new[n] = ochars[o].get("c")
                     stacked_kept.append(f"{o}「{ochars[o].get('c')}」(u{ochars[o].get('u')})")
         if stacked_kept:
@@ -1654,6 +1679,19 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     hold_report: dict = {}
     # 没给书 ID（ws_id）读不了逐格裁定＝没有保护：同「读不到」一样不换（12-22 总管：版本里没有这套保护就不实换）
     ai_hold = (load_ai_hold(ws_id, bk, old["char"], report=hold_report) if ws_id else None) if merge else {}
+    if merge and ai_hold:
+        _kl_cells, _ = load_keep_list(old["char"])
+        _lv = hold_report.get("levels") or {}
+        _kl_human = [a for a in _kl_cells if _lv.get(a, "ai") != "ai"]
+        _kl_cells = {a: w for a, w in _kl_cells.items() if a not in _kl_human}      # 人裁／读者票照落，不受清单影响
+        _kl_hit = [a for a in _kl_cells if a in ai_hold]
+        for a in _kl_cells:
+            ai_hold.pop(a, None)          # 保留清单：不算依据、不进签认表；书文有字保书文，□ 留 □（keep_text／strict_blank）
+        if _kl_cells:
+            notes.append(f"保留清单 {len(_kl_cells)} 格（其中有 AI 依据的 {len(_kl_hit)} 格）：保站上现字、不签不改，挂待审")
+            hold_report["keep_list"] = sorted(_kl_cells)
+        if _kl_human:
+            notes.append(f"保留清单里有人裁／读者票的 {len(_kl_human)} 格不受清单影响（照人裁落）：" + "、".join(sorted(_kl_human)[:8]))
     if hold_report.get("no_u"):
         nu = hold_report["no_u"]
         notes.append(f"人裁／读者票行没有 u、认不出是哪格 {len(nu)} 条（未参与保护，请补 u 或按格核）：" + "；".join(f"{lv}:{k}「{v}」" for lv, k, v in nu[:8]))
