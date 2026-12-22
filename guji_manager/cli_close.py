@@ -179,8 +179,9 @@ def cmd_audit(args) -> None:
             print(f"✗ {book} 相似字模型不可用（缺 torch 或 glyph_sim_qtw_v2 checkpoint）：不出卡片，别当成没有相似字", file=sys.stderr)
             sys.exit(1)
         zi = ZiCache(Path(args.zi_cache) if args.zi_cache else None, fetch=args.fetch_zi)
-        alt = alt_for_cards(book, todo, k=args.k or ALT_K, zi=zi, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr))
-        n = attach(cs, alt)
+        pivs: dict[str, list] = {}
+        alt = alt_for_cards(book, todo, k=args.k or ALT_K, zi=zi, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr), pivots_out=pivs)
+        n = attach(cs, alt, pivs)
         lacking = [c["id"] for c in todo if not c.get("alt")]
         if todo and lacking and len(lacking) == len(todo):
             print(f"✗ {book} 待审 {len(todo)} 格一格相似字都没出：缺书影源（先 source pull 取原图）或字块图取不到，不写卡片文件", file=sys.stderr)
