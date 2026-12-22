@@ -31,11 +31,11 @@ from pathlib import Path
 
 from .u_migrate import book_of_prefix
 from .util import vcs
-from .voter import OWNER_ANON_IDS, OWNER_MEMBER_CODES, is_member, is_owner_by, may_land, voter_by, voter_tag
+from .owner_ids import anon_ids, member_codes, owner_anon_map
+from .voter import is_member, is_owner_by, may_land, voter_by, voter_tag
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
-# 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
-OWNER_ANON = {"010088dcf43c462b": "sheldon"}
+# 本人匿名号 → 人裁 by：名单在仓外，见 owner_ids
 
 
 def is_anon_hex(voter) -> bool:
@@ -299,7 +299,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             from .ai_hold import retracted
             if r["shape"] in retracted(ws, str(r["book"])).get(int(r["u"]), ()):
                 continue
-        if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
+        if by.startswith("anon:") and by[5:] not in owner_anon_map():     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             continue
         key = str(r.get("k") or "")
         out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
@@ -322,7 +322,7 @@ def iso(ms) -> str:
 
 def _landable_voter(v: dict) -> bool:
     voter = str(v.get("voter") or "")
-    return is_member(voter) or voter in OWNER_ANON or is_anon_hex(voter)
+    return is_member(voter) or voter in owner_anon_map() or is_anon_hex(voter)
 
 
 def latest_votes(rows: list[dict]) -> list[dict]:
@@ -355,7 +355,7 @@ def is_reader_vote(v: dict) -> bool:
 def is_owner_vote(v: dict) -> bool:
     """这张票是 Sheldon 本人投的（登记的本人会员号／匿名号，或事件的提交人记成本人）：他在改自己以前的裁定，照旧以最新的为准。"""
     voter = str(v.get("voter") or "")
-    return voter in OWNER_MEMBER_CODES or voter in OWNER_ANON_IDS or voter in OWNER_ANON or is_owner_by(v.get("_by")) \
+    return voter in member_codes() or voter in anon_ids() or voter in owner_anon_map() or is_owner_by(v.get("_by")) \
         or is_owner_by(f"member:{voter}") or is_owner_by(f"anon:{voter}")
 
 
@@ -400,9 +400,9 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
     if not may_land(v):
         return f"读者票（role={v.get('role')}，不自动落字，等 editor 确认）"
     voter = str(v.get("voter") or "")
-    if not is_member(voter) and voter not in OWNER_ANON and not is_anon_hex(voter):
+    if not is_member(voter) and voter not in owner_anon_map() and not is_anon_hex(voter):
         return "匿名票（cv 不按 u 钉 anon 人裁）"
-    if voter not in OWNER_ANON and is_anon_hex(voter) and prior and not same_ruling(prior, v):
+    if voter not in owner_anon_map() and is_anon_hex(voter) and prior and not same_ruling(prior, v):
         return f"匿名票与已有人裁 {prior['id']} 不一致，不覆盖"
     if not isinstance(v.get("u"), int):
         return "票没带 u"
@@ -539,7 +539,7 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
     out = []
     for i, v in enumerate(votes, 1):
         page, col, slot = A_RE.match(v["a"]).groups()[:3]   # 叠格 .n 与同格号的整格共用 slot，key 里带 .n 区分
-        p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": OWNER_ANON.get(str(v.get("voter") or "")) or ("sheldon" if is_anon_hex(v.get("voter")) else voter_by(v)),
+        p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": owner_anon_map().get(str(v.get("voter") or "")) or ("sheldon" if is_anon_hex(v.get("voter")) else voter_by(v)),
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}

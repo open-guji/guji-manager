@@ -1414,3 +1414,16 @@ def test_merge_user_nonchar_ruling_blocks_pack_char_on_blank():
     rep = bt.merge_chars(old_c, new_c, rows, keep_text=False, nonchar=nc)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "□東撫"
     assert rep["nonchar_keep"]
+
+
+def test_graft_kept_pages_keeps_old_page_rest_swapped():
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "甲", "u": 1}]}]},
+                     {"page": 2, "columns": [{"col": 1, "cells": [{"a": "2:1:1", "c": "目", "u": 2}]}]}]}
+    new = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "乙", "u": 1}]}]}]}
+    kept = bt.emptied_real_pages(old, new)
+    assert bt.graft_kept_pages(old, new, kept) == [2]
+    cs = {a: x["c"] for a, x in bt._chars(new)}
+    assert cs == {"1:1:1": "乙", "2:1:1": "目"}                    # 第 2 页保旧，第 1 页照换
+    assert bt.emptied_real_pages(old, new) == {}
+    old2 = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": "3:1:1", "c": "□", "u": 3}]}]}]}
+    assert bt.emptied_real_pages(old2, {"pages": []}) == {}          # 正常空白页（只有占位格）不进这条

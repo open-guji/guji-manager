@@ -15,6 +15,7 @@ on:
         default: ""
 
 env:
+  GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（仓外，见 owner_ids；仓库 secret 没设时为空，走过渡期退路）
   CV_TAG: v0.10.69
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com

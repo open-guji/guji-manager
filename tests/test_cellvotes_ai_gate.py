@@ -31,7 +31,7 @@ def test_ai_session_file_votes_without_ai_name_refused(ai_env):
 
 
 def test_ai_session_inbox_votes_pass(ai_env):
-    assert ai_voter_gate(INBOX, [_row("01:70:6:3", "member:KPMPK8HK", "human")]) == []
+    assert ai_voter_gate(INBOX, [_row("01:70:6:3", "member:FAKEMAAJ", "human")]) == []
 
 
 def test_non_ai_session_not_checked(no_ai_env):

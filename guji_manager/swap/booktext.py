@@ -147,6 +147,10 @@ def _pair_raised(rows: list[dict]) -> list[dict]:
 #: 新包整页缺（现行有格、新包这页一格都没有）到这么多页就拦（GM2 12-05，史記 15 册导出只出 7/247 页）；
 #: 1–2 页只提示（重切后整页 0 正文是正常的，史記 19/20/21 拆叶修正）。应急放行 ``GUJI_ALLOW_PAGE_DROP=1``。
 PAGE_DROP_BLOCK = 3
+#: 旧页有真字、新包整页缺或全空，一册最多保旧页放行几页；超过多半是包没跑全，仍整册拦（走 page_drop_block）。
+#: 依据：12-15 起 159 个换包提交回放，一册这样的页最多 2 页（汉书 11 的 p38、p52），其余各 1 页（后汉书 32 p110、04 p48，汉书 05 p12、07 p116，全唐文 5 页各在不同册）；
+#: 取 2，与「整页缺 ≥3 页就判导出不全」（PAGE_DROP_BLOCK）同一条线。
+KEEP_PAGE_MAX = 2
 
 
 def dropped_pages(old_char: dict, new_char: dict, skip: set[int] | frozenset = frozenset()) -> list[int]:
@@ -176,6 +180,32 @@ def emptied_real_pages(old_char: dict, new_char: dict, skip: set[int] | frozense
         return out
     o, n = real(old_char), real(new_char)
     return {pg: cs for pg, cs in o.items() if pg not in n and pg not in skip}
+
+
+def _graft_pages(doc: dict, pages_old: list[dict], kept) -> None:
+    """doc["pages"] 里 kept 页换成 pages_old 里同页号的页（深拷贝），按页号排序。"""
+    import copy
+    def _pn(pg):
+        try:
+            return int(pg.get("page"))
+        except (TypeError, ValueError):
+            return None
+    mine = {_pn(pg): pg for pg in pages_old}
+    pgs = [pg for pg in doc.get("pages", []) if _pn(pg) not in kept]
+    pgs += [copy.deepcopy(mine[n]) for n in kept if n in mine]
+    pgs.sort(key=lambda pg: (_pn(pg) is None, _pn(pg) or 0))
+    doc["pages"] = pgs
+
+
+def graft_kept_pages(old_char: dict, new_char: dict, kept: dict[int, list], old_cord: dict | None = None, new_cord: dict | None = None) -> list[int]:
+    """旧页有真字、新包这页不存在或没有任何真字：把**旧页整页**（char 的格与 cord 的框）原样放回新包，这页保旧文、其余页照换
+    （总管 12-22：一个真字也不许随整页消失）。就地改 new_char／new_cord（cord 给了才动），返回放回的页号。"""
+    if not kept:
+        return []
+    _graft_pages(new_char, old_char.get("pages", []), kept)
+    if old_cord and new_cord is not None:
+        _graft_pages(new_cord, old_cord.get("pages", []), kept)
+    return sorted(kept)
 
 
 def page_drop_block(old_char: dict, new_char: dict, book: str | None = None) -> str | None:
@@ -2482,6 +2512,39 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         dropped = drop_manual_blank(new_char, None, manual)
         if dropped:
             print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
+    kept_pages: list[int] = []
+    if merge and not os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip() and os.environ.get("GUJI_ALLOW_PAGE_DROP") != "1":
+        # 旧页有真字、新包整页没有或全空：保旧页、其余页照换（总管 12-22）；不再因此拦整册。要真删页仍走 GUJI_SWAP_PAGE_WAIVE／GUJI_ALLOW_PAGE_DROP
+        try:
+            from ..text_skip import skip_pages as _sk
+            _skip = set(_sk(book))
+        except SystemExit:
+            raise
+        except Exception:  # noqa: BLE001
+            _skip = set()
+        _kept = emptied_real_pages(old_char, new_char, _skip)
+        if len(_kept) > KEEP_PAGE_MAX:
+            _kept = {}      # 缺得多＝多半包没跑全：不保页，交 u_handoff 里的 page_drop_block 整册拦
+        if _kept:
+            kept_pages = graft_kept_pages(old_char, new_char, _kept)
+            (out_dir / "kept_old_pages.tsv").write_text(
+                "页\t格号\t字\n" + "".join(f"{pg}\t{a}\t{c}\n" for pg in kept_pages for a, c in _kept[pg]), encoding="utf-8")
+            print(f"   ⚠ 新包整页没有真字、现行有：{len(kept_pages)} 页 {kept_pages[:10]} 保旧页（其余页照换），清单 kept_old_pages.tsv，要看图确认", file=sys.stderr)
+            # 编号账：新包没有这页时 advance 不动它（账里仍是现行）；新包有这页但 0 格时账会把这页的 u 记作废，书文却保着它们——两边对不上，拦下
+            try:
+                from ..cell_ref import _ledger
+                _led = _ledger(book)
+                if _led is not None and _led.exists:
+                    _ret = _led.retired()
+                    _bad = sorted(int(x["u"]) for a_, x in _chars(new_char) if x.get("u") is not None and int(a_.split(":")[0]) in kept_pages
+                                  and int(x["u"]) in _ret)
+                    if _bad:
+                        return {"status": "blocked", "why": f"{book}：保旧页 {kept_pages} 上有 {len(_bad)} 个 u 账里已作废（新包这页 0 格被记 gone）：{_bad[:10]}——"
+                                f"书文保着它们、账说没了；先查包为什么这页 0 格，确是漏切再 guji uid revive 复活这些号，再换包"}
+            except SystemExit:
+                raise
+            except Exception as _e:  # noqa: BLE001
+                print(f"   ⚠ 保旧页后核编号账失败（{type(_e).__name__}: {_e}），请人核账与书文是否一致", file=sys.stderr)
     u_block, u_gone = u_handoff(old_char, new_char, book)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
@@ -2493,6 +2556,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if why:
         _git(wt, "checkout", "-q", "--", ".")
         return {"status": "blocked", "why": why}
+    if kept_pages and old_cord:
+        _cf = vdir / f"{ch}.cord.json"
+        _nc = _load(_cf)
+        if _nc is not None:
+            _graft_pages(_nc, old_cord.get("pages", []), set(kept_pages))
+            _cf.write_text(dumps(_nc), encoding="utf-8", newline="\n")
     if dropped:
         cf_ = vdir / f"{ch}.cord.json"
         cord_ = _load(cf_)
@@ -2530,7 +2599,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     try:        # 统一检查入口：shadow 只记不拦（GM4 规格，12-31 前转强制）；import 或调用出任何错都只记一行，不影响落库
         from ..land_gate import land_gate as _land_gate
         _land_gate(book, source or ("swap" if merge else "collect"), old_char, new_char, text_id=text_id,
-                   problems=r.get("problems") or [], notes=r.get("notes") or [], out_dir=out_dir)
+                   problems=r.get("problems") or [], notes=(r.get("notes") or []) + ([f"保留旧页 {kept_pages}（新包整页缺或没有真字）"] if kept_pages else []), out_dir=out_dir,
+                   commit_message="\n".join([note or "", title or "", *(detail or [])]))
     except Exception as _e:  # noqa: BLE001
         print(f"  ⚠ land_gate（shadow）跳过：{type(_e).__name__}: {_e}", file=sys.stderr)
     if not r["ok"]:
@@ -2603,6 +2673,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if r["left"]:
         body.append(f"留待重标 {len(r['left'])} 条（closeout 现算为 A01–A03）：" + "；".join(f"{x[1]} {x[2]}" for x in r["left"][:6]))
     body.append(gate_note)
+    if kept_pages:
+        body.append(f"⚠ 保留旧页 {kept_pages}：新包这些页整页缺或没有真字，保旧文、其余页照换；书线请查为什么缺（kept_old_pages.tsv）")
     if title:
         body[0] = title
     msg = (title or f"{book}：换包增删格，标点专名按对照表平移（patch）") + "\n\n" + "\n".join(body) + "\n\n" + "\n".join(records) + "\n"
@@ -2644,7 +2716,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             except Exception:  # noqa: BLE001
                 pass
             return {"status": "push-fail", "why": (f"rebase：{rb_err} ｜ " if rb_err else "") + p.stderr.strip()[-200:] + diag, **r}
-        out = {"status": "pr-needed" if one_x else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), **r}
+        out = {"status": "pr-needed" if one_x else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), "kept_pages": kept_pages, **r}
         if merge:
             out["swap_record"] = write_swap_record(ws, text_id, book, out["commit"], r.get("gate"))
         if one_x and open_pr_:
@@ -2652,7 +2724,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             if not out["pr"].startswith("failed"):
                 out["status"] = "pr-opened"
         return out
-    return {"status": "committed", "commit": _git(wt, "rev-parse", "HEAD").strip(), **r}
+    return {"status": "committed", "commit": _git(wt, "rev-parse", "HEAD").strip(), "kept_pages": kept_pages, **r}
 
 
 def _unreadable_headings(vdir: Path) -> dict[int, list]:

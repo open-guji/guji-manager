@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Iterable
 
@@ -85,14 +86,57 @@ def _ev_rank(e: dict):
     return (str(e.get("ts") or ""), str(e.get("id") or ""))
 
 
+# 切坏／认不出／残坏票结案口径（GM2 12-22 定稿，GM4 实现）：最新票只是这三类、没有 confirm 等别的裁定，
+# 书文该格仍是普通实字（c 非 □、无 fig、无 lacuna）→ 卡不结案，保持 open，书文不动。note 前缀由网站待审列表据此过滤。
+KEEP_PREFIX = {"seg_defect": "待切分修·切坏票书文未改", "unrec": "认不出·待识字补候选", "damaged": "残坏·书文未改"}
+KEEP_STAT = {"seg_defect": "kept_seg_fix", "unrec": "kept_unrec", "damaged": "kept_damaged"}
+
+
+def is_plain_char(cell: dict | None) -> bool:
+    """书文这格是不是「仍有字」：c 是普通实字，且没有 fig（图片格）、lacuna（缺文标记）。"""
+    if not cell:
+        return False
+    c = cell.get("c")
+    return bool(c) and c not in ("□", "■") and not cell.get("fig") and not cell.get("lacuna")
+
+
+def book_text_reader(book_text_root: str | Path):
+    """``text_of(item)`` 工厂：按条目 (text_id, vol, cell) 读 book-text default/<册>.char.json 里该格，返回格 dict 或 None。
+    册文件读不到时返回 None（按旧口径结案，不猜）。"""
+    root = Path(book_text_root)
+    cache: dict[tuple, dict] = {}
+
+    def text_of(item: dict):
+        tid, vol, cell = item.get("_text_id") or item.get("text_id"), item.get("_vol") or item.get("vol"), item.get("cell")
+        if not (tid and vol and cell):
+            return None
+        k = (tid, str(vol))
+        if k not in cache:
+            f = root / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default" / f"{vol}.char.json"
+            m: dict = {}
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+                for pg in d.get("pages", []):
+                    for col in pg.get("columns", []):
+                        for c in col.get("cells", []):
+                            m[c.get("a")] = c
+            except (OSError, ValueError):
+                m = {}
+            cache[k] = m
+        return cache[k].get(str(cell))
+    return text_of
+
+
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
-         aliases: dict[str, str] | None = None, stats: dict | None = None) -> list[dict]:
+         aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None) -> list[dict]:
     """要标 resolved 的条目。
 
     items：条目当前版本（`ItemStore.items.values()`，要有 id、u、cell、state、doc；`vol` 取 `item["vol"]`，缺则看调用方塞的 `_vol`）；
     events：已过 `levels.settles_cell` 的事件摘要 `{id, u, key, ts}`；
     histories：条目 id → 全部版本（复审开出时刻用）；缺省时用当前版本的 `at`；
-    aliases：旧册名 → 现册名（事件格键册段先换名再比）。
+    aliases：旧册名 → 现册名（事件格键册段先换名再比）；
+    text_of：``item → 书文该格 dict 或 None``（可选，不传＝旧行为）：传了就按切坏／认不出／残坏口径保持这类卡开着，
+    条目 id → note 前缀记在 ``stats["keep_notes"]``（调用方决定要不要写 note），计数记 ``kept_seg_fix／kept_unrec／kept_damaged``。
     返回 `[{item, event, why, recheck}]`，每条目至多一项。"""
     by_u: dict[int, list[dict]] = {}
     for e in events:
@@ -107,6 +151,11 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
         if not hits:
             continue
         ev = max(hits, key=_ev_rank)
+        if text_of is not None and all(e.get("v") in KEEP_PREFIX for e in hits) and ev.get("v") in KEEP_PREFIX and is_plain_char(text_of(it)):
+            if stats is not None:
+                stats[KEEP_STAT[ev["v"]]] = stats.get(KEEP_STAT[ev["v"]], 0) + 1
+                stats.setdefault("keep_notes", {})[it["id"]] = KEEP_PREFIX[ev["v"]]
+            continue
         rc = bool((it.get("doc") or {}).get("recheck"))
         if rc:
             since = recheck_since((histories or {}).get(it["id"]) or [it]) or it.get("at") or ""
@@ -231,13 +280,24 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
                  if r.get("state") == "open" and r.get("u") is not None})
     events = load_events(conn, ws, us) if us else []
     aliases = alias_map_for(data)
-    res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0, "rows": []}
+    # 切坏／认不出／残坏票不结案（GM2 12-22）：Web 待审列表按 note 前缀过滤上线前不开（GUJI_SETTLE_KEEP=1 才开；GUJI_BOOK_TEXT_ROOT＝book-text 检出根）
+    text_of = book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
+    res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
+           "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
     for s, hist, chapter in stores:
-        opens = [dict(r, _vol=chapter) for r in s.items.values() if r.get("state") == "open"]
+        opens = [dict(r, _vol=chapter, _text_id=s.text_id) for r in s.items.values() if r.get("state") == "open"]
         res["open"] += len(opens)
         st: dict = {}
-        todo = plan(opens, events, hist, aliases, stats=st)
+        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of)
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
+        for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
+            res[k] += st.get(k, 0)
+        if apply:
+            for iid, prefix in (st.get("keep_notes") or {}).items():
+                old = ((s.items[iid].get("doc") or {}).get("note") or "") if iid in s.items else ""
+                if not old.startswith(prefix):
+                    s.note(iid, prefix + (f"｜{old}" if old else ""), by=by, why="对账：切坏／认不出／残坏票，书文该格仍有字，不结案（GM2 12-22 口径）")
+                    res["noted"] += 1
         res["recheck_kept"] += sum(1 for r in opens if (r.get("doc") or {}).get("recheck")
                                    and r["id"] not in {t["item"]["id"] for t in todo}
                                    and r.get("u") is not None

@@ -25,7 +25,7 @@ NOT_TEXT = set("□〓▣ 　")
 #: 规格已列、这一版还没实现的检查（实现靠别的线先查清）
 PENDING_CHECKS = {
     "jiazhu_ai_ctx": "等 GUJI-817 与 GM3 暂停令的口径",
-    "multi_ruling_latest": "史記三格取错原因由「收尾 text_decision 迁移」线在查，规则等定论",
+    "multi_ruling_latest": "规则已定（CV0）：真源 open_guji_cv/feedback/lookup.py human_chars，同格人裁按 (ts,batch,seq) 取最新、不看 override_human，AI 压不过人裁；manager 只调用不另写。接法待做",
     "book_id_u_check": "要读身份账，等册号写法统一后接",
     "codepoint_table_read": "等换包落地统一用字线的读码位表接口",
     "keep_list_apply": "put_char／to_pending 现只解析和记录，落地等「让换包落地统一用字写法」线接（格式已按 keep_list.py 定）",
@@ -113,16 +113,30 @@ def check_simplified(old: dict[str, str], new: dict[str, str], pages, strong: fr
     return [_row("simplified_in_text", "review", hit, "strong_simplified", f"强简体字入正文 {len(hit)} 格")] if hit else []
 
 
-def check_real_to_blank(old: dict[str, str], new: dict[str, str], pages) -> list[dict]:
+def check_real_to_blank(old: dict[str, str], new: dict[str, str], pages, evidence=None) -> list[dict]:
     """旧文本有真字、同格号现在是占位符（□〓▣）：少字，规格总原则要有依据（原图／参校本／新包同位有字）才放。
     shadow 期不判依据，只列出（12-22 脉经 12 处「看不清恢复 □」手工提交就是这一类）。格号不变才比；换包格号变动由其它检查管。"""
     hit = [a for a, c in new.items() if _in(pages, a) and c in NOT_TEXT and old.get(a) and old[a] not in NOT_TEXT]
-    return [_row("real_to_blank", "review", hit, "real_char_to_blank", f"真字变占位符 {len(hit)} 格（无依据不放，转待审保旧字）")] if hit else []
+    if not hit:
+        return []
+    rows, rest = [], []
+    from .evidence import FOR_RELEASE_LOSS, covers
+    for a in hit:
+        e = covers(evidence or [], a, FOR_RELEASE_LOSS)
+        (rows if e else rest).append((a, e))
+    out = []
+    if rest:
+        out.append(_row("real_to_blank", "review", [a for a, _ in rest], "real_char_to_blank", f"真字变占位符 {len(rest)} 格（无依据不放，转待审保旧字）"))
+    if rows:
+        out.append(_row("real_to_blank", "note", [a for a, _ in rows], "real_char_to_blank_with_evidence",
+                        f"真字变占位符 {len(rows)} 格，有提交依据（{'、'.join(sorted({e.kind for _, e in rows}))}）", "提交依据"))
+    return out
 
 
 def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | None, *, text_id: str = "",
               pages: set[int] | frozenset[int] | None = None, problems=(), notes=(), out_dir: Path | str | None = None,
-              waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None) -> list[dict]:
+              waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None,
+              commit_message: str | None = None, event_exists=None, event_check=None) -> list[dict]:
     """shadow：返回检查行并（有 out_dir 时）追加写 land_gate.jsonl。**永不抛、永不拦**。
     ``source``：swap／land-web／collect／land-text／手工。``problems``／``notes``：旧闸这次的结论（中文原文）。"""
     try:
@@ -145,7 +159,19 @@ def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | No
             rows.append(_row("keep_list", "note", [], "keep_list_rows", f"保留清单 {len(krows)} 行：{cnt}；keep_human {sum(k.keep_human for k in krows)}"))
             rows += [_row("keep_list", "review", [], "keep_list_parse", e) for e in kerrs]
         rows += check_pack_vs_text(old, new, pages)
-        rows += check_real_to_blank(old, new, pages)
+        evs = []
+        if commit_message:
+            from .evidence import parse, verify
+            old_chars = {a: c for a, c in old.items()}
+            evs = [verify(e, new_char=new_char, old_chars=old_chars, event_exists=event_exists, event_check=event_check) for e in parse(commit_message)]
+            _n = {}
+            for e in evs:
+                if e.ok:
+                    _n[f"{e.kind}:{e.checked}"] = _n.get(f"{e.kind}:{e.checked}", 0) + 1
+            if _n:       # 只核了形状（format）的依据单独计数，回放时能看出有多少没真查
+                rows.append(_row("evidence", "note", [], "evidence_checked", "依据核对层数：" + json.dumps(_n, ensure_ascii=False)))
+            rows += [_row("evidence", "review", e.cells, "evidence_invalid", f"依据不成立：{e.why or '未核通'}（{e.raw[:80]}）") for e in evs if not e.ok]
+        rows += check_real_to_blank(old, new, pages, evs)
         if strong is None:
             try:
                 from .charnorm import strong_simplified

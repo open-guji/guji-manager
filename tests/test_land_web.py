@@ -1,7 +1,7 @@
 """guji land-web 快道的纯函数（GM4 12-05）。"""
 from guji_manager import land_web as L
 
-MEM = "KPMPK8HK"   # 会员号（校验位对）
+MEM = "FAKEMAAJ"   # 会员号（校验位对）
 
 
 def _v(**kw):
@@ -43,8 +43,8 @@ def test_classify():
     assert L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None) is None       # 匿名号无人裁就落（用户 12-19）
     assert "匿名" in L.classify(_v(voter="not-a-voter"), "1", {"1"}, item, None)
     assert "不覆盖" in L.classify(_v(voter="0123456789abcdef", ts=9), "1", {"1"}, item, {"id": "x", "ts": "1970-01-01T00:00:00Z", "shape": "別"})
-    assert L.classify(_v(voter="010088dcf43c462b"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
-    (e,) = L.event_rows([_v(_vol="1", voter="010088dcf43c462b")], "b", "r", "t")
+    assert L.classify(_v(voter="ab12cd34ef56ab78"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
+    (e,) = L.event_rows([_v(_vol="1", voter="ab12cd34ef56ab78")], "b", "r", "t")
     assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
     assert L.classify(_v(choice="cut"), "1", {"1"}, item, None) is None                  # 切分档带了字的也收（用户 12-05）
     assert "没有一个字" in L.classify(_v(choice="cut", char=""), "1", {"1"}, item, None)
@@ -521,7 +521,8 @@ def test_human_by_book_u_only_owner_sql(monkeypatch):
 
 def test_reader_vote_by_owner_himself_still_lands():
     """新票就是 Sheldon 本人投的（登记的本人会员号／匿名号／事件提交人是本人）：他在改自己以前的裁定，以最新的为准，不被这条拦。"""
-    from guji_manager.voter import OWNER_ANON_IDS, OWNER_MEMBER_CODES
+    from guji_manager.owner_ids import anon_ids as _a, member_codes as _m
+    OWNER_ANON_IDS, OWNER_MEMBER_CODES = _a(), _m()
     owner = {"id": "w_1", "shape": "總", "level": "human", "ts": "2026-12-20T00:00:00Z"}
     base = _v(u=5, a="88:6:6b", char="務", _level="reader")
     assert L.reader_vs_owner({**base, "voter": next(iter(OWNER_MEMBER_CODES))}, owner) is None
