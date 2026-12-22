@@ -46,6 +46,7 @@ def is_full_cell(cid: object) -> bool:
     if not isinstance(cid, str) or cid.count(":") != 3:
         return False
     _, p, c, s = cid.split(":")
+    s = s.split(".")[0] if s.count(".") == 1 and s.rsplit(".", 1)[1] in "123456789" else s     # 叠格 `…:14.1`（char v0.8）按整格的形状认
     s = s[:-1] if s[-1:] in ("a", "b") else s
     return all(x.lstrip("-").isdigit() for x in (p, c, s))
 

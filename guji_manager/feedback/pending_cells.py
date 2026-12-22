@@ -176,9 +176,11 @@ def page_stamps(products: Path, book: str, pages, store=None) -> dict[int, str]:
     return out
 
 
-def expand_stacks(cells: list[dict], store, book: str) -> list[dict]:
+def expand_stacks(cells: list[dict], store, book: str, rulings: dict | None = None) -> list[dict]:
     """叠写格（cv 一个大格、圈内读出两字，`stacked.page_stacks`）：一条待审行拆成 `.1/.2` 各一行（同送审原因），
-    与导出、身份账的叠格一致——站上待审单按叠格号对 u。没开圈内读字（产物无 `in_frame.ring`）→ 原样返回。"""
+    与导出、身份账的叠格一致——站上待审单按叠格号对 u。没开圈内读字（产物无 `in_frame.ring`）→ 原样返回。
+    `rulings`（`stacked.stack_rulings`）：某层 `.n` 已有人裁／看图确认的不再上单（各层都确认＝整格不上单）。"""
+    rulings = rulings or {}
     from ..stacked import page_stacks
     by_page: dict[int, dict] = {}
     out: list[dict] = []
@@ -198,6 +200,8 @@ def expand_stacks(cells: list[dict], store, book: str) -> list[dict]:
             out.append(c)
             continue
         for k, g in enumerate(st.glyphs, 1):
+            if f"{book}:{c['cell']}.{k}" in rulings:
+                continue
             row = dict(c)
             row["cell"] = f"{c['cell']}.{k}"
             row["stack"] = {"of": c["cell"], "n": len(st.glyphs), "k": k, "ring_char": g,
@@ -253,7 +257,8 @@ def pending_cells(products: Path, book: str, *, extra: Iterable[str] = (), image
                 continue
         have.add(cell)
         cells.append(_pending_row(cell))
-    cells = expand_stacks(cells, ProductStore(products), book)
+    from ..stacked import stack_rulings
+    cells = expand_stacks(cells, ProductStore(products), book, stack_rulings(book))
     cells.sort(key=lambda c: cell_sort_key(c["cell"]))
     fps: dict[str, str] = {}
     no_image: list[str] = []

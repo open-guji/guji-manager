@@ -161,6 +161,7 @@ def _review_boxes(book: str, cids: list[str]) -> tuple[dict[str, dict], list[str
     out, miss = {}, []
     for cid in cids:
         _b, page, col, slot = cid.split(":")
+        slot = slot.split(".")[0]                   # 叠格 `…:14.1` 的框取整格的（两半共用，叠写在同一个大格里）
         p = int(page)
         if p not in memo:
             try:
@@ -204,7 +205,7 @@ def cmd_ingest(a) -> None:
                  "先设 GUJI_PRODUCTS_DIR 指向出审阅页那一版产物（guji products pack fetch …）；确要无框写加 --allow-no-box")
     for k, (cid, ch) in enumerate(todo):
         _b, page, col, slot = cid.split(":")
-        m = re.fullmatch(r"(-?\d+)([ab]{0,2})", slot)
+        m = re.fullmatch(r"(-?\d+)([ab]{0,2})(?:\.[1-9])?", slot)       # 末尾 .n＝叠格（char v0.8）
         evs.append(make_event(a.batch, base + k, "confirm",
                               EventTarget(step=RULING_STEP, unit="cell", key=cid, book=book,
                                           page=int(page), col=int(col), slot=int(m.group(1)),
@@ -221,7 +222,7 @@ def cmd_ingest(a) -> None:
         bboxes, _nb = _review_boxes(book, nb) if nb else ({}, [])
         for j, cid in enumerate(nb):
             _b, page, col, slot = cid.split(":")
-            m = re.fullmatch(r"(-?\d+)([ab]{0,2})", slot)
+            m = re.fullmatch(r"(-?\d+)([ab]{0,2})(?:\.[1-9])?", slot)
             evs.append(make_event(a.batch, base + k0 + j, "confirm",
                                   EventTarget(step=RULING_STEP, unit="cell", key=cid, book=book,
                                               page=int(page), col=int(col), slot=int(m.group(1)),
