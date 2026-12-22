@@ -64,3 +64,14 @@ def test_four_sites_agree(monkeypatch):
     assert is_real_human({"submitted_by": "member:M0000001"}) and not is_real_human({"submitted_by": "member:OTHER001"})
     assert is_real_human({"submitted_by": "x", "extra": {"source": "意见来源 aaaa0000aaaa0000"}})
     assert "anon:aaaa0000aaaa0000" in _anon_own()
+
+
+@pytest.mark.parametrize("raw", ["", "   "])
+def test_empty_env_string_means_unset(monkeypatch, capsys, raw):
+    """流水线里 secret 没设会传空串：当「没设」走内置并告警，不是空名单。"""
+    _fresh(monkeypatch, GUJI_OWNER_IDS=raw)
+    assert O.member_codes() and O.anon_ids()
+    assert "GUJI_OWNER_IDS 未设置" in capsys.readouterr().err
+    _fresh(monkeypatch, GUJI_OWNER_IDS=raw, GUJI_OWNER_IDS_LEGACY_OK="0")
+    with pytest.raises(O.OwnerIdsMissing):
+        O.owner_bys()
