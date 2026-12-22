@@ -146,8 +146,9 @@ def test_stamp_voted_uses_latest_ballot_not_after_event():
     c.execute("CREATE TABLE text_decision (ws, u, level, extra)")
     ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)   # noqa: E731
     for iso in ("2026-12-05T01:41:22Z", "2026-12-23T00:00:00Z"):
-        c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": ms(iso)}}),))
-    evs = [{"id": "e", "u": 9, "ts": "2026-12-22T12:20:43Z", "voter": "K"}, {"id": "f", "u": 9, "ts": "2026-12-22T12:20:43Z", "voter": "Z"}]
+        c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": ms(iso), "vol": "038"}}),))
+    evs = [{"id": "e", "u": 9, "key": "38:5:1:1", "ts": "2026-12-22T12:20:43Z", "voter": "K"},
+           {"id": "f", "u": 9, "key": "38:5:1:1", "ts": "2026-12-22T12:20:43Z", "voter": "Z"}]
     S._stamp_voted(c, "w", evs)
     assert evs[0]["voted_ts"] == "2026-12-05T01:41:22Z" and "voted_ts" not in evs[1]
 
@@ -163,3 +164,17 @@ def test_recheck_kept_open_when_original_ballot_not_found_and_counted():
 def test_stamp_voted_ignores_volume_spelling_038_vs_38():
     """配票按 (u, 投票人)，册号写法（读者票 038／落字行 38）不参与比较；key 里的册段只在 key_is_cell 里归一。"""
     assert S.key_is_cell("38:113:6:8", "038", "113:6:8") and S.key_is_cell("038:113:6:8", "38", "113:6:8")
+
+
+def test_stamp_voted_same_u_different_volume_not_matched():
+    """同 u 不同册（汉书 01 与 25 册都有 u11927）：别册的票不能配上；038 对 38 要配上。"""
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, u, level, extra)")
+    c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": 1796434882787, "vol": "025"}}),))
+    c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": 1796434882787, "vol": "038"}}),))
+    evs = [{"id": "a", "u": 9, "key": "01:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"},     # 01 册没有这张票
+           {"id": "b", "u": 9, "key": "vol38:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"},  # 038 对 vol38
+           {"id": "c", "u": 9, "key": "25:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"}]
+    S._stamp_voted(c, "w", evs)
+    assert "voted_ts" not in evs[0] and "voted_ts" in evs[1] and "voted_ts" in evs[2]
