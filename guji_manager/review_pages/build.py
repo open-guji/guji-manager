@@ -326,7 +326,8 @@ def trad_table() -> dict[str, list[str]]:
 def build(page_type: str, items: list[dict], book: str, out, per_page: int | None = None, k: int = 5,
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
           include_labeled: bool = False, box: int | None = None, rest_ok: bool = True, next_ok: bool = False,
-          fonts: list[str] | None = None, ink_fit: bool | None = None, allow_missing_u: bool = False, need_click: bool = False) -> dict:
+          fonts: list[str] | None = None, ink_fit: bool | None = None, allow_missing_u: bool = False, need_click: bool = False,
+          sections: list | None = None, big: bool = False) -> dict:
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
     rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。
     need_click（char_card，1.7.0）：没点的卡不算回答，页头显示还剩几张卡、按钮改「保存」、不写「其余记对」的页文档；
@@ -389,6 +390,15 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         chars = {t[1] for t in tiles}
         data = {"book": book, "per_page": pp, "n_chars": len(chars),
                 "n_cells": sum(t[4] for t in tiles), "tiles": tiles}
+        if sections:   # 1.5：一段＝一页（按 items 顺序连续切），各段格数可不同；按钮写「本段看完」，没按的段不算全对
+            secs = [{"title": t, "n": int(n)} for t, n in sections]
+            if sum(s["n"] for s in secs) != len(tiles):
+                raise ValueError(f"sections 格数合计 {sum(s['n'] for s in secs)} ≠ items {len(tiles)}")
+            data["sections"] = secs
+        if big:        # 1.5：字图放大（一格约 150×130），一屏仍放多格
+            data["big"] = True
+        if hint:
+            data["hint"] = hint
         if fonts:   # 页上字（字头）子集化内嵌；字体都没有的字页上显示码位
             font_css, nofont = font_subset_css({"chars": sorted(chars)}, fonts)
             data["font_css"], data["nofont"] = font_css, nofont

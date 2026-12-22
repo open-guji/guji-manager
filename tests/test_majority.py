@@ -232,19 +232,24 @@ def test_plan_skips_image_only_pairs():
 
 
 def test_hold_reason_machine_ref_agree_but_meaning_differs():
-    """机器首选与整理本都是于，文意读子 → 留人看图（GM3 12-22）；太大、問間 用户 12-22 10:57Z 选直接放，免此拦。"""
+    """机器首选与整理本都是于，文意读子 → 留人看图（GM3 12-22）；太大、問間 免此拦，但另有 12-22 11:50 PST 口径：机器首选等于放行字才放。"""
     nocarve = lambda v: {}
     w = M.hold_reason("60:114:6:9", "60", "子", {"子", "于"}, {}, nocarve, frozenset(), machine="于", ref="于", pure={})
     assert w and "机器首选与整理本一致" in w
-    assert M.hold_reason("95:74:2:5", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="太", pure={}) is None
-    assert M.hold_reason("76:13:7:6", "76", "間", {"間", "問"}, {}, nocarve, frozenset(), machine="問", ref="問", pure={}) is None
-    # 机器与整理本不一致、或放的就是它们的字：不拦
-    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="大", pure={}) is None
+    w = M.hold_reason("95:74:2:5", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="太", pure={})
+    assert w and "机器首选" in w and "机器首选与整理本一致" not in w       # 走太大／問間的新口径，不是「机器=整理本」那条
+    assert "机器首选" in M.hold_reason("76:13:7:6", "76", "間", {"間", "問"}, {}, nocarve, frozenset(), machine="問", ref="問", pure={})
+    # 机器首选就是要放的字：放（太大／問間 新口径）
     assert M.hold_reason("c", "95", "太", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="太", pure={}) is None
+    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="大", ref="太", pure={}) is None
+    # 机器首选不是放行字（即使整理本是）：留待审
+    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="大", pure={})
     # 纯文意混用字组（己已巳）：不适用
     assert M.hold_reason("c", "95", "已", {"己", "已"}, {}, nocarve, frozenset(), machine="己", ref="己", pure={"己": {"已", "巳"}}) is None
-    # 旧调用方不给 machine/ref：行为不变
-    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset()) is None
+    # 不给 machine：太大／問間 按「机器首选为空」留待审；pair_machine_rule=False 才跳过（recheck 用）；别的字对行为不变
+    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset())
+    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), pair_machine_rule=False) is None
+    assert M.hold_reason("c", "95", "日", {"日", "曰"}, {}, nocarve, frozenset()) is None
 
 
 def test_build_event_book_taken_from_cell_key():

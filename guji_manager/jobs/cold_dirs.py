@@ -105,6 +105,44 @@ _checked: dict[str, float] = {}
 CHECK_EVERY_S = 300
 
 
+#: ~/guji-cold-keep（删冷缓存前拷出的 json／log）：超过这么多天或总量超过这么多 GB 就从最旧的清
+KEEP_DAYS = float(os.environ.get("GUJI_COLD_KEEP_DAYS") or 14)
+KEEP_MAX_GB = float(os.environ.get("GUJI_COLD_KEEP_MAX_GB") or 2)
+
+
+def prune_keep(say=print, root: Path | None = None) -> int:
+    """给 ~/guji-cold-keep 设上限：超 KEEP_DAYS 天的目录删；剩下的总量超 KEEP_MAX_GB 再从最旧的删。返回删了几个目录。"""
+    root = root or (Path.home() / "guji-cold-keep")
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    ds = []
+    for d in root.iterdir():
+        try:
+            if d.is_dir() and not d.is_symlink():
+                ds.append((d.stat().st_mtime, d))
+        except OSError:
+            continue
+    ds.sort()
+    n, cut = 0, time.time() - KEEP_DAYS * 86400
+    left = []
+    for m, d in ds:
+        if m < cut:
+            shutil.rmtree(d, ignore_errors=True)
+            n += 1
+        else:
+            left.append((m, d))
+    total = sum(_du(d) for _, d in left)
+    for m, d in left:
+        if total <= KEEP_MAX_GB * 2**30:
+            break
+        total -= _du(d)
+        shutil.rmtree(d, ignore_errors=True)
+        n += 1
+    if n:
+        say(f"清 ~/guji-cold-keep 里 {n} 个旧目录（留 {KEEP_DAYS:g} 天、≤{KEEP_MAX_GB:g} GB）")
+    return n
+
+
 def drop_own(d: str | os.PathLike | None, job_id: int, say=print) -> int:
     """单子刚结束（不论结果）：删本单自己的冷启动缓存目录，返回释放的字节数（用户 12-22：跑完一张单大部分内容就该删）。
     只删目录名是 guji-cold-*、且 ``.guji-job`` 标的单号就是本单的；顶层 *.json／*.log 先拷到 ~/guji-cold-keep。

@@ -291,6 +291,8 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
 # 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
 NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # 不判的字对（near-wenyi 与多数票共用一条规则，GM3 12-22）：未末按口径先看字组模型、分不清才走文意；刺剌 按刻形
 USER_DIRECT_PAIRS = frozenset(frozenset(x) for x in ("太大", "問間"))   # 12-22 10:57Z 用户在卡上选「全部直接放」：太/大、問/間 AI 按上下文判的字直接放行；也不适用「机器首选＝整理本≠文意字」那道拦。只管这两对
+# 12-22 11:50 PST 用户口径（总负责 Agent 转述，CV0 派 CV4）收紧：这两对只在「机器首选＝要放的字」时才放，否则留待审（hold_reason 里的 pair_machine_rule，缺省开）。
+# 回放：汉书 16 册 28 格里 16 格机器首选太、AI 判大（整理本无字）会被留审；三国志 17 册 15 格 0 格；脉经 2–5 册 5 格 2 格（機器首選閒、AI 放間）。
 IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 
 
@@ -385,7 +387,8 @@ def registry_variant_pairs(path=None) -> frozenset:
 
 
 def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
-                machine: str | None = None, ref: str | None = None, pure: dict | None = None) -> str | None:
+                machine: str | None = None, ref: str | None = None, pure: dict | None = None,
+                pair_machine_rule: bool = True) -> str | None:
     """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
     返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
     diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
@@ -402,6 +405,10 @@ def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, var
     vh = sorted(x for x in vset if x and x != ch and frozenset((ch, x)) in variants)
     if vh:
         return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图"
+    # 太/大、問/間（USER_DIRECT_PAIRS）：12-22 11:50 PST 口径，机器首选等于要放的字才放，否则（含机器首选为空）留待审。
+    # 调用方给不出机器首选（recheck 只有合并后的候选集）时传 pair_machine_rule=False 不核这条。
+    if pair_machine_rule and any(ch in p for p in USER_DIRECT_PAIRS) and (machine or "") != ch:
+        return f"太/大、問/間：机器首选{'「' + machine + '」' if machine else '为空'}不是放行字「{ch}」，留待审（12-22 口径：机器首选等于放行字才放）"
     # 机器首选与整理本一致、文意却读成另一字（GM3 12-22，release_bench：殿本 95:74:2:5、92:48:9:6 大太，二者都是太、文意读大，用户点选太）：
     # 文意与刻形几乎总一致，二者一致而文意不同是最可疑的信号 → 留人看图。纯文意混用字组（己已巳等，``pure``＝context_pairs）不适用。
     if machine and ref and machine == ref and ch != machine and ch not in (pure or {}).get(machine, ()) and frozenset((ch, machine)) not in USER_DIRECT_PAIRS:

@@ -69,3 +69,18 @@ def test_font_stack_system_first():
     css, _ = b.font_subset_css({"c": "\U00032A39"}, fs)
     stack = css[css.index("--font-glyph:"):]
     assert stack.index("Songti SC") < stack.index("GujiSub")
+
+
+def test_char_grid_sections_big(tmp_path):
+    """char_grid 1.5：分段（--sections）＋大图（--big）：段内每格自己成页、格数对不上要报错。"""
+    import json, re
+    import pytest
+    from guji_manager.review_pages import build as b
+    items = [{"id": f"{i}", "pre": "以", "img": None} for i in range(5)]
+    out = tmp_path / "s.html"
+    b.build("char_grid", items, "三史", out, sections=[("甲", 2), ("乙", 3)], big=True)
+    html = out.read_text(encoding="utf-8")
+    assert '"sections"' in html and '"big": true' in html
+    assert "claude:search" in html
+    with pytest.raises(Exception):
+        b.build("char_grid", items, "三史", tmp_path / "x.html", sections=[("甲", 2)])

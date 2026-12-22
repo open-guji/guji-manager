@@ -496,7 +496,7 @@ def recheck_cells(cells: list[tuple[str, str]], info: dict[str, set[str]], reads
         if fields and ch not in fields:                       # 写串防线同一条（GM3 12-22）：放行字须在本格候选（字形前三／整理本／机器字）里
             out.append((cell, ch, "".join(sorted(fields)), "放行字不在本格候选内（疑写串）"))
             continue
-        why = hold_reason(cell, cell.split(":")[0], ch, oth, reads, carve_of, variants)
+        why = hold_reason(cell, cell.split(":")[0], ch, oth, reads, carve_of, variants, pair_machine_rule=False)       # recheck 只有合并候选集，没有单独的机器首选，太大／問間 那条不核
         if why:
             out.append((cell, ch, "".join(sorted(oth)), why))
     return out

@@ -131,3 +131,75 @@ def test_clean_after_job_cleans_cold_book_bench(tmp_path, monkeypatch):
     assert not cold.exists() and not work.exists()
     assert not (ws / "cache" / "01").exists() and not (ws / "products" / "01").exists()
     assert (ws / "cache" / "_judge").exists()                              # 非册号目录不动
+
+
+def test_prune_keep_age_and_cap(tmp_path, monkeypatch):
+    import os
+    import time
+    from guji_manager.jobs import cold_dirs as C
+    root = tmp_path / "guji-cold-keep"
+    root.mkdir()
+    for name, age_d, sz in (("old", 20, 10), ("a", 3, 700), ("b", 2, 700), ("c", 1, 700)):
+        d = root / name
+        d.mkdir()
+        (d / "x").write_bytes(b"0" * sz)
+        t = time.time() - age_d * 86400
+        os.utime(d, (t, t))
+    monkeypatch.setattr(C, "KEEP_MAX_GB", 1500 / 2**30)          # 只放得下两个 700 字节的
+    n = C.prune_keep(lambda m: None, root)
+    names = sorted(p.name for p in root.iterdir())
+    assert n == 2 and names == ["b", "c"]                         # old 超龄、a 最旧超量
+    assert C.prune_keep(lambda m: None, tmp_path / "none") == 0
+
+
+def test_kept_artifacts_hold_and_expire(tmp_path, monkeypatch):
+    from guji_manager.jobs import runner as R
+    monkeypatch.setattr(R, "HOME", tmp_path / "home")
+    monkeypatch.delenv("GUJI_JOBS_KEEP_ARTIFACTS", raising=False)
+    monkeypatch.setenv("GUJI_DATA_CACHE", str(tmp_path / "none"))
+    monkeypatch.setattr(R, "_prune_data_home", lambda *a, **k: 0)
+    monkeypatch.setattr(R, "_prune_cold_keep", lambda: 0)
+    ws = tmp_path / "ws"
+    (ws / "products" / "01").mkdir(parents=True)
+    (ws / "products" / "01" / "x").write_text("x")
+
+    class Stub:
+        id = 3
+        pushed = False
+        ws = str(tmp_path / "ws")
+        spec = {"kind": "rerun", "book": "01", "output": {"pack": True}, "env": {}}
+    R.Job._clean_after_job(Stub(), "failed")
+    assert (ws / "products" / "01").exists()                      # 要存包没存成：留着给重试
+    assert R._kept_load()[0]["book"] == "01"
+    R._clean_kept_artifacts(lambda m: None)
+    assert (ws / "products" / "01").exists()                      # 没满 24 小时
+    rows = R._kept_load()
+    rows[0]["at"] -= 25 * 3600
+    R._kept_save(rows)
+    R._clean_kept_artifacts(lambda m: None)
+    assert not (ws / "products" / "01").exists() and R._kept_load() == []
+
+
+def test_prune_data_home_keep_recent_skips_unsaved(tmp_path, monkeypatch):
+    import os
+    import time
+    from pathlib import Path
+    from guji_manager.jobs import runner as R
+    import guji_manager.datastore.workcopy as W
+    wss = []
+    for i, name in enumerate(("w1", "w2", "w3", "w4")):
+        ws = tmp_path / name
+        d = tmp_path / "data" / name
+        d.mkdir(parents=True)
+        (d / "f").write_text("x")
+        t = time.time() - (10 - i) * 100                          # w4 最新
+        os.utime(d, (t, t))
+        wss.append((ws, d))
+    monkeypatch.setattr(R, "_workspace_roots", lambda: [w for w, _ in wss])
+    monkeypatch.setattr(W, "data_dir", lambda ws: tmp_path / "data" / Path(ws).name)
+    monkeypatch.setattr(R, "_central_unsaved", lambda ws: "有没推的改动" if Path(ws).name == "w1" else None)
+    out = []
+    n = R._prune_data_home(out.append, keep_recent=1, protect=tmp_path / "w2")
+    left = sorted(p.name for p in (tmp_path / "data").iterdir())
+    assert left == ["w1", "w2", "w4"] and n == 1                  # w4 最新留、w2 受保护留、w1 有未推改动留、w3 删
+    assert any("w1" in m and "不清" in m for m in out)

@@ -1,4 +1,5 @@
 <title>字形快审表</title>
+<meta name="claude:search" content="古籍单字快审页：每格一张字块图配机器认的字，默认都对，只点不对的格（变红），每段末尾按「看完」确认，结果自动存到后台。别名：字形快审表、全对点错。">
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
 /* 布局：吸顶栏（页码、进度、翻页、导出）＋ 一页 30 格的网格，每格一图配一个字，默认全对，点不对的变红 */
@@ -37,6 +38,9 @@ main{max-width:1100px;margin:12px auto 0}
 .tile.bad{border-color:var(--bad);background:var(--bad-bg)}
 .tile.bad .img{opacity:.55}
 .tile.bad::after{content:"不对";position:absolute;top:4px;right:6px;font-size:11px;font-weight:600;color:var(--bad)}
+html.big .grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+html.big .tile .img{height:130px}html.big .tile img{max-height:122px}
+html.big .tile .c{font-size:34px}html.big .tile .m{display:none}
 .foot{display:flex;gap:8px;justify-content:center;margin-top:16px;flex-wrap:wrap}
 .hint{color:var(--muted);font-size:12px;margin:8px 0 0;max-width:1100px;margin-inline:auto}
 #out{width:100%;min-height:90px;font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px}
@@ -55,7 +59,7 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
     <button id="export">导出</button>
   </div>
 </header>
-<p class="hint">每格是一张字块图配机器预选的字（与参校本一致，本书字形库例少，仅供参考）。默认全对，只点不对的格（变红）。点「下一页」就算这一页审完，导出时只带已审完的页。</p>
+<p class="hint" id="hint">每格是一张字块图配机器预选的字（与参校本一致，本书字形库例少，仅供参考）。默认全对，只点不对的格（变红）。点「下一页」就算这一页审完，导出时只带已审完的页。</p>
 <main><div class="grid" id="grid"></div>
 <div class="foot"><button id="prev2">上一页</button><button id="next2" class="primary">本页没问题，下一页</button></div></main>
 <dialog id="dlg"><p>结果已自动存到后台，不用发给我。下面的 JSON 只是备份：</p><textarea id="out" readonly></textarea><p><button id="copy" class="primary">复制</button> <button id="close">关闭</button></p></dialog>
@@ -64,9 +68,17 @@ const D=/*DATA*/null;const NOF=new Set(D.nofont||[]);
 /*COMMON_JS*//*STORE_JS*/
 // 1.4：翻页把本页 page_ok 列表和各格完整文档一次写进 s_ 文档；还没存后台的格数显示在翻页按钮旁。
 // 1.2：点一下就存（点「不对」写该格、点回去也存）；重开从后台读回；「本页没问题」＝本页没点的格按预选字认下（how=page_ok）。
-const P=D.per_page, NP=Math.max(1,Math.ceil(D.tiles.length/P));
+// 1.5：D.sections=[{title,n}] 时一段＝一页（连续切 tiles，各段格数可不同），按钮写「本段看完」；D.big=true 放大字图。
+if(D.hint)$("hint").textContent=D.hint;
+const SEC=(D.sections&&D.sections.length)?D.sections:null;
+const P=D.per_page;
+const SECR=[];if(SEC){let a=0;for(const s of SEC){SECR.push([a,a+s.n]);a+=s.n}}
+const NP=SEC?SEC.length:Math.max(1,Math.ceil(D.tiles.length/P));
+const rangeOf=p=>SEC?SECR[p]:[p*P,(p+1)*P];
+const pageIdx=i=>{if(!SEC)return Math.floor(i/P);for(let k=0;k<SECR.length;k++)if(i<SECR[k][1])return k;return SECR.length-1};
+if(D.big)document.documentElement.classList.add("big");
 const byId={};D.tiles.forEach((t,i)=>byId[t[0]]={t,i});
-const S=makeStore({key:"char-grid-"+D.book+"-"+D.tpl_version,carry:"char-grid-"+D.book+"-",has:id=>id in byId,pageOf:id=>Math.floor(((byId[id]||{i:0}).i)/P),
+const S=makeStore({key:"char-grid-"+D.book+"-"+D.tpl_version,carry:"char-grid-"+D.book+"-",has:id=>id in byId,pageOf:id=>pageIdx((byId[id]||{i:0}).i),
   legacy:[["char-grid-"+D.book+"-"+D.per_page,o=>({v:Object.fromEntries(Object.keys(o.bad||{}).map(id=>[id,{raw:{bad:1},how:"click",t:Date.now()}])),seen:o.seen||0,page:o.page||0})]],
   docOf:(id,raw)=>{const t=(byId[id]||{t:[id,""]}).t;const bad=!!(raw&&raw.bad);return {pre:t[1],pick:bad?"":t[1],bad,ok:!bad}}});
 const st=S.st;
@@ -76,7 +88,7 @@ function render(){
   st.page=Math.min(Math.max(0,st.page),NP-1);
   const g=$("grid");g.textContent="";
   const frag=document.createDocumentFragment();
-  for(const [id,ch,cov,src] of D.tiles.slice(st.page*P,(st.page+1)*P)){
+  for(const [id,ch,cov,src] of D.tiles.slice(...rangeOf(st.page))){
     const b=document.createElement("button");b.className="tile"+(isBad(id)?" bad":"");b.title=id;b.setAttribute("aria-label",`${ch} ${id}`);
     const w=document.createElement("div");w.className="img";const im=document.createElement("img");im.src=src;im.alt=ch;w.appendChild(im);
     const c=document.createElement("div");c.className="c";if(NOF.has(ch)){const u="U+"+ch.codePointAt(0).toString(16).toUpperCase(),pg=(D.nofont_png||{})[ch];if(pg){c.classList.add("nofimg");const gi=document.createElement("img");gi.src=pg;gi.alt=ch;const us=document.createElement("span");us.className="nofont";us.textContent=u;c.append(gi,us)}else{c.textContent=u;c.classList.add("nofont")}}else c.textContent=ch;
@@ -85,20 +97,20 @@ function render(){
     frag.appendChild(b);
   }
   g.appendChild(frag);
-  $("pg").textContent=`第 ${st.page+1} / ${NP} 页`;
+  $("pg").textContent=SEC?`${SEC[st.page].title}（${st.page+1}/${NP}）`:`第 ${st.page+1} / ${NP} 页`;
   $("sub").textContent=`册 ${D.book} · ${D.tiles.length} 格 · 覆盖 ${D.n_chars} 个字 · 模板 ${D.tpl_version}`;
   stat();
   for(const id of ["prev","prev2"])$(id).disabled=st.page===0;
-  for(const id of ["next","next2"]){$(id).textContent=st.page===NP-1?"本页没问题，完成":"本页没问题，下一页"}
+  for(const id of ["next","next2"]){$(id).textContent=SEC?(st.page===NP-1?"本段看完，完成":"本段看完，下一段"):(st.page===NP-1?"本页没问题，完成":"本页没问题，下一页")}
   S.save();
 }
 function stat(){
   const n=D.tiles.filter(t=>S.how(t[0])).length;
-  $("stat").textContent=`已确认 ${n}/${D.tiles.length} 格 · 已翻 ${st.seen}/${NP} 页 · 不对 ${nBad()}`;
+  $("stat").textContent=`已确认 ${n}/${D.tiles.length} 格 · 已看完 ${st.seen}/${NP} ${SEC?"段":"页"} · 不对 ${nBad()}`;
   $("bar").style.width=(n/Math.max(1,D.tiles.length)*100)+"%";
 }
 function next(){
-  const ts=D.tiles.slice(st.page*P,(st.page+1)*P);
+  const ts=D.tiles.slice(...rangeOf(st.page));
   for(const t of ts)if(!S.how(t[0]))S.set(t[0],{},"page_ok");
   S.savePage("s_b"+D.book+"_p"+st.page,st.page,ts.map(t=>t[0]));
   st.seen=Math.max(st.seen,st.page+1);if(st.page<NP-1)st.page++;else exportNow();render();scrollTo(0,0)}
@@ -112,6 +124,6 @@ for(const id of ["next","next2"])$(id).onclick=next;
 for(const id of ["prev","prev2"])$(id).onclick=prev;
 $("export").onclick=exportNow;
 wireDlg();
-addEventListener("keydown",e=>{if(e.target.tagName==="TEXTAREA"||e.target.tagName==="INPUT")return;if(e.key==="ArrowRight")next();if(e.key==="ArrowLeft"&&st.page>0)prev()});
+addEventListener("keydown",e=>{if(e.target.tagName==="TEXTAREA"||e.target.tagName==="INPUT")return;if(e.key==="ArrowRight"&&!SEC)next();if(e.key==="ArrowLeft"&&st.page>0)prev()});
 render();initDB(async()=>{if(await S.restore())render()});
 </script>

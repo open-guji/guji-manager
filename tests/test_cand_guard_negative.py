@@ -144,11 +144,26 @@ def test_machine_ref_agree_blocks_meaning_flip(cell, ch, mach):
     assert M.hold_reason(cell, cell.split(":")[0], ch, {ch, mach}, {}, lambda v: {}, frozenset(), machine=mach, ref=mach, pure={})
 
 
-@pytest.mark.parametrize("cell,ch,mach", [("95:74:2:5", "大", "太"), ("22:139:2:9", "太", "大"), ("76:13:7:6", "間", "問")])
+# 太大、問間：12-22 11:50 PST 收紧——机器首选等于放行字才放，不等（含为空）留待审；原「直接放」的 10:57Z 口径已被取代
+@pytest.mark.parametrize("cell,ch,mach", [("95:74:2:5", "大", "太"), ("22:139:2:9", "太", "大"), ("76:13:7:6", "間", "問"), ("4:60:9:9", "間", "閒"), ("16:107:2:11", "大", "")])
 @needs_cv
-def test_user_direct_pairs_not_blocked(cell, ch, mach):
+def test_user_direct_pairs_need_machine_equal(cell, ch, mach):
     M = _M()
-    assert not M.hold_reason(cell, cell.split(":")[0], ch, {ch, mach}, {}, lambda v: {}, frozenset(), machine=mach, ref=mach, pure={})
+    why = M.hold_reason(cell, cell.split(":")[0], ch, {ch, mach}, {}, lambda v: {}, frozenset(), machine=mach, ref=mach, pure={})
+    assert why and "机器首选" in why
+
+
+@pytest.mark.parametrize("cell,ch", [("17:9:6:17", "大"), ("17:9:4:5", "太"), ("17:11:6:5", "間"), ("17:38:4:21", "問")])
+@needs_cv
+def test_user_direct_pairs_machine_equal_passes(cell, ch):
+    M = _M()
+    assert not M.hold_reason(cell, cell.split(":")[0], ch, {ch}, {}, lambda v: {}, frozenset(), machine=ch, ref=ch, pure={})
+
+
+@needs_cv
+def test_pair_machine_rule_can_be_off_for_recheck():
+    M = _M()
+    assert not M.hold_reason("95:74:2:5", "95", "大", {"大", "太"}, {}, lambda v: {}, frozenset(), pair_machine_rule=False)
 
 
 # 本周 release_bench 里 v1213 放错的真错例（CV4 12-22 复算：金标 105 格里真错 9）：现有拦（hold_reason／IMAGE_ONLY）按 cell 复核。
