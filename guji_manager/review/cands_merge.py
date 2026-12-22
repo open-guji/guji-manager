@@ -24,8 +24,13 @@ def _same(a: dict | None, b: dict | None) -> bool:
     return a is not None and b is not None and key(a) == key(b)
 
 
-def merge_cands(store: ItemStore, cards: list[dict], *, by: str, why: str = WHY) -> dict:
-    """返回计数字典：{追加, 已有, 无卡, 无候选, 记原因, u 不符, open}。调用方负责 `store.save()`。"""
+def merge_cands(store: ItemStore, cards: list[dict], *, by: str, why: str = WHY,
+                stamps: dict[str, str] | None = None, us_now: dict[str, int] | None = None) -> dict:
+    """返回计数字典：{追加, 已有, 无卡, 无候选, 记原因, u 不符, open}。调用方负责 `store.save()`。
+
+    `stamps`／`us_now`（2026-12-22，page_sha）：{格号: 这次现算候选那一刻的页状态戳}、{格号: 现行账里这一格的 u}。给了才动戳：
+    条目**已经有** `page_sha`（旧卡不补戳）、且新戳不同时，只在条目有 u 且＝现行账里这格的 u（确认还是同一格）才把条目顶层
+    `page_sha` 换成新戳（戳要和读者看到的图一致）；确认不了的不刷，格号进返回的 `戳未刷`（列表）。"""
     by_cell: dict[str, dict] = {}
     for c in cards:
         cid = str(c.get("id") or "")
@@ -62,4 +67,18 @@ def merge_cands(store: ItemStore, cards: list[dict], *, by: str, why: str = WHY)
             continue
         store.set_fields(r["id"], {"cands": cands}, by=by, why=why, op=OP)
         n["追加"] += 1
+    if stamps:
+        n["戳刷新"] = 0
+        n["戳未刷"] = []
+        for r in list(store.by_state("open")):
+            cell = norm_cell(r["cell"])
+            new = stamps.get(cell) or stamps.get(r["cell"])
+            if not r.get("page_sha") or not new or r["page_sha"] == new:
+                continue
+            u_now = (us_now or {}).get(cell, (us_now or {}).get(r["cell"]))
+            if r.get("u") is not None and u_now is not None and int(r["u"]) == int(u_now):
+                store.put(r, op="stamp", by=by, why="页状态戳换成这次出卡的（同一格，u 对得上）", page_sha=new)
+                n["戳刷新"] += 1
+            else:
+                n["戳未刷"].append(r["cell"])
     return n
