@@ -80,3 +80,33 @@ def test_weak_frames_ok_lists_only_reviewed_weak_frames(tmp_path):
     assert [e["text"] for e in all_["annotations"]] == ["甲", "乙", "丙", "丁"]
     got = ae.build(char, fr, keep_all=True, weak_ok=opt["weak_ok"])
     assert [e["text"] for e in got["annotations"]] == ["乙", "丙"]                 # 强框照标，weak 只留名单里的
+
+
+def _two_pieces(a_cells, b_cells, a_open, b_open, rows):
+    """两个紧挨读序的书名框（不同 fid），a_open＝前一个末片开口，b_open＝后一个首片开口；rows＝全部格 (a, c)。"""
+    cs = []
+    for i, cid in enumerate(a_cells):
+        cs.append(Ch(f"b:{cid}", {"kind": "shuming", "group": 0, "pos": i, "n": len(a_cells), "fid": 1, "part": 0,
+                                  **({"cont": "next", "bottom_open": True} if a_open and i == len(a_cells) - 1 else {})}))
+    for i, cid in enumerate(b_cells):
+        cs.append(Ch(f"b:{cid}", {"kind": "shuming", "group": 0, "pos": i, "n": len(b_cells), "fid": 2, "part": 0,
+                                  **({"cont": "prev", "top_open": True} if b_open and i == 0 else {})}))
+    return _char(rows), {1: ae.frames_of(V([Col(1, cs)]), keep_all=True)}
+
+
+def test_adjacent_open_pieces_join_across_a_to_b_seam():
+    # 集（a 行底 24a）接 韻（b 行顶 2b）：前一片末开口、紧挨读序、格号落差够大 → 一个框
+    rows = [("1:1:23a", "鄭"), ("1:1:24a", "集"), ("1:1:2b", "韻"), ("1:1:3b", "云")]
+    char, fr = _two_pieces(["1:1:24a"], ["1:1:2b"], True, False, rows)
+    doc = ae.build(char, fr, keep_all=True)
+    assert [e["text"] for e in doc["annotations"]] == ["集韻"]
+
+
+def test_side_by_side_frames_without_seam_do_not_join():
+    # 同列 a／b 两行并排各有各的框（格号相近）：不并；两头都没开口也不并
+    rows = [("1:1:23a", "廣"), ("1:1:24a", "韻"), ("1:1:23b", "渠"), ("1:1:24b", "玉")]
+    char, fr = _two_pieces(["1:1:23a", "1:1:24a"], ["1:1:23b", "1:1:24b"], True, True, rows)
+    assert [e["text"] for e in ae.build(char, fr, keep_all=True)["annotations"]] == ["廣韻", "渠玉"]
+    rows = [("1:1:24a", "集"), ("1:1:1b", "韻")]
+    char, fr = _two_pieces(["1:1:24a"], ["1:1:1b"], False, False, rows)
+    assert [e["text"] for e in ae.build(char, fr, keep_all=True)["annotations"]] == ["集", "韻"]
