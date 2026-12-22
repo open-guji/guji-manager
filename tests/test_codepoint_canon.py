@@ -23,3 +23,12 @@ def test_not_in_table_untouched():
 
 def test_shape_group_exempt():
     assert canon_release("侶", N, exempt=lambda a, b: (a, b) == ("侶", "侣")) == "侶"
+
+
+def test_majority_build_event_canon():
+    from guji_manager.feedback.majority import build_event
+    row = {"book": "035", "u": 1, "cell": "035:1:1:1", "group": "x"}
+    e = build_event(row, "侶", {"侶": 3}, batch="b", seq=1, source_rev=None, release=True, norm=N)
+    assert e.payload["shape"] == "侣"
+    e = build_event(row, "侶", {"侶": 3}, batch="b", seq=1, source_rev=None, release=True)
+    assert e.payload["shape"] == "侶"
