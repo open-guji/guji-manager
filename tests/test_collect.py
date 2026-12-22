@@ -972,3 +972,12 @@ def test_collect_resolve_items_skips_recheck_and_by_is_program(tmp_path, monkeyp
     by_cell = {x["cell"]: x for x in st.items.values()}
     assert n == 1 and by_cell["1:1:1"]["state"] == "open" and by_cell["1:1:2"]["state"] == "resolved"
     assert by_cell["1:1:2"]["actor"] == "收单程序" if "actor" in by_cell["1:1:2"] else True
+
+
+def test_ai_no_land_cells_by_ws_vol(tmp_path, monkeypatch):
+    from guji_manager import ai_hold
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text("# x\nwsA\t04\t10:2:19b\t原因\nwsA\t004\t11:1:1\t\nwsB\t04\t9:9:9\t\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    assert ai_hold.ai_no_land_cells("wsA", "4") == {"10:2:19b", "11:1:1"}
+    assert ai_hold.ai_no_land_cells("wsA", "05") == set() and ai_hold.ai_no_land_cells("wsB", "04") == {"9:9:9"}

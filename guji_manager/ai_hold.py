@@ -53,6 +53,23 @@ def is_jiazhu_key(key) -> bool:
     return bool(re.search(r"[ab]$", str(key or "")))
 
 
+_N = _F.with_name("AI不落格.tsv")
+
+
+def ai_no_land_cells(ws: str, vol: str) -> set[str]:
+    """书线核图后给的「AI 字不落」格（``AI不落格.tsv``：ws、册、格号〔页:列:格，无册前缀〕、原因）。册号 '4'／'04'／'004' 按数字对。
+    和 ``撤放行格.tsv`` 不同：这里按格号排除，不管 AI 给什么字。"""
+    out: set[str] = set()
+    try:
+        for ln in _N.read_text(encoding="utf-8").splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 3 and c[0] == ws and _same_vol(c[1], vol):
+                out.add(c[2].strip())
+    except OSError:
+        pass
+    return out
+
+
 _R = _F.with_name("撤放行格.tsv")
 
 

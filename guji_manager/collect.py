@@ -1137,6 +1137,13 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
         out[bare(k)] = (ch, f"AI文意/{g}/按格")
 
 
+def ai_exclude_file_cells(ws: str, vol: str) -> set[str]:
+    """持久排除表 ``tools/dianjiao/ai_hold/AI不落格.tsv``（ws、册、格号〔无册前缀〕、原因）：书线核图后给的「AI 字不落」的格，
+    每轮收单都生效（不靠某次命令的环境变量）。人裁照落。"""
+    from .ai_hold import ai_no_land_cells
+    return ai_no_land_cells(ws, vol)
+
+
 def ai_exclude_cells(book: str) -> set[str]:
     """AI 路径不落的格（无册前缀）。环境变量 ``GUJI_AI_EXCLUDE`` 指向文本文件，每行 ``<册>:<页>:<列>:<格>``，``#`` 起注释。
     用在「某批 AI 裁定要等看图结果再落」的格（殿本 hardpair 与 GM3 看图批重合格，11-30）。"""
@@ -1937,7 +1944,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     print(f"  AI 放行闸挡下 {n_gate} 格留待审（AI 字须等于机器首选或整理本字，己已巳、日曰例外）"
                           + f"：文意路 {n_gate - n_vis}、看图路 {n_vis}"
                           + (f"；其中 {n_nonote} 格{NO_NOTE_TAG}" if n_nonote else ""))
-                skip_ai = ai_exclude_cells(book)
+                skip_ai = ai_exclude_cells(book) | ai_exclude_file_cells(text_id, ch)
                 _ts_cache: list = []
 
                 def _ai_ts():       # 只在真有人跳过的格要比先后时才读裁定库
