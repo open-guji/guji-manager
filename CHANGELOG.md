@@ -2,6 +2,16 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
+## [0.8.71] - 2026-12-22
+
+> 发版说明（GM2）：PATCH。放行规则（dev 上 050d4a61 等六笔，已审）、db-pull 过载本机重试、--detach 启动慢不起第二个进程。
+- 修：`admit_gate`、收单 `ai_ruling_chars`、`glyph_audit_ai.gate_check` 调 `carve_pairs_env` 时传书（书名 TSV 并集才在放行闸里生效）；加测试。
+- PATCH（12-22，GM2）：`run-one --detach` 启动检查到时进程还活着就算起来了（升级、查中心库、磁盘下限、补装依赖可能比窗口慢，日志里暂时没「上线」）；原先把活着的进程当失败再起第二个，同一张单会有两个进程同时跑（cc-B-53 #30311 报「后台起不来」）。回退第二招前先结束第一招遗留进程。
+- PATCH（12-22，GM2）：执行机准备阶段 db-pull 遇中心库 D1 过载（503／overloaded／429）先在本机退避重试 3 次（第 n 次等 n×30 秒±抖动，写 warn 事件好计数），不再立刻退回排队换机器重来（#30342 一晚三次）；中心库连接的退避加 ±30% 抖动，一批执行机不同秒重试。GUJI_PREP_OVERLOAD_RETRIES=0 可关。
+- 收轮检查 round-check：册配置 page_kinds.cover 名单页，若 main 包该页有放行字而候选包该页 0 格，summary.json 记 cover_lost，收轮结论行加「⚠cover 页丢格」列页号与格数（只报不挡，落册前必须看图；有正文字就移出 cover 名单重放）。（WYG 汉书01线，三国志 P1 12-22 提）
+
 ## [0.8.70] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。左行单行小注 manager 侧（收轮检查跳过旗标段、uid advance 排除假 a 并记 why、md 写 `<|字>`）；领单磁盘下限 disk_min_gb（decide 类缺省 15GB）；near-wenyi、看板重试、自检等累积片段。**左行小注只在后汉书 06 p53 第5列的真包上注入旗标做过模拟，cv 真出旗标的包还没有，cv 带旗标的版本出来后要用真包补验一次。**
