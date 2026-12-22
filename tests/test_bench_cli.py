@@ -1044,7 +1044,8 @@ def test_baseline_patch_line_not_used_as_others_baseline_and_uses_its_base():
     """补丁线标记表（CV0 12-22）：v0.12.13 从 v0.12.3 分出，不含 0.12.4–0.12.12。"""
     rows = [{"cv": c, "ran_at": f"2026-12-{i + 1:02d}"} for i, c in
             enumerate(["0.12.3", "0.12.10", "0.12.12", "0.12.13"])]
-    assert BL.pick(rows, "v0.12.14")["cv"] == "0.12.12"        # 补丁线 tag 不当别的版本的对照
+    assert BL.pick(rows, "v0.12.15")["cv"] == "0.12.12"        # 补丁线 tag 不当别的版本的对照（主线下一版是 0.12.15）
+    assert BL.pick(rows, "v0.12.14")["cv"] == "0.12.3"         # 0.12.14＝三史补丁线（12-22 CV0），也从 0.12.3 分出
     assert BL.pick(rows)["cv"] == "0.12.12"                    # 缺省取最新正式版也跳过补丁线
     assert BL.pick(rows, "0.12.13")["cv"] == "0.12.3"          # 补丁线自己的对照取分出点
     assert BL.pick(rows, "0.12.13.dev2+gabc")["cv"] == "0.12.3"

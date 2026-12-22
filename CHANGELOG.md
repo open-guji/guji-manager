@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.84] - 2026-12-22
+
+> 发版说明（GM2）：评测基线补丁线加 cv 0.12.14（三史补丁线）；换包缺格放行排除 col_empty／n≤0。
+
+- 换包缺格放行条件（col_ref_len 收窄）：n≤0、src=col_empty、新格数 0 一律不放（CV4 12-22，col_ref_len 随 cv v0.12.15）；加 col_empty 三种写法的测试。
+- 评测基线：补丁线表 `PATCH_LINES` 加 cv v0.12.14（三史补丁线，分支 patch/sanshi-registry，不进 main，不当别的版本的对照；基线仍对 0.12.3，CV0 12-22）。
+
 ## [0.8.83] - 2026-12-22
 
 > 发版说明（GM2）：备选切法列读取修正（CV3、GM4、CV4）；评测可比性与断档只读 CV0 判定；registry 缺文件报错。
