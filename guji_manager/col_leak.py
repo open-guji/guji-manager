@@ -352,6 +352,7 @@ def counts(res: dict | None) -> dict | None:
     return {"mode": res.get("mode"), "checked_pages": res["checked_pages"], "ink_pages": res.get("ink_pages", 0),
             "UNCOVERED_INK_COLS": sum(1 for x in unc if x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) if have_img else None,
             "UNCOVERED_INK_COLS_MARGIN": len(res.get("banxin_by_cut", [])) if have_img else None,
+            "UNCOVERED_EDGE_COLS": len(res.get("edge_wide_text", [])) if have_img else None,
             "UNCOVERED_INK_PAGES6": len({pg for pg in {x["页"] for x in unc} if sum(1 for x in unc if x["页"] == pg and x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) >= 6}) if have_img else None,
             "ZERO_CELL_INK_PAGES": len(res.get("zero_cell_ink_pages", [])) if have_img else None,
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
@@ -393,6 +394,8 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         line("UNCOVERED_INK_COLS", len(body_unc), keys(body_unc), "cols"),
         line("UNCOVERED_INK_COLS_MARGIN", len(marg), keys(marg), "cols"),
         line("UNCOVERED_INK_PAGES6", len(p6), {"pages": p6[:20]}, "pages"),
+        # layout 判 edge 的整列正文（窗宽≥1.5 倍正文列、墨不少于页正文 0.7 倍）；另登一名、不并进主指标（CV0 12-22 定，样本少，扫过脉经／殿本／史記误报仍 0 再议）
+        line("UNCOVERED_EDGE_COLS", len(res.get("edge_wide_text", [])), {"cols": [f"{x['页']}:{x['列']}" for x in res.get("edge_wide_text", [])[:20]]}, "cols"),
         line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, "pages"),
         line("EDGE_STRIP_PAGES", len(res.get("edge_strip_pages", [])), {"pages": [f"{x['页']}{x['缘']}" for x in res.get("edge_strip_pages", [])[:20]]}, "pages"),
     ]

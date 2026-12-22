@@ -263,6 +263,8 @@ def test_edge_wide_text_experimental(tmp_path):
     f.write_text(json.dumps(j))
     r = CL.check_pack(d, _img(canvas))
     assert [(x["页"], x["列"]) for x in r["edge_wide_text"]] == [(1, 1)] and r["uncovered_cols"] == []
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z", pack_label="main")}
+    assert ln["UNCOVERED_EDGE_COLS"]["value"] == 1 and ln["UNCOVERED_EDGE_COLS"]["detail"]["cols"] == ["1:1"] and ln["UNCOVERED_INK_COLS"]["value"] == 0
     d2 = _pack(tmp_path / "n", {c: 20 for c in range(2, 9)}, {1: "x"}, {1: ("edge", "layout")})
     r2 = CL.check_pack(d2, _img(canvas))
     assert r2["edge_wide_text"] == []
