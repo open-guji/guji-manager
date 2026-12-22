@@ -4,11 +4,19 @@ from types import SimpleNamespace as NS
 from guji_manager.eval import round_check as RC
 
 
+def test_parse_left_solo():
+    assert RC.parse_left_solo(["x", "jiazhu_left_solo:9-18", "jiazhu_left_solo:22-23", "jiazhu_left_solo:5-2"]) \
+        == [(9, 18), (22, 23)]
+    assert RC.parse_left_solo(None) == []
+
+
 def test_is_left_solo_seg():
-    assert RC.is_left_solo_seg(True, 0, 5)
-    assert not RC.is_left_solo_seg(False, 0, 5)          # 没旗：右行整段丢了，照报
-    assert not RC.is_left_solo_seg(True, 3, 5)           # 有旗但右行有格：走原来的差>1 规则
-    assert not RC.is_left_solo_seg(True, 0, 0)
+    r = [(9, 18)]
+    assert RC.is_left_solo_seg(r, [9, 10, 18], 0, 5)
+    assert not RC.is_left_solo_seg(None, [9, 10], 0, 5)          # 没旗：右行整段丢了，照报
+    assert not RC.is_left_solo_seg(r, [9, 19], 0, 5)             # 有一格出了旗标段：不是整段都只左行，照报
+    assert not RC.is_left_solo_seg(r, [9, 10], 3, 5)             # 右行有格：走原来的差>1 规则
+    assert not RC.is_left_solo_seg(r, [9, 10], 0, 0)
 
 
 class _Store:
@@ -20,15 +28,15 @@ class _Store:
 
 
 def test_left_solo_cols_reads_flag():
-    assert RC._left_solo_cols(_Store([RC.LEFT_SOLO_FLAG]), "b", "p0001") == {2}
-    assert RC._left_solo_cols(_Store([]), "b", "p0001") == set()
+    assert RC._left_solo_cols(_Store(["jiazhu_left_solo:1-9"]), "b", "p0001") == {2: [(1, 9)]}
+    assert RC._left_solo_cols(_Store([]), "b", "p0001") == {}
 
 
 def test_left_solo_cols_tolerates_missing_product():
     class Bad:
         def read(self, *a):
             raise KeyError("x")
-    assert RC._left_solo_cols(Bad(), "b", "p0001") == set()
+    assert RC._left_solo_cols(Bad(), "b", "p0001") == {}
 
 
 def _run(monkeypatch, flags, n_a, n_b):
@@ -50,7 +58,8 @@ def _run(monkeypatch, flags, n_a, n_b):
 
 
 def test_jiazhu_rates_left_solo_not_lost(monkeypatch):
-    assert _run(monkeypatch, [RC.LEFT_SOLO_FLAG], 0, 6) == 0
+    assert _run(monkeypatch, ["jiazhu_left_solo:1-6"], 0, 6) == 0
+    assert _run(monkeypatch, ["jiazhu_left_solo:1-3"], 0, 6) == 1      # 旗只盖前三格，整段不都在旗内，照报
 
 
 def test_jiazhu_rates_right_row_dropped_still_lost(monkeypatch):

@@ -35,6 +35,7 @@ from functools import lru_cache
 
 from collections import Counter
 from pathlib import Path
+import re
 
 from .._cv import default_dataset_root
 from .._cv import imread as cv_imread
@@ -214,25 +215,29 @@ def accuracy(book: str, pages: list[int], store=None) -> dict:
             "self_evident": ng - ni, "errors": errors[:10]}
 
 
-LEFT_SOLO_FLAG = "jiazhu_left_solo"   # cv 列旗（CV2 方案 A）：这一列的夹注只有左行（b），右半本来就空
+from ..uid.source import LEFT_SOLO_FLAG, parse_left_solo   # noqa: E402,F401  列旗格式只在 uid.source 一处定义
 
 
-def _left_solo_cols(st, book: str, pk: str) -> set[int]:
-    """这一页带 `jiazhu_left_solo` 列旗的列号。读不到切分产物、旧 cv 没有这面旗都返回空集（照旧按 a／b 格数差查）。"""
+def _left_solo_cols(st, book: str, pk: str) -> dict[int, list[tuple[int, int]]]:
+    """这一页各列的只左行格段（列号 → [(首, 末)]）。读不到切分产物、旧 cv 没有这面旗都返回空表（照旧按 a／b 格数差查）。"""
     try:
         cells = st.read(book, "row_segment", pk, "cells")
     except Exception:  # noqa: BLE001
-        return set()
-    out: set[int] = set()
+        return {}
+    out: dict[int, list[tuple[int, int]]] = {}
     for c in (getattr(cells, "columns", None) or []):
-        if LEFT_SOLO_FLAG in (getattr(c, "flags", None) or []):
-            out.add(c.col)
+        rs = parse_left_solo(getattr(c, "flags", None))
+        if rs:
+            out[c.col] = rs
     return out
 
 
-def is_left_solo_seg(col_flagged: bool, na: int, nb: int) -> bool:
-    """真的只有左行的段：列带旗、右行一格都没有、左行有格。右行本该有却整段丢了的（没旗）仍按丢字报。"""
-    return col_flagged and na == 0 and nb > 0
+def is_left_solo_seg(ranges, slots, na: int, nb: int) -> bool:
+    """真的只有左行的段：这段所有格都落在列旗标的格段里、右行一格都没有、左行有格。
+    只限旗标的那几段，不是整列豁免；右行本该有却整段丢了的（没旗）仍按丢字报。"""
+    if not ranges or na != 0 or nb <= 0:
+        return False
+    return all(any(lo <= int(x) <= hi for lo, hi in ranges) for x in slots)
 
 
 def jiazhu_rates(book: str, pages: list[int], store=None) -> dict:
@@ -308,7 +313,7 @@ def jiazhu_rates(book: str, pages: list[int], store=None) -> dict:
                     # a/b 两半的格数差 >1 = 漏了半格（正常奇数字尾差 1）
                     na = sum(1 for r in rs if r.sub == "a")
                     nb = sum(1 for r in rs if r.sub == "b")
-                    if is_left_solo_seg(cc.col in left_solo, na, nb):     # 左行单行小注：cv 标了列旗，右半本来就空，不是漏半格
+                    if is_left_solo_seg(left_solo.get(cc.col), seg, na, nb):     # 左行单行小注：cv 标了列旗，右半本来就空，不是漏半格
                         continue
                     if abs(na - nb) > 1:
                         n_lost += 1

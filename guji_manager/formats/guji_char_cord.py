@@ -199,7 +199,9 @@ def column_line(col: dict, *, guess_c_as_qz: bool = False, alts: dict | None = N
             if ln == "jz_r" and k + 1 < len(runs) and runs[k + 1][0] == "jz_l":
                 left = "".join(map(tok, runs[k + 1][1]))
                 k += 1
-            out.append(f"<{right}|{left}>" if right and left else f"<{right}{left}>")
+            # 只有左行写 <|字>（读回是 jz_l、锚点 b；<字> 读回记右行 a，锚点对不上格。CV0 12-22）；只有右行仍写 <字>。
+            # 核 9.1 往返（guess_c_as_qz）要与 cv 的 lines.md 逐字相同，cv 那边还写 <字>，所以这个模式不改
+            out.append(f"<{right}|{left}>" if right and left else (f"<|{left}>" if left and not guess_c_as_qz else f"<{right}{left}>"))
         elif ln == "solo":
             out.append(":jz[" + "".join(tok(c, in_solo=True) for c in cs) + "]{type=单行}")
         else:

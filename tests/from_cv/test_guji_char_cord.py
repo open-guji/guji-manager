@@ -147,7 +147,8 @@ def test_handmade_pages_json(keys):
     assert cc.check(char, cord) == []
     md = LINES_MD if multi else LINES_MD.replace("卅一", "卅")
     assert cc.char_to_lines_md(char, guess_c_as_qz=True) == md                          # 与 9.1 的 lines.md 逐字相同
-    assert cc.char_to_lines_md(char) == md.replace("□{guess=春}", "[[]]")              # spec 03：照阙文写
+    # spec 03：照阙文写；只有左行的夹注写 <|字>（CV0 12-22，往返才认得出是左行；核 9.1 往返模式仍写 <字>，与 cv 逐字相同）
+    assert cc.char_to_lines_md(char) == md.replace("□{guess=春}", "[[]]").replace("<注>", "<|注>")
     p7 = char["pages"][0]
     assert p7["label"] == "五" and char["pages"][1] == {"page": 8, "columns": []}
     by = {c["c"]: c for c in _cells(char)}
@@ -174,8 +175,8 @@ def test_handmade_pages_json(keys):
     else:
         assert [c["col"] for c in p7["columns"]] == [1, 2]                   # 空列、无字版心不编号
         assert [c["a"] for c in _cells(char)] == ["7:1:-1", "7:1:1", "7:1:2a", "7:1:3a", "7:1:2b", "7:1:4",
-                                                  "7:1:5a", "7:1:6", "7:2:3", "7:2:4", "7:2:5", "7:2:6"]
-        assert by["注"]["lane"] == "jz_l"                                    # 单边夹注后缀记 a，左右靠 lane
+                                                  "7:1:5b", "7:1:6", "7:2:3", "7:2:4", "7:2:5", "7:2:6"]
+        assert by["注"]["a"] == "7:1:5b" and "lane" not in by["注"]       # 左行单边夹注写 <|注>，后缀就是 b，不用 lane 补（CV0 12-22；以前后缀记 a，左右靠 lane）
         assert [c["col"] for c in cord["pages"][0]["columns"]] == [1, 2]
         blank = next(m for m in cord["pages"][0]["marks"] if m["kind"] == "blank")
         assert blank["col"] == 2 and "slot" not in blank

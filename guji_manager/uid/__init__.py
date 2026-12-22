@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 
-from .ledger import Ledger, UidMissing, ledger_path, make_line, parse_cell, verify  # noqa: F401
+from .ledger import _CELL, Ledger, UidMissing, ledger_path, make_line, parse_cell, verify  # noqa: F401
 from .names import canon_book  # noqa: F401
 from .match import Cell, PageMatch, fresh, match_page, xywh_to_box  # noqa: F401
 from .source import PageCut
@@ -72,7 +72,9 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
             m = _rematch(led, base, last, cut, nxt)
         else:
             prev, pu = _prev_cells(last)
+            prev, pu, dropped = _drop_fake_a(prev, pu, cut)
             m = match_page(prev, pu, cut.cells, nxt)
+            m.lineage += dropped
         if (last.get("cells_sha") is None and cut.cells_sha is None and not force
                 and m.map == {k: int(v) for k, v in last["map"].items()}):
             return None
@@ -81,11 +83,38 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
                      lineage=m.lineage, via=m.via, src=src)
 
 
+
+def _drop_fake_a(prev: list[Cell], pu: dict[str, int], cut: PageCut) -> tuple[list[Cell], dict[str, int], list[dict]]:
+    """左行单行小注（cv 列旗 ``jiazhu_left_solo:<首>-<末>``）：旗标格段里、新页这个 slot 确实没有 a 格的旧 a 格是假 a，
+    匹配前先拿掉——不让 match 第 5 档字序列兜底把它的 u 按同字配给别的未配格（错继承）。拿掉的记 ``{u, gone, why}``
+    （``why`` 可选字段，旧读口忽略；GM4 换包拦截读它）。段外丢的 a、新页仍有 a 的 slot 不动，照旧匹配、照旧拦。"""
+    if not cut.left_solo:
+        return prev, pu, []
+    new_a = {(m["col"], int(m["slot"])) for c in cut.cells if (m := _CELL.match(c.id)) and m["sub"] == "a"}
+    drop: list[str] = []
+    for c in prev:
+        m = _CELL.match(c.id)
+        if not (m and m["sub"] == "a"):
+            continue
+        col, slot = m["col"], int(m["slot"])
+        if (col, slot) in new_a:
+            continue
+        if any(lo <= slot <= hi for lo, hi in cut.left_solo.get(int(col), [])):
+            drop.append(c.id)
+    if not drop:
+        return prev, pu, []
+    ds = set(drop)
+    return ([c for c in prev if c.id not in ds], {k: v for k, v in pu.items() if k not in ds},
+            [{"u": int(pu[k]), "gone": True, "why": "jiazhu_left_solo"} for k in drop])
+
+
 def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt) -> PageMatch:
     """对照底换成 ``base``（上一份不同的切分），再把结果接回现行最后一行 ``last``（见 ``enter_page``）。"""
     tmp = iter(range(-1, -10**9, -1))                 # 先发占位号，能沿用前次号的格不再耗新号
     prev, pu = _prev_cells(base)
+    prev, pu, dropped = _drop_fake_a(prev, pu, cut)
     m = match_page(prev, pu, cut.cells, lambda: next(tmp))
+    m.lineage += dropped
     base_u = set(pu.values())
     last_map = {k: int(v) for k, v in last["map"].items()}
     used = {u for u in m.map.values() if u > 0}
