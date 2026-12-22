@@ -1909,6 +1909,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         notes += unlanded_notes(cells, want, figs, hc, hc_skip)
         # AI 裁定（文意、终审看图）直接落，不等重放（用户 11-20 定）；真人票／现行人裁优先，AI 只补没人裁的格
         n_ai = 0
+        ai_stats: dict = {}     # 收单留证：AI 落字各段数（GM3 恢复 AI 前要的 skip／拦挡数）
         rk: list = []
         if not getattr(a, "no_ai", False):
             pr = meta.get("products_root") or os.environ.get("GUJI_PRODUCTS_DIR")
@@ -1931,6 +1932,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 n_gate = sum(1 for x in ai_notes if "不过放行闸" in x and NO_NOTE_TAG not in x)
                 n_nonote = sum(1 for x in ai_notes if NO_NOTE_TAG in x)
                 n_vis = sum(1 for x in ai_notes if "不过放行闸" in x and " 看图裁定（" in x)
+                ai_stats.update({"gate": n_gate, "gate_wenyi": n_gate - n_vis, "gate_vis": n_vis, "gate_nonote": n_nonote})
                 if n_gate:
                     print(f"  AI 放行闸挡下 {n_gate} 格留待审（AI 字须等于机器首选或整理本字，己已巳、日曰例外）"
                           + f"：文意路 {n_gate - n_vis}、看图路 {n_vis}"
@@ -1945,13 +1947,19 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                         except Exception:  # noqa: BLE001
                             _ts_cache.append({})
                     return _ts_cache[0]
+                ai_stats.update({"cand": len(ai), "by_human": 0, "skip_person": 0, "excluded": 0})
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
+                        ai_stats["by_human"] += 1
                         continue
                     if k in hc_skip and ai_blocked_by_skip(k, hc_skip, _ai_ts()):
+                        ai_stats["skip_person"] += 1
                         notes.append(f"AI 裁定 {k} 这格现行人裁是人跳过（v=skip），AI 字不落，等重放退回待审")
                         continue
+                    if k in hc_skip:
+                        ai_stats["later_than_skip"] = ai_stats.get("later_than_skip", 0) + 1   # AI 裁定晚于人跳过：放行（单列给 GM3）
                     if k in skip_ai:
+                        ai_stats["excluded"] += 1
                         notes.append(f"AI 裁定 {k} 在排除名单（GUJI_AI_EXCLUDE），不落")
                         continue
                     want[k] = v
@@ -1994,7 +2002,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         for m in notes[:8]:
             print(f"    {m}")
         info = {"landed": {}, "plan": {k: len(v) for k, v in plan.items()}}
-        write_ledger(out, book, rev, meta, plan={k: len(v) for k, v in plan.items()}, want=len(want), n_ai=n_ai)
+        write_ledger(out, book, rev, meta, plan={k: len(v) for k, v in plan.items()}, want=len(want), n_ai=n_ai, ai_stats=ai_stats)
         cef = vdir / f"{ch}.char-edits.json"
         ce_doc = json.loads(cef.read_text(encoding="utf-8")) if cef.exists() else None
         ce_new, plan["apply"], ce_notes, ce_changed = reconcile_char_edits(ce_doc, plan["apply"], f"collect {rev}")
@@ -2093,7 +2101,8 @@ LEDGER_COLS = (("votes", "收件箱票"), ("valid", "有效票"), ("old_landed",
                ("apply", "写book-text"), ("already", "已一致"), ("layout", "等重放"), ("fig", "以图代字"), ("missing", "无此格"))
 
 
-def ledger_of(book: str, rev: str, meta: dict, plan: dict | None = None, want: int | None = None, n_ai: int | None = None) -> dict:
+def ledger_of(book: str, rev: str, meta: dict, plan: dict | None = None, want: int | None = None, n_ai: int | None = None,
+              ai_stats: dict | None = None) -> dict:
     """一册一趟的票账：收件箱票 → 有效 → 策略（等多人）→ 分流（写人裁／挂起／跳过）→ book-text（写／已一致／等重放…）。
     票按「人×格」计，之后按格计；两段口径不同，不强求相加，但每一段都有数。"""
     sk = meta.get("skipped")
@@ -2101,7 +2110,8 @@ def ledger_of(book: str, rev: str, meta: dict, plan: dict | None = None, want: i
             "old_landed": meta.get("old_landed", 0), "old_blocked": meta.get("old_sheet", 0),
             "waiting": meta.get("waiting", 0), "stale_votes": meta.get("stale_votes", 0), "ready": meta.get("ready", 0), "held": meta.get("held", 0),
             "skipped": len(sk) if isinstance(sk, list) else (sk or 0), "policy": meta.get("policy", "auto"),
-            **({"want": want, "ai": n_ai, **{k: (plan or {}).get(k, 0) for k in ("apply", "already", "layout", "fig", "missing")}}
+            **({"want": want, "ai": n_ai, **{k: (plan or {}).get(k, 0) for k in ("apply", "already", "layout", "fig", "missing")},
+                **({"ai_stats": ai_stats} if ai_stats else {})}
                if plan is not None else {})}
 
 
@@ -2113,7 +2123,7 @@ def write_ledger(out: Path, book: str, rev: str, meta: dict, **kw) -> None:
         if "apply" not in new and p.exists():          # 续跑跳过了落文本那步：保留上次已记的 book-text 各段
             try:
                 old = json.loads(p.read_text(encoding="utf-8"))
-                new = {**{k: v for k, v in old.items() if k in ("want", "ai", "apply", "already", "layout", "fig", "missing")}, **new}
+                new = {**{k: v for k, v in old.items() if k in ("want", "ai", "ai_stats", "apply", "already", "layout", "fig", "missing")}, **new}
             except (OSError, ValueError):
                 pass
         p.write_text(json.dumps(new, ensure_ascii=False, indent=1), encoding="utf-8")
