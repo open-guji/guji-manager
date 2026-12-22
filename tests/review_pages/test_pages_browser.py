@@ -325,3 +325,39 @@ def test_char_card_click_and_page_doc_carry_u(browser, tmp_path):
     us = {it["id"]: it.get("u") for it in pg[0]["items"]}
     assert us["vol01:1:1:1"] == 11 and us["vol01:1:1:2"] == 12 and us.get("vol01:1:1:3") is None
     assert not errs, errs
+
+
+def _line(tmp_path):
+    import base64
+    png = tmp_path / "l.png"
+    png.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+    def row(i, old):
+        cells = [dict(key=f"w:{i}:1:{k}", box=[0, 10 * k, 10, 10 * k + 10], ref=c, old=o, u_why="未建账", bbox_page=[1, 2, 3, 4])
+                 for k, (c, o) in enumerate(zip("烏程嚴", old), 1)]
+        return dict(id=f"w:{i}:1", ws="w", vol="1", page=i, col=1, img=str(png), phrase="烏程嚴", page_rev=5, src_sha256="cd" * 32, cells=cells)
+    out = tmp_path / "lc.html"
+    B.build("line_check", [row(1, "烏程嚴"), row(2, "鳥程嚴")], "b1", out)       # 第 2 行有改字，排最前
+    return str(out)
+
+
+def test_line_check_click_save_restore(browser, tmp_path):
+    html = _line(tmp_path)
+    page, errs = _open(browser, html)
+    assert page.locator(".row").nth(0).locator(".chg-tag").count() == 1 and "先点两格，刷新页面" in page.inner_text("#hint")
+    assert "已判 0/2 行" in page.inner_text("#stat")
+    page.locator(".row").nth(0).locator(".lineok").click()                       # 整行对：3 格各一条
+    page.locator(".row").nth(1).locator(".cc").nth(1).locator("button[data-v=wrong]").click()
+    page.locator(".row").nth(1).locator(".cc").nth(1).locator("input").fill("桯")
+    page.locator(".row").nth(1).locator(".cc").nth(1).locator("input").dispatch_event("change")
+    page.wait_for_timeout(1800)
+    db = page.evaluate("window.__db")
+    docs = {v["cell"]: v for k, v in db.items() if "/i_" in k}
+    assert len(docs) == 4 and all(d["page_type"] == "line_check" and d["how"] == "click" and d["level"] == "human" for d in docs.values())
+    assert docs["w:2:1:1"]["label"] == "ok" and docs["w:2:1:1"]["via"] == "line_ok" and docs["w:2:1:1"]["old"] == "鳥" and docs["w:2:1:1"]["ref"] == "烏"
+    assert docs["w:1:1:2"]["label"] == "wrong" and docs["w:1:1:2"]["ch"] == "桯" and docs["w:1:1:2"]["via"] == "cell"
+    d = docs["w:2:1:3"]
+    assert (d["ws"], d["vol"], d["book_page"], d["page_rev"], d["src_sha256"], d["u_why"], d["bbox_page"]) == ("w", "1", 2, 5, "cd" * 32, "未建账", [1, 2, 3, 4])
+    page2, errs2 = _open(browser, html, db=db)                                   # 清本机暂存，只靠后台读回
+    assert "3/6 格" in page2.inner_text("#stat") or "已判 1/2 行" in page2.inner_text("#stat")
+    assert page2.locator(".row").nth(0).locator(".cc button[data-v=ok][aria-pressed=true]").count() == 3
+    assert not errs and not errs2
