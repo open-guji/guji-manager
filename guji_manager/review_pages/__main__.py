@@ -91,6 +91,8 @@ def main(argv=None):
     p.add_argument("--root", help="glyph_quality：items 里图路径的相对根（dataset 分片目录）")
     p.add_argument("--all-crops", action="store_true", help="glyph_quality：信封里已有标签的字块也上页（复核用）")
     p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
+    p.add_argument("--sections", help="char_grid：分段「标题:格数,标题:格数」，一段＝一页，按钮写「本段看完」（1.5，三史金标快审页）")
+    p.add_argument("--big", action="store_true", help="char_grid：字图放大（一格约 150×130）")
     p.add_argument("--series", help="书所属本子系列（书配置 series，如 wenyuange）：按书取混用字组，文渊阁多出戍戌（cv ≥#2613）")
     p.add_argument("--box", type=int, help="glyph_quality：字块放大框边长（px，缺省 120）；cut_check：卡片图高（px，缺省 220，一屏放更多格就调小）")
     p = sub.add_parser("ab-items"); p.add_argument("--old", required=True); p.add_argument("--new", required=True)
@@ -205,7 +207,9 @@ def main(argv=None):
                                          a.per_page, a.per_card, a.hint,
                                          build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok, next_ok=a.next_ok, need_click=a.need_click,
                                          fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None),
-                                         ink_fit=a.ink_fit, allow_missing_u=a.allow_missing_u),
+                                         ink_fit=a.ink_fit, allow_missing_u=a.allow_missing_u,
+                                         sections=[(t, int(n)) for t, n in (x.rsplit(":", 1) for x in a.sections.split(","))] if a.sections else None,
+                                         big=a.big),
                          ensure_ascii=False))
     elif a.cmd in ("rare-merge", "rare-items"):
         return rare_merge.run(a)
