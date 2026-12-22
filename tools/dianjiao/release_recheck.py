@@ -12,6 +12,12 @@
   结论：被拦／过／无候选(卡里三项全缺，核不了)／对不上(卡里没有这个 u)
   类别：刻形字对或异体／须看图字对／不在候选／其他
 汇总打到 stderr。
+
+最低版本：guji-manager ≥ c6416b0b 之后的 dev（旧版没有 ``final_hold``，会报 ImportError）；刺㓨 类长候选误拦、finish 的 hold_flag 在更晚的提交里。
+--items-dir：待审条目文件目录（<目录>/**/<册>.items.jsonl，中心库 feedback/lists/pending/<书id>/ 拉到本机的）；每行 {id,ver,vol,cell,u,doc} 或直接是卡片，
+              同一 u 多个版本取各字段最全的那份拼卡。已裁的格 load_items(settled=False) 取不到（只给 open），所以走这个。
+--ws：只核清单里这个 ws 的行（清单是各书混合的；--vol 只按册号筛，不按 ws）。
+候选：cands.list 与 doc.alt 的 c 序列取并集（脉经的卡没有 cands.list，只有 alt）。
 """
 from __future__ import annotations
 
@@ -45,8 +51,11 @@ def fields_of(c: dict) -> tuple[str, str, str]:
     from guji_manager.taxonomy import _c, _ref
     machine = next((_c(x) for x in c.get("lib_top") or []), "") or c.get("machine") or ""
     ref = _ref(c) or c.get("ref") or ""
-    cl = (c.get("cands") or {}).get("list") or []
-    cand = "".join(str(_c(x) or "") if not isinstance(x, str) else x for x in cl) or c.get("cand") or ""
+    cl = list((c.get("cands") or {}).get("list") or [])
+    alt = c.get("alt") or []
+    cl += [x for x in alt] if isinstance(alt, list) else []
+    seq = [str(_c(x) or "") if not isinstance(x, str) else x for x in cl]
+    cand = "".join(dict.fromkeys(ch for t in seq for ch in t)) or c.get("cand") or ""      # 并集，保序去重
     return machine, ref, cand
 
 
@@ -62,8 +71,9 @@ def category(why: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--list", required=True); ap.add_argument("--cards", required=True, nargs="+")
-    ap.add_argument("--out"); ap.add_argument("--vol", help="只核这一册（缺省全清单）")
+    ap.add_argument("--list", required=True); ap.add_argument("--cards", nargs="*", default=[])
+    ap.add_argument("--out"); ap.add_argument("--vol", help="只核这一册（缺省全清单）"); ap.add_argument("--ws", help="只核清单里这个 ws 的行")
+    ap.add_argument("--items-dir", nargs="*", default=[], help="待审条目文件目录（<册>.items.jsonl），见头注释")
     a = ap.parse_args(argv)
     from guji_manager.charnorm import CharNorm
     from guji_manager.feedback.majority import final_hold, registry_variant_pairs
@@ -77,6 +87,22 @@ def main(argv=None) -> int:
             v = _vol(c.get("_vol") or c.get("vol") or str(c.get("cell", "")).split(":")[0])
             if u is not None:
                 cards[(v, str(u))] = c
+    for d in a.items_dir:
+        for f in sorted(Path(d).rglob("*.items.jsonl")):
+            vol = _vol(f.name.split(".")[0]); by: dict = {}
+            for ln in f.read_text(encoding="utf8").splitlines():
+                if not ln.strip():
+                    continue
+                it = json.loads(ln); doc = it.get("doc") if isinstance(it.get("doc"), dict) else it
+                u = it.get("u", doc.get("u"))
+                if u is None:
+                    continue
+                cur = by.setdefault(str(u), {"u": u, "cell": it.get("cell") or doc.get("cell")})
+                for k, v in doc.items():                      # 各版里取最全的：非空且更长的覆盖
+                    if v not in (None, "", [], {}) and len(json.dumps(v)) >= len(json.dumps(cur.get(k))):
+                        cur[k] = v
+            for u, c in by.items():
+                cards.setdefault((vol, u), c)
     cc: dict = {}
     hold = final_hold(lambda v: cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs())
     rows = list(csv.DictReader(open(a.list, encoding="utf8"), delimiter="\t"))
@@ -87,6 +113,8 @@ def main(argv=None) -> int:
         vol = _vol(r.get("册") or r.get("vol")); u = str(r.get("u"))
         ch = r.get("放行字") or r.get("ch") or ""
         if a.vol and _vol(a.vol) != vol:
+            continue
+        if a.ws and r.get("ws") != a.ws:
             continue
         c = cards.get((vol, u))
         base = [vol, u, r.get("格号") or r.get("cell") or "", ch]
@@ -106,7 +134,7 @@ def main(argv=None) -> int:
             n["过"] += 1; out.append(base + [m, rf, cd, "过", "", ""])
     w = csv.writer(open(a.out, "w", encoding="utf8", newline="") if a.out else sys.stdout, delimiter="\t")
     w.writerow(["册", "u", "格号", "放行字", "机器首选", "整理本", "候选", "结论", "类别", "原因"]); w.writerows(out)
-    print(f"共 {len(rows)} 行：{n}；被拦分类 {cat}", file=sys.stderr)
+    print(f"共 {len(out)} 行：{n}；被拦分类 {cat}", file=sys.stderr)
     return 0
 
 

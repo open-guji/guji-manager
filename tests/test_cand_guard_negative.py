@@ -234,3 +234,24 @@ def test_not_judged_pairs_shared_by_majority_and_near_wenyi():
     ok, sk = M.plan([{"book": "28", "group": "wm", "cell": "28:1:1:1", "u": 1, "trials": [{"char": "末"}] * 3, "cand": "末未"}],
                     {}, groups={"wm": "未末"}, vision_reads={}, carve_of=lambda v: {})
     assert not ok and "不判的字对" in sk[0][1]
+
+
+# 脉经 3:35:6:15（MJ 回核 12-22）：候选是库排序的长串，第 4 位的「㓨」与刺是异体，但争点只有机器首选剌／整理本刺 → 不该拦
+LONG = "剌刺刾㓨剩勅頼劇𰄯莿剧刦𠟵敕𭤜刻"
+
+
+def test_variant_block_ignores_far_candidates_in_long_list():
+    M = _M()
+    V = frozenset({frozenset("刺㓨")})
+    h = M.final_hold(lambda v: {}, V)
+    e = ev("003:3:35:6:15", "刺", cand=LONG, machine="剌", ref="刺")
+    assert check_event(e, norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) is None
+
+
+def test_variant_block_still_catches_machine_or_ref_and_short_cand():
+    M = _M()
+    V = frozenset({frozenset("刺㓨"), frozenset("吕呂")})
+    h = M.final_hold(lambda v: {}, V)
+    assert "互为异体" in (check_event(ev("a:1:1:1", "刺", cand=LONG, machine="㓨", ref="刺"), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")
+    assert "互为异体" in (check_event(ev("a:1:1:2", "吕", cand="吕呂", machine="呂", ref=""), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")
+    assert "互为异体" in (check_event(ev("a:1:1:3", "吕", cand=LONG, machine="呂", ref="吕"), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")

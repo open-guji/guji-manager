@@ -292,7 +292,7 @@ def final_hold(carve_of, variants, vision_reads=None):
         vol = str(getattr(t, "book", "") or cell.split(":")[0])
         if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in others):
             return "须看图，待用户定（该字对暂不自动放）"
-        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants)
+        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref)
     return hold
 
 
@@ -385,7 +385,10 @@ def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, var
         return f"「{ch}」与「{'、'.join(hit)}」是按刻形记的字对"
     # 异体形不同（GM3 12-22，康熙字典 04:50:2:6a、04:122:6:14b：库首位和图上是戸，文意判在 尸户 对里选了户）：要放的字与库首位／机器首选／整理本字互为异体
     # （登记表 variant 组）而字形不同 → 不放。放行字与库首位同一字形才放。
-    vh = sorted(x for x in others if x and x != ch and frozenset((ch, x)) in variants)
+    # 候选很长（卡片 cands／alt 是库里排序的几十个字，MJ 12-22：脉经 3:35:6:15 刺 机器首选剌、整理本刺，却被排在第 4 的「㓨」判成异体）时，
+    # 争点只有机器首选和整理本：异体拦只比这两个；候选短（≤3 个其他字，即形近字组本身）才把候选一并算进去。
+    vset = {x for x in (machine, ref) if x} if len(others) > 3 and (machine or ref) else others
+    vh = sorted(x for x in vset if x and x != ch and frozenset((ch, x)) in variants)
     if vh:
         return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图"
     # 机器首选与整理本一致、文意却读成另一字（GM3 12-22，release_bench：殿本 95:74:2:5、92:48:9:6 大太，二者都是太、文意读大，用户点选太）：
