@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2）：新增 `guji uid adopt-book-text <册>`（`--book-text 仓`／`--char 文件`，可 `--cell 页:列:格=u`、`--pages`）：以 book-text 为准，把书侧新发的 u（账 u_max 以上或账上没有的）登进该页现行行、被顶掉的旧号随 book-text 挪到同页别格或记 gone、`u_retired` 里账上没记的补退役；已占用／已作废的 u、对不上的格一律拒绝；缺省只试算，`--write` 先备份再追加并 verify。撤回换包后账缺号用（后汉书 01，GM4 12-22）。
