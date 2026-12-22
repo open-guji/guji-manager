@@ -295,6 +295,8 @@ class Job:
                     BOARD.publish(db)
                     if n == 1 or n % RES_EVERY == 0:
                         self._res_report()
+                    # 派单机没有空闲轮询（work() 里的机器表心跳不跑），在跑单时顺手刷新机器表的磁盘／版本（本身每 10 分钟才发一次）
+                    _machine_beat(db, S.who(), say=lambda *_a, **_k: None)
                 if REAP_EVERY > 0 and n % REAP_EVERY == 0 and why != "lost":
                     try:
                         for jid, st in db(S.reap):
