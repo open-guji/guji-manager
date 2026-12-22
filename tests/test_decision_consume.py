@@ -162,3 +162,12 @@ def test_cellvotes_write_drops_cross_batch_duplicates():
             {"id": "02:29:2:13a", "v": "confirm", "shape": "死"}]            # confirm 不在此列 → 留
     kept, dropped = drop_already_written("02", rows, existing)
     assert dropped == ["vol02:29:2:13a"] and len(kept) == 3
+
+
+def test_drop_unchanged_confirms_keeps_flip_back():
+    row = lambda i, c: {"id": f"vol01:11:12:2{i}", "v": "confirm", "level": "human", "shape": c}   # noqa: E731
+    ex = [{"kind": "confirm", "level": "human", "cellKey": "1:11:12:20", "value": "虚", "ts": "2026-11-30"},
+          {"kind": "confirm", "level": "human", "cellKey": "1:11:12:21", "value": "甲", "ts": "2026-11-30"},
+          {"kind": "confirm", "level": "human", "cellKey": "1:11:12:21", "value": "乙", "ts": "2026-12-01"}]
+    kept, dup = DC.drop_unchanged_confirms([row(0, "虚"), row(1, "甲")], ex)
+    assert [r["id"] for r in kept] == ["vol01:11:12:21"] and dup == ["vol01:11:12:20"]   # 甲→乙 后再投甲：照写
