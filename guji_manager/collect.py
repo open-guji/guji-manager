@@ -2016,7 +2016,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             (exp / f"{ch}.cord.json").write_bytes(cordf.read_bytes())
             srcs = sorted({x[3].split("/")[0] for x in plan["apply"]})
             n_ai_apply = sum(1 for x in plan["apply"] if x[3].startswith("AI"))
-            note = (f"{book} 收单 {rev}：人裁定字直接落 {len(plan['apply'])} 格（{'、'.join(srcs)}"
+            # 版本记录要带出处号（book-text check_cell_provenance：evt_／cr:i:／op_／rNNN／GUJI-n）：手写人裁批名（H-…）前加 evt_，
+            # 事件号形如 evt_<批>_000001，批名前缀就是出处（SJ 12-22 04 册 3718b2e91e「缺出处」）
+            srcs_p = [("evt_" + x if x.startswith("H-") else x) for x in srcs]
+            note = (f"{book} 收单 {rev}：人裁定字直接落 {len(plan['apply'])} 格（{'、'.join(srcs_p)}"
                     + (f"，其中 AI 裁定 {n_ai_apply} 格" if n_ai_apply else "") + "），不重放"
                     + (f"；批次 {batch}" if meta.get("ready") else ""))
             title = (f"{book}：收单 {rev} 人裁定字 {len(plan['apply']) - n_ai_apply} 格"
