@@ -285,6 +285,11 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         left, right = texts[page].get(c["id"], ("", ""))
         res = cands_for_cells(c, cand50, fam_of, left, right, lm=lm, fuse=CF.fuse, w=w, by=by, ocr=ocr_by,
                              carve=carve, carve_topk=carve_k)
+        if res and res.get("list"):
+            # 给人看的这份过强简体过滤（同 alt，cv hanzi.strong_simp；不碰 3c 产物、指纹、bench；CV0 12-22）
+            from .alt_cands import keep_of, scrub_alt
+            lst = scrub_alt(res["list"], book, keep_of(c))
+            res = {**res, "list": lst, "top": min(int(res.get("top") or 0), len(lst))}
         out[c["id"]] = res or empty_cands(WHY_NONE, by)
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")

@@ -119,3 +119,35 @@ def test_symbol_hint_threshold():
     assert symbol_hint(q, lambda cs: {c: far for c in cs}) is None
 
 
+
+
+def test_alt_scrubs_strong_simplified_keeps_machine_char(monkeypatch):
+    """强简体过滤（12-22，GM4 报候选自带简体）：总开关开时，整理本带进来的简体（piv）换繁体、一简多繁都给；
+    卡上机器字照留；关着（cv 缺省）时原样。"""
+    from open_guji_cv.clustering import rare_panel
+    from guji_manager.review import alt_cands as ac
+
+    class Bank:
+        available = True
+        def embed(self, img):
+            return np.array([1.0, 0.0])
+        def vectors(self, chars):
+            return {c: np.array([1.0, 0.0]) for c in chars}
+
+    monkeypatch.setattr(rare_panel, "rare_patch", lambda *a, **k: np.zeros((8, 8), np.uint8))
+    monkeypatch.setattr(rare_panel, "_book_norm_stroke", lambda b: None)
+    monkeypatch.setattr("open_guji_cv.clustering.normalize.normalize_patch", lambda img, stroke_width=None: img)
+    monkeypatch.setattr(vs, "family_pool", lambda piv, zi=None: {"尽": {"p": "尽", "src": "piv"}, "删": {"p": "删", "src": "piv"}})
+    monkeypatch.setattr(ac, "simp_scope", lambda: ("x", None))
+    card = {"id": "b:1:1:1", "page": 1, "col": 1, "slot": 1, "ref": {"char": "尽"}, "char": "删"}
+    monkeypatch.setenv("GUJI_STRONG_SIMP_FILTER", "off")
+    assert {a["c"] for a in ac.alt_for_cards("b", [card], bank=Bank())["b:1:1:1"]} == {"尽", "删"}
+    monkeypatch.setenv("GUJI_STRONG_SIMP_FILTER", "on")
+    got = {a["c"] for a in ac.alt_for_cards("b", [card], bank=Bank())["b:1:1:1"]}
+    assert got == {"盡", "儘", "删"}                        # 整理本字不进保留集；机器字 删 照留
+
+
+def test_keep_of_has_machine_human_votes_not_ref():
+    from guji_manager.review.alt_cands import keep_of
+    card = {"char": "甲", "human": "乙", "votes": {"丙": 2}, "ref": {"char": "丁"}}
+    assert keep_of(card, ["戊"]) == frozenset("甲乙丙戊")
