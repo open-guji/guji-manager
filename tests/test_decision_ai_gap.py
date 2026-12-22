@@ -14,9 +14,17 @@ def test_classify():
     assert out["why"] == {"blank_fill_ok": 1, "diff_other": 1} or out["why"] == {"blank_fill_ok": 1, "diff_older_ai": 1}
 
 
-def test_ai_hold():
-    from guji_manager.ai_hold import held
+def test_ai_hold(monkeypatch):
+    from guji_manager import ai_hold
+    monkeypatch.setattr(ai_hold, "hold_rules", lambda: [("995ejelvk0", "R-qtw-jys-1215*", "测试"), ("995ejelvk0", "*near*", "测试")])
+    held = ai_hold.held
     assert held("995ejelvk0", "R-qtw-jys-1215-x")
     assert held("995ejelvk0", "R-qtw-jys-1215-x", "human") is None
     assert held("995ejelvk0", "confirm-oldctx-1128") is None
     assert held("99k3i35yww", "R-qtw-jys-1215") is None
+    assert ai_hold.held.__module__ and ai_hold.hold_rules() != []
+
+
+def test_ai_hold_file_empty_now():
+    from guji_manager import ai_hold
+    assert ai_hold.hold_rules() == []        # 12-22 QTW 抽查报完，名单撤空
