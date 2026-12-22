@@ -193,7 +193,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith("w_")]                          # w_… 是决定 id：按 id 落单条
     bts = [b for b in batches if not b.startswith("w_")]
-    rows = q(db, "SELECT id, book, u, ts, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
+    rows = q(db, "SELECT id, book, u, ts, level, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
     for r in rows:
@@ -203,7 +203,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             continue
         key = str(r.get("k") or "")
-        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"],
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
                     "choice": "char", "_from_event": True, "_no_event": True,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
@@ -692,6 +692,13 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             except BaseException:  # noqa: BLE001
                 _norm[vol] = lambda a_, b_: a_ == b_
         return _norm[vol](p_, q_)
+    from .codepoint_canon import canon_release          # 12-22 GM3：AI 级事件票落字前按本书码位表落规范字（人裁/表外/暂不归一/拆判字组不动）
+    for v in votes:
+        if v.get("_from_event") and v.get("_level") == "ai" and v.get("char") and v.get("_vol"):
+            try:
+                v["char"] = canon_release(v["char"], load_norm(None, codepoints_of(data, v["_vol"])), level="ai") or v["char"]
+            except BaseException:  # noqa: BLE001
+                pass
     cur = current_items(db, ws, {v["item"] for v in votes if not v.get("_from_event")})
     for v in votes:                              # 旧票没带 u：用它投的条目的 u（条目已按账补过 u；票与条目一一对应）
         it = cur.get(v.get("item")) if not v.get("_from_event") else None

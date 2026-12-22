@@ -4,7 +4,8 @@
 1. 人裁优先：level=human 的字原样返回，不归一。要改人裁走「先查用户依据→单独提交改现文、决定表不动」的人工路径。
 2. 只认本书 `config/codepoints.yaml` 等的映射（单字→单字，``charnorm.CharNorm`` 已折链、去空）；表里没有的字原样返回；
    被 # 注释掉的行不在表里，自然不算。
-3. 拆判字组（cv `registry.SHAPE_GROUPS`，如 變𠮓、候𠋫）豁免：这些对 cv 收尾也不归一。豁免判定由调用方给 ``exempt(ch, target)``，
+3. 暂不归一清单（tools/dianjiao/canon_hold/暂不归一.tsv，含原因与谁放开）里的对原样返回。
+4. 拆判字组（cv `registry.SHAPE_GROUPS`，如 變𠮓、候𠋫）豁免：这些对 cv 收尾也不归一。豁免判定由调用方给 ``exempt(ch, target)``，
    缺省读 cv；读不到 cv 就不豁免（只影响拆判字组，表里本无这些对时无差）。
 注意：cv 收尾 `seed_admit_post` 连人裁也归一，这里不动人裁，两边差别由 CV4 与 GM4 定是否统一。
 """
@@ -17,17 +18,44 @@ from .charnorm import CharNorm
 HUMAN_LEVELS = frozenset({"human", "reader"})
 
 
+_WARNED = False
+
+
 def _cv_shape_exempt(ch: str, target: str) -> bool:
+    """拆判字组（cv `groups.registry.SHAPE_GROUPS`）里两字不同族 → 豁免（口径同 cv `steps.seed_admit_pick._shape_split`）。
+    读不到 cv：不归一（原样返回，保守）并向 stderr 报一次，不静默——没装 cv 的机器要归一就传 ``exempt``。"""
+    global _WARNED
     try:
-        from ._cv import cv_repo  # noqa: F401
-        from open_guji_cv.core import registry  # type: ignore
-        for g in getattr(registry, "SHAPE_GROUPS", {}).values():
-            chars = g if isinstance(g, (set, frozenset, str, list, tuple)) else getattr(g, "chars", ())
-            if ch in chars and target in chars:
-                return True
-    except Exception:  # noqa: BLE001
-        pass
-    return False
+        from open_guji_cv.groups.registry import SHAPE_GROUPS
+    except Exception as e:  # noqa: BLE001
+        if not _WARNED:
+            import sys
+            print(f"[canon_release] 读不到 cv 的 SHAPE_GROUPS（{type(e).__name__}），拆判字组无法判定，本次一律不归一", file=sys.stderr)
+            _WARNED = True
+        return True
+    return any(ch in s.members and target in s.members and not any(ch in f and target in f for f in s.flow.families)
+               for s in SHAPE_GROUPS.values())
+
+
+_HOLD: frozenset | None = None
+
+
+def hold_pairs() -> frozenset:
+    """暂不归一的 (字, 规范字) 对：``tools/dianjiao/canon_hold/暂不归一.tsv``（原因、谁放开都在表里）。读不到＝空。"""
+    global _HOLD
+    if _HOLD is None:
+        from pathlib import Path
+        f = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "canon_hold" / "暂不归一.tsv"
+        pairs = set()
+        try:
+            for ln in f.read_text(encoding="utf-8").splitlines():
+                c = ln.split("\t")
+                if ln.strip() and not ln.startswith("#") and c[0] != "字" and len(c) >= 2:
+                    pairs.add((c[0], c[1]))
+        except OSError:
+            pass
+        _HOLD = frozenset(pairs)
+    return _HOLD
 
 
 def canon_release(ch: str | None, norm: CharNorm, *, level: str | None = "ai",
@@ -37,6 +65,8 @@ def canon_release(ch: str | None, norm: CharNorm, *, level: str | None = "ai",
         return ch
     target = norm.map.get(ch)
     if target is None or target == ch:
+        return ch
+    if (ch, target) in hold_pairs():
         return ch
     if (exempt or _cv_shape_exempt)(ch, target):
         return ch

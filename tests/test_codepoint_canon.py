@@ -1,12 +1,12 @@
 from guji_manager.charnorm import CharNorm
 from guji_manager.codepoint_canon import canon_release
 
-N = CharNorm({"侶": "侣", "戶": "戸", "陰": "隂", "巿": "市", "迴": "𮞉"})
+N = CharNorm({"侶": "侣", "戶": "戸", "陰": "隂", "巿": "市"})
 no = lambda a, b: False
 
 
 def test_ai_normalized():
-    for old, new in [("侶", "侣"), ("戶", "戸"), ("陰", "隂"), ("巿", "市"), ("迴", "𮞉")]:
+    for old, new in [("侶", "侣"), ("戶", "戸"), ("陰", "隂"), ("巿", "市")]:
         assert canon_release(old, N, level="ai", exempt=no) == new
         assert canon_release(new, N, level="ai", exempt=no) == new
 
@@ -39,3 +39,21 @@ def test_collect_ai_ruling_chars_canon(monkeypatch):
     monkeypatch.setattr(C, "_ai_ruling_chars_raw", lambda *a, **k: ({"1:1:1": ("侶", "AI文意/g"), "1:1:2": ("簡", "x")}, ["n"]))
     out, notes = C.ai_ruling_chars("r", "035", norm=N)
     assert out["1:1:1"] == ("侣", "AI文意/g") and out["1:1:2"] == ("簡", "x") and notes == ["n"]
+
+
+def test_hold_list():
+    from guji_manager.codepoint_canon import hold_pairs
+    assert hold_pairs() == {("候", "𠋫")}
+    n = CharNorm({"候": "𠋫", "迴": "𮞉", "侶": "侣"})
+    assert canon_release("候", n, exempt=no) == "候" and canon_release("迴", n, exempt=no) == "𮞉"
+    assert canon_release("侶", n, exempt=no) == "侣"
+
+
+def test_real_cv_shape_groups():
+    """真走 cv 的 SHAPE_GROUPS（没装 cv 时跳过，装了不许跳过替身）。"""
+    import pytest
+    pytest.importorskip("open_guji_cv.groups.registry")
+    n = CharNorm({"變": "𠮓", "侶": "侣", "宮": "宫"})
+    assert canon_release("變", n) == "變"          # bian 拆判组：豁免
+    assert canon_release("侶", n) == "侣"          # 不在拆判组：归一
+    assert canon_release("宮", n) == "宫"          # guan 同族：不算拆判，归一
