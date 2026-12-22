@@ -652,6 +652,19 @@ def test_lost_chars_blocks_unfound_and_allows_merged():
     assert bt.lost_chars(col, nc2) == []                       # 整页格数持平（旧列被重读成别的字）：放行
 
 
+def test_lost_chars_blocks_single_stroke_replaced_by_duplicate_neighbor():
+    """12-22 后汉书 01:168:7「各一等」→「各等等」：「一」格被删、同位新增复制邻字的格；零星也要硬拦。"""
+    nc = {"pages": [{"columns": [{"cells": [{"a": "168:7:6", "c": "各"}, {"a": "168:7:7", "c": "等"}, {"a": "168:7:8", "c": "等"}]}]}]}
+    rows = [{"old": "168:7:7", "new": None, "kind": "删", "oc": "一", "nc": None},
+            {"old": None, "new": "168:7:8", "kind": "新增", "oc": None, "nc": "等"}]
+    hard, soft = bt.lost_chars(rows, nc, split=True)
+    assert hard == ["168:7:7「一」"] and not soft
+    # 没有同位复制邻字的新增：仍是零星放行
+    rows2 = [rows[0]]
+    hard2, soft2 = bt.lost_chars(rows2, nc, split=True)
+    assert soft2 == ["168:7:7「一」"] and not hard2
+
+
 def test_lost_chars_exempts_retired_fake_a_by_ledger_why():
     """左行单行列：旧包每个 slot 都有假 a（读成怪字），新包只有 b；对照表按 u 出表，豁免读账 why 而不是 char 列旗。"""
     from guji_manager.formats import guji_char_cord as cc
