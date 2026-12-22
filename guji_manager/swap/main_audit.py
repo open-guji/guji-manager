@@ -83,7 +83,7 @@ def sync_text(vol: str, ws: str, text_id: str, book_text: Path, label: str, env:
     只自动做 0.x 册（1.x 改已发布文本要人点头，只报）。返回 {status, why}：synced／skipped-1x／blocked／ok（本来就一致）。
     永远不抛。标 main 后钩子（online_lists.follow_main）与 ``swap main-audit --fix-text`` 共用；
     ``guji``（命令前缀）与 ``ident``（册名→(书 id, 章号)）由调用方传入，免得本模块反向 import online_lists 成环。"""
-    if f"{text_id}:{vol}" in os.environ.get("GUJI_SWAP_HOLD", "995ejelvk0:040,99k3i35yww:1").replace(" ", "").split(","):
+    if f"{text_id}:{vol}" in os.environ.get("GUJI_SWAP_HOLD", "99k3i35yww:1").replace(" ", "").split(","):
         # 暂缓名单（书ID:册，逗号分隔）：书线说先别换（全唐文 040 等 QTW 补跑判字步，旧人裁「臯」压着新格，12-22；
         # 脉经 1 等 CV0 总方案，repin1221 作废、现行 cover8；以后若换要避开 13/18/54 页：已出版文本是 12-04 钉后的切法，MJ 12-22）
         return {"status": "blocked", "why": "暂缓换包（GUJI_SWAP_HOLD）"}
