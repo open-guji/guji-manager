@@ -210,6 +210,7 @@ def main(argv=None) -> int:
     p.add_argument("--vols", help="只看这些册（逗号分隔）")
     p.add_argument("--fill-ids", help="把「空位可补」（fill_ok）的决定行 id 写到这个文件（一行一个）；配 land-web --from-batch <id…> --include-ai 只落这些格")
     p.add_argument("--skip-vols", help="--fill-ids 时跳过这些册（逗号分隔，如暂缓册 02,03）")
+    p.add_argument("--reviewed-list", help="干跑清单（tsv）：现行 AI 字属「已复核批」、现文本还不是它、也不是人裁／已撤的格：册、格位、旧字、新字、批、类别、早晚、暂缓册标记")
     p.add_argument("--revoked-dir", action="append", default=[], help="已撤放行存档目录（可多次给）：里面的行 id／格号不能补回")
     a = p.parse_args(argv)
     vols = {x.strip() for x in (a.vols or "").split(",") if x.strip()} or None
@@ -219,6 +220,18 @@ def main(argv=None) -> int:
         full[b] = r
         t = r["total"]
         print(f"{b}\t" + "\t".join(f"{k}={v}" for k, v in t.items() if k != "why") + f"\twhy={t.get('why', {})}")
+    if a.reviewed_list:
+        from .ai_hold import held_vols, is_reviewed
+        L = ["册\t格位\tu\t旧字(现文本)\t新字\t批\t类别\t早晚\t暂缓册"]
+        for b, r in full.items():
+            hv = held_vols(r["ws"])
+            for v, o in r["vols"].items():
+                for g in o["gaps"]:
+                    if is_reviewed(r["ws"], g["batch"]) and not g["why"].endswith(("revoked", "held_batch", "pos_mismatch")):
+                        L.append("\t".join(map(str, [v, g["cell_key"], g["u"], g["text"], g["canon"], g["batch"], g["why"], "晚于" if g["late"] else "早于",
+                                                     ("暂缓:" + hv[v]) if v in hv else ""])))
+        Path(a.reviewed_list).write_text("\n".join(L) + "\n", encoding="utf-8")
+        print(f"已复核批干跑清单 {len(L) - 1} 格 → {a.reviewed_list}")
     if a.fill_ids:
         skip = {x.strip() for x in (a.skip_vols or "").split(",") if x.strip()}
         ids = [g["id"] for r in full.values() for v, o in r["vols"].items() if v not in skip for g in o["gaps"] if g["why"] == "blank_fill_ok"]
