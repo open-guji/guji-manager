@@ -19,6 +19,16 @@ def gone_us(lines) -> list[int]:
     return sorted(out)
 
 
+def into_us(lines) -> list[int]:
+    """账行 lineage 里记 into（并进别的 u）的 u。"""
+    out: set[int] = set()
+    for d in lines:
+        for x in d.get("lineage") or []:
+            if x.get("into") is not None and x.get("u") is not None:
+                out.add(int(x["u"]))
+    return sorted(out)
+
+
 def count_hangers(gone: set[int], events, items: list[dict], counts_as_pin, is_human) -> dict:
     """纯函数。events：事件对象（带 target.anchor.u）；items：待审条目各取最新一版的 dict。"""
     ruling = pin = 0

@@ -766,3 +766,38 @@ def test_verify_catches_stale_tail_row(fb):
     new["ts"], old["ts"] = "2026-12-07T19:25:28Z", "2026-11-27T19:43:17Z"
     led.append([new, old])
     assert any("比同页更晚的行" in e for e in verify(Ledger.load(B)))
+
+
+def test_sync_blocks_pack_that_retires_existing_u(fb, monkeypatch):
+    """12-22 康熙 03：旧 main 包（叠圈格并成单格）去 sync，会让较新切分里已有的号并掉／消失 → 停下，什么都不写不推；放行口 allow_retire。"""
+    from guji_manager.uid import promote
+    monkeypatch.setenv("GUJI_WORKSPACE", str(fb))
+    monkeypatch.delenv("GUJI_UID_SYNC_ALLOW_RETIRE", raising=False)
+    calls = []
+    monkeypatch.setattr(promote, "_db", lambda op, book, ws, env: (calls.append(op), (True, ""))[1])
+    import guji_manager._cv as _cv
+    monkeypatch.setattr(_cv, "ProductStore", lambda *a, **k: FakeStore())
+    monkeypatch.setattr("guji_manager.uid.booktext.required", lambda led: False)
+    two = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 250), "玄")]
+    uid.init_from_book_text(B, *_char_cord({1: two}))
+    split = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地"),
+             Cell(f"{B}:1:1:3", (1000, 200, 1040, 250), "玄")]
+    sp_boxes = {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in split}
+    state = {"cells": split, "boxes": sp_boxes, "sha": "shaNew+p1"}
+
+    def cut(store, book, pg, with_chars=True):
+        c = state["cells"]
+        return source.PageCut(pg, state["sha"], c, {x.id: [x.box[0], x.box[1], x.box[2] - x.box[0], x.box[3] - x.box[1]] for x in c})
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: state["sha"])
+    monkeypatch.setattr(source, "from_products", cut)
+    r = promote.sync(B, "Lnew", str(fb), products="local")             # 新切分：拆格（split_from，没有合并）→ 正常入账
+    assert r["status"] == "entered" and r["entered"] == 1
+    before = len(uid.Ledger.load(B).lines)
+    calls.clear()
+    state.update(cells=two, sha="shaOld+p1")                           # 旧包：把拆开的并回单格
+    r = promote.sync(B, "Lold", str(fb), products="local")
+    assert r["status"] == "blocked_retire" and (r["gone_u"] or r["into_u"])
+    assert len(uid.Ledger.load(B).lines) == before and calls == ["pull"]          # 没写账、没推
+    r = promote.sync(B, "Lold", str(fb), products="local", allow_retire=True)     # 人工放行
+    assert r["status"] == "entered" and len(uid.Ledger.load(B).lines) == before + 1
