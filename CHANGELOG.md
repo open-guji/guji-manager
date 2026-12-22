@@ -2,6 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.83] - 2026-12-22
+
+> 发版说明（GM2）：备选切法列读取修正（CV3、GM4、CV4）。
+
+- PATCH（12-22，CV4）：`crop_cell_by_key` 的 `box='cell'` 也读备选切法（GM4 02c3a82e 只改了 `'char'`）；新增参数 `alt`（缺省开），切分复核要看主切法时 `alt=False`；加备选列用例。
+- 备选切法列读取：final_review.pack._load_steps 读 glyph_match 补读 alt_columns（CV3），crop_cell_by_key 的 box='cell' 读备选切法，待审候选邻字等改读备选那份（GM4、CV4）。
+- PATCH（12-22，GM4）：备选切法（alt_cut）列读备选那份：待审卡现算候选的左右文（`cands_attach` 邻字）、gold v2_align、collation_report、eval/quality、glyph_diff/vis_queue 的字框、cell_image 的 char 框，原先按格 id 读主切法，备选列里同号不是同一格（脉经 4 的 35 列、三国志 01 的 5 列）；新增 `alt_cut.alt_product`。
+
 ## [0.8.82] - 2026-12-22
 
 > 发版说明（GM2）：换包占位格页闸（旧页有格、新包 0 格就拦）；交单预检漏口、失联满 8 次停下、land-web 拦撤放行字、col_leak 自检等小线。

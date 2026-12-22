@@ -1,1 +1,0 @@
-- PATCH（12-22，CV4）：`crop_cell_by_key` 的 `box='cell'` 也读备选切法（GM4 02c3a82e 只改了 `'char'`）；新增参数 `alt`（缺省开），切分复核要看主切法时 `alt=False`；加备选列用例。
