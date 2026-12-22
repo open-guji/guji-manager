@@ -915,7 +915,14 @@ class Job:
             d = (sp.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR")
             return cold_dirs.drop_own(d, self.id, _say_clean)
         steps.append(cold)
-        if self.ws and sp.get("book"):
+        wants_pack = bool((sp.get("output") or {}).get("pack"))
+        pushed = bool(getattr(self, "pushed", False))
+        hold = bool(self.ws and sp.get("book") and wants_pack and not pushed and outcome != "cancelled")
+        if self.ws and sp.get("book") and hold:
+            _kept_add(self.ws, sp["book"])          # 要存包却没存成：产物留给重试，满 KEPT_HOURS 小时没人用再清（_clean_kept_artifacts）
+            _say_clean(f"单 #{self.id} 结束（{outcome}）但包没存成，保留 {sp['book']} 的产物 {KEPT_HOURS:g} 小时给重试")
+        elif self.ws and sp.get("book"):
+            _kept_drop(self.ws, sp["book"])
             def book():
                 freed = _clean_book_artifacts(self.ws, sp["book"])
                 if freed:
@@ -934,6 +941,9 @@ class Job:
                 return 0
             steps.append(bench)
         steps.append(_clean_blob_cache)
+        if self.ws and sp.get("book"):
+            steps.append(lambda: _prune_data_home(_say_clean, keep_recent=DATA_HOME_KEEP, protect=Path(self.ws)))
+        steps.append(_prune_cold_keep)
         for fn in steps:
             try:
                 fn()
@@ -2230,6 +2240,67 @@ def _retire_dir(d: Path, outcome: str, job_id: int, n: int) -> None:
 BLOB_CACHE_KEEP_GB = float(os.environ.get("GUJI_JOBS_BLOB_CACHE_KEEP_GB") or 6)
 
 
+#: 要存包却没存成的单，产物留这么多小时给重试，之后（没人用）再清
+KEPT_HOURS = float(os.environ.get("GUJI_JOBS_KEPT_HOURS") or 24)
+#: 单子结束后 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 中心库副本只留最近用到的几份（含本单的）；有没推改动的不删、报出来
+DATA_HOME_KEEP = int(os.environ.get("GUJI_JOBS_DATA_HOME_KEEP") or 2)
+
+
+def _kept_file() -> Path:
+    return HOME / "kept-artifacts.json"
+
+
+def _kept_load() -> list[dict]:
+    try:
+        v = json.loads(_kept_file().read_text(encoding="utf-8"))
+        return v if isinstance(v, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _kept_save(rows: list[dict]) -> None:
+    try:
+        _kept_file().parent.mkdir(parents=True, exist_ok=True)
+        _kept_file().write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _kept_add(ws, book: str) -> None:
+    rows = [r for r in _kept_load() if not (r.get("ws") == str(ws) and r.get("book") == book)]
+    rows.append({"ws": str(ws), "book": book, "at": time.time()})
+    _kept_save(rows)
+
+
+def _kept_drop(ws, book: str) -> None:
+    rows = _kept_load()
+    keep = [r for r in rows if not (r.get("ws") == str(ws) and r.get("book") == book)]
+    if len(keep) != len(rows):
+        _kept_save(keep)
+
+
+def _clean_kept_artifacts(say=print) -> int:
+    """领单前：保留满 KEPT_HOURS 小时的未存包产物清掉（期间重试成功存包的，那张单结束时已 _kept_drop）。"""
+    rows, left, freed = _kept_load(), [], 0
+    for r in rows:
+        if time.time() - float(r.get("at") or 0) < KEPT_HOURS * 3600:
+            left.append(r)
+            continue
+        try:
+            freed += _clean_book_artifacts(r["ws"], r["book"])
+        except Exception as e:  # noqa: BLE001
+            say(f"清保留产物 {r.get('book')} 出错（忽略）：{e}")
+    if len(left) != len(rows):
+        _kept_save(left)
+        say(f"保留的未存包产物已满 {KEPT_HOURS:g} 小时，清 {len(rows) - len(left)} 册，释放 {freed / 2**20:.0f} MB")
+    return freed
+
+
+def _prune_cold_keep() -> int:
+    from . import cold_dirs
+    return cold_dirs.prune_keep(_say_clean)
+
+
 def _bench_cache_root() -> Path:
     return Path(os.environ.get("GUJI_DATA_HOME") or (Path.home() / ".guji-data")) / "bench-cache"
 
@@ -2740,13 +2811,16 @@ def _rotate_worker_log(say=print) -> int:
     return size - len(tail)
 
 
-def _prune_data_home(say=print, target_gb: float | None = None) -> int:
+def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int | None = None, protect: Path | None = None) -> int:
     """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
 
     只删**能从中心库原样拉回**的：相对上次拉取／推送的基准没有本地改动（`local_changes`），且工作区 glyph.db
     没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
     按数据目录最近修改从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
-    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。"""
+    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。
+
+    ``keep_recent``（单子结束后调，用户 12-22）：不看盘余量，只留最近用到的 N 份（``protect`` 那份工作区一定留），其余照上面的规矩删——
+    有没推改动的、判不清的不删，并在日志里点名报出来。"""
     from ..datastore.workcopy import data_dir
     target = SWEEP_FREE_GB if target_gb is None else target_gb
     cands = []
@@ -2758,8 +2832,13 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
         if data.is_dir():
             cands.append((data.stat().st_mtime, ws, data))
     n = 0
-    for _, ws, data in sorted(cands, key=lambda c: c[0]):
-        if _free_gb() >= target:
+    order = sorted(cands, key=lambda c: c[0])
+    if keep_recent is not None:
+        newest = sorted(order, key=lambda c: c[0], reverse=True)
+        keep_ids = {id(c) for c in newest[:max(keep_recent, 0)]}
+        order = [c for c in order if id(c) not in keep_ids and not (protect is not None and Path(c[1]) == Path(protect))]
+    for _, ws, data in order:
+        if keep_recent is None and _free_gb() >= target:
             break
         why = _central_unsaved(ws)
         if why:
@@ -2772,7 +2851,7 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
             size += db.stat().st_size
             db.unlink()
         n += 1
-        say(f"磁盘不够：清中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
+        say(f"{'清' if keep_recent is not None else '磁盘不够：清'}中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
     return n
 
 
@@ -2798,6 +2877,7 @@ def _disk_gate(say=print) -> str | None:
     """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data、bench-cache 缓存，再清 ~/.cache 其余
     可重下的（大的先）；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
+    _clean_kept_artifacts(say)
     _clean_cold(say, _cold_lookup[0])
     try:
         _rotate_worker_log(say)

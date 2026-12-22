@@ -1,0 +1,1 @@
+- 执行机每单结束后再清三处（用户 12-22）：`$GUJI_DATA_HOME/<分支>/<工作区>` 中心库副本只留最近用到的 2 份（含本单；有没推改动、判不清的不删并在日志点名，`GUJI_JOBS_DATA_HOME_KEEP`）；要存包却没存成的单，该册产物保留 24 小时给重试、满了领单前清（`GUJI_JOBS_KEPT_HOURS`），重试存成功即清；`~/guji-cold-keep` 超 14 天或总量超 2 GB 从最旧清（`GUJI_COLD_KEEP_DAYS`／`GUJI_COLD_KEEP_MAX_GB`）。
