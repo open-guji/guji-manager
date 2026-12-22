@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.95] - 2026-12-22
+
+> 发版说明（GM2）：执行机清理第二部分——中心库副本只留最近两份，产物没存成的单留 24 小时给重试（0.8.94 里这类单会马上被清、重试只能从头跑），日志留存设上限。另带 dev 上已合的 char_grid 分段、并格嫌疑格、majority 近文意修正。
+
+- MINOR（12-22，CV4）：`review-pages` 的 char_grid 升 1.5.0：`--sections "标题:格数,…"` 分段（每段末尾「本段看完」才算该段确认，没按的段不算全对）、`--big` 大图版（每格只显字图＋机器字）、页内加 `claude:search` meta、hint 可自定义；用于三史金标「快审页」（把盲版二选一金标页改成全对点错）。
+- 执行机每单结束后再清三处（用户 12-22）：`$GUJI_DATA_HOME/<分支>/<工作区>` 中心库副本只留最近用到的 2 份（含本单；有没推改动、判不清的不删并在日志点名，`GUJI_JOBS_DATA_HOME_KEEP`）；要存包却没存成的单，该册产物保留 24 小时给重试、满了领单前清（`GUJI_JOBS_KEPT_HOURS`），重试存成功即清；`~/guji-cold-keep` 超 14 天或总量超 2 GB 从最旧清（`GUJI_COLD_KEEP_DAYS`／`GUJI_COLD_KEEP_MAX_GB`）。
+
 ## [0.8.94] - 2026-12-22
 
 > 发版说明（GM2）：康熙换包修复（含 GUJI_SWAP_KEEP_LIST「按清单逐格保留」；真换仍要等 CV4 看完、GM3 解除夹注暂停、KX 签认）；执行机每单跑完自动清盘（不分成败）；人裁按 level 认；char_review 入库写 actor=model；新容器自检无分片时先自动取；torch<2.17、transformers<5.28 补装上限。
