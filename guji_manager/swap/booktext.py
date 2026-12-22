@@ -1029,22 +1029,17 @@ def load_keep_list(old_char: dict, path: str | None = None, with_human: bool = F
     path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
     if not path:
         return ({}, set(), set()) if with_human else ({}, set())
+    from ..keep_list import parse_keep_list      # 唯一解析函数（action／依据列在那里；这里只用 u、理由、keep_human，行为同前）
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     out: dict[str, str] = {}
     us: set[int] = set()
     kh: set[str] = set()
-    for ln in Path(path).read_text(encoding="utf-8").splitlines():
-        if not ln.strip() or ln.startswith("#"):
-            continue
-        cols = ln.split("\t")
-        if not cols[0].strip().isdigit():
-            continue                       # 表头
-        u = int(cols[0])
-        us.add(u)
-        if u in by_u:
-            out[by_u[u]] = (cols[2].strip() if len(cols) > 2 else "") or "保留清单"
-            if len(cols) > 3 and cols[3].strip().lower() in ("keep_human", "1", "是", "yes", "true"):
-                kh.add(by_u[u])
+    for r in parse_keep_list(path)[0]:
+        us.add(r.u)
+        if r.u in by_u:
+            out[by_u[r.u]] = r.reason or "保留清单"
+            if r.keep_human:
+                kh.add(by_u[r.u])
     return (out, us, kh) if with_human else (out, us)
 
 
@@ -2530,9 +2525,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     one_x = str(tv).split(".")[0] not in ("0", "")
     r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws, ws_id=text_id, export=export,
                       merge=merge, soft_ledger=not merge, fill_pages=fill_pages)
-    from ..land_gate import land_gate as _land_gate      # 统一检查入口：shadow 只记不拦（GM4 规格，12-31 前转强制）
-    _land_gate(book, source or ("swap" if merge else "collect"), old_char, new_char, text_id=text_id,
-               problems=r.get("problems") or [], notes=r.get("notes") or [], out_dir=out_dir)
+    try:        # 统一检查入口：shadow 只记不拦（GM4 规格，12-31 前转强制）；import 或调用出任何错都只记一行，不影响落库
+        from ..land_gate import land_gate as _land_gate
+        _land_gate(book, source or ("swap" if merge else "collect"), old_char, new_char, text_id=text_id,
+                   problems=r.get("problems") or [], notes=r.get("notes") or [], out_dir=out_dir)
+    except Exception as _e:  # noqa: BLE001
+        print(f"  ⚠ land_gate（shadow）跳过：{type(_e).__name__}: {_e}", file=sys.stderr)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")

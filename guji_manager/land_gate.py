@@ -28,7 +28,7 @@ PENDING_CHECKS = {
     "multi_ruling_latest": "史記三格取错原因由「收尾 text_decision 迁移」线在查，规则等定论",
     "book_id_u_check": "要读身份账，等册号写法统一后接",
     "codepoint_table_read": "等换包落地统一用字线的读码位表接口",
-    "keep_list_action": "保留清单 action 列格式由「让换包落地统一用字写法」线定，定后对齐",
+    "keep_list_apply": "put_char／to_pending 现只解析和记录，落地等「让换包落地统一用字写法」线接（格式已按 keep_list.py 定）",
 }
 
 #: 旧闸结论（problems／notes 的中文原文）→ 规格检查名。按顺序匹配，先中先得
@@ -128,6 +128,15 @@ def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | No
             for t in items:
                 cells = [c for c in _CELLS_IN_TEXT.findall(t) if _in(pages, c)]
                 rows.append(_row(classify(t), lvl, cells, "legacy_gate", t, waived if lvl == "note" and waived else None))
+        kl = os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
+        if kl:       # 保留清单只经 keep_list.parse_keep_list 读（唯一解析函数）；shadow 记各 action 数和解析错
+            from .keep_list import parse_keep_list
+            krows, kerrs = parse_keep_list(kl)
+            cnt: dict[str, int] = {}
+            for k in krows:
+                cnt[k.action] = cnt.get(k.action, 0) + 1
+            rows.append(_row("keep_list", "note", [], "keep_list_rows", f"保留清单 {len(krows)} 行：{cnt}；keep_human {sum(k.keep_human for k in krows)}"))
+            rows += [_row("keep_list", "review", [], "keep_list_parse", e) for e in kerrs]
         rows += check_pack_vs_text(old, new, pages)
         if strong is None:
             try:

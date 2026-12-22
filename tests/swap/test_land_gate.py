@@ -35,3 +35,14 @@ def test_pages_filter():
     new = _c({"2:1:1": "字", "1:1:1": "字"})
     rows = lg.check_pack_vs_text(lg._cells(old), lg._cells(new), {2})
     assert [r["cells"] for r in rows] == [["页2"]]
+
+
+def test_keep_list_parser(tmp_path):
+    from guji_manager.keep_list import parse_keep_list
+    f = tmp_path / "k.tsv"
+    f.write_text("u\t格\t理由\tkeep_human\taction\t依据\n10\t1:1:1\t旧格式\n11\t\t人裁也保\tkeep_human\n"
+                 "12\t\tx\t\tput_char:歳\tevt_1\n13\t\tx\t\tput_char:歳\n14\t\tx\t\tto_pending\n15\t\tx\t\tfoo\n", encoding="utf-8")
+    rows, errs = parse_keep_list(f)
+    assert [(r.u, r.action, r.keep_human) for r in rows] == [(10, "keep_cur", False), (11, "keep_cur", True), (12, "put_char", False),
+                                                            (13, "keep_cur", False), (14, "to_pending", False), (15, "keep_cur", False)]
+    assert rows[2].char == "歳" and len(errs) == 2
