@@ -976,8 +976,15 @@ def _run_one_detach(jid: int, token: str | None) -> int:
                 return True
             if pidf.exists() and not alive and txt:
                 return False
+            if pidf.exists() and not alive and time.time() > t_end - wait_s + 3:
+                return False                         # 进程已死（3 秒后还没写出一个字也算死了）
             time.sleep(0.5)
-        return False
+        # 到时进程还活着：算起来了。启动检查（升级、查中心库、磁盘下限、补装依赖）可能比窗口慢，日志里暂时没「上线」很正常；
+        # 把活着的进程当失败再起一个，会让同一张单有两个进程（0.8.69/70 在 cc-B-53 #30311 的隐患）
+        try:
+            return pidf.exists() and _alive(int(pidf.read_text().strip()))
+        except ValueError:
+            return False
     # 第一招：Popen 新会话组；第二招：setsid -f ＋ nohup（脱离更彻底，防会话收尾时按进程树清理）
     with log.open("w") as f:
         p = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -985,6 +992,13 @@ def _run_one_detach(jid: int, token: str | None) -> int:
     ok = started()
     how = "Popen 新会话组"
     if not ok and which("setsid"):
+        try:                                         # 第二招前先确认第一招的进程已不在：不留两个进程同时跑一张单
+            old_pid = int(pidf.read_text().strip()) if pidf.exists() else 0
+        except ValueError:
+            old_pid = 0
+        if old_pid and _alive(old_pid):
+            os.kill(old_pid, 15)
+            time.sleep(1)
         how = "setsid -f ＋ nohup"
         pidf.unlink(missing_ok=True)
         cmd = f"echo $$ > {shlex.quote(str(pidf))}; exec nohup {shlex.join(argv)} >> {shlex.quote(str(log))} 2>&1 < /dev/null"

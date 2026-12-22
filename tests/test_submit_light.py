@@ -373,3 +373,20 @@ def test_prep_retries_db_pull_on_d1_overload(monkeypatch, tmp_path):
     import pytest
     with pytest.raises(R.StageError):
         R.Job._prep_sh(j, ["x"])
+
+
+def test_run_one_detach_slow_start_does_not_spawn_twice(monkeypatch, tmp_path, capsys):
+    """启动检查比窗口慢（日志暂时没「上线」）：进程还活着就算起来了，不能再起第二个（同一张单两个进程）。"""
+    import stat
+    import time
+    from guji_manager.jobs import cli, runner
+    g = tmp_path / "py"
+    marker = tmp_path / "starts"
+    g.write_text(f'#!/bin/sh\necho x >> {marker}\nsleep 6\n')            # 6 秒内不打任何日志
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(cli.sys, "executable", str(g))
+    monkeypatch.setenv("GUJI_RUNONE_START_WAIT_S", "2")
+    monkeypatch.setattr(runner, "HOME", tmp_path / "home")
+    assert cli._run_one_detach(61, None) == 0
+    time.sleep(0.5)
+    assert marker.read_text().count("x") == 1                            # 只起了一个
