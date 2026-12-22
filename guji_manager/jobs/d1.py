@@ -177,7 +177,7 @@ class _HttpBackend:
         i = 0
         while i < tries:
             hdr = {"authorization": f"Bearer {self.tokens[ti]}", "content-type": "application/json",
-                   "user-agent": "guji-manager-jobs"}
+                   "user-agent": "guji-manager-jobs", "x-guji-src": __import__("guji_manager.datastore.d1conn", fromlist=["query_src"]).query_src()}
             try:
                 with urllib.request.urlopen(urllib.request.Request(self.url, data=data, method="POST", headers=hdr),
                                             context=self.ctx, timeout=60) as r:

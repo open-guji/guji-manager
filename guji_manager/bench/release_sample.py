@@ -52,7 +52,8 @@ def sql_query(sql: str, params: list | None = None) -> list[list]:
     for t in toks:
         req = urllib.request.Request(
             SQL_URL, data=json.dumps({"query": {"sql": sql, "params": params or []}}).encode(),
-            headers={"authorization": "Bearer " + t, "content-type": "application/json", "user-agent": "guji-manager-d1"})
+            headers={"authorization": "Bearer " + t, "content-type": "application/json", "user-agent": "guji-manager-d1",
+                     "x-guji-src": __import__("guji_manager.datastore.d1conn", fromlist=["query_src"]).query_src()})
         try:
             return json.loads(urllib.request.urlopen(req, timeout=180).read())["rows"]
         except urllib.error.HTTPError as e:
