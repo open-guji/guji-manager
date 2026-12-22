@@ -75,3 +75,12 @@ def test_cands_for_cards_without_lm_stops_loudly(monkeypatch):
     monkeypatch.delenv("GUJI_ALLOW_NO_CTX_LM", raising=False)
     with pytest.raises(ca.NoCtxModel, match="4b 填空模型没加载"):
         ca.cands_for_cards("b", [CARD], ctx=None)
+
+
+def test_empty_cands_why_and_attach_count():
+    """CV3 12-22：现算后表为空要写原因（none／no_patch）；attach 只数有真候选的。"""
+    e = ca.empty_cands(ca.WHY_NO_PATCH, "by1")
+    assert e["why"] == "no_patch" and e["list"] == [] and e["v"] == "cands/1"
+    cards = [{"id": "b:1:1:2"}, {"id": "b:1:1:3"}]
+    assert ca.attach(cards, {"b:1:1:2": {"v": "cands/1", "list": [{"c": "甲"}]}, "b:1:1:3": ca.empty_cands("none")}) == 1
+    assert cards[1]["cands"]["why"] == "none"

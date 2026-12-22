@@ -553,7 +553,7 @@ def hand_without_alt(ws: Path, book: str, text_id: str, chapter: str) -> list[st
     # 已裁（resolved）但仍是复审格（doc.recheck）：照旧显示在单上，网站也要有候选字（QTW 11-25 004:92:4:14）
     return sorted(r["cell"] for r in store.items.values()
                   if (r["state"] == "open" or (r["state"] == "resolved" and (r.get("doc") or {}).get("recheck")))
-                  and (not (r.get("doc") or {}).get("alt") or not (r.get("doc") or {}).get("cands")))   # 12-21 CV3：缺 cands 的手加／复审格也并进 extra，由 ensure_cands 现算
+                  and (not (r.get("doc") or {}).get("alt") or not ((r.get("doc") or {}).get("cands") or {}).get("list")))   # 12-21 CV3：缺 cands 的手加／复审格也并进 extra，由 ensure_cands 现算
 
 
 def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:

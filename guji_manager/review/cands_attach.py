@@ -18,6 +18,16 @@ from .cands_field import build_cands
 
 CAND_K = 10          # 3c 前几个并进池（同收尾 `glyph_analyzer` 的 cand_k）
 
+#: `doc.cands.why`（CV3 12-22，SCADA 分类）：候选表为空时说明为什么空。现算路径只会出前两个；
+#: `not_triggered`＝cv 按需 3c 没给这格算、manager 也没现算（现算路径对每张卡都算，所以这里不会写它）。
+WHY_NONE = "none"                  # 现算过，没有候选
+WHY_NO_PATCH = "no_patch"          # 取不到字块图，没法算
+
+
+def empty_cands(why: str, by: str = "") -> dict:
+    """空候选表＋原因（`list` 为空，网站 parseCands 对空表返回 undefined、照旧退回旧字段；推库闸仍把它当「没有候选」）。"""
+    return {"v": "cands/1", "by": by, "top": 0, "list": [], "p_other": None, "why": why}
+
 
 def ctx_lm_hint() -> str:
     """4b 填空模型（SikuRoBERTa）没加载时，区分是哪一环（CV3 12-21，QTW／WYG：缺 transformers、读不了官方 .bin）。
@@ -171,6 +181,8 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         if img is None:
             no_img += 1
             no_img_ids.append(str(c.get('id') or f"{page}:{c['col']}:{c['slot']}"))
+            if c.get("id"):
+                out[c["id"]] = empty_cands(WHY_NO_PATCH, by)
             continue
         if page not in texts:
             try:
@@ -199,8 +211,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                     log(f"cands：{c['id']} 3f 识别失败（{type(e).__name__}），这格不并 OCR")
         left, right = texts[page].get(c["id"], ("", ""))
         res = cands_for_cells(c, cand50, fam_of, left, right, lm=lm, fuse=CF.fuse, w=w, by=by, ocr=ocr_by)
-        if res:
-            out[c["id"]] = res
+        out[c["id"]] = res or empty_cands(WHY_NONE, by)
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")
     if log and no_img:
@@ -216,7 +227,8 @@ def attach(cards: list[dict], cands: dict[str, dict]) -> int:
         x = cands.get(c.get("id"))
         if x:
             c["cands"] = x
-            n += 1
+            if x.get("list"):          # 只有空表＋why 的不算「出了候选」
+                n += 1
     return n
 
 

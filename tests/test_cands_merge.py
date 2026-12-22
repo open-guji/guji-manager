@@ -43,3 +43,21 @@ def test_cards_of_items():
     c = cards_of_items("004", [it, {"id": "pi_y", "cell": "bad", "doc": {}}])
     assert len(c) == 1 and c[0]["id"] == "004:36:4:4b" and (c[0]["page"], c[0]["col"], c[0]["slot"], c[0]["sub"]) == (36, 4, 4, "b")
     assert c[0]["ref"] == {"char": "棘"} and c[0]["db"]["candidates"][0] == ["𣗥", 0.99] and c[0]["u"] == 7
+
+
+def test_merge_records_why_for_empty_and_real_cands_replace_it(tmp_path):
+    from guji_manager.review.cands_attach import empty_cands
+    s = _store(tmp_path)
+    cards = [{"id": "vol04:1:1:1", "u": 11, "cands": empty_cands("none", "t")},
+             {"id": "vol04:1:1:2", "u": 12, "cands": _cands()}]
+    assert merge_cands(s, cards, by="t")["记原因"] == 1
+    s.save()
+    s = P.ItemStore.open(tmp_path, "995ejelvk0", "004")
+    assert s.find("1:1:1")[0]["doc"]["cands"]["why"] == "none"
+    assert merge_cands(s, cards, by="t")["已有"] >= 1                        # 幂等
+    # 真候选来了替掉空表；空表不能盖掉已有的真候选
+    cards[0]["cands"] = _cands()
+    assert merge_cands(s, cards, by="t")["追加"] == 1
+    cards[0]["cands"] = empty_cands("no_patch")
+    r = merge_cands(s, cards, by="t")
+    assert r["记原因"] == 0 and s.find("1:1:1")[0]["doc"]["cands"]["list"]
