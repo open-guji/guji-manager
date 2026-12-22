@@ -169,7 +169,10 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
         if not p.is_file():
             return None
         cid = f"{book}:{P.norm_cell(cell)}"
-        for col in json.loads(p.read_text(encoding="utf-8"))["glyph_match"]["columns"]:
+        from .alt_cut import page_alt_cols, pick_columns
+        ci = json.loads(p.read_text(encoding="utf-8"))["glyph_match"]
+        # 备选切法列取 alt_columns 那份（CV3 12-22）：同号的备选格和主切法格不是同一格，只读 columns 会取到别格的候选
+        for col in pick_columns(ci, page_alt_cols(Path(ws) / "products" / book, page)):
             for ch in col["chars"]:
                 if ch.get("id") == cid:
                     cand = ch.get("candidates") or []
