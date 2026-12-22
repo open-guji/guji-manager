@@ -70,6 +70,9 @@ def find_stale(vols: list[dict], lists: dict, rounds: dict) -> dict:
     for v in vols:
         book, vol, ex = v["book"], v["vol"], v.get("extra") or {}
         live = lists.get((book, vol_key(vol)))
+        if live is None and v.get("pending_review"):
+            # 条目表里没这册任何行（从没开过待审单），看板却写着待审数＝旧口径残留（康熙第 20 册 5,920，12-22 查出）；现算口径就是 0
+            live = {"open": 0, "at": None}
         if live and (live["open"] != v.get("pending_review") or live["at"] != v.get("pending_at")):
             out["lists"].append({"book": book, "vol": vol, "open": live["open"], "at": live["at"],
                                  "board": v.get("pending_review"), "board_at": v.get("pending_at")})
