@@ -9,7 +9,7 @@
            json.dump(load_items(WS, 书名, None, settled=False), open('cards.json','w'), ensure_ascii=False)"``；
            或从产物包／待审单存档里按册＋u 整理成同形状。
 输出（TSV，stdout 或 --out）：册 u 格号 放行字 机器首选 整理本 候选 结论 类别 原因 正文现字(--text 给 book-text 目录才有)
-  结论：被拦／过／无候选(卡里三项全缺，核不了)／对不上(卡里没有这个 u)
+  结论：被拦／过／无候选(卡里三项全缺，核不了)／对不上(卡里没有这个 u)／卡已换(不在候选，但同页同列的旧卡候选里有放行字：重切／u 迁移，现卡不是放行当时的卡)
   类别：刻形字对或异体／须看图字对／不在候选／其他
 汇总打到 stderr。
 
@@ -128,7 +128,14 @@ def main(argv=None) -> int:
                          "pending_reason": str(c.get("pending_reason") or "")})
         why = check_event(ev, norm=CharNorm({}), hold=hold, exempt=lambda x, y: True)
         if why:
-            k = category(why); n["被拦"] += 1; cat[k] = cat.get(k, 0) + 1
+            k = category(why)
+            if k == "不在候选":       # 重切／u 迁移过的格，现卡不是放行当时的卡：同页同列别的卡（旧 u）里有放行字就列「卡已换」，不算被拦
+                pc = ":".join(str(base[2]).split(":")[1:3])
+                alt = [o for (v2, _u), o in cards.items() if v2 == vol and str(o.get("cell", "")).startswith(pc.split(":")[0] + ":" + pc.split(":")[-1] + ":")
+                       and ch in "".join(fields_of(o))]
+                if alt:
+                    n["卡已换"] = n.get("卡已换", 0) + 1; out.append(base + [m, rf, cd, "卡已换", "", f"{why}；同页同列旧卡 u={alt[0].get('u')} 的候选含放行字（重切／u 迁移），不算被拦"]); continue
+            n["被拦"] += 1; cat[k] = cat.get(k, 0) + 1
             out.append(base + [m, rf, cd, "被拦", k, why])
         else:
             n["过"] += 1; out.append(base + [m, rf, cd, "过", "", ""])
