@@ -374,3 +374,17 @@ def test_banxin_decl_text_metric_line_needs_no_image(tmp_path):
     r = CL.check_pack(d, lambda p: None)
     ln = [x for x in CL.metric_lines("b", "v", r, "2026-12-22T00:00:00Z") if x["tag"].endswith("BANXIN_DECL_TEXT_COLS")][0]
     assert ln["value"] == 1 and ln["quality"] != "MISSING" and ln["detail"]["cols"] == ["1:1(6)"]
+
+
+def test_seg_defect_runs_flags_split_char_cluster():
+    """多切簇：列内多数放行，连续两格未放行且带 seg_defect → 报；全放行／没缺陷疑点／短列不报。"""
+    thr = CL.load_thresholds()
+    ok = lambda s: {"slot": s, "admit": True, "doubts": []}
+    bad = lambda s, d=(): {"slot": s, "admit": False, "doubts": list(d)}
+    chars = [ok(i) for i in range(1, 15)] + [bad(15, ["上下文 margin 不足"]), bad(16, ["ctx_garble_shape", "seg_defect"]), bad(17)] + [ok(i) for i in range(18, 22)]
+    hit = CL.seg_defect_runs([{"col": 8, "chars": chars}], thr)
+    assert hit == [{"列": 8, "串长": 3, "缺陷槽": [16]}]
+    assert CL.seg_defect_runs([{"col": 8, "chars": [ok(i) for i in range(1, 20)]}], thr) == []
+    nodef = [ok(i) for i in range(1, 15)] + [bad(15), bad(16)]
+    assert CL.seg_defect_runs([{"col": 8, "chars": nodef}], thr) == []
+    assert CL.seg_defect_runs([{"col": 8, "chars": [ok(1), bad(2, ["seg_defect"]), bad(3)]}], thr) == []
