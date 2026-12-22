@@ -285,9 +285,20 @@ def missing_line(book_id: str, vol: str, ts: str, why: str, src: str = "cut-heal
 
 
 # ---------------------------------------------------------------- cut-flip
+def _py(x: dict) -> tuple[float, float]:
+    """格的纵向范围：优先页坐标（quad_page 的 y），没有才用列图 y。
+    列图原点会因上游改动（如 column_warp.head_extend 顶端上提 18px）整列平移，按列图 y 比会把整列误报成翻转（全唐文001 p117 c1/c2）。"""
+    q = x.get("quad_page")
+    if q:
+        ys = [pt[1] for pt in q]
+        return min(ys), max(ys)
+    return x["y0"], x["y1"]
+
+
 def _yiou(a: dict, b: dict) -> float:
-    i = min(a["y1"], b["y1"]) - max(a["y0"], b["y0"])
-    u = max(a["y1"], b["y1"]) - min(a["y0"], b["y0"])
+    (a0, a1), (b0, b1) = _py(a), _py(b)
+    i = min(a1, b1) - max(a0, b0)
+    u = max(a1, b1) - min(a0, b0)
     return max(i, 0) / u if u > 0 else 1.0
 
 
@@ -350,10 +361,10 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
             ba = [x for x in a.get("cells", []) if x.get("kind") != "blank"]
             bb = [x for x in b.get("cells", []) if x.get("kind") != "blank"]
             if ba and bb:
-                if bb[0]["y0"] - ba[0]["y0"] > END_IN * P:
+                if _py(bb[0])[0] - _py(ba[0])[0] > END_IN * P:
                     tags.append("HEAD_IN")
                     S["end_in_cols"] += 1
-                if ba[-1]["y1"] - bb[-1]["y1"] > END_IN * P:
+                if _py(ba[-1])[1] - _py(bb[-1])[1] > END_IN * P:
                     tags.append("TAIL_IN")
                     S["end_in_cols"] += 1
             # 格线表：旧包套上、新包没套上（旗 layout_cuts_stale）；格数少了另记 SHORT（全唐文 001 p51:5：23→22，丢「聖」）
