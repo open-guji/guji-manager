@@ -66,10 +66,12 @@ def parse(message: str) -> list[Evidence]:
     return out
 
 
-def verify(ev: Evidence, *, roots: list[str | Path] | None = None, event_exists=None, new_char: dict | None = None,
+def verify(ev: Evidence, *, roots: list[str | Path] | None = None, event_exists=None, event_check=None, new_char: dict | None = None,
            old_chars: dict[str, str] | None = None) -> Evidence:
     """核依据是否成立（就地填 ok／checked／why）。``roots``：图路径的查找根（缺省取环境变量 GUJI_EVIDENCE_ROOTS，冒号分隔）；
-    ``event_exists(id)->bool``：事件查得到；``new_char``＋``old_chars``（{格号: 旧字}）给「同位」用。"""
+    ``event_check(事件id, u, 字)->(ok, 原因)``：查中心库（见 ``make_event_check``），核事件指的是这格 u、值就是要写的字、没被后来的裁定盖掉，
+    要 ``new_char`` 给出每格的 u 与现字；``event_exists(id)->bool`` 是只问存在的旧回调；两个都没给只核形状（``checked=format``，shadow 期单独计数）；
+    ``new_char``＋``old_chars``（{格号: 旧字}）给「同位」用。"""
     if ev.why:
         return ev
     k, loc = ev.kind, ev.loc
@@ -87,12 +89,28 @@ def verify(ev: Evidence, *, roots: list[str | Path] | None = None, event_exists=
         if not hit:
             ev.why = f"图位置找不到：{loc}"
     elif k == "事件":
-        if not _EVT.match(loc.split()[0] if loc.split() else ""):
+        eid = loc.split()[0] if loc.split() else ""
+        if not _EVT.match(eid):
             ev.why = "事件依据要写 text_decision 事件 id（evt_…）"
+        elif event_check is not None:
+            cells = {x["a"]: x for pg in (new_char or {}).get("pages", []) for col in pg.get("columns", []) for x in col.get("cells", [])}
+            ev.checked = "exists"
+            for c in ev.cells:
+                x = cells.get(c)
+                if x is None or x.get("u") is None:
+                    ev.why = f"格 {c} 在新文本里没有，或没有 u，核不了事件"
+                    break
+                try:
+                    good, why = event_check(eid, int(x["u"]), x.get("c") or "")
+                except Exception as e:  # noqa: BLE001 —— 查不到库按没依据
+                    good, why = False, f"查中心库失败：{type(e).__name__}: {e}"
+                if not good:
+                    ev.why = why
+                    break
+            ev.ok = not ev.why
         elif event_exists is None:
             ev.ok, ev.checked = True, "format"
         else:
-            eid = loc.split()[0]
             ev.ok, ev.checked = bool(event_exists(eid)), "exists"
             if not ev.ok:
                 ev.why = f"中心库里查不到事件 {eid}"
@@ -137,3 +155,42 @@ def covers(evs: list[Evidence], cell: str, allowed: frozenset[str]) -> Evidence 
         if e.ok and e.kind in allowed and cell in e.cells:
             return e
     return None
+
+
+def make_event_check(ws: str, book: str, dc=None):
+    """查中心库 text_decision 的事件核对回调：只按 (ws, book, u) 走已有索引 text_decision_cell，不 LIKE、不整表扫；
+    查到这格 u 的全部决定，核：①有这个 id 且就是这格 u；②它是用户级（level=human，或 level=reader 且已确认）；③值＝要写的字；
+    ④之后没有别的值的已确定／人裁决定把它盖掉。读不到库抛异常（verify 按没依据处理）。"""
+    if dc is None:
+        from .decisions_client import DecisionsClient
+        dc = DecisionsClient()
+    cache: dict[int, list[dict]] = {}
+
+    def rows(u: int) -> list[dict]:
+        if u not in cache:
+            out, after = [], None
+            while True:
+                page, after = dc.list_page(ws, book=book, u=u, after=after)
+                out += page
+                if not after:
+                    break
+            cache[u] = out
+        return cache[u]
+
+    def check(eid: str, u: int, char: str) -> tuple[bool, str]:
+        rs = rows(u)
+        me = next((r for r in rs if r.get("id") == eid), None)
+        if me is None:
+            return False, f"中心库里这格（u{u}）查不到事件 {eid}"
+        lv = me.get("level")
+        if not (lv == "human" or (lv == "reader" and me.get("confirmed"))):
+            return False, f"事件 {eid} 不是用户级（level={lv}，confirmed={me.get('confirmed')}）"
+        if (me.get("value") or "") != char:
+            return False, f"事件 {eid} 的值「{me.get('value')}」不是要写的字「{char}」"
+        later = [r for r in rs if (r.get("ts") or "") > (me.get("ts") or "") and (r.get("value") or "") != (me.get("value") or "")
+                 and (r.get("level") == "human" or r.get("confirmed"))]
+        if later:
+            return False, f"事件 {eid} 之后 u{u} 又有裁定「{later[-1].get('value')}」（{later[-1].get('id')}）盖掉了它"
+        return True, ""
+
+    return check

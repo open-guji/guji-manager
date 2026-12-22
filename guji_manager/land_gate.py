@@ -136,7 +136,7 @@ def check_real_to_blank(old: dict[str, str], new: dict[str, str], pages, evidenc
 def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | None, *, text_id: str = "",
               pages: set[int] | frozenset[int] | None = None, problems=(), notes=(), out_dir: Path | str | None = None,
               waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None,
-              commit_message: str | None = None, event_exists=None) -> list[dict]:
+              commit_message: str | None = None, event_exists=None, event_check=None) -> list[dict]:
     """shadow：返回检查行并（有 out_dir 时）追加写 land_gate.jsonl。**永不抛、永不拦**。
     ``source``：swap／land-web／collect／land-text／手工。``problems``／``notes``：旧闸这次的结论（中文原文）。"""
     try:
@@ -163,7 +163,13 @@ def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | No
         if commit_message:
             from .evidence import parse, verify
             old_chars = {a: c for a, c in old.items()}
-            evs = [verify(e, new_char=new_char, old_chars=old_chars, event_exists=event_exists) for e in parse(commit_message)]
+            evs = [verify(e, new_char=new_char, old_chars=old_chars, event_exists=event_exists, event_check=event_check) for e in parse(commit_message)]
+            _n = {}
+            for e in evs:
+                if e.ok:
+                    _n[f"{e.kind}:{e.checked}"] = _n.get(f"{e.kind}:{e.checked}", 0) + 1
+            if _n:       # 只核了形状（format）的依据单独计数，回放时能看出有多少没真查
+                rows.append(_row("evidence", "note", [], "evidence_checked", "依据核对层数：" + json.dumps(_n, ensure_ascii=False)))
             rows += [_row("evidence", "review", e.cells, "evidence_invalid", f"依据不成立：{e.why or '未核通'}（{e.raw[:80]}）") for e in evs if not e.ok]
         rows += check_real_to_blank(old, new, pages, evs)
         if strong is None:
