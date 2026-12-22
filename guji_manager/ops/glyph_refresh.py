@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .glyph_ncc import ncc
 
+MIN_STABLE = 3          # 同字稳定刻例少于这么多个就不比（参照太少不可靠：殿本 130 条验证里 7 条错图都只有 1–2 个参照而漏过）→ no_stable
 STABLE_MAX = 30          # 每例最多拿多少个同字稳定刻例比
 COLS = ["key", "char", "u", "verdict", "reason", "ncc_old", "ncc_new", "old_sha256", "new_sha256", "n_stable"]
 _IID = re.compile(r"^v2:(?P<cell>[^:]+:\d+:\d+:\d+[a-z]*)$")
@@ -87,7 +88,7 @@ def judge(conn, row: dict, *, cell_of_u, canon=None, ref_png=None) -> dict:
     char = row.get("char") or ""
     stable = stable_pngs(conn, iid, char, ref_png=ref_png) if char else []
     out["n_stable"] = len(stable)
-    if not stable:
+    if len(stable) < MIN_STABLE:
         out["reason"] = "no_stable"
         return out
     out["ncc_old"], out["ncc_new"], out["reason"] = compare(old, row["png"], stable, canon)
