@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.85] - 2026-12-22
+
+> 发版说明（GM2）：备选切法（alt_cut）列取列统一（GM3、GM4，CV3 12-22）：库首位/候选/手挂卡/放行闸/待审原因/复核卡等处都经 `alt_cut.glyph_match_columns` 取列，备选列页不再互相覆盖。**备选列页上放行与待审原因分类可能与旧版不同**（旧版扫整个 glyph_match 文件、同号格取到哪份看遍历顺序；现在只取现行一份）。发版前按真包对了候选集：全唐文 004（无备选列）33185 格一格不变；脉经 1 册 68 页中 60 页有备选列、2624 格候选集变化、全在备选列页；史記 42 册 145 页中 140 页有备选列、3968 格变化、全在备选列页。
+
+- PATCH（12-22，GM3）：pending 手挂卡补 alt：备选切法列取 glyph_match.alt_columns（1c827ce4）。
+- PATCH（12-22，GM3）：`alt_cut.glyph_match_columns`：库首位／候选统一取列；text_crops、char_review 补第四、五处；加守卫测试禁止直接读 glyph_match 的 columns（99c5418b）。
+- PATCH（12-22，GM3）：`collect._cell_rulings`（放行闸）、`review/reasons`、`closeout/lib_disagree`、`eval/group_replay` 改走 `glyph_match_columns`；守卫扩到读 glyph_match 页文件的模块（82387193）。
+- 测试：`test_nofont_png_fallback` 本机字体缺 Jigmo3 时跳过（环境问题，非代码问题，GM3 12-22 报红）。
+- PATCH（12-22，GM4）：cv v0.12.16 异体平票退待审：疑问码 `variant_tie` 归 variant_pair（V01，不再落 unknown）；卡带 `variant_tie`（evidence.variant_tie），候选 cands/1 并入 char 与 lib_top（`cands_attach.add_tie_partners`，无任何候选时不并）。
+- 修（GM4）：备选切法（alt_cut）列上的待审卡重算候选，字块图改取备选键（`p…s…alt`），不再取主切法同号格的图（脉经 4 备选列重算追加 0 的原因）。`pending cands` 取不到字块图的日志把清单全列出。
+
 ## [0.8.84] - 2026-12-22
 
 > 发版说明（GM2）：评测基线补丁线加 cv 0.12.14（三史补丁线）；换包缺格放行排除 col_empty／n≤0。
@@ -581,7 +592,6 @@ round-check 新增整页／半页漏切自检（汉书 14:141 满页正文线上
 - MINOR（12-14，Web，Sheldon 定「统一压缩归档方案」）：身份账压缩与归档。①`guji uid compact [册] [--write] [--archive]`：每页只留最后一行＋指向它的别名行，老行（含原册级记号）并成一行册级汇总（page=0、`src: compact`，带 `u_max`、全部作废号、原账最晚 `ts`、`src_init`），压缩前后读者看到的（u_max、作废号、每页现行行、(页, cells_sha)→map）逐项核对，不一致不写；②`guji uid archive [册] [--list]`／`restore <册> --name`：账整本 gzip 存进私有 R2（Worker v0.1.47 `/v1/archive/uid`，按书 ID 分目录，只增不改）；③`booktext.required` 认 `src_init`（压缩后 init 行没了，仍要参考 book-text 的 u_max 与作废号）；④`guji db pull/push --only feedback/uid/`（及 rulings 等非 events 子目录）不再顺带拉／推单字决定（原来每次白读该工作区全部决定行）。实测 99k3i35yww 2,814→834 行、40→10 MB。
 字格身份账（feedback/uid/<册>.jsonl）从中央库 events 表（stream=uid）拆成独立表 uid_ledger（Worker v0.1.48 已建）：scope 分类、推拉、audit/pending_u_gate/u_web_backfill/land_web 的读口都改读新表（搬家前的册回退读 events）。importer 差分忽略 events 里残留的旧 uid 行。新增 `guji uid compact --slim`（去保留行的 chars 与 lineage）。**升级到本版前，别推 feedback/uid/。**
 PATCH（12-15，Web）：字格身份账旧行已从 events 表清掉，读口不再回退读 events（audit／推库闸门／u_web_backfill／land_web／importer 只认 uid_ledger）；**需 v0.8.8 以上**。
-- PATCH（12-22，GM4）：cv v0.12.16 异体平票退待审：疑问码 `variant_tie` 归 variant_pair（V01，不再落 unknown）；卡带 `variant_tie`（evidence.variant_tie），候选 cands/1 并入 char 与 lib_top（`cands_attach.add_tie_partners`，无任何候选时不并）。
 
 ## [0.8.7] - 2026-12-14
 
