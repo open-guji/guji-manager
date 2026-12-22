@@ -242,3 +242,12 @@ def test_hold_reason_machine_ref_agree_but_meaning_differs():
     assert M.hold_reason("c", "95", "已", {"己", "已"}, {}, nocarve, frozenset(), machine="己", ref="己", pure={"己": {"已", "巳"}}) is None
     # 旧调用方不给 machine/ref：行为不变
     assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset()) is None
+
+
+def test_build_event_book_taken_from_cell_key():
+    # 12-22：汉书裁定 book 曾被写成书 ID／补零（988g89tszv、026），按册读会漏；册号一律取格键首段
+    for bad in ("988g89tszv", "026", "26", ""):
+        r = row(u=9)
+        r["cell"], r["book"] = "26:1:12", bad
+        ev = M.build_event(r, "己", {"己": 3}, batch="M-t", seq=1, source_rev=None, ts="2026-12-04T00:00:00Z")
+        assert ev.target.book == "26"

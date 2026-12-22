@@ -257,7 +257,11 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
                 release: bool = False, norm=None, page_sha=None):
     from .._cv import EventTarget, make_event
-    book, u = row["book"], row["u"]
+    u = row["u"]
+    book = row["cell"].split(":")[0]       # 12-22：册号一律取格键首段；输入行的 book 曾被写成书 ID（汉书 988g89tszv）或补零（018），按册读会漏
+    if str(row.get("book") or "") not in ("", book):
+        import sys
+        print(f"WARN book 字段「{row.get('book')}」与格键 {row['cell']} 的册「{book}」不符，按格键写", file=sys.stderr)
     if norm is not None:        # 12-22 GM3：写入前按本书码位表落规范字（AI 级；人裁不动；拆判字组豁免），与 cv 收尾同口径
         from ..codepoint_canon import canon_release
         ch = canon_release(ch, norm, level="ai") or ch
