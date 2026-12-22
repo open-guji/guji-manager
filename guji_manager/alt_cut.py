@@ -157,6 +157,14 @@ def align_for_seed(seed: dict, align: dict | None) -> dict | None:
     return out
 
 
+def glyph_match_columns(gm_obj: dict, root: Path | str, page: int) -> list[dict]:
+    """glyph_match 产物（``{"glyph_match": {...}}`` 或其内层）这一页要读的列：备选切法列取 ``alt_columns``（按 alt_id，缺省 a1），其余取 ``columns``。
+    库首位／候选一律走这里；直接读 ``["glyph_match"]["columns"]`` 会在备选列上取到别格的（CV3 12-22，已在 pack／pending／text_crops／char_review 各犯一次，
+    ``tests/test_no_direct_glyph_match_columns`` 守着）。``root``＝一册的产物目录。"""
+    ci = (gm_obj or {}).get("glyph_match", gm_obj) or {}
+    return pick_columns(ci, page_alt_cols(root, page))
+
+
 def alt_product(book: str, ctx, kind_id: str, page: int):
     """本页产物，改用备选切法（alt_cut）的列换成备选那份：``ctx.product`` 给的是主切法，备选列里同号的 alt 格和主切法格不是同一格
     （脉经 4 有 35 列序列不同，三国志 01 有 5 列），按格 id 取邻字会取到别格的（CV4 12-22）。列号读收尾产物（char_decide／seed_admit 的
