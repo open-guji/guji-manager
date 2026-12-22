@@ -23,6 +23,8 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      HAS_PUSH: ${{ secrets.AI_TEAM_PUSH_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,8 +78,6 @@ jobs:
           path: ai-team/domain/GM/GM3/metrics/*.jsonl
       - name: 推 ai-team
         if: always() && inputs.dry_run != true && env.HAS_PUSH == 'true'
-        env:
-          HAS_PUSH: ${{ secrets.AI_TEAM_PUSH_TOKEN != '' }}
         run: |
           cd ai-team
           git config user.name "gm3-metrics"; git config user.email "gm3-metrics@users.noreply.github.com"
