@@ -69,9 +69,22 @@ def main() -> int:
     top = latest_cv()
     tag = "v%d.%d.%d" % top
     todo = []
+    from guji_manager.bench import stale_feed as SF
+    feed = SF.load()
+    print("陈旧判定来源：" + ("CV0 的 metrics（契约第 4 节）" if feed is not None else "读不到 CV0 的 metrics → 未知，退回按 cv 版本落后判"))
     for book, (name, vols, extra) in BOOKS.items():
         for b in BASE_BENCHES + extra:
             have = last_cv(b, book)
+            if feed is not None and SF.family_of(b):
+                # 判陈旧只认 CV0 的判定（契约第 4 节），不另算：该书该族 STALE=0 不补；1／2 补；未知（没这一行／无基线）按「要补」，
+                # 无记录的评测本来就没基线
+                lv = SF.stale_of(feed, book, b)
+                if lv == 0:
+                    continue
+                if lv is None and have is not None and have[:2] >= top[:2]:
+                    continue
+                todo.append((book, name, vols, b, have))
+                continue
             if have is None or have[:2] < top[:2]:
                 todo.append((book, name, vols, b, have))
     print(f"当前最新正式 cv {tag}；要补 {len(todo)} 项")
