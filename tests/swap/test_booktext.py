@@ -325,6 +325,20 @@ def test_fill_pending_blanks_writes_first_choice_not_lacuna():
     assert bt.fill_pending_blanks(_char({1: "□"}), {"1:1:1"}) == []       # 只给格号集合：取不到首选字，不动
 
 
+def test_fill_pending_blanks_ref_only_stays_blank():
+    """12-22（MJ 脉经换包填字）：首选字只有整理本对位／上下文、字形库／相似字里没有它＝没有图像证据：留 □ 挂待审，记进 kept。"""
+    new_c = _char({1: "□□□□□"})
+    pending = {"1:1:1": {"ref": {"c": "故"}},                                         # 只有整理本：留
+               "1:1:2": {"ref": {"c": "遲"}, "lib_top": [{"c": "遲"}]},                # 图像侧也支持：写
+               "1:1:3": {"refc": "委", "alt": [{"c": "如"}]},                          # 整理本是别的字：不写（首选取整理本）
+               "1:1:4": {"ctx": {"c": "之"}},                                          # 只有上下文：留
+               "1:1:5": {"stale": {"c": "歳"}, "ref": {"c": "歲"}}}                    # 旧人裁字：写
+    kept: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept)
+    assert sorted(o[0] for o in out) == ["1:1:2", "1:1:5"] and {o[0]: o[3] for o in out}["1:1:5"] == "歳"
+    assert sorted(k[0] for k in kept) == ["1:1:1", "1:1:3", "1:1:4"]
+
+
 def test_merge_fig_cell_and_placeholder_take_new_blank():
     """以图代字格（带 fig）照新包 □，人裁字也不回填；旧文本是占位 〓、新包落 □ 的照新包（ZM 11-19 vol20）。"""
     old_c, new_c = _char({1: "甲〓乙〓丙"}), _char({1: "甲□乙□丙"})
@@ -475,7 +489,7 @@ def test_fill_pending_blanks_skips_context_blank_and_blank_seats():
     pending = {"1:1:1": {"cell": "1:1:1", "why": ["ref_lacuna", "context_blank_cell"], "refc": "隧"},
                "1:1:2": {"cell": "1:1:2", "why": "库里没有这个字,context_blank_cell", "refc": "前"},
                "1:1:3": {"cell": "1:1:3", "refc": "小"},
-               "1:1:4": {"cell": "1:1:4", "refc": "申"}}
+               "1:1:4": {"cell": "1:1:4", "refc": "申", "lib_top": [{"c": "申"}]}}      # 12-22：整理本字要有字形库／相似字佐证才写
     out = bt.fill_pending_blanks(new_c, pending, blank_seats={"1:1:3"})
     assert out == [("1:1:4", None, "□", "申")]
     assert [x["c"] for x in cells] == ["□", "□", "□", "申"]

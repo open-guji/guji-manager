@@ -535,12 +535,16 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
 
 
 def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None,
-                        blank_seats: set[str] | frozenset[str] = frozenset(), norm=None) -> list:
+                        blank_seats: set[str] | frozenset[str] = frozenset(), norm=None, kept: list | None = None) -> list:
     """新单上的待审格落完还是 □（现行和新包都没字）：写首选字、去 lacuna（sheldon 11-09／11-18 定：book-text 只录首选字，
     待审格不显示阙文；只有审过定阙的格才是阙文）。``pending`` 是 {格号: 待审条目}（``pending_cells_of``）才做；
     只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。
     疑问码含 ``context_blank_cell``（CV 看格里空白，候选只是参照／上下文推的）或包钉成空位的格（``blank_seats``）不写：
-    格里本来没字，写参照字就是凭空造字（全唐文 030 92:2:1–3「隧前小」，12-03）。返回 [(格, None, □, 首选字)]。"""
+    格里本来没字，写参照字就是凭空造字（全唐文 030 92:2:1–3「隧前小」，12-03）。返回 [(格, None, □, 首选字)]。
+
+    12-22 起（用户定，MJ 脉经 12-12 换包把 1826 格 □ 填成整理本对位字、其中对位错位填成同列邻字）：首选字只来自整理本对位（``ref``／``refc``）
+    或上下文（``ctx``）、字形库／相似字候选里没有这个字（＝没有图像证据）的，不写进书文，留 □ 挂待审；跳过的记进 ``kept``
+    [(格, 字, 来源)]。旧人裁字（``stale``）、字形库首位、相似字有图像依据，照旧写。"""
     if not isinstance(pending, dict) or not pending:
         return []
     from ..formats.guji_char_cord import LACUNA_CHAR, first_choice
@@ -557,6 +561,10 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         ch, _src = first_choice(e)
         if ch is None:
             continue
+        if _src in ("ref", "ctx") and not any((c or {}).get("c") == ch for k in ("lib_top", "alt") for c in e.get(k) or []):
+            if kept is not None:
+                kept.append((a, ch, _src))
+            continue                 # 只有整理本对位／上下文、没有图像证据：留 □（待审）
         ch = canon_release(ch, norm, level="ai") if norm is not None else ch    # 首选字也是机器字：按本书码位表归一
         x["c"] = ch
         x.pop("lacuna", None)
@@ -1490,9 +1498,12 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk)) if merge else {}
     if merge:
         from ..land_text import pending_in_scope
-        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm)
+        ref_only: list = []
+        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only)
         if filled:
             chars["pending_first_choice"] = filled
+        if ref_only:
+            notes.append(f"待审首选字只有整理本对位／上下文、没有图像证据，{len(ref_only)} 格留 □ 挂待审：" + "、".join(f"{a}「{c}」" for a, c, _ in ref_only[:8]))
     figs = {a for a, x in _chars(new_char) if x.get("fig") is not None}
     fig_over = {a: c for a, c in prot_new.items() if a in figs}
     if fig_over:      # 人裁过字、新包定为以图代字格（图形票）：格里只能是 □，字的说明在 fig；只报不停
