@@ -790,7 +790,7 @@ def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = 
     cls, reason = BL.classify(d, cmp)
     why = _guard_bad(d, gold)
     bad = bool(why)
-    if cls == BL.NOGOLD and d.get("status") in ("ok", "regressed"):
+    if cls in (BL.NOGOLD, BL.INCOMPARABLE) and d.get("status") in ("ok", "regressed"):
         bad = False                                       # 金标变化·待重标：不算 ok 也不算 regressed，不拦（CV0 11-30）
     drift = frozen_drift(d)
     if drift and d.get("status") in ("ok", "regressed"):
@@ -1172,7 +1172,8 @@ def cmd_show(a) -> None:
         from . import publish as P
         for x in P.history(a.bench, a.book, all_status=a.all_status):
             print(f"  {x['ran_at']}  {x['status']:9s} {x['primary_name']}={x['primary_value']}  n={x['n']}  "
-                  f"cv={x['cv']}{'  [基线]' if x['baseline'] else ''}  {x['by'] or ''}")
+                  f"cv={x['cv']}{'  [基线]' if x['baseline'] else ''}"
+                  f"{'  【' + x['comparable'] + '】' if x.get('comparable') in ('不可比', '无基线') else ''}  {x['by'] or ''}")
         return
     root = _results_root(a) / a.bench / a.book
     runs = sorted(p for p in root.glob("*") if (p / "result.json").exists()) if root.exists() else []

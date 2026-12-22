@@ -48,6 +48,8 @@ def last_cv(bench: str, book: str) -> tuple[int, int, int] | None:
     r = subprocess.run(["guji", "bench", "show", bench, "--central", "--book", book, "--all-status"],
                        capture_output=True, text=True, timeout=300)
     for ln in r.stdout.splitlines():
+        if "【不可比】" in ln:                        # 12-22：册集合／n 对不上基线的行不算「跑过了」（CV0 定）；无基线的算
+            continue
         m = re.search(r"cv=(\d+)\.(\d+)\.(\d+)\s", ln + " ")
         if m:
             return tuple(map(int, m.groups()))     # 第一条＝最新（dev+g… 这类非正式版号不匹配，跳过）
