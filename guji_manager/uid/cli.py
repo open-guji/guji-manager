@@ -528,6 +528,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--reconfirm", action="store_true", help="这个包已对过账也再记一笔带时间的（重标 main 后自检才不报缺）")
     q.add_argument("--retire-list", default=None,
                    help="只放行清单里的 u（每行第一列是 u）退号；清单外还有要退的号／页就照旧停（比 --allow-retire 整册放行稳）")
+    q.add_argument("--allow-non-main", action="store_true",
+                   help="包标签不是现行 main 包也入账（备选包入账用；行的 src 带 +non-main 留记录）。缺省拦下")
     q.add_argument("--allow-retire", action="store_true",
                    help="放行：这份包会让账里已有的号合并／消失（缺省停下，防旧包盖新账；人工核过再加）")
 
@@ -1239,9 +1241,10 @@ def cmd_sync(a) -> None:
     from .promote import sync
     ws = str(Path(a.workspace).resolve()) if a.workspace else os.environ.get("GUJI_WORKSPACE")
     r = sync(a.book, a.label, ws, products="local" if a.local else a.products, push=not a.no_push,
-             reconfirm=a.reconfirm, allow_retire=a.allow_retire, retire_list=getattr(a, 'retire_list', None))
+             reconfirm=a.reconfirm, allow_retire=a.allow_retire, retire_list=getattr(a, 'retire_list', None),
+             allow_non_main=getattr(a, "allow_non_main", False))
     _print(r)
-    if r["status"] in ("pull_failed", "push_failed", "blocked_retire"):
+    if r["status"] in ("pull_failed", "push_failed", "blocked_retire", "blocked_non_main"):
         sys.exit(1)
 
 
