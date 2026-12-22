@@ -224,6 +224,9 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
     by = {r: {x["idx"]: x for x in outs.get(r, [])} for r in "ABC"}
     rows, stat = [], collections.Counter()
     for i, c in enumerate(ctx):
+        if len(c.get("cand", "")) > 3 and (c.get("machine") or c.get("ref")):
+            # 混组格：cand 是整组并集（旧 prep 写法）→ 取本格字对（machine＋ref），不取组内全字（GM3 12-22，祇祗放揚）
+            c = {**c, "cand": "".join(dict.fromkeys((c.get("machine") or "") + (c.get("ref") or "")))}
         t = [by[r].get(i) for r in "ABC"]
         if any(x is None for x in t):
             stat["缺一路（不放，不写备注）"] += 1
