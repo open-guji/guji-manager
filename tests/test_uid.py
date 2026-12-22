@@ -801,3 +801,19 @@ def test_sync_blocks_pack_that_retires_existing_u(fb, monkeypatch):
     assert len(uid.Ledger.load(B).lines) == before and calls == ["pull"]          # 没写账、没推
     r = promote.sync(B, "Lold", str(fb), products="local", allow_retire=True)     # 人工放行
     assert r["status"] == "entered" and len(uid.Ledger.load(B).lines) == before + 1
+
+
+def test_advance_reports_reverted_pages(fb, monkeypatch):
+    """页已从切分 A 换到 B，再拿 A 入账＝退回旧切分：advance 报 reverted_pages（sync 据此停下）。"""
+    one = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地")]
+    uid.init_from_book_text(B, *_char_cord({1: one}))
+    st = {"sha": "shaA+p1"}
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: st["sha"])
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(
+        pg, st["sha"], one, {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in one}))
+    assert uid.advance(B, FakeStore(), booktext=None)["reverted_pages"] == []
+    st["sha"] = "shaB+p1"
+    assert uid.advance(B, FakeStore(), booktext=None)["reverted_pages"] == []
+    st["sha"] = "shaA+p1"
+    assert uid.advance(B, FakeStore(), booktext=None, dry_run=True)["reverted_pages"] == [1]

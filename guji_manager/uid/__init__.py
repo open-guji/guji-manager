@@ -239,6 +239,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     via: Counter = Counter()
     skipped = missing = 0
     stale: list[int] = []
+    reverted: list[int] = []
+    seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
     views = 0
     for pg in todo:
         if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
@@ -259,6 +261,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         if cut.stale:
             stale.append(pg)
             continue
+        if not force and (pg, cut.cells_sha) in seen_sha:
+            reverted.append(pg)          # 这份切分账里这页早入过、后来又换了新的：现在是在把账退回旧切分（12-22 康熙 03）
         d = enter_page(led, cut, nxt, force=force, src=src)
         if d is None:
             skipped += 1
@@ -273,6 +277,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             d["label"] = label       # 哪个产物包的切分（标 main 钩子／sync 记；自检按它判断 main 包入过没有）
         new.append(d)
         led.lines.append(d)          # 同一页多次出现时后面的按新行对照（内存里）
+        if d.get("cells_sha"):
+            seen_sha.add((int(d["page"]), d["cells_sha"]))
         via.update(d.get("via") or {})
         for v in alt_view_lines(led, store, book, pg, d):
             new.append(v)
@@ -282,7 +288,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
     from .retired_hang import gone_us, into_us
-    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "unchanged": skipped,
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "alt_views": views, "u_max": nxt.n, "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run}
 

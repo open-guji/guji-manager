@@ -49,8 +49,8 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     ``{"status": disabled|pull_failed|entered|synced|unchanged|push_failed, "entered": 页数, "label": …}``；出错照抛。
     ``reconfirm``：包已对过账也再记一笔带时间的「已对过」（见 ``mark_synced``）。
 
-    **旧包不许盖新账（12-22 康熙 03）**：入账前先干跑一遍，这份包要让账里**已有的号**合并（into）或消失（gone），就一律停下
-    （``status=blocked_retire``，什么都不写不推），带 ``gone_u``／``into_u``。多半是拿旧 main 包去盖了较新的切分（康熙 03 的
+    **旧包不许盖新账（12-22 康熙 03）**：入账前先干跑一遍，这份包要让账里**已有的号**合并（into）或消失（gone），或把某页退回账里早入过的旧切分（cells_sha 早有行），就一律停下
+    （``status=blocked_retire``，什么都不写不推），带 ``gone_u``／``into_u``／``reverted_pages``。多半是拿旧 main 包去盖了较新的切分（康熙 03 的
     27、35、57、58、61、72、80、81 叠圈页被 nei-pin-1220 包并回单格，u24313 并进 16269）。确实要这样改的，人工核过后
     ``allow_retire=True``（命令行 ``--allow-retire``，或环境 ``GUJI_UID_SYNC_ALLOW_RETIRE=1``）放行。"""
     if ws:
@@ -75,10 +75,10 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     def _run(st):
         if not allow:
             dry = advance(book, st, src=src, label=label, dry_run=True)
-            if dry.get("gone_u") or dry.get("into_u"):
+            if dry.get("gone_u") or dry.get("into_u") or dry.get("reverted_pages"):
                 return {"blocked": {"status": "blocked_retire", "entered": 0, "label": label,
-                                    "gone_u": dry.get("gone_u") or [], "into_u": dry.get("into_u") or [],
-                                    "msg": "这份包会让账里已有的号合并或消失（旧包盖新账？），没写没推；核过要这样改再加 --allow-retire"}}
+                                    "gone_u": dry.get("gone_u") or [], "into_u": dry.get("into_u") or [], "reverted_pages": dry.get("reverted_pages") or [],
+                                    "msg": "这份包会让账里已有的号合并或消失、或把某页退回账里早入过的旧切分（旧包盖新账？），没写没推；核过要这样改再加 --allow-retire"}}
         return advance(book, st, src=src, label=label)
 
     if products:                        # "local"：本机现行产物根（执行机刚铺的底）
