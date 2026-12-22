@@ -347,3 +347,23 @@ def test_gate_glyph_store(tmp_path):
     s.spec = {"kind": "rerun", "book": "bk", "book_overrides": {}}
     s.ws = str(tmp_path / "nowhere")
     R.Job.gate_glyph_store(s)                                              # 没钉且读不到钉子：只告警不拦（新书）
+
+def test_verify_decisions_complete_after_full_pull_ok(tmp_path):
+    """12-22 #30776：整刷后本机补齐到不少于中心库就继续（中心库就地改册名的行增量取不到，重排换机器也一样缺）；整刷后仍少才退回重排。"""
+    import json
+    f = None
+    human = [{"level": "human", "kind": "confirm", "id": str(i)} for i in range(3)]
+    j = _old_cv_job(tmp_path / "a", human, n=3)
+    j.ws = str(tmp_path / "a")
+    (tmp_path / "a" / ".central.json").write_text(json.dumps({"ws": "w1"}), encoding="utf-8")
+    _prod, fb = j._cv_roots()
+    f = __import__("pathlib").Path(fb) / "decisions" / f"{j.spec['book']}.jsonl"
+
+    def full_pull(*a, **k):
+        with f.open("a", encoding="utf-8") as fh:
+            for i in (10, 11):
+                fh.write(json.dumps({"level": "human", "kind": "confirm", "id": str(i)}) + "\n")
+        return ""
+    j.guji = full_pull
+    j._central_human_all = lambda book: 5
+    j._verify_decisions_complete()                                   # 整刷后 5≥5：不拦

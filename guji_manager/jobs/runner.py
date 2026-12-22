@@ -1103,6 +1103,15 @@ class Job:
             self.guji("decision", "pull", str(ws_id), "--full", outcome="failed")
         except (StageError, OSError, ValueError, KeyError) as e:
             self.ev(f"整刷决定失败：{e}", level="warn")
+        else:
+            # 12-22 #30776（康熙 03）：中心库把 36 条人裁就地改了册名（003→03），rowid 不变，增量游标取不到，
+            # 每次退回重排都换一台旧游标的机器、又缺同样 36 条，反复失败。整刷成功后再数一遍：齐了（本机≥中心库）就往下跑——
+            # 这一步在 cv 起跑前，cv 读 decisions/ 是在后面各步，准备段只做环境准备，用不到决定行数；仍少才退回重排。
+            n2 = local_n()
+            if n2 >= central:
+                self.ev(f"整刷后本机人裁 {n2} 条、中心库 {central} 条：齐了，继续（整刷前 {n} 条）", level="warn")
+                return
+            n = n2
         raise StageError("failed", f"本机决定文件人裁 {n} 条、中心库 {central} 条（{book}）：db pull 没把决定拉全，"
                                    f"已整刷一次，退回重排（重排会重做准备段）", env=True)
 
