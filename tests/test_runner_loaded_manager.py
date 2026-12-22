@@ -59,3 +59,23 @@ def test_falls_back_to_disk_head_when_not_recorded(tmp_path, monkeypatch):
     assert R._manager_outdated() is False
     _publish_v2(tmp_path, origin)
     assert R._manager_outdated() is True          # 磁盘 v1、origin v2：照旧判过期
+
+
+def test_follows_latest_release_tag_not_main(tmp_path, monkeypatch):
+    """12-22 v0.8.73：main 已合、tag 还没打的空档，执行机停在上一个正式 tag；打了 tag 才更新。"""
+    origin, seed = _setup(tmp_path, monkeypatch)
+    _git(seed, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "v0.0.1", "-m", "x")
+    _git(seed, "push", "-q", "origin", "v0.0.1")
+    _git(seed, "tag", "-d", "v0.0.1")                  # 种子仓本机没有这个 tag（平时不跟着拉）
+    R._remember_loaded_manager()
+    assert R._manager_outdated() is False
+    _publish_v2(tmp_path, origin)                      # main 前进了，但没有新 tag
+    assert R._manager_outdated() is False
+    other = tmp_path / "other"
+    _git(other, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "v0.0.2", "-m", "y")
+    _git(other, "push", "-q", "origin", "v0.0.2")      # 打了 tag
+    _git(other, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "v0.0.3-rc.1", "-m", "z")
+    _git(other, "push", "-q", "origin", "v0.0.3-rc.1")  # rc 不算
+    assert R._manager_outdated() is True
+    assert R._refresh_manager() is True
+    assert (seed / "guji_manager" / "__init__.py").read_text() == "v2"
