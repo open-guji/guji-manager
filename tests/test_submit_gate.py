@@ -312,19 +312,28 @@ def test_config_paths_lists_central_config_and_models(db):
 
 
 def test_rev_anchor_floor(cv_repo, monkeypatch):
-    """康熙 03 这类册的网站票锚没 source_rev：目标 cv 不含补锚修复 → 拒；含 → 过；别的册／不重放定字 → 不核；豁免只警告。"""
+    """册 yaml 有 source_rev 且本册有锚里没 source_rev 的人裁：目标 cv 不含补锚修复 → 拒；含 → 过；没这样的票／册没写 source_rev／不到定字 → 不拦；豁免只警告。"""
     monkeypatch.setattr(G, "REV_ANCHOR_FIXES", (cv_repo.b,))
-    def run(vol, commit, **kw):
+    view = types.SimpleNamespace(ws="988mhdsvsz")
+    cnt = {"n": 7}
+    monkeypatch.setattr(G, "central_no_rev_n", lambda ws, vol: cnt["n"])
+
+    def run(commit, vy=None, **kw):
         res = G.GateResult()
-        spec = {"kind": "rerun", "book": vol, "ws_glob": "988mhdsvsz-*", "steps": {"from": "border_detect", "to": None}, **kw}
-        G.rev_anchor_check(cv_repo.repo, commit, "x", vol, spec, res)
+        spec = {"kind": "rerun", "book": "03", "steps": {"from": "border_detect", "to": None}, **kw}
+        G.rev_anchor_check(cv_repo.repo, commit, "x", "03", spec, res, view, {"source_rev": 1} if vy is None else vy)
         return res
-    r = run("03", cv_repo.a)
-    assert any("补锚修复" in p for p in r.problems)
-    r = run("03", cv_repo.b)
+    assert any("补锚修复" in p and "7 条" in p for p in run(cv_repo.a).problems)
+    r = run(cv_repo.b)
     assert not r.problems and "网站票补锚修复齐" in r.checked
-    assert not run("05", cv_repo.a).problems
-    assert not run("03", cv_repo.a, steps={"from": "border_detect", "to": "column_end"}).problems
+    assert not run(cv_repo.a, vy={}).problems
+    assert not run(cv_repo.a, steps={"from": "border_detect", "to": "column_end"}).problems
+    cnt["n"] = 0
+    assert not run(cv_repo.a).problems
+    cnt["n"] = None
+    r = run(cv_repo.a)
+    assert not r.problems and any("没核" in w for w in r.warnings)
+    cnt["n"] = 7
     monkeypatch.setenv("GUJI_REV_ANCHOR_WAIVE", "1")
-    r = run("03", cv_repo.a)
+    r = run(cv_repo.a)
     assert not r.problems and any("已豁免" in w for w in r.warnings)
