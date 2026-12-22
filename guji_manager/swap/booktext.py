@@ -506,7 +506,7 @@ def _latest_pin_ts(book: str, alt: str, cells: set[str]) -> dict[tuple[str, str]
     """两种册段写法的人裁事件各格最新时间 {(册段, 格): ts}，只为 load_human 裁同格不同字用（读不到就空表，同格偏新写法）。"""
     out: dict[tuple[str, str], str] = {}
     try:
-        from open_guji_cv.feedback.events import EventLog, counts_as_pin, iter_events_readonly
+        from .._cv import EventLog, counts_as_pin, iter_events_readonly
         for e in iter_events_readonly(EventLog()):
             if e.kind != "confirm" or e.target.unit != "cell" or not counts_as_pin(e):
                 continue
