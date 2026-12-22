@@ -369,3 +369,15 @@ def test_human_u_follow(tmp_path):
     assert got["diff"] == [("9:9:9", "丙", "己")]
     assert got["lost"] == [(9, "01:5:5:5", "丁")]
     assert got["no_u"] == [("01:6:6:6", "戊")]
+
+
+def test_human_u_follow_reading_of_ji_yi_si(tmp_path):
+    """己已巳老事件：值记看着像的字、extra.reading 是读作的字，以读作为准（殿本 01/02 册 33 格）。"""
+    import json
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    row = {"kind": "confirm", "level": "human", "value": "巳", "cell_key": "01:1:1:1", "u": 5, "ts": "2026-09-06", "extra": {"reading": "已"}}
+    (d / "01.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "u": 5, "c": "已"}]}]}]}
+    got = L.human_u_follow(tmp_path, "01", doc)
+    assert got["follow"] == {"1:1:1": "已"} and got["diff"] == []

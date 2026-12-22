@@ -517,6 +517,9 @@ def human_u_follow(data: Path, vol: str, char_doc: dict, same=None) -> dict:
             if r.get("kind") != "confirm" or not ok or not isinstance(v, str) or len(v) != 1:
                 continue
             ck = f"{vol}:{str(r.get('cell_key') or '').split(':', 1)[-1]}"
+            rd = (r.get("extra") or {}).get("reading")
+            if v in "己已巳" and isinstance(rd, str) and len(rd) == 1 and rd in "己已巳":
+                v = rd       # 老事件「看着像 X、读作 Y」两栏：Y 才是人按上下文定的字（同 cv human_chars 口径）
             u, ts = r.get("u"), str(r.get("ts") or "")
             if isinstance(u, int) and u > 0:
                 if u not in best or ts >= best[u][0]:
