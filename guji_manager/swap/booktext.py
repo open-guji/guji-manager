@@ -1771,6 +1771,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         auto_remap.fix_heading_breaks(str(vdir), ch)
     except Exception as e:  # noqa: BLE001
         print(f"  标题符修正跳过：{e}", file=sys.stderr)
+    sync_headings_keep_unreadable(wt, vdir)     # fix_heading_breaks 可能又动了标题符：目录缓存再对一遍（汉书 14 的 F-OV-12）
     stored = None
     try:
         from .finish import store_table
