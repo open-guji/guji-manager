@@ -1081,23 +1081,28 @@ def test_kangxi_03_protected_cases_from_kx():
     assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == ["會", "盟", "𧋍", "歳", "□"]
 
 
-def test_merge_pipeline_auto_ai_is_not_evidence_for_change():
-    """汉书01线通则 2：管线自动放行的 AI 级（llm-ai-confirm 批）不算换字的依据；单格看图的 AI 确认（kx-packok）算。"""
+def test_merge_ai_evidence_whitelist_source_vision_only():
+    """总管 12-22：level=ai 只有 source=vision 才算换字依据；source=llm 文意放行（批 R-988mhdsvsz-3a-0304-1221）、缺失来源一律不算。
+    康熙 04 的 112:2:23a、138:8:22b、112:3:23a、115:1:15b 四格就是文意放行认错字，必须保书文。"""
+    names = {1: "112:2:23a", 2: "138:8:22b", 3: "112:3:23a", 4: "115:1:15b", 5: "9:1:1"}
+
     class FakeDC:
         def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
-            if level == "ai" and book == "12":
-                return [{"kind": "confirm", "unit": "cell", "u": 1, "value": "宮", "batch": "llm-ai-confirm-20261213-HS1", "ts": "1", "id": "x1"},
-                        {"kind": "confirm", "unit": "cell", "u": 2, "value": "亞", "batch": "kx-packok-03-1222", "ts": "1", "id": "x2"}], 0, False
+            if level == "ai" and book == "04":
+                rows = [dict(kind="confirm", unit="cell", u=i, value="X", batch="R-988mhdsvsz-3a-0304-1221", source="llm",
+                             submitted_by="AI文意多数放行", ts="1", id=f"l{i}") for i in (1, 2, 3, 4)]
+                rows.append(dict(kind="confirm", unit="cell", u=5, value="閒", batch="kx-men-xian-1222", source="vision", ts="1", id="v5"))
+                rows.append(dict(kind="confirm", unit="cell", u=6, value="Y", batch="b", ts="1", id="n6"))      # 缺 source：不算
+                return rows, 0, False
             return [], 0, False
-    old_c = _char({1: "宫盟"}); new_c = _char({1: "宮亞"})
-    for c in (old_c, new_c):
-        for i, cl in enumerate(c["pages"][0]["columns"][0]["cells"], 1):
-            cl["u"] = i
+    old_c = _char({1: "間間間間間間"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = i
     rep: dict = {}
-    hold = bt.load_ai_hold("ws", "12", old_c, client=FakeDC(), report=rep)
-    rows = bt.cell_table(old_c, _cord({1: "宫盟"}), new_c, _cord({1: "宮亞"}))
-    bt.merge_chars(old_c, new_c, rows, ai_hold=hold, hold_auto=rep["auto"])
-    assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == ["宫", "亞"]
+    hold = bt.load_ai_hold("ws", "04", old_c, client=FakeDC(), report=rep)
+    cells = [a for a, _x in bt._chars(old_c)]
+    assert rep["auto"] == {cells[i] for i in (0, 1, 2, 3, 5)}          # 四格文意放行＋缺来源：不算依据
+    assert cells[4] not in rep["auto"] and hold[cells[4]] == "閒"        # source=vision：算
 
 
 def test_swap_change_gate_adds_counted_separately():
@@ -1290,3 +1295,12 @@ def test_swap_change_gate_human_and_pair_apply_to_unpublished_and_review_list():
     assert g["human"] and "1:1:3" in g["human"][0]                      # 人裁格被改：未出版册也拦（单独放行口）
     assert any("码位归一" in t for t in g["problems"])                  # 码位归一报警：未出版册也报
     assert g["notes"] and not g["stops"]                                # 未出版册字变字≥10：只列清单
+
+
+def test_orphan_cells_lists_all_16_hs12_real_char_deletes():
+    """汉书 12 干跑：书文有字的删格共 16 格（含单画字「一」、邻格有同字的），一格不删，全进孤儿格清单；□ 格不进。"""
+    cells = [('12:5:19b', '一'), ('12:5:20b', '隂'), ('12:5:21b', '氣'), ('12:7:10b', '夷'), ('20:8:3', '一'), ('20:8:5', '一'), ('20:8:7', '之'), ('20:8:8', '一'), ('22:8:11', '一'), ('22:8:21', '一'), ('2:4:20', '一'), ('30:8:19b', '四'), ('36:8:1b', '百'), ('4:6:6b', '一'), ('4:7:21a', '一'), ('4:8:8', '三')]
+    rows = [dict(old=a, new="", oc=c, nc="", kind="删", u=i) for i, (a, c) in enumerate(cells)]
+    rows += [dict(old="12:5:16b", new="", oc="□", nc="", kind="删", u=999)]
+    got = bt.orphan_cells(rows)
+    assert len(got) == 16 and all(f"{a}「{c}」" in got for a, c in cells) and not any("□" in g for g in got)

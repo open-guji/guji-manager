@@ -31,7 +31,15 @@ def test_waive_needs_reason(monkeypatch, tmp_path):
     monkeypatch.setenv("GUJI_SWAP_HOLD_WAIVE", "   ")
     assert hold.check("x", "1", tmp_path)
     monkeypatch.setenv("GUJI_SWAP_HOLD_WAIVE", "GM2 手动干跑核过")
+    monkeypatch.setattr(hold, "_version", lambda: (0, 8, 89))
     assert hold.check("x", "1", tmp_path) is None
+
+
+def test_waive_refused_on_old_version(monkeypatch, tmp_path):
+    monkeypatch.delenv("GUJI_SWAP_HOLD", raising=False)
+    monkeypatch.setenv("GUJI_SWAP_HOLD_WAIVE", "手动核过")
+    monkeypatch.setattr(hold, "_version", lambda: (0, 8, 88))
+    assert "低于" in hold.check("x", "1", tmp_path)
 
 
 def test_do_book_blocked_when_held_but_not_for_collect(monkeypatch, tmp_path):

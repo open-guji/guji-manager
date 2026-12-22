@@ -640,6 +640,17 @@ def _row_vol(r: dict) -> int | None:
     return None
 
 
+def is_variant_pair(a: str | None, b: str | None) -> bool:
+    """两字是不是异体对（宫宮、黄黃）：cv 异体关系（经 _cv.are_variants）；读不到 cv 就当不是（只会少拦，不会错换）。"""
+    if not a or not b or a == b:
+        return False
+    try:
+        from .._cv import are_variants
+        return bool(are_variants(a, b))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dict | None = None) -> dict[str, str] | None:
     """本册每格最新的定字裁定 {旧格号: 字}（中心库 text_decision，kind=confirm、cell 单位；级别 人裁（用户本人和来源不明）＞读者票＞AI（含模型写成 human 的批次，见 ``human_source``），同级取最新 ts；
     按 u 对到旧 char 的格）。读者票确认与否都算（12-22 B 项）；册按数值认：book 03／003 都读，另读 book 误写成书 ID（``ws_id``）的行，
@@ -676,6 +687,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
     rank = {"ai": 0, "reader": 1, "human": 2}
     best: dict[int, dict] = {}
     from ..human_source import is_model_row
+    from .. import human_source as _HS
     for name0, rows in lv.items():
         for r in rows:
             # level=human 却是模型写的批次（来源三档）：按 AI 级对待，不盖用户本人／来源不明的人裁和读者票
@@ -691,9 +703,10 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
                 best[u] = {**r, "level": name}
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     if report is not None:
-        # 管线自动放行的 AI 级（llm-ai-confirm 批）：能护已落字，但不算「换字的依据」（汉书01线通则 2，总管 12-22）
+        # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
+        # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
-                          and "llm-ai-confirm" in f'{r.get("batch")} {r.get("id")}'}
+                          and str(r.get("source") or "").strip().lower() != "vision"}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
@@ -992,6 +1005,25 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
         real = [c for c in cs if c and c not in ("□", "〓", "▣")]
         if pg in pages_new and (pg, cn) not in n and len(cs) >= 5 and len(real) >= 3:
             out.append(f"{pg}:{cn}（旧 {len(cs)} 格含 {len(real)} 字）")
+    return out
+
+
+def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: dict | None = None) -> list[str]:
+    """孤儿格清单（总管 12-22，汉书01线通则 4）：换包要删、而书文是真字的格（含单画字「一」、邻格有同字的、被并的），一格不删，全部列出。
+    只有书文为 □／占位的格才允许删。左行单行小注假 a（账 why=jiazhu_left_solo）退役不算。"""
+    out = []
+    pages = {m[1] for a, _x in _chars(new_char) if (m := _CELL_RE.match(a))} if new_char is not None else None
+    for r in rows:
+        if r.get("kind") != "删" or not r.get("old"):
+            continue
+        mo = _CELL_RE.match(r["old"])
+        if exempt_us and mo and mo[4] == "a" and r.get("u") in exempt_us:
+            continue
+        if pages is not None and mo and mo[1] not in pages:
+            continue          # 新包没有这一页＝整页不换，不删
+        oc = r.get("oc")
+        if oc and not all(ch in _NOT_TEXT for ch in oc):
+            out.append(f"{r['old']}「{oc}」")
     return out
 
 
@@ -1680,6 +1712,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     ref_chars = pack_ref_chars(export, ws, bk) if (export and ws and merge) else {}
     col_ref_len = pack_col_ref_len(export, ws, bk) if (export and ws and merge) else {}
     lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars, col_ref_len=col_ref_len)
+    if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        _seen = {t.split("（")[0] for t in list(lost) + list(lost_soft)}
+        _orph = [t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen]
+        if _orph:
+            lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
     if lost_soft and merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
         lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]

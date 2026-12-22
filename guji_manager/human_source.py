@@ -99,3 +99,13 @@ def is_model_row(r: dict) -> bool:
         return True
     by = str(r.get("submitted_by") or "")
     return any(by == p or by.startswith(p) for p in MODEL_SUBMITTERS)
+
+
+#: 书线逐格看图确认的批名（AI 级但有人对图逐格核过，总管 12-22）：异体／形近对也认；按批名认，不猜 level。
+#: 新批要书线登记到这里（精确名或前缀＋"*"）。
+SIGHT_CONFIRM_BATCHES = ("kx-men-xian-1222", "kx-vis53-1222", "kx-vis20-1222", "kx-packok*")
+
+
+def is_sight_batch(batch: str | None) -> bool:
+    b = batch or ""
+    return any(b.startswith(x[:-1]) if x.endswith("*") else b == x for x in SIGHT_CONFIRM_BATCHES)
