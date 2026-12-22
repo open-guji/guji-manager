@@ -30,29 +30,43 @@ def _u_of(items: list[dict]) -> dict[str, int]:
     return {r["id"]: r["u"] for r in items if r.get("u") not in (None, "")}
 
 
-def build_cards(rows: list[dict], k: int = 5, solo: bool = False) -> list[dict]:
-    """rows: 每格 {id, pre, pre_conf, img?, kind?, u?}。返回卡片列表，大卡在前。
+def card_key(char: str, cluster=None) -> str:
+    """卡的身份键：无簇＝字头本身（旧页不变）；有簇＝`字~簇号`（同一建议字可有几簇，各一张卡）。"""
+    return char if cluster in (None, "") else f"{char}~{cluster}"
+
+
+def char_of_key(key: str) -> str:
+    """卡身份键 → 卡的建议字（去掉 `~簇号`）。"""
+    return key.split("~", 1)[0]
+
+
+def build_cards(rows: list[dict], k: int = 5, solo: bool = False, need_click: bool = False) -> list[dict]:
+    """rows: 每格 {id, pre, pre_conf, img?, kind?, u?, cluster?}。返回卡片列表，大卡在前。
     solo=True（难认字页）：一格一卡、不合卡、照 rows 顺序，没有跟随格。
+    rows 带 `cluster`（按字图聚出的簇号，`guji text cluster`）时按（pre, cluster）成卡：同字头的不同刻形各一张卡，
+    pre 是簇的建议字（不是机器首选），卡带 `cluster`／`key`（见 card_key）。
+    need_click=True（`--need-click`）：卡记 `need_click`，没点的卡不算回答（见 expand_card_result）。
     带 u 的格（字格永久编号）记进卡的 u_of {格号: u}，模板点选落库时随格写 u（char_card 1.6.8）。"""
     if solo:
-        return [{"char": r.get("pre") or "？", "n": 1, "samples": [r], "followers": [],
+        return [{"char": r.get("pre") or "？", "key": r.get("pre") or "？", "n": 1, "samples": [r], "followers": [],
                  "kinds": [r["kind"]] if r.get("kind") else [], "kind_of": {r["id"]: r["kind"]} if r.get("kind") else {},
                  "u_of": _u_of([r])}
                 for r in rows]
-    groups: dict[str, list[dict]] = defaultdict(list)
+    groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in rows:
         if r.get("pre"):
-            groups[r["pre"]].append(r)
+            groups[(r["pre"], r.get("cluster"))].append(r)
     cards = []
-    for ch, items in groups.items():
+    for (ch, cl), items in groups.items():
         samples = pick_samples(items, k)
         sid = {s["id"] for s in samples}
-        cards.append({"char": ch, "n": len(items), "samples": samples,
+        cards.append({"char": ch, "key": card_key(ch, cl), **({"cluster": cl} if cl not in (None, "") else {}),
+                      **({"need_click": True} if need_click else {}), "n": len(items), "samples": samples,
                       "followers": sorted(r["id"] for r in items if r["id"] not in sid),
                       "kinds": sorted({r.get("kind") for r in items if r.get("kind")}),
                       "kind_of": {r["id"]: r["kind"] for r in items if r.get("kind")},
                       "u_of": _u_of(items)})
-    cards.sort(key=lambda c: (-c["n"], c["char"]))
+    cards.sort(key=lambda c: (-c["n"], c["key"]))
     return cards
 
 
@@ -70,16 +84,22 @@ def _cell_status(v: str | None, ch: str) -> tuple[str, str]:
     return {"seg": "seg", "unclear": "unclear", "other": "bad"}.get(v, "bad"), ch
 
 
-def expand_card_result(card: dict, doc: dict | None, cells: dict[str, str] | None = None) -> list[dict]:
+def expand_card_result(card: dict, doc: dict | None, cells: dict[str, str] | None = None, pick: str | None = None) -> list[dict]:
     """card: build_cards 的一张卡；doc: 页面「本页其余都对」时存回的 {char, pick, bad:[样例格号], cells?}，
-    没点下一页时为 None；cells: 逐格文档 {格号: v}（模板 1.1 起每点一下就存，比页文档新）。
+    没点下一页时为 None；cells: 逐格文档 {格号: v}（模板 1.1 起每点一下就存，比页文档新）；
+    pick: 卡头改字（k_ 文档），doc 为 None 时给跟随格定字用。
 
     返回每格决定 {id, char, status}：
       ok（样例对）、pick（这格改成 char）、seg（切分有问题）、unclear（看不清）、bad（不对，没填字）、
       notchar（不是字）、unknown（认不出，能看出的部件记在 parts）、
       follow（跟随格，样例全对时放）、audit（样例有不对，跟随格退回逐格审）。
     doc 为 None 时只出点过的样例格，跟随格不出（这张卡还没审完）。"""
-    ch = (doc or {}).get("pick") or card["char"]
+    # need_click 卡（--need-click）：没点不算答。页文档的「其余记对」一律不认（doc 视为 None）；
+    # 只出点过的样例格；跟随格只在三个样例全点过时才放（全对→follow，有不对→audit），否则一格都不放。
+    nc = bool(card.get("need_click"))
+    if nc:
+        doc = None
+    ch = (doc or {}).get("pick") or (pick if nc else None) or card["char"]
     per = dict((doc or {}).get("cells") or {})
     for i in (doc or {}).get("bad", []):
         per.setdefault(i, "other")
@@ -96,7 +116,7 @@ def expand_card_result(card: dict, doc: dict | None, cells: dict[str, str] | Non
         if st_ == "unknown" and per.get(s["id"], "")[8:]:
             row["parts"] = per[s["id"]][8:]
         out.append(row)
-    if doc is not None:
+    if doc is not None or (nc and card["samples"] and all(s["id"] in per for s in card["samples"])):
         status = "follow" if all(r["status"] == "ok" for r in out) else "audit"
         ko = card.get("kind_of") or {}
         out += [dict({"id": i, "char": ch, "status": status, "kind": ko.get(i)}, **({"u": uo[i]} if uo.get(i) is not None else {}))

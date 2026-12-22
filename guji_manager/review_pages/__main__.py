@@ -76,6 +76,7 @@ def main(argv=None):
     p.add_argument("--mode", choices=["check"], help="gold_sample：check＝核对模式（显示机器答案，只点对/错填字/看不清）")
     p.add_argument("--exclude", nargs="*", default=[], help="已录入格号文件（json 列表/jsonl/每行一个）")
     p.add_argument("--no-rest-ok", action="store_true", help="char_card：不要「本页其余都对」，没点的格不算对（难认字页）")
+    p.add_argument("--need-click", action="store_true", help="char_card（簇卡／字头卡）：没点的卡不算回答——页头显示还剩几张卡、按钮改「保存」、页文档不写「其余记对」，收结果（expand）也只认点过的格与卡头改字（1.7.0）")
     p.add_argument("--next-ok", action="store_true", help="char_card 难认字页（配 --no-rest-ok）：点「下一页」时本页没点过的格算对（1.6.10，用户 12-19 定）")
     p.add_argument("--no-cq-exclude", action="store_true", help="char_card／char_grid：不排除 cut-gate 高分格（缺省排除 seg-hardgate/cq/<册>.tsv 里 max≥--cq-min 的格）")
     p.add_argument("--cq-min", type=float, default=0.5, help="char_card／char_grid：cut-gate 最大分 ≥ 此值的格不上页（缺省 0.5）")
@@ -199,7 +200,7 @@ def main(argv=None):
             print(f"按文意判字组撤掉 {n_wenyi} 项（--skip-groups {a.skip_groups}）", file=sys.stderr)
         print(json.dumps(build_mod.build(a.type, items, a.book, a.out,
                                          a.per_page, a.per_card, a.hint,
-                                         build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok, next_ok=a.next_ok,
+                                         build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok, next_ok=a.next_ok, need_click=a.need_click,
                                          fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None),
                                          ink_fit=a.ink_fit, allow_missing_u=a.allow_missing_u),
                          ensure_ascii=False))
@@ -261,15 +262,18 @@ def main(argv=None):
         print(json.dumps({"cropped": len(res["ok"]), "missing": len(res["missing"]),
                           "missing_head": res["missing"][:10]}, ensure_ascii=False))
     elif a.cmd == "expand":
-        cs = {c["char"]: c for c in json.loads(Path(a.cards).read_text(encoding="utf-8"))}
+        cs = {c.get("key") or c["char"]: c for c in json.loads(Path(a.cards).read_text(encoding="utf-8"))}
         docs = _docs(a.results)
-        pages = {c["char"]: c for d in docs for c in d.get("cards", [])}
-        cells: dict[str, dict] = {}                  # 卡字 → {格号: v}（逐格文档，比页文档新）
+        # 页文档按卡身份键认（旧页键＝字头）；need_click 卡不认页文档（页文档里的「其余记对」一律忽略）
+        pages = {c["char"]: c for d in docs for c in d.get("cards", []) if not (cs.get(c["char"]) or {}).get("need_click")}
+        cells: dict[str, dict] = {}                  # 卡键 → {格号: v}（逐格文档，比页文档新）
         for d in docs:
             if "id" in d and "v" in d and d.get("card") in cs:
                 cells.setdefault(d["card"], {})[d["id"]] = d["v"]
+        heads: dict[str, str] = {}                   # 卡键 → 卡头改字
         for d in docs:                               # 卡头改字文档 k_<卡字>（1.2 起每改即存）
             if "id" not in d and "pick" in d and d.get("card") in cs:
+                heads[d["card"]] = d["pick"]
                 pg = pages.setdefault(d["card"], None)
                 if pg is None:
                     cells.setdefault(d["card"], {})
@@ -280,7 +284,8 @@ def main(argv=None):
         rows = []
         for ch in pages.keys() | cells.keys():
             if ch in cs:
-                rows += cards.expand_card_result(cs[ch], pages.get(ch), cells.get(ch))
+                rows += cards.expand_card_result(cs[ch], pages.get(ch), cells.get(ch), heads.get(ch))
+        unanswered = [k for k, c in cs.items() if c.get("need_click") and k not in cells and k not in heads]
         nl = {d["id"] for d in docs if d.get("no_glyph_lib") and "id" in d}   # 1.6「不入库」勾选
         for r in rows:
             if r["id"] in nl:
@@ -288,6 +293,8 @@ def main(argv=None):
         _write_jsonl(a.out, rows)
         from collections import Counter
         print(dict(Counter(r["status"] for r in rows)), f"不入库 {sum(1 for r in rows if r.get('no_glyph_lib'))} 格" if nl else "")
+        if unanswered:
+            print(f"⚠ 没点的卡 {len(unanswered)} 张（--need-click 页：没点不算答，不落库，留待审）：{' '.join(unanswered[:12])}{' …' if len(unanswered) > 12 else ''}")
     elif a.cmd == "cp-items":
         from . import codepoint as cp
         its = cp.items_from_groups(json.loads(Path(a.groups).read_text(encoding="utf-8")), a.cache)
