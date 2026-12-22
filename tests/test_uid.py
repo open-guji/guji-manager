@@ -955,3 +955,59 @@ def test_check_revive_unit():
     check_revive("x", [5], _bt({6}))
     with pytest.raises(ReviveInRetired, match="发新号"):
         check_revive("x", [5, 6], _bt({6}))
+
+
+# ── 12-22 拆页重拆换图：平移表 --shift（汉书 13/23、新唐书；CV0 提案，GM2 实现）──
+
+def _shift_scenario(monkeypatch, dx=106.0, grid=14):
+    """旧账一页 grid 格（竖排一列），新图把整页框右移 dx（旧坐标 + dx = 新坐标）；新切分是同样的格、框已在新坐标。"""
+    old = [Cell(f"{B}:1:1:{i + 1}", (1000, 100 + 60 * i, 1040, 150 + 60 * i), "天地玄黃宇宙洪荒日月盈昃"[i % 12]) for i in range(grid)]
+    new = [Cell(c.id, (c.box[0] - dx, c.box[1], c.box[2] - dx, c.box[3]), c.c) for c in old]   # 旧左−新左＝dx → 新＝旧−dx
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {c.id: i + 1 for i, c in enumerate(old)}, boxes=bx(old))])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C9+p9")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: source.PageCut(pg, "C9+p9", new, bx(new)))
+    return led
+
+
+def test_advance_stops_on_systematic_shift_without_table(fb, monkeypatch):
+    """整页框平移 106px、没给平移表：停（ShiftSuspect），账一行不加，提示补 --shift。"""
+    led = _shift_scenario(monkeypatch)
+    n = len(led.lines)
+    with pytest.raises(uid.ShiftSuspect, match="--shift"):
+        uid.advance(B, FakeStore(), booktext=None)
+    assert len(Ledger.load(B).lines) == n
+    with pytest.raises(uid.ShiftSuspect):
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+
+
+def test_advance_with_shift_inherits_all_u_and_records_shift(fb, monkeypatch):
+    """给了平移表：旧框先平移再配，14 格全继承原号，账行记 shift；verify 过。"""
+    _shift_scenario(monkeypatch)
+    r = uid.advance(B, FakeStore(), booktext=None, shift={1: (-106.0, 0.0)})
+    assert r["entered"] == 1 and not r["gone_u"]
+    d = Ledger.load(B).page(1)
+    assert sorted(d["map"].values()) == list(range(1, 15)) and d["shift"]["dx"] == -106.0
+    assert verify(Ledger.load(B)) == []
+
+
+def test_advance_skip_shift_check_env(fb, monkeypatch):
+    _shift_scenario(monkeypatch)
+    monkeypatch.setenv("GUJI_UID_SKIP_SHIFT_CHECK", "1")
+    r = uid.advance(B, FakeStore(), booktext=None)
+    assert r["entered"] == 1                      # 逃生口：照旧入账（不平移，格会发新号）
+
+
+def test_load_shift_table_both_formats(tmp_path):
+    from guji_manager.uid.shift import load_shift_table
+    a = tmp_path / "a.tsv"
+    a.write_text("册\t页\tdx\tdy\n13\t2\t106\t0\n23\t6\t-5\t3\n", encoding="utf-8")
+    assert load_shift_table(a, "13") == {2: (106.0, 0.0)}
+    b = tmp_path / "b.tsv"
+    b.write_text("书\t册\t新页表\t页号\t页序\t类\t旧crop\t新crop\t旧sha\t新sha\n"
+                 "汉书\t13\tr1\t2\t0002a\t中缝\t[300, 10, 1, 1]\t[194, 10, 1, 1]\tx\ty\n"
+                 "新唐书\t13\tr1\t2\t0002a\t中缝\t[1, 1, 1, 1]\t[2, 2, 1, 1]\tx\ty\n", encoding="utf-8")
+    assert load_shift_table(b, "13", "汉书") == {2: (106.0, 0.0)}

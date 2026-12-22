@@ -1,0 +1,1 @@
+- `guji uid advance --shift <平移表.tsv> [--shift-book 书名]`：拆页重拆换了页图后，旧账框按平移表（册 页 dx dy，或 CV0 的已换页表）挪到新图坐标再配 u，账行记 `shift`；不带表却整页框系统性平移（大批格对不上、平移后对得上）时停（`ShiftSuspect`），提示补表；逃生口 `GUJI_UID_SKIP_SHIFT_CHECK=1`（GM2 12-22）。

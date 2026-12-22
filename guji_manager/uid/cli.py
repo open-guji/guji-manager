@@ -69,8 +69,14 @@ def cmd_advance(a) -> None:
         if bt is None:
             sys.exit(f"✗ {a.book_text} 里找不到 {a.book} 的 char.json（书 id／章号按册配置）")
     from .booktext import ReviveInRetired
+    sh = None
+    if getattr(a, "shift", None):
+        from .shift import load_shift_table
+        sh = load_shift_table(a.shift, a.book, getattr(a, "shift_book", None))
+        if not sh:
+            sys.exit(f"✗ {a.shift} 里没有册 {a.book} 的平移行")
     try:
-        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt)
+        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh)
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print(r)
@@ -545,6 +551,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--book-text", default=None, metavar="仓",
                    help="参考这份 book-text 已发的号（缺省按 GUJI_BOOK_TEXT 找，找不到就不参考）")
     q.add_argument("--no-book-text", action="store_true", help="不参考 book-text，只看账")
+    q.add_argument("--shift", metavar="TSV", help="拆页重拆换图后的平移表（册 页 dx dy，或 CV0 已换页表）：旧账框按它挪到新图坐标再配 u；账行记 shift")
+    q.add_argument("--shift-book", metavar="书名", help="平移表有「书」列时只取这本书的行（汉书／新唐书）")
 
     q = s.add_parser("init", help="用 book-text 现行 char＋cord 建第一份账")
     common(q)
