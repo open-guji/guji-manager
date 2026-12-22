@@ -477,13 +477,47 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
 # ───────────────────────── 人裁与手改（受保护的格） ─────────────────────────
 
 def load_human(book: str) -> dict[str, str] | None:
-    """事件里的定字人裁 {裁时格号: 字}（不过绑定表：云端没有产物算不了绑定）。取不到（没装 cv、没有事件目录）返回 None。"""
+    """事件里的定字人裁 {裁时格号: 字}（不过绑定表：云端没有产物算不了绑定）。取不到（没装 cv、没有事件目录）返回 None。
+
+    12-22：网站票（text_decision 里被会员确认的 ``cr:i:`` 行）的格键册段是三位（``001:88:6:6b``），旧事件是两位（``01:…``）；
+    只读两位会漏掉 12-13 起确认的网站人裁（殿本 01 册 88:6:6b 務 就读不到）。两边都读，同格不同字取时间新的。"""
     try:
         from .._cv import human_chars
         h = human_chars(book, bind=False)
+        alt = book.zfill(3) if book.isdigit() and len(book) < 3 else ""
+        h3 = human_chars(alt, bind=False) if alt else {}
     except Exception:  # noqa: BLE001
         return None
-    return {k.split(":", 1)[1] if k.startswith(f"{book}:") else k: c for k, c in h.items() if c}
+
+    def strip(d: dict, b: str) -> dict[str, str]:
+        return {k.split(":", 1)[1] if k.startswith(f"{b}:") else k: c for k, c in d.items() if c}
+    out, new = strip(h, book), strip(h3, alt) if alt else {}
+    clash = {a for a, c in new.items() if a in out and out[a] != c}
+    if clash:
+        ts = _latest_pin_ts(book, alt, clash)
+        for a in clash:
+            if ts.get((alt, a), "") >= ts.get((book, a), ""):
+                out[a] = new[a]
+    out.update({a: c for a, c in new.items() if a not in out})
+    return out
+
+
+def _latest_pin_ts(book: str, alt: str, cells: set[str]) -> dict[tuple[str, str], str]:
+    """两种册段写法的人裁事件各格最新时间 {(册段, 格): ts}，只为 load_human 裁同格不同字用（读不到就空表，同格偏新写法）。"""
+    out: dict[tuple[str, str], str] = {}
+    try:
+        from open_guji_cv.feedback.events import EventLog, counts_as_pin, iter_events_readonly
+        for e in iter_events_readonly(EventLog()):
+            if e.kind != "confirm" or e.target.unit != "cell" or not counts_as_pin(e):
+                continue
+            seg, _, a = e.target.key.partition(":")
+            if seg in (book, alt) and a in cells:
+                k = (seg, a)
+                if str(e.ts) > out.get(k, ""):
+                    out[k] = str(e.ts)
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
 
 
 def protected_cells(old_char: dict, human: dict[str, str] | None, edits: list[dict] | None, same=None) -> tuple[dict[str, str], list[tuple]]:

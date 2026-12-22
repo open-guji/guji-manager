@@ -478,18 +478,21 @@ HUMAN_READ_FLOOR = 0.4      # 读到的人裁格数 / 中心库人裁格数 的�
 
 
 def center_human_cells(data: Path, vol: str) -> set[str]:
-    """中心库（本机刚拉的决定表）该册定字人裁（level=human、kind=confirm、值是单字）涉及的格号集合。"""
-    f = Path(data) / "feedback" / "decisions" / f"{vol}.jsonl"
+    """中心库（本机刚拉的决定表）该册定字人裁涉及的格号集合（册段统一成 vol 的写法）：
+    ``<vol>.jsonl`` 里 level=human 的 confirm，加三位册段文件（``00<vol>.jsonl``）里被会员确认的网站票（level 仍写 reader、confirmed=1）。值须是单字。"""
     out: set[str] = set()
-    if not f.exists():
-        return out
-    for line in f.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
+    for name, ballots in ((vol, False), (vol.zfill(3), True)):
+        f = Path(data) / "feedback" / "decisions" / f"{name}.jsonl"
+        if not f.exists() or (ballots and name == vol):
             continue
-        r = json.loads(line)
-        v = r.get("value")
-        if r.get("kind") == "confirm" and r.get("level") == "human" and isinstance(v, str) and len(v) == 1 and r.get("cell_key"):
-            out.add(str(r["cell_key"]))
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            v = r.get("value")
+            ok = (r.get("confirmed") and r.get("level") == "reader") if ballots else r.get("level") == "human"
+            if r.get("kind") == "confirm" and ok and isinstance(v, str) and len(v) == 1 and r.get("cell_key"):
+                out.add(f"{vol}:{str(r['cell_key']).split(':', 1)[1]}")
     return out
 
 

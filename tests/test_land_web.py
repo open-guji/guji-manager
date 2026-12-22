@@ -301,6 +301,10 @@ def test_center_human_cells_reads_decisions(tmp_path):
     (d / "01.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
     assert L.center_human_cells(tmp_path, "01") == {"01:88:6:6b"}
     assert L.center_human_cells(tmp_path, "02") == set()
+    # 三位册段文件里被会员确认的网站票（level 仍是 reader、confirmed=1）也算人裁，册段折成两位
+    (d / "001.jsonl").write_text(json.dumps({"kind": "confirm", "level": "reader", "confirmed": 1, "value": "務", "cell_key": "001:88:6:6b"}) + "\n"
+                                 + json.dumps({"kind": "confirm", "level": "reader", "confirmed": 0, "value": "甲", "cell_key": "001:1:1:1"}) + "\n", encoding="utf-8")
+    assert L.center_human_cells(tmp_path, "01") == {"01:88:6:6b"}
 
 
 def test_decision_table_human_read_and_blocks_overwrite(tmp_path, monkeypatch):
@@ -326,3 +330,21 @@ def test_decision_table_human_read_and_blocks_overwrite(tmp_path, monkeypatch):
     prot, _ = B.protected_cells(old, h, [])
     assert prot == {"1:1:1": "總"}
     assert B.ledger_check(new, prot)                                       # 落字改成務：账不平，被挡
+
+
+def test_load_human_merges_three_digit_ballot_keys(monkeypatch):
+    """12-22：会员确认的网站票格键册段是三位（001:88:6:6b），旧事件两位；只读两位会漏掉，两边都读，同格不同字取新。"""
+    from guji_manager.swap import booktext as B
+    import guji_manager._cv as C
+    calls = []
+
+    def fake(book, bind=False, **kw):
+        calls.append(book)
+        return {"01": {"01:88:6:6b": "總", "01:1:1:1": "甲"}, "001": {"001:88:6:6b": "務", "001:2:2:2": "乙"}}[book]
+    monkeypatch.setattr(C, "human_chars", fake, raising=False)
+    monkeypatch.setattr(B, "_latest_pin_ts", lambda b, alt, cells: {("001", "88:6:6b"): "2026-12-22", ("01", "88:6:6b"): "2026-12-05"})
+    h = B.load_human("01")
+    assert calls == ["01", "001"]
+    assert h == {"88:6:6b": "務", "1:1:1": "甲", "2:2:2": "乙"}
+    monkeypatch.setattr(B, "_latest_pin_ts", lambda b, alt, cells: {("001", "88:6:6b"): "2026-11-10", ("01", "88:6:6b"): "2026-12-05"})
+    assert B.load_human("01")["88:6:6b"] == "總"
