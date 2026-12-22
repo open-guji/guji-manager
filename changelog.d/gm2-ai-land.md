@@ -1,1 +1,0 @@
-land-web：--cell-file 点名格直接落（册、u、字，过 canon）；--from-batch 认 evt_ 行 id；暂不落 AI 批次名单 tools/dianjiao/ai_hold（只拦 AI）；ai-gap 加早于/晚于按包落字列、--fill-ids；consumed-sweep --ai 按 seq 全量比、--apply 只标已落的现行 AI 行。GM2 12-22

@@ -2,6 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.79] - 2026-12-22
+
+> 发版说明（GM2）：换包丢字事故后续：列中／列首／列尾缺格硬拦（139 条回归过）、补落 AI 放行漏写的字的拦、撤回换包后字格编号补登、land-web 点名落字补出处等 dev 合集。仍不解除全书换包暂缓。
+
+land-web：--cell-file 点名格直接落（册、u、字，过 canon）；--from-batch 认 evt_ 行 id；暂不落 AI 批次名单 tools/dianjiao/ai_hold（只拦 AI）；ai-gap 加早于/晚于按包落字列、--fill-ids；consumed-sweep --ai 按 seq 全量比、--apply 只标已落的现行 AI 行。GM2 12-22
+swap／land_text 落文本前加 block_new 拦字（merge_chars；已撤放行的 47 格旧字、暂不落名单批次的 AI 字；人裁照收，报告 ai_held）；暂不落 AI 批次名单撤空，撤放行格见 tools/dianjiao/ai_hold/撤放行格.tsv。GM2 12-22
+- 换包「列中／列首缺格」硬拦（GM2，换包丢单画字回归）：旧包整格（非 a/b 夹注半格）被删，新包这一列在这个行号没有格而后面还有格（格号按整理本位次给，缺号＝整理本有字没切出格），不看零星档、不依赖整理本数据一律拦。列尾缺格（后面没有格）判不出整理本在不在，也拦（权宜，误拦可接受；等 CV4 的 align_ref 每列整理本字数 `col_ref_len` 再收窄，该字段为 null 仍拦）。回归（CV2 139 条＋GM4 _land，对照表见 ai-team domain/GM/GM2/换包回归-139条对照表.tsv）：后汉书 01/02/05 的 A 类全拦；汉书 05/07/11/21 无新增拦。
+- PATCH（12-22，GM2）：`guji uid adopt-book-text` 加 `--allow-gone u,u`：被顶掉的旧号在 book-text 里没去处也没记作废（账与 book-text 对同一格各发了号）、人看图确认后可退役；缺省仍拒绝。
+
 ## [0.8.78] - 2026-12-22
 
 > 发版说明（GM2）：换包丢字事故后续：整理本对得上字就拦；dev 上 0.8.77 之后各线的小改动一并带上。仍不解除全书换包暂缓。
