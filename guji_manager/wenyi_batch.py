@@ -206,6 +206,17 @@ def finish(a) -> int:
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
         log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
         evs, seq = [], 0
+        from .charnorm import codepoints_of, load_norm
+        from .codepoint_canon import canon_release
+        _norms: dict = {}
+
+        def _norm_of(vol):      # 12-22 GM3：写 confirm 前按本书码位表落规范字（AI 级；人裁在 held 已跳过）；读不到表就不归一
+            if vol not in _norms:
+                try:
+                    _norms[vol] = load_norm(None, codepoints_of(a.workspace, vol)) if a.workspace else load_norm(None)
+                except BaseException:  # noqa: BLE001
+                    _norms[vol] = load_norm(None)
+            return _norms[vol]
         for r in rel:
             if r["cell"] in held:
                 print("SKIP 有人裁", r["cell"]); continue
@@ -214,7 +225,7 @@ def finish(a) -> int:
             sr = gt.rev(r["vol"])
             if sr is not None:
                 anchor["source_rev"] = sr
-            payload = {"v": "confirm", "shape": r["ai"], "level": "ai", "by": a.by, "channel": "llm", "u": r["u"],
+            payload = {"v": "confirm", "shape": canon_release(r["ai"], _norm_of(r["vol"]), level="ai") or r["ai"], "level": "ai", "by": a.by, "channel": "llm", "u": r["u"],
                        "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + (getattr(a, "note_extra", "") or "")}
             evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
