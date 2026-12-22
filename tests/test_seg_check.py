@@ -298,6 +298,26 @@ def test_jz_geo_rows_narrow_pair_and_flat_cell(tmp_path):
     assert [(r[1], r[2], r[3], r[4].split()[0]) for r in rows] == [(32, 4, "JZN", "20"), (32, 4, "JZFLAT", "5")]
 
 
+def test_jz_geo_rows_skips_cover_tpl_column(tmp_path):
+    """卷首题列（cv cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查；同页非题列照查（汉书38:2:2、40:2:1，P1）。"""
+    import json
+    from guji_manager import seg_check
+    b = tmp_path / "038"
+    for d in ("row_segment", "cell_shrink", "char_decide"):
+        (b / d).mkdir(parents=True)
+    (b / "row_segment" / "p0002.json").write_text(json.dumps({"cells": {"columns": [
+        {"col": 2, "flags": ["roster", "cover_tpl"], "cells": []}, {"col": 3, "flags": ["roster"], "cells": []}]}}))
+    chars = [{"slot": 5, "sub": None, "cell_type": "char", "bbox_col": [10, 0, 330, 170]}]
+    (b / "cell_shrink" / "p0002.json").write_text(json.dumps({"char_index": {"columns": [
+        {"col": 2, "chars": chars}, {"col": 3, "chars": chars}]}}))
+    adm = {"slot": 5, "sub": None, "char": "翔", "admit": False}
+    (b / "char_decide" / "p0002.json").write_text(json.dumps({"char_decide": {"columns": [
+        {"col": 2, "chars": [adm]}, {"col": 3, "chars": [adm]}]}}))
+    rows = seg_check.jz_geo_rows(["038"], None, tmp_path)
+    assert [(r[1], r[2], r[3]) for r in rows] == [(2, 3, "JZFLAT")]
+
+
+
 def test_frame_flags_not_cosmetic():
     """列端带框线 Fend／同字对照 FRAME 不再当装饰（CV2 12-10，全唐文 054）。"""
     rows = {"cell_flags": [("b", 5, 1, "FOR", "x"), ("b", 5, 2, "Fend", "y"), ("b", 5, 3, "FOR,Fend", "z")],

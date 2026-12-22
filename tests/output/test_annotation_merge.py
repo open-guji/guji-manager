@@ -72,3 +72,29 @@ def test_preserve_human_on_reexport_and_votes_latest_per_u():
     votes = [{"u": 5, "fmt": {"kind": "circle"}, "ts": 1, "voter": "a"}, {"u": 5, "fmt": {"kind": "none"}, "ts": 2, "voter": "a"},
              {"u": 6, "ts": 3}, {"u": 7, "fmt": {"kind": "bogus"}, "ts": 3}]
     assert [(d["u"], d["fmt"]["kind"]) for d in decisions_from_votes(votes)] == [(5, "none")]
+
+
+# ── 跨列框 parts（spec 11，2026-12-21 方案 A）────────────────────────────────
+
+PCHAR = {"book_id": "988mhdsvsz", "volume": 3, "pages": [{"page": 27, "columns": [
+    {"col": 7, "cells": [{"a": "27:7:1a", "c": "左", "u": 1}, {"a": "27:7:2a", "c": "傳", "u": 2}, {"a": "27:7:3a", "c": "字", "u": 3}]},
+    {"col": 8, "cells": [{"a": "27:8:1a", "c": "成", "u": 4}, {"a": "27:8:2a", "c": "十", "u": 5}]}]}]}
+
+
+def test_export_cross_column_frame_makes_one_entry_with_parts():
+    from guji_manager.output.annotation_export import _build_cv
+    frames = {27: [{"kind": "shuming", "group": 0, "col": 7, "cells": ["03:27:7:1a", "03:27:7:2a", "03:27:8:1a"]}]}
+    doc = _build_cv(PCHAR, {27: [{**frames[27][0], "fid": 1}]})
+    assert doc and len(doc["annotations"]) == 1
+    e = doc["annotations"][0]
+    assert (e["text"], e["anchor"], e["u_start"], e["u_end"]) == ("左傳成", {"start": "27:7:1a", "end": "27:7:2a"}, 1, 2)
+    assert e["parts"] == [{"anchor": {"start": "27:8:1a", "end": "27:8:1a"}, "u_start": 4, "u_end": 4}]
+    ok(doc)
+
+
+def test_none_on_a_part_cell_removes_whole_frame():
+    doc = {"$schema": "https://open-guji.org/schema/annotation/v0.1.json", "book_id": "988mhdsvsz", "volume": 3, "annotations": [
+        {"id": "n00001", "type": "frame", "kind": "shuming", "text": "左傳成", "anchor": {"start": "27:7:1a", "end": "27:7:2a"},
+         "u_start": 1, "u_end": 2, "parts": [{"anchor": {"start": "27:8:1a", "end": "27:8:1a"}, "u_start": 4, "u_end": 4}], "source": "cv:frame_detect"}]}
+    out, rep = apply_decisions(doc, PCHAR, [dec(4, kind="none")])
+    assert out is None and rep["removed"] == 1

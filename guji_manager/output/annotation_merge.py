@@ -108,9 +108,17 @@ def apply_decisions(doc: dict | None, char: dict, decisions: list[dict]) -> tupl
         a, b = pos.get(it.get("u_start")), pos.get(it.get("u_end"))
         return (a, b) if a is not None and b is not None and a <= b else None
 
+    def runs(it: dict) -> list[tuple[int, int]]:
+        """条目的各段（首段＋parts，跨列框）在 flat 里的范围。"""
+        out = [r for r in [rng(it)] if r]
+        for q in it.get("parts") or []:
+            a, b = pos.get(q.get("u_start")), pos.get(q.get("u_end"))
+            if a is not None and b is not None and a <= b:
+                out.append((a, b))
+        return out
+
     def covers(it: dict, i0: int, i1: int) -> bool:
-        r = rng(it)
-        return bool(r) and r[0] <= i1 and r[1] >= i0
+        return any(r[0] <= i1 and r[1] >= i0 for r in runs(it))
 
     for d in sorted(decisions, key=lambda x: (x.get("ts") or 0, x["u"])):
         i = pos.get(d["u"])
@@ -159,10 +167,10 @@ def apply_decisions(doc: dict | None, char: dict, decisions: list[dict]) -> tupl
             new["note"] = note
         items.append(new)
         report["applied"] += 1
-    for it in items:                                    # text 跟着 char 现字走
-        r = rng(it)
-        if r:
-            it["text"] = "".join(c["c"] for c in flat[r[0]:r[1] + 1])
+    for it in items:                                    # text 跟着 char 现字走（跨列框：各段按读序拼接）
+        rs = runs(it)
+        if rs:
+            it["text"] = "".join(c["c"] for r in rs for c in flat[r[0]:r[1] + 1])
     order = {id(it): (rng(it) or (10 ** 9, 0)) for it in items}
     items.sort(key=lambda it: order[id(it)])
     if not items:

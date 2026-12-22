@@ -93,6 +93,48 @@
           "note": {
             "type": "string",
             "minLength": 1
+          },
+          "parts": {
+            "type": "array",
+            "minItems": 1,
+            "description": "跨列框的其余各片（按读序）",
+            "items": {
+              "type": "object",
+              "required": [
+                "anchor",
+                "u_start",
+                "u_end"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "type": "object",
+                  "required": [
+                    "start",
+                    "end"
+                  ],
+                  "properties": {
+                    "start": {
+                      "type": "string",
+                      "pattern": "^\\d+:\\d+:-?[1-9]\\d*(?:[ab]{1,2})?(?:\\.[1-9])?$"
+                    },
+                    "end": {
+                      "type": "string",
+                      "pattern": "^\\d+:\\d+:-?[1-9]\\d*(?:[ab]{1,2})?(?:\\.[1-9])?$"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "u_start": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "u_end": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
           }
         },
         "additionalProperties": false,

@@ -845,6 +845,7 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tu
                 cols = json.loads(f.read_text(encoding="utf-8"))["cells"]["columns"]
             except Exception:  # noqa: BLE001
                 continue
+            cover_cols = {col["col"] for col in cols if "cover_tpl" in (col.get("flags") or [])}   # 卷首题列（cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查
             for col in cols:
                 cw = {}
                 for k in col.get("cells", []):
@@ -867,6 +868,8 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tu
             except Exception:  # noqa: BLE001
                 continue
             for c2 in cs:
+                if c2["col"] in cover_cols:
+                    continue
                 for ch in c2.get("chars", []):
                     if ch.get("cell_type", "char") != "char" or ch.get("sub"):
                         continue
