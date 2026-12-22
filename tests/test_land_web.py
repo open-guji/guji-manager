@@ -360,7 +360,7 @@ def test_human_u_follow(tmp_path):
             r("01:9:9:9", 8, "丙", "2026-01-01"),                                           # 现文本字不同
             r("01:5:5:5", 9, "丁", "2026-01-01"),                                           # u 已不在现文本
             r("01:6:6:6", None, "戊", "2026-01-01")]                                        # 没带 u
-    (d / "01.jsonl").write_text("\\n".join(json.dumps(x, ensure_ascii=False) for x in rows), encoding="utf-8")
+    (d / "01.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows), encoding="utf-8")
     doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
         {"a": "3:3:3", "u": 7, "c": "乙"},        # 格号变了（1:1:1 → 3:3:3），u 跟上
         {"a": "9:9:9", "u": 8, "c": "己"}]}]}]}
