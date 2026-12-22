@@ -37,7 +37,7 @@ def ver_key(v: str | None) -> tuple[int, int, int] | None:
 
 #: 补丁线标记表：补丁线 tag → 基点（它是从哪个版本分出来的，不含基点之后的版本）。以后加一行即可（CV0 12-22）。
 #: 补丁线 tag 不当别的版本的对照（它不含主线上更晚的改动）；补丁线自己的对照取基点。
-PATCH_LINES = {"0.12.13": "0.12.3", "0.10.55": "0.10.36"}
+PATCH_LINES = {"0.12.14": "0.12.3", "0.12.13": "0.12.3", "0.10.55": "0.10.36"}
 _PATCH_KEYS = {ver_key(k): ver_key(v) for k, v in PATCH_LINES.items()}
 
 

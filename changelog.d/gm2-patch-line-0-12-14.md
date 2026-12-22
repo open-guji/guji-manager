@@ -1,0 +1,1 @@
+- 评测基线：补丁线表 `PATCH_LINES` 加 cv v0.12.14（三史补丁线，分支 patch/sanshi-registry，不进 main，不当别的版本的对照；基线仍对 0.12.3，CV0 12-22）。
