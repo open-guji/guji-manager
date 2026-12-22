@@ -4,6 +4,21 @@
 
 - PATCH（12-21，KX 康熙字典）：`guji land --text-apply`（swap `do_book`）落文本时，标注层（圈、书名框，`NNN.annotation.json`）按**终稿 char**从本机产物的框重建（人加的条目保留），并同步章条目 `annotation_file`；此前只有首发出章（#2294）带标注，换包落文本不带，要手补。读不到本机产物时不动现有文件。测试 `tests/swap/test_sync_annotation.py`。
 
+## [0.8.68] - 2026-12-22
+
+> 发版说明（GM2）：PATCH。左行单行小注 manager 侧（收轮检查跳过旗标段、uid advance 排除假 a 并记 why、md 写 `<|字>`）＋GM4 人裁 0 条热修等累积片段。
+
+- PATCH（12-22，GM2）：任务库看板（`jobs/board.publish`）写中心库遇 D1 overloaded 时退避重试 3 次（4/8 秒），仍失败不吃节流、下一拍马上再试，worker note 带本进程累计失败次数（`guji job workers` 可统计）；12-22 #30286 单成功后看板整批回滚没有重试。
+- PATCH（12-22，GM2，CV0/CV2）：左行单行小注（夹注列只有左行 b、右半空；cv 列旗 `jiazhu_left_solo`）的 manager 侧准备：①收轮检查 `jiazhu_rates` 带这面旗、右行一格都没有的段不记漏半格（没旗的右行整段丢了照报）；②`guji uid advance` 末尾（stderr）报这次退役（gone）的 u 上还挂着多少人裁、人钉、待审条目（只报不改），`advance` 返回里加 `gone_u`。
+- PATCH（12-22，GM2 审 CV4 near-wenyi）：`feedback.majority.GROUPS` 撤下 4 个可能含通假的新增字对 p:辦辨、p:簿薄、p:嚴巖、p:括栝（古书里互通，不算稳妥异义对；这些对的格仍留待审），其余 22 对保留。
+- PATCH（12-22，GM2）：任务完成通知按现名发：提交人写旧名（A21）时映射到 CV1（`notify.RENAMED`），不再 404 丢通知；新改名在该表加一行。
+- PATCH（12-22，GM2）：执行机自检探测脚本遇到元数据坏的包（`importlib.metadata.version` 返回 None）不再 TypeError 整个打挂（srv-gcp-1 的 /opt/guji-venv 因此一直没自检、没能力串）；自检已过但被 guard 等挡着不领单时，也把能力串报进 worker.runner（cc-C-6 guard 停了、caps 一直空，看上去像没自检）。
+- PATCH（12-22，GM2）：新增 `guji job selfcheck`（**只读**：不清盘、不补装依赖、不下权重；查依赖版本和缺什么、文意 L2 编码器能否加载、盘余对下限、可用内存，没过退出 1），给重新启用的执行机核现状，别信库里旧的能力串。
+- PATCH（12-22，GM3，CV 3c 按需触发配套）：待审卡现算候选 `review/cands_attach` 并刻形伙伴（与 cv 收尾 `glyph_analyzer.cand_src`／`carve` 同口径）：书配置开了 `cand_src` 且 `carve` 非空时，种子＝卡上 3a 候选前 topk＋3c 首位，伙伴 p=None、无 a／c 证据、排最后，`by` 加 `carve=<名>`；3c 一个候选都没有时不并（仍 why=none，推库闸照拒，不让伙伴掩盖权重／向量包故障）。没开 carve 的书行为不变。`_cv` 新登 `glyph_analyzer_mod`／`carve_pairs_table`。已有条目要 `guji pending cands` 重算才出。**指纹变更：无**。
+- PATCH（12-22，GM4）：推库闸 `pending_cands_gate` 更正：空表一律拒推（含 `cands.why`＝none／no_patch／not_triggered），仅叠格无读字照旧例外；提示按 why 说明补法（取代同日放行 no_patch／not_triggered 的口径）。
+- PATCH（12-22，GM4）：现算候选（`audit cands`／`pending cands`／land 自动补）表为空时写 `doc.cands.why`：`none`（算过没候选）、`no_patch`（无字块图）；空表不挡网站退回旧字段，推库闸仍视为没候选；真候选来了补上空表（CV3 按需 3c 对口）。
+- PATCH（12-22，GM4）：换包「正文字被删」拦截（`swap.booktext.lost_chars`）按身份账 lineage 的 `why=jiazhu_left_solo` 豁免左行单行小注列退役的假 a（新增 `Ledger.retired_why()`；对照表按 u 出的「删」行带 `u`）。写 why 由 uid advance 另做。cv 方案 A 前置。
+
 ## [0.8.46] - 2026-12-21
 
 > 发版说明（GM2）：PATCH，无代码改动，只补版本号。v0.8.45 的 tag 误指到 v0.8.44 的合并提交（9a441f8f），作废；0.8.45 的内容（guji bench merge、jobs --cv 认短提交）在 main 里，以 v0.8.46 tag 为准。
@@ -17,8 +32,6 @@
 ## [0.8.41] - 2026-12-20
 
 > 发版说明（GM2）：PATCH。执行机领单前清盘更积极（门槛 10G，第二轮清 2 天没用的书仓检出）。
-## [未发版]
-
 ## [0.8.67] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。按需 3c 配合（cv 新步 glyph_candidate_late／glyph_final，manager 先于 cv 发；带按需 3c 的 cv 要求 manager ≥ 0.8.67）；并带 guji job selfcheck。

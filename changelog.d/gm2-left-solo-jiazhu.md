@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2，CV0/CV2）：左行单行小注（夹注列只有左行 b、右半空；cv 列旗 `jiazhu_left_solo`）的 manager 侧准备：①收轮检查 `jiazhu_rates` 带这面旗、右行一格都没有的段不记漏半格（没旗的右行整段丢了照报）；②`guji uid advance` 末尾（stderr）报这次退役（gone）的 u 上还挂着多少人裁、人钉、待审条目（只报不改），`advance` 返回里加 `gone_u`。
