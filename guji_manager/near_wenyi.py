@@ -354,12 +354,12 @@ def cmd_sample(a) -> int:
             c = ctx[r["k"]] if isinstance(r.get("k"), int) and r["k"] < len(ctx) else {}
             ch = r["major"] or r["ai"]
             f.write(f"{r['cell']}\t放{ch}（候选{r['cand']}）\t\t{(c.get('L') or '')[-14:]}【{ch}】{(c.get('R') or '')[:14]}\n")
-    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {d}/sample.tsv；第 3 列填 对／错（由 CV3 读字模型＋人看图记录核，不用 AI 看图；第 4 列是上下文，细笔画对以文意为准），0 错才能 --apply")
+    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {d}/sample.tsv；第 3 列只能由用户点完后照抄（sample 页回收），AI 不填；填 对／错，并在头行下加一行 `# 结论来源=用户点 <页链接>`；第 4 列是上下文，细笔画对以文意为准，0 错才能 --apply")
     return 0
 
 
 def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
-    """`--apply` 前的抽样闸：sample.tsv 在、头行 sha1 与 gate 一致、抽满 min(30, 池) 格（池子不足 30 格须全看，池为 0 不真写）、每格结论都填了、没有一个错。返回不过的原因，过了返回 None。"""
+    """`--apply` 前的抽样闸：sample.tsv 在、头行 sha1 与 gate 一致、有「结论来源=用户点」行（AI 填的结论不能过闸）、抽满 min(30, 池) 格（池子不足 30 格须全看，池为 0 不真写）、每格结论都填了、没有一个错。返回不过的原因，过了返回 None。"""
     sp = d / "sample.tsv"
     if not sp.exists():
         return "没有 sample.tsv，先 `near-wenyi sample`"
@@ -368,7 +368,9 @@ def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
         return "sample.tsv 缺头行 `# gate.json sha1=…`"
     if lines[0].split("=", 1)[1].strip() != _sha1(gp):
         return "sample.tsv 抽的不是现在这份 gate.json（sha1 不符），重新 sample"
-    body = [x.split("\t") for x in lines[1:]]
+    if not any(x.startswith("# 结论来源=用户点") for x in lines[1:3]):
+        return "sample.tsv 缺第二行 `# 结论来源=用户点 <页链接>`：首次真写的抽样结论必须是用户点的，AI 填的不算（GM3／总管 12-22 对齐口径）"
+    body = [x.split("\t") for x in lines[1:] if not x.startswith("#")]
     if pool_n <= 0:
         return "放行／多数票池为 0 格，没有可写的格：不真写，回报 GM3"
     need = min(30, pool_n)                      # 池子不足 30 格须全看（GM3 12-22：史記 19 格全看即满足）

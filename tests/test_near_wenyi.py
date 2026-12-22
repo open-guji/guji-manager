@@ -78,11 +78,11 @@ def test_spent_so_far_required_and_budget(tmp_path):
     assert 20 + 8000 * N.USD_PER_CELL > N.BUDGET_USD
 
 
-def _sample(tmp_path, rows, verdicts, sha=None):
+def _sample(tmp_path, rows, verdicts, sha=None, src="用户点 页链接"):
     gp = tmp_path / "gate.json"
     gp.write_text(json.dumps(rows), encoding="utf-8")
     sha = sha or N._sha1(gp)
-    (tmp_path / "sample.tsv").write_text(f"# gate.json sha1={sha}\n" + "".join(f"{r['cell']}\t放夫\t{v}\n" for r, v in zip(rows, verdicts)), encoding="utf-8")
+    (tmp_path / "sample.tsv").write_text(f"# gate.json sha1={sha}\n" + (f"# 结论来源={src}\n" if src else "") + "".join(f"{r['cell']}\t放夫\t{v}\n" for r, v in zip(rows, verdicts)), encoding="utf-8")
     return gp
 
 
@@ -99,6 +99,8 @@ def test_check_sample_gate(tmp_path):
     gp = _sample(tmp_path, rows[:2], ["对", "对"])
     assert "只抽了" in N.check_sample(tmp_path, gp, 3)
     assert "池子不足 30" in N.check_sample(tmp_path, gp, 3)       # 池 3 格＜30：须全看，少一格不过
+    gp = _sample(tmp_path, rows, ["对", "对", "对"], src="")
+    assert "用户点" in N.check_sample(tmp_path, gp, 3)            # 没有「结论来源=用户点」：AI 填的不算
     gp = _sample(tmp_path, [], [])
     assert "池为 0" in N.check_sample(tmp_path, gp, 0)            # 池子为 0 不真写
 
