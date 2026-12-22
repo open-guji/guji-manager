@@ -26,6 +26,8 @@ def test_shape_group_exempt():
 
 
 def test_majority_build_event_canon():
+    import pytest
+    pytest.importorskip("open_guji_cv")
     from guji_manager.feedback.majority import build_event
     row = {"book": "035", "u": 1, "cell": "035:1:1:1", "group": "x"}
     e = build_event(row, "侶", {"侶": 3}, batch="b", seq=1, source_rev=None, release=True, norm=N)
@@ -36,6 +38,8 @@ def test_majority_build_event_canon():
 
 def test_collect_ai_ruling_chars_canon(monkeypatch):
     import guji_manager.collect as C
+    import guji_manager.codepoint_canon as K
+    monkeypatch.setattr(K, "_cv_shape_exempt", no)
     monkeypatch.setattr(C, "_ai_ruling_chars_raw", lambda *a, **k: ({"1:1:1": ("侶", "AI文意/g"), "1:1:2": ("簡", "x")}, ["n"]))
     out, notes = C.ai_ruling_chars("r", "035", norm=N)
     assert out["1:1:1"] == ("侣", "AI文意/g") and out["1:1:2"] == ("簡", "x") and notes == ["n"]
@@ -57,3 +61,26 @@ def test_real_cv_shape_groups():
     assert canon_release("變", n) == "變"          # bian 拆判组：豁免
     assert canon_release("侶", n) == "侣"          # 不在拆判组：归一
     assert canon_release("宮", n) == "宫"          # guan 同族：不算拆判，归一
+
+
+def test_real_cv_hold_hou():
+    import pytest
+    pytest.importorskip("open_guji_cv.groups.registry")
+    n = CharNorm({"候": "𠋫", "侶": "侣"})
+    assert canon_release("候", n) == "候"         # 暂不归一清单（候→𠋫 在 cv 也不在 SHAPE_GROUPS，靠清单）
+
+
+def test_no_cv_raises(monkeypatch):
+    import builtins, pytest
+    from guji_manager.codepoint_canon import CanonUnavailable
+    real = builtins.__import__
+
+    def fake(name, *a, **k):
+        if name.startswith("open_guji_cv"):
+            raise ImportError("no cv")
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", fake)
+    with pytest.raises(CanonUnavailable):
+        canon_release("侶", CharNorm({"侶": "侣"}))
+    assert canon_release("侶", CharNorm({"侶": "侣"}), level="human") == "侶"    # 人裁不进豁免判定
+    assert canon_release("簡", CharNorm({"侶": "侣"})) == "簡"                  # 表外不进
