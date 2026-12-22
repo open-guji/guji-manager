@@ -129,3 +129,78 @@ def test_sync_workspace_reads_aliases_from_books_yaml(tmp_path):
     s.save()
     conn = _Conn([("evt9", 4504, "2026-09-20T00:00:00Z", "confirm", "user", "H-y", "human", "bxgb:16:16:3", "cell", "confirm", None, "human")])
     assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 1
+
+
+def test_recheck_old_vote_replayed_later_does_not_close():
+    """旧票事后补落：事件 ts（写入）晚于复审重挂，但原始点票时间早于重挂 → 不关（史記 38 u26833，GM4 12-22）。"""
+    it = _it("r", 9, "5:1:1", recheck=True, at="2026-12-22T11:20:00Z")
+    old = {**_ev("replay", 9, "46:5:1:1", "2026-12-22T12:20:43Z"), "voted_ts": "2026-12-05T01:41:22Z"}
+    assert S.plan([it], [old]) == []
+    new = {**_ev("fresh", 9, "46:5:1:1", "2026-12-22T12:20:43Z"), "voted_ts": "2026-12-22T12:00:00Z"}
+    assert S.plan([it], [new])[0]["event"]["id"] == "fresh"
+
+
+def test_stamp_voted_uses_latest_ballot_not_after_event():
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, u, level, extra)")
+    ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)   # noqa: E731
+    for iso in ("2026-12-05T01:41:22Z", "2026-12-23T00:00:00Z"):
+        c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": ms(iso), "vol": "038"}}),))
+    evs = [{"id": "e", "u": 9, "key": "38:5:1:1", "ts": "2026-12-22T12:20:43Z", "voter": "K"},
+           {"id": "f", "u": 9, "key": "38:5:1:1", "ts": "2026-12-22T12:20:43Z", "voter": "Z"}]
+    S._stamp_voted(c, "w", evs)
+    assert evs[0]["voted_ts"] == "2026-12-05T01:41:22Z" and "voted_ts" not in evs[1]
+
+
+def test_recheck_kept_open_when_original_ballot_not_found_and_counted():
+    it = _it("r", 9, "5:1:1", recheck=True, at="2026-12-22T11:20:00Z")
+    st = {}
+    ev = {**_ev("web", 9, "046:5:1:1", "2026-12-22T12:20:43Z"), "voter": "K"}          # 有投票人、没找到原始读者票：不能证明是新票
+    assert S.plan([it], [ev], stats=st) == [] and st["no_ballot_kept"] == 1
+    assert S.plan([_it("r2", 9, "5:1:1", recheck=False)], [ev])                          # 非复审单照关
+
+
+def test_stamp_voted_ignores_volume_spelling_038_vs_38():
+    """配票按 (u, 投票人)，册号写法（读者票 038／落字行 38）不参与比较；key 里的册段只在 key_is_cell 里归一。"""
+    assert S.key_is_cell("38:113:6:8", "038", "113:6:8") and S.key_is_cell("038:113:6:8", "38", "113:6:8")
+
+
+def test_stamp_voted_same_u_different_volume_not_matched():
+    """同 u 不同册（汉书 01 与 25 册都有 u11927）：别册的票不能配上；038 对 38 要配上。"""
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, u, level, extra)")
+    c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": 1796434882787, "vol": "025"}}),))
+    c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": 1796434882787, "vol": "038"}}),))
+    evs = [{"id": "a", "u": 9, "key": "01:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"},     # 01 册没有这张票
+           {"id": "b", "u": 9, "key": "vol38:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"},  # 038 对 vol38
+           {"id": "c", "u": 9, "key": "25:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"}]
+    S._stamp_voted(c, "w", evs)
+    assert "voted_ts" not in evs[0] and "voted_ts" in evs[1] and "voted_ts" in evs[2]
+
+
+def test_load_events_jiazhu_ai_paused_not_settle(monkeypatch, tmp_path):
+    """夹注格（a/b）AI 放行暂停期间不算落定（WYG 12-22：后汉书 123 张被 AI 文意放行误关）；人裁／非夹注格照常；开关关了恢复。"""
+    from guji_manager import ai_hold
+    flag = tmp_path / "flag.txt"
+    flag.write_text("on\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_J", flag)
+    rows = [("ai_ab", 1, "t", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:4a", "cell", "confirm", None, "ai"),
+            ("ai_plain", 2, "t", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:5", "cell", "confirm", None, "ai"),
+            ("human_ab", 3, "t", "confirm", "user", "H-x", "human", "46:1:1:6b", "cell", "confirm", None, "human"),
+            ("click_ab", 4, "t", "confirm", "user", "SJ-ai2", "human", "46:1:1:7a", "cell", "confirm", None, "human")]
+    assert {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3, 4])} == {"ai_plain", "human_ab", "click_ab"}
+    flag.write_text("off\n", encoding="utf-8")
+    assert {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3, 4])} == {"ai_ab", "ai_plain", "human_ab", "click_ab"}
+
+
+def test_jiazhu_switch_default_paused_and_shared(monkeypatch, tmp_path):
+    from guji_manager import ai_hold
+    monkeypatch.setattr(ai_hold, "_J", tmp_path / "none.txt")
+    assert ai_hold.jiazhu_ai_paused() is True                       # 没文件＝暂停（同原先写死的行为）
+    f = tmp_path / "j.txt"
+    f.write_text("# x\n解除\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_J", f)
+    assert ai_hold.jiazhu_ai_paused() is False
+    assert ai_hold.is_jiazhu_key("1:2:3:4a") and not ai_hold.is_jiazhu_key("1:2:3:4")

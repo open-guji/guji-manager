@@ -31,6 +31,28 @@ def held(ws: str, batch: str | None, level: str | None = "ai") -> str | None:
     return None
 
 
+_J = _F.with_name("夹注格AI暂停.txt")
+
+
+def jiazhu_ai_paused() -> bool:
+    """夹注格（a/b）的 AI 级放行是否暂停（GM3 12-22：空上下文下三票照样放行，等 GM3 通知解除）。**缺省暂停**；
+    ``tools/dianjiao/ai_hold/夹注格AI暂停.txt`` 里有一行 ``off``（或 ``解除``）就恢复。land-web 落字、pending-settle 对账关卡
+    都问这一个函数，GM3 解除时只改这个文件。人裁／读者票不受影响。"""
+    try:
+        for ln in _J.read_text(encoding="utf-8").splitlines():
+            t = ln.strip().lower()
+            if t and not t.startswith("#"):
+                return t not in ("off", "解除")
+    except OSError:
+        pass
+    return True
+
+
+def is_jiazhu_key(key) -> bool:
+    import re
+    return bool(re.search(r"[ab]$", str(key or "")))
+
+
 _R = _F.with_name("撤放行格.tsv")
 
 

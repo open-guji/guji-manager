@@ -64,6 +64,13 @@ class ConsumeResult:
     superseded: int = 0        # glyphdb_admit：库里这一格已是更晚的人裁，旧票不再覆盖（非错误）
     withdrawn: int = 0         # glyphdb_admit：更晚的人裁判切坏／非字／破损，撤掉库里旧的人裁刻例
     borrowed_clash: int = 0    # glyphdb_admit／回库重放：格号与借来的别书刻例同号（如两书都有 01 册），不取图、不进库（GM2 11-28）
+    ai_auto: int = 0           # glyphdb_admit：level=ai 的裁决按 provenance=auto 进库（GM2 12-22，脉经「十」记成「干」那类）
+    ai_skip_human: int = 0     # 其中被拦下的：库里这格已有人裁刻例，AI 级不覆盖（也计入 skipped）
+    no_level: int = 0          # 事件 payload 没写 level、靠批次表认成 human 的（照人裁进库，单列计数不静默）
+    table_hold: int = 0        # glyphdb_admit：表格格（col≥100000）人裁挂起，不进字形库（书文照常落；事件原样在库，要补入库时重放）
+    table_hold_keys: list[str] = None   # type: ignore[assignment]
+    alt_cut: int = 0           # glyphdb_admit：临时闸（GM2 12-22）——备选切法的列，裁决不进字形库（照常落书文），计数
+    alt_cut_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键（清单）
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
@@ -73,6 +80,10 @@ class ConsumeResult:
     def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
+        if self.table_hold_keys is None:
+            self.table_hold_keys = []
+        if self.alt_cut_keys is None:
+            self.alt_cut_keys = []
         if self.frame_heavy_keys is None:
             self.frame_heavy_keys = []
         if self.details is None:
@@ -83,8 +94,10 @@ class ConsumeResult:
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
                 "updated": self.updated, "skipped": self.skipped, "no_lib": self.no_lib,
+                "ai_auto": self.ai_auto, "ai_skip_human": self.ai_skip_human, "no_level": self.no_level,
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
+                "table_hold": self.table_hold, "table_hold_keys": self.table_hold_keys, "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
@@ -623,6 +636,63 @@ def _frame_heavy(db, shape: str, img, on: bool) -> str | None:
     return lib_frame_heavy(img, [r for r in refs if r is not None])
 
 
+def stamp_alt_cols(sha) -> set[int] | None:
+    """页状态戳 `<切分sha>[@alt<列,…>]+<字块sha>` → 判字当时改用备选切法的列集；不是戳／没有 @alt 部分 → 空集；认不出 → None。"""
+    if not isinstance(sha, str) or not sha.strip():
+        return None
+    m = re.search(r"@alt([\d,]*)", sha)
+    if not m:
+        return set()
+    try:
+        return {int(x) for x in m.group(1).split(",") if x}
+    except ValueError:
+        return None
+
+
+def _alt_skip(e: Event, book: str, page: int, col: int, ckey: str, rkey: str) -> str | None:
+    """这一格要不要因备选切法跳过入库：要 → 原因串；不要 → None。主切法列（现在和判字当时都是主切法）逐位不变。"""
+    if not _alt_gate_on():
+        return None
+    now_alt = rkey != ckey
+    a = e.target.anchor
+    stamp_cols = stamp_alt_cols(a.get("page_sha") if isinstance(a, dict) else None)
+    if stamp_cols is None:                      # 没戳（旧裁定；cells_sha 步内无 @alt 后缀不算数）
+        return "无页状态戳、本列现用备选切法，还原不了当时的图" if now_alt else None
+    if (col in stamp_cols) != now_alt:
+        return f"判字当时第 {col} 列{'用备选' if col in stamp_cols else '用主切法'}、现在{'用备选' if now_alt else '用主切法'}，当时的图取不到"
+    return None
+
+
+def stamp_cells_sha(sha) -> str | None:
+    """页状态戳里的 Step3 切分 sha（去掉 @alt 后缀与「+字块sha」）；不是戳 → None。"""
+    if not isinstance(sha, str) or not sha.strip():
+        return None
+    return re.split(r"@alt|\+", sha, 1)[0] or None
+
+
+def _cells_drift(e: Event, book: str, page: int, bound: bool) -> str | None:
+    """判字后整页切分换了版（戳里的切分 sha ≠ 现行）而这条裁决又没有按 u／绑定对回现行格 → 按格号取图会取到别格，不进库。
+    切分 sha 是整页的：换了版不等于这一格变了，所以**有可用绑定（按 u 对回现行格、框与图对得上）的照常入库**；无戳的旧裁定无从比对，不在此判。"""
+    a = e.target.anchor
+    old = stamp_cells_sha(a.get("page_sha") if isinstance(a, dict) else None)
+    if old is None or bound:
+        return None
+    try:
+        from .._cv import ProductStore, page_state
+        now = page_state(book, page, ProductStore())[0]
+    except Exception:
+        return None
+    now = stamp_cells_sha(now)
+    if now and now != old:
+        return "判字后整页切分已换版、无按 u 对回现行格的绑定，按格号取图会取到别格"
+    return None
+
+
+def _alt_gate_on() -> bool:
+    """临时闸开关：默认开；GUJI_GLYPH_ALT_GATE=0 关（只给正式修法的只读干跑用）。"""
+    return os.environ.get("GUJI_GLYPH_ALT_GATE", "1") != "0"
+
+
 def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                   withdraws=(), ts_of=lambda _i: None, frame_on: bool | None = None) -> ConsumeResult:
     """`glyphdb_admit` 的逐条进库（拆出来只为外面能包一层 `_OCC_BOOKS`）。按人裁时间顺序处理，同一格以最后一票为准。"""
@@ -687,8 +757,27 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.errors.append(f"{e.target.key}: 键解析不了（{exc}）")
             res.skipped += 1
             continue
+        from ..table_cols import is_table_col
+        if is_table_col(int(col)):
+            # 表格格（col≥100000）人裁先不进字形库（CV4/GM2 12-22）：表格格的字形库用法没定（线残段、一两笔字易错配），
+            # 人裁照常落书文、事件原样留在库里，定了出路后重放（glyph-db rebuild／重消费）即可补入库
+            res.table_hold += 1
+            res.no_lib += 1
+            res.table_hold_keys.append(e.target.key)
+            continue
         from .._cv import resolve_patch_key
-        path = cache.get(book, "char_patch", resolve_patch_key(book, ckey))   # alt_cut 换列
+        rkey = resolve_patch_key(book, ckey)
+        skip = _alt_skip(e, book, int(pg), int(col), ckey, rkey) or _cells_drift(
+            e, book, int(pg), _has_binding(e, book, bind_of, bind_memo))
+        if skip:
+            # 备选切法列取图（GM2 12-22，CV0）：用户判字时看的那份切法，不一定是现行产物这份，按现行键取图会错配
+            # （「第」的刻例图是「虚」）。裁决带页状态戳（anchor.page_sha，含 @alt 列）→ 判字当时这一列用的切法与现在一致才取图；
+            # 不一致、或没戳的旧裁定且这列现用备选 → 还原不了当时的图，不进字形库（书文照常落），计数列清单，不猜。
+            res.alt_cut += 1
+            res.no_lib += 1
+            res.alt_cut_keys.append(f"{e.target.key}（{skip}）")
+            continue
+        path = cache.get(book, "char_patch", rkey)   # alt_cut 换列
         db_id0 = db_id_for(db, e.target.key)
         if clash_blocks(db, db_id0):
             # 与借来的别书刻例同号（且 cv 不会摘掉借来那份）：库里那张图是别书的，不能拿来当本格，也不能撤／改它（见 borrowed_clash）
@@ -752,6 +841,19 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         if _lib_newer(db, db_id, e, ts_of):
             res.superseded += 1
             continue
+        # 来源按事件 level 写（GM2 12-22，接 CV3 草稿；脉经 v2:6:40:9:14「十」被 AI 看图标成「干」却记成 human 的根因）：
+        # level=ai → provenance=auto（同 glyph_audit 改标路径）；其余（human、会员票、`user`、来源不明）一律仍按 human，不降级。
+        # AI 级不覆盖库里已有的人裁刻例（同字不动、异字不改判），记 ai_skip_human。只管新入库，旧刻例不动。
+        # `counts_as_pin` 已保证 level 非 None；payload 没写 level 靠批次表认成 human 的单列计 no_level。
+        lv = event_level(e)
+        prov = "auto" if lv == "ai" else "human"
+        if prov == "human" and (e.payload or {}).get("level") not in ("human", "ai"):
+            res.no_level += 1
+        if prov == "auto":
+            if prev is not None and str(prev[0] or "").startswith("human"):
+                res.skipped += 1
+                res.ai_skip_human += 1
+                continue
         # 机器播种的刻例只有 exemplars、没有 admissions 行（库里 9 成刻例如此），`prev` 以 admissions 起头看不见它：
         # 人裁改判成别的字时，旧字头下的刻例留着，同一张图同时算两个字的刻例（史記 70 例：史／經、告／竣 等 cov 并列、
         # 上下文 margin = 0，放行全卡住，2026-11-03）。所以另按 exemplars 查一遍字头不同的旧刻例。
@@ -761,7 +863,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # 同字的机器刻例要升成人裁（GUJI-764，2026-11-09）：库里已有 provenance 非 human 的同字记录时，
         # admit_instance 的主键幂等闸会把人裁挡掉（记 skipped），库里仍是 auto。所以同字也撤旧再进；
         # 但这是「升级」不是「撤库」，撤例审计行要删掉，否则后面 glyph_store_sync 把它当成这一格被撤过。
-        upgrade = (prev is not None and not stale and prev[1] == shape and prev[2] == shape
+        upgrade = (prov == "human" and prev is not None and not stale and prev[1] == shape and prev[2] == shape
                    and not str(prev[0] or "").startswith("human"))
         if stale or upgrade or (prev is not None and (prev[2] != shape or prev[1] != shape)):
             from .._cv import evict_instance
@@ -789,14 +891,16 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.updated += 1
         ok = db.admit_instance(
             db_id, shape, cv2.imencode(".png", img)[1].tobytes(),
-            provenance="human", shape=shape,
+            provenance=prov, shape=shape,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
-                      "shape": shape},
+                      "shape": shape, "level": lv},
             page=str(e.target.page or ""), col=int(e.target.col or 0),
             idx=int(e.target.slot or 0))
         if ok:
             res.added += 1
+            if prov == "auto":
+                res.ai_auto += 1
             # v1 来源（四庫 vol01）的同一格在 idx = slot − 1 上，形状对得上才认（2026-09-25：
             # 四庫 177 格两份并存，其中 37 格 v1 标的字是错的）。机器那份撤掉，人裁的不动。
             # v1 重键后没对上现格的留在 `v1:<book>:p:c:idx`，重键前是裸的 `<book>:p:c:idx`；按来源认
@@ -892,6 +996,21 @@ def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
     if row is None:
         return e.target.key
     return usable(row)
+
+
+def _has_binding(e: Event, book: str, bindings_of, memo: dict) -> bool:
+    """这条裁决在现行切分上有可用的绑定行（按 u／指纹对回了现行格）。"""
+    parts = (e.target.key or "").split(":")
+    if len(parts) != 4 or not parts[1].isdigit():
+        return False
+    binds = memo.get((book or parts[0], int(parts[1])))
+    if not binds or binds is NO_BINDINGS:
+        return False
+    row = binds.get(e.id)
+    if row is None:
+        return False
+    from .._cv import bindings_usable as usable
+    return usable(row) is not None
 
 
 def _is_occluded(e: Event, book: str, occluded_of, memo: dict) -> bool:

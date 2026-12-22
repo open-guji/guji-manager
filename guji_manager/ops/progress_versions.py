@@ -121,6 +121,7 @@ def main(argv=None) -> int:
     ap.add_argument("--book"); ap.add_argument("--ws"); ap.add_argument("--book-text")
     ap.add_argument("--out"); ap.add_argument("--write", action="store_true"); ap.add_argument("--backup")
     ap.add_argument("--overwrite", action="store_true"); ap.add_argument("--rollback")
+    ap.add_argument("--cv-only", action="store_true", help="只写 cv_version（text_version 列不动；text_dev 仍不写）")
     a = ap.parse_args(argv)
     if a.rollback:
         rollback(a.rollback)
@@ -128,6 +129,10 @@ def main(argv=None) -> int:
     if not (a.book and a.ws and a.book_text):
         sys.exit("要 --book --ws --book-text")
     rows = plan(a.book, a.ws, a.book_text, overwrite=a.overwrite)
+    if a.cv_only:
+        for r in rows:
+            r["write_tv"] = False
+            r["tv_dev"] = ""      # 不写 text_dev 记号
     cols = ["book", "vol", "cv_name", "cv_now", "cv_new", "pack", "cv_mixed", "tv_now", "tv_new", "tv_dev", "write_cv", "write_tv", "why"]
     text = "\t".join(cols) + "\n" + "\n".join("\t".join(str(r[c]) for c in cols) for r in rows) + "\n"
     if a.out:

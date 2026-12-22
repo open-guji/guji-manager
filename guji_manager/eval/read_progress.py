@@ -44,6 +44,8 @@ def rows(stats: dict, book: str, vol: str) -> list[tuple]:
     `(book, vol, section, key, label, value, unit, value_text, detail, sort)`。"""
     out = []
     for i, ((sec, key), st) in enumerate(sorted(stats.items())):
+        if st.value is None and not st.text:        # 没量到（分母为 0、缺产物）：不写空行，库里就是「没量过」
+            continue
         out.append((book, vol, sec, _key(key), _label(key), st.value, st.unit, st.text or None, st.detail, SECTIONS.get(sec, ("", 100))[1] + i % 10))
     return out
 

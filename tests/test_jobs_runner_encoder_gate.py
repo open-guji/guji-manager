@@ -108,3 +108,22 @@ def test_gate_fetches_shards_then_retries(monkeypatch, tmp_path):
     msgs = []
     assert R._encoder_gate("py", msgs.append, "tok") == "+dir"
     assert calls[1][1:] == ["model", "fetch"] and R._ctx_env == {"GUJI_CTX_ENCODER_DIR": "/shards/siku"}
+
+
+def test_job_env_always_strict_unless_spec_overrides(monkeypatch):
+    """12-22 CV0：开跑一律 GUJI_CV_L2_STRICT=1（不依赖探针），单上 env 可显式关。"""
+    from types import SimpleNamespace
+    monkeypatch.setattr(R, "_ctx_env", {})
+    mk = lambda env: SimpleNamespace(ws=None, prep_override=None, spec={"env": env}, id=1, allow_no_events=False)
+    assert R.Job.env(mk({}))["GUJI_CV_L2_STRICT"] == "1"
+    assert R.Job.env(mk({"GUJI_CV_L2_STRICT": "0"}))["GUJI_CV_L2_STRICT"] == "0"
+
+
+def test_encoder_failure_detection_and_recheck(monkeypatch):
+    assert R._is_encoder_failure("open_guji_cv.groups.ctx_l2.EncoderUnavailable: 文意 L2 编码器不可用（SIKU）")
+    assert R._is_encoder_failure("UnpicklingError: Cannot use weights_only=True with a checkpoint")
+    assert not R._is_encoder_failure("KeyError: 'x'")
+    monkeypatch.setattr(R, "_ml_ok_at", 12345.0)
+    monkeypatch.setattr(R, "_ml_fail", (1.0, "x"))
+    R._forget_ml_ok()
+    assert R._ml_ok_at == 0.0 and R._ml_fail is None

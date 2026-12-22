@@ -30,8 +30,10 @@
   cp-apply   --results DIR [--who 名] [--items items.jsonl]         码位定夺页结果 → codepoints.yaml 片段＋follow_ref＋分开/未定清单
   build glyph_quality --items <分片>/items.jsonl --root <分片> ...   字块质量页；可直接吃 dataset 金标信封（--all-crops 连已标的也上）
   build seg_cut --items 人裁切线候选.jsonl --root <放列图的目录> ...   人裁切线页（小字并成一格，点图画切线）
+  build line_check --items 行.jsonl ...                            按行判页（整列原图画格框，整行对／逐格改字；见 line_check.py）
   build col_check --items 列.jsonl ...                             整列切分抽查页（一页书一屏，点切错的格）
   ab-items   --old <旧产物>/<册> --new <新产物>/<册> --pages-dir D --out-dir O [--flag 前缀]   切分 A/B：只收切法变了的列 → col_check items（框＝新、红线＝旧，见 col_ab.py）
+  linecheck-apply --results DIR --out F                            按行判页结果 → jsonl（每格一条：对/不对(填字)/看不清，带 ws/vol/page/u/bbox_page/rev/sha256）
   colcheck-apply --results DIR --out F                             整列抽查结果 → jsonl（列号、全对/有错/看不出、错格）
   cutcheck-apply --results DIR --out F                             逐格切线结果 → jsonl（格号、全对/有错/看不出、错的切线 top/bottom）
   segcut-apply --results DIR --out F                               人裁切线结果 → jsonl（格号、结论、列图/页图切线坐标）
@@ -116,6 +118,7 @@ def main(argv=None):
     p.add_argument("--shard", help="dataset 金标信封 items.jsonl；给了就回写成同样格式")
     p.add_argument("--why", default="字块质量页（glyph_quality）人点")
     p = sub.add_parser("segcut-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
+    p = sub.add_parser("linecheck-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("colcheck-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("cutcheck-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("ref-check-items"); p.add_argument("--cells", required=True)
@@ -300,6 +303,11 @@ def main(argv=None):
         its = cp.items_from_groups(json.loads(Path(a.groups).read_text(encoding="utf-8")), a.cache)
         _write_jsonl(a.out, its)
         print(f"{len(its)} 组，{sum(len(r['tiles']) for g in its for r in g['rows'].values())} 格图 → {a.out}")
+    elif a.cmd == "linecheck-apply":
+        from . import line_check as lc
+        rows = lc.label_rows(lc.labels_from_docs(_docs(a.results)))
+        _write_jsonl(a.out, rows)
+        print(f"{len(rows)} 格 → {a.out}")
     elif a.cmd == "colcheck-apply":
         from . import col_check as cc
         rows = cc.label_rows(cc.labels_from_docs(_docs(a.results)))

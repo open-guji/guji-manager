@@ -57,6 +57,25 @@ def page_sha_of(products, cell: str, cache: dict | None = None) -> str | None:
     return sha
 
 
+def stamp_page_sha(events: list[dict], products, *, book: str | None = None) -> tuple[int, int]:
+    """给自拼的人裁事件（``cli_refvotes``／``cli_pick2``）补 ``target.anchor.page_sha``。→ (补了几条, 没补上几条)。
+    ``products`` 是本批用的产物根；None／取不到戳的照旧不带（不报错、不拦人裁）。已有 page_sha 的不动。"""
+    cache: dict = {}
+    done = miss = 0
+    for e in events:
+        anchor = ((e.get("target") or {}).get("anchor"))
+        if not isinstance(anchor, dict) or anchor.get("page_sha"):
+            continue
+        cell = (e.get("target") or {}).get("key") or (e.get("payload") or {}).get("cell")
+        sha = page_sha_of(products, cell, cache) if cell else None
+        if sha:
+            anchor["page_sha"] = sha
+            done += 1
+        else:
+            miss += 1
+    return done, miss
+
+
 def _page_no(f: Path) -> int | None:
     try:
         return int(f.stem.lstrip("p"))

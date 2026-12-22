@@ -20,6 +20,8 @@
   closeout：{id, label, n, rate?, examples?[格号 或 {id, img, note?}…], pre?(放行|留人审|算法再处理)}；img 按 cell_shrink 字框裁
   glyph_quality：{id, book?, char?, end?, ctx?, ref?, crops:[{key, sha, img}]}，或 dataset 金标信封（expected.crops.{off,on}，
              图路径相对 root）；--exclude 里的格号撤整格、sha 撤单块（见 glyph_quality.py）
+  line_check：{id(行号), ws, vol, page, col, img(整列原图 PNG), phrase(整句), page_rev, src_sha256, cells:[{key, box, ref, old?, u|u_why, bbox_page}]}
+             一行一条、整行核对，改字行置前（见 line_check.py）
   col_check：{id(列号), vol, page, col, img(列图 PNG，调用者裁好缩好), cells:[{key, kind?, box:[x0,y0,x1,y1](图像素)}], note?}
   frame_shape：{id(格号 册:页:列:格), vol?, img(字块图 PNG，含框), after?(去框后字块图), note?, src?}（2e 框形态评测集，见 registry）
   cut_check：{id(格号), vol, page, col, img(格图 PNG，上下各带半个邻格), top:y|null, bottom:y|null, kind?, note?}（见 cut_check.py）
@@ -40,6 +42,7 @@ from . import codepoint as cp_mod
 from . import glyph_quality as gq_mod
 from . import seg_cut as sc_mod
 from . import col_check as cc_mod
+from . import line_check as lc_mod
 from . import cut_check as ct_mod
 from . import wenyi as wenyi_mod
 from .registry import PageType, get
@@ -467,6 +470,10 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         its = [dict(r, img=embed(r["img"])) for r in cc_mod.normalize(items, root)]
         data = {"book": book, "items": its, "hint": hint}
         stat = {"items": len(its), "pages": len({r["screen"] for r in its})}
+    elif page_type == "line_check":
+        its = [dict(r, img=embed(r["img"])) for r in lc_mod.normalize(items, root)]
+        data = {"book": book, "items": its, "hint": hint}
+        stat = {"items": len(its), "pages": 1, "cells": sum(len(r["cells"]) for r in its), "changed_cells": sum(r["n_changed"] for r in its)}
     elif page_type == "cut_check":
         its = [dict(r, img=embed(r["img"])) for r in ct_mod.normalize(items, root)]
         data = {"book": book, "items": its, "hint": hint, "th": box}

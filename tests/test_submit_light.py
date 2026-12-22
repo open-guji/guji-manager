@@ -228,7 +228,8 @@ def test_run_one_detach_and_wait(monkeypatch, tmp_path):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     g = bin_ / "guji"
-    g.write_text('#!/bin/sh\necho "领到 #77"\nsleep ${FAKE_SLEEP:-2}\necho "#77 → done"\n')
+    gate = tmp_path / "go"      # 脚本等这个文件出现才收工：不靠 sleep 时长（CI 慢时 2 秒会在 _run_one_wait 之前就跑完，偶发拿到 0 而不是 10）
+    g.write_text(f'#!/bin/sh\necho "领到 #77"\nwhile [ ! -f {gate} ]; do sleep 0.05; done\necho "#77 → done"\n')
     g.chmod(g.stat().st_mode | stat.S_IEXEC)
     # 不再依赖 PATH 里的 guji：后台进程用 sys.executable -m guji_manager.jobs 起，这里用假解释器代替
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
@@ -241,8 +242,9 @@ def test_run_one_detach_and_wait(monkeypatch, tmp_path):
     monkeypatch.setattr(S, "DB", FakeDB)
     assert cli._run_one_wait(77, 0.1) == 11                       # 还没起过
     assert cli._run_one_detach(77, "tok") == 0
-    assert cli._run_one_wait(77, 0.02) == 10                      # 1 秒到时，脚本还在 sleep
-    assert cli._run_one_wait(77, 0.5) == 0                        # 跑完，单 succeeded
+    assert cli._run_one_wait(77, 0.02) == 10                      # 1 秒到时，脚本还在等门文件
+    gate.write_text("x")
+    assert cli._run_one_wait(77, 0.5) == 0                        # 放行后跑完，单 succeeded
     g.write_text('#!/bin/sh\necho "#9 没领到：同册互斥"\nexit 3\n')
     assert cli._run_one_detach(9, None) == 3                      # 很快以 3 退出：detach 直接带回原因
     assert cli._run_one_wait(9, 0.5) == 3
@@ -516,3 +518,51 @@ def test_unresolvable_cv_fails_closed():
         finally:
             SL._cv_tag = orig
         assert p and "解不出" in p[0]
+
+
+# ── 无 geom 整列钉（12-22 #30596／#30605）─────────────────────────────────────
+
+def _pin(book, page, col, geom=True, status="active"):
+    r = {"status": status, "anchor": {"book": book, "page": page, "col": col}, "input": {"column_basis": {}}}
+    if geom:
+        r["input"]["column_basis"]["geom"] = {"w": 1}
+    return r
+
+
+def _spec(**kw):
+    return {"kind": "rerun", "book": "01", "steps": {"from": "column_warp", "to": None}, "pages": "all", **kw}
+
+
+def test_nogeom_blocks_when_row_segment_in_range():
+    from guji_manager.jobs import submit_light as SL
+    rows = [_pin("01", 44, 6, geom=False), _pin("01", 2, 1), _pin("02", 5, 1, geom=False), _pin("01", 9, 2, geom=False, status="void")]
+    p, n = SL.check(_spec(), cv_tag="v0.12.12", stage="todo", n_all=10, n_human=0, n_new_decisions=0, manual_cells=rows)
+    assert len(p) == 1 and "01:44:6" in p[0] and "02:5" not in p[0]
+
+
+def test_nogeom_numeric_vol_and_pages_filter():
+    from guji_manager.jobs import submit_light as SL
+    rows = [_pin("1", 47, 6, geom=False), _pin("1", 13, 2, geom=False)]
+    s = _spec(book="1", pages="40-50")
+    assert "1:47:6" in SL.nogeom_check(s, "v0.12.12", rows) and "1:13:2" not in SL.nogeom_check(s, "v0.12.12", rows)
+
+
+def test_nogeom_allow_waive_and_range_skip():
+    from guji_manager.jobs import submit_light as SL
+    rows = [_pin("01", 44, 6, geom=False)]
+    assert SL.nogeom_check(_spec(params={"row_segment": {"manual_nogeom": "allow"}}), "v0.12.12", rows) is None
+    assert SL.nogeom_check(_spec(book_overrides={"row_segment": {"manual_nogeom": "allow"}}), "v0.12.12", rows) is None
+    assert SL.nogeom_check(_spec(), "v0.12.12", rows, waive="已补 geom") is None
+    assert SL.nogeom_check(_spec(steps={"from": "glyph_match", "to": None}), "v0.12.12", rows) is None   # 起跑在 row_segment 之后
+    assert SL.nogeom_check(_spec(), "v0.10.5", rows) is None                                                # 旧 cv 不拒切
+    assert SL.nogeom_check({**_spec(), "kind": "bench"}, "v0.12.12", rows) is None
+
+
+def test_nogeom_unknown_central_not_block():
+    from guji_manager.jobs import submit_light as SL
+    SL._central_manual_cells, old = (lambda spec: None), SL._central_manual_cells
+    try:
+        p, n = SL.check(_spec(), cv_tag="v0.12.12", stage="todo", n_all=10, n_human=0, n_new_decisions=0)
+    finally:
+        SL._central_manual_cells = old
+    assert not p and not any("整列钉" in x for x in n)

@@ -42,12 +42,17 @@ def _db(op: str, book: str, ws: str, env: dict) -> tuple[bool, str]:
 
 
 def sync(book: str, label: str | None = None, ws: str | None = None, *, products: str | Path | None = None,
-         src: str = "sync", push: bool = True, reconfirm: bool = False) -> dict:
+         src: str = "sync", push: bool = True, reconfirm: bool = False, allow_retire: bool = False) -> dict:
     """把这册 main 包（``label``，缺省现行 main）的切分入账并推中心库；标 main 钩子、执行机开跑前、定时自检共用。
 
     ``products`` 给了就用那份产物（执行机刚铺的底），否则取回 ``label`` 包到临时目录。返回
     ``{"status": disabled|pull_failed|entered|synced|unchanged|push_failed, "entered": 页数, "label": …}``；出错照抛。
-    ``reconfirm``：包已对过账也再记一笔带时间的「已对过」（见 ``mark_synced``）。"""
+    ``reconfirm``：包已对过账也再记一笔带时间的「已对过」（见 ``mark_synced``）。
+
+    **旧包不许盖新账（12-22 康熙 03）**：入账前先干跑一遍，这份包要让账里**已有的号**合并（into）或消失（gone），、把某页退回账里早入过的旧切分（cells_sha 早有行）、或把账里现行的叠格（格号 .n）并回整格（叠格保护），就一律停下
+    （``status=blocked_retire``，什么都不写不推），带 ``gone_u``／``into_u``／``reverted_pages``／``stack_pages``。多半是拿旧 main 包去盖了较新的切分（康熙 03 的
+    27、35、57、58、61、72、80、81 叠圈页被 nei-pin-1220 包并回单格，u24313 并进 16269）。确实要这样改的，人工核过后
+    ``allow_retire=True``（命令行 ``--allow-retire``，或环境 ``GUJI_UID_SYNC_ALLOW_RETIRE=1``）放行。"""
     if ws:
         os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
     from . import advance, book_enabled, canon_book, enabled, mark_synced
@@ -65,13 +70,26 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     label = label or main_label(book)
     if not label:
         return {"status": "disabled", "entered": 0, "label": None, "msg": "这册没有 main 包"}
+    allow = allow_retire or os.environ.get("GUJI_UID_SYNC_ALLOW_RETIRE") == "1"
+
+    def _run(st):
+        if not allow:
+            dry = advance(book, st, src=src, label=label, dry_run=True)
+            if dry.get("gone_u") or dry.get("into_u") or dry.get("reverted_pages") or dry.get("stack_pages"):
+                return {"blocked": {"status": "blocked_retire", "entered": 0, "label": label,
+                                    "gone_u": dry.get("gone_u") or [], "into_u": dry.get("into_u") or [], "reverted_pages": dry.get("reverted_pages") or [], "stack_pages": dry.get("stack_pages") or [],
+                                    "msg": "这份包会让账里已有的号合并或消失、把某页退回账里早入过的旧切分、或把叠格（.1/.2）并回整格（叠格保护）（旧包盖新账？），没写没推；核过要这样改再加 --allow-retire"}}
+        return advance(book, st, src=src, label=label)
+
     if products:                        # "local"：本机现行产物根（执行机刚铺的底）
         st = ProductStore() if str(products) == "local" else ProductStore(Path(products))
-        r = advance(book, st, src=src, label=label)
+        r = _run(st)
     else:
         with tempfile.TemporaryDirectory(prefix="uid-sync-") as tmp:
             fetch_products(book, Path(tmp), label=label)
-            r = advance(book, ProductStore(Path(tmp)), src=src, label=label)
+            r = _run(ProductStore(Path(tmp)))
+    if "blocked" in r:
+        return r["blocked"]
     # reconfirm（标 main 钩子、自检交的 uidsync 单）：同一个包重标 main 也记一笔，自检才不会一直报缺
     # 有页字块没在现行切分上重跑（stale_shrink）：那几页没入账，不记「已对过」，自检下回还会交单
     status = "entered" if r["entered"] or r.get("alt_views") else ("stale_shrink" if r.get("stale_shrink") else

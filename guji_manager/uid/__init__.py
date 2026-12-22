@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterable
 
@@ -215,6 +216,15 @@ def _known_u(led: Ledger) -> set[int]:
     return out
 
 
+_STACK_KEY = re.compile(r"\.[1-9]$")
+
+
+def _stack_cells_gone(last: dict, cut) -> bool:
+    """账里这页现行行有叠格（格号带 .n），而这份切分里已经没有这些格号（叠格被并回整格）。"""
+    have = {c.id for c in (cut.cells or [])}
+    return any(_STACK_KEY.search(k) and k not in have for k in (last.get("map") or {}))
+
+
 def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, dry_run: bool = False,
             force: bool = False, booktext="auto", src: str = "advance", label: str | None = None) -> dict:
     """切字后入账：现行产物里每页的切分，cells_sha 与该页现行账行不同就入一行。返回统计。
@@ -239,6 +249,9 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     via: Counter = Counter()
     skipped = missing = 0
     stale: list[int] = []
+    reverted: list[int] = []
+    stack_kept: list[int] = []
+    seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
     views = 0
     for pg in todo:
         if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
@@ -259,6 +272,11 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         if cut.stale:
             stale.append(pg)
             continue
+        _last = led.page(pg)
+        if not force and _last and _stack_cells_gone(_last, cut):
+            stack_kept.append(pg)        # 账里现行是叠格（.1/.2），包里是整格：不并回，只提示（12-22 康熙 03）
+        if not force and (pg, cut.cells_sha) in seen_sha:
+            reverted.append(pg)          # 这份切分账里这页早入过、后来又换了新的：现在是在把账退回旧切分（12-22 康熙 03）
         d = enter_page(led, cut, nxt, force=force, src=src)
         if d is None:
             skipped += 1
@@ -273,6 +291,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             d["label"] = label       # 哪个产物包的切分（标 main 钩子／sync 记；自检按它判断 main 包入过没有）
         new.append(d)
         led.lines.append(d)          # 同一页多次出现时后面的按新行对照（内存里）
+        if d.get("cells_sha"):
+            seen_sha.add((int(d["page"]), d["cells_sha"]))
         via.update(d.get("via") or {})
         for v in alt_view_lines(led, store, book, pg, d):
             new.append(v)
@@ -281,8 +301,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
-    from .retired_hang import gone_us
-    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "unchanged": skipped,
+    from .retired_hang import gone_us, into_us
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "alt_views": views, "u_max": nxt.n, "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run}
 

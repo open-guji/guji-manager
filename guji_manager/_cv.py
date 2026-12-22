@@ -18,6 +18,8 @@ from typing import Any
 _FALLBACK: dict[str, tuple[str, str | None]] = {
     "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测（cv 12-21），eval/read_progress 用
     # 读口／数据契约切换登记表（CV0 12-22，cv config/data_cutovers.yaml）：cv 版本→最低 manager，交单预检与执行机准备段读它
+    "strong_simp_mod": ("hanzi.strong_simp", None),               # 强简体候选过滤（CV0 12-22；旧 cv 没有 → ImportError，调用方告警后照旧出候选）
+    "default_feedback_root": ("feedback.events", "default_feedback_root"),
     "daizhige_mod": ("utils.daizhige", None),                   # 殿本语料读取（layout_pins_check 按页钉对账用，CV2 12-22）
     "row_segment_pagemap_mod": ("steps.row_segment_pagemap", None),   # shifted_pin_rows（同上）
     "data_cutovers_min_manager": ("core.data_cutovers", "min_manager"),
@@ -213,6 +215,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "read_view": ("products.alt_view", "read_view"),
     "alt_override": ("products.alt_view", "alt_override"),
     "alt_cols_of": ("products.alt_view", "alt_cols_of"),
+    "is_table_col": ("core.table_cols", "is_table_col"),         # 表格页大列号（旧 cv 没有，manager.table_cols 回退 col≥100000）
     "alt_patch_key": ("products.alt_view", "alt_patch_key"),
     "with_alt_ref": ("products.alt_view", "with_alt_ref"),
     "alt_ids_of": ("products.alt_id", "alt_ids_of"),

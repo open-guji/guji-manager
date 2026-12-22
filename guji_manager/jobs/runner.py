@@ -352,6 +352,9 @@ class Job:
             e["GUJI_CACHE_DIR"] = str(_DOTCACHE / "guji-jobs-cache")
         if getattr(self, "allow_no_events", False):   # 新册中心库无 events 目录：当空事件照跑（12-09，Book 要）
             e["GUJI_ALLOW_NO_EVENTS"] = "1"
+        # 文意 L2 编码器加载不了时一律报错、不悄悄弃权（12-22 CV0：不依赖自检探针的结果——探针过了之后 torch 被升级、cv<0.12.12／0.12.13–14 没有开跑前检查，
+        # 都会静默少一路文意，且弃权后否决放行通道失效、可能误放）。只在真走到 L2 小头判字时才会抛，没配 L2 的书不受影响；单上 env 写 0 可显式关
+        e["GUJI_CV_L2_STRICT"] = "1"
         e.update(_ctx_env)                    # 文意 L2 编码器自检的结果（GUJI_CTX_ENCODER_DIR／GUJI_CV_L2_STRICT），单上 env 在下面可覆盖
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
         e["GUJI_DECISIONS_STRICT"] = "1"      # db pull 拉决定失败按失败算（cli_db._decisions_pull），不许只警告（12-22 #30289）
@@ -388,9 +391,32 @@ class Job:
             raise Cancelled()
         out = "".join(buf)
         if code not in ok:
+            self._fail_tail(argv, code, buf)
             raise StageError(outcome, f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}：{_why(buf)}",
                              code)
         return out
+
+    def _fail_tail(self, argv: list[str], code: int, buf: list[str]) -> None:
+        """命令失败时把输出尾部（最后 20 行非空）和退出信号记进单子事件（12-22 #30599 OOM 只剩一行「返回码 1」，查不出）。
+        负的退出码＝被信号杀（-9＝SIGKILL，OOM 常见）；128+N 也提示。完整日志仍只在执行方机器上。"""
+        try:
+            import signal as _sig
+            sig = -code if code < 0 else (code - 128 if 128 < code < 160 else None)
+            name = _sig.Signals(sig).name if sig else None
+            tail = [ln.rstrip() for ln in buf if ln.strip()][-20:]
+            head = f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}" + (f"（被信号 {name} 杀，常见是内存不够）" if name else "")
+            res = _resources()
+            self.ev(head + f"；资源 {res}；输出尾 20 行：\n" + redact("\n".join(tail))[-3500:], level="warn")
+        except Exception:  # noqa: BLE001 —— 记不上不碍失败流程
+            pass
+
+    def _tail_event(self, title: str, text: str, n: int = 40) -> None:
+        try:
+            tail = [ln.rstrip() for ln in (text or "").splitlines() if ln.strip()][-n:]
+            if tail:
+                self.ev(f"{title}（共 {len(tail)} 行）：\n" + redact("\n".join(tail))[-4000:], level="warn")
+        except Exception:  # noqa: BLE001
+            pass
 
     def guji(self, *args: str, **kw) -> str:
         return self.sh([str(VENV / "bin" / "guji"), *args], **kw)
@@ -603,6 +629,7 @@ class Job:
         ver = subprocess.run([str(VENV / "bin" / "python"), "-c",
                               "from open_guji_cv.core.cv_version import describe;print(describe()[0] or '')"],
                              capture_output=True, text=True, env=self.env(), cwd=str(self.dir)).stdout.strip()
+        self.cv_ver = ver
         self.ev(f"cv {head[:12]}（{ver or '版本未知'}）", data={"commit": head, "version": ver})
 
     def base(self) -> None:
@@ -641,10 +668,13 @@ class Job:
 
     def uid_sync(self, strict: bool = False) -> None:
         """刚铺的底是 main 包：这册字格身份账要是没入过这份切分，就入账并推中心库（标 main 钩子会漏，11-25）。
-        rerun／ab 里失败只记一笔、不挡；uidsync 单（``strict``）失败即单失败。"""
+        rerun／ab 里失败只记一笔、不挡，**只入本机账、不推中心库**；uidsync 单（``strict``）失败即单失败，入账后推库。"""
         label = self.spec["base"] if self.spec["base"] != "main" else None
         args = (["uid", "sync", self.spec["book"], "-w", self.ws or "", "--local"] + (["--label", label] if label else [])
-                + (["--reconfirm"] if strict else []))      # uidsync 单：包已对过也记一笔，自检才不重复交单
+                + (["--reconfirm"] if strict else [])       # uidsync 单：包已对过也记一笔，自检才不重复交单
+                # 试验单（rerun／ab）只在本机对账、不拉不推中心库：中心账只由标 main、uidsync 单、人工 advance 写
+                # （12-22 康熙 03：A20 的对照单 base=main，用旧 main 包把 KX 补好的 8 页盖回去）
+                + ([] if strict else ["--no-push"]))
         try:
             out = self.guji(*args, write=True)
         except StageError as e:
@@ -1013,6 +1043,41 @@ class Job:
         raise StageError("failed", f"本机决定文件人裁 {n} 条、中心库 {central} 条（{book}）：db pull 没把决定拉全，"
                                    f"已整刷一次，退回重排（重排会重做准备段）", env=True)
 
+    def gate_no_geom(self) -> None:
+        """准备段之后、铺底包之前：按单子的页范围核「缺 geom 的整列钉」，有就马上失败，不白跑前面各步（12-22 #30712：脉经 p47 两条钉
+        没 geom，旧版 manager 交单没预检）。判据同交单预检 ``submit_light.nogeom_check``；带 manual_nogeom: allow／waivers.no_geom 的放行；
+        检查自己出错（读不到钉文件、问不到中心库）只告警不拦。"""
+        if self.dry:
+            return
+        sp = self.spec
+        try:
+            from . import submit_light as SL
+            if not SL.replay_hits_row_segment(sp) or SL.allows_nogeom(sp) or (sp.get("waivers") or {}).get("no_geom"):
+                return
+            rows = None
+            _prod, fb = self._cv_roots()
+            f = Path(fb) / SL.MANUAL_CELLS_PATH.split("feedback/", 1)[-1]
+            if f.is_file():
+                rows = []
+                for ln in f.read_text(encoding="utf-8").splitlines():
+                    if ln.strip():
+                        try:
+                            rows.append(json.loads(ln))
+                        except ValueError:
+                            continue
+            else:
+                rows = SL._central_manual_cells(sp)
+            if rows is None:
+                self.ev("无 geom 钉检查没做：本机没有 manual-cells 文件、也问不到中心库", level="warn")
+                return
+            msg = SL.nogeom_check(sp, getattr(self, "cv_ver", None) or str(sp.get("cv_ref") or ""), rows, None)
+        except Exception as e:  # noqa: BLE001 —— 检查自己出错只告警
+            self.ev(f"无 geom 钉检查出错（不拦）：{type(e).__name__}: {e}", level="warn")
+            return
+        if msg:
+            raise StageError("failed", msg + "。（本单交单时没拦住：交单方 manager 旧于 0.8.87 或没写 submitted_with，请升级 manager 再交；"
+                                              "补 geom 或带 manual_nogeom: allow 重交）")
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._allow_no_events_if_missing()
@@ -1215,7 +1280,7 @@ class Job:
         退出码 0＝ok／no_gold／skipped，1＝regressed 或跑崩：两者都先把结果写回，再按 result.json 的 status 定单的结局——
         ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。"""
         b = self.spec["bench"]
-        self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+        out = self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
         if self.dry:
             return
         root = self.dir / "bench-results"
@@ -1241,6 +1306,8 @@ class Job:
         if worst["status"] == "skipped":
             raise StageError("blocked", f"缺资源，没跑：{worst.get('reason', '')[:500]}（结果已写回；补齐后 guji job retry）")
         if worst["status"] == "failed":
+            # bench 子进程崩了：result 里的 reason 只剩一句 CalledProcessError（#30663／#30666 看不到真错），把 guji bench run 输出末尾 40 行记进事件
+            self._tail_event("guji bench run 输出尾 40 行", out, 40)
             raise StageError("failed", f"bench 跑崩：{worst.get('reason', '')[:500]}")
 
     def _compare_label(self) -> str:
@@ -1389,6 +1456,7 @@ class Job:
                 self.step("base", self.base)
                 self.step("uid", lambda: self.uid_sync(strict=True))
             elif sp["kind"] in ("rerun", "ab"):
+                self.step("nogeom", self.gate_no_geom)
                 if sp.get("book_code"):
                     self.step("code", self.pin_book_code)
                 if sp["base"]:
@@ -1422,6 +1490,10 @@ class Job:
                                          else self._cancel_reason())
         except StageError as e:
             outcome, err, code = e.outcome, f"{self.stage}：{e}", e.code
+            if _is_encoder_failure(str(e)):
+                # 文意 L2 编码器在本机加载不了（严格模式抛的）：本会话的毛病，换个会话重排；并让下一轮自检立刻重试探针、不等 30 分钟缓存
+                e.env = True
+                _forget_ml_ok()
             if e.env or (self.stage in ("base", "push") and e.outcome == "failed"):
                 # 取包、存包、拉库多是网络／库的毛病，换个会话再试；读超时是中心库一时慢，另记瞬时，不计入连续环境失败
                 err = (S.TRANSIENT if _is_transient_timeout(str(e)) else "环境：") + err
@@ -2796,6 +2868,19 @@ ML_INSTALL_TIMEOUT_S = 600
 ML_RETRY_S = 600
 
 
+ENCODER_FAIL_MARKS = ("EncoderUnavailable", "GUJI_CV_L2_STRICT 已开", "文意 L2 编码器不可用", "Cannot use weights_only=True")
+
+
+def _is_encoder_failure(text: str) -> bool:
+    return any(m in text for m in ENCODER_FAIL_MARKS)
+
+
+def _forget_ml_ok() -> None:
+    """让下一轮领单前自检重新探测（清掉 30 分钟通过缓存和失败退避）。"""
+    global _ml_ok_at, _ml_fail
+    _ml_ok_at, _ml_fail = 0.0, None
+
+
 def _ml_probe_src() -> str:
     """管线 venv 里跑的探测脚本：缺的只印包名，有的印「包名=版本」（读包元数据，不 import torch）。"""
     return ("import importlib.util as u,importlib.metadata as md\n"
@@ -2936,7 +3021,7 @@ def _ml_env_gate(say=print) -> str | None:
                 return fail(f"管线环境缺 {' '.join(miss)}，且找不到 uv、装 uv 也失败：{out}")
         say(f"管线环境缺 {' '.join(miss)}，补装中（最长 {ML_INSTALL_TIMEOUT_S} 秒）…")
         idx = ["--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"] if "torch" in miss else []
-        spec = {"transformers": "transformers>=4.40", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0",
+        spec = {"transformers": "transformers>=4.40,<5.28", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0,<2.17",   # 上限同 cv/manager pyproject（12-22 CV0：torch 2.16 读不了官方旧 .bin）；只在缺时才装，已装的不因上限重装
                 "zstandard": "zstandard>=0.22", "onnxruntime": "onnxruntime>=1.17",
                 "scikit-learn": f"scikit-learn=={SKLEARN_PIN}" if SKLEARN_PIN else "scikit-learn"}
         rc, out = _run_bounded([uv, "pip", "install", "-q", "--no-progress", "--python", py, *idx, *[spec[m] for m in miss]],

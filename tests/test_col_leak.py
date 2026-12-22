@@ -268,3 +268,109 @@ def test_edge_wide_text_experimental(tmp_path):
     d2 = _pack(tmp_path / "n", {c: 20 for c in range(2, 9)}, {1: "x"}, {1: ("edge", "layout")})
     r2 = CL.check_pack(d2, _img(canvas))
     assert r2["edge_wide_text"] == []
+
+
+def _bd(d, rev, flag=True, page_json=True):
+    (d / "border_detect").mkdir(exist_ok=True)
+    (d / "border_detect" / "_manifest.jsonl").write_text(json.dumps({"key": "p0001", "code_rev": rev, "status": "ok"}) + "\n")
+    f = "col_wide_unsplit：列窗宽 405px 是本页中位 202px 的 2.0 倍，疑漏界行并窗"
+    (d / "border_detect" / "p0001.json").write_text(json.dumps({"border_detect": {"line_index": {"lines": [{"col": 1, "flags": [f] if flag else []}, {"col": 2, "flags": []}]}}}))
+
+
+def test_wide_unsplit_flag_and_metric(tmp_path):
+    """cv 的 border_detect 页旗 col_wide_unsplit（body 列窗宽>1.8 倍中位）：带旗的 cv 出的页才算，命中→value=命中页数；旧包（code_rev 早于旗）→ MISSING／null，不报 0；gate 非 body 的页不记。"""
+    new = _pack(tmp_path / "a", {c: 20 for c in range(1, 9)})
+    _bd(new, "29e47169")
+    r = CL.check_pack(new, lambda p: None)
+    assert r["col_wide_unsplit"] == [{"页": 1, "列": 1, "倍数": 2.0}] and r["wide_flag_pages"] == 1
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z", pack_label="main")}
+    w = ln["COL_WIDE_UNSPLIT_PAGES"]
+    assert w["value"] == 1 and w["unit"] == "pages" and w["window"] == "pack:main" and w["detail"]["pages"] == ["1:1×2.0"] and w["quality"] == "UNCERTAIN"
+    old = _pack(tmp_path / "b", {c: 20 for c in range(1, 9)})
+    _bd(old, "64c0b9fc", flag=False)
+    r2 = CL.check_pack(old, lambda p: None)
+    w2 = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r2, "2026-12-22T00:00:00Z")}["COL_WIDE_UNSPLIT_PAGES"]
+    assert r2["col_wide_unsplit"] == [] and w2["value"] is None and w2["quality"] == "MISSING"        # 旧包没旗，不能报 0
+    nomf = _pack(tmp_path / "c", {c: 20 for c in range(1, 9)})
+    w3 = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", CL.check_pack(nomf, lambda p: None), "2026-12-22T00:00:00Z")}["COL_WIDE_UNSPLIT_PAGES"]
+    assert w3["value"] is None and w3["quality"] == "MISSING"
+    cover = _pack(tmp_path / "d", {c: 20 for c in range(1, 9)}, page_type="cover")
+    _bd(cover, "29e47169")
+    assert CL.check_pack(cover, lambda p: None)["col_wide_unsplit"] == []
+
+
+def _strip_page(banxin_col=None, with_text=True):
+    """原图方向的 1000×1400 页：竖线 x=200..800 每 100 一条（9 条），左缘条带 x<186 里竖排 18 个 60×40 字块。"""
+    a = np.full((1400, 1000), 255, np.uint8)
+    if with_text:
+        for i in range(18):
+            y = 160 + i * 65
+            a[y:y + 40, 90:150] = 0
+    bd = {"borders": {"width": 1000, "height": 1400, "verticals": [{"x_at_top": 1000 - 1 - x} for x in range(200, 900, 100)]}}
+    geom = {c: {"col_kind": "body", "band_width": 100} for c in range(1, 9)}
+    if banxin_col:
+        geom[banxin_col]["col_kind"] = "banxin"
+    return bd, a, geom
+
+
+def test_outer_strip_sides_and_negative():
+    """最外线外条带有整条字：版心在对侧（列号最小＝页右）→ 左缘「对侧」；版心同侧（列号最大＝页左）→「同侧」（邻叶不算漏）；判不出→「待看」；没字不报。"""
+    thr = CL.load_thresholds()
+    bd, a, geom = _strip_page(banxin_col=1)
+    r = CL.outer_strip(bd, a, geom, thr)
+    assert [(x["缘"], x["侧"]) for x in r] == [("L", "对侧")]
+    bd, a, geom = _strip_page(banxin_col=8)
+    assert [(x["缘"], x["侧"]) for x in CL.outer_strip(bd, a, geom, thr)] == [("L", "同侧")]
+    bd, a, geom = _strip_page()
+    assert [(x["缘"], x["侧"]) for x in CL.outer_strip(bd, a, geom, thr)] == [("L", "待看")]
+    bd, a, geom = _strip_page(with_text=False)
+    assert CL.outer_strip(bd, a, geom, thr) == []
+    assert CL.outer_strip(None, a, geom, thr) is None
+
+
+def test_outer_strip_metric_counts_and_missing(tmp_path):
+    """OUTER_STRIP_PAGES：value＝对侧＋待看的页数（不含同侧）；对侧／待看分开计数；没算过（没图／没 opencv）＝MISSING。"""
+    res = {"checked_pages": 30, "ink_pages": 30, "uncovered_cols": [], "interior_zero_cols": [], "zero_cell_ink_pages": [], "banxin_by_cut": [],
+           "outer_strip_checked": 30,
+           "outer_strip_pages": [{"页": 5, "缘": "L", "侧": "对侧"}, {"页": 7, "缘": "R", "侧": "待看"}, {"页": 9, "缘": "L", "侧": "同侧"}, {"页": 7, "缘": "L", "侧": "待看"}]}
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", res, "2026-12-22T00:00:00Z", pack_label="main")}
+    o = ln["OUTER_STRIP_PAGES"]
+    assert o["value"] == 2 and o["unit"] == "pages" and o["window"] == "pack:main" and o["quality"] == "GOOD"
+    assert o["detail"]["对侧"] == ["5L"] and o["detail"]["待看"] == ["7L", "7R"] and o["detail"]["同侧_n"] == 1
+    miss = {**res, "outer_strip_checked": 0, "outer_strip_pages": []}
+    m = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", miss, "2026-12-22T00:00:00Z")}["OUTER_STRIP_PAGES"]
+    assert m["value"] is None and m["quality"] == "MISSING"
+
+
+def _set_admits(d, col, n_admit, n=21, page=1):
+    f = d / "char_decide" / f"p{page:04d}.json"
+    j = json.loads(f.read_text(encoding="utf-8"))
+    for c in j["char_decide"]["columns"]:
+        if c["col"] == col:
+            c["chars"] = [{"id": f"1:{page}:{col}:{i}", "char": "字", "admit": i < n_admit} for i in range(n)]
+    f.write_text(json.dumps(j), encoding="utf-8")
+
+
+def test_banxin_decl_text_warns_when_declared_banxin_col_has_admitted_chars(tmp_path):
+    """CV0 12-22 col_kind_pages 保险第 2 条：判成版心（layout／点名）的列里还有 ≥5 个放行字 → 告警；4 个不报；切字兜底判的版心不算点名。"""
+    kinds = {1: ("banxin", "layout")}
+    d = _pack(tmp_path / "a", {c: 20 for c in range(1, 9)}, kinds=kinds)
+    _set_admits(d, 1, 5)
+    r = CL.check_pack(d, lambda p: None)
+    assert [(x["页"], x["列"], x["已放行字数"]) for x in r["banxin_decl_text"]] == [(1, 1, 5)]
+    assert CL.counts(r)["BANXIN_DECL_TEXT_COLS"] == 1
+    d2 = _pack(tmp_path / "b", {c: 20 for c in range(1, 9)}, kinds=kinds)
+    _set_admits(d2, 1, 4)                                  # 三国志 17 页点名列最大 4（08:63、14:84）：不报
+    assert CL.check_pack(d2, lambda p: None)["banxin_decl_text"] == []
+    d3 = _pack(tmp_path / "c", {c: 20 for c in range(1, 9)}, kinds={1: ("banxin", "cut")})
+    _set_admits(d3, 1, 21)                                 # src=cut（切字兜底）不是点名，归 banxin_by_cut 那条路
+    assert CL.check_pack(d3, lambda p: None)["banxin_decl_text"] == []
+
+
+def test_banxin_decl_text_metric_line_needs_no_image(tmp_path):
+    kinds = {1: ("banxin", "layout")}
+    d = _pack(tmp_path, {c: 20 for c in range(1, 9)}, kinds=kinds)
+    _set_admits(d, 1, 6)
+    r = CL.check_pack(d, lambda p: None)
+    ln = [x for x in CL.metric_lines("b", "v", r, "2026-12-22T00:00:00Z") if x["tag"].endswith("BANXIN_DECL_TEXT_COLS")][0]
+    assert ln["value"] == 1 and ln["quality"] != "MISSING" and ln["detail"]["cols"] == ["1:1(6)"]

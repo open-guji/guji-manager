@@ -18,6 +18,8 @@
 """
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -50,33 +52,40 @@ def ensure_members(ranked: list[dict], members: list[str], q, vectors) -> list[d
     return out
 
 
-def pivots_of(card: dict, extra: Iterable[str] = ()) -> list[str]:
-    """卡 → 近似字列表（去重保序）。"""
-    out: list[str] = []
+def pivots_traced(card: dict, extra: Iterable[str] = ()) -> list[tuple[str, str]]:
+    """卡 → [(近似字, 来源)]（去重保序，同一字只记第一个来源）。来源：ref／ref_form／ctx／ctx_llm／db／form／jys／occluded／char／member／extra。"""
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
 
-    def put(c) -> None:
-        if isinstance(c, str) and len(c) == 1 and c not in out:
-            out.append(c)
+    def put(c, src: str) -> None:
+        if isinstance(c, str) and len(c) == 1 and c not in seen:
+            seen.add(c)
+            out.append((c, src))
 
     ref = card.get("ref") or {}
-    put(ref.get("char"))
-    put(ref.get("form"))
+    put(ref.get("char"), "ref")
+    put(ref.get("form"), "ref_form")
     ctx = card.get("ctx") or {}
-    put(ctx.get("char"))
-    put(ctx.get("llm_suggestion"))
+    put(ctx.get("char"), "ctx")
+    put(ctx.get("llm_suggestion"), "ctx_llm")
     for cand in ((card.get("db") or {}).get("candidates") or [])[:3]:
-        put(cand[0] if isinstance(cand, (list, tuple)) else (cand or {}).get("c"))
+        put(cand[0] if isinstance(cand, (list, tuple)) else (cand or {}).get("c"), "db")
     for f in ((card.get("form") or {}).get("forms") or []):
-        put(f if isinstance(f, str) else (f or {}).get("char"))
+        put(f if isinstance(f, str) else (f or {}).get("char"), "form")
     jys = card.get("jys")
-    put(jys.get("char") if isinstance(jys, dict) else jys)
-    put((card.get("occluded") or {}).get("char"))
-    put(card.get("char"))
+    put(jys.get("char") if isinstance(jys, dict) else jys, "jys")
+    put((card.get("occluded") or {}).get("char"), "occluded")
+    put(card.get("char"), "char")
     for c in members_of(card):
-        put(c)
+        put(c, "member")
     for c in extra:
-        put(c)
+        put(c, "extra")
     return out
+
+
+def pivots_of(card: dict, extra: Iterable[str] = ()) -> list[str]:
+    """卡 → 近似字列表（去重保序）。"""
+    return [c for c, _ in pivots_traced(card, extra)]
 
 
 class TemplateBank:
@@ -147,14 +156,201 @@ def symbol_hint(q: np.ndarray, vectors: Callable[[list[str]], dict[str, np.ndarr
     return best[1] if best[0] >= SYM_MIN and best[0] > beat else None
 
 
-def _with_symbols(q, pivots: list[str], bank, zi, k: int) -> list[dict]:
-    """池子按图排序；图像比池子里最像的字更像某个符号时，符号表并进池子再排（设计 4.3）。"""
+_SCOPE: dict = {}
+_WARNED: set[str] = set()
+
+
+def simp_scope() -> tuple[str | None, str | None]:
+    """(书 id, 本书字形库 glyph.db 路径)：强简体过滤认「本书」用书 id（`simplified_book_allowed.tsv` 的键），刻例从本书字形库数。
+    取不到就 (None, None)：只按共用名单判。"""
+    w = os.environ.get("GUJI_WORKSPACE") or ""
+    if w in _SCOPE:
+        return _SCOPE[w]
+    bid = db = None
+    try:
+        from ..uid.archive import ws_id
+        from ..uid.audit import book_id_of
+        wid = ws_id()
+        bid = book_id_of(wid) or wid
+    except (Exception, SystemExit):  # noqa: BLE001 —— 认不出书就按共用名单
+        bid = None
+    try:
+        from .._cv import glyph_db_path
+        p = glyph_db_path()
+        db = str(p) if p and Path(p).is_file() else None
+    except Exception:  # noqa: BLE001
+        db = None
+    if db is None and "nodb" not in _WARNED:
+        _WARNED.add("nodb")
+        print("⚠ 强简体候选过滤：取不到本书字形库 glyph.db，「本书人裁刻例 1 条就算真刻」这条用不上，只按共用名单判"
+              "（先 guji db sync 建库）", file=sys.stderr)
+    if bid is None and "nobook" not in _WARNED:
+        _WARNED.add("nobook")
+        print("⚠ 强简体候选过滤：认不出当前工作区是哪本书，本书可用名单用不上（设 -w／GUJI_WORKSPACE）", file=sys.stderr)
+    _SCOPE[w] = (bid, db)
+    return _SCOPE[w]
+
+
+def _strong_mod():
+    """cv `hanzi.strong_simp`（≥88e9931d0）；旧 cv 没有、或字表缺 → None，并告警一次（照旧出候选，不过滤）。"""
+    try:
+        from .._cv import strong_simp_mod as S
+    except (ImportError, AttributeError):
+        S = None
+    miss = ["hanzi/strong_simp.py"] if S is None else (S.missing_tables() if hasattr(S, "missing_tables") else ["missing_tables（cv 太旧）"])
+    if miss and "warn" not in _WARNED:
+        _WARNED.add("warn")
+        print(f"⚠ 强简体候选过滤：cv 缺 {'、'.join(miss)}，候选照旧出（不过滤强简体字）；升 cv 到 ≥88e9931d0", file=sys.stderr)
+    if S is None or "simplified_strong.txt" in miss or not hasattr(S, "missing_tables"):
+        return None
+    return S
+
+
+def filter_on() -> bool:
+    """强简体过滤开着（cv 有表且 GUJI_STRONG_SIMP_FILTER／DEFAULT_ON 开）。关着时不读票字、不告警，输出逐条不变。"""
+    S = _strong_mod()
+    return S is not None and bool(S.enabled())
+
+
+def keep_of(card: dict | None, extra: Iterable[str] = (), shown: bool = True) -> frozenset[str]:
+    """保留集（不滤不换，协调者/GM2 12-22 定）：卡上机器字（现字 `char`）、人裁选中的字（`human`／`evidence.human_char`）、
+    读者已投的字（`votes`／`readers`、读者改字意见 `reader`）、卡上已显示过的候选（旧 `alt`、旧 `cands.list`），
+    加调用方给的 ``extra``（该格已有票字，`vote_chars`）。**不含整理本字**：整理本照录简体正是要换掉的。
+
+    ``shown=False``（重算旧卡用，CV3 12-22）：不读旧 `alt`／`cands.list`，只留机器字、人裁字、reader、votes／readers 与票字，
+    旧卡里没人投过的简体候选才换得掉。新出卡用缺省 True。"""
+    out = {c for c in extra if isinstance(c, str)}
+    card = card or {}
+    for c in (card.get("char"), card.get("human"), (card.get("evidence") or {}).get("human_char")):
+        if isinstance(c, str) and len(c) == 1:
+            out.add(c)
+    for r in card.get("reader") or ():           # 读者改字意见（review/reader_items.py：[{c, n, note}]）
+        c = r.get("c") if isinstance(r, dict) else None
+        if isinstance(c, str) and len(c) == 1:
+            out.add(c)
+    # 卡上已显示过的候选（旧 alt、旧 cands/1 含读者并进来的 src.reader）一律保留（GM2、CV3 12-22）：用户可能已照着点过；
+    # 旧卡里没人投过的简体候选另由重算一步换（先干跑数卡数）
+    for x in ([*(card.get("alt") or ()), *((card.get("cands") or {}).get("list") or ())] if shown else ()):
+        c = x.get("c") if isinstance(x, dict) else None
+        if isinstance(c, str) and len(c) == 1:
+            out.add(c)
+    for key in ("votes", "readers"):
+        v = card.get(key)
+        for x in (v.keys() if isinstance(v, dict) else v or ()):
+            c = x if isinstance(x, str) else (x or {}).get("c") if isinstance(x, dict) else None
+            if isinstance(c, str) and len(c) == 1:
+                out.add(c)
+    return frozenset(out)
+
+
+#: 算「有人投过或点过」的决定来源（text_decision.source／kind）：网站点票、二选一、读者票。
+VOTE_SOURCES = ("web_vote", "web_ballot", "pick", "pick2", "reader")
+
+
+class StaleVotes(RuntimeError):
+    """本机票字读不全（没有 decisions/、没有决定文件或太旧）：重算旧卡拒跑（--allow-stale-votes 放行）。"""
+
+
+#: 本机决定文件最新一份比这更旧就算「太旧」（没 guji db sync），小时
+VOTES_MAX_AGE_H = 24.0
+
+
+def vote_chars(book: str, feedback_root=None, *, strict: bool = False, max_age_h: float = VOTES_MAX_AGE_H,
+               report: bool = True) -> dict[str, frozenset[str]]:
+    """本册每格已有的票字 `{"册:页:列:格": {字}}`（本机 decisions/ 里网站点票、二选一、读者票、人裁级决定，含已被盖掉的旧票）：进保留集，
+    有人投过或点过的字不滤（CV3 12-22）。册名按数值认（001／01 同）。
+
+    读不全（目录不存在、没有决定文件、最新一份比 ``max_age_h`` 旧）：告警；``strict``（重算旧卡）时抛 `StaleVotes`。
+    ``report`` 时打印「N 格有票字进保留集」。"""
+    import json
+    import time
+    files, why = [], ""
+    try:
+        from .._cv import decision_rows as DR
+        if feedback_root is None:
+            from .._cv import default_feedback_root
+            feedback_root = default_feedback_root()
+        root = Path(feedback_root)
+        if not (root / "decisions").is_dir():
+            why = f"本机没有 {root / 'decisions'}"
+        else:
+            files = list(DR.decision_files(root))
+            if not files:
+                why = f"{root / 'decisions'} 里没有决定文件"
+            else:
+                age = (time.time() - max(f.stat().st_mtime for f in files)) / 3600
+                if age > max_age_h:
+                    why = f"本机决定文件最新一份已 {age:.0f} 小时没更新"
+    except Exception as e:  # noqa: BLE001
+        why = f"读不了本机决定（{type(e).__name__}: {e}）"
+    if why:
+        msg = f"⚠ 强简体过滤：{why}，该格已有票字可能没进保留集（先 guji db sync）"
+        if strict:
+            raise StaleVotes(msg + "；重算旧卡拒跑，确认要跑加 --allow-stale-votes")
+        print(msg, file=sys.stderr)
+        if not files:
+            return {}
+
+    def vnum(v: str):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return v
+    want = vnum(book)
+    out: dict[str, set[str]] = {}
+    for f in files:
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for ln in lines:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            src, kind, val, key = str(r.get("source") or ""), str(r.get("kind") or ""), r.get("value"), str(r.get("cell_key") or "")
+            if not (isinstance(val, str) and len(val) == 1 and ":" in key):
+                continue
+            if not (src.startswith("web") or any(t in (src, kind) for t in VOTE_SOURCES)
+                    or str(r.get("level") or "") in ("human", "reader")):     # 人裁选中的字也进保留集
+                continue
+            vol, rest = key.split(":", 1)
+            if vnum(vol) != want:
+                continue
+            out.setdefault(f"{book}:{rest}", set()).add(val)
+    if report:
+        print(f"强简体过滤：{book} 有 {len(out)} 格有票字进保留集", file=sys.stderr)
+    return {k: frozenset(v) for k, v in out.items()}
+
+
+def scrub_pool(pool: dict[str, dict], book: str | None = None, keep: Iterable[str] = ()) -> dict[str, dict]:
+    """池子里的强简体字换繁体（一简多繁都给；本书真刻过、保留集里的不动；cv `hanzi.strong_simp`，12-22 GM4 报候选自带简体）。
+    ``book`` 只为兼容旧签名，书按当前工作区认（`simp_scope`）。总开关 `GUJI_STRONG_SIMP_FILTER`（cv 缺省关）。"""
+    S = _strong_mod()
+    if S is None:
+        return pool
+    bid, db = simp_scope()
+    return S.scrub_pool(pool, bid, keep=frozenset(keep), glyph_db=db)
+
+
+def scrub_alt(alt: list[dict], book: str | None = None, keep: Iterable[str] = ()) -> list[dict]:
+    """已排好的候选列表（alt、库候选、cands/1 的 list）里的强简体字换繁体／去掉（同上）。"""
+    S = _strong_mod()
+    if S is None:
+        return alt
+    bid, db = simp_scope()
+    return S.scrub_alt(alt, bid, keep=frozenset(keep), glyph_db=db)
+
+
+def _with_symbols(q, pivots: list[str], bank, zi, k: int, book: str | None = None, keep: Iterable[str] = ()) -> list[dict]:
+    """池子按图排序；图像比池子里最像的字更像某个符号时，符号表并进池子再排（设计 4.3）。
+    池子先过强简体字换繁体（`scrub_pool`），繁体按字块图自己的分数排。"""
     from .._cv import family_pool
-    pool = family_pool(pivots, zi=zi)
+    pool = scrub_pool(family_pool(pivots, zi=zi), book, keep)
     ranked = rank_pool(q, pool, bank.vectors, k) if pool else []
     sym = symbol_hint(q, bank.vectors, beat=ranked[0]["s"] if ranked else -1.0)
     if sym:
-        ranked = rank_pool(q, family_pool(pivots + [sym], zi=zi), bank.vectors, k)
+        ranked = rank_pool(q, scrub_pool(family_pool(pivots + [sym], zi=zi), book, keep), bank.vectors, k)
     return ranked
 
 
@@ -170,7 +366,7 @@ def alt_for_image(book: str | None, img, pivots: list[str], *, k: int = ALT_K, z
     q = bank.embed(normalize_patch(img, stroke_width=_book_norm_stroke(book)))
     if q is None:
         return []
-    return _with_symbols(q, pivots, bank, zi, k)
+    return _with_symbols(q, pivots, bank, zi, k, book)
 
 
 _BANK: TemplateBank | None = None
@@ -186,7 +382,9 @@ def shared_bank() -> TemplateBank:
 
 def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank: TemplateBank | None = None,
                   extra_pivots: dict[str, list[str]] | None = None, image_cache=None, ctx=None,
-                  log: Callable[[str], None] | None = None) -> dict[str, list[dict]]:
+                  log: Callable[[str], None] | None = None,
+                  pivots_out: dict[str, list] | None = None,
+                  keep_extra: dict[str, Iterable[str]] | None = None) -> dict[str, list[dict]]:
     """一批卡 → `{卡 id: alt 列表}`。取不到字块图、或 CNN 不可用的卡不出（键缺席）。
 
     给了 ``ctx``（`RunContext`）时，缓存里没有的字块图从原图＋cell_shrink 现切（`ctx.image`）：
@@ -201,6 +399,8 @@ def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank
             log("CNN 不可用（缺 torch 或 checkpoint），不出 alt")
         return {}
     ns = _book_norm_stroke(book)
+    if keep_extra is None:
+        keep_extra = vote_chars(book) if filter_on() else {}     # 该格已有的票字进保留集
     out: dict[str, list[dict]] = {}
     no_img = 0
     for i, c in enumerate(cards):
@@ -216,10 +416,15 @@ def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank
         if q is None:
             no_img += img is None
             if members_of(c):           # 排不了序也要有组内字的按钮（分数空，按组内顺序）
-                out[c["id"]] = ensure_members([], members_of(c), None, None)
+                out[c["id"]] = scrub_alt(ensure_members([], members_of(c), None, None), book,
+                                         keep_of(c, (keep_extra or {}).get(c["id"], ())))
             continue
-        piv = pivots_of(c, (extra_pivots or {}).get(c["id"], ()))
-        ranked = ensure_members(_with_symbols(q, piv, bank, zi, k), members_of(c), q, bank.vectors)
+        traced = pivots_traced(c, (extra_pivots or {}).get(c["id"], ()))
+        piv = [x for x, _ in traced]
+        if pivots_out is not None:       # 原始 pivots 留痕（CV4 12-22）：[[字, 来源], …]，只作统计，不进排序、不影响网站读
+            pivots_out[c["id"]] = [[x, s_] for x, s_ in traced][:24]
+        keep = keep_of(c, (keep_extra or {}).get(c["id"], ()))
+        ranked = scrub_alt(ensure_members(_with_symbols(q, piv, bank, zi, k, book, keep), members_of(c), q, bank.vectors), book, keep)
         if ranked:
             out[c["id"]] = ranked
         if log and (i + 1) % 100 == 0:
@@ -229,13 +434,16 @@ def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank
     return out
 
 
-def attach(cards: list[dict], alt: dict[str, list[dict]]) -> int:
-    """把 alt 挂到卡上（`card["alt"]`），返回挂了几张。"""
+def attach(cards: list[dict], alt: dict[str, list[dict]], pivots: dict[str, list] | None = None) -> int:
+    """把 alt 挂到卡上（`card["alt"]`），返回挂了几张。给了 `pivots`（`alt_for_cards(pivots_out=)`）就同时写
+    `card["alt_pivots"]`＝[[字, 来源], …]（≤24 条，只作统计；没挂 alt 的卡不写）。"""
     n = 0
     for c in cards:
         a = alt.get(c.get("id"))
         if a:
             c["alt"] = a
+            if pivots and pivots.get(c["id"]):
+                c["alt_pivots"] = pivots[c["id"]]
             n += 1
     return n
 

@@ -201,7 +201,27 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
             uncovered.append({**row, "墨": round(v or 0.0, 3), "最浓段": round(lv, 3)})
     strip = edge_strip(nch, wins, geom, gray, seals, med, thr) if med and len(text_cols) >= 5 else []
     return {"interior": interior, "uncovered": uncovered, "text_ink": None if med is None else round(med, 3),
-            "n_text_cols": len(text_cols), "edge_strip": strip, "edge_wide_text": edge_wide}
+            "n_text_cols": len(text_cols), "edge_strip": strip, "edge_wide_text": edge_wide, "banxin_decl": banxin_decl_text(cols, geom, thr)}
+
+
+def banxin_decl_text(cols: list[dict], geom: dict[int, dict], thr: dict) -> list[dict]:
+    """点名／判成版心的列里还有已放行的字（CV0 12-22 令「col_kind_pages 保险」第 2 条，只告警）。
+    版心列本该 0 格；列被判 banxin（src＝layout，`col_kind_pages` 点名也落这里）而定字层仍有 ≥``admit_min`` 个放行字，
+    多半是点错了列（三国志左缘 15 页无版心页，误点第 1 列会清掉整列真字）或包是点名前的旧页。只数 ``admit``，人裁级别在推库前检查
+    （cv scripts/check_col_kind_pages.py）里按事件 level 查，这里的产物看不到事件，AI 级放行也会计入。"""
+    bd = thr.get("banxin_decl")
+    if not bd:
+        return []
+    out = []
+    for c in cols:
+        g = geom.get(c["col"]) or {}
+        if g.get("col_kind") != "banxin" or g.get("col_kind_src") not in ("layout", "config"):
+            continue
+        adm = [x for x in c.get("chars") or [] if x.get("admit")]
+        if len(adm) >= bd["admit_min"]:
+            out.append({"列": c["col"], "已放行字数": len(adm), "字": "".join(str(x.get("char") or "?") for x in adm[:12]),
+                        "类型": f"banxin/{g.get('col_kind_src')}"})
+    return out
 
 
 def _mid_x(w: dict):
@@ -260,6 +280,122 @@ def _read(path: Path):
         return None
 
 
+def wide_unsplit_flags(bd: dict | None) -> list[dict]:
+    """border_detect 产物里 cv 的页旗 `col_wide_unsplit：…`（body 列窗宽>1.8 倍本页中位，疑漏界行并窗；cv dev 29e47169，CV1 12-22）。
+    →[{"列", "倍数"}]。旧包没有这个旗，返回空。"""
+    out: list[dict] = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("lines"), list):
+                for ln in o["lines"]:
+                    for fl in (ln.get("flags") or []) if isinstance(ln, dict) else []:
+                        if isinstance(fl, str) and fl.startswith("col_wide_unsplit"):
+                            m = re.search(r"的 ([\d.]+) 倍", fl)
+                            out.append({"列": ln.get("col"), "倍数": float(m.group(1)) if m else None})
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(bd or {})
+    return out
+
+
+_REV_OK: dict[str, bool] = {}
+
+
+def rev_has_wide_flag(rev: str | None, thr: dict) -> bool:
+    """产物页的 ``code_rev``（cv 提交）是否带有 col_wide_unsplit 旗：在阈值表 ``col_wide_unsplit.capable_revs`` 里，或（本机有 cv 仓且能判）含 ``flag_commit`` 这个提交。
+    判不出就当没有——没有旗的包不能报 0，指标发 MISSING（CV0 12-22）。"""
+    cfg = thr.get("col_wide_unsplit") or {}
+    if not rev:
+        return False
+    if any(rev.startswith(r) or r.startswith(rev) for r in cfg.get("capable_revs", [])):
+        return True
+    fc = cfg.get("flag_commit")
+    if not fc:
+        return False
+    if rev not in _REV_OK:
+        ok = False
+        try:
+            import subprocess
+            from ._cv import cv_repo          # 只走 cv 对外接口（_cv 门面），不直接 import open_guji_cv
+            root = cv_repo()
+            ok = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", fc, rev], capture_output=True, timeout=20).returncode == 0
+        except Exception:      # noqa: BLE001 —— 没有 cv 仓／浅克隆：判不出
+            ok = False
+        _REV_OK[rev] = ok
+    return _REV_OK[rev]
+
+
+def np_asarray_orig(img):
+    import numpy as np
+    return np.asarray(img.convert("L") if hasattr(img, "convert") else img)
+
+
+def outer_strip(bd: dict | None, gray_orig, geom: dict[int, dict], thr: dict) -> list[dict] | None:
+    """最外检测竖线到页图边之间的「字形块」条带（整条字列没进任何列窗：版心占一窗、列数看着正常、首末列不空的页，edge_strip 抓不到）。
+    ``bd``：border_detect 产物（borders.verticals／width／height）；``gray_orig``：原图灰度（**原图方向**，不镜像）。
+    命中＝条带宽≥min_w、字形块（宽高 28–230／28–260、面积≥250）数≥min_chars、下半页（>45% 页高）大块≥min_low、竖向跨度≥min_span 页高、
+    横向范围≥min_xext 个列距。判侧：版心在哪一侧（col_kind＝banxin，或端窗窄 ≥12px）；条带在版心对侧→「对侧」，同侧→「同侧」（版心外邻叶残字，不用切），判不出→「待看」。
+    返回 [{"缘":"L"/"R"（原图方向），"侧","块","下半","跨度","横向"}]；没有 cv2／没有线→None（算不出）。判据与 12-22 边外字扫描一致（ai-team A22/整列漏切…/边外字扫描-1222.md）。"""
+    ot = thr.get("outer_strip")
+    if not ot or gray_orig is None:
+        return None
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
+    b = (bd or {}).get("borders") or {}
+    vs = b.get("verticals") or []
+    W, H = b.get("width"), b.get("height")
+    if len(vs) < 3 or not W or not H:
+        return None
+    xs = sorted(W - 1 - v["x_at_top"] for v in vs)
+    pitch = float(np.median(np.diff(xs)))
+    y0, y1 = int(0.10 * H), int(0.92 * H)
+    m = ot.get("line_margin", 14)
+    cols = sorted(geom)
+    bside = None            # 版心在哪一侧（原图方向）：最小列号＝页右
+    if cols:
+        k0, k1 = geom[cols[0]], geom[cols[-1]]
+        if k0.get("col_kind") == "banxin" and k1.get("col_kind") != "banxin":
+            bside = "R"
+        elif k1.get("col_kind") == "banxin" and k0.get("col_kind") != "banxin":
+            bside = "L"
+        elif k0.get("band_width") and k1.get("band_width"):
+            d = k0["band_width"] - k1["band_width"]
+            bside = "R" if d <= -ot.get("band_diff_px", 12) else ("L" if d >= ot.get("band_diff_px", 12) else None)
+    out = []
+    for side, (a, c) in (("L", (0, xs[0] - m)), ("R", (xs[-1] + m, W))):
+        a, c = max(0, int(a)), min(W, int(c))
+        if c - a < ot["min_w"]:
+            continue
+        ink = (gray_orig[y0:y1, a:c] < 128).astype(np.uint8)
+        n, _lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+        chars = low = 0
+        ys, xl, xr = [], [], []
+        for i in range(1, n):
+            w, h, ar = int(st[i, 2]), int(st[i, 3]), int(st[i, 4])
+            if 28 <= w <= 230 and 28 <= h <= 260 and ar >= 250:
+                chars += 1
+                xl.append(int(st[i, 0]))
+                xr.append(int(st[i, 0]) + w)
+                cy = y0 + int(st[i, 1]) + h // 2
+                ys.append(cy)
+                if cy > 0.45 * H and w >= 40 and h >= 40:
+                    low += 1
+        span = (max(ys) - min(ys)) / H if ys else 0.0
+        xext = (max(xr) - min(xl)) / pitch if xl and pitch else 0.0
+        if chars >= ot["min_chars"] and low >= ot["min_low"] and span >= ot["min_span"] and xext >= ot["min_xext"]:
+            out.append({"缘": side, "侧": "待看" if bside is None else ("同侧" if side == bside else "对侧"),
+                        "块": chars, "下半": low, "跨度": round(span, 2), "横向": round(xext, 2)})
+    return out
+
+
 def blank_page_check(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], gray, seals, thr: dict) -> list[dict]:
     """闸判 blank 的页：逐列看有没有一小段字墨（单字／两三字列，整列占比被稀释，所以只看长 ``local_len``×列宽的最浓一段）。
     blank 页本应整页无字，真有字就是闸或页型判错（三国志 10:11「辨耶」、后汉书 16:55「上」、21:88「誤」）。
@@ -292,8 +428,15 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
+    bd_rev: dict[str, str] = {}
+    for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
+        try:
+            r0 = json.loads(ln)
+            bd_rev[r0["key"]] = r0.get("code_rev")
+        except (ValueError, KeyError):
+            continue
     for f in decide_pages(vol_dir):
         m = re.match(r"p(\d+)", f.stem)
         if not m:
@@ -325,6 +468,17 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
                 out["blank_page_ink"].append({"页": pg, "列": [x["列"] for x in hit], "墨": max(x["墨"] for x in hit), "最浓段": max(x["最浓段"] for x in hit)})
             continue
         r = check_page(cols, geom, wins, gray, seals, thr)
+        out["wide_flag_body_pages"] += 1
+        if rev_has_wide_flag(bd_rev.get(f.stem), thr):          # 页的 border_detect 是带旗的代码出的才算；旧包没有旗，不能当「没命中」
+            out["wide_flag_pages"] += 1
+            for x in wide_unsplit_flags(_read(vol_dir / "border_detect" / f.name)):      # 页旗，不看图；只在 gate 判 body 的页（题叶／封面按页型排除）
+                out["col_wide_unsplit"].append({"页": pg, **x})
+        if img is not None:                       # 边外字：最外线外条带有整条字（只记，不拦；「同侧」是版心外邻叶不算）
+            os_ = outer_strip(_read(vol_dir / "border_detect" / f.name), np_asarray_orig(img), geom, thr)
+            if os_ is not None:
+                out["outer_strip_checked"] += 1
+                for x in os_:
+                    out["outer_strip_pages"].append({"页": pg, **x})
         out["checked_pages"] += 1
         out["ink_pages"] += gray is not None
         for k in ("interior", "uncovered"):
@@ -335,6 +489,8 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             out["edge_wide_text"].append({"页": pg, **x})
         for x in r.get("edge_strip") or []:
             out["edge_strip_pages"].append({"页": pg, **x})
+        for x in r.get("banxin_decl") or []:
+            out["banxin_decl_text"].append({"页": pg, **x})
         if r["uncovered"] and r["n_text_cols"] == 0:
             out["zero_cell_ink_pages"].append(pg)           # 整页没有一个正文列，而原图有正文量级的墨（14:141 型）
         for x in r["uncovered"]:
@@ -356,6 +512,7 @@ def counts(res: dict | None) -> dict | None:
             "UNCOVERED_INK_PAGES6": len({pg for pg in {x["页"] for x in unc} if sum(1 for x in unc if x["页"] == pg and x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) >= 6}) if have_img else None,
             "ZERO_CELL_INK_PAGES": len(res.get("zero_cell_ink_pages", [])) if have_img else None,
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
+            "BANXIN_DECL_TEXT_COLS": len(res.get("banxin_decl_text", [])),
             "BLANK_PAGE_INK_PAGES": len(res.get("blank_page_ink", [])) if (res.get("blank_ink_pages", 0) > 0 or not res.get("blank_pages")) else None,
             "blank_pages": res.get("blank_pages", 0)}
 
@@ -390,6 +547,15 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         return {"cols": [f"{x['页']}:{x['列']}" for x in rows[:cap]], "reasons": sorted({x["原因"] for x in rows})}
 
     blank = res.get("blank_page_ink", [])
+    wf, wb = res.get("wide_flag_pages", 0), res.get("wide_flag_body_pages", 0)
+    wpages = sorted({x["页"] for x in res.get("col_wide_unsplit", [])})
+    wdetail = {"pages": [f"{x['页']}:{x['列']}×{x['倍数']}" for x in res.get("col_wide_unsplit", [])[:20]], "flag_pages": wf, "body_pages": wb}
+    if n == 0 or wf == 0:
+        wl = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_WIDE_UNSPLIT_PAGES", "value": None, "n": n, "window": window, "unit": "pages", "src": src,
+              "quality": "MISSING", "detail": {"missing": "没取到定字层" if n == 0 else "包里 border_detect 早于带 col_wide_unsplit 旗的 cv（旧包没旗，不报 0）", "flag_pages": wf, "body_pages": wb}}
+    else:
+        wl = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_WIDE_UNSPLIT_PAGES", "value": len(wpages), "n": wf, "window": window, "unit": "pages", "src": src,
+              "quality": "UNCERTAIN" if (wf < 20 or wf < wb) else "GOOD", "detail": {**wdetail, **({"partial": True} if wf < wb else {})}}
     out = [
         line("UNCOVERED_INK_COLS", len(body_unc), keys(body_unc), "cols"),
         line("UNCOVERED_INK_COLS_MARGIN", len(marg), keys(marg), "cols"),
@@ -398,8 +564,22 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         line("UNCOVERED_EDGE_COLS", len(res.get("edge_wide_text", [])), {"cols": [f"{x['页']}:{x['列']}" for x in res.get("edge_wide_text", [])[:20]]}, "cols"),
         line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, "pages"),
         line("EDGE_STRIP_PAGES", len(res.get("edge_strip_pages", [])), {"pages": [f"{x['页']}{x['缘']}" for x in res.get("edge_strip_pages", [])[:20]]}, "pages"),
+        # 判成版心的列（含 col_kind_pages 点名）里还有已放行字：不看图，只读定字层＋列型；只告警（CV0 12-22 保险第 2 条）
+        line("BANXIN_DECL_TEXT_COLS", len(res.get("banxin_decl_text", [])), {"cols": [f"{x['页']}:{x['列']}({x['已放行字数']})" for x in res.get("banxin_decl_text", [])[:20]]}, "cols", needs_img=False),
     ]
     bl = line("BLANK_PAGE_INK_PAGES", len(blank), {"pages": [f"{x['页']}:{','.join(map(str, x['列']))}" for x in blank[:20]], "blank_pages": res.get("blank_pages", 0)}, "pages")
     if res.get("blank_pages", 0) > 0 and res.get("blank_ink_pages", 0) == 0 and bl["quality"] != "MISSING":     # 本册没有 blank 页＝0；有 blank 页但没读到原图＝算不出
         bl = {**bl, "value": None, "quality": "MISSING", "detail": {"missing": "没读到原图"}}
-    return out + [bl]
+    # 边外字：值＝「对侧」＋「待看」的页数，不含「同侧」（版心外邻叶）；对侧／待看分开计数；没 opencv 或没原图＝MISSING
+    osp = res.get("outer_strip_pages", [])
+    ock = res.get("outer_strip_checked", 0)
+    by_side = {k: sorted({f"{x['页']}{x['缘']}" for x in osp if x["侧"] == k}, key=lambda t: (int(t[:-1]), t[-1])) for k in ("对侧", "待看", "同侧")}
+    if n == 0 or ock == 0:
+        ol = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_STRIP_PAGES", "value": None, "n": n, "window": window, "unit": "pages", "src": src,
+              "quality": "MISSING", "detail": {"missing": "没取到定字层" if n == 0 else "没读到原图／border_detect／opencv"}}
+    else:
+        pages = {int(t[:-1]) for k in ("对侧", "待看") for t in by_side[k]}
+        ol = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_STRIP_PAGES", "value": len(pages), "n": ock, "window": window, "unit": "pages", "src": src,
+              "quality": "UNCERTAIN" if ock < 20 else "GOOD",
+              "detail": {"对侧": by_side["对侧"][:20], "对侧_n": len(by_side["对侧"]), "待看": by_side["待看"][:30], "待看_n": len(by_side["待看"]), "同侧_n": len(by_side["同侧"])}}
+    return out + [bl, wl, ol]

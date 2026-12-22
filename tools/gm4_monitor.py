@@ -30,6 +30,7 @@ TAGS = {
     "bench_types_stale_14d": ("GM4N", "BENCH_STALE_14D"),
     "human_decision_unconsumed": ("GM4L", "HUMAN_UNCONSUMED"),
     "human_decision_true_leak_candidates": ("GM4L", "TRUE_LEAK_CAND"),
+    "human_decision_strong_simplified": ("GM4L", "STRONG_SIMPLIFIED"),
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
 }
@@ -220,14 +221,35 @@ def page_coverage(bt):
                          query="uid_ledger pages − book-text 有格页 − page0 − page_kinds 登记页")
 
 
+def strong_simplified(since, dict_path):
+    """人裁（human/reader）里写了「强简体字」的格数（输入法带出简体的信号；字表＝CV4 simplified_strong.txt，12-17 审定）。
+    只读；一个 ws 一次查询。阈值：自 since 起新增 ≥1 黄；侣、删刻本也见，只作线索。"""
+    if not dict_path or not os.path.exists(dict_path):
+        return
+    strong = set()
+    for l in open(dict_path, encoding="utf-8"):
+        l = l.split("#")[0].strip()
+        if l:
+            strong |= set(l.replace(",", " ").split())
+    inl = ",".join("'%s'" % c for c in sorted(c for c in strong if len(c) == 1))
+    for ws in WS_ALL:
+        rows = q("select count(distinct cell_key||u) n, sum(ts >= '%s') new from text_decision where ws='%s' "
+                 "and level in ('human','reader') and value in (%s)" % (since, ws, inl))
+        r = rows[0] if rows else {}
+        emit("human_decision_strong_simplified", r.get("new") or 0, dim={"ws": ws}, n=r.get("n"), warn=1,
+             query="text_decision human/reader value∈强简体字表，自 since 起新增条数（detail.total=全部累计）")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--book-text")
     ap.add_argument("--since", default="2026-12-08")
+    ap.add_argument("--strong-dict", default=os.environ.get("GUJI_STRONG_SIMPLIFIED", "/home/user/open-guji/cv/config/dicts/simplified_strong.txt"), help="强简体字表（open-guji-cv config/dicts/simplified_strong.txt）；缺省不查")
     ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
     a = ap.parse_args()
     board_vs_live(); open_no_u(); recompute_health(); bench_stale()
     unlanded(a.since, a.book_text)
+    strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)
     if a.thresholds:
