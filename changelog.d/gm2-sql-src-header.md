@@ -1,1 +1,0 @@
-- 直连中心库 /v1/sql 的 char_track、bench/release_sample、jobs/d1 补请求头 x-guji-src（复用 d1conn.query_src；20:40Z 起共享只读令牌必带）。其余读 pending 的地方已走 pending_live／按 item_id 取（GM2 12-22）

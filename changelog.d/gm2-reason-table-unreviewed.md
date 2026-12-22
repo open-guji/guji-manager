@@ -1,1 +1,0 @@
-- 待审原因新增 T01 table_unreviewed（category table）：表格格（col≥100000）排在所有原因之前，不再借 ref_none_solo／lib_unrecognized；cv 侧精简副本 ops/pending_reasons.json 需按 `python -m guji_manager.review.pending_reason --json` 重导（CV0）。预填字仍走 cv table_pre，不进原因表（GM2 12-22，CV4 问）。
