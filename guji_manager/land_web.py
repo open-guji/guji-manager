@@ -24,6 +24,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from collections import Counter
 from pathlib import Path
@@ -98,6 +99,43 @@ def ledger_u_sets(db, ws: str, vols) -> dict[str, set[int]]:
                 allu |= {int(x["u"]) for x in d.get("lineage") or [] if isinstance(x, dict) and "u" in x}
         out[vol] = allu          # 账存在但读不出任何 u 也要进结果（空集）：classify 据此拒绝，不当「没读到账＝不核」放行
     return out
+
+
+def ledger_sha_maps(db, ws: str, vols) -> dict[str, dict[int, dict[str, set[int]]]]:
+    """各册身份账里「页 → {cells_sha → 该行 map 里的 u 集}」（含历史行，``for_sha`` 别名行也算：它的 u 取自主行）。
+    票带 ``page_sha`` 时据此核：投票当时那页的状态在账里有没有、票的 u 在不在那一行里（CV4 12-22）。账读不到的册不进结果（不核）。"""
+    import json as _json
+    out: dict[str, dict[int, dict[str, set[int]]]] = {}
+    for vol in sorted({v for v in vols if v}):
+        pages: dict[int, dict[str, set[int]]] = {}
+        for r in q(db, "SELECT raw FROM uid_ledger WHERE ws = ? AND src_path = ?", [ws, f"feedback/uid/{vol}.jsonl"]):
+            try:
+                d = _json.loads(r["raw"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger" and d.get("cells_sha") and d.get("page") is not None:
+                pages.setdefault(int(d["page"]), {}).setdefault(str(d["cells_sha"]), set()).update(
+                    int(x) for x in (d.get("map") or {}).values())
+        out[vol] = pages
+    return out
+
+
+def page_sha_not_in_ledger(v: dict, vol: str | None, ledger_sha: dict | None) -> str | None:
+    """票带 ``page_sha``（投票当时那页的状态戳）就核：账里同页同戳的行有、且票的 u 在那一行 map 里才过；否则只拒这一张，
+    原因含「页状态账里没有」。没带戳（旧票）、册没读到账＝不核，行为同旧。"""
+    ps = v.get("page_sha")
+    if not (isinstance(ps, str) and ps.strip()) or ledger_sha is None or vol not in ledger_sha:
+        return None
+    try:
+        page = int(str(v.get("a") or "").split(":")[0])
+    except ValueError:
+        return None
+    us = ledger_sha[vol].get(page, {}).get(ps)
+    if us is None:
+        return f"页状态账里没有（page_sha={ps[:24]}，第 {page} 页；投票当时的切分没入账，不借现行格）"
+    if isinstance(v.get("u"), int) and v["u"] not in us:
+        return f"页状态账里这一行没有 u={v['u']}（page_sha={ps[:24]}，第 {page} 页）"
+    return None
 
 
 def ledger_retired_sets(db, ws: str, vols) -> dict[str, set[int]]:
@@ -329,7 +367,7 @@ def u_not_in_book(vol: str | None, u, ledger_u: dict[str, set[int]] | None) -> s
 
 
 def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None,
-             ledger_u: dict[str, set[int]] | None = None) -> str | None:
+             ledger_u: dict[str, set[int]] | None = None, ledger_sha: dict | None = None) -> str | None:
     """快道收不收这票：None＝收；否则是留给 collect 的理由。``ledger_u``（各册身份账发过的 u）给了就核 u 属于这一册
     （u 只在册内唯一，票的册段与 u 对不上＝跨册串号，GM2 12-06 总结可提升②）；该册没读到账的不核。"""
     if v.get("choice") not in FAST_CHOICES + NOCHAR_CHOICES:
@@ -358,8 +396,12 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return "库里没有这个条目"
     if item.get("state") == "closed":           # 已撤下（格没了／换单关掉）；resolved 的照收：人裁高于 AI 等别的结案
         return "条目已撤下（closed）"
+    if item.get("state") == "withdrawn":        # 人工撤回的卡：上面的票不落字，进报告（Web 12-22）
+        return "条目已撤回（withdrawn）：票不落字"
     if item.get("u") is not None and int(item["u"]) != int(v["u"]):
         return f"票的 u {v['u']} 与条目 u {item['u']} 不一致"
+    if (why_sha := page_sha_not_in_ledger(v, vol, ledger_sha)):
+        return why_sha
     if prior and (prior.get("ts") or "") >= iso(v["ts"]) and not same_ruling(prior, v):
         return f"票早于已有人裁 {prior['id']}，让位"
     return None
@@ -722,6 +764,28 @@ def merge_1x_pr(url: str) -> tuple[bool, str]:
     return True, ""
 
 
+SHA_MISS_ALARM = 3
+
+
+def sha_miss_streak(root: Path, text_id: str, items: set[str]) -> list[str]:
+    """页状态核不上的票按条目累计连续趟数（存 ``<root>/sha_miss.json``）：这一趟没再核不上的清零；
+    连续 ``SHA_MISS_ALARM`` 趟以上的返回条目 id（要告警，不能一直静默）。只在 apply 的趟里记。"""
+    f = Path(root) / "sha_miss.json"
+    try:
+        allc = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        allc = {}
+    old = allc.get(text_id) or {}
+    cur = {i: int(old.get(i, 0)) + 1 for i in items}
+    allc[text_id] = cur
+    try:
+        Path(root).mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(allc, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return sorted(i for i, n in cur.items() if n >= SHA_MISS_ALARM)
+
+
 def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
         ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
@@ -788,6 +852,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             v["u"], v["_u_from_item"] = int(it["u"]), True
     led_u = ledger_u_sets(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("u"), int)} & leds)
     retired_u = ledger_retired_sets(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("u"), int)} & leds)
+    led_sha = ledger_sha_maps(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("page_sha"), str) and v.get("page_sha")} & leds)
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
@@ -814,7 +879,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None
         landed_ev = bool(pr and v.get("choice") in FAST_CHOICES + NOCHAR_CHOICES and same_ruling(pr, v)
                          and (pr.get("ts") or "") >= iso(v["ts"]))
-        why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr, led_u)
+        why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr, led_u, led_sha)
         if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
             if why and not why.startswith("条目"):
                 skipped["已有同字人裁（已落）"] += 1
@@ -933,6 +998,13 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
            "change_text": sum(len(x) for x in plan.values()), "vols_changed": sorted(plan),
            "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T,
            "override_human": override_log}      # AI 事件带 override_human 盖了人裁的格：逐条列出，报告里要看
+    sha_miss = [r for r in slow_rows if "页状态账里" in str(r[5])]
+    wd_votes = [r for r in slow_rows if "已撤回（withdrawn）" in str(r[5])]
+    res["page_sha_miss"] = [{"vol": r[0], "cell": r[1], "item": r[2], "why": r[5]} for r in sha_miss]
+    res["withdrawn_votes"] = [{"vol": r[0], "cell": r[1], "item": r[2]} for r in wd_votes]
+    res["page_sha_alarm"] = sha_miss_streak(root, text_id, {str(r[2]) for r in sha_miss}) if apply else []
+    if res["page_sha_alarm"]:
+        print(f"⚠ 票的页状态连续 {SHA_MISS_ALARM} 趟以上在账里核不上（这些票一直留在待落清单）：{res['page_sha_alarm'][:10]}", file=sys.stderr)
     out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
