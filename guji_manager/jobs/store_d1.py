@@ -525,7 +525,17 @@ BACKOFF_WINDOW_H = float(os.environ.get("GUJI_JOBS_BACKOFF_WINDOW_H") or 2)
 BACKOFF_PAUSE_H = float(os.environ.get("GUJI_JOBS_BACKOFF_PAUSE_H") or 4)
 BACKOFF_CHECK_S = 60
 _BACKOFF_RE = re.compile(r"\[退避已解除@(\d{4}-\d\d-\d\dT[\d:.]+Z?)\]")
+#: 下限：没在退避的在线自领机（enabled=1、5 分钟内报过到）扣掉这一台后少于 BACKOFF_MIN_LEFT 台，就不让它进退避（失联高发时别把自领机全停光）
+BACKOFF_MIN_LEFT = int(os.environ.get("GUJI_JOBS_BACKOFF_MIN_LEFT") or 5)
 _backoff_cache: dict[str, tuple[float, dict | None]] = {}
+_floor_noted: set[str] = set()
+
+
+def self_claim_free_n(conn) -> int:
+    """在线、没在退避的自领机数（machine.enabled=1 且 worker 5 分钟内报过到、备注不是「退避到…」）。表只几十行。"""
+    r = conn.q("SELECT count(*) AS n FROM worker w JOIN machine m ON m.id = w.name WHERE m.enabled = 1 AND w.state <> 'stopped'"
+               " AND w.seen_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 minutes') AND coalesce(w.note, '') NOT LIKE '退避到%'")
+    return int(r[0]["n"]) if r else 0
 
 
 def _iso(ts) -> datetime | None:
@@ -597,6 +607,15 @@ def backoff_state(conn, worker: str, pol: dict | None = None, *, now: datetime |
             note = None
     try:
         st = backoff_decide(backoff_rows(conn, worker), now or datetime.now(timezone.utc), note=note)
+        if st and not (hit and hit[1]) and BACKOFF_MIN_LEFT > 0:      # 新进退避前看下限
+            left = self_claim_free_n(conn) - 1
+            if left < BACKOFF_MIN_LEFT:
+                if worker not in _floor_noted and st.get("job_id"):
+                    _floor_noted.add(worker)
+                    conn.batch([("INSERT INTO event (job_id, stage, level, msg) VALUES (?, 'backoff', 'warn', ?)",
+                                 [st["job_id"], f"{worker} 本该退避（{BACKOFF_WINDOW_H:g} 小时内失联 {st['lost_n']} 次、没跑成），"
+                                                f"但没在退避的在线自领机只剩 {left + 1} 台，扣掉它不足 {BACKOFF_MIN_LEFT} 台，这次不退避"])])
+                st = None
     except Exception:                                   # 查不到就不退避（别因为退避判断把机器全停了）
         st = None
     _backoff_cache[worker] = (t, st)

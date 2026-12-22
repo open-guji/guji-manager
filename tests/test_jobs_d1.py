@@ -656,7 +656,8 @@ def _lost_attempts(conn, worker, n):
         _set(conn, "UPDATE job SET status = 'failed' WHERE id = ?", j["id"])
 
 
-def test_claim_backs_off_self_claim_machine(conn):
+def test_claim_backs_off_self_claim_machine(conn, monkeypatch):
+    monkeypatch.setattr(store_d1, "BACKOFF_MIN_LEFT", 0)     # 下限另测
     _set(conn, "INSERT INTO machine (id, name, machine_uuid, env_kind, pool, enabled) VALUES ('wb','wb','u','claude-cloud','auto',1)")
     _lost_attempts(conn, "wb", 3)
     store_d1._backoff_cache.clear()
@@ -672,3 +673,27 @@ def test_claim_backs_off_self_claim_machine(conn):
     assert S.claim(conn, "wb") is not None
     # 其他机器不受影响
     store_d1._backoff_cache.clear()
+
+
+def test_backoff_floor_keeps_min_self_claim(conn, monkeypatch):
+    for m in ("wb", "o1", "o2"):
+        _set(conn, "INSERT INTO machine (id, name, machine_uuid, env_kind, pool, enabled) VALUES (?,?,'u','claude-cloud','auto',1)", m, m)
+        _set(conn, "INSERT INTO worker (name, state) VALUES (?, 'idle')", m)
+    _lost_attempts(conn, "wb", 3)
+    store_d1._backoff_cache.clear(); store_d1._floor_noted.clear()
+    _sub(conn, "fl", book="vol09")
+    # 在线自领机只有 3 台，扣掉 wb 剩 2 < 5：不退避，照常领，并记一条说明
+    assert S.claim(conn, "wb") is not None
+    assert any("不退避" in e["msg"] for e in conn.q("SELECT msg FROM event WHERE stage = 'backoff'"))
+    # 下限放到 1：剩 2 ≥ 1，退避
+    monkeypatch.setattr(store_d1, "BACKOFF_MIN_LEFT", 1)
+    store_d1._backoff_cache.clear()
+    _sub(conn, "fl2", book="vol10")
+    assert S.claim(conn, "wb") is None
+
+
+def test_backoff_counts_restart_after_release():
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    old = [_row(now, 300, "lost"), _row(now, 310, "lost"), _row(now, 320, "lost")]    # 退避早已结束
+    assert store_d1.backoff_decide(old, now) is None
+    assert store_d1.backoff_decide(old + [_row(now, 5, "lost")], now) is None          # 放出来后新失联 1 次，从头算
