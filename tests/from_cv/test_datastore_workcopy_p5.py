@@ -884,3 +884,36 @@ def test_incremental_pull_falls_back_on_bulk_changes(repo, conn, tmp_path, monke
     assert workcopy._remote_delta(src, "tws", int(st["rev"])) is None
     monkeypatch.setattr(workcopy, "_change_rows", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("old worker")))
     assert workcopy._remote_delta(src, "tws", int(st["rev"])) is None
+
+
+def test_incremental_pull_with_same_exclude_matches_full_exclude_pull(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """执行机每单都带 run 排除：排除前缀与上次一样时也走增量（原先 exclude 非空一律整拉），结果与整拉逐字节同；
+    排除前缀变了仍整拉；排除前缀下的改动不取。"""
+    from guji_manager.datastore.workcopy import data_dir, pull, push, read_state
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    ex = ("books/",)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    pull(src, a, cache=cache, force=True, exclude=ex)
+    da = data_dir(a)
+    assert not any(p.startswith("books/") for p in _data_files(da))
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-b"))
+    b = _fresh(files, tmp_path / "b", src, cache)
+    db_ = data_dir(b)
+    rel = "feedback/events/b.jsonl"
+    (db_ / rel).write_bytes((db_ / rel).read_bytes() + (_line(id="evt_x_7", batch="b", seq=7) + "\n").encode())
+    (db_ / "books" / "vol09.yaml").write_bytes(b"id: vol09\n")
+    push(conn, b, actor="b")
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    out = pull(src, a, cache=cache, exclude=ex)
+    assert out["scan"] == "incremental" and out["changed_files"] == 1
+    assert not (da / "books" / "vol09.yaml").exists()
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-c"))
+    c = _fresh(files, tmp_path / "c", src, cache)
+    pull(src, c, cache=cache, force=True, exclude=ex)
+    assert _data_files(da) == _data_files(data_dir(c))
+    assert read_state(da)["base"] == read_state(data_dir(c))["base"]
+    out2 = pull(src, a, cache=cache, exclude=ex)           # rev 没变：不取任何文件
+    assert out2["scan"] == "incremental" and out2["changed_files"] == 0 and out2["fetched"] == 0
+    out3 = pull(src, a, cache=cache, exclude=("books/", "feedback/lists/"))   # 前缀变了：整拉
+    assert out3["scan"] == "full"

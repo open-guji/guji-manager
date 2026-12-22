@@ -651,18 +651,24 @@ def _patch_lines(src, ws: str, need: dict[str, dict], base: dict[str, str], keys
 
 def _materialize_delta(src, ws: str, tmp: Path, cache, bucket: str, base: dict[str, str], rev: int, *,
                        reuse=None, extra: set[str] = frozenset(), want_patch=lambda name: True,
-                       retries: int = 3):
+                       retries: int = 3, exclude: tuple[str, ...] = ()):
     """``_materialize`` 的增量版：只把基准 ``rev`` 之后库里改了的文件（加上 ``extra``，库里现在的版本）还原到 ``tmp``，
     库里清单由 ``base`` 加这些改动算出。返回 (rev, 库里清单, 统计)；不能增量就回 None（调用方整拉）。"""
     from .materialize import MaterializeError, _rows, _safe, _texts
     prefixes = (WS_YAML,) + SCOPE
     sel = lambda p: p.startswith(prefixes)          # noqa: E731
+    if exclude and any(x.startswith(GS) or GS.startswith(x) or x.startswith(WS_YAML) for x in exclude):
+        return None                                   # 排除前缀碰到字形库／工作区配置：刻例图改动不按路径分，整拉
+    skip = (lambda p: p.startswith(exclude)) if exclude else (lambda p: False)   # noqa: E731
     for _ in range(retries):
         r0 = src.status()
         d = _remote_delta(src, ws, rev, extra)
         if d is None:
             return None
         changed, inst, more, keys = d
+        if exclude:                                   # 排除前缀下的改动不取（本机本来就没有这些文件，基准里也没有）
+            changed = {p for p in changed if not skip(p)}
+            more = {p for p in more if not skip(p)}
         want = sorted(changed | more)
         if len(want) > INCR_MAX_FILES or len(inst) > INCR_MAX_CHANGES:
             return None
@@ -1231,12 +1237,16 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         here = reuse
         reuse = lambda rel: here(rel) or ((seed / rel) if (seed / rel).is_file() else None)  # noqa: E731
     delta = None
-    why = ("new" if st is None else "force" if force else "excl" if (exclude or st.get("exclude"))
+    why = ("new" if st is None else "force" if force else "excl" if (tuple(sorted(exclude)) != tuple(sorted(st.get("exclude") or [])))
            else "gap" if repair_gaps else "seed" if seed_rev is not None else "d")
     _set_src_ctx(f"{ws}.{why}")
-    if st is not None and not force and not exclude and not st.get("exclude") and not repair_gaps and seed_rev is None:
+    # 排除前缀和上次拉库时一样（含都没有）才能增量：基准清单与这次要的范围一致。执行机每单都带 run 排除，
+    # 原先 exclude 非空一律整拉＝同册每张小单重复整拉（CV0 12-21：近 4 天 db-pull 94h）
+    same_excl = tuple(sorted(exclude)) == tuple(sorted((st or {}).get("exclude") or []))
+    if st is not None and not force and same_excl and not repair_gaps and seed_rev is None:
         # 本机和基准一致（上面查过没有未推改动）：只取库里改了的文件换上去（11-18）
-        delta = _materialize_delta(src, ws, tmp, cache, bucket, old_base, int(st["rev"]), reuse=reuse)
+        delta = _materialize_delta(src, ws, tmp, cache, bucket, old_base, int(st["rev"]), reuse=reuse,
+                                   exclude=exclude)
     if delta is None and why == "d":
         _set_src_ctx(f"{ws}.fb")                    # 增量没成（改动太多／整批导入／旧数据源），退回整拉
     if delta is not None:
