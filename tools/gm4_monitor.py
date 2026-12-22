@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GM4 数据驱动监控（只读）。每趟输出若干行指标 JSON（格式见 数据驱动报告-2026-12-22.md 第五节），可直接 > 重定向或推给 SCADA。
+"""GM4 数据驱动监控（只读）。每趟输出若干行 TVQ jsonl（ts,tag,value,n,window,unit,quality,src,detail；格式见报告第五节，n<20→UNCERTAIN），阈值另放 --thresholds 文件。
 用法：GUJI_DATA_TOKEN_READ=… python3 gm4_monitor.py [--book-text /path/to/book-text] [--since 2026-12-08]
 规则：一次一个查询、间隔 0.6s；按 ws 分段；不 LIKE 扫、不按 cell_key 逐格。只读，不写任何库。"""
 import argparse, ast, collections, re, datetime as dt, glob, json, os, sys, time, urllib.request
@@ -19,10 +19,39 @@ def q(sql):
     return [dict(zip(d["columns"], r)) for r in d["rows"]]
 
 
+# 标签字典：name → (STATION, SIGNAL)。TVQ 五段式 SCOPE.BOOK_ID.VOL.STATION.SIGNAL（GM3 报告 5.2）。
+TAGS = {
+    "board_vs_live_pending_rel_diff": ("GM4B", "BOARD_VS_LIVE_REL_DIFF"),
+    "board_pending_stale_vols": ("GM4B", "BOARD_STALE_VOLS"),
+    "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
+    "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
+    "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
+    "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
+    "bench_types_stale_14d": ("GM4N", "BENCH_STALE_14D"),
+    "human_decision_unconsumed": ("GM4L", "HUMAN_UNCONSUMED"),
+    "human_decision_true_leak_candidates": ("GM4L", "TRUE_LEAK_CAND"),
+    "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
+    "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
+}
+THR = {}  # tag → {warn, alarm, dir}；阈值不随行上报，--thresholds 单独输出阈值表
+
+
 def emit(name, value, unit="", dim=None, n=None, total=None, warn=None, alarm=None, direction="gt", query=""):
-    print(json.dumps({"src": "GM4", "name": name, "dim": dim or {}, "value": value, "unit": unit,
-                      "at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "n": n, "total": total,
-                      "thr": {"warn": warn, "alarm": alarm, "dir": direction}, "query": query},
+    dim = dict(dim or {})
+    st, sig = TAGS[name]
+    ws = dim.pop("ws", None) or dim.pop("book_id", None) or "ALL"
+    vol = str(dim.pop("vol", "ALL"))
+    tag = f"BOOK.{ws}.{vol}.{st}.{sig}"
+    THR[f"BOOK.*.*.{st}.{sig}"] = {"warn": warn, "alarm": alarm, "dir": direction}
+    cnt = n if n is not None else total
+    q_ = "UNCERTAIN" if (value is None or cnt is None or cnt < 20) else "GOOD"
+    det = dim
+    if total is not None:
+        det["total"] = total
+    if query:
+        det["query"] = query
+    print(json.dumps({"ts": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "tag": tag, "value": value, "n": cnt,
+                      "window": "snapshot", "unit": unit, "quality": q_, "src": "gm4_monitor@v1", "detail": det},
                      ensure_ascii=False))
 
 
@@ -173,11 +202,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--book-text")
     ap.add_argument("--since", default="2026-12-08")
+    ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
     a = ap.parse_args()
     board_vs_live(); open_no_u(); recompute_health(); bench_stale()
     unlanded(a.since, a.book_text)
     if a.book_text:
         page_coverage(a.book_text)
+    if a.thresholds:
+        json.dump(THR, open(a.thresholds, "w"), ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":
