@@ -592,6 +592,8 @@ def cmd_job(a) -> None:
                 bad = _book_check(raw, default_glob=SP.DEFAULT_WS_GLOB)
                 if bad:
                     sys.exit(f"✗ {bad}（确定要交加 --no-book-check）")
+            from .pin_min import raise_manager_min as _pin_min
+            _pin_min(raw)               # 钉的字形库清单带排除名单（min_manager）→ 抬 manager_min，旧执行机不领（GM2 12-22）
             from .auto_pages import resolve as _auto_pages
             _auto_pages(raw)            # 缺省只重放受影响的页（用户 11-20 定）；--pages all 整册
             if raw.get("db_rev") is None:

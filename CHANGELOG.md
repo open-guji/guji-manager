@@ -6,7 +6,7 @@
 
 > 发版说明（GM2）：PATCH。执行机拉决定失败按失败算；开跑前核对本机人裁行数不少于中心库；land-web 落 1.x 册前核人裁账；load_human 读三位册段人裁。
 
-- 加（12-22，CV4，殿本 g27）：`guji glyph-db snapshot --exclude-list FILE [--exclude-batch 批次,…]`——「不参与匹配」名单进快照清单（`exclude`：实例号、入库批次名、名单文件 sha，并入 digest），建钉版库时只在 `glyph-g<N>.db` 里摘这些刻例（字头计数与状态跟着减，空字头删），实例、准入台账、人裁、真源与中心库都不动，下一版可放回；`pin-build` 按清单重放。名单里有库里没有的实例号、批次名一条都对不上时拒出。测试 `tests/test_glyph_snapshot_exclude.py`。
+- 加（12-22，CV4，殿本 g27）：`guji glyph-db snapshot --exclude-list FILE [--exclude-batch 批次,…]`——「不参与匹配」名单进快照清单（`exclude`：实例号、入库批次名、名单文件 sha，并入 digest），建钉版库时只在 `glyph-g<N>.db` 里摘这些刻例（字头计数与状态跟着减，空字头删），实例、准入台账、人裁、真源与中心库都不动，下一版可放回；`pin-build` 按清单重放。名单里有库里没有的实例号、批次名一条都对不上时拒出。测试 `tests/test_glyph_snapshot_exclude.py`。GM2 审后补：清单带 `exclude` 时写 `min_manager`（0.8.73），`build_pinned_db`／`pin-verify` 遇本机更低就拒；`job submit` 按册钉的清单自动把 `manager_min` 抬到该版（读不到清单就提示放过）；`apply_exclude` 返回 `emptied_glyphs`（摘空的字头）并写进清单 `exclude_applied`、屏幕警告；不带名单的快照清单键与 digest 不变（有测试）。
 
 ## [未发版]
 - PATCH（12-22，GM2，#30289）：①执行机（runner 的环境带 `GUJI_DECISIONS_STRICT=1`，单上可覆盖）上 `guji db pull` 拉决定（text_decision→decisions/）失败按**失败**算，退出码非 0，准备段失败、单子退回重排；其它场合仍只警告；②开跑前核对：本机 `decisions/<册>.jsonl` 的人裁行数少于中心库该册的（只漏一部分，「读 0 条」闸挡不住），先 `guji decision pull <ws> --full` 整刷再记环境类失败退回重排；问不到中心库只警告不拦。
