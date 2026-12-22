@@ -100,7 +100,7 @@ def test_baseline_arms_ref_and_admit():
 
 # ------------------------------------------------------------------ 端到端（命令行）
 def test_main_end_to_end_with_rule_backend(tmp_path, capsys):
-    items = [item(1, gold="巳", ref="己", char="己", admit=True, left="甲", right=""),        # 规则 → 巳 ✓；ref/admit 都错
+    items = [item(1, gold="巳", ref="己", char="己", admit=True, left="乙", right=""),        # 乙巳合法干支 → 巳 ✓；ref/admit 都错（甲巳不合干支，cv d487a91 起弃权）
              item(2, gold="己", ref="己", char="己", admit=True, left="", right="丑"),        # 规则 → 己 ✓
              item(3, gold="已", ref="已", char="已", admit=True, left="天", right="地"),       # 规则无字 → 弃权
              item(4, gold="已", tier="C_weak", left="而", right="")]                        # 弱真值 → 不数

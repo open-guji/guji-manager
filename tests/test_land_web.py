@@ -259,3 +259,17 @@ def test_stale_sheet_retired_u_and_seg_address():
     assert L.stale_sheet(_v(choice="cut", a="2:7:10"), "2:7:10", set()) is None
     assert L.stale_sheet(_v(choice="char", a="2:7:11"), "2:7:10", set()) is None      # 字档按 u 认格，同框改号不拦
     assert L.stale_sheet(_v(u=70, _from_event=True), "2:7:10", {70}) is None          # 已在库的人裁事件不走这道
+
+
+def test_ensure_decisions_pulls_events(monkeypatch, tmp_path, capsys):
+    """1.x 册落字前补人裁账：骨架不带决定表，守卫读不到会拦（殿本 01 册 12-22）；拉失败要报出册号，不吞守卫。"""
+    calls = []
+    monkeypatch.setattr(L, "_guji", lambda a, env=None: calls.append(a) or "")
+    L.ensure_decisions(tmp_path, ["01"])
+    assert calls == [["db", "pull", "--force", "-w", str(tmp_path), "--only", "feedback/events"]]
+
+    def boom(a, env=None):
+        raise RuntimeError("网络断")
+    monkeypatch.setattr(L, "_guji", boom)
+    L.ensure_decisions(tmp_path, ["03", "01"])
+    assert "册 01,03" in capsys.readouterr().out
