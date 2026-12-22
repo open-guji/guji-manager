@@ -327,7 +327,8 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
           hint: str | None = None, exclude: set[str] | None = None, mode: str | None = None, root=None,
           include_labeled: bool = False, box: int | None = None, rest_ok: bool = True, next_ok: bool = False,
           fonts: list[str] | None = None, ink_fit: bool | None = None, allow_missing_u: bool = False, need_click: bool = False,
-          sections: list | None = None, big: bool = False, hint_only: bool = False) -> dict:
+          sections: list | None = None, big: bool = False, hint_only: bool = False,
+          marks: list | None = None, no_bulk: bool = False) -> dict:
     """exclude：已录入的格号，出页时撤掉（点过即录入、不再上页）。
     rest_ok=False（char_card）：难认字页，没有「本页其余都对」，没点的格不算对，只存点过、改过的格。
     need_click（char_card，1.7.0）：没点的卡不算回答，页头显示还剩几张卡、按钮改「保存」、不写「其余记对」的页文档；
@@ -430,7 +431,11 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
                    **({"cells": [dict(c, img=embed(c.get("img"))) for c in g["cells"]]} if "cells" in g else {})) for g in items]
         data = {"book": book, "per_page": pp, "groups": gs, "options": list(pt.options), "hint": hint}
         if page_type == "variant_compare":   # 逐格标记改成 终稿对／另本对／都可／看不清（模板据此换按钮与统计）
-            data["marks"] = [["fin", "终稿对"], ["alt", "另本对"], ["both", "都可以"], ["unclear", "看不清"]]
+            data["marks"] = marks or [["fin", "终稿对"], ["alt", "另本对"], ["both", "都可以"], ["unclear", "看不清"]]
+            if marks:       # 自定义逐格选项（如 會／㑹／看不清）：不要整组选项和一键全标；g["ref"]=True 的组是对照图，不点
+                data["options"] = []
+                data["no_bulk"] = bool(no_bulk)
+                data["big"] = bool(big)
         stat = {"groups": len(gs), "pages": -(-len(gs) // pp)}
     elif page_type == "near_pair":
         pp = per_page or 4
