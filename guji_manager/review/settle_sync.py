@@ -163,23 +163,27 @@ def _ms_iso(ms) -> str:
 def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
     """给事件补 ``voted_ts``＝用户点票的原始时间（GM4 12-22）。事件的 ``ts`` 是写入决定表的时刻：旧票（认不出等）事后补落，
     ts 会晚于复审重挂，冒充「重挂后的新票」把复审单关掉（史記 38 u26833）。原始点票在读者票行（level=reader，extra._vote.ts 毫秒）：
-    取同册同 u、同一投票人、不晚于事件写入时刻的最晚一张；找不到就不补（回退用 ts）。"""
+    取**同册（册号归一，038＝38）**同 u、同一投票人、不晚于事件写入时刻的最晚一张；找不到就不补（plan 对复审单保持开着并计数）。
+    u 是每册各自编号，跨册会撞（汉书 01 册与 25 册都有 u11927）：不比册号会配到别册的票。"""
     us = sorted({e["u"] for e in events if e.get("u") is not None and e.get("voter")})
     if not us:
         return
     ball: dict[tuple, list[str]] = {}
     for i in range(0, len(us), 1500):
         try:
-            rows = conn.execute("""SELECT e.u, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts')
+            rows = conn.execute("""SELECT e.u, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol')
   FROM text_decision e WHERE e.ws = ? AND e.level = 'reader' AND e.u IN (SELECT value FROM json_each(?))""",
                                 (ws, json.dumps(us[i:i + 1500]))).fetchall()
         except Exception:  # noqa: BLE001  （读不到读者票就退回写入时刻）
             return
-        for u, voter, ms in rows:
-            if voter and ms:
-                ball.setdefault((int(u), str(voter)), []).append(_ms_iso(ms))
+        for u, voter, ms, bvol in rows:
+            if voter and ms and bvol is not None:
+                ball.setdefault((norm_vol(str(bvol)), int(u), str(voter)), []).append(_ms_iso(ms))
     for e in events:
-        ts = [t for t in ball.get((int(e["u"]), str(e.get("voter"))), []) if t <= str(e.get("ts") or "")] if e.get("u") is not None else []
+        parts = str(e.get("key") or "").split(":")
+        evol = norm_vol(parts[0]) if len(parts) >= 4 else None            # 事件格键的册段（缺册段的格键配不了票：保持开着）
+        ts = ([t for t in ball.get((evol, int(e["u"]), str(e.get("voter"))), []) if t <= str(e.get("ts") or "")]
+              if e.get("u") is not None and evol is not None else [])
         if ts:
             e["voted_ts"] = max(ts)
 
