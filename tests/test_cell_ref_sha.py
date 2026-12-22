@@ -67,3 +67,32 @@ def test_stamp_rulings_with_sha(led):
     assert U.stamp_rulings([good, none_]) == 2 and good.payload["u"] == 34302
     with pytest.raises(UidMissing):
         U.stamp_rulings([ev(ALT)])
+
+
+def test_anchor_prefers_page_sha_and_collects_all(led):
+    from guji_manager._cv import EventTarget, make_event
+    def hev(cell, anchor):
+        return make_event("h", 1, "confirm", EventTarget(step="s", unit="cell", key=cell, anchor=anchor),
+                          {"v": "confirm", "shape": "一", "level": "human", "by": "t@e.com", "channel": "console"})
+    ok = hev("hh:222:7:18b", {"page_sha": MAIN, "cells_sha": {"row_segment": "x"}})
+    assert U.anchor_sha({"page_sha": MAIN, "cells_sha": ALT}) == MAIN
+    assert U.anchor_sha({"cells_sha": {"row_segment": "x"}}) is None
+    assert U.stamp_human([ok]) == 1 and ok.target.anchor["u"] == 34302
+    bad1, bad2 = hev("hh:222:7:18b", {"page_sha": ALT}), hev("hh:222:7:1", {"page_sha": ALT})
+    with pytest.raises(UidMissing) as ei:
+        U._stamp_all([bad1, bad2])
+    m = str(ei.value)
+    assert "2 格" in m and "hh:222:7:18b" in m and "hh:222:7:1" in m and "guji uid advance" in m
+    assert "u" not in (hev("hh:222:7:18b", {"cells_sha": ALT}).target.anchor)   # 旧锚没 u
+
+
+def test_page_sha_of_tolerates_old_cv(monkeypatch):
+    from guji_manager import ruling_anchor as R
+    def boom(*a):
+        raise SystemExit("cv 太旧")
+    monkeypatch.setattr(R, "page_sha", boom)
+    assert R.page_sha_of("/x", "hh:222:7:18b") is None
+    assert R.page_sha_of(None, "hh:222:7:18b") is None
+    monkeypatch.setattr(R, "page_sha", lambda p, b, pg: f"{b}{pg}")
+    c = {}
+    assert R.page_sha_of("/x", "hh:222:7:18b", c) == "hh222" and c

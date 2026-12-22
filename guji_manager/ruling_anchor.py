@@ -32,6 +32,24 @@ def anchor_fields(products: Path, book: str, page: int, ref: str | None) -> dict
     return {"cells_sha": sha, "ref": ref or ""} if sha else {}
 
 
+def page_sha_of(products, cell: str, cache: dict | None = None) -> str | None:
+    """格号 `册:页:列:格` → 本页产物戳串（`page_cells_sha`，含 @alt 状态）；老 cv 没有该函数、取不到产物、格号不全 → None（不报错，照旧不带）。
+    写 confirm 事件的一方放进 `anchor.page_sha`，写 u 时据此只认账里同页同戳的行。"""
+    parts = str(cell).split(":")
+    if products is None or len(parts) < 4 or not parts[1].isdigit():
+        return None
+    key = (parts[0], int(parts[1]))
+    if cache is not None and key in cache:
+        return cache[key]
+    try:
+        sha = page_sha(Path(products), key[0], key[1])
+    except BaseException:  # noqa: BLE001 —— SystemExit（旧 cv）／产物缺：不带
+        sha = None
+    if cache is not None:
+        cache[key] = sha
+    return sha
+
+
 def _page_no(f: Path) -> int | None:
     try:
         return int(f.stem.lstrip("p"))

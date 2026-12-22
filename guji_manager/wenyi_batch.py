@@ -231,6 +231,8 @@ def finish(a) -> int:
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
         log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
         evs, seq = [], 0
+        from .ruling_anchor import page_sha_of
+        _psc: dict = {}
         from .codepoint_canon import canon_release
         _norms: dict = {}
 
@@ -243,6 +245,9 @@ def finish(a) -> int:
                 print("SKIP 有人裁", r["cell"]); continue
             seq += 1
             anchor = {"u": r["u"], "v": 1}
+            _ps = page_sha_of(a.products, r["cell"], _psc)
+            if _ps:
+                anchor["page_sha"] = _ps
             sr = gt.rev(r["vol"])
             if sr is not None:
                 anchor["source_rev"] = sr
