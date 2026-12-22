@@ -25,12 +25,19 @@ REASONS = ("ref_gap", "ref_lacuna")
 MIN_GOLD = 30
 
 
+def _src() -> str:
+    """中心库 /v1/sql 护栏要求的来源头（20:40Z 起，共享只读令牌必带）：复用 d1conn.query_src。"""
+    from .datastore.d1conn import query_src
+    return query_src()
+
+
 def _http_query(sql: str, params: list | None = None) -> list[list]:
     url = os.environ.get("GUJI_DATA_URL", "https://data.open-guji.com").rstrip("/") + "/v1/sql"
     tok = os.environ.get("GUJI_DATA_TOKEN_READ") or os.environ.get("GUJI_DATA_TOKEN") or ""
     req = urllib.request.Request(url, data=json.dumps({"query": {"sql": sql, "params": params or []}}).encode(),
                                  headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json",
-                                          "User-Agent": "guji-manager-char-track"})
+                                          "User-Agent": "guji-manager-char-track",
+                                          "x-guji-src": _src()})
     return json.load(urllib.request.urlopen(req, timeout=120))["rows"]
 
 

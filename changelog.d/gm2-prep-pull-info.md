@@ -1,0 +1,1 @@
+- PATCH（12-22，GM2）：执行机 prep 事件新增一条「拉库：增量／整拉（原因），取了 N 个文件，改动 M 个」（数据在 `data.prep_pull`），读自准备脚本 db-pull 段 `guji db pull` 的报告；`guji db pull` 报告里整拉时带 `pull_why`（new 新副本／force／excl 排除前缀变了／gap／seed／fallback 增量没成退回整拉）。起因：12-22 读回同册拉库耗时，98y4ks162q 的第二单起没走增量却看不出为什么。
