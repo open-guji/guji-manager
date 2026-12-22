@@ -113,7 +113,9 @@ def bench_stale():
             continue
         if (NOW.replace(tzinfo=None) - d).days > 14:
             old += 1
-    emit("bench_types_stale_14d", old, n=old, total=len(rows), warn=1)
+    # 未排除「不可比」（result.comparable.ok=false，manager 0.8.83 起写）的行：要排除得按主键逐行读 result，
+    # 先取每个 bench×书最新一行的 run_id 再读那几行（不全表扫）；量过 rows-read 小再改，GM4 复核（协调者 12-22）
+    emit("bench_types_stale_14d", old, n=old, total=len(rows), warn=1, query="bench_runs max(ran_at) by bench；未排除不可比")
 
 
 def unlanded(since, bt):
