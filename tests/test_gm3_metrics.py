@@ -114,8 +114,8 @@ def test_nightly_status_row_and_failure(tmp_path):
     ev = tmp_path / "state" / "w1.jsonl"
     ev.parent.mkdir()
     ev.write_text(json.dumps({"seq": 1, "kind": "confirm", "level": "ai", "consumed": None, "extra": {"batch": "b"}, "choice": "甲", "book": "x", "cellKey": "01:1:1:1", "u": 1, "ingestedAt": "2026-12-20T00:00:00Z"}) + "\n")
-    a = argparse.Namespace(ws=["w1", "w2"], state_dir=str(tmp_path / "state"), out_dir=str(tmp_path / "out"), carve_tsv=None,
-                           void_archive=None, gates=None, active=None, sleep=0, no_pull=True, now="2026-12-22T09:00:00Z")
+    a = argparse.Namespace(ws=["w1", "w2"], state_dir=str(tmp_path / "state"), out_dir=str(tmp_path / "out"), carve_tsv=[],
+                           void_archive=None, gates=None, active=None, snapshot=None, sleep=0, no_pull=True, now="2026-12-22T09:00:00Z")
     assert nt.run(a) == 1  # w2 没事件文件 → 失败，但仍写文件
     rows = [json.loads(x) for x in (tmp_path / "out" / "2026-12-22.jsonl").read_text().splitlines()]
     assert rows[0]["tag"].endswith("RUN_STATUS") and rows[0]["value"] == 0 and rows[0]["quality"] == "BAD"
@@ -146,3 +146,30 @@ def test_out_of_cand_ignores_simplified_machine():
     out = M.release_quality("w", rows, set(), "2026-12-22T00:00:00Z")
     r = [x for x in out if x["tag"].endswith("RELEASE_OUT_OF_CAND_RATE") and x["window"] == "batch:b"][0]
     assert r["detail"]["out_cells"] and len(r["detail"]["out_cells"]) == 5  # 单→單 不算，揚 vs 祇 算
+
+
+def test_carve_table_only_for_its_book():
+    import gm3_metrics_nightly as nt
+    assert nt.carve_for(["a.tsv"], "995ejelvk0") == "a.tsv"
+    assert nt.carve_for(["a.tsv"], "988g3f0wsu") is None      # 别的书不借全唐文的表
+    assert nt.carve_for(["988g3f0wsu=b.tsv", "a.tsv"], "988g3f0wsu") == "b.tsv"
+    # 没有表 → 无数据（-1），不出命中率行
+    rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", "machine": "乙"}} for i in range(25)]
+    out = M.release_quality("w", rows, None, "2026-12-22T00:00:00Z")
+    assert not [r for r in out if r["tag"].endswith("CARVE_PAIR_HIT_RATE")]
+    assert [r for r in out if r["tag"].endswith("CARVE_TABLE_ROWS")][0]["value"] == -1
+
+
+def test_failed_rerun_does_not_overwrite_good_file(tmp_path):
+    import json, argparse, gm3_metrics_nightly as nt
+    ev = tmp_path / "state" / "w1.jsonl"
+    ev.parent.mkdir()
+    ev.write_text(json.dumps({"seq": 1, "kind": "confirm", "level": "ai", "consumed": None, "extra": {"batch": "b"}, "value": "甲", "cell_key": "01:1:1:1", "u": 1}) + "\n")
+    a = argparse.Namespace(ws=["w1"], state_dir=str(tmp_path / "state"), out_dir=str(tmp_path / "out"), carve_tsv=[], void_archive=None,
+                           gates=None, active=None, snapshot=None, sleep=0, no_pull=True, now="2026-12-22T10:30:00Z")
+    assert nt.run(a) == 0
+    good = (tmp_path / "out" / "2026-12-22.jsonl").read_text()
+    a.ws = ["w1", "nope"]
+    assert nt.run(a) == 1
+    assert (tmp_path / "out" / "2026-12-22.jsonl").read_text() == good
+    assert (tmp_path / "out" / "2026-12-22.failed.jsonl").exists()

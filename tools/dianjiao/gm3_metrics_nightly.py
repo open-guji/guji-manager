@@ -46,6 +46,18 @@ def pull_ws(client, ws: str, state: Path, sleep_s: float = 1.0, max_pages: int =
     return n, seq
 
 
+def carve_for(specs: list[str], ws: str) -> str | None:
+    """该书用哪张刻形表；没有就 None（不能拿别的书的表来算）。"""
+    for sp in specs or []:
+        if "=" in sp:
+            w, _, path = sp.partition("=")
+            if w == ws:
+                return path
+        elif ws == "995ejelvk0":
+            return sp
+    return None
+
+
 def la_date(now: datetime) -> str:
     return (now.astimezone(timezone.utc) - timedelta(hours=8)).strftime("%Y-%m-%d")  # 洛杉矶标准时间（冬令）；夏令差 1 小时可忽略
 
@@ -78,8 +90,9 @@ def run(a, client=None) -> int:
             with tempfile.TemporaryDirectory() as td:
                 o = Path(td) / "o.jsonl"
                 argv = ["--ws", ws, "--events", str(ev), "--out", str(o), "--now", ts]
-                if a.carve_tsv:
-                    argv += ["--carve-tsv", a.carve_tsv]
+                tsv = carve_for(a.carve_tsv, ws)
+                if tsv:
+                    argv += ["--carve-tsv", tsv]
                 if a.void_archive:
                     argv += ["--void-archive", a.void_archive]
                 gm.main(argv)
@@ -88,6 +101,12 @@ def run(a, client=None) -> int:
             if isinstance(e, KeyboardInterrupt):
                 raise
             failed[ws] = f"{type(e).__name__}: {e}"[:300]
+    if a.snapshot and not a.active:
+        try:
+            sm = json.loads(Path(a.snapshot).read_text(encoding="utf-8")).get("series_matrix") or []
+            a.active = ",".join(x["series_id"] for x in sm if (x.get("active_vols") or 0) > 0)
+        except Exception as e:
+            failed["snapshot"] = f"{type(e).__name__}: {e}"[:300]
     if a.gates:
         try:
             with tempfile.TemporaryDirectory() as td:
@@ -104,6 +123,12 @@ def run(a, client=None) -> int:
               "window": f"day:{la_date(now)}", "unit": "count", "quality": "GOOD" if ok else "BAD", "src": gm.SRC + "+nightly",
               "detail": {"failed": failed, "pulled": pulled, "rows": len(rows_out)}}
     path = out_dir / f"{la_date(now)}.jsonl"
+    if not ok and path.exists():  # 同一天已有成功的完整文件，别拿失败的覆盖它；失败另存 .failed.jsonl（退出码仍是 1）
+        try:
+            if json.loads(path.read_text(encoding="utf-8").splitlines()[0]).get("value") == 1:
+                path = out_dir / f"{la_date(now)}.failed.jsonl"
+        except Exception:
+            pass
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in [status] + rows_out), encoding="utf-8")
     print(f"{'✓' if ok else '✗'} {path}：{len(rows_out)} 行；失败 {failed or '无'}", file=sys.stderr)
     return 0 if ok else 1
@@ -114,10 +139,12 @@ def main(argv=None) -> int:
     ap.add_argument("--ws", nargs="*", default=DEFAULT_WS)
     ap.add_argument("--state-dir", required=True, help="本机增量状态目录（每书 .seq／.jsonl）")
     ap.add_argument("--out-dir", required=True, help="输出目录（ai-team 的 domain/GM/GM3/metrics）")
-    ap.add_argument("--carve-tsv")
+    ap.add_argument("--carve-tsv", action="append", default=[],
+                    help="刻形字对表，可多次：WS=路径（只用于该书）；不带 WS= 的路径只用于全唐文 995ejelvk0（现只有它有表）。没有表的书出 CARVE_TABLE_ROWS=-1（无数据），不出刻形命中率行，绝不写 0")
     ap.add_argument("--void-archive")
     ap.add_argument("--gates", help="scada gates.json（先用 curl 取到本机）")
-    ap.add_argument("--active")
+    ap.add_argument("--active", help="活跃书 id，逗号分隔（配 --gates；也可用 --snapshot 自动取）")
+    ap.add_argument("--snapshot", help="scada snapshot.json：自动取活跃书（series_matrix.active_vols>0）")
     ap.add_argument("--sleep", type=float, default=1.0, help="页间停几秒")
     ap.add_argument("--no-pull", action="store_true", help="不连库，只用本机已有事件文件（测试）")
     ap.add_argument("--now")
