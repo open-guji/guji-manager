@@ -1,0 +1,323 @@
+"""`guji text near-wenyi`：退回待审的形近易混对／文意组格，一条命令走「挑格 → 出盲判材料 → 汇总三路 → 干跑／写 AI 级 confirm」。
+
+背景（CV4 12-22，方案 ai-team domain/CV/CV4/near-wenyi-方案-1222）：cv witness3 收紧后，易混对格转待审，不能堆给人审；
+各书线原来手动跑 guji-agent `templates/near-groups/majority_pipeline.py`（scan→prep→三路盲判→agg）再 `feedback.majority`。
+本模块把前后几段做成一条命令；**盲判仍由书线会话的 Claude 子会话做（管线不调 API，用户 11-05 定）**，写入走 `wenyi_batch.finish`
+（GM2 12-22 口径：三路同字、都 high、都非两读皆通／人名、字组在 `feedback.majority.GROUPS` 授权组内才写 AI 级 confirm；有人裁的不盖；其余只写 ai_notes、留待审）。
+费用：`prep` 记花费账，累计（含这批）超 30 美元就停下报，要 `--over-budget`；盲判由书线会话手动开，管线不调 API。
+
+  scan  <书 id> --vols 1-32 --vol-width 2 --cv <cv 仓> --out <目录>    取现网待审单（只读，无需令牌），挑出该走文意的格 → cells.json
+  prep  --dir <目录> --book-text <书目录> [--chunk 250]               出 ctx.json＋三路盲判材料 chunks/{A,B,C}NN.txt（候选只有该格两个字）
+  agg   --dir <目录>                                                  读 out/{A,B,C}NN.json → run/gate.json，打印放行／不放统计
+  apply --dir <目录> --batch R-<书>-near-wenyi-<月日> [--apply]        wenyi_batch.finish（缺省干跑；--apply 才写）
+  estimate --dir <目录>                                               按格数估费用（约 0.0037 美元/格，三路含读写）
+
+盲判一步：每个 chunks/XNN.txt 交一个独立子会话（只读该文件、写 out/XNN.json，不读别路），A 路原序、B／C 路乱序。
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+API = "https://www.openguji.com/api/pending?book={book}&vol={vol}"
+#: 这些待审原因不是形近字问题（切分、缺字、符号、乱码、复查），不挑（同 majority_pipeline.SKIP_REASONS）
+SKIP_REASONS = ("seg_", "symbol_cell", "garble_gate", "manual_cells_remapped", "recheck", "ref_lacuna", "lib_missing", "occluded_no_ref")
+USD_PER_CELL = 0.0037     # 12-22 实测：2,738 格三路文意盲判（Sonnet 子会话，含读写）约 10 美元
+BUDGET_USD = 30.0         # 单项 30 美元以内不用再问（用户 11-30）
+CHUNK = 250
+ROUTES = (("A", None), ("B", 7), ("C", 23))
+#: 「判同也不放」的字对：文意判同不是独立证据（上下文取自整理本，两字都读得通时偏向整理本），这些对刻形有区别，必须看图
+#: （CV3 12-22 02:36Z；太大 另有看图 16＋人点 11 全对，已在 cv 豁免常量里，不在此列）。判出结果只写备注，不写 confirm。
+IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳"))
+
+
+def is_jiazhu(cell: str) -> bool:
+    """夹注半格（格号末位带 a／b）。读序未核、GM3 未点头前只判不放（CV3 12-22 02:36Z）。"""
+    return str(cell).rsplit(":", 1)[-1][-1:] in ("a", "b")
+
+
+def ctx_hash(c: dict) -> str:
+    import hashlib
+    return hashlib.sha1((c["L"][-8:] + "|" + c["R"][:8]).encode("utf-8")).hexdigest()[:6]
+
+
+def _vols(spec: str, width: int) -> list[str]:
+    out: list[str] = []
+    for part in spec.split(","):
+        a, _, b = part.partition("-")
+        out += [str(i).zfill(width) for i in range(int(a), int(b or a) + 1)]
+    return out
+
+
+def _lib_top(c: dict) -> list[str]:
+    return [x["c"] if isinstance(x, dict) else x[0] for x in (c.get("lib_top") or [])]
+
+
+def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Counter]:
+    """一册待审单 → 该走文意的格。口径同 majority_pipeline scan：①页面带 grp 的格；②不带 grp 但库首位与整理本字（或库第二位）
+    同在 v2 登记表一个 `type=near` 组里。异体型（variant）、切分／缺字／符号等原因不挑。"""
+    in_group: dict[str, set] = collections.defaultdict(set)
+    for g, d in v2.items():
+        for ch in d["chars"]:
+            in_group[ch].add(g)
+    cells, stat = [], collections.Counter()
+    for c in (doc or {}).get("cells", []):
+        stat["待审总数"] += 1
+        r = c.get("pending_reason") or "?"
+        g = c.get("grp")
+        g = g.get("id") if isinstance(g, dict) else g
+        lt = _lib_top(c)
+        rec = {"vol": vol, "cell": f"{vol}:{c['cell']}", "u": c["u"], "machine": lt[0] if lt else "", "ref": c.get("refc") or "",
+               "cur": "", "reason": r, "ai": "", "lt": lt}
+        if g:
+            if r.startswith(SKIP_REASONS):
+                stat[f"带组但原因是{r}（不挑）"] += 1
+                continue
+            if v2.get(g, {}).get("type") == "variant":
+                stat["带组·异体型（不挑）"] += 1
+                continue
+            cells.append({**rec, "group": g, "src": "grp"})
+            stat["带组·异义型"] += 1
+            continue
+        if r.startswith(SKIP_REASONS) or not lt:
+            continue
+        other = [rec["ref"]] if rec["ref"] and rec["ref"] != lt[0] else lt[1:2]
+        for b in other:
+            hs = sorted(x for x in in_group[lt[0]] & in_group[b] if v2[x]["type"] == "near")
+            if hs:
+                cells.append({**rec, "group": hs[0], "pair": lt[0] + b, "src": "反查"})
+                stat["不带组·反查命中异义字对"] += 1
+                break
+    return cells, stat
+
+
+def _fetch(book: str, vol: str):
+    for _ in range(3):
+        r = subprocess.run(["curl", "-s", "--max-time", "120", API.format(book=book, vol=vol)], capture_output=True, text=True)
+        try:
+            return vol, json.loads(r.stdout)
+        except Exception:
+            continue
+    return vol, None
+
+
+def cmd_scan(a) -> int:
+    import concurrent.futures as cf
+    v2 = json.loads((Path(a.cv) / "config/near_groups/v2.json").read_text(encoding="utf-8"))["groups"]
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    cells, stat, failed = [], collections.Counter(), []
+    with cf.ThreadPoolExecutor(12) as ex:
+        for vol, d in ex.map(lambda v: _fetch(a.bookid, v), _vols(a.vols, a.vol_width)):
+            if d is None:
+                failed.append(vol)
+                continue
+            cs, st = classify(vol, d, v2)
+            cells += cs
+            stat.update(st)
+    (out / "cells.json").write_text(json.dumps(cells, ensure_ascii=False), encoding="utf-8")
+    print(f"取失败 {len(failed)} {failed[:5]}")
+    for k, v in stat.items():
+        print(f"  {k}：{v}")
+    print(f"→ {out}/cells.json：{len(cells)} 格；{estimate_text(len(cells))}")
+    return 0
+
+
+def ledger_path() -> Path:
+    """花费账：每次 prep 记一行（估算），累计到 BUDGET_USD 就停（GM2 12-22：整件事累计 30 美元停下报）。`GUJI_NEAR_WENYI_LEDGER` 可改位置（测试用）。"""
+    import os
+    if os.environ.get("GUJI_NEAR_WENYI_LEDGER"):
+        return Path(os.environ["GUJI_NEAR_WENYI_LEDGER"])
+    from ._cv import feedback_root
+    return Path(feedback_root()) / "near_wenyi_spend.jsonl"
+
+
+def ledger_total() -> float:
+    p = ledger_path()
+    return sum(json.loads(x)["usd"] for x in p.read_text(encoding="utf-8").splitlines() if x.strip()) if p.exists() else 0.0
+
+
+def ledger_add(dir_: str, cells: int) -> float:
+    import time
+    p = ledger_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "dir": dir_, "cells": cells, "usd": round(cells * USD_PER_CELL, 3)}, ensure_ascii=False) + "\n")
+    return ledger_total()
+
+
+def estimate_text(n: int) -> str:
+    usd = n * USD_PER_CELL
+    return f"估算 {usd:.1f} 美元（{n} 格 × {USD_PER_CELL} 美元/格，三路盲判）" + ("" if usd <= BUDGET_USD else f"，**超过 {BUDGET_USD:.0f} 美元，停下报**")
+
+
+def cmd_estimate(a) -> int:
+    n = len(json.loads((Path(a.dir) / "cells.json").read_text(encoding="utf-8")))
+    print(estimate_text(n))
+    return 0
+
+
+def make_chunks(ctx: list[dict], chunk: int = CHUNK, prompt: str = "") -> dict[str, str]:
+    """ctx.json（wenyi_batch.prep 的输出，每格带 idx 以外的 L／R／cand）→ {文件名: 文本}。A 路原序，B／C 路乱序；idx＝ctx 下标。"""
+    files: dict[str, str] = {}
+    for route, seed in ROUTES:
+        order = list(range(len(ctx)))
+        if seed:
+            random.Random(seed).shuffle(order)
+        for n in range(0, len(order), chunk):
+            seg = order[n:n + chunk]
+            body = "\n".join(f"{i}\t{ctx_hash(ctx[i])}\t候选:{ctx[i]['cand']}\t{ctx[i]['L']}【？】{ctx[i]['R']}" for i in seg)
+            files[f"{route}{n // chunk:02d}.txt"] = prompt + body
+    return files
+
+
+def cmd_prep(a) -> int:
+    from .wenyi_batch import _prompt
+    d = Path(a.dir)
+    cells = json.loads((d / "cells.json").read_text(encoding="utf-8"))
+    rows = []
+    for x in cells:
+        pair = x.get("pair") or ((x.get("machine") or "") + (x.get("ref") or ""))
+        cand = "".join(dict.fromkeys(pair))
+        if len(cand) < 2:
+            continue
+        rows.append({k: x[k] for k in ("vol", "cell", "u", "machine", "ref")} | {"cand": cand, "group": x["group"]})
+    (d / "cells_prep.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    r = subprocess.run([sys.executable, "-m", "guji_manager.cli", "text", "wenyi-batch", "prep", str(d / "run"), "--cells", str(d / "cells_prep.json"),
+                        "--book-text", a.book_text], capture_output=True, text=True)
+    if r.returncode:
+        print(r.stdout, r.stderr, file=sys.stderr)
+        return r.returncode
+    ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
+    spent = ledger_total()
+    if spent + len(ctx) * USD_PER_CELL > BUDGET_USD and not a.over_budget:
+        print(f"✗ {estimate_text(len(ctx))}；花费账已累计 {spent:.1f} 美元，加上这批会超 {BUDGET_USD:.0f}。停下，把格数和总价报协调者，同意后加 --over-budget", file=sys.stderr)
+        return 3
+    pr = _prompt(a.width).replace("why：一句白话，必须引用上下文里的原词。", "why：≤12字，引上下文原词。")
+    pr = pr.replace('"isname":0或1,', '"isname":0或1,"h":该行第二列的 6 位哈希，原样抄回,') + "\n（每行格式：编号、哈希、候选、上下文。输出里 h 必须与该行哈希一致，用来核对没串行。）\n\n"
+    files = make_chunks(ctx, a.chunk, pr)
+    (d / "chunks").mkdir(exist_ok=True)
+    (d / "out").mkdir(exist_ok=True)
+    for name, txt in files.items():
+        (d / "chunks" / name).write_text(txt, encoding="utf-8")
+    total = ledger_add(str(d), len(ctx))
+    print(f"花费账累计 {total:.1f}／{BUDGET_USD:.0f} 美元")
+    print(f"{len(ctx)} 格 → {len(files)} 个盲判块（{d}/chunks）。每块交一个独立子会话：只读该块，写 {d}/out/<块名>.json；{estimate_text(len(ctx))}")
+    return 0
+
+
+def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple[list[dict], collections.Counter]:
+    """三路输出 → wenyi_batch.finish 吃的 gate.json 行（GM2 12-22 口径）。`same`（才写 confirm 放行）须同时：三路同一个字、都 high、
+    都不是两读皆通／人名、字在该格候选内、该格字组在多数票授权组内。其余格不写 confirm，只写 ai_notes、留网站待审。idx＝ctx 下标。"""
+    by = {r: {x["idx"]: x for x in outs.get(r, [])} for r in "ABC"}
+    rows, stat = [], collections.Counter()
+    for i, c in enumerate(ctx):
+        t = [by[r].get(i) for r in "ABC"]
+        if any(x is None for x in t):
+            stat["缺一路（不放，不写备注）"] += 1
+            continue
+        x, y, z = t
+        if any(q.get("h") != ctx_hash(c) for q in t):
+            stat["哈希不符（判字代理串行，不放不写）"] += 1
+            continue
+        same = (x["char"] == y["char"] == z["char"] and len(x["char"]) == 1 and x["char"] in c.get("cand", "")
+                and all(q["conf"] == "high" and not (q.get("both") or q.get("isname")) for q in t))
+        if same and not authorized(c.get("group")):
+            same = False
+            stat["字组不在多数票授权组（留待审）"] += 1
+        if same and frozenset(c.get("cand", "")) in IMAGE_ONLY_PAIRS:
+            same = False
+            stat["字对判同也不放（须看图，留待审）"] += 1
+        if same and is_jiazhu(c["cell"]):
+            same = False
+            stat["夹注半格只判不放（读序未核）"] += 1
+        cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
+        rows.append(dict(k=i, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""),
+                         same=same, a=x, b=y, c=z, group=c.get("group")))
+        stat["放行（三路同字、都高、授权组内）" if same else "不放（只写备注，留待审）"] += 1
+    return rows, stat
+
+
+def mark_held(rows: list[dict], held: dict, variant_groups=frozenset()) -> collections.Counter:
+    """写入前再关一道：这格已有落定钉（人裁或 AI 钉，`web_votes.latest_human` 的结果）、或字组是异体型 → 不放（`same=False`，只写备注）。
+    `wenyi_batch.finish` 只对 `same` 的格写 confirm，所以不会覆盖 level=human 或已有 AI 钉的格。"""
+    stat: collections.Counter = collections.Counter()
+    for r in rows:
+        if not r["same"]:
+            continue
+        if r["cell"] in held:
+            r["same"] = False
+            stat["已有落定钉（人裁或 AI 钉），不盖"] += 1
+        elif r.get("group") in variant_groups:
+            r["same"] = False
+            stat["异体对，不判字"] += 1
+    return stat
+
+
+def cmd_agg(a) -> int:
+    from .feedback import majority
+    d = Path(a.dir)
+    ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
+    cells = {(x["vol"], x["u"]): x for x in json.loads((d / "cells_prep.json").read_text(encoding="utf-8"))}
+    for c in ctx:
+        c["group"] = c.get("group") or cells[(c["vol"], c["u"])]["group"]
+    outs: dict[str, list[dict]] = {r: [] for r in "ABC"}
+    for f in sorted((d / "out").glob("*.json")):
+        outs[f.name[0]] += json.loads(f.read_text(encoding="utf-8"))
+    rows, stat = gate_rows(ctx, outs, lambda g: g in majority.GROUPS)
+    (d / "run" / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    print(f"{len(rows)} 格；{dict(stat)} → {d}/run/gate.json")
+    return 0
+
+
+def cmd_apply(a) -> int:
+    """写入交给 `wenyi_batch.finish`：放行格写 ctx_ruling＋AI 级 confirm（有人裁的跳过，不盖），全部格写 ai_notes；缺省干跑。"""
+    from . import wenyi_batch
+    gp = Path(a.dir) / "run" / "gate.json"
+    rows = json.loads(gp.read_text(encoding="utf-8"))
+    from ._cv import EventLog, feedback_root
+    from .feedback.web_votes import latest_human
+    held = latest_human(EventLog(feedback_root()).iter_all(), include_seed=False)
+    st = mark_held(rows, held)
+    gp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    if st:
+        print(f"写前再核：{dict(st)}")
+    ns = argparse.Namespace(dir=str(Path(a.dir) / "run"), batch=a.batch, subclass="A", model="claude-session", by="AI文意", products=a.products,
+                            fetch=a.fetch, workspace=a.workspace, apply=a.apply, sync=a.sync)
+    if not a.batch:
+        raise SystemExit("✗ apply 要 --batch（如 R-<书>-near-wenyi-<月日>）")
+    return wenyi_batch.finish(ns)
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("near-wenyi", help="退回待审的形近易混对／文意组格：scan→prep→(三路盲判)→agg→apply 一条龙")
+    p.add_argument("action", choices=["scan", "prep", "agg", "apply", "estimate"])
+    p.add_argument("bookid", nargs="?", help="scan：书 id")
+    p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
+    p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text")
+    p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
+    p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
+    p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
+    p.add_argument("--sync", action="store_true"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
+
+
+def _cmd(a) -> None:
+    if a.action == "scan":
+        if not (a.bookid and a.vols and a.vol_width and a.cv and a.out):
+            raise SystemExit("✗ scan 要 <书id> --vols --vol-width --cv <cv 仓> --out <目录>")
+        sys.exit(cmd_scan(a))
+    if not a.dir:
+        raise SystemExit("✗ 要 --dir <scan 的输出目录>")
+    if a.action == "prep":
+        if not a.book_text:
+            raise SystemExit("✗ prep 要 --book-text <书目录，含 <册>.char.json>")
+        sys.exit(cmd_prep(a))
+    sys.exit({"agg": cmd_agg, "apply": cmd_apply, "estimate": cmd_estimate}[a.action](a))
+
+
+COMMANDS = {"near-wenyi": (add_parser, _cmd)}

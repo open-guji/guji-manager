@@ -1,0 +1,84 @@
+"""near-wenyi：挑格口径、三路汇总（放行条件）、写前再核（人裁／AI 钉／异体对不放）、花费账。"""
+import json
+
+from guji_manager import near_wenyi as N
+
+V2 = {"g_near": {"type": "near", "chars": ["夫", "失"]}, "g_var": {"type": "variant", "chars": ["専", "專"]}}
+
+
+def _cell(cell, reason="ref_ocr_diff", grp=None, lt=("夫", "失"), refc="失", u=1):
+    return {"cell": cell, "u": u, "pending_reason": reason, "grp": grp, "lib_top": [{"c": c} for c in lt], "refc": refc}
+
+
+def test_classify_near_variant_and_skip_reasons():
+    doc = {"cells": [_cell("1:1:1"), _cell("1:1:2", reason="seg_page_unaligned"), _cell("1:1:3", grp="g_var", lt=("専", "專"), refc="專"),
+                     _cell("1:1:4", grp="g_near")]}
+    cells, stat = N.classify("01", doc, V2)
+    assert [c["cell"] for c in cells] == ["01:1:1:1", "01:1:1:4"]
+    assert cells[0]["src"] == "反查" and cells[0]["pair"] == "夫失" and cells[1]["src"] == "grp"
+
+
+def _ctx(cell="1:1:1:1", cand="日曰", group="ry", u=1):
+    return {"vol": "01", "cell": cell, "u": u, "cand": cand, "group": group, "L": "前文前文前文前文", "R": "后文后文后文后文", "machine": "日", "ref": "曰"}
+
+
+def _out(c, ch="日", conf="high", both=0, isname=0, h=None):
+    return {"idx": 0, "char": ch, "conf": conf, "both": both, "isname": isname, "why": "x", "h": h or N.ctx_hash(c)}
+
+
+def _gate(c, outs):
+    rows, stat = N.gate_rows([c], {r: [o] for r, o in zip("ABC", outs)}, lambda g: g in ("ry",))
+    return rows, stat
+
+
+def test_three_routes_same_high_released():
+    c = _ctx()
+    rows, _ = _gate(c, [_out(c), _out(c), _out(c)])
+    assert rows[0]["same"] is True
+
+
+def test_not_released_cases():
+    c = _ctx()
+    assert _gate(c, [_out(c), _out(c), _out(c, ch="曰")])[0][0]["same"] is False        # 一路不同
+    assert _gate(c, [_out(c), _out(c), _out(c, conf="mid")])[0][0]["same"] is False      # 一路把握低
+    assert _gate(c, [_out(c), _out(c, both=1), _out(c)])[0][0]["same"] is False          # 两读皆通
+    assert _gate(c, [_out(c), _out(c), _out(c, isname=1)])[0][0]["same"] is False        # 人名
+    cj = _ctx(cell="1:1:1:4a")
+    assert _gate(cj, [_out(cj)] * 3)[0][0]["same"] is False                              # 夹注半格只判不放
+    ci = _ctx(cand="太大", group="ry")
+    assert _gate(ci, [_out(ci, ch="太")] * 3)[0][0]["same"] is True                      # 太大 不在 IMAGE_ONLY（看图已证，可按文意放）
+    cw = _ctx(cand="丈文", group="ry")
+    assert _gate(cw, [_out(cw, ch="丈")] * 3)[0][0]["same"] is False                     # 判同也不放的字对
+    cu = _ctx(group="zz")
+    assert _gate(cu, [_out(cu)] * 3)[0][0]["same"] is False                              # 字组不在授权组
+
+
+def test_hash_mismatch_skipped():
+    c = _ctx()
+    rows, stat = _gate(c, [_out(c), _out(c, h="000000"), _out(c)])
+    assert rows == [] and stat["哈希不符（判字代理串行，不放不写）"] == 1
+
+
+def test_mark_held_human_ai_and_variant_not_overwritten():
+    rows = [{"cell": "01:1:1:1", "same": True, "group": "ry"}, {"cell": "01:1:1:2", "same": True, "group": "ry"},
+            {"cell": "01:1:1:3", "same": True, "group": "g_var"}, {"cell": "01:1:1:4", "same": True, "group": "ry"}]
+    held = {"01:1:1:1": object(), "01:1:1:2": object()}         # 人裁、AI 钉各一格（latest_human 都返回在 held 里）
+    st = N.mark_held(rows, held, variant_groups={"g_var"})
+    assert [r["same"] for r in rows] == [False, False, False, True]      # finish 只对 same 的写 confirm：事件数＝只有最后一格
+    assert st["异体对，不判字"] == 1
+
+
+def test_ledger_stops_at_budget(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_NEAR_WENYI_LEDGER", str(tmp_path / "l.jsonl"))
+    assert N.ledger_total() == 0
+    N.ledger_add("d", 1000)
+    assert abs(N.ledger_total() - 3.7) < 1e-6
+    assert N.ledger_total() + 8000 * N.USD_PER_CELL > N.BUDGET_USD
+
+
+def test_make_chunks_routes_and_idx():
+    ctx = [_ctx(u=i) for i in range(5)]
+    f = N.make_chunks(ctx, chunk=2, prompt="P\n")
+    assert sorted(f) == ["A00.txt", "A01.txt", "A02.txt", "B00.txt", "B01.txt", "B02.txt", "C00.txt", "C01.txt", "C02.txt"]
+    assert f["A00.txt"].splitlines()[1].split("\t")[0] == "0"
+    assert f["A00.txt"].splitlines()[1].split("\t")[1] == N.ctx_hash(ctx[0])
