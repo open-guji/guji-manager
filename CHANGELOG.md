@@ -2,7 +2,7 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
-## [0.8.73] - 测试中
+## [0.8.73] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。执行机拉决定失败按失败算；开跑前核对本机人裁行数不少于中心库；land-web 落 1.x 册前核人裁账；load_human 读三位册段人裁。
 
