@@ -144,3 +144,15 @@ def test_r2_registered_external_not_missing(fake_cv, monkeypatch, tmp_path):
     _manifest(monkeypatch, [{"root": "repo", "path": ext, "sha256": "0" * 64}])   # 清单 sha 与登记不同才算改了
     D.cv_files.cache_clear()
     assert D.drift(tmp_path, 12, "01", "9.9.8")["changed"] == [ext]
+
+
+def test_near_groups_only_hint_and_old_base_extra_silent():
+    """cv v0.12.16 起形近字组登记表进底库清单：旧底库（b42 及以前）遇到新 cv 的登记表文件＝新增，不报；
+    新底库遇到旧 cv＝缺／改，只有登记表对不上时提示改钉底库号或换 cv。"""
+    ng = ["config/near_groups/v2.json", "config/near_groups/wenyi.json"]
+    assert D.message("01", 7, {"changed": [], "missing": [], "extra": ng, "against": "cv 0.12.16", "n_repo": 60}) is None
+    m = D.message("01", 7, {"changed": [], "missing": ng, "extra": [], "against": "cv 0.12.11", "n_repo": 66})
+    assert "形近字组登记表" in m and "--global-ver" in m and "缺 2" in m
+    m2 = D.message("01", 7, {"changed": ["config/variants/variants.json"], "missing": ng, "extra": [], "against": "x", "n_repo": 66})
+    assert "形近字组登记表" not in m2          # 混着别的文件对不上：不套这句，照旧
+    assert D.near_hint([]) == "" and D.near_hint(["repo:config/near_groups/v2.json"]) != ""

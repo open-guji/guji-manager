@@ -185,6 +185,18 @@ def drift(ws: Path, corpus: int, vol: str | None, cv: str | None) -> dict:
             "against": against, "n_repo": len(want)}
 
 
+NEAR_GROUPS = "config/near_groups/"
+
+
+def near_hint(bad: list[str]) -> str:
+    """不符的文件全是形近字组登记表（``config/near_groups/``，cv v0.12.16 起进底库清单）时的一句说明：
+    要么钉的底库是新的而这版 cv 太旧，要么这版 cv 带登记表而钉的底库不对；cv 的 CorpusDrift 报错里会写明该钉的底库号。"""
+    if bad and all(b.startswith(NEAR_GROUPS) or b.startswith("repo:" + NEAR_GROUPS) for b in bad):
+        return ("（只有形近字组登记表 config/near_groups/ 对不上：钉的底库与这版 cv 的登记表版本不配，"
+                "按 cv 报错里写的底库号 guji corpus pin --global-ver <号> 改钉，或换成与底库同版的 cv）")
+    return ""
+
+
 def message(vol: str, corpus: int, d: dict) -> str | None:
     """一行提示（没问题 → None）。新增文件单独不报（cv 只警告），跟在改了/缺了后面带一句。"""
     if d.get("error") or not (d.get("changed") or d.get("missing")):
@@ -198,7 +210,7 @@ def message(vol: str, corpus: int, d: dict) -> str | None:
     tail = f"…另 {len(bad) - SHOW} 个" if len(bad) > SHOW else ""
     extra = f"；另 cv 新增未登记 {len(d['extra'])} 个" if d.get("extra") else ""
     return (f"{vol}：钉的语料 corpus {corpus} 早于{d['against']}的仓内语料文件（{'、'.join(parts)}：{'、'.join(bad[:SHOW])}{tail}{extra}）。"
-            f"读语料的步开跑会撞 CorpusDrift——请本书重出语料号（cv 仓文件改了要先 guji corpus build-base 出底库，再 guji corpus build／pin 改钉）")
+            f"{near_hint(bad)}读语料的步开跑会撞 CorpusDrift——请本书重出语料号（cv 仓文件改了要先 guji corpus build-base 出底库，再 guji corpus build／pin 改钉）")
 
 
 def check_books(rows: list[dict], ws: Path | None, cv: str | None = None) -> list[str]:
