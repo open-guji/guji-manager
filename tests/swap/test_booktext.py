@@ -644,9 +644,9 @@ def test_lost_chars_blocks_unfound_and_allows_merged():
     rows = [{"old": "5:2:4", "new": None, "kind": "删", "oc": "乙", "nc": None},
             {"old": "5:2:9", "new": None, "kind": "删", "oc": "甲", "nc": None},
             {"old": "5:2:5", "new": None, "kind": "删", "oc": "□", "nc": None}]
-    assert bt.lost_chars(rows, nc) == []                       # 零星一格：放行
+    assert bt.lost_chars(rows, nc) == ["5:2:9「甲」"]           # 零星一格：v0.8.79 起列尾缺格也拦（判不出整理本在不在）
     hard, soft = bt.lost_chars(rows, nc, split=True)
-    assert soft == ["5:2:9「甲」"] and not hard
+    assert hard == ["5:2:9「甲」"] and not soft
     col = [{"old": f"5:2:{i}", "new": None, "kind": "删", "oc": "甲", "nc": None} for i in (9, 10, 11, 12)]
     assert len(bt.lost_chars(col, nc)) == 4                    # 同列 3 格且整页净少 ≥3：拦
     nc2 = {"pages": [{"columns": [{"cells": [{"a": f"5:3:{i}", "c": "丁"} for i in range(1, 6)]}]}]}
