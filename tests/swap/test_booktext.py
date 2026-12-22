@@ -664,3 +664,9 @@ def test_follow_u_punct_moves_anchor_to_u_cell_with_same_char():
                            {"anchor": "15:1:18a", "pre_char": "北", "u": 3490, "pos": "after", "mark": "。", "kind": "point"}]}
     out = bt.follow_u_punct(pj, nc)
     assert out == [(0, "15:1:18a", "15:1:17", "公")] and pj["punctuations"][1]["anchor"] == "15:1:18a"
+
+
+def test_drop_punct_on_emptied_pages():
+    nc = {"pages": [{"page": 116, "columns": []}, {"page": 5, "columns": [{"cells": [{"a": "5:1:1", "c": "甲", "u": 1}]}]}]}
+    pj = {"punctuations": [{"anchor": "116:1:13", "pre_char": "□", "u": 9}, {"anchor": "5:1:1", "pre_char": "甲", "u": 1}]}
+    assert bt.drop_punct_on_emptied_pages(pj, nc) == [(0, "116:1:13", "□")] and len(pj["punctuations"]) == 1
