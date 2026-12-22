@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4）：新增 `tools/gm4_monitor.py`（只读、只报告）：看板待审对现算、看板陈旧册、open 无 u、自动重算成功率与同册重复停、bench 陈旧、未落地人裁与真漏候选（`--book-text`）、账有页而 book-text 无格页（排除 page 0 与 page_kinds 登记页）。每行一条指标 JSON，格式见 ai-team domain/GM/GM4/数据驱动报告-2026-12-22.md 第五节；阈值先只告警不拦流程。
