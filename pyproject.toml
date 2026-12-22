@@ -11,7 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "pytest-xdist"]   # CI 跑 -n auto；cv 不写进依赖（11-28 用户定，CI／执行机另装）
-family = ["numpy", "scikit-learn", "torch", "pyyaml", "pillow"]
+family = ["numpy", "scikit-learn", "torch>=2.0,<2.17", "pyyaml", "pillow"]
 triage = ["numpy", "opencv-python-headless", "scikit-learn", "rapidocr-onnxruntime>=1.2,<1.3"]
 
 [project.entry-points."guji.commands"]
