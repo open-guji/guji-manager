@@ -105,6 +105,16 @@ def book_text_dir(book_text: str, book_id: str) -> str:
     return f"{book_text}/Book/{book_id[-3]}/{book_id[-2]}/{book_id[-1]}/{book_id}"
 
 
+def _main_cv_version(book: str, label: str, ws: str | None) -> str | None:
+    """这个包 manifest 里的 cv 正式版（三段数字）；读不到、非正式版（dev 版）→ None。"""
+    try:
+        from .datastore import packs
+        v = str((packs.pack_manifest(book, label, ws=ws) or {}).get("cv_version") or "")
+        return v if v and v.replace(".", "").isdigit() else None
+    except BaseException:  # noqa: BLE001 —— 附加信息，取不到不挡标 main
+        return None
+
+
 def record_main(book: str, label: str, ws: str | None = None) -> None:
     """把「这册现在的 ★ main 标签」记到后台看板（progress.volume.extra 的 a31.main），页面据此标出线上单有没有追上 main。
     只写看板、永远不抛；连不上库（没有 GUJI_DATA_TOKEN／没装 cv）就静默跳过。"""
@@ -115,7 +125,11 @@ def record_main(book: str, label: str, ws: str | None = None) -> None:
         if not (os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_SQLITE")):
             return
         from ._cv import connect
-        payload = json.dumps({"extra": {"a31.main": {"label": label, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}})
+        body: dict = {"extra": {"a31.main": {"label": label, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}}
+        cvv = _main_cv_version(book, label, ws)           # 契约第 7 项：标 main 时顺手写 progress_volume.cv_version（取不到就不写，不推算）
+        if cvv:
+            body["cv_version"] = cvv
+        payload = json.dumps(body)
         with connect() as con:
             con.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)", (bid, ch, payload, "A31"))
     except Exception as e:  # noqa: BLE001

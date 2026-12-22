@@ -155,6 +155,9 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
     nch = {c["col"]: len(c.get("chars") or []) for c in cols}
     err = {c["col"]: c.get("error") for c in cols}
     text_cols = [k for k, n in nch.items() if n >= it["min_text_chars"]]
+    if gray is not None:      # seal_detect 偶尔给出盖住大半页的「印」（后汉书 11:165 的框 1625×1624），照掩会把整列掩没；真印宽高不会同时超过页宽／页高的 35%
+        gh, gw = gray.shape[:2]
+        seals = [b for b in seals if not ((b[2] - b[0]) > 0.35 * gw and (b[3] - b[1]) > 0.35 * gh)]
     ink: dict[int, float | None] = {}
     loc: dict[int, float | None] = {}
     if gray is not None:
@@ -251,6 +254,28 @@ def _read(path: Path):
         return None
 
 
+def blank_page_check(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], gray, seals, thr: dict) -> list[dict]:
+    """闸判 blank 的页：逐列看有没有一小段字墨（单字／两三字列，整列占比被稀释，所以只看长 ``local_len``×列宽的最浓一段）。
+    blank 页本应整页无字，真有字就是闸或页型判错（三国志 10:11「辨耶」、后汉书 16:55「上」、21:88「誤」）。
+    阈值 blank.local_abs 在 6 个 blank 页上有字列 0.085–0.14、空列 ≤0.004，中间隔了一个数量级。"""
+    if gray is None:
+        return []
+    ut, bt = thr["uncovered"], thr.get("blank") or {}
+    gh, gw = gray.shape[:2]
+    seals = [b for b in seals if not ((b[2] - b[0]) > 0.35 * gw and (b[3] - b[1]) > 0.35 * gh)]
+    out = []
+    for c in cols:
+        k = c["col"]
+        g = geom.get(k) or {}
+        if c.get("chars") or k not in wins or is_exempt(g.get("col_kind"), g.get("col_kind_src")):
+            continue
+        glo, loc, _w = window_ink(gray, wins[k], seals, inset=ut["inset"], vtrim=ut["vtrim"], seal_min_keep=ut["seal_min_keep"],
+                                  line_frac=ut.get("line_frac", 0.0), local_len=bt.get("local_len", 0.8), seal_pad=ut.get("seal_pad", 0.0))
+        if loc is not None and loc >= bt.get("local_abs", 0.05):
+            out.append({"列": k, "墨": round(glo or 0.0, 4), "最浓段": round(loc, 4)})
+    return out
+
+
 def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody: dict[str, str] | None = None,
                thr: dict | None = None, pages: set[int] | None = None) -> dict:
     """整册扫：返回
@@ -261,7 +286,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     for f in decide_pages(vol_dir):
         m = re.match(r"p(\d+)", f.stem)
@@ -271,8 +296,10 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
         if (pages is not None and pg not in pages) or str(pg) in nonbody:
             continue
         gate = (_read(vol_dir / "border_detect_gate" / f.name) or {}).get("border_detect_gate_manifest") or {}
-        if gate.get("page_type", "body") != "body":
+        ptype = gate.get("page_type", "body")
+        if ptype not in ("body", "blank"):
             continue
+        is_blank = ptype == "blank"          # 闸判「空白页」：有字也要报（三国志 10:11「辨耶」），单独计，不混进正文列指标
         try:
             cols = layer_strict(json.loads(f.read_text(encoding="utf-8"))).get("columns") or []
         except (OSError, ValueError, KeyError):
@@ -284,6 +311,13 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
         seals = [tuple(s["bbox"]) for s in ((_read(vol_dir / "seal_detect" / f.name) or {}).get("seals") or {}).get("seals") or []]
         img = get_image(pg) if wins else None
         gray = canonical_gray(img) if img is not None else None
+        if is_blank:
+            out["blank_pages"] += 1
+            out["blank_ink_pages"] += gray is not None
+            hit = blank_page_check(cols, geom, wins, gray, seals, thr)
+            if hit:
+                out["blank_page_ink"].append({"页": pg, "列": [x["列"] for x in hit], "墨": max(x["墨"] for x in hit), "最浓段": max(x["最浓段"] for x in hit)})
+            continue
         r = check_page(cols, geom, wins, gray, seals, thr)
         out["checked_pages"] += 1
         out["ink_pages"] += gray is not None
@@ -309,39 +343,52 @@ def counts(res: dict | None) -> dict | None:
     have_img = res.get("ink_pages", 0) > 0
     return {"mode": res.get("mode"), "checked_pages": res["checked_pages"], "ink_pages": res.get("ink_pages", 0),
             "UNCOVERED_INK_COLS": sum(1 for x in unc if x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) if have_img else None,
-            "BANXIN_BY_CUT_COLS": len(res.get("banxin_by_cut", [])) if have_img else None,
+            "UNCOVERED_INK_COLS_MARGIN": len(res.get("banxin_by_cut", [])) if have_img else None,
+            "UNCOVERED_INK_PAGES6": len({pg for pg in {x["页"] for x in unc} if sum(1 for x in unc if x["页"] == pg and x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) >= 6}) if have_img else None,
             "ZERO_CELL_INK_PAGES": len(res.get("zero_cell_ink_pages", [])) if have_img else None,
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
-            "INTERIOR_ZERO_COLS": len(res.get("interior_zero_cols", []))}
+            "BLANK_PAGE_INK_PAGES": len(res.get("blank_page_ink", [])) if (res.get("blank_ink_pages", 0) > 0 or not res.get("blank_pages")) else None,
+            "blank_pages": res.get("blank_pages", 0)}
 
 
 # ── 指标推送（GM3 §5.2 TVQ jsonl；缺输入发 null＋MISSING，不写 0）────────────────────────────────
 
-def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_leak@v1") -> list[dict]:
-    """册级指标行：tag＝BOOK.<book_id>.<册>.CUT.<指标>。图像侧（UNCOVERED_INK_COLS／ZERO_CELL_INK_PAGES）没读到任何原图 → value null、
-    quality MISSING；拓扑侧（INTERIOR_ZERO_COLS）只要读到了定字层就有值。n＝扫的页数，<20 → UNCERTAIN。"""
+def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_leak@v1", pack_label: str | None = None) -> list[dict]:
+    """册级指标行（名字见 CV0 接入契约 §3，12-22 登记，全部只告警）：tag＝BOOK.<book_id>.<册>.CUT.<指标>，window＝``pack:<包标签>``（没给标签写 ``vol``）。
+    UNCOVERED_INK_COLS（正文列，不含纯版心／邻叶）、UNCOVERED_INK_COLS_MARGIN（切字兜底判版心＋邻叶漏入）、UNCOVERED_INK_PAGES6（同页 ≥6 个被报正文列的页数）、
+    EDGE_STRIP_PAGES、ZERO_CELL_INK_PAGES、BLANK_PAGE_INK_PAGES。读不到＝value null＋MISSING（没取到定字层／没读到原图），不写 0；n＝扫的页数，<20 → UNCERTAIN。
+    不查 cover／roster 等非 blank 的非正文页（已知盲区，不报）。"""
     n = res.get("checked_pages", 0)
     q = "UNCERTAIN" if n < 20 else "GOOD"
     have_img = res.get("ink_pages", 0) > 0
+    window = f"pack:{pack_label}" if pack_label else "vol"
 
-    def line(name, value, detail, needs_img=False):
+    def line(name, value, detail, unit, needs_img=True):
+        base = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{name}", "n": n, "window": window, "unit": unit, "src": src}
         if n == 0 or (needs_img and not have_img):
-            return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{name}", "value": None, "n": n, "window": "vol", "unit": "count",
-                    "quality": "MISSING", "src": src, "detail": {"missing": "没取到定字层" if n == 0 else "没读到原图"}}
-        return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{name}", "value": value, "n": n, "window": "vol", "unit": "count",
-                "quality": q, "src": src, "detail": detail}
+            return {**base, "value": None, "quality": "MISSING", "detail": {"missing": "没取到定字层" if n == 0 else "没读到原图"}}
+        return {**base, "value": value, "quality": q, "detail": detail}
 
-    body_unc = [x for x in res["uncovered_cols"] if x["原因"] not in ("banxin_by_cut", "neighbor_leaf")]
+    margin = ("banxin_by_cut", "neighbor_leaf")
+    body_unc = [x for x in res["uncovered_cols"] if x["原因"] not in margin]
+    marg = [x for x in res["uncovered_cols"] if x["原因"] in margin]
+    per_page: dict[int, int] = {}
+    for x in body_unc:
+        per_page[x["页"]] = per_page.get(x["页"], 0) + 1
+    p6 = sorted(pg for pg, c in per_page.items() if c >= 6)
 
     def keys(rows, cap=20):
         return {"cols": [f"{x['页']}:{x['列']}" for x in rows[:cap]], "reasons": sorted({x["原因"] for x in rows})}
 
-    return [
-        # 切字兜底判成纯版心的列（banxin_by_cut）、版心外侧相邻半叶的字（neighbor_leaf）单独计在 BANXIN_BY_CUT_COLS；并进正文的版心窗口（banxin_merged）算真漏留在本指标：三国志版心「欽定四庫全書」列墨很浓，混进来会冲掉真漏列的信号
-        line("UNCOVERED_INK_COLS", len(body_unc), keys(body_unc), True),
-        line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, True),
-        line("INTERIOR_ZERO_COLS", len(res["interior_zero_cols"]), keys(res["interior_zero_cols"])),
-        line("BANXIN_BY_CUT_COLS", len(res["banxin_by_cut"]), keys(res["banxin_by_cut"]), True),
-        line("EDGE_STRIP_PAGES", len(res.get("edge_strip_pages", [])),
-             {"pages": [f"{x['页']}{x['缘']}" for x in res.get("edge_strip_pages", [])[:20]]}, True),
+    blank = res.get("blank_page_ink", [])
+    out = [
+        line("UNCOVERED_INK_COLS", len(body_unc), keys(body_unc), "cols"),
+        line("UNCOVERED_INK_COLS_MARGIN", len(marg), keys(marg), "cols"),
+        line("UNCOVERED_INK_PAGES6", len(p6), {"pages": p6[:20]}, "pages"),
+        line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, "pages"),
+        line("EDGE_STRIP_PAGES", len(res.get("edge_strip_pages", [])), {"pages": [f"{x['页']}{x['缘']}" for x in res.get("edge_strip_pages", [])[:20]]}, "pages"),
     ]
+    bl = line("BLANK_PAGE_INK_PAGES", len(blank), {"pages": [f"{x['页']}:{','.join(map(str, x['列']))}" for x in blank[:20]], "blank_pages": res.get("blank_pages", 0)}, "pages")
+    if res.get("blank_pages", 0) > 0 and res.get("blank_ink_pages", 0) == 0 and bl["quality"] != "MISSING":     # 本册没有 blank 页＝0；有 blank 页但没读到原图＝算不出
+        bl = {**bl, "value": None, "quality": "MISSING", "detail": {"missing": "没读到原图"}}
+    return out + [bl]

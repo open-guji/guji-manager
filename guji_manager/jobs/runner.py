@@ -875,6 +875,11 @@ class Job:
         """开跑记一行持久缓存目录现状（有无、几项、多大），读回「GUJI_CACHE_DIR 是否持久」不必上机器 ls（T2，12-09）。"""
         d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(_DOTCACHE / "guji-jobs-cache")
         try:
+            from . import cold_dirs
+            cold_dirs.mark(d, self.id, getattr(self, "n", None))      # guji-cold-* 目录写单号标记，之后才清得了
+        except Exception as e:  # noqa: BLE001
+            self.ev(f"写冷启动目录标记出错（忽略）：{e}", level="warn")
+        try:
             p = Path(d)
             if not p.is_dir():
                 self.ev(f"缓存目录 {d} 不存在（本单是冷启动，首建）")
@@ -1873,6 +1878,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                         warned_pre = pre[1]
                 else:
                     warned_pre = None
+                _cold_lookup[0] = lambda i: db(S.get, i)        # 冷启动缓存清理按单号问任务库
                 bad = _ml_env_gate(say) or _font_gate(say) or _disk_gate(say)
                 if not bad and not (once or only or dry):
                     # 用过 guard 的机器：会话没在守着（本轮快结束、马上冻结）就不领新单（12-17，EXE2 cc-C 领单后中位 5 分钟失联）
@@ -2662,10 +2668,29 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
     return n
 
 
+def _clean_cold(say, lookup) -> None:
+    """冷启动缓存 /tmp/guji-cold-*：单成功就清、失败留 48 小时、盘紧(<15 GiB)先清最旧的；盘仍紧再清默认持久缓存（可重建）。"""
+    from . import cold_dirs
+    try:
+        if lookup is not None:
+            cold_dirs.clean(lookup, say, free_gb=_free_gb())
+        if _free_gb() < cold_dirs.PRESSURE_GB:
+            p = _DOTCACHE / "guji-jobs-cache"
+            if p.is_dir() and not p.is_symlink():
+                say(f"磁盘剩余 {_free_gb():.1f} GiB，低于 {cold_dirs.PRESSURE_GB:g}，清默认持久缓存 {p}（派生特征，可重建）")
+                shutil.rmtree(p, ignore_errors=True)
+    except Exception as e:  # noqa: BLE001 —— 清缓存失败不碍领单
+        say(f"清冷启动缓存出错（忽略）：{e}")
+
+
+_cold_lookup: list = [None]      # work() 每轮放进来的 单号→job 行 查询（测试里不设＝不清冷启动缓存）
+
+
 def _disk_gate(say=print) -> str | None:
     """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data、bench-cache 缓存，再清 ~/.cache 其余
     可重下的（大的先）；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
+    _clean_cold(say, _cold_lookup[0])
     try:
         _rotate_worker_log(say)
     except OSError as e:        # noqa: BLE001 —— 截日志失败不碍领单

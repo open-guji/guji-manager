@@ -2,7 +2,7 @@
 """每天跑一遍「有墨 0 格列」自检（图像侧）：对每册 main 包取定字层＋列窗口＋印，对照原图，出 GM3 §5.2 metrics jsonl（CV2，12-22）。
 
 与 `cut_health_daily.py`（纯 JSON、不看图）并存对照：那边的 ZERO_CELL_COLS 是「n_cells＝0 的列」，这边的 UNCOVERED_INK_COLS 是
-「0 格而原图有正文量级的墨」——只有后者能 BLOCK。判据与阈值见 `guji_manager/col_leak.py`、阈值表 `config/cut_conservation.json`。
+「0 格而原图有正文量级的墨」；整列漏切全部只告警。判据与阈值见 `guji_manager/col_leak.py`、阈值表 `config/cut_conservation.json`。
 
 用法（要先 eval "$(python3 guji-dev-secret/gsecrets.py export)"，书仓已 `guji db pull -w . --no-rebuild --no-glyph`）：
   python3 scripts/col_leak_daily.py --repo /path/书仓 --book-id 988g89tszv --vols 01,02,… --out metrics/2026-12-22.jsonl [--tsv 明细.tsv]
@@ -67,7 +67,7 @@ def main() -> int:
                     return Image.open(fp)
 
                 res = CL.check_pack(vd, get, nb_all.get(str(int(v)), {}), thr)
-                for line in CL.metric_lines(a.book_id, v, res, ts):
+                for line in CL.metric_lines(a.book_id, v, res, ts, pack_label="main"):
                     f.write(json.dumps(line, ensure_ascii=False) + "\n")
                 if tsv:
                     for x in res["uncovered_cols"]:

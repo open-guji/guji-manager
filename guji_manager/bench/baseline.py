@@ -55,6 +55,12 @@ def _env_of(row: dict) -> dict:
     return _result_of(row).get("env") or {}
 
 
+#: 来历没说清、暂不当基线的行（不改库不删行，只在取基线时跳过；CV0 12-22）。查清后从这里撤。
+SKIP_RUNS = frozenset({
+    "read-final/96mid1ogzk/20261222-075227-1a9e6a45",
+})
+
+
 def rows(bench: str, book: str, conn=None) -> list[dict]:
     """同 bench＋书所有未作废的基线行（新的在前）。"""
     from .publish import TABLE
@@ -71,7 +77,7 @@ def rows(bench: str, book: str, conn=None) -> list[dict]:
     out = []
     for t in got:
         d = dict(zip(keys, t))
-        if d.get("cv") in partial:
+        if d.get("cv") in partial or d.get("run_id") in SKIP_RUNS:
             continue
         d["gold_tree"] = _env_of(d).get("gold_tree")
         res = _result_of(d)
@@ -201,6 +207,10 @@ def untrusted_reason(d: dict | None) -> str | None:
     gr = m.get("uid_gone_ruled")
     if isinstance(gr, (int, float)) and gr > 0 and not any("身份账接不上的裁定" in w for w in why):
         why.append(f"身份账接不上的裁定 {gr} 格（uid_gone_ruled：现行切分上旧 u 落空却挂着人裁／AI 裁定／钉子）")
+    mm = ((d.get("env") or {}).get("models") or {}).get("missing")
+    mn = m.get("missing_model")
+    if mm or (isinstance(mn, (int, float)) and mn > 0):     # 缺模型时 cv 可能静默跳过一路（殿本 read-final book_knn，CV3 12-22）
+        why.append(f"缺模型 missing_model={mn if mn else len(mm)}（env.models.missing={mm or []}）：不当基线")
     return "；".join(why) or None
 
 

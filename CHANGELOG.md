@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.88] - 2026-12-22
+
+> 发版说明（GM2）：自动重算对已出 v0.1 的册一律跳过并记原因（适用所有书；读不到 book-text 时这趟报错、不建单、不动游标）；uid 发号下限同时取 book-text 的 dev 和 main，取不到 dev 就停；基线缺模型闸。
+
+- 增（12-22，CV2）：整列漏切自检对闸判 `blank` 的页单独查字：逐列看最浓 0.8 列宽一段的墨（≥0.05，6 个 blank 页上有字列 0.085–0.14、空列 ≤0.004），三国志 10:11、后汉书 16:55／21:88 的单字列由此能报；单独计 `blank_page_ink`／`BLANK_PAGE_INK_PAGES`，不混进正文列指标，缺省只告警。同时 `seal_detect` 偶给出盖住大半页的「印」框（后汉书 11:165）会把整列掩没，宽高同时超过页的 35% 的印框不再掩膜。
+- 改（12-22，CV2）：整列漏切指标名按 CV0 接入契约 §3 登记名发：`CUT.UNCOVERED_INK_COLS`、`CUT.UNCOVERED_INK_COLS_MARGIN`（取代 `BANXIN_BY_CUT_COLS`）、`CUT.UNCOVERED_INK_PAGES6`（同页 ≥6 个被报正文列）、`CUT.EDGE_STRIP_PAGES`、`CUT.ZERO_CELL_INK_PAGES`、`CUT.BLANK_PAGE_INK_PAGES`；停发 `INTERIOR_ZERO_COLS`（改用 `ZERO_CELL_COLS`）；window＝`pack:<标签>`，unit cols／pages；summary 的 `col_leak_counts` 同口径。全部只告警。
+- 冷启动缓存自动清理：单上把 GUJI_CACHE_DIR 指到 /tmp/guji-cold-* 的，开跑时在目录里写 `.guji-job`（单号）；领单前（空闲轮询，同一目录 5 分钟问一次库）按单状态清：成功就清，失败／拦下／取消留 48 小时，排队／在跑／问不到／没标记的不碰；删前把顶层 *.json／*.log（≤50 MB）拷到 ~/guji-cold-keep/<目录名>/。盘低于 15 GiB（`GUJI_COLD_PRESSURE_GB`）时不等 48 小时、最旧先清，清到够为止；仍不够再清默认持久缓存 ~/.cache/guji-jobs-cache（可重建）。旧目录没标记，手工往里写 `{"job": 单号}` 到 `.guji-job` 即纳入自动清理。
+- 发号下限同时取 book-text 的 dev 和 main（GM2，Book 12-22 核发号代码）：本机没有 book-text 仓、从 GitHub raw 取书文时，原来只看 main，dev 上已发出但还没合进 main 的号会被再发一次（12-22 汉书 31／后汉书 04 撤回换包的 17 格就是这样撞的）。现在另取同一章 dev 分支的 u_max／最大 u／u_retired，发号下限取两边最大；dev 取不到（网络失败不退缓存）抛 `BookTextUnreadable` 停下，不悄悄只用一边或只用账。本机有仓的不变。
+- 看板 progress_volume 补写 cv_version／text_version（GM2，契约第 7 项）：标 main 钩子 `online_lists.record_main` 顺手写 cv_version（取自 main 包 manifest 的 cv 正式版，dev 版／读不到不写）；回填工具 `python -m guji_manager.ops.progress_versions`（干跑出逐册清单；--write --backup 写，--rollback 还原；只写已有列，已有值不覆盖，查不到的留空并列出）。
+- 自动重算跳过已出 v0.1 的册（GM2，QTW／CV0 12-22，依据用户 11-25、11-30「出过 v0.1 的册不重跑」，适用所有书）：`recompute/loop.py` 的排除判断在名单之外加一条，book-text main 现行 index 里这一册文本版本 ≥0.1.0 就不自动重算，原因写进跳过记录。只拦自动重算，用户批准的重跑仍手动交单并写明出处。读不到 book-text 时抛错：这趟不建单、不动游标，等下趟再试；`GUJI_RECOMPUTE_SKIP_V01=0` 关闭。
+
 ## [0.8.87] - 2026-12-22
 
 > 发版说明（GM2）：派单缺省 1000（交单缺省变成 1000）；执行机失联退避；page_sha 三笔；pair-events 册号取格键首段。

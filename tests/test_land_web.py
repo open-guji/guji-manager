@@ -450,3 +450,82 @@ def test_blocked_human_file():
     assert ai_hold.blocked_human("96mid1ogzk", "24", 4118)
     assert ai_hold.blocked_human("96mid1ogzk", "024", 4118) is not None or True
     assert not ai_hold.blocked_human("96mid1ogzk", "24", 4119)
+
+
+def test_classify_withdrawn_item_votes_not_landed():
+    """已撤回（withdrawn）卡上的票不落字，原因写明（Web 12-22）；resolved 照收、open 照收。"""
+    v = _v(u=7)
+    base = {"state": "open", "u": 7}
+    assert L.classify(v, "1", {"1"}, base, None, {"1": {7}}) is None
+    assert "已撤回" in L.classify(v, "1", {"1"}, {**base, "state": "withdrawn"}, None, {"1": {7}})
+    assert L.classify(v, "1", {"1"}, {**base, "state": "resolved"}, None, {"1": {7}}) is None
+
+
+def test_page_sha_checked_per_vote_only_this_vote_refused():
+    """票带 page_sha：账里同页同戳的行有、u 在那一行里才过；对不上只拒这一张（留待落、写原因），没带戳／册没读到账不核。"""
+    item = {"state": "open", "u": 7}
+    sha = {"1": {2: {"main+p": {7, 8}}}}                      # 第 2 页账里只有 main+p 这一行
+    ok = _v(u=7, page_sha="main+p")
+    assert L.classify(ok, "1", {"1"}, item, None, {"1": {7}}, sha) is None
+    alt = _v(u=7, page_sha="alt7+p")                          # 备选包没入账：不借同号主格
+    why = L.classify(alt, "1", {"1"}, item, None, {"1": {7}}, sha)
+    assert why and "页状态账里没有" in why
+    other = _v(u=9, page_sha="main+p")                        # 戳对但 u 不在那一行
+    assert "页状态账里这一行没有" in L.classify({**other, "u": 9}, "1", {"1"}, {**item, "u": 9}, None, {"1": {9}}, sha)
+    assert L.classify(_v(u=7), "1", {"1"}, item, None, {"1": {7}}, sha) is None              # 旧票没带戳：不核
+    assert L.classify(alt, "1", {"1"}, item, None, {"1": {7}}, {"2": {}}) is None             # 该册账没读到：不核
+    assert L.classify(_v(u=7, page_sha=""), "1", {"1"}, item, None, {"1": {7}}, sha) is None  # 空串当没带
+
+
+def test_sha_miss_streak_alarms_after_three_runs(tmp_path):
+    items = {"pi_x"}
+    assert L.sha_miss_streak(tmp_path, "bk", items) == []
+    assert L.sha_miss_streak(tmp_path, "bk", items) == []
+    assert L.sha_miss_streak(tmp_path, "bk", items) == ["pi_x"]          # 连续第 3 趟：告警
+    assert L.sha_miss_streak(tmp_path, "bk", set()) == []                # 这一趟核过了：清零
+    assert L.sha_miss_streak(tmp_path, "bk", items) == []
+
+
+def test_ledger_sha_maps_reads_all_history_rows(monkeypatch):
+    import json
+    rows = [{"raw": json.dumps({"kind": "uid_ledger", "page": 2, "cells_sha": "a", "map": {"1:2:1:1": 5}})},
+            {"raw": json.dumps({"kind": "uid_ledger", "page": 2, "cells_sha": "b", "map": {"1:2:1:1": 6}})},
+            {"raw": "bad"}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=None: rows)
+    got = L.ledger_sha_maps(None, "ws", {"1"})
+    assert got == {"1": {2: {"a": {5}, "b": {6}}}}
+
+
+def test_reader_vote_vs_owner_human_not_landed():
+    """读者票遇到不同的 Sheldon 本人人裁（level=human）：不落、待核，不论先后（殿本 01:88:6:6b 人裁「總」、读者票「務」）。"""
+    owner = {"id": "w_1", "shape": "總", "level": "human", "ts": "2026-12-20T00:00:00Z"}
+    reader = _v(u=5, a="88:6:6b", char="務", _level="reader", voter="KPMPK8HX")
+    why = L.reader_vs_owner(reader, owner)
+    assert why and "待核" in why and "總" in why
+    assert L.reader_vs_owner({**reader, "char": "總"}, owner) is None                     # 字相同：同一回事
+    assert L.reader_vs_owner(reader, {**owner, "level": "reader"}) is None                # 对方不是本人人裁（读者确认行）
+    assert L.reader_vs_owner(_v(u=5, char="務", voter="KPMPK8HX"), owner) is None                           # 不是读者票
+    assert L.reader_vs_owner(reader, None) is None
+    assert L.reader_vs_owner(_v(u=5, char="務", role="reader", voter="KPMPK8HX"), owner)                    # 票带 role=reader 也算
+    assert L.reader_vs_owner(_v(u=5, char="務", _td={"level": "reader"}, voter="KPMPK8HX"), owner)           # _td 读者级也算
+
+
+def test_human_by_book_u_only_owner_sql(monkeypatch):
+    seen = []
+    monkeypatch.setattr(L, "q", lambda db, sql, params=None: seen.append(sql) or [])
+    L.human_by_book_u(None, "ws", {1}, names={}, only_owner=True)
+    L.human_by_book_u(None, "ws", {1}, names={})
+    assert "level = 'human'" in seen[0] and "level = 'reader'" not in seen[0]
+    assert "level = 'reader'" in seen[1]
+
+
+def test_reader_vote_by_owner_himself_still_lands():
+    """新票就是 Sheldon 本人投的（登记的本人会员号／匿名号／事件提交人是本人）：他在改自己以前的裁定，以最新的为准，不被这条拦。"""
+    from guji_manager.voter import OWNER_ANON_IDS, OWNER_MEMBER_CODES
+    owner = {"id": "w_1", "shape": "總", "level": "human", "ts": "2026-12-20T00:00:00Z"}
+    base = _v(u=5, a="88:6:6b", char="務", _level="reader")
+    assert L.reader_vs_owner({**base, "voter": next(iter(OWNER_MEMBER_CODES))}, owner) is None
+    assert L.reader_vs_owner({**base, "voter": next(iter(OWNER_ANON_IDS))}, owner) is None
+    assert L.reader_vs_owner({**base, "voter": "someone", "_by": "member:" + next(iter(OWNER_MEMBER_CODES))}, owner) is None
+    assert L.reader_vs_owner({**base, "voter": "someone", "_by": "sheldon"}, owner) is None
+    assert L.reader_vs_owner({**base, "voter": "KPMPK8HX"}, owner)                      # 别的会员的读者票照拦

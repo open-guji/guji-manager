@@ -121,7 +121,8 @@ def test_metric_lines_missing_is_null_not_zero(tmp_path):
     lines = CL.metric_lines("bk", "01", CL.check_pack(d, lambda p: None), "2026-12-22T00:00:00Z")
     by = {x["tag"].rsplit(".", 1)[1]: x for x in lines}
     assert by["UNCOVERED_INK_COLS"]["value"] is None and by["UNCOVERED_INK_COLS"]["quality"] == "MISSING"   # 没原图：算不出，不写 0
-    assert by["INTERIOR_ZERO_COLS"]["value"] == 1
+    assert "INTERIOR_ZERO_COLS" not in by and by["UNCOVERED_INK_PAGES6"]["quality"] == "MISSING"
+    assert by["EDGE_STRIP_PAGES"]["window"] == "vol" and by["EDGE_STRIP_PAGES"]["unit"] == "pages"
 
 
 def test_short_column_of_two_chars_is_caught_by_densest_segment(tmp_path):
@@ -206,7 +207,7 @@ def test_banxin_merged_is_true_miss_pure_banxin_and_neighbor_leaf_are_not(tmp_pa
     r = CL.check_pack(d, _img(cv))
     assert [(x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(8, "banxin_merged")]
     ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z")}
-    assert ln["UNCOVERED_INK_COLS"]["value"] == 1 and ln["BANXIN_BY_CUT_COLS"]["value"] == 0
+    assert ln["UNCOVERED_INK_COLS"]["value"] == 1 and ln["UNCOVERED_INK_COLS_MARGIN"]["value"] == 0
     d = _pack(tmp_path, {c: 20 for c in range(1, 8)}, {8: pure}, {8: banxin}, name="p")
     r = CL.check_pack(d, _img(cv))
     assert [(x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(8, "banxin_by_cut")]
@@ -215,7 +216,7 @@ def test_banxin_merged_is_true_miss_pure_banxin_and_neighbor_leaf_are_not(tmp_pa
     r = CL.check_pack(d, _img(cv))
     assert [(x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(1, "neighbor_leaf")]
     ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z")}
-    assert ln["UNCOVERED_INK_COLS"]["value"] == 0 and ln["BANXIN_BY_CUT_COLS"]["value"] == 1
+    assert ln["UNCOVERED_INK_COLS"]["value"] == 0 and ln["UNCOVERED_INK_COLS_MARGIN"]["value"] == 1
 
 
 def test_counts_for_summary_match_metric_口径(tmp_path):
@@ -225,5 +226,28 @@ def test_counts_for_summary_match_metric_口径(tmp_path):
     assert c["EDGE_STRIP_PAGES"] == 1 and c["UNCOVERED_INK_COLS"] == 0 and c["mode"] == "warn"
     d = _pack(tmp_path, {c: 20 for c in range(1, 9)}, name="noimg")
     c = CL.counts(CL.check_pack(d, lambda p: None))
-    assert c["UNCOVERED_INK_COLS"] is None and c["INTERIOR_ZERO_COLS"] == 0        # 没图：图像侧 null，不写 0
+    assert c["UNCOVERED_INK_COLS"] is None and c["UNCOVERED_INK_COLS_MARGIN"] is None        # 没图：图像侧 null，不写 0
     assert CL.counts({"checked_pages": 0}) is None
+
+
+def test_blank_page_with_short_text_column_is_reported(tmp_path):
+    """闸判 blank 的页：只有一两个字的短列（三国志 10:11「辨耶」、后汉书 16:55「上」）单独报，不进正文列指标；纯空页（含界行）不报。"""
+    canvas = _text_canvas(set())
+    blob = canvas[60:60 + 90, X0 + 15:X0 + CW - 15]          # 列 1 顶部 90px（≈0.9 列宽）一小段字
+    blob[np.random.default_rng(5).random(blob.shape) < 0.16] = 0
+    r = CL.check_pack(_pack(tmp_path / "a", {}, page_type="blank"), _img(canvas))
+    assert [x["列"] for x in r["blank_page_ink"]] == [[1]]
+    assert r["blank_pages"] == 1 and r["uncovered_cols"] == [] and r["checked_pages"] == 0
+    r2 = CL.check_pack(_pack(tmp_path / "b", {}, page_type="blank"), _img(_text_canvas(set())))
+    assert r2["blank_page_ink"] == [] and r2["blank_pages"] == 1
+
+
+def test_metric_pages6_and_window(tmp_path):
+    """同页 ≥6 个被报正文列 → UNCOVERED_INK_PAGES6；window＝pack:<标签>。"""
+    d = _pack(tmp_path, {1: 20, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 20},
+              {c: "弹性 DP 无解" for c in range(2, 8)})
+    r = CL.check_pack(d, _img(_text_canvas(set(range(1, 9)))))
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z", pack_label="main")}
+    assert ln["UNCOVERED_INK_COLS"]["value"] == 6 and ln["UNCOVERED_INK_PAGES6"]["value"] == 1
+    assert ln["UNCOVERED_INK_PAGES6"]["window"] == "pack:main" and ln["UNCOVERED_INK_PAGES6"]["detail"]["pages"] == [1]
+    assert ln["BLANK_PAGE_INK_PAGES"]["value"] == 0
