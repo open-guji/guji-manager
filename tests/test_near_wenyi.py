@@ -100,3 +100,9 @@ def test_not_judged_pairs_skipped_in_classify():
     doc = {"cells": [_cell("1:1:1", lt=("未", "末"), refc="末")]}
     cells, stat = N.classify("01", doc, v2)
     assert cells == [] and stat["不判的字对（未末、刺剌）"] == 1
+
+
+def test_both_readings_not_majority():
+    c = _ctx(cand="夫失", group="ry", cell="1:1:1:7")
+    rows, _ = _gate(c, [_out(c, "夫", both=1), _out(c, "夫"), _out(c, "失")])
+    assert rows[0]["same"] is False and rows[0]["maj"] is False

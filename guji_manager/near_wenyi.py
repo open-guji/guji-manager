@@ -240,7 +240,7 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         top, k = votes.most_common(1)[0]
         unique_top = list(votes.values()).count(k) == 1
         maj = (not strict and k >= 2 and unique_top and len(top) == 1 and top in c.get("cand", "")
-               and not any(q.get("isname") for q in t))
+               and not any(q.get("isname") or q.get("both") for q in t))   # 两读皆通、人名地名 → 留人审（GM3）
         same = strict
         why = None
         if (strict or maj) and not authorized(c.get("group")):
