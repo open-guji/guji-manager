@@ -77,3 +77,15 @@ def test_verdict_line_reports_page_leak_and_blocks_pass():
          "page_leak": {"block": [{"页": 141, "格": 0, "墨": 0.14}], "warn": [{"页": 9, "格": 5, "中位格": 160, "墨": 0.1, "中位墨": 0.12}]}}
     line = RC.verdict_line(s)
     assert "整页漏切：p141" in line and "半页漏切候选：p9" in line
+
+
+def test_page_types_from_border_gate_exclude_table_pages_even_without_long_hlines(tmp_path):
+    d = tmp_path / "11" / "border_detect_gate"
+    d.mkdir(parents=True)
+    for pg, ty in ((1, "body"), (2, "body"), (3, "table")):
+        (d / f"p{pg:04d}.json").write_text(json.dumps({"border_detect_gate_manifest": {"page_type": ty}}), encoding="utf-8")
+    pt = PL.page_types(tmp_path / "11")
+    assert pt == {1: "body", 2: "body", 3: "table"}
+    imgs = {1: _text(seed=1), 2: _text(seed=2), 3: _text(seed=3)}          # p3 是栏线表：没有长横线，靠页型排除
+    got = PL.find_page_leaks({1: 0, 2: 150, 3: 0}, imgs.get, ptypes=pt)
+    assert [x["页"] for x in got["block"]] == [1]

@@ -4,8 +4,9 @@
     → 这页的正文整页丢了（界行探不出、版面闸未过、页型判错…）。round-check 判不通过，不许标 main。
   - **半页漏切（告警）**：候选包某页格数不到本册正文页中位数的 30%，而该页墨量又不低于中位墨量的一半 → 列出，落册前看图。
 
-墨量只取正文区（四边各让 10%，去掉版框），暗像素占比；表页靠「内部长横线条数」排除（表页内部有 ≥3 条贯穿大半页宽的横线，
-正文页只有版框的上下线）。纯函数、不依赖 cv；原图缺了就不判（返回空）。
+墨量只取正文区（四边各让 10%，去掉版框），暗像素占比。表页：优先用包里 `border_detect_gate` 的页型（只判 body；
+汉书 11 册 169 页 table、11 页 body），没有页型表时才用「内部长横线条数」兜底（表页内部有 ≥3 条贯穿大半页宽的横线）——
+兜底对汉书表册（无长横线的栏线表）不灵，所以页型表是主路。纯函数、不依赖 cv；原图缺了就不判（返回空）。
 """
 from __future__ import annotations
 
@@ -60,6 +61,23 @@ def page_ink(img) -> tuple[float, int]:
     return ink, n
 
 
+def page_types(vol_dir: Path) -> dict[int, str]:
+    """包里 border_detect_gate 的页型 {页: body／table／cover／roster…}；没有这层返回空表。"""
+    import re
+    out: dict[int, str] = {}
+    for f in sorted((Path(vol_dir) / "border_detect_gate").glob("p*.json")):
+        m = re.match(r"p(\d+)", f.stem)
+        if not m:
+            continue
+        try:
+            pt = json.loads(f.read_text(encoding="utf-8")).get("border_detect_gate_manifest", {}).get("page_type")
+        except (OSError, ValueError):
+            continue
+        if pt:
+            out[int(m.group(1))] = str(pt)
+    return out
+
+
 def raw_image_fn(ws: str | Path, book_yaml: Path | None) -> Callable[[int], object | None]:
     """按册 yaml 的 raw_dir／raw_pattern 取原图；读不到返回 None。"""
     import yaml
@@ -81,22 +99,22 @@ def raw_image_fn(ws: str | Path, book_yaml: Path | None) -> Callable[[int], obje
 
 
 def find_page_leaks(counts: dict[int, int], get_image: Callable[[int], object | None], nonbody: dict[str, str] | None = None,
-                    ink_fn: Callable[[object], tuple[float, int]] = page_ink) -> dict:
+                    ink_fn: Callable[[object], tuple[float, int]] = page_ink, ptypes: dict[int, str] | None = None) -> dict:
     """返回 {"block": [{页, 格, 墨}], "warn": [{页, 格, 中位格, 墨, 中位墨}], "median_cells": .., "checked": n}。
 
     ``counts``：{页: 候选包格数}；``get_image(页)``：原图（PIL／数组），缺了返回 None（该页不判）；
-    ``nonbody``：册配置非正文页 {页号字符串: 页型}。
+    ``nonbody``：册配置非正文页 {页号字符串: 页型}；``ptypes``：包里版面闸的页型 {页: 型}，给了就只判 body 页。
     """
     nonbody = nonbody or {}
     inks: dict[int, tuple[float, int]] = {}
     for p in counts:
-        if str(p) in nonbody:
+        if str(p) in nonbody or (ptypes and ptypes.get(p, "body") != "body"):
             continue
         im = get_image(p)
         if im is None:
             continue
         inks[p] = ink_fn(im)
-    body = {p: counts[p] for p in inks if inks[p][1] < TABLE_HLINES}          # 表页不进中位数也不判
+    body = {p: counts[p] for p in inks if ptypes or inks[p][1] < TABLE_HLINES}   # 表页不进中位数也不判（有页型表就只信页型）
     full = [(counts[p], inks[p][0]) for p in body if counts[p] > 0 and inks[p][0] >= INK_MIN]
     med_cells = statistics.median(n for n, _ in full) if full else 0
     med_ink = statistics.median(i for _, i in full) if full else 0.0
@@ -111,4 +129,4 @@ def find_page_leaks(counts: dict[int, int], get_image: Callable[[int], object | 
 
 
 def check_pack(vol_dir: Path, ws: str | Path, book_yaml: Path | None, nonbody: dict[str, str] | None) -> dict:
-    return find_page_leaks(page_cell_counts(vol_dir), raw_image_fn(ws, book_yaml), nonbody)
+    return find_page_leaks(page_cell_counts(vol_dir), raw_image_fn(ws, book_yaml), nonbody, ptypes=page_types(vol_dir))
