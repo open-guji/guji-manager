@@ -33,9 +33,19 @@ from .._cv import ProductStore
 from .._cv import CELLS_KIND, cells_step, page_slots
 from ..products_io import active_step, exists_decide
 
-COLS = ("stale", "review_new", "review_decided", "cut", "defect", "excluded", "cols_bad", "rebind")
-TODO = tuple(k for k in COLS if k not in ("excluded", "review_decided"))
-"""「无待办」看这几列：非字是已了结的账，已裁未放行是人做完了等机器的账，都不是要人做的事。"""
+COLS = ("stale", "review_new", "review_decided", "cut", "defect", "excluded", "cols_bad", "rebind", "cols_cut_nonbody")
+TODO = tuple(k for k in COLS if k not in ("excluded", "review_decided", "cols_cut_nonbody"))
+"""「无待办」看这几列：非字是已了结的账，已裁未放行是人做完了等机器的账，都不是要人做的事。
+`cols_cut_nonbody`（切字兜底判成非正文而整列拒收的列：版心／split／页边）单列计数、**暂不进待办**：第一步（layout）判的版心是版式如此，
+兜底判的（`col_kind_src=cut`）才可能把正文列判成版心／劈成 split 半列而整列丢字（汉书 13:24/26/32），看板以前把它们和真版心一起藏在「坏列」之外。
+先看各书的量再定要不要进待办（四层守恒监控 P0-3）。"""
+
+
+def is_cut_nonbody(error: str | None) -> bool:
+    """列拒因是「第一步没判出类型，切字兜底判定本列位是…，非正文」（`column_geometry.col_kind_guess` 兜底，`col_kind_src=cut`）。
+    第一步判的版心拒因是「Step1 判定本列位是版心」，不算。"""
+    e = error or ""
+    return "non_body_column" in e and "没判出类型" in e
 
 
 def page_progress(book: str, pages: list[int], store: ProductStore | None = None) -> dict:
@@ -71,7 +81,7 @@ def page_progress(book: str, pages: list[int], store: ProductStore | None = None
     for pg in pages:
         row = {"page": pg, "stale": len(stale_steps[pg]), "stale_steps": stale_steps[pg],
                "review_new": 0, "review_decided": 0, "cut": cut_by_page.get(pg, 0),
-               "defect": 0, "excluded": 0, "cols_bad": 0, "rebind": rebind_by_page.get(pg, 0)}
+               "defect": 0, "excluded": 0, "cols_bad": 0, "rebind": rebind_by_page.get(pg, 0), "cols_cut_nonbody": 0}
         cells = st.read(book, step3, page_key(pg), CELLS_KIND)
         if cells is not None:
             # 版心（筒子页第 10 列）被闸按 `non_body_column` 拒掉、半文半表页册配置点名的表格列（`table_column`，
@@ -79,6 +89,7 @@ def page_progress(book: str, pages: list[int], store: ProductStore | None = None
             row["cols_bad"] = sum(1 for c in cells.columns
                                   if not c.ok and "non_body_column" not in (c.error or "")
                                   and "table_column" not in (c.error or ""))
+            row["cols_cut_nonbody"] = sum(1 for c in cells.columns if not c.ok and is_cut_nonbody(c.error))
         if exists_decide(st, book, page_key(pg)) and cells is not None:
             try:
                 for s in page_slots(st, book, pg, []):
@@ -144,5 +155,6 @@ def format_table(doc: dict) -> str:
     t = doc["totals"]
     lines.append(f"合计 {doc['n_pages']} 页，{doc['n_clean']} 页无待办；过期 {t['stale']} · "
                  f"Step7 待人裁 {t['review_new']} · 已裁未放行 {t['review_decided']} · 切线 {t['cut']} · "
-                 f"阙文 {t['defect']} · 非字 {t['excluded']} · 坏列 {t['cols_bad']} · 人裁待重核 {t['rebind']}")
+                 f"阙文 {t['defect']} · 非字 {t['excluded']} · 坏列 {t['cols_bad']} · 人裁待重核 {t['rebind']}"
+                 + (f" · 兜底拒列 {t['cols_cut_nonbody']}（切字兜底判版心／split 而整列没切，不算待办，看图核）" if t.get("cols_cut_nonbody") else ""))
     return "\n".join(lines)

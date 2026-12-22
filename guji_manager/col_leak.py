@@ -1,0 +1,254 @@
+"""整列漏切自检（「整列漏切与文本丢失守恒监控方案」P0，ai-team domain/CV/A22/整列漏切与文本丢失守恒监控方案-2026-12-22/）。
+
+背景：汉书 14:141 满页 0 格、13:24/26/32 整列没切，字没进文本，原有检查全绿——它们都只看「已切出来的格」，
+没有「原图有墨 ↔ 入库有字」的对账。本模块补两件，**纯函数、不依赖 cv**（只读产物包 JSON＋原图）：
+
+- **有墨 0 格列 `uncovered_cols`（图像侧）**：定字层某列 0 个字，而原图里这一列的窗口内有正文量级的墨（扣掉印、框线）。
+  不管这列为什么 0 格（弹性 DP 无解／未过交接闸／被 col_kind_route 判成 split 或版心／误判空栏），只看有墨没字。
+  列窗口取 `column_warp` 的左右界线和上下端，墨量取窗口内暗像素占比（占比，不是像素数，换分辨率不变）。
+- **中间空洞列 `interior_zero_cols`（拓扑侧，不看图）**：古籍右→左排，真空白列只在最左（列号大）一侧；某列 0 字且带拒因，
+  而列号更大的一侧还有正常正文列 → 几乎一定是异常。
+
+不判的（豁免）：声明的非正文页（page_kinds 的 cover／roster／table）、包里页型不是 body 的页、第一步（layout）／册配置判的
+版心／页边／表格列、窗口大半被印压住的列。**第一步没判出类型、切字兜底判成版心／split 的列不豁免**（`banxin_by_cut` 单列，
+兜底会把粗笔画正文列判成版心）。
+
+所有阈值在 `config/cut_conservation.json`（阈值表），代码里不写死数。缺省只报警；`uncovered.mode` 改成 `block` 才挡。
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Callable
+
+from .products_io import decide_pages, layer_strict
+
+THRESHOLD_FILE = Path(__file__).parent / "config" / "cut_conservation.json"
+#: 版面第一步（layout）／册配置判的非正文列：版式如此，不是漏切
+EXEMPT_SRC = ("layout", "config")
+EXEMPT_KIND = ("banxin", "edge", "table")
+WIN_DIRS = ("column_warp", "column_crop")      # 产 column_windows 的两种链
+DARK = 110                                      # 暗像素灰度线（同 page_leak）
+
+
+def load_thresholds(path: Path | str | None = None) -> dict:
+    """阈值表；``path`` 缺省读包内 `config/cut_conservation.json`。"""
+    return json.loads(Path(path or THRESHOLD_FILE).read_text(encoding="utf-8"))
+
+
+# ── 几何 ─────────────────────────────────────────────────────────────────────
+
+def _xat(line: dict, y):
+    """界线 x(y)，同 cv `VLine.x_at`（直线或三段折线；y 可为 ndarray）。规范空间（原图左右镜像后）。"""
+    import numpy as np
+    x0, k1 = line["x_at_top"], line["slope"]
+    if line.get("k2") is None or line.get("y1") is None or line.get("k3") is None or line.get("y2") is None:
+        return x0 + k1 * y
+    y1, y2 = line["y1"], line["y2"]
+    xa = x0 + k1 * y1
+    xb = xa + line["k2"] * (y2 - y1)
+    return np.where(y <= y1, x0 + k1 * y, np.where(y <= y2, xa + line["k2"] * (y - y1), xb + line["k3"] * (y - y2)))
+
+
+def window_ink(gray, win: dict, seals=(), *, inset: float, vtrim: float, seal_min_keep: float, line_frac: float = 0.0) -> tuple[float | None, float]:
+    """列窗口内的暗像素占比。``gray``：规范空间灰度（原图左右镜像，见 `canonical_gray`）；``win``：column_windows 的一列；
+    ``seals``：[(x0,y0,x1,y1)]（规范空间，seal_detect）。窗口左右各让 ``inset`` 倍列宽（去界行）、上下各让 ``vtrim`` 倍列高；
+    印压掉的部分不计，剩下不到 ``seal_min_keep`` 就不判（返回 None）；``line_frac``>0 时再去掉窗口内暗像素占比≥此值的整条竖线／横线。返回 (占比 or None, 列宽均值 px)。"""
+    import numpy as np
+    h, w = gray.shape[:2]
+    t, b = max(0, int(win["top_y"])), min(h, int(win["bottom_y"]))
+    if b - t < 50 or "left_line" not in win or "right_line" not in win:
+        return None, 0.0
+    ys = np.arange(t, b).astype(float)
+    xa, xb = _xat(win["right_line"], ys), _xat(win["left_line"], ys)
+    lo, hi = np.minimum(xa, xb), np.maximum(xa, xb)
+    wid = hi - lo
+    xmin, xmax = max(int(lo.min()), 0), min(int(hi.max()) + 2, w)           # 只在窗口外接框里算（整页宽的掩膜慢 10 倍）
+    if xmax - xmin < 5:
+        return None, float(wid.mean())
+    xs = np.arange(xmin, xmax)[None, :]
+    m = (xs >= (lo + wid * inset)[:, None]) & (xs <= (hi - wid * inset)[:, None])
+    k = int((b - t) * vtrim)
+    if k:
+        m[:k] = False
+        m[len(ys) - k:] = False
+    n0 = int(m.sum())
+    for x0, y0, x1, y1 in seals:
+        a0, a1 = max(int(y0) - t, 0), min(int(y1) - t, len(ys))
+        c0, c1 = max(int(x0) - xmin, 0), max(int(x1) - xmin, -1) + 1
+        if a1 > a0 and c1 > c0:
+            m[a0:a1, c0:c1] = False
+    n = int(m.sum())
+    if not n0 or n / n0 < seal_min_keep:
+        return None, float(wid.mean())
+    dark = (gray[t:b, xmin:xmax] < DARK) & m
+    if line_frac:          # 去贯穿窗口的长竖线（版框粗边）、长横线（卷题叶表线）：它们不是字
+        ms, ds = m.sum(axis=0), dark.sum(axis=0)
+        vx = (ms >= 0.3 * len(ys)) & (ds >= line_frac * np.maximum(ms, 1))
+        if vx.any():
+            vx = np.convolve(vx.astype(np.uint8), np.ones(5, np.uint8), "same") > 0
+            m &= ~vx[None, :]
+        mr, dr = m.sum(axis=1), (dark & m).sum(axis=1)
+        hy = (mr >= 0.5 * max(int(wid.mean() * (1 - 2 * inset)), 1)) & (dr >= line_frac * np.maximum(mr, 1))
+        if hy.any():
+            hy = np.convolve(hy.astype(np.uint8), np.ones(3, np.uint8), "same") > 0
+            m &= ~hy[:, None]
+        n = int(m.sum())
+        if n / n0 < seal_min_keep:
+            return None, float(wid.mean())
+    return float((dark & m).sum() / n), float(wid.mean())
+
+
+def canonical_gray(img):
+    """原图（PIL 或数组）→ 规范空间灰度（左右镜像，同 cv `raw_page(page)[:, ::-1]`）。"""
+    import numpy as np
+    a = np.asarray(img.convert("L") if hasattr(img, "convert") else img)
+    return a[:, ::-1]
+
+
+# ── 分类 ─────────────────────────────────────────────────────────────────────
+
+def reason_of(error: str | None, kind: str | None, src: str | None) -> str:
+    """0 字列的原因标签（给人看的分流，不改判）。"""
+    e = error or ""
+    if kind == "split":
+        return "split"
+    if kind == "banxin" and src == "cut":
+        return "banxin_by_cut"
+    if "弹性 DP 无解" in e:
+        return "dp_fail"
+    if "未过交接闸" in e:
+        return "gate_reject"
+    if kind in ("banxin", "edge", "table"):
+        return f"{kind}_{src or '?'}"
+    if e:
+        return "error_other"
+    return "blank_but_ink"
+
+
+def is_exempt(kind: str | None, src: str | None) -> bool:
+    return kind in EXEMPT_KIND and src in EXEMPT_SRC
+
+
+# ── 单页 ─────────────────────────────────────────────────────────────────────
+
+def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], gray, seals, thr: dict) -> dict:
+    """``cols``：定字层 columns（col／chars／error）；``geom``：{col: column_geometry 的列}（要 col_kind／col_kind_src，缺了当 body）；
+    ``wins``：{col: column_windows 的列}；``gray`` 缺（None）就只做拓扑侧。→ {"interior": [...], "uncovered": [...], "text_ink": 页正文列墨中位}。"""
+    import statistics
+    ut, it = thr["uncovered"], thr["interior"]
+    nch = {c["col"]: len(c.get("chars") or []) for c in cols}
+    err = {c["col"]: c.get("error") for c in cols}
+    text_cols = [k for k, n in nch.items() if n >= it["min_text_chars"]]
+    ink: dict[int, float | None] = {}
+    if gray is not None:
+        ref = text_cols[::max(1, len(text_cols) // 3)][:3]      # 页正文墨基准只量 3 列（够稳，省 2/3 时间）
+        for k, n in nch.items():
+            if k in wins and (n == 0 or k in ref):
+                ink[k], _w = window_ink(gray, wins[k], seals, inset=ut["inset"], vtrim=ut["vtrim"], seal_min_keep=ut["seal_min_keep"], line_frac=ut.get("line_frac", 0.0))
+    txt = [ink[k] for k in ink if nch[k] and ink.get(k) is not None]
+    med = statistics.median(txt) if txt else None
+    # 整页没有正文列可比时（整页 0 格／空白页）用更高的绝对线：空白页的粗版框、窗口擦到框线也有 0.05 的墨
+    floor = max(ut["ink_abs"], ut["ink_rel"] * med) if med else ut.get("ink_abs_nopage", ut["ink_abs"])
+    interior, uncovered = [], []
+    for k in sorted(nch):
+        if nch[k]:
+            continue
+        g = geom.get(k) or {}
+        kind, src = g.get("col_kind"), g.get("col_kind_src")
+        if is_exempt(kind, src):
+            continue
+        row = {"列": k, "原因": reason_of(err[k], kind, src), "类型": f"{kind or '-'}/{src or '-'}"}
+        left_text = sum(1 for j in text_cols if j > k)
+        if err[k] and left_text:
+            interior.append({**row, "左侧正文列": left_text})
+        v = ink.get(k)
+        if v is not None and v >= floor:
+            uncovered.append({**row, "墨": round(v, 3)})
+    return {"interior": interior, "uncovered": uncovered, "text_ink": None if med is None else round(med, 3),
+            "n_text_cols": len(text_cols)}
+
+
+# ── 整册 ─────────────────────────────────────────────────────────────────────
+
+def _read(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody: dict[str, str] | None = None,
+               thr: dict | None = None, pages: set[int] | None = None) -> dict:
+    """整册扫：返回
+    {"uncovered_cols": [{页,列,原因,类型,墨}], "interior_zero_cols": [{页,列,原因,类型,左侧正文列}], "banxin_by_cut": [...],
+     "checked_pages": n, "ink_pages": n, "mode": "warn"|"block"}。
+    ``vol_dir``＝包里本册目录；``get_image(页)``：原图（缺了返回 None，该页只做拓扑侧）；``nonbody``：册配置非正文页 {页号字符串: 页型}。"""
+    thr = thr or load_thresholds()
+    nonbody = nonbody or {}
+    vol_dir = Path(vol_dir)
+    win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "checked_pages": 0,
+           "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
+    for f in decide_pages(vol_dir):
+        m = re.match(r"p(\d+)", f.stem)
+        if not m:
+            continue
+        pg = int(m.group(1))
+        if (pages is not None and pg not in pages) or str(pg) in nonbody:
+            continue
+        gate = (_read(vol_dir / "border_detect_gate" / f.name) or {}).get("border_detect_gate_manifest") or {}
+        if gate.get("page_type", "body") != "body":
+            continue
+        try:
+            cols = layer_strict(json.loads(f.read_text(encoding="utf-8"))).get("columns") or []
+        except (OSError, ValueError, KeyError):
+            continue
+        geom = {c["col"]: c for c in ((_read(vol_dir / "column_geometry" / f.name) or {}).get("column_geometry") or {}).get("columns") or []}
+        wins = {}
+        if win_dir is not None:
+            wins = {c["col"]: c for c in ((_read(win_dir / f.name) or {}).get("column_windows") or {}).get("columns") or []}
+        seals = [tuple(s["bbox"]) for s in ((_read(vol_dir / "seal_detect" / f.name) or {}).get("seals") or {}).get("seals") or []]
+        img = get_image(pg) if wins else None
+        gray = canonical_gray(img) if img is not None else None
+        r = check_page(cols, geom, wins, gray, seals, thr)
+        out["checked_pages"] += 1
+        out["ink_pages"] += gray is not None
+        for k in ("interior", "uncovered"):
+            for x in r[k]:
+                tgt = "interior_zero_cols" if k == "interior" else "uncovered_cols"
+                out[tgt].append({"页": pg, **x})
+        if r["uncovered"] and r["n_text_cols"] == 0:
+            out["zero_cell_ink_pages"].append(pg)           # 整页没有一个正文列，而原图有正文量级的墨（14:141 型）
+        for x in r["uncovered"]:
+            if x["原因"] == "banxin_by_cut":
+                out["banxin_by_cut"].append({"页": pg, **x})
+    return out
+
+
+# ── 指标推送（GM3 §5.2 TVQ jsonl；缺输入发 null＋MISSING，不写 0）────────────────────────────────
+
+def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_leak@v1") -> list[dict]:
+    """册级指标行：tag＝BOOK.<book_id>.<册>.CUT.<指标>。图像侧（UNCOVERED_INK_COLS／ZERO_CELL_INK_PAGES）没读到任何原图 → value null、
+    quality MISSING；拓扑侧（INTERIOR_ZERO_COLS）只要读到了定字层就有值。n＝扫的页数，<20 → UNCERTAIN。"""
+    n = res.get("checked_pages", 0)
+    q = "UNCERTAIN" if n < 20 else "GOOD"
+    have_img = res.get("ink_pages", 0) > 0
+
+    def line(name, value, detail, needs_img=False):
+        if n == 0 or (needs_img and not have_img):
+            return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{name}", "value": None, "n": n, "window": "vol", "unit": "count",
+                    "quality": "MISSING", "src": src, "detail": {"missing": "没取到定字层" if n == 0 else "没读到原图"}}
+        return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{name}", "value": value, "n": n, "window": "vol", "unit": "count",
+                "quality": q, "src": src, "detail": detail}
+
+    def keys(rows, cap=20):
+        return {"cols": [f"{x['页']}:{x['列']}" for x in rows[:cap]], "reasons": sorted({x["原因"] for x in rows})}
+
+    return [
+        line("UNCOVERED_INK_COLS", len(res["uncovered_cols"]), keys(res["uncovered_cols"]), True),
+        line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, True),
+        line("INTERIOR_ZERO_COLS", len(res["interior_zero_cols"]), keys(res["interior_zero_cols"])),
+        line("BANXIN_BY_CUT_COLS", len(res["banxin_by_cut"]), keys(res["banxin_by_cut"]), True),
+    ]

@@ -1,0 +1,124 @@
+"""整列漏切自检 col_leak（汉书 13:24/26/32、14:141 型：整列没切、字没进文本，原检查全绿）。"""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+from guji_manager import col_leak as CL
+
+H, W, NC, CW = 600, 1000, 8, 100        # 8 列，每列宽 100，从 x=100 起（规范空间，列 1 在左）
+X0 = 100
+
+
+def _text_canvas(text_cols: set[int], frac=0.16, seed=0):
+    """规范空间灰度：有字列（列号∈text_cols）里撒 16% 暗点（同真实正文列墨占比），其余白；每列左右各画一条细界行。"""
+    a = np.full((H, W), 255, np.uint8)
+    rng = np.random.default_rng(seed)
+    for c in range(1, NC + 1):
+        x0 = X0 + (c - 1) * CW
+        a[10:H - 10, x0:x0 + 1] = 0
+        if c in text_cols:
+            blk = a[30:H - 30, x0 + 15:x0 + CW - 15]
+            blk[rng.random(blk.shape) < frac] = 0
+    a[10:H - 10, X0 + NC * CW:X0 + NC * CW + 1] = 0
+    return a
+
+
+def _pack(tmp_path, chars: dict[int, int], errors: dict[int, str] | None = None, kinds: dict[int, tuple] | None = None,
+          seals=None, page_type="body", page=1):
+    errors, kinds = errors or {}, kinds or {}
+    d = tmp_path / "v"
+    for s in ("char_decide", "column_warp", "column_geometry", "border_detect_gate", "seal_detect"):
+        (d / s).mkdir(parents=True, exist_ok=True)
+    f = f"p{page:04d}.json"
+    cols = [{"col": c, "ok": c not in errors, "error": errors.get(c), "chars": [{"id": f"1:{page}:{c}:{i}"} for i in range(chars.get(c, 0))]}
+            for c in range(1, NC + 1)]
+    (d / "char_decide" / f).write_text(json.dumps({"char_decide": {"columns": cols, "page": page}}), encoding="utf-8")
+    wins = [{"col": c, "top_y": 20.0, "bottom_y": float(H - 20),
+             "left_line": {"x_at_top": float(X0 + (c - 1) * CW), "slope": 0.0},
+             "right_line": {"x_at_top": float(X0 + c * CW), "slope": 0.0}} for c in range(1, NC + 1)]
+    (d / "column_warp" / f).write_text(json.dumps({"column_windows": {"columns": wins}}), encoding="utf-8")
+    geo = [{"col": c, "col_kind": kinds.get(c, ("body", "layout"))[0], "col_kind_src": kinds.get(c, ("body", "layout"))[1]} for c in range(1, NC + 1)]
+    (d / "column_geometry" / f).write_text(json.dumps({"column_geometry": {"columns": geo}}), encoding="utf-8")
+    (d / "border_detect_gate" / f).write_text(json.dumps({"border_detect_gate_manifest": {"page_type": page_type}}), encoding="utf-8")
+    (d / "seal_detect" / f).write_text(json.dumps({"seals": {"seals": [{"bbox": b, "kind": "seal"} for b in (seals or [])]}}), encoding="utf-8")
+    return d
+
+
+def _img(canvas):
+    return lambda p: canvas[:, ::-1]        # 原图是规范空间的左右镜像
+
+
+def test_split_columns_lost_text_are_reported_both_ways(tmp_path):
+    """13:24 型：相邻两列被 col_kind_route 判 split、整列 0 格，而原图有字、右侧（列号小）正文列照常。"""
+    split = ("split", "cut")
+    d = _pack(tmp_path, {1: 20, 2: 20, 3: 0, 4: 0, 5: 20, 6: 20, 7: 20, 8: 20},
+              {3: "未过交接闸: non_body_column：假竖线劈列", 4: "未过交接闸: non_body_column：假竖线劈列"}, {3: split, 4: split})
+    # 注意：列号大＝更靠左（古籍右→左）；「左侧正文列」＝列号更大的正文列数
+    r = CL.check_pack(d, _img(_text_canvas({1, 2, 3, 4, 5, 6, 7, 8})))
+    assert [(x["页"], x["列"], x["原因"]) for x in r["uncovered_cols"]] == [(1, 3, "split"), (1, 4, "split")]
+    assert [x["列"] for x in r["interior_zero_cols"]] == [3, 4]
+    assert r["interior_zero_cols"][0]["左侧正文列"] == 4
+
+
+def test_real_blank_column_is_not_reported(tmp_path):
+    """真空白列（0 格、没墨）不报：页尾留白最常见。"""
+    d = _pack(tmp_path, {c: 20 for c in range(1, 6)})
+    r = CL.check_pack(d, _img(_text_canvas({1, 2, 3, 4, 5})))
+    assert r["uncovered_cols"] == [] and r["interior_zero_cols"] == []
+
+
+def test_seal_over_blank_column_is_masked(tmp_path):
+    """印章压在空列上：印掩膜后不算有墨（汉书每册末页的乾隆御览之宝）。"""
+    canvas = _text_canvas({1, 2, 3, 6, 7, 8})
+    blob = canvas[40:300, X0 + 3 * CW + 5:X0 + 5 * CW - 5]
+    blob[np.random.default_rng(3).random(blob.shape) < 0.5] = 0        # 列 4、5 被大印压成 50% 暗点
+    base = {1: 20, 2: 20, 3: 20, 6: 20, 7: 20, 8: 20}
+    seal = [[X0 + 3 * CW, 40, X0 + 5 * CW, 300]]
+    assert CL.check_pack(_pack(tmp_path / "a", base, seals=seal), _img(canvas))["uncovered_cols"] == []
+    assert [x["列"] for x in CL.check_pack(_pack(tmp_path / "b", base), _img(canvas))["uncovered_cols"]] == [4, 5]      # 不扣印就误报
+
+
+def test_layout_banxin_exempt_but_cut_banxin_is_not(tmp_path):
+    """第一步（layout）判的版心不报；切字兜底判的版心列有墨 0 格要报（粗笔画正文被兜底误判成版心）。"""
+    canvas = _text_canvas(set(range(1, 9)))
+    chars = {c: 20 for c in range(1, 9)}
+    chars[4] = 0
+    err = {4: "未过交接闸: non_body_column：Step1 判定本列位是版心"}
+    assert CL.check_pack(_pack(tmp_path / "a", chars, err, {4: ("banxin", "layout")}), _img(canvas))["uncovered_cols"] == []
+    r = CL.check_pack(_pack(tmp_path / "b", chars, {4: "未过交接闸: non_body_column：第一步没判出类型，切字兜底判定本列位是版心"}, {4: ("banxin", "cut")}), _img(canvas))
+    assert [x["原因"] for x in r["uncovered_cols"]] == ["banxin_by_cut"] and len(r["banxin_by_cut"]) == 1
+
+
+def test_declared_nonbody_and_non_body_page_type_skipped(tmp_path):
+    canvas = _text_canvas(set(range(1, 9)))
+    chars = {c: 0 for c in range(1, 9)}
+    d = _pack(tmp_path / "a", chars, {c: "未过交接闸: 页级未过 L1" for c in range(1, 9)})
+    assert len(CL.check_pack(d, _img(canvas))["uncovered_cols"]) == 8                    # 14:141 型：整页 0 格有正文
+    assert CL.check_pack(d, _img(canvas), {"1": "table"})["uncovered_cols"] == []        # 册配置声明表页：不判
+    d2 = _pack(tmp_path / "b", chars, {c: "未过交接闸: 页级未过 L1" for c in range(1, 9)}, page_type="cover")
+    assert CL.check_pack(d2, _img(canvas))["uncovered_cols"] == []                       # 闸页型 cover：不判
+
+
+def test_blank_page_with_thick_frame_is_quiet(tmp_path):
+    """空白页只有粗版框：整页无正文列可比，用更高的绝对线，不报（汉书 01:3）。"""
+    canvas = _text_canvas(set())
+    canvas[10:H - 10, X0 + 7 * CW + 5:X0 + 7 * CW + 20] = 0         # 末列窗口擦到一条粗边
+    d = _pack(tmp_path, {c: 0 for c in range(1, 9)}, {c: "未过交接闸: 页级未过 L1" for c in range(1, 9)})
+    assert CL.check_pack(d, _img(canvas))["uncovered_cols"] == []
+
+
+def test_missing_image_falls_back_to_topology_only(tmp_path):
+    d = _pack(tmp_path, {1: 20, 2: 0, 3: 20, 4: 20}, {2: "弹性 DP 无解"})
+    r = CL.check_pack(d, lambda p: None)
+    assert r["uncovered_cols"] == [] and r["ink_pages"] == 0
+    assert [x["原因"] for x in r["interior_zero_cols"]] == ["dp_fail"]
+
+
+def test_metric_lines_missing_is_null_not_zero(tmp_path):
+    d = _pack(tmp_path, {1: 20, 2: 0, 3: 20}, {2: "弹性 DP 无解"})
+    lines = CL.metric_lines("bk", "01", CL.check_pack(d, lambda p: None), "2026-12-22T00:00:00Z")
+    by = {x["tag"].rsplit(".", 1)[1]: x for x in lines}
+    assert by["UNCOVERED_INK_COLS"]["value"] is None and by["UNCOVERED_INK_COLS"]["quality"] == "MISSING"   # 没原图：算不出，不写 0
+    assert by["INTERIOR_ZERO_COLS"]["value"] == 1

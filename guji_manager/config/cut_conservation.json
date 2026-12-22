@@ -1,0 +1,16 @@
+{
+  "_说明": "整列漏切自检阈值表（col_leak.py 读；12-22 汉书 53 册扫描定，见 ai-team domain/CV/A22/整列漏切与文本丢失守恒监控方案-2026-12-22/ 的量数记录）。全是占比，不写像素。",
+  "uncovered": {
+    "mode": "warn",
+    "ink_abs": 0.03,
+    "ink_rel": 0.5,
+    "ink_abs_nopage": 0.07,
+    "inset": 0.10,
+    "vtrim": 0.04,
+    "seal_min_keep": 0.4,
+    "line_frac": 0.6
+  },
+  "interior": {
+    "min_text_chars": 5
+  }
+}

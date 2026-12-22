@@ -106,3 +106,34 @@ def test_rejected_columns_reports_zero_cell_columns_with_gate_error_on_busy_page
     (d / "p0025.json").write_text(json.dumps({"char_decide": {"columns": bad}}), encoding="utf-8")    # 整页都是拒列：归整页那一路，不在这里报
     got = PL.rejected_columns(tmp_path / "13")
     assert [(x["页"], x["列"]) for x in got] == [(24, 3), (24, 4)]
+
+
+def _decide(tmp_path, cols, page=1):
+    d = tmp_path / "v" / "char_decide"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"p{page:04d}.json").write_text(json.dumps({"char_decide": {"columns": cols}}), encoding="utf-8")
+    return tmp_path / "v"
+
+
+def test_rejected_columns_no_page_cell_floor_and_cut_banxin_not_exempt(tmp_path):
+    """四层守恒监控 P0：去掉「整页≥60 格」和「版心二字一刀切」两个盲区。稀疏页（3 格）的被拒列也报；
+    第一步判的版心列豁免，切字兜底判的版心列（没判出类型）不豁免；声明的非正文页跳过。"""
+    ch = [{"id": "x"}] * 3
+    cols = [{"col": 1, "chars": ch}, {"col": 2, "chars": [], "error": "未过交接闸: non_body_column：假竖线劈列"},
+            {"col": 3, "chars": [], "error": "未过交接闸: non_body_column：Step1 判定本列位是版心，非正文"},
+            {"col": 4, "chars": [], "error": "未过交接闸: non_body_column：第一步没判出类型，切字兜底判定本列位是版心，非正文"},
+            {"col": 5, "chars": []}]
+    d = _decide(tmp_path, cols)
+    assert [x["列"] for x in PL.rejected_columns(d)] == [2, 4]
+    assert PL.rejected_columns(d, nonbody={"1": "table"}) == []
+
+
+def test_verdict_line_reports_uncovered_cols_and_blocks_only_in_block_mode():
+    cl = {"mode": "warn", "uncovered_cols": [{"页": 24, "列": 3, "原因": "split", "墨": 0.11}], "interior_zero_cols": []}
+    s = {"book": "13", "pack_got": "P", "main": "M", "pass": True,
+         "gate": {"blocked": False, "n_regress": 0, "n_bad_pages": 0, "n_known": 0},
+         "premain": {"hits": 0, "cols": 0, "pass": True}, "pending": {"total": 0, "cells": 10, "by_layer": {}},
+         "page_leak": {"block": [], "warn": [], "col_leak": cl}}
+    assert "⚠有墨 0 格列 1 列（页:列 24:3；原因 split）" in RC.verdict_line(s)
+    assert not RC._col_leak_blocks(s["page_leak"])
+    assert RC._col_leak_blocks({"col_leak": {**cl, "mode": "block"}})
