@@ -659,3 +659,19 @@ def test_check_wires_base_steps(monkeypatch):
     monkeypatch.setattr(SL, "stale_upstream_steps", lambda *a, **k: [])
     p, n = SL.check(spec, waive_old_cv=True, waive_old_decisions=True, n_human=0, n_new_decisions=0, manual_cells=[], base_man=bad, main_man=main)
     assert any("border_detect" in x for x in p)
+
+
+def test_actor_strict_blocks_anonymous_submit(monkeypatch):
+    import pytest
+    from guji_manager.jobs import cli
+    monkeypatch.delenv("GUJI_JOBS_WHO", raising=False)
+    monkeypatch.delenv("GUJI_ALLOW_ANON_SUBMIT", raising=False)
+    with pytest.raises(SystemExit) as e:
+        cli._actor(strict=True)
+    assert "GUJI_JOBS_WHO" in str(e.value)
+    assert isinstance(cli._actor(), str)                       # 非交单（取消、重排）仍只提醒
+    monkeypatch.setenv("GUJI_ALLOW_ANON_SUBMIT", "1")
+    assert isinstance(cli._actor(strict=True), str)
+    monkeypatch.delenv("GUJI_ALLOW_ANON_SUBMIT")
+    monkeypatch.setenv("GUJI_JOBS_WHO", "CV2")
+    assert cli._actor(strict=True) == "CV2"

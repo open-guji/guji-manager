@@ -9,6 +9,12 @@ if str(_P(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(_P(__file__).resolve().parent))
 
 @pytest.fixture(autouse=True)
+def _allow_anon_submit(monkeypatch):
+    """交单要有 GUJI_JOBS_WHO（12-22 起）；测试里不设名字，统一放行匿名（专测匿名拦截的用例自己 delenv）。"""
+    monkeypatch.setenv("GUJI_ALLOW_ANON_SUBMIT", "1")
+
+
+@pytest.fixture(autouse=True)
 def _fake_owner_ids(monkeypatch):
     """本人名单一律用假号（真名单不进仓，见 owner_ids）。"""
     from guji_manager import owner_ids

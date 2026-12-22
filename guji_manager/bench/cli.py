@@ -1057,7 +1057,7 @@ def _submit_raw(a, raws: list[dict]) -> list[int]:
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")
         db = db or S.DB()
-        row = db(S.submit, spec, SP.spec_hash(spec), by=_actor(), why=spec.get("why"), priority=a.priority, again=a.again)
+        row = db(S.submit, spec, SP.spec_hash(spec), by=_actor(strict=True), why=spec.get("why"), priority=a.priority, again=a.again)
         if row["status"] == "duplicate":
             print(f"= #{row['id']} 与 #{row['duplicate_of']}（{row['dup_status']}）同一配置，不另跑，用原单结果")
             ids.append(int(row["duplicate_of"]))

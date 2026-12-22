@@ -64,8 +64,12 @@ def _cancel_actor(why: str, *, running: bool) -> str:
     return f"{by}（理由：{why}）" if why else by
 
 
-def _actor() -> str:
+def _actor(strict: bool = False) -> str:
     """写操作（交单、取消、插队、重排）的署名；没设 GUJI_JOBS_WHO 时记成主机名（云会话都是「vm」，事后查不出是谁），提醒一句。"""
+    if strict and not os.environ.get("GUJI_JOBS_WHO") and os.environ.get("GUJI_ALLOW_ANON_SUBMIT") != "1":
+        # 12-22 近 600 张单里 87 张提交方记成「vm」（云会话主机名），完成通知发不出去、事后也查不出是谁（#30792／#30793／#30818）
+        sys.exit(f"✗ 没设 GUJI_JOBS_WHO，交单会记成主机名「{S.who()}」：完成通知发不出去、事后查不出是谁交的。"
+                 "请先 export GUJI_JOBS_WHO=<你在花名册里的名字>（如 CV2）再交；确实要匿名交（脚本、测试）设 GUJI_ALLOW_ANON_SUBMIT=1")
     if not os.environ.get("GUJI_JOBS_WHO"):
         print("⚠ 没设 GUJI_JOBS_WHO：这次操作在任务库里记成主机名「%s」，事后看不出是谁；"
               "请先 export GUJI_JOBS_WHO=<你的名字>（如 QTW）" % S.who(), file=sys.stderr)
@@ -712,14 +716,14 @@ def cmd_job(a) -> None:
                 or getattr(a, "no_merge_pages", False)):
             from . import merge_pages as MP
             if MP.eligible(spec):
-                spec, merged = MP.merge_into_queued(db0 := S.DB(), S, spec, by=_actor())
+                spec, merged = MP.merge_into_queued(db0 := S.DB(), S, spec, by=_actor(strict=True))
         h = SP.spec_hash(spec)
         if a.dry_run:
             print(json.dumps(spec, ensure_ascii=False, indent=1))
             print("指纹", h)
             return
         db = db0 if merged is not None else S.DB()
-        row = db(S.submit, spec, h, by=_actor(), why=spec.get("why"), priority=submit_priority(a),
+        row = db(S.submit, spec, h, by=_actor(strict=True), why=spec.get("why"), priority=submit_priority(a),
                  depends_on=a.after, again=a.again)
         if merged:
             print(f"⇢ 并入排队中的 #{merged['id']}：页号 {merged['old_pages']} → {merged['new_pages']}"
