@@ -24,10 +24,12 @@ MIN_N = 20              # 样本数小于它的册置 UNCERTAIN
 
 # (WARN, BLOCK)；None＝不设。依据：报告 §4.3／§5g（103 册的册间 p90／p95）；「暂定」＝没有用事故回放过
 THRESHOLDS = {
-    "PAGE_P_FLOOR":      (1, 3),            # 页数
+    # 看图核（12-22，汉书 8 页）：P=70 页多是空白页／只有一列题名的稀疏页（周期无从估）；真问题只有表页 11:175。
+    # 所以 P_FLOOR、DP 无解整页≥3 列只给 WARN，不单独 BLOCK；要 BLOCK 须与图像侧 col_uncovered_ink（有墨 0 格列）联用
+    "PAGE_P_FLOOR":      (1, None),         # 页数
     "PAGE_P_LOW_RATE":   (0.03, 0.08),      # 暂定：依据册间 p90=2.84%、p95=4.55%、max=17.2%
     "DP_FAIL_COLS":      (1, None),         # 列数；BLOCK 看整页≥3 列（DP_FAIL_PAGES3）
-    "DP_FAIL_PAGES3":    (None, 1),
+    "DP_FAIL_PAGES3":    (1, None),         # 汉书 33:128 的 3–6 列是印章区、18:86 的 1／4 列是空列：DP 无解对「无墨列」是对的
     "NOCOLS_UNDECLARED": (1, 3),
     "INTERIOR_ZERO_COLS": (1, None),        # 暂定：只数 n_cells＝0 的列；整页≥3 列另计
     "TALL_COL_RATE":     (0.04, 0.07),

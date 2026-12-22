@@ -41,7 +41,7 @@ def test_floor_dpfail_interior_nocols(tmp_path):
     assert m["INTERIOR_ZERO_COLS"] == 3                      # 0 格列的大列号一侧都有字
     assert m["NOCOLS_UNDECLARED"] == 1
     ev = CH.evaluate(m)
-    assert ev["PAGE_P_FLOOR"] == "WARN" and ev["DP_FAIL_PAGES3"] == "BLOCK"
+    assert ev["PAGE_P_FLOOR"] == "WARN" and ev["DP_FAIL_PAGES3"] == "WARN"
     # 声明过的页不计
     sc2 = CH.scan_vol(v, declared_pages={30, 31})
     assert sc2["metrics"]["PAGE_P_FLOOR"] == 0 and sc2["metrics"]["NOCOLS_UNDECLARED"] == 0
