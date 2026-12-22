@@ -280,6 +280,18 @@ def is_real_human(r: dict) -> bool:
     return by in _REAL_BY or any(a in src for a in ("010088dcf43c462b",)) and by != "model"
 
 
+def human_tier(r: dict) -> str:
+    """人裁行的来源三档（总管 12-22）：本人＝用户本人账号；模型＝明确是模型／脚本写的（model、claude-*、anon:<线名>、歲暫歸一批、各线脚本名）；
+    不明＝旧通道通用名 user、local-dev@127.0.0.1 等（没有别的证据前一律按人裁，不降级、不许 AI 盖）。"""
+    by = str(r.get("submitted_by") or "")
+    batch = str(r.get("batch") or "")
+    if is_real_human(r):
+        return "本人"
+    if by == "model" or by.startswith(("claude", "anon:")) or "歲暫歸一" in batch:
+        return "模型"
+    return "不明"
+
+
 def human_census(text_id: str, *, vols=None, root: Path | None = None, client=None, book: Book | None = None) -> dict:
     """只读：中心库该书全部人裁（level=human，或 reader 且 confirmed=1；每（册,u）取最新 ts）对 book-text 现字。
     分类：ok／ok_by_norm（码位归一同字）／blank（正文是 □ 空位）／diff（正文是别的字）／no_cell（vol_missing／u_retired／u_missing）／
@@ -315,9 +327,9 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
     for (v, u), rs in sorted(hum.items()):
         r = max(rs, key=lambda x: str(x.get("ts")))
         o = res["vols"].setdefault(v, {"human_cells": 0, "ok": 0, "ok_by_norm": 0, "non_char": 0, "no_cell": 0, "vol_missing": 0, "u_retired": 0,
-                                       "u_missing": 0, "blank": 0, "diff": 0, "real_human": 0, "why": {}, "gaps": []})
+                                       "u_missing": 0, "blank": 0, "diff": 0, "tier_本人": 0, "tier_模型": 0, "tier_不明": 0, "why": {}, "gaps": []})
         o["human_cells"] += 1
-        o["real_human"] += is_real_human(r)
+        o["tier_" + human_tier(r)] += 1
         val = r.get("value") or ""
         if len(val) != 1 and not (len(val) == 2 and ord(val[0]) > 0xFFFF):
             o["non_char"] += 1
@@ -347,7 +359,7 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
         k2 = ("blank_" if blank else "diff_") + why
         o["why"][k2] = o["why"].get(k2, 0) + 1
         o["gaps"].append({"u": u, "cell_key": key, "cell_a": cell.get("a"), "human": val, "text": cell.get("c"), "why": k2, "id": r.get("id"),
-                          "by": r.get("submitted_by"), "ts": r.get("ts"), "batch": r.get("batch"), "real": is_real_human(r)})
+                          "by": r.get("submitted_by"), "ts": r.get("ts"), "batch": r.get("batch"), "tier": human_tier(r)})
     for o in res["vols"].values():
         for k, n in o.items():
             if isinstance(n, int):
