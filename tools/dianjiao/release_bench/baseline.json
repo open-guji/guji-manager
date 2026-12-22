@@ -1,12 +1,59 @@
 {
-  "说明": "release_bench 基线：放行规则、一致闸或金标一变就跑（tests/test_release_bench_gate.py 在 CI 里比对）。放错数比这里多＝红；比这里少或金标变了，在同一次提交里改本文件并写原因。",
-  "rule": "v1213",
-  "gold_version": "manager dev e8815310 之后（CV3 12-22 复看：史記 08:10:8:13a 巾→中，6 格同字异形 truth 置空）",
-  "cases": 143,
-  "scored": 130,
-  "released": 69,
-  "wrong": 5,
-  "wrong_cells": ["82:65:8:7", "95:74:2:5", "60:114:6:9", "92:48:9:6", "76:13:7:6"],
-  "by_tier": {"B": {"released": 52, "wrong": 0}, "G": {"released": 12, "wrong": 3}, "C": {"released": 5, "wrong": 2}},
-  "recorded": "2026-12-22 GM3"
+ "说明": "release_bench 基线：放行规则、一致闸或金标一变就跑（tests/test_release_bench_gate.py 在 CI 里比对）。放错数比这里多＝红；比这里少或金标变了，在同一次提交里改本文件并写原因。",
+ "对照说明": "v1213 是旧口径对照（用户 12-13 定的现行口径，高置信即放），保留不删；v1213h 是 CI 量的真实路径（v1213 放行后再叠今天已进 dev 代码的全部拦，不带金标字）。太/大、問/间 怎么放在问用户，答复后更新 v1213h。",
+ "gold_version": "manager dev e8815310 之后（CV3 12-22 复看：史記 08:10:8:13a 巾→中，6 格同字异形 truth 置空）",
+ "cases": 143,
+ "scored": 130,
+ "rules": {
+  "v1213": {
+   "role": "对照（旧口径，不删）",
+   "released": 69,
+   "wrong": 5,
+   "wrong_cells": [
+    "82:65:8:7",
+    "95:74:2:5",
+    "60:114:6:9",
+    "92:48:9:6",
+    "76:13:7:6"
+   ],
+   "by_tier": {
+    "B": {
+     "released": 52,
+     "wrong": 0
+    },
+    "G": {
+     "released": 12,
+     "wrong": 3
+    },
+    "C": {
+     "released": 5,
+     "wrong": 2
+    }
+   }
+  },
+  "v1213h": {
+   "role": "CI 量的真实路径",
+   "released": 56,
+   "wrong": 1,
+   "wrong_cells": [
+    "76:13:7:6"
+   ],
+   "by_tier": {
+    "B": {
+     "released": 50,
+     "wrong": 0
+    },
+    "G": {
+     "released": 3,
+     "wrong": 0
+    },
+    "C": {
+     "released": 3,
+     "wrong": 1
+    }
+   },
+   "误拦放对": 9
+  }
+ },
+ "recorded": "2026-12-22 GM3"
 }
