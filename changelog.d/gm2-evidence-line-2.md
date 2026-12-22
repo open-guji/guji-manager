@@ -1,0 +1,1 @@
+- 提交信息「依据」行（接上条）：do_book 的 shadow 调用已接事件真查（evidence.lazy_event_check：有「事件」依据才连库，工作区 id 取 workspace.yaml；读不到按没依据）；land_gate 记「依据核对层数」，只核形状的（`类型:format`）单独计数，12-29 回放可看有多少没真查。
