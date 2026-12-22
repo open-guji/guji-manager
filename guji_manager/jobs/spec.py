@@ -58,6 +58,7 @@ import json
 import re
 import subprocess
 
+DECIDE_DISK_MIN_GB = 15.0   # decide 类 bench 的领单磁盘下限（GB），见 normalize
 KINDS = ("rerun", "ab", "eval", "command", "roundcheck", "uidsync", "bench")   # bench：跑一个 benchmark（只读，结果写回任务库）   # uidsync：只把 base 包入字格身份账（自检交的单）
 STATUSES = ("queued", "running", "succeeded", "failed", "blocked", "cancelled", "duplicate")
 ACTIVE = ("queued", "running")
@@ -160,8 +161,8 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch"}
-_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
+         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch", "disk_min_gb"}
+_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch", "disk_min_gb")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
 class SpecError(ValueError):
@@ -352,6 +353,15 @@ def normalize(raw: dict, *, resolve=None) -> dict:
             raise SpecError(f"batch 不合规（1–80 字、不含空白和引号）：{s['batch']!r}")
     else:
         s.pop("batch", None)                  # 没给就不写进单子：旧单的标准形不变
+    if kind == "bench" and str((s.get("bench") or {}).get("id") or "").startswith("decide") and s.get("disk_min_gb") is None:
+        s["disk_min_gb"] = DECIDE_DISK_MIN_GB  # decide／decide-groups 整库嵌入要吃 5–6GB，只剩 5GB 的机器领了会写满盘（#30311）
+    if s.get("disk_min_gb") is None:
+        s.pop("disk_min_gb", None)
+    else:
+        try:
+            s["disk_min_gb"] = float(s["disk_min_gb"])
+        except (TypeError, ValueError):
+            raise SpecError(f"disk_min_gb 要写数字（GB）：{s['disk_min_gb']!r}")
     s.pop("manager_min_n", None)              # 由 manager_min 推，不收手填
     s.pop("manager_max_n", None)              # 由 manager_pin 推
     if s.get("manager_pin"):                  # 钉死执行方 manager 版本：只有恰好这一版的执行方才领（下限、上限都是它）
