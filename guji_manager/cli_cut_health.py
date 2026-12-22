@@ -37,6 +37,11 @@ def _run(args) -> int:
                 f"{x['page']}\t{x['col']}\t{';'.join(x['tags'])}\t{x['n_old']}\t{x['n_new']}\t{x['worst_iou']}" for x in r["rows"]),
                 encoding="utf-8")
         s = r["summary"]
+        if args.jsonl:
+            ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            ls = CH.flip_metric_lines(args.book_id or Path(args.dirs[1]).parent.name, Path(args.dirs[1]).name, s, ts,
+                                      args.old_tag or Path(args.dirs[0]).parent.name, args.new_tag or Path(args.dirs[1]).parent.name)
+            Path(args.jsonl).write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in ls) + "\n", encoding="utf-8")
         return 2 if (s["new_nocols_pages"] or s["new_err_cols"] or s["char_lost"]) else (1 if s["flip_cols"] else 0)
     declared = {int(x) for x in args.declared.split(",")} if args.declared else set()
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -55,7 +60,7 @@ def _run(args) -> int:
             worst = max(worst, 2)
         elif bad:
             worst = max(worst, 1)
-        lines += CH.metric_lines(args.book_id or vd.parent.name, vd.name, sc, ts)
+        lines += CH.metric_lines(args.book_id or vd.parent.name, vd.name, sc, ts, window=args.window or "vol")
     if args.jsonl:
         Path(args.jsonl).write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
     return worst
@@ -71,6 +76,9 @@ def add_parser(sub) -> None:
     p.add_argument("--declared", help="册配置 page_kinds 声明过的页，逗号分隔（不进 P 低／无列页统计）")
     p.add_argument("--jsonl", help="写 GM3 §5.2 格式 metrics jsonl")
     p.add_argument("--tsv", help="--flip：写翻转明细")
+    p.add_argument("--window", help="--jsonl：window 字段，契约写法 pack:<包标签>（缺省 vol）")
+    p.add_argument("--old-tag", help="--flip --jsonl：旧版本标签（window 用），缺省取旧包上级目录名")
+    p.add_argument("--new-tag", help="--flip --jsonl：新版本标签")
 
 
 COMMANDS = {"cut-health": (add_parser, _cmd)}

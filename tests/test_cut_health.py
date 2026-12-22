@@ -124,3 +124,16 @@ def test_flip_new_tall_and_short_cells_even_if_column_already_has_tall(tmp_path)
     r = CH.flip_vol(old, new)
     tags = r["rows"][0]["tags"]
     assert any(t.startswith("NEW_TALL") for t in tags) and any(t.startswith("NEW_SHORT") for t in tags)
+
+
+def test_flip_tiers_and_tvq_lines(tmp_path):
+    oldc, newc = _col(10, n=12, P=155.0), _col(10, n=12, P=155.0)
+    newc["cells"][1] = _cell(2, 155, 155 + 254)
+    newc["cells"][2] = _cell(3, 155 + 254, 155 + 254 + 66)
+    old = _vol(tmp_path, "o", [(53, [oldc], 155.0)])
+    new = _vol(tmp_path, "n", [(53, [newc], 155.0)])
+    r = CH.flip_vol(old, new)
+    assert r["rows"][0]["tier"] == "A" and r["summary"]["tier_a_cols"] == 1
+    ls = CH.flip_metric_lines("b", "01", r["summary"], "2026-12-22T00:00:00Z", "v1", "v2")
+    d = {x["tag"].rsplit(".", 1)[1]: x for x in ls}
+    assert d["FLIP_A_COLS"]["value"] == 1 and d["FLIP_A_COLS"]["quality"] == "UNCERTAIN" and d["FLIP_A_COLS"]["window"] == "flip:v1..v2"

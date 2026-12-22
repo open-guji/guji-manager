@@ -185,7 +185,7 @@ def evaluate(metrics: dict) -> dict[str, str]:
     return out
 
 
-def metric_lines(book_id: str, vol: str, scan: dict, ts: str, src: str = "cut-health") -> list[dict]:
+def metric_lines(book_id: str, vol: str, scan: dict, ts: str, src: str = "cut-health", window: str = "vol") -> list[dict]:
     """GM3 §5.2 推送格式：tag＝BOOK.<book_id>.<册>.CUT.<指标>；n<20 → UNCERTAIN；
     算不出的指标（缺 row_segment／缺 border_detect_gate）value＝null、quality＝MISSING，**不写 0**。"""
     ev = evaluate(scan["metrics"])
@@ -196,18 +196,18 @@ def metric_lines(book_id: str, vol: str, scan: dict, ts: str, src: str = "cut-he
             continue
         unit = "ratio" if k.endswith("RATE") else "count"
         if v is None:
-            out.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{k}", "value": None, "n": n, "window": "vol", "unit": unit,
+            out.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{k}", "value": None, "n": n, "window": window, "unit": unit,
                         "quality": "MISSING", "src": src, "detail": {"missing": scan.get("missing") or ["数据不足"]}})
             continue
         out.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{k}", "value": round(v, 5) if isinstance(v, float) else v,
-                    "n": n, "window": "vol", "unit": unit, "quality": "UNCERTAIN" if n < MIN_N else "GOOD",
+                    "n": n, "window": window, "unit": unit, "quality": "UNCERTAIN" if n < MIN_N else "GOOD",
                     "src": src, "detail": {"status": ev.get(k)}})
     return out
 
 
-def missing_line(book_id: str, vol: str, ts: str, why: str, src: str = "cut-health") -> dict:
+def missing_line(book_id: str, vol: str, ts: str, why: str, src: str = "cut-health", window: str = "vol") -> dict:
     """取包失败时发这一条（册级），让 SCADA 看见「这册没算」而不是没有数据点。"""
-    return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.PACK_MISSING", "value": 1, "n": 0, "window": "vol", "unit": "count",
+    return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.PACK_MISSING", "value": 1, "n": 0, "window": window, "unit": "count",
             "quality": "MISSING", "src": src, "detail": {"why": why[:120]}}
 
 
@@ -221,10 +221,11 @@ def _yiou(a: dict, b: dict) -> float:
 def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | None = None) -> dict:
     """新旧两份包逐页逐列逐格比对。格按 (slot, sub) 对齐，x 同列窗，只算 y 方向 IoU。
     翻转旗：IOU（格 IoU<iou）、NCELL（字格数变）、NEW_NOCOLS（页由有列变无列）、NEW_ERR（列新报错/变 0 格）、NEW_TALL。
-    iou 缺省 0.85：脉经 1:53:10 事故框与金标 IoU＝0.76，0.75 线抓不住（报告 §发现 6）。"""
+    iou 缺省 0.85（暂定）：只管排序／B、C 档分界；抓 1:53:10 的是 A 档逐格 NEW_TALL／NEW_SHORT（IoU 线两种取值都抓得到）。"""
     O, N = load_pages(old_dir), load_pages(new_dir)
     rows, S = [], dict(pages=0, cols=0, cells=0, flip_cells=0, flip_cols=0, new_nocols_pages=0,
-                       new_err_cols=0, new_tall_cols=0, new_short_cols=0, count_changed_cols=0, char_lost=0, char_gain=0)
+                       new_err_cols=0, new_tall_cols=0, new_short_cols=0, count_changed_cols=0, char_lost=0, char_gain=0,
+                       tier_a_cols=0, tier_b_cols=0, tier_c_cols=0)
     for p in sorted(set(O) & set(N)):
         if pages and p not in pages:
             continue
@@ -279,6 +280,22 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
                 S["new_short_cols"] += 1
             if tags:
                 S["flip_cols"] += 1
+                # A 档＝字格数变／新高格／新矮格／新报错：必须逐列看图；B＝最差 IoU<0.75；C＝其余（只抽查）。
+                # 脉经 bc75523→6d788f3 看图：A 档 33 列 变好 21／变坏 6／两可 6，A 档是「必看」不是「坏」。
+                tier = "A" if (ca != cb or nt or ns or "NEW_ERR" in tags) else ("B" if worst < 0.75 else "C")
+                S["tier_" + tier.lower() + "_cols"] += 1
                 rows.append({"page": p, "col": k, "tags": tags, "n_old": ca, "n_new": cb,
-                             "worst_iou": round(worst, 2), "flips": fl[:3]})
+                             "worst_iou": round(worst, 2), "flips": fl[:3], "tier": tier})
     return {"rows": rows, "summary": S}
+
+
+def flip_metric_lines(book_id: str, vol: str, summary: dict, ts: str, old_tag: str, new_tag: str, src: str = "cut-health") -> list[dict]:
+    """cut.flip 的 TVQ 行：window＝flip:<旧>..<新>；n＝比对的列数。FLIP_A_COLS 是「必须逐列看图」的数，不是「坏」的数。"""
+    n = summary["cols"]
+    q = "UNCERTAIN" if n < MIN_N else "GOOD"
+    win = f"flip:{old_tag}..{new_tag}"
+    m = {"FLIP_A_COLS": ("tier_a_cols", "cols"), "FLIP_B_COLS": ("tier_b_cols", "cols"), "FLIP_C_COLS": ("tier_c_cols", "cols"),
+         "FLIP_NEW_NOCOLS_PAGES": ("new_nocols_pages", "pages"), "FLIP_NEW_ERR_COLS": ("new_err_cols", "cols"),
+         "FLIP_CHAR_LOST": ("char_lost", "cells")}
+    return [{"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{k}", "value": summary[f], "n": n, "window": win, "unit": u,
+             "quality": q, "src": src, "detail": {"pages": summary["pages"]}} for k, (f, u) in m.items()]
