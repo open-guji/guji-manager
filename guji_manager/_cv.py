@@ -162,6 +162,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "event_level": ("feedback.events", "event_level"),
     "U_BIND_ANON_ALLOW": ("feedback.events", "U_BIND_ANON_ALLOW"),   # ops/exclusion_reconcile 认「人裁」时 anon: 号白名单（旧 cv 没有时退回本人号）
     "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # crop_exclude 撤排除（#1613，12-02）：AI 有字裁定带 override_human
+    "AI_OVERRIDE_BATCH_PREFIXES": ("feedback.events", "AI_OVERRIDE_BATCH_PREFIXES"),   # land-web：放行盖人裁的 AI 批次前缀（GM2 12-22）
     "book_source_rev_compat": ("core.event_files", "book_source_rev_compat"),   # cv #2515；旧 cv 没有，调用处退回空
     "book_source_rev_compat_exclude_pages": ("core.event_files", "book_source_rev_compat_exclude_pages"),   # cv #2515
     "BookLedger": ("variant_ledger", "BookLedger"),

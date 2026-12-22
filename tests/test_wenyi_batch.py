@@ -36,7 +36,7 @@ def test_wenyi_2lu_no_one_path_note():
 def test_prep_adds_vol_to_cell(tmp_path):
     """pending-stats 的 cells.tsv 只有「页:列:格」：prep 补成「册:页:列:格」，否则 finish 写 rel.tsv 报「要格号<TAB>字」。"""
     bt = tmp_path / "bt"; bt.mkdir()
-    cells = [{"a": f"1:1:{i}", "c": "汩", "u": i} for i in range(1, 6)]
+    cells = [{"a": f"1:1:{i}", "c": "汩", "u": i} for i in range(1, 9)]
     (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}))
     cj = tmp_path / "cells.json"
     cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3}]))
@@ -59,7 +59,7 @@ def test_gate_char_outside_cand_not_released(tmp_path):
 def test_prep_skips_cells_without_cand(tmp_path):
     """没有候选字（不在登记形近组）的格不交 AI 判。"""
     bt = tmp_path / "bt"; bt.mkdir()
-    cells = [{"a": f"1:1:{i}", "c": "椿", "u": i} for i in range(1, 6)]
+    cells = [{"a": f"1:1:{i}", "c": "椿", "u": i} for i in range(1, 9)]
     (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}))
     cj = tmp_path / "cells.json"
     cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3}, {"vol": "065", "cell": "1:1:4", "u": 4, "cand": "己已巳"}]))
@@ -72,7 +72,7 @@ def test_prep_skips_cells_without_cand(tmp_path):
 
 def test_prep_auto_cand_from_wenyi_json(tmp_path):
     bt = tmp_path / "bt"; bt.mkdir()
-    cells = [{"a": f"1:1:{i}", "c": "己", "u": i} for i in range(1, 6)]
+    cells = [{"a": f"1:1:{i}", "c": "己", "u": i} for i in range(1, 9)]
     (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}))
     wj = tmp_path / "wenyi.json"; wj.write_text(json.dumps({"groups": {"jys": {"chars": ["己", "已", "巳"]}}}))
     cj = tmp_path / "cells.json"

@@ -255,15 +255,22 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
 
 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
-                release: bool = False, norm=None):
+                release: bool = False, norm=None, page_sha=None):
     from .._cv import EventTarget, make_event
-    book, u = row["book"], row["u"]
+    u = row["u"]
+    book = row["cell"].split(":")[0]       # 12-22：册号一律取格键首段；输入行的 book 曾被写成书 ID（汉书 988g89tszv）或补零（018），按册读会漏
+    if str(row.get("book") or "") not in ("", book):
+        import sys
+        print(f"WARN book 字段「{row.get('book')}」与格键 {row['cell']} 的册「{book}」不符，按格键写", file=sys.stderr)
     if norm is not None:        # 12-22 GM3：写入前按本书码位表落规范字（AI 级；人裁不动；拆判字组豁免），与 cv 收尾同口径
         from ..codepoint_canon import canon_release
         ch = canon_release(ch, norm, level="ai") or ch
     anchor = {"u": u, "v": 1}
     if source_rev is not None:
         anchor["source_rev"] = source_rev
+    ps = page_sha(row["cell"]) if page_sha else None       # 本页产物戳（取自本批所用产物根）；没给产物根／取不到不带
+    if ps:
+        anchor["page_sha"] = ps
     note = (f"wenyi/llm_majority：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），"
             "低置信，不进放行数与金标")
     payload = {"v": "confirm", "shape": ch, "level": "ai", "by": by, "channel": "llm", "u": u,
@@ -273,7 +280,9 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
         payload = {"v": "confirm", "shape": ch, "level": "ai", "by": "AI文意多数放行", "channel": "llm", "u": u,
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
                    "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
-    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})     # 12-22：带上机器首选／整理本／候选，事后回查刻形、异体形不用再猜（GM3 要求评估，加性字段）
+    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})
+    c0 = row.get("ctx") or {}
+    payload["ctx"] = {"L": c0.get("left") or "", "R": c0.get("right") or ""}        # 判时的前后文：事后可查，闸拒空上下文放行     # 12-22：带上机器首选／整理本／候选，事后回查刻形、异体形不用再猜（GM3 要求评估，加性字段）
     tgt = EventTarget(step=STEP, unit="cell", key=row["cell"], book=book, anchor=anchor)
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 
@@ -428,6 +437,12 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             skipped.append((r, "同一格重复"))
             continue
         seen.add(ident)
+        if "ctx" in r:       # 带了上下文的行：空／太少不投票不放（QTW 12-22，夹注格按格号取空上下文）；没带 ctx 键的旧行不在此拦（写入闸另核）
+            from ..ctx_window import MIN_CTX
+            _c = r.get("ctx") or {}
+            if sum(1 for ch in (str(_c.get("left") or "") + str(_c.get("right") or "")) if ch not in "□〓▣") < MIN_CTX:
+                skipped.append((r, f"上下文为空或太少（<{MIN_CTX} 字），不放，退回待审"))
+                continue
         if r.get("hold_flag"):
             skipped.append((r, f"带 {r['hold_flag']} 标记（异体平票／铁形近对），按口径不凭上下文放"))
             continue
@@ -496,6 +511,7 @@ def main(argv=None) -> int:
     ap.add_argument("-w", "--workspace", dest="workspace", help="工作区目录（--apply 读本书码位表做 canon；缺省取环境变量 GUJI_WORKSPACE；读不到就中止）")
     ap.add_argument("--book-name", dest="book_name", help="书名（全唐文／史記／脉经：读 tools/dianjiao/carve_pairs/<书名>.tsv 的刻形字对）")
     ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
+    ap.add_argument("--products", help="本批判断所用产物根（下有 <册>/）：给了就在 confirm 的 anchor 写 page_sha（页状态戳），盖 u 时据此核账行；缺省不带")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -534,7 +550,12 @@ def main(argv=None) -> int:
     from ..charnorm import load_norm_strict
     import os as _os
     norm = load_norm_strict(a.workspace or _os.environ.get("GUJI_WORKSPACE"), a.book_name or a.book)     # 读失败/没给工作区＝抛错中止，不当空表写旧码位（CV4/协调者 12-22）
-    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf, norm=norm) for i, (r, ch, v) in enumerate(ok, 1)]
+    _psc: dict = {}
+    _ps = None
+    if getattr(a, "products", None):
+        from ..ruling_anchor import page_sha_of
+        _ps = lambda cell: page_sha_of(a.products, cell, _psc)  # noqa: E731
+    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf, norm=norm, page_sha=_ps) for i, (r, ch, v) in enumerate(ok, 1)]
     if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
         for e in evs:
             e.payload["note"] = (e.payload.get("note") or "") + "；无书层刻形字对配置（--no-carve-config），刻形守卫未生效"

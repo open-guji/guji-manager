@@ -890,7 +890,7 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
             want = {str(x) for x in parse_pages(pages)}
             for k in ("block", "warn", "rejected_cols"):
                 s["page_leak"][k] = [x for x in s["page_leak"].get(k, []) if str(x["页"]) in want]
-            for k in ("uncovered_cols", "interior_zero_cols", "banxin_by_cut", "zero_cell_ink_pages"):
+            for k in ("uncovered_cols", "interior_zero_cols", "banxin_by_cut", "zero_cell_ink_pages", "edge_strip_pages"):
                 if (s["page_leak"].get("col_leak") or {}).get(k):
                     s["page_leak"]["col_leak"][k] = [x for x in s["page_leak"]["col_leak"][k] if str(x["页"] if isinstance(x, dict) else x) in want]
     except Exception as e:  # noqa: BLE001 —— 附带检查，读不到原图／册配置不挡
@@ -961,6 +961,9 @@ def verdict_line(s: dict) -> str:
                 + "、".join(f"{x['页']}:{x['列']}" for x in uc[:10]) + ("…" if len(uc) > 10 else "")
                 + "；原因 " + "、".join(sorted({x['原因'] for x in uc})) + "）——原图这列有字而一格没切，落册前看图")
                if (cll := ((s.get("page_leak") or {}).get("col_leak") or {})) and (uc := cll.get("uncovered_cols")) else "")
+            + ((f"｜⚠页缘外有半列字未切 {len(es)} 页（" + "、".join(f"{x['页']}{x['缘']}缘" for x in es[:10]) + ("…" if len(es) > 10 else "")
+                + "）——一侧最外列是空的，另一侧页缘外有字，落册前看图")
+               if (es := ((s.get("page_leak") or {}).get("col_leak") or {}).get("edge_strip_pages")) else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")

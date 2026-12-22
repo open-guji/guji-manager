@@ -155,3 +155,42 @@ def test_close_check_item_2f_warns_only_by_default(tmp_path, monkeypatch):
     assert CC._col_leak("bk", [1], store, tmp_path)["status"] == "fail"
     monkeypatch.setattr(PL, "raw_image_fn", lambda ws, y: (lambda p: None))
     assert CC._col_leak("bk", [1], store, tmp_path)["status"] == "skip"
+
+
+def _strip_canvas(text_cols: set[int], right_strip=True, frac=0.16, seed=1):
+    a = _text_canvas(text_cols)
+    if right_strip:                                  # 规范空间最右侧（原图左缘）外 5–95 像素有半列字
+        rng = np.random.default_rng(seed)
+        blk = a[30:H - 30, X0 + NC * CW + 10:X0 + NC * CW + 90]
+        blk[rng.random(blk.shape) < frac] = 0
+    return a
+
+
+def test_edge_strip_half_column_beyond_outermost_line_is_reported(tmp_path):
+    """三国志 07:105 型：一侧最外列空（外框边距当成整列），另一侧最外线之外有被页图裁掉半边的真字列，没列没格。"""
+    d = _pack(tmp_path, {1: 0, **{c: 20 for c in range(2, 9)}})
+    r = CL.check_pack(d, _img(_strip_canvas({2, 3, 4, 5, 6, 7, 8})))
+    assert [(x["页"], x["缘"]) for x in r["edge_strip_pages"]] == [(1, "左")]
+    assert r["edge_strip_pages"][0]["对侧空列"] == 1
+    assert r["edge_strip_pages"][0]["墨比"] >= 0.7
+    assert r["uncovered_cols"] == []                  # 空列本身是白的（外框边距），不是 0 格有墨列
+
+
+def test_edge_strip_quiet_when_no_text_or_opposite_not_blank_or_banxin(tmp_path):
+    chars = {1: 0, **{c: 20 for c in range(2, 9)}}
+    # ① 条带里没字
+    d = _pack(tmp_path, chars, name="a")
+    assert CL.check_pack(d, _img(_strip_canvas({2, 3, 4, 5, 6, 7, 8}, right_strip=False)))["edge_strip_pages"] == []
+    # ② 对侧最外列有字（相邻叶漏进来的字不报）
+    d = _pack(tmp_path, {c: 20 for c in range(1, 9)}, name="b")
+    assert CL.check_pack(d, _img(_strip_canvas(set(range(1, 9)))))["edge_strip_pages"] == []
+    # ③ 条带侧最外列是版心：外面是邻叶的字
+    d = _pack(tmp_path, chars, kinds={8: ("banxin", "layout")}, name="c")
+    assert CL.check_pack(d, _img(_strip_canvas({2, 3, 4, 5, 6, 7, 8})))["edge_strip_pages"] == []
+
+
+def test_edge_strip_metric_line(tmp_path):
+    d = _pack(tmp_path, {1: 0, **{c: 20 for c in range(2, 9)}})
+    r = CL.check_pack(d, _img(_strip_canvas({2, 3, 4, 5, 6, 7, 8})))
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", r, "2026-12-22T00:00:00Z")}
+    assert ln["EDGE_STRIP_PAGES"]["value"] == 1 and ln["EDGE_STRIP_PAGES"]["detail"]["pages"] == ["1左"]

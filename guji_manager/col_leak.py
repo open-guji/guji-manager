@@ -185,8 +185,56 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
             uncovered.append({**row, "墨": round(v, 3)})
         elif lv is not None and lv >= lfloor:                 # 全列占比不够，但有一段墨像正文（两三个字的短列，18:86 第 4 列「飛也」）
             uncovered.append({**row, "墨": round(v or 0.0, 3), "最浓段": round(lv, 3)})
+    strip = edge_strip(nch, wins, geom, gray, seals, med, thr) if med and len(text_cols) >= 5 else []
     return {"interior": interior, "uncovered": uncovered, "text_ink": None if med is None else round(med, 3),
-            "n_text_cols": len(text_cols)}
+            "n_text_cols": len(text_cols), "edge_strip": strip}
+
+
+def _mid_x(w: dict):
+    t = (w["top_y"] + w["bottom_y"]) / 2
+    return float((_xat(w["left_line"], t) + _xat(w["right_line"], t)) / 2)
+
+
+def edge_strip(nch: dict[int, int], wins: dict[int, dict], geom: dict[int, dict], gray, seals, text_ink, thr: dict) -> list[dict]:
+    """页缘外侧漏切半列：一侧最外「列」没有字（外框边距被当成整列），另一侧最外一条竖线之外、页图边之内的条带里墨量
+    ≥ ``ink_rel``×页正文墨中位、条带宽 ≥ ``min_width``×列宽。（三国志 07:105、02:78 型；真字被页图裁成半列，没列没格，0 格列检查看不到。）
+    ``requires_blank_opposite``＝只在「对侧最外列为空」时报（相邻半叶漏进来的字、版心外的邻叶字没有这个特征，不报）。
+    返回 [{"缘": "右"/"左"（原图方向；规范空间左右镜像，规范左＝原图右）, "墨比", "宽"（列宽倍数）, "对侧空列"}]。"""
+    et = thr.get("edge_strip")
+    if not et or gray is None or not text_ink or len(wins) < 3:
+        return []
+    ok = {k: w for k, w in wins.items() if "left_line" in w and "right_line" in w}
+    if len(ok) < 3:
+        return []
+    order = sorted(ok, key=lambda k: _mid_x(ok[k]))
+    h, wpx = gray.shape[:2]
+    wid = sorted(abs(float(_xat(w["left_line"], w["top_y"]) - _xat(w["right_line"], w["top_y"]))) for w in ok.values())[len(ok) // 2]
+    ut = thr["uncovered"]
+    out = []
+    for side, k, opp_k in (("L", order[0], order[-1]), ("R", order[-1], order[0])):
+        if et.get("requires_blank_opposite", True) and nch.get(opp_k, 0) > 0:
+            continue
+        if (geom.get(k) or {}).get("col_kind") in ("banxin", "edge", "table"):          # 最外列是版心：外面是邻叶的字，不是本页的半列
+            continue
+        w = ok[k]
+        t = w["top_y"] + (w["bottom_y"] - w["top_y"]) // 2
+        a, b = w["left_line"], w["right_line"]
+        xa, xb = float(_xat(a, t)), float(_xat(b, t))
+        outer = (a if xa < xb else b) if side == "L" else (a if xa > xb else b)
+        xo = float(_xat(outer, t))
+        sgn = -1 if side == "L" else 1
+        avail = xo if side == "L" else wpx - 1 - xo
+        sw = min(wid, avail - 0.005 * wpx)
+        if sw < et["min_width"] * wid:
+            continue
+        far = dict(outer)
+        far["x_at_top"] = outer["x_at_top"] + sgn * sw
+        fake = {"top_y": w["top_y"], "bottom_y": w["bottom_y"], "left_line": outer, "right_line": far}
+        g, _l, _w = window_ink(gray, fake, seals, inset=et.get("inset", 0.05), vtrim=ut["vtrim"], seal_min_keep=ut["seal_min_keep"],
+                               line_frac=ut.get("line_frac", 0.0), local_len=0.0, seal_pad=ut.get("seal_pad", 0.0))
+        if g is not None and g >= et["ink_rel"] * text_ink:
+            out.append({"缘": "右" if side == "L" else "左", "墨比": round(g / text_ink, 2), "宽": round(sw / wid, 2), "对侧空列": opp_k})
+    return out
 
 
 # ── 整册 ─────────────────────────────────────────────────────────────────────
@@ -208,7 +256,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     for f in decide_pages(vol_dir):
         m = re.match(r"p(\d+)", f.stem)
@@ -238,6 +286,8 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             for x in r[k]:
                 tgt = "interior_zero_cols" if k == "interior" else "uncovered_cols"
                 out[tgt].append({"页": pg, **x})
+        for x in r.get("edge_strip") or []:
+            out["edge_strip_pages"].append({"页": pg, **x})
         if r["uncovered"] and r["n_text_cols"] == 0:
             out["zero_cell_ink_pages"].append(pg)           # 整页没有一个正文列，而原图有正文量级的墨（14:141 型）
         for x in r["uncovered"]:
@@ -270,4 +320,6 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, True),
         line("INTERIOR_ZERO_COLS", len(res["interior_zero_cols"]), keys(res["interior_zero_cols"])),
         line("BANXIN_BY_CUT_COLS", len(res["banxin_by_cut"]), keys(res["banxin_by_cut"]), True),
+        line("EDGE_STRIP_PAGES", len(res.get("edge_strip_pages", [])),
+             {"pages": [f"{x['页']}{x['缘']}" for x in res.get("edge_strip_pages", [])[:20]]}, True),
     ]

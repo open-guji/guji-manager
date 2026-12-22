@@ -223,12 +223,24 @@ def ws_of(db, text_id: str) -> str:
     return WS_ALIAS.get(text_id, text_id)
 
 
+def ai_may_override(r: dict) -> bool:
+    """AI 事件明确允许盖人裁：事件带 ``override_human``，或批次在 cv 的放行名单（同 cv ``ai_may_override_human``）。"""
+    if r.get("ovr") in (1, True, "1", "true"):
+        return True
+    try:
+        from ._cv import AI_OVERRIDE_BATCH_PREFIXES
+    except (ImportError, AttributeError):
+        return False
+    base = str(r.get("batch") or "").split("~", 1)[0]
+    return base.startswith(tuple(AI_OVERRIDE_BATCH_PREFIXES)) or "-codepoint-unify-" in base
+
+
 def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> list[dict]:
     """``--from-batch``：已在库的人裁事件（confirm、level=human、带 u、有 shape）当作「已落事件的票」，只核 book-text 补落字。"""
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith(("w_", "evt_"))]               # w_…／evt_… 是决定 id：按 id 落单条（evt_ 是 AI 放行行，GM2 12-22 补）
     bts = [b for b in batches if not b.startswith(("w_", "evt_"))]
-    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
+    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$.override_human'), json_extract(extra, '$._ev.p.override_human')) AS ovr, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
     for r in rows:
@@ -238,6 +250,8 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         from .ai_hold import held
         if held(ws, r.get("batch"), r.get("level")):                  # 暂不落的 AI 批次（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
             continue
+        if r.get("level") == "ai" and re.search(r"[ab]$", str(r.get("k") or "")):   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22：空上下文下三票照样放行）；人裁不受影响
+            continue
         if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落
             from .ai_hold import retracted
             if r["shape"] in retracted(ws, str(r["book"])).get(int(r["u"]), ()):
@@ -246,7 +260,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             continue
         key = str(r.get("k") or "")
         out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
-                    "choice": "char", "_from_event": True, "_no_event": True,
+                    "choice": "char", "_from_event": True, "_no_event": True, "_override_human": ai_may_override(r),
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
 
@@ -763,6 +777,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
+    override_log: list[dict] = []
     slow_rows = []
     for v in votes:
         if v.get("_from_event"):
@@ -774,6 +789,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_u))
             elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"]:
                 slow["有更晚的别的人裁"] += 1
+            elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"] and not v.get("_override_human"):   # 人裁优先：AI 级就算比人裁晚也不盖，除非事件明确带 override_human（GM2 12-22）
+                slow["AI 字与已有人裁不同（人裁优先）"] += 1
+            elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"]:
+                override_log.append({"vol": v["_vol"], "u": int(v["u"]), "id": v["item"], "ai": v["char"], "human": pr.get("shape"), "human_id": pr.get("id")})
+                fast.append(v)
             else:
                 fast.append(v)
             continue
@@ -897,7 +917,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     res = {"book": text_id, "votes": len(rows), "latest": len(votes), "fast": len(ready),
            "events_new": sum(1 for v in ready if not v.get("_no_event")),
            "change_text": sum(len(x) for x in plan.values()), "vols_changed": sorted(plan),
-           "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T}
+           "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T,
+           "override_human": override_log}      # AI 事件带 override_human 盖了人裁的格：逐条列出，报告里要看
     out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),

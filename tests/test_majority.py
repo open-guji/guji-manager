@@ -75,8 +75,8 @@ def test_release_gate_majority_tier():
 def test_plan_applies_collocation_when_ctx_given():
     from guji_manager.feedback import majority as M
     tr = [{"char": "己"}] * 3
-    rows = [{"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": tr, "ctx": {"left": "癸", "right": ""}},
-            {"book": "28", "cell": "28:1:1:2", "u": 2, "group": "jys", "trials": tr, "ctx": {"left": "自", "right": ""}},
+    rows = [{"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": tr, "ctx": {"left": "前文前文癸", "right": "后文后文"}},
+            {"book": "28", "cell": "28:1:1:2", "u": 2, "group": "jys", "trials": tr, "ctx": {"left": "前文前文自", "right": "后文后文"}},
             {"book": "28", "cell": "28:1:1:3", "u": 3, "group": "jys", "trials": tr}]
     ok, skipped = M.plan(rows, {})
     assert [r["u"] for r, _, _ in ok] == [2, 3] and "搭配矛盾" in skipped[0][1]
@@ -242,3 +242,12 @@ def test_hold_reason_machine_ref_agree_but_meaning_differs():
     assert M.hold_reason("c", "95", "已", {"己", "已"}, {}, nocarve, frozenset(), machine="己", ref="己", pure={"己": {"已", "巳"}}) is None
     # 旧调用方不给 machine/ref：行为不变
     assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset()) is None
+
+
+def test_build_event_book_taken_from_cell_key():
+    # 12-22：汉书裁定 book 曾被写成书 ID／补零（988g89tszv、026），按册读会漏；册号一律取格键首段
+    for bad in ("988g89tszv", "026", "26", ""):
+        r = row(u=9)
+        r["cell"], r["book"] = "26:1:12", bad
+        ev = M.build_event(r, "己", {"己": 3}, batch="M-t", seq=1, source_rev=None, ts="2026-12-04T00:00:00Z")
+        assert ev.target.book == "26"
