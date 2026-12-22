@@ -1,1 +1,0 @@
-- **磁盘线口径写明（GM2，EXE2 12-22）**：`disk_min_gb`、`machine.disk_free_gb`、领单闸（`_local_free_gb`）、准备段资源行的「GB」全是 **GiB（字节÷2^30）**；df -h 看到的 `G` 也是 GiB，`df -H`／厂商标称才是 10^9。例：14.62 GiB ≈ 15.7 GB，过不了 15 的线（15 指 15 GiB）。

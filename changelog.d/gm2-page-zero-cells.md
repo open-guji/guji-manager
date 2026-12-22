@@ -1,1 +1,0 @@
-- 换包：现行页有格（含只有占位格 □〓▣）而新包该页 0 格，1–2 页也拦（原先只提示）。land --text、swap book-text、自动对账三条路都过 `u_handoff`，同一闸；放行 `GUJI_SWAP_PAGE_WAIVE=<理由>`（≥3 页仍须 `GUJI_ALLOW_PAGE_DROP=1`）。后汉书 12:176、16:168、18:2 这类页由此拦住。（GM2）
