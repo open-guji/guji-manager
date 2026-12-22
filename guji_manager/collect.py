@@ -2002,7 +2002,8 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         for m in notes[:8]:
             print(f"    {m}")
         info = {"landed": {}, "plan": {k: len(v) for k, v in plan.items()}}
-        write_ledger(out, book, rev, meta, plan={k: len(v) for k, v in plan.items()}, want=len(want), n_ai=n_ai, ai_stats=ai_stats)
+        write_ledger(out, book, rev, meta, plan={k: len(v) for k, v in plan.items()}, want=len(want), n_ai=n_ai, ai_stats=ai_stats,
+                     apply_cells=[[x[0], x[1], x[2], x[3]] for x in plan["apply"]], ai_notes=[n for n in notes if str(n).startswith("AI ")][:300])
         cef = vdir / f"{ch}.char-edits.json"
         ce_doc = json.loads(cef.read_text(encoding="utf-8")) if cef.exists() else None
         ce_new, plan["apply"], ce_notes, ce_changed = reconcile_char_edits(ce_doc, plan["apply"], f"collect {rev}")
@@ -2102,7 +2103,7 @@ LEDGER_COLS = (("votes", "收件箱票"), ("valid", "有效票"), ("old_landed",
 
 
 def ledger_of(book: str, rev: str, meta: dict, plan: dict | None = None, want: int | None = None, n_ai: int | None = None,
-              ai_stats: dict | None = None) -> dict:
+              ai_stats: dict | None = None, apply_cells: list | None = None, ai_notes: list | None = None) -> dict:
     """一册一趟的票账：收件箱票 → 有效 → 策略（等多人）→ 分流（写人裁／挂起／跳过）→ book-text（写／已一致／等重放…）。
     票按「人×格」计，之后按格计；两段口径不同，不强求相加，但每一段都有数。"""
     sk = meta.get("skipped")
@@ -2111,7 +2112,8 @@ def ledger_of(book: str, rev: str, meta: dict, plan: dict | None = None, want: i
             "waiting": meta.get("waiting", 0), "stale_votes": meta.get("stale_votes", 0), "ready": meta.get("ready", 0), "held": meta.get("held", 0),
             "skipped": len(sk) if isinstance(sk, list) else (sk or 0), "policy": meta.get("policy", "auto"),
             **({"want": want, "ai": n_ai, **{k: (plan or {}).get(k, 0) for k in ("apply", "already", "layout", "fig", "missing")},
-                **({"ai_stats": ai_stats} if ai_stats else {})}
+                **({"ai_stats": ai_stats} if ai_stats else {}),
+                **({"apply_cells": apply_cells} if apply_cells else {}), **({"ai_notes": ai_notes} if ai_notes else {})}
                if plan is not None else {})}
 
 
@@ -2123,7 +2125,7 @@ def write_ledger(out: Path, book: str, rev: str, meta: dict, **kw) -> None:
         if "apply" not in new and p.exists():          # 续跑跳过了落文本那步：保留上次已记的 book-text 各段
             try:
                 old = json.loads(p.read_text(encoding="utf-8"))
-                new = {**{k: v for k, v in old.items() if k in ("want", "ai", "ai_stats", "apply", "already", "layout", "fig", "missing")}, **new}
+                new = {**{k: v for k, v in old.items() if k in ("want", "ai", "ai_stats", "apply_cells", "ai_notes", "apply", "already", "layout", "fig", "missing")}, **new}
             except (OSError, ValueError):
                 pass
         p.write_text(json.dumps(new, ensure_ascii=False, indent=1), encoding="utf-8")
