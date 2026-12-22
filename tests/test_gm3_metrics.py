@@ -115,7 +115,7 @@ def test_nightly_status_row_and_failure(tmp_path):
     ev.parent.mkdir()
     ev.write_text(json.dumps({"seq": 1, "kind": "confirm", "level": "ai", "consumed": None, "extra": {"batch": "b"}, "choice": "甲", "book": "x", "cellKey": "01:1:1:1", "u": 1, "ingestedAt": "2026-12-20T00:00:00Z"}) + "\n")
     a = argparse.Namespace(ws=["w1", "w2"], state_dir=str(tmp_path / "state"), out_dir=str(tmp_path / "out"), carve_tsv=[],
-                           void_archive=None, gates=None, active=None, snapshot=None, sleep=0, no_pull=True, now="2026-12-22T09:00:00Z")
+                           void_archive=None, gates=None, active=None, snapshot=None, book_config=False, sleep=0, no_pull=True, now="2026-12-22T09:00:00Z")
     assert nt.run(a) == 1  # w2 没事件文件 → 失败，但仍写文件
     rows = [json.loads(x) for x in (tmp_path / "out" / "2026-12-22.jsonl").read_text().splitlines()]
     assert rows[0]["tag"].endswith("RUN_STATUS") and rows[0]["value"] == 0 and rows[0]["quality"] == "BAD"
@@ -166,10 +166,19 @@ def test_failed_rerun_does_not_overwrite_good_file(tmp_path):
     ev.parent.mkdir()
     ev.write_text(json.dumps({"seq": 1, "kind": "confirm", "level": "ai", "consumed": None, "extra": {"batch": "b"}, "value": "甲", "cell_key": "01:1:1:1", "u": 1}) + "\n")
     a = argparse.Namespace(ws=["w1"], state_dir=str(tmp_path / "state"), out_dir=str(tmp_path / "out"), carve_tsv=[], void_archive=None,
-                           gates=None, active=None, snapshot=None, sleep=0, no_pull=True, now="2026-12-22T10:30:00Z")
+                           gates=None, active=None, snapshot=None, book_config=False, sleep=0, no_pull=True, now="2026-12-22T10:30:00Z")
     assert nt.run(a) == 0
     good = (tmp_path / "out" / "2026-12-22.jsonl").read_text()
     a.ws = ["w1", "nope"]
     assert nt.run(a) == 1
     assert (tmp_path / "out" / "2026-12-22.jsonl").read_text() == good
     assert (tmp_path / "out" / "2026-12-22.failed.jsonl").exists()
+
+
+def test_carve_from_book_config_same_source_as_gate(tmp_path):
+    d = tmp_path / "ws"
+    (d / "config").mkdir(parents=True)
+    (d / "config" / "book_defaults.yaml").write_text("params:\n  char_decide:\n    ref_carved_pairs: '嵗歲>嵗'\n", encoding="utf-8")
+    c = M.carve_from_config("某书", str(d))
+    assert frozenset(("嵗", "歲")) in c            # 书层的刻形对，史記型
+    assert M.carve_from_config("某书", str(tmp_path / "没有")) is None   # 读不到书层配置、又没书名 TSV → 无表，不是 0

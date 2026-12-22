@@ -3,3 +3,4 @@
 - PATCH（12-22，GM3）：`gm3_metrics.py` 加 `--hold-file`（读 ai-team metrics/hold-batches.txt，批名可带 *）与 `--hold-since`；暂缓满 7 天报 HOLD_AGE_DAYS overdue，防止豁免变永久。
 - PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics_nightly.py` （由 Ops 服务器 systemd 每天 UTC 10:30 跑并推 ai-team；不用 GitHub workflow）：按 seq 增量串行拉各书 AI 放行事件，出当天指标 jsonl；总写文件、第一行 RUN_STATUS，失败退出码 1，不静默。`gm3_metrics` 的放行字不在候选率先按繁→简折叠比对（机器首选常是简体、AI 录正字，如 单→單 不算候选外）。
 - PATCH（12-22，GM3）：`gm3_metrics_nightly.py`：`--carve-tsv` 改为每书一张（`WS=路径`，不带 WS 的路径只给全唐文），没有表的书出 CARVE_TABLE_ROWS=−1、不出刻形命中率；同一天已有成功文件时，失败的重跑另存 `.failed.jsonl`、不覆盖；`--snapshot` 自动取活跃书。
+- PATCH（12-22，GM3）：`gm3_metrics` 刻形字对改和放行闸同一来源（`--carve-from-config`＝`collect.carve_pairs_env(book=ws)`：书层 ref_carved_pairs ∪ 书名 TSV）；`gm3_metrics_nightly` 每书先只读拉 config/book_defaults.yaml＋books/（约 4 秒）。读不到书层配置又没书名 TSV 才写无表。

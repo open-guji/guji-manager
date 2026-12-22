@@ -81,6 +81,26 @@ def ai_confirms(rows: list[dict]) -> list[dict]:
     return list(latest.values())
 
 
+def carve_from_config(ws: str, data_dir: str):
+    """和放行闸同一个函数（collect.carve_pairs_env）：书层 ref_carved_pairs ∪ 书名 TSV。返回字对集合；读不到书层配置又没有书名 TSV → None（无表，不能写 0）。"""
+    import os
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from guji_manager import book_pairs as BP, collect as CO
+    old = os.environ.get("GUJI_BOOK_CONFIG_DIR")
+    os.environ["GUJI_BOOK_CONFIG_DIR"] = str(data_dir)
+    try:
+        found = BP.load(data_dir).found
+        m = CO.carve_pairs_env(book=ws)
+    finally:
+        if old is None:
+            os.environ.pop("GUJI_BOOK_CONFIG_DIR", None)
+        else:
+            os.environ["GUJI_BOOK_CONFIG_DIR"] = old
+    if not found and not m:
+        return None
+    return {frozenset((a, b)) for a, bs in m.items() for b in bs}
+
+
 def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts: str) -> list[dict]:
     """放行字不在候选率、刻形字对命中率（按批 + 全书）。carve=None 表示刻形表读不到：不出刻形行，改出 CARVE_TABLE 状态行。"""
     by_batch: dict[str, list[dict]] = collections.defaultdict(list)
@@ -283,6 +303,9 @@ def main(argv=None) -> int:
     ap.add_argument("--ws", help="书库名（配 --events）")
     ap.add_argument("--events", help="本机事件行 jsonl（DecisionsClient.rows_page 串行拉到本机后存的行，每行一个 dict）")
     ap.add_argument("--carve-tsv", help="刻形字对表 tsv（列 a、b）；缺省不出刻形行，只出 CARVE_TABLE_ROWS=-1")
+    ap.add_argument("--carve-from-config", metavar="数据目录",
+                    help="刻形字对和放行闸同一来源：该书数据目录（含 config/book_defaults.yaml、books/*.yaml）的书层 ref_carved_pairs ∪ tools 下书名 TSV，"
+                         "即调 collect.carve_pairs_env(book=ws)；读不到书层配置且没有书名 TSV 才算「无表」(−1)。优先于 --carve-tsv")
     ap.add_argument("--landed", help="落地索引 json：{\"<册>|<u>\": 现字}")
     ap.add_argument("--hold-batch", action="append", default=[], help="登记暂缓落册的批名，不算漏落（可多次）")
     ap.add_argument("--hold-file", help="暂缓批名清单（ai-team domain/GM/GM3/metrics/hold-batches.txt；一行一批，可带 *）")
@@ -303,7 +326,9 @@ def main(argv=None) -> int:
             raise SystemExit("✗ --events 要配 --ws")
         rows = [json.loads(x) for x in Path(a.events).read_text(encoding="utf-8").splitlines() if x.strip()]
         carve = None
-        if a.carve_tsv:
+        if a.carve_from_config:
+            carve = carve_from_config(a.ws, a.carve_from_config)
+        elif a.carve_tsv:
             carve = set()
             for ln in Path(a.carve_tsv).read_text(encoding="utf-8").splitlines()[1:]:
                 p = ln.split("\t")

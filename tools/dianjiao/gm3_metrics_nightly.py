@@ -58,6 +58,22 @@ def carve_for(specs: list[str], ws: str) -> str | None:
     return None
 
 
+def fetch_book_config(ws: str, state: Path) -> str | None:
+    """只读拉该书的书层配置（config/book_defaults.yaml、books/*.yaml，约 4 秒、几百 KB）到数据目录，返回数据目录；拉不到返回 None。"""
+    import os
+    import subprocess
+    wsd = state / "ws" / ws
+    wsd.mkdir(parents=True, exist_ok=True)
+    (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
+    r = subprocess.run(["guji", "db", "pull", "-w", str(wsd), "--only", "config/book_defaults.yaml", "books/"],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        raise RuntimeError(f"拉书层配置失败 rc={r.returncode}: {(r.stderr or r.stdout)[-200:]}")
+    home = Path(os.environ.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
+    d = home / "main" / ws
+    return str(d) if d.is_dir() else None
+
+
 def la_date(now: datetime) -> str:
     return (now.astimezone(timezone.utc) - timedelta(hours=8)).strftime("%Y-%m-%d")  # 洛杉矶标准时间（冬令）；夏令差 1 小时可忽略
 
@@ -90,9 +106,14 @@ def run(a, client=None) -> int:
             with tempfile.TemporaryDirectory() as td:
                 o = Path(td) / "o.jsonl"
                 argv = ["--ws", ws, "--events", str(ev), "--out", str(o), "--now", ts]
-                tsv = carve_for(a.carve_tsv, ws)
-                if tsv:
-                    argv += ["--carve-tsv", tsv]
+                if a.book_config and not a.no_pull:
+                    cd = fetch_book_config(ws, state)
+                    if cd:
+                        argv += ["--carve-from-config", cd]
+                else:
+                    tsv = carve_for(a.carve_tsv, ws)
+                    if tsv:
+                        argv += ["--carve-tsv", tsv]
                 if a.void_archive:
                     argv += ["--void-archive", a.void_archive]
                 gm.main(argv)
@@ -141,6 +162,9 @@ def main(argv=None) -> int:
     ap.add_argument("--out-dir", required=True, help="输出目录（ai-team 的 domain/GM/GM3/metrics）")
     ap.add_argument("--carve-tsv", action="append", default=[],
                     help="刻形字对表，可多次：WS=路径（只用于该书）；不带 WS= 的路径只用于全唐文 995ejelvk0（现只有它有表）。没有表的书出 CARVE_TABLE_ROWS=-1（无数据），不出刻形命中率行，绝不写 0")
+    ap.add_argument("--book-config", action="store_true", default=True,
+                    help="（缺省开）刻形表和放行闸同一来源：拉每本书的书层配置，用 collect.carve_pairs_env；此时 --carve-tsv 不用")
+    ap.add_argument("--no-book-config", dest="book_config", action="store_false")
     ap.add_argument("--void-archive")
     ap.add_argument("--gates", help="scada gates.json（先用 curl 取到本机）")
     ap.add_argument("--active", help="活跃书 id，逗号分隔（配 --gates；也可用 --snapshot 自动取）")
