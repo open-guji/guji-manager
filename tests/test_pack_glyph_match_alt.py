@@ -33,3 +33,19 @@ def test_pending_alt_from_products_reads_alt_columns(tmp_path, monkeypatch):
     assert CP._alt_from_products(tmp_path, "04", "1:3:1")[0]["c"] == "备"
     monkeypatch.setattr(AC, "page_alt_cols", lambda r, p: AC.alt_cols_of_raw([]))
     assert CP._alt_from_products(tmp_path, "04", "1:3:1")[0]["c"] == "主"
+
+
+def test_glyph_match_columns_helper_gives_one_current_copy_per_id(tmp_path, monkeypatch):
+    """统一取列函数：备选列同号格只给现行一份（collect._cell_rulings 现在走它；以前递归扫整个文件，主切法那份会覆盖／混进来）。"""
+    from guji_manager import collect as C
+    import guji_manager.alt_cut as AC
+    gm = {"glyph_match": {"columns": [{"col": 3, "chars": [{"id": "01:1:3:1", "candidates": [["主", 0.9]]}]}],
+                          "alt_columns": [{"col": 3, "alt_id": "a1", "chars": [{"id": "01:1:3:1", "candidates": [["备", 0.9]]}]}]}}
+    _w(tmp_path / "glyph_match" / "p0001.json", gm)
+    monkeypatch.setattr(AC, "page_alt_cols", lambda r, p: AC.alt_cols_of_raw([3]))
+    got = {}
+    gmcols = AC.glyph_match_columns(json.loads((tmp_path / "glyph_match" / "p0001.json").read_text(encoding="utf-8")), tmp_path, 1)
+    for col in gmcols:
+        for o in col["chars"]:
+            got[o["id"]] = {c[0] for c in o["candidates"][:5]}
+    assert got == {"01:1:3:1": {"备"}}

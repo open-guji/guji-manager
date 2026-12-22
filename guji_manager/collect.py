@@ -1024,16 +1024,13 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
         except (OSError, ValueError):
             pass
         try:
+            from .alt_cut import glyph_match_columns
             gm = json.loads((root / "glyph_match" / fn).read_text(encoding="utf-8"))
-            stack = [gm]
-            while stack:
-                o = stack.pop()
-                if isinstance(o, dict):
+            # 取列走统一函数：备选切法列只取 alt_columns 那份、其余取 columns；同 id 只有现行一份（以前递归扫整个文件，备选列同号格会互相覆盖，CV3 12-22）
+            for col in glyph_match_columns(gm, root, int(fn[1:5])):
+                for o in col.get("chars") or []:
                     if o.get("id") in rest and isinstance(o.get("candidates"), list):
                         cands[o["id"]] = {c[0] for c in o["candidates"][:5] if c}
-                    stack += [x for x in o.values() if isinstance(x, (dict, list))]
-                elif isinstance(o, list):
-                    stack += [x for x in o if isinstance(x, (dict, list))]
         except (OSError, ValueError):
             pass
         need = [k for k in ks if k not in win]

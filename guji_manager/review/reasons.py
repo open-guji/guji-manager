@@ -916,7 +916,8 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
         for c in align.get("coord") or []:
             if c.get("ref_char") and c["id"] not in ref:
                 ref[c["id"]] = (c["ref_char"], "coord")
-        cands = {c["id"]: c.get("candidates") or [] for col in gm.get("columns", []) for c in col.get("chars", [])}
+        from ..alt_cut import glyph_match_columns      # 备选切法列取 alt_columns 那份（CV3 12-22）
+        cands = {c["id"]: c.get("candidates") or [] for col in glyph_match_columns(gm, root, int(f.name[1:5])) for c in col.get("chars", [])}
         kind = _page_kind(root, f.name)
         by_design = _ref_by_design(root, f.name)
         none_cols = _none_cols(root, f.name)
