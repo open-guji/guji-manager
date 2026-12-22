@@ -449,5 +449,5 @@ def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: d
     sp = (B._bt_dir(Path("."), text_id).as_posix().lstrip("./"),)
     wt = B._worktree(src, Path(str(src) + "-swap").resolve(), sparse=sp)
     out_dir = ws / "reports" / "_swap" / "book-text" / book
-    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir, fill_pages=fill_pages, provenance=provenance)
+    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir, fill_pages=fill_pages, provenance=provenance, source="land-text")
     return {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}

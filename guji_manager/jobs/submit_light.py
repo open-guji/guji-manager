@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+from pathlib import Path
 
 PAGE_LIMIT = 120
 _V01_STAGES = ("rough", "fine", "released")
@@ -302,193 +304,92 @@ def _n_pages_all(spec: dict) -> int | None:
         return None
 
 
-def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
-          cv_tag: str | None = None, n_all: int | None = None, waive_old_decisions: bool = False,
-          n_human: int | None = None, allow_noforce_replay: str | None = None,
-          n_new_decisions: int | None = None, waive_no_geom: str | None = None,
-          manual_cells: list[dict] | None = None) -> tuple[list[str], list[str]]:
-    """返回 (拦, 提示)。``stage``／``cv_tag``／``n_all`` 不给就现取（取不到＝不判）。"""
-    problems, notes = [], []
-    if spec.get("kind") in LIGHT_KINDS and not waive_old_cv:
-        st = stage if stage is not None else _stage_of(spec)
-        if st in _V01_STAGES:
-            p = old_cv_on_v01(spec, st, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
-            if p:
-                problems.append(p)
-    if spec.get("kind") in LIGHT_KINDS and not waive_old_decisions:
-        tag = cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv"))
-        t = cv_tuple(tag)
-        if t is None or t < DECISIONS_CV:                # 旧 cv、或解不出版本：去问中心库有没有人裁
-            n = n_human if n_human is not None else _central_human_n(spec)
-            if t is None:
-                # 12-22 #30517：本机没有 cv 仓／解不出钉的 cv 是哪一版，原来当「不判」放行，旧 cv 单就这么交进来了。
-                # 现在：解不出版本时，该册有人裁或问不到都拦（写 --cv vX.Y.Z 能解出版本；确认无关再 --waive-old-decisions）
-                if n is None or n > 0:
-                    problems.append(
-                        f"册 {spec.get('book')} 解不出本单钉的 cv 是哪一版（本机没有 cv 仓或提交不在其中），"
-                        f"{'问不到中心库决定表有没有人裁' if n is None else '而决定表里有人裁'}：不能确认 cv ≥ 0.10.68。"
-                        "请用 --cv vX.Y.Z（≥0.10.68）交；确认这些人裁与本单无关再加 --waive-old-decisions \"理由\"")
-            elif n is None and spec.get("kind") in LIGHT_KINDS:
-                problems.append(f"册 {spec.get('book')} 钉的 cv {tag} < 0.10.68 读不到决定表，又问不到中心库有没有人裁（网络或 D1 报错）：不放行，稍后再交")
-            else:
-                p = old_cv_decisions(spec, tag, n)
-                if p:
-                    problems.append(p)
-    if spec.get("kind") in LIGHT_KINDS + ("roundcheck",) and not spec.get("force") and replays_decide(spec):
-        nn = n_new_decisions if n_new_decisions is not None else _new_decisions_since_main(spec)
-        p = replay_no_force(spec, nn, allow_noforce_replay)
-        if p:
-            problems.append(p)
-        elif nn and allow_noforce_replay:
-            notes.append(f"册 {spec.get('book')} 在现行 main 后有新裁定，本单没带 force、按理由「{allow_noforce_replay}」放行")
-    pg = str(spec.get("pages") or "all")
-    if re.fullmatch(r"[0-9][0-9,\-]*", pg):
-        pages = set()
-        for part in pg.split(","):
-            a, _, b = part.partition("-")
-            pages.update(range(int(a), int(b or a) + 1))
-    out = []
-    for r in rows:
-        an = r.get("anchor") or {}
-        if r.get("status") != "active" or an.get("col") is None or not _vol_eq(an.get("book"), spec.get("book")):
-            continue
-        g = ((r.get("input") or {}).get("column_basis") or {}).get("geom")
-        if isinstance(g, dict):
-            continue
-        try:
-            pgn = int(an.get("page"))
-        except (TypeError, ValueError):
-            pgn = None
-        if pages is not None and pgn not in pages:
-            continue
-        out.append(f"{an.get('book')}:{an.get('page')}:{an.get('col')}")
-    return out
-
-
-def nogeom_check(spec: dict, cv_tag: str | None, rows: list[dict] | None, waive: str | None = None) -> str | None:
-    """起跑步含 row_segment、cv 含 #2696、本册有无 geom 的整列钉 → 拦下理由。rows None＝问不到（不拦，提示由调用方给）。"""
-    if not replay_hits_row_segment(spec) or allows_nogeom(spec) or (waive and waive.strip()):
-        return None
-    t = cv_tuple(cv_tag)
-    if t is not None and t < NOGEOM_CV:
-        return None
-    bad = nogeom_pins_for(spec, rows or [])
-    if not bad:
-        return None
-    return (f"册 {spec.get('book')} 有 {len(bad)} 条整列钉没记 geom（{'、'.join(bad[:6])}{'…' if len(bad) > 6 else ''}），"
-            f"本单跑 row_segment、cv {cv_tag or '（解不出版本）'} 缺省 manual_nogeom: refuse 会拒切这些页（#30596 24 页、#30605 5 页），后面各步全报「上游缺失」。"
-            "补 geom：cv scripts/pins_geom_backfill.py；确认列窗没变、照原坐标套：params 写 row_segment.manual_nogeom: allow，"
-            "或册配置写好后 --waive-no-geom \"理由\"")
-
-
-def _central_manual_cells(spec: dict) -> list[dict] | None:
-    """中心库 verdicts 表里该工作区 manual-cells 分片的钉（按 ws＋src_path 主键前缀取，不扫全表）；问不到 None。"""
+# ── 铺底包缺上游产物／上游步代码已变（SGW 12-20 提、12-22 #30572 用 --from seal_detect 跳过了 border_detect 修复）──────────
+def base_steps_check(spec: dict, man: dict | None, main_man: dict | None = None) -> list[str]:
+    """从某步起跑要铺底包：包里得有该步之前各步的产物。要求＝本书 main 包里有产物的上游步（没产物目录的步不算），base 包都得有；
+    base 就是 main、两份清单拿不到、认不出步名都不判。返回问题（拒）。"""
+    if spec.get("kind") not in LIGHT_KINDS or not man:
+        return []
+    frm = (spec.get("steps") or {}).get("from")
     try:
-        import json as _j
-        from ..datastore.connect import connect
-        from .book_check import find_ws
-        glob = spec.get("ws_glob") or ""
-        with connect() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT ws, dir FROM workspaces")
-            ws = find_ws([(r[0], r[1]) for r in cur.fetchall()], glob) if glob else None
-            if ws is None:
-                return None
-            cur.execute("SELECT raw FROM verdicts WHERE ws = ? AND src_path = ?", (ws, MANUAL_CELLS_PATH))
-            return [_j.loads(r[0]) for r in cur.fetchall()]
-    except BaseException:  # noqa: BLE001
-        return None
-
-
-def dual_decide(layers: list[tuple[str, dict]]) -> list[str]:
-    """每层 params 里 char_decide 与 seed_admit 同时出现的层名。layers: [(层名, params 字典)]。"""
-    out = []
-    for name, p in layers:
-        if isinstance(p, dict) and all(k in p for k in _DECIDE_NAMES):
-            out.append(name)
-    return out
-
-
-def page_span(pages: str | None) -> int | None:
-    """``3-6,9`` → 5；``all``／auto／dev_set → None。"""
-    if not pages or not re.fullmatch(r"[0-9][0-9,\-]*", str(pages)):
-        return None
-    n = 0
-    for part in str(pages).split(","):
-        a, _, b = part.partition("-")
-        n += (int(b) - int(a) + 1) if b else 1
-    return n
-
-
-def big_run_hint(spec: dict, n_all: int | None) -> str | None:
-    """整册（或页数很多）的 rerun／roundcheck：超 PAGE_LIMIT 页时提示拆单。``n_all``＝整册页数（取不到为 None）。"""
-    if spec.get("kind") not in ("rerun", "roundcheck"):
-        return None
-    pages = str(spec.get("pages") or "all")
-    n = page_span(pages) if pages != "all" else n_all
-    if n is None or n <= PAGE_LIMIT:
-        return None
-    return (f"册 {spec.get('book')} 本单约 {n} 页（> {PAGE_LIMIT}）：整册一单超过 15 分钟租约时容易失联后循环重领（白跑）；"
-            f"建议按 --pages 拆成几单（每单 ≤ {PAGE_LIMIT} 页），或确认执行机续约正常再交")
-
-
-def _stage_of(spec: dict) -> str | None:
-    """进度表里这册的 stage；查不到（连不上、没登记）→ None。"""
-    try:
-        from ..datastore.connect import connect
-        from .book_check import find_ws
+        from ..recompute.triggers import DEFAULT_ORDER as O
     except Exception:  # noqa: BLE001
-        return None
+        return []
+    if not frm or frm not in O:
+        return []
+    prior = list(O[:O.index(frm)])
+    have = set((man.get("steps") or {}).keys())
+    ref = set(((main_man or {}).get("steps") or {}).keys())
+    if not have or not ref or main_man is man:
+        return []
+    miss = [s for s in prior if s in ref and s not in have]
+    if not miss:
+        return []
+    return [f"铺底包 {man.get('book') or spec.get('book')}/{man.get('label') or spec.get('base')} 缺 --from {frm} 之前这些步的产物：{'、'.join(miss)}"
+            f"（本书 main 包里有）。跳过它们跑出来的包上游是空的或会自动补跑旧产物：请换含这些步的整册包（--base main 或同类整册包），或把 --from 提前到 {miss[0]}"]
+
+
+def stale_upstream_steps(spec: dict, man: dict | None, repo=None, ensure=None) -> list[str]:
+    """铺底包里 --from 之前的步，自包的 cv 提交到本单 cv 之间代码改过的，给提示（只提示不拒：有意只补局部也常见）。
+    用本机 cv 仓比 ``open_guji_cv/steps/<步>.py``；仓、提交取不到就不判。"""
+    if spec.get("kind") not in LIGHT_KINDS or not man:
+        return []
+    frm = (spec.get("steps") or {}).get("from")
+    a, b = str(man.get("cv_commit") or ""), str(spec.get("cv") or "")
+    if not frm or not re.fullmatch(r"[0-9a-f]{40}", a) or not re.fullmatch(r"[0-9a-f]{40}", b) or a == b:
+        return []
     try:
-        with connect() as conn:
-            cur = conn.cursor()
-            vol = str(spec.get("book") or "")
-            glob = spec.get("ws_glob") or ""
-            cur.execute("SELECT ws, dir FROM workspaces")
-            ws = find_ws([(r[0], r[1]) for r in cur.fetchall()], glob) if glob else None
-            if ws is None:
-                return None
-            cur.execute("SELECT stage FROM progress_volume WHERE ws = ? AND (vol = ? OR cv_book = ?)", (ws, vol, vol))
-            row = cur.fetchone()
-            return row[0] if row else None
-    except BaseException:  # noqa: BLE001
-        return None
+        from ..recompute.triggers import DEFAULT_ORDER as O
+        if frm not in O:
+            return []
+        if repo is None:
+            from .._cv import core_corpus_pin_REPO_ROOT as root      # 不 import submit_gate（它已 import 本模块，会成环）
+            repo = Path(root) if (Path(root) / ".git").exists() else None
+
+            def ensure(r, c):                                       # 只看本机有没有，不去远端取
+                return subprocess.run(["git", "-C", r, "cat-file", "-e", f"{c}^{{commit}}"], capture_output=True, timeout=60).returncode == 0
+        if repo is None or (ensure and not (ensure(str(repo), a) and ensure(str(repo), b))):
+            return []
+        out = []
+        for s in O[:O.index(frm)]:
+            if s not in (man.get("steps") or {}):
+                continue
+            r = subprocess.run(["git", "-C", str(repo), "log", "--oneline", f"{a}..{b}", "--", f"open_guji_cv/steps/{s}.py", f"open_guji_cv/steps/{s}"],
+                               capture_output=True, text=True, timeout=60)
+            n = len([x for x in r.stdout.splitlines() if x.strip()]) if r.returncode == 0 else 0
+            if n:
+                out.append(f"{s}（{n} 个提交）")
+        if out:
+            return [f"铺底包 {man.get('label')} 是 cv {str(man.get('cv_version') or a[:10])} 出的，--from {frm} 之前这些步的代码自那以后改过：{'、'.join(out)}。"
+                    f"这些步的产物会原样沿用旧代码的结果；若这些修复要生效，请把 --from 提前到最早改过的步"]
+    except BaseException:  # noqa: BLE001 —— 比不了就不提示
+        return []
+    return []
 
 
-def _cv_tag(ref: str | None, commit: str | None) -> str | None:
-    if cv_tuple(ref):
-        return str(ref)
-    if not commit:
-        return None
-    try:
-        from pathlib import Path
-        from .._cv import core_corpus_pin_REPO_ROOT as root
-        from ..util import vcs
-        repo = Path(root)
-        if not (repo / ".git").exists():
-            return None
-        r = vcs.git(repo, "describe", "--tags", "--abbrev=0", commit, check=False, timeout=60)
-        return r.stdout.strip() if r.returncode == 0 else None
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _n_pages_all(spec: dict) -> int | None:
+def _base_manifests(spec: dict) -> tuple[dict | None, dict | None]:
+    """（base 包清单，本书 main 包清单）；拿不到回 None。"""
+    book = spec.get("book")
+    if not book or spec.get("kind") not in LIGHT_KINDS or not (spec.get("steps") or {}).get("from") or not spec.get("base"):
+        return None, None
     try:
         from ..datastore import packs as P
-        label = P.main_label(spec["book"])
-        man = P.pack_manifest(spec["book"], label) if label else {}
-        n = man.get("n_pages") or (len(man["pages"]) if isinstance(man.get("pages"), list) else None)
-        return int(n) if n else None
-    except BaseException:  # noqa: BLE001
-        return None
+        mainl = P.main_label(book)
+        base = spec.get("base")
+        label = mainl if base == "main" else base
+        man = P.pack_manifest(book, label) if label else None
+        main_man = man if base == "main" else (P.pack_manifest(book, mainl) if mainl else None)
+        return man, main_man
+    except BaseException:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+        return None, None
 
 
 def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
           cv_tag: str | None = None, n_all: int | None = None, waive_old_decisions: bool = False,
           n_human: int | None = None, allow_noforce_replay: str | None = None,
           n_new_decisions: int | None = None, waive_no_geom: str | None = None,
-          manual_cells: list[dict] | None = None) -> tuple[list[str], list[str]]:
+          manual_cells: list[dict] | None = None, base_man: dict | None = None,
+          main_man: dict | None = None) -> tuple[list[str], list[str]]:
     """返回 (拦, 提示)。``stage``／``cv_tag``／``n_all`` 不给就现取（取不到＝不判）。"""
     problems, notes = [], []
     if spec.get("kind") in LIGHT_KINDS and not waive_old_cv:
@@ -532,6 +433,10 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
                 p = nogeom_check(spec, tag, mc, waive_no_geom)
                 if p:
                     problems.append(p)
+    if spec.get("kind") in LIGHT_KINDS and (spec.get("steps") or {}).get("from") and spec.get("base"):
+        bm, mm = (base_man, main_man) if base_man is not None else _base_manifests(spec)
+        problems.extend(base_steps_check(spec, bm, mm))
+        notes.extend(stale_upstream_steps(spec, bm))
     pg = str(spec.get("pages") or "all")
     if spec.get("kind") in ("rerun", "roundcheck"):
         n = n_all if n_all is not None else (_n_pages_all(spec) if pg == "all" else None)

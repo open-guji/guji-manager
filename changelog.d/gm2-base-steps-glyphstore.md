@@ -1,0 +1,1 @@
+- 交单预检（所有书）：①`--from` 某步起跑时，铺底包缺本书 main 包里有的上游步产物就拒（`base_steps_check`）；上游步（`open_guji_cv/steps/<步>.py`）自铺底包的 cv 提交到本单 cv 之间改过则提示「产物沿用旧代码结果，要生效请把 --from 提前」，只提示不拒（`stale_upstream_steps`；全上古文 #30572 实测提示 border_detect 改了 8 个提交）。②执行机准备段后核工作区字形库：册钉了 glyph_pin 却没有 output/glyph-g<N>.db 就马上失败并写清补法，没钉字形库的新书不拦。另清理 submit_light.py 里 4bcb5a9f 误留的重复代码块。

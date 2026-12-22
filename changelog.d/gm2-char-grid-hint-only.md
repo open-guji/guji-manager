@@ -1,0 +1,1 @@
+- review-pages char_grid 新增 hint_only（命令行 --hint-only）：预填字只提示、不默认选中、点了才算人裁，翻页不自动放行；缺省行为不变，只给表格页用（GM2 12-22）。

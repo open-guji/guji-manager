@@ -612,3 +612,50 @@ def test_selfcheck_no_fetch_when_shards_present(monkeypatch, tmp_path):
         cli, calls = _selfcheck_fetch_env(monkeypatch, tmp_path, [first])
         cli._selfcheck()
         assert calls == {"fetch": 0, "probe": 1}, first
+
+
+def test_base_steps_check_missing_upstream():
+    from guji_manager.jobs import submit_light as SL
+    spec = {"kind": "rerun", "book": "bk", "base": "cvX", "steps": {"from": "seal_detect"}}
+    main = {"steps": {"page_survey": 3, "border_detect": 3, "seal_detect": 3}}
+    ok = {"book": "bk", "label": "cvX", "steps": {"page_survey": 3, "border_detect": 3, "seal_detect": 3}}
+    bad = {"book": "bk", "label": "cvX", "steps": {"page_survey": 3, "seal_detect": 3}}
+    assert SL.base_steps_check(spec, ok, main) == []
+    p = SL.base_steps_check(spec, bad, main)
+    assert len(p) == 1 and "border_detect" in p[0] and "page_survey" not in p[0]
+    assert SL.base_steps_check(spec, main, main) == []                    # base 就是 main
+    assert SL.base_steps_check(spec, bad, None) == []                      # 拿不到 main 清单不判
+    assert SL.base_steps_check({**spec, "steps": {"from": "page_survey"}}, bad, main) == []   # 首步无上游
+    assert SL.base_steps_check({**spec, "kind": "bench"}, bad, main) == []
+
+
+def test_stale_upstream_steps_warns(tmp_path):
+    import subprocess
+    from guji_manager.jobs import submit_light as SL
+    r = tmp_path / "cv"
+    (r / "open_guji_cv" / "steps").mkdir(parents=True)
+    g = lambda *a: subprocess.run(["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+    g("init", "-q")
+    (r / "open_guji_cv/steps/border_detect.py").write_text("a=1\n")
+    (r / "open_guji_cv/steps/seal_detect.py").write_text("a=1\n")
+    g("add", "-A"); g("commit", "-qm", "c1")
+    a = g("rev-parse", "HEAD")
+    (r / "open_guji_cv/steps/border_detect.py").write_text("a=2\n")
+    g("add", "-A"); g("commit", "-qm", "fix border")
+    b = g("rev-parse", "HEAD")
+    spec = {"kind": "rerun", "book": "bk", "cv": b, "steps": {"from": "column_warp"}}
+    man = {"label": "L", "cv_version": "0.11.35", "cv_commit": a, "steps": {"border_detect": 1, "seal_detect": 1}}
+    w = SL.stale_upstream_steps(spec, man, repo=r, ensure=None)
+    assert len(w) == 1 and "border_detect（1 个提交）" in w[0] and "seal_detect" not in w[0]
+    assert SL.stale_upstream_steps(spec, {**man, "cv_commit": b}, repo=r) == []
+    assert SL.stale_upstream_steps(spec, {**man, "cv_commit": "nothex"}, repo=r) == []
+
+
+def test_check_wires_base_steps(monkeypatch):
+    from guji_manager.jobs import submit_light as SL
+    spec = {"kind": "rerun", "book": "bk", "base": "cvX", "cv": "a" * 40, "cv_ref": "v0.12.12", "steps": {"from": "seal_detect"}, "pages": "1-3"}
+    main = {"steps": {"border_detect": 3}}
+    bad = {"book": "bk", "label": "cvX", "steps": {"seal_detect": 3}}
+    monkeypatch.setattr(SL, "stale_upstream_steps", lambda *a, **k: [])
+    p, n = SL.check(spec, waive_old_cv=True, waive_old_decisions=True, n_human=0, n_new_decisions=0, manual_cells=[], base_man=bad, main_man=main)
+    assert any("border_detect" in x for x in p)

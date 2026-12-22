@@ -1097,6 +1097,34 @@ class Job:
         raise StageError("failed", f"本机决定文件人裁 {n} 条、中心库 {central} 条（{book}）：db pull 没把决定拉全，"
                                    f"已整刷一次，退回重排（重排会重做准备段）", env=True)
 
+    def gate_glyph_store(self) -> None:
+        """准备段之后：册钉了字形库（glyph_pin: N，单子 book_overrides 或册配置）却没有建出 ``output/glyph-g<N>.db``，就马上失败并写清缺什么、
+        怎么补（SGW 12-20：工作区字形库缺了到跑起来才报）。新书没钉字形库的不拦；读不到钉子、读不到工作区只告警。"""
+        if self.dry:
+            return
+        sp = self.spec
+        book = sp.get("book")
+        if not book or not self.ws:
+            return
+        try:
+            n = (sp.get("book_overrides") or {}).get("glyph_pin")
+            if n is None:
+                from .precheck import pins_of
+                with _scoped_env(GUJI_WORKSPACE=self.ws):
+                    n = pins_of(str(book)).get("glyph_pin", (None, ""))[0]
+            if n is None:
+                return
+            n = int(str(n).lstrip("gG"))
+            db = Path(self.ws) / "output" / f"glyph-g{n}.db"
+            if db.is_file() and db.stat().st_size > 0:
+                return
+        except Exception as e:  # noqa: BLE001 —— 检查自己出错只告警
+            self.ev(f"字形库检查没做（不拦）：{type(e).__name__}: {e}", level="warn")
+            return
+        raise StageError("failed", f"册 {book} 钉了字形库 g{n}，但工作区没有 {db}（或是 0 字节）：准备段「建字形库」没成。"
+                                   f"补法：在这台机器 guji db pull -w {self.ws} --force 重拉中心库后重建，或查 run.log 里 == 建字形库 那段的报错；"
+                                   f"新书还没有字形库就把册 yaml 的 glyph_pin 去掉", env=True)
+
     def gate_no_geom(self) -> None:
         """准备段之后、铺底包之前：按单子的页范围核「缺 geom 的整列钉」，有就马上失败，不白跑前面各步（12-22 #30712：脉经 p47 两条钉
         没 geom，旧版 manager 交单没预检）。判据同交单预检 ``submit_light.nogeom_check``；带 manual_nogeom: allow／waivers.no_geom 的放行；
@@ -1511,6 +1539,7 @@ class Job:
                 self.step("uid", lambda: self.uid_sync(strict=True))
             elif sp["kind"] in ("rerun", "ab"):
                 self.step("nogeom", self.gate_no_geom)
+                self.step("glyphstore", self.gate_glyph_store)
                 if sp.get("book_code"):
                     self.step("code", self.pin_book_code)
                 if sp["base"]:
@@ -2325,6 +2354,20 @@ def _clean_kept_artifacts(say=print) -> int:
 def _prune_cold_keep() -> int:
     from . import cold_dirs
     return cold_dirs.prune_keep(_say_clean)
+
+
+@__import__("contextlib").contextmanager
+def _scoped_env(**kv):
+    old = {k: os.environ.get(k) for k in kv}
+    os.environ.update({k: str(v) for k, v in kv.items()})
+    try:
+        yield
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def _bench_cache_root() -> Path:

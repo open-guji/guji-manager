@@ -1132,7 +1132,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         cprov = {c["prov"] for c in (cell_votes or []) if c.get("prov") and str(c["vol"]) == str(vol)}
         prov = provenance or (" ".join(sorted(cprov)) if cprov else None) or (" ".join(evts) if evts else None)   # 提交信息「版本记录」行要带出处（GUJI／evt_／op_），否则 book-text 每日合并检查报缺
         r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else "") + (f"；出处 {prov}" if prov else ""), push=True,
-                    provenance=prov,
+                    provenance=prov, source="land-web",
                     pending={}, out_dir=out / "book-text", merge=False, title=title, store_lineage=False,
                     detail=["人裁定字：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
         landed[vol] = {"status": r.get("status"), "why": r.get("why"), "commit": r.get("commit"), "n": len(edits)}

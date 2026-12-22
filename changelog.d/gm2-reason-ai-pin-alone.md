@@ -1,0 +1,1 @@
+- 待审原因新增 X07 ai_pin_alone（夹注半格 AI 级钉无第二证据，退待审；doubt 码 ai_pin_alone）。cv 侧精简副本需重导。旧 manager 读到未见过的原因值：parse() 给 unknown，不报错（启动时 yaml 与枚举不一致才报，仅同版本内）。（GM2 12-22，CV4 问）

@@ -44,6 +44,7 @@ categories:
   review:       {code: X, label: 复审与其他}
   anchor:       {code: A, label: 标点专名重挂}
   stage:        {code: C, label: 管线缺件}
+  table:        {code: T, label: 表格格}
 
 routes:
   human:    {label: 一定人审}
@@ -446,6 +447,21 @@ reasons:
     legacy: {cause: [A5], v2: "R 无参校本·单证据"}
     next: "书线：找第二文字证人（别的本子）；没有就人审，预填库首选"
 
+  # ── T 表格格 ───────────────────────────────────────────
+  table_unreviewed:
+    code: T01
+    category: table
+    route: human
+    owner: CV3
+    reviewer: human
+    priority: 3
+    label: 表格格·未审
+    hint: 表格页（声明为 table 的页，列号≥100000）上的格：机器只识字、不放行；有「机器较有把握」标记的是预填字，不默认选中，点了才算人裁
+    ui: page
+    detect: 格所在列 col≥100000（is_table_col）。排在所有原因之前：表格格没有参校本对位、没有 u 账，借 ref_none_solo／lib_unrecognized 会混进正文待审统计（GM2 12-22，CV4 问）。预填字（cv table_pre 的 pass_v3／候选字／置信度）是独立产物，不进原因表；审页读它做预填，不放行、不写书文
+    legacy: {cause: [], v2: "T 表格格未审"}
+    next: "审页整页看：人点字（预填字只作提示）；CV3 的身份方案定、CV0 放开前，表格格不进 u 账、不落书文、不推网站待审"
+
   # ── P 与整理本不一致 ──────────────────────────────────
   # P01 与 P02 的区别在「哪一步和参校本不同」：
   #   P01 ref_ocr_diff   Step6 对位（align_ref）时：机器识别的字（字形库首位）和参校本按文本对位，这格落在 replace 段，识别字≠参校字。
@@ -503,6 +519,19 @@ reasons:
     hint: 模型看图认为放行的字可能不对，请确认
     ui: pick
     detect: vision_check v=wrong 捞回（doubt vision_flag）
+    legacy: {}
+    next: "网站人审：看图定字"
+  ai_pin_alone:
+    code: X07
+    category: review
+    route: human
+    owner: CV4
+    reviewer: human
+    priority: 100
+    label: AI钉无第二证据
+    hint: 夹注半格只有 AI 级钉、没有第二个独立证据（用户 12-10「C 全放开」口径），退待审，请人看图定字
+    ui: pick
+    detect: doubt ai_pin_alone（CV4 写；evidence.ai_pin_alone、pin_basis 供审页显示）
     legacy: {}
     next: "网站人审：看图定字"
   machine_changed:
