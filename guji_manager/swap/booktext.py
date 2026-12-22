@@ -1039,7 +1039,7 @@ def load_keep_list(old_char: dict, path: str | None = None, with_human: bool = F
         us.add(u)
         if u in by_u:
             out[by_u[u]] = (cols[2].strip() if len(cols) > 2 else "") or "保留清单"
-            if len(cols) > 3 and cols[3].strip() == "keep_human":
+            if len(cols) > 3 and cols[3].strip().lower() in ("keep_human", "1", "是", "yes", "true"):
                 kh.add(by_u[u])
     return (out, us, kh) if with_human else (out, us)
 
