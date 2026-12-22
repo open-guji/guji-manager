@@ -425,12 +425,15 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         data = {"book": book, "per_page": pp, "groups": gs, "hint": hint}
         stat = {"groups": len(gs), "pages": -(-len(gs) // pp),
                 "tiles": sum(len(r["tiles"]) for g in gs for r in g["rows"].values())}
-    elif page_type in ("pair_whitelist", "seg_cause", "variant_compare"):
+    elif page_type in ("pair_whitelist", "seg_cause", "variant_compare", "class_pick"):
         pp = per_page or 6
         gs = [dict(g, tiles=[[t[0], embed(t[1]), *t[2:]] for t in g.get("tiles", [])],
                    **({"cells": [dict(c, img=embed(c.get("img"))) for c in g["cells"]]} if "cells" in g else {})) for g in items]
         data = {"book": book, "per_page": pp, "groups": gs, "options": list(pt.options), "hint": hint}
-        if page_type == "variant_compare":   # 逐格标记改成 终稿对／另本对／都可／看不清（模板据此换按钮与统计）
+        if page_type == "class_pick":   # 一组（一类）先选「这一类是哪个字」(g.options／g.pre)，再把个别不同的格点成例外；id 以 ref: 开头的格是对照字形，不点
+            marks = marks or [["exc", "例外（是另一个字）"], ["unclear", "看不清"]]
+            no_bulk = True
+        if page_type in ("variant_compare", "class_pick"):   # 逐格标记改成 终稿对／另本对／都可／看不清（模板据此换按钮与统计）
             data["marks"] = [[m[0], m[1], *([embed(m[2])] if len(m) > 2 and m[2] else [])] for m in marks] if marks else [["fin", "终稿对"], ["alt", "另本对"], ["both", "都可以"], ["unclear", "看不清"]]
             if marks:       # 自定义逐格选项（如 會／㑹／看不清）：不要整组选项和一键全标；g["ref"]=True 的组是对照图，不点
                 data["options"] = []

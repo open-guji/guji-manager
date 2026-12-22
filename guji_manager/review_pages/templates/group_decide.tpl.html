@@ -50,7 +50,7 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
       if(ctx&&typeof ctx==="object"){const c=document.createElement("div");c.className="ctxl";
         c.append(ctx.left||"");const b=document.createElement("b");b.textContent=ctx.ref_char?"【"+ctx.ref_char+"】":"〔　〕";c.append(b,ctx.right||"");t.appendChild(c)}
       else{const m=document.createElement("div");m.className="m";m.textContent=cap||"";t.appendChild(m)}
-      if(hasCtx&&!g.ref){const mk=document.createElement("div");mk.className="mk";
+      if(hasCtx&&!g.ref&&!String(id).startsWith("ref:")){const mk=document.createElement("div");mk.className="mk";
         const paint=()=>{t.className="tile"+(v.marks[id]?" m-"+v.marks[id]:"");for(const x of mk.children)x.classList.toggle("on",v.marks[id]===x.dataset.m)};
         for(const [k,lab,ic] of MK){const bt=document.createElement("button");bt.type="button";bt.dataset.m=k;bt.className=k;if(ic){const ii=document.createElement("img");ii.src=ic;ii.style.cssText="height:26px;vertical-align:middle;margin-right:4px";bt.appendChild(ii)}bt.append(lab);
           bt.onclick=()=>{if(v.marks[id]===k)delete v.marks[id];else v.marks[id]=k;save();paint();drawRate()};mk.appendChild(bt)}
