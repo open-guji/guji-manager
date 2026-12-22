@@ -78,6 +78,7 @@ def _sel(spec: dict, default: str) -> str:
 
 # ── 三种来源 ─────────────────────────────────────────────────────────────
 def load_human_events(spec: dict, books: list[str]) -> list[Label]:
+    from ..feedback.levels import is_human_truth        # 按 level 认人裁，不看 actor（12-22）
     from .._cv import feedback_root
     d = _resolve(spec["path"]) if spec.get("path") else feedback_root() / "events"
     out: list[Label] = []
@@ -89,7 +90,7 @@ def load_human_events(spec: dict, books: list[str]) -> list[Label]:
             t = r.get("target") or {}
             if not is_decide_step(t.get("step")) or t.get("unit") != "cell" or t.get("book") != book:
                 continue
-            if r.get("kind") not in ("confirm", "verdict") or r.get("actor") != "user":
+            if r.get("kind") not in ("confirm", "verdict") or not is_human_truth(r):
                 continue
             if (r.get("payload") or {}).get("source") == "vision":
                 continue

@@ -2,6 +2,18 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.94] - 2026-12-22
+
+> 发版说明（GM2）：康熙换包修复（含 GUJI_SWAP_KEEP_LIST「按清单逐格保留」；真换仍要等 CV4 看完、GM3 解除夹注暂停、KX 签认）；执行机每单跑完自动清盘（不分成败）；人裁按 level 认；char_review 入库写 actor=model；新容器自检无分片时先自动取；torch<2.17、transformers<5.28 补装上限。
+
+- 增（12-22，CV2，CV0 令「col_kind_pages 保险」第 2 条）：整列漏切自检 `check_page` 多记 `banxin_decl`（`check_pack` 汇成 `banxin_decl_text`）：列被判 banxin（src＝layout，`col_kind_pages` 点名也落这里）而定字层仍有 ≥5 个已放行字 → 告警，多半点错了列（三国志左缘 15 页无版心页误点第 1 列会清掉整列真字）或是点名前的旧页。阈值 `config/cut_conservation.json` 的 `banxin_decl.admit_min`（与 cv `core/col_kind_guard.ADMIT_MIN` 同值：三国志 17 页已核点名列最大 4）。发指标 `CUT.BANXIN_DECL_TEXT_COLS`（不看图，不 MISSING），warn-only，不进 close_check／round_check。人裁级别只能在推库前检查（cv `scripts/check_col_kind_pages.py`）按事件 level 查。
+- `review_pages/char_review.py cmd_ingest`：`--level ai` 时 confirm 事件写 `actor=model`（原先缺省写 user，字貫等 AI 预判被记成 actor=user，CV0 12-22）；`--level human` 仍写 user。盘过 manager 里其它写事件的口：ctx_ruling／wenyi_batch／lib_backfill／vis_review／final_review 本来就写 model，land_web／cli_pick2／cli_refvotes／review_pages 审查页写的都是人点的 level=human，无需改。旧数据不动。
+- 执行机每张单结束就清大头（用户 12-22：跑完一张单应删掉大部分内容）：本单冷启动缓存目录（/tmp/guji-cold-*，原先要等下一轮领单才清、失败单不清）、该册 cache／products／data_full（原先只在成功且存包时清）、bench 中间目录 work/<bench>/<书>（原先只有 ok 才删）、图缓存修剪到留量（原先只在存包后）。结果已落库、都是可重建的；不动工作区仓、册 yaml、feedback、output 与 ~/.guji-data 中心库副本。GUJI_JOBS_KEEP_ARTIFACTS=1 不清。
+- 人裁真值按 level 认，不再只看 actor=user（CV0 12-22：AI 写成 actor=user 的事件字貫 57,741、康熙 1,228、全上古文 846、史記 400、朱楓林集 294、殿本 88 被当人裁）：新增 `feedback.levels.is_human_truth`（level=human 才算；level=ai／machine／看图等不算；**没写 level 的老事件仍按旧口径当人裁**，免得漏真人裁），用于金标 `label_origin_of`、`eval/round_check.load_verdicts`（round_check／group_view／collation_report／rate_history 的真值）、`exp/labels.load_human_events`、近似字撤标（render/approx、consumers._apply_approx）。旧数据不改。
+- PATCH（12-22，GM2，CV0）：执行机自检缺依赖时补装的版本串加上限：`torch>=2.0,<2.17`、`transformers>=4.40,<5.28`（同 cv a1828abab、manager pyproject）。只在包缺时才装；已装了的不因加了上限被重装。
+PATCH（12-22，GM2，EXE2 重装 cc-C-21 要）：`guji job selfcheck` 在本机没有 ctx_siku 分片（新容器）时也先跑一次 `guji model fetch` 再试，首次自检不再必红；仍不清盘、不补装依赖。
+land-web 定时：放开汉书 33/34、后汉书 02/03/04 的暂停（账与文本格号不一致的格仍拒落）。
+
 ## [0.8.93] - 2026-12-22
 
 > 发版说明（GM2）：**重跑、对照单不再推中心账**，中心账只由标 main、uidsync 单和人工 advance 写；遇到旧包会弄没号或并掉叠格，整个对账停下，人工核过才加 --allow-retire。另：夹注格对账不误关卡、入库来源按 level 写、执行机开跑一律 GUJI_CV_L2_STRICT=1、强简体候选过滤（缺省关）。不含康熙 -b、-c。

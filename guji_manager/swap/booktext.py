@@ -49,6 +49,7 @@ from .resolve import ADOPT, BLANK, detect_flaws, resolve
 
 #: 文本里的占位符（不是字、也不是阙文）：新包落了 □（定阙或图片格）就照新包，不当「现行有字」留着（ZM 11-19 vol20）
 PLACEHOLDER = "〓"
+PLACEHOLDER_SET = frozenset("□〓▣")
 
 IOU_MIN = 0.5
 
@@ -71,9 +72,10 @@ def _boxes(cord: dict) -> dict[int, list[tuple[str, tuple]]]:
 _iou = iou_xyxy   # 框是 (x0, y0, x1, y1)；xywh 口径的是下面的 `_iou_xywh`
 
 
-def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
+def cell_table_by_u(old_char: dict, new_char: dict, same=None) -> list[dict] | None:
     """新旧两版 char 每格都带字格永久编号 u（char v0.6）→ 按 u 对上出表（T2，不再跑框 IoU）；任一版有格没 u → None。
-    同一个 u＝同一格；旧 u 不在新版：删（新版 `u_retired` 里有就写并进哪个 u／删掉）；新 u 不在旧版：新增。"""
+    同一个 u＝同一格；旧 u 不在新版：删（新版 `u_retired` 里有就写并进哪个 u／删掉）；新 u 不在旧版：新增。
+    并进别格（`into`）但旧字≠新格字（旧格有真字）的，不当同格：旧格删（行带 ``merge_conflict``）、新格新增。``same``：同字判定 ``same(a, b)``（缺省字面相等；别／別这类只差码位的不算不同）。"""
     oc, nc = _chars(old_char), _chars(new_char)
     if not oc or not nc or any("u" not in x for _, x in oc) or any("u" not in x for _, x in nc):
         return None
@@ -88,6 +90,13 @@ def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
         if hit is None and "into" in r and r["into"] in new_by_u and r["into"] not in old_us:
             # 并账（guji uid retire-into）：旧 u 并进新包里的一格＝同一格换了号（标点、专名、人裁跟过去）
             b, y = new_by_u[r["into"]]
+            oc_, nc_ = x.get("c", ""), y.get("c", "")
+            if oc_ not in _NOT_TEXT and oc_ != nc_ and not (same and same(oc_, nc_)):
+                # 并号字不同（12-22 汉书 29 欽定四庫全書、15 26:1:12）：旧格有真字、并进的新格是别的字或空：不当同格，旧格走删（进 problems），
+                # 新格走新增；旧字是不是丢了交 lost_chars／书线看图。□／□ 并号、旧□并进有字格照旧。
+                rows.append(dict(old=a, new="", oc=oc_, nc="", kind="删", iou=0.0, u=x["u"], merge_conflict=True,
+                                 note=f"u{x['u']} 并号字不同（旧「{oc_}」并入 u{r['into']}「{nc_}」）"))
+                continue
             taken.add(r["into"])
             rows.append(dict(old=a, new=b, oc=x.get("c", ""), nc=y.get("c", ""), kind="同格" if a == b else "改号", iou=1.0,
                              note=f"u{x['u']} 并入 u{r['into']}" + ("；改字" if x.get("c") != y.get("c") else "")))
@@ -247,10 +256,10 @@ def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[
     return None, gone
 
 
-def cell_table(old_char: dict, old_cord: dict, new_char: dict, new_cord: dict, thr: float = IOU_MIN) -> list[dict]:
+def cell_table(old_char: dict, old_cord: dict, new_char: dict, new_cord: dict, thr: float = IOU_MIN, same=None) -> list[dict]:
     """旧格→新格。每行 {old, new, oc, nc, kind, iou, note}；kind ∈ 同格／改号／删／新增；格号不带册前缀。
     新旧两版都带 u（char v0.6）时直接按 u 对（`cell_table_by_u`），不跑框配对。"""
-    by_u = cell_table_by_u(old_char, new_char)
+    by_u = cell_table_by_u(old_char, new_char, same)
     if by_u is not None:
         return by_u
     och = {a: x.get("c") for a, x in _chars(old_char)}
@@ -429,8 +438,14 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
 
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
-                norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None) -> dict:
+                norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
+                hold_auto: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
+
+    keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
+    AI 确认）且包字＝裁定字，一律保书文（报告 ``keep_text``，进待核清单）；只靠规整或包字不同不改；待审格同样保书文。
+    strict_blank（只康熙）：书文是 □ 时，包字（含待审首选字，有图像佐证也不填）不落、留 □，只有该格有生效逐格裁定才把裁定字落下去
+    （裁定值是 skip／图形这类不是字的保 □）；包字＝裁定字而书文不是的，照包字落。其他书 □ 的填法不变（无图像佐证留 □，见 ``fill_pending_blanks``）。
     protected：{新格号: 字}，有效人裁与 char-edits 手改经对照表换到新格后的字（人裁最高，`resolve` 的 human）。
     blank_seats：新包钉成空位的格（``blank_seat_cells``）：新包 □、无人裁／手改、没有开着的待审 → 文本回 □
     （报告 ``blank_seat``；不走 return_to_blank 留现字。真阙文格不在空位上，不受影响）。
@@ -475,6 +490,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             _canon_new(a, x)
             continue
         cur, new = cur_seq[i], new_seq[i]
+        if i in flaws and new and new != BLANK and new != cur and cur is not None:
+            rep["dup_matched"].append((a, cur, new, new))     # 配上的旧格被改成与邻格同字（汉书 15 26:1:12 土/土），只报
         if x.get("fig") is not None and x.get("c") == BLANK:
             # 以图代字格（char 带 fig）：c 必须是 □（校验器 V2 HARD），旧文本的 〓／字（含人裁字）不回填；字的说明在 fig 里
             if cur != BLANK:
@@ -510,6 +527,45 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             x.pop("guess_c", None)
             rep["ai_hold"].append((a, cur, new, cur))
             continue
+        rule = (ai_hold or {}).get(old_by_new[a])
+        if old_by_new[a] in hold_auto:
+            rule = None            # 管线自动放行的 AI 级：不算换字／落字的依据
+        eq_ = same or (lambda p_, q_: p_ == q_)
+        if (keep_text and rule and len(rule) == 1 and rule not in PLACEHOLDER_SET and a not in prot and x.get("fig") is None and x.get("unk") is None):
+            if cur in (None, BLANK, PLACEHOLDER):
+                if not strict_blank:
+                    rule = None          # 其他书：书文 □ 的填法照旧（走下面的 resolve）
+            if rule is None:
+                pass
+            elif cur in (None, BLANK, PLACEHOLDER):
+                # 书文没字、这格有生效裁定：落裁定字（包字是 □／待审首选字都以裁定为准）
+                if x.get("c") != rule:
+                    x["c"] = rule
+                    x.pop("lacuna", None)
+                    x.pop("guess_c", None)
+                    rep["ruling_land"].append((a, cur, new, rule))
+                continue
+            if rule is not None and old_by_new[a] not in hold_auto and not eq_(cur, rule) and new and new != BLANK and eq_(new, rule):
+                # 包字就是裁定字、书文不是：照包字落（待审格也落）
+                x["c"] = new
+                x.pop("lacuna", None)
+                x.pop("guess_c", None)
+                rep["ruling_land"].append((a, cur, new, new))
+                continue
+        if (keep_text and cur and cur not in (BLANK, PLACEHOLDER) and new and new != BLANK and not eq_(cur, new)
+                and a not in prot and x.get("fig") is None and x.get("unk") is None):
+            x["c"] = cur
+            x.pop("lacuna", None)
+            x.pop("guess_c", None)
+            rep["keep_text"].append((a, cur, new, cur))
+            continue
+        if (strict_blank and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
+                and (a in pending or (new and new != BLANK and new != PLACEHOLDER))):
+            # 书文是 □、没有生效逐格裁定：包字（含待审首选字）不落，留 □（总管 12-22：有图像佐证也不填，要 AI 确认／人裁才补）
+            if new and new != BLANK:
+                rep["keep_blank"].append((a, cur, new, BLANK))
+            x["c"] = BLANK
+            continue
         d = resolve(cur, new, (protected or {}).get(a), flaw=i in flaws, new_pending=a in pending,
                     new_lacuna=bool(x.get("lacuna")), same=same)
         if d.result != new and d.result is not None:
@@ -525,12 +581,16 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
 
 
 def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None,
-                        blank_seats: set[str] | frozenset[str] = frozenset(), norm=None) -> list:
+                        blank_seats: set[str] | frozenset[str] = frozenset(), norm=None, kept: list | None = None) -> list:
     """新单上的待审格落完还是 □（现行和新包都没字）：写首选字、去 lacuna（sheldon 11-09／11-18 定：book-text 只录首选字，
     待审格不显示阙文；只有审过定阙的格才是阙文）。``pending`` 是 {格号: 待审条目}（``pending_cells_of``）才做；
     只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。
     疑问码含 ``context_blank_cell``（CV 看格里空白，候选只是参照／上下文推的）或包钉成空位的格（``blank_seats``）不写：
-    格里本来没字，写参照字就是凭空造字（全唐文 030 92:2:1–3「隧前小」，12-03）。返回 [(格, None, □, 首选字)]。"""
+    格里本来没字，写参照字就是凭空造字（全唐文 030 92:2:1–3「隧前小」，12-03）。返回 [(格, None, □, 首选字)]。
+
+    12-22 起（用户定，MJ 脉经 12-12 换包把 1826 格 □ 填成整理本对位字、其中对位错位填成同列邻字）：首选字只来自整理本对位（``ref``／``refc``）
+    或上下文（``ctx``）、字形库／相似字候选里没有这个字（＝没有图像证据）的，不写进书文，留 □ 挂待审；跳过的记进 ``kept``
+    [(格, 字, 来源)]。旧人裁字（``stale``）、字形库首位、相似字有图像依据，照旧写。"""
     if not isinstance(pending, dict) or not pending:
         return []
     from ..formats.guji_char_cord import LACUNA_CHAR, first_choice
@@ -547,6 +607,10 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         ch, _src = first_choice(e)
         if ch is None:
             continue
+        if _src in ("ref", "ctx") and not any((c or {}).get("c") == ch for k in ("lib_top", "alt") for c in e.get(k) or []):
+            if kept is not None:
+                kept.append((a, ch, _src))
+            continue                 # 只有整理本对位／上下文、没有图像证据：留 □（待审）
         ch = canon_release(ch, norm, level="ai") if norm is not None else ch    # 首选字也是机器字：按本书码位表归一
         x["c"] = ch
         x.pop("lacuna", None)
@@ -564,34 +628,87 @@ def _block_new(ws_id, book):
     return ai_hold.block_new(ws_id, book) or None
 
 
-def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None) -> dict[str, str] | None:
-    """本册每格最新的 AI 级定字裁定 {旧格号: 字}（中心库 text_decision，level=ai、confirm、cell 单位；同 u 取最新 ts；
-    按 u 对到旧 char 的格）。同格有人裁（human／确认的 reader）的不收（人裁走 protected）。读不到返回 None（调用方在 notes 里说明）。"""
+#: 不是「定字」的裁定（无法识别、图形、跳过、判无字）：这一级说了「不是字」，盖过更低级别的字裁定（史記 04 u1862/u1870：用户裁 figure、模型写 垣，结果保 □）
+NONCHAR_KINDS = ("figure", "fig", "unrec", "skip", "nochar")
+
+
+def _row_vol(r: dict) -> int | None:
+    """一行 text_decision 属于哪一册（数值）：先看 cell_key 首段（网站写 003、cv 读 03；用户人裁的 book 曾误写成书 ID），没有再看 book 字段。"""
+    for v in (str(r.get("cell_key") or "").split(":", 1)[0], str(r.get("book") or "")):
+        if v.isdigit():
+            return int(v)
+    return None
+
+
+def is_variant_pair(a: str | None, b: str | None) -> bool:
+    """两字是不是异体对（宫宮、黄黃）：cv 异体关系（经 _cv.are_variants）；读不到 cv 就当不是（只会少拦，不会错换）。"""
+    if not a or not b or a == b:
+        return False
+    try:
+        from .._cv import are_variants
+        return bool(are_variants(a, b))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dict | None = None) -> dict[str, str] | None:
+    """本册每格最新的定字裁定 {旧格号: 字}（中心库 text_decision，kind=confirm、cell 单位；级别 人裁（用户本人和来源不明）＞读者票＞AI（含模型写成 human 的批次，见 ``human_source``），同级取最新 ts；
+    按 u 对到旧 char 的格）。读者票确认与否都算（12-22 B 项）；册按数值认：book 03／003 都读，另读 book 误写成书 ID（``ws_id``）的行，
+    这类行按 cell_key 首段认册（康熙 03 的 36 行用户人裁）。读不到返回 None（调用方在 notes 里说明）。
+    换包时现行文本字正是这个字、新包字不同就保持现字（``ai_hold``）。"""
     try:
         from ..decisions_client import DecisionsClient
         dc = client or DecisionsClient()
         names = {book, book.zfill(3)} if book.isdigit() else {book}
+        want = int(book) if book.isdigit() else None
 
         def pull(level):
             out = []
-            for b in names:
+            for b in list(names) + [ws_id]:
                 cur = 0
                 while True:
                     rows, cur, more = dc.rows_page(ws_id, since_seq=cur, level=level, book=b)
-                    out += [r for r in rows if r.get("kind") == "confirm" and r.get("unit", "cell") == "cell" and r.get("u") is not None]
+                    for r in rows:
+                        if r.get("unit", "cell") != "cell" or r.get("kind") not in ("confirm",) + NONCHAR_KINDS:
+                            continue
+                        if b == ws_id and b not in names and (want is None or _row_vol(r) != want):
+                            continue        # 书 ID 写错的行只收键首段对得上本册的
+                        if r.get("u") is None:      # 没有 u 认不出是哪格：不静默跳过，报出来（report["no_u"]）
+                            if report is not None and level in ("human", "reader") and r.get("value"):
+                                report.setdefault("no_u", []).append((level, r.get("cell_key"), r.get("value")))
+                            continue
+                        out.append(r)
                     if not more:
                         break
             return out
-        ai = pull("ai")
-        hum = {int(r["u"]) for lv in ("human", "reader") for r in pull(lv) if lv == "human" or r.get("confirmed")}
+        lv = {"ai": pull("ai"), "reader": pull("reader"), "human": pull("human")}
     except Exception:  # noqa: BLE001
         return None
+    rank = {"ai": 0, "reader": 1, "human": 2}
     best: dict[int, dict] = {}
-    for r in ai:
-        if r.get("value") and int(r["u"]) not in hum and (int(r["u"]) not in best or str(r.get("ts")) > str(best[int(r["u"])].get("ts"))):
-            best[int(r["u"])] = r
+    from ..human_source import is_model_row
+    from .. import human_source as _HS
+    for name0, rows in lv.items():
+        for r in rows:
+            # level=human 却是模型写的批次（来源三档）：按 AI 级对待，不盖用户本人／来源不明的人裁和读者票
+            name = "ai" if (name0 == "human" and is_model_row(r)) else name0
+            u = int(r["u"])
+            nonchar = r.get("kind") in NONCHAR_KINDS
+            if nonchar:
+                r = {**r, "value": None}          # 无法识别／图形／跳过：这一级裁定「不是字」，盖过更低级的字裁定，保 □
+            elif not r.get("value") or len(r["value"]) != 1 and name != "human":
+                continue
+            b = best.get(u)
+            if b is None or rank[name] > rank[b["level"]] or (rank[name] == rank[b["level"]] and str(r.get("ts")) > str(b.get("ts"))):
+                best[u] = {**r, "level": name}
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
-    return {by_u[u]: r["value"] for u, r in best.items() if u in by_u}
+    if report is not None:
+        report["levels"] = {by_u[u]: r["level"] for u, r in best.items() if u in by_u}
+        # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
+        # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
+        report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
+                          and str(r.get("source") or "").strip().lower() != "vision"}
+    return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
 def load_human(book: str) -> dict[str, str] | None:
@@ -667,6 +784,21 @@ def _text_skip_gone_pages(book: str, new_char: dict) -> set[int]:
     if not sp:
         return set()
     return sp - {page_of(a) for a, _ in _chars(new_char)}
+
+
+#: 换包「书文有字就不改」的书（总管 12-22 定，先只康熙）；册配置 ``swap_keep_text: true／false`` 可开关
+KEEP_TEXT_BOOKS = frozenset({"988mhdsvsz"})
+
+
+def swap_keep_text(book: str, ws_id: str | None) -> bool:
+    try:
+        from ..text_skip import _effective
+        v = (_effective(book) or {}).get("swap_keep_text")
+        if isinstance(v, bool):
+            return v
+    except Exception:  # noqa: BLE001
+        pass
+    return bool(ws_id) and ws_id in KEEP_TEXT_BOOKS
 
 
 def _text_skip_off_new(book: str, prot_old: dict[str, str], new_char: dict) -> set[str]:
@@ -877,6 +1009,62 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
     return out
 
 
+def load_keep_list(old_char: dict, path: str | None = None) -> tuple[dict[str, str], set[int]]:
+    """保留清单（KX 12-22 康熙两册：只靠 AI 看图确认的夹注半格／第二证据没核过的叠圈，先保站上现字、挂待审，不签不改）。
+    ``GUJI_SWAP_KEEP_LIST`` 指向 TSV：每行 ``u<TAB>新格键<TAB>理由``（新格键可空，只作核对用，认格靠 u；``#`` 开头和表头行跳过）。
+    返回 ({旧格号: 理由}, {u})。保留的格不进 ai_hold（不算依据、不进「有依据字变字」签认表）；人裁、读者票照旧最高，不受清单影响。"""
+    path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
+    if not path:
+        return {}, set()
+    by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
+    out: dict[str, str] = {}
+    us: set[int] = set()
+    for ln in Path(path).read_text(encoding="utf-8").splitlines():
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        cols = ln.split("\t")
+        if not cols[0].strip().isdigit():
+            continue                       # 表头
+        u = int(cols[0])
+        us.add(u)
+        if u in by_u:
+            out[by_u[u]] = (cols[2].strip() if len(cols) > 2 else "") or "保留清单"
+    return out, us
+
+
+def delete_allow() -> dict[str, str]:
+    """单格放行删有字格：env GUJI_SWAP_DELETE_OK="18:8:23a=KX 看图确认…;格=依据"。依据必填；只放行点名的格，不等于整体放开删字。"""
+    out: dict[str, str] = {}
+    for part in os.environ.get("GUJI_SWAP_DELETE_OK", "").split(";"):
+        cell, _, why = part.partition("=")
+        if cell.strip() and why.strip():
+            out[cell.strip()] = why.strip()
+    return out
+
+
+def _drop_allowed(items: list[str], allow: dict[str, str]) -> list[str]:
+    return [t for t in items if not any(t.startswith(c) for c in allow)]
+
+
+def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: dict | None = None) -> list[str]:
+    """孤儿格清单（总管 12-22，汉书01线通则 4）：换包要删、而书文是真字的格（含单画字「一」、邻格有同字的、被并的），一格不删，全部列出。
+    只有书文为 □／占位的格才允许删。左行单行小注假 a（账 why=jiazhu_left_solo）退役不算。"""
+    out = []
+    pages = {m[1] for a, _x in _chars(new_char) if (m := _CELL_RE.match(a))} if new_char is not None else None
+    for r in rows:
+        if r.get("kind") != "删" or not r.get("old"):
+            continue
+        mo = _CELL_RE.match(r["old"])
+        if exempt_us and mo and mo[4] == "a" and r.get("u") in exempt_us:
+            continue
+        if pages is not None and mo and mo[1] not in pages:
+            continue          # 新包没有这一页＝整页不换，不删
+        oc = r.get("oc")
+        if oc and not all(ch in _NOT_TEXT for ch in oc):
+            out.append(f"{r['old']}「{oc}」")
+    return out
+
+
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None,
                ref_chars: dict[str, str] | None = None, col_ref_len: dict[str, dict] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
@@ -1028,14 +1216,18 @@ def pack_ref_chars(export: Path, ws: Path | None, book: str) -> dict[str, str]:
 SINGLE_STROKE = set("一二三十丁乙丨丶丿")
 CHANGE_REVIEW_MIN = 10      # 字变字（两边都是真字、不同、非人裁）≥10 要人看；GM4 回放：已知问题 11 册命中 8 册
 CHANGE_STOP_MIN = 50        # ≥50 直接停换（回放里已知问题册最大 25，只有全唐文 059 一册约 200 远超）
-TOTAL_STOP_MIN = 600        # 单提交总改动格（字变＋□变字＋删＋新增）≥600 停换（回放最大约 340）
+TOTAL_STOP_MIN = 600        # 单提交总改动格（字变＋□变字＋删；新增格 12-22 起单独算，见 ADD_STOP_MIN）≥600 停换（回放最大约 340）
+ADD_STOP_MIN = 600          # 新增格单独计数的停换线（总管 12-22）：超了要有「整页字序＝包、且图上确有这些字」的核对记录（GUJI_SWAP_ADD_WAIVE=<核对记录>）才放行
 SINGLE_DEL_MIN = 3          # 无耦合删单画字同册 ≥3 要人看（后汉书 32、05 的 110:8 题名列）
 PAIR_SHARE = 0.3            # 同一（旧字→新字）占字变字 30% 以上且字变字≥10：码位归一漏了
 
 
 def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new: dict[str, str] | None,
-                     published: bool, human_touched: int = 0, human_cells: list[str] | None = None) -> dict:
-    """换包前后量化＋闸：返回 {stats, problems（要人看）, stops（停换线）, listing（字变清单行）}。
+                     published: bool, human_touched: int = 0, human_cells: list[str] | None = None,
+                     backed: dict[str, str] | None = None, zero_unbacked: bool = False) -> dict:
+    """``backed``：{旧格号: 依据字}（人裁／读者票／source=vision 的逐格看图确认，同字对得上）——有依据的字变字单列、不进人看线／停换线，
+    清单交书线签认（``GUJI_SWAP_BACKED_SIGNOFF=<签认记录>`` 才放行）；无依据的照旧计数，``zero_unbacked=True``（康熙）时 1 格就停（总管 12-22）。
+    换包前后量化＋闸：返回 {stats, problems（要人看）, stops（停换线）, listing（字变清单行）}。
 
     只改字不删格也要量：已出 v0.1 的册，非人裁格换字（旧字、新字）逐个列清单；≥10 人看、≥50 停换；人裁格被改>0、
     无耦合删单画字≥3、总改动≥600 同样拦；人裁格被改>0、同一字对占 30% 以上对所有册生效（不看出没出 v0.1）；未出 v0.1 的册字变字≥10 只列清单。
@@ -1060,14 +1252,18 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
             changed.append((r["old"], o, n))
             pairs[(o, n)] += 1
             listing.append((r["old"], r["new"], o, n))
+    backed = backed or {}
+    backed_ch = [(a, o, n) for a, o, n in changed if backed.get(a) == n]
+    if backed_ch:
+        changed = [x for x in changed if x not in backed_ch]
     new_pages = {m[1] for a in nch if (m := _CELL_RE.match(a))}
     # 新包没有这一页＝整页不换／表格页整页删（汉书 05/07/11 一串「一」横线），不是单画字被削，不计
     single_del = [r["old"] for r in rows if r.get("kind") == "删" and r.get("oc") in SINGLE_STROKE
                   and (m := _CELL_RE.match(r["old"])) and m[1] in new_pages]
     n_del = sum(1 for r in rows if r.get("kind") == "删")
     n_add = sum(1 for r in rows if r.get("kind") == "新增")
-    total = len(changed) + blank_to_char + n_del + n_add
-    stats = {"changed": len(changed), "blank_to_char": blank_to_char, "deleted": n_del, "added": n_add, "total": total,
+    total = len(changed) + blank_to_char + n_del       # 新增格不进总改（单独的停换线）
+    stats = {"changed": len(changed), "backed_changed": len(backed_ch), "blank_to_char": blank_to_char, "deleted": n_del, "added": n_add, "total": total,
              "human_touched": human_touched, "single_stroke_deleted": len(single_del), "published": published}
     problems, stops, notes, human = [], [], [], []
     # 人裁／手改格被改、同一字对占比（码位归一漏）：所有书都拦（只要 book-text 里有正文），不看有没有出 v0.1
@@ -1077,6 +1273,14 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
         (op, np_), c = pairs.most_common(1)[0]
         if c / len(changed) >= PAIR_SHARE:
             problems.append(f"同一字对「{op}→{np_}」占字变字 {c}/{len(changed)}（≥{int(PAIR_SHARE * 100)}%）：码位归一漏了？")
+    if backed_ch:
+        notes.append(f"有依据的字变字 {len(backed_ch)} 格（人裁／读者票／看图确认），不进人看线和停换线，清单见 swap_char_changes.tsv（带「有依据」列）；要书线签认："
+                     + "；".join(f"{a}「{o}→{n}」" for a, o, n in backed_ch[:6]))
+        human_signoff = True
+    else:
+        human_signoff = False
+    if zero_unbacked and changed:
+        stops.append(f"无依据的字变字 {len(changed)} 格（应为 0，1 格就停）：" + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
     if published:
         if len(changed) >= CHANGE_STOP_MIN:
             stops.append(f"字变字 {len(changed)} 格≥{CHANGE_STOP_MIN}：直接停换")
@@ -1084,13 +1288,17 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
             problems.append(f"字变字 {len(changed)} 格≥{CHANGE_REVIEW_MIN}：要人看（清单见 swap_char_changes.tsv）："
                             + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
         if total >= TOTAL_STOP_MIN:
-            stops.append(f"单提交总改动 {total} 格≥{TOTAL_STOP_MIN}：直接停换")
+            stops.append(f"单提交总改动 {total} 格≥{TOTAL_STOP_MIN}（字变＋□变字＋删，新增格另算）：直接停换")
+        if n_add >= ADD_STOP_MIN:
+            stops.append(f"[新增格] 单提交新增 {n_add} 格≥{ADD_STOP_MIN}：停换（放行要有「整页字序＝包、且图上确有这些字」的核对记录）")
         if len(single_del) >= SINGLE_DEL_MIN:
             problems.append(f"删单画字 {len(single_del)} 格≥{SINGLE_DEL_MIN}（单画字被削的典型）：" + "；".join(single_del[:6]))
     elif len(changed) >= CHANGE_REVIEW_MIN:
         notes.append(f"字变字 {len(changed)} 格≥{CHANGE_REVIEW_MIN}（未出 v0.1 的册不拦，清单见 swap_char_changes.tsv，请人看）："
                      + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
-    return {"stats": stats, "problems": problems, "stops": stops, "human": human, "notes": notes, "listing": listing}
+    listing = [x + ("有依据" if backed.get(x[0]) == x[3] else "",) for x in listing]
+    return {"stats": stats, "problems": problems, "stops": stops, "human": human, "notes": notes, "listing": listing,
+            "backed": backed_ch, "need_signoff": human_signoff}
 
 
 def write_swap_record(ws: Path | None, text_id: str, book: str, commit: str, gate: dict | None) -> str | None:
@@ -1419,7 +1627,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         raise SystemExit(f"{base} 上没有 {rel}/{chapter}.char/cord.json")
     cf = vdir / f"{chapter}.char.json"
     new_char, new_cord = _load(cf), _load(vdir / f"{chapter}.cord.json")
-    rows = cell_table(old["char"], old["cord"], new_char, new_cord)
+    rows = None
     notes, human_missing = [], False
     if human is None:
         human = load_human(book or f"vol{int(chapter):02d}")
@@ -1438,6 +1646,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             extra = codepoints_of(Path(ws), bk)
     norm = load_norm(bk, extra)
     same = norm.same     # 同字判定（别／別 不算冲突）；只差码位的格文本留现行字
+    rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
     if not norm:
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
     prot_old, human_pre = protected_cells(old["char"], human, edits, same)
@@ -1446,8 +1655,46 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         prot_old = {a: c for a, c in prot_old.items() if a not in skip}
         notes.append(f"不出正文的页上人裁／手改 {len(skip)} 格随页离开文本（人裁事件不动）：{sorted(skip)[:8]}")
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
+    stacked_kept: list[str] = []
+    if merge:
+        # 叠格（账里 .1/.2 上下叠两字，KX 12-22 康熙 03:35:3:14）：新包在这格丢了叠格、并成一格，包字不落，保书文并列清单（不让整册停）
+        try:
+            from ..cell_ref import _ledger
+            _led = _ledger(bk)
+            st_u = {u for lab, u in (_led.current().items() if _led is not None and _led.exists else ())
+                    if re.search(r"\.\d+$", lab)}
+        except Exception:  # noqa: BLE001
+            st_u = set()
+        _kl_cells, _kl_us = load_keep_list(old["char"])
+        if st_u:
+            ochars = {a: x for a, x in _chars(old["char"])}
+            for r in rows:
+                o, n = r.get("old"), r.get("new")
+                if o and n and n not in prot_new and ochars.get(o, {}).get("u") in st_u and (not re.search(r"\.\d+$", n) or ochars.get(o, {}).get("u") in _kl_us):
+                    prot_new[n] = ochars[o].get("c")
+                    stacked_kept.append(f"{o}「{ochars[o].get('c')}」(u{ochars[o].get('u')})")
+        if stacked_kept:
+            notes.append(f"叠格（账里 .1/.2）在新包是一格：包字不落，保书文 {len(stacked_kept)} 格，请 CV0／CV2 查切分原因：" + "；".join(stacked_kept[:12]))
     seats = blank_seat_cells(new_cord)
-    ai_hold = load_ai_hold(ws_id, bk, old["char"]) if (merge and ws_id) else {}
+    hold_report: dict = {}
+    # 没给书 ID（ws_id）读不了逐格裁定＝没有保护：同「读不到」一样不换（12-22 总管：版本里没有这套保护就不实换）
+    ai_hold = (load_ai_hold(ws_id, bk, old["char"], report=hold_report) if ws_id else None) if merge else {}
+    if merge and ai_hold:
+        _kl_cells, _ = load_keep_list(old["char"])
+        _lv = hold_report.get("levels") or {}
+        _kl_human = [a for a in _kl_cells if _lv.get(a, "ai") != "ai"]
+        _kl_cells = {a: w for a, w in _kl_cells.items() if a not in _kl_human}      # 人裁／读者票照落，不受清单影响
+        _kl_hit = [a for a in _kl_cells if a in ai_hold]
+        for a in _kl_cells:
+            ai_hold.pop(a, None)          # 保留清单：不算依据、不进签认表；书文有字保书文，□ 留 □（keep_text／strict_blank）
+        if _kl_cells:
+            notes.append(f"保留清单 {len(_kl_cells)} 格（其中有 AI 依据的 {len(_kl_hit)} 格）：保站上现字、不签不改，挂待审")
+            hold_report["keep_list"] = sorted(_kl_cells)
+        if _kl_human:
+            notes.append(f"保留清单里有人裁／读者票的 {len(_kl_human)} 格不受清单影响（照人裁落）：" + "、".join(sorted(_kl_human)[:8]))
+    if hold_report.get("no_u"):
+        nu = hold_report["no_u"]
+        notes.append(f"人裁／读者票行没有 u、认不出是哪格 {len(nu)} 条（未参与保护，请补 u 或按格核）：" + "；".join(f"{lv}:{k}「{v}」" for lv, k, v in nu[:8]))
     ai_hold_missing = ai_hold is None
     if ai_hold_missing:
         ai_hold = {}
@@ -1455,12 +1702,19 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         if _why:      # 强行换：必须写理由，进 notes 留痕
             notes.append(f"AI 级定字裁定没读到，按理由强行换包（没做「AI 已落字不被旧包改回」的保护）：{_why}")
             ai_hold_missing = False
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk)) if merge else {}
-    if merge:
+    keep_text = True
+    strict = swap_keep_text(bk, ws_id)          # 康熙：书文 □ 也不拿包字／待审首选字填
+    notes.append("换包：书文有实字就不改，除非该格有生效逐格裁定（人裁／读者票／AI 确认）且包字＝裁定字"
+                 + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset()) if merge else {}
+    if merge and not strict:
         from ..land_text import pending_in_scope
-        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm)
+        ref_only: list = []
+        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only)
         if filled:
             chars["pending_first_choice"] = filled
+        if ref_only:
+            notes.append(f"待审首选字只有整理本对位／上下文、没有图像证据，{len(ref_only)} 格留 □ 挂待审：" + "、".join(f"{a}「{c}」" for a, c, _ in ref_only[:8]))
     figs = {a for a, x in _chars(new_char) if x.get("fig") is not None}
     fig_over = {a: c for a, c in prot_new.items() if a in figs}
     if fig_over:      # 人裁过字、新包定为以图代字格（图形票）：格里只能是 □，字的说明在 fig；只报不停
@@ -1521,9 +1775,15 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     restamp_moved(punct, res["punct"], "punct", a2u)
     restamp_moved(entity, res["entity"], "entity", a2u)
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
+    mc = [r for r in rows if r.get("merge_conflict")]
+    if mc:       # 并号字不同（旧格有真字、并进别字／空格，12-22 汉书 29/15）：旧格按删算；这里列出来，进待核清单，别当同格悄悄换掉
+        problems.append(f"并号字不同 {len(mc)} 格（旧格有字、并进的新格是别的字或空，旧字会丢）：" + "；".join(f"{r['old']}{r['oc']}（{r['note']}）" for r in mc[:8]))
     if ai_hold_missing:
         problems.append("AI 级定字裁定读不到（中心库不可达或读失败）：该册不换、旧文本保持，待对账；"
                         "那样换会把已落的 AI 字悄悄改回旧包的字（史記 42 u2874）。恢复后重换；要强行换设 GUJI_SWAP_NO_AI_HOLD_REASON=<理由>")
+    if merge and not norm and not os.environ.get("GUJI_SWAP_NO_NORM_REASON", "").strip():
+        problems.append("本书码位归一表读不到（config/codepoints.yaml、book_defaults.yaml、books/<册>.yaml 都没有 codepoints）：不换，免得 别／別 这类只差码位的格被当成改字或落成非规范字形（康熙 03:61:4:15b，GM2 12-22）。"
+                        "确认本书确实没有码位表再设 GUJI_SWAP_NO_NORM_REASON=<理由>")
     if human_missing and require_human:
         problems.append("1.x 册要核人裁账，但取不到人裁事件（没装 cv 或没有事件目录）")
     needs_review: list[str] = []
@@ -1543,6 +1803,19 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     ref_chars = pack_ref_chars(export, ws, bk) if (export and ws and merge) else {}
     col_ref_len = pack_col_ref_len(export, ws, bk) if (export and ws and merge) else {}
     lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars, col_ref_len=col_ref_len)
+    _allow = delete_allow()
+    if _allow and merge:
+        lost, lost_soft = _drop_allowed(list(lost), _allow), _drop_allowed(list(lost_soft), _allow)
+        notes.append("单格放行删有字格（依据）：" + "；".join(f"{c}＝{w}" for c, w in _allow.items()))
+    if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        _seen = {t.split("（")[0] for t in list(lost) + list(lost_soft)}
+        _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
+        if _orph:
+            lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
+    if lost_soft and merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
+        lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
+        lost_soft = []
     if lost_soft and merge and not ref_chars and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         # v0.8.78（总管 12-22）：读不到整理本对位数据时，有删格就拦、记待对账（没有整理本的书另记这个原因，交人看）；放行要写 GUJI_SWAP_ALLOW_CHAR_DELETE=1＋理由
         # 0.8.81（GM4 干跑）：并进同一张「正文字被删」清单一次列全，不再另起一条被截成第一条（168:7:1 因此漏列）
@@ -1561,9 +1834,18 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     gate = None
     if merge:
         _hc = [re.match(r"^[0-9:ab]+", x)[0] for x in ledger_probs if re.match(r"^[0-9:ab]+", x)]
-        gate = swap_change_gate(rows, old["char"], new_char, prot_new, _published(vdir, chapter), human_touched=len(ledger_probs), human_cells=_hc)
+        _backed = {a: r for a, r in (ai_hold or {}).items() if a not in (hold_report.get("auto") or ())}
+        gate = swap_change_gate(rows, old["char"], new_char, prot_new, _published(vdir, chapter), human_touched=len(ledger_probs), human_cells=_hc,
+                                backed=_backed, zero_unbacked=bool(strict))
+        if gate["need_signoff"]:
+            _so = os.environ.get("GUJI_SWAP_BACKED_SIGNOFF", "").strip()
+            if _so:
+                notes.append(f"有依据字变字 {len(gate['backed'])} 格，按签认放行：{_so}")
+            else:
+                problems.append(f"换包量闸：有依据（人裁／读者票／看图确认）的字变字 {len(gate['backed'])} 格要书线签认整表（swap_char_changes.tsv）；"
+                                f"旧文本不动，签认后设 GUJI_SWAP_BACKED_SIGNOFF=<签认记录>")
         (out_dir / "swap_char_changes.tsv").write_text(
-            "旧格\t新格\t旧字\t新字\n" + "".join("\t".join(x) + "\n" for x in gate["listing"]), encoding="utf-8")
+            "旧格\t新格\t旧字\t新字\t依据\n" + "".join("\t".join(x) + "\n" for x in gate["listing"]), encoding="utf-8")
         _cw, _mw = os.environ.get("GUJI_SWAP_CHANGE_WAIVE", "").strip(), os.environ.get("GUJI_SWAP_MASS_WAIVE", "").strip()
         _hw = os.environ.get("GUJI_SWAP_HUMAN_WAIVE", "").strip()
         notes.extend(f"换包量闸：{t}" for t in gate["notes"])
@@ -1572,8 +1854,14 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 notes.append(f"换包量闸（按理由放行：{_cw}）：{t}")
             else:
                 problems.append(f"换包量闸：{t}；旧文本不动，逐个看图后设 GUJI_SWAP_CHANGE_WAIVE=<理由> 再换")
+        _aw = os.environ.get("GUJI_SWAP_ADD_WAIVE", "").strip()
         for t in gate["stops"]:
-            if _mw:
+            if t.startswith("[新增格]"):
+                if _aw:
+                    notes.append(f"换包量闸新增格停换线（按核对记录放行：{_aw}）：{t}")
+                else:
+                    problems.append(f"换包量闸停换线：{t}；旧文本不动，放行设 GUJI_SWAP_ADD_WAIVE=<整页字序＝包且图上确有的核对记录>（不被 MASS_WAIVE 带过）")
+            elif _mw:
                 notes.append(f"换包量闸停换线（按理由放行：{_mw}）：{t}")
             else:
                 problems.append(f"换包量闸停换线：{t}；旧文本不动，要强换设 GUJI_SWAP_MASS_WAIVE=<理由>")

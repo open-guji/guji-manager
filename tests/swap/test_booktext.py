@@ -31,11 +31,17 @@ def test_cell_table_insert_shifts_numbers():
     assert bt.table_counts(rows)["对上但改字"] == 0
 
 
+def _legacy_merge(*a, **k):
+    """12-22 前的口径（机器改字默认放行）：keep_text=False，只给 resolve 层行为的老测试用。"""
+    k.setdefault("keep_text", False)
+    return bt.merge_chars(*a, **k)
+
+
 def test_merge_keeps_current_when_new_blank_or_pending_and_reverts_dup():
     old_c = _char({1: "行苞在康煕中"})
     new_c = _char({1: "□苞在康康中"})
     rows = bt.cell_table(old_c, _cord({1: "行苞在康煕中"}), new_c, _cord({1: "□苞在康康中"}))
-    rep = bt.merge_chars(old_c, new_c, rows, pending={"1:1:2"})
+    rep = _legacy_merge(old_c, new_c, rows, pending={"1:1:2"})
     got = "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"])
     assert got == "行苞在康煕中"                          # □ 不覆盖现字；改出相邻重复字回退
     assert rep["return_to_blank"] and rep["machine_flaw"]
@@ -44,7 +50,7 @@ def test_merge_keeps_current_when_new_blank_or_pending_and_reverts_dup():
 def test_merge_adopts_machine_change_and_new_admit():
     old_c, new_c = _char({1: "□東巡"}), _char({1: "山東撫"})
     rows = bt.cell_table(old_c, _cord({1: "□東巡"}), new_c, _cord({1: "山東撫"}))
-    rep = bt.merge_chars(old_c, new_c, rows)
+    rep = _legacy_merge(old_c, new_c, rows)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "山東撫"
     assert rep["new_admit"] and rep["machine_change"]
 
@@ -140,6 +146,7 @@ def test_merge_keeps_human_and_flags_conflict():
 
 
 def test_require_human_stops_1x_when_events_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
     import json
     import subprocess
     repo = tmp_path / "bt"
@@ -325,6 +332,20 @@ def test_fill_pending_blanks_writes_first_choice_not_lacuna():
     assert bt.fill_pending_blanks(_char({1: "□"}), {"1:1:1"}) == []       # 只给格号集合：取不到首选字，不动
 
 
+def test_fill_pending_blanks_ref_only_stays_blank():
+    """12-22（MJ 脉经换包填字）：首选字只有整理本对位／上下文、字形库／相似字里没有它＝没有图像证据：留 □ 挂待审，记进 kept。"""
+    new_c = _char({1: "□□□□□"})
+    pending = {"1:1:1": {"ref": {"c": "故"}},                                         # 只有整理本：留
+               "1:1:2": {"ref": {"c": "遲"}, "lib_top": [{"c": "遲"}]},                # 图像侧也支持：写
+               "1:1:3": {"refc": "委", "alt": [{"c": "如"}]},                          # 整理本是别的字：不写（首选取整理本）
+               "1:1:4": {"ctx": {"c": "之"}},                                          # 只有上下文：留
+               "1:1:5": {"stale": {"c": "歳"}, "ref": {"c": "歲"}}}                    # 旧人裁字：写
+    kept: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept)
+    assert sorted(o[0] for o in out) == ["1:1:2", "1:1:5"] and {o[0]: o[3] for o in out}["1:1:5"] == "歳"
+    assert sorted(k[0] for k in kept) == ["1:1:1", "1:1:3", "1:1:4"]
+
+
 def test_merge_fig_cell_and_placeholder_take_new_blank():
     """以图代字格（带 fig）照新包 □，人裁字也不回填；旧文本是占位 〓、新包落 □ 的照新包（ZM 11-19 vol20）。"""
     old_c, new_c = _char({1: "甲〓乙〓丙"}), _char({1: "甲□乙□丙"})
@@ -475,7 +496,7 @@ def test_fill_pending_blanks_skips_context_blank_and_blank_seats():
     pending = {"1:1:1": {"cell": "1:1:1", "why": ["ref_lacuna", "context_blank_cell"], "refc": "隧"},
                "1:1:2": {"cell": "1:1:2", "why": "库里没有这个字,context_blank_cell", "refc": "前"},
                "1:1:3": {"cell": "1:1:3", "refc": "小"},
-               "1:1:4": {"cell": "1:1:4", "refc": "申"}}
+               "1:1:4": {"cell": "1:1:4", "refc": "申", "lib_top": [{"c": "申"}]}}      # 12-22：整理本字要有字形库／相似字佐证才写
     out = bt.fill_pending_blanks(new_c, pending, blank_seats={"1:1:3"})
     assert out == [("1:1:4", None, "□", "申")]
     assert [x["c"] for x in cells] == ["□", "□", "□", "申"]
@@ -582,6 +603,7 @@ def test_emptied_real_pages_catches_empty_page_with_one_real_char():
 
 
 def test_human_already_in_text_not_ledger_problem(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
     """人裁晚于包：新包还是机器旧字，book-text 现行已是人裁字——落字＝人裁＝现行，不算账不平（SJ 史記 15 册 6 格，12-05）。"""
     import subprocess
     repo = tmp_path / "bt"
@@ -896,11 +918,49 @@ def test_merge_ai_hold_keeps_landed_ai_char_against_older_pack():
     rep = bt.merge_chars(old_c, new_c, rows, ai_hold={"1:1:2": "淨"})
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "淨" and rep["ai_hold"]
     old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
-    bt.merge_chars(old_c, new_c, rows)                                   # 没有裁定：机器改字照旧放行
+    bt.merge_chars(old_c, new_c, rows, keep_text=False)                  # 旧口径：没有裁定机器改字放行
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    bt.merge_chars(old_c, new_c, rows)                                   # 12-22 起全书：无裁定的实字不改
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "淨"
     old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
     bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "净"}, ai_hold={"1:1:2": "淨"})   # 人裁（保护格）最高
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
+
+
+def test_merge_keep_text_kangxi_rules():
+    """康熙（keep_text，总管 12-22）：书文有字不改、除非有生效逐格裁定且包字＝裁定字；书文 □ 无裁定留 □、有裁定落裁定字；
+    人裁保护格照旧；待审格同样；规整改字（間→閒）、包字不同都保书文。"""
+    def run(old, new, **kw):
+        old_c, new_c = _char({1: old}), _char({1: new})
+        rows = bt.cell_table(old_c, _cord({1: old}), new_c, _cord({1: new}))
+        rep = bt.merge_chars(old_c, new_c, rows, keep_text=True, strict_blank=kw.pop("strict_blank", True), **kw)
+        return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]], rep
+    assert run("清間", "清閒")[0] == ["清", "間"]                                          # 规整改字：保书文
+    out, rep = run("清間", "清閒")
+    assert rep["keep_text"]
+    assert run("清間", "清閒", ai_hold={"1:1:2": "閒"})[0] == ["清", "閒"]                 # 有生效裁定、包字＝裁定：落
+    assert run("清間", "清閒", ai_hold={"1:1:2": "閑"})[0] == ["清", "間"]                 # 包字≠裁定：保书文
+    assert run("清□", "清下")[0] == ["清", "□"]                                            # 书文 □、无裁定：留 □
+    assert run("清□", "清下", ai_hold={"1:1:2": "上"})[0] == ["清", "上"]                  # 书文 □、有裁定：落裁定字
+    assert run("清□", "清□", ai_hold={"1:1:2": "上"})[0] == ["清", "上"]                   # 包字 □ 也落（人裁／确认在先）
+    assert run("清戸", "清尸", pending={"1:1:2"})[0] == ["清", "戸"]                        # 04:122:6:14b：待审候选「尸」不落
+    assert run("清□", "清尸", pending={"1:1:2"})[0] == ["清", "□"]                         # 待审、书文 □：留 □
+    assert run("清戸", "清户", protected={"1:1:2": "戸"})[0] == ["清", "戸"]               # 人裁保护格：人裁赢
+    old_c, new_c = _char({1: "清間"}), _char({1: "清閒"})
+    rows = bt.cell_table(old_c, _cord({1: "清間"}), new_c, _cord({1: "清閒"}))
+    bt.merge_chars(old_c, new_c, rows, keep_text=False)                                  # 旧口径才放行机器改字
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "閒"
+    # 非康熙（strict_blank=False）：实字照样不改；书文 □ 的填法不变（包字照落）
+    out, _r = run("清間", "清閒", strict_blank=False)
+    assert out == ["清", "間"]
+    assert run("清□", "清下", strict_blank=False)[0] == ["清", "下"]
+
+
+def test_merge_chars_signature_keep_text_default_true():
+    import inspect
+    pr = inspect.signature(bt.merge_chars).parameters
+    assert pr["keep_text"].default is True and pr["strict_blank"].default is False
 
 
 def test_merge_block_new_keeps_current_for_retracted_ai_char():
@@ -911,15 +971,15 @@ def test_merge_block_new_keeps_current_for_retracted_ai_char():
     for cl in cells(new_c):
         cl["u"] = 5 if cl["a"].endswith("2") else 4
     rows = bt.cell_table(old_c, _cord({1: "清淨"}), new_c, _cord({1: "清净"}))
-    rep = bt.merge_chars(old_c, new_c, rows, block_new={5: frozenset({"净"})})
+    rep = _legacy_merge(old_c, new_c, rows, block_new={5: frozenset({"净"})})
     assert cells(new_c)[1]["c"] == "淨" and rep["ai_held"]
     old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
     for cl in cells(new_c):
         cl["u"] = 5 if cl["a"].endswith("2") else 4
-    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "净"}, block_new={5: frozenset({"净"})})
+    _legacy_merge(old_c, new_c, rows, protected={"1:1:2": "净"}, block_new={5: frozenset({"净"})})
     assert cells(new_c)[1]["c"] == "净"
     old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
-    bt.merge_chars(old_c, new_c, rows, block_new={9: frozenset({"净"})})
+    _legacy_merge(old_c, new_c, rows, block_new={9: frozenset({"净"})})
     assert cells(new_c)[1]["c"] == "净"
 
 
@@ -940,10 +1000,131 @@ def test_load_ai_hold_latest_ai_and_skips_human_covered():
                     "human": [{"kind": "confirm", "unit": "cell", "u": 8, "value": "丁", "ts": "3"}], "reader": []}[level]
             return rows, 0, False
     old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "x", "u": 7}, {"a": "1:1:2", "c": "y", "u": 8}]}]}]}
-    assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "乙"}
+    assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "乙", "1:1:2": "丁"}   # 人裁也进 hold（级别最高，用来护已落字）
     class Boom:
         def rows_page(self, *a, **k): raise OSError("x")
     assert bt.load_ai_hold("ws", "42", old_c, client=Boom()) is None
+
+
+def test_load_ai_hold_reader_beats_ai_but_not_human():
+    """B 项（12-22）：读者票（确认与否）级别高于 AI、低于人裁；册段 03／003 都读，按 u 认。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if book == "042":
+                return [], 0, False
+            rows = {"ai": [{"kind": "confirm", "unit": "cell", "u": 7, "value": "乙", "ts": "9"},
+                           {"kind": "confirm", "unit": "cell", "u": 9, "value": "戊", "ts": "1"}],
+                    "reader": [{"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "ts": "1", "confirmed": True},
+                               {"kind": "confirm", "unit": "cell", "u": 8, "value": "丙", "ts": "1", "confirmed": False},
+                               {"kind": "seg_defect", "unit": "cell", "u": 9, "value": "", "ts": "5"}],
+                    "human": [{"kind": "confirm", "unit": "cell", "u": 8, "value": "丁", "ts": "3"}]}[level]
+            return rows, 0, False
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "x", "u": 7}, {"a": "1:1:2", "c": "y", "u": 8}, {"a": "1:1:3", "c": "z", "u": 9}]}]}]}
+    assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "甲", "1:1:2": "丁", "1:1:3": "戊"}
+
+
+def test_load_ai_hold_reports_rows_without_u():
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "human" and book == "03":
+                return [{"kind": "confirm", "unit": "cell", "u": None, "value": "歳", "cell_key": "03:25:5:22a"},
+                        {"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "cell_key": "03:1:1:1"}], 0, False
+            return [], 0, False
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "x", "u": 7}]}]}]}
+    rep: dict = {}
+    assert bt.load_ai_hold("ws", "03", old_c, client=FakeDC(), report=rep) == {"1:1:1": "甲"}
+    assert rep["no_u"] == [("human", "03:25:5:22a", "歳")]
+
+
+def test_load_ai_hold_source_tiers_model_human_is_ai_level():
+    """来源三档（12-22）：模型写成 human 的批次按 AI 级；用户本人的 figure（非字）裁定盖过模型的字，保 □（史記 04 u1862/u1870）；
+    读者票不被模型写的 human 盖过；来源不明（local-dev）仍按人裁。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if book != "04":
+                return [], 0, False
+            rows = {"human": [
+                {"kind": "figure", "unit": "cell", "u": 1862, "value": "", "submitted_by": "Sheldon", "batch": "H-v01-sj-1116", "ts": "1"},
+                {"kind": "confirm", "unit": "cell", "u": 1862, "value": "垣", "submitted_by": "model", "batch": "r74-v01", "ts": "2"},
+                {"kind": "confirm", "unit": "cell", "u": 7, "value": "乙", "submitted_by": "anon:SJ-wiki-1130", "batch": "SJ-wiki", "ts": "9"},
+                {"kind": "confirm", "unit": "cell", "u": 8, "value": "丙", "submitted_by": "local-dev@127.0.0.1", "batch": "vol03-all-decide", "ts": "1"}],
+                "reader": [{"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "submitted_by": "member:X", "batch": "web-ballot", "ts": "1"}],
+                "ai": []}[level]
+            return rows, 0, False
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "□", "u": 1862}, {"a": "1:1:2", "c": "x", "u": 7}, {"a": "1:1:3", "c": "y", "u": 8}]}]}]}
+    assert bt.load_ai_hold("ws", "04", old_c, client=FakeDC()) == {"1:1:2": "甲", "1:1:3": "丙"}
+
+
+def test_kangxi_03_protected_cases_from_kx():
+    """KX 康熙 03 保护清单：读者票會＋AI 钉㑹（书文會，包㑹）保會；读者票𧋍包蜥保𧋍；用户裁 figure、书文有字（盟，包亞）保书文；
+    书文 □ 的 figure 保 □；人裁歳（book 写成书 ID）包歳落歳。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            R = {"reader": [{"kind": "confirm", "unit": "cell", "u": 1, "value": "會", "submitted_by": "member:X", "ts": "1"},
+                            {"kind": "confirm", "unit": "cell", "u": 3, "value": "𧋍", "submitted_by": "member:X", "ts": "1"}],
+                 "ai": [{"kind": "confirm", "unit": "cell", "u": 1, "value": "㑹", "submitted_by": "claude", "ts": "9"}],
+                 "human": [{"kind": "figure", "unit": "cell", "u": 2, "value": "", "submitted_by": "Sheldon", "ts": "5"},
+                           {"kind": "figure", "unit": "cell", "u": 5, "value": "", "submitted_by": "Sheldon", "ts": "5"},
+                           {"kind": "confirm", "unit": "cell", "u": 4, "value": "歳", "submitted_by": "user", "ts": "5", "cell_key": "03:1:1:4"}]}
+            return (R[level] if book == "03" else []), 0, False
+    old_c = _char({1: "會盟𧋍歲□"})
+    new_c = _char({1: "㑹亞蜥歳下"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = i
+    for i, cl in enumerate(new_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = i
+    hold = bt.load_ai_hold("ws", "03", old_c, client=FakeDC())
+    rows = bt.cell_table(old_c, _cord({1: "會盟𧋍歲□"}), new_c, _cord({1: "㑹亞蜥歳下"}))
+    bt.merge_chars(old_c, new_c, rows, ai_hold=hold, strict_blank=True)
+    assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == ["會", "盟", "𧋍", "歳", "□"]
+
+
+def test_merge_ai_evidence_whitelist_source_vision_only():
+    """总管 12-22：level=ai 只有 source=vision 才算换字依据；source=llm 文意放行（批 R-988mhdsvsz-3a-0304-1221）、缺失来源一律不算。
+    康熙 04 的 138:8:22b、112:3:23a、115:1:15b 等格是文意放行认错字，必须保书文（112:2:23a 原也在此列，KX 12-22 看图终判「文」，见下一条测试）。"""
+    names = {1: "112:2:23a", 2: "138:8:22b", 3: "112:3:23a", 4: "115:1:15b", 5: "9:1:1"}
+
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "ai" and book == "04":
+                rows = [dict(kind="confirm", unit="cell", u=i, value="X", batch="R-988mhdsvsz-3a-0304-1221", source="llm",
+                             submitted_by="AI文意多数放行", ts="1", id=f"l{i}") for i in (1, 2, 3, 4)]
+                rows.append(dict(kind="confirm", unit="cell", u=5, value="閒", batch="kx-men-xian-1222", source="vision", ts="1", id="v5"))
+                rows.append(dict(kind="confirm", unit="cell", u=6, value="Y", batch="b", ts="1", id="n6"))      # 缺 source：不算
+                return rows, 0, False
+            return [], 0, False
+    old_c = _char({1: "間間間間間間"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = i
+    rep: dict = {}
+    hold = bt.load_ai_hold("ws", "04", old_c, client=FakeDC(), report=rep)
+    cells = [a for a, _x in bt._chars(old_c)]
+    assert rep["auto"] == {cells[i] for i in (0, 1, 2, 3, 5)}          # 四格文意放行＋缺来源：不算依据
+    assert cells[4] not in rep["auto"] and hold[cells[4]] == "閒"        # source=vision：算
+
+
+def test_swap_change_gate_adds_counted_separately():
+    old_c = _char({1: "清"}); new_c = _char({1: "清"})
+    rows = [dict(old="", new=f"1:2:{i}", oc="", nc="字", kind="新增", iou=0.0, note="") for i in range(1, 700)]
+    g = bt.swap_change_gate(rows, old_c, new_c, None, True)
+    assert g["stats"]["total"] == 0 and g["stats"]["added"] == 699
+    assert any(t.startswith("[新增格]") for t in g["stops"]) and not any("总改动" in t for t in g["stops"])
+
+
+def test_load_ai_hold_wrong_book_human_beats_reader():
+    """康熙 03:25:5:22a：读者票「歲」、用户人裁「歳」（人裁的 book 误写成书 ID）：按键首段认册，人裁赢；别册的错 book 行不收。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "reader" and book == "003":
+                return [{"kind": "confirm", "unit": "cell", "u": 5238, "value": "歲", "ts": "1", "confirmed": True, "cell_key": "003:25:5:22a"}], 0, False
+            if level == "human" and book == "ws":
+                return [{"kind": "confirm", "unit": "cell", "u": 5238, "value": "歳", "ts": "2", "cell_key": "03:25:5:22a", "book": "ws"},
+                        {"kind": "confirm", "unit": "cell", "u": 5239, "value": "乗", "ts": "2", "cell_key": "04:1:1:1", "book": "ws"}], 0, False
+            return [], 0, False
+    old_c = {"pages": [{"page": 25, "columns": [{"col": 5, "cells": [{"a": "25:5:22a", "c": "歲", "u": 5238}, {"a": "25:5:23", "c": "x", "u": 5239}]}]}]}
+    assert bt.load_ai_hold("ws", "03", old_c, client=FakeDC()) == {"25:5:22a": "歳"}
 
 
 def _mini_repo(tmp_path, monkeypatch):
@@ -1114,3 +1295,100 @@ def test_swap_change_gate_human_and_pair_apply_to_unpublished_and_review_list():
     assert g["human"] and "1:1:3" in g["human"][0]                      # 人裁格被改：未出版册也拦（单独放行口）
     assert any("码位归一" in t for t in g["problems"])                  # 码位归一报警：未出版册也报
     assert g["notes"] and not g["stops"]                                # 未出版册字变字≥10：只列清单
+
+
+def test_orphan_cells_lists_all_16_hs12_real_char_deletes():
+    """汉书 12 干跑：书文有字的删格共 16 格（含单画字「一」、邻格有同字的），一格不删，全进孤儿格清单；□ 格不进。"""
+    cells = [('12:5:19b', '一'), ('12:5:20b', '隂'), ('12:5:21b', '氣'), ('12:7:10b', '夷'), ('20:8:3', '一'), ('20:8:5', '一'), ('20:8:7', '之'), ('20:8:8', '一'), ('22:8:11', '一'), ('22:8:21', '一'), ('2:4:20', '一'), ('30:8:19b', '四'), ('36:8:1b', '百'), ('4:6:6b', '一'), ('4:7:21a', '一'), ('4:8:8', '三')]
+    rows = [dict(old=a, new="", oc=c, nc="", kind="删", u=i) for i, (a, c) in enumerate(cells)]
+    rows += [dict(old="12:5:16b", new="", oc="□", nc="", kind="删", u=999)]
+    got = bt.orphan_cells(rows)
+    assert len(got) == 16 and all(f"{a}「{c}」" in got for a, c in cells) and not any("□" in g for g in got)
+
+
+def test_later_human_char_beats_earlier_figure_ruling():
+    """殿本 20:76 四格：11-18 ZM 批判 figure，11-19 人裁批写了字——同级取最新 ts，字裁定盖过较早的 figure，不被「figure 保书文」挡住；
+    反过来较晚的 figure 仍盖过较早的字。"""
+    class FakeDC:
+        def __init__(self, fig_ts, char_ts):
+            self.fig_ts, self.char_ts = fig_ts, char_ts
+
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "human" and book == "20":
+                return [dict(kind="figure", unit="cell", u=1, value=None, batch="H-fig", ts=self.fig_ts, id="f1"),
+                        dict(kind="confirm", unit="cell", u=1, value="𧬘", batch="H-web-vol20-020-r12-2026-11-19", ts=self.char_ts, id="c1")], 0, False
+            return [], 0, False
+    old_c = _char({1: "□"})
+    old_c["pages"][0]["columns"][0]["cells"][0]["u"] = 1
+    cell = next(a for a, _x in bt._chars(old_c))
+    assert bt.load_ai_hold("ws", "20", old_c, client=FakeDC("2026-11-18", "2026-11-19")).get(cell) == "𧬘"
+    assert cell not in bt.load_ai_hold("ws", "20", old_c, client=FakeDC("2026-11-20", "2026-11-19"))
+
+
+def test_swap_change_gate_backed_changes_listed_apart_and_unbacked_zero_stops():
+    """总管 12-22（康熙 04）：有依据（人裁／读者票／vision）的字变字单列、不进 ≥50 停换线；无依据应为 0，康熙 1 格就停。"""
+    n = 100
+    old_c = _char({1: "間" * n}); new_c = _char({1: "閒" * n})
+    rows = bt.cell_table(old_c, _cord({1: "間" * n}), new_c, _cord({1: "閒" * n}))
+    olds = [r["old"] for r in rows if r.get("old")]
+    g = bt.swap_change_gate(rows, old_c, new_c, None, True, backed={a: "閒" for a in olds}, zero_unbacked=True)
+    assert g["stats"]["backed_changed"] == 100 and g["stats"]["changed"] == 0 and not g["stops"] and g["need_signoff"]
+    assert all(x[-1] == "有依据" for x in g["listing"])
+    g2 = bt.swap_change_gate(rows, old_c, new_c, None, True, backed={a: "閒" for a in olds[:99]}, zero_unbacked=True)
+    assert g2["stats"]["changed"] == 1 and any("无依据" in t for t in g2["stops"])
+    g3 = bt.swap_change_gate(rows, old_c, new_c, None, True)
+    assert g3["stats"]["changed"] == 100 and any("≥50" in t for t in g3["stops"])
+
+
+def test_kangxi_04_112_2_23a_final_wen_by_vision_lands_over_book_text_zhang():
+    """KX 12-22 终判：04:112:2:23a 在八角书名框里是「說文」的「文」，上午判「丈」是被框线带偏；撤回「丈」，「文」在批 kx-wen-1222（source=vision）。
+    书文现为「丈」，换包应改成「文」；同册文意放行（source=llm）的别的格仍不算依据。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "ai" and book == "04":
+                return [dict(kind="confirm", unit="cell", u=1, value="文", batch="kx-wen-1222", source="vision", ts="2", id="w1"),
+                        dict(kind="confirm", unit="cell", u=2, value="X", batch="R-988mhdsvsz-3a-0304-1221", source="llm", ts="2", id="l2")], 0, False
+            return [], 0, False
+    old_c = _char({1: "丈丈"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = i
+    rep: dict = {}
+    hold = bt.load_ai_hold("ws", "04", old_c, client=FakeDC(), report=rep)
+    cells = [a for a, _x in bt._chars(old_c)]
+    assert hold[cells[0]] == "文" and cells[0] not in rep["auto"]       # 有依据：算
+    assert cells[1] in rep["auto"]                                       # 文意放行：不算
+
+
+def test_ai_confirm_keyed_by_new_pack_address_still_counts():
+    """裁定行的格键常是新包号（KX 按新包页写的 51:5:16a），u 才是真源；格键与旧格号对不上不得让裁定失效（-c e49fd893 误加的校验已撤）。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if level == "ai" and book == "03":
+                return [dict(kind="confirm", unit="cell", u=2, value="三", batch="kx-A2", source="vision",
+                             cell_key="03:1:1:1", ts="1", id="x")], 0, False
+            return [], 0, False
+    old_c = _char({1: "□□"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = i
+    rep: dict = {}
+    hold = bt.load_ai_hold("ws", "03", old_c, client=FakeDC(), report=rep)
+    cells = [a for a, _x in bt._chars(old_c)]
+    assert hold[cells[1]] == "三" and cells[1] not in rep["auto"]
+
+
+def test_delete_allow_parses_cell_and_reason(monkeypatch):
+    monkeypatch.setenv("GUJI_SWAP_DELETE_OK", "18:8:23a=KX 看图确认;bad=;x")
+    assert bt.delete_allow() == {"18:8:23a": "KX 看图确认"}
+    assert bt._drop_allowed(["18:8:23a「丁」", "1:1:1「人」"], bt.delete_allow()) == ["1:1:1「人」"]
+
+
+def test_keep_list_parse_and_levels(tmp_path, monkeypatch):
+    old_c = _char({1: "之正"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = 100 + i
+    f = tmp_path / "keep.tsv"
+    f.write_text("u\t新格键\t理由\n# c\n102\t1:1:2\t夹注半格仅 AI\nx\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_SWAP_KEEP_LIST", str(f))
+    cells = [a for a, _x in bt._chars(old_c)]
+    kl, us = bt.load_keep_list(old_c)
+    assert kl == {cells[1]: "夹注半格仅 AI"} and us == {102}

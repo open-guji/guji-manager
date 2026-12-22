@@ -158,6 +158,16 @@ def main(argv=None) -> int:
         from ..feedback.figures import figure_cells, resolved_figure_regions
         figure_alts = figure_cells(a.book)
         regions = {pg: r for pg, r in resolved_figure_regions(a.book).items() if pg in set(plist)}
+    force_stack: set[str] = set()
+    stack_notes: list = []
+    if a.format == "char-cord" and not a.no_uid:
+        # 账里已是叠格（.1/.2）的格：导出一律拆，整格上人给的字不落进这两格（康熙 03:35:3:14，KX 12-22）
+        from ..u_stamp import export_uids as _eu
+        _u = _eu(a.book)
+        for k in ((_u or {}).get("map") or {}):
+            kk = k.split(":", 1)[1] if k.startswith(f"{a.book}:") and k.count(":") >= 3 else k
+            if "." in kk:
+                force_stack.add(f"{a.book}:{kk.rsplit('.', 1)[0]}")
     from ..stacked import stack_rulings
     srul = stack_rulings(a.book)          # 叠格 .n 上的人裁／看图确认（cv 包里没有 .n 格，导出时补读；没有就是空）
     if srul:
@@ -165,7 +175,7 @@ def main(argv=None) -> int:
     for p in plist:
         try:
             page = export_page(a.products, a.book, p, page_meta(meta, p), pending_ids=pend, figure_alts=figure_alts,
-                               stack_rulings=srul)
+                               stack_rulings=srul, force_stack=force_stack, stack_notes=stack_notes)
         except Exception as e:  # noqa: BLE001 — 缺产物的页报出来、不中断整章
             print(f"   ✗ p{p}: {type(e).__name__}: {e}")
             bad += 1
@@ -176,6 +186,8 @@ def main(argv=None) -> int:
             print(f"   ✗ p{p} 检查不过：{errs[:3]}")
             bad += 1
         pages.append(page)
+    for sid, why, glyphs, hc in stack_notes:
+        print(f"   叠格：{sid}（读数「{glyphs}」，人给的整格字「{hc}」）：{why}")
     load = (lambda x: json.loads(Path(x).read_text(encoding="utf-8")) if x else None)
     files = gf.to_guji_format(pages, chapter=a.chapter, punct=load(a.punct), entity=load(a.entity))
     pj, md = files[f"{a.chapter}.pages.json"], files[f"{a.chapter}.lines.md"]

@@ -47,5 +47,33 @@ def test_ingest_ai_bad_emits_not_a_char(monkeypatch, tmp_path):
         pass
     assert len(got) == 2
     ok, bad = got
+    assert ok.actor == "model" and ok.payload["level"] == "ai"         # AI 级的 confirm 也写 actor=model（12-22）
     assert ok.payload["v"] == "confirm" and bad.payload["v"] == "not_a_char" and bad.payload["shape"] == "乙"
     assert bad.actor == "model" and bad.payload["level"] == "ai" and bad.payload["channel"] == "llm"
+
+
+def test_ingest_human_keeps_actor_user(monkeypatch, tmp_path):
+    import json
+    import types
+    got = []
+
+    class FakeLog:
+        def latest_seq(self, b):
+            return 0
+
+        def _rev_gate(self):
+            return types.SimpleNamespace(rev=lambda b: None)
+
+        def append(self, evs):
+            got.extend(evs)
+            return len(evs)
+    monkeypatch.setenv("GUJI_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(_cv, "EventLog", FakeLog, raising=False)
+    monkeypatch.setattr(char_review, "_review_boxes", lambda b, ids: ({}, []))
+    import guji_manager.feedback.consumers as C
+    monkeypatch.setattr(C, "route_and_consume", lambda *a, **k: None, raising=False)
+    r = tmp_path / "r.json"
+    r.write_text(json.dumps({"book": "03", "ok": [["03:1:2:3", "甲"]], "bad": []}))
+    a = types.SimpleNamespace(result=str(r), batch="b2", reviewer="sheldon", level="human", dry_run=False, allow_no_box=True)
+    char_review.cmd_ingest(a)
+    assert len(got) == 1 and got[0].actor == "user" and got[0].payload["level"] == "human"

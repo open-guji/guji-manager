@@ -73,6 +73,26 @@ def test_unsure_flag_and_human_cell_untouched(store):
     assert not any(g["cv_id"].startswith(r.id + ".") for g in out2["glyphs"])
 
 
+def test_human_cell_split_when_ledger_has_stack(store):
+    """康熙 03:35:3:14：整格上有人给的字，但账里已是 .1/.2——force_stack 里的格照拆，整格字不落，notes 列出；没登账的保持单格也列出。"""
+    r = _mark_ring(store, {**RING, "margin": 0.5})
+    from open_guji_cv.core.spec import page_key as pk
+    a = store.read(BOOK, "seed_admit", pk(PAGE), "seed_admit")
+    rec = next(x for c in a.columns for x in c.chars if x.id == r.id)
+    rec.channel = "human"
+    rec.evidence = {"human_char": "士"}
+    store.write(BOOK, "seed_admit", f"p{PAGE:04d}", {"seed_admit": a})
+    out0 = _export(store)
+    assert not any(g["cv_id"].startswith(r.id + ".") for g in out0["glyphs"])       # 没登账：保持单格
+    notes: list = []
+    out = from_cv_products(store, BOOK, PAGE, copy.deepcopy(META), force_stack={r.id}, stack_notes=notes)
+    assert [g["cv_id"] for g in out["glyphs"] if g["cv_id"].startswith(r.id + ".")] == [f"{r.id}.1", f"{r.id}.2"]
+    assert notes and notes[0][1].startswith("拆格") and notes[0][2] == "十五"
+    notes2: list = []
+    from_cv_products(store, BOOK, PAGE, copy.deepcopy(META), stack_notes=notes2)
+    assert notes2 and notes2[0][1].startswith("叠写但没登账")
+
+
 def _convert(store, with_uids=True):
     page = _export(store)
     files = gf.to_guji_format([page], chapter="001")

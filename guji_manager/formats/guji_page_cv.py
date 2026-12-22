@@ -122,8 +122,12 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                      glyph_ids: dict[str, str] | None = None,
                      pending_ids: frozenset[str] | set[str] | None = None,
                      figure_alts: dict[str, str] | None = None,
-                     stack_rulings: dict | None = None) -> dict:
-    """`glyph_ids`：字位 id → 刻例 id（查字形库 instances 得来）。CV 总管 §八·2 定了两者
+                     stack_rulings: dict | None = None,
+                     force_stack: frozenset[str] | set[str] | None = None,
+                     stack_notes: list | None = None) -> dict:
+    """`force_stack`：账里已是叠格（.1/.2）的 CV 格 id：这些格即使人给过整格字也拆成叠格，整格上的字不落进这两格；
+    `stack_notes`（给了就往里追加）列：「拆了、整格人字未落」和「叠写但没登账、有人给字、保持单格」两类，不自动改人裁（康熙 03，KX 12-22）。
+    `glyph_ids`：字位 id → 刻例 id（查字形库 instances 得来）。CV 总管 §八·2 定了两者
     「格式同构、值不保证相等」，所以不传就一律记 null，**不拿字位 id 冒充**。
 
     `pending_ids`：放行了、但被看图判错送回人审、人还没裁的字位 id（`feedback.vision.vision_pending`，
@@ -258,7 +262,10 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             kind = f"jiazhu_{s.sub[-1]}" if s.kind == "jiazhu" and s.sub and s.sub[-1] in ("a", "b") else s.kind   # 两字母子列（嵌套小注）按最里一层
             lane = LANE_OF_KIND.get(kind, "main")
             st = stacks.get(s.id)
-            if st is not None and (not s.human or any(k in rulings for k in st.ids())):   # 整格人已给字的不动（人裁优先）；但 .n 上有确认就按叠格出（整格单字装不下两字）
+            if st is not None and s.human and stack_notes is not None and not any(k in rulings for k in st.ids()):
+                stack_notes.append((s.id, "拆格·整格人字未落" if s.id in (force_stack or ()) else "叠写但没登账、人给过字：保持单格",
+                                    "".join(st.glyphs), getattr(s, "char", None)))
+            if st is not None and (not s.human or s.id in (force_stack or ()) or any(k in rulings for k in st.ids())):   # 整格人已给字的不动（人裁优先）；但账里已是叠格、或 .n 上有确认的按叠格出
                 for kid, kb, kg in zip(st.ids(), st.boxes(), st.glyphs):
                     rl = rulings.get(kid)
                     ruled = rl is not None
@@ -438,6 +445,8 @@ def export_page(products_root: Path | str | None, book: str, page: int, meta: di
                 glyph_ids: dict[str, str] | None = None,
                 pending_ids: frozenset[str] | set[str] | None = None,
                 figure_alts: dict[str, str] | None = None,
-                stack_rulings: dict | None = None) -> dict:
+                stack_rulings: dict | None = None,
+                force_stack: frozenset[str] | set[str] | None = None,
+                stack_notes: list | None = None) -> dict:
     store = ProductStore(Path(products_root)) if products_root else ProductStore()
-    return from_cv_products(store, book, page, meta, glyph_ids, pending_ids, figure_alts, stack_rulings)
+    return from_cv_products(store, book, page, meta, glyph_ids, pending_ids, figure_alts, stack_rulings, force_stack, stack_notes)

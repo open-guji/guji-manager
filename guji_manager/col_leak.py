@@ -201,7 +201,27 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
             uncovered.append({**row, "墨": round(v or 0.0, 3), "最浓段": round(lv, 3)})
     strip = edge_strip(nch, wins, geom, gray, seals, med, thr) if med and len(text_cols) >= 5 else []
     return {"interior": interior, "uncovered": uncovered, "text_ink": None if med is None else round(med, 3),
-            "n_text_cols": len(text_cols), "edge_strip": strip, "edge_wide_text": edge_wide}
+            "n_text_cols": len(text_cols), "edge_strip": strip, "edge_wide_text": edge_wide, "banxin_decl": banxin_decl_text(cols, geom, thr)}
+
+
+def banxin_decl_text(cols: list[dict], geom: dict[int, dict], thr: dict) -> list[dict]:
+    """点名／判成版心的列里还有已放行的字（CV0 12-22 令「col_kind_pages 保险」第 2 条，只告警）。
+    版心列本该 0 格；列被判 banxin（src＝layout，`col_kind_pages` 点名也落这里）而定字层仍有 ≥``admit_min`` 个放行字，
+    多半是点错了列（三国志左缘 15 页无版心页，误点第 1 列会清掉整列真字）或包是点名前的旧页。只数 ``admit``，人裁级别在推库前检查
+    （cv scripts/check_col_kind_pages.py）里按事件 level 查，这里的产物看不到事件，AI 级放行也会计入。"""
+    bd = thr.get("banxin_decl")
+    if not bd:
+        return []
+    out = []
+    for c in cols:
+        g = geom.get(c["col"]) or {}
+        if g.get("col_kind") != "banxin" or g.get("col_kind_src") not in ("layout", "config"):
+            continue
+        adm = [x for x in c.get("chars") or [] if x.get("admit")]
+        if len(adm) >= bd["admit_min"]:
+            out.append({"列": c["col"], "已放行字数": len(adm), "字": "".join(str(x.get("char") or "?") for x in adm[:12]),
+                        "类型": f"banxin/{g.get('col_kind_src')}"})
+    return out
 
 
 def _mid_x(w: dict):
@@ -408,7 +428,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     bd_rev: dict[str, str] = {}
     for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
@@ -469,6 +489,8 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             out["edge_wide_text"].append({"页": pg, **x})
         for x in r.get("edge_strip") or []:
             out["edge_strip_pages"].append({"页": pg, **x})
+        for x in r.get("banxin_decl") or []:
+            out["banxin_decl_text"].append({"页": pg, **x})
         if r["uncovered"] and r["n_text_cols"] == 0:
             out["zero_cell_ink_pages"].append(pg)           # 整页没有一个正文列，而原图有正文量级的墨（14:141 型）
         for x in r["uncovered"]:
@@ -490,6 +512,7 @@ def counts(res: dict | None) -> dict | None:
             "UNCOVERED_INK_PAGES6": len({pg for pg in {x["页"] for x in unc} if sum(1 for x in unc if x["页"] == pg and x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) >= 6}) if have_img else None,
             "ZERO_CELL_INK_PAGES": len(res.get("zero_cell_ink_pages", [])) if have_img else None,
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
+            "BANXIN_DECL_TEXT_COLS": len(res.get("banxin_decl_text", [])),
             "BLANK_PAGE_INK_PAGES": len(res.get("blank_page_ink", [])) if (res.get("blank_ink_pages", 0) > 0 or not res.get("blank_pages")) else None,
             "blank_pages": res.get("blank_pages", 0)}
 
@@ -541,6 +564,8 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         line("UNCOVERED_EDGE_COLS", len(res.get("edge_wide_text", [])), {"cols": [f"{x['页']}:{x['列']}" for x in res.get("edge_wide_text", [])[:20]]}, "cols"),
         line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, "pages"),
         line("EDGE_STRIP_PAGES", len(res.get("edge_strip_pages", [])), {"pages": [f"{x['页']}{x['缘']}" for x in res.get("edge_strip_pages", [])[:20]]}, "pages"),
+        # 判成版心的列（含 col_kind_pages 点名）里还有已放行字：不看图，只读定字层＋列型；只告警（CV0 12-22 保险第 2 条）
+        line("BANXIN_DECL_TEXT_COLS", len(res.get("banxin_decl_text", [])), {"cols": [f"{x['页']}:{x['列']}({x['已放行字数']})" for x in res.get("banxin_decl_text", [])[:20]]}, "cols", needs_img=False),
     ]
     bl = line("BLANK_PAGE_INK_PAGES", len(blank), {"pages": [f"{x['页']}:{','.join(map(str, x['列']))}" for x in blank[:20]], "blank_pages": res.get("blank_pages", 0)}, "pages")
     if res.get("blank_pages", 0) > 0 and res.get("blank_ink_pages", 0) == 0 and bl["quality"] != "MISSING":     # 本册没有 blank 页＝0；有 blank 页但没读到原图＝算不出

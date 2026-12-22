@@ -29,7 +29,7 @@ def test_ok(monkeypatch):
 def test_missing_installs(monkeypatch):
     calls = _setup(monkeypatch, [(0, "transformers anthropic"), (0, ""), (0, "/x")])
     assert R._ml_env_gate(lambda *_: None) is None
-    assert any(c[0] == "uv" and "transformers>=4.40" in c for c in calls)
+    assert any(c[0] == "uv" and "transformers>=4.40,<5.28" in c for c in calls)
 
 
 def test_install_fail_blocks_and_backs_off(monkeypatch):

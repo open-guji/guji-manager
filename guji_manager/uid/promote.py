@@ -78,7 +78,7 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
             if dry.get("gone_u") or dry.get("into_u") or dry.get("reverted_pages") or dry.get("stack_pages"):
                 return {"blocked": {"status": "blocked_retire", "entered": 0, "label": label,
                                     "gone_u": dry.get("gone_u") or [], "into_u": dry.get("into_u") or [], "reverted_pages": dry.get("reverted_pages") or [], "stack_pages": dry.get("stack_pages") or [],
-                                    "msg": "这份包会让账里已有的号合并或消失、、把某页退回账里早入过的旧切分、或把叠格（.1/.2）并回整格（叠格保护）（旧包盖新账？），没写没推；核过要这样改再加 --allow-retire"}}
+                                    "msg": "这份包会让账里已有的号合并或消失、把某页退回账里早入过的旧切分、或把叠格（.1/.2）并回整格（叠格保护）（旧包盖新账？），没写没推；核过要这样改再加 --allow-retire"}}
         return advance(book, st, src=src, label=label)
 
     if products:                        # "local"：本机现行产物根（执行机刚铺的底）

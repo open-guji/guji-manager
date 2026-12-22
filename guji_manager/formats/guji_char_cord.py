@@ -585,6 +585,11 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
             for cv, c in zip(cv_cells, out_cells):
                 u = umap.get(_strip_book(cv.get("a") or ""))
                 if u is None:
+                    a_ = _strip_book(cv.get("a") or "")
+                    if f"{a_}.1" in umap:
+                        raise ValueError(f"p{pn} 格 {cv.get('a')}「{c.get('c')}」：账里是叠格 {a_}.1／.2，产物里这格没拆"
+                                         f"（cell_shrink 的 in_frame.ring 缺或没判叠写，圈内读字没开／没读出）——不并号、不另发号，"
+                                         f"先查 CV 圈内读字（ring_read）为什么没拆这格，再导出")
                     raise ValueError(f"p{pn} 格 {cv.get('a')}「{c.get('c')}」在字格身份账里没有 u——先 guji uid advance")
                 kv = list(c.items())
                 c.clear()

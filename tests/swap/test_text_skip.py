@@ -133,6 +133,7 @@ def test_drop_on_pages_punct_entity():
 
 
 def test_remap_in_repo_drops_layers_on_skip_pages(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
     import subprocess
     from guji_manager.closeout import remap_lib
     from guji_manager.swap import booktext as B
@@ -169,3 +170,47 @@ def test_remap_in_repo_drops_layers_on_skip_pages(tmp_path, monkeypatch):
     assert [p["anchor"] for p in json.loads((vdir / "060.punct.json").read_text(encoding="utf-8"))["punctuations"]] == ["1:1:2"]
     assert json.loads((vdir / "060.entity.json").read_text(encoding="utf-8"))["entities"] == []
     assert (tmp_path / "o" / "text_skip_dropped_vol60.tsv").exists()
+
+
+def test_stacked_cell_keeps_book_text_when_pack_merges(tmp_path, monkeypatch):
+    """KX 12-22（康熙 03:35:3:14）：账里是叠格 .1/.2、新包并成一格——包字不落，保书文，不拦整册，列清单。"""
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
+    import subprocess
+    from guji_manager import cell_ref
+    from guji_manager.closeout import remap_lib
+    from guji_manager.swap import booktext as B
+    monkeypatch.setattr(TS, "_effective", lambda book: {})
+    repo = tmp_path / "bt"
+    vdir = repo / "Book" / "default"
+    vdir.mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "original_version.py").write_text(
+        "import json\ndef dump_json(p, d):\n    open(p, 'w', encoding='utf-8').write(json.dumps(d, ensure_ascii=False))\n", encoding="utf-8")
+    old_pages = {1: "甲□"}
+    for t, x in (("char", _pg_char(old_pages)), ("cord", _pg_cord(old_pages)), ("punct", {"punctuations": []}), ("entity", {"entities": []})):
+        (vdir / f"060.{t}.json").write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+    g = ["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(g + ["add", "-A"], check=True)
+    subprocess.run(g + ["commit", "-qm", "x"], check=True)
+    for t, x in (("char", _pg_char({1: "甲十"})), ("cord", _pg_cord({1: "甲十"}))):       # 新包把第 2 格（账里 1:1:2.1/.2 叠格）并成一格「十」
+        (vdir / f"060.{t}.json").write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+
+    class _L:
+        exists = True
+
+        def current(self):
+            return {"1:1:1": 11, "1:1:2.1": 12, "1:1:2.2": 99}
+    monkeypatch.setattr(cell_ref, "_ledger", lambda bk, root=None: _L())
+
+    class _RA:
+        def load_cells(self, p):
+            return p
+    monkeypatch.setattr(remap_lib, "load_ra", lambda repo: _RA())
+    monkeypatch.setattr(remap_lib, "run", lambda ra, ch, nc, p, e, cells: {"punct": json.loads(json.dumps(p)), "entity": json.loads(json.dumps(e)),
+                                                                          "report": [], "moved": 0, "left": 0})
+    r = B.remap_in_repo(repo, vdir, "060", out_dir=tmp_path / "o", book="060")
+    got = json.loads((vdir / "060.char.json").read_text(encoding="utf-8"))
+    assert [c["c"] for c in got["pages"][0]["columns"][0]["cells"]] == ["甲", "□"]
+    assert any("叠格" in n for n in r["notes"]), r["notes"]

@@ -15,6 +15,16 @@ import time
 from pathlib import Path
 
 DEFAULT_HOLD = "*"
+#: 放行口的最低版本（总管 12-22）：低于它的 manager 带不了新换包规则（保书文／有字格不删／来源三档），放行也不认；发 0.8.89 时随版本号一并生效
+MIN_WAIVE_VERSION = (0, 8, 89)
+
+
+def _version() -> tuple[int, ...]:
+    try:
+        from .. import __version__
+        return tuple(int(x) for x in __version__.split("-")[0].split(".")[:3])
+    except Exception:
+        return (0, 0, 0)
 
 
 def is_held(text_id: str, vol: str) -> bool:
@@ -31,6 +41,10 @@ def check(text_id: str, vol: str, ws: Path | str | None = None, *, via: str = ""
     if not is_held(text_id, vol):
         return None
     w = waiver()
+    if w and _version() < MIN_WAIVE_VERSION:
+        why = (f"换包暂缓：manager {'.'.join(map(str, _version()))} 低于 {'.'.join(map(str, MIN_WAIVE_VERSION))}，放行不认（旧版没有保书文／有字格不删规则）；升级后再放行")
+        _record(text_id, vol, ws, via)
+        return why
     if w:
         print(f"⚠ 换包暂缓被放行：{text_id}:{vol}（理由：{w}）", file=sys.stderr)
         return None

@@ -149,6 +149,24 @@ def counts_as_human(e) -> bool:
     return event_level(e) == "human"
 
 
+def is_human_truth(e) -> bool:
+    """这条事件能不能当**人裁真值**（金标 label_origin、round_check／rate_history 的 truth、exp 人标）：按 level 认，
+    **来源不明的当人裁**（项目规矩，12-22）。
+
+    - `event_level` 是 human → 是；是 ai → 不是（AI 写成 actor=user 的不再当人裁：字貫 5.7 万、康熙 1,228 等，CV0 12-22）；
+    - `event_level` 给 None（看图结论、模型判断来源、machine、非裁定类）→ 不是；
+    - 没写 level 的老事件（`event_level` 对它给 None，但 `legacy_event_level` 按 actor 推得出）→ 按旧口径：
+      非 model 的当人裁，免得把真人裁漏掉。
+    `e` 可以是 Event 或事件 dict。"""
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    lv = event_level(e)
+    if lv is not None:
+        return lv == "human"
+    if ((g("payload") or {}).get("level")) in ("machine",) or g("kind") in ("needs_review", "cell_review"):
+        return False
+    return legacy_event_level(e) == "human"
+
+
 def settles_cell(e) -> bool:
     """这条事件算不算**把这一格落定**（网站待审读时现算、后台对账 resolved 都按它）：
     `kind=confirm`、单位是格、`payload.v ∈ SETTLED_VS`、且 `counts_as_pin`。`e` 可以是 Event 或事件 dict。

@@ -936,7 +936,7 @@ def cmd_job(a) -> None:
 
 
 def _selfcheck() -> int:
-    """给「重新启用的机器」核现状用，**只读**：不清盘、不补装依赖、不下权重（领单前的闸会做这些，这里一概不碰）。
+    """给「重新启用的机器」核现状用，不清盘、不补装依赖；只有文意编码器分片缺时跑一次 `guji model fetch`（只下模型文件，与领单前的闸同）。
     查：manager 版本、管线 venv 的依赖版本（缺什么）、文意 L2 编码器能否加载、盘余对 MIN_FREE_GB、可用内存。"""
     from . import runner as R
     from .. import __version__ as ver
@@ -956,6 +956,14 @@ def _selfcheck() -> int:
         name, rev = R.CTX_ENCODER
         rc, out = R._run_bounded([py, "-c", R._encoder_probe_src(name, rev, True)], R.ML_INSTALL_TIMEOUT_S)
         last = (out.strip().splitlines() or [""])[-1]
+        if rc == 0 and last.startswith("FAIL ") and "无分片" in last:
+            # 新容器没有 ctx_siku 分片：领单前的闸会 `guji model fetch`，自检也补一次（只下模型文件，不清盘不装依赖），免得首次自检必红
+            guji = R.VENV / "bin" / "guji"
+            if guji.exists():
+                rc2, out2 = R._run_bounded([str(guji), "model", "fetch"], R.ML_INSTALL_TIMEOUT_S)
+                print(f"本机无 ctx_siku 分片，已跑 guji model fetch：rc {rc2} {out2[-120:]}", flush=True)
+                rc, out = R._run_bounded([py, "-c", R._encoder_probe_src(name, rev, True)], R.ML_INSTALL_TIMEOUT_S)
+                last = (out.strip().splitlines() or [""])[-1]
         ok = rc == 0 and (last in ("OK", "SKIP") or last.startswith("OK_DIR "))
         print(f"文意 L2 编码器 {name}：{last or f'rc {rc}'}（{'可加载' if ok else '加载不了'}）", flush=True)
         if not ok:

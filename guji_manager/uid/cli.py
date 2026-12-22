@@ -77,6 +77,43 @@ def cmd_advance(a) -> None:
               "（只报不改：按 u 绑的人裁人钉已不绑格，待审条目指向已不存在的格；要不要作废／转待审由书线看清单定）", file=sys.stderr)
 
 
+def cmd_rewrite(a) -> None:
+    """按 book-text 重写点名页的账行（要 main 包产物；缺省只试算）。"""
+    import json as _json
+    from . import booktext, rewrite as _rw, source
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json")
+    char = r[0]
+    pages = _pages(a.pages)
+    store = _store(a)
+    cuts = {p: source.from_products(store, led.book, p) for p in pages}
+    pl = _rw.plan(led, char, cuts, pages)
+    print(_json.dumps({"stat": pl["stat"], "skip": pl["skip"]}, ensure_ascii=False))
+    for x in pl["probs"]:
+        print(f"⚠ 拒绝：{x}", file=sys.stderr)
+    if pl["probs"] or not a.write:
+        if not a.write:
+            print("（干跑；加 --write 真写本地账，先备份）")
+        sys.exit(1 if pl["probs"] else 0)
+    if not pl["lines"]:
+        print("没有要写的")
+        return
+    import datetime as _dt, shutil
+    bak = led.path.with_name(led.path.name + ".bak-rewrite-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append(pl["lines"])
+    errs = verify(Ledger.load(a.book))
+    print(_json.dumps({"写": len(pl["lines"]), "备份": str(bak), "verify": errs[:5]}, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
 def cmd_init(a) -> None:
     from . import init_from_book_text
     from .source import load_json
@@ -523,6 +560,14 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--pages", default=None, help="只看这些页，如 29,31,71-80")
     q.add_argument("--allow-gone", default=None, metavar="u,u", help="被顶掉的旧号在 book-text 里没去处、也没记作废，人看图确认可退役的（逗号分隔）；缺省这种情况拒绝")
     q.add_argument("--write", action="store_true", help="真写本地账（先备份、写后 verify）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("rewrite-from-book-text", help="按 book-text 重写点名页的账行（撤回换包后同 u 换格／账有书无；要 main 包产物 --products；缺省只试算）")
+    q.add_argument("book", help="cv 册（如 04）")
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("--pages", required=True, help="如 1,19,48")
+    q.add_argument("--products", default=None, help="main 包产物根（缺省按工作区）")
+    q.add_argument("--write", action="store_true")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("dedup-ids", help="本地账里 id 重复的行改名加 -r<n>（切回旧切分时旧版本入账写出的重复 id，推库被拦时用；缺省只报）")
@@ -1195,7 +1240,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

@@ -340,3 +340,37 @@ def test_outer_strip_metric_counts_and_missing(tmp_path):
     miss = {**res, "outer_strip_checked": 0, "outer_strip_pages": []}
     m = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", miss, "2026-12-22T00:00:00Z")}["OUTER_STRIP_PAGES"]
     assert m["value"] is None and m["quality"] == "MISSING"
+
+
+def _set_admits(d, col, n_admit, n=21, page=1):
+    f = d / "char_decide" / f"p{page:04d}.json"
+    j = json.loads(f.read_text(encoding="utf-8"))
+    for c in j["char_decide"]["columns"]:
+        if c["col"] == col:
+            c["chars"] = [{"id": f"1:{page}:{col}:{i}", "char": "字", "admit": i < n_admit} for i in range(n)]
+    f.write_text(json.dumps(j), encoding="utf-8")
+
+
+def test_banxin_decl_text_warns_when_declared_banxin_col_has_admitted_chars(tmp_path):
+    """CV0 12-22 col_kind_pages 保险第 2 条：判成版心（layout／点名）的列里还有 ≥5 个放行字 → 告警；4 个不报；切字兜底判的版心不算点名。"""
+    kinds = {1: ("banxin", "layout")}
+    d = _pack(tmp_path / "a", {c: 20 for c in range(1, 9)}, kinds=kinds)
+    _set_admits(d, 1, 5)
+    r = CL.check_pack(d, lambda p: None)
+    assert [(x["页"], x["列"], x["已放行字数"]) for x in r["banxin_decl_text"]] == [(1, 1, 5)]
+    assert CL.counts(r)["BANXIN_DECL_TEXT_COLS"] == 1
+    d2 = _pack(tmp_path / "b", {c: 20 for c in range(1, 9)}, kinds=kinds)
+    _set_admits(d2, 1, 4)                                  # 三国志 17 页点名列最大 4（08:63、14:84）：不报
+    assert CL.check_pack(d2, lambda p: None)["banxin_decl_text"] == []
+    d3 = _pack(tmp_path / "c", {c: 20 for c in range(1, 9)}, kinds={1: ("banxin", "cut")})
+    _set_admits(d3, 1, 21)                                 # src=cut（切字兜底）不是点名，归 banxin_by_cut 那条路
+    assert CL.check_pack(d3, lambda p: None)["banxin_decl_text"] == []
+
+
+def test_banxin_decl_text_metric_line_needs_no_image(tmp_path):
+    kinds = {1: ("banxin", "layout")}
+    d = _pack(tmp_path, {c: 20 for c in range(1, 9)}, kinds=kinds)
+    _set_admits(d, 1, 6)
+    r = CL.check_pack(d, lambda p: None)
+    ln = [x for x in CL.metric_lines("b", "v", r, "2026-12-22T00:00:00Z") if x["tag"].endswith("BANXIN_DECL_TEXT_COLS")][0]
+    assert ln["value"] == 1 and ln["quality"] != "MISSING" and ln["detail"]["cols"] == ["1:1(6)"]

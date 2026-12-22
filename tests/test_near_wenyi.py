@@ -257,3 +257,16 @@ def test_majority_plan_skips_hold_flag_rows_and_gate_rejects():
     assert "iron_near_pair" in (check_event(e, norm=CharNorm({})) or "")
     e.payload.pop("hold_flag")
     assert check_event(e, norm=CharNorm({})) is None
+
+
+def test_near_wenyi_reads_no_central_db_scan():
+    """CV0 12-22 03:36Z／Web 19:41Z：near-wenyi 与多数票不得直连中心库做 LIKE 扫 extra、关联 pending_items／pending_current。
+    决定行只走 /v1/decision/list 按 seq 翻页（rows_page）；待审单要读时用 pending_live（book,state,vol 索引）一次取回本机再比对。"""
+    import inspect
+    from guji_manager.feedback import majority as M
+    for mod in (N, M):
+        src = inspect.getsource(mod)
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        assert "pending_current" not in code and "pending_items" not in code
+        assert " LIKE " not in code.upper().replace("UNLIKE", "")
+    assert "rows_page" in inspect.getsource(N.cmd_recheck)
