@@ -499,15 +499,15 @@ def test_ledger_sha_maps_reads_all_history_rows(monkeypatch):
 def test_reader_vote_vs_owner_human_not_landed():
     """读者票遇到不同的 Sheldon 本人人裁（level=human）：不落、待核，不论先后（殿本 01:88:6:6b 人裁「總」、读者票「務」）。"""
     owner = {"id": "w_1", "shape": "總", "level": "human", "ts": "2026-12-20T00:00:00Z"}
-    reader = _v(u=5, a="88:6:6b", char="務", _level="reader")
+    reader = _v(u=5, a="88:6:6b", char="務", _level="reader", voter="KPMPK8HX")
     why = L.reader_vs_owner(reader, owner)
     assert why and "待核" in why and "總" in why
     assert L.reader_vs_owner({**reader, "char": "總"}, owner) is None                     # 字相同：同一回事
     assert L.reader_vs_owner(reader, {**owner, "level": "reader"}) is None                # 对方不是本人人裁（读者确认行）
-    assert L.reader_vs_owner(_v(u=5, char="務"), owner) is None                           # 不是读者票
+    assert L.reader_vs_owner(_v(u=5, char="務", voter="KPMPK8HX"), owner) is None                           # 不是读者票
     assert L.reader_vs_owner(reader, None) is None
-    assert L.reader_vs_owner(_v(u=5, char="務", role="reader"), owner)                    # 票带 role=reader 也算
-    assert L.reader_vs_owner(_v(u=5, char="務", _td={"level": "reader"}), owner)           # _td 读者级也算
+    assert L.reader_vs_owner(_v(u=5, char="務", role="reader", voter="KPMPK8HX"), owner)                    # 票带 role=reader 也算
+    assert L.reader_vs_owner(_v(u=5, char="務", _td={"level": "reader"}, voter="KPMPK8HX"), owner)           # _td 读者级也算
 
 
 def test_human_by_book_u_only_owner_sql(monkeypatch):
@@ -517,3 +517,15 @@ def test_human_by_book_u_only_owner_sql(monkeypatch):
     L.human_by_book_u(None, "ws", {1}, names={})
     assert "level = 'human'" in seen[0] and "level = 'reader'" not in seen[0]
     assert "level = 'reader'" in seen[1]
+
+
+def test_reader_vote_by_owner_himself_still_lands():
+    """新票就是 Sheldon 本人投的（登记的本人会员号／匿名号／事件提交人是本人）：他在改自己以前的裁定，以最新的为准，不被这条拦。"""
+    from guji_manager.voter import OWNER_ANON_IDS, OWNER_MEMBER_CODES
+    owner = {"id": "w_1", "shape": "總", "level": "human", "ts": "2026-12-20T00:00:00Z"}
+    base = _v(u=5, a="88:6:6b", char="務", _level="reader")
+    assert L.reader_vs_owner({**base, "voter": next(iter(OWNER_MEMBER_CODES))}, owner) is None
+    assert L.reader_vs_owner({**base, "voter": next(iter(OWNER_ANON_IDS))}, owner) is None
+    assert L.reader_vs_owner({**base, "voter": "someone", "_by": "member:" + next(iter(OWNER_MEMBER_CODES))}, owner) is None
+    assert L.reader_vs_owner({**base, "voter": "someone", "_by": "sheldon"}, owner) is None
+    assert L.reader_vs_owner({**base, "voter": "KPMPK8HX"}, owner)                      # 别的会员的读者票照拦

@@ -31,7 +31,7 @@ from pathlib import Path
 
 from .u_migrate import book_of_prefix
 from .util import vcs
-from .voter import is_member, may_land, voter_by, voter_tag
+from .voter import OWNER_ANON_IDS, OWNER_MEMBER_CODES, is_member, is_owner_by, may_land, voter_by, voter_tag
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
 # 用户本人确认过的匿名号 → 人裁 by（用户 12-05 在 GM4 线卡片上确认 010088dc… 是本人登录前的票）
@@ -302,7 +302,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             continue
         key = str(r.get("k") or "")
         out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
-                    "choice": "char", "_from_event": True, "_no_event": True, "_override_human": ai_may_override(r),
+                    "choice": "char", "_from_event": True, "_no_event": True, "_override_human": ai_may_override(r), "_by": by,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
 
@@ -351,10 +351,17 @@ def is_reader_vote(v: dict) -> bool:
     return v.get("_level") == "reader" or v.get("role") == "reader" or td.get("level") == "reader"
 
 
+def is_owner_vote(v: dict) -> bool:
+    """这张票是 Sheldon 本人投的（登记的本人会员号／匿名号，或事件的提交人记成本人）：他在改自己以前的裁定，照旧以最新的为准。"""
+    voter = str(v.get("voter") or "")
+    return voter in OWNER_MEMBER_CODES or voter in OWNER_ANON_IDS or voter in OWNER_ANON or is_owner_by(v.get("_by")) \
+        or is_owner_by(f"member:{voter}") or is_owner_by(f"anon:{voter}")
+
+
 def reader_vs_owner(v: dict, prior: dict | None) -> str | None:
     """读者票遇到不同的 Sheldon 本人人裁（库里 level=human，不是读者确认行）：不落，进待核清单并报出来（殿本 01:88:6:6b，12-22）。
     不论谁早谁晚——读者票不能盖本人人裁。字相同（同一回事）不算冲突。"""
-    if prior and is_reader_vote(v) and prior.get("level") == "human" and not same_ruling(prior, v):
+    if prior and is_reader_vote(v) and not is_owner_vote(v) and prior.get("level") == "human" and not same_ruling(prior, v):
         return f"读者票与 Sheldon 本人人裁 {prior.get('id')}（{prior.get('shape') or prior.get('v')}）不同，不落，待核"
     return None
 
