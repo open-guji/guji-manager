@@ -228,7 +228,8 @@ def test_run_one_detach_and_wait(monkeypatch, tmp_path):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     g = bin_ / "guji"
-    g.write_text('#!/bin/sh\necho "领到 #77"\nsleep ${FAKE_SLEEP:-2}\necho "#77 → done"\n')
+    gate = tmp_path / "go"      # 脚本等这个文件出现才收工：不靠 sleep 时长（CI 慢时 2 秒会在 _run_one_wait 之前就跑完，偶发拿到 0 而不是 10）
+    g.write_text(f'#!/bin/sh\necho "领到 #77"\nwhile [ ! -f {gate} ]; do sleep 0.05; done\necho "#77 → done"\n')
     g.chmod(g.stat().st_mode | stat.S_IEXEC)
     # 不再依赖 PATH 里的 guji：后台进程用 sys.executable -m guji_manager.jobs 起，这里用假解释器代替
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
@@ -241,8 +242,9 @@ def test_run_one_detach_and_wait(monkeypatch, tmp_path):
     monkeypatch.setattr(S, "DB", FakeDB)
     assert cli._run_one_wait(77, 0.1) == 11                       # 还没起过
     assert cli._run_one_detach(77, "tok") == 0
-    assert cli._run_one_wait(77, 0.02) == 10                      # 1 秒到时，脚本还在 sleep
-    assert cli._run_one_wait(77, 0.5) == 0                        # 跑完，单 succeeded
+    assert cli._run_one_wait(77, 0.02) == 10                      # 1 秒到时，脚本还在等门文件
+    gate.write_text("x")
+    assert cli._run_one_wait(77, 0.5) == 0                        # 放行后跑完，单 succeeded
     g.write_text('#!/bin/sh\necho "#9 没领到：同册互斥"\nexit 3\n')
     assert cli._run_one_detach(9, None) == 3                      # 很快以 3 退出：detach 直接带回原因
     assert cli._run_one_wait(9, 0.5) == 3
