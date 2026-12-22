@@ -29,6 +29,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "decision_submit_input": ("datastore.client", "decision_submit_input"),
     # 候选字线（CV3 2026-11-28）：`guji audit cands`
     "glyph_candidate_mod": ("steps.glyph_candidate", None),
+    "glyph_candidate_late_mod": ("steps.glyph_candidate_late", None),   # 按需 3c（CV3 12-22，定字后只给未放行＋弱通道格算；cv 带它的版本才有）
+    "glyph_final_mod": ("steps.glyph_final", None),                     # 并进收尾（产物同 glyph_analyzer 的 FinalRec）
     "cut_merge_results": ("eval.benches.cut", "merge_results"),   # cut-2d 页段结果合并（cv 5884d81b／v0.11.41 起）：guji bench merge
     "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测纯函数（CV3 12-21，cv manager_api 登记；manager eval/read_progress 用）
     "bench_mod": ("eval.bench", None),   # benchmark 统一接口（cv #2083，`guji bench`）
