@@ -454,6 +454,16 @@ def manual_edit_since(wt: Path, rel: str, u: int, since_iso: str, to_char: str, 
 
 # ── 写事件 ──────────────────────────────────────────────────────────────────────
 
+def vote_page_sha(v: dict) -> dict:
+    """票里带的页状态戳 → ``{"page_sha": …}``（写进 ``target.anchor``，CV4／GM4 12-22）。
+
+    戳是**投票当时**那页的状态（cv ``rulings.page_cells_sha`` 口径，含 ``@alt`` 备选状态），由出卡的待审条目带到网页、
+    网页随票送回；这里**原样转抄**，不用落字当下的现行页状态去补——补了就把新状态盖到旧票上，核对（只认账里同戳的行）
+    再也拦不住「票是对旧切分投的」。没带（旧票、条目没戳）或不是非空字符串就不写这个键，不写空串。"""
+    ps = v.get("page_sha")
+    return {"page_sha": ps} if isinstance(ps, str) and ps.strip() else {}
+
+
 def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None) -> list[dict]:
     """``source_revs``：{册: 页表 rev}，换过图源的册事件要带 ``anchor.source_rev``（RevGate；u 是现行切分上的，取现行 rev）。"""
     rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v.get("char") or v.get("choice"), v["ts"]) for v in votes],
@@ -470,7 +480,8 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
         out.append({"actor": "user", "batch": batch, "id": f"evt_{batch}_{i:06d}", "kind": "confirm", "payload": p,
                     "reviewer": reviewer, "seq": i, "source_format": "server",
                     "target": {"anchor": {"u": int(v["u"]), **({"source_rev": (source_revs or {})[v["_vol"]]}
-                                                              if (source_revs or {}).get(v["_vol"]) is not None else {})},
+                                                              if (source_revs or {}).get(v["_vol"]) is not None else {}),
+                                          **vote_page_sha(v)},
                                "book": v["_vol"], "col": int(col), "key": f"{v['_vol']}:{v['a']}",
                                "page": int(page), "slot": int(slot), "step": "char_decide", "unit": "cell"},
                     "ts": ts})

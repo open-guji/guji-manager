@@ -1,0 +1,1 @@
+- PATCH（12-22，Web，CV4／GM4 请，**草稿**）：`land-web` 写人裁事件时，票里带 `page_sha`（投票当时那页的页状态戳，cv `rulings.page_cells_sha` 口径）就原样转抄进 `target.anchor.page_sha`；没带（旧票、条目没戳）就不写，不写空串，也不用落字当下的现行页状态去补。票的 `page_sha` 由待审条目（cv 写入）带到网页再随票送回（网页与边缘函数另有草稿 PR）。
