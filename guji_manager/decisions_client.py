@@ -62,6 +62,20 @@ def check_book_matches_key(d: dict) -> None:
         raise ValueError(f"决定 id={d.get('id')!r} 的 book={book!r} 与 cellKey={key!r} 首段 {head!r} 不一致：book 填册号（同格键首段），不是书 ID、也不要补零")
 
 
+def fix_book_from_key(d: dict) -> bool:
+    """批量写用：book 与 cellKey 首段不符时不整批拒，改成首段并告警（12-22：事件 target.book 填了书 ID，cv/console 的正常推库不该被一条卡住）。
+    返回是否改了。单条 ``submit`` 仍直接拒（脚本直写，错了当场知道）。"""
+    try:
+        check_book_matches_key(d)
+        return False
+    except ValueError as e:
+        key = str(d.get("cellKey") or d.get("cell_key") or "")
+        old = d.get("book")
+        d["book"] = key.split(":", 1)[0]
+        print(f"⚠ {e}；批量写已把 book 自动改成 {d['book']!r}（原 {old!r}）")
+        return True
+
+
 class DecisionsClient:
     def __init__(self, branch: str = "main", base: str | None = None, token: str | None = None):
         from . import dbconfig
@@ -205,7 +219,7 @@ class DecisionsClient:
         tot = {"submitted": 0, "inserted": 0}
         for d in decisions:
             check_no_fake_human(d, caller_kind)
-            check_book_matches_key(d)
+            fix_book_from_key(d)
         for i in range(0, len(decisions), 500):
             r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},
                            retry=all(d.get("id") for d in decisions[i:i + 500]))
