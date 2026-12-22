@@ -55,7 +55,8 @@ def test_all_blank_column_is_not_interior_zero(tmp_path):
 
 def test_uncertain_small_n(tmp_path):
     v = _vol(tmp_path, "03", [(1, [_col(1, err="x")], 70.0)])
-    assert set(CH.evaluate(CH.scan_vol(v)["metrics"]).values()) == {"UNCERTAIN"}
+    ev = CH.evaluate(CH.scan_vol(v)["metrics"])
+    assert ev.pop("ZERO_CELL_PAGES") == "MISSING" and set(ev.values()) == {"UNCERTAIN"}      # 没有闸文件 → 缺失
     lines = CH.metric_lines("bk", "03", CH.scan_vol(v), "2026-12-22T00:00:00Z")
     assert all(x["quality"] == "UNCERTAIN" and x["tag"].startswith("BOOK.bk.03.CUT.") for x in lines)
 
@@ -89,3 +90,21 @@ def test_zero_cell_page_uses_gate_type(tmp_path):
     sc = CH.scan_vol(v)
     assert sc["detail"]["zero_cell_pages"] == [30]           # 空白页 31 不算
     assert CH.scan_vol(v, declared_pages={30})["metrics"]["ZERO_CELL_PAGES"] == 0
+
+
+def test_missing_is_not_zero(tmp_path):
+    """没取到包／缺闸文件：指标是 MISSING（value null），不能写成 0（CV1 采集脚本的同款 bug）。"""
+    empty = tmp_path / "05"
+    empty.mkdir()
+    sc = CH.scan_vol(empty)
+    assert sc["missing"] == ["row_segment"] and all(v is None for k, v in sc["metrics"].items() if k not in ("N_PAGES", "N_COLS"))
+    assert set(CH.evaluate(sc["metrics"]).values()) == {"MISSING"}
+    lines = CH.metric_lines("bk", "05", sc, "2026-12-22T00:00:00Z")
+    assert lines and all(x["value"] is None and x["quality"] == "MISSING" for x in lines)
+    # 有 row_segment、没有闸文件：只有 ZERO_CELL_PAGES 缺失，其余照算
+    v = _vol(tmp_path, "06", [(i, [_col(k) for k in range(1, 9)], 120.0) for i in range(1, 30)])
+    sc2 = CH.scan_vol(v)
+    assert sc2["metrics"]["ZERO_CELL_PAGES"] is None and sc2["missing"] == ["border_detect_gate"]
+    assert sc2["metrics"]["PAGE_P_FLOOR"] == 0
+    assert CH.evaluate(sc2["metrics"])["ZERO_CELL_PAGES"] == "MISSING"
+    assert CH.missing_line("bk", "05", "t", "x")["quality"] == "MISSING"

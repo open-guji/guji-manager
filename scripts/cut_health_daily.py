@@ -33,13 +33,14 @@ def main() -> int:
                 vd = next(Path(tmp).iterdir(), None)
                 if r.returncode or vd is None:
                     print(f"✗ {v}: 取包失败 {r.stderr.strip()[-80:]}", file=sys.stderr)
+                    f.write(json.dumps(CH.missing_line(a.book_id, v, ts, r.stderr.strip()[-120:] or "无产物"), ensure_ascii=False) + "\n")
                     bad += 1
                     continue
                 sc = CH.scan_vol(vd)
                 for line in CH.metric_lines(a.book_id, v, sc, ts):
                     f.write(json.dumps(line, ensure_ascii=False) + "\n")
                 ev = CH.evaluate(sc["metrics"])
-                print(v, {k: x for k, x in ev.items() if x in ("WARN", "BLOCK")} or "OK")
+                print(v, {k: x for k, x in ev.items() if x in ("WARN", "BLOCK", "MISSING")} or "OK")
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
     return 1 if bad else 0

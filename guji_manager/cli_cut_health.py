@@ -48,7 +48,7 @@ def _run(args) -> int:
             print(f"✗ {vd}：没有 row_segment 产物（目录不对或没取包）", file=sys.stderr)
             return 3
         ev = CH.evaluate(sc["metrics"])
-        bad = {k: v for k, v in ev.items() if v in ("WARN", "BLOCK")}
+        bad = {k: v for k, v in ev.items() if v in ("WARN", "BLOCK", "MISSING")}
         print(f"{vd}: {sc['metrics']['N_PAGES']} 页 {sc['metrics']['N_COLS']} 列  " +
               ("  ".join(f"{k}={sc['metrics'][k]!r}[{v}]" for k, v in bad.items()) or "OK"))
         if any(v == "BLOCK" for v in ev.values()):

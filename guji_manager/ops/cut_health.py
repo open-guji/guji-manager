@@ -92,6 +92,10 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
     declared = set(declared_pages or ())
     pages = load_pages(vol_dir)
     gates = load_pages(vol_dir, "border_detect_gate")
+    if not pages:      # 没取到 row_segment：「没数据」不是 0（12-22 CV1 的采集脚本把缺失写成 0 的教训）
+        miss = {k: None for k in THRESHOLDS}
+        miss.update({"N_PAGES": 0, "N_COLS": 0, "UGRID_REPAIR_RATE": None})
+        return {"cols": [], "metrics": miss, "detail": {}, "median_period": None, "missing": ["row_segment"]}
     periods = {p: _page_period(j) for p, j in pages.items() if _page_period(j)}
     med = statistics.median(periods.values()) if periods else None
     rows, page_sum = [], {}
@@ -139,12 +143,13 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
     zero_pages = [p for p, ps in page_sum.items()
                   if p not in declared and ps["ncols"] and all(v == 0 for v in
                   [len(_cells_of(pages[p], k)) for k in ps["n_by_col"]]) and ps["ptype"] in (None, "body", "standard")]
+    missing = [] if gates else ["border_detect_gate"]     # 没有闸文件就不知道页型：ZERO_CELL_PAGES 记缺失
     ncols = len(rows)
     m = {
         "N_PAGES": len(pages), "N_COLS": ncols,
         "PAGE_P_FLOOR": len(floor_pages),
         "PAGE_P_LOW_RATE": (len(low_pages) / len(periods)) if periods else None,
-        "ZERO_CELL_PAGES": len(zero_pages),
+        "ZERO_CELL_PAGES": len(zero_pages) if gates else None,
         "DP_NOSOL_COLS": len(dpf), "DP_NOSOL_PAGES3": len(dpf3),
         "NOCOLS_UNDECLARED": len(nocols),
         "ZERO_CELL_COLS": len(zero_cols),
@@ -156,7 +161,7 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
     detail = {"zero_cell_pages": zero_pages, "floor_pages": floor_pages, "low_pages": low_pages, "nocols_pages": nocols,
               "dpfail": [(r["page"], r["col"]) for r in dpf], "dpfail_pages3": dpf3,
               "zero_cell_cols": zero_cols}
-    return {"cols": rows, "metrics": m, "detail": detail, "median_period": med}
+    return {"cols": rows, "metrics": m, "detail": detail, "median_period": med, "missing": missing}
 
 
 def evaluate(metrics: dict) -> dict[str, str]:
@@ -166,6 +171,7 @@ def evaluate(metrics: dict) -> dict[str, str]:
     for k, (w, b) in THRESHOLDS.items():
         v = metrics.get(k)
         if v is None:
+            out[k] = "MISSING"          # 缺产物／缺数据，不是 0，也不是 OK
             continue
         hit = (lambda t: v > t) if k.endswith("RATE") else (lambda t: v >= t)
         if unc:
@@ -180,18 +186,29 @@ def evaluate(metrics: dict) -> dict[str, str]:
 
 
 def metric_lines(book_id: str, vol: str, scan: dict, ts: str, src: str = "cut-health") -> list[dict]:
-    """GM3 §5.2 推送格式：tag＝BOOK.<book_id>.<册>.CUT.<指标>；n<20 → UNCERTAIN。"""
+    """GM3 §5.2 推送格式：tag＝BOOK.<book_id>.<册>.CUT.<指标>；n<20 → UNCERTAIN；
+    算不出的指标（缺 row_segment／缺 border_detect_gate）value＝null、quality＝MISSING，**不写 0**。"""
     ev = evaluate(scan["metrics"])
     n = scan["metrics"]["N_COLS"]
     out = []
     for k, v in scan["metrics"].items():
-        if k.startswith("N_") or v is None:
+        if k.startswith("N_"):
             continue
         unit = "ratio" if k.endswith("RATE") else "count"
+        if v is None:
+            out.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{k}", "value": None, "n": n, "window": "vol", "unit": unit,
+                        "quality": "MISSING", "src": src, "detail": {"missing": scan.get("missing") or ["数据不足"]}})
+            continue
         out.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.{k}", "value": round(v, 5) if isinstance(v, float) else v,
                     "n": n, "window": "vol", "unit": unit, "quality": "UNCERTAIN" if n < MIN_N else "GOOD",
                     "src": src, "detail": {"status": ev.get(k)}})
     return out
+
+
+def missing_line(book_id: str, vol: str, ts: str, why: str, src: str = "cut-health") -> dict:
+    """取包失败时发这一条（册级），让 SCADA 看见「这册没算」而不是没有数据点。"""
+    return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.PACK_MISSING", "value": 1, "n": 0, "window": "vol", "unit": "count",
+            "quality": "MISSING", "src": src, "detail": {"why": why[:120]}}
 
 
 # ---------------------------------------------------------------- cut-flip
