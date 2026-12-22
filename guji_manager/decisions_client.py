@@ -224,6 +224,8 @@ class DecisionsClient:
             r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},
                            retry=all(d.get("id") for d in decisions[i:i + 500]))
             tot["submitted"] += r["submitted"]; tot["inserted"] += r["inserted"]
+            if r.get("rejected"):            # Worker 对「不合格的行」列在 rejected（PR 261，partial 模式）：调用方必须处理，不能当成功
+                tot.setdefault("rejected", []).extend(r["rejected"])
         return tot
 
     def confirm(self, ws: str, id: str, *, member_id: str, role: str) -> dict:

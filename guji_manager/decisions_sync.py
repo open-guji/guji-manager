@@ -192,11 +192,18 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
             out["failed"].append({"file": f.name, "error": str(e)[:300]})
             continue
         out["inserted"] += res["inserted"]
+        bad = rejected_ids(res)
+        ok_rows = [r for r in rows if str(r.get("id")) not in bad]
         by_book: dict[str, list[dict]] = defaultdict(list)
-        for r in rows:
+        for r in ok_rows:
             by_book[str(r.get("book") or "")].append(r)
         _merge_into_files(root, by_book)
-        f.unlink()
+        if bad:                              # 被拒的行不并进本机、不丢：pending 文件只留这几行，报出原因，改好再推
+            _write_rows(f, [r for r in rows if str(r.get("id")) in bad])
+            out.setdefault("rejected", []).extend(res["rejected"])
+            out["failed"].append({"file": f.name, "error": f"{len(bad)} 行被中心库拒收（见 rejected），其余已写入；被拒行留在 pending"})
+        else:
+            f.unlink()
     return out
 
 
@@ -207,7 +214,18 @@ def submit_events(ws: str, events: list[dict], *, branch: str = "main", client: 
     client = client or DecisionsClient(branch=branch)
     inputs = [decision_submit_input(decision_event_to_row(e, ws)) for e in events]
     check_keys(inputs)
-    return client.submit_many(inputs, by=by, caller_kind="script")
+    res = client.submit_many(inputs, by=by, caller_kind="script")
+    if res.get("rejected"):                  # 不静默丢行：调用方（land-web、divert）见异常就不动原文件
+        raise ValueError(f"{len(res['rejected'])} 条决定被中心库拒收：{res['rejected'][:5]}")
+    return res
+
+
+def rejected_ids(res: dict) -> set[str]:
+    """submit_many 回应里被拒行的 id（rejected 项可以是 {id, reason} 或直接是 id）。"""
+    out: set[str] = set()
+    for x in (res.get("rejected") or []):
+        out.add(str(x.get("id") if isinstance(x, dict) else x))
+    return out
 
 
 def check_keys(inputs: list[dict]) -> None:
