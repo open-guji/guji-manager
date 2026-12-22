@@ -327,7 +327,31 @@ def carve_config_problems(vols, carve_book: str | None = None) -> list[str]:
     return out
 
 
-def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of) -> str | None:
+def carve_empty_notes(vols, carve_book: str | None = None) -> list[str]:
+    """书层配置在但刻形字对表是空的册（没登记≠没有这类字对，刻形拦对它不生效；GM3 12-22）：返回要打印的提示行。"""
+    import os
+    from .. import book_pairs as BP
+    if os.environ.get("GUJI_CARVE_PAIRS"):
+        return []
+    from ..collect import carve_pairs_env
+    return [f"提示：{v} 册书层刻形字对表是空的（没登记不等于没有，细笔画对靠 IMAGE_ONLY_PAIRS 兜），刻形拦对这册不生效"
+            for v in sorted(set(vols)) if BP.load(vol=v).found and not carve_pairs_env(book=carve_book, vol=v)]
+
+
+def registry_variant_pairs(path=None) -> frozenset:
+    """形近字组登记表（cv `config/near_groups/v2.json`）里所有 type=variant 组的字对 {frozenset({a, b})}：组内两两成对（type_override 已并在表里）。
+    `path` 不给走 cv 读口；读不到登记表直接报错（异体拦不能无声失效）。"""
+    import itertools
+    if path:
+        groups = json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values()
+        chars = [g["chars"] for g in groups if g.get("type") == "variant"]
+    else:
+        from .._cv import near_registry_mod
+        chars = [list(g.chars) for g in near_registry_mod.load().by_type("variant")]
+    return frozenset(frozenset(p) for cs in chars for p in itertools.combinations(cs, 2))
+
+
+def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset()) -> str | None:
     """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
     返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
     diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
@@ -336,6 +360,11 @@ def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of) -> 
     hit = sorted(carve_of(vol).get(ch, set()) & {x for x in others if x and x != ch})
     if hit:
         return f"「{ch}」与「{'、'.join(hit)}」是按刻形记的字对"
+    # 异体形不同（GM3 12-22，康熙字典 04:50:2:6a、04:122:6:14b：库首位和图上是戸，文意判在 尸户 对里选了户）：要放的字与库首位／机器首选／整理本字互为异体
+    # （登记表 variant 组）而字形不同 → 不放。放行字与库首位同一字形才放。
+    vh = sorted(x for x in others if x and x != ch and frozenset((ch, x)) in variants)
+    if vh:
+        return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图"
     return None
 
 
@@ -353,6 +382,7 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
     seen: set = set()
     if vision_reads is None:
         vision_reads = existing_vision_reads({str(r.get("book") or book) for r in rows if r.get("book") or book})
+    variants = registry_variant_pairs()
     if carve_of is None:
         from ..collect import carve_pairs_env
         _cc: dict = {}
@@ -385,7 +415,7 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             if not any(others - {None, ""}) and carve_of(r["book"]).get(ch):
                 skipped.append((r, "行里缺 cand／machine／ref，刻形字对核不了（只核了看图读法），不放"))
                 continue
-            why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of)
+            why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants)
             if why:
                 skipped.append((r, why))
                 continue
@@ -428,6 +458,8 @@ def main(argv=None) -> int:
     bad_cfg = carve_config_problems({str(r.get("book") or a.book) for r in rows}, a.book_name)
     if bad_cfg and not a.no_carve_config:
         raise SystemExit("✗ 刻形字对配置查不到，刻形守卫会无声放过：\n  " + "\n  ".join(bad_cfg) + "\n  补配置（书层 ref_carved_pairs、GUJI_CARVE_PAIRS、--book-name），或明知如此加 --no-carve-config")
+    for line in carve_empty_notes({str(r.get("book") or a.book) for r in rows}, a.book_name):
+        print(line)
     ok, skipped = plan(rows, held, groups=gs, book=a.book, carve_book=a.book_name)
     print(f"输入 {len(rows)} 格：可写 {len(ok)}，跳过 {len(skipped)}")
     for why, n in Counter(w for _, w in skipped).most_common():

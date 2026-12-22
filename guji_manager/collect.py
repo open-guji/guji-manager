@@ -560,7 +560,22 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         # 但它不是独立于二者的证据——不得走放行，一律留网站二选一卡人审
         return "二选一盲读的答案按构造在机器首选／整理本之中，不算第二个独立证据，留人审（二选一卡）"
     if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
-        return majority_gate(ch, r, ctx)
+        why = majority_gate(ch, r, ctx)
+        if why:
+            return why
+        # M 档提前返回不走下面的看图相反／刻形字对，这里补上（GM3 12-22）：裁定带的看图读法与多数字相反、或多数字与机器首选／整理本字／该格另一候选是按刻形记的字对，都不放
+        why = vision_dissent(ch, r, same)
+        if why:
+            return why
+        others = {x for x in (machine, ref, *(r.get("cand") or "")) if x and not same(x, ch)}
+        if carve.get(ch, set()) & others:
+            return f"「{ch}」与「{'、'.join(sorted(carve[ch] & others))}」是按刻形记的字对，不放（留人看图）"
+        from .feedback.majority import registry_variant_pairs
+        vp = registry_variant_pairs()
+        vh = sorted(x for x in others if frozenset((ch, x)) in vp)
+        if vh:
+            return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图，不放"
+        return None
     # 无参校段（Sheldon 12-18，AI放行规则第 24 节）：参校本源缺叶或未声明的成片无文本锚（R04，或同段成片 R02/P02）按没有参校本来：
     # 坐标猜的参校字不是证据，整理本字不认 E1、K 档 coord 邻格不认、ref_gap 高置信也放不适用；高置信另要 E1′（AI 字＝机器首选）或 E2（看图）
     nrs = bool(no_ref_seg or r.get("no_ref_seg")) and not strict

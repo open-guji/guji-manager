@@ -158,3 +158,21 @@ def test_ruling_vis_chars_reads_old_vision_not_wenyi_second_route():
     assert N._ruling_vis_chars({"vis": {"reads": [{"c": "失"}], "c": "失"}}) == ["失"]
     assert N._ruling_vis_chars({"vis_c": "夫"}) == ["夫"]
     assert N._ruling_vis_chars({"ab": ["夫", "夫"], "ev": ["wenyi"]}) == []
+
+
+def test_classify_counts_variant_lib_top_separately():
+    v2 = {"p:户戸": {"type": "variant", "chars": ["户", "戸"]}, "p:尸户": {"type": "near", "chars": ["尸", "户"]}}
+    doc = {"cells": [_cell("1:1:1", lt=("戸", "尸"), refc="户")]}
+    cells, st = N.classify("04", doc, v2)
+    assert cells == [] and st["库首位与整理本互为异体形（单列，不当文意判同，不送判）"] == 1
+
+
+def test_first_apply_of_reads_ledger(tmp_path):
+    lg = tmp_path / "l.tsv"
+    assert N.first_apply_of(lg, "995ejelvk0") is True                       # 账不存在＝没真写过
+    lg.write_text("t\td\t1\t0.01\tapply:995ejelvk0\n", encoding="utf-8")
+    assert N.first_apply_of(lg, "995ejelvk0") is False and N.first_apply_of(lg, "988g3f0wsu") is True
+
+
+def test_no_apply_books_listed():
+    assert {"988g25ri0x", "988g44mdch", "988g89tszv"} == set(N.NO_APPLY_UNTIL_CARVE_CONFIRMED)

@@ -61,9 +61,15 @@ def _lib_top(c: dict) -> list[str]:
     return [x["c"] if isinstance(x, dict) else x[0] for x in (c.get("lib_top") or [])]
 
 
+def _variant_pairs_of(v2: dict) -> set:
+    import itertools
+    return {frozenset(p) for g in v2.values() if g.get("type") == "variant" for p in itertools.combinations(g["chars"], 2)}
+
+
 def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Counter]:
     """一册待审单 → 该走文意的格。口径同 majority_pipeline scan：①页面带 grp 的格；②不带 grp 但库首位与整理本字（或库第二位）
     同在 v2 登记表一个 `type=near` 组里。异体型（variant）、切分／缺字／符号等原因不挑。"""
+    vpairs = _variant_pairs_of(v2)
     in_group: dict[str, set] = collections.defaultdict(set)
     for g, d in v2.items():
         for ch in d["chars"]:
@@ -77,6 +83,9 @@ def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Cou
         lt = _lib_top(c)
         rec = {"vol": vol, "cell": f"{vol}:{c['cell']}", "u": c["u"], "machine": lt[0] if lt else "", "ref": c.get("refc") or "",
                "cur": "", "reason": r, "ai": "", "lt": lt}
+        if lt and rec["ref"] and frozenset((lt[0], rec["ref"])) in vpairs:
+            stat["库首位与整理本互为异体形（单列，不当文意判同，不送判）"] += 1
+            continue
         if g:
             if r.startswith(SKIP_REASONS):
                 stat[f"带组但原因是{r}（不挑）"] += 1
@@ -275,16 +284,17 @@ def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) ->
     """strict 档（same）与多数票档（maj）落放行前的两道拦，判法同 `feedback.majority.hold_reason`（多数票档在 `majority.plan` 里也会再拦一次）：
     ①这格已有看图读法与要放的字不同 → 不放；②要放的字与该格另一候选／机器首选／整理本字是按刻形记的字对 → 不放。
     只把 same／maj 压成 False，原因记在 `hold`（备注读它）。"""
-    from .feedback.majority import hold_reason
+    from .feedback.majority import hold_reason, registry_variant_pairs
+    variants = registry_variant_pairs()
     stat: collections.Counter = collections.Counter()
     for r in rows:
         if not (r["same"] or r.get("maj")):
             continue
         ch = r.get("major") if r.get("maj") else r["ai"]
         others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
-        why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of)
+        why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of, variants)
         if why:
-            stat["已有看图读法与文意相反，不放" if why.startswith("已有看图") else "刻形字对，不放"] += 1
+            stat["已有看图读法与文意相反，不放" if why.startswith("已有看图") else ("异体形不同须看图，不放" if "互为异体" in why else "刻形字对，不放")] += 1
             r["same"] = r["maj"] = False
             r["hold"] = why
     return stat
@@ -306,6 +316,15 @@ def cmd_agg(a) -> int:
     return 0
 
 
+# 书层刻形字对没登记、GM3／CV3 也还没书面确认「这本没有按刻形记的字对」前，这几本不真写（GM3 12-22）；确认后由他们说，再去掉这里
+NO_APPLY_UNTIL_CARVE_CONFIRMED = {"988g25ri0x": "后汉书", "988g44mdch": "三国志", "988g89tszv": "汉书"}
+
+
+def first_apply_of(ledger: Path, bookid: str) -> bool:
+    """花费账（ai-team 那一份 TSV）里有没有这本书先前的 `apply:<书id>` 记录；没有＝这本书第一次真写，必须先有过闸的 sample.tsv。"""
+    return not (ledger.is_file() and any(f"apply:{bookid}" in x for x in ledger.read_text(encoding="utf-8").splitlines()))
+
+
 def _sha1(p: Path) -> str:
     import hashlib
     return hashlib.sha1(p.read_bytes()).hexdigest()
@@ -324,11 +343,15 @@ def cmd_sample(a) -> int:
     rows = json.loads(gp.read_text(encoding="utf-8"))
     pool = [r for r in rows if r["same"] or r.get("maj")]
     random.Random(1).shuffle(pool)
+    ctxp = d / "run" / "ctx.json"
+    ctx = json.loads(ctxp.read_text(encoding="utf-8")) if ctxp.exists() else []
     with open(d / "sample.tsv", "w", encoding="utf-8") as f:
         f.write(f"# gate.json sha1={_sha1(gp)}\n")
         for r in pool[:30]:
-            f.write(f"{r['cell']}\t放{r['major'] or r['ai']}（候选{r['cand']}）\t\n")
-    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {d}/sample.tsv；看原图后在第 3 列填 对／错，0 错才能 --apply")
+            c = ctx[r["k"]] if isinstance(r.get("k"), int) and r["k"] < len(ctx) else {}
+            ch = r["major"] or r["ai"]
+            f.write(f"{r['cell']}\t放{ch}（候选{r['cand']}）\t\t{(c.get('L') or '')[-14:]}【{ch}】{(c.get('R') or '')[:14]}\n")
+    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {d}/sample.tsv；第 3 列填 对／错（由 CV3 读字模型＋人看图记录核，不用 AI 看图；第 4 列是上下文，细笔画对以文意为准），0 错才能 --apply")
     return 0
 
 
@@ -366,12 +389,16 @@ def cmd_apply(a) -> int:
     if not ap.exists():
         ap.write_bytes(gp.read_bytes())               # 留 agg 原版；抽样的 sha1 对它
     rows = json.loads(ap.read_text(encoding="utf-8"))
-    if a.apply and (d / "sample.tsv").exists():          # 抽样可选（GM3 12-22：普通授权组落放行不抽样）；抽了就必须过闸
-        why = check_sample(d, ap, sum(1 for r in rows if r["same"] or r.get("maj")))
-        if why:
-            raise SystemExit(f"✗ 抽样闸不过：{why}")
-    elif a.apply:
-        print("提示：没有 sample.tsv，未抽样直接写（新命令在某书第一次真跑要先 `near-wenyi sample` 抽 30 格看原图）")
+    if a.apply:
+        if not a.bookid or not a.ledger:
+            raise SystemExit("✗ --apply 要给 <书id> 和 --ledger <花费账.tsv>（ai-team domain/CV/CV4/near-wenyi-方案-1222/花费账.tsv）：查这本书是不是第一次真写")
+        if a.bookid in NO_APPLY_UNTIL_CARVE_CONFIRMED:
+            raise SystemExit(f"✗ {NO_APPLY_UNTIL_CARVE_CONFIRMED[a.bookid]} 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）")
+        first = first_apply_of(Path(a.ledger), a.bookid)
+        if first or (d / "sample.tsv").exists():          # 每本书第一次真写必须有过闸的抽样；之后的批次抽样可选，抽了就必须过闸
+            why = check_sample(d, ap, sum(1 for r in rows if r["same"] or r.get("maj")))
+            if why:
+                raise SystemExit(f"✗ {'这本书第一次真写，' if first else ''}抽样闸不过：{why}")
     v2 = json.loads((Path(a.cv) / "config/near_groups/v2.json").read_text(encoding="utf-8"))["groups"]
     variant_groups = frozenset(g for g, x in v2.items() if x.get("type") == "variant")
     from ._cv import EventLog, feedback_root
@@ -389,6 +416,9 @@ def cmd_apply(a) -> int:
     if bad_cfg:
         (d / "no_carve_config.txt").write_text("\n".join(bad_cfg) + "\n", encoding="utf-8")
         a.batch_note = "；无书层刻形字对配置（--no-carve-config）"
+    from .feedback.majority import carve_empty_notes
+    for line in carve_empty_notes({r["vol"] for r in rows if r["same"] or r.get("maj")}, a.book_name):
+        print(line)
     carve_cache: dict[str, dict] = {}
     carve_of = lambda v: carve_cache.setdefault(v, carve_pairs_env(book=a.book_name, vol=v))
     st2 = vision_carve_hold(rows, existing_vision_reads({r["vol"] for r in rows if r["same"] or r.get("maj")}), carve_of)
@@ -400,6 +430,8 @@ def cmd_apply(a) -> int:
     ns = argparse.Namespace(dir=str(d / "run"), batch=a.batch, subclass="A", model="claude-session", by="AI文意", products=a.products,
                             fetch=a.fetch, workspace=a.workspace, apply=a.apply, sync=a.sync, note_extra=getattr(a, "batch_note", ""))
     rc = wenyi_batch.finish(ns)
+    if a.apply and rc == 0:
+        print(f"→ 请把这一行追加进花费账（记这本书已真写过）：{spend_line(str(d), 0)}\tapply:{a.bookid}\t{a.batch}")
     maj = [r for r in rows if r.get("maj")]
     if maj:
         mi = d / "majority_in.jsonl"
@@ -426,7 +458,7 @@ def add_parser(sub) -> None:
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
-    p.add_argument("--sync", action="store_true"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
+    p.add_argument("--sync", action="store_true"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 
 
 def _cmd(a) -> None:
