@@ -1,3 +1,4 @@
 - review/reasons：表格列（cv core/table_cols.is_table_col，旧 cv 回退 col≥100000）按无参照页（ref_by_design）判；border_cards 同口径（GM2，CV4 12-22）。正文格不变。
 - land：表格格（col≥100000）整类挂起，不出待审、不进网站队列，挂起格数单列（result.table_held）；正文格不变（GM2，CV4/CV0 12-22）。
 - glyphdb_admit：表格格（col≥100000）人裁挂起不进字形库，书文照常落，事件原样留库可重放补入库；计 table_hold／table_hold_keys（GM2，CV4 12-22）。
+- land_text.text_plan：导出里有表格格（col≥100000）就拦（blocked），表格格暂不落书文（GM2，CV0 12-22）。

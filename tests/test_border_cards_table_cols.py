@@ -28,3 +28,9 @@ def test_drop_table_cells_body_unchanged():
     assert cell_col("x") is None and cell_col("b:3:5:7") == 5
     body = [{"cell": f"b:1:{i}:1"} for i in range(1, 22)]
     assert drop_table_cells(body) == (body, [])
+
+
+def test_table_cells_in_export():
+    from guji_manager.land_text import table_cells_in
+    chars = [("b:3:5:7", "字"), ("b:3:100101:2", "一"), ("b:3:21:1b", "x")]
+    assert table_cells_in(chars) == ["b:3:100101:2"] and table_cells_in([("b:3:5:7", "字")]) == []

@@ -343,6 +343,17 @@ def open_pending(store: P.ItemStore) -> dict[str, dict]:
     return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
 
 
+def table_cells_in(chars) -> list[str]:
+    """导出 char.json 里的表格格（col≥100000）格号。表格格暂不落书文（CV0 12-22：身份办法定之前，表格格只在验收链里用）。"""
+    from .table_cols import cell_col, is_table_col
+    out = []
+    for a, *_ in chars:
+        c = cell_col(a)
+        if c is not None and is_table_col(c):
+            out.append(a)
+    return out
+
+
 def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, human: dict | None = None,
               fill_pages: dict | None = None) -> dict:
     """只读计划：返回 {changes:[(格,现行字,包字,落字,类别)], counts, table}；不写 book-text。"""
@@ -363,6 +374,10 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
                         f"用 python -m guji_manager.ops.renumber 把 book-text 改成 {ch}，或改册配置")
         return {"status": "blocked", "why": why}
     from .formats.guji_char_cord import half_jz_lacuna_runs
+    tbl = table_cells_in(B._chars(new))
+    if tbl:      # 表格格暂不落书文：导出里有就拦，不静默落、不静默丢
+        return {"status": "blocked", "why": f"导出里有表格格 {len(tbl)} 个（col≥100000，如 {tbl[:3]}）：表格格暂不落书文（身份办法定之前只在验收链里用），"
+                                            f"别把开了 table_chars 的包当 ★main 落文本"}
     half = [(d, [k for k in ks if k not in pending]) for d, ks in half_jz_lacuna_runs(new)]
     half_out = [d for d, ks in half if ks]
     if half_out:     # 导出器只提示（GM4 12-03）；这里把关：整段阙文的单边夹注格必须在待审条目里、让人看图，否则是切坏格静默落
