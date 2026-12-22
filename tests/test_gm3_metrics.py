@@ -87,10 +87,9 @@ def test_bench_age_mixed_formats_and_missing_book():
     gates = {"results": [{"book_id": "A", "bench": "read-3a-vol", "ran_at": "2026-12-02T10:00:00Z", "cv_version": "0.10.14"},
                          {"book_id": "A", "bench": "read-3a-e2e", "ran_at": "20261128-111115", "cv_version": "0.10.14"}]}
     out = M.bench_age(gates, NOW, TS, {"A", "B"})
-    a = [r for r in out if r["tag"].endswith("READ_AGE_D")][0]
+    a = [r for r in out if r["tag"].endswith("READ3A_GATE_AGE_D")][0]
     assert 19 < a["value"] < 21                      # 取最新的 ISO 那条，紧凑格式也能解析而不是被字符串排序排到最前
-    nb = [r for r in out if r["tag"] == "BOOK.B.ALL.BENCH.ANY_AGE_D"][0]
-    assert nb["value"] is None and nb["detail"]["nobase"] and nb["quality"] == "UNCERTAIN"
+    assert not [r for r in out if ".BENCH." in r["tag"]]   # BENCH.* 归 CV0 一处推
 
 
 def test_hold_file_glob_and_overdue(tmp_path):

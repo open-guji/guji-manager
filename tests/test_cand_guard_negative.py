@@ -128,20 +128,27 @@ def test_carve_pair_blocked(a, b):
     assert _hold(carve)(ev("115:12:2:16a", a, cand=a + b, book="115"), a, {b}, None, None)
 
 
-# 须看图字对：太大 問間 候𠉀 専專 偏徧
-@pytest.mark.parametrize("pair", ["太大", "問間", "候𠉀", "専專", "偏徧"])
+# 须看图字对：候𠉀 専專 偏徧（太大 問間 用户 12-22 10:57Z 选「全部直接放」，已移出，见下）
+@pytest.mark.parametrize("pair", ["候𠉀", "専專", "偏徧"])
 @needs_cv
 def test_image_only_pairs_blocked(pair):
     a, b = pair
     assert _hold()(ev("95:74:2:5", a, cand=pair, book="95"), a, {b}, None, None)
 
 
-# 大抵 的 太：机器首选与整理本一致、文意读成另一字（殿本 95:74:2:5、92:48:9:6）
-@pytest.mark.parametrize("cell", ["95:74:2:5", "92:48:9:6", "01:1:1:1"])
+# 机器首选与整理本一致、文意读成另一字 → 须看图（子于 等照拦）；太大、問間 用户 12-22 10:57Z 选直接放，免此拦
+@pytest.mark.parametrize("cell,ch,mach", [("60:114:6:9", "子", "于"), ("01:1:1:1", "戌", "戊")])
 @needs_cv
-def test_machine_ref_agree_blocks_meaning_flip(cell):
+def test_machine_ref_agree_blocks_meaning_flip(cell, ch, mach):
     M = _M()
-    assert M.hold_reason(cell, cell.split(":")[0], "大", {"大", "太"}, {}, lambda v: {}, frozenset(), machine="太", ref="太", pure={})
+    assert M.hold_reason(cell, cell.split(":")[0], ch, {ch, mach}, {}, lambda v: {}, frozenset(), machine=mach, ref=mach, pure={})
+
+
+@pytest.mark.parametrize("cell,ch,mach", [("95:74:2:5", "大", "太"), ("22:139:2:9", "太", "大"), ("76:13:7:6", "間", "問")])
+@needs_cv
+def test_user_direct_pairs_not_blocked(cell, ch, mach):
+    M = _M()
+    assert not M.hold_reason(cell, cell.split(":")[0], ch, {ch, mach}, {}, lambda v: {}, frozenset(), machine=mach, ref=mach, pure={})
 
 
 # 本周 release_bench 里 v1213 放错的真错例（CV4 12-22 复算：金标 105 格里真错 9）：现有拦（hold_reason／IMAGE_ONLY）按 cell 复核。
@@ -149,8 +156,9 @@ def test_machine_ref_agree_blocks_meaning_flip(cell):
 # 「已知漏」＝机器首选非空、整理本空、字对不在须看图名单，现有规则本来就拦不住（口径：机器、整理本都空/不一致的格维持原口径，
 # 用户未改；见 重放-八对与六格-1222/README），用 xfail 记下来，不算红；将来补拦后会转 XPASS 提醒去掉标记。
 REAL_ERRORS = [
-    ("82:65:8:7", "呂", "吕", "吕", "㠯", False), ("95:74:2:5", "大", "太", "太", "太", False), ("92:48:9:6", "大", "太", "太", "太", False),
-    ("60:114:6:9", "子", "于", "于", "于", False), ("22:139:2:9", "太", "大", "大", "", False), ("76:13:7:6", "間", "問", "", "", False),
+    ("82:65:8:7", "呂", "吕", "吕", "㠯", False), 
+    # 太大、問間 的 95:74:2:5、92:48:9:6、22:139:2:9、76:13:7:6：用户 12-22 10:57Z 选「全部直接放」，字对不再拦；这 4 格是金标已定字，靠人裁／金标压过 AI，不靠字对拦
+    ("60:114:6:9", "子", "于", "于", "于", False),
     ("21:95:8:5", "入", "八", "八", "", True), ("87:41:6:3", "未", "末", "末", "", True), ("38:94:1:14", "出", "山", "山", "", True),
     ("18:115:3:20", "面", "而", "而", "", True),
 ]
@@ -191,7 +199,7 @@ def test_trad_simp_fold_only_for_candidate_check(monkeypatch):
 # ── near-wenyi「三路全同」走 wenyi_batch.finish 的整条路径（CV4 审出：自拼 payload 不带候选，闸空转）──
 def _finish_event(r):
     from guji_manager.wenyi_batch import confirm_payload
-    p = confirm_payload(r, CharNorm({}), "claude-x")
+    p = confirm_payload({"L": "前文前文", "R": "后文后文", **r}, CharNorm({}), "claude-x")
     return NS(target=NS(key=r["cell"], book=r["vol"], anchor={"u": r["u"]}), payload=p)
 
 
@@ -218,9 +226,9 @@ def test_finish_path_no_candidates_refused_but_nochar_ok():
 
 
 @needs_cv
-@pytest.mark.parametrize("ai,machine,cand", [("户", "戸", "尸户"), ("大", "太", "太大"), ("間", "問", "問間")])
+@pytest.mark.parametrize("ai,machine,cand", [("户", "戸", "尸户"), ("偏", "徧", "偏徧")])
 def test_finish_path_hard_blocks_apply(ai, machine, cand):
-    """整条路径：带了 machine／cand，户戸异体、太大、問間 须看图都被一致闸拦住。"""
+    """整条路径：带了 machine／cand，户戸异体、偏徧 须看图都被一致闸拦住。"""
     e = _finish_event(dict(vol="04", cell="04:1:1:1", u=1, ai=ai, machine=machine, cand=cand))
     ok, bad = guard([e], norm=CharNorm({}), hold=_hold(), exempt=NO_EXEMPT)
     assert not ok and bad
@@ -255,3 +263,35 @@ def test_variant_block_still_catches_machine_or_ref_and_short_cand():
     assert "互为异体" in (check_event(ev("a:1:1:1", "刺", cand=LONG, machine="㓨", ref="刺"), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")
     assert "互为异体" in (check_event(ev("a:1:1:2", "吕", cand="吕呂", machine="呂", ref=""), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")
     assert "互为异体" in (check_event(ev("a:1:1:3", "吕", cand=LONG, machine="呂", ref="吕"), norm=CharNorm({}), hold=h, exempt=NO_EXEMPT) or "")
+
+
+# QTW 12-22 真例：086:21:9:4a（夹注格，全唐文书文格号不带 a／b，按格号取空上下文）三票只凭先验投「已」被放行，应为「紀」
+def test_real_case_086_21_9_4a_empty_context_refused():
+    e = _finish_event(dict(vol="086", cell="086:21:9:4a", u=4185, ai="已", machine="紀", ref="紀", cand="已己巳", L="", R=""))
+    ok, bad = guard([e], norm=CharNorm({}), exempt=NO_EXEMPT)
+    assert not ok and "上下文" in bad[0][1]
+
+
+def test_majority_event_without_context_refused_and_with_context_passes():
+    from guji_manager.feedback import majority as M
+    row = {"book": "086", "cell": "086:21:9:4a", "u": 4185, "group": "jys", "cand": "已己巳", "machine": "已", "ref": "已", "ctx": {"left": "", "right": ""}}
+    ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True)
+    assert "上下文" in (check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) or "")
+    row["ctx"] = {"left": "暴者言", "right": "困久得申"}
+    ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True)
+    assert check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) is None
+
+
+# 12-22 脉经备选列：放行字不是整理本字、候选里又没有整理本字＝候选取错（悸→季、羊→年）
+@pytest.mark.parametrize("cell,ch,ref,cand", [("5:55:9:7", "季", "悸", "季李乖"), ("6:38:10:17", "年", "羊", "年牢革罕皁")])
+def test_ref_missing_from_candidates_refused(cell, ch, ref, cand):
+    e = ev(cell, ch, machine=ch, ref=ref, cand=cand)
+    assert "整理本字" in (check_event(e, norm=CharNorm({}), exempt=NO_EXEMPT) or "")
+
+
+def test_ref_check_not_triggered_when_ref_in_cand_equal_or_placeholder():
+    n = CharNorm({})
+    assert check_event(ev("a:1:1:1", "季", machine="季", ref="悸", cand="季悸李"), norm=n, exempt=NO_EXEMPT) is None   # 整理本字在候选
+    assert check_event(ev("a:1:1:2", "悸", machine="季", ref="悸", cand="季李乖"), norm=n, exempt=NO_EXEMPT) is None   # 放行字＝整理本字
+    assert check_event(ev("a:1:1:3", "那", machine="那", ref="〓", cand="那郍挪"), norm=n, exempt=NO_EXEMPT) is None    # 〓 占位不算
+    assert check_event(ev("a:1:1:4", "熱", machine="熱", ref="热", cand="熱熟"), norm=n, exempt=NO_EXEMPT) is None      # 繁简折叠

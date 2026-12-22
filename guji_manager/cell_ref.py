@@ -61,6 +61,13 @@ def cell_ref(cell_id: str, *, root: Path | str | None = None, cells_sha: str | N
         line = led.page(page)
         if not line or line.get("cells_sha") != cells_sha:
             line = led.by_sha(page, cells_sha)
+        if line is None or cell_id not in (line.get("map") or {}):
+            # 字块戳（「+」后半）不同、切分段（含 @alt 备选列状态）相同：格的身份由切分定，字块图重渲染不改身份 → 认同切分段的账行
+            # （康熙 04 回放：事件戳字块段比账里行新，6 格切分段、格、u 全一致，不是错位）
+            head = str(cells_sha).split("+", 1)[0]
+            same = [d for d in led.lines if int(d.get("page") or 0) == int(page) and not d.get("for_sha")
+                    and str(d.get("cells_sha") or "").split("+", 1)[0] == head and cell_id in (d.get("map") or {})]
+            line = same[-1] if same else line
         u = (line or {}).get("map", {}).get(cell_id)
         if u is None:
             raise UidMissing(f"{cell_id}：{book} 身份账里第 {page} 页没有 cells_sha={cells_sha} 的行含这一格"

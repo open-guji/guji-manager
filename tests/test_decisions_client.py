@@ -94,3 +94,22 @@ def test_write_403_tries_next_token(server):
     dc.tokens = ["ro", "main"]
     dc.submit("w1", "02", u=3, kind="confirm", value="己", id="e1")
     assert dc.token == "main"
+
+
+def test_book_must_match_cell_key_head():
+    import pytest
+    from guji_manager.decisions_client import check_book_matches_key as chk
+    chk({"id": "a", "book": "26", "cellKey": "26:3:1:2"})
+    chk({"id": "a", "book": "003", "cellKey": "003:3:1:2"})      # 位数不假定
+    chk({"id": "a", "book": "05"})                              # 无格键不查
+    for bad in ({"book": "988g89tszv", "cellKey": "26:3:1:2"}, {"book": "004", "cellKey": "04:63:1:8"}):
+        with pytest.raises(ValueError, match="不一致"):
+            chk({"id": "a", **bad})
+
+
+def test_submit_many_autofixes_book(capsys):
+    from guji_manager.decisions_client import fix_book_from_key
+    d = {"id": "a", "book": "988g89tszv", "cellKey": "26:3:1:2"}
+    assert fix_book_from_key(d) and d["book"] == "26"
+    assert "自动改成" in capsys.readouterr().out
+    assert not fix_book_from_key({"id": "b", "book": "26", "cellKey": "26:3:1:2"})

@@ -277,7 +277,7 @@ FAM = {"read3a": "READ", "decide": "DEC", "cut": "CUT"}
 
 
 def bench_age(gates: dict, now: datetime, ts: str, active: set[str] | None = None) -> list[dict]:
-    """scada gates.json → 每书每类最新一次门禁的年龄（天）；ran_at 两种格式（ISO／紧凑 20261128-111115）都认；没有任何门禁的活跃书出 value=null＋detail.nobase。"""
+    """scada gates.json → 每书每类最新一次门禁的年龄（天）；ran_at 两种格式（ISO／紧凑 20261128-111115）都认；（12-22 起：BENCH.<族>_AGE_D 由 CV0 一处推，这里只留 3a 放行门禁年龄 GM3A.READ3A_GATE_AGE_D——scada 门禁里 read-3a* 类，口径与 CV0 的「识字族」不同。）"""
     def parse(s: str):
         for f in ("%Y-%m-%dT%H:%M:%SZ", "%Y%m%d-%H%M%S"):
             try:
@@ -298,12 +298,8 @@ def bench_age(gates: dict, now: datetime, ts: str, active: set[str] | None = Non
         k = (r["book_id"], cls(r["bench"]))
         if k not in latest or t > latest[k][0]:
             latest[k] = (t, r.get("cv_version", ""))
-    out = [_row(ts, f"BOOK.{b}.ALL.BENCH.{FAM[c]}_AGE_D", round((now - t).total_seconds() / 86400, 1), 20, "latest", "day", {"cv": cv, "gate_class": c}, src=SRC)
-           for (b, c), (t, cv) in sorted(latest.items()) if c in FAM]
-    for b in sorted((active or set()) - {k[0] for k in latest}):
-        r = _row(ts, f"BOOK.{b}.ALL.BENCH.ANY_AGE_D", None, 20, "latest", "day", {"note": "no gate result", "nobase": True})
-        r["quality"] = "UNCERTAIN"
-        out.append(r)
+    out = [_row(ts, f"BOOK.{b}.ALL.GM3A.READ3A_GATE_AGE_D", round((now - t).total_seconds() / 86400, 1), 20, "latest", "day", {"cv": cv, "gate_class": c}, src=SRC)
+           for (b, c), (t, cv) in sorted(latest.items()) if c == "read3a"]
     return out
 
 
