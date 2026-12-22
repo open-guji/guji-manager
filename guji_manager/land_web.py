@@ -496,6 +496,46 @@ def center_human_cells(data: Path, vol: str) -> set[str]:
     return out
 
 
+def human_u_follow(data: Path, vol: str, char_doc: dict, same=None) -> dict:
+    """中心库定字人裁按 u 跟到 book-text 现格（u 不随切分变；``load_human`` 按格号读，改过切分的旧格读不到）。
+    每个 u 取最新一条人裁（level=human 的 confirm，或三位册段文件里被会员确认的网站票，值是单字）。
+    返回 {follow: {现格: 人裁字}（现文本字与人裁一致）, diff: [(现格, 人裁字, 现文本字)], lost: [(u, 裁时格号, 字)]（u 已不在现文本）,
+    no_u: [(裁时格号, 字)]（人裁没带 u，只能按格号读）}。"""
+    eq = same or (lambda p, q: p == q)
+    best: dict[int, tuple[str, str, str]] = {}
+    no_u: dict[str, tuple[str, str]] = {}
+    for name, ballots in ((vol, False), (vol.zfill(3), True)):
+        f = Path(data) / "feedback" / "decisions" / f"{name}.jsonl"
+        if not f.exists() or (ballots and name == vol):
+            continue
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            v = r.get("value")
+            ok = (r.get("confirmed") and r.get("level") == "reader") if ballots else r.get("level") == "human"
+            if r.get("kind") != "confirm" or not ok or not isinstance(v, str) or len(v) != 1:
+                continue
+            ck = f"{vol}:{str(r.get('cell_key') or '').split(':', 1)[-1]}"
+            u, ts = r.get("u"), str(r.get("ts") or "")
+            if isinstance(u, int) and u > 0:
+                if u not in best or ts >= best[u][0]:
+                    best[u] = (ts, v, ck)
+            elif r.get("cell_key"):
+                if ck not in no_u or ts >= no_u[ck][0]:
+                    no_u[ck] = (ts, v)
+    cur = {x.get("u"): (a, x.get("c")) for p_ in char_doc.get("pages", []) for col in p_.get("columns", []) for a, x in
+           ((c["a"], c) for c in col.get("cells", [])) if x.get("u") is not None}
+    follow, diff, lost = {}, [], []
+    for u, (_, ch, ck) in sorted(best.items()):
+        if u not in cur:
+            lost.append((u, ck, ch))
+            continue
+        a, t = cur[u]
+        (follow.__setitem__(a, ch) if eq(t, ch) else diff.append((a, ch, t)))
+    return {"follow": follow, "diff": diff, "lost": lost, "no_u": sorted((k, v[1]) for k, v in no_u.items())}
+
+
 def human_ledger_problem(vol: str, center: set[str], read: dict | None, floor: float = HUMAN_READ_FLOOR) -> str | None:
     """1.x 落字前核人裁账读全了没有；有问题返回原因（含册号与两边条数），没问题 None。
     读不到、中心库有人裁而读到 0、读到的比中心库的少过 ``floor``、读到的格中心库里没有的占多数，一律拦。"""
@@ -837,8 +877,19 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             os.environ["GUJI_WORKSPACE"] = str(ws_dir)
             hm = load_human(vol)
             center = center_human_cells(data, vol)
-            bad = human_ledger_problem(vol, center, hm)
-            print(f"[land-web] 1.x 册 {vol} 人裁账：中心库 {len(center)} 格，守卫读到 {None if hm is None else len(hm)} 格" + (f"；拦：{bad}" if bad else "；通过"), flush=True)
+            from .charnorm import codepoints_of, load_norm
+            try:
+                same_ = load_norm(None, codepoints_of(data, vol)).same
+            except Exception:  # noqa: BLE001
+                same_ = None
+            fu = human_u_follow(data, vol, json.loads((wt / bt_dir(text_id) / f"{stems[vol]}.char.json").read_text(encoding="utf-8")), same_)
+            eff = None if hm is None else {**hm, **{a: c for a, c in fu["follow"].items() if a not in hm}}     # 按格号读到的 ∪ 按 u 跟上的
+            miss_cells = [k for k, _ in fu["no_u"] if hm is not None and k.split(":", 1)[1] not in hm]
+            bad = human_ledger_problem(vol, center, eff)
+            print(f"[land-web] 1.x 册 {vol} 人裁账：中心库 {len(center)} 格；按格号读到 {None if hm is None else len(hm)}、按 u 跟到现格再加 "
+                  f"{0 if eff is None or hm is None else len(eff) - len(hm)}（字不同 {len(fu['diff'])}，己已巳等）；仍跟不上 {len(fu['lost']) + len(miss_cells)} 格"
+                  f"（u 已不在现文本 {len(fu['lost'])}：{[x[1] for x in fu['lost']][:20]}；无 u 且格号也读不到 {len(miss_cells)}：{miss_cells[:20]}）"
+                  + (f"；拦：{bad}" if bad else "；通过"), flush=True)
             if bad:
                 landed[vol] = {"status": "guard-stop", "why": bad, "commit": None, "n": len(edits)}
                 continue

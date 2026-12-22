@@ -348,3 +348,24 @@ def test_load_human_merges_three_digit_ballot_keys(monkeypatch):
     assert h == {"88:6:6b": "務", "1:1:1": "甲", "2:2:2": "乙"}
     monkeypatch.setattr(B, "_latest_pin_ts", lambda b, alt, cells: {("001", "88:6:6b"): "2026-11-10", ("01", "88:6:6b"): "2026-12-05"})
     assert B.load_human("01")["88:6:6b"] == "總"
+
+
+def test_human_u_follow(tmp_path):
+    """人裁按 u 跟到现格：改过切分后格号变了也能跟上；字不同、u 没了、没带 u 的分开列。"""
+    import json
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    r = lambda ck, u, v, ts, lv="human": {"kind": "confirm", "level": lv, "value": v, "cell_key": ck, "u": u, "ts": ts}
+    rows = [r("01:1:1:1", 7, "甲", "2026-01-01"), r("01:1:1:1", 7, "乙", "2026-02-01"),     # 同 u 取最新
+            r("01:9:9:9", 8, "丙", "2026-01-01"),                                           # 现文本字不同
+            r("01:5:5:5", 9, "丁", "2026-01-01"),                                           # u 已不在现文本
+            r("01:6:6:6", None, "戊", "2026-01-01")]                                        # 没带 u
+    (d / "01.jsonl").write_text("\\n".join(json.dumps(x, ensure_ascii=False) for x in rows), encoding="utf-8")
+    doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "3:3:3", "u": 7, "c": "乙"},        # 格号变了（1:1:1 → 3:3:3），u 跟上
+        {"a": "9:9:9", "u": 8, "c": "己"}]}]}]}
+    got = L.human_u_follow(tmp_path, "01", doc)
+    assert got["follow"] == {"3:3:3": "乙"}
+    assert got["diff"] == [("9:9:9", "丙", "己")]
+    assert got["lost"] == [(9, "01:5:5:5", "丁")]
+    assert got["no_u"] == [("01:6:6:6", "戊")]
