@@ -44,6 +44,7 @@ def is_uid(ref) -> bool:
 
 
 _WARNED: set[str] = set()
+SKIP_SHA_ENV = "GUJI_UID_SKIP_SHA_CHECK"     # =1：写入路径（盖 u）也不核 cells_sha（紧急逃生口，别常开）
 
 
 def cell_ref(cell_id: str, *, root: Path | str | None = None, cells_sha: str | None = None) -> int | str:

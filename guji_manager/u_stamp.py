@@ -12,17 +12,23 @@ u 来自 `cell_ref()`（T1 字格身份账）：册**有账**时返回 int，册
 """
 from __future__ import annotations
 
+import os
 from typing import Callable, Iterable
 
 
 def _cell_ref() -> Callable[[str], object]:
     """批量用的 cell_ref：同一次调用里每册只读一次账、只建一次「格号→u」表（`cell_ref` 逐格查要每次重算各页最后一行）。
     口径同 `cell_ref`：册没账恒等返回格号；有账缺格抛 `UidMissing`。"""
+    from . import cell_ref as _cr
     from .cell_ref import UidMissing, _ledger
     cur: dict[str, dict[str, int] | None] = {}
 
-    def ref(cid: str):
+    def ref(cid: str, cells_sha=None):
         book = cid.split(":", 1)[0]
+        if cells_sha and not os.environ.get(_cr.SKIP_SHA_ENV):
+            led = _ledger(book)
+            if led is not None and led.exists:       # 给了 sha：只认同页同 sha 的账行，不借同号（CV4 12-22）
+                return _cr.cell_ref(cid, cells_sha=cells_sha)
         if book not in cur:
             led = _ledger(book)
             cur[book] = led.current() if led is not None and led.exists else None
@@ -44,11 +50,17 @@ def is_full_cell(cid: object) -> bool:
     return all(x.lstrip("-").isdigit() for x in (p, c, s))
 
 
-def u_of(cid: str, ref: Callable[[str], object] | None = None) -> int | None:
-    """完整格号 → u；册没账（`cell_ref` 恒等）或不是完整格号 → None。有账缺格照抛。"""
+def _sha_str(sha) -> str | None:
+    """锚里的 cells_sha：字符串才核（旧人裁锚可能是 {"row_segment":…} 字典，口径不同，不核）。"""
+    return sha if isinstance(sha, str) and sha else None
+
+
+def u_of(cid: str, ref: Callable[..., object] | None = None, cells_sha=None) -> int | None:
+    """完整格号 → u；册没账（`cell_ref` 恒等）或不是完整格号 → None。有账缺格照抛。
+    ``cells_sha`` 给了：只认账里同页同 sha 的行，对不上抛 ``UidMissing``（不借同号格）。"""
     if not is_full_cell(cid):
         return None
-    r = (ref or _cell_ref())(cid)
+    r = (ref or _cell_ref())(cid, cells_sha) if cells_sha else (ref or _cell_ref())(cid)
     return r if isinstance(r, int) and not isinstance(r, bool) else None
 
 
@@ -135,7 +147,7 @@ def stamp_rulings(evs: list, ref: Callable[[str], object] | None = None) -> int:
         p = e.payload if e.payload is not None else {}
         if "u" in p:
             continue
-        u = u_of(p.get("cell"), ref)
+        u = u_of(p.get("cell"), ref, _sha_str(p.get("cells_sha")))
         if u is not None:
             p["u"] = u
             e.payload = p
@@ -154,7 +166,7 @@ def stamp_human(evs: list, ref: Callable[[str], object] | None = None) -> int:
             continue
         if why_excluded(e):                    # u 回填排除名单（u_exclude）：不盖，require_u 会点名拒写
             continue
-        u = u_of(t.key, ref)
+        u = u_of(t.key, ref, _sha_str((t.anchor or {}).get("cells_sha")))
         if u is not None:
             t.anchor = {**(t.anchor or {}), "u": u}
             n += 1
