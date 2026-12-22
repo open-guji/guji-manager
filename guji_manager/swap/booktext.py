@@ -1649,7 +1649,7 @@ def declare_annotation_file(vdir: Path, ch: str, present: bool) -> bool:
     return True
 
 
-def sync_annotation(vdir: Path, ch: str, book: str) -> int | None:
+def sync_annotation(vdir: Path, ch: str, book: str, ws: Path | None = None) -> int | None:
     """标注层（圈、书名框）跟着本章**终稿 char**（换包、写回文字之后）从本机产物的框重建：anchor／text 都取终稿，
     人加的条目（source=human:*）保留（``annotation_export.build(old_doc=…)``）。没有框也没有旧文件就什么都不做。
     返回条目数；没有标注返回 0；本机读不到框（产物缺）返回 None，不动现有文件。"""
@@ -1660,7 +1660,8 @@ def sync_annotation(vdir: Path, ch: str, book: str) -> int | None:
         return None
     try:
         from .._cv import ProductStore
-        frames = ae.read_frames(ProductStore(), book, [p["page"] for p in char.get("pages") or []])
+        opt = ae.options(ws)          # 按书开关（workspace.yaml annotation:，缺省＝旧口径）
+        frames = ae.read_frames(ProductStore(), book, [p["page"] for p in char.get("pages") or []], **({"keep_all": True} if opt["keep_all"] else {}))
     except Exception as e:  # noqa: BLE001 —— 读不到产物不拦落字：标注层留原样
         print(f"   标注层没重建（读不到 {book} 的框：{type(e).__name__}: {e}）", file=sys.stderr)
         return None
@@ -1671,7 +1672,7 @@ def sync_annotation(vdir: Path, ch: str, book: str) -> int | None:
         # 新包没有框信息（没开框识别的包换进来）：别把旧标注层清掉——按字格永久编号 u 刷新 anchor／text，u 没了的条目才去掉
         doc = ae.refresh_by_u(old, char)
     else:
-        doc = ae.build(char, frames, old_doc=old)
+        doc = ae.build(char, frames, old_doc=old, keep_all=opt["keep_all"], exclude=opt["exclude"])
     wrote = ae.write(ann_p, doc)
     declare_annotation_file(Path(vdir), ch, wrote)
     return len(doc["annotations"]) if wrote else 0
@@ -2664,7 +2665,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
         return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
-    n_ann = sync_annotation(vdir, ch, book)
+    n_ann = sync_annotation(vdir, ch, book, ws)
     if n_ann:
         print(f"   标注层：{n_ann} 条（按终稿 char 重建）", file=sys.stderr)
     records = []
