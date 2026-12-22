@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2）：cv 形近字组登记表（`config/near_groups/`，cv v0.12.16 起）进底库清单后，precheck／交单预检（`corpus_repo_drift`、`submit_gate`）只有登记表对不上时加一句「钉的底库与这版 cv 登记表版本不配，按 cv 报错里的底库号改钉或换 cv」；旧底库遇新 cv 的登记表文件仍只算新增、不报。其余读口、`guji corpus build-base`（经 cv `collect` 自动收登记表）不用改。
