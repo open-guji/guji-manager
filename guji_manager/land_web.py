@@ -252,7 +252,7 @@ def _read_cells(path) -> list[dict] | None:
         return None
     import csv
     with open(path, encoding="utf-8", newline="") as f:
-        return [{"vol": r["册"], "u": int(r["u"]), "char": r["字"]} for r in csv.DictReader(f, delimiter="\t")]
+        return [{"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": (r.get("出处") or "").strip() or None} for r in csv.DictReader(f, delimiter="\t")]
 
 
 def iso(ms) -> str:
@@ -694,9 +694,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
         ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
         merge_1x: bool = False, include_ai: bool = False,
-        skip_vols: set[str] | None = None, cell_votes: list[dict] | None = None) -> dict:
+        skip_vols: set[str] | None = None, cell_votes: list[dict] | None = None, provenance: str | None = None) -> dict:
     from .feedback import web_inbox
     from .textid import require_text_id
+    if cell_votes and apply and not (provenance or os.environ.get("GUJI_PROVENANCE") or all(c.get("prov") for c in cell_votes)):
+        raise SystemExit("点名格落字要给出处：--provenance GUJI-n／evt_…（或设 GUJI_PROVENANCE，或点名表加「出处」列），book-text check_cell_provenance 要看提交信息")
     text_id = require_text_id(text_id, what="书 ID")        # 不收工作区 id（siku-zongmu）／册名；中心库工作区另用 --ws
     T: dict[str, float] = {}
     t0 = time.time()
@@ -982,7 +984,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         one_x = vol in one_x_vols
         if one_x:
             drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：确认是已合 PR 的头才删，免得推送非快进被拒
-        r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else ""), push=True,
+        evts = [str(v["item"]) for v in ready if v.get("_vol") == vol and str(v.get("item", "")).startswith("evt_")][:3]
+        cprov = {c["prov"] for c in (cell_votes or []) if c.get("prov") and str(c["vol"]) == str(vol)}
+        prov = provenance or (" ".join(sorted(cprov)) if cprov else None) or (" ".join(evts) if evts else None)   # 提交信息「版本记录」行要带出处（GUJI／evt_／op_），否则 book-text 每日合并检查报缺
+        r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else "") + (f"；出处 {prov}" if prov else ""), push=True,
+                    provenance=prov,
                     pending={}, out_dir=out / "book-text", merge=False, title=title, store_lineage=False,
                     detail=["人裁定字：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
         landed[vol] = {"status": r.get("status"), "why": r.get("why"), "commit": r.get("commit"), "n": len(edits)}
@@ -1017,6 +1023,7 @@ def add_parser(sub) -> None:
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
     p.add_argument("--cell-file", help="tsv（册、u、字 三列，带表头）：各书线点名的格直接落，字过 canon，不读库票不写事件")
+    p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
     p.add_argument("--include-ai", action="store_true", help="配 --from-batch：AI 级（level=ai）confirm 也补落字（缺省只落人裁）")
     p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",
                    help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）；"
@@ -1033,7 +1040,7 @@ def add_parser(sub) -> None:
 def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
               reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches,
-              allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x, include_ai=a.include_ai, cell_votes=_read_cells(a.cell_file),
+              allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x, include_ai=a.include_ai, cell_votes=_read_cells(a.cell_file), provenance=a.provenance,
               skip_vols=set(a.skip_vols) if a.skip_vols else None)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
