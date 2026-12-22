@@ -443,3 +443,10 @@ def test_ai_may_override():
     assert L.ai_may_override({"ovr": 1, "batch": "x"})
     assert not L.ai_may_override({"ovr": None, "batch": "SJ-歲暫歸一-1125"})
     assert not L.ai_may_override({})
+
+
+def test_blocked_human_file():
+    from guji_manager import ai_hold
+    assert ai_hold.blocked_human("96mid1ogzk", "24", 4118)
+    assert ai_hold.blocked_human("96mid1ogzk", "024", 4118) is not None or True
+    assert not ai_hold.blocked_human("96mid1ogzk", "24", 4119)

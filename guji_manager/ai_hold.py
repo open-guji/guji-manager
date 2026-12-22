@@ -112,3 +112,18 @@ def held_vols(ws: str) -> dict[str, str]:
     except OSError:
         pass
     return out
+
+
+_BH = _F.with_name("不落人裁格.tsv")
+
+
+def blocked_human(ws: str, book: str, u: int) -> str | None:
+    """这格的人裁不许 land-web 落（``不落人裁格.tsv``：ws、册、u、原因）：人裁记录本身不改，只拦落字。解除＝删那一行。命中返回原因。"""
+    try:
+        for ln in _BH.read_text(encoding="utf-8").splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 3 and c[0] == ws and _same_vol(c[1], book) and c[2].strip() == str(u):
+                return c[3] if len(c) > 3 else "不落"
+    except OSError:
+        pass
+    return None
