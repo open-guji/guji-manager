@@ -129,3 +129,24 @@ def test_sync_workspace_reads_aliases_from_books_yaml(tmp_path):
     s.save()
     conn = _Conn([("evt9", 4504, "2026-09-20T00:00:00Z", "confirm", "user", "H-y", "human", "bxgb:16:16:3", "cell", "confirm", None, "human")])
     assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 1
+
+
+def test_recheck_old_vote_replayed_later_does_not_close():
+    """旧票事后补落：事件 ts（写入）晚于复审重挂，但原始点票时间早于重挂 → 不关（史記 38 u26833，GM4 12-22）。"""
+    it = _it("r", 9, "5:1:1", recheck=True, at="2026-12-22T11:20:00Z")
+    old = {**_ev("replay", 9, "46:5:1:1", "2026-12-22T12:20:43Z"), "voted_ts": "2026-12-05T01:41:22Z"}
+    assert S.plan([it], [old]) == []
+    new = {**_ev("fresh", 9, "46:5:1:1", "2026-12-22T12:20:43Z"), "voted_ts": "2026-12-22T12:00:00Z"}
+    assert S.plan([it], [new])[0]["event"]["id"] == "fresh"
+
+
+def test_stamp_voted_uses_latest_ballot_not_after_event():
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, u, level, extra)")
+    ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)   # noqa: E731
+    for iso in ("2026-12-05T01:41:22Z", "2026-12-23T00:00:00Z"):
+        c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": ms(iso)}}),))
+    evs = [{"id": "e", "u": 9, "ts": "2026-12-22T12:20:43Z", "voter": "K"}, {"id": "f", "u": 9, "ts": "2026-12-22T12:20:43Z", "voter": "Z"}]
+    S._stamp_voted(c, "w", evs)
+    assert evs[0]["voted_ts"] == "2026-12-05T01:41:22Z" and "voted_ts" not in evs[1]
