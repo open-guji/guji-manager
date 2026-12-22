@@ -1,1 +1,0 @@
-- alt_cands：alt_for_cards(pivots_out=) 与 attach(..., pivots) 把 pivots_of 的结果带来源（pivots_traced）写进 card.alt_pivots=[[字,来源],…]（≤24 条），只作统计；pivots_of 结果不变；close 出单带上（GM2，CV4 12-22）。
