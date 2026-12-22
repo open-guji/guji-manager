@@ -4,13 +4,13 @@
 各书线原来手动跑 guji-agent `templates/near-groups/majority_pipeline.py`（scan→prep→三路盲判→agg）再 `feedback.majority`。
 本模块把前后几段做成一条命令；**盲判仍由书线会话的 Claude 子会话做（管线不调 API，用户 11-05 定）**，写入走 `wenyi_batch.finish`
 （GM2 12-22 口径：三路同字、都 high、都非两读皆通／人名、字组在 `feedback.majority.GROUPS` 授权组内才写 AI 级 confirm；有人裁的不盖；其余只写 ai_notes、留待审）。
-费用：`prep` 记花费账，累计（含这批）超 30 美元就停下报，要 `--over-budget`；盲判由书线会话手动开，管线不调 API。
+费用：全局花费账在 ai-team 一个文件里，`prep` 必须传 `--spent-so-far`，累计（含这批）超 30 美元就停下报，要 `--over-budget`；盲判由书线会话手动开，管线不调 API。
 
   scan  <书 id> --vols 1-32 --vol-width 2 --cv <cv 仓> --out <目录>    取现网待审单（只读，无需令牌），挑出该走文意的格 → cells.json
-  prep  --dir <目录> --book-text <书目录> [--chunk 250]               出 ctx.json＋三路盲判材料 chunks/{A,B,C}NN.txt（候选只有该格两个字）
+  prep  --dir <目录> --book-text <书目录> --spent-so-far <美元> [--chunk 250]              出 ctx.json＋三路盲判材料 chunks/{A,B,C}NN.txt（候选只有该格两个字）
   agg   --dir <目录>                                                  读 out/{A,B,C}NN.json → run/gate.json，打印放行／不放统计
-  sample --dir <目录>                                                 抽 30 格放行／多数票格交看原图（0 错才写，有 1 错就停）
-  apply --dir <目录> --batch R-<书>-near-wenyi-<月日> [--apply --sample-ok]   三路全同全 high→wenyi_batch.finish；≥2/3 独占第一→feedback.majority（缺省干跑）
+  sample --dir <目录>                                                 抽 30 格放行／多数票格交看原图（可选；抽了就须全填「对」才写，有 1 错就停）
+  apply --dir <目录> --batch R-<书>-near-wenyi-<月日> --cv <cv 仓> [--apply]   三路全同全 high→wenyi_batch.finish；≥2/3 独占第一→feedback.majority（缺省干跑）
   estimate --dir <目录>                                               按格数估费用（约 0.0037 美元/格，三路含读写）
 
 盲判一步：每个 chunks/XNN.txt 交一个独立子会话（只读该文件、写 out/XNN.json，不读别路），A 路原序、B／C 路乱序。
@@ -137,27 +137,12 @@ def cmd_scan(a) -> int:
     return 0
 
 
-def ledger_path() -> Path:
-    """花费账：每次 prep 记一行（估算），累计到 BUDGET_USD 就停（GM2 12-22：整件事累计 30 美元停下报）。`GUJI_NEAR_WENYI_LEDGER` 可改位置（测试用）。"""
-    import os
-    if os.environ.get("GUJI_NEAR_WENYI_LEDGER"):
-        return Path(os.environ["GUJI_NEAR_WENYI_LEDGER"])
-    from ._cv import feedback_root
-    return Path(feedback_root()) / "near_wenyi_spend.jsonl"
+LEDGER_DOC = "ai-team domain/CV/CV4/near-wenyi-方案-1222/花费账.tsv"   # 全局花费账：所有书、所有会话共用这一个文件（GM2 12-22）
 
 
-def ledger_total() -> float:
-    p = ledger_path()
-    return sum(json.loads(x)["usd"] for x in p.read_text(encoding="utf-8").splitlines() if x.strip()) if p.exists() else 0.0
-
-
-def ledger_add(dir_: str, cells: int) -> float:
+def spend_line(dir_: str, cells: int) -> str:
     import time
-    p = ledger_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "dir": dir_, "cells": cells, "usd": round(cells * USD_PER_CELL, 3)}, ensure_ascii=False) + "\n")
-    return ledger_total()
+    return "\t".join([time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), dir_, str(cells), f"{cells * USD_PER_CELL:.2f}"])
 
 
 def estimate_text(n: int) -> str:
@@ -187,6 +172,8 @@ def make_chunks(ctx: list[dict], chunk: int = CHUNK, prompt: str = "") -> dict[s
 
 def cmd_prep(a) -> int:
     from .wenyi_batch import _prompt
+    if a.spent_so_far is None:
+        raise SystemExit(f"✗ prep 要 --spent-so-far <美元>（没有缺省）：取 {LEDGER_DOC} 里第 4 列的合计，所有书累计")
     d = Path(a.dir)
     cells = json.loads((d / "cells.json").read_text(encoding="utf-8"))
     rows = []
@@ -203,7 +190,7 @@ def cmd_prep(a) -> int:
         print(r.stdout, r.stderr, file=sys.stderr)
         return r.returncode
     ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
-    spent = ledger_total()
+    spent = a.spent_so_far
     if spent + len(ctx) * USD_PER_CELL > BUDGET_USD and not a.over_budget:
         print(f"✗ {estimate_text(len(ctx))}；花费账已累计 {spent:.1f} 美元，加上这批会超 {BUDGET_USD:.0f}。停下，把格数和总价报协调者，同意后加 --over-budget", file=sys.stderr)
         return 3
@@ -214,8 +201,7 @@ def cmd_prep(a) -> int:
     (d / "out").mkdir(exist_ok=True)
     for name, txt in files.items():
         (d / "chunks" / name).write_text(txt, encoding="utf-8")
-    total = ledger_add(str(d), len(ctx))
-    print(f"花费账累计 {total:.1f}／{BUDGET_USD:.0f} 美元")
+    print(f"花费账累计 {spent + len(ctx) * USD_PER_CELL:.1f}／{BUDGET_USD:.0f} 美元（含这批）。请把下面一行追加进 {LEDGER_DOC} 再推：\n{spend_line(str(d), len(ctx))}")
     print(f"{len(ctx)} 格 → {len(files)} 个盲判块（{d}/chunks）。每块交一个独立子会话：只读该块，写 {d}/out/<块名>.json；{estimate_text(len(ctx))}")
     return 0
 
@@ -291,34 +277,78 @@ def cmd_agg(a) -> int:
     return 0
 
 
+def _sha1(p: Path) -> str:
+    import hashlib
+    return hashlib.sha1(p.read_bytes()).hexdigest()
+
+
+def _agg_path(d: Path) -> Path:
+    """agg 出的原版 gate（apply 写前核对会改写 gate.json，抽样核对认这份）。"""
+    return d / "run" / "gate.agg.json"
+
+
 def cmd_sample(a) -> int:
-    """落放行前抽 30 格交看原图（GM3 12-22：0 错才写，有 1 错就停）。从放行／多数票格里随机抽，写 sample.tsv（册、格号、放行字）。"""
-    rows = json.loads((Path(a.dir) / "run" / "gate.json").read_text(encoding="utf-8"))
+    """落放行前抽 30 格交看原图（GM3 12-22：0 错才写，有 1 错就停）。从放行／多数票格里随机抽，写 sample.tsv：
+    头行 `# gate.json sha1=…`（抽的是哪份 gate），每格三列：格号、放X（候选）、结论（留空，看完填 对／错）。"""
+    d = Path(a.dir)
+    gp = _agg_path(d) if _agg_path(d).exists() else d / "run" / "gate.json"
+    rows = json.loads(gp.read_text(encoding="utf-8"))
     pool = [r for r in rows if r["same"] or r.get("maj")]
     random.Random(1).shuffle(pool)
-    with open(Path(a.dir) / "sample.tsv", "w", encoding="utf-8") as f:
+    with open(d / "sample.tsv", "w", encoding="utf-8") as f:
+        f.write(f"# gate.json sha1={_sha1(gp)}\n")
         for r in pool[:30]:
-            f.write(f"{r['cell']}\t放{r['major'] or r['ai']}（候选{r['cand']}）\n")
-    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {a.dir}/sample.tsv；看原图 0 错才加 --sample-ok 写入")
+            f.write(f"{r['cell']}\t放{r['major'] or r['ai']}（候选{r['cand']}）\t\n")
+    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {d}/sample.tsv；看原图后在第 3 列填 对／错，0 错才能 --apply")
     return 0
+
+
+def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
+    """`--apply` 前的抽样闸：sample.tsv 在、头行 sha1 与 gate 一致、抽满 min(30, 池) 格、每格结论都填了、没有一个错。返回不过的原因，过了返回 None。"""
+    sp = d / "sample.tsv"
+    if not sp.exists():
+        return "没有 sample.tsv，先 `near-wenyi sample`"
+    lines = [x for x in sp.read_text(encoding="utf-8").splitlines() if x.strip()]
+    if not lines or not lines[0].startswith("# gate.json sha1="):
+        return "sample.tsv 缺头行 `# gate.json sha1=…`"
+    if lines[0].split("=", 1)[1].strip() != _sha1(gp):
+        return "sample.tsv 抽的不是现在这份 gate.json（sha1 不符），重新 sample"
+    body = [x.split("\t") for x in lines[1:]]
+    if len(body) < min(30, pool_n):
+        return f"只抽了 {len(body)} 格，要 {min(30, pool_n)} 格"
+    bad = [x[0] for x in body if len(x) < 3 or x[2].strip() != "对"]
+    if bad:
+        return f"{len(bad)} 格结论不是「对」（空白或有错）：{bad[:5]}。有 1 错就停，报 GM3"
+    return None
 
 
 def cmd_apply(a) -> int:
     """三路全同且全 high → `wenyi_batch.finish`（ctx_ruling＋AI 级 confirm＋ai_notes）；否则 ≥2/3 同字且独占第一 → `feedback.majority`（授权组内）。
-    缺省干跑；`--apply` 要先抽 30 格看原图 0 错并加 `--sample-ok`。有人裁、已有 AI 钉的格两条路都不盖。"""
+    缺省干跑；有 sample.tsv 时 `--apply` 要核过（头行记 gate.json 的 sha1，每格结论填「对」，有 1 错就停）；没有则只提示（GM3：抽样可选，首次真跑建议抽）。有人裁、已有 AI 钉、异体型组的格两条路都不盖。"""
     from . import wenyi_batch
     from .feedback import majority
     if not a.batch:
         raise SystemExit("✗ apply 要 --batch（如 R-<书>-near-wenyi-<月日>）")
-    if a.apply and not a.sample_ok:
-        raise SystemExit("✗ 写入前要抽 30 格看原图（`near-wenyi sample`），0 错再加 --sample-ok；有 1 错就停，报 GM3")
+    if not a.cv:
+        raise SystemExit("✗ apply 要 --cv <cv 仓>（读 v2.json 里的异体型组，异体对不判字）")
     d = Path(a.dir)
     gp = d / "run" / "gate.json"
-    rows = json.loads(gp.read_text(encoding="utf-8"))
+    ap = _agg_path(d)
+    if not ap.exists():
+        ap.write_bytes(gp.read_bytes())               # 留 agg 原版；抽样的 sha1 对它
+    rows = json.loads(ap.read_text(encoding="utf-8"))
+    if a.apply and (d / "sample.tsv").exists():          # 抽样可选（GM3 12-22：普通授权组落放行不抽样）；抽了就必须过闸
+        why = check_sample(d, ap, sum(1 for r in rows if r["same"] or r.get("maj")))
+        if why:
+            raise SystemExit(f"✗ 抽样闸不过：{why}")
+    elif a.apply:
+        print("提示：没有 sample.tsv，未抽样直接写（新命令在某书第一次真跑要先 `near-wenyi sample` 抽 30 格看原图）")
+    v2 = json.loads((Path(a.cv) / "config/near_groups/v2.json").read_text(encoding="utf-8"))["groups"]
+    variant_groups = frozenset(g for g, x in v2.items() if x.get("type") == "variant")
     from ._cv import EventLog, feedback_root
     from .feedback.web_votes import latest_human
     held = latest_human(EventLog(feedback_root()).iter_all(), include_seed=False)
-    st = mark_held(rows, held)
+    st = mark_held(rows, held, variant_groups)
     for r in rows:                                   # maj 档同样不盖已有钉
         if r.get("maj") and r["cell"] in held:
             r["maj"] = False
@@ -350,7 +380,7 @@ def add_parser(sub) -> None:
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
-    p.add_argument("--sync", action="store_true"); p.add_argument("--sample-ok", action="store_true", dest="sample_ok", help="apply --apply：已抽 30 格看原图、0 错"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
+    p.add_argument("--sync", action="store_true"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 
 
 def _cmd(a) -> None:

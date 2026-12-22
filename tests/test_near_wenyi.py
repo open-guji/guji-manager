@@ -1,5 +1,6 @@
 """near-wenyi：挑格口径、三路汇总（放行条件）、写前再核（人裁／AI 钉／异体对不放）、花费账。"""
 import json
+import pytest
 
 from guji_manager import near_wenyi as N
 
@@ -68,12 +69,35 @@ def test_mark_held_human_ai_and_variant_not_overwritten():
     assert st["异体对，不判字"] == 1
 
 
-def test_ledger_stops_at_budget(tmp_path, monkeypatch):
-    monkeypatch.setenv("GUJI_NEAR_WENYI_LEDGER", str(tmp_path / "l.jsonl"))
-    assert N.ledger_total() == 0
-    N.ledger_add("d", 1000)
-    assert abs(N.ledger_total() - 3.7) < 1e-6
-    assert N.ledger_total() + 8000 * N.USD_PER_CELL > N.BUDGET_USD
+def test_spent_so_far_required_and_budget(tmp_path):
+    import argparse
+    a = argparse.Namespace(dir=str(tmp_path), book_text="x", spent_so_far=None, over_budget=False, chunk=250, width=25)
+    with pytest.raises(SystemExit, match="spent-so-far"):         # 没有缺省，不传就停
+        N.cmd_prep(a)
+    assert N.spend_line("d", 1000).split("\t")[2:] == ["1000", "3.70"]
+    assert 20 + 8000 * N.USD_PER_CELL > N.BUDGET_USD
+
+
+def _sample(tmp_path, rows, verdicts, sha=None):
+    gp = tmp_path / "gate.json"
+    gp.write_text(json.dumps(rows), encoding="utf-8")
+    sha = sha or N._sha1(gp)
+    (tmp_path / "sample.tsv").write_text(f"# gate.json sha1={sha}\n" + "".join(f"{r['cell']}\t放夫\t{v}\n" for r, v in zip(rows, verdicts)), encoding="utf-8")
+    return gp
+
+
+def test_check_sample_gate(tmp_path):
+    rows = [{"cell": f"1:1:1:{i}", "same": True, "maj": False} for i in range(3)]
+    gp = _sample(tmp_path, rows, ["对", "对", "对"])
+    assert N.check_sample(tmp_path, gp, 3) is None
+    gp = _sample(tmp_path, rows, ["对", "错", "对"])
+    assert "不是「对」" in N.check_sample(tmp_path, gp, 3)
+    gp = _sample(tmp_path, rows, ["对", "", "对"])
+    assert N.check_sample(tmp_path, gp, 3) is not None            # 空白不算过
+    gp = _sample(tmp_path, rows, ["对", "对", "对"], sha="deadbeef")
+    assert "sha1" in N.check_sample(tmp_path, gp, 3)              # 抽的不是这份 gate
+    gp = _sample(tmp_path, rows[:2], ["对", "对"])
+    assert "只抽了" in N.check_sample(tmp_path, gp, 3)
 
 
 def test_make_chunks_routes_and_idx():
