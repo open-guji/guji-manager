@@ -182,6 +182,29 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
     return None
 
 
+def cands_missing_cells(store, done: list[dict]) -> list[str]:
+    """这次新开的条目里仍没有候选（`doc.cands.list` 空）的格号：叠格无读字照推库闸的例外不算。"""
+    ids = {d["id"] for d in done}
+    out = []
+    for r in store.by_state("open"):
+        if r["id"] not in ids:
+            continue
+        doc = r.get("doc") or {}
+        if "." in str(r.get("cell") or "") and not (doc.get("stack") or {}).get("ring_char"):
+            continue
+        if not (doc.get("cands") or {}).get("list"):
+            out.append(r["cell"])
+    return out
+
+
+def _warn_cands_missing(a, store, done: list[dict]) -> None:
+    miss = cands_missing_cells(store, done)
+    if miss:
+        print(f"✗ 新开的 {len(miss)} 格没有候选字 cands/1：{' '.join(miss[:8])}{' …' if len(miss) > 8 else ''}；"
+              f"推库闸会拒推（空表一律拒）。先查 r5 权重／向量包／字体或格号漂移，再 guji pending cands {a.book}，补好再 db sync",
+              file=sys.stderr)
+
+
 def _attach_cands_to_added(a, store, done: list[dict], by) -> None:
     """手挂／复审卡也带候选字 cands/1（CV3 12-21：复审卡只补 alt、没 cands，网站上没有图像候选）。
 
@@ -402,6 +425,9 @@ def cmd_pending(a) -> int:
                       f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
             if not getattr(a, "no_cands", False) and not a.dry_run:
                 _attach_cands_to_added(a, store, done, by)
+                _warn_cands_missing(a, store, done)
+            elif getattr(a, "no_cands", False) and not a.dry_run:
+                print("⚠ --no-cands：这批新开卡没有候选字，推库闸会拒推；之后务必 guji pending cands " + str(getattr(a, "book", "<册>")), file=sys.stderr)
             for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开
                 if r["id"] in was_out:
                     print(f"ℹ {r['cell']} 原有已撤条目 {r['id']}，已重开（沿用旧 id）")

@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4）：`pending add`（含 --recheck）开卡后仍没候选字的格大声告警（点名格号、说明推库闸会拒推）；--no-cands 也提示。现算候选本来就在 `_attach_cands_to_added`（12-21 起），旧版 manager 没有——镜像要更新。
