@@ -228,13 +228,23 @@ def retry(conn, job_id: int, by: str) -> bool:
 
 # ── 执行方 ────────────────────────────────────────────────────────────────
 
+#: 同一次收回里过期的领单数达到这个数，多半是任务库卡了（心跳写不进去），不是机器同时死：再缓这么多秒收。MASS_REAP_N=0 关
+MASS_REAP_N = int(os.environ.get("GUJI_JOBS_MASS_REAP_N") or 5) or 10**9
+MASS_REAP_GRACE_S = int(os.environ.get("GUJI_JOBS_MASS_REAP_GRACE_S") or 180)
+
+
 def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
     """收回过期领单＋依赖失败拦下，一批语句（单独调或并进领单那一批）。"""
     lost_n = "(SELECT count(*) FROM attempt l WHERE l.job_id = job.id AND l.outcome = 'lost')"
     exhausted = f"(attempts - min(max({lost_n}, 0), ?2) >= max_attempts)"
     return [
+        # 大批同时过期（≥ MASS_REAP_N 条）多半是任务库自己卡了、心跳写不进去，不是这么多机器同时死：缓 MASS_REAP_GRACE_S 秒
+        # 再收，期间机器的心跳续上就不会被判失联（12-22 03:19 大查询那几分钟，#30334 在好端端的机器上被收回）
         (f"UPDATE attempt SET finished_at = {NOW}, outcome = 'lost', mark = ?1"
-         f" WHERE finished_at IS NULL AND lease_until < {NOW} RETURNING id, job_id, worker", [t]),
+         f" WHERE finished_at IS NULL AND lease_until < strftime('%Y-%m-%dT%H:%M:%fZ','now',"
+         f" CASE WHEN (SELECT count(*) FROM attempt x WHERE x.finished_at IS NULL AND x.lease_until < {NOW}) >= {MASS_REAP_N}"
+         f" THEN '-{MASS_REAP_GRACE_S} seconds' ELSE '+0 seconds' END)"
+         " RETURNING id, job_id, worker", [t]),
         # 已有人要求停下（cancel_requested）的单失联：记 cancelled，不退回排队（11-26 全唐文撤单后又被领走）
         (f"UPDATE job SET status = CASE WHEN cancel_requested THEN 'cancelled' WHEN {exhausted} THEN 'failed' ELSE 'queued' END,"
          f" finished_at = CASE WHEN cancel_requested OR {exhausted} THEN {NOW} ELSE finished_at END,"

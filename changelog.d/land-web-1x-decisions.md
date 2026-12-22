@@ -1,1 +1,0 @@
-- 修：land-web 落 1.x 册前先 `guji db pull --only feedback/events` 补齐人裁账（骨架只拉 books/，云端 1.x 守卫「取不到人裁事件」一直 guard-stop，殿本 01 册 12-22）；拉失败报出册号、守卫保留；加测试。
