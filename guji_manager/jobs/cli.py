@@ -179,6 +179,7 @@ def fill(p: argparse.ArgumentParser) -> None:
 
     s = js.add_parser("board", help="把任务整理成表写进后台「重跑任务」栏（progress.metric）；--dry-run 只打印")
     s.add_argument("--dry-run", action="store_true")
+    js.add_parser("selfcheck", help="本机自检（不领单）：manager 版本、盘余、ML 环境和能力串（L2 编码器能否加载）、字体；退出码 0＝都过，1＝有没过的")
     js.add_parser("update", help="把本机 manager／runner 检出更新到最新（受管检出才动；派单模式没有空闲轮询自更新，靠它或 run-one --detach 起前自动更新）")
     js.add_parser("reap", help="收回租约过期的领单（失联的单回队列、改写 worker 为 stopped）；派单模式下没有自领机器顺带做，由派单服务定时跑")
     s = js.add_parser("workers", help="列执行方：谁在线、空闲还是在跑哪条")
@@ -778,6 +779,8 @@ def cmd_job(a) -> None:
             for r in t["rows"]:
                 print(f"#{r['id']:<4} {r['status']:<4} {r['bookid']:<10} {r['book']:<6} {r['elapsed']:<8} {r['eta']:<14} {r['config']}")
         print(f"{'（只看，没写）' if a.dry_run else '已写入 progress.metric jobs/board'}：共 {len(t['rows'])} 行")
+    elif act == "selfcheck":
+        sys.exit(_selfcheck())
     elif act == "update":
         sys.exit(_update_self())
     elif act == "reap":
@@ -847,6 +850,31 @@ def cmd_job(a) -> None:
         from .runner import work
         work(once=a.once, only=a.id, idle_minutes=a.idle, kinds=a.kinds.split(",") if a.kinds else None,
              dry=a.dry_run, say=lambda m: print(m, flush=True))
+
+
+def _selfcheck() -> int:
+    """给「重新启用的机器」核现状用：库里 worker 的能力串可能是旧的，这里现场跑一遍领单前的几道闸（只检查、不领单）。"""
+    from . import runner as R
+    from .. import __version__ as ver
+    os.environ.pop("GUJI_JOBS_SKIP_ML_CHECK", None)
+    bad = []
+    print(f"manager {ver}  python {sys.executable}", flush=True)
+    r = R._ml_env_gate(print)
+    print(f"ML 环境／L2 编码器：{'未过：' + r if r else '通过'}；能力串：{R._ml_caps or '（空）'}", flush=True)
+    if r:
+        bad.append("ml")
+    try:
+        free = R._free_gb()
+        print(f"盘余 {free:.1f} GB", flush=True)
+    except OSError as e:
+        print(f"盘余读不到：{e}", flush=True)
+    d = R._disk_gate(print)
+    print(f"盘闸：{'未过：' + d if d else '通过'}", flush=True)
+    if d:
+        bad.append("disk")
+    m = R._resources().get("mem_avail_mb")
+    print(f"可用内存 {m} MB", flush=True)
+    return 1 if bad else 0
 
 
 def _managed_version() -> str:
