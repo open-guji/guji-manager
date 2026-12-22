@@ -84,6 +84,7 @@ def publish(out: Path, conn=None, **kw) -> str:
     if r["status"] not in PUBLISHABLE:              # skipped／no_gold／failed 没有结论，进表只会混进历次和基线（CV0 11-29）
         raise ValueError(f"{r['status']} 的结果不发布（只发 {'／'.join(PUBLISHABLE)}）")
     check_baseline(r)
+    _check_baseline_trust(r)
     return insert(r, conn)
 
 
@@ -93,6 +94,20 @@ def check_baseline(r: dict) -> None:
     if r["baseline"] and not is_formal(r.get("cv")):
         raise ValueError(f"--baseline 只收正式版 cv（三段数字，如 0.10.9），这次是 {r.get('cv')!r}："
                          "重标用已发的 tag（--cv vX.Y.Z），或发版后 guji bench baseline --promote 升 rc 护栏结果")
+
+
+def _check_baseline_trust(r: dict) -> None:
+    if not r.get("baseline"):
+        return
+    from .baseline import untrusted_reason
+    res = r.get("result")
+    try:
+        res = json.loads(res) if isinstance(res, str) else res
+    except ValueError:
+        res = None
+    why = "；".join(w for w in (untrusted_reason(res),) if w and "缺模型" in w)
+    if why:
+        raise ValueError(f"--baseline 不收：{why}")
 
 
 def _attach_comparable(r: dict, conn) -> None:

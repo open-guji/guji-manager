@@ -1,1 +1,0 @@
-- 改（12-22，CV2）：整列漏切指标名按 CV0 接入契约 §3 登记名发：`CUT.UNCOVERED_INK_COLS`、`CUT.UNCOVERED_INK_COLS_MARGIN`（取代 `BANXIN_BY_CUT_COLS`）、`CUT.UNCOVERED_INK_PAGES6`（同页 ≥6 个被报正文列）、`CUT.EDGE_STRIP_PAGES`、`CUT.ZERO_CELL_INK_PAGES`、`CUT.BLANK_PAGE_INK_PAGES`；停发 `INTERIOR_ZERO_COLS`（改用 `ZERO_CELL_COLS`）；window＝`pack:<标签>`，unit cols／pages；summary 的 `col_leak_counts` 同口径。全部只告警。

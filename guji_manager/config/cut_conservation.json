@@ -28,5 +28,10 @@
   "blank": {
     "local_len": 0.8,
     "local_abs": 0.05
+  },
+  "edge_wide": {
+    "min_ratio": 1.5,
+    "ink_rel": 0.7,
+    "_说明": "试验（12-22）：layout 判 edge 的 0 格列，窗宽≥1.5 倍正文列中位、墨≥页正文中位 0.7 倍，疑为被判成页缘的整列正文（三国志 10:165:1、13:82:1，汉书 23:6:1）。只写 check_pack 的 edge_wide_text，不进指标。"
   }
 }

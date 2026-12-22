@@ -173,13 +173,19 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
     lref = [loc[k] for k in loc if nch[k] and loc.get(k) is not None]
     lmed = statistics.median(lref) if lref else None
     lfloor = max(ut.get("local_abs", 1.0), ut.get("local_rel", 0.0) * lmed) if lmed else ut.get("local_abs_nopage", ut.get("local_abs", 1.0))
-    interior, uncovered = [], []
+    interior, uncovered, edge_wide = [], [], []
     for k in sorted(nch):
         if nch[k]:
             continue
         g = geom.get(k) or {}
         kind, src = g.get("col_kind"), g.get("col_kind_src")
         if is_exempt(kind, src):
+            ew = thr.get("edge_wide")
+            if ew and kind == "edge" and med and ink.get(k) is not None and ink[k] >= ew["ink_rel"] * med and k in wins:
+                wid = lambda w: abs(float(_xat(w["right_line"], (w["top_y"] + w["bottom_y"]) / 2) - _xat(w["left_line"], (w["top_y"] + w["bottom_y"]) / 2)))
+                tw = [wid(wins[j]) for j in text_cols if j in wins and "left_line" in wins[j] and "right_line" in wins[j]]
+                if tw and "left_line" in wins[k] and wid(wins[k]) >= ew["min_ratio"] * statistics.median(tw):
+                    edge_wide.append({"列": k, "墨": round(ink[k], 3), "宽比": round(wid(wins[k]) / statistics.median(tw), 2), "类型": f"{kind}/{src}"})
             continue
         row = {"列": k, "原因": reason_of(err[k], kind, src), "类型": f"{kind or '-'}/{src or '-'}"}
         inner = k + 1 if k == min(nch) else (k - 1 if k == max(nch) else None)       # 最外列的内侧邻列
@@ -195,7 +201,7 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
             uncovered.append({**row, "墨": round(v or 0.0, 3), "最浓段": round(lv, 3)})
     strip = edge_strip(nch, wins, geom, gray, seals, med, thr) if med and len(text_cols) >= 5 else []
     return {"interior": interior, "uncovered": uncovered, "text_ink": None if med is None else round(med, 3),
-            "n_text_cols": len(text_cols), "edge_strip": strip}
+            "n_text_cols": len(text_cols), "edge_strip": strip, "edge_wide_text": edge_wide}
 
 
 def _mid_x(w: dict):
@@ -286,7 +292,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     for f in decide_pages(vol_dir):
         m = re.match(r"p(\d+)", f.stem)
@@ -325,6 +331,8 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             for x in r[k]:
                 tgt = "interior_zero_cols" if k == "interior" else "uncovered_cols"
                 out[tgt].append({"页": pg, **x})
+        for x in r.get("edge_wide_text") or []:       # 试验：不进指标、不进 close_check，只量误报
+            out["edge_wide_text"].append({"页": pg, **x})
         for x in r.get("edge_strip") or []:
             out["edge_strip_pages"].append({"页": pg, **x})
         if r["uncovered"] and r["n_text_cols"] == 0:
@@ -344,6 +352,7 @@ def counts(res: dict | None) -> dict | None:
     return {"mode": res.get("mode"), "checked_pages": res["checked_pages"], "ink_pages": res.get("ink_pages", 0),
             "UNCOVERED_INK_COLS": sum(1 for x in unc if x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) if have_img else None,
             "UNCOVERED_INK_COLS_MARGIN": len(res.get("banxin_by_cut", [])) if have_img else None,
+            "UNCOVERED_EDGE_COLS": len(res.get("edge_wide_text", [])) if have_img else None,
             "UNCOVERED_INK_PAGES6": len({pg for pg in {x["页"] for x in unc} if sum(1 for x in unc if x["页"] == pg and x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) >= 6}) if have_img else None,
             "ZERO_CELL_INK_PAGES": len(res.get("zero_cell_ink_pages", [])) if have_img else None,
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
@@ -385,6 +394,8 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         line("UNCOVERED_INK_COLS", len(body_unc), keys(body_unc), "cols"),
         line("UNCOVERED_INK_COLS_MARGIN", len(marg), keys(marg), "cols"),
         line("UNCOVERED_INK_PAGES6", len(p6), {"pages": p6[:20]}, "pages"),
+        # layout 判 edge 的整列正文（窗宽≥1.5 倍正文列、墨不少于页正文 0.7 倍）；另登一名、不并进主指标（CV0 12-22 定，样本少，扫过脉经／殿本／史記误报仍 0 再议）
+        line("UNCOVERED_EDGE_COLS", len(res.get("edge_wide_text", [])), {"cols": [f"{x['页']}:{x['列']}" for x in res.get("edge_wide_text", [])[:20]]}, "cols"),
         line("ZERO_CELL_INK_PAGES", len(res["zero_cell_ink_pages"]), {"pages": res["zero_cell_ink_pages"][:20]}, "pages"),
         line("EDGE_STRIP_PAGES", len(res.get("edge_strip_pages", [])), {"pages": [f"{x['页']}{x['缘']}" for x in res.get("edge_strip_pages", [])[:20]]}, "pages"),
     ]
