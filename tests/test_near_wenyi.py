@@ -130,3 +130,31 @@ def test_both_readings_not_majority():
     c = _ctx(cand="夫失", group="ry", cell="1:1:1:7")
     rows, _ = _gate(c, [_out(c, "夫", both=1), _out(c, "夫"), _out(c, "失")])
     assert rows[0]["same"] is False and rows[0]["maj"] is False
+
+
+def _row(cell="01:1:1:1", ai="夫", cand="夫失", same=True, maj=False, major=None, machine="失", ref="夫"):
+    return {"cell": cell, "vol": "01", "same": same, "maj": maj, "major": major, "ai": ai, "cand": cand, "machine": machine, "ref": ref}
+
+
+def test_vision_hold_existing_reading_opposite_not_released():
+    rows = [_row("01:1:1:1"), _row("01:1:1:2"), _row("01:1:1:3", same=False, maj=True, major="夫")]
+    reads = {"01:1:1:1": {"失"}, "01:1:1:2": {"夫"}, "01:1:1:3": {"失"}}           # 1、3 号格看图读法与文意字相反；2 号一致
+    st = N.vision_carve_hold(rows, reads, lambda v: {})
+    assert [(r["same"], r["maj"]) for r in rows] == [(False, False), (True, False), (False, False)]   # 多数票档（M 档提前返回）也拦
+    assert st["已有看图读法与文意相反，不放"] == 2 and "失" in rows[0]["hold"]
+    assert "hold" not in rows[1]
+
+
+def test_carve_pair_not_released_incl_majority_tier():
+    rows = [_row("01:1:1:1", ai="夫", cand="夫失"), _row("01:1:1:2", ai="夫", cand="夫失", same=False, maj=True, major="夫"),
+            _row("01:1:1:3", ai="天", cand="天夫", machine="夫", ref="天")]
+    carve = {"夫": {"失"}, "失": {"夫"}}                                            # 夫失 按刻形记；天夫 不是
+    st = N.vision_carve_hold(rows, {}, lambda v: carve)
+    assert [(r["same"], r["maj"]) for r in rows] == [(False, False), (False, False), (True, False)]
+    assert st["刻形字对，不放"] == 2 and "刻形" in rows[0]["hold"]
+
+
+def test_ruling_vis_chars_reads_old_vision_not_wenyi_second_route():
+    assert N._ruling_vis_chars({"vis": {"reads": [{"c": "失"}], "c": "失"}}) == ["失"]
+    assert N._ruling_vis_chars({"vis_c": "夫"}) == ["夫"]
+    assert N._ruling_vis_chars({"ab": ["夫", "夫"], "ev": ["wenyi"]}) == []

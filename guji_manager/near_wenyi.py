@@ -261,6 +261,64 @@ def mark_held(rows: list[dict], held: dict, variant_groups=frozenset()) -> colle
     return stat
 
 
+def _ruling_vis_chars(p: dict) -> list[str]:
+    """一条旧文意裁定里的看图读法字（`vis`＝{c／reads} 或字，`vis_c`／`vision_c`）。wenyi_2lu 写的第二路是文意，没有 vis 键，不会混进来。"""
+    out: list[str] = []
+    v = p.get("vis")
+    if isinstance(v, dict):
+        out += [x.get("c") for x in (v.get("reads") or []) if isinstance(x, dict) and x.get("c")]
+        out += [v.get("c") or v.get("char") or ""]
+    elif isinstance(v, str):
+        out.append(v)
+    out += [p.get("vis_c") or "", p.get("vision_c") or ""]
+    return [c for c in dict.fromkeys(out) if c]
+
+
+def existing_vision_reads(vols) -> dict[str, set[str]]:
+    """格号 → 这格**已有**的看图读法字（GM3 12-22 护栏）。来源：①旧文意裁定里的看图路（vis-o1／src-1 等，`ruling_hits._rulings_by_cell_all`）；
+    ②看图结论 `feedback/vision/`（`vision_check`：判 wrong 取 char，判 ok 取 shown，unsure 不算）。
+    不含本命令写的读法（Sonnet 文意盲判不是看图）；人看图的人裁在 `mark_held`（latest_human）里挡，这里不管。"""
+    from .feedback.vision import vision_checks
+    from .ruling_hits import _rulings_by_cell_all
+    from ._cv import RulingStore
+    out: dict[str, set[str]] = collections.defaultdict(set)
+    for cell, p in _rulings_by_cell_all(RulingStore()).items():
+        out[cell].update(_ruling_vis_chars(p))
+    for vol in sorted(set(vols)):
+        for cell, c in vision_checks(vol).items():
+            ch = c.get("char") if c.get("v") == "wrong" else (c.get("shown") if c.get("v") == "ok" else "")
+            if ch:
+                out[cell].add(ch)
+    return out
+
+
+def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) -> collections.Counter:
+    """放行／多数票前再关两道（GM3 12-22，M 档 majority_gate 提前返回不查这两样）：
+    ①这格已有看图读法与要放的字不同 → 不放，留待审，写备注；
+    ②要放的字与该格另一候选／机器首选／整理本字是按刻形记的字对（`carve_pairs_env`，书层 ref_carved_pairs）→ 不放。
+    `carve_of(vol)` → {字: 伙伴集合}。只把 same／maj 压成 False，原因记在 `hold`（备注读它）。"""
+    stat: collections.Counter = collections.Counter()
+    for r in rows:
+        if not (r["same"] or r.get("maj")):
+            continue
+        ch = r.get("major") if r.get("maj") else r["ai"]
+        seen = {x for x in reads.get(r["cell"], ()) if x}
+        diff = sorted(x for x in seen if x != ch)
+        other = {x for x in (list(r.get("cand") or "") + [r.get("machine"), r.get("ref")]) if x and x != ch}
+        why = None
+        if diff:
+            why = f"已有看图读法「{'、'.join(diff)}」与文意字「{ch}」相反"
+            stat["已有看图读法与文意相反，不放"] += 1
+        elif carve_of(r["vol"]).get(ch, set()) & other:
+            why = f"「{ch}」与「{'、'.join(sorted(carve_of(r['vol']).get(ch, set()) & other))}」是按刻形记的字对"
+            stat["刻形字对，不放"] += 1
+        if why:
+            r["same"] = False
+            r["maj"] = False
+            r["hold"] = why
+    return stat
+
+
 def cmd_agg(a) -> int:
     from .feedback import majority
     d = Path(a.dir)
@@ -352,6 +410,12 @@ def cmd_apply(a) -> int:
     for r in rows:                                   # maj 档同样不盖已有钉
         if r.get("maj") and r["cell"] in held:
             r["maj"] = False
+    from .collect import carve_pairs_env
+    carve_cache: dict[str, dict] = {}
+    carve_of = lambda v: carve_cache.setdefault(v, carve_pairs_env(vol=v))
+    st2 = vision_carve_hold(rows, existing_vision_reads({r["vol"] for r in rows if r["same"] or r.get("maj")}), carve_of)
+    if st2:
+        print(f"写前再核（看图读法／刻形字对）：{dict(st2)}")
     gp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     if st:
         print(f"写前再核：{dict(st)}")

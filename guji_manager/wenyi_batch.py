@@ -161,7 +161,7 @@ def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
         else:
             st = "pending" if (x["char"] == y["char"] and x["char"] in g.get("cand", "")) else "unsure"   # 候选外的字（含無字）不给倾向
             why = [t for t, f in (("两读皆通", x["both"] or y["both"]), ("把握不够高", x["conf"] != "high" or y["conf"] != "high"),
-                                  ("两次判断不一致", x["char"] != y["char"]), ("疑为人名地名", x["isname"] or y["isname"])) if f]
+                                  ("两次判断不一致", x["char"] != y["char"]), ("疑为人名地名", x["isname"] or y["isname"]), (g.get("hold"), bool(g.get("hold")))) if f]
             s = f"倾向{x['char'] if st == 'pending' else '难定'}；未放行：{'、'.join(why)}"[:40]
             det = (f"第一次判「{x['char']}」（把握{CM[x['conf']]}），第二次判「{y['char']}」（把握{CM[y['conf']]}）。"
                    f"未放行原因：{'、'.join(why) or '无'}。留网站待审，人审时看上下文。")
