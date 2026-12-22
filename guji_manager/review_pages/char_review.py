@@ -212,7 +212,8 @@ def cmd_ingest(a) -> None:
                                           anchor={**anchor, **boxes.get(cid, {})}),
                               {"v": "confirm", "shape": ch, "source": "char_review",
                                **provenance(a.level, a.reviewer, "console" if a.level == "human" else "vision")},
-                              reviewer=a.reviewer))
+                              reviewer=a.reviewer,
+                              actor="user" if a.level == "human" else "model"))     # AI 级写 actor=model，不再冒充 user（CV0 12-22：字貫 5.7 万条）
     if a.level == "ai":
         # AI 预判点「不对」：出一条 not_a_char 否决事件（CV2 12-21：不新增 kind，用 confirm＋payload.v=not_a_char；
         # actor=model、level=ai、channel=llm，shape＝被否的字）。放行闸读到 level=ai 的 not_a_char 就退回待审，不当人裁（CV4 读法）
