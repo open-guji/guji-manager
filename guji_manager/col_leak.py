@@ -545,4 +545,16 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
     bl = line("BLANK_PAGE_INK_PAGES", len(blank), {"pages": [f"{x['页']}:{','.join(map(str, x['列']))}" for x in blank[:20]], "blank_pages": res.get("blank_pages", 0)}, "pages")
     if res.get("blank_pages", 0) > 0 and res.get("blank_ink_pages", 0) == 0 and bl["quality"] != "MISSING":     # 本册没有 blank 页＝0；有 blank 页但没读到原图＝算不出
         bl = {**bl, "value": None, "quality": "MISSING", "detail": {"missing": "没读到原图"}}
-    return out + [bl, wl]
+    # 边外字：值＝「对侧」＋「待看」的页数，不含「同侧」（版心外邻叶）；对侧／待看分开计数；没 opencv 或没原图＝MISSING
+    osp = res.get("outer_strip_pages", [])
+    ock = res.get("outer_strip_checked", 0)
+    by_side = {k: sorted({f"{x['页']}{x['缘']}" for x in osp if x["侧"] == k}, key=lambda t: (int(t[:-1]), t[-1])) for k in ("对侧", "待看", "同侧")}
+    if n == 0 or ock == 0:
+        ol = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_STRIP_PAGES", "value": None, "n": n, "window": window, "unit": "pages", "src": src,
+              "quality": "MISSING", "detail": {"missing": "没取到定字层" if n == 0 else "没读到原图／border_detect／opencv"}}
+    else:
+        pages = {int(t[:-1]) for k in ("对侧", "待看") for t in by_side[k]}
+        ol = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_STRIP_PAGES", "value": len(pages), "n": ock, "window": window, "unit": "pages", "src": src,
+              "quality": "UNCERTAIN" if ock < 20 else "GOOD",
+              "detail": {"对侧": by_side["对侧"][:20], "对侧_n": len(by_side["对侧"]), "待看": by_side["待看"][:30], "待看_n": len(by_side["待看"]), "同侧_n": len(by_side["同侧"])}}
+    return out + [bl, wl, ol]

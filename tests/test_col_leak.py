@@ -326,3 +326,17 @@ def test_outer_strip_sides_and_negative():
     bd, a, geom = _strip_page(with_text=False)
     assert CL.outer_strip(bd, a, geom, thr) == []
     assert CL.outer_strip(None, a, geom, thr) is None
+
+
+def test_outer_strip_metric_counts_and_missing(tmp_path):
+    """OUTER_STRIP_PAGES：value＝对侧＋待看的页数（不含同侧）；对侧／待看分开计数；没算过（没图／没 opencv）＝MISSING。"""
+    res = {"checked_pages": 30, "ink_pages": 30, "uncovered_cols": [], "interior_zero_cols": [], "zero_cell_ink_pages": [], "banxin_by_cut": [],
+           "outer_strip_checked": 30,
+           "outer_strip_pages": [{"页": 5, "缘": "L", "侧": "对侧"}, {"页": 7, "缘": "R", "侧": "待看"}, {"页": 9, "缘": "L", "侧": "同侧"}, {"页": 7, "缘": "L", "侧": "待看"}]}
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", res, "2026-12-22T00:00:00Z", pack_label="main")}
+    o = ln["OUTER_STRIP_PAGES"]
+    assert o["value"] == 2 and o["unit"] == "pages" and o["window"] == "pack:main" and o["quality"] == "GOOD"
+    assert o["detail"]["对侧"] == ["5L"] and o["detail"]["待看"] == ["7L", "7R"] and o["detail"]["同侧_n"] == 1
+    miss = {**res, "outer_strip_checked": 0, "outer_strip_pages": []}
+    m = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", miss, "2026-12-22T00:00:00Z")}["OUTER_STRIP_PAGES"]
+    assert m["value"] is None and m["quality"] == "MISSING"
