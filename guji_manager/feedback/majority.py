@@ -255,9 +255,12 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
 
 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
-                release: bool = False):
+                release: bool = False, norm=None):
     from .._cv import EventTarget, make_event
     book, u = row["book"], row["u"]
+    if norm is not None:        # 12-22 GM3：写入前按本书码位表落规范字（AI 级；人裁不动；拆判字组豁免），与 cv 收尾同口径
+        from ..codepoint_canon import canon_release
+        ch = canon_release(ch, norm, level="ai") or ch
     anchor = {"u": u, "v": 1}
     if source_rev is not None:
         anchor["source_rev"] = source_rev
@@ -497,7 +500,9 @@ def main(argv=None) -> int:
         raise SystemExit("✗ --apply 要给 --batch")
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     gate = log._rev_gate()
-    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf) for i, (r, ch, v) in enumerate(ok, 1)]
+    from ..charnorm import load_norm
+    norm = load_norm(a.book_name or a.book)
+    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf, norm=norm) for i, (r, ch, v) in enumerate(ok, 1)]
     if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
         for e in evs:
             e.payload["note"] = (e.payload.get("note") or "") + "；无书层刻形字对配置（--no-carve-config），刻形守卫未生效"
