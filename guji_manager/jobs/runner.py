@@ -526,6 +526,7 @@ class Job:
         if human:
             self.ev(human.group(0)[:500])
         self.prep_human_n = prep_human_count(out)
+        self.prep_cv_old = "本单钉的 cv 太旧，读不到单字人裁" in out      # cli_db._decisions_pull 在旧 cv 上跳过拉决定时的话
         parts = prep_parts(out)
         if parts:            # 准备分段耗时进任务库（`guji perf top --remote` 拆 prep 用；prep 占执行机时约三成，11-25）
             self.ev("准备分段：" + "，".join(f"{k} {v}s" for k, v in parts.items()), data={"prep_parts": parts})
@@ -933,6 +934,10 @@ class Job:
                 self.ev(f"本机没有 {f}，也问不到中心库决定表有没有人裁（准备段报 0 条）：不拦，请人核", level="warn")
                 return
             n, where = c, "中心库决定表"
+            if n and getattr(self, "prep_cv_old", False):
+                # 不是拉库失败：钉的 cv 本来就读不到决定表。必败的配置错误，不要当环境类重排（12-22 #30517 白排两次）
+                raise StageError("failed", f"册 {book} 中心库决定表里有人裁，而本单钉的 cv（{str(sp.get('cv'))[:12]}）太旧、读不到人裁"
+                                           f"（需要 cv ≥0.10.68）：请升 cv 钉后重新交单；确认这些人裁与本单无关再在单上加 env.GUJI_ALLOW_OLD_CV_DECISIONS=1")
             if n:
                 # 本机没有这册的决定文件而库里有人裁＝这次 db pull 没把决定拉下来（`cli_db._decisions_pull` 失败只警告：
                 # 12-22 03:3x 中心库 CPU 超限，#30289 康熙 04：同册 01:51 那次拉到 6 个文件、人裁 953）。不是旧 cv 的毛病：

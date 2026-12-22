@@ -60,3 +60,16 @@ def test_real_cv_table_if_installed():
     except (AttributeError, ImportError):
         pytest.skip("装的 cv 还没有 data_cutovers")
     assert got == "0.8.80"
+
+
+def test_decisions_pull_old_cv_skips(monkeypatch, capsys):
+    """钉的 cv 太旧（缺 decision_rows）：STRICT 下也不当拉库失败，跳过并给人话。"""
+    from guji_manager import cli_db, decisions_sync
+
+    def boom(*a, **k):
+        raise ModuleNotFoundError("No module named 'open_guji_cv.core.decision_rows'")
+    monkeypatch.setattr(decisions_sync, "pull", boom)
+    monkeypatch.setenv("GUJI_DECISIONS_STRICT", "1")
+    from pathlib import Path
+    r = cli_db._decisions_pull(Path("."), "main")
+    assert r.get("skipped") and "cv 太旧，读不到单字人裁" in capsys.readouterr().err
