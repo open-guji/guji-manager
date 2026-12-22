@@ -37,10 +37,12 @@ def options(ws=None) -> dict:
       ①recall 二遍放宽的 weak 框也进（抽看是真框）；②圈不看圈内读字分数；③圈内字没认成笔画数／增的也标圈（不写 role，text＝书文现字，
       圈内数字另走圈内数字识别线）；④书名框跨 a→b 小行的续框（读序里 u 不连续）收进 parts。
     - `not_frames: ["04:109:6:24b", …]`：看图判定不是框（假圈）的 CV 格 id，开了 keep_all_frames 也不标。
-    缺省（没写）＝旧口径，别的书一字不变。返回 {"keep_all": bool, "exclude": frozenset[str]}。"""
+    - `weak_frames_ok: ["04:12:2:24a", …]`：写了它（哪怕是空表），weak 书名框只标含其中某格的（人逐个看过图确认是真框的）；
+      不写＝weak 框全标。圈不受它管。
+    缺省（没写）＝旧口径，别的书一字不变。返回 {"keep_all": bool, "exclude": frozenset[str], "weak_ok": frozenset[str] | None}。"""
     import os
     root = ws if ws is not None else os.environ.get("GUJI_WORKSPACE")
-    out = {"keep_all": False, "exclude": frozenset()}
+    out = {"keep_all": False, "exclude": frozenset(), "weak_ok": None}
     try:
         f = Path(root) / "workspace.yaml" if root else None
         if f is None or not f.exists():
@@ -49,6 +51,8 @@ def options(ws=None) -> dict:
         d = (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("annotation") or {}
         out["keep_all"] = bool(d.get("keep_all_frames"))
         out["exclude"] = frozenset(str(x) for x in d.get("not_frames") or [])
+        if "weak_frames_ok" in d:
+            out["weak_ok"] = frozenset(str(x) for x in d.get("weak_frames_ok") or [])
     except Exception:  # noqa: BLE001 —— 配置读不到就按旧口径
         pass
     return out
@@ -64,6 +68,7 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset(), *, keep
     `keep_all`（`options()` 的按书开关）：weak 框、低分圈也留。"""
     groups: dict[tuple, list] = {}
     edges: dict[tuple, set] = {}
+    strong: dict[tuple, bool] = {}
     for col in chars.columns:
         for ch in col.chars:
             fr = getattr(ch, "in_frame", None)
@@ -81,6 +86,7 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset(), *, keep
                 key = (fr["kind"], int(fr.get("group", 0)), col.col)
                 order = (0, int(fr.get("pos", 0)))
             groups.setdefault(key, []).append((order, col.col, ch.id))
+            strong[key] = strong.get(key, False) or not fr.get("weak")
             if fr.get("pgedge") in ("prev", "next"):          # cv 12-22：开口片在本页第一行头（prev）／最后一行尾（next），框接邻页
                 edges.setdefault(key, set()).add(fr["pgedge"])
     out = []
@@ -88,6 +94,8 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset(), *, keep
         mem.sort()
         kind = key[0]
         g = {"kind": kind, "group": 0 if key[1] == "fid" else key[1], "col": mem[0][1], "cells": [i for _, _, i in mem]}
+        if keep_all and not strong.get(key):
+            g["weak"] = True           # 整框都是 recall 二遍放宽找到的（`weak_frames_ok` 要逐个核）
         if keep_all and key[1] == "fid":
             g["fid"] = key[2]          # 带 fid 的框，_page_found 才会把跨行／跨列续框的各片收成 parts（缺省口径不带，行为不变）
         if len(edges.get(key, ())) == 1:                  # 同一框两头都开到邻页（prev＋next 都有）的不配，宁缺
@@ -98,12 +106,13 @@ def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset(), *, keep
 
 def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect",
           old_doc: dict | None = None, decisions: list[dict] | None = None,
-          keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset()) -> dict | None:
+          keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset(),
+          weak_ok: frozenset[str] | set[str] | None = None) -> dict | None:
     """char（已导出的 char.json dict，每格有 u）＋各页的框 → annotation.json dict；一条都没有 → None。
 
     人＞cv（用户 12-20）：``old_doc``（book-text 里现有的标注层）里 `source=human:*` 的条目、``decisions``（网站票的格式决定，
     `annotation_merge.decisions_from_votes`）都压过重叠的 cv 条目，重导不丢。"""
-    doc = _build_cv(char, frames_by_page, source=source, keep_all=keep_all, exclude=exclude)
+    doc = _build_cv(char, frames_by_page, source=source, keep_all=keep_all, exclude=exclude, weak_ok=weak_ok)
     if old_doc is None and not decisions:
         return doc
     ds = human_entries_as_decisions(old_doc, char) + list(decisions or [])
@@ -141,7 +150,8 @@ def refresh_by_u(old_doc: dict | None, char: dict) -> dict | None:
     return {**old_doc, "annotations": out}
 
 
-def _page_found(pg: dict, frames: list[dict], *, keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset()) -> tuple[list[dict], list[dict]]:
+def _page_found(pg: dict, frames: list[dict], *, keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset(),
+                weak_ok: frozenset[str] | set[str] | None = None) -> tuple[list[dict], list[dict]]:
     """一页的框 → (本页 flat 格表, [{i0, i1, fr, span}])；框内格不连续、缺 u、含 □〓的不要（不冒险标）。"""
     flat = [c for col in pg["columns"] for c in col["cells"]]
     idx = {c["a"]: i for i, c in enumerate(flat)}
@@ -151,6 +161,8 @@ def _page_found(pg: dict, frames: list[dict], *, keep_all: bool = False, exclude
             continue
         if exclude and any(cid in exclude for cid in fr["cells"]):
             continue                                         # 看图判定不是框的格（假圈）
+        if weak_ok is not None and fr.get("weak") and fr["kind"] == "shuming" and not any(cid in weak_ok for cid in fr["cells"]):
+            continue                                         # weak 框只标人看过图确认的（workspace.yaml annotation.weak_frames_ok）
         keys = []
         for cid in fr["cells"]:
             k = _cv_key(cid)
@@ -210,11 +222,12 @@ def _join_pages(pages: list[tuple[int, list[dict], list[dict]]]) -> None:
 
 
 def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect",
-              keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset()) -> dict | None:
+              keep_all: bool = False, exclude: frozenset[str] | set[str] = frozenset(),
+              weak_ok: frozenset[str] | set[str] | None = None) -> dict | None:
     items: list[dict] = []
     pages = []
     for pg in char.get("pages") or []:
-        flat, found = _page_found(pg, frames_by_page.get(pg["page"]) or [], keep_all=keep_all, exclude=exclude)
+        flat, found = _page_found(pg, frames_by_page.get(pg["page"]) or [], keep_all=keep_all, exclude=exclude, weak_ok=weak_ok)
         pages.append((pg["page"], flat, found))
     _join_pages(pages)
     for pn, flat, found in pages:

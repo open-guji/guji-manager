@@ -1674,7 +1674,7 @@ def sync_annotation(vdir: Path, ch: str, book: str, ws: Path | None = None, *, s
         # 新包没有框信息（没开框识别的包换进来）：别把旧标注层清掉——按字格永久编号 u 刷新 anchor／text，u 没了的条目才去掉
         doc = ae.refresh_by_u(old, char)
     else:
-        doc = ae.build(char, frames, old_doc=old, keep_all=opt["keep_all"], exclude=opt["exclude"])
+        doc = ae.build(char, frames, old_doc=old, keep_all=opt["keep_all"], exclude=opt["exclude"], weak_ok=opt["weak_ok"])
     if not shrink_ok and old is not None and len((doc or {}).get("annotations") or []) < len(old.get("annotations") or []):
         print(f"   ⚠ 标注层没改：只改字的落定不许减条目（旧 {len(old.get('annotations') or [])} → 新 {len((doc or {}).get('annotations') or [])}），保留旧文件", file=sys.stderr)
         return None

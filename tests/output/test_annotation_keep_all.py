@@ -26,9 +26,9 @@ def _char(cells):
 
 
 def test_options_default_and_workspace(tmp_path):
-    assert ae.options(tmp_path) == {"keep_all": False, "exclude": frozenset()}
+    assert ae.options(tmp_path) == {"keep_all": False, "exclude": frozenset(), "weak_ok": None}
     (tmp_path / "workspace.yaml").write_text("annotation:\n  keep_all_frames: true\n  not_frames: ['04:1:1:3']\n", encoding="utf-8")
-    assert ae.options(tmp_path) == {"keep_all": True, "exclude": frozenset({"04:1:1:3"})}
+    assert ae.options(tmp_path) == {"keep_all": True, "exclude": frozenset({"04:1:1:3"}), "weak_ok": None}
 
 
 def test_weak_and_low_score_circle_kept_only_with_keep_all():
@@ -63,3 +63,20 @@ def test_a_to_b_continued_frame_goes_to_parts_when_keep_all():
     # anchor／parts 按 char 读序（u）递增，text 随 char 的字序
     assert e["anchor"] == {"start": "1:2:1b", "end": "1:2:3b"} and e["text"] == "雅釋訓爾"
     assert [(q["u_start"], q["u_end"]) for q in e["parts"]] == [(4, 4)]
+
+
+def test_weak_frames_ok_lists_only_reviewed_weak_frames(tmp_path):
+    (tmp_path / "workspace.yaml").write_text("annotation:\n  keep_all_frames: true\n  weak_frames_ok: ['b:1:1:3']\n", encoding="utf-8")
+    opt = ae.options(tmp_path)
+    assert opt["weak_ok"] == frozenset({"b:1:1:3"})
+    assert ae.options(tmp_path / "none")["weak_ok"] is None
+    weak = {"kind": "shuming", "pos": 0, "n": 1, "weak": True}
+    strong = {"kind": "shuming", "pos": 0, "n": 1}
+    char = _char([("1:1:1", "甲"), ("1:1:2", "乙"), ("1:1:3", "丙"), ("1:1:4", "丁")])
+    v = V([Col(1, [Ch("b:1:1:1", {**weak, "group": 1}), Ch("b:1:1:2", {**strong, "group": 2}),
+                   Ch("b:1:1:3", {**weak, "group": 3}), Ch("b:1:1:4", {**weak, "group": 4})])])
+    fr = {1: ae.frames_of(v, keep_all=True)}
+    all_ = ae.build(char, fr, keep_all=True)
+    assert [e["text"] for e in all_["annotations"]] == ["甲", "乙", "丙", "丁"]
+    got = ae.build(char, fr, keep_all=True, weak_ok=opt["weak_ok"])
+    assert [e["text"] for e in got["annotations"]] == ["乙", "丙"]                 # 强框照标，weak 只留名单里的
