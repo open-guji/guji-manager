@@ -797,3 +797,17 @@ def test_merge_canon_new_pack_chars_by_book_codepoints():
     rows = bt.cell_table(old_c, _cord({1: "戸"}), new_c, _cord({1: "戶"}))
     bt.merge_chars(old_c, new_c, rows, same=norm.same, norm=norm)
     assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "戸"
+
+
+def test_canon_new_then_entity_text_follows():
+    """跨格专名「宜□」：新包给 戶、本书表 戶→戸，落字 戸；专名 text 经 refresh_entity_placeholders 跟成「宜戸」，不是「宜戶」（GM4 审核 12-22）。"""
+    from guji_manager.charnorm import CharNorm
+    norm = CharNorm({"戶": "戸"})
+    old_c, new_c = _char({1: "宜□"}), _char({1: "宜戶"})
+    rows = bt.cell_table(old_c, _cord({1: "宜□"}), new_c, _cord({1: "宜戶"}))
+    bt.merge_chars(old_c, new_c, rows, norm=norm)
+    ent = {"entities": [{"id": "e1", "text": "宜□", "anchor": {"start": "1:1:1", "end": "1:1:2"},
+                         "target": {"targets": [{"part": "宜"}, {"part": "□"}]}}]}
+    out = bt.refresh_entity_placeholders(ent, new_c)
+    assert out == [("e1", "宜□", "宜戸")]
+    assert ent["entities"][0]["text"] == "宜戸" and [t["part"] for t in ent["entities"][0]["target"]["targets"]] == ["宜", "戸"]
