@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 KEEP_HUMAN_WORDS = ("keep_human", "1", "是", "yes", "true")
+NOT_KEEP_HUMAN_WORDS = ("0", "否", "no", "false")      # 明确写「不是」；空＝没标；其余写法一律算错（不能悄悄当成没标，人裁会照落）
 ACTIONS = ("keep_cur", "put_char", "to_pending")
 
 
@@ -34,6 +35,7 @@ def parse_keep_list(path: str | Path) -> tuple[list[KeepRow], list[str]]:
     """返回 (行, 错误)。读不了文件抛 OSError（调用方照旧）。"""
     rows: list[KeepRow] = []
     errs: list[str] = []
+    bad_kh: list[str] = []
     for n, ln in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not ln.strip() or ln.startswith("#"):
             continue
@@ -41,7 +43,11 @@ def parse_keep_list(path: str | Path) -> tuple[list[KeepRow], list[str]]:
         if not c[0].isdigit():
             continue
         g = lambda i: c[i] if len(c) > i else ""  # noqa: E731
-        r = KeepRow(u=int(c[0]), key=g(1), reason=g(2), keep_human=g(3).lower() in KEEP_HUMAN_WORDS, evidence=g(5))
+        kh = g(3).lower()
+        if kh and kh not in KEEP_HUMAN_WORDS and kh not in NOT_KEEP_HUMAN_WORDS:
+            errs.append(f"第 {n} 行 u={int(c[0])}：keep_human 列不认的值「{g(3)}」（只认 {'／'.join(KEEP_HUMAN_WORDS)}；不标就留空，或写 {'／'.join(NOT_KEEP_HUMAN_WORDS)}）")
+            bad_kh.append(errs[-1])
+        r = KeepRow(u=int(c[0]), key=g(1), reason=g(2), keep_human=kh in KEEP_HUMAN_WORDS, evidence=g(5))
         act = g(4)
         name, _, arg = act.partition(":")
         if not act:
@@ -58,4 +64,6 @@ def parse_keep_list(path: str | Path) -> tuple[list[KeepRow], list[str]]:
         elif name == "to_pending":
             r.action = "to_pending"
         rows.append(r)
+    if bad_kh:       # keep_human 写错＝本想保人裁的格会照人裁落：停下，不悄悄当成没标（KX 12-22）
+        raise ValueError("保留清单 keep_human 列有不认的值，请改后重跑：\n" + "\n".join(bad_kh))
     return rows, errs
