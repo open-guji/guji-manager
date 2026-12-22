@@ -93,16 +93,27 @@ def _page_found(pg: dict, frames: list[dict]) -> tuple[list[dict], list[dict]]:
         keys = [k for k in keys if k in idx]
         if not keys:
             continue
-        i0, i1 = idx[keys[0]], idx[keys[-1]]
-        if i1 < i0 or any(idx[k] != i0 + n for n, k in enumerate(keys)):
+        # 切成读序连续的几段：一段＝普通框；多段（跨列框，12-21 定方案 A）＝首段进 anchor、其余进 parts，
+        # 只收书名框、各段都严格递增连续、不重叠；有格没导出（中间缺格）的整框不冒险标
+        runs: list[list[str]] = [[keys[0]]]
+        ok = True
+        for k in keys[1:]:
+            if idx[k] == idx[runs[-1][-1]] + 1:
+                runs[-1].append(k)
+            elif idx[k] > idx[runs[-1][-1]] and fr["kind"] == "shuming" and fr.get("fid") is not None:
+                runs.append([k])
+            else:
+                ok = False
+                break
+        if not ok:
             continue                                         # 框内格不连续（有格没导出）：不冒险标
-        span = flat[i0:i1 + 1]
-        if any("u" not in c for c in span):
+        spans = [flat[idx[r[0]]:idx[r[-1]] + 1] for r in runs]
+        if any("u" not in c for sp in spans for c in sp):
             continue
-        text = "".join(c["c"] for c in span)
-        if not text or any(c["c"] in ("□", "〓") for c in span):
+        if not any(c["c"] for sp in spans for c in sp) or any(c["c"] in ("□", "〓") for sp in spans for c in sp):
             continue
-        found.append({"i0": i0, "i1": i1, "fr": fr, "span": span})
+        span = spans[0]
+        found.append({"i0": idx[runs[0][0]], "i1": idx[runs[0][-1]], "fr": fr, "span": span, "parts": spans[1:]})
     return flat, found
 
 
@@ -140,8 +151,13 @@ def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str 
                     it["role"] = "zeng"
                 elif stroke_value(text) is not None:
                     it["role"] = "stroke_count"
+            if f.get("parts"):
+                text += "".join(c["c"] for sp in f["parts"] for c in sp)
             it.update({"text": text, "anchor": {"start": span[0]["a"], "end": span[-1]["a"]},
                        "u_start": int(span[0]["u"]), "u_end": int(span[-1]["u"]), "source": source})
+            if f.get("parts"):
+                it["parts"] = [{"anchor": {"start": sp[0]["a"], "end": sp[-1]["a"]}, "u_start": int(sp[0]["u"]), "u_end": int(sp[-1]["u"])}
+                               for sp in f["parts"]]
             items.append(it)
     if not items:
         return None
