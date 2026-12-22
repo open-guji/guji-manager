@@ -25,7 +25,7 @@ NOT_TEXT = set("□〓▣ 　")
 #: 规格已列、这一版还没实现的检查（实现靠别的线先查清）
 PENDING_CHECKS = {
     "jiazhu_ai_ctx": "等 GUJI-817 与 GM3 暂停令的口径",
-    "multi_ruling_latest": "史記三格取错原因由「收尾 text_decision 迁移」线在查，规则等定论",
+    "multi_ruling_latest": "规则已定（CV0）：真源 open_guji_cv/feedback/lookup.py human_chars，同格人裁按 (ts,batch,seq) 取最新、不看 override_human，AI 压不过人裁；manager 只调用不另写。接法待做",
     "book_id_u_check": "要读身份账，等册号写法统一后接",
     "codepoint_table_read": "等换包落地统一用字线的读码位表接口",
     "keep_list_apply": "put_char／to_pending 现只解析和记录，落地等「让换包落地统一用字写法」线接（格式已按 keep_list.py 定）",
