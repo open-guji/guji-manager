@@ -1,1 +1,0 @@
-- pending-settle：夹注格（a/b）AI 放行暂停期间不算落定、不关卡（settle_sync.load_events，settle_step／land_web_loop／pending_stats 都走它）；开关与 land-web 夹注格 AI 暂停共用 ai_hold.jiazhu_ai_paused()（tools/dianjiao/ai_hold/夹注格AI暂停.txt，缺省暂停，写 off 恢复）。人裁／读者票不受影响（GM2，WYG 12-22）。

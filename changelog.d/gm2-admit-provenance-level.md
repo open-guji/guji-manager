@@ -1,1 +1,0 @@
-- 字形库入库（glyphdb_admit）来源按事件 level 写：level=ai→provenance=auto、evidence 记 level；其余（human、会员票、user、来源不明）仍 human；AI 级不覆盖库里已有人裁刻例（ConsumeResult.ai_skip_human）；ConsumeResult 新增 ai_auto／no_level 计数。只管新入库，旧刻例不动（GM2 12-22，CV3 草稿）。
