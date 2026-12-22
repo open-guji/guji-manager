@@ -2,6 +2,11 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.99] - 2026-12-22
+
+- PATCH（12-22，Web，GM3 请，Worker v0.1.76 已上线、正式库 decision_void_log 已建（Sheldon 12-22「好，留底」））：`DecisionsClient.void` 加 `by`／`reason`（随请求送给 Worker，记进撤销留档 decision_void_log）；新增 `void_log()`（查留档）与 `restore()`（放回，缺省演练）；`ruling_void` 真删时把 `--by`／`--reason` 带上，报告里带 Worker 返回的 `void_batch`（`--ids-file` 撤只在 text_decision 里的行时，Worker 留档是唯一底）。旧 Worker 忽略这两个字段，向后兼容。
+- PATCH（12-22，另一线已合 dev）：`uid_book_diff`——页级「账和书是否同一次切分」扫描，空格口径分流（提交 9d81892f）。
+
 ## [0.8.98] - 2026-12-22
 
 > 发版说明（GM2）：执行机每单结束清掉不在用的临时目录（一台机器约多出 27G，用户点名要的）；保留清单第 5、6 列执行、不认识的值报错；书文已作废的号不许复活；product_invalidate 标过期页的闸（出过 v0.1 的册不标、单次超 200 页停）；密钥仓落后告警。史記在「新行认旧号」（0.8.99）发出前继续不跑消费步骤。
