@@ -445,6 +445,17 @@ def test_uids_prev_char_keeps_u_continuity():
     assert "u_retired" not in files3["003.char.json"]                      # 不给 prev_char、账上无作废：照旧不写
 
 
+def test_uids_stacked_ledger_but_product_unsplit_gives_clear_error():
+    """康熙 03:35:3:14：账里是叠格 .1/.2，产物没拆成叠格——不静默发号、不并号，报错说清（指向圈内读字 ring_read）。"""
+    import pytest
+    pj = _pj(True)
+    cv_as = [c["a"] for p in pj["pages"] for c in p["cells"]]
+    umap = {a: 10 + i for i, a in enumerate(cv_as[1:])}
+    umap[f"{cv_as[0]}.1"], umap[f"{cv_as[0]}.2"] = 7, 99
+    with pytest.raises(ValueError, match="叠格.*没拆.*ring"):
+        cc.from_pages_json(pj, version="1.0.0", uids={"map": umap, "u_max": 99, "u_retired": []})
+
+
 def test_uids_absent_is_byte_identical():
     a, _ = cc.from_pages_json(_pj(True), version="1.0.0")
     b, _ = cc.from_pages_json(_pj(True), version="1.0.0", uids=None)
