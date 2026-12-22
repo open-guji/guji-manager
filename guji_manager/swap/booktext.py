@@ -1341,6 +1341,10 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         pass
     ref_chars = pack_ref_chars(export, ws, bk) if (export and ws and merge) else {}
     lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars)
+    if lost_soft and merge and not ref_chars and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        # v0.8.78（总管 12-22）：读不到整理本对位数据时，有删格就拦、记待对账（没有整理本的书另记这个原因，交人看）；放行要写 GUJI_SWAP_ALLOW_CHAR_DELETE=1＋理由
+        problems.append(f"换包删了 {len(lost_soft)} 个旧格上的字，且读不到整理本对位数据（没有整理本或产物包不可读），核不了是否丢正文；旧文本不动，交人看：" + "；".join(lost_soft[:8]))
+        lost_soft = []
     if lost_soft:
         notes.append(f"换包删了 {len(lost_soft)} 个零星旧格上的字（多为旧包噪点格；交书线看图确认没丢正文）：" + "；".join(lost_soft[:12]))
     emptied = emptied_columns(old["char"], new_char)
