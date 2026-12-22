@@ -621,6 +621,36 @@ def drop_punct_on_emptied_pages(punct: dict | None, new_char: dict, old_char: di
     return out
 
 
+def refresh_entity_placeholders(entity: dict | None, new_char: dict) -> list[tuple]:
+    """专名文字里有占位符 □／〓（旧包没识出字）、新包同一段格上有了真字：文字刷成新字（非占位位置必须逐位相同才动）。
+    汉书 25 #735 「宜□□苑」→「宜春芥苑」。part 同步按段长切。就地改，返回 [(id, 旧, 新)]。"""
+    if not entity or not entity.get("entities"):
+        return []
+    order = [(a, x.get("c")) for a, x in _chars(new_char)]
+    pos = {a: i for i, (a, _c) in enumerate(order)}
+    out = []
+    for e in entity["entities"]:
+        anc = e.get("anchor") or {}
+        s_, t_, txt = anc.get("start"), anc.get("end"), e.get("text")
+        if s_ not in pos or t_ not in pos or not isinstance(txt, str) or not any(ch in "□〓▣" for ch in txt):
+            continue
+        seg = order[pos[s_]:pos[t_] + 1]
+        if len(seg) != len(txt):
+            continue
+        nt = "".join(c for _a, c in seg)
+        if any(w not in "□〓▣" and w != c for w, (_a, c) in zip(txt, seg)) or nt == txt or any(c is None for _a, c in seg):
+            continue
+        ts = (e.get("target") or {}).get("targets")
+        if isinstance(ts, list) and ts and all(isinstance(x, dict) and isinstance(x.get("part"), str) for x in ts) \
+                and "".join(x["part"] for x in ts) == txt:
+            k = 0
+            for x in ts:
+                x["part"], k = nt[k:k + len(x["part"])], k + len(x["part"])
+        e["text"] = nt
+        out.append((e.get("id"), txt, nt))
+    return out
+
+
 def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
     """兜底：标点自带的 u 在新 char 里是另一个格号（同页）时，锚点按 u 跟过去（remap_anchors --by-u 同口径）。
     劈开的 NNa／NNb 合回、框挪位、格号换了的都归这一类（汉书 21 #800：15:1:18a→15:1:17，殿本 94 #65：3:8:1→3:8:-1）。
@@ -629,13 +659,19 @@ def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
         return []
     slots = _slots_any(new_char)
     from ..formats.layer_u import a_to_u
-    u2a = {}
-    for a, u in a_to_u(new_char).items():
+    u2a, a2u_map = {}, a_to_u(new_char)
+    for a, u in a2u_map.items():
         u2a.setdefault(u, []).append(a)
     out = []
     for i, p in enumerate(punct.get("punctuations") or []):
         a, pc, u = p.get("anchor"), p.get("pre_char"), p.get("u")
         if not a or not pc or u is None or slots.get(a) == pc:
+            continue
+        if (u not in u2a or a in u2a.get(u, [])) and pc in ("□", "〓", "▣") and slots.get(a) and slots[a] not in ("□", "〓", "▣"):
+            # 旧校验字是占位符、旧格（u）已删、同一格号上新包有了真字（汉书 23/25 页 2 首列「□□□」→「欽定四庫全書」）：标点留在原格号，校验字刷成新字
+            p["pre_char"] = slots[a]
+            p["u"] = a2u_map.get(a, p.get("u"))
+            out.append((i, a, a, slots[a]))
             continue
         cand = [x for x in u2a.get(u, []) if slots.get(x) == pc]
         if not cand:      # u 的格还在、同页，只是新包把这格的字重读成了别的字：标点跟 u（以 u 为准），校验字刷成新字（交书线看图）
@@ -1104,6 +1140,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     dropped_empty = drop_punct_on_emptied_pages(res["punct"], new_char)
     if dropped_empty:
         notes.append(f"新包把这些页切成空页，旧杂格上的标点 {len(dropped_empty)} 处随格作废：" + "；".join(f"{a}「{c}」" for _, a, c in dropped_empty[:8]))
+    refreshed = refresh_entity_placeholders(res["entity"], new_char)
+    if refreshed:
+        notes.append(f"专名里的占位符在新包有了字，文字刷新 {len(refreshed)} 条：" + "；".join(f"{i} {a}→{b}" for i, a, b in refreshed[:8]))
     followed = follow_u_punct(res["punct"], new_char)
     if followed:
         notes.append(f"标点按 u 跟到新格号 {len(followed)} 处（交书线看图确认）：" + "；".join(f"#{i} {a}→{b}「{c}」" for i, a, b, c in followed[:8]))
