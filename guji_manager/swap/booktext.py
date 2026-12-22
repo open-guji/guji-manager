@@ -395,7 +395,7 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
 
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
-                norm=None, ai_hold: dict[str, str] | None = None) -> dict:
+                norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
     protected：{新格号: 字}，有效人裁与 char-edits 手改经对照表换到新格后的字（人裁最高，`resolve` 的 human）。
     blank_seats：新包钉成空位的格（``blank_seat_cells``）：新包 □、无人裁／手改、没有开着的待审 → 文本回 □
@@ -408,6 +408,9 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     ai_hold：{旧格号: 字}，该格最新的 AI 级（level=ai）定字裁定（``load_ai_hold``）。现行文本字正是裁定字、新包字不同且非 □、
     没有人裁／手改保护时，文本保持现字（报告 ``ai_hold``），免得比裁定更早的包把已落的 AI 字改回（史記 42 u2874 淨→净，12-21）。
     AI 级不是人裁，只在换包比「包字」与「裁定字」时让裁定字赢；人裁仍最高。
+
+    block_new：{u: {字}}（``ai_hold.block_new``）：已撤放行的旧字、暂不落名单里的 AI 批次字。新包字落在这里面、与现行字不同、
+    没有人裁／手改保护时，文本保持现字（报告 ``ai_held``）；人裁照收。（GM2 12-22，CV0 要）
 
     返回报告 {kind: [(新格, 现行字, 新包字, 落字)]}，另有 ``dup_new``：新增格与邻格同字（疑似重复切，只报不改）。"""
     old_by_new = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
@@ -456,6 +459,14 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
         if new == BLANK and cur == PLACEHOLDER and a not in (protected or {}):
             # 新包落 □（定阙／待审），旧文本只是占位 〓：照新包，不走 RETURN_TO_BLANK 留 〓
             rep["placeholder_to_blank"].append((a, cur, new, BLANK))
+            continue
+        if (block_new and isinstance(x.get("u"), int) and new and new != cur and new in block_new.get(x["u"], ()) and a not in prot
+                and x.get("fig") is None and x.get("unk") is None):
+            x["c"] = cur if cur is not None else BLANK
+            if x["c"] != BLANK:
+                x.pop("lacuna", None)
+                x.pop("guess_c", None)
+            rep["ai_held"].append((a, cur, new, x["c"]))
             continue
         hold = (ai_hold or {}).get(old_by_new[a])
         if (hold and a not in prot and cur and cur != BLANK and new and new != BLANK and cur != new
@@ -511,6 +522,13 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
 
 
 # ───────────────────────── 人裁与手改（受保护的格） ─────────────────────────
+
+def _block_new(ws_id, book):
+    if not ws_id:
+        return None
+    from .. import ai_hold
+    return ai_hold.block_new(ws_id, book) or None
+
 
 def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None) -> dict[str, str] | None:
     """本册每格最新的 AI 级定字裁定 {旧格号: 字}（中心库 text_decision，level=ai、confirm、cell 单位；同 u 取最新 ts；
@@ -903,13 +921,27 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
             refs.setdefault((mr[1], int(mr[2])), []).append((int(mr[3]), rc, x.get("c")))
     def _ref_hit(pg, cl, rw, oc):
         return any(abs(rr - rw) <= 1 and rc == oc and cur_c != oc for rr, rc, cur_c in refs.get((pg, cl), []))
+    # 列中／列首缺格（v0.8.79）：旧包整格（非 a/b 夹注半格）被删，新包这一列在这个行号上没有格、而后面还有格＝格号按整理本位次给，
+    # 缺的号＝整理本在这个位置有字却没切出格（后汉书 05:187:1:1、02:8:8:1 列首「一」被削，CV2 A 类，cv 6acb30c 之前的状态）：
+    # 不看零星档、不依赖整理本数据，硬拦。列尾缺格（后面没有格）看不出整理本在不在，判不出就拦（拿到每列整理本字数前的权宜，误拦几格可接受）。
+    # 实测（GM4 _land＋CV2 139 条）：汉书 13/23 旧列切乱的 C 类删格都是半格，不命中；汉书 23:5:5:5「而」、31:138:2:1「若」命中，交看图
+    rows_by_col = {}
+    for a, _x in _chars(new_char):
+        mh = _CELL_RE.match(a)
+        if mh and not mh[4]:
+            rows_by_col.setdefault((mh[1], mh[2]), set()).add(int(mh[3]))
+    def _hole(pg, cl, t):
+        mt = re.match(r"^\d+:\d+:(\d+)「", t)       # 半格（行号后带 a/b）的 t 是「…14b「元」」，不匹配
+        rs = rows_by_col.get((pg, cl))
+        return bool(mt and rs and int(mt[1]) not in rs)      # 列尾缺格（后面没有格）也算：判不出整理本在不在，宁可误拦（总管 12-22）
     hard, soft = [], []
     for pg, cl, t in out:
         m2 = re.match(r"^(\d+):(\d+):(\d+)", t)
         rw = int(m2[3]) if m2 else -99
         mo2 = re.search(r"「(.)」$", t)
         oc2 = mo2[1] if mo2 else ""
-        (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw) or _ref_hit(pg, int(cl), rw, oc2)) else soft).append(t)
+        (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw) or _ref_hit(pg, int(cl), rw, oc2)
+                  or _hole(pg, cl, t)) else soft).append(t)
     return (hard, soft) if split else hard
 
 
@@ -1254,7 +1286,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         if _why:      # 强行换：必须写理由，进 notes 留痕
             notes.append(f"AI 级定字裁定没读到，按理由强行换包（没做「AI 已落字不被旧包改回」的保护）：{_why}")
             ai_hold_missing = False
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold) if merge else {}
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk)) if merge else {}
     if merge:
         from ..land_text import pending_in_scope
         filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm)

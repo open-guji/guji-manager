@@ -41,6 +41,9 @@ def add_parser(sub):
     p.add_argument("--apply", action="store_true", help="consumed-sweep：真标（缺省只演练，只数）")
     p.add_argument("--ai", action="store_true", help="consumed-sweep：连 AI 级放行一起查，只读提醒（强制不标；看 waiting＝推库后没落进 book-text 的 AI 放行，补落走 land-web --include-ai）")
     p.add_argument("--out", help="ai-gap：完整结果（含漏落明细）写到这个 json")
+    p.add_argument("--fill-ids", help="ai-gap：空位可补的决定行 id 写到这个文件")
+    p.add_argument("--skip-vols", help="ai-gap／consumed-sweep --ai：跳过这些册（暂缓册，逗号分隔）")
+    p.add_argument("--revoked-dir", action="append", default=[], help="ai-gap／consumed-sweep --ai：已撤放行存档目录")
     p.add_argument("--reset", action="store_true", help="consumed-audit：把对不上的 consumed 标记撤回")
     p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标")
     p.add_argument("--vols", help="consumed-sweep／audit：只看这些册（逗号分隔）")
@@ -73,12 +76,18 @@ def cmd_decision(args) -> int:
         print(dc.mark_consumed(a[0], a[2:], a[1]))
     elif args.action == "ai-gap":
         from . import decision_ai_gap as G
-        return G.main(list(a) + (["--vols", args.vols] if args.vols else []) + (["--out", args.out] if getattr(args, "out", None) else []))
+        return G.main(list(a) + (["--vols", args.vols] if args.vols else []) + (["--out", args.out] if getattr(args, "out", None) else [])
+                      + (["--fill-ids", args.fill_ids] if args.fill_ids else []) + (["--skip-vols", args.skip_vols] if args.skip_vols else [])
+                      + [x for d in args.revoked_dir for x in ("--revoked-dir", d)])
     elif args.action in ("consumed-sweep", "consumed-audit"):
         from . import decision_consume as DC
         vols = {x.strip() for x in (args.vols or "").split(",") if x.strip()} or None
-        if args.ai and args.action == "consumed-sweep":
-            args.apply = False
+        if args.ai and args.action == "consumed-sweep":      # AI 级：不看 consumed，按 seq 全量比；--apply 只标「现文本已是这个字」的现行 AI 行
+            from . import decision_ai_gap as G
+            sk = {x.strip() for x in (args.skip_vols or "").split(",") if x.strip()}
+            res = G.sweep_ai(a[0], apply=args.apply, vols=vols, skip_vols=sk, revoked=G.load_revoked(*args.revoked_dir))
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+            return 0
         res = (DC.sweep(a[0], apply=args.apply, vols=vols, legacy=args.legacy, **({"levels": ("human", "reader", "ai")} if args.ai else {})) if args.action == "consumed-sweep"
                else DC.audit(a[0], reset=args.reset, vols=vols))
         print(json.dumps(res, ensure_ascii=False, indent=1))

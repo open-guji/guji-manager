@@ -644,9 +644,9 @@ def test_lost_chars_blocks_unfound_and_allows_merged():
     rows = [{"old": "5:2:4", "new": None, "kind": "删", "oc": "乙", "nc": None},
             {"old": "5:2:9", "new": None, "kind": "删", "oc": "甲", "nc": None},
             {"old": "5:2:5", "new": None, "kind": "删", "oc": "□", "nc": None}]
-    assert bt.lost_chars(rows, nc) == []                       # 零星一格：放行
+    assert bt.lost_chars(rows, nc) == ["5:2:9「甲」"]           # 零星一格：v0.8.79 起列尾缺格也拦（判不出整理本在不在）
     hard, soft = bt.lost_chars(rows, nc, split=True)
-    assert soft == ["5:2:9「甲」"] and not hard
+    assert hard == ["5:2:9「甲」"] and not soft
     col = [{"old": f"5:2:{i}", "new": None, "kind": "删", "oc": "甲", "nc": None} for i in (9, 10, 11, 12)]
     assert len(bt.lost_chars(col, nc)) == 4                    # 同列 3 格且整页净少 ≥3：拦
     nc2 = {"pages": [{"columns": [{"cells": [{"a": f"5:3:{i}", "c": "丁"} for i in range(1, 6)]}]}]}
@@ -877,6 +877,34 @@ def test_merge_ai_hold_keeps_landed_ai_char_against_older_pack():
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
 
 
+def test_merge_block_new_keeps_current_for_retracted_ai_char():
+    """GM2 12-22：已撤放行的旧字（或暂不落批次的 AI 字）不许从新包写回；人裁保护格照收；不在名单的字照旧采纳。"""
+    def cells(c):
+        return c["pages"][0]["columns"][0]["cells"]
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    for cl in cells(new_c):
+        cl["u"] = 5 if cl["a"].endswith("2") else 4
+    rows = bt.cell_table(old_c, _cord({1: "清淨"}), new_c, _cord({1: "清净"}))
+    rep = bt.merge_chars(old_c, new_c, rows, block_new={5: frozenset({"净"})})
+    assert cells(new_c)[1]["c"] == "淨" and rep["ai_held"]
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    for cl in cells(new_c):
+        cl["u"] = 5 if cl["a"].endswith("2") else 4
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "净"}, block_new={5: frozenset({"净"})})
+    assert cells(new_c)[1]["c"] == "净"
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    bt.merge_chars(old_c, new_c, rows, block_new={9: frozenset({"净"})})
+    assert cells(new_c)[1]["c"] == "净"
+
+
+def test_ai_hold_retracted_file():
+    from guji_manager.ai_hold import retracted
+    r = retracted("995ejelvk0", "63")
+    assert 14633 in r and "已" in r[14633]
+    assert 22271 not in retracted("995ejelvk0", "091")   # 3 格改正的不在撤放行名单
+    assert retracted("99k3i35yww", "063") == {}
+
+
 def test_load_ai_hold_latest_ai_and_skips_human_covered():
     class FakeDC:
         def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
@@ -950,3 +978,23 @@ def test_lost_chars_blocks_when_reference_text_aligns_with_deleted_char():
 
 def test_pack_ref_chars_unreadable_is_empty(tmp_path):
     assert bt.pack_ref_chars(tmp_path / "export", tmp_path, "b") == {}
+
+
+def test_lost_chars_blocks_column_hole_but_not_tail_or_half():
+    """v0.8.79：旧包整格被删、新包这一列在这个行号没有格而后面还有格＝整理本有字没切出格（列首「一」被削、列中缺格）：零星也硬拦；
+    列尾缺格（后面没有格）判不出整理本在不在，也拦（权宜，等 align_ref 的每列整理本字数）；夹注半格不算。"""
+    nc = {"pages": [{"columns": [{"cells": [{"a": "187:1:2", "c": "術"}, {"a": "187:1:3", "c": "以"}]},
+                                 {"cells": [{"a": "187:2:1", "c": "天"}, {"a": "187:2:3", "c": "地"}]}]}]}
+    def rows(old):
+        return [{"old": old, "new": None, "kind": "删", "oc": "一", "nc": None}]
+    assert bt.lost_chars(rows("187:1:1"), nc, split=True)[0] == ["187:1:1「一」"]       # 列首缺格
+    assert bt.lost_chars(rows("187:2:2"), nc, split=True)[0] == ["187:2:2「一」"]       # 列中缺格
+    assert bt.lost_chars(rows("187:2:4"), nc, split=True)[0] == ["187:2:4「一」"]       # 列尾缺格：判不出整理本在不在，也拦（权宜）
+    assert bt.lost_chars(rows("187:1:1a"), nc, split=True)[0] == []                    # 夹注半格不算
+
+
+def test_emptied_columns_flags_whole_column_gone():
+    old = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": f"3:1:{i}", "c": c} for i, c in enumerate("天地玄黃宇宙洪荒", 1)]},
+                                              {"col": 2, "cells": [{"a": f"3:2:{i}", "c": c} for i, c in enumerate("日月盈昃辰宿列張", 1)]}]}]}
+    new = {"pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": f"3:1:{i}", "c": c} for i, c in enumerate("天地玄黃宇宙洪荒", 1)]}]}]}
+    assert bt.emptied_columns(old, new)

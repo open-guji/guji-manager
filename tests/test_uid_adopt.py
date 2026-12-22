@@ -69,3 +69,15 @@ def test_retire_live_and_free(tmp_path):
     led.append(pl["lines"])
     led2 = Ledger.load(B, tmp_path)
     assert verify(led2) == [] and f"{B}:5:1:3" not in led2.current() and {12, 77} <= set(led2.retired())
+
+
+def test_allow_gone_for_displaced_unknown_u(tmp_path):
+    """账与 book-text 对同一格各发了号（账 12、book-text 50）：缺省拒绝；人确认后 --allow-gone 12 退役、50 入账。"""
+    led = ledger(tmp_path)
+    c = char({5: {"5:1:1": (10, "甲"), "5:1:2": (11, "乙"), "5:1:3": (50, "丙")}}, 50)
+    assert any("不知道去哪" in x for x in plan(led, c)["probs"])
+    pl = plan(led, c, allow_gone={12})
+    assert pl["probs"] == [] and pl["gone"] == [12] and pl["new"] == [(f"{B}:5:1:3", 50)]
+    led.append(pl["lines"])
+    led2 = Ledger.load(B, tmp_path)
+    assert verify(led2) == [] and led2.cell_of(50) == f"{B}:5:1:3" and 12 in led2.retired()
