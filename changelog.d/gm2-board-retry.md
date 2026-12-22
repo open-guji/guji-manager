@@ -1,0 +1,1 @@
+- PATCH（12-22，GM2）：任务库看板（`jobs/board.publish`）写中心库遇 D1 overloaded 时退避重试 3 次（4/8 秒），仍失败不吃节流、下一拍马上再试，worker note 带本进程累计失败次数（`guji job workers` 可统计）；12-22 #30286 单成功后看板整批回滚没有重试。

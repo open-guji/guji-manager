@@ -314,3 +314,23 @@ def test_notify_maps_renamed_project(monkeypatch):
                         lambda req, timeout=0: (sent.update(json.loads(req.data)), R())[1])
     assert notify._send("A21", "x") == "ok" and sent["to"] == "CV1"
     assert notify._send("GM2", "x") == "ok" and sent["to"] == "GM2"
+
+
+def test_board_publish_retries_when_d1_overloaded(monkeypatch):
+    """看板写入遇 D1 overloaded：退避重试，第 3 次成功就算成功；不是过载的错不重试；失败后不吃节流。"""
+    from guji_manager.jobs import board
+    monkeypatch.setattr(board, "BOARD_BACKOFF_S", 0)
+    monkeypatch.setattr(board, "_last", 0.0)
+    calls = {"n": 0}
+
+    def central(fn, table, text):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise RuntimeError("D1_ERROR: D1 DB is overloaded. Too many resources")
+    monkeypatch.setattr(board, "_central", central)
+    table = {"rows": [{"status": "在跑"}, {"status": "排队"}]}
+    db = lambda fn, *a, **k: table if fn is board.build else None       # noqa: E731
+    assert board.publish(db, force=True) == table and calls["n"] == 3
+    calls["n"] = -10                                                   # 一直过载：试满 BOARD_TRIES 次后放弃，节流清零
+    monkeypatch.setattr(board, "_report", lambda *a, **k: None)
+    assert board.publish(db, force=True) is None and board._last == 0.0
