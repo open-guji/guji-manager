@@ -412,6 +412,8 @@ def main(argv=None) -> None:
         for i in range(0, len(void_ids), 5000):
             j = dcl.void(ws, ids=void_ids[i:i + 5000], dry_run=False, by=args.by, reason=args.reason)
             done["matched"] += j.get("matched", 0); done["deleted"] += j.get("deleted", 0)
+            if j.get("void_batch"):          # Worker 撤销留档的批号（decision_void_log）：--ids-file 只在 text_decision 里的行只有这里有底
+                done.setdefault("void_batch", []).append(j["void_batch"])
         rep["decision_void"] = done
         rep["提醒"] = "text_decision 已撤；各机本地 decisions/ 缓存要跑 `guji decision pull <ws> --full` 才会剔掉旧行（增量 pull 剔不掉）"
     rep["applied"] = bool(args.apply and (all_drop or void_ids) and not rep.get("refused"))
