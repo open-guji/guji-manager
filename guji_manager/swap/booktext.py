@@ -574,32 +574,53 @@ def _block_new(ws_id, book):
     return ai_hold.block_new(ws_id, book) or None
 
 
+def _row_vol(r: dict) -> int | None:
+    """一行 text_decision 属于哪一册（数值）：先看 cell_key 首段（网站写 003、cv 读 03；用户人裁的 book 曾误写成书 ID），没有再看 book 字段。"""
+    for v in (str(r.get("cell_key") or "").split(":", 1)[0], str(r.get("book") or "")):
+        if v.isdigit():
+            return int(v)
+    return None
+
+
 def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None) -> dict[str, str] | None:
-    """本册每格最新的 AI 级定字裁定 {旧格号: 字}（中心库 text_decision，level=ai、confirm、cell 单位；同 u 取最新 ts；
-    按 u 对到旧 char 的格）。同格有人裁（human／确认的 reader）的不收（人裁走 protected）。读不到返回 None（调用方在 notes 里说明）。"""
+    """本册每格最新的定字裁定 {旧格号: 字}（中心库 text_decision，kind=confirm、cell 单位；级别 人裁＞读者票＞AI，同级取最新 ts；
+    按 u 对到旧 char 的格）。读者票确认与否都算（12-22 B 项）；册按数值认：book 03／003 都读，另读 book 误写成书 ID（``ws_id``）的行，
+    这类行按 cell_key 首段认册（康熙 03 的 36 行用户人裁）。读不到返回 None（调用方在 notes 里说明）。
+    换包时现行文本字正是这个字、新包字不同就保持现字（``ai_hold``）。"""
     try:
         from ..decisions_client import DecisionsClient
         dc = client or DecisionsClient()
         names = {book, book.zfill(3)} if book.isdigit() else {book}
+        want = int(book) if book.isdigit() else None
 
         def pull(level):
             out = []
-            for b in names:
+            for b in list(names) + [ws_id]:
                 cur = 0
                 while True:
                     rows, cur, more = dc.rows_page(ws_id, since_seq=cur, level=level, book=b)
-                    out += [r for r in rows if r.get("kind") == "confirm" and r.get("unit", "cell") == "cell" and r.get("u") is not None]
+                    for r in rows:
+                        if r.get("kind") != "confirm" or r.get("unit", "cell") != "cell" or r.get("u") is None:
+                            continue
+                        if b == ws_id and b not in names and (want is None or _row_vol(r) != want):
+                            continue        # 书 ID 写错的行只收键首段对得上本册的
+                        out.append(r)
                     if not more:
                         break
             return out
-        ai = pull("ai")
-        hum = {int(r["u"]) for lv in ("human", "reader") for r in pull(lv) if lv == "human" or r.get("confirmed")}
+        lv = {"ai": pull("ai"), "reader": pull("reader"), "human": pull("human")}
     except Exception:  # noqa: BLE001
         return None
+    rank = {"ai": 0, "reader": 1, "human": 2}
     best: dict[int, dict] = {}
-    for r in ai:
-        if r.get("value") and int(r["u"]) not in hum and (int(r["u"]) not in best or str(r.get("ts")) > str(best[int(r["u"])].get("ts"))):
-            best[int(r["u"])] = r
+    for name, rows in lv.items():
+        for r in rows:
+            u = int(r["u"])
+            if not r.get("value") or len(r["value"]) != 1 and name != "human":
+                continue
+            b = best.get(u)
+            if b is None or rank[name] > rank[b["level"]] or (rank[name] == rank[b["level"]] and str(r.get("ts")) > str(b.get("ts"))):
+                best[u] = {**r, "level": name}
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u}
 
