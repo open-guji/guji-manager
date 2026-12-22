@@ -168,3 +168,10 @@ def test_real_bench_errors_blocked(cell, ai, truth, machine, ref, known_leak):
         or M.hold_reason(cell, cell.split(":")[0], ai, others | {machine, ref} - {""}, {}, lambda v: {}, M.registry_variant_pairs(),
                          machine=machine or None, ref=ref or None, pure={})
     assert why, f"{cell} {ai}（金标 {truth}）应被拦"
+
+
+def test_ci_must_have_cv():
+    """CI（环境变量 CI 非空）里必须装了 cv：否则上面的 cv 相关负例会静默跳过、CI 永远绿（总管 12-22）。本机没装 cv 不受影响。"""
+    import os
+    if os.environ.get("CI"):
+        assert HAS_CV, "CI 里没装 open-guji-cv，3a-cand-guard 负例套件的 cv 用例全被跳过"
