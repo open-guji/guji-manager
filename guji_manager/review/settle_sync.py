@@ -90,6 +90,15 @@ def _ev_rank(e: dict):
 # 书文该格仍是普通实字（c 非 □、无 fig、无 lacuna）→ 卡不结案，保持 open，书文不动。note 前缀由网站待审列表据此过滤。
 KEEP_PREFIX = {"seg_defect": "待切分修·切坏票书文未改", "unrec": "认不出·待识字补候选", "damaged": "残坏·书文未改"}
 KEEP_STAT = {"seg_defect": "kept_seg_fix", "unrec": "kept_unrec", "damaged": "kept_damaged"}
+# 固定字段（Web 过滤用，只认它，不认 note 文字；字段名待 Web 定，改这两个常量即可）：值为 seg_defect／unrec／damaged；
+# HOLD_FP 记挂标记时的候选指纹，候选变了（补了新候选）就自动清标记，让卡重新显示。state 仍是 open。
+HOLD_FIELD = "settle_hold"
+HOLD_FP = "settle_hold_fp"
+HOLD_OFF = "settle_hold_off"
+
+
+def _cands_fp(doc: dict) -> str:
+    return json.dumps([doc.get("cands"), doc.get("alt")], ensure_ascii=False, sort_keys=True, default=str)
 
 
 def is_plain_char(cell: dict | None) -> bool:
@@ -143,6 +152,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
         if e.get("u") is not None:
             by_u.setdefault(int(e["u"]), []).append(e)
     out = []
+    items = list(items)
     for it in items:
         if it.get("state") != "open" or it.get("u") is None or not it.get("cell"):
             continue
@@ -151,12 +161,22 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
         if not hits:
             continue
         ev = max(hits, key=_ev_rank)
-        if text_of is not None and all(e.get("v") in KEEP_PREFIX for e in hits) and ev.get("v") in KEEP_PREFIX and is_plain_char(text_of(it)):
+        rc = bool((it.get("doc") or {}).get("recheck"))
+        if text_of is not None and not rc and all(e.get("v") in KEEP_PREFIX for e in hits) and ev.get("v") in KEEP_PREFIX and is_plain_char(text_of(it)):
+            doc = it.get("doc") or {}
+            fp = _cands_fp(doc)
+            if doc.get(HOLD_FIELD) and doc.get(HOLD_FP) not in (None, fp):
+                # 挂标记后补了新候选：清标记、卡重新显示；之后同一套候选下不再重挂（HOLD_OFF），候选再变才重新评估
+                if stats is not None:
+                    stats.setdefault("hold_clear", {})[it["id"]] = "候选已变"
+                    stats.setdefault("hold_off", {})[it["id"]] = fp
+                continue
+            if doc.get(HOLD_OFF) == fp:
+                continue                               # 已因候选变化放开过，这套候选下不再挂
             if stats is not None:
                 stats[KEEP_STAT[ev["v"]]] = stats.get(KEEP_STAT[ev["v"]], 0) + 1
-                stats.setdefault("keep_notes", {})[it["id"]] = KEEP_PREFIX[ev["v"]]
+                stats.setdefault("hold_set", {})[it["id"]] = (ev["v"], KEEP_PREFIX[ev["v"]], fp)
             continue
-        rc = bool((it.get("doc") or {}).get("recheck"))
         if rc:
             since = recheck_since((histories or {}).get(it["id"]) or [it]) or it.get("at") or ""
             if ev.get("voter") and not ev.get("voted_ts"):
@@ -168,6 +188,13 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 continue
         out.append({"item": it, "event": ev, "recheck": rc,
                     "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}）"})
+    if text_of is not None and stats is not None:
+        # 清标记：已挂 HOLD_FIELD 的开着的卡，这一轮不在「保持」名单里（挂了复审、书文已改、来了别的裁定）→ 去掉标记，卡重新显示
+        held_now = stats.setdefault("hold_set", {})
+        for it in items:
+            doc = it.get("doc") or {}
+            if it.get("state") == "open" and doc.get(HOLD_FIELD) and it["id"] not in held_now:
+                stats.setdefault("hold_clear", {}).setdefault(it["id"], "挂了复审" if doc.get("recheck") else "条件已变")
     return out
 
 
@@ -292,17 +319,27 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
             res[k] += st.get(k, 0)
+        res["hold_cleared_planned"] = res.get("hold_cleared_planned", 0) + len(st.get("hold_clear") or {})
         if apply:
-            for iid, prefix in (st.get("keep_notes") or {}).items():
-                old = ((s.items[iid].get("doc") or {}).get("note") or "") if iid in s.items else ""
-                if not old.startswith(prefix):
-                    s.note(iid, prefix + (f"｜{old}" if old else ""), by=by, why="对账：切坏／认不出／残坏票，书文该格仍有字，不结案（GM2 12-22 口径）")
-                    res["noted"] += 1
-        res["recheck_kept"] += sum(1 for r in opens if (r.get("doc") or {}).get("recheck")
-                                   and r["id"] not in {t["item"]["id"] for t in todo}
-                                   and r.get("u") is not None
-                                   and any(key_is_cell(e.get("key"), chapter, r["cell"], aliases)
-                                           for e in events if e["u"] == r["u"]))
+            for iid, (kind, prefix, fp) in (st.get("hold_set") or {}).items():
+                doc = s.items[iid].get("doc") or {}
+                if doc.get(HOLD_FIELD) == kind and doc.get(HOLD_FP) == fp:
+                    continue                                    # 已挂过，不再追加版本
+                old = doc.get("note") or ""
+                s.set_fields(iid, {HOLD_FIELD: kind, HOLD_FP: fp, HOLD_OFF: None,
+                                   "note": old if old.startswith(prefix) else prefix + (f"｜{old}" if old else "")},
+                             by=by, why="对账：切坏／认不出／残坏票，书文该格仍有字，不结案（GM2 12-22 口径）", op="hold")
+                res["noted"] += 1
+            for iid, why in (st.get("hold_clear") or {}).items():
+                doc = s.items[iid].get("doc") or {}
+                note = doc.get("note") or ""
+                for pf in KEEP_PREFIX.values():
+                    if note.startswith(pf):
+                        note = note[len(pf):].lstrip("｜")
+                s.set_fields(iid, {HOLD_FIELD: None, HOLD_FP: None, "note": note or None,
+                                   **({HOLD_OFF: st["hold_off"][iid]} if iid in (st.get("hold_off") or {}) else {})},
+                             by=by, why=f"对账：清除不结案标记（{why}）", op="hold_clear")
+                res["hold_cleared"] = res.get("hold_cleared", 0) + 1
         for t in todo:
             it = t["item"]
             res["resolved"] += 1
