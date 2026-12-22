@@ -152,3 +152,17 @@ def test_stamp_rulings_prefers_payload_page_sha(led):
     assert U.stamp_rulings([good]) == 1 and good.payload["u"] == 34302
     with pytest.raises(UidMissing):
         U.stamp_rulings([ev(page_sha=ALT)])
+
+
+def test_stamp_rulings_anchor_page_sha_end_to_end(led):
+    """GM3 写在 target.anchor.page_sha 的裁定能被读到；anchor 与 payload 都有却不同按不一致报。"""
+    from guji_manager._cv import RULING_KIND, EventTarget, make_event
+    def ev(anchor=None, **payload):
+        p = {"group": "O", "prompt_ver": "x", "cell": "hh:222:7:18b", "char": "一", **payload}
+        return make_event("b", 1, RULING_KIND, EventTarget(step="s", unit="cell", key="hh:222:7:18b", book="hh", anchor=anchor), p, actor="model")
+    good = ev(anchor={"page_sha": MAIN})
+    assert U.stamp_rulings([good]) == 1 and good.payload["u"] == 34302
+    with pytest.raises(UidMissing):
+        U.stamp_rulings([ev(anchor={"page_sha": ALT})])
+    with pytest.raises(UidMissing):
+        U.stamp_rulings([ev(anchor={"page_sha": MAIN}, page_sha=ALT)])

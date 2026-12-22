@@ -1,1 +1,1 @@
-- 裁定事件盖 u 也认载荷里的 `page_sha`（GM2，GM3／CV4 12-22）：`stamp_rulings` 先看 `payload.page_sha`，其次 `cells_sha`，对不上账的仍逐格收齐、一次报全、整批拒（不放宽成跳过单格）。
+- 裁定事件盖 u 的页状态戳读法（GM2，GM3／CV4 12-22）：`stamp_rulings` 先认 `target.anchor.page_sha`（GM3 写出的位置），再兼容 `payload.page_sha`、旧的 `payload.cells_sha`；anchor 与载荷两处都有却不同，按「不一致」逐格报、整批拒；对不上账的格仍逐格收齐、一次报全、整批拒，不跳过单格。

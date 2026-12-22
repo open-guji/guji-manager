@@ -191,7 +191,12 @@ def stamp_rulings(evs: list, ref: Callable[[str], object] | None = None, errs: l
         if not hasattr(e, "payload"):
             continue
         p = e.payload if e.payload is not None else {}
-        sha = _sha_str(p.get("page_sha")) or _sha_str(p.get("cells_sha"))   # 裁定载荷里也认 page_sha（GM3/CV4 12-22），优先于 cells_sha
+        a_sha = anchor_sha(getattr(getattr(e, "target", None), "anchor", None))      # 先认 target.anchor.page_sha（GM3 写的位置）
+        p_sha = _sha_str(p.get("page_sha")) or _sha_str(p.get("cells_sha"))          # 兼容 payload.page_sha、旧的 payload.cells_sha
+        if a_sha and p_sha and a_sha != p_sha:
+            errs.append(f"{p.get('cell')}（裁定 {e.id}）：anchor 的页状态戳与 payload 的不一致（{a_sha[:16]}… ≠ {p_sha[:16]}…）")
+            continue
+        sha = a_sha or p_sha
         if "u" in p:                             # 预置 u：有戳就核这个 u 在该戳那版里是不是这一格
             _check_preset(p.get("cell"), p.get("u"), sha, ref, errs, f"裁定 {e.id}")
             continue
