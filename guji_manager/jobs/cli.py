@@ -31,6 +31,25 @@ _ICON = {"queued": "…", "running": "▶", "succeeded": "✓", "failed": "✗",
          "duplicate": "="}
 
 
+#: 云会话、本机默认的主机名：不算「明确的名字」
+_DEFAULT_WHO = {"vm", "localhost", "localhost.localdomain", "ubuntu", "root"}
+
+
+def _cancel_actor(why: str, *, running: bool) -> str:
+    """取消／停下一张单的署名。没明确名字（GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名这类默认值）就拒绝；
+    撤在跑的单还要理由。名字和理由一起记进单子的 cancel 事件（12-22：#30283、#30381 在跑时被「vm」取消，查不出是谁）。"""
+    import socket
+    w = os.environ.get("GUJI_JOBS_WHO", "").strip()
+    if not w or w.lower() in _DEFAULT_WHO or w == socket.gethostname():
+        sys.exit("✗ 取消要有明确的名字：先 export GUJI_JOBS_WHO=<你的名字>（如 GM2、QTW），不能留空或用 vm／主机名；"
+                 "撤掉的是谁的单、谁撤的要查得到")
+    why = (why or "").strip()
+    if running and not why:
+        sys.exit("✗ 撤在跑的单要写理由：guji job cancel <号> --why \"一句话理由\"")
+    by = _actor()
+    return f"{by}（理由：{why}）" if why else by
+
+
 def _actor() -> str:
     """写操作（交单、取消、插队、重排）的署名；没设 GUJI_JOBS_WHO 时记成主机名（云会话都是「vm」，事后查不出是谁），提醒一句。"""
     if not os.environ.get("GUJI_JOBS_WHO"):
@@ -154,6 +173,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     for name, h in (("cancel", "取消／停下"), ("retry", "失败、拦下、取消的重新排队")):
         s = js.add_parser(name, help=h)
         s.add_argument("id", type=int)
+        if name == "cancel":
+            s.add_argument("--why", default="", help="理由（撤在跑的单必填；记进单子记录）")
     s = js.add_parser("bump", help="改优先级（插队）")
     s.add_argument("id", type=int)
     s.add_argument("--priority", type=int, default=10)
@@ -808,7 +829,9 @@ def cmd_job(a) -> None:
     elif act == "machine":
         _cmd_machine(a, db)
     elif act == "cancel":
-        print(db(S.cancel, a.id, _actor()))
+        j = db(S.get, a.id)
+        by = _cancel_actor(a.why, running=bool(j and j.get("status") == "running"))
+        print(db(S.cancel, a.id, by))
     elif act == "bump":
         print("已改" if db(S.bump, a.id, a.priority, _actor()) else "✗ 只有排队中的能改优先级")
     elif act == "retry":
