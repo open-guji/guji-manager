@@ -195,3 +195,16 @@ def test_plan_write_string_guard_candidates_and_big_group():
     assert sorted(r["u"] for r, _, _ in ok) == [2, 4]
     why = {r["u"]: w for r, w in sk}
     assert why[1] == "放行字不在本格候选内" and why[5] == "放行字不在本格候选内" and "缺 cand" in why[3]
+
+
+def test_plan_skips_image_only_pairs():
+    from guji_manager.feedback import majority as M
+    tr = [{"char": "傅"}] * 3
+    gs = {"fc": "傅傳", "jys": "己已巳"}
+    rows = [{"book": "28", "group": "fc", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "傅傳"},          # 傅傳 暂不自动放
+            {"book": "28", "group": "fc", "cell": "28:1:1:2", "u": 2, "trials": tr},                          # 无字段但组内含该对：同样不放
+            {"book": "28", "group": "jys", "cell": "28:1:1:3", "u": 3, "trials": [{"char": "己"}] * 3, "cand": "己已"}]
+    ok, sk = M.plan(rows, {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
+    assert [r["u"] for r, _, _ in ok] == [3] and all("须看图" in w for _, w in sk)
+    from guji_manager import near_wenyi as N
+    assert N.IMAGE_ONLY_PAIRS is M.IMAGE_ONLY_PAIRS

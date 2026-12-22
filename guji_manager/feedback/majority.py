@@ -275,6 +275,11 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 
 
+# 须看图、待用户定的字对：多数票／near-wenyi 都不自动放（GM3 12-22；用户在卡上定核法前保持）。丈文、太大：GM3 说可走多数票、CV3 说要看图；
+# 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
+IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "太大", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳", "祇祗", "専專", "偏徧"))
+
+
 def ruling_vis_chars(p: dict) -> list[str]:
     """一条旧文意裁定里的看图读法字（`vis`＝{c／reads} 或字，`vis_c`／`vision_c`）。wenyi_2lu 写的第二路是文意，没有 vis 键，不会混进来。"""
     out: list[str] = []
@@ -419,6 +424,9 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             fields = others - {None, ""}
             if fields and ch not in fields:
                 skipped.append((r, "放行字不在本格候选内"))
+                continue
+            if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in fields - {ch}) or (not fields and any(ch in p and p <= set(groups[g]) for p in IMAGE_ONLY_PAIRS)):
+                skipped.append((r, "须看图，待用户定（该字对暂不自动放）"))
                 continue
             if not fields and len(groups[g]) > 6:
                 skipped.append((r, "缺 cand／machine／ref，大组（字数>6）不放（防写串）"))

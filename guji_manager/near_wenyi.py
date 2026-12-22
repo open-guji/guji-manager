@@ -35,7 +35,7 @@ CHUNK = 250
 ROUTES = (("A", None), ("B", 7), ("C", 23))
 #: 「判同也不放」的字对：文意判同不是独立证据（上下文取自整理本，两字都读得通时偏向整理本），这些对刻形有区别，必须看图
 #: （CV3 12-22 02:36Z；太大 另有看图 16＋人点 11 全对，已在 cv 豁免常量里，不在此列）。判出结果只写备注，不写 confirm。
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "太大", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳", "祇祗", "専專", "偏徧"))   # 丈文、太大：GM3 说可走多数票、CV3 说要看图，GM3 定之前不自动放
+from .feedback.majority import IMAGE_ONLY_PAIRS   # 常量搬到 feedback/majority.py，plan 与本命令同一份（GM3 12-22）
 #: 不判的字对：未末（GM3 12-22 02:39Z「先不判」）；刻形有区别的剌刺类一律不放（GM3 护栏）
 NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌", "刺剌"))
 
