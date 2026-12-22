@@ -877,6 +877,34 @@ def test_merge_ai_hold_keeps_landed_ai_char_against_older_pack():
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
 
 
+def test_merge_block_new_keeps_current_for_retracted_ai_char():
+    """GM2 12-22：已撤放行的旧字（或暂不落批次的 AI 字）不许从新包写回；人裁保护格照收；不在名单的字照旧采纳。"""
+    def cells(c):
+        return c["pages"][0]["columns"][0]["cells"]
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    for cl in cells(new_c):
+        cl["u"] = 5 if cl["a"].endswith("2") else 4
+    rows = bt.cell_table(old_c, _cord({1: "清淨"}), new_c, _cord({1: "清净"}))
+    rep = bt.merge_chars(old_c, new_c, rows, block_new={5: frozenset({"净"})})
+    assert cells(new_c)[1]["c"] == "淨" and rep["ai_held"]
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    for cl in cells(new_c):
+        cl["u"] = 5 if cl["a"].endswith("2") else 4
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "净"}, block_new={5: frozenset({"净"})})
+    assert cells(new_c)[1]["c"] == "净"
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    bt.merge_chars(old_c, new_c, rows, block_new={9: frozenset({"净"})})
+    assert cells(new_c)[1]["c"] == "净"
+
+
+def test_ai_hold_retracted_file():
+    from guji_manager.ai_hold import retracted
+    r = retracted("995ejelvk0", "63")
+    assert 14633 in r and "已" in r[14633]
+    assert 22271 not in retracted("995ejelvk0", "091")   # 3 格改正的不在撤放行名单
+    assert retracted("99k3i35yww", "063") == {}
+
+
 def test_load_ai_hold_latest_ai_and_skips_human_covered():
     class FakeDC:
         def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):

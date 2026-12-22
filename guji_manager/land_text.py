@@ -394,7 +394,8 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     prot_old, _pre = B.protected_cells(old, hum, edits, same)
     prot_new, _probs = B.human_ledger(rows, prot_old, new_c)      # 人裁／手改按对照表换到新格号（同 remap_in_repo）
     seats = B.blank_seat_cells(new_cord)
-    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats, norm)
+    from . import ai_hold as _AH
+    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats, norm, None, _AH.block_new(text_id, book) or None)
     filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats, norm)
     if filled:
         chars["pending_first_choice"] = filled
