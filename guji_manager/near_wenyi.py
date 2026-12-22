@@ -359,7 +359,7 @@ def cmd_sample(a) -> int:
 
 
 def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
-    """`--apply` 前的抽样闸：sample.tsv 在、头行 sha1 与 gate 一致、抽满 min(30, 池) 格、每格结论都填了、没有一个错。返回不过的原因，过了返回 None。"""
+    """`--apply` 前的抽样闸：sample.tsv 在、头行 sha1 与 gate 一致、抽满 min(30, 池) 格（池子不足 30 格须全看，池为 0 不真写）、每格结论都填了、没有一个错。返回不过的原因，过了返回 None。"""
     sp = d / "sample.tsv"
     if not sp.exists():
         return "没有 sample.tsv，先 `near-wenyi sample`"
@@ -369,8 +369,11 @@ def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
     if lines[0].split("=", 1)[1].strip() != _sha1(gp):
         return "sample.tsv 抽的不是现在这份 gate.json（sha1 不符），重新 sample"
     body = [x.split("\t") for x in lines[1:]]
-    if len(body) < min(30, pool_n):
-        return f"只抽了 {len(body)} 格，要 {min(30, pool_n)} 格"
+    if pool_n <= 0:
+        return "放行／多数票池为 0 格，没有可写的格：不真写，回报 GM3"
+    need = min(30, pool_n)                      # 池子不足 30 格须全看（GM3 12-22：史記 19 格全看即满足）
+    if len(body) < need:
+        return f"只抽了 {len(body)} 格，要 {need} 格" + ("（池子不足 30 格，须全看）" if pool_n < 30 else "")
     bad = [x[0] for x in body if len(x) < 3 or x[2].strip() != "对"]
     if bad:
         return f"{len(bad)} 格结论不是「对」（空白或有错）：{bad[:5]}。有 1 错就停，报 GM3"

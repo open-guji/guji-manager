@@ -98,6 +98,10 @@ def test_check_sample_gate(tmp_path):
     assert "sha1" in N.check_sample(tmp_path, gp, 3)              # 抽的不是这份 gate
     gp = _sample(tmp_path, rows[:2], ["对", "对"])
     assert "只抽了" in N.check_sample(tmp_path, gp, 3)
+    assert "池子不足 30" in N.check_sample(tmp_path, gp, 3)       # 池 3 格＜30：须全看，少一格不过
+    gp = _sample(tmp_path, [], [])
+    assert "池为 0" in N.check_sample(tmp_path, gp, 0)            # 池子为 0 不真写
+
 
 
 def test_make_chunks_routes_and_idx():
