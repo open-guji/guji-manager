@@ -70,11 +70,17 @@ def board_vs_live():
         rel = abs(b["pend"] - lv) / max(1, b["pend"], lv)
         emit("board_vs_live_pending_rel_diff", round(rel, 3), dim={"ws": b["book_id"]}, n=b["pend"], total=lv,
              warn=0.1, alarm=0.3, query="progress_volume.pending_review vs pending_live open")
-    for r in q("select book_id, count(*) n, min(pending_at) oldest from progress_volume where pending_review>0 and pending_at is not null "
-               "and pending_at < '%s' group by book_id" % (NOW - dt.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")):
-        age = (NOW - pdt(r["oldest"] if r["oldest"].endswith("Z") else r["oldest"] + "Z")).days
-        emit("board_pending_stale_vols", r["n"], dim={"ws": r["book_id"], "oldest_age_d": age}, warn=1, alarm=5,
-             query="progress_volume pending_review>0 and pending_at older than 7d")
+    # 册级：看板 pending_review ≠ pending_live open 数（含「看板>0 而 live 无行」，康熙第 20 册 5,920 即此类）。
+    # 注意：pending_at 是「该册待审最后一次变更」，不是刷新时间，没变动的册 pending_at 老是正常的（史記 41、北行 12-22 核过），不能拿它当陈旧信号。
+    lv = {(r["book"], r["vol"].lstrip("0") or "0"): r["n"] for r in
+          q("select book, vol, count(*) n from pending_live where state='open' group by book, vol")}
+    bad = collections.Counter()
+    for r in q("select book_id, vol, pending_review pr from progress_volume where pending_review>0"):
+        if lv.get((r["book_id"], r["vol"].lstrip("0") or "0"), 0) != r["pr"]:
+            bad[r["book_id"]] += 1
+    for ws_, n_ in bad.items():
+        emit("board_pending_stale_vols", n_, dim={"ws": ws_}, warn=1, alarm=5,
+             query="progress_volume.pending_review 与 pending_live open 逐册不等的册数")
 
 
 def open_no_u():
