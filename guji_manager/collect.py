@@ -1003,10 +1003,32 @@ CELL_RULING_NEAR = 2
 CELL_RULING_RATIO = 0.8
 
 
-def ai_blocked_by_skip(cell: str, hc_skip: dict | None) -> bool:
-    """12-22：这格现行人裁是人跳过（v=skip，人看过、判旧字不对又给不出字）→ AI 字不能落回去（ZM 殿本01册 p88：只靠 skip 撤 AI 字）。
-    ``hc_skip`` 是 ``current_human(skipped=…)`` 记下的 {现格号（无册前缀）: {...}}。"""
-    return bool(hc_skip) and cell in hc_skip
+def ai_blocked_by_skip(cell: str, hc_skip: dict | None, ai_ts: dict | None = None) -> bool:
+    """12-22：这格现行人裁是人跳过（v=skip，人看过、判旧字不对又给不出字）→ 比它早的 AI 字不能落回去（ZM 殿本01册 p88：只靠 skip 撤 AI 字）。
+    只有**晚于** skip 的 AI 裁定（人跳过之后重判出的新裁定）才放行；查不到这格 AI 裁定的时间按「不晚于」算（保守，不落）。
+    ``hc_skip`` 是 ``current_human(skipped=…)`` 记下的 {现格号（无册前缀）: {"ts": …}}；``ai_ts`` 是 {格号: 最新 AI 裁定 ts}（``ai_ruling_ts``）。"""
+    if not hc_skip or cell not in hc_skip:
+        return False
+    sk_ts = str((hc_skip[cell] or {}).get("ts") or "")
+    t = str((ai_ts or {}).get(cell) or "")
+    return not (t and sk_ts and t > sk_ts)
+
+
+def ai_ruling_ts(book: str, store=None) -> dict[str, str]:
+    """本书每个格（无册前缀）最新一条裁定事件（RULING_KIND）的 ts。只给 ``ai_blocked_by_skip`` 比先后用。"""
+    from ._cv import RULING_KIND, RulingStore
+    store = store or RulingStore()
+    pre = f"{book}:"
+    out: dict[str, str] = {}
+    for e in store.log.iter_all(raw=True):
+        if e.kind != RULING_KIND:
+            continue
+        c = (e.payload or {}).get("cell") or ""
+        if c.startswith(pre):
+            c = c[len(pre):]
+        if c and str(e.ts or "") > out.get(c, ""):
+            out[c] = str(e.ts)
+    return out
 
 
 def ai_ruling_chars(products_root, book: str, *a, norm=None, **kw):
@@ -1901,10 +1923,19 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                           + f"：文意路 {n_gate - n_vis}、看图路 {n_vis}"
                           + (f"；其中 {n_nonote} 格{NO_NOTE_TAG}" if n_nonote else ""))
                 skip_ai = ai_exclude_cells(book)
+                _ts_cache: list = []
+
+                def _ai_ts():       # 只在真有人跳过的格要比先后时才读裁定库
+                    if not _ts_cache:
+                        try:
+                            _ts_cache.append(ai_ruling_ts(book))
+                        except Exception:  # noqa: BLE001
+                            _ts_cache.append({})
+                    return _ts_cache[0]
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
                         continue
-                    if ai_blocked_by_skip(k, hc_skip):
+                    if k in hc_skip and ai_blocked_by_skip(k, hc_skip, _ai_ts()):
                         notes.append(f"AI 裁定 {k} 这格现行人裁是人跳过（v=skip），AI 字不落，等重放退回待审")
                         continue
                     if k in skip_ai:
