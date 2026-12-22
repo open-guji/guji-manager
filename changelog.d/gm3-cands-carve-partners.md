@@ -1,1 +1,0 @@
-- PATCH（12-22，GM3，CV 3c 按需触发配套）：待审卡现算候选 `review/cands_attach` 并刻形伙伴（与 cv 收尾 `glyph_analyzer.cand_src`／`carve` 同口径）：书配置开了 `cand_src` 且 `carve` 非空时，种子＝卡上 3a 候选前 topk＋3c 首位，伙伴 p=None、无 a／c 证据、排最后，`by` 加 `carve=<名>`；3c 一个候选都没有时不并（仍 why=none，推库闸照拒，不让伙伴掩盖权重／向量包故障）。没开 carve 的书行为不变。`_cv` 新登 `glyph_analyzer_mod`／`carve_pairs_table`。已有条目要 `guji pending cands` 重算才出。**指纹变更：无**。

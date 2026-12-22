@@ -1,1 +1,0 @@
-- PATCH（12-22，GM4）：推库闸 `pending_cands_gate` 更正：空表一律拒推（含 `cands.why`＝none／no_patch／not_triggered），仅叠格无读字照旧例外；提示按 why 说明补法（取代同日放行 no_patch／not_triggered 的口径）。

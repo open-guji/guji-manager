@@ -1,1 +1,0 @@
-- PATCH（12-22，GM4）：现算候选（`audit cands`／`pending cands`／land 自动补）表为空时写 `doc.cands.why`：`none`（算过没候选）、`no_patch`（无字块图）；空表不挡网站退回旧字段，推库闸仍视为没候选；真候选来了补上空表（CV3 按需 3c 对口）。

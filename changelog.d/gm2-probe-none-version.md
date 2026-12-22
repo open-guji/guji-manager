@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2）：执行机自检探测脚本遇到元数据坏的包（`importlib.metadata.version` 返回 None）不再 TypeError 整个打挂（srv-gcp-1 的 /opt/guji-venv 因此一直没自检、没能力串）；自检已过但被 guard 等挡着不领单时，也把能力串报进 worker.runner（cc-C-6 guard 停了、caps 一直空，看上去像没自检）。
