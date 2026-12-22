@@ -43,7 +43,8 @@ from pathlib import Path
 from ..formats.guji_format import effective_source
 from ..util import vcs
 from ..util.geom import iou_xyxy
-from .resolve import BLANK, detect_flaws, resolve
+from ..codepoint_canon import canon_release
+from .resolve import ADOPT, BLANK, detect_flaws, resolve
 
 #: 文本里的占位符（不是字、也不是阙文）：新包落了 □（定阙或图片格）就照新包，不当「现行有字」留着（ZM 11-19 vol20）
 PLACEHOLDER = "〓"
@@ -393,11 +394,16 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
 
 
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
-                protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset()) -> dict:
+                protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
+                norm=None) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
     protected：{新格号: 字}，有效人裁与 char-edits 手改经对照表换到新格后的字（人裁最高，`resolve` 的 human）。
     blank_seats：新包钉成空位的格（``blank_seat_cells``）：新包 □、无人裁／手改、没有开着的待审 → 文本回 □
     （报告 ``blank_seat``；不走 return_to_blank 留现字。真阙文格不在空位上，不受影响）。
+
+    norm：本书码位表（``charnorm.CharNorm``）。给了，则**新包原字直接写进 char.json 的格**（新增格、采纳新包字的格、待审首选字）
+    过 ``codepoint_canon.canon_release``（level=ai）：表里有的单字映射换成本书码位；人裁保护格、现行字原样保留不动
+    （GM3/GM4 12-22：漏改 戶→戸 49 格、侶→侣 10 格、陰→隂 1 格）。
 
     返回报告 {kind: [(新格, 现行字, 新包字, 落字)]}，另有 ``dup_new``：新增格与邻格同字（疑似重复切，只报不改）。"""
     old_by_new = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
@@ -407,10 +413,25 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     new_seq = [x.get("c") for _, x in seq]
     flaws = detect_flaws(cur_seq, new_seq)
     rep: dict[str, list] = collections.defaultdict(list)
+    prot = protected or {}
+
+    def _canon_new(a: str, x: dict) -> None:
+        # 新包原字落地前归一（人裁保护格不动；□／以图代字／无法识别字不动）
+        if norm is None or a in prot or x.get("fig") is not None or x.get("unk") is not None:
+            return
+        c = x.get("c")
+        if not c or c == BLANK:
+            return
+        c2 = canon_release(c, norm, level="ai")
+        if c2 and c2 != c:
+            x["c"] = c2
+            rep["canon_new"].append((a, None, c, c2))
+
     for i, (a, x) in enumerate(seq):
         if a not in old_by_new:                   # 新增格：照新包；与邻格同字的报出来
             if i in flaws:
                 rep["dup_new"].append((a, None, x.get("c"), x.get("c")))
+            _canon_new(a, x)
             continue
         cur, new = cur_seq[i], new_seq[i]
         if x.get("fig") is not None and x.get("c") == BLANK:
@@ -439,13 +460,15 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             if d.result != BLANK:
                 x.pop("lacuna", None)
                 x.pop("guess_c", None)
+        if d.result == new and d.action == ADOPT:
+            _canon_new(a, x)                      # 采纳新包字（new_admit／machine_change／人裁恢复前的机器字）才归一
         if d.kind != "same":
             rep[d.kind].append((a, cur, new, x.get("c")))
     return dict(rep)
 
 
 def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None,
-                        blank_seats: set[str] | frozenset[str] = frozenset()) -> list:
+                        blank_seats: set[str] | frozenset[str] = frozenset(), norm=None) -> list:
     """新单上的待审格落完还是 □（现行和新包都没字）：写首选字、去 lacuna（sheldon 11-09／11-18 定：book-text 只录首选字，
     待审格不显示阙文；只有审过定阙的格才是阙文）。``pending`` 是 {格号: 待审条目}（``pending_cells_of``）才做；
     只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。
@@ -467,6 +490,7 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         ch, _src = first_choice(e)
         if ch is None:
             continue
+        ch = canon_release(ch, norm, level="ai") if norm is not None else ch    # 首选字也是机器字：按本书码位表归一
         x["c"] = ch
         x.pop("lacuna", None)
         x.pop("guess_c", None)
@@ -1153,10 +1177,10 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"不出正文的页上人裁／手改 {len(skip)} 格随页离开文本（人裁事件不动）：{sorted(skip)[:8]}")
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
     seats = blank_seat_cells(new_cord)
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats) if merge else {}
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm) if merge else {}
     if merge:
         from ..land_text import pending_in_scope
-        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats)
+        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm)
         if filled:
             chars["pending_first_choice"] = filled
     figs = {a for a, x in _chars(new_char) if x.get("fig") is not None}

@@ -770,3 +770,30 @@ def test_follow_u_punct_char_shifted_one_row():
     nc = {"pages": [{"page": 1, "columns": [{"cells": [{"a": "1:7:2a", "c": "爾", "u": 5}, {"a": "1:7:3a", "c": "雅", "u": 6}]}]}]}
     pj = {"punctuations": [{"mark": "《", "kind": "point", "pos": "before", "pre_char": "爾", "anchor": "1:7:3a", "u": 4}]}
     assert bt.follow_u_punct(pj, nc) == [(0, "1:7:3a", "1:7:2a", "爾")] and pj["punctuations"][0]["anchor"] == "1:7:2a"
+
+
+def test_merge_canon_new_pack_chars_by_book_codepoints():
+    """换包落地统一用字（GM3/GM4 12-22）：新增格／new_admit 的新包原字按本书码位表归一；人裁、现行字、表外字不动。"""
+    from guji_manager.charnorm import CharNorm
+    norm = CharNorm({"戶": "戸", "侶": "侣", "陰": "隂"})
+    # 新增格（旧无）：新包 戶→戸
+    old_c, new_c = _char({1: "甲"}), _char({1: "甲戶"})
+    rows = bt.cell_table(old_c, _cord({1: "甲"}), new_c, _cord({1: "甲戶"}))
+    bt.merge_chars(old_c, new_c, rows, norm=norm)
+    assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "甲戸"
+    # new_admit（旧 □）＋表外字不动
+    old_c, new_c = _char({1: "□□"}), _char({1: "侶東"})
+    rows = bt.cell_table(old_c, _cord({1: "□□"}), new_c, _cord({1: "侶東"}))
+    rep = bt.merge_chars(old_c, new_c, rows, norm=norm)
+    assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "侣東"
+    assert rep["canon_new"]
+    # 人裁保护格：人裁 戶 不被改
+    old_c, new_c = _char({1: "戶"}), _char({1: "戶"})
+    rows = bt.cell_table(old_c, _cord({1: "戶"}), new_c, _cord({1: "戶"}))
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:1": "戶"}, norm=norm)
+    assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "戶"
+    # 旧 戸、新包 戶、无人裁：仍是 戸（归一同字，不改）
+    old_c, new_c = _char({1: "戸"}), _char({1: "戶"})
+    rows = bt.cell_table(old_c, _cord({1: "戸"}), new_c, _cord({1: "戶"}))
+    bt.merge_chars(old_c, new_c, rows, same=norm.same, norm=norm)
+    assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "戸"
