@@ -1,0 +1,81 @@
+"""gm3_metrics：用 12-22 的真错例回测（057 榮／末写串、刻形字对、AI 行 consumed=NULL、漏落、撤回、基准年龄）。"""
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "dianjiao"))
+import gm3_metrics as M  # noqa: E402
+
+NOW = datetime(2026, 12, 22, 7, 0, tzinfo=timezone.utc)
+TS = "2026-12-22T07:00:00Z"
+
+
+def ev(u, val, batch="B1", level="ai", consumed=None, ts="2026-12-15T10:00:00Z", **ex):
+    return {"kind": "confirm", "level": level, "u": u, "cell_key": f"057:{u}", "vol": "057", "value": val, "ts": ts,
+            "consumed": consumed, "extra": {"batch": batch, **ex}}
+
+
+def pick(rows, tag_suffix, window):
+    return [r for r in rows if r["tag"].endswith(tag_suffix) and r["window"] == window]
+
+
+def test_out_of_cand_catches_057_write_string():
+    # 057:u17020 判末，放行字却是榮（不在本格 cand/machine/ref 里）
+    rows = [ev(17020, "榮", cand=["末"], machine="末", ref="末")] + [ev(i, "大", cand=["大", "太"], machine="太") for i in range(1, 30)]
+    out = M.release_quality("995ejelvk0", rows, set(), TS)
+    r = pick(out, "RELEASE_OUT_OF_CAND_RATE", "batch:B1")[0]
+    assert r["n"] == 30 and abs(r["value"] - 1 / 30) < 1e-4 and r["detail"]["out_cells"][0][1] == 17020 and r["quality"] == "GOOD"
+
+
+def test_out_of_cand_skips_rows_without_ctx_and_small_n_uncertain():
+    rows = [ev(1, "而", cand=["面", "丽"]), ev(2, "x")]          # 康熙 03:16:8:11b：放行字不在候选但是对的——只给线索
+    r = pick(M.release_quality("w", rows, set(), TS), "RELEASE_OUT_OF_CAND_RATE", "batch:B1")[0]
+    assert r["n"] == 1 and r["value"] == 1.0 and r["quality"] == "UNCERTAIN" and r["detail"]["no_ctx"] == 1
+
+
+def test_carve_hit_and_missing_table_status():
+    rows = [ev(1, "户", cand=["户", "戸"], machine="戸")]
+    out = M.release_quality("988mhdsvsz", rows, {frozenset("户戸")}, TS)
+    assert pick(out, "CARVE_PAIR_HIT_RATE", "batch:B1")[0]["value"] == 1.0
+    miss = M.release_quality("w", rows, None, TS)                  # 刻形表读不到：不出刻形行，状态行=-1，不能当空表
+    assert not pick(miss, "CARVE_PAIR_HIT_RATE", "batch:B1")
+    assert [r for r in miss if r["tag"].endswith("CARVE_TABLE_ROWS")][0]["value"] == -1
+
+
+def test_human_cell_excluded_from_ai():
+    rows = [ev(1, "榮", cand=["末"]), ev(1, "末", level="human")]
+    assert M.ai_confirms(rows) == []
+
+
+def test_consumed_null_grace():
+    rows = [ev(1, "a", consumed=None), ev(2, "a", consumed=0), ev(3, "a", consumed=None, ts="2026-12-22T06:30:00Z")]
+    r = M.consumed_null("w", rows, NOW, TS)[0]
+    assert r["value"] == 1 and r["n"] == 3        # 第 3 行入库不到 1 小时，不算
+
+
+def test_land_gap_and_hold():
+    rows = [ev(i, "已", batch="R-sgz") for i in range(1, 5)] + [ev(9, "己", batch="R-ok")]
+    landed = {"057|1": "□", "057|2": "□", "057|3": "已", "057|4": "已", "057|9": "己"}
+    out = M.land_gap("w", rows, landed, TS)
+    assert pick(out, "LAND_GAP_RATE", "batch:R-sgz")[0]["value"] == 0.5
+    held = M.land_gap("w", rows, landed, TS, {"R-sgz"})
+    assert not pick(held, "LAND_GAP_RATE", "batch:R-sgz")
+
+
+def test_withdraw_rate_and_ai_gap_adapter():
+    rows = [ev(i, "a", batch="Q") for i in range(1, 7)]
+    arc = [{"level": "ai", "kind": "confirm", "extra": {"batch": "Q"}}] * 70
+    r = M.withdraw_rate("w", rows, arc, TS)[0]
+    assert r["n"] == 76 and round(r["value"], 3) == round(70 / 76, 3)
+    gap = {"88": {"vols": {"1": {"gaps": [{"batch": "B"}] * 3, "landed_ids": ["evt_B_000001", "evt_B_000002"]}}}}
+    a = M.ai_gap_adapter(gap, TS)
+    assert a[0]["value"] == 0.6 and a[0]["window"] == "batch:B"
+
+
+def test_bench_age_mixed_formats_and_missing_book():
+    gates = {"results": [{"book_id": "A", "bench": "read-3a-vol", "ran_at": "2026-12-02T10:00:00Z", "cv_version": "0.10.14"},
+                         {"book_id": "A", "bench": "read-3a-e2e", "ran_at": "20261128-111115", "cv_version": "0.10.14"}]}
+    out = M.bench_age(gates, NOW, TS, {"A", "B"})
+    a = [r for r in out if r["tag"].endswith("AGE_DAYS_READ3A")][0]
+    assert 19 < a["value"] < 21                      # 取最新的 ISO 那条，紧凑格式也能解析而不是被字符串排序排到最前
+    assert [r for r in out if r["tag"] == "BOOK.B.ALL.BENCH.AGE_DAYS_ANY"][0]["value"] == -1

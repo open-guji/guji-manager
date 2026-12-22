@@ -1,0 +1,264 @@
+"""GM3 每日只读指标：放行质量五个比值（数据驱动报告 12-22 第四、五节）→ guji-scada 的 TVQ 行（jsonl）。
+
+只读、不连库：输入全是本机文件（事件行用 DecisionsClient.rows_page 串行拉到本机，见 --help 末尾的做法；不得用 LIKE 扫 extra/batch、不逐格查）。
+输出一行一指标：{"ts","tag","value","n","window","unit","quality","src","detail"}，tag 五段式 BOOK.<ws>.ALL.<STATION>.<SIGNAL>，
+STATION：GM3A 放行质量、GM3L 落地、GM3W 撤回、GM3C 配置、BENCH 基准。n<20 时 quality=UNCERTAIN（与 scada 小样本保护同口径）。
+
+指标（阈值见报告 4.3，WARN／BLOCK 由 scada 判，不在这里写死）：
+- RELEASE_OUT_OF_CAND_RATE：AI 放行字不在（本格候选∪机器首选∪整理本）的格 ÷ 带候选信息的 AI 放行格（行里没 cand/machine/ref 的不计，数进 detail.no_ctx）
+- CARVE_PAIR_HIT_RATE：放行字与（候选/机器首选/整理本里另一字）互为刻形字对的格 ÷ 同分母
+- AI_CONSUMED_NULL：level=ai、kind=confirm 且 consumed 为空、入库超过 1 小时的行数
+- LAND_GAP_RATE：已放行但 book-text 现字≠放行字、且无更高优先级裁定覆盖的格 ÷ 放行格（需 --landed 索引；可跳过已登记「暂缓落册」的批）
+- WITHDRAW_RATE：撤回档案里的行 ÷（现存放行行＋撤回档案行），按批；需 --void-archive
+- BENCH.AGE_DAYS：门禁结果年龄（scada gates.json），分 3a／decide／cut 类，按书给最新一次年龄
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+MIN_N = 20
+SRC = "gm3_metrics@v1"
+
+
+def _row(ts: str, tag: str, value, n: int, window: str, unit: str, detail: dict | None = None, src: str = SRC) -> dict:
+    return {"ts": ts, "tag": tag, "value": value, "n": n, "window": window, "unit": unit,
+            "quality": "GOOD" if n >= MIN_N else "UNCERTAIN", "src": src, "detail": detail or {}}
+
+
+def _extra(r: dict) -> dict:
+    ex = r.get("extra")
+    return ex if isinstance(ex, dict) else {}
+
+
+def _ctx_chars(r: dict) -> set[str]:
+    """放行行自带的本格对照字（多数票事件 12-22 起带 cand／machine／ref）。"""
+    ex = _extra(r)
+    out: set[str] = set()
+    for k in ("cand", "cands", "machine", "ref"):
+        v = ex.get(k, r.get(k))
+        if isinstance(v, str):
+            out |= {v} if v else set()
+        elif isinstance(v, (list, tuple)):
+            out |= {x for x in v if isinstance(x, str) and x}
+    return out
+
+
+def ai_confirms(rows: list[dict]) -> list[dict]:
+    """每格（册+u 为主、否则 cell_key）取最新一条 AI 级 confirm；有人裁 confirm 的格剔出（人裁高于 AI）。"""
+    key = lambda r: (r.get("u") if r.get("u") not in (None, "") else r.get("cell_key"))
+    human = {key(r) for r in rows if r.get("kind") == "confirm" and r.get("level") == "human"}
+    latest: dict = {}
+    for r in rows:
+        if r.get("kind") != "confirm" or r.get("level") != "ai":
+            continue
+        k = key(r)
+        if k in human:
+            continue
+        if k not in latest or str(r.get("ts", "")) > str(latest[k].get("ts", "")):
+            latest[k] = r
+    return list(latest.values())
+
+
+def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts: str) -> list[dict]:
+    """放行字不在候选率、刻形字对命中率（按批 + 全书）。carve=None 表示刻形表读不到：不出刻形行，改出 CARVE_TABLE 状态行。"""
+    by_batch: dict[str, list[dict]] = collections.defaultdict(list)
+    for r in ai_confirms(rows):
+        by_batch[str(_extra(r).get("batch") or r.get("batch") or "")].append(r)
+    out: list[dict] = []
+    tot = collections.Counter()
+    for batch, rs in sorted(by_batch.items()):
+        known = oc = ch = 0
+        oc_cells, ch_cells = [], []
+        for r in rs:
+            ctx = _ctx_chars(r)
+            if not ctx:
+                continue
+            known += 1
+            v = r.get("value")
+            if v not in ctx:
+                oc += 1
+                oc_cells.append([r.get("cell_key"), r.get("u"), v])
+            if carve and any(frozenset((v, c)) in carve for c in ctx if c != v):
+                ch += 1
+                ch_cells.append([r.get("cell_key"), r.get("u"), v])
+        tot.update(known=known, oc=oc, ch=ch, rows=len(rs))
+        w = f"batch:{batch}"
+        if known:
+            out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(oc / known, 4), known, w, "ratio",
+                            {"batch": batch, "out_cells": oc_cells[:50], "no_ctx": len(rs) - known}))
+            if carve is not None:
+                out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.CARVE_PAIR_HIT_RATE", round(ch / known, 4), known, w, "ratio",
+                                {"batch": batch, "hit_cells": ch_cells[:50]}))
+    if tot["known"]:
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(tot["oc"] / tot["known"], 4), tot["known"], "all", "ratio",
+                        {"no_ctx": tot["rows"] - tot["known"]}))
+    out.append(_row(ts, f"BOOK.{ws}.ALL.GM3C.CARVE_TABLE_ROWS", len(carve) if carve is not None else -1, 1, "all", "count",
+                    {"source": "loaded" if carve is not None else "none"}))
+    return out
+
+
+def consumed_null(ws: str, rows: list[dict], now: datetime, ts: str, grace_h: float = 1.0) -> list[dict]:
+    n_ai = n_null = 0
+    by_batch = collections.Counter()
+    for r in rows:
+        if r.get("kind") != "confirm" or r.get("level") != "ai":
+            continue
+        n_ai += 1
+        if r.get("consumed") is None:
+            try:
+                age = (now - datetime.fromisoformat(str(r["ts"]).replace("Z", "+00:00"))).total_seconds() / 3600
+            except (KeyError, ValueError):
+                age = grace_h + 1
+            if age > grace_h:
+                n_null += 1
+                by_batch[str(_extra(r).get("batch") or "")] += 1
+    return [_row(ts, f"BOOK.{ws}.ALL.GM3L.AI_CONSUMED_NULL", n_null, n_ai, "all", "count", {"top_batches": by_batch.most_common(10)})]
+
+
+def land_gap(ws: str, rows: list[dict], landed: dict[str, str], ts: str, hold_batches: set[str] = frozenset()) -> list[dict]:
+    """landed：{"<册>|<u>": book-text 现字}。放行行 vol 取 row['vol']（缺则取 cell_key 冒号前）。"""
+    per: dict[str, list[int]] = collections.defaultdict(lambda: [0, 0])
+    gap_cells: dict[str, list] = collections.defaultdict(list)
+    for r in ai_confirms(rows):
+        b = str(_extra(r).get("batch") or "")
+        if b in hold_batches:
+            continue
+        vol = str(r.get("vol") or str(r.get("cell_key", "")).split(":")[0])
+        cur = landed.get(f"{vol}|{r.get('u')}")
+        if cur is None:                    # 册不在 book-text／u 作废：不算漏落（GM2 口径「无格」）
+            continue
+        per[b][0] += 1
+        if cur != r.get("value"):
+            per[b][1] += 1
+            gap_cells[b].append([vol, r.get("u"), r.get("value"), cur])
+    out = []
+    tn = tg = 0
+    for b, (n, g) in sorted(per.items()):
+        tn += n
+        tg += g
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", round(g / n, 4), n, f"batch:{b}", "ratio", {"batch": b, "gap": g, "cells": gap_cells[b][:30]}))
+    if tn:
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", round(tg / tn, 4), tn, "all", "ratio", {"gap": tg}))
+    return out
+
+
+def withdraw_rate(ws: str, rows: list[dict], archived: list[dict], ts: str) -> list[dict]:
+    """撤回档案（u_void/*.jsonl 或各线存的整行）按批对现存放行行。放行行被硬删又没档案的，这里看不见——所以数偏小。"""
+    cur = collections.Counter(str(_extra(r).get("batch") or "") for r in ai_confirms(rows))
+    arc = collections.Counter()
+    for a in archived:
+        b = str(_extra(a).get("batch") or a.get("batch") or "")
+        if a.get("level", "ai") == "ai" and a.get("kind", "confirm") == "confirm":
+            arc[b] += 1
+    out = []
+    for b in sorted(set(cur) | set(arc)):
+        n = cur[b] + arc[b]
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3W.WITHDRAW_RATE", round(arc[b] / n, 4) if n else 0.0, n, f"batch:{b}", "ratio", {"batch": b, "withdrawn": arc[b], "kept": cur[b]}))
+    return out
+
+
+def ai_gap_adapter(ai_gap: dict, ts: str) -> list[dict]:
+    """GM2 ai-gap all.json（按册 gaps 明细）→ 各书、各批落地漏落率。gap 明细带 batch；landed_ids 的批名从事件 id 解析。"""
+    import re
+    out = []
+    for ws, x in ai_gap.items():
+        gap = collections.Counter()
+        landed = collections.Counter()
+        for y in x["vols"].values():
+            for g in y.get("gaps", []):
+                gap[g.get("batch", "")] += 1
+            for i in y.get("landed_ids", []):
+                m = re.match(r"evt_(.+)_\d+(~u)?$", i)
+                landed[m.group(1) if m else i] += 1
+        tg = sum(gap.values())
+        tn = tg + sum(landed.values())
+        for b in sorted(set(gap) | set(landed)):
+            n = gap[b] + landed[b]
+            if gap[b]:
+                out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", round(gap[b] / n, 4), n, f"batch:{b}", "ratio", {"batch": b, "gap": gap[b]}, src=SRC + "+gm2_ai_gap"))
+        if tn:
+            out.append(_row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", round(tg / tn, 4), tn, "all", "ratio", {"gap": tg}, src=SRC + "+gm2_ai_gap"))
+    return out
+
+
+def bench_age(gates: dict, now: datetime, ts: str, active: set[str] | None = None) -> list[dict]:
+    """scada gates.json → 每书每类最新一次门禁的年龄（天）；ran_at 两种格式（ISO／紧凑 20261128-111115）都认；没有任何门禁的活跃书出 -1。"""
+    def parse(s: str):
+        for f in ("%Y-%m-%dT%H:%M:%SZ", "%Y%m%d-%H%M%S"):
+            try:
+                return datetime.strptime(s, f).replace(tzinfo=timezone.utc)
+            except ValueError:
+                pass
+        return None
+
+    def cls(b: str) -> str:
+        return "read3a" if b.startswith("read-3a") else "decide" if b.startswith("decide") else \
+            "cut" if b.startswith("cut") or b in ("layout", "page-type", "page-survey", "seal-box") else "other"
+
+    latest: dict[tuple[str, str], tuple[datetime, str]] = {}
+    for r in gates.get("results", []):
+        t = parse(str(r.get("ran_at", "")))
+        if t is None:
+            continue
+        k = (r["book_id"], cls(r["bench"]))
+        if k not in latest or t > latest[k][0]:
+            latest[k] = (t, r.get("cv_version", ""))
+    out = [_row(ts, f"BOOK.{b}.ALL.BENCH.AGE_DAYS_{c.upper()}", round((now - t).total_seconds() / 86400, 1), 20, "latest", "day", {"cv": cv}, src=SRC)
+           for (b, c), (t, cv) in sorted(latest.items())]
+    for b in sorted((active or set()) - {k[0] for k in latest}):
+        out.append(_row(ts, f"BOOK.{b}.ALL.BENCH.AGE_DAYS_ANY", -1, 20, "latest", "day", {"note": "no gate result"}))
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="GM3 每日只读指标 → scada TVQ jsonl（不连库）")
+    ap.add_argument("--ws", help="书库名（配 --events）")
+    ap.add_argument("--events", help="本机事件行 jsonl（DecisionsClient.rows_page 串行拉到本机后存的行，每行一个 dict）")
+    ap.add_argument("--carve-tsv", help="刻形字对表 tsv（列 a、b）；缺省不出刻形行，只出 CARVE_TABLE_ROWS=-1")
+    ap.add_argument("--landed", help="落地索引 json：{\"<册>|<u>\": 现字}")
+    ap.add_argument("--hold-batch", action="append", default=[], help="登记暂缓落册的批名，不算漏落（可多次）")
+    ap.add_argument("--void-archive", help="撤回档案 jsonl")
+    ap.add_argument("--ai-gap", help="GM2 ai-gap all.json（按册漏落明细）")
+    ap.add_argument("--gates", help="scada gates.json")
+    ap.add_argument("--active", help="活跃书 id，逗号分隔（配 --gates）")
+    ap.add_argument("--out", required=True, help="输出 jsonl")
+    ap.add_argument("--now", help="覆盖当前时间（ISO，测试用）")
+    a = ap.parse_args(argv)
+    now = datetime.fromisoformat(a.now.replace("Z", "+00:00")) if a.now else datetime.now(timezone.utc)
+    ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    out: list[dict] = []
+    if a.events:
+        if not a.ws:
+            raise SystemExit("✗ --events 要配 --ws")
+        rows = [json.loads(x) for x in Path(a.events).read_text(encoding="utf-8").splitlines() if x.strip()]
+        carve = None
+        if a.carve_tsv:
+            carve = set()
+            for ln in Path(a.carve_tsv).read_text(encoding="utf-8").splitlines()[1:]:
+                p = ln.split("\t")
+                if len(p) >= 2 and p[0] and p[1]:
+                    carve.add(frozenset((p[0], p[1])))
+        out += release_quality(a.ws, rows, carve, ts)
+        out += consumed_null(a.ws, rows, now, ts)
+        if a.landed:
+            out += land_gap(a.ws, rows, json.loads(Path(a.landed).read_text(encoding="utf-8")), ts, set(a.hold_batch))
+        if a.void_archive:
+            arc = [json.loads(x) for x in Path(a.void_archive).read_text(encoding="utf-8").splitlines() if x.strip()]
+            out += withdraw_rate(a.ws, rows, arc, ts)
+    if a.ai_gap:
+        out += ai_gap_adapter(json.loads(Path(a.ai_gap).read_text(encoding="utf-8")), ts)
+    if a.gates:
+        act = {x for x in (a.active or "").split(",") if x}
+        out += bench_age(json.loads(Path(a.gates).read_text(encoding="utf-8")), now, ts, act or None)
+    Path(a.out).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in out), encoding="utf-8")
+    print(f"✓ 写 {len(out)} 行 → {a.out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
