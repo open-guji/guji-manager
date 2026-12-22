@@ -11,6 +11,7 @@ from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, is_decide_step
 from .decide_events import invalidate_decide
 
 import json
+import re
 import os
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -657,6 +658,10 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             continue
         book = e.target.book or (e.target.key.split(":")[0] if ":" in e.target.key else "")
         if e.payload.get("no_glyph_lib"):
+            res.no_lib += 1
+            continue
+        if re.search(r"\.[1-9]$", e.target.key):
+            # 叠格（char v0.8，圈十五＝.1 十、.2 五）：图块是整个圈，不是单字，不进字形库；确认由导出读决定表（stacked.stack_rulings）
             res.no_lib += 1
             continue
         if _is_occluded(e, book, occ_of, occ_memo):

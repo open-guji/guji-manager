@@ -158,9 +158,14 @@ def main(argv=None) -> int:
         from ..feedback.figures import figure_cells, resolved_figure_regions
         figure_alts = figure_cells(a.book)
         regions = {pg: r for pg, r in resolved_figure_regions(a.book).items() if pg in set(plist)}
+    from ..stacked import stack_rulings
+    srul = stack_rulings(a.book)          # 叠格 .n 上的人裁／看图确认（cv 包里没有 .n 格，导出时补读；没有就是空）
+    if srul:
+        print(f"   叠格上有 {len(srul)} 条确认（人 {sum(r.level in ('human', 'reader') for r in srul.values())}）：优先于圈读数")
     for p in plist:
         try:
-            page = export_page(a.products, a.book, p, page_meta(meta, p), pending_ids=pend, figure_alts=figure_alts)
+            page = export_page(a.products, a.book, p, page_meta(meta, p), pending_ids=pend, figure_alts=figure_alts,
+                               stack_rulings=srul)
         except Exception as e:  # noqa: BLE001 — 缺产物的页报出来、不中断整章
             print(f"   ✗ p{p}: {type(e).__name__}: {e}")
             bad += 1
