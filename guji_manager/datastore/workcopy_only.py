@@ -34,7 +34,9 @@ from .workcopy import (
     data_dir,
     dup_key_problems,
     incremental_ok,
+    pending_pull_guard,
     read_state,
+    state_diff,
     write_state,
 )
 
@@ -202,6 +204,12 @@ def _save(data: Path, st: dict, only, remote_in: dict[str, str], rev: int, *, ad
     write_state(data, **kw, base=base, rev=g, **({"only_revs": revs} if revs else {}))
 
 
+def _only_dirty(st: dict, base_in: dict, local: dict) -> list[str]:
+    """范围内相对基准的本地改动；认待生效基准（见 workcopy.PENDING_PULL）。"""
+    ch = (st.get("pending_pull") or {}).get("changed") or {}
+    return [k for k in _diff(base_in, local) if not (k in ch and local.get(k) == ch[k])]
+
+
 def _partial_only_guard(st: dict, only, what: str) -> None:
     """部分副本（``pull --exclude``）也能 ``--only`` 推／同步，只要范围和没拉的前缀不相交：范围内本机就是全的，
     guard 也只按范围比（2026-11-25：执行机按 ``run`` 排除拉的副本上补身份账推不上去）。相交才拒。"""
@@ -283,7 +291,7 @@ def pull_only(src, ws_dir: Path, only, *, cache=None, bucket: str = "main", forc
     ws = str(st["ws"])
     base_in = {k: v for k, v in (st.get("base") or {}).items() if in_only(k, only)}
     local = _local_under(data, only)
-    dirty = _diff(base_in, local)
+    dirty = _only_dirty(st, base_in, local)
     if dirty and not force:
         raise SystemExit(f"范围内本地有 {len(dirty)} 个文件改了还没推（如 {dirty[:3]}）；"
                          f"先 guji db push --only，或 sync --only，或加 --force 丢掉")
@@ -374,6 +382,7 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
     only = norm_only(only)
     data, st = _state(ws_dir)
     _partial_only_guard(st, only, "push")
+    pending_pull_guard(st, "push")
     ws = str(st["ws"])
     base_in = {k: v for k, v in (st.get("base") or {}).items() if in_only(k, only)}
     local = _local_under(data, only)
@@ -482,6 +491,7 @@ def sync_only(src, conn, ws_dir: Path, only, *, actor: str | None, cache=None, b
     only = norm_only(only)
     data, st = _state(ws_dir)
     _partial_only_guard(st, only, "sync")
+    pending_pull_guard(st, "sync")
     ws = str(st["ws"])
     base_in = {k: v for k, v in (st.get("base") or {}).items() if in_only(k, only)}
     local = _local_under(data, only)

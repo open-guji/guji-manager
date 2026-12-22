@@ -164,7 +164,7 @@ def test_gate_asks_central_when_local_decisions_missing(tmp_path):
     j._central_human_decisions = lambda book: 1
     with pytest.raises(R.StageError) as ei:
         j._gate_old_cv_decisions()
-    assert "中心库" in str(ei.value)
+    assert "中心库" in str(ei.value) and ei.value.env                                     # 没拉下来＝环境类，退回重排
     j2 = _old_cv_job(tmp_path / "b", [], write=False)
     j2._central_human_decisions = lambda book: 0
     j2._gate_old_cv_decisions()

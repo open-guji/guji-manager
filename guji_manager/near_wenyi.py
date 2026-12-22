@@ -23,6 +23,7 @@ import json
 import random
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 API = "https://www.openguji.com/api/pending?book={book}&vol={vol}"
@@ -34,7 +35,7 @@ CHUNK = 250
 ROUTES = (("A", None), ("B", 7), ("C", 23))
 #: 「判同也不放」的字对：文意判同不是独立证据（上下文取自整理本，两字都读得通时偏向整理本），这些对刻形有区别，必须看图
 #: （CV3 12-22 02:36Z；太大 另有看图 16＋人点 11 全对，已在 cv 豁免常量里，不在此列）。判出结果只写备注，不写 confirm。
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "太大", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳", "祇祗", "専專", "偏徧"))   # 丈文、太大：GM3 说可走多数票、CV3 说要看图，GM3 定之前不自动放
+from .feedback.majority import IMAGE_ONLY_PAIRS   # 常量搬到 feedback/majority.py，plan 与本命令同一份（GM3 12-22）
 #: 不判的字对：未末（GM3 12-22 02:39Z「先不判」）；刻形有区别的剌刺类一律不放（GM3 护栏）
 NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌", "刺剌"))
 
@@ -118,6 +119,7 @@ def _fetch(book: str, vol: str):
     for _ in range(3):
         r = subprocess.run(["curl", "-s", "--max-time", "120", API.format(book=book, vol=vol)], capture_output=True, text=True)
         try:
+            time.sleep(0.5)                          # 页间停顿（CV0 12-22）
             return vol, json.loads(r.stdout)
         except Exception:
             continue
@@ -130,7 +132,7 @@ def cmd_scan(a) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cells, stat, failed = [], collections.Counter(), []
-    with cf.ThreadPoolExecutor(12) as ex:
+    with cf.ThreadPoolExecutor(1) as ex:       # 串行（CV0 12-22：别并发打线上库）
         for vol, d in ex.map(lambda v: _fetch(a.bookid, v), _vols(a.vols, a.vol_width)):
             if d is None:
                 failed.append(vol)
@@ -456,7 +458,11 @@ def recheck_cells(cells: list[tuple[str, str]], info: dict[str, set[str]], reads
     from .feedback.majority import hold_reason
     out = []
     for cell, ch in cells:
-        oth = {x for x in info.get(cell, ()) if x and x != ch}
+        fields = {x for x in info.get(cell, ()) if x}
+        oth = fields - {ch}
+        if fields and ch not in fields:                       # 写串防线同一条（GM3 12-22）：放行字须在本格候选（字形前三／整理本／机器字）里
+            out.append((cell, ch, "".join(sorted(fields)), "放行字不在本格候选内（疑写串）"))
+            continue
         why = hold_reason(cell, cell.split(":")[0], ch, oth, reads, carve_of, variants)
         if why:
             out.append((cell, ch, "".join(sorted(oth)), why))
@@ -467,10 +473,7 @@ def cmd_recheck(a) -> int:
     """`near-wenyi recheck <书id> --products <产物根>/<书id> --out <tsv> [--basis wenyi_majority,wenyi_2lu]`（只读）：
     取中心库里这本书 AI 级文意放行的格（`text_decision` extra.basis），用产物里的库首位（glyph_match 第一候选）、整理本字（align_ref）、
     机器字（seed_admit）补齐，再过三道拦，列出现在会被拦的格。不写库、不改事件；有人裁覆盖的格跳过。需先 `guji products pack fetch`。"""
-    from .datastore.d1conn import connect
-    from .feedback.majority import existing_vision_reads, registry_variant_pairs
-    from .final_review import pack
-    from .collect import carve_pairs_env
+    from .decisions_client import DecisionsClient
     if not (a.bookid and a.products and a.out):
         raise SystemExit("✗ recheck 要 <书id> --products <产物根>/<书id> --out <tsv>")
     basis = [b for b in (a.basis or "wenyi_majority,wenyi_2lu").split(",") if b]
@@ -478,14 +481,29 @@ def cmd_recheck(a) -> int:
     if a.cells:                                    # 本机还没推库的放行格：--cells <tsv>（格号\t放行字）代替查中心库
         cells = [tuple(x.split("\t")[:2]) for x in Path(a.cells).read_text(encoding="utf-8").splitlines() if x.count("\t") >= 1 and x.split("\t")[0].count(":") == 3]
         return _recheck_run(a, cells, human)
-    c = connect()
-    like = " or ".join("extra like ?" for _ in basis)
-    rows = c.execute(f"select cell_key, value, ts from text_decision where ws=? and kind='confirm' and level='ai' and ({like})", (a.bookid, *[f"%{b}%" for b in basis])).fetchall()
-    human = {r[0] for r in c.execute("select cell_key from text_decision where ws=? and kind='confirm' and level='human'", (a.bookid,)).fetchall()}
+    # 取数口径（CV0 12-22：中心库被全表扫描拖慢）：只用 /v1/decision/list 按 seq 翻页，串行、页间停顿；不用 LIKE 扫 extra、不逐格查，筛选在本机做。
+    import time
+    cl = DecisionsClient()
     latest: dict[str, tuple] = {}
-    for cell, val, ts in rows:
-        if cell not in human and (cell not in latest or ts > latest[cell][1]):
-            latest[cell] = (val, ts)
+    for level in ("ai", "human"):
+        cur = 0
+        while True:
+            rows, cur, more = cl.rows_page(a.bookid, since_seq=cur, level=level)
+            for r in rows:
+                if r.get("kind") != "confirm":
+                    continue
+                if level == "human":
+                    human.add(r["cell_key"])
+                    continue
+                ex = r.get("extra") if isinstance(r.get("extra"), dict) else {}
+                if ex.get("basis") in basis and (r["cell_key"] not in latest or r["ts"] > latest[r["cell_key"]][1]):
+                    latest[r["cell_key"]] = (r.get("value"), r["ts"])
+            if not more:
+                break
+            time.sleep(0.5)
+    for k in list(latest):
+        if k in human:
+            del latest[k]
     return _recheck_run(a, [(k, v[0]) for k, v in sorted(latest.items())], human)
 
 
@@ -506,7 +524,7 @@ def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
         smap = {x["id"]: x for pg in seed.values() for col in pg["columns"] for x in col.get("chars", [])}
         for cell in ids:
             g = gm.get(cell) or {}
-            cand = [(x.get("char") if isinstance(x, dict) else x[0]) for x in (g.get("candidates") or [])[:1]]
+            cand = [(x.get("char") if isinstance(x, dict) else x[0]) for x in (g.get("candidates") or [])[:3]]     # 字形前三（GM3 12-22：库首位不够，户戸 要看前三）
             info[cell] = {*(cand), (align.get(cell) or {}).get("align_char") or "", (smap.get(cell) or {}).get("char") or ""} - {""}
     miss = [k for k, _ in cells if not info.get(k)]
     reads = existing_vision_reads(set(byvol))

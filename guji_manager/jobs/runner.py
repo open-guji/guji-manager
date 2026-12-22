@@ -141,6 +141,53 @@ UID_SPLIT_PROBE = (
     " 'stages': {k: list(v) for k, v in (getattr(pl, 'stages', None) or {}).items()}}))\n")
 
 
+def _uid_stash_path(ledger: Path) -> Path:
+    import hashlib
+    return HOME / "uid-prejob" / (hashlib.sha1(str(ledger).encode()).hexdigest()[:16] + ".bin")
+
+
+def uid_ledger_restore_stale(ledger: Path) -> bool:
+    """上一单在临时改字格身份账期间被杀（没走到 finally 还原）：用暂存的原账放回。有暂存才动，返回有没有还原。
+    暂存放在 ~/.guji-jobs/uid-prejob/（不在数据目录里，不会被当成本机改动）。2026-12-22 三国志册 16：账留着本单的临时改动。"""
+    st = _uid_stash_path(ledger)
+    none = st.with_suffix(".none")
+    if st.is_file():
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_bytes(st.read_bytes())
+        st.unlink()
+        return True
+    if none.is_file():
+        ledger.unlink(missing_ok=True)
+        none.unlink()
+        return True
+    return False
+
+
+def uid_ledger_stash(ledger: Path) -> bytes | None:
+    """临时改账之前把原账暂存（先还原上一单没还原的）；返回原账字节（没有账为 None）。"""
+    uid_ledger_restore_stale(ledger)
+    backup = ledger.read_bytes() if ledger.is_file() else None
+    st = _uid_stash_path(ledger)
+    st.parent.mkdir(parents=True, exist_ok=True)
+    if backup is None:
+        st.with_suffix(".none").write_bytes(b"")
+    else:
+        tmp = st.with_suffix(".tmp")
+        tmp.write_bytes(backup)
+        os.replace(tmp, st)
+    return backup
+
+
+def uid_ledger_put_back(ledger: Path, backup: bytes | None) -> None:
+    if backup is None:
+        ledger.unlink(missing_ok=True)
+    else:
+        ledger.write_bytes(backup)
+    st = _uid_stash_path(ledger)
+    st.unlink(missing_ok=True)
+    st.with_suffix(".none").unlink(missing_ok=True)
+
+
 def uid_split_plan(steps: list[str], stages: dict, frm: str | None, to: str | None,
                    decide: str = "char_decide") -> tuple[str | None, bool] | None:
     """这次跑的步骤段含不含收尾 `decide`：不含 → None；含 → (`decide` 前一步或 None, 要不要拆两段)。
@@ -845,6 +892,12 @@ class Job:
                 self.ev(f"本机没有 {f}，也问不到中心库决定表有没有人裁（准备段报 0 条）：不拦，请人核", level="warn")
                 return
             n, where = c, "中心库决定表"
+            if n:
+                # 本机没有这册的决定文件而库里有人裁＝这次 db pull 没把决定拉下来（`cli_db._decisions_pull` 失败只警告：
+                # 12-22 03:3x 中心库 CPU 超限，#30289 康熙 04：同册 01:51 那次拉到 6 个文件、人裁 953）。不是旧 cv 的毛病：
+                # 记成环境类失败换个会话重排（重排会重做准备段），不要当配置错误等人看
+                raise StageError("failed", f"准备段读到人裁 0 条，本机没有 {f}，而中心库决定表里有人裁：多半这次 db pull 没把决定拉下来"
+                                           f"（拉决定失败只警告），退回重排；若重排后文件在、仍读 0 条才按旧 cv 拦", env=True)
         if n:
             raise StageError("failed", f"准备段读到人裁 0 条，但 {book} 的{where if where.startswith('中心库') else '决定表（' + where + '）'}里有人裁"
                                        f"（{n}{'+' if where.startswith('中心库') else ''} 条）：这版 cv（{str(sp.get('cv'))[:12]}）"
@@ -867,7 +920,7 @@ class Job:
             # 切分变了的页 cells_sha 不在账上，带 u 的无框人裁在 char_decide 里悄悄丢、看着像「少放行」。
             # 只写本机账、跑完原样放回：本单不推中心库，下一张单 db pull 也不见本地改动。
             prev, split, ledger = plan
-            backup = ledger.read_bytes() if ledger.is_file() else None
+            backup = uid_ledger_stash(ledger)
             try:
                 out = self._pipeline_once(frm, prev) if split else ""
                 if not split or not re.search(r"⚠ (\d+) 页失败", out):
@@ -875,10 +928,7 @@ class Job:
                     out += "\n" + self._pipeline_once(DECIDE_STEP if split else frm, to)
             finally:
                 if not self.dry:
-                    if backup is None:
-                        ledger.unlink(missing_ok=True)
-                    else:
-                        ledger.write_bytes(backup)
+                    uid_ledger_put_back(ledger, backup)
         self._check_pipeline_out(out)
         self._report_human_bind()
 

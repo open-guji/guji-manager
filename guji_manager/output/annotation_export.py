@@ -81,6 +81,37 @@ def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "c
     return apply_decisions(doc, char, ds)[0] if ds else doc
 
 
+def refresh_by_u(old_doc: dict | None, char: dict) -> dict | None:
+    """新包没有框信息时沿用旧标注层：每条（含 parts 各片）按 u 在新 char 里重取 anchor、text；u 在新 char 里没有的条目去掉。"""
+    if not old_doc:
+        return None
+    from .annotation_merge import flat_cells
+    by_u = {c["u"]: c for c in flat_cells(char) if isinstance(c.get("u"), int)}
+    order = {c["u"]: i for i, c in enumerate(flat_cells(char)) if isinstance(c.get("u"), int)}
+    flat = flat_cells(char)
+    out = []
+    for e in old_doc.get("annotations") or []:
+        segs = [(e.get("u_start"), e.get("u_end"))] + [(q.get("u_start"), q.get("u_end")) for q in e.get("parts") or []]
+        if any(a not in by_u or b not in by_u or order[a] > order[b] for a, b in segs):
+            continue
+        e = {k: v for k, v in e.items() if k != "parts"} | {}
+        e2 = dict(e)
+        a, b = segs[0]
+        e2["anchor"] = {"start": by_u[a]["a"], "end": by_u[b]["a"]}
+        text = "".join(c["c"] for c in flat[order[a]:order[b] + 1])
+        if len(segs) > 1:
+            parts = []
+            for qa, qb in segs[1:]:
+                parts.append({"anchor": {"start": by_u[qa]["a"], "end": by_u[qb]["a"]}, "u_start": qa, "u_end": qb})
+                text += "".join(c["c"] for c in flat[order[qa]:order[qb] + 1])
+            e2["parts"] = parts
+        e2["text"] = text
+        out.append(e2)
+    if not out:
+        return None
+    return {**old_doc, "annotations": out}
+
+
 def _page_found(pg: dict, frames: list[dict]) -> tuple[list[dict], list[dict]]:
     """一页的框 → (本页 flat 格表, [{i0, i1, fr, span}])；框内格不连续、缺 u、含 □〓的不要（不冒险标）。"""
     flat = [c for col in pg["columns"] for c in col["cells"]]

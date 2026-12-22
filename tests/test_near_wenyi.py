@@ -182,7 +182,7 @@ def test_recheck_cells_lists_variant_carve_and_vision():
     from guji_manager.feedback import majority as M
     v = M.registry_variant_pairs()
     cells = [("04:50:2:6a", "户"), ("04:1:1:1", "户"), ("04:1:1:2", "夫"), ("04:1:1:3", "己")]
-    info = {"04:50:2:6a": {"戸", "尸"}, "04:1:1:1": {"户"}, "04:1:1:2": {"失"}, "04:1:1:3": {"已"}}
+    info = {"04:50:2:6a": {"户", "戸", "尸"}, "04:1:1:1": {"户"}, "04:1:1:2": {"夫", "失"}, "04:1:1:3": {"己", "已"}}
     hits = N.recheck_cells(cells, info, {"04:1:1:3": {"已"}}, lambda vol: {"夫": {"失"}, "失": {"夫"}}, v)
     got = {h[0]: h[3] for h in hits}
     assert set(got) == {"04:50:2:6a", "04:1:1:2", "04:1:1:3"}           # 户 与库首位 戸 互为异体；夫失 刻形；己 已有看图读已
@@ -193,3 +193,8 @@ def test_image_only_pairs_include_tightened_ones():
     for p in ("祇祗", "専專", "偏徧", "傅傳", "太大"):
         assert frozenset(p) in N.IMAGE_ONLY_PAIRS, p
     assert frozenset("冇有") not in N.IMAGE_ONLY_PAIRS            # 冇有 是用户点名按文意的形近字，不收紧
+
+
+def test_recheck_cells_flags_char_not_in_candidates():
+    hits = N.recheck_cells([("57:1:1:1", "榮"), ("57:1:1:2", "末")], {"57:1:1:1": {"末", "未"}, "57:1:1:2": {"末", "未"}}, {}, lambda v: {}, frozenset())
+    assert [h[0] for h in hits] == ["57:1:1:1"] and "不在本格候选" in hits[0][3]

@@ -178,3 +178,33 @@ def test_variant_pairs_cover_ao_shen_and_event_carries_machine_ref():
     ev = M.build_event({"book": "04", "cell": "04:1:1:1", "u": 1, "group": "jys", "machine": "戸", "ref": "尸", "cand": "户尸"}, "户", {"户": 3},
                        batch="B", seq=1, source_rev=None, release=True)
     assert ev.payload["machine"] == "戸" and ev.payload["ref"] == "尸" and ev.payload["cand"] == "户尸"
+
+
+def test_plan_write_string_guard_candidates_and_big_group():
+    from guji_manager.feedback import majority as M
+    tr = [{"char": "榮"}] * 3
+    big = "榮末木本" + "甲乙丙丁"                                         # 字数>6 的大组
+    gs = {"xjz": big, "jys": "己已巳"}
+    base = {"book": "57", "group": "xjz", "trials": tr}
+    rows = [{**base, "cell": "57:1:1:1", "u": 1, "cand": "末未", "machine": "末", "ref": "未"},    # 057 判末写榮：榮 不在本格候选
+            {**base, "cell": "57:1:1:2", "u": 2, "cand": "榮末"},                                   # 榮在候选，放
+            {**base, "cell": "57:1:1:3", "u": 3},                                                  # 大组缺字段 → 不放
+            {"book": "57", "group": "jys", "cell": "57:1:1:4", "u": 4, "trials": [{"char": "己"}] * 3},   # 小组缺字段 → 退回在组内，放
+            {"book": "57", "group": "jys", "cell": "57:1:1:5", "u": 5, "trials": [{"char": "己"}] * 3, "cand": "已巳"}]   # 小组有 cand 但 己 不在 → 不放
+    ok, sk = M.plan(rows, {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
+    assert sorted(r["u"] for r, _, _ in ok) == [2, 4]
+    why = {r["u"]: w for r, w in sk}
+    assert why[1] == "放行字不在本格候选内" and why[5] == "放行字不在本格候选内" and "缺 cand" in why[3]
+
+
+def test_plan_skips_image_only_pairs():
+    from guji_manager.feedback import majority as M
+    tr = [{"char": "傅"}] * 3
+    gs = {"fc": "傅傳", "jys": "己已巳"}
+    rows = [{"book": "28", "group": "fc", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "傅傳"},          # 傅傳 暂不自动放
+            {"book": "28", "group": "fc", "cell": "28:1:1:2", "u": 2, "trials": tr},                          # 无字段但组内含该对：同样不放
+            {"book": "28", "group": "jys", "cell": "28:1:1:3", "u": 3, "trials": [{"char": "己"}] * 3, "cand": "己已"}]
+    ok, sk = M.plan(rows, {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
+    assert [r["u"] for r, _, _ in ok] == [3] and all("须看图" in w for _, w in sk)
+    from guji_manager import near_wenyi as N
+    assert N.IMAGE_ONLY_PAIRS is M.IMAGE_ONLY_PAIRS

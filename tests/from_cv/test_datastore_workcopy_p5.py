@@ -953,3 +953,72 @@ def test_force_pull_restores_only_local_changes_and_matches_full(repo, conn, tmp
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
     monkeypatch.setenv("GUJI_DB_FORCE_FULL", "1")
     assert pull(src, a, cache=cache, force=True, exclude=ex)["scan"] == "full"
+
+
+# ---- 拉取被杀：待生效基准（2026-12-22 三国志册 16／17：已装的库里新文件对着旧基准被当成「未推」）----
+
+def _interrupted_world(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    from guji_manager.datastore.importer import import_commit
+    from guji_manager.datastore.workcopy import data_dir
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    rel = "feedback/events/b.jsonl"
+    files2 = dict(files)
+    files2["W/" + rel] = files["W/" + rel] + (_line(id="evt_b_9", batch="b", seq=9) + "\n").encode()
+    import_commit(conn, repo, _commit(repo, files2, "c2"))
+    return src, cache, a, data_dir(a), rel, files2["W/" + rel]
+
+
+class _Killed(BaseException):
+    """模拟进程被杀（不被 except Exception 吞）。"""
+
+
+@pytest.mark.parametrize("point", ["before_install", "mid_install", "after_install"])
+def test_killed_pull_does_not_look_unpushed(repo, conn, tmp_path, monkeypatch, point):  # noqa: F811
+    from guji_manager.datastore import workcopy as wc
+    src, cache, a, da, rel, new = _interrupted_world(repo, conn, tmp_path, monkeypatch)
+    old = (da / rel).read_bytes()
+    if point == "before_install":
+        monkeypatch.setattr(wc, "_install_delta", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+    elif point == "mid_install":
+        real = wc._move
+
+        def move(src_, dst):
+            real(src_, dst)
+            raise _Killed()                                           # 第一个文件装上就被杀
+        monkeypatch.setattr(wc, "_move", move)
+    else:
+        monkeypatch.setattr(wc, "refresh_corpus_base", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+    with pytest.raises(_Killed):
+        wc.pull(src, a, cache=cache)
+    monkeypatch.undo()
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    st = wc.read_state(da)
+    assert st.get(wc.PENDING_PULL)                                    # 标记在、正式基准没动
+    assert (da / rel).read_bytes() in (old, new)
+    assert wc.local_changes(a, None) == []                            # 旧文件、新文件都不算「未推」
+    with pytest.raises(SystemExit, match="没做完"):                    # 有标记不许推
+        wc.push(conn, a, actor="t")
+    # force 拉：没有可备份的（不吓人），拉完文件是库里的、标记没了
+    wc.pull(src, a, cache=cache, force=True)
+    assert not [d for d in da.parent.iterdir() if ".pull-backup-" in d.name]
+    assert (da / rel).read_bytes() == new and not wc.read_state(da).get(wc.PENDING_PULL)
+    assert wc.local_changes(a, None) == []
+
+
+def test_killed_pull_real_local_edit_still_detected(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    from guji_manager.datastore import workcopy as wc
+    src, cache, a, da, rel, new = _interrupted_world(repo, conn, tmp_path, monkeypatch)
+    monkeypatch.setattr(wc, "refresh_corpus_base", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+    with pytest.raises(_Killed):
+        wc.pull(src, a, cache=cache)
+    monkeypatch.undo()
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    other = next(p for p in _data_files(da) if p.endswith(".jsonl") and p != rel)
+    (da / other).write_bytes(b"my real edit\n")                        # 与旧基准、待生效基准都不等：真改动
+    (da / rel).write_bytes(new + b"x\n")
+    assert sorted(wc.local_changes(a, None)) == sorted([other, rel])
+    wc.pull(src, a, cache=cache, force=True)
+    bk = [d for d in da.parent.iterdir() if ".pull-backup-" in d.name]
+    assert len(bk) == 1 and (bk[0] / other).read_bytes() == b"my real edit\n"

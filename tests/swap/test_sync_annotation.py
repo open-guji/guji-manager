@@ -41,11 +41,15 @@ def test_rebuilds_from_final_char_and_declares(tmp_path, monkeypatch):
     assert json.loads((d / "04.annotation.json").read_text(encoding="utf-8"))["annotations"][0]["text"] == "己丙"
 
 
-def test_no_frames_removes_stale_file_and_declaration(tmp_path, monkeypatch):
+def test_no_frames_in_new_pack_keeps_annotation_but_drops_entries_whose_u_is_gone(tmp_path, monkeypatch):
+    """新包没有框信息（12-22 起）：旧标注层沿用（按 u 刷新），不再整个删掉；要撤框靠读者在判字卡选「无」；u 在新 char 里没了的条目才去掉。"""
     d = _vdir(tmp_path, "甲乙丙丁")
     _frames(monkeypatch, FR)
     B.sync_annotation(d, "04", "04")
     _frames(monkeypatch, {})
+    assert B.sync_annotation(d, "04", "04") == 1
+    assert (d / "04.annotation.json").exists()
+    (d / "04.char.json").write_text(json.dumps({**_char("丁"), "pages": [{"page": 3, "columns": [{"col": 1, "cells": [{"a": "3:1:1", "c": "丁", "u": 103}]}]}]}, ensure_ascii=False), encoding="utf-8")
     assert B.sync_annotation(d, "04", "04") == 0
     assert not (d / "04.annotation.json").exists()
     assert "annotation_file" not in json.loads((d / "index.json").read_text(encoding="utf-8"))["chapters"][0]
@@ -99,3 +103,19 @@ def test_cross_page_not_joined_when_unpaired_or_not_at_edge():
     assert [a["text"] for a in mid["annotations"]] == ["乙", "丁"]
     plain = ae.build(ch, {3: [_fr(["b:3:1:3"])], 4: [_fr(["b:4:1:1"])]})                        # 旧产物没有 pgedge：不变
     assert [a["text"] for a in plain["annotations"]] == ["丙", "丁"]
+
+
+def test_frameless_pack_keeps_old_annotation_by_u(tmp_path, monkeypatch):
+    """没开框识别的包换进来（read_frames 空）：旧标注层不清掉，按 u 刷新 anchor／text（康熙04 #30289 这类）。"""
+    d = _vdir(tmp_path, "甲乙丙丁")
+    old = {"$schema": "https://open-guji.org/schema/annotation/v0.1.json", "book_id": "988mhdsvsz", "volume": 4, "annotations": [
+        {"id": "n00001", "type": "frame", "kind": "shuming", "text": "旧", "anchor": {"start": "3:1:9", "end": "3:1:9"},
+         "u_start": 101, "u_end": 102, "source": "cv:frame_detect"},
+        {"id": "n00002", "type": "frame", "kind": "shuming", "text": "没", "anchor": {"start": "3:1:9", "end": "3:1:9"},
+         "u_start": 999, "u_end": 999, "source": "cv:frame_detect"}]}
+    (d / "04.annotation.json").write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+    _frames(monkeypatch, {})
+    n = B.sync_annotation(d, "04", "988mhdsvsz")
+    assert n == 1
+    got = json.loads((d / "04.annotation.json").read_text(encoding="utf-8"))["annotations"]
+    assert got[0]["text"] == "乙丙" and got[0]["anchor"] == {"start": "3:1:2", "end": "3:1:3"} and got[0]["id"] == "n00001"
