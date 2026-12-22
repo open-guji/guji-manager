@@ -1026,7 +1026,11 @@ def sync_annotation(vdir: Path, ch: str, book: str) -> int | None:
     old = _load(ann_p) if ann_p.exists() else None
     if not frames and old is None:
         return 0
-    doc = ae.build(char, frames, old_doc=old)
+    if not frames and old is not None:
+        # 新包没有框信息（没开框识别的包换进来）：别把旧标注层清掉——按字格永久编号 u 刷新 anchor／text，u 没了的条目才去掉
+        doc = ae.refresh_by_u(old, char)
+    else:
+        doc = ae.build(char, frames, old_doc=old)
     wrote = ae.write(ann_p, doc)
     declare_annotation_file(Path(vdir), ch, wrote)
     return len(doc["annotations"]) if wrote else 0
