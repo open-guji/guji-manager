@@ -209,6 +209,10 @@ def untrusted_reason(d: dict | None) -> str | None:
     gr = m.get("uid_gone_ruled")
     if isinstance(gr, (int, float)) and gr > 0 and not any("身份账接不上的裁定" in w for w in why):
         why.append(f"身份账接不上的裁定 {gr} 格（uid_gone_ruled：现行切分上旧 u 落空却挂着人裁／AI 裁定／钉子）")
+    mm = ((d.get("env") or {}).get("models") or {}).get("missing")
+    mn = m.get("missing_model")
+    if mm or (isinstance(mn, (int, float)) and mn > 0):     # 缺模型时 cv 可能静默跳过一路（殿本 read-final book_knn，CV3 12-22）
+        why.append(f"缺模型 missing_model={mn if mn else len(mm)}（env.models.missing={mm or []}）：不当基线")
     return "；".join(why) or None
 
 
