@@ -628,6 +628,33 @@ def _frame_heavy(db, shape: str, img, on: bool) -> str | None:
     return lib_frame_heavy(img, [r for r in refs if r is not None])
 
 
+def stamp_alt_cols(sha) -> set[int] | None:
+    """页状态戳 `<切分sha>[@alt<列,…>]+<字块sha>` → 判字当时改用备选切法的列集；不是戳／没有 @alt 部分 → 空集；认不出 → None。"""
+    if not isinstance(sha, str) or not sha.strip():
+        return None
+    m = re.search(r"@alt([\d,]*)", sha)
+    if not m:
+        return set()
+    try:
+        return {int(x) for x in m.group(1).split(",") if x}
+    except ValueError:
+        return None
+
+
+def _alt_skip(e: Event, book: str, page: int, col: int, ckey: str, rkey: str) -> str | None:
+    """这一格要不要因备选切法跳过入库：要 → 原因串；不要 → None。主切法列（现在和判字当时都是主切法）逐位不变。"""
+    if not _alt_gate_on():
+        return None
+    now_alt = rkey != ckey
+    a = e.target.anchor
+    stamp_cols = stamp_alt_cols(a.get("page_sha") if isinstance(a, dict) else None)
+    if stamp_cols is None:                      # 没戳（旧裁定；cells_sha 步内无 @alt 后缀不算数）
+        return "无页状态戳、本列现用备选切法，还原不了当时的图" if now_alt else None
+    if (col in stamp_cols) != now_alt:
+        return f"判字当时第 {col} 列{'用备选' if col in stamp_cols else '用主切法'}、现在{'用备选' if now_alt else '用主切法'}，当时的图取不到"
+    return None
+
+
 def _alt_gate_on() -> bool:
     """临时闸开关：默认开；GUJI_GLYPH_ALT_GATE=0 关（只给正式修法的只读干跑用）。"""
     return os.environ.get("GUJI_GLYPH_ALT_GATE", "1") != "0"
@@ -699,13 +726,14 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             continue
         from .._cv import resolve_patch_key
         rkey = resolve_patch_key(book, ckey)
-        if rkey != ckey and _alt_gate_on():
-            # 临时闸（GM2 12-22，CV0）：这一列现用备选切法，而用户判字时看的不一定是这份图，
-            # 按现行键取图可能和判字时不是同一张（「第」的刻例图是「虚」）。先不进字形库、书文照常落，计数列清单；
-            # 正式修法（按判字当时的切法取图）上线后去掉。
+        skip = _alt_skip(e, book, int(pg), int(col), ckey, rkey)
+        if skip:
+            # 备选切法列取图（GM2 12-22，CV0）：用户判字时看的那份切法，不一定是现行产物这份，按现行键取图会错配
+            # （「第」的刻例图是「虚」）。裁决带页状态戳（anchor.page_sha，含 @alt 列）→ 判字当时这一列用的切法与现在一致才取图；
+            # 不一致、或没戳的旧裁定且这列现用备选 → 还原不了当时的图，不进字形库（书文照常落），计数列清单，不猜。
             res.alt_cut += 1
             res.no_lib += 1
-            res.alt_cut_keys.append(e.target.key)
+            res.alt_cut_keys.append(f"{e.target.key}（{skip}）")
             continue
         path = cache.get(book, "char_patch", rkey)   # alt_cut 换列
         db_id0 = db_id_for(db, e.target.key)
