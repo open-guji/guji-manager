@@ -268,10 +268,18 @@ def test_hold_cleared_when_conditions_change():
     st = {}
     assert S.plan([rc], ev, stats=st, text_of=plain) == [] and st["hold_clear"] == {"a": "挂了复审"} and not st.get("hold_set")
     # 补了新候选：清标记，卡重新显示；同一套新候选下不再重挂
-    newc = dict(held, doc=dict(held["doc"], cands={"list": ["千"]}))
+    # 切坏／残坏：候选变了也不放开（标记仍在、不摆给用户）
+    for kind in ("seg_defect", "damaged"):
+        h2 = dict(held, doc=dict(held["doc"], **{S.HOLD_FIELD: kind}, cands={"list": ["千"]}))
+        st = {}
+        assert S.plan([h2], [_evv("e1", 1, "4:13:8:2b", kind)], stats=st, text_of=plain) == []
+        assert "a" in st["hold_set"] and not st.get("hold_clear")
+    # 认不出：补了新候选才放开，之后同一套候选下不再重挂
+    uev = [_evv("e1", 1, "4:13:8:2b", "unrec")]
+    uheld = dict(held, doc={S.HOLD_FIELD: "unrec", S.HOLD_FP: S._cands_fp({}), "cands": {"list": ["千"]}})
     st = {}
-    assert S.plan([newc], ev, stats=st, text_of=plain) == []
-    assert st["hold_clear"] == {"a": "候选已变"} and not st.get("hold_set") and st["hold_off"]["a"] == S._cands_fp(newc["doc"])
+    assert S.plan([uheld], uev, stats=st, text_of=plain) == []
+    assert st["hold_clear"] == {"a": "候选已变"} and not st.get("hold_set") and st["hold_off"]["a"] == S._cands_fp(uheld["doc"])
     off = dict(base, doc={"cands": {"list": ["千"]}, S.HOLD_OFF: S._cands_fp({"cands": {"list": ["千"]}})})
     st = {}
-    assert S.plan([off], ev, stats=st, text_of=plain) == [] and not st.get("hold_set")
+    assert S.plan([off], uev, stats=st, text_of=plain) == [] and not st.get("hold_set")

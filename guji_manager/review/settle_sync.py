@@ -165,13 +165,14 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
         if text_of is not None and not rc and all(e.get("v") in KEEP_PREFIX for e in hits) and ev.get("v") in KEEP_PREFIX and is_plain_char(text_of(it)):
             doc = it.get("doc") or {}
             fp = _cands_fp(doc)
-            if doc.get(HOLD_FIELD) and doc.get(HOLD_FP) not in (None, fp):
+            # 候选变化只对「认不出」放开；切坏、残坏不看候选（GM2 12-22：只在书文变／别的裁定／复审时放开）
+            if ev["v"] == "unrec" and doc.get(HOLD_FIELD) == "unrec" and doc.get(HOLD_FP) not in (None, fp):
                 # 挂标记后补了新候选：清标记、卡重新显示；之后同一套候选下不再重挂（HOLD_OFF），候选再变才重新评估
                 if stats is not None:
                     stats.setdefault("hold_clear", {})[it["id"]] = "候选已变"
                     stats.setdefault("hold_off", {})[it["id"]] = fp
                 continue
-            if doc.get(HOLD_OFF) == fp:
+            if ev["v"] == "unrec" and doc.get(HOLD_OFF) == fp:
                 continue                               # 已因候选变化放开过，这套候选下不再挂
             if stats is not None:
                 stats[KEEP_STAT[ev["v"]]] = stats.get(KEEP_STAT[ev["v"]], 0) + 1
