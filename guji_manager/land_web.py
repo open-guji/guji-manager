@@ -776,6 +776,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_u))
             elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"]:
                 slow["有更晚的别的人裁"] += 1
+            elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"]:   # 人裁优先：AI 级就算比人裁晚也不盖（GM2 12-22，史記 25 格 AI 盖人裁）
+                slow["AI 字与已有人裁不同（人裁优先）"] += 1
             else:
                 fast.append(v)
             continue
