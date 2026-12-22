@@ -64,7 +64,7 @@ def cell_ref(cell_id: str, *, root: Path | str | None = None, cells_sha: str | N
         u = (line or {}).get("map", {}).get(cell_id)
         if u is None:
             raise UidMissing(f"{cell_id}：{book} 身份账里第 {page} 页没有 cells_sha={cells_sha} 的行含这一格"
-                             f"（产物没入账，例如没标 main 的备选切法重放包；不回退同号格）")
+                             f"（产物没入账，例如没标 main 的备选切法重放包；不回退同号格）。先 guji uid advance {book} 入账再写")
         return int(u)
     if book not in _WARNED:
         _WARNED.add(book)
