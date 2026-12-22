@@ -35,6 +35,41 @@ def old_cv_on_v01(spec: dict, stage: str | None, cv_tag: str | None) -> str | No
             f"不读 text_decision，重放会丢掉已落的人裁。换 cv ≥ 0.11（最好 ≥ 0.11.29）；确要用旧 cv 交加 --waive-old-cv")
 
 
+DECISIONS_CV = (0, 10, 68)      # 12-13 起 cv 读 feedback/decisions/（text_decision）；更早的只读 events/（CV0 12-22）
+
+
+def old_cv_decisions(spec: dict, cv_tag: str | None, n_human: int | None) -> str | None:
+    """本单 cv < 0.10.68（读不到决定表）而中心库这一册决定表里有人裁：返回拒绝理由，否则 None。
+    ``n_human`` 是中心库该册 level=human 的行数（取不到为 None＝不判）。起因：12-22 QTW 全唐文 040/037/051 钉 cv v0.10.57，
+    单字人裁 12-12 起搬进 text_decision，人判过的格回成机器字、单子还 succeeded（#30306）。"""
+    if spec.get("kind") not in LIGHT_KINDS or not n_human:
+        return None
+    t = cv_tuple(cv_tag)
+    if t is None or t >= DECISIONS_CV:
+        return None
+    return (f"册 {spec.get('book')} 中心库决定表里有人裁，本单 cv {cv_tag} < 0.10.68 读不到 feedback/decisions/（只读 events/），"
+            f"会把人判过的格当没人裁、结果回成机器字。换 cv ≥ 0.10.68（以 CV0 定的版本为准）；确认这些人裁与本单无关再加 --waive-old-decisions")
+
+
+def _central_human_n(spec: dict) -> int | None:
+    """中心库决定表里该册 level=human 的行数（只问有没有：取 1 行）；解不出工作区或问不到 → None。"""
+    try:
+        from ..datastore.connect import connect
+        from ..decisions_client import DecisionsClient
+        from .book_check import find_ws
+        glob = spec.get("ws_glob") or ""
+        with connect() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT ws, dir FROM workspaces")
+            ws = find_ws([(r[0], r[1]) for r in cur.fetchall()], glob) if glob else None
+        if ws is None:
+            return None
+        rows, _n, _m = DecisionsClient().rows_page(str(ws), level="human", book=str(spec.get("book") or ""), limit=1)
+        return len(rows)
+    except BaseException:  # noqa: BLE001
+        return None
+
+
 def dual_decide(layers: list[tuple[str, dict]]) -> list[str]:
     """每层 params 里 char_decide 与 seed_admit 同时出现的层名。layers: [(层名, params 字典)]。"""
     out = []
@@ -120,13 +155,21 @@ def _n_pages_all(spec: dict) -> int | None:
 
 
 def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
-          cv_tag: str | None = None, n_all: int | None = None) -> tuple[list[str], list[str]]:
+          cv_tag: str | None = None, n_all: int | None = None, waive_old_decisions: bool = False,
+          n_human: int | None = None) -> tuple[list[str], list[str]]:
     """返回 (拦, 提示)。``stage``／``cv_tag``／``n_all`` 不给就现取（取不到＝不判）。"""
     problems, notes = [], []
     if spec.get("kind") in LIGHT_KINDS and not waive_old_cv:
         st = stage if stage is not None else _stage_of(spec)
         if st in _V01_STAGES:
             p = old_cv_on_v01(spec, st, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
+            if p:
+                problems.append(p)
+    if spec.get("kind") in LIGHT_KINDS and not waive_old_decisions:
+        tag = cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv"))
+        t = cv_tuple(tag)
+        if t is not None and t < DECISIONS_CV:           # 只有旧 cv 才去问中心库
+            p = old_cv_decisions(spec, tag, n_human if n_human is not None else _central_human_n(spec))
             if p:
                 problems.append(p)
     pg = str(spec.get("pages") or "all")
