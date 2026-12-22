@@ -105,6 +105,104 @@ _checked: dict[str, float] = {}
 CHECK_EVERY_S = 300
 
 
+#: 我们在临时目录（tempfile.gettempdir()）里建、会留下来的目录前缀（凡新建这类目录都登记在这里，单子结束时一并清）。
+#: guji-cold-*：冷启动缓存；其余是工具异常退出时 TemporaryDirectory 没来得及删的残留，超过 TEMP_MAX_AGE_H 小时且没人用才清。
+TEMP_PREFIXES = ("guji-snap-", "guji-idx-", "guji-backup-", "crops-ws-", "livecheck-", "progress_sync_", "progress_recount_",
+                 "uid-sync-", "align-gate-", "guji-book-effective", "guji-pending-sheets", "guji-gate-none")
+TEMP_MAX_AGE_H = float(os.environ.get("GUJI_TEMP_MAX_AGE_H") or 6)
+#: 刚建的目录（新单刚起、还没有进程指到它）给这么多秒的宽限，不清
+FRESH_S = 120
+
+
+def _procs_blobs(exclude: set[int]) -> list[bytes]:
+    """每个进程的 命令行＋环境变量＋工作目录＋打开的文件路径 拼成一块字节，用来判断某目录有没有进程在用。读不了的进程跳过
+    （在本机以同一用户跑，读得到自己的进程；权限不够的算「看不到」，宁可当没人用也不报错——这类目录另有 FRESH_S 和单状态兜底）。"""
+    out = []
+    for pid_s in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if not pid_s.isdigit() or int(pid_s) in exclude:
+            continue
+        base = f"/proc/{pid_s}"
+        parts = []
+        for name in ("cmdline", "environ"):
+            try:
+                with open(f"{base}/{name}", "rb") as f:
+                    parts.append(f.read())
+            except OSError:
+                pass
+        try:
+            parts.append(os.readlink(f"{base}/cwd").encode())
+        except OSError:
+            pass
+        try:
+            for fd in os.listdir(f"{base}/fd")[:2000]:
+                try:
+                    parts.append(os.readlink(f"{base}/fd/{fd}").encode())
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        out.append(b"\0".join(parts))
+    return out
+
+
+def in_use(d: Path, blobs: list[bytes]) -> bool:
+    key = str(d).encode()
+    return any(key in b for b in blobs)
+
+
+def _sweep_dirs(prefixes: tuple[str, ...], min_age_s: float, say, lookup=None, keep_logs=True) -> int:
+    from_ = [d for r in roots() for d in _glob(r, prefixes)]
+    if not from_:
+        return 0
+    blobs = _procs_blobs({os.getpid(), os.getppid()})
+    freed = 0
+    for d in sorted(from_, key=lambda x: x.stat().st_mtime):
+        try:
+            if time.time() - d.stat().st_mtime < min_age_s:
+                continue
+            if in_use(d, blobs):
+                say(f"不清 {d}：有进程在用")
+                continue
+            jid = _job_of(d)
+            if jid is not None and lookup is not None:
+                try:
+                    j = lookup(jid)
+                except Exception:  # noqa: BLE001
+                    j = None
+                if j and str(j.get("status")) in ("queued", "running", "claimed"):
+                    say(f"不清 {d}：#{jid} 还在 {j.get('status')}")
+                    continue
+            sz = _du(d)
+            kept = _keep_logs(d) if keep_logs else 0
+            shutil.rmtree(d, ignore_errors=True)
+            freed += sz
+            say(f"清临时目录 {d}（{sz / 2**20:.0f} MB，没有进程在用" + (f"，json／log {kept} 个拷到 ~/guji-cold-keep/{d.name}" if kept else "") + "）")
+        except OSError as e:
+            say(f"清 {d} 出错（忽略）：{e}")
+    return freed
+
+
+def _glob(root: Path, prefixes: tuple[str, ...]) -> list[Path]:
+    out = []
+    try:
+        for pre in prefixes:
+            for d in root.glob(pre + "*"):
+                if d.is_dir() and not d.is_symlink():
+                    out.append(d)
+    except OSError:
+        pass
+    return out
+
+
+def sweep_all(say=print, lookup=None) -> int:
+    """清本机所有不在用的临时目录（用户 12-22：跑完一单大部分内容都删）：``guji-cold-*`` 不管单状态、有没有标记，没有进程在用、
+    对应单不在排队／在跑就删（里面只是可重建的缓存，顶层 json／log 先拷到 ~/guji-cold-keep）；TEMP_PREFIXES 里登记的其余临时目录
+    超过 TEMP_MAX_AGE_H 小时没人用也清。上次异常退出留下的在下一单开头由 ``_clean_cold`` 调这里清掉。返回释放字节数。"""
+    freed = _sweep_dirs((PREFIX,), FRESH_S, say, lookup)
+    freed += _sweep_dirs(TEMP_PREFIXES, TEMP_MAX_AGE_H * 3600, say, None, keep_logs=False)
+    return freed
+
+
 #: ~/guji-cold-keep（删冷缓存前拷出的 json／log）：超过这么多天或总量超过这么多 GB 就从最旧的清
 KEEP_DAYS = float(os.environ.get("GUJI_COLD_KEEP_DAYS") or 14)
 KEEP_MAX_GB = float(os.environ.get("GUJI_COLD_KEEP_MAX_GB") or 2)

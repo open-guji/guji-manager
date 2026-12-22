@@ -920,6 +920,7 @@ class Job:
             d = (sp.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR")
             return cold_dirs.drop_own(d, self.id, _say_clean)
         steps.append(cold)
+        steps.append(lambda: __import__("guji_manager.jobs.cold_dirs", fromlist=["x"]).sweep_all(_say_clean, _cold_lookup[0]))
         wants_pack = bool((sp.get("output") or {}).get("pack"))
         pushed = bool(getattr(self, "pushed", False))
         hold = bool(self.ws and sp.get("book") and wants_pack and not pushed and outcome != "cancelled")
@@ -2937,11 +2938,10 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
 
 
 def _clean_cold(say, lookup) -> None:
-    """冷启动缓存 /tmp/guji-cold-*：单成功就清、失败留 48 小时、盘紧(<15 GiB)先清最旧的；盘仍紧再清默认持久缓存（可重建）。"""
+    """临时目录 /tmp/guji-cold-* 等：没进程在用、对应单不在排队／在跑就清（不分成败、不看有没有标记）；盘紧(<15 GiB)再清默认持久缓存（可重建）。"""
     from . import cold_dirs
     try:
-        if lookup is not None:
-            cold_dirs.clean(lookup, say, free_gb=_free_gb())
+        cold_dirs.sweep_all(say, lookup)         # 所有不在用的 guji-cold-*（含没标记的旧目录）和登记过的临时目录，不分单状态
         if _free_gb() < cold_dirs.PRESSURE_GB:
             p = _DOTCACHE / "guji-jobs-cache"
             if p.is_dir() and not p.is_symlink():

@@ -1,0 +1,1 @@
+- 每单结束和下一单开头，清本机所有不在用的临时目录：`guji-cold-*` 不分单成败、不看有没有 `.guji-job` 标记，只要没有进程在用（扫 /proc 的命令行、环境、工作目录、打开文件）、对应单不在排队／在跑、超过 2 分钟宽限就删，顶层 json／log 先拷到 ~/guji-cold-keep；登记过的其余临时目录（`cold_dirs.TEMP_PREFIXES`：guji-snap-、guji-idx-、guji-backup- 等）超 6 小时且没人用也清。原先要有标记且单已成功才清，旧目录、非 pipeline 单留下的都不清（12-22 cc-C-22 一单跑完 /tmp/guji-cold-* 27G 没动）。新建这类临时目录要把前缀登记进 TEMP_PREFIXES。
