@@ -44,7 +44,9 @@ STEP_ALIASES = {"seed_admit": "char_decide"}
 DEFAULT_ORDER = ("page_survey", "invert_detect", "border_detect", "seal_detect", "column_warp", "column_band",
                  "column_end", "column_geometry", "row_segment", "cell_shrink", "glyph_match", "glyph_near",
                  "rare_candidates", "glyph_candidate", "cell_traits", "glyph_vis", "glyph_analyzer", "align_ref",
-                 "context_decide", "context_rank", "cell_state", "group_decision", "char_decide")
+                 "context_decide", "context_rank", "cell_state", "group_decision", "char_decide",
+                 # 按需 3c（cv 12-22）：定字之后只给触发格算 3c，再并进收尾；旧包／全格书没有这两步
+                 "glyph_candidate_late", "glyph_final")
 
 KIND_PIN = "manual_cells"
 KIND_PIN_STATE = "pin_state"

@@ -280,3 +280,17 @@ def test_update_cli_noop_when_fresh_and_updates_when_outdated(monkeypatch, capsy
     assert cli._update_self() == 0 and "更新成功" in capsys.readouterr().out
     monkeypatch.setattr(R, "_refresh_runner", lambda: False)
     assert cli._update_self() == 1 and "拉不动" in capsys.readouterr().out
+
+
+def test_selfcheck_cli_reports(monkeypatch, capsys):
+    """guji job selfcheck：打印版本、ML 环境／能力串、盘闸；ML 未过退出码 1。"""
+    from guji_manager.jobs import cli, runner as R
+    monkeypatch.setattr(R, "_ml_env_gate", lambda say=print: None)
+    monkeypatch.setattr(R, "_ml_caps", "ml:torch2.5.1,enc:abc")
+    monkeypatch.setattr(R, "_disk_gate", lambda say=print: None)
+    monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
+    assert cli._selfcheck() == 0
+    out = capsys.readouterr().out
+    assert "ml:torch2.5.1" in out and "通过" in out
+    monkeypatch.setattr(R, "_ml_env_gate", lambda say=print: "缺 torch")
+    assert cli._selfcheck() == 1

@@ -4,7 +4,7 @@
 
 缺省只打印要写的行；`--write` 才写中心库（`_cv.connect`，要 GUJI_DATA_TOKEN 类令牌）。
 数由 cv `eval/read_stats.read_stats`（纯函数，读已有产物，不重跑任何步）算，这里只补 label、登记 section、写库。
-section＝`read_3a`、`read_3b`、`read_3c`、`read_3d`、`read_final`；writer＝`cv3`；每册每键一行，重写覆盖。
+section＝`read_3a`、`read_3b`、`read_3c`、`read_3d`、`read_3e`、`read_final`、`read_lib`（write 时全部登记进 progress.section，owner＝cv3）；3e、lib 的键 read_stats 还没出；writer＝`cv3`；每册每键一行，重写覆盖。
 比率是 0–1 小数（bench 结果里多是百分数，别混）。**只是看板与 SCADA 取数用，不影响产物与文本。**
 """
 from __future__ import annotations
@@ -17,7 +17,8 @@ from pathlib import Path
 WHO = "cv3"
 SECTIONS = {
     "read_3a": ("识字 3a 字形库匹配", 110), "read_3b": ("识字 3b 形近字组", 120), "read_3c": ("识字 3c 按图候选", 130),
-    "read_3d": ("识字 3d 其他特征", 140), "read_final": ("识字 收尾", 190),
+    "read_3d": ("识字 3d 其他特征", 140), "read_3e": ("识字 3e 看图大模型", 150),
+    "read_final": ("识字 收尾", 190), "read_lib": ("识字 字形库", 200),
 }
 LABELS = {
     "cells": "格数", "same_rate": "same 占比", "unsure_rate": "unsure 占比", "diff_rate": "diff 占比",

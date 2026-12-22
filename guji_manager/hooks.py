@@ -54,7 +54,7 @@ def prepare(book, steps: list[str], jobs: int = 1) -> None:
     prep.ensure_glyph_pin(book)
     prep.ensure_model_pin(book)
     prep.ensure_corpus_files(book)
-    if "glyph_candidate" in steps:
+    if "glyph_candidate" in steps or "glyph_candidate_late" in steps:      # 按需 3c（glyph_candidate_late）同样要全字表向量包
         prep.ensure_emb_pack()
     if "rare_candidates" in steps:
         prep.ensure_rare_index(book.id, jobs=max(1, jobs or 1))
