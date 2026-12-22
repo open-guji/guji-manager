@@ -1,1 +1,2 @@
 - **旧 cv 单准备段不再因缺 `core.decision_rows` 白败（GM2，EXE1 12-22 #30517）**：钉 cv <0.10.68（没有决定表读口）的单，准备段 db-pull 在 `GUJI_DECISIONS_STRICT=1` 下会因 `No module named 'open_guji_cv.core.decision_rows'` 当拉库失败、退回重排两次。现在 `cli_db._decisions_pull` 认出「cv 太旧」就跳过拉决定、打一句人话；没人裁的册照常跑（原来是误伤）；有人裁的册由准备段的闸直接判配置类失败（不重排），理由写「cv 太旧、读不到人裁，请升到 ≥0.10.68」。
+- **旧 cv 单的人裁核对失败时不放行；豁免要记人记理由（GM2，协调者 12-22）**：旧 cv 跳过拉决定后，中心库问不到「这册有没有人裁」按环境类失败重排，不当 0 条照跑；`--waive-old-decisions` 现在可带理由（`--waive-old-decisions "理由"`），谁、什么理由记进单子 `waivers.old_decisions`。

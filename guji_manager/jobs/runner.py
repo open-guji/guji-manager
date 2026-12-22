@@ -912,8 +912,8 @@ class Job:
         book = sp.get("book")
         if not book or str(((sp.get("env") or {}).get("GUJI_ALLOW_OLD_CV_DECISIONS")) or "") == "1":
             return
-        if getattr(self, "prep_human_n", None) != 0:      # None＝没读到数；非 0＝cv 读得到人裁
-            return
+        if getattr(self, "prep_human_n", None) != 0 and not getattr(self, "prep_cv_old", False):
+            return                                         # None＝没读到数；非 0＝cv 读得到人裁；旧 cv 跳过了拉决定则一律往下核
         _prod, fb = self._cv_roots()
         f = Path(fb) / "decisions" / f"{book}.jsonl"
         n = 0
@@ -931,6 +931,9 @@ class Job:
         else:
             c = self._central_human_decisions(str(book))
             if c is None:
+                if getattr(self, "prep_cv_old", False):
+                    # 旧 cv 跳过了拉决定，「没人裁」只能由中心库答；问不到不能当 0 条照跑，按环境类失败重排
+                    raise StageError("failed", f"本单钉的 cv 太旧读不到决定表，又问不到中心库 {book} 有没有人裁（网络或 D1 报错）：不照跑，退回重排", env=True)
                 self.ev(f"本机没有 {f}，也问不到中心库决定表有没有人裁（准备段报 0 条）：不拦，请人核", level="warn")
                 return
             n, where = c, "中心库决定表"
