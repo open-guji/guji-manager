@@ -1392,3 +1392,15 @@ def test_keep_list_parse_and_levels(tmp_path, monkeypatch):
     cells = [a for a, _x in bt._chars(old_c)]
     kl, us = bt.load_keep_list(old_c)
     assert kl == {cells[1]: "夹注半格仅 AI"} and us == {102}
+
+
+def test_keep_list_keep_human_column(tmp_path, monkeypatch):
+    old_c = _char({1: "之正"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = 100 + i
+    f = tmp_path / "keep.tsv"
+    f.write_text("u\t新格键\t理由\tkeep_human\n101\t\t甲\n102\t\t乙\tkeep_human\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_SWAP_KEEP_LIST", str(f))
+    cells = [a for a, _x in bt._chars(old_c)]
+    kl, us, kh = bt.load_keep_list(old_c, with_human=True)
+    assert set(kl) == set(cells) and kh == {cells[1]}

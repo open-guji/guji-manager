@@ -1009,16 +1009,18 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
     return out
 
 
-def load_keep_list(old_char: dict, path: str | None = None) -> tuple[dict[str, str], set[int]]:
+def load_keep_list(old_char: dict, path: str | None = None, with_human: bool = False):
     """保留清单（KX 12-22 康熙两册：只靠 AI 看图确认的夹注半格／第二证据没核过的叠圈，先保站上现字、挂待审，不签不改）。
-    ``GUJI_SWAP_KEEP_LIST`` 指向 TSV：每行 ``u<TAB>新格键<TAB>理由``（新格键可空，只作核对用，认格靠 u；``#`` 开头和表头行跳过）。
+    ``GUJI_SWAP_KEEP_LIST`` 指向 TSV：每行 ``u<TAB>新格键<TAB>理由[<TAB>keep_human]``（新格键可空，只作核对用，认格靠 u；``#`` 开头和表头行跳过）。
+    第 4 列写 ``keep_human`` 的格：即使有人裁／读者票，也保站上现字（人裁记录不动；换包时逐格打印）；没标的格遇人裁／读者票照人裁落。
     返回 ({旧格号: 理由}, {u})。保留的格不进 ai_hold（不算依据、不进「有依据字变字」签认表）；人裁、读者票照旧最高，不受清单影响。"""
     path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
     if not path:
-        return {}, set()
+        return ({}, set(), set()) if with_human else ({}, set())
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     out: dict[str, str] = {}
     us: set[int] = set()
+    kh: set[str] = set()
     for ln in Path(path).read_text(encoding="utf-8").splitlines():
         if not ln.strip() or ln.startswith("#"):
             continue
@@ -1029,7 +1031,9 @@ def load_keep_list(old_char: dict, path: str | None = None) -> tuple[dict[str, s
         us.add(u)
         if u in by_u:
             out[by_u[u]] = (cols[2].strip() if len(cols) > 2 else "") or "保留清单"
-    return out, us
+            if len(cols) > 3 and cols[3].strip() == "keep_human":
+                kh.add(by_u[u])
+    return (out, us, kh) if with_human else (out, us)
 
 
 def delete_allow() -> dict[str, str]:
@@ -1675,14 +1679,25 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                     stacked_kept.append(f"{o}「{ochars[o].get('c')}」(u{ochars[o].get('u')})")
         if stacked_kept:
             notes.append(f"叠格（账里 .1/.2）在新包是一格：包字不落，保书文 {len(stacked_kept)} 格，请 CV0／CV2 查切分原因：" + "；".join(stacked_kept[:12]))
+    kh_new: set[str] = set()
+    if merge:
+        _, _, _kh = load_keep_list(old["char"], with_human=True)
+        if _kh:
+            _och = {a: x.get("c") for a, x in _chars(old["char"])}
+            for r in rows:
+                o, n = r.get("old"), r.get("new")
+                if o in _kh and n:
+                    prot_new[n] = _och.get(o)
+                    kh_new.add(n)
+                    notes.append(f"保留清单 keep_human：{o}→{n} 保站上现字「{_och.get(o)}」（人裁／读者票记录不动）")
     seats = blank_seat_cells(new_cord)
     hold_report: dict = {}
     # 没给书 ID（ws_id）读不了逐格裁定＝没有保护：同「读不到」一样不换（12-22 总管：版本里没有这套保护就不实换）
     ai_hold = (load_ai_hold(ws_id, bk, old["char"], report=hold_report) if ws_id else None) if merge else {}
     if merge and ai_hold:
-        _kl_cells, _ = load_keep_list(old["char"])
+        _kl_cells, _, _kh2 = load_keep_list(old["char"], with_human=True)
         _lv = hold_report.get("levels") or {}
-        _kl_human = [a for a in _kl_cells if _lv.get(a, "ai") != "ai"]
+        _kl_human = [a for a in _kl_cells if _lv.get(a, "ai") != "ai" and a not in _kh2]
         _kl_cells = {a: w for a, w in _kl_cells.items() if a not in _kl_human}      # 人裁／读者票照落，不受清单影响
         _kl_hit = [a for a in _kl_cells if a in ai_hold]
         for a in _kl_cells:
@@ -1730,7 +1745,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"新包旧字、人裁已在文本里 {len(settled)} 格（落字＝人裁＝现行，不改字，不算账不平）："
                      + "、".join(f"{a} 包「{n}」→人裁「{c}」" for a, _cur, n, c in settled[:8]))
     sk = {a for a, *_ in settled}
-    ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk]
+    ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk and a not in kh_new]
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
     out_dir = Path(out_dir or tempfile.mkdtemp(prefix="swap-bt-"))
     out_dir.mkdir(parents=True, exist_ok=True)
