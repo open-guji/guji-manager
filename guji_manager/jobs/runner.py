@@ -802,14 +802,24 @@ class Job:
             return
         try:
             hit = _stale_rulings(out)
+            unj = _stale_unjudged(out)
+            failed = _stale_read_failed(out)
             if hit:                               # cv 自己认出的：页清单直接取它
                 pages = {k: sorted(v) for k, v in hit.items()}
                 self.db(S.add_result, self.id, self.aid, "check", "decide_noop",
                         data={"stale_rulings": sum(len(v) for v in pages.values()), "stale_ruling_pages": pages,
-                              "force": bool(self.spec.get("force")), "source": "cv"})
+                              "stale_rulings_unjudged": unj, "force": bool(self.spec.get("force")), "source": "cv"})
                 self.ev("没有吃进新裁定（cv 报）：" + "；".join(f"{k} 页 {compress_pages(v)}" for k, v in pages.items())
-                        + " 判新鲜跳过，而本机有晚于这些页产物的定字裁定；重放要带 force（交单别用 --no-force）", level="warn")
+                        + " 判新鲜跳过，而本机有晚于这些页产物的定字裁定；重放要带 force（交单别用 --no-force）"
+                        + (f"；另有 {unj} 条判不了，需人看" if unj else ""), level="warn")
                 return
+            if unj:                               # 只有判不了的：不算空跑，也不能不报
+                self.db(S.add_result, self.id, self.aid, "check", "decide_noop",
+                        data={"stale_rulings": 0, "stale_rulings_unjudged": unj, "force": bool(self.spec.get("force")), "source": "cv"})
+                self.ev(f"有 {unj} 条晚于产物的定字裁定判不了是否吃进（格号对不上产物，重切或按 u 绑），需人看；不算空跑", level="warn")
+                return
+            if failed:
+                self.ev("cv 读裁定失败、本册跳过警告不可用，退回按「定字收尾全跳过＋中心库有新裁定」判", level="warn")
             steps = _decide_all_skipped(out)           # 旧 cv 没有这条警告：按「定字收尾全跳过＋中心库该册有新裁定」兜底
             if not steps:
                 return
@@ -2158,14 +2168,32 @@ _DECIDE_STEP_IDS = ("char_decide", "seed_admit", "context_decide", "cell_state",
 
 
 def _stale_rulings(out: str) -> dict[str, list[int]]:
-    """cv 的 `[stale_rulings] <步> pN` 警告行 → {步: [页…]}（页被判新鲜跳过、本机有晚于产物的裁定、产物里没吃进才报）。
-    正式接口是 cv 报告的 stale_rulings／stale_ruling_pages，但 pipeline 跑批不开 --json（会改收尾钩子），这里认同一关键字的日志行。"""
+    """cv 的 `[stale_rulings] <步> pN: … 条晚于这页产物的定字裁定没进产物` 警告行 → {步: [页…]}（页被判新鲜跳过、本机有晚于产物的裁定、
+    产物里没吃进才报）。只数「判出没吃进」的行；只有「另有 N 条…未判」的行不算（见 _stale_unjudged）。
+    正式接口是 cv 报告的 stale_rulings／stale_ruling_pages，但 pipeline 跑批不开 --json（会改收尾钩子），这里认同关键字的日志行。"""
     got: dict[str, list[int]] = {}
-    for sid, pg in _STALE_RULINGS.findall(out):
-        got.setdefault(sid, [])
-        if int(pg) not in got[sid]:
-            got[sid].append(int(pg))
+    for ln in out.splitlines():
+        m = _STALE_RULINGS.search(ln)
+        if m and "晚于这页产物" in ln:
+            got.setdefault(m.group(1), [])
+            if int(m.group(2)) not in got[m.group(1)]:
+                got[m.group(1)].append(int(m.group(2)))
     return got
+
+
+def _stale_unjudged(out: str) -> int:
+    """cv 警告行里「另有 N 条…未判」（格号对不上产物、判不了是否吃进的裁定）的条数合计。"""
+    n = 0
+    for ln in out.splitlines():
+        if "[stale_rulings]" in ln and "未判" in ln:
+            m = re.search(r"另有\s*(\d+)\s*条", ln)
+            n += int(m.group(1)) if m else 0
+    return n
+
+
+def _stale_read_failed(out: str) -> bool:
+    """cv 读裁定出错、本册警告不可用（`[stale_rulings] 读裁定失败，本册警告不可用`）。"""
+    return "[stale_rulings] 读裁定失败" in out
 
 
 def _decide_all_skipped(out: str) -> list[str]:

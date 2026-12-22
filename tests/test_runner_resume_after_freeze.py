@@ -59,7 +59,7 @@ def test_resume_when_still_queued(conn, monkeypatch):
 
 def test_no_resume_when_taken_elsewhere(conn, monkeypatch):
     job, att = _setup(conn, monkeypatch)
-    S.claim(conn, "cc-B-9")                  # 冻结期间别的执行方已经领走
+    S.claim(conn, "cc-B-9", only=job["id"])   # 冻结期间别的执行方已经领走（失联转了 1000，自领领不到，派单指名领）
     j = _job(conn, job, att)
     with pytest.raises(R.Cancelled):
         j.step("push", lambda: None)

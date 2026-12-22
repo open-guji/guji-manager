@@ -488,5 +488,14 @@ def test_ruling_triggers_force():
 def test_stale_rulings_marker_from_cv():
     from guji_manager.jobs.runner import _stale_rulings as f
     out = ("  ⚠ [stale_rulings] char_decide p12: 1 条晚于这页产物的定字裁定没进产物\n"
-           "  ⚠ [stale_rulings] char_decide p12: 重复\n  ⚠ [stale_rulings] cell_state p3: x\n[1/2] 50% char_decide p9: 完成 1s")
+           "  ⚠ [stale_rulings] char_decide p12: 1 条晚于这页产物的定字裁定没进产物\n  ⚠ [stale_rulings] cell_state p3: 2 条晚于这页产物的定字裁定没进产物\n[1/2] 50% char_decide p9: 完成 1s")
     assert f(out) == {"char_decide": [12], "cell_state": [3]} and f("") == {}
+
+
+def test_stale_rulings_unjudged_and_read_fail():
+    from guji_manager.jobs.runner import _stale_rulings as f, _stale_unjudged as u, _stale_read_failed as rf
+    hit = "  ⚠ [stale_rulings] char_decide p12: 1 条晚于这页产物的定字裁定没进产物；另有 2 条格号对不上、未判；跳过照旧，要吃进请 --force"
+    only_unj = "  ⚠ [stale_rulings] char_decide p7: 另有 3 条格号对不上产物、未判"
+    assert f(hit + "\n" + only_unj) == {"char_decide": [12]}               # 未判行不算空跑
+    assert u(hit + "\n" + only_unj) == 5
+    assert rf("  ⚠ [stale_rulings] 读裁定失败，本册警告不可用：RuntimeError") and not rf(hit)
