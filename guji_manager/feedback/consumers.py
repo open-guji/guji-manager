@@ -64,6 +64,8 @@ class ConsumeResult:
     superseded: int = 0        # glyphdb_admit：库里这一格已是更晚的人裁，旧票不再覆盖（非错误）
     withdrawn: int = 0         # glyphdb_admit：更晚的人裁判切坏／非字／破损，撤掉库里旧的人裁刻例
     borrowed_clash: int = 0    # glyphdb_admit／回库重放：格号与借来的别书刻例同号（如两书都有 01 册），不取图、不进库（GM2 11-28）
+    alt_cut: int = 0           # glyphdb_admit：临时闸（GM2 12-22）——备选切法的列，裁决不进字形库（照常落书文），计数
+    alt_cut_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键（清单）
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
@@ -73,6 +75,8 @@ class ConsumeResult:
     def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
+        if self.alt_cut_keys is None:
+            self.alt_cut_keys = []
         if self.frame_heavy_keys is None:
             self.frame_heavy_keys = []
         if self.details is None:
@@ -85,6 +89,7 @@ class ConsumeResult:
                 "updated": self.updated, "skipped": self.skipped, "no_lib": self.no_lib,
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
+                "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
@@ -623,6 +628,38 @@ def _frame_heavy(db, shape: str, img, on: bool) -> str | None:
     return lib_frame_heavy(img, [r for r in refs if r is not None])
 
 
+def stamp_alt_cols(sha) -> set[int] | None:
+    """页状态戳 `<切分sha>[@alt<列,…>]+<字块sha>` → 判字当时改用备选切法的列集；不是戳／没有 @alt 部分 → 空集；认不出 → None。"""
+    if not isinstance(sha, str) or not sha.strip():
+        return None
+    m = re.search(r"@alt([\d,]*)", sha)
+    if not m:
+        return set()
+    try:
+        return {int(x) for x in m.group(1).split(",") if x}
+    except ValueError:
+        return None
+
+
+def _alt_skip(e: Event, book: str, page: int, col: int, ckey: str, rkey: str) -> str | None:
+    """这一格要不要因备选切法跳过入库：要 → 原因串；不要 → None。主切法列（现在和判字当时都是主切法）逐位不变。"""
+    if not _alt_gate_on():
+        return None
+    now_alt = rkey != ckey
+    a = e.target.anchor
+    stamp_cols = stamp_alt_cols(a.get("page_sha") if isinstance(a, dict) else None)
+    if stamp_cols is None:                      # 没戳（旧裁定；cells_sha 步内无 @alt 后缀不算数）
+        return "无页状态戳、本列现用备选切法，还原不了当时的图" if now_alt else None
+    if (col in stamp_cols) != now_alt:
+        return f"判字当时第 {col} 列{'用备选' if col in stamp_cols else '用主切法'}、现在{'用备选' if now_alt else '用主切法'}，当时的图取不到"
+    return None
+
+
+def _alt_gate_on() -> bool:
+    """临时闸开关：默认开；GUJI_GLYPH_ALT_GATE=0 关（只给正式修法的只读干跑用）。"""
+    return os.environ.get("GUJI_GLYPH_ALT_GATE", "1") != "0"
+
+
 def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                   withdraws=(), ts_of=lambda _i: None, frame_on: bool | None = None) -> ConsumeResult:
     """`glyphdb_admit` 的逐条进库（拆出来只为外面能包一层 `_OCC_BOOKS`）。按人裁时间顺序处理，同一格以最后一票为准。"""
@@ -688,7 +725,17 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.skipped += 1
             continue
         from .._cv import resolve_patch_key
-        path = cache.get(book, "char_patch", resolve_patch_key(book, ckey))   # alt_cut 换列
+        rkey = resolve_patch_key(book, ckey)
+        skip = _alt_skip(e, book, int(pg), int(col), ckey, rkey)
+        if skip:
+            # 备选切法列取图（GM2 12-22，CV0）：用户判字时看的那份切法，不一定是现行产物这份，按现行键取图会错配
+            # （「第」的刻例图是「虚」）。裁决带页状态戳（anchor.page_sha，含 @alt 列）→ 判字当时这一列用的切法与现在一致才取图；
+            # 不一致、或没戳的旧裁定且这列现用备选 → 还原不了当时的图，不进字形库（书文照常落），计数列清单，不猜。
+            res.alt_cut += 1
+            res.no_lib += 1
+            res.alt_cut_keys.append(f"{e.target.key}（{skip}）")
+            continue
+        path = cache.get(book, "char_patch", rkey)   # alt_cut 换列
         db_id0 = db_id_for(db, e.target.key)
         if clash_blocks(db, db_id0):
             # 与借来的别书刻例同号（且 cv 不会摘掉借来那份）：库里那张图是别书的，不能拿来当本格，也不能撤／改它（见 borrowed_clash）
