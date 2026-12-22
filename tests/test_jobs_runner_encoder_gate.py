@@ -89,3 +89,22 @@ def test_job_env_carries_ctx_env(monkeypatch):
     me = SimpleNamespace(ws=None, prep_override=None, spec={"env": {"X": "1"}}, id=1, allow_no_events=False)
     e = R.Job.env(me)
     assert e["GUJI_CV_L2_STRICT"] == "1" and e["X"] == "1"
+
+
+def test_probe_says_no_shards(tmp_path):
+    _fake_cv(tmp_path, official_ok=False)
+    (tmp_path / "open_guji_cv" / "clustering" / "ctx_fill.py").write_text("def _local_dir():\n    return None\n")
+    assert "无分片" in _run(tmp_path)[1]
+
+
+def test_gate_fetches_shards_then_retries(monkeypatch, tmp_path):
+    monkeypatch.setattr(R, "_ctx_env", {})
+    monkeypatch.setattr(R, "VENV", tmp_path)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "guji").write_text("")
+    calls = []
+    outs = iter([(0, "FAIL boom | 无分片"), (0, "fetched"), (0, "OK_DIR /shards/siku")])
+    monkeypatch.setattr(R, "_run_bounded", lambda cmd, t, env=None: (calls.append(cmd), next(outs))[1])
+    msgs = []
+    assert R._encoder_gate("py", msgs.append, "tok") == "+dir"
+    assert calls[1][1:] == ["model", "fetch"] and R._ctx_env == {"GUJI_CTX_ENCODER_DIR": "/shards/siku"}

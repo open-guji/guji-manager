@@ -2521,6 +2521,8 @@ def _encoder_probe_src(name: str, rev: str, fix: bool) -> str:
         "  d = ctx_fill._local_dir()\n"
         " except Exception as x:\n"
         "  e += ' | 取分片失败 ' + type(x).__name__ + ': ' + ' '.join(str(x).split())[:80]\n"
+        " if not d and ' | 取分片失败' not in e:\n"
+        "  e += ' | 无分片'\n"
         " if d:\n"
         "  e2 = t(str(d))\n"
         "  if e2 is None:\n"
@@ -2541,6 +2543,15 @@ def _encoder_gate(py: str, say, tok: str | None) -> str:
         env["GUJI_CTX_ENCODER_DIR"] = os.environ["GUJI_CTX_ENCODER_DIR"]
     rc, out = _run_bounded([py, "-c", _encoder_probe_src(name, rev, True)], ML_INSTALL_TIMEOUT_S, env)
     last = (out.strip().splitlines() or [""])[-1]
+    if rc == 0 and last.startswith("FAIL ") and "无分片" in last:
+        # 本机没有 models/ctx_siku_v1 的 safetensors 分片（cc-C-16／cc-C-20 12-22 实测：第一版只会「取」不会「下」）：
+        # 按 cv 自带模型表补一次（不带 -w），再试
+        guji = VENV / "bin" / "guji"
+        if guji.exists():
+            rc2, out2 = _run_bounded([str(guji), "model", "fetch"], ML_INSTALL_TIMEOUT_S, env)
+            say(f"补 ctx_siku 分片 `guji model fetch`：rc {rc2} {out2[-120:]}")
+            rc, out = _run_bounded([py, "-c", _encoder_probe_src(name, rev, True)], ML_INSTALL_TIMEOUT_S, env)
+            last = (out.strip().splitlines() or [""])[-1]
     if rc == 0 and last in ("OK", "SKIP"):
         _ctx_env = {}
         return ""

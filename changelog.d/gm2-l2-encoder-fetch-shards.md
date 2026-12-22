@@ -1,0 +1,1 @@
+- PATCH（12-22，GM2）：文意 L2 编码器自检补一步：本机没有 `models/ctx_siku_v1` 的 safetensors 分片（`ctx_fill._local_dir()` 返回 None）时，先按 cv 模型表 `guji model fetch` 取回再试，避免官方 .bin 读不了时无分片可换（v0.8.64 实测 cc-C-16、cc-C-20 能力串 `!noload` 的原因）。
