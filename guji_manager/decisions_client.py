@@ -256,7 +256,24 @@ class DecisionsClient:
         return n
 
     def void(self, ws: str, *, ids: list[str] | None = None, book: str | None = None, keys: list[str] | None = None,
-             us: list[int] | None = None, batch: str | None = None, dry_run: bool = True) -> dict:
-        """撤决定（硬删，Worker v0.1.31，只认 main 令牌，每次最多 5000 行）。返回 ``{matched, deleted, ids}``。**缺省只演练**。"""
-        body = {"ws": ws, "ids": ids, "book": book, "keys": keys, "us": us, "batch": batch, "dry_run": dry_run}
+             us: list[int] | None = None, batch: str | None = None, dry_run: bool = True,
+             by: str | None = None, reason: str | None = None) -> dict:
+        """撤决定（硬删，Worker v0.1.31，只认 main 令牌，每次最多 5000 行）。返回 ``{matched, deleted, ids}``。**缺省只演练**。
+
+        ``by``／``reason`` 随请求送去，记进 Worker 的撤销留档 decision_void_log（Worker ≥ 留档版起，删前先留整行，
+        可 ``void_log``／``restore`` 查与恢复）。真删（dry_run=False）时强烈建议都给：谁撤的、为什么。"""
+        body = {"ws": ws, "ids": ids, "book": book, "keys": keys, "us": us, "batch": batch, "dry_run": dry_run, "by": by, "reason": reason}
         return self._call("POST", "/v1/decision/void", body={k: v for k, v in body.items() if v is not None}, retry=False)
+
+    def void_log(self, ws: str, *, id: str | None = None, void_batch: str | None = None, book: str | None = None,
+                 u: int | None = None, include_restored: bool = False, limit: int | None = None) -> dict:
+        """查撤销留档（只读，main 令牌）：``{count, rows:[{id, row, void_by, reason, void_batch, at, restored_at}]}``。"""
+        q = {"ws": ws, "id": id, "void_batch": void_batch, "book": book, "u": u, "limit": limit,
+             "include_restored": "1" if include_restored else None}
+        return self._call("GET", "/v1/decision/void-log", query=q)
+
+    def restore(self, ws: str, *, ids: list[str] | None = None, void_batch: str | None = None, dry_run: bool = True) -> dict:
+        """把撤销留档里的行放回 text_decision（main 令牌）：``{matched, restored, skipped_existing, ids}``。**缺省只演练**。
+        放回的是原样有效的决定（含当时的 level／confirmed），要不要恢复由调用方判断。"""
+        body = {"ws": ws, "ids": ids, "void_batch": void_batch, "dry_run": dry_run}
+        return self._call("POST", "/v1/decision/restore", body={k: v for k, v in body.items() if v is not None}, retry=False)
