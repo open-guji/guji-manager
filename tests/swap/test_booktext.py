@@ -551,8 +551,17 @@ def test_u_handoff_blocks_whole_pages_missing(monkeypatch):
     new2 = {"u_max": 10, "pages": old["pages"][:8]}
     why, gone = bt.u_handoff(old, new2)
     assert why and "2 页正文没有真字" in why and gone == []
+    # 缺 1–2 页：现行页上只有占位格（没有真字）也拦（12-22 总管令：旧页有格、新包 0 格就拦）
+    old_ph = {"u_max": 3, "pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "一", "u": 1}]}]},
+                                    {"page": 2, "columns": [{"col": 1, "cells": [{"a": "2:1:1", "c": "□", "u": 2}]}]}]}
+    new_ph = {"u_max": 3, "pages": [old_ph["pages"][0], {"page": 2, "columns": []}]}
+    monkeypatch.delenv("GUJI_SWAP_PAGE_WAIVE", raising=False)
+    why, gone = bt.u_handoff(old_ph, json.loads(json.dumps(new_ph)))
+    assert why and "新包整页 0 格" in why and gone == []
     # 写明理由的单独放行口：放行后回到旧口径（缺 1–2 页只提示、补记 gone；≥3 页另按 GUJI_ALLOW_PAGE_DROP）
     monkeypatch.setenv("GUJI_SWAP_PAGE_WAIVE", "表格页整页删，已看图")
+    why, gone = bt.u_handoff(old_ph, json.loads(json.dumps(new_ph)))
+    assert why is None and gone == [2]
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new2)))
     assert why is None and gone == [9, 10]
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
