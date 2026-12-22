@@ -272,3 +272,18 @@ def test_majority_event_without_context_refused_and_with_context_passes():
     row["ctx"] = {"left": "暴者言", "right": "困久得申"}
     ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True)
     assert check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) is None
+
+
+# 12-22 脉经备选列：放行字不是整理本字、候选里又没有整理本字＝候选取错（悸→季、羊→年）
+@pytest.mark.parametrize("cell,ch,ref,cand", [("5:55:9:7", "季", "悸", "季李乖"), ("6:38:10:17", "年", "羊", "年牢革罕皁")])
+def test_ref_missing_from_candidates_refused(cell, ch, ref, cand):
+    e = ev(cell, ch, machine=ch, ref=ref, cand=cand)
+    assert "整理本字" in (check_event(e, norm=CharNorm({}), exempt=NO_EXEMPT) or "")
+
+
+def test_ref_check_not_triggered_when_ref_in_cand_equal_or_placeholder():
+    n = CharNorm({})
+    assert check_event(ev("a:1:1:1", "季", machine="季", ref="悸", cand="季悸李"), norm=n, exempt=NO_EXEMPT) is None   # 整理本字在候选
+    assert check_event(ev("a:1:1:2", "悸", machine="季", ref="悸", cand="季李乖"), norm=n, exempt=NO_EXEMPT) is None   # 放行字＝整理本字
+    assert check_event(ev("a:1:1:3", "那", machine="那", ref="〓", cand="那郍挪"), norm=n, exempt=NO_EXEMPT) is None    # 〓 占位不算
+    assert check_event(ev("a:1:1:4", "熱", machine="熱", ref="热", cand="熱熟"), norm=n, exempt=NO_EXEMPT) is None      # 繁简折叠

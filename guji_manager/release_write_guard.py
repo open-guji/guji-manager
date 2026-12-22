@@ -24,6 +24,12 @@ class BatchInconsistent(RuntimeError):
     """同批里字／格／u 串了：整批不写。"""
 
 
+def _placeholder(ch: str) -> bool:
+    """整理本占位：〓□▣、私用码（U+E000–F8FF、15／16 平面）不是真字。"""
+    o = ord(ch)
+    return ch in "〓□▣" or 0xE000 <= o <= 0xF8FF or o >= 0xF0000
+
+
 def _payload(e) -> dict:
     return getattr(e, "payload", None) or {}
 
@@ -79,6 +85,14 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
               or fold_trad_simp(wrote) in {fold_trad_simp(f) for f in fields})      # 只这一项折叠繁简：机器首选简体、AI 录正字（单→單）不算候选外
         if not ok:
             return f"放行字「{wrote}」不在本格候选内（{''.join(sorted(fields))}），疑写串"
+    # ①' 整理本字不在候选里、放行字又不等于整理本字：候选很可能取错了（脉经 5:55:9:7 放季、整理本悸；6:38:10:17 放年、整理本羊，
+    #    12-22 备选列邻字读错位后三路盲读才发现）。1,714 行已写放行里只有整理本是〓占位的 7 行命中，占位／私用码不算整理本字 → 0 误拦。
+    ref = p.get("ref") or ""
+    cand = p.get("cand") or ""
+    if ref and cand and len(ref) == 1 and wrote != ref and not _placeholder(ref):
+        from .charnorm import fold_trad_simp
+        if ref not in cand and fold_trad_simp(ref) not in {fold_trad_simp(c) for c in cand} and canon_release(ref, norm, level="ai", exempt=lambda a_, b_: False) not in cand:
+            return f"整理本字「{ref}」不在候选「{cand[:10]}…」里，放行字「{wrote}」又不是整理本字：候选可能取错，须重判"
     # ② u 与格号
     if u_of is not None:
         k = _key(e)
