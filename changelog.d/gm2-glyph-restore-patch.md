@@ -1,0 +1,1 @@
+- 新增 `guji_manager.ops.glyph_restore_patch`：按清单把殿本刻例图从钉住的字形库快照（如 g24）恢复回库，默认只干跑出计划；真写要 `--apply --confirm <清单sha前12位>`，记 restore_log.jsonl。
