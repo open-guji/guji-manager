@@ -336,7 +336,8 @@ def carve_pairs_env(book: str | None = None, vol=None) -> dict[str, set[str]]:
 
     1. 书层配置 ``seed_admit.ref_carved_pairs``（数据目录 ``config/book_defaults.yaml``＋册 yaml，``book_pairs.load``；单一真源，GM3 12-11）；
     2. 环境变量 ``GUJI_CARVE_PAIRS``（冒号分隔多张 TSV）；
-    3. 读不到书配置时，``tools/dianjiao/carve_pairs/<书名>.tsv`` 当缺省（书名按 ``WENYI_BOOK_NAMES`` 或原样）。
+    3. 给了书名（``book``）时，``tools/dianjiao/carve_pairs/<书名>.tsv`` 也并进来（书名按 ``WENYI_BOOK_NAMES`` 或原样；GM2 12-22，
+       GM3 同意：此前书层配置一读到、TSV 就被忽略，全唐文书层刻形表为空而 TSV 有 41 行，刻形守卫实际没生效）。不给书名（``carve_pairs_env()``）不读 TSV，同旧。
     不再「没设环境变量＝刻形守卫默认关」。读失败按空表并出声。"""
     import os
     from . import book_pairs as BP
@@ -346,7 +347,7 @@ def carve_pairs_env(book: str | None = None, vol=None) -> dict[str, set[str]]:
         m.setdefault(a, set()).update(bs)
     name = (WENYI_BOOK_NAMES.get(book or "") or book) if book else None
     tsv_env = os.environ.get("GUJI_CARVE_PAIRS")
-    if not tsv_env and not (name and not bl.found):
+    if not tsv_env and not name:
         return m
     f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "carve_pairs.py"
     try:

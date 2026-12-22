@@ -1,0 +1,1 @@
+- 修：`carve_pairs_env(book=…)` 给了书名时，书层刻形字对与 `tools/dianjiao/carve_pairs/<书名>.tsv` 取并集（此前书层配置一读到，TSV 就被忽略，全唐文刻形守卫实际没生效）。不给书名不读 TSV。
