@@ -55,6 +55,24 @@ def _sha_str(sha) -> str | None:
     return sha if isinstance(sha, str) and sha else None
 
 
+def _anchor_sha(anchor) -> str | None:
+    """人裁锚的页状态戳：先 `page_sha`（串，含 `@alt` 备选状态，cv f7b684a9），再 `cells_sha` 是串的；对象形 `{row_segment: …}` 不核。"""
+    a = anchor or {}
+    return _sha_str(a.get("page_sha")) or _sha_str(a.get("cells_sha"))
+
+
+class UidMissingMany(Exception):
+    """一批里有多格盖不出 u：逐格收集后一起报（不只报第一格）。继承 UidMissing 的调用方照常 except。"""
+
+
+def _missing_cls():
+    from .cell_ref import UidMissing
+
+    class _UM(UidMissing, UidMissingMany):
+        pass
+    return _UM
+
+
 def u_of(cid: str, ref: Callable[..., object] | None = None, cells_sha=None) -> int | None:
     """完整格号 → u；册没账（`cell_ref` 恒等）或不是完整格号 → None。有账缺格照抛。
     ``cells_sha`` 给了：只认账里同页同 sha 的行，对不上抛 ``UidMissing``（不借同号格）。"""
@@ -137,39 +155,118 @@ def current_cell(p: dict) -> str | None:
         return None
 
 
-def stamp_rulings(evs: list, ref: Callable[[str], object] | None = None) -> int:
-    """裁定事件盖 `payload.u`（只盖 `payload.cell` 是完整格号的）。→ 盖了几条。已有 u 的不动。"""
+def stamp_rulings(evs: list, ref: Callable[[str], object] | None = None, *, drop_missing: list | None = None,
+                  stats: dict | None = None) -> int:
+    """裁定事件盖 `payload.u`（只盖 `payload.cell` 是完整格号的）。→ 盖了几条。已有 u 的不动。
+
+    盖不出 u（账里没这一格／同页同 cells_sha 的行里没有）：逐格收集，循环完一起抛 `UidMissing`（含全部格号）；
+    给了 `drop_missing`（list）就改为把这些事件放进去、不抛（调用方自己决定丢掉，显式选项）。
+    `stats["no_sha"]`＋1＝没带 cells_sha、按现行行盖的条数（只计数提示，不拦）。"""
+    from .cell_ref import UidMissing
     ref = ref or _cell_ref()
     n = 0
+    bad: list = []
     for e in evs:
         if not hasattr(e, "payload"):
             continue
         p = e.payload if e.payload is not None else {}
         if "u" in p:
             continue
-        u = u_of(p.get("cell"), ref, _sha_str(p.get("cells_sha")))
+        sha = _sha_str(p.get("cells_sha"))
+        if not sha and stats is not None and is_full_cell(p.get("cell")):
+            stats["no_sha"] = stats.get("no_sha", 0) + 1
+        try:
+            u = u_of(p.get("cell"), ref, sha)
+        except UidMissing as ex:
+            bad.append((e, p.get("cell"), str(ex)))
+            continue
         if u is not None:
             p["u"] = u
             e.payload = p
             n += 1
+    _report_missing(bad, drop_missing)
     return n
 
 
-def stamp_human(evs: list, ref: Callable[[str], object] | None = None) -> int:
-    """`unit=cell` 的人裁事件盖 `target.anchor["u"]`。→ 盖了几条。已有的不动。"""
+def _report_missing(bad: list, drop_missing: list | None) -> None:
+    if not bad:
+        return
+    if drop_missing is not None:
+        drop_missing.extend(e for e, _, _ in bad)
+        return
+    cells = [c for _, c, _ in bad]
+    raise _missing_cls()(f"{len(bad)} 格盖不出 u：{'、'.join(map(str, cells[:30]))}{' …' if len(cells) > 30 else ''}。"
+                         f"首条：{bad[0][2]}（要逐格丢掉这几条而不是整批拒：stamp_strict(evs, drop_missing=True)）")
+
+
+def stamp_human(evs: list, ref: Callable[[str], object] | None = None, *, drop_missing: list | None = None,
+                stats: dict | None = None) -> int:
+    """`unit=cell` 的人裁事件盖 `target.anchor["u"]`。→ 盖了几条。已有的不动。
+    页状态戳先读 `anchor.page_sha`，再读串形 `anchor.cells_sha`；盖不出 u 的逐格收集一起报（同 `stamp_rulings`）。"""
+    from .cell_ref import UidMissing
     from .u_exclude import why_excluded
     ref = ref or _cell_ref()
     n = 0
+    bad: list = []
     for e in evs:
         t = getattr(e, "target", None)
         if t is None or t.unit != "cell" or "u" in (t.anchor or {}):
             continue
         if why_excluded(e):                    # u 回填排除名单（u_exclude）：不盖，require_u 会点名拒写
             continue
-        u = u_of(t.key, ref, _sha_str((t.anchor or {}).get("cells_sha")))
+        sha = _anchor_sha(t.anchor)
+        if not sha and stats is not None and is_full_cell(t.key):
+            stats["no_sha"] = stats.get("no_sha", 0) + 1
+        try:
+            u = u_of(t.key, ref, sha)
+        except UidMissing as ex:
+            bad.append((e, t.key, str(ex)))
+            continue
         if u is not None:
             t.anchor = {**(t.anchor or {}), "u": u}
             n += 1
+    _report_missing(bad, drop_missing)
+    return n
+
+
+def stamp_page_sha(evs: list, store=None) -> int:
+    """写事件时带本页产物戳（CV4 12-22）：`ctx_ruling` 补 `payload.cells_sha`，`unit=cell` 的人裁／confirm 补 `target.anchor.page_sha`，
+    值＝`page_cells_sha(册, 页, ProductStore)`（含 `@alt` 备选状态）。已有的不动；取不到产物就不补（行为同旧，不拦）。→ 补了几条。"""
+    from .uid.source import page_cells_sha
+    if store is None:
+        try:
+            from ._cv import ProductStore
+            store = ProductStore()
+        except Exception:  # noqa: BLE001 —— 没有产物库就不补
+            return 0
+    memo: dict = {}
+    n = 0
+
+    def sha_of(cid):
+        if not is_full_cell(cid):
+            return None
+        book, page = cid.split(":")[0], int(cid.split(":")[1])
+        if (book, page) not in memo:
+            try:
+                memo[(book, page)] = page_cells_sha(book, page, store)
+            except Exception:  # noqa: BLE001
+                memo[(book, page)] = None
+        return memo[(book, page)]
+
+    for e in evs:
+        p = getattr(e, "payload", None)
+        t = getattr(e, "target", None)
+        if getattr(e, "kind", None) == "ctx_ruling" and p is not None:
+            if not _sha_str(p.get("cells_sha")):
+                sh = sha_of(p.get("cell"))
+                if sh:
+                    p["cells_sha"] = sh
+                    n += 1
+        elif t is not None and t.unit == "cell" and getattr(e, "kind", None) not in U_EXEMPT_KINDS and not _anchor_sha(t.anchor):
+            sh = sha_of(t.key)
+            if sh:
+                t.anchor = {**(t.anchor or {}), "page_sha": sh}
+                n += 1
     return n
 
 
@@ -306,19 +403,53 @@ def no_u_message(new: list[str], found: dict) -> str:
             f"（按身份账给同一份切分上的行就地补 u，补不上的列出来）后再推；确要照推设 {NO_U_ENV}=1")
 
 
-def stamp_strict(evs: list) -> list:
-    """盖 u 并核（同 append 前的守卫）：给不经 manager 的 `EventLog`／`RulingLog` 子类、直接交 cv 写的路径用。"""
-    return _stamp_all(evs)
+def stamp_strict(evs: list, *, with_sha: bool = False, drop_missing: bool = False, store=None) -> list:
+    """盖 u 并核（同 append 前的守卫）：给不经 manager 的 `EventLog`／`RulingLog` 子类、直接交 cv 写的路径用。
+
+    ``with_sha``：先给事件补本页产物戳（`stamp_page_sha`），盖 u 时就核「同页同 sha 的行」，不借同号主格的 u
+    （near-wenyi／wenyi-batch／ctx_ruling／decision_ai_gap 这类从 pack 里读字写事件的路径用）。
+    ``drop_missing``：盖不出 u 的事件逐条从 ``evs`` 里丢掉（就地改，并打印丢了哪几格），不整批拒；缺省整批拒、一次报全所有格。"""
+    if with_sha:
+        stamp_page_sha(evs, store)
+    return _stamp_all(evs, drop_missing=drop_missing, in_place=evs if drop_missing else None)
 
 
-def _stamp_all(evs: list) -> list:
+def _stamp_all(evs: list, *, drop_missing: bool = False, in_place: list | None = None) -> list:
     evs = list(evs)
     ref = _cell_ref()
-    stamp_rulings([e for e in evs if getattr(e, "kind", None) == "ctx_ruling"], ref)
-    stamp_human([e for e in evs if getattr(e, "kind", None) not in ("ctx_ruling", *U_EXEMPT_KINDS)], ref)
+    dropped: list | None = [] if drop_missing else None
+    stats: dict = {}
+    stamp_rulings([e for e in evs if getattr(e, "kind", None) == "ctx_ruling"], ref, drop_missing=dropped, stats=stats)
+    stamp_human([e for e in evs if getattr(e, "kind", None) not in ("ctx_ruling", *U_EXEMPT_KINDS)], ref,
+                drop_missing=dropped, stats=stats)
+    if dropped:
+        import sys
+        ids = {id(e) for e in dropped}
+        print(f"丢掉 {len(dropped)} 条盖不出 u 的事件（drop_missing）：" + "、".join(
+            str((getattr(e, 'payload', None) or {}).get('cell') or getattr(getattr(e, 'target', None), 'key', '?')) for e in dropped[:20]),
+            file=sys.stderr)
+        evs = [e for e in evs if id(e) not in ids]
+        if in_place is not None:
+            in_place[:] = evs
+    if stats.get("no_sha"):
+        _hint_no_sha(stats["no_sha"])
     require_u(evs)
     stamp_ai_bbox(evs)
     return evs
+
+
+_HINTED = False
+
+
+def _hint_no_sha(n: int) -> None:
+    """没带页状态戳的写入只计数提示一次（不追溯、不拦）：这些按现行账行盖 u，没入账的备选包会借同号主格的 u。"""
+    global _HINTED
+    if _HINTED:
+        return
+    _HINTED = True
+    import sys
+    print(f"提示：{n} 条事件没带 cells_sha／page_sha，按现行账行盖 u（没入账的备选切法包会借同号主格的 u）；"
+          "写事件的路径请带本页产物戳（stamp_strict(evs, with_sha=True)）", file=sys.stderr)
 
 
 def _guarded(base):
