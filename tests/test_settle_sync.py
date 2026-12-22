@@ -310,3 +310,25 @@ def test_group_votes_same_t_all_kept_and_via_copied():
     # 同条目新旧两张：新的盖旧的（同组 t 相同不影响）
     two = [{"value": {"item": "pi_a", "ts": 1, "voter": "member:KP00ABC1", "char": "甲"}}, {"value": {"item": "pi_a", "ts": 2, "voter": "member:KP00ABC1", "char": "乙"}}]
     assert LW.latest_votes(two)[0]["char"] == "乙"
+
+
+def _jz(i, u, cell, ch, ref="", mach="", doc_extra=None):
+    d = {"ref": {"c": ref}, "lib_top": [{"c": mach}]}
+    return {"id": i, "u": u, "cell": cell, "state": "open", "at": "2026-11-20T00:00:00Z", "_vol": "003", "doc": d}
+
+
+def _jev(i, u, key, ch, lv="ai"):
+    return {"id": i, "u": u, "key": key, "ts": "2026-12-20T00:00:00Z", "lv": lv, "shape": ch}
+
+
+def test_jiazhu_ai_gate_b_closes_mixed_group_and_non_b_keep_open():
+    # 夹注格 AI 级事件：字＝整理本字（B 档）且非混用字组 → 结案
+    ok = S.plan([_jz("a", 1, "9:1:2a", "傳", ref="傳", mach="傳")], [_jev("e1", 1, "3:9:1:2a", "傳")])
+    assert [o["item"]["id"] for o in ok] == ["a"]
+    # 混用字组（曰）即使＝整理本字也留人审
+    assert S.plan([_jz("b", 2, "9:1:3a", "曰", ref="曰", mach="曰")], [_jev("e2", 2, "3:9:1:3a", "曰")]) == []
+    # 不在 B 档（AI 字既非机器首选也非整理本字）留人审
+    assert S.plan([_jz("c", 3, "9:1:4b", "冠", ref="寇", mach="寇")], [_jev("e3", 3, "3:9:1:4b", "冠")]) == []
+    # 人裁照常结案；正文格（无 a/b）不受影响
+    assert len(S.plan([_jz("d", 4, "9:1:5a", "曰", ref="日")], [_jev("e4", 4, "3:9:1:5a", "曰", lv="human")])) == 1
+    assert len(S.plan([_jz("e", 5, "9:1:6", "曰", ref="日")], [_jev("e5", 5, "3:9:1:6", "曰")])) == 1

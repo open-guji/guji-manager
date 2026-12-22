@@ -136,6 +136,30 @@ def book_text_reader(book_text_root: str | Path):
     return text_of
 
 
+def jiazhu_ai_gate_block(it: dict, ev: dict) -> str | None:
+    """夹注半格的 AI 级事件要过放行闸才算结案（GM2 12-22，用户 GUJI-817「与正文同一标准」）：
+    AI 字等于机器首选或整理本字（release_tier=B）才放；不在 B 档、或字属混用字组（己已巳、日曰、千干…，纯文意判）一律留人审。
+    返回不结案原因，放行（或不是 AI 级夹注格事件）返回 None。机器首选取卡上 lib_top 首位、整理本字取卡上 ref；缺依据按不放。
+    不依赖暂停开关：开关关掉后这条规则仍把关（暂停期间 AI 事件根本不进来）。"""
+    from ..ai_hold import is_jiazhu_key
+    if ev.get("lv") != "ai" or not is_jiazhu_key(ev.get("key")):
+        return None
+    from .. import collect as C
+    ch = str(ev.get("shape") or "")
+    doc = it.get("doc") or {}
+    lt = doc.get("lib_top") or []
+    mach = (lt[0].get("c") if lt and isinstance(lt[0], dict) else (lt[0] if lt else "")) or ""
+    rf = doc.get("ref")
+    ref = (rf.get("c") if isinstance(rf, dict) else rf) or ""
+    if not ch:
+        return "无字"
+    pairs = C.context_pairs()
+    if ch in pairs:
+        return "夹注格混用字组（%s）留人审" % ch
+    tier = C.release_tier(ch, mach, ref, pairs, None, C.near_group_mates())
+    return None if tier == "B" else f"夹注格 AI 字不在放行 B 档（{tier}）"
+
+
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
          aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None) -> list[dict]:
     """要标 resolved 的条目。
@@ -158,6 +182,11 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             continue
         vol = it.get("_vol") or it.get("vol") or ""
         hits = [e for e in by_u.get(int(it["u"]), []) if key_is_cell(e.get("key"), vol, it["cell"], aliases)]
+        if hits:
+            ok = [e for e in hits if not jiazhu_ai_gate_block(it, e)]
+            if len(ok) < len(hits) and stats is not None:
+                stats["jiazhu_gate_kept"] = stats.get("jiazhu_gate_kept", 0) + (0 if ok else 1)
+            hits = ok
         if not hits:
             continue
         ev = max(hits, key=_ev_rank)
@@ -232,7 +261,7 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                     # 夹注格（a/b）AI 放行暂停期间不算落定、不关卡（GM2 12-22，WYG：后汉书 123 张被 AI 文意放行误关）；
                     # 开关与 land-web 落字共用 ai_hold.jiazhu_ai_paused()；人裁／读者票（plevel=human）照常
                     continue
-                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, **({"shape": rest[0]} if rest and rest[0] else {}),
+                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, **({"shape": rest[0]} if rest and rest[0] else {}),
                             **({"voter": str(vby).split(":", 1)[-1]} if vby else {})})
     _stamp_voted(conn, ws, out)
     return out
