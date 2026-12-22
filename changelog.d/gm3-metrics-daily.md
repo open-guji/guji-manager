@@ -1,2 +1,3 @@
 - PATCH（12-22，GM3）：`gm3_metrics_nightly` 拉书层配置改进程内调 `cli_db.only_workspace`，不再起 `guji` 子进程（systemd 环境 PATH 里没有 guji，12-22 10:30Z 首次定时因此全书失败）。
 - PATCH（12-22，GM3）：`gm3_metrics` 不再出 `BENCH.*`（bench 陈旧由 CV0 一处推）；只留 `GM3A.READ3A_GATE_AGE_D`（scada 门禁 read-3a* 类年龄）。
+- PATCH（12-22，GM3）：release_bench 进 CI：新增 `tests/test_release_bench_gate.py` 与 `tools/dianjiao/release_bench/baseline.json`（v1213 放 69 错 5）；放错数比基线多就红，放行数少一成以上也红。登记表已写。
