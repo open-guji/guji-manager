@@ -360,7 +360,8 @@ def registry_variant_pairs(path=None) -> frozenset:
     return frozenset(frozenset(p) for cs in chars for p in itertools.combinations(cs, 2))
 
 
-def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset()) -> str | None:
+def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
+                machine: str | None = None, ref: str | None = None, pure: dict | None = None) -> str | None:
     """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
     返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
     diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
@@ -374,6 +375,10 @@ def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, var
     vh = sorted(x for x in others if x and x != ch and frozenset((ch, x)) in variants)
     if vh:
         return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图"
+    # 机器首选与整理本一致、文意却读成另一字（GM3 12-22，release_bench：殿本 95:74:2:5、92:48:9:6 大太，二者都是太、文意读大，用户点选太）：
+    # 文意与刻形几乎总一致，二者一致而文意不同是最可疑的信号 → 留人看图。纯文意混用字组（己已巳等，``pure``＝context_pairs）不适用。
+    if machine and ref and machine == ref and ch != machine and ch not in (pure or {}).get(machine, ()):
+        return f"机器首选与整理本一致（都是「{machine}」），文意读成「{ch}」，须看图"
     return None
 
 
@@ -440,7 +445,9 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             if not any(others - {None, ""}) and (carve_of(r["book"]).get(ch) or any(ch in p and len(p) == 2 for p in variants)):
                 skipped.append((r, "行里缺 cand／machine／ref，刻形字对／异体形核不了（只核了看图读法），不放"))
                 continue
-            why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants)
+            from ..collect import context_pairs
+            why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants,
+                              machine=r.get("machine"), ref=r.get("ref"), pure=context_pairs(carve_book or r["book"]))
             if why:
                 skipped.append((r, why))
                 continue

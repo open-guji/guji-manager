@@ -295,15 +295,18 @@ def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) ->
     只把 same／maj 压成 False，原因记在 `hold`（备注读它）。"""
     from .feedback.majority import hold_reason, registry_variant_pairs
     variants = registry_variant_pairs()
+    from .collect import context_pairs
+    pure_of: dict = {}
     stat: collections.Counter = collections.Counter()
     for r in rows:
         if not (r["same"] or r.get("maj")):
             continue
         ch = r.get("major") if r.get("maj") else r["ai"]
         others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
-        why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of, variants)
+        why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of, variants, machine=r.get("machine"), ref=r.get("ref"),
+                          pure=pure_of.setdefault(r["vol"], context_pairs(None)))
         if why:
-            stat["已有看图读法与文意相反，不放" if why.startswith("已有看图") else ("异体形不同须看图，不放" if "互为异体" in why else "刻形字对，不放")] += 1
+            stat["机器首选与整理本一致而文意相反，不放" if "机器首选与整理本一致" in why else "已有看图读法与文意相反，不放" if why.startswith("已有看图") else ("异体形不同须看图，不放" if "互为异体" in why else "刻形字对，不放")] += 1
             r["same"] = r["maj"] = False
             r["hold"] = why
     return stat

@@ -228,3 +228,17 @@ def test_plan_skips_image_only_pairs():
     assert [r["u"] for r, _, _ in ok] == [3] and all("须看图" in w for _, w in sk)
     from guji_manager import near_wenyi as N
     assert N.IMAGE_ONLY_PAIRS is M.IMAGE_ONLY_PAIRS
+
+
+def test_hold_reason_machine_ref_agree_but_meaning_differs():
+    """release_bench 殿本 95:74:2:5、92:48:9:6：机器首选与整理本都是太，文意读大 → 留人看图（GM3 12-22）。"""
+    nocarve = lambda v: {}
+    w = M.hold_reason("95:74:2:5", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="太", pure={})
+    assert w and "机器首选与整理本一致" in w
+    # 机器与整理本不一致、或放的就是它们的字：不拦
+    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="大", pure={}) is None
+    assert M.hold_reason("c", "95", "太", {"大", "太"}, {}, nocarve, frozenset(), machine="太", ref="太", pure={}) is None
+    # 纯文意混用字组（己已巳）：不适用
+    assert M.hold_reason("c", "95", "已", {"己", "已"}, {}, nocarve, frozenset(), machine="己", ref="己", pure={"己": {"已", "巳"}}) is None
+    # 旧调用方不给 machine/ref：行为不变
+    assert M.hold_reason("c", "95", "大", {"大", "太"}, {}, nocarve, frozenset()) is None
