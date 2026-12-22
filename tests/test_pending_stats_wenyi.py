@@ -47,9 +47,9 @@ def test_analyse_marks_wenyi(monkeypatch):
 
 def test_load_majority_dedup_by_u():
     con = sqlite3.connect(":memory:")
-    con.execute("create table text_decision (id, ws, unit, kind, u, cell_key, extra)")
-    ev = lambda i, u, key, rel="majority", g="jys", ws="w": con.execute(
-        "insert into text_decision values (?,?,?,?,?,?,?)", (i, ws, "cell", "ok", u, key, json.dumps({"release": rel, "group": g})))
+    con.execute("create table text_decision (id, ws, unit, kind, u, cell_key, extra, level)")
+    ev = lambda i, u, key, rel="majority", g="jys", ws="w", lv="ai": con.execute(
+        "insert into text_decision values (?,?,?,?,?,?,?,?)", (i, ws, "cell", "ok", u, key, json.dumps({"release": rel, "group": g}), lv))
     ev("a", 1, "01:2:3:4")
     ev("b", 1, "01:2:3:4")                 # 同 u 重复
     ev("c", 2, "02:1:1:1", g="ry")
@@ -57,6 +57,7 @@ def test_load_majority_dedup_by_u():
     ev("e", 3, "02:1:1:3", rel="high")     # 不是多数票
     ev("f", 4, "02:1:1:4", ws="x")         # 别的工作区
     ev("g", 5, "03:1:1:1")
+    ev("h", 6, "01:9:9:9", lv="human")     # 多数票只在 AI 级（12-22 起按 level=ai 走索引；汉书 994／全唐文 198 行全是 ai）
     out = ps.load_majority("w", {1, 2}, conn=con)
     assert out == {"001": {"jys": 1}, "002": {"ry": 1, "jys": 1}}
 

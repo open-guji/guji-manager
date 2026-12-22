@@ -167,3 +167,18 @@ def test_merge_suspects(tmp_path):
     assert ls["MERGE_SUSPECT_STRONG"]["detail"]["cells"] == ["1:1:6@2.0"] and ls["MERGE_SUSPECT_STRONG"]["detail"]["status"] == "UNCERTAIN"
     miss = CH.scan_vol(tmp_path / "nope")
     assert miss["metrics"]["MERGE_SUSPECT_STRONG"] is None
+
+
+def test_layout_cuts_stale(tmp_path):
+    def col(k, n, flag):
+        c = _col(k, n)
+        c["flags"] = [flag] if flag else []
+        return c
+    old = _vol(tmp_path, "old", [(1, [col(1, 23, "layout_cuts：格线按表"), col(2, 23, "layout_cuts：格线按表"), col(3, 20, None)], 120.0)])
+    new = _vol(tmp_path, "new", [(1, [col(1, 22, "layout_cuts_stale：表的格线与列图高或格号对不上，没套"), col(2, 23, "layout_cuts：格线按表"), col(3, 20, None)], 120.0)])
+    m = CH.scan_vol(new)["metrics"]
+    assert (m["LAYOUT_CUTS_STALE_COLS"], m["LAYOUT_CUTS_STALE_PAGES"], m["LAYOUT_CUTS_APPLIED_COLS"]) == (1, 1, 1)
+    assert CH.scan_vol(old)["metrics"]["LAYOUT_CUTS_STALE_COLS"] == 0
+    f = CH.flip_vol(old, new)
+    assert f["summary"]["layout_stale_cols"] == 1 and f["summary"]["layout_stale_short_cols"] == 1
+    assert f["rows"][0]["tier"] == "A" and "LAYOUT_STALE 23->22" in f["rows"][0]["tags"]

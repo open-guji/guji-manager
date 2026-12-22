@@ -2025,7 +2025,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             title = (f"{book}：收单 {rev} 人裁定字 {len(plan['apply']) - n_ai_apply} 格"
                      + (f"＋AI 裁定 {n_ai_apply} 格" if n_ai_apply else "") + "直接落文本（patch）")
             r = do_book(wt, ws, book, text_id, exp, note=note, push=not (a.no_push or a.dry_run), pending={}, out_dir=out / "book-text",
-                        merge=False, title=title, store_lineage=False,
+                        merge=False, title=title, store_lineage=False, source="collect",
                         detail=[f"人裁定字 {len(plan['apply'])} 格：" + "、".join(f"{x[0]} {x[1] or '□'}→{x[2]}" for x in plan["apply"][:40])
                                 + ("…" if len(plan["apply"]) > 40 else ""),
                                 f"来源：{'、'.join(srcs)}；已一致 {len(plan['already'])} 格，格框对不上等重放 {len(plan['layout'])} 格"])

@@ -41,8 +41,39 @@ def _db(op: str, book: str, ws: str, env: dict) -> tuple[bool, str]:
     return r.returncode == 0, (r.stderr or r.stdout).strip()[-300:]
 
 
+def _u_of(x) -> int | None:
+    if isinstance(x, dict):
+        x = x.get("u")
+    elif isinstance(x, (list, tuple)):
+        x = x[0] if x else None
+    try:
+        return int(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def retire_remaining(dry: dict, allowed: set[int]) -> dict:
+    """只认清单的退号闸（GM2 12-22）：干跑结果里要作废／并走的 u（gone_u、into_u）不在 ``allowed`` 清单里的，连同按页的退切分
+    （reverted_pages）、叠格并回（stack_pages），一律算「清单外」；清单外有一条就照旧停。返回清单外的 {gone_u, into_u, reverted_pages, stack_pages}（全空＝可放行）。"""
+    out = {"gone_u": [x for x in (dry.get("gone_u") or []) if _u_of(x) not in allowed],
+           "into_u": [x for x in (dry.get("into_u") or []) if _u_of(x) not in allowed],
+           "reverted_pages": list(dry.get("reverted_pages") or []), "stack_pages": list(dry.get("stack_pages") or [])}
+    return out
+
+
+def load_retire_list(path: str | Path) -> set[int]:
+    """退号清单：每行第一列是 u（TSV／空白分隔均可），``#`` 开头和非数字开头的行（表头）跳过。"""
+    out: set[int] = set()
+    for ln in Path(path).read_text(encoding="utf-8").splitlines():
+        t = ln.strip().split("\t")[0].split()[0] if ln.strip() and not ln.startswith("#") else ""
+        if t.isdigit():
+            out.add(int(t))
+    return out
+
+
 def sync(book: str, label: str | None = None, ws: str | None = None, *, products: str | Path | None = None,
-         src: str = "sync", push: bool = True, reconfirm: bool = False, allow_retire: bool = False) -> dict:
+         src: str = "sync", push: bool = True, reconfirm: bool = False, allow_retire: bool = False,
+         retire_list: str | Path | None = None) -> dict:
     """把这册 main 包（``label``，缺省现行 main）的切分入账并推中心库；标 main 钩子、执行机开跑前、定时自检共用。
 
     ``products`` 给了就用那份产物（执行机刚铺的底），否则取回 ``label`` 包到临时目录。返回
@@ -71,9 +102,16 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     if not label:
         return {"status": "disabled", "entered": 0, "label": None, "msg": "这册没有 main 包"}
     allow = allow_retire or os.environ.get("GUJI_UID_SYNC_ALLOW_RETIRE") == "1"
+    allowed = load_retire_list(retire_list) if retire_list else None
 
     def _run(st):
-        if not allow:
+        if not allow and allowed is not None:       # 只认清单：清单里的 u 才放行退，清单外还有要退的就照旧停
+            dry = advance(book, st, src=src, label=label, dry_run=True)
+            rest = retire_remaining(dry, allowed)
+            if any(rest.values()):
+                return {"blocked": {"status": "blocked_retire", "entered": 0, "label": label, **{f"outside_{k}": v for k, v in rest.items()},
+                                    "msg": f"清单（{len(allowed)} 个 u）之外还有要退的号／页，没写没推；清单只放行清单里的 u，页级退切分和叠格并回不在清单范围"}}
+        elif not allow:
             dry = advance(book, st, src=src, label=label, dry_run=True)
             if dry.get("gone_u") or dry.get("into_u") or dry.get("reverted_pages") or dry.get("stack_pages"):
                 return {"blocked": {"status": "blocked_retire", "entered": 0, "label": label,

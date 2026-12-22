@@ -13,7 +13,7 @@ NOW = dt.datetime.now(dt.timezone.utc)
 def q(sql):
     req = urllib.request.Request(URL, data=json.dumps({"query": {"sql": sql, "params": []}}).encode(),
                                  headers={"Authorization": "Bearer " + os.environ["GUJI_DATA_TOKEN_READ"],
-                                          "User-Agent": "gm4-monitor", "content-type": "application/json"})
+                                          "User-Agent": "gm4-monitor", "x-guji-src": "gm4/gm4_monitor", "content-type": "application/json"})
     d = json.load(urllib.request.urlopen(req, timeout=180))
     time.sleep(0.6)
     return [dict(zip(d["columns"], r)) for r in d["rows"]]

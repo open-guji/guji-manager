@@ -1347,7 +1347,10 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         written, removed = _install(tmp, ws_dir, data)
         if stats.get("caught_up"):
             base = _pin_base(base, _local(ws_dir, data))
-        stats = {"scan": "full", **stats}
+        # pull_why：这次为什么整拉（new 新副本／force／excl 排除前缀变了／gap／seed／fallback 增量没成退回整拉），
+        # 执行机 prep 事件据此记「增量还是整拉」（12-22 读回 db-pull 段，98y4ks162q 看不出为什么没走增量）
+        stats = {"scan": "full", "pull_why": (("fallback" if same_excl else "excl") if (st is not None and why in ("d", "force")) else why),
+                 **stats}
     if exclude:
         base = {k: v for k, v in base.items() if not any(k.startswith(x) for x in exclude)}
     store_changed = any(old_base.get(k) != base.get(k) for k in set(old_base) | set(base) if k.startswith(GS))

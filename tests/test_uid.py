@@ -872,3 +872,15 @@ def test_advance_reports_stack_cells_merged_back(fb, monkeypatch):
     assert uid.advance(B, FakeStore(), booktext=None)["stack_pages"] == []
     st.update(cells=whole, sha="shaW+p1")
     assert uid.advance(B, FakeStore(), booktext=None, dry_run=True)["stack_pages"] == [1]
+
+
+def test_retire_remaining_only_listed_u_pass(tmp_path):
+    from guji_manager.uid import promote as P
+    f = tmp_path / "r.tsv"
+    f.write_text("u\t理由\n# x\n5\t空号\n7 空号\n", encoding="utf-8")
+    allowed = P.load_retire_list(f)
+    assert allowed == {5, 7}
+    ok = P.retire_remaining({"gone_u": [5, 7], "into_u": [{"u": 5, "into": 9}]}, allowed)
+    assert not any(ok.values())
+    bad = P.retire_remaining({"gone_u": [5, 8], "into_u": [[9, 1]], "reverted_pages": [3]}, allowed)
+    assert bad["gone_u"] == [8] and bad["into_u"] == [[9, 1]] and bad["reverted_pages"] == [3]

@@ -252,7 +252,11 @@ def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[
         ret.sort(key=lambda r: int(r["u"]))
         new_char["u_retired"] = ret
     if "u_max" in new_char:
-        new_char["u_max"] = max(int(new_char["u_max"]), int(old_char.get("u_max") or 0), max(live | have, default=0))
+        floor = 0
+        if book:                                          # 与发号同一个下限入口：账 u_max 也算进来，书里 u_max 不低于账（12-22 总管令）
+            from ..uid.booktext import ledger_u_max
+            floor = ledger_u_max(book)
+        new_char["u_max"] = max(int(new_char["u_max"]), int(old_char.get("u_max") or 0), max(live | have, default=0), floor)
     return None, gone
 
 
@@ -439,7 +443,7 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
                 norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
-                hold_auto: set[str] | frozenset[str] = frozenset()) -> dict:
+                hold_auto: set[str] | frozenset[str] = frozenset(), nonchar: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -518,6 +522,12 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 x.pop("lacuna", None)
                 x.pop("guess_c", None)
             rep["ai_held"].append((a, cur, new, x["c"]))
+            continue
+        if (nonchar and old_by_new[a] in nonchar and cur in (None, BLANK) and a not in prot and x.get("fig") is None
+                and x.get("unk") is None and new and new != BLANK and new != PLACEHOLDER):
+            # 用户最新裁定「不是字」：包字（含放行成字的）不落，书文 □ 留 □
+            rep["nonchar_keep"].append((a, cur, new, BLANK))
+            x["c"] = BLANK
             continue
         hold = (ai_hold or {}).get(old_by_new[a])
         if (hold and a not in prot and cur and cur != BLANK and new and new != BLANK and cur != new
@@ -704,6 +714,9 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     if report is not None:
         report["levels"] = {by_u[u]: r["level"] for u, r in best.items() if u in by_u}
+        # 用户（人裁／读者票）最新裁定「不是字」（切坏／无法识别／图形等）的格：包字不能把它放行成字，书文是 □ 就留 □（所有书，GM2 12-22）
+        # （换包里由环境变量 GUJI_SWAP_NONCHAR_HOLD=1 打开，缺省关，验证过再开）
+        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS and r["level"] in ("human", "reader")}
         # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
@@ -1009,27 +1022,26 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
     return out
 
 
-def load_keep_list(old_char: dict, path: str | None = None) -> tuple[dict[str, str], set[int]]:
+def load_keep_list(old_char: dict, path: str | None = None, with_human: bool = False):
     """保留清单（KX 12-22 康熙两册：只靠 AI 看图确认的夹注半格／第二证据没核过的叠圈，先保站上现字、挂待审，不签不改）。
-    ``GUJI_SWAP_KEEP_LIST`` 指向 TSV：每行 ``u<TAB>新格键<TAB>理由``（新格键可空，只作核对用，认格靠 u；``#`` 开头和表头行跳过）。
+    ``GUJI_SWAP_KEEP_LIST`` 指向 TSV：每行 ``u<TAB>新格键<TAB>理由[<TAB>keep_human]``（新格键可空，只作核对用，认格靠 u；``#`` 开头和表头行跳过）。
+    第 4 列写 ``keep_human`` 的格：即使有人裁／读者票，也保站上现字（人裁记录不动；换包时逐格打印）；没标的格遇人裁／读者票照人裁落。
     返回 ({旧格号: 理由}, {u})。保留的格不进 ai_hold（不算依据、不进「有依据字变字」签认表）；人裁、读者票照旧最高，不受清单影响。"""
     path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
     if not path:
-        return {}, set()
+        return ({}, set(), set()) if with_human else ({}, set())
+    from ..keep_list import parse_keep_list      # 唯一解析函数（action／依据列在那里；这里只用 u、理由、keep_human，行为同前）
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     out: dict[str, str] = {}
     us: set[int] = set()
-    for ln in Path(path).read_text(encoding="utf-8").splitlines():
-        if not ln.strip() or ln.startswith("#"):
-            continue
-        cols = ln.split("\t")
-        if not cols[0].strip().isdigit():
-            continue                       # 表头
-        u = int(cols[0])
-        us.add(u)
-        if u in by_u:
-            out[by_u[u]] = (cols[2].strip() if len(cols) > 2 else "") or "保留清单"
-    return out, us
+    kh: set[str] = set()
+    for r in parse_keep_list(path)[0]:
+        us.add(r.u)
+        if r.u in by_u:
+            out[by_u[r.u]] = r.reason or "保留清单"
+            if r.keep_human:
+                kh.add(by_u[r.u])
+    return (out, us, kh) if with_human else (out, us)
 
 
 def delete_allow() -> dict[str, str]:
@@ -1675,14 +1687,25 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                     stacked_kept.append(f"{o}「{ochars[o].get('c')}」(u{ochars[o].get('u')})")
         if stacked_kept:
             notes.append(f"叠格（账里 .1/.2）在新包是一格：包字不落，保书文 {len(stacked_kept)} 格，请 CV0／CV2 查切分原因：" + "；".join(stacked_kept[:12]))
+    kh_new: set[str] = set()
+    if merge:
+        _, _, _kh = load_keep_list(old["char"], with_human=True)
+        if _kh:
+            _och = {a: x.get("c") for a, x in _chars(old["char"])}
+            for r in rows:
+                o, n = r.get("old"), r.get("new")
+                if o in _kh and n:
+                    prot_new[n] = _och.get(o)
+                    kh_new.add(n)
+                    notes.append(f"保留清单 keep_human：{o}→{n} 保站上现字「{_och.get(o)}」（人裁／读者票记录不动）")
     seats = blank_seat_cells(new_cord)
     hold_report: dict = {}
     # 没给书 ID（ws_id）读不了逐格裁定＝没有保护：同「读不到」一样不换（12-22 总管：版本里没有这套保护就不实换）
     ai_hold = (load_ai_hold(ws_id, bk, old["char"], report=hold_report) if ws_id else None) if merge else {}
     if merge and ai_hold:
-        _kl_cells, _ = load_keep_list(old["char"])
+        _kl_cells, _, _kh2 = load_keep_list(old["char"], with_human=True)
         _lv = hold_report.get("levels") or {}
-        _kl_human = [a for a in _kl_cells if _lv.get(a, "ai") != "ai"]
+        _kl_human = [a for a in _kl_cells if _lv.get(a, "ai") != "ai" and a not in _kh2]
         _kl_cells = {a: w for a, w in _kl_cells.items() if a not in _kl_human}      # 人裁／读者票照落，不受清单影响
         _kl_hit = [a for a in _kl_cells if a in ai_hold]
         for a in _kl_cells:
@@ -1706,7 +1729,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     strict = swap_keep_text(bk, ws_id)          # 康熙：书文 □ 也不拿包字／待审首选字填
     notes.append("换包：书文有实字就不改，除非该格有生效逐格裁定（人裁／读者票／AI 确认）且包字＝裁定字"
                  + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
-    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset()) if merge else {}
+    chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
+                        (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset()) if merge else {}
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
@@ -1730,7 +1754,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"新包旧字、人裁已在文本里 {len(settled)} 格（落字＝人裁＝现行，不改字，不算账不平）："
                      + "、".join(f"{a} 包「{n}」→人裁「{c}」" for a, _cur, n, c in settled[:8]))
     sk = {a for a, *_ in settled}
-    ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk]
+    ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk and a not in kh_new]
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
     out_dir = Path(out_dir or tempfile.mkdtemp(prefix="swap-bt-"))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2412,7 +2436,8 @@ def stamp_records(records: list[str], prov: str | None) -> list[str]:
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
             pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
             cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
-            detail: list[str] | None = None, fill_pages: dict | None = None, provenance: str | None = None) -> dict:
+            detail: list[str] | None = None, fill_pages: dict | None = None, provenance: str | None = None,
+            source: str | None = None) -> dict:
     """``provenance``：版本记录行的出处（GUJI-n／evt_／op_／r 号；缺省取 GUJI_PROVENANCE 或说明里已有的标记）。
     换包（merge=True）没有出处就拒落库；collect／land-web（merge=False）只告警。
     ``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
@@ -2502,6 +2527,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     one_x = str(tv).split(".")[0] not in ("0", "")
     r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws, ws_id=text_id, export=export,
                       merge=merge, soft_ledger=not merge, fill_pages=fill_pages)
+    try:        # 统一检查入口：shadow 只记不拦（GM4 规格，12-31 前转强制）；import 或调用出任何错都只记一行，不影响落库
+        from ..land_gate import land_gate as _land_gate
+        _land_gate(book, source or ("swap" if merge else "collect"), old_char, new_char, text_id=text_id,
+                   problems=r.get("problems") or [], notes=r.get("notes") or [], out_dir=out_dir)
+    except Exception as _e:  # noqa: BLE001
+        print(f"  ⚠ land_gate（shadow）跳过：{type(_e).__name__}: {_e}", file=sys.stderr)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")

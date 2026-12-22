@@ -517,6 +517,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--local", action="store_true", help="用本机现行产物（已铺好这份包），不另取")
     q.add_argument("--no-push", action="store_true", help="只入本机账，不拉不推中心库")
     q.add_argument("--reconfirm", action="store_true", help="这个包已对过账也再记一笔带时间的（重标 main 后自检才不报缺）")
+    q.add_argument("--retire-list", default=None,
+                   help="只放行清单里的 u（每行第一列是 u）退号；清单外还有要退的号／页就照旧停（比 --allow-retire 整册放行稳）")
     q.add_argument("--allow-retire", action="store_true",
                    help="放行：这份包会让账里已有的号合并／消失（缺省停下，防旧包盖新账；人工核过再加）")
 
@@ -1227,7 +1229,7 @@ def cmd_sync(a) -> None:
     from .promote import sync
     ws = str(Path(a.workspace).resolve()) if a.workspace else os.environ.get("GUJI_WORKSPACE")
     r = sync(a.book, a.label, ws, products="local" if a.local else a.products, push=not a.no_push,
-             reconfirm=a.reconfirm, allow_retire=a.allow_retire)
+             reconfirm=a.reconfirm, allow_retire=a.allow_retire, retire_list=getattr(a, 'retire_list', None))
     _print(r)
     if r["status"] in ("pull_failed", "push_failed", "blocked_retire"):
         sys.exit(1)

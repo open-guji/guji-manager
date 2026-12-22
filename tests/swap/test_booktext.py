@@ -1392,3 +1392,25 @@ def test_keep_list_parse_and_levels(tmp_path, monkeypatch):
     cells = [a for a, _x in bt._chars(old_c)]
     kl, us = bt.load_keep_list(old_c)
     assert kl == {cells[1]: "夹注半格仅 AI"} and us == {102}
+
+
+def test_keep_list_keep_human_column(tmp_path, monkeypatch):
+    old_c = _char({1: "之正"})
+    for i, cl in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        cl["u"] = 100 + i
+    f = tmp_path / "keep.tsv"
+    f.write_text("u\t新格键\t理由\tkeep_human\n101\t\t甲\n102\t\t乙\tkeep_human\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_SWAP_KEEP_LIST", str(f))
+    cells = [a for a, _x in bt._chars(old_c)]
+    kl, us, kh = bt.load_keep_list(old_c, with_human=True)
+    assert set(kl) == set(cells) and kh == {cells[1]}
+
+
+def test_merge_user_nonchar_ruling_blocks_pack_char_on_blank():
+    """用户（人裁／读者票）最新裁定「不是字」的格：书文 □、包放行成字，包字不落（所有书，不只康熙）。"""
+    old_c, new_c = _char({1: "□東巡"}), _char({1: "山東撫"})
+    rows = bt.cell_table(old_c, _cord({1: "□東巡"}), new_c, _cord({1: "山東撫"}))
+    nc = {bt._chars(old_c)[0][0]}
+    rep = bt.merge_chars(old_c, new_c, rows, keep_text=False, nonchar=nc)
+    assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "□東撫"
+    assert rep["nonchar_keep"]
