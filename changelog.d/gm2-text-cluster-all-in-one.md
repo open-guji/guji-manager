@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2，QTW 来信）：`guji text cluster` 缺省改为不按机器首选字分组、全部格一起聚类（机器会整类认错，分组会拆开同一真字）；原分组做法加 `--by-head`，`--all-in-one` 留作兼容。QTW 79 格：23 簇，与 QTW 手工聚类逐簇一致（原分组做法 37 簇）；簇内格机器字不同的 7 簇照样能出 char_card 页（`build --need-click` 23 卡）。
