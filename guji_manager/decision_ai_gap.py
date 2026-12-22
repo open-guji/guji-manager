@@ -269,6 +269,17 @@ def sweep_ai(text_id: str, *, apply: bool = False, vols: set[str] | None = None,
 
 # ── 人裁普查（12-22，总管令：人裁有字、正文不同或仍是 □ 的数，按书／原因）──────────────────────────────
 
+_REAL_BY = {"sheldon", "Sheldon", "sheldon-B", "member:KPMPK8HK", "anon:010088dcf43c462b"}
+
+
+def is_real_human(r: dict) -> bool:
+    """是不是真人点的：提交人是用户本人的账号（sheldon／Sheldon／sheldon-B／member:KPMPK8HK／其匿名号），或来源匿名号是用户号。
+    model、user（脚本记的）、anon:<线名>、各线脚本名 都不算。局限：别线脚本借用户名转写的行认不出来。"""
+    by = str(r.get("submitted_by") or "")
+    src = str(((r.get("extra") or {}).get("source")) or "")
+    return by in _REAL_BY or any(a in src for a in ("010088dcf43c462b",)) and by != "model"
+
+
 def human_census(text_id: str, *, vols=None, root: Path | None = None, client=None, book: Book | None = None) -> dict:
     """只读：中心库该书全部人裁（level=human，或 reader 且 confirmed=1；每（册,u）取最新 ts）对 book-text 现字。
     分类：ok／ok_by_norm（码位归一同字）／blank（正文是 □ 空位）／diff（正文是别的字）／no_cell（vol_missing／u_retired／u_missing）／
@@ -304,8 +315,9 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
     for (v, u), rs in sorted(hum.items()):
         r = max(rs, key=lambda x: str(x.get("ts")))
         o = res["vols"].setdefault(v, {"human_cells": 0, "ok": 0, "ok_by_norm": 0, "non_char": 0, "no_cell": 0, "vol_missing": 0, "u_retired": 0,
-                                       "u_missing": 0, "blank": 0, "diff": 0, "why": {}, "gaps": []})
+                                       "u_missing": 0, "blank": 0, "diff": 0, "real_human": 0, "why": {}, "gaps": []})
         o["human_cells"] += 1
+        o["real_human"] += is_real_human(r)
         val = r.get("value") or ""
         if len(val) != 1 and not (len(val) == 2 and ord(val[0]) > 0xFFFF):
             o["non_char"] += 1
@@ -335,7 +347,7 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
         k2 = ("blank_" if blank else "diff_") + why
         o["why"][k2] = o["why"].get(k2, 0) + 1
         o["gaps"].append({"u": u, "cell_key": key, "cell_a": cell.get("a"), "human": val, "text": cell.get("c"), "why": k2, "id": r.get("id"),
-                          "by": r.get("submitted_by"), "ts": r.get("ts"), "batch": r.get("batch")})
+                          "by": r.get("submitted_by"), "ts": r.get("ts"), "batch": r.get("batch"), "real": is_real_human(r)})
     for o in res["vols"].values():
         for k, n in o.items():
             if isinstance(n, int):
