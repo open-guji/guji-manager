@@ -219,12 +219,13 @@ def test_gate_rows_uses_cell_pair_for_big_cand():
 
 def test_plan_skips_image_only_pairs():
     from guji_manager.feedback import majority as M
-    tr = [{"char": "傅"}] * 3
-    gs = {"fc": "傅傳", "jys": "己已巳"}
-    rows = [{"book": "28", "group": "fc", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "傅傳"},          # 傅傳 暂不自动放
-            {"book": "28", "group": "fc", "cell": "28:1:1:2", "u": 2, "trials": tr},                          # 无字段但组内含该对：同样不放
-            {"book": "28", "group": "jys", "cell": "28:1:1:3", "u": 3, "trials": [{"char": "己"}] * 3, "cand": "己已"}]
+    tr = [{"char": "祇"}] * 3
+    gs = {"xjz": "祇祗", "fc": "傅傳", "jys": "己已巳"}
+    rows = [{"book": "28", "group": "xjz", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "祇祗"},          # 祇祗 仍须看图
+            {"book": "28", "group": "xjz", "cell": "28:1:1:2", "u": 2, "trials": tr},                          # 无字段但组内含该对：同样不放
+            {"book": "28", "group": "jys", "cell": "28:1:1:3", "u": 3, "trials": [{"char": "己"}] * 3, "cand": "己已"},
+            {"book": "28", "group": "fc", "cell": "28:1:1:4", "u": 4, "trials": [{"char": "傅"}] * 3, "cand": "傅傳"}]   # 傅傳：12-22 用户卡 B，文意判同就放
     ok, sk = M.plan(rows, {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
-    assert [r["u"] for r, _, _ in ok] == [3] and all("须看图" in w for _, w in sk)
+    assert sorted(r["u"] for r, _, _ in ok) == [3, 4] and all("须看图" in w for _, w in sk)
     from guji_manager import near_wenyi as N
     assert N.IMAGE_ONLY_PAIRS is M.IMAGE_ONLY_PAIRS

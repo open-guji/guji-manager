@@ -101,7 +101,7 @@ GROUPS.update({
     "xz": "彖象𧰼",
     "p:字宇": "字宇",
     "p:祁邱": "祁邱",
-    "zw": "丈文",   # near-wenyi 命令不放（IMAGE_ONLY_PAIRS），待 GM3/CV3 定
+    "zw": "丈文",   # 12-22 用户选「直接放行，事后回放」：文意判同就放（已不在 IMAGE_ONLY_PAIRS）
     "p:祁邘": "祁邘",
     "p:買賈": "買賈",
     "p:尸户": "尸户",
@@ -278,9 +278,14 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
     return make_event(batch, seq, "confirm", tgt, payload, actor="model", ts=ts)
 
 
-# 须看图、待用户定的字对：多数票／near-wenyi 都不自动放（GM3 12-22；用户在卡上定核法前保持）。丈文、太大：GM3 说可走多数票、CV3 说要看图；
-# 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("丈文", "太大", "且旦", "候𠉀", "侯𠉀", "睢雎", "艮良", "其具", "傅傳", "祇祗", "専專", "偏徧"))
+# 须看图、待用户定的字对：多数票／near-wenyi 都不自动放。12-22 05:00Z 用户在卡上选「直接放行，事后回放」（GM3 转述，卡：「太大、丈文等八对形近字，
+# 文意判同后怎么放行、谁来核？」选项 B），所以丈文 太大 且旦 侯𠉀 睢雎 艮良 其具 傅傳 八对已从本表移出，文意判同（过其余拦：刻形字对、vision_dissent、
+# in_name、pick2、异体对）就放，质量靠金标与规则改动时回放（release_bench）。仍留在这里的：
+# 候𠉀（registry 的 note 写「𠉀是候的异体」、fold 𠉀→候，虽未进 variant 表，按异体对留待查实）、専專（异体对）、偏徧（异体对）、
+# 祇祗（不在卡上；GM3 说按 12-14 授权放，出处待给）。冇有 不在其中（用户点名按文意）。
+IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("候𠉀", "祇祗", "専專", "偏徧", "侯𠉀"))
+# 侯𠉀 单列（GM3 12-22 05:05Z）：音义不同、属 12-14 授权的异义对，可移出；但卡上写的是「候𠉀」，GM3 要先向用户说明，答复前仍留在表里。
+# 祇祗 的授权依据：majority.GROUPS["xjz"]（9741fbeb，12-15，提交说明引用户 12-14「剩下的异义组都交文意」；注意 xjz 是 40 字混组，含偏徧）；GM3 认为可放，待他确认。
 
 
 def ruling_vis_chars(p: dict) -> list[str]:

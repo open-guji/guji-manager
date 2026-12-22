@@ -47,9 +47,9 @@ def test_not_released_cases():
     cj = _ctx(cell="1:1:1:4a")
     assert _gate(cj, [_out(cj)] * 3)[0][0]["same"] is False                              # 夹注半格只判不放
     ci = _ctx(cand="太大", group="ry")
-    assert _gate(ci, [_out(ci, ch="太")] * 3)[0][0]["same"] is False                     # 太大：GM3 说可走文意、CV3 说要看图，定之前不自动放
-    cw = _ctx(cand="丈文", group="ry")
-    assert _gate(cw, [_out(cw, ch="丈")] * 3)[0][0]["same"] is False                     # 判同也不放的字对
+    assert _gate(ci, [_out(ci, ch="太")] * 3)[0][0]["same"] is True                      # 太大：12-22 用户选「直接放行，事后回放」，文意判同就放
+    cw = _ctx(cand="祇祗", group="ry")
+    assert _gate(cw, [_out(cw, ch="祇")] * 3)[0][0]["same"] is False                     # 祇祗 仍须看图（不在卡上）
     cu = _ctx(group="zz")
     assert _gate(cu, [_out(cu)] * 3)[0][0]["same"] is False                              # 字组不在授权组
 
@@ -196,8 +196,10 @@ def test_recheck_cells_lists_variant_carve_and_vision():
 
 
 def test_image_only_pairs_include_tightened_ones():
-    for p in ("祇祗", "専專", "偏徧", "傅傳", "太大"):
+    for p in ("候𠉀", "祇祗", "専專", "偏徧", "侯𠉀"):
         assert frozenset(p) in N.IMAGE_ONLY_PAIRS, p
+    for p in ("丈文", "太大", "且旦", "睢雎", "艮良", "其具", "傅傳"):     # 12-22 用户卡 B：文意判同就放
+        assert frozenset(p) not in N.IMAGE_ONLY_PAIRS, p
     assert frozenset("冇有") not in N.IMAGE_ONLY_PAIRS            # 冇有 是用户点名按文意的形近字，不收紧
 
 
