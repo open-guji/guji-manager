@@ -1,1 +1,0 @@
-- PATCH（12-22，GM4）：cv v0.12.16 铁形近对降级：疑问码 `iron_near_pair` 归 near_form_guard（N01，不再落 unknown）；卡带 `iron_near_pair`，候选 cands/1 并入放行字、partner、ref（`cands_attach.add_tie_partners`）。
