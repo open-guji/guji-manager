@@ -81,3 +81,22 @@ def test_cell_rulings_gate_unchanged_on_pages_without_alt_cols(tmp_path, monkeyp
     assert out and list(out.values())[0][0] == "主", notes
     out, notes = _cell_rulings_run(tmp_path, monkeypatch, [], "备")
     assert not out
+
+
+def test_alt_columns_present_but_not_adopted_reads_main(tmp_path, monkeypatch):
+    """有 alt_columns（算过备选切法）但 alt_cols 里没有这列（没改用）→ 必须取主切法 columns；放行闸取库前五同理（史記 42 真实形态：145 页 140 页有 alt_columns，alt_cols 全空）。"""
+    import guji_manager.alt_cut as AC
+    gm = {"glyph_match": {"columns": [{"col": 3, "chars": [{"id": "01:1:3:1", "candidates": [["主", 0.9]]}]},
+                                       {"col": 4, "chars": [{"id": "01:1:4:1", "candidates": [["主4", 0.9]]}]}],
+                          "alt_columns": [{"col": 3, "alt_id": "a1", "chars": [{"id": "01:1:3:1", "candidates": [["备", 0.9]]}]},
+                                          {"col": 4, "alt_id": "a1", "chars": [{"id": "01:1:4:1", "candidates": [["备4", 0.9]]}]}]}}
+    _w(tmp_path / "glyph_match" / "p0001.json", gm)
+    monkeypatch.setattr(AC, "page_alt_cols", lambda r, p: AC.alt_cols_of_raw([]))          # 没有任何列改用备选
+    got = {o["id"]: o["candidates"][0][0] for c in AC.glyph_match_columns(gm, tmp_path, 1) for o in c["chars"]}
+    assert got == {"01:1:3:1": "主", "01:1:4:1": "主4"}
+    monkeypatch.setattr(AC, "page_alt_cols", lambda r, p: AC.alt_cols_of_raw([4]))         # 只有第 4 列改用
+    got = {o["id"]: o["candidates"][0][0] for c in AC.glyph_match_columns(gm, tmp_path, 1) for o in c["chars"]}
+    assert got == {"01:1:3:1": "主", "01:1:4:1": "备4"}
+    # 放行闸整体：没改用的页，库前五是主切法那份
+    out, notes = _cell_rulings_run(tmp_path, monkeypatch, [], "备")
+    assert not out
