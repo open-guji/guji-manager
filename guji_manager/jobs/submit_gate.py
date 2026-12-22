@@ -362,6 +362,51 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
         res.checked.append("切分修复齐")
 
 
+# ---------------------------------------------------------------- 0b. 网站票补锚（页表修订闸）
+
+#: 册 yaml 写了 source_rev 的书里，网站票只带 u、没带 source_rev 的册（CV4 12-22 量数；康熙 03 178＋04 15、殿本 16 册 59）。
+#: cv 不含补锚修复时这些票整批被页表修订闸丢，单子成功但人裁没生效（#30766／#30778）。
+REV_ANCHOR_VOLS: dict[str, frozenset[str]] = {
+    "988mhdsvsz": frozenset({"03", "04"}),
+    "96mid1ogzk": frozenset({"01", "21", "30", "35", "37", "38", "41", "42", "50", "53", "56", "61", "66", "80", "98", "99"}),
+}
+#: 补锚修复提交（cv dev）；目标 cv 以它们为祖先（发版后含它们的 tag 自然满足）即放开
+REV_ANCHOR_FIXES = ("950eeaf8", "1919a79a")
+
+
+_BEFORE_DECIDE = _PRE_SEG_STEPS + ("column_warp", "column_band", "column_end", "column_geometry", "page_survey", "invert_detect",
+                                   "seal_detect", "glyph_match")
+
+
+def _reaches_decide(spec: dict) -> bool:
+    """单子的步区间含定字收尾（char_decide）：从更早的步起跑也算（#30778 是 border_detect→尾）；只跑到更早的步为止才不算。"""
+    to = (spec.get("steps") or {}).get("to")
+    return not (to and to in _BEFORE_DECIDE)
+
+
+def rev_anchor_check(repo: Path, commit: str, ref: str, vol: str, spec: dict, res: GateResult) -> None:
+    from . import spec as SP
+    from . import submit_light as SL
+    book_id = str(spec.get("ws_glob") or SP.DEFAULT_WS_GLOB).split("-")[0]
+    if str(vol) not in REV_ANCHOR_VOLS.get(book_id, ()) or not _reaches_decide(spec):
+        return
+    miss = []
+    for fix in REV_ANCHOR_FIXES:
+        r = _is_ancestor(repo, fix, commit)
+        if r is None:
+            res.warnings.append(f"本机认不出补锚修复提交 {fix}，没核目标 cv {ref} 含不含（{vol} 册网站票可能被页表修订闸丢）")
+        elif not r:
+            miss.append(fix)
+    if not miss:
+        res.checked.append("网站票补锚修复齐")
+    elif os.environ.get("GUJI_REV_ANCHOR_WAIVE") == "1":
+        res.warnings.append(f"{vol}：目标 cv {ref} 不含补锚修复 {'、'.join(miss)}，本册网站票会被丢（已豁免 GUJI_REV_ANCHOR_WAIVE=1）")
+    else:
+        res.problems.append(f"{vol}：目标 cv {ref} 不含网站票补锚修复（{'、'.join(miss)}）：本册网站人裁锚里没 source_rev，会被页表修订闸整批丢，"
+                            "单子成功但人裁不生效（12-22 康熙 03 #30766／#30778 各丢 178／185 条）。换含修复的 cv（发版后含它们的版本自动放开）；"
+                            "确要先跑（不看人裁结果）设 GUJI_REV_ANCHOR_WAIVE=1")
+
+
 # ---------------------------------------------------------------- 1. 语料钉
 
 
@@ -707,6 +752,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         ov = dict(spec.get("book_overrides") or {})
         corpus_check(view, tree, vol, layers, ov, res)
         seg_fix_check(repo, commit, ref, vol, gws, spec, res)
+        rev_anchor_check(repo, commit, ref, vol, spec, res)
         extra = []
         if isinstance(ov.get("params"), dict):
             extra.append(("单子 override", {"params": ov["params"]}))
