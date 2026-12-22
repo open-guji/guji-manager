@@ -458,7 +458,11 @@ def recheck_cells(cells: list[tuple[str, str]], info: dict[str, set[str]], reads
     from .feedback.majority import hold_reason
     out = []
     for cell, ch in cells:
-        oth = {x for x in info.get(cell, ()) if x and x != ch}
+        fields = {x for x in info.get(cell, ()) if x}
+        oth = fields - {ch}
+        if fields and ch not in fields:                       # 写串防线同一条（GM3 12-22）：放行字须在本格候选（字形前三／整理本／机器字）里
+            out.append((cell, ch, "".join(sorted(fields)), "放行字不在本格候选内（疑写串）"))
+            continue
         why = hold_reason(cell, cell.split(":")[0], ch, oth, reads, carve_of, variants)
         if why:
             out.append((cell, ch, "".join(sorted(oth)), why))
@@ -520,7 +524,7 @@ def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
         smap = {x["id"]: x for pg in seed.values() for col in pg["columns"] for x in col.get("chars", [])}
         for cell in ids:
             g = gm.get(cell) or {}
-            cand = [(x.get("char") if isinstance(x, dict) else x[0]) for x in (g.get("candidates") or [])[:1]]
+            cand = [(x.get("char") if isinstance(x, dict) else x[0]) for x in (g.get("candidates") or [])[:3]]     # 字形前三（GM3 12-22：库首位不够，户戸 要看前三）
             info[cell] = {*(cand), (align.get(cell) or {}).get("align_char") or "", (smap.get(cell) or {}).get("char") or ""} - {""}
     miss = [k for k, _ in cells if not info.get(k)]
     reads = existing_vision_reads(set(byvol))

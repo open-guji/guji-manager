@@ -413,8 +413,18 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             skipped.append((r, f"多数字 {ch} 不在 {g} 组（{groups[g]}）内"))
         else:
             others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
-            if not any(others - {None, ""}) and carve_of(r["book"]).get(ch):
-                skipped.append((r, "行里缺 cand／machine／ref，刻形字对核不了（只核了看图读法），不放"))
+            # 写串防线（QTW／GM3 12-22：057 判末写榮、093:22:1:1 祇祗放揚）：「放行字在组内」不等于「属本格候选」。
+            # 所有字组：行里有 cand／machine／ref 时，放行字须在三者合集里（cand 必须是本格自己的候选，不是整组）；
+            # 都没有时：组字数>6 一律不放；≤6 退回「在组内」（上面已核）。
+            fields = others - {None, ""}
+            if fields and ch not in fields:
+                skipped.append((r, "放行字不在本格候选内"))
+                continue
+            if not fields and len(groups[g]) > 6:
+                skipped.append((r, "缺 cand／machine／ref，大组（字数>6）不放（防写串）"))
+                continue
+            if not any(others - {None, ""}) and (carve_of(r["book"]).get(ch) or any(ch in p and len(p) == 2 for p in variants)):
+                skipped.append((r, "行里缺 cand／machine／ref，刻形字对／异体形核不了（只核了看图读法），不放"))
                 continue
             why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants)
             if why:
