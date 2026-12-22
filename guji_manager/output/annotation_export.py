@@ -31,8 +31,10 @@ def frames_of(chars) -> list[dict]:
     """cell_shrink 的 char_index 视图 → 本页的框：[{kind, group, cells:[CV 格 id…]}]，按组内位置排，页内读序（列号、首格）。
 
     跨小行／跨列续框（cv `frame_detect.seam_open`，书名框 `in_frame` 带 `fid`／`part`）：同 `fid` 的各片合成一个框，
-    格按片序（`part`）、片内按 `pos` 排；没带 `fid` 的（关着 seam_open、圈）仍按 (kind, group, 列) 归。"""
+    格按片序（`part`）、片内按 `pos` 排；没带 `fid` 的（关着 seam_open、圈）仍按 (kind, group, 列) 归。
+    框带 `pgedge`（'prev'｜'next'，框接上一页／下一页）的，框 dict 也带 `pgedge`，跨页配对在 `_build_cv`。"""
     groups: dict[tuple, list] = {}
+    edges: dict[tuple, set] = {}
     for col in chars.columns:
         for ch in col.chars:
             fr = getattr(ch, "in_frame", None)
@@ -47,11 +49,16 @@ def frames_of(chars) -> list[dict]:
                 key = (fr["kind"], int(fr.get("group", 0)), col.col)
                 order = (0, int(fr.get("pos", 0)))
             groups.setdefault(key, []).append((order, col.col, ch.id))
+            if fr.get("pgedge") in ("prev", "next"):          # cv 12-22：开口片在本页第一行头（prev）／最后一行尾（next），框接邻页
+                edges.setdefault(key, set()).add(fr["pgedge"])
     out = []
     for key, mem in groups.items():
         mem.sort()
         kind = key[0]
-        out.append({"kind": kind, "group": 0 if key[1] == "fid" else key[1], "col": mem[0][1], "cells": [i for _, _, i in mem]})
+        g = {"kind": kind, "group": 0 if key[1] == "fid" else key[1], "col": mem[0][1], "cells": [i for _, _, i in mem]}
+        if len(edges.get(key, ())) == 1:                  # 同一框两头都开到邻页（prev＋next 都有）的不配，宁缺
+            g["pgedge"] = next(iter(edges[key]))
+        out.append(g)
     return out
 
 
@@ -68,37 +75,65 @@ def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "c
     return apply_decisions(doc, char, ds)[0] if ds else doc
 
 
+def _page_found(pg: dict, frames: list[dict]) -> tuple[list[dict], list[dict]]:
+    """一页的框 → (本页 flat 格表, [{i0, i1, fr, span}])；框内格不连续、缺 u、含 □〓的不要（不冒险标）。"""
+    flat = [c for col in pg["columns"] for c in col["cells"]]
+    idx = {c["a"]: i for i, c in enumerate(flat)}
+    found = []
+    for fr in frames:
+        if fr["kind"] not in ("circle", "shuming"):
+            continue
+        keys = []
+        for cid in fr["cells"]:
+            k = _cv_key(cid)
+            if k in idx:
+                keys.append(k)
+            else:                                           # 叠写的圈：整格已拆成 k.1、k.2…
+                keys += [x["a"] for x in flat if x["a"].startswith(k + ".")]
+        keys = [k for k in keys if k in idx]
+        if not keys:
+            continue
+        i0, i1 = idx[keys[0]], idx[keys[-1]]
+        if i1 < i0 or any(idx[k] != i0 + n for n, k in enumerate(keys)):
+            continue                                         # 框内格不连续（有格没导出）：不冒险标
+        span = flat[i0:i1 + 1]
+        if any("u" not in c for c in span):
+            continue
+        text = "".join(c["c"] for c in span)
+        if not text or any(c["c"] in ("□", "〓") for c in span):
+            continue
+        found.append({"i0": i0, "i1": i1, "fr": fr, "span": span})
+    return flat, found
+
+
+def _join_pages(pages: list[tuple[int, list[dict], list[dict]]]) -> None:
+    """跨页续框（cv `in_frame.pgedge`，12-22）：页 N 的 pgedge='next' 片与页 N+1 的 pgedge='prev' 片，页号连续、两页各恰一片、
+    N 页那片收在本页最后一格、N+1 页那片从本页第一格起（位置天然唯一），就合成一个标注（锚点跨两页；中间不夹别的格）。
+    配不上的保持原样（各片单独成条）。合并后落在 N 页那条里，N+1 页那片从它页的 found 里去掉。"""
+    for (pa, flat_a, fa), (pb, flat_b, fb) in zip(pages, pages[1:]):
+        if pb != pa + 1:
+            continue
+        tails = [f for f in fa if f["fr"]["kind"] == "shuming" and f["fr"].get("pgedge") == "next" and f["i1"] == len(flat_a) - 1]
+        heads = [f for f in fb if f["fr"]["kind"] == "shuming" and f["fr"].get("pgedge") == "prev" and f["i0"] == 0]
+        if len(tails) != 1 or len(heads) != 1:
+            continue
+        t, h = tails[0], heads[0]
+        t["span"] = t["span"] + h["span"]
+        t["fr"] = {**t["fr"], "pgedge": None}
+        fb.remove(h)
+
+
 def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "cv:frame_detect") -> dict | None:
     items: list[dict] = []
+    pages = []
     for pg in char.get("pages") or []:
-        pn = pg["page"]
-        flat = [c for col in pg["columns"] for c in col["cells"]]
-        idx = {c["a"]: i for i, c in enumerate(flat)}
-        found = []
-        for fr in frames_by_page.get(pn) or []:
-            if fr["kind"] not in ("circle", "shuming"):
-                continue
-            keys = []
-            for cid in fr["cells"]:
-                k = _cv_key(cid)
-                if k in idx:
-                    keys.append(k)
-                else:                                           # 叠写的圈：整格已拆成 k.1、k.2…
-                    keys += [x["a"] for x in flat if x["a"].startswith(k + ".")]
-            keys = [k for k in keys if k in idx]
-            if not keys:
-                continue
-            i0, i1 = idx[keys[0]], idx[keys[-1]]
-            if i1 < i0 or any(idx[k] != i0 + n for n, k in enumerate(keys)):
-                continue                                         # 框内格不连续（有格没导出）：不冒险标
-            span = flat[i0:i1 + 1]
-            if any("u" not in c for c in span):
-                continue
+        flat, found = _page_found(pg, frames_by_page.get(pg["page"]) or [])
+        pages.append((pg["page"], flat, found))
+    _join_pages(pages)
+    for pn, flat, found in pages:
+        for f in sorted(found, key=lambda x: x["i0"]):
+            fr, span = f["fr"], f["span"]
             text = "".join(c["c"] for c in span)
-            if not text or any(c["c"] in ("□", "〓") for c in span):
-                continue
-            found.append((i0, fr, span, text))
-        for i0, fr, span, text in sorted(found, key=lambda x: x[0]):
             it = {"id": f"n{len(items) + 1:05d}", "type": "frame", "kind": fr["kind"]}
             if fr["kind"] == "circle":
                 if text == "增":
