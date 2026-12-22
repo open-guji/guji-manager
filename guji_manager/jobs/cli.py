@@ -658,6 +658,9 @@ def cmd_job(a) -> None:
             if text:
                 print(text, file=sys.stderr)
             from . import submit_light as SL
+            from .. import __version__ as _mv
+            spec["submitted_with"] = {"manager": _mv, "by": _actor(),     # 查「谁用哪版交的」（12-22 #30517 查不出）；不进指纹
+                                      "session": os.environ.get("GUJI_SESSION_ID") or os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID") or None}
             if getattr(a, "waive_old_decisions", None):      # 谁、什么理由豁免，记进单子（协调者 12-22：以后查得到）
                 spec.setdefault("waivers", {})["old_decisions"] = {"by": _actor(), "why": str(a.waive_old_decisions)}
             _lp, _ln = SL.check(spec, waive_old_cv=getattr(a, "waive_old_cv", False),
