@@ -410,7 +410,7 @@ def main(argv=None) -> None:
         # events 里同 id 的行上面已随 import 删了（免得补填又搬回来）；这里撤 text_decision 里的行（Worker 硬删）
         done = {"matched": 0, "deleted": 0}
         for i in range(0, len(void_ids), 5000):
-            j = dcl.void(ws, ids=void_ids[i:i + 5000], dry_run=False)
+            j = dcl.void(ws, ids=void_ids[i:i + 5000], dry_run=False, by=args.by, reason=args.reason)
             done["matched"] += j.get("matched", 0); done["deleted"] += j.get("deleted", 0)
         rep["decision_void"] = done
         rep["提醒"] = "text_decision 已撤；各机本地 decisions/ 缓存要跑 `guji decision pull <ws> --full` 才会剔掉旧行（增量 pull 剔不掉）"

@@ -94,3 +94,14 @@ def test_write_403_tries_next_token(server):
     dc.tokens = ["ro", "main"]
     dc.submit("w1", "02", u=3, kind="confirm", value="己", id="e1")
     assert dc.token == "main"
+
+
+def test_void_sends_by_and_reason_and_log_restore_paths(server):
+    dc = DecisionsClient(base=server, token="tok")
+    dc.void("w1", ids=["a"], dry_run=False, by="QTW", reason="抽查撤放行")
+    assert CALLS[0]["path"] == "/v1/decision/void"
+    assert CALLS[0]["body"] == {"ws": "w1", "ids": ["a"], "dry_run": False, "by": "QTW", "reason": "抽查撤放行"}
+    dc.void("w1", ids=["a"])                                    # 缺省演练、不带 by／reason
+    assert CALLS[1]["body"] == {"ws": "w1", "ids": ["a"], "dry_run": True}
+    dc.restore("w1", void_batch="v-1")
+    assert CALLS[2]["path"] == "/v1/decision/restore" and CALLS[2]["body"] == {"ws": "w1", "void_batch": "v-1", "dry_run": True}
