@@ -632,6 +632,8 @@ def cmd_job(a) -> None:
                     sys.exit(f"✗ {bad}（确定要交加 --no-book-check）")
             from .pin_min import raise_manager_min as _pin_min
             _pin_min(raw)               # 钉的字形库清单带排除名单（min_manager）→ 抬 manager_min，旧执行机不领（GM2 12-22）
+            from .cv_manager_min import raise_for_cv as _cv_min
+            _cv_min(raw)                # 钉的 cv 版本要求更高的 manager（如 cv≥0.12.13 要 manager≥0.8.80，表在 cv_manager_min.py）
             from .auto_pages import resolve as _auto_pages
             _auto_pages(raw)            # 缺省只重放受影响的页（用户 11-20 定）；--pages all 整册
             if raw.get("db_rev") is None:

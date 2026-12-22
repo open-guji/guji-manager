@@ -240,9 +240,19 @@ def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
     lost_n = "(SELECT count(*) FROM attempt l WHERE l.job_id = job.id AND l.outcome = 'lost')"
     exhausted = f"(attempts - min(max({lost_n}, 0), ?2) >= max_attempts)"
     return [
+        # 失联原因（阶段、最后心跳、静默秒数、派单还是自领）写进 attempt.log_tail 的 JSON {"lost": {...}}，不加列（CV0 12-22）。
         # 大批同时过期（≥ MASS_REAP_N 条）多半是任务库自己卡了、心跳写不进去，不是这么多机器同时死：缓 MASS_REAP_GRACE_S 秒
         # 再收，期间机器的心跳续上就不会被判失联（12-22 03:19 大查询那几分钟，#30334 在好端端的机器上被收回）
-        (f"UPDATE attempt SET finished_at = {NOW}, outcome = 'lost', mark = ?1"
+        (f"UPDATE attempt SET finished_at = {NOW}, outcome = 'lost', mark = ?1,"
+         " log_tail = json_object('lost', json_object('code', 'LEASE_LOST',"
+         "   'stage', (SELECT j.stage FROM job j WHERE j.id = attempt.job_id),"
+         "   'progress', substr((SELECT j.progress FROM job j WHERE j.id = attempt.job_id), 1, 160),"
+         "   'last_heartbeat', heartbeat_at,"
+         "   'silent_s', CAST(round((julianday('now') - julianday(heartbeat_at)) * 86400) AS INTEGER),"
+         "   'ran_s', CAST(round((julianday(heartbeat_at) - julianday(started_at)) * 86400) AS INTEGER),"
+         "   'worker', worker, 'session', session,"
+         "   'mode', CASE WHEN (SELECT j.priority FROM job j WHERE j.id = attempt.job_id) >= 1000 THEN 'dispatch' ELSE 'self' END,"
+         "   'turn_ended', 'unknown'))"
          f" WHERE finished_at IS NULL AND lease_until < strftime('%Y-%m-%dT%H:%M:%fZ','now',"
          f" CASE WHEN (SELECT count(*) FROM attempt x WHERE x.finished_at IS NULL AND x.lease_until < {NOW}) >= {MASS_REAP_N}"
          f" THEN '-{MASS_REAP_GRACE_S} seconds' ELSE '+0 seconds' END)"
@@ -259,7 +269,10 @@ def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
          " RETURNING id, status", [t, free, 1 if LOST_TO_DISPATCH else 0]),
         (_ev("a.job_id", "a.id", "reap", "warn",
              "a.worker || CASE WHEN j.status = 'queued' THEN ' 失联，租约过期，退回排队'"
-             " WHEN j.status = 'cancelled' THEN ' 失联，已有人要求停下，记取消' ELSE ' 失联，次数用完' END",
+             " WHEN j.status = 'cancelled' THEN ' 失联，已有人要求停下，记取消' ELSE ' 失联，次数用完' END"
+             " || '（' || CASE json_extract(a.log_tail, '$.lost.mode') WHEN 'dispatch' THEN '派单' ELSE '自领' END"
+             " || '，阶段 ' || coalesce(json_extract(a.log_tail, '$.lost.stage'), '？')"
+             " || '，跑了 ' || coalesce(json_extract(a.log_tail, '$.lost.ran_s'), '？') || ' 秒后没了心跳）'",
              "FROM attempt a JOIN job j ON j.id = a.job_id AND j.mark = ?1 WHERE a.mark = ?1"), [t]),
         (f"UPDATE job SET status = 'blocked', finished_at = {NOW}, updated_at = {NOW}, mark = ?1,"
          " error = (SELECT '依赖 ' || group_concat('#' || d.id || '（' || d.status || '）', '、') || ' 没成功，不跑'"

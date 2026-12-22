@@ -1,0 +1,1 @@
+- **layout_pins_check 经 cv 门面取 cv 内部（GM2）**：`utils.daizhige`、`steps.row_segment_pagemap` 登记进 `_cv._FALLBACK`，不再直接 import（守卫 test_cv_surface 原来红）。

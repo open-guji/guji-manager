@@ -1,0 +1,1 @@
+- **交单按钉的 cv 版本抬 manager_min（GM2，CV0／GM4 提）**：新增 `jobs/cv_manager_min.py`，读 cv 仓 `config/data_cutovers.yaml`（经 `_cv.data_cutovers_min_manager`，唯一来源，manager 不另建表）；单子钉的 cv 要求的 manager 高于单子的 `manager_min` 就抬上去（只抬不降，解不出版本放过）。交单机装的 cv 太旧读不到表时退回内置两行并警告，不静默放过。现有：cv ≥0.12.13（variant_tie）→ manager ≥0.8.80。

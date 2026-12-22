@@ -69,8 +69,8 @@ def _layout_prior(book: str) -> str:
 
 @functools.lru_cache(maxsize=16)
 def _records(path: str, mtime: int) -> list[dict]:
-    from open_guji_cv.utils.daizhige import load_records
-    return list(load_records(Path(path)))
+    from .._cv import daizhige_mod
+    return list(daizhige_mod.load_records(Path(path)))
 
 
 @functools.lru_cache(maxsize=4)
@@ -93,7 +93,8 @@ def _stale_offset_pages(vol: str, table: Path, pins: Path) -> list[int] | None:
     if not offs:
         return []
     try:
-        from open_guji_cv.steps.row_segment_pagemap import shifted_pin_rows
+        from .._cv import row_segment_pagemap_mod
+        shifted_pin_rows = row_segment_pagemap_mod.shifted_pin_rows
     except Exception:                                    # noqa: BLE001 —— 老 cv／缺依赖
         return None
     dz = table.parent

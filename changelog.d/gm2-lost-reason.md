@@ -1,0 +1,1 @@
+- **失联写原因（GM2，CV0 12-22，不加列）**：收回租约的那条语句现在把失联原因写进 `attempt.log_tail`（JSON `{"lost": {code: LEASE_LOST, stage, progress, last_heartbeat, silent_s, ran_s, worker, session, mode: dispatch|self, turn_ended: unknown}}`；丢掉的机器自己写不了，所以由收回方写；mode＝优先级 ≥1000 算派单、否则自领），`reap` 事件在原句后加「（派单/自领，阶段 X，跑了 N 秒后没了心跳）」。会话回合是否结束库里查不到，先填 unknown。
