@@ -92,7 +92,7 @@ def cell_table_by_u(old_char: dict, new_char: dict) -> list[dict] | None:
             continue
         if hit is None:
             note = f"u{x['u']} " + (f"并入 u{r['into']}" if "into" in r else "删掉" if r.get("gone") else "新版没有")
-            rows.append(dict(old=a, new="", oc=x.get("c", ""), nc="", kind="删", iou=0.0, note=note))
+            rows.append(dict(old=a, new="", oc=x.get("c", ""), nc="", kind="删", iou=0.0, note=note, u=x["u"]))
             continue
         b, y = hit
         rows.append(dict(old=a, new=b, oc=x.get("c", ""), nc=y.get("c", ""), kind="同格" if a == b else "改号",
@@ -682,47 +682,31 @@ def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
     return out
 
 
-LEFT_SOLO_FLAG = "jiazhu_left_solo"   # cv 列旗：左行单行小注列（只有 b，不再发假 a 格）；CV0/CV2 方案 A，12-22
+LEFT_SOLO_WHY = "jiazhu_left_solo"   # 身份账 lineage 里 {u, gone:true, why} 的原因码：左行单行小注列退役的假 a（cv 方案 A，12-22）
 
 
-def left_solo_slots(new_char: dict) -> set[tuple[str, str, str]]:
-    """新包里带列旗 ``jiazhu_left_solo`` 的列上「只有 b、没有 a」的格：{(页, 列, 格号)}。
-    旧包在这些格上发的假 a（右半空、墨点／印污读成怪字）退役，换包对照表记「删」，不是丢正文。"""
-    out: set[tuple[str, str, str]] = set()
-    for pg in new_char.get("pages", []):
-        for col in pg.get("columns", []):
-            if LEFT_SOLO_FLAG not in (col.get("flags") or []):
-                continue
-            seen: dict[tuple[str, str, str], set[str]] = {}
-            for x in col.get("cells") or []:
-                m = _CELL_RE.match(x.get("a") or "")
-                if m and m[4] in ("a", "b"):
-                    seen.setdefault((m[1], m[2], m[3]), set()).add(m[4])
-            out |= {k for k, v in seen.items() if v == {"b"}}
-    return out
-
-
-def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False):
+def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
     拦下的册记进清单、旧文本不动。``GUJI_SWAP_ALLOW_CHAR_DELETE=1`` 放行。
 
     分档（12-21 用户线协调者定，旧包噪点格被去掉很常见，全拦推不动）：零星几格（同列＜3、同页＜4）放行，记进清单交书线看图；
     同一列≥3 格、或同一页≥4 格没了（像全唐文 040 第 93 页整列丢）才拦。``split=True`` 返回 (拦下的, 放行的) 两个列表，
-    缺省只返回拦下的。人裁格被删由 human_ledger 另拦。"""
+    缺省只返回拦下的。人裁格被删由 human_ledger 另拦。
+    ``exempt_us``：身份账里 why=jiazhu_left_solo 的退役 u（左行单行小注列的假 a，``uid.ledger.Ledger.retired_why``）；
+    对照表「删」行带 u 且旧格是 a 半格的，不是丢正文，不计入列／页档。"""
     cur = {}
     for a, x in _chars(new_char):
         m = _CELL_RE.match(a)
         if m:
             cur.setdefault(m[1], []).append((int(m[2]), int(m[3]), x.get("c")))
     out, cols, pages = [], collections.Counter(), collections.Counter()
-    solo = left_solo_slots(new_char)
     for r in rows:
         if r.get("kind") != "删" or not r.get("old"):
             continue
         mo = _CELL_RE.match(r["old"])
-        if solo and mo and mo[4] == "a" and (mo[1], mo[2], mo[3]) in solo:
-            continue      # 左行单行列退役的假 a（新包该格只有 b）：不是丢字，不计入列／页档（方案 A，GM4 12-22）
+        if exempt_us and mo and mo[4] == "a" and r.get("u") in exempt_us:
+            continue      # 左行单行列退役的假 a（账 why=jiazhu_left_solo）：不是丢字，不计入列／页档（方案 A，GM4 12-22）
         oc = r.get("oc")
         if not oc or all(ch in _NOT_TEXT for ch in oc):
             continue
@@ -1148,7 +1132,15 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         # 列出来交项目看图／看前后文确认（用户 11-23：要看图或前后文的不由总管定，反馈给项目；按规则写程序）
         needs_review, ledger_probs = ledger_probs, []
         notes.append(f"人裁账不平 {len(needs_review)} 格，不拦本次收单，交项目确认")
-    lost, lost_soft = lost_chars(rows, new_char, split=True)
+    exempt_us: set[int] = set()
+    try:
+        from ..cell_ref import _ledger
+        led_ = _ledger(bk)
+        if led_ is not None and led_.exists:
+            exempt_us = {u for u, w in led_.retired_why().items() if w == LEFT_SOLO_WHY}
+    except Exception:  # noqa: BLE001 —— 读不到账＝不豁免（照旧拦）
+        pass
+    lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us)
     if lost_soft:
         notes.append(f"换包删了 {len(lost_soft)} 个零星旧格上的字（多为旧包噪点格；交书线看图确认没丢正文）：" + "；".join(lost_soft[:12]))
     if lost and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":

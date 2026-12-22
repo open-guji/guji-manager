@@ -652,21 +652,34 @@ def test_lost_chars_blocks_unfound_and_allows_merged():
     assert bt.lost_chars(col, nc2) == []                       # 整页格数持平（旧列被重读成别的字）：放行
 
 
-def test_lost_chars_exempts_retired_fake_a_in_left_solo_column():
-    cells = [{"a": f"5:2:{i}b", "c": "乙"} for i in range(1, 7)]
-    rows = [{"old": f"5:2:{i}a", "new": None, "kind": "删", "oc": "丶", "nc": None} for i in range(1, 7)]
-    flagged = {"pages": [{"columns": [{"col": 2, "flags": ["jiazhu_left_solo"], "cells": cells}]}]}
-    assert bt.lost_chars(rows, flagged) == []                  # 6 个假 a 退役：不拦
-    assert bt.lost_chars(rows, flagged, split=True) == ([], [])
-    unflagged = {"pages": [{"columns": [{"col": 2, "cells": cells}]}]}
-    assert len(bt.lost_chars(rows, unflagged, split=True)[1]) == 6    # 没旗：照旧记（页净数持平，只算零星）
-    more = rows + [{"old": f"5:2:{i}a", "new": None, "kind": "删", "oc": "丶", "nc": None} for i in (7, 8, 9)]
-    assert len(bt.lost_chars(more, unflagged)) == 9             # 没旗且页净少 ≥3：硬拦
-    assert bt.lost_chars(more, flagged, split=True)[0] == [f"5:2:{i}a「丶」" for i in (7, 8, 9)]   # 有旗：只豁免只有 b 的格
-    both = {"pages": [{"columns": [{"col": 2, "flags": ["jiazhu_left_solo"],
-                                    "cells": cells + [{"a": "5:2:1a", "c": "甲"}]}]}]}
-    hard, soft = bt.lost_chars(rows, both, split=True)          # 1 号格新包仍有 a（不是只有 b）：不豁免，其余 5 格豁免
-    assert not hard and soft == ["5:2:1a「丶」"]
+def test_lost_chars_exempts_retired_fake_a_by_ledger_why():
+    """左行单行列：旧包每个 slot 都有假 a（读成怪字），新包只有 b；对照表按 u 出表，豁免读账 why 而不是 char 列旗。"""
+    from guji_manager.formats import guji_char_cord as cc
+    def pj(with_a):
+        cells = []
+        for i in range(1, 7):
+            if with_a:
+                cells.append({"id": f"a{i}", "a": f"7:2:{i}a", "o": 2 * i, "c": "丶", "box": [10, 10 * i, 9, 9], "lane": "jz_r"})
+            cells.append({"id": f"b{i}", "a": f"7:2:{i}b", "o": 2 * i + 1, "c": "乙", "box": [10, 10 * i, 9, 9], "lane": "jz_l"})
+        n = len(cells)
+        return {"pages": [{"page": 7, "cells": cells, "regions": [], "columns": [
+            {"id": "c2", "n": 2, "kind": "body", "box": [800, 0, 90, 900], "raised": 0, "lead_blank": 0,
+             "runs": [{"lane": "jz_r", "o": [2, 2 * 7]}, {"lane": "jz_l", "o": [2, 2 * 7]}] if with_a else []}]}]}
+    old_c = _old = None
+    keys = [f"7:2:{i}{s}" for i in range(1, 7) for s in "ab"]
+    old_u = {k: 10 + j for j, k in enumerate(keys)}
+    new_u = {k: u for k, u in old_u.items() if k.endswith("b")}
+    ret = [{"u": u, "gone": True} for k, u in old_u.items() if k.endswith("a")]
+    old_char = {"pages": [{"page": 7, "columns": [{"col": 2, "cells": [{"a": k, "c": "丶" if k.endswith("a") else "乙", "u": u} for k, u in old_u.items()]}]}]}
+    new_char = {"pages": [{"page": 7, "columns": [{"col": 2, "cells": [{"a": k, "c": "乙", "u": u} for k, u in new_u.items()]}]}], "u_retired": ret}
+    rows = bt.cell_table_by_u(old_char, new_char)
+    dels = [r for r in rows if r["kind"] == "删"]
+    assert len(dels) == 6 and all(r["u"] in {x["u"] for x in ret} for r in dels)
+    assert len(bt.lost_chars(rows, new_char)) == 6                        # 账里没 why：照旧拦
+    ex = {x["u"] for x in ret}
+    assert bt.lost_chars(rows, new_char, exempt_us=ex) == []
+    assert bt.lost_chars(rows, new_char, split=True, exempt_us=ex) == ([], [])
+    assert bt.lost_chars(rows, new_char, exempt_us=set(list(ex)[:2]))     # 只豁免部分：剩下的照拦
 
 
 def test_lost_chars_whole_column_blocks_even_if_page_count_equal():
