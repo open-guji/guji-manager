@@ -30,11 +30,13 @@ def build(edir: str | Path, *, same=None, write: bool = True) -> dict:
     if not is_decide_step(step):
         raise BadRequest(f"报告目前只比收尾（char_decide／seed_admit）产物（本实验 to={step}）")
 
+    from ..pin_level import workspace_ai_pins
+    ai_pins = workspace_ai_pins()      # 同 sample：AI 钉不当人裁
     cells: dict[str, dict] = {}
     for v in cfg.variants:
         acc: dict = {}
         for book in cfg.books:
-            acc.update(C.load_cells(edir / v.name, book, step))
+            acc.update(C.load_cells(edir / v.name, book, step, ai_pins))
         if not acc:
             raise BadRequest(f"变体 {v.name} 没有 {step} 产物——先 guji exp run")
         cells[v.name] = acc

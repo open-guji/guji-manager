@@ -66,9 +66,11 @@ def scan(edir: str | Path, variant: str = "A", *, db_path: str | None = None, mo
     gate = ShadowGate(load_model(Path(model_path) if model_path else _shadow_model_path(p)),
                       load_context(db_path or str(glyph_db_path()), None), 0.8)
     store = ProductStore(edir / variant)
+    from ..pin_level import workspace_ai_pins
+    _AI = workspace_ai_pins()      # 产物标 human 的格里的 AI 钉不当人裁；取不到＝None＝分不出
     rows = []
     for book in books:
-        cells = load_cells(edir / variant, book)
+        cells = load_cells(edir / variant, book, ai_pins=_AI)
         for page in sorted({c["page"] for c in cells.values()}):
             for cid, ev in page_evidence(store, book, page).items():
                 c = cells.get(cid)

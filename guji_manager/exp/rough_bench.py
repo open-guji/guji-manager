@@ -54,6 +54,17 @@ class _NoCache:
         return None
 
 
+_AI_PINS: list = []
+
+
+def _ai_pins():
+    """本工作区 AI 钉名单（缓存一次）；取不到＝None＝分不出（load_cells 仍把标 human 的格记 human，并标 human_unsplit）。"""
+    if not _AI_PINS:
+        from ..pin_level import workspace_ai_pins
+        _AI_PINS.append(workspace_ai_pins())
+    return _AI_PINS[0]
+
+
 def _split_key(key: str) -> tuple[str, int, int, int, str]:
     from .._cv import parse_cell_key
     pk = parse_cell_key(key)
@@ -123,7 +134,7 @@ def vision_labels(snapshot: Path, books, files) -> list[dict]:
                 latest[t["key"]] = (rank, r)
     cells: dict[str, dict] = {}
     for b in sorted(books):
-        cells.update(load_cells(snapshot, b))
+        cells.update(load_cells(snapshot, b, ai_pins=_ai_pins()))
     out = []
     for key, (_, r) in sorted(latest.items()):
         p = r.get("payload") or {}
@@ -178,7 +189,7 @@ def pick_pages(snapshot: Path, books, labels: list[dict], n_random: int = 12, n_
     out = {}
     for b in books:
         pt = page_types(snapshot, b)
-        have = sorted({c["page"] for c in load_cells(snapshot, b).values()})
+        have = sorted({c["page"] for c in load_cells(snapshot, b).values()})   # 只取页码，与人裁分级无关
         body = [p for p in have if pt.get(p) == "body"]
         hard = sorted(sorted(body, key=lambda p: (-per_page[(b, p)], p))[:n_hard])
         hard = [p for p in hard if per_page[(b, p)] > 0]
@@ -326,7 +337,8 @@ def summarize(edir: Path, cfg, variants: list[str], snapshot: Path | None = None
     labels, _ = LB.merge(labs)
     same = C.make_same(cfg.match)
     pts = {b: page_types(edir / UPSTREAM, b) for b in cfg.books}
-    cells = {v: {k: r for b in cfg.books for k, r in C.load_cells(edir / v, b).items()} for v in variants}
+    ai_pins = _ai_pins()
+    cells = {v: {k: r for b in cfg.books for k, r in C.load_cells(edir / v, b, None, ai_pins).items()} for v in variants}
     out: dict = {"labels": len(labels), "variants": {}}
     base = variants[0]
     gone_by: dict[str, set] = {}

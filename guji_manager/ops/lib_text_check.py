@@ -93,8 +93,14 @@ def _is_human(cell: dict) -> bool:
     return cell.get("channel") == "human" or cell.get("provenance") == "human"
 
 
+def _lv(cell: dict):
+    from ..pin_level import known_level
+    return known_level((cell.get("evidence") or {}).get("pin_level"))
+
+
 def _is_ai_pin(cell: dict, key: str, ai_pins) -> bool:
-    lv = (cell.get("evidence") or {}).get("pin_level")      # 产物自带（cv pin_level）优先；旧产物没有才查名单
+    from ..pin_level import known_level
+    lv = known_level((cell.get("evidence") or {}).get("pin_level"))      # 产物自带 human／ai 优先；没有（含 library）才查名单
     return lv == "ai" or (lv is None and ai_pins is not None and key in ai_pins)
 
 
@@ -129,7 +135,7 @@ def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
             row["cat"] = "shifted"      # 库标正是上下邻格的字：库图是旧切分的字块，格号整体挪过
         elif _is_human(cell) and not _is_ai_pin(cell, k, ai_pins):
             row["cat"] = "follow_human"
-            if ai_pins is None and (cell.get("evidence") or {}).get("pin_level") is None:
+            if ai_pins is None and _lv(cell) is None:
                 row["human_unsplit"] = True
         elif r["provenance"] in HUMAN:
             row["cat"] = "human_unapplied"

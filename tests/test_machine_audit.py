@@ -94,8 +94,11 @@ def test_pin_level_evidence_wins_over_name_list():
     r = {"id": "03:12:1:13b", "provenance": "human", "admit": True, "char": "内"}
     assert cell_state({**r, "evidence": {"pin_level": "ai"}}) == "admit"
     assert cell_state({**r, "evidence": {"pin_level": "human"}}, frozenset({"03:12:1:13b"})) == "human"   # 产物说人裁，不被名单盖
-    assert cell_state({**r, "evidence": {"pin_level": "library"}}) == "human"
+    assert cell_state({**r, "evidence": {"pin_level": "library"}}) == "human"                       # library＝级别未知，当没有字段
+    assert cell_state({**r, "evidence": {"pin_level": "library"}}, frozenset({"03:12:1:13b"})) == "admit"   # 名单里是 AI 钉
     assert human_kind("x", True, None, "ai") == "ai" and human_kind("x", True, None, "human") == "human"
+    assert human_kind("x", True, None, "library") == HUMAN_UNSPLIT                      # library＝未知：没名单分不出
+    assert human_kind("x", True, frozenset({"x"}), "library") == "ai" and human_kind("x", True, frozenset(), "library") == "human"
     assert human_kind("x", True, None) == HUMAN_UNSPLIT and human_kind("x", True, frozenset({"x"})) == "ai"
     lib = {"03:12:1:13b": {"label": "丙", "provenance": "machine", "at": "", "via": ""}}
     cells = {"03:12:1:13b": {"char": "内", "channel": "human", "admit": True, "provenance": "human", "evidence": {"pin_level": "ai"}}}
@@ -117,3 +120,18 @@ def test_ai_pin_keys_merges_events_levels(monkeypatch):
     assert PL.ai_pin_keys("ws", client=DC(), events_dir="/x") == frozenset({"03:1:1:1", "03:1:1:2"})
     monkeypatch.setattr(CV, "iter_event_records", lambda d, gate=False: (_ for _ in ()).throw(OSError("x")), raising=False)
     assert PL.ai_pin_keys("ws", client=DC(), events_dir="/x") is None
+
+
+def test_load_cells_takes_ai_pins(tmp_path):
+    """exp 的 load_cells（rough_bench／report／sample 共用）按名单把 AI 钉格记成 admit、不再是 human。"""
+    import json
+    from guji_manager.exp.compare import load_cells
+    d = tmp_path / "03" / "char_decide"
+    d.mkdir(parents=True)
+    ch = [{"id": "03:12:1:13b", "provenance": "human", "channel": "human", "admit": True, "char": "内"},
+          {"id": "03:12:1:14", "provenance": "human", "channel": "human", "admit": True, "char": "人"}]
+    (d / "p0012.json").write_text(json.dumps({"char_decide": {"columns": [{"chars": ch}]}}), encoding="utf-8")
+    c = load_cells(tmp_path, "03", None, frozenset({"03:12:1:13b"}))
+    assert c["03:12:1:13b"]["state"] == "admit" and c["03:12:1:14"]["state"] == "human" and not c["03:12:1:14"]["human_unsplit"]
+    c0 = load_cells(tmp_path, "03")
+    assert c0["03:12:1:13b"]["state"] == "human" and c0["03:12:1:13b"]["human_unsplit"]

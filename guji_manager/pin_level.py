@@ -47,14 +47,21 @@ def ai_pin_keys(ws_id: str, *, client=None, events_dir=None) -> frozenset[str] |
     return frozenset((keys | ev_ai) - ev_hum)
 
 
+def known_level(pin_level: str | None) -> str | None:
+    """产物 ``evidence.pin_level`` 里可信的级别：human／ai。``library``（字形库人裁入库记录，库里 provenance=human 的刻例也含 AI 钉）
+    表示级别未知（CV4 12-22 更正），与没有该字段同样处理——回查名单，名单也没有才记分不出。"""
+    return pin_level if pin_level in ("human", "ai") else None
+
+
 def human_kind(cell_id: str, prov_human: bool, ai_pins: frozenset[str] | None, pin_level: str | None = None) -> str | None:
     """产物格 → ``"human"``（人裁）／``"ai"``（AI 钉）／``HUMAN_UNSPLIT``（没拿到名单，分不出）／None（不是人裁放行）。
     ``cell_id`` 可带册前缀（``03:12:1:13b``）；名单里的键也是这个形。
-    ``pin_level``：产物格 ``evidence.pin_level``（cv 分支 claude/pin-level-evidence：human／ai／library，library＝字形库人裁入库，按人裁算）。
-    产物自带就以它为准；旧产物没有该字段（None）才查名单。"""
+    ``pin_level``：产物格 ``evidence.pin_level``（human／ai／library；library＝级别未知，当没有）。
+    产物自带 human／ai 就以它为准；没有（含 library）才查名单。"""
     if not prov_human:
         return None
-    if pin_level in ("human", "ai", "library"):
+    pin_level = known_level(pin_level)
+    if pin_level:
         return "ai" if pin_level == "ai" else "human"
     if ai_pins is None:
         return HUMAN_UNSPLIT
