@@ -36,8 +36,38 @@ def _vol_of(book: str, names) -> str | None:
     return b if b in names else book_of_prefix(b, list(names))
 
 
-def classify(ai: list[dict], human: list[dict], names, lookup, same_for) -> dict:
-    """纯函数：ai／human 行 → {vol: {ai_cells, human_covered, landed, gap, no_cell, gaps:[…]}}。"""
+def _tail(k) -> str:
+    return ":".join(str(k or "").split(":")[-3:])
+
+
+def load_revoked(*dirs) -> tuple[set, set]:
+    """读「已撤放行」存档目录（如 ai-team domain/CV/QTW/撤放行存档-1222/）里的行 id 与格号：这些格不能补回来。"""
+    import re
+    ids, keys = set(), set()
+    for d in dirs:
+        for f in Path(d).glob("*"):
+            if f.suffix not in (".json", ".tsv"):
+                continue
+            t = f.read_text(encoding="utf-8", errors="replace")
+            ids |= set(re.findall(r"evt_[A-Za-z0-9_\-]+", t))
+            keys |= {_tail(m) for m in re.findall(r'"(?:cellKey|cell_key|ck)": "(\d+:\d+:\d+:\d+[a-z]?)"', t)}
+    return ids, keys
+
+
+def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stems=None, retired=None, revoked=(set(), set()),
+             canon=None) -> dict:
+    """纯函数：ai／human 行 → {vol: {各计数, gaps:[明细]}}。
+
+    每个 AI 放行格（册, u；现行＝无人裁时最新 ts 的 AI confirm）必落进下面一类：
+      landed（含 landed_by_norm：靠码位归一才算同字）／human_covered（人裁盖，分 text_ok／text_differs）／
+      no_cell（vol_missing 册不在 book-text／u_retired u 已作废／u_missing 现文本没这个 u）／gap。
+    gap 再分：gap_blank（现文本空位）／gap_diff（现文本是别的字）。每个 gap 带 ``why``：
+      blank：fill_ok 可补｜revoked 已撤放行不补｜pos_mismatch u 现在指别的格｜multi_ai 同格多条 AI 裁定且字不同｜
+      diff：older_ai 现文本是同格较早一条 AI 的字（后来的 AI 裁定没落）｜pos_mismatch｜revoked｜other 现文本被改过或冲突，待人看。
+    ``canon(vol, ch)`` 给就用它算规范字（canon_release），``canon_value`` 记在明细里；不给则原样。"""
+    stems = stems or {}
+    retired = retired or {}
+    rev_ids, rev_keys = revoked
     hum: dict[tuple, dict] = {}
     for r in human:
         v = _vol_of(r.get("book"), names)
@@ -46,35 +76,53 @@ def classify(ai: list[dict], human: list[dict], names, lookup, same_for) -> dict
         k = (v, int(r["u"]))
         if k not in hum or str(r.get("ts")) > str(hum[k].get("ts")):
             hum[k] = r
-    best: dict[tuple, dict] = {}
+    allai: dict[tuple, list] = {}
     for r in ai:
         v = _vol_of(r.get("book"), names)
-        if v is None or not r.get("value"):
-            continue
-        k = (v, int(r["u"]))
-        if k not in best or str(r.get("ts")) > str(best[k].get("ts")):
-            best[k] = r
+        if v is not None and r.get("value"):
+            allai.setdefault((v, int(r["u"])), []).append(r)
     out: dict[str, dict] = {}
-    for (v, u), r in sorted(best.items()):
-        o = out.setdefault(v, {"ai_cells": 0, "human_covered": 0, "landed": 0, "gap": 0, "gap_blank": 0, "gap_diff": 0, "no_cell": 0, "gaps": []})
+    zero = ("ai_cells", "landed", "landed_by_norm", "human_covered", "human_text_ok", "human_text_differs", "no_cell", "vol_missing",
+            "u_retired", "u_missing", "gap", "gap_blank", "gap_diff")
+    for (v, u), rows in sorted(allai.items()):
+        r = max(rows, key=lambda x: str(x.get("ts")))
+        o = out.setdefault(v, {**{k: 0 for k in zero}, "why": {}, "gaps": []})
         o["ai_cells"] += 1
-        if (v, u) in hum:
-            o["human_covered"] += 1
-            continue
+        h = hum.get((v, u))
         cell = lookup(v, u)
+        if h is not None:
+            o["human_covered"] += 1
+            o["human_text_ok" if cell is not None and cell_matches(cell, h, same_for(v)) else "human_text_differs"] += 1
+            continue
         if cell is None:
             o["no_cell"] += 1
-        elif cell_matches(cell, r, same_for(v)):
+            o["vol_missing" if not stems.get(v) else "u_retired" if u in retired.get(v, ()) else "u_missing"] += 1
+            continue
+        if cell_matches(cell, r, same_for(v)):
             o["landed"] += 1
+            o["landed_by_norm"] += cell.get("c") != r["value"]
+            continue
+        o["gap"] += 1
+        blank = cell.get("c") in (None, "", "□", "〓", "▣") or bool(cell.get("lacuna"))
+        o["gap_blank" if blank else "gap_diff"] += 1
+        key = r.get("cell_key")
+        others = {x["value"] for x in rows if x["value"] != r["value"]}
+        if r["id"] in rev_ids or _tail(key) in rev_keys:
+            why = "revoked"
+        elif cell.get("a") and _tail(key) and cell["a"] != _tail(key):
+            why = "pos_mismatch"
+        elif blank:
+            why = "multi_ai" if others else "fill_ok"
         else:
-            o["gap"] += 1
-            o["gap_blank" if cell.get("c") in (None, "", "□", "〓", "▣") or cell.get("lacuna") else "gap_diff"] += 1   # 现文本是空位＝真没落；是别的字＝落后又被改过／冲突，要人看
-            o["gaps"].append({"u": u, "cell_key": r.get("cell_key"), "ai": r["value"], "text": cell.get("c"), "id": r["id"],
-                              "by": r.get("submitted_by"), "batch": r.get("batch"), "ts": r.get("ts")})
+            why = "older_ai" if cell.get("c") in others else "other"
+        k2 = ("blank_" if blank else "diff_") + why
+        o["why"][k2] = o["why"].get(k2, 0) + 1
+        o["gaps"].append({"u": u, "cell_key": key, "cell_a": cell.get("a"), "ai": r["value"], "canon": canon(v, r["value"]) if canon else r["value"],
+                          "text": cell.get("c"), "why": k2, "id": r["id"], "by": r.get("submitted_by"), "batch": r.get("batch"), "ts": r.get("ts")})
     return out
 
 
-def compare(text_id: str, *, vols: set[str] | None = None, root: Path | None = None, client=None, book: Book | None = None,
+def compare(text_id: str, *, revoked=(set(), set()), vols: set[str] | None = None, root: Path | None = None, client=None, book: Book | None = None,
             book_text_url: str | None = None) -> dict:
     from . import land_web as LW
     from .decisions_client import DecisionsClient
@@ -83,14 +131,36 @@ def compare(text_id: str, *, vols: set[str] | None = None, root: Path | None = N
     dc = client or DecisionsClient()
     bk = book or Book(text_id, ws, db, root or Path.home() / "land-web", book_text_url)
     ai = _pull(dc, ws, "ai")
-    res = {"book": text_id, "ws": ws, "ai_rows": len(ai), "vols": {}, "total": {"ai_cells": 0, "human_covered": 0, "landed": 0, "gap": 0, "gap_blank": 0, "gap_diff": 0, "no_cell": 0}}
+    res = {"book": text_id, "ws": ws, "ai_rows": len(ai), "vols": {}, "total": {}}
     if not ai:
         return res
     human = _pull(dc, ws, "human") + _pull(dc, ws, "reader")
-    res["vols"] = {v: o for v, o in classify(ai, human, bk.names, bk.lookup, bk.same).items() if not vols or v in vols}
+    from .charnorm import codepoints_of, load_norm
+    norms: dict = {}
+
+    def canon(v, ch):
+        try:
+            from .codepoint_canon import canon_release
+            if bk._data is None:
+                bk.same(v)
+            norms.setdefault(v, load_norm(None, codepoints_of(bk._data, v)))
+            return canon_release(ch, norms[v], level="ai")
+        except BaseException:  # noqa: BLE001 —— 读不到 cv／码位表：原样，明细里 canon 列就是原字
+            return ch
+    retired = {}
+    for v in bk.names:
+        bk.lookup(v, 0)
+        f = bk.wt / LW.bt_dir(text_id) / f"{bk.stems.get(v)}.char.json"
+        if bk.stems.get(v) and f.exists():
+            retired[v] = {x["u"] for x in json.loads(f.read_text(encoding="utf-8")).get("u_retired", []) if isinstance(x, dict) and "u" in x}
+    res["vols"] = {v: o for v, o in classify(ai, human, bk.names, bk.lookup, bk.same, stems=bk.stems, retired=retired, revoked=revoked,
+                                              canon=canon).items() if not vols or v in vols}
     for o in res["vols"].values():
-        for k in res["total"]:
-            res["total"][k] += o[k]
+        for k, n in o.items():
+            if isinstance(n, int):
+                res["total"][k] = res["total"].get(k, 0) + n
+        for k, n in o["why"].items():
+            res["total"].setdefault("why", {})[k] = res["total"].get("why", {}).get(k, 0) + n
     return res
 
 
@@ -101,17 +171,15 @@ def main(argv=None) -> int:
     p.add_argument("--out", help="把完整结果（含漏落格明细）写到这个 json 文件；缺省只打汇总")
     p.add_argument("--samples", type=int, default=5)
     p.add_argument("--vols", help="只看这些册（逗号分隔）")
+    p.add_argument("--revoked-dir", action="append", default=[], help="已撤放行存档目录（可多次给）：里面的行 id／格号不能补回")
     a = p.parse_args(argv)
     vols = {x.strip() for x in (a.vols or "").split(",") if x.strip()} or None
     full = {}
     for b in a.books:
-        r = compare(b, vols=vols)
+        r = compare(b, vols=vols, revoked=load_revoked(*a.revoked_dir))
         full[b] = r
         t = r["total"]
-        print(f"{b}\tAI放行格={t['ai_cells']}\t已落={t['landed']}\t漏落={t['gap']}（现文本空位{t['gap_blank']}／别的字{t['gap_diff']}）\t人裁已盖={t['human_covered']}\t无格={t['no_cell']}")
-        for v, o in r["vols"].items():
-            if o["gap"]:
-                print(f"  册{v}\tAI={o['ai_cells']}\t漏落={o['gap']}\t样例={[(g['cell_key'], g['ai'], g['text']) for g in o['gaps'][:a.samples]]}")
+        print(f"{b}\t" + "\t".join(f"{k}={v}" for k, v in t.items() if k != "why") + f"\twhy={t.get('why', {})}")
     if a.out:
         Path(a.out).write_text(json.dumps(full, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0

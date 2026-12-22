@@ -1,1 +1,1 @@
-decision ai-gap：只读比对 AI 级放行格与 book-text 现文本（按 seq 拉 ai／human／reader 行到本机再算；漏落分「现文本空位」「别的字」；不写库不写文本）。GM2 12-22，GM3 要。
+decision ai-gap 加分类：landed_by_norm、人裁已盖(text_ok/differs)、无格(册不在/u作废/u缺)、漏落分 空位可补/已撤放行/格号错/较早AI/其他；--revoked-dir 排除已撤放行存档；归一表要本机装 cv＋guji（skeleton 要 guji 命令）。GM2 12-22

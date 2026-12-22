@@ -11,3 +11,4 @@ def test_classify():
     hum = [_r(4, "丁", "human")]
     out = classify(ai, hum, ["1"], lambda v, u: cells.get(u), lambda v: (lambda a, b: a == b))["1"]
     assert (out["ai_cells"], out["landed"], out["gap"], out["gap_blank"], out["gap_diff"], out["human_covered"], out["no_cell"]) == (5, 1, 2, 1, 1, 1, 1)
+    assert out["why"] == {"blank_fill_ok": 1, "diff_other": 1} or out["why"] == {"blank_fill_ok": 1, "diff_older_ai": 1}
