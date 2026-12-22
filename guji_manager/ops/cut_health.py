@@ -28,6 +28,9 @@ THRESHOLDS = {
     # 所以 P_FLOOR、DP 无解整页≥3 列只给 WARN，不单独 BLOCK；要 BLOCK 须与图像侧 col_uncovered_ink（有墨 0 格列）联用
     "PAGE_P_FLOOR":      (1, None),         # 页数
     "PAGE_P_LOW_RATE":   (0.03, 0.08),      # 暂定：依据册间 p90=2.84%、p95=4.55%、max=17.2%
+    # 整页 0 格（所有列 n_cells＝0）且闸页型 body、没声明为 roster／cover／blank：汉书 14:141、三国志 11:87／13:58／18:30 型。
+    # 三国志 32 页看图：校官职名页 17、书衣封面 3、空白栏 5 都是对的；真丢整页正文 3、卷题叶 4 → 查准 7/32，所以只 WARN，需 page_kinds 声明去掉职名页
+    "ZERO_CELL_PAGES":   (1, None),
     "DP_FAIL_COLS":      (1, None),         # 列数；BLOCK 看整页≥3 列（DP_FAIL_PAGES3）
     "DP_FAIL_PAGES3":    (1, None),         # 汉书 33:128 的 3–6 列是印章区、18:86 的 1／4 列是空列：DP 无解对「无墨列」是对的
     "NOCOLS_UNDECLARED": (1, 3),
@@ -74,6 +77,13 @@ def page_type(j: dict | None):
         return None
     m = j.get("border_detect_gate_manifest") or j
     return m.get("page_type") if isinstance(m, dict) else None
+
+
+def _cells_of(j: dict, col) -> list:
+    for c in _cols(j):
+        if c.get("col") == col:
+            return c.get("cells") or []
+    return []
 
 
 def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
@@ -126,11 +136,15 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
                 c0 = next((r for r in rows if r["page"] == p and r["col"] == k), None)
                 if c0 and c0["n_cells"] == 0:            # 全 blank 格的列不算（半叶留白，误报 96%）
                     interior.append((p, k, any(ncol[x] >= BODY_MIN for x in ks[:i])))
+    zero_pages = [p for p, ps in page_sum.items()
+                  if p not in declared and ps["ncols"] and all(v == 0 for v in
+                  [len(_cells_of(pages[p], k)) for k in ps["n_by_col"]]) and ps["ptype"] in (None, "body", "standard")]
     ncols = len(rows)
     m = {
         "N_PAGES": len(pages), "N_COLS": ncols,
         "PAGE_P_FLOOR": len(floor_pages),
         "PAGE_P_LOW_RATE": (len(low_pages) / len(periods)) if periods else None,
+        "ZERO_CELL_PAGES": len(zero_pages),
         "DP_FAIL_COLS": len(dpf), "DP_FAIL_PAGES3": len(dpf3),
         "NOCOLS_UNDECLARED": len(nocols),
         "INTERIOR_ZERO_COLS": len(interior),
@@ -139,7 +153,7 @@ def scan_vol(vol_dir: Path, declared_pages: set[int] | None = None) -> dict:
         "TAIL_TALL_RATE": (sum(1 for r in rows if r["tail_tall"]) / ncols) if ncols else None,
         "UGRID_REPAIR_RATE": (sum(1 for r in rows if r["uniform_grid"]) / ncols) if ncols else None,
     }
-    detail = {"floor_pages": floor_pages, "low_pages": low_pages, "nocols_pages": nocols,
+    detail = {"zero_cell_pages": zero_pages, "floor_pages": floor_pages, "low_pages": low_pages, "nocols_pages": nocols,
               "dpfail": [(r["page"], r["col"]) for r in dpf], "dpfail_pages3": dpf3,
               "interior_zero": [(p, k) for p, k, _ in interior]}
     return {"cols": rows, "metrics": m, "detail": detail, "median_period": med}

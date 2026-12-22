@@ -76,3 +76,16 @@ def test_flip_lost_first_char_and_new_nocols(tmp_path):
     new = _vol(tmp_path, "new", [(7, [newc], 120.0), (8, [], None)])
     r = CH.flip_vol(old, new)
     assert r["summary"]["char_lost"] == 1 and r["summary"]["new_nocols_pages"] == 1
+
+
+def test_zero_cell_page_uses_gate_type(tmp_path):
+    v = _vol(tmp_path, "04", [(i, [_col(k) for k in range(1, 9)], 120.0) for i in range(1, 30)])
+    _page(v, 30, [_col(k, err="未过交接闸: 页级未过 L1") for k in range(1, 9)], P=0.0)
+    _page(v, 31, [_col(k, err="未过交接闸: 页级未过 L1") for k in range(1, 9)], P=0.0)
+    for p, t in ((30, "body"), (31, "blank")):
+        d = v / "border_detect_gate"
+        d.mkdir(exist_ok=True)
+        (d / f"p{p:04d}.json").write_text(json.dumps({"border_detect_gate_manifest": {"page_type": t}}), encoding="utf-8")
+    sc = CH.scan_vol(v)
+    assert sc["detail"]["zero_cell_pages"] == [30]           # 空白页 31 不算
+    assert CH.scan_vol(v, declared_pages={30})["metrics"]["ZERO_CELL_PAGES"] == 0
