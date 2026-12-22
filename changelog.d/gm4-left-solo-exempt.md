@@ -1,1 +1,0 @@
-- PATCH（12-22，GM4）：换包「正文字被删」拦截（`swap.booktext.lost_chars`）按身份账 lineage 的 `why=jiazhu_left_solo` 豁免左行单行小注列退役的假 a（新增 `Ledger.retired_why()`；对照表按 u 出的「删」行带 `u`）。写 why 由 uid advance 另做。cv 方案 A 前置。

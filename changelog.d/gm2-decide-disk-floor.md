@@ -1,1 +1,0 @@
-- PATCH（12-22，GM2，CV4 查 #30311）：单子可带 `disk_min_gb`（领单磁盘下限，GB；不进计算指纹）。D1 领单闸 `_PICK` 比本机家目录盘现有空闲，不够不领，`why_unclaimable` 会说明；decide／decide-groups 类 bench 单 normalize 时缺省写 15（整库嵌入要吃 5–6GB，#30311 在只剩 5GB 的机器上写满盘）。别的单不写，指纹不变。
