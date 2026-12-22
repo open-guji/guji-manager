@@ -112,3 +112,23 @@ def test_continued_frame_pieces_merge_by_fid():
                           Col(3, [Ch("b:1:3:1a", p1[0]), Ch("b:1:3:2a", p1[1])])]))
     cells = sorted(g["cells"] for g in got)
     assert cells == [["b:1:2:23b"], ["b:1:2:24b", "b:1:3:1a", "b:1:3:2a"]]
+
+
+def test_frames_of_carries_pgedge():
+    class Ch:
+        def __init__(self, i, fr):
+            self.id, self.in_frame = i, fr
+
+    class Col:
+        col = 1
+
+        def __init__(self, chars):
+            self.chars = chars
+
+    class V:
+        def __init__(self, cols):
+            self.columns = cols
+
+    got = ae.frames_of(V([Col([Ch("b:1:1:9a", {"kind": "shuming", "group": 0, "pos": 0, "fid": 1, "part": 0, "pgedge": "next"}),
+                               Ch("b:1:1:2a", {"kind": "shuming", "group": 1, "pos": 0})])]))
+    assert sorted((g.get("pgedge"), g["cells"][0]) for g in got) == [(None, "b:1:1:2a"), ("next", "b:1:1:9a")]

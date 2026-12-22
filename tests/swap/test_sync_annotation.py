@@ -70,3 +70,32 @@ def test_unreadable_products_leave_file_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(cv, "ProductStore", lambda *a, **k: object(), raising=False)
     assert B.sync_annotation(d, "04", "04") is None
     assert (d / "04.annotation.json").read_text(encoding="utf-8") == '{"keep": 1}'
+
+
+def _char2(p1, p2):
+    def pg(n, chars):
+        return {"page": n, "columns": [{"col": 1, "cells": [{"a": f"{n}:1:{i + 1}", "c": c, "u": n * 100 + i} for i, c in enumerate(chars)]}]}
+    return {"book_id": "b", "volume": 1, "pages": [pg(3, p1), pg(4, p2)]}
+
+
+def _fr(cells, edge=None):
+    return {"kind": "shuming", "group": 0, "col": 1, "cells": cells, **({"pgedge": edge} if edge else {})}
+
+
+def test_cross_page_frame_joined_by_pgedge():
+    ch = _char2("甲乙丙", "丁戊己")
+    got = ae.build(ch, {3: [_fr(["b:3:1:3"], "next")], 4: [_fr(["b:4:1:1"], "prev")]})
+    ann = got["annotations"]
+    assert len(ann) == 1 and ann[0]["text"] == "丙丁" and ann[0]["anchor"] == {"start": "3:1:3", "end": "4:1:1"}
+    assert ann[0]["u_start"] == 302 and ann[0]["u_end"] == 400 and ann[0]["id"] == "n00001"
+    assert ae.build(ch, {3: [_fr(["b:3:1:3"], "next")], 4: [_fr(["b:4:1:1"], "prev")]}) == got      # 同输入同 id
+
+
+def test_cross_page_not_joined_when_unpaired_or_not_at_edge():
+    ch = _char2("甲乙丙", "丁戊己")
+    only = ae.build(ch, {3: [_fr(["b:3:1:3"], "next")]})
+    assert [a["text"] for a in only["annotations"]] == ["丙"]
+    mid = ae.build(ch, {3: [_fr(["b:3:1:2"], "next")], 4: [_fr(["b:4:1:1"], "prev")]})        # 不在页尾：不配
+    assert [a["text"] for a in mid["annotations"]] == ["乙", "丁"]
+    plain = ae.build(ch, {3: [_fr(["b:3:1:3"])], 4: [_fr(["b:4:1:1"])]})                        # 旧产物没有 pgedge：不变
+    assert [a["text"] for a in plain["annotations"]] == ["丙", "丁"]
