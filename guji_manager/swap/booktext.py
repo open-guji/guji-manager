@@ -599,6 +599,31 @@ def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
 _NOT_TEXT = set("□〓▣ 　")
 
 
+def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
+    """兜底：标点自带的 u 在新 char 里是另一个格号（同页）时，锚点按 u 跟过去（remap_anchors --by-u 同口径）。
+    劈开的 NNa／NNb 合回、框挪位、格号换了的都归这一类（汉书 21 #800：15:1:18a→15:1:17，殿本 94 #65：3:8:1→3:8:-1）。
+    只在「锚点现字≠校验字」时动；u 对应的格字不符或不唯一的不动（仍交 bump 拦）。返回 [(条目号, 旧锚, 新锚, 校验字)]。就地改。"""
+    if not punct:
+        return []
+    slots = _slots_any(new_char)
+    from ..formats.layer_u import a_to_u
+    u2a = {}
+    for a, u in a_to_u(new_char).items():
+        u2a.setdefault(u, []).append(a)
+    out = []
+    for i, p in enumerate(punct.get("punctuations") or []):
+        a, pc, u = p.get("anchor"), p.get("pre_char"), p.get("u")
+        if not a or not pc or u is None or slots.get(a) == pc:
+            continue
+        cand = [x for x in u2a.get(u, []) if slots.get(x) == pc]
+        if not cand:      # u 的格还在、同页，只是新包把这格的字重读成了别的字：标点跟 u（以 u 为准），校验字刷成新字（交书线看图）
+            cand = [x for x in u2a.get(u, []) if x.split(":")[0] == a.split(":")[0] and slots.get(x)]
+        if len(cand) == 1 and cand[0] != a:
+            p["anchor"], p["pre_char"] = cand[0], slots[cand[0]]
+            out.append((i, a, cand[0], slots[cand[0]]))
+    return out
+
+
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
@@ -1054,6 +1079,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     review += grown
     done = {(g[1], g[2]) for g in grown}
     left = [r for r in res["report"] if r[0] in ("punct", "entity") and (r[1], r[2]) not in done]
+    followed = follow_u_punct(res["punct"], new_char)
+    if followed:
+        notes.append(f"标点按 u 跟到新格号 {len(followed)} 处（交书线看图确认）：" + "；".join(f"#{i} {a}→{b}「{c}」" for i, a, b, c in followed[:8]))
     left, retargeted = _retarget_left_punct(res["punct"], new_char, left, rows)
     if not problems:
         sys.path.insert(0, str(repo / "scripts"))

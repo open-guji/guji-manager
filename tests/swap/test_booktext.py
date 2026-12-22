@@ -656,3 +656,11 @@ def test_lost_chars_whole_column_blocks_even_if_page_count_equal():
     nc = {"pages": [{"columns": [{"cells": [{"a": f"5:3:{i}", "c": "丁"} for i in range(1, 30)]}]}]}
     rows = [{"old": f"5:2:{i}", "new": None, "kind": "删", "oc": "甲", "nc": None} for i in range(1, 10)]
     assert len(bt.lost_chars(rows, nc)) == 9
+
+
+def test_follow_u_punct_moves_anchor_to_u_cell_with_same_char():
+    nc = {"pages": [{"page": 15, "columns": [{"cells": [{"a": "15:1:17", "c": "公", "u": 3489}, {"a": "15:1:18a", "c": "北", "u": 3490}]}]}]}
+    pj = {"punctuations": [{"anchor": "15:1:18a", "pre_char": "公", "u": 3489, "pos": "after", "mark": "，", "kind": "point"},
+                           {"anchor": "15:1:18a", "pre_char": "北", "u": 3490, "pos": "after", "mark": "。", "kind": "point"}]}
+    out = bt.follow_u_punct(pj, nc)
+    assert out == [(0, "15:1:18a", "15:1:17", "公")] and pj["punctuations"][1]["anchor"] == "15:1:18a"
