@@ -801,7 +801,16 @@ class Job:
         if self.dry:
             return
         try:
-            steps = _decide_all_skipped(out)
+            hit = _stale_rulings(out)
+            if hit:                               # cv 自己认出的：页清单直接取它
+                pages = {k: sorted(v) for k, v in hit.items()}
+                self.db(S.add_result, self.id, self.aid, "check", "decide_noop",
+                        data={"stale_rulings": sum(len(v) for v in pages.values()), "stale_ruling_pages": pages,
+                              "force": bool(self.spec.get("force")), "source": "cv"})
+                self.ev("没有吃进新裁定（cv 报）：" + "；".join(f"{k} 页 {compress_pages(v)}" for k, v in pages.items())
+                        + " 判新鲜跳过，而本机有晚于这些页产物的定字裁定；重放要带 force（交单别用 --no-force）", level="warn")
+                return
+            steps = _decide_all_skipped(out)           # 旧 cv 没有这条警告：按「定字收尾全跳过＋中心库该册有新裁定」兜底
             if not steps:
                 return
             from . import submit_light as SL
@@ -2139,7 +2148,24 @@ def _say_clean(msg: str) -> None:
 
 _STEP_PAGES = re.compile(r"^== \S+ .*?：(\d+) 页", re.MULTILINE)
 _STEP_PAGE_LINE = re.compile(r"^\[\d+/\d+\]\s+\d+%\s+(\S+) p\d+: (.*)$", re.MULTILINE)
+def compress_pages(pages) -> str:
+    from .auto_pages import compress
+    return compress(pages)
+
+
+_STALE_RULINGS = re.compile(r"\[stale_rulings\]\s+(\S+)\s+p(\d+)")     # cv（CV2 38a7b453）新鲜跳过时的警告行首关键字
 _DECIDE_STEP_IDS = ("char_decide", "seed_admit", "context_decide", "cell_state", "group_decision", "decide_gate")
+
+
+def _stale_rulings(out: str) -> dict[str, list[int]]:
+    """cv 的 `[stale_rulings] <步> pN` 警告行 → {步: [页…]}（页被判新鲜跳过、本机有晚于产物的裁定、产物里没吃进才报）。
+    正式接口是 cv 报告的 stale_rulings／stale_ruling_pages，但 pipeline 跑批不开 --json（会改收尾钩子），这里认同一关键字的日志行。"""
+    got: dict[str, list[int]] = {}
+    for sid, pg in _STALE_RULINGS.findall(out):
+        got.setdefault(sid, [])
+        if int(pg) not in got[sid]:
+            got[sid].append(int(pg))
+    return got
 
 
 def _decide_all_skipped(out: str) -> list[str]:

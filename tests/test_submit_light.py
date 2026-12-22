@@ -483,3 +483,10 @@ def test_decide_all_skipped_parses_pipeline_out():
 def test_ruling_triggers_force():
     from guji_manager.recompute import triggers as T
     assert {"ruling", "ctx_ruling", "manual_cells", "pin_state", "glyph_lib"} <= T.FORCE_KINDS
+
+
+def test_stale_rulings_marker_from_cv():
+    from guji_manager.jobs.runner import _stale_rulings as f
+    out = ("  ⚠ [stale_rulings] char_decide p12: 1 条晚于这页产物的定字裁定没进产物\n"
+           "  ⚠ [stale_rulings] char_decide p12: 重复\n  ⚠ [stale_rulings] cell_state p3: x\n[1/2] 50% char_decide p9: 完成 1s")
+    assert f(out) == {"char_decide": [12], "cell_state": [3]} and f("") == {}
