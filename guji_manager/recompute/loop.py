@@ -28,6 +28,40 @@ from . import level as _level
 from .model import PlannedJob
 
 
+_V01_CACHE: dict[str, dict[str, str]] = {}
+
+
+def released_v01(ws: str, vol: str) -> str | None:
+    """已出 v0.1 的册自动重算一律跳过并记原因（用户 11-25、11-30「出过 v0.1 的册不重跑」；CV0、QTW 12-22 确认适用所有书）。
+
+    以 book-text main 现行 ``index.json`` 里这一册的 ``text_version`` ≥ 0.1.0 为准，不靠名单。只拦自动重算；用户批准的重跑照旧手动交单。
+    读不到 book-text 时不拦（按排除名单老办法），打一行警告。``GUJI_RECOMPUTE_SKIP_V01=0`` 关。"""
+    if os.environ.get("GUJI_RECOMPUTE_SKIP_V01", "1") == "0":
+        return None
+    if ws not in _V01_CACHE:
+        vers: dict[str, str] = {}
+        try:
+            import json
+
+            from ..online_lists import book_text_dir
+            from ..uid.booktext import _fetch
+            raw = _fetch(f"{book_text_dir('', ws).lstrip('/')}/default/index.json")
+            for c in (json.loads(raw).get("chapters") or []) if raw else []:
+                if c.get("text_version"):
+                    vers[str(c.get("file"))] = str(c["text_version"])
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠ 读不到 {ws} 的 book-text index（{type(e).__name__}）：已出 v0.1 的册不自动跳过，只按排除名单", file=sys.stderr)
+        _V01_CACHE[ws] = vers
+    v = _V01_CACHE[ws].get(vol if len(vol) >= 3 else vol.zfill(3))
+    if v:
+        try:
+            if tuple(int(x) for x in v.split(".")[:3]) >= (0, 1, 0):
+                return f"已出 v0.1（文本 {v}），自动重算一律跳过；用户批准的重跑手动交单并写明出处"
+        except ValueError:
+            return None
+    return None
+
+
 def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=None) -> tuple[list[PlannedJob], dict]:
     """一个工作区：游标之后到 ``upto``（缺省本书最新 rev）的触发 → 合批出单。
 
@@ -43,7 +77,9 @@ def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=
 
     def excluded(vol):
         r = L.excluded(ws, vol)
-        return (r or {}).get("reason") or ("排除名单" if r else None)
+        if r:
+            return (r or {}).get("reason") or "排除名单"
+        return released_v01(ws, vol)
     kinds = kinds_from_env()
     dsince, dseen = None, frozenset()
     if triggers.KIND_RULING in kinds:      # 12-12 起单字人裁在 text_decision（无 rev）：按游标 rev 的入库时刻另读一路
