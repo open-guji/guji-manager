@@ -547,6 +547,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--worktree", help="book-text：独立 worktree 路径（缺省 <book-text>-swap，每册重置到 origin/dev）")
     p.add_argument("--note", help="book-text：文本线版本记录的说明")
     p.add_argument("--provenance", default=None, help="book-text：提交信息版本记录行的出处（GUJI 卡号／evt_／op_／r 号，缺省取 GUJI_PROVENANCE；换包没有就拒落库）")
+    p.add_argument("--waive-hold", default=None, metavar="理由", help="放行换包暂缓（GUJI_SWAP_HOLD 缺省 *，12-22 起所有书暂缓）；理由必填，只给手动盯着的单册")
     p.add_argument("--push", action="store_true", help="book-text：过了守卫和 local_check 就推（0.x 推 dev；1.x 推 swap/<册>-1x 分支待开 PR）")
     p.add_argument("--glyph-db", help="book-text：字形库 sqlite（R1 前置闸：库里刻例的格键须都在新包里，否则停 r1-stop；不给则只标「R1 未核」）")
     p.add_argument("--ack-unlanded-votes", metavar="原因", default=None,
@@ -581,6 +582,8 @@ def cmd_swap(args) -> int:
     if not args.text_id:                      # 按工作区取，取不到报缺，不再缺省殿本（别的书误用）
         from ..collect import default_text_id
         args.text_id = default_text_id(Path(args.workspace).resolve())
+    if getattr(args, "waive_hold", None):
+        os.environ["GUJI_SWAP_HOLD_WAIVE"] = args.waive_hold          # 子进程（land --text-apply）也继承
     if args.action == "doctor":
         from .doctor import cmd_doctor
         return cmd_doctor(args, parse_books(args.books) if args.books else [])

@@ -37,6 +37,12 @@ def _no_live_central_db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _swap_no_hold(monkeypatch):
+    """换包暂缓缺省全书（12-22 起）；老测试要走 do_book 换包，缺省放开。专测暂缓的用例（tests/swap/test_swap_hold.py）自己 delenv。"""
+    monkeypatch.setenv("GUJI_SWAP_HOLD", "")
+
+
+@pytest.fixture(autouse=True)
 def _admit_no_products_ok(monkeypatch):
     """多数测试没有切分产物、按原键取图；专测无产物拒绝的用例自己 delenv。"""
     monkeypatch.setenv("GUJI_ADMIT_NO_PRODUCTS_OK", "1")
