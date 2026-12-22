@@ -84,3 +84,19 @@ def test_no_cv_raises(monkeypatch):
         canon_release("侶", CharNorm({"侶": "侣"}))
     assert canon_release("侶", CharNorm({"侶": "侣"}), level="human") == "侶"    # 人裁不进豁免判定
     assert canon_release("簡", CharNorm({"侶": "侣"})) == "簡"                  # 表外不进
+
+
+def test_force_pairs_override_shape_exempt():
+    from guji_manager.codepoint_canon import force_pairs
+    assert {("陰", "隂"), ("冑", "胄"), ("嵗", "歲")} <= force_pairs()
+    n = CharNorm({"陰": "隂", "冑": "胄", "變": "𠮓"})
+    always = lambda a, b: True            # 字组豁免恒真：force 对仍归一，非 force 对不归一
+    assert canon_release("陰", n, exempt=always) == "隂" and canon_release("冑", n, exempt=always) == "胄"
+    assert canon_release("變", n, exempt=always) == "變"
+
+
+def test_real_cv_yinv_forced():
+    import pytest
+    pytest.importorskip("open_guji_cv.groups.registry")
+    n = CharNorm({"陰": "隂", "嵗": "歲", "候": "𠋫"})
+    assert canon_release("陰", n) == "隂" and canon_release("嵗", n) == "歲" and canon_release("候", n) == "候"

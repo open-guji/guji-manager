@@ -35,6 +35,29 @@ def _cv_shape_exempt(ch: str, target: str) -> bool:
 
 
 _HOLD: frozenset | None = None
+_FORCE: frozenset | None = None
+
+
+def _read_pairs(name: str) -> frozenset:
+    from pathlib import Path
+    f = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "canon_hold" / name
+    pairs = set()
+    try:
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and c[0] != "字" and len(c) >= 2:
+                pairs.add((c[0], c[1]))
+    except OSError:
+        pass
+    return frozenset(pairs)
+
+
+def force_pairs() -> frozenset:
+    """用户定过归一、不受拆判字组豁免的 (字, 规范字) 对：``tools/dianjiao/canon_hold/书码位优先于拆判豁免.tsv``。"""
+    global _FORCE
+    if _FORCE is None:
+        _FORCE = _read_pairs("书码位优先于拆判豁免.tsv")
+    return _FORCE
 
 
 def hold_pairs() -> frozenset:
@@ -65,6 +88,8 @@ def canon_release(ch: str | None, norm: CharNorm, *, level: str | None = "ai",
         return ch
     if (ch, target) in hold_pairs():
         return ch
+    if (ch, target) in force_pairs():
+        return target
     if (exempt or _cv_shape_exempt)(ch, target):
         return ch
     return target
