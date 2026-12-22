@@ -204,3 +204,82 @@ def test_jiazhu_switch_default_paused_and_shared(monkeypatch, tmp_path):
     monkeypatch.setattr(ai_hold, "_J", f)
     assert ai_hold.jiazhu_ai_paused() is False
     assert ai_hold.is_jiazhu_key("1:2:3:4a") and not ai_hold.is_jiazhu_key("1:2:3:4")
+
+
+# ---- 切坏／认不出／残坏票不结案（GM2 12-22 口径）----
+
+def _evv(i, u, key, v, ts="2026-11-27T10:00:00Z"):
+    return {"id": i, "u": u, "key": key, "ts": ts, "v": v}
+
+
+def test_keep_open_when_text_still_has_char():
+    items = [_it("a", 1, "13:8:2b", vol="004"), _it("b", 2, "14:6:23a", vol="004"), _it("c", 3, "15:6:2a", vol="004")]
+    evs = [_evv("e1", 1, "4:13:8:2b", "seg_defect"), _evv("e2", 2, "4:14:6:23a", "unrec"), _evv("e3", 3, "4:15:6:2a", "damaged")]
+    st = {}
+    out = S.plan(items, evs, stats=st, text_of=lambda it: {"c": "天"})
+    assert out == []
+    assert (st["kept_seg_fix"], st["kept_unrec"], st["kept_damaged"]) == (1, 1, 1)
+    assert {k: v[:2] for k, v in st["hold_set"].items()} == {"a": ("seg_defect", "待切分修·切坏票书文未改"), "b": ("unrec", "认不出·待识字补候选"), "c": ("damaged", "残坏·书文未改")}
+
+
+def test_close_when_text_is_box_fig_lacuna_or_missing():
+    for cell in ({"c": "□"}, {"c": "天", "fig": "x"}, {"c": "天", "lacuna": 1}, None):
+        out = S.plan([_it("a", 1, "13:8:2b", vol="004")], [_evv("e1", 1, "4:13:8:2b", "seg_defect")], stats={}, text_of=lambda it, c=cell: c)
+        assert [o["item"]["id"] for o in out] == ["a"]
+
+
+def test_close_when_other_ruling_present_or_text_of_absent():
+    it = [_it("a", 1, "13:8:2b", vol="004")]
+    # 有 confirm：照常结案
+    out = S.plan(it, [_evv("e1", 1, "4:13:8:2b", "seg_defect", ts="2026-11-01T00:00:00Z"), _evv("e2", 1, "4:13:8:2b", "confirm")], stats={}, text_of=lambda x: {"c": "天"})
+    assert len(out) == 1 and out[0]["event"]["id"] == "e2"
+    # 不传 text_of＝旧行为
+    assert len(S.plan(it, [_evv("e1", 1, "4:13:8:2b", "seg_defect")], stats={})) == 1
+
+
+def test_book_text_reader(tmp_path):
+    d = tmp_path / "Book" / "c" / "d" / "e" / "abcdefgcde" / "default"
+    d.mkdir(parents=True)
+    (d / "04.char.json").write_text(json.dumps({"pages": [{"page": 13, "columns": [{"cells": [{"a": "13:8:2b", "c": "天", "u": 1}, {"a": "13:8:3", "c": "□", "u": 2}]}]}]}), encoding="utf-8")
+    rd = S.book_text_reader(tmp_path)
+    assert S.is_plain_char(rd({"_text_id": "abcdefgcde", "_vol": "04", "cell": "13:8:2b"}))
+    assert not S.is_plain_char(rd({"_text_id": "abcdefgcde", "_vol": "04", "cell": "13:8:3"}))
+    assert rd({"_text_id": "abcdefgcde", "_vol": "05", "cell": "13:8:3"}) is None
+
+
+def test_hold_cleared_when_conditions_change():
+    ev = [_evv("e1", 1, "4:13:8:2b", "seg_defect")]
+    base = _it("a", 1, "13:8:2b", vol="004")
+    held = dict(base, doc={S.HOLD_FIELD: "seg_defect", S.HOLD_FP: S._cands_fp({}), "note": "待切分修·切坏票书文未改"})
+    plain = lambda it: {"c": "天"}
+    # 条件不变：保持，且不重复清
+    st = {}
+    assert S.plan([held], ev, stats=st, text_of=plain) == [] and not st.get("hold_clear")
+    # 书文已是 □：结案，同时清标记
+    st = {}
+    out = S.plan([held], ev, stats=st, text_of=lambda it: {"c": "□"})
+    assert len(out) == 1 and st["hold_clear"] == {"a": "条件已变"}
+    # 来了 confirm：结案，清标记
+    st = {}
+    assert len(S.plan([held], ev + [_evv("e2", 1, "4:13:8:2b", "confirm", ts="2026-11-28T00:00:00Z")], stats=st, text_of=plain)) == 1
+    assert "a" in st["hold_clear"]
+    # 挂了复审：标记清掉，走复审口径（裁定早于复审开出 → 复审单保持开着）
+    rc = dict(held, doc=dict(held["doc"], recheck=True), at="2026-12-01T00:00:00Z")
+    st = {}
+    assert S.plan([rc], ev, stats=st, text_of=plain) == [] and st["hold_clear"] == {"a": "挂了复审"} and not st.get("hold_set")
+    # 补了新候选：清标记，卡重新显示；同一套新候选下不再重挂
+    # 切坏／残坏：候选变了也不放开（标记仍在、不摆给用户）
+    for kind in ("seg_defect", "damaged"):
+        h2 = dict(held, doc=dict(held["doc"], **{S.HOLD_FIELD: kind}, cands={"list": ["千"]}))
+        st = {}
+        assert S.plan([h2], [_evv("e1", 1, "4:13:8:2b", kind)], stats=st, text_of=plain) == []
+        assert "a" in st["hold_set"] and not st.get("hold_clear")
+    # 认不出：补了新候选才放开，之后同一套候选下不再重挂
+    uev = [_evv("e1", 1, "4:13:8:2b", "unrec")]
+    uheld = dict(held, doc={S.HOLD_FIELD: "unrec", S.HOLD_FP: S._cands_fp({}), "cands": {"list": ["千"]}})
+    st = {}
+    assert S.plan([uheld], uev, stats=st, text_of=plain) == []
+    assert st["hold_clear"] == {"a": "候选已变"} and not st.get("hold_set") and st["hold_off"]["a"] == S._cands_fp(uheld["doc"])
+    off = dict(base, doc={"cands": {"list": ["千"]}, S.HOLD_OFF: S._cands_fp({"cands": {"list": ["千"]}})})
+    st = {}
+    assert S.plan([off], uev, stats=st, text_of=plain) == [] and not st.get("hold_set")
