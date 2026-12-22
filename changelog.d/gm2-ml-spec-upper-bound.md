@@ -1,0 +1,1 @@
+- PATCH（12-22，GM2，CV0）：执行机自检缺依赖时补装的版本串加上限：`torch>=2.0,<2.17`、`transformers>=4.40,<5.28`（同 cv a1828abab、manager pyproject）。只在包缺时才装；已装了的不因加了上限被重装。

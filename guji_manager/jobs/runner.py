@@ -3021,7 +3021,7 @@ def _ml_env_gate(say=print) -> str | None:
                 return fail(f"管线环境缺 {' '.join(miss)}，且找不到 uv、装 uv 也失败：{out}")
         say(f"管线环境缺 {' '.join(miss)}，补装中（最长 {ML_INSTALL_TIMEOUT_S} 秒）…")
         idx = ["--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"] if "torch" in miss else []
-        spec = {"transformers": "transformers>=4.40", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0",
+        spec = {"transformers": "transformers>=4.40,<5.28", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0,<2.17",   # 上限同 cv/manager pyproject（12-22 CV0：torch 2.16 读不了官方旧 .bin）；只在缺时才装，已装的不因上限重装
                 "zstandard": "zstandard>=0.22", "onnxruntime": "onnxruntime>=1.17",
                 "scikit-learn": f"scikit-learn=={SKLEARN_PIN}" if SKLEARN_PIN else "scikit-learn"}
         rc, out = _run_bounded([uv, "pip", "install", "-q", "--no-progress", "--python", py, *idx, *[spec[m] for m in miss]],
