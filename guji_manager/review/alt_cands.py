@@ -180,6 +180,13 @@ def simp_scope() -> tuple[str | None, str | None]:
         db = str(p) if p and Path(p).is_file() else None
     except Exception:  # noqa: BLE001
         db = None
+    if db is None and "nodb" not in _WARNED:
+        _WARNED.add("nodb")
+        print("⚠ 强简体候选过滤：取不到本书字形库 glyph.db，「本书人裁刻例 1 条就算真刻」这条用不上，只按共用名单判"
+              "（先 guji db sync 建库）", file=sys.stderr)
+    if bid is None and "nobook" not in _WARNED:
+        _WARNED.add("nobook")
+        print("⚠ 强简体候选过滤：认不出当前工作区是哪本书，本书可用名单用不上（设 -w／GUJI_WORKSPACE）", file=sys.stderr)
     _SCOPE[w] = (bid, db)
     return _SCOPE[w]
 
@@ -201,10 +208,21 @@ def _strong_mod():
 
 def keep_of(card: dict | None, extra: Iterable[str] = ()) -> frozenset[str]:
     """保留集（不滤不换，协调者/GM2 12-22 定）：卡上机器字（现字 `char`）、人裁选中的字（`human`／`evidence.human_char`）、
-    读者已投的字（`votes`／`readers` 里的字），加调用方给的 ``extra``。**不含整理本字**：整理本照录简体正是要换掉的。"""
+    读者已投的字（`votes`／`readers`、读者改字意见 `reader`）、卡上已显示过的候选（旧 `alt`、旧 `cands.list`），
+    加调用方给的 ``extra``（该格已有票字，`vote_chars`）。**不含整理本字**：整理本照录简体正是要换掉的。"""
     out = {c for c in extra if isinstance(c, str)}
     card = card or {}
     for c in (card.get("char"), card.get("human"), (card.get("evidence") or {}).get("human_char")):
+        if isinstance(c, str) and len(c) == 1:
+            out.add(c)
+    for r in card.get("reader") or ():           # 读者改字意见（review/reader_items.py：[{c, n, note}]）
+        c = r.get("c") if isinstance(r, dict) else None
+        if isinstance(c, str) and len(c) == 1:
+            out.add(c)
+    # 卡上已显示过的候选（旧 alt、旧 cands/1 含读者并进来的 src.reader）一律保留（GM2、CV3 12-22）：用户可能已照着点过；
+    # 旧卡里没人投过的简体候选另由重算一步换（先干跑数卡数）
+    for x in [*(card.get("alt") or ()), *((card.get("cands") or {}).get("list") or ())]:
+        c = x.get("c") if isinstance(x, dict) else None
         if isinstance(c, str) and len(c) == 1:
             out.add(c)
     for key in ("votes", "readers"):
@@ -214,6 +232,53 @@ def keep_of(card: dict | None, extra: Iterable[str] = ()) -> frozenset[str]:
             if isinstance(c, str) and len(c) == 1:
                 out.add(c)
     return frozenset(out)
+
+
+#: 算「有人投过或点过」的决定来源（text_decision.source／kind）：网站点票、二选一、读者票。
+VOTE_SOURCES = ("web_vote", "web_ballot", "pick", "pick2", "reader")
+
+
+def vote_chars(book: str, feedback_root=None) -> dict[str, frozenset[str]]:
+    """本册每格已有的票字 `{"册:页:列:格": {字}}`（本机 decisions/ 里网站点票、二选一、读者票、人裁级决定，含已被盖掉的旧票）：进保留集，
+    有人投过或点过的字不滤（CV3 12-22）。读不到返回空表。册名按数值认（001／01 同）。"""
+    import json
+    try:
+        from .._cv import decision_rows as DR
+        if feedback_root is None:
+            from open_guji_cv.feedback.events import default_feedback_root
+            feedback_root = default_feedback_root()
+        files = DR.decision_files(Path(feedback_root))
+    except Exception:  # noqa: BLE001
+        return {}
+
+    def vnum(v: str):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return v
+    want = vnum(book)
+    out: dict[str, set[str]] = {}
+    for f in files:
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for ln in lines:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            src, kind, val, key = str(r.get("source") or ""), str(r.get("kind") or ""), r.get("value"), str(r.get("cell_key") or "")
+            if not (isinstance(val, str) and len(val) == 1 and ":" in key):
+                continue
+            if not (src.startswith("web") or any(t in (src, kind) for t in VOTE_SOURCES)
+                    or str(r.get("level") or "") in ("human", "reader")):     # 人裁选中的字也进保留集
+                continue
+            vol, rest = key.split(":", 1)
+            if vnum(vol) != want:
+                continue
+            out.setdefault(f"{book}:{rest}", set()).add(val)
+    return {k: frozenset(v) for k, v in out.items()}
 
 
 def scrub_pool(pool: dict[str, dict], book: str | None = None, keep: Iterable[str] = ()) -> dict[str, dict]:
@@ -292,6 +357,8 @@ def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank
             log("CNN 不可用（缺 torch 或 checkpoint），不出 alt")
         return {}
     ns = _book_norm_stroke(book)
+    if keep_extra is None:
+        keep_extra = vote_chars(book)           # 该格已有的票字进保留集
     out: dict[str, list[dict]] = {}
     no_img = 0
     for i, c in enumerate(cards):

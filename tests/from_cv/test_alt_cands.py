@@ -151,3 +151,26 @@ def test_keep_of_has_machine_human_votes_not_ref():
     from guji_manager.review.alt_cands import keep_of
     card = {"char": "甲", "human": "乙", "votes": {"丙": 2}, "ref": {"char": "丁"}}
     assert keep_of(card, ["戊"]) == frozenset("甲乙丙戊")
+
+
+def test_keep_of_reader_field_shown_cands_and_alt():
+    """保留集读读者改字意见 reader（[{c,n,note}]）、cands.list（含 src.reader）、卡上已显示过的 alt（GM2/CV3 12-22）。"""
+    from guji_manager.review.alt_cands import keep_of
+    card = {"reader": [{"c": "删", "n": 2}], "cands": {"list": [{"c": "尽", "src": {"reader": 1}}, {"c": "万", "src": {}}]},
+            "alt": [{"c": "热"}]}
+    assert keep_of(card) == frozenset("删尽万热")
+
+
+def test_vote_chars_reads_web_votes_and_picks(tmp_path):
+    """该格已有的点票、二选一票字进保留集；别的来源（批脚本）不算；册名按数值认。"""
+    import json as _j
+    from guji_manager.review.alt_cands import vote_chars
+    d = tmp_path / "decisions"
+    d.mkdir()
+    rows = [{"id": "1", "cell_key": "001:3:4:5", "value": "删", "source": "web_vote"},
+            {"id": "2", "cell_key": "01:3:4:6", "value": "尽", "source": "", "kind": "pick2"},
+            {"id": "3", "cell_key": "01:3:4:7", "value": "热", "source": "console"},
+            {"id": "4", "cell_key": "02:3:4:5", "value": "数", "source": "web_vote"}]
+    (d / "01.jsonl").write_text("\n".join(_j.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    got = vote_chars("01", tmp_path)
+    assert got == {"01:3:4:5": frozenset("删"), "01:3:4:6": frozenset("尽")}
