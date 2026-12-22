@@ -239,3 +239,35 @@ def test_reconcile_stamps_page_sha_top_level_without_rewriting(tmp_path):
     assert "page_sha" not in next(x for x in s2.items.values() if x["cell"] == "2:1:1")
     cells = P.export_sheet(s)["cells"]
     assert {c["cell"]: c.get("page_sha") for c in cells}["1:1:3"] == "S2@alt3+P"
+
+
+def test_merge_cands_refreshes_page_sha_only_for_same_cell(tmp_path):
+    """现算候选时换戳（page_sha，2026-12-22）：旧卡没戳不补；有戳且 u 与现行账一致才换；确认不了的不刷、进「戳未刷」。"""
+    from guji_manager.review.cands_merge import merge_cands
+    s = _store(tmp_path)
+    P.reconcile(s, _cells(("1:1:1", "a"), ("1:1:2", "b"), ("1:1:3", "c"), ("1:1:4", "d")), src="r1",
+                fps={f"1:1:{i}": f"f{i}" for i in range(1, 5)},
+                us={"1:1:1": 11, "1:1:2": 12, "1:1:3": 13, "1:1:4": 14},
+                stamps={"1:1:1": "OLD", "1:1:2": "OLD", "1:1:3": "OLD"})       # 1:1:4 旧卡没戳
+    new = {c: "NEW" for c in ("1:1:1", "1:1:2", "1:1:3", "1:1:4")}
+    r = merge_cands(s, [], by="t", stamps=new, us_now={"1:1:1": 11, "1:1:2": 99, "1:1:4": 14})   # 1:1:2 u 变了；1:1:3 账里没这格
+    by = {x["cell"]: x for x in s.items.values()}
+    assert by["1:1:1"]["page_sha"] == "NEW" and r["戳刷新"] == 1
+    assert by["1:1:2"]["page_sha"] == "OLD" and by["1:1:3"]["page_sha"] == "OLD"
+    assert sorted(r["戳未刷"]) == ["1:1:2", "1:1:3"]
+    assert "page_sha" not in by["1:1:4"]                                          # 旧卡不补戳
+    # 不给 stamps：行为与从前一样（返回里没有戳的键）
+    assert "戳刷新" not in merge_cands(s, [], by="t")
+
+
+def test_items_line_with_page_sha_survives_scan(tmp_path):
+    """条目行带顶层 `page_sha` 进中心库扫描：整行原样在 raw 里（列只取声明过的几列），不丢不报错（没试写正式库／Worker）。"""
+    from guji_manager.datastore.scope import scan_files
+    line = json.dumps({"id": "pi_x", "ver": 1, "cell": "1:1:1", "state": "open", "op": "open", "by": "t", "at": "a",
+                       "src": "pipeline", "fp": "f", "u": 7, "page_sha": "S@alt3+P", "doc": {"review": "pending"}},
+                      ensure_ascii=False, sort_keys=True)
+    files = {"workspace.yaml": b"id: tws\n", "feedback/lists/pending/B/001.items.jsonl": (line + "\n").encode()}
+    res = scan_files([(k, (lambda v=v: v)) for k, v in files.items()], "W")
+    rows = [r for r in res.rows if r.tbl == "pending_items"]
+    assert len(rows) == 1 and json.loads(rows[0].raw)["page_sha"] == "S@alt3+P"
+    assert rows[0].cols["cell"] == "1:1:1" and not res.problems

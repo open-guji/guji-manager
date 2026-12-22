@@ -490,7 +490,7 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                         d2.setdefault("prior", {"id": r["event"]})
                     upd["doc"] = d2
         if upd and stamps and stamps.get(c.get("cell") or "") and any(o in ops for o in ("move", "fp", "reopen")) \
-                and r.get("page_sha") != stamps[c.get("cell") or ""]:
+                and (r["state"] != "resolved" or "reopen" in ops) and r.get("page_sha") != stamps[c.get("cell") or ""]:
             upd["page_sha"] = stamps[c.get("cell") or ""]       # 卡本身变了（挪格／图变／重开）：戳换成这次出卡的；单为补戳不写
         if not upd:
             out["不变"] += 1

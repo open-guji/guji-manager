@@ -374,9 +374,27 @@ def cmd_pending(a) -> int:
             attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
             from .review.cands_attach import ring_cards
             cards += ring_cards(a.book, store.by_state("open"))      # 叠格卡：圈内读字作候选
+        stamps = us_now = None
+        if not a.cards and ws is not None:
+            # 现算那一刻的页状态戳（只给「条目已有 page_sha」的旧卡换戳用，merge_cands 里确认还是同一格才换）
+            try:
+                from .feedback.pending_cells import page_stamps
+                from .land import products_of
+                from .u_stamp import u_map_lenient
+                cells_o = [r["cell"] for r in store.by_state("open") if r.get("page_sha")]
+                pages = {int(c.split(":")[0]) for c in cells_o}
+                by_pg = page_stamps(products_of(ws), a.book, pages) if pages else {}
+                stamps = {c: by_pg[int(c.split(":")[0])] for c in cells_o if int(c.split(":")[0]) in by_pg}
+                us_now = u_map_lenient(a.book, cells_o)[0] if stamps else None
+            except Exception as e:  # noqa: BLE001 —— 戳是附加信息：取不到就不刷，不挡候选字
+                print(f"ⓘ 页状态戳没取到，不刷戳（{type(e).__name__}: {e}）", file=sys.stderr)
+                stamps = us_now = None
         res = merge_cands(store, cards, by=by or "script:cands-merge",
-                          why=a.why or "补候选字 cands/1（CV3）")
-        print(f"{a.book} {text_id}/{chapter}：" + "、".join(f"{k} {v}" for k, v in res.items()))
+                          why=a.why or "补候选字 cands/1（CV3）", stamps=stamps, us_now=us_now)
+        res_show = {k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}
+        print(f"{a.book} {text_id}/{chapter}：" + "、".join(f"{k} {v}" for k, v in res_show.items()))
+        if res.get("戳未刷"):
+            print(f"ⓘ {len(res['戳未刷'])} 格页状态戳没刷（条目没 u、或 u 与现行账里这格不同，不确定还是同一格）：{' '.join(res['戳未刷'][:20])}")
         if a.dry_run:
             print("（--dry-run，没写）")
             return 0
