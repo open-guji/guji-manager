@@ -44,7 +44,7 @@ IDLE_BOARD_S = 300           # 空闲执行方刷新看板的节流（秒）
 #: 准备 db-pull 段遇 D1 过载的重试次数／基础等待秒（第 n 次等 n×基础×抖动）；GUJI_PREP_OVERLOAD_RETRIES=0 关
 PREP_OVERLOAD_RETRIES = int(os.environ.get("GUJI_PREP_OVERLOAD_RETRIES") or 3)
 PREP_OVERLOAD_WAIT_S = float(os.environ.get("GUJI_PREP_OVERLOAD_WAIT_S") or 30)
-_D1_OVERLOAD = re.compile(r"overloaded|too many resources|\b503\b|\b429\b|d1_overloaded", re.I)
+_D1_OVERLOAD = re.compile(r"overloaded|too many resources|CPU time limit|\b50[0-4]\b|\b429\b|d1_overloaded|internal", re.I)
 _PREP_ENV_PARTS = {"cv", "克隆工作区", "db-pull", "取原图", "模板索引", "基线包"}
 #: 准备脚本输出里这些错是配置问题（不是网络／库），换会话重试也一样
 _CONFIG_ERR = re.compile(r"\bBookConfigError\b|/books/[^/'\s]+\.yaml'?: No such file")

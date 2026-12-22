@@ -219,7 +219,7 @@ _fails = 0                                        # 本进程看板写失败累�
 
 def _overloaded(e: Exception) -> bool:
     t = str(e).lower()
-    return "overloaded" in t or "too many resources" in t or "503" in t or "429" in t
+    return any(k in t for k in ("overloaded", "too many resources", "cpu time limit", " 500 ", " 502 ", " 503 ", " 504 ", "429", "internal"))
 
 
 def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None = None) -> dict | None:

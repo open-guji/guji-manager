@@ -2,6 +2,21 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
+## [0.8.71] - 2026-12-22
+
+> 发版说明（GM2）：PATCH。放行规则（dev 上 050d4a61 等六笔，已审）、db-pull 过载本机重试、--detach 启动慢不起第二个进程。
+- 修：`admit_gate`、收单 `ai_ruling_chars`、`glyph_audit_ai.gate_check` 调 `carve_pairs_env` 时传书（书名 TSV 并集才在放行闸里生效）；加测试。
+- PATCH（12-22，GM2）：`run-one --detach` 启动检查到时进程还活着就算起来了（升级、查中心库、磁盘下限、补装依赖可能比窗口慢，日志里暂时没「上线」）；原先把活着的进程当失败再起第二个，同一张单会有两个进程同时跑（cc-B-53 #30311 报「后台起不来」）。回退第二招前先结束第一招遗留进程。
+- PATCH（12-22，GM2）：执行机准备阶段 db-pull 遇中心库 D1 过载（503／overloaded／429）先在本机退避重试 3 次（第 n 次等 n×30 秒±抖动，写 warn 事件好计数），不再立刻退回排队换机器重来（#30342 一晚三次）；中心库连接的退避加 ±30% 抖动，一批执行机不同秒重试。GUJI_PREP_OVERLOAD_RETRIES=0 可关。
+- 收轮检查 round-check：册配置 page_kinds.cover 名单页，若 main 包该页有放行字而候选包该页 0 格，summary.json 记 cover_lost，收轮结论行加「⚠cover 页丢格」列页号与格数（只报不挡，落册前必须看图；有正文字就移出 cover 名单重放）。（WYG 汉书01线，三国志 P1 12-22 提）
+- PATCH（12-22，GM2）：任务库／中心库的 D1 过载以 400 sql_error 回来（「D1 DB is overloaded」「exceeded its CPU time limit and was reset」）时，当作可重试的瞬时错（OperationalError），领单、写回、看板等经 DB 包装层退避重试，不再直接当语句错退出（#30311 领单整批回滚后 run-one 起不来）。
+- PATCH（12-22，GM2）：收回过期领单时，同一次有 ≥5 条领单过期（多半是任务库自己卡了、心跳写不进去，不是这么多机器同时死）先缓 3 分钟再收，期间心跳续上就不判失联；过期很久的照收，少量过期立即收。GUJI_JOBS_MASS_REAP_N／GUJI_JOBS_MASS_REAP_GRACE_S 可调，N=0 关（12-22 03:19 大查询那几分钟 #30334 在好端端的机器上被收回）。
+- PATCH（12-22，GM2，任务库 D1 CPU 超限 #30311）：①`list_jobs`（`guji job ls`、看板）不再把全表连同 spec 读出来排序（CV0 统计：每次约 5.9 万行、3–6 秒），改成在跑／排队／其余三段各取至多 limit 个号再按号取整行，顺序与原来一致；②`jobs/d1.py` 请求超过 `GUJI_JOBS_SLOW_S`（缺省 3 秒）或 Worker 回报 rows_read ≥ `GUJI_JOBS_SLOW_ROWS`（缺省 2 万）时，在 `GUJI_JOBS_SLOW_LOG`（缺省 ~/.guji-jobs-slow.log）记一行 JSON（语句头前 80 字、条数、耗时、duration／rows_read／rows_written；不含参数与令牌），失败的批一律记，设 0 关；Worker 回 meta 前只有耗时。派单器（ai-team tools/jobs-dispatcher）近 30／60 分钟 attempt 统计另缓存 90 秒（`DISPATCH_STATS_CACHE_S`）。attempt 的 finished_at 索引待用户点头，未建。
+- PATCH（12-22，GM2）：执行方上线的「收回本执行方上个进程没收尾的 #N」只报**自己**的单（`store_d1.own_reaped`）。那批语句顺带收了全库过期租约，以前一股脑报成自己的（cc-B-13 上线时把 srv-gcp-1 冻结醒来前过期的 #30328 报成自己的）；库里没误收，只是日志误导。
+- 修：land-web 落 1.x 册前先 `guji db pull --only feedback/events` 补齐人裁账（骨架只拉 books/，云端 1.x 守卫「取不到人裁事件」一直 guard-stop，殿本 01 册 12-22）；拉失败报出册号、守卫保留；加测试。
+
 ## [0.8.70] - 2026-12-22
 
 > 发版说明（GM2）：PATCH。左行单行小注 manager 侧（收轮检查跳过旗标段、uid advance 排除假 a 并记 why、md 写 `<|字>`）；领单磁盘下限 disk_min_gb（decide 类缺省 15GB）；near-wenyi、看板重试、自检等累积片段。**左行小注只在后汉书 06 p53 第5列的真包上注入旗标做过模拟，cv 真出旗标的包还没有，cv 带旗标的版本出来后要用真包补验一次。**

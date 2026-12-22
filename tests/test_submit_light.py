@@ -390,3 +390,27 @@ def test_run_one_detach_slow_start_does_not_spawn_twice(monkeypatch, tmp_path, c
     assert cli._run_one_detach(61, None) == 0
     time.sleep(0.5)
     assert marker.read_text().count("x") == 1                            # 只起了一个
+
+
+def test_d1_400_cpu_limit_is_retryable_operational_error(monkeypatch):
+    """D1 把「过载／CPU 超时被重置」以 400 sql_error 回来：当作可重试的瞬时错（OperationalError），不是 ProgrammingError。"""
+    import io
+    import json
+    import urllib.error
+    import pytest
+    from guji_manager.jobs import d1
+    monkeypatch.setattr(d1.time, "sleep", lambda s: None)
+    body = json.dumps({"error": "sql_error", "message": "D1_ERROR: D1 DB exceeded its CPU time limit and was reset"}).encode()
+
+    def boom(req, context=None, timeout=0):
+        raise urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO(body))
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    b = d1._HttpBackend("https://x", ["t"])
+    with pytest.raises(d1.OperationalError):
+        b.post({"query": {"sql": "select 1", "params": []}}, retry=False)
+    # 真正的语句错仍是 ProgrammingError
+    body2 = json.dumps({"error": "sql_error", "message": "no such table: foo"}).encode()
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, context=None, timeout=0: (_ for _ in ()).throw(
+        urllib.error.HTTPError("u", 400, "bad", {}, io.BytesIO(body2))))
+    with pytest.raises(d1.ProgrammingError):
+        b.post({"query": {"sql": "select 1", "params": []}}, retry=False)

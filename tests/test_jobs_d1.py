@@ -504,3 +504,18 @@ def test_slow_log_records_head_without_params(tmp_path, monkeypatch):
     rows = [_json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
     assert rows[0]["stmts"] == ["SELECT a FROM job"] and rows[0]["rows_read"] == 50000
     assert rows[1]["kind"] == "batch-fail" and rows[1]["n"] == 2 and rows[1]["secs"] == 9.0
+
+
+def test_reap_defers_when_many_leases_expire_at_once(conn):
+    """同一次有 ≥5 条领单刚过期：多半是任务库卡了，缓 3 分钟再收（心跳续上就不判失联）；过期很久的照收；少量过期立即收。"""
+    ids = []
+    for i in range(6):
+        a = _sub(conn, f"hm{i}", book=f"vol1{i}")
+        _, att = S.claim(conn, f"w{i}")
+        ids.append((a["id"], att["id"]))
+    for _, aid in ids:      # 刚过期 10 秒
+        _set(conn, "UPDATE attempt SET lease_until = strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 seconds') WHERE id = ?", aid)
+    assert S.reap(conn) == []                                # 6 条同时过期、都没过 3 分钟：缓一轮
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", ids[0][1])
+    out = S.reap(conn)                                       # 过期很久的那条照收
+    assert out == [(ids[0][0], "queued")]

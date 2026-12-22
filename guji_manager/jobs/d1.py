@@ -30,6 +30,9 @@ JSON_COLS = frozenset({"spec", "data", "depends_on", "machine", "argv", "steps",
 BOOL_COLS = frozenset({"cancel_requested", "force", "stopped", "online"})
 
 
+_D1_BUSY = re.compile(r"overloaded|too many resources|exceeded its CPU time limit|was reset|D1_RESET", re.I)
+
+
 class OperationalError(Exception):
     """连不上、超时、5xx：可以重连再试（store.DB 认它）。"""
 
@@ -188,7 +191,11 @@ class _HttpBackend:
                     ti += 1
                     continue
                 msg = f"任务库 {e.code} {j.get('error', '')}：{j.get('message', '')}"
-                if e.code == 429 or e.code >= 500:
+                if e.code == 400 and _D1_BUSY.search(msg):      # D1 一时过载／CPU 超时被重置：以 400 sql_error 回来，也是可重试的瞬时错
+                    e_code = 503
+                else:
+                    e_code = e.code
+                if e_code == 429 or e_code >= 500:
                     last = OperationalError(msg)
                     if i + 1 < tries:
                         time.sleep(min(20, 2 * 2 ** i))
