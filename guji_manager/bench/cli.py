@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sys
@@ -474,10 +475,32 @@ def job_specs(a) -> list[dict]:
     return out
 
 
+#: 整册切分类 bench 在这些书上已让 ≥3 台 16 GB 无 swap 的执行机整机重启／失联（脉经 99k3i35yww：#30810 等；后汉书 988g25ri0x：#30863，
+#: 12-22，约跑 27 分钟时停在「冻结」行之后＝进了 cut 跑段）。原因没量出来（疑内存），先拒整册、要求按页段拆；量出每页内存、改成流式后撤。
+WHOLE_VOL_HEAVY_BOOKS = frozenset({"99k3i35yww", "988g25ri0x"})
+
+
+def whole_vol_check(raws: list[dict], allow: bool = False) -> list[str]:
+    """cut- 系 bench 在大书上不带 `--arg pages=` 就是整册：→ 拒收理由（空＝放行）。`--allow-whole` 或 GUJI_ALLOW_WHOLE_BENCH=1 放行。"""
+    if allow or os.environ.get("GUJI_ALLOW_WHOLE_BENCH") == "1":
+        return []
+    bad = []
+    for r in raws:
+        b = r.get("bench") or {}
+        if str(b.get("id", "")).startswith("cut-") and str(b.get("book")) in WHOLE_VOL_HEAVY_BOOKS and not (b.get("args") or {}).get("pages"):
+            bad.append(f"{b['id']} {b['book']}" + (f" 册{','.join(map(str, b['vols']))}" if b.get("vols") else ""))
+    return bad
+
+
 def submit_jobs(a) -> None:
     if a.against or a.ws or a.dataset or a.cache or a.out or a.offline:
         sys.exit("--job 不收 --against、--ws、--dataset、--cache、--out、--offline（执行机自己备资源；对照用 guji bench ab 或事后比结果）")
     raws = job_specs(a)
+    bad = whole_vol_check(raws, getattr(a, "allow_whole", False))
+    if bad:
+        sys.exit("✗ 整册切分 bench 在这几本大书上已让多台执行机整机重启／失联：" + "；".join(bad)
+                 + "。请按页段拆交：guji bench run cut-2d --book <书> --vol <册> --arg pages=1-65 --job …（页段结果不发布、不标基线，之后 guji bench merge 合并）。"
+                 "确要整册加 --allow-whole（风险自担）")
     if a.dry_run:
         from .._cv import jobs_spec as SP
         from .. import __version__ as mver
@@ -1465,6 +1488,7 @@ def add_parser(sub) -> None:
     p.add_argument("--timeout", type=int, default=900, help="老评测器超时秒数")
     p.add_argument("--job", action="store_true", help="run／guard：不在本机跑（guard 每个 bench×书一张单、各执行机并行），交任务库由执行机跑（kind=bench，结果写回任务库，"
                    "`guji job show <号>` 看）；heavy 级建议这样")
+    p.add_argument("--allow-whole", action="store_true", help="--job：脉经、后汉书的 cut- 系 bench 默认拒整册（多台执行机整机重启），确要整册才加")
     p.add_argument("--cv", default=None, help="--job：执行机用哪版 cv（tag／分支／提交；缺省本机 cv 的提交）")
     p.add_argument("--why", default=None, help="--job：交单说明")
     p.add_argument("--manager-min", default=None,
