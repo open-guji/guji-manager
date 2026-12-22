@@ -35,22 +35,24 @@ def released_v01(ws: str, vol: str) -> str | None:
     """已出 v0.1 的册自动重算一律跳过并记原因（用户 11-25、11-30「出过 v0.1 的册不重跑」；CV0、QTW 12-22 确认适用所有书）。
 
     以 book-text main 现行 ``index.json`` 里这一册的 ``text_version`` ≥ 0.1.0 为准，不靠名单。只拦自动重算；用户批准的重跑照旧手动交单。
-    读不到 book-text 时不拦（按排除名单老办法），打一行警告。``GUJI_RECOMPUTE_SKIP_V01=0`` 关。"""
+    读不到 book-text 时**抛 ``BookTextUnreadable``**：这趟不建单、不动游标，等下趟再试（读不到就放行等于已出 v0.1 的册又被自动重跑，用户不许）。``GUJI_RECOMPUTE_SKIP_V01=0`` 关。"""
     if os.environ.get("GUJI_RECOMPUTE_SKIP_V01", "1") == "0":
         return None
     if ws not in _V01_CACHE:
         vers: dict[str, str] = {}
-        try:
-            import json
+        import json
 
-            from ..online_lists import book_text_dir
-            from ..uid.booktext import _fetch
-            raw = _fetch(f"{book_text_dir('', ws).lstrip('/')}/default/index.json")
+        from ..online_lists import book_text_dir
+        from ..uid.booktext import BookTextUnreadable, _fetch
+        try:
+            raw = _fetch(f"{book_text_dir('', ws).lstrip('/')}/default/index.json", strict=True)   # 404 → None（这书没有 book-text 章目录）；网络失败 → 抛
             for c in (json.loads(raw).get("chapters") or []) if raw else []:
                 if c.get("text_version"):
                     vers[str(c.get("file"))] = str(c["text_version"])
+        except BookTextUnreadable:
+            raise
         except Exception as e:  # noqa: BLE001
-            print(f"⚠ 读不到 {ws} 的 book-text index（{type(e).__name__}）：已出 v0.1 的册不自动跳过，只按排除名单", file=sys.stderr)
+            raise BookTextUnreadable(f"读不到 {ws} 的 book-text index（{type(e).__name__}: {e}）") from e
         _V01_CACHE[ws] = vers
     v = _V01_CACHE[ws].get(vol if len(vol) >= 3 else vol.zfill(3))
     if v:
