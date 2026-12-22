@@ -54,8 +54,35 @@ def load_revoked(*dirs) -> tuple[set, set]:
     return ids, keys
 
 
+def _ts(x):
+    from datetime import datetime, timezone
+    try:
+        d = datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def swap_times(bk) -> dict[str, str]:
+    """各册 book-text 文件上一次「按包落字」（换包／重放，提交说明含 换包|重放|swap|replay）的时间。读不到（没历史）的册不进结果。"""
+    from . import land_web as LW
+    try:
+        LW._git(bk.wt, "fetch", "-q", "--depth=3000", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+    except RuntimeError:
+        pass
+    out = {}
+    for v, stem in bk.stems.items():
+        if not stem:
+            continue
+        f = f"{LW.bt_dir(bk.text_id)}/{stem}.char.json"
+        t = LW._git(bk.wt, "log", "-1", "--format=%cI", "-E", "--grep=换包|重放|swap|replay", "origin/dev", "--", f, check=False).strip()
+        if t:
+            out[v] = t
+    return out
+
+
 def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stems=None, retired=None, revoked=(set(), set()),
-             canon=None) -> dict:
+             canon=None, swap_ts=None, ws_id: str = "") -> dict:
     """纯函数：ai／human 行 → {vol: {各计数, gaps:[明细]}}。
 
     每个 AI 放行格（册, u；现行＝无人裁时最新 ts 的 AI confirm）必落进下面一类：
@@ -64,6 +91,7 @@ def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stem
     gap 再分：gap_blank（现文本空位）／gap_diff（现文本是别的字）。每个 gap 带 ``why``：
       blank：fill_ok 可补｜revoked 已撤放行不补｜pos_mismatch u 现在指别的格｜multi_ai 同格多条 AI 裁定且字不同｜
       diff：older_ai 现文本是同格较早一条 AI 的字（后来的 AI 裁定没落）｜pos_mismatch｜revoked｜other 现文本被改过或冲突，待人看。
+    ``held_batch``：批次在暂不落名单（ai_hold）。
     ``canon(vol, ch)`` 给就用它算规范字（canon_release），``canon_value`` 记在明细里；不给则原样。"""
     stems = stems or {}
     retired = retired or {}
@@ -83,10 +111,11 @@ def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stem
             allai.setdefault((v, int(r["u"])), []).append(r)
     out: dict[str, dict] = {}
     zero = ("ai_cells", "landed", "landed_by_norm", "human_covered", "human_text_ok", "human_text_differs", "no_cell", "vol_missing",
-            "u_retired", "u_missing", "gap", "gap_blank", "gap_diff")
+            "u_retired", "u_missing", "gap", "gap_blank", "gap_diff", "late_blank", "late_diff", "early_blank", "early_diff")
+    # landed_ids：已落的现行 AI 行 id（sweep --ai --apply 标 consumed 用；不进 total）
     for (v, u), rows in sorted(allai.items()):
         r = max(rows, key=lambda x: str(x.get("ts")))
-        o = out.setdefault(v, {**{k: 0 for k in zero}, "why": {}, "gaps": []})
+        o = out.setdefault(v, {**{k: 0 for k in zero}, "why": {}, "gaps": [], "landed_ids": []})
         o["ai_cells"] += 1
         h = hum.get((v, u))
         cell = lookup(v, u)
@@ -101,24 +130,32 @@ def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stem
         if cell_matches(cell, r, same_for(v)):
             o["landed"] += 1
             o["landed_by_norm"] += cell.get("c") != r["value"]
+            o["landed_ids"].append(r["id"])
             continue
         o["gap"] += 1
         blank = cell.get("c") in (None, "", "□", "〓", "▣") or bool(cell.get("lacuna"))
         o["gap_blank" if blank else "gap_diff"] += 1
         key = r.get("cell_key")
         others = {x["value"] for x in rows if x["value"] != r["value"]}
+        from .ai_hold import held
         if r["id"] in rev_ids or _tail(key) in rev_keys:
             why = "revoked"
+        elif held(ws_id, r.get("batch")):
+            why = "held_batch"
         elif cell.get("a") and _tail(key) and cell["a"] != _tail(key):
             why = "pos_mismatch"
         elif blank:
             why = "multi_ai" if others else "fill_ok"
         else:
             why = "older_ai" if cell.get("c") in others else "other"
+        st = _ts((swap_ts or {}).get(v))
+        at = _ts(r.get("ts"))
+        late = bool(st and at and at > st)         # AI 裁定晚于该册上次按包落字＝待落，等重放进文本；早于才是真要细查（无历史＝算早于）
+        o[("late_" if late else "early_") + ("blank" if blank else "diff")] += 1
         k2 = ("blank_" if blank else "diff_") + why
         o["why"][k2] = o["why"].get(k2, 0) + 1
         o["gaps"].append({"u": u, "cell_key": key, "cell_a": cell.get("a"), "ai": r["value"], "canon": canon(v, r["value"]) if canon else r["value"],
-                          "text": cell.get("c"), "why": k2, "id": r["id"], "by": r.get("submitted_by"), "batch": r.get("batch"), "ts": r.get("ts")})
+                          "text": cell.get("c"), "why": k2, "late": late, "swap_ts": (swap_ts or {}).get(v), "id": r["id"], "by": r.get("submitted_by"), "batch": r.get("batch"), "ts": r.get("ts")})
     return out
 
 
@@ -154,7 +191,7 @@ def compare(text_id: str, *, revoked=(set(), set()), vols: set[str] | None = Non
         if bk.stems.get(v) and f.exists():
             retired[v] = {x["u"] for x in json.loads(f.read_text(encoding="utf-8")).get("u_retired", []) if isinstance(x, dict) and "u" in x}
     res["vols"] = {v: o for v, o in classify(ai, human, bk.names, bk.lookup, bk.same, stems=bk.stems, retired=retired, revoked=revoked,
-                                              canon=canon).items() if not vols or v in vols}
+                                              canon=canon, swap_ts=swap_times(bk), ws_id=ws).items() if not vols or v in vols}
     for o in res["vols"].values():
         for k, n in o.items():
             if isinstance(n, int):
@@ -171,6 +208,9 @@ def main(argv=None) -> int:
     p.add_argument("--out", help="把完整结果（含漏落格明细）写到这个 json 文件；缺省只打汇总")
     p.add_argument("--samples", type=int, default=5)
     p.add_argument("--vols", help="只看这些册（逗号分隔）")
+    p.add_argument("--fill-ids", help="把「空位可补」（fill_ok）的决定行 id 写到这个文件（一行一个）；配 land-web --from-batch <id…> --include-ai 只落这些格")
+    p.add_argument("--skip-vols", help="--fill-ids 时跳过这些册（逗号分隔，如暂缓册 02,03）")
+    p.add_argument("--reviewed-list", help="干跑清单（tsv）：现行 AI 字属「已复核批」、现文本还不是它、也不是人裁／已撤的格：册、格位、旧字、新字、批、类别、早晚、暂缓册标记")
     p.add_argument("--revoked-dir", action="append", default=[], help="已撤放行存档目录（可多次给）：里面的行 id／格号不能补回")
     a = p.parse_args(argv)
     vols = {x.strip() for x in (a.vols or "").split(",") if x.strip()} or None
@@ -180,6 +220,188 @@ def main(argv=None) -> int:
         full[b] = r
         t = r["total"]
         print(f"{b}\t" + "\t".join(f"{k}={v}" for k, v in t.items() if k != "why") + f"\twhy={t.get('why', {})}")
+    if a.reviewed_list:
+        from .ai_hold import held_vols, is_reviewed
+        L = ["册\t格位\tu\t旧字(现文本)\t新字\t批\t类别\t早晚\t暂缓册"]
+        for b, r in full.items():
+            hv = held_vols(r["ws"])
+            for v, o in r["vols"].items():
+                for g in o["gaps"]:
+                    if is_reviewed(r["ws"], g["batch"]) and not g["why"].endswith(("revoked", "held_batch", "pos_mismatch")):
+                        L.append("\t".join(map(str, [v, g["cell_key"], g["u"], g["text"], g["canon"], g["batch"], g["why"], "晚于" if g["late"] else "早于",
+                                                     ("暂缓:" + hv[v]) if v in hv else ""])))
+        Path(a.reviewed_list).write_text("\n".join(L) + "\n", encoding="utf-8")
+        print(f"已复核批干跑清单 {len(L) - 1} 格 → {a.reviewed_list}")
+    if a.fill_ids:
+        skip = {x.strip() for x in (a.skip_vols or "").split(",") if x.strip()}
+        ids = [g["id"] for r in full.values() for v, o in r["vols"].items() if v not in skip for g in o["gaps"] if g["why"] == "blank_fill_ok"]
+        Path(a.fill_ids).write_text("\n".join(ids) + ("\n" if ids else ""), encoding="utf-8")
+        print(f"fill_ok {len(ids)} 条 → {a.fill_ids}")
     if a.out:
         Path(a.out).write_text(json.dumps(full, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
+
+
+def sweep_ai(text_id: str, *, apply: bool = False, vols: set[str] | None = None, skip_vols: set[str] | None = None,
+             revoked=(set(), set()), client=None, **kw) -> dict:
+    """``consumed-sweep --ai``：不依赖 consumed 值（AI 行写入时 consumed 为空，to-land 看不见），按 seq 拉全量比对。
+    ``apply``：只把「现行 AI 行、现文本已是这个字」的行标 consumed（不碰历史 NULL 的别的行，不整批置 0）；
+    真缺口（空位可补）只列 id（``fill_ids``），落字走 ``land-web --from-batch <id…> --include-ai``（含 canon、手改守卫）。
+    ``skip_vols`` 里的册（暂缓册）不标、不列。"""
+    from . import land_web as LW
+    from .decisions_client import DecisionsClient
+    dc = client or DecisionsClient()
+    db = LW._d1()
+    ws = LW.ws_of(db, text_id)
+    bk = kw.pop("book", None) or Book(text_id, ws, db, kw.pop("root", None) or Path.home() / "land-web")
+    r = compare(text_id, vols=vols, revoked=revoked, client=dc, book=bk, **kw)
+    skip = set(skip_vols or ())
+    fill, to_mark, marked = [], 0, 0
+    for v, o in r["vols"].items():
+        if v in skip:
+            continue
+        to_mark += len(o["landed_ids"])
+        fill += [g["id"] for g in o["gaps"] if g["why"] == "blank_fill_ok"]
+        if apply and o["landed_ids"]:
+            marked += dc.mark_consumed(r["ws"], o["landed_ids"], bk.text_version(v))
+    return {"book": text_id, "ws": r["ws"], "total": r["total"], "to_mark": to_mark, "marked": marked, "fill_ids": fill}
+
+
+# ── 人裁普查（12-22，总管令：人裁有字、正文不同或仍是 □ 的数，按书／原因）──────────────────────────────
+
+_REAL_BY = {"sheldon", "Sheldon", "sheldon-B", "member:KPMPK8HK", "anon:010088dcf43c462b"}
+
+
+def is_real_human(r: dict) -> bool:
+    """是不是真人点的：提交人是用户本人的账号（sheldon／Sheldon／sheldon-B／member:KPMPK8HK／其匿名号），或来源匿名号是用户号。
+    model、user（脚本记的）、anon:<线名>、各线脚本名 都不算。局限：别线脚本借用户名转写的行认不出来。"""
+    by = str(r.get("submitted_by") or "")
+    src = str(((r.get("extra") or {}).get("source")) or "")
+    return by in _REAL_BY or any(a in src for a in ("010088dcf43c462b",)) and by != "model"
+
+
+def human_tier(r: dict) -> str:
+    """人裁行的来源三档（总管 12-22）：本人＝用户本人账号；模型＝明确是模型／脚本写的（model、claude-*、anon:<线名>、歲暫歸一批、各线脚本名）；
+    不明＝旧通道通用名 user、local-dev@127.0.0.1 等（没有别的证据前一律按人裁，不降级、不许 AI 盖）。"""
+    by = str(r.get("submitted_by") or "")
+    batch = str(r.get("batch") or "")
+    if is_real_human(r):
+        return "本人"
+    if by == "model" or by.startswith(("claude", "anon:")) or "歲暫歸一" in batch:
+        return "模型"
+    return "不明"
+
+
+def human_census(text_id: str, *, vols=None, root: Path | None = None, client=None, book: Book | None = None) -> dict:
+    """只读：中心库该书全部人裁（level=human，或 reader 且 confirmed=1；每（册,u）取最新 ts）对 book-text 现字。
+    分类：ok／ok_by_norm（码位归一同字）／blank（正文是 □ 空位）／diff（正文是别的字）／no_cell（vol_missing／u_retired／u_missing）／
+    non_char（人裁值不是单个字，如待审标记，不比）。diff、blank 再分 pos_mismatch（u 现在指别的格）、
+    later_ai（有晚于人裁的 AI 裁定且正文等于它）、older_human（正文等于同格较早的人裁）、other。"""
+    from . import land_web as LW
+    from .decisions_client import DecisionsClient
+    db = LW._d1()
+    ws = LW.ws_of(db, text_id)
+    dc = client or DecisionsClient()
+    bk = book or Book(text_id, ws, db, root or Path.home() / "land-web", None)
+    rows = _pull(dc, ws, "human") + _pull(dc, ws, "reader")
+    ai = _pull(dc, ws, "ai")
+    hum: dict[tuple, list] = {}
+    for r in rows:
+        if not (r.get("level") == "human" or (r.get("level") == "reader" and r.get("confirmed"))):
+            continue
+        v = _vol_of(r.get("book"), bk.names)
+        if v is not None and (not vols or v in vols):
+            hum.setdefault((v, int(r["u"])), []).append(r)
+    aiby: dict[tuple, list] = {}
+    for r in ai:
+        v = _vol_of(r.get("book"), bk.names)
+        if v is not None and r.get("value"):
+            aiby.setdefault((v, int(r["u"])), []).append(r)
+    retired = {}
+    for v in bk.names:
+        bk.lookup(v, 0)
+        f = bk.wt / LW.bt_dir(text_id) / f"{bk.stems.get(v)}.char.json"
+        if bk.stems.get(v) and f.exists():
+            retired[v] = {x["u"] for x in json.loads(f.read_text(encoding="utf-8")).get("u_retired", []) if isinstance(x, dict) and "u" in x}
+    res = {"book": text_id, "ws": ws, "human_cells": 0, "vols": {}, "total": {}}
+    for (v, u), rs in sorted(hum.items()):
+        r = max(rs, key=lambda x: str(x.get("ts")))
+        o = res["vols"].setdefault(v, {"human_cells": 0, "ok": 0, "ok_by_norm": 0, "non_char": 0, "no_cell": 0, "vol_missing": 0, "u_retired": 0,
+                                       "u_missing": 0, "blank": 0, "diff": 0, "tier_本人": 0, "tier_模型": 0, "tier_不明": 0, "why": {}, "gaps": []})
+        o["human_cells"] += 1
+        o["tier_" + human_tier(r)] += 1
+        val = r.get("value") or ""
+        if len(val) != 1 and not (len(val) == 2 and ord(val[0]) > 0xFFFF):
+            o["non_char"] += 1
+            continue
+        cell = bk.lookup(v, u)
+        if cell is None:
+            o["no_cell"] += 1
+            o["vol_missing" if not bk.stems.get(v) else "u_retired" if u in retired.get(v, ()) else "u_missing"] += 1
+            continue
+        if cell_matches(cell, r, bk.same(v)):
+            o["ok"] += 1
+            o["ok_by_norm"] += cell.get("c") != val
+            continue
+        blank = cell.get("c") in (None, "", "□", "〓", "▣") or bool(cell.get("lacuna"))
+        o["blank" if blank else "diff"] += 1
+        key = r.get("cell_key")
+        later_ai = [x for x in aiby.get((v, u), []) if str(x.get("ts")) > str(r.get("ts")) and x["value"] == cell.get("c")]
+        older_h = [x for x in rs if x is not r and x.get("value") == cell.get("c")]
+        if cell.get("a") and _tail(key) and cell["a"] != _tail(key):
+            why = "pos_mismatch"
+        elif later_ai:
+            why = "later_ai"
+        elif older_h:
+            why = "older_human"
+        else:
+            why = "other"
+        k2 = ("blank_" if blank else "diff_") + why
+        o["why"][k2] = o["why"].get(k2, 0) + 1
+        o["gaps"].append({"u": u, "cell_key": key, "cell_a": cell.get("a"), "human": val, "text": cell.get("c"), "why": k2, "id": r.get("id"),
+                          "by": r.get("submitted_by"), "ts": r.get("ts"), "batch": r.get("batch"), "tier": human_tier(r)})
+    for o in res["vols"].values():
+        for k, n in o.items():
+            if isinstance(n, int):
+                res["total"][k] = res["total"].get(k, 0) + n
+        for k, n in o["why"].items():
+            res["total"].setdefault("why", {})[k] = res["total"].get("why", {}).get(k, 0) + n
+    res["human_cells"] = res["total"].get("human_cells", 0)
+    return res
+
+
+def ab_ai_census(text_id: str, *, root: Path | None = None, client=None) -> list[dict]:
+    """只读：level=ai 放行、格号带 a/b 的裁定（每（册,u）取现行＝无人裁时最新 AI）对 book-text 现字（GM3 12-22 夹注格空上下文放行普查）。
+    每行：册、u、格号、放行字、批次、现文字、按原格号找不找得到（cell_key 尾＝格 a）、是否有人裁盖。"""
+    import re
+    from . import land_web as LW
+    from .decisions_client import DecisionsClient
+    db = LW._d1()
+    ws = LW.ws_of(db, text_id)
+    dc = client or DecisionsClient()
+    bk = Book(text_id, ws, db, root or Path.home() / "land-web", None)
+    ai = [r for r in _pull(dc, ws, "ai") if re.search(r"[ab]$", str(r.get("cell_key") or ""))]
+    hum = {}
+    for r in _pull(dc, ws, "human") + _pull(dc, ws, "reader"):
+        if r.get("level") == "human" or r.get("confirmed"):
+            v = _vol_of(r.get("book"), bk.names)
+            if v is not None:
+                hum[(v, int(r["u"]))] = r
+    cur: dict[tuple, dict] = {}
+    for r in ai:
+        v = _vol_of(r.get("book"), bk.names)
+        if v is None or not r.get("value"):
+            continue
+        k = (v, int(r["u"]))
+        if k not in cur or str(r.get("ts")) > str(cur[k].get("ts")):
+            cur[k] = r
+    out = []
+    for (v, u), r in sorted(cur.items()):
+        cell = bk.lookup(v, u)
+        key = r.get("cell_key")
+        row = {"vol": v, "u": u, "cell_key": key, "ai": r["value"], "batch": r.get("batch"), "id": r.get("id"), "ts": r.get("ts"),
+               "has_human": (v, u) in hum, "text": None if cell is None else cell.get("c"), "text_a": None if cell is None else cell.get("a")}
+        row["cell_found"] = bool(cell is not None and cell.get("a") == _tail(key))
+        row["same"] = bool(cell is not None and cell_matches(cell, r, bk.same(v)))
+        out.append(row)
+    return out

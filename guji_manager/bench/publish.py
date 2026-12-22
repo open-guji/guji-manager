@@ -95,12 +95,35 @@ def check_baseline(r: dict) -> None:
                          "重标用已发的 tag（--cv vX.Y.Z），或发版后 guji bench baseline --promote 升 rc 护栏结果")
 
 
+def _attach_comparable(r: dict, conn) -> None:
+    """写库前给结果加 `comparable`（对现行基线）：不可比／无基线的行 status 仍是 cv 的 ok／regressed，
+    但下游读它要同时看 comparable.ok（12-22 CV0）。基线行本身记 {"ok": true, "state": "基线"}；已有字段不覆盖；查不到基线按「无基线」。"""
+    try:
+        d = json.loads(r["result"])
+    except ValueError:
+        return
+    if "comparable" in d:
+        return
+    from .baseline import comparability, find
+    if r.get("baseline"):
+        d["comparable"] = {"ok": True, "state": "基线"}
+    else:
+        try:
+            base = find(r["bench"], r["book"], None, conn=conn)   # 现行最新正式基线（pick 的 for_cv 只取更老的版本，这里要同版也算）
+            d["comparable"] = comparability({**d, "n": r.get("n"), "vols": r.get("vols") or d.get("vols")}, base)
+        except Exception as e:  # noqa: BLE001 —— 查基线失败：不写 comparable，不拦发布（下游旧行也没有这个字段，按可比）
+            print(f"⚠ 没判可比性（{type(e).__name__}）：{e}", file=__import__("sys").stderr)
+            return
+    r["result"] = json.dumps(d, ensure_ascii=False, sort_keys=True, default=str)
+
+
 def insert(r: dict, conn=None) -> str:
     if conn is None:
         from ..datastore import d1conn
         conn = d1conn.connect()
     for s in DDL:
         conn.execute(s)
+    _attach_comparable(r, conn)
     cols = ", ".join(f'"{c}"' for c in COLS)
     ph = ", ".join(["%s"] * len(COLS))
     conn.execute(f'INSERT INTO {TABLE} ({cols}) VALUES ({ph}) ON CONFLICT ("run_id") DO NOTHING',
@@ -140,9 +163,10 @@ def history(bench: str, book: str, conn=None, limit: int = 20, all_status: bool 
         conn = d1conn.connect()
     cur = conn.cursor()
     only = "" if all_status else " AND status IN ('ok', 'regressed')"
-    cur.execute(f'SELECT run_id, status, primary_name, primary_value, n, cv, baseline, "by", ran_at FROM {TABLE} '
+    cur.execute(f'SELECT run_id, status, primary_name, primary_value, n, cv, baseline, "by", ran_at, '
+                f"json_extract(result, '$.comparable.state') FROM {TABLE} "
                 f'WHERE bench = %s AND book = %s{only} ORDER BY ran_at DESC LIMIT %s', (bench, book, limit))
-    keys = ("run_id", "status", "primary_name", "primary_value", "n", "cv", "baseline", "by", "ran_at")
+    keys = ("run_id", "status", "primary_name", "primary_value", "n", "cv", "baseline", "by", "ran_at", "comparable")
     return [dict(zip(keys, row)) for row in cur.fetchall()]
 
 
@@ -161,6 +185,15 @@ def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = N
     bad = untrusted_reason(d)
     if bad:
         raise ValueError(f"不可信的结果不升基线（{bad}）")
+    _c = d.get("comparable")
+    if not isinstance(_c, dict):                                    # 护栏单结果还没写过库，对现行正式基线现算
+        from .baseline import comparability, find
+        try:
+            _c = comparability(d, find(d["bench"], d["book"], version, conn=conn))
+        except (Exception, SystemExit):  # noqa: BLE001 —— 查不到基线不拦（旧行没有这个判断）
+            _c = None
+    if isinstance(_c, dict) and _c.get("state") == "不可比":       # 无基线的可以升（首个基线）；册集合／n 对不上的不升
+        raise ValueError(f"不可比的结果不升基线（{_c.get('reason')}）")
     e = d.get("env") or {}
     who = os.environ.get("GUJI_ACTOR") or "?"
     note = (f" [由护栏单 #{job} 升为 v{version} 基线（{who}），原 cv {e.get('cv')}"

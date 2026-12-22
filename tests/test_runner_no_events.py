@@ -174,6 +174,24 @@ def test_gate_asks_central_when_local_decisions_missing(tmp_path):
     assert any(kw.get("level") == "warn" for _m, kw in j3.evs)
 
 
+def test_gate_old_cv_skipped_pull_fails_closed(tmp_path):
+    """12-22 #30517：旧 cv 跳过拉决定后，「有没有人裁」只由中心库答：有→配置类失败（不重排）；问不到→环境类失败，不当 0 条照跑；0→放行。"""
+    import pytest
+    def mk(sub, central):
+        j = _old_cv_job(tmp_path / sub, [], write=False, n=None)
+        j.prep_cv_old = True
+        j._central_human_decisions = lambda book: central
+        return j
+    with pytest.raises(R.StageError) as ei:
+        mk("a", 3)._gate_old_cv_decisions()
+    assert not ei.value.env and "太旧" in str(ei.value) and "0.10.68" in str(ei.value)
+    with pytest.raises(R.StageError) as ei:
+        mk("b", None)._gate_old_cv_decisions()
+    assert ei.value.env and "不照跑" in str(ei.value)
+    mk("c", 0)._gate_old_cv_decisions()
+
+
+
 def test_verify_decisions_complete(tmp_path):
     """12-22 #30289 补：本机人裁行数少于中心库（只漏一部分）→ 整刷一次并退回重排；够了／问不到不拦。"""
     import json

@@ -16,9 +16,9 @@ def test_old_cv_blocked_only_after_v01():
 
 def test_check_waive_and_hint():
     sp = {"kind": "rerun", "book": "01", "cv_ref": "v0.10.1", "pages": "1-300"}
-    p, n = L.check(sp, stage="released")
+    p, n = L.check(sp, stage="released", n_human=0)
     assert p and n and "300" in n[0]
-    p, _ = L.check(sp, waive_old_cv=True, stage="released")
+    p, _ = L.check(sp, waive_old_cv=True, stage="released", n_human=0)
     assert not p
     assert L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30"}, stage="fine", n_all=121)[1]
     assert not L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30"}, stage="fine", n_all=120)[1]
@@ -457,18 +457,18 @@ def _replay_spec(**kw):
 
 def test_replay_no_force_blocks_when_new_decisions():
     from guji_manager.jobs import submit_light as SL
-    p, n = SL.check(_replay_spec(), n_all=10, stage="draft", n_new_decisions=3)
+    p, n = SL.check(_replay_spec(), n_all=10, stage="draft", n_human=0, n_new_decisions=3)
     assert any("没带 force" in x and "新裁定" in x for x in p)
     # 理由放行：不拦、给提示
-    p, n = SL.check(_replay_spec(), n_all=10, stage="draft", n_new_decisions=3, allow_noforce_replay="只想复核旧包")
+    p, n = SL.check(_replay_spec(), n_all=10, stage="draft", n_human=0, n_new_decisions=3, allow_noforce_replay="只想复核旧包")
     assert not p and any("放行" in x for x in n)
     # 带 force／没新裁定／取不到／起步不在定字收尾／整册重切：都不拦
     for kw, nn in (({"force": True}, 3), ({}, 0), ({}, None),
                    ({"steps": {"from": "border_detect", "to": None}}, 3), ({"steps": {"from": None, "to": None}}, 3)):
-        assert not SL.check(_replay_spec(**kw), n_all=10, stage="draft", n_new_decisions=nn)[0]
+        assert not SL.check(_replay_spec(**kw), n_all=10, stage="draft", n_human=0, n_new_decisions=nn)[0]
     # 别的起步名（文意 context_decide、cell_state）同样算定字收尾重放
     for f in ("seed_admit", "context_decide", "cell_state", "group_decision", "decide_gate"):
-        assert SL.check(_replay_spec(steps={"from": f, "to": None}), n_all=10, stage="draft", n_new_decisions=1)[0]
+        assert SL.check(_replay_spec(steps={"from": f, "to": None}), n_all=10, stage="draft", n_human=0, n_new_decisions=1)[0]
 
 
 def test_decide_all_skipped_parses_pipeline_out():
@@ -499,3 +499,20 @@ def test_stale_rulings_unjudged_and_read_fail():
     assert f(hit + "\n" + only_unj) == {"char_decide": [12]}               # 未判行不算空跑
     assert u(hit + "\n" + only_unj) == 5
     assert rf("  ⚠ [stale_rulings] 读裁定失败，本册警告不可用：RuntimeError") and not rf(hit)
+
+
+def test_unresolvable_cv_fails_closed():
+    """12-22 #30517：解不出钉的 cv 是哪一版时，原来放行；现在该册有人裁或问不到人裁数都拦，0 条才放。"""
+    sp = {"kind": "rerun", "book": "040", "cv": "347b9586698da5ce3064b6a9b4d4f85a7fb0a784", "pages": "93"}
+    import guji_manager.jobs.submit_light as SL
+    assert SL._cv_tag(None, None) is None
+    p, _ = SL.check(sp, stage="none", cv_tag=None, n_human=0)
+    assert not p
+    for n in (5, None):
+        orig = SL._cv_tag
+        SL._cv_tag = lambda *a, **k: None
+        try:
+            p, _ = SL.check(sp, stage="none", n_human=n)
+        finally:
+            SL._cv_tag = orig
+        assert p and "解不出" in p[0]

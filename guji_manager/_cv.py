@@ -17,6 +17,11 @@ from typing import Any
 #: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
     "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测（cv 12-21），eval/read_progress 用
+    # 读口／数据契约切换登记表（CV0 12-22，cv config/data_cutovers.yaml）：cv 版本→最低 manager，交单预检与执行机准备段读它
+    "daizhige_mod": ("utils.daizhige", None),                   # 殿本语料读取（layout_pins_check 按页钉对账用，CV2 12-22）
+    "row_segment_pagemap_mod": ("steps.row_segment_pagemap", None),   # shifted_pin_rows（同上）
+    "data_cutovers_min_manager": ("core.data_cutovers", "min_manager"),
+    "data_cutovers_violations": ("core.data_cutovers", "violations"),
     # 册名按数值认的唯一实现（cv #2700，v0.10.35）：manager 不再自己猜 02≡2
     "resolve_volume": ("core.volume_alias", "resolve_volume"),
     "same_number": ("core.volume_alias", "same_number"),
@@ -157,6 +162,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "event_level": ("feedback.events", "event_level"),
     "U_BIND_ANON_ALLOW": ("feedback.events", "U_BIND_ANON_ALLOW"),   # ops/exclusion_reconcile 认「人裁」时 anon: 号白名单（旧 cv 没有时退回本人号）
     "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # crop_exclude 撤排除（#1613，12-02）：AI 有字裁定带 override_human
+    "AI_OVERRIDE_BATCH_PREFIXES": ("feedback.events", "AI_OVERRIDE_BATCH_PREFIXES"),   # land-web：放行盖人裁的 AI 批次前缀（GM2 12-22）
     "book_source_rev_compat": ("core.event_files", "book_source_rev_compat"),   # cv #2515；旧 cv 没有，调用处退回空
     "book_source_rev_compat_exclude_pages": ("core.event_files", "book_source_rev_compat_exclude_pages"),   # cv #2515
     "BookLedger": ("variant_ledger", "BookLedger"),
@@ -207,8 +213,10 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "read_view": ("products.alt_view", "read_view"),
     "alt_override": ("products.alt_view", "alt_override"),
     "alt_cols_of": ("products.alt_view", "alt_cols_of"),
+    "alt_patch_key": ("products.alt_view", "alt_patch_key"),
     "with_alt_ref": ("products.alt_view", "with_alt_ref"),
     "alt_ids_of": ("products.alt_id", "alt_ids_of"),
+    "alt_view_view": ("products.alt_view", "view"),
     "page_slots": ("report.slots", "page_slots"),
     "Borders": ("products.kinds.borders", "Borders"),
     "GoldItem": ("gold.item", "GoldItem"),

@@ -221,10 +221,22 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
     if spec.get("kind") in LIGHT_KINDS and not waive_old_decisions:
         tag = cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv"))
         t = cv_tuple(tag)
-        if t is not None and t < DECISIONS_CV:           # 只有旧 cv 才去问中心库
-            p = old_cv_decisions(spec, tag, n_human if n_human is not None else _central_human_n(spec))
-            if p:
-                problems.append(p)
+        if t is None or t < DECISIONS_CV:                # 旧 cv、或解不出版本：去问中心库有没有人裁
+            n = n_human if n_human is not None else _central_human_n(spec)
+            if t is None:
+                # 12-22 #30517：本机没有 cv 仓／解不出钉的 cv 是哪一版，原来当「不判」放行，旧 cv 单就这么交进来了。
+                # 现在：解不出版本时，该册有人裁或问不到都拦（写 --cv vX.Y.Z 能解出版本；确认无关再 --waive-old-decisions）
+                if n is None or n > 0:
+                    problems.append(
+                        f"册 {spec.get('book')} 解不出本单钉的 cv 是哪一版（本机没有 cv 仓或提交不在其中），"
+                        f"{'问不到中心库决定表有没有人裁' if n is None else '而决定表里有人裁'}：不能确认 cv ≥ 0.10.68。"
+                        "请用 --cv vX.Y.Z（≥0.10.68）交；确认这些人裁与本单无关再加 --waive-old-decisions \"理由\"")
+            elif n is None and spec.get("kind") in LIGHT_KINDS:
+                problems.append(f"册 {spec.get('book')} 钉的 cv {tag} < 0.10.68 读不到决定表，又问不到中心库有没有人裁（网络或 D1 报错）：不放行，稍后再交")
+            else:
+                p = old_cv_decisions(spec, tag, n)
+                if p:
+                    problems.append(p)
     if spec.get("kind") in LIGHT_KINDS + ("roundcheck",) and not spec.get("force") and replays_decide(spec):
         nn = n_new_decisions if n_new_decisions is not None else _new_decisions_since_main(spec)
         p = replay_no_force(spec, nn, allow_noforce_replay)

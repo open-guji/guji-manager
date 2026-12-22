@@ -114,6 +114,8 @@ def scan(prods: list[Path], pairs: list[str]) -> dict:
                 try:
                     page = int(f.stem[1:])
                     doc = json.loads(f.read_text(encoding="utf-8")).get("glyph_match")
+                    from ..alt_cut import glyph_match_columns      # 备选切法列取 alt_columns 那份（CV3 12-22）
+                    doc = {**doc, "columns": glyph_match_columns(doc, vol_dir, page)}
                 except (OSError, ValueError):
                     continue
                 fin = None

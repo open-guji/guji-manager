@@ -237,6 +237,11 @@ class CvTree:
         return self._cf
 
 
+def _near_hint(bad: list[str]) -> str:
+    from ..ops.corpus_repo_drift import near_hint
+    return near_hint(bad)
+
+
 @lru_cache(maxsize=8)
 def _tree(repo: str, commit: str) -> CvTree:
     """同一进程（submit-round 逐册交）同一提交只列一次树、读一次语料文件。"""
@@ -402,7 +407,7 @@ def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: d
                     res.problems.append(
                         f"{vol}：语料总号 {n}（底库 b{g}）与目标 cv {tree.commit[:10]} 的仓内语料文件对不上"
                         f"（改了 {len(changed)}、缺 {len(missing)}：{'、'.join(bad[:6])}{' …' if len(bad) > 6 else ''}），"
-                        f"执行机起跑必撞 CorpusDrift。先 guji db pull --force 拿到与这版 cv 对应的新底库，"
+                        f"{_near_hint(bad)}执行机起跑必撞 CorpusDrift。先 guji db pull --force 拿到与这版 cv 对应的新底库，"
                         f"guji corpus pin --vol {vol} --global-ver <新底库号> 并改册 yaml corpus、推库；或换一个与 b{g} 对版的 cv")
     # 书库／册层：工作区条目对中心库现行文件
     cur = view.corpus_files()

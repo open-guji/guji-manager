@@ -22,6 +22,7 @@ import re
 import sys
 
 from . import at_least
+from . import recipe as _recipe_mod
 from . import ledger as L
 from . import level as _level
 from .model import PlannedJob
@@ -294,7 +295,7 @@ def _go_b(ws: str, jobs: list[PlannedJob], info: dict, *, submit_fn=submit, conn
                         recipe=_recipe_json(j), base_tag=j.recipe.main_label, manager=__version__, cv=j.recipe.cv,
                         conn=conn)
         if not j.ok():
-            L.advance(rid, "stopped", conn=conn, stop_gate="recipe", stop_reason="；".join(j.recipe.problems)[:900])
+            L.advance(rid, "stopped", conn=conn, stop_gate=_recipe_mod.drift_gate(j.recipe.problems), stop_reason="；".join(j.recipe.problems)[:900])
             done.append({"vol": j.vol, "state": "stopped", "why": j.recipe.problems})
             continue
         jid, msg = submit_fn(j)

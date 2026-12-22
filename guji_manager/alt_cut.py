@@ -155,3 +155,39 @@ def align_for_seed(seed: dict, align: dict | None) -> dict | None:
                    [c for aid, d in sorted(drafts.items()) for c in d.get("coord") or []
                     if ids.get(col_of(c["id"])) == aid]
     return out
+
+
+def glyph_match_columns(gm_obj: dict, root: Path | str, page: int) -> list[dict]:
+    """glyph_match 产物（``{"glyph_match": {...}}`` 或其内层）这一页要读的列：备选切法列取 ``alt_columns``（按 alt_id，缺省 a1），其余取 ``columns``。
+    库首位／候选一律走这里；直接读 ``["glyph_match"]["columns"]`` 会在备选列上取到别格的（CV3 12-22，已在 pack／pending／text_crops／char_review 各犯一次，
+    ``tests/test_no_direct_glyph_match_columns`` 守着）。``root``＝一册的产物目录。"""
+    ci = (gm_obj or {}).get("glyph_match", gm_obj) or {}
+    return pick_columns(ci, page_alt_cols(root, page))
+
+
+def alt_product(book: str, ctx, kind_id: str, page: int):
+    """本页产物，改用备选切法（alt_cut）的列换成备选那份：``ctx.product`` 给的是主切法，备选列里同号的 alt 格和主切法格不是同一格
+    （脉经 4 有 35 列序列不同，三国志 01 有 5 列），按格 id 取邻字会取到别格的（CV4 12-22）。列号读收尾产物（char_decide／seed_admit 的
+    ``alt_cols``，退回 align_ref），不是 ``AltView`` 那样只看 align_ref（``alt_select=admit`` 的册 align_ref 里没有）。"""
+    from ._cv import alt_cols_of, alt_ids_of, alt_view_view
+    obj = ctx.product(kind_id, page)
+    try:
+        cols = alt_cols_of(book, page, getattr(ctx, "store", None))
+    except Exception:  # noqa: BLE001 —— 读不到收尾产物＝没有备选列（同没换列的页）
+        cols = ()
+    return alt_view_view(obj, kind_id, cols, alt_ids_of(cols)) if cols and obj is not None else obj
+
+
+def alt_patch_key_of(book: str, ctx, page: int, col: int, slot: int, sub: str = "") -> str | None:
+    """这格在备选列上时，字块图的备选键（``p0012c03s5alt``）；不在备选列／读不到收尾产物 → None（走主切法的键）。
+    备选格网的 slot 与主切法同号不同格，用主切法键取图会取到别格（脉经 4 备选列待审卡重算追加 0，GM4 12-22）。"""
+    from ._cv import alt_cols_of, alt_patch_key
+    try:
+        cols = alt_cols_of(book, page, getattr(ctx, "store", None))
+    except Exception:  # noqa: BLE001 —— 读不到收尾产物＝没有备选列
+        return None
+    if not cols or int(col) not in cols:
+        return None
+    base = f"p{int(page):04d}c{int(col):02d}s{int(slot)}{sub or ''}"
+    k = alt_patch_key(base, cols)
+    return k if k != base else None

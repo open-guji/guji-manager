@@ -45,6 +45,23 @@ class CharNorm:
         return self.canon(a) == self.canon(b)
 
 
+_T2S = None
+
+
+def fold_trad_simp(c: str) -> str:
+    """繁→简折叠（opencc t2s；没装 opencc 就原样）。**只用于「放行字是不是本格某候选的繁体写法」这一项比对**（机器首选常是简体、
+    AI 录正字，如 单→單，不算候选外）；刻形字对、异体形、须看图几道拦不折叠，免得放宽。写入的字不变。
+    ``tools/dianjiao/gm3_metrics.py`` 与 ``release_write_guard`` 共用这一个函数（GM3 12-22）。"""
+    global _T2S
+    if _T2S is None:
+        try:
+            from opencc import OpenCC
+            _T2S = OpenCC("t2s").convert
+        except Exception:  # noqa: BLE001
+            _T2S = lambda x: x  # noqa: E731
+    return _T2S(c)
+
+
 IDENT = CharNorm()      # 不归一：same 即 ==
 
 

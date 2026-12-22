@@ -165,6 +165,20 @@ def test_reap_exhausts_after_free_lost(conn):
     assert "失联 4 次" in S.get(conn, a["id"])["error"]
 
 
+def test_reap_stops_after_8_lost_even_if_free(conn):
+    """12-22 数据回放：失联满 8 次不再无限重排，停下报人（免费失联额度再大也一样）。"""
+    a = _sub(conn, "h8")
+    out = None
+    for i in range(8):
+        _, att = S.claim(conn, f"w{i}", only=a["id"])
+        _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+        out = store_d1.reap(conn, free=100)
+        if i < 7:
+            assert out == [(a["id"], "queued")]
+    assert out == [(a["id"], "failed")]
+    assert "失联 8 次" in S.get(conn, a["id"])["error"]
+
+
 def test_blocked_by_failed_dependency(conn):
     a = _sub(conn, "h1")
     b = _sub(conn, "h2", book="vol02", depends_on=[a["id"]])
@@ -539,3 +553,27 @@ def test_lost_job_becomes_dispatch_only(conn, monkeypatch):
     _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
     S.reap(conn)
     assert S.get(conn, c["id"])["priority"] == 100
+
+
+def test_reap_writes_lost_reason(conn):
+    """CV0 12-22：失联原因由收回租约的一方写进 attempt.log_tail（JSON，不加列）：阶段、静默秒数、机器、派单还是自领。"""
+    import json as _j
+    a = _sub(conn, "h1", book="vol01")
+    j, att = S.claim(conn, "cc-C-3")
+    S.progress(conn, a["id"], att["id"], "run", "[3/9] 30% row_segment p12: 完成 3.2s") if hasattr(S, "progress") else None
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z', heartbeat_at = '2000-01-01T00:04:00.000Z',"
+               " started_at = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+    S.reap(conn)
+    row = S.detail(conn, a["id"])["attempts_rows"][0]
+    lost = _j.loads(row["log_tail"])["lost"]
+    assert row["outcome"] == "lost" and lost["code"] == "LEASE_LOST" and lost["worker"] == "cc-C-3"
+    assert lost["mode"] == "self" and lost["ran_s"] == 240 and lost["silent_s"] > 1000 and lost["turn_ended"] == "unknown"
+    ev = S.detail(conn, a["id"])["events"]
+    assert any("失联，租约过期，退回排队" in e["msg"] and "自领" in e["msg"] and "跑了 240 秒" in e["msg"] for e in ev)
+    # 派单（优先级 1000）的失联标 dispatch
+    b = _sub(conn, "h2", book="vol02")
+    S.bump(conn, b["id"], 1000, "T") if hasattr(S, "bump") else _set(conn, "UPDATE job SET priority = 1000 WHERE id = ?", b["id"])
+    j2, att2 = S.claim(conn, "cc-B-9", only=b["id"])
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att2["id"])
+    S.reap(conn)
+    assert _j.loads(S.detail(conn, b["id"])["attempts_rows"][0]["log_tail"])["lost"]["mode"] == "dispatch"

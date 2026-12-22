@@ -2,6 +2,103 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.85] - 2026-12-22
+
+> 发版说明（GM2）：备选切法（alt_cut）列取列统一（GM3、GM4，CV3 12-22）：库首位/候选/手挂卡/放行闸/待审原因/复核卡等处都经 `alt_cut.glyph_match_columns` 取列，备选列页不再互相覆盖。**备选列页上放行与待审原因分类可能与旧版不同**（旧版扫整个 glyph_match 文件、同号格取到哪份看遍历顺序；现在只取现行一份）。发版前按真包对了候选集：全唐文 004（无备选列）33185 格一格不变；脉经 1 册 68 页中 60 页有备选列、2624 格候选集变化、全在备选列页；史記 42 册 145 页中 140 页有备选列、3968 格变化、全在备选列页。
+
+- PATCH（12-22，GM3）：pending 手挂卡补 alt：备选切法列取 glyph_match.alt_columns（1c827ce4）。
+- PATCH（12-22，GM3）：`alt_cut.glyph_match_columns`：库首位／候选统一取列；text_crops、char_review 补第四、五处；加守卫测试禁止直接读 glyph_match 的 columns（99c5418b）。
+- PATCH（12-22，GM3）：`collect._cell_rulings`（放行闸）、`review/reasons`、`closeout/lib_disagree`、`eval/group_replay` 改走 `glyph_match_columns`；守卫扩到读 glyph_match 页文件的模块（82387193）。
+- 测试：`test_nofont_png_fallback` 本机字体缺 Jigmo3 时跳过（环境问题，非代码问题，GM3 12-22 报红）。
+- PATCH（12-22，GM4）：cv v0.12.16 异体平票退待审：疑问码 `variant_tie` 归 variant_pair（V01，不再落 unknown）；卡带 `variant_tie`（evidence.variant_tie），候选 cands/1 并入 char 与 lib_top（`cands_attach.add_tie_partners`，无任何候选时不并）。
+- 修（GM4）：备选切法（alt_cut）列上的待审卡重算候选，字块图改取备选键（`p…s…alt`），不再取主切法同号格的图（脉经 4 备选列重算追加 0 的原因）。`pending cands` 取不到字块图的日志把清单全列出。
+
+## [0.8.84] - 2026-12-22
+
+> 发版说明（GM2）：评测基线补丁线加 cv 0.12.14（三史补丁线）；换包缺格放行排除 col_empty／n≤0。
+
+- 换包缺格放行条件（col_ref_len 收窄）：n≤0、src=col_empty、新格数 0 一律不放（CV4 12-22，col_ref_len 随 cv v0.12.15）；加 col_empty 三种写法的测试。
+- 评测基线：补丁线表 `PATCH_LINES` 加 cv v0.12.14（三史补丁线，分支 patch/sanshi-registry，不进 main，不当别的版本的对照；基线仍对 0.12.3，CV0 12-22）。
+
+## [0.8.83] - 2026-12-22
+
+> 发版说明（GM2）：备选切法列读取修正（CV3、GM4、CV4）；评测可比性与断档只读 CV0 判定；registry 缺文件报错。
+
+- PATCH（12-22，CV4）：`crop_cell_by_key` 的 `box='cell'` 也读备选切法（GM4 02c3a82e 只改了 `'char'`）；新增参数 `alt`（缺省开），切分复核要看主切法时 `alt=False`；加备选列用例。
+- 备选切法列读取：final_review.pack._load_steps 读 glyph_match 补读 alt_columns（CV3），crop_cell_by_key 的 box='cell' 读备选切法，待审候选邻字等改读备选那份（GM4、CV4）。
+- PATCH（12-22，GM4）：备选切法（alt_cut）列读备选那份：待审卡现算候选的左右文（`cands_attach` 邻字）、gold v2_align、collation_report、eval/quality、glyph_diff/vis_queue 的字框、cell_image 的 char 框，原先按格 id 读主切法，备选列里同号不是同一格（脉经 4 的 35 列、三国志 01 的 5 列）；新增 `alt_cut.alt_product`。
+- **评测结果判「可比性」：不可比／无基线不再记 ok（GM2，CV2 提、CV0 12-22 定由 manager 判，cv 的 status 不动）**：发布到 bench_runs 前（`publish.insert`，`--publish`／`--job`／`periodic_bench` 都走它）对现行最新正式基线现算 `result.comparable`：`{ok, state, reason, n, n_base, vols, vols_base}`。**册集合不同或 n 相差超 10%＝「不可比」**（带两侧 n 与册集）；**没有基线＝「无基线」**；基线行自己记「基线」；status 列仍是 cv 写的 ok／regressed，**下游一律只认 status∈{ok,regressed} 且 comparable.ok≠False**。起因 #30540：脉经只跑册 1（n 680 对 1131）看着掉 10 个点却记 ok。同一版带齐读法：`classify` 加类「不可比」（护栏不拦、不算 ok 也不算退步）、`compare()` 现算 comparable（护栏单未发布时）、autoguard 不自动升不可比、`promote` 拒升不可比（无基线可升＝首个基线）、`bench show --central` 在行尾标【不可比】／【无基线】、`history()` 多回 comparable、`periodic_bench` 判落后时不把不可比的行算「跑过」。旧行不回改。没改 `tools/gm4_monitor.py`：`max(ran_at)` 要按 comparable 过滤得读 result 大字段，D1 上是全表读，等有列再改（要加列＝生产库 DDL，需用户点头）。
+- **评测陈旧只认 CV0 的判定（GM2，CV0／协调者 12-22）**：新增 `bench/stale_feed.py` 读 ai-team `domain/CV/CV0/metrics/` 最新一天的 `BOOK.<册>.ALL.BENCH.<族>_STALE`（0 ok／1 黄／2 红，无基线＝未知）。`scripts/periodic_bench.py` 判落后改按它（该书该族 0 不补，1／2 补；读不到退回按 cv 版本落后，并打印来源）；`tools/gm4_monitor.py` 停用按 bench_runs `max(ran_at)` 判断档，改读同一份，读不到输出「未知」。
+- **`guji corpus|model|font registry` 接住 cv 的 RegistryMissingFiles（GM2，CV0 12-22，cv dev 35fd48508 起）**：旧表登记的文件本机缺了，cv 保留旧条目并抛异常；这里打一行 `✗` 列出缺的文件、退出码非零（表已原样写好、没删）；`--drop-missing` 才真从表里删这些条目（传 `drop_missing=True`）。旧 cv 没有这个异常类也没有该参数，照旧能跑（按类名认异常）。
+- PATCH（12-22，GM3）：`gm3_metrics` 放行字与对照字（候选／机器首选／整理本）先按本书码位表归一再比（`--norm-dir`，`charnorm.codepoints_of`；每晚入口随书层配置一并拉 config/codepoints.yaml），再折繁简；三国志「别→別」这类书级归一不算候选外。
+
+## [0.8.82] - 2026-12-22
+
+> 发版说明（GM2）：换包占位格页闸（旧页有格、新包 0 格就拦）；交单预检漏口、失联满 8 次停下、land-web 拦撤放行字、col_leak 自检等小线。
+
+- MINOR（12-22，CV2）：整列漏切自检 `col_leak`（四层守恒监控 P0）：①有墨 0 格列（定字层某列 0 字而原图列窗口内有正文量级的墨，扣印、框线；汉书 14:141、13:24/26/32 型）②中间空洞列（0 字且带拒因、列号更大一侧仍有正文）。阈值在 `config/cut_conservation.json`（缺省只告警，`uncovered.mode: block` 才挡标 main）。`page_leak.check_pack` 带出 `col_leak`、round-check 判词加「有墨 0 格列」；`rejected_columns` 去掉「整页≥60 格」下限与「版心二字一刀切」豁免（切字兜底判的版心不再豁免）；看板 `cols_cut_nonbody` 单列计数切字兜底判版心／split 的拒列（暂不进待办）；`scripts/col_leak_daily.py` 出 TVQ metrics jsonl（缺输入发 null＋MISSING）。
+- **磁盘线口径写明（GM2，EXE2 12-22）**：`disk_min_gb`、`machine.disk_free_gb`、领单闸（`_local_free_gb`）、准备段资源行的「GB」全是 **GiB（字节÷2^30）**；df -h 看到的 `G` 也是 GiB，`df -H`／厂商标称才是 10^9。例：14.62 GiB ≈ 15.7 GB，过不了 15 的线（15 指 15 GiB）。
+- **失联满 8 次停下报人（GM2，12-22 数据回放）**：一张单租约过期失联满 8 次不再重排，判失败「执行会话失联 N 次（租约过期）」等人看（原来只按免费失联额度算，额度大时会一直排）。依据：失联 8 次的 161 张单只有 49% 最后跑成；3 次的 82% 会跑成，所以不早停。失联一次即转只派单（优先级 1000）的规则早已在，比「满 3 次」更早；`GUJI_JOBS_LOST_STOP_N` 可调（0＝不设）。
+- **交单预检：解不出钉的 cv 版本时不再放行（GM2，12-22 #30517 的漏口）**：本机没有 cv 仓、或提交不在其中，原来 `cv_tag` 解不出就当「不判」放行，钉旧 cv 的有人裁册就这么交进来。现在 rerun／ab 单解不出版本时，该册有人裁或问不到人裁数都拦（写 `--cv vX.Y.Z` 或 `--waive-old-decisions "理由"`）；旧 cv 且问不到人裁数同样拦。另外单子记下 `submitted_with`（交单方 manager 版本、署名、会话号，不进指纹），豁免记 `waivers`。
+- 换包：现行页有格（含只有占位格 □〓▣）而新包该页 0 格，1–2 页也拦（原先只提示）。land --text、swap book-text、自动对账三条路都过 `u_handoff`，同一闸；放行 `GUJI_SWAP_PAGE_WAIVE=<理由>`（≥3 页仍须 `GUJI_ALLOW_PAGE_DROP=1`）。后汉书 12:176、16:168、18:2 这类页由此拦住。（GM2）
+AI 级落字也认撤放行格（land-web --from-batch 带 --include-ai 时拦已撤旧字）；061 u11872 己 登入撤放行格。
+AI 放行落库常规化准备：已复核批名单 tools/dianjiao/ai_hold/已复核批.tsv（ai_hold.reviewed_batches／is_reviewed）、暂缓册.tsv、ai-gap --reviewed-list 干跑清单。收单／定时任务接名单由 GM4 改。GM2 12-22
+
+## [0.8.81] - 2026-12-22
+
+> 发版说明（GM2）：换包丢字事故的保护补齐（CV0 四处＋GM4 回放）：夹注半格缺格拦、列中／列首／列尾缺格拦（col_ref_len 接口，没字段仍拦）、整页真字没了拦、字变量闸、人裁格被改单独放行口、结构化记录；干跑不受暂缓；另带 dev 合集（执行机心跳与交单预检、AI 钉分辨、progress-sync 等）。仍不解除全书换包暂缓。
+
+- PATCH（12-22，CV2）：新增 `guji cut-health <包里的册目录…>`（只读 row_segment／border_detect_gate，不看图、不要 torch）：页周期贴搜索下界 70、P 低于册中位 8%、弹性 DP 无解列、无列页、n_cells＝0 的中间空洞列、高／矮格列率、列尾高格率，按 WARN／BLOCK 阈值判，`--jsonl` 出 GM3 §5.2 格式 metrics（tag `BOOK.<id>.<册>.CUT.<指标>`，n<20 → UNCERTAIN）；`--flip 旧 新`：新旧两份包逐页逐列逐格纵向 IoU（缺省 0.85）、字格数变、新增无列页、新增 0 格列。依据与样本数见 ai-team domain/CV/A22/数据驱动报告-2026-12-22.md §4.3。
+- PATCH（12-22，CV2）：`guji job precheck` 加「格位表与页钉位是否对得上」（`jobs/layout_pins_check.py`）：册配置开了 `row_segment.layout_prior`、语料里有 `page_pins.jsonl` 时，按该册页钉位**内容指纹**（不比时间戳）对表旁的 `layout_slots.meta.json`（cv `scripts/shiji_dzg_layout.py` 生成表时写）：不一致 → 拦交单（钉位改了、表没重生成，汉书 23 p5–7 `row_offset` 事故）；老表没有这份记录 → 只警告，并列出 `row_offset≠0` 且表与按钉位重生成不一致的页。重生成并推新表（带 meta）后才硬拦。
+  **只查真读表的册**：册生效配置 `row_segment.page_map` 不是 off（loose／strict／pins，文渊阁组 wenyuange@25 是 pins）时，cv 把 `layout_prior` 置空、不算指纹，表没人读（`row_offset` 由 row_segment 运行时现算），预检跳过；只有 page_map=off 且写了 layout_prior 的册（如殿本）才查（CV0 12-22 更正）。
+- 换包缺格拦接 align_ref.col_ref_len（CV4，整理本每列字数；cv 带该字段的版本发出、册升钉后才有）：n 为整数、新包该列格数（含 a/b 半格）≥ n、且该列每个带整理本字的格读字都等于整理本字，才把列中／列首／列尾缺格从硬拦降到零星档；n 为 null、没这页这列的键、没有字段一律仍拦。复制邻字、整理本对位字两条硬拦不变。`pack_col_ref_len` 读产物包页文件。
+- **layout_pins_check 经 cv 门面取 cv 内部（GM2）**：`utils.daizhige`、`steps.row_segment_pagemap` 登记进 `_cv._FALLBACK`，不再直接 import（守卫 test_cv_surface 原来红）。
+- **失联写原因（GM2，CV0 12-22，不加列）**：收回租约的那条语句现在把失联原因写进 `attempt.log_tail`（JSON `{"lost": {code: LEASE_LOST, stage, progress, last_heartbeat, silent_s, ran_s, worker, session, mode: dispatch|self, turn_ended: unknown}}`；丢掉的机器自己写不了，所以由收回方写；mode＝优先级 ≥1000 算派单、否则自领），`reap` 事件在原句后加「（派单/自领，阶段 X，跑了 N 秒后没了心跳）」。会话回合是否结束库里查不到，先填 unknown。
+- **跑单时顺手刷新机器表（GM2，12-22）**：派单机不走空闲轮询，机器表的磁盘值只在 `work()` 起来时报一次，所以 Ops 看到的空闲磁盘是旧的（#30500 白派到只剩 12 GB 的 cc-B-48）。现在 Job 心跳里也调机器表心跳（10 分钟一次），派单机跑单期间磁盘／版本照常刷新；run-one 起头与收尾仍会再报一次。
+- **旧 cv 单准备段不再因缺 `core.decision_rows` 白败（GM2，EXE1 12-22 #30517）**：钉 cv <0.10.68（没有决定表读口）的单，准备段 db-pull 在 `GUJI_DECISIONS_STRICT=1` 下会因 `No module named 'open_guji_cv.core.decision_rows'` 当拉库失败、退回重排两次。现在 `cli_db._decisions_pull` 认出「cv 太旧」就跳过拉决定、打一句人话；没人裁的册照常跑（原来是误伤）；有人裁的册由准备段的闸直接判配置类失败（不重排），理由写「cv 太旧、读不到人裁，请升到 ≥0.10.68」。
+- **旧 cv 单的人裁核对失败时不放行；豁免要记人记理由（GM2，协调者 12-22）**：旧 cv 跳过拉决定后，中心库问不到「这册有没有人裁」按环境类失败重排，不当 0 条照跑；`--waive-old-decisions` 现在可带理由（`--waive-old-decisions "理由"`），谁、什么理由记进单子 `waivers.old_decisions`。
+- 换包整页真字没了硬拦（GM2，GM4 12-22 后汉书 32 的 110:8）：现行该页有真字（1 个就算，不设 N；□〓▣ 不算）、换包后写出的正文这页缺或全空，一律拦并列出页、字数、首格；以最终写出的正文为准，不看包里有没有这一页（「整页不换」不是漏口）。放行口 `GUJI_SWAP_PAGE_WAIVE=<理由>`（逐页看图后），与 `GUJI_ALLOW_PAGE_DROP`（≥3 页导出不全那道）分开。回放：后汉书 32 的 110（7 字）拦住；汉书 05 p12（50 字）、07 p116（11 字）、11 p38／p52（28／22 字）表格页也会拦，要逐页看图后写理由放行。
+- 换包量闸＋半格缺格硬拦＋结构化记录（GM2，CV0 四处保护＋GM4 回放 12-22）：①`lost_chars` 夹注 a/b 半格缺格同整格一样硬拦（a、b 各自按顺序看）；②`swap_change_gate`（已出 v0.1 的册）：字变字（两边真字、不同、非人裁）≥10 要人看、≥50 停换；人裁／手改格被改>0 拦；无耦合删单画字同册≥3 拦（新包没有这一页＝表格页整页删不计）；同一字对占字变字 30% 以上（字变字≥10）报码位归一漏了；单提交总改动≥600 停换。清单写 out_dir/swap_char_changes.tsv。放行口 `GUJI_SWAP_CHANGE_WAIVE=<理由>`（人看线）、`GUJI_SWAP_MASS_WAIVE=<理由>`（停换线）；③每次换包提交写一行 `booktext.swap_diff/1` 到 `<ws>/reports/<册>/_swap_records.jsonl`（commit、book_id、vol、changed、deleted、human_touched、single_stroke_deleted、published）。阈值来自 GM4 对 121 个换包提交的回放（已知问题册字变字最大 25）。
+- 换包干跑（`swap book-text` 不带 `--push`）不受暂缓限制，只在 stderr 提示；真推才拦、才记「待对账」（总管／GM4 12-22）。读不到整理本对位数据时，零星删格并进同一张「正文字被删」清单一次列全（不再另起一条被截断，168:7:1 因此漏列）。
+- 换包量闸：人裁／手改格被改>0 与「同一字对占 30%」对所有册生效，人裁格被改有单独放行口 `GUJI_SWAP_HUMAN_WAIVE=<格号,格号=理由>`（须点名每一格，不被其它放行口带过）；未出 v0.1 的册字变字≥10 只列清单。
+- progress-sync 补 0（GM4 d2f09790）加护栏：条目表里至少有这部书别的册的行才补 0，整部书都没行（可能还没同步）不清零。
+- PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics.py`（只读、不连库）：放行字不在候选率、刻形字对命中率、AI 行 consumed 为空数、book-text 落地漏落率、撤回率、基准年龄，输出 guji-scada 的 TVQ jsonl（tag 五段式，STATION=GM3A/GM3L/GM3W/GM3C/BENCH）。输入是本机文件（事件行用 `DecisionsClient.rows_page` 串行拉到本机；也认 GM2 ai-gap all.json、scada gates.json）；`tests/test_gm3_metrics.py` 用 057 榮／末写串、康熙户戸、脉经漏落、全唐文撤回等真例回测。说明见 ai-team domain/GM/GM3/数据驱动报告-2026-12-22.md 第五节。
+- PATCH（12-22，GM3）：`gm3_metrics.py` 的落地漏落把「待落」（放行晚于该册上次按包落字）与「真漏」分开：告警只看 LAND_GAP_RATE（真漏）和 LAND_PENDING_STALE（待落超 3 天）；`--hold-ws`／`--hold-batch` 暂缓批改报 *_HELD。
+- PATCH（12-22，GM3）：`gm3_metrics.py` 加 `--hold-file`（读 ai-team metrics/hold-batches.txt，批名可带 *）与 `--hold-since`；暂缓满 7 天报 HOLD_AGE_DAYS overdue，防止豁免变永久。
+- PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics_nightly.py` （由 Ops 服务器 systemd 每天 UTC 10:30 跑并推 ai-team；不用 GitHub workflow）：按 seq 增量串行拉各书 AI 放行事件，出当天指标 jsonl；总写文件、第一行 RUN_STATUS，失败退出码 1，不静默。`gm3_metrics` 的放行字不在候选率先按繁→简折叠比对（机器首选常是简体、AI 录正字，如 单→單 不算候选外）。
+- PATCH（12-22，GM3）：`gm3_metrics_nightly.py`：`--carve-tsv` 改为每书一张（`WS=路径`，不带 WS 的路径只给全唐文），没有表的书出 CARVE_TABLE_ROWS=−1、不出刻形命中率；同一天已有成功文件时，失败的重跑另存 `.failed.jsonl`、不覆盖；`--snapshot` 自动取活跃书。
+- PATCH（12-22，GM3）：`gm3_metrics` 刻形字对改和放行闸同一来源（`--carve-from-config`＝`collect.carve_pairs_env(book=ws)`：书层 ref_carved_pairs ∪ 书名 TSV）；`gm3_metrics_nightly` 每书先只读拉 config/book_defaults.yaml＋books/（约 4 秒）。读不到书层配置又没书名 TSV 才写无表。
+- PATCH（12-22，GM3）：`gm3_metrics` 对齐 CV0《接入契约》：读不到／无表／无门禁写 `value:null`（+`detail.nodata/nobase`，quality=UNCERTAIN），不再用 −1；基准年龄标签改 `BENCH.<READ|DEC|CUT>_AGE_D`（无门禁书 `BENCH.ANY_AGE_D`＝null）。
+- PATCH（12-22，GM4）：cv v0.12.16 铁形近对降级：疑问码 `iron_near_pair` 归 near_form_guard（N01，不再落 unknown）；卡带 `iron_near_pair`，候选 cands/1 并入放行字、partner、ref（`cands_attach.add_tie_partners`）。
+- PATCH（12-22，GM4）：新增 `tools/gm4_monitor.py`（只读、只报告）：看板待审对现算、看板陈旧册、open 无 u、自动重算成功率与同册重复停、bench 陈旧、未落地人裁与真漏候选（`--book-text`）、账有页而 book-text 无格页（排除 page 0 与 page_kinds 登记页）。每行一条指标 JSON，格式见 ai-team domain/GM/GM4/数据驱动报告-2026-12-22.md 第五节；阈值先只告警不拦流程。
+- PATCH（12-22，GM4）：`progress-sync` 的待审数对账补上「条目表没有这册任何行、看板却有待审数」的册（康熙第 20 册 5,920），原先因没有 live 行被跳过、永远刷不掉；现按 0 补。
+- PATCH（12-22，GM4）：自动重算「配方漂移」按方向分：账（钉子账末行）领先 main → `stop_gate=recipe_ledger_ahead`，账落后 → `recipe_ledger_behind`，其余配方问题仍 `recipe`；stop_reason 文本带「账领先 main／账落后 main」。数据：recompute_runs 59 条全停、30 条停在此闸且全是账领先（全书换包暂缓，main 号追不上），分开后能单独统计与告警。
+
+## [0.8.80] - 2026-12-22
+
+> 发版说明（GM2）：**cv≥0.12.13 要 manager≥0.8.80。**从 v0.8.79 切，只挑 2e963f42（异体平票 variant_tie 归 V01；cv v0.12.13 已在用这个码，旧版 manager 会落成 unknown）。
+
+
+## [0.8.79] - 2026-12-22
+
+> 发版说明（GM2）：换包丢字事故后续：列中／列首／列尾缺格硬拦（139 条回归过）、补落 AI 放行漏写的字的拦、撤回换包后字格编号补登、land-web 点名落字补出处等 dev 合集。仍不解除全书换包暂缓。
+
+land-web：--cell-file 点名格直接落（册、u、字，过 canon）；--from-batch 认 evt_ 行 id；暂不落 AI 批次名单 tools/dianjiao/ai_hold（只拦 AI）；ai-gap 加早于/晚于按包落字列、--fill-ids；consumed-sweep --ai 按 seq 全量比、--apply 只标已落的现行 AI 行。GM2 12-22
+swap／land_text 落文本前加 block_new 拦字（merge_chars；已撤放行的 47 格旧字、暂不落名单批次的 AI 字；人裁照收，报告 ai_held）；暂不落 AI 批次名单撤空，撤放行格见 tools/dianjiao/ai_hold/撤放行格.tsv。GM2 12-22
+- 换包「列中／列首缺格」硬拦（GM2，换包丢单画字回归）：旧包整格（非 a/b 夹注半格）被删，新包这一列在这个行号没有格而后面还有格（格号按整理本位次给，缺号＝整理本有字没切出格），不看零星档、不依赖整理本数据一律拦。列尾缺格（后面没有格）判不出整理本在不在，也拦（权宜，误拦可接受；等 CV4 的 align_ref 每列整理本字数 `col_ref_len` 再收窄，该字段为 null 仍拦）。回归（CV2 139 条＋GM4 _land，对照表见 ai-team domain/GM/GM2/换包回归-139条对照表.tsv）：后汉书 01/02/05 的 A 类全拦；汉书 05/07/11/21 无新增拦。
+- PATCH（12-22，GM2）：`guji uid adopt-book-text` 加 `--allow-gone u,u`：被顶掉的旧号在 book-text 里没去处也没记作废（账与 book-text 对同一格各发了号）、人看图确认后可退役；缺省仍拒绝。
+
+## [0.8.78] - 2026-12-22
+
+> 发版说明（GM2）：换包丢字事故后续：整理本对得上字就拦；dev 上 0.8.77 之后各线的小改动一并带上。仍不解除全书换包暂缓。
+
+- 换包「整理本对得上字就一律拦」（GM2，换包丢单画字事故）：`lost_chars` 新增——被删旧格的字正是新包同列相邻格（行差≤1）的整理本对位字、而那格现读成别的字，不看零星档一律硬拦；整理本字取自导出旁 plan.json 指明的产物包 align_ref（`pack_ref_chars`），读不到时旧口径不变。
+- 换包读不到整理本对位数据（没有整理本或产物包不可读）时，有删格就拦、记待对账（问题里单列原因）；放行写 GUJI_SWAP_ALLOW_CHAR_DELETE=1＋理由。
+- **失联一次的单转「只派单」（优先级 1000）（GM2，协调者 12-22）**：cc-C 自领会话跑 8 分钟以上的长单必丢（一小时约 47 次租约过期，#30385 一单丢 5 次；同一时段 cc-B 派单 0 次）。回收租约时单子退回排队的同时优先级升到 1000（已是 1000 的、取消中的、次数用完的不动），自领领不到，只有 Ops 派单机领。原优先级不保留（要插队用 `guji job bump`）；`GUJI_JOBS_LOST_TO_DISPATCH=0` 关。
+- PATCH（12-22，GM2）：cv 形近字组登记表（`config/near_groups/`，cv v0.12.16 起）进底库清单后，precheck／交单预检（`corpus_repo_drift`、`submit_gate`）只有登记表对不上时加一句「钉的底库与这版 cv 登记表版本不配，按 cv 报错里的底库号改钉或换 cv」；旧底库遇新 cv 的登记表文件仍只算新增、不报。其余读口、`guji corpus build-base`（经 cv `collect` 自动收登记表）不用改。
+- **跑完回报改认 cv 的 `[stale_rulings]` 警告（GM2，接 CV2 38a7b453）**：cv 在页被判新鲜跳过、本机有晚于该页产物的定字裁定且产物里没吃进时打 `⚠ [stale_rulings] <步> pN:`（正式接口是报告的 stale_rulings／stale_ruling_pages；跑批不开 --json，认同关键字的日志行）。有它就按它的页清单写 warn 事件和结果 check/decide_noop；旧 cv 没有这行，仍按「定字收尾几步全跳过＋中心库该册有新裁定」兜底。
+- 跑完回报再认 cv 的两种情况（接 CV2 8983814c，v0.12.14 起）：警告行里只有「另有 N 条…未判」（格号对不上产物，报告键 stale_rulings_unjudged）→ warn「有 N 条判不了，需人看」，不算空跑；`[stale_rulings] 读裁定失败` → 注明警告不可用并退回「定字收尾全跳过＋中心库有新裁定」的兜底判据。
+
 ## [0.8.77] - 2026-12-22
 
 > 发版说明（GM2）：MINOR 之前的 PATCH 合集，从 dev 切（0.8.76 之后 dev 上各线已做完、CI 全绿的提交）。全书换包暂缓照旧（GUJI_SWAP_HOLD 缺省 *），本版不解除。主要：落地统一用字 canon_release（GM3，书码位表优先于拆判字组豁免，读不到 cv 即停）；换包 ai_hold（已落 AI 定字不被旧包改回，读不到中心库 AI 裁定该册不换并记待对账）；run-one 要有明确执行方名；page_leak 整页／半页漏切自检；uid adopt-book-text；land-web 暂停名单与格号一致性闸；没带 force 的重放遇新裁定拦下；其余见下。

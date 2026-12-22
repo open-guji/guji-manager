@@ -109,17 +109,18 @@ def prep(a) -> int:
             doc = json.loads((bt / f"{v}.char.json").read_text(encoding="utf-8"))
             cache[v] = [ce for p in doc["pages"] for col in p["columns"] for ce in col["cells"]]
         seq = cache[v]
-        i = [k for k, x in enumerate(seq) if x["u"] == c["u"]]
-        if not i:
-            print("MISSING", c, file=sys.stderr); continue
-        i = i[0]
+        from .ctx_window import window
+        w, why = window(seq, u=c["u"], cell=c["cell"], width=a.width)       # 按 u 取，核 u 与格号一致；上下文太少不送判（QTW 12-22 086:21:9:4a）
+        if w is None:
+            print("SKIP 不送判（退回待审）：", c["u"], c["cell"], why, file=sys.stderr); continue
+        i = w["idx"]
         if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
             c["cell"] = f"{v}:{c['cell']}"
         c["cand"] = _cell_cand(c, a.cand) or _auto_cand(c, groups)
         if len(c["cand"]) < 2:
             print("SKIP 不在登记的形近组里（无候选字），不交 AI 判，留网站人审：", c["u"], c["cell"], file=sys.stderr); continue
         c["cur"] = seq[i]["c"]
-        c["L"] = "".join(x["c"] for x in seq[max(0, i - a.width):i]); c["R"] = "".join(x["c"] for x in seq[i + 1:i + a.width + 1])
+        c["L"], c["R"] = w["L"], w["R"]
         res.append(c)
     (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
     blk = lambda it: _prompt(a.width) + "\n".join(f"{k}\t候选:{o['cand']}\t{o['L']}【？】{o['R']}" for k, o in it)
@@ -144,12 +145,27 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                 and len(x["char"]) == 1 and x["char"] in c.get("cand", "")   # 必须在该格形近组候选内（无候选＝不放）
                 and (not a.require_machine or x["char"] == c.get("machine")))
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
-        rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y))
+        rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
+                         pending_reason=c.get("reason") or c.get("pending_reason") or "", hold_flag=c.get("hold_flag") or "",
+                         L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8]))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
     print(f"过闸 {len(ok)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}；"
           f"过闸格里 AI字＝机器首选 {sum(r['ai'] == r['machine'] for r in ok)}、＝整理本字 {sum(r['ai'] == r['ref'] for r in ok)}（后两项只报数，不是放行条件）")
     return 0
+
+
+def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
+    """finish 写 confirm 事件的 payload（单独成函数供测试走整条路径）：写出的字过 canon；带 machine／ref／cand／pending_reason，
+    一致闸的候选核对、刻形、异体、须看图与待审原因拦才不空转（12-22，CV4 审出）。"""
+    from .codepoint_canon import canon_release
+    payload = {"v": "confirm", "shape": canon_release(r["ai"], norm, level="ai") or r["ai"], "level": "ai", "by": by, "channel": "llm", "u": r["u"],
+               "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + note_extra}
+    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag") if r.get(k)})
+    if r.get("pending_reason"):
+        payload["pending_reason"] = r["pending_reason"]
+    payload["ctx"] = {"L": r.get("L") or "", "R": r.get("R") or ""}        # 判时的前后文：事后可查，闸也靠它拒空上下文放行（QTW 12-22）
+    return payload
 
 
 def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
@@ -218,6 +234,8 @@ def finish(a) -> int:
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
         log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
         evs, seq = [], 0
+        from .ruling_anchor import page_sha_of
+        _psc: dict = {}
         from .codepoint_canon import canon_release
         _norms: dict = {}
 
@@ -230,17 +248,32 @@ def finish(a) -> int:
                 print("SKIP 有人裁", r["cell"]); continue
             seq += 1
             anchor = {"u": r["u"], "v": 1}
+            _ps = page_sha_of(a.products, r["cell"], _psc)
+            if _ps:
+                anchor["page_sha"] = _ps
             sr = gt.rev(r["vol"])
             if sr is not None:
                 anchor["source_rev"] = sr
-            payload = {"v": "confirm", "shape": canon_release(r["ai"], _norm_of(r["vol"]), level="ai") or r["ai"], "level": "ai", "by": a.by, "channel": "llm", "u": r["u"],
-                       "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + (getattr(a, "note_extra", "") or "")}
+            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "")
             evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
         print(f"confirm {len(evs)} 条")
         if a.apply and evs:
-            from .u_stamp import stamp_strict
-            stamp_strict(evs); log.append(evs)
+            from .u_stamp import stamp_strict, u_of as _u_of
+            stamp_strict(evs)
+            from .release_write_guard import guard
+            from .feedback.majority import final_hold, registry_variant_pairs
+            from .collect import carve_pairs_env
+            _cc: dict = {}
+            _hold = final_hold(lambda v: _cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs())
+            _ok, refused = [], []
+            for _vol in dict.fromkeys(str(e.target.book) for e in evs):        # 码位表按册取，分册过闸
+                _o, _r = guard([e for e in evs if str(e.target.book) == _vol], norm=_norm_of(_vol), u_of=_u_of, hold=_hold)
+                _ok += _o; refused += _r
+            evs = _ok
+            for e, why in refused:      # 写入一致闸（ILK-14）：不过的不写
+                print(f"  ✗ 拒写 {e.target.key}「{e.payload.get('shape')}」：{why}")
+            log.append(evs)
     # ③ ai_notes（全部格）
     wn = _load_write_notes()
     by = _note_rows(rows)

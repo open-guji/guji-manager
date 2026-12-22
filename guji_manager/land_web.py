@@ -223,25 +223,54 @@ def ws_of(db, text_id: str) -> str:
     return WS_ALIAS.get(text_id, text_id)
 
 
+def ai_may_override(r: dict) -> bool:
+    """AI 事件明确允许盖人裁：事件带 ``override_human``，或批次在 cv 的放行名单（同 cv ``ai_may_override_human``）。"""
+    if r.get("ovr") in (1, True, "1", "true"):
+        return True
+    try:
+        from ._cv import AI_OVERRIDE_BATCH_PREFIXES
+    except (ImportError, AttributeError):
+        return False
+    base = str(r.get("batch") or "").split("~", 1)[0]
+    return base.startswith(tuple(AI_OVERRIDE_BATCH_PREFIXES)) or "-codepoint-unify-" in base
+
+
 def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> list[dict]:
     """``--from-batch``：已在库的人裁事件（confirm、level=human、带 u、有 shape）当作「已落事件的票」，只核 book-text 补落字。"""
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
-    ids = [b for b in batches if b.startswith("w_")]                          # w_… 是决定 id：按 id 落单条
-    bts = [b for b in batches if not b.startswith("w_")]
-    rows = q(db, "SELECT id, book, u, ts, level, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
+    ids = [b for b in batches if b.startswith(("w_", "evt_"))]               # w_…／evt_… 是决定 id：按 id 落单条（evt_ 是 AI 放行行，GM2 12-22 补）
+    bts = [b for b in batches if not b.startswith(("w_", "evt_"))]
+    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$.override_human'), json_extract(extra, '$._ev.p.override_human')) AS ovr, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
     for r in rows:
         if r["u"] is None or not r["shape"]:
             continue
         by = str(r.get("by_") or "")
+        from .ai_hold import held
+        if held(ws, r.get("batch"), r.get("level")):                  # 暂不落的 AI 批次（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
+            continue
+        if r.get("level") == "ai" and re.search(r"[ab]$", str(r.get("k") or "")):   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22：空上下文下三票照样放行）；人裁不受影响
+            continue
+        if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落
+            from .ai_hold import retracted
+            if r["shape"] in retracted(ws, str(r["book"])).get(int(r["u"]), ()):
+                continue
         if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             continue
         key = str(r.get("k") or "")
         out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
-                    "choice": "char", "_from_event": True, "_no_event": True,
+                    "choice": "char", "_from_event": True, "_no_event": True, "_override_human": ai_may_override(r),
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
+
+
+def _read_cells(path) -> list[dict] | None:
+    if not path:
+        return None
+    import csv
+    with open(path, encoding="utf-8", newline="") as f:
+        return [{"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": (r.get("出处") or "").strip() or None} for r in csv.DictReader(f, delimiter="\t")]
 
 
 def iso(ms) -> str:
@@ -683,9 +712,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
         ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
         merge_1x: bool = False, include_ai: bool = False,
-        skip_vols: set[str] | None = None) -> dict:
+        skip_vols: set[str] | None = None, cell_votes: list[dict] | None = None, provenance: str | None = None) -> dict:
     from .feedback import web_inbox
     from .textid import require_text_id
+    if cell_votes and apply and not (provenance or os.environ.get("GUJI_PROVENANCE") or all(c.get("prov") for c in cell_votes)):
+        raise SystemExit("点名格落字要给出处：--provenance GUJI-n／evt_…（或设 GUJI_PROVENANCE，或点名表加「出处」列），book-text check_cell_provenance 要看提交信息")
     text_id = require_text_id(text_id, what="书 ID")        # 不收工作区 id（siku-zongmu）／册名；中心库工作区另用 --ws
     T: dict[str, float] = {}
     t0 = time.time()
@@ -697,7 +728,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
 
     db = _d1()
     ws = ws or ws_of(db, text_id)                # 中心库工作区：多数书＝书 ID；殿本是 siku-zongmu
-    if from_batches:
+    if cell_votes:                       # 各书线点名的格（册, u, 字）直接落：不读库票、不写事件；字仍过 canon，u 要在身份账里（GM2 12-22，SJ 13 格）
+        now = int(time.time() * 1000)
+        rows = votes = [{"item": f"cell-{c['vol']}-u{int(c['u'])}", "vol": str(c["vol"]), "a": c.get("a", ""), "u": int(c["u"]), "char": c["char"],
+                         "_level": "ai", "choice": "char", "_from_event": True, "_no_event": True, "ts": now} for c in cell_votes]
+    elif from_batches:
         rows = votes = event_votes(db, ws, from_batches, include_ai)
     else:
         rows, _ = web_inbox.fetch("cellreview", book=text_id)
@@ -742,6 +777,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
+    override_log: list[dict] = []
     slow_rows = []
     for v in votes:
         if v.get("_from_event"):
@@ -753,6 +789,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_u))
             elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"]:
                 slow["有更晚的别的人裁"] += 1
+            elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"] and not v.get("_override_human"):   # 人裁优先：AI 级就算比人裁晚也不盖，除非事件明确带 override_human（GM2 12-22）
+                slow["AI 字与已有人裁不同（人裁优先）"] += 1
+            elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"]:
+                override_log.append({"vol": v["_vol"], "u": int(v["u"]), "id": v["item"], "ai": v["char"], "human": pr.get("shape"), "human_id": pr.get("id")})
+                fast.append(v)
             else:
                 fast.append(v)
             continue
@@ -876,7 +917,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     res = {"book": text_id, "votes": len(rows), "latest": len(votes), "fast": len(ready),
            "events_new": sum(1 for v in ready if not v.get("_no_event")),
            "change_text": sum(len(x) for x in plan.values()), "vols_changed": sorted(plan),
-           "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T}
+           "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T,
+           "override_human": override_log}      # AI 事件带 override_human 盖了人裁的格：逐条列出，报告里要看
     out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
@@ -967,7 +1009,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         one_x = vol in one_x_vols
         if one_x:
             drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：确认是已合 PR 的头才删，免得推送非快进被拒
-        r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else ""), push=True,
+        evts = [str(v["item"]) for v in ready if v.get("_vol") == vol and str(v.get("item", "")).startswith("evt_")][:3]
+        cprov = {c["prov"] for c in (cell_votes or []) if c.get("prov") and str(c["vol"]) == str(vol)}
+        prov = provenance or (" ".join(sorted(cprov)) if cprov else None) or (" ".join(evts) if evts else None)   # 提交信息「版本记录」行要带出处（GUJI／evt_／op_），否则 book-text 每日合并检查报缺
+        r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else "") + (f"；出处 {prov}" if prov else ""), push=True,
+                    provenance=prov,
                     pending={}, out_dir=out / "book-text", merge=False, title=title, store_lineage=False,
                     detail=["人裁定字：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
         landed[vol] = {"status": r.get("status"), "why": r.get("why"), "commit": r.get("commit"), "n": len(edits)}
@@ -1001,6 +1047,8 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
+    p.add_argument("--cell-file", help="tsv（册、u、字 三列，带表头）：各书线点名的格直接落，字过 canon，不读库票不写事件")
+    p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
     p.add_argument("--include-ai", action="store_true", help="配 --from-batch：AI 级（level=ai）confirm 也补落字（缺省只落人裁）")
     p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",
                    help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）；"
@@ -1017,7 +1065,7 @@ def add_parser(sub) -> None:
 def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
               reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches,
-              allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x, include_ai=a.include_ai,
+              allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x, include_ai=a.include_ai, cell_votes=_read_cells(a.cell_file), provenance=a.provenance,
               skip_vols=set(a.skip_vols) if a.skip_vols else None)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))

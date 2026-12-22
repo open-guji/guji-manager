@@ -42,9 +42,10 @@ def bt_cells(char: dict) -> tuple[dict[int, dict[str, tuple[int, str | None]]], 
     return cells, retired, int(char.get("u_max") or 0)
 
 
-def plan(led: Ledger, char: dict, *, only: dict[str, int] | None = None, pages: set[int] | None = None) -> dict:
+def plan(led: Ledger, char: dict, *, only: dict[str, int] | None = None, pages: set[int] | None = None,
+         allow_gone: set[int] | None = None) -> dict:
     """试算。→ {"lines": [要追加的账行], "probs": [拒绝原因], "new": [(格, u)], "gone": [u], "moved": [(u, 到格)], "other_diff": 数}。
-    ``only``：点名的 {页:列:格 → u}（缺省自动找 book-text 里账上没有的 u）；``pages``：只看这些页。"""
+    ``only``：点名的 {页:列:格 → u}（缺省自动找 book-text 里账上没有的 u）；``pages``：只看这些页；``allow_gone``：人看过图确认可以退役的号（被顶掉、book-text 里没有去处也没记作废的，如账先发了号而 book-text 另发了号的同格）。"""
     book = led.book
     cells, bt_ret, bt_umax = bt_cells(char)
     u2cell = {u: (p, a) for p, d in cells.items() for a, (u, _) in d.items()}
@@ -138,7 +139,7 @@ def plan(led: Ledger, char: dict, *, only: dict[str, int] | None = None, pages: 
                 moved_out.append((u, k))
             if old is None or old in todo_new.values():
                 continue
-            if old in bt_ret:
+            if old in bt_ret or old in (allow_gone or ()):
                 gone.add(old)
             elif old in u2cell and u2cell[old][0] == p:
                 k2 = f"{book}:{u2cell[old][1]}"

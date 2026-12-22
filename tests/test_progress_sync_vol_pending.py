@@ -31,3 +31,17 @@ def test_vol_pending_small_tables_match_view():
     assert ("b3", "001", 0, "t99999") in new
     db.execute("DROP TABLE pending_vol_at")      # 旧库：退回视图
     assert sorted(tuple(r) for r in vol_pending(db)) == new
+
+
+def test_find_stale_board_pending_without_live_rows():
+    """看板写着待审数而条目表没有这册任何行（旧口径残留）→ 也要补成 0，不能因 live 缺失就跳过。"""
+    from guji_manager import progress_sync as SY
+    v = {"book": "b", "vol": "20", "pending_review": 5920, "pending_at": None, "extra": {}}
+    other = {("b", "19"): {"open": 3, "at": "t1"}}              # 这部书别的册在条目表里有行＝这部书的条目表读到了
+    st = SY.find_stale([v], other, {})
+    assert st["lists"] and st["lists"][0]["open"] == 0 and st["lists"][0]["board"] == 5920
+    v0 = {**v, "pending_review": 0}
+    assert not SY.find_stale([v0], other, {})["lists"]
+    # 整部书条目表都没行（可能还没同步）：不补 0，不把真有待审的册清成 0（GM2 复核 12-22）
+    assert not SY.find_stale([v], {}, {})["lists"]
+    assert not SY.find_stale([v], {("other", "01"): {"open": 1, "at": "t"}}, {})["lists"]

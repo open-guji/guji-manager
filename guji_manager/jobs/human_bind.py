@@ -49,7 +49,7 @@ def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] 
         d = d.get("char_decide") or d.get("seed_admit") or d
         for col in d.get("columns") or []:
             for c in col.get("chars") or []:
-                k = human_kind(str(c.get("id") or ""), c.get("provenance") == "human", ai_pins)
+                k = human_kind(str(c.get("id") or ""), c.get("provenance") == "human", ai_pins, (c.get("evidence") or {}).get("pin_level"))
                 if k == "human":
                     human += 1
                 elif k == "ai":

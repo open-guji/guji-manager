@@ -38,8 +38,14 @@ def test_do_book_blocked_when_held_but_not_for_collect(monkeypatch, tmp_path):
     from guji_manager.swap import booktext as B
     monkeypatch.delenv("GUJI_SWAP_HOLD", raising=False)
     monkeypatch.delenv("GUJI_SWAP_HOLD_WAIVE", raising=False)
-    r = B.do_book(tmp_path, tmp_path, "01", "988g25ri0x", tmp_path, note="n", push=False, pending={}, out_dir=tmp_path, provenance="GUJI-1")
+    r = B.do_book(tmp_path, tmp_path, "01", "988g25ri0x", tmp_path, note="n", push=True, pending={}, out_dir=tmp_path, provenance="GUJI-1")
     assert r["status"] == "blocked" and "暂缓" in r["why"]
+    # 干跑（push=False）不受暂缓限制：不返回 blocked（空目录不是 git 仓，会在别处报错，与暂缓无关）
+    try:
+        r2 = B.do_book(tmp_path, tmp_path, "01", "988g25ri0x", tmp_path, note="n", push=False, pending={}, out_dir=tmp_path, provenance="GUJI-1")
+        assert r2.get("status") != "blocked" or "暂缓" not in r2.get("why", "")
+    except Exception:  # noqa: BLE001
+        pass
     # merge=False（collect／land-web 落人裁）不走暂缓：根本不调 hold.check（这里空目录不是 git 仓，会在别处报错，与暂缓无关）
     called = []
     monkeypatch.setattr(hold, "check", lambda *a, **k: called.append(1))

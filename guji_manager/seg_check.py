@@ -38,6 +38,15 @@
 - 点名跳过、卷首页：书配置点名的页、卷首几页单列（SJ 第 3 条）；
 - 书级提示：书级口径里只当提示的旗（`BOOK_HINT_FLAGS`／`seg_check.hint_flags`，史記写本的 BLOCK），只有这类旗的列。
 
+分档（CV2 2026-12-22，文渊阁列级切错概率；`列清单.tsv` 多两列「档」「切对概率」）：
+- 切对概率＝cut_gate 落的 `col_score`（`row_segment_gate_manifest.columns[].col_score`；`quality_calib: wenyuange` 时是 W 型列表
+  `col_wenyuange.json`，其余系数表的 col_score 未按此口径验过，同样读出但分档阈值按文渊阁表标定）；没有 col_score 的列留空。
+- 档 A「必处置」：处置是结构类（`STRUCT_ACTS`：需钉子、格号不符、版式不符、钉子未生效、cv丢笔），或切错概率 ≥ `TIER_A_P`（0.30）；
+  档 B「优先看」：其余需看图的处置（`LOOK`），或切错概率 ≥ `TIER_B_P`（0.10）；档 C「抽看」：其余有旗的列（公用清格、提示类、已钉）。
+  非正文页「−」。档内：A 档按原处置顺序、再按切错概率降序；B／C 档先按切错概率降序，再按原处置顺序（想抽样就从 B、C 档头上取）。
+- 书配置 `seg_check.score_look: 0.10`（缺省关）：没有任何旗、但切错概率 ≥ 该值的列另记一行，处置「分数·看图」（进 `LOOK`，硬闸要处置或放行）。
+  只在有文渊阁列表的册上开；阈值怎么取见 ai-team domain/CV/A22/文渊阁切分质量模型-2026-12-22/（≥0.10 召回约 72%，≥0.30 查准约 67%）。
+
 书配置（工作区 `workspace.yaml`）：
 
 ```yaml
@@ -46,6 +55,7 @@ seg_check:
   skip: {"01": "39-52,54,121,127,138-139", "04": "124"}   # 点名跳过的页：年表、卷首题署、整页御题印…
   clip_end_low: true                  # 末格 CLIP 且边线压墨 0 只当提示（缺省关；殿本）
   hint_flags: [BLOCK]                 # 这本书只当提示的旗（缺省按 BOOK_HINT_FLAGS：史記 BLOCK；[] 全按结构）
+  score_look: 0.10                    # 无旗但切错概率 ≥ 此值的列也出一行「分数·看图」（缺省关；要 cut_gate 开 quality_calib: wenyuange）
 ```
 
 同字对照切坏检测（2026-11-12 并进来，`--no-defect` 关）：`review/seg_defect.book_flags`，殿本尺子
@@ -80,13 +90,80 @@ RULER_SHARDS = {
     "touching-cuts": "char-segmentation/touching-cuts",
     "solo-notes": "char-segmentation/solo-notes",
 }
-LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "单旗CLIP·看图", "带框线·看图")
-ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "单旗CLIP·看图": 1.8, "带框线·看图": 1.9, "已钉·复核": 2, "对位（○）": 3,
+LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "单旗CLIP·看图", "带框线·看图", "分数·看图")
+ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "单旗CLIP·看图": 1.8, "带框线·看图": 1.9, "分数·看图": 1.95, "已钉·复核": 2, "对位（○）": 3,
          "公用清格": 4, "格高·参校证实": 4.5, "非正文页（不处理）": 4.55, "对位串错·整页": 4.6, "对位串错·无逐列参校": 4.65, "劈字弱·笔画相触": 4.7, "书级提示": 4.8, "已钉": 5}
 
 
 STRUCT_ACTS = ("需钉子", "格号不符", "版式不符", "钉子未生效", "cv丢笔")
+#: 无旗、只靠列级切错概率挑出的列（`seg_check.score_look`，缺省关）
+SCORE_ACT = "分数·看图"
+#: 分档阈值＝切错概率（1−col_score）；按文渊阁列表 col_wenyuange.json 的先验校准标定（见模块说明）
+TIER_A_P = 0.30
+TIER_B_P = 0.10
 NONBODY_ACT = "非正文页（不处理）"
+
+
+def col_scores(prod: Path | str, book: str, pages: set[int] | None = None) -> dict[tuple[int, int], float]:
+    """{(页, 列): 本列切对的概率}：读 `<产物根>/<册>/cut_gate/p*.json` 里 `row_segment_gate_manifest.columns[].col_score`。
+    没有 cut_gate 产物、或页上没落 col_score（没开列级判官、整列人钉）的列不在里头。"""
+    out: dict[tuple[int, int], float] = {}
+    d = Path(prod) / book / "cut_gate"
+    if not d.is_dir():
+        return out
+    for f in sorted(d.glob("p*.json")):
+        try:
+            pg = int(f.stem[1:])
+        except ValueError:
+            continue
+        if pages and pg not in pages:
+            continue
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for c in ((doc.get("row_segment_gate_manifest") or {}).get("columns") or []):
+            v = c.get("col_score")
+            if isinstance(v, (int, float)) and c.get("col") is not None:
+                out[(pg, int(c["col"]))] = float(v)
+    return out
+
+
+def tier_of(act: str, p_wrong: float | None) -> str:
+    """分档：A 必处置（结构类处置或切错概率 ≥ TIER_A_P）、B 优先看（其余需看图处置或切错概率 ≥ TIER_B_P）、C 抽看（其余有旗的列）；非正文页、点名跳过页、卷首页「−」。"""
+    if act in (NONBODY_ACT, "点名跳过", "卷首页"):
+        return "−"
+    if act in STRUCT_ACTS or (p_wrong is not None and p_wrong >= TIER_A_P):
+        return "A"
+    if act in LOOK or (p_wrong is not None and p_wrong >= TIER_B_P):
+        return "B"
+    return "C"
+
+
+def apply_tiers(rows: list[dict], scores: dict[str, float], score_look: float | None = None,
+                no_add: set[str] | frozenset = frozenset()) -> list[dict]:
+    """给每行加「档」「切对概率」，并重排；`score_look` 给了就把无旗但切错概率 ≥ 它的列补成「分数·看图」行。
+    `scores`＝{"册:页:列": 切对概率}；`no_add`＝不凭分数补行的列（卷首页、非正文页）。"""
+    have = {r["列"] for r in rows}
+    if score_look is not None:
+        for key, sc in scores.items():
+            if key in have or key in no_add or 1.0 - sc < score_look:
+                continue
+            rows.append({"列": key, "类": "结构", "处置": SCORE_ACT, "结构分": 0, "装饰分": 0, "各项": "{}",
+                         "例格": f"列级切错概率 {1.0 - sc:.2f}（col_score {sc:.3f}）"})
+    for r in rows:
+        sc = scores.get(r["列"])
+        r["切对概率"] = "" if sc is None else f"{sc:.3f}"
+        r["档"] = tier_of(r["处置"], None if sc is None else 1.0 - sc)
+
+    def key(r):
+        sc = scores.get(r["列"])
+        pw = -1.0 if sc is None else 1.0 - sc
+        t = r["档"]
+        base = (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"])
+        return ("ABC−".index(t), base[0], -pw, *base[1:]) if t == "A" else ("ABC−".index(t), -pw, *base)
+    rows.sort(key=key)
+    return rows
 
 
 def mark_nonbody(rows: list[dict], nonbody: set[tuple[str, int]]) -> int:
@@ -973,9 +1050,21 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
         allrows += aggregate(b, rows, pinned, cz, _skip_for(b, skip), head_pages, hint, noref_all.get(b, set()),
                              clip_end_low=bool(book_config(ws).get("clip_end_low")),
                              clip_only_look=book_config(ws).get("clip_only_look", True) is not False)
-    n_nb = mark_nonbody(allrows, read_nonbody_for(books, ws))
-    allrows.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
-    fields = ["列", "类", "处置", "结构分", "装饰分", "各项", "例格"]
+    nonbody = read_nonbody_for(books, ws)
+    n_nb = mark_nonbody(allrows, nonbody)
+    scores: dict[str, float] = {}
+    no_add: set[str] = set()          # 点名跳过页、卷首页、非正文页上无旗的列不凭分数补行
+    for b in books:
+        sk = _skip_for(b, skip)
+        for (pg, c), v in col_scores(prod, b, pages).items():
+            if pg in sk:
+                continue
+            scores[f"{b}:{pg}:{c}"] = v
+            if pg <= head_pages or (b, pg) in nonbody:
+                no_add.add(f"{b}:{pg}:{c}")
+    score_look = book_config(ws).get("score_look")
+    allrows = apply_tiers(allrows, scores, float(score_look) if score_look not in (None, False, "") else None, no_add=no_add)
+    fields = ["列", "类", "处置", "档", "切对概率", "结构分", "装饰分", "各项", "例格"]
     with open(out / "列清单.tsv", "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, delimiter="\t", extrasaction="ignore")
         w.writeheader()

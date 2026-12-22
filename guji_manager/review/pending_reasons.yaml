@@ -265,7 +265,7 @@ reasons:
     label: 形近字
     hint: 有长得很像的字（十士、西酉…），要结合前后文看
     ui: pick
-    detect: guard=conflict/never_match，或参校字与机器字／库候选前三构成手工形近表（cv NEVER_MATCH_FAMILIES）里的一对；仅疑问码 near_form（家族字碰巧在候选里）不算（A24 N01 深挖 11-06）
+    detect: guard=conflict/never_match，或参校字与机器字／库候选前三构成手工形近表（cv NEVER_MATCH_FAMILIES）里的一对；仅疑问码 near_form（家族字碰巧在候选里）不算（A24 N01 深挖 11-06）；疑问码 iron_near_pair（cv v0.12.16 铁形近对降级，evidence.iron_near_pair={partner,gap,ref}）直接算
     legacy: {cls: [near_form], cause: [C], taxonomy: [Z4], v2: "N 形近护栏拦下"}
     next: "CV4：同字组流程；出现 ≥3 次的形近对做专门判别器；其余人裁"
 
@@ -280,7 +280,7 @@ reasons:
     label: 异体字
     hint: 两个字是异体，要确认本书刻的是哪个
     ui: pick
-    detect: 整理本字与库首选或机器字是异体对（边分型 T1／T2；T3 通假、简繁不算；前五里其它候选不看，A24 V01 深挖 11-06），且不在字组里；或 why 含 ref_lib_variant/variant_indirect/replace_form/channel_off
+    detect: 整理本字与库首选或机器字是异体对（边分型 T1／T2；T3 通假、简繁不算；前五里其它候选不看，A24 V01 深挖 11-06），且不在字组里；或 why 含 ref_lib_variant/variant_indirect/replace_form/channel_off/variant_tie（cv v0.12.16 异体平票退待审，evidence.variant_tie={char,lib_top,channel,gap,side}）
     legacy: {cause: [B], cls: [variant], taxonomy: [M1, M2], v2: "V 组外异体对"}
     next: "用户定码位口径（一页定一对）→CV3 落码位表→重标；已定的直接重标"
 

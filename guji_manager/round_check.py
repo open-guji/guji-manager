@@ -888,14 +888,18 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
         if pages:                # 只查了部分页（页级重放）：只报这些页
             from .seg_check import parse_pages
             want = {str(x) for x in parse_pages(pages)}
-            for k in ("block", "warn"):
-                s["page_leak"][k] = [x for x in s["page_leak"][k] if str(x["页"]) in want]
+            for k in ("block", "warn", "rejected_cols"):
+                s["page_leak"][k] = [x for x in s["page_leak"].get(k, []) if str(x["页"]) in want]
+            for k in ("uncovered_cols", "interior_zero_cols", "banxin_by_cut", "zero_cell_ink_pages", "edge_strip_pages"):
+                if (s["page_leak"].get("col_leak") or {}).get(k):
+                    s["page_leak"]["col_leak"][k] = [x for x in s["page_leak"]["col_leak"][k] if str(x["页"] if isinstance(x, dict) else x) in want]
     except Exception as e:  # noqa: BLE001 —— 附带检查，读不到原图／册配置不挡
         s["page_leak"] = None
         s["page_leak_error"] = f"{type(e).__name__}: {e}"[:200]
     s["pass"] = (not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
                  and not s.get("unchanged")   # 候选与 main 一字不差＝空跑换名，不许标 main
-                 and not (s.get("page_leak") or {}).get("block"))   # 整页漏切不许标 main
+                 and not (s.get("page_leak") or {}).get("block")   # 整页漏切不许标 main
+                 and not _col_leak_blocks(s.get("page_leak")))     # 有墨 0 格列：阈值表 uncovered.mode＝block 才挡（缺省只报警）
     # 2e 判停：4a 三数非 0 不算过（单独一项，不改 pass＝能不能标 main）
     s["pass_2e"] = bool(s["pass"] and (s.get("exit_4a") or {}).get("pass"))
     s["secs"] = round(time.time() - t0, 1)
@@ -920,6 +924,11 @@ def unchanged_vs_main(pm: Path, pc: Path, book: str, main: str, got: str) -> str
     if products_digest(pm, book) != products_digest(pc, book):
         return None
     return f"候选包 {got} 与 {main} 各步产物一字不差（存包前一页都没重跑，多半是执行方空跑 0 页）"
+
+
+def _col_leak_blocks(pl: dict | None) -> bool:
+    cl = (pl or {}).get("col_leak") or {}
+    return cl.get("mode") == "block" and bool(cl.get("uncovered_cols"))
 
 
 def verdict_line(s: dict) -> str:
@@ -948,6 +957,13 @@ def verdict_line(s: dict) -> str:
             + ((f"｜⚠整列被闸拒 {len(rc)} 列（页:列 " + "、".join(f"{x['页']}:{x['列']}" for x in rc[:10]) + ("…" if len(rc) > 10 else "")
                 + "，含 non_body_column 假竖线劈列）——该列字整列没进文本，落册前看图")
                if (rc := (s.get("page_leak") or {}).get("rejected_cols")) else "")
+            + ((f"｜{'⛔' if cll['mode'] == 'block' else '⚠'}有墨 0 格列 {len(uc)} 列（页:列 "
+                + "、".join(f"{x['页']}:{x['列']}" for x in uc[:10]) + ("…" if len(uc) > 10 else "")
+                + "；原因 " + "、".join(sorted({x['原因'] for x in uc})) + "）——原图这列有字而一格没切，落册前看图")
+               if (cll := ((s.get("page_leak") or {}).get("col_leak") or {})) and (uc := cll.get("uncovered_cols")) else "")
+            + ((f"｜⚠页缘外有半列字未切 {len(es)} 页（" + "、".join(f"{x['页']}{x['缘']}缘" for x in es[:10]) + ("…" if len(es) > 10 else "")
+                + "）——一侧最外列是空的，另一侧页缘外有字，落册前看图")
+               if (es := ((s.get("page_leak") or {}).get("col_leak") or {}).get("edge_strip_pages")) else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")

@@ -90,7 +90,8 @@ def pack_signals(products_dir: Path, book: str) -> dict[str, dict]:
         for col in seed.get("columns", []):
             for ch in col.get("chars", []):
                 out[ch["id"].split(":", 1)[1]] = {"ref": ref.get(ch["id"]), "char": ch.get("char"),
-                                                  "channel": ch.get("channel") or "", "prov": ch.get("provenance") or ""}
+                                                  "channel": ch.get("channel") or "", "prov": ch.get("provenance") or "",
+                                                  "pin_level": (ch.get("evidence") or {}).get("pin_level")}
     return out
 
 
@@ -108,7 +109,7 @@ def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[s
             continue
         n_changed += 1
         s = sig.get(a) or {}
-        k = human_kind(f"{book}:{a}", s.get("prov") == "human", ai_pins)
+        k = human_kind(f"{book}:{a}", s.get("prov") == "human", ai_pins, s.get("pin_level"))
         if k == "human":
             n_human += 1
             continue
@@ -130,6 +131,15 @@ def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[s
             "n_same_ref": n_same, "n_variant": n_var}
 
 
+def _events_dir(ws: Path):
+    try:
+        from .datastore.workcopy import data_dir
+        d = data_dir(Path(ws)) / "feedback" / "events"
+        return d if d.is_dir() else None
+    except SystemExit:
+        return None
+
+
 def audit_book(ws: Path, book: str, book_text: Path, text_id: str) -> dict | None:
     """读这册最新一次换单（reports/<book>/_cycle/<rev>）的导出与产物包，出抽检数据；读不全就返回 None。"""
     ws = Path(ws)
@@ -148,7 +158,7 @@ def audit_book(ws: Path, book: str, book_text: Path, text_id: str) -> dict | Non
         return None
     from .pin_level import ai_pin_keys
     res = audit_cells(book, _cells(old), _cells(json.loads(new_path.read_text(encoding="utf-8"))),
-                      pack_signals(pack_dir, book), _default_are_variants(), ai_pin_keys(text_id))
+                      pack_signals(pack_dir, book), _default_are_variants(), ai_pin_keys(text_id, events_dir=_events_dir(ws)))
     res["rev"] = plan.get("rev")
     return res
 

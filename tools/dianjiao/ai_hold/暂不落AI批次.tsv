@@ -1,0 +1,4 @@
+# 暂不落 AI 级裁定的批次（每行必须带 ws；批次是 fnmatch，*near*／*yiyi* 这类通配很宽，只限本 ws）。
+# 列：ws<TAB>批次<TAB>原因<TAB>谁放开。人裁不受影响。
+# 12-22 QTW 字库异体线抽查报完、8 批已核，名单撤空（原 jys-1215／ry-zy-mb-rr-1215／near／yiyi 四行）；47 格撤放行另见 撤放行格.tsv。
+# 下次再启用：先确认 swap／land_text 路 merge_chars 带 block_new（已接，块表来自本名单＋撤放行格.tsv），cv 重放／collect 读裁定库那两条不过这里。

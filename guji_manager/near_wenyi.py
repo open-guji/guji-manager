@@ -28,7 +28,8 @@ from pathlib import Path
 
 API = "https://www.openguji.com/api/pending?book={book}&vol={vol}"
 #: 这些待审原因不是形近字问题（切分、缺字、符号、乱码、复查），不挑（同 majority_pipeline.SKIP_REASONS）
-SKIP_REASONS = ("seg_", "symbol_cell", "garble_gate", "manual_cells_remapped", "recheck", "ref_lacuna", "lib_missing", "occluded_no_ref")
+#: variant_tie＝cv v0.12.16 异体平票退待审：异体两可，按口径不能凭上下文放，当硬拦留人审（GM3 12-22，CV4 通知）
+SKIP_REASONS = ("seg_", "symbol_cell", "garble_gate", "manual_cells_remapped", "recheck", "ref_lacuna", "lib_missing", "occluded_no_ref", "variant_tie", "iron_near_pair")
 USD_PER_CELL = 0.0037     # 12-22 实测：2,738 格三路文意盲判（Sonnet 子会话，含读写）约 10 美元
 BUDGET_USD = 30.0         # 单项 30 美元以内不用再问（用户 11-30）
 CHUNK = 250
@@ -37,7 +38,7 @@ ROUTES = (("A", None), ("B", 7), ("C", 23))
 #: （CV3 12-22 02:36Z；太大 另有看图 16＋人点 11 全对，已在 cv 豁免常量里，不在此列）。判出结果只写备注，不写 confirm。
 from .feedback.majority import IMAGE_ONLY_PAIRS   # 常量搬到 feedback/majority.py，plan 与本命令同一份（GM3 12-22）
 #: 不判的字对：未末（GM3 12-22 02:39Z「先不判」）；刻形有区别的剌刺类一律不放（GM3 护栏）
-NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌", "刺剌"))
+from .feedback.majority import NOT_JUDGED_PAIRS   # 搬到 majority，两边同一份
 
 
 def is_jiazhu(cell: str) -> bool:
@@ -60,6 +61,19 @@ def _vols(spec: str, width: int) -> list[str]:
 
 def _lib_top(c: dict) -> list[str]:
     return [x["c"] if isinstance(x, dict) else x[0] for x in (c.get("lib_top") or [])]
+
+
+def hold_flag_of(c: dict) -> str:
+    """卡片上 cv 异体平票／铁形近对降级的 evidence 标记（cards.py 带出 variant_tie／iron_near_pair 键；也认 evidence 里和 pending_reason 原码）。
+    命中＝硬拦，不送判；返回标记名，没有返回空。near_form_guard 整类不拦，只拦带这两个标记的格。"""
+    ev = c.get("evidence") if isinstance(c.get("evidence"), dict) else {}
+    for k in ("variant_tie", "iron_near_pair"):
+        if c.get(k) or ev.get(k) or str(c.get("pending_reason") or "").startswith(k):
+            return k
+    d = c.get("demoted_from") or ev.get("demoted_from")
+    if isinstance(d, dict) and d.get("by") == "iron_near_pair":
+        return "iron_near_pair"
+    return ""
 
 
 def _variant_pairs_of(v2: dict) -> set:
@@ -87,6 +101,10 @@ def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Cou
         lt = _lib_top(c)
         rec = {"vol": vol, "cell": f"{vol}:{c['cell']}", "u": c["u"], "machine": lt[0] if lt else "", "ref": c.get("refc") or "",
                "cur": "", "reason": r, "ai": "", "lt": lt}
+        flag = hold_flag_of(c)       # 真实卡片只带 evidence 标记（网站把原码归进 variant_pair／near_form_guard，原码不会出现在 pending_reason）
+        if flag:
+            stat[f"带{flag}标记（硬拦，不送判）"] += 1
+            continue
         if lt and rec["ref"] and frozenset((lt[0], rec["ref"])) in vpairs:
             stat["库首位与整理本互为异体形（单列，不当文意判同，不送判）"] += 1
             continue
@@ -295,15 +313,18 @@ def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) ->
     只把 same／maj 压成 False，原因记在 `hold`（备注读它）。"""
     from .feedback.majority import hold_reason, registry_variant_pairs
     variants = registry_variant_pairs()
+    from .collect import context_pairs
+    pure_of: dict = {}
     stat: collections.Counter = collections.Counter()
     for r in rows:
         if not (r["same"] or r.get("maj")):
             continue
         ch = r.get("major") if r.get("maj") else r["ai"]
         others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
-        why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of, variants)
+        why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of, variants, machine=r.get("machine"), ref=r.get("ref"),
+                          pure=pure_of.setdefault(r["vol"], context_pairs(None)))
         if why:
-            stat["已有看图读法与文意相反，不放" if why.startswith("已有看图") else ("异体形不同须看图，不放" if "互为异体" in why else "刻形字对，不放")] += 1
+            stat["机器首选与整理本一致而文意相反，不放" if "机器首选与整理本一致" in why else "已有看图读法与文意相反，不放" if why.startswith("已有看图") else ("异体形不同须看图，不放" if "互为异体" in why else "刻形字对，不放")] += 1
             r["same"] = r["maj"] = False
             r["hold"] = why
     return stat

@@ -408,3 +408,26 @@ def test_ledger_cells_and_mismatch_block():
     assert L.ledger_cell_mismatch(v, "62:4:7a", None) is None and L.ledger_cell_mismatch(v, "62:4:7a", {}) is None
     assert L.ledger_cell_mismatch(_v(u=3293, _from_event=True), "62:4:7a", cells["01"]) is None
     assert L.ledger_cell_mismatch(_v(u=9999), "62:4:7a", cells["01"]) is None        # 账里没有的 u 由 stale_sheet 管
+
+
+def test_cell_votes_need_provenance(tmp_path, monkeypatch):
+    """GM2 12-22：点名格落字（--cell-file）没给出处就拒落（提交信息缺 GUJI／evt_ 出处，book-text 每日合并检查要报）。"""
+    import pytest
+    from guji_manager import land_web as LW
+    monkeypatch.delenv("GUJI_PROVENANCE", raising=False)
+    f = tmp_path / "c.tsv"
+    f.write_text("册\tu\t字\n23\t14067\t關\n", encoding="utf-8")
+    cv = LW._read_cells(str(f))
+    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None}]
+    with pytest.raises(SystemExit):
+        LW.run("988g3f0wsu", apply=True, cell_votes=cv)
+    f.write_text("册\tu\t字\t出处\n23\t14067\t關\tGUJI-792\n", encoding="utf-8")
+    assert LW._read_cells(str(f))[0]["prov"] == "GUJI-792"
+    from guji_manager.swap.booktext import resolve_provenance
+    assert resolve_provenance(None, "23 网站票快道落定：1 格；出处 evt_abc_000001") == "evt_abc_000001"
+
+
+def test_ai_may_override():
+    assert L.ai_may_override({"ovr": 1, "batch": "x"})
+    assert not L.ai_may_override({"ovr": None, "batch": "SJ-歲暫歸一-1125"})
+    assert not L.ai_may_override({})

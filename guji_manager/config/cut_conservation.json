@@ -1,0 +1,28 @@
+{
+  "_说明": "整列漏切自检阈值表（col_leak.py 读；12-22 汉书 53 册扫描定，见 ai-team domain/CV/A22/整列漏切与文本丢失守恒监控方案-2026-12-22/ 的量数记录）。全是占比，不写像素。　edge_strip：12-22 三国志 02/03/06/07/13 五册对 38 行核对表定（ink_rel 0.7、min_width 0.45 时 16/16 真漏召回、79 个对侧空列页里报 20 页）。",
+  "uncovered": {
+    "mode": "warn",
+    "ink_abs": 0.03,
+    "ink_rel": 0.5,
+    "ink_abs_nopage": 0.07,
+    "inset": 0.1,
+    "vtrim": 0.04,
+    "seal_min_keep": 0.4,
+    "line_frac": 0.6,
+    "local_len": 1.5,
+    "local_abs": 0.07,
+    "local_rel": 0.5,
+    "local_abs_nopage": 0.1,
+    "seal_pad": 0.15
+  },
+  "interior": {
+    "min_text_chars": 5
+  },
+  "edge_strip": {
+    "mode": "warn",
+    "ink_rel": 0.7,
+    "min_width": 0.45,
+    "inset": 0.05,
+    "requires_blank_opposite": true
+  }
+}

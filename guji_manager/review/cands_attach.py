@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from ..alt_cut import alt_patch_key_of, alt_product      # noqa: F401  备选切法视图（脉经 4 备选列，CV4 12-22）
 from .cands_field import build_cands
 
 CAND_K = 10          # 3c 前几个并进池（同收尾 `glyph_analyzer` 的 cand_k）
@@ -99,6 +100,31 @@ def add_carve_partners(final: dict, card: dict, cand50: list[list], carve: dict[
     return n
 
 
+def add_tie_partners(final: dict, card: dict) -> int:
+    """平票／铁形近对退待审时把该在候选里的字并进 cands（不在才加，``p`` 为 None、没有 a／c 证据、不进池、不改已有候选的次序与分，
+    排在最后），免得人看不到该在这几个字里挑：
+    - 异体平票（cv v0.12.13 ``evidence.variant_tie={char, lib_top, …}``）：char、lib_top；
+    - 铁形近对降级（cv v0.12.16 ``evidence.iron_near_pair={partner, gap, ref}``）：放行字（卡的 ``char``）、partner、ref。
+    一个候选都没有（多半是权重／向量包故障）时不并，免得把故障顶成「有候选」。返回并进几个。"""
+    if not final["cands"]:
+        return 0
+    want: list = []
+    vt = card.get("variant_tie")
+    if isinstance(vt, dict):
+        want += [vt.get("char"), vt.get("lib_top")]
+    inp = card.get("iron_near_pair")
+    if isinstance(inp, dict):
+        want += [card.get("char"), inp.get("partner"), inp.get("ref")]
+    have = {fc["char"] for fc in final["cands"]}
+    n = 0
+    for c in want:
+        if isinstance(c, str) and c and c not in have:
+            final["cands"].append({"char": c, "p": None, "evidence": {}})
+            have.add(c)
+            n += 1
+    return n
+
+
 def carve_of(ctx) -> tuple[str, dict[str, set[str]], int]:
     """本书收尾 `glyph_analyzer` 的刻形伙伴配置：`(carve 表名, 字对表, 3a 候选取几个)`。`cand_src` 没开或 `carve` 为空＝`("", {}, 5)`
     （产线没并，现算也不并）。读不到参数（旧 cv、没有引擎）同样不并。"""
@@ -120,6 +146,7 @@ def cands_for_cells(card: dict, cand50: list[list], fam_of: dict[str, str], left
     `carve`＝刻形字对表（书配置 `glyph_analyzer.carve`，空＝不并），见 `add_carve_partners`。"""
     final = final_of(card, cand50, fam_of, ocr)
     add_carve_partners(final, card, cand50, carve or {}, carve_topk)
+    add_tie_partners(final, card)
     rank = None
     pool = pool_of(final)
     if lm is not None and fuse is not None and len(pool) >= 2 and (left or right):
@@ -210,8 +237,15 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     no_img_ids: list[str] = []
     for i, c in enumerate(cards):
         page = int(c["page"])
-        img = rare_patch(book, page, int(c["col"]), int(c["slot"]), c.get("sub") or "", image_cache)
-        if img is None and ctx is not None:
+        akey = alt_patch_key_of(book, ctx, page, int(c["col"]), int(c["slot"]), c.get("sub") or "") if ctx is not None else None
+        if akey:       # 备选列：同号的主切法格不是这格，只取备选那份字块图，取不到就是取不到（不退回主切法）
+            try:
+                img = ctx.image("char_patch", akey)
+            except Exception:  # noqa: BLE001 — 切不出就当没图
+                img = None
+        else:
+            img = rare_patch(book, page, int(c["col"]), int(c["slot"]), c.get("sub") or "", image_cache)
+        if img is None and not akey and ctx is not None:
             key = resolve_patch_key(book, f"p{page:04d}c{int(c['col']):02d}s{int(c['slot'])}{c.get('sub') or ''}")
             try:
                 img = ctx.image("char_patch", key)
@@ -227,10 +261,10 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
             try:
                 dec = None
                 try:
-                    dec = ctx.product("context_decision", page)
+                    dec = alt_product(book, ctx, "context_decision", page)
                 except Exception:  # noqa: BLE001 — 没有定字产物就用 3a 第一候选当邻字
                     pass
-                texts[page] = CR.neighbor_texts(ctx.product("glyph_match", page), dec)
+                texts[page] = CR.neighbor_texts(alt_product(book, ctx, "glyph_match", page), dec)
             except Exception:  # noqa: BLE001 — 本页没有 3a 产物：这页的卡只出图像序
                 texts[page] = {}
         q = L["cnn"].embed([normalize_patch(img)])
@@ -255,7 +289,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")
     if log and no_img:
-        log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选：{' '.join(no_img_ids[:12])}{' …' if len(no_img_ids) > 12 else ''}"
+        log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选：{' '.join(no_img_ids)}"
             "（多半是格号已漂移——先 guji pending remap <册> --apply；或缺原图／产物——guji source pull、guji products pack fetch）")
     return out
 

@@ -417,3 +417,32 @@ def test_affected_pages_clip_geom():
     lines = [_j.loads(x) for x in sc.affected_jsonl_lines(found)]
     assert lines == [{"book": "b", "step": "seg_check", "pages": [5, "8-10"], "set": {"detector": "clip_geom"},
                       "why": "clip_geom 检测器 seg check"}]
+
+
+def test_col_scores_reads_cut_gate_pages(tmp_path):
+    d = tmp_path / "b" / "cut_gate"
+    d.mkdir(parents=True)
+    (d / "p0003.json").write_text(json.dumps({"row_segment_gate_manifest": {"columns": [
+        {"col": 1, "col_score": 0.62}, {"col": 2}, {"col": 3, "col_score": 0.995}]}}), encoding="utf-8")
+    (d / "p0004.json").write_text(json.dumps({"row_segment_gate_manifest": {"columns": [{"col": 1, "col_score": 0.9}]}}), encoding="utf-8")
+    assert sc.col_scores(tmp_path, "b") == {(3, 1): 0.62, (3, 3): 0.995, (4, 1): 0.9}
+    assert sc.col_scores(tmp_path, "b", {4}) == {(4, 1): 0.9}
+    assert sc.col_scores(tmp_path, "nope") == {}
+
+
+def test_tiers_and_ranked_order():
+    assert sc.tier_of("需钉子", None) == "A" and sc.tier_of("公用清格", 0.35) == "A"
+    assert sc.tier_of("带框线·看图", 0.02) == "B" and sc.tier_of("公用清格", 0.12) == "B"
+    assert sc.tier_of("公用清格", 0.02) == "C" and sc.tier_of("已钉", None) == "C"
+    assert sc.tier_of("非正文页（不处理）", 0.9) == "−" and sc.tier_of("卷首页", 0.9) == "−"
+    rows = [{"列": "b:1:1", "类": "结构", "处置": "公用清格", "结构分": 0, "装饰分": 1, "各项": "{}", "例格": ""},
+            {"列": "b:1:2", "类": "结构", "处置": "带框线·看图", "结构分": 0, "装饰分": 1, "各项": "{}", "例格": ""},
+            {"列": "b:1:3", "类": "结构", "处置": "需钉子", "结构分": 3, "装饰分": 0, "各项": "{}", "例格": ""},
+            {"列": "b:1:4", "类": "结构", "处置": "公用清格", "结构分": 0, "装饰分": 1, "各项": "{}", "例格": ""}]
+    scores = {"b:1:1": 0.88, "b:1:2": 0.97, "b:1:3": 0.99, "b:1:4": 0.99, "b:1:5": 0.70, "b:1:6": 0.95, "b:1:7": 0.60}
+    out = sc.apply_tiers([dict(r) for r in rows], scores, score_look=0.10, no_add={"b:1:7"})
+    assert [(r["列"], r["档"]) for r in out] == [("b:1:3", "A"), ("b:1:5", "A"), ("b:1:1", "B"), ("b:1:2", "B"), ("b:1:4", "C")]
+    assert next(r for r in out if r["列"] == "b:1:5")["处置"] == "分数·看图"
+    assert next(r for r in out if r["列"] == "b:1:3")["切对概率"] == "0.990"
+    # 不开 score_look：只加字段不补行
+    assert len(sc.apply_tiers([dict(r) for r in rows], scores)) == 4

@@ -105,3 +105,14 @@ def test_void_sends_by_and_reason_and_log_restore_paths(server):
     assert CALLS[1]["body"] == {"ws": "w1", "ids": ["a"], "dry_run": True}
     dc.restore("w1", void_batch="v-1")
     assert CALLS[2]["path"] == "/v1/decision/restore" and CALLS[2]["body"] == {"ws": "w1", "void_batch": "v-1", "dry_run": True}
+
+
+def test_book_must_match_cell_key_head():
+    import pytest
+    from guji_manager.decisions_client import check_book_matches_key as chk
+    chk({"id": "a", "book": "26", "cellKey": "26:3:1:2"})
+    chk({"id": "a", "book": "003", "cellKey": "003:3:1:2"})      # 位数不假定
+    chk({"id": "a", "book": "05"})                              # 无格键不查
+    for bad in ({"book": "988g89tszv", "cellKey": "26:3:1:2"}, {"book": "004", "cellKey": "04:63:1:8"}):
+        with pytest.raises(ValueError, match="不一致"):
+            chk({"id": "a", **bad})

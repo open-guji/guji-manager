@@ -33,6 +33,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..exp.compare import cell_state
+
+_AI_PINS: list = []
+
+
+def _ai_pins():
+    """本工作区 AI 钉名单（缓存一次；产物自带 evidence.pin_level 的格不查名单）；取不到＝None＝分不出，标 human 的格仍记 human。"""
+    if not _AI_PINS:
+        from ..pin_level import workspace_ai_pins
+        _AI_PINS.append(workspace_ai_pins())
+    return _AI_PINS[0]
 from ..util.geom import iou_xyxy
 
 IOU_MIN = 0.5
@@ -97,7 +107,7 @@ def page_cells(root: Path, book: str, page: int) -> dict[int, list[Cell]] | None
             c = Cell(r["id"], tuple(float(v) for v in bb) if bb else None, int(r.get("idx", len(cells))))
             s = rec.get(r["id"])
             if s is not None:
-                c.state, c.char = cell_state(s), s.get("char") or ""
+                c.state, c.char = cell_state(s, _ai_pins()), s.get("char") or ""
             cells.append(c)
         cells.sort(key=lambda c: c.idx)
         out[int(col["col"])] = cells
