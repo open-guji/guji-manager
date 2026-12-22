@@ -1,2 +1,0 @@
-round-check 新增整页／半页漏切自检（汉书 14:141 满页正文线上 0 格，12-22）：候选包某页 0 格而原图正文区有墨、且不是表页（内部长横线≥3）、不在册配置非正文页里→`pass` 为假、verdict 报「⛔整页漏切：pN」，不许标 main；格数不到同册中位 30% 而墨量不低于中位一半→「⚠半页漏切候选」只告警。读不到原图／册配置时不判、不挡。新模块 `guji_manager/page_leak.py`，summary.json 带 `page_leak`。
-另：同一自检加「整列被闸拒」告警（`page_leak.rejected_columns`）：decide 层某列 0 格且带 error（如 non_body_column「假竖线劈开的半列」，版心列除外），而该页别的列有格（≥60）→ verdict「⚠整列被闸拒 N 列」，summary.json 的 `page_leak.rejected_cols`。汉书 13 册 24/26/32 页（律历志夹注页）整列丢字时轮检原先不报。只告警不挡。

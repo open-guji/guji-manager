@@ -2,6 +2,30 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.77] - 2026-12-22
+
+> 发版说明（GM2）：MINOR 之前的 PATCH 合集，从 dev 切（0.8.76 之后 dev 上各线已做完、CI 全绿的提交）。全书换包暂缓照旧（GUJI_SWAP_HOLD 缺省 *），本版不解除。主要：落地统一用字 canon_release（GM3，书码位表优先于拆判字组豁免，读不到 cv 即停）；换包 ai_hold（已落 AI 定字不被旧包改回，读不到中心库 AI 裁定该册不换并记待对账）；run-one 要有明确执行方名；page_leak 整页／半页漏切自检；uid adopt-book-text；land-web 暂停名单与格号一致性闸；没带 force 的重放遇新裁定拦下；其余见下。
+
+- PATCH（12-22，GM2，#30289）：①执行机（runner 的环境带 `GUJI_DECISIONS_STRICT=1`，单上可覆盖）上 `guji db pull` 拉决定（text_decision→decisions/）失败按**失败**算，退出码非 0，准备段失败、单子退回重排；其它场合仍只警告；②开跑前核对：本机 `decisions/<册>.jsonl` 的人裁行数少于中心库该册的（只漏一部分，「读 0 条」闸挡不住），先 `guji decision pull <ws> --full` 整刷再记环境类失败退回重排；问不到中心库只警告不拦。
+- 修：land-web 落 1.x 册前核人裁账（12-22）：补拉决定表后，守卫读到的人裁格数与中心库该册定字人裁格数对比，读不到、中心库有人而读到 0、读到不足 40%、读到的多数中心库没有，一律 guard-stop，报册号与两边条数；每次落 1.x 都打印两边条数；加测试。1.x 放行名单（workflow LAND_WEB_ALLOW_1X）仍暂空，待 ZM 01 册票验证后放开。
+- 修：`swap.booktext.load_human` 同时读两位册段（`01:…`）和三位册段（`001:…`，12-13 起会员确认的网站票）的人裁，同格不同字取时间新的；此前只读两位，会漏掉网站确认的人裁（殿本 01 册 88:6:6b 務）。land-web 1.x 放行名单已放开（守卫在）。
+- PATCH（12-22，GM2，#30289/#30330 等执行机准备「cv」段退出码 128）：执行机自更新（`_manager_outdated`／`_refresh_manager`）改跟**最新正式 tag**（vX.Y.Z，不含 rc；远端一个都没有才退回 main），并显式取该 tag。根因：v0.8.73 合 main 与打 tag 间有空档，种子仓 HEAD 在 main、不在任何 tag 上，cv `ensure_manager.sh` 的 `git describe --exact-match` 退出 128，`set -e` 整个准备脚本退出（cv ae473549 已加兜底与测试）。**发版规矩：合 main 后立刻打 tag，中间不插别的事；tag 读回（ls-remote）之前，不把新版本号告诉 Ops 当最低版本。**
+decision ai-gap 加分类：landed_by_norm、人裁已盖(text_ok/differs)、无格(册不在/u作废/u缺)、漏落分 空位可补/已撤放行/格号错/较早AI/其他；--revoked-dir 排除已撤放行存档；归一表要本机装 cv＋guji（skeleton 要 guji 命令）。GM2 12-22
+- PATCH（12-22，GM2，#30283／#30381 在跑时被「vm」取消、查不出是谁）：`guji job cancel` 没有明确名字（`GUJI_JOBS_WHO` 没设，或只是 vm／localhost／本机主机名）拒绝执行并提示怎么设；撤**在跑**的单还要 `--why "理由"`，名字和理由一起记进单子的 cancel 事件；撤排队中的单同样要名字（理由可选）。
+- 修：`guji db pull --force` 丢弃本地改动前先和库里这次拉下来的新版按行比：本机 jsonl 的行都已在库里的，不再报「丢掉未推文件」（改报一行说明，仍备份）；有库里没有的行照旧报。备份挪到新版拉下来之后、装文件之前。
+- 修：bench 基线挑选加补丁线标记表（`bench/baseline.py` `PATCH_LINES`：v0.12.13→v0.12.3、v0.10.55→v0.10.36，以后加一行即可）：补丁线 tag 不当别的版本的对照（v0.12.14 的对照是 v0.12.12），补丁线自己的对照取分出点；加测试。
+- 修：ops/glyph_snapshot 的 min_manager 比较不再引 jobs.spec（它把 jobs.* 拉进 import 环主环，test_import_cycles 红）。
+- PATCH（12-22，GM2）：`guji land-web` 加一道：身份账里这个 u 现行的格号 ≠ book-text 里这个 u 的格号（任何档）就不落、进「留给 collect」报告（理由「账与文本格号不一致」），等对齐。起因后汉书 01 撤回换包后 12 格账与 book-text 键位错位。票上格号 ≠ book-text 格号的旧规矩不变（切分档拦、字档按 u 认格同框改号不拦）。
+- **从 char_decide 起重放不带 force 会空跑：交单拦、跑完报、自动重算补 force（GM2，CV2 12-22）**：新写的人裁／AI 裁定不进定字收尾各步（cell_state／group_decision／char_decide／decide_gate）的指纹，不带 force 时它们全报「新鲜，跳过」，包与上一版一字不差、单子却 succeeded（#29125 康熙 03；带 force 的 #29983 才吃进去）。① `job submit` 预检：起步在定字收尾几步、没带 force、而该册在现行 main 包之后有新裁定 → 拦（只问「有没有」，按册、取 1 条）；确实不需要的 `--allow-noforce-replay "理由"` 放行；② 执行机跑完：这几步页行全是「新鲜，跳过」且该册有晚于 main 的新裁定 → warn 事件＋结果 `check/decide_noop`，不挡单；③ 自动重算：ruling／ctx_ruling 触发也算 FORCE_KINDS（此前只有切分钉、钉状态、字形库）。近 1500 张成功单里按定义只找到 #29125 一例。
+- **run-one 要有明确的执行方名（GM2，已写好、等 Ops 在派单命令里带 GUJI_JOBS_WHO 后随下一版发）**：`guji job run-one`（含 `--detach`）在 GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名时，领单前报错退出（退出码 4），不碰任务库；12-22 cc-B-9 因此在任务库里记成「vm」。自领的 `work` 起法不受影响；确要放行设 `GUJI_ALLOW_DEFAULT_WHO=1`。
+- 增：`guji decision consumed-sweep <书ID> --ai`（只读）连 AI 级放行一起查，waiting 即推库后没落进 book-text 的 AI 放行（补落走 land-web --include-ai）。
+- PATCH（12-22，GM2）：新增 `guji uid adopt-book-text <册>`（`--book-text 仓`／`--char 文件`，可 `--cell 页:列:格=u`、`--pages`）：以 book-text 为准，把书侧新发的 u（账 u_max 以上或账上没有的）登进该页现行行、被顶掉的旧号随 book-text 挪到同页别格或记 gone、`u_retired` 里账上没记的补退役；已占用／已作废的 u、对不上的格一律拒绝；缺省只试算，`--write` 先备份再追加并 verify。撤回换包后账缺号用（后汉书 01，GM4 12-22）。
+- PATCH（12-22，GM4）：新增 `scripts/withdraw_left_solo_pending.py`：左行单行小注换包落账（uid advance 真退役）之后、发站之前，对账里 why=jiazhu_left_solo 的退役 u 撤下开着的待审条目（缺省 dry-run）。
+- 修：land-web 1.x 人裁账核对加「按 u 跟到现格」：格号对不上（改过切分）的人裁按 u 找回，并入守卫读到的人裁；仍跟不上的（u 已不在现文本／无 u 且格号读不到）打印条数与格号；加测试。
+round-check 新增整页／半页漏切自检（汉书 14:141 满页正文线上 0 格，12-22）：候选包某页 0 格而原图正文区有墨、且不是表页（内部长横线≥3）、不在册配置非正文页里→`pass` 为假、verdict 报「⛔整页漏切：pN」，不许标 main；格数不到同册中位 30% 而墨量不低于中位一半→「⚠半页漏切候选」只告警。读不到原图／册配置时不判、不挡。新模块 `guji_manager/page_leak.py`，summary.json 带 `page_leak`。
+另：同一自检加「整列被闸拒」告警（`page_leak.rejected_columns`）：decide 层某列 0 格且带 error（如 non_body_column「假竖线劈开的半列」，版心列除外），而该页别的列有格（≥60）→ verdict「⚠整列被闸拒 N 列」，summary.json 的 `page_leak.rejected_cols`。汉书 13 册 24/26/32 页（律历志夹注页）整列丢字时轮检原先不报。只告警不挡。
+
+
 ## [0.8.76] - 2026-12-22
 
 > 发版说明（GM2）：PATCH，只带换包删格硬拦一项（从 v0.8.75 切，不带 dev 上别的改动；canon、page_leak 等排下一版）。全书换包暂缓照旧（GUJI_SWAP_HOLD 缺省 *）。发版规矩：合 main 后立刻打 tag；tag 读回前不把新版本号当最低版本告诉 Ops。
@@ -23,12 +47,6 @@
 > 发版说明（GM2）：PATCH。执行机拉决定失败按失败算；开跑前核对本机人裁行数不少于中心库；land-web 落 1.x 册前核人裁账；load_human 读三位册段人裁。
 
 - 加（12-22，CV4，殿本 g27）：`guji glyph-db snapshot --exclude-list FILE [--exclude-batch 批次,…]`——「不参与匹配」名单进快照清单（`exclude`：实例号、入库批次名、名单文件 sha，并入 digest），建钉版库时只在 `glyph-g<N>.db` 里摘这些刻例（字头计数与状态跟着减，空字头删），实例、准入台账、人裁、真源与中心库都不动，下一版可放回；`pin-build` 按清单重放。名单里有库里没有的实例号、批次名一条都对不上时拒出。测试 `tests/test_glyph_snapshot_exclude.py`。GM2 审后补：清单带 `exclude` 时写 `min_manager`（0.8.73），`build_pinned_db`／`pin-verify` 遇本机更低就拒；`job submit` 按册钉的清单自动把 `manager_min` 抬到该版（读不到清单就提示放过）；`apply_exclude` 返回 `emptied_glyphs`（摘空的字头）并写进清单 `exclude_applied`、屏幕警告；不带名单的快照清单键与 digest 不变（有测试）。
-
-## [未发版]
-- PATCH（12-22，GM2，#30289）：①执行机（runner 的环境带 `GUJI_DECISIONS_STRICT=1`，单上可覆盖）上 `guji db pull` 拉决定（text_decision→decisions/）失败按**失败**算，退出码非 0，准备段失败、单子退回重排；其它场合仍只警告；②开跑前核对：本机 `decisions/<册>.jsonl` 的人裁行数少于中心库该册的（只漏一部分，「读 0 条」闸挡不住），先 `guji decision pull <ws> --full` 整刷再记环境类失败退回重排；问不到中心库只警告不拦。
-- 修：land-web 落 1.x 册前核人裁账（12-22）：补拉决定表后，守卫读到的人裁格数与中心库该册定字人裁格数对比，读不到、中心库有人而读到 0、读到不足 40%、读到的多数中心库没有，一律 guard-stop，报册号与两边条数；每次落 1.x 都打印两边条数；加测试。1.x 放行名单（workflow LAND_WEB_ALLOW_1X）仍暂空，待 ZM 01 册票验证后放开。
-- 修：`swap.booktext.load_human` 同时读两位册段（`01:…`）和三位册段（`001:…`，12-13 起会员确认的网站票）的人裁，同格不同字取时间新的；此前只读两位，会漏掉网站确认的人裁（殿本 01 册 88:6:6b 務）。land-web 1.x 放行名单已放开（守卫在）。
-- PATCH（12-22，GM2，#30289/#30330 等执行机准备「cv」段退出码 128）：执行机自更新（`_manager_outdated`／`_refresh_manager`）改跟**最新正式 tag**（vX.Y.Z，不含 rc；远端一个都没有才退回 main），并显式取该 tag。根因：v0.8.73 合 main 与打 tag 间有空档，种子仓 HEAD 在 main、不在任何 tag 上，cv `ensure_manager.sh` 的 `git describe --exact-match` 退出 128，`set -e` 整个准备脚本退出（cv ae473549 已加兜底与测试）。**发版规矩：合 main 后立刻打 tag，中间不插别的事；tag 读回（ls-remote）之前，不把新版本号告诉 Ops 当最低版本。**
 
 ## [0.8.72] - 2026-12-22
 

@@ -1,1 +1,0 @@
-- 增：`guji decision consumed-sweep <书ID> --ai`（只读）连 AI 级放行一起查，waiting 即推库后没落进 book-text 的 AI 放行（补落走 land-web --include-ai）。
