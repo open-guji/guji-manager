@@ -1,0 +1,1 @@
+- 看板 progress_volume 补写 cv_version／text_version（GM2，契约第 7 项）：标 main 钩子 `online_lists.record_main` 顺手写 cv_version（取自 main 包 manifest 的 cv 正式版，dev 版／读不到不写）；回填工具 `python -m guji_manager.ops.progress_versions`（干跑出逐册清单；--write --backup 写，--rollback 还原；只写已有列，已有值不覆盖，查不到的留空并列出）。
