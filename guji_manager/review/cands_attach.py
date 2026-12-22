@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ..alt_cut import alt_product      # noqa: F401  备选切法视图（脉经 4 备选列，CV4 12-22）
+from ..alt_cut import alt_patch_key_of, alt_product      # noqa: F401  备选切法视图（脉经 4 备选列，CV4 12-22）
 from .cands_field import build_cands
 
 CAND_K = 10          # 3c 前几个并进池（同收尾 `glyph_analyzer` 的 cand_k）
@@ -237,8 +237,15 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     no_img_ids: list[str] = []
     for i, c in enumerate(cards):
         page = int(c["page"])
-        img = rare_patch(book, page, int(c["col"]), int(c["slot"]), c.get("sub") or "", image_cache)
-        if img is None and ctx is not None:
+        akey = alt_patch_key_of(book, ctx, page, int(c["col"]), int(c["slot"]), c.get("sub") or "") if ctx is not None else None
+        if akey:       # 备选列：同号的主切法格不是这格，只取备选那份字块图，取不到就是取不到（不退回主切法）
+            try:
+                img = ctx.image("char_patch", akey)
+            except Exception:  # noqa: BLE001 — 切不出就当没图
+                img = None
+        else:
+            img = rare_patch(book, page, int(c["col"]), int(c["slot"]), c.get("sub") or "", image_cache)
+        if img is None and not akey and ctx is not None:
             key = resolve_patch_key(book, f"p{page:04d}c{int(c['col']):02d}s{int(c['slot'])}{c.get('sub') or ''}")
             try:
                 img = ctx.image("char_patch", key)
@@ -282,7 +289,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")
     if log and no_img:
-        log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选：{' '.join(no_img_ids[:12])}{' …' if len(no_img_ids) > 12 else ''}"
+        log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选：{' '.join(no_img_ids)}"
             "（多半是格号已漂移——先 guji pending remap <册> --apply；或缺原图／产物——guji source pull、guji products pack fetch）")
     return out
 

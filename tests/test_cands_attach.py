@@ -156,3 +156,24 @@ def test_alt_product_applies_alt_view_for_alt_cols(monkeypatch):
     monkeypatch.setattr(cvm, "alt_view_view", lambda obj, kind, cols, ids: seen.append((obj, kind, set(cols), ids)) or f"view({obj})", raising=False)
     assert alt_cut.alt_product("b", Ctx(), "glyph_match", 4) == "view(glyph_match@4)" and seen[0][2] == {10}
     assert alt_cut.alt_product("b", Ctx(), "glyph_match", 5) == "glyph_match@5"
+
+
+def test_alt_patch_key_of_uses_alt_key_for_alt_cols(monkeypatch):
+    """备选列的字块图取备选键（p0004c10s7alt、半格 …alt a？按 cv alt_patch_key），非备选列返回 None 走主切法键。"""
+    import guji_manager._cv as cvm
+    from guji_manager import alt_cut
+
+    class Ctx:
+        store = "S"
+    monkeypatch.setattr(cvm, "alt_cols_of", lambda book, page, store=None: {10} if page == 4 else frozenset(), raising=False)
+    monkeypatch.setattr(cvm, "alt_patch_key", lambda key, cols: key.replace("c10", "c10").replace("s7", "s7alt") if "c10" in key else key, raising=False)
+    assert alt_cut.alt_patch_key_of("b", Ctx(), 4, 10, 7) == "p0004c10s7alt"
+    assert alt_cut.alt_patch_key_of("b", Ctx(), 4, 9, 7) is None       # 不在备选列
+    assert alt_cut.alt_patch_key_of("b", Ctx(), 5, 10, 7) is None      # 别页没有备选列
+
+
+def test_alt_patch_key_of_real_cv_key():
+    """用真 cv 的 alt_patch_key：a1 的键是 …alt，半格接在后面。"""
+    from guji_manager import _cv
+    k = _cv.alt_patch_key("p0004c10s7a", frozenset({10}))
+    assert k == "p0004c10s7alta"

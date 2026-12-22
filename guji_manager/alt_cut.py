@@ -176,3 +176,18 @@ def alt_product(book: str, ctx, kind_id: str, page: int):
     except Exception:  # noqa: BLE001 —— 读不到收尾产物＝没有备选列（同没换列的页）
         cols = ()
     return alt_view_view(obj, kind_id, cols, alt_ids_of(cols)) if cols and obj is not None else obj
+
+
+def alt_patch_key_of(book: str, ctx, page: int, col: int, slot: int, sub: str = "") -> str | None:
+    """这格在备选列上时，字块图的备选键（``p0012c03s5alt``）；不在备选列／读不到收尾产物 → None（走主切法的键）。
+    备选格网的 slot 与主切法同号不同格，用主切法键取图会取到别格（脉经 4 备选列待审卡重算追加 0，GM4 12-22）。"""
+    from ._cv import alt_cols_of, alt_patch_key
+    try:
+        cols = alt_cols_of(book, page, getattr(ctx, "store", None))
+    except Exception:  # noqa: BLE001 —— 读不到收尾产物＝没有备选列
+        return None
+    if not cols or int(col) not in cols:
+        return None
+    base = f"p{int(page):04d}c{int(col):02d}s{int(slot)}{sub or ''}"
+    k = alt_patch_key(base, cols)
+    return k if k != base else None
