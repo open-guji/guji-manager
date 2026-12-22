@@ -30,12 +30,13 @@ def _cv_key(cell_id: str) -> str:
 RING_MIN_SCORE = 0.6          # 圈内读字分数下限：低于它的圈不进 cv 标注层
 
 
-def frames_of(chars) -> list[dict]:
+def frames_of(chars, confirmed: frozenset[str] | set[str] = frozenset()) -> list[dict]:
     """cell_shrink 的 char_index 视图 → 本页的框：[{kind, group, cells:[CV 格 id…]}]，按组内位置排，页内读序（列号、首格）。
 
     跨小行／跨列续框（cv `frame_detect.seam_open`，书名框 `in_frame` 带 `fid`／`part`）：同 `fid` 的各片合成一个框，
     格按片序（`part`）、片内按 `pos` 排；没带 `fid` 的（关着 seam_open、圈）仍按 (kind, group, 列) 归。
-    框带 `pgedge`（'prev'｜'next'，框接上一页／下一页）的，框 dict 也带 `pgedge`，跨页配对在 `_build_cv`。"""
+    框带 `pgedge`（'prev'｜'next'，框接上一页／下一页）的，框 dict 也带 `pgedge`，跨页配对在 `_build_cv`。
+    `confirmed`：圈内字已有人／看图确认的 CV 格 id（叠格：`.1/.2` 的确认折回整格 id）；这些圈即使读数分低于 `RING_MIN_SCORE` 也进标注层。"""
     groups: dict[tuple, list] = {}
     edges: dict[tuple, set] = {}
     for col in chars.columns:
@@ -46,7 +47,7 @@ def frames_of(chars) -> list[dict]:
             if fr.get("weak"):                 # cv `frame_detect.recall` 二遍放宽才找到的框（误报率高）：只用来抹框线、进 cord fr，不进标注层
                 continue
             rg = fr.get("ring")
-            if fr["kind"] == "circle" and isinstance(rg, dict) and float(rg.get("score") or 0) < RING_MIN_SCORE:
+            if fr["kind"] == "circle" and isinstance(rg, dict) and float(rg.get("score") or 0) < RING_MIN_SCORE and ch.id not in confirmed:
                 continue                       # 圈内读字分数低（<0.6）：不自动放进标注层，留给判字卡预选＋读者确认（CV0 12-22）
             if fr.get("fid") is not None:
                 key = (fr["kind"], "fid", int(fr["fid"]))
@@ -204,7 +205,7 @@ def _build_cv(char: dict, frames_by_page: dict[int, list[dict]], *, source: str 
     return {"$schema": ANNOTATION_SCHEMA_URL, "book_id": char["book_id"], "volume": char["volume"], "annotations": items}
 
 
-def read_frames(store, book: str, pages) -> dict[int, list[dict]]:
+def read_frames(store, book: str, pages, confirmed: frozenset[str] | set[str] = frozenset()) -> dict[int, list[dict]]:
     """各页产物里的框（cell_shrink 字块的 in_frame；没开框检测的册恒空）。"""
     from .._cv import steps as _steps  # noqa: F401 —— 注册各步的产物种类（读 char_index 视图要用），单独调本函数时也要
     from .._cv import page_key, read_view
@@ -212,7 +213,7 @@ def read_frames(store, book: str, pages) -> dict[int, list[dict]]:
     for p in pages:
         chars = read_view(store, book, "cell_shrink", page_key(int(p)), "char_index")
         if chars is not None:
-            fr = frames_of(chars)
+            fr = frames_of(chars, confirmed)
             if fr:
                 out[int(p)] = fr
     return out

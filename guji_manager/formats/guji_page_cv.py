@@ -121,7 +121,8 @@ def _rules(borders, W: int) -> list[list[list[int]]]:
 def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                      glyph_ids: dict[str, str] | None = None,
                      pending_ids: frozenset[str] | set[str] | None = None,
-                     figure_alts: dict[str, str] | None = None) -> dict:
+                     figure_alts: dict[str, str] | None = None,
+                     stack_rulings: dict | None = None) -> dict:
     """`glyph_ids`：字位 id → 刻例 id（查字形库 instances 得来）。CV 总管 §八·2 定了两者
     「格式同构、值不保证相等」，所以不传就一律记 null，**不拿字位 id 冒充**。
 
@@ -157,6 +158,7 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
     cands = _candidates(store, book, key)
     from ..stacked import stacks_of           # 叠格：圈内读出叠写（十五）的格导成 .1/.2 两个字；没开圈内读字时表恒空
     stacks = stacks_of(chars, W) if chars is not None else {}
+    rulings = stack_rulings or {}       # `.n` 上的人裁／看图确认（`stacked.stack_rulings`）：有就用它的字，不用圈读数
 
     # ── 图像与来历 ──
     rows = {s: _manifest_row(store, book, s, key) for s in STEPS}
@@ -256,8 +258,12 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             kind = f"jiazhu_{s.sub[-1]}" if s.kind == "jiazhu" and s.sub and s.sub[-1] in ("a", "b") else s.kind   # 两字母子列（嵌套小注）按最里一层
             lane = LANE_OF_KIND.get(kind, "main")
             st = stacks.get(s.id)
-            if st is not None and not s.human:        # 人已给字的格不动（人裁优先）
+            if st is not None and (not s.human or any(k in rulings for k in st.ids())):   # 整格人已给字的不动（人裁优先）；但 .n 上有确认就按叠格出（整格单字装不下两字）
                 for kid, kb, kg in zip(st.ids(), st.boxes(), st.glyphs):
+                    rl = rulings.get(kid)
+                    ruled = rl is not None
+                    if ruled:
+                        kg = rl.char
                     i = len(text)
                     text.append(kg)
                     runs = col["runs"]
@@ -269,8 +275,10 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                           "box": kb, "col": cid, "lane": lane, "slot": s.slot,
                           "cv_id": kid, "glyph_id": glyph_ids.get(kid),
                           "by": {"box": "cv" if kb else None, "text": "cv"},
-                          "method": "cv:ring_read", "review": "pending", "conf": None, "channel": "ring_read",
-                          "flags": ["ring_read"] + (["ring_unsure"] if st.unsure else []),
+                          "method": ("human" if rl.level in ("human", "reader") else "ai:vision") if ruled else "cv:ring_read",
+                          "review": ("human" if rl.level in ("human", "reader") else "auto") if ruled else "pending",
+                          "conf": None, "channel": "ring_read",
+                          "flags": ["ring_read"] + (["ring_unsure"] if st.unsure and not ruled else []),
                           "ext": {"cv": {"channel": "ring_read", "doubts": [],
                                          "ring": {"text": "".join(st.glyphs), "score": st.score, "margin": st.margin,
                                                   "alts": [list(a) for a in st.alts]}}}}
@@ -429,6 +437,7 @@ def _canvas(meta: dict, page: int, image: dict, warnings: list, page_obj: dict) 
 def export_page(products_root: Path | str | None, book: str, page: int, meta: dict,
                 glyph_ids: dict[str, str] | None = None,
                 pending_ids: frozenset[str] | set[str] | None = None,
-                figure_alts: dict[str, str] | None = None) -> dict:
+                figure_alts: dict[str, str] | None = None,
+                stack_rulings: dict | None = None) -> dict:
     store = ProductStore(Path(products_root)) if products_root else ProductStore()
-    return from_cv_products(store, book, page, meta, glyph_ids, pending_ids, figure_alts)
+    return from_cv_products(store, book, page, meta, glyph_ids, pending_ids, figure_alts, stack_rulings)

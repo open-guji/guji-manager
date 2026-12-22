@@ -195,3 +195,61 @@ def test_pending_cells_expand_stack(store):
 def test_patch_reader_cell_regex_accepts_stack():
     from guji_manager.feedback.pending_cells import _CELL
     assert _CELL.fullmatch("27:7:5.2") and _CELL.fullmatch("27:7:5a.1") and not _CELL.fullmatch("27:7:5.0")
+
+
+def test_stack_ruling_overrides_ring_read(store):
+    """叠格 .n 上有看图确认／人裁：用它的字（十九不被读成十八），确认过的不再标 ring_unsure；没有确认的层照圈读数。"""
+    from guji_manager.stacked import StackRuling
+    r = _mark_ring(store, {**RING, "margin": 0.01})
+    cell = r.id
+    rul = {f"{cell}.2": StackRuling("九", "ai", "vision", "2026-12-22T00:00:00Z", "b")}
+    page = from_cv_products(store, BOOK, PAGE, copy.deepcopy(META), stack_rulings=rul)
+    g = {x["cv_id"]: x for x in page["glyphs"] if x.get("cv_id", "").startswith(cell + ".")}
+    txt = page["text"]
+    assert txt[g[f"{cell}.1"]["text"][0]] == "十" and txt[g[f"{cell}.2"]["text"][0]] == "九"
+    assert g[f"{cell}.1"]["review"] == "pending" and "ring_unsure" in g[f"{cell}.1"]["flags"]
+    assert g[f"{cell}.2"]["review"] == "auto" and g[f"{cell}.2"]["method"] == "ai:vision" and "ring_unsure" not in g[f"{cell}.2"]["flags"]
+
+
+def test_stack_rulings_reader_ranks_over_ai(tmp_path):
+    import json
+    from guji_manager import stacked as S
+    d = tmp_path / "decisions"
+    d.mkdir()
+    rows = [{"book": "03", "cell_key": "03:58:6:19.2", "kind": "confirm", "value": "九", "level": "ai", "source": "vision", "ts": "2026-12-22T10:00:00Z", "batch": "a"},
+            {"book": "03", "cell_key": "03:58:6:19.2", "kind": "confirm", "value": "八", "level": "reader", "source": "web_vote", "ts": "2026-12-22T09:00:00Z", "batch": "b"},
+            {"book": "03", "cell_key": "03:58:6:19", "kind": "confirm", "value": "十", "level": "ai", "source": "vision", "ts": "x", "batch": "c"},
+            {"book": "03", "cell_key": "03:58:6:19.1", "kind": "confirm", "value": "十五", "level": "ai", "source": "vision", "ts": "x", "batch": "c"}]
+    (d / "03.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    got = S.stack_rulings("03", feedback_root=tmp_path)
+    assert list(got) == ["03:58:6:19.2"] and got["03:58:6:19.2"].char == "八"     # 读者票（用户本人）高于 AI；整格键与多字值不收
+
+
+def test_char_review_slot_regex_accepts_stack():
+    import inspect
+    from guji_manager.review_pages import char_review
+    src = inspect.getsource(char_review.cmd_ingest)
+    assert src.count("(?:\\.[1-9])?") >= 2        # 确认与「不对」两处都认 .n
+
+
+def test_low_score_circle_enters_annotation_only_when_confirmed(store):
+    """圈读数分低于 0.6 不进标注层；该圈（叠格）已有人／看图确认的，进。"""
+    from guji_manager._cv import page_key, read_view
+    from guji_manager.output.annotation_export import frames_of
+    r = _mark_ring(store, {**RING, "score": 0.55})
+    chars = read_view(store, BOOK, "cell_shrink", page_key(PAGE), "char_index")
+    assert not any(f["kind"] == "circle" for f in frames_of(chars))
+    assert any(f["kind"] == "circle" and r.id in f["cells"] for f in frames_of(chars, {r.id}))
+
+
+def test_pending_cells_skip_ruled_stack_layers(store):
+    from guji_manager.feedback.pending_cells import expand_stacks
+    from guji_manager.stacked import StackRuling
+    r = _mark_ring(store)
+    cell = r.id.split(":", 1)[1]
+    rows = [{"cell": cell, "review": "pending"}]
+    ruled = lambda k: StackRuling("x", "ai", "vision", "t", "b")        # noqa: E731
+    half = expand_stacks(rows, store, BOOK, {f"{BOOK}:{cell}.1": ruled(1)})
+    assert [x["cell"] for x in half] == [f"{cell}.2"]
+    full = expand_stacks(rows, store, BOOK, {f"{BOOK}:{cell}.1": ruled(1), f"{BOOK}:{cell}.2": ruled(2)})
+    assert full == []
