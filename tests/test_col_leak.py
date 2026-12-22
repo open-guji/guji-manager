@@ -251,3 +251,18 @@ def test_metric_pages6_and_window(tmp_path):
     assert ln["UNCOVERED_INK_COLS"]["value"] == 6 and ln["UNCOVERED_INK_PAGES6"]["value"] == 1
     assert ln["UNCOVERED_INK_PAGES6"]["window"] == "pack:main" and ln["UNCOVERED_INK_PAGES6"]["detail"]["pages"] == [1]
     assert ln["BLANK_PAGE_INK_PAGES"]["value"] == 0
+
+
+def test_edge_wide_text_experimental(tmp_path):
+    """layout 判 edge 的 0 格列：窗宽≥1.5 倍正文列且墨不比正文少（三国志 10:165:1 型）→ 记 edge_wide_text；窄的真页缘框不记。"""
+    canvas = _text_canvas(set(range(1, 9)))
+    d = _pack(tmp_path / "w", {c: 20 for c in range(2, 9)}, {1: "未过交接闸: non_body_column：Step1 判"}, {1: ("edge", "layout")})
+    f = d / "column_warp" / "p0001.json"
+    j = json.loads(f.read_text())
+    j["column_windows"]["columns"][0]["right_line"]["x_at_top"] = float(X0 + int(2.1 * CW))
+    f.write_text(json.dumps(j))
+    r = CL.check_pack(d, _img(canvas))
+    assert [(x["页"], x["列"]) for x in r["edge_wide_text"]] == [(1, 1)] and r["uncovered_cols"] == []
+    d2 = _pack(tmp_path / "n", {c: 20 for c in range(2, 9)}, {1: "x"}, {1: ("edge", "layout")})
+    r2 = CL.check_pack(d2, _img(canvas))
+    assert r2["edge_wide_text"] == []
