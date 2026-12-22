@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4）：推库闸 `pending_cands_gate`：`doc.cands.why` 为 `no_patch`／`not_triggered` 的空表放行，`none` 仍拒推并提示先查 r5 权重／向量包／字体（CV3 口径）。
