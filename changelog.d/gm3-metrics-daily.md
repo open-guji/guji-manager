@@ -1,3 +1,4 @@
 - PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics.py`（只读、不连库）：放行字不在候选率、刻形字对命中率、AI 行 consumed 为空数、book-text 落地漏落率、撤回率、基准年龄，输出 guji-scada 的 TVQ jsonl（tag 五段式，STATION=GM3A/GM3L/GM3W/GM3C/BENCH）。输入是本机文件（事件行用 `DecisionsClient.rows_page` 串行拉到本机；也认 GM2 ai-gap all.json、scada gates.json）；`tests/test_gm3_metrics.py` 用 057 榮／末写串、康熙户戸、脉经漏落、全唐文撤回等真例回测。说明见 ai-team domain/GM/GM3/数据驱动报告-2026-12-22.md 第五节。
 - PATCH（12-22，GM3）：`gm3_metrics.py` 的落地漏落把「待落」（放行晚于该册上次按包落字）与「真漏」分开：告警只看 LAND_GAP_RATE（真漏）和 LAND_PENDING_STALE（待落超 3 天）；`--hold-ws`／`--hold-batch` 暂缓批改报 *_HELD。
 - PATCH（12-22，GM3）：`gm3_metrics.py` 加 `--hold-file`（读 ai-team metrics/hold-batches.txt，批名可带 *）与 `--hold-since`；暂缓满 7 天报 HOLD_AGE_DAYS overdue，防止豁免变永久。
+- PATCH（12-22，GM3）：新增 `tools/dianjiao/gm3_metrics_nightly.py` 与 `.github/workflows/gm3-metrics.yml`（只 workflow_dispatch，等云端定时任务派）：按 seq 增量串行拉各书 AI 放行事件，出当天指标 jsonl；总写文件、第一行 RUN_STATUS，失败退出码 1，不静默。`gm3_metrics` 的放行字不在候选率先按繁→简折叠比对（机器首选常是简体、AI 录正字，如 单→單 不算候选外）。

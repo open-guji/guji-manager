@@ -105,3 +105,44 @@ def test_hold_file_glob_and_overdue(tmp_path):
     assert any(r["tag"].endswith("LAND_GAP_RATE") and r["window"] == "batch:R-hs-near-majority-1219" for r in out)   # 清单外的批照报
     assert M.hold_age("2026-12-21", NOW, TS)[0]["detail"]["overdue"] is False
     assert M.hold_age("2026-12-10", NOW, TS)[0]["detail"]["overdue"] is True
+
+
+# ── 每晚入口 ──
+def test_nightly_status_row_and_failure(tmp_path):
+    import json, gm3_metrics_nightly as nt
+    import argparse
+    ev = tmp_path / "state" / "w1.jsonl"
+    ev.parent.mkdir()
+    ev.write_text(json.dumps({"seq": 1, "kind": "confirm", "level": "ai", "consumed": None, "extra": {"batch": "b"}, "choice": "甲", "book": "x", "cellKey": "01:1:1:1", "u": 1, "ingestedAt": "2026-12-20T00:00:00Z"}) + "\n")
+    a = argparse.Namespace(ws=["w1", "w2"], state_dir=str(tmp_path / "state"), out_dir=str(tmp_path / "out"), carve_tsv=None,
+                           void_archive=None, gates=None, active=None, sleep=0, no_pull=True, now="2026-12-22T09:00:00Z")
+    assert nt.run(a) == 1  # w2 没事件文件 → 失败，但仍写文件
+    rows = [json.loads(x) for x in (tmp_path / "out" / "2026-12-22.jsonl").read_text().splitlines()]
+    assert rows[0]["tag"].endswith("RUN_STATUS") and rows[0]["value"] == 0 and rows[0]["quality"] == "BAD"
+    assert "w2" in rows[0]["detail"]["failed"]
+    a.ws = ["w1"]
+    assert nt.run(a) == 0
+    rows = [json.loads(x) for x in (tmp_path / "out" / "2026-12-22.jsonl").read_text().splitlines()]
+    assert rows[0]["value"] == 1 and len(rows) > 1
+
+
+def test_pull_incremental(tmp_path):
+    import gm3_metrics_nightly as nt
+    class C:
+        def __init__(s): s.calls = []
+        def rows_page(s, ws, since_seq=0, level=None, **k):
+            s.calls.append(since_seq)
+            return ([{"seq": since_seq + 1}], since_seq + 1, since_seq < 1)
+    c = C()
+    n, seq = nt.pull_ws(c, "w", tmp_path, 0)
+    assert (n, seq) == (2, 2) and c.calls == [0, 1]
+    n, seq = nt.pull_ws(c, "w", tmp_path, 0)  # 第二次从 2 开始
+    assert c.calls[-1] == 2
+
+
+def test_out_of_cand_ignores_simplified_machine():
+    rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"02:{i}:1:1", "value": v, "extra": {"batch": "b", "machine": m, "ref": m}}
+            for i, (v, m) in enumerate([("單", "单")] * 25 + [("揚", "祇")] * 5)]
+    out = M.release_quality("w", rows, set(), "2026-12-22T00:00:00Z")
+    r = [x for x in out if x["tag"].endswith("RELEASE_OUT_OF_CAND_RATE") and x["window"] == "batch:b"][0]
+    assert r["detail"]["out_cells"] and len(r["detail"]["out_cells"]) == 5  # 单→單 不算，揚 vs 祇 算

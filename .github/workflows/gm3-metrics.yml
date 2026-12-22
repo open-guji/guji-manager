@@ -1,0 +1,90 @@
+name: gm3-metrics
+# GM3 每晚只读指标（12-22，GM3）：按 seq 增量拉各书 AI 放行事件 → tools/dianjiao/gm3_metrics_nightly.py → 推 ai-team main 的
+# domain/GM/GM3/metrics/<洛杉矶日期>.jsonl。不用 AI、只读中心库、串行、页间停 1 秒。
+# 不用 GitHub schedule（本仓实测晚数小时）：由云端定时任务每天 UTC 10:30（洛杉矶 02:30，避开 PST 18:00–06:00 停落盘窗内的重活）派 workflow_dispatch。
+# 要的仓库密钥：GUJI_DATA_TOKEN_READ（中心库只读）、SCADA_TOKEN（取 gates.json，可缺）、AI_TEAM_PUSH_TOKEN（推 ai-team main；缺则只上传产物、不推）。
+# 失败不静默：脚本总会写当天文件（第一行 RUN_STATUS，失败时 value=0）并以退出码 1 结束，本 workflow 变红。
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只算、不推 ai-team（文件作为产物上传）"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gm3-metrics
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装依赖
+        run: pip install -q -e . opencc-python-reimplemented || pip install -q -e . opencc
+      - name: 取增量状态
+        uses: actions/cache/restore@v4
+        with:
+          path: gm3state
+          key: gm3-state-${{ github.run_id }}
+          restore-keys: gm3-state-
+      - uses: actions/checkout@v4
+        with:
+          repository: open-guji-core/ai-team
+          path: ai-team
+          token: ${{ secrets.AI_TEAM_PUSH_TOKEN || github.token }}
+      - name: 取 scada gates（可缺）
+        env:
+          SCADA_TOKEN: ${{ secrets.SCADA_TOKEN }}
+        run: |
+          if [ -n "$SCADA_TOKEN" ]; then
+            curl -fsS -H "Authorization: Bearer $SCADA_TOKEN" https://scada.open-guji.com/snapshots/latest/gates.json -o gates.json || rm -f gates.json
+          fi
+      - name: 跑
+        id: run
+        env:
+          GUJI_DATA_TOKEN_READ: ${{ secrets.GUJI_DATA_TOKEN_READ }}
+          GUJI_ACTOR: GM3-metrics
+        run: |
+          set +e
+          args=(--state-dir gm3state --out-dir ai-team/domain/GM/GM3/metrics)
+          ls tools/dianjiao/carve_pairs/*.tsv >/dev/null 2>&1 && args+=(--carve-tsv "$(ls tools/dianjiao/carve_pairs/*.tsv | head -1)")
+          [ -f gates.json ] && args+=(--gates gates.json)
+          python tools/dianjiao/gm3_metrics_nightly.py "${args[@]}"
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+      - name: 存增量状态
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: gm3state
+          key: gm3-state-${{ github.run_id }}
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gm3-metrics
+          path: ai-team/domain/GM/GM3/metrics/*.jsonl
+      - name: 推 ai-team
+        if: always() && inputs.dry_run != true && env.HAS_PUSH == 'true'
+        env:
+          HAS_PUSH: ${{ secrets.AI_TEAM_PUSH_TOKEN != '' }}
+        run: |
+          cd ai-team
+          git config user.name "gm3-metrics"; git config user.email "gm3-metrics@users.noreply.github.com"
+          git add domain/GM/GM3/metrics/*.jsonl
+          git diff --cached --quiet && exit 0
+          git commit -qm "GM3 每晚指标 $(date -u +%F)"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break || sleep 5; done
+      - name: 失败就红
+        if: steps.run.outputs.rc != '0'
+        run: echo "::error::gm3_metrics_nightly 有书失败，详见文件第一行 RUN_STATUS.detail.failed" && exit 1

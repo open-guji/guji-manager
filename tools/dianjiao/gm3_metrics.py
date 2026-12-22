@@ -48,6 +48,25 @@ def _ctx_chars(r: dict) -> set[str]:
     return out
 
 
+_T2S = None
+
+
+def _fold(c: str) -> str:
+    """繁→简折叠（只用来判「放行字是不是本格某候选的繁体写法」：机器首选常是简体、AI 录正字，如 单→單，不算候选外）。"""
+    global _T2S
+    if _T2S is None:
+        try:
+            from opencc import OpenCC
+            _T2S = OpenCC("t2s").convert
+        except Exception:
+            _T2S = lambda x: x  # noqa: E731
+    return _T2S(c)
+
+
+def _in_ctx(v: str, ctx: set[str]) -> bool:
+    return v in ctx or _fold(v) in {_fold(c) for c in ctx}
+
+
 def ai_confirms(rows: list[dict]) -> list[dict]:
     """每格（册+u 为主、否则 cell_key）取最新一条 AI 级 confirm；有人裁 confirm 的格剔出（人裁高于 AI）。"""
     key = lambda r: (r.get("u") if r.get("u") not in (None, "") else r.get("cell_key"))
@@ -80,7 +99,7 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 continue
             known += 1
             v = r.get("value")
-            if v not in ctx:
+            if not _in_ctx(v, ctx):
                 oc += 1
                 oc_cells.append([r.get("cell_key"), r.get("u"), v])
             if carve and any(frozenset((v, c)) in carve for c in ctx if c != v):
