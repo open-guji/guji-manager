@@ -2,9 +2,16 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.73] - 测试中
+
+> 发版说明（GM2）：PATCH。执行机拉决定失败按失败算；开跑前核对本机人裁行数不少于中心库；land-web 落 1.x 册前核人裁账；load_human 读三位册段人裁。
+
 - 加（12-22，CV4，殿本 g27）：`guji glyph-db snapshot --exclude-list FILE [--exclude-batch 批次,…]`——「不参与匹配」名单进快照清单（`exclude`：实例号、入库批次名、名单文件 sha，并入 digest），建钉版库时只在 `glyph-g<N>.db` 里摘这些刻例（字头计数与状态跟着减，空字头删），实例、准入台账、人裁、真源与中心库都不动，下一版可放回；`pin-build` 按清单重放。名单里有库里没有的实例号、批次名一条都对不上时拒出。测试 `tests/test_glyph_snapshot_exclude.py`。
 
 ## [未发版]
+- PATCH（12-22，GM2，#30289）：①执行机（runner 的环境带 `GUJI_DECISIONS_STRICT=1`，单上可覆盖）上 `guji db pull` 拉决定（text_decision→decisions/）失败按**失败**算，退出码非 0，准备段失败、单子退回重排；其它场合仍只警告；②开跑前核对：本机 `decisions/<册>.jsonl` 的人裁行数少于中心库该册的（只漏一部分，「读 0 条」闸挡不住），先 `guji decision pull <ws> --full` 整刷再记环境类失败退回重排；问不到中心库只警告不拦。
+- 修：land-web 落 1.x 册前核人裁账（12-22）：补拉决定表后，守卫读到的人裁格数与中心库该册定字人裁格数对比，读不到、中心库有人而读到 0、读到不足 40%、读到的多数中心库没有，一律 guard-stop，报册号与两边条数；每次落 1.x 都打印两边条数；加测试。1.x 放行名单（workflow LAND_WEB_ALLOW_1X）仍暂空，待 ZM 01 册票验证后放开。
+- 修：`swap.booktext.load_human` 同时读两位册段（`01:…`）和三位册段（`001:…`，12-13 起会员确认的网站票）的人裁，同格不同字取时间新的；此前只读两位，会漏掉网站确认的人裁（殿本 01 册 88:6:6b 務）。land-web 1.x 放行名单已放开（守卫在）。
 
 ## [0.8.72] - 2026-12-22
 
