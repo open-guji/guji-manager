@@ -1,1 +1,0 @@
-- `guji uid sync`：要推中心库的入账，包标签不是现行 main 包时默认停（`blocked_non_main`，没写没推）；确要用备选包入账加 `--allow-non-main`（环境 `GUJI_UID_SYNC_ALLOW_NON_MAIN=1`），行的 src 带 `+non-main` 留记录。标 main 钩子、本机试验单（不推库）不受影响。（12-22 汉书 07 备选包按 promote 进了账，书还是旧切分。）

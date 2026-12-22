@@ -2,6 +2,24 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.100] - 2026-12-22
+
+> 发版说明（GM2）：**交单（job submit／submit-round／bench run --job）必须先设 GUJI_JOBS_WHO，没设就拒**（已通知各线）。**补锚预检会拒掉康熙 03、殿本等册的定字重放单，直到补锚版 cv 出来；豁免 GUJI_REV_ANCHOR_WAIVE=1。** 另：新行认旧号（史記改记 AI 的新号不重复消费）；标注层按书开关与条数只增不减的闸（康熙 03 被清成 1 条的修复）；页表修订闸丢人裁读回告警；夹注格 AI 级事件结案前过放行闸（GM3、GM4 关「夹注格AI暂停」开关前必须已有这一版）；uid sync 推库闸；换图页人裁出账（cellvotes ledger）。
+
+- land_gate（shadow）加「标注条数骤减」检查：do_book 在标注层重建后比旧条数，旧≥5 条且新＜旧一半记 annotation_drop（只记不拦，不影响落库）。康熙 03 12-21 被清到 1 条的根因是 0.8.72 前没框的包换包会清标注层（dd025220 已修），本次补回归测试（99 条 cv＋1 条人加，没框包落字后 100 条全留）。
+- 新增 `guji cellvotes ledger`：换图源（页表出新 rev）后，对比新旧两版页表里图变了的页，其上每条人裁必须有去处（迁到／回待审／作废），合计须等于原条数；没跑迁移就有人裁、或有无去处的，exit 1。输出 ledger.tsv（每条人裁的去处和锚特征：只有格键的重点核）。三史重拆整批重算前用。
+- 新行认旧号：带 payload.relevel_of 的新事件，旧号各消费者已记账的，新号替它记（note「relevel_of 承接」）；events route、db sync 导回、漏消费报告都认。史記改记 AI 的 138 行不会被重复消费（GM2）
+- 交单（`guji job submit`、`submit-round`、`guji bench run --job`）要求设 GUJI_JOBS_WHO：没设就拒，提示「export GUJI_JOBS_WHO=<花名册名字>」，脚本／测试确要匿名设 GUJI_ALLOW_ANON_SUBMIT=1。原先只在 stderr 提醒，12-22 近 600 张单里 87 张提交方记成主机名「vm」，完成通知发不出去、事后查不出是谁（#30792／#30793／#30818）。取消、插队、重排仍只提醒。
+- 交单预检加「网站票补锚」（现查，对所有书生效）：册 yaml 写了 source_rev、中心库本册有锚里没 source_rev 的人裁，重放定字的单目标 cv 不含补锚修复（950eeaf8、1919a79a）就拒（含它们的 cv 自动放开；确要先跑设 GUJI_REV_ANCHOR_WAIVE=1；查不到只警告）。12-22 康熙 03 #30766／#30778 丢了 178／185 条人裁仍 succeeded。
+- 跑完读回加「页表修订闸丢人裁」：册 yaml 写了 source_rev、人裁事件锚里没有或不符被闸丢的条数大于 0，写 warn 事件「需核对」并记结果 rev_gate_dropped（单子仍 succeeded，通知里带 ⚠）。12-22 康熙 03 #30778 有 185 条网站票这样被丢，成功了没人看得出。
+- 同一条单连续两次报一字不差的环境类错误（瞬时超时除外），不再自动退回排队再派：落 failed、走失败通知告诉提交方。12-22 康熙 03 #30776 在 cc-B-23、cc-B-48 报同样的错，还一直被退回再派。
+- settle_sync.plan：夹注半格的 AI 级事件要过放行闸才结案（release_tier=B 且字不在混用字组己已巳/日曰/千干），否则卡保持 open；开关关掉后仍把关，人裁/读者票、正文格不受影响（GM2 12-22，用户 GUJI-817）。
+- `guji uid sync`：要推中心库的入账，包标签不是现行 main 包时默认停（`blocked_non_main`，没写没推）；确要用备选包入账加 `--allow-non-main`（环境 `GUJI_UID_SYNC_ALLOW_NON_MAIN=1`），行的 src 带 `+non-main` 留记录。标 main 钩子、本机试验单（不推库）不受影响。（12-22 汉书 07 备选包按 promote 进了账，书还是旧切分。）
+- 新增 tools/dianjiao/ai_hold/AI不落格.tsv：书线核图后给的「AI 字不落」格（按格号），收单每轮生效；史記先登记 52 格。
+- 只改字的落定（land-web／收单人裁）不许减标注条目：sync_annotation 加 shrink_ok（换包才允许缩），康熙 03 被清成 1 条的回放用例。
+- 收单留证：ledger.json 记计划改字的格清单（apply_cells：格、旧字、新字、来源）和 AI 备注（ai_notes），干跑也有。
+- 网站票优先用点选时刻 t（没有 t 的旧票用 ts）判先后；land-web 把 via（同字歸並 via=group）抄进事件；同组 t 相同的几十张票不丢。
+
 ## [0.8.99] - 2026-12-22
 
 - PATCH（12-22，Web，GM3 请，Worker v0.1.76 已上线、正式库 decision_void_log 已建（Sheldon 12-22「好，留底」））：`DecisionsClient.void` 加 `by`／`reason`（随请求送给 Worker，记进撤销留档 decision_void_log）；新增 `void_log()`（查留档）与 `restore()`（放回，缺省演练）；`ruling_void` 真删时把 `--by`／`--reason` 带上，报告里带 Worker 返回的 `void_batch`（`--ids-file` 撤只在 text_decision 里的行时，Worker 留档是唯一底）。旧 Worker 忽略这两个字段，向后兼容。

@@ -1,1 +1,0 @@
-- 交单（`guji job submit`、`submit-round`、`guji bench run --job`）要求设 GUJI_JOBS_WHO：没设就拒，提示「export GUJI_JOBS_WHO=<花名册名字>」，脚本／测试确要匿名设 GUJI_ALLOW_ANON_SUBMIT=1。原先只在 stderr 提醒，12-22 近 600 张单里 87 张提交方记成主机名「vm」，完成通知发不出去、事后查不出是谁（#30792／#30793／#30818）。取消、插队、重排仍只提醒。
