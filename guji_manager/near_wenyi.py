@@ -78,6 +78,9 @@ def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Cou
     cells, stat = [], collections.Counter()
     for c in (doc or {}).get("cells", []):
         stat["待审总数"] += 1
+        if c.get("u") is None:
+            stat["待审单没有 u（不挑，三国志有这种单）"] += 1
+            continue
         r = c.get("pending_reason") or "?"
         g = c.get("grp")
         g = g.get("id") if isinstance(g, dict) else g
@@ -195,11 +198,12 @@ def cmd_prep(a) -> int:
             continue
         rows.append({k: x[k] for k in ("vol", "cell", "u", "machine", "ref")} | {"cand": cand, "group": x["group"]})
     (d / "cells_prep.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    r = subprocess.run([sys.executable, "-m", "guji_manager.cli", "text", "wenyi-batch", "prep", str(d / "run"), "--cells", str(d / "cells_prep.json"),
-                        "--book-text", a.book_text], capture_output=True, text=True)
-    if r.returncode:
-        print(r.stdout, r.stderr, file=sys.stderr)
-        return r.returncode
+    import argparse
+    from . import wenyi_batch as _wb
+    rc = _wb.prep(argparse.Namespace(dir=str(d / "run"), cells=str(d / "cells_prep.json"), book_text=a.book_text, cand="",
+                                     wenyi_json=None, width=a.width))
+    if rc:
+        return rc
     ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
     spent = a.spent_so_far
     if spent + len(ctx) * USD_PER_CELL > BUDGET_USD and not a.over_budget:
@@ -223,6 +227,9 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
     by = {r: {x["idx"]: x for x in outs.get(r, [])} for r in "ABC"}
     rows, stat = [], collections.Counter()
     for i, c in enumerate(ctx):
+        if len(c.get("cand", "")) > 3 and (c.get("machine") or c.get("ref")):
+            # 混组格：cand 是整组并集（旧 prep 写法）→ 取本格字对（machine＋ref），不取组内全字（GM3 12-22，祇祗放揚）
+            c = {**c, "cand": "".join(dict.fromkeys((c.get("machine") or "") + (c.get("ref") or "")))}
         t = [by[r].get(i) for r in "ABC"]
         if any(x is None for x in t):
             stat["缺一路（不放，不写备注）"] += 1
@@ -353,12 +360,12 @@ def cmd_sample(a) -> int:
             c = ctx[r["k"]] if isinstance(r.get("k"), int) and r["k"] < len(ctx) else {}
             ch = r["major"] or r["ai"]
             f.write(f"{r['cell']}\t放{ch}（候选{r['cand']}）\t\t{(c.get('L') or '')[-14:]}【{ch}】{(c.get('R') or '')[:14]}\n")
-    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {d}/sample.tsv；第 3 列填 对／错（由 CV3 读字模型＋人看图记录核，不用 AI 看图；第 4 列是上下文，细笔画对以文意为准），0 错才能 --apply")
+    print(f"放行／多数票共 {len(pool)} 格，抽 {min(30, len(pool))} 格 → {d}/sample.tsv；第 3 列只能由用户点完后照抄（sample 页回收），AI 不填；填 对／错，并在头行下加一行 `# 结论来源=用户点 <页链接>`；第 4 列是上下文，细笔画对以文意为准，0 错才能 --apply")
     return 0
 
 
 def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
-    """`--apply` 前的抽样闸：sample.tsv 在、头行 sha1 与 gate 一致、抽满 min(30, 池) 格、每格结论都填了、没有一个错。返回不过的原因，过了返回 None。"""
+    """`--apply` 前的抽样闸：sample.tsv 在、头行 sha1 与 gate 一致、有「结论来源=用户点」行（AI 填的结论不能过闸）、抽满 min(30, 池) 格（池子不足 30 格须全看，池为 0 不真写）、每格结论都填了、没有一个错。返回不过的原因，过了返回 None。"""
     sp = d / "sample.tsv"
     if not sp.exists():
         return "没有 sample.tsv，先 `near-wenyi sample`"
@@ -367,9 +374,14 @@ def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
         return "sample.tsv 缺头行 `# gate.json sha1=…`"
     if lines[0].split("=", 1)[1].strip() != _sha1(gp):
         return "sample.tsv 抽的不是现在这份 gate.json（sha1 不符），重新 sample"
-    body = [x.split("\t") for x in lines[1:]]
-    if len(body) < min(30, pool_n):
-        return f"只抽了 {len(body)} 格，要 {min(30, pool_n)} 格"
+    if not any(x.startswith("# 结论来源=用户点") for x in lines[1:3]):
+        return "sample.tsv 缺第二行 `# 结论来源=用户点 <页链接>`：首次真写的抽样结论必须是用户点的，AI 填的不算（GM3／总管 12-22 对齐口径）"
+    body = [x.split("\t") for x in lines[1:] if not x.startswith("#")]
+    if pool_n <= 0:
+        return "放行／多数票池为 0 格，没有可写的格：不真写，回报 GM3"
+    need = min(30, pool_n)                      # 池子不足 30 格须全看（GM3 12-22：史記 19 格全看即满足）
+    if len(body) < need:
+        return f"只抽了 {len(body)} 格，要 {need} 格" + ("（池子不足 30 格，须全看）" if pool_n < 30 else "")
     bad = [x[0] for x in body if len(x) < 3 or x[2].strip() != "对"]
     if bad:
         return f"{len(bad)} 格结论不是「对」（空白或有错）：{bad[:5]}。有 1 错就停，报 GM3"
@@ -536,9 +548,65 @@ def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
     return 0
 
 
+def readback_cells(rows: list[dict], book_text: Path, canon=None) -> tuple[list[tuple], collections.Counter]:
+    """写后读回（只读）：放行格（gate 行：vol／cell／u／放行字）对 book-text 现字。→ (没落的 [(格号, 放行字, 现字, 原因)], 计数)。
+    AI 级 confirm 不会自己进 book-text：要 `guji feedback land-web --include-ai --from-batch <批>`（或 collect）落字；
+    book-text 里仍是 □＋lacuna＝待审占位没动（12-22 三史／全唐文 12-15 批大量没落，脉经 11 格同因）。"""
+    cache: dict[str, dict | None] = {}
+    bad, st = [], collections.Counter()
+    for r in rows:
+        if not (r.get("same") or r.get("maj")):
+            continue
+        ch = r.get("major") or r.get("ai")
+        vol = str(r["vol"])
+        if vol not in cache:
+            fn = book_text / f"{vol}.char.json"
+            cache[vol] = None if not fn.exists() else {x["u"]: x for pg in json.loads(fn.read_text(encoding="utf-8"))["pages"] for col in pg["columns"] for x in col["cells"]}
+        m = cache[vol]
+        if m is None:
+            st["册缺（book-text 里没这册）"] += 1
+            continue
+        x = m.get(r.get("u"))
+        if x is None:
+            st["u 不在 book-text"] += 1
+        elif not x.get("lacuna") and x.get("c") in {ch, (canon(ch, vol) if canon else ch)}:      # 写前按本书码位表落规范字（canon_release），读回也认规范字
+            st["已落"] += 1
+        else:
+            st["没落"] += 1
+            bad.append((r["cell"], ch, x.get("c") or "", "待审占位 □（lacuna），AI 级决定还没落字" if x.get("lacuna") else "现字与放行字不同（后来被别的裁定改过？）"))
+    return bad, st
+
+
+def cmd_readback(a) -> int:
+    """写后读回（只读）：本批放行格在 book-text 里是不是真是放行字。没落的格列出，并提示补落命令。"""
+    d = Path(a.dir)
+    gp = _agg_path(d) if _agg_path(d).exists() else d / "run" / "gate.json"
+    from .charnorm import codepoints_of, load_norm
+    from .codepoint_canon import canon_release
+    norms: dict = {}
+
+    def canon(ch, vol):
+        if vol not in norms:
+            try:
+                norms[vol] = load_norm(None, codepoints_of(a.workspace, vol)) if a.workspace else load_norm(None)
+            except Exception:  # noqa: BLE001      读不到本书码位表：同 wenyi_batch，退回不带书表的归一
+                norms[vol] = load_norm(None)
+        return canon_release(ch, norms[vol], level="ai") or ch
+    bad, st = readback_cells(json.loads(gp.read_text(encoding="utf-8")), Path(a.book_text), canon)
+    print("  ".join(f"{k}：{v}" for k, v in st.items()))
+    if a.out:
+        Path(a.out).write_text("格号\t放行字\t现字\t原因\n" + "".join("\t".join(b) + "\n" for b in bad), encoding="utf-8")
+    if bad:
+        print(f"✗ {len(bad)} 格没落进 book-text（{a.out or '加 --out 看清单'}）。补落：`guji feedback land-web --include-ai --from-batch <批名> --apply`（先不带 --apply 干跑），再读回一遍；"
+              "写了没落等于没写")
+        return 1
+    print("✓ 全部已落")
+    return 0
+
+
 def add_parser(sub) -> None:
     p = sub.add_parser("near-wenyi", help="退回待审的形近易混对／文意组格：scan→prep→(三路盲判)→agg→apply 一条龙")
-    p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate", "recheck"])
+    p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate", "recheck", "readback"])
     p.add_argument("bookid", nargs="?", help="scan：书 id")
     p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
     p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text")
@@ -555,6 +623,10 @@ def _cmd(a) -> None:
         sys.exit(cmd_scan(a))
     if a.action == "recheck":
         sys.exit(cmd_recheck(a))
+    if a.action == "readback":
+        if not (a.dir and a.book_text):
+            raise SystemExit("✗ readback 要 --dir <本批目录> --book-text <书目录>")
+        sys.exit(cmd_readback(a))
     if not a.dir:
         raise SystemExit("✗ 要 --dir <scan 的输出目录>")
     if a.action == "prep":

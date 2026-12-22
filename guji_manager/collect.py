@@ -791,7 +791,7 @@ def _has_note(idx: dict, book: str, cid: str, u) -> bool:
     return ("cell", cid) in idx or ("cell", bare(cid)) in idx
 
 
-def ai_ruling_chars(products_root, book: str, store=None, members=None,
+def _ai_ruling_chars_raw(products_root, book: str, store=None, members=None,
                     rekey: list | None = None, same=None) -> tuple[dict[str, tuple[str, str]], list[str]]:
     """AI 裁定可直接落文本的格 {格（无册前缀）: (字, 来源)}（用户 2026-11-20 定：AI 裁定像人裁一样直接写 book-text，不等重放）。
 
@@ -964,6 +964,21 @@ def ai_ruling_chars(products_root, book: str, store=None, members=None,
 #: 按格写的文意裁定：裁定窗口与包里这格现在的窗口，格两边各这么多字必须一样，整体相似度不低于下面的比例
 CELL_RULING_NEAR = 2
 CELL_RULING_RATIO = 0.8
+
+
+def ai_ruling_chars(products_root, book: str, *a, norm=None, **kw):
+    """同 ``_ai_ruling_chars_raw``，但落文本的字先按本书码位表规范化（GM3 12-22，GM4 同意：AI 级写入点归一，人裁不动；
+    表外字、拆判字组原样）。放行闸（gated）仍用原字判，只改最终写出的字。"""
+    out, notes = _ai_ruling_chars_raw(products_root, book, *a, **kw)
+    try:
+        from .charnorm import load_norm
+        from .codepoint_canon import canon_release
+        norm = norm if norm is not None else load_norm(book)
+    except Exception:  # noqa: BLE001
+        return out, notes
+    if norm:
+        out = {k: ((canon_release(v[0], norm, level="ai") or v[0]), *v[1:]) for k, v in out.items()}
+    return out, notes
 
 
 def _window_ok(rl: str, rr: str, pl: str, pr: str) -> tuple[bool, str]:
@@ -1826,12 +1841,15 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 notes.append("没有出单版产物根，AI 裁定这次不落")
             else:
                 try:
-                    from .charnorm import codepoints_of as _cpo, load_norm as _lno
+                    from .charnorm import load_norm_strict as _lns
                     try:
-                        _same_ai = _lno(book, _cpo(data_dir(ws), book)).same
-                    except BaseException:  # noqa: BLE001  （codepoints_of 读不到工作区会 SystemExit）
-                        _same_ai = None
-                    ai, ai_notes = ai_ruling_chars(pr, book, rekey=rk, same=_same_ai)
+                        _dd = data_dir(ws)
+                    except SystemExit as _e:      # 读不到工作区会 SystemExit：改成可被下面 except 接住的错
+                        from .charnorm import CodepointTableError as _CTE
+                        raise _CTE(f"读不到工作区数据目录（{_e}）") from _e
+                    _norm_ai = _lns(_dd, book)      # 读失败抛 CodepointTableError：下面 except 记「AI 裁定这次不落」，不当空表落旧码位（12-22）
+                    _same_ai = _norm_ai.same
+                    ai, ai_notes = ai_ruling_chars(pr, book, rekey=rk, same=_same_ai, norm=_norm_ai)
                 except Exception as e:  # noqa: BLE001
                     ai, ai_notes = {}, [f"AI 裁定读不出来（{type(e).__name__}: {str(e)[:200]}），这次不落"]
                 notes += ai_notes

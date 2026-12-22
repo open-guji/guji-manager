@@ -28,6 +28,29 @@ BUILD_MODULES = ("open_guji_cv.clustering.glyph_db", "open_guji_cv.clustering.ca
                  "open_guji_cv.clustering.normalize", "open_guji_cv.clustering.features")
 
 
+#: 清单带 ``exclude`` 时要求的最低 manager 版本（含排除名单的版本）：旧版不认 ``exclude`` 键，会照 items 建出没摘除的库、
+#: 却把含名单的 digest 记进 meta，库看着对、里面没摘（GM2 12-22 审）。以后同类「清单新键改结果」的改动都靠 ``min_manager`` 拦旧版。
+MIN_MANAGER_EXCLUDE = "0.8.73"
+
+
+def check_min_manager(man: dict, what: str = "") -> None:
+    """清单写了 ``min_manager`` 而本机 manager 更低 → 拒（建库、核对都先过这一关）。"""
+    need = (man or {}).get("min_manager")
+    if not need:
+        return
+    from .. import __version__
+    import re      # 不用 jobs.spec.version_n：它会把 jobs.* 拉进 import 环主环（test_import_cycles）
+
+    def vt(v):
+        m = re.match(r"^(\d+)\.(\d+)\.(\d+)", str(v or "").strip())
+        if not m:
+            raise SystemExit(f"manager 版本要写 X.Y.Z，不是 {v!r}")
+        return tuple(int(x) for x in m.groups())
+    if vt(__version__) < vt(need):
+        raise SystemExit(f"{what or '这份字形库清单'}要 manager≥{need}（清单里的排除名单等新键旧版不认，会建出没摘除的库），"
+                         f"本机是 {__version__}；先升级 manager")
+
+
 class _ws:
     """临时把 ``core.workspace`` 的工作区换成 ``ws``（路径函数都跟着走）。"""
 
@@ -256,6 +279,7 @@ def _build_pinned_db_locked(ws: Path, version: int, *, force: bool = False, loca
     man = load_manifest(ws, version)
     if man is None:
         raise SystemExit(f"没有字形库 g{version} 的清单：{manifest_path(ws, version)}（先 guji db pull，或 guji glyph-db snapshot）")
+    check_min_manager(man, f"字形库 g{version} 的清单")
     key = build_key()
     with _ws(ws):
         db_path = pinned_db_path(version)
@@ -345,7 +369,7 @@ def load_exclude(list_path=None, batches=()) -> dict | None:
 
 def apply_exclude(db, ex: dict) -> dict:
     """在（钉版）库里摘掉 ``ex`` 列的刻例：只动 ``exemplars``、``glyphs`` 的计数与状态（空字头删掉），
-    不动实例、准入台账、撤库表。名单里有实例号在库里根本不存在（多半写错）→ 拒绝；在库里但本来就不是刻例 → 记 ``already_absent``。"""
+    不动实例、准入台账、撤库表；被摘到一条不剩的字头列在返回的 ``emptied_glyphs``（[glyph_id, 字]，按字排序）。名单里有实例号在库里根本不存在（多半写错）→ 拒绝；在库里但本来就不是刻例 → 记 ``already_absent``。"""
     from .._cv import K_MIN
     cur = db.conn.cursor()
     inst = {r[0] for r in cur.execute("SELECT instance_id FROM instances")}
@@ -359,6 +383,7 @@ def apply_exclude(db, ex: dict) -> dict:
             raise SystemExit(f"排除批次 {b!r} 在准入台账里一条也没有，批次名写错了？")
         targets |= got
     removed = absent = 0
+    emptied: list[tuple[int, str]] = []
     by_batch_total = len(targets)
     for iid in sorted(targets):
         rows = cur.execute("SELECT glyph_id FROM exemplars WHERE instance_id=?", (iid,)).fetchall()
@@ -370,13 +395,17 @@ def apply_exclude(db, ex: dict) -> dict:
             cur.execute("UPDATE glyphs SET n_confirmed = MAX(n_confirmed - 1, 0) WHERE glyph_id=?", (gid,))
             left = cur.execute("SELECT 1 FROM exemplars WHERE glyph_id=?", (gid,)).fetchone()
             if not left:
+                ch = cur.execute("SELECT char FROM glyphs WHERE glyph_id=?", (gid,)).fetchone()
+                emptied.append((gid, ch[0] if ch else ""))
                 cur.execute("DELETE FROM glyphs WHERE glyph_id=?", (gid,))
             else:
                 cur.execute("UPDATE glyphs SET status=CASE WHEN n_confirmed >= ? THEN status ELSE 'sparse' END WHERE glyph_id=?",
                             (K_MIN, gid))
             removed += 1
     db.conn.commit()
-    return {"targets": by_batch_total, "removed_exemplars": removed, "already_absent": absent}
+    emptied.sort(key=lambda x: (x[1], x[0]))
+    return {"targets": by_batch_total, "removed_exemplars": removed, "already_absent": absent,
+            "emptied_glyphs": [[g, c] for g, c in emptied]}
 
 
 def _fingerprints(db_path: Path) -> dict:
@@ -445,6 +474,7 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
         man["borrow_how"] = how
     if exclude:
         man["exclude"] = exclude
+        man["min_manager"] = MIN_MANAGER_EXCLUDE
     _keep_local(ws, items)
     mp = manifest_path(ws, n)
     mp.parent.mkdir(parents=True, exist_ok=True)
@@ -460,6 +490,12 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
             out["db"] = build_pinned_db(ws, n, force=True)
             if exclude:
                 man["exclude_applied"] = out["exclude_applied"] = out["db"].get("exclude_applied")
+                em = (man["exclude_applied"] or {}).get("emptied_glyphs") or []
+                if em:
+                    import sys
+                    print(f"⚠ 排除名单把 {len(em)} 个字头摘空了（这些字在本版没有任何刻例，匹配不到）："
+                          + "".join(c for _, c in em[:60]) + ("…" if len(em) > 60 else "")
+                          + "；逐字核对是否在上一版有刻例（有就是退步）", file=sys.stderr)
             with _ws(ws):
                 man["gate"] = enforce(pinned_db_path(n), waive=gate_waive, what=f"出 g{n}")
                 man["fingerprints"] = _fingerprints(pinned_db_path(n))
@@ -597,6 +633,7 @@ def verify_remote(ws: Path, version: int, src=None, *, full: bool = False) -> di
     man = load_manifest(Path(ws), version)
     if man is None:
         raise SystemExit(f"没有字形库 g{version} 的清单")
+    check_min_manager(man, f"字形库 g{version} 的清单")
     full_n = len(man["items"])
     mk = _pending_marker(man["ws"], version)
     if mk.exists() and os.environ.get("GUJI_VERIFY_ALLOW_UNUPLOADED") != "1":

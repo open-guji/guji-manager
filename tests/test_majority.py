@@ -197,6 +197,26 @@ def test_plan_write_string_guard_candidates_and_big_group():
     assert why[1] == "放行字不在本格候选内" and why[5] == "放行字不在本格候选内" and "缺 cand" in why[3]
 
 
+def test_plan_ignores_group_union_cand_when_cell_pair_known():
+    """cand 长度>3＝整组并集（旧 prep 写法，祇祗放揚）：有 machine／ref 就只认本格字对，放行字不在其中不放。"""
+    from guji_manager.feedback import majority as M
+    tr = [{"char": "揚"}] * 3
+    gs = {"xjz": "祇祗揚榮末未"}
+    row = {"book": "93", "group": "xjz", "cell": "93:22:1:1", "u": 1, "trials": tr, "cand": "祇祗揚榮末未", "machine": "祇", "ref": "祗"}
+    ok, sk = M.plan([row], {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
+    assert not ok and sk[0][1] == "放行字不在本格候选内"
+    ok, sk = M.plan([{**row, "u": 2, "cell": "93:22:1:2", "trials": [{"char": "祇"}] * 3}], {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
+    assert "放行字不在本格候选内" not in [w for _, w in sk]
+
+
+def test_gate_rows_uses_cell_pair_for_big_cand():
+    from guji_manager import near_wenyi as N
+    c = {"vol": "93", "cell": "93:22:1:1", "u": 1, "machine": "祇", "ref": "祗", "cand": "祇祗揚榮末未", "group": "xjz", "L": "a", "R": "b"}
+    outs = {r: [{"idx": 0, "char": "揚", "conf": "high", "both": 0, "isname": 0, "h": N.ctx_hash({**c, "cand": "祇祗揚榮末未"}), "why": "x"}] for r in "ABC"}
+    rows, _ = N.gate_rows([c], outs, lambda g: True)
+    assert rows[0]["same"] is False and rows[0]["maj"] is False       # 揚 不在本格字对（祇祗）里，不放
+
+
 def test_plan_skips_image_only_pairs():
     from guji_manager.feedback import majority as M
     tr = [{"char": "傅"}] * 3

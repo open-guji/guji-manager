@@ -309,3 +309,26 @@ def test_pull_force_clean_makes_no_backup(repo, conn, tmp_path, monkeypatch):  #
     a = _fresh(files, tmp_path / "a", src, cache)
     pull(src, a, cache=cache, force=True)
     assert not [d for d in data_dir(a).parent.iterdir() if ".pull-backup-" in d.name]
+
+
+def test_pull_force_quiet_when_local_lines_already_in_central(repo, conn, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """pull --force：本机 jsonl 的行都已在库里新版里（被杀的拉取留下的新文件）→ 不报「丢掉未推文件」，仍备份；有库里没有的行才报。"""
+    from guji_manager.datastore.importer import import_commit
+    from guji_manager.datastore.workcopy import data_dir, pull
+    src, files, cache, c1 = _setup(repo, conn, tmp_path)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    da = data_dir(a)
+    rel = "feedback/events/b.jsonl"
+    new = files["W/" + rel] + (_line(id="evt_b_9", batch="b", seq=9) + "\n").encode()
+    files2 = dict(files)
+    files2["W/" + rel] = new
+    import_commit(conn, repo, _commit(repo, files2, "c2"))
+    (da / rel).write_bytes(new)                                    # 本机已是库里的新版（拉取装完没写状态），相对旧基准算「改了」
+    pull(src, a, cache=cache, force=True)
+    err = capsys.readouterr().err
+    assert "丢掉本地" not in err and "已全在中心库" in err
+    assert [d for d in da.parent.iterdir() if ".pull-backup-" in d.name]
+    (da / rel).write_bytes(new + b'{"id": "mine"}\n')               # 多出库里没有的行：照旧报
+    pull(src, a, cache=cache, force=True)
+    assert "丢掉本地" in capsys.readouterr().err

@@ -1037,3 +1037,16 @@ def test_classify_score_rev_change_not_ok():
     cls, why = BL.classify(d, {"gold_changed": False, "score_rev": (1, 2)})
     assert cls == BL.NOGOLD and "score_rev 1→2" in why
     assert BL.classify(d, {"gold_changed": False, "score_rev": None})[0] == BL.OK
+
+
+def test_baseline_patch_line_not_used_as_others_baseline_and_uses_its_base():
+    from guji_manager.bench import baseline as BL
+    """补丁线标记表（CV0 12-22）：v0.12.13 从 v0.12.3 分出，不含 0.12.4–0.12.12。"""
+    rows = [{"cv": c, "ran_at": f"2026-12-{i + 1:02d}"} for i, c in
+            enumerate(["0.12.3", "0.12.10", "0.12.12", "0.12.13"])]
+    assert BL.pick(rows, "v0.12.14")["cv"] == "0.12.12"        # 补丁线 tag 不当别的版本的对照
+    assert BL.pick(rows)["cv"] == "0.12.12"                    # 缺省取最新正式版也跳过补丁线
+    assert BL.pick(rows, "0.12.13")["cv"] == "0.12.3"          # 补丁线自己的对照取分出点
+    assert BL.pick(rows, "0.12.13.dev2+gabc")["cv"] == "0.12.3"
+    old = [{"cv": c, "ran_at": f"2026-12-{i + 1:02d}"} for i, c in enumerate(["0.10.36", "0.10.50", "0.10.55"])]
+    assert BL.pick(old, "0.10.55")["cv"] == "0.10.36" and BL.pick(old, "0.10.60")["cv"] == "0.10.50"

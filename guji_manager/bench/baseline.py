@@ -35,6 +35,12 @@ def ver_key(v: str | None) -> tuple[int, int, int] | None:
     return tuple(int(x) for x in m.groups()) if m else None   # type: ignore[return-value]
 
 
+#: 补丁线标记表：补丁线 tag → 基点（它是从哪个版本分出来的，不含基点之后的版本）。以后加一行即可（CV0 12-22）。
+#: 补丁线 tag 不当别的版本的对照（它不含主线上更晚的改动）；补丁线自己的对照取基点。
+PATCH_LINES = {"0.12.13": "0.12.3", "0.10.55": "0.10.36"}
+_PATCH_KEYS = {ver_key(k): ver_key(v) for k, v in PATCH_LINES.items()}
+
+
 def _result_of(row: dict) -> dict:
     r = row.get("result")
     if isinstance(r, str):
@@ -80,7 +86,14 @@ def pick(cands: list[dict], for_cv: str | None = None) -> dict | None:
     """从基线行里取护栏要比的那条（见模块头）。返回行（加 `kind`：`formal`／`transition`）或 None。
     `for_cv`：本次跑的 cv（rc／dev 版本串或 `vX.Y.Z`）；None 或读不出版本＝取最新正式版。"""
     top = ver_key(for_cv) if for_cv else None
-    formal = [r for r in cands if is_formal(r.get("cv")) and (top is None or ver_key(r["cv"]) < top)]
+    base_pt = _PATCH_KEYS.get(top) if top else None
+    if base_pt is not None:                               # 补丁线：对照取分出点，不取线外更晚的版本
+        top = base_pt
+        formal = [r for r in cands if is_formal(r.get("cv")) and ver_key(r["cv"]) <= top
+                  and (ver_key(r["cv"]) not in _PATCH_KEYS)]
+    else:
+        formal = [r for r in cands if is_formal(r.get("cv")) and (top is None or ver_key(r["cv"]) < top)
+                  and ver_key(r["cv"]) not in _PATCH_KEYS]   # 补丁线 tag 不当别的版本的对照
     if formal:
         best = max(formal, key=lambda r: (ver_key(r["cv"]), str(r.get("ran_at") or "")))
         return {**best, "kind": "formal"}

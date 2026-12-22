@@ -161,6 +161,59 @@ def cmd_retire_into(a) -> None:
         sys.exit(1)
 
 
+def cmd_adopt(a) -> None:
+    """以 book-text 为准补登书侧新发的 u 与退役（撤回换包后账缺号，12-22）。缺省只试算；--write 追加行并读回核对。"""
+    from . import adopt as _ad
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    if a.char:
+        from .source import load_json
+        char = load_json(a.char)
+    else:
+        from . import booktext
+        r = booktext.load_raw(a.book, repo=a.book_text)
+        if r is None:
+            sys.exit(f"✗ 找不到 {a.book} 的 book-text char.json（--book-text 给仓目录，或 --char 给文件）")
+        char = r[0]
+    only = None
+    if a.cell:
+        try:
+            only = {c.split("=")[0]: int(c.split("=")[1]) for c in a.cell}
+        except (ValueError, IndexError):
+            sys.exit("✗ --cell 写成 页:列:格=u，如 29:4:11=27837")
+    pages = set(_pages(a.pages)) if a.pages else None
+    pl = _ad.plan(led, char, only=only, pages=pages)
+    for k, u in pl["new"]:
+        print(f"新号 u{u} → {k}")
+    for u, k in pl["moved"]:
+        print(f"挪号 u{u} → {k}")
+    print(f"退役 {len(pl['gone'])}：{pl['gone']}；追加账行 {len(pl['lines'])}；其余账与 book-text 不一致的格 {pl['other_diff']}（不动）")
+    for p in pl["probs"]:
+        print(f"⚠ 拒绝：{p}", file=sys.stderr)
+    if pl["probs"]:
+        sys.exit(1)
+    if not pl["lines"]:
+        print("没有要补的")
+        return
+    if not a.write:
+        print("（干跑；加 --write 真写本地账，先备份；推库另跑 db push --only feedback/uid/<册>.jsonl）")
+        return
+    import datetime as _dt
+    import shutil
+    bak = led.path.with_name(led.path.name + ".bak-adopt-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append(pl["lines"])
+    led2 = Ledger.load(a.book)
+    errs = verify(led2)
+    after = {"u_max": led2.u_max(), "写": len(pl["lines"]), "备份": str(bak), "verify": errs[:5]}
+    print(json.dumps(after, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
 def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | None = None,
                 why: str = "", by: str | None = None) -> tuple[dict | None, list[str]]:
     """复活：已作废（gone）的 u 回到 ``cell``（新切分漏切了这格，看图确认后人工补回）。抄这一页现行最后一行
@@ -458,6 +511,15 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("pairs", nargs="+", metavar="旧u:新u", help="如 26626:34455（可多对）")
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
     q.add_argument("--write", action="store_true", help="真写（只追加一行册级记录 page=0）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("adopt-book-text", help="以 book-text 为准补登书侧新发的 u 与退役（撤回换包后账缺号：新号格、被顶掉的旧号去向、u_retired）；缺省只试算")
+    q.add_argument("book", help="cv 册（如 01）")
+    q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（要检出到要对的提交）")
+    q.add_argument("--char", default=None, help="直接给 char.json")
+    q.add_argument("--cell", action="append", metavar="页:列:格=u", help="只补点名的格（须与 book-text 一致）；缺省自动找账上没有的 u")
+    q.add_argument("--pages", default=None, help="只看这些页，如 29,31,71-80")
+    q.add_argument("--write", action="store_true", help="真写本地账（先备份、写后 verify）；推库另跑 db push --only feedback/uid/<册>.jsonl")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("dedup-ids", help="本地账里 id 重复的行改名加 -r<n>（切回旧切分时旧版本入账写出的重复 id，推库被拦时用；缺省只报）")
@@ -1130,7 +1192,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

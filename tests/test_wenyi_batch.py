@@ -95,3 +95,18 @@ def test_resolve_vol_pads_or_strips(tmp_path):
     assert wenyi_batch._resolve_vol(tmp_path, "vol8") == "08"
     with pytest.raises(SystemExit):
         wenyi_batch._resolve_vol(tmp_path, "9")
+
+
+def test_norm_for_write_aborts_on_unreadable_table_when_applying(tmp_path):
+    import pytest
+    from guji_manager.charnorm import CodepointTableError
+    from guji_manager.wenyi_batch import norm_for_write
+    assert norm_for_write(tmp_path, "01", apply=True).map == {}            # 没有任何码位表：这本书没有表，可继续
+    with pytest.raises(CodepointTableError):
+        norm_for_write(None, "01", apply=True)                              # 真写没给工作区：中止
+    assert norm_for_write(None, "01", apply=False).map == {}                # 干跑只是看看
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "codepoints.yaml").write_text("codepoints: [1, 2\n", encoding="utf-8")
+    with pytest.raises(CodepointTableError):
+        norm_for_write(tmp_path, "01", apply=True)                          # 有表但读失败：真写中止，不当空表
+    assert norm_for_write(tmp_path, "01", apply=False).map == {}

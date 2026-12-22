@@ -6,7 +6,8 @@
     guji decision consumed <ws> <ver> <id> [<id> ...]   # 落到 dev 之后标记
     guji decision pull <ws> [--full]                    # 中心库 → 本机 decisions/<册>.jsonl（cv 读的缓存；db pull 也会做）
     guji decision push <ws>                             # 本机 decisions/pending → 中心库（db push 也会做）
-    guji decision consumed-sweep <书ID> [--apply] [--vols 册,册] [--legacy]   # 待落地的决定同 book-text 现文本逐格比，一致的标 consumed（land-web 落完字自己会标，这是补标）
+    guji decision consumed-sweep <书ID> [--apply] [--vols 册,册] [--legacy] [--ai]   # 待落地的决定同 book-text 现文本逐格比，一致的标 consumed（land-web 落完字自己会标，这是补标）
+    guji decision ai-gap <书ID…> [--vols 册,册] [--out f.json]              # 只读：AI 放行格数／漏落进 book-text 格数（按 seq 拉 ai／human／reader 行到本机再算）
     guji decision consumed-audit <书ID> [--reset] [--vols 册,册]            # 兜底核对：标了 consumed 的格 book-text 里是不是真是那个字（--reset 撤回对不上的标记）
     guji decision from-events <ws> <事件文件…> [--dry-run]   # 旧写法的出口：feedback/events/*.jsonl 里的 confirm 行交 text_decision 并从文件拿掉（db push 因此拒收时跑）
     guji decision exclusions <ws> [--apply] [--add] [--by-key]   # 排除名单对账：同格最新人裁字裁撤掉较早的图片格／非字／破损排除行（缺省只演练）
@@ -22,7 +23,7 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit", "exclusions"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--book")
@@ -38,6 +39,8 @@ def add_parser(sub):
     p.add_argument("--model", action="store_true", help="submit：以模型身份写（level=ai）")
     p.add_argument("--dry-run", action="store_true", help="from-events：只数不写")
     p.add_argument("--apply", action="store_true", help="consumed-sweep：真标（缺省只演练，只数）")
+    p.add_argument("--ai", action="store_true", help="consumed-sweep：连 AI 级放行一起查，只读提醒（强制不标；看 waiting＝推库后没落进 book-text 的 AI 放行，补落走 land-web --include-ai）")
+    p.add_argument("--out", help="ai-gap：完整结果（含漏落明细）写到这个 json")
     p.add_argument("--reset", action="store_true", help="consumed-audit：把对不上的 consumed 标记撤回")
     p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标")
     p.add_argument("--vols", help="consumed-sweep／audit：只看这些册（逗号分隔）")
@@ -68,10 +71,15 @@ def cmd_decision(args) -> int:
             print(json.dumps(d, ensure_ascii=False))
     elif args.action == "consumed":
         print(dc.mark_consumed(a[0], a[2:], a[1]))
+    elif args.action == "ai-gap":
+        from . import decision_ai_gap as G
+        return G.main(list(a) + (["--vols", args.vols] if args.vols else []) + (["--out", args.out] if getattr(args, "out", None) else []))
     elif args.action in ("consumed-sweep", "consumed-audit"):
         from . import decision_consume as DC
         vols = {x.strip() for x in (args.vols or "").split(",") if x.strip()} or None
-        res = (DC.sweep(a[0], apply=args.apply, vols=vols, legacy=args.legacy) if args.action == "consumed-sweep"
+        if args.ai and args.action == "consumed-sweep":
+            args.apply = False
+        res = (DC.sweep(a[0], apply=args.apply, vols=vols, legacy=args.legacy, **({"levels": ("human", "reader", "ai")} if args.ai else {})) if args.action == "consumed-sweep"
                else DC.audit(a[0], reset=args.reset, vols=vols))
         print(json.dumps(res, ensure_ascii=False, indent=1))
         return 1 if args.action == "consumed-audit" and res["bad"] and not args.reset else 0

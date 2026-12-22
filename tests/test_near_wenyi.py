@@ -78,11 +78,11 @@ def test_spent_so_far_required_and_budget(tmp_path):
     assert 20 + 8000 * N.USD_PER_CELL > N.BUDGET_USD
 
 
-def _sample(tmp_path, rows, verdicts, sha=None):
+def _sample(tmp_path, rows, verdicts, sha=None, src="用户点 页链接"):
     gp = tmp_path / "gate.json"
     gp.write_text(json.dumps(rows), encoding="utf-8")
     sha = sha or N._sha1(gp)
-    (tmp_path / "sample.tsv").write_text(f"# gate.json sha1={sha}\n" + "".join(f"{r['cell']}\t放夫\t{v}\n" for r, v in zip(rows, verdicts)), encoding="utf-8")
+    (tmp_path / "sample.tsv").write_text(f"# gate.json sha1={sha}\n" + (f"# 结论来源={src}\n" if src else "") + "".join(f"{r['cell']}\t放夫\t{v}\n" for r, v in zip(rows, verdicts)), encoding="utf-8")
     return gp
 
 
@@ -98,6 +98,12 @@ def test_check_sample_gate(tmp_path):
     assert "sha1" in N.check_sample(tmp_path, gp, 3)              # 抽的不是这份 gate
     gp = _sample(tmp_path, rows[:2], ["对", "对"])
     assert "只抽了" in N.check_sample(tmp_path, gp, 3)
+    assert "池子不足 30" in N.check_sample(tmp_path, gp, 3)       # 池 3 格＜30：须全看，少一格不过
+    gp = _sample(tmp_path, rows, ["对", "对", "对"], src="")
+    assert "用户点" in N.check_sample(tmp_path, gp, 3)            # 没有「结论来源=用户点」：AI 填的不算
+    gp = _sample(tmp_path, [], [])
+    assert "池为 0" in N.check_sample(tmp_path, gp, 0)            # 池子为 0 不真写
+
 
 
 def test_make_chunks_routes_and_idx():
@@ -198,3 +204,29 @@ def test_image_only_pairs_include_tightened_ones():
 def test_recheck_cells_flags_char_not_in_candidates():
     hits = N.recheck_cells([("57:1:1:1", "榮"), ("57:1:1:2", "末")], {"57:1:1:1": {"末", "未"}, "57:1:1:2": {"末", "未"}}, {}, lambda v: {}, frozenset())
     assert [h[0] for h in hits] == ["57:1:1:1"] and "不在本格候选" in hits[0][3]
+
+
+def test_readback_cells(tmp_path):
+    cells = [{"a": "1:1:1", "c": "日", "u": 1}, {"a": "1:1:2", "c": "□", "u": 2, "lacuna": True}, {"a": "1:1:3", "c": "曰", "u": 3}]
+    (tmp_path / "01.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}), encoding="utf-8")
+    rows = [{"vol": "01", "cell": "01:1:1:1", "u": 1, "same": True, "ai": "日"}, {"vol": "01", "cell": "01:1:1:2", "u": 2, "maj": True, "major": "曰", "ai": "曰"},
+            {"vol": "01", "cell": "01:1:1:3", "u": 3, "same": True, "ai": "日"}, {"vol": "01", "cell": "01:1:1:4", "u": 4, "same": False}, {"vol": "09", "cell": "09:1:1:1", "u": 1, "same": True, "ai": "日"}]
+    bad, st = N.readback_cells(rows, tmp_path)
+    assert st["已落"] == 1 and st["没落"] == 2 and st["册缺（book-text 里没这册）"] == 1
+    assert [b[0] for b in bad] == ["01:1:1:2", "01:1:1:3"] and "待审占位" in bad[0][3] and "不同" in bad[1][3]
+
+
+def test_classify_skips_cells_without_u():
+    v2 = {"ry": {"chars": ["日", "曰"], "type": "near"}}
+    doc = {"cells": [{"cell": "1:1:1", "pending_reason": "x", "lib_top": ["日"], "refc": "曰"},
+                     {"cell": "1:1:2", "u": 5, "pending_reason": "x", "lib_top": ["日"], "refc": "曰"}]}
+    cells, st = N.classify("01", doc, v2)
+    assert [c["u"] for c in cells] == [5] and st["待审总数"] == 2
+
+
+def test_readback_accepts_canon_char(tmp_path):
+    cells = [{"a": "1:1:1", "c": "𠋫", "u": 1}]
+    (tmp_path / "01.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}), encoding="utf-8")
+    rows = [{"vol": "01", "cell": "01:1:1:1", "u": 1, "same": True, "ai": "候"}]
+    assert N.readback_cells(rows, tmp_path)[1]["没落"] == 1                                    # 不给 canon：放行字候≠现字𠋫
+    assert N.readback_cells(rows, tmp_path, lambda ch, vol: "𠋫")[1]["已落"] == 1                # 给 canon（本书码位表候→𠋫）：算已落

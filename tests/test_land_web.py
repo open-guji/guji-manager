@@ -348,3 +348,63 @@ def test_load_human_merges_three_digit_ballot_keys(monkeypatch):
     assert h == {"88:6:6b": "務", "1:1:1": "甲", "2:2:2": "乙"}
     monkeypatch.setattr(B, "_latest_pin_ts", lambda b, alt, cells: {("001", "88:6:6b"): "2026-11-10", ("01", "88:6:6b"): "2026-12-05"})
     assert B.load_human("01")["88:6:6b"] == "總"
+
+
+def test_human_u_follow(tmp_path):
+    """人裁按 u 跟到现格：改过切分后格号变了也能跟上；字不同、u 没了、没带 u 的分开列。"""
+    import json
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    r = lambda ck, u, v, ts, lv="human": {"kind": "confirm", "level": lv, "value": v, "cell_key": ck, "u": u, "ts": ts}
+    rows = [r("01:1:1:1", 7, "甲", "2026-01-01"), r("01:1:1:1", 7, "乙", "2026-02-01"),     # 同 u 取最新
+            r("01:9:9:9", 8, "丙", "2026-01-01"),                                           # 现文本字不同
+            r("01:5:5:5", 9, "丁", "2026-01-01"),                                           # u 已不在现文本
+            r("01:6:6:6", None, "戊", "2026-01-01")]                                        # 没带 u
+    (d / "01.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows), encoding="utf-8")
+    doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "3:3:3", "u": 7, "c": "乙"},        # 格号变了（1:1:1 → 3:3:3），u 跟上
+        {"a": "9:9:9", "u": 8, "c": "己"}]}]}]}
+    got = L.human_u_follow(tmp_path, "01", doc)
+    assert got["follow"] == {"3:3:3": "乙"}
+    assert got["diff"] == [("9:9:9", "丙", "己")]
+    assert got["lost"] == [(9, "01:5:5:5", "丁")]
+    assert got["no_u"] == [("01:6:6:6", "戊")]
+
+
+def test_human_u_follow_reading_of_ji_yi_si(tmp_path):
+    """己已巳老事件：值记看着像的字、extra.reading 是读作的字，以读作为准（殿本 01/02 册 33 格）。"""
+    import json
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    row = {"kind": "confirm", "level": "human", "value": "巳", "cell_key": "01:1:1:1", "u": 5, "ts": "2026-09-06", "extra": {"reading": "已"}}
+    (d / "01.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "u": 5, "c": "已"}]}]}]}
+    got = L.human_u_follow(tmp_path, "01", doc)
+    assert got["follow"] == {"1:1:1": "已"} and got["diff"] == []
+
+
+def test_ledger_cells_and_mismatch_block():
+    """12-22 后汉书 01：账里 u 3293 在 62:4:7（换包切分），book-text 里在 62:4:7a：账与文本不一致不落；一致、账没读到、事件票不拦。"""
+    import json as _j
+
+    rows = [
+        {"page": 62, "view": None, "map": {"01:62:4:7a": 3293, "01:62:4:8a": 3294}},
+        {"page": 62, "map": {"01:62:4:7": 3293, "01:62:4:8a": 3294}},              # 末行为准
+        {"page": 62, "view": True, "map": {"01:62:4:7z": 3293}},                    # 别名行不算
+        {"page": 0, "map": {}, "lineage": []},                                       # 册级行不算
+    ]
+
+    class Db:
+        def read(self, sql, params):
+            assert "ORDER BY src_line" in sql
+            return ["raw"], [[_j.dumps({"kind": "uid_ledger", **r})] for r in rows]
+
+    cells = L.ledger_cells(Db(), "ws", {"01", None})
+    assert cells == {"01": {3293: "62:4:7", 3294: "62:4:8a"}}
+    v = _v(u=3293, a="62:4:7a", choice="cut")
+    assert "账与文本格号不一致" in L.ledger_cell_mismatch(v, "62:4:7a", cells["01"])
+    assert "账与文本格号不一致" in L.ledger_cell_mismatch(_v(u=3293, a="62:4:7a", choice="char"), "62:4:7a", cells["01"])
+    assert L.ledger_cell_mismatch(_v(u=3294, a="62:4:8a"), "62:4:8a", cells["01"]) is None
+    assert L.ledger_cell_mismatch(v, "62:4:7a", None) is None and L.ledger_cell_mismatch(v, "62:4:7a", {}) is None
+    assert L.ledger_cell_mismatch(_v(u=3293, _from_event=True), "62:4:7a", cells["01"]) is None
+    assert L.ledger_cell_mismatch(_v(u=9999), "62:4:7a", cells["01"]) is None        # 账里没有的 u 由 stale_sheet 管

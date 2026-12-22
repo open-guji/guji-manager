@@ -31,6 +31,39 @@ _ICON = {"queued": "…", "running": "▶", "succeeded": "✓", "failed": "✗",
          "duplicate": "="}
 
 
+#: 云会话、本机默认的主机名：不算「明确的名字」
+_DEFAULT_WHO = {"vm", "localhost", "localhost.localdomain", "ubuntu", "root"}
+
+
+def _require_worker_name() -> None:
+    """run-one（含 --detach）领单前要有明确的执行方名：GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名就退出码 4。
+    12-22：cc-B-9 起 run-one 没带名字，任务库里 worker 记成「vm」，派单器忙闲判断和同机检查对不上。
+    只管 run-one；自领的 `work`／守护起法不受影响。真要用默认名：GUJI_ALLOW_DEFAULT_WHO=1。"""
+    import socket
+    if os.environ.get("GUJI_ALLOW_DEFAULT_WHO") == "1":
+        return
+    w = os.environ.get("GUJI_JOBS_WHO", "").strip()
+    if not w or w.lower() in _DEFAULT_WHO or w == socket.gethostname():
+        print("✗ run-one 没有明确的执行方名（GUJI_JOBS_WHO 没设，或只是 vm／主机名），不领单。"
+              "先 export GUJI_JOBS_WHO=<本机名，如 cc-B-9> 再起（派单命令里要带 GUJI_JOBS_WHO 和 GUJI_SESSION_ID）", file=sys.stderr, flush=True)
+        sys.exit(4)
+
+
+def _cancel_actor(why: str, *, running: bool) -> str:
+    """取消／停下一张单的署名。没明确名字（GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名这类默认值）就拒绝；
+    撤在跑的单还要理由。名字和理由一起记进单子的 cancel 事件（12-22：#30283、#30381 在跑时被「vm」取消，查不出是谁）。"""
+    import socket
+    w = os.environ.get("GUJI_JOBS_WHO", "").strip()
+    if not w or w.lower() in _DEFAULT_WHO or w == socket.gethostname():
+        sys.exit("✗ 取消要有明确的名字：先 export GUJI_JOBS_WHO=<你的名字>（如 GM2、QTW），不能留空或用 vm／主机名；"
+                 "撤掉的是谁的单、谁撤的要查得到")
+    why = (why or "").strip()
+    if running and not why:
+        sys.exit("✗ 撤在跑的单要写理由：guji job cancel <号> --why \"一句话理由\"")
+    by = _actor()
+    return f"{by}（理由：{why}）" if why else by
+
+
 def _actor() -> str:
     """写操作（交单、取消、插队、重排）的署名；没设 GUJI_JOBS_WHO 时记成主机名（云会话都是「vm」，事后查不出是谁），提醒一句。"""
     if not os.environ.get("GUJI_JOBS_WHO"):
@@ -127,6 +160,9 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="豁免交单预检「已出 v0.1 的册拦 cv < 0.11」（旧 cv 只读 events、会丢 text_decision 里的人裁；确要用旧 cv 重放老册才加）")
     s.add_argument("--waive-old-decisions", action="store_true",
                    help="豁免交单预检「cv < 0.10.68 且中心库该册决定表有人裁」（旧 cv 读不到决定表、人判过的格回成机器字；确认这些人裁与本单无关才加）")
+    s.add_argument("--allow-noforce-replay", default=None, metavar="理由",
+                   help="放行交单预检「从 char_decide 起重放、没带 force、而该册在现行 main 后有新裁定」：新裁定不进指纹、"
+                        "定字收尾几步会整步跳过、包一字不差；确实不需要吃新裁定才写明理由放行")
     s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交（对版预检照做）")
 
     s = js.add_parser("ls", help="列任务")
@@ -154,6 +190,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     for name, h in (("cancel", "取消／停下"), ("retry", "失败、拦下、取消的重新排队")):
         s = js.add_parser(name, help=h)
         s.add_argument("id", type=int)
+        if name == "cancel":
+            s.add_argument("--why", default="", help="理由（撤在跑的单必填；记进单子记录）")
     s = js.add_parser("bump", help="改优先级（插队）")
     s.add_argument("id", type=int)
     s.add_argument("--priority", type=int, default=10)
@@ -592,6 +630,8 @@ def cmd_job(a) -> None:
                 bad = _book_check(raw, default_glob=SP.DEFAULT_WS_GLOB)
                 if bad:
                     sys.exit(f"✗ {bad}（确定要交加 --no-book-check）")
+            from .pin_min import raise_manager_min as _pin_min
+            _pin_min(raw)               # 钉的字形库清单带排除名单（min_manager）→ 抬 manager_min，旧执行机不领（GM2 12-22）
             from .auto_pages import resolve as _auto_pages
             _auto_pages(raw)            # 缺省只重放受影响的页（用户 11-20 定）；--pages all 整册
             if raw.get("db_rev") is None:
@@ -617,7 +657,8 @@ def cmd_job(a) -> None:
                 print(text, file=sys.stderr)
             from . import submit_light as SL
             _lp, _ln = SL.check(spec, waive_old_cv=getattr(a, "waive_old_cv", False),
-                                      waive_old_decisions=getattr(a, "waive_old_decisions", False))
+                                      waive_old_decisions=getattr(a, "waive_old_decisions", False),
+                                      allow_noforce_replay=getattr(a, "allow_noforce_replay", None))
             for _n in _ln:
                 print(f"⚠ {_n}", file=sys.stderr)
             if _lp:
@@ -806,7 +847,9 @@ def cmd_job(a) -> None:
     elif act == "machine":
         _cmd_machine(a, db)
     elif act == "cancel":
-        print(db(S.cancel, a.id, _actor()))
+        j = db(S.get, a.id)
+        by = _cancel_actor(a.why, running=bool(j and j.get("status") == "running"))
+        print(db(S.cancel, a.id, by))
     elif act == "bump":
         print("已改" if db(S.bump, a.id, a.priority, _actor()) else "✗ 只有排队中的能改优先级")
     elif act == "retry":
@@ -832,8 +875,10 @@ def cmd_job(a) -> None:
     elif act == "run-one-wait":
         sys.exit(_run_one_wait(a.id, a.minutes))
     elif act == "run-one" and a.detach:
+        _require_worker_name()
         sys.exit(_run_one_detach(a.id, a.token))
     elif act == "run-one":
+        _require_worker_name()
         from .runner import work
         n = work(once=True, only=a.id, token=a.token, say=lambda m: print(m, flush=True))
         if not n:

@@ -121,6 +121,41 @@ def ledger_retired_sets(db, ws: str, vols) -> dict[str, set[int]]:
     return out
 
 
+def ledger_cells(db, ws: str, vols) -> dict[str, dict[int, str]]:
+    """各册身份账现行的 u → 格号（页:列:格，不带册前缀）：每页取最后一行（不算别名行），同 ``Ledger.current``。
+    12-22 后汉书 01 撤回换包后账与 book-text 有 12 格键位错位：u 同、格号不同，票按哪边认格都可能错位（GM4/GM2）。读不到账的册不进结果。"""
+    import json as _json
+    out: dict[str, dict[int, str]] = {}
+    for vol in sorted({v for v in vols if v}):
+        last: dict[int, dict] = {}
+        rows = q(db, "SELECT raw FROM uid_ledger WHERE ws = ? AND src_path = ? ORDER BY src_line", [ws, f"feedback/uid/{vol}.jsonl"])
+        for r in rows:
+            try:
+                d = _json.loads(r["raw"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger" and not d.get("view") and int(d.get("page") or 0) > 0:
+                last[int(d["page"])] = d
+        cells: dict[int, str] = {}
+        for _, d in sorted(last.items()):
+            for k, u in (d.get("map") or {}).items():
+                cells.setdefault(int(u), k.split(":", 1)[1] if ":" in k else k)
+        out[vol] = cells
+    return out
+
+
+def ledger_cell_mismatch(v: dict, bt_a: str | None, cells: dict[int, str] | None) -> str | None:
+    """身份账里这个 u 现行的格号 ≠ book-text 里这个 u 的格号：不落（任何档），列进报告交人看。
+    账与文本两边对同一个 u 指的不是同一格（换包撤回、重切后账没跟上等），按 u 落字会落到错的位置或让票的所见对不上。
+    账里没这个 u（已退役）由 ``stale_sheet`` 管；读不到账不核。"""
+    if v.get("_from_event") or not cells or not bt_a or not isinstance(v.get("u"), int):
+        return None
+    la = cells.get(int(v["u"]))
+    if la is not None and la != bt_a:
+        return f"身份账里 u {v['u']} 在 {la}，book-text 里在 {bt_a}（账与文本格号不一致，不落，等对齐）"
+    return None
+
+
 def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | None:
     """票所见的单是不是旧包的（不是现行 main 包／book-text 现行切分）：是就返回理由，票不落、转人审。
     ① 票的 u 已在身份账退役（重切后格没了或并进别格）——任何档都拦；
@@ -193,7 +228,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith("w_")]                          # w_… 是决定 id：按 id 落单条
     bts = [b for b in batches if not b.startswith("w_")]
-    rows = q(db, "SELECT id, book, u, ts, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
+    rows = q(db, "SELECT id, book, u, ts, level, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
     for r in rows:
@@ -203,7 +238,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if by.startswith("anon:") and by[5:] not in OWNER_ANON:     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             continue
         key = str(r.get("k") or "")
-        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"],
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
                     "choice": "char", "_from_event": True, "_no_event": True,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
@@ -496,6 +531,49 @@ def center_human_cells(data: Path, vol: str) -> set[str]:
     return out
 
 
+def human_u_follow(data: Path, vol: str, char_doc: dict, same=None) -> dict:
+    """中心库定字人裁按 u 跟到 book-text 现格（u 不随切分变；``load_human`` 按格号读，改过切分的旧格读不到）。
+    每个 u 取最新一条人裁（level=human 的 confirm，或三位册段文件里被会员确认的网站票，值是单字）。
+    返回 {follow: {现格: 人裁字}（现文本字与人裁一致）, diff: [(现格, 人裁字, 现文本字)], lost: [(u, 裁时格号, 字)]（u 已不在现文本）,
+    no_u: [(裁时格号, 字)]（人裁没带 u，只能按格号读）}。"""
+    eq = same or (lambda p, q: p == q)
+    best: dict[int, tuple[str, str, str]] = {}
+    no_u: dict[str, tuple[str, str]] = {}
+    for name, ballots in ((vol, False), (vol.zfill(3), True)):
+        f = Path(data) / "feedback" / "decisions" / f"{name}.jsonl"
+        if not f.exists() or (ballots and name == vol):
+            continue
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            v = r.get("value")
+            ok = (r.get("confirmed") and r.get("level") == "reader") if ballots else r.get("level") == "human"
+            if r.get("kind") != "confirm" or not ok or not isinstance(v, str) or len(v) != 1:
+                continue
+            ck = f"{vol}:{str(r.get('cell_key') or '').split(':', 1)[-1]}"
+            rd = (r.get("extra") or {}).get("reading")
+            if v in "己已巳" and isinstance(rd, str) and len(rd) == 1 and rd in "己已巳":
+                v = rd       # 老事件「看着像 X、读作 Y」两栏：Y 才是人按上下文定的字（同 cv human_chars 口径）
+            u, ts = r.get("u"), str(r.get("ts") or "")
+            if isinstance(u, int) and u > 0:
+                if u not in best or ts >= best[u][0]:
+                    best[u] = (ts, v, ck)
+            elif r.get("cell_key"):
+                if ck not in no_u or ts >= no_u[ck][0]:
+                    no_u[ck] = (ts, v)
+    cur = {x.get("u"): (a, x.get("c")) for p_ in char_doc.get("pages", []) for col in p_.get("columns", []) for a, x in
+           ((c["a"], c) for c in col.get("cells", [])) if x.get("u") is not None}
+    follow, diff, lost = {}, [], []
+    for u, (_, ch, ck) in sorted(best.items()):
+        if u not in cur:
+            lost.append((u, ck, ch))
+            continue
+        a, t = cur[u]
+        (follow.__setitem__(a, ch) if eq(t, ch) else diff.append((a, ch, t)))
+    return {"follow": follow, "diff": diff, "lost": lost, "no_u": sorted((k, v[1]) for k, v in no_u.items())}
+
+
 def human_ledger_problem(vol: str, center: set[str], read: dict | None, floor: float = HUMAN_READ_FLOOR) -> str | None:
     """1.x 落字前核人裁账读全了没有；有问题返回原因（含册号与两边条数），没问题 None。
     读不到、中心库有人裁而读到 0、读到的比中心库的少过 ``floor``、读到的格中心库里没有的占多数，一律拦。"""
@@ -649,6 +727,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             except BaseException:  # noqa: BLE001
                 _norm[vol] = lambda a_, b_: a_ == b_
         return _norm[vol](p_, q_)
+    from .codepoint_canon import canon_release          # 12-22 GM3：AI 级事件票落字前按本书码位表落规范字（人裁/表外/暂不归一/拆判字组不动）
+    for v in votes:
+        if v.get("_from_event") and v.get("_level") == "ai" and v.get("char") and v.get("_vol"):
+            from .charnorm import load_norm_strict
+            v["char"] = canon_release(v["char"], load_norm_strict(data, v["_vol"]), level="ai") or v["char"]     # 读表失败抛错中止，不落旧码位
     cur = current_items(db, ws, {v["item"] for v in votes if not v.get("_from_event")})
     for v in votes:                              # 旧票没带 u：用它投的条目的 u（条目已按账补过 u；票与条目一一对应）
         it = cur.get(v.get("item")) if not v.get("_from_event") else None
@@ -705,6 +788,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
     idx = json.loads((wt / bt_dir(text_id) / "index.json").read_text(encoding="utf-8")) if (wt / bt_dir(text_id) / "index.json").exists() else {}
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
+    led_cells_all: dict[str, dict[int, str]] = {}
     ready: list[dict] = []
     tvs: dict[str, str] = {}
     one_x_vols: set[str] = set()
@@ -739,6 +823,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             one_x_vols.add(vol)
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
         ui = u_index(char)
+        if vol not in led_cells_all:
+            led_cells_all.update(ledger_cells(db, ws, {vol}))
         for v in vs:
             cell = ui.get(int(v["u"]))
             if cell is None:
@@ -753,6 +839,11 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
                 slow["票所见是旧包的单（重切后格变了）"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_stale))
+                continue
+            why_led = ledger_cell_mismatch(v, cell["a"], led_cells_all.get(vol))
+            if why_led:                           # 账与文本对这个 u 指的格号不同：不落，进报告（12-22 后汉书 01）
+                slow["身份账与 book-text 格号不一致"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))
                 continue
             ch = v.get("choice")
             if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动
@@ -837,8 +928,19 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
             os.environ["GUJI_WORKSPACE"] = str(ws_dir)
             hm = load_human(vol)
             center = center_human_cells(data, vol)
-            bad = human_ledger_problem(vol, center, hm)
-            print(f"[land-web] 1.x 册 {vol} 人裁账：中心库 {len(center)} 格，守卫读到 {None if hm is None else len(hm)} 格" + (f"；拦：{bad}" if bad else "；通过"), flush=True)
+            from .charnorm import codepoints_of, load_norm
+            try:
+                same_ = load_norm(None, codepoints_of(data, vol)).same
+            except Exception:  # noqa: BLE001
+                same_ = None
+            fu = human_u_follow(data, vol, json.loads((wt / bt_dir(text_id) / f"{stems[vol]}.char.json").read_text(encoding="utf-8")), same_)
+            eff = None if hm is None else {**hm, **{a: c for a, c in fu["follow"].items() if a not in hm}}     # 按格号读到的 ∪ 按 u 跟上的
+            miss_cells = [k for k, _ in fu["no_u"] if hm is not None and k.split(":", 1)[1] not in hm]
+            bad = human_ledger_problem(vol, center, eff)
+            print(f"[land-web] 1.x 册 {vol} 人裁账：中心库 {len(center)} 格；按格号读到 {None if hm is None else len(hm)}、按 u 跟到现格再加 "
+                  f"{0 if eff is None or hm is None else len(eff) - len(hm)}（字不同 {len(fu['diff'])}，己已巳等）；仍跟不上 {len(fu['lost']) + len(miss_cells)} 格"
+                  f"（u 已不在现文本 {len(fu['lost'])}：{[x[1] for x in fu['lost']][:20]}；无 u 且格号也读不到 {len(miss_cells)}：{miss_cells[:20]}）"
+                  + (f"；拦：{bad}" if bad else "；通过"), flush=True)
             if bad:
                 landed[vol] = {"status": "guard-stop", "why": bad, "commit": None, "n": len(edits)}
                 continue

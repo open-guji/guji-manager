@@ -1,3 +1,4 @@
+import pytest
 """换包落 book-text（格号变动按格级对照表）：对照表、逐块图判字、专名两端对上的伸长、守卫。"""
 import json
 
@@ -764,3 +765,166 @@ def test_lost_chars_exempt_from_real_uid_advance_ledger_line():
     rows = bt.cell_table_by_u(old_char, new_char)
     assert len(bt.lost_chars(rows, new_char, split=True)[0]) == 4              # 没豁免：同列 4 个假 a、页净少 4＝硬拦
     assert bt.lost_chars(rows, new_char, split=True, exempt_us=ex) == ([], [])
+
+
+def test_follow_u_punct_char_shifted_one_row():
+    nc = {"pages": [{"page": 1, "columns": [{"cells": [{"a": "1:7:2a", "c": "爾", "u": 5}, {"a": "1:7:3a", "c": "雅", "u": 6}]}]}]}
+    pj = {"punctuations": [{"mark": "《", "kind": "point", "pos": "before", "pre_char": "爾", "anchor": "1:7:3a", "u": 4}]}
+    assert bt.follow_u_punct(pj, nc) == [(0, "1:7:3a", "1:7:2a", "爾")] and pj["punctuations"][0]["anchor"] == "1:7:2a"
+
+
+def test_merge_canon_new_pack_chars_by_book_codepoints():
+    """换包落地统一用字（GM3/GM4 12-22）：新增格／new_admit 的新包原字按本书码位表归一；人裁、现行字、表外字不动。"""
+    from guji_manager.charnorm import CharNorm
+    norm = CharNorm({"戶": "戸", "侶": "侣", "陰": "隂"})
+    # 新增格（旧无）：新包 戶→戸
+    old_c, new_c = _char({1: "甲"}), _char({1: "甲戶"})
+    rows = bt.cell_table(old_c, _cord({1: "甲"}), new_c, _cord({1: "甲戶"}))
+    bt.merge_chars(old_c, new_c, rows, norm=norm)
+    assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "甲戸"
+    # new_admit（旧 □）＋表外字不动
+    old_c, new_c = _char({1: "□□"}), _char({1: "侶東"})
+    rows = bt.cell_table(old_c, _cord({1: "□□"}), new_c, _cord({1: "侶東"}))
+    rep = bt.merge_chars(old_c, new_c, rows, norm=norm)
+    assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "侣東"
+    assert rep["canon_new"]
+    # 人裁保护格：人裁 戶 不被改
+    old_c, new_c = _char({1: "戶"}), _char({1: "戶"})
+    rows = bt.cell_table(old_c, _cord({1: "戶"}), new_c, _cord({1: "戶"}))
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:1": "戶"}, norm=norm)
+    assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "戶"
+    # 旧 戸、新包 戶、无人裁：仍是 戸（归一同字，不改）
+    old_c, new_c = _char({1: "戸"}), _char({1: "戶"})
+    rows = bt.cell_table(old_c, _cord({1: "戸"}), new_c, _cord({1: "戶"}))
+    bt.merge_chars(old_c, new_c, rows, same=norm.same, norm=norm)
+    assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "戸"
+
+
+def test_canon_new_then_entity_text_follows():
+    """跨格专名「宜□」：新包给 戶、本书表 戶→戸，落字 戸；专名 text 经 refresh_entity_placeholders 跟成「宜戸」，不是「宜戶」（GM4 审核 12-22）。"""
+    from guji_manager.charnorm import CharNorm
+    norm = CharNorm({"戶": "戸"})
+    old_c, new_c = _char({1: "宜□"}), _char({1: "宜戶"})
+    rows = bt.cell_table(old_c, _cord({1: "宜□"}), new_c, _cord({1: "宜戶"}))
+    bt.merge_chars(old_c, new_c, rows, norm=norm)
+    ent = {"entities": [{"id": "e1", "text": "宜□", "anchor": {"start": "1:1:1", "end": "1:1:2"},
+                         "target": {"targets": [{"part": "宜"}, {"part": "□"}]}}]}
+    out = bt.refresh_entity_placeholders(ent, new_c)
+    assert out == [("e1", "宜□", "宜戸")]
+    assert ent["entities"][0]["text"] == "宜戸" and [t["part"] for t in ent["entities"][0]["target"]["targets"]] == ["宜", "戸"]
+
+
+def _qtw_norm():
+    from guji_manager.charnorm import CharNorm
+    return CharNorm({"候": "𠋫", "迥": "𮞉", "迴": "𮞉", "戶": "戸", "侶": "侣", "鎮": "鎭", "鄕": "鄉", "賔": "賓", "嵗": "歲", "陰": "隂", "疏": "䟽", "冑": "胄"})
+
+
+def _swap_cells(txt_new, protected=None, norm=None):
+    old_c, new_c = _char({1: "□" * len(txt_new)}), _char({1: txt_new})
+    rows = bt.cell_table(old_c, _cord({1: "□" * len(txt_new)}), new_c, _cord({1: txt_new}))
+    bt.merge_chars(old_c, new_c, rows, protected=protected, norm=_qtw_norm() if norm is None else norm)
+    return "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"])
+
+
+def test_swap_canon_real_cv_qtw():
+    """真 cv 配置（不打桩）：候 不变（暂不归一清单）；迥／迴→𮞉；戶→戸；侶→侣；人裁不动。"""
+    pytest.importorskip("open_guji_cv.groups.registry")
+    assert _swap_cells("候迥迴戶侶") == "候𮞉𮞉戸侣"
+    assert _swap_cells("迥戶", protected={"1:1:1": "迥", "1:1:2": "戶"}) == "迥戶"
+
+
+def test_swap_canon_yin_book_table_first():
+    """书码位表优先于拆判字组豁免的 7 对（GM3 12-22，tools/dianjiao/canon_hold/书码位优先于拆判豁免.tsv）：换包落地照码位表归一；人裁不动。"""
+    pytest.importorskip("open_guji_cv.groups.registry")
+    for a, b in "鎮鎭 鄕鄉 賔賓 嵗歲 陰隂 疏䟽 冑胄".split():
+        assert _swap_cells(a) == b, (a, b)
+        assert _swap_cells(a, protected={"1:1:1": a}) == a, a
+
+
+def test_swap_canon_without_cv_raises(monkeypatch):
+    """读不到 cv：merge_chars 抛 CanonUnavailable，不吞、不写字。"""
+    import builtins
+    from guji_manager.codepoint_canon import CanonUnavailable
+    real = builtins.__import__
+
+    def fake(name, globals=None, locals=None, fromlist=(), level=0):
+        if name.startswith("open_guji_cv") or (level == 1 and name == "_cv"):
+            raise ImportError("no cv")
+        return real(name, globals, locals, fromlist, level)
+    monkeypatch.setattr(builtins, "__import__", fake)
+    with pytest.raises(CanonUnavailable):
+        _swap_cells("戶")
+
+
+def test_swap_canon_book_without_mapping_untouched():
+    """史記等码位表没有这些映射的书：canon 不触发，字原样（含 嵗、陰）。"""
+    from guji_manager.charnorm import CharNorm
+    assert _swap_cells("嵗陰候戶", norm=CharNorm({"別": "別"})) == "嵗陰候戶"
+    assert _swap_cells("嵗陰", norm=CharNorm({})) == "嵗陰"
+
+
+def test_merge_ai_hold_keeps_landed_ai_char_against_older_pack():
+    """史記 42 u2874：AI 裁定「淨」已落，12-21 换包用比裁定更早的包（净）改回去。ai_hold 命中时现字保持；人裁仍最高；无裁定照旧采纳。"""
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    rows = bt.cell_table(old_c, _cord({1: "清淨"}), new_c, _cord({1: "清净"}))
+    rep = bt.merge_chars(old_c, new_c, rows, ai_hold={"1:1:2": "淨"})
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "淨" and rep["ai_hold"]
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    bt.merge_chars(old_c, new_c, rows)                                   # 没有裁定：机器改字照旧放行
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "净"}, ai_hold={"1:1:2": "淨"})   # 人裁（保护格）最高
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
+
+
+def test_load_ai_hold_latest_ai_and_skips_human_covered():
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            rows = {"ai": [{"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "ts": "1"},
+                           {"kind": "confirm", "unit": "cell", "u": 7, "value": "乙", "ts": "2"},
+                           {"kind": "confirm", "unit": "cell", "u": 8, "value": "丙", "ts": "1"}],
+                    "human": [{"kind": "confirm", "unit": "cell", "u": 8, "value": "丁", "ts": "3"}], "reader": []}[level]
+            return rows, 0, False
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "x", "u": 7}, {"a": "1:1:2", "c": "y", "u": 8}]}]}]}
+    assert bt.load_ai_hold("ws", "42", old_c, client=FakeDC()) == {"1:1:1": "乙"}
+    class Boom:
+        def rows_page(self, *a, **k): raise OSError("x")
+    assert bt.load_ai_hold("ws", "42", old_c, client=Boom()) is None
+
+
+def _mini_repo(tmp_path, monkeypatch):
+    import subprocess
+    repo = tmp_path / "bt"
+    vdir = repo / "Book" / "default"
+    vdir.mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "original_version.py").write_text(
+        "import json\ndef dump_json(p, d):\n    open(p, 'w', encoding='utf-8').write(json.dumps(d, ensure_ascii=False))\n", encoding="utf-8")
+    for t, x in (("char", _char({1: "清淨"})), ("cord", _cord({1: "清淨"})), ("punct", {"punctuations": []}), ("entity", {"entities": []})):
+        (vdir / f"001.{t}.json").write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+    g = ["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(g + ["add", "-A"], check=True)
+    subprocess.run(g + ["commit", "-qm", "x"], check=True)
+    (vdir / "001.char.json").write_text(json.dumps(_char({1: "清净"}), ensure_ascii=False), encoding="utf-8")
+    (vdir / "001.cord.json").write_text(json.dumps(_cord({1: "清净"}), ensure_ascii=False), encoding="utf-8")
+
+    class _RA:
+        def load_cells(self, p):
+            return p
+    from guji_manager.closeout import remap_lib
+    monkeypatch.setattr(remap_lib, "load_ra", lambda repo: _RA())
+    monkeypatch.setattr(remap_lib, "run", lambda ra, ch, nc, p, e, cells: {"punct": p, "entity": e, "report": [], "moved": 0, "left": 0})
+    return repo, vdir
+
+
+def test_swap_stops_when_ai_rulings_unreadable(tmp_path, monkeypatch):
+    """AI 级裁定读不到：该册不换（problems 拦下、文本不写）；写了理由才强行换并留痕。"""
+    repo, vdir = _mini_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "load_ai_hold", lambda *a, **k: None)
+    monkeypatch.delenv("GUJI_SWAP_NO_AI_HOLD_REASON", raising=False)
+    r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
+    assert not r["ok"] and any("AI 级定字裁定读不到" in p for p in r["problems"])
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "中心库维护，已核无 AI 裁定")
+    r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
+    assert r["ok"] and any("按理由强行换包" in n for n in r["notes"])
