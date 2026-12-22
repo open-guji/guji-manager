@@ -1,0 +1,1 @@
+- 待审条目带出卡时的页状态戳 `page_sha`（2026-12-22，CV4，应 Web／GM2／GM4）：`pending_cells` 多返 `stamps`＝{格号: 页状态戳}（`uid.source.page_cells_sha`，含备选列 `@alt…`），只在定字产物新鲜（`chars_fresh`）且产物里的 `alt_cols` 与现行页状态一致时给，取不到不给不报错；`reconcile(stamps=)` 把它写成条目**顶层**键 `page_sha`（同 `u`／`fp`，不进 doc，不影响键、去重、指纹），新条目带、已有条目只在挪格／图变／重开时换戳、单为补戳不重写；`land` 把 `res["stamps"]` 传下去；`export_sheet` 带出。

@@ -144,6 +144,38 @@ def patch_reader(book: str, products: Path | None = None, *, render: bool = True
     return read
 
 
+def page_stamps(products: Path, book: str, pages, store=None) -> dict[int, str]:
+    """{页号: 出卡这一刻的页状态戳}（`uid.source.page_cells_sha`：切分 sha［＋`@alt…`备选列状态］＋`+`字块 sha）。
+
+    戳要对得上**这份定字产物算的时候**的页状态，不能拿当下最新状态去补：产物不新鲜（定字步不是在现行字块上跑的，
+    `uid.source.chars_fresh`）、或产物里记的备选列（`alt_cols`）与现行页状态里的备选列不同 → 这页不给戳（取不到不报错，
+    网站投票就不带戳，u 那头走无戳的老路）。有备选切法列的页，戳里带 `@alt<列>`（同 `bindings.page_state`）。
+    2026-12-22，Web／GM2／GM4 要求（land-web 把票带回的戳转抄进事件锚，u 那头只认账里同戳的行）。"""
+    from .._cv import ProductStore, page_key
+    from ..uid import source as U
+    store = store or ProductStore(Path(products))
+    seed_dir = _final_dir(Path(products), book)
+    out: dict[int, str] = {}
+    for pg in sorted({int(x) for x in pages}):
+        try:
+            key = page_key(pg)
+            f = (seed_dir / f"{key}.json") if seed_dir is not None else None
+            if f is None or not f.exists() or not U.chars_fresh(store, book, key):
+                continue
+            made = {int(c) for c in (layer_strict(json.loads(f.read_text(encoding="utf-8"))).get("alt_cols") or [])}
+            sha = U.page_cells_sha(book, pg, store)
+            if not sha:
+                continue
+            head = sha.split("+", 1)[0]
+            now = {int(c) for c in head.split("@alt", 1)[1].split(",")} if "@alt" in head else set()
+            if made != now:
+                continue
+            out[pg] = sha
+        except Exception:  # noqa: BLE001 —— 戳是附加信息：取不到就不给，不挡出单
+            continue
+    return out
+
+
 def expand_stacks(cells: list[dict], store, book: str) -> list[dict]:
     """叠写格（cv 一个大格、圈内读出两字，`stacked.page_stacks`）：一条待审行拆成 `.1/.2` 各一行（同送审原因），
     与导出、身份账的叠格一致——站上待审单按叠格号对 u。没开圈内读字（产物无 `in_frame.ring`）→ 原样返回。"""
@@ -232,8 +264,14 @@ def pending_cells(products: Path, book: str, *, extra: Iterable[str] = (), image
             continue
         raw = Path(p).read_bytes()
         fps[c["cell"]] = hashlib.sha1(raw).hexdigest()
+    stamps: dict[str, str] = {}                    # {格号: 页状态戳}：不进格行（格行整个进条目 doc，进了会让已有卡 doc 变、全被重写）
+    by_pg = page_stamps(products, book, {int(m[1]) for c in cells if (m := _CELL.match(c["cell"]))})
+    for c in cells:
+        m = _CELL.match(c["cell"])
+        if m and int(m[1]) in by_pg:
+            stamps[c["cell"]] = by_pg[int(m[1])]
     return {"schema": SCHEMA, "book": book, "source_rev": ProductStore(products).source_rev(book),
-            "n_review": n_review, "head_drift": head_drift, "cells": cells, "fps": fps,
+            "n_review": n_review, "head_drift": head_drift, "cells": cells, "fps": fps, "stamps": stamps,
             "missing": sorted(missing, key=cell_sort_key), "no_image": no_image,
             "digest": digest_of(cells, fps)}
 
