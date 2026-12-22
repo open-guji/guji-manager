@@ -1000,12 +1000,13 @@ PAIR_SHARE = 0.3            # 同一（旧字→新字）占字变字 30% 以上
 
 
 def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new: dict[str, str] | None,
-                     published: bool, human_touched: int = 0) -> dict:
+                     published: bool, human_touched: int = 0, human_cells: list[str] | None = None) -> dict:
     """换包前后量化＋闸：返回 {stats, problems（要人看）, stops（停换线）, listing（字变清单行）}。
 
     只改字不删格也要量：已出 v0.1 的册，非人裁格换字（旧字、新字）逐个列清单；≥10 人看、≥50 停换；人裁格被改>0、
-    无耦合删单画字≥3、同一字对占 30% 以上、总改动≥600 同样拦。放行口：``GUJI_SWAP_CHANGE_WAIVE=<理由>``（人看线）、
-    ``GUJI_SWAP_MASS_WAIVE=<理由>``（停换线）。未出版的册只记量、不拦。"""
+    无耦合删单画字≥3、总改动≥600 同样拦；人裁格被改>0、同一字对占 30% 以上对所有册生效（不看出没出 v0.1）；未出 v0.1 的册字变字≥10 只列清单。
+    放行口：``GUJI_SWAP_CHANGE_WAIVE=<理由>``（人看线）、``GUJI_SWAP_MASS_WAIVE=<理由>``（停换线）、``GUJI_SWAP_HUMAN_WAIVE=<格号,格号=理由>``
+    （人裁格被改，必须点名每一格，不被前两个放行口带过）。"""
     och = {a: x.get("c") for a, x in _chars(old_char)}
     nch = {a: x.get("c") for a, x in _chars(new_char)}
     prot = set(prot_new or ())
@@ -1034,7 +1035,14 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
     total = len(changed) + blank_to_char + n_del + n_add
     stats = {"changed": len(changed), "blank_to_char": blank_to_char, "deleted": n_del, "added": n_add, "total": total,
              "human_touched": human_touched, "single_stroke_deleted": len(single_del), "published": published}
-    problems, stops = [], []
+    problems, stops, notes, human = [], [], [], []
+    # 人裁／手改格被改、同一字对占比（码位归一漏）：所有书都拦（只要 book-text 里有正文），不看有没有出 v0.1
+    if human_touched > 0:
+        human.append(f"人裁／手改格被改 {human_touched} 格（>0 即拦）：" + "；".join((human_cells or [])[:8]))
+    if len(changed) >= 10:
+        (op, np_), c = pairs.most_common(1)[0]
+        if c / len(changed) >= PAIR_SHARE:
+            problems.append(f"同一字对「{op}→{np_}」占字变字 {c}/{len(changed)}（≥{int(PAIR_SHARE * 100)}%）：码位归一漏了？")
     if published:
         if len(changed) >= CHANGE_STOP_MIN:
             stops.append(f"字变字 {len(changed)} 格≥{CHANGE_STOP_MIN}：直接停换")
@@ -1043,15 +1051,12 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
                             + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
         if total >= TOTAL_STOP_MIN:
             stops.append(f"单提交总改动 {total} 格≥{TOTAL_STOP_MIN}：直接停换")
-        if human_touched > 0:
-            problems.append(f"人裁／手改格被改 {human_touched} 格（>0 即拦）")
         if len(single_del) >= SINGLE_DEL_MIN:
             problems.append(f"删单画字 {len(single_del)} 格≥{SINGLE_DEL_MIN}（单画字被削的典型）：" + "；".join(single_del[:6]))
-        if len(changed) >= 10:
-            (op, np_), c = pairs.most_common(1)[0]
-            if c / len(changed) >= PAIR_SHARE:
-                problems.append(f"同一字对「{op}→{np_}」占字变字 {c}/{len(changed)}（≥{int(PAIR_SHARE * 100)}%）：码位归一漏了？")
-    return {"stats": stats, "problems": problems, "stops": stops, "listing": listing}
+    elif len(changed) >= CHANGE_REVIEW_MIN:
+        notes.append(f"字变字 {len(changed)} 格≥{CHANGE_REVIEW_MIN}（未出 v0.1 的册不拦，清单见 swap_char_changes.tsv，请人看）："
+                     + "；".join(f"{a}「{o}→{n}」" for a, o, n in changed[:6]))
+    return {"stats": stats, "problems": problems, "stops": stops, "human": human, "notes": notes, "listing": listing}
 
 
 def write_swap_record(ws: Path | None, text_id: str, book: str, commit: str, gate: dict | None) -> str | None:
@@ -1519,10 +1524,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         problems.append(f"人裁账不平 {len(ledger_probs)} 格：" + "；".join(ledger_probs[:8]))
     gate = None
     if merge:
-        gate = swap_change_gate(rows, old["char"], new_char, prot_new, _published(vdir, chapter), human_touched=len(ledger_probs))
+        _hc = [re.match(r"^[0-9:ab]+", x)[0] for x in ledger_probs if re.match(r"^[0-9:ab]+", x)]
+        gate = swap_change_gate(rows, old["char"], new_char, prot_new, _published(vdir, chapter), human_touched=len(ledger_probs), human_cells=_hc)
         (out_dir / "swap_char_changes.tsv").write_text(
             "旧格\t新格\t旧字\t新字\n" + "".join("\t".join(x) + "\n" for x in gate["listing"]), encoding="utf-8")
         _cw, _mw = os.environ.get("GUJI_SWAP_CHANGE_WAIVE", "").strip(), os.environ.get("GUJI_SWAP_MASS_WAIVE", "").strip()
+        _hw = os.environ.get("GUJI_SWAP_HUMAN_WAIVE", "").strip()
+        notes.extend(f"换包量闸：{t}" for t in gate["notes"])
         for t in gate["problems"]:
             if _cw:
                 notes.append(f"换包量闸（按理由放行：{_cw}）：{t}")
@@ -1533,6 +1541,12 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 notes.append(f"换包量闸停换线（按理由放行：{_mw}）：{t}")
             else:
                 problems.append(f"换包量闸停换线：{t}；旧文本不动，要强换设 GUJI_SWAP_MASS_WAIVE=<理由>")
+        if gate["human"]:
+            _named = {c.strip() for c in _hw.split("=", 1)[0].split(",")} if "=" in _hw else set()
+            if _hw and "=" in _hw and set(_hc) <= _named and _hw.split("=", 1)[1].strip():
+                notes.append(f"换包量闸（人裁格被改，按点名放行：{_hw}）：{gate['human'][0]}")
+            else:
+                problems.append(f"换包量闸：{gate['human'][0]}；旧文本不动；要放行须设 GUJI_SWAP_HUMAN_WAIVE=<格号,格号=理由>，点名每一格")
     review = [r for r in res["report"] if r[0] == "entity-复核"]
     grown = _grow_spans(res["entity"], new_char, rows, res["report"])
     moved_breaks = _breaks_follow_headings(res["punct"], new_char, rows)

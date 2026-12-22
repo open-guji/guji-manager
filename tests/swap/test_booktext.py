@@ -1056,7 +1056,7 @@ def test_swap_change_gate_review_stop_pair_and_single_stroke():
     page9 = [{"old": f"9:1:{i}", "new": None, "kind": "删", "oc": "一", "nc": None} for i in (1, 2, 3)]
     assert not bt.swap_change_gate(page9, old, new, None, True)["problems"]
     # 人裁格被改>0 即拦
-    assert any("人裁" in t for t in bt.swap_change_gate([], old, new, None, True, human_touched=1)["problems"])
+    assert any("人裁" in t for t in bt.swap_change_gate([], old, new, None, True, human_touched=1)["human"])
 
 
 def test_write_swap_record(tmp_path):
@@ -1065,3 +1065,13 @@ def test_write_swap_record(tmp_path):
     rec = json.loads(open(f, encoding="utf-8").read().splitlines()[-1])
     assert rec["schema"] == "booktext.swap_diff/1" and rec["commit"] == "abc123" and rec["changed"] == 1 and rec["published"] is True
     assert bt.write_swap_record(None, "t", "01", "x", {}) is None
+
+
+def test_swap_change_gate_human_and_pair_apply_to_unpublished_and_review_list():
+    old = _gate_chars("愼" * 4 + "".join(chr(0x4e00 + i) for i in range(8)))
+    new = _gate_chars("慎" * 4 + "".join(chr(0x5e00 + i) for i in range(8)))
+    rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in range(1, 13)]
+    g = bt.swap_change_gate(rows, old, new, None, False, human_touched=2, human_cells=["1:1:3", "1:1:4"])
+    assert g["human"] and "1:1:3" in g["human"][0]                      # 人裁格被改：未出版册也拦（单独放行口）
+    assert any("码位归一" in t for t in g["problems"])                  # 码位归一报警：未出版册也报
+    assert g["notes"] and not g["stops"]                                # 未出版册字变字≥10：只列清单
