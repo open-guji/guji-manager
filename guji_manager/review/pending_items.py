@@ -489,9 +489,12 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                     if r.get("event"):
                         d2.setdefault("prior", {"id": r["event"]})
                     upd["doc"] = d2
-        if upd and stamps and stamps.get(c.get("cell") or "") and any(o in ops for o in ("move", "fp", "reopen")) \
-                and (r["state"] != "resolved" or "reopen" in ops) and r.get("page_sha") != stamps[c.get("cell") or ""]:
-            upd["page_sha"] = stamps[c.get("cell") or ""]       # 卡本身变了（挪格／图变／重开）：戳换成这次出卡的；单为补戳不写
+        if upd and (r["state"] != "resolved" or "reopen" in ops):
+            new_sha = (stamps or {}).get(c.get("cell") or "") or None
+            card_moved = any(o in ops for o in ("move", "fp", "reopen"))      # 卡重新摆出来了（挪格／图变／重开）：有戳没戳都按这次的
+            if card_moved or (r.get("page_sha") and "doc" in ops):             # 只改字段：原来没戳的不补（旧卡不补戳），有戳的换新或清掉
+                if new_sha != r.get("page_sha") and (new_sha or r.get("page_sha")):
+                    upd["page_sha"] = new_sha                                   # 给不出新戳＝清掉旧戳（旧戳配新卡，票会按旧页状态找 u）
         if not upd:
             out["不变"] += 1
             continue
