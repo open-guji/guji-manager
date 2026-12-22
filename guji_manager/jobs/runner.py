@@ -11,6 +11,7 @@ from __future__ import annotations
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -40,6 +41,10 @@ HEARTBEAT_S = 60
 REAP_EVERY = int(os.environ.get("GUJI_JOBS_REAP_EVERY", "5"))
 IDLE_BOARD_S = 300           # 空闲执行方刷新看板的节流（秒）
 #: rerun_prep.sh 里失败多半是网络／库的段（失败了换个会话重试）；其余段（钉子账、建字形库、语料校验…）是配置问题
+#: 准备 db-pull 段遇 D1 过载的重试次数／基础等待秒（第 n 次等 n×基础×抖动）；GUJI_PREP_OVERLOAD_RETRIES=0 关
+PREP_OVERLOAD_RETRIES = int(os.environ.get("GUJI_PREP_OVERLOAD_RETRIES") or 3)
+PREP_OVERLOAD_WAIT_S = float(os.environ.get("GUJI_PREP_OVERLOAD_WAIT_S") or 30)
+_D1_OVERLOAD = re.compile(r"overloaded|too many resources|\b503\b|\b429\b|d1_overloaded", re.I)
 _PREP_ENV_PARTS = {"cv", "克隆工作区", "db-pull", "取原图", "模板索引", "基线包"}
 #: 准备脚本输出里这些错是配置问题（不是网络／库），换会话重试也一样
 _CONFIG_ERR = re.compile(r"\bBookConfigError\b|/books/[^/'\s]+\.yaml'?: No such file")
@@ -379,6 +384,26 @@ class Job:
         except Exception:               # noqa: BLE001
             return None
 
+    def _prep_sh(self, argv: list[str]) -> str:
+        """跑准备脚本。db-pull 段遇中心库 D1 过载（503／overloaded／429）时本机退避重试，不立刻退回排队：
+        退回排队等于换一台机器整个准备重来、还给库再加一轮压力（12-22 #30342 一晚三次）。db pull 按本机副本增量拉，
+        重跑接着已落下的继续，不是整库重来。每次重试写 warn 事件（好统计过载次数）。"""
+        for i in range(PREP_OVERLOAD_RETRIES + 1):
+            try:
+                return self.sh(argv, outcome="failed")
+            except StageError as e:
+                try:
+                    log = (self.dir / "run.log").read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    log = ""
+                heads = re.findall(r"^== (\S+)", log, re.M)
+                if i >= PREP_OVERLOAD_RETRIES or (heads[-1:] != ["db-pull"]) or not _D1_OVERLOAD.search(f"{e}\n{log[-1500:]}"):
+                    raise
+                wait = PREP_OVERLOAD_WAIT_S * (i + 1) * random.uniform(0.7, 1.4)       # 抖动：别让一批机器同一秒重试
+                self.ev(f"准备 db-pull 遇中心库过载，{wait:.0f} 秒后重试（第 {i + 1}/{PREP_OVERLOAD_RETRIES} 次）", level="warn")
+                time.sleep(wait)
+        raise AssertionError("unreachable")          # pragma: no cover
+
     def prep(self) -> None:
         sp = self.spec
         # 复用签名带上中心库 rev：同一 cv 换了新字形库（指纹变）后，旧工作区不能再拿来出包（QTW r6 册07 事件）
@@ -421,7 +446,7 @@ class Job:
         if not self.dry:                # 先记「改过了」：准备半路失败，下一张单也要先还原
             mark.write_text(json.dumps({"sig": None, "ws": None}), encoding="utf-8")
         try:
-            out = self.sh(argv, outcome="failed")
+            out = self._prep_sh(argv)
         except StageError as e:
             # 准备脚本每段先打「== 段名」：拉库、取图这类是环境问题（换会话重试），钉子账、建库、语料校验是配置问题（不重试）
             log = (self.dir / "run.log").read_text(encoding="utf-8", errors="replace")

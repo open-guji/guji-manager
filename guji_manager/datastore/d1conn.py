@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sqlite3
+import random
 import time
 
 from . import d1sql
@@ -159,7 +160,7 @@ RETRY_TRIES = 6          # 读、带守卫的写：最多 6 次
 
 def _backoff(i: int) -> float:
     """第 i 次失败后等多久：3、6、12、24、48 秒（D1 过载／限速时给足间隔）。"""
-    return min(60.0, 3.0 * 2 ** i)
+    return min(60.0, 3.0 * 2 ** i) * random.uniform(0.7, 1.4)     # 抖动：一批执行机同时被过载拒绝时别同一秒重试
 
 
 _SRC_CTX: list[str] = []

@@ -346,3 +346,30 @@ def test_old_cv_with_central_human_decisions_refused():
     assert not L.check(spec, cv_tag="v0.10.57", n_human=0, stage="none")[0]
     assert not L.check(spec, cv_tag="v0.10.57", n_human=168, stage="none", waive_old_decisions=True)[0]
     assert not L.check({**spec, "kind": "roundcheck"}, cv_tag="v0.10.57", n_human=168, stage="none")[0]
+
+
+def test_prep_retries_db_pull_on_d1_overload(monkeypatch, tmp_path):
+    """准备 db-pull 段遇 D1 过载：本机退避重试（写 warn 事件），好了就接着跑；别的段失败或次数用完照常抛。"""
+    from guji_manager.jobs import runner as R
+    monkeypatch.setattr(R, "PREP_OVERLOAD_WAIT_S", 0)
+    monkeypatch.setattr(R.time, "sleep", lambda s: None)
+    (tmp_path / "run.log").write_text("== cv\n== db-pull\nD1 DB is overloaded. Too many resources\n")
+
+    class J:
+        dir = tmp_path
+        evs = []
+        calls = 0
+        def ev(self, m, **k): self.evs.append(m)
+        def sh(self, argv, outcome=None):
+            J.calls += 1
+            if J.calls < 3:
+                raise R.StageError("failed", "rc 1")
+            return "WS=/x"
+    j = J()
+    assert R.Job._prep_sh(j, ["x"]) == "WS=/x" and J.calls == 3 and len(j.evs) == 2
+    # 别的段失败不重试
+    (tmp_path / "run.log").write_text("== 取原图\n503\n")
+    J.calls = -99
+    import pytest
+    with pytest.raises(R.StageError):
+        R.Job._prep_sh(j, ["x"])
