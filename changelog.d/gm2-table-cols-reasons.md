@@ -1,1 +1,2 @@
 - review/reasons：表格列（cv core/table_cols.is_table_col，旧 cv 回退 col≥100000）按无参照页（ref_by_design）判；border_cards 同口径（GM2，CV4 12-22）。正文格不变。
+- land：表格格（col≥100000）整类挂起，不出待审、不进网站队列，挂起格数单列（result.table_held）；正文格不变（GM2，CV4/CV0 12-22）。

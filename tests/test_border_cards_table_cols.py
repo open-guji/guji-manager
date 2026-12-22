@@ -18,3 +18,13 @@ def test_body_windows_body_page_unchanged(monkeypatch):
 def test_is_table_col_fallback_and_reasons_by_design():
     from guji_manager.table_cols import is_table_col
     assert is_table_col(100000) and is_table_col(120305) and not is_table_col(21) and not is_table_col(99999)
+
+
+def test_drop_table_cells_body_unchanged():
+    from guji_manager.table_cols import drop_table_cells, cell_col
+    cells = [{"cell": "b:3:5:7"}, {"cell": "3:100101:2"}, {"cell": "b:3:120305:4a"}, {"cell": "b:3:21:1b"}]
+    kept, held = drop_table_cells(cells)
+    assert [c["cell"] for c in kept] == ["b:3:5:7", "b:3:21:1b"] and held == ["3:100101:2", "b:3:120305:4a"]
+    assert cell_col("x") is None and cell_col("b:3:5:7") == 5
+    body = [{"cell": f"b:1:{i}:1"} for i in range(1, 22)]
+    assert drop_table_cells(body) == (body, [])
