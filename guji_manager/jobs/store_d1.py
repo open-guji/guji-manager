@@ -122,26 +122,44 @@ def merge_pages(conn, job_id: int, old_hash: str, spec: dict, new_hash: str, by:
 
 
 def list_jobs(conn, *, status=None, book=None, limit=30, mine=None, book_id=None) -> list[dict]:
-    q = ["SELECT j.*, (SELECT a.worker FROM attempt a WHERE a.job_id = j.id ORDER BY a.n DESC LIMIT 1) AS worker"
-         " FROM job j WHERE 1"]
-    a: list = []
+    """列任务：在跑的在前、排队的（按优先级、号）次之、其余按号倒序，至多 limit 条。
+
+    12-22 任务库 D1 CPU 超限（CV0：这条每次读约 5.9 万行、3–6 秒）：原写法 ORDER BY 里用 (status='running') 等表达式，
+    要把全表（含每行的大 spec）读出来排序，j.* 和相关子查询也跟着对全表算。改成：先按三段各取至多 limit 个号（只碰
+    status／priority 索引或主键倒序，不读 spec），合并取前 limit 个，再按号取整行。顺序与原来一致。"""
+    flt, a = [], []
     if status:
-        q.append("AND j.status IN (SELECT value FROM json_each(?))")
+        flt.append("AND j.status IN (SELECT value FROM json_each(?))")
         a.append(json.dumps(list(status)))
     if book:
-        q.append("AND j.book = ?")
+        flt.append("AND j.book = ?")
         a.append(book)
     if book_id:
-        q.append("AND j.book_id = ?")
+        flt.append("AND j.book_id = ?")
         a.append(book_id)
     if mine:
-        q.append("AND j.submitted_by = ?")
+        flt.append("AND j.submitted_by = ?")
         a.append(mine)
-    q.append("ORDER BY (j.status = 'running') DESC, (j.status = 'queued') DESC,"
-             " CASE WHEN j.status = 'queued' THEN j.priority END, CASE WHEN j.status = 'queued' THEN j.id END,"
-             " j.id DESC LIMIT ?")
-    a.append(limit)
-    return conn.q(" ".join(q), a)
+    f = " ".join(flt)
+    seg = lambda cond, g, k, ordr: (   # noqa: E731
+        f"SELECT * FROM (SELECT j.id AS id, {g} AS g, {k} AS k FROM job j WHERE {cond} {f} ORDER BY {ordr} LIMIT ?)")
+    ids_sql = (" UNION ALL ".join([
+        seg("j.status = 'running'", 0, "-j.id", "j.id DESC"),
+        seg("j.status = 'queued'", 1, "j.priority * 1000000000 + j.id", "j.priority, j.id"),
+        seg("j.status NOT IN ('running', 'queued')", 2, "-j.id", "j.id DESC"),
+    ]) + " ORDER BY g, k LIMIT ?")
+    # 参数顺序：三段各一份过滤参数加自己的 limit，最后总 limit
+    args = []
+    for _ in range(3):
+        args += a + [limit]
+    args.append(limit)
+    ids = [r["id"] for r in conn.q(ids_sql, args)]
+    if not ids:
+        return []
+    rows = conn.q("SELECT j.*, (SELECT a.worker FROM attempt a WHERE a.job_id = j.id ORDER BY a.n DESC LIMIT 1) AS worker"
+                  " FROM job j WHERE j.id IN (SELECT value FROM json_each(?))", [json.dumps(ids)])
+    by = {r["id"]: r for r in rows}
+    return [by[i] for i in ids if i in by]
 
 
 def get(conn, job_id: int) -> dict | None:
