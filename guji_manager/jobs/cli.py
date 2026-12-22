@@ -35,6 +35,20 @@ _ICON = {"queued": "…", "running": "▶", "succeeded": "✓", "failed": "✗",
 _DEFAULT_WHO = {"vm", "localhost", "localhost.localdomain", "ubuntu", "root"}
 
 
+def _require_worker_name() -> None:
+    """run-one（含 --detach）领单前要有明确的执行方名：GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名就退出码 4。
+    12-22：cc-B-9 起 run-one 没带名字，任务库里 worker 记成「vm」，派单器忙闲判断和同机检查对不上。
+    只管 run-one；自领的 `work`／守护起法不受影响。真要用默认名：GUJI_ALLOW_DEFAULT_WHO=1。"""
+    import socket
+    if os.environ.get("GUJI_ALLOW_DEFAULT_WHO") == "1":
+        return
+    w = os.environ.get("GUJI_JOBS_WHO", "").strip()
+    if not w or w.lower() in _DEFAULT_WHO or w == socket.gethostname():
+        print("✗ run-one 没有明确的执行方名（GUJI_JOBS_WHO 没设，或只是 vm／主机名），不领单。"
+              "先 export GUJI_JOBS_WHO=<本机名，如 cc-B-9> 再起（派单命令里要带 GUJI_JOBS_WHO 和 GUJI_SESSION_ID）", file=sys.stderr, flush=True)
+        sys.exit(4)
+
+
 def _cancel_actor(why: str, *, running: bool) -> str:
     """取消／停下一张单的署名。没明确名字（GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名这类默认值）就拒绝；
     撤在跑的单还要理由。名字和理由一起记进单子的 cancel 事件（12-22：#30283、#30381 在跑时被「vm」取消，查不出是谁）。"""
@@ -857,8 +871,10 @@ def cmd_job(a) -> None:
     elif act == "run-one-wait":
         sys.exit(_run_one_wait(a.id, a.minutes))
     elif act == "run-one" and a.detach:
+        _require_worker_name()
         sys.exit(_run_one_detach(a.id, a.token))
     elif act == "run-one":
+        _require_worker_name()
         from .runner import work
         n = work(once=True, only=a.id, token=a.token, say=lambda m: print(m, flush=True))
         if not n:

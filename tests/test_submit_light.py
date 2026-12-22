@@ -122,6 +122,7 @@ def test_run_one_exit_code_and_token(monkeypatch):
     """派单 jobs run-one：只认领指定单；领不到退出码 3；token 原样交给 work。"""
     import argparse
     from guji_manager.jobs import cli, runner
+    monkeypatch.setenv("GUJI_JOBS_WHO", "cc-T-1")
     seen = {}
 
     def fake(**kw):
@@ -136,6 +137,36 @@ def test_run_one_exit_code_and_token(monkeypatch):
     assert e.value.code == 3 and seen["only"] == 123 and seen["once"] and seen["token"] == "ab12cd34"
     monkeypatch.setattr(runner, "work", lambda **kw: 1)
     cli.cmd_job(a)                                   # 领到并跑完：正常返回
+
+
+def test_run_one_requires_worker_name(monkeypatch, capsys):
+    """12-22 cc-B-9 起 run-one 没带名字，worker 记成「vm」：没明确执行方名就在领单前退出码 4，不碰任务库；
+    detach 也一样；GUJI_ALLOW_DEFAULT_WHO=1 可放行；自领的 work 不受影响。"""
+    import argparse
+    from guji_manager.jobs import cli, runner
+    called = []
+    monkeypatch.setattr(runner, "work", lambda **kw: called.append(kw) or 1)
+    monkeypatch.setattr(cli, "_run_one_detach", lambda jid, token: called.append("detach") or 0)
+    monkeypatch.delenv("GUJI_ALLOW_DEFAULT_WHO", raising=False)
+    p = argparse.ArgumentParser()
+    cli.fill(p)
+    for who in (None, "vm", "localhost", "  "):
+        if who is None:
+            monkeypatch.delenv("GUJI_JOBS_WHO", raising=False)
+        else:
+            monkeypatch.setenv("GUJI_JOBS_WHO", who)
+        for argv in (["run-one", "5"], ["run-one", "5", "--detach"]):
+            with pytest.raises(SystemExit) as e:
+                cli.cmd_job(p.parse_args(argv))
+            assert e.value.code == 4
+    assert called == [] and "GUJI_JOBS_WHO" in capsys.readouterr().err
+    monkeypatch.setenv("GUJI_JOBS_WHO", "cc-B-9")
+    cli.cmd_job(p.parse_args(["run-one", "5"]))
+    assert called and called[0]["only"] == 5
+    monkeypatch.setenv("GUJI_JOBS_WHO", "vm")
+    monkeypatch.setenv("GUJI_ALLOW_DEFAULT_WHO", "1")
+    cli.cmd_job(p.parse_args(["run-one", "6"]))
+    assert called[-1]["only"] == 6
 
 
 def test_cloud_session_id(monkeypatch):

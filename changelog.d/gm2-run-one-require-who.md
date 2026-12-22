@@ -1,0 +1,1 @@
+- **run-one 要有明确的执行方名（GM2，已写好、等 Ops 在派单命令里带 GUJI_JOBS_WHO 后随下一版发）**：`guji job run-one`（含 `--detach`）在 GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名时，领单前报错退出（退出码 4），不碰任务库；12-22 cc-B-9 因此在任务库里记成「vm」。自领的 `work` 起法不受影响；确要放行设 `GUJI_ALLOW_DEFAULT_WHO=1`。
