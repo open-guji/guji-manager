@@ -63,6 +63,31 @@ def human_on_changed(events: list[dict], book: str, changed: dict[int, dict]) ->
     return out
 
 
+def others_on_changed(events: list[dict], book: str, changed: dict[int, dict]) -> dict[str, int]:
+    """换图页上非人裁事件（AI 钉等）按 level 的条数；只单列、不计入出账（它们按 u 或格键绑，错格风险同人裁）。"""
+    out: dict[str, int] = {}
+    for e in events:
+        tg = e.get("target") or {}
+        key = str(tg.get("key") or "").removeprefix("v2:")
+        lv = (e.get("payload") or {}).get("level")
+        if str(tg.get("book") or key.split(":")[0]) == str(book) and lv != "human" and _page_of(e) in changed:
+            out[str(lv)] = out.get(str(lv), 0) + 1
+    return out
+
+
+def pins_on_changed(items: list[dict], changed: dict[int, dict]) -> int:
+    """整列手钉（manual-cells items.jsonl 的行）落在换图页上的条数；按列号绑，换图后列号变了会拒切（汉书 23 p6）。"""
+    n = 0
+    for it in items:
+        an = it.get("anchor") or {}
+        pg = an.get("page", it.get("page"))
+        try:
+            n += int(pg) in changed
+        except (TypeError, ValueError):
+            continue
+    return n
+
+
 def read_report(report_dir: Path) -> tuple[set[str], dict[str, str]]:
     """`guji cellvotes migrate --out` 的输出 → (迁出的旧事件 id 集, {没迁的旧格键: 理由})。"""
     d = Path(report_dir)

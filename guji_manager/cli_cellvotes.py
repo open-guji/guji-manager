@@ -803,6 +803,12 @@ def cmd_ledger(args) -> None:
     moved, pend = L.read_report(Path(args.report)) if args.report else (None, None)
     led = L.account(hits, moved, pend)
     msg = L.message(args.book, changed, led, bool(args.report))
+    oth = L.others_on_changed(events, args.book, changed)
+    if oth:
+        msg += "；另有非人裁事件（不计入出账）：" + "、".join(f"{k} {n}" for k, n in sorted(oth.items()))
+    if args.pins:
+        pins = [json.loads(x) for x in Path(args.pins).read_text(encoding="utf-8").splitlines() if x.strip()]
+        msg += f"；整列手钉落在换图页上 {L.pins_on_changed(pins, changed)} 条（按列号绑，换图后要整体改号）"
     if args.out:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
@@ -903,6 +909,7 @@ def add_parser(sub) -> None:
     p.add_argument("--new-rev", default=None, help="migrate：迁出的票改写成这个待审单 rev（缺省不改）")
     p.add_argument("--book-id", default=None, help="rebase：网站书 id（页表在 R2 的 <书>/<册>/r<rev>.json），如 96mid1ogzk")
     p.add_argument("--old-rev", default=None, help="ledger：旧页表 rev（新的用 --source-rev）")
+    p.add_argument("--pins", default=None, help="ledger：manual-cells 的 items.jsonl，单列落在换图页上的整列手钉条数")
     p.add_argument("--report", default=None, help="ledger：migrate --out 的输出目录（读 id_map.tsv、pending.tsv）；不给＝还没迁，有人裁就停")
     p.add_argument("--no-consume", action="store_true", help="write：只写不消费")
     p.add_argument("--no-cache-check", action="store_true",
