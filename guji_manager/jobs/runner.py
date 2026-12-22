@@ -901,6 +901,45 @@ class Job:
         except Exception as e:  # noqa: BLE001 —— 清缓存失败不碍跑
             self.ev(f"缓存上限检查出错（忽略）：{e}", level="warn")
 
+    def _clean_after_job(self, outcome: str) -> None:
+        """单子结束就清大头（用户 12-22：跑完一张单应把大部分内容删掉，机器有问题靠重建不靠手修）。结果已落库，下面都是可重建的：
+        本单冷启动缓存目录、该册 cache／products／data_full、bench 的中间目录、图缓存修剪到留量。每一项出错只记不拦。
+        不动：工作区仓、册 yaml、feedback、output、``~/.guji-data`` 里的中心库副本（热启动用；盘紧时领单前另清）。
+        原先只在「成功且存包」时清册产物、冷缓存要等下一轮领单才清、失败单什么都不清。GUJI_JOBS_KEEP_ARTIFACTS=1 不清（调试）。"""
+        if os.environ.get("GUJI_JOBS_KEEP_ARTIFACTS") == "1":
+            return
+        sp = self.spec
+        steps = []
+        def cold():
+            from . import cold_dirs
+            d = (sp.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR")
+            return cold_dirs.drop_own(d, self.id, _say_clean)
+        steps.append(cold)
+        if self.ws and sp.get("book"):
+            def book():
+                freed = _clean_book_artifacts(self.ws, sp["book"])
+                if freed:
+                    _say_clean(f"单 #{self.id} 结束（{outcome}），清本机 {sp['book']} 的缓存、产物副本和原图，释放 {freed / 2**20:.0f} MB")
+                return freed
+            steps.append(book)
+        if sp.get("kind") == "bench" and (sp.get("bench") or {}).get("book"):
+            def bench():
+                b = sp["bench"]
+                root = _bench_cache_root() / "work" / str(b.get("id")) / str(b["book"])
+                if root.is_dir() and not root.is_symlink():
+                    sz = _du(root)
+                    shutil.rmtree(root, ignore_errors=True)
+                    _say_clean(f"单 #{self.id} 结束，清 bench 中间目录 {root}（{sz / 2**20:.0f} MB）")
+                    return sz
+                return 0
+            steps.append(bench)
+        steps.append(_clean_blob_cache)
+        for fn in steps:
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 —— 清理出错不碍单子结局
+                _say_clean(f"单 #{self.id} 结束清理出错（忽略）：{e}")
+
     def _log_cache_dir(self) -> None:
         """开跑记一行持久缓存目录现状（有无、几项、多大），读回「GUJI_CACHE_DIR 是否持久」不必上机器 ls（T2，12-09）。"""
         d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(_DOTCACHE / "guji-jobs-cache")
@@ -1514,14 +1553,7 @@ class Job:
         self.db(S.finish, self.id, self.aid, outcome, error=err and redact(err)[:4000], exit_code=code,
                  log_tail=tail)
         _retire_dir(self.dir, outcome, self.id, self.att["n"])     # 结果（含日志尾巴）已落库、产物已推完
-        if outcome == "succeeded" and getattr(self, "pushed", False) and self.ws and sp.get("book"):
-            freed = _clean_book_artifacts(self.ws, sp["book"])      # 包已进中心库，本机该册缓存和产物副本可重建
-            if freed:
-                _say_clean(f"单 #{self.id} 已存包，清本机 {sp['book']} 的缓存、产物副本和原图，释放 {freed / 2**20:.0f} MB")
-        if getattr(self, "pushed", False):                          # 只在 pack push 成功后才清（失败、没推到的不清）
-            freed = _clean_blob_cache()
-            if freed:
-                _say_clean(f"单 #{self.id} 已存包，修剪本机图缓存 guji-data，释放 {freed / 2**20:.0f} MB（留最近用到的 {BLOB_CACHE_KEEP_GB:g} GB）")
+        self._clean_after_job(outcome)
         return outcome
 
 
@@ -2196,6 +2228,10 @@ def _retire_dir(d: Path, outcome: str, job_id: int, n: int) -> None:
 
 #: 存包后图缓存留多少 GB（按最近用到的留，CV0 12-10）。0＝像以前一样整个清掉。盘紧（剩余不到 SWEEP_FREE_GB）时也整个清。
 BLOB_CACHE_KEEP_GB = float(os.environ.get("GUJI_JOBS_BLOB_CACHE_KEEP_GB") or 6)
+
+
+def _bench_cache_root() -> Path:
+    return Path(os.environ.get("GUJI_DATA_HOME") or (Path.home() / ".guji-data")) / "bench-cache"
 
 
 def _clean_blob_cache() -> int:

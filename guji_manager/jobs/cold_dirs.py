@@ -105,6 +105,26 @@ _checked: dict[str, float] = {}
 CHECK_EVERY_S = 300
 
 
+def drop_own(d: str | os.PathLike | None, job_id: int, say=print) -> int:
+    """单子刚结束（不论结果）：删本单自己的冷启动缓存目录，返回释放的字节数（用户 12-22：跑完一张单大部分内容就该删）。
+    只删目录名是 guji-cold-*、且 ``.guji-job`` 标的单号就是本单的；顶层 *.json／*.log 先拷到 ~/guji-cold-keep。
+    结果和日志尾巴已落库，缓存是 glyph_pin／feats／embs／general_lm 这类可重建的派生物；失败的单再排队就是冷启动重建。"""
+    if not d:
+        return 0
+    p = Path(d)
+    if not p.name.startswith(PREFIX) or not p.is_dir() or p.is_symlink() or _job_of(p) != job_id:
+        return 0
+    try:
+        sz = _du(p)
+        kept = _keep_logs(p)
+        shutil.rmtree(p, ignore_errors=True)
+        say(f"单 #{job_id} 结束，清本单冷启动缓存 {p}（{sz / 2**20:.0f} MB" + (f"，json／log {kept} 个拷到 ~/guji-cold-keep/{p.name}" if kept else "") + "）")
+        return sz
+    except OSError as e:
+        say(f"清 {p} 出错（忽略）：{e}")
+        return 0
+
+
 def clean(lookup, say=print, free_gb=None, only_dir=None) -> int:
     """扫 guji-cold-*，按规矩清；返回释放的字节数。lookup(job_id)->job 行 dict 或 None（问不到就不碰）。
     free_gb 给了且低于 PRESSURE_GB 才算盘紧；最旧的先清。"""
