@@ -18,6 +18,7 @@ P_FLOOR = 70.0          # row_segment 页周期搜索下界；P 恰好贴它＝�
 TALL = 1.35             # 格高 >1.35P 为高格
 SHORT = 0.70            # 格高 <0.70P 为矮格
 TAIL_TALL = 1.5         # 列尾格 >1.5P
+END_IN = 0.15   # 暂定：后汉书01 2 例真事故＋脉经 1716 列里 17 列（1%）
 LOW_RATIO = 0.92        # P < 册中位×0.92 为低周期页
 BODY_MIN = 5            # ZERO_CELL_COLS：同页别处至少 5 个字才算「有正文」
 MIN_N = 20              # 样本数小于它的册置 UNCERTAIN
@@ -225,7 +226,7 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
     O, N = load_pages(old_dir), load_pages(new_dir)
     rows, S = [], dict(pages=0, cols=0, cells=0, flip_cells=0, flip_cols=0, new_nocols_pages=0,
                        new_err_cols=0, new_tall_cols=0, new_short_cols=0, count_changed_cols=0, char_lost=0, char_gain=0,
-                       tier_a_cols=0, tier_b_cols=0, tier_c_cols=0)
+                       tier_a_cols=0, tier_b_cols=0, tier_c_cols=0, end_in_cols=0)
     for p in sorted(set(O) & set(N)):
         if pages and p not in pages:
             continue
@@ -272,6 +273,16 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
                 ha, hb = (ma[key]["y1"] - ma[key]["y0"]) / P, (mb[key]["y1"] - mb[key]["y0"]) / P
                 nt += 1 if (hb > TALL and ha <= TALL) else 0
                 ns += 1 if (hb < SHORT and ha >= SHORT) else 0
+            # 列首／列尾格的端点内缩 >0.15P：列首「一」被削（后汉书 01 p168 c7：首格 y0 0→40＝0.33P，p182 c6：0→20＝0.17P）
+            ba = [x for x in a.get("cells", []) if x.get("kind") != "blank"]
+            bb = [x for x in b.get("cells", []) if x.get("kind") != "blank"]
+            if ba and bb:
+                if bb[0]["y0"] - ba[0]["y0"] > END_IN * P:
+                    tags.append("HEAD_IN")
+                    S["end_in_cols"] += 1
+                if ba[-1]["y1"] - bb[-1]["y1"] > END_IN * P:
+                    tags.append("TAIL_IN")
+                    S["end_in_cols"] += 1
             if nt:
                 tags.append(f"NEW_TALL×{nt}")
                 S["new_tall_cols"] += 1
@@ -282,7 +293,7 @@ def flip_vol(old_dir: Path, new_dir: Path, iou: float = 0.85, pages: set[int] | 
                 S["flip_cols"] += 1
                 # A 档＝字格数变／新高格／新矮格／新报错：必须逐列看图；B＝最差 IoU<0.75；C＝其余（只抽查）。
                 # 脉经 bc75523→6d788f3 看图：A 档 33 列 变好 21／变坏 6／两可 6，A 档是「必看」不是「坏」。
-                tier = "A" if (ca != cb or nt or ns or "NEW_ERR" in tags) else ("B" if worst < 0.75 else "C")
+                tier = "A" if (ca != cb or nt or ns or "NEW_ERR" in tags or "HEAD_IN" in tags or "TAIL_IN" in tags) else ("B" if worst < 0.75 else "C")
                 S["tier_" + tier.lower() + "_cols"] += 1
                 rows.append({"page": p, "col": k, "tags": tags, "n_old": ca, "n_new": cb,
                              "worst_iou": round(worst, 2), "flips": fl[:3], "tier": tier})

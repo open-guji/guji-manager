@@ -137,3 +137,13 @@ def test_flip_tiers_and_tvq_lines(tmp_path):
     ls = CH.flip_metric_lines("b", "01", r["summary"], "2026-12-22T00:00:00Z", "v1", "v2")
     d = {x["tag"].rsplit(".", 1)[1]: x for x in ls}
     assert d["FLIP_A_COLS"]["value"] == 1 and d["FLIP_A_COLS"]["quality"] == "UNCERTAIN" and d["FLIP_A_COLS"]["window"] == "flip:v1..v2"
+
+
+def test_flip_head_in_catches_clipped_first_cell(tmp_path):
+    """后汉书 01 p168 c7：列首「一」被削＝首格 y0 由 0 变 40（P≈120，0.33P）；格数、格高都不触发 A 档旧判据。"""
+    oldc, newc = _col(7, n=12, P=120.0), _col(7, n=12, P=120.0)
+    newc["cells"][0] = _cell(1, 40, 120)
+    old = _vol(tmp_path, "o", [(168, [oldc], 120.0)])
+    new = _vol(tmp_path, "n", [(168, [newc], 120.0)])
+    r = CH.flip_vol(old, new)
+    assert "HEAD_IN" in r["rows"][0]["tags"] and r["rows"][0]["tier"] == "A"
