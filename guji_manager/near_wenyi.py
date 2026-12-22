@@ -23,6 +23,7 @@ import json
 import random
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 API = "https://www.openguji.com/api/pending?book={book}&vol={vol}"
@@ -118,6 +119,7 @@ def _fetch(book: str, vol: str):
     for _ in range(3):
         r = subprocess.run(["curl", "-s", "--max-time", "120", API.format(book=book, vol=vol)], capture_output=True, text=True)
         try:
+            time.sleep(0.5)                          # 页间停顿（CV0 12-22）
             return vol, json.loads(r.stdout)
         except Exception:
             continue
@@ -130,7 +132,7 @@ def cmd_scan(a) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cells, stat, failed = [], collections.Counter(), []
-    with cf.ThreadPoolExecutor(12) as ex:
+    with cf.ThreadPoolExecutor(1) as ex:       # 串行（CV0 12-22：别并发打线上库）
         for vol, d in ex.map(lambda v: _fetch(a.bookid, v), _vols(a.vols, a.vol_width)):
             if d is None:
                 failed.append(vol)
@@ -467,10 +469,7 @@ def cmd_recheck(a) -> int:
     """`near-wenyi recheck <书id> --products <产物根>/<书id> --out <tsv> [--basis wenyi_majority,wenyi_2lu]`（只读）：
     取中心库里这本书 AI 级文意放行的格（`text_decision` extra.basis），用产物里的库首位（glyph_match 第一候选）、整理本字（align_ref）、
     机器字（seed_admit）补齐，再过三道拦，列出现在会被拦的格。不写库、不改事件；有人裁覆盖的格跳过。需先 `guji products pack fetch`。"""
-    from .datastore.d1conn import connect
-    from .feedback.majority import existing_vision_reads, registry_variant_pairs
-    from .final_review import pack
-    from .collect import carve_pairs_env
+    from .decisions_client import DecisionsClient
     if not (a.bookid and a.products and a.out):
         raise SystemExit("✗ recheck 要 <书id> --products <产物根>/<书id> --out <tsv>")
     basis = [b for b in (a.basis or "wenyi_majority,wenyi_2lu").split(",") if b]
@@ -478,14 +477,29 @@ def cmd_recheck(a) -> int:
     if a.cells:                                    # 本机还没推库的放行格：--cells <tsv>（格号\t放行字）代替查中心库
         cells = [tuple(x.split("\t")[:2]) for x in Path(a.cells).read_text(encoding="utf-8").splitlines() if x.count("\t") >= 1 and x.split("\t")[0].count(":") == 3]
         return _recheck_run(a, cells, human)
-    c = connect()
-    like = " or ".join("extra like ?" for _ in basis)
-    rows = c.execute(f"select cell_key, value, ts from text_decision where ws=? and kind='confirm' and level='ai' and ({like})", (a.bookid, *[f"%{b}%" for b in basis])).fetchall()
-    human = {r[0] for r in c.execute("select cell_key from text_decision where ws=? and kind='confirm' and level='human'", (a.bookid,)).fetchall()}
+    # 取数口径（CV0 12-22：中心库被全表扫描拖慢）：只用 /v1/decision/list 按 seq 翻页，串行、页间停顿；不用 LIKE 扫 extra、不逐格查，筛选在本机做。
+    import time
+    cl = DecisionsClient()
     latest: dict[str, tuple] = {}
-    for cell, val, ts in rows:
-        if cell not in human and (cell not in latest or ts > latest[cell][1]):
-            latest[cell] = (val, ts)
+    for level in ("ai", "human"):
+        cur = 0
+        while True:
+            rows, cur, more = cl.rows_page(a.bookid, since_seq=cur, level=level)
+            for r in rows:
+                if r.get("kind") != "confirm":
+                    continue
+                if level == "human":
+                    human.add(r["cell_key"])
+                    continue
+                ex = r.get("extra") if isinstance(r.get("extra"), dict) else {}
+                if ex.get("basis") in basis and (r["cell_key"] not in latest or r["ts"] > latest[r["cell_key"]][1]):
+                    latest[r["cell_key"]] = (r.get("value"), r["ts"])
+            if not more:
+                break
+            time.sleep(0.5)
+    for k in list(latest):
+        if k in human:
+            del latest[k]
     return _recheck_run(a, [(k, v[0]) for k, v in sorted(latest.items())], human)
 
 
