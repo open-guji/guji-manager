@@ -1,0 +1,1 @@
+- 新增只读脚本 `python -m guji_manager.ops.uid_book_diff`：按册对比中心编号账与 book-text 书文（u 搬家、作废号被复用、账有书无、页被清空），输出 TVQ jsonl 与明细 tsv，不写任何库。
