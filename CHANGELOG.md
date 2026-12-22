@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.76] - 2026-12-22
+
+> 发版说明（GM2）：PATCH，只带换包删格硬拦一项（从 v0.8.75 切，不带 dev 上别的改动；canon、page_leak 等排下一版）。全书换包暂缓照旧（GUJI_SWAP_HOLD 缺省 *）。发版规矩：合 main 后立刻打 tag；tag 读回前不把新版本号当最低版本告诉 Ops。
+
+- 修（12-22 后汉书「各一等」→「各等等」根因）：换包删格守卫 `lost_chars`——旧格被删、同页同列相邻位置新增一格且新增字与它邻格同字（单画字「一」「二」被删、复制邻字顶替）时，不看「零星放行」档，一律硬拦（旧文本不动、册记进清单）。此前零星一两格只记 notes 放行，所以这类坏格漏过。加测试 `test_lost_chars_blocks_single_stroke_replaced_by_duplicate_neighbor`。根因在新包少切／重切错格位（uid 按框配对认不出这格→记 gone），换包的字对账只是照单落；包的毛病归 CV0 的 tie_gap／夹注重切线。
+
 ## [0.8.75] - 2026-12-22
 
 > 发版说明（GM2）：PATCH 紧急止血，只带换包暂缓这一项（从 v0.8.74 切，不带 dev 上别的改动）。发版规矩：合 main 后立刻打 tag；tag 读回前不把新版本号当最低版本告诉 Ops。
