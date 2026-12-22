@@ -18,6 +18,8 @@
 """
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -154,14 +156,94 @@ def symbol_hint(q: np.ndarray, vectors: Callable[[list[str]], dict[str, np.ndarr
     return best[1] if best[0] >= SYM_MIN and best[0] > beat else None
 
 
-def _with_symbols(q, pivots: list[str], bank, zi, k: int) -> list[dict]:
-    """池子按图排序；图像比池子里最像的字更像某个符号时，符号表并进池子再排（设计 4.3）。"""
+_SCOPE: dict = {}
+_WARNED: set[str] = set()
+
+
+def simp_scope() -> tuple[str | None, str | None]:
+    """(书 id, 本书字形库 glyph.db 路径)：强简体过滤认「本书」用书 id（`simplified_book_allowed.tsv` 的键），刻例从本书字形库数。
+    取不到就 (None, None)：只按共用名单判。"""
+    w = os.environ.get("GUJI_WORKSPACE") or ""
+    if w in _SCOPE:
+        return _SCOPE[w]
+    bid = db = None
+    try:
+        from ..uid.archive import ws_id
+        from ..uid.audit import book_id_of
+        wid = ws_id()
+        bid = book_id_of(wid) or wid
+    except (Exception, SystemExit):  # noqa: BLE001 —— 认不出书就按共用名单
+        bid = None
+    try:
+        from .._cv import glyph_db_path
+        p = glyph_db_path()
+        db = str(p) if p and Path(p).is_file() else None
+    except Exception:  # noqa: BLE001
+        db = None
+    _SCOPE[w] = (bid, db)
+    return _SCOPE[w]
+
+
+def _strong_mod():
+    """cv `hanzi.strong_simp`（≥88e9931d0）；旧 cv 没有、或字表缺 → None，并告警一次（照旧出候选，不过滤）。"""
+    try:
+        from open_guji_cv.hanzi import strong_simp as S
+    except ImportError:
+        S = None
+    miss = ["hanzi/strong_simp.py"] if S is None else (S.missing_tables() if hasattr(S, "missing_tables") else ["missing_tables（cv 太旧）"])
+    if miss and "warn" not in _WARNED:
+        _WARNED.add("warn")
+        print(f"⚠ 强简体候选过滤：cv 缺 {'、'.join(miss)}，候选照旧出（不过滤强简体字）；升 cv 到 ≥88e9931d0", file=sys.stderr)
+    if S is None or "simplified_strong.txt" in miss or not hasattr(S, "missing_tables"):
+        return None
+    return S
+
+
+def keep_of(card: dict | None, extra: Iterable[str] = ()) -> frozenset[str]:
+    """保留集（不滤不换，协调者/GM2 12-22 定）：卡上机器字（现字 `char`）、人裁选中的字（`human`／`evidence.human_char`）、
+    读者已投的字（`votes`／`readers` 里的字），加调用方给的 ``extra``。**不含整理本字**：整理本照录简体正是要换掉的。"""
+    out = {c for c in extra if isinstance(c, str)}
+    card = card or {}
+    for c in (card.get("char"), card.get("human"), (card.get("evidence") or {}).get("human_char")):
+        if isinstance(c, str) and len(c) == 1:
+            out.add(c)
+    for key in ("votes", "readers"):
+        v = card.get(key)
+        for x in (v.keys() if isinstance(v, dict) else v or ()):
+            c = x if isinstance(x, str) else (x or {}).get("c") if isinstance(x, dict) else None
+            if isinstance(c, str) and len(c) == 1:
+                out.add(c)
+    return frozenset(out)
+
+
+def scrub_pool(pool: dict[str, dict], book: str | None = None, keep: Iterable[str] = ()) -> dict[str, dict]:
+    """池子里的强简体字换繁体（一简多繁都给；本书真刻过、保留集里的不动；cv `hanzi.strong_simp`，12-22 GM4 报候选自带简体）。
+    ``book`` 只为兼容旧签名，书按当前工作区认（`simp_scope`）。总开关 `GUJI_STRONG_SIMP_FILTER`（cv 缺省关）。"""
+    S = _strong_mod()
+    if S is None:
+        return pool
+    bid, db = simp_scope()
+    return S.scrub_pool(pool, bid, keep=frozenset(keep), glyph_db=db)
+
+
+def scrub_alt(alt: list[dict], book: str | None = None, keep: Iterable[str] = ()) -> list[dict]:
+    """已排好的候选列表（alt、库候选、cands/1 的 list）里的强简体字换繁体／去掉（同上）。"""
+    S = _strong_mod()
+    if S is None:
+        return alt
+    bid, db = simp_scope()
+    return S.scrub_alt(alt, bid, keep=frozenset(keep), glyph_db=db)
+
+
+def _with_symbols(q, pivots: list[str], bank, zi, k: int, book: str | None = None, keep: Iterable[str] = ()) -> list[dict]:
+    """池子按图排序；图像比池子里最像的字更像某个符号时，符号表并进池子再排（设计 4.3）。
+    池子先过强简体字换繁体（`scrub_pool`），繁体按字块图自己的分数排。"""
     from .._cv import family_pool
-    pool = family_pool(pivots, zi=zi)
+    pool = scrub_pool(family_pool(pivots, zi=zi), book, keep)
     ranked = rank_pool(q, pool, bank.vectors, k) if pool else []
     sym = symbol_hint(q, bank.vectors, beat=ranked[0]["s"] if ranked else -1.0)
     if sym:
-        ranked = rank_pool(q, family_pool(pivots + [sym], zi=zi), bank.vectors, k)
+        ranked = rank_pool(q, scrub_pool(family_pool(pivots + [sym], zi=zi), book, keep), bank.vectors, k)
     return ranked
 
 
@@ -177,7 +259,7 @@ def alt_for_image(book: str | None, img, pivots: list[str], *, k: int = ALT_K, z
     q = bank.embed(normalize_patch(img, stroke_width=_book_norm_stroke(book)))
     if q is None:
         return []
-    return _with_symbols(q, pivots, bank, zi, k)
+    return _with_symbols(q, pivots, bank, zi, k, book)
 
 
 _BANK: TemplateBank | None = None
@@ -194,7 +276,8 @@ def shared_bank() -> TemplateBank:
 def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank: TemplateBank | None = None,
                   extra_pivots: dict[str, list[str]] | None = None, image_cache=None, ctx=None,
                   log: Callable[[str], None] | None = None,
-                  pivots_out: dict[str, list] | None = None) -> dict[str, list[dict]]:
+                  pivots_out: dict[str, list] | None = None,
+                  keep_extra: dict[str, Iterable[str]] | None = None) -> dict[str, list[dict]]:
     """一批卡 → `{卡 id: alt 列表}`。取不到字块图、或 CNN 不可用的卡不出（键缺席）。
 
     给了 ``ctx``（`RunContext`）时，缓存里没有的字块图从原图＋cell_shrink 现切（`ctx.image`）：
@@ -224,13 +307,15 @@ def alt_for_cards(book: str, cards: list[dict], *, k: int = ALT_K, zi=None, bank
         if q is None:
             no_img += img is None
             if members_of(c):           # 排不了序也要有组内字的按钮（分数空，按组内顺序）
-                out[c["id"]] = ensure_members([], members_of(c), None, None)
+                out[c["id"]] = scrub_alt(ensure_members([], members_of(c), None, None), book,
+                                         keep_of(c, (keep_extra or {}).get(c["id"], ())))
             continue
         traced = pivots_traced(c, (extra_pivots or {}).get(c["id"], ()))
         piv = [x for x, _ in traced]
         if pivots_out is not None:       # 原始 pivots 留痕（CV4 12-22）：[[字, 来源], …]，只作统计，不进排序、不影响网站读
             pivots_out[c["id"]] = [[x, s_] for x, s_ in traced][:24]
-        ranked = ensure_members(_with_symbols(q, piv, bank, zi, k), members_of(c), q, bank.vectors)
+        keep = keep_of(c, (keep_extra or {}).get(c["id"], ()))
+        ranked = scrub_alt(ensure_members(_with_symbols(q, piv, bank, zi, k, book, keep), members_of(c), q, bank.vectors), book, keep)
         if ranked:
             out[c["id"]] = ranked
         if log and (i + 1) % 100 == 0:

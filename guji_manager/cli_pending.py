@@ -179,7 +179,9 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
                     if not cand:
                         return None
                     top = cand[0][0]
-                    return [{"c": c, "s": s, "p": "" if i == 0 else top, "src": "near"} for i, (c, s) in enumerate(cand[:k])]
+                    from .review.alt_cands import scrub_alt
+                    return scrub_alt([{"c": c, "s": s, "p": "" if i == 0 else top, "src": "near"} for i, (c, s) in enumerate(cand[:k])],
+                                     book, keep=(ch.get("char"), top))     # 机器字照留
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
