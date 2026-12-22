@@ -825,7 +825,8 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
     return out
 
 
-def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None):
+def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None,
+               ref_chars: dict[str, str] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
     拦下的册记进清单、旧文本不动。``GUJI_SWAP_ALLOW_CHAR_DELETE=1`` 放行。
@@ -890,12 +891,38 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
                 if any(c == ach for cc, rr, c in cur.get(pg, []) if cc == cl and abs(rr - arw) == 1):
                     return True
         return False
+    # 12-22 v0.8.78「整理本对得上字就一律拦」：被删旧格的字，正是新包同列相邻格（行差≤1）上整理本对位字（ref.c／refc），
+    # 而那格现读的字≠它——新包把该字读丢了或补成别的字，整理本却对得上，不看档一律硬拦（新包没有这一页／这一列＝整页不换，不走到这里；
+    # 表格页整页删、旧列大半是□的重切不会有同列相邻的整理本字，不误拦）
+    refs = {}
+    for a, x in _chars(new_char):
+        mr = _CELL_RE.match(a)
+        rc = (ref_chars or {}).get(a)
+        rc = rc or ((x.get("ref") or {}).get("c") if isinstance(x.get("ref"), dict) else None) or x.get("refc")
+        if mr and isinstance(rc, str) and len(rc) == 1:
+            refs.setdefault((mr[1], int(mr[2])), []).append((int(mr[3]), rc, x.get("c")))
+    def _ref_hit(pg, cl, rw, oc):
+        return any(abs(rr - rw) <= 1 and rc == oc and cur_c != oc for rr, rc, cur_c in refs.get((pg, cl), []))
     hard, soft = [], []
     for pg, cl, t in out:
         m2 = re.match(r"^(\d+):(\d+):(\d+)", t)
         rw = int(m2[3]) if m2 else -99
-        (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw)) else soft).append(t)
+        mo2 = re.search(r"「(.)」$", t)
+        oc2 = mo2[1] if mo2 else ""
+        (hard if (_is_hard(pg, cl) or _dup_replaced(pg, int(cl), rw) or _ref_hit(pg, int(cl), rw, oc2)) else soft).append(t)
     return (hard, soft) if split else hard
+
+
+def pack_ref_chars(export: Path, ws: Path | None, book: str) -> dict[str, str]:
+    """这次导出对应产物包里每格的整理本对位字 ``{page:col:row: 字}``（导出旁的 plan.json 指明包 ``ws/_packs/<pack>``）；
+    读不到＝空（lost_chars 的「整理本对得上字就拦」当没有整理本数据，旧口径照旧）。"""
+    try:
+        plan = json.loads((Path(export).parent / "plan.json").read_text(encoding="utf-8"))
+        pack_dir = Path(ws) / "_packs" / plan["pack"]
+        from ..machine_audit import pack_signals
+        return {k: v["ref"] for k, v in pack_signals(pack_dir, book).items() if v.get("ref")}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def human_ledger(rows: list[dict], prot_old: dict[str, str], new_char: dict) -> tuple[dict[str, str], list[str]]:
@@ -1172,7 +1199,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                   out_dir: Path | None = None, merge: bool = True, human: dict[str, str] | None = None,
                   book: str | None = None, require_human: bool = False, ws: Path | None = None,
                   soft_ledger: bool = False, migrate_rulings: dict | None = None,
-                  fill_pages: dict | None = None, ws_id: str | None = None) -> dict:
+                  fill_pages: dict | None = None, ws_id: str | None = None, export: Path | None = None) -> dict:
     """book-text 工作树里，NNN.char/cord 已换成新包的（未提交）；对照 ``base`` 提交里的旧版：
     出对照表 → 逐块图判字（写回 char）→ 按表挪标点专名 → 守卫。通过才写 punct／entity。不升版、不提交。
 
@@ -1312,7 +1339,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             exempt_us = {u for u, w in led_.retired_why().items() if w == LEFT_SOLO_WHY}
     except Exception:  # noqa: BLE001 —— 读不到账＝不豁免（照旧拦）
         pass
-    lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us)
+    ref_chars = pack_ref_chars(export, ws, bk) if (export and ws and merge) else {}
+    lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars)
     if lost_soft:
         notes.append(f"换包删了 {len(lost_soft)} 个零星旧格上的字（多为旧包噪点格；交书线看图确认没丢正文）：" + "；".join(lost_soft[:12]))
     emptied = emptied_columns(old["char"], new_char)
@@ -1947,7 +1975,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             if not t.exists() or t.read_bytes() != f.read_bytes():
                 shutil.copyfile(f, t)
     one_x = str(tv).split(".")[0] not in ("0", "")
-    r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws, ws_id=text_id,
+    r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws, ws_id=text_id, export=export,
                       merge=merge, soft_ledger=not merge, fill_pages=fill_pages)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")
