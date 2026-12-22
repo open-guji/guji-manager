@@ -682,6 +682,26 @@ def follow_u_punct(punct: dict | None, new_char: dict) -> list[tuple]:
     return out
 
 
+LEFT_SOLO_FLAG = "jiazhu_left_solo"   # cv 列旗：左行单行小注列（只有 b，不再发假 a 格）；CV0/CV2 方案 A，12-22
+
+
+def left_solo_slots(new_char: dict) -> set[tuple[str, str, str]]:
+    """新包里带列旗 ``jiazhu_left_solo`` 的列上「只有 b、没有 a」的格：{(页, 列, 格号)}。
+    旧包在这些格上发的假 a（右半空、墨点／印污读成怪字）退役，换包对照表记「删」，不是丢正文。"""
+    out: set[tuple[str, str, str]] = set()
+    for pg in new_char.get("pages", []):
+        for col in pg.get("columns", []):
+            if LEFT_SOLO_FLAG not in (col.get("flags") or []):
+                continue
+            seen: dict[tuple[str, str, str], set[str]] = {}
+            for x in col.get("cells") or []:
+                m = _CELL_RE.match(x.get("a") or "")
+                if m and m[4] in ("a", "b"):
+                    seen.setdefault((m[1], m[2], m[3]), set()).add(m[4])
+            out |= {k for k, v in seen.items() if v == {"b"}}
+    return out
+
+
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
@@ -696,9 +716,13 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False):
         if m:
             cur.setdefault(m[1], []).append((int(m[2]), int(m[3]), x.get("c")))
     out, cols, pages = [], collections.Counter(), collections.Counter()
+    solo = left_solo_slots(new_char)
     for r in rows:
         if r.get("kind") != "删" or not r.get("old"):
             continue
+        mo = _CELL_RE.match(r["old"])
+        if solo and mo and mo[4] == "a" and (mo[1], mo[2], mo[3]) in solo:
+            continue      # 左行单行列退役的假 a（新包该格只有 b）：不是丢字，不计入列／页档（方案 A，GM4 12-22）
         oc = r.get("oc")
         if not oc or all(ch in _NOT_TEXT for ch in oc):
             continue

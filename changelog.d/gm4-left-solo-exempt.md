@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4）：换包「正文字被删」拦截（`swap.booktext.lost_chars`）豁免左行单行小注列（cv 列旗 `jiazhu_left_solo`）上退役的假 a 格（新包该格只有 b）；`half_jz_lacuna_runs` 对带旗列不报「单边整段阙文」。cv 方案 A 前置。

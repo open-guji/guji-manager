@@ -652,6 +652,23 @@ def test_lost_chars_blocks_unfound_and_allows_merged():
     assert bt.lost_chars(col, nc2) == []                       # 整页格数持平（旧列被重读成别的字）：放行
 
 
+def test_lost_chars_exempts_retired_fake_a_in_left_solo_column():
+    cells = [{"a": f"5:2:{i}b", "c": "乙"} for i in range(1, 7)]
+    rows = [{"old": f"5:2:{i}a", "new": None, "kind": "删", "oc": "丶", "nc": None} for i in range(1, 7)]
+    flagged = {"pages": [{"columns": [{"col": 2, "flags": ["jiazhu_left_solo"], "cells": cells}]}]}
+    assert bt.lost_chars(rows, flagged) == []                  # 6 个假 a 退役：不拦
+    assert bt.lost_chars(rows, flagged, split=True) == ([], [])
+    unflagged = {"pages": [{"columns": [{"col": 2, "cells": cells}]}]}
+    assert len(bt.lost_chars(rows, unflagged, split=True)[1]) == 6    # 没旗：照旧记（页净数持平，只算零星）
+    more = rows + [{"old": f"5:2:{i}a", "new": None, "kind": "删", "oc": "丶", "nc": None} for i in (7, 8, 9)]
+    assert len(bt.lost_chars(more, unflagged)) == 9             # 没旗且页净少 ≥3：硬拦
+    assert bt.lost_chars(more, flagged, split=True)[0] == [f"5:2:{i}a「丶」" for i in (7, 8, 9)]   # 有旗：只豁免只有 b 的格
+    both = {"pages": [{"columns": [{"col": 2, "flags": ["jiazhu_left_solo"],
+                                    "cells": cells + [{"a": "5:2:1a", "c": "甲"}]}]}]}
+    hard, soft = bt.lost_chars(rows, both, split=True)          # 1 号格新包仍有 a（不是只有 b）：不豁免，其余 5 格豁免
+    assert not hard and soft == ["5:2:1a「丶」"]
+
+
 def test_lost_chars_whole_column_blocks_even_if_page_count_equal():
     nc = {"pages": [{"columns": [{"cells": [{"a": f"5:3:{i}", "c": "丁"} for i in range(1, 30)]}]}]}
     rows = [{"old": f"5:2:{i}", "new": None, "kind": "删", "oc": "甲", "nc": None} for i in range(1, 10)]
