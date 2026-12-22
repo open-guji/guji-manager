@@ -1194,7 +1194,18 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
         _set_src_ctx(None)
 
 
-def _backup_unpushed(ws_dir: Path, data: Path) -> Path | None:
+def _lines_in_new(local: Path, new: Path) -> bool:
+    """本机 jsonl 的每一行都已在库里的新版里（按行比，不看顺序）：丢掉它不丢内容。"""
+    try:
+        if local.suffix != ".jsonl" or not new.is_file() or local.stat().st_size > 64 * 2**20:
+            return False
+        have = set(new.read_bytes().splitlines())
+        return all(ln in have for ln in local.read_bytes().splitlines() if ln.strip())
+    except OSError:
+        return False
+
+
+def _backup_unpushed(ws_dir: Path, data: Path, newdir: Path | None = None) -> Path | None:
     """``pull --force`` 丢本地没推的改动之前，把它们原样备份到 ``<数据目录旁>/.<名>.pull-backup-<时间>/``，并在 stderr 报清单。
 
     WYG 12-20 复盘：后汉书线 12-19、汉书02线 12-20 各被 ``db pull --force`` 冲掉过一次未推的 seg pin（manual-cells）。
@@ -1221,8 +1232,15 @@ def _backup_unpushed(ws_dir: Path, data: Path) -> Path | None:
             kept.append(rel)
         except OSError:
             pass
-    print(f"⚠️  pull --force 丢掉本地 {len(dirty)} 个未推文件（如 {dirty[:3]}）；已备份 {len(kept)} 个到 {dst}"
-          f"（要找回：把里面的文件拷回数据目录再 guji db sync）", file=sys.stderr)
+    # 库里的新版（newdir：这次拉下来的）已含本机 jsonl 的全部行：丢掉不丢内容（多半是被杀的拉取留下的新文件，见 PENDING_PULL），不吓人
+    same = [rel for rel in kept if newdir is not None and _lines_in_new(dst / rel, Path(newdir) / rel)]
+    real = [rel for rel in dirty if rel not in same]
+    if real:
+        print(f"⚠️  pull --force 丢掉本地 {len(real)} 个未推文件（如 {real[:3]}）；已备份 {len(kept)} 个到 {dst}"
+              f"（要找回：把里面的文件拷回数据目录再 guji db sync）", file=sys.stderr)
+    else:
+        print(f"ⓘ pull --force：本地 {len(dirty)} 个文件相对旧基准有改动，但内容已全在中心库的新版里（{same[:3]}），不丢内容；"
+              f"仍备份到 {dst}", file=sys.stderr)
     return dst if kept else None
 
 
@@ -1255,8 +1273,6 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         if dirty:
             raise SystemExit(f"本地有 {len(dirty)} 个文件改了还没推（如 {dirty[:3]}）；"
                              f"先 guji db push，或加 --force 丢掉本地改动")
-    if st is not None and force:
-        _backup_unpushed(ws_dir, data)
     old_base = (st or {}).get("base", {})
     tmp = data.parent / f".{data.name}.pull.tmp"
     if tmp.exists():
@@ -1280,6 +1296,7 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
     same_excl = tuple(sorted(exclude)) == tuple(sorted((st or {}).get("exclude") or []))
     restore: set[str] = set()                    # --force 增量：本机改了的文件（库里现在的版本重取）
     added: set[str] = set()                      # --force 增量：本机新加、库里没有的文件（删掉）
+    backed_up = False
     force_delta = (st is not None and force and same_excl and not repair_gaps and seed_rev is None
                    and os.environ.get(FORCE_FULL_ENV) != "1")
     if force_delta:
@@ -1300,6 +1317,9 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         _set_src_ctx(f"{ws}.fb")                    # 增量没成（改动太多／整批导入／旧数据源），退回整拉
     if delta is not None:
         rev, base, stats = delta
+        if st is not None and force:
+            _backup_unpushed(ws_dir, data, tmp)
+            backed_up = True
         _mark_pending_pull(data, st, old_base, base, rev, exclude)
         written, removed = _install_delta(tmp, ws_dir, data, set(_diff(old_base, base)))
         if force_delta:
@@ -1321,6 +1341,8 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         finally:
             shutil.rmtree(seed, ignore_errors=True)
         base = _db_manifest(src, ws)
+        if st is not None and force and not backed_up:        # 增量走过一半退回整拉时，备份已做过（装过的文件不再重备）
+            _backup_unpushed(ws_dir, data, tmp)
         _mark_pending_pull(data, st, old_base, base, rev, exclude)
         written, removed = _install(tmp, ws_dir, data)
         if stats.get("caught_up"):
