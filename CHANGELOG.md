@@ -2,6 +2,18 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.82] - 2026-12-22
+
+> 发版说明（GM2）：换包占位格页闸（旧页有格、新包 0 格就拦）；交单预检漏口、失联满 8 次停下、land-web 拦撤放行字、col_leak 自检等小线。
+
+- MINOR（12-22，CV2）：整列漏切自检 `col_leak`（四层守恒监控 P0）：①有墨 0 格列（定字层某列 0 字而原图列窗口内有正文量级的墨，扣印、框线；汉书 14:141、13:24/26/32 型）②中间空洞列（0 字且带拒因、列号更大一侧仍有正文）。阈值在 `config/cut_conservation.json`（缺省只告警，`uncovered.mode: block` 才挡标 main）。`page_leak.check_pack` 带出 `col_leak`、round-check 判词加「有墨 0 格列」；`rejected_columns` 去掉「整页≥60 格」下限与「版心二字一刀切」豁免（切字兜底判的版心不再豁免）；看板 `cols_cut_nonbody` 单列计数切字兜底判版心／split 的拒列（暂不进待办）；`scripts/col_leak_daily.py` 出 TVQ metrics jsonl（缺输入发 null＋MISSING）。
+- **磁盘线口径写明（GM2，EXE2 12-22）**：`disk_min_gb`、`machine.disk_free_gb`、领单闸（`_local_free_gb`）、准备段资源行的「GB」全是 **GiB（字节÷2^30）**；df -h 看到的 `G` 也是 GiB，`df -H`／厂商标称才是 10^9。例：14.62 GiB ≈ 15.7 GB，过不了 15 的线（15 指 15 GiB）。
+- **失联满 8 次停下报人（GM2，12-22 数据回放）**：一张单租约过期失联满 8 次不再重排，判失败「执行会话失联 N 次（租约过期）」等人看（原来只按免费失联额度算，额度大时会一直排）。依据：失联 8 次的 161 张单只有 49% 最后跑成；3 次的 82% 会跑成，所以不早停。失联一次即转只派单（优先级 1000）的规则早已在，比「满 3 次」更早；`GUJI_JOBS_LOST_STOP_N` 可调（0＝不设）。
+- **交单预检：解不出钉的 cv 版本时不再放行（GM2，12-22 #30517 的漏口）**：本机没有 cv 仓、或提交不在其中，原来 `cv_tag` 解不出就当「不判」放行，钉旧 cv 的有人裁册就这么交进来。现在 rerun／ab 单解不出版本时，该册有人裁或问不到人裁数都拦（写 `--cv vX.Y.Z` 或 `--waive-old-decisions "理由"`）；旧 cv 且问不到人裁数同样拦。另外单子记下 `submitted_with`（交单方 manager 版本、署名、会话号，不进指纹），豁免记 `waivers`。
+- 换包：现行页有格（含只有占位格 □〓▣）而新包该页 0 格，1–2 页也拦（原先只提示）。land --text、swap book-text、自动对账三条路都过 `u_handoff`，同一闸；放行 `GUJI_SWAP_PAGE_WAIVE=<理由>`（≥3 页仍须 `GUJI_ALLOW_PAGE_DROP=1`）。后汉书 12:176、16:168、18:2 这类页由此拦住。（GM2）
+AI 级落字也认撤放行格（land-web --from-batch 带 --include-ai 时拦已撤旧字）；061 u11872 己 登入撤放行格。
+AI 放行落库常规化准备：已复核批名单 tools/dianjiao/ai_hold/已复核批.tsv（ai_hold.reviewed_batches／is_reviewed）、暂缓册.tsv、ai-gap --reviewed-list 干跑清单。收单／定时任务接名单由 GM4 改。GM2 12-22
+
 ## [0.8.81] - 2026-12-22
 
 > 发版说明（GM2）：换包丢字事故的保护补齐（CV0 四处＋GM4 回放）：夹注半格缺格拦、列中／列首／列尾缺格拦（col_ref_len 接口，没字段仍拦）、整页真字没了拦、字变量闸、人裁格被改单独放行口、结构化记录；干跑不受暂缓；另带 dev 合集（执行机心跳与交单预检、AI 钉分辨、progress-sync 等）。仍不解除全书换包暂缓。
