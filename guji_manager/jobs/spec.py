@@ -162,7 +162,7 @@ def _override_keys() -> set[str]:
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
          "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch", "disk_min_gb"}
-_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch", "disk_min_gb", "waivers", "submitted_with")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
+_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch", "disk_min_gb", "waivers", "submitted_with", "dispatch_only")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
 class SpecError(ValueError):

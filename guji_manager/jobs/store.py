@@ -609,3 +609,8 @@ def machine_show(conn, mid: str) -> dict | None:
 def machine_set(conn, mid: str, *, pool: str | None = None, note: str | None = None,
                 enabled: int | None = None) -> bool:
     raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")
+
+
+@_routed
+def machine_unbackoff(conn, mid: str) -> bool:
+    raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")

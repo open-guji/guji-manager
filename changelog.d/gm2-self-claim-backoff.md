@@ -1,0 +1,1 @@
+- 自领机失联退避（恢复 12-16 取消的规则，用户 12-22 点头）：自领机（enabled=1，不含派单机）2 小时内失联 ≥3 次且这段时间没有一张跑成，停领 4 小时（`GUJI_JOBS_BACKOFF_N` 等可调，N=0 关）。进入／结束各记一条 backoff 事件，`guji job workers` 的备注显示「退避到…」；手动解除 `guji job machine unbackoff <机器>`。

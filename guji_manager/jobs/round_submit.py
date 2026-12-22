@@ -30,7 +30,7 @@ def add_args(s: argparse.ArgumentParser) -> None:
     s.add_argument("--why", required=True, help="为什么跑、要回答什么问题（写进每张单）")
     s.add_argument("--ws-repo", default=None, help="书仓 owner/repo；缺省按 --book-id 查")
     s.add_argument("--pages", default="all", help="页集，缺省 all 整册")
-    s.add_argument("--priority", type=int, default=100, help="越小越先，缺省 100")
+    s.add_argument("--priority", type=int, default=None, help="越小越先；缺省走 jobs submit 的缺省（派单）")
     s.add_argument("--batch", default=None, help="批次名：整批跑完汇总通知一次")
     s.add_argument("--max", type=int, default=16, help="本次最多交几册（缺省 16，余下的下一批）")
     s.add_argument("--ledger", default=None, help="把「册\\t种类\\t单号\\t时间」追加进这个 TSV")
@@ -60,7 +60,7 @@ def read_vols(spec: str) -> list[str]:
 def vol_argv(a, vol: str) -> list[str]:
     """某一册的 `job submit` 参数（不含 `job submit` 本身）。"""
     argv = ["--kind", "rerun", "--book", vol, "--book-id", a.book_id, "--cv", a.cv, "--pages", a.pages,
-            "--priority", str(a.priority), "--why", a.why]
+            *(["--priority", str(a.priority)] if a.priority is not None else []), "--why", a.why]
     if a.pin:
         argv += ["--manager-pin", a.pin]
     elif a.manager_min:
