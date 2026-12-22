@@ -35,9 +35,10 @@ def test_mjing_like_state_reports_then_clears(tmp_path):
     assert B.warnings_for(p, fixed) == []
 
 
-def test_numeric_unique_not_reported(tmp_path):
+def test_numeric_match_still_reported_without_alias(tmp_path):
     p = _mk(tmp_path, ["v2:02:1:1:1", "v2:1:1:1:1"])
-    assert B.stale_segments(B.count_segments(p), [("1", []), ("2", [])]) == []   # 02 按数值唯一对上 2，cv 能换名
+    assert [b["seg"] for b in B.stale_segments(B.count_segments(p), [("1", []), ("2", [])])] == ["02"]   # 02≠2：没 aliases 就排不掉自身
+    assert B.stale_segments(B.count_segments(p), [("1", []), ("2", ["02"])]) == []
 
 
 def test_no_table_or_clean(tmp_path):

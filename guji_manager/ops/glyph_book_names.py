@@ -2,7 +2,7 @@
 
 实例号 `v2:<册>:页:列:格` 的册段若是旧册名（例：脉经现名 `2`，库里还是 `v2:02:…`），匹配时「排除自身」按新键排，
 排不掉旧键，实例就会跟自己比出高置信（脉经 1:28:10:10 的「卜」）。册 yaml 的 `aliases` 写了旧名，cv 读库时才会换名；
-没写、又不能按数值唯一对上现名的，就是这里要报的。
+没写的就是这里要报的（按数值对得上也报：匹配排除自身不认数值）。
 
 只读本机 glyph.db（一条 `SELECT instance_id`，不碰中心库），按册段汇总，不逐行判。
 """
@@ -20,20 +20,13 @@ def book_segment(iid: str) -> str | None:
 
 
 def stale_segments(counts: dict[str, int], table: list[tuple[str, list[str]]]) -> list[dict]:
-    """counts: {册段: 实例数}；table: [(现名, aliases)]。返回册段不是现名、又认不到现名的行 `{seg, n}`
-    （认得到的——写了 aliases 或按数值唯一对上——cv 能换名，不报）。没有册表不报（认不了）。"""
+    """counts: {册段: 实例数}；table: [(现名, aliases)]。册段不是现名、aliases 里也没有，就报 `{seg, n}`，
+    **不管按数值对不对得上**（`02` 对 `2` 也报）：cv 读库换名认数值，但 match.py 排除自身只认现名和 aliases
+    （脉经 2–6 册包里 2508 格匹配到自己的旧键，CV4 12-22 实测）。没有册表不报（认不了）。"""
     if not table:
         return []
-    from ..jobs.book_check import resolve_name
-    names = {n for n, _ in table}
-    out = []
-    for seg, n in sorted(counts.items()):
-        if seg in names:
-            continue
-        name, _ = resolve_name(seg, table)
-        if name is None:
-            out.append({"seg": seg, "n": n})
-    return out
+    known = {n for n, _ in table} | {a for _, al in table for a in (al or [])}
+    return [{"seg": seg, "n": n} for seg, n in sorted(counts.items()) if seg not in known]
 
 
 def count_segments(db_path) -> dict[str, int]:

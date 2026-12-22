@@ -1,1 +1,1 @@
-- 交单预检 `guji job precheck` 加警告（不拦单）：字形库实例号 `v2:<册>:…` 的册段对不上现行册名（册 yaml 现名／aliases／唯一数值都认不到）时报「旧册名自己匹配自己」；`ops/glyph_book_names` 只读本机 glyph.db，按册段汇总。
+- 交单预检 `guji job precheck` 加警告（不拦单）：字形库实例号 `v2:<册>:…` 的册段对不上现行册名（册 yaml 现名／aliases／唯一数值都认不到）时报「旧册名自己匹配自己」；按数值能对上的也报（匹配排除自身只认现名与 aliases）；`ops/glyph_book_names` 只读本机 glyph.db，按册段汇总。
