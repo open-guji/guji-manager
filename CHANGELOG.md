@@ -2,6 +2,22 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.87] - 2026-12-22
+
+> 发版说明（GM2）：派单缺省 1000（交单缺省变成 1000）；执行机失联退避；page_sha 三笔；pair-events 册号取格键首段。
+
+- 修（12-22，CV2）：`CUT.UNCOVERED_INK_COLS` 不再含切字兜底判成版心的列（`banxin_by_cut`，另计 `CUT.BANXIN_BY_CUT_COLS`）：三国志版心「欽定四庫全書」列墨浓，12 个命中多半是版心，会冲掉真漏列信号。
+- 待审条目带出卡时的页状态戳 `page_sha`（2026-12-22，CV4，应 Web／GM2／GM4）：`pending_cells` 多返 `stamps`＝{格号: 页状态戳}（`uid.source.page_cells_sha`，含备选列 `@alt…`），只在定字产物新鲜（`chars_fresh`）且产物里的 `alt_cols` 与现行页状态一致时给，取不到不给不报错；`reconcile(stamps=)` 把它写成条目**顶层**键 `page_sha`（同 `u`／`fp`，不进 doc，不影响键、去重、指纹），新条目带、已有条目只在挪格／图变／重开时换戳、单为补戳不重写；`land` 把 `res["stamps"]` 传下去；`export_sheet` 带出。
+- 同上（GM2 复核 12-22）：`reconcile` 里卡变了（挪格／图变／重开）按这次的戳换（原来有没有戳都换）；只改字段（doc）时原来有戳的换新戳、给不出新戳就清掉（旧戳配新卡不对），原来没戳的不补；已裁不重开的不动。`merge_cands`：本轮给这格追加了候选、新戳给不出或对不上同一格 → 清旧戳，格号进返回的 `戳已清`；没追加候选的只报 `戳未刷`。
+- pair-events／char_review ingest：unit=cell 事件的 book 取格键首段（刻例 id 的 v2: 前缀不算）；命令行 --book（或 result.book）与键首段不一致整批报错、一次列全，提示该填册号而不是书 ID（CV0 12-22：康熙线传了书 ID 988mhdsvsz，写出 36 行 book 与 cellKey 首段不一致；Worker 将加同口径校验 guji-workspace-data#261）。新增 guji_manager/book_key.py。其余写事件入口（glyph_audit_ai、keep_human、ctx_ruling、majority、ruling_anchor、swap/rulings_migrate）本来就取键首段或行内 book，没有照抄命令行 --book。
+- 交单缺省走派单：`guji job submit` 不给 `--priority` 时优先级 1000（只接派单），明给的（插队 10 等）照旧；要自领立刻领加 `--self-claim`（＝100）；钉了 dispatch.TARGET 的单加 `--dispatch-only`（排再久也不降）。总开关：环境变量 `GUJI_JOBS_DEFAULT_PRIORITY=100` 改回。
+- 优先级 1000 的单排满 10 分钟（按入队／重排时间）还没有 dispatch 事件，就放给自领机领（领单这侧判断，派单器停了单子也不会卡死）；`GUJI_JOBS_DISPATCH_WAIT_MIN=0` 关（纯派单）。
+- 暂缓（hold）约定：排队中的单 bump 到优先级 2000 就永远不会被放给自领机（兜底只认 1000）；解除 bump 回 1000。
+- `progress-sync` 加看板待审数对账告警（只读不写）：看板数与条目表现算 open 数相差 >50 格且 >10% 的册报 WARN，并显示看板待审数最后刷新时间。
+- 自领机失联退避（恢复 12-16 取消的规则，用户 12-22 点头）：自领机（enabled=1，不含派单机）2 小时内失联 ≥3 次且这段时间没有一张跑成，停领 4 小时（`GUJI_JOBS_BACKOFF_N` 等可调，N=0 关）。进入／结束各记一条 backoff 事件，`guji job workers` 的备注显示「退避到…」；手动解除 `guji job machine unbackoff <机器>`。
+- 退避下限：没在退避的在线自领机（5 分钟内报过到）扣掉这台后少于 5 台时不让它进退避，并记一条说明事件（`GUJI_JOBS_BACKOFF_MIN_LEFT`，0 关）；退避结束后失联从头算。
+- PATCH（12-22，Web，CV4／GM4 请，**草稿**）：`land-web` 写人裁事件时，票里带 `page_sha`（投票当时那页的页状态戳，cv `rulings.page_cells_sha` 口径）就原样转抄进 `target.anchor.page_sha`；没带（旧票、条目没戳）就不写，不写空串，也不用落字当下的现行页状态去补。票的 `page_sha` 由待审条目（cv 写入）带到网页再随票送回（网页与边缘函数另有草稿 PR）。
+
 ## [0.8.86] - 2026-12-22
 
 > 发版说明（GM2）：盖 u 的页状态戳核对扩面。事件带新产物戳而账未入时会整批报 UidMissing，先 `guji uid advance <册>` 再写。land-web 对 AI 事件遇人裁一律不落，除非带 override_human。
