@@ -238,6 +238,8 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         from .ai_hold import held
         if held(ws, r.get("batch"), r.get("level")):                  # 暂不落的 AI 批次（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
             continue
+        if r.get("level") == "ai" and re.search(r"[ab]$", str(r.get("k") or "")):   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22：空上下文下三票照样放行）；人裁不受影响
+            continue
         if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落
             from .ai_hold import retracted
             if r["shape"] in retracted(ws, str(r["book"])).get(int(r["u"]), ()):
