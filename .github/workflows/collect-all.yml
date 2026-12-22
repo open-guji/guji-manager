@@ -47,7 +47,7 @@ env:
   # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
   # ＋ --max-books：一趟最多收几册，先收欠的；余下记进读票游标下趟接着收，票不丢。两本书仍在 COLLECT_EXCLUDE 里，
   # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
-  COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2;96mid1ogzk=-j 1 --max-books 6;995ejelvk0=-j 1 --max-books 8"
+  COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2;96mid1ogzk=-j 1 --max-books 6;995ejelvk0=-j 1 --max-books 8 --no-ai"
 
 jobs:
   # 按书拆并行 job（GM4 12-05，CV0／总管批）：每本书自己的 runner、自己的缓存，一本被杀（143）不再拖垮别的书，
