@@ -1511,7 +1511,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     lost, lost_soft = lost_chars(rows, new_char, split=True, exempt_us=exempt_us, ref_chars=ref_chars, col_ref_len=col_ref_len)
     if lost_soft and merge and not ref_chars and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         # v0.8.78（总管 12-22）：读不到整理本对位数据时，有删格就拦、记待对账（没有整理本的书另记这个原因，交人看）；放行要写 GUJI_SWAP_ALLOW_CHAR_DELETE=1＋理由
-        problems.append(f"换包删了 {len(lost_soft)} 个旧格上的字，且读不到整理本对位数据（没有整理本或产物包不可读），核不了是否丢正文；旧文本不动，交人看：" + "；".join(lost_soft[:8]))
+        # 0.8.81（GM4 干跑）：并进同一张「正文字被删」清单一次列全，不再另起一条被截成第一条（168:7:1 因此漏列）
+        notes.append("读不到整理本对位数据（没有整理本、产物包不可读或没有 plan.json）：零星删格也按硬拦列出，核不了是否丢正文")
+        lost = list(lost) + [f"{t}（无整理本对位数据）" for t in lost_soft]
         lost_soft = []
     if lost_soft:
         notes.append(f"换包删了 {len(lost_soft)} 个零星旧格上的字（多为旧包噪点格；交书线看图确认没丢正文）：" + "；".join(lost_soft[:12]))
@@ -2094,11 +2096,15 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     ``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
     不逐块图判字（导出的 char 就是要落的字），不往 lineage 存恒等对照表，提交标题另给。"""
     if merge:       # 换包（collect／land-web 的 merge=False 只落人裁定字，不受暂缓）
-        from .hold import check as _hold_check
-        _hold = _hold_check(text_id, book, ws, via="do_book")
-        if _hold:
-            print(f"✗ {_hold}", file=sys.stderr)
-            return {"status": "blocked", "why": _hold}
+        from . import hold as _hold_mod
+        if not push:     # 干跑（不推）不受暂缓限制，只提示，免得大家习惯性带放行口（总管 12-22）；真推才拦、才记「待对账」
+            if _hold_mod.is_held(text_id, book):
+                print(f"⚠ 换包暂缓中：{text_id}:{book} 只干跑（不推），不受限；真要推仍须 --waive-hold <理由>", file=sys.stderr)
+        else:
+            _hold = _hold_mod.check(text_id, book, ws, via="do_book")
+            if _hold:
+                print(f"✗ {_hold}", file=sys.stderr)
+                return {"status": "blocked", "why": _hold}
     prov = resolve_provenance(provenance, note, title, *(detail or []))
     if not prov:
         why = (f"{book}：提交信息缺出处——版本记录行要带「GUJI-n／evt_／op_／r 号」，book-text check_cell_provenance 才放行（每日合并会卡）；"
