@@ -581,8 +581,8 @@ def _shifted_into(rows: list[dict], a: str, c: str) -> str | None:
 
 
 def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
-    """旧格 a（人裁字 c）被判「删」、也没有相邻改号接住时：同页「新增」格里字同为 c、行号同（列变）的唯一一个＝重切把这个字
-    挪到了别的列（全唐文 036:142:3:15a「說」→142:5:15，身份账已记 into）。只认唯一候选。"""
+    """旧格 a（人裁字 c）被判「删」、也没有相邻改号接住时：同页「新增」格里字同为 c、行号同（列变）或同列相邻行的唯一一个＝重切把这个字
+    挪到了别的列／前移一位（全唐文 036:142:3:15a「說」→142:5:15，身份账已记 into）。只认唯一候选。"""
     m = _CELL_RE.match(a)
     if not m:
         return None
@@ -591,8 +591,8 @@ def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
         if r.get("kind") != "新增" or not r.get("new") or r.get("nc") != c:
             continue
         mb = _CELL_RE.match(r["new"])
-        if mb and mb[1] == m[1] and int(mb[3]) == int(m[3]):
-            hits.append(r["new"])
+        if mb and mb[1] == m[1] and ((int(mb[3]) == int(m[3])) or (mb[2] == m[2] and abs(int(mb[3]) - int(m[3])) == 1)):
+            hits.append(r["new"])       # 同页：同行换了列，或同列相邻行（新包在列首多切一格、整列前移一位：汉书 16 页 2「唐」2:4:2→新增 2:4:1）
     return hits[0] if len(hits) == 1 else None
 
 
