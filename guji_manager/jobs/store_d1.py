@@ -12,8 +12,11 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import socket
+import time
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from .d1 import NOW
 
@@ -400,6 +403,23 @@ def _heavy_args(worker: str, heavy: bool | None = None) -> list:
     return out
 
 
+#: 派单模式（用户 12-21 定；12-22 协调者补）：交单缺省走派单（优先级 1000，自领不领），但 1000 的单排了 DISPATCH_WAIT_MIN 分钟
+#: 还没被派出去（没有 dispatch 事件），就放给自领机领——由领单这侧按排队时间判断，派单器停了单子也不会卡死。
+#: 单上 spec.dispatch_only＝真的只要派单（钉了 dispatch.TARGET 的机器）：不降。0＝关闭降级（回到纯 1000＝只派单）。
+#: 总开关：GUJI_JOBS_DISPATCH_WAIT_MIN（领单侧）与 jobs/cli.py 的 DEFAULT_PRIORITY（交单侧，GUJI_JOBS_DEFAULT_PRIORITY 可改回 100）。
+#: 暂缓（hold，如换包暂缓的册）＝把排队中的单 bump 到优先级 2000：兜底条件只认 =1000，2000 永远不放给自领；解除 bump 回 1000。GUJI_JOBS_DISPATCH_WAIT_MIN=0＝不放给自领（纯派单），不是立即可领。
+DISPATCH_WAIT_MIN = float(os.environ.get("GUJI_JOBS_DISPATCH_WAIT_MIN") or 10)      # 0＝不放给自领（纯派单）；每台执行机各读各的
+
+
+def _fallback_cond() -> str:
+    if DISPATCH_WAIT_MIN <= 0:
+        return "0"
+    cut = f"strftime('%Y-%m-%dT%H:%M:%fZ','now','-{int(DISPATCH_WAIT_MIN * 60)} seconds')"
+    return (f"(j.priority = 1000 AND j.updated_at <= {cut}"
+            f" AND coalesce(json_extract(j.spec, '$.dispatch_only'), 0) = 0"
+            f" AND NOT EXISTS (SELECT 1 FROM event e WHERE e.job_id = j.id AND e.stage = 'dispatch' AND e.at > {cut}))")
+
+
 _PICK = """
 SELECT j.id FROM job j
 WHERE j.status = 'queued'
@@ -408,7 +428,7 @@ WHERE j.status = 'queued'
        AND coalesce(r.book_id, '') = coalesce(j.book_id, '')))
   AND (?3 IS NULL OR j.kind IN (SELECT value FROM json_each(?3)))
   AND (?4 IS NULL OR j.id = ?4)
-  AND (j.priority < 1000 OR ?4 IS NOT NULL)   -- 优先级 ≥1000＝只接派单（run-one 指定单号）：自领的不领
+  AND (j.priority < 1000 OR ?4 IS NOT NULL OR {fallback})   -- 优先级 ≥1000＝只接派单（run-one 指定单号）；排了 N 分钟没派出去的放给自领
   AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
@@ -420,7 +440,7 @@ ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
   (j.book IS ?5) DESC, j.created_at, j.id
-LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS))
+LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond())
 
 
 def _local_free_gb() -> float:
@@ -498,6 +518,139 @@ def why_unclaimable(conn, job_id: int) -> list[str]:
     return why
 
 
+# ── 自领机失联退避（用户 12-22 定，恢复 12-16 取消的规则）──────────────────────
+#: 自领机 2 小时内失联 ≥N 次且这段时间没有一张跑成 → 停领 PAUSE_H 小时。只管自领机（enabled=1 且不指定单号），派单机不受影响。
+#: N=0 关闭。解除：`guji job machine unbackoff <机器>`（备注里记一个时间戳，之前的失联不再算），或 GUJI_JOBS_BACKOFF_N=0。
+BACKOFF_N = int(os.environ.get("GUJI_JOBS_BACKOFF_N") or 3)
+BACKOFF_WINDOW_H = float(os.environ.get("GUJI_JOBS_BACKOFF_WINDOW_H") or 2)
+BACKOFF_PAUSE_H = float(os.environ.get("GUJI_JOBS_BACKOFF_PAUSE_H") or 4)
+BACKOFF_CHECK_S = 60
+_BACKOFF_RE = re.compile(r"\[退避已解除@(\d{4}-\d\d-\d\dT[\d:.]+Z?)\]")
+#: 下限：没在退避的在线自领机（enabled=1、5 分钟内报过到）扣掉这一台后少于 BACKOFF_MIN_LEFT 台，就不让它进退避（失联高发时别把自领机全停光）
+BACKOFF_MIN_LEFT = int(os.environ.get("GUJI_JOBS_BACKOFF_MIN_LEFT") or 5)
+_backoff_cache: dict[str, tuple[float, dict | None]] = {}
+_floor_noted: set[str] = set()
+
+
+def self_claim_free_n(conn) -> int:
+    """在线、没在退避的自领机数（machine.enabled=1 且 worker 5 分钟内报过到、备注不是「退避到…」）。表只几十行。"""
+    r = conn.q("SELECT count(*) AS n FROM worker w JOIN machine m ON m.id = w.name WHERE m.enabled = 1 AND w.state <> 'stopped'"
+               " AND w.seen_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 minutes') AND coalesce(w.note, '') NOT LIKE '退避到%'")
+    return int(r[0]["n"]) if r else 0
+
+
+def _iso(ts) -> datetime | None:
+    if not ts:
+        return None
+    if isinstance(ts, datetime):
+        return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+    try:
+        d = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def backoff_decide(rows: list[dict], now: datetime, *, note: str | None = None, n: int | None = None,
+                   window_h: float | None = None, pause_h: float | None = None) -> dict | None:
+    """纯函数。rows＝这台机器近期收尾的 attempt（outcome、finished_at）。返回 None＝不退避；
+    否则 {until, lost_n, last_lost, job_id}。以最近一次失联 L 为准：L 之前 window_h 小时内失联 ≥n 次，
+    且 L 前 window_h 小时起到现在没有一张跑成，且 now < L+pause_h → 退避。备注里 [退避已解除@时间] 之前的失联不算。"""
+    n = BACKOFF_N if n is None else n
+    window_h = BACKOFF_WINDOW_H if window_h is None else window_h
+    pause_h = BACKOFF_PAUSE_H if pause_h is None else pause_h
+    if n <= 0:
+        return None
+    m = _BACKOFF_RE.findall(note or "")
+    clear = max((c for c in (_iso(x) for x in m) if c), default=None)
+    lost = []
+    for r in rows:
+        t = _iso(r.get("finished_at"))
+        if t and r.get("outcome") == "lost" and (clear is None or t > clear):
+            lost.append((t, r))
+    if not lost:
+        return None
+    lost.sort(key=lambda x: x[0])
+    last, lr = lost[-1]
+    lo = last - timedelta(hours=window_h)
+    k = sum(1 for t, _ in lost if t >= lo)
+    if k < n:
+        return None
+    if any(r.get("outcome") == "succeeded" and (_iso(r.get("finished_at")) or lo) >= lo for r in rows):
+        return None
+    until = last + timedelta(hours=pause_h)
+    if now >= until:
+        return None
+    return {"until": until, "lost_n": k, "last_lost": last, "job_id": lr.get("job_id")}
+
+
+def backoff_rows(conn, worker: str, hours: float = 8) -> list[dict]:
+    """只读小查询：按 attempt 主键最近一段（约 4000 条）取这台机器的收尾记录，不全表扫。"""
+    lo = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    return conn.q(
+        "SELECT job_id, outcome, finished_at FROM attempt WHERE id > coalesce((SELECT max(id) FROM attempt), 0) - 4000"
+        " AND worker = ?1 AND finished_at > ?2 AND outcome IN ('lost', 'succeeded')", [worker, lo])
+
+
+def backoff_state(conn, worker: str, pol: dict | None = None, *, now: datetime | None = None, note: str | None = None) -> dict | None:
+    """带缓存（每机每 BACKOFF_CHECK_S 秒查一次库）的退避判断。"""
+    if BACKOFF_N <= 0:
+        return None
+    t = time.time()
+    hit = _backoff_cache.get(worker)
+    if hit and t - hit[0] < BACKOFF_CHECK_S:
+        return hit[1]
+    if note is None:
+        try:
+            r = conn.q("SELECT note FROM machine WHERE id = ?", [worker]) if machine_table_exists(conn) else []
+            note = (r[0]["note"] if r else None)
+        except Exception:
+            note = None
+    try:
+        st = backoff_decide(backoff_rows(conn, worker), now or datetime.now(timezone.utc), note=note)
+        if st and not (hit and hit[1]) and BACKOFF_MIN_LEFT > 0:      # 新进退避前看下限
+            left = self_claim_free_n(conn) - 1
+            if left < BACKOFF_MIN_LEFT:
+                if worker not in _floor_noted and st.get("job_id"):
+                    _floor_noted.add(worker)
+                    conn.batch([("INSERT INTO event (job_id, stage, level, msg) VALUES (?, 'backoff', 'warn', ?)",
+                                 [st["job_id"], f"{worker} 本该退避（{BACKOFF_WINDOW_H:g} 小时内失联 {st['lost_n']} 次、没跑成），"
+                                                f"但没在退避的在线自领机只剩 {left + 1} 台，扣掉它不足 {BACKOFF_MIN_LEFT} 台，这次不退避"])])
+                st = None
+    except Exception:                                   # 查不到就不退避（别因为退避判断把机器全停了）
+        st = None
+    _backoff_cache[worker] = (t, st)
+    return st
+
+
+def _backoff_event(conn, worker: str, st: dict | None, was: dict | None) -> None:
+    """进入／结束退避各记一条事件（挂在最近那张失联单上，stage=backoff），workers 的备注里也写。"""
+    if st and not was and st.get("job_id"):
+        msg = (f"{worker} 自领机退避：{BACKOFF_WINDOW_H:g} 小时内失联 {st['lost_n']} 次、没有跑成，"
+               f"停领到 {st['until']:%Y-%m-%dT%H:%MZ}（解除：guji job machine unbackoff {worker}）")
+    elif was and not st and was.get("job_id"):
+        msg = f"{worker} 自领机退避结束，恢复领单"
+        st = was
+    else:
+        return
+    try:
+        conn.batch([("INSERT INTO event (job_id, stage, level, msg) VALUES (?, 'backoff', 'warn', ?)",
+                     [st["job_id"], msg])])
+    except Exception:
+        pass
+
+
+def machine_unbackoff(conn, mid: str) -> bool:
+    """手动解除退避：在机器备注里记 [退避已解除@时间]，此前的失联不再算。"""
+    _need_machine_table(conn)
+    stamp = f"[退避已解除@{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}]"
+    got = conn.batch([("UPDATE machine SET note = trim(coalesce(note, '') || ' ' || ?2) WHERE id = ?1 RETURNING id",
+                       [mid, stamp])])[0]
+    _backoff_cache.pop(mid, None)
+    return bool(got)
+
+
+
 def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=None,
           seen: dict | None = None, reap_too: bool = False, skip_books: list[str] | None = None) -> tuple[dict, dict] | None:
     """领一条可跑的单，返回 (job, attempt)；没有就 None。
@@ -511,6 +664,19 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
         if seen is not None:
             conn.batch([_seen_stmt(worker, **{"state": "idle", **{k: v for k, v in seen.items() if k != "job_id"}})])
         return None
+    if only is None and pol is not None and pol["enabled"] and BACKOFF_N > 0:
+        was = (_backoff_cache.get(worker) or (0, None))[1]
+        st = backoff_state(conn, worker, pol)
+        if bool(st) != bool(was):
+            _backoff_event(conn, worker, st, was)
+        if st:
+            if seen is not None:
+                sn = {k: v for k, v in seen.items() if k not in ("job_id", "note")}
+                conn.batch([_seen_stmt(worker, **{"state": "idle", **sn,
+                                                  "note": f"退避到{st['until']:%m-%d %H:%MZ}（失联{st['lost_n']}次）"})])
+            return None
+        if was and seen is not None:
+            seen = {**seen, "note": "退避已结束"}
     t = _tag()
     stmts = _reap_stmts(_tag(), LOST_FREE) if reap_too else []
     off = len(stmts)

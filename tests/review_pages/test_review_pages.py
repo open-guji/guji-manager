@@ -480,7 +480,7 @@ def test_near_pair_build_and_events(tmp_path):
     decs = PA.near_pair_decisions(side, docs)
     assert {d["id"]: d["status"] for d in decs} == {"v2:vol01:1:1:1": "pick", "v2:vol01:1:1:2": "pick",
                                                     "v2:vol01:1:1:3": "pick", "v2:vol01:1:1:4": "unclear"}
-    sp = PA.to_specs(decs, "b1", "t")
+    sp = PA.to_specs(decs, "vol01", "t")
     got = {s["key"]: (s["kind"], s["payload"].get("v"), s["payload"].get("char") or s["payload"].get("shape")) for s in sp}
     assert got == {"v2:vol01:1:1:2": ("confirm", "confirm", "書"), "v2:vol01:1:1:3": ("confirm", "confirm", "盡")}
 
@@ -514,7 +514,7 @@ def test_lib_audit_build_and_events(tmp_path):
             dict(id="nope", char="官", how="click", v="evict", t=1)]
     decs = PA.lib_audit_decisions(side, docs)
     assert [d["status"] for d in decs] == ["relabel", "relabel_bad", "evict", "near_form"]
-    sp = PA.to_specs(decs, "b1", "t")
+    sp = PA.to_specs(decs, "vol01", "t")
     assert [s["payload"]["v"] for s in sp] == ["relabel", "evict", "near_form"]
     ev = sp[1]["payload"]
     assert ev["review"] is True and ev["char_self"] == "官"     # 审阅页撤库 → cv evict_review 闸：文本撤下、重新人审
@@ -522,7 +522,7 @@ def test_lib_audit_build_and_events(tmp_path):
     assert all(s["kind"] == "glyph_audit" and s["payload"]["instance_id"] == s["key"] for s in sp)
     # 撤库保留字（11-28）：不出普通事件（会作废人裁），单列 keep-human 清单（keep_text，2026-12-02）
     d2 = PA.lib_audit_decisions(side, [dict(id="v2:vol01:1:1:3", char="官", how="click", v="evict_keep", t=2)])
-    assert PA.to_specs(d2, "b1", "t") == []
+    assert PA.to_specs(d2, "vol01", "t") == []
     keep = PA.keep_specs(d2, "t")
     assert keep == [{"v": "evict", "instance_id": "v2:vol01:1:1:3", "keep_text": True, "old_char": "官",
                      "note": keep[0]["note"]}]
@@ -572,7 +572,7 @@ def test_cli_pair_events(tmp_path, capsys):
     (res / "x.json").write_text(json.dumps(dict(id="v2:vol01:1:1:1", char="官", how="click", v="evict", t=1)), encoding="utf-8")
     ev = tmp_path / "ev.jsonl"
     main(["pair-events", "lib_audit", "--items", str(out.with_suffix(".items.json")), "--results", str(res),
-          "--book", "b1", "--out", str(ev)])
+          "--book", "vol01", "--out", str(ev)])
     rows = [json.loads(l) for l in ev.read_text(encoding="utf-8").splitlines()]
     assert rows[0]["kind"] == "glyph_audit" and rows[0]["payload"]["v"] == "evict"
     assert "dry-run" in capsys.readouterr().out

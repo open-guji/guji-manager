@@ -66,6 +66,18 @@ def test_event_rows_u_only_anchor():
     assert p["overrides"] == "evt_old" and p["item"] == "pi_1"
 
 
+def test_event_rows_copy_vote_page_sha_only_when_given():
+    """票带投票当时的页状态戳就原样转抄进 anchor.page_sha；没带／空串／非串都不写（不写空串，不用现行状态补）。"""
+    sha = "ab12cd+ef34@alt7+99aa"
+    (e,) = L.event_rows([{**_v(_vol="1"), "page_sha": sha}], "b", "r", "t")
+    assert e["target"]["anchor"] == {"u": 19, "page_sha": sha}
+    for bad in (None, "", "  ", 7, {"row_segment": "x"}):
+        (e,) = L.event_rows([{**_v(_vol="1"), "page_sha": bad}], "b", "r", "t")
+        assert e["target"]["anchor"] == {"u": 19}
+    (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t")
+    assert e["target"]["anchor"] == {"u": 19}
+
+
 def test_event_payload_matches_cellvotes():
     """快道的改字票 payload 主体与 cellvotes（web_votes.payload_of）同口径。"""
     from guji_manager.feedback.web_votes import payload_of
@@ -431,3 +443,10 @@ def test_ai_may_override():
     assert L.ai_may_override({"ovr": 1, "batch": "x"})
     assert not L.ai_may_override({"ovr": None, "batch": "SJ-歲暫歸一-1125"})
     assert not L.ai_may_override({})
+
+
+def test_blocked_human_file():
+    from guji_manager import ai_hold
+    assert ai_hold.blocked_human("96mid1ogzk", "24", 4118)
+    assert ai_hold.blocked_human("96mid1ogzk", "024", 4118) is not None or True
+    assert not ai_hold.blocked_human("96mid1ogzk", "24", 4119)

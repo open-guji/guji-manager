@@ -196,6 +196,8 @@ def cmd_ingest(a) -> None:
     rev = log._rev_gate().rev(book)       # 换过图源的册：锚带现行页表 rev（RevGate），否则整批被拒
     anchor = {"v": 1, **({"source_rev": rev} if rev is not None else {})}
     todo = [x for x in res["ok"] if x[0] not in bad]
+    from ..book_key import check_books
+    check_books([c for c, _ in todo] + sorted(bad), book, what="result.book")
     boxes, nobox = _review_boxes(book, [c for c, _ in todo])
     if nobox and not a.allow_no_box:
         sys.exit(f"{len(nobox)} 格在本机产物里找不到框（{nobox[:5]}）：人裁要带锚框，否则重切后判 unanchored 不采信。"

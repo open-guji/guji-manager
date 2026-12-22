@@ -160,3 +160,35 @@ def test_full_pull_prunes_rows_deleted_in_central(env):
     r = ds.pull(home, "w1", client=dc, full=True)
     assert r["pruned"] == 2
     assert [x["id"] for x in _lines(root / "01.jsonl")] == ["e1"] and not (root / "02.jsonl").exists()
+
+
+def _pend_rows(root, ids):
+    from open_guji_cv.core import decision_rows as dr
+    rows = []
+    for i, n in enumerate(ids):
+        ev = {"id": n, "ts": "2026-12-22T00:00:00Z", "batch": "RJ", "seq": i + 1, "actor": "user", "kind": "confirm",
+              "target": {"unit": "cell", "key": f"01:5:6:{i + 1}", "anchor": {"u": 90 + i}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "S"}}
+        rows.append(dr.event_dict_to_row(ev, "w1"))
+    (root / "pending").mkdir(parents=True)
+    (root / "pending" / "RJ.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_push_pending_keeps_rejected_rows(env, monkeypatch):
+    """Worker 回 rejected（PR 261 partial）：被拒行留在 pending 并报出，其余并入本机，不丢行。"""
+    dc, home = env
+    root = home / "main" / "w1" / "feedback" / "decisions"
+    _pend_rows(root, ["evt_ok", "evt_bad"])
+    monkeypatch.setattr(dc, "submit_many", lambda *a, **k: {"submitted": 2, "inserted": 1, "rejected": [{"id": "evt_bad", "reason": "book≠格键首段"}]})
+    r = ds.push_pending(home, "w1", client=dc)
+    assert r["rejected"][0]["id"] == "evt_bad" and r["failed"]
+    assert [x["id"] for x in _lines(root / "pending" / "RJ.jsonl")] == ["evt_bad"]
+    assert [x["id"] for x in _lines(root / "01.jsonl")] == ["evt_ok"]
+
+
+def test_submit_events_raises_on_rejected(env, monkeypatch):
+    dc, home = env
+    monkeypatch.setattr(dc, "submit_many", lambda *a, **k: {"submitted": 1, "inserted": 0, "rejected": [{"id": "e1"}]})
+    ev = {"id": "e1", "ts": "2026-12-22T00:00:00Z", "batch": "B", "seq": 1, "actor": "user", "kind": "confirm",
+          "target": {"unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "S"}}
+    with pytest.raises(ValueError, match="被中心库拒收"):
+        ds.submit_events("w1", [ev], client=dc)

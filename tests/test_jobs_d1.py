@@ -577,3 +577,131 @@ def test_reap_writes_lost_reason(conn):
     _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att2["id"])
     S.reap(conn)
     assert _j.loads(S.detail(conn, b["id"])["attempts_rows"][0]["log_tail"])["lost"]["mode"] == "dispatch"
+
+
+# ── 12-22：缺省走派单＋排满 N 分钟没派出去放给自领 ───────────────────────────────
+
+def _age(conn, jid, minutes):
+    _set(conn, "UPDATE job SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' minutes') WHERE id = ?",
+         minutes, jid)
+
+
+def test_p1000_falls_back_to_self_claim_after_wait(conn):
+    a = S.submit(conn, _spec("vol01"), "fa", by="A20", why="测", priority=1000)
+    assert S.claim(conn, "w1") is None                  # 刚交：只接派单
+    _age(conn, a["id"], 5)
+    assert S.claim(conn, "w1") is None                  # 5 分钟还没到
+    _age(conn, a["id"], 11)
+    got = S.claim(conn, "w1")
+    assert got is not None and got[0]["id"] == a["id"]  # 排满 10 分钟没派出去，自领可领
+
+
+def test_p1000_dispatched_recently_not_stolen(conn):
+    a = S.submit(conn, _spec("vol01"), "fb", by="A20", why="测", priority=1000)
+    _age(conn, a["id"], 30)
+    _set(conn, "INSERT INTO event (job_id, stage, level, msg) VALUES (?, 'dispatch', 'info', '派单 → cc-B-1')", a["id"])
+    assert S.claim(conn, "w1") is None                  # 刚派出去（10 分钟内有 dispatch 事件）：不抢
+
+
+def test_p1000_dispatch_only_never_falls_back(conn):
+    a = S.submit(conn, {**_spec("vol01"), "dispatch_only": True}, "fc", by="A20", why="测", priority=1000)
+    _age(conn, a["id"], 120)
+    assert S.claim(conn, "w1") is None                  # 钉了 TARGET：排再久也不降
+
+
+def test_p1000_fallback_switch_off(monkeypatch):
+    monkeypatch.setattr(store_d1, "DISPATCH_WAIT_MIN", 0)
+    assert store_d1._fallback_cond() == "0"
+
+
+def test_default_submit_priority():
+    import argparse
+    from guji_manager.jobs import cli
+    assert cli.submit_priority(argparse.Namespace(priority=None, self_claim=False)) == cli.DEFAULT_PRIORITY == 1000
+    assert cli.submit_priority(argparse.Namespace(priority=None, self_claim=True)) == 100
+    assert cli.submit_priority(argparse.Namespace(priority=10, self_claim=False)) == 10
+
+
+# ── 12-22：自领机失联退避 ─────────────────────────────────────────────────────
+
+from datetime import datetime, timedelta, timezone
+
+
+def _row(now, mins_ago, outcome, job_id=1):
+    return {"job_id": job_id, "outcome": outcome,
+            "finished_at": (now - timedelta(minutes=mins_ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+
+
+def test_backoff_decide():
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    lost3 = [_row(now, 30, "lost"), _row(now, 60, "lost"), _row(now, 90, "lost")]
+    st = store_d1.backoff_decide(lost3, now)
+    assert st and st["lost_n"] == 3 and st["until"] == now - timedelta(minutes=30) + timedelta(hours=4)
+    assert store_d1.backoff_decide(lost3[:2], now) is None                       # 只 2 次
+    assert store_d1.backoff_decide(lost3 + [_row(now, 100, "succeeded")], now) is None   # 窗口内有跑成
+    old = [_row(now, 300, "lost"), _row(now, 330, "lost"), _row(now, 360, "lost")]
+    assert store_d1.backoff_decide(old, now) is None                              # 4 小时已过
+    spread = [_row(now, 30, "lost"), _row(now, 200, "lost"), _row(now, 400, "lost")]
+    assert store_d1.backoff_decide(spread, now) is None                           # 不在同一个 2 小时内
+    clr = (now - timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert store_d1.backoff_decide(lost3, now, note=f"x [退避已解除@{clr}]") is None  # 解除后此前的失联不算
+    assert store_d1.backoff_decide(lost3, now, n=0) is None
+
+
+def _lost_attempts(conn, worker, n):
+    for i in range(n):
+        a = _sub(conn, f"b{worker}{i}", book=f"vol{i + 1:02d}")
+        j, att = S.claim(conn, worker)
+        _set(conn, "UPDATE attempt SET outcome = 'lost', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes') WHERE id = ?", att["id"])
+        _set(conn, "UPDATE job SET status = 'failed' WHERE id = ?", j["id"])
+
+
+def test_claim_backs_off_self_claim_machine(conn, monkeypatch):
+    monkeypatch.setattr(store_d1, "BACKOFF_MIN_LEFT", 0)     # 下限另测
+    _set(conn, "INSERT INTO machine (id, name, machine_uuid, env_kind, pool, enabled) VALUES ('wb','wb','u','claude-cloud','auto',1)")
+    _lost_attempts(conn, "wb", 3)
+    store_d1._backoff_cache.clear()
+    _sub(conn, "bnew", book="vol09")
+    spec_ok = S.claim(conn, "wb", seen={"session": "s", "done": 0})
+    assert spec_ok is None                                                       # 退避：不领
+    w = [x for x in S.workers(conn) if x["name"] == "wb"][0]
+    assert "退避到" in (w["note"] or "")
+    assert any(e["stage"] == "backoff" for e in conn.q("SELECT stage FROM event"))
+    # 手动解除
+    assert store_d1.machine_unbackoff(conn, "wb")
+    store_d1._backoff_cache.clear()
+    assert S.claim(conn, "wb") is not None
+    # 其他机器不受影响
+    store_d1._backoff_cache.clear()
+
+
+def test_backoff_floor_keeps_min_self_claim(conn, monkeypatch):
+    for m in ("wb", "o1", "o2"):
+        _set(conn, "INSERT INTO machine (id, name, machine_uuid, env_kind, pool, enabled) VALUES (?,?,'u','claude-cloud','auto',1)", m, m)
+        _set(conn, "INSERT INTO worker (name, state) VALUES (?, 'idle')", m)
+    _lost_attempts(conn, "wb", 3)
+    store_d1._backoff_cache.clear(); store_d1._floor_noted.clear()
+    _sub(conn, "fl", book="vol09")
+    # 在线自领机只有 3 台，扣掉 wb 剩 2 < 5：不退避，照常领，并记一条说明
+    assert S.claim(conn, "wb") is not None
+    assert any("不退避" in e["msg"] for e in conn.q("SELECT msg FROM event WHERE stage = 'backoff'"))
+    # 下限放到 1：剩 2 ≥ 1，退避
+    monkeypatch.setattr(store_d1, "BACKOFF_MIN_LEFT", 1)
+    store_d1._backoff_cache.clear()
+    _sub(conn, "fl2", book="vol10")
+    assert S.claim(conn, "wb") is None
+
+
+def test_backoff_counts_restart_after_release():
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    old = [_row(now, 300, "lost"), _row(now, 310, "lost"), _row(now, 320, "lost")]    # 退避早已结束
+    assert store_d1.backoff_decide(old, now) is None
+    assert store_d1.backoff_decide(old + [_row(now, 5, "lost")], now) is None          # 放出来后新失联 1 次，从头算
+
+
+def test_p2000_hold_never_falls_back(conn):
+    """暂缓（hold）＝优先级 2000：领单兜底只放 1000，2000 排再久自领也不领；lost 转 1000 不降它。"""
+    a = S.submit(conn, _spec("vol01"), "hd", by="A20", why="测", priority=2000)
+    _age(conn, a["id"], 600)
+    assert S.claim(conn, "w1") is None
+    assert S.get(conn, a["id"])["priority"] == 2000

@@ -144,7 +144,12 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--batch", default=None,
                    help="批次名（缺省取环境变量 GUJI_JOBS_BATCH）：同一提交人同一批次的单全部结束后汇总通知一次；"
                         "任一条失败／拦下，收尾约 5 分钟即单独通知，不等整批。不进指纹")
-    s.add_argument("--priority", type=int, default=100, help="越小越先，缺省 100；插队给 10")
+    s.add_argument("--priority", type=int, default=None,
+                   help=f"越小越先；缺省走派单（{DEFAULT_PRIORITY}＝只接派单，排满 10 分钟没派出去放给自领机）；插队给 10；"
+                        "要让自领机立刻领给 100（或加 --self-claim）")
+    s.add_argument("--self-claim", action="store_true", help="明确只能自领：优先级 100，不等派单（同 --priority 100）")
+    s.add_argument("--dispatch-only", action="store_true",
+                   help="真的只要派单（你已建 dispatch.TARGET.<单号>）：排再久也不降给自领机")
     s.add_argument("--after", type=int, action="append", default=[], help="等这条任务成功后再跑（可多次）")
     s.add_argument("--again", action="store_true", help="同配置已跑过也再跑一次")
     s.add_argument("--no-base-check", action="store_true", help="不核 base 包在不在（缺省交单前查 R2，查到没有就拒）")
@@ -242,6 +247,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     x.add_argument("id")
     x = ms.add_parser("undrain", help="管理员：恢复领单")
     x.add_argument("id")
+    x = ms.add_parser("unbackoff", help="管理员：解除自领机失联退避（2 小时内失联 ≥3 次且没跑成会停领 4 小时；此前的失联不再算）")
+    x.add_argument("id")
     x = ms.add_parser("retire", help="管理员：退役（置排空并记备注，不删行）")
     x.add_argument("id")
     x.add_argument("--why", default="retired")
@@ -268,6 +275,18 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--limit", type=int, default=2000, help="最多取多少单")
     s.add_argument("--from-json", default=None, help="读 `guji_jobs ls --all --json` 的导出（不连库；没有逐次领单，退回任务级时间）")
     s.add_argument("--json", action="store_true")
+
+
+#: 交单缺省优先级（12-22 起走派单；出问题一处改回 100，或设 GUJI_JOBS_DEFAULT_PRIORITY=100）
+DEFAULT_PRIORITY = int(os.environ.get("GUJI_JOBS_DEFAULT_PRIORITY") or 1000)
+
+
+def submit_priority(a) -> int:
+    """--priority 明给就用（插队 10 等保持原样）；--self-claim＝100；否则 DEFAULT_PRIORITY。"""
+    p = getattr(a, "priority", None)
+    if p is not None:
+        return p
+    return 100 if getattr(a, "self_claim", False) else DEFAULT_PRIORITY
 
 
 def _spec_from_args(a) -> dict:
@@ -597,6 +616,8 @@ def _cmd_machine_inner(a, db, MS, MachineConflict, MachineUnknown) -> None:
                       "registered_at", "seen_at", "note"):
                 print(f"{k:<16} {m.get(k)}")
             print(f"{'收尾结果':<16} {m.get('attempts') or '（无）'}")
+    elif ma == "unbackoff":
+        print("已解除退避" if db(MS.machine_unbackoff, a.id) else f"✗ 没有机器 {a.id}")
     elif ma in ("set", "drain", "undrain", "retire"):
         kw = {}
         if ma == "set":
@@ -634,6 +655,8 @@ def cmd_job(a) -> None:
             _pin_min(raw)               # 钉的字形库清单带排除名单（min_manager）→ 抬 manager_min，旧执行机不领（GM2 12-22）
             from .cv_manager_min import raise_for_cv as _cv_min
             _cv_min(raw)                # 钉的 cv 版本要求更高的 manager（如 cv≥0.12.13 要 manager≥0.8.80，表在 cv_manager_min.py）
+            if getattr(a, "dispatch_only", False):
+                raw["dispatch_only"] = True    # 只要派单：领单侧不把它降给自领机（不进指纹）
             from .auto_pages import resolve as _auto_pages
             _auto_pages(raw)            # 缺省只重放受影响的页（用户 11-20 定）；--pages all 整册
             if raw.get("db_rev") is None:
@@ -691,7 +714,7 @@ def cmd_job(a) -> None:
             print("指纹", h)
             return
         db = db0 if merged is not None else S.DB()
-        row = db(S.submit, spec, h, by=_actor(), why=spec.get("why"), priority=a.priority,
+        row = db(S.submit, spec, h, by=_actor(), why=spec.get("why"), priority=submit_priority(a),
                  depends_on=a.after, again=a.again)
         if merged:
             print(f"⇢ 并入排队中的 #{merged['id']}：页号 {merged['old_pages']} → {merged['new_pages']}"

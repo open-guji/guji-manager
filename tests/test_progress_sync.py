@@ -141,3 +141,13 @@ def test_board_fields_released_and_no_judged():
     assert board_fields(ex, "L", {"frozen_version": "1.0.0"}) == {"cells_total": 50, "stage": "released"}   # 包没记 judged：不写
     assert board_fields(ex, "X") == {}
     assert mixed_decide({"steps": {"seed_admit": 232, "char_decide": 8}}) and not mixed_decide({"steps": {"seed_admit": 232}})
+
+
+def test_pending_alerts_thresholds():
+    from guji_manager.progress_sync import pending_alerts
+    rows = [{"book": "b", "vol": "01", "board": 1000, "open": 800, "board_at": "t"},     # 差 200、20% → 报
+            {"book": "b", "vol": "02", "board": 1000, "open": 960, "board_at": "t"},     # 差 40 ≤ 50 → 不报
+            {"book": "b", "vol": "03", "board": 5000, "open": 4800, "board_at": "t"},    # 差 200 但 4% → 不报
+            {"book": "b", "vol": "04", "board": None, "open": 120, "board_at": None}]    # 差 120、100% → 报
+    got = pending_alerts(rows)
+    assert [(g["vol"], g["diff"]) for g in got] == [("01", 200), ("04", 120)]
