@@ -114,8 +114,10 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
     if tot["known"]:
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(tot["oc"] / tot["known"], 4), tot["known"], "all", "ratio",
                         {"no_ctx": tot["rows"] - tot["known"]}))
-    out.append(_row(ts, f"BOOK.{ws}.ALL.GM3C.CARVE_TABLE_ROWS", len(carve) if carve is not None else -1, 1, "all", "count",
-                    {"source": "loaded" if carve is not None else "none"}))
+    cr = _row(ts, f"BOOK.{ws}.ALL.GM3C.CARVE_TABLE_ROWS", len(carve) if carve is not None else -1, 1, "all", "count",
+              {"source": "loaded" if carve is not None else "none"})
+    cr["quality"] = "GOOD"  # 配置类状态值，不是比值；n=1 不应被小样本保护判成 UNCERTAIN（−1＝无表，不是坏数据）
+    out.append(cr)
     return out
 
 
