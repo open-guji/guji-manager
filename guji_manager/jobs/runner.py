@@ -352,6 +352,7 @@ class Job:
             e["GUJI_ALLOW_NO_EVENTS"] = "1"
         e.update(_ctx_env)                    # 文意 L2 编码器自检的结果（GUJI_CTX_ENCODER_DIR／GUJI_CV_L2_STRICT），单上 env 在下面可覆盖
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
+        e["GUJI_DECISIONS_STRICT"] = "1"      # db pull 拉决定失败按失败算（cli_db._decisions_pull），不许只警告（12-22 #30289）
         e.update(self.spec.get("env") or {})
         # GUJI_ALLOW_NO_EVENTS 只由执行方按「拉库后 events 目录真没有」自己放行（_allow_no_events_if_missing），
         # 单上／环境里写的一律不认（12-10，KX #23479：单上带了它，人裁读不到也照跑，体检不报）
@@ -904,10 +905,66 @@ class Job:
                                        f"多半不认决定表（cv ≤0.10.67 只读 events/），会把人判过的格当没人裁。换认决定表的 cv 重跑"
                                        f"（等 CV0 定哪个版本）；确认与本单无关再在单上加 env.GUJI_ALLOW_OLD_CV_DECISIONS=1")
 
+    def _central_human_all(self, book: str) -> int | None:
+        """中心库决定表这一册 level=human 的全部行数（翻页数；人裁一册通常几百到几千行）；问不到回 None。"""
+        try:
+            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+            from ..decisions_client import DecisionsClient
+            e = self.env()
+            dc = DecisionsClient(branch=e.get("GUJI_DATA_BRANCH") or "main", token=e.get("GUJI_DATA_TOKEN"))
+            n, seq = 0, 0
+            while True:
+                rows, seq, more = dc.rows_page(str(ws_id), since_seq=seq, level="human", book=book)
+                n += len(rows)
+                if not more:
+                    return n
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _verify_decisions_complete(self) -> None:
+        """本机 decisions/<册>.jsonl 的人裁行数要不少于中心库该册的（12-22 #30289：只漏一部分、读到的不是 0 时，
+        「读 0 条」闸放得过去）。少了：先整刷一次（decision pull --full）再数，仍少或没拉成就记环境类失败退回重排——
+        准备段已按旧的数跑过，整刷后也得重排才能重做准备段，所以整刷只为让下一次不再缺。"""
+        if self.dry or not self.ws:
+            return
+        book = self.spec.get("book")
+        if not book:
+            return
+        central = self._central_human_all(str(book))
+        if central is None:
+            self.ev("问不到中心库决定表，没法核对本机决定条数（不拦）", level="warn")
+            return
+        _prod, fb = self._cv_roots()
+        f = Path(fb) / "decisions" / f"{book}.jsonl"
+
+        def local_n() -> int:
+            n = 0
+            if f.is_file():
+                with f.open(encoding="utf-8") as fh:
+                    for ln in fh:
+                        if '"human"' in ln:
+                            try:
+                                n += json.loads(ln).get("level") == "human"
+                            except ValueError:
+                                continue
+            return n
+        n = local_n()
+        if n >= central:
+            return
+        self.ev(f"本机决定文件里人裁 {n} 条，中心库 {central} 条：少了，整刷一次再看", level="warn")
+        try:
+            ws_id = json.loads((Path(self.ws) / ".central.json").read_text(encoding="utf-8"))["ws"]
+            self.guji("decision", "pull", str(ws_id), "--full", outcome="failed")
+        except (StageError, OSError, ValueError, KeyError) as e:
+            self.ev(f"整刷决定失败：{e}", level="warn")
+        raise StageError("failed", f"本机决定文件人裁 {n} 条、中心库 {central} 条（{book}）：db pull 没把决定拉全，"
+                                   f"已整刷一次，退回重排（重排会重做准备段）", env=True)
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._allow_no_events_if_missing()
         self._gate_old_cv_decisions()
+        self._verify_decisions_complete()
         self._cap_cache_dir()
         self._log_cache_dir()
         self._migrate_decide_name()

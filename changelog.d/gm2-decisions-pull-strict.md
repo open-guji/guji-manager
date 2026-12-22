@@ -1,0 +1,1 @@
+- PATCH（12-22，GM2，#30289）：①执行机（runner 的环境带 `GUJI_DECISIONS_STRICT=1`，单上可覆盖）上 `guji db pull` 拉决定（text_decision→decisions/）失败按**失败**算，退出码非 0，准备段失败、单子退回重排；其它场合仍只警告；②开跑前核对：本机 `decisions/<册>.jsonl` 的人裁行数少于中心库该册的（只漏一部分，「读 0 条」闸挡不住），先 `guji decision pull <ws> --full` 整刷再记环境类失败退回重排；问不到中心库只警告不拦。

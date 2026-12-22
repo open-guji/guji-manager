@@ -136,6 +136,10 @@ def _decisions_pull(ws_dir: Path, branch: str) -> dict:
         return decisions_sync.pull(ws_dir, branch=branch)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         print(f"⚠️  拉决定失败（cv 读不到最新的单字决定）：{e}", file=sys.stderr)
+        if os.environ.get("GUJI_DECISIONS_STRICT") == "1":
+            # 执行机（runner 的 env 带它）：拉决定失败＝拉库失败，不许只警告，否则 cv 少读人裁还照跑
+            # （12-22 #30289：中心库 CPU 超限，decisions/ 0 个文件）；退出码 1 让准备段失败、单子退回重排
+            raise SystemExit(f"拉决定失败（GUJI_DECISIONS_STRICT=1，按失败处理）：{e}") from None
         return {"error": str(e)}
 
 
