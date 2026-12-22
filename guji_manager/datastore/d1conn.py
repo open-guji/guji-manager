@@ -155,6 +155,7 @@ class SqliteBackend:
         self.db.close()
 
 
+_D1_BUSY = re.compile(r"overloaded|too many resources|exceeded its CPU time limit|was reset|D1_RESET", re.I)
 RETRY_TRIES = 6          # 读、带守卫的写：最多 6 次
 
 
@@ -250,12 +251,15 @@ class HttpBackend:
                 if e.code == 409 and j.get("error") == "stale":
                     d = j.get("detail") or {}
                     raise Stale(j.get("message") or "stale", d.get("rev"), d.get("import_id")) from None
-                if (e.code == 429 or e.code >= 500) and i + 1 < tries:
+                code = e.code
+                if code == 400 and _D1_BUSY.search(f"{j.get('error', '')} {j.get('message', '')}"):
+                    code = 503                    # D1 一时过载／CPU 超时被重置：以 400 sql_error 回来，也是可重试的瞬时错
+                if (code == 429 or code >= 500) and i + 1 < tries:
                     time.sleep(_backoff(i))
                     i += 1
                     continue
                 msg = f"中心库 {e.code} {j.get('error', '')}：{j.get('message', '')}"
-                if e.code >= 500 or e.code == 429:
+                if code >= 500 or code == 429:
                     raise OperationalError(msg) from None
                 if "UNIQUE" in str(j.get("message", "")) or "constraint" in str(j.get("message", "")):
                     raise IntegrityError(msg) from None

@@ -11,6 +11,7 @@
 - PATCH（12-22，GM2）：`run-one --detach` 启动检查到时进程还活着就算起来了（升级、查中心库、磁盘下限、补装依赖可能比窗口慢，日志里暂时没「上线」）；原先把活着的进程当失败再起第二个，同一张单会有两个进程同时跑（cc-B-53 #30311 报「后台起不来」）。回退第二招前先结束第一招遗留进程。
 - PATCH（12-22，GM2）：执行机准备阶段 db-pull 遇中心库 D1 过载（503／overloaded／429）先在本机退避重试 3 次（第 n 次等 n×30 秒±抖动，写 warn 事件好计数），不再立刻退回排队换机器重来（#30342 一晚三次）；中心库连接的退避加 ±30% 抖动，一批执行机不同秒重试。GUJI_PREP_OVERLOAD_RETRIES=0 可关。
 - 收轮检查 round-check：册配置 page_kinds.cover 名单页，若 main 包该页有放行字而候选包该页 0 格，summary.json 记 cover_lost，收轮结论行加「⚠cover 页丢格」列页号与格数（只报不挡，落册前必须看图；有正文字就移出 cover 名单重放）。（WYG 汉书01线，三国志 P1 12-22 提）
+- PATCH（12-22，GM2）：任务库／中心库的 D1 过载以 400 sql_error 回来（「D1 DB is overloaded」「exceeded its CPU time limit and was reset」）时，当作可重试的瞬时错（OperationalError），领单、写回、看板等经 DB 包装层退避重试，不再直接当语句错退出（#30311 领单整批回滚后 run-one 起不来）。
 
 ## [0.8.70] - 2026-12-22
 
