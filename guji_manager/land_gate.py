@@ -1,0 +1,153 @@
+"""land_gate：写 book-text 的统一检查入口（GM4 规格 domain/GM/GM4/land_gate规格-初稿-1222.md）。
+
+**现在是 shadow 模式：只记录、不拦。** 换包（swap）、land-web、collect、land --text 四条路都经 ``do_book``，
+在那里调一次 ``land_gate()``：
+  * 把旧闸这一次的结论（problems／notes）按规格第 2 节的检查名归类，原样记一行（旧闸照常生效，land_gate 不改它的结果）；
+  * 并行跑几条新检查（pack_vs_text、simplified_in_text），只记录；
+  * 规格里还没实现的检查名列在 ``PENDING_CHECKS``，写进记录头，shadow 回放时知道哪些没覆盖。
+
+入参按「页集合」设计：``pages=None`` 即整册，给定集合时只统计集合内的页（按页换包 GUJI-810 未批准，只留口）。
+输出 ``land_gate.jsonl``（追加）：第一行 ``{"kind":"run",...}``，之后每条检查一行 ``{gate, level(stop|review|note), cells, reason_code, waived_by}``。
+转强制（GM4 12-31 前）才改成按 level=stop 拦；那之前任何异常都只吞掉、不得影响落库。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+MODE = "shadow"
+CELL_RE = re.compile(r"^(-?\d+):(-?\d+):(\d+)(\D*)$")
+NOT_TEXT = set("□〓▣ 　")
+
+#: 规格已列、这一版还没实现的检查（实现靠别的线先查清）
+PENDING_CHECKS = {
+    "jiazhu_ai_ctx": "等 GUJI-817 与 GM3 暂停令的口径",
+    "multi_ruling_latest": "史記三格取错原因由「收尾 text_decision 迁移」线在查，规则等定论",
+    "book_id_u_check": "要读身份账，等册号写法统一后接",
+    "codepoint_table_read": "等换包落地统一用字线的读码位表接口",
+    "keep_list_action": "保留清单 action 列格式由「让换包落地统一用字写法」线定，定后对齐",
+}
+
+#: 旧闸结论（problems／notes 的中文原文）→ 规格检查名。按顺序匹配，先中先得
+_CLASSIFY = [
+    ("读不到整理本对位", "col_edge"),
+    ("整列被切没", "col_edge"),
+    ("有字格不删", "lost_chars"),
+    ("正文字被删", "lost_chars"),
+    ("零星旧格", "lost_chars"),
+    ("单格放行删有字格", "lost_chars"),
+    ("人裁账不平", "human_protect"),
+    ("人裁格被改", "human_protect"),
+    ("[新增格]", "add_cells"),
+    ("新增格", "add_cells"),
+    ("整页", "page_true_chars"),
+    ("换包量闸", "char_change"),
+    ("有依据", "char_change"),
+    ("暂缓", "hold"),
+    ("保留清单", "keep_list"),
+    ("读者票", "human_protect"),
+    ("AI", "ai_hold"),
+]
+_CELLS_IN_TEXT = re.compile(r"-?\d+:-?\d+:\d+[ab]?(?:\.\d+)?")
+
+
+def classify(text: str) -> str:
+    for kw, name in _CLASSIFY:
+        if kw in text:
+            return name
+    return "other"
+
+
+def _cells(char: dict | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for pg in (char or {}).get("pages", []):
+        for col in pg.get("columns", []):
+            for x in col.get("cells", []):
+                out[x["a"]] = x.get("c") or ""
+    return out
+
+
+def _page(a: str) -> int | None:
+    m = CELL_RE.match(a)
+    return int(m[1]) if m else None
+
+
+def _in(pages, a: str) -> bool:
+    if pages is None:
+        return True
+    p = _page(a)
+    return p is not None and p in pages
+
+
+def _row(gate: str, level: str, cells, reason_code: str, reason: str = "", waived_by: str | None = None) -> dict:
+    return {"gate": gate, "level": level, "cells": list(cells)[:50], "n": len(list(cells)), "reason_code": reason_code,
+            "reason": reason[:300], "waived_by": waived_by}
+
+
+def check_pack_vs_text(old: dict[str, str], new: dict[str, str], pages, min_drop: int = 5) -> list[dict]:
+    """按页比格数：新包这页比旧文本少 ≥min_drop 格（新包没有这页＝整页不换，不算）。题署／卷题列不排除，shadow 期看数。"""
+    on, nn = {}, {}
+    for a in old:
+        p = _page(a)
+        if p is not None and _in(pages, a):
+            on[p] = on.get(p, 0) + 1
+    for a in new:
+        p = _page(a)
+        if p is not None and _in(pages, a):
+            nn[p] = nn.get(p, 0) + 1
+    rows = []
+    for p, n in sorted(on.items()):
+        if p in nn and n - nn[p] >= min_drop:
+            rows.append(_row("pack_vs_text", "review", [f"页{p}"], "page_cells_drop", f"页 {p}：旧文本 {n} 格，新包 {nn[p]} 格"))
+    return rows
+
+
+def check_simplified(old: dict[str, str], new: dict[str, str], pages, strong: frozenset[str]) -> list[dict]:
+    """要落的字（新≠旧）落在强简体表：记 review。人裁／参校本依据 shadow 期不判，回放时 GM4 看误拦。"""
+    if not strong:
+        return []
+    hit = [a for a, c in new.items() if _in(pages, a) and c in strong and old.get(a) not in (None, c)]
+    return [_row("simplified_in_text", "review", hit, "strong_simplified", f"强简体字入正文 {len(hit)} 格")] if hit else []
+
+
+def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | None, *, text_id: str = "",
+              pages: set[int] | frozenset[int] | None = None, problems=(), notes=(), out_dir: Path | str | None = None,
+              waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None) -> list[dict]:
+    """shadow：返回检查行并（有 out_dir 时）追加写 land_gate.jsonl。**永不抛、永不拦**。
+    ``source``：swap／land-web／collect／land-text／手工。``problems``／``notes``：旧闸这次的结论（中文原文）。"""
+    try:
+        old, new = _cells(old_char), _cells(new_char)
+        rows: list[dict] = []
+        wv = waivers if waivers is not None else {k: os.environ[k] for k in os.environ
+                                                  if k.startswith("GUJI_SWAP_") and k.endswith("WAIVE") and os.environ[k].strip()}
+        waived = ",".join(sorted(wv)) or None
+        for lvl, items in (("stop", problems), ("note", notes)):
+            for t in items:
+                cells = [c for c in _CELLS_IN_TEXT.findall(t) if _in(pages, c)]
+                rows.append(_row(classify(t), lvl, cells, "legacy_gate", t, waived if lvl == "note" and waived else None))
+        rows += check_pack_vs_text(old, new, pages)
+        if strong is None:
+            try:
+                from .charnorm import strong_simplified
+                strong = strong_simplified()
+            except Exception:  # noqa: BLE001
+                strong = frozenset()
+        rows += check_simplified(old, new, pages, strong)
+        if out_dir:
+            p = Path(out_dir) / "land_gate.jsonl"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            head = {"kind": "run", "mode": MODE, "book": book, "text_id": text_id, "source": source,
+                    "pages": None if pages is None else sorted(pages), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "old_cells": len(old), "new_cells": len(new), "n_checks": len(rows), "pending_checks": sorted(PENDING_CHECKS)}
+            with p.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(head, ensure_ascii=False) + "\n")
+                for r in rows:
+                    f.write(json.dumps({"kind": "check", "book": book, "source": source, **r}, ensure_ascii=False) + "\n")
+        return rows
+    except Exception as e:  # noqa: BLE001 —— shadow：任何错都不得影响落库
+        import sys
+        print(f"  ⚠ land_gate（shadow）跳过：{type(e).__name__}: {e}", file=sys.stderr)
+        return []

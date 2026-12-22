@@ -1,0 +1,37 @@
+import json
+
+from guji_manager import land_gate as lg
+
+
+def _c(cells):
+    pgs = {}
+    for a, c in cells.items():
+        pgs.setdefault(a.split(":")[0], {}).setdefault(a.split(":")[1], []).append({"a": a, "c": c})
+    return {"pages": [{"page": int(p), "columns": [{"col": int(k), "cells": v} for k, v in cols.items()]} for p, cols in pgs.items()]}
+
+
+def test_classify_legacy():
+    assert lg.classify("正文字被删 3 格") == "lost_chars"
+    assert lg.classify("整列被切没了 1 列") == "col_edge"
+    assert lg.classify("换包量闸停换线：[新增格] 700") == "add_cells"
+    assert lg.classify("人裁账不平 1 格") == "human_protect"
+    assert lg.classify("别的什么") == "other"
+
+
+def test_shadow_writes_and_never_raises(tmp_path):
+    old = _c({f"1:1:{i}": "字" for i in range(1, 8)})
+    new = _c({"1:1:1": "字", "1:1:2": "历"})
+    rows = lg.land_gate("b", "swap", old, new, problems=["正文字被删 5 格：1:1:3「字」"], notes=["x"], out_dir=tmp_path,
+                        strong=frozenset("历"), waivers={})
+    gates = {r["gate"] for r in rows}
+    assert {"lost_chars", "pack_vs_text", "other"} <= gates
+    lines = [json.loads(x) for x in (tmp_path / "land_gate.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["mode"] == "shadow" and "multi_ruling_latest" in lines[0]["pending_checks"]
+    assert lg.land_gate("b", "swap", None, None) == []         # 坏输入不抛
+
+
+def test_pages_filter():
+    old = _c({f"2:1:{i}": "字" for i in range(1, 8)} | {f"1:1:{i}": "字" for i in range(1, 8)})
+    new = _c({"2:1:1": "字", "1:1:1": "字"})
+    rows = lg.check_pack_vs_text(lg._cells(old), lg._cells(new), {2})
+    assert [r["cells"] for r in rows] == [["页2"]]

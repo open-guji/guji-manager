@@ -1,0 +1,1 @@
+- land_gate（写 book-text 的统一检查入口，shadow 只记不拦，GM2 12-22）：新增 guji_manager/land_gate.py，换包／land-web／collect／land --text 四条路都经 do_book 调一次，把旧闸这次结论按规格检查名归类写 land_gate.jsonl（出到各路 out_dir），并行记 pack_vs_text、simplified_in_text；旧闸一条不变。入参按页集合（pages，缺省整册）。jiazhu_ai_ctx／multi_ruling_latest／book_id_u_check／codepoint_table_read／保留清单 action 列还没实现，列在记录头 pending_checks。12-31 前由 GM4 回放后转强制。

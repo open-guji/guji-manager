@@ -2439,7 +2439,8 @@ def stamp_records(records: list[str], prov: str | None) -> list[str]:
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
             pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
             cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
-            detail: list[str] | None = None, fill_pages: dict | None = None, provenance: str | None = None) -> dict:
+            detail: list[str] | None = None, fill_pages: dict | None = None, provenance: str | None = None,
+            source: str | None = None) -> dict:
     """``provenance``：版本记录行的出处（GUJI-n／evt_／op_／r 号；缺省取 GUJI_PROVENANCE 或说明里已有的标记）。
     换包（merge=True）没有出处就拒落库；collect／land-web（merge=False）只告警。
     ``merge=False``／``store_lineage=False``／``title``：给 ``guji collect`` 用——格号没变、只把人裁定字直接写进 char：
@@ -2529,6 +2530,9 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     one_x = str(tv).split(".")[0] not in ("0", "")
     r = remap_in_repo(wt, vdir, ch, base=base, pending=pending, out_dir=out_dir, require_human=one_x or merge, book=book, ws=ws, ws_id=text_id, export=export,
                       merge=merge, soft_ledger=not merge, fill_pages=fill_pages)
+    from ..land_gate import land_gate as _land_gate      # 统一检查入口：shadow 只记不拦（GM4 规格，12-31 前转强制）
+    _land_gate(book, source or ("swap" if merge else "collect"), old_char, new_char, text_id=text_id,
+               problems=r.get("problems") or [], notes=r.get("notes") or [], out_dir=out_dir)
     if not r["ok"]:
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
