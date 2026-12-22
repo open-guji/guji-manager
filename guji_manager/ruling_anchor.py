@@ -32,6 +32,9 @@ def anchor_fields(products: Path, book: str, page: int, ref: str | None) -> dict
     return {"cells_sha": sha, "ref": ref or ""} if sha else {}
 
 
+_PS_WARNED = False
+
+
 def page_sha_of(products, cell: str, cache: dict | None = None) -> str | None:
     """格号 `册:页:列:格` → 本页产物戳串（`page_cells_sha`，含 @alt 状态）；老 cv 没有该函数、取不到产物、格号不全 → None（不报错，照旧不带）。
     写 confirm 事件的一方放进 `anchor.page_sha`，写 u 时据此只认账里同页同戳的行。"""
@@ -43,7 +46,11 @@ def page_sha_of(products, cell: str, cache: dict | None = None) -> str | None:
         return cache[key]
     try:
         sha = page_sha(Path(products), key[0], key[1])
-    except BaseException:  # noqa: BLE001 —— SystemExit（旧 cv）／产物缺：不带
+    except (SystemExit, ImportError, AttributeError, FileNotFoundError) as e:   # 只接：旧 cv 没有该函数／产物缺失；别的异常照抛
+        global _PS_WARNED
+        if not _PS_WARNED:
+            _PS_WARNED = True
+            print(f"（没带页状态戳 page_sha：{type(e).__name__} {str(e)[:80]}；老 cv 或产物缺失，之后不再提示）", file=sys.stderr)
         sha = None
     if cache is not None:
         cache[key] = sha

@@ -93,6 +93,45 @@ def test_page_sha_of_tolerates_old_cv(monkeypatch):
     monkeypatch.setattr(R, "page_sha", boom)
     assert R.page_sha_of("/x", "hh:222:7:18b") is None
     assert R.page_sha_of(None, "hh:222:7:18b") is None
+    def missing(*a):
+        raise FileNotFoundError("x")
+    monkeypatch.setattr(R, "page_sha", missing)
+    assert R.page_sha_of("/x", "hh:222:7:18b") is None
+    def weird(*a):
+        raise ValueError("别的异常照抛")
+    monkeypatch.setattr(R, "page_sha", weird)
+    with pytest.raises(ValueError):
+        R.page_sha_of("/x", "hh:222:7:18b")
     monkeypatch.setattr(R, "page_sha", lambda p, b, pg: f"{b}{pg}")
     c = {}
     assert R.page_sha_of("/x", "hh:222:7:18b", c) == "hh222" and c
+
+
+def test_preset_u_checked_against_sha(led):
+    from guji_manager._cv import EventTarget, make_event
+    def hev(u, sha):
+        return make_event("h", 1, "confirm", EventTarget(step="s", unit="cell", key="hh:222:7:18b", anchor={"u": u, "page_sha": sha}),
+                          {"v": "confirm", "shape": "一", "level": "ai", "by": "m", "channel": "llm"})
+    U._stamp_all([hev(34302, MAIN)])                       # 对得上
+    U._stamp_all([make_event("h", 1, "confirm", EventTarget(step="s", unit="cell", key="hh:222:7:18b", anchor={"u": 1}),
+                             {"v": "confirm", "level": "ai"})])   # 无戳：不核
+    with pytest.raises(UidMissing) as ei:
+        U._stamp_all([hev(99999, MAIN), hev(34302, ALT)])
+    assert "u99999" in str(ei.value) and "2 格" in str(ei.value)
+
+
+def test_missing_without_sha_collected_too(led):
+    from guji_manager._cv import EventTarget, make_event
+    evs = [make_event("h", 1, "confirm", EventTarget(step="s", unit="cell", key=k), {"v": "confirm", "level": "human", "by": "t@e.com", "channel": "console"})
+           for k in ("hh:222:7:98", "hh:222:7:99")]
+    with pytest.raises(UidMissing) as ei:
+        U._stamp_all(evs)
+    assert "2 格" in str(ei.value) and "7:98" in str(ei.value) and "7:99" in str(ei.value)
+
+
+def test_majority_event_carries_page_sha():
+    from guji_manager.feedback.majority import build_event
+    row = {"book": "hh", "u": 5, "cell": "hh:222:7:1", "group": "g"}
+    e = build_event(row, "一", {"一": 3}, batch="b", seq=1, source_rev=None, page_sha=lambda c: "S+P")
+    assert e.target.anchor["page_sha"] == "S+P"
+    assert "page_sha" not in build_event(row, "一", {"一": 3}, batch="b", seq=1, source_rev=None).target.anchor

@@ -255,7 +255,7 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
 
 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
-                release: bool = False, norm=None):
+                release: bool = False, norm=None, page_sha=None):
     from .._cv import EventTarget, make_event
     book, u = row["book"], row["u"]
     if norm is not None:        # 12-22 GM3：写入前按本书码位表落规范字（AI 级；人裁不动；拆判字组豁免），与 cv 收尾同口径
@@ -264,6 +264,9 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
     anchor = {"u": u, "v": 1}
     if source_rev is not None:
         anchor["source_rev"] = source_rev
+    ps = page_sha(row["cell"]) if page_sha else None       # 本页产物戳（取自本批所用产物根）；没给产物根／取不到不带
+    if ps:
+        anchor["page_sha"] = ps
     note = (f"wenyi/llm_majority：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），"
             "低置信，不进放行数与金标")
     payload = {"v": "confirm", "shape": ch, "level": "ai", "by": by, "channel": "llm", "u": u,
@@ -504,6 +507,7 @@ def main(argv=None) -> int:
     ap.add_argument("-w", "--workspace", dest="workspace", help="工作区目录（--apply 读本书码位表做 canon；缺省取环境变量 GUJI_WORKSPACE；读不到就中止）")
     ap.add_argument("--book-name", dest="book_name", help="书名（全唐文／史記／脉经：读 tools/dianjiao/carve_pairs/<书名>.tsv 的刻形字对）")
     ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
+    ap.add_argument("--products", help="本批判断所用产物根（下有 <册>/）：给了就在 confirm 的 anchor 写 page_sha（页状态戳），盖 u 时据此核账行；缺省不带")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -542,7 +546,12 @@ def main(argv=None) -> int:
     from ..charnorm import load_norm_strict
     import os as _os
     norm = load_norm_strict(a.workspace or _os.environ.get("GUJI_WORKSPACE"), a.book_name or a.book)     # 读失败/没给工作区＝抛错中止，不当空表写旧码位（CV4/协调者 12-22）
-    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf, norm=norm) for i, (r, ch, v) in enumerate(ok, 1)]
+    _psc: dict = {}
+    _ps = None
+    if getattr(a, "products", None):
+        from ..ruling_anchor import page_sha_of
+        _ps = lambda cell: page_sha_of(a.products, cell, _psc)  # noqa: E731
+    evs = [build_event(r, ch, v, batch=a.batch, seq=i, source_rev=gate.rev(r["book"]), ts=ts, release=not a.low_conf, norm=norm, page_sha=_ps) for i, (r, ch, v) in enumerate(ok, 1)]
     if bad_cfg:                                      # --no-carve-config：刻形守卫没生效，写进每条事件的备注
         for e in evs:
             e.payload["note"] = (e.payload.get("note") or "") + "；无书层刻形字对配置（--no-carve-config），刻形守卫未生效"
