@@ -254,12 +254,14 @@ def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
     ball: dict[tuple, list[str]] = {}
     for i in range(0, len(us), 1500):
         try:
-            rows = conn.execute("""SELECT e.u, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol')
+            rows = conn.execute("""SELECT e.u, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol'), json_extract(e.extra, '$._vote.t')
   FROM text_decision e WHERE e.ws = ? AND e.level = 'reader' AND e.u IN (SELECT value FROM json_each(?))""",
                                 (ws, json.dumps(us[i:i + 1500]))).fetchall()
         except Exception:  # noqa: BLE001  （读不到读者票就退回写入时刻）
             return
-        for u, voter, ms, bvol in rows:
+        from ..feedback.web_inbox import vote_time
+        for u, voter, ms, bvol, bt in rows:
+            ms = vote_time({"t": bt, "ts": ms})            # 优先点选时刻 t（网站 12-22 起带），旧票用 ts
             if voter and ms and bvol is not None:
                 ball.setdefault((norm_vol(str(bvol)), int(u), str(voter)), []).append(_ms_iso(ms))
     for e in events:

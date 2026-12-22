@@ -334,7 +334,7 @@ def latest_votes(rows: list[dict]) -> list[dict]:
             by_item.setdefault(v["item"], []).append(v)
     out = []
     for vs in by_item.values():
-        vs.sort(key=lambda x: int(x.get("ts") or 0))
+        vs.sort(key=lambda x: int(x.get("ts") or 0))     # fetch_ballots 已把 t（点选时刻）换进 ts；没有 t 的旧票照旧
         mine = [x for x in vs if _landable_voter(x)]
         out.append((mine or vs)[-1])
     return out
@@ -543,6 +543,8 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
+        if v.get("via"):
+            p["via"] = str(v["via"])            # 网站「同字歸並」一次确认多格：每格仍是普通票，via=group，同组 t 相同（Web 12-22）
         if v.get("_overrides"):
             p["overrides"] = v["_overrides"]
         out.append({"actor": "user", "batch": batch, "id": f"evt_{batch}_{i:06d}", "kind": "confirm", "payload": p,

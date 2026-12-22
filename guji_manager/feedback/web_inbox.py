@@ -69,6 +69,23 @@ def ballot_tops(rows) -> dict[str, int]:
     return {ws: BALLOT_SEQ_BASE + int(m or 0) for ws, m in rows if ws}
 
 
+def vote_time(vote: dict) -> int:
+    """这张票的点选时刻（毫秒）：优先 ``t``（网站 12-22 起带，用户点选的那一刻；同字歸並一次确认的几十格 t 相同），没有 t 的旧票用 ``ts``。
+    t 容忍毫秒／秒（<1e11 当秒）／ISO 字符串；读不出就退回 ts。"""
+    t = vote.get("t")
+    try:
+        if isinstance(t, str) and not t.strip().lstrip("-").replace(".", "", 1).isdigit():
+            import datetime as _dt
+            return int(_dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() * 1000)
+        if t is not None and t != "":
+            f = float(t)
+            if f > 0:
+                return int(f * 1000) if f < 1e11 else int(f)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return int(vote.get("ts") or 0)
+
+
 def fetch_ballots(book: str = "", after: int = 0, token_env: str | None = None, client=None) -> tuple[list[dict], int]:
     """网站精校票（text_decision 里 source=web_ballot 的读者行）还原成 web_inbox 行的样子：
     ``{kind:'cellreview', key:<原键>, book, value:<整张票>, ts, seq}``，同原键只留最新一张（同 web_inbox 同键覆盖的口径）。
@@ -92,8 +109,11 @@ def fetch_ballots(book: str = "", after: int = 0, token_env: str | None = None, 
                 continue
             seq = BALLOT_SEQ_BASE + int(r["seq"])
             top = max(top, seq)
-            row = {"kind": "cellreview", "key": key, "book": str(vote.get("book") or ""), "value": {**vote, "_td": {"ws": ws, "id": r["id"]}},
-                   "ts": int(vote.get("ts") or 0), "seq": seq}
+            vt = vote_time(vote)
+            row = {"kind": "cellreview", "key": key, "book": str(vote.get("book") or ""),
+                   "value": {**vote, **({"ts": vt, "ts_srv": vote.get("ts")} if vote.get("t") is not None and vt != int(vote.get("ts") or 0) else {}),
+                             "_td": {"ws": ws, "id": r["id"]}},
+                   "ts": vt, "seq": seq}
             old = latest.get(key)
             if old is None or (row["ts"], row["seq"]) >= (old["ts"], old["seq"]):
                 latest[key] = row

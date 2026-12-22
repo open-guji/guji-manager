@@ -283,3 +283,30 @@ def test_hold_cleared_when_conditions_change():
     off = dict(base, doc={"cands": {"list": ["千"]}, S.HOLD_OFF: S._cands_fp({"cands": {"list": ["千"]}})})
     st = {}
     assert S.plan([off], uev, stats=st, text_of=plain) == [] and not st.get("hold_set")
+
+
+# ---- 网站票 t（点选时刻）与同字歸並（同组 t 相同）----
+
+def test_vote_time_prefers_t_and_tolerates_formats():
+    from guji_manager.feedback.web_inbox import vote_time
+    assert vote_time({"ts": 1000}) == 1000                                   # 旧票：ts
+    assert vote_time({"ts": 1000, "t": 1797968323978}) == 1797968323978      # 毫秒
+    assert vote_time({"ts": 1000, "t": 1797968323}) == 1797968323000         # 秒
+    import datetime as _dt
+    assert vote_time({"ts": 1000, "t": "2026-12-22T22:00:00Z"}) == int(_dt.datetime(2026, 12, 22, 22, tzinfo=_dt.timezone.utc).timestamp() * 1000)
+    assert vote_time({"ts": 1000, "t": "x"}) == 1000                         # 读不出退回 ts
+    assert vote_time({"ts": 5, "t": None}) == 5
+
+
+def test_group_votes_same_t_all_kept_and_via_copied():
+    from guji_manager import land_web as LW
+    rows = [{"value": {"item": f"pi_{i}", "ver": 1, "ts": 1797968323978, "voter": "member:KP00ABC1", "char": "千", "choice": "char",
+                       "via": "group", "u": 100 + i, "a": f"1:1:{i + 1}", "_vol": "04"}} for i in range(40)]
+    out = LW.latest_votes(rows)
+    assert len(out) == 40 and len({v["item"] for v in out}) == 40               # 同一时刻 40 张不同条目的票一张不丢
+    ev = LW.event_rows(out, "H-web-x", "r", "2026-12-22T22:00:00Z")
+    assert len(ev) == 40 and len({e["id"] for e in ev}) == 40
+    assert all(e["payload"].get("via") == "group" for e in ev)
+    # 同条目新旧两张：新的盖旧的（同组 t 相同不影响）
+    two = [{"value": {"item": "pi_a", "ts": 1, "voter": "member:KP00ABC1", "char": "甲"}}, {"value": {"item": "pi_a", "ts": 2, "voter": "member:KP00ABC1", "char": "乙"}}]
+    assert LW.latest_votes(two)[0]["char"] == "乙"
