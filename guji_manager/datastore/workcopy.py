@@ -207,6 +207,27 @@ def _diff(base: dict[str, str], cur: dict[str, str]) -> list[str]:
                   if base.get(k) != cur.get(k) and not (k == WS_YAML and k not in cur))
 
 
+#: 状态里的「待生效基准」：拉库装文件之前先记下这次要换的文件 {路径: 新 sha（None＝要删）}，装完写正式状态时随新基准一起去掉。
+#: 拉到一半被杀时，正式基准仍是旧的（不会把旧文件当成「本机改了」盖掉库里新的），已装上的新文件等于待生效基准，也不算本机改动；
+#: 两者都不等才是真改动。有这个标记时不许推（先 guji db pull 把拉取做完）。2026-12-22 三国志册 16／17：拉取被杀，
+#: 已装的库里新文件对着旧基准被当成「未推」，下一次 pull --force 备份后丢掉（丢的是旧内容，但会吓人）。
+PENDING_PULL = "pending_pull"
+
+
+def state_diff(st: dict, cur: dict[str, str]) -> list[str]:
+    """相对状态基准的本地改动（认待生效基准：文件已等于中断拉取要换成的版本，不算改动）。"""
+    out = _diff(st.get("base") or {}, cur)
+    ch = (st.get(PENDING_PULL) or {}).get("changed")
+    if not ch:
+        return out
+    return [k for k in out if not (k in ch and cur.get(k) == ch[k])]
+
+
+def pending_pull_guard(st: dict | None, what: str) -> None:
+    if (st or {}).get(PENDING_PULL):
+        raise SystemExit(f"上次 db pull 没做完（中断过，状态里有待生效基准）：先 guji db pull -w <工作区> 把拉取做完，再{what}")
+
+
 ALLOW_GLYPH_SHRINK_ENV = "GUJI_ALLOW_GLYPH_SHRINK"      # 设 1：确要缩小字形库（人为清理）时放行
 GLYPH_SHRINK_RATIO = 0.95                                # 导出后某个账本行数 < 原来的这个比例（且少 ≥3 行）就拦：缩水超 5% 即停（2026-11-10 史記 6,465→3,554 没被「一半」拦住）
 
@@ -332,7 +353,7 @@ def local_changes(ws_dir: Path, glyph: GlyphHooks | None = None) -> list[str]:
     if st is None:
         raise SystemExit(f"数据目录 {data} 没有 {STATE}：先 guji db pull -w {ws_dir}")
     _export_if_changed(glyph, data, st)
-    return _diff(st["base"], manifest(ws_dir, data))
+    return state_diff(st, manifest(ws_dir, data))
 
 
 def _db_manifest(src, ws: str) -> dict[str, str]:
@@ -1205,6 +1226,18 @@ def _backup_unpushed(ws_dir: Path, data: Path) -> Path | None:
     return dst if kept else None
 
 
+def _mark_pending_pull(data: Path, st: dict | None, old_base: dict, new_base: dict, rev, exclude) -> None:
+    """装文件之前记待生效基准（见 ``PENDING_PULL``）。新机器（没有旧状态）不记：没有旧基准可比，下次本来就整拉。"""
+    if st is None:
+        return
+    nb = new_base
+    if exclude:
+        nb = {k: v for k, v in nb.items() if not any(k.startswith(x) for x in exclude)}
+    changed = {k: nb.get(k) for k in _diff(old_base, nb)}
+    kw = {k: v for k, v in st.items() if k not in ("at", PENDING_PULL)}
+    write_state(data, **kw, **{PENDING_PULL: {"rev": rev, "changed": changed}})
+
+
 def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = False,
           glyph: GlyphHooks | None = None, exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> dict:
     """中心库 → 数据目录。本地有未推的改动就拒绝（``force`` 丢掉）。
@@ -1267,6 +1300,7 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         _set_src_ctx(f"{ws}.fb")                    # 增量没成（改动太多／整批导入／旧数据源），退回整拉
     if delta is not None:
         rev, base, stats = delta
+        _mark_pending_pull(data, st, old_base, base, rev, exclude)
         written, removed = _install_delta(tmp, ws_dir, data, set(_diff(old_base, base)))
         if force_delta:
             for rel in sorted(added):               # 本机新加的文件：整拉会按镜像删掉
@@ -1286,8 +1320,9 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
                                       repair_gaps=repair_gaps)
         finally:
             shutil.rmtree(seed, ignore_errors=True)
-        written, removed = _install(tmp, ws_dir, data)
         base = _db_manifest(src, ws)
+        _mark_pending_pull(data, st, old_base, base, rev, exclude)
+        written, removed = _install(tmp, ws_dir, data)
         if stats.get("caught_up"):
             base = _pin_base(base, _local(ws_dir, data))
         stats = {"scan": "full", **stats}
@@ -1394,6 +1429,7 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
     if st is None:
         raise SystemExit(f"数据目录 {data} 没有 {STATE}：先 guji db pull -w {ws_dir}")
     _partial_guard(st, "push")
+    pending_pull_guard(st, "push")
     base = int(st["rev"])
     exported = _export_if_changed(glyph, data, st)
     cur_manifest = manifest(ws_dir, data)
@@ -1883,6 +1919,7 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
     if st is None:
         raise SystemExit(f"数据目录 {data} 没有 {STATE}：先 guji db pull -w {ws_dir}")
     _partial_guard(st, "sync")
+    pending_pull_guard(st, "sync")
     ws = str(st["ws"])
     st = _refresh_stale_db(glyph, ws_dir, data, st, src=src, cache=cache, bucket=bucket)
     exported = _export_if_changed(glyph, data, st)
