@@ -1,0 +1,1 @@
+- PATCH（12-22，GM4）：`recompute/triggers.py` 退路步序 `DEFAULT_ORDER` 末尾补 `glyph_candidate_late`、`glyph_final`（cv 按需 3c 新步；装了 cv 时以 load_pipeline 为准，旧包／全格书无影响）。
