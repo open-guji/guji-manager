@@ -344,21 +344,23 @@ def _col_leak(book: str, pages, store, ws: Path) -> dict:
         nb = {}
     want = {int(p) for p in pages} if pages else None
     res = CL.check_pack(Path(store.root) / book, PL.raw_image_fn(ws, _book_yaml(book)), nb, pages=want)
+    tw = CL.three_way(res)
+    tw_txt = f"；{tw['text']}" if tw["state"] != "none" else ""
     if not res["checked_pages"]:
-        return _item("2f", name, SKIP, "没有可查的页（没有定字层／页型不是 body／都是声明的非正文页）")
+        return _item("2f", name, SKIP, "⚠没算（不代表没漏列）：没有可查的页（没有定字层／页型不是 body／都是声明的非正文页）")
     if not res["ink_pages"]:
-        return _item("2f", name, SKIP, f"{res['checked_pages']} 页都没读到原图或列窗口，只剩拓扑侧：中间空洞列 {len(res['interior_zero_cols'])} 列",
+        return _item("2f", name, SKIP, f"⚠没算（不代表没漏列）：{res['checked_pages']} 页都没读到原图或列窗口，只剩拓扑侧：中间空洞列 {len(res['interior_zero_cols'])} 列",
                      {"interior_zero_cols": res["interior_zero_cols"][:100]} if res["interior_zero_cols"] else None)
     uc = res["uncovered_cols"]
     es = res.get("edge_strip_pages") or []
     es_txt = (f"；⚠页缘外有半列字未切 {len(es)} 页（" + "、".join(f"{x['页']}{x['缘']}缘" for x in es[:10]) + ("…" if len(es) > 10 else "") + "，一侧最外列是空的）——看图核") if es else ""
     if not uc:
-        return _item("2f", name, PASS, f"{res['ink_pages']} 页读图，没有「0 格而原图有字」的列{es_txt}", {"edge_strip_pages": es[:200]} if es else None)
+        return _item("2f", name, PASS, f"{res['ink_pages']} 页读图，没有「0 格而原图有字」的列{es_txt}{tw_txt}", {"edge_strip_pages": es[:200], "outer_strip_pages": res.get("outer_strip_pages", [])[:200]} if (es or res.get("outer_strip_pages")) else None)
     head = "、".join(f"{x['页']}:{x['列']}" for x in uc[:12]) + ("…" if len(uc) > 12 else "")
     why = "、".join(sorted({x["原因"] for x in uc}))
     blocking = res["mode"] == "block"
     detail = (f"{'' if blocking else '⚠只告警：'}{len(uc)} 列 0 格而原图有字（页:列 {head}；原因 {why}）——整列没进文本，看图核；"
-              f"中间空洞列 {len(res['interior_zero_cols'])} 列{es_txt}")
+              f"中间空洞列 {len(res['interior_zero_cols'])} 列{es_txt}{tw_txt}")
     return _item("2f", name, FAIL if blocking else PASS, detail, {"uncovered_cols": uc[:200], "interior_zero_cols": res["interior_zero_cols"][:200],
                                                                    "edge_strip_pages": es[:200]})
 

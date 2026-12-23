@@ -966,6 +966,9 @@ def verdict_line(s: dict) -> str:
             + ((f"｜⚠页缘外有半列字未切 {len(es)} 页（" + "、".join(f"{x['页']}{x['缘']}缘" for x in es[:10]) + ("…" if len(es) > 10 else "")
                 + "）——一侧最外列是空的，另一侧页缘外有字，落册前看图")
                if (es := ((s.get("page_leak") or {}).get("col_leak") or {}).get("edge_strip_pages")) else "")
+            + (f"｜{_CLW['text']}" if s.get("page_leak") is not None and (_CLW := __import__("guji_manager.col_leak", fromlist=["x"]).three_way((s["page_leak"] or {}).get("col_leak")))
+               and (_CLW["state"] != "ok" or _CLW.get("hit")) else "")
+            + ("｜⚠漏列自检没跑（页漏切检查本身出错）——不代表没漏列" if s.get("page_leak") is None and s.get("page_leak_error") else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")

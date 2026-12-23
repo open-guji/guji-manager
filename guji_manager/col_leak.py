@@ -532,6 +532,28 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     return out
 
 
+def three_way(res: dict | None) -> dict:
+    """漏列三项合看（只告警，不拦）：有墨 0 格列（不含版心／邻叶）、页缘外半列字、边外字（对侧＋待看）。
+    state：``none``＝没算（没定字层／没读到原图）；``partial``＝算了但边外字没算（没原图／border_detect／opencv）；``ok``＝三项都算了。
+    没算不是 0 命中：调用方必须把 ``none``／``partial`` 报出来，不能当通过。"""
+    if not res or not res.get("checked_pages"):
+        return {"state": "none", "text": "⚠漏列自检没算（没取到定字层）——不代表没漏列"}
+    if not res.get("ink_pages"):
+        return {"state": "none", "text": "⚠漏列自检没算（没读到原图／列窗口，只剩拓扑侧）——不代表没漏列"}
+    unc = sorted({x["页"] for x in res.get("uncovered_cols", []) if x["原因"] not in ("banxin_by_cut", "neighbor_leaf")})
+    edge = sorted({x["页"] for x in res.get("edge_strip_pages", [])})
+    outer_ok = res.get("outer_strip_checked", 0) > 0
+    outer = sorted({x["页"] for x in res.get("outer_strip_pages", []) if x.get("侧") in ("对侧", "待看")}) if outer_ok else []
+    hit = sorted(set(unc) | set(edge) | set(outer))
+    parts = [f"有墨0格列 {len(unc)} 页", f"页缘半列 {len(edge)} 页", f"边外字 {len(outer)} 页" if outer_ok else "边外字没算"]
+    text = "漏列三项：" + "、".join(parts)
+    if hit:
+        text += "；命中页 " + "、".join(str(x) for x in hit[:12]) + ("…" if len(hit) > 12 else "") + "——看图核"
+    if not outer_ok:
+        text = "⚠" + text + "（边外字没算，不代表没漏）"
+    return {"state": "ok" if outer_ok else "partial", "text": text, "unc": unc, "edge": edge, "outer": outer, "hit": hit}
+
+
 def counts(res: dict | None) -> dict | None:
     """summary.json 用的计数：与 metric_lines 的 CUT.* 指标同口径（UNCOVERED_INK_COLS 不含 banxin_by_cut／neighbor_leaf）。没读到定字层返回 None。"""
     if not res or not res.get("checked_pages"):
