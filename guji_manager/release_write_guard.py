@@ -60,6 +60,8 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     ch = p.get("shape")
     if not ch:
         return None
+    if p.get("basis") == "carved_form":     # 刻形通道（用户 12-22 14:42 PST，经 SJ）：库首位＝刻形＝独立看图才过；不查候选／码位归一／硬拦（正是要写刻形本身）
+        return carved_form_problem(p)
     fields = {x for x in (p.get("cand") or "") if x} | {x for x in (p.get("machine"), p.get("ref")) if x}
     wrote = ch
     # ⓪ 待审原因：variant_tie（异体两可）、iron_near_pair（cv 铁近对）不凭上下文放（near_form_guard 只收紧，不拦）
@@ -114,6 +116,20 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         why = hold(e, wrote, others, p.get("machine"), p.get("ref"))
         if why:
             return why
+    return None
+
+
+def carved_form_problem(p: dict) -> str | None:
+    """刻形通道 payload 核（``basis="carved_form"``）：字形库首位（``lib1``）、一次独立看图读法（``vision``）、写入字（``shape``）三者同一字；
+    文意不算证据，看不清（``vision`` 空／``unclear``）不放；半格另须取得到上下文（``ctx`` 非空）由调用方核。→ 不放的原因；过 → None。"""
+    ch = p.get("shape")
+    lib1, vis = p.get("lib1"), p.get("vision")
+    if not ch or len(ch) != 1:
+        return "刻形通道：写入字不是单字"
+    if p.get("unclear") or not vis:
+        return "刻形通道：独立看图没读清，不放，挂待审"
+    if lib1 != ch or vis != ch:
+        return f"刻形通道：库首位「{lib1}」／看图「{vis}」／写入字「{ch}」不一致，不放"
     return None
 
 

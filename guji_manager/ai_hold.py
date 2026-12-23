@@ -48,6 +48,19 @@ def jiazhu_ai_paused() -> bool:
     return True
 
 
+_JB = _F.with_name("夹注格AI放行批.txt")
+
+
+def jiazhu_batch_open(batch) -> bool:
+    """夹注格 AI 暂停期间，点名批次（``夹注格AI放行批.txt``，一行一个批名，# 注释）的 AI 放行照常落（GM3 12-23：康熙 03/04 册 KX 逐格看图＋CV4 独立抽看的名单批，
+    不整册放开；批名精确匹配，``~`` 之后的分片后缀不计）。人裁高于 AI 的规则不变，撤放行名单仍拦。"""
+    b = str(batch or "").split("~", 1)[0]
+    try:
+        return any(ln.strip() == b for ln in _JB.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#"))
+    except OSError:
+        return False
+
+
 def is_jiazhu_key(key) -> bool:
     import re
     return bool(re.search(r"[ab]$", str(key or "")))

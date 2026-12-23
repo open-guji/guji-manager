@@ -31,3 +31,9 @@ def test_flags_and_variant_pairs_block():
 
 def test_no_second_evidence():
     assert not A("甲", {"ctx": CTX, "ref": "乙", "machine": "丙"}, variants=frozenset())[0]
+
+
+def test_jiazhu_batch_open_listed():
+    from guji_manager.ai_hold import jiazhu_batch_open
+    assert jiazhu_batch_open("kx-cong-1223") and jiazhu_batch_open("kx-cong85-1223~2")
+    assert not jiazhu_batch_open("R-other") and not jiazhu_batch_open(None)
