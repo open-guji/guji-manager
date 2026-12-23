@@ -269,10 +269,6 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
             p = {}
     if not ch:
         return False, "没有字"
-    if p.get("basis") == "glyph_wenyi":      # 文意高把握＋两次分开看图同字：看图就是文意之外的第二证据（用户 12-23）
-        from .release_write_guard import glyph_wenyi_problem
-        why = glyph_wenyi_problem({**p, "shape": ch})
-        return (False, why) if why else (True, "文意＋字形通道")
     try:
         from .ctx_window import MIN_CTX
     except ImportError:
@@ -282,6 +278,10 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
         return False, "事件没带足够上下文（老事件或空上下文），半格不放"
     if p.get("hold_flag") or str(p.get("pending_reason") or "").startswith(("variant_tie", "iron_near_pair", "diff_hold")):
         return False, "卡上有 variant_tie／iron_near_pair／diff_hold 标记"
+    if p.get("basis") == "glyph_wenyi":      # 文意高把握＋两次分开看图同字：看图就是文意之外的第二证据（用户 12-23）
+        from .release_write_guard import glyph_wenyi_problem
+        why = glyph_wenyi_problem({**p, "shape": ch})
+        return (False, why) if why else (True, "文意＋字形通道")
     ref, mach = (p.get("ref") or ""), (p.get("machine") or "")
     others = {x for x in (ref, mach, *(p.get("cand") or "")) if x and x != ch and x not in _PLACEHOLDERS}
     if variants is None:

@@ -299,8 +299,9 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith(("w_", "evt_"))]               # w_…／evt_… 是决定 id：按 id 落单条（evt_ 是 AI 放行行，GM2 12-22 补）
     bts = [b for b in batches if not b.startswith(("w_", "evt_"))]
-    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.p') AS pj "
+    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, CASE WHEN json_extract(extra, '$.basis') = 'glyph_wenyi' THEN extra ELSE json_extract(extra, '$._ev.p') END AS pj "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
+    # pj：from-events 写库时 _ev.p 只留 v／shape／level／by／channel／note，ctx、wenyi、vision_reads 在 extra 顶层；文意＋字形通道的夹注格要读到这些证据才核得了，所以取整个 extra。其他 basis 不动（仍读 _ev.p）
     out = []
     drops: dict[str, list[str]] = {}          # 读回用：库里有、但在进「待落票」前就被挡掉的行（原因 → 行 id）。数对不上时要能说清去哪了（GM2 12-23）
 

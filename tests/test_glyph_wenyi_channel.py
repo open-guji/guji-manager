@@ -69,3 +69,26 @@ def test_guard_skips_look_at_image_hold_but_keeps_other_checks(_canon):
 def test_half_cell_gate_accepts_channel():
     assert jiazhu_ai_allowed("矢", OK)[0]
     assert not jiazhu_ai_allowed("矢", {**OK, "vision_reads": []})[0]
+
+
+def test_half_cell_gate_still_stops_flagged_cells():
+    assert not jiazhu_ai_allowed("矢", {**OK, "hold_flag": "variant_tie"})[0]
+
+
+def test_land_web_reads_evidence_from_extra():
+    """from-events 落库后 _ev.p 只剩基本字段，证据在 extra 顶层：land-web 取的 pj 要能过夹注闸；别的 basis 仍只看 _ev.p。"""
+    import json
+    import re
+    import sqlite3
+    from pathlib import Path
+
+    from guji_manager import land_web
+    expr = re.search(r"(CASE WHEN json_extract\(extra, '\$\.basis'\).*? END) AS pj", Path(land_web.__file__).read_text(encoding="utf-8")).group(1)
+    ev = {"_ev": {"p": {"v": "confirm", "shape": "矢", "level": "ai"}}}
+    top = {k: v for k, v in OK.items() if k not in ("v", "shape", "level")}
+    db = sqlite3.connect(":memory:")
+
+    def pj(extra):
+        return db.execute(f"SELECT {expr} FROM (SELECT ? AS extra)", [json.dumps(extra)]).fetchone()[0]
+    assert jiazhu_ai_allowed("矢", pj({**top, **ev}))[0]
+    assert "ctx" not in json.loads(pj({**top, **ev, "basis": "wenyi_mixed"}))
