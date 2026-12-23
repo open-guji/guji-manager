@@ -158,12 +158,34 @@ def _allowed_cards() -> set[str]:
     return allowed_cards()
 
 
+def _is_owner_vote(v: dict) -> bool:
+    """票是用户本人投的（登记的本人会员号／匿名号，或事件提交人记成本人）。口径与 land_web.is_owner_vote 同一份。"""
+    from .. import owner_ids as O
+    from ..voter import is_owner_by
+    voter = str(v.get("voter") or "")
+    return voter in O.member_codes() or voter in O.anon_ids() or voter in O.owner_anon_map() or is_owner_by(v.get("_by")) \
+        or is_owner_by(f"member:{voter}") or is_owner_by(f"anon:{voter}")
+
+
+# 切分档票里字算数的点选来源（kaiyuanguji-web ProofingPanel：cand 候选按钮、alt 相似字、custom 自己写、symbol 旧版特殊符号行）；
+# machine（机器读字按钮）、preselect（「以前有人判为 X」的预勾确认按钮）是页面默认给的字，不算
+SEG_PICK_LAND = ("cand", "alt", "custom", "symbol")
+SEG_PICK_NOLAND = ("machine", "preselect")
+
+
 def vote_char(v: dict) -> str:
-    """票上算数的字。切坏档（cut／jiazhu／main）带 ``pick_src=machine`` 的票，字是页面自己显示的机器字、不是投票人挑的，
-    只当切坏、字不算（CV0 12-22 定；land-web 与 cv 读口同一版一起改）。cand／alt／custom 照旧落字。"""
+    """票上算数的字。切分档（cut／jiazhu／main）：
+    ① ``pick_src`` 是 machine／preselect（页面默认给的字）→ 不算字，只当切坏；
+    ② ``pick_src`` 是 cand／alt／custom／symbol 且带字、**投票人是用户本人** → 照落，不再因「字≠页面现字」挡掉
+       （12-23 用户在卡上选「照落」；早于已有人裁的票仍由 land_web.classify 让位，不会盖更晚的裁定）；
+    ③ 其余（非本人的点选票、没有 pick_src 的旧票）仍按 0.8.110 的规矩：字≠页面现字就不落（跳过表见 seg_shown）。"""
     ch = v.get("char") or ""
-    if v.get("choice") in SEG_CHOICES and v.get("pick_src") == "machine":
-        return ""
+    if v.get("choice") in SEG_CHOICES:
+        src = v.get("pick_src")
+        if src in SEG_PICK_NOLAND:
+            return ""
+        if ch and src in SEG_PICK_LAND and _is_owner_vote(v):
+            return ch
     if v.get("choice") in SEG_CHOICES and ch and v.get("shown") and ch != v.get("shown") and str(v.get("item") or "") not in _allowed_cards():
         # 用户 12-23 01:10 PST 答：切分档票带的字与页面现字不同＝页面默认选中的候选，不落字、转人看（脉经 48:8:13 疾→㗋 事件）；
         # 字与现字相同的落了也是原字，照旧
