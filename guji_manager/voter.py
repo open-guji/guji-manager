@@ -74,6 +74,9 @@ ANON_WAIT_WHY = "匿名票（无 role 的老票）：用户 12-12「匿名票不
 def is_unvetted_anon(v: dict) -> bool:
     """网站匿名读者号（16 位小写十六进制）的票，且不是用户本人确认过的匿名号。12-23 起这类票（无 role 的老票）暂不自动落，
     原票照留不作废，等用户在 12-12 与 12-19 两条之间定（Web 去问）。AI 名的票、会员票、本人匿名号不算。"""
+    import os
+    if os.environ.get("GUJI_LAND_WEB_ANON_NOROLE", "") in ("1", "true", "yes"):   # 用户答复后放开＝12-19 旧口径
+        return False
     voter = str(v.get("voter") or "")
     if not re.fullmatch(r"[0-9a-f]{16}", voter):
         return False

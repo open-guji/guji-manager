@@ -12,7 +12,19 @@ from __future__ import annotations
 COLS = "submitted_by, confirmed_by, batch"
 
 
+def _owner_anon(by: str) -> bool:
+    """本人匿名号（manager 自己的名单，在仓外 owner_ids；前缀互含）——白名单内仍算人裁。"""
+    try:
+        from .owner_ids import owner_anon_map
+        h = by[5:] if by.startswith("anon:") else by
+        return any(h and k and (h.startswith(k) or k.startswith(h)) for k in owner_anon_map())
+    except Exception:                                                 # noqa: BLE001
+        return False
+
+
 def _allowed(by: str, batch) -> bool:
+    if _owner_anon(by):
+        return True
     from . import _cv
     try:
         return bool(_cv.anon_allowed(by, batch))

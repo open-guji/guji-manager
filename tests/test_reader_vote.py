@@ -30,3 +30,10 @@ def test_whitelist_still_counts(monkeypatch):
     monkeypatch.setattr(RV, "_allowed", lambda by, batch: by.startswith("anon:wl"))
     assert RV.reader_confirmed(_r(submitted_by="anon:wl0000000000", confirmed_by="anon:wl0000000000"))
     assert not RV.reader_confirmed(_r())
+
+
+def test_owner_anon_still_counts(monkeypatch):
+    import guji_manager.owner_ids as O
+    monkeypatch.setattr(O, "owner_anon_map", lambda: {"bbbbbbbbbbbbbbbb": "sheldon"})
+    assert RV.reader_confirmed(_r(submitted_by="anon:bbbbbbbbbbbbbbbb", confirmed_by="anon:bbbbbbbbbbbbbbbb"))
+    assert not RV.reader_confirmed(_r())
