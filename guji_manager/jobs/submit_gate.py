@@ -378,6 +378,28 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
         res.checked.append("切分修复齐")
 
 
+# ---------------------------------------------------------------- 0c. 底包预检误判（cv base_check 切片）
+
+#: base_check 误判修复的内容标志（cv dev 28bf789d9／57084d51，12-23；v0.12.20 起带）：切片含「本步之前的全部步」
+BASE_CHECK_FIX_MARKERS = (b"order_all", b"slice_steps")
+_BASE_GATE_UPSTREAM = ("border_detect", "border_detect_gate")
+
+
+def base_check_bug_check(tree, ref: str, spec: dict, vol: str, res: GateResult) -> None:
+    """目标 cv 带 base_check（v0.12.18 起）却没带切片修复，又从 border_detect_gate 之后的步起跑：执行机的底包预检会把整册底包判成
+    「上游产物变了」而失败（出口闸 border_detect_gate 的可选上游 page_survey 被切掉、指纹变了；12-23 汉书 #31349／#31352 等，
+    #31403／#31414）。按内容认（文件里有没有 order_all／slice_steps），不按 sha。cv 带修复的正式版发出后这条可以去掉。"""
+    frm = (spec.get("steps") or {}).get("from")
+    if not frm or frm in _BASE_GATE_UPSTREAM or tree is None:
+        return
+    blob = tree.blob("open_guji_cv/base_check.py")
+    if blob is None or any(m in blob for m in BASE_CHECK_FIX_MARKERS):
+        return                                   # 这个 cv 没有 base_check（预检自己会跳过），或已带修复
+    res.problems.append(
+        f"{vol}：目标 cv {ref} 的底包预检（base_check）有已知误判——从 {frm} 起跑要铺底包，执行机上会把整册底包判成「上游产物变了」而失败。"
+        f"换带修复的 cv（dev 含 28bf789d／57084d51，或之后的正式版），或从 border_detect 起、不带底包交")
+
+
 # ---------------------------------------------------------------- 0b. 网站票补锚（页表修订闸）
 
 #: 补锚修复的内容标志：cv 里有这个函数就是带了补锚（rc 分支摘来的提交 sha 与 dev 上不同，不能按 sha 认，12-22 #30938／#30939 误拒）
@@ -957,6 +979,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         corpus_check(view, tree, vol, layers, ov, res)
         seg_fix_check(repo, commit, ref, vol, gws, spec, res, tree)
         rev_anchor_check(tree, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
+        base_check_bug_check(tree, ref, spec, vol, res)
         extra = []
         if isinstance(ov.get("params"), dict):
             extra.append(("单子 override", {"params": ov["params"]}))

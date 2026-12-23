@@ -69,3 +69,18 @@ def human_u_follow(data: Path, vol: str, char_doc: dict, same=None, exclude_ids=
         a, t = cur[u]
         (follow.__setitem__(a, ch) if eq(t, ch) else diff.append((a, ch, t)))
     return {"follow": follow, "diff": diff, "lost": lost, "no_u": sorted((k, v[1]) for k, v in no_u.items())}
+
+
+def rehung_ok(evidence, decision_valid: bool, cause: str) -> bool:
+    """撤因是「页表 rev／换切分」（stale）时，刻例已改挂到迁移副本（evidence.rebind_from）、且所挂事件在决定表里现行有效
+    （人裁行，id 等于 evidence.event）→ 不算「已撤事件上仍记 human」。真撤（real）一律不算 ok：原事件被判错撤，副本也不可信。
+    每日计数（tools/gm4_monitor）与 ops/void_retire 共用这一个判断（GM2 12-23，协调者定）。"""
+    import json as _j
+    if cause != "stale":
+        return False
+    if isinstance(evidence, str):
+        try:
+            evidence = _j.loads(evidence)
+        except Exception:  # noqa: BLE001
+            return False
+    return bool((evidence or {}).get("rebind_from")) and bool(decision_valid)

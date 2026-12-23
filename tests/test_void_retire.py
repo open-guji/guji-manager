@@ -105,3 +105,27 @@ def test_stale_marked_not_reported(tmp_path):
     _w(st / "admissions.jsonl", adm)
     p = V.plan_local(st, data, [f"evt_a_{k}" for k in range(3)])
     assert [r["instance_id"] for r in p["reattach"]] == [iids[0]] and not p["retire"]
+
+
+def _sub(tmp_path, n):
+    d = tmp_path / n; d.mkdir(); return d
+
+
+def _hung(tmp_path, reason):
+    st, data, iids = _mk(tmp_path, n=1, support=())
+    adm = [json.loads(l) for l in (st / "admissions.jsonl").read_text().splitlines()]
+    adm[0]["evidence"] = {"event": "evt_a_0~q~r~u", "rebind_from": "evt_a_0"}
+    _w(st / "admissions.jsonl", adm)
+    _w(data / "feedback" / "decisions" / "03.jsonl", [{"id": "evt_a_0~q~r~u", "cell_key": "1:1:1", "value": "不", "level": "human"}])
+    lst = data / "feedback" / "lists" / "u_void"; lst.mkdir(parents=True)
+    _w(lst / "03.jsonl", [{"kind": "u_void", "stream": "events", "id": "evt_a_0", "reason": reason, "by": "x"}])
+    return st, data
+
+
+def test_rehung_copy_ok_when_stale_but_not_when_real(tmp_path):
+    st, data = _hung(_sub(tmp_path, "s"), "页表 rev 不符（换图源前）")
+    p = V.plan_local(st, data, ["evt_a_0"])
+    assert not p["reattach"] and not p["retire"] and not p["stale_cell"]
+    st, data = _hung(_sub(tmp_path, "r"), "用户判错，撤")
+    p = V.plan_local(st, data, ["evt_a_0"])
+    assert p["retire"] or p["reattach"] or p["stale_cell"]

@@ -164,17 +164,32 @@ def live(page_check: dict | None, rows: list[dict] | None, tol: float = TOL, pag
 
 
 def central_rows(ws: str, book: str) -> list[dict] | None:
-    """当下中心库该册的用户人裁行（按册、level=human，按序号翻页）；读不到返回 None。"""
+    """当下中心库该册的用户人裁行（按册、level=human，按序号翻页）；读不到返回 None。
+    册名写法不止一种（01、001、1：补记行、网站票和包里的写法可能不同，12-23 殿本 01:88:6:6b 的「務」补记在「001」下），
+    每种写法各取一遍合并（按册＋序号分段，量小），键首段统一成调用方给的册名。"""
     try:
         from ..decisions_client import DecisionsClient
         c = DecisionsClient()
+        names = [book]
+        if str(book).isdigit():
+            n = int(book)
+            names += [x for x in (str(n), f"{n:02d}", f"{n:03d}") if x not in names]
         out: list[dict] = []
-        seq = 0
-        while True:
-            rows, seq, more = c.rows_page(ws, since_seq=seq, level="human", book=book)
-            out.extend(rows)
-            if not more:
-                return out
+        seen: set = set()
+        for nm in names:
+            seq = 0
+            while True:
+                rows, seq, more = c.rows_page(ws, since_seq=seq, level="human", book=nm)
+                for r in rows:
+                    ck = str(r.get("cell_key") or "")
+                    if ":" in ck and _vol_norm(ck.split(":", 1)[0]) == _vol_norm(book):
+                        r = dict(r, cell_key=book + ck[ck.index(":"):])
+                    if r.get("id") is None or r.get("id") not in seen:
+                        seen.add(r.get("id"))
+                        out.append(r)
+                if not more:
+                    break
+        return out
     except Exception:  # noqa: BLE001
         return None
 
@@ -204,12 +219,33 @@ def main_block(books, *, what: str, load, ws: str) -> None:
         raise SystemExit(3)
 
 
+def _vol_norm(x: str) -> str:
+    x = str(x or "")
+    return str(int(x)) if x.isdigit() else x
+
+
 def local_rows(ws: str, book: str, branch: str = "main") -> list[dict] | None:
-    """本机 decisions/<册>.jsonl（db pull 落的）；没有这个文件＝None（调用方记「没读到决定表」，不当通过也不拦）。"""
+    """本机 decisions/ 下属于该册的人裁行（db pull 落的）；一个文件都没有＝None（调用方记「没读到决定表」，不当通过也不拦）。
+
+    册名按数值认：01、001、1 是同一册（补记行、网站票的册名写法和包里不一定一样，只读 `<册>.jsonl`
+    会漏掉整批，12-23 殿本 01:88:6:6b 被误报「人裁總」就是补记的「務」在 001.jsonl 里）。键首段统一成调用方给的册名。"""
     from ..decisions_sync import _dirs, _read_lines, _safe_book
     root, _ = _dirs(Path("."), ws, branch)
-    f = root / f"{_safe_book(book)}.jsonl"
-    return _read_lines(f) if f.is_file() else None
+    want = _vol_norm(book)
+    files = [f for f in sorted(root.glob("*.jsonl")) if _vol_norm(f.stem) == want]
+    exact = root / f"{_safe_book(book)}.jsonl"
+    if exact.is_file() and exact not in files:
+        files.append(exact)
+    if not files:
+        return None
+    rows: list[dict] = []
+    for f in files:
+        for r in _read_lines(f):
+            ck = str(r.get("cell_key") or "")
+            if ":" in ck and _vol_norm(ck.split(":", 1)[0]) == want:
+                r = dict(r, cell_key=book + ck[ck.index(":"):])
+            rows.append(r)
+    return rows
 
 
 def main(argv: list[str] | None = None) -> int:
