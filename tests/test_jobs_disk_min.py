@@ -29,7 +29,8 @@ def test_pick_sql_has_floor_param_after_heavy_args():
     n = 10 + 2 * len(store_d1.HEAVY_STEPS)
     assert f"disk_min_gb'), 0) <= ?{n}" in store_d1._PICK
     stmts = store_d1._claim_stmts("t", "w", None, None, None, None, 5)
-    assert len(stmts[0][1]) == n    # 参数个数＝最大占位号
+    assert len(stmts[0][1]) == n + 1    # 参数个数＝最大占位号（n+1 是本机没装的包，spec.needs_deps 用）
+    assert f"json_each(?{n + 1})" in store_d1._PICK
 
 
 def test_reclaim_own_reports_only_own_jobs():

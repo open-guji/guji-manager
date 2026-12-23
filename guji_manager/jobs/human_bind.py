@@ -216,3 +216,15 @@ def message(st: dict) -> tuple[str, bool]:
                 "先补锚档（anchor_backfill）或让事件带 u，再重跑")
         return msg, True
     return msg, un > 0
+
+
+import re as _re
+
+_UNBOUND_RE = _re.compile(r"human_chars\((\S+?)\)：(\d+) 条定字事件里 (\d+) 条没绑上现格（超过一半）")
+
+
+def unbound_warning(out: str) -> tuple[str, int, int] | None:
+    """cv ``human_chars`` 在「人裁过半没绑上现格」时打的警告（feedback/lookup.py）：(册, 事件数, 没绑上数)；没有 → None。
+    起因 #31329（12-23）：警告只进日志，单子照样 succeeded。cv 只在事件数 ≥ 20 时才打，真没人裁的册不会命中。"""
+    m = _UNBOUND_RE.search(out or "")
+    return (m.group(1), int(m.group(2)), int(m.group(3))) if m else None

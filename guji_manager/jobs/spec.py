@@ -161,8 +161,8 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch", "disk_min_gb", "shift_revs"}
-_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch", "disk_min_gb", "waivers", "submitted_with", "dispatch_only")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
+         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch", "disk_min_gb", "shift_revs", "needs_deps"}
+_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch", "disk_min_gb", "needs_deps", "waivers", "submitted_with", "dispatch_only")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
 class SpecError(ValueError):
@@ -312,12 +312,14 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     s["compare_to"] = cmp_
 
     out = s.get("output") or {}
-    if not isinstance(out, dict) or set(out) - {"change", "note", "pack"}:
-        raise SpecError("output 只收 change、note、pack")
+    if not isinstance(out, dict) or set(out) - {"change", "note", "pack", "no_main"}:
+        raise SpecError("output 只收 change、note、pack、no_main")
     if out.get("change") is not None and not _LABEL.match(str(out["change"])):
         raise SpecError(f"output.change 只能用 ASCII 字母数字和 ._-：{out['change']!r}")
     s["output"] = {"change": out.get("change"), "note": out.get("note"),
                    "pack": bool(out.get("pack", kind in ("rerun", "ab")))}
+    if out.get("no_main"):
+        s["output"]["no_main"] = out["no_main"] if isinstance(out["no_main"], str) else True
 
     run = s.get("run")
     if kind in ("command", "eval"):
@@ -611,3 +613,12 @@ def summary(spec: dict) -> str:
     elif spec.get("manager_min"):
         body += f" 需 manager≥{spec['manager_min']}"
     return f"cv {spec['cv_ref']}({spec['cv'][:7]}) {body}"
+
+
+#: 某步要跑起来机器上必须装的包（步名→包名）：通用能力表。交单按「实际会跑的步」写进 spec.needs_deps，领单／派单只给装了的机器
+#: （本机用跑单所用的解释器 find_spec 看，心跳 ml_deps 报的也是同一个解释器）。以后换依赖只改这张表。
+STEP_NEEDS = {"line_ocr": ("paddleocr",)}
+
+
+def known_deps() -> tuple[str, ...]:
+    return tuple(sorted({p for ps in STEP_NEEDS.values() for p in ps}))

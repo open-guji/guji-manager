@@ -397,3 +397,54 @@ def test_seg_defect_runs_ignores_head_run():
     bad = lambda s, d=(): {"slot": s, "admit": False, "doubts": list(d)}
     chars = [bad(1), bad(2, ["seg_defect"])] + [ok(i) for i in range(3, 14)]
     assert CL.seg_defect_runs([{"col": 2, "chars": chars}], thr) == []
+
+
+def _ink_page(with_text=True, tail=False, frame=True):
+    """原图方向 1000×1400：竖线 x=200..800（7 条，最左线 x=200），左线外 x=100 有版框竖线、条带 x 120–180 里竖排 18 个字块。"""
+    a = np.full((1400, 1000), 255, np.uint8)
+    if frame:
+        a[100:1300, 98:104] = 0
+    if with_text:
+        for i in range(18):
+            y = 160 + i * 65
+            a[y + 16:y + 24, 125:175] = 0          # 十字形「字」（填充率<0.5，不会被当成鱼尾黑块）
+            a[y:y + 40, 146:154] = 0
+    if tail:
+        a[600:660, 120:180] = 0
+    bd = {"borders": {"width": 1000, "height": 1400, "verticals": [{"x_at_top": 1000 - 1 - x, "slope": 0.0} for x in range(800, 100, -100)]}}
+    wins = {c: {"border_top_y": 100, "border_bottom_y": 1300} for c in range(1, 8)}
+    return bd, wins, a
+
+
+def test_outer_ink_tiers():
+    """网格外整列墨（CV0 判据）：条带有字＋版框线→A；条内有鱼尾黑块→B（版心疑似）；无字→None；缺图／缺窗→None 不抛。"""
+    thr = CL.load_thresholds()
+    bd, wins, a = _ink_page()
+    r = CL.outer_ink(bd, wins, a, thr)
+    assert r["档"] == "A" and r["L"]["rows"] >= 10 and r["L"]["frame"] is not None and r["R"]["rows"] == 0
+    bd, wins, a = _ink_page(tail=True)
+    assert CL.outer_ink(bd, wins, a, thr)["档"] == "B"
+    bd, wins, a = _ink_page(with_text=False)
+    assert CL.outer_ink(bd, wins, a, thr)["档"] is None
+    assert CL.outer_ink(bd, wins, None, thr) is None and CL.outer_ink(bd, {}, a, thr) is None and CL.outer_ink(None, wins, a, thr) is None
+
+
+def test_outer_ink_tier_rule_and_metric():
+    """档规则：frame≥0.95 且 rows≥1＝A；有鱼尾＝B；无框 3≤rows<18 无鱼尾＝C；指标 OUTER_INK_PAGES 值＝A 页数，B／C 分开计，没算＝MISSING，只告警。"""
+    t = CL.outer_ink_tier
+    z = {"tail": 0, "rows": 0, "w": 1, "frame": None}
+    assert t({"L": {**z, "rows": 1, "frame": 1.0}, "R": z}) == "A"
+    assert t({"L": {**z, "rows": 1, "frame": 1.0, "tail": 0.4}, "R": z}) == "B"
+    assert t({"L": z, "R": {**z, "rows": 5}}) == "C"
+    assert t({"L": {**z, "rows": 2}, "R": z}) is None
+    assert t({"L": {**z, "rows": 5, "frame": 0.8}, "R": z}) is None
+    res = {"checked_pages": 30, "ink_pages": 30, "uncovered_cols": [], "interior_zero_cols": [], "zero_cell_ink_pages": [], "banxin_by_cut": [],
+           "outer_ink_checked": 30,
+           "outer_ink_pages": [{"页": 5, "档": "A", "缘": "L"}, {"页": 9, "档": "B", "缘": "R"}, {"页": 11, "档": "C", "缘": "R"}, {"页": 7, "档": "A", "缘": "R"}]}
+    ln = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", res, "2026-12-23T00:00:00Z", pack_label="main")}
+    o = ln["OUTER_INK_PAGES"]
+    assert o["value"] == 2 and o["quality"] == "GOOD" and o["detail"]["A"] == ["5L", "7R"] and o["detail"]["B_n"] == 1 and o["detail"]["C_n"] == 1
+    assert CL.counts(res)["OUTER_INK_PAGES"] == 2
+    miss = {**res, "outer_ink_checked": 0, "outer_ink_pages": []}
+    m = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", miss, "2026-12-23T00:00:00Z")}["OUTER_INK_PAGES"]
+    assert m["value"] is None and m["quality"] == "MISSING"

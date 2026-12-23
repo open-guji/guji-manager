@@ -529,6 +529,8 @@ WHERE j.status = 'queued'
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
   AND coalesce(json_extract(j.spec, '$.manager_max_n'), 999999999999) >= ?6
+  AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(json_extract(j.spec, '$.needs_deps'), '[]')) nd
+                  WHERE nd.value IN (SELECT value FROM json_each(?{deps})))   -- 单要的包（spec.needs_deps）本机没装就不领
   AND coalesce(json_extract(j.spec, '$.disk_min_gb'), 0) <= ?{free}   -- 单要的磁盘下限（GB）：本机现有空闲不够就不领（#30311 整库嵌入写满盘）
   AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab', 'bench', 'roundcheck')
        OR (j.kind IN ('rerun', 'ab') AND NOT ({heavy})))
@@ -537,7 +539,22 @@ ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
   (j.book IS ?5) DESC, j.created_at, j.id
-LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond(), hold=_hold_cond())
+LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), deps=11 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond(), hold=_hold_cond())
+
+
+#: 单上 spec.needs_deps 里可能出现的包（见 submit_gate.STEP_NEEDS）：本机 find_spec 找不到＝没装，领单／派单跳过这类单。
+
+def _local_missing_deps() -> list[str]:
+    import importlib.util
+    from .spec import known_deps
+    out = []
+    for p in known_deps():
+        try:
+            if importlib.util.find_spec(p) is None:
+                out.append(p)
+        except Exception:  # noqa: BLE001
+            out.append(p)
+    return out
 
 
 def _local_free_gb() -> float:
@@ -556,7 +573,7 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_book
     from .spec import book_id
     pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__),
                  json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker, heavy),
-                 _local_free_gb()]
+                 _local_free_gb(), json.dumps(_local_missing_deps())]
     return [
         (f"UPDATE job SET status = 'running', attempts = attempts + 1, started_at = coalesce(started_at, {NOW}),"
          f" stage = 'claimed', progress = NULL, error = NULL, run_after = NULL, updated_at = {NOW}, mark = ?1"
@@ -609,6 +626,9 @@ def why_unclaimable(conn, job_id: int) -> list[str]:
         why.append(f"本机 manager {__version__} 低于单要求（需 ≥{spec.get('manager_min')}）")
     if hi < mine:
         why.append(f"本机 manager {__version__} 高于单允许的上限")
+    miss = [d for d in (spec.get("needs_deps") or []) if d in _local_missing_deps()]
+    if miss:
+        why.append(f"本机没装 {'、'.join(miss)}（单要跑到需要它的步）")
     need = spec.get("disk_min_gb") or 0
     if need and _local_free_gb() < need:
         why.append(f"本机磁盘空闲 {_local_free_gb():.1f} GB，低于单要求（需 ≥{need:g} GB）")

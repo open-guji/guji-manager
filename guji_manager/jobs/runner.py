@@ -1337,9 +1337,28 @@ class Job:
                 if not self.dry:
                     uid_ledger_put_back(ledger, backup)
         self._check_pipeline_out(out)
+        self._check_unbound_human(out)
         self._clear_strict_stop_if_done(to)
         self._report_human_bind()
         self._report_decide_noop(out)
+
+    def _check_unbound_human(self, out: str) -> None:
+        """cv 报「人裁过半没绑上现格」（本机缺这册切分产物）：整册单的结果不可用，不报成功（#31329 12-23：警告只在日志里，单子 succeeded）。
+        只跑部分页的单，别的页没有产物、人裁本来就绑不上（#31329 是 62,157 两页），只记一笔提示，不拦。"""
+        from . import human_bind as HB
+        w = HB.unbound_warning(out)
+        if not w or self.dry:
+            return
+        book, n, bad = w
+        if str(self.spec.get("pages") or "all") != "all":
+            self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：本单只跑 {self.spec.get('pages')} 页，其余页没有产物，属正常，不影响本单页", level="info")
+            return
+        if os.environ.get("GUJI_JOBS_ALLOW_UNBOUND_HUMAN") == "1":
+            self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：已设 GUJI_JOBS_ALLOW_UNBOUND_HUMAN=1，不拦", level="warn")
+            return
+        self.db(S.add_result, self.id, self.aid, "check", "human_unbound", data={"book": book, "events": n, "unbound": bad})
+        raise StageError("blocked", f"结果不可用：整册单里 {n} 条人裁有 {bad} 条没绑上现格（超过一半），多半是本机缺这册的切分产物"
+                                    f"（row_segment／cells）；先补齐产物再重跑，不要用这单的结果放行或打分", 2)
 
     def _clear_strict_stop_if_done(self, to) -> None:
         """底包铺回来的 _strict_stop.json：本次一直跑到收尾（to 为空）、_check_pipeline_out 通过、补账没严格停（严格停会抛 StrictPinStop、到不了这里）才删；
@@ -1407,7 +1426,7 @@ class Job:
                 m = re.search(r"跳过平移页 \[([\d, ]*)\]", str(e))
                 pages = [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
                 self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": "partial", "shift_skipped": pages})
-                self.ev(f"收尾前补入字格身份账：已入账，跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）", level="warn")
+                self.ev(f"收尾前补入字格身份账：已入账，跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）。这一步只写本机、跑完还原，没进正式账", level="warn")
                 return
             self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "error": redact(str(e))[-1000:]})
             self.ev(f"收尾前补入字格身份账失败（不挡本单，带 u 的人裁可能丢）：{redact(str(e))[-300:]}", level="warn")
@@ -1658,6 +1677,9 @@ class Job:
             args += ["--report", str(self.diff_dir)]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", str(sp["pages"])]             # 只重跑部分页：存包检查只拦本单跑的页（12-23 #31235）
+        nm = _no_main_reason(sp)
+        if nm:
+            args += ["--no-main", nm]                         # 试跑／回放／没跑到定字：新册首包也不自动标 main（12-23 字貫 vol01）
         try:
             out = self.guji(*args, write=True, outcome="failed")
         except StageError as e:
@@ -2173,6 +2195,25 @@ def _machine_uuid() -> str | None:
 _ML_REPORT_PKGS = ("torch", "paddleocr", "paddlepaddle", "onnxruntime", "transformers")
 
 
+def _no_main_reason(sp: dict) -> str | None:
+    """本单的包不该由「新册首包」规则自动标 main 的原因：输出里 no_main、没跑到定字（steps.to 早于 char_decide）、对照／比较单。"""
+    out = sp.get("output") or {}
+    if out.get("no_main"):
+        return str(out["no_main"]) if isinstance(out["no_main"], str) else "单子声明 output.no_main"
+    if sp.get("compare_to"):
+        return "对照单"
+    to = (sp.get("steps") or {}).get("to")
+    if to:
+        try:
+            from ..recompute.triggers import step_order, norm_step
+            order = list(step_order(sp.get("pipeline")))
+            if norm_step(to) in order and "char_decide" in order and order.index(norm_step(to)) < order.index("char_decide"):
+                return f"没跑到定字（止于 {to}）"
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
 def _ml_report() -> dict:
     """心跳可选字段（SCADA 12-20）：ml_deps（torch／paddleocr 等版本，没装记 -）、sklearn_ver。读包元数据、不 import 重库；
     派单侧据此避开缺依赖或旧版本的机器。任何一步出错都只少报，不影响心跳。"""
@@ -2186,7 +2227,8 @@ def _ml_report() -> dict:
         except Exception:  # noqa: BLE001
             return "?"
     try:
-        deps = ",".join(f"{p}={ver(p) or '-'}" for p in _ML_REPORT_PKGS)
+        from .spec import known_deps
+        deps = ",".join(f"{p}={ver(p) or '-'}" for p in dict.fromkeys((*_ML_REPORT_PKGS, *known_deps())))
         return {"ml_deps": deps, "sklearn_ver": ver("scikit-learn")}
     except Exception:  # noqa: BLE001
         return {}

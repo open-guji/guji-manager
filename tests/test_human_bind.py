@@ -140,3 +140,10 @@ def test_partial_run_counts_only_this_jobs_pages(tmp_path):
 def test_decision_page_of_row():
     from guji_manager.jobs.submit_light import _decision_page
     assert _decision_page({"cell_key": "03:25:1:2"}) == 25 and _decision_page({"cell_key": "x"}) is None
+
+
+def test_unbound_warning_parse():
+    from guji_manager.jobs import human_bind as HB
+    out = "x\nhuman_chars(118)：60 条定字事件里 60 条没绑上现格（超过一半）——多半是本机缺这册的切分产物\n"
+    assert HB.unbound_warning(out) == ("118", 60, 60)
+    assert HB.unbound_warning("没有警告") is None and HB.unbound_warning("") is None

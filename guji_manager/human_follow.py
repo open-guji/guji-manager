@@ -5,6 +5,28 @@ import json
 from pathlib import Path
 
 
+def is_valid_human_row(r: dict, ballots: bool) -> bool:
+    """这条决定行算不算「有效人裁」：普通册段文件里 level=human；三位册段（网站票）文件里被会员确认的读者票。
+    land-web、collect、void_retire 共用这一条口径。"""
+    return bool(r.get("confirmed") and r.get("level") == "reader") if ballots else r.get("level") == "human"
+
+
+def iter_valid_human(data: Path, vol: str, exclude_ids=frozenset()):
+    """逐条给出本册有效人裁行（confirm、值是单字、不在 exclude_ids）：先册段文件，再三位册段的已确认读者票。"""
+    for name, ballots in ((vol, False), (vol.zfill(3), True)):
+        f = Path(data) / "feedback" / "decisions" / f"{name}.jsonl"
+        if not f.exists() or (ballots and name == vol):
+            continue
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            v = r.get("value")
+            if r.get("kind") == "confirm" and is_valid_human_row(r, ballots) and isinstance(v, str) and len(v) == 1 \
+                    and r.get("id") not in exclude_ids:
+                yield r
+
+
 def human_u_follow(data: Path, vol: str, char_doc: dict, same=None, exclude_ids=frozenset()) -> dict:
     """中心库定字人裁按 u 跟到 book-text 现格（u 不随切分变；``load_human`` 按格号读，改过切分的旧格读不到）。
     每个 u 取最新一条人裁（level=human 的 confirm，或三位册段文件里被会员确认的网站票，值是单字）。
@@ -23,7 +45,7 @@ def human_u_follow(data: Path, vol: str, char_doc: dict, same=None, exclude_ids=
                 continue
             r = json.loads(line)
             v = r.get("value")
-            ok = (r.get("confirmed") and r.get("level") == "reader") if ballots else r.get("level") == "human"
+            ok = is_valid_human_row(r, ballots)
             if r.get("kind") != "confirm" or not ok or not isinstance(v, str) or len(v) != 1 or r.get("id") in exclude_ids:
                 continue
             ck = f"{vol}:{str(r.get('cell_key') or '').split(':', 1)[-1]}"

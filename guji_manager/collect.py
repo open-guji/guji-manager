@@ -1983,6 +1983,20 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         if a.dry_run:                              # 演练没写票：这次新票按票上的字算（真跑时写完再从 human_chars 取）
             for k, (c, _) in votes_now.items():
                 want[k] = (c, "票（未写）")
+        # cv human_chars 的放行名单（AI_OVERRIDE_BATCH_PREFIXES，confirm-recheck-* 等）让 AI 批次压人裁；现行次序是
+        # 用户本人裁定＞读者票＞AI（12-22 定，晚于 11-29 名单）。本轮票以外、由 human_chars 取来的字，按 u 再核一次最新人裁／读者票，
+        # 字不同就不落（cv 改好前由 manager 拦，GM2 12-23 I2/B6，全唐文 021 u5570/u14646）。
+        _hc_w = {k: v for k, v in want.items() if k in hc and k not in votes_now}
+        if _hc_w:
+            try:
+                _hc_held = ai_overrides_pin(data_dir(ws), ch, char, _hc_w)
+            except Exception as e:  # noqa: BLE001
+                notes.append(f"人裁字按 u 复核失败（{type(e).__name__}: {str(e)[:150]}），human_chars 取来的 {len(_hc_w)} 格这次不落，下一趟再收")
+                _hc_held = {k: "" for k in _hc_w}
+            for k, m_ in _hc_held.items():
+                if m_:
+                    notes.append(m_.replace("AI 裁定", "human_chars 给的字（疑被 AI 放行批次压过人裁）"))
+                want.pop(k, None)
         notes += unlanded_notes(cells, want, figs, hc, hc_skip)
         # AI 裁定（文意、终审看图）直接落，不等重放（用户 11-20 定）；真人票／现行人裁优先，AI 只补没人裁的格
         n_ai = 0

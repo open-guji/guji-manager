@@ -511,6 +511,107 @@ def pagemap_check(spec: dict, layers, extra, vol: str, res: GateResult) -> None:
                         f"多带的页会被重跑、产物和编号可能变，要不动它们就得等 cv 出「只配页不重切」的选项（没有）")
 
 
+from .spec import STEP_NEEDS  # noqa: E402
+
+
+def needs_deps_for(spec: dict, layout: str | None) -> list[str]:
+    """本单区间（steps.from→to）里会跑到的步需要哪些包。自由版式缺省管线链里才有 line_ocr；从 glyph_match 等后面步起跑的不需要。"""
+    from ..recompute.triggers import step_order
+    pipe = str(spec.get("pipeline") or "guji_default")
+    if "@" not in pipe and layout and pipe == "guji_default":
+        pipe = f"guji_default@{layout}"
+    order = list(step_order(pipe))
+    st = spec.get("steps") or {}
+    lo = order.index(st["from"]) if st.get("from") in order else 0
+    hi = order.index(st["to"]) if st.get("to") in order else len(order) - 1
+    out: list[str] = []
+    for step in order[lo:hi + 1]:
+        for pkg in STEP_NEEDS.get(step, ()):
+            if pkg not in out:
+                out.append(pkg)
+    return out
+
+
+def needs_check(spec: dict, layers, ov: dict, vol: str, res: GateResult) -> None:
+    """把会跑的步要的包写进 spec.needs_deps（不进 spec_hash）；机器表里没有一台装了就告警（12-23 #31341 字貫自由版式 line_ocr：执行机没装 paddleocr）。"""
+    lay, _src = effective(layers, "layout", ov)
+    try:
+        from .._cv import seg_set_mod
+        pl = seg_set_mod.split_ref(spec.get("pipeline"))[1]
+    except Exception:  # noqa: BLE001
+        pl = None
+    try:
+        need = needs_deps_for(spec, pl or lay)
+    except Exception:  # noqa: BLE001 —— 步序读不到就不加（不拦）
+        return
+    if not need:
+        spec.pop("needs_deps", None)
+        return
+    spec["needs_deps"] = need
+    have = machines_with_deps(need)
+    if have is not None and not have:
+        res.warnings.append(
+            f"{vol}：这单要跑 {'、'.join(s for s, p in STEP_NEEDS.items() if set(p) & set(need))}，需要装了 {'、'.join(need)} 的执行机，"
+            f"任务库机器表里一台都没有（没记录的按没有算）：交了也会一直排队。先装好一台，或从识字步（glyph_match）起交")
+
+
+def machines_with_deps(need: list[str]):
+    """机器表 ml_deps 里装了全部 need 的机器名；读不到机器表返回 None。ml_deps 形如 torch=2.1,paddleocr=-（- 或缺＝没装）。"""
+    try:
+        from .store import connect
+        conn = connect()
+        rows = conn.q("SELECT id, ml_deps FROM machine WHERE ml_deps IS NOT NULL", [])
+    except Exception:  # noqa: BLE001
+        return None
+    out = []
+    for r in rows:
+        d = dict(kv.split("=", 1) for kv in str(r["ml_deps"]).split(",") if "=" in kv)
+        if all(d.get(p, "-") not in ("-", "", "?") for p in need):
+            out.append(r["id"])
+    return out
+
+
+def layout_check(spec: dict, layers, ov: dict, vol: str, res: GateResult) -> None:
+    """交单的 --pipeline（旧链 id 或 guji_default@版式）定的版式，和册配置的版式不一致：拒交（12-23 CV0：拿 keben_body_v2 交字貫 vol01，
+    册配置 layout: free 被静默盖掉，走了 grid 链，有的页报错、有的页悄悄切错）。缺省管线就是 keben_body_v2，所以不写 --pipeline 的单也会撞。
+    册配置没明写 layout、只靠旧 `pipeline:`／seg_set 推出的版式：只告警不拒。确要覆盖：--waive-layout "理由"（记进单子 waivers）。"""
+    try:
+        from .. import _cv
+        SEG_SET_LAYOUT, split_ref = _cv.seg_set_mod.SEG_SET_LAYOUT, _cv.seg_set_mod.split_ref
+        _base, pl = split_ref(spec.get("pipeline"))
+    except Exception:  # noqa: BLE001 —— 管线引用不认得由别处报
+        return
+    if pl is None:
+        return
+    lay, lsrc = effective(layers, "layout", ov)
+    derived = None
+    if not lay:
+        for key in ("pipeline", "seg_set"):
+            v, vsrc = effective(layers, key, ov)
+            if not v:
+                continue
+            try:
+                derived = split_ref(v)[1] if key == "pipeline" else SEG_SET_LAYOUT.get(str(v))
+            except Exception:  # noqa: BLE001
+                derived = None
+            if derived:
+                lsrc = f"{vsrc} 的 {key}: {v}"
+                break
+    book_lay = lay or derived
+    if not book_lay or book_lay == pl:
+        return
+    msg = (f"{vol}：--pipeline {spec.get('pipeline')}（缺省也是它）定的版式是 {pl}，而册配置{'写的' if lay else '推出的'}版式是 {book_lay}（{lsrc}）："
+           f"两边不一致，册配置会被静默盖掉、走错链。改成 --pipeline guji_default（版式取册配置）或 guji_default@{book_lay}；"
+           f"确要用 {pl} 版式跑，加 --waive-layout \"理由\"")
+    w = (spec.get("waivers") or {}).get("layout")
+    if w:
+        res.warnings.append(msg + f"。已放行：{w.get('why')}（{w.get('by')}）")
+    elif lay:
+        res.problems.append(msg)
+    else:
+        res.warnings.append(msg + "。（册配置没明写 layout，只告警；建议在册配置写 layout:）")
+
+
 def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: dict, res: GateResult) -> None:
     n_raw, src = effective(layers, "corpus", overrides)
     dev, _ = effective(layers, "corpus_dev", overrides)
@@ -867,6 +968,8 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         if _bad:
             res.problems.append(f"{vol}：{'、'.join(_bad)} 同时写了 char_decide 和 seed_admit（同一收尾步的新旧名，cv #2033 改名）："
                                 f"合层时以谁为准看 cv 版本，会静默丢一边的参数；只留 char_decide 一份再交")
+        layout_check(spec, layers, ov, vol, res)
+        needs_check(spec, layers, ov, vol, res)
         reslope_check(spec, ref, layers, extra, vol, res)
         pagemap_check(spec, layers, extra, vol, res)
         found = refs_check(view, tree, gws, vol, layers, extra, res)

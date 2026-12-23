@@ -433,6 +433,94 @@ def outer_strip(bd: dict | None, gray_orig, geom: dict[int, dict], thr: dict) ->
     return out
 
 
+def outer_ink_tier(r: dict) -> str | None:
+    """→ None／'A'（主单：网格外整列墨）／'B'（版心疑似：外侧条里有鱼尾黑块）／'C'（稀字，低置信，只留痕）。判据与 CV0 12-23 rule.tier 一致（判据只留 manager 这一份，改判据先跟 CV0 说）。"""
+    hits = []
+    for s in "LR":
+        x = r.get(s) or {}
+        f = x.get("frame")
+        rows = x.get("rows", 0)
+        strong = (f is not None and f >= .95 and rows >= 1) or (f is not None and f >= .72 and rows >= 20) or (f is None and rows >= 18)
+        if strong:
+            hits.append("B" if x.get("tail", 0) > 0 else "A")
+        elif f is None and rows >= 3 and not x.get("tail"):
+            hits.append("C")
+    return min(hits) if hits else None
+
+
+def outer_ink(bd: dict | None, wins: dict[int, dict], gray_orig, thr: dict) -> dict | None:
+    """网格外整列墨（全上古文「版心占一窗，最外一列正文落网格外」型，CV0 12-23 判据，CV2 12-23 在 243 个看过图的真漏页上量过）：
+    最外竖线外、版框线内的条带里，按 0.75 列距分行数有字墨的行数（rows），找版框线（frame，列距倍数；找不到＝None），数鱼尾黑块（tail）。
+    ``bd``＝border_detect 产物；``wins``＝column_warp／column_crop 的列窗（取 border_top_y/border_bottom_y 中位）；``gray_orig``＝原图灰度（原图方向）。
+    返回 {"n","pit","L":{tail,rows,w,frame},"R":{…},"档":A/B/C/None}；算不出（缺图／线／cv2／窗）→None。"""
+    ot = thr.get("outer_ink")
+    if not ot or gray_orig is None or not wins:
+        return None
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
+    b = (bd or {}).get("borders") or {}
+    vs = b.get("verticals") or []
+    W = b.get("width")
+    if len(vs) < 4 or not W or len(wins) < 3:
+        return None
+    sc = ot.get("scale", 0.25)
+    g = np.asarray(gray_orig)
+    if g.ndim != 2:
+        return None
+    g = cv2.resize(g, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
+    im = (g < 128).astype(np.uint8)
+    hh, ww = im.shape
+    try:
+        tp, bp = (float(np.median([c[k] for c in wins.values()])) * sc for k in ("border_top_y", "border_bottom_y"))
+    except (KeyError, TypeError):
+        return None
+    ymid = (tp + bp) / 2 / sc
+    pit = float(np.median(np.abs(np.diff([float(_xat(v, ymid)) for v in vs])))) * sc
+    if pit < ot.get("min_pit", 10):
+        return None
+    ys = np.arange(int(tp + 0.3 * pit), int(bp - 0.3 * pit), 3)
+    if len(ys) < 5:
+        return None
+    res: dict = {"n": len(wins), "pit": round(pit / sc)}
+    for side, v, sg in (("R", vs[0], 1), ("L", vs[-1], -1)):      # 右起坐标转左起：最右线向右外、最左线向左外
+        x0 = W * sc - np.array([float(_xat(v, y / sc)) for y in ys]) * sc
+        frame = None
+        for d in range(int(0.15 * pit), int(2.0 * pit), 2):
+            xs = (x0 + sg * d).astype(int)
+            ok = (xs >= 0) & (xs < ww)
+            if ok.mean() < .9:
+                break
+            if im[ys[ok], xs[ok]].mean() >= .7:
+                frame = d
+                break
+        lim = min(frame if frame is not None else int(1.2 * pit), int(1.3 * pit))
+        ylo, yhi = int(tp + 0.2 * pit), int(bp - 0.2 * pit)
+        xc = x0[len(x0) // 2]
+        a, z = sorted((xc + sg * 0.08 * pit, xc + sg * (lim - 4)))
+        a, z = max(0, int(a)), min(ww, int(z))
+        rows = tail = 0
+        if z - a >= 0.3 * pit and yhi > ylo:
+            n, _l, st, ce = cv2.connectedComponentsWithStats(im[ylo:yhi, a:z], 8)
+            keep = (st[:, 3] >= 0.06 * pit) & (st[:, 3] <= 1.3 * pit) & (st[:, 2] >= 0.06 * pit) & (st[:, 2] <= 1.3 * pit) & (st[:, 4] >= 0.004 * pit * pit)
+            keep[0] = False
+            tailv = 0.0
+            for i in range(1, n):             # 鱼尾黑块（版心标志）
+                if st[i, 4] >= 0.10 * pit * pit and st[i, 2] >= 0.3 * pit and st[i, 4] / (st[i, 2] * st[i, 3]) >= 0.5:
+                    tailv = max(tailv, round(st[i, 4] / (pit * pit), 2))
+            tail = tailv
+            cell = 0.75 * pit
+            area = np.zeros(int((yhi - ylo) / cell) + 2)
+            for i in np.where(keep)[0]:
+                area[int(ce[i, 1] / cell)] += st[i, 4]
+            rows = int(((area / (pit * cell)) >= 0.03).sum())
+        res[side] = {"tail": tail, "rows": rows, "w": round((z - a) / pit, 2), "frame": None if frame is None else round(frame / pit, 2)}
+    res["档"] = outer_ink_tier(res)
+    return res
+
+
 def blank_page_check(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], gray, seals, thr: dict) -> list[dict]:
     """闸判 blank 的页：逐列看有没有一小段字墨（单字／两三字列，整列占比被稀释，所以只看长 ``local_len``×列宽的最浓一段）。
     blank 页本应整页无字，真有字就是闸或页型判错（三国志 10:11「辨耶」、后汉书 16:55「上」、21:88「誤」）。
@@ -496,7 +584,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     bd_rev: dict[str, str] = {}
     for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
@@ -549,6 +637,12 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
                 out["outer_strip_checked"] += 1
                 for x in os_:
                     out["outer_strip_pages"].append({"页": pg, **x})
+            oi = outer_ink(_read(vol_dir / "border_detect" / f.name), wins, np_asarray_orig(img), thr)       # 网格外整列墨（A 报警／B 疑似版心／C 稀字留痕；只告警）
+            if oi is not None:
+                out["outer_ink_checked"] += 1
+                if oi["档"]:
+                    side = [k for k in "RL" if (oi[k]["rows"] >= 1 and oi[k]["frame"] is not None) or oi[k]["rows"] >= 3]
+                    out["outer_ink_pages"].append({"页": pg, "档": oi["档"], "缘": "".join(side), **{k: oi[k] for k in "RL"}})
         out["checked_pages"] += 1
         out["ink_pages"] += gray is not None
         out.setdefault("text_col_counts", {})[pg] = r["n_text_cols"]       # 逐页正文列数（三项合看的「列数异常」提示用）
@@ -613,6 +707,7 @@ def counts(res: dict | None) -> dict | None:
             "UNCOVERED_INK_PAGES6": len({pg for pg in {x["页"] for x in unc} if sum(1 for x in unc if x["页"] == pg and x["原因"] not in ("banxin_by_cut", "neighbor_leaf")) >= 6}) if have_img else None,
             "ZERO_CELL_INK_PAGES": len(res.get("zero_cell_ink_pages", [])) if have_img else None,
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
+            "OUTER_INK_PAGES": sum(1 for x in res.get("outer_ink_pages", []) if x["档"] == "A") if res.get("outer_ink_checked", 0) else None,
             "BANXIN_DECL_TEXT_COLS": len(res.get("banxin_decl_text", [])),
             "BLANK_PAGE_INK_PAGES": len(res.get("blank_page_ink", [])) if (res.get("blank_ink_pages", 0) > 0 or not res.get("blank_pages")) else None,
             "blank_pages": res.get("blank_pages", 0)}
@@ -683,4 +778,15 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         ol = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_STRIP_PAGES", "value": len(pages), "n": ock, "window": window, "unit": "pages", "src": src,
               "quality": "UNCERTAIN" if ock < 20 else "GOOD",
               "detail": {"对侧": by_side["对侧"][:20], "对侧_n": len(by_side["对侧"]), "待看": by_side["待看"][:30], "待看_n": len(by_side["待看"]), "同侧_n": len(by_side["同侧"])}}
-    return out + [bl, wl, ol]
+    # 网格外整列墨（CV0 12-23 判据；值＝A 档页数，B 版心疑似、C 稀字留痕分开计；没读到原图／cv2＝MISSING）
+    oip = res.get("outer_ink_pages", [])
+    oc = res.get("outer_ink_checked", 0)
+    if n == 0 or oc == 0:
+        il = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_INK_PAGES", "value": None, "n": n, "window": window, "unit": "pages", "src": src,
+              "quality": "MISSING", "detail": {"missing": "没取到定字层" if n == 0 else "没读到原图／border_detect／列窗／opencv"}}
+    else:
+        tiers = {k: sorted(x["页"] for x in oip if x["档"] == k) for k in "ABC"}
+        il = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_INK_PAGES", "value": len(tiers["A"]), "n": oc, "window": window, "unit": "pages", "src": src,
+              "quality": "UNCERTAIN" if oc < 20 else "GOOD",
+              "detail": {"A": [f"{x['页']}{x['缘']}" for x in oip if x["档"] == "A"][:30], "B": tiers["B"][:30], "B_n": len(tiers["B"]), "C_n": len(tiers["C"])}}
+    return out + [bl, wl, ol, il]
