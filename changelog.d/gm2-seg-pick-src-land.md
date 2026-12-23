@@ -1,1 +1,0 @@
-- **切分档新票按 pick_src 定字算不算数**（web_votes.vote_char，land-web 与收单同一个函数）：pick_src 是 machine／preselect（页面默认给的字）→ 字不算，只当切坏；是 cand／alt／custom／symbol 且带字、**投票人是用户本人** → 照落，不再因「字≠页面现字」挡掉；非本人的点选票、没有 pick_src 的旧票仍按 0.8.110 规矩（字≠现字不落，跳过表照旧）。早于已有人裁的票仍由 land_web.classify「让位」，不会盖更晚的裁定。开关 GUJI_SEG_SHOWN_LAND 只管收单读跳过表的旧事件，land-web 的新票路径不看它。（GM2，GM4 提议）

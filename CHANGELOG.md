@@ -2,6 +2,16 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.122] - 2026-12-23
+
+> 发版说明（GM2）：**切分档新票按 pick_src 定字**（land-web 与收单同一个函数）：machine／preselect 的字不算，用户本人点选（cand／alt／custom／symbol）照落；GM4 用 dev 在脉经、殿本整本干跑，与 0.8.121 比多落 0 格、少落 0 格。另带首次建账点名放行（8995d85f）、组库跳过 gold_pending（0d484222）、交单预检人钉列空格只告警（58bf1727、801615d6）、seg pin 整列（a5115b70 的补充）等。
+
+首次建账闸放行改成点名册和页：`GUJI_UID_FIRST_BIND_OK=<册>:<页,页>`（如 002:4,105），必须同时设 `GUJI_UID_FIRST_BIND_WHY=<理由>`，放行记 stderr 和 ~/.guji/first_bind_waive.log，其余页照拦；`=1` 整册放行仍可用但同样要理由。
+新增：交单预检提示底包里人钉列空格多（钉的格数多于实际字数），只告警不拦，读不到底包打「未核：读不到底包」一行。
+- **切分档新票按 pick_src 定字算不算数**（web_votes.vote_char，land-web 与收单同一个函数）：pick_src 是 machine／preselect（页面默认给的字）→ 字不算，只当切坏；是 cand／alt／custom／symbol 且带字、**投票人是用户本人** → 照落，不再因「字≠页面现字」挡掉；非本人的点选票、没有 pick_src 的旧票仍按 0.8.110 规矩（字≠现字不落，跳过表照旧）。早于已有人裁的票仍由 land_web.classify「让位」，不会盖更晚的裁定。开关 GUJI_SEG_SHOWN_LAND 只管收单读跳过表的旧事件，land-web 的新票路径不看它。（GM2，GM4 提议）
+- **`seg pin` 不再写出截短整列的钉子**（12-23 全上古文 001:121、175、002:2：草稿只列非 blank 格，被照抄成整列钉，cv 只出钉里有的格，列从 25 格截到 1–15 格丢字）：①起稿列全这一列 row_segment 的格，含 blank（`draft_from_data`）；②写之前把钉子范围和现行产物这一列比，产物里格心在钉子最上沿到最下沿之外的格算「缺格」，列出来并拒写（退出 2），确属有意加 `--allow-partial 理由`（记进 history）；产物这一列本身已是照钉子切的不比。
+- **land-web：文意＋字形通道的夹注格从 extra 顶层取证据**（from-events 后 _ev.p 没有 ctx 等字段）；带待审标记的半格照拦。（d73f08b9，0.8.121 之后的修补；0.8.121 已带通道本身 b4f23448）
+
 ## [0.8.121] - 2026-12-23
 
 > 发版说明（GM2）：加开关 GUJI_SEG_SHOWN_LAND（缺省关，不改任何书文）：开了以后切分档带字旧人裁的跳过表放行（hold 行除外），由 GM4 凭用户在卡上的选择开；另带 void_human_exemplars 按册按主键翻页读（只改读法）、换包列无裁定改字、blank_to_cell、GM4 监控与其它 dev 小改。
