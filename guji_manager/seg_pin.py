@@ -392,7 +392,8 @@ def make_item(d: Draft, why: str, prev: dict | None = None) -> dict:
     hist.append({"ts": ts, "change": "updated" if prev else "created", "why": why})
     item = dict(prev or {})
     item.update({"id": d.item_id, "anchor": {"book": d.book, "page": d.page, "col": d.col},
-                 "expected": {**((prev or {}).get("expected") or {}), "cells": d.cells},
+                 # seg pin 写的一律是列图坐标的格网钉：原条目若是 layout=free（页面坐标），这个标记不能带过来，否则写完仍被格网链跳过
+                 "expected": {**{k: v for k, v in ((prev or {}).get("expected") or {}).items() if k != "layout"}, "cells": d.cells},
                  "status": "active", "label_origin": "human", "history": hist})
     item.setdefault("input", {})
     try:
@@ -524,6 +525,8 @@ def pin_shift(cells: list[dict], old_geom: dict, new_geom: dict) -> float | None
 def backfill_geom(item: dict, store=None) -> tuple[dict | None, str]:
     """一次性回填（11-26 CV0）：没有 geom 的老钉子，**现行列窗记录与钉子当时的底一致**（col_sha 相同）才补 geom
     ——这时现行几何就是当时的几何。→ (补好的新条目或 None, 说明)。不一致的不补（补了就把错坐标认成对的）。"""
+    if (item.get("expected") or {}).get("layout") == "free":
+        return None, "layout=free 钉（页面坐标），不需要 geom，跳过"
     old = (item.get("input") or {}).get("column_basis")
     if not old:
         return None, "没记上游底"
@@ -606,7 +609,8 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
     content_x = tuple(cc.content_x) if cc is not None and cc.content_x else None
     prev = next((r for r in read_items(items_path())
                  if r.get("id") == f"{book}:{page}:{col}" and r.get("status") == "active"), None)
-    if prev is not None:
+    free_prev = prev is not None and (prev.get("expected") or {}).get("layout") == "free"
+    if prev is not None and not free_prev:
         cells = [dict(c) for c in prev["expected"]["cells"]]
         if content_x is None:
             content_x = (min(c["x0"] for c in cells), max(c["x1"] for c in cells))
@@ -621,6 +625,8 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
                  for c in cc.cells if c.kind != "blank"]
         cells = _renumber(_groups(cells)) if cells else []
         src = "row_segment" + alt_note
+        if free_prev:
+            src += "（现有钉是 layout=free 页面坐标，不能拿来起稿；写下去会换成列图坐标钉）"
     if content_x is None:
         raise PinError("拿不到本列内容宽：没有产物也没有已写的钉子")
     d = Draft(book, page, col, cells, content_x, src, [int(c["slot"]) for c in cells])
