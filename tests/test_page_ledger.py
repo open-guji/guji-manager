@@ -44,3 +44,14 @@ def test_others_and_pins_listed():
     evs = [_ev(1, 2), _ev(2, 2, level="ai"), _ev(3, 5, level="ai")]
     assert L.others_on_changed(evs, "01", {2: {}}) == {"ai": 1}
     assert L.pins_on_changed([{"anchor": {"page": 2}}, {"anchor": {"page": 9}}, {}], {2: {}}) == 1
+
+
+def test_cell_of_ignores_alt_view_rows():
+    """alt-view（view 非空）行晚于主行入账，cell_of／current 仍按主切法（12-23 脉经 cell_now 写错 75 条的回归）。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    main = make_line("02", 27, "a", {"02:27:7:12": 6416, "02:27:7:8": 6412}, src="advance", ts="2026-01-01T00:00:00Z")
+    alt = make_line("02", 27, "b", {"02:27:7:8": 6416}, src="alt-view", ts="2026-02-01T00:00:00Z")
+    alt["view"] = "alt_cand"
+    led = Ledger(book="02", path=None, lines=[main, alt])
+    assert led.cell_of(6416) == "02:27:7:12"
+    assert led.current()["02:27:7:8"] == 6412
