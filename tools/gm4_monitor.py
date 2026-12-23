@@ -89,6 +89,7 @@ def void_human_exemplars():
             for i in range(0, len(lst), 40):
                 part = ",".join("'" + x.replace("'", "''") + "'" for x in lst[i:i + 40])
                 n += q(f"SELECT count(*) n FROM glyph_admissions WHERE ws='{ws}' AND provenance='human' "
+                       f"AND json_extract(evidence,'$.stale') IS NULL "
                        f"AND json_extract(evidence,'$.event') IN ({part})")[0]["n"]
             # 真撤：应为 0，不为 0 告警；换切分/页表（stale）：只报数不告警（要换挂新格号，不退样本）
             emit("void_human_exemplars", n, "刻例", dim={"ws": ws, "cause": k}, n=len(lst),
