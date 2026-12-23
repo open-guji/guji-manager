@@ -308,3 +308,20 @@ def test_unusable_binding_is_not_admitted_and_not_an_error(lib):
         ev[0].id: {"status": "review", "bound": None}})
     assert (res.added, res.unbound, res.errors) == (0, 1, [])
     assert _patch_png(db, f"v2:{BOOK}:{a[0]}:{a[1]}:{a[2]}") is None
+
+
+def test_event_with_u_but_no_binding_is_not_admitted_by_cell_key(lib, monkeypatch):
+    """按 u 取图（GM2 12-23，CV0 定）：事件带 u、现行切分绑定里却没有它，不能退回按格号取图（两套切分格号错开会取到别格：
+    脉经 v2:1:14:9:17a 标冷、图是惡）。没有 u 的旧事件仍按格号；GUJI_GLYPH_U_STRICT=0 关闭。"""
+    db, cells = lib
+    a = cells[0]
+    key = f"{BOOK}:{a[0]}:{a[1]}:{a[2]}"
+    ev, _ = _ev(key, {"v": "confirm", "shape": "之"}, *a)
+    ev.target.anchor = {"u": 12345}
+    res = glyphdb_admit([(ev, None)], db_path=str(db), bindings_of=lambda bk, pg: {})
+    assert (res.added, res.unbound, res.errors) == (0, 1, [])
+    assert res.unbound_keys and "u=12345" in res.unbound_keys[0]
+    assert _patch_png(db, f"v2:{key}") is None
+    monkeypatch.setenv("GUJI_GLYPH_U_STRICT", "0")
+    res = glyphdb_admit([(ev, None)], db_path=str(db), bindings_of=lambda bk, pg: {})
+    assert res.added == 1
