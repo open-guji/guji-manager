@@ -1033,3 +1033,56 @@ def test_block_new_stops_on_400(monkeypatch):
             raise DecisionError(503, "busy", "x")
     with pytest.raises(RuntimeError):          # 12-23：5xx／超时也停，不退回已撤清单继续放
         ai_hold.block_new("wsA", "01", client=D())
+
+
+def test_run_parallel_locked_then_unlocked(tmp_path, monkeypatch):
+    """12-23：写库锁被别人持着时，db sync 走真实的 cli_db._write_lock_guard 得退出码 75：各册记 locked、不重跑、不记推库（游标不动）；
+    解锁后下一轮同样的册能推库并记 sync。造的是假锁（假锁文本＋假工作区 id），不碰线上的书。"""
+    import argparse
+    import subprocess as sp
+    from pathlib import Path
+    from guji_manager import cli_db, write_lock as WL
+    from guji_manager.swap import booktext as BT
+    calls, marked = [], []
+    state = {"lock": "状态：已锁定\n\n谁：ZM-收尾\n"}
+    monkeypatch.setattr(BT, "_git", lambda *a, **k: "")
+    monkeypatch.setattr("guji_manager._cv.workspace_id", lambda ws: "96mid1ogzk")
+    monkeypatch.setattr(WL, "fetch_lock", lambda wid: (state["lock"], ""))
+    monkeypatch.setattr(WL, "fetch_commit_time", lambda wid: None)
+    for k in ("GUJI_LOCK_WAIVE", "GUJI_LOCK_SKIP", "GUJI_ACTOR"):
+        monkeypatch.delenv(k, raising=False)
+
+    def fake_run(cmd, env, tries=1):
+        calls.append([str(c) for c in cmd])
+        if "sync" in [str(c) for c in cmd]:
+            try:
+                cli_db._write_lock_guard(Path("/tmp/x"), "sync", False)
+            except SystemExit as e:
+                return int(e.code)
+        return 0
+    monkeypatch.setattr(C, "_run", fake_run)
+
+    def fake_child(cmd, env=None, stdout=None, stderr=None):
+        b = cmd[cmd.index("--books") + 1]
+        Path(env["GUJI_COLLECT_RESULT"]).write_text(json.dumps({b: {"status": "to-sync", "why": None}}))
+        return sp.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(C.subprocess, "run", fake_child)
+
+    class R:
+        def __init__(self, b):
+            self.b = b
+
+        def mark(self, step, info=None, t=None):
+            marked.append((self.b, step))
+    monkeypatch.setattr(C, "_state_of", lambda ws, tid, b: (None, R(b), None))
+    a = argparse.Namespace(no_pull=False, book_text=str(tmp_path / "bt"), text_id="tbk0000000", reviewer="r", batch=None, no_push=False,
+                           no_ai=False, fresh=False, keep_pack=False, jobs=2, no_publish=False)
+    res = C.run_parallel(a, tmp_path, ["vol01", "vol02"], tmp_path / "runs" / "x.json")
+    assert {b: v["status"] for b, v in res.items()} == {"vol01": "locked", "vol02": "locked"}
+    assert sum(1 for c in calls if "sync" in c) == 1          # 只推一次、没有原地重试
+    assert marked == []                                        # 没记 sync：游标没动，票留着
+    state["lock"] = "状态：已解锁\n"                            # 解锁后下一轮
+    calls.clear()
+    res = C.run_parallel(a, tmp_path, ["vol01", "vol02"], tmp_path / "runs" / "y.json")
+    assert {b: v["status"] for b, v in res.items()} == {"vol01": "to-publish", "vol02": "to-publish"}
+    assert sorted(marked) == [("vol01", "sync"), ("vol02", "sync")]
