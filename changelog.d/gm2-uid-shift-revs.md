@@ -1,0 +1,2 @@
+- `guji uid advance --shift-revs 旧rev[:新rev]`：平移直接从 R2 两版页表的 crop 算（旧 rev 须是账对应的那版；只认单一 crop，缩放旋转、来源图变了报错；`manual` 项只是说明）。汉书 12 r5→r6 p36 dx=92、13 r2→r4 p33 dx=136，与 CV0 一致。
+- 有页因平移被跳过时 CLI 退出码 3（其余页已入，不算成功）；执行机设 `GUJI_UID_SHIFT_SKIP=1` 则 API 缺省也只跳过该页。

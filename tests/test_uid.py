@@ -1131,3 +1131,33 @@ def test_advance_skip_shift_suspect_enters_other_pages(fb, monkeypatch):
     led2 = Ledger.load(B)
     assert led2.page(1)["cells_sha"] == "C0+p0"                       # 可疑页没入
     assert led2.page(2)["cells_sha"] == "D9+p9" and sorted(led2.page(2)["map"].values()) == [100, 101, 102, 103]
+
+
+def _pt(*rows):
+    return {"pages": [{"seq": s, "page": p, "sha256": sh, "src": src, "ops": ops} for s, p, sh, src, ops in rows]}
+
+
+def test_shift_from_tables():
+    from guji_manager.uid.shift import shift_from_tables
+    old = _pt(("0462a", 36, "a", "s1:x", [{"crop": [2150, 368, 1802, 2608]}]), ("0462b", 37, "b", "s1:x", [{"crop": [348, 368, 1802, 2608]}]))
+    new = _pt(("0462a", 36, "a2", "s1:x", [{"crop": [2058, 368, 1894, 2608]}]), ("0462b", 37, "b", "s1:x", [{"crop": [348, 368, 1802, 2608]}]))
+    assert shift_from_tables(old, new) == {36: (92.0, 0.0)}
+    assert shift_from_tables(old, new, {37}) == {}
+    new2 = _pt(("0462a", 36, "a2", "s1:x", [{"crop": [2058, 368, 1894, 2608]}, {"manual": "重裁", "by": "x"}]))
+    assert shift_from_tables(old, new2) == {36: (92.0, 0.0)}      # manual 只是说明
+
+
+def test_shift_from_tables_refuses_resize_and_new_source():
+    from guji_manager.uid.shift import shift_from_tables
+    old = _pt(("1a", 1, "a", "s1:x", [{"crop": [0, 0, 10, 10]}]))
+    with pytest.raises(ValueError, match="缩放"):
+        shift_from_tables(old, _pt(("1a", 1, "b", "s1:x", [{"crop": [5, 0, 10, 10]}, {"resize": [5, 5]}])))
+    with pytest.raises(ValueError, match="来源图变了"):
+        shift_from_tables(old, _pt(("1a", 1, "b", "s1:y", [{"crop": [5, 0, 10, 10]}])))
+
+
+def test_advance_shift_skip_env_default(fb, monkeypatch):
+    _shift_scenario(monkeypatch)
+    monkeypatch.setenv("GUJI_UID_SHIFT_SKIP", "1")
+    r = uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+    assert list(r["shift_suspect"]) == [1]

@@ -75,16 +75,28 @@ def cmd_advance(a) -> None:
         sh = load_shift_table(a.shift, a.book, getattr(a, "shift_book", None))
         if not sh:
             sys.exit(f"✗ {a.shift} 里没有册 {a.book} 的平移行")
+    if getattr(a, "shift_revs", None):
+        if sh:
+            sys.exit("✗ --shift 和 --shift-revs 只能给一个")
+        from .shift import shift_from_revs
+        from .archive import ws_id, book_id as _bid
+        o, _, n = a.shift_revs.partition(":")
+        try:
+            sh, nrev = shift_from_revs(_bid(ws_id()), a.book, int(o.lstrip("rR")), int(n.lstrip("rR")) if n else None)
+        except ValueError as e:
+            sys.exit(f"✗ {e}")
+        print(f"ⓘ 平移取自页表 r{int(o.lstrip('rR')):03d}→r{nrev:03d}：{len(sh)} 页有平移（{dict(list(sh.items())[:8])}）", file=sys.stderr)
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
-                    skip_shift_suspect=getattr(a, "skip_shift_suspect", False))
+                    skip_shift_suspect=True if getattr(a, "skip_shift_suspect", False) else None)
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print(r)
     if r.get("shift_suspect"):
         lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
         print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
-              "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表", file=sys.stderr)
+              "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表或 --shift-revs <旧rev[:新rev]>；这不算成功，退出码 3", file=sys.stderr)
+        sys.exit(3)
     from .retired_hang import report as _hang
     h = _hang(r["book"], r.get("gone_u") or [])
     if h and h["gone"]:
@@ -661,6 +673,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--shift", metavar="TSV", help="拆页重拆换图后的平移表（册 页 dx dy，或 CV0 已换页表）：旧账框按它挪到新图坐标再配 u；账行记 shift")
     q.add_argument("--skip-shift-suspect", action="store_true",
                    help="疑似整页平移的页不入账、只报，其余页照常入（执行机收尾前本机临时入账用；正式入账别用，要 --shift）")
+    q.add_argument("--shift-revs", metavar="旧rev[:新rev]", help="平移直接从两版页表算（旧 rev 必须是账对应的那版，新缺省取最新正式版；只认单一 crop，缩放旋转报错）")
     q.add_argument("--shift-book", metavar="书名", help="平移表有「书」列时只取这本书的行（汉书／新唐书）")
 
     q = s.add_parser("init", help="用 book-text 现行 char＋cord 建第一份账")
