@@ -407,6 +407,20 @@ def test_evicted_repush_new_event_older_than_eviction_released(repo, conn):
         import_commit(conn, repo, _commit(repo, _repush_files("来路作废", '{"event": "evt_old"}'), "c2"), dry_run=True)
 
 
+def test_evicted_repush_backfill_of_same_ruling_refused(repo, conn):
+    """当初依据 evt_old 的样本撤了，拿 bf:evt_old（同一张票的补记行）再推，不算新人裁，照拦。"""
+    from guji_manager.datastore.importer import EvictedRepushRefused, import_commit
+
+    _td(conn, "bf:evt_old", "2026-12-01T10:00:00Z")
+    base = _base(ids=IDS[:1], ex=IDS[:1], stale=b"")
+    base["W/output/glyph_store/admissions.jsonl"] = (
+        _line(instance_id=IDS[1], char="曰", provenance="auto", evidence='{"event": "evt_old"}',
+              admitted_at="2026-12-01T00:00:00Z") + "\n").encode()
+    import_commit(conn, repo, _commit(repo, base, "c0"))
+    with pytest.raises(EvictedRepushRefused):
+        import_commit(conn, repo, _commit(repo, _repush_files("来路作废", '{"event": "bf:evt_old"}'), "c1"), dry_run=True)
+
+
 def test_bound_key_unanchored_accepted_when_u_matches_ledger(tmp_path, monkeypatch):
     """绑定「未锚定」（点选没带框）但事件 u 在现行账里正是事件键那一格 → 采信；u 对不上或没有 u 不采信（康熙 03:68:4:16a「歲」）。"""
     from types import SimpleNamespace as NS
