@@ -522,7 +522,8 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
                 norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
-                hold_auto: set[str] | frozenset[str] = frozenset(), nonchar: set[str] | frozenset[str] = frozenset()) -> dict:
+                hold_auto: set[str] | frozenset[str] = frozenset(), nonchar: set[str] | frozenset[str] = frozenset(),
+                recheck_hold: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -574,7 +575,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             continue
         cur, new = cur_seq[i], new_seq[i]
         if i in flaws and new and new != BLANK and new != cur and cur is not None:
-            rep["dup_matched"].append((a, cur, new, new))     # 配上的旧格被改成与邻格同字（汉书 15 26:1:12 土/土），只报
+            rep["dup_matched"].append((a, cur, new, cur))     # 配上的旧格被改成与邻格同字（汉书 15 26:1:12 土/土），只报；落字＝现字（下面 resolve 对 flaw 保现字，text-plan 不再把它列成要落的字：脉经3 47:8:6 □／翕）
         if x.get("fig") is not None and x.get("c") == BLANK:
             # 以图代字格（char 带 fig）：c 必须是 □（校验器 V2 HARD），旧文本的 〓／字（含人裁字）不回填；字的说明在 fig 里
             if cur != BLANK:
@@ -607,6 +608,15 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             # 用户最新裁定「不是字」：包字（含放行成字的）不落，书文 □ 留 □
             rep["nonchar_keep"].append((a, cur, new, BLANK))
             x["c"] = BLANK
+            continue
+        if (a in recheck_hold and a not in prot and x.get("fig") is None and x.get("unk") is None
+                and new and new != BLANK and cur != new and not (same or (lambda p_, q_: p_ == q_))(cur, new)):
+            # recheck 复审卡开着、这格的逐格裁定比开卡更早：用户还没答复审，保书文（现字或 □），不按旧裁定落（QTW 12-23：全唐文 004:190:2:5 已／巳）
+            x["c"] = cur if cur is not None else BLANK
+            if x["c"] != BLANK:
+                x.pop("lacuna", None)
+                x.pop("guess_c", None)
+            rep["recheck_keep"].append((a, cur, new, x["c"]))
             continue
         hold = (ai_hold or {}).get(old_by_new[a])
         if (hold and a not in prot and cur and cur != BLANK and new and new != BLANK and cur != new
@@ -799,6 +809,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
     by_u = {x.get("u"): a for a, x in _chars(old_char) if x.get("u") is not None}
     if report is not None:
         report["levels"] = {by_u[u]: r["level"] for u, r in best.items() if u in by_u}
+        report["ts"] = {by_u[u]: str(r.get("ts") or "") for u, r in best.items() if u in by_u}
         # 用户（人裁／读者票）最新裁定「不是字」（切坏／无法识别／图形等）的格：包字不能把它放行成字，书文是 □ 就留 □（所有书，GM2 12-22）
         # （换包里由环境变量 GUJI_SWAP_NONCHAR_HOLD=1 打开，缺省关，验证过再开）
         report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS and r["level"] in ("human", "reader")}
@@ -1896,11 +1907,22 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"保留清单 to_pending {len(_pend)} 格：保站上现字不动，待审单由书线挂：" + "、".join(sorted(_pend)[:12]))
         hold_report["to_pending"] = sorted(_pend)
     keep_text = True
+    recheck_hold: set[str] = set()
+    if merge and ai_hold and isinstance(pending, dict):
+        _n2o = {r["new"]: r["old"] for r in rows if r.get("new") and r.get("old")}
+        _rts = hold_report.get("ts") or {}
+        for n_, e_ in pending.items():
+            o_ = _n2o.get(n_)
+            if isinstance(e_, dict) and e_.get("recheck") and o_ in ai_hold and str(_rts.get(o_, "")) <= str(e_.get("recheck_since") or "9999"):
+                recheck_hold.add(n_)
+        if recheck_hold:
+            notes.append(f"recheck 复审卡开着且逐格裁定比开卡早：{len(recheck_hold)} 格保书文不按旧裁定落（裁定比开卡晚的照裁定落）")
     strict = swap_keep_text(bk, ws_id)          # 康熙：书文 □ 也不拿包字／待审首选字填
     notes.append("换包：书文有实字就不改，除非该格有生效逐格裁定（人裁／读者票／AI 确认）且包字＝裁定字"
                  + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
-                        (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset()) if merge else {}
+                        (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
+                        recheck_hold) if merge else {}
     if merge and _put:
         _n2cell = {a: x for a, x in _chars(new_char)}
         for r in rows:
@@ -3044,7 +3066,18 @@ def pending_cells_of(ws: Path, text_id: str, ch: str) -> dict[str, dict]:
         store = P.ItemStore.open(data_dir(ws), text_id, ch)
     except (OSError, ValueError):
         return {}
-    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
+    since: dict[str, str] = {}          # 条目 id → 第一次带 recheck 标记的版本时间（换包填字全检复审卡的开卡时间）
+    try:
+        for line in store.path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                v = json.loads(line)
+                if (v.get("doc") or {}).get("recheck") and v.get("id") not in since:
+                    since[v["id"]] = str(v.get("at") or "")
+    except (OSError, ValueError):
+        since = {}
+    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"),
+                        **({"recheck_since": since[r["id"]]} if r.get("id") in since and (r.get("doc") or {}).get("recheck") else {})}
+            for r in store.items.values() if r["state"] == "open"}
 
 
 def cmd_book_text(a, books: list[str]) -> int:
