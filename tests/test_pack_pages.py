@@ -185,3 +185,17 @@ def test_cli_page_check_zero_page_with_allow_and_incomplete(tmp_path, monkeypatc
     args = SimpleNamespace(book="bk", steps=None, pages="all", allow_pages=None, allow_why=None)
     pc = CP._page_check(args, tmp_path)                              # 不带放行：现在也能存（待核）
     assert PG.pending_zero(pc) == [2]
+
+
+def test_uncut_cells_warns_not_blocks(tmp_path):
+    _book(tmp_path)
+    base = tmp_path / "bk"
+    (base / "cell_shrink").mkdir()
+    for p in range(1, 6):
+        cells = [{"slot": 1, "sub": None, "kind": "char"}, {"slot": 2, "sub": "a", "kind": "jiazhu_a"}, {"slot": 3, "sub": None, "kind": "blank"}]
+        (base / "row_segment" / f"p{p:04d}.json").write_text(json.dumps({"cells": {"columns": [{"col": 4, "cells": cells}]}}), encoding="utf-8")
+        ids = [{"id": f"001:{p}:4:1"}] + ([] if p == 3 else [{"id": f"001:{p}:4:2a"}])
+        (base / "cell_shrink" / f"p{p:04d}.json").write_text(json.dumps({"char_index": ids}), encoding="utf-8")
+    pc = PG.check(tmp_path, "bk")
+    assert pc["uncut"] == ["3:4:2a"] and PG.blocks(pc) == []
+    assert "3:4:2a" in PG.note(pc)

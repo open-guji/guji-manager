@@ -96,6 +96,34 @@ def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None, ws
     return True, sorted(out)
 
 
+def uncut_cells(root: Path | str, book: str) -> list[str]:
+    """切分（row_segment）标了字（kind 不是 blank）、cell_shrink 却没收的格（0.8.115，全上古文 001 p135:12:14a 漏一字）：→ ['页:列:格号']。
+    只告警不拦。没有 row_segment／cell_shrink 页文件的页跳过（失败页另查）。"""
+    vol = Path(root) / book
+    out: list[str] = []
+    rs = vol / "row_segment"
+    if not rs.is_dir() or not (vol / "cell_shrink").is_dir():
+        return out
+    for f in sorted(rs.glob("p*.json")):
+        g = vol / "cell_shrink" / f.name
+        if not g.exists():
+            continue
+        try:
+            cols = (json.loads(f.read_text(encoding="utf-8")).get("cells") or {}).get("columns") or []
+            have = {m.groups() for m in re.finditer(r'"id":\s*"[^":]*:(\d+):(\d+):(\d+[ab]?)"', g.read_text(encoding="utf-8"))}
+        except (OSError, ValueError, AttributeError):
+            continue
+        pg = str(_pno(f.stem))
+        for c in cols:
+            for x in c.get("cells") or []:
+                if x.get("kind") == "blank" or x.get("slot") is None:
+                    continue
+                key = (pg, str(c.get("col")), f"{x['slot']}{x.get('sub') or ''}")
+                if key not in have:
+                    out.append(":".join(key))
+    return out
+
+
 STRICT_STOP_FILE = "_strict_stop.json"      # 执行机严格停时写在 <产物根>/<册>/：存包记进 page_check，promote／标 main 拒绝
 
 
@@ -158,6 +186,7 @@ def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[
     if ran_pages:
         res["zero_unrun"] = [p for p in res["zero_text"] if p not in ran_pages]
         res["zero_text"] = [p for p in res["zero_text"] if p in ran_pages]
+    res["uncut"] = uncut_cells(root, book)
     sk = skipped_type_pages(root, book, sorted(set(res["zero_text"]) | set(res["zero_known"])))
     if sk:
         res["zero_skipped"] = sk
@@ -222,6 +251,9 @@ def note(pc: dict) -> str | None:
     if pc.get("zero_unrun"):
         out.append(f"另有 {len(pc['zero_unrun'])} 页 0 字页不是本单跑的（底包带来的），只告警：{'、'.join(map(str, pc['zero_unrun'][:12]))}"
                    + ("…" if len(pc["zero_unrun"]) > 12 else ""))
+    if pc.get("uncut"):
+        u = pc["uncut"]
+        out.append(f"切分标了字、cell_shrink 没收的格 {len(u)} 个（页:列:格，{'、'.join(u[:12])}{'…' if len(u) > 12 else ''}），不拦：看图，有字的报 CV2")
     if pc.get("zero_skipped"):
         sk = pc["zero_skipped"]
         out.append(f"0 字页里 {len(sk)} 页页型被判成跳过（{'、'.join(f'{p}:{t}' for p, t in list(sk.items())[:8])}）：看图，页上有成列字的是卷末短页被误判，报 GM2／CV2")
