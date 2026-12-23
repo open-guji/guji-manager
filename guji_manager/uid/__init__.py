@@ -30,6 +30,17 @@ class _Counter:
         return self.n
 
 
+class StrictShiftPinsFail(SystemExit):
+    """严格模式：跳过的平移页上有带 u 不带框的钉。退出码 4（执行机 runner 认它：char_decide 前停下、存上游包、单标失败）。"""
+
+    def __init__(self, msg: str, pages: list[int], pins: list[dict]):
+        import sys as _sys
+        print(msg, file=_sys.stderr)
+        print(f"✗ 退出码 4：严格模式停，平移页 {sorted(int(p) for p in pages)}，带 u 不带框的钉 {sorted({x['key'] for x in pins})}", file=_sys.stderr)
+        super().__init__(4)
+        self.msg, self.pages, self.pins = msg, list(pages), list(pins)
+
+
 class ShiftSuspect(SystemExit):
     """整页旧框与新切分系统性平移（拆页重拆换了图）却没给平移表：停，不入账。"""
 
@@ -371,8 +382,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         bad = strict_shift_pins(sorted(shift_suspect))
         if bad:
             lst = "；".join(f"{x['key']}（u{x['u']}，{x['event']}）" for x in bad[:12])
-            raise SystemExit(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
-                             "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑")
+            raise StrictShiftPinsFail(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
+                                      "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑", sorted(shift_suspect), bad)
     BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]

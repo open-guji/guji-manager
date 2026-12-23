@@ -1176,8 +1176,9 @@ def test_strict_shift_pins_fails_when_boxless_pin_on_skipped_page(fb, monkeypatc
     r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True, strict_shift_pins=lambda pg: [])
     assert list(r["shift_suspect"]) == [1]
     pin = [{"event": "evt_x", "key": f"{B}:1:1:3", "u": 3, "page": 1}]
-    with pytest.raises(SystemExit, match="带 u 不带框"):
+    with pytest.raises(uid.StrictShiftPinsFail) as ei:
         uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True, strict_shift_pins=lambda pg: pin if pg == [1] else [])
+    assert ei.value.code == 4 and ei.value.pages == [1] and "带 u 不带框" in ei.value.msg
     assert len(Ledger.load(B).lines) == n
 
 
@@ -1200,3 +1201,27 @@ def test_boxless_u_pins_on_pages_unit(monkeypatch, tmp_path):
     monkeypatch.setattr(L, "counts_as_pin", lambda e: True)
     r = SP.boxless_u_pins_on_pages("12", [36])
     assert [x["event"] for x in r] == ["a"]
+
+
+def test_boxless_u_pins_alias_book_segment(monkeypatch, tmp_path):
+    """册段是旧名（012）、别名时也要认到现册名；册段先收齐再一次 prefix_books（12-23 CV0）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import u_migrate as M, _cv
+    from guji_manager.uid import shift_pins as SP
+    def ev(i, key, anchor):
+        return NS(id=i, kind="confirm", target=NS(unit="cell", key=key, anchor=anchor))
+    evs = [ev("a", "12:36:2:1", {"u": 5}), ev("b", "012:36:2:2", {"u": 6}), ev("c", "99:36:2:3", {"u": 7})]
+    class FakeLog:
+        events_dir = tmp_path / "events"
+        def iter_all(self, raw=False): return iter(evs)
+    calls = []
+    def pb(segs, tbl):
+        calls.append(set(segs)); return {"012": "12", "12": "12"}
+    monkeypatch.setattr(_cv, "EventLog", FakeLog)
+    monkeypatch.setattr(M, "anchor_patch_ids", lambda fb, b: set())
+    monkeypatch.setattr(M, "books_table", lambda fb: {})
+    monkeypatch.setattr(M, "prefix_books", pb)
+    import guji_manager.feedback.levels as L
+    monkeypatch.setattr(L, "counts_as_pin", lambda e: True)
+    r = SP.boxless_u_pins_on_pages("12", [36])
+    assert sorted(x["event"] for x in r) == ["a", "b"] and len(calls) == 1 and calls[0] == {"12", "012", "99"}

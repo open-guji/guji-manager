@@ -31,3 +31,24 @@ def test_other_failure_still_fails():
     j.guji = g
     j._uid_advance_local()
     assert j.res[0][1]["data"]["ok"] is False
+
+
+def test_exit4_strict_stop_raises_strictpinstop():
+    j = _job()
+    def g(*a, **k):
+        raise R.StageError("failed", "guji uid advance 退出码 4：✗ 退出码 4：严格模式停，平移页 [36]，带 u 不带框的钉 ['12:36:1:1b']", 4)
+    j.guji = g
+    try:
+        j._uid_advance_local()
+        assert False, "应抛 StrictPinStop"
+    except R.StrictPinStop as e:
+        assert e.code == 4 and "不继续 char_decide" in str(e)
+    assert j.res[0][1]["data"]["strict_stop"] is True and j.evs[0][1]["level"] == "error"
+
+
+def test_runner_always_passes_strict_flag():
+    j = _job()
+    seen = []
+    j.guji = lambda *a, **k: seen.append(a) or ""
+    j._uid_advance_local()
+    assert "--strict-shift-pins" in seen[0] and "--skip-shift-suspect" in seen[0]

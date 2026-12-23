@@ -106,6 +106,10 @@ def _is_transient_timeout(msg: str) -> bool:
     return bool(_TRANSIENT_RE.search(msg or ""))
 
 
+class StrictPinStop(StageError):
+    """收尾前补账严格停（退出码 4）：平移页没补上账而页上有带 u 不带框的钉。上游产物照常存包，单标失败，补锚后从 char_decide 重交。"""
+
+
 class Cancelled(Exception):
     pass
 
@@ -1349,12 +1353,17 @@ class Job:
     def _uid_advance_local(self) -> None:
         sp = self.spec
         # 疑似换图平移的页只跳过那几页，不让一页拖得整册不入账（CV0 12-23：汉书12 p36 一页可疑，p20 带 u 裁定绑丢）
-        args = ["uid", "advance", sp["book"], "-w", self.ws or "", "--skip-shift-suspect"]
+        args = ["uid", "advance", sp["book"], "-w", self.ws or "", "--skip-shift-suspect", "--strict-shift-pins"]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", sp["pages"]]
         try:
             out = self.guji(*args)
         except StageError as e:
+            if e.code == 4 and "严格模式停" in str(e):
+                self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "strict_stop": True, "error": redact(str(e))[-1000:]})
+                self.ev(f"收尾前补入字格身份账严格停：{redact(str(e))[-500:]}。上游产物先存包（缺 char_decide 起各步，不可标 main／换包），"
+                        "补锚（guji uid anchor-fill）或给平移表入账后，以该包为 base 从 char_decide 重交", level="error")
+                raise StrictPinStop("failed", f"严格模式：平移页上有带 u 不带框的钉，没入账（不继续 char_decide）：{redact(str(e))[-600:]}", 4)
             if e.code == 3 and "跳过平移页" in str(e):      # 其余页已入账，只有平移页没入：不算失败（CV0 12-23）
                 m = re.search(r"跳过平移页 \[([\d, ]*)\]", str(e))
                 pages = [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
@@ -1709,6 +1718,14 @@ class Job:
                     self.step("judgepush", self.push_judge)
                 if sp["kind"] == "rerun" and sp.get("finish") and getattr(self, "pushed", False):
                     self.step("finish", self.auto_finish)
+        except StrictPinStop as e:
+            outcome, err, code = e.outcome, f"{self.stage}：{e}", e.code
+            try:                                    # 上游产物照常存包，标明不可标 main／换包；单仍标失败
+                if sp["output"].get("pack") and sp.get("book"):
+                    sp["output"]["note"] = "【严格停·缺 char_decide 起各步，不可标 main／换包】" + str(sp["output"].get("note") or "")
+                    self.step("push", self.push)
+            except Exception as e2:  # noqa: BLE001
+                self.ev(f"严格停后存上游包失败：{type(e2).__name__}: {e2}", level="warn")
         except Cancelled:
             outcome, err = "cancelled", ("租约已失：失联后这次领单已被收回，单已退回排队" if self.lease_lost
                                          else self._cancel_reason())

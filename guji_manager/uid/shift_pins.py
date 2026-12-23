@@ -14,8 +14,8 @@ def boxless_u_pins_on_pages(book: str, pages) -> list[dict]:
     log = EventLog()
     fb = Path(log.events_dir).parent
     patched = M.anchor_patch_ids(fb, book)
-    pmap = None
     out = []
+    cand = []
     for e in log.iter_all(raw=True):
         t, a = e.target, (e.target.anchor or {})
         if e.kind != "confirm" or t.unit != "cell" or a.get("bbox") or e.id in patched:
@@ -26,14 +26,15 @@ def boxless_u_pins_on_pages(book: str, pages) -> list[dict]:
         parts = str(t.key).split(":")
         if len(parts) != 4:
             continue
-        if pmap is None:
-            pmap = M.prefix_books({str(x).split(":", 1)[0] for x in [t.key]}, M.books_table(fb))
-        if parts[0] != str(book) and (pmap or {}).get(parts[0]) != str(book):
-            continue
         try:
             pg = int(parts[1])
         except ValueError:
             continue
-        if pg in want and counts_as_pin(e):
-            out.append({"event": e.id, "key": str(t.key), "u": u, "page": pg})
+        if pg in want:
+            cand.append((e, parts[0], pg, u))
+    # 册段先收齐再一次 prefix_books（旧名 012、别名册 01→1 都归到现册名；12-23 CV0）
+    pmap = M.prefix_books({seg for _, seg, _, _ in cand}, M.books_table(fb)) if cand else {}
+    for e, seg, pg, u in cand:
+        if (seg == str(book) or pmap.get(seg, seg) == str(book)) and counts_as_pin(e):
+            out.append({"event": e.id, "key": str(e.target.key), "u": u, "page": pg})
     return out
