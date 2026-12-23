@@ -8,7 +8,8 @@
    "u": 127,
    "char": "以",
    "batch": "H-web-43-2026-12-05-1156",
-   "card": "pi_c6c0ce2a2250"
+   "card": "pi_c6c0ce2a2250",
+   "hold": true
   },
   {
    "id": "evt_H-web-96mid1ogzk-lw-2026-12-05-040025_000048",
@@ -26,7 +27,8 @@
    "u": 70,
    "char": "第",
    "batch": "H-web-988g3f0wsu-lw-2026-12-05-045141",
-   "card": "pi_b0edd2e3fc41"
+   "card": "pi_b0edd2e3fc41",
+   "hold": true
   },
   {
    "id": "evt_H-web-988g3f0wsu-lw-2026-12-09-194635_000002",
