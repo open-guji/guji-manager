@@ -1,1 +1,1 @@
-- DecisionsClient.rows_page：给了 book＋level 时改走进程内缓存（(ws,level) 整本不带 book 按 rowid 拉一遍、本机按册筛，45 秒）。服务端按册取是「(ws,level) 索引扫、book 回表才滤」，每页都可能扫完该 ws 该级别全部行，是 12-23 04Z decision/list 首页 612 次×约 6 万行的来源。核对条数、写后读回传 `fresh=True`（runner._central_human_all 已传）。全唐文 human 3 册、汉书 ai 2 册与旧写法逐行一致（GM4）。
+- DecisionsClient.rows_page 加 `cache=True`（缺省关）：给了 book＋level 时整本（ws,level）不带 book 拉一次进程内缓存 45 秒、本机筛。缺省行为不变（服务端按册取每页要扫该 ws 该级别全部行，是 12-23 04Z decision/list 首页读量的来源，根治要 (ws,level,book,rowid) 索引或读本机已拉的 decisions/）。只有 submit_gate.central_no_rev_n 这个只读统计开了缓存；凡「先查有没有人裁再写」的调用点都不开（GM4）。

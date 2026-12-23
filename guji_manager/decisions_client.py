@@ -174,13 +174,13 @@ class DecisionsClient:
         return rows
 
     def rows_page(self, ws: str, *, since_seq: int = 0, level: str | None = None, book: str | None = None,
-                  limit: int = PAGE, fresh: bool = False) -> tuple[list[dict], int, bool]:
+                  limit: int = PAGE, cache: bool = False) -> tuple[list[dict], int, bool]:
         """原始表行（snake_case，extra 已解成对象，带 ``seq``＝落库序号）按落库先后翻页：``db pull`` 落本地 decisions/ 用。
         返回 (rows, next_seq, more)；下一页把 next_seq 当 since_seq。
 
-        给了 ``book`` 又给了 ``level``（limit>1、非 ``fresh``）时走进程内缓存（见上），结果与服务端按册取逐行一致；
-        要读到刚写的数（核对条数、写后读回）传 ``fresh=True``。"""
-        if book and level and limit > 1 and not fresh:
+        ``cache=True``（缺省关）且给了 ``book``＋``level`` 时走进程内缓存（见上），结果与服务端按册取逐行一致，最长旧 45 秒。
+        只给「同进程内连着查很多册、读到旧一点无妨」的只读统计用；凡是先查有没有人裁再决定写的，一律不要开。"""
+        if cache and book and level and limit > 1:
             allr = self._ws_level_rows(ws, level)
             out = [r for r in allr if int(r.get("seq") or 0) > since_seq and str(r.get("book")) == str(book)]
             page = out[:limit]

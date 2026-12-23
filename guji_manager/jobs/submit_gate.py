@@ -415,7 +415,7 @@ def central_no_rev_n(ws: str, vol: str) -> int | None:
         from ..decisions_client import DecisionsClient
         dc, n, seq = DecisionsClient(), 0, 0
         while True:
-            rows, seq, more = dc.rows_page(str(ws), since_seq=seq, level="human", book=str(vol))
+            rows, seq, more = dc.rows_page(str(ws), since_seq=seq, level="human", book=str(vol), cache=True)
             for r in rows:
                 an = ((((r.get("extra") or {}).get("_ev") or {}).get("target") or {}).get("anchor") or {})
                 if an.get("source_rev") is None:
