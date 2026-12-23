@@ -1,0 +1,1 @@
+- MINOR（12-23，GM1）：新增 `guji_manager/ops/missing_columns.py`（缺列检查口径 E：书文整册对整书参校本，缺 ≥12 字记一处；无参校本报 MISSING；只报警）。与 pack_vs_booktext／col_ink_check 并列成一套，TVQ 为 `BOOK.<ws>.<册>.MISSCOL.GAPS/CHARS`。
