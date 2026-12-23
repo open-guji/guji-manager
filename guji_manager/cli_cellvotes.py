@@ -483,6 +483,17 @@ def cmd_draft(args) -> None:
     if unbound:
         _print(f"旧人裁在现行产物上没生效（绑定不是 valid／rebound 到本格）{len(unbound)} 格：不算「已有人裁」，这些格的票照写新事件"
                + "（" + "、".join(f"{a} {why}" for a, why in unbound[:8]) + ("…" if len(unbound) > 8 else "") + "）")
+    try:                                      # 册名折叠名单：点名格的旧票不写事件（脉经 1:14:9:16b，12-23）；对所有书生效
+        from . import fold_hold as _FH
+        from .config_lint import data_dir as _dd
+        _hold = _FH.load(_dd(None))
+    except Exception:  # noqa: BLE001
+        _hold = {}
+    if _hold:
+        _held = [v for v in votes if _FH.blocks(_hold, _FH.cell_key(args.book, str(v.get("a") or "")), v.get("ts"))]
+        if _held:
+            _print(f"册名折叠名单挡下旧票 {len(_held)} 张（不写事件）：" + "、".join(sorted({str(v.get('a')) for v in _held})[:8]))
+            votes = [v for v in votes if v not in _held]
     check = _box_checker(args.book, Path(args.cord), args.tol) if args.cord else None
     from .charnorm import load_norm
     ai_exempt = None

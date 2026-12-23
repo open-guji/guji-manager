@@ -608,7 +608,7 @@ def skeleton(ws: str, ws_dir: Path, db) -> Path:
     rev = q(db, "SELECT COALESCE(max(rev), 0) AS r FROM changes")[0]["r"]
     (data / ".central-state.json").write_text(json.dumps({"ws": ws, "rev": int(rev), "base": {}}), encoding="utf-8")
     have = {r["src_path"] for r in q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path IN "
-                                         "('config/codepoints.yaml', 'config/book_defaults.yaml')", [ws])}
+                                         "('config/codepoints.yaml', 'config/book_defaults.yaml', 'config/volume_fold_hold.jsonl')", [ws])}
     _guji(["db", "pull", "--force", "-w", str(ws_dir), "--only", "books/", *sorted(have)])   # 骨架只读，--force：状态每趟重置     # 码位表（校验字跟改按归一比）
     return data
 
@@ -887,6 +887,8 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
                    if any(is_reader_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
+    from . import fold_hold as _FH
+    fold_hold = _FH.load(data)                    # 册名折叠名单：点名格的旧票不落（脉经 1:14:9:16b，12-23）
     override_log: list[dict] = []
     slow_rows = []
     for v in votes:
@@ -914,6 +916,10 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         if isinstance(v.get("u"), int) and v["_vol"] and (why_r := reader_vs_owner(v, owner_prior.get((v["_vol"], int(v["u"]))))):
             slow[why_r.split(" ")[0]] += 1
             slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
+            continue
+        if v["_vol"] and _FH.blocks(fold_hold, _FH.cell_key(v["_vol"], str(v.get("a") or "")), v.get("ts")):
+            slow["册名折叠名单：旧票不落（volume_fold_hold）"] += 1
+            slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "册名折叠名单：旧票不落"))
             continue
         landed_ev = bool(pr and v.get("choice") in FAST_CHOICES + NOCHAR_CHOICES and same_ruling(pr, v)
                          and (pr.get("ts") or "") >= iso(v["ts"]))
