@@ -231,9 +231,13 @@ class CvTree:
         return any(r == p or r.startswith(p + "/") for r in self.registry_paths())
 
     def corpus_files(self) -> dict[str, str]:
-        from ..ops.corpus_repo_drift import _ref_files
+        from ..ops.corpus_repo_drift import ItemsUnreadable, _ref_files
         if not hasattr(self, "_cf"):
-            self._cf = _ref_files(self.repo, self.commit)
+            self.items_unreadable = False
+            try:
+                self._cf = _ref_files(self.repo, self.commit, strict=True)
+            except ItemsUnreadable:
+                self._cf, self.items_unreadable = {}, True      # 读不出目标自己的 ITEMS：不报缺文件，提示升本机 cv
         return self._cf
 
 
@@ -509,7 +513,9 @@ def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: d
             want = {it["path"]: it["sha256"] for it in man.get("items", [])
                     if it.get("root") == "repo" and not _not_corpus("repo", it["path"])}
             have = tree.corpus_files()
-            if want and not have:
+            if want and not have and getattr(tree, "items_unreadable", False):
+                res.warnings.append(f"{vol}：本机 cv 旧于目标版本（读不出目标 {tree.commit[:10]} 的语料清单 ITEMS），底库 b{g} 没核；先把本机 cv 升到目标版本再交")
+            elif want and not have:
                 res.warnings.append(f"{vol}：读不出目标 cv {tree.commit[:10]} 的仓内语料文件，底库 b{g} 没核")
             else:
                 changed = sorted(p for p, s in want.items() if p in have and have[p] != s)

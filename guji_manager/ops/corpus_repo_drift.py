@@ -58,9 +58,40 @@ def _repo_patterns() -> list[str]:
     return [pat for _g, root, pat in ITEMS if root == "repo"]
 
 
-def _is_repo_corpus(rel: str) -> bool:
+CORPUS_PIN = "open_guji_cv/core/corpus_pin.py"
+
+
+class ItemsUnreadable(Exception):
+    """读不出目标提交自己的 corpus_pin.ITEMS。"""
+
+
+def _target_patterns(repo: Path, commit: str) -> list[str] | None:
+    """目标提交自己的 `core/corpus_pin.ITEMS` 里根为 repo 的通配（只读源码、不 import）；读不出返回 None。
+    交单预检按目标提交过滤文件，不能用本机装的 cv 的 ITEMS（本机 cv 旧于 0.12.17 时没有 near_groups 条目，
+    把目标里的 near_groups 文件当成缺的，12-23 QTW、CV0 误报「缺 6 个」）。"""
+    import ast
+    raw = _git(repo, "cat-file", "blob", f"{commit}:{CORPUS_PIN}")
+    if not raw:
+        return None
+    try:
+        tree = ast.parse(raw.decode("utf-8", "replace"))
+    except SyntaxError:
+        return None
+    for node in tree.body:
+        tgt = node.targets[0] if isinstance(node, ast.Assign) and node.targets else getattr(node, "target", None)
+        if isinstance(tgt, ast.Name) and tgt.id == "ITEMS" and getattr(node, "value", None) is not None:
+            try:
+                items = ast.literal_eval(node.value)
+            except (ValueError, SyntaxError):
+                return None
+            return [p for _g, root, p in items if root == "repo"] or None
+    return None
+
+
+def _is_repo_corpus(rel: str, patterns: list[str] | None = None) -> bool:
     from .._cv import _not_corpus
-    return not _not_corpus("repo", rel) and any(_glob_re(p).match(rel) for p in _repo_patterns())
+    pats = patterns if patterns is not None else _repo_patterns()
+    return not _not_corpus("repo", rel) and any(_glob_re(p).match(rel) for p in pats)
 
 
 def _git(repo: Path, *args: str, data: bytes | None = None) -> bytes | None:
@@ -82,7 +113,7 @@ def _resolve_ref(repo: Path, cv: str) -> str | None:
 REGISTRY = "config/corpus-registry.json"
 
 
-def _registry_items(raw: bytes | None) -> dict[str, str]:
+def _registry_items(raw: bytes | None, patterns: list[str] | None = None) -> dict[str, str]:
     """cv ``config/corpus-registry.json`` 里的 {路径: sha256}：``corpus/external/*`` 自 cv #2725 起不进 git、按登记存 R2，
     树里（标签、工作树）永远没有这些文件，不能算缺；以登记的 sha 为准（真取回时 cv 自会按 sha 校验）。"""
     if not raw:
@@ -93,19 +124,23 @@ def _registry_items(raw: bytes | None) -> dict[str, str]:
     except Exception:  # noqa: BLE001
         return {}
     return {it["path"]: it["sha256"] for it in items
-            if isinstance(it, dict) and it.get("path") and it.get("sha256") and _is_repo_corpus(it["path"])}
+            if isinstance(it, dict) and it.get("path") and it.get("sha256") and _is_repo_corpus(it["path"], patterns)}
 
 
-def _ref_files(repo: Path, commit: str) -> dict[str, str]:
-    """标签里语料类仓内文件的 {相对路径: sha256}（一次 ls-tree＋cat-file --batch）；git 里没有、登记在 R2 的并进来。"""
-    reg = _registry_items(_git(repo, "cat-file", "blob", f"{commit}:{REGISTRY}"))
-    res = _ref_git_files(repo, commit)
+def _ref_files(repo: Path, commit: str, strict: bool = False) -> dict[str, str]:
+    """标签里语料类仓内文件的 {相对路径: sha256}（一次 ls-tree＋cat-file --batch）；git 里没有、登记在 R2 的并进来。
+    通配先取目标提交自己的 ITEMS；读不出时 strict＝抛 ItemsUnreadable（交单预检：不拿本机旧 cv 的表去量），否则退回本机装的 cv 的。"""
+    pats = _target_patterns(repo, commit)
+    if pats is None and strict and _git(repo, "cat-file", "-e", f"{commit}:{CORPUS_PIN}") is not None:
+        raise ItemsUnreadable(commit)         # 文件在、读不出 ITEMS；文件根本没有＝目标早于 ITEMS 这套机制，退回本机的表
+    reg = _registry_items(_git(repo, "cat-file", "blob", f"{commit}:{REGISTRY}"), pats)
+    res = _ref_git_files(repo, commit, pats)
     for p, s in reg.items():
         res.setdefault(p, s)
     return res
 
 
-def _ref_git_files(repo: Path, commit: str) -> dict[str, str]:
+def _ref_git_files(repo: Path, commit: str, patterns: list[str] | None = None) -> dict[str, str]:
     out = _git(repo, "ls-tree", "-r", "--full-tree", commit, "--", "config", "corpus")
     if out is None:
         return {}
@@ -113,7 +148,7 @@ def _ref_git_files(repo: Path, commit: str) -> dict[str, str]:
     for line in out.decode("utf-8", "surrogateescape").splitlines():
         meta, _, path = line.partition("\t")
         parts = meta.split()
-        if len(parts) == 3 and parts[1] == "blob" and _is_repo_corpus(path):
+        if len(parts) == 3 and parts[1] == "blob" and _is_repo_corpus(path, patterns):
             blobs.append((path, parts[2]))
     if not blobs:
         return {}
