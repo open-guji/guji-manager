@@ -136,3 +136,57 @@ def test_annotation_drop_is_recorded_not_blocking(tmp_path):
     assert not check_annotation_drop(100, None)         # 读不到产物不查
     rows = land_gate_annotation("03", "land-web", 100, 1, out_dir=tmp_path)
     assert rows and (tmp_path / "land_gate.jsonl").read_text(encoding="utf-8").count("annotation_drop") >= 1
+
+
+def test_sample_retire_roundtrip_and_find(tmp_path):
+    import json as _j
+    from guji_manager.ops import sample_retire as R
+    st = tmp_path / "gs"
+    st.mkdir()
+    ex = [{"char": "甲", "edition_tag": "w", "instance_id": f"v2:03:1:1:{i}", "role": "seed", "added_at": "t"} for i in (1, 2, 3)]
+    (st / "exemplars.jsonl").write_text("".join(_j.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in ex), encoding="utf-8")
+    (st / "glyphs.jsonl").write_text(_j.dumps({"char": "甲", "edition_tag": "w", "n_confirmed": 3}, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    adm = [{"instance_id": r["instance_id"], "char": "甲", "provenance": "human", "evidence": _j.dumps({"event": f"e{i}"}), "admitted_at": "t"} for i, r in enumerate(ex, 1)]
+    (st / "admissions.jsonl").write_text("".join(_j.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in adm), encoding="utf-8")
+    (st / "evictions.jsonl").write_text("", encoding="utf-8")
+    import shutil
+    bk = tmp_path / "bk"
+    shutil.copytree(st, bk)
+    iids = {"v2:03:1:1:1", "v2:03:1:1:2"}
+    assert R.retire(st, iids, "b1", dry_run=True)["exemplars_hit"] == 2          # 演练不写
+    assert len(_j.loads((st / "glyphs.jsonl").read_text(encoding="utf-8"))) and _j.loads((st / "glyphs.jsonl").read_text(encoding="utf-8"))["n_confirmed"] == 3
+    R.retire(st, iids, "b1", date="20261223", dry_run=False)
+    assert _j.loads((st / "glyphs.jsonl").read_text(encoding="utf-8"))["n_confirmed"] == 1
+    assert R.verify(st, iids, "b1") == {"still_in_exemplars": [], "not_revoked": [], "no_audit": []}
+    R.restore(st, iids, bk, "b1")
+    for f in R.FILES:
+        assert sorted((st / f).read_text(encoding="utf-8").splitlines()) == sorted((bk / f).read_text(encoding="utf-8").splitlines())
+    rows = [(a["instance_id"], "甲", a["provenance"], a["evidence"]) for a in adm]
+    r = R.find_samples(rows, {a["instance_id"] for a in adm}, {"v2:03:1:1:3"}, {"e1", "e3~u", "e3"})
+    assert [x["iid"] for x in r["retire"]] == ["v2:03:1:1:1"] and r["already_out"] == 1
+
+
+def test_find_samples_in_center_readmitted_after_evict_still_counts():
+    """撤例之后又准入的（evict 再补回，如康熙 03 兹→茲）算在库：来源事件已撤时仍要退；只撤过没补回的不再退。"""
+    from guji_manager.ops import sample_retire as R
+
+    class Conn:
+        def execute(self, sql, params=()):
+            t = sql
+            rows = {
+                "FROM glyph_admissions WHERE ws=?": None,
+            }
+            class C:
+                def __init__(s, r): s.r = r
+                def fetchall(s): return s.r
+            if "SELECT instance_id, char, provenance, evidence" in t:
+                return C([("a", "茲", "human", '{"event": "e1"}'), ("b", "晉", "human", '{"event": "e2"}')])
+            if "FROM glyph_exemplars" in t:
+                return C([("a",), ("b",)])
+            if "FROM glyph_evictions" in t:
+                return C([("a", "2026-12-22T13:39:56+00:00", None), ("b", "2026-12-22T20:00:00+00:00", None)])
+            if "SELECT instance_id, admitted_at" in t:
+                return C([("a", "2026-12-22T13:39:56+00:00"), ("b", "2026-12-22T10:00:00+00:00")])
+            raise AssertionError(t)
+    r = R.find_samples_in_center(Conn(), "w", {"e1", "e2"})
+    assert [x["iid"] for x in r["retire"]] == ["a"] and r["already_out"] == 1      # a 撤后同秒补回＝在库；b 撤在准入之后＝已撤
