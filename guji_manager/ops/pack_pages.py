@@ -99,10 +99,14 @@ def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None
     why = (allow_why or pc.get("allow_why") or "").strip()
     ok = allowed if why else set()
     out = []
+    fl: dict[int, list[str]] = {}
     for step, pages in (pc.get("failed") or {}).items():
-        left = sorted(set(pages) - ok)
-        if left:
-            out.append(f"{step} 有失败页 {len(left)} 页（{'、'.join(map(str, left[:12]))}{'…' if len(left) > 12 else ''}）")
+        for n in set(pages) - ok:
+            fl.setdefault(n, []).append(step)
+    if fl:
+        pg = sorted(fl)
+        steps = sorted({x for v in fl.values() for x in v})
+        out.append(f"失败页 {len(pg)} 页（{'、'.join(map(str, pg[:12]))}{'…' if len(pg) > 12 else ''}；涉及 {len(steps)} 步：{'、'.join(steps[:4])}{'…' if len(steps) > 4 else ''}）")
     zt = sorted(set(pc.get("zero_text") or []) - ok)
     if zt:
         out.append(f"0 字页 {len(zt)} 页（{'、'.join(map(str, zt[:12]))}{'…' if len(zt) > 12 else ''}，不是登记的空白页）")

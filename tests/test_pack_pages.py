@@ -69,3 +69,21 @@ def test_promote_refuses(monkeypatch):
     monkeypatch.setattr(P, "_ws_name", lambda: "ws")
     with pytest.raises(ValueError, match="失败页"):
         P.promote("bk", "lbl")
+
+
+def test_shiji24_shadow_pack_real_structure(tmp_path):
+    """SJ 史記影子 24 册真包结构：5 页后续步在 manifest 里 failed、没有页文件；p3 正常。"""
+    import shutil
+    src = tmp_path / "bk"
+    for step in ("row_segment", "glyph_match", "char_decide"):
+        (src / step).mkdir(parents=True)
+        with open(src / step / "_manifest.jsonl", "w", encoding="utf-8") as f:
+            for p in (2, 91, 97, 160, 176):
+                f.write(json.dumps({"key": f"p{p:04d}", "status": "failed", "error": "ManualPinNoGeom"}) + "\n")
+            f.write(json.dumps({"key": "p0003", "status": "ok"}) + "\n")
+    (src / "char_decide" / "p0003.json").write_text(json.dumps({"char_decide": {"columns": [{"col": 1, "chars": ["字"]}]}}), encoding="utf-8")
+    pc = PG.check(tmp_path, "bk")
+    msg = PG.blocks(pc)
+    assert len(msg) == 1 and "2、91、97、160、176" in msg[0] and "3" not in msg[0].split("（")[1].split("；")[0].replace("160", "")
+    assert PG.blocks(pc, {2, 91, 97, 160, 176}, "看图确认") == []
+    shutil.rmtree(src)
