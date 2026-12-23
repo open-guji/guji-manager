@@ -1519,3 +1519,15 @@ def test_private_ids_in(tmp_path):
     (tmp_path / "001.cord.json").write_text('{"x":"ok"}', encoding="utf-8")
     assert bt.private_ids_in(tmp_path, "001") == [("001.annotation.json", 1), ("001.char.json", 1)]
     assert bt.private_ids_in(tmp_path, "002") == []
+
+
+def test_fill_pending_blanks_recheck_stays_blank():
+    """换包填字全检标过 recheck（原填字不对、待复审，脉经 3 月旁吕被填胎/脂）：首选字不写，留 □ 挂待审；land --text 与 swap 同路。"""
+    new_c = _char({1: "□□"})
+    pending = {"1:1:1": {"cell": "1:1:1", "lib_top": [{"c": "胎", "s": 0.95}], "recheck": True, "pending_reason": "recheck"},
+               "1:1:2": {"cell": "1:1:2", "lib_top": [{"c": "日", "s": 0.98}]}}
+    kept: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept)
+    assert out == [("1:1:2", None, "□", "日")]
+    assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
+    assert kept == [("1:1:1", "胎", "recheck")]

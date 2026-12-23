@@ -696,6 +696,12 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         ch, _src = first_choice(e)
         if ch is None:
             continue
+        if e.get("recheck") or e.get("pending_reason") == "recheck":
+            # 12-23：换包填字全检标过「原填字不对、待复审」（脉经 3 四格月旁吕被填胎/脂）：首选字不写，保书文 □ 挂待审，
+            # land --text／swap 两条路都走这里
+            if kept is not None:
+                kept.append((a, ch, "recheck"))
+            continue
         if _src in ("ref", "ctx") and not any((c or {}).get("c") == ch for k in ("lib_top", "alt") for c in e.get(k) or []):
             if kept is not None:
                 kept.append((a, ch, _src))
