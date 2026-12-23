@@ -24,6 +24,7 @@
 - scripts/land_web_loop.py：每书每轮后的 `consumed-sweep --apply`（整册逐册读决定表）改成每 6 小时一次（`LAND_WEB_SWEEP_HOURS`，0＝每轮都做）。land-web 自己落的字当场已标 consumed，这步只补别的路径的欠账；land-web 每 10 分钟一轮、多书，是 12-23 04Z decision/list「逐册遍历 31–46 册、6–8 个 ws」的最可能来源（待 Web 按 UA／来源核）。（GM4）
 - land-web：切分档（cut／jiazhu／main）票带的字与页面现字不同，不再落字、转待审（用户 12-23 01:10 PST「这些都按建议走」，总管转）；cv 读口同逻辑需 CV0 同步改。
 - 严格停写机器可读标记 <产物根>/<册>/_strict_stop.json → 存包记进 page_check.strict_stop；pack_pages.blocks（promote／标 main 同一检查函数）拒绝，--allow-pages 放不了；存包本身（for_push）放行。
+- pack manifest 加 incomplete（pack push --incomplete 原因；产物根有 _strict_stop.json 自动带）：promote 一律拒、--why 也放不过；带 incomplete 不自动标 main（新册首跑也不），push --main 直接拒。
 
 ## [0.8.109] - 2026-12-23
 

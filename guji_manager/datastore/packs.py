@@ -220,7 +220,8 @@ def unpacked_note(root: Path, book: str) -> str | None:
 
 def push_products(book: str, root: Path, label: str | None = None, steps: list[str] | None = None,
                   note: str = "", src=None, change: str | None = None, vers: dict | None = None,
-                  purity: dict | None = None, page_check: dict | None = None) -> dict:
+                  purity: dict | None = None, page_check: dict | None = None,
+                  incomplete: str | None = None) -> dict:
     """`label` 给了就整个用它；不给就拼 `<版本三段>-<change>`（change 缺省 UTC 时刻），如 `cv0.4.7-c1-g2-layout`。
     `vers`：三样版本（`cli_products.book_versions` 读册配置算好传进来；不传只记 cv）。
     `purity`：存包前的纯净性检查（`ops/pack_purity.check`），原样记进 manifest，标 main 时看。"""
@@ -251,6 +252,8 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
         man["purity"] = purity
     if page_check is not None:
         man["page_check"] = page_check
+    if incomplete:                      # 没跑完的包（严格停等）：promote 一律拒，--why 也不放过；存包不拦
+        man["incomplete"] = incomplete
     if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
         man["digest"] = products_digest(root, book)
     if unchanged:
@@ -394,6 +397,8 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     if same_as:
         raise ValueError(f"包 {label} 的产物摘要与现 main {same_as} 一字不差（存包前本册一页都没重跑，"
                          f"多半是执行方空跑 0 页、旧包换了名），不能标 main：重跑后再存；确要标加 --why \"<理由>\"")
+    if man.get("incomplete"):           # 12-23 CV0：严格停的上游包（char_decide 是铺底旧产物，步骤看着不缺、code_mixed 也不报）
+        raise ValueError(f"包 {label} 是没跑完的包（incomplete：{man['incomplete']}），不能标 main，--why 也不放行：补好后以它为 base 重交，用新包标 main")
     pur = man.get("purity")
     mixed = (pur or {}).get("code_mixed") or {}
     if mixed and not allow_mixed and not (why or "").strip() and _bucket(src) == "main":

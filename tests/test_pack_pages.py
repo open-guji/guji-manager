@@ -104,3 +104,37 @@ def test_known_baseline_warns_new_blocks(tmp_path, monkeypatch):
     pc = PG.check(tmp_path, "bk", ws="w1", blank={})
     assert pc["zero_known"] == [2] and pc["zero_text"] == [3]       # 已知基线只告警，新增才拦
     assert PG.blocks(pc) and "已知基线" in PG.note(pc)
+
+
+def _man_promote(monkeypatch, man):
+    from guji_manager.datastore import packs as P
+    monkeypatch.setattr(P, "_client", lambda: object())
+    monkeypatch.setattr(P, "_call", lambda *a, **k: json.dumps(man).encode())
+    monkeypatch.setattr(P, "_bucket", lambda s: "exp")
+    monkeypatch.setattr(P, "_ws_name", lambda: "ws")
+    return P
+
+
+def test_promote_refuses_incomplete_even_with_why(monkeypatch):
+    """严格停的包：char_decide 是铺底旧产物、步骤不缺、purity 不报混版本，只靠 incomplete 拦；--why、--allow-pages 都放不过。"""
+    P = _man_promote(monkeypatch, {"cv_version": "0.12.17", "incomplete": "严格停：平移页 [36]", "purity": {"pure": True},
+                                   "page_check": {"failed": {}, "zero_text": []}})
+    with pytest.raises(ValueError, match="没跑完"):
+        P.promote("bk", "lbl", why="确认没问题", allow_pages="36", allow_why="看过图")
+
+
+def test_promote_refuses_strict_stop_in_page_check_even_with_why(monkeypatch):
+    P = _man_promote(monkeypatch, {"cv_version": "0.12.17", "page_check": {"strict_stop": {"pages": [36], "pins": ["12:36:1:1b"]}}})
+    with pytest.raises(ValueError, match="严格停"):
+        P.promote("bk", "lbl", why="x", allow_pages="36", allow_why="y")
+
+
+def test_push_incomplete_reason_and_no_auto_main(tmp_path, monkeypatch):
+    """新册首跑 pack push：有严格停标记就带 incomplete、不自动标 main。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import cli_products as C
+    PG.write_strict_stop(tmp_path, "bk", [36], ["12:36:1:1b"])
+    r = C._incomplete_reason(NS(book="bk", incomplete=None), tmp_path)
+    assert r and "严格停" in r
+    assert C._incomplete_reason(NS(book="bk2", incomplete=None), tmp_path) is None
+    assert C._incomplete_reason(NS(book="bk2", incomplete="手给"), tmp_path) == "手给"
