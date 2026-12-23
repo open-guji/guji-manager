@@ -51,7 +51,7 @@ _CLASSIFY = [
     ("读者票", "human_protect"),
     ("AI", "ai_hold"),
 ]
-_CELLS_IN_TEXT = re.compile(r"-?\d+:-?\d+:\d+[ab]?(?:\.\d+)?")
+_CELLS_IN_TEXT = re.compile(r"-?\d+:-?\d+:\d+[ab]{0,2}(?:\.\d+)?")
 
 
 def classify(text: str) -> str:
