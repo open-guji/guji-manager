@@ -49,7 +49,7 @@ def is_pending(c: dict) -> bool:
 _RULED = ("confirm", "seg_defect", "damaged", "not_a_char", "figure", "unrec", "nochar_ack")
 
 
-_RULED_SQL = """SELECT COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k FROM text_decision
+_RULED_SQL = """SELECT COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, level, submitted_by, confirmed_by, batch FROM text_decision
  WHERE ws = ? AND unit = 'cell' AND kind IN ({kinds}) AND ({lv})"""
 
 
@@ -66,7 +66,10 @@ def human_ruled_keys(book: str | tuple | list | set, human_only: bool = False, w
         sql = _RULED_SQL.format(kinds=", ".join("?" * len(_RULED)), lv=lv)
         with connect() as conn, conn.cursor() as cur:
             cur.execute(sql, (ws or _ws_name(), *_RULED))
-            return {k for (k,) in cur.fetchall() if k and str(k).startswith(pre)}
+            from .reader_vote import anon_self_confirmed          # 匿名号自己确认自己的读者票不算人裁（CV0 12-23）
+            return {k for (k, lvl, sb, cb, bt) in cur.fetchall()
+                    if k and str(k).startswith(pre)
+                    and not (lvl == "reader" and anon_self_confirmed({"submitted_by": sb, "confirmed_by": cb, "batch": bt}))}
     except BaseException:  # noqa: BLE001 —— 统计是附带的（没配连库的 SystemExit 也接住）
         return None
 

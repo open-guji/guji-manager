@@ -8,6 +8,8 @@ cv 的 char_decide 把 AI 钉和人裁都标成 provenance=human（evidence 里�
 """
 from __future__ import annotations
 
+from . import reader_vote as RV
+
 HUMAN_UNSPLIT = "human_unsplit"       # 产物标 human，但没拿到 AI 钉名单，分不出
 
 
@@ -39,7 +41,7 @@ def ai_pin_keys(ws_id: str, *, client=None, events_dir=None) -> frozenset[str] |
                 if not more:
                     return out
         ai = pull("ai")
-        hum = {(r.get("book"), r.get("u")) for lv in ("human", "reader") for r in pull(lv) if lv == "human" or r.get("confirmed")}
+        hum = {(r.get("book"), r.get("u")) for lv in ("human", "reader") for r in pull(lv) if lv == "human" or RV.reader_confirmed({**r, "level": "reader"})}
         ev_ai, ev_hum = _event_levels(events_dir) if events_dir else (set(), set())
     except Exception:  # noqa: BLE001
         return None

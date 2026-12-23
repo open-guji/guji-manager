@@ -33,6 +33,7 @@ from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
 from .voter import ANON_WAIT_WHY, is_member, is_owner_by, is_unvetted_anon, may_land, voter_by, voter_tag
+from .reader_vote import anon_self_confirmed
 from .feedback.web_votes import vote_char
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
@@ -245,7 +246,7 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     if names is None:
         names = book_names(db, ws)
     # 12-12 起读 text_decision（老 events 的 confirm 已回填）；k 取原事件的格号（_ev.target.key，没补零），没有（网站新写）才用 cell_key
-    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_ "
+    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch "
            f"FROM text_decision WHERE ws = ? AND {OWNER_COND if only_owner else HUMAN_COND}")
     if us is None:
         batches = [(f"{sel} AND u IS NOT NULL", [ws])]
@@ -254,6 +255,8 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     out: dict[tuple, dict] = {}
     for sql, params in batches:
         for r in q(db, sql, params):
+            if r.get("level") == "reader" and anon_self_confirmed(r):          # 匿名号自己确认自己的票不算人裁（CV0 12-23）
+                continue
             pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
             vol = (book_of_prefix(pre, names) if names else None) or pre
             key = (vol, int(r["u"]))
@@ -293,11 +296,13 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith(("w_", "evt_"))]               # w_…／evt_… 是决定 id：按 id 落单条（evt_ 是 AI 放行行，GM2 12-22 补）
     bts = [b for b in batches if not b.startswith(("w_", "evt_"))]
-    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$.override_human'), json_extract(extra, '$._ev.p.override_human')) AS ovr, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.p') AS pj "
+    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$.override_human'), json_extract(extra, '$._ev.p.override_human')) AS ovr, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.p') AS pj "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
     for r in rows:
         if r["u"] is None or not r["shape"]:
+            continue
+        if r.get("level") == "reader" and anon_self_confirmed(r):          # 同上
             continue
         by = str(r.get("by_") or "")
         from .ai_hold import held

@@ -6,6 +6,8 @@ from __future__ import annotations
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from . import reader_vote as RV
+
 _F = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / "暂不落AI批次.tsv"
 
 
@@ -150,7 +152,7 @@ def block_new(ws: str, book: str, client=None) -> dict[int, frozenset]:
                         if not more:
                             break
                 return rows
-            hum = {int(r["u"]) for lv in ("human", "reader") for r in pull(lv) if lv == "human" or r.get("confirmed")}
+            hum = {int(r["u"]) for lv in ("human", "reader") for r in pull(lv) if lv == "human" or RV.reader_confirmed({**r, "level": "reader"})}
             for r in pull("ai"):
                 if r.get("value") and int(r["u"]) not in hum and held(ws, r.get("batch"), "ai"):
                     out.setdefault(int(r["u"]), set()).add(r["value"])

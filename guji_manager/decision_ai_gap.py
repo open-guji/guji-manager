@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import reader_vote as RV
 from .decision_consume import Book, cell_matches
 
 HUMAN = ("human", "reader")
@@ -99,7 +100,7 @@ def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stem
     hum: dict[tuple, dict] = {}
     for r in human:
         v = _vol_of(r.get("book"), names)
-        if v is None or not (r.get("level") == "human" or (r.get("level") == "reader" and r.get("confirmed"))):
+        if v is None or not RV.human_like(r):
             continue
         k = (v, int(r["u"]))
         if k not in hum or str(r.get("ts")) > str(hum[k].get("ts")):
@@ -309,7 +310,7 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
     ai = _pull(dc, ws, "ai")
     hum: dict[tuple, list] = {}
     for r in rows:
-        if not (r.get("level") == "human" or (r.get("level") == "reader" and r.get("confirmed"))):
+        if not RV.human_like(r):
             continue
         v = _vol_of(r.get("book"), bk.names)
         if v is not None and (not vols or v in vols):
@@ -385,7 +386,7 @@ def ab_ai_census(text_id: str, *, root: Path | None = None, client=None) -> list
     ai = [r for r in _pull(dc, ws, "ai") if re.search(r"[ab]$", str(r.get("cell_key") or ""))]
     hum = {}
     for r in _pull(dc, ws, "human") + _pull(dc, ws, "reader"):
-        if r.get("level") == "human" or r.get("confirmed"):
+        if r.get("level") == "human" or RV.reader_confirmed(r):
             v = _vol_of(r.get("book"), bk.names)
             if v is not None:
                 hum[(v, int(r["u"]))] = r

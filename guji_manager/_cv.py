@@ -28,6 +28,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "WorkerSource": ("datastore.client", "WorkerSource"),
     # 单字决定（text_decision 表，2026-12-12，cv#2799）：表行 ↔ 事件互转、本地落盘路径、submit 入参
     "decision_rows": ("core.decision_rows", None),
+    "anon_allowed": ("core.voters", "anon_allowed"),                    # 读者票自确认判法（CV0 12-23，cv 0f4054b3；旧 cv 没有，reader_vote 退回 feedback.events）
+    "feedback_events_mod": ("feedback.events", None),
     "decision_row_to_event": ("core.decision_rows", "row_to_event_dict"),
     "decision_event_to_row": ("core.decision_rows", "event_dict_to_row"),
     "is_decision_event": ("core.decision_rows", "is_decision_event"),
