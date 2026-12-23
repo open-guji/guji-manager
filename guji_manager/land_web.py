@@ -952,6 +952,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     fold_hold = _FH.load(data)                    # 册名折叠名单：点名格的旧票不落（脉经 1:14:9:16b，12-23）
     override_log: list[dict] = []
     slow_rows = []
+    swap_wait: list[tuple] = []                  # 被「账与文本格号不一致」拦下的票：不丢，列进「待换包后落」，每轮重试，换包读回后自然落（WYG 12-23）
     for v in votes:
         if v.get("_from_event"):
             pr = prior.get((v["_vol"], int(v["u"]))) if v["_vol"] else None
@@ -1071,6 +1072,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             if why_led:                           # 账与文本对这个 u 指的格号不同：不落，进报告（12-22 后汉书 01）
                 slow["身份账与 book-text 格号不一致"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))
+                swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), why_led))
                 continue
             ch = v.get("choice")
             if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动
@@ -1113,6 +1115,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     res["page_sha_alarm"] = sha_miss_streak(root, text_id, {str(r[2]) for r in sha_miss}) if apply else []
     if res["page_sha_alarm"]:
         print(f"⚠ 票的页状态连续 {SHA_MISS_ALARM} 趟以上在账里核不上（这些票一直留在待落清单）：{res['page_sha_alarm'][:10]}", file=sys.stderr)
+    wd = root / "待换包后落"
+    wd.mkdir(parents=True, exist_ok=True)
+    (wd / f"{text_id}.tsv").write_text("册\tu\t票上格号\t条目\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in swap_wait), encoding="utf-8")
+    res["swap_wait"] = len(swap_wait)
     out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
