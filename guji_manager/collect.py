@@ -1616,11 +1616,11 @@ def batch_u_cells(book: str, batches: list[str], char: dict) -> tuple[dict[str, 
 
 def ai_overrides_pin(data, vol: str, char: dict, ai: dict, same=None) -> dict[str, str]:
     """AI 要落的 ``ai={格: (字, 来源)}`` 里，按 u 查到现行人裁／已确认读者票、字与 AI 字不同的 → ``{格: 说明}``（进跳过清单）。
-    （GM2 12-23，I2/B6）取裁定的函数就是 land-web 用的 ``land_web.human_u_follow``（每个 u 取最新一条 level=human 的 confirm，
+    （GM2 12-23，I2/B6）取裁定的函数就是 land-web 用的 ``human_follow.human_u_follow``（每个 u 取最新一条 level=human 的 confirm，
     或被会员确认的网站票；人裁＞读者票＞AI，不看谁后写），两条路径同一把尺，不另写一份。``vol`` 是册段（章名），``data`` 是工作区数据目录。
     字相同、查不到 u 的不拦；作废（u_void 表里的）人裁事件不算。中心库**硬删**的行（撤决定）增量 decision pull 取不到，
     本机旧行会留着，要 ``guji decision pull --full`` 才剔，这里认不出。"""
-    from .land_web import human_u_follow
+    from .human_follow import human_u_follow
     from .feedback.glyph_audit import voided_event_ids
     fu = human_u_follow(data, vol, char, same, exclude_ids=voided_event_ids())
     hum: dict[str, str] = {**{a: c for a, c in fu["follow"].items()}, **{a: h for a, h, _t in fu["diff"]}}
