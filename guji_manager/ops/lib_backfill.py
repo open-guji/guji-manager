@@ -136,7 +136,12 @@ def lib_state(db_path: Path | str) -> dict:
     本书一例都没有的字也会被当成不缺例而永远不补（脉经 11-18：本书 570 个字头，连借库数是 4,336 个）。"""
     with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         has_borrowed = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='borrowed'").fetchone()
-        own = " WHERE e.instance_id NOT IN (SELECT instance_id FROM borrowed)" if has_borrowed else ""
+        own = " WHERE e.instance_id NOT IN (SELECT instance_id FROM borrowed)" if has_borrowed else " WHERE 1"
+        # ref_only 刻例（仅靠整理本入库的异体组字，见 `variant_chars`）不算「已有例」：它们不参与 cap／thin，
+        # 免得挡住以后有独立证据的刻例（CV3 12-23，CV0／CV4 定）。
+        if "evidence" in {r[1] for r in c.execute("PRAGMA table_info(admissions)")}:
+            own += (" AND e.instance_id NOT IN (SELECT instance_id FROM admissions "
+                    "WHERE json_valid(evidence) AND json_extract(evidence, '$.ref_only') = 1)")
         # 册改过名（册 yaml aliases，殿本 vol01→01）：库里实例号挂旧名，候选格键是现名。两种写法都放进集合，
         # 「在不在库／撤没撤过」才比得上；不然旧名下已有的格会按现名再进一份（12-01，同 #1485）。
         from ..feedback.glyph_audit import book_aliases, renamed_iid
@@ -150,6 +155,29 @@ def lib_state(db_path: Path | str) -> dict:
                 "SELECT g.char FROM exemplars e JOIN glyphs g USING(glyph_id) "
                 "JOIN instances i ON i.instance_id = e.instance_id" + own)),
         }
+
+
+_VARIANT_CHARS: frozenset | None = None
+
+
+def variant_chars() -> frozenset:
+    """登记成 `variant`（同义异体）的组里的所有字（cv 形近字组登记表，`groups.near_registry`）。读不到登记表＝空集（不标 ref_only）。
+    意思不同的近形组（`near_form`）不算：那类整理本字多半是对的（CV0／CV4 12-23 定窄口径）。"""
+    global _VARIANT_CHARS
+    if _VARIANT_CHARS is None:
+        try:
+            from .._cv import near_registry_mod
+            reg = near_registry_mod.load()
+            _VARIANT_CHARS = frozenset(c for g in reg.groups.values() if g.type == "variant" for c in g.chars)
+        except Exception:      # noqa: BLE001 —— 登记表读不到：不标，照旧入库
+            return frozenset()
+    return _VARIANT_CHARS
+
+
+def is_ref_only(ch: str, channel: str | None) -> bool:
+    """这一格入库时要不要标 `ref_only`：字在 `variant` 组里，且放行靠整理本（`CHANNELS` 里的机器通道）。
+    标了的刻例照常入库当 3a 候选模板，但不参与放行比较、不算独立证据、不占 cap（见 cv `admissions.evidence.ref_only`）。"""
+    return ch in variant_chars() and (channel in CHANNELS)
 
 
 def match_gap(gm_rec: dict | None, ch: str) -> float | None:
@@ -493,6 +521,8 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
                 is_weak = r.get("channel") in tier_c
                 meta = {"channel": r.get("channel"), "tier": "c" if is_weak else "b", "verdict": ev.get("verdict"),
                         "cov": ev.get("cov"), "patch_key": pk}
+                if is_ref_only(ch, r.get("channel")):
+                    meta["ref_only"] = True
                 if not v.pop("ok"):
                     stat["核验不过"] += 1
                     rejected.append({"key": k, "char": ch, **meta, **v})
@@ -524,7 +554,8 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
                 picks.append((ch, k, png, meta, v))
                 if emb is not None:
                     embs[ch].append(emb)
-                state["counts"][ch] += 1
+                if not meta.get("ref_only"):
+                    state["counts"][ch] += 1
                 state["in_lib"].add(f"v2:{k}")
         if steal_check and len(picks) > n0:
             # 抢首位核验：这一册的候选整批模拟进库，只害不帮的字整字不进（同一字的几格一起退），等人裁
@@ -620,7 +651,8 @@ def run_pools(paths: list[str], *, apply: bool = False, batch: str | None = None
                 v = {**it["verify"], **({"sim": sim} if sim is not None else {})}
                 picks.append((ch, it["key"], it["png"], it["meta"], v))
                 embs[ch].append(it["emb"])
-                state["counts"][ch] += 1
+                if not it["meta"].get("ref_only"):
+                    state["counts"][ch] += 1
                 state["in_lib"].add(f"v2:{it['key']}")
         say(f"  {Path(path).name}: 累计可入库 {len(picks)} 格")
     batch = batch or f"auto-backfill-{datetime.date.today():%Y%m%d}"
@@ -683,7 +715,8 @@ def admit(picks: list[tuple], batch: str, *, dbp=None, elog=None) -> dict:
         n += bool(db.admit_instance(
             f"v2:{k}", ch, png, provenance="auto", shape=ch,
             evidence={"event": e.id, "batch": batch, "source": "auto", "backfill": True,
-                      **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")}, "verify": v},
+                      **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")},
+                      **({"ref_only": True} if meta.get("ref_only") else {}), "verify": v},
             page=k.split(":")[1], col=e.target.col, idx=e.target.slot))
     rep["admitted"] = n
     # 已直接进库，给字形库消费者记账；`db sync` 取了库里的字形库时会删掉这笔账、从事件重放（`_admit_backfills`）

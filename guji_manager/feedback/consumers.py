@@ -528,6 +528,8 @@ def _backfill_meta(p: dict) -> dict:
     meta = {k: p.get(k) for k in ("channel", "tier", "verdict", "cov", "verify") if k != "tier" or p.get(k)}
     if "ocr_channel" in p:
         meta["channel"] = p["ocr_channel"]
+    if p.get("ref_only"):
+        meta["ref_only"] = True      # 仅靠整理本入库的异体组字：证据里带标记，重放不丢（cv admissions.evidence.ref_only）
     return meta
 
 

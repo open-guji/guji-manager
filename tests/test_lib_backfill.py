@@ -390,3 +390,39 @@ def test_ensure_book_edition_keeps_existing(tmp_path, monkeypatch):
     db = _glyph_db(tmp_path)
     assert db.book_edition() == "abc"
     db.close()
+
+
+# ---- ref_only（CV3 12-23；CV0／CV4 定：窄口径只管 variant 组，入库但标 ref_only，不占 cap） ----
+
+def test_is_ref_only_only_variant_group_and_machine_channel(monkeypatch):
+    monkeypatch.setattr(LB, "_VARIANT_CHARS", frozenset("為爲"))
+    assert LB.is_ref_only("為", "match_ref") and LB.is_ref_only("爲", "rare_ref")
+    assert not LB.is_ref_only("己", "match_ref")          # 不在 variant 组（近形组不管）
+    assert not LB.is_ref_only("為", "context")            # 非机器通道（本来就进不了回库）
+
+
+def test_lib_state_ref_only_not_counted(tmp_path):
+    import json
+    p = tmp_path / "g.db"
+    c = sqlite3.connect(p)
+    c.executescript("""
+    CREATE TABLE glyphs(glyph_id INTEGER, char TEXT);
+    CREATE TABLE exemplars(glyph_id INTEGER, instance_id TEXT);
+    CREATE TABLE instances(instance_id TEXT);
+    CREATE TABLE admissions(instance_id TEXT, char TEXT, provenance TEXT, evidence TEXT);
+    CREATE TABLE evictions(instance_id TEXT, ts TEXT);
+    INSERT INTO glyphs VALUES (1,'為');
+    """)
+    for i, ev in enumerate([{"channel": "match_ref"}, {"channel": "match_ref", "ref_only": True}], 1):
+        c.execute("INSERT INTO exemplars VALUES (1,?)", (f"v2:01:1:1:{i}",))
+        c.execute("INSERT INTO instances VALUES (?)", (f"v2:01:1:1:{i}",))
+        c.execute("INSERT INTO admissions VALUES (?,?,?,?)", (f"v2:01:1:1:{i}", "為", "auto", json.dumps(ev)))
+    c.commit(); c.close()
+    st = LB.lib_state(str(p))
+    assert st["counts"]["為"] == 1          # ref_only 那条不算已有例
+
+
+def test_backfill_meta_keeps_ref_only():
+    from guji_manager.feedback.consumers import _backfill_meta
+    assert _backfill_meta({"channel": "x", "ref_only": True}).get("ref_only") is True
+    assert "ref_only" not in _backfill_meta({"channel": "x"})
