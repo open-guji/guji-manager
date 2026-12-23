@@ -89,6 +89,45 @@ def scan_vol(s, where, R):
     return gaps, len(A)
 
 
+def classify(g: dict, first_page: int, last_page: int) -> dict:
+    """给一处缺口自动分类（GM2 12-23 口径）。返回 {cls, tags}：
+    cls 取 缺页／卷次不同／整列／异文?／其他；tags 为全部命中的标签。
+    缺页：prev.page+1≠next.page（跨页），或缺口 ≥8 列（≥168 字）；
+    卷次不同：缺口起在册首页或止在册末页（参校本卷次划分与书文不同）；
+    整列：缺字数落在 21±3 或 42±5 的倍数；
+    异文?：缺字 12–20 且参校本缺段含校语／小注标记，标 UNCERTAIN（人看）。"""
+    d = g["deficit"]
+    pp, np_ = g["prev"][0], g["next"][0]
+    tags = []
+    if np_ - pp > 1 or d >= 168:
+        tags.append("缺页")
+    if pp <= first_page or np_ >= last_page:
+        tags.append("卷次不同")
+    if any(abs(d - 21 * k) <= 3 for k in range(1, 9)) or any(abs(d - 42 * k) <= 5 for k in range(1, 5)):
+        tags.append("整列")
+    if 12 <= d <= 20 and re.search(r"[校注按案〔〕（）()]", g.get("ref", "")):
+        tags.append("异文?")
+    for c in ("缺页", "卷次不同", "异文?", "整列"):
+        if c in tags:
+            return {"cls": c, "tags": tags}
+    return {"cls": "其他", "tags": tags}
+
+
+def ref_name(data, ws):
+    """参校本文件名；无则 None。"""
+    import os
+    fs = sorted(glob.glob(f"{data}/{ws}/corpus/*_wyg_daizhige.txt"))
+    return os.path.basename(fs[0]) if fs else None
+
+
+def ref_lines(data, ws):
+    fs = sorted(glob.glob(f"{data}/{ws}/corpus/*_wyg_daizhige.txt"))
+    if not fs:
+        return None
+    with open(fs[0], encoding="utf-8") as f:
+        return sum(1 for _ in f)
+
+
 def check_vol(ws: str, vol: str, bt: str, data: str, refs: dict, ts: str):
     """一册：返回 (TVQ 行, 明细)。"""
     vol = vol.zfill(2)
@@ -104,16 +143,55 @@ def check_vol(ws: str, vol: str, bt: str, data: str, refs: dict, ts: str):
 
     if R is None or not fs:
         why = "无参校本" if R is None else "无书文 char.json"
-        return [row(m, None, None, "MISSING", {"why": why}) for m in ("GAPS", "CHARS")], det
+        return [row(m, None, None, "MISSING", {"why": why, "ref_file": ref_name(data, ws), "ref_lines": ref_lines(data, ws)}) for m in ("GAPS", "CHARS")], det
     s, where, ver = load_book(fs[0])
     gaps, na = scan_vol(s, where, R)
+    ref_info = {"ref_file": ref_name(data, ws), "ref_lines": ref_lines(data, ws), "ref_chars": len(R)}
     if gaps is None:
         return [row(m, None, len(s), "MISSING", {"why": f"锚点不足 {na}"}) for m in ("GAPS", "CHARS")], det
     q = "GOOD" if len(s) >= 20 else "UNCERTAIN"
-    rows = [row("GAPS", len(gaps), len(s), q, {"book_text_version": ver, "min_deficit": MIN_DEFICIT}),
+    fp, lp = where[0][0], where[-1][0]
+    for g in gaps:
+        g.update(classify(g, fp, lp))
+    by_cls = {}
+    for g in gaps:
+        by_cls[g["cls"]] = by_cls.get(g["cls"], 0) + 1
+    rows = [row("GAPS", len(gaps), len(s), q, {"book_text_version": ver, "min_deficit": MIN_DEFICIT, **ref_info, "by_cls": by_cls}),
             row("CHARS", sum(g["deficit"] for g in gaps), len(s), q, {"book_text_version": ver})]
     det = [dict(ws=ws, vol=vol, **g) for g in gaps]
     return rows, det
+
+
+def merge_sources(gaps: list, pack_pages: list) -> list:
+    """合成两个来源的命中页：E（参校本口径，缺口 prev→next 覆盖的页）＋ pack_vs_booktext（A+B／C／D）。
+    gaps＝check_vol 的明细（带 cls）；pack_pages＝[{"page": int, "flags": ["A+B"|"C"|"D"]}]。
+    返回 [{"page", "sources": ["E", "A+B", …], "e_cls": [...]}]，按页号排序。
+    E 抓不到「每列缺首字」（缺字 <12），pack 的 C 补；「包里也缺列」只有 E 抓得到，A／B 抓不到——所以两路都保留，不互相覆盖。"""
+    pages: dict = {}
+    for g in gaps:
+        for pg in range(g["prev"][0], g["next"][0] + 1):
+            d = pages.setdefault(pg, {"page": pg, "sources": [], "e_cls": []})
+            if "E" not in d["sources"]:
+                d["sources"].append("E")
+            d["e_cls"].append(g.get("cls", "其他"))
+    for p in pack_pages:
+        d = pages.setdefault(p["page"], {"page": p["page"], "sources": [], "e_cls": []})
+        for f in p.get("flags") or []:
+            if f not in d["sources"]:
+                d["sources"].append(f)
+    return [pages[k] for k in sorted(pages)]
+
+
+def load_pack_tsv(path) -> list:
+    """读 pack_vs_booktext 写的明细 tsv（页\t命中口径\t…）。"""
+    out = []
+    with open(path, encoding="utf-8") as f:
+        next(f, None)
+        for line in f:
+            c = line.rstrip("\n").split("\t")
+            if len(c) >= 2 and c[0].isdigit():
+                out.append({"page": int(c[0]), "flags": c[1].split("+") if "A+B" not in c[1] else ["A+B"] + [x for x in c[1].replace("A+B", "").split("+") if x]})
+    return out
 
 
 def main(argv=None) -> int:
@@ -122,22 +200,30 @@ def main(argv=None) -> int:
     ap.add_argument("--data", required=True)
     ap.add_argument("--out")
     ap.add_argument("--detail")
+    ap.add_argument("--pack-dir", help="pack_vs_booktext 的 --out 目录；给了就按册合成两路命中页，写进 --detail 的 merged 段")
     ap.add_argument("specs", nargs="+", help="<ws>:<册>")
     a = ap.parse_args(argv)
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows, det, refs = [], [], {}
+    rows, det, refs, merged = [], [], {}, []
     for sp in a.specs:
         ws, vol = sp.split(":")
         r, d = check_vol(ws, vol, a.bt, a.data, refs, ts)
         rows += r
         det += d
+        if a.pack_dir:
+            import os
+            pt = os.path.join(a.pack_dir, f"{ws}-{vol.zfill(2)}-dev-packbt.tsv")
+            if not os.path.exists(pt):
+                pt = os.path.join(a.pack_dir, f"{ws}-{vol}-dev-packbt.tsv")
+            if os.path.exists(pt):
+                merged.append({"ws": ws, "vol": vol, "pages": merge_sources(d, load_pack_tsv(pt))})
         print(ws, vol, r[0]["value"], r[0]["quality"], flush=True)
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
             f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     if a.detail:
         with open(a.detail, "w", encoding="utf-8") as f:
-            json.dump(det, f, ensure_ascii=False, indent=0)
+            json.dump({"gaps": det, "merged": merged} if a.pack_dir else det, f, ensure_ascii=False, indent=0)
     return 0
 
 
