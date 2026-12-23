@@ -50,3 +50,11 @@ def test_batch_cell_ok_blocks_empty_ctx_and_mismatch():
     assert f("爲", {**ok, "vision": "為"})[0] is False                      # 三字不同
     assert f("爲", {**ok, "lib1": "為"})[0] is False
     assert f("日", {"ctx": {"L": "", "R": ""}, "ref": "日"})[0] is False     # 非刻形：无上下文
+
+
+def test_ai_no_land_cells_same_vol_forms(monkeypatch, tmp_path):
+    from guji_manager import ai_hold
+    f = tmp_path / "n.tsv"
+    f.write_text("988g3f0wsu\t02\t104:8:19b\tx\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    assert "104:8:19b" in ai_hold.ai_no_land_cells("988g3f0wsu", "2")
