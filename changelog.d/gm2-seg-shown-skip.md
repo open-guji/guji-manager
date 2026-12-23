@@ -1,1 +1,0 @@
-- **切分档带字的旧人裁跳过表**（`config/seg_shown_pending.json`，判断收在 `feedback/seg_shown.py` 一处）：0.8.110 前写进决定表的「切分档票带的字≠票时现字」人裁事件（全库 25 条事件，脉经 48:8:13 疾→㗋、41:4:11 変→變 等），收单落字前按（册, u, 字）跳过并列进说明，不删不改事件。每行带来源卡号；用户答「照落」时把行删掉、卡号加进 `allow`，`web_votes.vote_char` 对 allow 里的卡也不再拦。全库扫描汇总见 ai-team `domain/GM/GM2/seg-shown-1223/汇总.md`。
