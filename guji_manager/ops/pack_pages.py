@@ -54,9 +54,7 @@ def failed_pages(root: Path | str, book: str, steps: list[str] | None = None) ->
 def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None, ws: str | None = None,
                     blank: dict | None = None) -> tuple[bool, list[int]]:
     """(算了没有, 页)。没有定字层页文件＝没算。扣：册配置登记的非正文页、闸判空白页、config/blank_pages.json 登记的空白页（键 书id:册:页）。"""
-    if ws is None:
-        from ..col_leak import ws_id
-        ws = ws_id()
+    ws = ws or ""            # 书 id 由调用方给（pack_pages 不 import col_leak／datastore.packs：避免 import 环）
     blank = load_blank() if blank is None else blank
     from ..products_io import decide_pages, layer_strict
     vol = Path(root) / book

@@ -227,7 +227,8 @@ def _page_check(args, root: Path) -> dict:
     except Exception:  # noqa: BLE001 —— 读不到册配置就不扣登记的非正文页（0 字页会报得多，不是少）
         nonbody = {}
     steps = [x.strip() for x in args.steps.split(",") if x.strip()] if args.steps else None
-    pc = PG.check(root, args.book, nonbody, steps)
+    from .col_leak import ws_id
+    pc = PG.check(root, args.book, nonbody, steps, ws=ws_id())
     allow = PG.parse_allow(args.allow_pages)
     bad = PG.blocks(pc, allow, args.allow_why)
     if bad:
