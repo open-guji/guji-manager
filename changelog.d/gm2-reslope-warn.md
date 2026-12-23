@@ -1,1 +1,0 @@
-- 交单提醒（不拦）：目标 cv 是 0.12.17、本单会重跑 border_detect、册配置与单子都没写 params.border_detect.bottom_bar_reslope: false 时，提示先写上或等 0.12.18（缺省开会切掉列末字）。

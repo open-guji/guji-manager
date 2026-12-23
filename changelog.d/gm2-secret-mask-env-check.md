@@ -1,1 +1,0 @@
-- PATCH（12-23，GM2，GUJI-846）：新增 `guji env-check`（只列环境变量「有/无」，不输出值、长度、前缀；点名查询缺一个退出 1）；新增 `secret_mask.mask`，任务日志／事件／任务库（`runner.redact`）和换包 git 报错（`swap.booktext.scrub`）一律先过它：按值的形状（github_pat_／ghp_、JWT、Bearer、URL 里 `user:令牌@`、postgres://）和变量名（含 TOKEN／SECRET／KEY／PASS／API／AUTH 等的 `名=值`，如 GUJI_API）打码。

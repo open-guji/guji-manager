@@ -1,1 +1,0 @@
-- 0 字页检查加已知基线 config/zero_text_known.json（12-23 对 8 本 478 册现行 main 包扫出的 482 页）：基线内只告警，新出现的 0 字页才拦；看图后真空白登记 blank_pages.json，补好字后从基线删。
