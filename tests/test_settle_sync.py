@@ -395,3 +395,40 @@ def test_skip_list_keeps_card_open(monkeypatch, tmp_path):
     st = {}
     out = S.plan([_it("a", 1, "1:1:1", vol="001"), _it("b", 2, "1:1:2", vol="001")], [_evc("e1", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("e2", 2, "1:1:1:2", "卜", "human", "2026-11-20T00:00:00Z")], stats=st)
     assert [o["item"]["id"] for o in out] == ["b"] and st["skip_list_kept"] == 1
+
+
+def test_recheck_card_closes_when_vote_equals_book_text_and_reports_why():
+    """GM4 12-23：殿本 9 张复审卡，票字＝书文现字，裁定早于复审开出，对账一直不关且不说原因。"""
+    from guji_manager.review import settle_sync as S
+    it = {"id": "i1", "u": 5, "cell": "50:6:2", "state": "open", "_vol": "01", "doc": {"recheck": True}, "at": "2026-12-22T06:00:00Z"}
+    hist = {"i1": [dict(it, at="2026-12-22T06:00:00Z")]}
+    ev = [{"id": "e_old", "u": 5, "key": "01:50:6:2", "ts": "2026-09-07T00:00:00Z", "v": "confirm", "lv": "human", "shape": "八"},
+          {"id": "e_new", "u": 5, "key": "01:50:6:2", "ts": "2026-11-10T00:00:00Z", "v": "confirm", "lv": "human", "shape": "人"}]
+    text = lambda item: {"c": "人"}      # noqa: E731
+    ok, why = S.make_recheck_text_rule(text)
+    st = {}
+    out = S.plan([it], ev, hist, {}, stats=st, recheck_text_ok=ok, recheck_text_why=why)
+    assert len(out) == 1 and out[0]["event"]["id"] == "e_new"
+    # 书文是别的字：不关，并说明原因
+    st = {}
+    ok2, why2 = S.make_recheck_text_rule(lambda item: {"c": "八"})
+    assert S.plan([it], ev, hist, {}, stats=st, recheck_text_ok=ok2, recheck_text_why=why2) == []
+    assert "≠书文现字" in st["why_open"]["i1"] and st["recheck_kept"] == 1
+    # 更晚的相反裁定：不关
+    ev2 = ev + [{"id": "e_late", "u": 5, "key": "01:50:6:2", "ts": "2026-11-11T00:00:00Z", "v": "confirm", "lv": "human", "shape": "八"}]
+    ok3, why3 = S.make_recheck_text_rule(lambda item: {"c": "人"})
+    assert S.plan([it], ev2, hist, {}, recheck_text_ok=ok3, recheck_text_why=why3) == []
+    # 没有书文读口：保持旧行为并说明
+    st = {}
+    assert S.plan([it], ev, hist, {}, stats=st) == [] and "书文读口没配" in st["why_open"]["i1"]
+
+
+def test_no_hit_reports_reason():
+    from guji_manager.review import settle_sync as S
+    it = {"id": "i2", "u": 9, "cell": "1:1:1", "state": "open", "_vol": "01", "doc": {}}
+    st = {}
+    S.plan([it], [{"id": "x", "u": 9, "key": "02:1:1:1", "ts": "t", "v": "confirm", "lv": "human", "shape": "字"}], {}, {}, stats=st)
+    assert "格键都对不上" in st["why_open"]["i2"]
+    st = {}
+    S.plan([it], [], {}, {}, stats=st)
+    assert "没有已确认" in st["why_open"]["i2"]

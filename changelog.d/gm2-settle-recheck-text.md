@@ -1,0 +1,1 @@
+- 待审对账 pending-settle：复审卡里最新裁定的字等于书文现字、且无更晚相反裁定时关卡（要 GUJI_BOOK_TEXT_ROOT；GUJI_SETTLE_RECHECK_TEXT=0 关）；没关的卡逐格报原因，--cells 给了几格、关几格、没有开着的卡几格也报。
