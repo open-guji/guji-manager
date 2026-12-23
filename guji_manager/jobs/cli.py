@@ -171,6 +171,8 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="豁免交单预检「已出 v0.1 的册拦 cv < 0.11」（旧 cv 只读 events、会丢 text_decision 里的人裁；确要用旧 cv 重放老册才加）")
     s.add_argument("--waive-old-decisions", nargs="?", const="（没写理由）", default=None, metavar="理由",
                    help="豁免交单预检「cv < 0.10.68 且中心库该册决定表有人裁」（旧 cv 读不到决定表、人判过的格回成机器字；确认这些人裁与本单无关才加；请写理由，记进单子的 waivers）")
+    s.add_argument("--waive-layout", default=None, metavar="理由",
+                   help="放行交单预检「--pipeline（缺省 keben_body_v2）的版式与册配置 layout 不一致」：确要覆盖册配置版式才用；请写理由，记进单子 waivers")
     s.add_argument("--waive-no-geom", default=None, metavar="理由",
                    help="放行交单预检「起跑步含 row_segment、本册有缺 geom 的整列钉」（row_segment 缺省拒切这些页）：已在册配置写 manual_nogeom: allow 或已补 geom 才用；请写理由，记进单子 waivers")
     s.add_argument("--allow-noforce-replay", default=None, metavar="理由",
@@ -761,6 +763,8 @@ def cmd_job(a) -> None:
             from . import submit_gate as SG
             if getattr(a, "waive_seg_fix", False):
                 os.environ["GUJI_SEG_FIX_WAIVE"] = "1"
+            if getattr(a, "waive_layout", None):
+                spec.setdefault("waivers", {})["layout"] = {"by": _actor(), "why": str(a.waive_layout)}
             g = SG.check(spec)
             text = SG.render(g, str(spec.get("book") or ""))
             if g.problems:          # 细节随退出信息走（submit-round 逐册收的是退出信息）

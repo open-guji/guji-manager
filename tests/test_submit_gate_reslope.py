@@ -32,3 +32,30 @@ def test_pagemap_strict_single_page_warns_not_blocks():
     assert w and "132" in w[0] and "130-134" in w[0]
     assert _pm("132-134") == [] and _pm("all") == [] and _pm("132", pm="loose") == []
     assert _pm("132", steps={"from": "char_decide"}) == []          # 不重跑 row_segment：不相干
+
+
+def _lay(pipeline, layers, waivers=None):
+    res = SG.GateResult()
+    spec = {"pipeline": pipeline, **({"waivers": waivers} if waivers else {})}
+    SG.layout_check(spec, layers, {}, "01", res)
+    return res
+
+
+def test_layout_mismatch_rejected_when_book_writes_layout():
+    """12-23 CV0：keben_body_v2 交字貫 vol01（layout: free），册配置被静默盖掉。"""
+    free = [("册 yaml", {"layout": "free"})]
+    r = _lay("keben_body_v2", free)
+    assert r.problems and "free" in r.problems[0] and "grid" in r.problems[0] and "guji_default" in r.problems[0]
+    assert not _lay("keben_free", free).problems and not _lay("guji_default@free", free).problems
+    assert not _lay("guji_default", free).problems                        # 版式取册配置
+    r = _lay("keben_body_v2", free, {"layout": {"by": "x", "why": "对照"}})
+    assert not r.problems and r.warnings and "已放行" in r.warnings[0]
+
+
+def test_layout_unwritten_only_warns_and_same_layout_silent():
+    assert not _lay("keben_body_v2", [("册 yaml", {"layout": "grid"})]).warnings
+    r = _lay("keben_body_v2", [("册 yaml", {"pipeline": "keben_free"})])      # 旧册只写旧 pipeline:：推出 free，只告警
+    assert not r.problems and r.warnings
+    r = _lay("keben_body_v2", [("册 yaml", {"seg_set": "beixing"})])
+    assert not r.problems and r.warnings
+    assert not _lay("keben_body_v2", [("册 yaml", {})]).warnings and not _lay("keben_body_v2", [("册 yaml", {})]).problems
