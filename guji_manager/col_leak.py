@@ -51,15 +51,25 @@ def load_waivers(path: Path | str | None = None) -> dict:
         return {}
 
 
-def blocking_cols(book: str, res: dict | None, waivers: dict | None = None) -> tuple[list[dict], list[dict]]:
+def ws_id() -> str:
+    """当前工作区的书 id（同产物包键里的工作区名）；认不出返回空串（豁免键对不上，不豁免＝照拦）。"""
+    try:
+        from .datastore.packs import _ws_name
+        return _ws_name()
+    except BaseException:  # noqa: BLE001 —— 没设工作区（SystemExit）
+        return ""
+
+
+def blocking_cols(book: str, res: dict | None, waivers: dict | None = None, ws: str | None = None) -> tuple[list[dict], list[dict]]:
     """能挡标 main 的有墨 0 格列＝主指标口径（不含 banxin_by_cut／neighbor_leaf）里没被按页豁免的。
     返回 (挡的, 已豁免的)；豁免的仍要在判词里列出，不静默放过。banxin_merged 不自动排除（可能真丢整列），要看图后写豁免。"""
     waivers = load_waivers() if waivers is None else waivers
+    ws = ws_id() if ws is None else ws
     block, waived = [], []
     for x in (res or {}).get("uncovered_cols", []):
         if x["原因"] in ("banxin_by_cut", "neighbor_leaf"):
             continue
-        w = waivers.get(f"{book}:{x['页']}")
+        w = waivers.get(f"{ws}:{book}:{x['页']}") if ws else None
         (waived if w else block).append({**x, "豁免": w} if w else x)
     return block, waived
 
