@@ -2854,7 +2854,7 @@ def _sweep_book_dirs(say=print) -> int:
 def _central_unsaved(ws: Path) -> str | None:
     """中心库检出 ``ws`` 有没推回中心库的东西（相对基准的本地改动、glyph.db 没导出的改动）就返回原因；都没有返回 None。
     读不出同步状态或判不清也返回原因（判不清就不删）。"""
-    from ..datastore.workcopy import data_dir, local_changes, read_state
+    from ..datastore.workcopy import data_dir, fp_same, local_changes, read_state
     try:
         data = data_dir(ws)
         st = read_state(data)
@@ -2865,7 +2865,7 @@ def _central_unsaved(ws: Path) -> str | None:
         db = ws / "output" / "glyph.db"
         if db.exists():
             from ..ops.central_glyph import glyph_hooks
-            if glyph_hooks(ws).fingerprint(db) != st.get("glyph_db_fp"):
+            if not fp_same(glyph_hooks(ws).fingerprint(db), st.get("glyph_db_fp")):
                 return "glyph.db 有没导出的改动"
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 判不清就不删
         return f"判不清（{type(e).__name__}: {str(e)[:120]}）"
