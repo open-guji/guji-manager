@@ -297,3 +297,23 @@ def test_label_without_ruling_warns(repo, conn, capsys):
     # 殿本 freemdict 那类：evidence 带了事件号，裁定表里却没有这个事件 → 也要报（CV3 12-23 的 6 格）
     assert any(IDS[1] in x and "事件不在裁定表" in x for x in rep.label_no_ruling)
     assert "没带裁定事件号" in capsys.readouterr().err
+
+
+def test_admit_skips_not_consumed_and_not_retried_until_ledger_changes(tmp_path):
+    """没绑上的事件不记已消费；跳过账记原因＋账版本，账没变不再重试，账变了再试（GM2 12-23）。"""
+    import json
+    from types import SimpleNamespace as NS
+    from guji_manager.feedback import auto_admit as aa
+
+    root = tmp_path
+    (root / "uid").mkdir()
+    (root / "uid" / "9.jsonl").write_text(json.dumps({"page": 3, "ts": "t1", "map": {"9:3:1:1": 5}}) + "\n")
+    log = NS(root=root)
+    e = NS(id="evt_a", target=NS(key="9:3:1:1", book="9"))
+    aa.record_skips(log, {"evt_a": e}, {"evt_a": "x"})
+    sk = aa.read_skips(log)
+    assert sk["evt_a"]["sig"] == "t1" and sk["evt_a"]["reason"] == "x"
+    assert aa._ledger_sig(log, "9", "3") == "t1"
+    (root / "uid" / "9.jsonl").write_text((root / "uid" / "9.jsonl").read_text()
+                                          + json.dumps({"page": 3, "ts": "t2", "map": {"9:3:1:1": 5}}) + "\n")
+    assert aa._ledger_sig(log, "9", "3") != sk["evt_a"]["sig"]          # 账变了：值得再试

@@ -78,6 +78,7 @@ class ConsumeResult:
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
     retry_ids: list[str] = None   # type: ignore[assignment]  —— 本次没真正处理、不该记「已消费」的事件 id（glyphdb_admit 本机没产物 no_products；12-08 events route 空消费修复）
+    skip_ids: list = None   # type: ignore[assignment]  —— glyphdb_admit：「没绑上」没入库的 (事件 id, 原因)，admit_pending 不记已消费、另记跳过账（GM2 12-23）
     details: list[dict] = None   # type: ignore[assignment]  —— product_invalidate 逐条：册、步、页、事件、u、本机有无产物（GM2 12-05，MJ 问）
 
     def __post_init__(self) -> None:
@@ -95,6 +96,8 @@ class ConsumeResult:
             self.details = []
         if self.retry_ids is None:
             self.retry_ids = []
+        if self.skip_ids is None:
+            self.skip_ids = []
 
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
@@ -107,6 +110,7 @@ class ConsumeResult:
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
+                **({"skip_ids": [list(x) for x in self.skip_ids]} if self.skip_ids else {}),
                 **({"details": self.details} if self.details else {})}
 
 
@@ -754,9 +758,11 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         if patch_from == NO_U_BIND:
             res.unbound += 1
             res.unbound_keys.append(f"{e.target.key}（u={e.target.anchor.get('u')}，现行切分绑定里没有这条事件）")
+            res.skip_ids.append((e.id, "没有绑定行且 u 不在现行账"))
             continue
         if patch_from is None:
             res.unbound += 1
+            res.skip_ids.append((e.id, "绑定判待审／作废／框对不上"))
             continue
         # 图块键：p{page}c{col}s{slot}[a|b]，与 Step4 落缓存时一致
         try:
@@ -1538,7 +1544,7 @@ def route_and_consume(log: EventLog, batch: str | None = None,
                 # vs gold_add 记账 509」这 2 条差值的全部来源）。按事件 id 去重
                 # 再记账，金标本身（各分片各写一条）不受影响。
                 seen: dict[str, Event] = {}
-                retry = set(res.retry_ids)   # 本机没法处理的（如 glyphdb_admit 没切分产物）不记账，下回再试
+                retry = set(res.retry_ids) | {i for i, _w in res.skip_ids}   # 本机没法处理的（如没切分产物）和没绑上没入库的不记账，下回再试
                 for e, _ in pairs:
                     if e.id not in retry:
                         seen.setdefault(e.id, e)
