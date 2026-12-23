@@ -31,6 +31,17 @@ from .model import PlannedJob
 _V01_CACHE: dict[str, dict[str, str]] = {}
 
 
+def _vol_version(vers: dict[str, str], vol: str) -> str | None:
+    """book-text index 的章文件名各书位数不同（殿本／史記 '01'，全唐文 '001'，脉经 '1'）：按去前导零的数字比，不猜位数。
+    （旧写法只试 zfill(3)，只有全唐文对得上，其余书一律「没出过 v0.1」而被自动重算——12-23 查出。）"""
+    from ..volkey import number_key
+    key = str(vol).strip()
+    if key in vers:
+        return vers[key]
+    nk = number_key(key)
+    return next((v for k, v in vers.items() if number_key(k) == nk), None)
+
+
 def released_v01(ws: str, vol: str) -> str | None:
     """已出 v0.1 的册自动重算一律跳过并记原因（用户 11-25、11-30「出过 v0.1 的册不重跑」；CV0、QTW 12-22 确认适用所有书）。
 
@@ -54,7 +65,7 @@ def released_v01(ws: str, vol: str) -> str | None:
         except Exception as e:  # noqa: BLE001
             raise BookTextUnreadable(f"读不到 {ws} 的 book-text index（{type(e).__name__}: {e}）") from e
         _V01_CACHE[ws] = vers
-    v = _V01_CACHE[ws].get(vol if len(vol) >= 3 else vol.zfill(3))
+    v = _vol_version(_V01_CACHE[ws], vol)
     if v:
         try:
             if tuple(int(x) for x in v.split(".")[:3]) >= (0, 1, 0):

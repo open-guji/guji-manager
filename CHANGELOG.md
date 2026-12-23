@@ -2,6 +2,20 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.114] - 2026-12-23
+
+> 发版说明（GM2）：**0 字页不再拦存包**（包照存、记待核，标 main／换包仍拦；汉书 52:90、53:146 空白页已登记），待审卡开着的格换包保书文，整簇点选入库带标记，自动重算跳过已出 v0.1 册（册号按数值比），认不出票每日核对，待审对账复审卡按现字关（缺省关，开卡意图 recheck_intent 收紧）。
+
+- 空白页登记：988g89tszv 52 册第 90 页（真空白，#31251 存包被拦）。
+- 认不出的字落 unk 前先查码位：新命令 `python -m guji_manager.ops.ids_lookup`（按部件拆法查 cjkvi-ids），有码位就挂候选不落 unk。
+修：换包／land --text 补待审首选字时，条目标了 recheck（换包填字全检判「原填字不对、待复审」，如脉经 3 月旁吕四格被填胎/脂）的格不再写首选字，留 □ 挂待审；land --text 和 swap 同走 fill_pending_blanks。
+修：换包时 recheck 复审卡开着、这格逐格裁定（人裁／读者票／AI）比开卡更早，保书文（现字或 □）不按旧裁定落，裁定比开卡晚的照裁定落（pending_cells_of 带 recheck_since，load_ai_hold 带裁定时间，merge_chars 加 recheck_hold）；dup_matched 的报告落字改为现字，不再把保 □ 的格列成要落的字。
+- 自动重算「已出 v0.1 跳过」闸按三位册号找 book-text 章，殿本／史記等两位册号、脉经一位册号都没拦住（只有全唐文对得上）；改按册号数值比（volkey.number_key）。recompute 缺省仍是 off。
+- 复审卡开卡意图 recheck_intent（verify_landed／ask_again）：guji pending add --recheck 与 guji land --recheck 必填；存量卡没有该字段一律当 ask_again。pending-settle 的「票字＝书文关复审卡」只对 verify_landed 生效，缺省关（GUJI_SETTLE_RECHECK_TEXT=1 才开）。
+- 每日核对加一项：`python -m guji_manager.ops.unrec_check`（只读）数「认不出」票超过两天既没办完（书文不是 □／unk／fig）也没挂卡（待审卡没开着）的格；有漏退出码 1。（12-23 用户 12-05 三张票查出：已关的卡留着字、票被记成 no-text 没人再看。）
+- 存包检查：0 字页（非登记空白页）不再在存包时拦（#31236 整册跑 1 小时 46 分被 1 页拦掉），包照存、单子记「待核 0 字页」；标 main／换包仍拦，到登记空白或重切为止。失败页照拦。
+- land-web：AI 级字（含 --cell-file）先按书码位表归一，再与已有人裁比字，人裁字＝归一前的原字时被误判「AI 字与已有人裁不同（人裁优先）」或「有更晚的别的人裁」而挡下（殿本 𡌨→埤、內→内、歷→厯 四格）。改为：人裁字＝归一前原字时，人裁不归一，按人裁字走快道；其余人裁优先口径不变。
+
 ## [0.8.113] - 2026-12-23
 
 > 发版说明（GM2）：**收单落字不再把「切分档带字、字≠票时现字」的旧人裁落进书文**（脉经 48:8:13、41:4:11 等 25 条事件走跳过表，用户答「照落」时删行并把卡号加进 allow）。GM4 的收单在本版上机后可去掉 GUJI_AUTO_H_SKIP_WEB=1。只含这一处改动（与 0.8.112 相比）。

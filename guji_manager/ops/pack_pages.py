@@ -194,14 +194,26 @@ def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None
         steps = sorted({x for v in fl.values() for x in v})
         out.append(f"失败页 {len(pg)} 页（{'、'.join(map(str, pg[:12]))}{'…' if len(pg) > 12 else ''}；涉及 {len(steps)} 步：{'、'.join(steps[:4])}{'…' if len(steps) > 4 else ''}）")
     zt = sorted(set(pc.get("zero_text") or []) - ok)
-    if zt:
+    if zt and not for_push:      # 12-23：0 字页不在存包时拦（#31236 整册跑 1 小时 46 分，存包被 1 页拦掉）：包照存、记「待核 0 字页」，不能标 main／换包，到登记空白或重切为止
         out.append(f"0 字页 {len(zt)} 页（{'、'.join(map(str, zt[:12]))}{'…' if len(zt) > 12 else ''}，不是登记的空白页）")
     return out
+
+
+def pending_zero(pc: dict | None) -> list[int]:
+    """待核 0 字页：存了包、但不能标 main／换包的 0 字页（放行了的不算）。"""
+    if not pc:
+        return []
+    allowed = set(pc.get("allowed") or []) if (pc.get("allow_why") or "").strip() else set()
+    return sorted(set(pc.get("zero_text") or []) - allowed)
 
 
 def note(pc: dict) -> str | None:
     """没算的提示、已知基线 0 字页提示（都不拦）。"""
     out = []
+    pz = pending_zero(pc)
+    if pz:
+        out.append(f"待核 0 字页 {len(pz)} 页（{'、'.join(map(str, pz[:12]))}{'…' if len(pz) > 12 else ''}，不是登记的空白页）：包照存，但不能标 main／换包；"
+                   "看原图：真空白登记 config/blank_pages.json，有字是切分漏页报 CV2 重切")
     if not pc.get("zero_computed"):
         out.append("没算 0 字页（包里没有定字层）；失败页已查")
     if pc.get("zero_known"):

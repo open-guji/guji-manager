@@ -34,3 +34,15 @@ def test_released_v01_404_means_no_chapters(monkeypatch):
     loop._V01_CACHE.clear()
     assert loop.released_v01("995ejelvk0", "027") is None
     loop._V01_CACHE.clear()
+
+
+def test_released_v01_matches_any_volume_width(monkeypatch):
+    """殿本／史記章文件名两位（'01'）、脉经一位、全唐文三位：旧写法只试三位，非全唐文的书一律没拦住（12-23）。"""
+    for names, asks in ((["01", "02"], ["01", "1", "001"]), (["1", "2"], ["1", "01", "001"]), (["001", "002"], ["1", "01", "001"])):
+        idx = json.dumps({"chapters": [{"file": names[0], "text_version": "1.5.35"}, {"file": names[1], "text_version": "0.0.9"}]}).encode()
+        monkeypatch.setattr("guji_manager.uid.booktext._fetch", lambda rel, *a, **k: idx)
+        loop._V01_CACHE.clear()
+        for a in asks:
+            assert "已出 v0.1" in loop.released_v01("96mid1ogzk", a), (names, a)
+        assert loop.released_v01("96mid1ogzk", "2") is None
+    loop._V01_CACHE.clear()

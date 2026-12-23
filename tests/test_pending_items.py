@@ -68,10 +68,10 @@ def test_add_on_withdrawn_reopens_only_when_asked(tmp_path):
 def test_cli_add_reopens_withdrawn_with_hint(tmp_path, capsys):
     from guji_manager.commands import run
     base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004", "--by", "s"]
-    run(["pending", "add", "vol04", "1:1:2", "--note", "a", "--recheck", *base])
+    run(["pending", "add", "vol04", "1:1:2", "--note", "a", "--recheck", "--recheck-intent", "ask_again", *base])
     run(["pending", "withdraw", "vol04", "1:1:2", "--why", "错", *base])
     capsys.readouterr()
-    run(["pending", "add", "vol04", "1:1:2", "--note", "b", "--recheck", *base])
+    run(["pending", "add", "vol04", "1:1:2", "--note", "b", "--recheck", "--recheck-intent", "ask_again", *base])
     out = capsys.readouterr().out
     assert "已重开" in out
     run(["pending", "ls", "vol04", *base])
@@ -316,3 +316,12 @@ def test_put_fixes_cands_top(tmp_path):
     assert fix_top({"list": [1, 2, 3, 4], "top": 2}) == ({"list": [1, 2, 3, 4], "top": 2}, False)
     assert fix_top({"list": [], "top": 0, "why": "none"})[1] is False
     assert fix_top(None) == (None, False)
+
+
+def test_cli_add_recheck_requires_intent(tmp_path):
+    import pytest
+
+    from guji_manager.commands import run
+    base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004", "--by", "s"]
+    with pytest.raises(SystemExit):
+        run(["pending", "add", "vol04", "1:1:2", "--note", "a", "--recheck", *base])

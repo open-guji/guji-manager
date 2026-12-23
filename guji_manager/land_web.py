@@ -1004,6 +1004,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     for v in votes:
         if v.get("_from_event") and v.get("_level") == "ai" and v.get("char") and v.get("_vol"):
             from .charnorm import load_norm_strict
+            v["_raw_char"] = v["char"]            # 归一前的字：下面与已有人裁比字用（人裁字＝AI 原字时，人裁不归一、照落，GM4 12-23）
             v["char"] = canon_release(v["char"], load_norm_strict(data, v["_vol"]), level="ai") or v["char"]     # 读表失败抛错中止，不落旧码位
     cur = current_items(db, ws, {v["item"] for v in votes if not v.get("_from_event")})
     for v in votes:                              # 旧票没带 u：用它投的条目的 u（条目已按账补过 u；票与条目一一对应）
@@ -1034,8 +1035,11 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             elif (why_r := reader_vs_owner(v, owner_prior.get((v["_vol"], int(v["u"]))))):
                 slow[why_r.split("（")[0] if "（" in why_r else why_r] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
-            elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"]:
+            elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"] and pr.get("shape") != v.get("_raw_char"):
                 slow["有更晚的别的人裁"] += 1
+            elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") == v.get("_raw_char") != v["char"]:
+                v["char"] = pr["shape"]            # 人裁字＝点名的字，只是书码位表想把它归一：人裁不归一，按人裁字落（殿本 07 𡌨、03 內、02 歷 被误当「与人裁不同」挡下，GM4 12-23）
+                fast.append(v)
             elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"] and not v.get("_override_human"):   # 人裁优先：AI 级就算比人裁晚也不盖，除非事件明确带 override_human（GM2 12-22）
                 slow["AI 字与已有人裁不同（人裁优先）"] += 1
             elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"]:

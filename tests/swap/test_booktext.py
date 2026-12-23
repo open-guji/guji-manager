@@ -1519,3 +1519,39 @@ def test_private_ids_in(tmp_path):
     (tmp_path / "001.cord.json").write_text('{"x":"ok"}', encoding="utf-8")
     assert bt.private_ids_in(tmp_path, "001") == [("001.annotation.json", 1), ("001.char.json", 1)]
     assert bt.private_ids_in(tmp_path, "002") == []
+
+
+def test_fill_pending_blanks_recheck_stays_blank():
+    """换包填字全检标过 recheck（原填字不对、待复审，脉经 3 月旁吕被填胎/脂）：首选字不写，留 □ 挂待审；land --text 与 swap 同路。"""
+    new_c = _char({1: "□□"})
+    pending = {"1:1:1": {"cell": "1:1:1", "lib_top": [{"c": "胎", "s": 0.95}], "recheck": True, "pending_reason": "recheck"},
+               "1:1:2": {"cell": "1:1:2", "lib_top": [{"c": "日", "s": 0.98}]}}
+    kept: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept)
+    assert out == [("1:1:2", None, "□", "日")]
+    assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
+    assert kept == [("1:1:1", "胎", "recheck")]
+
+
+def test_merge_chars_recheck_open_keeps_book_over_older_ruling():
+    """recheck 复审卡开着、逐格裁定比开卡早：保书文，不按旧裁定落（全唐文 004:190:2:5 已／巳）；没 recheck 的照裁定落。"""
+    def run(hold):
+        old = _char({1: "已甲"}); new = _char({1: "巳乙"})
+        rows = [{"old": "1:1:1", "new": "1:1:1", "kind": "同格"}, {"old": "1:1:2", "new": "1:1:2", "kind": "同格"}]
+        rep = bt.merge_chars(old, new, rows, {"1:1:1"}, {}, None, frozenset(), None, {"1:1:1": "巳"}, None, True, False,
+                             frozenset(), frozenset(), hold)
+        return new["pages"][0]["columns"][0]["cells"][0]["c"], rep
+    c, rep = run(frozenset())
+    assert c == "巳" and "ruling_land" in rep                   # 没 recheck：包字＝裁定字，照落
+    c, rep = run(frozenset({"1:1:1"}))
+    assert c == "已" and rep["recheck_keep"] == [("1:1:1", "已", "巳", "已")]
+
+
+def test_merge_chars_dup_matched_stays_blank_even_if_pending():
+    """包字与邻格同字（dup_matched）的格，书文 □：保 □，待审与否都一样；报告里的落字＝现字，不再列成要落的字（脉经3 47:8:6 □／翕）。"""
+    for pend in (set(), {"1:1:2"}):
+        old = _char({1: "甲□乙"}); new = _char({1: "甲甲乙"})
+        rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in (1, 2, 3)]
+        rep = bt.merge_chars(old, new, rows, pend, {}, None, frozenset(), None, None, None, True, False)
+        assert new["pages"][0]["columns"][0]["cells"][1]["c"] == "□"
+        assert rep["dup_matched"] == [("1:1:2", "□", "甲", "□")]

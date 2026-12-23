@@ -52,6 +52,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--by", default=None, help="谁改的（缺省 GUJI_ACTOR）")
     p.add_argument("--note", default=None, help="add：卡片头说明")
     p.add_argument("--recheck", action="store_true", help="add：标复审格")
+    p.add_argument("--recheck-intent", choices=["verify_landed", "ask_again"], default=None, help="add --recheck 必填：开卡意图（verify_landed＝只核对落没落；ask_again＝请人再看，对账不自动关）")
     p.add_argument("--expect-u", action="append", default=[], metavar="格号=u",
                    help="add：这格现行身份账里的 u 必须等于它，不等就拒（可重复）。重开已撤裁定的卡用，防 u 跨册撞号开错卡（GM4 12-23）")
     p.add_argument("--from-void", action="store_true",
@@ -459,7 +460,9 @@ def cmd_pending(a) -> int:
                 fields[k.strip()] = json.loads(v) if v.strip() else None
             done = [store.set_fields(r, fields, by=by, why=a.why) for r in a.refs]
         elif act == "add":
-            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck"} if a.recheck else {})}
+            if a.recheck and getattr(a, "recheck_intent", None) not in ("verify_landed", "ask_again"):
+                sys.exit("✗ --recheck 要写 --recheck-intent verify_landed（只为核对裁定落没落）或 ask_again（请人再看，对账不自动关）")
+            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck", "recheck_intent": a.recheck_intent} if a.recheck else {})}
             if a.reason:                          # GUJI-788：手挂的待审单必须带原因，不留 unknown（GM2 12-11）
                 from .review.pending_reason import PendingReason
                 try:

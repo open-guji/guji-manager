@@ -1670,6 +1670,10 @@ class Job:
         self.db(S.add_result, self.id, self.aid, "pack", label, location=name and f"r2:{name}",
                      data={"change": change, "info": m.group(2) if m else None})
         self.ev(f"已存包 {label}" + (f"（{m.group(2)}）" if m else ""))
+        mz = re.search(r"待核 0 字页 (\d+) 页（([^）]*)）", out)
+        if mz:                                            # 包存了但有待核 0 字页：不标 main／换包，单子里记一笔
+            self.ev(f"⚠ 待核 0 字页 {mz.group(1)} 页（{mz.group(2)}）：包已存，不能标 main／换包，先看原图登记空白或重切")
+            self.db(S.add_result, self.id, self.aid, "pending_zero", label, data={"pages": mz.group(2)})
         self.pushed = True
         self.pack_label = label
 

@@ -136,6 +136,32 @@ def book_text_reader(book_text_root: str | Path):
     return text_of
 
 
+def make_recheck_text_rule(text_of, same=None):
+    """复审卡的「票字＝书文」放行（GM4 12-23：殿本 9 张复审卡，票和书文都是同一个字，对账却一直不关）。
+    条件：卡是复审卡、命中裁定都不晚于复审开出；最新裁定是 confirm 带字；书文该格是普通实字且与它同字（``same(a, b)`` 按本书码位表算同字，缺省字面比）；
+    且没有别的字的裁定比它更晚（旧的相反裁定不挡：新票就是为了解旧分歧）。返回 ``(ok(it, ev, hits), why(it, ev, hits))``。"""
+    eq = same or (lambda a, b: a == b)
+
+    def _check(it, ev, hits):
+        intent = (it.get("doc") or {}).get("recheck_intent")
+        if intent != "verify_landed":      # 没写意图的存量卡一律当 ask_again：有人带着疑问挂的，不替人关（GM4／总管 12-23）
+            return False, f"复审卡开卡意图是 {intent or '没写（存量卡）'}，不是 verify_landed，不按「票字＝书文」关；开卡后有新票才关"
+        if ev.get("v") != "confirm" or not ev.get("shape"):
+            return False, "最新裁定不是带字的 confirm"
+        cell = text_of(it)
+        if not is_plain_char(cell):
+            return False, "书文该格读不到实字"
+        ch = cell.get("c")
+        if not eq(ch, ev["shape"]):
+            return False, f"最新裁定字「{ev['shape']}」≠书文现字「{ch}」，卡保持开着"
+        later_other = [e for e in hits if e is not ev and e.get("shape") and not eq(e["shape"], ev["shape"]) and _ev_rank(e) > _ev_rank(ev)]
+        if later_other:
+            return False, "有更晚的相反裁定"
+        return True, ""
+
+    return (lambda it, ev, hits: _check(it, ev, hits)[0]), (lambda it, ev, hits: _check(it, ev, hits)[1])
+
+
 def jiazhu_ai_gate_block(it: dict, ev: dict) -> str | None:
     """夹注半格的 AI 级事件要过放行闸才算结案（GM2 12-22，用户 GUJI-817「与正文同一标准」）：
     AI 字等于机器首选或整理本字（release_tier=B）才放；不在 B 档、或字属混用字组（己已巳、日曰、千干…，纯文意判）一律留人审。
@@ -174,7 +200,8 @@ def skip_items() -> frozenset:
 
 
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
-         aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None) -> list[dict]:
+         aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None,
+         recheck_text_ok=None, recheck_text_why=None) -> list[dict]:
     """要标 resolved 的条目。
 
     items：条目当前版本（`ItemStore.items.values()`，要有 id、u、cell、state、doc；`vol` 取 `item["vol"]`，缺则看调用方塞的 `_vol`）；
@@ -195,11 +222,20 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             continue
         vol = it.get("_vol") or it.get("vol") or ""
         hits = [e for e in by_u.get(int(it["u"]), []) if key_is_cell(e.get("key"), vol, it["cell"], aliases)]
+
+        def why_open(msg, _it=it):
+            if stats is not None:
+                stats.setdefault("why_open", {})[_it["id"]] = msg
+        if not hits:
+            n_u = len(by_u.get(int(it["u"]), []))
+            why_open(f"该 u 的落定裁定 {n_u} 条，格键都对不上 {vol}:{it['cell']}" if n_u else "该 u 在决定表里没有已确认的落定裁定")
         if hits:
             ok = [e for e in hits if not jiazhu_ai_gate_block(it, e)]
             if len(ok) < len(hits) and stats is not None:
                 stats["jiazhu_gate_kept"] = stats.get("jiazhu_gate_kept", 0) + (0 if ok else 1)
             hits = ok
+            if not hits:
+                why_open("命中的裁定都被夹注 AI 闸挡下")
         if not hits:
             continue
         ev = max(hits, key=_ev_rank)
@@ -207,6 +243,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
         if it.get("id") in skip_items():
             if stats is not None:
                 stats["skip_list_kept"] = stats.get("skip_list_kept", 0) + 1
+            why_open("点名保护名单")
             continue
         if not rc and text_of is None and ev.get("v") in KEEP_PREFIX and os.environ.get("GUJI_SETTLE_NOCHAR_CLOSE") != "1":
             # 切坏／认不出／残坏票不是「定了的字」（12-23 对账误关 75 张）：没有书文读口就看不出书文改没改，缺省不关（GUJI_SETTLE_NOCHAR_CLOSE=1 退回旧行为）
@@ -246,6 +283,14 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                     stats["no_ballot_kept"] = stats.get("no_ballot_kept", 0) + 1
                 continue
             if str(ev.get("voted_ts") or ev.get("ts") or "") <= since:       # 裁定没有晚于复审开出：这条复审还要人看（旧票补落按原始点票时间）
+                if recheck_text_ok is not None and recheck_text_ok(it, ev, hits):
+                    out.append({"item": it, "event": ev, "recheck": True,
+                                "why": f"对账：复审卡，最新裁定（{ev['id']}，{ev.get('ts') or '?'}）的字与书文现字相同，且没有更晚的相反裁定"})
+                    continue
+                why_open(f"复审卡：最新裁定 {ev.get('ts')}（{ev.get('lv')}，{ev.get('shape') or ev.get('v')}）不晚于复审开出 {since}；"
+                         + (recheck_text_why(it, ev, hits) if recheck_text_why else "「票字＝书文」放行规则没开（GUJI_SETTLE_RECHECK_TEXT=1 且配 GUJI_BOOK_TEXT_ROOT）"))
+                if stats is not None:
+                    stats["recheck_kept"] = stats.get("recheck_kept", 0) + 1
                 continue
         out.append({"item": it, "event": ev, "recheck": rc,
                     "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}）"})
@@ -384,6 +429,14 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
     owner_legacy = _oi.legacy_used()
     # 切坏／认不出／残坏票不结案（GM2 12-22）：Web 待审列表按 note 前缀过滤上线前不开（GUJI_SETTLE_KEEP=1 才开；GUJI_BOOK_TEXT_ROOT＝book-text 检出根）
     text_of = book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
+    rt_ok = rt_why = None
+    if os.environ.get("GUJI_BOOK_TEXT_ROOT") and os.environ.get("GUJI_SETTLE_RECHECK_TEXT", "0") == "1":
+        from ..charnorm import codepoints_of, load_norm
+        try:
+            _same = load_norm(None, codepoints_of(data, "")).same
+        except Exception:  # noqa: BLE001 —— 码位表读不到：字面比（更严）
+            _same = None
+        rt_ok, rt_why = make_recheck_text_rule(book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]), _same)
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
     if owner_legacy:
@@ -396,10 +449,16 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  and (only_cells is None or str(r.get("cell")) in only_cells)]
         res["open"] += len(opens)
         st: dict = {}
-        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of)
+        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why)
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
+        res["recheck_kept"] += st.get("recheck_kept", 0)
+        done_ids = {t["item"]["id"] for t in todo}
+        for r_ in opens:
+            if r_["id"] not in done_ids:
+                res.setdefault("not_closed", []).append({"vol": chapter, "cell": r_.get("cell"), "u": r_.get("u"), "item": r_["id"],
+                                                         "why": (st.get("why_open") or {}).get(r_["id"]) or "有命中裁定但被保持规则挡下（见各 kept 计数）"})
         for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
             res[k] += st.get(k, 0)
         for k in ("kept_nochar_no_text", "conflict_kept", "skip_list_kept"):

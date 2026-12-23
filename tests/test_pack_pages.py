@@ -158,3 +158,30 @@ def test_partial_run_only_blocks_pages_this_job_ran(tmp_path):
     assert pc["zero_text"] == [4] and PG.blocks(pc)
     pc = PG.check(tmp_path / "x", "bk")                          # 整册单：照旧全拦
     assert pc["zero_text"] == [2, 4]
+
+
+def test_zero_text_does_not_block_push_but_blocks_main(tmp_path):
+    """#31236：整册跑 1 小时 46 分，存包被 1 页 0 字拦掉。改：存包不拦，记待核，标 main／换包仍拦。"""
+    _book(tmp_path, pages=(2,), failed=(4,))
+    pc = PG.check(tmp_path, "bk")
+    push = PG.blocks(pc, for_push=True)
+    assert len(push) == 1 and "失败页" in push[0]                    # 失败页照拦
+    assert PG.pending_zero(pc) == [2] and "待核 0 字页" in PG.note(pc)
+    assert any("0 字页" in b for b in PG.blocks(pc))                 # promote 口径：仍拦
+    pc2 = dict(pc, allowed=[2], allow_why="SGW：卷末短页被判 label，原图有字")
+    assert PG.pending_zero(pc2) == []
+
+
+def test_cli_page_check_zero_page_with_allow_and_incomplete(tmp_path, monkeypatch):
+    """EXE1 手工存包的命令：--allow-pages 129 --allow-why … 过得了存包检查；--incomplete 让 promote 一律拒。"""
+    from types import SimpleNamespace
+
+    from guji_manager import cli_products as CP
+    _book(tmp_path, pages=(2,))
+    monkeypatch.setattr("guji_manager.round_check.nonbody_pages", lambda b: ({}, None), raising=False)
+    args = SimpleNamespace(book="bk", steps=None, pages="all", allow_pages="2", allow_why="原图有字，卷末短页被判 label，等重切")
+    pc = CP._page_check(args, tmp_path)
+    assert pc["allowed"] == [2] and "卷末短页" in pc["allow_why"]
+    args = SimpleNamespace(book="bk", steps=None, pages="all", allow_pages=None, allow_why=None)
+    pc = CP._page_check(args, tmp_path)                              # 不带放行：现在也能存（待核）
+    assert PG.pending_zero(pc) == [2]

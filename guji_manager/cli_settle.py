@@ -63,6 +63,14 @@ def _one(ws_dir: Path, a, conn) -> dict:
     res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY,
                            only_cells=_cells_arg(a.cells), only_vols=_vols_arg(a.vol), only_batch=a.batch)
     res["ws"] = ws
+    given = _cells_arg(a.cells)
+    if given is not None:        # 命不中不能静悄悄：给了几格、命中几格、没命中的为什么（GM4 12-23 殿本 9 张复审卡）
+        closed = {str(r["cell"]) for r in res["rows"]}
+        kept = {str(r["cell"]): r for r in res.get("not_closed", [])}
+        res["cells_report"] = {"given": len(given), "closed": len(closed & given),
+                               "open_not_closed": len(set(kept) & given),
+                               "no_open_card": sorted(given - closed - set(kept)),
+                               "why": {c: kept[c]["why"] for c in sorted(set(kept) & given)}}
     if res.get("skipped_dirs"):
         print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)
     if a.apply and a.sync and db_only(ws_dir, "sync", [PEND]):
@@ -98,6 +106,11 @@ def cmd_pending_settle(a) -> int:
                   f"复审格有裁定、但裁定不晚于复审开出，保持开着 {r['recheck_kept']}"
                   + (f"；不关卡：非字票 {r.get('kept_nochar_no_text', 0)}、新旧人裁不一致 {r.get('conflict_kept', 0)}、点名保护 {r.get('skip_list_kept', 0)}" if (r.get('kept_nochar_no_text') or r.get('conflict_kept') or r.get('skip_list_kept')) else "")
                   + (f"；{r['owner_ids_legacy']}" if r.get("owner_ids_legacy") else ""))
+    for r in out:
+        cr = r.get("cells_report")
+        if cr and not a.json:
+            print(f"  给了 {cr['given']} 格：关 {cr['closed']}、开着没关 {cr['open_not_closed']}、没有开着的卡 {len(cr['no_open_card'])}"
+                  + ("".join(f"\n    {c}：{w}" for c, w in cr["why"].items())) + (f"\n    没有开着的卡：{'、'.join(cr['no_open_card'])}" if cr["no_open_card"] else ""))
     if a.json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
     if a.rows:

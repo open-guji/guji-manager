@@ -607,6 +607,16 @@ class _EventTs:
         return self._ts.get(event_id)
 
 
+def _cluster_evidence(e: Event) -> dict:
+    """整簇点选事件（payload.source=cluster_judge，或 payload.evidence.selection=整簇点选）入库时自带来源标记：
+    selection／cluster／not_gold（用户点一簇、没逐格看图，不当逐格金标或训练标签；CV3 12-23，汉书、康熙 04 两批原先靠事后补）。"""
+    p = e.payload or {}
+    ev = p.get("evidence") if isinstance(p.get("evidence"), dict) else {}
+    if p.get("source") != "cluster_judge" and ev.get("selection") != "整簇点选":
+        return {}
+    return {"selection": "整簇点选", "cluster": p.get("doc_id") or ev.get("gid") or "", "not_gold": True}
+
+
 def _lib_newer(db, db_id: str, e: Event, ts_of) -> bool:
     """库里这一格已有**人裁**刻例、且出自比 `e` 更晚的人裁事件 → True（`e` 是旧票，不再覆盖）。
 
@@ -932,7 +942,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             provenance=prov, shape=shape,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
-                      "shape": shape, "level": lv},
+                      "shape": shape, "level": lv, **_cluster_evidence(e)},
             page=str(e.target.page or ""), col=int(e.target.col or 0),
             idx=int(e.target.slot or 0))
         if ok:
@@ -1061,6 +1071,13 @@ def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
             m, ts = _ledger_page(bk, page, memo)
             if row["bound"] in m and str(e.ts or "") >= ts:
                 return row["bound"]
+    if got is None and isinstance(row, dict) and row.get("status") == "unanchored" and not row.get("bound"):
+        # 点选没带框（review_pages 补收等），绑定无从比框、判「未锚定」；但事件有 u，且 u 在现行账里正是事件键那一格：
+        # u 是身份，键、u、账三者一致就采信（康熙 03:68:4:16a「歲」，GM2 12-23）。u 对不上或没有 u 的仍不采信。
+        a = e.target.anchor
+        if isinstance(a, dict) and a.get("u") and row.get("key") \
+                and _ledger_cell_of_u(bk, page, a.get("u"), memo) == row.get("key"):
+            return row.get("key")
     return got
 
 
