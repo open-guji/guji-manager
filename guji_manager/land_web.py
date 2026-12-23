@@ -727,9 +727,10 @@ def center_human_cells(data: Path, vol: str) -> set[str]:
     return out
 
 
-def human_u_follow(data: Path, vol: str, char_doc: dict, same=None) -> dict:
+def human_u_follow(data: Path, vol: str, char_doc: dict, same=None, exclude_ids=frozenset()) -> dict:
     """中心库定字人裁按 u 跟到 book-text 现格（u 不随切分变；``load_human`` 按格号读，改过切分的旧格读不到）。
     每个 u 取最新一条人裁（level=human 的 confirm，或三位册段文件里被会员确认的网站票，值是单字）。
+    ``exclude_ids``：不算数的行 id（u_void 作废的事件；增量 decision pull 取不到中心库已硬删的行，本机旧行会留着，要 --full 才剔）。
     返回 {follow: {现格: 人裁字}（现文本字与人裁一致）, diff: [(现格, 人裁字, 现文本字)], lost: [(u, 裁时格号, 字)]（u 已不在现文本）,
     no_u: [(裁时格号, 字)]（人裁没带 u，只能按格号读）}。"""
     eq = same or (lambda p, q: p == q)
@@ -745,7 +746,7 @@ def human_u_follow(data: Path, vol: str, char_doc: dict, same=None) -> dict:
             r = json.loads(line)
             v = r.get("value")
             ok = (r.get("confirmed") and r.get("level") == "reader") if ballots else r.get("level") == "human"
-            if r.get("kind") != "confirm" or not ok or not isinstance(v, str) or len(v) != 1:
+            if r.get("kind") != "confirm" or not ok or not isinstance(v, str) or len(v) != 1 or r.get("id") in exclude_ids:
                 continue
             ck = f"{vol}:{str(r.get('cell_key') or '').split(':', 1)[-1]}"
             rd = (r.get("extra") or {}).get("reading")
