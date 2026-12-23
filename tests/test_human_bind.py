@@ -48,7 +48,7 @@ def test_gate_dropped_counts_human_without_source_rev(tmp_path):
     ]
     (ev / "b.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     g = HB.gate_dropped(ev, "03")
-    assert g == {"human": 2, "all": 3, "no_rev": 2, "with_u": 2}
+    assert g == {"human": 2, "all": 3, "derived": 0, "web": 0, "no_rev": 2, "with_u": 2}
     assert "需核对" in HB.gate_message(g)
     (tmp_path / "books" / "03.yaml").write_text("id: '03'\n", encoding="utf-8")     # 没写 source_rev：闸不设判据
     assert HB.gate_dropped(ev, "03") is None
@@ -81,3 +81,32 @@ def test_revgate_dropped_by_cv_capability(tmp_path):
     finally:
         HB.gate_dropped = orig
     assert called == ["03", "03"]
+
+
+def test_gate_dropped_skips_derived_rows(tmp_path):
+    """12-23 殿本：被闸丢 5,095 条里 4,743 条有同字衍生行（id 带 ~u）或同 u 同字人裁已过闸，不能报成丢；康熙式无衍生行的才是真悬空。"""
+    (tmp_path / "books").mkdir()
+    (tmp_path / "books" / "03.yaml").write_text("id: '03'\nsource_rev: 5\n", encoding="utf-8")
+    ev = tmp_path / "feedback" / "events"
+    ev.mkdir(parents=True)
+
+    def r(i, key, shape, u=None, rev=None, level="human"):
+        an = {k: v for k, v in (("u", u), ("source_rev", rev)) if v is not None}
+        return {"id": i, "kind": "confirm", "payload": {"level": level, "shape": shape},
+                "target": {"book": "03", "key": key, "page": 5, "anchor": an}}
+    rows = [
+        r("evt_a", "03:5:1:1", "日", rev=3),                       # 丢；有 ~u 衍生行同字过闸 → 兜底
+        r("evt_a~u", "03:5:1:1", "日", u=7, rev=5),
+        r("evt_b", "03:5:1:2", "月", u=9, rev=3),                  # 丢；同 u 同字另一条过闸 → 兜底
+        r("evt_c", "03:5:1:2", "月", u=9, rev=5),
+        r("evt_H-web-d", "03:5:1:3", "星", u=11),                  # 丢；无任何兜底 → 真悬空（网站票）
+        r("evt_e", "03:5:1:4", "雲", u=12, rev=3),                 # 丢；同 u 但字不同的过闸行不算兜底 → 真悬空
+        r("evt_f", "03:5:1:4", "雨", u=12, rev=5),
+    ]
+    (ev / "b.jsonl").write_text("\n".join(json.dumps(x) for x in rows) + "\n", encoding="utf-8")
+    g = HB.gate_dropped(ev, "03")
+    assert g["human"] == 2 and g["derived"] == 2 and g["web"] == 1 and g["all"] == 4
+    assert "真悬空" in HB.gate_message(g) and "有同字衍生行兜底" in HB.gate_message(g)
+    # 全有兜底 → 不报
+    (ev / "b.jsonl").write_text("\n".join(json.dumps(x) for x in rows[:4]) + "\n", encoding="utf-8")
+    assert HB.gate_dropped(ev, "03") is None

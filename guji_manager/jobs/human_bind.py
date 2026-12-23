@@ -25,29 +25,71 @@ def _human_events(events_dir: Path, book: str) -> int:
     return n
 
 
+def _derived_index(admitted: list[dict]) -> tuple[dict, set, set]:
+    """已过闸的事件建「同字衍生行」索引：事件 id 去掉 `~…` 后缀的根 → 字集合；(u, 字)；(键, 字)。"""
+    by_root: dict[str, set] = {}
+    by_u: set = set()
+    by_key: set = set()
+    for r in admitted:
+        shape = (r.get("payload") or {}).get("shape")
+        if shape is None:
+            continue
+        tg = r.get("target") or {}
+        by_root.setdefault(str(r.get("id") or "").split("~")[0], set()).add(shape)
+        u = (tg.get("anchor") or {}).get("u")
+        if u is not None:
+            by_u.add((u, shape))
+        if tg.get("key"):
+            by_key.add((str(tg["key"]).split("~")[0], shape))
+    return by_root, by_u, by_key
+
+
+def has_derived(r: dict, idx: tuple[dict, set, set]) -> bool:
+    """这条被闸丢的事件有没有「同字衍生行」兜底：同事件根下同字的行已过闸（迁移／补锚衍生行，id 带 `~`）、
+    或同 u 同字、或同格键同字的人裁已过闸。有＝人裁已经生效，不算悬空（12-23 殿本 5,095 条丢票里 4,743 条属此，不能报成丢）。"""
+    shape = (r.get("payload") or {}).get("shape")
+    if shape is None:
+        return False
+    by_root, by_u, by_key = idx
+    tg = r.get("target") or {}
+    u = (tg.get("anchor") or {}).get("u")
+    return (shape in by_root.get(str(r.get("id") or "").split("~")[0], ())
+            or (u is not None and (u, shape) in by_u)
+            or (bool(tg.get("key")) and (str(tg["key"]).split("~")[0], shape) in by_key))
+
+
 def gate_dropped(events_dir: Path, book: str) -> dict | None:
-    """页表修订闸（RevGate）丢掉的本册人裁：→ {"human": level=human 条数, "all": 全部被丢条数, "no_rev": 其中锚里没 source_rev 的人裁条数, "with_u": 其中带 u 的}；
-    册 yaml 没写 source_rev（闸不设判据）或没丢人裁 → None。12-22 康熙 03 #30778：185 条网站票锚没 source_rev 被闸丢，单子仍 succeeded。"""
+    """页表修订闸（RevGate）丢掉、又没有同字衍生行／同 u 同字人裁过闸兜底的本册人裁（「真悬空」，12-23 GM2）。
+    → {"human": 真悬空的 level=human 条数, "all": 被丢总条数, "derived": 其中有衍生行兜底的, "web": 真悬空里网站票条数（事件号含 H-web）,
+    "no_rev": 真悬空里锚没 source_rev 的人裁条数, "with_u": 其中带 u 的}；册 yaml 没写 source_rev 或没有真悬空的人裁 → None。
+    12-22 康熙 03 #30778：185 条网站票锚没 source_rev 被闸丢，单子仍 succeeded；殿本则 4,743／5,095 有衍生行，不是真丢。"""
     from .._cv import RevGate, iter_event_records, sibling_books_dir
     g = RevGate(sibling_books_dir(Path(events_dir)))
     if g.rev(book) is None:
         return None
-    n_h = n_all = n_norev = n_u = 0
+    admitted: list[dict] = []
+    dropped: list[dict] = []
     for _f, r in iter_event_records(events_dir, gate=False):
         tg = r.get("target") or {}
-        if str(tg.get("book", book)) != str(book) or g.admits_dict(r):
+        if str(tg.get("book", book)) != str(book):
             continue
-        n_all += 1
-        pl = r.get("payload") or {}
-        if pl.get("level") != "human":
+        (admitted if g.admits_dict(r) else dropped).append(r)
+    idx = _derived_index(admitted)
+    n_h = n_derived = n_web = n_norev = n_u = 0
+    for r in dropped:
+        if (r.get("payload") or {}).get("level") != "human":
+            continue
+        if has_derived(r, idx):
+            n_derived += 1
             continue
         n_h += 1
-        an = tg.get("anchor") or {}
+        n_web += "H-web" in str(r.get("id") or "")
+        an = (r.get("target") or {}).get("anchor") or {}
         if an.get("source_rev") is None:
             n_norev += 1
             if an.get("u") is not None:
                 n_u += 1
-    return {"human": n_h, "all": n_all, "no_rev": n_norev, "with_u": n_u} if n_h else None
+    return {"human": n_h, "all": len(dropped), "derived": n_derived, "web": n_web, "no_rev": n_norev, "with_u": n_u} if n_h else None
 
 
 REVGATE_PROBE = ("import importlib.util as u,json,pathlib\n"
@@ -92,7 +134,9 @@ def revgate_dropped(mode: str | None, step_dir: Path, events_dir: Path, book: st
 def gate_message(g: dict) -> str:
     detail = (f"（锚里没 source_rev {g['no_rev']} 条、其中带 u {g['with_u']} 条）" if g.get("no_rev") is not None
               else f"（清单 {g['ids_file']}，只留内部）" if g.get("ids_file") else "")
-    return (f"需核对：页表修订闸丢掉本册 {g['human']} 条人裁{detail}，"
+    extra = f"（另有 {g['derived']} 条被丢但有同字衍生行兜底，不算）" if g.get("derived") else ""
+    web = f"，其中网站票 {g['web']} 条" if g.get("web") else ""
+    return (f"需核对：页表修订闸丢掉本册 {g['human']} 条人裁（真悬空：无同字衍生行、无同 u 过闸人裁）{web}{detail}{extra}，"
             "这些人裁没进本次结果，单子成功不代表人裁生效。核清前别标 main、别换包；"
             "多半是网站票只带 u 没带 source_rev，要等 cv 带「补锚」（950eeaf8 起）的版本，或补 source_rev 后重跑")
 
