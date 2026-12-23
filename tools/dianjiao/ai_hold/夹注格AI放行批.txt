@@ -1,4 +1,2 @@
-# 夹注格 AI 暂停期间照常落的点名批次（GM3 12-23；一行一个批名，精确匹配）。康熙 KX 逐格看图＋CV4 独立抽看一致的名单批；整册不放开。
-# 加批名前须：KX 逐格表＋CV4 抽看签认＋过 release_gate（diff_hold 拦下的不绕）；写入走 level=ai，不记人裁。
-kx-cong-1223
-kx-cong85-1223
+# 夹注格 AI 暂停期间可走的点名批次（GM3 12-23；一行一个批名，精确匹配）。名单先清空：每批须 CV4 签认（见 ai-team 通用/夹注点名批次放开口径-1223.md）后再加。
+# 点名只决定「哪批可以走」，每格仍过代码检查：basis=carved_form 过 carved_form_problem＋上下文；其余过 jiazhu_ai_allowed。

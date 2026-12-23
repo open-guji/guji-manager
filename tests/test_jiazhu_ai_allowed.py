@@ -33,7 +33,20 @@ def test_no_second_evidence():
     assert not A("甲", {"ctx": CTX, "ref": "乙", "machine": "丙"}, variants=frozenset())[0]
 
 
-def test_jiazhu_batch_open_listed():
-    from guji_manager.ai_hold import jiazhu_batch_open
-    assert jiazhu_batch_open("kx-cong-1223") and jiazhu_batch_open("kx-cong85-1223~2")
-    assert not jiazhu_batch_open("R-other") and not jiazhu_batch_open(None)
+def test_jiazhu_batch_open_listed(monkeypatch, tmp_path):
+    from guji_manager import ai_hold
+    f = tmp_path / "批.txt"
+    f.write_text("# x\nkx-a-1223\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_JB", f)
+    assert ai_hold.jiazhu_batch_open("kx-a-1223") and ai_hold.jiazhu_batch_open("kx-a-1223~2")
+    assert not ai_hold.jiazhu_batch_open("R-other") and not ai_hold.jiazhu_batch_open(None)
+
+
+def test_batch_cell_ok_blocks_empty_ctx_and_mismatch():
+    from guji_manager.ai_hold import jiazhu_batch_cell_ok as f
+    ok = {"basis": "carved_form", "lib1": "爲", "vision": "爲", "ctx": {"L": "子曰其", "R": "之謂也"}}
+    assert f("爲", ok)[0] is True
+    assert f("爲", {**ok, "ctx": {"L": "", "R": ""}})[0] is False          # 上下文为空
+    assert f("爲", {**ok, "vision": "為"})[0] is False                      # 三字不同
+    assert f("爲", {**ok, "lib1": "為"})[0] is False
+    assert f("日", {"ctx": {"L": "", "R": ""}, "ref": "日"})[0] is False     # 非刻形：无上下文

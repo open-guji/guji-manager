@@ -294,8 +294,10 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if blocked_human(ws, str(r["book"]), int(r["u"])):          # 按格挡住的人裁（不落人裁格.tsv）：只拦落字，记录不改
             continue
         from .ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_ai_allowed, jiazhu_batch_open
-        if r.get("level") == "ai" and is_jiazhu_key(r.get("k")) and jiazhu_ai_paused() and not jiazhu_batch_open(r.get("batch")):   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22：空上下文下三票照样放行）；人裁不受影响；开关与 pending-settle 共用
-            ok_, why_ = jiazhu_ai_allowed(str(r["shape"]), r.get("pj"))    # 12-23：有上下文＋第二证据＋非异体的半格可解除暂停（用户 12-10「C 全放开」，总管令）
+        if r.get("level") == "ai" and is_jiazhu_key(r.get("k")) and jiazhu_ai_paused():   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22）；点名批次只决定「哪批可以走」，每格仍过代码检查（GM2 12-23 审）
+            from .ai_hold import jiazhu_batch_cell_ok
+            ok_, why_ = (jiazhu_batch_cell_ok(str(r["shape"]), r.get("pj")) if jiazhu_batch_open(r.get("batch"))
+                         else jiazhu_ai_allowed(str(r["shape"]), r.get("pj")))
             if not ok_:
                 continue
         if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落
