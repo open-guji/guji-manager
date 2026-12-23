@@ -2137,7 +2137,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         R.skip("sync")
     else:
         t = time.time()
-        if _run([*GUJI, "db", "sync", "-w", ws], env, tries=4):
+        rc_sync = _run([*GUJI, "db", "sync", "-w", ws], env, tries=4)
+        if rc_sync == 75:   # 写库锁被别人持着（0.8.111 起 db sync 硬拦）：不算失败、不重试整册，票留游标下轮再推
+            return {"status": "locked", "why": _why("写库锁被别人持着，这册没推库；票留游标，下轮再推"), "rev": rev}
+        if rc_sync:
             return {"status": "blocked", "why": _why("guji db sync 四次都失败，原命令再跑会从推库接着做"), "rev": rev}
         R.mark("sync", None, t)
 
@@ -2853,9 +2856,13 @@ def run_parallel(a, ws: Path, books: list[str], run_log: Path) -> dict:
     todo = [b for b in books if res[b]["status"] == "to-sync"]
     if todo:
         t = time.time()
-        if _run([*GUJI, "db", "sync", "-w", ws], env, tries=4):
+        rc_sync = _run([*GUJI, "db", "sync", "-w", ws], env, tries=4)
+        if rc_sync:
             for b in todo:
-                res[b] = {**res[b], "status": "blocked", "why": _why("guji db sync 四次都失败，原命令再跑会从推库接着做")}
+                if rc_sync == 75:   # 写库锁被别人持着：不算失败，票留游标下轮再推
+                    res[b] = {**res[b], "status": "locked", "why": _why("写库锁被别人持着，这册没推库；票留游标，下轮再推")}
+                else:
+                    res[b] = {**res[b], "status": "blocked", "why": _why("guji db sync 四次都失败，原命令再跑会从推库接着做")}
             return res
         for b in todo:
             st = _state_of(ws, a.text_id, b)
