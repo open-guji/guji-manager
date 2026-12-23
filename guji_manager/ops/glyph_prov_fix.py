@@ -25,7 +25,7 @@ TAG = "GM2-1223"
 def _rows(tsv: Path) -> list[dict]:
     """class=ai_only：human→auto 并补 level；class=auto_nolevel：已是 auto（别线先改的），只补 evidence.level=ai。"""
     with tsv.open(encoding="utf-8") as f:
-        return [r for r in csv.DictReader(f, delimiter="\t") if r.get("class") in ("ai_only", "auto_nolevel", "restore_human", "set_level_human", "set_level_ai")]
+        return [r for r in csv.DictReader(f, delimiter="\t") if r.get("class") in ("ai_only", "auto_nolevel", "restore_human", "set_level_human", "set_level_ai", "tag_cluster")]
 
 
 def plan(conn: sqlite3.Connection, items: list[dict]) -> tuple[list[dict], dict]:
@@ -44,6 +44,15 @@ def plan(conn: sqlite3.Connection, items: list[dict]) -> tuple[list[dict], dict]
                 ok.append({"instance_id": r[0], "char": r[1], "provenance": r[2], "evidence": r[3], "admitted_at": r[4],
                            "level_only": "human" if it["class"] == "set_level_human" else "ai",
                            "level_event": it.get("event") or ""})
+                continue
+        elif it["class"] == "tag_cluster":
+            # 整簇点选入库的行（用户点一簇、没逐格看图）：evidence 记「整簇点选」和簇号，不能当训练标签或逐格金标（CV3 12-23）
+            ev = json.loads(r[3]) if r[3] else {}
+            if r[1] != it["admission_char"] or not it.get("event") or ev.get("selection"):
+                why = "tag_not_applicable"
+            else:
+                ok.append({"instance_id": r[0], "char": r[1], "provenance": r[2], "evidence": r[3], "admitted_at": r[4],
+                           "tag_cluster": it["event"]})
                 continue
         elif it["class"] == "restore_human":
             # 用户本人对同 u 同字有 confirm、别的口把来路改成了 auto：改回 human，evidence 指向用户那条事件
@@ -78,6 +87,14 @@ def apply(conn: sqlite3.Connection, ok: list[dict], to: str) -> int:
             ev = json.loads(r["evidence"]) if r["evidence"] else {}
         except ValueError:
             ev = {"raw_evidence": r["evidence"]}
+        if r.get("tag_cluster"):
+            ev["selection"] = "整簇点选"
+            ev["cluster"] = r["tag_cluster"]
+            ev["not_gold"] = True                       # 不当逐格金标／训练标签
+            cur = conn.execute("UPDATE admissions SET evidence=? WHERE instance_id=? AND provenance=?",
+                               (json.dumps(ev, ensure_ascii=False), r["instance_id"], r["provenance"]))
+            n += cur.rowcount
+            continue
         if r.get("level_only"):
             ev.update(level=r["level_only"], level_fix="GM2-1223-cv3")
             if r.get("level_event"):

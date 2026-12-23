@@ -122,3 +122,31 @@ def test_full_flow_strict_stop_then_fix_then_main_ok(tmp_path):
     assert PG.read_strict_stop(tmp_path, "12") is None
     assert C._incomplete_reason(args, tmp_path) is None
     assert PG.blocks(PG.check(tmp_path, "12", {}, None, ws="")) == []
+
+
+def test_shift_revs_spec_and_runner_arg():
+    from guji_manager.jobs import spec as SP
+    j = _job()
+    j.spec = {"book": "12", "pages": "all", "shift_revs": {"12": "5:6"}}
+    seen = []
+    j.guji = lambda *a, **k: seen.append(a) or ""
+    j._uid_advance_local()
+    assert "--shift-revs" in seen[0] and seen[0][seen[0].index("--shift-revs") + 1] == "5:6"
+    j.spec = {"book": "13", "pages": "all", "shift_revs": {"12": "5:6"}}     # 别的册不带
+    seen.clear(); j._uid_advance_local()
+    assert "--shift-revs" not in seen[0]
+    assert "shift_revs" in SP._KEYS
+
+
+def test_shift_revs_normalize():
+    import argparse
+    from guji_manager.jobs import cli, spec as SP
+    p = argparse.ArgumentParser()
+    cli.fill(p)
+    a = p.parse_args(["submit", "--book", "12", "--cv", "v0.12.17", "--pages", "36", "--fresh"])
+    raw = cli._spec_from_args(a)
+    s = SP.normalize({**raw, "shift_revs": {"12": "r5:6"}}, resolve=lambda r: "0" * 40)
+    assert s["shift_revs"] == {"12": "5:6"}
+    for bad in ({"12": "x"}, [], {}):
+        with pytest.raises(SP.SpecError):
+            SP.normalize({**raw, "shift_revs": bad}, resolve=lambda r: "0" * 40)

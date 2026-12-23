@@ -306,6 +306,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     via: Counter = Counter()
     skipped = missing = 0
     stale: list[int] = []
+    blank_pages: list[int] = []
     reverted: list[int] = []
     stack_kept: list[int] = []
     seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
@@ -332,6 +333,12 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             stale.append(pg)
             continue
         _last = led.page(pg)
+        # 整页没有一个字（切出了格、每格都标空）且账里还没这页：不发号（12-23 殿本／全唐文／史記等 191 页空白栏框页被发了近整页的号）。
+        # c=None＝不知道（没识字）不算空；账里已有这页的行照旧走（不动已发的号）。GUJI_UID_BLANK_GATE=0 关。
+        if (not force and _last is None and cut.cells and all(c.c == "" for c in cut.cells)
+                and os.environ.get("GUJI_UID_BLANK_GATE") != "0"):
+            blank_pages.append(pg)
+            continue
         if not force and _last and _stack_cells_gone(_last, cut):
             stack_kept.append(pg)        # 账里现行是叠格（.1/.2），包里是整格：不并回，只提示（12-22 康熙 03）
         if not force and (pg, cut.cells_sha) in seen_sha:
@@ -390,7 +397,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.append(new)
     from .retired_hang import gone_us, into_us
     return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "unchanged": skipped,
-            "no_product": missing, "stale_shrink": stale, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
+            "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run,
             "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}
 

@@ -758,7 +758,9 @@ class Job:
         msg = (f"底包过期：铺底包的上游产物与本单 cv 不符，有问题的页 {len(pages)} 页（{pages[:20]}{'…' if len(pages) > 20 else ''}），"
                f"最早出问题的步 {first}，请从 {first} 起重交（本单不自动改步骤）；预检用了 {secs} 秒")
         self.ev(msg, level="warn", data={"base_check": {k: d.get(k) for k in ("first_stale_step", "stale_pages", "steps", "size_mismatch")}, "secs": secs})
-        raise StageError("failed", msg, 1)
+        # 12-23：这是单子的问题（起步步骤选得太晚），不是这台机器的毛病：记成「拦下」而不是「失败」，
+        # 派单器看近 30 分钟 failed 的短 attempt 给机器冷却，#31227 把 cc-B-27 冷却了，同册下一张只好去别台整拉。
+        raise StageError("blocked", msg, 1)
 
     def _cv_roots(self) -> tuple[str, str]:
         """按本单环境问 cv 这台机器的产物根、人裁根（11-27：迁到中心库的工作区有 ``.central.json``，
@@ -1367,6 +1369,9 @@ class Job:
         sp = self.spec
         # 疑似换图平移的页只跳过那几页，不让一页拖得整册不入账（CV0 12-23：汉书12 p36 一页可疑，p20 带 u 裁定绑丢）
         args = ["uid", "advance", sp["book"], "-w", self.ws or "", "--skip-shift-suspect", "--strict-shift-pins"]
+        sr = (sp.get("shift_revs") or {}).get(str(sp["book"]))
+        if sr:                                  # 单子写了「册：旧rev:新rev」：平移从两版页表算，一趟跑完（0.8.111）
+            args += ["--shift-revs", sr]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", sp["pages"]]
         try:
@@ -1600,7 +1605,14 @@ class Job:
         args = ["products", "pack", "push", sp["book"], "--change", change, "--note", note, "-w", self.ws or ""]
         if getattr(self, "diff_dir", None):
             args += ["--report", str(self.diff_dir)]
-        out = self.guji(*args, write=True, outcome="failed")
+        if sp.get("pages") and sp["pages"] != "all":
+            args += ["--pages", str(sp["pages"])]             # 只重跑部分页：存包检查只拦本单跑的页（12-23 #31235）
+        try:
+            out = self.guji(*args, write=True, outcome="failed")
+        except StageError as e:
+            if e.code == 2 and "不存：" in str(e):             # 存包页检查没过＝数据问题，重跑不会变好：记 blocked、不自动回队
+                raise StageError("blocked", f"存包页检查没过（数据问题，不自动重跑）：{str(e)[:600]}", 2) from e
+            raise
         m = re.search(r"已存：(\S+?)（([^）]*)）", out)
         name = m.group(1) if m else None
         label = name.rsplit("/", 1)[-1] if name else f"?-{change}"

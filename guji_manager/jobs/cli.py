@@ -123,6 +123,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--env", action="append", default=[], help="K=V，只收 GUJI_ 开头")
     s.add_argument("--params", default=None, help="guji pipeline --params 的 JSON")
     s.add_argument("--override", default=None, help='册配置片段 JSON（写进 book_overrides，运行时叠在册 yaml 上，不改文件不推库），如 \'{"cv_version":"0.5.21","corpus":23}\'')
+    s.add_argument("--shift-revs", action="append", default=[], metavar="册=旧rev[:新rev]",
+                   help="换图重拆的册：收尾补账按两版页表算平移（写进单子 shift_revs；runner 传 uid advance --shift-revs），如 12=5:6；可重复")
     s.add_argument("--compare-to", default=None, help="main｜包标签｜job:<号>")
     s.add_argument("--change", default=None, help="存包改动名（缺省 job<号>）")
     s.add_argument("--note", default=None)
@@ -344,6 +346,8 @@ def _spec_from_args(a) -> dict:
     ov = {k: v for k, v in (("corpus", a.corpus), ("glyph_pin", a.glyph_pin)) if v is not None}
     if ov:
         raw["book_overrides"] = {**raw.get("book_overrides", {}), **ov}
+    if getattr(a, "shift_revs", None):
+        raw["shift_revs"] = dict(x.split("=", 1) for x in a.shift_revs if "=" in x)
     if getattr(a, "override", None):
         raw["book_overrides"] = {**raw.get("book_overrides", {}), **json.loads(a.override)}
     if a.human_chars is not None:
@@ -585,7 +589,8 @@ def _base_cv_warn(spec: dict) -> str | None:
         return None
     if have and not (have.startswith(cv) or cv.startswith(have)):
         return (f"⚠底包可能过期：铺底包 {book}/{label} 是 cv {have[:12]} 出的，本单 cv {cv[:12]}，起步是 {frm}。"
-                f"两个 cv 若改过上游步（border_detect 等），执行机 basecheck 会停单；建议从更早的步起（如 border_detect），或用本单 cv 出的底包。只提醒，不拦")
+                f"两个 cv 若改过上游步（border_detect 等），执行机 basecheck 会停单（单子会被拦下，要重交）。"
+                f"建议起步改成 border_detect：把 --from {frm} 改成 --from border_detect；或改用本单 cv 出的底包。只提醒，不拦")
     return None
 
 
@@ -809,6 +814,8 @@ def cmd_job(a) -> None:
                   f"看结果：guji job show {row['duplicate_of']}（确要再跑加 --again）")
         else:
             print(f"已排队 #{row['id']}：{SP.summary(spec)}；看进展：guji job show {row['id']}")
+            if row.get("superseded"):
+                print(f"（同册同类同起步步骤的 {row['superseded']} 张旧「拦下」单已标成「已被新单取代」）")
             try:        # 空闲执行方不再刷新看板，交单时补一次，新单才会出现在后台表里
                 from . import board
                 board.publish(db, force=True)

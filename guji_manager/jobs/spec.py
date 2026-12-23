@@ -161,7 +161,7 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch", "disk_min_gb"}
+         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch", "disk_min_gb", "shift_revs"}
 _NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch", "disk_min_gb", "waivers", "submitted_with", "dispatch_only")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
@@ -261,6 +261,18 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     if pa is not None and (not isinstance(pa, str) or re.search(r"[;&|`$<>\n]", pa)):
         raise SpecError("pin_args 是一串普通参数，不能带 shell 符号")
     s["pin_args"] = pa or None
+    sr = s.get("shift_revs")
+    if sr is not None:
+        if not isinstance(sr, dict) or not sr:
+            raise SpecError('shift_revs 要是 {"<册>": "<旧rev>[:<新rev>]"}，如 {"12": "5:6"}')
+        norm = {}
+        for k, v in sr.items():
+            if not re.fullmatch(r"(auto|r?\d+)(:r?\d+)?", str(v)):
+                raise SpecError(f"shift_revs[{k}]={v!r} 要写成 auto、旧rev 或 旧rev:新rev（整数）；auto＝按各页账行时间自动算")
+            norm[str(k)] = str(v).replace("r", "")
+        if str(s.get("book")) not in norm and len(norm) == 1 and s.get("book"):
+            raise SpecError(f"shift_revs 写的册 {sorted(norm)} 不是本单的册 {s.get('book')}")
+        s["shift_revs"] = norm
 
     base = s.get("base", "main" if s["steps"]["from"] else None)
     if base is not None and not (isinstance(base, str) and _LABEL.match(base)):

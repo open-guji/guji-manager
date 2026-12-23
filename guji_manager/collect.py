@@ -1248,6 +1248,8 @@ def _run(cmd: list, env: dict, tries: int = 1) -> int:
         sys.stdout.flush()
         if rc == 0:
             return 0
+        if rc == 75:        # 写库锁被别人持着（db push/sync 的硬拦，临时失败）：不原地重试，由调用方按「跳过这册、票留游标」处理
+            return 75
         if i < tries - 1:
             time.sleep(10 * (i + 1))
     return rc

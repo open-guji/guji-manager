@@ -37,7 +37,7 @@ def test_stale_stops_job_with_pages_and_first_step(tmp_path, monkeypatch):
     with pytest.raises(R.StageError) as e:
         j.base_check()
     m = str(e.value)
-    assert "column_warp" in m and "[4, 9]" in m and "不自动改步骤" in m and e.value.outcome == "failed"
+    assert "column_warp" in m and "[4, 9]" in m and "不自动改步骤" in m and e.value.outcome == "blocked"   # 单子的问题，不记机器失败（派单器不冷却机器）
 
 
 def test_fresh_and_skip_and_error_do_not_stop(tmp_path, monkeypatch):

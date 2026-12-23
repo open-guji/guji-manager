@@ -78,6 +78,8 @@ class ConsumeResult:
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
     retry_ids: list[str] = None   # type: ignore[assignment]  —— 本次没真正处理、不该记「已消费」的事件 id（glyphdb_admit 本机没产物 no_products；12-08 events route 空消费修复）
+    reasons: dict = None   # type: ignore[assignment]  —— glyphdb_admit：按设计没入库的事件 id → 原因（no_glyph_lib／叠格／印章遮挡／表格暂缓／备选切法闸…），日报据此扣除
+    skip_ids: list = None   # type: ignore[assignment]  —— glyphdb_admit：「没绑上」没入库的 (事件 id, 原因)，admit_pending 不记已消费、另记跳过账（GM2 12-23）
     details: list[dict] = None   # type: ignore[assignment]  —— product_invalidate 逐条：册、步、页、事件、u、本机有无产物（GM2 12-05，MJ 问）
 
     def __post_init__(self) -> None:
@@ -95,6 +97,10 @@ class ConsumeResult:
             self.details = []
         if self.retry_ids is None:
             self.retry_ids = []
+        if self.skip_ids is None:
+            self.skip_ids = []
+        if self.reasons is None:
+            self.reasons = {}
 
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
@@ -107,6 +113,8 @@ class ConsumeResult:
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
+                **({"skip_ids": [list(x) for x in self.skip_ids]} if self.skip_ids else {}),
+                **({"reasons": self.reasons} if self.reasons else {}),
                 **({"details": self.details} if self.details else {})}
 
 
@@ -737,14 +745,17 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         book = e.target.book or (e.target.key.split(":")[0] if ":" in e.target.key else "")
         if e.payload.get("no_glyph_lib"):
             res.no_lib += 1
+            res.reasons[e.id] = "no_glyph_lib"
             continue
         if re.search(r"\.[1-9]$", e.target.key):
             # 叠格（char v0.8，圈十五＝.1 十、.2 五）：图块是整个圈，不是单字，不进字形库；确认由导出读决定表（stacked.stack_rulings）
             res.no_lib += 1
+            res.reasons[e.id] = "叠格不入库"
             continue
         if _is_occluded(e, book, occ_of, occ_memo):
             res.no_lib += 1
             res.occluded += 1
+            res.reasons[e.id] = "印章遮挡"
             continue
         patch_from = _bound_key(e, book, bind_of, bind_memo)
         if patch_from == NO_PRODUCTS:
@@ -754,9 +765,11 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         if patch_from == NO_U_BIND:
             res.unbound += 1
             res.unbound_keys.append(f"{e.target.key}（u={e.target.anchor.get('u')}，现行切分绑定里没有这条事件）")
+            res.skip_ids.append((e.id, "没有绑定行且 u 不在现行账"))
             continue
         if patch_from is None:
             res.unbound += 1
+            res.skip_ids.append((e.id, "绑定判待审／作废／框对不上"))
             continue
         # 图块键：p{page}c{col}s{slot}[a|b]，与 Step4 落缓存时一致
         try:
@@ -775,6 +788,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             # 人裁照常落书文、事件原样留在库里，定了出路后重放（glyph-db rebuild／重消费）即可补入库
             res.table_hold += 1
             res.no_lib += 1
+            res.reasons[e.id] = "表格格暂缓"
             res.table_hold_keys.append(e.target.key)
             continue
         from .._cv import resolve_patch_key
@@ -787,6 +801,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             # 不一致、或没戳的旧裁定且这列现用备选 → 还原不了当时的图，不进字形库（书文照常落），计数列清单，不猜。
             res.alt_cut += 1
             res.no_lib += 1
+            res.reasons[e.id] = "备选切法闸"
             res.alt_cut_keys.append(f"{e.target.key}（{skip}）")
             continue
         path = cache.get(book, "char_patch", rkey)   # alt_cut 换列
@@ -795,6 +810,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             # 与借来的别书刻例同号（且 cv 不会摘掉借来那份）：库里那张图是别书的，不能拿来当本格，也不能撤／改它（见 borrowed_clash）
             res.borrowed_clash += 1
             res.no_lib += 1
+            res.reasons[e.id] = "借库同号"
             continue
         lib_png = None
         if path is None:
@@ -804,10 +820,17 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             row = None if borrowed_clash(db, db_id0) else db.conn.execute(
                 "SELECT patch_png FROM instances WHERE instance_id=?", (db_id0,)).fetchone()
             if row is None:
-                res.errors.append(f"{e.target.key}: 缓存里没有字块 {ckey}")
-                res.skipped += 1
-                continue
-            lib_png = bytes(row[0])
+                # 缓存里没有、库里也没有：用 step4 自己的切块函数按现行产物的页图和格框现切一张（与 bindings 的
+                # `_patch_renderer` 同一条路，经 RunContext.materialize；要原图在本机，没有就切不出）。
+                # 全唐文 79 格就是这样一直没入库（GM2 12-23）。缺省关（GUJI_GLYPH_RENDER_FALLBACK=1 开；还没在两本书上验过，12-23 全唐文本机 cv 与册配置版本不符切不出）。
+                if os.environ.get("GUJI_GLYPH_RENDER_FALLBACK", "0") == "1":
+                    path = _render_patch(book, rkey, cache)
+                if path is None:
+                    res.errors.append(f"{e.target.key}: 缓存里没有字块 {ckey}")
+                    res.skipped += 1
+                    continue
+            else:
+                lib_png = bytes(row[0])
         import numpy as np
         img = (cv2.imdecode(np.frombuffer(lib_png, np.uint8), cv2.IMREAD_GRAYSCALE)
                if lib_png is not None else cv_imread(str(path), cv2.IMREAD_GRAYSCALE))
@@ -836,6 +859,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         if fh:
             res.no_lib += 1
             res.frame_heavy += 1
+            res.reasons[e.id] = "框重字块"
             res.frame_heavy_keys.append(f"{e.target.key}\t{shape}\t{fh}")
             continue
         # v2 命名空间：见上面「id 必须加前缀」那节
@@ -852,6 +876,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             " WHERE a.instance_id = ?", (db_id,)).fetchone()
         if _lib_newer(db, db_id, e, ts_of):
             res.superseded += 1
+            res.reasons[e.id] = "已有更晚人裁"
             continue
         # 来源按事件 level 写（GM2 12-22，接 CV3 草稿；脉经 v2:6:40:9:14「十」被 AI 看图标成「干」却记成 human 的根因）：
         # level=ai → provenance=auto（同 glyph_audit 改标路径）；其余（human、会员票、`user`、来源不明）一律仍按 human，不降级。
@@ -865,6 +890,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             if prev is not None and is_human_prov(prev[0]):
                 res.skipped += 1
                 res.ai_skip_human += 1
+                res.reasons[e.id] = "AI不覆盖人裁"
                 continue
         # 机器播种的刻例只有 exemplars、没有 admissions 行（库里 9 成刻例如此），`prev` 以 admissions 起头看不见它：
         # 人裁改判成别的字时，旧字头下的刻例留着，同一张图同时算两个字的刻例（史記 70 例：史／經、告／竣 等 cov 并列、
@@ -1017,9 +1043,76 @@ def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
         # 没有 u 的旧事件才照旧按格号（再由备选切法闸核）。GUJI_GLYPH_U_STRICT=0 关。
         a = e.target.anchor
         if os.environ.get("GUJI_GLYPH_U_STRICT", "1") != "0" and isinstance(a, dict) and a.get("u"):
-            return NO_U_BIND
+            # 没有绑定行但 u 在本页现行身份账里（决定表直写的人裁没走绑定，如 sanshi-gold-1222 的母、𫝊，GM2 12-23）：
+            # 按账里 u 现指的格取图，不丢
+            cell = _ledger_cell_of_u(bk, page, a.get("u"), memo)
+            return cell if cell else NO_U_BIND
         return e.target.key
-    return usable(row)
+    got = usable(row)
+    if got is None and isinstance(row, dict) and row.get("status") == "review":
+        # 绑定因框重叠（IoU）不够判「待审」，但事件的 u 在现行身份账里正指着绑定给的那个格：u 是身份，框只是辅助。
+        # 例：sanshi-gold-1222 详情点选的框 x 方向是镜像的（y 对得上），母、𫝊 两条 IoU 0.43／0.57 被丢（GM2 12-23）。
+        a = e.target.anchor
+        if isinstance(a, dict) and a.get("u") and row.get("bound") \
+                and _ledger_cell_of_u(bk, page, a.get("u"), memo) == row.get("bound"):
+            return row.get("bound")
+        # 事件没写 u（anchor.u 空）：绑定给的格就是事件键、该键在现行账里有 u、事件晚于该页账的最后一版（判字时就是这版切分）→ 同样采信
+        if isinstance(a, dict) and not a.get("u") and row.get("bound") and row.get("bound") == row.get("key"):
+            m, ts = _ledger_page(bk, page, memo)
+            if row["bound"] in m and str(e.ts or "") >= ts:
+                return row["bound"]
+    return got
+
+
+def _ledger_page(book: str, page: int, memo: dict) -> tuple[dict, str]:
+    """本页现行身份账（feedback/uid/<册>.jsonl 里该页最后一条）的 (map: 格键→u, 该条时间)；读不到就 ({}, "")。"""
+    key = ("_ledger_page", book, page)
+    if key not in memo:
+        last, ts = {}, ""
+        try:
+            from .._cv import feedback_root
+            p = Path(feedback_root()) / "uid" / f"{book}.jsonl"
+            if p.exists():
+                for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    try:
+                        r = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if r.get("page") == page and isinstance(r.get("map"), dict):
+                        last, ts = r["map"], str(r.get("ts") or "")
+        except Exception:                                 # noqa: BLE001  读不到账就当没有
+            last, ts = {}, ""
+        memo[key] = (last, ts)
+    return memo[key]
+
+
+_RENDERERS: dict = {}
+
+
+def _render_patch(book: str, rkey: str, cache):
+    """缓存没有的字块现切（step4 的 char_patch 生产函数）；切不出返回 None。"""
+    try:
+        if book not in _RENDERERS:
+            from .._cv import ProductStore
+            from .._cv import patch_renderer
+            _RENDERERS[book] = patch_renderer(book, ProductStore(), cache)
+        r = _RENDERERS[book]
+        return r(rkey) if r else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _ledger_cell_of_u(book: str, page: int, u, memo: dict) -> str | None:
+    """本页现行身份账里 u 现指的格键；没有就 None。"""
+    try:
+        u = int(u)
+    except (TypeError, ValueError):
+        return None
+    m, _ts = _ledger_page(book, page, memo)
+    for k, v in m.items():
+        if v == u:
+            return k
+    return None
 
 
 def _has_binding(e: Event, book: str, bindings_of, memo: dict) -> bool:
@@ -1487,7 +1580,11 @@ def route_and_consume(log: EventLog, batch: str | None = None,
                 # vs gold_add 记账 509」这 2 条差值的全部来源）。按事件 id 去重
                 # 再记账，金标本身（各分片各写一条）不受影响。
                 seen: dict[str, Event] = {}
-                retry = set(res.retry_ids)   # 本机没法处理的（如 glyphdb_admit 没切分产物）不记账，下回再试
+                retry = set(res.retry_ids) | {i for i, _w in res.skip_ids}   # 本机没法处理的（如没切分产物）和没绑上没入库的不记账，下回再试
+                if consumer == "glyphdb_admit" and res.errors:
+                    # 消费者报了错的格（如「缓存里没有字块」）同样不记已消费：全唐文 79 格就是这样被记成已消费却没入库（GM2 12-23）
+                    heads = {m.split(": ", 1)[0] for m in res.errors}
+                    retry |= {e.id for e, _ in pairs if e.id in heads or e.target.key in heads}
                 for e, _ in pairs:
                     if e.id not in retry:
                         seen.setdefault(e.id, e)

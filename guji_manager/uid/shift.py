@@ -165,3 +165,90 @@ def shift_from_revs(book_id: str, vol: str, old_rev: int, new_rev: int | None = 
     old = S.read_table(src, book_id, vol, old_rev)
     new = S.read_table(src, book_id, vol, new_rev)
     return shift_from_tables(old, new, set(pages) if pages is not None else None), new_rev
+
+
+def right_shift_from_tables(old: dict, new: dict, pages: set[int] | None = None) -> dict[int, tuple[float, float]]:
+    """同 ``shift_from_tables``，但给「右上原点」坐标（事件锚 ``raw_page_px@top-right``）用：
+    x 方向挪的是右缘 = (新左+新宽) − (旧左+旧宽)，y 方向 = 旧上 − 新上。crop 是 [左, 上, 宽, 高]。
+    （CV0 三国志 14 册实测 26/3/0 的口径。）"""
+    out: dict[int, tuple[float, float]] = {}
+    oseq = {r["seq"]: r for r in old.get("pages") or [] if r.get("seq")}
+    for r in new.get("pages") or []:
+        o = oseq.get(r.get("seq"))
+        if o is None or o.get("sha256") == r.get("sha256"):
+            continue
+        pg = int(r["page"])
+        if pages is not None and pg not in pages:
+            continue
+        osrc, _ = _ops_crop(o, f"旧页表 {r.get('seq')}")
+        nsrc, _ = _ops_crop(r, f"新页表 {r.get('seq')}")
+        if osrc != nsrc:
+            raise ValueError(f"{r.get('seq')}：来源图变了（{osrc} → {nsrc}），不能按平移处理")
+        oc = next(x["crop"] for x in o["ops"] if "crop" in x)
+        nc = next(x["crop"] for x in r["ops"] if "crop" in x)
+        dxr, dy = (nc[0] + nc[2]) - (oc[0] + oc[2]), oc[1] - nc[1]
+        if dxr or dy:
+            out[pg] = (float(dxr), float(dy))
+    return out
+
+
+# ── 旧 rev 自动算（12-23 CV0：不靠人填；按页、按账行／裁决的时间对页表 rev 历史）──────────────
+
+def _utc(ts: str | None):
+    import datetime as dt
+    if not ts:
+        return None
+    try:
+        d = dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def rev_history(src, book_id: str, vol: str, extra_rev: int | None = None) -> list[tuple[int, str, dict]]:
+    """[(rev, created, 页表)]，按 rev 升序。预发（status: staged）的不算「当时在用的版」，除非是调用方点名的 ``extra_rev``（要推的新版）。"""
+    from ..datastore import sources as S
+    vol = S.norm_vol(str(vol))
+    out = []
+    for r in S.revisions(src, book_id, vol):
+        t = S.read_table(src, book_id, vol, r)
+        if t.get("status") == "staged" and r != extra_rev:
+            continue
+        out.append((r, str(t.get("created") or ""), t))
+    return out
+
+
+def rev_at(hist: list[tuple[int, str, dict]], ts: str | None) -> int | None:
+    """``ts`` 那一刻在用的页表 rev＝created 不晚于 ts 的最新一版；ts 早于所有版本取最早版；ts 读不出来回 None。"""
+    t = _utc(ts)
+    if t is None or not hist:
+        return None
+    pick = hist[0][0]
+    for r, created, _ in hist:
+        c = _utc(created)
+        if c is not None and c <= t:
+            pick = r
+    return pick
+
+
+def auto_shifts(hist, new_rev: int, page_ts: dict[int, str], *, right: bool = False, expect_old: int | None = None):
+    """按页算平移：每页的旧 rev＝``rev_at(该页的账行／裁决时间)``，到 ``new_rev``。→ ({页: (dx, dy)}, {页: 旧rev})。
+    ``expect_old``（人填的旧 rev，只用来核对）：有平移的页自动算出的旧 rev 与它不同 → ValueError，不算。"""
+    tabs = {r: t for r, _, t in hist}
+    if new_rev not in tabs:
+        raise ValueError(f"页表里没有 r{new_rev:03d}")
+    fn = right_shift_from_tables if right else shift_from_tables
+    shifts, used, off = {}, {}, {}
+    for pg, ts in sorted(page_ts.items()):
+        o = rev_at(hist, ts)
+        if o is None or o >= new_rev:
+            continue
+        d = fn(tabs[o], tabs[new_rev], {pg})
+        if pg in d:
+            shifts[pg], used[pg] = d[pg], o
+            if expect_old is not None and o != expect_old:
+                off[pg] = o
+    if off:
+        raise ValueError(f"人填的旧 rev r{expect_old:03d} 与按时间自动算出的对不上：" +
+                         "；".join(f"第 {p} 页自动 r{o:03d}" for p, o in sorted(off.items())[:12]) + "。不算，核对账行／裁决时间和页表 created 后再跑")
+    return shifts, used

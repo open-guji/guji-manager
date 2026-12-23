@@ -105,8 +105,19 @@ def submit(conn, spec: dict, h: str, *, by: str, why: str | None, priority: int 
              "d.status || '）同一配置，不另跑' END",
              "FROM job j LEFT JOIN job d ON d.id = j.duplicate_of WHERE j.mark = ?1"), [t, by]),
         ("SELECT d.status FROM job j JOIN job d ON d.id = j.duplicate_of WHERE j.mark = ?1", [t]),
+        # 12-23：同册同类同起步步骤的旧「拦下」单，新单排上后自动标「已被新单取代」，免得拦下的旧单越攒越多
+        # （11 月起攒了 84 张）。只取代 blocked（等人处理的），不碰 queued／running／failed；新单是 duplicate 时不动。
+        (f"UPDATE job SET status = 'cancelled', finished_at = {NOW}, updated_at = {NOW}, mark = ?2"
+         " WHERE status = 'blocked' AND kind = ?3 AND book = ?4 AND coalesce(book_id, '') = coalesce(?5, '')"
+         " AND coalesce(json_extract(spec, '$.steps.from'), '') = ?6"
+         " AND id < (SELECT id FROM job WHERE mark = ?1 AND status = 'queued') RETURNING id",
+         [t, t + "s", spec["kind"], spec["book"], book_id, str((spec.get("steps") or {}).get("from") or "")]),
+        (_ev("id", "NULL", "cancel", "info",
+             "'已被新单 #' || (SELECT id FROM job WHERE mark = ?1) || ' 取代（同册同类同起步步骤，' || ?2 || ' 重交）'",
+             "FROM job WHERE mark = ?3"), [t, by, t + "s"]),
     ])
     row = res[0][0]
+    row["superseded"] = len(res[3]) if isinstance(res[3], list) else 0
     row["dup_status"] = res[2][0]["status"] if res[2] else None
     return row
 

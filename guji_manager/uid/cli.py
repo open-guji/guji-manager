@@ -86,14 +86,24 @@ def cmd_advance(a) -> None:
     if getattr(a, "shift_revs", None):
         if sh:
             sys.exit("✗ --shift 和 --shift-revs 只能给一个")
-        from .shift import shift_from_revs
+        from .shift import auto_shifts, rev_history
         from .archive import ws_id, book_id as _bid
+        from ..datastore import sources as S
+        from .ledger import Ledger as _L
         o, _, n = a.shift_revs.partition(":")
+        src_ = S._client()
+        bid_, vol_ = _bid(ws_id()), S.norm_vol(str(a.book))
+        nrev = int(n.lstrip("rR")) if n else S.revisions(src_, bid_, vol_)[-1]
+        # 旧 rev 不靠人填：每页按账行时间对页表 rev 历史自动算；人填的数字（auto 以外）只用来核对，对不上就停（CV0 12-23）
+        hist = rev_history(src_, bid_, vol_, extra_rev=nrev)
+        _led = _L.load(a.book)
+        page_ts = {int(d["page"]): d.get("ts") for d in (_led.page(p) for p in sorted({int(x["page"]) for x in _led.lines if x.get("page")})) if d}
         try:
-            sh, nrev = shift_from_revs(_bid(ws_id()), a.book, int(o.lstrip("rR")), int(n.lstrip("rR")) if n else None)
+            sh, used = auto_shifts(hist, nrev, page_ts, right=False, expect_old=None if o in ("auto", "") else int(o.lstrip("rR")))
         except ValueError as e:
             sys.exit(f"✗ {e}")
-        print(f"ⓘ 平移取自页表 r{int(o.lstrip('rR')):03d}→r{nrev:03d}：{len(sh)} 页有平移（{dict(list(sh.items())[:8])}）", file=sys.stderr)
+        from collections import Counter as _C
+        print(f"ⓘ 平移按页表 rev 历史自动算（旧 rev 按各页账行时间）→ r{nrev:03d}：{len(sh)} 页有平移，旧 rev 分布 {dict(_C(used.values()))}", file=sys.stderr)
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
                     skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)),
@@ -685,7 +695,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                    help="疑似整页平移的页不入账、只报，其余页照常入（执行机收尾前本机临时入账用；正式入账别用，要 --shift）")
     q.add_argument("--strict-shift-pins", action="store_true",
                    help="严格模式（单子带 GUJI_REVGATE_STRICT=1 也开）：跳过的平移页上有带 u 不带框的钉就整次失败，不静默丢绑定")
-    q.add_argument("--shift-revs", metavar="旧rev[:新rev]", help="平移直接从两版页表算（旧 rev 必须是账对应的那版，新缺省取最新正式版；只认单一 crop，缩放旋转报错）")
+    q.add_argument("--shift-revs", metavar="auto|旧rev[:新rev]", help="平移直接从页表算：旧 rev 按各页账行时间自动对页表 rev 历史（auto），人填数字只核对、对不上就停；新缺省取最新正式版；只认单一 crop，缩放旋转报错")
     q.add_argument("--shift-book", metavar="书名", help="平移表有「书」列时只取这本书的行（汉书／新唐书）")
 
     q = s.add_parser("init", help="用 book-text 现行 char＋cord 建第一份账")
@@ -866,6 +876,14 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--write", action="store_true", help="真写 feedback/anchors/<册>.jsonl（只追加）")
     q.add_argument("-o", "--out", default=None, help="补不了的清单（jsonl）")
     q.add_argument("--ai", action="store_true", help="另补 AI 钉（level=ai 的 confirm、带 u、无框无档）：切分类升版整册重切后用，防按时间戳掉绑")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("anchor-shift", help="换图重拆后给平移页上带框的确认补新图坐标的锚（先 advance --shift-revs；缺省只报数）")
+    q.add_argument("book", help="册")
+    q.add_argument("--shift-revs", required=True, metavar="auto|旧rev[:新rev]", help="同 advance：旧 rev 按各条事件的裁决时间自动对页表 rev 历史（auto）；人填数字只核对，对不上就停")
+    q.add_argument("--write", action="store_true", help="真写 feedback/anchors/<册>.jsonl（只追加）")
+    q.add_argument("--count-only", action="store_true", help="只数：带框确认里锚还停在换图前坐标的条数（不互核、不写；-o 写清单）")
+    q.add_argument("-o", "--out", default=None, help="对不上、没写的清单（jsonl）；--count-only 时是需补锚的清单")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("check-u-report", help="本机各工作区跑 check-u，非 0 通知 CV0 和该书项目（只报不改；执行方定时用）")
@@ -1370,6 +1388,100 @@ def cmd_anchor_fill(a) -> None:
     _print(out)
 
 
+def cmd_anchor_shift(a) -> None:
+    """换图重拆后：给平移页上带框的确认事件（人裁、AI 钉）补新图坐标的锚（先 `uid advance --shift-revs` 入账，再跑这个）。
+    框按两版页表的平移（右上原点：右缘、上缘）挪；再与 u 在新账行里对应的格互核，对不上不写、报出来。缺省只报数，--write 追加 feedback/anchors/<册>.jsonl。"""
+    from .. import u_migrate as M
+    from .._cv import EventLog, ProductStore, _cell_index, _cells_versions
+    from ..datastore import sources as S
+    from ..feedback.levels import counts_as_pin
+    from . import anchor_shift as AS
+    from .archive import ws_id, book_id as _bid
+    from .ledger import Ledger
+    from .source import page_cells_sha
+    _ws(a)
+    from .shift import auto_shifts, rev_history
+    o, _, n = a.shift_revs.partition(":")
+    expect = None if o in ("auto", "") else int(o.lstrip("rR"))
+    src = S._client()
+    bid, vol = _bid(ws_id()), S.norm_vol(str(a.book))
+    new_rev = int(n.lstrip("rR")) if n else S.revisions(src, bid, vol)[-1]
+    hist = rev_history(src, bid, vol, extra_rev=new_rev)
+    shifts, old_rev = {}, "auto"
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    evs = [e for e in log.iter_all(raw=True) if e.kind == "confirm" and e.target.unit == "cell" and counts_as_pin(e)]
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in evs}, M.books_table(fb))
+    patch_box: dict[str, list] = {}
+    pf = fb / "anchors" / f"{a.book}.jsonl"
+    if pf.exists():
+        for ln in pf.read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                d = json.loads(ln)
+                if (d.get("anchor") or {}).get("bbox"):
+                    patch_box[d["event"]] = d["anchor"]["bbox"]      # 后者覆盖（cv 同口径）
+    items = []
+    for e in evs:
+        k = str(e.target.key).split(":")
+        if len(k) != 4 or pmap.get(k[0], k[0]) != str(a.book):
+            continue
+        an = e.target.anchor or {}
+        bb = patch_box.get(e.id) or an.get("bbox")
+        if bb:
+            pg = int(k[1])
+            try:      # 按这条事件自己的裁决时间定旧 rev（12-22 已换过图的页，现行版不是裁决当时那版）
+                sh, used = auto_shifts(hist, new_rev, {pg: e.ts}, right=True, expect_old=expect)
+            except ValueError as ex:
+                sys.exit(f"✗ {e.id}：{ex}")
+            if pg in sh:
+                items.append({"event": e.id, "key": str(e.target.key), "ts": e.ts, "shape": (e.payload or {}).get("shape"),
+                              "u": an.get("u"), "page": pg, "bbox": bb, "shift": sh[pg], "old_rev": used[pg], "level": str((e.payload or {}).get("level") or "")})
+    led, store, memo = Ledger.load(a.book), ProductStore(), {}
+
+    def cell_box(page, u):
+        if page not in memo:
+            sha = page_cells_sha(a.book, page, store)
+            line = led.by_sha(page, sha) if sha else None
+            vs = _cells_versions(a.book, page, store) if line else []
+            cur = vs[-1] if vs and vs[-1][0] == "current" else None
+            memo[page] = ({int(v): c for c, v in line["map"].items()}, _cell_index(cur[3])) if (line and cur) else \
+                (None, "本页没有现行切分产物或账里没有这份切分（先 uid advance --shift-revs）")
+        inv, idx = memo[page]
+        if inv is None:
+            return None, idx
+        cell = inv.get(int(u))
+        if cell is None:
+            return None, f"u{u} 不在本页现行账行"
+        _, _, col, rest = cell.split(":")
+        slot = rest.rstrip("abcdefghijklmnopqrstuvwxyz")
+        hit = idx.get((int(col), int(slot), rest[len(slot):]))
+        return (hit[0], cell) if hit else (None, f"现行切分里没有 {cell} 的框")
+
+    if getattr(a, "count_only", False):      # 只数：哪些带框确认的锚还停在换图前的坐标（不互核、不写）
+        from collections import Counter as _C0
+        _print({"book": a.book, "new_rev": new_rev, "需补锚的带框确认": len(items), "按旧rev": dict(_C0(x["old_rev"] for x in items)),
+                "按级别": dict(_C0(str((x.get("level") or "")) for x in items)), "页数": len({x["page"] for x in items}),
+                "样例": [f"{x['key']} {x['event']} 旧r{x['old_rev']} 平移{x['shift']}" for x in items[:10]]})
+        if a.out:
+            Path(a.out).write_text("".join(json.dumps({k: v for k, v in x.items()}, ensure_ascii=False) + "\n" for x in items), encoding="utf-8")
+        return
+    rows, bad = AS.plan(items, shifts, cell_box, new_rev, old_rev)
+    if a.write and rows:
+        pf.parent.mkdir(parents=True, exist_ok=True)
+        raw = pf.read_text(encoding="utf-8") if pf.exists() else ""
+        with open(pf, "a", encoding="utf-8") as fh:
+            if raw and not raw.endswith("\n"):
+                fh.write("\n")
+            fh.writelines(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n" for d in rows)
+    if a.out and bad:
+        Path(a.out).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in bad), encoding="utf-8")
+    from collections import Counter as _C
+    _print({"book": a.book, "shift_pages": len({x["page"] for x in items}), "旧rev分布": dict(_C(x["old_rev"] for x in items)), "boxed_events": len(items), "补": len(rows), "对不上": len(bad),
+            "write": a.write, "new_rev": new_rev})
+    for x in bad[:20]:
+        print(f"⚠ {x['key']} {x['event']}：{x['why']}", file=sys.stderr)
+
+
 def cmd_checku_report(a) -> None:
     from . import checku_report as R
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV", "GUJI_WORKSPACE")}
@@ -1421,7 +1533,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

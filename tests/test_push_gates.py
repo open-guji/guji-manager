@@ -297,3 +297,46 @@ def test_label_without_ruling_warns(repo, conn, capsys):
     # 殿本 freemdict 那类：evidence 带了事件号，裁定表里却没有这个事件 → 也要报（CV3 12-23 的 6 格）
     assert any(IDS[1] in x and "事件不在裁定表" in x for x in rep.label_no_ruling)
     assert "没带裁定事件号" in capsys.readouterr().err
+
+
+def test_admit_skips_not_consumed_and_not_retried_until_ledger_changes(tmp_path):
+    """没绑上的事件不记已消费；跳过账记原因＋账版本，账没变不再重试，账变了再试（GM2 12-23）。"""
+    import json
+    from types import SimpleNamespace as NS
+    from guji_manager.feedback import auto_admit as aa
+
+    root = tmp_path
+    (root / "uid").mkdir()
+    (root / "uid" / "9.jsonl").write_text(json.dumps({"page": 3, "ts": "t1", "map": {"9:3:1:1": 5}}) + "\n")
+    log = NS(root=root)
+    e = NS(id="evt_a", target=NS(key="9:3:1:1", book="9"))
+    aa.record_skips(log, {"evt_a": e}, {"evt_a": "x"})
+    sk = aa.read_skips(log)
+    assert sk["evt_a"]["sig"] == "t1" and sk["evt_a"]["reason"] == "x"
+    assert aa._ledger_sig(log, "9", "3") == "t1"
+    (root / "uid" / "9.jsonl").write_text((root / "uid" / "9.jsonl").read_text()
+                                          + json.dumps({"page": 3, "ts": "t2", "map": {"9:3:1:1": 5}}) + "\n")
+    assert aa._ledger_sig(log, "9", "3") != sk["evt_a"]["sig"]          # 账变了：值得再试
+
+
+def test_admit_gap_report(tmp_path, monkeypatch):
+    """缺口日报：human confirm 超过 N 小时没消费 → 扣掉图片字／无 u／键过期，只剩真缺口；用户本人键过期单列；跳过账按原因报。"""
+    from types import SimpleNamespace as NS
+    from datetime import datetime, timezone
+    from guji_manager.feedback import auto_admit as aa
+    from guji_manager.feedback import consumers as cons
+    from guji_manager.ops import admit_gap
+
+    def ev(i, key, shape, u, batch="B", ts="2026-12-22T00:00:00Z", actor="user"):
+        return NS(id=i, kind="confirm", payload={"level": "human", "shape": shape}, ts=ts, batch=batch, actor=actor,
+                  target=NS(key=key, book=key.split(":")[0], anchor={"u": u} if u else {}))
+    evs = [ev("e1", "9:3:1:1", "甲", 5, "B1"), ev("e2", "9:3:1:2", "甲", 6, ts="2026-12-23T09:59:00Z"),
+           ev("e3", "9:3:1:3", "〓", 7), ev("e4", "9:3:1:4", "乙", None), ev("e5", "9:3:1:5", "乙", 8)]
+    monkeypatch.setattr(aa, "pending_pairs", lambda log, table: {"glyphdb_admit": [(e, 0) for e in evs]})
+    monkeypatch.setattr(aa, "read_skips", lambda log: {"x": {"reason": "没绑上"}})
+    monkeypatch.setattr(cons, "_ledger_cell_of_u", lambda bk, pg, u, memo: {5: "9:3:1:1", 8: "9:3:2:9"}.get(u))
+    r = admit_gap.gap(NS(root=tmp_path), None, 6, now=datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc),
+                      db_path=str(tmp_path / "none.db"))
+    assert r["真缺口_按批"] == {"B1": 1} and r["跳过_按原因"] == {"没绑上": 1}
+    assert r["待入库_按类"] == {"真缺口": 1, "图片字": 1, "无u(旧格号)": 1, "键过期·用户本人": 1}
+    assert r["用户本人键过期（不扣，单列）"] == ["9:3:1:5（B）"]
