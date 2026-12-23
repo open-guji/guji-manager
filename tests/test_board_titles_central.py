@@ -42,4 +42,27 @@ def test_titles_failure_backs_off(monkeypatch):
 def test_table_does_not_query_progress_on_jobs_conn():
     import inspect
     src = inspect.getsource(B._table)
-    assert "progress.volume" not in src and "_book_titles()" in src
+    assert "progress.volume" not in src and "_book_titles(sync=False)" in src
+
+
+def test_render_does_not_wait_for_titles(monkeypatch):
+    """看板渲染（sync=False）缓存过期也立刻返回旧值，刷新放后台，run-one／work 不等中心库。"""
+    import threading
+    _reset()
+    gate = threading.Event()
+    started = threading.Event()
+
+    def central(fn):
+        started.set()
+        gate.wait(5)
+        return [{"book_id": "b", "t": "书"}]
+    monkeypatch.setattr(B, "_central_db", lambda: central)
+    assert B._book_titles(now=100.0, sync=False) == {}            # 立刻返回空，没卡在 gate 上
+    assert started.wait(2)
+    gate.set()
+    for _ in range(100):
+        if B._titles["ok"]:
+            break
+        import time as _t
+        _t.sleep(0.02)
+    assert B._book_titles(now=101.0, sync=False) == {"b": "书"}

@@ -163,14 +163,8 @@ def _central_db():
     return _central
 
 
-def _book_titles(now: float | None = None) -> dict:
-    """book_id → 书名。书名在中心库 progress.volume，**不在任务库**：以前拿任务库连接去读，任务库是 D1 guji-jobs 时每拍一次
-    「no such table: progress_volume」500（12-23 Web 报：每 10 分钟 510 次）。现在走中心库连接，读到缓存 1 小时，
-    失败缓存空表 15 分钟（退避），读不到就只用登记的简称。"""
-    t = time.time() if now is None else now
+def _fetch_titles(t: float) -> None:
     c = _titles
-    if t - c["at"] < (_TITLES_TTL_S if c["ok"] else _TITLES_FAIL_S) and c["at"]:
-        return c["v"]
     try:
         from .._cv import jobs_store as S
         rows = _central_db()(lambda conn: S._rows(conn.execute(
@@ -180,8 +174,31 @@ def _book_titles(now: float | None = None) -> dict:
         if isinstance(e, KeyboardInterrupt):
             raise
         c.update(at=t, ok=False, v={})
-    return c["v"]
 
+
+def _book_titles(now: float | None = None, *, sync: bool = True) -> dict:
+    """book_id → 书名。书名在中心库 progress.volume，**不在任务库**：以前拿任务库连接去读，任务库是 D1 guji-jobs 时每拍一次
+    「no such table: progress_volume」500（12-23 Web：每 10 分钟 510 次；5xx 还会重试 5 次、每次白等约 30 秒，拖慢 run-one／work／submit）。
+    现在走中心库连接，读到缓存 1 小时，失败缓存空表 15 分钟（退避），读不到就只用登记的简称。
+    ``sync=False``（看板渲染用）：缓存过期只在后台线程刷新，本次立刻用旧的，不让 run-one／work／submit 等它。"""
+    t = time.time() if now is None else now
+    c = _titles
+    if c["at"] and t - c["at"] < (_TITLES_TTL_S if c["ok"] else _TITLES_FAIL_S):
+        return c["v"]
+    if sync:
+        _fetch_titles(t)
+        return c["v"]
+    if not c.get("busy"):
+        c["busy"] = True
+
+        def go():
+            try:
+                _fetch_titles(time.time())
+            finally:
+                c["busy"] = False
+        import threading
+        threading.Thread(target=go, daemon=True).start()
+    return c["v"]
 
 def _table(conn, S, jobs, done_rows, now) -> dict:
     done = [{"kind": d["kind"], "spec": {"steps": d["steps"], "pages": d["pages"]}, "secs": d["secs"]}
@@ -195,7 +212,7 @@ def _table(conn, S, jobs, done_rows, now) -> dict:
     for r in S._rows(conn.execute("SELECT job_id, name FROM jobs.result WHERE kind = 'pack' AND job_id = ANY(%s)"
                                   " ORDER BY id", ([j["id"] for j in jobs],))):   # 只取看板上这些任务的，不再整表读
         results.setdefault(r["job_id"], r["name"])
-    titles = _book_titles()
+    titles = _book_titles(sync=False)
     ahead = 0
     rows = []
     for j in jobs:

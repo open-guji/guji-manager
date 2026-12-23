@@ -1,1 +1,1 @@
-- 看板书名改走中心库连接（以前拿任务库连接读 progress.volume，任务库是 D1 guji-jobs 时每拍一次 `no such table: progress_volume` 的 500，Web 报每 10 分钟 510 次）；读到缓存 1 小时，失败退避 15 分钟，不再每拍重试。DecisionsClient 的请求带 `x-guji-src`（来源标签）。
+- 看板书名改走中心库连接（以前拿任务库连接读 progress.volume，任务库是 D1 guji-jobs 时每拍一次 `no such table: progress_volume` 的 500，Web 报每 10 分钟 510 次）；读到缓存 1 小时，失败退避 15 分钟，不再每拍重试；缓存过期时看板渲染不等中心库，后台刷新（不拖慢 run-one、work、submit）。DecisionsClient 的请求带 `x-guji-src`（来源标签）。
