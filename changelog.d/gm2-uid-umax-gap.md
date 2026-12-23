@@ -1,1 +1,0 @@
-- `guji uid advance`：book-text 里的号高过账 u_max 时在发号前报出（结果带 `u_max_gap`），`GUJI_UID_STRICT_UMAX=1` 则停；新增 `guji uid set-umax <册> <N> [--write]`（册级行抬账 u_max，只增不改）。

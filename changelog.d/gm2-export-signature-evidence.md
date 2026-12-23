@@ -1,1 +1,0 @@
-- glyph.db 导出指纹（`export_signature`）把 admissions.evidence 和 evictions 算进去：只补 level 时以前指纹不变，`db push --with-glyph` 判「没变」不导出，推库显示成功实际 0 变更。旧状态里记的 v1 指纹按前半部分比，升级后不会整库导出一次。`db push --with-glyph` 没导出时在 stderr 明说，写入后要从中心库读回，别读本机工作区。

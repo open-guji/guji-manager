@@ -2,6 +2,25 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.106] - 2026-12-23
+
+> 发版说明（GM2）：**`guji decision push --dry-run` 从 v0.8.26 起一直会真推**（没把干跑传下去），本版修好（0cbf07dc）；12-17 到现在用它当干跑的，可能已经真推过，按决定 id 推不会重复，但请自查。同册抢单互斥（自领不抢同册刚派出去、还没被领走的单，10 分钟后放开）。land-web 骨架数据目录隔离（不再清别人的 GUJI_DATA_HOME 副本）。GM4 三史 u 错位落字闸：账里该 u 的格号与书文不一致的票不落、列进 root/待换包后落/<书>.tsv 每轮重试（后汉书 4,994、汉书 1,412 格要换包后才能落）。落库按 u 取图缺省开（GUJI_GLYPH_U_STRICT=0 关）；匿名老票暂停自动落（GUJI_LAND_WEB_ANON_NOROLE）。夹注格 AI 暂停仍在。
+
+- PATCH（12-23，CV0）：待审卡候选 `cands/1` 排序：整理本字只有「整理本」这一份证据（无校准 p、库相似度不是最高、上下文 logp 没高出 3）时，单字识别（cv 3f glyph_ocr）首选把握 ≥0.95 的刻形字排第一、整理本字第二（GM4 康熙 04 167 格：羙→美、觧→解、飲→飮…）。只改先后，不删候选、不动放行；没有识别分的书一格不变（现在只有康熙带识别分）。开关 `GUJI_CANDS_OCR_FIRST` **暂缺省关**，康熙＋另一种版式各一册量完、首位没越改越错，就在同一版里改成缺省开（不长期关）。
+- 交单预检「--from 从中间步起、base=main 却没有 main 包」现在按单上的书仓（ws_repo／ws_glob）取 R2 工作区名，交单机没配工作区也能查（以前只提示「没核」就放过，#31095 到执行机才「R2 里没有产物包」）；拒单时列这个书仓下 R2 里有包的册、提醒核册名写法。执行机铺底遇到「R2 里没有…产物包」算终态失败，不再当环境失败退回排队换机器重试。
+- PATCH（12-23，GM2）：同册抢单互斥。派单器派出、还没被领走的单（queued 且 10 分钟内有 dispatch 事件）也算占用同册：自领机（不指定单号）不再领同书同册的另一张（#31052/#31053、#31039/#31041、#30931 的竞态）；超过 10 分钟没被领走就放开；派单按单号领自己那张不受影响。`GUJI_JOBS_DISPATCH_HOLD_MIN` 改分钟数，0＝关闭。只多读同册 queued 单与它们的 dispatch 事件（走 job_book／event_job 索引）。
+- 修：`guji decision push <ws> --dry-run` 没把 dry_run 传给 push_pending，会真推并删 pending（12-23 04:05Z 误推 988g25ri0x 3 条）；现在干跑只数不推。decision 其它子命令、`guji db pull／branch` 收到 --dry-run 直接报错。加全仓检查：收了 --dry-run 却没用、调用唯一带 dry_run 参数的函数却没传，测试失败。
+- glyph.db 导出指纹（`export_signature`）把 admissions.evidence 和 evictions 算进去：只补 level 时以前指纹不变，`db push --with-glyph` 判「没变」不导出，推库显示成功实际 0 变更。旧状态里记的 v1 指纹按前半部分比，升级后不会整库导出一次。`db push --with-glyph` 没导出时在 stderr 明说，写入后要从中心库读回，别读本机工作区。
+- 落库取图按 u：`glyphdb_admit` 里事件带 u、在现行切分的绑定里却找不到时，不再退回按格号取图，不取图、不进库，计入 `unbound` 并列在 `unbound_keys`（两套切分格号错开时按格号会取到别格，脉经 v2:1:14:9:17a 标冷、图是惡）。没有 u 的旧事件照旧按格号再由备选切法闸核。`GUJI_GLYPH_U_STRICT=0` 关闭。
+- `guji_jobs guard` 收工（正常、异常、被打断）立刻把 guard.stamp 改成已过期，不再留 120 秒有效期（#31036：守满后 120 秒内机器又领了单，会话已收工、容器被回收，单失联）。stamp 只改旧不删（删了等于没用过 guard，反而放开领单）。
+- PATCH（12-23，GM2）：`guji feedback land-web` 的骨架目录（缺省 ~/land-web/ws/<ws>）每趟会把 `.central-state.json` 的 base 清空；若 `--root`／GUJI_LAND_WEB_ROOT 指到了真工作区，之后推库会报「字形库快照本机文本已变」（史記 12-23：base 只剩 44 条）。现在认出状态基准里有骨架不会拉的路径（非 books/ config/ feedback/）就拒绝重置并提示改用专用目录；骨架状态带标记 land_web_skeleton。
+- PATCH（12-23，GM2）：`guji feedback land-web` 的骨架数据目录改放 `<--root>/data-home`（运行期间覆盖 GUJI_DATA_HOME，子进程继承）。原来数据目录＝$GUJI_DATA_HOME/<分支>/<工作区 id>，同工作区 id 的副本共用，骨架重置状态会清空别人新拉的副本的 base（史記 12-23 SJ 的 gdh_p）。
+- 读者票「匿名号自己确认自己」不再算人裁（CV0 12-23，同 cv 0f4054b3 口径）：新 `reader_vote`，evidence／decision_ai_gap／pin_level／ai_hold／land_web／settle_sync／pack_stats／char_track 统一用它（优先 cv `anon_allowed`，旧 cv 退回 feedback.events）。
+- 本人匿名号（owner_ids）与 cv 白名单一样不算自确认；`GUJI_LAND_WEB_ANON_NOROLE=1` 让 `is_unvetted_anon` 放开（＝12-19 旧口径，用户答复后用）。
+- `guji uid advance`：book-text 里的号高过账 u_max 时在发号前报出（结果带 `u_max_gap`），`GUJI_UID_STRICT_UMAX=1` 则停；新增 `guji uid set-umax <册> <N> [--write]`（册级行抬账 u_max，只增不改）。
+- land-web 提交标题按事件级别写（人裁／AI级），不再一律写「网站人裁定字」。
+- `ruling_void --kind confirm` 撤完若有格在**本册**里既没有开着的待审卡、也没有别的有效（human／ai）裁定，实删时缺省拒做并列出这些格，要先 `pending add … --from-void --expect-u` 开卡（或确认另有人管后加 `--allow-orphan`）；演练也报「无卡孤格」。按册＋格号＋u 三者查，不会被别册同 u 撞号骗过（`orphan_cells`，tests/test_ruling_void_orphan.py，全唐文／史記两册回放）。
+
 ## [0.8.105] - 2026-12-23
 
 > 发版说明（GM2）：**夹注格 AI 放行暂停仍在**，本版只加「点名批次」通道，名单缺省为空、不放行任何格，KX 的夹注各批要等 CV4 签认后加批名才走；整机重启后读回上次最后几行并写明距最近一次 run-one-wait 发起多少秒；pending add 加 --expect-u／--from-void 防 u 跨册撞号。
