@@ -44,7 +44,7 @@ def test_few_anchors_is_missing():
 
 def test_no_ref_reports_missing(tmp_path):
     rows, det = M.check_vol("wsX", "01", str(tmp_path), str(tmp_path), {}, "t")
-    assert [r["quality"] for r in rows] == ["MISSING", "MISSING"] and rows[0]["value"] is None and det == []
+    assert {r["quality"] for r in rows} == {"MISSING"} and len(rows) == 4 and rows[0]["value"] is None and det == []
 
 
 def test_classify_tags():
