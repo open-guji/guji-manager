@@ -50,6 +50,19 @@ def check_no_fake_human(d: dict, caller_kind: str = "script") -> None:
                      f"人裁请带 level=human 由人确认后代落，机器的 source 写脚本名（如 land-web、claude-xxx）")
 
 
+def check_target_ints(d: dict) -> None:
+    """``extra._ev.target`` 里的 page／col／slot 必须是整数（或没有）：夹注的 a／b 在 key 里，不进 slot；字符串写进去，
+    cv 读事件时 Event 校验过不了，整本书的重跑会卡在「人裁自检」（12-23 后汉书／汉书 5 条 sanshi-gold-1222，CV1 报）。"""
+    ex = d.get("extra")
+    t = ((ex.get("_ev") or {}).get("target")) if isinstance(ex, dict) and isinstance(ex.get("_ev"), dict) else None
+    if not isinstance(t, dict):
+        return
+    for k in ("page", "col", "slot"):
+        v = t.get(k)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+            raise ValueError(f"决定 {d.get('id') or d.get('cellKey')} 的 extra._ev.target.{k}={v!r} 不是整数（夹注 a／b 只放 key，不进 slot）")
+
+
 def check_book_matches_key(d: dict) -> None:
     """book 必须等于 cellKey 首段（12-22：汉书 174 条 book 写成三位补零／书 ID，按册读漏裁定；全库普查 40 万行只有这类 211 条不符）。
     只比字面，不假定位数（康熙等书三位、两位并存）；没有 cellKey 或格键里没有「:」的（非单字格）不查。"""
@@ -205,6 +218,7 @@ class DecisionsClient:
         不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
         check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
         check_book_matches_key({"id": id, "book": book, "cellKey": cell_key})
+        check_target_ints({"id": id, "cellKey": cell_key, "extra": extra})
         body = {"caller": {"kind": caller_kind, "id": by}, "ws": ws, "book": book, "unit": unit, "u": u, "kind": kind, "value": value,
                 "u2": u2, "sub": sub, "cellKey": cell_key, "item": item, "note": note, "source": source, "batch": batch,
                 "extra": extra or {}, "id": id, "ts": ts, "level": level, "confirmed": confirmed, "confirmedBy": confirmed_by}
@@ -219,6 +233,7 @@ class DecisionsClient:
         tot = {"submitted": 0, "inserted": 0}
         for d in decisions:
             check_no_fake_human(d, caller_kind)
+            check_target_ints(d)
             fix_book_from_key(d)
         for i in range(0, len(decisions), 500):
             r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},
