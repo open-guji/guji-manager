@@ -8,8 +8,12 @@ def _idx(*a):
 def test_by_u_not_by_cell():
     miss = []
     # u7 现在挂在 v:12:3:5a（重切后），不是判字当时的格号
-    fr = F.frame_of_u("v", 7, cell_of=lambda u, b: "v:12:3:5a", index_of=_idx(), miss=miss)
-    assert fr == {"space": F.SPACE, "bbox": [1.0, 2.0, 3.0, 4.46], "cells_sha": "sha1", "by": "u"} and not miss
+    # 夹注格（a/b）用同一版的收紧字框；没有收紧框就不写、记 miss
+    fr = F.frame_of_u("v", 7, cell_of=lambda u, b: "v:12:3:5a", index_of=lambda b, p: ({(3, 5, "a"): ([1, 2, 3, 4.456], "c")}, "sha1", None, {(3, 5, "a"): [1.5, 2.5, 2.5, 3.5]}), miss=miss)
+    assert fr == {"space": F.SPACE, "bbox": [1.5, 2.5, 2.5, 3.5], "cells_sha": "sha1", "by": "u"} and not miss
+    assert F.frame_of_u("v", 7, cell_of=lambda u, b: "v:12:3:5a", index_of=_idx(), miss=miss) is None and "收紧框" in miss[0]
+    fr = F.frame_of_u("v", 7, cell_of=lambda u, b: "v:12:3:4", index_of=_idx(), miss=[])          # 正文格仍是切分格框
+    assert fr["bbox"] == [10.0, 20.0, 30.0, 40.0]
 
 
 def test_stack_cell_uses_whole_cell():

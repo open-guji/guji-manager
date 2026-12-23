@@ -65,8 +65,8 @@ def voted_us(conn, ws: str, vol: str, us: list[int]) -> set[int]:
     """中心库 text_decision 里这册这些 u 有票的（按册＋u，分段查）。"""
     out: set[int] = set()
     us = sorted(set(us))
-    for i in range(0, len(us), 200):
-        part = us[i:i + 200]
+    for i in range(0, len(us), 50):
+        part = us[i:i + 50]
         rows = conn.execute(f"SELECT DISTINCT u FROM text_decision WHERE ws=? AND book=? AND unit='cell' AND u IN ({','.join('?' * len(part))})",
                             (ws, vol, *part)).fetchall()
         out |= {int(r[0]) for r in rows if r[0] is not None}
@@ -136,10 +136,28 @@ def main(argv=None) -> int:
     if land.db_only(ws, "sync", [rel]) != 0:
         print("✗ 推条目文件失败（已写本机，下次先补推）", file=sys.stderr)
         return 1
+    central = _central_ok(conn, _ws_name(ws), a.book, todo)
+    print(f"读回中心库：{central}/{len(todo)} 条 box 一致")
     back = P.ItemStore.open(data, text_id, a.book)
     ok = sum(1 for r, box in todo if (back.items.get(r["id"]) or {}).get("box") == box)
     print(f"读回本机：{ok}/{len(todo)} 条 box 一致")
-    return 0 if ok == len(todo) else 1
+    return 0 if ok == len(todo) and central == len(todo) else 1
+
+
+def _central_ok(conn, ws: str, vol: str, todo) -> int:
+    """中心库 pending_live 里这些条目的最后一版 box 与写入的一致的条数（每次 50 个 id，D1 变量数有限）。"""
+    want = {r["id"]: box for r, box in todo}
+    ids = sorted(want)
+    n = 0
+    for i in range(0, len(ids), 50):
+        part = ids[i:i + 50]
+        rows = conn.execute(f"SELECT item_id, raw FROM pending_live WHERE ws=? AND vol=? AND item_id IN ({','.join('?' * len(part))})", (ws, vol, *part)).fetchall()
+        for iid, raw in rows:
+            try:
+                n += json.loads(raw).get("box") == want[iid]
+            except (TypeError, ValueError):
+                pass
+    return n
 
 
 def _ws_name(ws: Path) -> str:
