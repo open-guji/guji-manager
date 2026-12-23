@@ -1022,22 +1022,30 @@ def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
             cell = _ledger_cell_of_u(bk, page, a.get("u"), memo)
             return cell if cell else NO_U_BIND
         return e.target.key
-    return usable(row)
+    got = usable(row)
+    if got is None and isinstance(row, dict) and row.get("status") == "review":
+        # 绑定因框重叠（IoU）不够判「待审」，但事件的 u 在现行身份账里正指着绑定给的那个格：u 是身份，框只是辅助。
+        # 例：sanshi-gold-1222 详情点选的框 x 方向是镜像的（y 对得上），母、𫝊 两条 IoU 0.43／0.57 被丢（GM2 12-23）。
+        a = e.target.anchor
+        if isinstance(a, dict) and a.get("u") and row.get("bound") \
+                and _ledger_cell_of_u(bk, page, a.get("u"), memo) == row.get("bound"):
+            return row.get("bound")
+        # 事件没写 u（anchor.u 空）：绑定给的格就是事件键、该键在现行账里有 u、事件晚于该页账的最后一版（判字时就是这版切分）→ 同样采信
+        if isinstance(a, dict) and not a.get("u") and row.get("bound") and row.get("bound") == row.get("key"):
+            m, ts = _ledger_page(bk, page, memo)
+            if row["bound"] in m and str(e.ts or "") >= ts:
+                return row["bound"]
+    return got
 
 
-def _ledger_cell_of_u(book: str, page: int, u, memo: dict) -> str | None:
-    """本页现行身份账（feedback/uid/<册>.jsonl 里该页最后一条的 map）里 u 现指的格键；没有就 None。"""
-    try:
-        u = int(u)
-    except (TypeError, ValueError):
-        return None
-    key = ("_ledger", book, page)
+def _ledger_page(book: str, page: int, memo: dict) -> tuple[dict, str]:
+    """本页现行身份账（feedback/uid/<册>.jsonl 里该页最后一条）的 (map: 格键→u, 该条时间)；读不到就 ({}, "")。"""
+    key = ("_ledger_page", book, page)
     if key not in memo:
-        inv: dict[int, str] = {}
+        last, ts = {}, ""
         try:
             from .._cv import feedback_root
             p = Path(feedback_root()) / "uid" / f"{book}.jsonl"
-            last = None
             if p.exists():
                 for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
                     try:
@@ -1045,12 +1053,24 @@ def _ledger_cell_of_u(book: str, page: int, u, memo: dict) -> str | None:
                     except ValueError:
                         continue
                     if r.get("page") == page and isinstance(r.get("map"), dict):
-                        last = r["map"]
-            inv = {int(v): k for k, v in (last or {}).items() if isinstance(v, int)}
-        except Exception:                                 # noqa: BLE001  读不到账就当没有，走原来的 NO_U_BIND
-            inv = {}
-        memo[key] = inv
-    return memo[key].get(u)
+                        last, ts = r["map"], str(r.get("ts") or "")
+        except Exception:                                 # noqa: BLE001  读不到账就当没有
+            last, ts = {}, ""
+        memo[key] = (last, ts)
+    return memo[key]
+
+
+def _ledger_cell_of_u(book: str, page: int, u, memo: dict) -> str | None:
+    """本页现行身份账里 u 现指的格键；没有就 None。"""
+    try:
+        u = int(u)
+    except (TypeError, ValueError):
+        return None
+    m, _ts = _ledger_page(book, page, memo)
+    for k, v in m.items():
+        if v == u:
+            return k
+    return None
 
 
 def _has_binding(e: Event, book: str, bindings_of, memo: dict) -> bool:
