@@ -110,3 +110,12 @@ def test_key_only_target_gets_page_col_idx_from_key(lib):
     r = c.execute("SELECT page, col, idx FROM instances WHERE instance_id=?", (f"v2:{KEY}",)).fetchone()
     c.close()
     assert r and str(r[0]) == "64" and r[1] == 3 and r[2] == 18
+
+
+def test_backfilled_ballot_after_retire_moment_readmits(lib):
+    """脉经 2:64:3:18a「千」实情（CV0 12-23）：05:37:51 只退样本，本人 05:50:16 点的票经补记行（bf:<票号>）入库——撤后的新人裁，放行。"""
+    _seed_revoked(lib)
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    e = _ev("2026-12-23T05:50:16Z").model_copy(update={"id": "bf:cr:i:abook:pi_x:V~1"})
+    r = glyphdb_admit([(e, None)], db_path=str(lib))
+    assert r.added == 1 and _prov(lib) == "human" and not r.revoked_hold
