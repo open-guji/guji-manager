@@ -28,6 +28,16 @@ def load_blank(path: Path | str | None = None) -> dict:
         return {}
 
 
+KNOWN_FILE = Path(__file__).parent.parent / "config" / "zero_text_known.json"
+
+
+def load_known(path: Path | str | None = None) -> set[str]:
+    try:
+        return set(json.loads(Path(path or KNOWN_FILE).read_text(encoding="utf-8")).get("known") or [])
+    except (OSError, ValueError):
+        return set()
+
+
 def failed_pages(root: Path | str, book: str, steps: list[str] | None = None) -> dict[str, list[int]]:
     """{步: [页]}：每步 `_manifest.jsonl` 里页键最新记录是 failed 的页。"""
     out: dict[str, list[int]] = {}
@@ -89,10 +99,14 @@ def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None, ws
 def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None,
           ws: str | None = None, blank: dict | None = None) -> dict:
     res = {"failed": failed_pages(root, book, steps)}
+    ws = ws or ""
     if steps and not any(s in ("char_decide", "seed_admit") for s in steps):
         res["zero_computed"], res["zero_text"] = False, []
     else:
         res["zero_computed"], res["zero_text"] = zero_text_pages(root, book, nonbody, ws, blank)
+    known = load_known() if ws else set()          # 12-23 main 包里已有的 0 字页（基线）：只告警不拦，新出现的才拦
+    res["zero_known"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" in known]
+    res["zero_text"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" not in known]
     return res
 
 
@@ -128,5 +142,11 @@ def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None
 
 
 def note(pc: dict) -> str | None:
-    """没算的提示（不拦）。"""
-    return None if pc.get("zero_computed") else "没算 0 字页（包里没有定字层）；失败页已查"
+    """没算的提示、已知基线 0 字页提示（都不拦）。"""
+    out = []
+    if not pc.get("zero_computed"):
+        out.append("没算 0 字页（包里没有定字层）；失败页已查")
+    if pc.get("zero_known"):
+        out.append(f"另有 {len(pc['zero_known'])} 页 0 字页是 12-23 起的已知基线（config/zero_text_known.json），只告警：{'、'.join(map(str, pc['zero_known'][:12]))}"
+                   + ("…" if len(pc["zero_known"]) > 12 else "") + "；看图后真空白登记 blank_pages.json，漏字补好后从基线删")
+    return "；".join(out) or None

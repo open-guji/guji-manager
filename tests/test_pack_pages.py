@@ -96,3 +96,11 @@ def test_registered_blank_page_exempt_but_failed_not(tmp_path):
     assert pc["zero_text"] == [] and pc["failed"] == {"row_segment": [2]}      # 失败页不认空白名单
     assert PG.check(tmp_path, "bk", ws="w2", blank=blank)["zero_text"] == [2]  # 别的书同名册不豁免
     assert PG.load_blank().get("988g3f0wsu:24:48")
+
+
+def test_known_baseline_warns_new_blocks(tmp_path, monkeypatch):
+    _book(tmp_path, pages=(2, 3))
+    monkeypatch.setattr(PG, "load_known", lambda *a, **k: {"w1:bk:2"})
+    pc = PG.check(tmp_path, "bk", ws="w1", blank={})
+    assert pc["zero_known"] == [2] and pc["zero_text"] == [3]       # 已知基线只告警，新增才拦
+    assert PG.blocks(pc) and "已知基线" in PG.note(pc)
