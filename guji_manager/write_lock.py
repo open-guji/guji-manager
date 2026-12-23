@@ -34,10 +34,10 @@ def locked(text: str, now: dt.datetime | None = None) -> str:
     """非空串＝锁还在（串里写原因）。"""
     now = now or dt.datetime.now(dt.timezone.utc)
     for line in text.splitlines():
-        m = re.match(r"\s*状态[:：]\s*(锁定|已解锁)(.*)", line)
+        m = re.match(r"\s*状态[:：]\s*(已?锁定|已解锁)(.*)", line)
         if not m:
             continue
-        if m.group(1) != "锁定":
+        if m.group(1) not in ("锁定", "已锁定"):
             return ""
         t = re.search(r"(\d{1,2}):(\d{2})", m.group(2))
         if not t:

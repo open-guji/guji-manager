@@ -63,3 +63,11 @@ def test_same_judgement_as_vol_gate():
     spec.loader.exec_module(vg)
     for t in ("状态：已解锁", "状态：锁定", "状态：锁定，至 00:01", "无状态行", "状态：锁定，至 23:59"):
         assert bool(WL.locked(t)) == bool(vg.locked(t)), t
+
+
+def test_locked_recognizes_yi_suoding_wording():
+    """12-23：殿本写库锁文件写「状态：已锁定」，旧正则只认「锁定」，锁形同虚设（GM4 的 land-web 推库 5 次撞 ZM 持锁期）。"""
+    from guji_manager import write_lock as W
+    assert W.locked("状态：已锁定\n\n谁：ZM-收尾") == "锁定（未写至何时）"
+    assert "锁定至" in W.locked("状态：已锁定，至 23:59\n谁：ZM")
+    assert W.locked("状态：已解锁") == ""
