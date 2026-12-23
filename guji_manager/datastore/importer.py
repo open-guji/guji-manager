@@ -180,6 +180,12 @@ IMAGE_EVICT_WORDS = ("图", "圖", "切坏", "切壞", "不净", "不淨", "脏"
 RELEASED_REPUSH: list[str] = []                 # 本进程里被「新人裁」放行的实例号（留记录，推库后由调用方读）
 
 
+def _base_event(eid: str) -> str:
+    """补记行 ``bf:<原票号>`` 与原票是同一次人裁：比「是不是同一条依据」时去掉前缀，
+    不然把当初撤掉的那张票补记一遍就算「新人裁」绕过撤例（c8-own-vote-backfill-1223，CV0 12-23）。"""
+    return eid[3:] if eid.startswith("bf:") else eid
+
+
 def _released_by_new_ruling(cur, ws: str, ids: list[str], by_tbl, ev_at: dict[str, str],
                             ev_reason: dict[str, str]) -> set[str]:
     """撤例只对当时那条入库事件有效：入库行带着一条**不是当初被撤样本所依据**（读不出旧事件时退回「晚于撤例」）、level=human、确认过的裁定事件号来，
@@ -203,7 +209,7 @@ def _released_by_new_ruling(cur, ws: str, ids: list[str], by_tbl, ev_at: dict[st
         part = ids[n:n + 40]
         cur.execute("SELECT instance_id, evidence FROM glyph_admissions WHERE ws = %s AND instance_id = ANY(%s)", [ws, part])
         for iid, evd in cur.fetchall():
-            old_evs[iid] = set(_evidence_events(evd))
+            old_evs[iid] = {_base_event(e) for e in _evidence_events(evd)}
     out: set[str] = set()
     for i in ids:
         if any(w in ev_reason.get(i, "") for w in IMAGE_EVICT_WORDS):
@@ -211,7 +217,7 @@ def _released_by_new_ruling(cur, ws: str, ids: list[str], by_tbl, ev_at: dict[st
         for e in evs_of.get(i, []):
             ts, ok = info.get(e, ("", False))
             # 按事件比：依据的人裁事件不是当初被撤那条所依据的，就是新入库；读不出旧事件时才退回比时间
-            fresh = (e not in old_evs[i]) if old_evs.get(i) else bool(ts and ts > ev_at[i])
+            fresh = (_base_event(e) not in old_evs[i]) if old_evs.get(i) else bool(ts and ts > ev_at[i])
             if ok and ts and fresh:
                 out.add(i)
                 RELEASED_REPUSH.append(f"{ws}/{i}（新人裁 {e}）")

@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.115] - 2026-12-23
+
+> 发版说明（GM2）：入库步修复（已撤样本不被自动入库收回、没框残行不入库、同日先撤后裁按撤例时刻比、推库闸把补记票视同原票）；单推册 yaml 缺 pins 行就拒、pins 只许追加的安全单推；整册重跑存包警告。「入库步也认只有 evictions 行的撤销」留 0.8.116。
+
+单推册 yaml（db push --only）时，yaml 写的 corpus 号在中心库钉子账里没有就拒推并说明缺哪行（脉经 3–6 册 n7 漏推）；GUJI_PIN_GAP_OK=1 绕过。
+db push --only 可推 config/corpus-pack/pins/（只许追加新行、旧行逐字不变）；corpus pin 写完提示钉子账要一起推。
+两字母格号（嵌套小注 18aa/18ab）：存包 uncut 检查、evidence 依据格、land_gate 文中格号改认 [ab]{0,2}，与其他处一致。
+存包检查加告警：切分标了字（kind 非 blank）而 cell_shrink 没收的格，列出页:列:格号，不拦（全上古文 001 p135:12:14a 漏字）。
+- `glyphdb_admit`：库里 provenance=human_revoked_<日期> 的格，写事件早于或等于撤销日的不再重放收回（原来被「机器刻例升人裁」那条路撤了重进；脉经 2:64:3:18a「千」）；晚于撤销日的新人裁才可能重进。入库行的页／列／位优先取事件 target，缺（会员票只带格键）就从格键取，不再写空页、col 0、idx 0 的残行（tests/test_glyphdb_admit_revoked.py）。
+- 已撤样本的比对由日期改按时刻：库里 evictions 有撤例时刻（`at`）就用它，事件 ts 晚于它才可重进（同日先撤后裁放行、先裁后撤挡住）；没有撤例时刻时事件日早于撤销日的挡、晚于的放行，同日的不自动入库也不丢，记进 `ConsumeResult.revoked_hold` 列清单。
+
 ## [0.8.114] - 2026-12-23
 
 > 发版说明（GM2）：**0 字页不再拦存包**（包照存、记待核，标 main／换包仍拦；汉书 52:90、53:146 空白页已登记），待审卡开着的格换包保书文，整簇点选入库带标记，自动重算跳过已出 v0.1 册（册号按数值比），认不出票每日核对，待审对账复审卡按现字关（缺省关，开卡意图 recheck_intent 收紧）。

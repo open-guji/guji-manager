@@ -53,3 +53,17 @@ def test_staged_rev_not_counted_as_in_use(monkeypatch):
     monkeypatch.setattr(S, "norm_vol", lambda v: v)
     assert [r for r, _, _ in SH.rev_history(None, "b", "1")] == [1]
     assert [r for r, _, _ in SH.rev_history(None, "b", "1", extra_rev=2)] == [1, 2]
+
+
+def test_plan_u_lost_falls_back_to_box_and_char():
+    items = [{"event": f"e{i}", "key": f"14:83:8:{i}", "ts": "t", "shape": sh, "u": i, "page": 83, "bbox": [100, 200, 140, 240]}
+             for i, sh in ((1, "仕"), (2, "逋"), (3, "全"), (4, None))]
+    hits = {"e1": [(0.72, "14:83:8:12b", "仕"), (0.06, "14:83:8:12a", "曰")],
+            "e2": [(0.9, "14:83:7:2", "年"), (0.0, "14:83:8:1", "陵")],      # 字对不上
+            "e3": [],                                                      # 版心残字：新框处没格
+            "e4": [(0.9, "14:83:7:3", "一"), (0.0, "14:83:8:1", "陵")]}       # 裁定没带字
+    seq = iter(["e1", "e2", "e3", "e4"])
+    rows, bad = A.plan(items, {83: (0.0, 0.0)}, lambda p, u: (None, f"u{u} 不在本页现行账行"), new_rev=2,
+                       match_box=lambda p, b: hits[next(seq)])
+    assert [r["event"] for r in rows] == ["e1"] and rows[0]["evidence"]["method"] == "shift+char" and rows[0]["evidence"]["u_lost"]
+    assert [b["event"] for b in bad] == ["e2", "e3", "e4"] and all(b["u_lost"] for b in bad)

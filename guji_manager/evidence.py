@@ -19,7 +19,7 @@ KINDS = ("图", "参校", "同位", "事件", "点选")
 FOR_PUT_CHAR = frozenset({"事件", "点选"})
 FOR_RELEASE_LOSS = frozenset({"图", "参校", "同位"})
 _LINE = re.compile(r"^\s*依据\s*[:：]\s*(.+?)\s*$", re.M)
-_CELL = re.compile(r"^(-?\d+):(-?\d+):(\d+)([ab]?)(?:\.\d+)?$")
+_CELL = re.compile(r"^(-?\d+):(-?\d+):(\d+)([ab]{0,2})(?:\.\d+)?$")
 _SHA = re.compile(r"^[0-9a-f]{8,64}$")
 _EVT = re.compile(r"^evt_[\w-]{6,}$")
 #: 同 ai-team process/pre_push_check.py 的 PATS（公开仓不放这些）

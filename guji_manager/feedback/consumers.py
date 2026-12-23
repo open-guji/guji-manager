@@ -8,7 +8,7 @@ P1 只实现 `gold_add`（事件 → 金标条目），另外两个（glyphdb_ad
 
 from __future__ import annotations
 
-from .levels import HUMAN_PROV_SQL, is_human_prov
+from .levels import HUMAN_PROV_SQL, REVOKED_PROV_PREFIX, is_human_prov
 from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, is_decide_step
 from .decide_events import invalidate_decide
 
@@ -76,6 +76,7 @@ class ConsumeResult:
     unbound_keys: list[str] = None   # type: ignore[assignment]  —— 有 u 却在现行切分的绑定里找不到的格（不取图、不进库，GM2 12-23）
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
     errors: list[str] = None   # type: ignore[assignment]
+    revoked_hold: list[str] = None   # type: ignore[assignment]  —— 已撤样本的格上、撤销时刻取不到又和撤销同日的新人裁：不自动入库也不丢，列清单（GM4 12-23）
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
     retry_ids: list[str] = None   # type: ignore[assignment]  —— 本次没真正处理、不该记「已消费」的事件 id（glyphdb_admit 本机没产物 no_products；12-08 events route 空消费修复）
     reasons: dict = None   # type: ignore[assignment]  —— glyphdb_admit：按设计没入库的事件 id → 原因（no_glyph_lib／叠格／印章遮挡／表格暂缓／备选切法闸…），日报据此扣除
@@ -93,6 +94,8 @@ class ConsumeResult:
             self.unbound_keys = []
         if self.frame_heavy_keys is None:
             self.frame_heavy_keys = []
+        if self.revoked_hold is None:
+            self.revoked_hold = []
         if self.details is None:
             self.details = []
         if self.retry_ids is None:
@@ -110,7 +113,7 @@ class ConsumeResult:
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
                 "table_hold": self.table_hold, "table_hold_keys": self.table_hold_keys, "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
                 **({"unbound_keys": self.unbound_keys} if self.unbound_keys else {}),
-                "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
+                "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys, "revoked_hold": self.revoked_hold,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
                 **({"skip_ids": [list(x) for x in self.skip_ids]} if self.skip_ids else {}),
@@ -888,6 +891,31 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.superseded += 1
             res.reasons[e.id] = "已有更晚人裁"
             continue
+        # 已撤的样本不被重放收回来（GM4 12-23，脉经 2:64:3:18a）：provenance=human_revoked_<日期> 的格，不能让下面 upgrade 把它当
+        # 「机器刻例升人裁」撤了重进。比的是时刻：库里 evictions 有这一格的撤例时刻（`at`）就用它——事件 ts 晚于撤例时刻才可能重进
+        # （同日先撤后裁放行、先裁后撤挡住）；没有撤例时刻时退到日期：事件日早于撤销日的挡、晚于撤销日的放行，**同日**的取不到时刻，
+        # 不自动入库也不丢，记进 `res.revoked_hold` 列清单。
+        if prev is not None and str(prev[0] or "").startswith(REVOKED_PROV_PREFIX):
+            day = str(prev[0])[len(REVOKED_PROV_PREFIX):]
+            ev_ts = str(e.ts or "")
+            ev_day = re.sub(r"\D", "", ev_ts)[:8]
+            row = db.conn.execute("SELECT at FROM evictions WHERE instance_id = ? ORDER BY at DESC LIMIT 1", (db_id,)).fetchone()
+            at = str(row[0]) if row and row[0] else ""
+            if at and ev_ts and re.sub(r"\D", "", at)[:8] == day:
+                blocked = re.sub(r"\D", "", ev_ts)[:14] <= re.sub(r"\D", "", at)[:14]
+                hold = False
+            elif not ev_day or not day.isdigit() or ev_day < day:
+                blocked, hold = True, False
+            elif ev_day == day:
+                blocked, hold = True, True
+            else:
+                blocked = hold = False
+            if blocked:
+                res.skipped += 1
+                res.reasons[e.id] = "已撤样本同日待核" if hold else "已撤样本"
+                if hold:
+                    res.revoked_hold.append(f"{e.target.key}\t{shape}\t{e.id}\t{ev_ts}")
+                continue
         # 来源按事件 level 写（GM2 12-22，接 CV3 草稿；脉经 v2:6:40:9:14「十」被 AI 看图标成「干」却记成 human 的根因）：
         # level=ai → provenance=auto（同 glyph_audit 改标路径）；其余（human、会员票、`user`、来源不明）一律仍按 human，不降级。
         # AI 级不覆盖库里已有的人裁刻例（同字不动、异字不改判），记 ai_skip_human。只管新入库，旧刻例不动。
@@ -943,8 +971,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
                       "shape": shape, "level": lv, **_cluster_evidence(e)},
-            page=str(e.target.page or ""), col=int(e.target.col or 0),
-            idx=int(e.target.slot or 0))
+            **_page_col_idx(e))
         if ok:
             res.added += 1
             if prov == "auto":
@@ -975,6 +1002,22 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.skipped += 1        # admit_instance 的幂等闸：已进过库
         _apply_approx(db, db_id, shape, e)
     return res
+
+
+def _page_col_idx(e) -> dict:
+    """入库行的页／列／位：优先事件 target；会员票等只带格键（target 没有 page／col／slot）的从格键 `book:page:col:slot` 取，
+    不再写出空页、col 0、idx 0 的残行（GM4 12-23，脉经 2:18:2:9a 等 5 条）。slot 的 a／b、叠格 .n 去掉。"""
+    t = e.target
+    page, col, slot = t.page, t.col, t.slot
+    if not (page and col and slot):
+        parts = str(t.key or "").split(":")
+        if len(parts) >= 4 and (parts[0] != "v2" or len(parts) >= 5):
+            kp = parts[-3:]
+            m = re.match(r"-?\d+", kp[2])
+            page = page or kp[0]
+            col = col or (int(kp[1]) if kp[1].lstrip("-").isdigit() else 0)
+            slot = slot or (int(m.group(0)) if m else 0)
+    return {"page": str(page or ""), "col": int(col or 0), "idx": int(slot or 0)}
 
 
 def _is_human_truth(e) -> bool:

@@ -407,6 +407,36 @@ def test_evicted_repush_new_event_older_than_eviction_released(repo, conn):
         import_commit(conn, repo, _commit(repo, _repush_files("来路作废", '{"event": "evt_old"}'), "c2"), dry_run=True)
 
 
+def test_evicted_repush_backfill_of_same_ruling_refused(repo, conn):
+    """当初依据 evt_old 的样本撤了，拿 bf:evt_old（同一张票的补记行）再推，不算新人裁，照拦。"""
+    from guji_manager.datastore.importer import EvictedRepushRefused, import_commit
+
+    _td(conn, "bf:evt_old", "2026-12-01T10:00:00Z")
+    base = _base(ids=IDS[:1], ex=IDS[:1], stale=b"")
+    base["W/output/glyph_store/admissions.jsonl"] = (
+        _line(instance_id=IDS[1], char="曰", provenance="auto", evidence='{"event": "evt_old"}',
+              admitted_at="2026-12-01T00:00:00Z") + "\n").encode()
+    import_commit(conn, repo, _commit(repo, base, "c0"))
+    with pytest.raises(EvictedRepushRefused):
+        import_commit(conn, repo, _commit(repo, _repush_files("来路作废", '{"event": "bf:evt_old"}'), "c1"), dry_run=True)
+
+
+def test_evicted_repush_backfilled_ballot_after_retire_released(repo, conn):
+    """脉经 2:64:3:18a「千」实情：被撤样本依据的是 AI 批事件，撤后本人点票经补记行 bf:<票号> 入库 → 依据不同，放行。"""
+    from guji_manager.datastore import importer
+    from guji_manager.datastore.importer import import_commit
+
+    _td(conn, "bf:cr:i:pi_x:V~1", "2026-12-03T00:00:00Z")            # 晚于撤例 12-02
+    base = _base(ids=IDS[:1], ex=IDS[:1], stale=b"")
+    base["W/output/glyph_store/admissions.jsonl"] = (
+        _line(instance_id=IDS[1], char="曰", provenance="auto", evidence='{"event": "evt_ai_batch"}',
+              admitted_at="2026-12-01T00:00:00Z") + "\n").encode()
+    import_commit(conn, repo, _commit(repo, base, "c0"))
+    importer.RELEASED_REPUSH.clear()
+    rep = import_commit(conn, repo, _commit(repo, _repush_files("只退样本 t", '{"event": "bf:cr:i:pi_x:V~1"}'), "c1"), dry_run=True)
+    assert any(IDS[1] in x for x in rep.repush_released)
+
+
 def test_bound_key_unanchored_accepted_when_u_matches_ledger(tmp_path, monkeypatch):
     """绑定「未锚定」（点选没带框）但事件 u 在现行账里正是事件键那一格 → 采信；u 对不上或没有 u 不采信（康熙 03:68:4:16a「歲」）。"""
     from types import SimpleNamespace as NS
