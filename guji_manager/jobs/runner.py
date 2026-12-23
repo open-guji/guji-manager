@@ -1345,7 +1345,8 @@ class Job:
 
     def _uid_advance_local(self) -> None:
         sp = self.spec
-        args = ["uid", "advance", sp["book"], "-w", self.ws or ""]
+        # 疑似换图平移的页只跳过那几页，不让一页拖得整册不入账（CV0 12-23：汉书12 p36 一页可疑，p20 带 u 裁定绑丢）
+        args = ["uid", "advance", sp["book"], "-w", self.ws or "", "--skip-shift-suspect"]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", sp["pages"]]
         try:

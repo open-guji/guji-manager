@@ -1109,3 +1109,25 @@ def test_retire_plan_classify_keeps_used_and_referenced():
     r = classify([5, 6, 7, 8], {6}, {"决定": {7}, "待审": {7, 8}, "事件锚": set()})
     assert r["可退"] == [5]
     assert r["保留"] == {6: ["书文在用"], 7: ["决定", "待审"], 8: ["待审"]}
+
+
+def test_advance_skip_shift_suspect_enters_other_pages(fb, monkeypatch):
+    """疑似平移的页只跳过它自己（执行机收尾前本机入账用，CV0 12-23 汉书12 p36 一页拖得整册不入账、p20 带 u 裁定绑丢）。"""
+    led = _shift_scenario(monkeypatch)
+    old2 = [Cell(f"{B}:2:1:{i + 1}", (1000, 100 + 60 * i, 1040, 150 + 60 * i), "天地玄黃"[i % 4]) for i in range(4)]
+    new2 = old2[:1] + [Cell(f"{B}:2:1:{i + 1}", c.box, c.c) for i, c in enumerate(old2[1:], start=1)]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led.append([make_line(B, 2, "D0+p0", {c.id: 100 + i for i, c in enumerate(old2)}, boxes=bx(old2))])
+    prev_from = source.from_products
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1, 2])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C9+p9" if pg == 1 else "D9+p9")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: prev_from(store, book, pg) if pg == 1
+                        else source.PageCut(pg, "D9+p9", new2, bx(new2)))
+    with pytest.raises(uid.ShiftSuspect):
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True)
+    assert list(r["shift_suspect"]) == [1] and r["entered"] == 1
+    led2 = Ledger.load(B)
+    assert led2.page(1)["cells_sha"] == "C0+p0"                       # 可疑页没入
+    assert led2.page(2)["cells_sha"] == "D9+p9" and sorted(led2.page(2)["map"].values()) == [100, 101, 102, 103]

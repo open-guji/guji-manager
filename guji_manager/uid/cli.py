@@ -76,10 +76,15 @@ def cmd_advance(a) -> None:
         if not sh:
             sys.exit(f"✗ {a.shift} 里没有册 {a.book} 的平移行")
     try:
-        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh)
+        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
+                    skip_shift_suspect=getattr(a, "skip_shift_suspect", False))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print(r)
+    if r.get("shift_suspect"):
+        lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
+        print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
+              "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表", file=sys.stderr)
     from .retired_hang import report as _hang
     h = _hang(r["book"], r.get("gone_u") or [])
     if h and h["gone"]:
@@ -654,6 +659,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                    help="参考这份 book-text 已发的号（缺省按 GUJI_BOOK_TEXT 找，找不到就不参考）")
     q.add_argument("--no-book-text", action="store_true", help="不参考 book-text，只看账")
     q.add_argument("--shift", metavar="TSV", help="拆页重拆换图后的平移表（册 页 dx dy，或 CV0 已换页表）：旧账框按它挪到新图坐标再配 u；账行记 shift")
+    q.add_argument("--skip-shift-suspect", action="store_true",
+                   help="疑似整页平移的页不入账、只报，其余页照常入（执行机收尾前本机临时入账用；正式入账别用，要 --shift）")
     q.add_argument("--shift-book", metavar="书名", help="平移表有「书」列时只取这本书的行（汉书／新唐书）")
 
     q = s.add_parser("init", help="用 book-text 现行 char＋cord 建第一份账")

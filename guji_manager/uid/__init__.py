@@ -250,11 +250,15 @@ def _stack_cells_gone(last: dict, cut) -> bool:
 
 def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, dry_run: bool = False,
             force: bool = False, booktext="auto", src: str = "advance", label: str | None = None,
-            shift: dict | None = None) -> dict:
+            shift: dict | None = None, skip_shift_suspect: bool = False) -> dict:
     """切字后入账：现行产物里每页的切分，cells_sha 与该页现行账行不同就入一行。返回统计。
 
     ``booktext``：book-text 这册的现状（``uid.booktext.BookTextState``）；缺省 ``"auto"`` 按册配置去找，``None`` 不参考。
-    参考时新号从 book-text 已发的最大号之上发，且要发新号的格若对得上 book-text 已发、账上没有的 u，就认领它（见 ``booktext``）。"""
+    参考时新号从 book-text 已发的最大号之上发，且要发新号的格若对得上 book-text 已发、账上没有的 u，就认领它（见 ``booktext``）。
+
+    ``skip_shift_suspect``：疑似整页平移（换了页图）的页不入账、记进返回的 ``shift_suspect``，其余页照常入账；缺省 False＝有一页可疑整册都不入
+    （抛 ``ShiftSuspect``）。只给执行机收尾前的本机临时入账用（CV0 12-23：汉书12 p36 换图一页可疑，整册没入账，
+    p20 重切后带 u 的裁定只能按旧格号找，格号差 1 就绑丢了）。正式入账仍按缺省，要平移表。"""
     from . import booktext as BT
     from . import source
     from .ledger import line_id
@@ -360,7 +364,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         lst = "；".join(f"第 {p} 页 dx={sh[0]:g} dy={sh[1]:g}（平移前配上 {f0:.0%}，平移后 {f1:.0%}）" for p, (sh, f0, f1) in sorted(shift_bad.items())[:12])
         raise SystemExit(f"✗ {book}：平移表给的平移量没让旧框对上新切分：{lst}。平移的起点要对应账里现行那一版切分（旧 crop＝账里该页切分所用的框），"
                          "核对是不是同页多次换框没合成、或账里已经是换框后的版本")
-    if shift_suspect:
+    if shift_suspect and not skip_shift_suspect:
         raise ShiftSuspect(book, shift_suspect)
     BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
     if not dry_run and new:
@@ -369,7 +373,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     from .retired_hang import gone_us, into_us
     return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
-            "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run}
+            "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run,
+            "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}
 
 
 def init_from_book_text(book: str, char: dict, cord: dict | None, *, root=None, dry_run: bool = False,
