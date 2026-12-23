@@ -409,13 +409,59 @@ def _reaches_decide(spec: dict) -> bool:
     return not (to and to in _BEFORE_DECIDE)
 
 
+def _local_no_rev_n(ws: str, vol: str) -> int | None:
+    """本机决定表副本（decisions/<册>.jsonl，`guji db pull`／decisions_sync 落的）里该册人裁没带 source_rev 的条数；
+    副本不能用就回 None（调用方退回在线读，**绝不当成 0**）。不能用＝没有拉过（seq 为 0、ws／分支对不上、没有状态文件，免得为这一问整本拉）、
+    增量补拉失败、副本某行读不出（报文件、行号、事件号，不静默跳过）。
+    副本认不出中心库里**被撤的行**（撤销是真删行，rowid 只增不减），所以副本数只可能偏多、不会偏少：调用方只在数出 0 时信它。"""
+    try:
+        from .. import decisions_sync as DS
+        from ..decisions_client import DecisionsClient
+        from .._cv import decision_rows
+        from pathlib import Path as _P
+        root, _ = DS._dirs(_P("."), ws, "main")
+        st = DS._load_state(root, ws, "main")
+        if not int(st.get("seq") or 0) or not (root / DS.STATE).is_file():
+            return None
+        DS.pull(_P("."), ws, branch="main")        # 只补新落库的行（增量），再整刷未确认读者票
+        path = root / f"{DS._safe_book(vol)}.jsonl"
+        if not path.is_file():
+            return None
+        n = 0
+        with path.open(encoding="utf-8") as f:
+            for ln_no, ln in enumerate(f, 1):
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    r = json.loads(ln)
+                    if r.get("level") != "human" or str(r.get("book")) != str(vol):
+                        continue
+                    ev = decision_rows.row_to_event_dict(r)            # 同 cv 读它的口径；读不出的行不能静默跳过
+                except Exception as e:  # noqa: BLE001
+                    print(f"⚠ 决定表副本坏行：{path} 第 {ln_no} 行（{type(e).__name__}: {str(e)[:80]}）：改读中心库", file=sys.stderr)
+                    return None
+                an = ((((r.get("extra") or {}).get("_ev") or {}).get("target") or {}).get("anchor") or {})
+                if an.get("source_rev") is None:
+                    n += 1
+        return n
+    except BaseException:  # noqa: BLE001
+        return None
+
+
 def central_no_rev_n(ws: str, vol: str) -> int | None:
-    """中心库决定表里该册人裁行中，锚里（extra._ev.target.anchor）没有 source_rev 的条数；按 ws＋册分页读（索引），问不到 → None。"""
+    """中心库决定表里该册人裁行中，锚里（extra._ev.target.anchor）没有 source_rev 的条数；问不到 → None。
+
+    先看本机副本（增量补拉后读本机，不再每次交单按册翻页扫全 ws，12-23 04Z decision/list 首页 ~1030 次读量的来源之一）：
+    副本数出 0 就信（副本只会偏多，见 `_local_no_rev_n`）；数出 >0 或副本不能用，一律**只对这一册**在线再查一次再定（副本里可能是已被撤的旧行）。"""
+    n = _local_no_rev_n(ws, vol)
+    if n == 0:
+        return 0
     try:
         from ..decisions_client import DecisionsClient
         dc, n, seq = DecisionsClient(), 0, 0
         while True:
-            rows, seq, more = dc.rows_page(str(ws), since_seq=seq, level="human", book=str(vol), cache=True)
+            rows, seq, more = dc.rows_page(str(ws), since_seq=seq, level="human", book=str(vol))
             for r in rows:
                 an = ((((r.get("extra") or {}).get("_ev") or {}).get("target") or {}).get("anchor") or {})
                 if an.get("source_rev") is None:
@@ -447,7 +493,7 @@ def rev_anchor_check(tree, commit: str, ref: str, vol: str, spec: dict, res: Gat
     elif os.environ.get("GUJI_REV_ANCHOR_WAIVE") == "1":
         res.warnings.append(f"{vol}：目标 cv {ref} 不含补锚修复（{why}），本册至少 {n} 条人裁会被页表修订闸丢（已豁免 GUJI_REV_ANCHOR_WAIVE=1）")
     else:
-        res.problems.append(f"{vol}：目标 cv {ref} 不含网站票补锚修复（{why}）：本册至少有 {n} 条人裁锚里没 source_rev（按决定表信封估的下限，闸实际丢的更多，康熙 03 估 43、实丢 185），会被页表修订闸整批丢，"
+        res.problems.append(f"{vol}：目标 cv {ref} 不含网站票补锚修复（{why}）：本册至少有 {n} 条人裁锚里没 source_rev（已按册在线复查；副本里的已撤旧行不在内；按决定表信封估的下限，闸实际丢的更多，康熙 03 估 43、实丢 185），会被页表修订闸整批丢，"
                             "单子成功但人裁不生效（12-22 康熙 03 #30766／#30778 各丢 178／185 条）。换含修复的 cv（≥ v0.12.16 或 rc/v0.12.16 补锚小版）；"
                             "确要先跑（不看人裁结果）设 GUJI_REV_ANCHOR_WAIVE=1，别用 --no-precheck（会连别的预检一起跳过）")
 
