@@ -59,3 +59,8 @@ def test_layout_unwritten_only_warns_and_same_layout_silent():
     r = _lay("keben_body_v2", [("册 yaml", {"seg_set": "beixing"})])
     assert not r.problems and r.warnings
     assert not _lay("keben_body_v2", [("册 yaml", {})]).warnings and not _lay("keben_body_v2", [("册 yaml", {})]).problems
+
+
+def test_claim_sql_filters_needs_deps(monkeypatch):
+    from guji_manager.jobs import store_d1 as S
+    assert "needs_deps" in S._PICK and S._local_missing_deps() is not None

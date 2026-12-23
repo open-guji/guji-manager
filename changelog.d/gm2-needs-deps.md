@@ -1,0 +1,1 @@
+- 能力拦截（通用）：交单按实际会跑的步把需要的包写进 spec.needs_deps（不进指纹；jobs/spec.py STEP_NEEDS 表，目前 line_ocr→paddleocr，换依赖只改表）；领单／派单 SQL 与 why_unclaimable 只放给装了的机器（本机用跑单解释器 find_spec 判断，心跳 ml_deps 也报同一解释器）。机器表里一台都没装就在交单预检告警。从 glyph_match 等后面步起跑的自由版式单不带。

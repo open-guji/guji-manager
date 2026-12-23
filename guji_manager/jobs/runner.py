@@ -2205,7 +2205,8 @@ def _ml_report() -> dict:
         except Exception:  # noqa: BLE001
             return "?"
     try:
-        deps = ",".join(f"{p}={ver(p) or '-'}" for p in _ML_REPORT_PKGS)
+        from .spec import known_deps
+        deps = ",".join(f"{p}={ver(p) or '-'}" for p in dict.fromkeys((*_ML_REPORT_PKGS, *known_deps())))
         return {"ml_deps": deps, "sklearn_ver": ver("scikit-learn")}
     except Exception:  # noqa: BLE001
         return {}
