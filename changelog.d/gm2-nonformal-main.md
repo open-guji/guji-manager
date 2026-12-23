@@ -1,1 +1,0 @@
-- 非正式 main：存包 --no-main（含 job 对照单、没跑到定字、output.no_main）写进包的 purpose 标记；promote 遇到试跑／回放包默认拒（--allow-replay 理由 放行）；swap run／book-text／finish-merged、land --apply／--text-apply 预检读到现行 main 是回放包就停（GUJI_ALLOW_REPLAY_MAIN 放行）。没标记的旧包照旧。已有包用 packs.mark_replay 补旁文件 purpose.json（包只增不改）。字貫 vol01 的 main 已补标记，指向没动。
