@@ -590,6 +590,7 @@ def _pin_empty_warn(spec: dict) -> str | None:
         base = spec.get("base") or "main"
         label = P.main_label(book, ws=ws) if base == "main" else base
         if not label:
+            print(f"未核：读不到底包（{book} 没有 main 包），人钉空格没查", file=sys.stderr)
             return None
         bad = []
         with tempfile.TemporaryDirectory(prefix="guji-pinwarn-") as td:
@@ -606,7 +607,7 @@ def _pin_empty_warn(spec: dict) -> str | None:
         return (f"提示：底包 {book}/{label} 里有 {len(bad)} 条人钉列空格多（钉的格数可能多于实际字数）：{'、'.join(bad[:8])}{'…' if len(bad) > 8 else ''}；"
                 "重切会照钉出空格，先请钉作者对图核（不拦单）")
     except BaseException as e:  # noqa: BLE001 —— 读不到底包只告警，不拦
-        print(f"提示：没核人钉空格（{str(e)[:100]}）", file=sys.stderr)
+        print(f"未核：读不到底包，人钉空格没查（{str(e)[:100]}）", file=sys.stderr)
         return None
 
 
