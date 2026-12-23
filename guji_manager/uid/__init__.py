@@ -250,12 +250,13 @@ def _stack_cells_gone(last: dict, cut) -> bool:
 
 def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, dry_run: bool = False,
             force: bool = False, booktext="auto", src: str = "advance", label: str | None = None,
-            shift: dict | None = None, skip_shift_suspect: bool = False) -> dict:
+            shift: dict | None = None, skip_shift_suspect: bool = False, strict_shift_pins=None) -> dict:
     """切字后入账：现行产物里每页的切分，cells_sha 与该页现行账行不同就入一行。返回统计。
 
     ``booktext``：book-text 这册的现状（``uid.booktext.BookTextState``）；缺省 ``"auto"`` 按册配置去找，``None`` 不参考。
     参考时新号从 book-text 已发的最大号之上发，且要发新号的格若对得上 book-text 已发、账上没有的 u，就认领它（见 ``booktext``）。
 
+    ``strict_shift_pins``：严格模式的回调 ``f(页号列表) -> 带 u 不带框的钉列表``；跳过了平移页、且回调返回非空 → 整次失败（不写账）。
     ``skip_shift_suspect``：疑似整页平移（换了页图）的页不入账、记进返回的 ``shift_suspect``，其余页照常入账；缺省 False＝有一页可疑整册都不入（正式入账路径：标 main、uidsync、hooks 都靠这个停下，要给平移表）；True＝只跳过可疑页、其余照入、结果 ``shift_suspect`` 列出（执行机收尾前本机入账用）
     （抛 ``ShiftSuspect``）。只给执行机收尾前的本机临时入账用（CV0 12-23：汉书12 p36 换图一页可疑，整册没入账，
     p20 重切后带 u 的裁定只能按旧格号找，格号差 1 就绑丢了）。正式入账仍按缺省，要平移表。"""
@@ -366,6 +367,12 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
                          "核对是不是同页多次换框没合成、或账里已经是换框后的版本")
     if shift_suspect and not skip_shift_suspect:
         raise ShiftSuspect(book, shift_suspect)
+    if shift_suspect and strict_shift_pins:
+        bad = strict_shift_pins(sorted(shift_suspect))
+        if bad:
+            lst = "；".join(f"{x['key']}（u{x['u']}，{x['event']}）" for x in bad[:12])
+            raise SystemExit(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
+                             "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑")
     BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]

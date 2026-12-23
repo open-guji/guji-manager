@@ -1167,3 +1167,36 @@ def test_promote_path_stops_on_shifted_page(fb, monkeypatch):
     assert inspect.signature(uid.advance).parameters["skip_shift_suspect"].default is False
     with pytest.raises(uid.ShiftSuspect):
         uid.advance(B, FakeStore(), booktext=None, src="promote", label="x")
+
+
+def test_strict_shift_pins_fails_when_boxless_pin_on_skipped_page(fb, monkeypatch):
+    """严格模式：跳过平移页、页上有带 u 不带框的钉 → 失败且账不动；没有这类钉照常只跳过。"""
+    led = _shift_scenario(monkeypatch)
+    n = len(led.lines)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True, strict_shift_pins=lambda pg: [])
+    assert list(r["shift_suspect"]) == [1]
+    pin = [{"event": "evt_x", "key": f"{B}:1:1:3", "u": 3, "page": 1}]
+    with pytest.raises(SystemExit, match="带 u 不带框"):
+        uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True, strict_shift_pins=lambda pg: pin if pg == [1] else [])
+    assert len(Ledger.load(B).lines) == n
+
+
+def test_boxless_u_pins_on_pages_unit(monkeypatch, tmp_path):
+    from types import SimpleNamespace as NS
+    from guji_manager import u_migrate as M, _cv
+    from guji_manager.uid import shift_pins as SP
+    def ev(i, key, anchor, kind="confirm"):
+        return NS(id=i, kind=kind, target=NS(unit="cell", key=key, anchor=anchor))
+    evs = [ev("a", "12:36:2:1", {"u": 5}), ev("b", "12:36:2:2", {"u": 6, "bbox": [1, 2, 3, 4]}),
+           ev("c", "12:20:8:15", {"u": 9}), ev("d", "13:36:2:1", {"u": 7})]
+    class FakeLog:
+        events_dir = tmp_path / "events"
+        def iter_all(self, raw=False): return iter(evs)
+    monkeypatch.setattr(_cv, "EventLog", FakeLog)
+    monkeypatch.setattr(M, "anchor_patch_ids", lambda fb, b: set())
+    monkeypatch.setattr(M, "books_table", lambda fb: {})
+    monkeypatch.setattr(M, "prefix_books", lambda s, t: {})
+    import guji_manager.feedback.levels as L
+    monkeypatch.setattr(L, "counts_as_pin", lambda e: True)
+    r = SP.boxless_u_pins_on_pages("12", [36])
+    assert [x["event"] for x in r] == ["a"]

@@ -2,3 +2,4 @@
 - 有页因平移被跳过时 CLI 退出码 3（其余页已入，不算成功）。
 - 平移页：advance() 缺省仍整册停（标 main、uidsync、hooks 等正式路径）；`--skip-shift-suspect`（执行机 runner 用）才只跳过该页、列出，CLI 退出码 3。
 - 执行机收尾补账（runner._uid_advance_local）遇退出码 3 记 ok:'partial'＋完整 shift_skipped 页号、warn、不当失败。
+- 严格模式（--strict-shift-pins 或单子带 GUJI_REVGATE_STRICT=1）：配合 --skip-shift-suspect，跳过的平移页上有带 u 不带框的钉（confirm、无 bbox、无补锚档）→ 整次失败不写账，列出钉；不开严格时只跳过并列页（uid/shift_pins.py）。
