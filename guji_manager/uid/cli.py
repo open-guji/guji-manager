@@ -383,6 +383,86 @@ def cmd_retire_plan(a) -> None:
         sys.exit(1)
 
 
+def retire_pages_lines(led, pages: list[int], why: str, in_use: set[int], refs: dict[str, set[int]]) -> tuple[list[dict], list[str]]:
+    """空白页退号：每页追加一行，map 空、cells_sha 同现行行（之后 advance 认「没变」，不会重发），lineage 把现行每个 u 记 gone。
+    页上任何一个号书文在用／有决定、待审、事件锚挂着就整页不退。→ (账行, 问题)。上限 u_max 不动（只追加 gone，不改号的发放）。"""
+    from .ledger import make_line
+    probs, out = [], []
+    for pg in pages:
+        last = led.page(pg)
+        if last is None:
+            probs.append(f"第 {pg} 页账里没有行")
+            continue
+        us = sorted({int(u) for u in (last.get("map") or {}).values()})
+        if not us:
+            probs.append(f"第 {pg} 页现行行已没有号，不用退")
+            continue
+        hit = sorted(u for u in us if u in in_use)
+        for name, st in refs.items():
+            hit += sorted(u for u in us if u in st)
+        if hit:
+            probs.append(f"第 {pg} 页有 {len(set(hit))} 个号被书文／裁定／待审／事件挂着，不退：{sorted(set(hit))[:6]}")
+            continue
+        d = make_line(led.book, pg, last.get("cells_sha"), {}, lineage=[{"u": u, "gone": True, "why": "blank_page"} for u in us],
+                      src="retire-blank", via={"retire_blank": len(us), "from": last.get("id")})
+        d["id"] = d["id"] + "-rb"
+        if why:
+            d["why"] = why
+        out.append(d)
+    return out, probs
+
+
+def cmd_retire_pages(a) -> None:
+    """空白页退号（12-23 总管放行：史記 12 页）：只标 gone、不删行、写前备份、写后 verify；推库另跑 guji db push --only。"""
+    from . import booktext as BT
+    from . import retire_plan as RP
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    if a.write and not (a.why or "").strip():
+        sys.exit("✗ --write 要给 --why（看图依据和放行人）")
+    try:
+        pages = sorted({int(x) for x in a.pages})
+    except ValueError:
+        sys.exit("✗ 页号写整数")
+    ws_root = led.path.parent.parent.parent
+    refs, notes = RP.collect_refs(a.book, ws_root)
+    if a.central_checked:       # 决定已在中心库 text_decision／pending_live 按（册,u）查过（本机不再有 feedback/decisions）
+        notes = [n for n in notes if not n.startswith("没读到决定")]
+    for n in notes:
+        print(f"⚠ {n}", file=sys.stderr)
+    try:
+        bt = BT.load(a.book)
+    except BT.BookTextUnreadable as e:
+        sys.exit(f"✗ {e}")
+    if bt is None:
+        sys.exit(f"✗ 找不到 {a.book} 的 book-text（GUJI_BOOK_TEXT／册配置）：不核书文在用的号不敢退。设好再跑")
+    bt_us = {u for cs in bt.cells.values() for u, _, _ in cs}
+    lines, probs = retire_pages_lines(led, pages, a.why or "", bt_us, refs)
+    for p in probs:
+        print(f"⚠ {p}", file=sys.stderr)
+    for d in lines:
+        print(f"第 {d['page']} 页：退 {len(d['lineage'])} 个号（{d['lineage'][0]['u']}…{d['lineage'][-1]['u']}）")
+    if notes and a.write:
+        sys.exit("✗ 有没读到的来源（决定／待审），先 guji db pull 补齐再写")
+    if probs and a.write:
+        sys.exit("✗ 有被挡住的页，先人看，不写（整批都不写）")
+    if not a.write:
+        print(f"（干跑；共 {len(lines)} 页可退；加 --write --why 真写）")
+        return
+    bak = RP.backup(led.path)
+    before = led.u_max()
+    led.append(lines)
+    after = Ledger.load(a.book)
+    errs = verify(after)
+    print(json.dumps({"写": len(lines), "退号": sum(len(d['lineage']) for d in lines), "备份": str(bak),
+                      "u_max": f"{before}→{after.u_max()}", "verify": errs[:5]}, ensure_ascii=False))
+    if errs or after.u_max() != before:
+        sys.exit(1)
+
+
 def cmd_set_umax(a) -> None:
     """把账的 u_max 抬到 N（追加一条册级 page=0 行，只增不改；N 不得低于现有 u_max；缺省只报，--write 才写）。
     用于 book-text 里已发的号高过账 u_max（adopt 之前、或这些号不登账只占号）时，让不看 book-text 的机器也不会重发。"""
@@ -787,6 +867,14 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("-o", "--out", default=None, help="名单目录（可退.tsv、保留.tsv）")
     q.add_argument("--write", action="store_true")
     q.add_argument("--glyph-checked", action="store_true", help="刻例按 u 的引用人核过了（本命令没核）")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("retire-pages", help="空白页退号：点名页的现行号全记 gone（map 清空、cells_sha 不变，之后不重发）；书文在用／有裁定待审事件挂着的整页不退；缺省干跑，--write 先备份、写后 verify")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("pages", nargs="+", help="页号，可多个")
+    q.add_argument("--why", default="", help="看图依据、放行人（--write 时必给）")
+    q.add_argument("--central-checked", action="store_true", help="这些号在中心库 text_decision／pending_live 里按（册,u）查过没有挂着的（本命令只读本机文件，读不到中心库）")
+    q.add_argument("--write", action="store_true")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("set-umax", help="把账 u_max 抬到 N（册级行，只增不改；book-text 已发的号高过账 u_max 时用，缺省只报）")
@@ -1574,7 +1662,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

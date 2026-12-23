@@ -1242,3 +1242,22 @@ def test_advance_skips_blank_page_without_ledger(fb, monkeypatch):
     assert led.page(1) is None and led.page(2) is not None and led.page(3) is not None
     monkeypatch.setenv("GUJI_UID_BLANK_GATE", "0")
     assert uid.advance("volQ", FakeStore(), booktext=None, src="promote")["entered"] == 1
+
+
+def test_retire_pages_marks_gone_keeps_sha_and_blocks_in_use(fb):
+    from guji_manager.uid.cli import retire_pages_lines
+    from guji_manager.uid.ledger import verify
+    one = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地")]
+    two = [Cell(f"{B}:2:1:1", (1000, 100, 1040, 150), "玄"), Cell(f"{B}:2:1:2", (1000, 150, 1040, 200), "黃")]
+    uid.init_from_book_text(B, *_char_cord({1: one, 2: two}))
+    led = uid.Ledger.load(B)
+    before = led.u_max()
+    us2 = set(led.page(2)["map"].values())
+    lines, probs = retire_pages_lines(led, [2], "看图空白", set(), {"决定": set()})
+    assert not probs and len(lines) == 1 and lines[0]["map"] == {} and {x["u"] for x in lines[0]["lineage"]} == us2
+    led.append(lines)
+    led = uid.Ledger.load(B)
+    assert verify(led) == [] and led.u_max() == before and us2 <= set(led.retired()) and led.page(1)["map"]
+    # 书文在用／有裁定挂着：整页不退
+    lines, probs = retire_pages_lines(led, [1], "x", {next(iter(led.page(1)["map"].values()))}, {})
+    assert lines == [] and "不退" in probs[0]
