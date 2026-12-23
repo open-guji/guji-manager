@@ -129,3 +129,26 @@ def test_readmit_leaves_no_extra_empty_eviction(lib):               # 重入不�
     rows = c.execute("SELECT char, reason, at FROM evictions WHERE instance_id=?", (f"v2:{KEY}",)).fetchall()
     c.close()
     assert rows == [("千", "只退样本 t", "2026-12-23T05:37:51+00:00")] and _prov(lib) == "human"
+
+
+def test_readmit_diff_char_old_row_leaves_no_empty_eviction(lib):   # 已撤旧行字形不同（stale 分支）也不留空撤例行
+    g = GlyphDB(lib)
+    assert g.admit_instance(f"v2:{KEY}", "干", _png(), provenance="human_revoked_20261223", page="64", col=3, idx=18, edition_tag="b")
+    g.conn.commit(); g.close()
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    c = sqlite3.connect(lib)
+    rows = c.execute("SELECT char, reason, at FROM evictions WHERE instance_id=?", (f"v2:{KEY}",)).fetchall()
+    c.close()
+    assert all(r[0] for r in rows) and _prov(lib) == "human"
+
+
+def test_readmit_revoked_without_exemplar_leaves_no_empty_eviction(lib):   # 千的真实形态：已撤样本只剩 admissions 行、没有刻例
+    _seed_revoked(lib)
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    c = sqlite3.connect(lib); c.execute("DELETE FROM exemplars WHERE instance_id=?", (f"v2:{KEY}",)); c.commit(); c.close()
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    c = sqlite3.connect(lib)
+    rows = c.execute("SELECT char, reason, at FROM evictions WHERE instance_id=?", (f"v2:{KEY}",)).fetchall()
+    c.close()
+    assert rows == [("千", "只退样本 t", "2026-12-23T05:37:51+00:00")] and _prov(lib) == "human"

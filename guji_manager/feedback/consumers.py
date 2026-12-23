@@ -941,19 +941,16 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # 但这是「升级」不是「撤库」，撤例审计行要删掉，否则后面 glyph_store_sync 把它当成这一格被撤过。
         upgrade = (prov == "human" and prev is not None and not stale and prev[1] == shape and prev[2] == shape
                    and not is_human_prov(prev[0]))
+        _reinsert_evict_ids = None
         if stale or upgrade or (prev is not None and (prev[2] != shape or prev[1] != shape)):
             from .._cv import evict_instance
-            # 升级不记撤例：撤例行只留事前就有的（已撤样本重入时，原来的撤例行是用户票之前的真撤例，不能再多出一行
-            # 「字空、原因空、时刻=现在」的空撤例——它晚于用户票，会让推库闸和入库步把这格判成「撤后没有新人裁」，脉经千 12-23）
+            # 先撤后插不留新撤例行：这格重入成功就是「改判/升级/已撤重入」，不是撤库；evict_instance 顺手记的
+            # 「字空或原因空、时刻=现在」撤例行晚于促成重入的人裁，会让推库闸和入库步把这格判成「撤后没有新人裁」（脉经千 12-23）。
+            # 记下事前已有的撤例行，admit 成功后把新增的删掉；admit 没成功则保留（那是真撤）。
             ev_before = {tuple(r) for r in db.conn.execute(
-                "SELECT char, reason, at FROM evictions WHERE instance_id = ?", (db_id,)).fetchall()} if upgrade else set()
+                "SELECT char, reason, at FROM evictions WHERE instance_id = ?", (db_id,)).fetchall()}
             evict_instance(db, db_id)
-            if upgrade:
-                for r in db.conn.execute(
-                        "SELECT char, reason, at FROM evictions WHERE instance_id = ?", (db_id,)).fetchall():
-                    if tuple(r) not in ev_before:
-                        db.conn.execute("DELETE FROM evictions WHERE instance_id = ? AND at = ?", (db_id, r[2]))
-                db.conn.commit()
+            _reinsert_evict_ids = (db_id, ev_before)
             res.updated += 1
         # 同一格的机器副本（2026-09-25）：播种按 `<book>:p:c:s` 进库，人裁按
         # `v2:<book>:p:c:s` 进库，两者都是 v2 slot 坐标、是同一格。人裁到了就撤
@@ -977,6 +974,13 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                       "conversion": bool(e.payload.get("conversion")),
                       "shape": shape, "level": lv, **_cluster_evidence(e)},
             **_page_col_idx(e))
+        if ok and _reinsert_evict_ids:
+            _rid, _before = _reinsert_evict_ids
+            for r in db.conn.execute("SELECT char, reason, at FROM evictions WHERE instance_id = ?", (_rid,)).fetchall():
+                # 改判成别的字时旧字的撤例行是真审计（glyph_store_sync 删旧刻例要认它），留；字空或同字的是重入记账，删
+                if tuple(r) not in _before and (not r[0] or r[0] == shape):
+                    db.conn.execute("DELETE FROM evictions WHERE instance_id = ? AND at = ?", (_rid, r[2]))
+            db.conn.commit()
         if ok:
             res.added += 1
             if prov == "auto":
