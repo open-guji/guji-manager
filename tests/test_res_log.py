@@ -23,3 +23,16 @@ def test_log_keeps_tail(tmp_path, monkeypatch):
     for i in range(400):
         RL.append(f, {"t": i, "boot": "b", "pad": "x" * 100})
     assert len(f.read_text().splitlines()) < 400
+
+
+def test_wait_gap_text(tmp_path):
+    w = tmp_path / "wait-log.jsonl"
+    tail = {"boot": "B", "last_t": 1000.0}
+    assert RL.wait_gap_text(w, tail) == "无 wait 记录"
+    RL.append(w, {"t": 900.0, "job": 1, "what": "start", "boot": "B"})
+    RL.append(w, {"t": 960.0, "job": 1, "what": "end", "boot": "B"})
+    RL.append(w, {"t": 965.0, "job": 1, "what": "start", "boot": "B", "gap_s": 5.0})
+    assert "正在 wait 里" in RL.wait_gap_text(w, tail)
+    RL.append(w, {"t": 990.0, "job": 1, "what": "end", "boot": "B"})
+    t = RL.wait_gap_text(w, tail)
+    assert "两次 wait 之间" in t and "最长 5.0" in t

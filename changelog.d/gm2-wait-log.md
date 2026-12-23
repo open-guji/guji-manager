@@ -1,0 +1,1 @@
+- `guji job run-one-wait` 每次开始／返回都写 `~/.guji-jobs/wait-log.jsonl`（含距上一次返回的间隔）；整机重启后第一张单的「整机重启前的资源」事件加一句：最后采样时是在两次 wait 之间（会话空档）还是正在 wait 里。
