@@ -42,7 +42,8 @@ def plan(conn: sqlite3.Connection, items: list[dict]) -> tuple[list[dict], dict]
                 why = "level_not_applicable"
             else:
                 ok.append({"instance_id": r[0], "char": r[1], "provenance": r[2], "evidence": r[3], "admitted_at": r[4],
-                           "level_only": "human" if it["class"] == "set_level_human" else "ai"})
+                           "level_only": "human" if it["class"] == "set_level_human" else "ai",
+                           "level_event": it.get("event") or ""})
                 continue
         elif it["class"] == "restore_human":
             # 用户本人对同 u 同字有 confirm、别的口把来路改成了 auto：改回 human，evidence 指向用户那条事件
@@ -79,6 +80,8 @@ def apply(conn: sqlite3.Connection, ok: list[dict], to: str) -> int:
             ev = {"raw_evidence": r["evidence"]}
         if r.get("level_only"):
             ev.update(level=r["level_only"], level_fix="GM2-1223-cv3")
+            if r.get("level_event"):
+                ev["human_event"] = r["level_event"]          # 来源事件是 AI、同 u 同字另有用户本人的人裁：记那条人裁事件
             cur = conn.execute("UPDATE admissions SET evidence=? WHERE instance_id=? AND provenance=?",
                                (json.dumps(ev, ensure_ascii=False), r["instance_id"], r["provenance"]))
             n += cur.rowcount
