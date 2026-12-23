@@ -1,0 +1,1 @@
+- **增量拉库按撤销留档剔本机旧行**（`decisions_sync.pull`）：中心库撤决定是硬删、rowid 只增不减，增量一直取不到，本机旧行会一直被收单、land-web、重算当有效。现在每次增量拉库先按 `.pull-state.json` 里的 `void_seq` 读只读 `decision_void_log`（seq>游标，未恢复的）剔本机对应行，再拉新行；读不到留档就不前进游标并在返回里写 `void_note`。**没有 `void_seq` 的旧工作区第一次自动做一次整表（`void_autofull`）再开始记**，`GUJI_PULL_NO_AUTOFULL=1` 关这一次。留档从 12-22 23:00Z 起，更早的撤销仍靠那一次整表。康熙 04、史記 12 册真撤销行验过。
