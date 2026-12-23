@@ -69,5 +69,7 @@ def test_locked_recognizes_yi_suoding_wording():
     """12-23：殿本写库锁文件写「状态：已锁定」，旧正则只认「锁定」，锁形同虚设（GM4 的 land-web 推库 5 次撞 ZM 持锁期）。"""
     from guji_manager import write_lock as W
     assert W.locked("状态：已锁定\n\n谁：ZM-收尾") == "锁定（未写至何时）"
-    assert "锁定至" in W.locked("状态：已锁定，至 23:59\n谁：ZM")
+    import datetime as dt
+    now = dt.datetime(2026, 12, 23, 10, 0, tzinfo=dt.timezone.utc)      # 固定时刻：UTC 10:00、洛杉矶 02:00，「至 11:00」两种读法都还没到
+    assert "锁定至 11:00" in W.locked("状态：已锁定，至 11:00\n谁：ZM", now)
     assert W.locked("状态：已解锁") == ""
