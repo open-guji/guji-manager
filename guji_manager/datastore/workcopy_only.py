@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -374,6 +375,41 @@ def pull_vol(src, ws_dir: Path, vols, only=(), **kw) -> dict:
     return res
 
 
+def corpus_pin_gaps(cur, ws: str, data: Path, changed: list[str]) -> list[str]:
+    """单推册 yaml（books/<册>.yaml）时：它写的 ``corpus: N``（没写 corpus_dev）在语料钉子账（config/corpus-pack/pins/<册>.json）里没有 n==N 的行就报缺。
+    账取这次一起推的本地文件，否则取中心库现行；账里没有任何行（老做法，N 即书库版本）不查。0.8.115，脉经 3–6 册 corpus 7 漏推钉子账致 db sync 失败。"""
+    import yaml
+    out: list[str] = []
+    for rel in changed:
+        m = re.fullmatch(r"books/([^/]+)\.yaml", rel)
+        p = data / rel
+        if not m or not p.is_file():
+            continue
+        try:
+            y = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            n = int(y.get("corpus"))
+        except (OSError, ValueError, TypeError, yaml.YAMLError, AttributeError):
+            continue
+        if y.get("corpus_dev"):
+            continue
+        vol = m.group(1)
+        pins = f"config/corpus-pack/pins/{vol}.json"
+        raw = None
+        if pins in changed and (data / pins).is_file():
+            raw = (data / pins).read_text(encoding="utf-8")
+        else:
+            cur.execute("SELECT raw FROM source_files WHERE ws = %s AND src_path = %s", (ws, pins))
+            r = cur.fetchone()
+            raw = r[0] if r else None
+        try:
+            rows = (json.loads(raw) or {}).get("rows") or [] if raw else []
+        except ValueError:
+            rows = []
+        if rows and not any(str(r.get("n")) == str(n) for r in rows):
+            out.append(f"books/{vol}.yaml 写 corpus: {n}，钉子账 {pins} 里没有这一行（有 {[r.get('n') for r in rows]}）：先把钉子账推上去（guji corpus pin --vol {vol} …，再 db push --only {pins}），或和 yaml 一起推")
+    return out
+
+
 def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = False, allow_delete: bool = False,
               uploader=None) -> dict:
     """本机范围内改了的文件推进库。要求这些路径在各自基准 rev 之后库里没人改过（否则先 sync --only）。"""
@@ -434,6 +470,9 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
             raise StaleBase(f"范围内这些文件库里有人改过（如 {sorted(set(stale))[:3]}）；先 guji db sync --only")
         cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (ws, g))
         others["any"] = cur.fetchone() is not None
+        gaps = corpus_pin_gaps(cur, ws, data, changed) if os.environ.get("GUJI_PIN_GAP_OK") != "1" else []
+        if gaps:
+            raise SystemExit("；".join(gaps))
         if no_u:                                               # 库里已有的照留（存量走 uid migrate-plan），只拦这次新推的
             new_nu = sorted(set(no_u) - known_event_ids(cur, ws, no_u))
             if new_nu:
