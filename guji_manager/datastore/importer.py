@@ -126,20 +126,47 @@ def _ts_digits(v) -> str:
 
 def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str, Plan],
                     only_paths: set[str] | None) -> list[str]:
-    """这次新进库的实例／范本里，有撤例记录、且撤例时间不早于它入库时间的 id；任一时间读不出、没有入库行的比不了，不拦。
+    """这次新进库的实例／范本里，有撤例记录、撤例时间不早于它入库时间、**且撤例那行的字＝这次要入库的字**的 id；
+    返回「id（撤「甲」，现入「乙」）」说明串。
 
+    不看字会误拦（ZM 12-23）：改键把新样本放到被撤过的旧号上（如 v2:vol01:10:9:12 撤「曰」、现「無」）是正常的；
+    撤例行或入库行读不出字时不能判断，按拦处理、说明里写「字读不出」。任一时间读不出、没有入库行的比不了，不拦。
     撤例之后又正常入库（入库时间晚于撤例）的不算。只看这次推库新增的行，库里已有的存量不拦（另行清理）。"""
-    new = {r.key[0] for r in plans["glyph_instances"].inserts} | {r.key[2] for r in plans["glyph_exemplars"].inserts}
+    ins, exs = plans["glyph_instances"].inserts, plans["glyph_exemplars"].inserts
+    new = {r.key[0] for r in ins} | {r.key[2] for r in exs}
     if not new:
         return []
+    now_chars: dict[str, set[str]] = {}
+    for r in exs:
+        if r.key[1]:
+            now_chars.setdefault(r.key[2], set()).add(r.key[1])
+    for r in ins:
+        lab = (r.cols or {}).get("label")
+        if lab:
+            now_chars.setdefault(r.key[0], set()).add(lab)
     ev_at: dict[str, str] = {}
+    ev_chars: dict[str, set[str]] = {}          # 在 ev_at 那个时刻及之后的撤例行的字（None 记成 ""）
+    rows_ev: list[tuple[str, str, str]] = []    # (instance_id, at, char)
     for k in load_existing(cur, "glyph_evictions", ws):
         if k[0] in new:
-            ev_at[k[0]] = max(ev_at.get(k[0], ""), _ts_digits(k[1]))
+            rows_ev.append((k[0], _ts_digits(k[1]), ""))
+    central_ids = sorted({i for i, _, _ in rows_ev})
+    central_char: dict[tuple[str, str], str] = {}
+    for n in range(0, len(central_ids), 40):
+        part = central_ids[n:n + 40]
+        cur.execute('SELECT instance_id, at, "char" FROM glyph_evictions WHERE ws = %s AND instance_id = ANY(%s)', [ws, part])
+        for iid, at, ch in cur.fetchall():
+            central_char[(iid, _ts_digits(at))] = ch or ""
+    rows_ev = [(i, at, central_char.get((i, at), "")) for i, at, _ in rows_ev]
     if only_paths is None or GS_EVICTIONS in only_paths:
         for r in by_tbl["glyph_evictions"]:
             if r.key[0] in new:
-                ev_at[r.key[0]] = max(ev_at.get(r.key[0], ""), _ts_digits(r.key[1]))
+                rows_ev.append((r.key[0], _ts_digits(r.key[1]), (r.cols or {}).get("char") or ""))
+    for iid, at, ch in rows_ev:
+        if iid not in ev_at or at > ev_at[iid]:
+            ev_at[iid], ev_chars[iid] = at, {ch}        # 取最晚的撤例行
+        elif at == ev_at[iid]:
+            ev_chars[iid].add(ch)
     cand = sorted(i for i in new if i in ev_at)
     if not cand:
         return []
@@ -155,7 +182,16 @@ def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str,
                     [ws, part])
         for iid, at in cur.fetchall():
             adm[iid] = _ts_digits(at)
-    return [i for i in cand if adm.get(i) and ev_at[i] and adm[i] <= ev_at[i]]
+    out = []
+    for i in cand:
+        if not (adm.get(i) and ev_at[i] and adm[i] <= ev_at[i]):
+            continue
+        evc, nowc = {c for c in ev_chars[i] if c}, now_chars.get(i, set())
+        if evc and nowc and not (evc & nowc):
+            continue                                    # 撤的是别的字：改键换样本，正常
+        what = ("字读不出" if not (evc and nowc) else "同字")
+        out.append(f"{i}（撤「{''.join(sorted(evc)) or '?'}」，现入「{''.join(sorted(nowc)) or '?'}」，{what}）")
+    return out
 
 
 #: 字形库账本表：本地一整张表突然是空的、库里却有一大批，多半是本机 glyph.db／glyph_store 被删后重建成了空壳
