@@ -51,3 +51,14 @@ def test_runner_marks_regressed_when_guard_crossed(tmp_path):
     rep2 = EvalReport("rare_qtw", "", metrics=[Metric("x", 1)])
     runner._apply_guards(rep2, ds)
     assert rep2.status == "ok" and rep2.guards == []
+
+
+def test_load_guards_keeps_bench_and_ws(tmp_path):
+    """护栏行写了 bench＋ws＝口径是书配置的 bench；旧 `guji eval run` 不带书配置，据此记「口径不符」不给结论（CV3 12-23）。"""
+    from guji_manager.eval.guards import load_guards, WHY_LABEL, WHY_HINT
+    d = tmp_path / "guards"; d.mkdir()
+    (d / "r.yaml").write_text("guards:\n  - {bench: read-3a-advset, ws: 988g3f0wsu, eval: advset_shiji, metric: m, dir: max, limit: 2}\n"
+                              "  - {eval: x, metric: m, dir: max, limit: 1}\n", encoding="utf-8")
+    g = load_guards(tmp_path)
+    assert (g[0].bench, g[0].ws) == ("read-3a-advset", "988g3f0wsu") and (g[1].bench, g[1].ws) == ("", "")
+    assert "caliber" in WHY_LABEL and "caliber" in WHY_HINT
