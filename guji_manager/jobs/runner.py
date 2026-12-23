@@ -413,7 +413,7 @@ class Job:
             e["GUJI_ACTOR"] = os.environ["GUJI_JOBS_WHO"]
         return e
 
-    def sh(self, argv: list[str], *, write: bool = False, ok=(0,), outcome: str = "failed") -> str:
+    def sh(self, argv: list[str], *, write: bool = False, ok=(0,), outcome: str = "failed", abort_on=None) -> str:
         """跑一条命令（不经 shell），输出进日志，最后一行当进展。返回全部输出。"""
         if self.cancel.is_set():
             raise Cancelled()
@@ -430,6 +430,12 @@ class Job:
             self._w(line)
             if line.strip():
                 self.progress = redact(line.strip())[:300]
+            if abort_on is not None and abort_on[0].search(line):
+                # 页级失败整单不算成功、不存包：这一类失败（底包产物过期）是确定的，继续跑只是白占机器（12-22 #31150 一张 20 分钟）
+                self._abort_proc()
+                msg = redact(line.strip())[:300]
+                self.ev(f"提前停止：{abort_on[1]}；触发行：{msg}", level="warn")
+                raise StageError(outcome, f"{abort_on[1]}（本单已提前停止，不再跑后面的页）：{msg}", 1)
         code = self.proc.wait()
         self.proc = None
         if self.cancel.is_set():
@@ -440,6 +446,18 @@ class Job:
             raise StageError(outcome, f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}：{_why(buf)}",
                              code)
         return out
+
+    def _abort_proc(self) -> None:
+        try:
+            if self.proc and self.proc.poll() is None:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+                try:
+                    self.proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            pass
+        self.proc = None
 
     def _fail_tail(self, argv: list[str], code: int, buf: list[str]) -> None:
         """命令失败时把输出尾部（最后 20 行非空）和退出信号记进单子事件（12-22 #30599 OOM 只剩一行「返回码 1」，查不出）。
@@ -1317,7 +1335,7 @@ class Job:
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
         if ov:
             args += ["--override", json.dumps(ov, ensure_ascii=False)]
-        return self.guji(*args)
+        return self.guji(*args, abort_on=STALE_ABORT)
 
     def _check_pipeline_out(self, out: str) -> None:
         sp = self.spec
@@ -2650,6 +2668,9 @@ _DOTCACHE = Path.home() / ".cache"
 RES_WARN_MEM_MB = int(os.environ.get("GUJI_JOBS_WARN_MEM_MB") or 1500)       # 可用内存低于它写资源告警
 RES_WARN_DISK_GB = float(os.environ.get("GUJI_JOBS_WARN_DISK_GB") or 3)      # 盘余低于它写资源告警
 _BOOT_TAIL_DONE = False
+#: 底包产物与现在的代码／册配置对不上（cv 的 StaleRenderError）：出现一次就停，别跑完整册再失败
+STALE_ABORT = (re.compile(r"StaleRenderError"),
+               "铺底包里 column_warp 产物与本单 cv 不符（StaleRenderError），要从 column_warp 起整册重跑，不能只跑 char_decide")
 RES_EVERY = int(os.environ.get("GUJI_JOBS_RES_EVERY") or 3)    # 每几拍心跳记一次资源事件
 
 
