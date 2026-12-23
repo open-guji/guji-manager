@@ -82,3 +82,23 @@ def test_guard_expires_stamp_on_exit(tmp_path, monkeypatch):
     except RuntimeError:
         pass
     assert not GD.guard_ok()[0]
+
+
+def test_require_stamp_by_worker_name(tmp_path, monkeypatch):
+    """GUJI_JOBS_REQUIRE_STAMP 命中执行方名时，没有 stamp 也不领（cc-C 自领机；派单机、服务器不受影响）；没设＝老规矩。"""
+    monkeypatch.setenv("GUJI_JOBS_HOME", str(tmp_path))
+    monkeypatch.delenv("GUJI_JOBS_REQUIRE_GUARD", raising=False)
+    monkeypatch.delenv("GUJI_JOBS_REQUIRE_STAMP", raising=False)
+    assert GD.guard_ok(worker="cc-C-4") == (True, "")                   # 没设开关＝老规矩
+    monkeypatch.setenv("GUJI_JOBS_REQUIRE_STAMP", r"^cc-C-\d+$")
+    ok, why = GD.guard_ok(worker="cc-C-4")
+    assert not ok and "没有 guard.stamp" in why
+    assert GD.guard_ok(worker="cc-B-9")[0] and GD.guard_ok(worker="srv-gcp-1")[0] and GD.guard_ok()[0]
+    GD.touch_stamp()
+    assert GD.guard_ok(worker="cc-C-4")[0]                              # 有新鲜 stamp 照领
+    monkeypatch.setenv("GUJI_JOBS_REQUIRE_GUARD", "0")
+    os.unlink(GD.stamp_path())
+    assert GD.guard_ok(worker="cc-C-4")[0]                              # 总开关关掉
+    monkeypatch.setenv("GUJI_JOBS_REQUIRE_GUARD", "1")
+    monkeypatch.setenv("GUJI_JOBS_REQUIRE_STAMP", "[坏正则")
+    assert GD.guard_ok(worker="cc-C-4")[0]                              # 坏正则不误伤
