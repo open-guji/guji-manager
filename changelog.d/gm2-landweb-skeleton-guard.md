@@ -1,0 +1,1 @@
+- PATCH（12-23，GM2）：`guji feedback land-web` 的骨架目录（缺省 ~/land-web/ws/<ws>）每趟会把 `.central-state.json` 的 base 清空；若 `--root`／GUJI_LAND_WEB_ROOT 指到了真工作区，之后推库会报「字形库快照本机文本已变」（史記 12-23：base 只剩 44 条）。现在认出状态基准里有骨架不会拉的路径（非 books/ config/ feedback/）就拒绝重置并提示改用专用目录；骨架状态带标记 land_web_skeleton。

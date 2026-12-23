@@ -604,6 +604,28 @@ def consume_plan(ready: list[dict], decision_ids: dict[int, tuple[str, str]], la
     return out
 
 
+SKELETON_KEY = "land_web_skeleton"
+_SKELETON_PREFIXES = ("books/", "config/", "feedback/")
+
+
+def _refuse_real_workspace(data: Path) -> None:
+    """骨架目录每趟重置状态（base 清空）。若 ``--root`` 指到了真工作区（基准里有骨架不会拉的路径），
+    清空基准会让之后推库报「本机文本已变」（史記 12-23：base 只剩 44 条）。认出来就拒，不动它。"""
+    f = data / ".central-state.json"
+    if not f.is_file():
+        return
+    try:
+        st = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if st.get(SKELETON_KEY):
+        return
+    other = [k for k in (st.get("base") or {}) if not str(k).startswith(_SKELETON_PREFIXES)]
+    if other:
+        raise SystemExit(f"land-web 的骨架目录 {data.parent} 看着是真工作区（状态基准里有 {len(other)} 个骨架不会拉的文件，如 {other[0]}），"
+                         "拒绝重置它的 .central-state.json；--root／GUJI_LAND_WEB_ROOT 请指向专用目录（缺省 ~/land-web）")
+
+
 def skeleton(ws: str, ws_dir: Path, db) -> Path:
     """只拉 ``books/`` 的骨架工作区（push --only 要的：workspace.yaml、册配置）。"""
     from .datastore.workcopy import data_dir
@@ -612,9 +634,10 @@ def skeleton(ws: str, ws_dir: Path, db) -> Path:
     (ws_dir / "workspace.yaml").write_text(q(db, "SELECT raw FROM workspaces WHERE ws = ?", [ws])[0]["raw"], encoding="utf-8")
     data = data_dir(ws_dir)
     data.mkdir(parents=True, exist_ok=True)
+    _refuse_real_workspace(data)
     # 每趟重置状态：全局 rev＝库里此刻最新（push --only 的守卫只看这之后范围内有没有人改过；rev 0 会撞「整批导入」）
     rev = q(db, "SELECT COALESCE(max(rev), 0) AS r FROM changes")[0]["r"]
-    (data / ".central-state.json").write_text(json.dumps({"ws": ws, "rev": int(rev), "base": {}}), encoding="utf-8")
+    (data / ".central-state.json").write_text(json.dumps({"ws": ws, "rev": int(rev), "base": {}, SKELETON_KEY: True}), encoding="utf-8")
     have = {r["src_path"] for r in q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path IN "
                                          "('config/codepoints.yaml', 'config/book_defaults.yaml', 'config/volume_fold_hold.jsonl')", [ws])}
     _guji(["db", "pull", "--force", "-w", str(ws_dir), "--only", "books/", *sorted(have)])   # 骨架只读，--force：状态每趟重置     # 码位表（校验字跟改按归一比）
