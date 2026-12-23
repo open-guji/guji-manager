@@ -1,1 +1,0 @@
-- 复审卡开卡意图 recheck_intent（verify_landed／ask_again）：guji pending add --recheck 与 guji land --recheck 必填；存量卡没有该字段一律当 ask_again。pending-settle 的「票字＝书文关复审卡」只对 verify_landed 生效，缺省关（GUJI_SETTLE_RECHECK_TEXT=1 才开）。
