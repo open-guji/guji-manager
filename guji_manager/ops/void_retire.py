@@ -114,6 +114,38 @@ def supporters(data_dir: Path, iid: str, char: str, voided: set[str], u=None, ui
     return None
 
 
+def _rehung_valid(a: dict, data_dir, reasons) -> bool:
+    """已改挂到迁移副本且副本在决定表现行有效、撤因是 stale → 不处理（同 human_follow.rehung_ok，与每日计数同一判断）。"""
+    from ..human_follow import rehung_ok
+    ev = _ev_of(a)
+    if not ev:
+        return False
+    rs, by = (reasons or {}).get(ev) or (reasons or {}).get(base_id(ev)) or ("", "")
+    cause = classify_reason(rs, by)
+    try:
+        e = json.loads(a["evidence"]) if isinstance(a.get("evidence"), str) else (a.get("evidence") or {})
+    except Exception:  # noqa: BLE001
+        e = {}
+    if not e.get("rebind_from"):
+        return False
+    ok = _decision_exists(data_dir, ev)
+    return rehung_ok(e, ok, cause)
+
+
+def _decision_exists(data_dir, event_id: str) -> bool:
+    d = Path(data_dir) / "feedback" / "decisions"
+    for f in d.glob("*.jsonl"):
+        for l in f.read_text(encoding="utf-8").splitlines():
+            if event_id in l:
+                try:
+                    r = json.loads(l)
+                except Exception:  # noqa: BLE001
+                    continue
+                if r.get("id") == event_id and r.get("level") == "human":
+                    return True
+    return False
+
+
 def _stale_marked(a: dict) -> bool:
     ev = a.get("evidence")
     try:
@@ -142,6 +174,8 @@ def plan_local(store: Path, data_dir: Path, void_ids, reasons: dict | None = Non
     reattach, retire_ids, stale = [], [], []
     for a in adm:
         if not _is_human(a.get("provenance")):
+            continue
+        if _rehung_valid(a, data_dir, reasons):
             continue
         if _stale_marked(a):   # evidence.stale：已标「地址旧、保留刻例」，不再报也不退（GM2 12-23，与 CV0/CV3 定）
             continue

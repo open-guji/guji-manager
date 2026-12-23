@@ -3,6 +3,8 @@
 用法：GUJI_DATA_TOKEN_READ=… python3 gm4_monitor.py [--book-text /path/to/book-text] [--since 2026-12-08]
 规则：一次一个查询、间隔 0.6s；按 ws 分段；不 LIKE 扫、不按 cell_key 逐格。只读，不写任何库。"""
 import argparse, ast, collections, re, datetime as dt, glob, json, os, sys, time, urllib.request
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from guji_manager.human_follow import rehung_ok  # 与 ops/void_retire 共用
 
 URL = "https://data.open-guji.com/v1/sql"
 WS_ALL = ["995ejelvk0", "96mid1ogzk", "988g3f0wsu", "988g89tszv", "988g25ri0x", "99k3i35yww",
@@ -88,9 +90,19 @@ def void_human_exemplars():
             n = 0
             for i in range(0, len(lst), 40):
                 part = ",".join("'" + x.replace("'", "''") + "'" for x in lst[i:i + 40])
-                n += q(f"SELECT count(*) n FROM glyph_admissions WHERE ws='{ws}' AND provenance='human' "
-                       f"AND json_extract(evidence,'$.stale') IS NULL "
-                       f"AND json_extract(evidence,'$.event') IN ({part})")[0]["n"]
+                rows = q(f"SELECT json_extract(evidence,'$.event') ev, json_extract(evidence,'$.rebind_from') rb FROM glyph_admissions "
+                         f"WHERE ws='{ws}' AND provenance='human' AND json_extract(evidence,'$.stale') IS NULL "
+                         f"AND json_extract(evidence,'$.event') IN ({part})")
+                if k == "stale" and rows:
+                    # 已改挂到迁移副本、且副本在决定表现行有效的，不算异常（与 void_retire 同一判断 human_follow.rehung_ok）
+                    evs = sorted({r["ev"] for r in rows if r["rb"]})
+                    ok_ev = set()
+                    for j in range(0, len(evs), 40):
+                        pp = ",".join("'" + x.replace("'", "''") + "'" for x in evs[j:j + 40])
+                        ok_ev |= {r["id"] for r in q(f"SELECT id FROM text_decision WHERE ws='{ws}' AND level='human' AND id IN ({pp})")}
+                    n += sum(1 for r in rows if not rehung_ok({"rebind_from": r["rb"]}, r["ev"] in ok_ev, k))
+                else:
+                    n += len(rows)
             # 真撤：应为 0，不为 0 告警；换切分/页表（stale）：只报数不告警（要换挂新格号，不退样本）
             emit("void_human_exemplars", n, "刻例", dim={"ws": ws, "cause": k}, n=len(lst),
                  warn=1 if k == "real" else None, alarm=1 if k == "real" else None,
