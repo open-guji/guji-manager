@@ -322,6 +322,24 @@ def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]], k
     return sorted(set(paths) | more)
 
 
+def _human_exemplars_on(cur, ws: str, ids: list[str]) -> dict:
+    """被撤事件挂着的 provenance=human 准入数（借库会把它们当人裁借出去）。有就提示用 `ops.void_retire` 退样本／改挂（上限 20 只列单）。"""
+    bases = sorted({str(i).split("~", 1)[0] for i in ids} | set(ids))
+    n, samples = 0, []
+    for k in range(0, len(bases), 40):
+        part = bases[k:k + 40]
+        cur.execute("SELECT instance_id FROM glyph_admissions WHERE ws = %s AND provenance = 'human' AND json_extract(evidence, '$.event') IN ("
+                    + ",".join(["%s"] * len(part)) + ")", [ws, *part])
+        rows = cur.fetchall()
+        n += len(rows)
+        samples += [r[0] for r in rows[:5]]
+    out = {"n": n, "例": samples[:5]}
+    if n:
+        out["下一步"] = ("本机 pull 该工作区后：python -m guji_manager.ops.void_retire --ids <被撤事件号,…> --batch <撤销批号> [--apply]"
+                      "（同格同字另有有效人裁就改挂，没有才退样本；超过 20 个只列单），再 guji db push --with-glyph")
+    return out
+
+
 def main(argv=None) -> None:
     import argparse
     import os
@@ -353,6 +371,7 @@ def main(argv=None) -> None:
                     help=f"单次超过 {BULK_CELLS} 格时，带演练给的令牌才实删")
     ap.add_argument("--allow-orphan", action="store_true",
                     help="撤完有格没有开着的待审卡、也没有别的有效裁定时，缺省拒做（GM4 12-23）；确认那些格另有人管（或已开卡）才加")
+    ap.add_argument("--no-retire-check", action="store_true", help="不查来源库里挂在这些裁定上的人裁刻例（缺省会查并提示怎么退，借库方才不会把已撤的当人裁）")
     ap.add_argument("--apply", action="store_true", help="实删（不加只演练）")
     args = ap.parse_args(argv)
     id_set = None
@@ -478,6 +497,11 @@ def main(argv=None) -> None:
         rep["decision_void"] = done
         rep["提醒"] = "text_decision 已撤；各机本地 decisions/ 缓存要跑 `guji decision pull <ws> --full` 才会剔掉旧行（增量 pull 剔不掉）"
     rep["applied"] = bool(args.apply and (all_drop or void_ids) and not rep.get("refused"))
+    if args.kind == "confirm" and void_ids and not args.no_retire_check and not rep.get("refused"):
+        try:
+            rep["来源库人裁刻例"] = _human_exemplars_on(conn.cursor(), ws, void_ids[:2000])
+        except Exception as exc:      # noqa: BLE001 —— 只是提示，查不出不挡撤销
+            rep["来源库人裁刻例"] = {"error": str(exc)[:120]}
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)
     print()
     if args.apply and rep.get("refused"):
