@@ -1545,6 +1545,10 @@ def route_and_consume(log: EventLog, batch: str | None = None,
                 # 再记账，金标本身（各分片各写一条）不受影响。
                 seen: dict[str, Event] = {}
                 retry = set(res.retry_ids) | {i for i, _w in res.skip_ids}   # 本机没法处理的（如没切分产物）和没绑上没入库的不记账，下回再试
+                if consumer == "glyphdb_admit" and res.errors:
+                    # 消费者报了错的格（如「缓存里没有字块」）同样不记已消费：全唐文 79 格就是这样被记成已消费却没入库（GM2 12-23）
+                    heads = {m.split(": ", 1)[0] for m in res.errors}
+                    retry |= {e.id for e, _ in pairs if e.id in heads or e.target.key in heads}
                 for e, _ in pairs:
                     if e.id not in retry:
                         seen.setdefault(e.id, e)
