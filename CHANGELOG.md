@@ -23,6 +23,7 @@
 - DecisionsClient.iter 加 `ttl`（缓存秒数）；decision_consume 的逐册读（audit／sweep --legacy／_odd_book_rows）用 600 秒：一趟里各册共用同一份整 ws 读，不再每册按 ws＋book 扫一遍（04Z decision/list 首页「逐册遍历整本书」约 1030 次、每次约 6 万行）。全唐文 3 册、汉书 3 册与旧写法逐册一致；读量按册数摊薄（册越多越省，单册不增加量级）。（GM4）
 - scripts/land_web_loop.py：每书每轮后的 `consumed-sweep --apply`（整册逐册读决定表）改成每 6 小时一次（`LAND_WEB_SWEEP_HOURS`，0＝每轮都做）。land-web 自己落的字当场已标 consumed，这步只补别的路径的欠账；land-web 每 10 分钟一轮、多书，是 12-23 04Z decision/list「逐册遍历 31–46 册、6–8 个 ws」的最可能来源（待 Web 按 UA／来源核）。（GM4）
 - land-web：切分档（cut／jiazhu／main）票带的字与页面现字不同，不再落字、转待审（用户 12-23 01:10 PST「这些都按建议走」，总管转）；cv 读口同逻辑需 CV0 同步改。
+- 严格停写机器可读标记 <产物根>/<册>/_strict_stop.json → 存包记进 page_check.strict_stop；pack_pages.blocks（promote／标 main 同一检查函数）拒绝，--allow-pages 放不了；存包本身（for_push）放行。
 
 ## [0.8.109] - 2026-12-23
 

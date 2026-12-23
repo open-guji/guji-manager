@@ -96,9 +96,31 @@ def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None, ws
     return True, sorted(out)
 
 
+STRICT_STOP_FILE = "_strict_stop.json"      # 执行机严格停时写在 <产物根>/<册>/：存包记进 page_check，promote／标 main 拒绝
+
+
+def write_strict_stop(root: Path | str, book: str, pages: list[int], pins: list[str], why: str = "") -> Path:
+    f = Path(root) / book / STRICT_STOP_FILE
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"pages": sorted(int(p) for p in pages), "pins": sorted(pins), "why": why,
+                             "missing": "char_decide 起各步"}, ensure_ascii=False), encoding="utf-8")
+    return f
+
+
+def read_strict_stop(root: Path | str, book: str) -> dict | None:
+    try:
+        d = json.loads((Path(root) / book / STRICT_STOP_FILE).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None,
           ws: str | None = None, blank: dict | None = None) -> dict:
     res = {"failed": failed_pages(root, book, steps)}
+    ss = read_strict_stop(root, book)
+    if ss:
+        res["strict_stop"] = ss
     ws = ws or ""
     if steps and not any(s in ("char_decide", "seed_admit") for s in steps):
         res["zero_computed"], res["zero_text"] = False, []
@@ -119,7 +141,7 @@ def parse_allow(s: str | None) -> set[int]:
     return out
 
 
-def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None = None) -> list[str]:
+def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None = None, *, for_push: bool = False) -> list[str]:
     """拒存／拒标 main 的理由（空＝过）。``pc``＝check() 的结果或 manifest 里的 page_check；放行页要有理由。"""
     if not pc:
         return []
@@ -127,6 +149,10 @@ def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None
     why = (allow_why or pc.get("allow_why") or "").strip()
     ok = allowed if why else set()
     out = []
+    ss = pc.get("strict_stop")
+    if ss and not for_push:      # 严格停下的上游包：能存（留着补锚后当 base 重交），不能标 main／换包；--allow-pages 放不了
+        out.append(f"严格停：平移页 {ss.get('pages')} 上有带 u 不带框的钉 {ss.get('pins')}，没入账、缺 {ss.get('missing') or 'char_decide 起各步'}；"
+                   "补锚或入账后以此包为 base 从 char_decide 重交")
     fl: dict[int, list[str]] = {}
     for step, pages in (pc.get("failed") or {}).items():
         for n in set(pages) - ok:
