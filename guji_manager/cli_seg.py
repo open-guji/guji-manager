@@ -46,6 +46,15 @@ def add_parser(sub) -> None:
     up.add_argument("--shard", choices=("all", "manual-cells", "column-slots"), default="all",
                     help="撤哪类钉：manual-cells（含模型切线钉 model-cuts）、column-slots（列格数指定）；缺省 all＝两类里有这条 id 的都撤")
     up.add_argument("--write", action="store_true", help="写进本机数据目录的分片（只改 status＝retired 并加一条 history，原钉不删）；之后 guji db pull --force 再 guji db sync 推库")
+    cp = ss.add_parser("check-pins", help="规则生成的列格数钉（column-slots，label_origin=derived）跟模型切线比格数：一致的记上核过，"
+                                          "不一致和模型没切过的列出来看图；只列不改格数。没核过的推库时会被拒")
+    cp.add_argument("cuts", nargs="?", default="", help="模型切线表 jsonl：{id: 册:页:列, cells: [[char|a|b, y0, y1], …]}；只用 --seen 时可省")
+    cp.add_argument("-w", "--workspace", default=None, help="书的工作区（同 guji 其他命令）")
+    cp.add_argument("--books", nargs="+", default=[], help="只核这些册（缺省全部）")
+    cp.add_argument("--model", default="", help="切线是哪版模型出的（--write 且有切线表时必给）")
+    cp.add_argument("--seen", nargs="+", default=[], metavar="册:页:列", help="这几列已经看过图、钉的格数对")
+    cp.add_argument("--write", action="store_true", help="把核过的记进本机分片的 input.check（格数一个不动）；之后 guji db sync 推库")
+
     mc = ss.add_parser("model-cuts", help="模型切线（原图 y）→ 整列格表：换成列图坐标、配夹注 a／b，配不上的列明原因不转；"
                                           "缺省出草稿与叠框图，--write 写成带来源标记的钉（须用 --only 点名看过图的列），"
                                           "--alt-table 出 row_segment.alt_cuts 备选表，--list 列出现有的模型钉")
@@ -213,6 +222,8 @@ def cmd_seg(args) -> None:
         _cmd_model_cuts(args)
     elif args.seg_cmd == "unpin":
         _cmd_unpin(args)
+    elif args.seg_cmd == "check-pins":
+        _cmd_check_pins(args)
     elif args.seg_cmd == "hardgate":
         _cmd_hardgate(args)
     elif args.seg_cmd == "audit":
@@ -665,6 +676,39 @@ def _cmd_unpin(args) -> None:
     else:
         msg += "现在是干跑，没写；加 --write --why \"…\" 写回。"
     print(msg, file=sys.stderr)
+
+
+def _cmd_check_pins(args) -> None:
+    from . import check_pins as cpn, seg_pin as sp
+    _use_ws(args)
+    if args.write and args.cuts and not args.model.strip():
+        print("❌ 有切线表又要 --write 时须给 --model（记进核对来源）", file=sys.stderr)
+        raise SystemExit(2)
+    from ._cv import verdicts_root
+    path = Path(verdicts_root()) / _UNPIN_SHARDS["column-slots"] / "items.jsonl"
+    try:
+        seen = {":".join(map(str, sp.parse_target(t))) for t in args.seen}
+    except sp.PinError as e:
+        print(f"❌ {e}", file=sys.stderr)
+        raise SystemExit(2)
+    cuts = {r["id"]: r["cells"] for r in sp.read_items(Path(args.cuts))} if args.cuts else {}
+    rows = sp.read_items(path)
+    res = cpn.compare(rows, cuts, seen, set(args.books))
+    for r in res:
+        print(f"{r['id']}\t钉 {r['n_slots']}\t模型 {'—' if r['n_model'] is None else r['n_model']}\t{r['verdict']}")
+    lost = seen - {r["id"] for r in res}
+    if lost:
+        print(f"❌ --seen 里这些列没有待核的规则钉：{'、'.join(sorted(lost))}", file=sys.stderr)
+    if args.write:
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        by_id = {r["id"]: r for r in rows}
+        for r in res:
+            if r["verdict"] in cpn.PASSED:
+                sp.write_item(path, cpn.stamp(by_id[r["id"]], r, args.model.strip(), ts))
+    look = [r for r in res if r["verdict"] not in cpn.PASSED]
+    print(f"待核 {len(res)} 条：核过 {len(res) - len(look)}（{'已记' if args.write else '没写，加 --write 记上'}），要看图 {len(look)}"
+          + ("；看图用 guji seg pin <册:页:列> 出叠框图，钉对的 --seen，钉错的 guji seg unpin 或改格数" if look else ""), file=sys.stderr)
+    raise SystemExit(2 if lost else 3 if look else 0)
 
 
 def _cmd_pin(args) -> None:

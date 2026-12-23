@@ -40,6 +40,7 @@ PIECE_BYTES = 1_200_000
 
 from . import pending_u_gate as _pending_u
 from . import pending_cands_gate as _pending_cands
+from . import derived_pins_gate as _derived_pins
 from .pending_u_gate import PendingUidRefused  # noqa: F401  （调用方从 importer 取）
 
 
@@ -482,6 +483,8 @@ class ImportReport:
     pending_u: list | None = None
     #: 这次新开的待审卡里没带候选字 cands/1 的（``pending_cands_gate``）；演练只报不拦
     pending_no_cands: list | None = None
+    #: 这次新增或改动的规则生成列格数钉里没核过格数的（``derived_pins_gate``）；演练只报不拦
+    pins_unchecked: list | None = None
     #: 这次推库里新增或改字的入库行没带裁定事件号的（``_label_without_ruling``）；只告警不拦
     label_no_ruling: list | None = None
 
@@ -526,6 +529,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         no_ruling: list[str] = []
         pending_u: list[dict] = []
         pending_nc: list[dict] = []
+        pins_nc: list[dict] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
             by_tbl: dict[str, list[Row]] = {t: [] for t in TABLES}
@@ -558,6 +562,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                                                        {r.key for r in plan.inserts + plan.updates},
                                                        by_tbl.get("uid_ledger", []))
                     pending_nc += _pending_cands.check_push(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts + plan.updates})
+                elif tbl == "verdicts":
+                    pins_nc += _derived_pins.check_push(sc.ws, plan.inserts + plan.updates)
             if "glyph_instances" in ws_plans and "glyph_exemplars" in ws_plans:
                 repush += [f"{sc.ws}/{i}" for i in _evicted_repush(cur, sc.ws, by_tbl, ws_plans, only_paths)]
         from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
@@ -585,6 +591,10 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             rep.pending_no_cands = pending_nc
             if not dry_run and not _pending_cands.allowed():
                 raise _pending_cands.PendingCandsRefused(_pending_cands.message(pending_nc))
+        if pins_nc:
+            rep.pins_unchecked = pins_nc
+            if not dry_run:
+                raise _derived_pins.DerivedPinsRefused(_derived_pins.message(pins_nc))
         if pending_u:
             rep.pending_u = pending_u
             if not dry_run and not _pending_u.allowed():
