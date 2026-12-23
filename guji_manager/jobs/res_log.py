@@ -178,7 +178,9 @@ def wait_gap_text(wait_log: Path, tail: dict) -> str:
     d = round(tail["last_t"] - last["t"])
     gaps = [r["gap_s"] for r in prev if r.get("gap_s") is not None]
     where = "两次 wait 之间（会话空档）" if last["what"] == "end" else "正在 wait 里"
-    return f"最后采样时{where}（最后一条 wait {last['what']} 在采样前 {d} 秒）；该次开机内 wait 间隔 最长 {max(gaps, default='-')} 秒、共 {len(gaps)} 次"
+    starts = [r for r in prev if r["what"] == "start"]
+    since = f"，距最近一次发起 {round(tail['last_t'] - starts[-1]['t'])} 秒" if starts else ""
+    return f"最后采样时{where}（最后一条 wait {last['what']} 在采样前 {d} 秒{since}）；该次开机内 wait 间隔 最长 {max(gaps, default='-')} 秒、共 {len(gaps)} 次"
 
 
 def summarize(tail: dict) -> str:

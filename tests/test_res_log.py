@@ -35,4 +35,4 @@ def test_wait_gap_text(tmp_path):
     assert "正在 wait 里" in RL.wait_gap_text(w, tail)
     RL.append(w, {"t": 990.0, "job": 1, "what": "end", "boot": "B"})
     t = RL.wait_gap_text(w, tail)
-    assert "两次 wait 之间" in t and "最长 5.0" in t
+    assert "两次 wait 之间" in t and "最长 5.0" in t and "距最近一次发起 35 秒" in t
