@@ -1,0 +1,1 @@
+- 修：`guji decision push <ws> --dry-run` 没把 dry_run 传给 push_pending，会真推并删 pending（12-23 04:05Z 误推 988g25ri0x 3 条）；现在干跑只数不推。decision 其它子命令、`guji db pull／branch` 收到 --dry-run 直接报错。加全仓检查：收了 --dry-run 却没用、调用唯一带 dry_run 参数的函数却没传，测试失败。

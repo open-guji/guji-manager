@@ -422,6 +422,9 @@ def cmd_db(args) -> None:
         # --branch 等于设 GUJI_DATA_BRANCH：数据目录、glyph.db、products、连库都跟着换（core.workspace.central_marker）
         os.environ["GUJI_DATA_BRANCH"] = args.branch
 
+    if args.dry_run and args.action in ("pull", "branch"):
+        # 这两个动作不支持干跑，收了 --dry-run 却照做会让人以为没动（12-23 decision push 同类事故）
+        raise SystemExit(f"db {args.action} 不支持 --dry-run（支持的：init、migrate、push、sync、import）")
     _write_lock_guard(ws_dir, args.action, args.dry_run)
     if args.vol and args.action != "pull":
         raise SystemExit("--vol 只用于 pull")

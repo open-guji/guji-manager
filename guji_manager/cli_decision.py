@@ -37,7 +37,7 @@ def add_parser(sub):
     p.add_argument("--full", action="store_true", help="pull：不看上次进度，整表重取")
     p.add_argument("--cell-key", help="submit：单字决定必带（Worker v0.1.33 起缺则 400），如 02:51:2:3")
     p.add_argument("--model", action="store_true", help="submit：以模型身份写（level=ai）")
-    p.add_argument("--dry-run", action="store_true", help="from-events：只数不写")
+    p.add_argument("--dry-run", action="store_true", help="from-events／push：只数不写（其余子命令不支持，给了直接报错）")
     p.add_argument("--apply", action="store_true", help="consumed-sweep：真标（缺省只演练，只数）")
     p.add_argument("--ai", action="store_true", help="consumed-sweep：连 AI 级放行一起查，只读提醒（强制不标；看 waiting＝推库后没落进 book-text 的 AI 放行，补落走 land-web --include-ai）")
     p.add_argument("--out", help="ai-gap：完整结果（含漏落明细）写到这个 json")
@@ -53,7 +53,14 @@ def add_parser(sub):
     return p
 
 
+#: 支持 --dry-run 的子命令；其余收到 --dry-run 一律报错（12-23 04:05Z push 没传干跑、真推了 988g25ri0x 3 条）
+DRY_RUN_ACTIONS = ("from-events", "push")
+
+
 def cmd_decision(args) -> int:
+    if getattr(args, "dry_run", False) and args.action not in DRY_RUN_ACTIONS:
+        raise SystemExit(f"decision {args.action} 不支持 --dry-run（只有 {'、'.join(DRY_RUN_ACTIONS)} 支持）；"
+                         "consumed-sweep 等用 --apply 控制，缺省只演练")
     dc = DecisionsClient(branch=args.branch)
     a = args.args
     if args.action == "exclusions":
@@ -101,7 +108,7 @@ def cmd_decision(args) -> int:
         from pathlib import Path
         from . import decisions_sync
         res = (decisions_sync.pull(Path("."), a[0], branch=args.branch, client=dc, full=args.full) if args.action == "pull"
-               else decisions_sync.push_pending(Path("."), a[0], branch=args.branch, client=dc))
+               else decisions_sync.push_pending(Path("."), a[0], branch=args.branch, client=dc, dry_run=args.dry_run))
         print(json.dumps(res, ensure_ascii=False))
     else:
         d = dc.submit(a[0], a[1], u=args.u, kind=args.kind, value=args.value, cell_key=args.cell_key, by=args.by, caller_kind="model" if args.model else "script")
