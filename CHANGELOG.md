@@ -4,7 +4,7 @@
 
 ## [0.8.111] - 2026-12-23
 
-> 发版说明（GM2）：**写库锁缺省硬拦**（别人持锁且没过期：`guji db push/sync` 退出码 75，批跑应跳过这本、下次再推；放行 `GUJI_LOCK_WAIVE="理由"` 记日志；认「已锁定」写法）；**换图补锚与自动旧版**（anchor-shift、`--shift-revs auto`、单子 shift_revs）；**空白页不发号**（`GUJI_UID_BLANK_GATE=0` 可关）；0 字页基线收窄；`--allow-unknown` 必填理由；表册页待录清单命令；**人裁入库几处**（6042895e、0c5d4b23、09b3c6f5、e0754d49：绑定判待审但 u 一致采信、没绑上的事件不记已消费；c85af0ea、5a394372、459e359a、6bb25ac2 缺口日报；5a0d8986 现切退路缺省关；f5d07d46 整簇点选记 selection/cluster/not_gold）；basecheck 拦下的单记 blocked 不触发机器冷却；交单自动取代同册同类同起步的旧拦下单（c6c069db、cfd4e4d1）。三史重跑单最低 manager 是 0.8.111。
+> 发版说明（GM2）：**写库锁缺省硬拦**（别人持锁且没过期：`guji db push/sync` 退出码 75，批跑应跳过这本、下次再推；放行 `GUJI_LOCK_WAIVE="理由"` 记日志；认「已锁定」写法）；**换图补锚与自动旧版**（anchor-shift、`--shift-revs auto`、单子 shift_revs）；**空白页不发号**（`GUJI_UID_BLANK_GATE=0` 可关）；0 字页基线收窄；`--allow-unknown` 必填理由；表册页待录清单命令；**人裁入库几处**（6042895e、0c5d4b23、09b3c6f5、e0754d49：绑定判待审但 u 一致采信、没绑上的事件不记已消费；c85af0ea、5a394372、459e359a、6bb25ac2 缺口日报；5a0d8986 现切退路缺省关；f5d07d46 整簇点选记 selection/cluster/not_gold）；basecheck 拦下的单记 blocked 不触发机器冷却；交单自动取代同册同类同起步的旧拦下单（c6c069db、cfd4e4d1）。三史重跑单最低 manager 是 0.8.111。CI 钉 cv v0.12.19（换页图补锚绑定、3c 备选列；要配 manager ≥0.8.111）。**v0.12.20 之前任何书都不要用模型切法正式换包**（manager 暂无闸认「包用了模型切法」，列入 0.8.112）；三史 103 册统一重跑仍暂停。
 
 - PATCH（12-23，GM2）：执行机底包预检（basecheck）拦下的单记成「拦下」（blocked）而不是「失败」：这是单子起步步骤选得太晚，不是机器毛病；派单器只给近 30 分钟 failed 的短 attempt 冷却机器，原先 #31227 让 cc-B-27 被冷却、同册下一张去别台整拉。交单时只比 cv 提交号、仍只提醒（精确判断要下底包跑 cv，交单端做不了）。
 - PATCH（12-23，GM2）：交单时同册（book＋book_id）、同类（kind）、同起步步骤（steps.from）的旧「拦下」（blocked）单，在新单排上后自动标「已被新单 #N 取代」（取消，写事件，交单输出里报一句）；只取代 blocked，不碰排队／在跑／失败的单，新单是重复单时不动。`_base_cv_warn` 提示直接写出建议改法（`--from border_detect`）。
