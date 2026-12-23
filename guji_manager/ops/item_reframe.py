@@ -27,13 +27,15 @@ def _pages(s: str | None) -> set[int] | None:
     return out
 
 
-def plan(store, book: str, pages: set[int] | None, only_alt: bool, skip_u: set[int], voted_u: set[int], frame_of=None):
+def plan(store, book: str, pages: set[int] | None, only_alt: bool, skip_u: set[int], voted_u: set[int], frame_of=None, fix_existing: bool = False):
     """→ (写入清单 [(条目, box)], 已有同框数, 缺框清单, 被排除清单 [(条目, 原因)])。纯函数，不写任何东西。"""
     from ..review import item_frame as F
     frame_of = frame_of or F.frame_of_u
     todo, same, miss, skip = [], 0, [], []
     memo: dict = {}
-    for r in store.by_state("open"):
+    for r in (store.by_state("open", "resolved") if fix_existing else store.by_state("open")):
+        if fix_existing and not r.get("box"):
+            continue                                   # 只纠已带框的（框来自旧包等）；没带框的走补框，已有票的照旧不动
         u = r.get("u")
         m = re.match(r"^(-?\d+):", str(r.get("cell") or ""))
         if not m or (pages is not None and int(m.group(1)) not in pages):
@@ -48,6 +50,8 @@ def plan(store, book: str, pages: set[int] | None, only_alt: bool, skip_u: set[i
             continue
         if only_alt and not F.has_alt(box.get("cells_sha")):
             continue
+        if fix_existing:
+            voted_u = ()                               # 纠正已写的框不涉及票：状态、u、候选都不动
         if u in skip_u:
             skip.append((r, "名单排除（收单方给的未收票／暂停票／待换包后落）"))
             continue
@@ -82,6 +86,7 @@ def main(argv=None) -> int:
     ap.add_argument("--skip-u", default=None, help="每行一个 u 的文件：收单方给的排除名单")
     ap.add_argument("--cells", default=None, help="只补这些格（逗号分隔，页:列:格）")
     ap.add_argument("--limit", type=int, default=0, help="最多写几条（试写用，0＝不限）")
+    ap.add_argument("--fix-existing", action="store_true", help="只纠已带框的条目（开着或已裁；框来自旧包／旧口径）：与现行产物重算的框不同就换，不管有没有票")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--no-pull", action="store_true")
     ap.add_argument("--out", default=None)
@@ -107,7 +112,7 @@ def main(argv=None) -> int:
     cand = [r["u"] for r in store.by_state("open") if isinstance(r.get("u"), int)]
     conn = connect()
     voted = voted_us(conn, _ws_name(ws), a.book, cand)
-    todo, same, miss, skip = plan(store, a.book, pages, a.only_alt, skip_u, voted)
+    todo, same, miss, skip = plan(store, a.book, pages, a.only_alt, skip_u, voted, fix_existing=a.fix_existing)
     if a.cells:
         want = {P.norm_cell(x) for x in a.cells.split(",")}
         todo = [(r, b) for r, b in todo if r["cell"] in want]

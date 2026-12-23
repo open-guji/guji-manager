@@ -49,3 +49,17 @@ def test_reframe_plan(tmp_path):
     # 只补 @alt 页
     todo, *_ = R.plan(st, "1", None, True, set(), set(), frame_of=lambda b, u, memo=None, miss=None: {**B1, "cells_sha": "x@alt3+y"} if u == 7 else B1)
     assert [r["cell"] for r, _ in todo] == ["11:3:4"]
+
+
+def test_no_u_guard(tmp_path, monkeypatch):
+    """册有字格身份账：新条目没 u 不许静默写入（用户 12-23）；put 直接拒，reconcile 不开并报在「无u」里。"""
+    monkeypatch.setattr(P, "need_u", lambda ch: True)
+    st = _store(tmp_path)
+    import pytest
+    with pytest.raises(P.NoUError):
+        st.put(None, op="open", id="pi_x", cell="1:1:1", state="open", doc={})
+    r = P.reconcile(st, [_cell("11:3:4"), _cell("12:1:1")], src="pipeline", us={"11:3:4": 7})
+    assert r["开"] == ["11:3:4"] and r["无u"] == ["12:1:1"] and len(st.items) == 1
+    monkeypatch.setattr(P, "need_u", lambda ch: False)
+    r = P.reconcile(st, [_cell("12:1:1")], src="pipeline", close_missing=False)
+    assert r["开"] == ["12:1:1"] and r["无u"] == []

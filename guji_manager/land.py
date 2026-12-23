@@ -349,6 +349,9 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     restored = repair_reopened(base, by)
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
                      stamps=res.get("stamps") or None, boxes=boxes)
+    if plan.get("无u"):                       # 册有账而这些格没有 u：不开条目、大声报出（用户 12-23：u 一定要全，不许静默写入）
+        print(f"⚠ {book} 有 {len(plan['无u'])} 格没有 u，没开条目：{' '.join(plan['无u'][:12])}{' …' if len(plan['无u']) > 12 else ''}"
+              f"（先 guji uid advance {book} 入账；明知如此才设 GUJI_ALLOW_PENDING_NO_U=1）", file=sys.stderr)
     structural = [k for k in STRUCTURAL if plan[k]]
     alt_chg = alt_changed(store, plan["_store"], plan["改"])      # 相似字（alt）空→有、或变了：要写，别当「只是 doc 噪声」
     if alt_chg:
@@ -356,7 +359,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     if restored:
         structural.append("restore")
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
-    out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored,
+    out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored, "no_u": plan.get("无u") or [],
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
            "doc_only": [] if structural else plan["改"], "text_skipped": skipped, "table_held": len(table_held)}
     if apply:
