@@ -141,7 +141,8 @@ def skipped_type_pages(root: Path | str, book: str, pages: list[int]) -> dict[st
 
 
 def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None,
-          ws: str | None = None, blank: dict | None = None) -> dict:
+          ws: str | None = None, blank: dict | None = None, ran_pages: set[int] | None = None) -> dict:
+    """``ran_pages``＝本单实际跑的页（部分页重跑的单）：0 字页只拦这些页，没跑的页（底包带来的）只告警，列进 ``zero_unrun``。"""
     res = {"failed": failed_pages(root, book, steps)}
     ss = read_strict_stop(root, book)
     if ss:
@@ -154,6 +155,9 @@ def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[
     known = load_known() if ws else set()          # 12-23 main 包里已有的 0 字页（基线）：只告警不拦，新出现的才拦
     res["zero_known"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" in known]
     res["zero_text"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" not in known]
+    if ran_pages:
+        res["zero_unrun"] = [p for p in res["zero_text"] if p not in ran_pages]
+        res["zero_text"] = [p for p in res["zero_text"] if p in ran_pages]
     sk = skipped_type_pages(root, book, sorted(set(res["zero_text"]) | set(res["zero_known"])))
     if sk:
         res["zero_skipped"] = sk
@@ -203,6 +207,9 @@ def note(pc: dict) -> str | None:
     if pc.get("zero_known"):
         out.append(f"另有 {len(pc['zero_known'])} 页 0 字页是 12-23 起的已知基线（config/zero_text_known.json），只告警：{'、'.join(map(str, pc['zero_known'][:12]))}"
                    + ("…" if len(pc["zero_known"]) > 12 else "") + "；看图后真空白登记 blank_pages.json，漏字补好后从基线删")
+    if pc.get("zero_unrun"):
+        out.append(f"另有 {len(pc['zero_unrun'])} 页 0 字页不是本单跑的（底包带来的），只告警：{'、'.join(map(str, pc['zero_unrun'][:12]))}"
+                   + ("…" if len(pc["zero_unrun"]) > 12 else ""))
     if pc.get("zero_skipped"):
         sk = pc["zero_skipped"]
         out.append(f"0 字页里 {len(sk)} 页页型被判成跳过（{'、'.join(f'{p}:{t}' for p, t in list(sk.items())[:8])}）：看图，页上有成列字的是卷末短页被误判，报 GM2／CV2")
