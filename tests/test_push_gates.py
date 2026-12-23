@@ -320,17 +320,23 @@ def test_admit_skips_not_consumed_and_not_retried_until_ledger_changes(tmp_path)
 
 
 def test_admit_gap_report(tmp_path, monkeypatch):
-    """缺口日报：human confirm 事件超过 N 小时没消费、没跳过账 → 按批报；跳过账按原因报。"""
+    """缺口日报：human confirm 超过 N 小时没消费 → 扣掉图片字／无 u／键过期，只剩真缺口；用户本人键过期单列；跳过账按原因报。"""
     from types import SimpleNamespace as NS
     from datetime import datetime, timezone
     from guji_manager.feedback import auto_admit as aa
+    from guji_manager.feedback import consumers as cons
     from guji_manager.ops import admit_gap
 
-    e1 = NS(id="e1", kind="confirm", payload={"level": "human"}, ts="2026-12-22T00:00:00Z", batch="B1",
-            target=NS(key="9:3:1:1", book="9"))
-    e2 = NS(id="e2", kind="confirm", payload={"level": "human"}, ts="2026-12-23T09:59:00Z", batch="B2",
-            target=NS(key="9:3:1:2", book="9"))
-    monkeypatch.setattr(aa, "pending_pairs", lambda log, table: {"glyphdb_admit": [(e1, 0), (e2, 0)]})
+    def ev(i, key, shape, u, batch="B", ts="2026-12-22T00:00:00Z", actor="user"):
+        return NS(id=i, kind="confirm", payload={"level": "human", "shape": shape}, ts=ts, batch=batch, actor=actor,
+                  target=NS(key=key, book=key.split(":")[0], anchor={"u": u} if u else {}))
+    evs = [ev("e1", "9:3:1:1", "甲", 5, "B1"), ev("e2", "9:3:1:2", "甲", 6, ts="2026-12-23T09:59:00Z"),
+           ev("e3", "9:3:1:3", "〓", 7), ev("e4", "9:3:1:4", "乙", None), ev("e5", "9:3:1:5", "乙", 8)]
+    monkeypatch.setattr(aa, "pending_pairs", lambda log, table: {"glyphdb_admit": [(e, 0) for e in evs]})
     monkeypatch.setattr(aa, "read_skips", lambda log: {"x": {"reason": "没绑上"}})
-    r = admit_gap.gap(NS(root=tmp_path), None, 6, now=datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc))
-    assert r["待入库_按批"] == {"B1": 1} and r["跳过_按原因"] == {"没绑上": 1}
+    monkeypatch.setattr(cons, "_ledger_cell_of_u", lambda bk, pg, u, memo: {5: "9:3:1:1", 8: "9:3:2:9"}.get(u))
+    r = admit_gap.gap(NS(root=tmp_path), None, 6, now=datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc),
+                      db_path=str(tmp_path / "none.db"))
+    assert r["真缺口_按批"] == {"B1": 1} and r["跳过_按原因"] == {"没绑上": 1}
+    assert r["待入库_按类"] == {"真缺口": 1, "图片字": 1, "无u(旧格号)": 1, "键过期·用户本人": 1}
+    assert r["用户本人键过期（不扣，单列）"] == ["9:3:1:5（B）"]

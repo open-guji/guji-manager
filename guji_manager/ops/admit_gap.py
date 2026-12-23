@@ -13,23 +13,77 @@ import collections
 from datetime import datetime, timedelta, timezone
 
 
-def gap(log, table, hours: float = 6.0, now: datetime | None = None) -> dict:
-    from ..feedback.auto_admit import pending_pairs, read_skips
+_PICTURE_CHARS = {"", "〓", "□", "○", "◇", "▢", "■", "●"}
+
+
+def triage(e, have: dict, ledger_cell_of_u) -> str:
+    """一条待入库的 human confirm 事件按该不该补归类（日报用，GM2/ZM 12-23 殿本 200 条核对口径）：
+    图片字／已在库／无 u（旧格号）／键过期／（用户本人的键过期单列）／真缺口。
+    ``have``：{实例号: 字}（本机 glyph.db 入库行；没有 db 就给 {}）；``ledger_cell_of_u(book, page, u)``：账里 u 现指的格键。"""
+    p = e.payload or {}
+    shape = str(p.get("shape") or p.get("v_char") or "")
+    if shape in _PICTURE_CHARS:
+        return "图片字"
+    key = e.target.key or ""
+    parts = key.split(":")
+    if parts and parts[0] == "v2":
+        parts = parts[1:]
+    a = e.target.anchor if isinstance(e.target.anchor, dict) else {}
+    u = a.get("u") or p.get("u")
+    if have.get("v2:" + ":".join(parts)) == shape:
+        return "已在库"
+    if not u:
+        return "无u(旧格号)"
+    book = e.target.book or (parts[0] if parts else "")
+    page = parts[1] if len(parts) > 1 else ""
+    try:
+        cell = ledger_cell_of_u(book, int(page), u)
+    except (TypeError, ValueError):
+        cell = None
+    if cell and cell != ":".join(parts):
+        if have.get("v2:" + cell) == shape:
+            return "已在库"
+        who = (getattr(e, "actor", None) or "")
+        return "键过期·用户本人" if who not in ("model", "") and (p.get("level") or "human") == "human" and who == "user" else "键过期"
+    return "真缺口"
+
+
+def gap(log, table, hours: float = 6.0, now: datetime | None = None, db_path=None) -> dict:
+    """待入库缺口：human confirm 事件超过 N 小时没消费、跳过账也没有；扣掉图片字、已在库、旧格号无 u、键过期，
+    只剩真缺口和「用户本人键过期」（单列、不扣）。读不到本机 glyph.db 时不做「已在库」这一扣。"""
+    import sqlite3
+    from ..feedback.auto_admit import _ledger_sig, pending_pairs, read_skips  # noqa: F401
+    from ..feedback.consumers import _ledger_cell_of_u
     now = now or datetime.now(timezone.utc)
     cut = (now - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
     pend = pending_pairs(log, table).get("glyphdb_admit", [])
-    waiting = collections.Counter()
+    have: dict = {}
+    try:
+        from .._cv import glyph_db_path
+        con = sqlite3.connect(f"file:{glyph_db_path(db_path)}?mode=ro", uri=True)
+        have = {i: c for i, c in con.execute("SELECT instance_id, char FROM admissions")}
+    except Exception:                                       # noqa: BLE001
+        have = {}
+    memo: dict = {}
+    cat = collections.Counter()
+    real = collections.Counter()
+    user_stale = []
     seen = set()
     for e, _d in pend:
         if e.id in seen or getattr(e, "kind", "") != "confirm":
             continue
         seen.add(e.id)
-        if str((e.payload or {}).get("level") or "human") != "human":
+        if str((e.payload or {}).get("level") or "human") != "human" or str(e.ts or "")[:19] > cut:
             continue
-        if str(e.ts or "")[:19] <= cut:
-            waiting[e.batch or "?"] += 1
+        c = triage(e, have, lambda bk, pg, u: _ledger_cell_of_u(bk, pg, u, memo))
+        cat[c] += 1
+        if c == "真缺口":
+            real[e.batch or "?"] += 1
+        elif c == "键过期·用户本人":
+            user_stale.append(f"{e.target.key}（{e.batch}）")
     skipped = collections.Counter(f"{r.get('reason','?')}" for r in read_skips(log).values())
-    return {"待入库_按批": dict(waiting), "待入库_合计": sum(waiting.values()), "跳过_按原因": dict(skipped)}
+    return {"待入库_按类": dict(cat), "真缺口_按批": dict(real), "真缺口_合计": sum(real.values()),
+            "用户本人键过期（不扣，单列）": user_stale[:50], "跳过_按原因": dict(skipped)}
 
 
 def consumed_not_in_lib(log, db_path=None) -> dict:
