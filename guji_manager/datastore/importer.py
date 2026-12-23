@@ -182,7 +182,7 @@ RELEASED_REPUSH: list[str] = []                 # 本进程里被「新人裁」
 
 def _released_by_new_ruling(cur, ws: str, ids: list[str], by_tbl, ev_at: dict[str, str],
                             ev_reason: dict[str, str]) -> set[str]:
-    """撤例只对当时那条入库事件有效：入库行带着一条**晚于撤例**、level=human、未撤、确认过的裁定事件号来，
+    """撤例只对当时那条入库事件有效：入库行带着一条**不是当初被撤样本所依据**（读不出旧事件时退回「晚于撤例」）、level=human、确认过的裁定事件号来，
     且撤例说明不是图的问题，就算新入库，放行（GM2 12-23，康熙 04 整簇点选 12 格「閒」被撤例再推闸误拦）。
     撤例说明提到图／切坏／不净的照拦。读不出事件时间的不放。"""
     if not ids:
@@ -198,13 +198,21 @@ def _released_by_new_ruling(cur, ws: str, ids: list[str], by_tbl, ev_at: dict[st
         cur.execute("SELECT id, ts, level, confirmed FROM text_decision WHERE ws = %s AND id = ANY(%s)", [ws, part])
         for eid, ts, lv, conf in cur.fetchall():
             info[eid] = (_ts_digits(ts), (lv or "human") == "human" and bool(conf))
+    old_evs: dict[str, set[str]] = {}               # 当初被撤那条样本（中心库入库行）依据的事件
+    for n in range(0, len(ids), 40):
+        part = ids[n:n + 40]
+        cur.execute("SELECT instance_id, evidence FROM glyph_admissions WHERE ws = %s AND instance_id = ANY(%s)", [ws, part])
+        for iid, evd in cur.fetchall():
+            old_evs[iid] = set(_evidence_events(evd))
     out: set[str] = set()
     for i in ids:
         if any(w in ev_reason.get(i, "") for w in IMAGE_EVICT_WORDS):
             continue
         for e in evs_of.get(i, []):
             ts, ok = info.get(e, ("", False))
-            if ok and ts and ts > ev_at[i]:
+            # 按事件比：依据的人裁事件不是当初被撤那条所依据的，就是新入库；读不出旧事件时才退回比时间
+            fresh = (e not in old_evs[i]) if old_evs.get(i) else bool(ts and ts > ev_at[i])
+            if ok and ts and fresh:
                 out.add(i)
                 RELEASED_REPUSH.append(f"{ws}/{i}（新人裁 {e}）")
                 break
