@@ -55,3 +55,15 @@ def test_already_done_and_gate(monkeypatch):
 def test_tsv_columns():
     t = RH.tsv(RH.plan(_rows(), [_pin("b", 7, "月", key="03:5:1:2")], NEW))
     assert t.splitlines()[0].startswith("结果\t旧格") and "\t挪\t" in "\t" + t.splitlines()[1] + "\t"
+
+
+def test_char_to_blank():
+    """C1：同格／改号但旧真字被新包读成 □／空，swap_change_gate 不数、孤儿格也不看——char_to_blank 逐格列出；人裁保护格不算。"""
+    from guji_manager.swap import booktext as B
+    old = {"pages": [{"page": 5, "columns": [{"col": 1, "cells": [{"a": "5:1:1", "c": "日", "u": 1}, {"a": "5:1:2", "c": "月", "u": 2},
+                                                                   {"a": "5:1:3", "c": "星", "u": 3}, {"a": "5:1:4", "c": "□", "u": 4}]}]}]}
+    new = {"pages": [{"page": 5, "columns": [{"col": 1, "cells": [{"a": "5:1:1", "c": "□", "u": 1}, {"a": "5:1:2", "c": "月", "u": 2},
+                                                                   {"a": "5:1:3", "c": "〓", "u": 3}, {"a": "5:1:4", "c": "□", "u": 4}]}]}]}
+    rows = B.cell_table_by_u(old, new)
+    assert B.char_to_blank(rows, old, new) == ["5:1:1「日」→5:1:1「□」", "5:1:3「星」→5:1:3「〓」"]
+    assert B.char_to_blank(rows, old, new, {"5:1:1": "日"}) == ["5:1:3「星」→5:1:3「〓」"]

@@ -1187,6 +1187,27 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
     return out
 
 
+def char_to_blank(rows: list[dict], old_char: dict, new_char: dict, prot_new: dict[str, str] | None = None) -> list[str]:
+    """有字变空（GM2 12-23，归类表 C1）：换包没删这格（同格／改号），但旧书文是真字、新包读成 □／〓／▣／空——字就这样丢了，
+    swap_change_gate 只数「真字→别的真字」，这类一格都不进数（脉经 2/4 册 13 格被改成 □，没有任何检查看见）。
+    逐格列出「旧格→新格「字」→□」；人裁／手改保护的格（prot_new）不算（人裁格被改另有 human_ledger 拦）。
+    放行同孤儿格：``GUJI_SWAP_DELETE_OK="格号=依据"``（旧格号开头匹配）。"""
+    och = {a: x.get("c") for a, x in _chars(old_char)}
+    nch = {a: x.get("c") for a, x in _chars(new_char)}
+    prot = set(prot_new or ())
+    out = []
+    for r in rows:
+        if not (r.get("old") and r.get("new")) or r["new"] in prot:
+            continue
+        o, n = och.get(r["old"]), nch.get(r["new"])
+        if o in (None, "") or o in _NOT_TEXT:
+            continue
+        if n not in (None, "") and n not in _NOT_TEXT:
+            continue
+        out.append(f"{r['old']}「{o}」→{r['new']}「{n or ''}」")
+    return out
+
+
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None,
                ref_chars: dict[str, str] | None = None, col_ref_len: dict[str, dict] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
@@ -1995,6 +2016,10 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
         if _orph:
             lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
+    if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        _blank = _drop_allowed(char_to_blank(rows, old["char"], new_char, prot_new), _allow)
+        if _blank:
+            lost = list(lost) + [f"{t}（有字变空，进孤儿格清单）" for t in _blank]
     if lost_soft and merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
         lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
