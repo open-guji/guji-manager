@@ -798,6 +798,9 @@ def cmd_land(a) -> int:
         raise SystemExit("land 要给册名")
     if a.pending_json and len(books) != 1:
         raise SystemExit("--pending-json 只能配一册")
+    if a.apply or a.text_apply:
+        from .replay_main import nonformal_main_block
+        nonformal_main_block(books, what="land 落库")
     by = os.environ.get("GUJI_ACTOR", "")
     results = []
     for b in books:

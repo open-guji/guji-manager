@@ -221,7 +221,7 @@ def unpacked_note(root: Path, book: str) -> str | None:
 def push_products(book: str, root: Path, label: str | None = None, steps: list[str] | None = None,
                   note: str = "", src=None, change: str | None = None, vers: dict | None = None,
                   purity: dict | None = None, page_check: dict | None = None,
-                  incomplete: str | None = None) -> dict:
+                  incomplete: str | None = None, purpose: str | None = None) -> dict:
     """`label` 给了就整个用它；不给就拼 `<版本三段>-<change>`（change 缺省 UTC 时刻），如 `cv0.4.7-c1-g2-layout`。
     `vers`：三样版本（`cli_products.book_versions` 读册配置算好传进来；不传只记 cv）。
     `purity`：存包前的纯净性检查（`ops/pack_purity.check`），原样记进 manifest，标 main 时看。"""
@@ -254,6 +254,9 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
         man["page_check"] = page_check
     if incomplete:                      # 没跑完的包（严格停等）：promote 一律拒，--why 也不放过；存包不拦
         man["incomplete"] = incomplete
+    if purpose:                         # 试跑／回放包（--no-main 声明、对照单、没跑到定字）：promote 默认拒，换包／land 预检也拦（12-23 字貫 vol01）
+        man["purpose"] = "replay"
+        man["purpose_why"] = purpose
     if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
         man["digest"] = products_digest(root, book)
     if unchanged:
@@ -335,6 +338,46 @@ def main_label(book: str, src=None, ws: str | None = None) -> str | None:
     return ptr[1] if ptr else None
 
 
+def nonformal_reason(book: str, src=None, ws: str | None = None) -> str | None:
+    """这册现行 main 包是试跑／回放包（manifest.purpose=replay，存包时声明；标 main 时用 --allow-replay 放过的也算）→ 原因；
+    不是、没有 main、没有标记的旧包、查不到 → None（旧包照旧放行，查不到也不挡）。换包和 land 的预检用它。"""
+    try:
+        label = main_label(book, src, ws=ws)
+        man = pack_manifest(book, label, ws=ws) if label else None
+    except Exception:  # noqa: BLE001
+        return None
+    if man and man.get("purpose") == "replay":
+        return f"{label}：{man.get('purpose_why') or '试跑／回放包'}"
+    if man:
+        side = _side_purpose(book, label, src, ws)
+        if side:
+            return f"{label}：{side.get('purpose_why') or '试跑／回放包'}"
+    return None
+
+
+def mark_replay(book: str, label: str, why: str, src=None, ws: str | None = None) -> dict:
+    """给已存的包补「试跑／回放包」标记。包是只增不改的（manifest 重写会 409），所以标记写成旁边的 `purpose.json`（新键），
+    `nonformal_reason` 读 manifest.purpose 或这个旁文件。不动包本身、不动 main 指针；写后读回核对。"""
+    src = src or _client()
+    pre = f"{_prefix(ws or _ws_name(), book)}/{label}"
+    json.loads(_call(src, "GET", f"{pre}/manifest.json", raw=True))          # 包得存在
+    rec = {"purpose": "replay", "purpose_why": why, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    _call(src, "PUT", f"{pre}/purpose.json", data=json.dumps(rec, ensure_ascii=False, indent=1).encode("utf-8"),
+          content_type="application/json", tries=3)
+    back = json.loads(_call(src, "GET", f"{pre}/purpose.json", raw=True))
+    if back.get("purpose") != "replay":
+        raise RuntimeError(f"读回没看到标记：{pre}/purpose.json")
+    return back
+
+
+def _side_purpose(book: str, label: str, src, ws: str | None) -> dict | None:
+    try:
+        d = json.loads(_call(src or _client(), "GET", f"{_prefix(ws or _ws_name(), book)}/{label}/purpose.json", raw=True))
+        return d if d.get("purpose") == "replay" else None
+    except Exception:  # noqa: BLE001 —— 没有旁文件（404）或读不到：当没标记
+        return None
+
+
 def pack_labels(book: str, src=None, ws: str | None = None) -> list[str]:
     """这册存过的包标签（有 manifest 的），按名字排序。只列键，不取各包 manifest（要详情逐个 `pack_manifest`）。"""
     src = src or _client()
@@ -369,7 +412,8 @@ def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
 
 
 def promote(book: str, label: str, note: str = "", src=None, why: str | None = None,
-            allow_mixed: bool = False, allow_pages: str | None = None, allow_why: str | None = None) -> str:
+            allow_mixed: bool = False, allow_pages: str | None = None, allow_why: str | None = None,
+            allow_replay: str | None = None) -> str:
     """把已存的 `<册>/<标签>` 标成 main（追加一条指针，不动包本身）。
 
     main 是正式结果，只收正式版 cv 出的包（2026-10-23 起）：正式库里包的 `cv_version` 不是三段数字
@@ -402,6 +446,13 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
                          f"多半是执行方空跑 0 页、旧包换了名），不能标 main：重跑后再存；确要标加 --why \"<理由>\"")
     if man.get("incomplete"):           # 12-23 CV0：严格停的上游包（char_decide 是铺底旧产物，步骤看着不缺、code_mixed 也不报）
         raise ValueError(f"包 {label} 是没跑完的包（incomplete：{man['incomplete']}），不能标 main，--why 也不放行：补好后以它为 base 重交，用新包标 main")
+    if man.get("purpose") != "replay":
+        side = _side_purpose(book, label, src, None)
+        if side:
+            man = {**man, "purpose": "replay", "purpose_why": side.get("purpose_why")}
+    if man.get("purpose") == "replay" and not (allow_replay or "").strip():
+        raise ValueError(f"包 {label} 是试跑／回放包（{man.get('purpose_why') or '存包时声明不标 main'}），不是正式结果，不能标 main："
+                         f"正式结果要另跑一版再存；确要标加 --allow-replay \"<理由>\"")
     pur = man.get("purity")
     mixed = (pur or {}).get("code_mixed") or {}
     if mixed and not allow_mixed and not (why or "").strip() and _bucket(src) == "main":

@@ -595,6 +595,9 @@ def cmd_swap(args) -> int:
     if args.action == "finish-merged":
         from .booktext import cmd_finish_merged
         return cmd_finish_merged(args, parse_books(args.books))
+    if args.action in ("run", "book-text", "finish-merged") and not getattr(args, "dry_run", False):
+        from ..replay_main import nonformal_main_block
+        nonformal_main_block(parse_books(args.books), what=f"swap {args.action}")
     if args.action == "book-text":
         from .booktext import cmd_book_text
         return cmd_book_text(args, parse_books(args.books))

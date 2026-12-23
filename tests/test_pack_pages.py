@@ -199,3 +199,27 @@ def test_uncut_cells_warns_not_blocks(tmp_path):
     pc = PG.check(tmp_path, "bk")
     assert pc["uncut"] == ["3:4:2a"] and PG.blocks(pc) == []
     assert "3:4:2a" in PG.note(pc)
+
+
+def test_promote_refuses_replay_pack_and_nonformal_reason(monkeypatch):
+    """12-23 字貫 vol01：回放包（purpose=replay）被新册首包规则标成 main。promote 默认拒，--allow-replay 才放；换包／land 预检认得它。"""
+    man = {"cv_version": "0.12.17", "purpose": "replay", "purpose_why": "只供回放", "purity": {"pure": True},
+           "page_check": {"failed": {}, "zero_text": []}}
+    P = _man_promote(monkeypatch, man)
+    with pytest.raises(ValueError, match="试跑／回放包"):
+        P.promote("bk", "lbl", why="x")
+    # 旧包（没有标记）不受影响
+    P2 = _man_promote(monkeypatch, {k: v for k, v in man.items() if not k.startswith("purpose")})
+    monkeypatch.setattr(P2, "main_label", lambda b, src=None, ws=None: "lbl")
+    monkeypatch.setattr(P2, "pack_manifest", lambda b, l, ws=None: {k: v for k, v in man.items() if not k.startswith("purpose")})
+    assert P2.nonformal_reason("bk") is None
+    monkeypatch.setattr(P2, "pack_manifest", lambda b, l, ws=None: man)
+    assert "只供回放" in P2.nonformal_reason("bk")
+    from guji_manager.replay_main import nonformal_main_block
+    with pytest.raises(SystemExit):
+        nonformal_main_block(["bk"], what="swap run")
+    monkeypatch.setenv("GUJI_ALLOW_REPLAY_MAIN", "对照")
+    nonformal_main_block(["bk"], what="swap run")                       # 明说放行就过
+    monkeypatch.setattr(P2, "pack_manifest", lambda b, l, ws=None: (_ for _ in ()).throw(RuntimeError("查不到")))
+    monkeypatch.delenv("GUJI_ALLOW_REPLAY_MAIN")
+    nonformal_main_block(["bk"], what="swap run")                       # 查不到不挡
