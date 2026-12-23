@@ -43,7 +43,9 @@ def add_parser(sub) -> None:
     up.add_argument("targets", nargs="+", help="册:页:列，可多个，如 003:52:4 003:52:12 004:28:3")
     up.add_argument("-w", "--workspace", default=None, help="书的工作区（同 guji 其他命令）")
     up.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")
-    up.add_argument("--write", action="store_true", help="写进本机数据目录的 manual-cells 分片；之后 guji db pull --force 再 guji db sync 推库")
+    up.add_argument("--shard", choices=("all", "manual-cells", "column-slots"), default="all",
+                    help="撤哪类钉：manual-cells（含模型切线钉 model-cuts）、column-slots（列格数指定）；缺省 all＝两类里有这条 id 的都撤")
+    up.add_argument("--write", action="store_true", help="写进本机数据目录的分片（只改 status＝retired 并加一条 history，原钉不删）；之后 guji db pull --force 再 guji db sync 推库")
     mc = ss.add_parser("model-cuts", help="模型切线（原图 y）→ 整列格表：换成列图坐标、配夹注 a／b，配不上的列明原因不转；"
                                           "缺省出草稿与叠框图，--write 写成带来源标记的钉（须用 --only 点名看过图的列），"
                                           "--alt-table 出 row_segment.alt_cuts 备选表，--list 列出现有的模型钉")
@@ -608,6 +610,9 @@ def _cmd_ruler(args) -> None:
     print(f"{args.out}：{len(rows)} 列（" + "，".join(f"{k} {v}" for k, v in cnt.most_common()) + "）")
 
 
+_UNPIN_SHARDS = {"manual-cells": None, "column-slots": "char-segmentation/column-slots"}
+
+
 def _cmd_unpin(args) -> None:
     import os
 
@@ -617,29 +622,49 @@ def _cmd_unpin(args) -> None:
     if args.write and not args.why.strip():
         print("❌ --write 要给 --why（写进 history）", file=sys.stderr)
         raise SystemExit(2)
-    path = sp.items_path()
-    rows = sp.read_items(path)
+    from ._cv import verdicts_root
+    paths = {"manual-cells": sp.items_path(),
+             "column-slots": Path(verdicts_root()) / _UNPIN_SHARDS["column-slots"] / "items.jsonl"}
+    shard = getattr(args, "shard", "all")
+    kinds = list(paths) if shard == "all" else [shard]
     try:
-        ids = [f"{b}:{p}:{c}" for b, p, c in (sp.parse_target(t) for t in args.targets)]
+        targets = [sp.parse_target(t) for t in args.targets]
     except sp.PinError as e:
         print(f"❌ {e}", file=sys.stderr)
         raise SystemExit(2)
+    ids = [f"{b}:{p}:{c}" for b, p, c in targets]
+    from . import model_cuts as mcu
+    pages: dict[str, set[int]] = {}
     done = 0
-    for i in ids:
-        row = next((r for r in rows if r.get("id") == i), None)
-        if row is None:
-            print(f"{i}\t没有这条钉子")
-        elif row.get("status") != "active":
-            print(f"{i}\t已是 {row.get('status')}，不动")
-        else:
-            done += 1
-            print(f"{i}\t停用（active → retired）")
-            if args.write:
-                ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                hist = list(row.get("history") or []) + [{"ts": ts, "change": "retired", "why": args.why}]
-                sp.write_item(path, {**row, "status": "retired", "history": hist})
-    print(f"共 {len(ids)} 条，可停用 {done} 条" + ("，已写回。下一步：guji db pull --force 后 GUJI_ACTOR=<你> guji db sync，推完读回；再按新列号 guji seg pin 重钉、重跑该页 row_segment"
-                                              if args.write and done else ("；加 --write --why \"…\" 写回" if done else "")), file=sys.stderr)
+    for kind in kinds:
+        path = paths[kind]
+        rows = sp.read_items(path)
+        for (b, pg, _c), i in zip(targets, ids):
+            row = next((r for r in rows if r.get("id") == i), None)
+            tag = kind + ("（模型钉）" if kind == "manual-cells" and row and mcu.is_model_pin(row) else "")
+            if row is None:
+                if getattr(args, "shard", "all") != "all":
+                    print(f"{i}\t{tag} 没有这条钉子")
+            elif row.get("status") != "active":
+                print(f"{i}\t{tag} 已是 {row.get('status')}，不动")
+            else:
+                done += 1
+                pages.setdefault(b, set()).add(int(pg))
+                print(f"{i}\t{tag} 停用（active → retired）")
+                if args.write:
+                    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    hist = list(row.get("history") or []) + [{"ts": ts, "change": "retired", "why": args.why}]
+                    sp.write_item(path, {**row, "status": "retired", "history": hist})
+    if not done:
+        print(f"共 {len(ids)} 条，没有可停用的（没有这条 id 或已不是 active）", file=sys.stderr)
+        return
+    aff = "；".join(f"{b} 第 {','.join(map(str, sorted(ps)))} 页" for b, ps in sorted(pages.items()))
+    msg = f"共 {len(ids)} 条，可停用 {done} 条；影响：{aff}；要从 row_segment 起重跑这些页（steps.from=row_segment，pages=上面的页）才生效。"
+    if args.write:
+        msg += "已写回（只改 status、加 history，原钉没删）。下一步：guji db pull --force 后 GUJI_ACTOR=<你> guji db sync，推完读回；再按新列号 guji seg pin 重钉"
+    else:
+        msg += "现在是干跑，没写；加 --write --why \"…\" 写回。"
+    print(msg, file=sys.stderr)
 
 
 def _cmd_pin(args) -> None:
