@@ -1,1 +1,0 @@
-- 退样本：找「仍当样本」要按撤例后是否补回判（glyph_evicted.evicted_now，撤例之后又有准入算在库）；之前用「有撤例行就算撤了」漏了康熙 03 兹→茲／晋→晉 4 格。ops/sample_retire.py 带测试。

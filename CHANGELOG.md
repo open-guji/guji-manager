@@ -2,6 +2,16 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.103] - 2026-12-23
+
+> 发版说明（GM2）：**推库闸：撤过例的实例／范本不能再被推回库（殿本 913 条被推回的问题）**；执行机每 20 秒采资源落盘、整机重启后读回上次最后几行；页表闸丢人裁的数法按 cv 能力分；文渊阁切分修复预检按内容认；退样本工具 sample_retire 与 glyph_prov_fix；uid rebind。`uid advance --shift` 仍未经真数据验证，先别用。
+
+- 推库新闸：把撤过例的实例／范本又推进库（撤例行时间不早于入库时间）时拒推并列出 id；撤例之后正常重新入库的不拦；只看这次新增的行，库里存量不拦。应急放行 `GUJI_ALLOW_EVICTED_REPUSH=1`。起因：殿本 913 个撤例后又被本机库推回（GM2-1223）。
+- 执行方在跑单期间每 20 秒（GUJI_JOBS_RES_LOG_S）采一次本机资源（可用内存、盘余、cgroup 用量与 OOM 计数、内存压力、load、最大三个进程）追加写 `~/.guji-jobs/res-log.jsonl` 并 fsync；整机重启后第一张单把上一次开机最后几行与内核日志线索记成 warn 事件「整机重启前的资源」。心跳上报频率不变。
+- 页表闸丢人裁的数法按 cv 能力分：cv 带丢弃清单（`char_decide/_revgate_dropped.json`）以文件为准，没文件＝0；有补锚没清单的版本不报（原件数会把已补锚的也算丢，#30938 误报 7 条）；旧版 cv 仍按原件数（不当 0，#30778 丢 185 条仍看得见）。探测按内容，不按 sha。
+- 退样本：找「仍当样本」要按撤例后是否补回判（glyph_evicted.evicted_now，撤例之后又有准入算在库）；之前用「有撤例行就算撤了」漏了康熙 03 兹→茲／晋→晉 4 格。ops/sample_retire.py 带测试。
+- 文渊阁切分修复预检也按内容认（标志在目标 cv 对应文件里就算带：frame_edge_rules、end_band_clamp、jiazhu_ref_mismatch），不再只靠 sha／最早 tag；rc 分支摘来的修复不会误拒。没有标志时仍按 tag、祖先认。
+
 ## [0.8.102] - 2026-12-23
 
 > 发版说明（GM2）：本版建在 GM3 的 v0.8.101（dev 提交 2bdf4e43，当时没合 main、CI 因 import 环红）之上，**含 0.8.101 的全部内容并补上消环**；以后发版一律经 GM2。
