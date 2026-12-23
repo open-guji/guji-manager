@@ -1187,6 +1187,27 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
     return out
 
 
+def char_to_blank(rows: list[dict], old_char: dict, new_char: dict, prot_new: dict[str, str] | None = None) -> list[str]:
+    """有字变空（GM2 12-23，归类表 C1）：换包没删这格（同格／改号），但旧书文是真字、新包读成 □／〓／▣／空——字就这样丢了，
+    swap_change_gate 只数「真字→别的真字」，这类一格都不进数（脉经 2/4 册 13 格被改成 □，没有任何检查看见）。
+    逐格列出「旧格→新格「字」→□」；人裁／手改保护的格（prot_new）不算（人裁格被改另有 human_ledger 拦）。
+    放行同孤儿格：``GUJI_SWAP_DELETE_OK="格号=依据"``（旧格号开头匹配）。"""
+    och = {a: x.get("c") for a, x in _chars(old_char)}
+    nch = {a: x.get("c") for a, x in _chars(new_char)}
+    prot = set(prot_new or ())
+    out = []
+    for r in rows:
+        if not (r.get("old") and r.get("new")) or r["new"] in prot:
+            continue
+        o, n = och.get(r["old"]), nch.get(r["new"])
+        if o in (None, "") or o in _NOT_TEXT:
+            continue
+        if n not in (None, "") and n not in _NOT_TEXT:
+            continue
+        out.append(f"{r['old']}「{o}」→{r['new']}「{n or ''}」")
+    return out
+
+
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None,
                ref_chars: dict[str, str] | None = None, col_ref_len: dict[str, dict] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
@@ -1995,6 +2016,10 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
         if _orph:
             lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
+    if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+        _blank = _drop_allowed(char_to_blank(rows, old["char"], new_char, prot_new), _allow)
+        if _blank:
+            lost = list(lost) + [f"{t}（有字变空，进孤儿格清单）" for t in _blank]
     if lost_soft and merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
         lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
@@ -2086,6 +2111,23 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated,
             "text_skip_dropped": skip_dropped, "gate": (gate or {}).get("stats"),
             "drop_new": [a for a, _ in _dropped]}
+
+
+_PRIVATE_ID_RE = re.compile(r"\bmember:[A-Z0-9]{8}\b|\banon:[0-9a-f]{12,}")
+
+
+def private_ids_in(vdir, ch: str) -> list[tuple[str, int]]:
+    """book-text 是公开仓：这一章的 json 里有会员号（member:XXXXXXXX）、匿名号（anon:十六进制）就报 (文件名, 条数)。
+    只报条数、不返回号的值，免得进日志。"""
+    out = []
+    for f in sorted(Path(vdir).glob(f"{ch}.*.json")):
+        try:
+            n = len(_PRIVATE_ID_RE.findall(f.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+        if n:
+            out.append((f.name, n))
+    return out
 
 
 def reconcile_char_cord(vdir, ch: str, drop_new=()) -> tuple[list[str], list[str]]:
@@ -2710,6 +2752,32 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if u_gone:
         print(f"   字格永久编号：新包没出、也没登记作废的旧 u {len(u_gone)} 个补记 gone（挂在上面的标点专名挪邻格进复核）："
               f"{u_gone[:10]}", file=sys.stderr)
+    if merge:        # 人裁挂空闸（GM2 12-23）：并入别号／作废号上的用户人裁，新包格上没有对应或字不同、又没先 guji uid rehome-pins 处理 → 拦
+        try:
+            from . import u_rehome as _RH
+            from .. import u_migrate as _M
+            from .._cv import EventLog as _EL
+            _rows = cell_table_by_u(old_char, new_char)
+            if _rows is not None:
+                _log = _EL()
+                _fb = Path(_log.events_dir).parent
+                _evs = list(_log.iter_all(raw=True))
+                _pm = _M.prefix_books({str(e.target.key).split(":", 1)[0] for e in _evs if e.kind == "confirm"}, _M.books_table(_fb))
+                _vol = str(ch).lstrip("0") or "0"
+                _pins = _RH.pins_of(_evs, lambda k: (_pm.get(k.split(":", 1)[0], k.split(":", 1)[0]).lstrip("0") or "0") == _vol)
+                _res = _RH.plan(_rows, _pins, {a_: x_ for a_, x_ in _chars(new_char)})
+                _stop, _ok = _RH.gate(_res)
+                if _res:
+                    (out_dir or Path(tempfile.gettempdir())).mkdir(parents=True, exist_ok=True)
+                    (Path(out_dir or tempfile.gettempdir()) / f"swap_rehome_{ch}.tsv").write_text(_RH.tsv(_res), encoding="utf-8")
+                if _stop:
+                    return {"status": "blocked", "why": f"{book}：{_stop}"}
+                if _ok:
+                    print(f"   {_ok}", file=sys.stderr)
+        except SystemExit:
+            raise
+        except Exception as _e:  # noqa: BLE001 —— 读不到事件就不拦（只记一行）
+            print(f"   ⚠ 人裁挂空核对跳过（{type(_e).__name__}: {_e}）", file=sys.stderr)
     old_cord = _load(vdir / f"{ch}.cord.json")
     why = _copy_cord(export / f"{ch}.cord.json", vdir / f"{ch}.cord.json", cv)     # 换过图源的书换到网站页图坐标
     if why:
@@ -2775,6 +2843,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             _git(wt, "checkout", "-q", "--", ".")
             _git(wt, "clean", "-fdq", "--", "Book")
             return {"status": "guard-stop", "why": "换包后 char 与 cord 不一致：" + "；".join(_re), **{k: v for k, v in r.items() if k != "why"}}
+    _pid = private_ids_in(vdir, ch)
+    if _pid:
+        _git(wt, "checkout", "-q", "--", ".")
+        _git(wt, "clean", "-fdq", "--", "Book")
+        return {"status": "guard-stop", "why": "产物里有会员号／匿名号（book-text 是公开仓，不许落）：" + "；".join(f"{f} {n} 处" for f, n in _pid)
+                + "；先改掉来源（出处只写 web 或项目名）再换", **{k: v for k, v in r.items() if k != "why"}}
     _ann_p = Path(vdir) / f"{ch}.annotation.json"
     try:
         _ann_old = len((_load(_ann_p) or {}).get("annotations") or []) if _ann_p.exists() else 0

@@ -105,21 +105,78 @@ def submit(conn, spec: dict, h: str, *, by: str, why: str | None, priority: int 
              "d.status || '）同一配置，不另跑' END",
              "FROM job j LEFT JOIN job d ON d.id = j.duplicate_of WHERE j.mark = ?1"), [t, by]),
         ("SELECT d.status FROM job j JOIN job d ON d.id = j.duplicate_of WHERE j.mark = ?1", [t]),
-        # 12-23：同册同类同起步步骤的旧「拦下」单，新单排上后自动标「已被新单取代」，免得拦下的旧单越攒越多
-        # （11 月起攒了 84 张）。只取代 blocked（等人处理的），不碰 queued／running／failed；新单是 duplicate 时不动。
-        (f"UPDATE job SET status = 'cancelled', finished_at = {NOW}, updated_at = {NOW}, mark = ?2"
-         " WHERE status = 'blocked' AND kind = ?3 AND book = ?4 AND coalesce(book_id, '') = coalesce(?5, '')"
-         " AND coalesce(json_extract(spec, '$.steps.from'), '') = ?6"
-         " AND id < (SELECT id FROM job WHERE mark = ?1 AND status = 'queued') RETURNING id",
-         [t, t + "s", spec["kind"], spec["book"], book_id, str((spec.get("steps") or {}).get("from") or "")]),
-        (_ev("id", "NULL", "cancel", "info",
-             "'已被新单 #' || (SELECT id FROM job WHERE mark = ?1) || ' 取代（同册同类同起步步骤，' || ?2 || ' 重交）'",
-             "FROM job WHERE mark = ?3"), [t, by, t + "s"]),
     ])
     row = res[0][0]
-    row["superseded"] = len(res[3]) if isinstance(res[3], list) else 0
     row["dup_status"] = res[2][0]["status"] if res[2] else None
+    row["superseded"] = 0 if row.get("status") != "queued" else supersede_blocked(conn, row["id"], spec, by, book_id)
     return row
+
+
+def _step_idx(name) -> int:
+    from ..recompute.triggers import DEFAULT_ORDER
+    try:
+        return DEFAULT_ORDER.index(str(name))
+    except ValueError:
+        return -1
+
+
+def _page_set(p):
+    """页范围 → 页号集合；all／auto:… 等认不全的返回 None。"""
+    p = str(p or "all").strip()
+    if p == "all":
+        return "all"
+    if p.startswith("auto") or not re.fullmatch(r"[\d,\s-]+", p):
+        return None
+    out: set[int] = set()
+    for part in p.replace(" ", "").split(","):
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        out |= set(range(int(lo), int(hi or lo) + 1))
+    return out
+
+
+def _covers(new_pages, old_pages) -> bool:
+    n, o = _page_set(new_pages), _page_set(old_pages)
+    if n == "all":
+        return True
+    if n is None or o is None or o == "all":
+        return str(new_pages) == str(old_pages)
+    return o <= n
+
+
+def supersede_blocked(conn, new_id: int, spec: dict, by: str, book_id: str | None) -> int:
+    """12-23：新单排上后，同册（book＋book_id）、同 kind 的旧「拦下」单自动标「已被新单取代」，免得拦下的旧单越攒越多
+    （11 月起攒了 84 张）。条件：新单起步不晚于旧单、页范围覆盖旧单——被 basecheck 拦下的单重交时起步必然改早，
+    所以不要求同一起步；只重跑部分页的新单不取代整册旧单。只取代 blocked，不碰排队／在跑／失败的单。返回取代了几张。"""
+    new_from = (spec.get("steps") or {}).get("from")
+    ni = _step_idx(new_from)
+    if ni < 0 or spec.get("book") is None:
+        return 0
+    rows = conn.batch([("SELECT id, spec FROM job WHERE status = 'blocked' AND kind = ?1 AND book = ?2"
+                        " AND coalesce(book_id, '') = coalesce(?3, '') AND id < ?4 LIMIT 50",
+                        [spec["kind"], spec["book"], book_id, new_id])])[0]
+    ids = []
+    for r in rows:
+        try:
+            osp = json.loads(r["spec"]) if isinstance(r["spec"], str) else (r["spec"] or {})
+        except ValueError:
+            continue
+        oi = _step_idx((osp.get("steps") or {}).get("from"))
+        if oi < 0 or ni > oi or not _covers(spec.get("pages"), osp.get("pages")):
+            continue
+        ids.append(r["id"])
+    n = 0
+    for jid in ids:
+        t = _tag()
+        res = conn.batch([
+            (f"UPDATE job SET status = 'cancelled', finished_at = {NOW}, updated_at = {NOW}, mark = ?2"
+             " WHERE id = ?1 AND status = 'blocked' RETURNING id", [jid, t]),
+            (_ev("id", "NULL", "cancel", "info", "'已被新单 #' || ?2 || ' 取代（同册同类、起步不晚于它、页范围覆盖它；' || ?3 || ' 重交）'",
+                 "FROM job WHERE mark = ?1"), [t, new_id, by]),
+        ])
+        n += 1 if res[0] else 0
+    return n
 
 
 def merge_pages(conn, job_id: int, old_hash: str, spec: dict, new_hash: str, by: str, msg: str) -> bool:

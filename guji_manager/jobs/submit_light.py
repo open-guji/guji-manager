@@ -75,8 +75,20 @@ def replay_no_force(spec: dict, n_new: int | None, waive: str | None = None) -> 
             f"确实不需要吃新裁定的写明理由放行：--allow-noforce-replay \"理由\"")
 
 
+def _decision_page(r) -> int | None:
+    """一条裁定落在哪一页：格键「册:页:列:格」第二段（取不出返回 None，调用方按「算」处理，宁可多报）。"""
+    try:
+        g = (lambda k: r.get(k)) if hasattr(r, "get") else (lambda k: getattr(r, k, None))
+        key = str(g("cell_key") or g("key") or "")
+        parts = key.split(":")
+        return int(parts[1]) if len(parts) > 2 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _new_decisions_since_main(spec: dict) -> int | None:
-    """中心库该册晚于现行 main 指针时刻入库的裁定条数（只数到 1 页内、最多取 200；取不到 None）。按册、限量，不扫全表。"""
+    """中心库该册晚于现行 main 指针时刻入库的裁定条数（只数到 1 页内、最多取 200；取不到 None）。按册、限量，不扫全表。
+    单子只跑部分页（spec.pages）时只数这些页上的裁定（12-23 CV0：部分页单按整册算会误报「没吃进新裁定」）。"""
     try:
         import datetime as dt
         from ..datastore.connect import connect
@@ -97,7 +109,16 @@ def _new_decisions_since_main(spec: dict) -> int | None:
         t = dt.datetime.strptime(m[0], "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
         since = t.strftime("%Y-%m-%dT%H:%M:%S.000Z")
         n = 0
+        pg = str(spec.get("pages") or "all")
+        ran = None
+        if pg != "all":
+            from ..ops.pack_pages import parse_allow
+            ran = parse_allow(pg) or None
         for _r in DecisionsClient().iter_since_ingested(str(ws), since, limit=200, book=str(spec.get("book") or "")):
+            if ran is not None:
+                p_ = _decision_page(_r)
+                if p_ is not None and p_ not in ran:
+                    continue
             n += 1
             break                                  # 只问有没有：见到 1 条就够，不翻页
         return n

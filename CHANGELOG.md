@@ -2,6 +2,31 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.112] - 2026-12-23
+
+> 发版说明（GM2）：**夹注乙类放行闸加「两路盲看」依据**（KX，PR 2397，basis=blind2；独立性字段 blind_a_model≠blind_b_model、saw_text=False）；**collect 遇写锁（退出码 75）记 locked**，不重跑整册、票留游标；**换包「真字变空」逐格拦**（char_to_blank）与**换包挪人裁**（uid rehome-pins）；空白页名单加史記 12 页和全上古文 001:15，新命令 `guji uid retire-pages`；待审卡有候选而 top=0 时自动取前 3（`guji pending cands-top`）；部分页单只数本单页的人裁；AI 不落格表加可选 u 列（按册＋u 排除）并补 GUJI-850 若干格；bench 失败原因留返回码和 stderr；新页型 entity_dynasty（A12）。三史重跑单最低 manager 0.8.111。
+
+- MINOR（12-23，A12）：人审页新页型 `entity_dynasty` 1.0.0（实体朝代审）：A12 无朝代人物（GUJI-831）抽样审表逐条人判，AI 推定朝代只作参考，判 采纳／改为（选朝代）／非人物／外国人／无法判；命令 `entity-dynasty-items`（审表 tsv → items）、`entity-dynasty-apply`（结果 → 判定 tsv，不写库）。
+- MINOR（12-23，GM1）：新增 `guji_manager/ops/missing_columns.py`（缺列检查口径 E：书文整册对整书参校本，缺 ≥12 字记一处；无参校本报 MISSING；只报警）。与 pack_vs_booktext／col_ink_check 并列成一套，TVQ 为 `BOOK.<ws>.<册>.MISSCOL.GAPS/CHARS`。
+- PATCH（12-23，GM2）：交单时同册（book＋book_id）、同 kind 的旧「拦下」（blocked）单，新单排上后自动标「已被新单 #N 取代」（取消，写事件，交单输出里报一句）：条件是新单起步不晚于旧单（basecheck 拦下的单重交时起步必然改早）、页范围覆盖旧单（只重跑部分页的新单不取代整册旧单）；只取代 blocked，不碰排队／在跑／失败的单，新单是重复单时不动。`_base_cv_warn` 提示直接写出建议改法（`--from border_detect`）。
+- bench 单失败原因写返回码、取 traceback 末行（没有就写「返回码 N，无 traceback」）；返回码 3 记「跑完、判定不过」带 wrong_admit／缺格数；不论成败清目录前把 score 输出和 bench-*.jsonl（遮盖后）写进任务结果。`guji seg unpin` 扩到 column-slots（缺省两类都撤、干跑列影响页和重跑步骤）。
+- 空白页名单加全上古文 001:15（真空白页，看图确认）。
+- 空白页名单加史記 12 页（01:11/13/17/23/25/53、09:202、13:140、27:116、28:28、31:100、39:56），看图核过，号已退。
+- 待审卡 cands.list 有候选而 top 缺／0（网站卡面只剩「还有 N 个」，QTW 12-23）：ItemStore.put 写入口统一改正为 min(3, 候选数)；推库对这种卡告警（不拒推）；新命令 `guji pending cands-top <册>` 只改 top、别的字段不动（--dry-run 先看）；每日核对「无备选字」改读 cands.list，另报 top=0。
+- 换包新增「有字变空」逐格检查（`swap/booktext.char_to_blank`）：同格／改号、旧书文是真字、新包读成 □／〓／▣／空的格逐格列出，并进孤儿格清单一起拦（放行同孤儿格：`GUJI_SWAP_DELETE_OK="旧格号=依据"`）；人裁／手改保护格不算。此前 swap_change_gate 只数真字变别的真字，这类一格都不进数。（归类表 C1）
+- PATCH（12-23，CV4 提出，GM2 接入）：新待审原因 V03 `lib_tie_pair`（分不开的字对，priority 48，route human）：枚举、yaml、reasons.py 判法＋detail（字对）、文档 `lib_tie_pair/README.md`；书层 tie_pairs 缺省空时不会出现。CV4 等本版上机后再在书里打开 tie_pairs。网站待审卡原因标签表要加一行（Web）。
+- 部分页单：人裁读回和「没吃进新裁定」兜底只数本单跑的页（整册单照旧）；交单预检对 row_segment.page_map: strict 且只交 <3 页的单提醒带前后页（只提醒，不自动补页）。
+- PATCH（12-23，GM2）：book-text 是公开仓——标注层 fmt-land 写出处不再带投票人原号（`annotation_merge.public_who`：带冒号的 member:／anon: 一律写 web）；换包落库前扫这一章 json，有会员号／匿名号就停（guard-stop，只报条数不报值）。
+- 换包挪人裁：并入别号、作废号上的人裁（锚 u 在新包里没了）按对照表找新号——裁定字＝新格现字或新格是占位／待审才挪（新命令 `guji uid rehome-pins <册> --old 现行char --new 新包char [--write]`，写 `~h` 迁移事件、锚改新 u、原事件不动）；字不同的不挪、列清单。换包（swap merge）时用户人裁还挂空（没找到格／字不同）就拦，`GUJI_SWAP_REHOME_WAIVE=<理由>` 放行；清单写进 out_dir/swap_rehome_<册>.tsv。AI 钉挂空只报不拦。（swap/u_rehome.py）
+- 页表闸丢人裁改报「真悬空数」：被闸丢、又没有同字衍生行（同事件根 `~u` 行）、也没有同 u 同字人裁过闸的才算丢，消息里另写网站票条数和有兜底条数（殿本带框被丢 5,095 条里 4,743 条有兜底，不再误报；康熙 03/04 被丢 32 条里 6 条有兜底）。公用函数 `jobs/human_bind.has_derived`、`gate_dropped`；`file`／`stamped` 模式不变。
+- 交单预检「缺 N 个 near_groups」误报：按目标提交自己的 corpus_pin.ITEMS 过滤仓内语料文件（不再用本机装的 cv 的表）；目标 ITEMS 读不出时不报缺文件，提示「本机 cv 旧于目标版本，先升」。
+- 新增 `guji uid retire-pages <册> <页…>`：空白页退号，点名页现行号全记 gone（map 清空、cells_sha 不变），书文在用／有裁定待审事件挂着的整页不退；缺省干跑，--write 先备份、写后 verify，u_max 不动。
+- AI不落格表加可选第 5 列 u：land-web 与 collect 按（册, u）排除，补整列／换包平移后格号变了也认得出同一格；GUJI-850 的 505 格已补 u
+- AI不落格表：GUJI-850 里 4 格在 book-text dev 上的现行格号与原行不同（后汉书 05、24，汉书 15、23），补写现行格号行（同 u），旧版 land-web/collect 只认格号时也不会重新落上。五册补整列（后汉书 28/29/30、汉书 12、三国志 13）核过：格号与表一致。
+- AI不落格表加 GUJI-850 合并册退回待审 29 格（2:1 的 25＋半格无二证 4）
+- AI不落格表加 GUJI-850 三国志 R-sgz-near-wenyi 夹注半格 2:1 无旁证 8 格（CV4 核）
+- collect：db sync 退出码 75（写库锁被别人持着，0.8.111 起硬拦）当成「locked」状态——不算失败、不当「blocked」重跑整册，票留游标下轮再推；整趟不因此报红。
+
 ## [0.8.111] - 2026-12-23
 
 > 发版说明（GM2）：**写库锁缺省硬拦**（别人持锁且没过期：`guji db push/sync` 退出码 75，批跑应跳过这本、下次再推；放行 `GUJI_LOCK_WAIVE="理由"` 记日志；认「已锁定」写法）；**换图补锚与自动旧版**（anchor-shift、`--shift-revs auto`、单子 shift_revs）；**空白页不发号**（`GUJI_UID_BLANK_GATE=0` 可关）；0 字页基线收窄；`--allow-unknown` 必填理由；表册页待录清单命令；**人裁入库几处**（6042895e、0c5d4b23、09b3c6f5、e0754d49：绑定判待审但 u 一致采信、没绑上的事件不记已消费；c85af0ea、5a394372、459e359a、6bb25ac2 缺口日报；5a0d8986 现切退路缺省关；f5d07d46 整簇点选记 selection/cluster/not_gold）；basecheck 拦下的单记 blocked 不触发机器冷却；交单自动取代同册同类同起步的旧拦下单（c6c069db、cfd4e4d1）。三史重跑单最低 manager 是 0.8.111。CI 钉 cv v0.12.19（换页图补锚绑定、3c 备选列；要配 manager ≥0.8.111）。**v0.12.20 之前任何书都不要用模型切法正式换包**（manager 暂无闸认「包用了模型切法」，列入 0.8.112）；三史 103 册统一重跑仍暂停。

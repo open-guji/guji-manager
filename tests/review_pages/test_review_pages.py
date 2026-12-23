@@ -108,6 +108,7 @@ def test_every_template_builds(t, tmp_path):
                            cells=[dict(key="053:76:3:1", kind="char", box=[0, 0, 1, 1])])],
         "line_check": [dict(id="w:1:2:1", ws="w", vol="1", page=2, col=1, img=str(img), phrase="烏", page_rev=3, src_sha256="ab" * 32,
                             cells=[dict(key="w:1:2:1:1", box=[0, 0, 1, 1], ref="烏", old="鳥", u_why="未建账", bbox_page=[0, 0, 1, 1])])],
+        "entity_dynasty": [dict(id="e1", n="1", src="全唐文", name="某甲", guess="唐", basis="见某集", conf="中", note="", work="某集·作者位", flag="")],
         "cut_check": [dict(id="053:76:3:2", vol="053", page=76, col=3, img=str(img), top=0.2, bottom=0.8)],
         "seg_cut": [dict(id="06:26:2:-1", column_image=str(img), expect_chars=["東", "雍"],
                          grids={"main": [dict(id="06:26:2:-1", slot=-1, sub=None, bbox_col=[0, 0, 1, 1], bbox_page=[10, 20, 11, 21])]})],
@@ -117,7 +118,7 @@ def test_every_template_builds(t, tmp_path):
     html = out.read_text(encoding="utf-8")
     assert st["page_type"] == t and "/*DATA*/" not in html and "/*COMMON" not in html and "/*SHELL*/" not in html
     assert PAGE_TYPES[t].version in html
-    assert t in ("closeout", "punct_judge") or "data:image/png;base64," in html
+    assert t in ("closeout", "punct_judge", "entity_dynasty") or "data:image/png;base64," in html
 
 
 def test_ledger_and_hints(tmp_path):

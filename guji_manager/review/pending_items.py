@@ -220,6 +220,11 @@ class ItemStore:
         for k in ("op", "by", "why", "at", "fp_changed", "fp_prev"):
             base.pop(k, None)
         rec = {**base, **fields, "ver": int(base.get("ver") or 0) + 1, "op": op, "by": by, "at": at}
+        if isinstance(rec.get("doc"), dict) and isinstance(rec["doc"].get("cands"), dict):
+            from .cands_field import fix_top      # 写入口统一：list 非空而 top 缺／0 → min(3, 候选数)（QTW 12-23）
+            c2, ch = fix_top(rec["doc"]["cands"])
+            if ch:
+                rec["doc"] = {**rec["doc"], "cands": c2}
         if why:
             rec["why"] = why
         assert rec.get("state") in STATES, rec.get("state")

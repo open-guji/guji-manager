@@ -49,6 +49,10 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "判 照维基改／我方是／手改（填目标文本）／看不清；没判的不能翻页；结果 `punct-judge-apply` 出判定 tsv，"
              "并按 ZM apply.py 的 dec_book／dec_pt 格式各出一份（见 punct_judge.py）",
              options=("wiki", "ours", "edit", "unclear"), doc_prefix="review_punct"),
+    PageType("entity_dynasty", "实体朝代审（AI 推定朝代只作参考，逐条人判）", "entity_dynasty.tpl.html", "1.0.0",
+             "A12 无朝代人物（GUJI-831）：每条一卡，显示名、所系 Work 与著录、AI 推定朝代＋依据＋把握档（仅参考）；"
+             "用户判 采纳／改为（选朝代）／非人物／外国人／无法判；非人物与外国人单列；不判不能翻页；结果 `entity-dynasty-apply` 出判定 tsv，不写库",
+             options=("adopt", "edit", "nonperson", "foreign", "unknown"), doc_prefix="review_entdyn"),
     PageType("seg_cause", "切分归因看图", "seg_cause.tpl.html", "1.3.0",
              "S01–S04；按页成卡，列该页待审格，定切分错/切对了不是切分/特殊页型/看不出；输入来自 review/seg_causes.py（切分归因）",
              options=("切分错", "切对了不是切分", "特殊页型", "看不出"), doc_prefix="review_seg"),

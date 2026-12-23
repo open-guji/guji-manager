@@ -59,3 +59,14 @@ def test_empty_cands_refused_whatever_the_why():
     assert sorted(b["id"] for b in bad) == ["no_patch", "none", "not_triggered"]
     m = G.message(bad)
     assert "guji model fetch" in m and "pending remap" in m and "guji pending cands" in m
+
+
+def test_top_zero_warns_and_store_put_fixes(tmp_path):
+    rows = [row(1, id="a", state="open", doc={"cands": {"list": [{"c": "x"}], "top": 0}}),
+            row(2, id="b", state="open", doc={"cands": {"list": [{"c": "x"}], "top": 1}})]
+    assert [b["id"] for b in G.top_zero("ws", rows, {(REL, 1), (REL, 2)})] == ["a"]
+    from guji_manager.review import pending_items as P
+    s = P.ItemStore(tmp_path / "x" / "001.items.jsonl")
+    r = s.put(None, op="add", id="p1", cell="1:1:1", state="open", u=1,
+              doc={"cands": {"v": "cands/1", "list": [{"c": "x"}, {"c": "y"}, {"c": "z"}, {"c": "w"}], "top": 0}})
+    assert r["doc"]["cands"]["top"] == 3

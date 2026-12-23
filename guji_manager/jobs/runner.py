@@ -79,13 +79,22 @@ class StageError(Exception):
         self.outcome, self.code, self.env = outcome, code, env
 
 
-def _why(lines: list[str]) -> str:
-    """失败输出里最能说明原因的一行：最后一条异常／✗ 行，没有就最后一行非空的。全文在日志里。"""
-    keep = [ln.strip() for ln in lines if ln.strip()]
-    for ln in reversed(keep[-200:]):
-        if re.match(r"^([\w.]+(Error|Exception|Drift|Exit)\b|✗|SystemExit)", ln) or "错误" in ln:
-            return redact(ln)[:1500]
-    return redact(keep[-1])[:1500] if keep else "（没有输出）"
+def _why(lines: list[str], code: int | None = None) -> str:
+    """失败输出里最能说明原因的一行。有 traceback 取它最后一行异常；没有 traceback 只认 ✗／SystemExit 行；
+    都没有就直说「返回码 N，无 traceback」并带最后一行（#31211：输出里表头「RuntimeError: 字按通道」被当成了真错）。全文在日志里。"""
+    keep = [ln.rstrip() for ln in lines if ln.strip()]
+    tb = max((i for i, ln in enumerate(keep) if ln.startswith("Traceback (most recent call last)")), default=None)
+    if tb is not None:
+        for ln in reversed(keep[tb + 1:]):
+            if not ln.startswith((" ", "\t")):
+                return redact(ln.strip())[:1500]
+    else:
+        for ln in reversed(keep[-200:]):
+            t = ln.strip()
+            if re.match(r"^(✗|SystemExit)", t):
+                return redact(t)[:1500]
+    last = f"；末行：{redact(keep[-1].strip())[:300]}" if keep else "（没有输出）"
+    return (f"返回码 {code}，无 traceback" if code is not None else "无 traceback") + last
 
 
 # 连库、连桥断了（Neon 休眠、443 桥掉线）：DB 包装层重连 6 次仍不通时异常会冒到这里，算环境类，换个会话再试
@@ -448,9 +457,10 @@ class Job:
         if self.cancel.is_set():
             raise Cancelled()
         out = "".join(buf)
+        self._last_out = out
         if code not in ok:
             self._fail_tail(argv, code, buf)
-            raise StageError(outcome, f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}：{_why(buf)}",
+            raise StageError(outcome, f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}：{_why(buf, code)}",
                              code)
         return out
 
@@ -991,7 +1001,10 @@ class Job:
         from . import human_bind as HB
         try:
             prod, fb = self._cv_roots()
-            st = HB.stats(Path(prod) / self.spec["book"], Path(fb) / "events", self.spec["book"])
+            _pg = str(self.spec.get("pages") or "all")
+            from ..ops.pack_pages import parse_allow as _pa
+            ran = None if _pg == "all" else (_pa(_pg) or None)      # 只跑部分页的单：只数本单页上的人裁
+            st = HB.stats(Path(prod) / self.spec["book"], Path(fb) / "events", self.spec["book"], pages=ran)
         except Exception as e:  # noqa: BLE001 —— 只是读回
             self.ev(f"人裁绑定读回失败（忽略）：{e}", level="warn")
             return
@@ -1535,10 +1548,18 @@ class Job:
         退出码 0＝ok／no_gold／skipped，1＝regressed 或跑崩：两者都先把结果写回，再按 result.json 的 status 定单的结局——
         ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。"""
         b = self.spec["bench"]
-        out = self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+        root = self.dir / "bench-results"
+        try:
+            out = self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+        except StageError as e:
+            self._bench_keep(root, getattr(self, "_last_out", ""), f"失败（{e}）")   # 失败也先留 score 输出和 bench-*.jsonl，再清目录
+            if e.code == 3:
+                m = self._bench_counts(getattr(self, "_last_out", ""))
+                raise StageError("failed", "bench 跑完、判定不过（返回码 3，不是跑崩）" + (f"：{m}" if m else "")
+                                 + f"；{str(e)[:300]}", 3) from e
+            raise
         if self.dry:
             return
-        root = self.dir / "bench-results"
         outs = sorted(root.glob("*/*/*/result.json"), key=lambda p: p.stat().st_mtime)
         if not outs:
             raise StageError("failed", f"guji bench run 没写出 result.json（{root}）")
@@ -1563,7 +1584,37 @@ class Job:
         if worst["status"] == "failed":
             # bench 子进程崩了：result 里的 reason 只剩一句 CalledProcessError（#30663／#30666 看不到真错），把 guji bench run 输出末尾 40 行记进事件
             self._tail_event("guji bench run 输出尾 40 行", out, 40)
+            self._bench_keep(root, out, "跑崩")
             raise StageError("failed", f"bench 跑崩：{worst.get('reason', '')[:500]}")
+
+    @staticmethod
+    def _bench_counts(text: str) -> str:
+        """从 bench 输出里取 wrong_admit、缺格两个数（取不到就空）。"""
+        out = []
+        m = re.search(r"wrong_admit\D{0,4}(\d+)", text or "")
+        if m:
+            out.append(f"wrong_admit={m.group(1)}")
+        m = re.search(r"缺格\D{0,4}(\d+)", text or "")
+        if m:
+            out.append(f"缺格={m.group(1)}")
+        return "、".join(out)
+
+    def _bench_keep(self, root: Path, text: str, tag: str) -> None:
+        """bench 类单不论成败，清目录前先把完整 score 输出和 bench-*.jsonl 写进任务结果（先过令牌遮盖，随任务结果保留）。"""
+        if self.dry:
+            return
+        try:
+            files = {}
+            for pat in ("**/bench-*.jsonl", "**/score*.txt", "**/score*.json"):
+                for f in sorted(root.glob(pat))[:20] + sorted(self.dir.glob(pat.replace("**/", "")))[:5]:
+                    if f.is_file() and f.name not in files:
+                        files[f.name] = redact(f.read_text(encoding="utf-8", errors="replace"))
+            d = {"tag": tag, "score_output": bench_items.pack(redact(text or ""))}
+            for n, t in list(files.items())[:10]:
+                d.setdefault("files", {})[n] = bench_items.pack(t)
+            self.db(S.add_result, self.id, self.aid, "output", f"bench 现场（{tag[:40]}）", data=d)
+        except Exception as e:  # noqa: BLE001 —— 留不上不碍原来的结局
+            self.ev(f"bench 现场没留上：{type(e).__name__}", level="warn")
 
     def _compare_label(self) -> str:
         c = self.spec["compare_to"]

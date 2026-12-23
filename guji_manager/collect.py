@@ -562,6 +562,9 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if r.get("release") == "carved" or r.get("basis") == "carved_form":     # 刻形通道（12-23，SJ 演练：库首位＝刻形的格被二选一拦下）：库首位＝看图＝写入字才放，其余硬拦不适用
         from .release_write_guard import carved_form_problem
         return carved_form_problem({**r, "shape": ch})
+    if r.get("basis") == "blind2":            # 两路盲看通道（GM3 12-23 乙类）：四样齐（两路读字＝写入字、答案文件＋封存 sha256、对照全对、批在名单）才放
+        from .release_write_guard import blind2_problem
+        return blind2_problem({**r, "shape": ch})
     if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
         why = majority_gate(ch, r, ctx)
         if why:
@@ -1143,8 +1146,14 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
 def ai_exclude_file_cells(ws: str, vol: str) -> set[str]:
     """持久排除表 ``tools/dianjiao/ai_hold/AI不落格.tsv``（ws、册、格号〔无册前缀〕、原因）：书线核图后给的「AI 字不落」的格，
     每轮收单都生效（不靠某次命令的环境变量）。人裁照落。"""
-    from .ai_hold import ai_no_land_cells
-    return ai_no_land_cells(ws, vol)
+    from .ai_hold import ai_no_land_cells, ai_no_land_us
+    out = set(ai_no_land_cells(ws, vol))
+    us = ai_no_land_us(ws, vol)
+    if us:                                   # 第 5 列 u：按本机身份账翻成现行格号（补整列、换包平移后格号变了，u 没变）
+        cells = local_ledger_cells(vol)
+        if cells:
+            out |= {cells[u] for u in us if u in cells}
+    return out
 
 
 def ai_exclude_cells(book: str) -> set[str]:
@@ -2131,7 +2140,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         R.skip("sync")
     else:
         t = time.time()
-        if _run([*GUJI, "db", "sync", "-w", ws], env, tries=4):
+        rc_sync = _run([*GUJI, "db", "sync", "-w", ws], env, tries=4)
+        if rc_sync == 75:   # 写库锁被别人持着（0.8.111 起 db sync 硬拦）：不算失败、不重试整册，票留游标下轮再推
+            return {"status": "locked", "why": _why("写库锁被别人持着，这册没推库；票留游标，下轮再推"), "rev": rev}
+        if rc_sync:
             return {"status": "blocked", "why": _why("guji db sync 四次都失败，原命令再跑会从推库接着做"), "rev": rev}
         R.mark("sync", None, t)
 
@@ -2847,9 +2859,13 @@ def run_parallel(a, ws: Path, books: list[str], run_log: Path) -> dict:
     todo = [b for b in books if res[b]["status"] == "to-sync"]
     if todo:
         t = time.time()
-        if _run([*GUJI, "db", "sync", "-w", ws], env, tries=4):
+        rc_sync = _run([*GUJI, "db", "sync", "-w", ws], env, tries=4)
+        if rc_sync:
             for b in todo:
-                res[b] = {**res[b], "status": "blocked", "why": _why("guji db sync 四次都失败，原命令再跑会从推库接着做")}
+                if rc_sync == 75:   # 写库锁被别人持着：不算失败，票留游标下轮再推
+                    res[b] = {**res[b], "status": "locked", "why": _why("写库锁被别人持着，这册没推库；票留游标，下轮再推")}
+                else:
+                    res[b] = {**res[b], "status": "blocked", "why": _why("guji db sync 四次都失败，原命令再跑会从推库接着做")}
             return res
         for b in todo:
             st = _state_of(ws, a.text_id, b)

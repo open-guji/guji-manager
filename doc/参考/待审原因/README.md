@@ -72,6 +72,7 @@
 | S04 | [`seg_defect`](seg_defect/README.md) | 切坏格 | 一定人审 | CV2 | 0 | 20 | 0 |
 | S05 | `manual_cells_remapped` | 钉子换算待核 | 一定人审 | CV2 | — | — | — |
 | V01 | [`variant_pair`](variant_pair/README.md) | 异体字 | 一定人审 | CV4 | 260 | 122 | 2 |
+| V03 | [`lib_tie_pair`](lib_tie_pair/README.md) | 分不开的字对（12-23 新增） | 一定人审 | CV4 | — | — | — |
 | V02 | [`variant_form_open`](variant_form_open/README.md) | 写法待定（原 Z06 `group_form_open`，11-07 改归异体类） | 先改算法，改完剩下的并入 llm | CV4 | 4 | 0 | 0 |
 | X01 | [`ruling_conflict`](ruling_conflict/README.md) | 裁定有冲突 | 一定人审 | CV4 | 6 | 0 | 0 |
 | X02 | [`vision_flagged`](vision_flagged/README.md) | 看图觉得不对 | 一定人审 | GM2 | 0 | 0 | 0 |

@@ -339,7 +339,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         from .ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_ai_allowed, jiazhu_batch_open
         if r.get("level") == "ai" and is_jiazhu_key(r.get("k")) and jiazhu_ai_paused():   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22）；点名批次只决定「哪批可以走」，每格仍过代码检查（GM2 12-23 审）
             from .ai_hold import jiazhu_batch_cell_ok
-            ok_, why_ = (jiazhu_batch_cell_ok(str(r["shape"]), r.get("pj")) if jiazhu_batch_open(r.get("batch"))
+            ok_, why_ = (jiazhu_batch_cell_ok(str(r["shape"]), r.get("pj"), batch=r.get("batch")) if jiazhu_batch_open(r.get("batch"))
                          else jiazhu_ai_allowed(str(r["shape"]), r.get("pj")))
             if not ok_:
                 drop("夹注格(a/b)AI放行暂停", r)
@@ -348,7 +348,8 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             from .ai_hold import ai_no_land_cells
             _k = str(r.get("k") or "")
             _k = _k.split(":", 1)[1] if _k.count(":") >= 3 else _k
-            if _k in ai_no_land_cells(ws, str(r["book"])):
+            from .ai_hold import ai_no_land_us
+            if _k in ai_no_land_cells(ws, str(r["book"])) or (r.get("u") is not None and int(r["u"]) in ai_no_land_us(ws, str(r["book"]))):
                 drop("AI不落格", r)
                 continue
         if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落

@@ -314,3 +314,36 @@ def test_kind_whole_cell_to_jiazhu_halves():
     assert a["x0"] == b["x1"] and a["x1"] > a["x0"] > b["x0"]
     assert (a["y0"], a["y1"]) == (100, 200) == (b["y0"], b["y1"])
     assert len(out) == len(cells) + 1
+
+
+def test_why_prefers_traceback_last_line_and_says_when_none():
+    from guji_manager.jobs.runner import _why
+    tb = ["字按通道  RuntimeError: 表头", "Traceback (most recent call last):", '  File "x.py", line 1', "ValueError: 真错"]
+    assert _why(tb, 1) == "ValueError: 真错"
+    out = _why(["RuntimeError: 字按通道 …表头", "wrong_admit=3"], 3)
+    assert out.startswith("返回码 3，无 traceback") and "wrong_admit=3" in out
+    assert _why(["✗ 缺文件"], 2) == "✗ 缺文件"
+
+
+def test_unpin_covers_column_slots_and_dry_run(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+
+    from guji_manager import cli_seg
+    mc, cs = tmp_path / "manual-cells.jsonl", tmp_path / "column-slots" / "items.jsonl"
+    cs.parent.mkdir()
+    mc.write_text(json.dumps({"id": "008:8:7", "status": "active", "history": []}) + "\n", encoding="utf-8")
+    cs.write_text(json.dumps({"id": "008:8:7", "status": "active", "history": []}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(sp, "items_path", lambda: mc)
+    import guji_manager._cv as cv
+    monkeypatch.setattr(cv, "verdicts_root", lambda: tmp_path, raising=False)
+    monkeypatch.setattr(cli_seg, "_UNPIN_SHARDS", {"manual-cells": None, "column-slots": "column-slots"})
+    args = SimpleNamespace(workspace=None, targets=["008:8:7"], why="", write=False, shard="all")
+    cli_seg._cmd_unpin(args)
+    assert json.loads(cs.read_text())["status"] == "active"           # 干跑不写
+    assert "row_segment" in capsys.readouterr().err
+    args.write, args.why = True, "实为 25 字大字正文，规则钉错了"
+    cli_seg._cmd_unpin(args)
+    for f in (mc, cs):
+        d = json.loads(f.read_text())
+        assert d["status"] == "retired" and d["history"][-1]["why"].startswith("实为")

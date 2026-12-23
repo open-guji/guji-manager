@@ -24,6 +24,8 @@
   ref-check-items --cells c.jsonl --shrink-dir D --pages-dir D --out items.jsonl   整理本真错复核页 items（疑整理本错排最前，带邻格条）
   ref-check-apply --results DIR --out 改字.tsv   复核页结果 → 改字的格（格号、旧字、新字、备注）
   punct-judge-items --tsv 待判清单.tsv --out items.jsonl [--status 待用户判]   ZM 4d 待判清单（类＝标点）→ 标点判断页 items
+  entity-dynasty-items --tsv 审表.tsv --out items.jsonl   A12 无朝代人物审表 → 实体朝代审页 items
+  entity-dynasty-apply --results DIR --out 判定.tsv   实体朝代审页结果 → 判定 tsv（不写库）
   punct-judge-apply --results DIR --out 判定.tsv   标点判断页结果 → 判定 tsv ＋ .book.tsv/.pt.tsv（ZM apply.py 判定表格式）
   pair-items --cells cells.jsonl --out items.jsonl [-n 30] [--seed S]   字对白名单抽样：每组稳定抽 n 格带前后文 → pair_whitelist items
   pair-apply --results DIR [--min-rate 1.0] [--min-judged 30]            白名单页结果 → 每组同字率＋可入白名单的组
@@ -131,6 +133,8 @@ def main(argv=None):
     p = sub.add_parser("ref-check-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("punct-judge-items"); p.add_argument("--tsv", required=True); p.add_argument("--out", required=True)
     p.add_argument("--status")
+    p = sub.add_parser("entity-dynasty-items"); p.add_argument("--tsv", required=True); p.add_argument("--out", required=True)
+    p = sub.add_parser("entity-dynasty-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("punct-judge-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("pair-items"); p.add_argument("--cells", required=True); p.add_argument("--out", required=True)
     p.add_argument("-n", type=int, default=30); p.add_argument("--seed", default="pair-whitelist")
@@ -356,6 +360,15 @@ def main(argv=None):
         rows = ref_check.apply_results(_docs(a.results))
         Path(a.out).write_text("cell\told\tnew\tnote\n" + "".join(f"{r['cell']}\t{r['old']}\t{r['new']}\t{r['note']}\n" for r in rows), encoding="utf-8")
         print(f"{len(rows)} 格改字 → {a.out}")
+    elif a.cmd == "entity-dynasty-items":
+        from . import entity_dynasty
+        its = entity_dynasty.read_items(a.tsv)
+        _write_jsonl(a.out, its)
+        print(f"{len(its)} 条 → {a.out}")
+    elif a.cmd == "entity-dynasty-apply":
+        from . import entity_dynasty
+        st = entity_dynasty.write_outputs(entity_dynasty.apply_results(_docs(a.results)), a.out)
+        print(json.dumps(st, ensure_ascii=False) + f" → {a.out}")
     elif a.cmd == "punct-judge-items":
         from . import punct_judge
         its = punct_judge.read_items(a.tsv, a.status)
