@@ -880,6 +880,28 @@ def test_human_u_sweep(tmp_path, monkeypatch):
     assert any("氐" in n for n in notes)
 
 
+def test_human_u_sweep_ledger_mismatch(tmp_path, monkeypatch):
+    """WYG 12-23：书文 u 与身份账格号错位（后汉书／汉书／三国志 1.4 万格）：按 u 扫落要账与文本两边对上，对不上不落并说明；账读不到不核。"""
+    import json
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr("guji_manager.feedback.glyph_audit.voided_event_ids", lambda: frozenset())
+    fb = tmp_path / "feedback"
+    (fb / "uid").mkdir(parents=True)
+    (fb / "uid" / "001.jsonl").write_text(json.dumps({"kind": "uid_ledger", "page": 1, "map": {"001:1:1:1": 11, "001:1:1:2": 99}}) + "\n", encoding="utf-8")
+    monkeypatch.setattr("guji_manager._cv.feedback_root", lambda: fb)
+    led = C.local_ledger_cells("001")
+    assert led == {11: "1:1:1", 99: "1:1:2"}
+    ev = lambda i, key, u: NS(id=i, kind="confirm", actor="user", batch="H-x~u", ts="2026-11-13T00:00:00Z", seq=0, reviewer=None,  # noqa: E731
+                              target=NS(unit="cell", key=key, anchor={"u": u}, page=None, col=None, slot=None),
+                              payload={"shape": "辦", "level": "human", "by": "sheldon", "v": "confirm"})
+    cell = lambda a, u, c: {"a": a, "u": u, "c": c}  # noqa: E731
+    char = {"pages": [{"columns": [{"cells": [cell("1:1:1", 11, "□"), cell("1:1:3", 99, "□")]}]}]}      # u99：账在 1:1:2、文本在 1:1:3
+    got, notes = C.human_u_sweep("001", char, [ev("e1", "001:1:1:1", 11), ev("e2", "001:1:1:3", 99)])
+    assert got == {"1:1:1": ("辦", "H-x~u")}
+    assert any("账与文本格号不一致" in n and "u=99" in n for n in notes)
+    assert C.local_ledger_cells("009") is None
+
+
 def test_release_gate_mid_relax():
     pairs = {"巳": {"已"}, "已": {"巳"}}
     # #11 中档放宽：必须同时 mid_relax、n_same>=4、非专名
