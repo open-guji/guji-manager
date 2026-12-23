@@ -1,3 +1,0 @@
-- 单子 shift_revs（jobs submit --shift-revs 12=5:6，或 definition 的 {"12":"5:6"}）：runner 收尾补账对该册带 uid advance --shift-revs，换图重拆一趟跑完；参与单子哈希。（0.8.111）
-- 新 `guji uid anchor-shift <册> --shift-revs 旧:新 [--write] [-o 清单]`：换图重拆后给平移页上带框确认（人裁、AI 钉）补新图坐标的锚（右上原点，右缘＋上缘平移，锚带新 source_rev），与 u 对应格互核，对不上不写并报出；先 advance --shift-revs 再跑。原事件不改。
-- --shift-revs 改为 auto|旧rev[:新rev]：旧 rev 不靠人填，按各页账行时间（anchor-shift 按各条事件裁决时间）对页表 created 历史自动算（预发 staged 版不算当时在用），人填数字只核对、对不上就停；anchor-shift 加 --count-only 只数需补锚的带框确认。

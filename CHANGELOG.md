@@ -2,6 +2,27 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.111] - 2026-12-23
+
+> 发版说明（GM2）：**写库锁缺省硬拦**（别人持锁且没过期：`guji db push/sync` 退出码 75，批跑应跳过这本、下次再推；放行 `GUJI_LOCK_WAIVE="理由"` 记日志；认「已锁定」写法）；**换图补锚与自动旧版**（anchor-shift、`--shift-revs auto`、单子 shift_revs）；**空白页不发号**（`GUJI_UID_BLANK_GATE=0` 可关）；0 字页基线收窄；`--allow-unknown` 必填理由；表册页待录清单命令；**人裁入库几处**（6042895e、0c5d4b23、09b3c6f5、e0754d49：绑定判待审但 u 一致采信、没绑上的事件不记已消费；c85af0ea、5a394372、459e359a、6bb25ac2 缺口日报；5a0d8986 现切退路缺省关；f5d07d46 整簇点选记 selection/cluster/not_gold）；basecheck 拦下的单记 blocked 不触发机器冷却；交单自动取代同册同类同起步的旧拦下单（c6c069db、cfd4e4d1）。三史重跑单最低 manager 是 0.8.111。CI 钉 cv v0.12.19（换页图补锚绑定、3c 备选列；要配 manager ≥0.8.111）。**v0.12.20 之前任何书都不要用模型切法正式换包**（manager 暂无闸认「包用了模型切法」，列入 0.8.112）；三史 103 册统一重跑仍暂停。
+
+- PATCH（12-23，GM2）：执行机底包预检（basecheck）拦下的单记成「拦下」（blocked）而不是「失败」：这是单子起步步骤选得太晚，不是机器毛病；派单器只给近 30 分钟 failed 的短 attempt 冷却机器，原先 #31227 让 cc-B-27 被冷却、同册下一张去别台整拉。交单时只比 cv 提交号、仍只提醒（精确判断要下底包跑 cv，交单端做不了）。
+- PATCH（12-23，GM2）：交单时同册（book＋book_id）、同类（kind）、同起步步骤（steps.from）的旧「拦下」（blocked）单，在新单排上后自动标「已被新单 #N 取代」（取消，写事件，交单输出里报一句）；只取代 blocked，不碰排队／在跑／失败的单，新单是重复单时不动。`_base_cv_warn` 提示直接写出建议改法（`--from border_detect`）。
+- `guji pending add --allow-unknown` 现在必须同时给 `--unknown-why` 理由（写进 pending_reason_detail，并在 stderr 报数）；12-23 殿本手挂攒了 64 张 unknown。
+- 新命令 `python -m guji_manager.ops.table_todo`：从册配置 page_kinds.table 和书文生成表册页「待录」清单（feedback/lists/table_todo/<书>.json），缺省干跑，--apply 写中心库并读回（GUJI-836）。
+- `uid advance`：整页每格都标空（切出格、没有墨）且账里还没这页时不发号，记进返回的 `blank_pages`；已有账行的页不动，`GUJI_UID_BLANK_GATE=0` 关。（12-23 查出 191 页空白栏框页被发了近整页的号）
+- 单子 shift_revs（jobs submit --shift-revs 12=5:6，或 definition 的 {"12":"5:6"}）：runner 收尾补账对该册带 uid advance --shift-revs，换图重拆一趟跑完；参与单子哈希。（0.8.111）
+- 新 `guji uid anchor-shift <册> --shift-revs 旧:新 [--write] [-o 清单]`：换图重拆后给平移页上带框确认（人裁、AI 钉）补新图坐标的锚（右上原点，右缘＋上缘平移，锚带新 source_rev），与 u 对应格互核，对不上不写并报出；先 advance --shift-revs 再跑。原事件不改。
+- --shift-revs 改为 auto|旧rev[:新rev]：旧 rev 不靠人填，按各页账行时间（anchor-shift 按各条事件裁决时间）对页表 created 历史自动算（预发 staged 版不算当时在用），人填数字只核对、对不上就停；anchor-shift 加 --count-only 只数需补锚的带框确认。
+- **写库锁缺省硬拦**（去掉 GUJI_LOCK_ENFORCE）：`guji db push/sync` 遇别人持锁且没过期，退出码 75（临时失败），报错写谁锁的、锁到几点；持锁人（GUJI_ACTOR）照推。过期：写了「至 HH:MM」按时刻，没写的按锁文件最后一次提交起 2 小时；过期只提醒。状态写法认不出（如「占着呢」）按已锁处理并报原文；空文件才算没锁。放行：`GUJI_LOCK_WAIVE="理由"`（必须写理由，记进 ~/.guji/lock_waive.log）；`GUJI_LOCK_SKIP=1` 仍可用但也记日志。collect 的命令重试遇 75 不原地重试。批跑遇 75 应跳过这本、下次再推，不算失败。
+- 写库锁判定认「状态：已锁定」：殿本锁文件这样写，旧判法只认「锁定」，`guji db push/sync` 的检查和 land-web 循环的逐册闸都把锁当成没锁（12-23 ZM 持锁期间 GM4 推库 4 次、全唐文以外的写入没被挡）。
+- 存包 0 字页检查：0 字页里页型被判成跳过（label 等）的单列进 `zero_skipped` 和包注记，提醒看图（卷末短页被误判跳过）；`uid advance` 的 `blank_pages` 进 promote 摘要和 hooks 提示。
+- 0 字页基线：账里有号但书文（book-text dev）该页也空的 191 页放回基线只告警（殿本 93、全唐文 76 等）；书文有字的 6 页和 1 页没有书文文件的页仍照拦。
+- 0 字页基线收窄：账里有号的 198 页（换包会丢字）从已知基线拿掉，存包照拦；其余 284 页（封面题署、空白、疑缺页）仍只告警。
+- AI 不落格表：GUJI-850 第二批「半格无二证」88 格（后汉书 54、汉书 29、三国志 5）退回网站待审，只挡 AI 路，人裁照落。
+- AI不落格表加 GUJI-850 半格无二证退回待审的 88 格（后汉书 54、汉书 29、三国志 5；只挡 AI 路径，人裁照落，有第二证据后可单独放开）
+- 存包页检查（#31235）：部分页重跑的单只拦本单跑的页（push 带 --pages），底包带来的 0 字页只告警（zero_unrun）；页检查没过记 blocked、不自动回队。
+
 ## [0.8.110] - 2026-12-23
 
 > 发版说明（GM2）：**平移页缺省整册停（advance 缺省不变），执行机恒带严格检查**（带 u 不带框的钉在被跳过的平移页上则失败，退出码 4，在 char_decide 前停并存包），单子不用再带 GUJI_REVGATE_STRICT=1；**存包拦失败页／0 字页**（带空白页名单与已知基线，新出现的才拦）；**land-web 落字读回**（账不平退出码 2）；**待审对账修法**（本人名单缺失走退路时写明，匿名票不关卡）；新命令 `guji env-check`（只列变量有/无）；CI 钉 cv 升 v0.12.17。

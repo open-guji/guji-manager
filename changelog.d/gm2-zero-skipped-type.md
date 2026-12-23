@@ -1,1 +1,0 @@
-- 存包 0 字页检查：0 字页里页型被判成跳过（label 等）的单列进 `zero_skipped` 和包注记，提醒看图（卷末短页被误判跳过）；`uid advance` 的 `blank_pages` 进 promote 摘要和 hooks 提示。

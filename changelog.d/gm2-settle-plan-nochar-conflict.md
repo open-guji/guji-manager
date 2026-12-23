@@ -1,2 +1,0 @@
-- `guji pending add --allow-unknown` 现在必须同时给 `--unknown-why` 理由（写进 pending_reason_detail，并在 stderr 报数）；12-23 殿本手挂攒了 64 张 unknown。
-- 新命令 `python -m guji_manager.ops.table_todo`：从册配置 page_kinds.table 和书文生成表册页「待录」清单（feedback/lists/table_todo/<书>.json），缺省干跑，--apply 写中心库并读回（GUJI-836）。
