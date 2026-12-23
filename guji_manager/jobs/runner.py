@@ -911,7 +911,12 @@ class Job:
             self.ev(f"人裁绑定读回失败（忽略）：{e}", level="warn")
             return
         try:
-            gd = HB.gate_dropped(Path(fb) / "events", self.spec["book"])
+            r = subprocess.run([str(VENV / "bin" / "python"), "-c", HB.REVGATE_PROBE], capture_output=True, text=True,
+                               env=self.env(), cwd=str(self.dir), timeout=120)
+            mode = HB.mode_from_probe(r.stdout) if r.returncode == 0 else None
+            gd = HB.revgate_dropped(mode, Path(prod) / self.spec["book"] / "char_decide", Path(fb) / "events", self.spec["book"])
+            if mode == "stamped":
+                self.ev("页表闸丢人裁条数没核：目标 cv 有补锚、没有丢弃清单文件，按原件数会把已补锚的也算丢", level="info")
         except Exception as e:  # noqa: BLE001 —— 只是读回
             gd = None
             self.ev(f"页表修订闸丢人裁读回失败（忽略）：{e}", level="warn")
