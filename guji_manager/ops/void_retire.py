@@ -28,6 +28,39 @@ def base_id(i: str) -> str:
     return str(i or "").split("~", 1)[0]
 
 
+import re
+
+#: 作废原因里这些是「换了切分/页表、旧事件对不上现格」，不是裁定本身被否定：图和字多半仍对，不能退样本，应换挂新格号（按 u／框位）。
+STALE_RE = re.compile(r"页表\s*rev|格号不在现行账|没字可比|重切|抄件|窗口对不上|u\s*迁移|换图源")
+
+
+def classify_reason(reason: str | None, by: str | None = None) -> str:
+    """``stale``（切分/页表变了、旧事件对不上现格；不退，换挂）或 ``real``（人为否定裁定：退样本／改挂有效人裁）。"""
+    if str(by or "") == "u-migrate" or STALE_RE.search(str(reason or "")):
+        return "stale"
+    return "real"
+
+
+def load_void_reasons(data_dir: Path) -> dict[str, tuple[str, str]]:
+    """本机 feedback/lists/u_void/<册>.jsonl：事件号（含去 ~ 的根号）→ (原因, 谁)。u_unvoid 的取消。"""
+    out: dict[str, tuple[str, str]] = {}
+    d = Path(data_dir) / "feedback" / "lists" / "u_void"
+    for f in sorted(d.glob("*.jsonl")) if d.exists() else []:
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            i = r.get("id")
+            if not i:
+                continue
+            for k in (i, base_id(i)):
+                if r.get("kind") == "u_unvoid":
+                    out.pop(k, None)
+                elif r.get("kind") == "u_void":
+                    out[k] = (str(r.get("reason") or ""), str(r.get("by") or ""))
+    return out
+
+
 def _ev_of(a: dict) -> str:
     try:
         ev = a.get("evidence")
@@ -41,23 +74,63 @@ def _cell_key(iid: str) -> str:
     return iid[3:] if iid.startswith("v2:") else iid
 
 
-def supporters(data_dir: Path, iid: str, char: str, voided: set[str]) -> str | None:
-    """同格同字另有有效人裁（本机 feedback/decisions/<册>.jsonl）：返回那条事件号，没有返回 None。"""
+def load_uid_map(data_dir: Path, vol: str) -> dict[str, int]:
+    """本机 feedback/uid/<册>.jsonl（身份账，uid_ledger）：格号→u，同格后写的覆盖先写的（按 ts）。"""
+    f = Path(data_dir) / "feedback" / "uid" / f"{vol}.jsonl"
+    out: dict[str, tuple[str, int]] = {}
+    if not f.exists():
+        return {}
+    for line in f.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        ts = str(r.get("ts") or "")
+        for k, u in (r.get("map") or {}).items():
+            if isinstance(u, int) and (k not in out or ts >= out[k][0]):
+                out[k] = (ts, u)
+    return {k: v[1] for k, v in out.items()}
+
+
+def supporters(data_dir: Path, iid: str, char: str, voided: set[str], u=None, uid_map=None) -> str | None:
+    """同格同字另有有效人裁：先按（册, u）查，再按格号查（殿本 4,627 条教训：旧格号失效，只看格键会大面积误判成「没有人裁」）。
+    u 取自准入证据，没有就用身份账（本机 feedback/uid）里这格的 u；有 u 时只按 u 认（同册内 u 唯一，格号随切分变，不再比格号）；
+    没有 u 才退到格号。「有效」口径同 human_follow：level=human，或已确认的读者票。返回那条事件号，没有返回 None。"""
     from ..human_follow import iter_valid_human
     key = _cell_key(iid)
     vol = key.split(":", 1)[0]
+    if u is None:
+        um = uid_map if uid_map is not None else load_uid_map(data_dir, vol)
+        u = um.get(key)
     for r in iter_valid_human(Path(data_dir), vol):
-        if r.get("cell_key") == key and r.get("value") == char and r.get("id") not in voided \
-                and base_id(r.get("id")) not in voided:
+        if r.get("value") != char or r.get("id") in voided or base_id(r.get("id")) in voided:
+            continue
+        ru = r.get("u")
+        if u is not None and isinstance(ru, int):
+            if ru == u:
+                return r["id"]
+            continue                   # u 都有且不同＝另一格，不算
+        if r.get("cell_key") == key:
             return r["id"]
     return None
 
 
-def plan_local(store: Path, data_dir: Path, void_ids) -> dict:
+def _u_of(a: dict):
+    ev = a.get("evidence")
+    try:
+        d = json.loads(ev) if isinstance(ev, str) else (ev or {})
+    except Exception:  # noqa: BLE001
+        d = {}
+    u = d.get("u")
+    return u if isinstance(u, int) else None
+
+
+def plan_local(store: Path, data_dir: Path, void_ids, reasons: dict | None = None) -> dict:
     voided = {base_id(i) for i in void_ids} | set(void_ids)
+    if reasons is None:
+        reasons = load_void_reasons(data_dir)
     adm = _read(Path(store) / "admissions.jsonl")
     ex_char = {r["instance_id"]: r["char"] for r in _read(Path(store) / "exemplars.jsonl")}
-    reattach, retire_ids = [], []
+    reattach, retire_ids, stale = [], [], []
     for a in adm:
         if not _is_human(a.get("provenance")):
             continue
@@ -66,10 +139,17 @@ def plan_local(store: Path, data_dir: Path, void_ids) -> dict:
             continue
         iid = a["instance_id"]
         ch = ex_char.get(iid) or a.get("char") or ""
-        other = supporters(data_dir, iid, ch, voided) if ch else None
-        (reattach if other else retire_ids).append({"instance_id": iid, "char": ch, "from": e, "to": other})
+        other = supporters(data_dir, iid, ch, voided, _u_of(a)) if ch else None
+        rs, by = reasons.get(e) or reasons.get(base_id(e)) or ("", "")
+        if other:
+            reattach.append({"instance_id": iid, "char": ch, "from": e, "to": other})
+        elif classify_reason(rs, by) == "stale":       # 切分/页表变了：不是真撤，不退，换挂新格号
+            stale.append({"instance_id": iid, "char": ch, "from": e, "reason": rs[:40]})
+        else:
+            retire_ids.append({"instance_id": iid, "char": ch, "from": e, "to": None})
     over = len(retire_ids) > LIMIT
-    return {"reattach": reattach, "retire": retire_ids, "over_limit": over, "limit": LIMIT,
+    return {"reattach": reattach, "retire": retire_ids, "stale_cell": stale, "over_limit": over, "limit": LIMIT,
+            "stale_hint": "stale_cell：旧事件因页表 rev／切分变了对不上现格，不是真撤；不退样本，按 u／框位换挂到现格新事件（ZM／I3 键过期流程）" if stale else "",
             "note": f"要退 {len(retire_ids)} 个超过上限 {LIMIT}，只列单不自动退" if over else ""}
 
 

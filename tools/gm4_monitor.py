@@ -59,28 +59,41 @@ def emit(name, value, unit="", dim=None, n=None, total=None, warn=None, alarm=No
 
 #: 被别的书借库的来源书（借库方案 B，GM2 12-23）：来源事件已撤（u_void 的 events 行／pin_state removed）、库里却仍记 human 的刻例，
 #: 借出去就还是人裁。应为 0；不为 0 = 撤裁定后没跑 `ops.void_retire`（改挂或退样本）。
-BORROW_SOURCE_WS = ["995ejelvk0", "988mhdsvsz"]
+BORROW_SOURCE_WS = ["995ejelvk0", "988mhdsvsz", "96mid1ogzk"]      # 殿本也报：撤因分「真撤」「换切分/页表」两类，只有真撤告警
+
+
+_STALE_RE = re.compile(r"页表\s*rev|格号不在现行账|没字可比|重切|抄件|窗口对不上|u\s*迁移|换图源")
 
 
 def void_human_exemplars():
     for ws in BORROW_SOURCE_WS:
-        ids = set()
+        ids = {"real": set(), "stale": set()}
+        unv = set()
         for r in q(f"SELECT raw FROM list_rows WHERE ws='{ws}' AND dataset='u_void' AND raw LIKE '%\"stream\": \"events\"%'"):
             d = json.loads(r["raw"])
-            if d.get("kind") == "u_void" and d.get("id"):
-                ids.add(d["id"]); ids.add(d["id"].split("~")[0])
+            i = d.get("id")
+            if not i:
+                continue
+            if d.get("kind") == "u_unvoid":
+                unv.add(i); unv.add(i.split("~")[0])
+            elif d.get("kind") == "u_void":
+                k = "stale" if (d.get("by") == "u-migrate" or _STALE_RE.search(d.get("reason") or "")) else "real"
+                ids[k].add(i); ids[k].add(i.split("~")[0])
         for r in q(f"SELECT raw FROM events WHERE ws='{ws}' AND stream='pin_state'"):
             p = json.loads(r["raw"]).get("payload", {})
             if p.get("v") == "removed":
-                ids.update(p.get("events", []))
-        ids = sorted(ids)
-        n = 0
-        for i in range(0, len(ids), 40):
-            part = ",".join("'" + x.replace("'", "''") + "'" for x in ids[i:i + 40])
-            n += q(f"SELECT count(*) n FROM glyph_admissions WHERE ws='{ws}' AND provenance='human' "
-                   f"AND json_extract(evidence,'$.event') IN ({part})")[0]["n"]
-        emit("void_human_exemplars", n, "刻例", dim={"ws": ws}, n=len(ids), warn=1, alarm=1,
-             query="来源事件已撤仍记 human 的刻例数（应为 0；不为 0 跑 python -m guji_manager.ops.void_retire）")
+                ids["real"].update(p.get("events", []))
+        for k in ("real", "stale"):
+            lst = sorted(ids[k] - unv)
+            n = 0
+            for i in range(0, len(lst), 40):
+                part = ",".join("'" + x.replace("'", "''") + "'" for x in lst[i:i + 40])
+                n += q(f"SELECT count(*) n FROM glyph_admissions WHERE ws='{ws}' AND provenance='human' "
+                       f"AND json_extract(evidence,'$.event') IN ({part})")[0]["n"]
+            # 真撤：应为 0，不为 0 告警；换切分/页表（stale）：只报数不告警（要换挂新格号，不退样本）
+            emit("void_human_exemplars", n, "刻例", dim={"ws": ws, "cause": k}, n=len(lst),
+                 warn=1 if k == "real" else None, alarm=1 if k == "real" else None,
+                 query="来源事件已撤仍记 human 的刻例数；cause=real 应为 0（跑 ops.void_retire）；cause=stale 是页表rev/换切分，换挂不退")
 
 
 def pdt(s):

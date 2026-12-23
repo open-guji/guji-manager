@@ -322,7 +322,7 @@ def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]], k
     return sorted(set(paths) | more)
 
 
-def _human_exemplars_on(cur, ws: str, ids: list[str]) -> dict:
+def _human_exemplars_on(cur, ws: str, ids: list[str], reason: str = "", by: str = "") -> dict:
     """被撤事件挂着的 provenance=human 准入数（借库会把它们当人裁借出去）。有就提示用 `ops.void_retire` 退样本／改挂（上限 20 只列单）。"""
     bases = sorted({str(i).split("~", 1)[0] for i in ids} | set(ids))
     n, samples = 0, []
@@ -334,7 +334,12 @@ def _human_exemplars_on(cur, ws: str, ids: list[str]) -> dict:
         n += len(rows)
         samples += [r[0] for r in rows[:5]]
     out = {"n": n, "例": samples[:5]}
-    if n:
+    from ..ops.void_retire import classify_reason
+    cls = classify_reason(reason, by)
+    out["撤因类"] = cls
+    if n and cls == "stale":
+        out["提示"] = "撤因是切分/页表变了（旧事件对不上现格），不是真撤：不要退样本，按 u／框位换挂到现格新事件"
+    elif n:
         out["下一步"] = ("本机 pull 该工作区后：python -m guji_manager.ops.void_retire --ids <被撤事件号,…> --batch <撤销批号> [--apply]"
                       "（同格同字另有有效人裁就改挂，没有才退样本；超过 20 个只列单），再 guji db push --with-glyph")
     return out
@@ -499,7 +504,7 @@ def main(argv=None) -> None:
     rep["applied"] = bool(args.apply and (all_drop or void_ids) and not rep.get("refused"))
     if args.kind == "confirm" and void_ids and not args.no_retire_check and not rep.get("refused"):
         try:
-            rep["来源库人裁刻例"] = _human_exemplars_on(conn.cursor(), ws, void_ids[:2000])
+            rep["来源库人裁刻例"] = _human_exemplars_on(conn.cursor(), ws, void_ids[:2000], args.reason, args.by)
         except Exception as exc:      # noqa: BLE001 —— 只是提示，查不出不挡撤销
             rep["来源库人裁刻例"] = {"error": str(exc)[:120]}
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)

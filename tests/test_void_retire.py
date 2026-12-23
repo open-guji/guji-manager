@@ -64,3 +64,35 @@ def test_confirmed_reader_ballot_supports(tmp_path):                # 已确认�
     assert [r["to"] for r in p["reattach"]] == ["evt_web_1"] and not p["retire"]
     _w(d / "003.jsonl", [{"id": "evt_web_2", "cell_key": "03:1:1:1", "value": "不", "level": "reader", "confirmed": 0, "kind": "confirm"}])
     assert not V.plan_local(st, data, ["evt_a_0"])["reattach"]       # 未确认的不算
+
+
+def test_stale_reason_not_retired_and_u_mismatch(tmp_path):         # 页表 rev 不符这类不是真撤：不退、列 stale_cell；同格键 u 不同不算撑着
+    st, data, iids = _mk(tmp_path, n=2, support=())
+    ul = data / "feedback" / "lists" / "u_void"; ul.mkdir(parents=True)
+    _w(ul / "03.jsonl", [{"kind": "u_void", "id": "evt_a_0~u", "reason": "页表 rev 不符", "by": "u-migrate"},
+                         {"kind": "u_void", "id": "evt_a_1", "reason": "用户点了不同字，旧 AI 裁定作废", "by": "GM2"}])
+    p = V.plan_local(st, data, ["evt_a_0", "evt_a_1"])
+    assert [r["instance_id"] for r in p["stale_cell"]] == [iids[0]] and [r["instance_id"] for r in p["retire"]] == [iids[1]]
+    out = V.apply_local(st, data, ["evt_a_0", "evt_a_1"], "void-z", tmp_path / "bak")
+    assert out["retired"]["exemplars_removed"] == 1                  # 只退真撤的那 1 个
+    # u 不同：同格键、同字、但 u 不同 → 不算撑着
+    d = data / "feedback" / "decisions"
+    _w(d / "03.jsonl", [{"id": "evt_c", "cell_key": "03:1:1:1", "value": "不", "level": "human", "kind": "confirm", "u": 999}])
+    assert V.supporters(data, "v2:03:1:1:1", "不", set(), u=5) is None
+    assert V.supporters(data, "v2:03:1:1:1", "不", set(), u=999) == "evt_c"
+
+
+def test_support_found_by_u_after_cell_renumbered(tmp_path):        # 殿本 4,627 条教训：旧格号失效，要按（册,u）找，不能只看格键
+    st, data, iids = _mk(tmp_path, n=1, support=())
+    d = data / "feedback" / "decisions"
+    _w(d / "03.jsonl", [{"id": "evt_new", "cell_key": "03:9:9:9", "value": "不", "level": "human", "kind": "confirm", "u": 77}])
+    # 身份账：旧格 03:1:1:1 ↔ u 77（现格 03:9:9:9）
+    up = data / "feedback" / "uid"; up.mkdir(parents=True)
+    _w(up / "03.jsonl", [{"ts": "2026-11-25T00:00:00Z", "map": {"03:1:1:1": 77}}])
+    p = V.plan_local(st, data, ["evt_a_0"])
+    assert [r["to"] for r in p["reattach"]] == ["evt_new"] and not p["retire"]
+    # 没有身份账 u、也没有证据 u、格键不同：确实找不到 → 才算没人撑
+    (up / "03.jsonl").unlink()
+    assert V.supporters(data, "v2:03:1:1:1", "不", set()) is None
+    # 跨册同 u 不串：册段不同的文件不读
+    assert V.supporters(data, "v2:04:1:1:1", "不", set(), u=77) is None
