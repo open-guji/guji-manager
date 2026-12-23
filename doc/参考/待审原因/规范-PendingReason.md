@@ -48,6 +48,7 @@
 | S03 | `col_width_out_of_band` | 列宽异常 | 切分位置 | algo | human | CV2 |
 | S04 | `seg_defect` | 切坏格 | 切分位置 | human | human | CV2 |
 | V01 | `variant_pair` | 异体字 | 异体 | human | human | CV4 |
+| V03 | `lib_tie_pair` | 分不开的字对 | 异体 | human | human | CV4 |
 | X01 | `ruling_conflict` | 裁定有冲突 | 复审与其他 | human | human | GM2 |
 | X02 | `vision_flagged` | 看图觉得不对 | 复审与其他 | human | human | GM2 |
 | X03 | `machine_changed` | 机器改了字 | 复审与其他 | human | human | GM4 |

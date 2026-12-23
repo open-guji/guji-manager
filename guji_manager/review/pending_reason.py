@@ -46,6 +46,7 @@ class PendingReason(str, Enum):
     GROUP_UNCONFIRMED = "group_unconfirmed"  # Z07 2026-11-07 新增：一个字，缺规定的第二路确认
     NEAR_FORM_GUARD = "near_form_guard"
     VARIANT_PAIR = "variant_pair"
+    LIB_TIE_PAIR = "lib_tie_pair"        # V03 2026-12-23（CV4）：本书登记的「分不开字对」表命中，两形平局退待审（cv seed_admit admit_risks.tie_pair_pass；书层 char_decide.tie_pairs 缺省空＝不生效）
     VARIANT_FORM_OPEN = "variant_form_open"  # V02 写法待定；旧名 group_form_open（Z06，2026-11-07 改归异体类）
     LIB_MISSING = "lib_missing"
     LIB_SPARSE_DISSENT = "lib_sparse_dissent"

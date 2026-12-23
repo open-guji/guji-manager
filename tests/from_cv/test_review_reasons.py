@@ -812,3 +812,19 @@ def test_strong_simplified_list_loaded_and_has_no_polysemous_chars():
     assert s, "读不到 cv config/dicts/simplified_strong.txt"
     assert {"实", "为", "说", "数"} <= s
     assert not (set("后干发松于里出并云台面范周御向咸卷才采须制复系同升泄咽秘脉弦横将虚宫况强决冲种") & s)
+
+
+def test_lib_tie_pair_v03_own_reason_and_beats_variant_and_near_form():
+    """CV4 12-23：疑问码 lib_tie_pair（书层分不开字对表命中）归 V03，不落 V01 异体／N01 形近／unknown；detail＝字对。"""
+    from guji_manager.review.pending_reason import parse, specs
+    s = specs()[R.LIB_TIE_PAIR]
+    assert (s.code, s.category.value, s.route.value, s.reviewer.value, s.priority) == ("V03", "variant", "human", "human", 48)
+    assert parse("lib_tie_pair") is R.LIB_TIE_PAIR
+    c = Cell(id="v:1:1:1", char="會", ref="㑹", cands=[["㑹", 0.5], ["會", 0.49]], doubts=["lib_tie_pair"],
+             evidence={"lib_tie_pair": {"pair": "㑹會", "gap": 0.01, "ref": "㑹", "basis": "x"}})
+    assert _cls([c], var=lambda a, b: True) == [R.LIB_TIE_PAIR]                  # 同时是异体对也以 V03 为准
+    assert detail_of(R.LIB_TIE_PAIR, c) == "㑹會"
+    plain = Cell(id="v:1:1:2", char="會", ref="㑹", cands=[["㑹", 0.5], ["會", 0.49]])
+    assert R.LIB_TIE_PAIR not in _cls([plain], var=lambda a, b: True)             # 没有疑问码不命中
+    doc = {"cells": [{"cell": "v:1:1:1", "why": ["lib_tie_pair"], "ref": {"c": "㑹"}}]}
+    assert specs()[R.LIB_TIE_PAIR].next

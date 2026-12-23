@@ -285,6 +285,19 @@ reasons:
     legacy: {cause: [B], cls: [variant], taxonomy: [M1, M2], v2: "V 组外异体对"}
     next: "用户定码位口径（一页定一对）→CV3 落码位表→重标；已定的直接重标"
 
+  lib_tie_pair:
+    code: V03
+    category: variant
+    route: human
+    owner: CV4
+    reviewer: human
+    priority: 48
+    label: 分不开的字对
+    hint: 本书登记过「这两个字刻例分不开」，这一格库里两形平局，请看图定本书刻的是哪个
+    ui: pick
+    detect: 疑问码 lib_tie_pair（cv seed_admit 证据计分 admit_risks.tie_pair_pass，CV4 12-23）：书层 char_decide.tie_pairs（active 的无序字对，缺省空＝不生效）命中，库首位与次位恰是这一对字、分差小于 TIE_PAIR_GAP（0.02）。人裁、种子格、已出版放行格不动。detail 写「字对」（按码位排序，如 㑹會）；evidence.lib_tie_pair={pair,gap,ref,basis}。priority 48：在形近字组／极难形近（≤46）之后、参校本缺位和 V01 异体字之前——命中的格以这一条为准，不再落到 V01 或 N01。与 V01 的区别：V01 是整理本字与库首位是异体对（写法口径问题）；V03 是库本身给不出两形的先后（刻例证据不足以分开），表由人定、只对登记的字对生效。
+    legacy: {v2: "V 登记字对平局"}
+    next: "人看图定本书刻的是哪个（一页定一对）→ 定了的写刻例；CV4 维护 tie_pairs 表（candidate 人定 active 才进书层）"
   variant_form_open:
     code: V02
     category: variant

@@ -483,6 +483,7 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.GROUP_REF_DISSENT: lambda c, x: _group_kind(c, x) is R.GROUP_REF_DISSENT,
     R.GROUP_UNCONFIRMED: lambda c, x: _group_kind(c, x) is R.GROUP_UNCONFIRMED,
     R.GROUP_WEAK: lambda c, x: False,                       # Z05 11-06 停用
+    R.LIB_TIE_PAIR: lambda c, x: "lib_tie_pair" in c.codes,             # V03 12-23（CV4）：书层 tie_pairs 分不开字对表命中；priority 48
     R.VARIANT_FORM_OPEN: lambda c, x: "form_open" in c.codes,
     R.GLYPH_PENDING: lambda c, x: bool(c.pua_code) and c.pua_code in x.glyph_pending,
     R.REF_LACUNA: lambda c, x: ref_missing(c.ref),
@@ -698,6 +699,8 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     if reason is R.REF_SIMPLIFIED:
         ev = (c.evidence or {}).get("ref_simplified") or {}
         return f"{ev.get('char') or c.ref or c.char or ''}/{ev.get('lib_top') or c.top or ''}"
+    if reason is R.LIB_TIE_PAIR:
+        return str((c.evidence or {}).get("lib_tie_pair", {}).get("pair") or "".join(sorted({v for v in (c.char, c.top) if v})))
     if reason is R.LIB_SPARSE_AGREE:
         return c.ref or ""
     if reason is R.REF_LACUNA and c.ref and any(0xE000 <= ord(x) <= 0xF8FF or ord(x) >= 0xF0000 for x in c.ref):
