@@ -1,0 +1,38 @@
+from guji_manager.review import item_frame as F
+
+
+def _idx(*a):
+    return lambda b, p: ({(3, 4, ""): ([10, 20, 30, 40], "c"), (3, 5, "a"): ([1, 2, 3, 4.456], "c")}, "sha1")
+
+
+def test_by_u_not_by_cell():
+    miss = []
+    # u7 现在挂在 v:12:3:5a（重切后），不是判字当时的格号
+    fr = F.frame_of_u("v", 7, cell_of=lambda u, b: "v:12:3:5a", index_of=_idx(), miss=miss)
+    assert fr == {"space": F.SPACE, "bbox": [1.0, 2.0, 3.0, 4.46], "cells_sha": "sha1", "by": "u"} and not miss
+
+
+def test_stack_cell_uses_whole_cell():
+    assert F.frame_of_u("v", 1, cell_of=lambda u, b: "v:12:3:4.1", index_of=_idx())["bbox"] == [10.0, 20.0, 30.0, 40.0]
+
+
+def test_missing_u_no_guess():
+    def co(u, b):
+        raise KeyError("账里没有")
+    miss = []
+    assert F.frame_of_u("v", 9, cell_of=co, index_of=_idx(), miss=miss) is None and "u9" in miss[0]
+
+
+def test_no_product_or_cell_absent():
+    miss = []
+    assert F.frame_of_u("v", 1, cell_of=lambda u, b: "v:12:3:9", index_of=_idx(), miss=miss) is None
+    assert F.frame_of_u("v", 1, cell_of=lambda u, b: "v:12:3:4", index_of=lambda b, p: ({}, None), miss=miss) is None
+    assert len(miss) == 2
+
+
+def test_memo_one_lookup_per_page():
+    n = []
+    memo = {}
+    for u, c in ((1, "v:12:3:4"), (2, "v:12:3:5a")):
+        F.frame_of_u("v", u, memo, cell_of=lambda uu, b, c=c: c, index_of=lambda b, p: (n.append(1), _idx()(b, p))[1])
+    assert len(n) == 1
