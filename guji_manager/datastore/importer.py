@@ -51,6 +51,10 @@ class HumanVoidRefused(RuntimeError):
     """这次推库会把新的「人裁作废标记」推上中心库（红线硬闸，2026-12-01 CV0 要、GM2 做）。"""
 
 
+class EvictedRepushRefused(DeleteRefused):
+    """这次推库把撤过例的实例／范本又推进了库（撤例行的时间晚于它入库的时间；GM2-1223，殿本 913 个事故）。"""
+
+
 class DanglingExemplarRefused(DeleteRefused):
     """这次推库删实例、却留下同 id 的范本又没有撤例记录（悬空范本闸 a，2026-12-01 CV0 要、GM2 做）。"""
 
@@ -61,6 +65,8 @@ STALE_VERDICTS = "feedback/lists/stale_verdicts.tsv"
 APPROVE_VOIDS_ENV = "GUJI_APPROVE_VOIDS"
 #: 悬空范本闸 a 的应急放行（只给知道自己在干什么的人：之后要用 ``datastore.dangling_exemplars`` 清掉）
 ALLOW_DANGLING_ENV = "GUJI_ALLOW_DANGLING_EXEMPLARS"
+#: 撤例后又推回闸的应急放行（确认撤例记错了、这些实例本就该在，才用）
+ALLOW_EVICTED_REPUSH_ENV = "GUJI_ALLOW_EVICTED_REPUSH"
 GS_EXEMPLARS = "output/glyph_store/exemplars.jsonl"
 GS_EVICTIONS = "output/glyph_store/evictions.jsonl"
 
@@ -111,6 +117,45 @@ def _dangling_after(cur, ws: str, by_tbl: dict[str, list[Row]], inst_plan: Plan,
     if only_paths is None or GS_EVICTIONS in only_paths:
         ev |= {r.key[0] for r in by_tbl["glyph_evictions"]}
     return sorted(cand - ev)
+
+
+def _ts_digits(v) -> str:
+    """时间串只留数字、取前 14 位（兼容 2026-12-04T01:02:03Z 与 20261204T010203）；空串表示读不出。"""
+    return "".join(c for c in str(v or "") if c.isdigit())[:14]
+
+
+def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str, Plan],
+                    only_paths: set[str] | None) -> list[str]:
+    """这次新进库的实例／范本里，有撤例记录、且撤例时间不早于它入库时间的 id；任一时间读不出、没有入库行的比不了，不拦。
+
+    撤例之后又正常入库（入库时间晚于撤例）的不算。只看这次推库新增的行，库里已有的存量不拦（另行清理）。"""
+    new = {r.key[0] for r in plans["glyph_instances"].inserts} | {r.key[2] for r in plans["glyph_exemplars"].inserts}
+    if not new:
+        return []
+    ev_at: dict[str, str] = {}
+    for k in load_existing(cur, "glyph_evictions", ws):
+        if k[0] in new:
+            ev_at[k[0]] = max(ev_at.get(k[0], ""), _ts_digits(k[1]))
+    if only_paths is None or GS_EVICTIONS in only_paths:
+        for r in by_tbl["glyph_evictions"]:
+            if r.key[0] in new:
+                ev_at[r.key[0]] = max(ev_at.get(r.key[0], ""), _ts_digits(r.key[1]))
+    cand = sorted(i for i in new if i in ev_at)
+    if not cand:
+        return []
+    adm: dict[str, str] = {}
+    local = {r.key[0]: r.cols.get("admitted_at") for r in by_tbl["glyph_admissions"]}
+    for i in cand:
+        if i in local:
+            adm[i] = _ts_digits(local[i])
+    rest = [i for i in cand if i not in adm]
+    for n in range(0, len(rest), 40):
+        part = rest[n:n + 40]
+        cur.execute("SELECT instance_id, admitted_at FROM glyph_admissions WHERE ws = %s AND instance_id = ANY(%s)",
+                    [ws, part])
+        for iid, at in cur.fetchall():
+            adm[iid] = _ts_digits(at)
+    return [i for i in cand if adm.get(i) and ev_at[i] and adm[i] <= ev_at[i]]
 
 
 #: 字形库账本表：本地一整张表突然是空的、库里却有一大批，多半是本机 glyph.db／glyph_store 被删后重建成了空壳
@@ -388,6 +433,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         refused = []
         voids: list[dict] = []
         dangling: list[str] = []
+        repush: list[str] = []
         pending_u: list[dict] = []
         pending_nc: list[dict] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
@@ -398,6 +444,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     by_tbl[r.tbl].append(r)
             rep.problems[sc.ws] = sc.problems
             rep.skipped[sc.ws] = dict(Counter(_top(p) for p in sc.skipped))
+            ws_plans: dict[str, Plan] = {}
             for tbl in TABLES:
                 existing = load_existing(cur, tbl, sc.ws, only_paths)
                 plan = diff(by_tbl[tbl], existing, key_ordered=TABLES[tbl].key_ordered)
@@ -409,6 +456,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     refused.append(f"{sc.ws}/{tbl}: 要删 {len(plan.deletes)} 行"
                                    f"（如 {plan.deletes[0]}）")
                 plans.append((sc.ws, tbl, plan, by_tbl[tbl]))
+                ws_plans[tbl] = plan
                 if tbl == "file_chunks":
                     voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
                 elif tbl == "glyph_instances":
@@ -418,6 +466,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                                                        {r.key for r in plan.inserts + plan.updates},
                                                        by_tbl.get("uid_ledger", []))
                     pending_nc += _pending_cands.check_push(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts + plan.updates})
+            if "glyph_instances" in ws_plans and "glyph_exemplars" in ws_plans:
+                repush += [f"{sc.ws}/{i}" for i in _evicted_repush(cur, sc.ws, by_tbl, ws_plans, only_paths)]
         from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
         bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl in EVENT_TABLES for r in plan.inserts + plan.updates)
         if bad_ev:
@@ -428,6 +478,11 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             raise DanglingExemplarRefused(
                 f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："
                 f"{dangling[:10]}。撤例请走 evict_instance（同时删范本、记撤例）；确属要删，先修本地账本再推。")
+        if repush and os.environ.get(ALLOW_EVICTED_REPUSH_ENV) != "1":
+            raise EvictedRepushRefused(
+                f"这次推库会把 {len(repush)} 个撤过例的实例／范本又推进库（撤例时间不早于入库时间），拒推："
+                f"{repush[:10]}。本机字形库还留着撤过例的样本：先在本机撤掉（evict_instance 或删实例／范本行）再推；"
+                f"确认撤例记错了才设 {ALLOW_EVICTED_REPUSH_ENV}=1。")
         if pending_nc:
             rep.pending_no_cands = pending_nc
             if not dry_run and not _pending_cands.allowed():
