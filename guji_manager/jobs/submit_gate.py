@@ -294,6 +294,13 @@ SEG_FIXES: list[tuple[str, str, str]] = [
 #: 各组切分修复的「含这些修复的最早 cv 版本 tag」：发版时修复常是 cherry-pick（哈希不同、内容等价，12-16 v0.11.16 误报），
 #: 目标 cv 含该 tag 即视为修复齐；不含才逐个按提交哈希核（没发版的 dev 提交）。
 SEG_MIN_TAG = {"wenyuange": "v0.11.15"}
+#: 各修复的内容标志（文件, 代码里的名字）：rc 分支摘来的修复 sha 与 dev 不同，按祖先认会误拒，按内容认（12-22，同补锚）。
+#: 标志在目标 cv 的这个文件里就算带；没有再按 tag／祖先认。新修复往 SEG_FIXES 加一行时，有可认的名字就在这里加一行。
+SEG_MARKERS: dict[str, tuple[str, bytes]] = {
+    "4cb9af5": ("open_guji_cv/seg/profile.py", b"frame_edge_rules"),
+    "db0a0ff": ("open_guji_cv/seg/profile.py", b"end_band_clamp"),
+    "9fd4508a": ("open_guji_cv/eval/seg_screen.py", b"jiazhu_ref_mismatch"),
+}
 _PRE_SEG_STEPS = ("border_detect", "border_detect_gate", "column_gate", "cell_shrink", "row_segment")
 
 
@@ -335,7 +342,7 @@ def _is_ancestor(repo: Path, fix: str, commit: str) -> bool | None:
         return None
 
 
-def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, spec: dict, res: GateResult) -> None:
+def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, spec: dict, res: GateResult, tree: "CvTree | None" = None) -> None:
     if not gws or not _spans_row_segment(spec):
         return
     group = gws.removeprefix("group-")
@@ -348,6 +355,11 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
         return
     missing = []
     for fix, desc, _g in todo:
+        mk = SEG_MARKERS.get(fix)
+        if mk and tree is not None:
+            blob = tree.blob(mk[0])
+            if blob is not None and mk[1] in blob:
+                continue                                   # 按内容认：摘来的修复也算带
         r = _is_ancestor(repo, fix, commit)
         if r is None:
             res.warnings.append(f"本机认不出切分修复提交 {fix}（{desc}），没核目标 cv {ref} 含不含")
@@ -784,7 +796,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         res.problems += [f"{vol}：{x}" for x in notes]
         ov = dict(spec.get("book_overrides") or {})
         corpus_check(view, tree, vol, layers, ov, res)
-        seg_fix_check(repo, commit, ref, vol, gws, spec, res)
+        seg_fix_check(repo, commit, ref, vol, gws, spec, res, tree)
         rev_anchor_check(tree, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
         extra = []
         if isinstance(ov.get("params"), dict):

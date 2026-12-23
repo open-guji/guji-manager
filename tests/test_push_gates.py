@@ -162,6 +162,56 @@ def test_evicted_but_exemplar_left_with_record_passes(repo, conn):
     assert rep.per_table["glyph_instances"]["delete"] == 1
 
 
+def _adm(iid, at):
+    return _line(instance_id=iid, char="曰", provenance="auto", evidence="{}", admitted_at=at)
+
+
+def _with_adm(files, at):
+    files["W/output/glyph_store/admissions.jsonl"] = "".join(_adm(i, at) + "\n" for i in IDS).encode()
+    return files
+
+
+def test_evicted_repush_refused(repo, conn, monkeypatch):
+    """撤过例的实例又被本机库推进来（入库早于撤例）→ 拒；殿本 913 个事故（GM2-1223）。"""
+    from guji_manager.datastore.importer import EvictedRepushRefused, import_commit
+
+    # 本机：实例、范本都在，撤例记录也有（at=u，入库 t 早于 u），中心库里什么都没有
+    f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-01T00:00:00Z")
+    f["W/output/glyph_store/evictions.jsonl"] = _line(instance_id=IDS[1], char="曰", reason="rekey",
+                                                      at="2026-12-02T00:00:00Z").encode() + b"\n"
+    c1 = _commit(repo, f, "c1")
+    with pytest.raises(EvictedRepushRefused) as ei:
+        import_commit(conn, repo, c1, dry_run=True)
+    assert IDS[1] in str(ei.value) and IDS[0] not in str(ei.value)
+    monkeypatch.setenv("GUJI_ALLOW_EVICTED_REPUSH", "1")
+    import_commit(conn, repo, c1, dry_run=True)
+
+
+def test_evicted_then_readmitted_passes(repo, conn):
+    """撤例之后又正常入库（入库时间晚于撤例）不拦。"""
+    from guji_manager.datastore.importer import import_commit
+
+    f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-05T00:00:00Z")
+    f["W/output/glyph_store/evictions.jsonl"] = _line(instance_id=IDS[1], char="曰", reason="rekey",
+                                                      at="2026-12-02T00:00:00Z").encode() + b"\n"
+    import_commit(conn, repo, _commit(repo, f, "c1"))
+
+
+def test_evicted_stock_in_central_does_not_block_other_pushes(repo, conn, monkeypatch):
+    """库里已有的撤过例存量不拦别的推库（只看这次新增的行）。"""
+    from guji_manager.datastore.importer import import_commit
+
+    f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-01T00:00:00Z")
+    f["W/output/glyph_store/evictions.jsonl"] = _line(instance_id=IDS[1], char="曰", reason="rekey",
+                                                      at="2026-12-02T00:00:00Z").encode() + b"\n"
+    monkeypatch.setenv("GUJI_ALLOW_EVICTED_REPUSH", "1")
+    import_commit(conn, repo, _commit(repo, f, "c1"))
+    monkeypatch.delenv("GUJI_ALLOW_EVICTED_REPUSH")
+    f2 = dict(f)
+    f2["W/books/vol03.yaml"] = "id: vol03\ntitle: 卷三改\n".encode()
+    import_commit(conn, repo, _commit(repo, f2, "c2"))
+
+
 def test_only_paths_instances_checks_central_exemplars(repo, conn):
     """只推实例文件（only_paths 不含范本）：拿库里的范本比。"""
     from guji_manager.datastore.importer import (

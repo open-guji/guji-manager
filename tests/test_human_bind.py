@@ -52,3 +52,32 @@ def test_gate_dropped_counts_human_without_source_rev(tmp_path):
     assert "需核对" in HB.gate_message(g)
     (tmp_path / "books" / "03.yaml").write_text("id: '03'\n", encoding="utf-8")     # 没写 source_rev：闸不设判据
     assert HB.gate_dropped(ev, "03") is None
+
+
+def test_revgate_dropped_by_cv_capability(tmp_path):
+    """#30938（cv 带丢弃清单、没文件＝0；原件里没补锚的 7 条不能再数）与 #30778（旧 cv 无清单，185 条要数出来）。"""
+    import json
+    ev = tmp_path / "events"
+    ev.mkdir()
+    step = tmp_path / "char_decide"
+    step.mkdir()
+    probe = lambda f, s: HB.mode_from_probe(json.dumps({"file": f, "stamped": s}))   # noqa: E731
+    assert probe(True, True) == "file" and probe(False, True) == "stamped" and probe(False, False) == "plain"
+    assert HB.mode_from_probe("坏输出") is None and HB.mode_from_probe(json.dumps({"file": None, "stamped": False})) is None
+    # #30938：file 版，没文件 → 0（不去数原件）
+    assert HB.revgate_dropped("file", step, ev, "03") is None
+    (step / "_revgate_dropped.json").write_text(json.dumps({"book": "03", "n": 2, "event_ids": ["a", "b"]}), encoding="utf-8")
+    g = HB.revgate_dropped("file", step, ev, "03")
+    assert g["human"] == 2 and "需核对" in HB.gate_message(g)
+    # 有补锚没清单：数不准，不报
+    assert HB.revgate_dropped("stamped", step, ev, "03") is None
+    # #30778：旧版走原来的数法（调 gate_dropped）
+    called = []
+    orig = HB.gate_dropped
+    HB.gate_dropped = lambda e, b: called.append(b) or {"human": 185, "all": 185, "no_rev": 185, "with_u": 185}
+    try:
+        assert HB.revgate_dropped("plain", step, ev, "03")["human"] == 185
+        assert HB.revgate_dropped(None, step, ev, "03")["human"] == 185
+    finally:
+        HB.gate_dropped = orig
+    assert called == ["03", "03"]

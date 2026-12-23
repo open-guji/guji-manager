@@ -27,7 +27,7 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
     const hd=document.createElement("div");hd.className="gk";hd.textContent=g.label||g.key;
     const meta=document.createElement("div");meta.className="stat";meta.textContent=(g.hint||"")+(g.n?`　共 ${g.n} 格，抽 ${g.tiles.length} 格`:"");
     const hasCtx=!!D.marks||g.tiles.some(t=>t[3]);
-    const tl=document.createElement("div");tl.className="tiles"+(hasCtx?" ctx":"");if(D.tile&&!g.ref)tl.style.gridTemplateColumns=`repeat(auto-fill,minmax(${D.tile}px,1fr))`;else if(D.big&&!g.ref)tl.style.gridTemplateColumns="repeat(auto-fill,minmax(300px,1fr))";
+    const tl=document.createElement("div");tl.className="tiles"+(hasCtx?" ctx":"");if((g.tile||D.tile)&&!g.ref)tl.style.gridTemplateColumns=`repeat(auto-fill,minmax(${g.tile||D.tile}px,1fr))`;else if(D.big&&!g.ref)tl.style.gridTemplateColumns="repeat(auto-fill,minmax(300px,1fr))";
     v.marks=v.marks||{};
     const rate=document.createElement("div");rate.className="rate";
     const MK=D.marks||[["same","同字"],["diff","不同字"],["unclear","看不清"]];
@@ -42,7 +42,7 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
       rate.textContent="";const b=document.createElement("b");b.textContent=j?Math.round(c.same/j*100)+"%":"—";
       rate.append("本组同字率 ",b,`（同字 ${c.same} / 已判 ${j}；不同字 ${c.diff}，看不清 ${c.unclear}，未判 ${left}，共抽 ${g.tiles.length} 格`+(g.n?`／全组 ${g.n} 格`:"")+"）")}
     for(const [id,img,cap,ctx] of g.tiles){const t=document.createElement("div");t.className="tile";t.style.cursor="default";t.title=id;
-      const w=document.createElement("div");w.className="img";const im=document.createElement("img");im.src=img;im.alt=cap||"";im.loading="lazy";if(D.tile&&!g.ref){w.style.height="auto";w.style.padding="3px";im.style.maxHeight=Math.round(D.tile*0.9)+"px";im.style.width="auto";im.style.maxWidth="100%"}
+      const w=document.createElement("div");w.className="img";const im=document.createElement("img");im.src=img;im.alt=cap||"";im.loading="lazy";if((g.tile||D.tile)&&!g.ref){w.style.height="auto";w.style.padding="3px";im.style.maxHeight=Math.round((g.tile||D.tile)*0.9)+"px";im.style.width="auto";im.style.maxWidth="100%"}
       else if(D.big&&!g.ref){w.style.height="auto";w.style.padding="6px";im.style.maxHeight="400px";im.style.width="auto";im.style.maxWidth="100%"}w.appendChild(im);
       t.appendChild(w);
       if(g.options&&!hasCtx){   // 聚类定名页：点一格＝剔除（变红），再点恢复；剔除的格不跟本类的答案

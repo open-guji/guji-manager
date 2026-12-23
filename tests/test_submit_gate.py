@@ -350,3 +350,14 @@ def test_rev_anchor_check_gate(monkeypatch):
     monkeypatch.setenv("GUJI_REV_ANCHOR_WAIVE", "1")
     r = run(b"x", "v0.12.15")
     assert not r.problems and any("已豁免" in w for w in r.warnings)
+
+
+def test_seg_fix_by_content_marker(cv_repo, db, monkeypatch):
+    """rc 摘来的切分修复 sha 不同：目标 cv 里有标志就算带；没有标志又不含 sha 才拒。"""
+    monkeypatch.setattr(G, "SEG_FIXES", [(cv_repo.b, "摘来的修复", "wenyuange")])
+    monkeypatch.setattr(G, "SEG_MARKERS", {cv_repo.b: ("config/dicts/variants.tsv", b"c\td")})   # 提交 B 的文件里有这行
+    monkeypatch.setattr(G, "_is_ancestor", lambda *a, **k: False)                                 # 当成「sha 不是祖先」（rc 摘来的）
+    r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
+    assert not any("切分修复" in p for p in r.problems)
+    r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)                                    # 提交 A 没有标志、也没有 sha
+    assert any("不含 wenyuange 组已知的切分修复" in p for p in r.problems)

@@ -50,8 +50,49 @@ def gate_dropped(events_dir: Path, book: str) -> dict | None:
     return {"human": n_h, "all": n_all, "no_rev": n_norev, "with_u": n_u} if n_h else None
 
 
+REVGATE_PROBE = ("import importlib.util as u,json,pathlib\n"
+                 "sp=u.find_spec('open_guji_cv')\n"
+                 "root=pathlib.Path(list(sp.submodule_search_locations)[0]) if sp and sp.submodule_search_locations else None\n"
+                 "def has(rel,needle):\n"
+                 "    try: return needle in (root/rel).read_text(encoding='utf-8')\n"
+                 "    except Exception: return None\n"
+                 "f=has('feedback/lookup.py','write_revgate_dropped') if root else None\n"
+                 "print(json.dumps({'file':f,'stamped':bool(root and has('core/decision_rows.py','_stamp_web_rev'))}))")
+
+
+def mode_from_probe(out: str) -> str | None:
+    """本单环境里装的 cv 怎么记页表闸丢的人裁（按内容认，不按 sha／版本号，rc 摘来的修复也认）：
+    ``file``＝带 `write_revgate_dropped`（cv 把丢的事件 id 写进 `char_decide/_revgate_dropped.json`，没丢就不留文件，以它为准）；
+    ``stamped``＝有补锚（`_stamp_web_rev`）但没有丢弃清单：读原件再拿闸判会把已补锚的也算丢（#30938 误报 7 条），数不准；
+    ``plain``＝都没有（旧版，原件就是 cv 读的，直接数）；探不出（cv 读不进）→ None（走原来的数法）。"""
+    try:
+        d = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+    if d.get("file") is None:
+        return None
+    return "file" if d["file"] else "stamped" if d.get("stamped") else "plain"
+
+
+def revgate_dropped(mode: str | None, step_dir: Path, events_dir: Path, book: str) -> dict | None:
+    """页表闸丢的人裁：``file`` 版 cv 以 `char_decide/_revgate_dropped.json` 为准（文件不存在＝0，不再去数原件）；
+    ``stamped`` 数不准 → None；``plain``／认不出走原来的数法（旧版 cv 没有这个文件，不能当 0，不然旧版丢票又看不见）。"""
+    if mode == "file":
+        f = Path(step_dir) / "_revgate_dropped.json"
+        if not f.is_file():
+            return None
+        d = json.loads(f.read_text(encoding="utf-8"))
+        n = int(d.get("n") or len(d.get("event_ids") or []))
+        return {"human": n, "all": n, "no_rev": None, "with_u": None, "ids_file": str(f)} if n else None
+    if mode == "stamped":
+        return None
+    return gate_dropped(events_dir, book)
+
+
 def gate_message(g: dict) -> str:
-    return (f"需核对：页表修订闸丢掉本册 {g['human']} 条人裁（锚里没 source_rev {g['no_rev']} 条、其中带 u {g['with_u']} 条），"
+    detail = (f"（锚里没 source_rev {g['no_rev']} 条、其中带 u {g['with_u']} 条）" if g.get("no_rev") is not None
+              else f"（清单 {g['ids_file']}，只留内部）" if g.get("ids_file") else "")
+    return (f"需核对：页表修订闸丢掉本册 {g['human']} 条人裁{detail}，"
             "这些人裁没进本次结果，单子成功不代表人裁生效。核清前别标 main、别换包；"
             "多半是网站票只带 u 没带 source_rev，要等 cv 带「补锚」（950eeaf8 起）的版本，或补 source_rev 后重跑")
 
