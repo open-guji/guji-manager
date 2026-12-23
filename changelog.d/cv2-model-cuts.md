@@ -1,1 +1,0 @@
-- PATCH（12-22，CV2）：新增 `guji seg model-cuts <切线.jsonl>`：把模型切线（原图 y）换成整列格表（列图坐标，列歪、三段折线都照 `ColumnMapper`），夹注 a、b 按行配对；格数差不是 0／1、左右错开、出列图、已有人钉的列不转并写明原因。缺省只出草稿、叠框图、格号对照；`--write` 须用 `--only` 点名看过图的列，写成的钉带 `label_origin: model` 与 `input.cut_source`，`--list` 能列出来撤掉；`--alt-table` 出 `row_segment.alt_cuts` 备选表。不动产线步骤。实测全上古文 001、002 的 175 列：转成 141 列，抽 24 列看叠框图位置都对。

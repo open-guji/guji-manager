@@ -2,6 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.104] - 2026-12-23
+
+> 发版说明（GM2）：**0.8.101～0.8.103 的 `guji job submit` 一律崩（UnboundLocalError：cmd_job 里 set-min 分支的局部 import 把 SP 变成局部名），本版修好，请所有线升到 0.8.104 再交单**；并新增 tests/test_jobs_cli_locals.py 防回归。另：推库闸「拒推已退样本」改成只拒撤字＝入库字的（ZM）；land-web 与收单挡旧票的册名折叠名单（GM4）；`guji seg model-cuts`（CV2，SGW 用）；CI 钉 cv v0.12.16。
+
+- PATCH（12-22，CV2）：新增 `guji seg model-cuts <切线.jsonl>`：把模型切线（原图 y）换成整列格表（列图坐标，列歪、三段折线都照 `ColumnMapper`），夹注 a、b 按行配对；格数差不是 0／1、左右错开、出列图、已有人钉的列不转并写明原因。缺省只出草稿、叠框图、格号对照；`--write` 须用 `--only` 点名看过图的列，写成的钉带 `label_origin: model` 与 `input.cut_source`，`--list` 能列出来撤掉；`--alt-table` 出 `row_segment.alt_cuts` 备选表。不动产线步骤。实测全上古文 001、002 的 175 列：转成 141 列，抽 24 列看叠框图位置都对。
+- 推库闸「拒推已退样本」改成只拒撤例行的字＝这次要入库的字：改键把新样本放到被撤过的旧号上（撤「曰」、现入「無」）不再误拦；说明里列出每条的撤字、现入字（字读不出的按拦、标「字读不出」）（ZM 提，GM2）
+- 修 `guji job submit` 在 0.8.101～0.8.103 一律报 UnboundLocalError（set-min 分支的局部 import 把 SP 变成 cmd_job 的局部名，GM4 19be7afd）；新增 tests/test_jobs_cli_locals.py：静态查「函数里的 import 盖住同名模块级名字又在别处用」，并真跑 submit --dry-run 与 set-min 分支，复现旧 bug 时两条都红；CI 钉的 cv 升到 v0.12.16（GM2）
+- 新增 fold_hold.py：册名折叠名单（config/volume_fold_hold.jsonl）点名格的旧票，land-web 快道与收单写事件（cellvotes）也不落／不写，与 cv 读口同一判断；land-web 骨架多拉该名单。对所有书生效。
+
 ## [0.8.103] - 2026-12-23
 
 > 发版说明（GM2）：**推库闸：撤过例的实例／范本不能再被推回库（殿本 913 条被推回的问题）**；执行机每 20 秒采资源落盘、整机重启后读回上次最后几行；页表闸丢人裁的数法按 cv 能力分；文渊阁切分修复预检按内容认；退样本工具 sample_retire 与 glyph_prov_fix；uid rebind。`uid advance --shift` 仍未经真数据验证，先别用。

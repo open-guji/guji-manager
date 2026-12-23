@@ -1,1 +1,0 @@
-- 修 `guji job submit` 在 0.8.101～0.8.103 一律报 UnboundLocalError（set-min 分支的局部 import 把 SP 变成 cmd_job 的局部名，GM4 19be7afd）；新增 tests/test_jobs_cli_locals.py：静态查「函数里的 import 盖住同名模块级名字又在别处用」，并真跑 submit --dry-run 与 set-min 分支，复现旧 bug 时两条都红；CI 钉的 cv 升到 v0.12.16（GM2）
