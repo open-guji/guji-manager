@@ -886,6 +886,15 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("-o", "--out", default=None, help="对不上、没写的清单（jsonl）；--count-only 时是需补锚的清单")
     q.add_argument("-w", "--workspace", default=None)
 
+    q = s.add_parser("rehome-pins", help="换包前：把挂在并入别号／作废号上的人裁挪到新号（对旧、新 char 的对照表；缺省只报，--write 写迁移事件）")
+    q.add_argument("book", help="册")
+    q.add_argument("--old", required=True, help="现行 book-text 的 NN.char.json")
+    q.add_argument("--new", required=True, help="新包的 NN.char.json")
+    q.add_argument("--write", action="store_true", help="真写：挪的追加迁移事件（事件根加 ~h，原事件不动）")
+    q.add_argument("--pending", default=None, help="待审格址清单（每行一个 页:列:格），裁定字≠新格字但新格在待审里的也挪")
+    q.add_argument("-o", "--out", default=None, help="清单 tsv（含挪、不挪、没找到格、已挪）")
+    q.add_argument("-w", "--workspace", default=None)
+
     q = s.add_parser("check-u-report", help="本机各工作区跑 check-u，非 0 通知 CV0 和该书项目（只报不改；执行方定时用）")
     q.add_argument("--roots", nargs="+", default=None, help="找工作区的根目录（缺省 ~ 与当前目录）")
     q.add_argument("--notify", action="store_true", help="非 0 且和上次不同就发通知")
@@ -1388,6 +1397,38 @@ def cmd_anchor_fill(a) -> None:
     _print(out)
 
 
+def cmd_rehome_pins(a) -> None:
+    """换包前对旧、新 char：挂在并入别号／作废号上的人裁挪到新号（swap/u_rehome.py；缺省只报，--write 写 ~h 迁移事件）。"""
+    from .. import u_migrate as M
+    from .._cv import EventLog
+    from ..swap import booktext as B
+    from ..swap import u_rehome as RH
+    _ws(a)
+    old, new = json.loads(Path(a.old).read_text(encoding="utf-8")), json.loads(Path(a.new).read_text(encoding="utf-8"))
+    rows = B.cell_table_by_u(old, new)
+    if rows is None:
+        raise SystemExit("旧或新 char 有格没带 u，不能按 u 对（先 uid advance／adopt）")
+    new_by_addr = {x_a: x for x_a, x in B._chars(new)}
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    evs = [e for e in log.iter_all(raw=True)]
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in evs if e.kind == "confirm"}, M.books_table(fb))
+    pins = RH.pins_of(evs, lambda k: pmap.get(k.split(":", 1)[0], k.split(":", 1)[0]) == str(a.book))
+    pend = set(Path(a.pending).read_text(encoding="utf-8").split()) if a.pending else set()
+    res = RH.plan(rows, pins, new_by_addr, pend, B._same_fn() if hasattr(B, "_same_fn") else None)
+    cnt = {}
+    for x in res:
+        cnt[x["结果"]] = cnt.get(x["结果"], 0) + 1
+    print(f"{a.book}：挂空人裁 {len(res)} 条（{cnt}），用户人裁未处理 {len(RH.unresolved(res))}")
+    for x in RH.unresolved(res)[:20]:
+        print(f"  {x['old_cell']} u{x['u']} 「{x['shape']}」→ {x['new'] or '无格'} {x['原因']}")
+    if a.out:
+        Path(a.out).write_text(RH.tsv(res), encoding="utf-8")
+    if a.write:
+        r = RH.apply(res, {e.id: e for e in evs if e.kind == "confirm"}, log)
+        print(f"已写迁移事件 {r['挪']} 条：{r['files'][:3]}")
+
+
 def cmd_anchor_shift(a) -> None:
     """换图重拆后：给平移页上带框的确认事件（人裁、AI 钉）补新图坐标的锚（先 `uid advance --shift-revs` 入账，再跑这个）。
     框按两版页表的平移（右上原点：右缘、上缘）挪；再与 u 在新账行里对应的格互核，对不上不写、报出来。缺省只报数，--write 追加 feedback/anchors/<册>.jsonl。"""
@@ -1533,7 +1574,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

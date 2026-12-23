@@ -2710,6 +2710,32 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if u_gone:
         print(f"   字格永久编号：新包没出、也没登记作废的旧 u {len(u_gone)} 个补记 gone（挂在上面的标点专名挪邻格进复核）："
               f"{u_gone[:10]}", file=sys.stderr)
+    if merge:        # 人裁挂空闸（GM2 12-23）：并入别号／作废号上的用户人裁，新包格上没有对应或字不同、又没先 guji uid rehome-pins 处理 → 拦
+        try:
+            from . import u_rehome as _RH
+            from .. import u_migrate as _M
+            from .._cv import EventLog as _EL
+            _rows = cell_table_by_u(old_char, new_char)
+            if _rows is not None:
+                _log = _EL()
+                _fb = Path(_log.events_dir).parent
+                _evs = list(_log.iter_all(raw=True))
+                _pm = _M.prefix_books({str(e.target.key).split(":", 1)[0] for e in _evs if e.kind == "confirm"}, _M.books_table(_fb))
+                _vol = str(ch).lstrip("0") or "0"
+                _pins = _RH.pins_of(_evs, lambda k: (_pm.get(k.split(":", 1)[0], k.split(":", 1)[0]).lstrip("0") or "0") == _vol)
+                _res = _RH.plan(_rows, _pins, {a_: x_ for a_, x_ in _chars(new_char)})
+                _stop, _ok = _RH.gate(_res)
+                if _res:
+                    (out_dir or Path(tempfile.gettempdir())).mkdir(parents=True, exist_ok=True)
+                    (Path(out_dir or tempfile.gettempdir()) / f"swap_rehome_{ch}.tsv").write_text(_RH.tsv(_res), encoding="utf-8")
+                if _stop:
+                    return {"status": "blocked", "why": f"{book}：{_stop}"}
+                if _ok:
+                    print(f"   {_ok}", file=sys.stderr)
+        except SystemExit:
+            raise
+        except Exception as _e:  # noqa: BLE001 —— 读不到事件就不拦（只记一行）
+            print(f"   ⚠ 人裁挂空核对跳过（{type(_e).__name__}: {_e}）", file=sys.stderr)
     old_cord = _load(vdir / f"{ch}.cord.json")
     why = _copy_cord(export / f"{ch}.cord.json", vdir / f"{ch}.cord.json", cv)     # 换过图源的书换到网站页图坐标
     if why:
