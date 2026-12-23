@@ -114,8 +114,9 @@ def block_new(ws: str, book: str, client=None) -> dict[int, frozenset]:
             for r in pull("ai"):
                 if r.get("value") and int(r["u"]) not in hum and held(ws, r.get("batch"), "ai"):
                     out.setdefault(int(r["u"]), set()).add(r["value"])
-        except Exception:  # noqa: BLE001 —— 读不到库：只用已撤清单
-            pass
+        except Exception as e:  # noqa: BLE001 —— 读不到库：只用已撤清单；但 400（缺 x-guji-src 等请求错）要停，不当「没有结果」放行
+            if getattr(e, "status", getattr(e, "code", None)) == 400:
+                raise
     return {u: frozenset(v) for u, v in out.items()}
 
 
