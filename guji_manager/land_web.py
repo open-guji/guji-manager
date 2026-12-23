@@ -1117,7 +1117,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         print(f"⚠ 票的页状态连续 {SHA_MISS_ALARM} 趟以上在账里核不上（这些票一直留在待落清单）：{res['page_sha_alarm'][:10]}", file=sys.stderr)
     wd = root / "待换包后落"
     wd.mkdir(parents=True, exist_ok=True)
-    (wd / f"{text_id}.tsv").write_text("册\tu\t票上格号\t条目\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in swap_wait), encoding="utf-8")
+    if not cell_votes and not from_batches and not vols and not items:       # 只有整书全票的一轮才覆盖这张清单；点名／补落／只落几册的不动它
+      (wd / f"{text_id}.tsv").write_text("册\tu\t票上格号\t条目\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in swap_wait), encoding="utf-8")
     res["swap_wait"] = len(swap_wait)
     out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
