@@ -48,7 +48,7 @@ def test_gate_dropped_counts_human_without_source_rev(tmp_path):
     ]
     (ev / "b.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     g = HB.gate_dropped(ev, "03")
-    assert g == {"human": 2, "all": 3, "derived": 0, "web": 0, "no_rev": 2, "with_u": 2}
+    assert g == {"human": 2, "all": 3, "derived": 0, "web": 0, "no_rev": 2, "with_u": 2, "non_char": 0}
     assert "需核对" in HB.gate_message(g)
     (tmp_path / "books" / "03.yaml").write_text("id: '03'\n", encoding="utf-8")     # 没写 source_rev：闸不设判据
     assert HB.gate_dropped(ev, "03") is None
@@ -147,3 +147,21 @@ def test_unbound_warning_parse():
     out = "x\nhuman_chars(118)：60 条定字事件里 60 条没绑上现格（超过一半）——多半是本机缺这册的切分产物\n"
     assert HB.unbound_warning(out) == ("118", 60, 60)
     assert HB.unbound_warning("没有警告") is None and HB.unbound_warning("") is None
+
+
+def test_revgate_dropped_file_mode_subtracts_derived_and_non_char(tmp_path):
+    """#31311 殿本 02：清单 7,522 条，真悬空是定字类、无同字衍生行的人裁（374），切分判定／AI／有衍生行的只作附注。"""
+    import json
+    ev = tmp_path / "events"
+    ev.mkdir()
+    step = tmp_path / "char_decide"
+    step.mkdir()
+    H = lambda i, shape, **t: {"id": i, "kind": "confirm", "payload": {"level": "human", "shape": shape}, "target": {"book": "02", "key": "02:1:1:1", "anchor": {"u": 5}, **t}}  # noqa: E731
+    rows = [H("e1", "字"), {"id": "e2", "kind": "cutline", "payload": {"level": "human"}, "target": {"book": "02", "step": "row_segment"}},
+            {"id": "e3", "kind": "confirm", "payload": {"level": "ai", "shape": "乙"}, "target": {"book": "02", "key": "02:2:2:2"}},
+            H("e4", "同", key="02:3:3:3"), {"id": "e4~u5", "kind": "confirm", "payload": {"level": "human", "shape": "同"}, "target": {"book": "02", "key": "02:3:3:3", "anchor": {"u": 5, "source_rev": 5}}}]
+    (ev / "b.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    (step / "_revgate_dropped.json").write_text(json.dumps({"n": 4, "event_ids": ["e1", "e2", "e3", "e4"]}), encoding="utf-8")
+    g = HB.revgate_dropped("file", step, ev, "02")
+    assert g["human"] == 1 and g["raw"] == 4 and g["derived"] == 1 and g["non_char"] == 1
+    assert "闸共丢 4 条原始事件" in HB.gate_message(g)

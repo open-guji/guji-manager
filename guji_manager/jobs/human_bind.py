@@ -89,10 +89,24 @@ def gate_dropped(events_dir: Path, book: str) -> dict | None:
         if str(tg.get("book", book)) != str(book):
             continue
         (admitted if g.admits_dict(r) else dropped).append(r)
+    return _summarize_dropped(admitted, dropped)
+
+
+#: 事件 target.step 是这些切分步的、没有 shape 的人裁是切分判定，不算「定字人裁没生效」
+_SEG_STEPS = frozenset({"row_segment", "cell_shrink", "step8_collate", "border_detect", "column_band", "column_warp"})
+
+
+def _summarize_dropped(admitted: list[dict], dropped: list[dict]) -> dict | None:
+    """被闸丢的事件里真悬空的人裁数：只数 level=human、非切分判定（切线、版框偏移、校对裁、切坏票不进字）、
+    没有同字衍生行／同 u 同字人裁兜底的。AI 事件不数。→ gate_dropped 的返回形状；没有真悬空 → None。"""
     idx = _derived_index(admitted)
-    n_h = n_derived = n_web = n_norev = n_u = 0
+    n_h = n_derived = n_web = n_norev = n_u = n_other = 0
     for r in dropped:
-        if (r.get("payload") or {}).get("level") != "human":
+        pl = r.get("payload") or {}
+        if pl.get("level") != "human":
+            continue
+        if pl.get("shape") is None and (r.get("target") or {}).get("step") in _SEG_STEPS:
+            n_other += 1                       # 切分判定（切线、版框偏移、校对裁、切坏票），不进字；没有步名的旧事件照数
             continue
         if has_derived(r, idx):
             n_derived += 1
@@ -104,7 +118,24 @@ def gate_dropped(events_dir: Path, book: str) -> dict | None:
             n_norev += 1
             if an.get("u") is not None:
                 n_u += 1
-    return {"human": n_h, "all": len(dropped), "derived": n_derived, "web": n_web, "no_rev": n_norev, "with_u": n_u} if n_h else None
+    return {"human": n_h, "all": len(dropped), "derived": n_derived, "web": n_web, "no_rev": n_norev, "with_u": n_u,
+            "non_char": n_other} if n_h else None
+
+
+def dropped_by_ids(events_dir: Path, book: str, ids: set[str]) -> dict | None:
+    """cv 写的丢弃清单（`_revgate_dropped.json` 的 event_ids）为准，扣掉有同字衍生行兜底的、非定字类的、AI 的，数真悬空（#31311：
+    清单 7,400 条，其中真悬空是定字类 374 条左右）。"""
+    from .._cv import iter_event_records
+    admitted: list[dict] = []
+    dropped: list[dict] = []
+    for _f, r in iter_event_records(events_dir, gate=False):
+        tg = r.get("target") or {}
+        if str(tg.get("book", book)) != str(book):
+            continue
+        (dropped if str(r.get("id")) in ids else admitted).append(r)
+    if not dropped:
+        raise LookupError("清单里的事件在本机事件目录里一条也找不到")    # 没法核：调用方退回原件数，不能当 0
+    return _summarize_dropped(admitted, dropped)
 
 
 REVGATE_PROBE = ("import importlib.util as u,json,pathlib\n"
@@ -139,7 +170,17 @@ def revgate_dropped(mode: str | None, step_dir: Path, events_dir: Path, book: st
         if not f.is_file():
             return None
         d = json.loads(f.read_text(encoding="utf-8"))
-        n = int(d.get("n") or len(d.get("event_ids") or []))
+        ids = {str(x) for x in (d.get("event_ids") or [])}
+        n = int(d.get("n") or len(ids))
+        if ids and events_dir and Path(events_dir).is_dir():
+            try:
+                g = dropped_by_ids(Path(events_dir), book, ids)
+                if g is not None:
+                    g["raw"] = n
+                    g["ids_file"] = str(f)
+                return g                     # None＝清单里的都有衍生行兜底或不是定字类：不报
+            except Exception:  # noqa: BLE001 —— 数不出（含清单事件本机找不到）就退回原件数，不能漏报
+                pass
         return {"human": n, "all": n, "no_rev": None, "with_u": None, "ids_file": str(f)} if n else None
     if mode == "stamped":
         return None
@@ -150,6 +191,8 @@ def gate_message(g: dict) -> str:
     detail = (f"（锚里没 source_rev {g['no_rev']} 条、其中带 u {g['with_u']} 条）" if g.get("no_rev") is not None
               else f"（清单 {g['ids_file']}，只留内部）" if g.get("ids_file") else "")
     extra = f"（另有 {g['derived']} 条被丢但有同字衍生行兜底，不算）" if g.get("derived") else ""
+    if g.get("raw"):
+        extra += f"（闸共丢 {g['raw']} 条原始事件，其余是 AI／切分判定／有衍生行兜底，只作附注）"
     web = f"，其中网站票 {g['web']} 条" if g.get("web") else ""
     return (f"需核对：页表修订闸丢掉本册 {g['human']} 条人裁（真悬空：无同字衍生行、无同 u 过闸人裁）{web}{detail}{extra}，"
             "这些人裁没进本次结果，单子成功不代表人裁生效。核清前别标 main、别换包；"
