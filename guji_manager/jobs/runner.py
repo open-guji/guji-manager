@@ -1648,7 +1648,9 @@ class Job:
                 # 文意 L2 编码器在本机加载不了（严格模式抛的）：本会话的毛病，换个会话重排；并让下一轮自检立刻重试探针、不等 30 分钟缓存
                 e.env = True
                 _forget_ml_ok()
-            if e.env or (self.stage in ("base", "push") and e.outcome == "failed"):
+            if _is_missing_pack(self.stage, str(e)):
+                pass                # R2 里没有这册的底包：重排到哪台机器都一样，算终态失败，不当环境失败（#31095 会一直换机器重试）
+            elif e.env or (self.stage in ("base", "push") and e.outcome == "failed"):
                 # 取包、存包、拉库多是网络／库的毛病，换个会话再试；读超时是中心库一时慢，另记瞬时，不计入连续环境失败
                 err = (S.TRANSIENT if _is_transient_timeout(str(e)) else "环境：") + err
         except Exception as e:          # noqa: BLE001 —— 执行方自己的错也要落库，不能让单永远挂着
@@ -2649,6 +2651,12 @@ RES_WARN_MEM_MB = int(os.environ.get("GUJI_JOBS_WARN_MEM_MB") or 1500)       # �
 RES_WARN_DISK_GB = float(os.environ.get("GUJI_JOBS_WARN_DISK_GB") or 3)      # 盘余低于它写资源告警
 _BOOT_TAIL_DONE = False
 RES_EVERY = int(os.environ.get("GUJI_JOBS_RES_EVERY") or 3)    # 每几拍心跳记一次资源事件
+
+
+
+def _is_missing_pack(stage: str, msg: str) -> bool:
+    """铺底时 R2 里根本没有这册（这个标签）的包：确定性的缺料，换机器重排没用。"""
+    return stage == "base" and "R2 里没有" in msg and "产物包" in msg
 
 
 def _resources() -> dict:

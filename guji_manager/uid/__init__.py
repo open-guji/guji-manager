@@ -275,6 +275,14 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         import sys as _sys
         print(f"⚠ {book}：--no-book-text／booktext=None，只看账发号（人为跳过 book-text 下限）", file=_sys.stderr)
     nxt = _Counter(BT.issue_floor(led, bt))
+    u_gap = (bt.floor() - led.u_max()) if bt else 0
+    if u_gap > 0:
+        import sys as _sys
+        _msg = (f"{book}：book-text 里的号（最大 {bt.floor()}）超过账 u_max {led.u_max()}（差 {u_gap}）。发号已按 book-text 下限取大，不会重号；"
+                f"但换了不看 book-text 的机器会重发这些号，先 guji uid set-umax {book} {bt.floor()} --write 把账 u_max 抬上去")
+        if os.environ.get("GUJI_UID_STRICT_UMAX") == "1":
+            raise SystemExit("✗ " + _msg)
+        print("⚠ " + _msg, file=_sys.stderr)
     known = _known_u(led) if bt else set()
     adopted = 0
     todo = sorted(set(pages)) if pages is not None else source.product_pages(store, book)
@@ -360,7 +368,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.append(new)
     from .retired_hang import gone_us, into_us
     return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "unchanged": skipped,
-            "no_product": missing, "stale_shrink": stale, "alt_views": views, "u_max": nxt.n, "via": dict(via), "path": str(led.path),
+            "no_product": missing, "stale_shrink": stale, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run}
 
 

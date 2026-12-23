@@ -728,3 +728,42 @@ def test_set_manager_min_only_queued_keeps_hash(conn):
     assert g["spec"]["manager_min"] == "0.0.0" and int(g["spec"]["manager_min_n"]) == 0 and g["spec_hash"] == "h1"
     j, att = S.claim(conn, "w1")
     assert not S.set_manager_min(conn, j["id"], "0.8.101", 8101, "GM2")      # 已被领走：不动
+
+
+# ── 12-23：同册抢单（派单器派出、还没被领走的单也算占用）────────────────────────────
+
+def _dispatched(conn, jid, minutes_ago=0):
+    _set(conn, "INSERT INTO event (job_id, stage, level, msg, at) VALUES (?, 'dispatch', 'info', '派单 → cc-B-1',"
+               " strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' minutes'))", jid, minutes_ago)
+
+
+def test_self_claim_skips_book_with_dispatched_unclaimed_sibling(conn):
+    a = S.submit(conn, _spec("vol01"), "ha", by="A20", why="测", priority=1000)       # 派出去的那张
+    b = S.submit(conn, _spec("vol01"), "hb", by="A20", why="测", priority=100)        # 同册自领单
+    _dispatched(conn, a["id"], 1)
+    assert S.claim(conn, "w1") is None                       # 同册有刚派出的单：不抢
+    c = S.submit(conn, _spec("vol02"), "hc", by="A20", why="测", priority=100)        # 别的册不受影响
+    got = S.claim(conn, "w1")
+    assert got is not None and got[0]["id"] == c["id"]
+
+
+def test_dispatched_job_itself_still_claimable_by_id(conn):
+    a = S.submit(conn, _spec("vol01"), "hd", by="A20", why="测", priority=1000)
+    b = S.submit(conn, _spec("vol01"), "he", by="A20", why="测", priority=1000)
+    _dispatched(conn, a["id"], 1)
+    _dispatched(conn, b["id"], 1)
+    got = S.claim(conn, "cc-B-1", only=a["id"])
+    assert got is not None and got[0]["id"] == a["id"]       # 指定单号（派单）自己那张能领
+
+
+def test_hold_released_after_window(conn):
+    a = S.submit(conn, _spec("vol01"), "hf", by="A20", why="测", priority=1000)
+    b = S.submit(conn, _spec("vol01"), "hg", by="A20", why="测", priority=100)
+    _dispatched(conn, a["id"], 11)                           # 派出去超过 10 分钟没被领走：放开
+    got = S.claim(conn, "w1")
+    assert got is not None and got[0]["id"] == b["id"]
+
+
+def test_hold_switch_off(monkeypatch):
+    monkeypatch.setattr(store_d1, "DISPATCH_HOLD_MIN", 0)
+    assert store_d1._hold_cond() == "1"

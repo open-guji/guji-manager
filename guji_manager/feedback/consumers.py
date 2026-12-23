@@ -73,6 +73,7 @@ class ConsumeResult:
     table_hold_keys: list[str] = None   # type: ignore[assignment]
     alt_cut: int = 0           # glyphdb_admit：临时闸（GM2 12-22）——备选切法的列，裁决不进字形库（照常落书文），计数
     alt_cut_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键（清单）
+    unbound_keys: list[str] = None   # type: ignore[assignment]  —— 有 u 却在现行切分的绑定里找不到的格（不取图、不进库，GM2 12-23）
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
@@ -86,6 +87,8 @@ class ConsumeResult:
             self.table_hold_keys = []
         if self.alt_cut_keys is None:
             self.alt_cut_keys = []
+        if self.unbound_keys is None:
+            self.unbound_keys = []
         if self.frame_heavy_keys is None:
             self.frame_heavy_keys = []
         if self.details is None:
@@ -100,6 +103,7 @@ class ConsumeResult:
                 "occluded": self.occluded, "unbound": self.unbound, "no_products": self.no_products,
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
                 "table_hold": self.table_hold, "table_hold_keys": self.table_hold_keys, "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
+                **({"unbound_keys": self.unbound_keys} if self.unbound_keys else {}),
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
@@ -747,6 +751,10 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.no_products += 1
             res.retry_ids.append(e.id)   # 没取图没入库，不能记已消费（换到有产物的机器再消费）
             continue
+        if patch_from == NO_U_BIND:
+            res.unbound += 1
+            res.unbound_keys.append(f"{e.target.key}（u={e.target.anchor.get('u')}，现行切分绑定里没有这条事件）")
+            continue
         if patch_from is None:
             res.unbound += 1
             continue
@@ -987,6 +995,7 @@ def _bindings_lookup(book: str, page: int) -> dict[str, dict] | None:
 
 
 NO_PRODUCTS = "\0no_products"
+NO_U_BIND = "\0no_u_bind"
 
 
 def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
@@ -1003,6 +1012,12 @@ def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
         return e.target.key if no_products_ok() else NO_PRODUCTS
     row = binds.get(e.id)
     if row is None:
+        # 按 u 取图（GM2 12-23，CV0 定）：事件带 u，就必须在身份账／绑定里找到现行格；找不到不能退回按格号取，
+        # 格号是判字当时的、页后来换过切分（含备选切法）就会取到同号别格（脉经 v2:1:14:9:17a 标冷、图是惡）。
+        # 没有 u 的旧事件才照旧按格号（再由备选切法闸核）。GUJI_GLYPH_U_STRICT=0 关。
+        a = e.target.anchor
+        if os.environ.get("GUJI_GLYPH_U_STRICT", "1") != "0" and isinstance(a, dict) and a.get("u"):
+            return NO_U_BIND
         return e.target.key
     return usable(row)
 

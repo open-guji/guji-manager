@@ -1539,6 +1539,33 @@ def batch_cells(book: str, batches: list[str], products_root: str | None) -> tup
     return out, miss
 
 
+def local_ledger_cells(book: str) -> dict[int, str] | None:
+    """本机身份账（feedback/uid/<册>.jsonl）里现行的 u → 页:列:格（每页取最后一行、不算别名行）；读不到账返回 None（不核）。
+    WYG 12-23：后汉书／汉书／三国志书文 u 与账有 1.4 万格错位，按 u 找格只信 book-text 会落到隔壁格，所以按 u 落字要两边对上。"""
+    import json as _json
+    from ._cv import feedback_root
+    try:
+        path = next((q for n in dict.fromkeys([str(book), str(book).zfill(2), str(book).lstrip("0").zfill(2)])
+                     if (q := Path(feedback_root()) / "uid" / f"{n}.jsonl").exists()), None)
+        if path is None:
+            return None
+        last: dict[int, dict] = {}
+        for ln in path.read_text(encoding="utf-8").splitlines():
+            try:
+                d = _json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger" and not d.get("view") and int(d.get("page") or 0) > 0:
+                last[int(d["page"])] = d
+        out: dict[int, str] = {}
+        for _, d in sorted(last.items()):
+            for k, u in (d.get("map") or {}).items():
+                out.setdefault(int(u), k.split(":", 1)[1] if ":" in k else k)
+        return out or None
+    except Exception:
+        return None
+
+
 def batch_u_cells(book: str, batches: list[str], char: dict) -> tuple[dict[str, tuple[str, str]], list[str]]:
     """``--batch`` 里「只给 u 锚、没有页表锚」的人裁事件（target.anchor={"u":N}、page/col/slot 空）：
     绑定表按「页:列:格」认锚，这类事件判 unanchored 落不进去（11-27 全唐文寇/𡨥 213、市 98）。
@@ -1563,10 +1590,14 @@ def batch_u_cells(book: str, batches: list[str], char: dict) -> tuple[dict[str, 
                     index.setdefault(int(c["u"]), []).append(c["a"])
     out: dict[str, tuple[str, str]] = {}
     notes: list[str] = []
+    led = local_ledger_cells(book)
     for u, e in latest.items():
         hit = index.get(u) or []
         if len(hit) != 1:
             notes.append(f"u={u}（事件 {bare(e.target.key)}）在 book-text 里查到 {len(hit)} 格，不落")
+            continue
+        if led is not None and led.get(u) is not None and led[u] != hit[0]:
+            notes.append(f"u={u}（事件 {bare(e.target.key)}）身份账里在 {led[u]}、book-text 里在 {hit[0]}（账与文本格号不一致），不落")
             continue
         out[hit[0]] = (str(e.payload["shape"]).strip(), e.batch)
     return out, notes
@@ -1612,6 +1643,7 @@ def human_u_sweep(book: str, char: dict, events=None) -> tuple[dict[str, tuple[s
                     index.setdefault(int(c["u"]), []).append((c["a"], c.get("c") or ""))
     out: dict[str, tuple[str, str]] = {}
     notes: list[str] = []
+    led = local_ledger_cells(book)
     for u, e in latest.items():
         ch = str(e.payload.get("shape") or "").strip()
         if not ch or ch in PLACEHOLDERS or len(ch) != 1 and not ch.startswith(("[", "{")):
@@ -1620,6 +1652,9 @@ def human_u_sweep(book: str, char: dict, events=None) -> tuple[dict[str, tuple[s
         if len(hit) != 1:
             continue
         a_, cur = hit[0]
+        if led is not None and led.get(u) is not None and led[u] != a_:
+            notes.append(f"人裁扫落：u={u} 身份账里在 {led[u]}、book-text 里在 {a_}（账与文本格号不一致），不落")
+            continue
         if cur == ch:
             continue
         if cur in PLACEHOLDERS:
@@ -1739,7 +1774,9 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                                and "pull" in _load_state(pre_state).get("done", {})
                                and "sync" not in _load_state(pre_state)["done"]):
         if _pull(ws, env, 3):
-            return {"status": "blocked", "why": _why("guji db pull 失败")}
+            return {"status": "blocked", "why": _why("guji db pull 失败")}      # 拉不到就停：按 u 落字核「账 u→格号」用本机账，不拿旧账接着跑（GM2/GM4 12-23）
+    elif a.no_pull:
+        print("  ⚠ --no-pull：按 u 落字核身份账用的是本机已有的 feedback/uid，可能不是最新（误拦或漏拦）；真落字前先 guji db pull", flush=True)
     fresh = a.fresh or book in (getattr(a, "_fresh_books", None) or ())
     R = Run(out / "state.json", fresh or a.dry_run, a.dry_run)
     if R.done("verify") or (R.done("sync") and R.st.get("no_publish")):

@@ -84,3 +84,21 @@ def test_restore_human_points_to_user_event(tmp_path):
     assert e["level"] == "human" and e["prov_fix"] == "GM2-1223"
     assert F.revert(c, bk) == 1
     assert c.execute("SELECT provenance FROM admissions WHERE instance_id='a'").fetchone()[0] == "auto"
+
+
+def test_level_only_adds_level_keeps_provenance_and_reverts(tmp_path):
+    c = _db(tmp_path)
+    p = tmp_path / "lv.tsv"
+    p.write_text("instance_id\tadmission_char\tclass\na\t天\tset_level_human\nb\t地\tset_level_ai\nc\t人\tset_level_human\n", encoding="utf-8")
+    c.execute("UPDATE admissions SET evidence='{\"level\": \"ai\"}' WHERE instance_id='b'")
+    c.commit()
+    ok, skip = F.plan(c, F._rows(p))
+    assert [r["instance_id"] for r in ok] == ["a", "c"] and skip == {"level_not_applicable": 1}
+    bk = tmp_path / "bk.jsonl"
+    bk.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in ok), encoding="utf-8")
+    assert F.apply(c, ok, "auto") == 2
+    prov, ev = c.execute("SELECT provenance, evidence FROM admissions WHERE instance_id='a'").fetchone()
+    assert prov == "human" and json.loads(ev)["level"] == "human" and json.loads(ev)["batch"] == "b1"
+    assert F.revert(c, bk) == 2
+    assert "level" not in json.loads(c.execute("SELECT evidence FROM admissions WHERE instance_id='a'").fetchone()[0])
+    assert json.loads(c.execute("SELECT evidence FROM admissions WHERE instance_id='b'").fetchone()[0]) == {"level": "ai"}

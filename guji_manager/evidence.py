@@ -183,12 +183,13 @@ def make_event_check(ws: str, book: str, dc=None):
         if me is None:
             return False, f"中心库里这格（u{u}）查不到事件 {eid}"
         lv = me.get("level")
-        if not (lv == "human" or (lv == "reader" and me.get("confirmed"))):
+        from .reader_vote import human_like, anon_self_confirmed
+        if not human_like(me):
             return False, f"事件 {eid} 不是用户级（level={lv}，confirmed={me.get('confirmed')}）"
         if (me.get("value") or "") != char:
             return False, f"事件 {eid} 的值「{me.get('value')}」不是要写的字「{char}」"
         later = [r for r in rs if (r.get("ts") or "") > (me.get("ts") or "") and (r.get("value") or "") != (me.get("value") or "")
-                 and (r.get("level") == "human" or r.get("confirmed"))]
+                 and (r.get("level") == "human" or (r.get("confirmed") and not anon_self_confirmed(r)))]
         if later:
             return False, f"事件 {eid} 之后 u{u} 又有裁定「{later[-1].get('value')}」（{later[-1].get('id')}）盖掉了它"
         return True, ""

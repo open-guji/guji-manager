@@ -237,7 +237,8 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        CASE WHEN e.level = 'reader' THEN 'human' ELSE e.level END AS plevel,   -- 读者票被 editor 确认过（confirmed=1）按人裁算
        e.value AS shape,
        json_extract(e.extra, '$._ev.p.by') AS vby,
-       json_extract(e.extra, '$._ev.p') AS pj
+       json_extract(e.extra, '$._ev.p') AS pj,
+       e.submitted_by AS sby, e.confirmed_by AS cby
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -255,6 +256,10 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
         for r in rows:
             eid, u, ts, kind, actor, batch, level, key, unit, v, source, plevel, *rest = r
             vby = rest[1] if len(rest) > 1 else None
+            if level == "reader":
+                from ..reader_vote import anon_self_confirmed          # 匿名号自己确认自己的票不算编辑确认（CV0 12-23）
+                if anon_self_confirmed({"submitted_by": rest[3] if len(rest) > 3 else None, "confirmed_by": rest[4] if len(rest) > 4 else None, "batch": batch}):
+                    continue
             ev = {"kind": kind, "actor": actor, "batch": batch, "target": {"unit": unit, "key": key},
                   "payload": {k: x for k, x in (("v", v), ("source", source), ("level", plevel)) if x is not None}}
             if L.settles_cell(ev):

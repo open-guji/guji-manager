@@ -12,13 +12,13 @@ def test_log_key_lines_picks_errors_dedup():
 def test_base_missing(monkeypatch):
     from guji_manager.jobs import cli
     import guji_manager.datastore.packs as P
-    monkeypatch.setattr(P, "list_packs", lambda book: [{"name": f"products/ws/{book}/c36"}, {"name": f"products/ws/{book}/c34"}])
+    monkeypatch.setattr(P, "pack_labels", lambda book, src=None, ws=None: ["c36", "c34"])
     assert "c35" in cli._base_missing({"base": "c35", "book": "vol49"})
     assert cli._base_missing({"base": "c36", "book": "vol49"}) is None
     assert cli._base_missing({"base": "main", "book": "vol49"}) is None
-    def boom(book):
+    def boom(book, src=None, ws=None):
         raise SystemExit("没配工作区")
-    monkeypatch.setattr(P, "list_packs", boom)
+    monkeypatch.setattr(P, "pack_labels", boom)
     assert cli._base_missing({"base": "c35", "book": "vol49"}) is None
 
 
@@ -98,3 +98,29 @@ def test_base_main_without_main_pack_rejected(monkeypatch):
     monkeypatch.setattr(P, "main_label", lambda book, *a, **k: "c1")
     assert cli._base_missing(spec) is None
     assert cli._base_missing({"base": "main", "book": "43", "steps": {"from": None}}) is None
+
+
+def test_base_missing_uses_ws_from_spec(monkeypatch):
+    """交单机没配工作区时，靠单上的 ws_repo 末段查包（#31095：预检只提示「没核」就放过，到执行机才 R2 里没有产物包）。"""
+    from guji_manager.jobs import cli
+    from guji_manager.datastore import packs as P
+    seen = []
+
+    def main_label(book, src=None, ws=None):
+        seen.append(ws)
+        return None
+    monkeypatch.setattr(P, "main_label", main_label)
+    monkeypatch.setattr(cli, "_vols_with_packs", lambda ws: {"vol01", "vol03"})
+    spec = {"base": "main", "book": "vol02", "steps": {"from": "char_decide"},
+            "ws_repo": "guji-workspace/993dm79nup-zi-guan-ji-an-fu-jin-lan-tang-cang-ban"}
+    why = cli._base_missing(spec)
+    assert "没有 main 包" in why and "vol01 vol03" in why and "vol02／02／2" in why
+    assert seen == ["993dm79nup"]
+    assert cli._spec_ws({"ws_glob": "988mhdsvsz-*"}) == "988mhdsvsz" and cli._spec_ws({}) is None
+
+
+def test_missing_pack_is_terminal_not_env():
+    from guji_manager.jobs.runner import _is_missing_pack
+    m = "FileNotFoundError: R2 里没有 vol02 的产物包（guji products pack list 看看）"
+    assert _is_missing_pack("base", m)
+    assert not _is_missing_pack("prep", m) and not _is_missing_pack("base", "连不上 R2")

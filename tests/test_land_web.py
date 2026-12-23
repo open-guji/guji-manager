@@ -40,9 +40,8 @@ def test_classify():
     assert L.classify(_v(), "1", {"1"}, item, None) is None
     assert L.classify(_v(), "1", {"1"}, {**item, "state": "resolved"}, None) is None      # AI 等结案的照收（人裁高于 AI）
     assert "closed" in L.classify(_v(), "1", {"1"}, {**item, "state": "closed"}, None)
-    assert L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None) is None       # 匿名号无人裁就落（用户 12-19）
+    assert "等用户定" in L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None)    # 12-23：无 role 的匿名老票暂停自动落（12-12 与 12-19 冲突，等用户定）
     assert "匿名" in L.classify(_v(voter="not-a-voter"), "1", {"1"}, item, None)
-    assert "不覆盖" in L.classify(_v(voter="0123456789abcdef", ts=9), "1", {"1"}, item, {"id": "x", "ts": "1970-01-01T00:00:00Z", "shape": "別"})
     assert L.classify(_v(voter="ab12cd34ef56ab78"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
     (e,) = L.event_rows([_v(_vol="1", voter="ab12cd34ef56ab78")], "b", "r", "t")
     assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
@@ -418,7 +417,7 @@ def test_ledger_cells_and_mismatch_block():
     assert "账与文本格号不一致" in L.ledger_cell_mismatch(_v(u=3293, a="62:4:7a", choice="char"), "62:4:7a", cells["01"])
     assert L.ledger_cell_mismatch(_v(u=3294, a="62:4:8a"), "62:4:8a", cells["01"]) is None
     assert L.ledger_cell_mismatch(v, "62:4:7a", None) is None and L.ledger_cell_mismatch(v, "62:4:7a", {}) is None
-    assert L.ledger_cell_mismatch(_v(u=3293, _from_event=True), "62:4:7a", cells["01"]) is None
+    assert "账与文本格号不一致" in L.ledger_cell_mismatch(_v(u=3293, _from_event=True), "62:4:7a", cells["01"])      # 12-23 起事件补落／点名落字也核
     assert L.ledger_cell_mismatch(_v(u=9999), "62:4:7a", cells["01"]) is None        # 账里没有的 u 由 stale_sheet 管
 
 
@@ -430,13 +429,23 @@ def test_cell_votes_need_provenance(tmp_path, monkeypatch):
     f = tmp_path / "c.tsv"
     f.write_text("册\tu\t字\n23\t14067\t關\n", encoding="utf-8")
     cv = LW._read_cells(str(f))
-    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None}]
+    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None, "a": ""}]
     with pytest.raises(SystemExit):
         LW.run("988g3f0wsu", apply=True, cell_votes=cv)
     f.write_text("册\tu\t字\t出处\n23\t14067\t關\tGUJI-792\n", encoding="utf-8")
     assert LW._read_cells(str(f))[0]["prov"] == "GUJI-792"
     from guji_manager.swap.booktext import resolve_provenance
     assert resolve_provenance(None, "23 网站票快道落定：1 格；出处 evt_abc_000001") == "evt_abc_000001"
+
+
+def test_cell_file_a_mismatch():
+    """WYG 12-23：点名表给了格号，u 与格号两样都要对上；没给格号不核；非点名行不核。"""
+    v = {"item": "cell-12-u9674", "u": 9674, "a": "48:6:7"}
+    assert L.cell_file_a_mismatch(v, "48:6:7") is None
+    assert L.cell_file_a_mismatch({**v, "a": "12:48:6:7"}, "48:6:7") is None          # 带册前缀
+    assert "不落" in L.cell_file_a_mismatch(v, "48:6:6")
+    assert L.cell_file_a_mismatch({**v, "a": ""}, "48:6:6") is None
+    assert L.cell_file_a_mismatch({"item": "pi_x", "u": 1, "a": "1:1:1"}, "9:9:9") is None
 
 
 def test_ai_may_override():

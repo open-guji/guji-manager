@@ -48,6 +48,18 @@ def touch_stamp() -> None:
         pass
 
 
+def expire_stamp() -> None:
+    """本轮守护收工：立刻把 stamp 改成「已过期」（不删：删了等于没用过 guard，反而放开领单）。
+    12-22 #31036：stamp 收工后还有 120 秒有效期，机器在这段里又领了单，会话已收工、容器被回收，单失联。"""
+    p = stamp_path()
+    try:
+        old = time.time() - GUARD_FRESH_S - 60
+        if p.exists():
+            os.utime(p, (old, old))
+    except OSError:
+        pass
+
+
 def guard_ok(now: float | None = None) -> tuple[bool, str]:
     """能不能领新单：没用过 guard（没有 stamp）或关了要求 → 能；stamp 新鲜 → 能；否则不能，带原因。"""
     if (os.environ.get("GUJI_JOBS_REQUIRE_GUARD") or "").strip().lower() in ("0", "false", "no", "off"):
@@ -124,28 +136,31 @@ def _tail_new(path: Path, pos: int) -> tuple[list[str], int]:
 
 def guard(minutes: float = 9.5, idle_minutes: float = 1440, say=print) -> int:
     """前台守护 ``minutes`` 分钟：刷新 stamp、执行方死了就重起、打出 worker.log 要紧的新行。返回重起次数。"""
-    touch_stamp()
-    restarts = 1 if ensure(idle_minutes, say) == "started" else 0
-    log = home() / "worker.log"
     try:
-        pos = log.stat().st_size
-    except OSError:
-        pos = 0
-    end = time.time() + minutes * 60
-    last_check = time.time()
-    while time.time() < end:
-        time.sleep(min(STAMP_EVERY_S, max(0.0, end - time.time())))
         touch_stamp()
-        lines, pos = _tail_new(log, pos)
-        for ln in lines:
-            if any(k in ln for k in _KEYS):
-                say(ln[:300])
-        if time.time() - last_check >= CHECK_EVERY_S:
-            last_check = time.time()
-            if not worker_alive():
-                say("执行方没了，重起")
-                if ensure(idle_minutes, say) == "started":
-                    restarts += 1
+        restarts = 1 if ensure(idle_minutes, say) == "started" else 0
+        log = home() / "worker.log"
+        try:
+            pos = log.stat().st_size
+        except OSError:
+            pos = 0
+        end = time.time() + minutes * 60
+        last_check = time.time()
+        while time.time() < end:
+            time.sleep(min(STAMP_EVERY_S, max(0.0, end - time.time())))
+            touch_stamp()
+            lines, pos = _tail_new(log, pos)
+            for ln in lines:
+                if any(k in ln for k in _KEYS):
+                    say(ln[:300])
+            if time.time() - last_check >= CHECK_EVERY_S:
+                last_check = time.time()
+                if not worker_alive():
+                    say("执行方没了，重起")
+                    if ensure(idle_minutes, say) == "started":
+                        restarts += 1
+    finally:
+        expire_stamp()                  # 正常收工、异常、被打断都立刻让 stamp 失效，不留 120 秒空档
     say(f"守护 {minutes:g} 分钟结束（执行方{'在' if worker_alive() else '不在'}，重起 {restarts} 次）；"
         f"下一轮唤醒再跑 guji_jobs guard")
     return restarts

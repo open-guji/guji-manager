@@ -59,9 +59,12 @@ def _paged(query: Callable, sql: str, page: int = 2000) -> Iterable[list]:
 def collect(ws: str, book: str, *, reasons=REASONS, query: Callable = _http_query) -> dict[str, dict]:
     """→ {字: {"agree": n, "disagree": m}}、另返回金标格数见 `gold_cells`。ws＝中心库工作区名，book＝书 id（pending_items.book）。"""
     human: dict[tuple, tuple] = {}
-    for vol, u, value, ts in _paged(query, (
-            "SELECT book, u, value, ts FROM text_decision WHERE ws='%s' AND kind='confirm' AND unit='cell' AND u IS NOT NULL "
+    from .reader_vote import anon_self_confirmed          # 匿名号自己确认自己的读者票不算人裁（CV0 12-23）
+    for vol, u, value, ts, lvl, sb, cb, bt in _paged(query, (
+            "SELECT book, u, value, ts, level, submitted_by, confirmed_by, batch FROM text_decision WHERE ws='%s' AND kind='confirm' AND unit='cell' AND u IS NOT NULL "
             "AND (level='human' OR (level='reader' AND confirmed=1)) ORDER BY rowid" % ws.replace("'", ""))):
+        if lvl == "reader" and anon_self_confirmed({"submitted_by": sb, "confirmed_by": cb, "batch": bt}):
+            continue
         k = (_norm_vol(vol), int(u))
         if k not in human or ts >= human[k][1]:
             human[k] = (value, ts)

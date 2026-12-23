@@ -130,6 +130,15 @@ def carved_form_problem(p: dict) -> str | None:
         return "刻形通道：独立看图没读清，不放，挂待审"
     if lib1 != ch or vis != ch:
         return f"刻形通道：库首位「{lib1}」／看图「{vis}」／写入字「{ch}」不一致，不放"
+    # 库首位不能只靠整理本自动入库的刻例撑着（CV0 12-23：那样库首位与整理本是同一路，独立证据只剩看图；康熙 03 五个错标「為」）：
+    # ``lib1_ref_only``（cv glyph_match 的 cand_ref_only 里含 lib1）为真 → 不放；没有这个键的旧产物，须带 ``lib1_nonref``（脚本查字形库得的
+    # 「不靠整理本入库的刻例数」）≥1，否则不放、挂待审。
+    if p.get("lib1_ref_only"):
+        return "刻形通道：库首位只靠整理本入库的刻例，与整理本是同一路，不算独立证据，挂待审"
+    if "lib1_ref_only" not in p:
+        n = p.get("lib1_nonref")
+        if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+            return "刻形通道：没有 lib1_ref_only，也没查到不靠整理本入库的刻例（lib1_nonref≥1），不放，挂待审"
     return None
 
 

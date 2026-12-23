@@ -25,7 +25,7 @@ TAG = "GM2-1223"
 def _rows(tsv: Path) -> list[dict]:
     """class=ai_only：human→auto 并补 level；class=auto_nolevel：已是 auto（别线先改的），只补 evidence.level=ai。"""
     with tsv.open(encoding="utf-8") as f:
-        return [r for r in csv.DictReader(f, delimiter="\t") if r.get("class") in ("ai_only", "auto_nolevel", "restore_human")]
+        return [r for r in csv.DictReader(f, delimiter="\t") if r.get("class") in ("ai_only", "auto_nolevel", "restore_human", "set_level_human", "set_level_ai")]
 
 
 def plan(conn: sqlite3.Connection, items: list[dict]) -> tuple[list[dict], dict]:
@@ -35,6 +35,15 @@ def plan(conn: sqlite3.Connection, items: list[dict]) -> tuple[list[dict], dict]
                          (it["instance_id"],)).fetchone()
         if r is None:
             why = "not_in_db"
+        elif it["class"] in ("set_level_human", "set_level_ai"):
+            # CV3 刻例→来源事件 level 表（CV0 12-22 口径）：只补 evidence.level，不改来路；已有 level 的不碰
+            ev = json.loads(r[3]) if r[3] else {}
+            if r[1] != it["admission_char"] or ev.get("level"):
+                why = "level_not_applicable"
+            else:
+                ok.append({"instance_id": r[0], "char": r[1], "provenance": r[2], "evidence": r[3], "admitted_at": r[4],
+                           "level_only": "human" if it["class"] == "set_level_human" else "ai"})
+                continue
         elif it["class"] == "restore_human":
             # 用户本人对同 u 同字有 confirm、别的口把来路改成了 auto：改回 human，evidence 指向用户那条事件
             if r[2] != "auto" or r[1] != it["admission_char"] or not it.get("event") or not it.get("batch"):
@@ -68,6 +77,12 @@ def apply(conn: sqlite3.Connection, ok: list[dict], to: str) -> int:
             ev = json.loads(r["evidence"]) if r["evidence"] else {}
         except ValueError:
             ev = {"raw_evidence": r["evidence"]}
+        if r.get("level_only"):
+            ev.update(level=r["level_only"], level_fix="GM2-1223-cv3")
+            cur = conn.execute("UPDATE admissions SET evidence=? WHERE instance_id=? AND provenance=?",
+                               (json.dumps(ev, ensure_ascii=False), r["instance_id"], r["provenance"]))
+            n += cur.rowcount
+            continue
         if r.get("restore"):
             rs = r["restore"]
             ev.update(prev_event=ev.get("event"), prev_batch=ev.get("batch"), event=rs["event"], batch=rs["batch"],
@@ -92,8 +107,8 @@ def revert(conn: sqlite3.Connection, backup: Path) -> int:
     n = 0
     for line in backup.read_text(encoding="utf-8").splitlines():
         r = json.loads(line)
-        cur = conn.execute("UPDATE admissions SET provenance=?, evidence=? WHERE instance_id=? AND json_extract(evidence,'$.prov_fix')=?",
-                           (r["provenance"], r["evidence"], r["instance_id"], TAG))
+        cur = conn.execute("UPDATE admissions SET provenance=?, evidence=? WHERE instance_id=? AND (json_extract(evidence,'$.prov_fix')=? OR json_extract(evidence,'$.level_fix')=?)",
+                           (r["provenance"], r["evidence"], r["instance_id"], TAG, "GM2-1223-cv3"))
         n += cur.rowcount
     conn.commit()
     return n

@@ -96,6 +96,30 @@ def export_db(db_path: Path, store: Path) -> dict:
 
 
 def export_signature(db: Path) -> str:
+    """``<v1 哈希>:<evidence／撤例哈希>``。v1 部分是旧指纹（兼容状态里已记的旧值，见 workcopy ``fp_same``）；
+    后一半把 admissions.evidence（含 level）和 evictions 算进去——只补 level 时 v1 不变，db push 判「没变」不导出，
+    推库显示成功实际 0 变更（GM2 12-23 CV3 level 回写踩到）。"""
+    v1 = _export_signature_v1(db)
+    if not v1:
+        return ""
+    import hashlib
+    import sqlite3
+    h = hashlib.sha256()
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        for q in ("SELECT instance_id, provenance, evidence FROM admissions ORDER BY instance_id",
+                  "SELECT instance_id, char, reason, at FROM evictions ORDER BY instance_id, at"):
+            try:
+                for row in c.execute(q):
+                    h.update(repr(row).encode("utf-8"))
+            except sqlite3.OperationalError:
+                pass
+    finally:
+        c.close()
+    return f"{v1}:{h.hexdigest()[:16]}"
+
+
+def _export_signature_v1(db: Path) -> str:
     """glyph.db 里会导出成字形库账本的那部分内容的哈希（字体域不导出，也不算）；库不存在 → ""。
 
     「要不要先导出再比」靠它。不能用匹配器的库指纹（``glyph_match.db_fingerprint``）：只标了／撤了近似字、

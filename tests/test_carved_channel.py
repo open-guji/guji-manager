@@ -3,7 +3,7 @@ from guji_manager.release_write_guard import carved_form_problem as f
 
 
 def test_carved_pass_and_block():
-    assert f({"shape": "撃", "lib1": "撃", "vision": "撃"}) is None
+    assert f({"shape": "撃", "lib1": "撃", "vision": "撃", "lib1_ref_only": False}) is None
     assert f({"shape": "撃", "lib1": "撃", "vision": "擊"})            # 看图不同
     assert f({"shape": "撃", "lib1": "擊", "vision": "撃"})            # 库首位不同
     assert f({"shape": "撃", "lib1": "撃", "vision": "撃", "unclear": 1})
@@ -11,5 +11,14 @@ def test_carved_pass_and_block():
 
 
 def test_release_gate_carved_not_blocked_as_pick2():
-    r = {"release": "carved", "lib1": "删", "vision": "删"}
+    r = {"release": "carved", "lib1": "删", "vision": "删", "lib1_ref_only": False}
     assert release_gate("删", "删", "刪", r, {}) is None
+
+
+def test_lib1_ref_only_blocked_and_missing_key_needs_nonref():
+    base = {"shape": "為", "lib1": "為", "vision": "為"}
+    assert f({**base, "lib1_ref_only": True})                       # 只靠整理本入库
+    assert f(base)                                                    # 旧产物：没键也没查来源
+    assert f({**base, "lib1_nonref": 0})
+    assert f({**base, "lib1_nonref": 1}) is None                      # 脚本查到 ≥1 个非整理本刻例
+    assert f({**base, "lib1_ref_only": False}) is None

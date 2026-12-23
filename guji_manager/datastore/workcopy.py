@@ -283,6 +283,16 @@ def glyph_shrink_problems(before: dict[str, int], after: dict[str, int], ratio: 
     return bad
 
 
+def fp_same(new: str, old) -> bool:
+    """glyph.db 指纹和状态里记的是否一致。旧状态里记的是不带 ``:`` 的 v1 指纹（不含 evidence），按 v1 部分比，
+    省得升级后每台机器的 glyph.db 都被当成改过、整库导出一次。"""
+    if not isinstance(old, str):
+        return False
+    if ":" not in old:
+        return new.split(":", 1)[0] == old
+    return new == old
+
+
 def _export_if_changed(glyph: GlyphHooks | None, data: Path, state: dict | None) -> bool:
     """glyph.db 自上次记录后变过就导出进数据目录的字形库。返回是否导出了。
 
@@ -293,7 +303,7 @@ def _export_if_changed(glyph: GlyphHooks | None, data: Path, state: dict | None)
     if glyph is None or not Path(glyph.db_path).exists():
         return False
     fp = glyph.fingerprint(glyph.db_path)
-    if state is not None and fp == state.get("glyph_db_fp"):
+    if state is not None and fp_same(fp, state.get("glyph_db_fp")):
         return False
     if state is not None and state.get(GLYPH_DB_STALE) and os.environ.get(ALLOW_STALE_GLYPH_ENV) != "1":
         # 2026-11-18（全唐文开放行格回库前查出的洞）：`db pull --no-rebuild` 拉到了新的字形账本、glyph.db 却还是旧的，
@@ -334,7 +344,7 @@ def _refresh_stale_db(glyph: GlyphHooks | None, ws_dir: Path, data: Path, st: di
     交 ``_export_if_changed`` 拦下（重建会丢掉那些改动）。"""
     if glyph is None or not st.get(GLYPH_DB_STALE) or not Path(glyph.db_path).exists():
         return st
-    if glyph.fingerprint(glyph.db_path) != st.get("glyph_db_fp"):
+    if not fp_same(glyph.fingerprint(glyph.db_path), st.get("glyph_db_fp")):
         return st
     if borrow_entries(ws_dir) and src is None:          # 借库要连库解析，拿不到就不重建（重建成不带借库的库更糟）
         return st

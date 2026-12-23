@@ -1035,3 +1035,51 @@ def test_advance_shift_that_does_not_align_errors(fb, monkeypatch):
     with pytest.raises(SystemExit, match="没让旧框对上"):
         uid.advance(B, FakeStore(), booktext=None, shift={1: (-30.0, 0.0)})
     assert len(Ledger.load(B).lines) == n
+
+
+def test_advance_reports_book_text_u_over_ledger_umax(fb, monkeypatch, capsys):
+    """book-text 号（u_max 7）高过账 u_max（3）：发号照取大、结果带 u_max_gap，stderr 提示 set-umax；GUJI_UID_STRICT_UMAX=1 则停。"""
+    bt = _bt_scenario(fb, monkeypatch)
+    with monkeypatch.context() as m:
+        m.setenv("GUJI_UID_STRICT_UMAX", "1")
+        with pytest.raises(SystemExit, match="set-umax"):
+            uid.advance(B, FakeStore(), booktext=bt)
+    r = uid.advance(B, FakeStore(), booktext=bt)
+    assert r["u_max_gap"] == 4
+    assert "set-umax" in capsys.readouterr().err
+
+
+def test_set_umax_line_raises_ledger_umax(fb):
+    cells = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天")]
+    char, cord = _char_cord({1: cells})
+    uid.init_from_book_text(B, char, cord)
+    led = Ledger.load(B)
+    top = led.u_max()
+    line = make_line(B, 0, None, {}, lineage=[], src="set-umax")
+    line["u_max"] = top + 50
+    led.append([line])
+    led2 = Ledger.load(B)
+    assert led2.u_max() == top + 50 and verify(led2) == []
+    assert led2.current() == led.current()
+
+
+def test_rebind_restores_book_text_u_when_original_is_gone(fb):
+    """书文用 u1，账把该格换成 u9、u1 记 gone 没人用 → rebind 追加一行换回 u1、u9 记 gone；u1 在 u_retired 里则不动。"""
+    from guji_manager.uid import rebind
+    cells = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 200, 1040, 250), "玄")]
+    char, cord = _char_cord({1: cells})
+    uid.init_from_book_text(B, char, cord)
+    led = Ledger.load(B)
+    last = led.page(1)
+    umap = dict(last["map"])
+    book_u = umap[f"{B}:1:1:2"]
+    for c_, k_ in zip(char["pages"][0]["columns"][0]["cells"], (f"{B}:1:1:1", f"{B}:1:1:2")):
+        c_["u"] = umap[k_]
+    umap[f"{B}:1:1:2"] = 99
+    led.append([make_line(B, 1, last["cells_sha"], umap, boxes=last.get("boxes"), chars=last.get("chars"),
+                          lineage=[{"u": book_u, "gone": True}, {"u": 99, "new": True}])])
+    lines, rep = rebind.plan(Ledger.load(B), char)
+    assert [x["cell"] for x in rep["换回"]] == [f"{B}:1:1:2"] and lines[0]["map"][f"{B}:1:1:2"] == book_u
+    char2 = dict(char, u_retired=[{"u": book_u, "gone": True}])
+    lines2, rep2 = rebind.plan(Ledger.load(B), char2)
+    assert not lines2 and "u_retired" in rep2["不动"][0]["why"]
