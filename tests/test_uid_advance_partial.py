@@ -1,4 +1,5 @@
 """执行机收尾前补账遇退出码 3（有平移页被跳过）：记 partial、列完整页号、不当失败（CV0 12-23）。"""
+import pytest
 from guji_manager.jobs import runner as R
 
 
