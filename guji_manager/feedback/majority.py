@@ -381,17 +381,7 @@ def carve_empty_notes(vols, carve_book: str | None = None) -> list[str]:
             for v in sorted(set(vols)) if BP.load(vol=v).found and not carve_pairs_env(book=carve_book, vol=v)]
 
 
-def registry_variant_pairs(path=None) -> frozenset:
-    """形近字组登记表（cv `config/near_groups/v2.json`）里所有 type=variant 组的字对 {frozenset({a, b})}：组内两两成对（type_override 已并在表里）。
-    `path` 不给走 cv 读口；读不到登记表直接报错（异体拦不能无声失效）。"""
-    import itertools
-    if path:
-        groups = json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values()
-        chars = [g["chars"] for g in groups if g.get("type") == "variant"]
-    else:
-        from .._cv import near_registry_mod
-        chars = [list(g.chars) for g in near_registry_mod.load().by_type("variant")]
-    return frozenset(frozenset(p) for cs in chars for p in itertools.combinations(cs, 2))
+from ..near_pairs import registry_variant_pairs  # noqa: E402,F401  叶子模块搬出（原定义在此，旧路径照旧可用）
 
 
 def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,

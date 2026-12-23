@@ -207,7 +207,7 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
     others = {x for x in (ref, mach, *(p.get("cand") or "")) if x and x != ch and x not in _PLACEHOLDERS}
     if variants is None:
         try:
-            from .feedback.majority import registry_variant_pairs
+            from .near_pairs import registry_variant_pairs
             variants = registry_variant_pairs()
         except Exception:  # noqa: BLE001
             variants = frozenset()
