@@ -1,6 +1,6 @@
 """`guji pending-settle`：待审条目对账——格已落定就把还开着的条目标 resolved，记裁定事件 id（清理计划 v2 步骤 2.2）。
 
-    guji pending-settle -w <工作区> [--pull] [--apply] [--sync] [--json] [--rows <文件.tsv>]
+    guji pending-settle -w <工作区> [--pull] [--apply] [--sync] [--json] [--rows <文件.tsv>] [--cells 格1,格2|@文件]
     guji pending-settle --roots <目录> [--pull] [--apply] [--sync]      # 目录下各个中心库工作区都对一遍（执行方定时用）
 
 缺省只算不写（列出要标的条目）。``--pull`` 先 ``guji db pull --only feedback/lists/pending/`` 拿到最新条目文件；
@@ -31,6 +31,21 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--force-window", action="store_true", dest="force_window",
                    help="--apply 时越过写库窗口闸（殿本 :16–:21／:46–:51、全唐文 :45–:05 默认拒绝；越过会记日志）")
     p.add_argument("--by", default=None, help="记在条目上的操作者（缺省 settle-sync）")
+    p.add_argument("--cells", default=None,
+                   help="只处理这些条目：逗号分隔或 @文件（每行一个）；元素＝条目 id、格号（18:5:5a）或 册:格号（04:18:5:5a）。缺省＝全部；给了就不写「不结案」标记")
+
+
+def _only(spec: str | None) -> frozenset[str] | None:
+    if not spec:
+        return None
+    if spec.startswith("@"):
+        toks = Path(spec[1:]).read_text(encoding="utf-8").split()
+    else:
+        toks = spec.replace("\n", ",").split(",")
+    out = frozenset(t.strip() for t in toks if t.strip())
+    if not out:
+        raise SystemExit("✗ --cells 给了但一个格都没有")
+    return out
 
 
 def _one(ws_dir: Path, a, conn) -> dict:
@@ -46,7 +61,7 @@ def _one(ws_dir: Path, a, conn) -> dict:
     if a.apply:
         from .write_window import check
         check(ws, what="pending-settle --apply", force=getattr(a, "force_window", False))
-    res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY)
+    res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY, only=_only(getattr(a, "cells", None)))
     res["ws"] = ws
     if res.get("skipped_dirs"):
         print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)

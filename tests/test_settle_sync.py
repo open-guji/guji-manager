@@ -332,3 +332,30 @@ def test_jiazhu_ai_gate_b_closes_mixed_group_and_non_b_keep_open():
     # 人裁照常结案；正文格（无 a/b）不受影响
     assert len(S.plan([_jz("d", 4, "9:1:5a", "曰", ref="日")], [_jev("e4", 4, "3:9:1:5a", "曰", lv="human")])) == 1
     assert len(S.plan([_jz("e", 5, "9:1:6", "曰", ref="日")], [_jev("e5", 5, "3:9:1:6", "曰")])) == 1
+
+
+def test_sync_workspace_only_cells_closes_just_those(tmp_path):
+    """--cells（KX 12-23）：只关点名的条目；缺省（None）行为不变；点名可用格号、册:格号、条目 id。"""
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    a = s.add("1:1:1", {}, by="t", src="script:x", u=7)
+    b = s.add("1:1:2", {}, by="t", src="script:x", u=8)
+    s.save()
+    conn = _Conn([("e1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human"),
+                  ("e2", 8, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:2", "cell", "confirm", None, "human")])
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 2                    # 缺省全部
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only=frozenset({"1:1:2"}))["resolved"] == 1
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only=frozenset({"046:1:1:1"}))["resolved"] == 1
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only=frozenset({"1:1:9"}))["resolved"] == 0
+    res = S.sync_workspace(conn, "ws", tmp_path, apply=True, only=frozenset({a["id"]}))
+    assert res["resolved"] == 1 and [r["cell"] for r in res["rows"]] == ["1:1:1"]
+    s2 = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    assert s2.items[a["id"]]["state"] == "resolved" and s2.items[b["id"]]["state"] == "open"
+
+
+def test_settle_cli_only_parses_spec(tmp_path):
+    from guji_manager import cli_settle as C
+    assert C._only(None) is None and C._only("") is None
+    assert C._only("18:5:5a, 04:20:5:5b") == frozenset({"18:5:5a", "04:20:5:5b"})
+    f = tmp_path / "c.txt"
+    f.write_text("a\nb\n", encoding="utf-8")
+    assert C._only(f"@{f}") == frozenset({"a", "b"})

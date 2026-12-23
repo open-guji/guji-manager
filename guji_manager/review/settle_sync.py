@@ -326,9 +326,11 @@ def pending_files(data: Path, skipped: list | None = None) -> list[Path]:
     return out
 
 
-def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY) -> dict:
+def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY, only: "set[str] | frozenset[str] | None" = None) -> dict:
     """扫一个工作区数据目录的全部条目文件，对账。返回 `{files, open, resolved, recheck_kept, rows: [...]}`；
-    `apply` 才追加版本（`ItemStore.resolve`），不重导整张单（网站按现算藏掉已落定的格，整张单不必动）。"""
+    `apply` 才追加版本（`ItemStore.resolve`），不重导整张单（网站按现算藏掉已落定的格，整张单不必动）。
+    ``only``（KX 12-23）：只处理这些条目——元素是条目 id、``<格号>`` 或 ``<册>:<格号>``（如 ``18:5:5a``、``04:18:5:5a``）；
+    缺省 None＝全部（行为不变）。给了 ``only`` 就不写「不结案」标记（hold_set／hold_clear 会动别的条目），只关点名的。"""
     stores = []
     skipped: list[str] = []
     for f in pending_files(data, skipped):
@@ -348,6 +350,9 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
         res["open"] += len(opens)
         st: dict = {}
         todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of)
+        if only is not None:
+            todo = [t for t in todo if _wanted(t["item"], chapter, only)]
+            st = dict(st, hold_set={}, hold_clear={})
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
             res[k] += st.get(k, 0)
@@ -385,6 +390,11 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
             s.save()
             res["reader_writeback"] = res.get("reader_writeback", 0) + _reader_writeback(data, s.text_id, chapter, res["rows"], by)
     return res
+
+
+def _wanted(item: dict, chapter: str, only) -> bool:
+    cell = str(item.get("cell") or "")
+    return item.get("id") in only or cell in only or f"{chapter}:{cell}" in only or f"{str(chapter).lstrip('0')}:{cell}" in only
 
 
 def _reader_writeback(data: Path, text_id: str, chapter: str, rows: list[dict], by: str) -> int:
