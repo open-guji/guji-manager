@@ -1094,8 +1094,8 @@ def _render_patch(book: str, rkey: str, cache):
     try:
         if book not in _RENDERERS:
             from .._cv import ProductStore
-            from open_guji_cv.feedback import bindings as _b
-            _RENDERERS[book] = _b._patch_renderer(book, ProductStore(), cache)
+            from .._cv import patch_renderer
+            _RENDERERS[book] = patch_renderer(book, ProductStore(), cache)
         r = _RENDERERS[book]
         return r(rkey) if r else None
     except Exception:                                    # noqa: BLE001
