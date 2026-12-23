@@ -2,6 +2,21 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.108] - 2026-12-23
+
+> 发版说明（GM2）：**换包保留清单新动作 `drop_new`**（新包新增的假格不加进书文，康熙 03 真换用；逐格键＋理由，命中 0 格报错，人裁格拒绝）。progress_volume 打错库的修复（看板读书名改走中心库）。出钉版自动并入 glyph_exclude/<工作区id>.tsv 排除名单。执行机开算前接底包预检（cv 没有该函数时自动跳过）。存包 409 同名算终态失败、StaleRenderError 立刻停单。待审条目带框。夹注格 AI 暂停仍在；GM3 的「两路盲看一致」放行依据未并入，不在本版。
+
+- 执行机铺好底包、开算之前加一步「底包预检」（单从中间步起跑且有 base）：用本单的 cv 在子进程里调 `stale_upstream`（CV2 12-23）。底包上游产物过期就停单，失败原因写页号和最早出问题的步（单子要从那步起重交，不自动改步骤）；cv 没有这个函数跳过，预检自己出错或超时（GUJI_BASE_CHECK_TIMEOUT_S，缺省 1200 秒）只告警照常跑；耗时记进这一步的事件。
+- 看板发布前先点查中心库里快照的时间（主键一行），不到节流秒数（300）就跳过：多台执行方不再各发一份同样的快照，谁先到谁发，某台停了也不会断更；读不到时间就照旧发布。
+- 看板书名改走中心库连接（以前拿任务库连接读 progress.volume，任务库是 D1 guji-jobs 时每拍一次 `no such table: progress_volume` 的 500，Web 报每 10 分钟 510 次）；读到缓存 1 小时，失败退避 15 分钟，不再每拍重试；缓存过期时看板渲染不等中心库，后台刷新（不拖慢 run-one、work、submit）。DecisionsClient 的请求带 `x-guji-src`（来源标签）。
+- PATCH（12-23，GM2）：换包保留清单新增动作 `drop_new`：新包新增、但看图确认是假格（如书名框上边线）的格，在保留清单写 u、新格键（须与新包键一致）、理由，换包就不把它加进书文；人裁／读者票的格和书文已有的格拒绝，命中 0 格报错停下。缺省不写则行为不变。
+- 待审条目顶层 `box`（CV0 12-23）：land 对账时新条目按 u 带现行切分的框（`GUJI_ITEM_BOX=0` 关），已带框的随重切换新框，旧条目单为补框不重写；旧条目补框走 `python -m guji_manager.ops.item_reframe`（缺省干跑、只补 @alt 页用 --only-alt，已有票的 u 不动）。
+- 待审条目 box：夹注格（a/b）改用同一版切分收紧后的字框（cell_shrink char_index，含备选切法），没有收紧框不写；item_reframe 中心库读回、D1 变量分段。
+- 存包 409「已存在，只增不改」算终态失败，不再当环境失败退回重派（后汉书 #31127／#31140 等同名包白占机器）。交单预检加「同名包已存在」：output.change 同、cv 同的包 R2 里已有就拒，提示换 --change 名；查不了放过。
+- 新增只读检查 `guji_manager.ops.pack_vs_booktext`：书文对主包按页对一遍（CV4 的 A 放行格找不到 u＋B 书文列数少于包、C 同 u 字不符过多，CV2 的 D 包里列判非正文 0 格），出 `BOOK.<ws>.<册>.PACKBT.*` TVQ 与明细 tsv。后汉书 30／28／29 册试跑与 CV4 的应报清单一致（12-23）。
+- 跑管线时输出里一出现 `StaleRenderError`（铺底包的 column_warp 产物与本单 cv／册配置不符）就立刻停单、记 warn「提前停止」并失败，提示从 column_warp 起整册重跑；以前要跑完整册（#31150 约 20 分钟、24 页失败）才失败，页级失败本来就不存包。
+- 换包保护阈值 shadow（GUJI-804）：_swap_records.jsonl 每行加 protect（ok／warn／block_candidate）和 protect_n（人裁格被改＋删单画字）；<100 警告、≥100 是挡 daily-merge 的候选，现在只记不挡，回放定最终数后再接。
+
 ## [0.8.107] - 2026-12-23
 
 > 发版说明（GM2）：**自领机缺守约戳可设成不领单**：`GUJI_JOBS_REQUIRE_STAMP`（缺省不设，EXE2／Ops 从本版起可用）。提交决定前拒 target.page／col／slot 不是整数的行（夹注半格 8a 不能写进 slot，后汉书 12-23）。land-web 读量下降（先读 pending_live）；DecisionsClient 带 x-guji-src，按册整 ws 缓存只在 decision_consume 开。刻形通道：库首位与次选分差＜0.005 不单独作证。夹注格 AI 暂停仍在。

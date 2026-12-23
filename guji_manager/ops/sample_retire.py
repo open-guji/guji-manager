@@ -181,7 +181,7 @@ def find_samples_in_center(conn, ws: str, event_ids: set[str]) -> dict:
 
 
 def retire_db(conn, iids: set[str], batch: str, *, date: str | None = None, reason_prefix: str = "只退样本",
-              now: str | None = None) -> dict:
+              now: str | None = None, keep_provenance: bool = False) -> dict:
     """同 ``retire``，但改本机 glyph.db（``guji db push --with-glyph`` 导出会按 glyph.db 重导 store，
     只改 jsonl 推不上去，12-23 实测）。删 exemplars 行、glyphs.n_confirmed 同减、admissions human*→human_revoked_<日期>
     （auto 来路不动）、evictions 加一行审计。实例、图块、人裁事件不碰。要读回再 commit 由调用方定。"""
@@ -202,7 +202,7 @@ def retire_db(conn, iids: set[str], batch: str, *, date: str | None = None, reas
                          (i, ch, f"{reason_prefix} {batch}", now))
             n_ex += 1
         r = conn.execute("SELECT provenance FROM admissions WHERE instance_id=?", (i,)).fetchone()
-        if r and _is_human(r[0]):
+        if r and _is_human(r[0]) and not keep_provenance:   # keep_provenance：裁定有效只因图不净退样本（全唐文「刺」），来路不标作废
             conn.execute("UPDATE admissions SET provenance=? WHERE instance_id=?", (f"{REVOKED_PREFIX}{date}", i))
             n_adm += 1
     conn.commit()

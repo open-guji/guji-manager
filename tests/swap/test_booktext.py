@@ -1444,3 +1444,56 @@ def test_keep_actions_put_char_and_to_pending(tmp_path, monkeypatch):
     assert put == {cells[1]: ("止", "evt_x1", False)} and not pend       # 缺依据的 put_char 退回 keep_cur
     kl, us = bt.load_keep_list(old_c)
     assert set(kl) == {cells[0], cells[2]} and cells[1] not in kl          # 有效 put_char 不算「保留」
+
+
+def test_swap_protect_level_shadow_thresholds(tmp_path):
+    """GUJI-804：<100 只警告，≥100 才是挡 daily-merge 的候选；现在只记不挡。"""
+    assert bt.swap_protect_level(0, 0) == ("ok", 0)
+    assert bt.swap_protect_level(3, 2) == ("warn", 5)
+    assert bt.swap_protect_level(99, 0) == ("warn", 99)
+    assert bt.swap_protect_level(60, 40) == ("block_candidate", 100)
+    assert bt.swap_protect_level(None, None) == ("ok", 0)
+    f = bt.write_swap_record(tmp_path, "tid", "01", "abc", {"changed": 0, "deleted": 0, "human_touched": 120, "single_stroke_deleted": 0,
+                                                              "published": True, "added": 0, "total": 0, "blank_to_char": 0})
+    import json as _j
+    rec = _j.loads(open(f, encoding="utf-8").read().splitlines()[-1])
+    assert rec["protect"] == "block_candidate" and rec["protect_n"] == 120
+
+def _with_u(char, us):
+    for pg in char["pages"]:
+        for col in pg["columns"]:
+            for x in col["cells"]:
+                x["u"] = us[x["a"]]
+    return char
+
+
+def test_drop_new_cells(tmp_path):
+    """保留清单 drop_new：新包新增的假格不加进书文；按 u 找格、新格键要对得上、命中 0 格报错、人裁格和已有格不许 drop。"""
+    old_c = _with_u(_char({1: "大唐"}), {"1:1:1": 1, "1:1:2": 2})
+    new_c = _with_u(_char({1: "大唐□"}), {"1:1:1": 1, "1:1:2": 2, "1:1:3": 9})
+    new_d = _cord({1: "大唐□"})
+    old_d = _cord({1: "大唐"})
+    rows = bt.cell_table(old_c, old_d, new_c, new_d)
+    assert {(r["new"], r["kind"]) for r in rows if r["new"] == "1:1:3"} == {("1:1:3", "新增")}
+    kl = tmp_path / "kl.tsv"
+    kl.write_text("u\t新格键\t理由\tkeep_human\taction\t依据\n9\t1:1:3\t书名框上边线假格\t\tdrop_new\t\n", encoding="utf-8")
+    out, errs = bt.drop_new_cells(new_c, new_d, rows, {}, str(kl))
+    assert out == [("1:1:3", "书名框上边线假格")] and errs == []
+    assert [x["a"] for x in new_c["pages"][0]["columns"][0]["cells"]] == ["1:1:1", "1:1:2"]
+    assert [c["a"] for c in new_d["pages"][0]["cells"]] == ["1:1:1", "1:1:2"]
+    assert not [r for r in rows if r["new"] == "1:1:3"]
+    # 命中 0 格（写错 u）
+    kl.write_text("u\t新格键\t理由\tkeep_human\taction\t依据\n77\t1:1:3\t理由\t\tdrop_new\t\n", encoding="utf-8")
+    out, errs = bt.drop_new_cells(new_c, new_d, rows, {}, str(kl))
+    assert out == [] and "命中 0 格" in errs[0]
+    # 格键对不上、已有格、人裁格都拒绝
+    new2 = _with_u(_char({1: "大唐□"}), {"1:1:1": 1, "1:1:2": 2, "1:1:3": 9})
+    d2 = _cord({1: "大唐□"})
+    rows2 = bt.cell_table(old_c, old_d, new2, d2)
+    kl.write_text("u\t新格键\t理由\tkeep_human\taction\t依据\n9\t1:1:4\t理由\t\tdrop_new\t\n", encoding="utf-8")
+    assert "不一致" in bt.drop_new_cells(new2, d2, rows2, {}, str(kl))[1][0]
+    kl.write_text("u\t新格键\t理由\tkeep_human\taction\t依据\n2\t1:1:2\t理由\t\tdrop_new\t\n", encoding="utf-8")
+    assert "已有这格" in bt.drop_new_cells(new2, d2, rows2, {}, str(kl))[1][0]
+    kl.write_text("u\t新格键\t理由\tkeep_human\taction\t依据\n9\t1:1:3\t理由\t\tdrop_new\t\n", encoding="utf-8")
+    assert "人裁" in bt.drop_new_cells(new2, d2, rows2, {"1:1:3": "字"}, str(kl))[1][0]
+    assert [x["a"] for x in new2["pages"][0]["columns"][0]["cells"]][-1] == "1:1:3"

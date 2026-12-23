@@ -463,6 +463,55 @@ def drop_manual_blank(new_char: dict, new_cord: dict | None, manual: set[str]) -
     return out
 
 
+def drop_new_cells(new_char: dict, new_cord: dict | None, rows: list[dict], prot_new: dict, path: str | None = None) -> tuple[list[tuple[str, str]], list[str]]:
+    """保留清单 ``drop_new`` 行（0.8.108）：新包里新出现、书文本来没有的假格不加进书文（康熙 03:37:2:2 书名框上边线）。
+    只认逐格列出的格键（第 2 列）和理由（第 3 列），不支持通配；按 u 找格，格键必须对得上；命中 0 格报错（防写错键）；
+    有人裁／读者票的格不许 drop；只能 drop 对照表里的「新增」格（旧书文已有的格拒绝）。**就地改** new_char／new_cord／rows。
+    返回 ([(格, 理由)], 错误)。"""
+    path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
+    if not path:
+        return [], []
+    from ..keep_list import parse_keep_list
+    spec = {r.u: r for r in parse_keep_list(path)[0] if r.action == "drop_new"}
+    if not spec:
+        return [], []
+    errs: list[str] = []
+    new_rows = {r.get("new"): r for r in rows if r.get("new")}
+    hit: dict[int, str] = {}
+    for a, x in _chars(new_char):
+        r = spec.get(x.get("u"))
+        if r is None:
+            continue
+        if a != r.key:
+            errs.append(f"drop_new u{r.u}：清单写的新格键 {r.key} 与新包里这个 u 的格 {a} 不一致，没删")
+            continue
+        row = new_rows.get(a)
+        if not row or row.get("kind") != "新增":
+            errs.append(f"drop_new {a}（u{r.u}）：书文里已有这格，不是新增格，不许 drop")
+            continue
+        if a in prot_new:
+            errs.append(f"drop_new {a}（u{r.u}）：有人裁／读者票／手改，不许 drop")
+            continue
+        hit[r.u] = a
+    for u, r in spec.items():
+        if u not in hit and not any(f"u{u}" in e for e in errs):
+            errs.append(f"drop_new u{u}（{r.key}）：新包里没有这格，命中 0 格，疑似写错键")
+    gone = set(hit.values())
+    if gone:
+        for pg in new_char.get("pages") or []:
+            for col in pg.get("columns") or []:
+                keep = [x for x in col.get("cells") or [] if x.get("a") not in gone]
+                if len(keep) != len(col.get("cells") or []):
+                    col["cells"] = keep
+                    if not keep:
+                        col["kind"] = "blank"
+                        col.pop("lead_blank", None)
+        if new_cord:
+            drop_cord_cells(new_cord, gone)
+        rows[:] = [r for r in rows if not (r.get("new") in gone and r.get("kind") == "新增")]
+    return [(a, spec[u].reason) for u, a in hit.items()], errs
+
+
 def drop_cord_cells(cord: dict, gone: set[str]) -> None:
     """cord 里去掉这些格的框（就地改）。"""
     for pg in cord.get("pages") or []:
@@ -1066,8 +1115,8 @@ def load_keep_list(old_char: dict, path: str | None = None, with_human: bool = F
     us: set[int] = set()
     kh: set[str] = set()
     for r in parse_keep_list(path)[0]:
-        if r.action == "put_char":
-            continue                 # 落指定字的行不是「保留」，见 keep_actions
+        if r.action in ("put_char", "drop_new"):
+            continue                 # 落指定字／不加新增格的行不是「保留」，见 keep_actions／drop_new_cells
         us.add(r.u)
         if r.u in by_u:
             out[by_u[r.u]] = r.reason or "保留清单"
@@ -1374,6 +1423,17 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
             "backed": backed_ch, "need_signoff": human_signoff}
 
 
+#: GUJI-804（用户 12-22 12:03 PST）：换包保护只警告不挡；一次换包改到人裁格＋删单画字 ≥100 格（「成百上千」下界）才挡 daily-merge。
+#: 现在只做 shadow：算出来写进 _swap_records.jsonl 的 protect／protect_n，不挡任何东西；回放定最终数后再接 daily_merge。
+SWAP_PROTECT_BLOCK_MIN = 100
+
+
+def swap_protect_level(human_touched: int | None, single_stroke_deleted: int | None, *, block_min: int = SWAP_PROTECT_BLOCK_MIN) -> tuple[str, int]:
+    """(级别, 数)：数＝人裁／手改格被改＋删单画字；0→ok，1..block_min-1→warn，≥block_min→block_candidate（shadow，不挡）。"""
+    n = int(human_touched or 0) + int(single_stroke_deleted or 0)
+    return ("ok" if n <= 0 else "warn" if n < block_min else "block_candidate"), n
+
+
 def write_swap_record(ws: Path | None, text_id: str, book: str, commit: str, gate: dict | None) -> str | None:
     """每次换包写一行结构化记录进 ``<ws>/reports/<book>/_swap_records.jsonl``（给 SCADA 读；字段同 CV0 数据驱动报告 4.4 ⑥
     ``booktext.swap_diff/1``：commit、book_id、vol、changed、deleted、human_touched、single_stroke_deleted、published；另带 added、total、blank_to_char）。
@@ -1385,6 +1445,7 @@ def write_swap_record(ws: Path | None, text_id: str, book: str, commit: str, gat
                "deleted": gate["deleted"], "human_touched": gate["human_touched"], "single_stroke_deleted": gate["single_stroke_deleted"],
                "published": gate["published"], "added": gate["added"], "total": gate["total"], "blank_to_char": gate["blank_to_char"],
                "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        rec["protect"], rec["protect_n"] = swap_protect_level(gate.get("human_touched"), gate.get("single_stroke_deleted"))
         d = Path(ws) / "reports" / str(book)
         d.mkdir(parents=True, exist_ok=True)
         f = d / "_swap_records.jsonl"
@@ -1734,6 +1795,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         prot_old = {a: c for a, c in prot_old.items() if a not in skip}
         notes.append(f"不出正文的页上人裁／手改 {len(skip)} 格随页离开文本（人裁事件不动）：{sorted(skip)[:8]}")
     prot_new, ledger_probs = human_ledger(rows, prot_old, new_char)
+    _dropped, _drop_errs = drop_new_cells(new_char, new_cord, rows, prot_new) if merge else ([], [])
+    if _dropped:
+        notes.append(f"保留清单 drop_new {len(_dropped)} 格（新包新增、书文不加）：" + "；".join(f"{a}（{w}）" for a, w in _dropped))
     stacked_kept: list[str] = []
     if merge:
         # 叠格（账里 .1/.2 上下叠两字，KX 12-22 康熙 03:35:3:14）：新包在这格丢了叠格、并成一格，包字不落，保书文并列清单（不让整册停）
@@ -1891,6 +1955,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     restamp_moved(punct, res["punct"], "punct", a2u)
     restamp_moved(entity, res["entity"], "entity", a2u)
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
+    for _e in _drop_errs:
+        problems.append("保留清单 " + _e)
     mc = [r for r in rows if r.get("merge_conflict")]
     if mc:       # 并号字不同（旧格有真字、并进别字／空格，12-22 汉书 29/15）：旧格按删算；这里列出来，进待核清单，别当同格悄悄换掉
         problems.append(f"并号字不同 {len(mc)} 格（旧格有字、并进的新格是别的字或空，旧字会丢）：" + "；".join(f"{r['old']}{r['oc']}（{r['note']}）" for r in mc[:8]))

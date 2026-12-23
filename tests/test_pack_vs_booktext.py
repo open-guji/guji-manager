@@ -1,0 +1,81 @@
+"""pack_vs_booktext：A+B／C／D 口径与干净页、短页不误报（用例来自 CV4 12-23 测试用例.md 的形状）。"""
+from guji_manager.ops import pack_vs_booktext as P
+
+
+def _col(col, ids_chars, ok=True, error=None):
+    return {"col": col, "ok": ok, "error": error, "chars": [{"id": i, "char": c, "admit": True} for i, c in ids_chars]}
+
+
+def _page(ncols=8, rows=21, ch="字"):
+    return [_col(c, [(f"30:9:{c}:{r}", ch) for r in range(1, rows + 1)]) for c in range(1, ncols + 1)]
+
+
+def _world(cols, drop_col=None, shift_chars=0):
+    id2u, u2c = {}, {}
+    u = 1000
+    for c in cols:
+        for x in c["chars"]:
+            u += 1
+            id2u[x["id"]] = u
+            if c["col"] != drop_col:
+                u2c[u] = x["char"]
+    return id2u, u2c
+
+
+def test_clean_page_not_flagged():
+    cols = _page()
+    id2u, u2c = _world(cols)
+    assert P.page_report(cols, id2u, u2c, 8)["flags"] == []
+
+
+def test_missing_column_flags_A_and_B():
+    cols = _page()
+    id2u, u2c = _world(cols, drop_col=1)                      # 书文缺最右列
+    r = P.page_report(cols, id2u, u2c, 7)
+    assert r["flags"] == ["A+B"] and r["A_miss"] == 21
+
+
+def test_short_page_with_same_cols_not_flagged_by_A_alone():
+    cols = _page(ncols=3, rows=4)                             # 卷末短页：缺 u 不到 10
+    id2u, u2c = _world(cols, drop_col=1)
+    assert P.page_report(cols, id2u, u2c, 2)["flags"] == []
+
+
+def test_A_without_B_not_flagged():
+    cols = _page()
+    id2u, u2c = _world(cols, drop_col=1)
+    assert P.page_report(cols, id2u, u2c, 8)["flags"] == []   # 列数够，只缺 u：单看 A 不报
+
+
+def test_C_only_same_cols_every_column_shifted():             # 30:123：列数相同、每列错一字
+    cols = _page()
+    id2u, u2c = _world(cols)
+    for u in list(u2c)[:40]:
+        u2c[u] = "错"
+    r = P.page_report(cols, id2u, u2c, 8)
+    assert r["flags"] == ["C"]
+
+
+def test_C_small_diff_not_flagged():
+    cols = _page()
+    id2u, u2c = _world(cols)
+    for u in list(u2c)[:9]:                                   # 人裁改字，干净页最高 9 格
+        u2c[u] = "改"
+    assert P.page_report(cols, id2u, u2c, 8)["flags"] == []
+
+
+def test_D_non_body_columns():                                # 汉书 12：相邻两列 0 格、拒因 non_body_column
+    cols = _page(ncols=6)
+    cols += [_col(7, [], ok=False, error="未过交接闸: non_body_column：…"), _col(8, [], ok=False, error="未过交接闸: non_body_column：…")]
+    id2u, u2c = _world(cols)
+    r = P.page_report(cols, id2u, u2c, 6)
+    assert r["flags"] == ["D"] and r["D_cols"] == [7, 8]
+
+
+def test_D_banxin_not_flagged():
+    cols = _page(ncols=7)
+    cols.append(_col(8, [], ok=False, error="未过交接闸: non_body_column：Step1 判定本列位是banxin，非正文"))
+    id2u, u2c = _world(cols)
+    assert P.page_report(cols, id2u, u2c, 7)["flags"] == []
+    cols[-1]["error"] = "未过交接闸: non_body_column：切字兜底判定本列位是版心（书口），非正文——贴边"
+    assert P.page_report(cols, id2u, u2c, 7)["flags"] == []

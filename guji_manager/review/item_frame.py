@@ -35,6 +35,31 @@ def has_alt(sha: str | None) -> bool:
     return "@alt" in str(sha or "")
 
 
+def _tight_index(book: str, page: int) -> dict:
+    """同一版现行切分（含备选切法）里每个字的收紧框：{(列,格,子格): bbox_page}（cell_shrink 的字框，比切分格小、贴墨）。读不到 → {}。"""
+    try:
+        from .._cv import ProductStore, alt_cols_of, alt_ids_of, alt_view_view, page_key
+        from ..formats.guji_page_cv import _read_view
+        store = ProductStore()
+        ci = _read_view(store, book, "cell_shrink", page_key(page), "char_index")
+        if ci is None:
+            return {}
+        try:
+            cols = alt_cols_of(book, page, store)
+        except Exception:                                     # noqa: BLE001
+            cols = ()
+        if cols:
+            ci = alt_view_view(ci, "char_index", cols, alt_ids_of(cols))
+        out = {}
+        for c in ci.columns:
+            for ch in c.chars:
+                if ch.bbox_page and ch.slot is not None:
+                    out[(int(c.col), int(ch.slot), ch.sub or "")] = [float(x) for x in ch.bbox_page]
+        return out
+    except Exception:                                         # noqa: BLE001
+        return {}
+
+
 def _page_index(book: str, page: int):
     """(现行产物的 {(列,格,子格): (框, kind)}, 页状态戳, [W,H])；本机没这页现行产物 → ({}, None, None)。"""
     from .._cv import ProductStore, _cell_index, _cells_versions
@@ -44,7 +69,7 @@ def _page_index(book: str, page: int):
         vs = _cells_versions(book, page, store)
         cur = vs[-1] if vs and vs[-1][0] == "current" else None
         if not cur:
-            return {}, None, None
+            return {}, None, None, {}
         wh = None
         try:
             from .._cv import Borders
@@ -54,9 +79,9 @@ def _page_index(book: str, page: int):
             wh = [int(b.width), int(b.height)] if b else None
         except Exception:                                     # noqa: BLE001 —— 没有页图尺寸产物：不带 wh（网页退回 cord）
             wh = None
-        return _cell_index(cur[3]), page_cells_sha(book, page, store), wh
+        return _cell_index(cur[3]), page_cells_sha(book, page, store), wh, _tight_index(book, page)
     except Exception:                                         # noqa: BLE001 —— 本机没这页产物
-        return {}, None, None
+        return {}, None, None, {}
 
 
 def frame_of_u(book: str, u: int, memo: dict | None = None, *, cell_of: Callable | None = None,
@@ -81,12 +106,21 @@ def frame_of_u(book: str, u: int, memo: dict | None = None, *, cell_of: Callable
     key = (m["book"], int(m["page"]))
     if key not in memo:
         memo[key] = (index_of or _page_index)(m["book"], int(m["page"]))
-    idx, sha, *_wh = memo[key]
-    wh = _wh[0] if _wh else None
+    idx, sha, *_rest = memo[key]
+    wh = _rest[0] if _rest else None
+    tight = _rest[1] if len(_rest) > 1 else {}
     hit = idx.get((int(m["col"]), int(m["slot"]), m["sub"]))
     if not hit:
         if miss is not None:
             miss.append(f"u{u}（{cell}）本机没有这页现行产物或产物里没有这一格")
         return None
-    return {"space": SPACE, "bbox": [round(float(x), 2) for x in hit[0]],
+    bbox = hit[0]
+    if m["sub"]:                                              # 夹注小字格（a/b）：用同一版切分收紧后的字框，不吃进邻字（Web 12-23）
+        tb = tight.get((int(m["col"]), int(m["slot"]), m["sub"]))
+        if not tb:
+            if miss is not None:
+                miss.append(f"u{u}（{cell}）夹注格没有收紧框，不写（并列数）")
+            return None
+        bbox = tb
+    return {"space": SPACE, "bbox": [round(float(x), 2) for x in bbox],
             **({"wh": wh} if wh else {}), **({"cells_sha": web_sha(sha)} if sha else {}), "by": "u"}

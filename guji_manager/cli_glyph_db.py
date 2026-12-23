@@ -334,6 +334,30 @@ def _font_pack_push(db, args) -> dict:
 PIN_ACTIONS = ("snapshot", "pin-build", "pin-list", "pin-verify", "snapshot-upload")
 
 
+
+def _with_standing_exclude(ws, ex, G):
+    """常驻排除名单（GM4 12-23，KX 定「出新钉继续带」）：``tools/dianjiao/glyph_exclude/<工作区 id>.tsv`` 有就并进本次 exclude，
+    不靠人记着传 --exclude-list。名单行只增不自动删（刻例真退库后从名单里去掉）。"""
+    from pathlib import Path
+    try:
+        from .datastore.pull import workspace_id
+        wid = workspace_id(Path(ws))
+    except Exception:  # noqa: BLE001
+        return ex
+    f = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "glyph_exclude" / f"{wid}.tsv"
+    if not f.exists():
+        return ex
+    st = G.load_exclude(f, "")
+    if not st:
+        return ex
+    print(f"ⓘ 并入常驻排除名单 {f.name}：{len(st['instances'])} 个刻例（新钉也不参与匹配）")
+    if not ex:
+        return st
+    return {"instances": sorted(set(ex["instances"]) | set(st["instances"])), "batches": ex["batches"],
+            "list_sha256": (ex.get("list_sha256") or "") + "+" + st["list_sha256"],
+            "list_name": (ex.get("list_name") or "") + "+" + st["list_name"]}
+
+
 def _pin_action(args) -> None:
     """`glyph-db snapshot | pin-build | pin-list | pin-verify | snapshot-upload`。只写本机；
     清单推中心库走 `guji db push`（新清单登记的文本随 push 传 R2），`snapshot-upload --execute` 单独补传。"""
@@ -346,9 +370,10 @@ def _pin_action(args) -> None:
     if need_pin and not args.pin:
         print(f"{args.action} 要 --pin N"); sys.exit(1)
     if args.action == "snapshot":
+        ex = G.load_exclude(args.exclude_list, args.exclude_batch or "")
+        ex = _with_standing_exclude(ws, ex, G)
         out = G.snapshot(ws, note=args.note or "", require_clean=not args.allow_dirty,
-                         gate_waive=args.gate_waive or "",
-                         exclude=G.load_exclude(args.exclude_list, args.exclude_batch or ""))
+                         gate_waive=args.gate_waive or "", exclude=ex)
     elif args.action == "pin-build":
         out = ([G.build_pinned_db(ws, args.pin, force=args.force)] if args.pin
                else G.ensure_pins(ws) if not args.force

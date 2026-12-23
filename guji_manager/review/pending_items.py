@@ -372,7 +372,7 @@ def _keep_resolved(r: dict, doc: dict, fp: str, fp_reopen: bool = True) -> bool:
 def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[str, str] | None = None,
               by: str = "", at: str | None = None, close_missing: bool = True,
               keep_src: tuple[str, ...] = (), fp_reopen: bool = True, us: dict[str, int] | None = None,
-              stamps: dict[str, str] | None = None) -> dict:
+              stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None) -> dict:
     """机器跑完一轮（或导入旧单）：新单上的每一格对到条目，只动有变化的。
 
     - `us`：{格号: u}（`u_stamp.u_map`，册有字格身份账才给）。给了就**最先按 u 认**（重切、补删字后格号变了也认得上），
@@ -387,6 +387,9 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
     - `stamps`：{格号: 出卡时的页状态戳}（`pending_cells` 的 `stamps`，2026-12-22）。写成条目**顶层**键 `page_sha`（同 `u`／`fp`，
       **不进 doc**、不影响键、去重、指纹）：开新条目时带上；已有条目只在这次本来就要动（挪格、图变、重开）时换成新戳，
       单为补戳不重写任何条目（已有卡没戳＝投票不带戳，走无戳的老路）。没给戳的格什么都不写。
+    - `boxes`：{格号: 框}（`review.item_frame.frame_of_u`，按 u 取现行切分的框，CV0 12-23）。写成条目**顶层**键 `box`
+      （同 `u`／`fp`，不进 doc、不影响键、去重、指纹）：开新条目时带上；已有条目只在**已经带框**（重切后换成新框）或这次本来就要
+      挪格／图变／重开时才写，单为补框不重写任何条目（旧条目补框走 `ops/item_reframe`）。没给框的格什么都不写。
     返回各项计数与明细。"""
     at = at or now()
     fps = fps or {}
@@ -431,7 +434,8 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
         if r is None:
             new = store.put(None, op="open", by=by, at=at, id=new_id(store.text_id, store.chapter, cell, at, src),
                             cell=cell, fp=fp, state=want, doc=doc, src=src, **({"u": u} if u is not None else {}),
-                            **({"page_sha": stamps[c.get("cell") or ""]} if stamps and stamps.get(c.get("cell") or "") else {}))
+                            **({"page_sha": stamps[c.get("cell") or ""]} if stamps and stamps.get(c.get("cell") or "") else {}),
+                            **({"box": boxes[cell]} if boxes and boxes.get(cell) else {}))
             seen.add(new["id"])
             out["开"].append(cell)
             continue
@@ -489,6 +493,11 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                     if r.get("event"):
                         d2.setdefault("prior", {"id": r["event"]})
                     upd["doc"] = d2
+        nb = (boxes or {}).get(cell)
+        if nb and nb != r.get("box") and (r["state"] == "open" or "reopen" in ops) and (
+                r.get("box") or any(o in ops for o in ("move", "fp", "reopen"))):
+            upd["box"] = nb
+            ops.append("box")
         if upd and (r["state"] != "resolved" or "reopen" in ops):
             new_sha = (stamps or {}).get(c.get("cell") or "") or None
             card_moved = any(o in ops for o in ("move", "fp", "reopen"))      # 卡重新摆出来了（挪格／图变／重开）：有戳没戳都按这次的

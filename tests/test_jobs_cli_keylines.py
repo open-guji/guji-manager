@@ -124,3 +124,26 @@ def test_missing_pack_is_terminal_not_env():
     m = "FileNotFoundError: R2 里没有 vol02 的产物包（guji products pack list 看看）"
     assert _is_missing_pack("base", m)
     assert not _is_missing_pack("prep", m) and not _is_missing_pack("base", "连不上 R2")
+
+
+def test_pack_name_taken_precheck(monkeypatch):
+    """同名包 R2 里已有（后汉书 #31127／#31140：包由别的单存过，409 后被当环境失败反复重派）→ 交单拒。"""
+    from guji_manager.jobs import cli
+    from guji_manager.datastore import packs as P
+    labels = ["cv0.12.17.dev571pgfd389e596c0e-c6-g-b4eb56-a21-relax-on-hhs22-50"]
+    monkeypatch.setattr(P, "pack_labels", lambda book, src=None, ws=None: labels)
+    spec = {"kind": "rerun", "book": "22", "cv": "fd389e596c0ea2dcf2230d17e7220a8902ee972f",
+            "output": {"change": "a21-relax-on-hhs22-50", "pack": True}, "ws_glob": "988g25ri0x-*"}
+    assert "同名包已存在" in cli._pack_name_taken(spec)
+    assert cli._pack_name_taken({**spec, "output": {"change": "a21-relax-off-hhs22-50", "pack": True}}) is None   # 名字不同
+    assert cli._pack_name_taken({**spec, "cv": "0" * 40}) is None                                                 # 别的 cv
+    assert cli._pack_name_taken({**spec, "output": {"change": "a21-relax-on-hhs22-50", "pack": False}}) is None    # 不存包
+    monkeypatch.setattr(P, "pack_labels", lambda *a, **k: (_ for _ in ()).throw(SystemExit("没配")))
+    assert cli._pack_name_taken(spec) is None                                                                     # 查不了放过
+
+
+def test_pack_exists_409_is_terminal():
+    from guji_manager.jobs.runner import _is_pack_exists
+    m = "CentralError: 409 exists: 包 products/x/19/a/part-000.tgz 已存在，只增不改；换个名字"
+    assert _is_pack_exists("push", m)
+    assert not _is_pack_exists("base", m) and not _is_pack_exists("push", "连接超时")
