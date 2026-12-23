@@ -17,6 +17,7 @@ on:
 env:
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（仓外，见 owner_ids；仓库 secret 没设时为空，走过渡期退路）
   CV_TAG: v0.10.69
+  MANAGER_TAG: v0.8.119   # land-web 用的 guji-manager 版本；换版本改这一行（GM2 通知 tag 后再换）
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
@@ -39,6 +40,7 @@ jobs:
         run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.MANAGER_TAG }}   # 固定用发布的 tag，不跟 dev（GM4 12-23 20:00Z：f27c0456 未回放就进 dev，land-web 跟 dev 会直接用上）
           path: guji-manager
       - uses: actions/checkout@v4
         with:
