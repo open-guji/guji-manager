@@ -34,7 +34,34 @@ DARK = 110                                      # 暗像素灰度线（同 page_
 
 def load_thresholds(path: Path | str | None = None) -> dict:
     """阈值表；``path`` 缺省读包内 `config/cut_conservation.json`。"""
-    return json.loads(Path(path or THRESHOLD_FILE).read_text(encoding="utf-8"))
+    thr = json.loads(Path(path or THRESHOLD_FILE).read_text(encoding="utf-8"))
+    import os
+    if os.environ.get("GUJI_COL_LEAK_MODE") in ("warn", "block"):          # 紧急退回只告警，不改阈值表
+        thr["uncovered"]["mode"] = os.environ["GUJI_COL_LEAK_MODE"]
+    return thr
+
+
+WAIVER_FILE = Path(__file__).parent / "config" / "col_leak_waivers.json"
+
+
+def load_waivers(path: Path | str | None = None) -> dict:
+    try:
+        return (json.loads(Path(path or WAIVER_FILE).read_text(encoding="utf-8")).get("waivers")) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def blocking_cols(book: str, res: dict | None, waivers: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """能挡标 main 的有墨 0 格列＝主指标口径（不含 banxin_by_cut／neighbor_leaf）里没被按页豁免的。
+    返回 (挡的, 已豁免的)；豁免的仍要在判词里列出，不静默放过。banxin_merged 不自动排除（可能真丢整列），要看图后写豁免。"""
+    waivers = load_waivers() if waivers is None else waivers
+    block, waived = [], []
+    for x in (res or {}).get("uncovered_cols", []):
+        if x["原因"] in ("banxin_by_cut", "neighbor_leaf"):
+            continue
+        w = waivers.get(f"{book}:{x['页']}")
+        (waived if w else block).append({**x, "豁免": w} if w else x)
+    return block, waived
 
 
 # ── 几何 ─────────────────────────────────────────────────────────────────────

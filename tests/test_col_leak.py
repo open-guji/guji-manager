@@ -149,8 +149,10 @@ def test_close_check_item_2f_warns_only_by_default(tmp_path, monkeypatch):
     monkeypatch.setattr(RC, "_book_yaml", lambda b: None)
     monkeypatch.setattr(PL, "raw_image_fn", lambda ws, y: _img(_text_canvas(set(range(1, 9)))))
     store = NS(root=tmp_path / "root")
+    monkeypatch.setenv("GUJI_COL_LEAK_MODE", "warn")          # 12-23 起缺省 block；这里测 warn 档
     it = CC._col_leak("bk", [1], store, tmp_path)
     assert it["status"] == "pass" and "⚠只告警：1 列" in it["detail"] and it["data"]["uncovered_cols"][0]["原因"] == "split"
+    monkeypatch.delenv("GUJI_COL_LEAK_MODE")
     monkeypatch.setattr(CL, "load_thresholds", lambda p=None: {**json.loads(CL.THRESHOLD_FILE.read_text(encoding="utf-8")),
                                                                "uncovered": {**json.loads(CL.THRESHOLD_FILE.read_text(encoding="utf-8"))["uncovered"], "mode": "block"}})
     assert CC._col_leak("bk", [1], store, tmp_path)["status"] == "fail"
@@ -223,7 +225,7 @@ def test_counts_for_summary_match_metric_口径(tmp_path):
     d = _pack(tmp_path, {1: 0, **{c: 20 for c in range(2, 9)}})
     r = CL.check_pack(d, _img(_strip_canvas({2, 3, 4, 5, 6, 7, 8})))
     c = CL.counts(r)
-    assert c["EDGE_STRIP_PAGES"] == 1 and c["UNCOVERED_INK_COLS"] == 0 and c["mode"] == "warn"
+    assert c["EDGE_STRIP_PAGES"] == 1 and c["UNCOVERED_INK_COLS"] == 0 and c["mode"] == "block"
     d = _pack(tmp_path, {c: 20 for c in range(1, 9)}, name="noimg")
     c = CL.counts(CL.check_pack(d, lambda p: None))
     assert c["UNCOVERED_INK_COLS"] is None and c["UNCOVERED_INK_COLS_MARGIN"] is None        # 没图：图像侧 null，不写 0

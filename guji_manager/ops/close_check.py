@@ -358,8 +358,11 @@ def _col_leak(book: str, pages, store, ws: Path) -> dict:
         return _item("2f", name, PASS, f"{res['ink_pages']} 页读图，没有「0 格而原图有字」的列{es_txt}{tw_txt}", {"edge_strip_pages": es[:200], "outer_strip_pages": res.get("outer_strip_pages", [])[:200]} if (es or res.get("outer_strip_pages")) else None)
     head = "、".join(f"{x['页']}:{x['列']}" for x in uc[:12]) + ("…" if len(uc) > 12 else "")
     why = "、".join(sorted({x["原因"] for x in uc}))
-    blocking = res["mode"] == "block"
-    detail = (f"{'' if blocking else '⚠只告警：'}{len(uc)} 列 0 格而原图有字（页:列 {head}；原因 {why}）——整列没进文本，看图核；"
+    bl, wv = CL.blocking_cols(book, res)
+    blocking = res["mode"] == "block" and bool(bl)
+    if wv:
+        tw_txt += "；⚠已按页豁免 " + "、".join(f"{x['页']}（{(x['豁免'] or {}).get('原因', '')}）" for x in wv[:8]) + "（留痕，换图／重拆后复核）"
+    detail = (f"{'⛔' if blocking else '⚠只告警：'}{len(uc)} 列 0 格而原图有字（页:列 {head}；原因 {why}）——整列没进文本，看图核；"
               f"中间空洞列 {len(res['interior_zero_cols'])} 列{es_txt}{tw_txt}")
     return _item("2f", name, FAIL if blocking else PASS, detail, {"uncovered_cols": uc[:200], "interior_zero_cols": res["interior_zero_cols"][:200],
                                                                    "edge_strip_pages": es[:200]})

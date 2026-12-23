@@ -901,7 +901,7 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     s["pass"] = (not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
                  and not s.get("unchanged")   # 候选与 main 一字不差＝空跑换名，不许标 main
                  and not (s.get("page_leak") or {}).get("block")   # 整页漏切不许标 main
-                 and not _col_leak_blocks(s.get("page_leak")))     # 有墨 0 格列：阈值表 uncovered.mode＝block 才挡（缺省只报警）
+                 and not _col_leak_blocks(s.get("page_leak"), s.get("book")))     # 有墨 0 格列：阈值表 uncovered.mode＝block 才挡（缺省只报警）
     # 2e 判停：4a 三数非 0 不算过（单独一项，不改 pass＝能不能标 main）
     s["pass_2e"] = bool(s["pass"] and (s.get("exit_4a") or {}).get("pass"))
     s["secs"] = round(time.time() - t0, 1)
@@ -928,9 +928,10 @@ def unchanged_vs_main(pm: Path, pc: Path, book: str, main: str, got: str) -> str
     return f"候选包 {got} 与 {main} 各步产物一字不差（存包前一页都没重跑，多半是执行方空跑 0 页）"
 
 
-def _col_leak_blocks(pl: dict | None) -> bool:
+def _col_leak_blocks(pl: dict | None, book: str | None = None) -> bool:
+    from . import col_leak as CL
     cl = (pl or {}).get("col_leak") or {}
-    return cl.get("mode") == "block" and bool(cl.get("uncovered_cols"))
+    return cl.get("mode") == "block" and bool(CL.blocking_cols(book or "", cl)[0])
 
 
 def verdict_line(s: dict) -> str:
@@ -959,7 +960,7 @@ def verdict_line(s: dict) -> str:
             + ((f"｜⚠整列被闸拒 {len(rc)} 列（页:列 " + "、".join(f"{x['页']}:{x['列']}" for x in rc[:10]) + ("…" if len(rc) > 10 else "")
                 + "，含 non_body_column 假竖线劈列）——该列字整列没进文本，落册前看图")
                if (rc := (s.get("page_leak") or {}).get("rejected_cols")) else "")
-            + ((f"｜{'⛔' if cll['mode'] == 'block' else '⚠'}有墨 0 格列 {len(uc)} 列（页:列 "
+            + ((f"｜{'⛔' if cll['mode'] == 'block' and _col_leak_blocks(s.get('page_leak'), s.get('book')) else '⚠'}有墨 0 格列 {len(uc)} 列（页:列 "
                 + "、".join(f"{x['页']}:{x['列']}" for x in uc[:10]) + ("…" if len(uc) > 10 else "")
                 + "；原因 " + "、".join(sorted({x['原因'] for x in uc})) + "）——原图这列有字而一格没切，落册前看图")
                if (cll := ((s.get("page_leak") or {}).get("col_leak") or {})) and (uc := cll.get("uncovered_cols")) else "")
@@ -968,6 +969,8 @@ def verdict_line(s: dict) -> str:
                if (es := ((s.get("page_leak") or {}).get("col_leak") or {}).get("edge_strip_pages")) else "")
             + (f"｜{_CLW['text']}" if s.get("page_leak") is not None and (_CLW := __import__("guji_manager.col_leak", fromlist=["x"]).three_way((s["page_leak"] or {}).get("col_leak")))
                and (_CLW["state"] != "ok" or _CLW.get("hit") or _CLW.get("odd_cols")) else "")
+            + ((f"｜⚠有墨 0 格列已按页豁免 {len(wv)} 页（" + "、".join(f"{x['页']}（{(x['豁免'] or {}).get('原因', '')}）" for x in wv[:8]) + "）——豁免留痕，仍要在换图／重拆后复核")
+               if (wv := __import__("guji_manager.col_leak", fromlist=["x"]).blocking_cols(s.get("book") or "", (s.get("page_leak") or {}).get("col_leak"))[1]) else "")
             + ("｜⚠漏列自检没跑（页漏切检查本身出错）——不代表没漏列" if s.get("page_leak") is None and s.get("page_leak_error") else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"

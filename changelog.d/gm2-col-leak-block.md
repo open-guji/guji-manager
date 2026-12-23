@@ -1,0 +1,1 @@
+- 整列漏切自检主指标转拦（标 main／close-check 2f）：阈值表 uncovered.mode 缺省改 block（GUJI_COL_LEAK_MODE=warn 可退回只告警）；只挡主指标口径（不含版心／邻叶）；banxin_merged 不自动排除；按页豁免写 config/col_leak_waivers.json（键「册id:页号」，要写原因与依据，判词仍列出）；没算仍明说「没算」不拦。页缘半列与边外字仍只告警。
