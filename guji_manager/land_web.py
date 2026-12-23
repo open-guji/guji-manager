@@ -187,12 +187,25 @@ def ledger_cells(db, ws: str, vols) -> dict[str, dict[int, str]]:
 def ledger_cell_mismatch(v: dict, bt_a: str | None, cells: dict[int, str] | None) -> str | None:
     """身份账里这个 u 现行的格号 ≠ book-text 里这个 u 的格号：不落（任何档），列进报告交人看。
     账与文本两边对同一个 u 指的不是同一格（换包撤回、重切后账没跟上等），按 u 落字会落到错的位置或让票的所见对不上。
-    账里没这个 u（已退役）由 ``stale_sheet`` 管；读不到账不核。"""
-    if v.get("_from_event") or not cells or not bt_a or not isinstance(v.get("u"), int):
+    账里没这个 u（已退役）由 ``stale_sheet`` 管；读不到账不核。
+    12-23 起人裁事件补落（--from-batch）和点名落字（--cell-file）也核：后汉书／汉书／三国志书文 u 与账有 1.4 万格错位（WYG），只按 u 会落到隔壁格（GM4）。"""
+    if not cells or not bt_a or not isinstance(v.get("u"), int):
         return None
     la = cells.get(int(v["u"]))
     if la is not None and la != bt_a:
         return f"身份账里 u {v['u']} 在 {la}，book-text 里在 {bt_a}（账与文本格号不一致，不落，等对齐）"
+    return None
+
+
+def cell_file_a_mismatch(v: dict, bt_a: str | None) -> str | None:
+    """点名表（--cell-file）给了「格号」列：u 和格号两样都要对上 book-text 现文本，对不上就不落（WYG 12-23，三史书文 u 与账错位）。
+    格号可带册前缀（册:页:列:格）；没给格号的行不核（只按 u，老用法）。"""
+    if not str(v.get("item") or "").startswith("cell-") or not v.get("a") or not bt_a:
+        return None
+    a = str(v["a"])
+    a = a.split(":", 1)[-1] if a.count(":") == 3 else a
+    if a != bt_a:
+        return f"点名表格号 {v['a']} ≠ book-text 里 u {v.get('u')} 的格号 {bt_a}（u 与格号对不上，不落，转待审）"
     return None
 
 
@@ -324,7 +337,8 @@ def _read_cells(path) -> list[dict] | None:
         return None
     import csv
     with open(path, encoding="utf-8", newline="") as f:
-        return [{"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": (r.get("出处") or "").strip() or None} for r in csv.DictReader(f, delimiter="\t")]
+        return [{"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": (r.get("出处") or "").strip() or None,
+                 "a": (r.get("格号") or "").strip()} for r in csv.DictReader(f, delimiter="\t")]
 
 
 def iso(ms) -> str:
@@ -1052,6 +1066,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_stale))
                 continue
             why_led = ledger_cell_mismatch(v, cell["a"], led_cells_all.get(vol))
+            if not why_led:
+                why_led = cell_file_a_mismatch(v, cell["a"])
             if why_led:                           # 账与文本对这个 u 指的格号不同：不落，进报告（12-22 后汉书 01）
                 slow["身份账与 book-text 格号不一致"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))
