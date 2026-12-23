@@ -39,3 +39,14 @@ def test_plan_needs_blank_mark_and_free_slot():
     cord2["pages"][0]["cells"].insert(0, {"a": "82:1:1", "box": [0, 0, 0, 0]})
     with pytest.raises(ValueError, match="已存在"):
         plan(char2, cord2, 82, 1, 1, "二", 40)
+
+
+def test_ink_outside_flags_stroke_beyond_box():
+    from PIL import Image, ImageDraw
+    from guji_manager.ops.blank_to_cell import ink_outside
+    im = Image.new("L", (400, 400), 255)
+    d = ImageDraw.Draw(im)
+    d.rectangle([110, 100, 190, 110], fill=0)          # 框内上横
+    d.rectangle([110, 175, 190, 185], fill=0)          # 下横落在框外（框 y=100..160）
+    assert "下" in ink_outside(im, [100, 100, 100, 60]) and "上" not in ink_outside(im, [100, 100, 100, 60])
+    assert not ink_outside(im, [100, 100, 100, 100])    # 框加高后罩住

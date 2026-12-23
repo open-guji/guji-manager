@@ -74,6 +74,28 @@ def plan(char: dict, cord: dict, page: int, col: int, slot: int, ch: str, u: int
     return {"a": a, "box": new_box, "cord_index": idx, "char_index": j}
 
 
+def ink_outside(image, box, margin: int = 45, thr: int = 128, frac: float = 0.03) -> dict[str, float]:
+    """框外紧邻处（上／下／左／右各 ``margin`` 像素的条带）的墨比例；超过 ``frac`` 的方向放进返回值，说明框可能没罩住连着的笔画。
+    ``image`` 是 PIL 图或路径；框 [x,y,w,h]（页图像素）。条带越界的部分截掉；条带为空不报。"""
+    import numpy as np
+    from PIL import Image
+    im = image if hasattr(image, "convert") else Image.open(image)
+    g = np.asarray(im.convert("L"))
+    H, W = g.shape
+    x, y, w, h = box
+    strips = {"上": (x, max(0, y - margin), x + w, y), "下": (x, y + h, x + w, min(H, y + h + margin)),
+              "左": (max(0, x - margin), y, x, y + h), "右": (x + w, y, min(W, x + w + margin), y + h)}
+    out = {}
+    for k, (x0, y0, x1, y1) in strips.items():
+        x0, x1, y0, y1 = max(0, x0), min(W, x1), max(0, y0), min(H, y1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        r = float((g[y0:y1, x0:x1] < thr).mean())
+        if r > frac:
+            out[k] = round(r, 3)
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="cord blank 标记 → 字格（缺省干跑）")
     ap.add_argument("--dir", required=True, help="版本目录（含 <vol>.char.json、<vol>.cord.json）")
@@ -85,6 +107,8 @@ def main(argv=None) -> int:
     ap.add_argument("--u", type=int, required=True)
     ap.add_argument("--box", default=None, help="x,y,w,h；缺省沿用 blank 标记的框")
     ap.add_argument("--basis", required=True, help="依据：看图人／事件号／GUJI 号（必填，写进输出供提交信息用）")
+    ap.add_argument("--image", default=None, help="这页原图（PNG）；给了就查框外紧邻处有没有连着的墨迹，有就拒落、要核框")
+    ap.add_argument("--accept-box", action="store_true", help="框外有墨但已核过框（真是相邻字的墨）：放行")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
     d = Path(a.dir)
@@ -96,6 +120,13 @@ def main(argv=None) -> int:
     except ValueError as e:
         print(f"✗ {e}", file=sys.stderr)
         return 2
+    if a.image:
+        ink = ink_outside(a.image, r["box"])
+        if ink and not a.accept_box:
+            print(f"✗ 框外紧邻处有连着的墨迹（方向：比例）{ink}：框可能没罩住笔画，核框后用 --box 重给，或确认无误加 --accept-box", file=sys.stderr)
+            return 3
+    else:
+        print("ⓘ 没给 --image，没查框外墨迹；落字前请对图核框（上下横是否都在框里）")
     print(f"{'写入' if a.apply else '干跑'}：{a.vol} 格 {r['a']} 「{a.char}」 u{a.u} 框 {r['box']}；依据 {a.basis}")
     if a.apply:
         cf.write_text(dumps(char), encoding="utf-8", newline="\n")
