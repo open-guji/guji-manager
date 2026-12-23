@@ -1,2 +1,0 @@
-- 新增 `guji uid retire-plan <册>`：按现行 main 包（或 `--products`）重算要退的号，剔掉书文在用、还有决定／未关待审／事件锚挂着的，出 可退.tsv／保留.tsv；缺省干跑，`--write` 先备份、只标 gone、写后 verify，有被挡住的号／并号／退页／叠格并回就不写，刻例引用需人核后加 `--glyph-checked`。
-- 标 main 后的入账钩子（`uid promote`）入账前自动跑一遍 retire-plan（只干跑）：这份包会让账里号作废／并走／退页时，stderr 报数字，清单写到 `<数据目录>/…/feedback/uid/retire-plan/<册>.<标签>.可退.tsv／保留.tsv`；只读本机已拉的决定和待审，不扫库；失败不挡入账。
