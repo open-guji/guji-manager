@@ -183,6 +183,8 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     out = {"status": status, "entered": r["entered"], "label": label, "u_max": r["u_max"], "via": r["via"]}
     if r.get("stale_shrink"):
         out["stale_shrink"] = r["stale_shrink"]
+    if r.get("blank_pages"):
+        out["blank_pages"] = r["blank_pages"]      # 整页没字、没发号的页：真空白页是对的，没认出字的页要有人看（12-23 总管令：进摘要）
     if renamed:
         out["renamed_ids"] = len(renamed)
     if push and (status not in ("unchanged", "stale_shrink") or renamed):

@@ -138,3 +138,11 @@ def test_push_incomplete_reason_and_no_auto_main(tmp_path, monkeypatch):
     assert r and "严格停" in r
     assert C._incomplete_reason(NS(book="bk2", incomplete=None), tmp_path) is None
     assert C._incomplete_reason(NS(book="bk2", incomplete="手给"), tmp_path) == "手给"
+
+
+def test_zero_pages_with_skipped_page_type_are_reported(tmp_path):
+    _book(tmp_path, pages=(2, 3))
+    (tmp_path / "bk" / "border_detect_gate" / "p0002.json").write_text(
+        json.dumps({"border_detect_gate_manifest": {"page_type": "label"}}), encoding="utf-8")
+    pc = PG.check(tmp_path, "bk")
+    assert pc["zero_skipped"] == {"2": "label"} and "2:label" in PG.note(pc)
