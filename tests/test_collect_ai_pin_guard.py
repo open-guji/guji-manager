@@ -31,3 +31,13 @@ def test_ai_does_not_override_human(tmp_path):
 def test_same_char_not_held(tmp_path):
     data = _setup(tmp_path, [_row(7, "宫", "human", "t")])
     assert not C.ai_overrides_pin(data, "006", _char([(7, "x")]), {"1:1:7": ("宫", "AI")})
+
+
+def test_voided_human_row_not_counted(tmp_path, monkeypatch):
+    r = _row(9, "宫", "human", "t"); r["id"] = "evt_voided"
+    data = _setup(tmp_path, [r])
+    import guji_manager.feedback.glyph_audit as G
+    monkeypatch.setattr(G, "voided_event_ids", lambda: frozenset({"evt_voided"}))
+    assert not C.ai_overrides_pin(data, "006", _char([(9, "x")]), {"1:1:9": ("官", "AI")})
+    monkeypatch.setattr(G, "voided_event_ids", lambda: frozenset())
+    assert C.ai_overrides_pin(data, "006", _char([(9, "x")]), {"1:1:9": ("官", "AI")})
