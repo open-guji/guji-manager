@@ -1,1 +1,0 @@
-- `evidence.make_event_check`（land_gate 核「事件」依据）：逐格 `decision/list?u=` 查到第 21 个不同的格起，改为整册（human＋reader）拉一次、在本机按 u 找（12-23 逐格查一天 1,990 次、共 1.11 亿行）；判定不变。

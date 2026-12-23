@@ -1,1 +1,0 @@
-- `tools/gm4_monitor.py`：`void_human_exemplars`（读 u_void 事件、逐刻例回查，读量大）一天只跑第一趟（UTC 日期标记文件，目录 `GM4_MONITOR_STATE`，缺省 `~/.cache/gm4_monitor`）；`--daily` 强制跑。原来随每小时的监控一起跑。

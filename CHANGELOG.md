@@ -2,6 +2,18 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.121] - 2026-12-23
+
+> 发版说明（GM2）：加开关 GUJI_SEG_SHOWN_LAND（缺省关，不改任何书文）：开了以后切分档带字旧人裁的跳过表放行（hold 行除外），由 GM4 凭用户在卡上的选择开；另带 void_human_exemplars 按册按主键翻页读（只改读法）、换包列无裁定改字、blank_to_cell、GM4 监控与其它 dev 小改。
+
+- `evidence.make_event_check`（land_gate 核「事件」依据）：逐格 `decision/list?u=` 查到第 21 个不同的格起，改为整册（human＋reader）拉一次、在本机按 u 找（12-23 逐格查一天 1,990 次、共 1.11 亿行）；判定不变。
+- `tools/gm4_monitor.py`：`void_human_exemplars`（读 u_void 事件、逐刻例回查，读量大）一天只跑第一趟（UTC 日期标记文件，目录 `GM4_MONITOR_STATE`，缺省 `~/.cache/gm4_monitor`）；`--daily` 强制跑。原来随每小时的监控一起跑。
+- **切分档带字旧人裁照落开关**：环境变量 GUJI_SEG_SHOWN_LAND=1 时，seg_shown 跳过表里没标 hold 的行放行（land-web／收单落字）；hold 行（殿本 43 u127「以」有更晚的用户整簇裁定、史記 30 u70「第」待 SJ 看图）仍拦。缺省关，行为不变，不改任何书文；开不开由 GM4 凭用户在卡上的选择定。（GM2）
+- swap：书文有字、没有生效逐格裁定、新包是另一字的格（已保书文）随干跑报告出清单 `keep_text_volNN.tsv`，并在 notes 里报条数；blank_to_cell 加 `--image` 查框外紧邻墨迹（有就拒落，核框后可 `--accept-box`）。GM2 12-23，I2/B6 缺口①。
+- **gm4_monitor：void_human_exemplars 只在带 `--daily` 的那一趟跑（GM4 12-23）**：aced39df 靠标记文件判「一天一次」，云端／Actions 每次新容器标记留不下来，等于每趟都跑。改成只认 `--daily`（每日 11:07Z 全量档带上），每小时的 tick 不带。读法每册只读一遍（276ed25b）保留。
+- **gm4_monitor 的 void_human_exemplars 读量降到每册一遍（GM4 12-23）**：原来对每 40 个已撤事件号各发一条 `glyph_admissions … json_extract IN` 查询，每条都扫该册全部刻例行（殿本一趟 447 条、约 5 万行一条，全天 0.70 亿行）；改成每册按主键（ws, instance_id）翻页读一遍 human 刻例，本地对事件号。全唐文、康熙对拍结果一致（值、n 都同）。该计数一天一次就够，请定时的一边别每小时跑。
+- **写库检查加「文意＋字形」通道 `basis=glyph_wenyi`（用户 12-23 在决定卡上选「放开」）**：混用字组以外的形近字，AI 裁定在「文意高把握（`wenyi.conf=high`）＋至少两次看图读法（`vision_reads`，`by` 不同）都等于写入字＋上下文够＋不是登记异体」时放行，不再被「机器首选＝整理本≠文意，须看图」拦下；候选、u、码位归一、待审标记照旧核。所有书适用，夹注半格也认（`ai_hold.jiazhu_ai_allowed`）。不要求两次看图互相独立（要独立证据仍走 `blind2`）；记 level=ai，不盖人裁。
+
 ## [0.8.120] - 2026-12-23
 
 > 发版说明（GM2）：**首次建账错位闸**（旧裁定与现行切分大面积对不上、移一列／一格后反而对上就整次不建账并列页号，标 main 照常成功；从书文建账也过同一闸；GUJI_UID_FIRST_BIND_OK=1 放行），SGW 可去掉 GUJI_UID_ON_PROMOTE=0；人裁读取按册名数值认各写法（land-web、收单、换包；GM4 干跑康熙 03、殿本 01 待落 0、改字 0）；夹注点名批加 kx-jz-wenyi04-1223（康熙 04 文意 7 格）；册名各写法清单统一到 volkey.spellings。land-web 的 MANAGER_TAG 要由 GM4 改。
