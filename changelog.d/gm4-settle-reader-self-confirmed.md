@@ -1,0 +1,1 @@
+- settle-sync：读者票由投票人自己确认（会员／admin，confirmed_by＝submitted_by）不再当「已落定裁定」关待审卡（MJ 12-23 脉经 1 册 6 张误关）；editor 确认别人的票、人裁照旧。对所有书生效
