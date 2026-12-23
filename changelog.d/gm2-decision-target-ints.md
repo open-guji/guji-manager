@@ -1,1 +1,0 @@
-- PATCH（12-23，GM2）：提交决定前（`decisions_sync.check_keys`，pending 推送、submit_events、divert 都过）拒 `extra._ev.target` 的 page／col／slot 不是整数的行，报前 5 个 id。夹注半格字母（8a）只能在 key 里，不能整个写进 slot（12-23 后汉书 sanshi-gold-1222 批把 8a 写进 slot，cv 读口 Event 校验失败，整本书的准备人裁自检都挂）。

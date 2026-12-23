@@ -1,1 +1,0 @@
-- 新增只读检查 `guji_manager.ops.col_ink_check`：对比页图上的字墨竖带与书文 cord.json 格框，找「图上有一列字、书文没有这一列的格」的页（整列漏字，账、包也漏的查得出）；输出 `BOOK.<ws>.<册>.COLINK.MISSING_COL_PAGES` TVQ 与明细 tsv。后汉书 31、史記 03、康熙 03 试跑 0 误报，汉书 12 册命中 6 页（12-23）。

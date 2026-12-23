@@ -1,2 +1,0 @@
-- DecisionsClient.iter 加 `cache=True`（缺省关）：只给 book 时整 ws 按 ts 索引拉一遍缓存 45 秒、本机按册筛（服务端「ws＋book 按 ts 排序」无对应索引，每页先扫该 ws，是 12-23 04Z decision/list 首页 ~1030 次读量的来源）。只有 decision_consume（vol_rows／_odd_book_rows，sweep／audit）开了；cli_cellvotes 跨批去重是写前查重，不开；写前查人裁的不开。汉书 2 册、全唐文 1 册与旧写法逐条一致。
-- DecisionsClient 每个请求带 `x-guji-src: <GUJI_ACTOR>/<命令名>`（原来没有，04Z 拆不出来源）。（GM4）
