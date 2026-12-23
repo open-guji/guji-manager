@@ -233,16 +233,21 @@ def test_incremental_pull_drops_rows_voided_in_log(env):
     assert ds.pull(tmp, "w1", client=client)["void_dropped"] == 0            # 游标已前进
 
 
-def test_old_workspace_without_void_seq_does_full_once(env):
+def test_old_workspace_without_void_seq_replays_log_not_full(env):
+    """没有 void_seq 的旧工作区：重放整张留档剔旧行，不整表重拉；新工作区直接记当前 seq。"""
     client, tmp = env
     TABLE.extend([_row(1), _row(2)])
+    VOID.append((1, "e1", None))                      # 拉库前就撤了 e1 的留档：新工作区不该再剔别的
     ds.pull(tmp, "w1", client=client)
     root, _ = ds._dirs(tmp, "w1", "main")
-    st = json.loads((root / ds.STATE).read_text(encoding="utf-8")); st.pop("void_seq"); (root / ds.STATE).write_text(json.dumps(st), encoding="utf-8")
+    st = json.loads((root / ds.STATE).read_text(encoding="utf-8")); assert st["void_seq"] == 1
+    st.pop("void_seq"); (root / ds.STATE).write_text(json.dumps(st), encoding="utf-8")
     del TABLE[0]
+    CALLS.clear()
     r = ds.pull(tmp, "w1", client=client)
-    assert r.get("void_autofull") and _books(root) == {"e2"} and r["void_seq"] is not None
-    assert "void_seq" in json.loads((root / ds.STATE).read_text(encoding="utf-8"))
+    assert _books(root) == {"e2"} and r["void_dropped"] == 1 and "重放" in r["void_note"]
+    assert not any(c.get("q", {}).get("since_seq") == 0 and not c["q"].get("level") for c in CALLS)     # 没整表
+    assert json.loads((root / ds.STATE).read_text(encoding="utf-8"))["void_seq"] == 1
 
 
 def test_void_log_unreadable_does_not_advance_cursor(env, monkeypatch):

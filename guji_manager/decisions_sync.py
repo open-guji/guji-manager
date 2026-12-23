@@ -161,7 +161,8 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
     root, _ = _dirs(ws_dir, ws, branch)
     st = {"ws": ws, "branch": branch, "seq": 0} if full else _load_state(root, ws, branch)
     # 撤销留档做增量删除（0.8.116）：中心库撤决定是硬删，rowid 只增不减，增量取不到；留档表有递增 seq，按本机记的 void_seq 取新留档剔本机旧行。
-    # 12-22 23:00Z 前的撤销没有留档；没有 void_seq 的旧工作区第一次自动做一次整表（full），之后开始记。GUJI_PULL_NO_AUTOFULL=1 关这一次。
+    # 新工作区（seq=0，执行机每单清缓存就是这种）和 full：先取留档最大 seq 再拉表，拉下来的表已不含这些撤销，不用剔，也不整表重拉。
+    # 旧工作区没有 void_seq：从头重放整张留档（全库至多一两千行，只读两三页），不做整表；12-22 23:00Z 前的撤销没有留档，要核请手动 --full。
     void_dropped = 0
     void_note = ""
     if branch == "main":
@@ -169,14 +170,9 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
             mx = _void_max(ws, branch)
             if mx is not None:
                 st["void_seq"] = mx
-        elif st.get("void_seq") is None:
-            if os.environ.get("GUJI_PULL_NO_AUTOFULL") != "1":
-                res = pull(ws_dir, ws, branch=branch, client=client, full=True)
-                res["void_autofull"] = True
-                return res
-            void_note = "无 void_seq，未核旧撤销（GUJI_PULL_NO_AUTOFULL=1）"
         else:
-            got = _void_since(ws, int(st["void_seq"]), branch)
+            legacy = st.get("void_seq") is None
+            got = _void_since(ws, int(st.get("void_seq") or 0), branch)
             if got is None:
                 void_note = "读撤销留档失败，本次不前进游标"
             else:
@@ -185,6 +181,8 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
                     void_dropped = _drop_ids(root, set(vids))
                 st["void_seq"] = vlast
                 _save_state(root, st)
+                if legacy:
+                    void_note = "旧工作区首次按留档重放；12-22 23:00Z 前的撤销没有留档，要核请 decision pull --full"
     new = files = 0
     buf: dict[str, list[dict]] = defaultdict(list)
     buffered = 0
