@@ -310,6 +310,10 @@ def final_hold(carve_of, variants, vision_reads=None, book=None):
         t = getattr(e, "target", None)
         cell = getattr(t, "key", "") or ""
         vol = str(getattr(t, "book", "") or cell.split(":")[0])
+        if (getattr(e, "payload", None) or {}).get("basis") == "blind2":
+            # 两路盲看事件（GM3 12-23）：「须看图」类拦（IMAGE_ONLY_PAIRS、异体字对、太大／問間机器首选规则、机器首选＝整理本）正是盲看要解决的，不再拦；
+            # 照查的是：这格已有的看图读法与写入字相反、写入字与另一候选是按刻形记的字对（hold_reason 里的前两道）
+            return hold_reason(cell, vol, ch, others, vision_reads or {}, carve_of, frozenset(), pair_machine_rule=False)
         if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in others):
             return "须看图，待用户定（该字对暂不自动放）"
         from ..collect import context_pairs

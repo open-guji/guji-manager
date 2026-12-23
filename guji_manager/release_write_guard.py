@@ -64,7 +64,7 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     if p.get("basis") == "carved_form":     # 刻形通道（用户 12-22 14:42 PST，经 SJ）：库首位＝刻形＝独立看图才过；不查候选／码位归一／硬拦（正是要写刻形本身）
         return carved_form_problem(p)
     if p.get("basis") == "blind2":          # 两路盲看通道（GM3 12-23 口径，乙类）：四样齐才过；上下文／待审标记／u／码位另核，候选与硬拦同刻形通道不查（正是要写刻形本身）
-        return blind2_event_problem(e, p, norm=norm, u_of=u_of, exempt=exempt)
+        return blind2_event_problem(e, p, norm=norm, u_of=u_of, exempt=exempt, hold=hold)
     fields = {x for x in (p.get("cand") or "") if x} | {x for x in (p.get("machine"), p.get("ref")) if x}
     wrote = ch
     # ⓪ 待审原因：variant_tie（异体两可）、iron_near_pair（cv 铁近对）不凭上下文放（near_form_guard 只收紧，不拦）
@@ -149,14 +149,18 @@ def carved_form_problem(p: dict) -> str | None:
 
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+MIN_CONTROL_PER_SIDE = 3        # 对照格每侧至少 3 个真刻例（GM3 12-23）
 
 
 def blind2_problem(p: dict, *, batch=None, batch_open=None) -> str | None:
     """两路盲看通道 payload 核（``basis="blind2"``，规则页 ``通用/夹注点名批次放开口径-1223.md`` 乙类）：事件须同时带四样，缺一样、任一样不对都不放：
     ① 两路各自读出的字 ``blind_a``、``blind_b``，都必须等于写入字 ``shape``（两路不同＝不放；不看库首位，库首位不作证据）；
     ② 答案文件路径 ``answer_file`` 与封存的 sha256 ``answer_sha256``（64 位小写十六进制），表示答案是先封存后对照的；
-    ③ ``control_ok`` 必须是 ``True``：带对照的盲看，对照格全对（有一格错就不是 True）；
-    ④ 批名 ``batch`` 在点名名单（``夹注格AI放行批.txt``）里；调用方知道批名时（``batch=``）须与载荷里的一致。
+    ③ 对照：``control_ok`` 必须是 ``True``（对照格全对，有一格错就不是）；另带 ``control_n``（``{字: 该侧真刻例对照格数}``，
+       写入字与对字两侧都要，每侧 ≥ ``MIN_CONTROL_PER_SIDE``＝3）和 ``control_src``（对照格来源：书／格号，非空）——``control_ok`` 只是自称，数与来源可查；
+    ④ 批名 ``batch`` 在点名名单（``夹注格AI放行批.txt``）里；调用方知道批名时（``batch=``）须与载荷里的一致；
+    ⑤ 两路独立（GM3 12-23）：``blind_a_model``≠``blind_b_model``（都非空；模型相同时须另带不同的 ``blind_a_prompt``≠``blind_b_prompt``），
+       且 ``saw_text is False``（两路都没看过书文／写入字／候选）。
     看不清（``unclear``）也不放。→ 不放的原因；过 → None。上下文长度、待审标记等其余闸不在这里，由 ``blind2_event_problem`` ／
     ``ai_hold.jiazhu_batch_cell_ok`` 照旧核。"""
     ch = p.get("shape")
@@ -176,6 +180,24 @@ def blind2_problem(p: dict, *, batch=None, batch_open=None) -> str | None:
         return "两路盲看：没有答案封存 sha256（answer_sha256 须 64 位小写十六进制），不放"
     if p.get("control_ok") is not True:
         return "两路盲看：对照没有全对（control_ok 不是 True），不放"
+    cn = p.get("control_n")
+    if not isinstance(cn, dict) or ch not in cn or len([k for k in cn if k]) < 2:
+        return "两路盲看：没有两侧的对照格数（control_n 须为 {字: 格数}，写入字与对字两侧都要），不放"
+    for side, n in cn.items():
+        if not isinstance(n, int) or isinstance(n, bool) or n < MIN_CONTROL_PER_SIDE:
+            return f"两路盲看：「{side}」侧对照只有 {n!r} 个，每侧至少 {MIN_CONTROL_PER_SIDE} 个真刻例，不放"
+    csrc = p.get("control_src")
+    if not (isinstance(csrc, str) and csrc.strip()) and not (isinstance(csrc, (list, tuple)) and any(str(x).strip() for x in csrc)):
+        return "两路盲看：没有对照来源（control_src：书／格号），不放"
+    ma, mb = p.get("blind_a_model"), p.get("blind_b_model")
+    if not (isinstance(ma, str) and ma.strip() and isinstance(mb, str) and mb.strip()):
+        return "两路盲看：缺两路各自的模型（blind_a_model／blind_b_model），独立性查不了，不放"
+    if ma.strip() == mb.strip():
+        pa, pb = p.get("blind_a_prompt"), p.get("blind_b_prompt")
+        if not (isinstance(pa, str) and pa.strip() and isinstance(pb, str) and pb.strip() and pa.strip() != pb.strip()):
+            return f"两路盲看：两路模型相同（{ma}），又没有不同的 prompt 标识（blind_a_prompt／blind_b_prompt），不算独立，不放"
+    if p.get("saw_text") is not False:
+        return "两路盲看：saw_text 不是 False（须声明两路都没看过书文／写入字／候选），不放"
     pb = p.get("batch")
     if not isinstance(pb, str) or not pb.strip():
         return "两路盲看：事件没带批名（batch），不放"
@@ -188,9 +210,11 @@ def blind2_problem(p: dict, *, batch=None, batch_open=None) -> str | None:
     return None
 
 
-def blind2_event_problem(e, p: dict, *, norm, u_of=None, exempt=None) -> str | None:
+def blind2_event_problem(e, p: dict, *, norm, u_of=None, exempt=None, hold=None) -> str | None:
     """``check_event`` 的两路盲看分支：``blind2_problem`` ＋ 现有的上下文长度（≥MIN_CTX）、待审标记（hold_flag／variant_tie／iron_near_pair／diff_hold）、
-    u 与格号、码位归一。不查候选合集与硬拦（同刻形通道：要写的正是刻形字对）。"""
+    u 与格号、码位归一，＋ 硬拦复核（GM3 12-23）：前后字搭配（collocation_guard）、刻形字对、已有看图读法相反——撞了转待审。
+    不查「候选合集」（写入字本就可以在候选外，如要写的刻形字）。硬拦复核要 ``hold`` 回调（``majority.final_hold``）和载荷 ``cand``（这格的候选／对字，至少含一个不同于写入字的字）；
+    没有 ``hold`` 或没有 ``cand`` 就核不了，不放。"""
     why = blind2_problem(p)
     if why:
         return why
@@ -217,7 +241,41 @@ def blind2_event_problem(e, p: dict, *, norm, u_of=None, exempt=None) -> str | N
     again = canon_release(wrote, norm, level="ai", exempt=exempt)
     if again != wrote:
         return f"放行字「{wrote}」未按本书码位表归一（应为「{again}」）"
+    why = collocation_conflict(wrote, str(cx.get("L") or ""), str(cx.get("R") or ""))
+    if why:
+        return f"前后字搭配矛盾：{why}"
+    others = {x for x in (p.get("cand") or "") if x and x != wrote}
+    if not others:
+        return "两路盲看：事件没带候选／对字（cand），硬拦复核（刻形字对）核不了，不放"
+    if hold is None:
+        return "两路盲看：调用方没给硬拦复核（hold），不放"
+    why = hold(e, wrote, others, p.get("machine"), p.get("ref"))
+    if why:
+        return why
     return None
+
+
+_COLLOC = None
+
+
+def collocation_conflict(ch: str, left: str, right: str) -> str | None:
+    """前后字搭配硬检查（``tools/dianjiao/collocation_guard.conflict``）；装包后没有 tools/ 或读失败＝不检查（只拦不放）。
+    和 ``collect.collocation_conflict`` 同一张表；这里单独加载是因为 collect 已（懒）导入本模块，反过来导入会成环。"""
+    global _COLLOC
+    if _COLLOC is None:
+        _COLLOC = False
+        from pathlib import Path
+        f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "collocation_guard.py"
+        if f.exists():
+            try:
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("_guji_collocation_guard_rwg", f)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)            # type: ignore[union-attr]
+                _COLLOC = mod.conflict
+            except Exception:  # noqa: BLE001
+                pass
+    return _COLLOC(ch, left, right) if _COLLOC else None
 
 
 def check_batch(evs: Iterable) -> None:

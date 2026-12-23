@@ -92,6 +92,10 @@ def jiazhu_batch_cell_ok(ch: str, p, batch=None) -> tuple[bool, str]:
             return False, "两路盲看半格：事件没带足够上下文，不放"
         if p.get("hold_flag") or str(p.get("pending_reason") or "").startswith(("variant_tie", "iron_near_pair", "diff_hold")):
             return False, "卡上有 variant_tie／iron_near_pair／diff_hold 标记"
+        from .release_write_guard import collocation_conflict
+        why = collocation_conflict(ch, str(c.get("L") or ""), str(c.get("R") or ""))
+        if why:
+            return False, f"前后字搭配矛盾：{why}"
         return True, "两路盲看通道"
     return jiazhu_ai_allowed(ch, p)
 
