@@ -405,3 +405,28 @@ def test_evicted_repush_new_event_older_than_eviction_released(repo, conn):
     assert any("evt_new" in x for x in rep.repush_released)
     with pytest.raises(EvictedRepushRefused):
         import_commit(conn, repo, _commit(repo, _repush_files("来路作废", '{"event": "evt_old"}'), "c2"), dry_run=True)
+
+
+def test_bound_key_unanchored_accepted_when_u_matches_ledger(tmp_path, monkeypatch):
+    """绑定「未锚定」（点选没带框）但事件 u 在现行账里正是事件键那一格 → 采信；u 对不上或没有 u 不采信（康熙 03:68:4:16a「歲」）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager.feedback import consumers as cons
+
+    monkeypatch.setattr(cons, "_ledger_cell_of_u", lambda bk, pg, u, memo: {5: "9:3:1:1"}.get(u))
+    row = {"status": "unanchored", "bound": None, "key": "9:3:1:1"}
+    mk = lambda a: NS(id="e1", ts="t", target=NS(key="9:3:1:1", anchor=a))
+    bo = lambda book, page: {"e1": row}
+    assert cons._bound_key(mk({"u": 5}), "9", bo, {}) == "9:3:1:1"
+    assert cons._bound_key(mk({"u": 6}), "9", bo, {}) is None
+    assert cons._bound_key(mk({}), "9", bo, {}) is None
+
+
+def test_cluster_evidence_tags_cluster_events():
+    """整簇点选事件入库自带 selection／cluster／not_gold；普通事件不带。"""
+    from types import SimpleNamespace as NS
+    from guji_manager.feedback.consumers import _cluster_evidence
+
+    assert _cluster_evidence(NS(payload={"source": "cluster_judge", "doc_id": "b3_x"})) == \
+        {"selection": "整簇点选", "cluster": "b3_x", "not_gold": True}
+    assert _cluster_evidence(NS(payload={"evidence": {"gid": "g1", "selection": "整簇点选"}}))["cluster"] == "g1"
+    assert _cluster_evidence(NS(payload={"level": "human"})) == {}
