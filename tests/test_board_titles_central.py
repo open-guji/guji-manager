@@ -66,3 +66,23 @@ def test_render_does_not_wait_for_titles(monkeypatch):
         import time as _t
         _t.sleep(0.02)
     assert B._book_titles(now=101.0, sync=False) == {"b": "书"}
+
+
+def test_publish_skips_when_snapshot_fresh(monkeypatch):
+    """别的执行方刚发过（快照不到 300 秒）就不再发布，也不去建表；快照过期或读不到时间照旧发布。"""
+    B._last = 0.0
+    built = []
+    monkeypatch.setattr(B, "_central_db", lambda: (lambda fn: [{"at": "2099-01-01T00:00:00Z"}]))
+    db = lambda fn, *a, **k: built.append(1) or {"rows": []}      # noqa: E731
+    assert B.publish(db) is None and not built                      # 新鲜（未来时间 → 年龄 0）→ 跳过
+    B._last = 0.0
+    monkeypatch.setattr(B, "_central_db", lambda: (lambda fn: [{"at": "2000-01-01T00:00:00Z"}]))
+    monkeypatch.setattr(B, "_central", None)
+    B.publish(db, dry=True)                                         # dry 不查快照
+    assert built
+    B._last = 0.0
+    built.clear()
+    monkeypatch.setattr(B, "_central_db", lambda: (_ for _ in ()).throw(RuntimeError("连不上")))
+    assert B._snapshot_age() is None
+    B.publish(db, dry=True)
+    assert built                                                    # 读不到时间照旧发

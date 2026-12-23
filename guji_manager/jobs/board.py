@@ -269,6 +269,26 @@ def _overloaded(e: Exception) -> bool:
     return any(k in t for k in ("overloaded", "too many resources", "cpu time limit", " 500 ", " 502 ", " 503 ", " 504 ", "429", "internal"))
 
 
+
+def _snapshot_age(now=None) -> float | None:
+    """中心库里看板快照现有多旧（秒）：主键点查一行 `at`，很轻。读不到（没这行、连不上、时间认不出）→ None，调用方照旧发布。"""
+    try:
+        from .._cv import jobs_store as S
+        rows = _central_db()(lambda conn: S._rows(conn.execute(
+            "SELECT at FROM progress.metric WHERE book_id = '' AND vol = '' AND section = %s AND key = %s", (SECTION, KEY))))
+        if not rows:
+            return None
+        from datetime import datetime, timezone
+        at = datetime.fromisoformat(str(rows[0]["at"]).replace("Z", "+00:00"))
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        return max(0.0, (now or datetime.now(timezone.utc)).timestamp() - at.timestamp())
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        return None
+
+
 def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None = None) -> dict | None:
     """整理并写进 progress.metric。`db` 是 `store.DB`；失败只返回 None，不影响跑单。
     `min_gap` 覆盖节流秒数（空闲执行方用长一点，省中心库流量）。"""
@@ -276,6 +296,10 @@ def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None
     if not force and time.time() - _last < (_MIN_GAP_S if min_gap is None else min_gap):
         return None
     _last = time.time()
+    if not force and not dry:
+        age = _snapshot_age()
+        if age is not None and age < (_MIN_GAP_S if min_gap is None else min_gap):
+            return None             # 别的执行方刚发过：谁先到谁发，这次不重复发布（也省一次大查询）；读不到时间就照旧发
     try:
         table = db(build)
         running = sum(1 for r in table["rows"] if r["status"] == "在跑")
