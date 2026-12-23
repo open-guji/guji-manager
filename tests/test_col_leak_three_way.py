@@ -45,10 +45,10 @@ def test_blocking_cols_exclude_margin_and_waived():
     assert [x["页"] for x in b] == [3] and [x["页"] for x in w] == [5]
 
 
-def test_default_mode_block_and_env_override(monkeypatch):
+def test_default_mode_warn_and_env_override(monkeypatch):
+    assert CL.load_thresholds()["uncovered"]["mode"] == "warn"      # 回放过了再转 block
+    monkeypatch.setenv("GUJI_COL_LEAK_MODE", "block")
     assert CL.load_thresholds()["uncovered"]["mode"] == "block"
-    monkeypatch.setenv("GUJI_COL_LEAK_MODE", "warn")
-    assert CL.load_thresholds()["uncovered"]["mode"] == "warn"
 
 
 def test_round_check_block_logic(monkeypatch):
