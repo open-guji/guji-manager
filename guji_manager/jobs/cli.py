@@ -533,6 +533,26 @@ def _base_missing(spec: dict) -> str | None:
     return None
 
 
+def _pack_name_taken(spec: dict) -> str | None:
+    """交单时查：这张单要存的包名（…-<output.change>，同 cv）R2 里是不是已经有了（12-22 后汉书 #31127／#31140 等：同名包已由别的单存过，
+    存包 409 后被当环境失败反复重派）。包名里带 cv 提交前 12 位和 `-<change>` 结尾；查不了（没配置、连不上）放过。"""
+    out = spec.get("output") or {}
+    change, book, cv = out.get("change"), spec.get("book"), str(spec.get("cv") or "")
+    if not (out.get("pack") and change and book) or spec.get("kind") not in ("rerun", "ab"):
+        return None
+    try:
+        from ..datastore.packs import pack_labels
+        labels = pack_labels(book, ws=_spec_ws(spec))
+    except BaseException:  # noqa: BLE001
+        return None
+    cv12 = cv[:12]
+    hit = [l for l in labels if l.endswith("-" + str(change)) and (not cv12 or f"pg{cv12}" in l or cv12 in l)]
+    if hit:
+        return (f"同名包已存在：{book}/{hit[0]}（output.change={change}，同 cv）。多半是同参数的重复单；"
+                f"要重出请换 --change 名（包只增不改，重名存包会 409）")
+    return None
+
+
 def _vols_with_packs(ws: str) -> set[str]:
     """这个工作区在 R2 里有产物包的册名（只列键，一次请求）；给拒单提示用。"""
     from ..datastore import packs as P
@@ -698,7 +718,7 @@ def cmd_job(a) -> None:
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")
         if not getattr(a, "no_base_check", False):
-            bad = _base_missing(spec) or _base_cv_mismatch(spec)
+            bad = _base_missing(spec) or _base_cv_mismatch(spec) or _pack_name_taken(spec)
             if bad:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
         if not getattr(a, "no_precheck", False):
