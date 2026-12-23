@@ -16,7 +16,9 @@ N = dt.datetime(2026, 12, 5, 3, 0, tzinfo=dt.timezone.utc)   # UTC 03:00＝洛�
 
 def test_unlocked_and_missing():
     assert g.locked("状态：已解锁", N) == ""
-    assert g.locked("随便写的", N) == ""
+    assert "认不出" in g.locked("状态：占着呢", N)       # 12-23：写法认不出按已锁处理并报原文，不再默认当没锁
+    assert "没有「状态：」" in g.locked("随便写的", N)
+    assert g.locked("", N) == ""                        # 空文件才算没锁
 
 
 def test_locked_variants():

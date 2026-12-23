@@ -375,9 +375,12 @@ def _rev_gate_dropped(ws_dir: Path | None) -> dict[str, int]:
 def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
     """写中心库前读 ai-team 的写库锁（全唐文、殿本；判法在 write_lock.py，与收单逐册闸 scripts/vol_gate.py 一致）。
 
-    缺省只提醒（stderr）；GUJI_LOCK_ENFORCE=1 时锁住就退出 2；锁文件里「谁：X」与 GUJI_ACTOR 相等（或 X 按 - 切首段相等）
-    的是持锁人，放行；GUJI_LOCK_SKIP=1 跳过检查（收单自有逐册闸时用）。读不到锁（没网／没令牌）不拦。"""
-    if dry_run or action not in ("push", "sync") or os.environ.get("GUJI_LOCK_SKIP") == "1":
+    12-23 起缺省硬拦（用户线 GM2／CV0 定）：别人持锁且没过期就退出码 75（临时失败，批跑遇到应跳过这本、下次再推，不算失败），
+    报错写清谁锁的、锁到几点。持锁人（GUJI_ACTOR 与锁里「谁：」相等或按 - 切首段相等）照推；
+    锁写了「至 HH:MM」按时刻过期，没写的按锁文件最后一次提交起 2 小时过期（过期只提醒不拦）。
+    状态写法认不出按已锁处理并报原文。放行：GUJI_LOCK_WAIVE=<理由>（必须写理由，记进 ~/.guji/lock_waive.log）；
+    GUJI_LOCK_SKIP=1 仅给自带逐册闸的收单（同样记日志）。读不到锁（没网／没令牌）不拦，只提醒。"""
+    if dry_run or action not in ("push", "sync"):
         return
     try:
         from . import write_lock as WL
@@ -385,9 +388,13 @@ def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
         wid = workspace_id(ws_dir)
         if wid not in WL.LOCKS:
             return
-        text, _err = WL.fetch_lock(wid)
-        why = WL.locked(text) if text else ""
-    except Exception:  # noqa: BLE001 — 读不到锁就不拦，不能让检查本身挡住写库
+        text, err = WL.fetch_lock(wid)
+        if text is None:
+            print(f"⚠️  读不到写库锁（{err}），这次不拦", file=sys.stderr)
+            return
+        why = WL.locked(text, committed_at=WL.fetch_commit_time(wid)) if text else ""
+    except Exception as e:  # noqa: BLE001 — 读不到锁就不拦，不能让检查本身挡住写库
+        print(f"⚠️  写库锁检查出错（{type(e).__name__}），这次不拦", file=sys.stderr)
         return
     if not why:
         return
@@ -395,9 +402,27 @@ def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
     if WL.is_holder(holder, os.environ.get("GUJI_ACTOR", "")):
         return
     msg = f"写库锁：{why}（持锁：{holder or '未写'}）；本次 db {action} 会写中心库"
-    if os.environ.get("GUJI_LOCK_ENFORCE") == "1":
-        raise SystemExit(f"✗ {msg}。等锁解除，或让持锁人先放。")
-    print(f"⚠️  {msg}。确需写请先问持锁人（GUJI_LOCK_ENFORCE=1 可改成硬拦）", file=sys.stderr)
+    waive = os.environ.get("GUJI_LOCK_WAIVE", "").strip()
+    if waive or os.environ.get("GUJI_LOCK_SKIP") == "1":
+        _log_lock_waive(wid, action, waive or "GUJI_LOCK_SKIP=1（收单自带逐册闸）", msg)
+        print(f"⚠️  {msg}；已放行（理由：{waive or '收单逐册闸'}）", file=sys.stderr)
+        return
+    print(f"✗ {msg}。别人持锁，这本书先跳过、等锁解除或过期后再推（退出码 75＝临时失败，不算失败、结果不丢）；"
+          f"确需越过：GUJI_LOCK_WAIVE=\"理由\" 再跑（记日志）。", file=sys.stderr)
+    raise SystemExit(75)
+
+
+def _log_lock_waive(ws: str, action: str, why: str, msg: str) -> None:
+    """越过写库锁的记录：~/.guji/lock_waive.log（时间、工作区、动作、操作人、理由、当时锁的状态）。"""
+    import datetime as dt
+    try:
+        p = Path(os.environ.get("GUJI_LOCK_WAIVE_LOG") or Path.home() / ".guji" / "lock_waive.log")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"{dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}\t{ws}\t{action}\t"
+                    f"{os.environ.get('GUJI_ACTOR', '?')}\t{why}\t{msg}\n")
+    except OSError:
+        pass
 
 
 def cmd_db(args) -> None:
