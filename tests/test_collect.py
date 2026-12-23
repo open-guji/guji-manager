@@ -1005,6 +1005,17 @@ def test_ai_no_land_cells_by_ws_vol(tmp_path, monkeypatch):
     assert ai_hold.ai_no_land_cells("wsA", "05") == set() and ai_hold.ai_no_land_cells("wsB", "04") == {"9:9:9"}
 
 
+def test_ai_no_land_us_and_collect_translate(tmp_path, monkeypatch):
+    """第 5 列 u：补整列后格号变了也排除同一格（GM4 12-23）；没有第 5 列的旧行只靠格号。"""
+    from guji_manager import ai_hold
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text("# x\nwsA\t04\t10:2:19b\t原因\t777\nwsA\t04\t11:1:1\t旧行没有u\nwsB\t04\t9:9:9\t原因\t5\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    assert ai_hold.ai_no_land_us("wsA", "4") == {777} and ai_hold.ai_no_land_us("wsA", "05") == set()
+    monkeypatch.setattr(C, "local_ledger_cells", lambda book: {777: "10:2:20b"})   # 平移后 u777 现在在 10:2:20b
+    assert C.ai_exclude_file_cells("wsA", "04") == {"10:2:19b", "11:1:1", "10:2:20b"}
+
+
 def test_block_new_stops_on_400(monkeypatch):
     import pytest
     from guji_manager import ai_hold

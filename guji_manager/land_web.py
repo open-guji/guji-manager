@@ -348,7 +348,8 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             from .ai_hold import ai_no_land_cells
             _k = str(r.get("k") or "")
             _k = _k.split(":", 1)[1] if _k.count(":") >= 3 else _k
-            if _k in ai_no_land_cells(ws, str(r["book"])):
+            from .ai_hold import ai_no_land_us
+            if _k in ai_no_land_cells(ws, str(r["book"])) or (r.get("u") is not None and int(r["u"]) in ai_no_land_us(ws, str(r["book"]))):
                 drop("AI不落格", r)
                 continue
         if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落

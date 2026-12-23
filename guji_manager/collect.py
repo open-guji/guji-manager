@@ -1143,8 +1143,14 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
 def ai_exclude_file_cells(ws: str, vol: str) -> set[str]:
     """持久排除表 ``tools/dianjiao/ai_hold/AI不落格.tsv``（ws、册、格号〔无册前缀〕、原因）：书线核图后给的「AI 字不落」的格，
     每轮收单都生效（不靠某次命令的环境变量）。人裁照落。"""
-    from .ai_hold import ai_no_land_cells
-    return ai_no_land_cells(ws, vol)
+    from .ai_hold import ai_no_land_cells, ai_no_land_us
+    out = set(ai_no_land_cells(ws, vol))
+    us = ai_no_land_us(ws, vol)
+    if us:                                   # 第 5 列 u：按本机身份账翻成现行格号（补整列、换包平移后格号变了，u 没变）
+        cells = local_ledger_cells(vol)
+        if cells:
+            out |= {cells[u] for u in us if u in cells}
+    return out
 
 
 def ai_exclude_cells(book: str) -> set[str]:

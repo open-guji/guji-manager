@@ -112,6 +112,20 @@ def ai_no_land_cells(ws: str, vol: str) -> set[str]:
     return out
 
 
+def ai_no_land_us(ws: str, vol: str) -> set[int]:
+    """``AI不落格.tsv`` 的第 5 列（可选）u：按（册, u）排除，格号变了（补整列、换包平移）也认得出同一格（GM4 12-23，GM2 查出五册整列平移后按格号会错位）。
+    没有第 5 列的旧行只靠格号。册号 '4'／'04'／'004' 按数字对。"""
+    out: set[int] = set()
+    try:
+        for ln in _N.read_text(encoding="utf-8").splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 5 and c[0] == ws and _same_vol(c[1], vol) and c[4].strip().isdigit():
+                out.add(int(c[4]))
+    except OSError:
+        pass
+    return out
+
+
 _R = _F.with_name("撤放行格.tsv")
 
 
