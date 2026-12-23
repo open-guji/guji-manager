@@ -1,0 +1,1 @@
+- ops/blank_to_cell：cord 的 blank 标记变字格（cord 增格＋char 增格＋删标记、lead_blank 减 1），只按 u、要依据、作废号不复活、缺省干跑。全唐文 051:82:1:1「二」用（GM2 12-23）。
