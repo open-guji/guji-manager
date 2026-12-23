@@ -1,0 +1,51 @@
+<title>实体朝代审页</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>/*COMMON_CSS*/
+.hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.hd .k{font:600 20px var(--font-glyph)}
+.ln{display:flex;gap:8px;align-items:baseline;margin:3px 0}.ln i{font:12px var(--font-ui);color:var(--muted);font-style:normal;min-width:4.2em}
+.ln span{font:16px/1.6 var(--font-glyph);word-break:break-all}
+.ai{background:var(--card-alt,#f4f1ea);border-radius:6px;padding:6px 8px;margin:6px 0;font:14px/1.6 var(--font-ui)}
+.ai b{font-size:16px}.warn{color:#b3261e;font-weight:600}
+.opts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.opts button.sel{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.card.j-adopt,.card.j-edit,.card.j-nonperson,.card.j-foreign{border-color:var(--ok)}.card.j-unknown{border-style:dashed}
+</style>
+/*SHELL*/
+<script>
+const D=/*DATA*/null;
+/*COMMON_JS*//*STORE_JS*//*PAGER_JS*/
+// 每条一张卡：名、所系 Work 与著录、AI 推定朝代（只作参考）＋依据＋把握档。用户逐条判：采纳／改为／非人物／外国人／无法判。
+// 没判的条不记结果、不能翻页。每点一下就存后台。不写库。
+const OPTS=[["adopt","采纳 AI 推定"],["edit","改为…"],["nonperson","非人物"],["foreign","外国人"],["unknown","无法判"]];
+const DYNS=["先秦","秦","西漢","東漢","三國","西晉","東晉","南北朝","隋","唐","五代","宋","遼","金","元","明","清","民國","其他"];
+function line(lab,txt){const d=document.createElement("div");d.className="ln";const i=document.createElement("i");i.textContent=lab;const s=document.createElement("span");s.textContent=txt;d.append(i,s);return d}
+const R=makePager({key:"entity-dynasty",prefix:"e",all:D.items,per:D.per_page,filterKey:"src",filters:D.srcs,
+  hintText:D.hint||"每条是一个库里没有朝代的人物。灰底是 AI 的推定，只作参考，不是结论；请按名字、所系著作与著录自己判：AI 对→「采纳」；不对→「改为…」选朝代；不是人→「非人物」；外国人→「外国人」；看不出→「无法判」。每条都要点才能翻页，每点一下就存；这页不写库。",
+  legacy:[],
+  gate:(its,V)=>{const n=its.filter(x=>!(V(x.id).v)).length;return n?`还有 ${n} 条没判`:null},
+  stats:(done,V)=>{const c={};for(const x of done){const v=(V(x.id).v)||"";c[v]=(c[v]||0)+1}return OPTS.map(([k,t])=>t+" "+(c[k]||0)).join(" · ")},
+  draw(it,box,v,save,refresh){
+    box.classList.add("j-"+(v.v||"none"));
+    const hd=document.createElement("div");hd.className="hd";
+    const k=document.createElement("span");k.className="k";k.textContent=it.name;
+    const tg=document.createElement("span");tg.className="tag";tg.textContent="#"+it.n+" · "+it.src;hd.append(k,tg);
+    if(it.flag){const f=document.createElement("span");f.className="tag warn";f.textContent={nonperson:"疑非人物",foreign:"疑外国人",variant:"疑异写／重复"}[it.flag]||it.flag;hd.append(f)}
+    box.append(hd);
+    if(it.work)box.append(line("所系／著录",it.work));
+    box.append(line("实体 id",it.id));
+    const ai=document.createElement("div");ai.className="ai";
+    ai.innerHTML="";const b=document.createElement("b");b.textContent="AI 推定："+it.guess;ai.append(b,"　把握："+(it.conf||"—"));
+    if(it.basis){ai.append(document.createElement("br"));ai.append("依据："+it.basis)}
+    if(it.note){ai.append(document.createElement("br"));ai.append("备注："+it.note)}
+    box.append(ai);
+    const op=document.createElement("div");op.className="opts";
+    for(const [val,t] of OPTS){const bt=document.createElement("button");bt.type="button";bt.textContent=t;bt.classList.toggle("sel",v.v===val);
+      bt.onclick=()=>{if(v.v===val){delete v.v}else{v.v=val}save();refresh()};op.appendChild(bt)}
+    const nt=document.createElement("input");nt.type="text";nt.placeholder="批注";nt.value=v.note||"";nt.oninput=()=>{v.note=nt.value;if(v.v)save()};op.appendChild(nt);
+    box.appendChild(op);
+    if(v.v==="edit"){const row=document.createElement("div");row.className="opts";
+      for(const d of DYNS){const bt=document.createElement("button");bt.type="button";bt.textContent=d;bt.classList.toggle("sel",v.dyn===d);bt.onclick=()=>{v.dyn=d;save();refresh()};row.appendChild(bt)}
+      box.appendChild(row)}
+  },
+  doc(it,v){return {key:it.id,v:v.v||"",dyn:v.dyn||"",note:v.note||"",name:it.name,guess:it.guess}}});
+</script>

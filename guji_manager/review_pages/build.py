@@ -17,6 +17,7 @@
   gold_sample：{id, pre, left, right, cands:{字:[来源…]}, img?, kind?(pending_reason，页内可筛选), fact?, pilot?,
                ref_char?(整理本字，上下文里标【】), strip?[图…](横向邻格条), strip_at?(目标格下标，红框), col?(整列图，红框标目标格，并排在字块图旁)}
   punct_judge：{id, vol, cell, dim, sub, ours, wiki, ctx_ours, ctx_wiki, basis?}（punct_judge.read_items 从 ZM 待判清单 tsv 出）
+  entity_dynasty：{id, src, name, eid, guess, basis, conf, note, work, flag?(nonperson|foreign|variant)}（entity_dynasty.read_items 从 A12 审表 tsv 出）
   closeout：{id, label, n, rate?, examples?[格号 或 {id, img, note?}…], pre?(放行|留人审|算法再处理)}；img 按 cell_shrink 字框裁
   glyph_quality：{id, book?, char?, end?, ctx?, ref?, crops:[{key, sha, img}]}，或 dataset 金标信封（expected.crops.{off,on}，
              图路径相对 root）；--exclude 里的格号撤整格、sha 撤单块（见 glyph_quality.py）
@@ -516,6 +517,11 @@ def build(page_type: str, items: list[dict], book: str, out, per_page: int | Non
         pp = per_page or 10
         subs = sorted({r.get("sub") for r in items if r.get("sub")})
         data = {"book": book, "per_page": pp, "items": items, "hint": hint, "subs": subs}
+        stat = {"items": len(items), "pages": -(-len(items) // pp)}
+    elif page_type == "entity_dynasty":
+        pp = per_page or 10
+        srcs = sorted({r.get("src") for r in items if r.get("src")})
+        data = {"book": book, "per_page": pp, "items": items, "hint": hint, "srcs": srcs}
         stat = {"items": len(items), "pages": -(-len(items) // pp)}
     elif page_type == "closeout":
         pp = per_page or 12

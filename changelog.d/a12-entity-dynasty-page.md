@@ -1,0 +1,1 @@
+- MINOR（12-23，A12）：人审页新页型 `entity_dynasty` 1.0.0（实体朝代审）：A12 无朝代人物（GUJI-831）抽样审表逐条人判，AI 推定朝代只作参考，判 采纳／改为（选朝代）／非人物／外国人／无法判；命令 `entity-dynasty-items`（审表 tsv → items）、`entity-dynasty-apply`（结果 → 判定 tsv，不写库）。
