@@ -313,6 +313,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     views = 0
     shift_suspect: dict[int, tuple[float, float]] = {}
     shift_bad: dict[int, tuple] = {}
+    first_cuts: dict[int, object] = {}
     for pg in todo:
         if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
             sha = source.cells_sha(store, book, pg)
@@ -358,6 +359,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             if est:
                 shift_suspect[int(pg)] = est
                 continue
+        if _last is None:
+            first_cuts[int(pg)] = cut
         d = enter_page(led, cut, nxt, force=force, src=src, shift=sh)
         if d is None:
             skipped += 1
@@ -379,6 +382,11 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             new.append(v)
             led.lines.append(v)
             views += 1
+    if first_cuts:
+        from .first_bind_gate import FirstBindSuspect, check as _first_bind_check
+        _fb = _first_bind_check(book, first_cuts)
+        if _fb:
+            raise FirstBindSuspect(book, _fb)
     if shift_bad:
         lst = "；".join(f"第 {p} 页 dx={sh[0]:g} dy={sh[1]:g}（平移前配上 {f0:.0%}，平移后 {f1:.0%}）" for p, (sh, f0, f1) in sorted(shift_bad.items())[:12])
         raise SystemExit(f"✗ {book}：平移表给的平移量没让旧框对上新切分：{lst}。平移的起点要对应账里现行那一版切分（旧 crop＝账里该页切分所用的框），"
