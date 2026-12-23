@@ -405,6 +405,28 @@ def _base_manifests(spec: dict) -> tuple[dict | None, dict | None]:
         return None, None
 
 
+def stale_human_note(spec: dict, base_man: dict | None) -> list[str]:
+    """部分页重跑单（pages 不是 all）：底包存包时记的 `page_check.stale_human`（人裁晚于该页定字产物且没体现）里，有没有本单没选中的页。
+    只提示不拦（0.8.118）：这些页沿用旧定字产物，用户人裁不会生效，标 main／换包会被拦；要生效把页加进 --pages 或另交单。"""
+    pg = str(spec.get("pages") or "all")
+    if pg == "all" or not base_man:
+        return []
+    sh = ((base_man.get("page_check") or {}).get("stale_human") or {})
+    stale = set(sh.get("pages") or [])
+    if not stale:
+        return []
+    try:
+        from ..ops.pack_pages import parse_allow
+        sel = parse_allow(pg)
+    except Exception:  # noqa: BLE001
+        return []
+    miss = sorted(stale - sel) if sel else []
+    if not miss:
+        return []
+    return [f"底包里有 {len(miss)} 页的用户人裁晚于定字产物、没体现在包里，本单 --pages 没选中（{'、'.join(map(str, miss[:12]))}{'…' if len(miss) > 12 else ''}）："
+            f"这些页沿用旧产物，人裁不会生效，之后标 main／换包会被拦；要生效把这些页加进 --pages（--from char_decide）"]
+
+
 def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
           cv_tag: str | None = None, n_all: int | None = None, waive_old_decisions: bool = False,
           n_human: int | None = None, allow_noforce_replay: str | None = None,
@@ -458,6 +480,7 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
         bm, mm = (base_man, main_man) if base_man is not None else _base_manifests(spec)
         problems.extend(base_steps_check(spec, bm, mm))
         notes.extend(stale_upstream_steps(spec, bm))
+        notes.extend(stale_human_note(spec, bm))
     pg = str(spec.get("pages") or "all")
     if spec.get("kind") in ("rerun", "roundcheck"):
         n = n_all if n_all is not None else (_n_pages_all(spec) if pg == "all" else None)

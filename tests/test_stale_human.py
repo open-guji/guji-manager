@@ -61,3 +61,13 @@ def test_check_records_but_push_not_blocked_promote_blocked(tmp_path):
     assert [b for b in PG.blocks(pc) if "人裁晚于" in b and "--from char_decide" in b]
     ok = PG.blocks(pc, {107}, "看过图，人裁另行落")                                          # 写明理由可放行
     assert not [b for b in ok if "人裁晚于" in b]
+
+
+def test_submit_note_for_partial_run_lists_unselected_stale_pages():
+    from guji_manager.jobs import submit_light as SL
+    man = {"page_check": {"stale_human": {"pages": [107, 133, 170]}}}
+    n = SL.stale_human_note({"pages": "107,160"}, man)
+    assert n and "133" in n[0] and "170" in n[0] and "107、" not in n[0].split("没选中（")[1].split("）")[0]
+    assert SL.stale_human_note({"pages": "all"}, man) == []
+    assert SL.stale_human_note({"pages": "107,133,170"}, man) == []
+    assert SL.stale_human_note({"pages": "5"}, {"page_check": {}}) == []
