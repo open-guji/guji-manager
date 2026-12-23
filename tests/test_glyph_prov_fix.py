@@ -63,3 +63,24 @@ def test_auto_nolevel_only_adds_level(tmp_path):
     assert F.apply(c, ok, "auto") == 1
     prov, ev = c.execute("SELECT provenance, evidence FROM admissions WHERE instance_id='a'").fetchone()
     assert prov == "auto" and json.loads(ev)["level"] == "ai" and "confirmed" not in json.loads(ev)
+
+
+def test_restore_human_points_to_user_event(tmp_path):
+    c = _db(tmp_path)
+    c.execute("UPDATE admissions SET provenance='auto', evidence='{\"batch\": \"ai1\", \"event\": \"eai\"}' WHERE instance_id='a'")
+    c.commit()
+    p = tmp_path / "r.tsv"
+    p.write_text("instance_id\tadmission_char\tclass\tevent\tbatch\tts\n"
+                 "a\t天\trestore_human\tevt_user\tH-user\t2026-12-17T08:22:31Z\n"
+                 "c\t人\trestore_human\t\t\t\n", encoding="utf-8")
+    ok, skip = F.plan(c, F._rows(p))
+    assert [r["instance_id"] for r in ok] == ["a"] and skip == {"restore_not_applicable": 1}
+    bk = tmp_path / "bk.jsonl"
+    bk.write_text(json.dumps(ok[0], ensure_ascii=False) + "\n", encoding="utf-8")
+    assert F.apply(c, ok, "auto") == 1
+    prov, ev = c.execute("SELECT provenance, evidence FROM admissions WHERE instance_id='a'").fetchone()
+    e = json.loads(ev)
+    assert prov == "human" and e["event"] == "evt_user" and e["batch"] == "H-user" and e["prev_event"] == "eai"
+    assert e["level"] == "human" and e["prov_fix"] == "GM2-1223"
+    assert F.revert(c, bk) == 1
+    assert c.execute("SELECT provenance FROM admissions WHERE instance_id='a'").fetchone()[0] == "auto"
