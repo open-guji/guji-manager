@@ -769,20 +769,33 @@ def test_hold_switch_off(monkeypatch):
     assert store_d1._hold_cond() == "1"
 
 
-def test_submit_supersedes_old_blocked_same_book_kind_step(conn):
-    old = _sub(conn, "hb1")
-    other_book = _sub(conn, "hb2", book="vol02")
-    other_step = S.submit(conn, _spec("vol01", steps={"from": "border_detect", "to": "seg"}), "hb3", by="A20", why="测")
-    for j in (old, other_book, other_step):
+def _sub2(conn, h, frm, book="vol01", pages="all"):
+    return S.submit(conn, _spec(book, steps={"from": frm, "to": "glyph_final"}, pages=pages), h, by="A20", why="测")
+
+
+def test_submit_supersedes_blocked_when_new_starts_earlier_or_same_and_covers_pages(conn):
+    late = _sub2(conn, "hb1", "char_decide")                        # 旧单起步晚（被 basecheck 拦下）
+    same = _sub2(conn, "hb1b", "border_detect")
+    part = _sub2(conn, "hb1c", "char_decide", pages="3-5")
+    other_book = _sub2(conn, "hb2", "char_decide", book="vol02")
+    earlier_than_new = _sub2(conn, "hb3", "page_survey")            # 旧单起步比新单还早 → 不取代
+    for j in (late, same, part, other_book, earlier_than_new):
         _set(conn, "UPDATE job SET status='blocked' WHERE id = ?", j["id"])
-    new = _sub(conn, "hb4")
-    assert new["status"] == "queued" and new["superseded"] == 1
-    st = {j["id"]: S.get(conn, j["id"])["status"] for j in (old, other_book, other_step)}
-    assert st == {old["id"]: "cancelled", other_book["id"]: "blocked", other_step["id"]: "blocked"}
-    ev = S.detail(conn, old["id"])["events"]
+    new = _sub2(conn, "hb4", "border_detect")                       # 重交：起步改早
+    assert new["status"] == "queued" and new["superseded"] == 3
+    st = {k: S.get(conn, j["id"])["status"] for k, j in dict(late=late, same=same, part=part, ob=other_book, early=earlier_than_new).items()}
+    assert st == {"late": "cancelled", "same": "cancelled", "part": "cancelled", "ob": "blocked", "early": "blocked"}
+    ev = S.detail(conn, late["id"])["events"]
     assert any(f"已被新单 #{new['id']} 取代" in e["msg"] for e in ev)
-    dup = _sub(conn, "hb4")                      # 重复单不取代任何东西
+    dup = _sub2(conn, "hb4", "border_detect")                       # 重复单不取代任何东西
     assert dup["status"] == "duplicate" and dup["superseded"] == 0
+
+
+def test_partial_pages_new_job_does_not_supersede_whole_book_blocked(conn):
+    whole = _sub2(conn, "hp1", "char_decide")
+    _set(conn, "UPDATE job SET status='blocked' WHERE id = ?", whole["id"])
+    new = _sub2(conn, "hp2", "border_detect", pages="3-5")
+    assert new["superseded"] == 0 and S.get(conn, whole["id"])["status"] == "blocked"
 
 
 def test_submit_does_not_touch_running_or_failed(conn):
