@@ -119,3 +119,13 @@ def test_backfilled_ballot_after_retire_moment_readmits(lib):
     e = _ev("2026-12-23T05:50:16Z").model_copy(update={"id": "bf:cr:i:abook:pi_x:V~1"})
     r = glyphdb_admit([(e, None)], db_path=str(lib))
     assert r.added == 1 and _prov(lib) == "human" and not r.revoked_hold
+
+
+def test_readmit_leaves_no_extra_empty_eviction(lib):               # 重入不多写「字空、原因空」撤例行（12-23 脉经千）
+    _seed_revoked(lib)
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    c = sqlite3.connect(lib)
+    rows = c.execute("SELECT char, reason, at FROM evictions WHERE instance_id=?", (f"v2:{KEY}",)).fetchall()
+    c.close()
+    assert rows == [("千", "只退样本 t", "2026-12-23T05:37:51+00:00")] and _prov(lib) == "human"

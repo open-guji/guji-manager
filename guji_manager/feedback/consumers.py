@@ -943,11 +943,16 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                    and not is_human_prov(prev[0]))
         if stale or upgrade or (prev is not None and (prev[2] != shape or prev[1] != shape)):
             from .._cv import evict_instance
-            had_ev = upgrade and db.conn.execute(
-                "SELECT 1 FROM evictions WHERE instance_id = ?", (db_id,)).fetchone()
+            # 升级不记撤例：撤例行只留事前就有的（已撤样本重入时，原来的撤例行是用户票之前的真撤例，不能再多出一行
+            # 「字空、原因空、时刻=现在」的空撤例——它晚于用户票，会让推库闸和入库步把这格判成「撤后没有新人裁」，脉经千 12-23）
+            ev_before = {tuple(r) for r in db.conn.execute(
+                "SELECT char, reason, at FROM evictions WHERE instance_id = ?", (db_id,)).fetchall()} if upgrade else set()
             evict_instance(db, db_id)
-            if upgrade and not had_ev:
-                db.conn.execute("DELETE FROM evictions WHERE instance_id = ?", (db_id,))
+            if upgrade:
+                for r in db.conn.execute(
+                        "SELECT char, reason, at FROM evictions WHERE instance_id = ?", (db_id,)).fetchall():
+                    if tuple(r) not in ev_before:
+                        db.conn.execute("DELETE FROM evictions WHERE instance_id = ? AND at = ?", (db_id, r[2]))
                 db.conn.commit()
             res.updated += 1
         # 同一格的机器副本（2026-09-25）：播种按 `<book>:p:c:s` 进库，人裁按
