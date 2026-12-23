@@ -1138,7 +1138,9 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         new_char["version"] = char.get("version", new_char.get("version"))
         (exp / f"{s}.char.json").write_text(dumps(new_char), encoding="utf-8", newline="\n")
         (exp / f"{s}.cord.json").write_bytes((vdir / f"{s}.cord.json").read_bytes())
-        title = f"{vol}：网站人裁定字 {len(edits)} 格直接落文本（land-web，patch）"
+        _lv = Counter("AI级" if v.get("_level") == "ai" else "人裁" for v in ready if v.get("_vol") == vol)     # 标题按事件级别写，不一律写「人裁」（12-23 KX 康熙 03 增 47 格是 AI 级）
+        _lv_s = "、".join(f"{k}{n}" for k, n in sorted(_lv.items())) or "人裁"
+        title = f"{vol}：网站票定字 {len(edits)} 格直接落文本（land-web，patch；{_lv_s}）"
         one_x = vol in one_x_vols
         if one_x:
             drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：确认是已合 PR 的头才删，免得推送非快进被拒
@@ -1148,7 +1150,7 @@ def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vol
         r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else "") + (f"；出处 {prov}" if prov else ""), push=True,
                     provenance=prov, source="land-web",
                     pending={}, out_dir=out / "book-text", merge=False, title=title, store_lineage=False,
-                    detail=["人裁定字：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
+                    detail=["定字（" + _lv_s + "）：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
         landed[vol] = {"status": r.get("status"), "why": r.get("why"), "commit": r.get("commit"), "n": len(edits)}
         if one_x and r.get("pr"):
             landed[vol]["pr"] = r["pr"]
