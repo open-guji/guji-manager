@@ -392,16 +392,19 @@ def test_ensure_book_edition_keeps_existing(tmp_path, monkeypatch):
     db.close()
 
 
-# ---- ref_only（CV3 12-23；CV0／CV4 定：窄口径只管 variant 组，入库但标 ref_only，不占 cap） ----
+# ---- ref_only（CV3 12-23；CV0／CV4 定：窄口径按对判，只管 variant 组；入库但标 ref_only） ----
 
-def test_is_ref_only_only_variant_group_and_machine_channel(monkeypatch):
-    monkeypatch.setattr(LB, "_VARIANT_CHARS", frozenset("為爲"))
-    assert LB.is_ref_only("為", "match_ref") and LB.is_ref_only("爲", "rare_ref")
-    assert not LB.is_ref_only("己", "match_ref")          # 不在 variant 组（近形组不管）
-    assert not LB.is_ref_only("為", "context")            # 非机器通道（本来就进不了回库）
+def test_is_ref_only_by_pair_not_by_char(monkeypatch):
+    monkeypatch.setattr(LB, "_VARIANT_GROUPS", {"為": {"wei"}, "爲": {"wei"}})   # 己巳 是 near_form 组，不在 variant 表里
+    assert LB.is_ref_only("為", "match_ref", ["爲"])               # 同一 variant 组的对
+    assert LB.is_ref_only("爲", "rare_ref", ["為"])
+    assert not LB.is_ref_only("為", "match_ref", ["謂"])           # 字在 variant 组里，但次选不是同组：不标
+    assert not LB.is_ref_only("為", "match_ref", [])               # 拿不到首位／次选：不标，照旧入库
+    assert not LB.is_ref_only("己", "match_ref", ["巳"])           # 不是 variant 组（近形组）：不标
+    assert not LB.is_ref_only("為", "context", ["爲"])             # 非机器通道
 
 
-def test_lib_state_ref_only_not_counted(tmp_path):
+def _lib_with_ref_only(tmp_path):
     import json
     p = tmp_path / "g.db"
     c = sqlite3.connect(p)
@@ -418,8 +421,22 @@ def test_lib_state_ref_only_not_counted(tmp_path):
         c.execute("INSERT INTO instances VALUES (?)", (f"v2:01:1:1:{i}",))
         c.execute("INSERT INTO admissions VALUES (?,?,?,?)", (f"v2:01:1:1:{i}", "為", "auto", json.dumps(ev)))
     c.commit(); c.close()
-    st = LB.lib_state(str(p))
-    assert st["counts"]["為"] == 1          # ref_only 那条不算已有例
+    return str(p)
+
+
+def test_lib_state_ref_only_counts_by_default(tmp_path):
+    """缺省关：ref_only 照旧占名额（入库数与不加标记时逐条相同）。"""
+    assert LB.lib_state(_lib_with_ref_only(tmp_path))["counts"]["為"] == 2
+
+
+def test_lib_state_ref_only_uncapped_switch(tmp_path):
+    """开关 ref_only_uncapped 开：ref_only 刻例不算已有例。"""
+    assert LB.lib_state(_lib_with_ref_only(tmp_path), ref_only_uncapped=True)["counts"]["為"] == 1
+
+
+def test_config_ref_only_uncapped_key(tmp_path):
+    (tmp_path / "workspace.yaml").write_text("glyph_lib:\n  auto_backfill: {ref_only_uncapped: true}\n", encoding="utf-8")
+    assert LB.config(tmp_path) == {"channels": LB.CHANNELS, "cap": LB.CAP, "ref_only_uncapped": True}
 
 
 def test_backfill_meta_keeps_ref_only():
