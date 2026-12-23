@@ -97,6 +97,59 @@ def _save_state(root: Path, st: dict) -> None:
     os.replace(tmp, root / STATE)
 
 
+def _void_conn(branch: str):
+    from .datastore import d1conn
+    return d1conn, d1conn.connect(branch)
+
+
+def _void_max(ws: str, branch: str = "main") -> int | None:
+    """撤销留档（decision_void_log）里这个工作区现有的最大 seq；读不到返回 None。"""
+    try:
+        d1, conn = _void_conn(branch)
+        with d1.query_source("gm2/decisions-pull-void"):
+            r = conn.execute("SELECT max(seq) FROM decision_void_log WHERE ws = ?", (ws,)).fetchone()
+        return int(r[0] or 0)
+    except Exception:
+        return None
+
+
+def _void_since(ws: str, since: int, branch: str = "main") -> tuple[list[str], int] | None:
+    """seq > since 的撤销留档：返回（未恢复的被撤 id 列表，读到的最大 seq）；读不到返回 None（调用方不前进游标）。
+    恢复过的（restored_at 非空）不剔：restore 把行放回表里，会以新的 rowid 被增量取到。"""
+    ids: list[str] = []
+    last = since
+    try:
+        d1, conn = _void_conn(branch)
+        with d1.query_source("gm2/decisions-pull-void"):
+            while True:
+                rows = conn.execute("SELECT seq, id, restored_at FROM decision_void_log WHERE ws = ? AND seq > ? ORDER BY seq LIMIT 1000",
+                                    (ws, last)).fetchall()
+                for sq, i, rest in rows:
+                    last = max(last, int(sq))
+                    if not rest:
+                        ids.append(i)
+                if len(rows) < 1000:
+                    break
+    except Exception:
+        return None
+    return ids, last
+
+
+def _drop_ids(root: Path, ids: set[str]) -> int:
+    """把这些 id 的行从本机 decisions/<册>.jsonl 剔掉（整册空了删文件）；pending/ 不动。返回剔了几行。"""
+    n = 0
+    for path in sorted(root.glob("*.jsonl")):
+        have = _read_lines(path)
+        keep = [r for r in have if r.get("id") not in ids]
+        if len(keep) != len(have):
+            n += len(have) - len(keep)
+            if keep:
+                _write_rows(path, keep)
+            else:
+                path.unlink()
+    return n
+
+
 def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None, full: bool = False) -> dict:
     """中心库 → 本机 decisions/。增量：记 seq（text_decision 的 rowid），每次只取之后新落库的；再整刷未确认的读者票。
 
@@ -107,6 +160,29 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
     client = client or DecisionsClient(branch=branch)
     root, _ = _dirs(ws_dir, ws, branch)
     st = {"ws": ws, "branch": branch, "seq": 0} if full else _load_state(root, ws, branch)
+    # 撤销留档做增量删除（0.8.116）：中心库撤决定是硬删，rowid 只增不减，增量取不到；留档表有递增 seq，按本机记的 void_seq 取新留档剔本机旧行。
+    # 新工作区（seq=0，执行机每单清缓存就是这种）和 full：先取留档最大 seq 再拉表，拉下来的表已不含这些撤销，不用剔，也不整表重拉。
+    # 旧工作区没有 void_seq：从头重放整张留档（全库至多一两千行，只读两三页），不做整表；12-22 23:00Z 前的撤销没有留档，要核请手动 --full。
+    void_dropped = 0
+    void_note = ""
+    if branch == "main":
+        if full or int(st.get("seq") or 0) == 0:
+            mx = _void_max(ws, branch)
+            if mx is not None:
+                st["void_seq"] = mx
+        else:
+            legacy = st.get("void_seq") is None
+            got = _void_since(ws, int(st.get("void_seq") or 0), branch)
+            if got is None:
+                void_note = "读撤销留档失败，本次不前进游标"
+            else:
+                vids, vlast = got
+                if vids:
+                    void_dropped = _drop_ids(root, set(vids))
+                st["void_seq"] = vlast
+                _save_state(root, st)
+                if legacy:
+                    void_note = "旧工作区首次按留档重放；12-22 23:00Z 前的撤销没有留档，要核请 decision pull --full"
     new = files = 0
     buf: dict[str, list[dict]] = defaultdict(list)
     buffered = 0
@@ -144,7 +220,8 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
             break
     files += _merge_into_files(root, readers)
     pruned = _prune_local(root, alive) if full else 0
-    return {"ws": ws, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq, "pruned": pruned}
+    return {"ws": ws, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq, "pruned": pruned,
+            "void_dropped": void_dropped, "void_seq": st.get("void_seq"), "void_note": void_note}
 
 
 def _prune_local(root: Path, alive: dict[str, set]) -> int:

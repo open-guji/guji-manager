@@ -119,3 +119,79 @@ def test_backfilled_ballot_after_retire_moment_readmits(lib):
     e = _ev("2026-12-23T05:50:16Z").model_copy(update={"id": "bf:cr:i:abook:pi_x:V~1"})
     r = glyphdb_admit([(e, None)], db_path=str(lib))
     assert r.added == 1 and _prov(lib) == "human" and not r.revoked_hold
+
+
+def test_readmit_leaves_no_extra_empty_eviction(lib):               # 重入不多写「字空、原因空」撤例行（12-23 脉经千）
+    _seed_revoked(lib)
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    c = sqlite3.connect(lib)
+    rows = c.execute("SELECT char, reason, at FROM evictions WHERE instance_id=?", (f"v2:{KEY}",)).fetchall()
+    c.close()
+    assert rows == [("千", "只退样本 t", "2026-12-23T05:37:51+00:00")] and _prov(lib) == "human"
+
+
+def test_readmit_diff_char_old_row_leaves_no_empty_eviction(lib):   # 已撤旧行字形不同（stale 分支）也不留空撤例行
+    g = GlyphDB(lib)
+    assert g.admit_instance(f"v2:{KEY}", "干", _png(), provenance="human_revoked_20261223", page="64", col=3, idx=18, edition_tag="b")
+    g.conn.commit(); g.close()
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    c = sqlite3.connect(lib)
+    rows = c.execute("SELECT char, reason, at FROM evictions WHERE instance_id=?", (f"v2:{KEY}",)).fetchall()
+    c.close()
+    assert all(r[0] for r in rows) and _prov(lib) == "human"
+
+
+def test_readmit_revoked_without_exemplar_leaves_no_empty_eviction(lib):   # 千的真实形态：已撤样本只剩 admissions 行、没有刻例
+    _seed_revoked(lib)
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    c = sqlite3.connect(lib); c.execute("DELETE FROM exemplars WHERE instance_id=?", (f"v2:{KEY}",)); c.commit(); c.close()
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    c = sqlite3.connect(lib)
+    rows = c.execute("SELECT char, reason, at FROM evictions WHERE instance_id=?", (f"v2:{KEY}",)).fetchall()
+    c.close()
+    assert rows == [("千", "只退样本 t", "2026-12-23T05:37:51+00:00")] and _prov(lib) == "human"
+
+
+def _ev_row(p, char, reason, at):
+    c = sqlite3.connect(p)
+    c.execute("INSERT INTO evictions(instance_id, char, reason, at) VALUES(?,?,?,?)", (f"v2:{KEY}", char, reason, at))
+    c.commit(); c.close()
+
+
+def _seed_old_auto(p):
+    g = GlyphDB(p)
+    assert g.admit_instance(f"v2:{KEY}", "千", _png(), provenance="auto", page="64", col=3, idx=18, edition_tag="b")
+    g.conn.commit(); g.close()
+    c = sqlite3.connect(p)
+    c.execute("UPDATE admissions SET admitted_at='2026-01-01T00:00:00+00:00' WHERE instance_id=?", (f"v2:{KEY}",))
+    c.commit(); c.close()
+
+
+def test_eviction_only_blocks_older_event_and_passes_newer(lib):    # 只有撤例行（无 revoked 来路、入库早于撤例）
+    _seed_old_auto(lib)
+    _ev_row(lib, "千", "只退样本 t", "2026-12-23T05:37:51+00:00")
+    glyphdb_admit([(_ev("2026-12-23T01:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "auto"
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human"
+
+
+def test_empty_eviction_row_does_not_block(lib):                    # 字空且原因空的撤例行不算撤销
+    _seed_old_auto(lib)
+    _ev_row(lib, None, None, "2026-12-23T09:00:00+00:00")
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human"
+
+
+def test_same_second_admission_counts_in_library(lib):              # 入库时刻不早于撤例时刻＝在库，不挡
+    g = GlyphDB(lib)
+    assert g.admit_instance(f"v2:{KEY}", "千", _png(), provenance="auto", page="64", col=3, idx=18, edition_tag="b")
+    g.conn.commit(); g.close()
+    c = sqlite3.connect(lib)
+    at = c.execute("SELECT admitted_at FROM admissions WHERE instance_id=?", (f"v2:{KEY}",)).fetchone()[0]
+    c.close()
+    _ev_row(lib, "千", "只退样本 t", at)
+    glyphdb_admit([(_ev("2026-12-23T00:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human"

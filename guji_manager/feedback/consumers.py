@@ -916,6 +916,22 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                 if hold:
                     res.revoked_hold.append(f"{e.target.key}\t{shape}\t{e.id}\t{ev_ts}")
                 continue
+        # 只有 evictions 行的撤销（没有 human_revoked_ 来路，如只退样本时删了 admissions／别的撤例）：同一个「撤没撤」判法
+        # （ops.glyph_evicted.evicted_now）——入库时刻不早于撤例时刻就算在库；字空且原因空的行不算撤销（升级／重入记账留下的，
+        # 四庫 13 格、脉经千）；带 restored 的不算。撤了而且事件不晚于撤例时刻的，挡住（旧事件不收回已撤的）。
+        if prev is None or not str(prev[0] or "").startswith(REVOKED_PROV_PREFIX):
+            ev_row = db.conn.execute(
+                "SELECT at FROM evictions WHERE instance_id = ? AND ((char IS NOT NULL AND char != '') OR (reason IS NOT NULL AND reason != '')) "
+                "AND COALESCE(reason, '') NOT LIKE '%restored%' ORDER BY at DESC LIMIT 1", (db_id,)).fetchone()
+            if ev_row and ev_row[0]:
+                adm_row = db.conn.execute("SELECT admitted_at FROM admissions WHERE instance_id = ?", (db_id,)).fetchone()
+                at_s, adm_s = str(ev_row[0]), str((adm_row or [""])[0] or "")
+                in_lib = bool(adm_s) and adm_s >= at_s
+                ev_d = re.sub(r"\D", "", str(e.ts or ""))[:14]
+                if not in_lib and ev_d and ev_d <= re.sub(r"\D", "", at_s)[:14]:
+                    res.skipped += 1
+                    res.reasons[e.id] = "已撤（撤例行）"
+                    continue
         # 来源按事件 level 写（GM2 12-22，接 CV3 草稿；脉经 v2:6:40:9:14「十」被 AI 看图标成「干」却记成 human 的根因）：
         # level=ai → provenance=auto（同 glyph_audit 改标路径）；其余（human、会员票、`user`、来源不明）一律仍按 human，不降级。
         # AI 级不覆盖库里已有的人裁刻例（同字不动、异字不改判），记 ai_skip_human。只管新入库，旧刻例不动。
@@ -941,14 +957,16 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # 但这是「升级」不是「撤库」，撤例审计行要删掉，否则后面 glyph_store_sync 把它当成这一格被撤过。
         upgrade = (prov == "human" and prev is not None and not stale and prev[1] == shape and prev[2] == shape
                    and not is_human_prov(prev[0]))
+        _reinsert_evict_ids = None
         if stale or upgrade or (prev is not None and (prev[2] != shape or prev[1] != shape)):
             from .._cv import evict_instance
-            had_ev = upgrade and db.conn.execute(
-                "SELECT 1 FROM evictions WHERE instance_id = ?", (db_id,)).fetchone()
+            # 先撤后插不留新撤例行：这格重入成功就是「改判/升级/已撤重入」，不是撤库；evict_instance 顺手记的
+            # 「字空或原因空、时刻=现在」撤例行晚于促成重入的人裁，会让推库闸和入库步把这格判成「撤后没有新人裁」（脉经千 12-23）。
+            # 记下事前已有的撤例行，admit 成功后把新增的删掉；admit 没成功则保留（那是真撤）。
+            ev_before = {tuple(r) for r in db.conn.execute(
+                "SELECT char, reason, at FROM evictions WHERE instance_id = ?", (db_id,)).fetchall()}
             evict_instance(db, db_id)
-            if upgrade and not had_ev:
-                db.conn.execute("DELETE FROM evictions WHERE instance_id = ?", (db_id,))
-                db.conn.commit()
+            _reinsert_evict_ids = (db_id, ev_before)
             res.updated += 1
         # 同一格的机器副本（2026-09-25）：播种按 `<book>:p:c:s` 进库，人裁按
         # `v2:<book>:p:c:s` 进库，两者都是 v2 slot 坐标、是同一格。人裁到了就撤
@@ -972,6 +990,13 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                       "conversion": bool(e.payload.get("conversion")),
                       "shape": shape, "level": lv, **_cluster_evidence(e)},
             **_page_col_idx(e))
+        if ok and _reinsert_evict_ids:
+            _rid, _before = _reinsert_evict_ids
+            for r in db.conn.execute("SELECT char, reason, at FROM evictions WHERE instance_id = ?", (_rid,)).fetchall():
+                # 改判成别的字时旧字的撤例行是真审计（glyph_store_sync 删旧刻例要认它），留；字空或同字的是重入记账，删
+                if tuple(r) not in _before and (not r[0] or r[0] == shape):
+                    db.conn.execute("DELETE FROM evictions WHERE instance_id = ? AND at = ?", (_rid, r[2]))
+            db.conn.commit()
         if ok:
             res.added += 1
             if prov == "auto":

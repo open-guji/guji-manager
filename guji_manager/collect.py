@@ -1614,6 +1614,25 @@ def batch_u_cells(book: str, batches: list[str], char: dict) -> tuple[dict[str, 
     return out, notes
 
 
+def ai_overrides_pin(data, vol: str, char: dict, ai: dict, same=None) -> dict[str, str]:
+    """AI 要落的 ``ai={格: (字, 来源)}`` 里，按 u 查到现行人裁／已确认读者票、字与 AI 字不同的 → ``{格: 说明}``（进跳过清单）。
+    （GM2 12-23，I2/B6）取裁定的函数就是 land-web 用的 ``human_follow.human_u_follow``（每个 u 取最新一条 level=human 的 confirm，
+    或被会员确认的网站票；人裁＞读者票＞AI，不看谁后写），两条路径同一把尺，不另写一份。``vol`` 是册段（章名），``data`` 是工作区数据目录。
+    字相同、查不到 u 的不拦；作废（u_void 表里的）人裁事件不算。中心库**硬删**的行（撤决定）增量 decision pull 取不到，
+    本机旧行会留着，要 ``guji decision pull --full`` 才剔，这里认不出。"""
+    from .human_follow import human_u_follow
+    from .feedback.glyph_audit import voided_event_ids
+    fu = human_u_follow(data, vol, char, same, exclude_ids=voided_event_ids())
+    hum: dict[str, str] = {**{a: c for a, c in fu["follow"].items()}, **{a: h for a, h, _t in fu["diff"]}}
+    eq = same or (lambda p, q: p == q)
+    out: dict[str, str] = {}
+    for k, v in ai.items():
+        h = hum.get(k)
+        if h and not eq(h, v[0]):
+            out[k] = f"AI 裁定 {k}「{v[0]}」不落：现行人裁／读者票「{h}」压住（按 u 取最新，人裁＞读者票＞AI，不看先后），记跳过清单"
+    return out
+
+
 def human_u_sweep(book: str, char: dict, events=None) -> tuple[dict[str, tuple[str, str]], list[str]]:
     """人裁扫落（GM4 12-10）：不管批次名，把库里这册**带 u 的人裁 confirm（带字）**按 u 落进 book-text，
     只落「book-text 现字是占位（□〓▣）」的格。用在绑定表不采信（页表 rev 对不上、11-13「~u」抄件批等）、``--batch`` 又没点名、
@@ -2006,9 +2025,20 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                             _ts_cache.append({})
                     return _ts_cache[0]
                 ai_stats.update({"cand": len(ai), "by_human": 0, "skip_person": 0, "excluded": 0})
+                try:
+                    _pin_held = ai_overrides_pin(data_dir(ws), ch, char, {k: v for k, v in ai.items() if k not in hc and k not in want and k not in cells})
+                except Exception as e:  # noqa: BLE001
+                    # 查不了就这批 AI 字全不落（人裁查不到就放行正是要防的事），下一趟再收
+                    notes.append(f"AI 落字前查按 u 的人裁／读者票失败（{type(e).__name__}: {str(e)[:150]}），这批 AI 字全不落，下一趟再收")
+                    _pin_held = {k: "" for k in ai}
+                ai_stats["pin_held"] = len(_pin_held)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
                         ai_stats["by_human"] += 1
+                        continue
+                    if k in _pin_held:
+                        if _pin_held[k]:
+                            notes.append(_pin_held[k])
                         continue
                     if k in hc_skip and ai_blocked_by_skip(k, hc_skip, _ai_ts()):
                         ai_stats["skip_person"] += 1

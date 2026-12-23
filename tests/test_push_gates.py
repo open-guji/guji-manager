@@ -460,3 +460,15 @@ def test_cluster_evidence_tags_cluster_events():
         {"selection": "整簇点选", "cluster": "b3_x", "not_gold": True}
     assert _cluster_evidence(NS(payload={"evidence": {"gid": "g1", "selection": "整簇点选"}}))["cluster"] == "g1"
     assert _cluster_evidence(NS(payload={"level": "human"})) == {}
+
+
+def test_admit_cells_pick_events():
+    """按格补库选事件：按事件号；或按（册，u）取每个 u 上最晚的 confirm。"""
+    from types import SimpleNamespace as NS
+    from guji_manager.ops.admit_cells import pick_events
+
+    mk = lambda i, ts, u, book="2", kind="confirm": NS(id=i, ts=ts, kind=kind, target=NS(book=book, anchor={"u": u}))
+    evs = [mk("a", "t1", 5), mk("b", "t2", 5), mk("c", "t1", 6), mk("d", "t3", 5, kind="note"), mk("e", "t1", 5, book="3")]
+    assert [e.id for e in pick_events(evs, ids=["c"])] == ["c"]
+    got = {e.id for e in pick_events(evs, book="02", us={5, 6})}
+    assert got == {"b", "c"}
