@@ -331,7 +331,8 @@ def main():
     ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
     a = ap.parse_args()
     board_vs_live(); open_no_u(); recompute_health(); bench_stale()
-    if a.daily or _daily_due("void_human_exemplars"):
+    # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
+    if a.daily:
         void_human_exemplars()
     unlanded(a.since, a.book_text)
     strong_simplified(a.since, a.strong_dict)
