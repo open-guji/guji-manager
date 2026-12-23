@@ -6,3 +6,4 @@
 - 严格停用退出码 4（StrictShiftPinsFail）；runner 恒带 --strict-shift-pins，遇 4 在 char_decide 前停（StrictPinStop）、上游产物照常存包（说明带「不可标 main／换包」）、单标失败；shift_pins 册段先收齐再一次 prefix_books。
 - 严格停写机器可读标记 <产物根>/<册>/_strict_stop.json → 存包记进 page_check.strict_stop；pack_pages.blocks（promote／标 main 同一检查函数）拒绝，--allow-pages 放不了；存包本身（for_push）放行。
 - pack manifest 加 incomplete（pack push --incomplete 原因；产物根有 _strict_stop.json 自动带）：promote 一律拒、--why 也放不过；带 incomplete 不自动标 main（新册首跑也不），push --main 直接拒。
+- 底包铺回的严格停标记：本次跑完收尾（to 空）、检查通过、补账没再严格停才清；带标记的包不往看板写人审率。
