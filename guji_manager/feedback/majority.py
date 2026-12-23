@@ -254,6 +254,14 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
     return ch, dict(votes), None
 
 
+def low_conf_without_evidence(trials, ch, row) -> bool:
+    """12-23 总管令：任一票低置信（conf 为 low／低）而放行字既不是整理本字也不是机器首选 → 不可写。"""
+    low = any(str((t or {}).get("conf") or "").strip().lower() in ("low", "低", "l") for t in trials)
+    if not low:
+        return False
+    return ch not in {row.get("ref"), row.get("machine")} - {None, ""}
+
+
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
                 release: bool = False, norm=None, page_sha=None):
     from .._cv import EventTarget, make_event
@@ -463,6 +471,8 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             skipped.append((r, "已有人裁，不盖" if event_level(e) == "human" else "已有 AI 钉，不盖"))
             continue
         ch, votes, why = decide(r.get("trials") or [], min_trials=min_trials, min_frac=min_frac)
+        if not why and low_conf_without_evidence(r.get("trials") or [], ch, r):
+            why = "有低置信票且没有第二证据（整理本字／机器首选），退待审"
         if why:
             skipped.append((r, why))
         elif ch not in groups[g]:

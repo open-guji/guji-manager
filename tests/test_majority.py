@@ -259,3 +259,17 @@ def test_build_event_book_taken_from_cell_key():
         r["cell"], r["book"] = "26:1:12", bad
         ev = M.build_event(r, "己", {"己": 3}, batch="M-t", seq=1, source_rev=None, ts="2026-12-04T00:00:00Z")
         assert ev.target.book == "26"
+
+
+def test_low_conf_without_evidence_not_writable():
+    from guji_manager.feedback.majority import low_conf_without_evidence as f
+    tr = [{"char": "夫", "conf": "high"}, {"char": "夫", "conf": "low"}, {"char": "夫", "conf": "high"}]
+    assert f(tr, "夫", {"machine": "失", "ref": "失"}) is True        # 低置信票且无第二证据
+    assert f(tr, "夫", {"machine": "夫", "ref": ""}) is False         # 机器首选同字
+    assert f([{"char": "夫", "conf": "mid"}] * 3, "夫", {}) is False
+
+
+def test_two_one_not_writable():
+    from guji_manager.feedback.majority import decide
+    ch, _, why = decide([{"char": "夫"}, {"char": "夫"}, {"char": "失"}])
+    assert ch is None and why

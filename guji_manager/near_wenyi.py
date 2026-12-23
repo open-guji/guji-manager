@@ -239,6 +239,10 @@ def cmd_prep(a) -> int:
     return 0
 
 
+#: 12-23：2:1 多数票不再放（用户 12-22 12:33 PST 口径；CV4：三国志 2:1 的 5 格全错）。想看分歧只留备注
+MAJ_2OF3_ALLOWED = False
+
+
 def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple[list[dict], collections.Counter]:
     """三路输出 → wenyi_batch.finish 吃的 gate.json 行（GM2 12-22 口径）。`same`（才写 confirm 放行）须同时：三路同一个字、都 high、
     都不是两读皆通／人名、字在该格候选内、该格字组在多数票授权组内。其余格不写 confirm，只写 ai_notes、留网站待审。idx＝ctx 下标。"""
@@ -261,7 +265,7 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         votes = collections.Counter(q["char"] for q in t)
         top, k = votes.most_common(1)[0]
         unique_top = list(votes.values()).count(k) == 1
-        maj = (not strict and k >= 2 and unique_top and len(top) == 1 and top in c.get("cand", "")
+        maj = (MAJ_2OF3_ALLOWED and not strict and k >= 2 and unique_top and len(top) == 1 and top in c.get("cand", "")
                and not any(q.get("isname") or q.get("both") for q in t))   # 两读皆通、人名地名 → 留人审（GM3）
         same = strict
         why = None
