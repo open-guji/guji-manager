@@ -1,2 +1,2 @@
 - **人裁晚于该页定字产物且没体现在包里的页，不许标 main／换包**（`ops/stale_human.py`＋`pack_pages` 的 `stale_human`，全上古文 001 的 107/133/160/170 页：#31336 只重放 49 页，其余页沿用 14:41Z 之前的产物，4 条用户人裁没生效）：存包时按该页定字步 `_manifest.jsonl` 的时间与该格最新用户人裁（level=human、confirm）比，产物早于人裁、且格不在包里／没放行／字不同的记进 `page_check.stale_human`；存包照存，标 main／换包被 `pack_pages.blocks` 拦并给出补跑命令（`--from char_decide --pages …`）；字与包里相同且已放行的只计数不拦；产物没记时间的页按内容比；`--allow-pages` 加理由可放行。需要本机已 `db pull` 决定表，没有就记「没读到本机决定表」不拦。
-- **部分页重跑单的交单预检提醒**（）：底包存包时记的 page_check.stale_human 里有本单 --pages 没选中的页，只提示不拦，说明这些页的用户人裁不会生效。
+- **部分页重跑单的交单预检提醒**（submit_light.stale_human_note）：底包存包时记的 page_check.stale_human 里有本单 --pages 没选中的页，只提示不拦，说明这些页的用户人裁不会生效。
