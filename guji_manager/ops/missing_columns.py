@@ -143,20 +143,24 @@ def check_vol(ws: str, vol: str, bt: str, data: str, refs: dict, ts: str):
 
     if R is None or not fs:
         why = "无参校本" if R is None else "无书文 char.json"
-        return [row(m, None, None, "MISSING", {"why": why, "ref_file": ref_name(data, ws), "ref_lines": ref_lines(data, ws)}) for m in ("GAPS", "CHARS")], det
+        return [row(m, None, None, "MISSING", {"why": why, "ref_file": ref_name(data, ws), "ref_lines": ref_lines(data, ws)}) for m in ("GAPS", "CHARS", "GAPS_HIGH", "GAPS_REVIEW")], det
     s, where, ver = load_book(fs[0])
     gaps, na = scan_vol(s, where, R)
     ref_info = {"ref_file": ref_name(data, ws), "ref_lines": ref_lines(data, ws), "ref_chars": len(R)}
     if gaps is None:
-        return [row(m, None, len(s), "MISSING", {"why": f"锚点不足 {na}"}) for m in ("GAPS", "CHARS")], det
+        return [row(m, None, len(s), "MISSING", {"why": f"锚点不足 {na}"}) for m in ("GAPS", "CHARS", "GAPS_HIGH", "GAPS_REVIEW")], det
     q = "GOOD" if len(s) >= 20 else "UNCERTAIN"
     fp, lp = where[0][0], where[-1][0]
     for g in gaps:
         g.update(classify(g, fp, lp))
+        g["tier"] = "高可信" if g["cls"] in ("整列", "其他") else "待看图"
+    n_high = sum(1 for g in gaps if g["tier"] == "高可信")
     by_cls = {}
     for g in gaps:
         by_cls[g["cls"]] = by_cls.get(g["cls"], 0) + 1
     rows = [row("GAPS", len(gaps), len(s), q, {"book_text_version": ver, "min_deficit": MIN_DEFICIT, **ref_info, "by_cls": by_cls}),
+            row("GAPS_HIGH", n_high, len(s), q, {"cls": "整列+其他"}),
+            row("GAPS_REVIEW", len(gaps) - n_high, len(s), q, {"cls": "缺页+卷次不同+异文?，待看图"}),
             row("CHARS", sum(g["deficit"] for g in gaps), len(s), q, {"book_text_version": ver})]
     det = [dict(ws=ws, vol=vol, **g) for g in gaps]
     return rows, det
