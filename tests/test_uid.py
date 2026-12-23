@@ -1102,3 +1102,10 @@ def test_verify_ignores_superseded_alias_row(fb):
     led2 = Ledger.load(B)
     led2.append([new])
     assert verify(Ledger.load(B)) == []
+
+
+def test_retire_plan_classify_keeps_used_and_referenced():
+    from guji_manager.uid.retire_plan import classify
+    r = classify([5, 6, 7, 8], {6}, {"决定": {7}, "待审": {7, 8}, "事件锚": set()})
+    assert r["可退"] == [5]
+    assert r["保留"] == {6: ["书文在用"], 7: ["决定", "待审"], 8: ["待审"]}

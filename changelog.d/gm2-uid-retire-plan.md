@@ -1,0 +1,1 @@
+- 新增 `guji uid retire-plan <册>`：按现行 main 包（或 `--products`）重算要退的号，剔掉书文在用、还有决定／未关待审／事件锚挂着的，出 可退.tsv／保留.tsv；缺省干跑，`--write` 先备份、只标 gone、写后 verify，有被挡住的号／并号／退页／叠格并回就不写，刻例引用需人核后加 `--glyph-checked`。
