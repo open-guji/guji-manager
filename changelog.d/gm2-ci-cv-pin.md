@@ -1,1 +1,0 @@
-- CI：rc/** 分支和对 main 的 PR 的 test 钉 cv 已发版 tag（test.yml 的 CV_PIN，现 v0.12.15，升配套 cv 版本时改这一处），不再被 cv dev 日常变动卡发版；日常推 dev 和每日定时仍跟 cv dev（CV0 12-22 同意，GM2）

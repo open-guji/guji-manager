@@ -2,6 +2,30 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.102] - 2026-12-23
+
+> 发版说明（GM2）：本版建在 GM3 的 v0.8.101（dev 提交 2bdf4e43，当时没合 main、CI 因 import 环红）之上，**含 0.8.101 的全部内容并补上消环**；以后发版一律经 GM2。
+> **`guji uid advance --shift` 未经真数据验证（要等汉书 13:0482b 验过），先别用。**
+> 要点：执行机心跳记内存／盘峰值；脉经、后汉书的 cut- 系 bench 整册拒收、要按页段拆；`guji job set-min` 改排队单最低版本；rc 与对 main 的 PR 的 CI 钉 cv 已发版 tag；central-gc 读 list_rows、引用读不到整体拒删；放行口径收紧（2:1／低置信／页戳／拦字表读失败，GM3）；human_revoked 来路不再当人裁、网站票切坏档机器字不算人裁（GM4）；pending-settle 可只关指定格；补锚预检按内容认。
+
+- 增（12-22，CV2）：整列漏切自检 `check_pack` 多记 `seg_defect_cols`（多切／错位簇）：列内多数格放行，却有连续≥2 格未放行（不含列头串）且带 `seg_defect` 疑点（后汉书 08:105 第8列「六萬」切成三格）。只读定字层不看图，阈值见 `config/cut_conservation.json` 的 `seg_defect`。后汉书 32 册 ★main 包扫出 79 列，看图 30 列 13 真多切、17 误报（字读不出但格是对的、空头格），精度约五成，不够登记指标；只记录，不发指标，不进 close_check／round_check。
+- `guji bench run cut-… --job` 在脉经（99k3i35yww）、后汉书（988g25ri0x）上不带 `--arg pages=` 就拒收整册，提示按页段拆（`--allow-whole` 放行）。这两本的整册切分 bench 已让多台 16 GB 无 swap 的执行机整机重启／失联（#30810、#30811、#30863），原因待量内存。
+- `central-gc`：线上单、冻结记录改读 `list_rows`（dataset=proofing／freeze；超 2 MB 的旧整文件仍读 `files`），按 ws＋索引／主键范围分段读，不再 `files LIKE` 整表扫（12-22 中心库防扫表会拒）；新增第 8 条保留规则：book-text 各册 `cord.json` 的 `producers.cv.snapshot` 点名的包、`rev` 对得上的最新包要留，本册没有 cord 的整册留；任何一类引用（线上单、冻结、cord、任务库、bench）读不到 `--apply` 整体拒删。加 `--book-text`。（GM2 12-22，CV0 提的漏保护）
+- `guji uid advance --shift` 平移表一页只许一行（同页多次换框须合成一行，报错时给合成值），平移后旧框反而更对不上新切分时停。
+- CI：rc/** 分支和对 main 的 PR 的 test 钉 cv 已发版 tag（test.yml 的 CV_PIN，现 v0.12.15，升配套 cv 版本时改这一处），不再被 cv dev 日常变动卡发版；日常推 dev 和每日定时仍跟 cv dev（CV0 12-22 同意，GM2）
+- 新增 `guji job set-min <号> <X.Y.Z>`：改排队单的最低 manager 版本（不进指纹，只有排队中的能改，记事件）。康熙 03 #30900 用它压住旧版执行机。
+- PATCH（12-22，GM2，#30842／#30844）：文意 L2 编码器自检在官方权重能加载、本机也有 safetensors 分片时同样报 `OK_DIR`，把这份已拼好的目录经 `GUJI_CTX_ENCODER_DIR` 传给每个单子进程，免得管线多进程第一次并发拼分片互相截断（个别进程加载失败，之后每页 EncoderUnavailable）。不论单钉哪版 cv 都生效；权重逐位相同，判定不变。
+- 执行方心跳每拍采一次本机资源，记本单的可用内存最低、cgroup 内存最高、盘余最低，随原来的「资源」事件写回；可用内存低于 1500 MB 或盘余低于 3 GB 写一条资源告警（每 10 分钟最多一条，阈值 GUJI_JOBS_WARN_MEM_MB／GUJI_JOBS_WARN_DISK_GB）。12-22 脉经 6 #30810 在派单机上整机重启、查不出原因，原来每 3 拍才采一次、尖峰漏掉。
+- 交单预检加「网站票补锚」（现查，对所有书生效，按内容认不按 sha）：册 yaml 写了 source_rev、中心库本册有锚里没 source_rev 的人裁，重放定字的单目标 cv 不含补锚修复就拒。认补锚看 cv 的 core/decision_rows.py 里有没有 `_stamp_web_rev`，读到文件却没有标志时版本 ≥ 0.12.16 仍算带，更旧才拒；认不出只警告。rc 分支摘来的修复（sha 不同）不再误拒；v0.12.15、v0.12.11 仍拦。确要先跑（对照臂）设 GUJI_REV_ANCHOR_WAIVE=1，别用 --no-precheck。12-22 康熙 03 #30766／#30778 丢了 178／185 条人裁仍 succeeded。
+- `guji uid advance --shift <平移表.tsv> [--shift-book 书名]`：拆页重拆换了页图后，旧账框按平移表（册 页 dx dy，或 CV0 的已换页表）挪到新图坐标再配 u，账行记 `shift`；不带表却整页框系统性平移（大批格对不上、平移后对得上）时停（`ShiftSuspect`），提示补表；逃生口 `GUJI_UID_SKIP_SHIFT_CHECK=1`（GM2 12-22）。
+- `guji uid rebind`：书文用的号被账换成别的号、原号在账里记 gone 且没人用时，追加行把原号换回（只增不改，不发新号；作废号不复活）。殿本 85 格抬头格（负槽 -1）用它补齐。
+- majority／near-wenyi：2:1 不可写；低置信票无第二证据不可写；真写必须带 `--products`（取不到页戳不写，`--no-page-sha` 才可免）。
+- wenyi-batch prep：判字候选并入字库前 3／near_shape.pair／图识别首位（不标机器选）。
+- ai_hold.block_new：读中心库失败（400／5xx／超时）一律抛出，不退回已撤清单继续放。
+- 夹注半格 AI 放行解除条件 `jiazhu_ai_allowed`（上下文＋第二证据＋非异体）接入 land-web。
+- ai_hold.block_new 读中心库遇 400（缺 x-guji-src 等）改为抛出，不再当「没有结果」放行；5xx 仍回退到已撤清单。
+- 字形库来路 `human_revoked_<日期>`（刻例退样本，方案 C）不再被当人裁：新增 `feedback.levels.is_human_prov` / `HUMAN_PROV_SQL`，consumers（入库升级／降级判断）、glyph_ncc、rebind_audit、glyph_refresh、glyph_ledger._prov_class 全部改用；`human_stale_*` 仍按旧口径算人裁。
+
 ## [0.8.100] - 2026-12-22
 
 > 发版说明（GM2）：**交单（job submit／submit-round／bench run --job）必须先设 GUJI_JOBS_WHO，没设就拒**（已通知各线）。**文意判字模型在 torch 2.16 执行机上跑钉了旧 cv（含 v0.12.15、v0.12.16）的单会部分页失败，本版修复（自检把模型目录传给各单子进程）；执行机请升到本版。** **补锚预检会拒掉康熙 03、殿本等册的定字重放单，直到补锚版 cv 出来；豁免 GUJI_REV_ANCHOR_WAIVE=1。** 另：新行认旧号（史記改记 AI 的新号不重复消费）；标注层按书开关与条数只增不减的闸（康熙 03 被清成 1 条的修复）；页表修订闸丢人裁读回告警；夹注格 AI 级事件结案前过放行闸（GM3、GM4 关「夹注格AI暂停」开关前必须已有这一版）；uid sync 推库闸；换图页人裁出账（cellvotes ledger）。

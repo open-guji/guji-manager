@@ -1,1 +1,0 @@
-- 增（12-22，CV2）：整列漏切自检 `check_pack` 多记 `seg_defect_cols`（多切／错位簇）：列内多数格放行，却有连续≥2 格未放行（不含列头串）且带 `seg_defect` 疑点（后汉书 08:105 第8列「六萬」切成三格）。只读定字层不看图，阈值见 `config/cut_conservation.json` 的 `seg_defect`。后汉书 32 册 ★main 包扫出 79 列，看图 30 列 13 真多切、17 误报（字读不出但格是对的、空头格），精度约五成，不够登记指标；只记录，不发指标，不进 close_check／round_check。
