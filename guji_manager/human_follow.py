@@ -17,13 +17,14 @@ def spelling_files(data: Path, vol: str) -> list[tuple[Path, bool]]:
     """本册决定表文件：[(路径, 是不是别的册名写法)]。册名按数值认（03／003／3 同册），本册自己的写法排第一。
     别的写法里 level=human 的补记行和被会员确认的网站票都算（见 ``is_valid_human_row``）。"""
     d = Path(data) / "feedback" / "decisions"
-    want = str(int(vol)) if str(vol).isdigit() else None
+    from .volkey import number_key
+    want = number_key(vol) if str(vol).isdigit() else None
     out: list[tuple[Path, bool]] = []
     if (d / f"{vol}.jsonl").exists():
         out.append((d / f"{vol}.jsonl", False))
     if want is not None and d.is_dir():
         for f in sorted(d.glob("*.jsonl")):
-            if f.stem != str(vol) and f.stem.isdigit() and str(int(f.stem)) == want:
+            if f.stem != str(vol) and f.stem.isdigit() and number_key(f.stem) == want:
                 out.append((f, True))
     return out
 

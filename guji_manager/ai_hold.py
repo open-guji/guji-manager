@@ -171,7 +171,8 @@ def block_new(ws: str, book: str, client=None) -> dict[int, frozenset]:
         try:
             from .decisions_client import DecisionsClient
             dc = client or DecisionsClient()
-            names = {book, book.zfill(3)} if book.isdigit() else {book}
+            from .volkey import spellings
+            names = set(spellings(book))
 
             def pull(level):
                 rows = []

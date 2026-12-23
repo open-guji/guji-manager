@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
-__all__ = ["display", "label_key", "number_key", "only_arg", "parse_vol_spec", "r2_key", "resolve", "same_volume"]
+__all__ = ["spellings", "display", "label_key", "number_key", "only_arg", "parse_vol_spec", "r2_key", "resolve", "same_volume"]
 
 
 # ---------------------------------------------------------------- 1. 比较键
@@ -35,6 +35,15 @@ def number_key(vol) -> str:
     与 cv `same_number` 一致：`number_key(a) == number_key(b)` 当且仅当 `a == b` 或 `same_number(a, b)`。"""
     v = str(vol or "")
     return str(int(v)) if v.isdigit() else v
+
+
+def spellings(vol) -> list[str]:
+    """同一册在中心库／决定表里可能出现的写法（按册精确取库时每种都要取）：自己、去零、补两位、补三位。非纯数字只有自己。"""
+    v = str(vol or "")
+    if not v.isdigit():
+        return [v]
+    n = int(v)
+    return list(dict.fromkeys([v, str(n), f"{n:02d}", f"{n:03d}"]))
 
 
 def same_volume(a, b) -> bool:
