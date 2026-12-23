@@ -1,0 +1,1 @@
+- 文渊阁切分修复预检也按内容认（标志在目标 cv 对应文件里就算带：frame_edge_rules、end_band_clamp、jiazhu_ref_mismatch），不再只靠 sha／最早 tag；rc 分支摘来的修复不会误拒。没有标志时仍按 tag、祖先认。
