@@ -1225,3 +1225,20 @@ def test_boxless_u_pins_alias_book_segment(monkeypatch, tmp_path):
     monkeypatch.setattr(L, "counts_as_pin", lambda e: True)
     r = SP.boxless_u_pins_on_pages("12", [36])
     assert sorted(x["event"] for x in r) == ["a", "b"] and len(calls) == 1 and calls[0] == {"12", "012", "99"}
+
+
+def test_advance_skips_blank_page_without_ledger(fb, monkeypatch):
+    """整页每格都标空（c=""）且账里没这页：不发号，记进 blank_pages；有字的页照常发号；c=None（没识字）不算空。"""
+    blank = [Cell("volQ:1:1:1", (1000, 100, 1040, 150), ""), Cell("volQ:1:1:2", (1000, 200, 1040, 250), "")]
+    text = [Cell("volQ:2:1:1", (1000, 100, 1040, 150), "天"), Cell("volQ:2:1:2", (1000, 200, 1040, 250), "")]
+    unknown = [Cell("volQ:3:1:1", (1000, 100, 1040, 150), None)]
+    cuts = {1: blank, 2: text, 3: unknown}
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1, 2, 3])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: f"sha{pg}")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, f"sha{pg}", cuts[pg], {}))
+    r = uid.advance("volQ", FakeStore(), booktext=None, src="promote")
+    assert r["blank_pages"] == [1] and r["entered"] == 2
+    led = uid.Ledger.load("volQ")
+    assert led.page(1) is None and led.page(2) is not None and led.page(3) is not None
+    monkeypatch.setenv("GUJI_UID_BLANK_GATE", "0")
+    assert uid.advance("volQ", FakeStore(), booktext=None, src="promote")["entered"] == 1
