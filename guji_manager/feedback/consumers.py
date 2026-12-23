@@ -78,6 +78,7 @@ class ConsumeResult:
     errors: list[str] = None   # type: ignore[assignment]
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
     retry_ids: list[str] = None   # type: ignore[assignment]  —— 本次没真正处理、不该记「已消费」的事件 id（glyphdb_admit 本机没产物 no_products；12-08 events route 空消费修复）
+    reasons: dict = None   # type: ignore[assignment]  —— glyphdb_admit：按设计没入库的事件 id → 原因（no_glyph_lib／叠格／印章遮挡／表格暂缓／备选切法闸…），日报据此扣除
     skip_ids: list = None   # type: ignore[assignment]  —— glyphdb_admit：「没绑上」没入库的 (事件 id, 原因)，admit_pending 不记已消费、另记跳过账（GM2 12-23）
     details: list[dict] = None   # type: ignore[assignment]  —— product_invalidate 逐条：册、步、页、事件、u、本机有无产物（GM2 12-05，MJ 问）
 
@@ -98,6 +99,8 @@ class ConsumeResult:
             self.retry_ids = []
         if self.skip_ids is None:
             self.skip_ids = []
+        if self.reasons is None:
+            self.reasons = {}
 
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
@@ -111,6 +114,7 @@ class ConsumeResult:
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
                 **({"skip_ids": [list(x) for x in self.skip_ids]} if self.skip_ids else {}),
+                **({"reasons": self.reasons} if self.reasons else {}),
                 **({"details": self.details} if self.details else {})}
 
 
@@ -741,14 +745,17 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         book = e.target.book or (e.target.key.split(":")[0] if ":" in e.target.key else "")
         if e.payload.get("no_glyph_lib"):
             res.no_lib += 1
+            res.reasons[e.id] = "no_glyph_lib"
             continue
         if re.search(r"\.[1-9]$", e.target.key):
             # 叠格（char v0.8，圈十五＝.1 十、.2 五）：图块是整个圈，不是单字，不进字形库；确认由导出读决定表（stacked.stack_rulings）
             res.no_lib += 1
+            res.reasons[e.id] = "叠格不入库"
             continue
         if _is_occluded(e, book, occ_of, occ_memo):
             res.no_lib += 1
             res.occluded += 1
+            res.reasons[e.id] = "印章遮挡"
             continue
         patch_from = _bound_key(e, book, bind_of, bind_memo)
         if patch_from == NO_PRODUCTS:
@@ -781,6 +788,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             # 人裁照常落书文、事件原样留在库里，定了出路后重放（glyph-db rebuild／重消费）即可补入库
             res.table_hold += 1
             res.no_lib += 1
+            res.reasons[e.id] = "表格格暂缓"
             res.table_hold_keys.append(e.target.key)
             continue
         from .._cv import resolve_patch_key
@@ -793,6 +801,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             # 不一致、或没戳的旧裁定且这列现用备选 → 还原不了当时的图，不进字形库（书文照常落），计数列清单，不猜。
             res.alt_cut += 1
             res.no_lib += 1
+            res.reasons[e.id] = "备选切法闸"
             res.alt_cut_keys.append(f"{e.target.key}（{skip}）")
             continue
         path = cache.get(book, "char_patch", rkey)   # alt_cut 换列
@@ -801,6 +810,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             # 与借来的别书刻例同号（且 cv 不会摘掉借来那份）：库里那张图是别书的，不能拿来当本格，也不能撤／改它（见 borrowed_clash）
             res.borrowed_clash += 1
             res.no_lib += 1
+            res.reasons[e.id] = "借库同号"
             continue
         lib_png = None
         if path is None:
@@ -849,6 +859,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         if fh:
             res.no_lib += 1
             res.frame_heavy += 1
+            res.reasons[e.id] = "框重字块"
             res.frame_heavy_keys.append(f"{e.target.key}\t{shape}\t{fh}")
             continue
         # v2 命名空间：见上面「id 必须加前缀」那节
@@ -865,6 +876,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             " WHERE a.instance_id = ?", (db_id,)).fetchone()
         if _lib_newer(db, db_id, e, ts_of):
             res.superseded += 1
+            res.reasons[e.id] = "已有更晚人裁"
             continue
         # 来源按事件 level 写（GM2 12-22，接 CV3 草稿；脉经 v2:6:40:9:14「十」被 AI 看图标成「干」却记成 human 的根因）：
         # level=ai → provenance=auto（同 glyph_audit 改标路径）；其余（human、会员票、`user`、来源不明）一律仍按 human，不降级。
@@ -878,6 +890,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             if prev is not None and is_human_prov(prev[0]):
                 res.skipped += 1
                 res.ai_skip_human += 1
+                res.reasons[e.id] = "AI不覆盖人裁"
                 continue
         # 机器播种的刻例只有 exemplars、没有 admissions 行（库里 9 成刻例如此），`prev` 以 admissions 起头看不见它：
         # 人裁改判成别的字时，旧字头下的刻例留着，同一张图同时算两个字的刻例（史記 70 例：史／經、告／竣 等 cov 并列、

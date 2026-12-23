@@ -43,6 +43,7 @@ def consumed_not_in_lib(log, db_path=None) -> dict:
     have = {r[0] for r in con.execute("SELECT instance_id FROM admissions")}
     gone = {r[0] for r in con.execute("SELECT instance_id FROM evictions")}
     out = collections.Counter()
+    cand: list = []
     n = 0
     for e in log.iter_all():
         if e.id not in done or getattr(e, "kind", "") != "confirm":
@@ -57,13 +58,38 @@ def consumed_not_in_lib(log, db_path=None) -> dict:
         if iid in have or iid in gone:
             continue
         out[e.batch or "?"] += 1
+        cand.append(e)
         n += 1
-    return {"已消费但库里没有_合计": n, "按批": dict(out.most_common(30))}
+    return {"已消费但库里没有_合计": n, "按批": dict(out.most_common(30)), "_cand": cand}
+
+
+def classify(log, table, cand, db_path=None) -> dict:
+    """把候选事件放到 glyph.db 的临时副本上跑一遍 glyphdb_admit，按结果归类（副本用完即删，不写库）：
+    按设计不入库（原因）／缺字块缓存／没绑上／其他报错／本该入库（真缺口，added）。"""
+    import os
+    import shutil
+    import tempfile
+    from .._cv import CONSUMERS, glyph_db_path
+    pairs = [(e, d) for e in cand for d in table.destinations(e) if d.consumer == "glyphdb_admit"]
+    tmp = tempfile.mkdtemp(prefix="admit_gap_")
+    try:
+        cp = os.path.join(tmp, "glyph.db")
+        shutil.copy(str(glyph_db_path(db_path)), cp)
+        res = CONSUMERS["glyphdb_admit"](pairs, db_path=cp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    by = collections.Counter(res.reasons.values())
+    skip = collections.Counter(w for _i, w in res.skip_ids)
+    cache = sum(1 for m in res.errors if "缓存里没有字块" in m)
+    return {"按设计不入库": dict(by), "没绑上": dict(skip), "缺字块缓存": cache,
+            "其他报错": len(res.errors) - cache, "本该入库(added)": res.added, "no_products": res.no_products,
+            "事件数": len({e.id for e, _ in pairs})}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, default=6.0)
+    ap.add_argument("--classify", action="store_true", help="配合 --consumed：在 glyph.db 临时副本上重跑消费者，按原因归类")
     ap.add_argument("--consumed", action="store_true", help="另查「已消费但库里没有」（读本机 glyph.db，较慢）")
     a = ap.parse_args(argv)
     from .._cv import EventLog, RouteTable, feedback_root
@@ -72,7 +98,11 @@ def main(argv=None) -> int:
     import json
     r = gap(log, table, a.hours)
     if a.consumed:
-        r["已消费但库里没有"] = consumed_not_in_lib(log)
+        c = consumed_not_in_lib(log)
+        cand = c.pop("_cand")
+        r["已消费但库里没有"] = c
+        if a.classify:
+            r["归类"] = classify(log, table, cand)
     print(json.dumps(r, ensure_ascii=False, indent=1))
     return 0
 
