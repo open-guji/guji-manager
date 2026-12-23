@@ -1112,7 +1112,7 @@ class Job:
             dc = DecisionsClient(branch=e.get("GUJI_DATA_BRANCH") or "main", token=e.get("GUJI_DATA_TOKEN"))
             n, seq = 0, 0
             while True:
-                rows, seq, more = dc.rows_page(str(ws_id), since_seq=seq, level="human", book=book)
+                rows, seq, more = dc.rows_page(str(ws_id), since_seq=seq, level="human", book=book, fresh=True)
                 n += len(rows)
                 if not more:
                     return n

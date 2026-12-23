@@ -145,10 +145,48 @@ class DecisionsClient:
             "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
         return j["decisions"], j.get("next")
 
+    # 按册取（book=…）：服务端是「(ws,level) 索引按 rowid 扫、book 在回表后才滤」，每页都可能扫完该 ws 该级别的全部行
+    # （12-23 04Z decision/list 首页 612 次×约 6 万行的来源，GM4）。所以按册取改成：同一进程内把 (ws,level) 整本不带 book
+    # 拉一遍缓存起来（页界走 rowid 索引，每页只读 1000 行），之后各册在本机筛；缓存 45 秒（多册循环够用，又不至于读到太旧的）。
+    _WS_CACHE: dict = {}
+    _WS_CACHE_TTL = 45.0
+
+    def _ws_level_rows(self, ws: str, level: str) -> list[dict]:
+        import time as _t
+        key = (self.base if hasattr(self, "base") else "", ws, level, getattr(self, "branch", None))
+        hit = DecisionsClient._WS_CACHE.get(key)
+        if hit and _t.monotonic() - hit[0] < self._WS_CACHE_TTL:
+            return hit[1]
+        rows: list[dict] = []
+        cur = 0
+        while True:
+            j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": cur, "level": level, "limit": PAGE})
+            rows += j["rows"]
+            nxt = int(j["next_seq"])
+            if not j["more"]:
+                break
+            if nxt <= cur:
+                raise DecisionError(0, "no_progress", f"since_seq 翻页不前进（{cur}）")
+            cur = nxt
+            _t.sleep(0.2)
+        DecisionsClient._WS_CACHE.clear()          # 只留一份，省内存
+        DecisionsClient._WS_CACHE[key] = (_t.monotonic(), rows)
+        return rows
+
     def rows_page(self, ws: str, *, since_seq: int = 0, level: str | None = None, book: str | None = None,
-                  limit: int = PAGE) -> tuple[list[dict], int, bool]:
+                  limit: int = PAGE, fresh: bool = False) -> tuple[list[dict], int, bool]:
         """原始表行（snake_case，extra 已解成对象，带 ``seq``＝落库序号）按落库先后翻页：``db pull`` 落本地 decisions/ 用。
-        返回 (rows, next_seq, more)；下一页把 next_seq 当 since_seq。"""
+        返回 (rows, next_seq, more)；下一页把 next_seq 当 since_seq。
+
+        给了 ``book`` 又给了 ``level``（limit>1、非 ``fresh``）时走进程内缓存（见上），结果与服务端按册取逐行一致；
+        要读到刚写的数（核对条数、写后读回）传 ``fresh=True``。"""
+        if book and level and limit > 1 and not fresh:
+            allr = self._ws_level_rows(ws, level)
+            out = [r for r in allr if int(r.get("seq") or 0) > since_seq and str(r.get("book")) == str(book)]
+            page = out[:limit]
+            more = len(out) > limit
+            nxt = int(page[-1]["seq"]) if page else since_seq
+            return page, nxt, more
         j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": since_seq, "level": level, "book": book, "limit": limit})
         return j["rows"], int(j["next_seq"]), bool(j["more"])
 

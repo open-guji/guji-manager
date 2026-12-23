@@ -1,0 +1,1 @@
+- DecisionsClient.rows_page：给了 book＋level 时改走进程内缓存（(ws,level) 整本不带 book 按 rowid 拉一遍、本机按册筛，45 秒）。服务端按册取是「(ws,level) 索引扫、book 回表才滤」，每页都可能扫完该 ws 该级别全部行，是 12-23 04Z decision/list 首页 612 次×约 6 万行的来源。核对条数、写后读回传 `fresh=True`（runner._central_human_all 已传）。全唐文 human 3 册、汉书 ai 2 册与旧写法逐行一致（GM4）。
