@@ -758,7 +758,9 @@ class Job:
         msg = (f"底包过期：铺底包的上游产物与本单 cv 不符，有问题的页 {len(pages)} 页（{pages[:20]}{'…' if len(pages) > 20 else ''}），"
                f"最早出问题的步 {first}，请从 {first} 起重交（本单不自动改步骤）；预检用了 {secs} 秒")
         self.ev(msg, level="warn", data={"base_check": {k: d.get(k) for k in ("first_stale_step", "stale_pages", "steps", "size_mismatch")}, "secs": secs})
-        raise StageError("failed", msg, 1)
+        # 12-23：这是单子的问题（起步步骤选得太晚），不是这台机器的毛病：记成「拦下」而不是「失败」，
+        # 派单器看近 30 分钟 failed 的短 attempt 给机器冷却，#31227 把 cc-B-27 冷却了，同册下一张只好去别台整拉。
+        raise StageError("blocked", msg, 1)
 
     def _cv_roots(self) -> tuple[str, str]:
         """按本单环境问 cv 这台机器的产物根、人裁根（11-27：迁到中心库的工作区有 ``.central.json``，
