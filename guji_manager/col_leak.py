@@ -210,13 +210,19 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
     lref = [loc[k] for k in loc if nch[k] and loc.get(k) is not None]
     lmed = statistics.median(lref) if lref else None
     lfloor = max(ut.get("local_abs", 1.0), ut.get("local_rel", 0.0) * lmed) if lmed else ut.get("local_abs_nopage", ut.get("local_abs", 1.0))
-    interior, uncovered, edge_wide = [], [], []
+    interior, uncovered, edge_wide, banxin_text = [], [], [], []
     for k in sorted(nch):
         if nch[k]:
             continue
         g = geom.get(k) or {}
         kind, src = g.get("col_kind"), g.get("col_kind_src")
         if is_exempt(kind, src):
+            if not text_cols and kind == "banxin" and k in wins and (ink.get(k) is not None or loc.get(k) is not None):
+                # 整页没有一个正文列（题名叶只有一列题名，其余是空栏）而「版心」列窗里有正文量级的墨：版心是声明／版面判的，
+                # 其实是题名列（汉书 27:43、32:228、35:177、后汉书 06:82/172、09:154 的第 8 列被 col_kind_pages 钉成版心 → 整页 0 字，原先被版心豁免盖住没人报）
+                v, lv = ink.get(k), loc.get(k)
+                if (v is not None and v >= floor) or (lv is not None and lv >= lfloor):
+                    banxin_text.append({"列": k, "原因": "banxin_text_page", "类型": f"{kind}/{src}", "墨": round(v or 0.0, 3), "最浓段": round(lv or 0.0, 3)})
             ew = thr.get("edge_wide")
             if ew and kind == "edge" and med and ink.get(k) is not None and ink[k] >= ew["ink_rel"] * med and k in wins:
                 wid = lambda w: abs(float(_xat(w["right_line"], (w["top_y"] + w["bottom_y"]) / 2) - _xat(w["left_line"], (w["top_y"] + w["bottom_y"]) / 2)))
@@ -238,7 +244,8 @@ def check_page(cols: list[dict], geom: dict[int, dict], wins: dict[int, dict], g
             uncovered.append({**row, "墨": round(v or 0.0, 3), "最浓段": round(lv, 3)})
     strip = edge_strip(nch, wins, geom, gray, seals, med, thr) if med and len(text_cols) >= 5 else []
     return {"interior": interior, "uncovered": uncovered, "text_ink": None if med is None else round(med, 3),
-            "n_text_cols": len(text_cols), "edge_strip": strip, "edge_wide_text": edge_wide, "banxin_decl": banxin_decl_text(cols, geom, thr)}
+            "n_text_cols": len(text_cols), "edge_strip": strip, "edge_wide_text": edge_wide, "banxin_decl": banxin_decl_text(cols, geom, thr),
+            "banxin_text": banxin_text}
 
 
 def banxin_decl_text(cols: list[dict], geom: dict[int, dict], thr: dict) -> list[dict]:
@@ -584,7 +591,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "banxin_text_pages": [], "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     bd_rev: dict[str, str] = {}
     for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
@@ -658,6 +665,10 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             out["banxin_decl_text"].append({"页": pg, **x})
         if r["uncovered"] and r["n_text_cols"] == 0:
             out["zero_cell_ink_pages"].append(pg)           # 整页没有一个正文列，而原图有正文量级的墨（14:141 型）
+        elif r.get("banxin_text") and r["n_text_cols"] == 0:
+            out["zero_cell_ink_pages"].append(pg)           # 同上，墨在被判成版心的列窗里（题名叶第 8 列被钉成版心）
+        for x in r.get("banxin_text") or []:
+            out["banxin_text_pages"].append({"页": pg, **x})
         for x in r["uncovered"]:
             if x["原因"] in ("banxin_by_cut", "neighbor_leaf"):
                 out["banxin_by_cut"].append({"页": pg, **x})

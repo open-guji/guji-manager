@@ -172,7 +172,7 @@ def cmd_pack(args) -> None:
             print("✗ 用法：guji products pack promote <册> --label <标签>", file=sys.stderr)
             sys.exit(2)
         try:
-            print(f"已标 main：{PK.promote(args.book, args.label, note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why)}")
+            print(f"已标 main：{PK.promote(args.book, args.label, note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why, allow_replay=getattr(args, 'allow_replay', None))}")
             _warn_impure(args.book, args.label)
         except ValueError as e:
             print(f"✗ {e}", file=sys.stderr)
@@ -192,6 +192,9 @@ def cmd_pack(args) -> None:
             base_label = None
         vers = book_versions(args.book, root)
         incomplete = _incomplete_reason(args, root)
+        if args.main and getattr(args, "no_main", None):
+            print("✗ 不存：--main 和 --no-main 不能一起给", file=sys.stderr)
+            sys.exit(2)
         if args.main and incomplete:
             print(f"✗ 不存：这是没跑完的包（{incomplete}），不能标 main；去掉 --main 只存", file=sys.stderr)
             sys.exit(2)
@@ -207,7 +210,8 @@ def cmd_pack(args) -> None:
         page_check = _page_check(args, root)
         info = PK.push_products(args.book, root, label=args.label, change=args.change,
                                 vers=vers, purity=purity, page_check=page_check, incomplete=incomplete,
-                                steps=args.steps.split(",") if args.steps else None, note=args.note or "")
+                                steps=args.steps.split(",") if args.steps else None, note=args.note or "",
+                                purpose=(str(args.no_main).strip() if isinstance(args.no_main, str) and args.no_main.strip() else "存包时声明不标 main") if getattr(args, "no_main", None) else None)
         print(f"已存：{info['name']}（{info['bytes'] / 1e6:.1f} MB，{info['files']} 个文件，{len(info['parts'])} 段）")
         if not args.no_record:
             _record(args.book, info, base_label, args.report, _summary_text(args.summary), root)
@@ -250,7 +254,14 @@ def _page_check(args, root: Path) -> dict:
     from .col_leak import ws_id
     pg = str(getattr(args, "pages", "all") or "all")
     ran = None if pg == "all" else (PG.parse_allow(pg) or None)      # 只重跑部分页的单：只拦本单跑的页
-    pc = PG.check(root, args.book, nonbody, steps, ws=ws_id(), ran_pages=ran)
+    try:
+        from .ops import stale_human as SH
+        hrows = SH.local_rows(ws_id(), args.book)
+    except Exception:  # noqa: BLE001
+        hrows = None
+    pc = PG.check(root, args.book, nonbody, steps, ws=ws_id(), ran_pages=ran, human_rows=hrows)
+    if hrows is None:
+        pc["stale_human"] = {"error": "没读到本机决定表（先 guji db pull），人裁是否晚于产物没核"}
     allow = PG.parse_allow(args.allow_pages)
     bad = PG.blocks(pc, allow, args.allow_why, for_push=True)
     if bad:
@@ -426,6 +437,7 @@ def add_parser(sub) -> None:
                    help="pack promote／push --main：包不是正式版 cv 出的（dev、rc、任意提交），也要标 main 时的理由，记进指针；存包时查出不纯的包也记进指针")
     p.add_argument("--no-main", nargs="?", const=True, default=None, metavar="原因",
                    help="pack push：这个包不是正式结果（试跑／回放），新册首包也不自动标 main；只重跑部分页（--pages）或只存部分步（--steps）时自动如此")
+    p.add_argument("--allow-replay", default=None, metavar="理由", help="pack promote／push --main：放行把试跑／回放包（manifest.purpose=replay）标成 main，理由记进单子")
     p.add_argument("--incomplete", default=None, metavar="原因", help="pack push：标这是没跑完的包（写进 manifest.incomplete；promote 一律拒，不自动标 main）。产物根有 _strict_stop.json 时自动带")
     p.add_argument("--allow-pages", default=None, help="pack push／promote：放行有失败页或 0 字页的包，写明放行哪几页（如 2,91,97）；要同时给 --allow-why")
     p.add_argument("--allow-why", default=None, help="pack push／promote：放行页的理由，记进包的 page_check")

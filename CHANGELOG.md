@@ -2,6 +2,19 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.118] - 2026-12-23
+
+> 发版说明（GM2）：**人裁晚于该页定字产物、且没体现在包里的页，不许标 main／换包**（全上古文 001 的 107/133/160/170 页根因）：存包记快照，标 main、交部分页单、换包／落库前都对当下决定表现查；没查成明说，不当通过。验证：殿本 02 扫出 5 格 4 页，汉书 38、康熙 03 为 0，全上古文 001 扫出 7 格 5 页，与 CV4／CV0 的发现一致。另含 db pull 刷新只读借来的配置组等 dev 累积。
+
+- land-web：AI 级事件不再因 `override_human`／放行批次盖掉已有人裁（口径：本人裁定＞已确认读者票＞AI，配 cv 同改）。
+- 非正式 main：存包 --no-main（含 job 对照单、没跑到定字、output.no_main）写进包的 purpose 标记；promote 遇到试跑／回放包默认拒（--allow-replay 理由 放行）；swap run／book-text／finish-merged、land --apply／--text-apply 预检读到现行 main 是回放包就停（GUJI_ALLOW_REPLAY_MAIN 放行）。没标记的旧包照旧。已有包用 packs.mark_replay 补旁文件 purpose.json（包只增不改）。字貫 vol01 的 main 已补标记，指向没动。
+- db pull：本书数据目录有未推改动时仍拒绝拉，但拒绝前先刷新只读借来的副本（底库清单、PUA 表、配置组），报错里写明刷新了什么。修史記 02 有未推改动、配置组 wenyuange@9 借不到、补候选字缺组（GM4 12-23）。凡「书配置钉了组、本书有未推改动」的书都受影响。
+- 页表闸丢人裁的提示改报真悬空数：读 cv 的丢弃清单后，扣掉有同字衍生行兜底的、AI 的、切分判定（切线、版框偏移、校对裁、切坏票），原始条数只作附注（#31311 殿本 02：清单 7,522 条，真悬空约 450）。清单事件本机找不到时退回原件数，不当 0。
+- 页表闸丢人裁提示再扣：切坏标记（shape 为空）、不是字／跳过／残损标记、现行书文已是同字（按数据推旧页号差，殿本 02 差 2 页）的，都不算没生效（殿本 02 回放：7,522 → 约 26）。
+- **人裁晚于该页定字产物且没体现在包里的页，不许标 main／换包**（`ops/stale_human.py`＋`pack_pages` 的 `stale_human`，全上古文 001 的 107/133/160/170 页：#31336 只重放 49 页，其余页沿用 14:41Z 之前的产物，4 条用户人裁没生效）：存包时按该页定字步 `_manifest.jsonl` 的时间与该格最新用户人裁（level=human、confirm）比，产物早于人裁、且格不在包里／没放行／字不同的记进 `page_check.stale_human`；存包照存，标 main／换包被 `pack_pages.blocks` 拦并给出补跑命令（`--from char_decide --pages …`）；字与包里相同且已放行的只计数不拦；产物没记时间的页按内容比；`--allow-pages` 加理由可放行。需要本机已 `db pull` 决定表，没有就记「没读到本机决定表」不拦。
+- **部分页重跑单的交单预检提醒**（submit_light.stale_human_note）：底包存包时记的 page_check.stale_human 里有本单 --pages 没选中的页，只提示不拦，说明这些页的用户人裁不会生效。
+- **标 main／换包／落库前对当下决定表现查人裁新旧**（存包时的结论只作参考：人裁常常在存包之后才写）：存包时往 page_check 记快照 snapshot（各页定字产物时间 decide_ts、包里放行且来路 human 的格 human_cells）；标 main（packs.promote）、交部分页单（submit_light.stale_human_note）、换包／落库（replay_main.stale_main_block，GUJI_ALLOW_STALE_HUMAN=<理由> 放行）都拿快照对中心库该册当下的用户人裁再核。旧包没快照、读不到决定表明说「没查」，不当通过。
+
 ## [0.8.117] - 2026-12-23
 
 > 发版说明（GM2）：收单不许用 AI 批次压用户裁定；撤裁定时处理来源库刻例；整册单人裁过半没绑上就不报成功；交单版式核对、按依赖（needs_deps）拦单（领单 SQL 多一个参数，已在真任务库只读验证新旧选中结果一致）；新册首包不自动标 main 的例外（--no-main、部分页／步、没跑到定字、对照单）。发完盯第一轮派单，领单不正常退回 0.8.116。

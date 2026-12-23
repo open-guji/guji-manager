@@ -448,3 +448,20 @@ def test_outer_ink_tier_rule_and_metric():
     miss = {**res, "outer_ink_checked": 0, "outer_ink_pages": []}
     m = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("B", "01", miss, "2026-12-23T00:00:00Z")}["OUTER_INK_PAGES"]
     assert m["value"] is None and m["quality"] == "MISSING"
+
+
+def test_banxin_text_page_title_leaf_with_only_declared_banxin_column(tmp_path):
+    """题名叶：整页没有正文列，只有第 8 列有字，被 col_kind_pages 钉成版心（汉书 27:43、32:228 型）→ 版心豁免盖住，原先没人报。
+    现在整页无正文列而「版心」列窗有正文量级的墨：记 banxin_text_pages 并计入 ZERO_CELL_INK_PAGES；
+    有正文列的页、真空白的版心列、非版心列都不受影响。"""
+    ban = ("banxin", "layout")
+    d = _pack(tmp_path, {}, {8: "未过交接闸: non_body_column：Step1 判定本列位是banxin，非正文"}, {8: ban})
+    r = CL.check_pack(d, _img(_text_canvas({8})))
+    assert [(x["页"], x["列"], x["原因"]) for x in r["banxin_text_pages"]] == [(1, 8, "banxin_text_page")]
+    assert r["zero_cell_ink_pages"] == [1] and r["uncovered_cols"] == []
+    d2 = _pack(tmp_path, {}, {8: "未过交接闸: non_body_column：banxin"}, {8: ban}, name="blank")
+    r2 = CL.check_pack(d2, _img(_text_canvas(set())))
+    assert r2["banxin_text_pages"] == [] and r2["zero_cell_ink_pages"] == []                 # 真空白版心列不报
+    d3 = _pack(tmp_path, {1: 20, 2: 20}, {8: "未过交接闸: non_body_column：banxin"}, {8: ban}, name="body")
+    r3 = CL.check_pack(d3, _img(_text_canvas({1, 2, 8})))
+    assert r3["banxin_text_pages"] == []                                                      # 有正文列的页不用这条（版心列的字归 banxin_decl／边外字）

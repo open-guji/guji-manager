@@ -405,6 +405,32 @@ def _base_manifests(spec: dict) -> tuple[dict | None, dict | None]:
         return None, None
 
 
+def stale_human_note(spec: dict, base_man: dict | None, rows: list[dict] | None = None) -> list[str]:
+    """部分页重跑单（pages 不是 all）：用底包存包时的快照对**当下**决定表再核，本单没选中的页里有没有用户人裁晚于定字产物且没体现。
+    只提示不拦（0.8.118）：这些页沿用旧产物，人裁不会生效，标 main／换包会被拦；要生效把页加进 --pages。
+    ``rows`` 不给就现取中心库该册的用户人裁；读不到、旧包没快照都明说「没查」，不当通过。"""
+    pg = str(spec.get("pages") or "all")
+    if pg == "all" or not base_man:
+        return []
+    from ..ops import stale_human as SH
+    from ..ops.pack_pages import parse_allow
+    if rows is None:
+        try:
+            from ..datastore import packs as P
+            rows = SH.central_rows(P._ws_name(), str(spec.get("book")))
+        except BaseException:  # noqa: BLE001
+            rows = None
+    lv = SH.live(base_man.get("page_check"), rows)
+    if lv["status"] == "unchecked":
+        return [f"人裁新旧没查（{lv['msg']}）：部分页重跑只重放选中的页，其余页的用户人裁是否已体现请另核（python3 -m guji_manager.ops.stale_human）"]
+    sel = parse_allow(pg)
+    miss = sorted(set(lv["pages"]) - sel) if sel else []
+    if not miss:
+        return []
+    return [f"底包里有 {len(miss)} 页的用户人裁晚于定字产物、没体现在包里，本单 --pages 没选中（{'、'.join(map(str, miss[:12]))}{'…' if len(miss) > 12 else ''}）："
+            f"这些页沿用旧产物，人裁不会生效，之后标 main／换包会被拦；要生效把这些页加进 --pages（--from char_decide）"]
+
+
 def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
           cv_tag: str | None = None, n_all: int | None = None, waive_old_decisions: bool = False,
           n_human: int | None = None, allow_noforce_replay: str | None = None,
@@ -458,6 +484,7 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
         bm, mm = (base_man, main_man) if base_man is not None else _base_manifests(spec)
         problems.extend(base_steps_check(spec, bm, mm))
         notes.extend(stale_upstream_steps(spec, bm))
+        notes.extend(stale_human_note(spec, bm))
     pg = str(spec.get("pages") or "all")
     if spec.get("kind") in ("rerun", "roundcheck"):
         n = n_all if n_all is not None else (_n_pages_all(spec) if pg == "all" else None)
