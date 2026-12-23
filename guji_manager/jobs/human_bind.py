@@ -13,14 +13,29 @@ from pathlib import Path
 STEP_DIRS = ("char_decide", "seed_admit")
 
 
-def _human_events(events_dir: Path, book: str) -> int:
-    """事件目录里本册 level=human 的 confirm 类事件行数（不去重，只看读到多少）。"""
+def _event_page(tg: dict) -> int | None:
+    """事件落在哪一页：锚里的 page，没有就取格键「册:页:列:格」的第二段。"""
+    pg = (tg.get("anchor") or {}).get("page")
+    if pg is None:
+        parts = str(tg.get("key") or "").split(":")
+        pg = parts[1] if len(parts) > 2 else None
+    try:
+        return int(pg)
+    except (TypeError, ValueError):
+        return None
+
+
+def _human_events(events_dir: Path, book: str, pages: set[int] | None = None) -> int:
+    """事件目录里本册 level=human 的 confirm 类事件行数（不去重，只看读到多少）。
+    ``pages`` 给了（只跑部分页的单）只数这些页上的事件：样本页上本来没有人裁不该报警（#31237、#31238）。"""
     from .._cv import iter_event_records       # 经 cv 的读口：并 decisions/（text_decision），events/ 里 confirm 旧镜像不采信
     n = 0
     for _f, r in iter_event_records(events_dir, gate=False):
         pl = r.get("payload") or {}
         tg = r.get("target") or {}
         if pl.get("level") == "human" and str(tg.get("book", book)) == str(book):
+            if pages is not None and _event_page(tg) not in pages:
+                continue
             n += 1
     return n
 
@@ -141,23 +156,30 @@ def gate_message(g: dict) -> str:
             "多半是网站票只带 u 没带 source_rev，要等 cv 带「补锚」（950eeaf8 起）的版本，或补 source_rev 后重跑")
 
 
-def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] | None = None) -> dict | None:
+def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] | None = None,
+          pages: set[int] | None = None) -> dict | None:
     """→ {events, human, ai_pin, human_unsplit, unbound:{状态:数}, unbound_events}；本册没有 char_decide 产物或没人裁事件 → None。
 
     产物里 AI 钉也标 provenance=human（没有 level）。``ai_pins``（``pin_level.ai_pin_keys``）给了：AI 钉记 ``ai_pin``，不进 ``human``；
     没给（None，跑单现场不回查中心库）：标 human 的格记 ``human_unsplit``（分不出 AI 钉），不进 ``human``，不当人裁计。"""
-    ev = _human_events(events_dir, book)
-    pages: dict[str, Path] = {}
+    ev = _human_events(events_dir, book, pages)
+    files: dict[str, Path] = {}
     for step in reversed(STEP_DIRS):                 # 老名先放、新名覆盖
         d = prod_book / step
         if d.is_dir():
             for f in d.glob("p*.json"):
-                pages[f.name] = f
-    if not ev or not pages:
+                if pages is not None:
+                    try:
+                        if int(f.stem[1:]) not in pages:
+                            continue
+                    except ValueError:
+                        continue
+                files[f.name] = f
+    if not ev or not files:
         return None
     human, ai_n, unsplit, unb, ids = 0, 0, 0, Counter(), set()
     from ..pin_level import HUMAN_UNSPLIT, human_kind
-    for f in pages.values():
+    for f in files.values():
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
         except ValueError:

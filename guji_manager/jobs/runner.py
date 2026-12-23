@@ -1001,7 +1001,10 @@ class Job:
         from . import human_bind as HB
         try:
             prod, fb = self._cv_roots()
-            st = HB.stats(Path(prod) / self.spec["book"], Path(fb) / "events", self.spec["book"])
+            _pg = str(self.spec.get("pages") or "all")
+            from ..ops.pack_pages import parse_allow as _pa
+            ran = None if _pg == "all" else (_pa(_pg) or None)      # 只跑部分页的单：只数本单页上的人裁
+            st = HB.stats(Path(prod) / self.spec["book"], Path(fb) / "events", self.spec["book"], pages=ran)
         except Exception as e:  # noqa: BLE001 —— 只是读回
             self.ev(f"人裁绑定读回失败（忽略）：{e}", level="warn")
             return

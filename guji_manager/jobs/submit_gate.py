@@ -481,6 +481,36 @@ def reslope_check(spec: dict, ref: str, layers, extra, vol: str, res: GateResult
                             f"params.border_detect.bottom_bar_reslope: false，或等 0.12.18（缺省已改回关）；不写也能交，只提醒")
 
 
+_EARLY_PM = ("layout", "page_split", "border_detect", "row_segment")
+
+
+def pagemap_check(spec: dict, layers, extra, vol: str, res: GateResult) -> None:
+    """册配置开了 row_segment.page_map: strict（自动配页）、而本单只交很少几页（<3）并要重跑 row_segment：自动配页要拿前后页的列窗口
+    对齐参照文本，只交一页容易配不上（12-23 CV0：全唐文 104 p132 单页补跑 0/1 失败，要带前后页）。只提醒、不拦、不自动补页——
+    自动带上的页不改它们的产物和编号，这一点现在没有 cv 选项能保证，做不到就不替人加页。"""
+    pg = str(spec.get("pages") or "all")
+    if pg == "all":
+        return
+    from ..ops.pack_pages import parse_allow
+    pages = parse_allow(pg)
+    if not pages or len(pages) >= 3:
+        return
+    st = spec.get("steps") or {}
+    if st.get("from") and st["from"] not in _EARLY_PM:
+        return
+    pm = None
+    for _n, ly in list(layers) + [(n, {"params": (y.get("params") if n == "单子 override" else y)}) for n, y in extra]:
+        rs = (((ly or {}).get("params") or {}).get("row_segment") if isinstance(ly, dict) else None) or {}
+        if isinstance(rs, dict) and "page_map" in rs:
+            pm = rs["page_map"]
+    if pm != "strict":
+        return
+    lo, hi = min(pages), max(pages)
+    res.warnings.append(f"{vol}：册配置 row_segment.page_map 是 strict（自动配页），本单只交 {len(pages)} 页（{pg}）要重跑 row_segment；"
+                        f"自动配页要用前后页的列窗口对齐参照文本，单页容易 0/1 配不上而失败。建议 pages 带上前后各 2 页（如 {max(1, lo - 2)}-{hi + 2}）；"
+                        f"多带的页会被重跑、产物和编号可能变，要不动它们就得等 cv 出「只配页不重切」的选项（没有）")
+
+
 def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: dict, res: GateResult) -> None:
     n_raw, src = effective(layers, "corpus", overrides)
     dev, _ = effective(layers, "corpus_dev", overrides)
@@ -838,6 +868,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
             res.problems.append(f"{vol}：{'、'.join(_bad)} 同时写了 char_decide 和 seed_admit（同一收尾步的新旧名，cv #2033 改名）："
                                 f"合层时以谁为准看 cv 版本，会静默丢一边的参数；只留 char_decide 一份再交")
         reslope_check(spec, ref, layers, extra, vol, res)
+        pagemap_check(spec, layers, extra, vol, res)
         found = refs_check(view, tree, gws, vol, layers, extra, res)
         # 配置里没写、cv 代码缺省引用的文件（探针构造参数时才报「找不到」）：中心库这部书／组里有就算已核到
         for _ws in (view.ws, gws):

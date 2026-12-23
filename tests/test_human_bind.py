@@ -110,3 +110,33 @@ def test_gate_dropped_skips_derived_rows(tmp_path):
     # 全有兜底 → 不报
     (ev / "b.jsonl").write_text("\n".join(json.dumps(x) for x in rows[:4]) + "\n", encoding="utf-8")
     assert HB.gate_dropped(ev, "03") is None
+
+
+def _write_pages(tmp_path, event_pages, chars_by_page):
+    ev = tmp_path / "feedback" / "events"
+    ev.mkdir(parents=True)
+    with open(ev / "b.jsonl", "w", encoding="utf-8") as f:
+        for pg in event_pages:
+            f.write(json.dumps({"payload": {"level": "human"}, "target": {"book": "03", "key": f"03:{pg}:1:1"}}) + "\n")
+    d = tmp_path / "products" / "03" / "char_decide"
+    d.mkdir(parents=True)
+    for pg, chars in chars_by_page.items():
+        (d / f"p{pg:04d}.json").write_text(json.dumps({"char_decide": {"columns": [{"chars": chars}]}}), encoding="utf-8")
+    return tmp_path / "products" / "03", ev
+
+
+def test_partial_run_counts_only_this_jobs_pages(tmp_path):
+    """#31237／#31238：只跑第 25 页，人裁在别的页：不报警（stats 为 None）；本单页上有人裁却没放行：仍报警；整册单照旧。"""
+    unb = [{"evidence": {"human_unbound": {"status": "unanchored", "event": "e1"}}}]
+    pb, ev = _write_pages(tmp_path, [7, 8], {25: [{}], 7: unb})
+    assert HB.stats(pb, ev, "03", pages={25}) is None
+    st = HB.stats(pb, ev, "03")                                  # 整册：事件 2 条，一格都没放行
+    assert st["events"] == 2 and HB.message(st)[1] is True
+    pb2, ev2 = _write_pages(tmp_path / "x", [25, 8], {25: unb})
+    st = HB.stats(pb2, ev2, "03", pages={25})                    # 本单页上有人裁却没放行
+    assert st["events"] == 1 and HB.message(st)[1] is True and "一格都没放行" in HB.message(st)[0]
+
+
+def test_decision_page_of_row():
+    from guji_manager.jobs.submit_light import _decision_page
+    assert _decision_page({"cell_key": "03:25:1:2"}) == 25 and _decision_page({"cell_key": "x"}) is None
