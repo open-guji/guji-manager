@@ -52,6 +52,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--by", default=None, help="谁改的（缺省 GUJI_ACTOR）")
     p.add_argument("--note", default=None, help="add：卡片头说明")
     p.add_argument("--recheck", action="store_true", help="add：标复审格")
+    p.add_argument("--expect-u", action="append", default=[], metavar="格号=u",
+                   help="add：这格现行身份账里的 u 必须等于它，不等就拒（可重复）。重开已撤裁定的卡用，防 u 跨册撞号开错卡（GM4 12-23）")
+    p.add_argument("--from-void", action="store_true",
+                   help="add：这批是『裁定已撤→重开待审』；每个格号都必须带 --expect-u 格号=u（册由位置参数给），只给 u 或只给格号都拒")
     p.add_argument("--no-cands", action="store_true", help="add：不给新开的卡现算候选字 cands/1（缺省自动：前置条件齐了才算，缺了跳过并说明）")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown）")
@@ -230,6 +234,26 @@ def _attach_cands_to_added(a, store, done: list[dict], by) -> None:
         print("ⓘ 候选字 cands/1：" + "、".join(f"{k} {v}" for k, v in res.items() if v))
     except Exception as e:                      # 候选是附加信息：算不出不拦开卡
         print(f"⚠ 没并入候选字 cands/1（{type(e).__name__}: {e}）；之后可 guji pending cands {a.book}", file=sys.stderr)
+
+
+def check_expect_u(refs, us: dict, expect: list[str], from_void: bool) -> None:
+    """重开待审的防呆（GM4 12-23）：u 每册自己编号，不同册会撞号，只按 u 找卡会开到别册的格上。
+    ``--from-void`` 时每个格号都得给 ``--expect-u 格号=u``；给了就要和现行身份账里这格的 u 相等，缺账也拒。违规抛 SystemExit。"""
+    want: dict[str, int] = {}
+    for e in expect or []:
+        cell, sep, u = str(e).rpartition("=")
+        if not sep or not cell or not u.strip().isdigit():
+            raise SystemExit(f"✗ --expect-u 要写成 格号=u（如 27:6:13=5527），收到 {e!r}")
+        want[P.norm_cell(cell)] = int(u)
+    for r in refs:
+        c = P.norm_cell(r)
+        if from_void and c not in want:
+            raise SystemExit(f"✗ --from-void 重开必须同时给册和 u：{r} 没有 --expect-u {r}=<u>（u 每册自编，只按 u 会撞到别册）")
+        if c in want and us.get(c) != want[c]:
+            raise SystemExit(f"✗ {r}：现行身份账里这格的 u 是 {us.get(c)}，不是你要的 {want[c]}——册或格号可能给错了，不开卡")
+    extra = set(want) - {P.norm_cell(r) for r in refs}
+    if extra:
+        raise SystemExit(f"✗ --expect-u 给了不在本次格号里的格：{sorted(extra)[:5]}")
 
 
 def _add_us(a) -> dict[str, int]:
@@ -429,6 +453,7 @@ def cmd_pending(a) -> int:
                 sys.exit("✗ 手挂待审单要带原因：--recheck（复审）或 --reason <原因名>（如 ref_ocr_diff、lib_unrecognized）；"
                          "确实说不清才加 --allow-unknown（会落 unknown，报表里算 bug）")
             us = _add_us(a)
+            check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             done = []
             no_alt = []
