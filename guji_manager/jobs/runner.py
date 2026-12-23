@@ -294,6 +294,24 @@ class Job:
             self._res_warn_at = now
             self.ev("资源告警：" + "；".join(low) + f"；本单至今峰值 {pk}", level="warn", data={**d, "peak": dict(pk)})
 
+    def _res_log_start(self) -> None:
+        """密采样（每 20 秒落盘，见 res_log）；开机后第一张单顺带把上一次开机的最后采样读出来记进事件。"""
+        if self.dry:
+            return
+        try:
+            from . import res_log as RL
+            global _BOOT_TAIL_DONE
+            if not _BOOT_TAIL_DONE:
+                _BOOT_TAIL_DONE = True
+                tail = RL.last_boot_tail(HOME / "res-log.jsonl")
+                if tail:
+                    self.ev("整机重启前的资源：" + RL.summarize(tail), level="warn",
+                            data={"boot_tail": tail["tail"], "kernel": RL.kernel_hint()})
+            smp = RL.Sampler(HOME / "res-log.jsonl", _resources, lambda: (self.id, self.stage))
+            self._res_smp = smp.start()
+        except Exception as e:  # noqa: BLE001 —— 只是观测
+            self._w(f"[资源] 密采样没起来（忽略）：{e}")
+
     def _res_report(self) -> None:
         """记一条本机资源现状（盘剩余、可用内存、cgroup 内存用量／上限）进事件，失联后在任务库读得到最后一次值（12-16，Ops 要）。"""
         try:
@@ -1576,6 +1594,7 @@ class Job:
     def run(self) -> str:
         hb = threading.Thread(target=self._beat, daemon=True)
         hb.start()
+        self._res_log_start()
         sp = self.spec
         outcome, err, code = "succeeded", None, None
         from .. import __version__ as mver
@@ -1638,6 +1657,9 @@ class Job:
                 err = "环境：" + err        # 连库断了不是 pipeline 的错，换个会话再试
         finally:
             self._stop.set()
+            smp = self.__dict__.get("_res_smp")
+            if smp:
+                smp.stop()
             if self.proc and self.proc.poll() is None:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             self.unpin_book_code()
@@ -2625,6 +2647,7 @@ _DOTCACHE = Path.home() / ".cache"
 
 RES_WARN_MEM_MB = int(os.environ.get("GUJI_JOBS_WARN_MEM_MB") or 1500)       # 可用内存低于它写资源告警
 RES_WARN_DISK_GB = float(os.environ.get("GUJI_JOBS_WARN_DISK_GB") or 3)      # 盘余低于它写资源告警
+_BOOT_TAIL_DONE = False
 RES_EVERY = int(os.environ.get("GUJI_JOBS_RES_EVERY") or 3)    # 每几拍心跳记一次资源事件
 
 
