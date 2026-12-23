@@ -1,1 +1,0 @@
-- `ruling_void --kind confirm` 撤完若有格在**本册**里既没有开着的待审卡、也没有别的有效（human／ai）裁定，实删时缺省拒做并列出这些格，要先 `pending add … --from-void --expect-u` 开卡（或确认另有人管后加 `--allow-orphan`）；演练也报「无卡孤格」。按册＋格号＋u 三者查，不会被别册同 u 撞号骗过（`orphan_cells`，tests/test_ruling_void_orphan.py，全唐文／史記两册回放）。
