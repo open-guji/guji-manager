@@ -314,17 +314,27 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$.override_human'), json_extract(extra, '$._ev.p.override_human')) AS ovr, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.p') AS pj "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
+    drops: dict[str, list[str]] = {}          # 读回用：库里有、但在进「待落票」前就被挡掉的行（原因 → 行 id）。数对不上时要能说清去哪了（GM2 12-23）
+
+    def drop(why, r):
+        drops.setdefault(why, []).append(str(r["id"]))
+    event_votes.last_total = len(rows)
+    event_votes.last_drops = drops
     for r in rows:
         if r["u"] is None or not r["shape"]:
+            drop("无 u 或无字", r)
             continue
         if r.get("level") == "reader" and anon_self_confirmed(r):          # 同上
+            drop("匿名读者自确认", r)
             continue
         by = str(r.get("by_") or "")
         from .ai_hold import held
         if held(ws, r.get("batch"), r.get("level")):                  # 暂不落的 AI 批次（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
+            drop("暂不落AI批次", r)
             continue
         from .ai_hold import blocked_human
         if blocked_human(ws, str(r["book"]), int(r["u"])):          # 按格挡住的人裁（不落人裁格.tsv）：只拦落字，记录不改
+            drop("不落人裁格", r)
             continue
         from .ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_ai_allowed, jiazhu_batch_open
         if r.get("level") == "ai" and is_jiazhu_key(r.get("k")) and jiazhu_ai_paused():   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22）；点名批次只决定「哪批可以走」，每格仍过代码检查（GM2 12-23 审）
@@ -332,18 +342,22 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             ok_, why_ = (jiazhu_batch_cell_ok(str(r["shape"]), r.get("pj")) if jiazhu_batch_open(r.get("batch"))
                          else jiazhu_ai_allowed(str(r["shape"]), r.get("pj")))
             if not ok_:
+                drop("夹注格(a/b)AI放行暂停", r)
                 continue
         if r.get("level") == "ai":                                   # AI不落格.tsv（按格号排除）：与 collect 同口径（GM4 12-23 查出 land-web 不查这张表，两条路口径不一致）
             from .ai_hold import ai_no_land_cells
             _k = str(r.get("k") or "")
             _k = _k.split(":", 1)[1] if _k.count(":") >= 3 else _k
             if _k in ai_no_land_cells(ws, str(r["book"])):
+                drop("AI不落格", r)
                 continue
         if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落
             from .ai_hold import retracted
             if r["shape"] in retracted(ws, str(r["book"])).get(int(r["u"]), ()):
+                drop("已撤放行", r)
                 continue
         if by.startswith("anon:") and by[5:] not in owner_anon_map():     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
+            drop("anon:线名非人裁", r)
             continue
         key = str(r.get("k") or "")
         out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
@@ -882,6 +896,35 @@ def sha_miss_streak(root: Path, text_id: str, items: set[str]) -> list[str]:
     return sorted(i for i, n in cur.items() if n >= SHA_MISS_ALARM)
 
 
+def readback_counts(decided: int, filtered: int, fast: int, slow: dict, skipped: dict, drops: dict | None = None) -> dict:
+    """落字读回之一（账平）：库里的裁定数＝已落或已同字＋各种「没落」原因的数；对不上就是静默丢了（殿本 12-02 五条 AI 裁定没落上三个月没人发现，GM2 12-23）。
+    ``decided``＝读到的裁定行数，``filtered``＝被 --vols／--items／skip 筛掉的，``fast``＝进了待落的，``slow``／``skipped``＝各原因计数，``drops``＝读票时就挡掉的。"""
+    nd = sum(len(v) for v in (drops or {}).values())
+    parts = {"已进待落": fast, "没落(slow)": sum(slow.values()), "没落(已同字等)": sum(skipped.values()), "读票时挡掉": nd, "筛掉": filtered}
+    unacc = decided - sum(parts.values())
+    return {"decided": decided, "accounted": parts, "unaccounted": unacc, "ok": unacc == 0,
+            "dropped_at_read": {k: len(v) for k, v in (drops or {}).items()}}
+
+
+def readback_text(wt: Path, vdir_rel: str, stem: str, edits: list, same) -> dict:
+    """落字读回之二：落完后重读 book-text 的 char.json，逐格核「现字＝要落的字」（canon 同字也算）。返回 {n, ok, bad:[(格, 现字, 应为)]}。"""
+    try:
+        char = json.loads((wt / vdir_rel / f"{stem}.char.json").read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        return {"n": len(edits), "ok": 0, "bad": [("读不到文件", str(e)[:80], "")]}
+    by_a = {c.get("a"): c for p_ in char.get("pages") or [] for col in p_.get("columns") or [] for c in col.get("cells") or []}
+    bad = []
+    for a, _o, to, _src in edits:
+        if to is None:
+            continue
+        c = by_a.get(a)
+        now = None if c is None else c.get("c")
+        good = c is not None and ((c.get("c") == "□" and bool(c.get("lacuna"))) if to == "□" else (now is not None and (now == to or same(now, to))))
+        if not good:
+            bad.append((a, now, to))
+    return {"n": len(edits), "ok": len(edits) - len(bad), "bad": bad}
+
+
 def run(text_id: str, *args, root: Path = Path.home() / "land-web", **kw) -> dict:
     """骨架的数据目录一律放 ``<root>/data-home``：不顺着环境里的 GUJI_DATA_HOME 落到别人的副本
     （数据目录＝$GUJI_DATA_HOME/<分支>/<工作区 id>，同工作区 id 的副本共用；史記 12-23：骨架把 SJ 新拉的 gdh_p 的 base 清空）。
@@ -927,6 +970,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     else:
         rows, _ = web_inbox.fetch("cellreview", book=text_id)
         votes = latest_votes(rows)
+    _decided = getattr(event_votes, "last_total", None) if from_batches and not cell_votes else None
+    _drops = dict(getattr(event_votes, "last_drops", {})) if _decided is not None else {}
+    _n0 = len(votes)
     if items:
         votes = [v for v in votes if v.get("item") in items]
     tick("读票")
@@ -940,6 +986,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         votes = [v for v in votes if v["_vol"] in vols]
     if skip_vols:                                # 暂停的册（如全唐文 060 等解冻）：票原样留着，下次不跳了再落
         votes = [v for v in votes if v["_vol"] not in skip_vols]
+    _filtered = _n0 - len(votes)
     ws_dir = root / "ws" / ws
     data = skeleton(ws, ws_dir, db)         # 只拉 books/ 与码位表（约 2 秒）：归一比字、推事件都要
     from .charnorm import codepoints_of, load_norm
@@ -1129,6 +1176,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
            "change_text": sum(len(x) for x in plan.values()), "vols_changed": sorted(plan),
            "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T,
            "override_human": override_log}      # AI 事件带 override_human 盖了人裁的格：逐条列出，报告里要看
+    res["readback"] = readback_counts(_n0 if _decided is None else _decided,
+                                      _filtered, len(ready), dict(slow), dict(skipped), _drops)
+    if not res["readback"]["ok"]:
+        print(f"⚠ 读回：裁定数对不上，{res['readback']['unaccounted']} 条去向不明：{res['readback']}", file=sys.stderr)
     sha_miss = [r for r in slow_rows if "页状态账里" in str(r[5])]
     wd_votes = [r for r in slow_rows if "已撤回（withdrawn）" in str(r[5])]
     res["page_sha_miss"] = [{"vol": r[0], "cell": r[1], "item": r[2], "why": r[5]} for r in sha_miss]
@@ -1248,6 +1299,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     pending={}, out_dir=out / "book-text", merge=False, title=title, store_lineage=False,
                     detail=["定字（" + _lv_s + "）：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in edits[:40])])
         landed[vol] = {"status": r.get("status"), "why": r.get("why"), "commit": r.get("commit"), "n": len(edits)}
+        if apply and r.get("status") in ("pushed", "committed", "merged"):          # 读回：重读 book-text，逐格核现字＝要落的字
+            rb = readback_text(wt, bt_dir(text_id), s, edits, lambda x_, y_, _v=vol: same(_v, x_, y_))
+            landed[vol]["readback"] = {"n": rb["n"], "ok": rb["ok"], "bad": rb["bad"][:20]}
+            if rb["bad"]:
+                res.setdefault("readback_errors", []).append({"vol": vol, "bad": rb["bad"][:20]})
+                print(f"⚠ 读回：{vol} 册落了 {rb['n']} 格、读回对上 {rb['ok']}、对不上 {len(rb['bad'])}：{rb['bad'][:10]}", file=sys.stderr)
         if one_x and r.get("pr"):
             landed[vol]["pr"] = r["pr"]
             if merge_1x and r.get("status") == "pr-opened":     # 已过 local_check：按用户 12-05「落，按小版本升」投 dev 自合
@@ -1312,6 +1369,10 @@ def cmd_land_web(a) -> int:
     for vol, xs in sorted((res.get("plan") or {}).items()):
         print(f"  {vol}：" + "、".join(f"{a} {o or '□'}→{c}" for a, o, c, _ in xs[:12]) + ("…" if len(xs) > 12 else ""))
     bad = [v for v in (res.get("book_text") or {}).values() if v.get("status") not in ("pushed", "committed", "merged")]
+    rb = res.get("readback") or {}
+    if (rb and not rb.get("ok")) or res.get("readback_errors"):      # 读回对不上：不能静默成功（GM2 12-23）
+        print("读回失败：裁定数与落上数对不上，或落完重读 book-text 现字不是要落的字（见上）", file=sys.stderr)
+        return 2
     return 1 if bad else 0
 
 
