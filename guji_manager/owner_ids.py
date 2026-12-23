@@ -17,6 +17,14 @@ import sys
 from functools import lru_cache
 
 
+_LEGACY_USED = False
+
+
+def legacy_used() -> bool:
+    """本进程是否走了内置旧名单退路（名单缺失）。收单／对账结果据此明说，别让它悄悄过去。"""
+    return _LEGACY_USED
+
+
 class OwnerIdsMissing(RuntimeError):
     """本人名单读不到或格式不对：必须停下，不能当空名单继续。"""
 
@@ -51,13 +59,17 @@ def _load() -> tuple[frozenset[str], frozenset[str]]:
             raise OwnerIdsMissing(f"本人名单文件读不到：{type(e).__name__}") from None
     old = _legacy() if os.environ.get("GUJI_OWNER_IDS_LEGACY_OK", "1") != "0" else None
     if old is not None:
-        print("警告：GUJI_OWNER_IDS 未设置，本人名单用内置旧名单（过渡期；请 eval 密钥导出）", file=sys.stderr)
+        global _LEGACY_USED
+        _LEGACY_USED = True
+        print("警告：名单缺失，走了退路：GUJI_OWNER_IDS 未设置，本人名单用内置旧名单（过渡期；请 eval 密钥导出）", file=sys.stderr)
         return old
     raise OwnerIdsMissing("本人名单读不到：请设 GUJI_OWNER_IDS（JSON）或 GUJI_OWNER_IDS_FILE（先 eval 密钥导出）")
 
 
 def reset() -> None:
     """测试用：清缓存。"""
+    global _LEGACY_USED
+    _LEGACY_USED = False
     _load.cache_clear()
 
 

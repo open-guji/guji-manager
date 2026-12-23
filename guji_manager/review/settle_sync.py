@@ -380,10 +380,15 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  if r.get("state") == "open" and r.get("u") is not None})
     events = load_events(conn, ws, us) if us else []
     aliases = alias_map_for(data)
+    from .. import owner_ids as _oi                    # 读者票确认人要对本人名单；名单缺失走了退路要在结果里明说（GM2 12-23）
+    owner_legacy = _oi.legacy_used()
     # 切坏／认不出／残坏票不结案（GM2 12-22）：Web 待审列表按 note 前缀过滤上线前不开（GUJI_SETTLE_KEEP=1 才开；GUJI_BOOK_TEXT_ROOT＝book-text 检出根）
     text_of = book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
+    if owner_legacy:
+        res["owner_ids_legacy"] = "名单缺失，走了退路（内置旧名单）"
+        print("警告：对账用的本人名单缺失，走了退路（内置旧名单）：" + ws, file=__import__("sys").stderr)
     for s, hist, chapter in stores:
         if only_vols is not None and chapter.lstrip("0") not in {v.lstrip("0") for v in only_vols}:
             continue
