@@ -340,3 +340,49 @@ def test_admit_gap_report(tmp_path, monkeypatch):
     assert r["真缺口_按批"] == {"B1": 1} and r["跳过_按原因"] == {"没绑上": 1}
     assert r["待入库_按类"] == {"真缺口": 1, "图片字": 1, "无u(旧格号)": 1, "键过期·用户本人": 1}
     assert r["用户本人键过期（不扣，单列）"] == ["9:3:1:5（B）"]
+
+
+def _td(conn, eid, ts, level="human", confirmed=1):
+    conn.add_group([("INSERT INTO text_decision (ws, id, book, unit, kind, value, level, submitted_by, ts, confirmed) "
+                     "VALUES (?, ?, 'b', 'cell', 'confirm', '曰', ?, 'u', ?, ?)", ["tws", eid, level, ts, confirmed])])
+
+
+def _repush_files(why, evidence):
+    f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-01T00:00:00Z")
+    f["W/output/glyph_store/admissions.jsonl"] = (
+        _line(instance_id=IDS[1], char="曰", provenance="auto", evidence=evidence,
+              admitted_at="2026-12-01T00:00:00Z") + "\n").encode()
+    f["W/output/glyph_store/evictions.jsonl"] = _line(instance_id=IDS[1], char="曰", reason=why,
+                                                      at="2026-12-02T00:00:00Z").encode() + b"\n"
+    return f
+
+
+def test_evicted_repush_released_by_later_human_ruling(repo, conn):
+    """撤例只对当时那条入库事件有效：带着晚于撤例的人裁事件来的是新入库，放行并留记录（康熙 04 閒簇 12 格，GM2 12-23）。"""
+    from guji_manager.datastore import importer
+    from guji_manager.datastore.importer import import_commit
+
+    _td(conn, "evt_new", "2026-12-03T00:00:00Z")
+    importer.RELEASED_REPUSH.clear()
+    rep = import_commit(conn, repo, _commit(repo, _repush_files("只退样本 来路作废", '{"event": "evt_new"}'), "c1"), dry_run=True)
+    assert any(IDS[1] in x and "evt_new" in x for x in rep.repush_released)
+
+
+def test_evicted_repush_image_reason_still_refused(repo, conn):
+    """撤例说明是图的问题（切坏、不净）：人裁也不能让坏图进库，照拦。"""
+    from guji_manager.datastore.importer import EvictedRepushRefused, import_commit
+
+    _td(conn, "evt_new", "2026-12-03T00:00:00Z")
+    with pytest.raises(EvictedRepushRefused):
+        import_commit(conn, repo, _commit(repo, _repush_files("图不净", '{"event": "evt_new"}'), "c1"), dry_run=True)
+
+
+def test_evicted_repush_older_or_nonhuman_ruling_refused(repo, conn):
+    """事件早于撤例、或不是人裁，不放行。"""
+    from guji_manager.datastore.importer import EvictedRepushRefused, import_commit
+
+    _td(conn, "evt_old", "2026-12-01T12:00:00Z")
+    _td(conn, "evt_ai", "2026-12-03T00:00:00Z", level="ai")
+    for ev in ("evt_old", "evt_ai"):
+        with pytest.raises(EvictedRepushRefused):
+            import_commit(conn, repo, _commit(repo, _repush_files("来路作废", '{"event": "%s"}' % ev), ev), dry_run=True)

@@ -175,6 +175,42 @@ def _ts_digits(v) -> str:
     return "".join(c for c in str(v or "") if c.isdigit())[:14]
 
 
+#: 撤例说明里出现这些词，说明是图本身的问题（切坏、不净、图错字）：人裁也不能让坏图进库，照拦。
+IMAGE_EVICT_WORDS = ("图", "圖", "切坏", "切壞", "不净", "不淨", "脏", "髒", "残", "殘", "遮挡", "遮擋")
+RELEASED_REPUSH: list[str] = []                 # 本进程里被「新人裁」放行的实例号（留记录，推库后由调用方读）
+
+
+def _released_by_new_ruling(cur, ws: str, ids: list[str], by_tbl, ev_at: dict[str, str],
+                            ev_reason: dict[str, str]) -> set[str]:
+    """撤例只对当时那条入库事件有效：入库行带着一条**晚于撤例**、level=human、未撤、确认过的裁定事件号来，
+    且撤例说明不是图的问题，就算新入库，放行（GM2 12-23，康熙 04 整簇点选 12 格「閒」被撤例再推闸误拦）。
+    撤例说明提到图／切坏／不净的照拦。读不出事件时间的不放。"""
+    if not ids:
+        return set()
+    evs_of: dict[str, list[str]] = {}
+    for r in by_tbl.get("glyph_admissions", []):
+        if r.key[0] in ids:
+            evs_of[r.key[0]] = _evidence_events((r.cols or {}).get("evidence"))
+    allev = sorted({e for v in evs_of.values() for e in v})
+    info: dict[str, tuple[str, bool]] = {}
+    for n in range(0, len(allev), 40):
+        part = allev[n:n + 40]
+        cur.execute("SELECT id, ts, level, confirmed FROM text_decision WHERE ws = %s AND id = ANY(%s)", [ws, part])
+        for eid, ts, lv, conf in cur.fetchall():
+            info[eid] = (_ts_digits(ts), (lv or "human") == "human" and bool(conf))
+    out: set[str] = set()
+    for i in ids:
+        if any(w in ev_reason.get(i, "") for w in IMAGE_EVICT_WORDS):
+            continue
+        for e in evs_of.get(i, []):
+            ts, ok = info.get(e, ("", False))
+            if ok and ts and ts > ev_at[i]:
+                out.add(i)
+                RELEASED_REPUSH.append(f"{ws}/{i}（新人裁 {e}）")
+                break
+    return out
+
+
 def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str, Plan],
                     only_paths: set[str] | None) -> list[str]:
     """这次新进库的实例／范本里，有撤例记录、撤例时间不早于它入库时间、**且撤例那行的字＝这次要入库的字**的 id；
@@ -198,6 +234,7 @@ def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str,
     ev_at: dict[str, str] = {}
     ev_chars: dict[str, set[str]] = {}          # 在 ev_at 那个时刻及之后的撤例行的字（None 记成 ""）
     rows_ev: list[tuple[str, str, str]] = []    # (instance_id, at, char)
+    ev_reason: dict[str, str] = {}              # 撤例说明（本机撤例行＋中心库撤例行，拼起来只用来判断是不是图的问题）
     for k in load_existing(cur, "glyph_evictions", ws):
         if k[0] in new:
             rows_ev.append((k[0], _ts_digits(k[1]), ""))
@@ -205,14 +242,16 @@ def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str,
     central_char: dict[tuple[str, str], str] = {}
     for n in range(0, len(central_ids), 40):
         part = central_ids[n:n + 40]
-        cur.execute('SELECT instance_id, at, "char" FROM glyph_evictions WHERE ws = %s AND instance_id = ANY(%s)', [ws, part])
-        for iid, at, ch in cur.fetchall():
+        cur.execute('SELECT instance_id, at, "char", reason FROM glyph_evictions WHERE ws = %s AND instance_id = ANY(%s)', [ws, part])
+        for iid, at, ch, why in cur.fetchall():
             central_char[(iid, _ts_digits(at))] = ch or ""
+            ev_reason[iid] = ev_reason.get(iid, "") + " " + (why or "")
     rows_ev = [(i, at, central_char.get((i, at), "")) for i, at, _ in rows_ev]
     if only_paths is None or GS_EVICTIONS in only_paths:
         for r in by_tbl["glyph_evictions"]:
             if r.key[0] in new:
                 rows_ev.append((r.key[0], _ts_digits(r.key[1]), (r.cols or {}).get("char") or ""))
+                ev_reason[r.key[0]] = ev_reason.get(r.key[0], "") + " " + ((r.cols or {}).get("reason") or "")
     for iid, at, ch in rows_ev:
         if iid not in ev_at or at > ev_at[iid]:
             ev_at[iid], ev_chars[iid] = at, {ch}        # 取最晚的撤例行
@@ -234,8 +273,12 @@ def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str,
         for iid, at in cur.fetchall():
             adm[iid] = _ts_digits(at)
     out = []
+    released = _released_by_new_ruling(cur, ws, [i for i in cand if adm.get(i) and ev_at[i] and adm[i] <= ev_at[i]],
+                                       by_tbl, ev_at, ev_reason)
     for i in cand:
         if not (adm.get(i) and ev_at[i] and adm[i] <= ev_at[i]):
+            continue
+        if i in released:
             continue
         evc, nowc = {c for c in ev_chars[i] if c}, now_chars.get(i, set())
         if evc and nowc and not (evc & nowc):
@@ -484,6 +527,7 @@ class ImportReport:
     pending_no_cands: list | None = None
     #: 这次推库里新增或改字的入库行没带裁定事件号的（``_label_without_ruling``）；只告警不拦
     label_no_ruling: list | None = None
+    repush_released: list | None = None       # 撤过例、但带晚于撤例的人裁事件而放行的实例（留记录）
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
@@ -575,6 +619,12 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                 f"这次推库会把 {len(repush)} 个撤过例的实例／范本又推进库（撤例时间不早于入库时间），拒推："
                 f"{repush[:10]}。本机字形库还留着撤过例的样本：先在本机撤掉（evict_instance 或删实例／范本行）再推；"
                 f"确认撤例记错了才设 {ALLOW_EVICTED_REPUSH_ENV}=1。")
+        if RELEASED_REPUSH:
+            import sys
+            rep.repush_released = list(RELEASED_REPUSH)
+            print(f"放行：{len(RELEASED_REPUSH)} 个撤过例的实例带着晚于撤例的人裁事件，按新入库处理：{RELEASED_REPUSH[:5]}",
+                  file=sys.stderr)
+            RELEASED_REPUSH.clear()
         if no_ruling:
             rep.label_no_ruling = no_ruling
             import sys
