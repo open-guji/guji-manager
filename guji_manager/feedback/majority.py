@@ -530,6 +530,7 @@ def main(argv=None) -> int:
     ap.add_argument("--book-name", dest="book_name", help="书名（全唐文／史記／脉经：读 tools/dianjiao/carve_pairs/<书名>.tsv 的刻形字对）")
     ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
     ap.add_argument("--products", help="本批判断所用产物根（下有 <册>/）：给了就在 confirm 的 anchor 写 page_sha（页状态戳），盖 u 时据此核账行；缺省不带")
+    ap.add_argument("--no-page-sha", action="store_true", dest="no_page_sha", help="不带页状态戳也真写（不建议；只给确认过账行唯一的册）")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -570,6 +571,9 @@ def main(argv=None) -> int:
     norm = load_norm_strict(a.workspace or _os.environ.get("GUJI_WORKSPACE"), a.book_name or a.book)     # 读失败/没给工作区＝抛错中止，不当空表写旧码位（CV4/协调者 12-22）
     _psc: dict = {}
     _ps = None
+    if not getattr(a, "products", None) and not getattr(a, "no_page_sha", False):
+        # 12-23：AI 级真写必须带产物根取页状态戳（MBJ 朱楓林集册1 没给 --products，3 格无戳写进去了）；明知取不到才加 --no-page-sha
+        raise SystemExit("✗ 真写 AI 级 confirm 要 --products <产物根>（取本页 page_sha；老包／老 cv 取不到的格不写，留网站）。明知如此加 --no-page-sha")
     if getattr(a, "products", None):
         from ..ruling_anchor import page_sha_of
         _ps = lambda cell: page_sha_of(a.products, cell, _psc)  # noqa: E731

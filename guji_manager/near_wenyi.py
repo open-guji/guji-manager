@@ -485,6 +485,8 @@ def cmd_apply(a) -> int:
             argv.append("--no-carve-config")
         if a.apply:
             argv.append("--apply")
+        if getattr(a, "products", None):
+            argv += ["--products", str(a.products)]
         rc = majority.main(argv) or rc
     return rc
 
