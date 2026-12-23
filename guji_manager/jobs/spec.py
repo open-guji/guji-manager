@@ -312,12 +312,14 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     s["compare_to"] = cmp_
 
     out = s.get("output") or {}
-    if not isinstance(out, dict) or set(out) - {"change", "note", "pack"}:
-        raise SpecError("output 只收 change、note、pack")
+    if not isinstance(out, dict) or set(out) - {"change", "note", "pack", "no_main"}:
+        raise SpecError("output 只收 change、note、pack、no_main")
     if out.get("change") is not None and not _LABEL.match(str(out["change"])):
         raise SpecError(f"output.change 只能用 ASCII 字母数字和 ._-：{out['change']!r}")
     s["output"] = {"change": out.get("change"), "note": out.get("note"),
                    "pack": bool(out.get("pack", kind in ("rerun", "ab")))}
+    if out.get("no_main"):
+        s["output"]["no_main"] = out["no_main"] if isinstance(out["no_main"], str) else True
 
     run = s.get("run")
     if kind in ("command", "eval"):

@@ -1677,6 +1677,9 @@ class Job:
             args += ["--report", str(self.diff_dir)]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", str(sp["pages"])]             # 只重跑部分页：存包检查只拦本单跑的页（12-23 #31235）
+        nm = _no_main_reason(sp)
+        if nm:
+            args += ["--no-main", nm]                         # 试跑／回放／没跑到定字：新册首包也不自动标 main（12-23 字貫 vol01）
         try:
             out = self.guji(*args, write=True, outcome="failed")
         except StageError as e:
@@ -2190,6 +2193,25 @@ def _machine_uuid() -> str | None:
 
 
 _ML_REPORT_PKGS = ("torch", "paddleocr", "paddlepaddle", "onnxruntime", "transformers")
+
+
+def _no_main_reason(sp: dict) -> str | None:
+    """本单的包不该由「新册首包」规则自动标 main 的原因：输出里 no_main、没跑到定字（steps.to 早于 char_decide）、对照／比较单。"""
+    out = sp.get("output") or {}
+    if out.get("no_main"):
+        return str(out["no_main"]) if isinstance(out["no_main"], str) else "单子声明 output.no_main"
+    if sp.get("compare_to"):
+        return "对照单"
+    to = (sp.get("steps") or {}).get("to")
+    if to:
+        try:
+            from ..recompute.triggers import step_order, norm_step
+            order = list(step_order(sp.get("pipeline")))
+            if norm_step(to) in order and "char_decide" in order and order.index(norm_step(to)) < order.index("char_decide"):
+                return f"没跑到定字（止于 {to}）"
+        except Exception:  # noqa: BLE001
+            pass
+    return None
 
 
 def _ml_report() -> dict:

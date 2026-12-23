@@ -197,7 +197,10 @@ def cmd_pack(args) -> None:
             sys.exit(2)
         if args.main and not _main_ok(vers.get("cv"), args.why):
             sys.exit(2)
-        auto_main = False if incomplete else _auto_main_first(first_run, args.main, vers.get("cv"))
+        nomain = _no_auto_main_reason(args)
+        auto_main = False if (incomplete or nomain) else _auto_main_first(first_run, args.main, vers.get("cv"))
+        if nomain and first_run and not args.main:
+            print(f"ⓘ {nomain}：新册首跑也不自动标 main（要标用 guji products pack promote）", file=sys.stderr)
         if incomplete and first_run:
             print(f"ⓘ 没跑完的包（{incomplete}）：新册首跑也不自动标 main", file=sys.stderr)
         purity = None if (args.steps or args.no_purity) else _purity(args.book, root)
@@ -288,6 +291,19 @@ def _warn_impure(book: str, label: str) -> None:
     pur = man.get("purity")
     if pur and pur.get("pure") is False:
         print(f"⚠ 这份 main 包{describe(pur)}（指针里已记一笔）", file=sys.stderr)
+
+
+def _no_auto_main_reason(args) -> str | None:
+    """新册首包缺省自动标 main，但试跑、回放、只跑部分页、没跑到定字的包不是正式结果（12-23 字貫 vol01 回放包 2,940 格全待审被自动标了 main）：
+    --no-main 明说，或只存了部分步（--steps）、只重跑部分页（--pages 非 all）就不自动标。"""
+    if getattr(args, "no_main", None):
+        return str(args.no_main).strip() if isinstance(args.no_main, str) and args.no_main.strip() else "存包时声明了不标 main"
+    pg = getattr(args, "pages", None)
+    if pg and str(pg).strip() not in ("", "all"):
+        return f"只重跑了部分页（{pg}）"
+    if getattr(args, "steps", None):
+        return f"只存了部分步（{args.steps}）"
+    return None
 
 
 def _auto_main_first(first_run: bool, main_flag: bool, cv: str | None) -> bool:
@@ -408,6 +424,8 @@ def add_parser(sub) -> None:
                    help="pack push：存完顺手标成该册 main（正式结果；只收正式版 cv 出的包，见 --why）")
     p.add_argument("--why", default=None,
                    help="pack promote／push --main：包不是正式版 cv 出的（dev、rc、任意提交），也要标 main 时的理由，记进指针；存包时查出不纯的包也记进指针")
+    p.add_argument("--no-main", nargs="?", const=True, default=None, metavar="原因",
+                   help="pack push：这个包不是正式结果（试跑／回放），新册首包也不自动标 main；只重跑部分页（--pages）或只存部分步（--steps）时自动如此")
     p.add_argument("--incomplete", default=None, metavar="原因", help="pack push：标这是没跑完的包（写进 manifest.incomplete；promote 一律拒，不自动标 main）。产物根有 _strict_stop.json 时自动带")
     p.add_argument("--allow-pages", default=None, help="pack push／promote：放行有失败页或 0 字页的包，写明放行哪几页（如 2,91,97）；要同时给 --allow-why")
     p.add_argument("--allow-why", default=None, help="pack push／promote：放行页的理由，记进包的 page_check")

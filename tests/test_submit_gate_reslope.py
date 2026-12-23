@@ -64,3 +64,16 @@ def test_layout_unwritten_only_warns_and_same_layout_silent():
 def test_claim_sql_filters_needs_deps(monkeypatch):
     from guji_manager.jobs import store_d1 as S
     assert "needs_deps" in S._PICK and S._local_missing_deps() is not None
+
+
+def test_no_auto_main_reason_and_runner_reason():
+    import argparse
+    from guji_manager import cli_products as C
+    from guji_manager.jobs import runner as R
+    ns = lambda **k: argparse.Namespace(**{"no_main": None, "pages": "all", "steps": None, **k})
+    assert C._no_auto_main_reason(ns()) is None                         # 正常首包照旧
+    assert C._no_auto_main_reason(ns(no_main=True)) and C._no_auto_main_reason(ns(no_main="回放"))== "回放"
+    assert "部分页" in C._no_auto_main_reason(ns(pages="4,8")) and "部分步" in C._no_auto_main_reason(ns(steps="a,b"))
+    assert R._no_main_reason({"steps": {"from": None, "to": None}}) is None
+    assert "没跑到定字" in R._no_main_reason({"steps": {"from": None, "to": "row_segment"}, "pipeline": "guji_default"})
+    assert R._no_main_reason({"output": {"no_main": "回放"}}) == "回放" and R._no_main_reason({"compare_to": "main"})

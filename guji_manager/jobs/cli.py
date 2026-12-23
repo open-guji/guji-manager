@@ -127,6 +127,7 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="换图重拆的册：收尾补账按两版页表算平移（写进单子 shift_revs；runner 传 uid advance --shift-revs），如 12=5:6；可重复")
     s.add_argument("--compare-to", default=None, help="main｜包标签｜job:<号>")
     s.add_argument("--change", default=None, help="存包改动名（缺省 job<号>）")
+    s.add_argument("--no-main", default=None, metavar="原因", help="试跑／回放：新册首包也不自动标 main（只跑部分页、没跑到定字的单自动如此）")
     s.add_argument("--note", default=None)
     s.add_argument("--no-pack", action="store_true", help="跑完不存包")
     s.add_argument("--run", action="append", default=[], help="command／eval：一条 guji 命令（引号括起，可多次）")
@@ -371,6 +372,8 @@ def _spec_from_args(a) -> dict:
         out["note"] = a.note
     if a.no_pack:
         out["pack"] = False
+    if getattr(a, "no_main", None):
+        out["no_main"] = a.no_main
     if out:
         raw["output"] = out
     if a.run:

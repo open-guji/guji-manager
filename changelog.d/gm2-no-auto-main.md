@@ -1,0 +1,1 @@
+- 新册首包缺省自动标 main 的例外：存包 --no-main [原因]（job submit 也有 --no-main，进 output.no_main）；只重跑部分页（--pages）、只存部分步（--steps）、没跑到定字的单（steps.to 早于 char_decide）、对照单，不自动标。正常首包照旧。
